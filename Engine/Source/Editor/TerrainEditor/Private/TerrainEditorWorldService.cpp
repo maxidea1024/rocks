@@ -26,7 +26,7 @@ namespace rocks {
 
 TerrainEditorWorldService::TerrainEditorWorldService(editor::EditorWorldServices& services) noexcept
     : services_(services), paintLayers_(services), collision_(services), holeMaterials_(services),
-      layerColors_(services), entries_(TerrainAllocator()) {
+      layerColors_(services), brushImages_(services), entries_(TerrainAllocator()) {
 }
 
 TerrainEditorWorldService::~TerrainEditorWorldService() {
@@ -185,6 +185,7 @@ void TerrainEditorWorldService::Ended(void* context, World& world) noexcept {
         return;
     }
 
+    self.brushImages_.Clear();
     // 빼면서 부서지는 표시가 스스로 걷는다.
     self.entries_[index].holes->Detach();
     self.entries_[index].merge->Detach();
@@ -217,6 +218,7 @@ void TerrainEditorWorldService::PackagesChanged(void* context, World& world,
         holes->ReserveCheck();
     }
 
+    self.brushImages_.PackagesChanged(packages);
     // layer info의 표시 색이 바뀌었을 수도 있다.
     if (TerrainWorldDisplay* display = self.FindDisplay(world)) {
         display->LayerColorsChanged();

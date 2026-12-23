@@ -9,6 +9,8 @@
 #include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
 #include <TerrainEditor/Tools/TerrainEditorControlType.h>
+#include <TerrainEditor/Tools/TerrainToolSettings.h>
+#include <TerrainTools/Brush/TerrainBrushImageValues.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
 
 namespace rocks {
@@ -47,16 +49,14 @@ public:
     struct Values {
         AssetId material{};
         int32 brushComponentSize = 1;
+        bool brushComponentIncludesBorder = true;
+        AssetId brushTexture = TerrainToolSettings::DefaultBrushTexture;
+        TerrainBrushImageValues brushImage{};
         TerrainSculptValues sculpt{};
         // 멈춘 채 누르고 있어도 이어서 적용한다.
         bool applyWithoutMovingSculpt = true;
 
-        friend bool operator==(const Values& left, const Values& right) noexcept {
-            return left.material == right.material &&
-                   left.brushComponentSize == right.brushComponentSize &&
-                   left.sculpt == right.sculpt &&
-                   left.applyWithoutMovingSculpt == right.applyWithoutMovingSculpt;
-        }
+        friend bool operator==(const Values&, const Values&) noexcept = default;
     };
 
     // config와 index는 null일 수 있다. objects는 struct 값을 글자로 쓸 때 타입을 찾는
@@ -64,9 +64,10 @@ public:
     TerrainToolPreferences(config::ConfigContext* config, platform::FileSystem& files,
                            const AssetIndex* index, ObjectRegistry& objects) noexcept;
 
-    // 저장된 값이다. 머티리얼 경로가 비었으면 프로젝트 설정 defaultTerrainMaterial이다. 색인에 없는
-    // 경로는 Warning을 남기고 비운다. 붓 크기와 Sculpt 값은 범위로 자른다. 유한하지 않은 Sculpt
-    // 값이 있으면 Warning을 남기고 Sculpt 값을 모두 기본값으로 한다.
+    // 저장된 값이다. 머티리얼 경로가 비었으면 프로젝트 설정 defaultTerrainMaterial이고, 붓 텍스처
+    // 경로가 비었으면 엔진의 기본 텍스처다. 색인에 없는 경로는 Warning을 남기고 비운다. 수는 범위로
+    // 자른다. Sculpt 값이나 붓 그림 값에 유한하지 않은 수가 있으면 Warning을 남기고 그 묶음을 모두
+    // 기본값으로 한다.
     Values Load() noexcept;
 
     // values가 Load가 돌려준 값과 다르면 사용자 층에 쓰고 저장한다. 사용자 층 폴더가
@@ -88,9 +89,12 @@ public:
 private:
     // 프로젝트 설정이다. 설정 문맥이 없으면(시험) null이다.
     const TerrainSettings* ProjectSettings() const noexcept;
-    AssetId FindMaterial(StringView path) const noexcept;
+    // path의 에셋이다. what은 못 찾았을 때 로그에 적을 이름이다.
+    AssetId FindAsset(StringView path, StringView what) const noexcept;
+    // asset의 패키지 경로다. null이면 비어 있다. 오류: 색인에 없으면 NotFound.
+    Result<StringView> PathOf(const AssetId& asset) const noexcept;
     // values를 사용자 층 입력 글로 쓴다.
-    Result<void> Write(StringBuilderBase& out, StringView material,
+    Result<void> Write(StringBuilderBase& out, StringView material, StringView texture,
                        const Values& values) const noexcept;
 
     config::ConfigContext* config_;

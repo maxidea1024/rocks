@@ -25,6 +25,7 @@
 #include <Terrain/TerrainSizing.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
+#include <TerrainTools/Brush/TerrainBrushKind.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
 #include <UiFramework/Controls/NoticeKind.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
@@ -105,6 +106,9 @@ private:
         bool isTiled = false;
         // 선택 영역이 있다. mask 줄이 보인다.
         bool hasRegion = false;
+        TerrainBrushKind brush = TerrainBrushKind::Circle;
+        // Pattern 붓의 그림이 World 자리에 있다.
+        bool isWorldPattern = false;
 
         friend bool operator==(const Shape&, const Shape&) noexcept = default;
     };
@@ -205,6 +209,7 @@ private:
     ElementResult MakeNotice(Allocator& allocator) noexcept;
     ElementResult MakeSelectedCountCell(Allocator& allocator) noexcept;
     ElementResult MakeClearSelection(Allocator& allocator) noexcept;
+    ElementResult MakeBrushKindCell(Allocator& allocator) noexcept;
     ElementResult MakeBrushShapeCell(Allocator& allocator) noexcept;
     ElementResult MakeBrushRadiusCell(Allocator& allocator) noexcept;
     ElementResult MakeFlattenHeightCell(Allocator& allocator) noexcept;

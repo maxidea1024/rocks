@@ -15,6 +15,7 @@
 #include <Core/Text/StringView.h>
 #include <EditorBackend/WorldEditing/EditorWorldServiceToken.h>
 #include <Object/AssetId.h>
+#include <TerrainEditor/TerrainEditorBrushImages.h>
 #include <TerrainEditor/TerrainEditorCollisionSource.h>
 #include <TerrainEditor/TerrainEditorHoleMaterials.h>
 #include <TerrainEditor/TerrainEditorLayerColors.h>
@@ -131,6 +132,11 @@ public:
     Result<void> CollectMaterialLayers(const AssetId& material, NamePool& names,
                                        Array<Name>& out) noexcept;
 
+    // Alpha와 Pattern 붓의 그림이다(8.9.4절). 편집 모드가 쓴다.
+    TerrainEditorBrushImages& BrushImages() noexcept {
+        return brushImages_;
+    }
+
     // 충돌 값 소스다(처리기가 빌린다).
     TerrainEditorCollisionSource& Collision() noexcept {
         return collision_;
@@ -160,6 +166,7 @@ private:
     TerrainEditorCollisionSource collision_;
     TerrainEditorHoleMaterials holeMaterials_;
     TerrainEditorLayerColors layerColors_;
+    TerrainEditorBrushImages brushImages_;
     TerrainFileFormatRegistry fileFormats_;
     Array<Entry> entries_;
     Delegate<void()> onInvisibleHoles_;

@@ -11,6 +11,8 @@ namespace {
 constexpr float BrushSizingRatio = 0.05f;
 constexpr float BrushSizingRadiusStep = 1.0f;
 constexpr float BrushSizingFractionStep = 0.05f;
+constexpr float BrushSizingRotationStep = 10.0f;
+constexpr float BrushSizingRotationLimit = 180.0f;
 
 // 비율만큼 바꾼 값과 least만큼 바꾼 값 가운데 더 많이 바뀐 것이다.
 float BrushSizingStep(float value, bool increases, float least) noexcept {
@@ -32,6 +34,14 @@ float TerrainBrushSizing::Falloff(float falloff, bool increases) noexcept {
 float TerrainBrushSizing::Strength(float strength, bool increases) noexcept {
     return math::Clamp(BrushSizingStep(strength, increases, BrushSizingFractionStep), MinStrength,
                        TerrainSculptValues::MaxStrength);
+}
+
+float TerrainBrushSizing::Rotation(float degrees, bool increases) noexcept {
+    return increases
+               ? math::Max(degrees,
+                           math::Min(degrees + BrushSizingRotationStep, BrushSizingRotationLimit))
+               : math::Min(degrees,
+                           math::Max(degrees - BrushSizingRotationStep, -BrushSizingRotationLimit));
 }
 
 } // namespace rocks

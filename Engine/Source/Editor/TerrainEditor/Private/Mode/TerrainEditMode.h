@@ -39,7 +39,11 @@
 #include <EditorViewport/Modes/EditorMode.h>
 #include <EditorViewport/Modes/EditorModeToken.h>
 #include <TerrainEditor/Tools/TerrainToolDocument.h>
+#include <TerrainTools/Brush/TerrainBrushDirection.h>
+#include <TerrainTools/Brush/TerrainBrushImage.h>
+#include <TerrainTools/Brush/TerrainBrushKind.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
+#include <TerrainTools/World/TerrainStrokeBrush.h>
 
 namespace rocks {
 
@@ -97,12 +101,24 @@ public:
     // 지금 탭의 도구 막대에서 앞이나 뒤 도구로 옮긴다. 끝에서 멈춘다.
     void StepTool(int32 step) noexcept;
 
-    // 붓을 한 걸음 키우거나(양수) 줄인다: component 붓은 칸 수, 원형 붓은 반경이다. 도구 설정의
+    // 지금 도구의 붓 종류다(8.9.4절). 도구마다 마지막에 쓴 것을 기억한다. 붓을 고르지 않는 도구면
+    // Circle이다.
+    TerrainBrushKind BrushKind() const noexcept {
+        return brushKinds_[static_cast<usize>(kind_)];
+    }
+    // 지금 도구의 붓을 바꾼다. 하던 누름은 먼저 끝낸다. 도구가 쓸 수 없는 붓이면 거짓이고
+    // 그대로다.
+    bool SetBrushKind(TerrainBrushKind kind) noexcept;
+
+    // 붓을 한 걸음 키우거나(양수) 줄인다: component 붓은 칸 수, 다른 붓은 반경이다. 도구 설정의
     // undo 하나다.
     void StepBrushSize(int32 step) noexcept;
-    // 원형 붓의 감쇠와 도구 세기를 한 걸음 바꾼다. 높이를 고치는 도구가 아니면 아무 일도 없다.
+    // 붓의 감쇠를 한 걸음 바꾼다. 감쇠를 쓰는 붓(Circle, Pattern)이 아니면 아무 일도 없다.
     void StepBrushFalloff(int32 step) noexcept;
+    // 도구의 세기를 한 걸음 바꾼다. 높이를 고치는 도구가 아니면 아무 일도 없다.
     void StepBrushStrength(int32 step) noexcept;
+    // 붓 그림의 각도를 한 걸음 바꾼다. 그 값이 패널에 보이는 붓이 아니면 아무 일도 없다.
+    void StepBrushRotation(int32 step) noexcept;
 
     // 지금 도구를 쓸 수 없는 까닭이다.
     TerrainEditBlock Block() const noexcept;
@@ -235,7 +251,7 @@ private:
         None,
         // component 도구가 적용하는 중이다.
         Stroke,
-        // 원형 붓 도구가 적용하는 중이다.
+        // 높이를 고치는 도구가 적용하는 중이다.
         Brush,
         // Ctrl+Alt+오른쪽으로 끌어 붓의 크기와 감쇠를 바꾼다.
         Sizing,
@@ -278,9 +294,9 @@ private:
     // 명령 목록을 만든다. 셸 명령이 없으면 키 없이 간다(Warning).
     void BuildCommands(const editor::PanelServices& services) noexcept;
 
-    // 지금 component 도구다. New와 원형 붓 도구면 null이다.
+    // 지금 component 도구다. New와 높이를 고치는 도구면 null이다.
     TerrainTool* ActiveTool() noexcept;
-    // 원형 붓으로 높이를 고치는 도구인지다.
+    // 높이를 고치는 도구인지다.
     bool IsSculpting() const noexcept {
         return TerrainSculptToolOf(kind_).HasValue();
     }
@@ -289,6 +305,15 @@ private:
     // 사용자 층에 저장하는 도구 값의 지금 값이다. 읽지 못하면 Error 로그와 빈 값이다.
     Optional<TerrainToolPreferences::Values> ReadValues() const noexcept;
     int32 BrushSize() const noexcept;
+    bool UsesBrushFalloff() const noexcept;
+    bool CanRotateBrush() const noexcept;
+    // values의 붓 텍스처를 읽은 그림이다. 그림을 쓰지 않는 붓이거나 읽지 못하면 비어 있다.
+    SharedPtr<const TerrainBrushImage>
+    BrushImage(const TerrainToolPreferences::Values& values) const noexcept;
+    // 지금 도구가 적용할 붓이다.
+    TerrainStrokeBrush MakeBrush(const TerrainToolPreferences::Values& values) const noexcept;
+    // 포인터가 움직인 방향을 Alpha 붓의 각도로 적는다.
+    void TrackDirection(const editor::EditorViewportView& view) noexcept;
     // Ctrl 규칙(TerrainEditorControlType)이 이 누름을 받는지다.
     bool AcceptsControl(bool control) const noexcept;
 
@@ -339,7 +364,7 @@ private:
     // Sculpt 도구의 값을 바꾼다. now와 같으면 아무 일도 없다.
     void SetSculptValues(const TerrainToolPreferences::Values& now, const TerrainSculptValues& next,
                          StringView title) noexcept;
-    // 원형 붓 도구의 누름을 시작한다. 지형을 맞히지 않았으면 누름은 버려진다.
+    // 높이를 고치는 도구의 누름을 시작한다. 지형을 맞히지 않았으면 누름은 버려진다.
     void BeginBrush(const Ray<double>& ray, bool isShift) noexcept;
     // 누름이 쓸 설정을 지금 도구 설정으로 바꾼다.
     void UpdateBrushValues() noexcept;
@@ -366,11 +391,18 @@ private:
     void RefreshHover(const editor::EditorViewportView& view) noexcept;
     // 붓 아래를 다시 찾아 표시를 바꾼다.
     void RefreshBrush() noexcept;
-    void RefreshCircleBrush() noexcept;
+    void RefreshSculptBrush() noexcept;
     Result<void> ShowBrush(const TerrainTool& tool, const TerrainToolHit& hit) noexcept;
+    // Circle, Alpha, Pattern 붓을 보인다.
+    Result<void> ShowRoundBrush(const TerrainToolHit& hit,
+                                const TerrainToolPreferences::Values& values,
+                                bool canPaint) noexcept;
+    // hit에서 한 변이 size인 component 붓이 덮는 칸을 brushKeys_에 담는다.
+    Result<void> FindBrushKeys(const TerrainToolHit& hit, int32 size) noexcept;
+    Result<void> ShowBrushKeys(bool canPaint) noexcept;
     void ClearBrush() noexcept;
     bool IsBrushShown() const noexcept {
-        return isCircleShown_ || !brushKeys_.IsEmpty();
+        return isRoundShown_ || !brushKeys_.IsEmpty();
     }
     // 지금 도구가 지형 위에 보일 것을 표시에 준다.
     void ShowToolDisplay(const TerrainToolPreferences::Values* values) noexcept;
@@ -409,6 +441,9 @@ private:
     // 탭마다 마지막에 쓴 도구다. 모드를 껐다 켜도 남는다.
     TerrainToolKind remembered_[TerrainToolModeCount] = {TerrainToolKind::Select,
                                                          TerrainToolKind::Sculpt};
+    // 도구마다 마지막에 쓴 붓이다. 모드를 껐다 켜도 남는다(저장하지 않는다).
+    TerrainBrushKind brushKinds_[TerrainToolKindCount] = {};
+    TerrainBrushDirection direction_;
     Press press_ = Press::None;
     // Press::Blocked의 까닭이다. 놓을 때 보인다.
     TerrainEditBlock blocked_ = TerrainEditBlock::None;
@@ -437,8 +472,8 @@ private:
     Optional<Ray<double>> hover_;
     // hoverPixel_을 준 viewport다. 같은지 볼 때만 쓴다(viewport가 먼저 사라질 수 있다).
     const editor::EditorViewportView* hoverView_ = nullptr;
-    // 원형 붓이 보인다.
-    bool isCircleShown_ = false;
+    // Circle, Alpha, Pattern 붓이 보인다.
+    bool isRoundShown_ = false;
     // component 붓이 덮은 칸이다.
     Array<IntVec2> brushKeys_{TerrainAllocator()};
     Array<ObjectHandle> brushComponents_{TerrainAllocator()};

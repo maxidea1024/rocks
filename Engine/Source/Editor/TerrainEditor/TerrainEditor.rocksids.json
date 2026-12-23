@@ -10,8 +10,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::brushComponentIncludesBorder",
+      "id": "15b932fe7eb14853bc4df51063f96921",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainEditorUserSettings::brushComponentSize",
       "id": "a92697e37aa84a26ba15625bca5d1f8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::brushImage",
+      "id": "8ae1aa4ad63c4e47a7ec5f73af5270bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::brushTexture",
+      "id": "3328d0d85f58435694d5762eaad3a5d4",
       "aliases": [],
       "retired": false
     },
@@ -45,8 +66,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainToolSettings::brushComponentIncludesBorder",
+      "id": "1b052dd8f15a465aa5f8add2416511c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainToolSettings::brushComponentSize",
       "id": "2c7135d96f6d4b9c80fbeb0690ebdfc5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::brushImage",
+      "id": "fca2a54f64ce4a378df8b06806034015",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::brushTexture",
+      "id": "eaea80e4fb9b4869952654abdd71e100",
       "aliases": [],
       "retired": false
     },

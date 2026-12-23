@@ -6,10 +6,13 @@
 #include <Core/Text/String.h>
 #include <Material/MaterialBase.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 #include <Object/Object.h>
 #include <Object/SoftObjectRef.h>
 #include <Terrain/TerrainSizing.h>
+#include <TerrainTools/Brush/TerrainBrushImageValues.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
+#include <Texture/Texture.h>
 
 namespace rocks {
 
@@ -26,9 +29,14 @@ public:
     static constexpr int32 MinBrushComponentSize = 1;
     static constexpr int32 MaxBrushComponentSize = 64;
     static constexpr double DefaultScale = 100.0;
+    // 엔진의 기본 붓 텍스처 `/Engine/Editor/Terrain/T_TerrainBrush`다(make_terrain_editor.py가
+    // 만든다).
+    static constexpr AssetId DefaultBrushTexture{
+        Guid{0xbcd9156566225ab0ull, 0x86639f26710c7719ull}};
 
     explicit TerrainToolSettings(Allocator& allocator) noexcept
-        : material(allocator), heightmapFile(allocator) {
+        : material(allocator), heightmapFile(allocator), brushTexture(allocator) {
+        brushTexture.asset = DefaultBrushTexture;
     }
 
     // 새 지형의 크기 값이다(지금 필드 그대로 — 자르지 않는다).
@@ -92,6 +100,22 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Brush Settings", DisplayName = "Brush Size", Min = 1, Max = 64,
                    Help = "Number of components X/Y to affect. 1 means 1x1, 2 means 2x2, etc.")
     int32 brushComponentSize = MinBrushComponentSize;
+
+    // component 붓이 이웃 component와 나누어 가진 바깥 정점 줄까지 고친다.
+    ROCKS_PROPERTY(Edit, Category = "Brush Settings", DisplayName = "Include Border",
+                   Help = "When enabled, the brush affects every vertex of the component, "
+                          "including those on the border that it shares with its neighbors, so the "
+                          "neighbors are affected as well.")
+    bool brushComponentIncludesBorder = true;
+
+    // Alpha와 Pattern 붓의 그림이다.
+    ROCKS_PROPERTY(Edit, Category = "Brush Settings", DisplayName = "Texture",
+                   Help = "Mask texture of the brush.")
+    SoftObjectRef<Texture2D> brushTexture;
+
+    // Alpha와 Pattern 붓이 그림을 놓는 값이다.
+    ROCKS_PROPERTY(Edit, Category = "Brush Settings", DisplayName = "Brush Texture")
+    TerrainBrushImageValues brushImage;
 
     // Sculpt 도구들의 값이다.
     ROCKS_PROPERTY(Edit, Category = "Tool Settings", DisplayName = "Sculpt")

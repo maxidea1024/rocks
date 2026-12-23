@@ -1,5 +1,5 @@
-// 지형 패널의 Sculpt 도구 줄(Docs/Design/Terrain 8.9.3절): 도구마다 보이는 설정, 감쇠 모양 단추, 붓
-// 크기 칸.
+// 지형 패널의 Sculpt 도구 줄(Docs/Design/Terrain 8.9.3절과 8.9.4절): 도구와 붓마다 보이는 설정, 붓
+// 종류와 감쇠 모양 단추, 붓 크기 칸.
 #include "TerrainPanelLayout.h"
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -7,10 +7,12 @@
 #include "../Mode/TerrainEditMode.h"
 #include "../Tools/TerrainToolTable.h"
 
+#include <Core/Assert.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Localization/Loc.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
+#include <TerrainTools/Brush/TerrainBrushKind.h>
 #include <TerrainTools/Display/TerrainBrushShape.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
 #include <UiCore/VectorImageKey.h>
@@ -34,6 +36,20 @@ constexpr TextLiteral SculptCategoryTexts[SculptCategoryCount] = {
     Loc("TerrainEditor.Panel.Category.Tool", "Tool Settings"),
     Loc("TerrainEditor.Panel.Category.Brush", "Brush Settings"),
     Loc("TerrainEditor.Panel.Category.Mask", "Select Mask")};
+
+constexpr TextLiteral SculptKindText = Loc("TerrainEditor.Panel.BrushKind", "Brush Type");
+constexpr TextLiteral SculptKindTip =
+    Loc("TerrainEditor.Panel.BrushKind.ToolTip", "Selects the type of brush to use.");
+constexpr TextLiteral SculptCircleTip =
+    Loc("TerrainEditor.Panel.BrushKind.Circle", "Simple circular brush");
+constexpr TextLiteral SculptAlphaTip =
+    Loc("TerrainEditor.Panel.BrushKind.Alpha",
+        "Alpha brush, orients a mask image with the brush stroke");
+constexpr TextLiteral SculptPatternTip =
+    Loc("TerrainEditor.Panel.BrushKind.Pattern",
+        "Pattern brush, tiles a mask image across the terrain");
+constexpr TextLiteral SculptComponentTip =
+    Loc("TerrainEditor.Panel.BrushKind.Component", "Work with entire terrain components");
 
 constexpr TextLiteral SculptShapeText = Loc("TerrainEditor.Panel.BrushShape", "Brush Falloff");
 constexpr TextLiteral SculptShapeTip = Loc("TerrainEditor.Panel.BrushShape.ToolTip",
@@ -71,6 +87,44 @@ constexpr uint32 SculptFlattenOnly = SculptToolBit(TerrainSculptTool::Flatten);
 constexpr uint32 SculptSmoothOnly = SculptToolBit(TerrainSculptTool::Smooth);
 constexpr uint32 SculptNoiseOnly = SculptToolBit(TerrainSculptTool::Noise);
 
+// 줄이 보이는 붓이다. Pattern은 그림이 지형에 붙었는지 World 자리인지에 따라 줄이 다르다.
+constexpr uint32 SculptCircle = 1u << 0;
+constexpr uint32 SculptAlpha = 1u << 1;
+constexpr uint32 SculptAttachedPattern = 1u << 2;
+constexpr uint32 SculptWorldPattern = 1u << 3;
+constexpr uint32 SculptComponent = 1u << 4;
+constexpr uint32 SculptPattern = SculptAttachedPattern | SculptWorldPattern;
+constexpr uint32 SculptRound = SculptCircle | SculptAlpha | SculptPattern;
+constexpr uint32 SculptEveryBrush = SculptRound | SculptComponent;
+
+constexpr uint32 SculptBrushBit(TerrainBrushKind brush, bool isWorldPattern) noexcept {
+    switch (brush) {
+    case TerrainBrushKind::Circle:
+        return SculptCircle;
+    case TerrainBrushKind::Alpha:
+        return SculptAlpha;
+    case TerrainBrushKind::Pattern:
+        return isWorldPattern ? SculptWorldPattern : SculptAttachedPattern;
+    case TerrainBrushKind::Component:
+        break;
+    }
+
+    return SculptComponent;
+}
+
+struct SculptKindButton {
+    TerrainBrushKind kind;
+    StringView icon;
+    TextLiteral toolTip;
+};
+
+constexpr SculptKindButton SculptKindButtons[] = {
+    {TerrainBrushKind::Circle, "Terrain/BrushCircle", SculptCircleTip},
+    {TerrainBrushKind::Alpha, "Terrain/BrushAlpha", SculptAlphaTip},
+    {TerrainBrushKind::Pattern, "Terrain/BrushPattern", SculptPatternTip},
+    {TerrainBrushKind::Component, "Terrain/BrushComponent", SculptComponentTip}};
+static_assert(sizeof(SculptKindButtons) / sizeof(SculptKindButtons[0]) == TerrainBrushKindCount);
+
 // 필드의 값 편집기 대신 쓰는 칸이다.
 enum class SculptCell : uint8 {
     Default,
@@ -83,6 +137,7 @@ struct SculptFieldRow {
     // TerrainToolSettings에서 시작하는 경로다.
     StringView field;
     uint32 tools = SculptEveryTool;
+    uint32 brushes = SculptEveryBrush;
     bool isAdvanced = false;
     SculptCell cell = SculptCell::Default;
 };
@@ -119,23 +174,46 @@ constexpr SculptFieldRow SculptToolFields[] = {
     {.tag = "noiseScale", .field = "sculpt.noiseScale", .tools = SculptNoiseOnly}};
 
 constexpr SculptFieldRow SculptBrushFields[] = {
-    {.tag = "brushFalloff", .field = "sculpt.brushFalloff"},
+    {.tag = "brushComponentSize", .field = "brushComponentSize", .brushes = SculptComponent},
+    {.tag = "includesBorder", .field = "brushComponentIncludesBorder", .brushes = SculptComponent},
+    {.tag = "brushFalloff",
+     .field = "sculpt.brushFalloff",
+     .brushes = SculptCircle | SculptPattern},
     {.tag = "usesClay",
      .field = "sculpt.usesClay",
-     .tools = SculptToolBit(TerrainSculptTool::Sculpt)},
-    {.tag = "applyWithoutMoving", .field = "applyWithoutMovingSculpt"}};
+     .tools = SculptToolBit(TerrainSculptTool::Sculpt),
+     .brushes = SculptRound},
+    {.tag = "applyWithoutMoving", .field = "applyWithoutMovingSculpt"},
+    // 그림 설정의 차례는 UE FLandscapeEditorDetailCustomization_AlphaBrush와 같다.
+    {.tag = "brushTexture", .field = "brushTexture", .brushes = SculptAlpha | SculptPattern},
+    {.tag = "channel", .field = "brushImage.channel", .brushes = SculptAlpha | SculptPattern},
+    {.tag = "followsStroke", .field = "brushImage.followsStroke", .brushes = SculptAlpha},
+    {.tag = "usesWorldSpace", .field = "brushImage.usesWorldSpace", .brushes = SculptPattern},
+    {.tag = "scale", .field = "brushImage.scale", .brushes = SculptAttachedPattern},
+    {.tag = "rotation",
+     .field = "brushImage.rotation",
+     .brushes = SculptAlpha | SculptAttachedPattern},
+    {.tag = "panU", .field = "brushImage.panU", .brushes = SculptAttachedPattern},
+    {.tag = "panV", .field = "brushImage.panV", .brushes = SculptAttachedPattern},
+    {.tag = "origin", .field = "brushImage.origin", .brushes = SculptWorldPattern},
+    {.tag = "worldRotation", .field = "brushImage.worldRotation", .brushes = SculptWorldPattern},
+    {.tag = "centersOnOrigin",
+     .field = "brushImage.centersOnOrigin",
+     .brushes = SculptWorldPattern},
+    {.tag = "repeatSize", .field = "brushImage.repeatSize", .brushes = SculptWorldPattern}};
 
 constexpr SculptFieldRow SculptMaskFields[] = {
     {.tag = "usesRegion", .field = "sculpt.usesRegion"},
     {.tag = "invertsRegion", .field = "sculpt.invertsRegion"}};
 
-// makeCell(SculptCell)은 그 칸의 InspectorRowFactory를 준다. Default면 비어 있다.
+// tool과 brush의 bit가 모두 켜진 줄만 더한다. makeCell(SculptCell)은 그 칸의 InspectorRowFactory를
+// 준다. Default면 비어 있다.
 template <typename MakeCell>
 Result<void> AddSculptFields(editor::InspectorLayoutBuilder& layout, StringView category,
-                             TerrainSculptTool tool, Span<const SculptFieldRow> fields,
-                             const MakeCell& makeCell) noexcept {
+                             TerrainSculptTool tool, uint32 brush,
+                             Span<const SculptFieldRow> fields, const MakeCell& makeCell) noexcept {
     for (const SculptFieldRow& field : fields) {
-        if ((field.tools & SculptToolBit(tool)) == 0) {
+        if ((field.tools & SculptToolBit(tool)) == 0 || (field.brushes & brush) == 0) {
             continue;
         }
 
@@ -168,7 +246,17 @@ Result<void> TerrainPanelLayout::AddSculptRows(editor::InspectorLayoutBuilder& l
         added = layout.SortCategories(SculptCategoryOrder);
     }
 
-    if (added) {
+    // 쓸 수 있는 붓이 하나면 고를 것이 없다(UE GetBrushSelectorIsVisible).
+    if (added && TerrainBrushesOf(shape_.tool).Size() > 1) {
+        added = AddRow(layout, SculptEditorCategory,
+                       {.tag = "BrushKind",
+                        .name = Text(SculptKindText),
+                        .toolTip = Text(SculptKindTip),
+                        .make = &TerrainPanelLayout::MakeBrushKindCell});
+    }
+
+    const uint32 brush = SculptBrushBit(shape_.brush, shape_.isWorldPattern);
+    if (added && brush == SculptCircle) {
         added = AddRow(layout, SculptEditorCategory,
                        {.tag = "BrushShape",
                         .name = Text(SculptShapeText),
@@ -190,10 +278,11 @@ Result<void> TerrainPanelLayout::AddSculptRows(editor::InspectorLayoutBuilder& l
         return editor::InspectorRowFactory();
     };
     if (added) {
-        added = AddSculptFields(layout, SculptToolCategory, tool, SculptToolFields, makeCell);
+        added =
+            AddSculptFields(layout, SculptToolCategory, tool, brush, SculptToolFields, makeCell);
     }
 
-    if (added) {
+    if (added && (brush & SculptRound) != 0) {
         added = AddRow(layout, SculptBrushCategory,
                        {.tag = "BrushRadius",
                         .name = Text(SculptRadiusText),
@@ -206,17 +295,61 @@ Result<void> TerrainPanelLayout::AddSculptRows(editor::InspectorLayoutBuilder& l
     }
 
     if (added) {
-        added = AddSculptFields(layout, SculptBrushCategory, tool, SculptBrushFields, makeCell);
+        added =
+            AddSculptFields(layout, SculptBrushCategory, tool, brush, SculptBrushFields, makeCell);
     }
 
     if (added && shape_.hasRegion) {
-        added = AddSculptFields(layout, SculptMaskCategory, tool, SculptMaskFields, makeCell);
+        added =
+            AddSculptFields(layout, SculptMaskCategory, tool, brush, SculptMaskFields, makeCell);
     }
 
     return added;
 }
 
 // --- 칸
+
+TerrainPanelLayout::ElementResult
+TerrainPanelLayout::MakeBrushKindCell(Allocator& allocator) noexcept {
+    auto control = SharedPtr<ui::SegmentedControl>::TryMake(allocator, allocator, rowUi_.shaper);
+    if (!control) {
+        return ElementResult::Failure(control.Error());
+    }
+
+    ui::SegmentOption options[TerrainBrushKindCount];
+    const Span<const TerrainBrushKind> brushes = TerrainBrushesOf(shape_.tool);
+    for (usize index = 0; index < brushes.Size(); ++index) {
+        const SculptKindButton& button = SculptKindButtons[static_cast<usize>(brushes[index])];
+        ROCKS_ASSERT(button.kind == brushes[index]);
+        options[index].value = static_cast<uint64>(button.kind);
+        options[index].icon = ui::VectorImageKey::FromPath(button.icon);
+        options[index].toolTip = Text(button.toolTip);
+    }
+
+    if (auto made = control.Value()->Initialize(
+            {.options = Span<const ui::SegmentOption>(options, brushes.Size()),
+             .fontSize = rowUi_.fontSize});
+        !made) {
+        return ElementResult::Failure(made.Error());
+    }
+
+    const WeakPtr<TerrainPanelLayout> weak = WeakFromThis();
+    control.Value()->SetOnValueChanged(
+        ui::SegmentedControl::ValueHandler::CreateLambda([weak](uint64 value) noexcept {
+            const SharedPtr<TerrainPanelLayout> self = weak.Lock();
+            if (self && self->mode_ != nullptr) {
+                (void)self->mode_->SetBrushKind(static_cast<TerrainBrushKind>(value));
+            }
+        }));
+    return Keep(control.Value(),
+                Delegate<void(const TerrainToolSettings&)>::CreateLambda(
+                    [this, target = control.Value().Get()](const TerrainToolSettings&) noexcept {
+                        const uint64 value = static_cast<uint64>(mode_->BrushKind());
+                        if (!target->HasValue(value)) {
+                            LogSync(target->SetValues(Span<const uint64>(&value, 1)));
+                        }
+                    }));
+}
 
 TerrainPanelLayout::ElementResult
 TerrainPanelLayout::MakeBrushShapeCell(Allocator& allocator) noexcept {

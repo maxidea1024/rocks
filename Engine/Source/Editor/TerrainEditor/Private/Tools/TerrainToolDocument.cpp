@@ -239,6 +239,23 @@ Result<void> TerrainToolDocument::SetSculpt(const TerrainSculptValues& values,
                       }));
 }
 
+Result<void> TerrainToolDocument::SetBrushImage(const TerrainBrushImageValues& values,
+                                                StringView title) noexcept {
+    const TerrainBrushImageValues wanted = values.Clamped();
+    if (!wanted.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const StringView names[] = {"brushImage"};
+    return Change(names, title,
+                  Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+                      [&wanted](TerrainToolSettings& settings) noexcept {
+                          const bool isChanged = !(settings.brushImage == wanted);
+                          settings.brushImage = wanted;
+                          return isChanged;
+                      }));
+}
+
 Result<void> TerrainToolDocument::SetPlacement(const TerrainNewPlacement& placement) noexcept {
     const Vec3d& scale = placement.scale;
     if (!IsFiniteVector(placement.location) || !IsFiniteVector(scale) ||

@@ -91,6 +91,10 @@ bool TerrainEditMode::OnPress(editor::EditorViewportView& view,
         return true;
     }
 
+    hoverPixel_ = pointer.pixel;
+    hoverView_ = &view;
+    hover_ = ray;
+    TrackDirection(view);
     if (TerrainTool* tool = ActiveTool(); tool == nullptr) {
         BeginBrush(ray, pointer.modifiers.shift);
     } else if (const Optional<TerrainToolHit> hit = tool->Locate(*target_, ray);
@@ -98,9 +102,6 @@ bool TerrainEditMode::OnPress(editor::EditorViewportView& view,
         press_ = Press::Stroke;
     }
 
-    hoverPixel_ = pointer.pixel;
-    hoverView_ = &view;
-    hover_ = ray;
     RefreshBrush();
     view.RequestRedraw();
     return true;
@@ -128,6 +129,7 @@ void TerrainEditMode::OnDrag(editor::EditorViewportView& view,
     hoverPixel_ = pointer.pixel;
     hoverView_ = &view;
     hover_ = projection->PixelToRay(pointer.pixel);
+    TrackDirection(view);
     if (press_ == Press::Stroke) {
         stroke_->AddRay(*hover_);
     } else if (press_ == Press::Brush) {
@@ -146,7 +148,7 @@ void TerrainEditMode::OnDrag(editor::EditorViewportView& view,
 
 void TerrainEditMode::OnRelease(editor::EditorViewportView& view,
                                 const editor::EditorViewportPointer& pointer) noexcept {
-    // 끌기와 같은 길로 마지막 자리까지 적용한다. 원형 붓은 같은 자리에 또 적용할 수 있으므로 움직인
+    // 끌기와 같은 길로 마지막 자리까지 적용한다. 붓은 같은 자리에 또 적용할 수 있으므로 움직인
     // 때만 준다.
     const bool hasMoved = !hoverPixel_ || !(*hoverPixel_ == pointer.pixel);
     if (press_ == Press::Stroke || press_ == Press::Border ||
@@ -257,6 +259,12 @@ void TerrainEditMode::OnHover(editor::EditorViewportView& view,
     hoverView_ = &view;
     RefreshStale();
     RefreshHover(view);
+    if (pointer) {
+        TrackDirection(view);
+    } else {
+        direction_.ForgetPosition();
+    }
+
     RefreshBrush();
     if (wasShown || IsBrushShown()) {
         view.RequestRedraw();
@@ -267,6 +275,7 @@ void TerrainEditMode::ForgetHover() noexcept {
     hoverPixel_ = {};
     hover_ = {};
     hoverView_ = nullptr;
+    direction_.ForgetPosition();
 }
 
 void TerrainEditMode::RefreshHover(const editor::EditorViewportView& view) noexcept {
@@ -375,7 +384,7 @@ Result<void> TerrainEditMode::AppendElements(const editor::EditorViewportView& v
         return AppendFlattenPreview(elements);
     }
 
-    // 원형 붓은 지형 표시가 그린다.
+    // 높이를 고치는 도구의 붓은 지형 표시가 그린다.
     TerrainTool* tool = ActiveTool();
     return tool == nullptr || brushKeys_.IsEmpty()
                ? Result<void>::Success()

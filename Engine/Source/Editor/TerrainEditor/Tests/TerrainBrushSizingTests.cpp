@@ -47,6 +47,19 @@ TEST(TerrainBrushSizing_FalloffAndStrength) {
     CHECK(TerrainBrushSizing::Strength(0.03f, false) == TerrainBrushSizing::MinStrength);
 }
 
+TEST(TerrainBrushSizing_Rotation) {
+    CHECK(TerrainBrushSizing::Rotation(0.0f, true) == 10.0f);
+    CHECK(TerrainBrushSizing::Rotation(0.0f, false) == -10.0f);
+    CHECK(TerrainBrushSizing::Rotation(175.0f, true) == 180.0f);
+    CHECK(TerrainBrushSizing::Rotation(-175.0f, false) == -180.0f);
+    CHECK(TerrainBrushSizing::Rotation(180.0f, true) == 180.0f);
+    // 손으로 넣은 범위 밖의 값은 안쪽으로만 간다.
+    CHECK(TerrainBrushSizing::Rotation(300.0f, true) == 300.0f);
+    CHECK(TerrainBrushSizing::Rotation(300.0f, false) == 290.0f);
+    CHECK(TerrainBrushSizing::Rotation(-300.0f, false) == -300.0f);
+    CHECK(TerrainBrushSizing::Rotation(-300.0f, true) == -290.0f);
+}
+
 TEST(TerrainBrushSizing_ToolTable) {
     for (const TerrainToolMode mode : {TerrainToolMode::Manage, TerrainToolMode::Sculpt}) {
         const Span<const TerrainToolKind> tools = TerrainToolsOf(mode);
@@ -54,10 +67,24 @@ TEST(TerrainBrushSizing_ToolTable) {
         for (const TerrainToolKind kind : tools) {
             CHECK(TerrainToolModeOf(kind) == mode);
             CHECK(TerrainSculptToolOf(kind).HasValue() == (mode == TerrainToolMode::Sculpt));
+            // 처음 붓은 Circle이라 Sculpt 탭의 도구는 모두 그것을 쓸 수 있다.
+            const Span<const TerrainBrushKind> brushes = TerrainBrushesOf(kind);
+            CHECK(brushes.IsEmpty() == (mode == TerrainToolMode::Manage));
+            CHECK(brushes.IsEmpty() || brushes[0] == TerrainBrushKind::Circle);
         }
     }
 
     CHECK(*TerrainSculptToolOf(TerrainToolKind::Flatten) == TerrainSculptTool::Flatten);
+    CHECK(TerrainBrushesOf(TerrainToolKind::Sculpt).Size() == TerrainBrushKindCount);
+    CHECK(TerrainBrushesOf(TerrainToolKind::Erase).Size() == 1);
+    for (const TerrainToolKind kind :
+         {TerrainToolKind::Smooth, TerrainToolKind::Flatten, TerrainToolKind::Noise}) {
+        CHECK(TerrainBrushesOf(kind).Size() == 3);
+        for (const TerrainBrushKind brush : TerrainBrushesOf(kind)) {
+            CHECK(brush != TerrainBrushKind::Component);
+        }
+    }
+
     CHECK(TerrainSculptTitle(TerrainSculptTool::Noise) == StringView("Terrain Editing: Noise"));
 }
 

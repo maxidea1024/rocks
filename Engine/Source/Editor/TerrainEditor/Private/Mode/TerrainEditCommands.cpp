@@ -56,6 +56,17 @@ constexpr TerrainCommandRow TerrainCommandRows[] = {
      Loc("TerrainEditor.Commands.IncreaseBrushFalloff", "Increase Brush Falloff"),
      Loc("TerrainEditor.Commands.IncreaseBrushFalloffToolTip", "Increase the falloff of the brush"),
      {.key = input::Key::RightBracket, .shift = true, .control = true}},
+    // UE처럼 기본 키가 없다.
+    {TerrainDecreaseBrushRotationCommand,
+     Loc("TerrainEditor.Commands.DecreaseBrushRotation", "Decrease Alpha Brush Rotation"),
+     Loc("TerrainEditor.Commands.DecreaseBrushRotationToolTip",
+         "Decrease the rotation of the brush texture by a fixed increment"),
+     {}},
+    {TerrainIncreaseBrushRotationCommand,
+     Loc("TerrainEditor.Commands.IncreaseBrushRotation", "Increase Alpha Brush Rotation"),
+     Loc("TerrainEditor.Commands.IncreaseBrushRotationToolTip",
+         "Increase the rotation of the brush texture by a fixed increment"),
+     {}},
 };
 
 } // namespace

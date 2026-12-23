@@ -30,6 +30,10 @@ constexpr TextLiteral EditBlockLayerSplines =
 constexpr TextLiteral EditBlockLayerUnsupported = Loc(
     "TerrainEditor.Blocked.LayerUnsupported", "This layer's type doesn't support direct editing.");
 
+constexpr TextLiteral EditBlockNoBrushImage = Loc(
+    "TerrainEditor.Blocked.NoBrushImage",
+    "The brush has no usable texture. Choose a texture with source data in the brush settings.");
+
 constexpr TextLiteral NewNoticeFileSize =
     Loc("TerrainEditor.New.FileSizeChanged",
         "The heightmap file now has a different size, so the terrain size was chosen again. Check "
@@ -101,6 +105,8 @@ Text TerrainEditBlockText(TerrainEditBlock block) noexcept {
         return Text(EditBlockLayerSplines);
     case TerrainEditBlock::LayerUnsupported:
         return Text(EditBlockLayerUnsupported);
+    case TerrainEditBlock::NoBrushImage:
+        return Text(EditBlockNoBrushImage);
     case TerrainEditBlock::None:
         break;
     }

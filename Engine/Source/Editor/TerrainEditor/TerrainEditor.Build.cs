@@ -23,8 +23,9 @@ public sealed class TerrainEditor : EngineModuleRules
     // EditorBackend: the Transaction history, the structural step interface and the recorded subobject entry points. TerrainTools: the change
     // sink interface, the change records and the swap functions. Terrain: the component edit source and the merge requests. World: the
     // edit World whose components the records name. TerrainMaterial: whether a terrain material can show painted holes (stage TN5f2).
-    // MetaSchema: the reflected tool settings (stage TN6b2). Material: the new terrain material reference of those settings.
-    protected override string[] PublicDependencies => ["Core", "MetaSchema", "ObjectRuntime", "EditorBackend", "Material", "TerrainMaterial", "TerrainTools", "Terrain", "World"];
+    // MetaSchema: the reflected tool settings (stage TN6b2). Material: the new terrain material reference of those settings. Texture: their
+    // brush texture reference (section 8.9.4, stage TN7c3).
+    protected override string[] PublicDependencies => ["Core", "MetaSchema", "ObjectRuntime", "EditorBackend", "Material", "TerrainMaterial", "TerrainTools", "Terrain", "Texture", "World"];
 
     // Config: the merge processor reads the project setting TerrainSettings::updateEditLayersDuringInteractiveChanges from the World
     // settings context, and the tool preferences read and write the user layer. AssetDatabase: the paint layer and collision sources read
@@ -38,7 +39,8 @@ public sealed class TerrainEditor : EngineModuleRules
     // UiCore: the settings part of the mode panel and its elements. DesktopDialogs: choosing a height file (section 7.9.6, stage TN6b4).
     // LevelEditor: the edit modes the terrain mode registers with, and the viewport menu that gets the terrain view modes (section 7.9.7,
     // stage TN6b5). The module therefore starts after the level editor and shuts down before it. ReflectionText: the text of the sculpt
-    // settings in the user layer (section 8.9.3, stage TN7b1).
-    protected override string[] PrivateDependencies => ["Config", "AssetDatabase", "DesktopDialogs", "PhysicsAssets", "ModuleLoader", "EditorShellApi",
-        "EditorFramework", "EditorViewport", "Input", "Inspector", "LevelEditor", "Localization", "PlatformWindow", "ReflectionText", "Task", "ToolElements", "UiCore", "UiFramework"];
+    // settings in the user layer (section 8.9.3, stage TN7b1). AssetRuntime and TextureTools: reading the source pixels of the brush texture
+    // (section 8.9.4, stage TN7c3).
+    protected override string[] PrivateDependencies => ["Config", "AssetDatabase", "AssetRuntime", "DesktopDialogs", "PhysicsAssets", "ModuleLoader", "EditorShellApi",
+        "EditorFramework", "EditorViewport", "Input", "Inspector", "LevelEditor", "Localization", "PlatformWindow", "ReflectionText", "Task", "TextureTools", "ToolElements", "UiCore", "UiFramework"];
 }

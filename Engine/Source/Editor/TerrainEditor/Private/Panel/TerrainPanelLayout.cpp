@@ -36,12 +36,21 @@ constexpr TextLiteral PanelBrushCategoryText =
     Loc("TerrainEditor.Panel.Category.Brush", "Brush Settings");
 
 // 도구 설정의 모든 필드다. 보통 줄은 숨기고 배치가 차례를 정한다.
-constexpr StringView PanelFields[] = {"quadsPerSection", "sectionsPerComponent",
-                                      "componentCount",  "location",
-                                      "rotation",        "scale",
-                                      "material",        "heightmapFile",
-                                      "flipYAxis",       "brushComponentSize",
-                                      "sculpt",          "applyWithoutMovingSculpt"};
+constexpr StringView PanelFields[] = {"quadsPerSection",
+                                      "sectionsPerComponent",
+                                      "componentCount",
+                                      "location",
+                                      "rotation",
+                                      "scale",
+                                      "material",
+                                      "heightmapFile",
+                                      "flipYAxis",
+                                      "brushComponentSize",
+                                      "sculpt",
+                                      "applyWithoutMovingSculpt",
+                                      "brushComponentIncludesBorder",
+                                      "brushTexture",
+                                      "brushImage"};
 
 constexpr TextLiteral PanelSourceText = Loc("TerrainEditor.Panel.Source", "Source");
 constexpr TextLiteral PanelFileText = Loc("TerrainEditor.Panel.File", "Heightmap File");
@@ -366,6 +375,13 @@ TerrainPanelLayout::Shape TerrainPanelLayout::CurrentShape() const noexcept {
     Shape shape{.tool = mode_->Tool()};
     if (shape.tool != TerrainToolKind::New) {
         shape.hasRegion = TerrainSculptToolOf(shape.tool).HasValue() && mode_->HasSelectedRegion();
+        shape.brush = mode_->BrushKind();
+        if (shape.brush == TerrainBrushKind::Pattern) {
+            Read([&](const TerrainToolSettings& settings) noexcept {
+                shape.isWorldPattern = settings.brushImage.usesWorldSpace;
+            });
+        }
+
         return shape;
     }
 

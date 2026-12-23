@@ -26,6 +26,8 @@
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
 #include <TestSupport/Test.h>
+#include <Texture/Texture.generated.h>
+#include <Texture/Texture.h>
 #include <World/World.h>
 #include <World/WorldSubsystemCatalog.h>
 
@@ -224,6 +226,53 @@ struct ServiceTerrainScene {
         }
 
         material.Value()->friction = friction;
+        return static_cast<bool>(set.Save(id, scope.Value().Lock(), EditorSaveOptions{}));
+    }
+
+    // text에 회색(G8, 선형) 텍스처 패키지를 만들어 저장한다(열린 채 남는다). values는 행 우선이고
+    // size.x × size.y개다.
+    bool MakeTexture(StringView text, const AssetId& id, IntVec2 size,
+                     Span<const uint8> values) noexcept {
+        auto path = ParseLogicalPath(level.allocator, text);
+        {
+            auto scope = level.base.session.BeginWrite();
+            if (!path || !scope ||
+                !Packages().Create(path.Value(), GeneratedType<Texture2D>::Id(), id)) {
+                return false;
+            }
+        }
+
+        return WriteTexture(id, size, values);
+    }
+
+    // 열린 텍스처의 원본을 바꿔 저장한다(다시 가져온 것과 같다). 바뀜은 알리지 않는다.
+    bool WriteTexture(const AssetId& id, IntVec2 size, Span<const uint8> values) noexcept {
+        EditorPackageSet& set = Packages();
+        Array<uint8> bytes(level.allocator);
+        auto scope = level.base.session.BeginWrite();
+        auto asset = Representative(id);
+        if (!scope || !asset || !bytes.TryAppend(values)) {
+            return false;
+        }
+
+        auto bulk = set.StageBulk(id, Move(bytes));
+        auto writable = set.Registry().ResolveForWrite<Texture2D>(set.Access(), asset.Value());
+        if (!bulk || !writable) {
+            return false;
+        }
+
+        auto texture = writable.Value().Get();
+        if (!texture) {
+            return false;
+        }
+
+        texture.Value()->srgb = 0;
+        TextureSource& source = texture.Value()->source;
+        source.format = TextureSourceFormat::G8;
+        source.sizeX = static_cast<uint32>(size.x);
+        source.sizeY = static_cast<uint32>(size.y);
+        source.numSlices = 1;
+        source.bulk = bulk.Value();
         return static_cast<bool>(set.Save(id, scope.Value().Lock(), EditorSaveOptions{}));
     }
 

@@ -4,6 +4,7 @@
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 #include <TerrainEditor/Tools/TerrainEditorControlType.h>
+#include <TerrainTools/Brush/TerrainBrushImageValues.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
 
 namespace rocks {
@@ -18,7 +19,8 @@ ROCKS_STRUCT(Settings(Branch = "Editor", Section = "TerrainEditor"), DisplayName
 struct TerrainEditorUserSettings {
     ROCKS_GENERATED_BODY()
 
-    explicit TerrainEditorUserSettings(Allocator& allocator) noexcept : material(allocator) {
+    explicit TerrainEditorUserSettings(Allocator& allocator) noexcept
+        : material(allocator), brushTexture(allocator) {
     }
 
     // 지형 도구를 쓸 때 Ctrl을 어떻게 보는가다.
@@ -33,6 +35,16 @@ struct TerrainEditorUserSettings {
 
     // component 붓의 한 변 칸 수다(범위 밖 값은 읽을 때 자른다).
     ROCKS_PROPERTY(UserConfig) int32 brushComponentSize = 1;
+
+    // component 붓이 바깥 정점 줄까지 고친다.
+    ROCKS_PROPERTY(UserConfig) bool brushComponentIncludesBorder = true;
+
+    // Alpha와 Pattern 붓이 쓰는 텍스처의 패키지 경로다. 비면
+    // TerrainToolSettings::DefaultBrushTexture를 쓴다.
+    ROCKS_PROPERTY(UserConfig) String brushTexture;
+
+    // Alpha와 Pattern 붓이 그림을 놓는 값이다(범위 밖 값은 읽을 때 자른다).
+    ROCKS_PROPERTY(UserConfig) TerrainBrushImageValues brushImage;
 
     // Sculpt 도구들의 값이다(범위 밖 값은 읽을 때 자른다).
     ROCKS_PROPERTY(UserConfig) TerrainSculptValues sculpt;

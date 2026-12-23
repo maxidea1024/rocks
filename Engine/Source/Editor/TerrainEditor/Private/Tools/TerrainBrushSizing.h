@@ -2,7 +2,7 @@
 
 namespace rocks {
 
-// 키 한 번, 끌기 한 걸음이 원형 붓의 값을 바꾸는 계산이다(Docs/Design/Terrain 8.9.3절 — UE
+// 키 한 번, 끌기 한 걸음이 붓의 값을 바꾸는 계산이다(Docs/Design/Terrain 8.9.3절 — UE
 // FEdModeLandscape::ChangeBrushSize, ChangeBrushFalloff, ChangeBrushStrength). 5 %씩 바꾸고, 그것이
 // 너무 작으면 정한 양만큼 바꾼다. 값만 다루고 설정은 TerrainToolDocument가 바꾼다.
 //
@@ -19,6 +19,9 @@ struct TerrainBrushSizing {
     static float Falloff(float falloff, bool increases) noexcept;
     // 적어도 0.05 바꾸고 MinStrength와 TerrainSculptValues::MaxStrength 사이로 자른다.
     static float Strength(float strength, bool increases) noexcept;
+    // 붓 그림의 각도(도)를 10도 바꾸고 -180과 180 사이로 자른다(UE ChangeAlphaBrushRotation). 이미
+    // 그 밖인 값은 안쪽으로 갈 때만 바뀐다.
+    static float Rotation(float degrees, bool increases) noexcept;
 };
 
 } // namespace rocks

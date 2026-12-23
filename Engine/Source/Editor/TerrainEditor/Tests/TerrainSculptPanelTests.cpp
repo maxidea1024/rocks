@@ -1,10 +1,13 @@
-// 지형 패널의 Sculpt 탭 시험이다(Docs/Design/Terrain 8.9.3절 TN7b2 — 에디터 데이터 빌드): 탭과 도구
-// 막대, 도구마다 보이는 줄, 감쇠 모양 단추, 붓 크기 칸의 범위와 undo, 선택 영역의 줄.
+// 지형 패널의 Sculpt 탭 시험이다(Docs/Design/Terrain 8.9.3절, 8.9.4절 — 에디터 데이터 빌드): 탭과
+// 도구 막대, 도구와 붓마다 보이는 줄, 붓 종류와 감쇠 모양 단추, 붓 크기 칸의 범위와 undo, 선택
+// 영역의 줄.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Terrain/World/TerrainSelection.h>
+#include <TerrainTools/Brush/TerrainBrushImageValues.h>
+#include <TerrainTools/Brush/TerrainBrushKind.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/ToolBars/ToolBar.h>
@@ -110,12 +113,14 @@ TEST(TerrainSculptPanel_RowsFollowTool) {
     REQUIRE(scene.StartSculpt(env));
     TerrainEditMode& mode = *scene.Mode();
     REQUIRE(scene.Rows().RootCount() == 3);
-    CHECK(scene.HasCategory(0, "Terrain Editor", {{"BrushShape"}}));
+    CHECK(scene.HasCategory(0, "Terrain Editor", {{"BrushKind", "BrushShape"}}));
     CHECK(scene.HasCategory(1, "Tool Settings", {{"strength"}}));
     CHECK(scene.HasCategory(2, "Brush Settings",
                             {{"BrushRadius", "brushFalloff", "usesClay", "applyWithoutMoving"}}));
 
     REQUIRE(mode.SetTool(TerrainToolKind::Erase) && scene.Update());
+    // 붓이 하나뿐이면 고르는 줄이 없다.
+    CHECK(scene.HasCategory(0, "Terrain Editor", {{"BrushShape"}}));
     CHECK(scene.HasCategory(1, "Tool Settings", {{"strength"}}));
     CHECK(scene.HasCategory(2, "Brush Settings",
                             {{"BrushRadius", "brushFalloff", "applyWithoutMoving"}}));
@@ -142,6 +147,71 @@ TEST(TerrainSculptPanel_RowsFollowTool) {
 
     REQUIRE(mode.SetTool(TerrainToolKind::Noise) && scene.Update());
     CHECK(scene.HasCategory(1, "Tool Settings", {{"strength", "noiseMode", "noiseScale"}}));
+}
+
+TEST(TerrainSculptPanel_RowsFollowBrush) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SculptPanelScene scene(env);
+    REQUIRE(scene.StartSculpt(env));
+    TerrainEditMode& mode = *scene.Mode();
+    REQUIRE(mode.SetBrushKind(TerrainBrushKind::Alpha) && scene.Update());
+    CHECK(scene.HasCategory(0, "Terrain Editor", {{"BrushKind"}}));
+    CHECK(scene.HasCategory(1, "Tool Settings", {{"strength"}}));
+    CHECK(scene.HasCategory(2, "Brush Settings",
+                            {{"BrushRadius", "usesClay", "applyWithoutMoving", "brushTexture",
+                              "channel", "followsStroke", "rotation"}}));
+
+    REQUIRE(mode.SetBrushKind(TerrainBrushKind::Pattern) && scene.Update());
+    CHECK(scene.HasCategory(0, "Terrain Editor", {{"BrushKind"}}));
+    CHECK(scene.HasCategory(
+        2, "Brush Settings",
+        {{"BrushRadius", "brushFalloff", "usesClay", "applyWithoutMoving", "brushTexture",
+          "channel", "usesWorldSpace", "scale", "rotation", "panU", "panV"}}));
+
+    // World 자리로 바꾸면 자리 줄만 바뀐다.
+    TerrainBrushImageValues image;
+    image.usesWorldSpace = true;
+    REQUIRE(mode.Settings().SetBrushImage(image, "Test") && scene.Update());
+    CHECK(scene.HasCategory(2, "Brush Settings",
+                            {{"BrushRadius", "brushFalloff", "usesClay", "applyWithoutMoving",
+                              "brushTexture", "channel", "usesWorldSpace", "origin",
+                              "worldRotation", "centersOnOrigin", "repeatSize"}}));
+
+    REQUIRE(mode.SetBrushKind(TerrainBrushKind::Component) && scene.Update());
+    CHECK(scene.HasCategory(0, "Terrain Editor", {{"BrushKind"}}));
+    CHECK(scene.HasCategory(2, "Brush Settings",
+                            {{"brushComponentSize", "includesBorder", "applyWithoutMoving"}}));
+
+    // 점토는 Sculpt 도구만 쓴다.
+    REQUIRE(mode.SetTool(TerrainToolKind::Smooth) && mode.SetBrushKind(TerrainBrushKind::Alpha) &&
+            scene.Update());
+    CHECK(scene.HasCategory(2, "Brush Settings",
+                            {{"BrushRadius", "applyWithoutMoving", "brushTexture", "channel",
+                              "followsStroke", "rotation"}}));
+}
+
+TEST(TerrainSculptPanel_BrushKindButtons) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SculptPanelScene scene(env);
+    REQUIRE(scene.StartSculpt(env));
+    TerrainEditMode& mode = *scene.Mode();
+    const SharedPtr<ui::Element> cell = scene.MakeCell("BrushKind");
+    auto* kinds = Part<ui::SegmentedControl>(cell);
+    REQUIRE(kinds != nullptr && kinds->SegmentCount() == TerrainBrushKindCount);
+    CHECK(kinds->HasValue(static_cast<uint64>(TerrainBrushKind::Circle)));
+    PressElement(*kinds->Segment(static_cast<usize>(TerrainBrushKind::Component)));
+    CHECK(mode.BrushKind() == TerrainBrushKind::Component);
+    // 붓 종류는 저장하지 않는 값이라 undo가 없다.
+    CHECK(scene.SettingsUndo() == 0);
+
+    // 도구마다 쓸 수 있는 붓만 있다.
+    REQUIRE(mode.SetTool(TerrainToolKind::Smooth) && scene.Update());
+    const SharedPtr<ui::Element> smooth = scene.MakeCell("BrushKind");
+    kinds = Part<ui::SegmentedControl>(smooth);
+    REQUIRE(kinds != nullptr && kinds->SegmentCount() == TerrainBrushKindCount - 1);
+    CHECK(kinds->HasValue(static_cast<uint64>(TerrainBrushKind::Circle)));
 }
 
 // 선택 영역이 있을 때만 mask 줄이 보인다.

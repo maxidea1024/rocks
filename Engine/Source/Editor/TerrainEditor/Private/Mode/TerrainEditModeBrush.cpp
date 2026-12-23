@@ -1,5 +1,5 @@
-// 지형 편집 모드의 붓: 표시, 원형 붓의 누름, 크기와 감쇠와 세기
-// 바꾸기(Docs/Design/Terrain 7.9.4절과 8.9.3절).
+// 지형 편집 모드의 붓: 종류, 표시, 높이를 고치는 도구의 누름, 붓 값 바꾸기(Docs/Design/Terrain
+// 7.9.4절, 8.9.3절, 8.9.4절).
 #include "TerrainEditMode.h"
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -18,9 +18,12 @@
 #include <EditorViewport/EditorViewportProjection.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
+#include <TerrainEditor/TerrainEditorWorldService.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <TerrainTools/Display/TerrainWorldDisplay.h>
+#include <TerrainTools/World/TerrainBrushSpace.h>
 #include <TerrainTools/World/TerrainComponentOps.h>
+#include <UiFramework/Application/Application.h>
 
 namespace rocks {
 
@@ -30,11 +33,79 @@ namespace {
 constexpr StringView BrushSizeTitle("Change Brush Size");
 constexpr StringView BrushFalloffTitle("Change Brush Falloff");
 constexpr StringView BrushStrengthTitle("Change Brush Strength");
+constexpr StringView BrushRotationTitle("Change Brush Rotation");
 constexpr StringView BrushSizingTitle("Change Brush Size And Falloff");
 
 } // namespace
 
-// --- 원형 붓의 누름
+// --- 붓 종류
+
+bool TerrainEditMode::SetBrushKind(TerrainBrushKind kind) noexcept {
+    bool isValid = false;
+    for (const TerrainBrushKind one : TerrainBrushesOf(kind_)) {
+        isValid = isValid || one == kind;
+    }
+
+    if (!isValid || kind == BrushKind()) {
+        return isValid;
+    }
+
+    FinishPress();
+    ClearBrush();
+    brushKinds_[static_cast<usize>(kind_)] = kind;
+    direction_.ForgetPosition();
+    RefreshBrush();
+    modes_.RequestUpdate();
+    return true;
+}
+
+bool TerrainEditMode::UsesBrushFalloff() const noexcept {
+    const TerrainBrushKind brush = BrushKind();
+    return IsSculpting() &&
+           (brush == TerrainBrushKind::Circle || brush == TerrainBrushKind::Pattern);
+}
+
+bool TerrainEditMode::CanRotateBrush() const noexcept {
+    const TerrainBrushKind brush = BrushKind();
+    if (brush != TerrainBrushKind::Pattern) {
+        return brush == TerrainBrushKind::Alpha;
+    }
+
+    // World 자리의 Pattern은 다른 각도를 쓴다.
+    const Optional<TerrainToolPreferences::Values> values = ReadValues();
+    return values && !values->brushImage.usesWorldSpace;
+}
+
+SharedPtr<const TerrainBrushImage>
+TerrainEditMode::BrushImage(const TerrainToolPreferences::Values& values) const noexcept {
+    return TerrainStrokeBrush::UsesImage(BrushKind())
+               ? service_.BrushImages().Find(values.brushTexture, values.brushImage.channel)
+               : SharedPtr<const TerrainBrushImage>();
+}
+
+TerrainStrokeBrush
+TerrainEditMode::MakeBrush(const TerrainToolPreferences::Values& values) const noexcept {
+    TerrainStrokeBrush brush;
+    brush.kind = BrushKind();
+    brush.image = BrushImage(values);
+    brush.imageValues = values.brushImage;
+    brush.strokeAngle = direction_.Angle();
+    brush.componentSize = values.brushComponentSize;
+    brush.includesBorder = values.brushComponentIncludesBorder;
+    return brush;
+}
+
+void TerrainEditMode::TrackDirection(const editor::EditorViewportView& view) noexcept {
+    const ui::Application* app =
+        BrushKind() == TerrainBrushKind::Alpha && hover_ ? ui::Application::Find(view) : nullptr;
+    const Optional<TerrainToolHit> hit =
+        app != nullptr ? target_->HitSurface(*hover_) : Optional<TerrainToolHit>();
+    if (hit) {
+        direction_.Move(hit->position, app->ReadClock());
+    }
+}
+
+// --- 높이를 고치는 도구의 누름
 
 void TerrainEditMode::BeginBrush(const Ray<double>& ray, bool isShift) noexcept {
     const Optional<TerrainSculptTool> tool = TerrainSculptToolOf(kind_);
@@ -42,7 +113,7 @@ void TerrainEditMode::BeginBrush(const Ray<double>& ray, bool isShift) noexcept 
     const Optional<TerrainToolPreferences::Values> values =
         hit ? ReadValues() : Optional<TerrainToolPreferences::Values>();
     if (!tool || !values ||
-        !brush_->Begin(*tool, *hit, isShift, values->sculpt, TerrainStrokeBrush{})) {
+        !brush_->Begin(*tool, *hit, isShift, values->sculpt, MakeBrush(*values))) {
         return;
     }
 
@@ -53,7 +124,7 @@ void TerrainEditMode::BeginBrush(const Ray<double>& ray, bool isShift) noexcept 
 void TerrainEditMode::UpdateBrushValues() noexcept {
     // 읽지 못하면(Error 로그) 앞 값으로 이어 간다.
     if (const Optional<TerrainToolPreferences::Values> values = ReadValues()) {
-        brush_->SetValues(values->sculpt, TerrainStrokeBrush{});
+        brush_->SetValues(values->sculpt, MakeBrush(*values));
         appliesWithoutMoving_ = values->applyWithoutMovingSculpt;
     }
 }
@@ -75,14 +146,14 @@ bool TerrainEditMode::IsPressStopped() const noexcept {
     return false;
 }
 
-// --- 크기, 감쇠, 세기
+// --- 크기, 감쇠, 세기, 각도
 
 int32 TerrainEditMode::BrushSize() const noexcept {
     const Optional<TerrainToolPreferences::Values> values = ReadValues();
     return values ? values->brushComponentSize : TerrainToolSettings::MinBrushComponentSize;
 }
 
-// 아래 셋은 실패를 문서가 로그로 남긴다. 끝에 닿은 채 누르고 있는 key는 같은 값이라 기록이 없다.
+// 아래 넷은 실패를 문서가 로그로 남긴다. 끝에 닿은 채 누르고 있는 key는 같은 값이라 기록이 없다.
 // 바뀌면 문서의 알림이 붓을 다시 보게 한다.
 
 void TerrainEditMode::StepBrushSize(int32 step) noexcept {
@@ -91,12 +162,12 @@ void TerrainEditMode::StepBrushSize(int32 step) noexcept {
         return;
     }
 
-    if (!IsSculpting()) {
+    if (!IsSculpting() || BrushKind() == TerrainBrushKind::Component) {
         const int32 next = math::Clamp(values->brushComponentSize + step,
                                        TerrainToolSettings::MinBrushComponentSize,
                                        TerrainToolSettings::MaxBrushComponentSize);
-        if (next != values->brushComponentSize) {
-            (void)document_->SetBrushComponentSize(next);
+        if (next != values->brushComponentSize && document_->SetBrushComponentSize(next)) {
+            RefreshBrush();
         }
 
         return;
@@ -110,7 +181,7 @@ void TerrainEditMode::StepBrushSize(int32 step) noexcept {
 
 void TerrainEditMode::StepBrushFalloff(int32 step) noexcept {
     const Optional<TerrainToolPreferences::Values> values = ReadValues();
-    if (!values || step == 0 || !IsSculpting()) {
+    if (!values || step == 0 || !UsesBrushFalloff()) {
         return;
     }
 
@@ -128,6 +199,19 @@ void TerrainEditMode::StepBrushStrength(int32 step) noexcept {
     TerrainSculptValues sculpt = values->sculpt;
     sculpt.strength = TerrainBrushSizing::Strength(sculpt.strength, step > 0);
     SetSculptValues(*values, sculpt, BrushStrengthTitle);
+}
+
+void TerrainEditMode::StepBrushRotation(int32 step) noexcept {
+    const Optional<TerrainToolPreferences::Values> values = ReadValues();
+    if (!values || step == 0 || !CanRotateBrush()) {
+        return;
+    }
+
+    TerrainBrushImageValues image = values->brushImage;
+    image.rotation = TerrainBrushSizing::Rotation(image.rotation, step > 0);
+    if (!(image == values->brushImage) && document_->SetBrushImage(image, BrushRotationTitle)) {
+        RefreshBrush();
+    }
 }
 
 void TerrainEditMode::SetSculptValues(const TerrainToolPreferences::Values& now,
@@ -213,7 +297,7 @@ void TerrainEditMode::ShowToolDisplay(const TerrainToolPreferences::Values* valu
 }
 
 void TerrainEditMode::ClearBrush() noexcept {
-    isCircleShown_ = false;
+    isRoundShown_ = false;
     brushKeys_.Clear();
     brushComponents_.Clear();
     if (TerrainWorldDisplay* display = target_->Display(); display != nullptr) {
@@ -223,7 +307,7 @@ void TerrainEditMode::ClearBrush() noexcept {
 
 void TerrainEditMode::RefreshBrush() noexcept {
     if (IsSculpting()) {
-        RefreshCircleBrush();
+        RefreshSculptBrush();
         return;
     }
 
@@ -246,7 +330,7 @@ void TerrainEditMode::RefreshBrush() noexcept {
     }
 }
 
-void TerrainEditMode::RefreshCircleBrush() noexcept {
+void TerrainEditMode::RefreshSculptBrush() noexcept {
     const Optional<TerrainToolPreferences::Values> values = ReadValues();
     if (!values) {
         ClearBrush();
@@ -256,37 +340,92 @@ void TerrainEditMode::RefreshCircleBrush() noexcept {
     // 영역 설정은 붓이 지형 밖에 있어도 바로 보인다.
     ShowToolDisplay(&*values);
     TerrainWorldDisplay* display = target_->Display();
-    const double spacing = target_->VertexSpacing();
     const Optional<TerrainToolHit> hit = hover_ && display != nullptr && modes_.CanEdit()
                                              ? target_->HitSurface(*hover_)
                                              : Optional<TerrainToolHit>();
-    if (!hit || !(spacing > 0.0)) {
+    if (!hit || !(target_->VertexSpacing() > 0.0)) {
         ClearBrush();
         return;
     }
 
     NoteFlattenHover(*hit);
-    const TerrainSculptValues& sculpt = values->sculpt;
-    const TerrainBrushDisplay brush{
-        .center = Vec2(static_cast<float>(hit->position.x), static_cast<float>(hit->position.y)),
-        .radius = static_cast<float>(static_cast<double>(sculpt.brushRadius) / spacing),
-        .falloff = sculpt.brushFalloff,
-        .shape = sculpt.brushShape,
-        .canPaint = Block() == TerrainEditBlock::None};
-    if (auto shown = display->SetBrush(target_->TerrainGuid(), brush); !shown) {
+    const bool canPaint = Block() == TerrainEditBlock::None;
+    auto shown = Result<void>::Success();
+    if (BrushKind() == TerrainBrushKind::Component) {
+        shown = FindBrushKeys(*hit, values->brushComponentSize);
+        if (shown) {
+            shown = ShowBrushKeys(canPaint);
+        }
+    } else {
+        shown = ShowRoundBrush(*hit, *values, canPaint);
+    }
+
+    if (!shown) {
         Log::Error(LogTerrainEditor, "The terrain brush could not be shown: {Error}",
                    ErrorCodeName(shown.Error()));
         ClearBrush();
-        return;
+    }
+}
+
+Result<void> TerrainEditMode::ShowRoundBrush(const TerrainToolHit& hit,
+                                             const TerrainToolPreferences::Values& values,
+                                             bool canPaint) noexcept {
+    const TerrainSculptValues& sculpt = values.sculpt;
+    const double radius = static_cast<double>(sculpt.brushRadius) / target_->VertexSpacing();
+    TerrainBrushDisplay shown;
+    shown.center = Vec2(static_cast<float>(hit.position.x), static_cast<float>(hit.position.y));
+    shown.radius = static_cast<float>(radius);
+    shown.falloff = sculpt.brushFalloff;
+    shown.shape = sculpt.brushShape;
+    shown.canPaint = canPaint;
+    const TerrainStrokeBrush brush = MakeBrush(values);
+    if (brush.kind == TerrainBrushKind::Alpha) {
+        shown.falloff = 0.0f;
+    } else if (brush.kind == TerrainBrushKind::Pattern) {
+        shown.shape = TerrainBrushShape::Smooth;
     }
 
-    isCircleShown_ = true;
+    if (brush.image) {
+        const Optional<TerrainBrushSpace> space =
+            TerrainBrushSpace::Of(*target_->Subsystem(), target_->TerrainGuid());
+        if (!space) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        auto placed = brush.PlaceImage(hit.position, shown.radius, *space);
+        if (!placed) {
+            return Result<void>::Failure(placed.Error());
+        }
+
+        shown.image = brush.image;
+        shown.placement = placed.Value();
+    }
+
+    auto set = target_->Display()->SetBrush(target_->TerrainGuid(), shown);
+    isRoundShown_ = set.IsOk();
+    return set;
 }
 
 Result<void> TerrainEditMode::ShowBrush(const TerrainTool& tool,
                                         const TerrainToolHit& hit) noexcept {
+    if (auto found = FindBrushKeys(hit, BrushSize()); !found) {
+        return found;
+    }
+
+    if (tool.ShowsBrushComponents()) {
+        return ShowBrushKeys(true);
+    }
+
+    if (TerrainWorldDisplay* display = target_->Display(); display != nullptr) {
+        display->ClearBrush();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TerrainEditMode::FindBrushKeys(const TerrainToolHit& hit, int32 size) noexcept {
     const IntRect rect =
-        TerrainComponentBrushKeys(hit.position, target_->ComponentSizeQuads(), BrushSize());
+        TerrainComponentBrushKeys(hit.position, target_->ComponentSizeQuads(), size);
     brushKeys_.Clear();
     for (int32 y = rect.min.y; y < rect.max.y; ++y) {
         for (int32 x = rect.min.x; x < rect.max.x; ++x) {
@@ -296,13 +435,12 @@ Result<void> TerrainEditMode::ShowBrush(const TerrainTool& tool,
         }
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> TerrainEditMode::ShowBrushKeys(bool canPaint) noexcept {
     TerrainWorldDisplay* display = target_->Display();
     if (display == nullptr) {
-        return Result<void>::Success();
-    }
-
-    if (!tool.ShowsBrushComponents()) {
-        display->ClearBrush();
         return Result<void>::Success();
     }
 
@@ -310,7 +448,7 @@ Result<void> TerrainEditMode::ShowBrush(const TerrainTool& tool,
         return found;
     }
 
-    return display->SetComponentBrush(target_->TerrainGuid(), brushComponents_.View(), true);
+    return display->SetComponentBrush(target_->TerrainGuid(), brushComponents_.View(), canPaint);
 }
 
 } // namespace rocks

@@ -1,16 +1,20 @@
 // 지형 편집 모드의 도구 설정 시험이다(Docs/Design/Terrain 7.9.4절 TN6b2 — 에디터 데이터 빌드):
 // 설정 문서(처음 값·두 번 시작·붓 크기 자르기와 undo·redo·같은 값은 기록 없음·새 지형 자리의 상한과
 // 거부·끌기 하나가 undo 하나·취소·Sculpt 값의 자르기와 거부), 사용자 층 저장(왕복·쓰지 않은 값·범위
-// 밖 붓·프로젝트 기본 머티리얼·없는 경로 Warning·사용자 폴더 없음·문맥 없음), Ctrl 규칙.
+// 밖 붓·프로젝트 기본 머티리얼·붓 그림과 텍스처·없는 경로 Warning·사용자 폴더 없음·문맥 없음),
+// 기본 붓 텍스처의 id, Ctrl 규칙.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
 #include "../Private/Tools/TerrainToolPreferences.h"
+#include "TerrainEditorServiceTestSupport.h"
 #include "TerrainEditorTestSupport.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/PackageReader.h>
+#include <Base/InitializerList.h>
 #include <Config/ConfigContext.h>
 #include <Config/UserConfig.h>
 #include <Core/Containers/Array.h>
@@ -37,6 +41,8 @@
 #include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <TestSupport/Test.h>
+#include <Texture/Texture.generated.h>
+#include <Texture/Texture.h>
 #include <World/World.h>
 
 namespace rocks::test::terrain_editor::tool_settings_tests_file {
@@ -57,6 +63,10 @@ constexpr StringView ToolTestGroundPath = "/Game/Materials/Ground";
 constexpr AssetId ToolTestGroundId{Guid{0x746f6f6c67726f75ull, 1}};
 constexpr StringView ToolTestCliffPath = "/Game/Materials/Cliff";
 constexpr AssetId ToolTestCliffId{Guid{0x746f6f6c636c6966ull, 1}};
+constexpr StringView ToolTestStampPath = "/Game/Brushes/Stamp";
+constexpr AssetId ToolTestStampId{Guid{0x746f6f6c7374616dull, 1}};
+// 저장소의 기본 붓 텍스처다(Engine 폴더 아래).
+constexpr StringView ToolTestDefaultBrush = "Content/Editor/Terrain/T_TerrainBrush.rasset";
 
 bool RegisterToolTestTypes(ModuleRegistration& modules) noexcept {
     return RegisterWorldTypes(modules).IsOk() && RegisterPhysicsAssetsTypes(modules).IsOk() &&
@@ -121,10 +131,13 @@ struct ToolPreferencesScene {
     }
 
     bool MakeMaterial(StringView text, const AssetId& id) noexcept {
+        return MakeAsset(text, GeneratedType<Material>::Id(), id);
+    }
+
+    bool MakeAsset(StringView text, TypeId type, const AssetId& id) noexcept {
         auto path = ParseLogicalPath(assets.allocator, text);
         auto scope = assets.session.BeginWrite();
-        return path && scope &&
-               assets.session.Packages().Create(path.Value(), GeneratedType<Material>::Id(), id) &&
+        return path && scope && assets.session.Packages().Create(path.Value(), type, id) &&
                assets.session.Packages().Save(id, scope.Value().Lock(), EditorSaveOptions{});
     }
 
@@ -541,6 +554,80 @@ TEST(TerrainToolSettings_PreferencesKeepSculptValues) {
     REQUIRE(scene.Assign("Editor.TerrainEditor.sculpt.flattenHeight", "nan"));
     CHECK(reloaded.Load().sculpt == TerrainSculptValues{});
     CHECK(scene.Warnings() == 1 && scene.Errors() == 0);
+}
+
+// 붓 그림 값은 struct 하나로, 텍스처는 경로로 저장된다. 기본 텍스처는 비워 둔다.
+TEST(TerrainToolSettings_PreferencesKeepBrushImage) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ToolPreferencesScene scene(env);
+    REQUIRE(scene.ready);
+    REQUIRE(scene.MakeAsset(ToolTestStampPath, GeneratedType<Texture2D>::Id(), ToolTestStampId));
+    TerrainToolPreferences preferences = scene.Preferences();
+    TerrainToolPreferences::Values values = preferences.Load();
+    CHECK(values.brushTexture == TerrainToolSettings::DefaultBrushTexture);
+    CHECK(values.brushComponentIncludesBorder && values.brushImage == TerrainBrushImageValues{});
+    values.brushTexture = ToolTestStampId;
+    values.brushComponentIncludesBorder = false;
+    values.brushImage.channel = TerrainImageChannel::Alpha;
+    values.brushImage.followsStroke = false;
+    values.brushImage.usesWorldSpace = true;
+    values.brushImage.scale = 0.125f;
+    values.brushImage.rotation = -30.5f;
+    values.brushImage.panU = 0.25f;
+    values.brushImage.origin = Vec2d(-1234.5, 99.0);
+    values.brushImage.repeatSize = 800.0f;
+    REQUIRE(preferences.Save(values));
+    const String saved = scene.UserFile();
+    CHECK(saved.View().Contains(ToolTestStampPath));
+
+    REQUIRE(scene.MakeConfig(env.allocator, true));
+    REQUIRE(config::AddUserFileText(*scene.config, config::UserChangeTag, "Editor", "<saved>",
+                                    saved.View()));
+    REQUIRE(scene.config->Sync());
+    TerrainToolPreferences reloaded = scene.Preferences();
+    CHECK((reloaded.Load() == values));
+
+    // 비운 텍스처와 기본 텍스처는 같은 글로 저장되고, 다음에는 기본 텍스처다.
+    for (const AssetId& texture : {AssetId{}, TerrainToolSettings::DefaultBrushTexture}) {
+        values.brushTexture = texture;
+        REQUIRE(reloaded.Save(values));
+        CHECK(!scene.UserFile().View().Contains(ToolTestStampPath));
+        CHECK(reloaded.Load().brushTexture == TerrainToolSettings::DefaultBrushTexture);
+        values.brushTexture = ToolTestStampId;
+        REQUIRE(reloaded.Save(values));
+    }
+
+    CHECK(scene.Warnings() == 0);
+
+    // 없는 텍스처는 알리고 비운다. 유한하지 않은 값이 있으면 그 묶음만 기본값이다.
+    REQUIRE(scene.Assign("Editor.TerrainEditor.brushTexture", "/Game/Brushes/Missing"));
+    CHECK(reloaded.Load().brushTexture.IsNull());
+    CHECK(scene.Warnings() == 1);
+    REQUIRE(scene.Assign("Editor.TerrainEditor.brushTexture", ToolTestStampPath));
+    REQUIRE(scene.Assign("Editor.TerrainEditor.sculpt.smoothRadius", "9"));
+    REQUIRE(scene.Assign("Editor.TerrainEditor.brushImage.scale", "50"));
+    CHECK(reloaded.Load().brushImage.scale == TerrainBrushImageValues::MaxScale);
+    CHECK(scene.Warnings() == 1);
+    REQUIRE(scene.Assign("Editor.TerrainEditor.brushImage.panV", "nan"));
+    const TerrainToolPreferences::Values checked = reloaded.Load();
+    CHECK(checked.brushImage == TerrainBrushImageValues{});
+    CHECK(checked.sculpt.smoothRadius == 9 && checked.brushTexture == ToolTestStampId);
+    CHECK(scene.Warnings() == 2 && scene.Errors() == 0);
+}
+
+// 상수의 id가 저장소의 엔진 텍스처를 가리킨다(다시 만들기: Engine/SourceArt/Editor/Terrain/
+// import_terrain_editor.sh).
+TEST(TerrainToolSettings_DefaultBrushTextureAsset) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Array<uint8> bytes(env.allocator);
+    REQUIRE(service_support::ServiceReadEngineFile(ToolTestDefaultBrush, env.allocator, bytes));
+    PackageReadOptions options;
+    options.expectedKind = PackageKind::Editor;
+    auto contents = ReadPackage(env.allocator, bytes.View(), options);
+    REQUIRE(contents);
+    CHECK(contents.Value().header.assetId == TerrainToolSettings::DefaultBrushTexture);
 }
 
 TEST(TerrainToolSettings_PreferencesCheckStoredValues) {

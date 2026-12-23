@@ -26,7 +26,9 @@ enum class TerrainEditBlock : uint8 {
     // spline 도구만 쓰는 layer다.
     LayerSplines,
     // 종류가 직접 고치는 것을 받지 않는다.
-    LayerUnsupported
+    LayerUnsupported,
+    // Alpha나 Pattern 붓의 텍스처가 없거나 읽지 못했다(8.9.4절).
+    NoBrushImage
 };
 
 // 지형은 있지만 지금 도구가 쓸 수 없는 까닭인지다. 이때 모드는 누름을 받아 두었다가 놓을 때 까닭을

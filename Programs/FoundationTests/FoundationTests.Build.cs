@@ -384,7 +384,7 @@ public abstract class TestsModule : ModuleRules
         // world fixtures, level assets, tags) and read layer info packages from its editor package set. The hole check tests (section 14.7.4
         // TN5f2) make material packages there. The edit mode tests (section 7.9.8 TN6b2) lay out a viewport element with a manual clock.
         ["TerrainEditor"] = ["ConfigTestFixtures", "AssetTestFixtures", "WorldTestFixtures", "ContentHashing", "ObjectSerialization", "LevelAssets",
-            "LevelAssetsEditor", "Tags", "AssetDatabase", "Material", "UiCore"],
+            "LevelAssetsEditor", "Tags", "AssetDatabase", "Material", "Texture", "TextureTools", "UiCore"],
         ["NodeGraph"] = ["ReflectionText"],
         ["NodeGraphTools"] = ["ReflectionTestFixtures"],
         ["ObjectRuntime"] = ["CoreTypeBindings", "GcSoak", "ObjectSerialization", "ReflectionTestFixtures"],

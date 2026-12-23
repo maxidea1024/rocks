@@ -25,6 +25,8 @@ inline constexpr Guid TerrainDecreaseBrushStrengthCommand{TerrainEditCommandDoma
 inline constexpr Guid TerrainIncreaseBrushStrengthCommand{TerrainEditCommandDomain, 6};
 inline constexpr Guid TerrainDecreaseBrushFalloffCommand{TerrainEditCommandDomain, 7};
 inline constexpr Guid TerrainIncreaseBrushFalloffCommand{TerrainEditCommandDomain, 8};
+inline constexpr Guid TerrainDecreaseBrushRotationCommand{TerrainEditCommandDomain, 9};
+inline constexpr Guid TerrainIncreaseBrushRotationCommand{TerrainEditCommandDomain, 10};
 
 // set에 명령을 정의한다. 이미 있는 id는 그대로 둔다. 오류는 ui::CommandSet::Add의 것이다.
 //

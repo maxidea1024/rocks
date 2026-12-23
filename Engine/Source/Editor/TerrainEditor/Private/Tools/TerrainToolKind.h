@@ -20,4 +20,7 @@ enum class TerrainToolKind : uint8 {
     Noise
 };
 
+// 도구의 수다.
+inline constexpr usize TerrainToolKindCount = 9;
+
 } // namespace rocks

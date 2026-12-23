@@ -105,6 +105,9 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
     const auto fill = [&stored](TerrainToolSettings& settings) noexcept {
         settings.material.asset = stored.material;
         settings.brushComponentSize = stored.brushComponentSize;
+        settings.brushComponentIncludesBorder = stored.brushComponentIncludesBorder;
+        settings.brushTexture.asset = stored.brushTexture;
+        settings.brushImage = stored.brushImage;
         settings.sculpt = stored.sculpt;
         settings.applyWithoutMovingSculpt = stored.applyWithoutMovingSculpt;
     };
@@ -221,6 +224,7 @@ void TerrainEditMode::Exit() noexcept {
 }
 
 void TerrainEditMode::Stop() noexcept {
+    service_.BrushImages().Clear();
     if (target_) {
         ClearBrush();
         if (TerrainWorldDisplay* display = target_->Display(); display != nullptr) {
@@ -265,6 +269,7 @@ void TerrainEditMode::Stop() noexcept {
     press_ = Press::None;
     pickedFlatten_ = {};
     flattenCenter_ = {};
+    direction_ = {};
     ForgetHover();
     isPointerInside_ = false;
     reader_.Clear();
@@ -314,8 +319,16 @@ void TerrainEditMode::BuildCommands(const editor::PanelServices& services) noexc
     map(TerrainIncreaseBrushSizeCommand, [this]() noexcept { StepBrushSize(1); }, true);
     mapSculpt(TerrainDecreaseBrushStrengthCommand, [this]() noexcept { StepBrushStrength(-1); });
     mapSculpt(TerrainIncreaseBrushStrengthCommand, [this]() noexcept { StepBrushStrength(1); });
-    mapSculpt(TerrainDecreaseBrushFalloffCommand, [this]() noexcept { StepBrushFalloff(-1); });
-    mapSculpt(TerrainIncreaseBrushFalloffCommand, [this]() noexcept { StepBrushFalloff(1); });
+    const auto canFade = [this]() noexcept { return modes_.CanEdit() && UsesBrushFalloff(); };
+    const auto fade = [this]() noexcept { StepBrushFalloff(-1); };
+    const auto widen = [this]() noexcept { StepBrushFalloff(1); };
+    mapWhen(TerrainDecreaseBrushFalloffCommand, fade, canFade, true);
+    mapWhen(TerrainIncreaseBrushFalloffCommand, widen, canFade, true);
+    const auto canRotate = [this]() noexcept { return modes_.CanEdit() && CanRotateBrush(); };
+    const auto rotateBack = [this]() noexcept { StepBrushRotation(-1); };
+    const auto rotate = [this]() noexcept { StepBrushRotation(1); };
+    mapWhen(TerrainDecreaseBrushRotationCommand, rotateBack, canRotate, true);
+    mapWhen(TerrainIncreaseBrushRotationCommand, rotate, canRotate, true);
     if (!mapped) {
         Log::Warning(LogTerrainEditor,
                      "The terrain editor keys could not be connected: {Error}; terrain tools have "
@@ -382,6 +395,7 @@ bool TerrainEditMode::SetToolMode(TerrainToolMode mode) noexcept {
 void TerrainEditMode::ChangeTool(TerrainToolKind kind) noexcept {
     ClearBrush();
     pickedFlatten_ = {};
+    direction_.ForgetPosition();
     kind_ = kind;
     remembered_[static_cast<usize>(ToolMode())] = kind;
     isCreatingAfterRead_ = false;
@@ -408,11 +422,14 @@ Optional<TerrainToolPreferences::Values> TerrainEditMode::ReadValues() const noe
     }
 
     const TerrainToolSettings& value = *settings.Value();
-    return TerrainToolPreferences::Values{.material = value.material.asset,
-                                          .brushComponentSize = value.brushComponentSize,
-                                          .sculpt = value.sculpt,
-                                          .applyWithoutMovingSculpt =
-                                              value.applyWithoutMovingSculpt};
+    return TerrainToolPreferences::Values{
+        .material = value.material.asset,
+        .brushComponentSize = value.brushComponentSize,
+        .brushComponentIncludesBorder = value.brushComponentIncludesBorder,
+        .brushTexture = value.brushTexture.asset,
+        .brushImage = value.brushImage,
+        .sculpt = value.sculpt,
+        .applyWithoutMovingSculpt = value.applyWithoutMovingSculpt};
 }
 
 TerrainEditBlock TerrainEditMode::Block() const noexcept {
@@ -441,7 +458,17 @@ TerrainEditBlock TerrainEditMode::Block() const noexcept {
         return TerrainEditBlock::NoOwner;
     }
 
-    return IsSculpting() ? LayerBlock() : TerrainEditBlock::None;
+    if (!IsSculpting()) {
+        return TerrainEditBlock::None;
+    }
+
+    const TerrainEditBlock layer = LayerBlock();
+    if (layer != TerrainEditBlock::None || !TerrainStrokeBrush::UsesImage(BrushKind())) {
+        return layer;
+    }
+
+    const Optional<TerrainToolPreferences::Values> values = ReadValues();
+    return values && BrushImage(*values) ? TerrainEditBlock::None : TerrainEditBlock::NoBrushImage;
 }
 
 TerrainEditBlock TerrainEditMode::LayerBlock() const noexcept {
@@ -664,6 +691,7 @@ void TerrainEditMode::ChangeTarget(const Guid& terrainGuid) noexcept {
     if (!(terrainGuid == target_->TerrainGuid())) {
         pickedFlatten_ = {};
         flattenCenter_ = {};
+        direction_.ForgetPosition();
     }
 
     target_->SetTerrain(terrainGuid);
