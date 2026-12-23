@@ -74,8 +74,6 @@ constexpr TextLiteral ViewTypeText = Loc("AssetBrowser.Settings.ViewType", "View
 constexpr TextLiteral TilesText = Loc("AssetBrowser.Settings.Tiles", "Tiles");
 constexpr TextLiteral ListText = Loc("AssetBrowser.Settings.List", "List");
 constexpr TextLiteral ContentSectionText = Loc("AssetBrowser.Settings.Content", "Content");
-constexpr TextLiteral ShowEngineText =
-    Loc("AssetBrowser.Settings.ShowEngineContent", "Show Engine Content");
 constexpr TextLiteral NameColumnText = Loc("AssetBrowser.Column.Name", "Name");
 constexpr TextLiteral TypeColumnText = Loc("AssetBrowser.Column.Type", "Type");
 constexpr TextLiteral PathColumnText = Loc("AssetBrowser.Column.Path", "Path");
@@ -660,7 +658,7 @@ uint32 AssetBrowserView::CurrentFolder() const noexcept {
 
 bool AssetBrowserView::IsFolderVisible(uint32 folder) const noexcept {
     const AssetBrowserFolder* found = model_.Folder(folder);
-    return found != nullptr && (showEngine_ || found->mount != AssetMount::Engine);
+    return found != nullptr && model_.IsShown(folder, showEngine_, showPlugins_);
 }
 
 StringView AssetBrowserView::KeyOf(uint32 folder) const noexcept {
@@ -674,7 +672,8 @@ Text AssetBrowserView::FolderText(uint32 folder) const noexcept {
         return AssetBrowserAllText;
     }
 
-    if (found->parent == AssetBrowserNoFolder) {
+    // 플러그인 뿌리는 이름 값이다(현지화하지 않는다).
+    if (found->parent == AssetBrowserNoFolder && !found->plugin) {
         return found->mount == AssetMount::Engine ? AssetBrowserEngineRootText
                                                   : AssetBrowserGameRootText;
     }
@@ -696,7 +695,7 @@ StringView AssetBrowserView::FolderLabel(uint32 folder) const noexcept {
         return allLabel_.View();
     }
 
-    if (found->parent == AssetBrowserNoFolder) {
+    if (found->parent == AssetBrowserNoFolder && !found->plugin) {
         return found->mount == AssetMount::Engine ? engineRootLabel_.View() : gameRootLabel_.View();
     }
 
@@ -1079,17 +1078,26 @@ void AssetBrowserView::SetSearch(StringView text) noexcept {
 }
 
 void AssetBrowserView::SetShowEngineContent(bool show) noexcept {
+    SetShownContent(show, showPlugins_);
+}
+
+void AssetBrowserView::SetShowPluginContent(bool show) noexcept {
+    SetShownContent(showEngine_, show);
+}
+
+void AssetBrowserView::SetShownContent(bool engine, bool plugins) noexcept {
     // 엔진 전용이면 늘 켬이다(메뉴 항목도 비활성 — 22.5절 ST8a4 9).
-    if (engineOnly_ || show == showEngine_) {
+    if (engineOnly_ || (engine == showEngine_ && plugins == showPlugins_)) {
         return;
     }
 
-    showEngine_ = show;
+    showEngine_ = engine;
+    showPlugins_ = plugins;
     bool found = false;
     (void)ResolveFolderKey(currentKey_.View(), found);
     PruneHistory();
     if (!found) {
-        // 지금 폴더가 /Engine 아래였다 — /Game으로 간다(이력에 넣는다).
+        // 지금 폴더가 숨긴 콘텐츠 아래였다 — /Game으로 간다(이력에 넣는다).
         Navigate(model_.FindFolderByPath(GameMount), true);
         return;
     }
@@ -1131,6 +1139,7 @@ void AssetBrowserView::RefreshAssets(bool keepScroll) noexcept {
                                   .search = query_.View(),
                                   .types = types.View(),
                                   .showEngine = showEngine_,
+                                  .showPlugins = showPlugins_,
                                   .sort = sortColumn_,
                                   .ascending = sortAscending_};
     if (auto collected = model_.Collect(query, shown_); !collected) {
@@ -1357,14 +1366,22 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeSettingsMenu() noexcept {
     menu.AddEntry(TilesText, mode(AssetBrowserViewMode::Tiles));
     menu.AddEntry(ListText, mode(AssetBrowserViewMode::List));
     menu.BeginSection(ContentSectionText);
-    menu.AddEntry(ShowEngineText, {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
-                                       self->SetShowEngineContent(!self->showEngine_);
-                                   }),
-                                   .canExecute = Delegate<bool()>::CreateLambda(
-                                       [self]() noexcept { return !self->engineOnly_; }),
-                                   .isChecked = Delegate<bool()>::CreateLambda(
-                                       [self]() noexcept { return self->showEngine_; }),
-                                   .check = ui::MenuCheckKind::Check});
+    menu.AddEntry(AssetBrowserShowEngineText,
+                  {.execute = Delegate<void()>::CreateLambda(
+                       [self]() noexcept { self->SetShowEngineContent(!self->showEngine_); }),
+                   .canExecute = Delegate<bool()>::CreateLambda(
+                       [self]() noexcept { return !self->engineOnly_; }),
+                   .isChecked = Delegate<bool()>::CreateLambda(
+                       [self]() noexcept { return self->showEngine_; }),
+                   .check = ui::MenuCheckKind::Check});
+    menu.AddEntry(AssetBrowserShowPluginText,
+                  {.execute = Delegate<void()>::CreateLambda(
+                       [self]() noexcept { self->SetShowPluginContent(!self->showPlugins_); }),
+                   .canExecute = Delegate<bool()>::CreateLambda(
+                       [self]() noexcept { return !self->engineOnly_; }),
+                   .isChecked = Delegate<bool()>::CreateLambda(
+                       [self]() noexcept { return self->showPlugins_; }),
+                   .check = ui::MenuCheckKind::Check});
     auto panel = menu.MakePanel();
     return panel ? Result<SharedPtr<ui::Element>>::Success(panel.Value())
                  : Result<SharedPtr<ui::Element>>::Failure(panel.Error());
@@ -1396,7 +1413,8 @@ bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept 
 
     // 22장 검사는 엔진 콘텐츠를 본다(프로젝트가 열리면 기본 꺼짐 — 23장 STD58).
     const bool showEngine = showEngine_;
-    SetShowEngineContent(true);
+    const bool showPlugins = showPlugins_;
+    SetShownContent(true, true);
     bool passed = saved;
     passed = CheckTree() && passed;
     passed = CheckViewFeatures() && passed;
@@ -1417,7 +1435,7 @@ bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept 
         Log::Info(LogAssetBrowser, "The Asset Browser import checks are skipped on a user project");
     }
 
-    SetShowEngineContent(showEngine);
+    SetShownContent(showEngine, showPlugins);
     // 되돌린다: 필터·검색어·폴더·보기·정렬·이력·선택 순서다(이력은 Navigate가 쓰지 않게 끝에 둔다).
     typeFilter_ = Move(typeFilter);
     if (!query_.TryAssign(query.View())) {

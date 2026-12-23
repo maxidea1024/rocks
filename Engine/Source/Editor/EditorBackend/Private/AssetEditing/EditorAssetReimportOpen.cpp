@@ -75,7 +75,7 @@ Result<void> EditorAssetSession::ReimportOpen(StringView path, StringView newSou
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto target = ParseImportPath(*allocator_, path, report);
+    auto target = ParseImportPath(layout_, path, report);
     if (!target) {
         return Result<void>::Failure(target.Error());
     }
@@ -178,7 +178,7 @@ Result<void> EditorAssetSession::ReimportStatus(StringView path, AssetImportStat
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto target = ParseImportPath(*allocator_, path, report);
+    auto target = ParseImportPath(layout_, path, report);
     if (!target) {
         return Result<void>::Failure(target.Error());
     }

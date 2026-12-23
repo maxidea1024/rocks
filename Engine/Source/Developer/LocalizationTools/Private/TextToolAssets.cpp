@@ -16,19 +16,8 @@ namespace rocks {
 
 namespace {
 
-// 에셋 마운트 하나다: 마운트, 논리 경로 접두, 문구를 쓸 루트가 프로젝트 루트인지(아니면 엔진 루트).
-struct ToolAssetMountRow {
-    TextSyncAssetMount mount;
-    StringView prefix;
-    bool project;
-};
-
-constexpr ToolAssetMountRow ToolAssetMounts[] = {
-    {TextSyncAssetMount::Engine, "/Engine/", false},
-    {TextSyncAssetMount::Game, "/Game/", true},
-};
-
 constexpr char ToolAssetPathSeparator = '/';
+constexpr StringView ToolAssetPathSeparatorText = "/";
 
 // 마운트 접두 뒤 경로(rest)가 비지 않고 빈 구성 요소(`//`·끝 `/`)가 없는지 본다.
 bool ToolAssetPathRestValid(StringView rest) noexcept {
@@ -320,32 +309,86 @@ TextAssetCodeUse::TextAssetCodeUse() noexcept
     : key(TextAllocator()), asset(TextAllocator()), field(TextAllocator()), file(TextAllocator()) {
 }
 
+Result<int32> TextToolCommand::ListRootAssets(TextSyncAssetSource& source, usize root,
+                                              String& prefix, Array<TextSyncAssetEntry>& entries,
+                                              bool& mounted) noexcept {
+    entries.Clear();
+    mounted = true;
+    String mount(TextMemory());
+    if (auto named = MountName(root, mount); !named) {
+        return Failed(named.Error());
+    }
+
+    String content(TextMemory());
+    if (auto folder = ContentFolder(root, content); !folder) {
+        return Failed(folder.Error());
+    }
+
+    // 엔진·프로젝트 마운트는 늘 있어야 한다(없으면 ListAssets가 WrongContext로 끝낸다).
+    if (root != EngineRoot && root != ProjectRoot()) {
+        auto has = source.HasMount(mount.View());
+        if (!has) {
+            return Failed(has.Error());
+        }
+
+        mounted = has.Value();
+    }
+
+    if (!mounted) {
+        auto exists = FolderExists(content.View());
+        if (!exists) {
+            return Failed(exists.Error());
+        }
+
+        if (exists.Value()) {
+            if (auto printed = Print(CommandletStream::Output,
+                                     "{}: the asset texts of {} are not read because the project "
+                                     "does not enable the plugin; its text files are kept\n",
+                                     name_, mount.View());
+                !printed) {
+                return Result<int32>::Failure(printed.Error());
+            }
+        }
+
+        return Result<int32>::Success(TextToolExitSuccess);
+    }
+
+    auto spelled = prefix.TryAssign(mount.View());
+    if (spelled) {
+        spelled = prefix.TryAppend(ToolAssetPathSeparatorText);
+    }
+
+    if (!spelled) {
+        return Failed(spelled.Error());
+    }
+
+    if (auto listed = source.ListAssets(mount.View(), content.View(), entries); !listed) {
+        return Failed(listed.Error());
+    }
+
+    if (auto valid = ToolSortAssetEntries(entries, prefix.View()); !valid) {
+        return Result<int32>::Failure(valid.Error());
+    }
+
+    return Result<int32>::Success(TextToolExitSuccess);
+}
+
 Result<int32> TextToolCommand::GatherAssets(TextSyncAssetSource& source,
                                             Array<TextAssetCodeUse>* codeUses,
                                             TextAssetCounts& counts) noexcept {
-    for (const ToolAssetMountRow& row : ToolAssetMounts) {
-        const usize rootIndex = row.project ? ProjectRoot() : EngineRoot;
-        if (rootIndex == IndexNone) {
-            continue;
-        }
-
-        String content(TextMemory());
-        if (auto folder = ContentFolder(row.project, content); !folder) {
-            return Failed(folder.Error());
-        }
-
+    for (usize root = 0; root < Roots().Size(); ++root) {
+        String prefix(TextMemory());
         Array<TextSyncAssetEntry> entries(TextMemory());
-        if (auto listed = source.ListAssets(row.mount, content.View(), entries); !listed) {
-            return Failed(listed.Error());
+        bool mounted = false;
+        auto listed = ListRootAssets(source, root, prefix, entries, mounted);
+        if (!listed || listed.Value() != TextToolExitSuccess) {
+            return listed;
         }
 
-        if (auto valid = ToolSortAssetEntries(entries, row.prefix); !valid) {
-            return Result<int32>::Failure(valid.Error());
-        }
-
+        Roots()[root].keepAssets = !mounted;
         for (const TextSyncAssetEntry& entry : entries) {
-            auto gathered = GatherAssetEntry(source, entry, row.prefix, !row.project,
-                                             Roots()[rootIndex], codeUses, counts);
+            auto gathered = GatherAssetEntry(source, entry, prefix.View(), IsEngineSide(root),
+                                             Roots()[root], codeUses, counts);
             if (!gathered || gathered.Value() != TextToolExitSuccess) {
                 return gathered;
             }
@@ -361,24 +404,13 @@ Result<int32> TextToolCommand::ReportLocalizedAssets(TextSyncAssetSource& source
     Array<ToolLocalizedSource> sources(TextMemory());
     Array<CultureTag> sourceCultures(TextMemory());
     usize variants = 0;
-    for (const ToolAssetMountRow& row : ToolAssetMounts) {
-        const usize rootIndex = row.project ? ProjectRoot() : EngineRoot;
-        if (rootIndex == IndexNone) {
-            continue;
-        }
-
-        String content(TextMemory());
-        if (auto folder = ContentFolder(row.project, content); !folder) {
-            return Failed(folder.Error());
-        }
-
+    for (usize root = 0; root < Roots().Size(); ++root) {
+        String prefix(TextMemory());
         Array<TextSyncAssetEntry> entries(TextMemory());
-        if (auto listed = source.ListAssets(row.mount, content.View(), entries); !listed) {
-            return Failed(listed.Error());
-        }
-
-        if (auto valid = ToolSortAssetEntries(entries, row.prefix); !valid) {
-            return Result<int32>::Failure(valid.Error());
+        bool mounted = false;
+        auto listed = ListRootAssets(source, root, prefix, entries, mounted);
+        if (!listed || listed.Value() != TextToolExitSuccess) {
+            return listed;
         }
 
         auto paired = ToolPairLocalizedAssets(*this, entries.View(), sources, sourceCultures,

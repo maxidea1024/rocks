@@ -7,9 +7,11 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetDatabase/ProjectLayout.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
+#include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <Localization/Loc.h>
 
@@ -39,8 +41,7 @@ constexpr StringView NewLevelDefaultName = "NewLevel";
 // folder가 색인에 있는 폴더인지다.
 bool IsIndexedNewLevelFolder(const AssetIndex& index, const LogicalPath& folder) noexcept {
     for (usize at = 0; at < index.FolderCount(); ++at) {
-        const AssetIndexFolder& found = index.FolderAt(at);
-        if (found.mount == folder.GetMount() && found.key.View() == folder.Key()) {
+        if (index.FolderAt(at).key.View() == folder.Key()) {
             return true;
         }
     }
@@ -63,18 +64,20 @@ bool ShellLevels::CanNewLevel() const noexcept {
 }
 
 Result<void> ShellLevels::NewLevelDefaults(String& folder, String& name) noexcept {
-    // 열린 레벨이 /Game 아래면 그 폴더다(UE는 마지막 레벨 폴더 — /Engine은 쓸 수 없다).
+    // 열린 레벨이 쓸 수 있는 콘텐츠(/Game·프로젝트 플러그인)면 그 폴더다(UE는 마지막 레벨 폴더 —
+    // 엔진 콘텐츠는 쓸 수 없다).
     String opened(allocator_);
     Result<void> chosen = folder.TryAssign(NewLevelRootFolder);
     bool besideOpened = false;
     if (chosen && session_.LevelPath(opened)) {
+        const ProjectLayout& layout = assets_.Session().Layout();
         auto parsed = ParseLogicalPath(allocator_, opened.View());
         if (!parsed) {
             Log::Warning(LogEditorFramework,
                          "The open level path '{Path}' could not be read for the new level folder "
                          "({Error})",
                          opened.View(), ErrorCodeName(parsed.Error()));
-        } else if (parsed.Value().GetMount() == AssetMount::Game) {
+        } else if (IsEditableContentMount(layout, layout.MountOf(parsed.Value()))) {
             chosen = folder.TryAssign(parsed.Value().Directory());
             besideOpened = true;
         }

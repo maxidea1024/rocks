@@ -13,7 +13,10 @@
 namespace rocks {
 
 // 플러그인을 찾은 뿌리다(프로젝트 manifest `plugins` 항목의 root와 같은 뜻).
-enum class PluginOrigin : uint8 { Engine, Project };
+enum class PluginOrigin : uint8 {
+    Engine,
+    Project
+};
 
 class ROCKS_PROJECTS_API PluginCatalog final {
 public:
@@ -27,10 +30,14 @@ public:
     PluginCatalog(const PluginCatalog&) = delete;
     PluginCatalog& operator=(const PluginCatalog&) = delete;
 
-    // engineRoots(출처 Engine)와 projectRoot(출처 Project, 빈 값이면 없음) 아래를 훑어 내용을 바꾼다.
-    // - 폴더 `<이름>`에 `<이름>.rocksplugin` 파일이 있으면 그 플러그인이고 그 아래는 더 찾지 않는다.
+    // engineRoots(출처 Engine)와 projectRoot(출처 Project, 빈 값이면 없음) 아래를 훑어 내용을
+    // 바꾼다.
+    // - 폴더 `<이름>`에 `<이름>.rocksplugin` 파일이 있으면 그 플러그인이고 그 아래는 더 찾지
+    // 않는다.
     // - `bin`·`obj`·`out`·`.git`과 link 폴더는 건너뛴다. 없는 뿌리는 건너뛴다.
     // - 같은 이름(대소문자 무시)이 둘이면 오류다.
+    // - `Game`·`Engine`(대소문자 무시)은 오류다. 콘텐츠 마운트 `/Game`·`/Engine`의 이름이다
+    //   (Docs/Design/AssetSystem 4.8절 2).
     // 결과는 이름 순(byte 순)이다. 실패하면 비고 ErrorText()가 "<경로>: <영어 이유>"다.
     //
     // 사용 예(Launch):
@@ -40,8 +47,9 @@ public:
     //       Log::Error(LogLaunch, "{Reason}", catalog.ErrorText());
     //   }
     //
-    // 오류: 기술자 읽기 오류(PluginDescriptor::TryRead와 같은 코드), 이름 겹침 CorruptData, 폴더
-    // 열거 실패는 그 FileErrorCode, 경로가 너무 길면 CapacityExceeded, 할당 실패 OutOfMemory.
+    // 오류: 기술자 읽기 오류(PluginDescriptor::TryRead와 같은 코드), 이름 겹침·예약 이름
+    // CorruptData, 폴더 열거 실패는 그 FileErrorCode, 경로가 너무 길면 CapacityExceeded, 할당 실패
+    // OutOfMemory.
     Result<void> TryDiscover(Span<const StringView> engineRoots, StringView projectRoot) noexcept;
 
     // 찾은 플러그인 수와 index번째(이름 순) 기술자·출처다. index가 범위 밖이면 Fatal이다.

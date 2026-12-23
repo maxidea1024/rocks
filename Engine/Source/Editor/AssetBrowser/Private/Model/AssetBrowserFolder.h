@@ -26,16 +26,27 @@ struct AssetBrowserFolder {
     // 같은 키라 트리 펼침·선택이 따라간다.
     uint64 viewKey = 0;
     uint32 parent = AssetBrowserNoFolder;
-    // 들어 있는 마운트다(Show Engine Content가 /Engine 아래를 숨긴다).
+    // 들어 있는 마운트다.
     AssetMount mount = AssetMount::Game;
+    // 엔진 소유 마운트(`/Engine`·엔진 플러그인) 안인지다(읽기 전용, Show Engine Content가 숨긴다 —
+    // Docs/Design/AssetSystem 4.8절 9).
+    bool engineOwned = false;
+    // 플러그인 마운트 안인지다(Show Plugin Content가 숨긴다).
+    bool plugin = false;
     // 마운트 뿌리의 표시 이름이다(/Game "Content", /Engine "Engine" — UE와 같다, 22.5절 ST8a4 7).
-    // 뿌리가 아니면 비어 있고 Name은 경로 마지막 구성 요소다.
+    // 플러그인 뿌리와 뿌리가 아닌 폴더는 비어 있고 Name은 경로 마지막 구성 요소다.
     StringView rootLabel{};
     // 자식 폴더 번호다(비교 키 byte 순).
     Array<uint32> children;
     // 이름 짓는 중인 새 폴더 임시 항목인지다(디스크에 아직 없다 — Docs/Design/RocksStrata 36장
     // STD183, 다음 Rebuild가 지운다).
     bool pending = false;
+
+    // 쓸 수 있는 콘텐츠(`/Game`·프로젝트 플러그인) 안인지다(UE bCanBeModified — 임시 폴더인지는
+    // 따로 본다).
+    bool IsWritable() const noexcept {
+        return !engineOwned;
+    }
 
     StringView Name() const noexcept {
         if (!rootLabel.IsEmpty()) {

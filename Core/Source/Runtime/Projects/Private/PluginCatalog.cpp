@@ -15,6 +15,8 @@ namespace {
 
 // 훑지 않는 폴더 이름이다(C# PluginCatalog.Visit와 같다).
 constexpr StringView SkippedFolders[] = {"bin", "obj", "out", ".git"};
+// 플러그인이 쓸 수 없는 이름이다(콘텐츠 마운트 `/Game`·`/Engine` — C# PluginCatalog와 같다).
+constexpr StringView ReservedNames[] = {"Game", "Engine"};
 // 폴더 이름 조각 하나의 byte 상한이다(파일 시스템 이름 한도 255 + 여유).
 constexpr usize MaxFolderNameBytes = 260;
 
@@ -95,8 +97,7 @@ public:
 private:
     template <typename... Args>
     bool Fail(ErrorCode code, StringView format, const Args&... args) noexcept {
-        FixedStringBuilder message{
-            Span<char>(catalog_.error_, PluginCatalog::ErrorTextBytes - 1)};
+        FixedStringBuilder message{Span<char>(catalog_.error_, PluginCatalog::ErrorTextBytes - 1)};
         (void)message.TryAppendFormat(format, args...);
         catalog_.error_[message.ByteCount()] = '\0';
         code_ = code;
@@ -194,6 +195,14 @@ private:
         PluginDescriptor& plugin = *made.Value();
         if (auto read = plugin.TryRead(Path()); !read) {
             return Fail(read.Error(), "{}", plugin.ErrorText());
+        }
+
+        for (const StringView reserved : ReservedNames) {
+            if (EqualsIgnoringAsciiCase(reserved, plugin.Name())) {
+                return Fail(ErrorCode::CorruptData,
+                            "{}: plugin name '{}' is reserved for the '/{}' content mount.",
+                            plugin.FilePath(), plugin.Name(), reserved);
+            }
         }
 
         for (const PluginCatalog::Entry& existing : catalog_.entries_) {

@@ -16,9 +16,6 @@ using asset_database_detail::EditorTempStem;
 constexpr StringView ContentPrefix = "Content";
 constexpr StringView IntermediatePrefix = "Intermediate";
 constexpr StringView ConfigPrefix = "Config";
-// 엔진 루트 실패 이름의 접두다(4.7절 5 — `/Game` 이름과 겹치지 않게).
-constexpr StringView EngineContentPrefix = "Engine/Content";
-constexpr StringView EngineConfigPrefix = "Engine/Config";
 // 엔진 잠금을 잡지 못한 정리 건너뛰기의 실패 이름이다.
 constexpr StringView EngineLockFailureName = "Engine/Intermediate/AssetDatabase.lock";
 
@@ -189,6 +186,54 @@ Result<void> DeleteTemporaryUnder(platform::FileSystem& files, StringView root, 
     return Result<void>::Success();
 }
 
+// mount의 Content 전체와 Config 바로 아래를 정리한다. 실패 이름은 마운트의 표시 폴더를 앞에 붙인다.
+Result<void> DeleteTemporaryInMount(platform::FileSystem& files, const ProjectLayout& layout,
+                                    AssetMount mount, usize& removed,
+                                    Array<TemporaryFileFailure>& failures) noexcept {
+    String content(failures.GetAllocator());
+    String config(failures.GetAllocator());
+    struct Prefix {
+        String& out;
+        StringView name;
+    };
+    const Prefix prefixes[] = {{content, ContentPrefix}, {config, ConfigPrefix}};
+    for (const Prefix& prefix : prefixes) {
+        const StringView pieces[] = {layout.MountLabel(mount), prefix.name};
+        for (StringView piece : pieces) {
+            if (auto appended = prefix.out.TryAppend(piece); !appended) {
+                return appended;
+            }
+        }
+    }
+
+    if (auto swept = DeleteTemporaryUnder(files, layout.ContentDirectory(mount), content.View(),
+                                          true, &EditorIsOrphanTempName, removed, failures);
+        !swept) {
+        return swept;
+    }
+
+    return DeleteTemporaryUnder(files, layout.MountConfigDirectory(mount), config.View(), false,
+                                &IsAliasTemporaryName, removed, failures);
+}
+
+// owner가 가진 마운트를 모두 정리한다.
+Result<void> DeleteTemporaryOwnedBy(platform::FileSystem& files, const ProjectLayout& layout,
+                                    AssetMountOwner owner, usize& removed,
+                                    Array<TemporaryFileFailure>& failures) noexcept {
+    for (usize index = 0; index < layout.MountCount(); ++index) {
+        const AssetMount mount = AssetMountAt(index);
+        if (!layout.HasMount(mount) || layout.MountOwner(mount) != owner) {
+            continue;
+        }
+
+        if (auto swept = DeleteTemporaryInMount(files, layout, mount, removed, failures); !swept) {
+            return swept;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> DeleteTemporaryOrphans(platform::FileSystem& files, const ProjectLayout& layout,
@@ -198,13 +243,10 @@ Result<void> DeleteTemporaryOrphans(platform::FileSystem& files, const ProjectLa
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (layout.HasMount(AssetMount::Game)) {
-        if (auto content = DeleteTemporaryUnder(files, layout.ContentDirectory(AssetMount::Game),
-                                                ContentPrefix, true, &EditorIsOrphanTempName,
-                                                removed, failures);
-            !content) {
-            return content;
-        }
+    if (auto swept =
+            DeleteTemporaryOwnedBy(files, layout, AssetMountOwner::Project, removed, failures);
+        !swept) {
+        return swept;
     }
 
     if (auto swept = DeleteTemporaryUnder(files, layout.IntermediateDirectory(), IntermediatePrefix,
@@ -213,15 +255,9 @@ Result<void> DeleteTemporaryOrphans(platform::FileSystem& files, const ProjectLa
         return swept;
     }
 
-    if (auto swept = DeleteTemporaryUnder(files, layout.ConfigDirectory(), ConfigPrefix, false,
-                                          &IsAliasTemporaryName, removed, failures);
-        !swept) {
-        return swept;
-    }
-
     // 엔진 루트는 다른 프로젝트 편집기가 함께 쓰므로 엔진 쓰기 잠금을 기다리지 않고 잡았을 때만
     // 정리한다(4.7절 5 "EC1b 구현 세부" 2 — 못 잡으면 쓰는 중일 수 있는 임시 파일을 남긴다). 엔진
-    // 전용 배치는 lock이 엔진 잠금이고 Config가 엔진 Config다(위에서 정리했다).
+    // 전용 배치는 lock이 엔진 잠금이다.
     if (!layout.HasMount(AssetMount::Engine)) {
         return Result<void>::Success();
     }
@@ -245,28 +281,7 @@ Result<void> DeleteTemporaryOrphans(platform::FileSystem& files, const ProjectLa
         }
     }
 
-    if (auto content = DeleteTemporaryUnder(files, layout.ContentDirectory(AssetMount::Engine),
-                                            EngineContentPrefix, true, &EditorIsOrphanTempName,
-                                            removed, failures);
-        !content) {
-        return content;
-    }
-
-    if (engineOnly) {
-        return Result<void>::Success();
-    }
-
-    String engineConfig(failures.GetAllocator());
-    const StringView pieces[] = {layout.EngineDirectory(), "/",
-                                 asset_database_detail::EngineConfigName};
-    for (StringView piece : pieces) {
-        if (auto appended = engineConfig.TryAppend(piece); !appended) {
-            return appended;
-        }
-    }
-
-    return DeleteTemporaryUnder(files, engineConfig.View(), EngineConfigPrefix, false,
-                                &IsAliasTemporaryName, removed, failures);
+    return DeleteTemporaryOwnedBy(files, layout, AssetMountOwner::Engine, removed, failures);
 }
 
 } // namespace rocks

@@ -4,6 +4,7 @@
 #include <Core/FileError.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/AssetEditing/DuplicateNameSequence.h>
+#include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/EditorBackendLog.h>
 #include <LevelAssets/LevelAsset.generated.h>
@@ -16,10 +17,10 @@ namespace rocks::editor {
 
 namespace {
 
-// text를 논리 경로로 푼다. 규칙 위반은 report 진단 InvalidPath다.
-Result<LogicalPath> ParsePath(Allocator& allocator, StringView text,
+// text를 layout의 논리 경로로 푼다. 규칙 위반과 없는 마운트는 report 진단 InvalidPath다.
+Result<LogicalPath> ParsePath(const ProjectLayout& layout, StringView text,
                               AssetOperationReport& report) noexcept {
-    auto path = ParseLogicalPath(allocator, text);
+    auto path = layout.ParsePath(text);
     if (!path && path.Error() == ErrorCode::InvalidArgument) {
         report.diagnostic.code = AssetDiagnosticCode::InvalidPath;
     }
@@ -63,7 +64,7 @@ StringView CreatedKindName(AssetOperationKind kind) noexcept {
 Result<void> EditorAssetSession::Rename(StringView path, StringView newName,
                                         AssetOperationReport& report) noexcept {
     report.Clear();
-    auto from = ParsePath(*allocator_, path, report);
+    auto from = ParsePath(layout_, path, report);
     if (!from) {
         return Result<void>::Failure(from.Error());
     }
@@ -129,18 +130,21 @@ Result<void> EditorAssetSession::MoveCore(StringView source, StringView target,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto from = ParsePath(*allocator_, source, report);
+    auto from = ParsePath(layout_, source, report);
     if (!from) {
         return Result<void>::Failure(from.Error());
     }
 
-    auto to = ParsePath(*allocator_, target, report);
+    auto to = ParsePath(layout_, target, report);
     if (!to) {
         return Result<void>::Failure(to.Error());
     }
 
-    // 마운트를 넘는 이동은 하지 않는다(휴지통·잠금·별칭 표가 마운트마다다 — STD48).
-    if (from.Value().GetMount() != to.Value().GetMount()) {
+    // 마운트를 넘는 이동은 프로젝트 소유 마운트끼리만 한다(AssetSystem 4.8절 7).
+    const AssetMount fromMount = layout_.MountOf(from.Value());
+    const AssetMount toMount = layout_.MountOf(to.Value());
+    if (fromMount != toMount &&
+        (layout_.IsEngineOwned(fromMount) || layout_.IsEngineOwned(toMount))) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -156,11 +160,12 @@ Result<void> EditorAssetSession::MoveCore(StringView source, StringView target,
         return Result<void>::Failure(scope.Error());
     }
 
-    AssetMoveResult result;
+    AssetMoveResult result(*allocator_);
     if (auto moved = service_->Move(scope.Value().Lock(), from.Value().Text(), to.Value().Text(),
                                     result, &report.warnings, &report.diagnostic);
         !moved) {
         report.path.Clear();
+        report.moveConflicts = rocks::Move(result.conflicts);
         return moved;
     }
 
@@ -205,7 +210,7 @@ Result<void> EditorAssetSession::CloseForDelete(const LogicalPath& path, AssetDe
 
     // 닫기 전에 휴지통 자리를 본다 — 서비스가 AlreadyExists로 거부할 삭제 때문에 닫지 않는다.
     if (indexed) {
-        if (auto free = CheckTrashSlot(path.GetMount(), id, report); !free) {
+        if (auto free = CheckTrashSlot(layout_.MountOf(path), id, report); !free) {
             return free;
         }
     }
@@ -241,9 +246,9 @@ Result<void> EditorAssetSession::CloseForDelete(const LogicalPath& path, AssetDe
     // missing 표지는 파일이 돌아와도 남는다(19.6절) — 색인 항목이 있으면 파일이 있으므로 서비스가
     // 지운다(정말 없으면 서비스가 색인을 확정한다).
     const bool fileless = info->unsaved || (info->missing && !indexed);
-    // 서비스 규칙을 닫기 전에 본다: `/Engine` 패키지는 다른 프로젝트의 참조자를 볼 수 없어 늘
-    // Force가 있어야 한다.
-    if (!fileless && path.GetMount() == AssetMount::Engine && !ForcesDelete(mode)) {
+    // 서비스 규칙을 닫기 전에 본다: 엔진 소유 마운트의 패키지는 다른 프로젝트의 참조자를 볼 수 없어
+    // 늘 Force가 있어야 한다.
+    if (!fileless && layout_.IsEngineOwned(layout_.MountOf(path)) && !ForcesDelete(mode)) {
         report.id = id;
         report.diagnostic.code = AssetDiagnosticCode::ReferencedBy;
         report.diagnostic.asset = id;
@@ -419,8 +424,8 @@ Result<void> EditorAssetSession::CheckImportUndo(const AssetOperationRecord& rec
 Result<AssetDeleteMode> EditorAssetSession::ResolvePeers(const LogicalPath& target,
                                                          AssetDeleteMode mode,
                                                          Span<const AssetId> peers) noexcept {
-    // `/Engine`은 다른 프로젝트의 참조자를 볼 수 없어 peers로 force를 얻지 않는다.
-    if (ForcesDelete(mode) || peers.IsEmpty() || target.GetMount() == AssetMount::Engine) {
+    // 엔진 콘텐츠는 다른 프로젝트의 참조자를 볼 수 없어 peers로 force를 얻지 않는다.
+    if (ForcesDelete(mode) || peers.IsEmpty() || layout_.IsEngineOwned(layout_.MountOf(target))) {
         return Result<AssetDeleteMode>::Success(mode);
     }
 
@@ -468,13 +473,14 @@ Result<void> EditorAssetSession::DeleteCore(StringView path, AssetDeleteMode req
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto target = ParsePath(*allocator_, path, report);
+    auto target = ParsePath(layout_, path, report);
     if (!target) {
         return Result<void>::Failure(target.Error());
     }
 
     // 휴지통이 없는 마운트(준비 실패 — Open의 Warning)는 되돌릴 수 없으므로 지우지 않는다.
-    if (!HasTrash(target.Value().GetMount())) {
+    const AssetMount mount = layout_.MountOf(target.Value());
+    if (!HasTrash(mount)) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
@@ -506,9 +512,9 @@ Result<void> EditorAssetSession::DeleteCore(StringView path, AssetDeleteMode req
     }
 
     AssetDeleteResult result(*allocator_);
-    auto deleted = service_->DeleteToTrash(
-        scope.Value().Lock(), target.Value().Text(), ForcesDelete(mode),
-        TrashDirectory(target.Value().GetMount()), result, &report.warnings, &report.diagnostic);
+    auto deleted = service_->DeleteToTrash(scope.Value().Lock(), target.Value().Text(),
+                                           ForcesDelete(mode), TrashDirectory(mount), result,
+                                           &report.warnings, &report.diagnostic);
     if (!result.id.IsNull()) {
         report.id = result.id;
     }
@@ -531,7 +537,7 @@ Result<bool> EditorAssetSession::IsPathFree(const LogicalPath& candidate) noexce
         return Result<bool>::Failure(entry.Error());
     }
 
-    auto aliases = service_->Aliases(candidate.GetMount());
+    auto aliases = service_->Aliases(layout_.MountOf(candidate));
     if (!aliases) {
         return Result<bool>::Failure(aliases.Error());
     }
@@ -576,7 +582,7 @@ Result<void> EditorAssetSession::FindFreePath(StringView path, Span<const String
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto from = ParsePath(*allocator_, path, report);
+    auto from = ParsePath(layout_, path, report);
     if (!from) {
         return Result<void>::Failure(from.Error());
     }
@@ -593,7 +599,7 @@ Result<void> EditorAssetSession::FindFreePath(StringView path, Span<const String
             return joined;
         }
 
-        auto candidate = ParsePath(*allocator_, text.View(), report);
+        auto candidate = ParsePath(layout_, text.View(), report);
         if (!candidate) {
             return Result<void>::Failure(candidate.Error());
         }
@@ -627,7 +633,7 @@ Result<bool> EditorAssetSession::IsPathAvailable(StringView path,
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto parsed = ParsePath(*allocator_, path, report);
+    auto parsed = ParsePath(layout_, path, report);
     if (!parsed) {
         return Result<bool>::Failure(parsed.Error());
     }
@@ -642,7 +648,7 @@ Result<void> EditorAssetSession::CopyCore(StringView source, StringView targetDi
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto from = ParsePath(*allocator_, source, report);
+    auto from = ParsePath(layout_, source, report);
     if (!from) {
         return Result<void>::Failure(from.Error());
     }
@@ -691,7 +697,7 @@ Result<void> EditorAssetSession::CopyCore(StringView source, StringView targetDi
             break;
         }
 
-        auto candidate = ParsePath(*allocator_, text.View(), report);
+        auto candidate = ParsePath(layout_, text.View(), report);
         if (!candidate) {
             outcome = Result<void>::Failure(candidate.Error());
             break;
@@ -747,12 +753,12 @@ Result<void> EditorAssetSession::CreateAsset(StringView path, TypeId type,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto target = ParsePath(*allocator_, path, report);
+    auto target = ParsePath(layout_, path, report);
     if (!target) {
         return Result<void>::Failure(target.Error());
     }
 
-    if (target.Value().GetMount() != AssetMount::Game) {
+    if (!IsEditableContentMount(layout_, layout_.MountOf(target.Value()))) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -774,7 +780,7 @@ Result<void> EditorAssetSession::CreateAsset(StringView path, TypeId type,
             return joined;
         }
 
-        auto candidate = ParsePath(*allocator_, text.View(), report);
+        auto candidate = ParsePath(layout_, text.View(), report);
         if (!candidate) {
             return Result<void>::Failure(candidate.Error());
         }
@@ -981,7 +987,7 @@ void EditorAssetSession::EndGroup(uint64 generation) noexcept {
 Result<void> EditorAssetSession::RestoreCore(StringView trashFile, StringView path,
                                              AssetOperationReport& report) noexcept {
     report.Clear();
-    auto target = ParsePath(*allocator_, path, report);
+    auto target = ParsePath(layout_, path, report);
     if (!target) {
         return Result<void>::Failure(target.Error());
     }
@@ -1016,7 +1022,7 @@ Result<void> EditorAssetSession::CheckStepId(StringView path, AssetId expected,
     }
 
     report.Clear();
-    auto parsed = ParsePath(*allocator_, path, report);
+    auto parsed = ParsePath(layout_, path, report);
     if (!parsed) {
         return Result<void>::Failure(parsed.Error());
     }

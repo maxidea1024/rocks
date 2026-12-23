@@ -7,10 +7,10 @@ namespace rocks::editor {
 
 namespace {
 
-// 쓸 수 있는 마운트 뿌리인지다(경로 선택기는 /Game만 — 38장 세부 5).
+// 쓸 수 있는 마운트 뿌리인지다(경로 선택기는 `/Game`과 프로젝트 플러그인만 — 38장 세부 5).
 bool IsWritablePathRoot(const AssetBrowserModel& model, uint32 folder) noexcept {
     const AssetBrowserFolder* found = model.Folder(folder);
-    return found != nullptr && found->mount == AssetMount::Game && !found->pending;
+    return found != nullptr && found->IsWritable() && !found->pending;
 }
 
 } // namespace

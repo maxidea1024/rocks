@@ -45,7 +45,7 @@ struct TextToolInvariant {
 
 // 모은 에셋의 코드 문구(CodeLiteral) 자리 하나다(text-check CodeLiteral 키 검사 — 7.3절 "LZ5c3e1
 // 구현 규칙"). asset은 `<논리 경로> <AssetId>`, field는 에셋 안 자리, file은 패키지 파일(진단
-// 위치)이고 engine은 `/Engine` 에셋인지다.
+// 위치)이고 engine은 엔진 쪽(`/Engine`·엔진 플러그인) 에셋인지다.
 struct TextAssetCodeUse {
     TextAssetCodeUse() noexcept;
 
@@ -238,16 +238,27 @@ public:
         return projectRoot_;
     }
 
-    // 엔진 루트(project가 거짓 — `<저장소>/Engine/Content`)나 프로젝트 루트(`<프로젝트>/Content`)의
-    // Content 폴더 절대 경로를 out에 둔다(ResolveRoots 뒤 — 상대 `--root`·`--project`는 현재 작업
-    // 폴더 기준). 오류: 작업 폴더 읽기 실패(그 파일 오류), 경로 합치기 오류(Path::MakeAbsolute —
-    // 드라이브 상대 경로 등 InvalidArgument), 할당 실패.
-    Result<void> ContentFolder(bool project, String& out) const noexcept;
+    // Roots()의 root번째 루트의 마운트 이름이다(`/Engine`·`/Game`·`/<플러그인 이름>`). 전제:
+    // root < Roots().Size(). 오류: 할당 실패.
+    Result<void> MountName(usize root, String& out) const noexcept;
+
+    // Roots()의 root번째 루트가 엔진 쪽(엔진·엔진 플러그인)인지다.
+    bool IsEngineSide(usize root) const noexcept {
+        return projectRoot_ == IndexNone || root < projectRoot_;
+    }
+
+    // Roots()의 root번째 루트의 Content 폴더(Localization 폴더의 부모) 절대 경로를 out에 둔다
+    // (Collect·CollectRoots 뒤 — 상대 `--root`·`--project`는 현재 작업 폴더 기준). 전제:
+    // root < Roots().Size(). 오류: 작업 폴더 읽기 실패(그 파일 오류), 경로 합치기
+    // 오류(Path::MakeAbsolute — 드라이브 상대 경로 등 InvalidArgument), 할당 실패.
+    Result<void> ContentFolder(usize root, String& out) const noexcept;
 
     // 에셋 문구를 모아 루트의 assetDomains에 넣는다(7.3절 "LZ5c3d1 구현 규칙"·"LZ5c3e1 구현
-    // 규칙" — Collect 뒤): `/Engine`(엔진 루트)과 `--project`면 `/Game`(프로젝트 루트)을 차례로
-    // 열거해 path byte 순으로 모으고, domain은 마운트 뒤 첫 구성 요소(`_Root`)다. 모으지 못한
-    // 에셋은 진단(`the texts of asset <path> could not be gathered (<오류>)[: <이유>]`) 뒤
+    // 규칙" — Collect 뒤): 루트 차례로 그 마운트(`/Engine`, 엔진 플러그인, `--project`면 `/Game`,
+    // 프로젝트 플러그인)를 열거해 path byte 순으로 모으고, domain은 마운트 뒤 첫 구성
+    // 요소(`_Root`)다. 공급이 열지 않은 플러그인 루트는 keepAssets로 표시하고, Content 폴더가
+    // 있으면 표준 출력에 그 문구를 그대로 둔다고 알린다(Docs/Design/AssetSystem 4.8절 10). 모으지
+    // 못한 에셋은 진단(`the texts of asset <path> could not be gathered (<오류>)[: <이유>]`) 뒤
     // counts.failures를 늘리고 계속한다. codeUses가 있으면 코드 문구 자리를 담는다(null이면
     // 버린다). 끝줄·실패 요약 줄은 부른 쪽이 낸다. 반환: TextToolExitSuccess, 또는
     // OutOfMemory·ListAssets 실패·경로 실패를 Failed로 알린 TextToolExitFailed. Result 실패는 공급
@@ -335,6 +346,11 @@ private:
     // 패키지 폴더(base_를 붙인 경로)가 속한 roots_ 자리다: 그 폴더를 담는 프로젝트 플러그인, 없으면
     // 프로젝트 루트. 최상위 `Plugins`의 대소문자는 가리지 않는다.
     usize ScriptRoot(StringView package) const noexcept;
+    // root번째 루트의 에셋을 정렬해 entries에, 마운트 접두(`/Engine/`)를 prefix에 둔다. 공급이 열지
+    // 않은 플러그인 루트면 mounted가 거짓이고 entries는 빈다(GatherAssets·ReportLocalizedAssets
+    // 공용 — TextToolAssets.cpp). 반환은 GatherAssets와 같다.
+    Result<int32> ListRootAssets(TextSyncAssetSource& source, usize root, String& prefix,
+                                 Array<TextSyncAssetEntry>& entries, bool& mounted) noexcept;
     // 에셋 하나를 모아 root의 domain에 붙인다(GatherAssets — TextToolAssets.cpp).
     Result<int32> GatherAssetEntry(TextSyncAssetSource& source, const TextSyncAssetEntry& entry,
                                    StringView prefix, bool engine, TextSyncRoot& root,

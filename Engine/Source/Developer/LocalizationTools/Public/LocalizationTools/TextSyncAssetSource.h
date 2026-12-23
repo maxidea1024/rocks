@@ -4,6 +4,7 @@
 #include <Core/Guid.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
 #include <LocalizationTools/AssetTextGather.h>
 
 // text-sync·text-check가 에셋 문구를 모으려고 호스트에게 묻는 에셋
@@ -15,7 +16,8 @@
 //
 // 사용 예(호스트):
 //   class HostAssets final : public TextSyncAssetSource {
-//       Result<void> ListAssets(TextSyncAssetMount mount, StringView contentFolder,
+//       Result<bool> HasMount(StringView mount) noexcept override { … }
+//       Result<void> ListAssets(StringView mount, StringView contentFolder,
 //                               Array<TextSyncAssetEntry>& out) noexcept override { … }
 //       Result<void> GatherAsset(const TextSyncAssetEntry& entry, StringView asset,
 //                                AssetTextGatherResult& out, String& reason) noexcept override {
@@ -26,14 +28,6 @@
 //   TextSyncCommandContext context{&types, &assets};
 //   auto ran = RunTextSyncCommand(&context, args, output);
 namespace rocks {
-
-// 에셋 마운트다(AssetDatabase AssetMount와 같은 둘·같은 값 순서 — 논리 경로 접두 `/Game/`·
-// `/Engine/`. 모듈이 달라 호스트는 값을 switch로 옮긴다). Game은 `--project` 프로젝트 루트
-// (`<프로젝트>/Content`), Engine은 저장소 엔진 루트(`<저장소>/Engine/Content`)의 문구다.
-enum class TextSyncAssetMount : uint8 {
-    Game,
-    Engine
-};
 
 // 열거한 에셋(패키지) 하나다.
 struct TextSyncAssetEntry {
@@ -47,20 +41,26 @@ struct TextSyncAssetEntry {
     String file;
 };
 
-// 호스트가 구현한다. 명령 동안 명령을 부른 스레드에서만 부른다(호스트는 에셋 객체의 소유 스레드에서
-// 명령을 부른다).
+// 호스트가 구현한다. 마운트는 논리 경로 첫 구성 요소 글자다(`/Engine` — 저장소 엔진 루트의
+// `<저장소>/Engine/Content`, `/Game` — `--project` 프로젝트 루트의 `<프로젝트>/Content`, `/Fishing`
+// — 플러그인 Fishing의 `Content`, Docs/Design/AssetSystem 4.8절). 명령 동안 명령을 부른
+// 스레드에서만 부른다(호스트는 에셋 객체의 소유 스레드에서 명령을 부른다).
 class TextSyncAssetSource {
 public:
+    // mount를 호스트가 열었는지다. 명령은 플러그인 루트마다 먼저 묻고, 거짓이면(프로젝트가 켜지
+    // 않은 플러그인 등) 그 루트의 에셋 문구를 그대로 둔다(TextSyncRoot::keepAssets).
+    // `/Engine`·`/Game`은 묻지 않고 ListAssets를 부른다. 오류: 할당 실패 OutOfMemory.
+    virtual Result<bool> HasMount(StringView mount) noexcept = 0;
+
     // mount의 모든 에셋 패키지를 out에 둔다(out의 앞 내용은 지운다 — 순서는 상관없다, 명령이 경로
     // 순으로 정렬한다). contentFolder는 명령이 그 마운트의 문구를 쓸 루트의 Content 폴더 절대
-    // 경로다(`<저장소>/Engine/Content`·`<프로젝트>/Content` — 명령이 현재 작업 폴더 기준으로 바꿔
-    // 준다). 빈 목록은 "이 마운트에 에셋이 없다"는 뜻이다(명령이 그 루트의 `Assets` 파일을 모두
-    // 지운다).
-    // 오류: 공급이 그 마운트를 열지 않았거나 연 마운트의 Content 폴더가 contentFolder가 아님
-    // WrongContext(빈 목록으로 답하지 않는다 — 다른 엔진·프로젝트의 문구를 쓰거나 있는 번역을
-    // 지우지 않게), 열거 오류(색인·디렉터리), 할당 실패 OutOfMemory. 명령은 실패를
-    // `text-sync: failed (<오류 이름>)`으로 끝낸다.
-    virtual Result<void> ListAssets(TextSyncAssetMount mount, StringView contentFolder,
+    // 경로다(`<저장소>/Engine/Content`·`<프로젝트>/Content`·`<플러그인>/Content` — 명령이 현재 작업
+    // 폴더 기준으로 바꿔 준다). 빈 목록은 "이 마운트에 에셋이 없다"는 뜻이다(명령이 그 루트의
+    // `Assets` 파일을 모두 지운다). 오류: 공급이 그 마운트를 열지 않았거나 연 마운트의 Content
+    // 폴더가 contentFolder가 아님 WrongContext(빈 목록으로 답하지 않는다 — 다른 엔진·프로젝트의
+    // 문구를 쓰거나 있는 번역을 지우지 않게), 열거 오류(색인·디렉터리), 할당 실패 OutOfMemory.
+    // 명령은 실패를 `text-sync: failed (<오류 이름>)`으로 끝낸다.
+    virtual Result<void> ListAssets(StringView mount, StringView contentFolder,
                                     Array<TextSyncAssetEntry>& out) noexcept = 0;
 
     // entry 에셋을 열어 문구를 out에 모은다(out의 앞 내용은 지운다 — 패키지 그래프는

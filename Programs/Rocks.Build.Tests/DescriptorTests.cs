@@ -91,7 +91,18 @@ internal static class DescriptorTests
         Check(water.Name == "Water" && water.Version == 3 && water.EnabledByDefault && water.Plugins.Count == 1,
             "plugin fields");
         Check(water.RootDirectory.EndsWith("Water", StringComparison.Ordinal), "plugin root directory");
+
+        // 게임 기능(Docs/Design/ModularGameplay 5.1절): 네 상태를 읽고, 없으면 게임 기능이 아니다.
+        Check(water.GameFeature is null, "a plugin without gameFeature is not a game feature");
+        foreach (GameFeatureState state in Enum.GetValues<GameFeatureState>())
+        {
+            Check(DescriptorReader.ReadPlugin(WriteFeature(directory, $$"""{ "initialState": "{{state}}" }""")).GameFeature == state, $"game feature state {state}");
+        }
     }
+
+    // gameFeature 값이 feature인 플러그인 기술자를 쓴다.
+    private static string WriteFeature(string directory, string feature) => Write(directory, "Plugins/Fishing/Fishing.rocksplugin",
+        "{ \"fileVersion\": 1, \"version\": 1, \"versionName\": \"1\", \"friendlyName\": \"Fishing\", \"gameFeature\": " + feature + " }");
 
     private static void RejectsMalformedDescriptors(string directory)
     {
@@ -154,6 +165,27 @@ internal static class DescriptorTests
             "disabled plugin dependency");
         ExpectFailure(() => DescriptorReader.ReadPlugin(Write(directory, "Plugins/Zero/Zero.rocksplugin",
             """{ "fileVersion": 1, "version": 0, "versionName": "0", "friendlyName": "Zero" }""")), "plugin version 0");
+
+        // 게임 기능 오류(문장은 C++ PluginDescriptor_GameFeature와 같다).
+        foreach ((string feature, string expected) in new[]
+                 {
+                     ("true", "gameFeature must be a JSON object."),
+                     ("{}", "'initialState' is required and must be a non-empty string."),
+                     ("{ \"initialState\": \"active\" }", "'initialState' value 'active' is not one of: Installed, Registered, Loaded, Active."),
+                     ("{ \"initialState\": \"Active\", \"autoLoad\": true }", "unknown gameFeature field 'autoLoad'.")
+                 })
+        {
+            ExpectFailure(() => DescriptorReader.ReadPlugin(WriteFeature(directory, feature)), "game feature " + feature, expected);
+        }
+
+        // 콘텐츠 마운트 이름은 플러그인 이름이 될 수 없다(문장은 C++ PluginCatalog_ReservedNames와 같다).
+        foreach ((string name, string mount) in new[] { ("Game", "Game"), ("Engine", "Engine"), ("gAME", "Game") })
+        {
+            string root = Path.Combine(directory, "Reserved" + name);
+            Write(root, $"{name}/{name}.rocksplugin", $"{{ \"fileVersion\": 1, \"version\": 1, \"versionName\": \"1\", \"friendlyName\": \"{name}\" }}");
+            ExpectFailure(() => PluginCatalog.Discover([root]), "reserved plugin name " + name,
+                $"plugin name '{name}' is reserved for the '/{mount}' content mount.");
+        }
     }
 
     private static void ResolvesEnabledPlugins(string directory)

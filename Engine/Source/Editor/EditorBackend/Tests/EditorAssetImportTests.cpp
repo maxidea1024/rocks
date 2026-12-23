@@ -48,17 +48,6 @@ namespace {
 
 constexpr uint64 PlainId = 3330;
 
-template <class T>
-ErrorCode ErrorOf(const Result<T>& result) noexcept {
-    return result ? ErrorCode::None : result.Error();
-}
-
-bool FileExists(StringView path) noexcept {
-    platform::FileInfo info;
-    return static_cast<bool>(
-        platform::PhysicalFileSystem().Stat(path.Data(), path.ByteCount(), info));
-}
-
 } // namespace
 
 TEST(EditorAssetImport_ImportUndoRedo) {

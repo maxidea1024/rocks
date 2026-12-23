@@ -78,8 +78,8 @@ inline constexpr usize AssetBrowserPathColumn = 2;
 inline constexpr uint32 AssetBrowserRevealMaxArranges = 3;
 
 // 항목 문맥 메뉴 항목의 켜짐이다(22.5절 ST8a5b 8 — 메뉴와 self-test가 같이 본다).
-// reimport·reimportWithFile은 23.5절 세부 4(고른 것이 모두 /Game 소유 기록 에셋 — 하나만이면 새
-// 파일로도).
+// reimport·reimportWithFile은 23.5절 세부 4(고른 것이 모두 쓸 수 있는 콘텐츠의 소유 기록 에셋 —
+// 하나만이면 새 파일로도).
 struct AssetBrowserMenuState {
     bool rename = false;
     bool duplicate = false;
@@ -178,17 +178,17 @@ public:
     void OpenAsset(uint32 item) noexcept;
     // 새 에셋(33.12절 5 — UE OnBeginCreateAsset): 지금 폴더에 type 종류의 임시 항목("New<도구
     // 이름>", 차 있으면 뒤에 번호)을 넣고 고른 뒤 이름 편집을 연다. 확정(Enter)이면 종류의 만드는
-    // 함수를 부르고 만든 에셋을 고르며, Esc·초점 잃음이면 버린다. 켜짐은 New Folder와 같고(`/Game`
-    // 아래) 이미 이름 짓는 중이면 꺼진다. 켜지지 않았거나 만드는 함수가 없으면 아무것도 하지
-    // 않는다.
+    // 함수를 부르고 만든 에셋을 고르며, Esc·초점 잃음이면 버린다. 켜짐은 New Folder와 같고(쓸 수
+    // 있는 콘텐츠 아래) 이미 이름 짓는 중이면 꺼진다. 켜지지 않았거나 만드는 함수가 없으면 아무것도
+    // 하지 않는다.
     bool CanCreateAssets() const noexcept;
     void BeginCreateAsset(TypeId type, uint32 user) noexcept;
     // 새 폴더(36장 STD183 — UE NewFolderItemRequested): key(폴더 viewKey — 0이면 지금 폴더) 안에
     // 임시 폴더 항목("NewFolder", 차 있으면 NewFolder1…)을 넣고 고른 뒤 이름 편집을 연다. 디스크는
     // 건드리지 않는다. inTree면 폴더 트리 행에서, 아니면 자산 보기 카드에서 편집한다(부모가 지금
     // 폴더가 아니면 트리). Enter면 그 이름으로 폴더를 만들고 고르며(트리면 그 폴더로 간다),
-    // Esc·초점 잃음이면 버린다. 켜짐은 임포트와 같고(`/Game` 아래, CanImportInto) 이미 이름 짓는
-    // 중이면 꺼진다. 켜지지 않았으면 아무것도 하지 않는다.
+    // Esc·초점 잃음이면 버린다. 켜짐은 임포트와 같고(쓸 수 있는 콘텐츠 아래, CanImportInto) 이미
+    // 이름 짓는 중이면 꺼진다. 켜지지 않았으면 아무것도 하지 않는다.
     bool CanCreateFolderAt(uint64 key) const noexcept;
     void CreateFolderAt(uint64 key, bool inTree, uint32 user) noexcept;
 
@@ -230,8 +230,8 @@ public:
         return folderTypeName_.View();
     }
 
-    // folder의 표시 문구다(AssetBrowserNoFolder는 All, 마운트 뿌리는 Content·Engine 현지화 문구, 그
-    // 밖은 폴더 이름 값 — 22.5절 ST8a4 7). 폴더 행이 묶는다.
+    // folder의 표시 문구다(AssetBrowserNoFolder는 All, `/Game`·`/Engine` 뿌리는 Content·Engine
+    // 현지화 문구, 그 밖(플러그인 뿌리 포함)은 폴더 이름 값 — 22.5절 ST8a4 7). 폴더 행이 묶는다.
     Text FolderText(uint32 folder) const noexcept;
     // FolderText를 지금 문맥으로 푼 글자다(경로 막대·폴더 카드·열 폭 재기 — 글자를 받는 부품).
     StringView FolderLabel(uint32 folder) const noexcept override;
@@ -255,6 +255,10 @@ public:
         return showEngine_;
     }
 
+    bool ShowsPluginContent() const noexcept {
+        return showPlugins_;
+    }
+
     // 폴더 트리 원본이 쓰는 자식 목록이다(key는 폴더 viewKey 또는 AssetBrowserAllViewKey — 보이는
     // 폴더만).
     uint32 FolderChildCount(uint64 key) const noexcept;
@@ -269,7 +273,11 @@ public:
     void SetTypeFilter(StringView typeName, bool enabled) noexcept;
     bool IsTypeFilterEnabled(StringView typeName) const noexcept;
     void SetSearch(StringView text) noexcept;
+    // 엔진 소유 콘텐츠(`/Engine`·엔진 플러그인)·플러그인 콘텐츠를 보이고 숨긴다(설정 메뉴 — UE Show
+    // Engine Content·Show Plugin Content, 엔진 플러그인은 둘 다 켜야 보인다). 지금 폴더가 숨으면
+    // /Game으로 간다. 엔진 전용 세션이면 무시한다.
     void SetShowEngineContent(bool show) noexcept;
+    void SetShowPluginContent(bool show) noexcept;
     void ApplySort(usize column, ui::ColumnSortMode mode) noexcept;
 
     // 조작이다(22.5절 ST8a5b — 흐름은 AssetBrowserActions). 진행 중인 동작이 있으면 무시한다.
@@ -286,7 +294,7 @@ public:
     AssetBrowserMenuState MenuState() const noexcept;
 
     // 임포트다(Docs/Design/RocksStrata 23.5절 세부 2–4). Import 단추·빈 자리 메뉴는 지금 폴더가
-    // `/Game` 마운트 아래이고 세션이 임포트할 수 있고 동작·대화상자가 쉬고 있을 때만 켜진다.
+    // 쓸 수 있는 콘텐츠 아래이고 세션이 임포트할 수 있고 동작·대화상자가 쉬고 있을 때만 켜진다.
     // OpenImportDialog·ReimportSelectionWithNewFile은 파일 열기 대화상자를 시스템 모달 task로
     // 맡긴다(창 호스트가 이번 프레임 뒤에 연다 — STD59). 켜지지 않았으면 아무것도 하지 않는다.
     bool CanImportHere() const noexcept;
@@ -397,15 +405,18 @@ private:
     void NotifyDrop(usize count) noexcept;
     // 끌어 놓기 대상 폴더의 표시 문구다(모델에 없으면 경로 마지막 구성 요소 값).
     Text DropFolderText() const noexcept;
-    // keys[0]의 폴더로 가서 그 폴더에 든 keys를 모두 고르고 keys[0]을 보이게 한다. 그 폴더가 엔진
-    // 콘텐츠인데 숨긴 채면 Show Engine Content를 켜고 알리고, 그 폴더 항목이 형식 필터에 가려졌으면
-    // 필터를 푼다.
-    // 오류: 빈 keys InvalidArgument, 첫 키가 모델에 없음·그 폴더 항목이 필터를 풀어도 목록에 없음
-    // NotFound, 고르기 실패(그 항목만 빠지고 나머지는 고른다 — Warning).
+    // keys[0]의 폴더로 가서 그 폴더에 든 keys를 모두 고르고 keys[0]을 보이게 한다. 그 폴더가 숨긴
+    // 콘텐츠면 가린 설정(Show Engine Content·Show Plugin Content)을 켜고 알리고, 그 폴더 항목이
+    // 형식 필터에 가려졌으면 필터를 푼다. 오류: 빈 keys InvalidArgument, 첫 키가 모델에 없음·그
+    // 폴더 항목이 필터를 풀어도 목록에 없음 NotFound, 고르기 실패(그 항목만 빠지고 나머지는 고른다
+    // — Warning).
     Result<void> ShowInFolder(Span<const uint64> keys) noexcept;
-    // 찾아가기가 Show Engine Content를 켰다는 알림이다(UE "To show this asset, the following
-    // setting has been changed ..." — 알림 서비스가 없으면 Info).
-    void NotifyEngineContentShown(usize count) noexcept;
+    // 찾아가기가 콘텐츠 보이기 설정을 켰다는 알림이다(UE "To show this asset, the following setting
+    // has been changed ..." — engine은 Show Engine Content, plugins는 Show Plugin Content를 켰는지,
+    // 적어도 하나는 참이다. 알림 서비스가 없으면 Info).
+    void NotifyContentShown(usize count, bool engine, bool plugins) noexcept;
+    // 두 설정을 함께 바꾼다(SetShowEngineContent·SetShowPluginContent).
+    void SetShownContent(bool engine, bool plugins) noexcept;
     void CopyPath(uint64 key) noexcept;
     // 고른 것의 공통 종류 메뉴 이름이다(33.11절 3 — 모두 에셋이고 공통 종류 메뉴가 등록됐을 때만
     // 참, 메뉴를 못 구하는 이상은 Warning).
@@ -503,13 +514,13 @@ private:
     bool CanShowFolderReferences() noexcept;
     void ShowFolderReferences() noexcept;
     // folders 아래 저장할 것이 있는지와 저장이다(36.3절 13 — 셸 저장 서비스로).
-    // 폴더가 모두 쓸 수 있는 곳(`/Game` 아래 — UE bCanBeModified)인지다. 아니면 폴더 메뉴에
+    // 폴더가 모두 쓸 수 있는 콘텐츠(UE bCanBeModified)인지다. 아니면 폴더 메뉴에
     // Save All·Delete가 없다(36.3절 13).
     bool AreFoldersModifiable(Span<const uint32> folders) const noexcept;
     bool CanSaveFolders(Span<const uint32> folders) const noexcept;
     void SaveFolders(Span<const uint32> folders) noexcept;
-    // folders를 지울 수 있는지다(36.3절 12 — 동작이 쉬고, 모두 `/Game` 아래이며 마운트 뿌리·임시
-    // 폴더가 아니다).
+    // folders를 지울 수 있는지다(36.3절 12 — 동작이 쉬고, 모두 쓸 수 있는 콘텐츠이며 마운트
+    // 뿌리·임시 폴더가 아니다).
     bool CanDeleteFolders(Span<const uint32> folders) const noexcept;
     // folders와 그 안 에셋·하위 폴더를 지운다(AssetBrowserActions::DeleteFolders). folders는
     // RebuildIfStale 뒤에 정한 모델 번호여야 한다(이 함수는 다시 짓지 않는다).
@@ -548,8 +559,8 @@ private:
     Result<SharedPtr<ui::ActionButton>> MakeAddButton() noexcept;
     // 지금 폴더가 임포트 대상이면 그 논리 경로, 아니면 빈 값이다.
     StringView ImportFolderPath() const noexcept;
-    // folderPath(논리 경로)로 지금 임포트를 시작할 수 있는지다(`/Game` 아래, 세션 CanImport,
-    // 동작·대화상자 쉼).
+    // folderPath(논리 경로)로 지금 임포트를 시작할 수 있는지다(쓸 수 있는 콘텐츠 아래, 세션
+    // CanImport, 동작·대화상자 쉼).
     bool CanImportInto(StringView folderPath) const noexcept;
     // OS 파일 끌기를 folder로의 임포트로 판정한다(23.5절 세부 5): 임포트할 수 있고 받을 파일이
     // 있으면(경로를 아직 모르면 파일 수 조건 없이) Accept, 아니면 Reject다. 바닥줄 놓기 문구도
@@ -561,7 +572,7 @@ private:
     void ShowDropFooter(usize count) noexcept;
     // 두 자산 판의 놓을 곳 표시를 지운다(폴더 카드·트리 폴더 행이 받았다).
     void ResetAreaDropHints() noexcept;
-    // path가 `/Game` 에셋이고 색인 요약상 소유 기록인지다.
+    // path가 쓸 수 있는 콘텐츠의 에셋이고 색인 요약상 소유 기록인지다.
     bool IsImportOwned(StringView path) const noexcept;
     void RequestFileDialog(AssetBrowserFileDialogPurpose purpose, StringView target) noexcept;
     void OnFilesPicked(AssetBrowserFileDialogPurpose purpose, StringView target,
@@ -711,6 +722,8 @@ private:
     AssetBrowserSortColumn sortColumn_ = AssetBrowserSortColumn::Name;
     bool sortAscending_ = true;
     bool showEngine_ = true;
+    // 처음은 켬이다(UE UContentBrowserSettings DisplayPluginFolders).
+    bool showPlugins_ = true;
     bool engineOnly_ = false;
     bool syncingFolders_ = false;
     bool switchingView_ = false;

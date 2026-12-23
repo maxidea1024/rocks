@@ -8,9 +8,14 @@
 
 기능 하나는 플러그인 하나다. 플러그인 기술자에 `gameFeature`가 있으면 기능이다.
 
+`Plugins/Fishing/Fishing.rocksplugin`이다(플러그인 이름은 파일 이름이다).
+
 ```json
 {
-  "name": "Fishing",
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "1.0",
+  "friendlyName": "Fishing",
   "plugins": [ { "name": "Inventory", "enabled": true } ],
   "gameFeature": { "initialState": "Registered" }
 }

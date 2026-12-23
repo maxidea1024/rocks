@@ -239,7 +239,7 @@ uint32 AssetPathPicker::FindNearestFolder(StringView path) const noexcept {
     for (;;) {
         const uint32 folder = model_.FindFolderByPath(current);
         const AssetBrowserFolder* found = model_.Folder(folder);
-        if (found != nullptr && found->mount == AssetMount::Game && !found->pending) {
+        if (found != nullptr && found->IsWritable() && !found->pending) {
             return folder;
         }
 
@@ -449,7 +449,8 @@ StringView AssetPathPicker::FolderLabel(uint32 folder) const noexcept {
         return {};
     }
 
-    if (found->parent == AssetBrowserNoFolder) {
+    // `/Game` 뿌리만 현지화 이름이다(플러그인 뿌리는 이름 값).
+    if (found->parent == AssetBrowserNoFolder && !found->plugin) {
         return rootLabel_.View();
     }
 

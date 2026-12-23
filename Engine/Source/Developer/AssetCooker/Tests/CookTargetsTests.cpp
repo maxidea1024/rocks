@@ -837,9 +837,9 @@ bool HelperMatchesPrimary(CookScene& scene, const CookTargetSet& out) noexcept {
         }
 
         auto entry = scene.index.FindById(target.id);
-        auto primary =
-            entry ? IsCookPrimaryAsset(scene.env.allocator, types, scene.settings, *entry.Value())
-                  : Result<bool>::Failure(entry.Error());
+        auto primary = entry ? IsCookPrimaryAsset(scene.env.allocator, scene.layout, types,
+                                                  scene.settings, *entry.Value())
+                             : Result<bool>::Failure(entry.Error());
         if (!primary || primary.Value() != target.primary) {
             return false;
         }
@@ -887,7 +887,8 @@ TEST(CookTargets_JudgementHelpers) {
     // 규칙 디렉터리 밖(Unused/Z)은 대상이 아니고 PrimaryAsset도 아니다.
     auto unused = scene.index.FindById(FixedId(ZId));
     REQUIRE(unused);
-    auto notPrimary = IsCookPrimaryAsset(env.allocator, types, scene.settings, *unused.Value());
+    auto notPrimary =
+        IsCookPrimaryAsset(env.allocator, scene.layout, types, scene.settings, *unused.Value());
     REQUIRE(notPrimary);
     CHECK(!notPrimary.Value());
 
@@ -913,23 +914,27 @@ TEST(CookTargets_JudgementHelpers) {
     scene.ResetSettings();
     const StringView maps[] = {"/Game/Maps/"};
     REQUIRE(AddRule(scene.settings, "NoSuchAssetType", maps));
-    auto unknown = IsCookPrimaryAsset(env.allocator, types, scene.settings, *level.Value());
+    auto unknown =
+        IsCookPrimaryAsset(env.allocator, scene.layout, types, scene.settings, *level.Value());
     REQUIRE(!unknown);
     CHECK(unknown.Error() == ErrorCode::InvalidArgument);
     scene.ResetSettings();
     const StringView malformed[] = {"Game/Maps"};
     REQUIRE(AddRule(scene.settings, "TestAsset", malformed));
-    auto bad = IsCookPrimaryAsset(env.allocator, types, scene.settings, *level.Value());
+    auto bad =
+        IsCookPrimaryAsset(env.allocator, scene.layout, types, scene.settings, *level.Value());
     REQUIRE(!bad);
     CHECK(bad.Error() == ErrorCode::InvalidArgument);
     // 앞 규칙이 맞아도 뒤 규칙의 설정 위반은 오류다(대상 계산과 같은 오류).
     scene.ResetSettings();
     REQUIRE(AddRule(scene.settings, "TestAsset", maps));
-    auto matched = IsCookPrimaryAsset(env.allocator, types, scene.settings, *level.Value());
+    auto matched =
+        IsCookPrimaryAsset(env.allocator, scene.layout, types, scene.settings, *level.Value());
     REQUIRE(matched);
     CHECK(matched.Value());
     REQUIRE(AddRule(scene.settings, "NoSuchAssetType", maps));
-    auto later = IsCookPrimaryAsset(env.allocator, types, scene.settings, *level.Value());
+    auto later =
+        IsCookPrimaryAsset(env.allocator, scene.layout, types, scene.settings, *level.Value());
     REQUIRE(!later);
     CHECK(later.Error() == ErrorCode::InvalidArgument);
     CHECK(ComputeCookTargets(env.allocator, scene.Request(), out).Error() ==
@@ -937,14 +942,16 @@ TEST(CookTargets_JudgementHelpers) {
     scene.ResetSettings();
     REQUIRE(AddRule(scene.settings, "TestAsset", maps));
     REQUIRE(AddRule(scene.settings, "TestAsset", malformed));
-    auto laterDirectory = IsCookPrimaryAsset(env.allocator, types, scene.settings, *level.Value());
+    auto laterDirectory =
+        IsCookPrimaryAsset(env.allocator, scene.layout, types, scene.settings, *level.Value());
     REQUIRE(!laterDirectory);
     CHECK(laterDirectory.Error() == ErrorCode::InvalidArgument);
     // 앞 규칙이 맞고 뒤 규칙도 유효하면 PrimaryAsset이다.
     scene.ResetSettings();
     REQUIRE(AddRule(scene.settings, "TestAsset", maps));
     REQUIRE(AddRule(scene.settings, "TestAsset", props));
-    auto both = IsCookPrimaryAsset(env.allocator, types, scene.settings, *level.Value());
+    auto both =
+        IsCookPrimaryAsset(env.allocator, scene.layout, types, scene.settings, *level.Value());
     REQUIRE(both);
     CHECK(both.Value());
     // 판정기 상태: Initialize 전 Judge와 성공 뒤 재Initialize는 InvalidArgument다. 실패한
@@ -956,10 +963,11 @@ TEST(CookTargets_JudgementHelpers) {
     CookSettings rejected(env.allocator);
     REQUIRE(AddRule(rejected, "TestAsset", maps));
     REQUIRE(AddRule(rejected, "NoSuchAssetType", maps));
-    CHECK(judge.Initialize(types, rejected).Error() == ErrorCode::InvalidArgument);
+    CHECK(judge.Initialize(scene.layout, types, rejected).Error() == ErrorCode::InvalidArgument);
     CHECK(judge.Judge(*level.Value()).Error() == ErrorCode::InvalidArgument);
-    REQUIRE(judge.Initialize(types, scene.settings));
-    CHECK(judge.Initialize(types, scene.settings).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(judge.Initialize(scene.layout, types, scene.settings));
+    CHECK(judge.Initialize(scene.layout, types, scene.settings).Error() ==
+          ErrorCode::InvalidArgument);
     auto judged = judge.Judge(*level.Value());
     auto judgedUnused = judge.Judge(*unused.Value());
     REQUIRE(judged && judgedUnused);
@@ -988,8 +996,8 @@ TEST(CookTargets_JudgementHelpers) {
     // 항목 타입이 이 프로세스에 없으면 규칙 타입의 파생이 아니다(PrimaryAsset 아님).
     scene.ResetSettings();
     REQUIRE(AddRule(scene.settings, "Asset", maps));
-    auto unregistered =
-        IsCookPrimaryAsset(env.allocator, runtimeOnly, scene.settings, *level.Value());
+    auto unregistered = IsCookPrimaryAsset(env.allocator, scene.layout, runtimeOnly, scene.settings,
+                                           *level.Value());
     REQUIRE(unregistered);
     CHECK(!unregistered.Value());
     REQUIRE(modules.Unregister());

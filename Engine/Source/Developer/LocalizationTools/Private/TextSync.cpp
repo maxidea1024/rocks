@@ -270,6 +270,11 @@ public:
         }
 
         for (usize root = 0; root < roots_.Size(); ++root) {
+            // 에셋을 열지 못한 루트의 에셋 문구는 그대로 둔다.
+            if (scope_ == TextSyncScope::Assets && roots_[root].keepAssets) {
+                continue;
+            }
+
             if (auto planned = PlanRoot(root); !planned) {
                 return planned;
             }
@@ -2413,7 +2418,7 @@ bool SyncInputsAreValid(Span<const TextSyncRoot> roots, TextSyncMetadata metadat
             return false;
         }
 
-        if (assets == TextSyncAssets::Keep && !root.assetDomains.IsEmpty()) {
+        if ((assets == TextSyncAssets::Keep || root.keepAssets) && !root.assetDomains.IsEmpty()) {
             return false;
         }
 

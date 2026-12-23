@@ -5,8 +5,8 @@
 #include <TestSupport/Test.h>
 
 // 플러그인 카탈로그 시험이다(Docs/Design/RocksStrata 30.4절 5, ST7b2c): 분류 폴더 아래를 찾고, 찾은
-// 플러그인 폴더 안은 더 찾지 않으며, bin·obj·out·.git과 없는 뿌리를 건너뛰고, 출처를 싣고, 이름 순으로
-// 돌려준다. 이름 겹침(대소문자 무시)과 기술자 오류는 실패이고 내용은 빈다.
+// 플러그인 폴더 안은 더 찾지 않으며, bin·obj·out·.git과 없는 뿌리를 건너뛰고, 출처를 싣고, 이름
+// 순으로 돌려준다. 이름 겹침(대소문자 무시)과 기술자 오류는 실패이고 내용은 빈다.
 using namespace rocks;
 using namespace rocks::projects_test;
 
@@ -71,7 +71,8 @@ TEST(PluginCatalog_DiscoversPluginFoldersInNameOrder) {
     CHECK(catalog.At(1).Name() == StringView("Mid"));
     CHECK(catalog.At(2).Name() == StringView("Water"));
     CHECK(catalog.At(3).Name() == StringView("Zeta"));
-    CHECK(catalog.OriginAt(0) == PluginOrigin::Engine && catalog.OriginAt(2) == PluginOrigin::Project);
+    CHECK(catalog.OriginAt(0) == PluginOrigin::Engine &&
+          catalog.OriginAt(2) == PluginOrigin::Project);
     CHECK(catalog.Find("Water") == 2 && catalog.Find("Nested") == IndexNone &&
           catalog.Find("Binary") == IndexNone);
 
@@ -82,6 +83,41 @@ TEST(PluginCatalog_DiscoversPluginFoldersInNameOrder) {
     REQUIRE(catalog.TryDiscover(Span<const StringView>(roots),
                                 TreePath(tree, "Absent/Plugins", Span<char>(absent))));
     CHECK(catalog.Count() == 3);
+}
+
+// 콘텐츠 마운트 이름은 플러그인 이름이 될 수 없다(Docs/Design/AssetSystem 4.8절 2 — Content 폴더가
+// 없어도).
+TEST(PluginCatalog_ReservedNames) {
+    struct Case {
+        const char* name;
+        const char* reason;
+    };
+    const Case cases[] = {
+        {"Game", "plugin name 'Game' is reserved for the '/Game' content mount."},
+        {"Engine", "plugin name 'Engine' is reserved for the '/Engine' content mount."},
+        {"gAME", "plugin name 'gAME' is reserved for the '/Game' content mount."}};
+    for (const Case& entry : cases) {
+        ProjectTestTree tree;
+        REQUIRE(tree.ready);
+        REQUIRE(WritePlugin(tree, "Scene/Plugins", "Water"));
+        REQUIRE(WritePlugin(tree, "Scene/Plugins", entry.name));
+        char project[256];
+        PluginCatalog catalog;
+        const Result<void> found = catalog.TryDiscover(
+            Span<const StringView>(), TreePath(tree, "Scene/Plugins", Span<char>(project)));
+        CHECK(!found && found.Error() == ErrorCode::CorruptData && catalog.Count() == 0);
+        CHECK(catalog.ErrorText().Contains(entry.reason, StringComparison::CaseSensitive));
+    }
+
+    // 이름의 일부로 들어가는 것은 된다.
+    ProjectTestTree tree;
+    REQUIRE(tree.ready);
+    REQUIRE(WritePlugin(tree, "Scene/Plugins", "GameTools"));
+    char project[256];
+    PluginCatalog catalog;
+    CHECK(catalog.TryDiscover(Span<const StringView>(),
+                              TreePath(tree, "Scene/Plugins", Span<char>(project))));
+    CHECK(catalog.Count() == 1);
 }
 
 TEST(PluginCatalog_RejectsDuplicateNamesAndBadDescriptors) {
@@ -99,13 +135,15 @@ TEST(PluginCatalog_RejectsDuplicateNamesAndBadDescriptors) {
     CHECK(catalog.ErrorText().Contains("duplicate plugin 'WATER' (also at ",
                                        StringComparison::CaseSensitive));
 
-    // 기술자 오류는 그 파일 경로로 시작하는 기술자 문장이다(문장 자체는 PluginDescriptor 시험이 본다).
+    // 기술자 오류는 그 파일 경로로 시작하는 기술자 문장이다(문장 자체는 PluginDescriptor 시험이
+    // 본다).
     ProjectTestTree broken;
     REQUIRE(broken.ready);
     REQUIRE(WritePlugin(broken, "Plugins", "Bad", "{\"fileVersion\": 1}"));
     char brokenRoot[256];
     const StringView brokenRoots[] = {TreePath(broken, "Plugins", Span<char>(brokenRoot))};
-    const Result<void> read = catalog.TryDiscover(Span<const StringView>(brokenRoots), StringView());
+    const Result<void> read =
+        catalog.TryDiscover(Span<const StringView>(brokenRoots), StringView());
     CHECK(!read && read.Error() == ErrorCode::CorruptData && catalog.Count() == 0);
     CHECK(catalog.ErrorText().Contains("Bad.rocksplugin: ", StringComparison::CaseSensitive));
 }

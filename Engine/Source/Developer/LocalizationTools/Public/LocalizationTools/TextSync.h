@@ -116,6 +116,10 @@ struct TextSyncRoot {
     Array<TextSyncDomain> domains;
     Array<TextSyncDomain> metadataDomains;
     Array<TextSyncDomain> assetDomains;
+    // 참이면 이 루트의 에셋을 열지 못했다(프로젝트가 켜지 않은 플러그인 — Docs/Design/AssetSystem
+    // 4.8절 10). TextSyncAssets::Sync여도 이 루트의 `Assets` 파일은 읽지도 바꾸지도 않는다.
+    // assetDomains는 비어야 한다.
+    bool keepAssets = false;
 };
 
 // 메타데이터 범위(`Meta` 하위 폴더 — 7.3절 "LZ5a2a 구현 규칙")를 어떻게 다룰지다.
@@ -133,7 +137,7 @@ enum class TextSyncAssets : uint8 {
     // 에셋 파일을 손대지 않는다(에셋을 모으지 않은 호출 — assetDomains는 비어야 한다).
     Keep,
     // 모든 루트의 assetDomains가 그 루트 에셋 문구의 전부다(없는 폴더의 `Assets` 파일은 지운다).
-    // 모으는 쪽이 루트의 에셋을 모두 열었을 때만 쓴다.
+    // 모으는 쪽이 루트의 에셋을 모두 열었을 때만 쓴다(열지 못한 루트는 keepAssets로 뺀다).
     Sync
 };
 
@@ -245,7 +249,8 @@ ROCKS_LOCALIZATIONTOOLS_API bool IsValidTextSyncDate(StringView date) noexcept;
 // 파일의 표준형이 아닌 키는 Warning이다(없어진 키로 다룬다). 에셋 범위의 문제(표준형이 아니거나
 // 0인 키, 둘 이상의 에셋이 쓰는 id, 같은 에셋 안 같은 id 다른 원문, 빈 원문, `MaxTextSourceBytes`
 // 초과, 원문 서식 오류, 이름 구성 요소가 아니거나 예약된 또는 대소문자만 다른 폴더 이름)는 Error,
-// 언어 `Assets` 파일의 표준형이 아닌 키는 Warning이다. assets가 Keep인데 assetDomains가 있거나,
+// 언어 `Assets` 파일의 표준형이 아닌 키는 Warning이다. assets가 Keep이거나 keepAssets인 루트인데
+// assetDomains가 있거나,
 // 에셋 문구에 note·maxChars·context가 있거나 asset·field가 비었거나, 다른 범위 문구에 asset·field가
 // 있으면 InvalidArgument다. 문자열의 UTF-8은 String이 보장한다.
 ROCKS_LOCALIZATIONTOOLS_API Result<void>

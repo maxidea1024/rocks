@@ -4,6 +4,7 @@
 #include <AssetCooker/CookConfig.h>
 #include <AssetCooker/CookHeaderHashes.h>
 #include <AssetCooker/CookProject.h>
+#include <AssetDatabase/ProjectCookPluginMounts.h>
 #include <AssetNugget/NuggetCache.h>
 #include <AssetRuntime/LocalizedAssetCulture.h>
 #include <Base/NumericLimits.h>
@@ -650,7 +651,8 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
                              packages.Access(),
                              &session.types.Types(),
                              engineConfig.View(),
-                             session.layout.ConfigDirectory()};
+                             session.layout.ConfigDirectory(),
+                             &session.layout};
     CookConfigContext profileConfig = config;
     if (parsed.engine) {
         profileConfig.projectConfigDirectory = StringView();
@@ -796,7 +798,17 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
         scriptsBegun = true;
     }
 
+    // 대상에서 꺼지는 플러그인의 콘텐츠는 쿠킹하지 않는다(4.8절 8).
+    ProjectCookPluginMounts pluginMounts(allocator);
+    if (auto collected = pluginMounts.Collect(session.layout, profile.id.View()); !collected) {
+        return collected.Error() == ErrorCode::OutOfMemory
+                   ? Result<int32>::Failure(collected.Error())
+                   : Fail(output, allocator, CookName, 1, "{}: {}",
+                          ErrorCodeName(collected.Error()), pluginMounts.ErrorText());
+    }
+
     CookProjectRequest request;
+    request.disabledMounts = pluginMounts.Disabled();
     request.files = &files;
     request.layout = &session.layout;
     request.lock = &session.lock;

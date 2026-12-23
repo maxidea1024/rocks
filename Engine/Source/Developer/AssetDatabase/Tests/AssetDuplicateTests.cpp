@@ -339,7 +339,7 @@ TEST(AssetDuplicate_CopiesMemoryState) {
     CHECK(selfCopied->soft.asset == selfCopy.id);
 
     // 이동(Detach — bulk가 메모리에만 있다) 뒤의 원본도 bulk째 복제한다.
-    AssetMoveResult moved;
+    AssetMoveResult moved(env.allocator);
     REQUIRE(service.Move(scene.lock, "/Game/Dir", "/Game/Dir9", moved));
     AssetDuplicateResult detached(env.allocator);
     REQUIRE(service.Duplicate(scene.lock, "/Game/Dir9/Hero", "/Game/Hero3", detached));

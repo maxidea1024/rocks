@@ -63,7 +63,7 @@ Result<int32> Fail(CommandletOutput& output, Allocator& allocator, StringView co
 
 // 세션이 여는 범위다(Docs/Design/AssetSystem 4.7절 1·10.4절 "EC2 구현 세부" 4).
 enum class AssetSessionScope : uint8 {
-    // 프로젝트와 엔진(`/Game`·`/Engine`)이다.
+    // 프로젝트와 엔진(`/Game`·`/Engine`)과 켜진 플러그인이다.
     Project,
     // 엔진만(`/Engine` — 프로젝트를 찾지 않는다, `asset-cook --engine`)이다. Root·Config·
     // Intermediate·Saved가 엔진 디렉터리의 것이다.
@@ -72,13 +72,23 @@ enum class AssetSessionScope : uint8 {
 
 // 옵션의 프로젝트(없으면 현재 디렉터리에서 위로 찾은 것)와 엔진 디렉터리(engineDirectory —
 // AssetCommandContext의 시험 재정의, 비면 FindEngineDirectory: `--engine-dir` 전역 재정의를
-// 따른다)로 layout을 연다(Docs/Design/AssetSystem 4.7절 1 — 마운트 `/Game`·`/Engine`). 엔진
-// 디렉터리를 찾지 못하면 오류다(조용히 `/Engine` 없이 열지 않는다). 실패하면 오류를 출력하고 그
-// 종료 코드를 failure에 둔다. scope가 EngineOnly면 project를 보지 않고 엔진 전용 배치를 연다.
+// 따른다)로 layout을 연다(Docs/Design/AssetSystem 4.7절 1·4.8절 1 — 마운트 `/Game`·`/Engine`과
+// 프로젝트가 켠 플러그인의 `/<플러그인>`). 플러그인 기술자나 해석이 틀리면 오류다(플러그인 없이
+// 열지 않는다). 엔진 디렉터리를 찾지 못하면 오류다(조용히 `/Engine` 없이 열지 않는다). 실패하면
+// 오류를 출력하고 그 종료 코드를 failure에 둔다. scope가 EngineOnly면 project를 보지 않고 엔진 전용
+// 배치를 연다.
 ROCKS_ASSETCOMMANDLETS_API bool
 OpenProject(CommandletOutput& output, Allocator& allocator, StringView command, StringView project,
             StringView engineDirectory, ProjectLayout& layout, Result<int32>& failure,
             AssetSessionScope scope = AssetSessionScope::Project) noexcept;
+
+// `--mount=<이름>` 값의 마운트를 layout에서 찾아 mount에 둔다(4.8절 6 — 이름은 앞 '/' 없이 `Game`·
+// `Engine`·플러그인 이름, 대소문자 무시). 없으면 있는 이름을 나열한 줄을 쓰고 failure에 종료 코드
+// 2를 두고 거짓이다(할당·출력 쓰기 실패는 그 오류).
+ROCKS_ASSETCOMMANDLETS_API bool FindMountOption(CommandletOutput& output, Allocator& allocator,
+                                                StringView command, const ProjectLayout& layout,
+                                                StringView name, AssetMount& mount,
+                                                Result<int32>& failure) noexcept;
 
 // 에디터 패키지 색인·열기의 읽기 옵션이다(에디터 종류, 이 엔진의 버전 — 더 새 엔진의 패키지는
 // NewerVersion).

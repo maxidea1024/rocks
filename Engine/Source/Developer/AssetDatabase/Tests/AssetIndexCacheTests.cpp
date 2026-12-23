@@ -476,7 +476,7 @@ TEST(AssetIndexCache_RejectsUntrustedInput) {
                     {EntrySpec{}, "tag value too long"},
                     {EntrySpec{}, "output count"},
                     {EntrySpec{}, "hasContentHash 2"},
-                    {EntrySpec{}, "mount 2"},
+                    {EntrySpec{}, "mount past the plugin limit"},
                     {EntrySpec{}, "generated 2"}};
     cases[0].spec.rawName = true;
     cases[0].spec.rawNameByte = 0xff;
@@ -514,7 +514,8 @@ TEST(AssetIndexCache_RejectsUntrustedInput) {
     cases[19].spec.present = 1;
     cases[19].spec.outputCount = static_cast<uint32>(MaxImportOutputs + 1);
     cases[20].spec.hasContentHash = 2;
-    cases[21].spec.mount = static_cast<uint8>(AssetMountCount);
+    cases[21].spec.mount =
+        static_cast<uint8>(AssetMountIndex(AssetMount::FirstPlugin) + MaxPluginMounts);
     cases[22].spec.present = 1;
     cases[22].spec.generated = 2;
     for (const Case& item : cases) {

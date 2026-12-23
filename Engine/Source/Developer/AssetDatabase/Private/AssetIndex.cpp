@@ -1125,8 +1125,8 @@ Result<void> AssetIndex::Rebuild(platform::FileSystem& files, const PackageReadO
     editor.expectedKind = PackageKind::Editor;
     // 색인은 형식 판정만 한다(타입 축은 열기가 — 캐시 키에 타입 버전이 없다, 7.1절 16).
     editor.types = nullptr;
-    for (usize index = 0; index < AssetMountCount; ++index) {
-        const AssetMount mount = static_cast<AssetMount>(index);
+    for (usize index = 0; index < layout_->MountCount(); ++index) {
+        const AssetMount mount = AssetMountAt(index);
         if (!layout_->HasMount(mount)) {
             continue;
         }
@@ -1405,7 +1405,11 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
                                              const PackageReadOptions& options,
                                              AssetIndexRefresh& plan) noexcept {
     plan.Reset();
-    if (!layout_->HasMount(paths.mount) ||
+    // 이름 바꾸기가 닿는 마운트다(4.8절 7 — 프로젝트 안에서 마운트를 넘는 이동).
+    const AssetMount arrivalMount =
+        paths.moveMount == AssetMount::None ? paths.mount : paths.moveMount;
+    const bool crossing = arrivalMount != paths.mount;
+    if (!layout_->HasMount(paths.mount) || !layout_->HasMount(arrivalMount) ||
         (!paths.mayDefer.IsEmpty() &&
          (paths.mayDefer.Size() != paths.files.Size() || paths.deferred == nullptr))) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -1503,14 +1507,18 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
     // 이름 바꾸기의 두 이름과 지우는 이름(빼기 — 그 이름과 그 아래)과 표시 이름이다. 같은 키가
     // 아니면 이름 바꾸기의 두 이름은 서로의 아래일 수 없다(디렉터리를 자기 안으로·자기 위로
     // 옮기기).
+    // 마운트를 넘으면 닿는 이름은 그 마운트의 집합에 따로 둔다.
     NameSet moved(*allocator_);
-    auto dropName = [&](StringView name) noexcept -> Result<void> {
+    NameSet arrived(*allocator_);
+    NameSet arrivedDisplays(*allocator_);
+    auto dropName = [&](StringView name, NameSet& names,
+                        NameSet& displays) noexcept -> Result<void> {
         auto key = CompareKey(name, normalizes, scratch);
         if (!key) {
             return Result<void>::Failure(key.Error());
         }
 
-        if (auto added = moved.Add(key.Value()); !added) {
+        if (auto added = names.Add(key.Value()); !added) {
             return added;
         }
 
@@ -1528,7 +1536,7 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
         for (const String* shown : shownNames) {
             if (auto shownKey = CompareKey(shown->View(), normalizes, scratch); !shownKey) {
                 return Result<void>::Failure(shownKey.Error());
-            } else if (auto added = treeDisplays.Add(shownKey.Value()); !added) {
+            } else if (auto added = displays.Add(shownKey.Value()); !added) {
                 return added;
             }
         }
@@ -1557,7 +1565,7 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
         }
 
         one.Finish();
-        if (fromKey.View() != to.Value() && one.Covers(to.Value())) {
+        if (!crossing && fromKey.View() != to.Value() && one.Covers(to.Value())) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -1567,26 +1575,31 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
         }
 
         other.Finish();
-        if (fromKey.View() != to.Value() && other.Covers(fromKey.View())) {
+        if (!crossing && fromKey.View() != to.Value() && other.Covers(fromKey.View())) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        const StringView names[] = {move.from, move.to};
-        for (StringView name : names) {
-            if (auto dropped = dropName(name); !dropped) {
-                return dropped;
-            }
+        if (auto dropped = dropName(move.from, moved, treeDisplays); !dropped) {
+            return dropped;
+        }
+
+        if (auto dropped = dropName(move.to, crossing ? arrived : moved,
+                                    crossing ? arrivedDisplays : treeDisplays);
+            !dropped) {
+            return dropped;
         }
     }
 
     for (StringView name : paths.removed) {
-        if (auto dropped = dropName(name); !dropped) {
+        if (auto dropped = dropName(name, moved, treeDisplays); !dropped) {
             return dropped;
         }
     }
 
     moved.Finish();
+    arrived.Finish();
     treeDisplays.Finish();
+    arrivedDisplays.Finish();
 
     // 파일을 키 순으로 묶는다(같은 키는 한 번 — 처음 철자로 읽는다). 하위 트리가 덮는 파일은 읽지
     // 않는다.
@@ -1723,7 +1736,8 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
 
     for (AssetIndexEntry& entry : entries_) {
         // 다른 마운트의 항목은 그대로 둔다(4.7절 4).
-        if (entry.mount != paths.mount) {
+        const bool arriving = crossing && entry.mount == arrivalMount;
+        if (entry.mount != paths.mount && !arriving) {
             (void)entryPlaces.TryPushBack(&entry);
             continue;
         }
@@ -1733,8 +1747,10 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
             return Result<void>::Failure(key.Error());
         }
 
-        if (!refreshed.Contains(key.Value()) && !trees.Covers(key.Value()) &&
-            !moved.Covers(key.Value())) {
+        const bool dropped = arriving ? arrived.Covers(key.Value())
+                                      : refreshed.Contains(key.Value()) ||
+                                            trees.Covers(key.Value()) || moved.Covers(key.Value());
+        if (!dropped) {
             (void)entryPlaces.TryPushBack(&entry);
         }
     }
@@ -1748,7 +1764,8 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
             continue;
         }
 
-        if (diagnostic.mount != paths.mount) {
+        const bool arriving = crossing && diagnostic.mount == arrivalMount;
+        if (diagnostic.mount != paths.mount && !arriving) {
             (void)diagnosticPlaces.TryPushBack(&diagnostic);
             continue;
         }
@@ -1758,7 +1775,10 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
             return Result<void>::Failure(key.Error());
         }
 
-        if (!refreshedDisplays.Contains(key.Value()) && !treeDisplays.Covers(key.Value())) {
+        const bool dropped =
+            arriving ? arrivedDisplays.Covers(key.Value())
+                     : refreshedDisplays.Contains(key.Value()) || treeDisplays.Covers(key.Value());
+        if (!dropped) {
             (void)diagnosticPlaces.TryPushBack(&diagnostic);
         }
     }
@@ -1771,13 +1791,15 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
     // 빼고 검색이 찾은 것을 더한다(7.1절 25 3).
     Array<const AssetIndexFolder*> keptFolders(*allocator_);
     for (const AssetIndexFolder& folder : folders_) {
-        if (folder.mount == paths.mount) {
+        const bool arriving = crossing && folder.mount == arrivalMount;
+        if (folder.mount == paths.mount || arriving) {
             auto key = CompareKey(folder.relative.View(), normalizes, scratch);
             if (!key) {
                 return Result<void>::Failure(key.Error());
             }
 
-            if (trees.Covers(key.Value()) || moved.Covers(key.Value())) {
+            if (arriving ? arrived.Covers(key.Value())
+                         : trees.Covers(key.Value()) || moved.Covers(key.Value())) {
                 continue;
             }
         }
@@ -1978,16 +2000,13 @@ Result<void> AssetIndex::Folders(AssetMount mount,
 }
 
 Result<void> AssetIndex::AddFolder(platform::FileSystem& files, StringView path) noexcept {
-    auto parsed = ParseLogicalPath(*allocator_, path);
+    auto parsed = layout_->ParsePath(path);
     if (!parsed) {
         return Result<void>::Failure(parsed.Error());
     }
 
     const LogicalPath& folderPath = parsed.Value();
-    const AssetMount mount = folderPath.GetMount();
-    if (!layout_->HasMount(mount)) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
+    const AssetMount mount = layout_->MountOf(folderPath);
 
     for (const AssetIndexFolder& folder : folders_) {
         if (folder.mount == mount && folder.key.View() == folderPath.Key()) {
@@ -2064,17 +2083,14 @@ Result<void> AssetIndex::AddFolder(platform::FileSystem& files, StringView path)
 
 Result<void> AssetIndex::RemoveFolder(platform::FileSystem& files, StringView path,
                                       String* removedPath) noexcept {
-    auto parsed = ParseLogicalPath(*allocator_, path);
+    // 마운트뿐인 경로("/Game")와 배치에 없는 마운트는 ParsePath가 거부한다.
+    auto parsed = layout_->ParsePath(path);
     if (!parsed) {
         return Result<void>::Failure(parsed.Error());
     }
 
     const LogicalPath& folderPath = parsed.Value();
-    const AssetMount mount = folderPath.GetMount();
-    // 마운트뿐인 경로("/Game")는 ParseLogicalPath가 이미 거부한다.
-    if (!layout_->HasMount(mount)) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
+    const AssetMount mount = layout_->MountOf(folderPath);
 
     // 키가 base 바로 아래나 그 밑이면 참이다(base 자신은 아니다).
     const StringView key = folderPath.Key();
@@ -2198,6 +2214,25 @@ Result<const AssetIndexEntry*> AssetIndex::FindByPath(const LogicalPath& path) c
     return Result<Out>::Success(&entries_[low]);
 }
 
+bool AssetIndex::CanReference(AssetMount from, AssetId target) const noexcept {
+    auto found = FindById(target);
+    if (found) {
+        return layout_->CanReference(from, found.Value()->mount);
+    }
+
+    if (found.Error() != ErrorCode::AlreadyExists) {
+        return true;
+    }
+
+    for (const AssetIndexEntry& entry : entries_) {
+        if (entry.id == target && !layout_->CanReference(from, entry.mount)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 Result<void> AssetIndex::ListUnder(StringView directory, bool recursive,
                                    Array<const AssetIndexEntry*>& out) const noexcept {
     if (directory.IsEmpty()) {
@@ -2210,17 +2245,16 @@ Result<void> AssetIndex::ListUnder(StringView directory, bool recursive,
         return Result<void>::Success();
     }
 
-    AssetMount mount = AssetMount::Game;
-    auto isMount = TryParseAssetMount(*allocator_, directory, mount);
-    if (!isMount) {
-        return Result<void>::Failure(isMount.Error());
+    auto mount = layout_->ParseMount(directory);
+    if (!mount) {
+        return Result<void>::Failure(mount.Error());
     }
 
-    if (isMount.Value()) {
-        return AppendUnder(entries_.View(), AssetMountKey(mount), recursive, out);
+    if (mount.Value() != AssetMount::None) {
+        return AppendUnder(entries_.View(), layout_->MountKey(mount.Value()), recursive, out);
     }
 
-    auto parsed = ParseLogicalPath(*allocator_, directory);
+    auto parsed = layout_->ParsePath(directory);
     if (!parsed) {
         return Result<void>::Failure(parsed.Error());
     }
@@ -2514,15 +2548,14 @@ Result<void> AssetIndex::Verify(TypeRegistry* types,
     return Result<void>::Success();
 }
 
-Result<void> AppendAssetIndexDiagnosticLine(StringBuilderBase& line,
+Result<void> AppendAssetIndexDiagnosticLine(StringBuilderBase& line, const ProjectLayout& layout,
                                             const AssetIndexDiagnostic& diagnostic) noexcept {
     const char* code = diagnostic.code == AssetDiagnosticCode::None
                            ? ErrorCodeName(diagnostic.error)
                            : AssetDiagnosticName(diagnostic.code);
-    // `/Engine` 진단은 엔진 Content라 `Engine/Content/`로 적는다(4.7절).
-    if (auto formatted = line.TryAppendFormat(
-            "{}: {}Content/", code,
-            diagnostic.mount == AssetMount::Engine ? StringView("Engine/") : StringView());
+    // 마운트의 폴더를 앞에 적는다(`Engine/Content/`, `Plugins/Fishing/Content/` — 4.8절 6).
+    if (auto formatted =
+            line.TryAppendFormat("{}: {}Content/", code, layout.MountLabel(diagnostic.mount));
         !formatted) {
         return formatted;
     }
@@ -2550,13 +2583,9 @@ Result<void> AppendAssetIndexDiagnosticLine(StringBuilderBase& line,
         auto formatted =
             diagnostic.code == AssetDiagnosticCode::DuplicateAssetId
                 ? line.TryAppendFormat("asset id {} is also in '{}Content/", diagnostic.asset,
-                                       diagnostic.relatedMount == AssetMount::Engine
-                                           ? StringView("Engine/")
-                                           : StringView())
+                                       layout.MountLabel(diagnostic.relatedMount))
                 : line.TryAppendFormat("the logical path is also used by '{}Content/",
-                                       diagnostic.mount == AssetMount::Engine
-                                           ? StringView("Engine/")
-                                           : StringView());
+                                       layout.MountLabel(diagnostic.mount));
         if (!formatted) {
             return formatted;
         }

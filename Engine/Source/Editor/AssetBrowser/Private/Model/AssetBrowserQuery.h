@@ -33,8 +33,10 @@ struct AssetBrowserQuery {
     Span<const uint32> typeCells{};
     // 참이면 검색이 없어도 폴더 아래 에셋 전부를 폴더 카드 없이 모은다(에셋 선택기).
     bool flat = false;
-    // /Engine 마운트를 보이는지다(Show Engine Content).
+    // 엔진 소유 마운트(`/Engine`·엔진 플러그인)를 보이는지다(Show Engine Content).
     bool showEngine = true;
+    // 플러그인 마운트를 보이는지다(Show Plugin Content — 엔진 플러그인은 둘 다 켜야 보인다).
+    bool showPlugins = true;
     AssetBrowserSortColumn sort = AssetBrowserSortColumn::Name;
     bool ascending = true;
 };
