@@ -8413,6 +8413,10 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     // run마다 고른다.
     desc.volumetricCloud.applyFogLate = mode != VolumetricCloudSceneMode::CloudFogInTrace;
     desc.volumetricCloud.applyFogOnAllPixel = mode == VolumetricCloudSceneMode::CloudFogAllPixel;
+    if (mode == VolumetricCloudSceneMode::CloudFogLateNoDisable) {
+        desc.volumetricCloud.minDistanceKmToDisableDisocclusion = 0.0f;
+    }
+
     // 실시간 capture run(44.5f절 VC6d1)은 먼 sky light 표본을 끈다(구름이 직전 capture SH를 읽지
     // 않아 CPU 층 참조·프레임 사이 대조가 그대로 맞는다).
     const bool realTimeCapture = VolumetricCloudSceneRealTimeCapture(mode);
@@ -20824,7 +20828,7 @@ ROCKS_NOINLINE void RunVolumetricCloudFogScenes(
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
-        VolumetricCloudSceneReadback(allocator)};
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator)};
     const VolumetricCloudSceneMode fogModes[] = {VolumetricCloudSceneMode::CloudFogTrace,
                                                  VolumetricCloudSceneMode::CloudFogAllPixel,
                                                  VolumetricCloudSceneMode::CloudFogLate,
@@ -20837,7 +20841,8 @@ ROCKS_NOINLINE void RunVolumetricCloudFogScenes(
                                                  VolumetricCloudSceneMode::CloudLocalFogNotInto,
                                                  VolumetricCloudSceneMode::NoCloudVolumetricFog,
                                                  VolumetricCloudSceneMode::NoCloudLocalFogInto,
-                                                 VolumetricCloudSceneMode::NoCloudLocalFogNotInto};
+                                                 VolumetricCloudSceneMode::NoCloudLocalFogNotInto,
+                                                 VolumetricCloudSceneMode::CloudFogLateNoDisable};
     static_assert(sizeof(fogModes) / sizeof(fogModes[0]) == VolumetricCloudFogSceneRunCount);
     RunVolumetricCloudSceneModes(target, fogModes, fogRuns);
 

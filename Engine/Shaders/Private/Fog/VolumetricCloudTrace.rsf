@@ -589,10 +589,16 @@ void VolumetricCloudTraceEvaluate(float4 svPosition, bool minMax, out float4 out
     if (range.trace) {
         const float tMin = range.tMinCm;
         const float tMax = range.tMaxCm;
-        const float evaluated = float(max(cloudControl.y, uint(cloudTracing.y * saturate((tMax - tMin) * cloudTracing.z))));
-        const uint traced = VolumetricCloudSampleCountOf(tMax - tMin);
-        const float stepCm = (tMax - tMin) / evaluated;
-        const float stepMeters = stepCm * VolumetricCloudCentimetersToMeters;
+        // min/max 갈래에서 closest가 구간 안이면 구간을 둘로 나눈다(44.5g절 VC8c 9 — UE와 다르다): [tMin, closest]는
+        // 그 길이의 표본 수로, 나머지는 전체 구간의 간격으로 걷는다. 한 간격으로 걸으면 가까운 물체 윤곽의
+        // closest 결과가 뒤쪽 하늘까지의 넓은 간격을 써서 표본이 0–몇 개뿐이다.
+        const float wholeStepCm = VolumetricCloudStepOf(tMax - tMin);
+        bool farPending = minMax && closestCm > tMin && closestCm < tMax;
+        uint traced = VolumetricCloudSampleCountOf(farPending ? closestCm - tMin : tMax - tMin);
+        // 앞 구간은 표본 수가 clamp에 걸려도 closest까지 간다(뒤 구간이 closest에서 시작하므로 사이가 비지 않게).
+        float stepCm = farPending ? (closestCm - tMin) / float(max(traced, 1u)) : wholeStepCm;
+        // 앞 깊이(구름의 평균 거리) 가중에 곱하는 간격 비다. 간격이 다른 두 구간의 평균이 촘촘한 쪽으로 쏠리지 않는다.
+        float stepWeight = farPending ? stepCm / wholeStepCm : 1.0;
 
         const float3 toLight0 = cloudLight0Direction.xyz;
         const float3 toLight1 = cloudLight1Direction.xyz;
@@ -643,12 +649,35 @@ void VolumetricCloudTraceEvaluate(float4 svPosition, bool minMax, out float4 out
                                        int2(VolumetricCloudSkippingResolution - 1.0, VolumetricCloudSkippingResolution - 1.0));
         const float startCm = cloudStartTracingDistance.Load(int3(skippingTexel, 0)) * VolumetricCloudKilometersToCentimeters;
         if (t < startCm) {
-            firstSample = uint(startCm / stepCm);
+            firstSample = uint((startCm - (farPending ? tMin : 0.0)) / stepCm);
             t += float(firstSample) * stepCm;
         }
 #endif
         bool tracing = true;
-        for (uint sampleIndex = firstSample; sampleIndex < traced && tracing; ++sampleIndex) {
+        uint sampleIndex = firstSample;
+        // 첫 구간의 표본이 모두 건너뛰어졌어도 남은 구간은 걷는다.
+        while (tracing && (sampleIndex < traced || farPending)) {
+            if (sampleIndex >= traced) {
+                // 남은 구간 [closest, tMax]다. 간격은 전체 구간의 간격을 넘지 않고, 표본 수는 clamp를 지킨다.
+                farPending = false;
+                const float farCount = max(ceil((tMax - closestCm) / wholeStepCm), 1.0);
+                stepCm = (tMax - closestCm) / farCount;
+                stepWeight = stepCm / wholeStepCm;
+                traced = min(uint(farCount), cloudControl.z);
+                sampleIndex = 0u;
+                t = closestCm + jitter * stepCm;
+#if defined(ROCKS_COMPUTE_SHADER) && defined(MATERIAL_HAS_CUSTOM_OUTPUT_VOLUMETRICCLOUDEMPTYSPACESKIPPINGOUTPUT0)
+                if (t < startCm) {
+                    sampleIndex = uint((startCm - closestCm) / stepCm);
+                    t += float(sampleIndex) * stepCm;
+                }
+#endif
+                if (sampleIndex >= traced) {
+                    break;
+                }
+            }
+
+            const float stepMeters = stepCm * VolumetricCloudCentimetersToMeters;
             const float3 translated = origin + direction * t;
             const float density = VolumetricCloudUpdate(translated, 0.0, cloudEmptySpaceSkipping.x);
             const bool inLayer = VolumetricCloudPassNormAltitude > 0.0 && VolumetricCloudPassNormAltitude < 1.0;
@@ -832,7 +861,7 @@ void VolumetricCloudTraceEvaluate(float4 svPosition, bool minMax, out float4 out
 
                 // 앞 깊이(UE :1226–1230 — 소멸이 있으면 min(투과율) 가중)다.
                 if (any(extinction > 0.0)) {
-                    const float weight = min(transmittance.x, min(transmittance.y, transmittance.z));
+                    const float weight = min(transmittance.x, min(transmittance.y, transmittance.z)) * stepWeight;
                     weightedT += t * weight;
                     weights += weight;
                     if (closestSample) {
@@ -850,6 +879,7 @@ void VolumetricCloudTraceEvaluate(float4 svPosition, bool minMax, out float4 out
             }
 
             t += advance;
+            ++sampleIndex;
         }
 
         const float meanTransmittance = dot(transmittance, float3(1.0, 1.0, 1.0) / 3.0);

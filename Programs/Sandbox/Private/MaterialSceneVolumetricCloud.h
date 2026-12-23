@@ -132,6 +132,9 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     NoCloudVolumetricFog,
     NoCloudLocalFogInto,
     NoCloudLocalFogNotInto,
+    // 늦게 run에 disocclusion을 끄는 거리 0이다(44.5g절 VC8c 9 — 합성의 가까운 물체 갈래가 없어 UE
+    // 경계 갈래를 대조한다).
+    CloudFogLateNoDisable,
     // 장면 CL capture(44.5f절 VC6c2): 장면 CL 구름 run(위를 보는 카메라)에 반사 capture를 원점에
     // 둔다(위를 보는 face가 구름 층을 본다). capture, 구름 renderInMainPass 끔, height fog
     // renderInMainPass 끔(안개 있음), 해가 구름 그림자 맵을 만들고 주 카메라를 옆으로 30 km 옮긴
@@ -327,7 +330,7 @@ inline const rocks::Vec3d VolumetricCloudSceneCloudBackingHalf(2000000.0, 200000
 inline const rocks::Vec3d VolumetricCloudOnTranslucentEmissive(0.2, 0.3, 0.4);
 inline constexpr double VolumetricCloudOnTranslucentOpacity = 0.5;
 // 장면 CL 안개 run 수다(44.5f절 VC6b).
-inline constexpr rocks::uint32 VolumetricCloudFogSceneRunCount = 13;
+inline constexpr rocks::uint32 VolumetricCloudFogSceneRunCount = 14;
 inline constexpr float VolumetricCloudAerialStartKm = 3.0f;
 // 분리 run의 구름 공중 원근 Mie 시작 거리(km)다.
 inline constexpr float VolumetricCloudAerialMieStartKm = 5.0f;
@@ -756,7 +759,7 @@ void CheckVolumetricCloudSkyScene(
 // 표본해 덮은 몫(L = AP × (1 − T) + AP.a × L_끔)과 몫의 상대 10% + fp16 반올림 안에서 같고
 // 투과율·앞 깊이는 같으며, tAP ≥ 20 km 텍셀이 8개 이상이고 AP가 휘도를 5% 넘게 바꾸는 텍셀이 있다.
 // 장면 CL 안개 run을 대조한다(44.5f절 VC6b — runs는 VolumetricCloudSceneMode의 CloudFogTrace부터
-// NoCloudLocalFogNotInto까지 순서, tilted·temporal은 장면 CL 기운·시간 run): (1) 기운 안개 run의
+// CloudFogLateNoDisable까지 순서, tilted·temporal은 장면 CL 기운·시간 run): (1) 기운 안개 run의
 // 추적 텍셀이 기운 run에서 바뀐 몫이 tAP 점 CPU height fog를 덮은 몫(L = fog × 노출 × (1 − T) +
 // fog.a × L)과 맞고 투과율·앞 깊이는 같다, (2) 모든 픽셀 run은 (1)과 byte 같다(덮개 0인 텍셀은 안개
 // 몫 0), (3) 늦게 끔 run의 재구성 텍셀이 시간 run 재구성 텍셀에 같은 식으로 맞는다, (4) 늦게 run의

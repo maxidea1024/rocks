@@ -22,6 +22,9 @@ static const float VolumetricCloudReconstructFallbackDepthKm = 1000.0;
 // min/max 판의 새 표본 문턱(UE ThresholdToNewSampleKm 2)과 closest 깊이 차 문턱(UE 1 km)이다.
 static const float VolumetricCloudReconstructNewSampleThresholdKm = 2.0;
 static const float VolumetricCloudReconstructClosestDeltaKm = 1.0;
+// 끄는 거리 안에서 두 문턱의 상대 상한이다(44.5g절 VC8c 9 — UE와 다르다). km 고정 문턱만으로는 수백 m 앞의 수백 m
+// 물체가 걸리지 않아 다른 깊이의 history가 남는다.
+static const float VolumetricCloudReconstructNearRelativeDelta = 0.1;
 // 이웃 찾기·상자 제약 시작값(UE 99999999·999999999)이다.
 static const float VolumetricCloudReconstructFarDistance = 99999999.0;
 static const float VolumetricCloudReconstructBoxStart = 999999999.0;
@@ -193,8 +196,11 @@ void VolumetricCloudReconstructShadeMinMax(float4 svPosition, out float4 outColo
         // 깊이 차가 큰 픽셀의 closest 쪽, 가려졌다 드러난 곳, 새로 가려진 곳은 새 표본이다(UE :400–431).
         const float disableKm = cloudReconstructHistory.z;
         const bool applyDisocclusion = any(newDepth.yzw < disableKm) || any(historyDepthValue.yzw < disableKm);
+        float closestDeltaKm = VolumetricCloudReconstructClosestDeltaKm;
         if (applyDisocclusion) {
-            const float threshold = VolumetricCloudReconstructNewSampleThresholdKm;
+            const float threshold = min(VolumetricCloudReconstructNewSampleThresholdKm,
+                                        newDepth.y * VolumetricCloudReconstructNearRelativeDelta);
+            closestDeltaKm = min(closestDeltaKm, newDepth.z * VolumetricCloudReconstructNearRelativeDelta);
             const bool edge = abs(newDepth.z - newDepth.w) > threshold &&
                               abs(newDepth.z - newDepth.y) < abs(newDepth.w - newDepth.y);
             const bool moved =
@@ -207,7 +213,7 @@ void VolumetricCloudReconstructShadeMinMax(float4 svPosition, out float4 outColo
             secondary = newSecondary;
             depth = newDepth;
         } else if (validPrevious) {
-            if (abs(newDepth.z - historyDepthValue.z) > VolumetricCloudReconstructClosestDeltaKm) {
+            if (abs(newDepth.z - historyDepthValue.z) > closestDeltaKm) {
                 // disocclusion이 놓친 경계다(UE :474–484).
                 color = newColor;
                 secondary = newSecondary;

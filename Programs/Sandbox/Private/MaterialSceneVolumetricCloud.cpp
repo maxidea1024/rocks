@@ -501,6 +501,7 @@ bool SceneClFogTilted(VolumetricCloudSceneMode mode) noexcept {
 bool SceneClReconstructed(VolumetricCloudSceneMode mode) noexcept {
     return mode == VolumetricCloudSceneMode::CloudTemporal ||
            mode == VolumetricCloudSceneMode::CloudFogLate ||
+           mode == VolumetricCloudSceneMode::CloudFogLateNoDisable ||
            mode == VolumetricCloudSceneMode::CloudOnTranslucentFogLate ||
            mode == VolumetricCloudSceneMode::CloudFogInTrace ||
            mode == VolumetricCloudSceneMode::CloudVolumetricFogLate ||
