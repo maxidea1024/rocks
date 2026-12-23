@@ -12,14 +12,21 @@ OUT = pathlib.Path(__file__).resolve().parent / "Textures"
 N = int(sys.argv[1]) if len(sys.argv) > 1 and __name__ == "__main__" else 2048
 
 
-def save(name, rgb):
-    data = (np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8)
-    raw = np.zeros((N, N * 3 + 1), np.uint8)
-    raw[:, 1:] = data.reshape(N, -1)
+def save(name, rgb, shrink=1):
+    """Writes a PNG. The last bit of colours and the last two bits of ORM are noise that block compression drops anyway,
+    but they double the size of the stored asset, so they are removed here. shrink averages shrink x shrink texels."""
+    rgb = np.clip(rgb, 0, 1)
+    if shrink > 1:
+        rgb = rgb.reshape(rgb.shape[0] // shrink, shrink, rgb.shape[1] // shrink, shrink, 3).mean((1, 3))
+    levels = 127 if name.endswith("_BaseColor") else 63 if name.endswith("_ORM") else 255
+    data = (np.floor(rgb * levels + 0.5) * (255 / levels) + 0.5).astype(np.uint8)
+    size = data.shape[0]
+    raw = np.zeros((size, size * 3 + 1), np.uint8)
+    raw[:, 1:] = data.reshape(size, -1)
     def chunk(tag, body):
         return struct.pack(">I", len(body)) + tag + body + struct.pack(">I", zlib.crc32(tag + body))
     (OUT / f"{name}.png").write_bytes(
-        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", N, N, 8, 2, 0, 0, 0))
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
         + chunk(b"IDAT", zlib.compress(raw.tobytes(), 6)) + chunk(b"IEND", b""))
 
 

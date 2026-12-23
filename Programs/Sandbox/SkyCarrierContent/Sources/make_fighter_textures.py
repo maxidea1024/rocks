@@ -283,7 +283,7 @@ def paint():
     ao = np.clip(1 - .75 * gap - .25 * np.clip(soft, 0, 1), 0, 1)
     height = -.006 * s.line - .018 * s.hinge + .0035 * np.maximum(s.pale > .1, s.dull > .1) - .02 * s.vent + .010 * tone + .0012 * s.rivet + .0009 * (base.noise(rng, 2.0) - .5) * 3
     srgb = np.where(rgb <= .0031308, rgb * 12.92, 1.055 * np.clip(rgb, 0, 1) ** (1 / 2.4) - .055)
-    base.save("T_Fighter_BaseColor", srgb); base.save("T_Fighter_ORM", np.floor(np.dstack([ao, rough, metal]) * 63) / 63)
+    base.save("T_Fighter_BaseColor", srgb); base.save("T_Fighter_ORM", np.dstack([ao, rough, metal]), shrink=2)
     base.save("T_Fighter_Normal", base.normal_map(height, ATLAS_M))
 
 

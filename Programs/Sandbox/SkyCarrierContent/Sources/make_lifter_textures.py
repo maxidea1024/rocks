@@ -167,7 +167,7 @@ def paint():
     ao = np.clip(1 - .7 * gap - .15 * np.clip(soft, 0, 1), 0, 1)
     height = -.006 * s.line - .016 * s.hinge + .0012 * s.rivet + .0010 * walk * fine + .0007 * (base.noise(rng, 2.0) - .5) * 3
     srgb = np.where(rgb <= .0031308, rgb * 12.92, 1.055 * np.clip(rgb, 0, 1) ** (1 / 2.4) - .055)
-    base.save("T_Lifter_BaseColor", srgb); base.save("T_Lifter_ORM", np.floor(np.dstack([ao, rough, metal]) * 63) / 63)
+    base.save("T_Lifter_BaseColor", srgb); base.save("T_Lifter_ORM", np.dstack([ao, rough, metal]), shrink=2)
     base.save("T_Lifter_Normal", base.normal_map(height, ATLAS_M))
 
 
