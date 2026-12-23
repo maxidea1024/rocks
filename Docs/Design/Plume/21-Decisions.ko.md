@@ -157,3 +157,8 @@
 | PUD151 | 컴포넌트 나이 분기는 `Plume` 모듈 `PlumeAgeDriver`·`PlumeTickAgeDriver`(solo만). 시간 배율은 TickDeltaTime에만. DesiredAge 음수 diff의 `ManualTick`은 0 | UE와 같음(음수 dt만 다름) | 8.20.4절 — UE `TickComponent` 930–1062. World 없는 호스트 시험과 PU5h 컴포넌트가 같은 코드 | 컴포넌트에만 둠(호스트 시험 못 함) |
 | PUD152 | `MultiTick` `maxSimTime`은 호스트 시각 원천(`PlumeTimeSource` — 함수 + 문맥)으로 잼. 기본 단조 시계, 시험은 가짜 원천 | UE와 같음 | 8.20.3절 — UE `FPlatformTime::Seconds`. 시험이 시간 운에 기대지 않게 | 실제 시계만(시험 불가·비결정) |
 | PUD153 | `AddInstance`는 인스턴스 설정의 처음 변환·User 값을 활성 전에 둠(첫 warmup이 그 값으로 돎) | UE와 같음 | 8.20.3절 — UE `Init`은 컴포넌트 변환·override를 묶은 뒤 `Reset(ReInit)` | `AddInstance` 뒤 설정(첫 warmup이 원점·기본값) |
+| PUD154 | 이벤트 이름은 `WriteEvent`·`ReadEvent`의 `eventType`이고, 처리기 스크립트는 처리기 `id` = 그래프 `ParticleEvent` 출력의 기존 `stageId`로 짝짓는다(새 속성 없음). 생성 수 필드는 컴파일하지 않고 결과 형식에 싣는다 | UE와 같음 | 8.21.2절 — UE 데이터셋 이름 = payload struct 이름, 처리기 스크립트 `UsageId` = 출력 노드 `ScriptTypeId` | 처리기 스크립트를 별도 자산으로 — UE 구조와 다름 |
+| PUD155 | UE가 조용히 무시하거나 잘못 읽는 이벤트 경우를 컴파일 오류로 막는다(`SingleParticle`, 없는 원천 이벤트, 자리 밖 읽기·쓰기, 둘째 `ReadEvent`, layout 불일치). 비활성 원천은 Warning이고 원천 slot -1(수 0) | 차이 | 8.21.2·8.21.3절 — 조용한 대체 금지 | UE처럼 런타임 0 — 원인이 안 보임 |
+| PUD156 | 이미터 실행 순서는 컴파일러가 정해 결과 형식에 싣는다. 순환이면 Warning이고 뒤 간선 하나만 무시한다 | 차이(순환) | 8.21.3절 — UE는 순환에서 DFS를 멈춰 멈춘 뒤 이미터의 의존을 잃음 | 런타임이 계산 — 진단이 쿠킹 때 안 보임 |
+| PUD157 | UE 이벤트 런타임 결함 다섯을 고친다: 쉬는(`Tick`하지 않는) 원천의 이벤트를 묶음이 비움, 처리기 kill 뒤 입력·출력 시작 분리, 처리되지 않은 행 ID·`maxUsedId`·`SpawnedIds` 유지, 생성 수는 SpawnedParticles 처리기만, 생성 수 목록이 행 번호를 가짐 | 차이 | 8.21.5절 | UE 그대로 — 지난 이벤트 반복·다른 입자 읽기·편집기가 끈 칸이 실행을 바꿈·압축 뒤 행 어긋남 |
+| PUD158 | 무작위 이벤트 생성 수는 인스턴스 시드(결정성 이미터는 0)·이미터 시드·tick 수·처리기·행의 해시 | 차이 | 8.21.5절 — 8.10절 결정성, 병렬 tick 안이라 호스트 stream 불가(PUD134의 예외) | UE 전역 `RandRange` — 결정적이지 않음. 호스트 stream — 소비 차례가 scheduler에 달림 |
