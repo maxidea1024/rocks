@@ -241,8 +241,8 @@ TEST(PlatformWindow_AccessibilityChangesReportPropertiesInOrder) {
 // 편집 칸의 글과 선택은 값 다음에 알린다. 새로 생긴 글은 알리지 않는다.
 TEST(PlatformWindow_AccessibilityChangesReportText) {
     SystemAllocator allocator;
-    auto build = [&](AccessibilitySnapshot& snapshot, bool hasText, char16_t letter,
-                     uint32 caret) noexcept {
+    auto build = [&](AccessibilitySnapshot& snapshot, bool hasText, char16_t letter, uint32 caret,
+                     uint64 version = 0) noexcept {
         const usize root = Add(snapshot, MakeNode(allocator, 1, ""), IndexNone);
         AccessibilityNode edit = MakeNode(allocator, 2, "Memo", AccessibilityRole::TextEdit);
         if (hasText) {
@@ -254,6 +254,7 @@ TEST(PlatformWindow_AccessibilityChangesReportText) {
             CHECK(text.Value()->lines.TryPushBack({}));
             text.Value()->anchor = caret;
             text.Value()->caret = caret;
+            text.Value()->selectionVersion = version;
             edit.document = Move(text.Value());
         }
 
@@ -276,6 +277,20 @@ TEST(PlatformWindow_AccessibilityChangesReportText) {
     REQUIRE(CollectAccessibilityChanges(&moved, typed, changes));
     CHECK(HasChanges(changes, {{AccessibilityChangeKind::Text, 2},
                                {AccessibilityChangeKind::TextSelection, 2}}));
+    // 일부만 준 글은 스크롤해서 위치가 달라져도 문서 자리가 같으면 선택은 그대로다. 보이지 않는
+    // 곳에서 옮긴 선택은 위치가 같아도 알린다.
+    AccessibilitySnapshot part(allocator);
+    AccessibilitySnapshot scrolled(allocator);
+    AccessibilitySnapshot away(allocator);
+    build(part, true, u'a', 0, 7);
+    build(scrolled, true, u'b', 1, 7);
+    build(away, true, u'b', 1, 8);
+    changes.Clear();
+    REQUIRE(CollectAccessibilityChanges(&part, scrolled, changes));
+    CHECK(HasChanges(changes, {{AccessibilityChangeKind::Text, 2}}));
+    changes.Clear();
+    REQUIRE(CollectAccessibilityChanges(&scrolled, away, changes));
+    CHECK(HasChanges(changes, {{AccessibilityChangeKind::TextSelection, 2}}));
 }
 
 TEST(PlatformWindow_AccessibilityChangesReportSelection) {
@@ -302,6 +317,41 @@ TEST(PlatformWindow_AccessibilityChangesReportSelection) {
     CHECK(HasChanges(changes, {{AccessibilityChangeKind::RemovedFromSelection, 5}}));
     compare(AccessibilitySelectionMode::Single, {3}, {});
     CHECK(HasChanges(changes, {{AccessibilityChangeKind::RemovedFromSelection, 3}}));
+    // 묶음마다 하나씩 골라진 탭 묶음에서 한쪽을 바꾸면 새 탭의 Selected 하나다.
+    compare(AccessibilitySelectionMode::Single, {3, 5}, {4, 5});
+    CHECK(HasChanges(changes, {{AccessibilityChangeKind::Selected, 4}}));
+}
+
+// 화면 밖 행은 노드가 없다. 새로 나타난 행이 방금 골라졌으면 알리고, 고른 채 스크롤로 나타났으면
+// 알리지 않는다.
+TEST(PlatformWindow_AccessibilityChangesReportSelectionOfNewRows) {
+    SystemAllocator allocator;
+    auto build = [&](AccessibilitySnapshot& snapshot, uint32 version, uint32 row,
+                     bool selected) noexcept {
+        const usize root =
+            Add(snapshot, MakeNode(allocator, 1, "", AccessibilityRole::Window), IndexNone);
+        AccessibilityNode list = MakeNode(allocator, 2, "List", AccessibilityRole::List);
+        list.selectionMode = AccessibilitySelectionMode::Multiple;
+        list.selectionVersion = version;
+        const usize owner = Add(snapshot, Move(list), root);
+        AccessibilityNode item = MakeNode(allocator, row, "Row", AccessibilityRole::ListItem);
+        item.selectable = true;
+        item.selected = selected;
+        Add(snapshot, Move(item), owner);
+    };
+    AccessibilitySnapshot start(allocator);
+    AccessibilitySnapshot jumped(allocator);
+    AccessibilitySnapshot scrolled(allocator);
+    build(start, 1, 3, true);
+    build(jumped, 2, 9, true);
+    build(scrolled, 1, 9, true);
+    Array<AccessibilityChange> changes(allocator);
+    REQUIRE(CollectAccessibilityChanges(&start, jumped, changes));
+    CHECK(HasChanges(
+        changes, {{AccessibilityChangeKind::Children, 2}, {AccessibilityChangeKind::Selected, 9}}));
+    changes.Clear();
+    REQUIRE(CollectAccessibilityChanges(&start, scrolled, changes));
+    CHECK(HasChanges(changes, {{AccessibilityChangeKind::Children, 2}}));
 }
 
 } // namespace rocks::platform::accessibilitysnapshottests

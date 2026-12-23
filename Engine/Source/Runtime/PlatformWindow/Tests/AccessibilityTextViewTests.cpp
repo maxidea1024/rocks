@@ -124,6 +124,8 @@ TEST(PlatformWindow_AccessibilityTextMapsPlaces) {
     // 줄의 오른쪽 빈 곳은 그 줄의 끝이고, 글 아래는 마지막 줄이다.
     CHECK(view.OffsetAt({500, 5}) == 2 && view.OffsetAt({500, 25}) == 5);
     CHECK(view.OffsetAt({-50, 45}) == 6 && view.OffsetAt({5, 500}) == 8);
+    // 줄바꿈 뒤의 빈 줄은 앞 줄의 글자가 아니라 그 줄의 처음이다.
+    CHECK(view.OffsetAt({5, 65}) == 8);
     SystemAllocator allocator;
     AccessibilityText plain(allocator);
     Fill(plain, u"ab", {0}, {0});
@@ -146,6 +148,11 @@ TEST(PlatformWindow_AccessibilityTextComparesAcrossScrolls) {
     CHECK(CompareTextOffsets(first, 1, second, 0) < 0);
     CHECK(CompareTextOffsets(second, 3, first, 4) > 0);
     CHECK(CompareTextOffsets(first, 1, first, 3) < 0);
+    // 옮긴 위치는 원래 위치와 같게 비교된다. 담지 않은 줄은 처음이나 끝이다.
+    CHECK(ConvertTextOffset(first, 3, second) == 1 && ConvertTextOffset(second, 2, first) == 4);
+    CHECK(CompareTextOffsets(second, ConvertTextOffset(first, 3, second), first, 3) == 0);
+    CHECK(ConvertTextOffset(first, 1, second) == 0 && ConvertTextOffset(second, 3, first) == 4);
+    CHECK(ConvertTextOffset(first, 3, first) == 3);
 }
 
 TEST(PlatformWindow_AccessibilityTextRejectsBrokenPlaces) {

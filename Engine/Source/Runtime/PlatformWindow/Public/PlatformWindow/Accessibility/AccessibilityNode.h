@@ -45,6 +45,9 @@ struct AccessibilityNode {
     AccessibilityExpansion expansion = AccessibilityExpansion::None;
     // 자손 항목을 고르는 방식이다(목록·탭 줄만).
     AccessibilitySelectionMode selectionMode = AccessibilitySelectionMode::None;
+    // 그 선택이 바뀔 때마다 다른 값이다(보이는 항목만 노드가 있는 목록). 앞 발행과 다르면, 앞에
+    // 없던 항목이 골라진 채 나타난 것도 선택이 바뀐 것으로 알린다. 모든 항목이 늘 노드로 있으면 0.
+    uint32 selectionVersion = 0;
     // 고를 수 있는 항목인지와 골랐는지다.
     bool selectable = false;
     bool selected = false;

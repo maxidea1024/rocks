@@ -100,6 +100,8 @@ private:
     };
 
     Seen Look(bool blocked) const noexcept;
+    // 도구가 떠났다. 다시 오면 처음부터 새로 낸다(번호는 이어서 센다).
+    void Forget() noexcept;
     Result<UniquePtr<platform::AccessibilitySnapshot>> Build(const Seen& seen,
                                                              PublishedMap& published) noexcept;
     uint32 IdOf(const SharedPtr<Element>& element) noexcept;

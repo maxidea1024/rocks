@@ -376,9 +376,9 @@ HRESULT STDMETHODCALLTYPE Win64AccessibleTextRange::MoveEndpointByRange(
         return E_INVALIDARG;
     }
 
-    // 상대가 자신일 수 있어 먼저 읽고 잠근다. 다른 글의 범위면 이 글 안으로 맞춘다.
-    const uint32 offset =
-        math::Min(EndpointOf(other->Range(), targetEndpoint), text_.View().Length());
+    // 상대가 자신일 수 있어 먼저 읽고 잠근다. 다른 발행의 글이면 같은 문서 자리로 옮긴다.
+    const uint32 offset = ConvertTextOffset(
+        other->text_.View(), EndpointOf(other->Range(), targetEndpoint), text_.View());
     LockGuard lock(mutex_);
     SetEndpoint(endpoint, offset);
     return S_OK;

@@ -34,6 +34,10 @@ struct ROCKS_PLATFORMWINDOW_API AccessibilityText {
     // 글이 큰 문서의 일부면(화면에 보이는 줄만 줄 때) 첫 줄의 문서 줄 번호다. 전체면 0이다. 0이
     // 아니면 줄마다 줄바꿈으로 끝나야 한다(서로 다른 발행의 위치를 줄 번호로 비교한다).
     uint32 firstLine = 0;
+    // 문서 안의 anchor·caret 자리를 나타내는 값이다. 일부만 준 글에서 선택이 보이는 줄 밖이면
+    // anchor·caret은 처음이나 끝으로 맞춰지므로, 스크롤인지 선택을 옮긴 것인지를 이 값으로 가른다.
+    // 글 전체를 줄 때는 0이다.
+    uint64 selectionVersion = 0;
     Array<AccessibilityTextCharacter> characters;
     // 단어의 시작 위치다. 줄바꿈 글자는 따로 한 단어다.
     Array<uint32> words;

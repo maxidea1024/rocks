@@ -636,6 +636,7 @@ void SandboxGameHud::UpdateAccessibility() noexcept {
     }
 
     accessibility_->SetEnabled(ui::ReadUiAccessibilityEnabled());
+    // Update는 배치 앞에 온다. 앞 프레임의 배치를 내고, 요청은 이번 배치에 반영되게 그 뒤에 한다.
     accessibility_->Publish();
     accessibility_->RunRequests();
 }

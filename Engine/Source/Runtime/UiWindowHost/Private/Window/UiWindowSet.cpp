@@ -33,6 +33,12 @@ constexpr usize InputQueueCapacity = 1024;
 // OS 끌기 바로 그리기의 최대 횟수다(그리는 동안의 콜백이 다시 무효화하면 한 번 더 — 36.10절).
 constexpr uint32 OsFileDragRenderPasses = 2;
 
+// 프레임에서 그리는 창인지다. 최소화했거나 크기가 없거나 닫히는 창은 그리지 않는다.
+bool IsDrawn(const platform::Window& window) noexcept {
+    return !window.IsMinimized() && window.Width() != 0 && window.Height() != 0 &&
+           !window.IsCloseRequested();
+}
+
 } // namespace
 
 UiWindowSet::UiWindowSet(Allocator& allocator, UiRenderer& renderer,
@@ -1343,9 +1349,7 @@ uint32 UiWindowSet::IdleWaitMilliseconds() const noexcept {
     // Step 안 모달 루프에서 반영한 경우 — 49.2절 UO1b4). 그리기를 건너뛰는 창(Render의 최소화·
     // 크기 0·닫기 요청)은 보지 않는다(복원하면 그린다).
     for (const auto& window : windows_) {
-        const platform::Window& native = *window->window_;
-        if (window->fontSerialPainted_ != fontCommitSerial_ && !native.IsMinimized() &&
-            native.Width() != 0 && native.Height() != 0 && !native.IsCloseRequested()) {
+        if (window->fontSerialPainted_ != fontCommitSerial_ && IsDrawn(*window->window_)) {
             return 0;
         }
     }
@@ -1357,10 +1361,12 @@ uint32 UiWindowSet::IdleWaitMilliseconds() const noexcept {
         hostActions = hostActions || window->app_.HasPendingHostActions();
     }
 
-    // 간격 때문에 미룬 접근성 발행이 있으면 그 간격 안에 깬다(53.14.5절).
+    // 간격 때문에 미룬 접근성 발행이 있으면 그 간격 안에 깬다(53.14.5절). 그리지 않는 창은 발행도
+    // 하지 않으므로 보지 않는다.
     uint32 idleCap = MaxIdleWaitMilliseconds;
     for (const auto& window : windows_) {
-        if (window->accessibility_ && window->accessibility_->IsPublishPending()) {
+        if (window->accessibility_ && window->accessibility_->IsPublishPending() &&
+            IsDrawn(*window->window_)) {
             idleCap = WindowAccessibility::PublishIntervalMilliseconds;
         }
     }

@@ -21,7 +21,8 @@ namespace rocks::platform {
 // null이다. 빈 글자는 길이 0인 BSTR이다.
 BSTR MakeAutomationString(StringView text) noexcept;
 
-// VARIANT를 만든다. 글자는 VariantClear로 놓는다. 글자를 만들지 못하면 VT_EMPTY(값 없음)다.
+// VARIANT를 만든다. 글자는 VariantClear로 놓는다. 글자를 만들지 못하면
+// VT_ERROR(E_OUTOFMEMORY)다. 부르는 쪽이 실패로 답한다.
 VARIANT MakeAutomationVariant(StringView text) noexcept;
 VARIANT MakeAutomationVariant(bool value) noexcept;
 VARIANT MakeAutomationVariant(long value) noexcept;

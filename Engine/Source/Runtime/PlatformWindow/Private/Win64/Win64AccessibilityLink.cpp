@@ -63,8 +63,13 @@ HRESULT Win64AccessibilityLink::AcquireText(uint32 node, Win64AccessibleText** t
     *text = nullptr;
     LockGuard lock(mutex_);
     const AccessibilityNode* found = snapshot_ ? snapshot_->Find(node) : nullptr;
-    if (!found || !found->document) {
+    if (!found) {
         return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+
+    // 요소는 있지만 초점을 잃어 글이 없다.
+    if (!found->document) {
+        return UIA_E_INVALIDOPERATION;
     }
 
     if (!text_ || textNode_ != node) {

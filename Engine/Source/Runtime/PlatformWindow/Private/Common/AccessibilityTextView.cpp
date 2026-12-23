@@ -222,14 +222,20 @@ uint32 AccessibilityTextView::OffsetAt(Vec2 point) const noexcept {
         ++line;
     }
 
+    const uint32 begin = lines[line].begin;
     const uint32 end = LineEnd(line);
-    const usize first = FirstAfter(characters, lines[line].begin);
-    uint32 nearest = lines[line].begin;
+    const usize first = FirstAfter(characters, begin);
+    uint32 nearest = begin;
     float nearestRight = NumericLimits<float>::Max();
     float distance = NumericLimits<float>::Max();
     for (usize i = first == 0 ? 0 : first - 1; i < characters.Size() && characters[i].begin < end;
          ++i) {
         const AccessibilityTextCharacter& item = characters[i];
+        // 줄바꿈으로 끝난 글의 빈 줄에는 글자가 없다. 앞 줄의 글자는 이 줄의 것이 아니다.
+        if (item.begin < begin) {
+            continue;
+        }
+
         const float away = math::Max(0.0f, math::Max(item.left - point.x, point.x - item.right));
         // 줄 끝의 오른쪽에서는 폭이 없는 줄바꿈 글자와 거리가 같다. 뒤의 것(줄의 끝)을 고른다. 글자
         // 사이의 경계는 오른쪽 글자다.
@@ -243,6 +249,28 @@ uint32 AccessibilityTextView::OffsetAt(Vec2 point) const noexcept {
     const bool pastText = line + 1 == lines.Size() && point.x >= nearestRight &&
                           Expand(AccessibilityTextUnit::Character, nearest).end == Length();
     return pastText ? Length() : nearest;
+}
+
+uint32 ConvertTextOffset(const AccessibilityTextView& from, uint32 offset,
+                         const AccessibilityTextView& to) noexcept {
+    if (from.firstLine == to.firstLine) {
+        return math::Min(offset, to.Length());
+    }
+
+    const usize fromLine = from.LineIndex(offset);
+    const uint64 documentLine = static_cast<uint64>(from.firstLine) + fromLine;
+    if (documentLine < to.firstLine) {
+        return 0;
+    }
+
+    const uint64 line = documentLine - to.firstLine;
+    if (line >= to.lines.Size()) {
+        return to.Length();
+    }
+
+    const usize place = static_cast<usize>(line);
+    return math::Min(to.lines[place].begin + (offset - from.lines[fromLine].begin),
+                     to.LineEnd(place));
 }
 
 int32 CompareTextOffsets(const AccessibilityTextView& left, uint32 leftOffset,

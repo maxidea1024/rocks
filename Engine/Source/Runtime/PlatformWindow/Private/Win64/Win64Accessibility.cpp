@@ -36,9 +36,17 @@ windows::ComRef<Win64AccessibleElement> MakeElement(Win64AccessibilityLink& link
     return element;
 }
 
-// 속성 변화를 알리고 두 값을 놓는다.
+// 속성 변화를 알리고 두 값을 놓는다. 만들지 못한 값은 비워 보낸다. 도구는 알림을 받고 속성을 다시
+// 묻는다.
 void RaiseProperty(IRawElementProviderSimple* element, PROPERTYID property, VARIANT before,
                    VARIANT after) noexcept {
+    VARIANT* const values[] = {&before, &after};
+    for (VARIANT* value : values) {
+        if (value->vt == VT_ERROR) {
+            VariantInit(value);
+        }
+    }
+
     (void)UiaRaiseAutomationPropertyChangedEvent(element, property, before, after);
     VariantClear(&before);
     VariantClear(&after);

@@ -51,6 +51,8 @@ TEST(ToolElements_CodeViewDescribesVisibleLines) {
     REQUIRE(Read(bench, middle));
     CHECK(middle.firstLine == 20 && middle.lines.Size() == 10 && middle.caret == 0);
     CHECK(middle.lines[0].top == 0 && middle.text.Size() == 10 * 7 - 1);
+    // 스크롤만으로는 문서 안의 선택이 그대로다.
+    CHECK(top.selectionVersion != 0 && middle.selectionVersion == top.selectionVersion);
     // 앞에서 읽은 위치도 읽은 때의 첫 줄로 찾는다.
     CHECK(Ask(bench, AccessibleAction::SelectText, {.firstLine = 0, .begin = 6, .end = 9}));
     CHECK(bench.SelectionIs({1, 0}, {1, 3}));
@@ -64,6 +66,7 @@ TEST(ToolElements_CodeViewDescribesVisibleLines) {
     AccessibleTextContent above(bench.allocator);
     REQUIRE(Read(bench, above));
     CHECK(above.caret == above.text.Size() && above.anchor == above.text.Size());
+    CHECK(above.selectionVersion != top.selectionVersion);
     CHECK(Ask(bench, AccessibleAction::RevealText, {.firstLine = 30, .begin = 0, .end = 1}));
     CHECK(bench.view->ScrollTop() == 21 * CodeTestLine && bench.SelectionIs({39, 2}, {39, 6}));
 }

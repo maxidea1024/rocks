@@ -19,6 +19,10 @@ namespace {
 AccessibilityTextRange VisibleRange(const AccessibilityTextView& view,
                                     const IntRect& visible) noexcept {
     AccessibilityTextRange range{};
+    if (visible.min.x >= visible.max.x || visible.min.y >= visible.max.y) {
+        return range;
+    }
+
     bool found = false;
     for (usize line = 0; line < view.lines.Size(); ++line) {
         if (view.lines[line].bottom <= static_cast<float>(visible.min.y) ||

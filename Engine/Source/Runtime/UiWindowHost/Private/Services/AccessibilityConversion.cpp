@@ -59,6 +59,7 @@ void FillState(const AccessibleState& state, platform::AccessibilityNode& node) 
     if (state.multiSelect) {
         node.selectionMode = *state.multiSelect ? platform::AccessibilitySelectionMode::Multiple
                                                 : platform::AccessibilitySelectionMode::Single;
+        node.selectionVersion = state.selectionVersion;
     }
 
     node.level = state.level;
@@ -225,6 +226,7 @@ ToAccessibilityText(Allocator& allocator, AccessibleTextContent&& source) noexce
     target.anchor = source.anchor;
     target.caret = source.caret;
     target.firstLine = source.firstLine;
+    target.selectionVersion = source.selectionVersion;
     return made;
 }
 

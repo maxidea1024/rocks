@@ -20,6 +20,9 @@ struct AccessibleTextContent {
     uint32 caret = 0;
     // 문서의 보이는 줄만 줄 때 첫 줄의 문서 줄 번호다. 글 전체면 0이다.
     uint32 firstLine = 0;
+    // 문서 안의 anchor·caret 자리를 나타내는 값이다. 보이는 줄만 줄 때 채운다. 선택이 보이는 줄
+    // 밖에 있어도, 스크롤만 한 것과 선택을 옮긴 것이 갈린다.
+    uint64 selectionVersion = 0;
     Array<AccessibleTextCharacter> characters;
     // 단어의 시작 위치다. 단어 뒤의 공백은 그 단어에 들고, 줄바꿈 글자는 따로 한 단어다.
     Array<uint32> words;

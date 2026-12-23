@@ -232,18 +232,6 @@ public:
         return ReadNode(element.Get());
     }
 
-    Result<AccessibilityNode> ReadAt(IntVec2 clientPoint) noexcept override {
-        POINT point{clientPoint.x, clientPoint.y};
-        ComRef<IUIAutomationElement> element;
-        const HRESULT found =
-            ClientToScreen(window_, &point)
-                ? automation_->ElementFromPointBuildCache(point, cache_.Get(), element.Out())
-                : E_FAIL;
-        return element ? ReadNode(element.Get())
-                       : Result<AccessibilityNode>::Failure(FAILED(found) ? ErrorOf(found)
-                                                                          : ErrorCode::NotFound);
-    }
-
     Result<AccessibilityNode> ReadFocused() noexcept override {
         Array<AccessibilityNode> nodes(allocator_);
         if (auto read = ReadTree(nodes); !read) {

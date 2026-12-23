@@ -59,9 +59,10 @@ struct AccessibilityTextView {
     // 글이 문서의 일부면 첫 줄의 문서 줄 번호다(AccessibilityText::firstLine).
     uint32 firstLine = 0;
 
-private:
     // line번째 줄의 끝(다음 줄의 시작)이다.
     uint32 LineEnd(usize line) const noexcept;
+
+private:
     // offset이 줄바꿈 바로 뒤인지다.
     bool IsAfterBreak(uint32 offset) const noexcept;
 };
@@ -70,5 +71,10 @@ private:
 // 번호와 줄 안의 자리로 비교한다.
 int32 CompareTextOffsets(const AccessibilityTextView& left, uint32 leftOffset,
                          const AccessibilityTextView& right, uint32 rightOffset) noexcept;
+
+// from의 위치 offset과 같은 문서 자리를 to에서 찾는다. 첫 줄이 다르면(두 발행 사이에 스크롤됨)
+// 문서 줄 번호와 줄 안의 자리로 옮기고, to가 담지 않은 줄이면 처음이나 끝으로 맞춘다.
+uint32 ConvertTextOffset(const AccessibilityTextView& from, uint32 offset,
+                         const AccessibilityTextView& to) noexcept;
 
 } // namespace rocks::platform

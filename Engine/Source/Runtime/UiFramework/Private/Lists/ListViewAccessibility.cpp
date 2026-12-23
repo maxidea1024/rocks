@@ -17,6 +17,7 @@ AccessibleState ListView::GetAccessibleState() const noexcept {
     AccessibleState state;
     if (selectionMode_ != ListSelectionMode::None) {
         state.multiSelect = selectionMode_ == ListSelectionMode::Multi;
+        state.selectionVersion = selectionVersion_;
     }
 
     return state;
@@ -130,6 +131,8 @@ bool ListView::PerformAccessibleChildAction(Element& child, AccessibleAction act
     case AccessibleAction::SetText:
     case AccessibleAction::SetNumber:
     case AccessibleAction::ScrollIntoView:
+    case AccessibleAction::SelectText:
+    case AccessibleAction::RevealText:
         return false;
     }
 

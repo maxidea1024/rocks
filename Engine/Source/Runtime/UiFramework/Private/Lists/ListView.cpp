@@ -313,6 +313,7 @@ void ListView::KeepTopItemInPlace(uint32 columns) noexcept {
 }
 
 void ListView::SelectionChanged(SelectionCause cause) noexcept {
+    ++selectionVersion_;
     InvalidatePaint();
     for (usize i = 0; i < items_.Size(); ++i) {
         SyncRowForeground(i);

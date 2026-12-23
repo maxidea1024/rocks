@@ -28,8 +28,7 @@ public:
 
     // 요소 하나를 읽는다. 없으면 NotFound다.
     virtual Result<AccessibilityNode> Read(StringView name) noexcept = 0;
-    // client 점에 있는 요소와 초점이 있는 요소를 읽는다.
-    virtual Result<AccessibilityNode> ReadAt(IntVec2 clientPoint) noexcept = 0;
+    // 초점이 있는 요소를 읽는다. 점으로 찾기는 없다 — OS가 숨긴 창을 건너뛰어 다른 창을 답한다.
     virtual Result<AccessibilityNode> ReadFocused() noexcept = 0;
     // 목록에서 골라진 항목의 이름을 names 뒤에 붙인다.
     virtual Result<void> ReadSelection(StringView list, Array<String>& names) noexcept = 0;

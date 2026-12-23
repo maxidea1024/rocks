@@ -287,15 +287,20 @@ bool Run(Allocator& allocator, Window& window, TestApp& app, AccessibilityScript
     return static_cast<bool>(ran);
 }
 
+// 첫 발행을 기다리며 읽어 보는 최대 횟수다.
+constexpr uint32 PatientReads = 5000;
+
 // 첫 발행이 보일 때까지 읽는다. 켜진 직후에는 창 노드만 있다.
 void WaitForTree(AccessibilityClient& client) noexcept {
-    while (true) {
+    for (uint32 i = 0; i < PatientReads; ++i) {
         auto read = client.Read("Save");
         if (read || read.Error() != ErrorCode::NotFound) {
             CHECK(read);
             return;
         }
     }
+
+    CHECK(!"The accessibility tree was never published");
 }
 
 bool HasSameNode(const AccessibilityNode& read, const AccessibilityNode& published) noexcept {
@@ -335,15 +340,12 @@ TEST(PlatformWindow_AccessibilityClientReadsPublishedTree) {
     app.state.focused = SaveNode;
     Array<AccessibilityNode> nodes(allocator);
     Array<String> selection(allocator);
-    uint32 pointed = 0;
     bool focused = false;
     if (!Run(allocator, *window, app,
              AccessibilityScript::CreateLambda([&](AccessibilityClient& client) noexcept {
                  WaitForTree(client);
                  CHECK(client.ReadTree(nodes));
                  CHECK(client.ReadSelection("Rows", selection));
-                 auto at = client.ReadAt({20, 30});
-                 pointed = at && at.Value().name.View() == "Mute" ? 1 : 0;
                  auto focus = client.ReadFocused();
                  focused = focus && focus.Value().name.View() == "Save";
              }))) {
@@ -359,7 +361,6 @@ TEST(PlatformWindow_AccessibilityClientReadsPublishedTree) {
 
     REQUIRE(selection.Size() == 1);
     CHECK(selection[0].View() == "First");
-    CHECK(pointed == 1);
     CHECK(focused);
 }
 

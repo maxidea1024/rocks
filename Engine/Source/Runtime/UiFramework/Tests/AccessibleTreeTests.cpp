@@ -308,4 +308,42 @@ TEST(UiFramework_AccessibleTreeClipsBounds) {
     CHECK(!node(rows[2]).offscreen);
 }
 
+// 사각형을 낼 수 없는 요소가 있어도 나머지는 읽힌다. 그 요소와 내용만 화면 밖이다.
+TEST(UiFramework_AccessibleTreeSkipsBrokenGeometry) {
+    BasicsBench bench;
+    auto stack = SharedPtr<VerticalStack>::TryMake(bench.allocator, bench.allocator);
+    auto broken = SharedPtr<Button>::TryMake(bench.allocator, bench.allocator);
+    auto face = SharedPtr<SizeBox>::TryMake(bench.allocator, bench.allocator);
+    auto inner = SharedPtr<Button>::TryMake(bench.allocator, bench.allocator);
+    auto other = SharedPtr<Button>::TryMake(bench.allocator, bench.allocator);
+    auto otherFace = SharedPtr<SizeBox>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(stack && broken && face && inner && other && otherFace);
+    REQUIRE(face.Value()->SetHeightOverride(40.0f) && otherFace.Value()->SetHeightOverride(40.0f));
+    REQUIRE(face.Value()->TryAddChild(inner.Value()) && broken.Value()->TryAddChild(face.Value()) &&
+            other.Value()->TryAddChild(otherFace.Value()));
+    REQUIRE(stack.Value()->TryAddSlot(broken.Value(), {}) &&
+            stack.Value()->TryAddSlot(other.Value(), {}));
+    broken.Value()->SetClipToBounds(true);
+    REQUIRE(bench.Make(stack.Value()));
+    // 크기를 곱하면 float 범위를 넘는다. 칠하기는 실패할 수 있고 여기서는 배치만 쓴다.
+    constexpr float Huge = 3.0e38f;
+    REQUIRE(broken.Value()->SetRenderTransform({Huge, 0, 0, Huge, 0, 0}, {}));
+    (void)bench.Frame();
+    CHECK(!broken.Value()->GetGeometry().WindowBounds());
+    auto tree = bench.app.AccessibleTree();
+    REQUIRE(tree);
+    usize hidden = 0;
+    usize shown = 0;
+    for (const AccessibleNode& node : tree.Value()) {
+        const Element* element = node.native.Lock().Get();
+        hidden +=
+            (element == broken.Value().Get() || element == inner.Value().Get()) && node.offscreen
+                ? 1
+                : 0;
+        shown += element == other.Value().Get() && !node.offscreen ? 1 : 0;
+    }
+
+    CHECK(hidden == 2 && shown == 1);
+}
+
 } // namespace rocks::ui::accessible_tree_tests

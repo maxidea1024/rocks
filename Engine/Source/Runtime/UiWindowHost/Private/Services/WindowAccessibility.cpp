@@ -127,10 +127,7 @@ WindowAccessibility::Seen WindowAccessibility::Look(bool blocked) const noexcept
 
 void WindowAccessibility::Publish(bool blocked) noexcept {
     if (!window_ || !window_->IsAccessibilityActive()) {
-        // 도구가 떠났다. 다시 오면 처음부터 새로 낸다(번호는 이어서 센다).
-        published_.Reset();
-        hasPublished_ = false;
-        pending_ = false;
+        Forget();
         return;
     }
 
@@ -171,6 +168,16 @@ void WindowAccessibility::Publish(bool blocked) noexcept {
     pending_ = false;
     failureLogged_ = false;
     window_->PublishAccessibility(Move(built.Value()));
+    // 듣는 도구가 없으면 창이 이 발행에서 꺼진다. 다음 발행 전에 도구가 돌아와도 새로 낸다.
+    if (!window_->IsAccessibilityActive()) {
+        Forget();
+    }
+}
+
+void WindowAccessibility::Forget() noexcept {
+    published_.Reset();
+    hasPublished_ = false;
+    pending_ = false;
 }
 
 Result<UniquePtr<platform::AccessibilitySnapshot>>

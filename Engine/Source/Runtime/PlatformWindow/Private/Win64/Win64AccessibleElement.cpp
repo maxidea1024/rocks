@@ -282,7 +282,13 @@ HRESULT STDMETHODCALLTYPE Win64AccessibleElement::GetPropertyValue(PROPERTYID pr
     return link_.ReadNode(
         node_, [&](const AccessibilitySnapshot&, const AccessibilityNode& node, HWND) noexcept {
             *value = PropertyOf(node, property);
-            return S_OK;
+            if (value->vt != VT_ERROR) {
+                return S_OK;
+            }
+
+            const HRESULT failed = value->scode;
+            VariantInit(value);
+            return failed;
         });
 }
 

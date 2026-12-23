@@ -794,7 +794,11 @@ int Run(launch::ApplicationContext& context) noexcept {
     // 색 선택기 테마·최근 색이다(Docs/Design/UiToolkit 25.7절). 저장은 창을 열 때 켠다(자체
     // 시험·캡처는 사용자 파일을 바꾸지 않는다).
     DemoColorThemes colorThemes(allocator);
-    colorThemes.Load();
+    // 접근성 확인은 사용자 파일을 읽지도 않는다. 결과가 저장된 색에 따라 달라지지 않는다.
+    if (!accessibilityCheck) {
+        colorThemes.Load();
+    }
+
     auto* config = context.Modules().Services().Find<config::ConfigContext>();
     image::RemoteImageService remoteService(allocator);
     image::RemoteImageOptions remoteOptions;

@@ -76,10 +76,17 @@ bool HasNewText(const AccessibilityNode& old, const AccessibilityNode& now) noex
 }
 
 bool HasNewTextSelection(const AccessibilityNode& old, const AccessibilityNode& now) noexcept {
-    return old.document && now.document &&
-           (old.document->firstLine != now.document->firstLine ||
-            old.document->anchor != now.document->anchor ||
-            old.document->caret != now.document->caret);
+    if (!old.document || !now.document) {
+        return false;
+    }
+
+    // 문서의 일부만 준 글은 스크롤만 해도 글 안의 위치가 달라진다. 문서 자리로 비교한다.
+    if (old.document->selectionVersion != 0 && now.document->selectionVersion != 0) {
+        return old.document->selectionVersion != now.document->selectionVersion;
+    }
+
+    return old.document->anchor != now.document->anchor ||
+           old.document->caret != now.document->caret;
 }
 
 // 골라진 항목 수를 세며, 앞에 센 목록이면 다시 세지 않는다(모두 고르기에서 항목마다 세지 않게).
@@ -142,6 +149,18 @@ private:
     Result<void> result_ = Result<void>::Success();
 };
 
+// 앞 스냅샷에 없던 고른 항목이 이번에 골라졌는지다. 고른 채 화면 밖에 있던 행이 스크롤로 나타난
+// 것은 아니다. owner는 그 항목이 속한 묶음의 번째다.
+bool IsNewlySelected(const AccessibilitySnapshot& before, AccessibilityNodes nodes,
+                     usize owner) noexcept {
+    if (owner == IndexNone) {
+        return false;
+    }
+
+    const AccessibilityNode* list = before.Find(nodes[owner].id);
+    return list && list->selectionVersion != nodes[owner].selectionVersion;
+}
+
 void WriteSelection(const AccessibilitySnapshot& before, const AccessibilitySnapshot& after,
                     ChangeWriter& writer) noexcept {
     SelectionCounter counter(after);
@@ -149,22 +168,32 @@ void WriteSelection(const AccessibilitySnapshot& before, const AccessibilitySnap
     for (usize i = 0; i < nodes.Size(); ++i) {
         const AccessibilityNode& now = nodes[i];
         const AccessibilityNode* old = before.Find(now.id);
-        if (!old || old->selected == now.selected) {
+        if (old ? old->selected == now.selected : !now.selected) {
             continue;
         }
 
-        const usize selected = counter.Count(after.SelectionOwner(i));
+        const usize owner = after.SelectionOwner(i);
+        if (!old && !IsNewlySelected(before, nodes, owner)) {
+            continue;
+        }
+
+        // 하나만 고르는 묶음은 새로 골라진 것이 늘 앞의 것을 바꾼 것이다. 탭 묶음이 여럿인 도킹
+        // 영역은 묶음마다 하나씩 골라져 있어 전체 수로는 알 수 없다.
+        const bool single =
+            owner != IndexNone && nodes[owner].selectionMode == AccessibilitySelectionMode::Single;
+        const usize selected = counter.Count(owner);
         if (now.selected) {
             writer.Add(true,
-                       selected == 1 ? AccessibilityChangeKind::Selected
-                                     : AccessibilityChangeKind::AddedToSelection,
+                       single || selected == 1 ? AccessibilityChangeKind::Selected
+                                               : AccessibilityChangeKind::AddedToSelection,
                        now.id);
             continue;
         }
 
         // 다른 항목 하나로 바뀌며 풀린 것은 그 항목의 Selected로 충분하다(UIA 규칙).
         const AccessibilityNode* only = selected == 1 ? before.Find(counter.Last()) : nullptr;
-        const bool replaced = selected == 1 && (!only || !only->selected);
+        const bool replaced =
+            (single && selected != 0) || (selected == 1 && (!only || !only->selected));
         writer.Add(!replaced, AccessibilityChangeKind::RemovedFromSelection, now.id);
     }
 }

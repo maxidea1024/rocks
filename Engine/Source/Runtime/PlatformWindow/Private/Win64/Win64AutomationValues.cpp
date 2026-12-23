@@ -19,6 +19,9 @@ VARIANT MakeAutomationVariant(StringView text) noexcept {
     if (BSTR string = MakeAutomationString(text)) {
         value.vt = VT_BSTR;
         value.bstrVal = string;
+    } else {
+        value.vt = VT_ERROR;
+        value.scode = E_OUTOFMEMORY;
     }
 
     return value;

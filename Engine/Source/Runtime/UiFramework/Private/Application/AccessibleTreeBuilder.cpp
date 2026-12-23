@@ -170,12 +170,15 @@ Result<void> AccessibleTreeBuilder::Visit(const Pending& current) noexcept {
     below.frame = current.frame;
     // 팝업과 지연 장식은 조상 clip 밖 창 위에 그려진다(48.3절).
     const AccessibleClip clip = element.IsPaintDeferred() ? AccessibleClip{} : current.clip;
-    auto clipped = clip.Below(element);
-    if (!clipped) {
-        return Result<void>::Failure(clipped.Error());
+    // 자를 사각형을 낼 수 없는 요소(무한한 변환 등)의 내용은 보이지 않는 것으로 낸다. 요소 하나
+    // 때문에 창 전체가 읽히지 않으면 안 된다(53.14.5절).
+    if (auto clipped = clip.Below(element)) {
+        below.clip = clipped.Value();
+    } else {
+        below.clip.area = {.limited = true, .empty = true};
+        below.clip.barrier = below.clip.area;
     }
 
-    below.clip = clipped.Value();
     if (!element.IsAccessible()) {
         return PushChildren(element, below);
     }
@@ -223,11 +226,6 @@ Result<void> AccessibleTreeBuilder::Visit(const Pending& current) noexcept {
         return PushChildren(element, below);
     }
 
-    auto bounds = element.GetGeometry().WindowBounds();
-    if (!bounds) {
-        return Result<void>::Failure(bounds.Error());
-    }
-
     if (node.focusable) {
         node.actions.Add(AccessibleAction::Focus);
     }
@@ -237,8 +235,13 @@ Result<void> AccessibleTreeBuilder::Visit(const Pending& current) noexcept {
     node.state = item.state;
     node.enabled = below.enabled;
     node.focused = focus_ == &element;
-    node.bounds = bounds.Value();
-    node.offscreen = !clip.Cut(node.bounds, node.visibleBounds);
+    if (auto bounds = element.GetGeometry().WindowBounds()) {
+        node.bounds = bounds.Value();
+        node.offscreen = !clip.Cut(node.bounds, node.visibleBounds);
+    } else {
+        node.offscreen = true;
+    }
+
     node.native = WeakPtr<Element>(current.element);
     node.className = element.GetType().name;
     if (node.focused) {

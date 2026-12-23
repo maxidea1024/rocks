@@ -452,6 +452,8 @@ private:
     bool rowStyleExplicit_ = false;
     float wheelMultiplier_ = 1;
     Array<uint64> selected_;
+    // 선택이 바뀔 때마다 는다(접근성 — AccessibleState::selectionVersion).
+    uint32 selectionVersion_ = 0;
     ListSelectionMode selectionMode_ = ListSelectionMode::Single;
     ScrollIntoViewAlignment scrollAlignment_ = ScrollIntoViewAlignment::Nearest;
     Optional<uint32> rangeAnchor_;

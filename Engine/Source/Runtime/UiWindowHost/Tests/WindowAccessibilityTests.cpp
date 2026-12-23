@@ -29,8 +29,11 @@ using platform::AccessibilitySnapshot;
 constexpr uint32 FakeWidth = 200;
 constexpr uint32 FakeHeight = 100;
 constexpr double ShortFrame = 0.016;
+// 발행 간격을 넘기는 전진량이다. 시각을 더하고 빼며 생기는 오차에 걸리지 않게 조금 더 간다.
 constexpr double PublishInterval =
-    static_cast<double>(WindowAccessibility::PublishIntervalMilliseconds) / 1000.0;
+    static_cast<double>(WindowAccessibility::PublishIntervalMilliseconds) / 1000.0 + 0.001;
+// 실제 창에서 첫 발행을 기다리며 읽어 보는 최대 횟수다.
+constexpr uint32 PatientReads = 5000;
 
 // 발행한 스냅샷과 문구를 받아 두고, 시험이 넣은 요청을 내주는 창이다.
 class AccessibleFakeWindow final : public platform::Window {
@@ -92,6 +95,7 @@ public:
     void PublishAccessibility(UniquePtr<AccessibilitySnapshot> next) noexcept override {
         snapshot = Move(next);
         ++publishes;
+        active = active && !leaveOnPublish;
     }
 
     Result<void>
@@ -143,6 +147,8 @@ public:
     bool enabled = false;
     // 도구가 물었다.
     bool active = true;
+    // 발행하는 사이에 도구가 떠난 것으로 한다.
+    bool leaveOnPublish = false;
     bool focused = true;
 };
 
@@ -328,6 +334,20 @@ TEST(UiWindowHost_AccessibilityRunsRequests) {
     CHECK(bench.clicks == 2 && !bench.window.enabled);
 }
 
+// 발행하는 사이에 도구가 떠나 창이 꺼졌다가, 다음 발행 전에 다른 도구가 와도 트리를 새로 낸다.
+TEST(UiWindowHost_AccessibilityRepublishesWhenAToolReturns) {
+    AccessibilityBench bench;
+    REQUIRE(bench.Build());
+    bench.save->SetEnabled(false);
+    bench.window.leaveOnPublish = true;
+    REQUIRE(bench.Frame(PublishInterval));
+    CHECK(bench.window.publishes == 2 && !bench.window.active);
+    bench.window.leaveOnPublish = false;
+    bench.window.active = true;
+    REQUIRE(bench.Frame(ShortFrame));
+    CHECK(bench.window.publishes == 3 && bench.window.IdOf("Save") != 0);
+}
+
 // 할당이 실패하면 앞 스냅샷과 번호가 남고 다음 프레임에 다시 만든다.
 TEST(UiWindowHost_AccessibilitySurvivesFailedAllocations) {
     AccessibilityBench bench;
@@ -342,6 +362,8 @@ TEST(UiWindowHost_AccessibilitySurvivesFailedAllocations) {
         const bool reached = bench.failing.Attempts() >= attempt;
         bench.failing.DisableFailure();
         if (!reached) {
+            // 할당을 다 지나 발행했다(간격에 걸려 만들지 않은 것이 아니다).
+            CHECK(bench.window.publishes == published + 1);
             break;
         }
 
@@ -514,15 +536,16 @@ TEST(UiWindowHost_WindowSetServesAccessibility) {
     REQUIRE(bench.Step());
     CHECK(bench.clicks == 1);
     // 간격에 걸려 미룬 발행이 있으면 그 안에 깬다.
+    bench.save->SetEnabled(false);
     REQUIRE(bench.Step(PublishInterval));
     const uint32 published = bench.primary->publishes;
-    bench.save->SetEnabled(false);
+    CHECK(!bench.primary->Find("Save")->enabled);
+    bench.save->SetEnabled(true);
     REQUIRE(bench.Step(ShortFrame));
     CHECK(bench.primary->publishes == published);
     CHECK(bench.windows.IdleWaitMilliseconds() <= WindowAccessibility::PublishIntervalMilliseconds);
     REQUIRE(bench.Step(PublishInterval));
-    CHECK(bench.primary->publishes == published + 1);
-    bench.save->SetEnabled(true);
+    CHECK(bench.primary->publishes == published + 1 && bench.primary->Find("Save")->enabled);
     // 모달이 열리면 주 창은 꺼진 것으로 나가고 요청을 받지 않는다. 모달 창은 대화상자다.
     REQUIRE(bench.windows.AddModalWindow({.title = Invariant("Ask")}, bench.confirm, *bench.owner));
     REQUIRE(bench.Step() && bench.Step());
@@ -580,14 +603,16 @@ TEST(UiWindowHost_AccessibilityClientPressesAButton) {
         platform::testing::AccessibilityScript::CreateLambda(
             [&](AccessibilityClient& client) noexcept {
                 // 켜진 직후에는 창 노드만 있다.
-                while (true) {
+                bool shown = false;
+                for (uint32 i = 0; i < PatientReads && !shown; ++i) {
                     auto read = client.Read("Save");
-                    if (read || read.Error() != ErrorCode::NotFound) {
-                        CHECK(read && read.Value().role == AccessibilityRole::Button);
+                    shown = read && read.Value().role == AccessibilityRole::Button;
+                    if (!read && read.Error() != ErrorCode::NotFound) {
                         break;
                     }
                 }
 
+                CHECK(shown);
                 CHECK(client.Listen());
                 CHECK(client.Perform("Save", AccessibilityAction::Invoke));
                 CHECK(client.WaitForEvent(AccessibilityClientEvent::Announcement, "Level saved"));

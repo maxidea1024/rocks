@@ -83,6 +83,7 @@ Result<bool> CodeView::GetAccessibleTextContent(AccessibleTextContent& content) 
     }
 
     content.firstLine = static_cast<uint32>(first);
+    content.selectionVersion = HashPosition(HashPosition(0, anchor), caret);
     auto finished = writer.Finish(*shaper_, anchorAt, caretAt);
     return finished ? Result<bool>::Success(true) : Result<bool>::Failure(finished.Error());
 }
