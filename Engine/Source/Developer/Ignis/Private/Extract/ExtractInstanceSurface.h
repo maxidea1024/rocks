@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Material/BakeSupplyInstance.h"
+#include "../Material/BakeSupplyMesh.h"
 
 #include <IgnisCore/Scene/BakeSurfaceSampling.h>
 
@@ -15,6 +16,7 @@ struct StaticMeshBuildResult;
 namespace rocks::bake_extract {
 
 struct ExtractState;
+struct InstanceRecord;
 
 // 인스턴스 공간 표면 하나가 읽는 기하와 인스턴스 값이다(Docs/Design/Ignis 14.9.9절 "인스턴스 값").
 // 평가와 캐시 키가 같은 것을 쓴다.
@@ -40,5 +42,13 @@ struct InstanceSurfaceInput {
 //   const InstanceSurfaceInput input = InstanceSurfaceInputOf(state, scene, surface);
 InstanceSurfaceInput InstanceSurfaceInputOf(const ExtractState& state, const BakeScene& scene,
                                             const BakeInstanceSurface& surface) noexcept;
+
+// 인스턴스 하나의 공급 값이다.
+bake_material::BakeSupplyInstance SupplyInstanceOf(const ExtractState& state,
+                                                   const InstanceRecord& record) noexcept;
+
+// 빌드 결과의 배열을 빌린다. lightmapChannel은 제약 뒤 라이트맵 UV 채널이다.
+bake_material::BakeSupplyMesh SupplyMeshOf(const StaticMeshBuildResult& built,
+                                           uint32 lightmapChannel) noexcept;
 
 } // namespace rocks::bake_extract

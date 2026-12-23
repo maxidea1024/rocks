@@ -1082,21 +1082,26 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
     // 광원에는 없다 — Ignis 14.8.1절).
     constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 4 : 0;
     constexpr usize LightBakeFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
+    // Component는 에디터 데이터 빌드에 편집 전용 componentLabel 필드가 하나 더 있다
+    // (Docs/Design/RocksStrata/47-ComponentTree.ko.md).
+    constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
-        {ObjectTypeIdOf<LightComponentBase>(), ObjectTypeIdOf<SceneComponent>(), 26, true},
+        {ObjectTypeIdOf<LightComponentBase>(), ObjectTypeIdOf<SceneComponent>(),
+         26 + ComponentEditorFields, true},
         {ObjectTypeIdOf<LightComponent>(), ObjectTypeIdOf<LightComponentBase>(),
-         54 + LightBakeFields, true},
+         54 + LightBakeFields + ComponentEditorFields, true},
         {ObjectTypeIdOf<LocalLightComponent>(), ObjectTypeIdOf<LightComponent>(),
-         57 + LightBakeFields, true},
+         57 + LightBakeFields + ComponentEditorFields, true},
         {ObjectTypeIdOf<PointLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(),
-         62 + LightBakeFields, false},
+         62 + LightBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<SpotLightComponent>(), ObjectTypeIdOf<PointLightComponent>(),
-         64 + LightBakeFields, false},
+         64 + LightBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<RectLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(),
-         65 + LightBakeFields, false},
+         65 + LightBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<DirectionalLightComponent>(), ObjectTypeIdOf<LightComponent>(),
-         84 + LightBakeFields, false},
-        {ObjectTypeIdOf<SkyLightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 40, false},
+         84 + LightBakeFields + ComponentEditorFields, false},
+        {ObjectTypeIdOf<SkyLightComponent>(), ObjectTypeIdOf<LightComponentBase>(),
+         40 + ComponentEditorFields, false},
         {ObjectTypeIdOf<Light>(), ObjectTypeIdOf<Actor>(), 12 + ActorEditorFields, true},
         {ObjectTypeIdOf<PointLight>(), ObjectTypeIdOf<Light>(), 13 + ActorEditorFields, false},
         {ObjectTypeIdOf<SkyLight>(), ObjectTypeIdOf<Light>(), 13 + ActorEditorFields, false},

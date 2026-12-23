@@ -592,6 +592,10 @@ ui::KeyReply EditorViewportView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
 void EditorViewportView::OnFocusLost(uint32 user) noexcept {
     (void)user;
     LoseInteractionPress();
+    if (interaction_ != nullptr) {
+        interaction_->OnViewFocusLost();
+    }
+
     ClosePress();
     navigation_.ReleaseAll();
     UpdateTimer();

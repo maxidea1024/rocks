@@ -262,6 +262,13 @@ BuildSkyViewLut(const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereVi
                 const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount],
                 const SkyAtmosphereLuts& luts, Array<float>& out,
                 const SkyCloudShadowSampler* cloudShadow = nullptr) noexcept;
+// sky view LUT(BuildSkyViewLut의 결과)에서 direction(world 단위 벡터) 쪽 하늘의 휘도를 읽는다. 태양
+// 원반은 없고 skyLuminanceFactor를 곱한 값이다. 하늘 카메라가 대기 밖이면 LUT의 뜻이 없다(하늘
+// pass는 그때 행진한다 — EvaluateSkyAtmospherePixel).
+ROCKS_RENDERER_API Vec3d SampleSkyViewLut(const RenderSkyAtmosphereDesc& atmosphere,
+                                          const SkyAtmosphereViewData& view,
+                                          Span<const float> skyView,
+                                          const Vec3d& direction) noexcept;
 // 카메라 AP 볼륨이다. clipToTranslatedWorld는 view 행렬(화면 방향 — 직교 투영은 후속)이다.
 // mieOnly·rayOnly를 주면 Mie만·Rayleigh만 볼륨도 같은 배치로 쓴다(44.5f절 VC6a2 — UE
 // SEPARATE_MIE_RAYLEIGH_SCATTERING: 휘도는 산란·다중 산란을 Mie·Rayleigh로 나눈 source를 전체

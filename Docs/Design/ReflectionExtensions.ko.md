@@ -80,7 +80,7 @@ Map 키 대상: 지금 등록·lease·codec frame은 필드당 대상 하나다(
 | Set | 15 | u32 원소 wire, u32 count, 원소 payload × count |
 | Map | 16 | u32 키 wire, u32 값 wire, u32 count, (키 payload, 값 payload) × count. 값이 Record면 u64 길이 + Record. 값이 InstancedStruct면 u64 길이 + (0이면 비어 있음, 아니면 Record) |
 | InstancedStruct | 17 | 필드 값으로는 빈 payload(0 byte) = 비어 있음, 아니면 Record(schema = 실제 struct ID, version = 저장 당시 struct 버전). ValueArray 원소·Map 값 자리에서는 u64 길이 + 같은 내용 |
-| Text | 18 | u8 형태. 0 = 비어 있음, 1 = Invariant(String), 2 = Localized(Guid textId, U64 sourceRevision, String fallback), 3 = CodeLiteral(String 키 — 비어 있지 않고 128 byte 이하, String 저장 당시 원문 — 현지화 LZ1d, [현지화](Localization/README.ko.md) 4.9절). 그 밖은 CorruptData |
+| Text | 18 | u8 형태. 0 = 비어 있음, 1 = Invariant(String), 2 = Localized(Guid textId, U64 sourceRevision, String fallback), 3 = CodeLiteral(String 키 — 비어 있지 않고 128 byte 이하, String 저장 당시 원문 — 현지화 LZ1d, [현지화](Localization/README.ko.md) 4.9절), 4 = Composed(U64 길이 + 이력 byte, 비지 않음 — Format·Integer 조합 이력, 현지화 LZ7). 그 밖은 CorruptData |
 
 - ValueArray·Set·Map 원소·키·값으로 받는 tag는 Bool·U32·U64·I64·F32·F64·Guid·String·Bytes·SoftObjectReference(지금, RF 5.4절)와 InstancedStruct(17)·Text(18)이고, 자리마다 1.3절 성질 표로 좁힌다(B9a3 — 아래 "구현(B9a3)에서 정한 점"의 자리 표): Set 원소·Map 키는 실수·InstancedStruct·Text를 받지 않고, Map 값은 Record(값 struct)도 받는다. Record·RecordList·ValueArray·Optional·Set·Map은 원소·키 tag가 아니다. struct 원소 배열은 지금처럼 RecordList다.
 - reader는 tag가 schema 종류의 wire와 같은지 보고, count를 할당 전에 schema 종류의 최소 크기(InstancedStruct 8, Map 값 Record 52 = u64 길이 + Record header 44, Text 1, 그 밖은 RF 5.4절)로 남은 byte와 비교하며, count만큼 work를 먼저 청구한다.
@@ -1093,6 +1093,8 @@ public:
 
 ## 13. Text(B9l)
 
+> 현지화 LZ7(2026-12-23, [현지화](Localization/README.ko.md) 4.9절 "LZ7 구현 규칙") 이후: Format·Integer 이력도 저장한다. wire Text(18)의 형태 4 Composed가 이력 byte(Localization `TextHistory.h`)를 담는다. encode는 `WriteTextHistory`, decode 1단계는 `CheckTextHistory`, 2단계는 `ReadTextHistory`다. 같음은 `Text::IsIdentical`이다. JSON·명령행 표기는 여전히 Unsupported다. 아래의 "Format·Integer는 Unsupported" 서술은 B9l 당시 기록이다.
+
 > 현지화 LZ1d(2026-12-05, [현지화](Localization/README.ko.md) 4.9절) 이후: wire Text(18)에 형태 3 CodeLiteral(String 키 + String 저장 당시 원문 — 코드 문구 참조, textId·revision은 키에서 파생)이 있다. Loc으로 만든 값은 이 형태로 저장되고 읽을 때 키로 지금 원문을 찾는다. JSON은 `{"key", "source"}` 객체다.
 
 > 현지화 LZ1a(2026-12-04, [현지화](Localization/README.ko.md) 4.7·4.8절) 이후: Text 노드는 프로세스 수명의 문구 allocator에 있다. `Text::DeepClone`과 Text 쓰기의 `valueAllocator` 의존은 없어졌고, 읽기·쓰기·Registry 사이 복사는 노드를 공유하는 `Clone`(빈 Text의 사본은 빈 Text)이다. `Text::Invariant(Allocator&, ...)`는 `Text::FromValue(StringView)`다. 아래의 DeepClone·allocator 수명 서술은 B9l 당시 기록이다.
@@ -1119,7 +1121,7 @@ public:
 - FieldValue `Text text` 칸: 읽기(`CopyTargetValue`)는 멤버를 FieldValue의 allocator로 DeepClone한다. 쓰기(`WriteTargetValue`·`WriteGeneratedValue`)는 새 인자 `Allocator* valueAllocator`(살아 있는 객체·staged·복원 2단계는 Registry·트랜잭션의 `ObjectAllocator()`, 경로는 `PathCursor::ValueAllocator()`, 원소·Map 값 삽입은 컨테이너 allocator, 관찰 임시 값은 관찰 scratch)로 다시 DeepClone해 게시한다(valueAllocator가 없으면 Unsupported). 그래서 한 Registry allocator의 노드를 다른 수명의 소유자가 쥐지 않는다(Registry 사이 복사 = 읽기 + 쓰기). 대입 묶음 상자 복사 `ValueCopy<Text>`도 DeepClone이다.
 - codec: `detail::WriteTextValue`(`TryGetPersistentForm` → 원문 > `TextCreateLimits{}.maxSourceBytes`(1 MiB)면 CapacityExceeded → `WriteTextWire`)를 단일 값 필드·struct 멤버·Array·정적 배열 원소·Map 값이 함께 쓴다(노드를 복사하지 않는다 — 생성 encode는 FieldValue를 거치지 않는다). Format·Integer는 Unsupported로 저장이 끝난다. decode는 `ReadValueWire`의 Text 칸이 `ReadTextWire`(형태·UTF-8·Localized 0 거부·maxValueBytes)에 원문 1 MiB 한도(CapacityExceeded)를 더하고 `ParsedValue`(형태·textId = guid·revision)에 남기며, 값은 `detail::MakeParsedText`로 2단계에서만 만든다(실패하면 할당 오류 — 그래프 rollback). 같음(대입 묶음 무동작 판정)은 영속 형태 byte다. GC 없음.
 - 텍스트(ReflectionText): 명령행은 Invariant 원문만(사용자 결정 U7) — 입력 빈 텍스트는 비어 있음, 출력은 비어 있음이면 빈 텍스트이고 **Localized는 Unsupported**(Invariant로 바꿔 쓰면 정체성이 사라진다 — JSON을 쓴다). JSON은 비어 있음 null, Invariant 문자열(빈 문자열은 명령행과 같이 비어 있음으로 읽는다), Localized `{"id": "<36자 TextId>", "revision": <u64>, "source": "<fallback>"}`(정확히 세 키 — 모르는·빠진 키, id·revision 0, 잘못된 원문은 InvalidValue 진단).
-- 시험: Localization `TextPersist_FormsAndUnsupportedHistories`·`TextPersist_LocalizedRejectsZeroIdentity`·`TextPersist_DeepCloneOutlivesSourceAllocator`·`TextPersist_DeepCloneLimitsAndAllocationFailure`, ObjectSerialization `TextGraph_FormsRoundTripInEveryPosition`·`TextGraph_LocalizedRejectionMatchesWireRules`(Text::Localized·WriteTextWire·ReadTextWire 거부 집합 대조)·`TextGraph_UnsupportedHistoriesAndSourceLimit`·`TextGraph_ApplyAllocationFailureRollsBack`·`TextGraph_FieldValueReadAndCrossRegistryCopyDeepClone`·`TextGraph_PathWritesEveryPosition`, ReflectionText `TextFieldText_CommandLineAssignsInvariant`·`TextFieldText_JsonRoundTripsForms`·`TextFieldText_RejectionsAndLocalizedCommandLineOutput`, ToolTests `Meta.TextFieldsReachDescriptorAndGeneratedCode`·`Meta.TextRejectsRequired`·`Meta.TextOptionalInnerIsRejected`·`Meta.TextKeyPositionsAreRejected`, 성질 표 시험의 Text 행(`ValueKindProperties_*`·C# 대조 변이 — "C# 표에만 있는 종류" 변이는 가상의 FutureKind로 바꿨다), fixture ReflectionTestFixtures/TextFieldFixture.h(TextFieldCaption·TextFieldHolder).
+- 시험: Localization `TextPersist_FormsAndUnsupportedHistories`·`TextPersist_LocalizedRejectsZeroIdentity`·`TextPersist_DeepCloneOutlivesSourceAllocator`·`TextPersist_DeepCloneLimitsAndAllocationFailure`, ObjectSerialization `TextGraph_FormsRoundTripInEveryPosition`·`TextGraph_LocalizedRejectionMatchesWireRules`(Text::Localized·WriteTextWire·ReadTextWire 거부 집합 대조)·`TextGraph_MetadataTextsAndSourceLimit`·`TextGraph_ApplyAllocationFailureRollsBack`·`TextGraph_FieldValueReadAndCrossRegistryCopyDeepClone`·`TextGraph_PathWritesEveryPosition`, ReflectionText `TextFieldText_CommandLineAssignsInvariant`·`TextFieldText_JsonRoundTripsForms`·`TextFieldText_RejectionsAndLocalizedCommandLineOutput`, ToolTests `Meta.TextFieldsReachDescriptorAndGeneratedCode`·`Meta.TextRejectsRequired`·`Meta.TextOptionalInnerIsRejected`·`Meta.TextKeyPositionsAreRejected`, 성질 표 시험의 Text 행(`ValueKindProperties_*`·C# 대조 변이 — "C# 표에만 있는 종류" 변이는 가상의 FutureKind로 바꿨다), fixture ReflectionTestFixtures/TextFieldFixture.h(TextFieldCaption·TextFieldHolder).
 
 ## 14. bitfield bool(B9m)
 
@@ -1393,7 +1395,7 @@ Core 커밋(B9b1·B9c1·B9f1·B9i1)은 다른 단계와 독립이라 먼저 해�
 
 | 항목 | UE 5.8 | Rocks | 다른 이유 |
 |---|---|---|---|
-| 저장 | Flags + HistoryType, Base 이력은 namespace·key·source(Text.cpp:950·962-988, TextHistory.cpp:905-912), 이력 종류 여럿(TextHistory.h:24-42) | 잎 셋 | 지역화 설계 범위를 최소로 |
+| 저장 | Flags + HistoryType, Base 이력은 namespace·key·source(Text.cpp:950·962-988, TextHistory.cpp:905-912), 이력 종류 여럿(TextHistory.h:24-42) | 잎 넷(비어 있음 따로)과 조합 이력 형태 하나(Format·Integer — Localization 4.9절 LZ7) | 지역화 설계 범위를 최소로 |
 | 식별·재발급 | namespace + key. 편집기 저장 때 패키지 namespace가 어긋나면 새 GUID 키를 발급하고(복제한 에셋의 키 충돌 방지), 키가 비어도 발급한다. 복제(PPF_Duplicate) 중에는 발급하지 않는다(TextHistory.cpp:868-893) | TextId(Guid), 재발급 규칙은 열린 문제 | Localization Catalog 설계 |
 | invariant | HistoryType None + 문자열(Text.cpp:969·976-988) | 형태 1 | 같다 |
 | 텍스트 | `INVTEXT`·`NSLOCTEXT`(Text.cpp:2052-2059, TextHistory.cpp:1151-1176) | 명령행 Invariant, JSON 문자열·객체 | AS 13절·JSON |

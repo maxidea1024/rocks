@@ -29,3 +29,4 @@
 | `CulturesToStage`·`-CookCultures=`(CK 412–422행) | `CookSettings.cultures`(LZ5d2b)·`--cultures` | |
 | 편집기 저장 때 키 재발급, PIE 복제 제외(`TextHistory.cpp` 868–893행) | 복제·다른 에셋 붙여 넣기 때 재발급, Tryout 제외 | |
 | `UObjectDisplayNames`·`UObjectToolTips` 경로 키 | 메타데이터 안정 ID 키 | |
+| `FTextHistory_NamedFormat`·`FTextHistory_AsNumber`의 `Serialize`(저장·`FText` 복제) | `WriteTextHistory`·`ReadTextHistory`, wire Text 형태 4 `Composed`(4.9절 LZ7) | JSON 표기는 없음 |

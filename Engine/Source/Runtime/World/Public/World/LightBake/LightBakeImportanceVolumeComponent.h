@@ -13,7 +13,7 @@ namespace rocks {
 // 배치는 보통 LightBakeImportanceVolume Actor(root BoxComponent + 이 컴포넌트)로 한다.
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Light Bake Importance Volume", HiddenInPicker)
 class ROCKS_WORLD_API LightBakeImportanceVolumeComponent final : public SceneComponent {
     ROCKS_GENERATED_BODY()
 

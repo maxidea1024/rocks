@@ -11,6 +11,7 @@
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <Inspector/InspectorView.h>
 #include <Localization/Loc.h>
+#include <ToolElements/Controls/ActionButton.h>
 #include <UiFramework/Layout/Splitter.h>
 
 namespace rocks::editor {
@@ -200,7 +201,7 @@ Result<void> InspectorPanel::BuildSplit() noexcept {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto built = tree.Value()->Initialize();
+    auto built = tree.Value()->Initialize(this);
     if (built) {
         tree.Value()->SetVisibility(ui::Visibility::Collapsed);
         split.Value()->SetOrientation(ui::StackDirection::Vertical);
@@ -257,7 +258,7 @@ Result<void> InspectorPanel::BuildSplit() noexcept {
     split_ = split.Value();
     split_->SetOnFinishedResizing(
         Delegate<void()>::CreateLambda([this]() noexcept { SaveSplit(); }));
-    return Result<void>::Success();
+    return BuildAddButton();
 }
 
 float InspectorPanel::ComponentTreeRatio() const noexcept {

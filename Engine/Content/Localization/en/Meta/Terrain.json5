@@ -389,7 +389,7 @@
       "context": "rocks::TerrainSettings::splineIconWorldZOffset Help"
     },
     "8150c172-4056-3e6b-d6fe-9da29fcf98ca": {
-      "source": "Terrain Component",
+      "source": "Terrain",
       "context": "rocks::TerrainComponent DisplayName"
     },
     "81e1135f-fe50-85cf-9c1e-9b1df32fd9ec": {
@@ -469,7 +469,7 @@
       "context": "rocks::TerrainSettings::paintStrengthGamma Help"
     },
     "98d4a1d5-3c69-a92c-d2c4-82d28e98e591": {
-      "source": "Terrain Collision Component",
+      "source": "Terrain Collision",
       "context": "rocks::TerrainCollisionComponent DisplayName"
     },
     "98fe9a23-8ca4-e129-4613-3e0fe655c17a": {
@@ -767,10 +767,6 @@
     "f30d52ba-19e0-c1dd-c302-cccf77c85590": {
       "source": "Subtractive Layers",
       "context": "rocks::TerrainEditLayer::subtractiveLayers DisplayName"
-    },
-    "f472030a-697f-266e-e3d2-cce20e6978cc": {
-      "source": "Lighting",
-      "context": "Category Lighting"
     },
     "f57edc0c-5251-b9db-6cce-3e5eeadbd841": {
       "source": "Positive ZBounds Extension",

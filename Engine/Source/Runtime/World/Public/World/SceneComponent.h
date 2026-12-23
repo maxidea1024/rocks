@@ -136,7 +136,7 @@ TransformComponentBounds(const ComponentBounds& local, const Mat4d& localToWorld
 //   InvalidArgument다. 상대 Transform 설정·월드 행렬 계산은 부모가 없으므로 된다.
 // - 선언 subobject(Actor 주석)의 부착 부모는 attachParent에 쓰인다(SubobjectAttach — Docs/Design/
 //   Prefab 10.2절). SpawnActor가 그 값으로 계층을 만든다.
-ROCKS_CLASS(SubobjectAttach = "attachParent")
+ROCKS_CLASS(SubobjectAttach = "attachParent", DisplayName = "Scene", Category = "Utility")
 class ROCKS_WORLD_API SceneComponent : public Component {
     ROCKS_GENERATED_BODY()
 
@@ -684,8 +684,8 @@ private:
     // 월드 행렬 캐시다(Component::world_를 가리지 않게 worldMatrix_라 한다).
     ROCKS_NATIVE() mutable Mat4d worldMatrix_;
     ROCKS_NATIVE() mutable bool worldDirty_ = true;
-    // EditorSprite 상태의 렌더 장면 항목이다. 만들고 지우는 코드는 에디터 데이터 빌드에만 있고, 다른
-    // 빌드에서는 늘 비어 있다(리플렉션 선언은 조건 블록 안에 둘 수 없다 — RMC2501).
+    // EditorSprite 상태의 렌더 장면 항목이다. 만들고 지우는 코드는 에디터 데이터 빌드에만 있고,
+    // 다른 빌드에서는 늘 비어 있다(리플렉션 선언은 조건 블록 안에 둘 수 없다 — RMC2501).
     ROCKS_NATIVE() RenderVisualizerSlot editorSprite_;
     // World 앵커 표에 항목이 있다(World::SetComponentAnchor — 월드 행렬 계산이 표를 볼지).
     ROCKS_NATIVE() bool anchored_ = false;

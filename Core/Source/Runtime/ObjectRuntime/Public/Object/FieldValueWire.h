@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Checked.h>
+#include <Localization/TextHistory.h>
 #include <Localization/TextKey.h>
 #include <Object/FieldCodec.h>
 #include <Object/GeneratedFieldAccess.h>
@@ -336,8 +337,9 @@ private:
     bool zeroDeclared_ = false;
 };
 
-// Localization의 영속 형태와 wire 형태 byte는 같은 값이다(리플렉션 B9l — 형식 지식은
-// TryGetPersistentForm·Text 생성 함수와 이 codec 한 곳에만 있다).
+// Localization의 잎 영속 형태와 wire 형태 byte는 같은 값이다(조합 이력 Composed는 잎 형태가
+// 아니다). 형식 지식은 TryGetPersistentForm·Text 생성 함수·TextHistory.h와 이 codec에만
+// 있다(리플렉션 B9l).
 static_assert(static_cast<uint8>(TextPersistentForm::Empty) ==
                       static_cast<uint8>(TextWireForm::Empty) &&
                   static_cast<uint8>(TextPersistentForm::Invariant) ==
@@ -352,14 +354,28 @@ static_assert(MaxTextKeyBytes == TextWireMaxKeyBytes,
 
 // Text 값 하나를 wire Text로 쓴다(리플렉션 B9l — Docs/Design/ReflectionExtensions.ko.md 13절,
 // 단일 값 필드·배열·정적 배열 원소·Map 값 공용). 저장할 수 있는 형태는 비어 있음·Invariant·
-// Localized·CodeLiteral(코드 문구 — 키와 저장 당시 원문, Docs/Design/Localization 4.9절)이고
-// Format·Integer 이력은 Unsupported(런타임에 만든 조합 문구는 저장 대상이 아니다), 원문이
+// Localized·CodeLiteral(코드 문구 — 키와 저장 당시 원문, Docs/Design/Localization 4.9절)과 조합
+// 문구(Format·Integer 이력 — Composed, 이력 byte는 문맥의 Scratch에 잠깐 만든다, 4.9절 "LZ7 구현
+// 규칙")다. 메타데이터 문구는 Unsupported이고(이력 안에 있어도), 이력 한도를 넘거나 원문이
 // TextCreateLimits 기본 maxSourceBytes(1 MiB)를 넘으면 CapacityExceeded다(그 밖의 형식 오류와
 // maxValueBytes 한도는 WriteTextWire). 노드를 복사하지 않는다(원문은 view). 에셋 문구의 id는
 // 문맥의 SubstituteTextId가 정한다(패키지 복제의 재발급 — Docs/Design/Localization 6.4절 "LZ5c2
 // 구현 규칙", hook의 오류는 그대로).
 inline Result<void> WriteTextValue(ArchiveWriter& out, const Text& text,
                                    FieldEncodeContext& context) noexcept {
+    if (IsComposedText(text)) {
+        // 이력 안 에셋 문구의 id는 다른 자리 문구의 참조라 바꾸지 않는다(SubstituteTextId 없음).
+        Array<uint8> history(context.Scratch());
+        if (auto written = WriteTextHistory(text, history); !written) {
+            return written;
+        }
+
+        TextWireValue composed;
+        composed.form = TextWireForm::Composed;
+        composed.history = history.View();
+        return WriteTextWire(out, composed);
+    }
+
     TextPersistentView view;
     if (auto got = text.TryGetPersistentForm(view); !got) {
         return got;

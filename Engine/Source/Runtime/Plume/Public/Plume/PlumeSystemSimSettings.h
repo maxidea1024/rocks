@@ -2,7 +2,10 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
+#include <Core/Text/StringView.h>
+#include <Plume/PlumeBounds.h>
 #include <Plume/PlumeEmitterSimSettings.h>
+#include <Plume/PlumeLwcTileUpdateMode.h>
 #include <Plume/PlumeSimUserParameter.h>
 
 namespace rocks {
@@ -17,6 +20,15 @@ struct PlumeCompiledSystemData;
 //   난수).
 // - userParameters: 인스턴스 User 저장소의 선언과 기본값.
 // - emitters: 이미터마다 설정(compiled->emitters 차례·수와 같아야 한다 — 다르면 InvalidArgument).
+// - name: 시스템 이름(경고 문구용 — 묶음이 복사한다).
+// - supportLargeWorld: LWC tile을 쓴다(자산 supportLargeWorld ∧ 프로젝트 설정 — 넘기는 쪽이
+//   계산, 08.19-Pu5eSpaceAndBounds.ko.md 8.19.2절). 거짓이면 tile은 늘 0이다.
+// - lwcTileUpdateMode: tile이 바뀔 때 할 일(시스템 override가 없으면 프로젝트 설정 값, UE 기본
+//   Rebase).
+// - initialOwnerVelocityFromActor: 첫 프레임(나이 0) 소유자 속도를 이전 위치 차·actor 속도로
+//   낸다(거짓이면 0 — UE bInitialOwnerVelocityFromActor).
+// - fixedBounds: 시스템 고정 경계(무효면 없음 — 유효면 IsWellFormed여야 한다, 아니면
+//   InvalidArgument). 이미터 경계 우선순위 2이고 시스템 경계가 된다(8.19.4절).
 //
 // 사용 예:
 //   const PlumeEmitterSimSettings emitters[] = {PlumeEmitterSimSettings{}};
@@ -32,6 +44,11 @@ struct PlumeSystemSimSettings {
     int32 randomSeed = 0;
     Span<const PlumeSimUserParameter> userParameters;
     Span<const PlumeEmitterSimSettings> emitters;
+    StringView name;
+    bool supportLargeWorld = true;
+    PlumeLwcTileUpdateMode lwcTileUpdateMode = PlumeLwcTileUpdateMode::Rebase;
+    bool initialOwnerVelocityFromActor = true;
+    PlumeBounds fixedBounds;
 };
 
 } // namespace rocks

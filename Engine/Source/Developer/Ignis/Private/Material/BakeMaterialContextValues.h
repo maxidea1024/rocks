@@ -41,4 +41,8 @@ uint32 PixelNormalContextIndex() noexcept;
 // TwoSidedSign 문맥 값의 번호다(대표 노멀 부호 — 평가기가 공급을 부른다, 14.9.2절 IG4a2b).
 uint32 TwoSidedSignContextIndex() noexcept;
 
+// CameraVector·ReflectionVector의 번호다(평가기가 앞의 것으로 뒤의 것을 만든다 — 14.14.4절).
+uint32 CameraVectorContextIndex() noexcept;
+uint32 ReflectionVectorContextIndex() noexcept;
+
 } // namespace rocks::bake_material
