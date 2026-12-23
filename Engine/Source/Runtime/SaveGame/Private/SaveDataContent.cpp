@@ -108,6 +108,17 @@ Result<Array<uint8>> NoteStructMigration(Allocator&, TypeId type, uint32 from, u
     return Result<Array<uint8>>::Failure(ErrorCode::Unsupported);
 }
 
+// World 상태는 긴 byte 배열이라 배열 원소 수의 기본 누계에 먼저 걸린다. 원소는 적어도 1 byte이므로
+// 내용의 상한만 건다.
+ObjectGraphLimits SaveContentLimits() noexcept {
+    ObjectGraphLimits limits;
+    limits.maxBytes = MaxSaveContentBytes;
+    limits.maxTotalElements = static_cast<uint32>(MaxSaveContentBytes);
+    limits.maxWork =
+        8 * (uint64{limits.maxTotalFields} + limits.maxTotalElements + limits.maxBytes);
+    return limits;
+}
+
 // 내용으로 객체를 만들고 OnLoaded를 부른다. 오류는 그래프 로드의 것 그대로다.
 Result<RootRef<SaveData>>
 CreateSavedObject(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -117,7 +128,7 @@ CreateSavedObject(ObjectRegistry& registry, const ObjectAccessContext& access,
     using Out = RootRef<SaveData>;
     ObjectGraphLoadOptions load;
     load.hooks = &hooks;
-    load.limits.maxBytes = MaxSaveContentBytes;
+    load.limits = SaveContentLimits();
     load.policy.undeclaredEnum = UndeclaredEnumPolicy::ReportAndDefault;
     load.policy.unknownField = UnknownFieldPolicy::SkipAndReport;
     load.policy.retypedField = RetypedFieldPolicy::SkipAndReport;
@@ -261,7 +272,7 @@ Result<void> EncodeSaveData(ObjectRegistry& registry, const ObjectAccessContext&
     options.hooks = &hooks;
     // 게임 중에 만든 객체다. 패키지 저장의 "저장 불가 객체" 규칙은 여기에 맞지 않는다.
     options.unsaveable = UnsaveablePolicy::Keep;
-    options.limits.maxBytes = MaxSaveContentBytes;
+    options.limits = SaveContentLimits();
     // 배포한 게임에는 편집기 전용 필드가 없다. 넣으면 개발 중의 저장을 읽을 때마다 경고가 난다.
     options.policy.excludedFlags = static_cast<uint32>(FieldFlags::EditorOnly);
     // 노드 표를 쓰지 않으므로 Outer와 이름이 남지 않는다. 다른 World에서도 읽을 수 있다.

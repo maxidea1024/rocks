@@ -49,6 +49,7 @@ class WorldCreationPermit;
 class PhysicsScene;
 class NavigationSystem;
 class WorldSaveSource;
+struct SpawnedPrefabInstance;
 class BodyMaterialResolver;
 class ScriptObjectHost;
 class IStreamingSourceProvider;
@@ -217,6 +218,9 @@ struct SpawnParams {
     // 없으면 월드 Transform — UE SpawnTransform, 17.3절). root가 없으면 무시한다.
     Transform transform;
     bool hasTransform = false;
+    // 참이면 root의 클래스 기본 상대 Transform을 곱하지 않고 transform을 그대로 쓴다. 전에 있던
+    // Actor를 그 자리에 다시 만들 때 쓴다(Docs/Design/SaveGame.ko.md 7.1절 SV-D30).
+    bool replacesRootTransform = false;
     // 소유 Actor·원인(Actor::SetOwner·SetInstigator와 같은 검사 — 실패하면 Spawn이 실패한다).
     ObjectHandle owner;
     ObjectHandle instigator;
@@ -653,6 +657,25 @@ public:
                                        const Guid& levelInstanceGuid,
                                        Span<const ObjectHandle> nodes,
                                        Span<const Guid> localEntities = {}) noexcept;
+
+    // 공개 전 Actor에 ApplySavedActorValues를 부를지다. fromLevel은 레벨이 준 Actor인지다.
+    bool RestoresSavedValues(bool fromLevel) const noexcept;
+
+    // level 에셋을 주 레벨로 준비하기 시작한다고 저장 상태 접점에 알린다(레벨 본문을 만드는 모듈이
+    // 첫 노드를 만들기 전에 부른다). 접점이 없으면 할 일 없이 성공이다. 오류: 접점의 오류.
+    Result<void> PrepareSavedState(AssetId level) noexcept;
+
+    // level의 본문과 배치를 모두 만들었다고 저장 상태 접점에 알린다. 게임이 만들었던 Actor가 여기서
+    // 다시 생긴다. 레벨 스크립트를 깨우기 전에 부른다.
+    void RestoreSpawnedActors(ObjectHandle level) noexcept;
+
+    // 게임이 만든 prefab 인스턴스를 저장 상태 접점에 알린다. World와 함께 저장할 Actor가 없으면
+    // 아무것도 하지 않는다(prefab을 만드는 모듈이 편입 뒤에 부른다).
+    void NotifyPrefabSpawned(const SpawnedPrefabInstance& spawned) noexcept;
+
+    // 레벨이 준 Actor인지다. 레벨 본문의 Actor와 배치를 펼친 Actor가 참이고, 게임이 만든 Actor와 이
+    // World에 없는 handle은 거짓이다.
+    bool IsActorFromLevel(ObjectHandle actor) const noexcept;
 
     // --- 스크립트 객체(Docs/Design/ScriptRuntime/46-ScriptObjects.ko.md 33.12절 so-D2) ---
 
@@ -2558,6 +2581,7 @@ private:
         bool componentsRegistered = false;
         // Spawn 인자의 Transform이다(FinishSpawning이 root에 쓴다).
         bool hasSpawnTransform = false;
+        bool spawnReplacesRoot = false;
         Transform spawnTransform;
         // Spawn 순번이다(GetSpawnOrder — spawnedTotal_로 매긴다).
         uint64 spawnOrder = 0;

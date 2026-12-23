@@ -170,6 +170,24 @@ public:
         return entityGuid_;
     }
 
+    // 게임 중에 만든 이 Actor를 World 상태와 함께 저장하고 되살리는지다(Docs/Design/SaveGame.ko.md
+    // 7절). 기본은 거짓이다. 레벨이 준 Actor에는 뜻이 없다(저장 표시 필드가 있으면 늘 저장한다).
+    // prefab으로 만드는 Actor는 prefab 안에서 켜 둔다. 만든 뒤에 켜면 어느 prefab인지 알 수 없어
+    // 저장하지 않는다.
+    //
+    // 사용 예(플레이어가 떨어뜨린 물건):
+    //   auto drop = world.SpawnActor<DroppedItem>(params);
+    //   (void)world.With<Actor>(drop.Value(), [](Actor& actor) noexcept {
+    //       actor.SetSavesWithWorld(true);
+    //   });
+    bool SavesWithWorld() const noexcept {
+        return savesWithWorld_;
+    }
+
+    void SetSavesWithWorld(bool saves) noexcept {
+        savesWithWorld_ = saves;
+    }
+
     // World에 기록된 현재 수명 단계다. World 연결 전이면 Constructed다.
     ActorState GetState() const noexcept;
 
@@ -774,6 +792,12 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "entityGuid", DisplayOnly, Category = "Actor",
                    Help = "Persistent entity ID assigned when the actor was spawned.")
     Guid entityGuid_;
+    // 게임 중에 만들었을 때 World 상태와 함께 저장하는지다(Docs/Design/SaveGame.ko.md 7.1절
+    // SV-D30). 저장과 되살릴 때만 읽으므로 바꾸어도 할 일이 없다.
+    ROCKS_PROPERTY(Name = "savesWithWorld", ScriptWritable, Edit, Category = "Saving",
+                   Help = "Saves the actor with the world state when it was spawned during play. "
+                          "Actors placed in a level are saved by their save fields instead.")
+    bool savesWithWorld_ = false;
     // 태그다(31.4절 — 바꾸기는 AddTag·RemoveTag·SetTags, 편집·경로 쓰기는 setter).
     ROCKS_PROPERTY(ReadOnly, Notify, Name = "tags", Edit, Advanced, Category = "Actor",
                    Help = "Tags for grouping and finding actors.")

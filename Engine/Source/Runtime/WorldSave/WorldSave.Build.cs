@@ -11,9 +11,11 @@ public sealed class WorldSave : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    protected override string[] PublicDependencies => ["Core", "World"];
+    // Engine: WorldSaveEngineSubsystem hands a loaded state to the next world. SaveGame: SaveData stores the state of each map.
+    protected override string[] PublicDependencies => ["Core", "Engine", "SaveGame", "World"];
 
     // ObjectSerialization: one object's record and the partial record that writes it back. ModuleLoader: the module offers its World
-    // subsystem in the World subsystem catalog.
-    protected override string[] PrivateDependencies => ["ModuleLoader", "ObjectSerialization"];
+    // subsystem in the World subsystem catalog. Prefab, AssetRuntime and EngineAssets: prefab instances that the game spawned are
+    // loaded and spawned again.
+    protected override string[] PrivateDependencies => ["AssetRuntime", "EngineAssets", "ModuleLoader", "ObjectSerialization", "Prefab"];
 }

@@ -145,6 +145,18 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
             }
         }
 
+        // 저장된 Actor를 다시 만드는 중이면 공개 전에 값을 쓴다(Docs/Design/SaveGame.ko.md 7.1절
+        // SV-D27).
+        if (RestoresSavedValues(false)) {
+            const ObjectHandle staged = pending.Value();
+            if (auto restored =
+                    ApplySavedActorValues(transaction, Guid{}, Span<const ObjectHandle>(&staged, 1),
+                                          Span<const Guid>(&entityGuid, 1));
+                !restored) {
+                return Result<ObjectHandle>::Failure(restored.Error());
+            }
+        }
+
         created = transaction.Commit();
         if (!created) {
             return Result<ObjectHandle>::Failure(created.Error());
@@ -241,6 +253,7 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     record.spawnedList = runtime;
     record.hasSpawnTransform = params.hasTransform;
     record.spawnTransform = params.transform;
+    record.spawnReplacesRoot = params.replacesRootTransform;
     record.entityId = entityGuid;
     // 용량을 위에서 확보했으므로 실패하지 않는다.
     (void)entityIndex_.Insert(entityGuid, handle);
@@ -289,6 +302,7 @@ Result<void> World::ApplySpawnTransform(ObjectHandle actor) noexcept {
     }
 
     const Transform spawn = record->spawnTransform;
+    const bool replacesRoot = record->spawnReplacesRoot;
     record->hasSpawnTransform = false;
     auto root = With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
     if (!root || root.Value().IsNull()) {
@@ -309,7 +323,8 @@ Result<void> World::ApplySpawnTransform(ObjectHandle actor) noexcept {
         return Result<void>::Failure(parts.Error());
     }
 
-    auto world = Transform::TryMultiply(parts.Value().relative, spawn);
+    auto world = replacesRoot ? Result<Transform>::Success(spawn)
+                              : Transform::TryMultiply(parts.Value().relative, spawn);
     if (!world) {
         return Result<void>::Failure(world.Error());
     }

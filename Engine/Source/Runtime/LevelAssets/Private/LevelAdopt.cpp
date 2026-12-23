@@ -58,6 +58,13 @@ Result<PreparedLevel> PrepareLevelBody(Allocator& allocator, World& world, World
         return Out::Failure(permit.Error());
     }
 
+    // 불러온 저장에서 이 주 레벨의 상태를 고른다(Docs/Design/SaveGame.ko.md 7.1절 SV-D32).
+    if (options.main) {
+        if (auto selected = world.PrepareSavedState(options.levelAsset); !selected) {
+            return Out::Failure(selected.Error());
+        }
+    }
+
     RootRef<Object> root;
     bool clustered = false;
     {
@@ -205,6 +212,10 @@ Result<LevelAdoption> AdoptPreparedLevel(World& world, PreparedLevel&& prepared)
                    checks.level.value, count, applied.Error());
         result.orphanedReferences = static_cast<uint32>(count);
     }
+
+    // 게임이 만들었던 Actor를 되살린다(Docs/Design/SaveGame.ko.md 7.1절 SV-D30). 레벨 스크립트가 볼
+    // 수 있게 그보다 먼저 한다.
+    world.RestoreSpawnedActors(result.level);
 
     // 마지막으로 레벨 스크립트를 깨우고 켠다. 깨울 것이 있었는데 실패하면 까닭(hook의 파괴 요청으로
     // FinishSpawning이 Destroyed를 낸 경우 포함)과 상관없이 Actor 실패로 센다(정리는

@@ -65,8 +65,8 @@ class ShellSparksSave;
 // 수명: 로더·레벨·알림·원천은 이 객체보다 오래 산다(레벨 재료 뒤에 만들어 먼저 부순다). 소멸은
 // 세션을 그 자리에서 끝내고(Shutdown) Tryout 설정 문맥과 엔진 묶음을 놓는다. UI 스레드(로더 스레드)
 // 전용이다.
-// Tryout Engine의 EngineSubsystem 칸 수다(EngineAssets·SaveGame·ScriptGame).
-inline constexpr usize TryoutEngineSubsystemCapacity = 3;
+// Tryout Engine의 EngineSubsystem 칸 수다(EngineAssets·SaveGame·WorldSaveEngine·ScriptGame).
+inline constexpr usize TryoutEngineSubsystemCapacity = 4;
 
 class ShellTryout final : public EditorLevelSessionListener, public ShellTryoutState {
 public:

@@ -26,6 +26,7 @@
 #include <PlatformWindow/Window.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Notifications/NotificationItem.h>
+#include <WorldSave/WorldSaveEngineSubsystem.h>
 
 namespace rocks::editor {
 
@@ -530,6 +531,7 @@ void ShellTryout::StartSession() noexcept {
     // 저장은 프로젝트의 Saved/SaveGames에 쓴다(SaveGame SV-D8). 설정 문맥이 필수다.
     if (tryoutContext != nullptr) {
         engineSubsystems_[engineSubsystemCount++] = SaveGameSubsystem::Type();
+        engineSubsystems_[engineSubsystemCount++] = WorldSaveEngineSubsystem::Type();
     }
 
     // Sparks 프로그램을 돌리는 Engine Subsystem이다(e-D1). World 서비스는 ScriptWorld 모듈이 World

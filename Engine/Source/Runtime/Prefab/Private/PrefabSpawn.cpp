@@ -17,6 +17,7 @@
 #include <World/EntityRemap.h>
 #include <World/World.h>
 #include <World/WorldCreationPermit.h>
+#include <World/WorldSaveSource.h>
 #include <WorldBody/WorldBody.h>
 
 #include "PrefabOverrideApply.h"
@@ -897,7 +898,7 @@ struct PrefabSpawnAccess {
             }
 
             // 저장된 값은 원형과 override 뒤에 쓴다(Docs/Design/SaveGame.ko.md 7.1절 SV-D27).
-            if (params[instance].fromLevel) {
+            if (!placed && world.RestoresSavedValues(params[instance].fromLevel)) {
                 const usize first = rootStart[instance];
                 const usize rootCount = rootCountOf(instance);
                 auto owner = world.GetLevelInstanceGuid(params[instance].level.IsNull()
@@ -1198,6 +1199,17 @@ struct PrefabSpawnAccess {
                 results[instance].retypedFields = placed ? requiredHooks.retypedFields : 0;
                 if (!migratedOut.IsEmpty() && migratedOut[instance]) {
                     *param.migratedOverrides = Move(*migratedOut[instance]);
+                }
+
+                // 게임이 만든 인스턴스만 알린다(레벨의 배치는 레벨이 다시 만든다).
+                if (!placed && !param.fromLevel) {
+                    SpawnedPrefabInstance spawned;
+                    spawned.prefab = asset;
+                    spawned.instance = results[instance].instanceGuid;
+                    spawned.transform = param.transform;
+                    spawned.overridden = param.overrides != nullptr;
+                    spawned.actors = results[instance].actors.View();
+                    world.NotifyPrefabSpawned(spawned);
                 }
             }
 

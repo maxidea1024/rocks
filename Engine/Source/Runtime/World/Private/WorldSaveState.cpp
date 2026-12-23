@@ -71,8 +71,45 @@ Result<void> World::ApplySavedActorValues(ConstructionContext& transaction,
     return saveSource_->ApplySavedValues(transaction, actors.View());
 }
 
+bool World::RestoresSavedValues(bool fromLevel) const noexcept {
+    return saveSource_ != nullptr && (fromLevel || saveSource_->IsRespawning());
+}
+
+Result<void> World::PrepareSavedState(AssetId level) noexcept {
+    return saveSource_ != nullptr ? saveSource_->OnMainLevelPreparing(*this, level)
+                                  : Result<void>::Success();
+}
+
+void World::RestoreSpawnedActors(ObjectHandle level) noexcept {
+    const LevelRecord* record = FindLevelRecord(level);
+    // 배치의 hook이 그 레벨을 지웠을 수 있다.
+    if (saveSource_ != nullptr && record != nullptr && !record->pendingDestroy) {
+        saveSource_->OnLevelReady(*this, level);
+    }
+}
+
+void World::NotifyPrefabSpawned(const SpawnedPrefabInstance& spawned) noexcept {
+    if (saveSource_ == nullptr) {
+        return;
+    }
+
+    for (const ObjectHandle actor : spawned.actors) {
+        auto saves =
+            With<Actor>(actor, [](Actor& value) noexcept { return value.SavesWithWorld(); });
+        if (saves && saves.Value()) {
+            saveSource_->OnPrefabSpawned(*this, spawned);
+            return;
+        }
+    }
+}
+
+bool World::IsActorFromLevel(ObjectHandle actor) const noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    return record != nullptr && record->fromLevel;
+}
+
 void World::ReceiveSavedActorState(detail::ActorBatch& batch) noexcept {
-    if (saveSource_ == nullptr || !batch.fromLevel) {
+    if (!RestoresSavedValues(batch.fromLevel)) {
         return;
     }
 
