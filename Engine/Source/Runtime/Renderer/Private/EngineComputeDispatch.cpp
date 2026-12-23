@@ -2,6 +2,57 @@
 
 namespace rocks::render::engine_compute {
 
+namespace {
+
+inline constexpr uint32 MaxRawClearTargets = 8;
+
+struct RawClearRecord {
+    GraphBufferView targets[MaxRawClearTargets];
+    uint32 count = 0;
+    uint32 value = 0;
+    const char* what = "";
+    uint32* failures = nullptr;
+};
+
+} // namespace
+
+Result<void> AddRawClear(RenderGraph& graph, Span<const GraphBufferView> targets, uint32 value,
+                         TraceScopeName& name, const char* what) noexcept {
+    if (targets.IsEmpty() || targets.Size() > MaxRawClearTargets) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto failures = graph.Arena().TryNew<uint32>(0u);
+    if (!failures) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    RawClearRecord record;
+    record.value = value;
+    record.what = what;
+    record.failures = failures.Value();
+    GraphPassAccesses accesses(graph);
+    for (const GraphBufferView& target : targets) {
+        accesses.BufferView(target, graphics::ResourceAccess::UavCompute);
+        record.targets[record.count++] = target;
+    }
+
+    auto added = graph.AddPass(
+        name, GraphPassKind::Compute, GraphPassFlags::None, accesses,
+        [record](GraphPassContext& pass) noexcept {
+            for (uint32 index = 0; index < record.count; ++index) {
+                auto cleared = pass.Commands().ClearWritableBufferView(
+                    pass.View(record.targets[index]), record.value);
+                if (!cleared && platform::AtomicFetchAdd(record.failures, 1u) == 0) {
+                    Log::Error(LogRenderer,
+                               "{Name} could not be cleared ({Error}); its contents are undefined",
+                               record.what, ErrorCodeName(cleared.Error()));
+                }
+            }
+        });
+    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+}
+
 Result<GraphBufferView> UploadRawBuffer(RenderGraph& graph, Span<const uint8> bytes,
                                         const char* name) noexcept {
     static const uint32 Zero = 0;

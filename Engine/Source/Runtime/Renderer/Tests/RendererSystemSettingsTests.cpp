@@ -103,6 +103,7 @@ TEST(RendererSystemSettings_DefaultsMatchTheDescs) {
     CHECK(system.distanceFields.uploadLimitBytes == distanceFields.uploadLimitBytes);
     CHECK(system.distanceFields.forceMips == 0);
     CHECK(system.distanceFields.surfaceExpand == distanceFields.surfaceExpand);
+    CHECK(system.distanceFields.global == distanceFields.global);
 
     render::RendererDesc applied;
     render::RendererGpuDesc appliedGpu;
@@ -177,6 +178,23 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.distance_fields.upload_limit_kb", "64"));
     REQUIRE(Assign(context, "render.distance_fields.force_mips", "2"));
     REQUIRE(Assign(context, "render.distance_fields.surface_expand", "1"));
+    REQUIRE(Assign(context, "render.distance_fields.global.keep", "1"));
+    REQUIRE(Assign(context, "render.distance_fields.global.resolution", "84"));
+    REQUIRE(Assign(context, "render.distance_fields.global.clipmap_extent", "1000"));
+    REQUIRE(Assign(context, "render.distance_fields.global.clipmaps", "3"));
+    REQUIRE(Assign(context, "render.distance_fields.global.updates_per_frame", "1"));
+    REQUIRE(Assign(context, "render.distance_fields.global.staggered_updates", "0"));
+    REQUIRE(Assign(context, "render.distance_fields.global.partial_updates", "0"));
+    REQUIRE(Assign(context, "render.distance_fields.global.freeze", "1"));
+    REQUIRE(Assign(context, "render.distance_fields.global.separate_static", "0"));
+    REQUIRE(Assign(context, "render.distance_fields.global.occupancy", "0.5"));
+    REQUIRE(Assign(context, "render.distance_fields.global.min_mesh_radius", "5"));
+    REQUIRE(Assign(context, "render.distance_fields.global.min_mesh_radius_voxels", "2"));
+    REQUIRE(Assign(context, "render.distance_fields.global.objects_per_cell", "64"));
+    REQUIRE(Assign(context, "render.distance_fields.global.mip_factor", "2"));
+    REQUIRE(Assign(context, "render.distance_fields.global.recomposite_streamed", "0"));
+    REQUIRE(Assign(context, "render.distance_fields.global.fast_camera", "1"));
+    REQUIRE(Assign(context, "render.distance_fields.global.camera_offset_decay", "0.25"));
     REQUIRE(context.Sync());
     REQUIRE(context.CompleteStartup());
 
@@ -210,6 +228,25 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.distanceFields.atlasMaxDepth == 16 && system.distanceFields.forceMips == 2);
     CHECK(system.distanceFields.uploadLimitBytes == 65536);
     CHECK(system.distanceFields.surfaceExpand == 1.0f);
+    render::GlobalDistanceFieldSettings globalField;
+    globalField.keep = true;
+    globalField.resolution = 84;
+    globalField.clipmapExtent = 1000.0f;
+    globalField.clipmaps = 3;
+    globalField.updatesPerFrame = 1;
+    globalField.staggeredUpdates = false;
+    globalField.partialUpdates = false;
+    globalField.freeze = true;
+    globalField.separateStatic = false;
+    globalField.occupancy = 0.5f;
+    globalField.minMeshRadius = 5.0f;
+    globalField.minMeshRadiusVoxels = 2.0f;
+    globalField.objectsPerCell = 64;
+    globalField.mipFactor = 2;
+    globalField.recompositeStreamed = false;
+    globalField.fastCamera = true;
+    globalField.cameraOffsetDecay = 0.25f;
+    CHECK(system.distanceFields.global == globalField);
     CHECK(!system.lightAtlases.lightFunctions && system.lightAtlases.maxLightFunctionLights == 2);
 
     render::RendererStartupSettings startup = render::RendererStartupSettingsFromCVars();

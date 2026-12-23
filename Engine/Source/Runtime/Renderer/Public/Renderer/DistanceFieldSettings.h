@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Renderer/GlobalDistanceFieldSettings.h>
 
 namespace rocks::render {
 
@@ -20,12 +21,16 @@ struct DistanceFieldSettings {
     uint32 forceMips = 0;
     // 표면을 넓히는 양(가장 고운 mip의 voxel 대비)이다(UE r.DistanceFields.SurfaceBiasExpand).
     float surfaceExpand = 0.25f;
+    // 전역 거리장이다.
+    GlobalDistanceFieldSettings global;
 };
 
 // 장치가 거리장을 지원하는가와 만들 수 있는 atlas 깊이(brick 단위)다(37.5b절 RDD16).
 struct DistanceFieldCaps {
     bool supported = false;
     uint32 atlasDepthLimit = 0;
+    // 전역 거리장도 만들 수 있다(37.5c절 RDD23).
+    bool global = false;
 };
 
 } // namespace rocks::render

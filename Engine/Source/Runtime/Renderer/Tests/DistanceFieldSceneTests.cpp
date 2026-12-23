@@ -381,6 +381,52 @@ TEST(DistanceFieldScene_ReportsModifiedBounds) {
 }
 
 // 원하는 mip 수는 상자가 view 둘레 상자에 닿는지로 정하고 view들의 최댓값이다.
+TEST(DistanceFieldScene_RefinedBoundsFollowTheStreamedMips) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    const DistanceFieldViewRange view{};
+    bench.views = Span<const DistanceFieldViewRange>(&view, 1);
+    const uint32 movingFlags = PlainFlags | RenderInstanceMovable;
+    // 넷째는 숨어 있어 전역 거리장에 들어가지 않는다.
+    const RenderInstanceAdd adds[] = {AddOf(0, At(0.0)), AddOf(1, At(300.0), movingFlags),
+                                      AddOf(2, At(600.0)),
+                                      AddOf(3, At(900.0), RenderInstanceCastShadow)};
+    REQUIRE(bench.Add(adds));
+    REQUIRE(bench.streaming.Update());
+    bench.streaming.MarkUploaded();
+    // 첫 객체를 빼면 마지막 객체의 번호가 바뀐다. 에셋의 객체 목록도 따라간다.
+    REQUIRE(bench.Remove(0));
+    CHECK(bench.objects.RefinedStaticBounds().IsEmpty() &&
+          bench.objects.RefinedMovingBounds().IsEmpty() && !bench.objects.RefinedEverything());
+
+    REQUIRE(bench.streaming.Update());
+    bench.source.CompleteAll();
+    bench.streaming.MarkUploaded();
+    REQUIRE(bench.streaming.Update());
+    bench.streaming.MarkUploaded();
+    REQUIRE(bench.streaming.ResidentChangeCount() == 1);
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    const Vec3d half = Vec3d::Splat(50.0);
+    REQUIRE(bench.objects.RefinedStaticBounds().Size() == 1 &&
+            bench.objects.RefinedMovingBounds().Size() == 1);
+    CHECK(SameBox(bench.objects.RefinedStaticBounds()[0], Vec3d(600.0, 0.0, 0.0), half));
+    CHECK(SameBox(bench.objects.RefinedMovingBounds()[0], Vec3d(300.0, 0.0, 0.0), half));
+    CHECK(bench.objects.ModifiedStaticBounds().IsEmpty() && !bench.objects.EverythingChanged());
+
+    // 이미 본 기록은 다시 내지 않는다.
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    CHECK(bench.objects.RefinedStaticBounds().IsEmpty() &&
+          bench.objects.RefinedMovingBounds().IsEmpty());
+
+    // 보임이 바뀌면 그 자리가 바뀐 자리로 나온다.
+    const RenderInstanceFlagsUpdate update{Instance(3), PlainFlags};
+    SceneChangeList changes;
+    changes.flagUpdates = Span<const RenderInstanceFlagsUpdate>(&update, 1);
+    REQUIRE(bench.Apply(changes));
+    REQUIRE(bench.objects.ModifiedStaticBounds().Size() == 1);
+    CHECK(SameBox(bench.objects.ModifiedStaticBounds()[0], Vec3d(900.0, 0.0, 0.0), half));
+}
+
 TEST(DistanceFieldScene_WantedMipsFollowTheViews) {
     DistanceFieldViewRange views[2];
     views[1].origin = Vec3d(100000.0, 0.0, 0.0);
@@ -542,6 +588,14 @@ struct RendererBench {
         renderer.SetSystemSettings(settings);
     }
 
+    // 이 view들을 그리는 프레임이다.
+    bool ViewFrame(Span<const ViewDesc> views) noexcept {
+        RendererFramePacket packet;
+        packet.scene = Scene;
+        packet.views = views;
+        return renderer.ApplyFrame(packet, renderer.FrameNumber() + 1).IsOk();
+    }
+
     bool Frame(const SceneChangeList& changes = {}) noexcept {
         RendererFramePacket packet;
         packet.scene = Scene;
@@ -620,6 +674,70 @@ TEST(RendererDistanceFields_ActiveOnlyWhileRequested) {
     fields.Streaming().MarkUploaded();
     fields.Streaming().CollectReleased();
     CHECK(bench.source.releases == 1);
+}
+
+// 전역 거리장을 요청한 view마다 clipmap 상태가 생기고, 그리지 않은 지 300 프레임이면 없어진다.
+TEST(RendererDistanceFields_GlobalViewsFollowTheRequests) {
+    RendererBench bench;
+    REQUIRE(bench.ready);
+    const auto viewOf = [](uint32 index) noexcept {
+        ViewDesc view;
+        view.id = ViewId{SlotHandle{index, 1}};
+        view.renderSize = IntVec2(64, 64);
+        view.bufferSize = view.renderSize;
+        view.outputSize = view.renderSize;
+        view.nearPlane = 10.0f;
+        view.cameraLocation = Vec3d(0.0, 0.0, 100.0 * index);
+        return view;
+    };
+    const ViewDesc views[] = {viewOf(1), viewOf(2)};
+    const auto set = [&](bool keep) noexcept {
+        RendererSystemSettings settings;
+        settings.distanceFields.global.keep = keep;
+        bench.renderer.SetSystemSettings(settings);
+    };
+    set(true);
+    // 장치가 쓰기 view로 읽지 못하면 장면 거리장만 있다.
+    bench.renderer.SetDistanceFieldCaps(DistanceFieldCaps{true, 32, false});
+    REQUIRE(bench.ViewFrame(views));
+    RendererDistanceFields& fields = bench.renderer.DistanceFields();
+    CHECK(fields.IsActive() && fields.GlobalViews().IsEmpty());
+
+    bench.renderer.SetDistanceFieldCaps(DistanceFieldCaps{true, 32, true});
+    REQUIRE(bench.ViewFrame(views));
+    REQUIRE(fields.GlobalViews().Size() == 2);
+    GlobalDistanceFieldViewState* second = fields.FindGlobalView(Scene, views[1].id);
+    REQUIRE(second != nullptr);
+    CHECK(second->clipmaps.IsValid() && second->clipmaps.Resets());
+    CHECK(second->cameraLocation.z == 200.0 &&
+          second->updatedFrame == bench.renderer.FrameNumber());
+    second->clipmaps.MarkBuilt();
+
+    // 첫 view만 그린다. 둘째는 남아 있다가 없어진다.
+    const Span<const ViewDesc> first(views, 1);
+    for (uint64 frame = 0; frame < DistanceFieldKeepFrames; ++frame) {
+        REQUIRE(bench.ViewFrame(first));
+    }
+
+    CHECK(fields.GlobalViews().Size() == 2);
+    REQUIRE(bench.ViewFrame(first));
+    CHECK(fields.GlobalViews().Size() == 1 && fields.FindGlobalView(Scene, views[1].id) == nullptr);
+
+    // 요청이 없어지면 거리장 전체와 함께 없어진다.
+    set(false);
+    REQUIRE(bench.ViewFrame(first));
+    CHECK(fields.IsActive() && fields.GlobalViews().Size() == 1);
+    for (uint64 frame = 0; frame < DistanceFieldKeepFrames; ++frame) {
+        REQUIRE(bench.ViewFrame(first));
+    }
+
+    CHECK(!fields.IsActive() && fields.GlobalViews().IsEmpty());
+
+    set(true);
+    REQUIRE(bench.ViewFrame(first));
+    CHECK(fields.GlobalViews().Size() == 1);
+    REQUIRE(bench.renderer.RemoveScene(Scene));
+    CHECK(fields.GlobalViews().IsEmpty());
 }
 
 // 거부한 메시 추가의 소스는 바로 놓는다.

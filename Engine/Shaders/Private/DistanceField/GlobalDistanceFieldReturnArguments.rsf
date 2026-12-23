@@ -1,0 +1,16 @@
+// 놓은 page를 돌려주기 전에 한 번 부르는 CS다(엔진 셰이더 타입 GlobalDistanceFieldReturnArgumentsCompute —
+// Docs/Design/Renderer 37.5c절 3.3, UE PageFreeListReturnIndirectArgBufferCS): 모자라 음수가 된 빈 page 수를 0으로
+// 되돌리고, 돌려주기의 간접 인자(page 64개마다 그룹 하나)를 쓴다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Shared/GlobalDistanceFieldLayout.h"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldReturnArgumentsParameters.rsh"
+
+[numthreads(1, 1, 1)]
+void GlobalDistanceFieldReturnArgumentsCompute() {
+    const int remaining = int(globalFieldFreePagesOutput.Load(0u));
+    globalFieldFreePagesOutput.Store(0u, uint(max(remaining, 0)));
+    const uint returned = globalFieldReturned.Load(0u);
+    globalFieldArgumentsOutput.Store3(
+        GlobalDistanceFieldReturnArguments,
+        uint3((returned + GlobalDistanceFieldPageGroupSize - 1u) / GlobalDistanceFieldPageGroupSize, 1u, 1u));
+}

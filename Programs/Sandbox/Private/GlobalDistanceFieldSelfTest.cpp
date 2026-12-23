@@ -1,0 +1,605 @@
+#include "GlobalDistanceFieldSelfTest.h"
+
+#include "DistanceFieldTestMesh.h"
+#include "GlobalDistanceFieldComparer.h"
+#include "SandboxShaders.h"
+#include "SelfTestMaterial.h"
+#include <Core/Containers/Array.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/MatrixFactory.h>
+#include <Core/Math/Quaternion.h>
+#include <Core/Memory/FrameArena.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
+#include <RenderBase/PipelineCache.h>
+#include <RenderBase/RenderHandle.h>
+#include <RenderBase/RenderLane.h>
+#include <RenderData/RendererFramePacket.h>
+#include <RenderGraph/GraphResourcePool.h>
+#include <RenderGraph/RenderGraph.h>
+#include <Renderer/DistanceFieldGpu.h>
+#include <Renderer/GlobalDistanceFieldGpu.h>
+#include <Renderer/GlobalDistanceFieldSampling.h>
+#include <Renderer/Renderer.h>
+#include <Renderer/RendererGpu.h>
+#include <Renderer/RendererSystemSettings.h>
+#include <ShaderCore/ShaderParameterTypes.h>
+#include <Task/WorkerScheduler.h>
+#include <stdio.h>
+
+namespace sandbox {
+
+namespace {
+
+using namespace rocks;
+using shader::ShaderFloat4;
+
+constexpr uint32 GlobalFieldMeshCount = 4;
+// 처음부터 있는 메시 수다. 마지막 것은 늦게 온다.
+constexpr uint32 GlobalFieldFirstMeshes = 3;
+constexpr uint32 GlobalFieldLateMesh = 3;
+constexpr uint32 GlobalFieldTwoSidedMesh = 2;
+constexpr uint32 GlobalFieldSampleCount = 4096;
+constexpr uint32 GlobalFieldSampleResults = 2;
+constexpr uint32 GlobalFieldAllClipmaps = render::MaxGlobalDistanceFieldClipmaps;
+
+uint32 NextGlobalFieldRandom(uint32& state) noexcept {
+    state = state * 1664525u + 1013904223u;
+    return state >> 8u;
+}
+
+double GlobalFieldRandomSigned(uint32& state) noexcept {
+    return static_cast<double>(NextGlobalFieldRandom(state) & 0xFFFFu) / 32767.5 - 1.0;
+}
+
+// 장면 하나와 view 하나를 프레임마다 이어 그리고, 전역 거리장을 되읽는다.
+//
+// 사용 예:
+//   GlobalFieldBench bench(device, allocator, set, meshes, "D3D12");
+//   if (bench.Open()) {
+//       bench.changes.adds = adds;
+//       bench.Step("adds", 1);       // 한 프레임을 그리고 견준다
+//   }
+//   failures += bench.Close();
+class GlobalFieldBench {
+public:
+    GlobalFieldBench(graphics::Device& device, Allocator& allocator, render::ShaderSet& set,
+                     Span<const UniquePtr<FieldMesh>> meshes, const char* backend) noexcept
+        : device_(device), allocator_(allocator), set_(set), backend_(backend), handles_(allocator),
+          pool_(allocator, device), arena_(allocator), cache_(allocator, device),
+          scheduler_(allocator), renderer_(allocator, Desc(scheduler_)), gpu_(allocator, renderer_),
+          material_(allocator), retired_(allocator), comparer_(allocator, meshes),
+          inputs_(allocator), results_(allocator) {
+        view.id = render::ViewId{SlotHandle{0, 1}};
+        view.renderSize = IntVec2(64, 64);
+        view.bufferSize = IntVec2(64, 64);
+        view.outputSize = IntVec2(64, 64);
+        view.post.antiAliasing = render::AntiAliasingMethod::None;
+    }
+
+    bool Open() noexcept {
+        Check(material_.ready, "the self-test material is built");
+        renderer_.SetMaterialContext(&material_.context);
+        Check(gpu_.Open(set_, nullptr, shaders::Host().SharedConstantSlots()).IsOk(),
+              "the renderer opens with the engine shader set");
+        renderer_.SetDistanceFieldCaps(gpu_.DistanceFieldCapsFor(device_));
+        return ok_;
+    }
+
+    // 프레임들을 그린다. 변경 행은 첫 프레임에만 들어간다.
+    bool Render(uint32 frames) noexcept {
+        for (uint32 index = 0; ok_ && index < frames; ++index) {
+            RenderFrame();
+            changes = render::SceneChangeList{};
+        }
+
+        return ok_;
+    }
+
+    // 프레임들을 그리고 앞의 clipmapCount개를 CPU 계산과 견준다.
+    void Step(const char* step, uint32 frames,
+              uint32 clipmapCount = GlobalFieldAllClipmaps) noexcept {
+        step_ = step;
+        samples_ = true;
+        if (!Render(frames)) {
+            return;
+        }
+
+        const render::GlobalDistanceFieldViewState* state = State();
+        const bool read = state != nullptr &&
+                          comparer_.Read(device_, handles_, Handles(), state->clipmaps) &&
+                          comparer_.CollectObjects(renderer_.DistanceFields(), scene);
+        Check(read, "the global distance field reads back");
+        if (read) {
+            failures_ += comparer_.Compare(step, clipmapCount);
+            CompareSamples();
+        }
+
+        samples_ = false;
+    }
+
+    const render::GlobalDistanceFieldViewState* State() noexcept {
+        return renderer_.DistanceFields().FindGlobalView(scene, view.id);
+    }
+
+    render::GlobalDistanceFieldHandles Handles() noexcept {
+        return gpu_.GlobalDistanceFields().Handles(scene, view.id);
+    }
+
+    const GlobalDistanceFieldComparer& Comparer() const noexcept {
+        return comparer_;
+    }
+
+    const render::MeshDistanceFieldStreaming& Streaming() noexcept {
+        return renderer_.DistanceFields().Streaming();
+    }
+
+    render::RenderMaterialAdd MaterialAdd() const noexcept {
+        return material_.Add();
+    }
+
+    void Check(bool condition, const char* what) noexcept {
+        if (!condition) {
+            ++failures_;
+            printf("  [FAIL] %s global distance field, %s, frame %u: %s\n", backend_, step_, frame_,
+                   what);
+        }
+    }
+
+    // 자원을 모두 놓고 실패 수를 돌려준다.
+    uint32 Close() noexcept {
+        Check(device_.WaitIdle().IsOk(), "the device finishes the frames");
+        Array<render::RenderHandle> removals(allocator_);
+        const auto retire = [&](render::RenderHandle handle) noexcept {
+            auto begun = handles_.BeginRetire(handle);
+            if (begun) {
+                render::ReleaseRetiredResource(device_, handle, begun.Value());
+                (void)removals.TryPushBack(handle);
+            }
+        };
+        for (const render::RenderHandle handle : retired_) {
+            retire(handle);
+        }
+
+        Array<render::RenderHandle> closed(allocator_);
+        gpu_.Close(device_, closed);
+        for (const render::RenderHandle handle : closed) {
+            retire(handle);
+        }
+
+        Check(device_.WaitIdle().IsOk(), "the device finishes the cleanup");
+        for (const render::RenderHandle handle : removals) {
+            Check(handles_.Remove(handle).IsOk(),
+                  "retired handles are removed after GPU completion");
+        }
+
+        Check(handles_.Count() == 0, "the handle table is empty at the end");
+        return failures_;
+    }
+
+    render::RenderSceneId scene{2, 1, 0};
+    render::ViewDesc view;
+    render::RendererSystemSettings settings;
+    render::SceneChangeList changes;
+
+private:
+    static render::RendererDesc Desc(WorkerScheduler& scheduler) noexcept {
+        render::RendererDesc desc;
+        desc.scheduler = &scheduler;
+        desc.frameSlots = render::DefaultFrameSlots;
+        desc.gpuSceneCapacity = 16;
+        return desc;
+    }
+
+    void RenderFrame() noexcept {
+        ++frame_;
+        renderer_.SetSystemSettings(settings);
+        gpu_.SetSystemSettings(settings);
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device_;
+        graphDesc.handles = &handles_;
+        graphDesc.pool = &pool_;
+        graphDesc.arena = &arena_;
+        graphDesc.frame = frame_;
+        render::RenderGraph graph(graphDesc);
+        render::RendererFramePacket packet;
+        packet.scene = scene;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        packet.changes = changes;
+        Array<render::RendererSceneOutput> outputs(allocator_);
+        ok_ = renderer_.ApplyFrame(packet, frame_).IsOk() &&
+              gpu_.UploadScene(device_, handles_, packet.scene).IsOk() &&
+              gpu_.AddScenePasses(device_, handles_, graph, cache_, packet.scene, outputs, retired_)
+                  .IsOk();
+        Check(ok_, "the scene is applied and its passes are recorded");
+        if (ok_ && samples_) {
+            const render::DistanceFieldGpuFrame frame{device_, handles_, graph, cache_,
+                                                      set_,    retired_, frame_};
+            ok_ = AddSamplePass(frame);
+            Check(ok_, "the sample pass is recorded");
+        }
+
+        if (!ok_) {
+            return;
+        }
+
+        const auto executed = graph.Execute();
+        ok_ = executed.IsOk() && device_.WaitIdle().IsOk();
+        Check(ok_, "the graph executes");
+        if (!executed) {
+            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+
+        if (samples_) {
+            ReadSamples();
+        }
+    }
+
+    // clipmap마다 고루 놓은 표본 자리를 만들고 표본 CS를 넣는다.
+    bool AddSamplePass(const render::DistanceFieldGpuFrame& frame) noexcept {
+        const render::GlobalDistanceFieldViewState* state = State();
+        inputs_.Clear();
+        if (state == nullptr || !inputs_.TryReserve(GlobalFieldSampleCount)) {
+            return false;
+        }
+
+        const render::GlobalDistanceFieldLayout& layout = state->clipmaps.Layout();
+        uint32 random = 20261224u + frame_;
+        for (uint32 index = 0; index < GlobalFieldSampleCount; ++index) {
+            // 마지막 clipmap보다 조금 밖도 본다.
+            const double extent = layout.Extent(index % layout.clipmapCount) * 1.05;
+            const double x = GlobalFieldRandomSigned(random) * extent;
+            const double y = GlobalFieldRandomSigned(random) * extent;
+            const double z = GlobalFieldRandomSigned(random) * extent;
+            (void)inputs_.TryPushBack(ShaderFloat4{static_cast<float>(x), static_cast<float>(y),
+                                                   static_cast<float>(z), 0.0f});
+        }
+
+        render::RenderGraph& graph = frame.graph;
+        graphics::BufferDesc inputDesc;
+        inputDesc.size = inputs_.Size() * sizeof(ShaderFloat4);
+        inputDesc.usage = graphics::BufferUsage::ShaderRead | graphics::BufferUsage::Raw;
+        graphics::BufferDesc outputDesc;
+        outputDesc.size = inputDesc.size * GlobalFieldSampleResults;
+        outputDesc.usage = graphics::BufferUsage::ShaderRead | graphics::BufferUsage::ShaderWrite |
+                           graphics::BufferUsage::Raw;
+        auto input = graph.CreateBuffer(inputDesc, "GlobalDistanceFieldTestInputs");
+        auto results = graph.CreateBuffer(outputDesc, "GlobalDistanceFieldTestResults");
+        if (!input || !results ||
+            !graph.UploadBuffer(input.Value(),
+                                Span<const uint8>(reinterpret_cast<const uint8*>(inputs_.Data()),
+                                                  inputs_.Size() * sizeof(ShaderFloat4)))) {
+            return false;
+        }
+
+        auto read = CreateRawView(graph, input.Value(), graphics::ViewAccess::Read);
+        auto write = CreateRawView(graph, results.Value(), graphics::ViewAccess::ReadWrite);
+        if (!read || !write ||
+            !gpu_.GlobalDistanceFields().RecordSample(frame, scene, view.id, read.Value(),
+                                                      GlobalFieldSampleCount, write.Value())) {
+            return false;
+        }
+
+        auto exported = graph.ExportBuffer(results.Value(), graphics::ResourceAccess::SrvCompute);
+        output_ = exported ? exported.Value() : render::RenderHandle{};
+        return exported.IsOk();
+    }
+
+    void ReadSamples() noexcept {
+        auto buffer = handles_.Buffer(output_);
+        const usize count = usize{GlobalFieldSampleCount} * GlobalFieldSampleResults;
+        const bool read = ok_ && buffer && results_.TryResize(count) &&
+                          device_
+                              .ReadBuffer(buffer.Value(), 0,
+                                          Span<uint8>(reinterpret_cast<uint8*>(results_.Data()),
+                                                      count * sizeof(ShaderFloat4)))
+                              .IsOk();
+        Check(read, "the samples read back");
+        if (!output_.IsNull()) {
+            (void)retired_.TryPushBack(output_);
+            output_ = render::RenderHandle{};
+        }
+    }
+
+    // 표본 CS의 값을 되읽은 자원의 CPU 표본과 견준다.
+    void CompareSamples() noexcept {
+        const render::GlobalDistanceFieldData data = comparer_.Data();
+        uint32 wrongClipmaps = 0;
+        uint32 wrongDistances = 0;
+        uint32 wrongNearest = 0;
+        uint32 wrongMips = 0;
+        uint32 wrongNormals = 0;
+        uint32 wrongCoverage = 0;
+        uint32 inside = 0;
+        for (uint32 index = 0; index < GlobalFieldSampleCount; ++index) {
+            const ShaderFloat4& input = inputs_[index];
+            const ShaderFloat4& distances = results_[usize{index} * GlobalFieldSampleResults];
+            const ShaderFloat4& surface = results_[usize{index} * GlobalFieldSampleResults + 1];
+            const Vec3d position = view.cameraLocation + Vec3d(input.x, input.y, input.z);
+            const uint32 clipmap = render::GlobalDistanceFieldClipmapOf(data, position);
+            if (distances.y != static_cast<float>(clipmap)) {
+                ++wrongClipmaps;
+                continue;
+            }
+
+            if (clipmap == data.layout.clipmapCount) {
+                wrongNearest += distances.x == 0.0f ? 0u : 1u;
+                continue;
+            }
+
+            ++inside;
+            // 보간 가중 8 bit의 오차다: 축마다 이웃 voxel의 차이의 1/256이다.
+            const double voxel = data.layout.VoxelSize(clipmap);
+            const double influence = data.layout.InfluenceRadius(clipmap);
+            const double tolerance = voxel * 0.03 + influence * 1.0e-4;
+            const double distance = render::SampleGlobalDistanceField(data, position, clipmap);
+            wrongDistances += IsWithin(distance, distances.z, tolerance) ? 0u : 1u;
+            // 폭의 끝에 가까우면 다음 clipmap을 읽을지가 갈린다.
+            if (distance < influence * 0.98) {
+                wrongNearest += IsWithin(render::DistanceToGlobalSurface(data, position),
+                                         distances.x, tolerance)
+                                    ? 0u
+                                    : 1u;
+            }
+
+            const double mipRange = influence * data.layout.mipFactor;
+            wrongMips += IsWithin(render::SampleGlobalDistanceFieldMip(data, position, clipmap),
+                                  distances.w, mipRange * 0.02)
+                             ? 0u
+                             : 1u;
+            wrongCoverage +=
+                IsWithin(render::SampleGlobalDistanceFieldCoverage(data, position, clipmap),
+                         surface.w, 0.02)
+                    ? 0u
+                    : 1u;
+            if (math::Abs(distance) < influence * 0.8) {
+                const Vec3d normal = render::GlobalDistanceFieldNormal(data, position, clipmap);
+                const double cosine =
+                    normal.x * surface.x + normal.y * surface.y + normal.z * surface.z;
+                wrongNormals += cosine >= 0.98 ? 0u : 1u;
+            }
+        }
+
+        // page의 경계에서는 GPU가 이웃 page를 고를 수 있다.
+        const uint32 limit = GlobalFieldSampleCount / 100;
+        if (wrongClipmaps + wrongDistances + wrongNearest + wrongMips + wrongNormals +
+                wrongCoverage !=
+            0) {
+            printf("    %s: of %u samples (%u inside) clipmap %u, distance %u, nearest %u, mip %u, "
+                   "normal %u, coverage %u differ\n",
+                   step_, GlobalFieldSampleCount, inside, wrongClipmaps, wrongDistances,
+                   wrongNearest, wrongMips, wrongNormals, wrongCoverage);
+        }
+
+        Check(inside * 2 > GlobalFieldSampleCount, "most samples are inside the clipmaps");
+        Check(wrongClipmaps * 10 <= limit, "the sampled clipmap equals the CPU choice");
+        Check(wrongDistances <= limit, "the sampled distance equals the CPU sample");
+        Check(wrongNearest <= limit, "the nearest surface equals the CPU sample");
+        Check(wrongMips <= limit, "the sampled mip equals the CPU sample");
+        Check(wrongNormals <= limit, "the normal equals the CPU normal");
+        Check(wrongCoverage <= limit, "the coverage equals the CPU coverage");
+    }
+
+    static bool IsWithin(double expected, float actual, double tolerance) noexcept {
+        // NaN도 틀린 값이다.
+        return math::IsFinite(actual) &&
+               math::Abs(expected - static_cast<double>(actual)) <= tolerance;
+    }
+
+    graphics::Device& device_;
+    Allocator& allocator_;
+    render::ShaderSet& set_;
+    const char* backend_;
+    const char* step_ = "warm-up";
+    render::RenderHandleTable handles_;
+    render::GraphResourcePool pool_;
+    FrameArena arena_;
+    render::PipelineCache cache_;
+    WorkerScheduler scheduler_;
+    render::Renderer renderer_;
+    render::RendererGpu gpu_;
+    SelfTestMaterial material_;
+    Array<render::RenderHandle> retired_;
+    GlobalDistanceFieldComparer comparer_;
+    Array<ShaderFloat4> inputs_;
+    Array<ShaderFloat4> results_;
+    render::RenderHandle output_;
+    uint32 failures_ = 0;
+    uint32 frame_ = 0;
+    bool ok_ = true;
+    bool samples_ = false;
+};
+
+render::RenderInstanceId FieldInstanceId(uint32 index) noexcept {
+    return render::RenderInstanceId{SlotHandle{index, 1}};
+}
+
+render::RenderInstanceTransform MoveInstance(uint32 index, const Mat4d& localToWorld) noexcept {
+    render::RenderInstanceTransform transform;
+    transform.id = FieldInstanceId(index);
+    transform.localToWorld = localToWorld;
+    transform.actorWorldPosition = localToWorld.GetTranslation();
+    return transform;
+}
+
+// 카메라는 +X를 보고 객체는 모두 그 뒤에 있다(그리지 않는 메시다).
+void RunSteps(GlobalFieldBench& bench, Span<const UniquePtr<FieldMesh>> meshes) noexcept {
+    constexpr uint32 MovingSphere = 3;
+    constexpr uint32 MovingTwoSided = 7;
+    const Quatd turn = Quatd::FromUnitAxisAngle(Vec3d(0.6, 0.0, 0.8), 0.7);
+    const Quatd other = Quatd::FromUnitAxisAngle(Vec3d(0.0, 0.8, -0.6), 2.1);
+    const auto at = [](double x, double y, double z) noexcept {
+        return Mat4d::Translation(Vec3d(x, y, z));
+    };
+    render::RenderInstanceAdd firstAdds[] = {
+        FieldInstance(0, 0, at(-150.0, 0.0, 0.0)),
+        FieldInstance(1, 1, MakeRotation(turn) * at(-200.0, 120.0, 30.0)),
+        FieldInstance(2, 1,
+                      Mat4d::Scale(Vec3d(2.0, 0.5, 3.0)) * MakeRotation(other) *
+                          at(-420.0, -260.0, 60.0)),
+        FieldInstance(MovingSphere, 0, at(-130.0, -110.0, -60.0)),
+        // 어느 clipmap에도 없는 객체다. 다른 것이 모두 없어져도 장면에 거리장 객체가 남는다.
+        FieldInstance(4, 0, at(-1200000.0, 800000.0, 4000.0))};
+    firstAdds[MovingSphere].desc.flags |= render::RenderInstanceMovable;
+    render::RenderMeshAdd meshAdds[GlobalFieldMeshCount];
+    for (uint32 index = 0; index < GlobalFieldMeshCount; ++index) {
+        meshAdds[index].id = FieldMeshId(index);
+        meshAdds[index].desc = meshes[index]->desc;
+    }
+
+    // mip이 모두 올라올 때까지 전역 거리장 없이 그린다.
+    render::GlobalDistanceFieldSettings& global = bench.settings.distanceFields.global;
+    bench.settings.distanceFields.keepScene = true;
+    global.resolution = 84;
+    global.clipmapExtent = 300.0f;
+    global.clipmaps = 3;
+    global.staggeredUpdates = false;
+    const render::RenderMaterialAdd materialAdd = bench.MaterialAdd();
+    bench.changes.materialAdds = Span<const render::RenderMaterialAdd>(&materialAdd, 1);
+    bench.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, GlobalFieldFirstMeshes);
+    bench.changes.adds = firstAdds;
+    if (!bench.Render(render::RenderMeshDistanceFieldMips + 1)) {
+        return;
+    }
+
+    bench.Check(bench.State() == nullptr && bench.Handles().pageAtlas.IsNull(),
+                "no view has a global distance field without a request");
+
+    global.keep = true;
+    bench.Step("full build", 1);
+    bench.Check(bench.Comparer().UsedPages() > 0, "the build allocates pages");
+
+    bench.view.cameraLocation = Vec3d(110.0, 60.0, -30.0);
+    bench.Step("camera move", 1);
+
+    render::RenderInstanceTransform moved = MoveInstance(MovingSphere, at(-160.0, -60.0, -20.0));
+    bench.changes.transforms = Span<const render::RenderInstanceTransform>(&moved, 1);
+    bench.Step("moving object", 1);
+
+    const render::RenderInstanceId removed = FieldInstanceId(1);
+    const render::RenderInstanceAdd staticAdd =
+        FieldInstance(6, 0, Mat4d::Scale(Vec3d(0.6, 0.6, 0.6)) * at(-60.0, 150.0, -90.0));
+    bench.changes.removes = Span<const render::RenderInstanceId>(&removed, 1);
+    bench.changes.adds = Span<const render::RenderInstanceAdd>(&staticAdd, 1);
+    bench.Step("static changes", 1);
+
+    render::RenderInstanceAdd twoSidedAdds[] = {
+        FieldInstance(5, GlobalFieldTwoSidedMesh, at(-120.0, -30.0, 110.0)),
+        FieldInstance(MovingTwoSided, GlobalFieldTwoSidedMesh,
+                      MakeRotation(turn) * at(-150.0, 230.0, -140.0))};
+    twoSidedAdds[1].desc.flags |= render::RenderInstanceMovable;
+    bench.changes.adds = twoSidedAdds;
+    bench.Step("two-sided meshes", 1);
+
+    // 가까운 clipmap은 전체가, 먼 것은 일부가 새로 드러난다.
+    bench.view.cameraLocation = Vec3d(1300.0, -200.0, 90.0);
+    bench.Step("camera jump", 1);
+    bench.view.cameraLocation = Vec3d(60.0, 20.0, 0.0);
+    bench.Step("camera return", 1);
+
+    // 가장 먼 clipmap도 여덟 프레임에 한 번은 갱신한다.
+    global.staggeredUpdates = true;
+    bench.view.cameraLocation = Vec3d(150.0, 90.0, 60.0);
+    moved = MoveInstance(MovingSphere, at(-210.0, 40.0, -110.0));
+    bench.changes.transforms = Span<const render::RenderInstanceTransform>(&moved, 1);
+    bench.Step("staggered updates", 8);
+
+    // mip은 프레임마다 하나씩 올라오고, 고운 mip에서는 가까운 clipmap 둘만 다시 합친다.
+    global.staggeredUpdates = false;
+    const render::RenderInstanceAdd lateAdd =
+        FieldInstance(8, GlobalFieldLateMesh, at(-30.0, -160.0, 20.0));
+    bench.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds + GlobalFieldLateMesh, 1);
+    bench.changes.adds = Span<const render::RenderInstanceAdd>(&lateAdd, 1);
+    bench.Step("late mesh", render::RenderMeshDistanceFieldMips + 2, 2);
+    bench.Check(bench.Streaming().ResidentMips(bench.Streaming().AssetOf(GlobalFieldLateMesh)) ==
+                    render::RenderMeshDistanceFieldMips,
+                "the late mesh is resident");
+
+    global.separateStatic = false;
+    bench.Step("one layer", 1);
+    moved = MoveInstance(MovingSphere, at(-90.0, 90.0, 80.0));
+    bench.changes.transforms = Span<const render::RenderInstanceTransform>(&moved, 1);
+    bench.Step("moving object in one layer", 1);
+
+    global.separateStatic = true;
+    bench.Step("two layers again", 1);
+    const render::RenderInstanceId all[] = {
+        FieldInstanceId(0), FieldInstanceId(2), FieldInstanceId(MovingSphere),
+        FieldInstanceId(5), FieldInstanceId(6), FieldInstanceId(MovingTwoSided),
+        FieldInstanceId(8)};
+    bench.changes.removes = all;
+    bench.Step("empty clipmaps", 1);
+    bench.Check(bench.Comparer().UsedPages() == 0, "every page returns to the free list");
+
+    bench.settings.distanceFields.enabled = false;
+    if (bench.Render(1)) {
+        const render::GlobalDistanceFieldHandles handles = bench.Handles();
+        bench.Check(bench.State() == nullptr && handles.pageAtlas.IsNull() &&
+                        handles.pageTable.IsNull(),
+                    "disabled distance fields keep no global distance field");
+    }
+}
+
+} // namespace
+
+uint32 RunGlobalDistanceFieldChecks(const char* name, graphics::Device& device,
+                                    Allocator& allocator) noexcept {
+    if (!render::DistanceFieldCapsOf(device).global) {
+        printf("  [NOT RUN] %s global distance field: the device cannot read R8 3D textures "
+               "through writable views\n",
+               name);
+        const bool allowed = device.Info().backend == graphics::Backend::OpenGL ||
+                             device.Info().backend == graphics::Backend::D3D11;
+        if (!allowed) {
+            printf("  [FAIL] %s: every backend but OpenGL and D3D11 supports the global distance "
+                   "field\n",
+                   name);
+        }
+
+        return allowed ? 0u : 1u;
+    }
+
+    render::ShaderSet* set = shaders::ActiveSet();
+    if (set == nullptr) {
+        printf("  [FAIL] %s global distance field: the active engine shader set is ready\n", name);
+        return 1;
+    }
+
+    const uint64 validationBefore = device.ValidationErrorCount();
+    constexpr FieldShape Shapes[GlobalFieldMeshCount] = {FieldShape::Sphere, FieldShape::Box,
+                                                         FieldShape::Box, FieldShape::Sphere};
+    UniquePtr<FieldMesh> meshes[GlobalFieldMeshCount];
+    for (uint32 index = 0; index < GlobalFieldMeshCount; ++index) {
+        auto made = UniquePtr<FieldMesh>::TryMake(allocator, allocator);
+        if (!made || !made.Value()->Build(Shapes[index], index == GlobalFieldTwoSidedMesh)) {
+            printf("  [FAIL] %s global distance field: the test distance fields are built\n", name);
+            return 1;
+        }
+
+        meshes[index] = Move(made.Value());
+    }
+
+    const Span<const UniquePtr<FieldMesh>> meshSpan(meshes, GlobalFieldMeshCount);
+    auto bench =
+        UniquePtr<GlobalFieldBench>::TryMake(allocator, device, allocator, *set, meshSpan, name);
+    if (!bench) {
+        printf("  [FAIL] %s global distance field: out of memory\n", name);
+        return 1;
+    }
+
+    if (bench.Value()->Open()) {
+        RunSteps(*bench.Value(), meshSpan);
+    }
+
+    uint32 failures = bench.Value()->Close();
+    bench.Value().Reset();
+    if (device.ValidationErrorCount() != validationBefore) {
+        ++failures;
+        printf("  [FAIL] %s global distance field: validation errors were reported\n", name);
+    }
+
+    return failures;
+}
+
+} // namespace sandbox

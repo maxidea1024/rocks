@@ -38,6 +38,7 @@
 #include <Renderer/SubsurfaceSeparableGpu.h>
 #include <Renderer/SubsurfaceTilesGpu.h>
 #include <Renderer/DistanceFieldGpu.h>
+#include <Renderer/GlobalDistanceFieldGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/EditorPickGpu.h>
 #include <Renderer/ExposureIlluminanceGpu.h>
@@ -1089,6 +1090,15 @@ public:
 
     const DistanceFieldGpu& DistanceFields() const noexcept {
         return distanceFields_;
+    }
+
+    // view마다의 전역 거리장이다(37.5c절 3.4 — binding 조회, 시험·진단의 표본 대조와 되읽기).
+    GlobalDistanceFieldGpu& GlobalDistanceFields() noexcept {
+        return globalDistanceFields_;
+    }
+
+    const GlobalDistanceFieldGpu& GlobalDistanceFields() const noexcept {
+        return globalDistanceFields_;
     }
 
     // 마지막 AddScenePasses가 export한 view의 TAA history(다음 프레임 SSR·TAA 입력 — 34.2절
@@ -3192,6 +3202,7 @@ private:
     TerrainGeometryCache terrainGeometry_;
     // 장면 거리장의 GPU 자원이다(37.5b절 3.4).
     DistanceFieldGpu distanceFields_;
+    GlobalDistanceFieldGpu globalDistanceFields_;
     // 내장 팩 noise 텍스처에 이은 handle이다(21.13절 — 수명은 팩 주인, retire는 아무것도 하지 않는
     // sink로 간다).
     SystemTextureHandles systemTextures_;

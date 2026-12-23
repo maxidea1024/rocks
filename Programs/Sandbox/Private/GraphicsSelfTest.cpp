@@ -26,6 +26,7 @@
 #include "DepthOfFieldTemporalSelfTest.h"
 #include "DisplayOutputSelfTest.h"
 #include "DistanceFieldSelfTest.h"
+#include "GlobalDistanceFieldSelfTest.h"
 #include "HdrCompositeSelfTest.h"
 #include "ExposureIlluminanceSelfTest.h"
 #include "MotionBlurSelfTest.h"
@@ -632,6 +633,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures += RunLightGridChecks(name, device, result.triangle.GetAllocator());
         failures += RunSparseVolumeTextureChecks(name, device, result.triangle.GetAllocator());
         failures += RunDistanceFieldChecks(name, device, result.triangle.GetAllocator());
+        failures += RunGlobalDistanceFieldChecks(name, device, result.triangle.GetAllocator());
         // TLV5b 표지 pass가 기대는 PS storage image 쓰기(52.11절 TLV5b1)다.
         failures += RunPixelStorageChecks(name, device, result.triangle.GetAllocator());
         failures +=

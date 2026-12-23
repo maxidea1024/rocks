@@ -79,6 +79,10 @@ DistanceFieldCaps DistanceFieldCapsOf(const graphics::Device& device) noexcept {
                                          graphics::PixelFormatCaps::Filterable |
                                          graphics::PixelFormatCaps::StorageWrite);
     caps.atlasDepthLimit = caps.supported ? largest / DistanceFieldBrickSize : 0;
+    // 전역 거리장의 합치기는 같은 atlas를 쓰면서 읽는다.
+    caps.global = caps.supported && graphics::HasPixelFormatCaps(
+                                        device.GetPixelFormatCaps(graphics::PixelFormat::R8Unorm),
+                                        graphics::PixelFormatCaps::StorageRead);
     return caps;
 }
 

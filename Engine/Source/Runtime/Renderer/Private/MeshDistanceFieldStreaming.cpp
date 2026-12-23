@@ -55,6 +55,8 @@ struct MeshDistanceFieldStreaming::Asset {
     // 올라온 mip 수(거친 것부터)와, 읽을 수 있는 mip 수다(실패하면 줄어든다).
     uint32 resident = 0;
     uint32 readable = 0;
+    // 객체가 있는데 가장 거친 mip도 올리지 못한 갱신이 있었다.
+    bool missedCoarsest = false;
     // 거친 것부터 센 mip마다의 칸 값 시작과 brick 묶음이다.
     uint32 indirection[RenderMeshDistanceFieldMips] = {};
     Array<uint32> blocks[RenderMeshDistanceFieldMips];
@@ -305,6 +307,13 @@ Result<void> MeshDistanceFieldStreaming::Update() noexcept {
         }
     }
 
+    // 이번에 올리지 못한 에셋의 객체는 표면 없이 합쳐진다. 올라오면 알린다.
+    for (UniquePtr<Asset>& asset : assets_) {
+        if (asset != nullptr) {
+            asset->missedCoarsest = asset->resident == 0 && asset->objects != 0;
+        }
+    }
+
     uint64 uploaded = 0;
     for (uint32 row = 0; row < assets_.Size(); ++row) {
         Asset* asset = assets_[row].Get();
@@ -416,6 +425,10 @@ Result<void> MeshDistanceFieldStreaming::InstallCoarsest(uint32 row, Asset& asse
         return Result<void>::Failure(installed.Error());
     }
 
+    if (installed.Value() && asset.missedCoarsest) {
+        LogResident(row, true);
+    }
+
     if (!installed.Value() && !noSpaceReported_) {
         noSpaceReported_ = true;
         Log::Warning(LogRenderer,
@@ -474,6 +487,7 @@ Result<void> MeshDistanceFieldStreaming::InstallRead(uint32 row, Asset& asset,
 
     if (installed.Value()) {
         uploaded += bytes;
+        LogResident(row, false);
     }
 
     asset.read.Reset();
@@ -536,6 +550,15 @@ void MeshDistanceFieldStreaming::ReportFailure(Asset& asset, uint32 mip, ErrorCo
                  "Distance field mip {Mip} of render mesh {Mesh} could not be read ({Error}); the "
                  "coarser mips are used",
                  asset.mipCount - 1 - mip, asset.meshIndex, ErrorCodeName(error));
+}
+
+void MeshDistanceFieldStreaming::LogResident(uint32 row, bool firstMip) noexcept {
+    residentLog_[residentChangeCount_ % MeshDistanceFieldResidentLogSize] =
+        MeshDistanceFieldResidentChange{row, firstMip};
+    ++residentChangeCount_;
+    if (firstMip) {
+        lastFirstMipChange_ = residentChangeCount_;
+    }
 }
 
 void MeshDistanceFieldStreaming::EncodeRow(uint32 row, const Asset& asset) noexcept {

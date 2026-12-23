@@ -197,7 +197,9 @@ uint32 DistanceFieldWantedMips(const Box<double>& bounds,
 DistanceFieldScene::DistanceFieldScene(Allocator& allocator) noexcept
     : objects_(allocator), objectOfRow_(allocator), rows_(allocator), dirtyObjects_(allocator),
       dirtyRanges_(allocator),
-      modified_{Array<Box<double>>(allocator), Array<Box<double>>(allocator)} {
+      modified_{Array<Box<double>>(allocator), Array<Box<double>>(allocator)},
+      refined_{Array<Box<double>>(allocator), Array<Box<double>>(allocator)},
+      firstOfAsset_(allocator) {
 }
 
 Result<void> DistanceFieldScene::Update(const RenderScene& scene, const GpuScene& gpuScene,
@@ -216,6 +218,10 @@ Result<void> DistanceFieldScene::Update(const RenderScene& scene, const GpuScene
     everythingChanged_ = !follows;
     if (auto refreshed = Refresh(scene, gpuScene, streaming, input); !refreshed) {
         return refreshed;
+    }
+
+    if (auto collected = CollectRefined(streaming); !collected) {
+        return collected;
     }
 
     if (auto built = BuildDirtyRanges(); !built) {
@@ -333,6 +339,8 @@ Result<void> DistanceFieldScene::UpdateRow(uint32 row, const RenderScene& scene,
                                               : Result<void>::Success();
     }
 
+    const bool composited =
+        (scene.Flags(row) & (RenderInstanceVisible | RenderInstanceIndirectWhileHidden)) != 0;
     if (index == NoDistanceFieldObject) {
         const usize count = objects_.Size() + 1;
         if (auto grown = objects_.TryEnsureCapacity(count); !grown) {
@@ -341,6 +349,10 @@ Result<void> DistanceFieldScene::UpdateRow(uint32 row, const RenderScene& scene,
 
         if (auto grown = rows_.TryEnsureCapacity(count * DistanceFieldObjectFloat4Count); !grown) {
             return grown;
+        }
+
+        if (auto reserved = ReserveAsset(asset); !reserved) {
+            return reserved;
         }
 
         if (auto marked = MarkDirty(ObjectCount()); !marked) {
@@ -358,7 +370,9 @@ Result<void> DistanceFieldScene::UpdateRow(uint32 row, const RenderScene& scene,
         object.moving = moving;
         object.localToWorld = localToWorld;
         object.bounds = bounds;
+        object.composited = composited;
         (void)objects_.TryPushBack(object);
+        LinkAsset(index);
         (void)rows_.TryResize(count * DistanceFieldObjectFloat4Count);
         objectOfRow_[row] = index;
         streaming.AddObject(asset, object.wanted);
@@ -388,7 +402,13 @@ Result<void> DistanceFieldScene::UpdateRow(uint32 row, const RenderScene& scene,
 
             object.localToWorld = localToWorld;
             object.bounds = bounds;
+        } else if (object.composited != composited) {
+            if (auto added = AddModified(moving, object.bounds); !added) {
+                return added;
+            }
         }
+
+        object.composited = composited;
     }
 
     Object& object = objects_[index];
@@ -426,8 +446,11 @@ Result<void> DistanceFieldScene::RemoveObject(uint32 object,
     streaming.RemoveObject(removed.asset, removed.wanted);
     waitingGpuRows_ -= removed.waitsForGpuRow ? 1u : 0u;
     objectOfRow_[removed.sceneRow] = NoDistanceFieldObject;
+    UnlinkAsset(object);
     if (object != last) {
+        UnlinkAsset(last);
         objects_[object] = objects_[last];
+        LinkAsset(object);
         objectOfRow_[objects_[object].sceneRow] = object;
         for (uint32 at = 0; at < DistanceFieldObjectFloat4Count; ++at) {
             rows_[usize{object} * DistanceFieldObjectFloat4Count + at] =
@@ -452,6 +475,9 @@ void DistanceFieldScene::Clear(MeshDistanceFieldStreaming& streaming) noexcept {
     dirtyRanges_.Clear();
     modified_[0].Clear();
     modified_[1].Clear();
+    refined_[0].Clear();
+    refined_[1].Clear();
+    firstOfAsset_.Clear();
     waitingGpuRows_ = 0;
     scanCursor_ = 0;
     synced_ = false;
@@ -461,6 +487,89 @@ Result<void> DistanceFieldScene::AddModified(bool moving, const Box<double>& bou
     // 전체가 바뀌었으면 목록이 뜻이 없다.
     return everythingChanged_ ? Result<void>::Success()
                               : modified_[moving ? 1 : 0].TryPushBack(bounds);
+}
+
+Result<void> DistanceFieldScene::ReserveAsset(uint32 asset) noexcept {
+    const usize count = usize{asset} + 1;
+    if (auto grown = firstOfAsset_.TryEnsureCapacity(count); !grown) {
+        return grown;
+    }
+
+    while (firstOfAsset_.Size() < count) {
+        (void)firstOfAsset_.TryPushBack(NoDistanceFieldObject);
+    }
+
+    return Result<void>::Success();
+}
+
+void DistanceFieldScene::LinkAsset(uint32 object) noexcept {
+    Object& linked = objects_[object];
+    uint32& first = firstOfAsset_[linked.asset];
+    linked.previousOfAsset = NoDistanceFieldObject;
+    linked.nextOfAsset = first;
+    if (first != NoDistanceFieldObject) {
+        objects_[first].previousOfAsset = object;
+    }
+
+    first = object;
+}
+
+void DistanceFieldScene::UnlinkAsset(uint32 object) noexcept {
+    const Object& linked = objects_[object];
+    if (linked.previousOfAsset != NoDistanceFieldObject) {
+        objects_[linked.previousOfAsset].nextOfAsset = linked.nextOfAsset;
+    } else {
+        firstOfAsset_[linked.asset] = linked.nextOfAsset;
+    }
+
+    if (linked.nextOfAsset != NoDistanceFieldObject) {
+        objects_[linked.nextOfAsset].previousOfAsset = linked.previousOfAsset;
+    }
+}
+
+Result<void>
+DistanceFieldScene::CollectRefined(const MeshDistanceFieldStreaming& streaming) noexcept {
+    refined_[0].Clear();
+    refined_[1].Clear();
+    refinedEverything_ = false;
+    const uint64 count = streaming.ResidentChangeCount();
+    const uint64 seen = seenResidentChanges_;
+    seenResidentChanges_ = count;
+    if (everythingChanged_ || seen == count) {
+        return Result<void>::Success();
+    }
+
+    if (count - seen > MeshDistanceFieldResidentLogSize) {
+        // 놓친 기록이 있다. 표면이 새로 생긴 것이 있었으면 모든 자리가 달라졌을 수 있다.
+        refinedEverything_ = true;
+        if (streaming.LastFirstMipChange() > seen) {
+            everythingChanged_ = true;
+            modified_[0].Clear();
+            modified_[1].Clear();
+        }
+
+        return Result<void>::Success();
+    }
+
+    for (uint64 number = seen; number < count; ++number) {
+        const MeshDistanceFieldResidentChange change = streaming.ResidentChange(number);
+        uint32 index = change.asset < firstOfAsset_.Size() ? firstOfAsset_[change.asset]
+                                                           : NoDistanceFieldObject;
+        while (index != NoDistanceFieldObject) {
+            const Object& object = objects_[index];
+            Array<Box<double>>* lists = change.firstMip ? modified_ : refined_;
+            if (object.composited) {
+                if (auto pushed = lists[object.moving ? 1 : 0].TryPushBack(object.bounds);
+                    !pushed) {
+                    return pushed;
+                }
+            }
+
+            index = object.nextOfAsset;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> DistanceFieldScene::MarkDirty(uint32 object) noexcept {

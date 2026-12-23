@@ -506,6 +506,29 @@ ROCKS_SHADER_TYPE_NAME(SparseVolumeTextureSampleComputeType, "SparseVolumeTextur
 ROCKS_SHADER_TYPE_NAME(DistanceFieldAtlasUploadComputeType, "DistanceFieldAtlasUploadCompute");
 ROCKS_SHADER_TYPE_NAME(DistanceFieldAtlasCopyComputeType, "DistanceFieldAtlasCopyCompute");
 ROCKS_SHADER_TYPE_NAME(DistanceFieldSampleComputeType, "DistanceFieldSampleCompute");
+// 전역 거리장 CS들이다(37.5c절 3.3 — OpenGL 밖의 형식). 원문은 DistanceField/ 아래 같은 이름의
+// .rsf다. 갱신은 clipmap의 층마다 이 순서로 부른다: 객체 고르기, 칸과 page 고르기, 칸마다 객체
+// 목록(간접), page 잡고 놓기(간접), 돌려주기 준비, 돌려주기(간접), 합치기(간접). 그 뒤 거친
+// 거리장을 만들어 네 번 퍼뜨린다. 앞의 일곱(돌려주기 둘 제외)이 root 상수
+// GlobalDistanceFieldUpdateRoot를 쓴다. Initialize는 빈 page 목록을 채우고, Sample은 표본
+// 대조다(시험·진단).
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldObjectsComputeType, "GlobalDistanceFieldObjectsCompute");
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldPageTilesComputeType,
+                       "GlobalDistanceFieldPageTilesCompute");
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldObjectGridComputeType,
+                       "GlobalDistanceFieldObjectGridCompute");
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldPagesComputeType, "GlobalDistanceFieldPagesCompute");
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldReturnArgumentsComputeType,
+                       "GlobalDistanceFieldReturnArgumentsCompute");
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldReturnComputeType, "GlobalDistanceFieldReturnCompute");
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldInitializeComputeType,
+                       "GlobalDistanceFieldInitializeCompute");
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldCompositeComputeType,
+                       "GlobalDistanceFieldCompositeCompute");
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldMipComputeType, "GlobalDistanceFieldMipCompute");
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldMipPropagateComputeType,
+                       "GlobalDistanceFieldMipPropagateCompute");
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldSampleComputeType, "GlobalDistanceFieldSampleCompute");
 // 반투명 조명 볼륨 CS 둘(52.5절 TLV1 — Deferred만)이다. 원문
 // Lighting/TranslucencyLightingVolumeClear.rsf·TranslucencyLightingVolumeProbe.rsf: clear(4³
 // 스레드, 쓰기 텍스처 slot 0–3 = ambient inner·outer, directional inner·outer — UE
@@ -639,6 +662,30 @@ inline constexpr char DistanceFieldUploadTargetName[] = "distanceFieldUploadTarg
 inline constexpr char DistanceFieldCopyTargetName[] = "distanceFieldCopyTarget";
 inline constexpr char DistanceFieldSampleInputsName[] = "distanceFieldSampleInputs";
 inline constexpr char DistanceFieldSampleResultsName[] = "distanceFieldSampleResults";
+// 전역 거리장 자원의 이름이다(37.5c절 — 마지막 둘은 GlobalDistanceFieldCommon.rsh의 계약이다).
+inline constexpr char GlobalFieldObjectsName[] = "globalFieldObjects";
+inline constexpr char GlobalFieldObjectsOutputName[] = "globalFieldObjectsOutput";
+inline constexpr char GlobalFieldUpdateBoxesName[] = "globalFieldUpdateBoxes";
+inline constexpr char GlobalFieldCellsName[] = "globalFieldCells";
+inline constexpr char GlobalFieldCellsOutputName[] = "globalFieldCellsOutput";
+inline constexpr char GlobalFieldPagesName[] = "globalFieldPages";
+inline constexpr char GlobalFieldPagesOutputName[] = "globalFieldPagesOutput";
+inline constexpr char GlobalFieldArgumentsOutputName[] = "globalFieldArgumentsOutput";
+inline constexpr char GlobalFieldCellObjectsName[] = "globalFieldCellObjects";
+inline constexpr char GlobalFieldCellObjectsOutputName[] = "globalFieldCellObjectsOutput";
+inline constexpr char GlobalFieldPageTableOutputName[] = "globalFieldPageTableOutput";
+inline constexpr char GlobalFieldFreePagesOutputName[] = "globalFieldFreePagesOutput";
+inline constexpr char GlobalFieldReturnedName[] = "globalFieldReturned";
+inline constexpr char GlobalFieldReturnedOutputName[] = "globalFieldReturnedOutput";
+inline constexpr char GlobalFieldCompositeName[] = "globalFieldComposite";
+inline constexpr char GlobalFieldCompositeOutputName[] = "globalFieldCompositeOutput";
+inline constexpr char GlobalFieldPageAtlasOutputName[] = "globalFieldPageAtlasOutput";
+inline constexpr char GlobalFieldCoverageAtlasOutputName[] = "globalFieldCoverageAtlasOutput";
+inline constexpr char GlobalFieldMipOutputName[] = "globalFieldMipOutput";
+inline constexpr char GlobalFieldSampleInputsName[] = "globalFieldSampleInputs";
+inline constexpr char GlobalFieldSampleResultsName[] = "globalFieldSampleResults";
+inline constexpr char GlobalDistanceFieldClipmapsName[] = "globalDistanceFieldClipmaps";
+inline constexpr char GlobalDistanceFieldPageTableName[] = "globalDistanceFieldPageTable";
 // 표본 대조 CS의 묶음 스레드 수다.
 inline constexpr uint32 DistanceFieldSampleGroupSize = 64;
 // 올리기·page table CS 묶음 스레드 수다.

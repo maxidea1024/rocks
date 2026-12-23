@@ -1727,6 +1727,160 @@ struct alignas(16) DistanceFieldSampleConstants {
     shader::ShaderUint4 sampleControl;
 };
 
+// 전역 거리장 갱신 CS들의 dispatch별 상수다(Renderer 37.5c절 3.3, 80 byte — 셰이더는
+// GlobalDistanceFieldUpdateRoot.<멤버>): clipmap 중심의 상위 xyz와 반 크기, 하위 xyz와 넣는 객체의
+// 최소 반지름, page 표를 감싸 읽는 시작 xyz와 축마다 page 수, 이 층·움직이지 않는 층·읽는 표의
+// 시작(word)과 층, 객체 수·갱신 상자 수·칸 객체 목록의 크기·atlas의 page 수다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldUpdateRoot", RootConstants)
+struct alignas(16) GlobalDistanceFieldUpdateConstants {
+    shader::ShaderFloat4 clipmapCenterHigh;
+    shader::ShaderFloat4 clipmapCenterLow;
+    shader::ShaderUint4 clipmapScroll;
+    shader::ShaderUint4 pageTables;
+    shader::ShaderUint4 counts;
+};
+
+// 전역 거리장에 넣을 객체를 고르는 CS의 자원이다(엔진 타입 GlobalDistanceFieldObjectsCompute):
+// 장면 거리장 객체 표와 목록(raw — word 0이 수) 쓰기 view다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldObjects")
+struct alignas(16) GlobalDistanceFieldObjectsParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldObjects;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldObjectsOutput;
+};
+
+// 갱신할 cull 칸과 page를 고르는 CS의 자원이다(엔진 타입 GlobalDistanceFieldPageTilesCompute): 갱신
+// 상자(상자마다 32 byte)와, 칸 목록·page 목록·간접 인자 쓰기 view다. 모두 raw 버퍼다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldPageTiles")
+struct alignas(16) GlobalDistanceFieldPageTilesParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldUpdateBoxes;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldCellsOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldPagesOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldArgumentsOutput;
+};
+
+// cull 칸마다 객체 목록을 만드는 CS의 자원이다(엔진 타입 GlobalDistanceFieldObjectGridCompute):
+// 객체 표, 고른 객체 목록과 칸 목록, 칸 객체 목록 쓰기 view다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldObjectGrid")
+struct alignas(16) GlobalDistanceFieldObjectGridParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldObjects;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldObjects;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldCells;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldCellObjectsOutput;
+};
+
+// page를 잡고 놓는 CS의 자원이다(엔진 타입 GlobalDistanceFieldPagesCompute): 앞의 넷은
+// DistanceField/DistanceFieldSceneCommon.rsh가 읽는 이름이고, page 목록·칸 객체 목록과, page 표·빈
+// page 목록·놓은 page 목록·합칠 page 목록·간접 인자 쓰기 view다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldPages")
+struct alignas(16) GlobalDistanceFieldPagesParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldObjects;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldAssets;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> distanceFieldIndirection;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> distanceFieldAtlas;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldPages;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldCellObjects;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldPageTableOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldFreePagesOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldReturnedOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldCompositeOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldArgumentsOutput;
+};
+
+// 놓은 page를 돌려줄 준비를 하는 CS의 자원이다(엔진 타입
+// GlobalDistanceFieldReturnArgumentsCompute): 놓은 page 목록과, 빈 page 목록·간접 인자 쓰기 view다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldReturnArguments")
+struct alignas(16) GlobalDistanceFieldReturnArgumentsParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldReturned;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldFreePagesOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldArgumentsOutput;
+};
+
+// 놓은 page를 돌려주는 CS의 자원이다(엔진 타입 GlobalDistanceFieldReturnCompute).
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldReturn")
+struct alignas(16) GlobalDistanceFieldReturnParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldReturned;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldFreePagesOutput;
+};
+
+// 빈 page 목록을 채우는 CS의 자원이다(엔진 타입 GlobalDistanceFieldInitializeCompute).
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldInitialize")
+struct alignas(16) GlobalDistanceFieldInitializeParameters {
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldFreePagesOutput;
+};
+
+// 그 dispatch별 상수다(16 byte). initializeControl = (page 수, 0, 0, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldInitializeRoot", RootConstants)
+struct alignas(16) GlobalDistanceFieldInitializeConstants {
+    shader::ShaderUint4 initializeControl;
+};
+
+// 객체의 거리를 page에 합치는 CS의 자원이다(엔진 타입 GlobalDistanceFieldCompositeCompute): 장면
+// 거리장 넷, 합칠 page 목록과 칸 객체 목록, page 표와 거리·coverage atlas(R8Unorm 3D) 쓰기 view다.
+// 두 atlas는 같은 셰이더가 읽기도 한다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldComposite")
+struct alignas(16) GlobalDistanceFieldCompositeParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldObjects;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldAssets;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> distanceFieldIndirection;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> distanceFieldAtlas;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldComposite;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldCellObjects;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldPageTableOutput;
+    GraphTextureUavParameter<shader::ShaderRWTexture3D<float, shader::ShaderImageR8>>
+        globalFieldPageAtlasOutput;
+    GraphTextureUavParameter<shader::ShaderRWTexture3D<float, shader::ShaderImageR8>>
+        globalFieldCoverageAtlasOutput;
+};
+
+// page에서 거친 거리장을 만드는 CS의 자원이다(엔진 타입 GlobalDistanceFieldMipCompute): page
+// 표(raw)와 거리 atlas(짝 샘플러 bilinear clamp), 거친 거리장 쓰기 view다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldMip")
+struct alignas(16) GlobalDistanceFieldMipParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalDistanceFieldPageTable;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> globalDistanceFieldPageAtlas;
+    GraphTextureUavParameter<shader::ShaderRWTexture3D<float, shader::ShaderImageR8>>
+        globalFieldMipOutput;
+};
+
+// 거친 거리장을 한 단계 퍼뜨리는 CS의 자원이다(엔진 타입
+// GlobalDistanceFieldMipPropagateCompute): 앞 단계의 결과(Load)와 쓰기 view다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldMipPropagate")
+struct alignas(16) GlobalDistanceFieldMipPropagateParameters {
+    GraphTextureParameter<shader::ShaderTexture3D<float>> globalFieldMipSource;
+    GraphTextureUavParameter<shader::ShaderRWTexture3D<float, shader::ShaderImageR8>>
+        globalFieldMipOutput;
+};
+
+// 두 CS의 dispatch별 상수다(48 byte — 셰이더는 GlobalDistanceFieldMipRoot.<멤버>): 축마다 texel
+// 수·읽을 Z 시작·쓸 Z 시작·page 표의 시작(word), page 표를 감싸 읽는 시작 xyz와 축마다 page 수, 1 ÷
+// page atlas의 texel 수 xyz와 1 ÷ mip 배율이다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldMipRoot", RootConstants)
+struct alignas(16) GlobalDistanceFieldMipConstants {
+    shader::ShaderUint4 mipControl;
+    shader::ShaderUint4 mipScroll;
+    shader::ShaderFloat4 mipPageAtlas;
+};
+
+// 전역 거리장 표본 대조 CS의 자원이다(엔진 타입 GlobalDistanceFieldSampleCompute). 앞의 다섯은
+// DistanceField/GlobalDistanceFieldCommon.rsh가 읽는 이름이고(텍스처의 짝 샘플러는 bilinear clamp),
+// 뒤의 둘은 표본 입력(표본마다 16 byte)과 결과(32 byte)인 raw 버퍼다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldSample")
+struct alignas(16) GlobalDistanceFieldSampleParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> globalDistanceFieldClipmaps;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalDistanceFieldPageTable;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> globalDistanceFieldPageAtlas;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> globalDistanceFieldCoverageAtlas;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> globalDistanceFieldMip;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldSampleInputs;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldSampleResults;
+};
+
+// 그 dispatch별 상수다(16 byte). sampleControl = (표본 수, 0, 0, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldSampleRoot", RootConstants)
+struct alignas(16) GlobalDistanceFieldSampleConstants {
+    shader::ShaderUint4 sampleControl;
+};
+
 // 반투명 조명 볼륨 clear CS의 자원이다(Renderer 52.5절 TLV1 — 엔진 타입
 // TranslucencyLightingVolumeClearCompute, UE FClearTranslucentLightingVolumeCS): cascade 둘의
 // ambient·directional 쓰기 view(RGBA16Float 3D) 넷이다.

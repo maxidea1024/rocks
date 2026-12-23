@@ -9,12 +9,28 @@
 #include <RenderData/ViewDesc.h>
 #include <Renderer/DistanceFieldScene.h>
 #include <Renderer/DistanceFieldSettings.h>
+#include <Renderer/GlobalDistanceFieldClipmaps.h>
 #include <Renderer/MeshDistanceFieldStreaming.h>
 
 namespace rocks::render {
 
 // 쓰는 view가 없어진 뒤 거리장을 이만큼의 렌더러 프레임 동안 더 유지한다(37.5b절 RDD13).
 inline constexpr uint64 DistanceFieldKeepFrames = 300;
+
+// 전역 거리장을 쓰는 view 하나의 상태다(37.5c절 RDD17).
+struct GlobalDistanceFieldViewState {
+    GlobalDistanceFieldViewState(Allocator& allocator, RenderSceneId sceneId,
+                                 ViewId viewId) noexcept
+        : scene(sceneId), view(viewId), clipmaps(allocator) {
+    }
+
+    RenderSceneId scene;
+    ViewId view;
+    GlobalDistanceFieldClipmaps clipmaps;
+    // 마지막으로 갱신한 때의 카메라 위치와 렌더러 프레임이다.
+    Vec3d cameraLocation;
+    uint64 updatedFrame = 0;
+};
 
 // 렌더러의 거리장 상태다(Docs/Design/Renderer 37.5b절): 메시 거리장의 스트리밍 하나와 장면마다의
 // 객체 표를 갖고, 필요할 때만 켠다. Renderer가 하나를 갖고 적용 순서에 맞춰 부른다.
@@ -67,6 +83,13 @@ public:
         return streaming_;
     }
 
+    // 전역 거리장을 쓰는 view들이다(모든 장면). GPU 쪽은 여기 없는 view의 자원을 놓는다.
+    Span<const UniquePtr<GlobalDistanceFieldViewState>> GlobalViews() const noexcept {
+        return globalViews_.View();
+    }
+
+    GlobalDistanceFieldViewState* FindGlobalView(RenderSceneId scene, ViewId view) noexcept;
+
     // 장면의 객체 표다(켜져 있지 않거나 모르는 장면이면 null).
     DistanceFieldScene* FindScene(RenderSceneId scene) noexcept;
     const DistanceFieldScene* FindScene(RenderSceneId scene) const noexcept;
@@ -82,6 +105,9 @@ private:
     };
 
     void Release() noexcept;
+    bool WantsGlobalField() const noexcept;
+    Result<void> UpdateGlobalViews(const DistanceFieldScene& objects, RenderSceneId scene,
+                                   Span<const ViewDesc> views, uint64 frame) noexcept;
     Result<SceneEntry*> FindOrCreate(RenderSceneId scene) noexcept;
 
     Allocator* allocator_;
@@ -90,9 +116,11 @@ private:
     MeshDistanceFieldStreaming streaming_;
     Array<UniquePtr<SceneEntry>> scenes_;
     Array<DistanceFieldViewRange> viewRanges_;
+    Array<UniquePtr<GlobalDistanceFieldViewState>> globalViews_;
     uint64 lastRequestFrame_ = 0;
     bool active_ = false;
     bool unsupportedReported_ = false;
+    bool globalUnsupportedReported_ = false;
 };
 
 } // namespace rocks::render

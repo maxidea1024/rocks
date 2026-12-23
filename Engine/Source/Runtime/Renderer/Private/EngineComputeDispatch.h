@@ -36,11 +36,21 @@ struct NoConstants {};
 Result<GraphBufferView> UploadRawBuffer(RenderGraph& graph, Span<const uint8> bytes,
                                         const char* name) noexcept;
 
+// raw 쓰기 view들을 value로 채운다(view마다 원소 범위 전체). name은 오류에 쓰는 이름이다.
+Result<void> AddRawClear(RenderGraph& graph, Span<const GraphBufferView> targets, uint32 value,
+                         TraceScopeName& name, const char* what) noexcept;
+
 template <typename T>
 Span<const uint8> BytesOf(Span<const T> values) noexcept {
     return Span<const uint8>(reinterpret_cast<const uint8*>(values.Data()),
                              values.Size() * sizeof(T));
 }
+
+// 간접 dispatch의 인자(buffer[offset]의 DispatchIndirectArguments)다.
+struct IndirectGroups {
+    GraphBuffer buffer;
+    uint64 offset = 0;
+};
 
 template <typename Parameters, typename Constants>
 struct DispatchRecord {
@@ -50,17 +60,21 @@ struct DispatchRecord {
     Constants constants{};
     GraphTextureView target;
     ComputeGroupCount groups;
+    // 비어 있지 않으면 groups 대신 쓴다.
+    IndirectGroups indirect;
     uint32* failures = nullptr;
 };
 
 // 엔진 CS 하나를 넣는다. target은 파라미터가 묶지 않는 쓰기 텍스처 slot 0이다(없으면 null).
-// 파이프라인을 만들지 못하면 Log Error와 그 오류다.
+// indirect가 비어 있지 않으면 groups 대신 그 인자로 부른다. 파이프라인을 만들지 못하면 Log Error와
+// 그 오류다.
 template <typename Parameters, typename Constants>
 Result<void> AddDispatch(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders, uint32 entry,
                          const ShaderResourceMap& resourceMap,
                          const graphics::PipelineBindingNames& names, const Parameters* parameters,
                          const Constants& constants, GraphTextureView target,
-                         ComputeGroupCount groups, TraceScopeName& name) noexcept {
+                         ComputeGroupCount groups, TraceScopeName& name,
+                         const IndirectGroups& indirect = {}) noexcept {
     constexpr bool HasConstants = !IsSameV<Constants, NoConstants>;
     ComputePipelineRequest request;
     request.set = &shaders;
@@ -94,6 +108,10 @@ Result<void> AddDispatch(RenderGraph& graph, PipelineCache& cache, ShaderSet& sh
         accesses.TextureView(target, graphics::ResourceAccess::UavCompute);
     }
 
+    if (!indirect.buffer.IsNull()) {
+        accesses.Buffer(indirect.buffer, graphics::ResourceAccess::IndirectArgs);
+    }
+
     DispatchRecord<Parameters, Constants> record;
     record.resourceMap = &resourceMap;
     record.parameters = parameters;
@@ -101,6 +119,7 @@ Result<void> AddDispatch(RenderGraph& graph, PipelineCache& cache, ShaderSet& sh
     record.constants = constants;
     record.target = target;
     record.groups = groups;
+    record.indirect = indirect;
     record.failures = failures.Value();
     auto added = graph.AddPass(
         name, GraphPassKind::Compute, GraphPassFlags::None, accesses,
@@ -126,6 +145,12 @@ Result<void> AddDispatch(RenderGraph& graph, PipelineCache& cache, ShaderSet& sh
 
             if (!record.target.IsNull()) {
                 commands.SetWritableTexture(0, pass.View(record.target));
+            }
+
+            if (!record.indirect.buffer.IsNull()) {
+                commands.DispatchIndirect(pass.Buffer(record.indirect.buffer),
+                                          record.indirect.offset);
+                return;
             }
 
             commands.Dispatch(record.groups.x, record.groups.y, record.groups.z);

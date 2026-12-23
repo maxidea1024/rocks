@@ -113,6 +113,21 @@ public:
         return everythingChanged_;
     }
 
+    // 메시 거리장의 고운 mip이 올라온 객체의 world 상자다(37.5c절 RDD19). 가장 거친 mip이 늦게
+    // 올라온 객체는 위의 바뀐 자리에 든다. 놓친 기록이 있으면 RefinedEverything이 참이고 목록은
+    // 비어 있다.
+    Span<const Box<double>> RefinedStaticBounds() const noexcept {
+        return refined_[0].View();
+    }
+
+    Span<const Box<double>> RefinedMovingBounds() const noexcept {
+        return refined_[1].View();
+    }
+
+    bool RefinedEverything() const noexcept {
+        return refinedEverything_;
+    }
+
 private:
     struct Object {
         uint32 sceneRow = 0;
@@ -121,6 +136,11 @@ private:
         bool moving = false;
         // GPU Scene 행을 아직 받지 못했다.
         bool waitsForGpuRow = false;
+        // 전역 거리장에 들어가는가다(보이거나, 숨어도 간접 조명에 기여한다).
+        bool composited = false;
+        // 같은 에셋을 쓰는 객체의 목록이다.
+        uint32 previousOfAsset = NoDistanceFieldObject;
+        uint32 nextOfAsset = NoDistanceFieldObject;
         // 마지막으로 바뀐 상자를 낸 때의 변환과 world 상자다.
         Mat4d localToWorld;
         Box<double> bounds;
@@ -134,6 +154,11 @@ private:
                            const DistanceFieldSceneInput& input) noexcept;
     Result<void> RemoveObject(uint32 object, MeshDistanceFieldStreaming& streaming) noexcept;
     Result<void> AddModified(bool moving, const Box<double>& bounds) noexcept;
+    Result<void> ReserveAsset(uint32 asset) noexcept;
+    void LinkAsset(uint32 object) noexcept;
+    void UnlinkAsset(uint32 object) noexcept;
+    // 새로 올라온 mip의 객체 상자를 낸다.
+    Result<void> CollectRefined(const MeshDistanceFieldStreaming& streaming) noexcept;
     Result<void> MarkDirty(uint32 object) noexcept;
     Result<void> BuildDirtyRanges() noexcept;
     void SetWanted(Object& object, uint32 wanted, MeshDistanceFieldStreaming& streaming) noexcept;
@@ -145,6 +170,11 @@ private:
     Array<ElementRange> dirtyRanges_;
     // 0은 움직이지 않는 객체, 1은 움직일 수 있는 객체다.
     Array<Box<double>> modified_[2];
+    Array<Box<double>> refined_[2];
+    // 에셋마다 그것을 쓰는 첫 객체다.
+    Array<uint32> firstOfAsset_;
+    // 이미 본 스트리밍 기록의 수다.
+    uint64 seenResidentChanges_ = 0;
     uint64 appliedCount_ = 0;
     double viewDistanceScale_ = 1.0;
     float surfaceExpand_ = 0.0f;
@@ -153,6 +183,7 @@ private:
     uint32 waitingGpuRows_ = 0;
     bool synced_ = false;
     bool everythingChanged_ = false;
+    bool refinedEverything_ = false;
 };
 
 // 장면 행이 거리장에 들어가는가다(37.5b절 1·3.2 — 메시에 거리장이 있는지는 보지 않는다).

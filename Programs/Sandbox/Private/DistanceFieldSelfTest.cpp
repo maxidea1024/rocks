@@ -1,8 +1,8 @@
 #include "DistanceFieldSelfTest.h"
 
+#include "DistanceFieldTestMesh.h"
 #include "SandboxShaders.h"
 #include "SelfTestMaterial.h"
-#include <Base/Endian.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
@@ -11,7 +11,6 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Mesh/StaticMesh/MeshDistanceFieldLayout.h>
-#include <Mesh/StaticMesh/StaticMeshDistanceField.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/RenderLane.h>
@@ -19,7 +18,6 @@
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/DistanceFieldGpu.h>
-#include <Renderer/MemoryRenderStreamSource.h>
 #include <Renderer/MeshDistanceFieldSampling.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
@@ -27,7 +25,6 @@
 #include <Shared/DistanceFieldSceneLayout.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 #include <Task/WorkerScheduler.h>
-#include <WorldIntegration/Meshes/MeshDistanceFieldRenderDesc.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -56,157 +53,8 @@ constexpr uint32 FrameCount = 4;
 constexpr uint32 SceneCount = 2;
 constexpr float SampleMaxDistance = 1.0e6f;
 
-// 메시마다의 도형이다. 큰 메시는 atlas 한 층(16384 brick)을 넘긴다.
-enum class FieldShape : uint8 {
-    Sphere,
-    Box,
-    Large
-};
 constexpr uint32 MeshCount = 3;
 constexpr uint32 LargeMesh = 2;
-
-double ShapeDistance(FieldShape shape, const Vec3d& position) noexcept {
-    if (shape != FieldShape::Box) {
-        return position.Length() - 40.0;
-    }
-
-    const Vec3d outside(math::Abs(position.x) - 50.0, math::Abs(position.y) - 30.0,
-                        math::Abs(position.z) - 10.0);
-    const Vec3d positive(math::Max(outside.x, 0.0), math::Max(outside.y, 0.0),
-                         math::Max(outside.z, 0.0));
-    return positive.Length() +
-           math::Min(math::Max(outside.x, math::Max(outside.y, outside.z)), 0.0);
-}
-
-// 거리장을 가진 메시 하나다.
-struct FieldMesh {
-    explicit FieldMesh(Allocator& allocator) noexcept
-        : field(allocator),
-          bytes{Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator)},
-          storage(allocator), parts(allocator), source(allocator) {
-    }
-
-    bool Build(FieldShape shape) noexcept;
-    bool BuildMip(FieldShape shape, uint32 mip, const uint32 (&cells)[3]) noexcept;
-
-    // CPU 표본에 넘길 mip들이다.
-    Span<const render::MeshDistanceFieldMipBytes> Views() noexcept {
-        for (usize mip = 0; mip < storage.mips.Size(); ++mip) {
-            views[mip] = render::MeshDistanceFieldMipBytes{storage.mips[mip], bytes[mip].View()};
-        }
-
-        return Span<const render::MeshDistanceFieldMipBytes>(views, storage.mips.Size());
-    }
-
-    StaticMeshDistanceField field;
-    Array<uint8> bytes[render::RenderMeshDistanceFieldMips];
-    MeshDistanceFieldRenderStorage storage;
-    Array<StreamedBulkRenderStreamSource::Part> parts;
-    render::MemoryRenderStreamSource source;
-    render::MeshDistanceFieldMipBytes views[render::RenderMeshDistanceFieldMips];
-    render::RenderVertexStreamDesc stream;
-    render::RenderMeshSection section;
-    render::RenderMeshDesc desc;
-};
-
-bool FieldMesh::BuildMip(FieldShape shape, uint32 mip, const uint32 (&cells)[3]) noexcept {
-    const MeshDistanceFieldMipLayout layout =
-        MeshDistanceFieldMipLayoutOf(field.bounds, cells[0], cells[1], cells[2]);
-    StaticMeshDistanceFieldMip out;
-    out.brickCountX = cells[0];
-    out.brickCountY = cells[1];
-    out.brickCountZ = cells[2];
-    Array<uint8>& data = bytes[mip];
-    const usize cellCount = static_cast<usize>(out.CellCount());
-    if (!data.TryResize(cellCount * sizeof(uint32))) {
-        return false;
-    }
-
-    constexpr uint32 Size = MeshDistanceFieldBrickSize;
-    constexpr uint32 Unique = MeshDistanceFieldUniqueBrickSize;
-    for (usize cell = 0; cell < cellCount; ++cell) {
-        const uint32 cellX = static_cast<uint32>(cell % cells[0]);
-        const uint32 cellY = static_cast<uint32>(cell / cells[0] % cells[1]);
-        const uint32 cellZ = static_cast<uint32>(cell / cells[0] / cells[1]);
-        uint8 brick[MeshDistanceFieldBrickBytes];
-        bool used = false;
-        for (uint32 index = 0; index < MeshDistanceFieldBrickBytes; ++index) {
-            const Vec3d voxel(static_cast<double>(cellX * Unique + index % Size),
-                              static_cast<double>(cellY * Unique + index / Size % Size),
-                              static_cast<double>(cellZ * Unique + index / Size / Size));
-            const Vec3d position = layout.volume.min + voxel * layout.voxelSize;
-            const double distance = ShapeDistance(shape, position) * layout.meshToVolumeScale;
-            const double encoded = math::Clamp(distance / layout.maxDistance * 0.5 + 0.5, 0.0, 1.0);
-            brick[index] = static_cast<uint8>(encoded * 255.0 + 0.5);
-            used = used || brick[index] != 255;
-        }
-
-        // 큰 메시는 자리를 채우려고 모든 칸을 쓴다.
-        uint32 number = MeshDistanceFieldEmptyBrick;
-        if (used || shape == FieldShape::Large) {
-            number = out.brickCount++;
-            if (!data.TryAppend(Span<const uint8>(brick, sizeof(brick)))) {
-                return false;
-            }
-        }
-
-        StoreLittleEndian<uint32>(data.Data() + cell * sizeof(uint32), number);
-    }
-
-    out.data.rawBytes = data.Size();
-    return field.mips.TryPushBack(out).IsOk();
-}
-
-bool FieldMesh::Build(FieldShape shape) noexcept {
-    // 큰 메시는 26³ = 17576칸이고 mip이 하나다.
-    constexpr uint32 LargeCells = 26;
-    const Vec3d half = shape == FieldShape::Box ? Vec3d(50.0, 30.0, 10.0) : Vec3d(40.0, 40.0, 40.0);
-    field.bounds.min = -half;
-    field.bounds.max = half;
-    if (shape == FieldShape::Large) {
-        if (!BuildMip(shape, 0, {LargeCells, LargeCells, LargeCells})) {
-            return false;
-        }
-    } else {
-        const bool box = shape == FieldShape::Box;
-        const uint32 finest[3] = {box ? 7u : 5u, 5u, box ? 2u : 5u};
-        for (uint32 mip = 0; mip < render::RenderMeshDistanceFieldMips; ++mip) {
-            const auto halved = [mip](uint32 count) noexcept {
-                return math::Max((count + (1u << mip) - 1) >> mip, 1u);
-            };
-            if (!BuildMip(shape, mip, {halved(finest[0]), halved(finest[1]), halved(finest[2])})) {
-                return false;
-            }
-        }
-    }
-
-    if (!MakeMeshDistanceFieldRenderDesc(field, bytes[field.mips.Size() - 1].View(), storage,
-                                         parts)) {
-        return false;
-    }
-
-    Span<const uint8> streamed[render::RenderMeshDistanceFieldMips];
-    for (usize mip = 0; mip < field.mips.Size(); ++mip) {
-        streamed[mip] = bytes[mip].View();
-    }
-
-    if (!source.SetParts(Span<const Span<const uint8>>(streamed, field.mips.Size() - 1))) {
-        return false;
-    }
-
-    storage.desc.source = &source;
-    // 그리지 않는 메시다(정점 버퍼는 없는 handle이고 view에 들어오지 않는다).
-    stream.buffer = render::RenderBufferRef{SlotHandle{0, 1}};
-    stream.stride = 12;
-    section = render::RenderMeshSection{0, 36};
-    desc.streams = Span<const render::RenderVertexStreamDesc>(&stream, 1);
-    desc.indices.buffer = render::RenderBufferRef{SlotHandle{1, 1}};
-    desc.sections = Span<const render::RenderMeshSection>(&section, 1);
-    desc.bounds.extent = half;
-    desc.bounds.sphereRadius = half.Length();
-    desc.distanceField = &storage.desc;
-    return true;
-}
 
 uint32 NextRandom(uint32& state) noexcept {
     state = state * 1664525u + 1013904223u;
@@ -394,15 +242,6 @@ void CompareSamples(const SceneRun& run, Span<const ShaderFloat4> results) noexc
     Check(skipped * 4 < run.expected.Size(), "most samples are far from the mip thresholds");
 }
 
-Result<render::GraphBufferView> CreateRawView(render::RenderGraph& graph,
-                                              render::GraphBuffer buffer,
-                                              graphics::ViewAccess access) noexcept {
-    graphics::BufferViewDesc desc;
-    desc.kind = graphics::BufferViewKind::Raw;
-    desc.access = access;
-    return graph.CreateBufferView(buffer, desc);
-}
-
 // 표본 pass 하나를 넣고 결과 버퍼를 내보낸다.
 bool AddSamplePass(render::RendererGpu& gpu, const render::DistanceFieldGpuFrame& frame,
                    SceneRun& run) noexcept {
@@ -434,19 +273,6 @@ bool AddSamplePass(render::RendererGpu& gpu, const render::DistanceFieldGpuFrame
     auto exported = graph.ExportBuffer(results.Value(), graphics::ResourceAccess::SrvCompute);
     run.output = exported ? exported.Value() : render::RenderHandle{};
     return exported.IsOk();
-}
-
-render::RenderInstanceAdd InstanceOf(uint32 index, uint32 mesh,
-                                     const Mat4d& localToWorld) noexcept {
-    render::RenderInstanceAdd add;
-    add.id = render::RenderInstanceId{SlotHandle{index, 1}};
-    add.desc.mesh = render::RenderMeshId{SlotHandle{mesh, 1}};
-    add.desc.localToWorld = localToWorld;
-    add.desc.actorWorldPosition = localToWorld.GetTranslation();
-    // 거리장 장면에는 불투명 section이 있어야 들어간다(37.5b절 1).
-    add.desc.sectionMaterials = SelfTestSectionMaterials;
-    add.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
-    return add;
 }
 
 void RunFrames(graphics::Device& device, Allocator& allocator, render::ShaderSet& set,
@@ -487,21 +313,21 @@ void RunFrames(graphics::Device& device, Allocator& allocator, render::ShaderSet
     const Quatd turn = Quatd::FromUnitAxisAngle(Vec3d(0.6, 0.0, 0.8), 0.7);
     const Quatd other = Quatd::FromUnitAxisAngle(Vec3d(0.0, 0.8, -0.6), 2.1);
     const render::RenderInstanceAdd firstAdds[] = {
-        InstanceOf(0, 0, Mat4d::Translation(Vec3d(0.0, 0.0, 0.0))),
-        InstanceOf(1, 1, MakeRotation(turn) * Mat4d::Translation(Vec3d(200.0, 100.0, 0.0))),
-        InstanceOf(2, 1,
-                   Mat4d::Scale(Vec3d(2.0, 0.5, 3.0)) * MakeRotation(other) *
-                       Mat4d::Translation(Vec3d(-500.0, 300.0, 50.0))),
-        InstanceOf(3, 0,
-                   Mat4d::Scale(Vec3d(-1.5, 1.5, 1.5)) * MakeRotation(turn) *
-                       Mat4d::Translation(Vec3d(-1200000.0, 800000.0, 4000.0)))};
+        FieldInstance(0, 0, Mat4d::Translation(Vec3d(0.0, 0.0, 0.0))),
+        FieldInstance(1, 1, MakeRotation(turn) * Mat4d::Translation(Vec3d(200.0, 100.0, 0.0))),
+        FieldInstance(2, 1,
+                      Mat4d::Scale(Vec3d(2.0, 0.5, 3.0)) * MakeRotation(other) *
+                          Mat4d::Translation(Vec3d(-500.0, 300.0, 50.0))),
+        FieldInstance(3, 0,
+                      Mat4d::Scale(Vec3d(-1.5, 1.5, 1.5)) * MakeRotation(turn) *
+                          Mat4d::Translation(Vec3d(-1200000.0, 800000.0, 4000.0)))};
     const render::RenderInstanceAdd secondAdds[] = {
-        InstanceOf(0, 1, MakeRotation(other) * Mat4d::Translation(Vec3d(0.0, -400.0, 0.0)))};
-    const render::RenderInstanceAdd largeAdds[] = {
-        InstanceOf(4, LargeMesh, MakeRotation(other) * Mat4d::Translation(Vec3d(0.0, 0.0, 600.0)))};
+        FieldInstance(0, 1, MakeRotation(other) * Mat4d::Translation(Vec3d(0.0, -400.0, 0.0)))};
+    const render::RenderInstanceAdd largeAdds[] = {FieldInstance(
+        4, LargeMesh, MakeRotation(other) * Mat4d::Translation(Vec3d(0.0, 0.0, 600.0)))};
     render::RenderMeshAdd meshAdds[MeshCount];
     for (uint32 index = 0; index < MeshCount; ++index) {
-        meshAdds[index].id = render::RenderMeshId{SlotHandle{index, 1}};
+        meshAdds[index].id = FieldMeshId(index);
         meshAdds[index].desc = meshes[index]->desc;
     }
 

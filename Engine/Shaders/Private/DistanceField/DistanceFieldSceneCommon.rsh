@@ -16,6 +16,7 @@
 //   const float distance = DistanceToObjectSurface(object, position, maxDistance);
 #pragma once
 
+#include "/Engine/Private/DistanceField/DistanceFieldObjectBounds.rsh"
 #include "/Engine/Shared/DistanceFieldSceneLayout.h"
 
 // 거친 mip의 거리가 이 비율보다 표면에 가까우면 더 고운 mip을 읽는다(UE).

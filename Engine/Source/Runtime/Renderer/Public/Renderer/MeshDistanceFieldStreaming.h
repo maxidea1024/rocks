@@ -23,6 +23,16 @@ inline constexpr uint32 MaxDistanceFieldIndirectionElements = 1u << 24;
 // 갱신 하나가 올릴 brick byte가 이만큼 쌓이면 가장 거친 mip도 다음 갱신으로 미룬다.
 inline constexpr uint64 MeshDistanceFieldMaxUploadBytes = 64ull * 1024ull * 1024ull;
 
+// 기억하는 올라온 mip의 기록 수다.
+inline constexpr uint32 MeshDistanceFieldResidentLogSize = 1024;
+
+// 에셋 하나에 mip 하나가 올라왔다. firstMip이면 그 에셋의 객체가 앞선 갱신에서 거리장 없이 있었다
+// (표면을 이제야 안다).
+struct MeshDistanceFieldResidentChange {
+    uint32 asset = NoDistanceFieldAsset;
+    bool firstMip = false;
+};
+
 // 스트리밍 설정이다(37.5b절 3.5).
 struct MeshDistanceFieldStreamingSettings {
     // atlas가 이 깊이(brick 단위)에 가까워지면 더 읽지 않는다(가장 거친 mip은 계속 올린다).
@@ -146,6 +156,26 @@ public:
     // 위의 것을 모두 GPU에 올렸다.
     void MarkUploaded() noexcept;
 
+    // 올라온 mip의 기록이다(37.5c절 RDD19 — 이미 합친 전역 거리장을 다시 만드는 데 쓴다).
+    // ResidentChangeCount는 지금까지의 수이고, number는 그보다 작고 마지막
+    // MeshDistanceFieldResidentLogSize개 안이어야 한다. LastFirstMipChange는 firstMip인 마지막
+    // 기록의 번호 + 1이다(없으면 0). 객체가 더해진 바로 다음 갱신에 올라온 가장 거친 mip과 빠진
+    // mip은 기록하지 않는다.
+    //
+    // 사용 예:
+    //   for (; seen < streaming.ResidentChangeCount(); ++seen) { streaming.ResidentChange(seen); }
+    uint64 ResidentChangeCount() const noexcept {
+        return residentChangeCount_;
+    }
+
+    MeshDistanceFieldResidentChange ResidentChange(uint64 number) const noexcept {
+        return residentLog_[number % MeshDistanceFieldResidentLogSize];
+    }
+
+    uint64 LastFirstMipChange() const noexcept {
+        return lastFirstMipChange_;
+    }
+
     // 올라온 mip 수(거친 것부터 — 없는 행은 0)와 전체 상태다.
     uint32 ResidentMips(uint32 asset) const noexcept;
     MeshDistanceFieldStreamingStats Stats() const noexcept;
@@ -166,6 +196,7 @@ private:
     void EncodeRow(uint32 row, const Asset& asset) noexcept;
     Result<void> MarkAssetDirty(uint32 row) noexcept;
     void ReportFailure(Asset& asset, uint32 mip, ErrorCode error) noexcept;
+    void LogResident(uint32 row, bool firstMip) noexcept;
     bool IsRemovable(const Asset& asset) const noexcept;
     void RemoveRow(uint32 row) noexcept;
 
@@ -187,6 +218,9 @@ private:
     uint32 releasing_ = 0;
     uint32 pendingBricks_ = 0;
     bool noSpaceReported_ = false;
+    MeshDistanceFieldResidentChange residentLog_[MeshDistanceFieldResidentLogSize];
+    uint64 residentChangeCount_ = 0;
+    uint64 lastFirstMipChange_ = 0;
 };
 
 } // namespace rocks::render

@@ -112,6 +112,28 @@ constexpr char DistanceFieldAtlasCopySource[] =
     "/Engine/Private/DistanceField/DistanceFieldAtlasCopy.rsf";
 constexpr char DistanceFieldSampleSource[] =
     "/Engine/Private/DistanceField/DistanceFieldSample.rsf";
+constexpr char GlobalDistanceFieldObjectsSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldObjects.rsf";
+constexpr char GlobalDistanceFieldPageTilesSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldPageTiles.rsf";
+constexpr char GlobalDistanceFieldObjectGridSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldObjectGrid.rsf";
+constexpr char GlobalDistanceFieldPagesSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldPages.rsf";
+constexpr char GlobalDistanceFieldReturnArgumentsSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldReturnArguments.rsf";
+constexpr char GlobalDistanceFieldReturnSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldReturn.rsf";
+constexpr char GlobalDistanceFieldInitializeSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldInitialize.rsf";
+constexpr char GlobalDistanceFieldCompositeSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldComposite.rsf";
+constexpr char GlobalDistanceFieldMipSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldMip.rsf";
+constexpr char GlobalDistanceFieldMipPropagateSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldMipPropagate.rsf";
+constexpr char GlobalDistanceFieldSampleSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldSample.rsf";
 constexpr char TranslucencyLightingVolumeClearSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeClear.rsf";
 constexpr char TranslucencyLightingVolumeProbeSource[] =
@@ -2151,6 +2173,77 @@ constexpr shader::ShaderTypeDesc DistanceFieldSampleComputeDesc =
     MakeDistanceFieldCompute(DistanceFieldSampleComputeType, DistanceFieldSampleSource,
                              "DistanceFieldSampleCompute", DistanceFieldSampleLayouts);
 
+// 전역 거리장 CS들(37.5c절 3.3)이다. 형식 조건은 장면 거리장과 같다.
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldObjectsLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldObjectsParameters>(),
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldUpdateConstants>()};
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldPageTilesLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldPageTilesParameters>(),
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldUpdateConstants>()};
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldObjectGridLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldObjectGridParameters>(),
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldUpdateConstants>()};
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldPagesLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldPagesParameters>(),
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldUpdateConstants>()};
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldReturnArgumentsLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldReturnArgumentsParameters>()};
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldReturnLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldReturnParameters>()};
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldInitializeLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldInitializeParameters>(),
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldInitializeConstants>()};
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldCompositeLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldCompositeParameters>(),
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldUpdateConstants>()};
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldMipLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldMipParameters>(),
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldMipConstants>()};
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldMipPropagateLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldMipPropagateParameters>(),
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldMipConstants>()};
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldSampleLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldSampleParameters>(),
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldSampleConstants>()};
+
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldObjectsComputeDesc = MakeDistanceFieldCompute(
+    GlobalDistanceFieldObjectsComputeType, GlobalDistanceFieldObjectsSource,
+    "GlobalDistanceFieldObjectsCompute", GlobalDistanceFieldObjectsLayouts);
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldPageTilesComputeDesc = MakeDistanceFieldCompute(
+    GlobalDistanceFieldPageTilesComputeType, GlobalDistanceFieldPageTilesSource,
+    "GlobalDistanceFieldPageTilesCompute", GlobalDistanceFieldPageTilesLayouts);
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldObjectGridComputeDesc =
+    MakeDistanceFieldCompute(
+        GlobalDistanceFieldObjectGridComputeType, GlobalDistanceFieldObjectGridSource,
+        "GlobalDistanceFieldObjectGridCompute", GlobalDistanceFieldObjectGridLayouts);
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldPagesComputeDesc =
+    MakeDistanceFieldCompute(GlobalDistanceFieldPagesComputeType, GlobalDistanceFieldPagesSource,
+                             "GlobalDistanceFieldPagesCompute", GlobalDistanceFieldPagesLayouts);
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldReturnArgumentsComputeDesc =
+    MakeDistanceFieldCompute(
+        GlobalDistanceFieldReturnArgumentsComputeType, GlobalDistanceFieldReturnArgumentsSource,
+        "GlobalDistanceFieldReturnArgumentsCompute", GlobalDistanceFieldReturnArgumentsLayouts);
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldReturnComputeDesc =
+    MakeDistanceFieldCompute(GlobalDistanceFieldReturnComputeType, GlobalDistanceFieldReturnSource,
+                             "GlobalDistanceFieldReturnCompute", GlobalDistanceFieldReturnLayouts);
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldInitializeComputeDesc =
+    MakeDistanceFieldCompute(
+        GlobalDistanceFieldInitializeComputeType, GlobalDistanceFieldInitializeSource,
+        "GlobalDistanceFieldInitializeCompute", GlobalDistanceFieldInitializeLayouts);
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldCompositeComputeDesc = MakeDistanceFieldCompute(
+    GlobalDistanceFieldCompositeComputeType, GlobalDistanceFieldCompositeSource,
+    "GlobalDistanceFieldCompositeCompute", GlobalDistanceFieldCompositeLayouts);
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldMipComputeDesc =
+    MakeDistanceFieldCompute(GlobalDistanceFieldMipComputeType, GlobalDistanceFieldMipSource,
+                             "GlobalDistanceFieldMipCompute", GlobalDistanceFieldMipLayouts);
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldMipPropagateComputeDesc =
+    MakeDistanceFieldCompute(
+        GlobalDistanceFieldMipPropagateComputeType, GlobalDistanceFieldMipPropagateSource,
+        "GlobalDistanceFieldMipPropagateCompute", GlobalDistanceFieldMipPropagateLayouts);
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldSampleComputeDesc =
+    MakeDistanceFieldCompute(GlobalDistanceFieldSampleComputeType, GlobalDistanceFieldSampleSource,
+                             "GlobalDistanceFieldSampleCompute", GlobalDistanceFieldSampleLayouts);
+
 // 반투명 조명 볼륨 clear·표본 대조 CS(52.5절 TLV1 — Deferred만, 볼륨은 Deferred view만 만든다)다.
 constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeClearLayouts[] = {
     shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeClearParameters>()};
@@ -3169,6 +3262,17 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &DistanceFieldAtlasUploadComputeDesc,
     &DistanceFieldAtlasCopyComputeDesc,
     &DistanceFieldSampleComputeDesc,
+    &GlobalDistanceFieldObjectsComputeDesc,
+    &GlobalDistanceFieldPageTilesComputeDesc,
+    &GlobalDistanceFieldObjectGridComputeDesc,
+    &GlobalDistanceFieldPagesComputeDesc,
+    &GlobalDistanceFieldReturnArgumentsComputeDesc,
+    &GlobalDistanceFieldReturnComputeDesc,
+    &GlobalDistanceFieldInitializeComputeDesc,
+    &GlobalDistanceFieldCompositeComputeDesc,
+    &GlobalDistanceFieldMipComputeDesc,
+    &GlobalDistanceFieldMipPropagateComputeDesc,
+    &GlobalDistanceFieldSampleComputeDesc,
     &TranslucencyLightingVolumeClearComputeDesc,
     &TranslucencyLightingVolumeProbeComputeDesc,
     &TranslucencyLightingVolumeInjectComputeDesc,

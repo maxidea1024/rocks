@@ -490,6 +490,62 @@ TEST(MeshDistanceFieldStreaming_WaitsForAtlasSpace) {
     CHECK(streaming.AtlasDepth() == 1);
 }
 
+// 이미 합친 표면을 바꾸는 mip만 기록한다: 늦게 올라온 가장 거친 mip과, 읽은 고운 mip.
+TEST(MeshDistanceFieldStreaming_ResidentLog) {
+    SystemAllocator allocator;
+    Field field(allocator);
+    REQUIRE(field.BuildSphere(50.0, 0.8, 4, 3));
+    FieldSource source(allocator, field);
+    MeshDistanceFieldStreaming streaming(allocator);
+    streaming.SetAtlasDepthLimit(32);
+    REQUIRE(streaming.Track(3, field.Desc(&source)));
+    const uint32 asset = streaming.AssetOf(3);
+    streaming.AddObject(asset, 3);
+    REQUIRE(streaming.Update());
+    streaming.MarkUploaded();
+    // 객체가 생긴 갱신에 올라왔으므로 그 객체는 거리장 없이 합쳐진 적이 없다.
+    CHECK(streaming.ResidentMips(asset) == 1 && streaming.ResidentChangeCount() == 0);
+    for (uint32 step = 0; step < 3; ++step) {
+        source.CompleteAll();
+        REQUIRE(streaming.Update());
+        streaming.MarkUploaded();
+    }
+
+    REQUIRE(streaming.ResidentMips(asset) == 3 && streaming.ResidentChangeCount() == 2);
+    for (uint64 number = 0; number < 2; ++number) {
+        CHECK(streaming.ResidentChange(number).asset == asset &&
+              !streaming.ResidentChange(number).firstMip);
+    }
+
+    CHECK(streaming.LastFirstMipChange() == 0);
+    // 빠지는 mip은 기록하지 않는다.
+    streaming.ChangeObject(asset, 3, 1);
+    REQUIRE(streaming.Update());
+    CHECK(streaming.ResidentChangeCount() == 2);
+}
+
+TEST(MeshDistanceFieldStreaming_ResidentLogReportsLateSurfaces) {
+    SystemAllocator allocator;
+    Field large(allocator);
+    Field small(allocator);
+    REQUIRE(large.BuildDense(50.0, 25, 1));
+    REQUIRE(small.BuildDense(50.0, 10, 1));
+    MeshDistanceFieldStreaming streaming(allocator);
+    streaming.SetAtlasDepthLimit(1);
+    REQUIRE(streaming.Track(0, large.Desc(nullptr)));
+    REQUIRE(streaming.Track(1, small.Desc(nullptr)));
+    streaming.AddObject(0, 1);
+    streaming.AddObject(1, 1);
+    REQUIRE(streaming.Update());
+    streaming.MarkUploaded();
+    REQUIRE(streaming.ResidentMips(1) == 0 && streaming.ResidentChangeCount() == 0);
+    streaming.RemoveObject(0, 1);
+    REQUIRE(streaming.Update());
+    REQUIRE(streaming.ResidentMips(1) == 1 && streaming.ResidentChangeCount() == 1);
+    CHECK(streaming.ResidentChange(0).asset == 1 && streaming.ResidentChange(0).firstMip);
+    CHECK(streaming.LastFirstMipChange() == 1);
+}
+
 // GPU 자원을 놓으면 처음부터 다시 올린다.
 TEST(MeshDistanceFieldStreaming_ResetUploadsAgain) {
     SystemAllocator allocator;

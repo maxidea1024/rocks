@@ -8,7 +8,8 @@
 namespace rocks::render {
 
 RendererDistanceFields::RendererDistanceFields(Allocator& allocator) noexcept
-    : allocator_(&allocator), streaming_(allocator), scenes_(allocator), viewRanges_(allocator) {
+    : allocator_(&allocator), streaming_(allocator), scenes_(allocator), viewRanges_(allocator),
+      globalViews_(allocator) {
 }
 
 void RendererDistanceFields::SetSettings(const DistanceFieldSettings& settings) noexcept {
@@ -27,7 +28,8 @@ void RendererDistanceFields::SetCaps(const DistanceFieldCaps& caps) noexcept {
 
 Result<void> RendererDistanceFields::Update(const RenderScene& scene, const GpuScene& gpuScene,
                                             Span<const ViewDesc> views, uint64 frame) noexcept {
-    const bool requested = settings_.enabled && settings_.keepScene;
+    const bool requested =
+        settings_.enabled && (settings_.keepScene || (settings_.global.keep && !views.IsEmpty()));
     if (requested && !caps_.supported && !unsupportedReported_) {
         unsupportedReported_ = true;
         Log::Warning(LogRenderer,
@@ -65,7 +67,98 @@ Result<void> RendererDistanceFields::Update(const RenderScene& scene, const GpuS
     DistanceFieldSceneInput input;
     input.views = viewRanges_.View();
     input.surfaceExpand = settings_.surfaceExpand;
-    return entry.Value()->objects.Update(scene, gpuScene, streaming_, input);
+    if (auto updated = entry.Value()->objects.Update(scene, gpuScene, streaming_, input);
+        !updated) {
+        return updated;
+    }
+
+    return UpdateGlobalViews(entry.Value()->objects, scene.Id(), views, frame);
+}
+
+bool RendererDistanceFields::WantsGlobalField() const noexcept {
+    return settings_.enabled && settings_.global.keep;
+}
+
+Result<void> RendererDistanceFields::UpdateGlobalViews(const DistanceFieldScene& objects,
+                                                       RenderSceneId scene,
+                                                       Span<const ViewDesc> views,
+                                                       uint64 frame) noexcept {
+    const bool wanted = WantsGlobalField();
+    if (wanted && !caps_.global && !globalUnsupportedReported_) {
+        globalUnsupportedReported_ = true;
+        Log::Warning(LogRenderer,
+                     "The global distance field needs a device that can read R8 3D textures "
+                     "through writable views; the views have no global distance field (reported "
+                     "once)");
+    }
+
+    for (usize index = globalViews_.Size(); index-- > 0;) {
+        if (!settings_.enabled || !caps_.global ||
+            frame > globalViews_[index]->updatedFrame + DistanceFieldKeepFrames) {
+            (void)globalViews_.TryRemoveAt(index);
+        }
+    }
+
+    // 그리지 않는 view의 clipmap에도 바뀐 자리를 쌓는다.
+    GlobalDistanceFieldChanges changes;
+    changes.staticBounds = objects.ModifiedStaticBounds();
+    changes.movingBounds = objects.ModifiedMovingBounds();
+    changes.all = objects.EverythingChanged();
+    if (settings_.global.recompositeStreamed) {
+        changes.refinedStaticBounds = objects.RefinedStaticBounds();
+        changes.refinedMovingBounds = objects.RefinedMovingBounds();
+        changes.refinedAll = objects.RefinedEverything();
+    }
+
+    for (const UniquePtr<GlobalDistanceFieldViewState>& state : globalViews_) {
+        if (state->scene == scene) {
+            state->clipmaps.AddChanges(changes);
+        }
+    }
+
+    if (!wanted || !caps_.global) {
+        return Result<void>::Success();
+    }
+
+    for (const ViewDesc& view : views) {
+        GlobalDistanceFieldViewState* state = FindGlobalView(scene, view.id);
+        if (state == nullptr) {
+            auto made = UniquePtr<GlobalDistanceFieldViewState>::TryMake(*allocator_, *allocator_,
+                                                                         scene, view.id);
+            if (!made) {
+                return Result<void>::Failure(made.Error());
+            }
+
+            if (auto pushed = globalViews_.TryPushBack(Move(made.Value())); !pushed) {
+                return pushed;
+            }
+
+            state = globalViews_.Last().Get();
+        }
+
+        GlobalDistanceFieldView input;
+        input.origin = view.cameraLocation;
+        input.deltaSeconds = view.deltaTime;
+        input.cut = view.cut;
+        state->cameraLocation = view.cameraLocation;
+        state->updatedFrame = frame;
+        if (auto updated = state->clipmaps.Update(settings_.global, input); !updated) {
+            return updated;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+GlobalDistanceFieldViewState* RendererDistanceFields::FindGlobalView(RenderSceneId scene,
+                                                                     ViewId view) noexcept {
+    for (const UniquePtr<GlobalDistanceFieldViewState>& state : globalViews_) {
+        if (state->scene == scene && state->view == view) {
+            return state.Get();
+        }
+    }
+
+    return nullptr;
 }
 
 void RendererDistanceFields::Release() noexcept {
@@ -74,11 +167,18 @@ void RendererDistanceFields::Release() noexcept {
     }
 
     scenes_.Clear();
+    globalViews_.Clear();
     streaming_.Reset();
     active_ = false;
 }
 
 void RendererDistanceFields::RemoveScene(RenderSceneId scene) noexcept {
+    for (usize index = globalViews_.Size(); index-- > 0;) {
+        if (globalViews_[index]->scene == scene) {
+            (void)globalViews_.TryRemoveAt(index);
+        }
+    }
+
     for (usize index = 0; index < scenes_.Size(); ++index) {
         if (scenes_[index]->id == scene) {
             scenes_[index]->objects.Clear(streaming_);
