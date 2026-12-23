@@ -9,13 +9,13 @@
 #include <UiCore/TextInputContext.h>
 #include <UiCore/TextInputService.h>
 #include <UiFramework/Application/Platform.h>
+#include <UiFramework/Controls/EditContextMenu.h>
 #include <UiFramework/Controls/TextCommitReason.h>
+#include <UiFramework/Scrolling/GrabScroll.h>
+#include <UiFramework/Text/CaretBlink.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::ui {
-
-class MenuAnchor;
-class UiTimer;
 
 // 한 줄·여러 줄 글자 편집 Element다(UE SEditableText·SMultiLineEditableText — Docs/Design/UiToolkit
 // 21.2절). 글자·선택·IME 조합·편집 이력을 스스로 든다. 셰이핑 결과의 UTF-8 클러스터 경계에서만
@@ -214,14 +214,10 @@ private:
     bool WordAt(Span<const usize> breaks, usize offset, usize& begin, usize& end) const noexcept;
     // 단위 선택을 [begin, end) 쪽으로 넓힌다(끌기 — 처음 고른 단위는 늘 포함한다).
     void ExtendUnitSelection(usize begin, usize end) noexcept;
-    // 마지막 상호작용 시각을 지금 프레임 시각으로 둔다(caret 깜박임 — 22.5절).
+    // caret 깜박임을 처음부터 다시 센다(22.5절).
     void MarkInteraction() noexcept;
-    // 다음 caret 깜박임 경계에 타이머를 둔다(초점 동안 — 22.5절). Application 타이머가 없는 트리는
-    // 매 프레임 다시 기록한다(volatile).
-    void ScheduleCaretBlink() noexcept;
     // 빈 글자의 줄 높이다(셰이퍼로 잰 글꼴 줄 높이 — 없거나 실패하면 글꼴 크기, 22.5절).
     float EmptyLineHeight(float size) noexcept;
-    bool IsCaretVisible() const noexcept;
     // caret 폭(px)이다(UE CalculateCaretWidth — 줄 높이 기준).
     float CaretWidth() const noexcept;
     // 다음 배치에서 caret을 보이게 스크롤한다(22.7절).
@@ -240,8 +236,9 @@ private:
     // 문맥 메뉴(22.7a절)를 편집기 안 local 자리에 연다. Application이 없거나 셰이퍼가 없으면 열지
     // 않는다.
     Result<void> OpenContextMenu(Vec2 local, FocusCause cause) noexcept;
-    Result<SharedPtr<Element>> MakeContextMenu() noexcept;
-    void OnContextMenuOpenChanged(bool open) noexcept;
+    EditContextMenu::State MenuState() noexcept;
+    void RunMenuCommand(EditMenuCommand command) noexcept;
+    void OnContextMenuClosed() noexcept;
     // 창 좌표를 이 요소의 local 좌표로 바꾼다. 바꿀 수 없으면 거짓이다.
     bool ToLocal(Vec2 window, Vec2& local) const noexcept;
     // 오른쪽 단추 누름·끌기·놓기다(22.7a절).
@@ -301,30 +298,15 @@ private:
     SelectionUnit dragUnit_ = SelectionUnit::Cluster;
     usize unitBegin_ = 0;
     usize unitEnd_ = 0;
-    // 마지막 상호작용(타자·caret 이동·포인터 누름·초점) 프레임 시각(초)이다.
-    double lastInteraction_ = 0;
-    // 다음 깜박임 경계의 타이머다(초점 동안만).
-    SharedPtr<UiTimer> blinkTimer_;
+    CaretBlink blink_;
     // 잰 빈 줄 높이와 그 글꼴 크기다(크기가 바뀌면 다시 잰다).
     float emptyLineHeight_ = 0;
     float emptyLineSize_ = 0;
     // 레이블을 마지막으로 셰이핑한 셰이퍼 세대다(TextShaper::ShapingGeneration — 다르면 글꼴
     // 언어가 바뀐 것이라 문구 적용 훅이 다시 셰이핑한다).
     uint64 shapedGeneration_ = 0;
-    // 문맥 메뉴 자리 anchor(열린 동안만 자식)와 그 local 자리, 열 때 읽은 붙여 넣기 가능 여부다.
-    SharedPtr<MenuAnchor> contextAnchor_;
-    bool contextMenuOpen_ = false;
-    bool canPaste_ = false;
-    // 오른쪽 단추 누름 상태다: 끈 양(세로 절댓값 누적)과 마지막 local 세로 위치, 스크롤 중인지.
-    // 스크롤하는 동안은 커서를 잠그고(23.5절) 소프트웨어 커서 자리(local — 내용과 함께
-    // 움직인다, UE SoftwareCursorPosition)에 잡은 손을 그린다.
-    bool rightPressed_ = false;
-    bool rightScrolling_ = false;
-    Vec2 softwareCursor_{};
-    float rightTravel_ = 0;
-    float rightLastY_ = 0;
-    uint32 rightPointer_ = 0;
-    uint32 rightUser_ = 0;
+    EditContextMenu contextMenu_;
+    GrabScroll grab_;
 };
 
 } // namespace rocks::ui
