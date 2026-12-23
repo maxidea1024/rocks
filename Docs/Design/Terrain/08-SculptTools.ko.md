@@ -18,7 +18,7 @@ Sculpt 도구 모드의 도구 12개와 붓을 만든다. 식의 근거는 8.1�
 | TN7f | region gizmo, Copy/Paste, Mirror | 식 대조 시험, 실제 화면 |
 | TN7g | 기존 지형에 가져오기, 내보내기, Resize, 명령줄 `terrain-import`와 `terrain-export` | 왕복 시험 |
 
-TN7f–g의 세부는 각 단계를 시작할 때 이 절에 더한다.
+TN7f의 세부는 [8.9.7절](08-RegionTools.ko.md)이다. TN7g의 세부는 그 단계를 시작할 때 더한다.
 
 ### 8.9.2 TN7a — 계산
 
@@ -394,7 +394,7 @@ UE 식은 `LandscapeEdModeComponentTools.cpp:164–388`(CT), 칠할 수 있는�
 
 **편집 모드.** `TerrainBrushStroke`는 자리를 모으고, 시간을 재고, Transaction을 갖는다. 무엇을 고치는지는 `TerrainBrushEffect`가 안다: 제목과, 모은 자리를 한 번 적용하는 함수다. 높이(`TerrainSculptStroke`), 구멍, 영역이 하나씩이고 Paint(TN8)가 넷째다. 붓을 고르는 도구인지는 `TerrainBrushesOf(kind)`가 비었는지로 본다.
 
-- 도구 막대의 차례는 … Hydro, Noise, Visibility, (Mirror, Copy/Paste — TN7f), Mask다(`SLandscapeEditor.cpp`). `,`와 `.`도 이 차례다.
+- 도구 막대의 차례는 … Hydro, Noise, Visibility, (Mirror, Copy/Paste — 8.9.7절), Mask다(`SLandscapeEditor.cpp`). `,`와 `.`도 이 차례다.
 - 세기 명령은 세기를 쓰지 않는 Visibility에서 듣지 않는다.
 - Mask 도구는 `usesRegion`을 꺼도 영역을 보인다. Visibility는 영역을 보이지 않는다(UE `SetEditRenderType`).
 

@@ -106,7 +106,7 @@ UE 붓 집합(`LE/Private/LandscapeEdModeBrushes.cpp:1666–1689`): Circle(Smoot
 
 ### 8.7 Region gizmo
 
-UE `ALandscapeGizmoActiveActor`(복사·붙여넣기 상자 — 크기·회전·높이 데이터를 담는다)는 `TerrainRegionGizmo`(편집 전용 Actor, 저장하지 않음)다. 이동·회전·크기는 ST9c gizmo로 한다. 기존 지형 가져오기(8.8절)의 위치 기준도 이 gizmo다.
+UE `ALandscapeGizmoActiveActor`(복사·붙여넣기 상자 — 크기·회전·높이 데이터를 담는다)에 대응하는 것은 도구 문서에 있는 상자의 값과 그것을 끄는 `TerrainRegionGizmo`다. Actor는 두지 않는다([8.9.7절](08-RegionTools.ko.md)). 이동·회전·크기는 ST9c gizmo로 한다. 기존 지형 가져오기(8.8절)의 위치 기준도 이 gizmo다.
 
 ### 8.8 가져오기·내보내기
 
