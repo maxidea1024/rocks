@@ -84,5 +84,23 @@ Progress.Forget(#1) -> void (11 steps)
   host saves New<HeroSave>() -> #14
   host saves SaveAndForget(#14, "Auto") -> void
 fields #1 -> Progress(Data: #14)
+Progress.Snapshot(#1) -> suspended (0 steps)
+  host saves CaptureWorld(#14) -> ok
+  log info "captured"
+  host saves RestoreWorld(#14) -> #15
+load #15 done -> ok
+advance 0 -> ok (0 suspended)
+  host release #15
+  resume #1 Progress.Snapshot -> ok (0 steps)
+  log info "restored"
+Progress.Snapshot(#1) -> suspended (0 steps)
+  host saves CaptureWorld(#14) -> ok
+  log info "captured"
+  host saves RestoreWorld(#14) -> #16
+load #16 error 9 -> ok
+advance 0 -> ok (0 suspended)
+  host release #16
+  resume #1 Progress.Snapshot -> ok (0 steps)
+  log warning "restore failed Busy"
 stats -> waits 0, suspended 0, skipped 0
 detach #1 -> ok

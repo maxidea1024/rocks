@@ -673,6 +673,17 @@ public:
     // 아무것도 하지 않는다(prefab을 만드는 모듈이 편입 뒤에 부른다).
     void NotifyPrefabSpawned(const SpawnedPrefabInstance& spawned) noexcept;
 
+    // object(Actor나 Component)에 저장된 값을 되돌렸다고 스크립트 host에 알린다. 저장 상태 접점이
+    // OnActorArriving 안에서 부른다. 스크립트가 없는 World면 아무것도 하지 않는다.
+    void NotifySavedValuesRestored(ObjectHandle object) noexcept;
+
+    // EndPlay를 시작했는지다. Shutdown이 끝날 때까지 참이다. 참이면 Actor가 이미 정리됐거나
+    // 정리되는 중이라 World의 상태를 담을 수 없다.
+    bool HasEndedPlay() const noexcept {
+        return endedPlay_ || state_ == WorldState::EndingPlay ||
+               state_ == WorldState::TearingDown || state_ == WorldState::Destroyed;
+    }
+
     // 레벨이 준 Actor인지다. 레벨 본문의 Actor와 배치를 펼친 Actor가 참이고, 게임이 만든 Actor와 이
     // World에 없는 handle은 거짓이다.
     bool IsActorFromLevel(ObjectHandle actor) const noexcept;

@@ -49,6 +49,9 @@ public:
     // 레벨이 주지 않은 Actor가 World에 들어왔다.
     SavedActorArrival Arrive(const Guid& entity) const noexcept;
 
+    // 다시 만드는 중인 것 가운데 entity에 되돌린 값이다. 없으면 null이다.
+    const SavedActor* Restoring(const Guid& entity) const noexcept;
+
 private:
     struct Instance {
         explicit Instance(Allocator& allocator) noexcept : actors(allocator) {

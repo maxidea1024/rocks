@@ -123,6 +123,27 @@ Result<void> CaptureWholeActor(Allocator& allocator, World& world, ObjectHandle 
     return Result<void>::Success();
 }
 
+void NotifyRestoredObjects(World& world, ObjectHandle actor, const SavedActor& saved) noexcept {
+    ObjectRegistry& registry = world.Objects();
+    for (const SavedObject& object : saved.objects) {
+        ObjectHandle target = actor;
+        if (!object.path.IsEmpty()) {
+            auto found = registry.FindObject(world.Access(), actor, object.path.View());
+            if (!found) {
+                continue; // 콘텐츠에서 빠진 Component다
+            }
+
+            target = found.Value();
+        }
+
+        // 타입이 달라 되돌리지 않은 객체는 레벨이 준 값 그대로다.
+        auto type = registry.AcquireType(world.Access(), target);
+        if (type && type.Value().Schema().id == object.type) {
+            world.NotifySavedValuesRestored(target);
+        }
+    }
+}
+
 Result<void> ApplySavedActor(Allocator& allocator, ConstructionContext& transaction,
                              ObjectHandle actor, const Guid& entity, SavedActor& saved) noexcept {
     for (usize index = 0; index < saved.objects.Size();) {

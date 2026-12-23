@@ -99,7 +99,8 @@ usize WorldSaveSubsystem::SavedSpawnCount() const noexcept {
 }
 
 Result<void> WorldSaveSubsystem::Capture(World& world, SaveData& data) noexcept {
-    if (!state_) {
+    // 끝나는 World에서는 게임이 만든 Actor가 이미 빠져 있다. 담으면 저장에서 사라진다.
+    if (!state_ || world.HasEndedPlay()) {
         return Result<void>::Failure(ErrorCode::ShuttingDown);
     }
 
@@ -199,7 +200,13 @@ SavedActorArrival WorldSaveSubsystem::OnActorArriving(World& world, ObjectHandle
     }
 
     if (!world.IsActorFromLevel(actor)) {
-        return state_->spawned.Arrive(entity);
+        arrival = state_->spawned.Arrive(entity);
+        if (const SavedActor* values = state_->spawned.Restoring(entity);
+            values != nullptr && !arrival.removed) {
+            NotifyRestoredObjects(world, actor, *values);
+        }
+
+        return arrival;
     }
 
     if (state_->saved.removed.Contains(entity)) {
@@ -211,6 +218,10 @@ SavedActorArrival WorldSaveSubsystem::OnActorArriving(World& world, ObjectHandle
         Log::Error(LogWorldSave,
                    "Some values of actor {Entity} will not be saved with the world: {Error}",
                    entity, ErrorCodeName(tracked.Error()));
+    }
+
+    if (const SavedActor* values = state_->saved.actors.Find(entity); values != nullptr) {
+        NotifyRestoredObjects(world, actor, *values);
     }
 
     return arrival;

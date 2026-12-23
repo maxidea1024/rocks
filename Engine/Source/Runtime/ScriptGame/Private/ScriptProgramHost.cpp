@@ -66,7 +66,8 @@ Result<void> ScriptProgramHost::InstallBridges(const ScriptProgramBridges& bridg
             : UniquePtr<ScriptInputBridge>::TryMake(allocator_, bridges.actions, assets_.Get());
     auto audio = UniquePtr<ScriptAudioBridge>::TryMake(allocator_, *assets_);
     auto prefab = UniquePtr<ScriptPrefabBridge>::TryMake(allocator_, *assets_);
-    auto saves = UniquePtr<ScriptSaveBridge>::TryMake(allocator_, bridges.saves);
+    auto saves =
+        UniquePtr<ScriptSaveBridge>::TryMake(allocator_, bridges.saves, bridges.worldSaves);
     if (!input || !audio || !prefab || !saves) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }

@@ -423,7 +423,8 @@ public abstract class TestsModule : ModuleRules
         // The script save tests run compiled Sparks programs in a real engine with the script game and save game subsystems
         // (Docs/Design/SaveGame.ko.md section 8); they reuse the script program folder and save folder test support.
         ["ScriptSave"] = ["ScriptGame", "ScriptRuntime", "ScriptWorld", "SaveGame", "SaveGameTestFixtures", "SparksCompiler", "SparksTestHost", "Config",
-            "ConfigTestFixtures", "ContentHashing", "ObjectSerialization", "Engine", "Gameplay"],
+            "ConfigTestFixtures", "ContentHashing", "ObjectSerialization", "Engine", "Gameplay", "World", "WorldSave", "LevelAssets",
+            "WorldTestFixtures"],
         // The script asset tests compile Sparks sources (test only, SR-D1), reuse the script runtime and script world test support and cook
         // fixture asset packages with the asset test scene support (Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md section 29.5).
         ["ScriptAssets"] = ["ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "ObjectSerialization", "AssetTestFixtures", "ContentHashing"],

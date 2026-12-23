@@ -463,6 +463,10 @@ Result<void> SpawnedActorKeeper::Apply(ConstructionContext& transaction,
     return ApplySavedActor(allocator_, transaction, staged.actor, staged.entity, *state);
 }
 
+const SavedActor* SpawnedActorKeeper::Restoring(const Guid& entity) const noexcept {
+    return current_ != nullptr ? current_->actors.Find(entity) : nullptr;
+}
+
 SavedActorArrival SpawnedActorKeeper::Arrive(const Guid& entity) const noexcept {
     SavedActorArrival arrival;
     if (current_ == nullptr) {

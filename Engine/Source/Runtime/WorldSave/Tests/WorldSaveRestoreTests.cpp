@@ -397,7 +397,7 @@ TEST(WorldSave_CaptureDuringRespawnIsComplete) {
     PlainSave during(scene.allocator);
     WorldSaveDrop::SetAwakeHook(
         [](WorldSaveDrop& drop, void* user) noexcept {
-            World& owner = *drop.GetWorld();
+            World& owner = drop.GetWorld();
             return RestoreScene::Save(owner).Capture(owner, *static_cast<PlainSave*>(user));
         },
         &during);

@@ -35,4 +35,8 @@ Result<void> CaptureWholeActor(Allocator& allocator, World& world, ObjectHandle 
 Result<void> ApplySavedActor(Allocator& allocator, ConstructionContext& transaction,
                              ObjectHandle actor, const Guid& entity, SavedActor& saved) noexcept;
 
+// saved의 값을 되돌린 객체마다 World에 알린다(World::NotifySavedValuesRestored). actor가 World에
+// 들어온 뒤, 깨어나기 전에 부른다.
+void NotifyRestoredObjects(World& world, ObjectHandle actor, const SavedActor& saved) noexcept;
+
 } // namespace rocks::world_save

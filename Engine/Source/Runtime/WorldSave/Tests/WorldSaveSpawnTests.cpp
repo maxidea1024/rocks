@@ -144,7 +144,7 @@ TEST(WorldSave_RespawnMayDestroyItself) {
     {
         const AwakeHookScope hook(
             [](WorldSaveDrop& drop, void*) noexcept {
-                return drop.GetWorld()->DestroyActor(drop.Handle());
+                return drop.GetWorld().DestroyActor(drop.Handle());
             },
             nullptr);
         level = scene.Load(body, AssetLevel());
@@ -191,7 +191,7 @@ TEST(WorldSave_RespawnHookSpawnsAreUntouched) {
             [](WorldSaveDrop& drop, void*) noexcept {
                 SpawnParams params;
                 params.entityGuid = SecondEntity;
-                auto crate = drop.GetWorld()->SpawnActor<WorldSaveCrate>(params);
+                auto crate = drop.GetWorld().SpawnActor<WorldSaveCrate>(params);
                 return crate ? Result<void>::Success() : Result<void>::Failure(crate.Error());
             },
             nullptr);

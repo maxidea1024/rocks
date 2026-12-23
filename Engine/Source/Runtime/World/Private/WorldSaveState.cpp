@@ -6,6 +6,7 @@
 #include <Object/ConstructionContext.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/ScriptObjectHost.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
 #include <World/WorldSaveSource.h>
@@ -100,6 +101,12 @@ void World::NotifyPrefabSpawned(const SpawnedPrefabInstance& spawned) noexcept {
             saveSource_->OnPrefabSpawned(*this, spawned);
             return;
         }
+    }
+}
+
+void World::NotifySavedValuesRestored(ObjectHandle object) noexcept {
+    if (scriptObjectHost_ != nullptr) {
+        scriptObjectHost_->OnSavedValuesRestored(object);
     }
 }
 

@@ -21,6 +21,7 @@ class ScriptInputBridge;
 class ScriptPrefabBridge;
 class ScriptSaveBridge;
 class SaveGameSubsystem;
+class WorldSaveEngineSubsystem;
 
 namespace input {
 class ActionNameDictionary;
@@ -46,6 +47,8 @@ struct ScriptProgramBridges {
     // `Saves`가 쓰는 subsystem이다. null이면(쿠킹·레벨 편집) 저장 함수를 쓰는 모듈은 링크되고
     // 부르면 실패한다(SaveGame SV-D22).
     SaveGameSubsystem* saves = nullptr;
+    // `Saves.RestoreWorld`가 쓰는 subsystem이다. null이면 그 요청이 실패한다(SaveGame SV-D38).
+    WorldSaveEngineSubsystem* worldSaves = nullptr;
 };
 
 // ScriptProgramHost::Open이 목록 없음을 어떻게 다룰지다.

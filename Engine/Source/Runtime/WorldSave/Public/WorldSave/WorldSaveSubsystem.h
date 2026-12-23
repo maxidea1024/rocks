@@ -43,7 +43,8 @@ public:
     void Deinitialize(World& world) noexcept override;
 
     // 지금 World의 상태를 data에 담는다. 이 맵의 것만 바꾸고 다른 맵의 상태는 그대로 둔다. 내려가
-    // 있는 레벨의 상태도 담긴다. 오류: 주 레벨이 에셋이 아니면 Unsupported, World가 끝나는 중이면
+    // 있는 레벨의 상태도 담긴다. World가 끝나기 시작하면 담을 수 없으므로 맵을 옮기거나 게임을
+    // 끝내기 전에 부른다. 오류: 주 레벨이 에셋이 아니면 Unsupported, World가 EndPlay를 시작했으면
     // ShuttingDown, 할당 실패. 실패하면 data는 그대로다.
     Result<void> Capture(World& world, SaveData& data) noexcept;
 
