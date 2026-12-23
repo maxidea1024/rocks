@@ -245,6 +245,8 @@ struct LoadRig {
             return {};
         }
 
+        // source의 스켈레톤 객체 id는 쿠킹한 에셋의 id가 아니다.
+        made.Value()->skeleton = FixedId(HeroSkeleton);
         return SharedPtr<const SkinnedMeshShared>(Move(made.Value()));
     }
 

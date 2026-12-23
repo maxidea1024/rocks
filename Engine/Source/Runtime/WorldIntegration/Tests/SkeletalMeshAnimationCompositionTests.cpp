@@ -428,9 +428,14 @@ bool StartSingleClip(Rig& rig) noexcept {
     SoftObjectRef<AnimationAsset> reference(rig.fixture.allocator);
     return clip && reference.TryAssign(ClipAsset, {}) &&
            rig.With([&](SkeletalMeshComponent& c) noexcept {
+               // 단일 재생은 모드를 바꿀 때 지금 지정한 클립으로 시작하므로 클립이 먼저다.
+               if (!c.SetAnimationToPlay(reference)) {
+                   return false;
+               }
+
                c.SetInitialPlaying(true);
                c.SetAnimationMode(AnimationMode::AnimationSingleNode);
-               return c.SetAnimationToPlay(reference) && c.ApplyLoadedClip(ClipAsset, clip);
+               return c.ApplyLoadedClip(ClipAsset, clip).IsOk();
            });
 }
 
