@@ -328,6 +328,29 @@ TEST(Terrain_SculptStrokeLayerHardness) {
     CHECK(hardness.asked == asked);
 }
 
+// 붓 아래에 없는 layer는 단단함을 읽지 못해도 침식을 막지 않는다.
+TEST(Terrain_SculptStrokeSkipsFarLayers) {
+    SculptScene scene(2, 2, true);
+    REQUIRE(scene.ready);
+    REQUIRE(StrokePaintRock(scene, scene.base, 3));
+    TerrainSculptValues values = StrokeValues();
+    values.usesLayerHardness = true;
+    values.erosionThreshold = 0;
+    StrokeHardness hardness;
+    hardness.isKnown = false;
+    TerrainSculptStroke stroke(TerrainSculptTool::Erosion, scene.guid, scene.base);
+    stroke.SetHardnessSource(&hardness);
+    UndoSink sink;
+    auto away = StrokeOnce(scene, stroke, values, Vec2d(10.0, 10.0), false, sink);
+    REQUIRE(away);
+    CHECK(!away.Value().IsEmpty());
+    CHECK(hardness.asked == 0);
+    auto above = StrokeOnce(scene, stroke, values, Vec2d(3.0, 3.0), false, sink);
+    REQUIRE(!above);
+    CHECK(above.Error() == ErrorCode::NotFound);
+    CHECK(hardness.asked == 1);
+}
+
 // 선택 영역 안만 바꾸고, 뒤집으면 밖만 바꾼다. usesRegion이 거짓이면 영역을 보지 않는다.
 TEST(Terrain_SculptStrokeRegion) {
     SculptScene scene(2, 2, false);

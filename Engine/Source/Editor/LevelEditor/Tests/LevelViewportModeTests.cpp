@@ -564,6 +564,50 @@ TEST(LevelViewportMode_HeldKeyDuringGizmo) {
     CHECK(router.Up(input::Key::G));
 }
 
+// 모드의 대상을 끄는 동안 Esc는 끌기를 되돌리고, 모드에는 가지 않는다.
+TEST(LevelViewportMode_EscapeCancelsTargetDrag) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    RouterScene router(env);
+    REQUIRE(router.Start(env));
+    LevelViewportInteraction& input = *router.interaction;
+    CountingTarget target;
+    router.a.target = &target;
+    router.a.takesKey = true;
+    int32 redraws = 0;
+    input.SetOnModeInput(LevelViewportInteraction::ModeInputHandler::CreateLambda(
+        [&redraws](bool redraw) noexcept { redraws += redraw ? 1 : 0; }));
+    REQUIRE(input.OnPress(router.Handle()));
+    input.OnDrag(router.DraggedHandle());
+    const int32 applied = target.applied;
+    CHECK(router.Down(input::Key::Escape));
+    CHECK(target.cancelled == 1);
+    CHECK(!router.gizmo->IsDragging());
+    CHECK(redraws == 1);
+
+    // 단추와 키를 뗄 때까지 남은 입력은 버린다.
+    CHECK(router.Down(input::Key::Escape, true));
+    input.OnDrag(router.Handle());
+    input.OnRelease(router.Handle());
+    (void)router.Up(input::Key::Escape);
+    CHECK(target.applied == applied);
+    CHECK(target.ended == 0 && target.cancelled == 1);
+    CHECK(router.a.Take(""));
+
+    // 다시 누르면 모드가 받는다.
+    CHECK(router.Down(input::Key::Escape));
+    CHECK(router.Up(input::Key::Escape));
+    CHECK(router.a.Take("Kk"));
+
+    // 고른 Actor를 끄는 중에는 이 길이 아니다.
+    router.a.target = nullptr;
+    REQUIRE(input.OnPress(router.Handle()));
+    REQUIRE(router.gizmo->IsDragging());
+    CHECK(!router.Down(input::Key::Escape));
+    CHECK(router.gizmo->IsDragging());
+    input.OnRelease(router.Handle());
+}
+
 // 편집이 막히면 모드의 대상을 끄던 것을 되돌린다. 단추를 떼고 다시 누르면 새 끌기다.
 TEST(LevelViewportMode_BlockCancelsTargetDrag) {
     AssetEnv env;

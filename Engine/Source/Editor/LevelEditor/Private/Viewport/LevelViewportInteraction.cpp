@@ -136,6 +136,14 @@ bool LevelViewportInteraction::OnKey(const EditorViewportKey& key) noexcept {
         return true;
     }
 
+    // 모드의 대상을 끄는 동안 Esc는 끌기 전으로 되돌린다. 단추와 이 키를 뗄 때까지 버린다.
+    if (press_ == PressOwner::Gizmo && key.key == input::Key::Escape && gizmo_.CancelTargetDrag()) {
+        press_ = PressOwner::Dropped;
+        held = {.owner = KeyOwner::Dropped, .user = key.user};
+        NotifyModeInput(true);
+        return true;
+    }
+
     const ui::KeyChord chord = ViewportModeChord(key);
     if (owner == KeyOwner::None &&
         (press_ == PressOwner::Gizmo || (yields_.IsBound() && yields_.Execute(chord)))) {

@@ -16,6 +16,9 @@ using namespace terrain_sculpt_math;
 
 namespace {
 
+// 가장자리 위의 정점이 반올림으로 빠지지 않게 하는 여유(정점)다.
+constexpr double RampEdgeTolerance = 1.0e-6;
+
 // 로컬 높이를 자르지 않고 16 bit 단위로 바꾼다. 두 끝이 범위 밖이어도 사이의 기울기는 맞다.
 double RampHeight(double localHeight) noexcept {
     return localHeight * static_cast<double>(TerrainHeightCodec::InverseHeightScale) +
@@ -57,8 +60,8 @@ IntRect TerrainRamp::Bounds(const IntRect& extent) const noexcept {
     const double y = end.y - start.y;
     const double scale = halfWidth / math::Sqrt(x * x + y * y);
     // 가운데 선의 양옆으로 나간 거리다.
-    const double sideX = math::Abs(y * scale);
-    const double sideY = math::Abs(x * scale);
+    const double sideX = math::Abs(y * scale) + RampEdgeTolerance;
+    const double sideY = math::Abs(x * scale) + RampEdgeTolerance;
     IntRect bounds;
     RampClip(math::Min(start.x, end.x) - sideX, math::Max(start.x, end.x) + sideX, extent.min.x,
              extent.max.x, bounds.min.x, bounds.max.x);
@@ -88,13 +91,13 @@ void TerrainRamp::Apply(TerrainHeightGrid& grid) const noexcept {
             const double along = (offsetX * directionX + offsetY * directionY) / lengthSquared;
             const double side =
                 math::Abs(offsetX * directionY - offsetY * directionX) * inverseLength;
-            if (along < 0.0 || along > 1.0 || side > halfWidth) {
+            if (along < 0.0 || along > 1.0 || side > halfWidth + RampEdgeTolerance) {
                 continue;
             }
 
-            // side가 innerWidth보다 크면 감쇠가 0보다 크다.
+            // 감쇠가 0이면 여기를 지나는 정점은 모두 안쪽이다.
             const float amount =
-                side <= innerWidth
+                side <= innerWidth + RampEdgeTolerance
                     ? 1.0f
                     : static_cast<float>(0.5 -
                                          0.5 * math::Cos(math::Pi<double> * (halfWidth - side) /

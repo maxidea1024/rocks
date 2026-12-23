@@ -2,7 +2,7 @@
 
 [목차](README.ko.md) · [8장 편집 도구](08-EditorTools.ko.md)
 
-## 8.9 Sculpt 도구 세부(TN7, 2026-12-23, 개정 174)
+## 8.9 Sculpt 도구 세부(TN7, 2026-12-23, 개정 175)
 
 Sculpt 도구 모드의 도구 12개와 붓을 만든다. 식의 근거는 8.1–8.3절 테이블이고, 여기서는 그 식을 어디에 어떤 모양으로 두는지와 테이블에 없는 규칙을 정한다. `PT`는 UE `LE/Private/LandscapeEdModePaintTools.cpp`, `TL`은 `LE/Private/LandscapeEdModeTools.h`, `BR`은 `LE/Private/LandscapeEdModeBrushes.cpp`, `EM`은 `LE/Private/LandscapeEdMode.cpp`다.
 
@@ -269,7 +269,7 @@ Shift나 Super를 함께 누른 오른쪽 끌기는 카메라의 것이다. 키 
 2. `d > T`인 이웃마다 `(M − T)·무름·s·b·d / D`를 옮긴다. 이웃은 소수를 버린 값을 받고, 가운데는 버리기 전 값의 합에서 소수를 버린 만큼 준다.
 3. 끝나면 잡음을 더한다: `AddNoise(붓, T·s·min(반경 / 10000, 1), erosionNoiseMode, erosionNoiseScale)`.
 
-**칠 layer의 단단함.** `usesLayerHardness`면 정점마다 무름 = `1 − Σ weight / 255 · hardness`다(`TerrainLayerInfo::hardness`). 0 이하면 깎이지 않는다. 끄면 1이다.
+**칠 layer의 단단함.** `usesLayerHardness`면 정점마다 무름 = `1 − Σ weight / 255 · hardness`다(`TerrainLayerInfo::hardness`). 0 이하면 깎이지 않는다. 끄면 1이다. 붓 사각형 안에 weight가 있는 layer만 묻는다. 그 밖의 layer는 layer info를 읽지 못해도 침식을 막지 않는다.
 
 - weight는 높이와 같은 곳에서 읽는다: `combinesLayers`면 모든 edit layer를 병합한 것, 아니면 고른 edit layer의 것이다. UE는 늘 고른 edit layer의 weight만 봐서, 칠을 다른 layer에 둔 지형에서는 이 설정이 듣지 않는다(11.2절).
 - hardness 값은 `TerrainLayerHardnessSource`(id → 값)가 답한다. `TerrainLayerColorSource`와 같은 모양이다. 에디터는 layer info 에셋에서, 명령줄은 `TerrainPackageLayers`로, 시험은 테이블로 답한다. `TerrainSculptStroke::SetHardnessSource`로 준다. 켰는데 소스가 없으면 `InvalidArgument`이고, 답하지 못한 layer가 있으면 그 오류로 적용이 실패한다.
@@ -307,7 +307,7 @@ Shift나 Super를 함께 누른 오른쪽 끌기는 카메라의 것이다. 키 
 
 **Ramp의 식**(RP:27–75, 486–613). `TerrainRamp`는 두 끝점(지형 좌표의 정점 자리와 로컬 높이), 반폭(정점), 옆 감쇠다. UE는 사각형 셋을 삼각형으로 래스터하지만 값이 사각형마다 일차식이라 정점마다 바로 구할 수 있다. 끝점은 `P0`, `P1`이고 XY에서의 단위 방향은 `u`, 길이는 `L`이다.
 
-- `t = (p − P0)·u / L`이 0–1이고 가운데 선까지의 거리 `q`가 반폭 `w` 이하인 정점만 고친다(양 끝과 가장자리를 넣는다).
+- `t = (p − P0)·u / L`이 0–1이고 가운데 선까지의 거리 `q`가 반폭 `w` 이하인 정점만 고친다(양 끝과 가장자리를 넣는다). `q`는 1e-6 정점만큼 여유를 두고 비교한다. 여유가 없으면 가장자리 위의 정점이 반올림으로 한쪽만 빠진다.
 - 안쪽 반폭은 `w·(1 − 감쇠)`다. 안쪽이면 `a = 1`, 바깥이면 `a = 0.5 − 0.5·cos(π·(w − q) / (w·감쇠))`다.
 - 새 높이는 `lerp(지금, lerp(h0, h1, t), a)`이고 0–65535로 자른 뒤 소수를 버린다. 올리기도 하고 내리기도 한다.
 - 반폭은 `rampWidth·0.5 / |scale X|`다. 두 점의 XY가 같으면 방향이 없어 아무것도 바꾸지 않는다. 화면은 이때 만들기 단추를 끈다. UE는 단추가 켜진 채 아무 일도 하지 않는다.
@@ -324,7 +324,7 @@ Ramp는 `TerrainRampTool`이 갖는다. 두 점은 지형 좌표로 갖고, 도�
 | 점 위의 왼쪽 누름 | 그 점을 고르고 끈다. 자리는 끌 때만 바뀐다. 점이 하나면 끌기는 두 번째 점을 꺼낸다(UE) |
 | gizmo | 고른 점에 이동 gizmo를 보인다. 사용자가 회전이나 크기를 골라 두었어도 이동이고(Strata 51.4절 `ModeFor`), Select면 숨긴다. 축은 World 좌표계면 World 축, Local이면 지형 회전을 따른다. 점의 높이는 이것으로만 땅에서 뗀다 |
 | Enter | 적용한다 |
-| Esc | 끌고 있으면 끌기 전 자리로, 아니면 점을 모두 지운다 |
+| Esc | 끌고 있으면 끌기 전 자리로, 아니면 점을 모두 지운다. gizmo로 끄는 동안의 Esc는 viewport가 받아 끌기를 되돌린다(Strata 51장 개정 8) |
 | End | 고른 점을 그 자리의 지형 높이(병합 높이의 쌍선형 보간)로 내린다. 둘레 네 정점이 모두 있을 때만 한다 |
 | `]`, `[` | 폭을 5 %씩, 적어도 1 cm. 정수로 맞추고 1에서 8192까지. 패널에 넣은 더 큰 값은 키우는 키로 줄지 않는다. 붓 크기 명령과 같은 키다 |
 
@@ -382,7 +382,7 @@ UE 식은 `LandscapeEdModeComponentTools.cpp:164–388`(CT), 칠할 수 있는�
 
 **구멍을 낼 수 없는 자리(TN7e2).** UE는 붓 아래 component 하나라도 구멍 머티리얼이 맞지 않으면 붓을 빨갛게 하고 칠하지 않는다(BR:157).
 
-- 맞는 머티리얼: component의 구멍 머티리얼, 없으면 proxy의 것, 없으면 지형 머티리얼(LOD 0)이고, 그 그래프나 함수에 `Terrain.VisibilityMask` 노드가 있어야 한다(UE `IsLandscapeHoleMaterialValid`). null은 맞지 않는다. 노드가 연결되었는지는 보지 않는다(UE). 14.7.4절의 알림(`TerrainHoleMasking`)과는 다른 물음이다. 그쪽은 이미 칠한 구멍이 조합에서 뚫리는지를 본다.
+- 맞는 머티리얼: component의 구멍 머티리얼, 없으면 proxy의 것, 없으면 지형 머티리얼(LOD마다의 덮어쓰기는 보지 않는다 — UE)이고, 그 그래프나 함수에 `Terrain.VisibilityMask` 노드가 있어야 한다(UE `IsLandscapeHoleMaterialValid`). null은 맞지 않는다. 노드가 연결되었는지는 보지 않는다(UE). 14.7.4절의 알림(`TerrainHoleMasking`)과는 다른 물음이다. 그쪽은 이미 칠한 구멍이 조합에서 뚫리는지를 본다.
 - 답은 `TerrainMaterial`의 `HasTerrainVisibilityMask(packages, 머티리얼)`이다. 칠 layer 이름을 모으는 함수(7.9.6절)와 같은 길로 그래프를 연다. 편집기의 `TerrainEditorHoleMasks`가 머티리얼마다 답을 기억하고, 패키지가 바뀌었다는 알림이 오면 모두 버린다(함수만 바뀌어도 답이 달라진다). 읽지 못한 머티리얼은 맞지 않는 것이고 Warning을 한 번 남긴다.
 - 표시: 붓이 덮는 component(`FindComponents`)에 맞지 않는 것이 있으면 `canPaint`가 거짓이다.
 - 누를 때 그 자리가 그러면 `TerrainEditBlock::NoHoleMaterial`이고 놓을 때 창으로 까닭을 보인다. UE는 아무 일도 하지 않는다. 누름이 조용히 듣지 않는 까닭을 알리는 규칙(7.9.4절)을 따른다.

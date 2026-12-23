@@ -237,6 +237,7 @@ bool TerrainRampTool::Apply(const editor::EditorViewportGizmoDelta& delta) noexc
     }
 
     state_.points[state_.selected] = start_.points[state_.selected] + moved.Value();
+    onGizmoMoved_.ExecuteIfBound();
     return true;
 }
 
@@ -245,9 +246,15 @@ void TerrainRampTool::End() noexcept {
 }
 
 void TerrainRampTool::Cancel() noexcept {
-    if (IsDragging()) {
-        state_ = start_;
-        Release();
+    if (!IsDragging()) {
+        return;
+    }
+
+    const bool isGizmo = drag_ == DragKind::Gizmo;
+    state_ = start_;
+    Release();
+    if (isGizmo) {
+        onGizmoMoved_.ExecuteIfBound();
     }
 }
 

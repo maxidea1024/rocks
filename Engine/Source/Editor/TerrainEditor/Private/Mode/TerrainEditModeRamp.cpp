@@ -114,8 +114,12 @@ void TerrainEditMode::ApplyRamp(const ui::Element& from) noexcept {
     };
     if (auto applied = transaction.Run(TerrainToolTransaction::Edit::CreateLambda(edit));
         !applied) {
-        Log::Error(LogTerrainEditor, "\"{Title}\" failed and was undone: {Error}", RampApplyTitle,
-                   ErrorCodeName(applied.Error()));
+        // 다른 편집에 막혀 열지 못한 것은 Transaction이 이미 알렸다.
+        if (transaction.IsOpen() || applied.Error() != ErrorCode::Busy) {
+            Log::Error(LogTerrainEditor, "\"{Title}\" failed and was undone: {Error}",
+                       RampApplyTitle, ErrorCodeName(applied.Error()));
+        }
+
         transaction.Cancel();
         return;
     }

@@ -82,15 +82,6 @@ Result<void> ReadTerrainLayerSoftness(const TerrainWorldEdit& edit, const Guid& 
     const TerrainVertexRect vertices{rect.min, IntVec2(rect.max.x - 1, rect.max.y - 1)};
     Array<uint8> weights(TerrainAllocator());
     for (const AssetId& layer : layers) {
-        auto found = hardness.FindHardness(layer);
-        if (!found) {
-            return Result<void>::Failure(found.Error());
-        }
-
-        if (!(found.Value() > 0.0f)) {
-            continue;
-        }
-
         // 어느 component에도 없는 정점은 읽기가 바꾸지 않는다.
         weights.Clear();
         if (auto resized = weights.TryResize(count); !resized) {
@@ -101,6 +92,21 @@ Result<void> ReadTerrainLayerSoftness(const TerrainWorldEdit& edit, const Guid& 
                              : edit.Data().ReadWeights(layerGuid, layer, vertices, weights.View());
         if (!read) {
             return Result<void>::Failure(read.Error());
+        }
+
+        // 붓 아래에 없는 layer는 묻지 않는다. 그 layer info를 읽지 못해도 침식할 수 있다.
+        bool isPainted = false;
+        for (const uint8 weight : weights) {
+            isPainted = isPainted || weight != 0;
+        }
+
+        if (!isPainted) {
+            continue;
+        }
+
+        auto found = hardness.FindHardness(layer);
+        if (!found) {
+            return Result<void>::Failure(found.Error());
         }
 
         for (usize index = 0; index < count; ++index) {

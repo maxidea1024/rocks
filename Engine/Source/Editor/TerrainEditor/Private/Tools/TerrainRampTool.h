@@ -6,8 +6,10 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
+#include <Core/Delegate.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Move.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <EditorViewport/EditorViewportGizmo.h>
@@ -50,6 +52,11 @@ public:
 
     TerrainRampTool(const TerrainRampTool&) = delete;
     TerrainRampTool& operator=(const TerrainRampTool&) = delete;
+
+    // gizmo가 점을 옮기거나 되돌렸을 때 부를 콜백이다. 누름의 끌기는 부른 쪽이 안다.
+    void SetOnGizmoMoved(Delegate<void()>&& callback) noexcept {
+        onGizmoMoved_ = Move(callback);
+    }
 
     // 놓은 점들이다(정점 좌표와 로컬 높이).
     Span<const Vec3d> Points() const noexcept {
@@ -130,6 +137,7 @@ private:
     // 끌기를 시작하기 전의 점들이다.
     State start_;
     DragKind drag_ = DragKind::None;
+    Delegate<void()> onGizmoMoved_;
     Vec2d pressPixel_{};
     // 누른 뒤 DragPixels보다 움직였다.
     bool hasMoved_ = false;

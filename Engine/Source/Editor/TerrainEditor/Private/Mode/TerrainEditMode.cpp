@@ -137,6 +137,9 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
     }
 
     ramp_ = Move(ramp.Value());
+    // 단추와 다른 viewport가 옮긴 점을 따라온다.
+    ramp_->SetOnGizmoMoved(
+        Delegate<void()>::CreateLambda([this]() noexcept { modes_.RequestUpdate(); }));
     auto stroke = UniquePtr<TerrainToolStroke>::TryMake(allocator_, *target_);
     if (!stroke) {
         return Result<void>::Failure(stroke.Error());

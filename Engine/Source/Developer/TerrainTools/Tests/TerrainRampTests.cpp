@@ -114,6 +114,27 @@ TEST(Terrain_RampClampsHeights) {
     CHECK(grid.At(10, 8) == 65535);
 }
 
+// 가장자리 위의 정점은 반올림에 상관없이 양쪽이 같다. 곱과 나눗셈의 순서에 따라 거리가 반폭보다
+// 조금 커지는 길이들이다.
+TEST(Terrain_RampKeepsEdgeRows) {
+    const uint16 outside = SculptEmptyGrid().At(5, 8);
+    for (const double length : {91.0, 93.0, 99.0, 105.0, 117.0}) {
+        TerrainHeightGrid grid = SculptEmptyGrid();
+        const TerrainRamp ramp =
+            MakeRamp(Vec2d(0.0, 8.0), 40000.0, Vec2d(length, 8.0), 40000.0, 3.0, 0.0);
+        ramp.Apply(grid);
+        for (int32 x = 0; x < grid.bounds.max.x; ++x) {
+            CHECK(grid.At(x, 5) == 40000);
+            CHECK(grid.At(x, 11) == 40000);
+            CHECK(grid.At(x, 4) == outside);
+            CHECK(grid.At(x, 12) == outside);
+        }
+
+        const IntRect bounds = ramp.Bounds(IntRect(IntVec2(0, 0), IntVec2(200, 200)));
+        CHECK(bounds.min.y == 5 && bounds.max.y == 12);
+    }
+}
+
 TEST(Terrain_RampBounds) {
     const IntRect extent(IntVec2(0, 0), IntVec2(15, 15));
     const TerrainRamp ramp =

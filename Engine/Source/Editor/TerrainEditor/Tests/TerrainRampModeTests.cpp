@@ -9,6 +9,7 @@
 #include <Core/Math/Transform.h>
 #include <Core/Optional.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorBackend/Transactions/TransactionScope.h>
 #include <EditorFramework/Rendering/SceneViewElements.h>
 #include <EditorViewport/EditorViewportGizmo.h>
 #include <EditorViewport/EditorViewportGizmoDrag.h>
@@ -259,13 +260,19 @@ TEST(TerrainRampMode_Gizmo) {
     const Vec3d start = ramp.Points()[1];
     const EditorViewportGizmoDelta delta{.translation = Vec3d(100.0, 200.0, 300.0)};
     CHECK(!ramp.Apply(delta));
+    // 옮길 때와 되돌릴 때 패널과 다른 viewport에 알린다.
+    scene.updates.updates = 0;
+    ramp.Cancel();
+    CHECK(scene.updates.updates == 0);
     REQUIRE(ramp.Begin(EditorViewportGizmoPart::TranslateX, {}));
     CHECK(!ramp.Begin(EditorViewportGizmoPart::TranslateX, {}));
     CHECK(ramp.Apply(delta) && ramp.Apply(delta));
+    CHECK(scene.updates.updates == 2);
     CHECK(IsRampSame(ramp.Points()[1], start + Vec3d(1.0, 2.0, 3.0)));
     CHECK(IsRampSame(ramp.Points()[0], scene.Surface(RampTestFrom)));
     ramp.Cancel();
     CHECK(IsRampSame(ramp.Points()[1], start) && !ramp.IsDragging());
+    CHECK(scene.updates.updates == 3);
 
     REQUIRE(ramp.Begin(EditorViewportGizmoPart::TranslateX, {}));
     CHECK(ramp.Apply(delta));
@@ -426,6 +433,27 @@ TEST(TerrainRampMode_ApplyRefusals) {
     CHECK(!scene.Key(RampTestEnter) && !scene.Key(RampTestEnd));
     CHECK(scene.Mode()->GizmoTarget() == nullptr);
     CHECK(scene.Level().UndoCount() == undo);
+}
+
+// 다른 편집이 열려 있으면 경고 한 줄만 남기고 바꾸지 않는다. 되돌린 것이 없으므로 오류는 없다.
+TEST(TerrainRampMode_ApplyWhileBusy) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    RampScene scene(env);
+    REQUIRE(scene.StartRamp(env));
+    scene.PlaceBoth();
+    const usize undo = scene.Level().UndoCount();
+    {
+        editor::TransactionScope other(scene.Level(), "Other");
+        REQUIRE(other.IsOpen());
+        CHECK(scene.Key(RampTestEnter));
+        CHECK(scene.tools.setup.EditorWarnings() == 1);
+        CHECK(scene.tools.setup.EditorErrors() == 0);
+    }
+
+    CHECK(scene.Level().UndoCount() == undo);
+    CHECK(scene.Key(RampTestEnter));
+    CHECK(scene.Level().UndoCount() == undo + 1);
 }
 
 // 도구에 들어오거나 지형이 바뀌면 점이 없다.
