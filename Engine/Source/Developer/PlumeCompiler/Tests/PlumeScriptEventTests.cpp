@@ -13,6 +13,8 @@ namespace rocks::plume_compiler_test::script_event_test {
 namespace {
 
 constexpr usize EventRows = 4;
+// 이미터 단계 컴파일에 주는 이미터 이름이다(이미터 단계는 이름이 있어야 한다).
+constexpr StringView EventEmitterName = "Fountain";
 constexpr float EventValue = 2.5f;
 constexpr int32 EventCount = 3;
 constexpr float EventReadValue = 7.0f;
@@ -245,6 +247,7 @@ TEST(PlumeCompiler_ScriptEventWriteErrors) {
     {
         // 이미터 단계 쓰기도 InvalidEventUse다(인스턴스 데이터셋 — 입자 생성·갱신만 쓴다).
         ScriptDoc doc(env);
+        doc.emitterName = EventEmitterName;
         const EventWriteGraph graph = EventWriteChain(doc, PlumeScriptRole::EmitterUpdate);
         const PlumeCompiledScript compiled =
             doc.Compile(graph.output, PlumeScriptRole::EmitterUpdate);
@@ -290,10 +293,11 @@ TEST(PlumeCompiler_ScriptEventWriteErrors) {
     }
 
     {
-        // static payload는 데이터셋 열이 될 수 없다(UnsupportedType).
+        // static payload는 데이터셋 열이 될 수 없다(UnsupportedType — static이 될 수 있는 int로
+        // 핀은 만들어진다. static float는 핀부터 만들 수 없다).
         ScriptDoc doc(env);
         const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
-        const Guid write = doc.Event(PlumeNodeKind::WriteEvent, "Hit", {{"Value", "float", true}});
+        const Guid write = doc.Event(PlumeNodeKind::WriteEvent, "Hit", {{"Value", "int", true}});
         const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
         doc.Connect(map, "Output", write, "Source");
         doc.Connect(write, "Dest", output, "Source");
@@ -301,6 +305,10 @@ TEST(PlumeCompiler_ScriptEventWriteErrors) {
         CHECK(!compiled.succeeded);
         CHECK(compiled.messages.Size() == 1);
         CHECK(CountMessages(compiled, PlumeCompileMessageCode::UnsupportedType) == 1);
+        if (compiled.messages.Size() != 1 ||
+            compiled.messages[0].code != PlumeCompileMessageCode::UnsupportedType) {
+            PrintCompileMessages(compiled.messages);
+        }
     }
 
     {
@@ -484,17 +492,16 @@ PlumeCompiledScript EventPayloadCompile(ScriptEnv& env, PlumeNodeKind kind,
 // 메시지가 하나 이상이고 모두 code·node인지다(핀 수집과 속성 검사가 함께 알릴 수 있다).
 bool EventAllMessages(const PlumeCompiledScript& compiled, PlumeCompileMessageCode code,
                       Guid node) noexcept {
-    if (compiled.succeeded || compiled.messages.IsEmpty()) {
-        return false;
-    }
-
+    bool all = !compiled.succeeded && !compiled.messages.IsEmpty();
     for (const PlumeCompileMessage& message : compiled.messages) {
-        if (message.code != code || !(message.node == node)) {
-            return false;
-        }
+        all = all && message.code == code && message.node == node;
     }
 
-    return true;
+    if (!all) {
+        PrintCompileMessages(compiled.messages);
+    }
+
+    return all;
 }
 
 } // namespace

@@ -96,9 +96,13 @@ struct PlumeScriptCompileRequest {
     // - eventSpawn: 처리기 mode가 SpawnedParticles다(끝에 쓰는 Previous 열마다 Previous.X = X).
     // - updateInitialValues: eventSpawn이면 끝에 모든 Initial 열을 Initial.X = X로 덮어쓴다.
     // - eventName: 처리기 sourceEventName이다(Plume.ReadEvent의 eventType과 다르면 EventNotFound).
+    // - eventSourceDisabled: 처리기 원천 이미터가 비활성이다(결과 형식 원천 slot -1 — 런타임 이벤트
+    //   수 0이라 처리기가 돌지 않는다). ReadEvent는 이름 검사 없이 payload를 0 상수로 내고 이벤트
+    //   데이터셋을 선언하지 않는다(08.21.2절 — 데이터셋 2개면 런타임이 결함으로 거절한다).
     bool eventSpawn = false;
     bool updateInitialValues = true;
     Name eventName;
+    bool eventSourceDisabled = false;
     // 참(편집기)이면 즉시 상수는 uniform이고, 거짓(쿠킹)이면 rapidIterationValues로 굽는다
     // (이름·타입이 같은 값, 없으면 기본값, 없으면 0).
     bool rapidIteration = true;

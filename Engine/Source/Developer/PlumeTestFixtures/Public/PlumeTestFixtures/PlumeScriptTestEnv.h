@@ -37,6 +37,7 @@
 #include <PlumeSchema/PlumeSchemaModule.h>
 #include <PlumeSchema/PlumeSelectNodeProperties.generated.h>
 #include <PlumeSchema/PlumeStaticSwitchNodeProperties.generated.h>
+#include <stdio.h>
 
 // PU4b 그래프 앞단 시험 환경이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.6절). Plume
 // schema를 등록한 등록표, 주 그래프 하나인 단계 문서 조립 도움 함수(노드·간선·핀 값·비활성), 컴파일
@@ -372,11 +373,26 @@ inline uint32 CountMessages(const PlumeCompiledScript& compiled,
     return count;
 }
 
-// 메시지가 code 하나뿐이고 subject가 같은지다.
+// 메시지마다 code와 subject를 stderr에 찍는다(시험이 기대와 다를 때 원인 진단용).
+template <class Messages>
+void PrintCompileMessages(const Messages& messages) noexcept {
+    for (const PlumeCompileMessage& message : messages) {
+        const StringView subject = message.subject.View();
+        fprintf(stderr, "  message code %u \"%.*s\"\n", static_cast<uint32>(message.code),
+                static_cast<int>(subject.ByteCount()), subject.Data());
+    }
+}
+
+// 메시지가 code 하나뿐이고 subject가 같은지다(아니면 메시지를 찍는다).
 inline bool OnlyMessage(const PlumeCompiledScript& compiled, PlumeCompileMessageCode code,
                         StringView subject) noexcept {
-    return compiled.messages.Size() == 1 && compiled.messages[0].code == code &&
-           compiled.messages[0].subject.View() == subject && !compiled.succeeded;
+    const bool only = compiled.messages.Size() == 1 && compiled.messages[0].code == code &&
+                      compiled.messages[0].subject.View() == subject && !compiled.succeeded;
+    if (!only) {
+        PrintCompileMessages(compiled.messages);
+    }
+
+    return only;
 }
 
 // 메시지가 Warning code 하나뿐이고 subject가 같으며 컴파일은 성공했는지다.

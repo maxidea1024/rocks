@@ -126,6 +126,13 @@ bool PlumeScriptTranslator::EventLayout(Span<const PlumeScriptAttribute> variabl
 }
 
 bool PlumeScriptTranslator::LowerWriteEvent(uint32 node) noexcept {
+    // 핀을 모으지 못했으면(payload 핀 목록이 속성과 어긋남 — Pins가 InvalidNodeProperties를 알렸다)
+    // 입력을 요구하지 못했으므로 맵도 읽지 않는다(읽으면 낮추지 않은 노드라 GraphCycle이 덧붙는다).
+    if (Pins(node).IsEmpty()) {
+        AddOutput(node, destPin_, ErrorValue());
+        return true;
+    }
+
     if (!RequireInputs(node)) {
         return false;
     }
@@ -268,6 +275,18 @@ void PlumeScriptTranslator::CommitEvents() noexcept {
 }
 
 bool PlumeScriptTranslator::LowerReadEvent(uint32 node) noexcept {
+    // 핀을 모으지 못했으면(payload 핀 목록이 속성과 어긋남 — Pins가 InvalidNodeProperties를 알렸다)
+    // 입력을 요구하지 못했으므로 맵도 읽지 않는다(읽으면 낮추지 않은 노드라 GraphCycle이 덧붙는다).
+    // 처리기의 첫 ReadEvent 자리는 차지한다.
+    if (Pins(node).IsEmpty()) {
+        if (event_ && readEventNode_ == FrontNone) {
+            readEventNode_ = node;
+        }
+
+        AddOutput(node, destPin_, ErrorValue());
+        return true;
+    }
+
     if (!RequireInputs(node)) {
         return false;
     }
@@ -279,6 +298,7 @@ bool PlumeScriptTranslator::LowerReadEvent(uint32 node) noexcept {
     String eventType(allocator_);
     Array<PlumeScriptAttribute> variables(allocator_);
     bool produced = false;
+    bool disabledSource = false;
     // 처리기의 첫 ReadEvent는 속성이 틀려도 그 자리를 차지한다(두 번째 노드는 늘
     // DuplicateEventRead).
     const bool first = event_ && readEventNode_ == FrontNone;
@@ -293,6 +313,11 @@ bool PlumeScriptTranslator::LowerReadEvent(uint32 node) noexcept {
             // 처리기는 ReadEvent 노드 하나만 가진다(UE "Only one Event Read node per Event
             // handler" — 다른 이벤트를 읽는 노드도 막는다, PUD155).
             Report(PlumeCompileMessageCode::DuplicateEventRead, id, Name(), eventType.View());
+        } else if (request_.eventSourceDisabled) {
+            // 비활성 원천: 이름·layout 검사를 건너뛴다(시스템 합성이 EventSourceDisabled Warning을
+            // 낸다 — 08.21.2절).
+            readEventNode_ = node;
+            disabledSource = true;
         } else if (eventType.View() != NameText(request_.eventName, lease)) {
             readEventNode_ = node;
             Report(PlumeCompileMessageCode::EventNotFound, id, Name(), eventType.View());
@@ -300,6 +325,16 @@ bool PlumeScriptTranslator::LowerReadEvent(uint32 node) noexcept {
             readEventNode_ = node;
             produced = true;
         }
+    }
+
+    // 비활성 원천의 처리기는 돌지 않는다(이벤트 수 0). payload는 0 상수이고 데이터셋은 없다.
+    if (disabledSource) {
+        for (const PlumeScriptAttribute& variable : variables) {
+            AddOutput(node, variable.name,
+                      ZeroValue(PlumePinTypeRef{variable.type, false}, id, variable.name));
+        }
+
+        return true;
     }
 
     PlumeDataSetLayout layout;

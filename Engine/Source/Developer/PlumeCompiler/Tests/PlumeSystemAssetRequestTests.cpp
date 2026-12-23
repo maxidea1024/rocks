@@ -538,12 +538,14 @@ TEST(PlumeCompiler_SystemAssetRequestEventHandlers) {
     CHECK(emitter.emitterDependencies[0] == AssetRequestGuid(AssetRequestDependency));
     CHECK(emitter.emitterDependencies.Data() == version->emitterDependencies.View().Data());
 
-    // 만든 요청을 컴파일하면 꺼진 출력의 처리기만 OutputNodeMissing이다.
+    // 만든 요청을 컴파일하면 꺼진 출력의 처리기가 OutputNodeMissing, 이 시스템에 없는 의존
+    // 이미터(AssetRequestDependency)가 EmitterNotFound다(요청 검사 — 08.21.2절).
     auto compiled = CompilePlumeSystem(request);
     REQUIRE(static_cast<bool>(compiled));
     CHECK(!compiled.Value().succeeded);
     CHECK(SystemCount(compiled.Value(), PlumeCompileMessageCode::OutputNodeMissing) == 1);
-    CHECK(compiled.Value().messages.Size() == 1);
+    CHECK(SystemCount(compiled.Value(), PlumeCompileMessageCode::EmitterNotFound) == 1);
+    CHECK(compiled.Value().messages.Size() == 2);
 }
 
 TEST(PlumeCompiler_SystemAssetRequestBadValues) {

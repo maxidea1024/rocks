@@ -883,6 +883,9 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
                 stage.eventSpawn = handler->mode == PlumeScriptExecutionMode::SpawnedParticles;
                 stage.updateInitialValues = handler->updateInitialValues;
                 stage.eventName = handler->sourceEventName;
+                // 없는 원천은 요청 검사가 막았다 — 음수는 비활성 원천이다(결과 원천 slot -1).
+                stage.eventSourceDisabled =
+                    detail::PlumeEventSourceSlot(request, index, *handler) < 0;
             }
 
             return stage;

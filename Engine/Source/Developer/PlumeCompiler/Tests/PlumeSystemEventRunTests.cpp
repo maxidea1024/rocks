@@ -455,6 +455,19 @@ struct RunPair {
         }
     }
 
+    // 실행 중 User.AState를 바꾼다(enum 매개변수라 SetInt가 아니라 형식 있는 SetValue —
+    // KillUserState).
+    static Result<void> SetState(RunSystem& run, int32 state) noexcept {
+        auto type = PlumeTypeRegistry::Find(PlumeExecutionStateTypeName);
+        if (!type) {
+            return Result<void>::Failure(type.Error());
+        }
+
+        return run.instance->Users().SetValue(
+            RunStateUser, type.Value(),
+            Span<const uint8>(reinterpret_cast<const uint8*>(&state), sizeof(state)));
+    }
+
     // config의 User 매개변수는 이 쌍의 것으로 바꾼다(KillUserState).
     RunSystem Build(ScriptEnv& env, uint32 chunkRows = 0, RunConfig config = {}) noexcept {
         emitters[RunSourceSlot] = source.Entry(RunSourceSlot, "A");
@@ -844,7 +857,7 @@ TEST(PlumeCompiler_EventRunInactiveClear) {
         CHECK(RunPair::TickMade(run, sourceBefore) == sourceBefore * RunSpawnNumber);
     }
 
-    REQUIRE(static_cast<bool>(run.instance->Users().SetInt(RunStateUser, RunStateInactiveClear)));
+    REQUIRE(static_cast<bool>(RunPair::SetState(run, RunStateInactiveClear)));
     for (usize frame = RunWarmFrames; frame < RunFrames; ++frame) {
         int32 sourceBefore = 0;
         CHECK(RunPair::TickMade(run, sourceBefore) == 0);
@@ -865,7 +878,7 @@ TEST(PlumeCompiler_EventRunKilledSourceStops) {
         CHECK(RunPair::TickMade(run, sourceBefore) == sourceBefore * RunSpawnNumber);
     }
 
-    REQUIRE(static_cast<bool>(run.instance->Users().SetInt(RunStateUser, RunStateInactive)));
+    REQUIRE(static_cast<bool>(RunPair::SetState(run, RunStateInactive)));
     int32 sourceBefore = 0;
     CHECK(RunPair::TickMade(run, sourceBefore) == RunSourceSpawn * RunSpawnNumber);
     CHECK(sourceBefore == RunSourceSpawn);
