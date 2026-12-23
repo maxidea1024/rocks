@@ -4,6 +4,7 @@
 #include <Animation/ClipSource.h>
 #include <Animation/Composition/AnimationCompositionValidation.h>
 #include <Animation/Skeleton.generated.h>
+#include <CurveAssets/FloatCurveAsset.generated.h>
 #include <Object/ObjectRegistry.h>
 
 // 애니메이션 컴포지션 검증이다(Docs/Design/AnimationComposition 4.3절).
@@ -50,6 +51,31 @@ Result<void> Failed(AnimationCompositionDiagnostic* failure, ErrorCode error) no
     return Fail(failure, AssetDiagnosticCode::None, error, Issue::None);
 }
 
+// 가산 클립의 기준 클립이 같은 스켈레톤을 쓰는지 본다. index는 가산 클립 번호다. 기준 클립이 비어
+// 있으면 평가가 유효하지 않다고 알리므로 막지 않는다.
+Result<void> CheckBaseClip(ObjectRegistry& registry, const ObjectAccessContext& access,
+                           const AnimationComposition& composition, const AnimationClip& clip,
+                           uint32 index, AnimationCompositionDiagnostic* failure) noexcept {
+    const ObjectHandle base = AnimationClipBaseClip(clip);
+    if (base.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    auto borrowed = registry.Resolve<AnimationClip>(access, base);
+    if (!borrowed) {
+        return Missing(failure, borrowed.Error(), Issue::BaseClip, index);
+    }
+
+    auto value = borrowed.Value().Get();
+    if (!value) {
+        return Missing(failure, value.Error(), Issue::BaseClip, index);
+    }
+
+    return value.Value()->skeleton.Handle() == composition.skeleton.Handle()
+               ? Result<void>::Success()
+               : Invalid(failure, Issue::BaseClip, index);
+}
+
 Result<void> CollectClips(ObjectRegistry& registry, const ObjectAccessContext& access,
                           const AnimationComposition& composition, Array<ClipFacts>& facts,
                           AnimationCompositionDiagnostic* failure) noexcept {
@@ -81,6 +107,11 @@ Result<void> CollectClips(ObjectRegistry& registry, const ObjectAccessContext& a
         const AnimationClip& clip = *value.Value();
         if (clip.skeleton.Handle() != composition.skeleton.Handle()) {
             return Invalid(failure, Issue::ClipSkeleton, index);
+        }
+
+        if (auto checked = CheckBaseClip(registry, access, composition, clip, index, failure);
+            !checked) {
+            return checked;
         }
 
         ClipFacts fact;
@@ -233,7 +264,8 @@ Result<void> FailFromClip(AnimationCompositionDiagnostic* failure, Issue issue,
                       clip.index, clip.related, clip.issue);
 }
 
-Result<void> CheckBlend(const AnimationCompositionBlend& blend, uint32 index,
+Result<void> CheckBlend(ObjectRegistry& registry, const ObjectAccessContext& access,
+                        const AnimationCompositionBlend& blend, uint32 index,
                         AnimationCompositionDiagnostic* failure) noexcept {
     if (!math::IsFinite(blend.time) || blend.time < 0.0f) {
         return Invalid(failure, Issue::BlendTime, index);
@@ -243,11 +275,27 @@ Result<void> CheckBlend(const AnimationCompositionBlend& blend, uint32 index,
         return Invalid(failure, Issue::BlendEasingRange, index);
     }
 
-    if (blend.easing == BlendEasing::Custom && blend.customCurve.Handle().IsNull()) {
+    if (blend.easing != BlendEasing::Custom) {
+        return Result<void>::Success();
+    }
+
+    if (blend.customCurve.Handle().IsNull()) {
         return Invalid(failure, Issue::BlendCurve, index);
     }
 
-    return Result<void>::Success();
+    auto borrowed = registry.Resolve<FloatCurveAsset>(access, blend.customCurve.Handle());
+    if (!borrowed) {
+        return Missing(failure, borrowed.Error(), Issue::BlendCurve, index);
+    }
+
+    auto value = borrowed.Value().Get();
+    if (!value) {
+        return Missing(failure, value.Error(), Issue::BlendCurve, index);
+    }
+
+    // 곡선은 첫 키부터 마지막 키까지를 읽으므로 키가 없으면 값을 정할 수 없다.
+    return value.Value()->curve.Keys().IsEmpty() ? Invalid(failure, Issue::BlendCurve, index)
+                                                 : Result<void>::Success();
 }
 
 } // namespace animation_composition_validation
@@ -329,11 +377,11 @@ Result<void> ValidateAnimationComposition(ObjectRegistry& registry,
     }
 
     // 4. 블렌드와 배율.
-    if (auto checked = CheckBlend(composition.blendIn, 0, failure); !checked) {
+    if (auto checked = CheckBlend(registry, access, composition.blendIn, 0, failure); !checked) {
         return checked;
     }
 
-    if (auto checked = CheckBlend(composition.blendOut, 1, failure); !checked) {
+    if (auto checked = CheckBlend(registry, access, composition.blendOut, 1, failure); !checked) {
         return checked;
     }
 
@@ -360,6 +408,10 @@ const char* AnimationCompositionIssueName(AnimationCompositionIssue issue) noexc
         return "DuplicateClip";
     case AnimationCompositionIssue::ClipSkeleton:
         return "ClipSkeleton";
+    case AnimationCompositionIssue::BaseClip:
+        return "BaseClip";
+    case AnimationCompositionIssue::ClipPlayback:
+        return "ClipPlayback";
     case AnimationCompositionIssue::NoSlotTracks:
         return "NoSlotTracks";
     case AnimationCompositionIssue::UnknownSlot:

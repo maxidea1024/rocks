@@ -142,8 +142,8 @@ TEST(AnimationCompositionCook_Failures) {
     CHECK(missing.failure.code == AssetDiagnosticCode::MissingDependency);
 }
 
-// Build 의존: 스켈레톤과 두 클립이다. 커브 에셋은 내용이 검증에 들지 않아 넣지 않는다. 비어 있는
-// 클립은 건너뛴다(만들다 만 에셋도 저장해야 한다). 클립의 의존은 그대로 스켈레톤뿐이다.
+// Build 의존: 스켈레톤, 두 클립, 가산 클립의 기준 클립, Custom 블렌드 커브다. 비어 있는 클립과
+// 커브는 건너뛴다(만들다 만 에셋도 저장해야 한다). 클립의 의존은 그대로 스켈레톤뿐이다.
 TEST(AnimationCompositionCook_BuildDependencies) {
     CookFixture fixture;
     REQUIRE(fixture.ready);
@@ -159,10 +159,29 @@ TEST(AnimationCompositionCook_BuildDependencies) {
     AssetDependencySink full(fixture.env.allocator);
     REQUIRE(
         table.CollectBuildDependencies(registry, access, scene.composition.object, type, id, full));
-    REQUIRE(full.Dependencies().Size() == 3);
+    REQUIRE(full.Dependencies().Size() == 4);
     CHECK(full.Dependencies()[0].asset == asset_test::FixedId(SkeletonPackageId) &&
           full.Dependencies()[1].asset == asset_test::FixedId(SwingPackageId) &&
-          full.Dependencies()[2].asset == asset_test::FixedId(RecoverPackageId));
+          full.Dependencies()[2].asset == asset_test::FixedId(RecoverPackageId) &&
+          full.Dependencies()[3].asset == asset_test::FixedId(CurvePackageId));
+
+    // 가산 클립이면 기준 클립도 의존이고, Custom이 아닌 블렌드의 커브는 의존이 아니다.
+    SceneAsset base;
+    REQUIRE(scene.CreateClip(BasePackageId, 30, 1.0f, base));
+    REQUIRE(scene.MakeAdditive(scene.swing, AdditiveBasePose::Scaled, base.object));
+    scene.Value()->blendOut.easing = BlendEasing::Linear;
+    AssetDependencySink additive(fixture.env.allocator);
+    REQUIRE(table.CollectBuildDependencies(registry, access, scene.composition.object, type, id,
+                                           additive));
+    REQUIRE(additive.Dependencies().Size() == 4);
+    CHECK(additive.Dependencies()[1].asset == asset_test::FixedId(SwingPackageId) &&
+          additive.Dependencies()[2].asset == asset_test::FixedId(RecoverPackageId) &&
+          additive.Dependencies()[3].asset == asset_test::FixedId(BasePackageId));
+    REQUIRE(scene.MakeAdditive(scene.swing, AdditiveBasePose::RefPose, base.object));
+    AssetDependencySink referencePose(fixture.env.allocator);
+    REQUIRE(table.CollectBuildDependencies(registry, access, scene.composition.object, type, id,
+                                           referencePose));
+    CHECK(referencePose.Dependencies().Size() == 3);
 
     REQUIRE(asset_test::WithBorrow<AnimationComposition>(
         registry, scene.composition.object, [&](AnimationComposition& value) noexcept {

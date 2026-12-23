@@ -1,0 +1,370 @@
+#include <Animation/Tests/CompositionTestSupport.h>
+#include <AnimationRuntime/AdditiveEvaluation.h>
+#include <AnimationRuntime/Composition/AnimationCompositionBinding.h>
+#include <AnimationRuntime/Composition/AnimationCompositionData.h>
+#include <AnimationRuntime/Composition/AnimationCompositionTimeline.h>
+#include <AnimationRuntime/PoseSkeleton.h>
+#include <AssetRuntime/MemoryBulkSource.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <TestSupport/NFailAllocator.h>
+#include <TestSupport/Test.h>
+
+// ACM2b 시험이다(Docs/Design/AnimationComposition 4.5, 11.2절): 쿠킹 패키지에서 재생 자료 만들기,
+// 가산 기준 클립, 메시 연결.
+namespace rocks::test {
+namespace composition_data_tests_file {
+
+using namespace rocks::composition_test;
+
+// 시험 클립의 트랙이 묶인 스켈레톤 본(head)이다.
+constexpr uint16 AnimatedBone = 3;
+// AnimationCompositionData::clips의 번호다. Base는 가산 시험에서 뒤에 붙는 기준 클립이다.
+constexpr uint32 Swing = 0;
+constexpr uint32 Recover = 1;
+constexpr uint32 Base = 2;
+// 길이를 허용 오차 안에서 넘는 초과(초)다.
+constexpr float SmallExcess = 0.00005f;
+constexpr usize MaxAssets = 6;
+
+// 에디터 Registry의 컴포지션 장면을 쿠킹 패키지로 쓰고 다른 Registry에 로드한다. 로드하기 전에
+// 장면을 고칠 수 있다.
+struct DataFixture {
+    DataFixture() noexcept
+        : registered(env.Ready() && RegisterAnimationTypes(env.modules).IsOk()),
+          scene(env, *env.source), bulk(env.allocator) {
+        ready = registered && scene.ready && scene.CreateClip(BasePackageId, 30, 1.0f, base) &&
+                StorePlayback(scene.swing, 31, 1.0f) && StorePlayback(scene.recover, 16, 2.0f) &&
+                StorePlayback(base, 31, 3.0f);
+    }
+
+    // 본 하나를 (marker, 0, 0)에 두는 30 fps 재생 데이터를 clip에 넣는다.
+    bool StorePlayback(const SceneAsset& clip, uint32 samples, float marker) noexcept {
+        ClipPlayback playback(env.allocator);
+        playback.sampleRate = Rate(30);
+        playback.sampleCount = samples;
+        ClipPlaybackTrack track(env.allocator);
+        return track.translation.TryPushBack(Vec3(marker, 0.0f, 0.0f)) &&
+               track.rotation.TryPushBack(Quat::Identity()) &&
+               track.scale.TryPushBack(Vec3::One()) &&
+               playback.trackToBone.TryPushBack(AnimatedBone) &&
+               playback.tracks.TryPushBack(Move(track)) &&
+               StoreClipPlayback(playback, bulk, scene.Clip(clip)->playback).IsOk();
+    }
+
+    // swing은 base의 0번 프레임을, recover는 swing을 기준으로 삼는 가산 클립으로 바꾼다.
+    bool MakeClipsAdditive() noexcept {
+        return scene.MakeAdditive(scene.swing, AdditiveBasePose::Frame, base.object) &&
+               scene.MakeAdditive(scene.recover, AdditiveBasePose::Scaled, scene.swing.object);
+    }
+
+    bool Load() noexcept {
+        const SceneAsset assets[MaxAssets] = {scene.skeleton, base,        scene.swing,
+                                              scene.recover,  scene.curve, scene.composition};
+        PackageWriteOptions options = asset_test::CookedOptions();
+        options.bulkSource = &bulk;
+        Array<uint8> files[MaxAssets] = {Array<uint8>(env.allocator), Array<uint8>(env.allocator),
+                                         Array<uint8>(env.allocator), Array<uint8>(env.allocator),
+                                         Array<uint8>(env.allocator), Array<uint8>(env.allocator)};
+        for (usize at = 0; at < MaxAssets; ++at) {
+            files[at] = asset_test::Write(env.allocator, *env.source, assets[at].package, options);
+            if (files[at].IsEmpty()) {
+                return false;
+            }
+        }
+
+        ObjectHandle handles[MaxAssets];
+        ObjectRegistry& target = *env.target;
+        if (!asset_test::LoadAll(env, target, files, PackageKind::Cooked, nullptr, roots,
+                                 handles)) {
+            return false;
+        }
+
+        auto skeleton = target.FindObject(target.OwnerAccess(), handles[0], StringView());
+        auto composition =
+            target.FindObject(target.OwnerAccess(), handles[MaxAssets - 1], StringView());
+        if (!skeleton || !composition) {
+            return false;
+        }
+
+        loadedSkeleton = asset_test::Pointer<Skeleton>(target, skeleton.Value());
+        loaded = asset_test::Pointer<AnimationComposition>(target, composition.Value());
+        return loadedSkeleton != nullptr && loaded != nullptr;
+    }
+
+    Result<void> Read(AnimationCompositionData& out,
+                      AnimationCompositionDiagnostic* failure = nullptr) noexcept {
+        return ReadAnimationCompositionData(*env.target, env.target->OwnerAccess(), *loaded, out,
+                                            failure);
+    }
+
+    asset_test::AssetEnv env;
+    bool registered = false;
+    CompositionScene scene;
+    MemoryBulkSource bulk;
+    SceneAsset base;
+    RootRef<Object> roots[MaxAssets];
+    const Skeleton* loadedSkeleton = nullptr;
+    const AnimationComposition* loaded = nullptr;
+    bool ready = false;
+};
+
+// 트랙이 하나인 클립이 marker로 만든 것인지다.
+bool HasMarker(const AnimationCompositionClip& clip, float marker) noexcept {
+    return clip.data.playback.tracks.Size() == 1 &&
+           clip.data.playback.tracks[0].translation[0].x == marker;
+}
+
+bool SameSegment(const AnimationCompositionPlacedSegment& segment, uint32 clip, double rate,
+                 uint32 loops, double start, double length) noexcept {
+    return segment.clip == clip && segment.rate == rate && segment.loopCount == loops &&
+           segment.start == start && segment.length == length;
+}
+
+// 메시 본이 스켈레톤과 같은 연결을 만든다.
+bool BuildBones(DataFixture& fixture, PoseSkeleton& out) noexcept {
+    Allocator& allocator = fixture.env.allocator;
+    SkeletalMesh mesh(allocator);
+    PoseSkeletonReport report(allocator);
+    return BuildHierarchy(fixture.env.names, HumanBones, mesh.bones) &&
+           BuildPoseSkeleton(mesh, *fixture.loadedSkeleton, out, report).IsOk();
+}
+
+TEST(CompositionData_Read) {
+    DataFixture fixture;
+    REQUIRE(fixture.ready && fixture.Load());
+    AnimationCompositionData data(fixture.env.allocator);
+    AnimationCompositionDiagnostic failure;
+    REQUIRE(fixture.Read(data, &failure));
+
+    CHECK(data.skeleton == asset_test::FixedId(SkeletonPackageId));
+    CHECK(data.slotGroup == fixture.scene.N("DefaultGroup"));
+    REQUIRE(data.clips.Size() == 2);
+    CHECK(HasMarker(data.clips[Swing], 1.0f) && HasMarker(data.clips[Recover], 2.0f));
+    CHECK(data.clips[Swing].data.playLength == 1.0f && data.clips[Recover].data.playLength == 0.5f);
+    CHECK(data.clips[Recover].data.rateScale == 2.0f);
+    CHECK(data.clips[Swing].data.skeleton == data.skeleton);
+    CHECK(data.clips[Swing].baseClip == AnimationCompositionNoClip);
+
+    REQUIRE(data.tracks.Size() == 2);
+    const AnimationCompositionTrack& first = data.tracks[0];
+    const AnimationCompositionTrack& second = data.tracks[1];
+    CHECK(first.slot == fixture.scene.N("DefaultSlot") && first.length == 1.5);
+    REQUIRE(first.segments.Size() == 2);
+    CHECK(SameSegment(first.segments[0], Swing, 1.0, 1, 0.0, 1.0));
+    // 클립 배율 2 × 재생 배율 −1이다.
+    CHECK(SameSegment(first.segments[1], Recover, -2.0, 2, 1.0, 0.5));
+    CHECK(second.slot == fixture.scene.N("UpperBody") && second.length == 1.0);
+    REQUIRE(second.segments.Size() == 1);
+    CHECK(SameSegment(second.segments[0], Swing, 0.5, 1, 0.0, 1.0));
+    CHECK(second.segments[0].clipStartTime == 0.25f && second.segments[0].clipEndTime == 0.75f);
+    CHECK(data.length == CompositionLength && !data.hasRootMotion);
+
+    REQUIRE(data.sections.Size() == 3 && data.events.Size() == 2 && data.curves.Size() == 2);
+    CHECK(data.sections[1].name == fixture.scene.N("Loop") && data.sections[1].startTime == 0.5f);
+    CHECK(data.events[0].immediate && data.events[1].duration == 0.5f);
+    CHECK(SameCurve(data.curves[0], fixture.loaded->curves[0]) &&
+          SameCurve(data.curves[1], fixture.loaded->curves[1]));
+    CHECK(data.blendIn.time == 0.125f && data.blendIn.easing == BlendEasing::Linear);
+    CHECK(data.blendIn.customCurve.Keys().IsEmpty());
+    CHECK(data.blendOut.time == 0.5f && data.blendOut.easing == BlendEasing::Custom);
+    CHECK(data.blendOut.customCurve.Keys().Size() == 2 &&
+          data.blendOut.customCurve.Evaluate(1.0f) == 1.0f);
+    CHECK(data.blendOutTriggerTime == 0.75f && !data.autoBlendOut && data.rateScale == 1.5f);
+
+    // 재생 자료만으로 타임라인을 만든다.
+    AnimationCompositionTimeline timeline(fixture.env.allocator);
+    REQUIRE(BuildAnimationCompositionTimeline(data.sections.View(), data.length, {}, timeline));
+    CHECK(timeline.SectionCount() == 3 && timeline.Length() == CompositionLength);
+}
+
+// 길이를 조금 넘는 이벤트는 길이에 맞춘다. 첫 트랙의 클립만 root motion을 정한다.
+TEST(CompositionData_EventsAndRootMotion) {
+    DataFixture fixture;
+    REQUIRE(fixture.ready);
+    AnimationComposition& value = *fixture.scene.Value();
+    value.events[1].duration = 0.5f + SmallExcess;
+    ClipEvent last = value.events[0];
+    last.time = CompositionLength + SmallExcess;
+    REQUIRE(value.events.TryPushBack(last));
+    fixture.scene.Clip(fixture.scene.recover)->rootMotion.enable = true;
+    REQUIRE(fixture.Load());
+    AnimationCompositionData data(fixture.env.allocator);
+    REQUIRE(fixture.Read(data));
+    REQUIRE(data.events.Size() == 3);
+    CHECK(data.events[1].time == 1.0f && data.events[1].duration == 0.5f);
+    CHECK(data.events[2].time == CompositionLength && data.events[2].duration == 0.0f);
+    CHECK(data.hasRootMotion);
+}
+
+// 둘째 트랙에만 root motion 클립이 있으면 root motion이 없는 컴포지션이다. 스켈레톤이 기본 그룹을
+// 적지 않아도 그룹 이름이 나온다.
+TEST(CompositionData_SecondTrackAndImplicitGroup) {
+    DataFixture fixture;
+    REQUIRE(fixture.ready);
+    AnimationComposition& value = *fixture.scene.Value();
+    value.slotTracks[1].segments[0].clip = Recover;
+    value.slotTracks[1].segments[0].clipEndTime = 0.5f;
+    REQUIRE(value.slotTracks[0].segments.TryRemoveAt(1));
+    value.sections.Clear();
+    REQUIRE(value.sections.TryPushBack(fixture.scene.Section("Only", 0.0f, "")));
+    value.events.Clear();
+    fixture.scene.Clip(fixture.scene.recover)->rootMotion.enable = true;
+    REQUIRE(fixture.Load());
+    AnimationCompositionData data(fixture.env.allocator);
+    REQUIRE(fixture.Read(data));
+    CHECK(!data.hasRootMotion && data.length == 1.0f);
+
+    DataFixture implicit;
+    REQUIRE(implicit.ready);
+    REQUIRE(implicit.scene.Value()->slotTracks.TryRemoveAt(1));
+    implicit.scene.SkeletonValue()->slotGroups.Clear();
+    REQUIRE(implicit.Load());
+    AnimationCompositionData grouped(implicit.env.allocator);
+    REQUIRE(implicit.Read(grouped));
+    CHECK(grouped.slotGroup == implicit.scene.N("DefaultGroup"));
+}
+
+// 목록에 없는 기준 클립은 뒤에 붙고, 이미 있으면 그 번호를 쓴다.
+TEST(CompositionData_AdditiveBaseClips) {
+    DataFixture fixture;
+    REQUIRE(fixture.ready && fixture.MakeClipsAdditive() && fixture.Load());
+    AnimationCompositionData data(fixture.env.allocator);
+    REQUIRE(fixture.Read(data));
+    REQUIRE(data.clips.Size() == 3);
+    CHECK(data.clips[Swing].baseClip == Base && HasMarker(data.clips[Base], 3.0f));
+    CHECK(data.clips[Recover].baseClip == Swing);
+    CHECK(data.clips[Base].baseClip == AnimationCompositionNoClip);
+    CHECK(data.clips[Swing].data.additiveType == AdditiveType::LocalSpace &&
+          data.clips[Swing].data.additiveBasePose == AdditiveBasePose::Frame);
+    CHECK(data.tracks[0].additiveType == AdditiveType::LocalSpace);
+
+    PoseSkeleton bones(fixture.env.allocator);
+    AnimationCompositionBinding binding(fixture.env.allocator);
+    Array<AnimationCompositionBindingWarning> warnings(fixture.env.allocator);
+    REQUIRE(BuildBones(fixture, bones));
+    REQUIRE(BuildAnimationCompositionBinding(bones, data, binding, warnings));
+    REQUIRE(binding.clips.Size() == 3);
+    CHECK(binding.clips[Base].TrackCount() == 1 && warnings.IsEmpty());
+    const AdditiveClipInput swing = AnimationCompositionAdditiveInput(data, binding, Swing);
+    CHECK(IsValidAdditive(swing) && swing.basePose == AdditiveBasePose::Frame);
+    CHECK(swing.baseBinding == &binding.clips[Base] &&
+          swing.basePlayback == &data.clips[Base].data.playback);
+    const AdditiveClipInput recover = AnimationCompositionAdditiveInput(data, binding, Recover);
+    CHECK(IsValidAdditive(recover) && recover.baseBinding == &binding.clips[Swing]);
+
+    // 기준 클립이 비어 있으면 읽기는 되고 평가 입력이 유효하지 않다.
+    DataFixture empty;
+    REQUIRE(empty.ready && empty.MakeClipsAdditive() &&
+            empty.scene.MakeAdditive(empty.scene.swing, AdditiveBasePose::Scaled, ObjectHandle{}) &&
+            empty.Load());
+    AnimationCompositionData missing(empty.env.allocator);
+    AnimationCompositionBinding missingBinding(empty.env.allocator);
+    PoseSkeleton missingBones(empty.env.allocator);
+    REQUIRE(empty.Read(missing) && missing.clips.Size() == 2);
+    CHECK(missing.clips[Swing].baseClip == AnimationCompositionNoClip);
+    REQUIRE(BuildBones(empty, missingBones) &&
+            BuildAnimationCompositionBinding(missingBones, missing, missingBinding, warnings));
+    CHECK(!IsValidAdditive(AnimationCompositionAdditiveInput(missing, missingBinding, Swing)));
+}
+
+TEST(CompositionData_BindingWarningsAndFailure) {
+    DataFixture fixture;
+    REQUIRE(fixture.ready);
+    fixture.scene.Clip(fixture.scene.recover)->retargetSource = fixture.scene.N("MissingPose");
+    REQUIRE(fixture.Load());
+    AnimationCompositionData data(fixture.env.allocator);
+    REQUIRE(fixture.Read(data));
+    PoseSkeleton bones(fixture.env.allocator);
+    AnimationCompositionBinding binding(fixture.env.allocator);
+    Array<AnimationCompositionBindingWarning> warnings(fixture.env.allocator);
+    REQUIRE(BuildBones(fixture, bones) &&
+            BuildAnimationCompositionBinding(bones, data, binding, warnings));
+    REQUIRE(warnings.Size() == 1);
+    CHECK(warnings[0].clip == Recover &&
+          warnings[0].warning.kind == ClipBindingWarningKind::RetargetSourceMissing);
+
+    // 다른 스켈레톤으로 만든 연결이면 실패하고 앞의 결과가 그대로다.
+    const PoseSkeleton other(fixture.env.allocator);
+    const auto rejected = BuildAnimationCompositionBinding(other, data, binding, warnings);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+    CHECK(binding.clips.Size() == 2 && warnings.IsEmpty());
+}
+
+// 실패하면 이유를 알리고 out은 그대로다.
+TEST(CompositionData_ReadFailures) {
+    DataFixture fixture;
+    REQUIRE(fixture.ready);
+    AnimationCompositionData data(fixture.env.allocator);
+    data.length = 7.0f;
+    ObjectRegistry& source = *fixture.env.source;
+    const auto readSource = [&](AnimationCompositionDiagnostic& failure) noexcept {
+        return ReadAnimationCompositionData(source, source.OwnerAccess(), *fixture.scene.Value(),
+                                            data, &failure);
+    };
+
+    // 쿠킹 데이터가 없는 클립이다(에디터 패키지).
+    fixture.scene.Clip(fixture.scene.recover)->playback.sampleCount = 0;
+    fixture.scene.Clip(fixture.scene.swing)->playback.sampleCount = 0;
+    AnimationCompositionDiagnostic uncooked;
+    CHECK(!readSource(uncooked));
+    CHECK(uncooked.issue == AnimationCompositionIssue::ClipPlayback && uncooked.index == Swing &&
+          uncooked.clipIssue == ClipIssue::NoSamples &&
+          uncooked.code == AssetDiagnosticCode::CorruptPackage);
+
+    // 검증이 먼저 거부한다.
+    fixture.scene.Value()->sections.Clear();
+    AnimationCompositionDiagnostic invalid;
+    const auto rejected = readSource(invalid);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+    CHECK(invalid.issue == AnimationCompositionIssue::NoSections);
+    CHECK(data.length == 7.0f && data.clips.IsEmpty());
+}
+
+TEST(CompositionData_AllocationFailures) {
+    constexpr uint32 MaxAttempts = 1000;
+    DataFixture fixture;
+    REQUIRE(fixture.ready && fixture.MakeClipsAdditive() && fixture.Load());
+    NFailAllocator failing(fixture.env.allocator);
+    uint32 failures = 0;
+    for (uint32 attempt = 1; attempt <= MaxAttempts; ++attempt) {
+        AnimationCompositionData data(failing);
+        AnimationCompositionDiagnostic failure;
+        failing.FailOnAttempt(attempt);
+        const auto read = fixture.Read(data, &failure);
+        failing.DisableFailure();
+        if (read) {
+            CHECK(data.clips.Size() == 3);
+            break;
+        }
+
+        CHECK(read.Error() == ErrorCode::OutOfMemory && failure.error == ErrorCode::OutOfMemory);
+        CHECK(failure.issue == AnimationCompositionIssue::None && data.clips.IsEmpty());
+        ++failures;
+    }
+
+    CHECK(failures > 0 && failures < MaxAttempts);
+
+    AnimationCompositionData data(fixture.env.allocator);
+    PoseSkeleton bones(fixture.env.allocator);
+    REQUIRE(fixture.Read(data) && BuildBones(fixture, bones));
+    failures = 0;
+    for (uint32 attempt = 1; attempt <= MaxAttempts; ++attempt) {
+        AnimationCompositionBinding binding(failing);
+        Array<AnimationCompositionBindingWarning> warnings(fixture.env.allocator);
+        failing.FailOnAttempt(attempt);
+        const auto built = BuildAnimationCompositionBinding(bones, data, binding, warnings);
+        failing.DisableFailure();
+        if (built) {
+            CHECK(binding.clips.Size() == 3);
+            break;
+        }
+
+        CHECK(built.Error() == ErrorCode::OutOfMemory && binding.clips.IsEmpty());
+        ++failures;
+    }
+
+    CHECK(failures > 0 && failures < MaxAttempts);
+}
+
+} // namespace composition_data_tests_file
+} // namespace rocks::test

@@ -56,6 +56,14 @@ constexpr BrokenRule BrokenRules[] = {
      },
      Issue::ClipSkeleton, 1},
     {[](CompositionScene& s) noexcept {
+         SceneAsset other;
+         SceneAsset base;
+         return s.Create<Skeleton>(0x81f2, other) && s.CreateClip(BasePackageId, 30, 1.0f, base) &&
+                s.SetSkeleton(base.object, s.Clip(base), other.object) &&
+                s.MakeAdditive(s.recover, AdditiveBasePose::Frame, base.object);
+     },
+     Issue::BaseClip, 1},
+    {[](CompositionScene& s) noexcept {
          s.Value()->slotTracks.Clear();
          return true;
      },
@@ -289,6 +297,12 @@ constexpr BrokenRule BrokenRules[] = {
     {[](CompositionScene& s) noexcept { return s.SetCurve(s.Value()->blendOut, ObjectHandle{}); },
      Issue::BlendCurve, 1},
     {[](CompositionScene& s) noexcept {
+         SceneAsset empty; // 키가 없는 커브
+         return s.Create<FloatCurveAsset>(0x81f1, empty) &&
+                s.SetCurve(s.Value()->blendOut, empty.object);
+     },
+     Issue::BlendCurve, 1},
+    {[](CompositionScene& s) noexcept {
          s.Value()->blendOutTriggerTime = ClipNaN();
          return true;
      },
@@ -470,6 +484,13 @@ TEST(AnimationComposition_ValidateAccepts) {
     scene.Clip(scene.swing)->additive.type = AdditiveType::LocalSpace;
     scene.Clip(scene.recover)->additive.type = AdditiveType::LocalSpace;
     CHECK(scene.Validate());
+    // 기준 클립은 비어 있어도 되고, 있으면 스켈레톤이 같아야 한다.
+    REQUIRE(scene.MakeAdditive(scene.swing, AdditiveBasePose::Scaled, ObjectHandle{}));
+    CHECK(scene.Validate());
+    SceneAsset base;
+    REQUIRE(scene.CreateClip(BasePackageId, 30, 1.0f, base) &&
+            scene.MakeAdditive(scene.swing, AdditiveBasePose::Scaled, base.object));
+    CHECK(scene.Validate());
     // 스켈레톤이 슬롯을 하나도 적지 않아도 DefaultSlot은 쓸 수 있다.
     scene.SkeletonValue()->slotGroups.Clear();
     REQUIRE(value.slotTracks.TryRemoveAt(1));
@@ -509,6 +530,7 @@ TEST(AnimationComposition_ValidateUnresolved) {
     constexpr Case Cases[] = {
         {&CompositionScene::skeleton, Issue::MissingSkeleton, AnimationCompositionNoIndex},
         {&CompositionScene::recover, Issue::MissingClip, 1},
+        {&CompositionScene::curve, Issue::BlendCurve, 1},
     };
 
     for (const Case& item : Cases) {

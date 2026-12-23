@@ -454,7 +454,7 @@ inline rocks::SharedPtr<const rocks::AnimationClipShared> MakeClip(rocks::Alloca
 
     rocks::AnimationClipShared& clip = *made.Value();
     clip.skeleton = skeletonId;
-    clip.additive = additive;
+    clip.additiveType = additive ? rocks::AdditiveType::LocalSpace : rocks::AdditiveType::None;
     clip.playLength = 1.0f;
     if (!clip.skeletonReference.TryAppend(skeleton.bones.referencePose.View())) {
         return {};

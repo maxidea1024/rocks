@@ -69,17 +69,18 @@ struct AnimationCompositionBlend {
 - 세그먼트의 `clip`은 `clips` 범위 안이다.
 - 클립의 스켈레톤이 컴포지션과 같다. 지금 단일 클립 재생과 같은 규칙이다.
 - 한 슬롯 트랙의 세그먼트는 가산 종류(`AdditiveType`)가 모두 같다.
+- 가산 클립의 기준 클립(`Scaled`, `Frame`)도 스켈레톤이 컴포지션과 같다. 기준 클립이 비어 있는 것은 막지 않는다. 그런 가산 클립은 UE처럼 pose를 바꾸지 않고, 평가가 유효하지 않다고 알린다([애니메이션 런타임](../AnimationRuntime/README.ko.md) 7.6절).
 - 세그먼트는 0 ≤ `clipStartTime` < `clipEndTime` ≤ 클립 길이이고 `clipStartTime` < 클립 길이다. 배율은 유한하고 0이 아니며, 반복은 1 이상이다.
 - 컴포지션의 길이와 트랙 길이는 float로 나타낼 수 있다. 컴포지션 길이는 float로 바꾼 뒤에도 0보다 크다.
 - 섹션이 하나 이상 있고 첫 섹션은 0초에 시작한다. 섹션 이름은 비어 있지 않고 겹치지 않는다. 시작 시간은 서로 다르고 컴포지션 길이보다 작다. 재생은 길이를 float로 쓰므로 float로 바꾼 길이와 비교한다. 그러지 않으면 내림 때문에 길이가 0인 마지막 섹션이 생길 수 있다.
 - `nextSection`은 비어 있거나 있는 섹션을 가리킨다.
 - 자체 이벤트와 커브는 클립과 같은 규칙을 지킨다: 시간과 끝이 길이 안, (시간, 트랙) 순서, 확률 0~1, 커브 이름이 비지 않고 겹치지 않음.
-- 블렌드 시간은 유한하고 0 이상이다. 곡선이 Custom이면 `customCurve`가 있어야 한다. UE는 커브가 없으면 말없이 Linear를 쓴다. `blendOutTriggerTime`과 `rateScale`은 유한하다.
+- 블렌드 시간은 유한하고 0 이상이다. 곡선이 Custom이면 `customCurve`가 있어야 하고 그 커브에 키가 하나 이상 있어야 한다. UE는 커브가 없으면 말없이 Linear를 쓴다. `blendOutTriggerTime`과 `rateScale`은 유한하다.
 - 즉시 이벤트는 컴포지션의 `events`에서만 쓴다. 클립의 이벤트에 있으면 클립 검증이 거부한다(`ClipIssue::ImmediateEvent`).
 
 **길이와 비교할 때의 허용 오차.** 저장하는 시간은 float이고 길이는 double로 계산한다. 클립을 다른 frame rate로 쿠킹하면 같은 길이라도 마지막 자리가 달라질 수 있다. 그래서 "길이 이하"는 0.0001초(`AnimationCompositionTimeTolerance`)까지 넘는 것을 받는다. 평가는 클립 끝을 넘지 않게 자른다. 세그먼트의 시작에는 허용 오차를 주지 않는다. 시작이 클립 끝에 있으면 자른 뒤 남는 구간이 없기 때문이다.
 
-**다시 쿠킹하는 때.** 검증이 클립의 길이, 배율, 가산 종류와 스켈레톤의 슬롯 그룹을 읽으므로 클립과 스켈레톤을 Build 의존으로 선언한다. 클립이 짧아지면 컴포지션을 다시 쿠킹할 때 바로 드러난다.
+**다시 쿠킹하는 때.** 검증이 읽는 에셋을 Build 의존으로 선언한다. 클립(길이, 배율, 가산 종류), 가산 클립의 기준 클립(스켈레톤), 스켈레톤(슬롯 그룹), 곡선이 Custom인 블렌드의 커브(키 수)다. 클립이 짧아지면 컴포지션을 다시 쿠킹할 때 바로 드러난다.
 
 ## 4.4 섹션과 이벤트의 기준
 
@@ -91,7 +92,18 @@ struct AnimationCompositionBlend {
 
 | 타입 | 내용 | 만드는 때 |
 |---|---|---|
-| `AnimationCompositionData` | 섹션, 세그먼트, 자체 이벤트와 커브, 푼 블렌드 곡선, 클립마다 재생 데이터·이벤트·가산 정보 | 로드가 끝날 때 한 번 |
+| `AnimationClipData` | 클립 하나의 재생 데이터, 이벤트, 배율, root motion·가산 설정, 본 연결에 쓰는 스켈레톤 기준 pose | 로드가 끝날 때 한 번 |
+| `AnimationCompositionData` | 섹션, 슬롯 그룹, 트랙과 세그먼트, 자체 이벤트와 커브, 푼 블렌드 곡선, 클립마다 `AnimationClipData` | 로드가 끝날 때 한 번 |
 | `AnimationCompositionBinding` | 클립마다 메시 스켈레톤과의 본 연결(`ClipBinding`), 가산 클립의 기준 pose | 메시마다 한 번 |
 
-클립 하나의 자료는 지금 `WorldIntegration`의 `AnimationClipShared`가 갖고 있다. 이 가운데 재생에 필요한 부분을 `AnimationRuntime`의 `AnimationClipData`로 내려 단일 클립 재생과 함께 쓴다. 가산 클립은 기준 클립까지 로드한다.
+`AnimationClipData`는 단일 클립 재생과 함께 쓴다. `WorldIntegration`의 `AnimationClipShared`는 이것에 공유 값의 기반만 더한 타입이다.
+
+`ReadAnimationCompositionData`가 에셋에서 `AnimationCompositionData`를 만든다. 규칙은 다음과 같다.
+
+- 먼저 4.3절 검증을 한다. 쿠킹을 거치지 않은 내용이나 어긋난 참조가 재생까지 가지 않는다.
+- `clips`는 에셋의 순서 그대로라 세그먼트의 번호를 그대로 쓴다. 가산 클립의 기준 클립은 그 뒤에 덧붙이고, 가산 클립이 번호로 가리킨다. 기준 클립이 이미 목록에 있으면 그것을 쓴다.
+- 세그먼트마다 타임라인 시작, 길이, 부호 있는 배율(클립 `rateScale` × `playRate`)을 double로 미리 구한다. 프레임마다 앞 세그먼트를 더하지 않는다.
+- 컴포지션 길이를 넘은 이벤트 시간은 길이로 맞춘다(8.1절).
+- Custom 블렌드 곡선은 커브 에셋의 사본을 갖는다.
+
+`BuildAnimationCompositionBinding`은 재생 자료의 모든 클립을 메시 하나와 연결한다. 부르는 쪽은 메시의 스켈레톤이 `AnimationCompositionData::skeleton`과 같은지 먼저 본다(단일 클립 재생과 같은 규칙).

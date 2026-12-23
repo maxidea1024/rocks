@@ -137,6 +137,13 @@ Result<void> animation_detail::CheckClipEvents(Span<const ClipEvent> events,
     return Result<void>::Success();
 }
 
+ObjectHandle AnimationClipBaseClip(const AnimationClip& clip) noexcept {
+    const bool usesClip = clip.additive.type != AdditiveType::None &&
+                          (clip.additive.basePose == AdditiveBasePose::Scaled ||
+                           clip.additive.basePose == AdditiveBasePose::Frame);
+    return usesClip ? clip.additive.basePoseClip.Handle() : ObjectHandle{};
+}
+
 double AnimationClipLength(const AnimationClip& clip) noexcept {
     if (clip.playback.sampleCount != 0) {
         return clip.playback.sampleRate.AsSeconds(

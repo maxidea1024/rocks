@@ -21,6 +21,8 @@ enum class AnimationCompositionIssue : uint8 {
     MissingClip,         // 클립이 비었거나 풀리지 않음(클립)
     DuplicateClip,       // 앞 클립과 같음(클립, 앞 클립)
     ClipSkeleton,        // 클립의 스켈레톤이 컴포지션과 다름(클립)
+    BaseClip,            // 가산 클립의 기준 클립이 풀리지 않거나 스켈레톤이 다름(가산 클립)
+    ClipPlayback,        // 로드: 쿠킹 재생 데이터를 읽지 못함(클립 — 규칙은 clipIssue)
     NoSlotTracks,        // 슬롯 트랙이 없음
     UnknownSlot,         // 스켈레톤에 없는 슬롯(트랙)
     DuplicateSlot,       // 앞 트랙과 같은 슬롯(트랙, 앞 트랙)
@@ -40,7 +42,7 @@ enum class AnimationCompositionIssue : uint8 {
     Curve,               // 자체 커브 규칙 위반(커브, 앞 커브 — 규칙은 clipIssue)
     BlendTime,           // 블렌드 시간이 비유한이거나 음수(0 = blendIn, 1 = blendOut)
     BlendEasingRange,    // 곡선 값이 열거 밖(0 = blendIn, 1 = blendOut)
-    BlendCurve,          // Custom인데 customCurve가 없음(0 = blendIn, 1 = blendOut)
+    BlendCurve,          // Custom인데 customCurve가 없거나 키가 없음(0 = blendIn, 1 = blendOut)
     BlendOutTriggerTime, // blendOutTriggerTime이 비유한
     RateScale            // rateScale이 비유한
 };
@@ -56,7 +58,7 @@ struct AnimationCompositionDiagnostic {
     AssetDiagnosticCode code = AssetDiagnosticCode::None;
     ErrorCode error = ErrorCode::None;
     AnimationCompositionIssue issue = AnimationCompositionIssue::None;
-    // issue가 Event·Curve일 때 어긴 클립 규칙이다.
+    // issue가 Event·Curve·ClipPlayback일 때 어긴 클립 규칙이다.
     ClipIssue clipIssue = ClipIssue::None;
     uint32 index = AnimationCompositionNoIndex;
     uint32 related = AnimationCompositionNoIndex;
@@ -68,7 +70,8 @@ ToAssetDiagnostic(const AnimationCompositionDiagnostic& diagnostic, AssetId asse
 
 // composition이 4.3절 규칙을 모두 지키는지 본다. 차례: 스켈레톤, 클립, 슬롯 트랙과 세그먼트, 안
 // 쓰는 클립, 길이, 섹션, 이벤트, 커브, 블렌드와 배율. 처음 어긴 것 하나를 알린다. 클립의
-// 길이·배율·가산 종류와 스켈레톤의 슬롯 그룹을 읽으므로 클립과 스켈레톤이 함께 로드돼 있어야 한다.
+// 길이·배율·가산 설정, 스켈레톤의 슬롯 그룹, Custom 블렌드 커브의 키를 읽으므로 이 에셋들이 함께
+// 로드돼 있어야 한다.
 // 클립 자체의 내용은 보지 않는다(ValidateAnimationClip·ValidateCookedAnimationClip의 몫).
 //
 // 인자: registry는 composition의 Registry다(Name pool이 있어야 한다). 임시 메모리는 composition

@@ -94,6 +94,15 @@ ROCKS_ANIMATION_API Result<void> ValidateClipSource(const ClipSource& source, Al
 // 원본의 frameCount / frameRate다. 둘 다 없으면(원본이 없는 빌드의 빈 클립) 0이다.
 ROCKS_ANIMATION_API double AnimationClipLength(const AnimationClip& clip) noexcept;
 
+// 가산 클립의 기준 pose를 내는 다른 클립이다(기준 pose가 Scaled·Frame일 때의 basePoseClip). 가산
+// 클립이 아니거나 다른 기준 pose를 쓰면 basePoseClip이 남아 있어도 null handle이다.
+// Scaled·Frame인데 비어 있어도 null이고, 그 클립의 가산 평가는 유효하지 않다(IsValidAdditive).
+ROCKS_ANIMATION_API ObjectHandle AnimationClipBaseClip(const AnimationClip& clip) noexcept;
+
+// curves를 out 뒤에 복사해 덧붙인다. 할당 실패는 그 오류이고 out에는 앞부분이 남을 수 있다.
+ROCKS_ANIMATION_API Result<void> CopyClipCurves(Span<const ClipCurve> curves,
+                                                Array<ClipCurve>& out) noexcept;
+
 #if ROCKS_WITH_EDITOR_DATA
 // clip의 에디터 데이터를 본다(7.5절 11): 원본 머리(비율·프레임 수), 커브(이름·중복·키·변환 커브
 // 채널), 이벤트(시간·길이·확률·트랙·즉시 이벤트 아님·정렬), 동기 마커(이름·시간·트랙·정렬),

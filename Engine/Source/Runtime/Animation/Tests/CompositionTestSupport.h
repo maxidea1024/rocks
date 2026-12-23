@@ -17,6 +17,8 @@ inline constexpr uint64 SwingPackageId = 0x8101;
 inline constexpr uint64 RecoverPackageId = 0x8102;
 inline constexpr uint64 CurvePackageId = 0x8103;
 inline constexpr uint64 CompositionPackageId = 0x8104;
+// 가산 시험이 더하는 기준 클립이다(CompositionScene은 만들지 않는다).
+inline constexpr uint64 BasePackageId = 0x8105;
 
 // 컴포지션 길이(초)다: DefaultSlot 트랙이 swing 1초 + recover 0.5초 × 2 ÷ |2 × −1| = 1.5초,
 // UpperBody 트랙이 0.5초 ÷ 0.5 = 1초.
@@ -81,6 +83,21 @@ struct CompositionScene {
         clip->source.frameCount = frames;
         clip->rateScale = rateScale;
         return true;
+    }
+
+    // clip을 basePose와 base를 쓰는 가산 클립으로 바꾼다. base는 비어 있어도 된다.
+    bool MakeAdditive(const SceneAsset& clip, AdditiveBasePose basePose,
+                      ObjectHandle base) noexcept {
+        AnimationClip* value = Clip(clip);
+        if (value == nullptr) {
+            return false;
+        }
+
+        value->additive.type = AdditiveType::LocalSpace;
+        value->additive.basePose = basePose;
+        return registry
+            .SetReference(registry.OwnerAccess(), clip.object, value->additive.basePoseClip, base)
+            .IsOk();
     }
 
     AnimationClip* Clip(const SceneAsset& asset) noexcept {
