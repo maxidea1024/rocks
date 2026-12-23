@@ -1,5 +1,7 @@
 #include "ActorVisibilityStep.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <EditorBackend/Transactions/ObjectRemapTable.h>

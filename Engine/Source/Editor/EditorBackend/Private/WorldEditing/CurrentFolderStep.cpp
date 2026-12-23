@@ -1,5 +1,7 @@
 #include "CurrentFolderStep.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace rocks::editor::detail {

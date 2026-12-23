@@ -1,5 +1,7 @@
 #include <World/Level.generated.h>
 
+#include <Base/Compiler.h>
+
 // Level의 Actor 폴더 목록이다(Docs/Design/RocksStrata 46.3절). 규칙 검사(이름 겹침·고리)는 편집
 // 명령(EditorBackend ActorFolders)이 한다.
 #if ROCKS_WITH_EDITOR_DATA

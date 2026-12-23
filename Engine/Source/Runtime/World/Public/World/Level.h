@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 #include <Object/InstancedStruct.h>

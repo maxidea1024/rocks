@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Memory/Allocator.h>
@@ -265,7 +266,7 @@ private:
         Replaced
     };
 
-    static constexpr uint32 NoPrimitive = 0xffffffffu;
+    static constexpr uint32 NoPrimitive = NumericLimits<uint32>::Max();
 
     struct Primitive {
         explicit Primitive(Allocator& allocator) noexcept

@@ -1,5 +1,7 @@
 #include <EditorBackend/WorldEditing/ActorFolderSources.h>
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Core/Containers/HashSet.h>

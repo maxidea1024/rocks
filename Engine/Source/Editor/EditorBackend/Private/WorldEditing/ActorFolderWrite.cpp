@@ -1,5 +1,7 @@
 #include "ActorFolderWrite.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Core/Diagnostics/Log.h>

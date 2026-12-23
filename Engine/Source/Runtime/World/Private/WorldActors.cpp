@@ -1,4 +1,6 @@
 #include <Object/ConstructionContext.h>
+
+#include <Base/Compiler.h>
 #include <Object/ObjectSlotHold.h>
 #include <Base/InitializerList.h>
 #include <ContentHashing/DeriveGuid.h>

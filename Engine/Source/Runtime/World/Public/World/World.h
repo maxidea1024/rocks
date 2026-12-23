@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/TypeTraits.h>
 #include <Collision/CollisionProfileTable.h>
 #include <Config/CVarDefinition.h>

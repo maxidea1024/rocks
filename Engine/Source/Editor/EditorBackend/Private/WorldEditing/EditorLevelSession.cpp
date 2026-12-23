@@ -1,4 +1,6 @@
 #include <AssetDatabase/AssetIndex.h>
+
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
