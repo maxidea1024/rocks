@@ -642,8 +642,8 @@ void CheckPanelPlaces(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWind
            "closing the panel closes its window");
 }
 
-// 기능 모듈 막대 메뉴(셸 넷이 아닌 것)를 하나씩 열어 그려지는지 보고 `MainMenu<이름 끝 마디>.ppm`에
-// 쓴 뒤 닫는다(36장 36.4절 PA4a — Select).
+// Build 메뉴와 기능 모듈 막대 메뉴(셸 메뉴가 아닌 것)를 하나씩 열어 그려지는지 보고 `MainMenu<이름
+// 끝 마디>.ppm`에 쓴 뒤 닫는다(36장 36.4절 PA4a — Select).
 void CheckModuleBarMenus(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                          ui::MenuBar& bar, Span<const MenuBarItem> items,
                          Span<const StringView> shellBar, const auto& expect) noexcept {
@@ -653,7 +653,8 @@ void CheckModuleBarMenus(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
             shell = shell || items[index].menu == name;
         }
 
-        if (shell) {
+        // Build 메뉴는 다른 모듈의 빌드 항목이 모이는 자리라 함께 찍는다.
+        if (shell && items[index].menu != ShellBuildMenuName) {
             continue;
         }
 

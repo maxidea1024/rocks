@@ -67,7 +67,8 @@ struct AssetPinScene : WindowScene {
         }
 
         player = *Canvas().Selection().begin();
-        return true;
+        // 칸의 단추를 모두 누를 수 있게 노드 전체를 화면에 맞춘다.
+        return Canvas().FitSelection() && Settle();
     }
 
     // clip 핀의 에셋 칸이다(없으면 null).

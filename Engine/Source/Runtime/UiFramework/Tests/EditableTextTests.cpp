@@ -152,6 +152,29 @@ TEST(UiFramework_EditableTextExternalSetTextShowsStartWhenUnfocused) {
     editor.OnFocusLost(EditUser);
 }
 
+// 처음 글자가 칸보다 길어도 초점을 받기 전에는 글자 앞을 보인다. 비밀번호 표시를 바꿔 다시
+// 셰이핑해도 같다(22.7a절).
+TEST(UiFramework_EditableTextInitialTextShowsStartWhenUnfocused) {
+    SystemAllocator allocator;
+    EditBench bench(allocator);
+    REQUIRE(MakeEditor(allocator, bench));
+    auto& editor = *bench.editor;
+    REQUIRE(editor.Initialize("abcdefghijklmnopqrstuvwxyz", EditFontSize));
+    const Geometry narrow = Geometry::Root({30, 20}, {});
+    REQUIRE(editor.Arrange(narrow));
+    const auto labelLeft = [&]() noexcept {
+        return editor.Label().GetGeometry().render.tx - editor.GetGeometry().render.tx;
+    };
+    CHECK(labelLeft() >= 0);
+    REQUIRE(editor.SetPassword(true));
+    REQUIRE(editor.Arrange(narrow));
+    CHECK(labelLeft() >= 0);
+    editor.OnFocusReceived(EditUser);
+    REQUIRE(editor.Arrange(narrow));
+    CHECK(labelLeft() < 0);
+    editor.OnFocusLost(EditUser);
+}
+
 TEST(UiFramework_EditableTextOwnsItsTextAndReportsOnlyUserEdits) {
     SystemAllocator allocator;
     EditBench bench(allocator);
