@@ -239,6 +239,10 @@ inline constexpr ShaderTypeDesc ParticleSpriteProbe =
 inline constexpr ShaderTypeDesc ParticleRibbonProbe =
     EngineShaderComputeProbeType("EngineShaderParticleRibbonProbe", "ParticleRibbonProbe",
                                  "/Plugin/EngineShaderTests/Particles/ParticleRibbonProbes.rsf");
+// mesh 입자의 변환 식(Docs/Design/Renderer 53.13c절 6 FU13c)이다.
+inline constexpr ShaderTypeDesc ParticleMeshProbe =
+    EngineShaderComputeProbeType("EngineShaderParticleMeshProbe", "ParticleMeshProbe",
+                                 "/Plugin/EngineShaderTests/Particles/ParticleMeshProbes.rsf");
 
 // 그룹 연산 probe의 그룹 스레드 수(PROBE_GROUP_SIZE 값 순서)다.
 inline constexpr rocks::uint32 GroupOperationProbeSizes[] = {64, 256, 100};

@@ -37,7 +37,7 @@ const ShaderTypeDesc* const Types[] = {
     &LayeredSurfaceProbe,  &LayeredOperatorProbe,  &LayeredConversionProbe,
     &LayeredClosureProbe,  &LayeredExportProbe,    &LayeredDecalProbe,
     &GroupOperationsProbe, &UtilityProbe,          &MipPatternProbe,
-    &ParticleSpriteProbe,  &ParticleRibbonProbe};
+    &ParticleSpriteProbe,  &ParticleRibbonProbe,   &ParticleMeshProbe};
 #undef SANDBOX_VERTEX
 #undef SANDBOX_PIXEL
 #undef SANDBOX_COMPUTE

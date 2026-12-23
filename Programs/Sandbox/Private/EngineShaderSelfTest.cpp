@@ -403,6 +403,7 @@ uint32 RunEngineShaderChecks(const char* name, Device& device, Allocator& alloca
     RunLayeredTableProbes(context, device);
     RunParticleSpriteProbes(context, device);
     RunParticleRibbonProbes(context, device);
+    RunParticleMeshProbes(context, device);
     RunUtilityProbes(context, device);
     printf("  [%s] %s engine shader probes: %u checks, %u failure%s\n",
            context.failures == 0 ? "PASS" : "FAIL", name, context.probes, context.failures,

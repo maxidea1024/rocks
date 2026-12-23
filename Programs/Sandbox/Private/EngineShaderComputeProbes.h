@@ -64,6 +64,9 @@ void RunParticleSpriteProbes(ProbeContext& context, rocks::graphics::Device& dev
 // ParticleRibbonProbes.rsf(ribbon 입자의 위치·축·법선·정점 번호·UV)를 돌리고 UE 정의의 double
 // 기준과 대조한다.
 void RunParticleRibbonProbes(ProbeContext& context, rocks::graphics::Device& device) noexcept;
+// ParticleMeshProbes.rsf(mesh 입자의 변환 — facing·고정 축·offset 공간·시뮬레이션 공간의 모든
+// 조합)를 돌리고 UE 정의의 double 기준과 대조한다(Docs/Design/Renderer 53.13c절 6).
+void RunParticleMeshProbes(ProbeContext& context, rocks::graphics::Device& device) noexcept;
 
 // UtilityProbes.rsf PS probe(Catmull–Rom 5 tap·정수 bilinear·texel 중심·LUT 표본)를 돌리고
 // 대조한다.
