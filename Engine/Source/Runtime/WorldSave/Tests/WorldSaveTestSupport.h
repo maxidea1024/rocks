@@ -15,7 +15,6 @@
 #include <WorldSave/WorldSaveSubsystem.h>
 #include <WorldTestFixtures/WorldSaveFixture.generated.h>
 #include <WorldTestFixtures/WorldSaveFixture.h>
-#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // World 상태 저장 시험의 공용 장면이다(Docs/Design/SaveGame.ko.md 7절): 편집 World에서 레벨 본문을
 // 만들고 WorldSaveSubsystem이 있는 게임 World에 올리고 내린다.
@@ -106,11 +105,13 @@ inline Result<PreparedLevel> PrepareBody(Allocator& allocator, World& world,
     return PrepareLevelBody(allocator, world, *stage.Value(), Move(options));
 }
 
+// World fixture의 타입을 등록한다.
+Result<void> RegisterFixtureTypes(ModuleRegistration& modules) noexcept;
+
 struct SaveScene {
     explicit SaveScene(uint64 context, WorldKind kind = WorldKind::Game) noexcept
         : types(allocator), modules(types, allocator), context_(context * 100) {
-        registered = RegisterWorldTypes(modules).IsOk() &&
-                     generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk();
+        registered = RegisterWorldTypes(modules).IsOk() && RegisterFixtureTypes(modules).IsOk();
         world = MakeWorld(kind);
         if (world.Get() != nullptr) {
             save = world->GetSubsystem<WorldSaveSubsystem>();

@@ -14,11 +14,9 @@
 #include <Object/PropertyPath.h>
 #include <Platform/File.h>
 #include <SaveGame/SaveData.generated.h>
-#include <SaveGame/SaveGame.module.generated.h>
 #include <SaveGame/SaveGameSubsystem.h>
 #include <SaveGame/Tests/SaveGameTestSupport.h>
 #include <SaveGameTestFixtures/AbstractSave.generated.h>
-#include <SaveGameTestFixtures/SaveGameTestFixtures.module.generated.h>
 #include <ScriptGame/ScriptGameSubsystem.h>
 #include <ScriptGame/Tests/ScriptProgramFolder.h>
 #include <ScriptRuntime/Tests/ScriptRuntimeTestSupport.h>
@@ -197,9 +195,11 @@ const EngineSubsystemType WithWorldSaves[] = {
     SaveGameSubsystem::Type(), WorldSaveEngineSubsystem::Type(), ScriptGameSubsystem::Type()};
 const EngineSubsystemType WithoutSaves[] = {ScriptGameSubsystem::Type()};
 
-inline Result<void> RegisterFixtureTypes(ModuleRegistration& modules) noexcept {
-    return generated::SaveGameTestFixtures::RegisterModuleTypes(modules);
-}
+// 저장 클래스 fixture의 타입을 등록한다(EngineConfig::registerModuleTypes로도 쓴다).
+Result<void> RegisterFixtureTypes(ModuleRegistration& modules) noexcept;
+
+// SaveGame 모듈의 타입을 등록한다.
+Result<void> RegisterSaveTypes(ModuleRegistration& modules) noexcept;
 
 inline bool HasText(StringView text, StringView part) noexcept {
     return text.Find(part, StringComparison::CaseSensitive) != StringView::NotFound;
@@ -229,8 +229,7 @@ struct ProgramFolder : rocks::test::script_game::ProgramFolderFiles {
           schema(allocator) {
         registered = RegisterWorldTypes(modules).IsOk() &&
                      RegisterScriptWorldTypes(modules).IsOk() &&
-                     generated::SaveGame::RegisterModuleTypes(modules).IsOk() &&
-                     RegisterFixtureTypes(modules).IsOk() &&
+                     RegisterSaveTypes(modules).IsOk() && RegisterFixtureTypes(modules).IsOk() &&
                      ExpandSchema(types, Span<const NamedTypeId>(), SchemaText, schema);
     }
 

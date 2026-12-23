@@ -8,6 +8,7 @@
 #include <World/WorldSettings.generated.h>
 #include <WorldSave/Private/SavedWorldFormat.h>
 #include <WorldSave/WorldSaveEngineSubsystem.h>
+#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // World 상태를 저장 객체에 담고 다음에 여는 World에 되돌리는 시험이다(Docs/Design/SaveGame.ko.md
 // 7.1절 SV-D31·D32).
