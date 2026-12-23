@@ -536,6 +536,8 @@ private:
     void UpdateAddToolTip() noexcept;
     // 종류 등록부 검사다(33장 33.5절 — 형식 칸·Filters 범주 메뉴, 캡처).
     bool CheckKinds(const PanelSelfCheckContext& context) noexcept;
+    // 타일 썸네일 검사다(52.6절 — 텍스처 폴더의 그림이 모두 나타남, 캡처).
+    bool CheckThumbnails(const PanelSelfCheckContext& context) noexcept;
 
     Result<void> BuildToolbar() noexcept;
     Result<SharedPtr<ui::Button>> MakeImportButton() noexcept;
