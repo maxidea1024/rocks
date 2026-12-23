@@ -20,6 +20,8 @@
 - [14.12 IG6d 세부 — CapturedScene 하늘](14.12-IG6dDetails.ko.md)
 - [14.13 IG6d3 세부 — 하늘의 볼륨 구름](14.13-IG6d3Details.ko.md)
 - [14.14 IG6d4 세부 — 하늘의 sky 재질](14.14-IG6d4Details.ko.md)
+- [14.15 IG7 세부 1 — 후처리·denoise·atlas](14.15-IG7Details.ko.md)
+- [14.16 IG7 세부 2 — 게시·실행·Strata](14.16-IG7PublishDetails.ko.md)
 
 ### 14.1 선행 WT: WorldSettings 정식 구현
 
@@ -73,10 +75,9 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 | 라이브러리 | 쓰는 곳 | 판 | 비고 |
 | --- | --- | --- | --- |
 | Embree 4 | `IgnisCpu` | 4.5.0 | 내부 tasking(TBB 없이), x64 SSE2·Arm64 NEON 하나씩, `exceptions` 선언(14.10.2절) |
-| Open Image Denoise 2 | `IgnisWorker`(10.3절) | 2.x 최신 고정 | CPU 장치만 빌드(GPU 장치 모듈 빼기). 필터 `maxMemoryMB` 고정(10.3절) |
-| oneTBB | OIDN 의존(OIDN CPU 장치가 요구) | OIDN이 지정한 판 | `IgnisWorker`에만 링크. Ignis 코드는 TBB를 직접 쓰지 않는다. denoise는 추적이 끝난 뒤 따로 도는 단계라 엔진 Task 풀과 동시에 바쁘지 않다. TBB 동시성 상한은 worker 스레드 수와 같게 둔다(IGD17) |
+| Open Image Denoise | `IgnisRunner`(10.3절) | 2.5.1 | CPU 장치와 `RTLightmap`만. x64 SSE4.2·Arm64 NEON 폭 8 하나씩, TBB 없이 부르는 쪽의 병렬 함수로(14.15.5절). 필터 `maxMemoryMB` 고정(10.3절) |
 
-- 셋 다 ThirdParty 규칙(라이선스 Apache 2.0, 소스 빌드, 판 고정, 보안 갱신 기록)을 따른다. 굽기 도구 쪽(Developer·Programs)에만 링크하고 게임 실행 파일에는 들어가지 않는다.
+- 둘 다 ThirdParty 규칙(라이선스 Apache 2.0, 소스 빌드, 판 고정, 보안 갱신 기록)을 따른다. 굽기 도구 쪽(Developer·Programs)에만 링크하고 게임 실행 파일에는 들어가지 않는다.
 
 ### 14.5 단계
 
@@ -89,7 +90,7 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 | IG4 | `BakeMaterialProfile` 평가기(6장), 표면 데이터 캐시. 세부 IG4a1–IG4a5는 14.9절. IG4b: 입력 지문(11.3.1절)·유효성 hook 등록·광원 키 테이블(IG3에서 옮김 — 머티리얼 굽기 캐시 키가 지문에 들어가서) | IG3 | 13.2절 머티리얼 시험 전 연산, 지문 시험(13.8절 첫 항) |
 | IG5 | IgnisCore 추정식(7장) + CPU 백엔드(Embree) + `IgnisWorker` 프로세스·진행·취소, 라이트맵 직접·간접. 세부 IG5a–IG5f는 14.10절 | IG4, Embree | 13.3절 해석 장면, 13.5절 항 분리(라이트맵 몫) |
 | IG6 | Stationary 정적 그림자 SDF·채널 배정, 하늘 가림, 하늘 CapturedScene(4.3절). 세부 IG6a–IG6c는 14.11절, IG6d는 14.12·14.13절 | IG5 | 13.3절 그림자 장면, 13.5절 |
-| IG7 | 후처리(10장), atlas 배치, 원자 게시, `bake-lighting` commandlet, Strata Build 메뉴·stale·시각화(12장) | IG6, OIDN | 13.8·13.10절 |
+| IG7 | 후처리(10장), atlas 배치, 원자 게시, `bake-lighting` commandlet, Strata Build 메뉴·stale·시각화(12장). 세부 IG7a1–IG7g는 14.15·14.16절 | IG6, OIDN | 13.8·13.10절 |
 | IG8 | 볼륨 라이트맵(9.5절) + 레벨 나누기 | IG5 | 13.7절 |
 | IG9 | GPU 백엔드(8.3절) | IG-RT, IG7 | 13.4절 |
 | IG10 | Terrain·인스턴스 메시·Polyte 대상 | IG7 | 대상별 13.3·13.6절 시험 |
