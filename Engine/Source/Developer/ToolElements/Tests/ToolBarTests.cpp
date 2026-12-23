@@ -259,7 +259,7 @@ TEST(ToolElements_ToolBarToolTipFollowsDescribe) {
 }
 
 // 글이 상태에 따라 바뀌는 명령(label)은 단추 글과 접근 이름이 따라온다. 항목이 글을 정했으면 그
-// 글이 남고, 빈 글이면 명령 이름이다. 넘침 메뉴와 같은 MenuBuilder 항목은 열 때의 글이다.
+// 글이 남고, 빈 글이면 명령 이름이다.
 TEST(ToolElements_ToolBarLabelFollowsState) {
     ToolBarFixture fixture;
     REQUIRE(fixture.MakeCommands());
@@ -431,6 +431,45 @@ TEST(ToolElements_ToolBarOverflowMenuHoldsClippedBlocks) {
     REQUIRE(panel);
     // 잘린 블록마다 항목 하나(앞에 오는 구분선은 메뉴가 버린다).
     CHECK(panel->ChildCount() >= 1 && panel->ChildCount() <= clipped);
+}
+
+// 넘침 메뉴의 항목도 열 때의 상태 글이다. 빌더에 명령 목록이 없는 툴바(메뉴 등록부가 짓는 창
+// 툴바)도 같다.
+TEST(ToolElements_ToolBarOverflowLabelFollowsState) {
+    constexpr bool OwnedLists[] = {true, false};
+    for (const bool owned : OwnedLists) {
+        ToolBarFixture fixture;
+        REQUIRE(fixture.MakeCommands());
+        StringView shown = "Activate";
+        REQUIRE(fixture.commands->Unmap(SaveId));
+        REQUIRE(fixture.commands->Map(SaveId,
+                                      {.execute = Delegate<void()>::CreateLambda([]() noexcept {}),
+                                       .label = Delegate<Text()>::CreateLambda([&shown]() noexcept {
+                                           return Text::FromValue(shown);
+                                       })}));
+        ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper,
+                               owned ? fixture.commands : SharedPtr<CommandList>(),
+                               ToolBarKind::Normal);
+        for (uint32 index = 0; index < 4; ++index) {
+            builder.AddCommand(SaveId, *fixture.commands, MenuCheckKind::None, icons::Plus);
+        }
+
+        auto made = builder.MakeToolBar();
+        REQUIRE(made);
+        fixture.toolbar = made.Value();
+        REQUIRE(fixture.bench.Make(fixture.toolbar));
+        REQUIRE(fixture.bench.Frame());
+        REQUIRE(fixture.toolbar->IsOverflowing());
+        shown = "Deactivate";
+        ToolBarComboButton* overflow = fixture.toolbar->OverflowButton();
+        REQUIRE(overflow && fixture.Click(*overflow));
+        REQUIRE(fixture.bench.Frame());
+        auto* panel = StaticElementCast<MenuPanel>(overflow->MenuContent());
+        REQUIRE(panel && panel->ChildCount() > 0);
+        const TextLabel* label = FindToolBarLabel(*panel->ChildAt(0));
+        REQUIRE(label != nullptr);
+        CHECK(label->GetText() == "Deactivate");
+    }
 }
 
 TEST(ToolElements_ToolBarArrowKeysMoveBetweenBlocks) {

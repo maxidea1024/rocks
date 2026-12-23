@@ -154,14 +154,16 @@ void ClothPaintPanel::Refresh() noexcept {
 
     editing_->Flush();
     const bool writable = editing_->CanWrite();
-    if (showingRows_ && writable == writable_) {
+    const uint64 revision = editing_->Document().Revision();
+    if (writable == writable_ && (showingRows_ || revision == triedRevision_)) {
         return;
     }
 
     // 행의 편집 명령은 쓸 수 있을 때만 준다. 실패한 채로 두면 같은 오류가 프레임마다 남으므로 다음
     // 변경에서 다시 한다.
     writable_ = writable;
-    showingRows_ = true;
+    triedRevision_ = revision;
+    showingRows_ = false;
     const ObjectHandle objects[] = {editing_->Object()};
     if (auto shown = inspector_->SetTargets({.document = &editing_->Document(),
                                              .commands = writable ? &editing_->Commands() : nullptr,
@@ -169,7 +171,10 @@ void ClothPaintPanel::Refresh() noexcept {
         !shown) {
         Log::Warning(LogEditorMesh, "The cloth paint settings could not be shown ({Error})",
                      ErrorCodeName(shown.Error()));
+        return;
     }
+
+    showingRows_ = true;
 }
 
 void ClothPaintPanel::StartFrameWork() noexcept {

@@ -319,7 +319,7 @@ struct PaintBench {
         return Paint()->OnKeyEvent(event).IsHandled();
     }
 
-    // Cloak LOD 0의 첫 마스크 값을 바꾼다(기록하지 않는다).
+    // Cloak LOD 0의 첫 마스크 값을 바꾼다(실행 취소 하나).
     bool SetReach(float first, float second, float third) noexcept {
         const float values[] = {first, second, third};
         bool changed = false;
@@ -337,15 +337,15 @@ struct PaintBench {
     // 첫 마스크 값이 주어진 셋인지다(1e-3 안).
     bool ReachIs(float first, float second, float third) noexcept {
         const float values[] = {first, second, third};
-        bool same = false;
-        CHECK(scene.EditBody(ClothFields, [&](SkeletalMesh& mesh) noexcept {
+        return scene.ReadBody([&](const SkeletalMesh& mesh) noexcept {
             const Array<float>& mask = mesh.clothing[0].lods[0].weightMaps[0].values;
-            same = mask.Size() == ClothTestVertices;
+            bool same = mask.Size() == ClothTestVertices;
             for (usize index = 0; same && index < ClothTestVertices; ++index) {
                 same = math::Abs(mask[index] - values[index]) < 1.0e-3f;
             }
-        }));
-        return same;
+
+            return same;
+        });
     }
 
     Scene scene;
@@ -509,7 +509,8 @@ TEST(MeshClothPaint_RowsFollowTool) {
 // 콤보에서 고른 도구가 이 창의 도구가 된다. 고급 칸은 고급 행이고, 자동 범위면 직접 정한 범위 칸이
 // 꺼진다. 값은 범위로 잘린다.
 TEST(MeshClothPaint_ToolComboAndRows) {
-    PaintBench bench;
+    UserFolder folder("cloth-paint-rows");
+    PaintBench bench(folder.Options());
     REQUIRE(bench.ready);
     REQUIRE(bench.Activate());
     auto* combo =
@@ -528,15 +529,14 @@ TEST(MeshClothPaint_ToolComboAndRows) {
     REQUIRE(source.Describe(bench.Row("SettingsSectionObject/View/opacity").Key(), item));
     CHECK(item.advanced);
     REQUIRE(source.Describe(bench.Row("SettingsSectionObject/View/viewMax").Key(), item));
-    CHECK(!item.advanced);
-
-    CHECK(bench.Row("SettingsSectionObject/View/viewMax").IsEditable());
+    CHECK(!item.advanced && item.enabled);
     FieldValue on(bench.rig.allocator);
     on.kind = ValueKind::Bool;
     on.boolean = true;
     REQUIRE(bench.Row("SettingsSectionObject/View/autoViewRange").Set(on));
     bench.Frames();
-    CHECK(!bench.Row("SettingsSectionObject/View/viewMax").IsEditable());
+    REQUIRE(source.Describe(bench.Row("SettingsSectionObject/View/viewMax").Key(), item));
+    CHECK(!item.enabled);
 
     REQUIRE(bench.Set(RadiusRow, 0.0f));
     CHECK(bench.rig.Settings().radius == 0.01f);
@@ -552,7 +552,8 @@ TEST(MeshClothPaint_EditSavesAndUndoes) {
         REQUIRE(bench.ready);
         REQUIRE(bench.Activate());
         const usize meshUndo = bench.scene.bodyDoc->History().UndoCount();
-        CHECK(!bench.Key(input::Key::Z));
+        // 설정 기록이 비어도 키는 이 칸이 받는다(창의 메시 기록을 되돌리지 않는다).
+        CHECK(bench.Key(input::Key::Z));
         REQUIRE(bench.Set(RadiusRow, 64.0f));
         CHECK(bench.rig.Settings().radius == 64.0f);
         CHECK(bench.section->Document().History().UndoCount() == 1u);
@@ -588,6 +589,9 @@ TEST(MeshClothPaint_PanelShownWhileActive) {
     CHECK(bench.Paint() == nullptr && bench.made == 0u);
     bench.failMake = true;
     CHECK(!bench.Activate());
+    // 켜져 있는 동안 상태가 바뀌어도 되풀이하지 않는다.
+    bench.state->SelectCloth(0);
+    bench.Frames();
     CHECK(bench.made == 1u);
     bench.mode.SetActive(false);
     bench.failMake = false;
@@ -626,10 +630,24 @@ TEST(MeshClothPaint_WithoutSettings) {
     CHECK(bare.Initialize({}).Error() == ErrorCode::InvalidArgument);
 }
 
+// 사용자 설정을 쓸 자리가 없으면 설정 행은 읽기 전용이고, 메시를 고치는 "Smooth Mesh"는 켜진다.
+TEST(MeshClothPaint_ReadOnlyWithoutUserLayer) {
+    PaintBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.Activate(ClothPaintTool::Smooth));
+    REQUIRE(bench.Row(RadiusRow).IsValid());
+    CHECK(!bench.Row(RadiusRow).IsEditable() && !bench.Set(RadiusRow, 64.0f));
+    CHECK(bench.rig.Settings().radius == 128.0f);
+    bench.state->SelectCloth(0);
+    bench.Frames();
+    CHECK(bench.Paint()->Layout()->CanSmoothMesh());
+}
+
 // "Smooth Mesh"는 고른 마스크의 모든 정점을 설정 세기로 한 번 고르게 한다: 실행 취소 하나, 값이
 // 그대로면 기록하지 않음, 고른 마스크가 없으면 꺼짐. 그 바로 뒤의 Ctrl+Z는 설정 기록이 먹지 않는다.
 TEST(MeshClothPaint_SmoothMesh) {
-    PaintBench bench;
+    UserFolder folder("cloth-paint-smooth");
+    PaintBench bench(folder.Options());
     REQUIRE(bench.ready);
     REQUIRE(bench.Activate(ClothPaintTool::Smooth));
     editor::ClothPaintLayout& layout = *bench.Paint()->Layout();
@@ -662,6 +680,10 @@ TEST(MeshClothPaint_SmoothMesh) {
     REQUIRE(bench.SetReach(3.0f, 3.0f, 3.0f));
     const usize same = history.UndoCount();
     CHECK(layout.SmoothMesh());
+    CHECK(history.UndoCount() == same);
+    // 바뀐 것이 없으므로 마지막 일은 여전히 설정이다.
+    CHECK(bench.Key(input::Key::Z));
+    CHECK(bench.rig.Settings().smoothStrength == 0.2f);
     CHECK(history.UndoCount() == same);
 
     bench.state->SelectCloth(ClothingState::None);
@@ -716,6 +738,9 @@ TEST(MeshClothPaint_WindowToggle) {
 
     REQUIRE(bench.list->Execute(id));
     CHECK(bench.Shows(true) && docks.IsOpen(tab) && docks.IsActive(tab));
+    // 세부 묶음에 열려 칠할 화면을 덮지 않는다.
+    CHECK(docks.IsActive(editor::SkeletalMeshEditorViewportTab) &&
+          !docks.IsActive(editor::SkeletalMeshEditorAssetDetailsTab));
     REQUIRE(bench.window->Clothing()->Panel() != nullptr);
     CHECK(bench.window->Clothing()->Panel()->PaintPanel() != nullptr);
     bench.window->Clothing()->Paint().SetTool(ClothPaintTool::Smooth);
@@ -727,6 +752,7 @@ TEST(MeshClothPaint_WindowToggle) {
 
     // 다른 탭 뒤에 있어도 켜면 앞으로 온다.
     REQUIRE(docks.ActivateTab(editor::SkeletalMeshEditorAssetDetailsTab));
+    CHECK(!docks.IsActive(tab));
     REQUIRE(bench.list->Execute(id));
     CHECK(bench.Shows(true) && docks.IsActive(tab));
     CHECK(bench.window->Clothing()->Paint().Tool() == ClothPaintTool::Smooth);

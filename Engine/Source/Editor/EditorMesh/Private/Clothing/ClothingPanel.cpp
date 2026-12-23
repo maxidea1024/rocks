@@ -394,12 +394,14 @@ void ClothingPanel::SyncPaint() noexcept {
     }
 
     const bool active = paint_->IsActive();
-    if (active && !paintPanel_ && makePaint_.IsBound()) {
+    paintFailed_ = paintFailed_ && active;
+    if (active && !paintPanel_ && !paintFailed_ && makePaint_.IsBound()) {
         auto made = makePaint_.Execute();
         auto placed = made ? splitter_->AddSlot(made.Value()) : Result<void>::Failure(made.Error());
         if (placed) {
             paintPanel_ = Move(made.Value());
         } else {
+            paintFailed_ = true;
             Log::Warning(LogEditorMesh, "The cloth paint settings could not be made: {Error}",
                          ErrorCodeName(placed.Error()));
         }

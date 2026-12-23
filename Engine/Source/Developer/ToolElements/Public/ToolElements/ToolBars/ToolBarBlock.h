@@ -39,6 +39,18 @@ struct ToolBarBlock {
     // 상태에 따라 바뀌는 칸 글자다(CommandAction::label). 묶이면 단추가 프레임마다 묻고 label은
     // 처음 글이다.
     Delegate<Text()> liveLabel{};
+
+    // 지금 보일 칸 글자다(liveLabel이 빈 글이면 label).
+    Text ShownLabel() const noexcept {
+        if (liveLabel.IsBound()) {
+            if (Text live = liveLabel.Execute(); !live.IsEmpty()) {
+                return live;
+            }
+        }
+
+        return label.Clone();
+    }
+
     // Toggle 블록(AddToggle)의 바뀜 알림이다(새 체크 값). 명령 토글은 execute를 부른다.
     Delegate<void(bool)> onToggled{};
     // ComboButton 블록의 메뉴 채우기다(넘침 메뉴의 하위 메뉴와 나눠 쓴다).

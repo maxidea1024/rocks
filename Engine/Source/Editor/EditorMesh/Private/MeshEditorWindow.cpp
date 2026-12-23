@@ -397,6 +397,12 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
         ready = area.SetClosedPlace(tabs.previewScene, tabs.details, ui::DockSide::Center);
     }
 
+    // Clothing 탭도 세부와 같은 묶음에 열린다. 자리가 없으면 칠할 Viewport를 덮는다(12.5절).
+    if (ready && args.kind == MeshEditorKind::Skeletal) {
+        ready =
+            area.SetClosedPlace(SkeletalMeshEditorClothingTab, tabs.details, ui::DockSide::Center);
+    }
+
     if (!ready) {
         return ready;
     }

@@ -69,7 +69,7 @@ ToolElements `DockWindowController`와 EditorFramework `ShellAssetEditors`를 �
 | `ClothDetailsLayout` | 천 Details의 경로 행 |
 | `ClothingSelfCheck` | 셸 self-test |
 
-1. **탭.** id `ClothPainting`, 글 "Clothing"이다(UE 도움말 "Tab for Painting Cloth properties"는 독 탭 등록에 도움말 자리가 없어 넣지 않는다). 스킨 메시 창만 등록하고 기본 배치에는 없다. 처음 열 때 내용을 만들고, 닫아도 창이 쥔다.
+1. **탭.** id `ClothPainting`, 글 "Clothing"이다(UE 도움말 "Tab for Painting Cloth properties"는 독 탭 등록에 도움말 자리가 없어 넣지 않는다). 스킨 메시 창만 등록하고 기본 배치에는 없다. 열면 세부와 같은 묶음에 놓인다(닫힌 자리). 자리가 없으면 Viewport 위에 열려 칠할 화면을 덮기 때문이다. MX4a에서 떠 있는 창이 되면 이 자리를 지워 UE처럼 새 창에 연다(12.1절 6). 처음 열 때 내용을 만들고, 닫아도 창이 쥔다.
 2. **천 목록.** 행은 이름 하나다(`InlineEditableText`). F2, 고른 행을 다시 누르기, 메뉴 Rename으로 고친다. 확정하면 `RenameCloth`이고, 실제 이름(정리·고유화 뒤)이 보인다. 빈 이름과 "None"은 확정 전에 칸에 오류를 보인다.
    - Delete 키와 메뉴 Delete는 `DeleteCloth`, "Delete LOD{n}"은 `DeleteLastClothLod`다. UE처럼 묻지 않는다(실행 취소로 돌아온다).
    - LOD 콤보는 글 "LOD{n}", 항목 도움말 "Select LOD{n}"이다. 천을 고르지 않았으면 보이지 않는다.

@@ -84,6 +84,8 @@ private:
     SharedPtr<ui::UiTimer> frameTimer_;
     bool writable_ = false;
     bool showingRows_ = false;
+    // 행을 보이려고 한 때의 설정 문서 revision이다(실패하면 다음 변경에서 다시 한다).
+    uint64 triedRevision_ = 0;
     bool initialized_ = false;
 };
 

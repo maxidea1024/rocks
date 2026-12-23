@@ -230,14 +230,20 @@ bool ClothPaintLayout::CanSmoothMesh() const noexcept {
 }
 
 bool ClothPaintLayout::SmoothMesh() noexcept {
-    const auto* settings = static_cast<const ClothPaintSettings*>(editing_.Value());
-    if (settings == nullptr || !CanSmoothMesh()) {
+    if (!CanSmoothMesh()) {
         return false;
     }
 
+    const auto* settings = static_cast<const ClothPaintSettings*>(editing_.Value());
+    if (settings == nullptr) {
+        return false;
+    }
+
+    const uint64 before = state_->Generation();
     const bool smoothed = state_->Editing().SmoothMask(
         state_->ClothIndex(), state_->LodIndex(), state_->MaskIndex(), settings->smoothStrength);
-    if (smoothed) {
+    // 값이 그대로면 기록이 없으므로 마지막 일도 그대로다.
+    if (smoothed && state_->Generation() != before) {
         smoothedAt_ = editing_.Document().Revision();
     }
 

@@ -101,6 +101,8 @@ private:
     ClothPaintMode* paint_ = nullptr;
     Delegate<Result<SharedPtr<ClothPaintPanel>>()> makePaint_;
     SharedPtr<ClothPaintPanel> paintPanel_;
+    // 칠하기 설정을 만들지 못했다(다음에 켤 때 다시 한다).
+    bool paintFailed_ = false;
     SharedPtr<ClothDataList> dataList_;
     SharedPtr<ClothMaskList> maskList_;
     SharedPtr<ClothDeformerSettings> deformer_;

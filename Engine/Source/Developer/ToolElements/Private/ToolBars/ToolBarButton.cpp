@@ -217,13 +217,8 @@ Text ToolBarButton::DefaultAccessibleText() const noexcept {
         return Text();
     }
 
-    if (block_->liveLabel.IsBound()) {
-        if (Text live = block_->liveLabel.Execute(); !live.IsEmpty()) {
-            return live;
-        }
-    }
-
-    return (block_->label.IsEmpty() ? block_->toolTip : block_->label).Clone();
+    Text shown = block_->ShownLabel();
+    return shown.IsEmpty() ? block_->toolTip.Clone() : Move(shown);
 }
 
 ColorRef ToolBarButton::GetForegroundColor() const noexcept {

@@ -54,7 +54,7 @@ MX6b는 14.6절이다. MX6c·MX6d의 세부는 그 단계를 시작할 때 이 �
    - 꺼짐: "Activate Cloth Paint", "Activate the cloth paint tool, and open the Clothing window to allow selection of the clothing assets and of their paint targets."
    - 켜짐: "Deactivate Cloth Paint", "Deactivate the cloth paint tool, and go back to the current selection mode."
    - 켜면 Clothing 탭을 열고 앞으로 가져온 뒤 칠하기를 켠다. 탭을 열지 못하면 켜지지 않는다.
-   - 탭을 닫으면 칠하기도 끝난다(UE `~SClothPaintTab`). 다시 연 탭은 꺼진 상태로 시작한다.
+   - 탭을 닫으면 칠하기도 끝난다(UE `~SClothPaintTab`). 다시 연 탭은 꺼진 상태로 시작한다. 켜져 있는지는 창의 `IsClothPaintActive`로 묻는다. `ClothPaintMode`만 보면 탭이 닫힌 것을 모른다.
 2. **상태에 따라 바뀌는 단추 글.** 지금 툴바 글은 지을 때 정해진다. 명령 동작에 `CommandAction::label`(지금 글, 비면 명령 이름)을 더하고 툴바 단추·넘침 메뉴·메뉴 항목이 따라간다. 도움말은 이미 있는 `describe`를 쓴다. UE의 `TAttribute<FText>` 단추 글 자리다.
 3. **설정**(`ClothPaintSettings` — Editor branch, 절 `ClothPaint`, 사용자 층). 이름·범위·기본값은 UE와 같다.
 
@@ -66,7 +66,7 @@ MX6b는 14.6절이다. MX6c·MX6d의 세부는 그 단계를 시작할 때 이 �
    | Tool Settings | Brush: Paint Value 100. Gradient: Gradient Start Value 0, Gradient End Value 100, Use Regular Brush 거짓. Smooth: Strength 0.2(0–1). Fill: Threshold 0, Fill Value 100. 값 칸은 0–100000, 끌기 100까지 |
 
 4. **화면**(W, Z). Clothing 탭 맨 아래 칸이다. 칠하기가 켜진 동안만 보이고 처음 켤 때 만든다. 범주 순서는 Cloth Painting, View, Visualization, Tool Settings, Brush다(UE가 도구를 바꾼 뒤의 순서). Cloth Painting에는 "Tool" 콤보 한 행만 있다. 고르면 Tool Settings가 그 도구의 칸으로 바뀐다. Smooth에는 "Smooth Mesh" 단추 행이 이어진다.
-5. **고치는 길.** 설정 화면과 같은 세션(`SettingsEditorModuleApi::EditSection`)으로 고친다. 실행 취소 키는 이 칸 안에서 설정 기록으로 간다. Preview Scene Settings 탭(13.7절)과 같은 방식이다. "Smooth Mesh"를 누른 바로 뒤는 예외다: 설정을 다시 고치기 전까지 키는 창의 메시 기록으로 간다. 마지막 일을 되돌리는 키이기 때문이다. 설정 화면 모듈이나 설정이 없으면 안내 글만 보인다. 두 화면이 함께 쓰는 "struct의 필드마다 경로 행을 더하기"는 Inspector 공용 함수 `AddStructFieldRows`로 옮긴다.
+5. **고치는 길.** 설정 화면과 같은 세션(`SettingsEditorModuleApi::EditSection`)으로 고친다. 실행 취소 키는 이 칸 안에서 설정 기록으로 간다. Preview Scene Settings 탭(13.7절)과 같은 방식이다. "Smooth Mesh"를 누른 바로 뒤는 예외다: 설정을 다시 고치기 전까지 키는 창의 메시 기록으로 간다. 마지막 일을 되돌리는 키이기 때문이다. 값이 그대로여서 기록하지 않았으면 예외가 아니다. 설정 화면 모듈이나 설정이 없으면 안내 글만 보인다. 두 화면이 함께 쓰는 "struct의 필드마다 경로 행을 더하기"는 Inspector 공용 함수 `AddStructFieldRows`로 옮긴다.
 6. **"Smooth Mesh".** 고른 마스크의 모든 정점에 `SmoothClothVertices`를 한 번 부르고 `SetClothMaskValues`로 넣는다. `ClothEditing::SmoothMask`가 `EditFields` 한 번으로 한다. 제목은 칠하기와 같은 "Painting Cloth Property Values"다. 고른 마스크가 없거나 고칠 수 없으면 단추가 꺼진다. 값이 그대로면 기록하지 않는다.
 7. **보는 범위**(`ClothPaintViewRange` — UE `GetViewMin`·`GetViewMax`·`FClothPainter::Tick`). 순수 함수이고 MX6c가 부른다. 직접 정한 범위면 View Min·View Max다. Auto View Range면 마스크 값의 최소·최대를 고른 도구가 쓰는 값까지 넓힌 것이다(Brush는 Paint Value, Gradient는 시작·끝, Fill은 Fill Value, Smooth는 없음). 최소는 1e-8 이상으로 올린다. 마스크가 비면 도구 값만 쓴다.
 8. **시험.** 기본값과 범위, 범주·행 순서와 도구별 칸, 도구를 바꾸면 다시 지음, 켜기·끄기와 탭 닫기, 다시 연 탭은 꺼짐, 단추 글, 설정이 저장되고 다른 창에도 보임, 실행 취소, 설정 없음의 안내 글, Smooth Mesh의 값과 undo 하나·꺼짐 조건, 보는 범위의 갈래마다. self-test는 천을 고른 상태로 켜서 `SkeletalMeshClothPaint.ppm`을 캡처한다.
