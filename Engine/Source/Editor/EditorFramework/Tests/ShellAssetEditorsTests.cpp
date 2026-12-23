@@ -47,12 +47,15 @@
 #include <ToolElements/Menus/MenuBar.h>
 #include <ToolElements/ToolBars/ToolBar.h>
 #include <ToolElements/ToolBars/ToolBarBlock.h>
+#include <UiCore/ManualClock.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Rendering/NullUiRenderer.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Menus/MenuRow.h>
@@ -1320,7 +1323,16 @@ TEST(AssetEditorHost_ShowsErrorsAndNotices) {
     REQUIRE(shaper);
     auto list = SharedPtr<ui::NotificationList>::TryMake(
         allocator, allocator, SharedPtr<ui::TextShaper>(shaper.Value()), ui::Platform{});
-    REQUIRE(list);
+    // 알림 목록은 앱에 붙어 있어야 알림을 받는다.
+    auto root = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+    REQUIRE(list && root && root.Value()->TryAddSlot(list.Value(), 0));
+    ui::ManualClock clock;
+    ui::Application app(allocator);
+    app.SetClock(clock.Function());
+    app.SetRoot(root.Value());
+    app.SetNotificationList(list.Value());
+    app.BeginFrame();
+    REQUIRE(app.UpdatePaintCache(ui::Geometry::Root({800, 600}, {}), 1));
     bench.notifications.Attach(list.Value(), {});
     bench.editing->SetNotifications(&bench.notifications);
     notify(Invariant("Imported"));

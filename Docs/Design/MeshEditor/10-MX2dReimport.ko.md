@@ -281,7 +281,7 @@ Strata가 동의한 세 가지(10.4절 2, MXD14)의 구현 규칙이다. 화면�
    | 툴바 `Mesh` 묶음(CommonActions 바로 뒤) | "Reimport Mesh" 단추, 옆의 펼침 |
    | 펼침 메뉴 `AssetEditor.<편집기>.ToolBar.Reimport`의 `Reimport` 묶음 | Reimport Mesh, Reimport Mesh With New File |
 
-   - 펼침은 앞 단추에 붙은 좁은 콤보다(UE `bSimpleComboBox`). 메뉴 등록부의 SubMenu 항목은 글이 있어야 하므로, 화면에 보이지 않는 접근 이름 "Reimport Options"를 준다. 이 이름은 넘침 메뉴에서만 보인다.
+   - 펼침은 앞 단추에 맞닿은 세로 말줄임이다(UE `bSimpleComboBox`). 메뉴 등록부의 `MenuEntryDesc::settingsCombo`로 만든다(RocksStrata 44.4.1 1). 메뉴 등록부의 SubMenu 항목은 글이 있어야 하므로, 화면에 보이지 않는 접근 이름 "Reimport Options"를 준다. 이 이름은 넘침 메뉴에서만 보인다.
    - 아이콘은 `Common/Import`가 아니라 재임포트 전용 SVG(`MeshEditor/Reimport`)다. UE `ContentBrowser.AssetActions.ReimportAsset`에 대응한다.
    - "+ LODs" 두 항목은 MX2d4에서, 스킨 메시 "Reimport Content"는 MX2d5에서 더한다. "With Dialog" 단추와 펼침은 임포터에 옵션 struct가 있을 때만 보이는데 glTF·USD에는 없으므로 아직 만들지 않는다.
 8. **창의 다시 읽기.** 재임포트는 `StepRecorded` 통지 한 번으로 끝나므로 Details는 지금의 통지 경로로 다시 읽는다. 고른 LOD는 LOD 수 안에 있으면 유지하고, 넘으면 LOD Auto로 돌아간다(지금의 `MeshDetailsLayout::DropMissingLod`와 같다). 적용하지 않은 빌드 설정은 9장의 규칙(LOD 수가 바뀌면 버림)을 따른다.

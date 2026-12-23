@@ -167,6 +167,7 @@ StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
 - 칸 스타일에서 읽는 것: 단추 스타일·토글 스타일·콤보 스타일, 칸 여백(버튼 `buttonPadding` 좌우, 콤보 `comboButtonPadding`), 아이콘 크기·여백, 라벨 스타일·여백, 라벨 보임(`showLabels` — 툴바의 라벨 보임 덮어쓰기가 있으면 그것이 먼저다, UE `bShowLabels`·`LabelVisibility` 순서). 넘침 메뉴 항목은 칸 스타일을 쓰지 않는다(UE 메뉴 항목과 같다).
 - `ApplyStyles`는 툴바 스타일과 함께 칸 이름도 다시 찾고, 어느 하나라도 바뀌면 다음 프레임에 그 블록들을 다시 짓는다(테마·밀도 바뀜 — 명시 스타일 툴바도 칸 이름은 다시 찾는다).
 - 메뉴 등록부: `MenuEntryDesc::styleName`(Action·Command·SubMenu, 비면 없음)을 툴바 채우기가 `SetNextBlockStyle`로 넘긴다. 메뉴 채우기는 무시한다.
+- `MenuEntryDesc::settingsCombo`(SubMenu 전용, 기본 false)를 주면 툴바 채우기가 `AddComboButton` 대신 `AddSettingsComboButton`을 부른다(UE `FToolMenuEntry::InitComboButton`의 `bSimpleComboBox` — `SToolBarComboButtonBlock.cpp` 105·210·255행). 앞 단추에 맞닿은 세로 말줄임만 보이고, 글은 접근 이름과 넘침 메뉴의 하위 메뉴 이름이다. 켜짐은 아래와 같다. SubMenu가 아닌 항목에 주면 `AddEntry`가 InvalidArgument다. 메뉴 채우기는 무시한다. 메시 편집기의 재임포트 펼침이 쓴다(MeshEditor 10.13절 7).
 - SubMenu 항목의 `action.canExecute`를 툴바 콤보 켜짐에 쓴다(Play Options가 Tryout 중에 꺼진다 — UE `CanShowNonPlayWorldOnlyActions`). 지금은 SubMenu가 icon·toolTip만 쓴다.
 
 **2. 파생 테마 색(UI 툴킷 — STD268).** `ColorRef`에 `saturationScale`·`valueScale`(기본 1)을 더하고 `static Result<ColorRef> FromThemeScaled(ThemeSlot, float saturationScale, float valueScale)`를 둔다. 배율이 유한하지 않거나 음수면 InvalidArgument다. `Resolve`는 테마 색(선형)을 HSV로 바꿔 채도·명도에 배율을 곱하고 0..1로 자른 뒤 되돌린다(UE `LinearRGBToHSV` → `HSVToLinearRGB`, 알파 그대로). 배율이 둘 다 1이면 지금과 같은 값이다.
@@ -266,3 +267,4 @@ StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
 | 5 | 2026-12-22 | 사용자 요청: 툴바·상태바 높이와 묶음별 세로 구분선(STD280 — UD3에 넣음), 좌우 사이드바 탭(STD281·UD4 — UE `STabSidebar` 확인 사실) |
 | 6 | 2026-12-22 | 44.4.2 UD2 세부: 숨김은 Actor의 native 값, `SceneComponent::IsVisible`이 편집 World에서 봄(렌더 요청 SP-RN3 취소), 내용 아닌 구조 단계 `ActorVisibilityStep`, 눈 칸·끌어 칠하기·정렬, 명령 여덟, 나눔 UD2a–c |
 | 7 | 2026-12-22 | 사용자 요청: 툴바 콤보 단추 여백과 viewport 툴바 묶음 구분선을 UD3에서 앞당김(STD298) |
+| 8 | 2026-12-23 | 44.4.1 1: `MenuEntryDesc::settingsCombo`(UE `bSimpleComboBox` — 앞 단추의 선택지 콤보), 메시 편집기 재임포트가 씀 |

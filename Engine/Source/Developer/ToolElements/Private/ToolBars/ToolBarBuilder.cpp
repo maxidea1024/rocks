@@ -210,8 +210,8 @@ void ToolBarBuilder::AddComboButton(const Text& label, VectorImageKey icon, Menu
     AddComboBlock(label, icon, Move(fill), toolTip, Move(canExecute), false);
 }
 
-void ToolBarBuilder::AddSettingsComboButton(const Text& label, MenuFill fill,
-                                            const Text& toolTip) noexcept {
+void ToolBarBuilder::AddSettingsComboButton(const Text& label, MenuFill fill, const Text& toolTip,
+                                            Delegate<bool()> canExecute) noexcept {
     if (status_ && (label.IsEmpty() || kind_ != ToolBarKind::Slim)) {
         Log::Warning(LogToolBarBuilder, "Toolbar settings combo '{Label}' skipped: {Reason}",
                      label.SourcePattern(),
@@ -221,7 +221,7 @@ void ToolBarBuilder::AddSettingsComboButton(const Text& label, MenuFill fill,
         return;
     }
 
-    AddComboBlock(label, {}, Move(fill), toolTip, {}, true);
+    AddComboBlock(label, {}, Move(fill), toolTip, Move(canExecute), true);
 }
 
 void ToolBarBuilder::AddComboBlock(const Text& label, VectorImageKey icon, MenuFill fill,

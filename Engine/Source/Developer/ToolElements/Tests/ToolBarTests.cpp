@@ -514,7 +514,10 @@ TEST(ToolElements_ToolBarSettingsComboAttachesToButton) {
                            ToolBarKind::Slim);
     builder.AddIconCommand(SaveId, *fixture.commands, MenuCheckKind::None, icons::Plus,
                            Invariant("Now saving"));
-    builder.AddSettingsComboButton(Invariant("Choices"), fill());
+    bool enabled = true;
+    builder.AddSettingsComboButton(
+        Invariant("Choices"), fill(), {},
+        Delegate<bool()>::CreateLambda([&enabled]() noexcept { return enabled; }));
     builder.AddSettingsComboButton({}, fill());
     auto made = builder.MakeToolBar();
     auto box = SharedPtr<SizeBox>::TryMake(fixture.bench.allocator, fixture.bench.allocator);
@@ -547,6 +550,14 @@ TEST(ToolElements_ToolBarSettingsComboAttachesToButton) {
     REQUIRE(fixture.bench.Frame());
     CHECK(combo->IsOpen());
     combo->Close();
+
+    // canExecute가 켜짐이다.
+    enabled = false;
+    REQUIRE(fixture.bench.Frame());
+    CHECK(!combo->IsEnabled());
+    enabled = true;
+    REQUIRE(fixture.bench.Frame());
+    CHECK(combo->IsEnabled());
 
     REQUIRE(box.Value()->SetWidthOverride(40.0f));
     REQUIRE(fixture.bench.Frame());

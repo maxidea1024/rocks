@@ -16,7 +16,6 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Localization/Loc.h>
-#include <UiCore/Styles/ToolBarStyle.h>
 
 namespace rocks::editor {
 
@@ -102,14 +101,14 @@ Result<void> RegisterToolBar(MenuRegistry& menus, const MenuOwnerToken& owner,
         added = menus.RegisterMenu(owner, names.reimportMenu);
     }
 
-    // 앞 단추에 붙은 좁은 콤보다(UE bSimpleComboBox). 글은 넘침 메뉴와 접근 이름으로만 쓰인다.
+    // 앞 단추에 붙은 선택지 콤보다(UE bSimpleComboBox). 글은 넘침 메뉴와 접근 이름으로만 쓰인다.
     if (added) {
         added = menus.AddEntry(owner, names.toolBar, MeshEditorToolBarSection,
                                {.kind = MenuEntryKind::SubMenu,
                                 .name = ReimportOptionsEntry,
                                 .label = Text(ReimportOptionsText),
                                 .subMenu = names.reimportMenu,
-                                .styleName = ui::BackplateRightComboToolBarStyleName});
+                                .settingsCombo = true});
     }
 
     if (added) {

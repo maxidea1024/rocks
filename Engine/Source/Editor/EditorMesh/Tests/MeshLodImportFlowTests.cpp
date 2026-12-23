@@ -544,14 +544,15 @@ TEST(MeshLodImportFlow_Refusals) {
     auto open = flow.History().Begin("Outside");
     REQUIRE(open);
     CHECK(flow.Import(1) == ErrorCode::None);
-    CHECK(flow.window.errors == 1u && flow.Lods() == 1u);
+    // 파일은 물었지만 열린 편집 때문에 임포트하지 않는다.
+    CHECK(flow.script.shown == 1 && flow.window.errors == 1u && flow.Lods() == 1u);
     REQUIRE(flow.History().End(open.Value()));
 
     // 경로를 바로 주는 입구도 번호 규칙이 같다.
     const String path = flow.PathOf(RockFile);
     CHECK(!flow.import->ImportFile(2, path.View()) && flow.Lods() == 1u);
     REQUIRE(flow.import->ImportFile(1, path.View()));
-    CHECK(flow.Lods() == 2u && flow.script.shown == 0);
+    CHECK(flow.Lods() == 2u && flow.script.shown == 1);
 
     Flow none(scene, MeshEditorKind::Static, false);
     REQUIRE(none.ready);

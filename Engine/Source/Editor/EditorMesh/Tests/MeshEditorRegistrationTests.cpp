@@ -56,6 +56,15 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     const TypeId staticMesh = ObjectTypeIdOf<StaticMesh>();
     const TypeId skeletalMesh = ObjectTypeIdOf<SkeletalMesh>();
 
+    // 툴바 메뉴는 창을 여는 host가 올린다(여기서는 시험이 대신한다). 항목은 등록이 먼저 더해도
+    // 된다.
+    auto host = shell.menus.CreateOwner("Host");
+    REQUIRE(host);
+    REQUIRE(shell.menus.RegisterMenu(host.Value(), editor::StaticMeshEditorToolBarName,
+                                     {.kind = editor::MenuKind::ToolBar}));
+    REQUIRE(shell.menus.RegisterMenu(host.Value(), editor::SkeletalMeshEditorToolBarName,
+                                     {.kind = editor::MenuKind::ToolBar}));
+
     MeshEditorRegistration registration(allocator);
     REQUIRE(registration.Register(shell.Shell(), {}));
     CHECK(registration.IsRegistered());
