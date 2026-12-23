@@ -172,6 +172,9 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
         return Result<ShellContent>::Failure(area.Error());
     }
 
+    // 탭 오른쪽 클릭 메뉴·사이드바 단추·닫기 툴팁의 글자다(없으면 그 셋이 모두 꺼진다).
+    area.Value()->SetTextShaper(shaper);
+
     // 진행 창 모양이다(28장 STD102).
     auto windowBackground =
         FindShellStyle<ui::StyleBrush>(resources, StrataStyleKeys::ProgressWindowBackground);

@@ -2,6 +2,7 @@
 
 #include "ProgressWindowView.h"
 
+#include <Base/InitializerList.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Drawers/BarSection.h>
 #include <ToolElements/Drawers/DrawerBar.h>
@@ -37,6 +38,12 @@ Result<ui::DrawerStyle> MakeShellDrawerStyle(const ShellResources& resources) no
     style.section = background.Value();
     style.sectionMargin = margin.Value();
     style.sectionPadding = padding.Value();
+    // 서랍 단추의 옆 여백은 다른 구획과 같다(글자가 구분선에 붙지 않게 — UE는 2).
+    for (Vec4* side : {&style.button.normalPadding, &style.button.pressedPadding}) {
+        side->x = padding.Value().x;
+        side->z = padding.Value().z;
+    }
+
     return Result<ui::DrawerStyle>::Success(style);
 }
 
