@@ -109,6 +109,13 @@ constinit CVar<bool> ForceSeparateTranslucencyVar =
         .Help("Draw After DOF translucency separately in views that use temporal super resolution "
               "even if separate translucency is off (UE r.TSR.ForceSeparateTranslucency).");
 
+constinit CVar<bool> LensDistortionVar =
+    cvar::Var("render.tsr.lens_distortion", Defaults.lensDistortion)
+        .Help("Apply the lens distortion while the history is accumulated instead of resampling "
+              "the finished image. Views that draw selection outlines, editor or debug elements, "
+              "or read scene textures after tone mapping still distort the finished image (UE "
+              "r.TSR.LensDistortion).");
+
 constinit CVar<bool> ReprojectionFieldVar =
     cvar::Var("render.tsr.reprojection_field.enabled", Defaults.reprojectionField)
         .Help("Move the history with finer detail than a render pixel: rotating surfaces stay "
@@ -227,7 +234,7 @@ Result<void> RegisterSuperResolutionCVars(config::ConfigContext& context) noexce
         cvars::FlickeringVar, cvars::FlickeringFrameRateCapVar, cvars::FlickeringAdjustVar,
         cvars::FlickeringPeriodVar, cvars::FlickeringMaxParallaxVar,
         cvars::WeightClampingSampleCountVar, cvars::WeightClampingPixelSpeedVar,
-        cvars::ForceSeparateTranslucencyVar, cvars::ReprojectionFieldVar,
+        cvars::ForceSeparateTranslucencyVar, cvars::LensDistortionVar, cvars::ReprojectionFieldVar,
         cvars::ReprojectionFieldSpeedVar, cvars::ResurrectionVar, cvars::ResurrectionCountVar,
         cvars::ResurrectionIntervalVar, cvars::ThinGeometryVar, cvars::ThinRangeVar,
         cvars::ThinMaxRelaxationVar, cvars::ThinMinLineContrastVar, cvars::ThinLineFadeRateVar,
@@ -254,6 +261,7 @@ void FillSuperResolutionSettings(PostSuperResolutionSettings& out) noexcept {
     out.velocityWeightClampingSampleCount = cvars::WeightClampingSampleCountVar.Get();
     out.velocityWeightClampingPixelSpeed = cvars::WeightClampingPixelSpeedVar.Get();
     out.forceSeparateTranslucency = cvars::ForceSeparateTranslucencyVar.Get();
+    out.lensDistortion = cvars::LensDistortionVar.Get();
     out.reprojectionField = cvars::ReprojectionFieldVar.Get();
     out.reprojectionFieldAntiAliasPixelSpeed = cvars::ReprojectionFieldSpeedVar.Get();
     out.resurrection = cvars::ResurrectionVar.Get();

@@ -156,7 +156,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // PP6b)와 후처리 머티리얼 PS·입력 복사 PS(51.9.6절 PP6c)가 더해졌다.
     // 거친 굴절 타입 다섯(53.10절 FU10)과 sprite 입자 voxel화 VS·PS(53.13d절 FU13d)가 더해졌다.
     // temporal super resolution CS 여덟(54.2절 TS2·54.5절 TS4b)이 더해졌다.
-    REQUIRE(types.Size() == 320);
+    REQUIRE(types.Size() == 321);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -661,8 +661,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 수 둘씩, 타일 그리기 VS·PS 하나씩이다.
         constexpr usize MotionBlurTypeCount = 9;
         // 렌즈·필름(51.7절 PP4): film grain 합 CS, lens flare 그리기 VS·PS와 합치기 CS,
-        // 렌즈 왜곡 LUT·hit proxy CS와 왜곡 PS다.
-        constexpr usize LensTypeCount = 7;
+        // 렌즈 왜곡 LUT·hit proxy·장면 색 옮기기 CS와 왜곡 PS다.
+        constexpr usize LensTypeCount = 8;
         // convolution bloom CS(51.8.11절 PP5c): 커널 재기·줄이기 일곱, 커널 필터 둘, 커널 크기
         // 맞춤과 배율 하나씩, FFT 넷 × 줄 길이 둘이다.
         constexpr usize ConvolutionBloomTypeCount = 19;

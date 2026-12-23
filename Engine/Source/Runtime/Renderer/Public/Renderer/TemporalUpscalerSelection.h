@@ -45,6 +45,7 @@ struct TemporalUpscalerAvailabilityEntry {
     bool orthographic = false;
     bool needsPreTranslucencyColor = false;
     bool composesSeparateTranslucency = false;
+    bool distortsLens = false;
 };
 
 // 방식마다의 쓸 수 있음이다(Builtin 칸은 쓰지 않는다).

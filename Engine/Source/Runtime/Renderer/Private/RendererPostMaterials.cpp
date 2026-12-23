@@ -4,6 +4,7 @@
 #include <Graphics/Device.h>
 #include <Graphics/ShaderBindings.h>
 #include <MaterialSchema/MaterialArtifact.h>
+#include <MaterialSchema/Nodes/Texture/TextureNodeEnums.h>
 #include <Platform/Atomics.h>
 #include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/FullscreenPass.h>
@@ -83,6 +84,21 @@ graphics::ScissorRect RectScissor(const PostMaterialRect& rect) noexcept {
                                  static_cast<uint32>(rect.size.y)};
 }
 
+// 시간 업스케일 뒤에 그리는 자리다.
+bool DrawnAfterUpscale(material::BlendableLocation location) noexcept {
+    return location == material::BlendableLocation::ScreenSpaceReflectionInput ||
+           location == material::BlendableLocation::SceneColorBeforeBloom ||
+           location == material::BlendableLocation::ReplacingTonemapper ||
+           location == material::BlendableLocation::SceneColorAfterTonemapping;
+}
+
+// 업스케일 뒤 사슬이 만든 입력(장면 색, bloom, 톤 매핑 앞 장면 색)이다. 나머지 id는 render 크기
+// 장면에서 온다.
+constexpr uint32 ChainSceneTextures =
+    (1u << static_cast<uint32>(material::SceneTextureId::PostProcessInput0)) |
+    (1u << static_cast<uint32>(material::SceneTextureId::PostProcessInput2)) |
+    (1u << static_cast<uint32>(material::SceneTextureId::PostProcessInput3));
+
 } // namespace
 
 // 머티리얼 하나가 쓰는 곳이다.
@@ -147,6 +163,8 @@ Result<void> RendererGpu::PostMaterialPasses::Prepare() noexcept {
         return reserved;
     }
 
+    bool sceneWritesUserTexture = false;
+    bool chainReadsUserTexture = false;
     for (const PostMaterialItem& item : context_.view->postMaterials) {
         const RenderMaterial* table = gpu.renderer_->Materials().Find(item.material);
         const MaterialGpu* material = gpu.PrepareMaterial(*context_.device, item.material);
@@ -160,7 +178,20 @@ Result<void> RendererGpu::PostMaterialPasses::Prepare() noexcept {
         }
 
         usedSceneTextures_ |= table->traits.usedSceneTextures;
-        if (!table->postProcess.stencilTest || !view.postMaterialSettings.stencilTest) {
+        const bool stencilTested =
+            table->postProcess.stencilTest && view.postMaterialSettings.stencilTest;
+        if (DrawnAfterUpscale(item.location)) {
+            readsSceneAfterUpscale_ = readsSceneAfterUpscale_ || stencilTested ||
+                                      (table->traits.usedSceneTextures & ~ChainSceneTextures) != 0;
+            chainReadsUserTexture =
+                chainReadsUserTexture ||
+                (table->artifact != nullptr && !table->artifact->userSceneTextures.IsEmpty());
+        } else {
+            sceneWritesUserTexture =
+                sceneWritesUserTexture || !table->postProcess.userSceneTexture.IsNone();
+        }
+
+        if (!stencilTested) {
             continue;
         }
 
@@ -176,6 +207,8 @@ Result<void> RendererGpu::PostMaterialPasses::Prepare() noexcept {
         }
     }
 
+    readsSceneAfterUpscale_ =
+        readsSceneAfterUpscale_ || (sceneWritesUserTexture && chainReadsUserTexture);
     return Result<void>::Success();
 }
 

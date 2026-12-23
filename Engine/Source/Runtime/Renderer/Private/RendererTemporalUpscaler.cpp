@@ -39,6 +39,7 @@ RendererGpu::SetTemporalUpscalerAdapter(const graphics::DeviceCaps& caps,
     entry.orthographic = upscalerCaps.orthographic;
     entry.needsPreTranslucencyColor = upscalerCaps.needsPreTranslucencyColor;
     entry.composesSeparateTranslucency = upscalerCaps.composesSeparateTranslucency;
+    entry.distortsLens = upscalerCaps.distortsLens;
     temporalUpscalers_[index] = Move(adapter);
     Log::Info(LogRenderer,
               "Temporal upscaler {Upscaler} registered (supported {Supported}, fraction {Min} to "

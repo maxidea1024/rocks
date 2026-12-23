@@ -372,6 +372,13 @@ struct PostChainInputs {
     // 업스케일러가 합성할 DOF 뒤 별도 반투명(54.3절 TS3 — UpscaleInputs와 같은 뜻)이다.
     // temporalAdapter가 있는 view만 준다.
     GraphTexture separateTranslucency{};
+    // 업스케일러가 하는 렌즈 왜곡(54.8절 TS5c — UpscaleInputs와 같은 뜻)이다. lut가 null이 아니면
+    // temporalAdapter가 있어야 하고 TAA 자리 뒤의 장면 색은 왜곡한 화면이다. 사슬이 motion blur의
+    // velocity와 AfterMotionBlur 분리 색을 거기에 맞춘다. 톤 매핑 뒤 단 가운데 깊이·velocity를 읽는
+    // 가시화와는 함께 쓰지 않는다(DistortsLensInUpscaler).
+    LensDistortionPlan lensDistortion;
+    GraphTexture lensDistortionLut{};
+    const LensDistortionShaders* lensDistortionShaders = nullptr;
     // AfterMotionBlur 분리 색(28.4.2절 RS5c3 — sceneColor와 같은 extent·view 사각형, 1표본)이다.
     // null이면 없음이다. TAA나 motion blur가 있는 view만 받는다(그 뒤 새 텍스처에 합성 — history는
     // 그대로). 둘 다 없는 view에 주면 InvalidArgument다(렌더러가 AfterDOF 합성 뒤에 합성한다).

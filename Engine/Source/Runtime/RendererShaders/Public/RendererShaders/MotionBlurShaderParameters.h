@@ -21,6 +21,8 @@ ROCKS_SHADER_PARAMETERS(Name = "MotionBlurFlatten")
 struct alignas(16) MotionBlurFlattenParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> motionBlurSceneDepth;
     GraphTextureParameter<shader::ShaderTexture2D<>> motionBlurSceneVelocity;
+    // 렌즈 왜곡 LUT다. 색이 왜곡한 화면일 때만 읽는다(flattenOptions z·w).
+    GraphTextureParameter<shader::ShaderTexture2D<>> motionBlurLensLut;
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
         motionBlurFlatTarget;
@@ -35,7 +37,8 @@ struct alignas(16) MotionBlurFlattenConstants {
     shader::ShaderFloat4 flattenDepth;
     // 부호화 velocity → 흐림 한쪽의 픽셀 x·y 배율, 그 길이 상한, 0이다.
     shader::ShaderFloat4 flattenScale;
-    // x = 직교 view인가, y = 물체 움직임에서 카메라 이동분을 빼는가, 나머지 0이다.
+    // x = 직교 view인가, y = 물체 움직임에서 카메라 이동분을 빼는가, z·w = 렌즈 왜곡 LUT의
+    // 폭·높이(0이면 색이 곧은 화면이다)다.
     shader::ShaderInt4 flattenOptions;
     // 현재 → 이전 clip 행렬(jitter 없음)이다.
     shader::ShaderFloat4x4 flattenClipToPrevClip;

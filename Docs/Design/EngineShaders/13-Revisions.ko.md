@@ -36,3 +36,4 @@
 - 개정 18(2026-12-23): Renderer 개정 669(54.4절 TS4a) 반영 — `PostProcess/SuperResolution/`에 재투영 field의 순수 함수 `SuperResolutionField.rsh`와 공간 AA·field가 함께 쓰는 가장자리 탐색 `SuperResolutionEdge.rsh`를 더했다. field·되살리기 순열이 늘었다.
 - 개정 19(2026-12-23): Renderer 개정 670(54.5절 TS4b) 반영 — `PostProcess/SuperResolution/`에 가는 물체 판정 `SuperResolutionDetectThinGeometry.rsf`와 순수 함수 `SuperResolutionThinGeometry.rsh`를 더했다. 깜박임·음영 비교에 `SUPER_RESOLUTION_THIN` 순열이 늘었다.
 - 개정 20(2026-12-23): Renderer 개정 672(54.7절 TS5b) 반영 — A07에 `BasePass/MotionVectorOffset.rsf`(엔진 타입 `MotionVectorOffsetPixel`)를 더했다. `VelocityMaterialPass.rsf`는 motion vector offset을 내는 머티리얼에서 대상을 둘 쓴다.
+- 개정 21(2026-12-24): Renderer 개정 673(54.8절 TS5c) 반영 — A17에 `PostProcess/Lens/LensWarp.rsf`(엔진 타입 `LensWarpCompute`)를 더했다. `SuperResolutionUpdateHistory.rsf`와 `MotionBlurFlatten.rsf`가 렌즈 왜곡 LUT를 읽는다.

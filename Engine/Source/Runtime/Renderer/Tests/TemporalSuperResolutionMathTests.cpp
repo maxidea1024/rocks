@@ -391,6 +391,8 @@ TEST(RendererSettings_SuperResolutionDefaultsAndValues) {
         {"render.tsr.velocity.weight_clamping_pixel_speed", "0"}};
     REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
                                   "render.tsr.force_separate_translucency", "false"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.tsr.lens_distortion", "false"));
     for (const auto& assignment : rejected) {
         CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                      assignment[1]));
@@ -415,7 +417,7 @@ TEST(RendererSettings_SuperResolutionDefaultsAndValues) {
     CHECK(read.reprojectionField && read.reprojectionFieldAntiAliasPixelSpeed == 0.5f);
     CHECK(read.resurrection && read.resurrectionPersistentFrameCount == 6u);
     CHECK(read.resurrectionPersistentFrameInterval == 15u);
-    CHECK(!read.forceSeparateTranslucency);
+    CHECK(!read.forceSeparateTranslucency && !read.lensDistortion);
     CHECK(read.thinGeometry);
     CHECK(read.thinGeometryRange == render::SuperResolutionThinRange::FoliageAndHair);
     CHECK(read.thinGeometryMaxRelaxation == 0.25f && read.thinGeometryMinLineContrast == 0.5f);

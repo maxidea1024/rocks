@@ -112,6 +112,8 @@ private:
         // 쓴 프레임의 카메라다(되살릴 자리를 구한다).
         Vec3d cameraLocation;
         Mat4d translatedWorldToClip = Mat4d::Identity();
+        // 쓴 프레임의 렌즈 왜곡이다(54.8절). 색 이력만 왜곡한 화면이고 나머지는 곧은 화면이다.
+        LensDistortionPlan lensDistortion;
         RenderHandle textures[SuperResolutionTextureCount];
     };
 
@@ -144,6 +146,10 @@ private:
                             const char* const (&names)[SuperResolutionTextureCount],
                             GraphTexture (&textures)[SuperResolutionTextureCount]) const noexcept;
     Result<void> CreateTextures(RenderGraph& graph, const Slot& write, Frame& frame) const noexcept;
+    // 이력을 쓴 프레임의 왜곡 LUT다. 이번과 같으면 이번 것, 왜곡하지 않았으면 검정이다.
+    Result<GraphTexture> SlotLut(RenderGraph& graph, PipelineCache& cache,
+                                 const UpscaleInputs& inputs, const LensDistortionPlan& plan,
+                                 const Frame& frame) const noexcept;
     Result<void> AddShadingPasses(RenderGraph& graph, PipelineCache& cache,
                                   const UpscaleInputs& inputs, Frame& frame) const noexcept;
     Result<GraphTexture> AddHistoryPasses(RenderGraph& graph, PipelineCache& cache,

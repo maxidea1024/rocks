@@ -173,6 +173,17 @@ bool SimpleElementViewVertices::IsEmpty() const noexcept {
     return VertexCount() == 0;
 }
 
+bool SimpleElementViewVertices::HasVertices(
+    RenderSimpleElementCollection collection) const noexcept {
+    for (const SimpleElementBatch& batch : batches[static_cast<uint32>(collection)]) {
+        if (!batch.lines.IsEmpty() || !batch.triangles.IsEmpty() || !batch.sprites.IsEmpty()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 uint32 SimpleElementViewVertices::VertexCount() const noexcept {
     usize count = 0;
     for (const auto& collection : batches) {

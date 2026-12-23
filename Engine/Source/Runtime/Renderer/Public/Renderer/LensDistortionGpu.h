@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Math/IntVector.h>
+#include <Core/Math/Vector4.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Graphics/DeviceTypes.h>
@@ -19,7 +20,8 @@
 
 // 렌즈 왜곡 pass다(Docs/Design/Renderer 51.7.5절 PP4c). view마다 왜곡 LUT를 한 번 만들고,
 // 편집·디버그 요소까지 다 그린 화면을 그 LUT로 옮겨 표시 대상에 쓴다. picking이 읽는 hit proxy도
-// 같은 LUT로 옮긴다.
+// 같은 LUT로 옮긴다. 시간 업스케일러가 왜곡하는 view(54.8절 TS5c)는 화면 대신 그 앞뒤의 장면 색을
+// AddLensWarpPass로 맞춘다.
 //
 // 사용 예(렌더러):
 //   const auto plan = render::MakeLensDistortionPlan(view);
@@ -39,6 +41,7 @@ inline constexpr graphics::PixelFormat LensDistortionLutFormat = graphics::Pixel
 struct LensDistortionShaders {
     PostShaderPass lut;
     PostShaderPass hitProxy;
+    PostShaderPass warp;
     uint32 vertexEntry = NoShaderSetEntry;
     FullscreenPixelShader pixel;
 
@@ -95,5 +98,25 @@ ROCKS_RENDERER_API Result<DistortedHitProxies>
 AddHitProxyDistortPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                        const LensDistortionShaders& opened, GraphTexture ids, GraphTexture depth,
                        IntVec2 size, GraphTexture lut, IntVec2 lutSize) noexcept;
+
+struct LensWarpInputs {
+    // 선형 색과 그 텍스처 크기, 그 안의 view 사각형이다.
+    GraphTexture color;
+    IntVec2 extent;
+    IntVec2 rectMin;
+    IntVec2 rectSize;
+    GraphTexture lut;
+    IntVec2 lutSize;
+    // 거짓이면 곧은 색을 왜곡한 화면으로, 참이면 왜곡한 색을 곧은 화면으로 옮긴다.
+    bool straighten = false;
+    // 왜곡한 화면에서 곧은 화면 밖이 보이는 픽셀의 값이다. 되돌릴 때는 가장자리 색이다.
+    Vec4 outside = Vec4(0.0f, 0.0f, 0.0f, 1.0f);
+};
+
+// 옮긴 새 색(RendererSceneColorFormat, rectSize 크기, 원점부터)이다.
+ROCKS_RENDERER_API Result<GraphTexture> AddLensWarpPass(RenderGraph& graph, PipelineCache& cache,
+                                                        ShaderSet& shaders,
+                                                        const LensDistortionShaders& opened,
+                                                        const LensWarpInputs& inputs) noexcept;
 
 } // namespace rocks::render

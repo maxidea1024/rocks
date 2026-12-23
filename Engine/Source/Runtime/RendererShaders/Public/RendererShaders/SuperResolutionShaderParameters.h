@@ -58,6 +58,10 @@ struct alignas(16) SuperResolutionConstants {
     shader::ShaderFloat4 tsrThin0;
     // 밝기 선을 잊는 확률(가는 물체 밖·안), 반투명 몫의 문턱(0이면 이력에 남기지 않는다), 0이다.
     shader::ShaderFloat4 tsrThin1;
+    // 렌즈 왜곡 LUT의 폭·높이다(54.8절): 이번 프레임(xy)과 앞 프레임(zw), 되살린 프레임(xy).
+    // 왜곡하지 않은 프레임은 1이다.
+    shader::ShaderFloat4 tsrLensSizes;
+    shader::ShaderFloat4 tsrLensResurrected;
     // SUPER_RESOLUTION_FLAG_* bit, 프레임 번호 mod 8, 공간 AA 탐색 화소 수, 프레임 번호다.
     shader::ShaderUint4 tsrFlags;
 };
@@ -221,6 +225,11 @@ struct alignas(16) SuperResolutionUpdateHistoryParameters {
     GraphTextureParameter<shader::ShaderTexture2D<shader::ShaderFloat2>> tsrClosestDepth;
     GraphTextureParameter<shader::ShaderTexture2D<>> tsrResurrectedHistoryColor;
     GraphTextureParameter<shader::ShaderTexture2D<float>> tsrResurrectedHistoryValidity;
+    // 렌즈 왜곡 LUT(이번·앞·되살린 프레임)다. 왜곡하지 않은 프레임은 검정이고, LENS 표지가 꺼지면
+    // 읽지 않는다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrLensLut;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrPreviousLensLut;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrResurrectedLensLut;
     // ALPHA가 꺼진 순열의 이력 색이다.
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat3, shader::ShaderImageR11g11b10f>>

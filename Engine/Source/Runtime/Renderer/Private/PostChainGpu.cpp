@@ -1038,14 +1038,17 @@ Result<GraphTexture> AddChainMotionBlur(RenderGraph& graph, PipelineCache& cache
     blur.depthTransform = ComputeInvDeviceZToWorldZTransform(source.view->viewToClipNoJitter);
     blur.clipToPrevClip = source.clipToPrevClip;
     blur.propagateAlpha = inputs.settings->propagateAlpha;
+    blur.lensDistortionLut = inputs.lensDistortionLut;
+    blur.lensDistortionLutSize = inputs.lensDistortion.lutSize;
     blur.plan = &plan;
     return AddMotionBlurPasses(graph, cache, *source.shaderSet, *source.shaders, blur);
 }
 
-// AfterMotionBlur 분리 색을 사슬의 장면 색(chain — 원점 사각형, 텍스처가 사각형 크기)에 얹은 새
-// 텍스처를 만든다.
+// AfterMotionBlur 분리 색(translucency)을 사슬의 장면 색(chain — 원점 사각형, 텍스처가 사각형
+// 크기)에 얹은 새 텍스처를 만든다.
 Result<GraphTexture> AddChainTranslucencyCompose(RenderGraph& graph, const PostChainShaders& opened,
                                                  const PostChainInputs& inputs,
+                                                 const PostMaterialImage& translucency,
                                                  const PostChainInputs& chain) noexcept {
     const uint32 width = static_cast<uint32>(chain.renderSize.x);
     const uint32 height = static_cast<uint32>(chain.renderSize.y);
@@ -1065,16 +1068,16 @@ Result<GraphTexture> AddChainTranslucencyCompose(RenderGraph& graph, const PostC
     dispatch.readSlots[0] = opened.translucencyComposeSceneSlot;
     dispatch.readSlots[1] = opened.translucencyComposeColorSlot;
     dispatch.reads[0] = chain.sceneColor;
-    dispatch.reads[1] = inputs.afterMotionBlurTranslucency;
+    dispatch.reads[1] = translucency.texture;
     dispatch.readCount = 2;
     dispatch.target = write.Value();
     dispatch.groups = GroupCountFor(width, height, PostTranslucencyComposeGroupSide,
                                     PostTranslucencyComposeGroupSide);
     dispatch.what = "translucency composition";
-    dispatch.constants.sourceRect = {inputs.viewRectMin.x, inputs.viewRectMin.y,
-                                     inputs.renderSize.x, inputs.renderSize.y};
-    dispatch.constants.extents = {static_cast<float>(inputs.sceneColorExtent.x),
-                                  static_cast<float>(inputs.sceneColorExtent.y),
+    dispatch.constants.sourceRect = {translucency.rect.min.x, translucency.rect.min.y,
+                                     translucency.rect.size.x, translucency.rect.size.y};
+    dispatch.constants.extents = {static_cast<float>(translucency.rect.extent.x),
+                                  static_cast<float>(translucency.rect.extent.y),
                                   static_cast<float>(width), static_cast<float>(height)};
     dispatch.constants.alpha = {inputs.passthroughTranslucencyAlpha ? 1 : 0, 0, 0, 0};
     GraphPassAccesses accesses(graph);
@@ -1706,6 +1709,16 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 왜곡하는 업스케일러가 없는데 왜곡을 맡기면 화면이 곧게 남는다.
+    if (!inputs.lensDistortionLut.IsNull() &&
+        (inputs.temporalAdapter == nullptr || inputs.lensDistortionShaders == nullptr ||
+         inputs.engineShaders == nullptr || !IsTemporalAntiAliasing(settings.antiAliasing))) {
+        Log::Error(LogRenderer,
+                   "Renderer post chain got a lens distortion for a view without a temporal "
+                   "upscaler that applies it; the view is not displayed");
+        return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 처리 해상도는 1/2·1/4·1/8, 축소 품질 둘은 Bilinear·High뿐이다(51.4.6절 PP1f3 — 설정 범위가
     // 막지만 사슬을 바로 쓰는 쪽도 막는다; 범위 밖 지수는 사슬 단 번호를 넘친다).
     const auto downsampleQualityValid = [](BloomDownsampleMode mode) noexcept {
@@ -1773,6 +1786,12 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         temporal.separateTranslucency = inputs.separateTranslucency;
         temporal.passthroughTranslucencyAlpha = inputs.passthroughTranslucencyAlpha;
         temporal.superResolution = settings.superResolution;
+        if (!inputs.lensDistortionLut.IsNull()) {
+            temporal.lensDistortion = inputs.lensDistortion;
+            temporal.lensDistortionLut = inputs.lensDistortionLut;
+        }
+
+        temporal.lensDistortionShaders = inputs.lensDistortionShaders;
         temporal.rotationalClipToPrevClip = inputs.temporal.rotationalClipToPrevClip;
         temporal.viewToClip = inputs.temporal.viewToClip;
         temporal.gbufferB = inputs.temporal.gbufferB;
@@ -1855,7 +1874,30 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
             return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
         }
 
-        auto composed = AddChainTranslucencyCompose(graph, opened, inputs, chain);
+        PostMaterialImage translucency{
+            inputs.afterMotionBlurTranslucency,
+            PostMaterialRect{inputs.viewRectMin, inputs.renderSize, inputs.sceneColorExtent}};
+        if (!inputs.lensDistortionLut.IsNull()) {
+            // 화면 밖은 색 0, 투과 1이다.
+            LensWarpInputs warp;
+            warp.color = translucency.texture;
+            warp.extent = translucency.rect.extent;
+            warp.rectMin = translucency.rect.min;
+            warp.rectSize = translucency.rect.size;
+            warp.lut = inputs.lensDistortionLut;
+            warp.lutSize = inputs.lensDistortion.lutSize;
+            auto warped = AddLensWarpPass(graph, cache, *inputs.engineShaders,
+                                          *inputs.lensDistortionShaders, warp);
+            if (!warped) {
+                return Result<PostChainOutputs>::Failure(warped.Error());
+            }
+
+            translucency.texture = warped.Value();
+            translucency.rect =
+                PostMaterialRect{IntVec2(0, 0), inputs.renderSize, inputs.renderSize};
+        }
+
+        auto composed = AddChainTranslucencyCompose(graph, opened, inputs, translucency, chain);
         if (!composed) {
             return Result<PostChainOutputs>::Failure(composed.Error());
         }

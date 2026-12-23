@@ -9,6 +9,8 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector4.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/LensDistortion.h>
+#include <Renderer/LensDistortionGpu.h>
 #include <Renderer/PostChainGpu.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/SuperResolutionUpscaler.h>
@@ -80,6 +82,11 @@ constexpr double MaxThinGhostDistance = 0.01;
 constexpr double WireWidth = 1.1;
 constexpr double WirePeriod = 9.0;
 constexpr double WireSlant = 0.12;
+// 렌즈 왜곡(54.8절 TS5c): 가운데를 확대하므로 문턱이 낮다. 왜곡이 바뀐 프레임은 이력 없이 처음
+// 그린 것보다 이만큼 가까워야 한다.
+constexpr double MinLensPsnr = 22.0;
+constexpr double MinLensPanPsnr = 19.0;
+constexpr double MinLensKeptGain = 2.0;
 // GBuffer B.a에 쓰는 shading model이다: DefaultLit, TwoSidedFoliage.
 constexpr float SurfaceModel = 1.0f / 255.0f;
 constexpr float FoliageModel = 6.0f / 255.0f;
@@ -248,6 +255,8 @@ struct FrameDesc {
     bool passthroughAlpha = false;
     render::ViewId view{SlotHandle{0, 1}};
     render::PostSuperResolutionSettings settings;
+    // 렌즈 왜곡이다. 꺼진 계획이면 곧은 화면이다.
+    render::LensDistortionPlan lens;
 };
 
 class Harness {
@@ -271,7 +280,11 @@ public:
     }
 
     bool Open() noexcept {
-        return render::OpenPostChain(allocator_, shaders_, session_.Cache(), post_).IsOk();
+        return render::OpenPostChain(allocator_, shaders_, session_.Cache(), post_).IsOk() &&
+               render::OpenLensDistortion(allocator_, shaders_,
+                                          shaders::Host().SharedConstantSlots(), lens_)
+                   .IsOk() &&
+               lens_.IsOpen();
     }
 
     // 프레임 하나를 돌리고 output(과 builtInOutput)을 채운다.
@@ -393,6 +406,18 @@ private:
             return false;
         }
 
+        inputs.lensDistortionShaders = &self.lens_;
+        if (desc.lens.enabled) {
+            auto lut = render::AddLensDistortionLutPass(graph, cache, self.shaders_, self.lens_,
+                                                        desc.lens);
+            if (!lut) {
+                return false;
+            }
+
+            inputs.lensDistortion = desc.lens;
+            inputs.lensDistortionLut = lut.Value();
+        }
+
         inputs.passthroughTranslucencyAlpha = desc.passthroughAlpha;
         const Vec2d jitter = JitterOf(desc);
         const Pattern& pattern = desc.pattern;
@@ -461,6 +486,7 @@ private:
     render::ShaderSet& shaders_;
     post_test::GraphSession session_;
     render::PostChainShaders post_;
+    render::LensDistortionShaders lens_;
     Image color_;
     Image depth_;
     Image velocity_;
@@ -470,8 +496,10 @@ private:
     render::RenderHandle builtInHistory_;
 };
 
-// 출력 화소를 초표본한 기준이다.
-bool BuildReference(const Pattern& pattern, Image& out) noexcept {
+// 출력 화소를 초표본한 기준이다. 렌즈 왜곡이 있으면 표본마다 보이는 곧은 자리의 색이고, 화면 밖은
+// 검정이다.
+bool BuildReference(const Pattern& pattern, Image& out,
+                    const render::LensDistortionPlan& lens = {}) noexcept {
     if (!out.Resize(OutputSize, true)) {
         return false;
     }
@@ -481,9 +509,21 @@ bool BuildReference(const Pattern& pattern, Image& out) noexcept {
         for (int32 x = 0; x < OutputSize.x; ++x) {
             double sum[4] = {};
             for (int32 index = 0; index < ReferenceSamples * ReferenceSamples; ++index) {
-                const Sample sample =
-                    ShadePattern(pattern, x + (index % ReferenceSamples + 0.5) / ReferenceSamples,
-                                 y + (index / ReferenceSamples + 0.5) / ReferenceSamples);
+                double sampleX = x + (index % ReferenceSamples + 0.5) / ReferenceSamples;
+                double sampleY = y + (index / ReferenceSamples + 0.5) / ReferenceSamples;
+                if (lens.enabled) {
+                    const render::PaniniPoint straight = render::UndistortScreenUv(
+                        lens, render::PaniniPoint{sampleX / OutputSize.x, sampleY / OutputSize.y});
+                    if (straight.x < 0.0 || straight.y < 0.0 || straight.x > 1.0 ||
+                        straight.y > 1.0) {
+                        continue;
+                    }
+
+                    sampleX = straight.x * OutputSize.x;
+                    sampleY = straight.y * OutputSize.y;
+                }
+
+                const Sample sample = ShadePattern(pattern, sampleX, sampleY);
                 for (uint32 channel = 0; channel < 4; ++channel) {
                     sum[channel] += sample.color[channel] * Weight;
                 }
@@ -1100,6 +1140,155 @@ void CheckAlpha(Harness& harness) noexcept {
                          "propagated alpha reaches exactly 0 and 1");
 }
 
+render::LensDistortionPlan LensPlan(float distance, float screenFit = 1.0f) noexcept {
+    constexpr double TanHalfFovX = 1.5;
+    render::ViewLensSettings settings;
+    settings.paniniDistance = distance;
+    settings.paniniScreenFit = screenFit;
+    return render::MakeLensDistortionPlan(settings, TanHalfFovX,
+                                          TanHalfFovX * OutputSize.y / OutputSize.x, OutputSize);
+}
+
+// 이력을 쌓을 때 함께 하는 렌즈 왜곡이다(54.8절 TS5c).
+void CheckLensStill(Harness& harness, Allocator& allocator) noexcept {
+    constexpr uint32 Frames = 64;
+    FrameDesc frame;
+    frame.renderSize = TwoThirdsSize;
+    frame.lens = LensPlan(1.0f);
+    bool ok = frame.lens.enabled;
+    for (uint32 index = 0; ok && index < Frames; ++index) {
+        frame.index = index;
+        frame.reset = index == 0;
+        ok = harness.Run(frame);
+    }
+
+    Image reference(allocator);
+    if (!ok || !BuildReference(frame.pattern, reference, frame.lens)) {
+        SuperResolutionCheck(false, "the distorted frames run");
+        return;
+    }
+
+    const double psnr = Psnr(harness.output, reference);
+    printf("    super resolution lens distortion: %.2f dB\n", psnr);
+    SuperResolutionCheck(psnr >= MinLensPsnr, "a distorted still image converges");
+}
+
+void CheckLensPan(Harness& harness, Allocator& allocator) noexcept {
+    constexpr uint32 Frames = 48;
+    FrameDesc frame;
+    frame.renderSize = TwoThirdsSize;
+    frame.lens = LensPlan(1.0f);
+    frame.pattern.panStepX = 1.3;
+    frame.pattern.panStepY = -0.7;
+    bool ok = true;
+    for (uint32 index = 0; ok && index < Frames; ++index) {
+        frame.index = index;
+        frame.reset = index == 0;
+        frame.pattern.panX = frame.pattern.panStepX * index;
+        frame.pattern.panY = 40.0 + frame.pattern.panStepY * index;
+        ok = harness.Run(frame);
+    }
+
+    Image reference(allocator);
+    if (!ok || !BuildReference(frame.pattern, reference, frame.lens)) {
+        SuperResolutionCheck(false, "the distorted panning frames run");
+        return;
+    }
+
+    const double psnr = Psnr(harness.output, reference);
+    printf("    super resolution distorted camera pan: %.2f dB\n", psnr);
+    SuperResolutionCheck(psnr >= MinLensPanPsnr, "a distorted panning image stays close");
+}
+
+// 왜곡을 켜고, 계수를 바꾸고, 끈 프레임마다 앞 이력을 그 왜곡으로 읽어 잇는다.
+void CheckLensChange(Harness& harness, Allocator& allocator, bool kept) noexcept {
+    constexpr uint32 Frames = 32;
+    const render::LensDistortionPlan plans[] = {render::LensDistortionPlan{}, LensPlan(1.0f),
+                                                LensPlan(0.8f), render::LensDistortionPlan{}};
+    constexpr uint32 PlanCount = 4;
+    Image reference(allocator);
+    double fresh[PlanCount] = {};
+    FrameDesc frame;
+    frame.renderSize = TwoThirdsSize;
+    if (kept) {
+        UseKeptFrames(frame.settings);
+    }
+
+    // 같은 번호의 프레임을 이력 없이 그린 것이다.
+    for (uint32 plan = 1; plan < PlanCount; ++plan) {
+        frame.index = plan * Frames;
+        frame.reset = true;
+        frame.lens = plans[plan];
+        if (!harness.Run(frame) || !BuildReference(frame.pattern, reference, frame.lens)) {
+            SuperResolutionCheck(false, "the first distorted frames run");
+            return;
+        }
+
+        fresh[plan] = Psnr(harness.output, reference);
+    }
+
+    for (uint32 index = 0; index < PlanCount * Frames; ++index) {
+        const uint32 plan = index / Frames;
+        frame.index = index;
+        frame.reset = index == 0;
+        frame.lens = plans[plan];
+        if (!harness.Run(frame)) {
+            return;
+        }
+
+        if (plan == 0 || index % Frames != 0 ||
+            !BuildReference(frame.pattern, reference, frame.lens)) {
+            continue;
+        }
+
+        const double changed = Psnr(harness.output, reference);
+        printf("    super resolution lens change %u: %.2f dB, without history %.2f dB\n", plan,
+               changed, fresh[plan]);
+        SuperResolutionCheck(changed >= fresh[plan] + MinLensKeptGain,
+                             "a changed lens distortion keeps the history");
+    }
+}
+
+// 끝을 맞추지 않으면 화면 밖이 보인다. 정확히 검정이고 불투명하다.
+void CheckLensBorder(Harness& harness) noexcept {
+    constexpr uint32 Frames = 8;
+    // 화면 경계에서 이만큼(UV) 떨어진 화소만 본다.
+    constexpr double Margin = 0.01;
+    FrameDesc frame;
+    frame.renderSize = TwoThirdsSize;
+    frame.lens = LensPlan(1.0f, 0.5f);
+    bool ok = true;
+    for (uint32 index = 0; ok && index < Frames; ++index) {
+        frame.index = index;
+        frame.reset = index == 0;
+        ok = harness.Run(frame);
+    }
+
+    uint32 outside = 0;
+    uint32 wrong = 0;
+    for (int32 y = 0; ok && y < OutputSize.y; ++y) {
+        for (int32 x = 0; x < OutputSize.x; ++x) {
+            const render::PaniniPoint uv = render::UndistortScreenUv(
+                frame.lens,
+                render::PaniniPoint{(x + 0.5) / OutputSize.x, (y + 0.5) / OutputSize.y});
+            if (uv.x > -Margin && uv.y > -Margin && uv.x < 1.0 + Margin && uv.y < 1.0 + Margin) {
+                continue;
+            }
+
+            ++outside;
+            const float* color = harness.output.Texel(x, y);
+            const bool black = color[0] == 0.0f && color[1] == 0.0f && color[2] == 0.0f;
+            wrong += black && color[3] == 1.0f ? 0u : 1u;
+        }
+    }
+
+    if (wrong != 0) {
+        printf("    %u of %u pixels off the straight view are not black\n", wrong, outside);
+    }
+
+    SuperResolutionCheck(outside > 0 && wrong == 0, "pixels off the straight view are black");
+}
+
 } // namespace
 
 uint32 RunTemporalSuperResolutionChecks(const char* name, graphics::Device& device,
@@ -1142,6 +1331,11 @@ uint32 RunTemporalSuperResolutionChecks(const char* name, graphics::Device& devi
         CheckRatioChange(harness, allocator);
         CheckCut(harness, allocator);
         CheckAlpha(harness);
+        CheckLensStill(harness, allocator);
+        CheckLensPan(harness, allocator);
+        CheckLensChange(harness, allocator, false);
+        CheckLensChange(harness, allocator, true);
+        CheckLensBorder(harness);
     }
 
     SuperResolutionCheck(device.ValidationErrorCount() == validationBefore, "no validation errors");

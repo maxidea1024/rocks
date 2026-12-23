@@ -38,6 +38,7 @@ TEST(FsrUpscaler_MethodAndCaps) {
     CHECK(caps.hdrInput && caps.internalSharpen);
     CHECK(!caps.propagatesAlpha && !caps.orthographic);
     CHECK(caps.needsPreTranslucencyColor && !caps.composesSeparateTranslucency);
+    CHECK(!caps.distortsLens);
     CHECK(caps.minFraction == 1.0f / 3.0f);
     CHECK(caps.maxFraction == 1.0f);
 }

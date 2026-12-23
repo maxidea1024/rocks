@@ -33,6 +33,8 @@
 #define SUPER_RESOLUTION_FLAG_THIN_VARYING 16384
 // 반투명이 가린 자리는 푸는 정도를 줄인다.
 #define SUPER_RESOLUTION_FLAG_THIN_TRIM 32768
+// 이번 화면이나 읽는 이력이 렌즈 왜곡한 화면이다.
+#define SUPER_RESOLUTION_FLAG_LENS 65536
 
 // 줄이기 마스크 x의 bit다. 32(애니메이션 AA 끄기)는 TS5 자리다.
 #define SUPER_RESOLUTION_MASK_OFFSCREEN 1

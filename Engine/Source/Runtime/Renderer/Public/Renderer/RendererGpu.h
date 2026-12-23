@@ -1204,6 +1204,17 @@ private:
         bool temporalAA = true;
         // 이 history를 만든 방식이다(50.5절 UP1 5 — 다음 프레임은 같은 방식일 때만 잇는다).
         TemporalUpscalerMethod method = TemporalUpscalerMethod::Builtin;
+        // 업스케일러가 왜곡한 색이면(54.8절 TS5c) 그 왜곡이다. SSR은 StraightenHistory로 되돌려
+        // 읽는다.
+        LensDistortionPlan distortion;
+    };
+
+    // SSR이 추적하는 이전 색과 그 텍스처 크기, view 사각형이다.
+    struct TracedHistory {
+        GraphTexture color;
+        IntVec2 extent;
+        IntVec2 rectMin;
+        IntVec2 rectSize;
     };
 
     // view 하나의 export한 GTAO 시간 필터 출력이다(30.4절 RS7c3b — TAA history와 같은 수명, 크기가
@@ -1871,6 +1882,11 @@ private:
     // view를 왜곡하면 LUT pass를 넣는다. 할 수 없는 설정과 셰이더가 없는 집합은 한 번 알린다.
     Result<ViewLensDistortion> PrepareLensDistortion(RenderGraph& graph, PipelineCache& cache,
                                                      const RenderViewResult& view) noexcept;
+    // imported(entry의 텍스처)가 왜곡한 색이면 곧은 화면으로 되돌린 새 텍스처를 준다. 왜곡 셰이더가
+    // 없으면(셰이더를 다시 연 뒤) color가 null이다 — 그 이력을 쓰지 않는다.
+    Result<TracedHistory> StraightenHistory(RenderGraph& graph, PipelineCache& cache,
+                                            const TemporalHistoryEntry& entry,
+                                            GraphTexture imported) noexcept;
     // 움직임 가시화(51.6.8절 PP3d·PP3e)를 하는 view면 post에 입력을 잇고 직전 재투영 색을
     // import한다. motionBlur와 inputs는 사슬을 넣을 때까지 살아 있어야 한다. capture view는 하지
     // 않는다.

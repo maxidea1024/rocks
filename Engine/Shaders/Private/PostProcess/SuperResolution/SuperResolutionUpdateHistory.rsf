@@ -5,6 +5,7 @@
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionCommon.rsh"
 #include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionField.rsh"
+#include "/Engine/Private/PostProcess/Lens/LensDistortionCommon.rsh"
 #include "/Engine/Generated/RendererShaders/SuperResolutionUpdateHistoryParameters.rsh"
 
 float4 UpdateLoadColor(int2 pixel) {
@@ -84,11 +85,30 @@ int2 UpdateFieldPixel(int2 pixel, float2 center) {
     return SuperResolutionClamp(pixel + offset);
 }
 
+// 곧은 화면의 이전 자리를 그 이력의 화면으로 옮긴다. uv는 이력 화소의 자리, sourceUv는 거기 보이는 곧은 자리다. 이동이
+// 없으면 LUT의 보간 오차가 상쇄되어 정확히 uv다(54.8절 1항).
+float2 UpdateHistoryUv(float2 uv, float2 sourceUv, float2 previousUv, bool resurrected) {
+    const float2 previous = saturate(previousUv);
+    const float2 distorted = resurrected ? LensDistortUv(tsrResurrectedLensLut, tsrLensResurrected.xy, previous)
+                                         : LensDistortUv(tsrPreviousLensLut, tsrLensSizes.zw, previous);
+    return distorted + (uv - LensDistortUv(tsrLensLut, tsrLensSizes.xy, sourceUv));
+}
+
 [numthreads(SUPER_RESOLUTION_GROUP_SIZE, SUPER_RESOLUTION_GROUP_SIZE, 1)]
 void SuperResolutionUpdateHistoryCompute(uint3 id : SV_DispatchThreadID) {
     const int2 historyPixel = int2(id.xy);
     const float2 uv = (float2(historyPixel) + 0.5) / float2(tsrHistorySize.xy);
-    float2 position = uv * tsrRenderSize.xy + tsrJitterScale.xy;
+    const bool lens = SuperResolutionHas(SUPER_RESOLUTION_FLAG_LENS);
+    // 이 화소에 보이는 곧은 화면의 자리다. 화면 밖이면 끝에서 검정을 쓴다.
+    float2 sourceUv = uv;
+    float onScreen = 1.0;
+    if (lens) {
+        const float2 straight = LensUndistortUv(tsrLensLut, tsrLensSizes.xy, uv);
+        onScreen = LensInsideScreen(straight);
+        sourceUv = saturate(straight);
+    }
+
+    float2 position = sourceUv * tsrRenderSize.xy + tsrJitterScale.xy;
     int2 pixel = SuperResolutionClamp(int2(floor(position)));
     const int2 fieldPixel = UpdateFieldPixel(pixel, position - (float2(pixel) + 0.5));
     float2 motion = SuperResolutionDecodeVector(tsrFilledReprojection.Load(int3(fieldPixel, 0)));
@@ -105,11 +125,11 @@ void SuperResolutionUpdateHistoryCompute(uint3 id : SV_DispatchThreadID) {
     float4 jacobian = float4(0.0, 0.0, 0.0, 0.0);
     if (resurrected) {
         const float closestZ = tsrClosestDepth.Load(int3(fieldPixel, 0)).y;
-        motion = SuperResolutionResurrectedUv(uv, closestZ) - uv;
+        motion = SuperResolutionResurrectedUv(sourceUv, closestZ) - sourceUv;
         const float2 besideX = float2(tsrRenderSize.z, 0.0);
         const float2 besideY = float2(0.0, tsrRenderSize.w);
-        const float2 motionX = SuperResolutionResurrectedUv(uv + besideX, closestZ) - uv - besideX;
-        const float2 motionY = SuperResolutionResurrectedUv(uv + besideY, closestZ) - uv - besideY;
+        const float2 motionX = SuperResolutionResurrectedUv(sourceUv + besideX, closestZ) - sourceUv - besideX;
+        const float2 motionY = SuperResolutionResurrectedUv(sourceUv + besideY, closestZ) - sourceUv - besideY;
         jacobian = float4((motionX - motion) * tsrRenderSize.xy, (motionY - motion) * tsrRenderSize.xy);
     } else if (field && (rejectionBits & SUPER_RESOLUTION_REJECTION_HOLE_FILLED) == 0u) {
         jacobian = SuperResolutionDecodeJacobian(tsrJacobian.Load(int3(fieldPixel, 0)));
@@ -119,9 +139,14 @@ void SuperResolutionUpdateHistoryCompute(uint3 id : SV_DispatchThreadID) {
     // 다가가는 면에서는 이력 texel 하나가 여러 화소로 퍼지므로 이력의 몫을 줄인다.
     const float magnifyShare = field ? SuperResolutionMagnifyShare(jacobian) : 1.0;
 
-    const float2 previousUv = uv + motion;
-    const bool offscreen = SuperResolutionHas(SUPER_RESOLUTION_FLAG_CAMERA_CUT) ||
-                           any(previousUv <= float2(0.0, 0.0)) || any(previousUv >= float2(1.0, 1.0));
+    float2 previousUv = sourceUv + motion;
+    bool offscreen = SuperResolutionHas(SUPER_RESOLUTION_FLAG_CAMERA_CUT) || onScreen == 0.0 ||
+                     any(previousUv <= float2(0.0, 0.0)) || any(previousUv >= float2(1.0, 1.0));
+    if (lens) {
+        previousUv = UpdateHistoryUv(uv, sourceUv, previousUv, resurrected);
+        offscreen = offscreen || any(previousUv <= float2(0.0, 0.0)) || any(previousUv >= float2(1.0, 1.0));
+    }
+
     const bool disoccluded = !offscreen && (rejectionBits & SUPER_RESOLUTION_REJECTION_CONTINUES) == 0u;
     const bool restarts = offscreen || (disoccluded && !resurrected);
     float4 previousColor = float4(0.0, 0.0, 0.0, 0.0);
@@ -210,7 +235,10 @@ void SuperResolutionUpdateHistoryCompute(uint3 id : SV_DispatchThreadID) {
     const float shareSum = previousShare + currentShare;
     float4 result =
         shareSum > 0.0 ? (kept * previousShare + filteredColor * currentShare) / max(shareSum, 1.0e-10) : filteredColor;
-    const float validity = ceil(saturate(currentWeight + previousWeight) * 255.0) / 255.0;
+    result = onScreen > 0.0
+                 ? result
+                 : float4(0.0, 0.0, 0.0, SuperResolutionHas(SUPER_RESOLUTION_FLAG_OPAQUE_ALPHA) ? 1.0 : 0.0);
+    const float validity = onScreen * ceil(saturate(currentWeight + previousWeight) * 255.0) / 255.0;
 
     if (SuperResolutionInside(historyPixel, tsrHistorySize.xy)) {
         const float random = SuperResolutionRandom(historyPixel).x;

@@ -7,6 +7,7 @@
 #include <Platform/PlatformMath.h>
 #include <RenderBase/ClearResources.h>
 #include <RenderBase/ComputeDispatch.h>
+#include <Renderer/LensDistortionGpu.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererLog.h>
@@ -324,6 +325,12 @@ struct SuperResolutionUpscaler::Frame {
     GraphTexture closestDepth;
     GraphTexture jacobian;
     GraphTexture boundary;
+    // 렌즈 왜곡(54.8절)이다. 하지 않은 프레임의 LUT는 검정이다.
+    bool lens = false;
+    LensDistortionPlan lensDistortion;
+    GraphTexture lensLut;
+    GraphTexture previousLensLut;
+    GraphTexture resurrectedLensLut;
 };
 
 SuperResolutionUpscaler::SuperResolutionUpscaler(Allocator& allocator, uint32 maxTextureSize,
@@ -359,6 +366,7 @@ UpscalerCaps SuperResolutionUpscaler::QueryCaps(const graphics::DeviceCaps& caps
     // 깜박임 판정이 반투명 앞 장면 색을 읽는다.
     out.needsPreTranslucencyColor = true;
     out.composesSeparateTranslucency = true;
+    out.distortsLens = true;
     out.minFraction = SuperResolutionMinFraction;
     out.maxFraction = SuperResolutionMaxFraction;
     return out;
@@ -475,6 +483,22 @@ Result<void> SuperResolutionUpscaler::ImportSlot(
     return Result<void>::Success();
 }
 
+Result<GraphTexture> SuperResolutionUpscaler::SlotLut(RenderGraph& graph, PipelineCache& cache,
+                                                      const UpscaleInputs& inputs,
+                                                      const LensDistortionPlan& plan,
+                                                      const Frame& frame) const noexcept {
+    if (!plan.enabled) {
+        return Result<GraphTexture>::Success(frame.black);
+    }
+
+    if (SameLensDistortion(plan, inputs.lensDistortion) &&
+        plan.lutSize == inputs.lensDistortion.lutSize) {
+        return Result<GraphTexture>::Success(inputs.lensDistortionLut);
+    }
+
+    return AddLensDistortionLutPass(graph, cache, *frame.set, *inputs.lensDistortionShaders, plan);
+}
+
 Result<void> SuperResolutionUpscaler::CreateTextures(RenderGraph& graph, const Slot& write,
                                                      Frame& frame) const noexcept {
     for (uint32 index = 0; index < SuperResolutionTextureCount; ++index) {
@@ -518,6 +542,11 @@ Result<void> SuperResolutionUpscaler::CreateTextures(RenderGraph& graph, const S
 }
 
 namespace {
+
+// LUT 크기다. 왜곡하지 않은 프레임은 1×1 검정을 묶는다.
+IntVec2 SuperResolutionLutSize(const LensDistortionPlan& plan) noexcept {
+    return plan.enabled ? plan.lutSize : IntVec2(1, 1);
+}
 
 // 셰이더 상수다(식의 근거는 54.1절 4항과 54.2절).
 SuperResolutionConstants MakeSuperResolutionConstants(
@@ -658,6 +687,14 @@ Result<GraphTexture> SuperResolutionUpscaler::AddPasses(RenderGraph& graph, Pipe
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (inputs.lensDistortion.enabled &&
+        (inputs.lensDistortionLut.IsNull() || inputs.lensDistortionShaders == nullptr)) {
+        Log::Error(LogRenderer,
+                   "Renderer super resolution got a lens distortion without its lookup "
+                   "texture or shaders");
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (inputs.resetHistory || context->retention != retention) {
         RestartSequence(*context, retention);
     }
@@ -694,7 +731,9 @@ Result<GraphTexture> SuperResolutionUpscaler::AddPasses(RenderGraph& graph, Pipe
     frame.request.fullPrecision = inputs.propagateAlpha || !inputs.superResolution.historyR11G11B10;
     frame.request.flicker = frame.plan.flickeringPeriod > 0.0f;
     frame.request.thinGeometry = settings.thinGeometry;
-    frame.request.reset = inputs.resetHistory;
+    // 왜곡한 이력은 왜곡 셰이더 없이 읽을 수 없다.
+    frame.request.reset = inputs.resetHistory ||
+                          (read.lensDistortion.enabled && inputs.lensDistortionShaders == nullptr);
     const Slot& write = context->slots[frame.slots.write];
     frame.history = PlanSuperResolutionHistory(read.state, write.state, frame.request);
 
@@ -725,6 +764,7 @@ Result<GraphTexture> SuperResolutionUpscaler::AddPasses(RenderGraph& graph, Pipe
 
     Slot& older = context->slots[frame.slots.resurrected];
     frame.resurrects = frame.slots.resurrects && !frame.history.reset &&
+                       (!older.lensDistortion.enabled || inputs.lensDistortionShaders != nullptr) &&
                        CanReadSuperResolutionHistory(older.state, frame.request);
     if (frame.resurrects) {
         if (auto imported =
@@ -749,15 +789,42 @@ Result<GraphTexture> SuperResolutionUpscaler::AddPasses(RenderGraph& graph, Pipe
         return ResultType::Failure(created.Error());
     }
 
+    // 읽지 않는 이력의 왜곡은 보지 않는다.
+    const LensDistortionPlan straight;
+    const LensDistortionPlan& previousLens = frame.history.reset ? straight : read.lensDistortion;
+    const LensDistortionPlan& resurrectedLens = frame.resurrects ? older.lensDistortion : straight;
+    frame.lensDistortion = inputs.lensDistortion;
+    frame.lens = inputs.lensDistortion.enabled || previousLens.enabled || resurrectedLens.enabled;
+    auto lensLut = SlotLut(graph, cache, inputs, inputs.lensDistortion, frame);
+    auto previousLut = SlotLut(graph, cache, inputs, previousLens, frame);
+    auto resurrectedLut = SlotLut(graph, cache, inputs, resurrectedLens, frame);
+    if (!lensLut || !previousLut || !resurrectedLut) {
+        return ResultType::Failure(!lensLut       ? lensLut.Error()
+                                   : !previousLut ? previousLut.Error()
+                                                  : resurrectedLut.Error());
+    }
+
+    frame.lensLut = lensLut.Value();
+    frame.previousLensLut = previousLut.Value();
+    frame.resurrectedLensLut = resurrectedLut.Value();
     // 두 프레임의 카메라에서 바로 구한다. 프레임마다 곱해 가면 오차가 쌓인다.
     const Mat4d clipToResurrectedClip =
         frame.resurrects ? inputs.clipToTranslatedWorld *
                                Mat4d::Translation(inputs.cameraLocation - older.cameraLocation) *
                                older.translatedWorldToClip
                          : Mat4d::Identity();
-    const SuperResolutionConstants values = MakeSuperResolutionConstants(
+    SuperResolutionConstants values = MakeSuperResolutionConstants(
         inputs, frame.plan, frame.request, frame.history, read.state,
         frame.resurrects ? &older.state : nullptr, clipToResurrectedClip);
+    const IntVec2 lutSize = SuperResolutionLutSize(inputs.lensDistortion);
+    const IntVec2 previousLutSize = SuperResolutionLutSize(previousLens);
+    const IntVec2 resurrectedLutSize = SuperResolutionLutSize(resurrectedLens);
+    values.tsrLensSizes = {static_cast<float>(lutSize.x), static_cast<float>(lutSize.y),
+                           static_cast<float>(previousLutSize.x),
+                           static_cast<float>(previousLutSize.y)};
+    values.tsrLensResurrected = {static_cast<float>(resurrectedLutSize.x),
+                                 static_cast<float>(resurrectedLutSize.y), 0.0f, 0.0f};
+    values.tsrFlags.x |= frame.lens ? uint32{SUPER_RESOLUTION_FLAG_LENS} : 0u;
     auto constants = graph.CreateConstants(
         Span<const uint8>(reinterpret_cast<const uint8*>(&values), sizeof(values)),
         "SuperResolution");
@@ -1082,6 +1149,9 @@ Result<GraphTexture> SuperResolutionUpscaler::AddHistoryPasses(RenderGraph& grap
     UpscalerRead(update->tsrClosestDepth, frame.closestDepth);
     UpscalerRead(update->tsrResurrectedHistoryColor, frame.resurrected[color]);
     UpscalerRead(update->tsrResurrectedHistoryValidity, frame.resurrected[validity]);
+    UpscalerRead(update->tsrLensLut, frame.lensLut);
+    UpscalerRead(update->tsrPreviousLensLut, frame.previousLensLut);
+    UpscalerRead(update->tsrResurrectedLensLut, frame.resurrectedLensLut);
     (frame.request.fullPrecision ? update->tsrHistoryColorAlphaTarget.view
                                  : update->tsrHistoryColorTarget.view) = frame.writtenViews[color];
     update->tsrHistoryValidityTarget.view = frame.writtenViews[validity];
@@ -1184,6 +1254,7 @@ Result<void> SuperResolutionUpscaler::StoreHistory(RenderGraph& graph, Context& 
     slot.state.preExposure = frame.preExposure;
     slot.cameraLocation = frame.cameraLocation;
     slot.translatedWorldToClip = frame.translatedWorldToClip;
+    slot.lensDistortion = frame.lensDistortion;
     context.current = frame.slots.write;
     context.sequence = frame.slots.next;
     return Result<void>::Success();

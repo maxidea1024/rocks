@@ -84,6 +84,8 @@ struct SimpleElementViewVertices {
 
     void Clear() noexcept;
     bool IsEmpty() const noexcept;
+    // 수집 하나에 그릴 것이 있는가다.
+    bool HasVertices(RenderSimpleElementCollection collection) const noexcept;
     uint32 VertexCount() const noexcept;
 
     SimpleElementBatch batches[RenderSimpleElementCollectionCount][RenderDepthGroupCount];

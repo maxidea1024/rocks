@@ -3291,6 +3291,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &lens::LensDistortionLutComputeDesc,
     &lens::LensDistortionPixelDesc,
     &lens::HitProxyDistortComputeDesc,
+    &lens::LensWarpComputeDesc,
     // 거친 굴절(53.10절 FU10)이다.
     &rough_refraction::CopyComputeDesc,
     &rough_refraction::FilterComputeDesc,

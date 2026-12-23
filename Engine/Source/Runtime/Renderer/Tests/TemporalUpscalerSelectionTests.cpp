@@ -116,6 +116,7 @@ MakeFake(Allocator& allocator, TemporalUpscalerMethod method, bool supported) no
     // 등록이 caps 칸을 옮기는지 보려고 FSR 모양(반투명 앞 장면 색을 읽는다)이다.
     caps.needsPreTranslucencyColor = method == TemporalUpscalerMethod::Fsr;
     caps.composesSeparateTranslucency = method == TemporalUpscalerMethod::Fsr;
+    caps.distortsLens = method == TemporalUpscalerMethod::Fsr;
     auto made = UniquePtr<FakeAdapter>::TryMake(allocator, method, caps);
     if (!made) {
         return Result<UniquePtr<render::TemporalUpscalerAdapter>>::Failure(made.Error());
@@ -597,6 +598,7 @@ TEST(TemporalUpscaler_RendererGpuRegistration) {
     CHECK(entry.registered && entry.supported);
     CHECK(entry.minFraction == 0.5f && entry.maxFraction == 1.0f);
     CHECK(entry.needsPreTranslucencyColor && entry.composesSeparateTranslucency);
+    CHECK(entry.distortsLens);
     CHECK(!entry.propagatesAlpha && !entry.orthographic);
 
     auto again = MakeFake(allocator, TemporalUpscalerMethod::Fsr, true);

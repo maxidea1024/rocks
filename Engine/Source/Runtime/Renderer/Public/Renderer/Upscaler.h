@@ -11,6 +11,7 @@
 #include <RenderData/PostSettings.h>
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/LensDistortion.h>
 
 // 업스케일러 계약이다(Docs/Design/Renderer 29.8절 RS6c, 계획 12.1절 — UE ISpatialUpscaler·
 // ITemporalUpscaler). render 크기의 색을 출력 사각형 크기로 옮기는 pass를 그래프에 넣는다. 사슬 안
@@ -28,6 +29,7 @@
 namespace rocks::render {
 
 class ShaderSet;
+struct LensDistortionShaders;
 
 enum class UpscalerKind : uint8 {
     // 한 프레임만 읽는다(tone map 뒤, LDR 부호화 입력).
@@ -61,6 +63,9 @@ struct UpscalerCaps {
     // DOF 뒤 별도 반투명(UpscaleInputs::separateTranslucency)을 스스로 합성하는지다(54.3절 TS3).
     // 거짓이면 렌더러가 장면 색에 합성해서 준다.
     bool composesSeparateTranslucency = false;
+    // 렌즈 왜곡(UpscaleInputs::lensDistortion)을 스스로 하는지다(54.8절 TS5c). 거짓이면 다 그린
+    // 화면을 마지막에 왜곡한다.
+    bool distortsLens = false;
     // 받는 화면 비율(render ÷ 출력, 축마다) 범위다.
     float minFraction = 0.0f;
     float maxFraction = 0.0f;
@@ -151,6 +156,12 @@ struct UpscaleInputs {
     Vec3d cameraLocation;
     Mat4d translatedWorldToClip = Mat4d::Identity();
     Mat4d clipToTranslatedWorld = Mat4d::Identity();
+    // 렌즈 왜곡이다(54.8절 TS5c). enabled면 lensDistortionLut(크기는 lensDistortion.lutSize)로
+    // 왜곡한 화면을 낸다. caps distortsLens인 방식에만 준다. 셰이더는 왜곡하지 않는 프레임에도 준다
+    // — 앞 프레임의 이력이 왜곡됐으면 그 LUT를 다시 만든다.
+    LensDistortionPlan lensDistortion;
+    GraphTexture lensDistortionLut{};
+    const LensDistortionShaders* lensDistortionShaders = nullptr;
     // 알파 전파(46.4절 HO1 — PostSettings::propagateAlpha): 내장 temporal은 history 알파에 장면
     // 색 a를 섞고(antighost 끔), spatial은 입력 a를 UE ProcessAlpha로 쓴다. invertAlpha는 spatial
     // 출력 a = 1 − a다(전파가 켜졌을 때만).

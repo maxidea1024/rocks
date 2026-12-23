@@ -200,6 +200,9 @@ TEST(Renderer_SimpleElementCollectionMaskAndPixelSize) {
 
     CHECK(math::Abs(maxY - 0.05) <= Tolerance);
     CHECK(out.VertexCount() == 12);
+    CHECK(out.HasVertices(RenderSimpleElementCollection::Editor));
+    out.Clear();
+    CHECK(!out.HasVertices(RenderSimpleElementCollection::Editor));
 }
 
 // 투영(39.5b절): Jittered는 TAA jitter가 든 행렬, NoJitter는 jitter를 뺀 행렬로 clip 좌표를 낸다 —

@@ -86,6 +86,10 @@ struct PostSuperResolutionSettings {
     // 별도 반투명을 끈 view도 DOF 뒤 반투명을 따로 그려 준다. 이력 비교가 반투명과 배경을 나눠
     // 본다.
     bool forceSeparateTranslucency = true;
+    // 렌즈 왜곡(ViewLensSettings)을 이력을 쌓을 때 함께 한다. 다 그린 화면을 다시 표본하지 않아
+    // 가운데가 덜 흐리다. 톤 매핑 뒤에 장면 깊이를 읽는 것(선택 외곽선, 편집·디버그 요소 따위)이
+    // 있는 view는 끄지 않아도 마지막에 왜곡한다.
+    bool lensDistortion = true;
     // 이력을 render 화소보다 잘게 옮긴다. 회전하는 면이 또렷하고 움직이는 윤곽에 계단이 없다. GPU
     // 시간이 는다.
     bool reprojectionField = false;

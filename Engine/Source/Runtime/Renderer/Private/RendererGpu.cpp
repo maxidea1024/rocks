@@ -10251,10 +10251,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         importedTemporalHistory = history.Value();
                     }
 
-                    forwardSsrColor = importedTemporalHistory;
-                    setupInputs.historyExtent = entry.size;
-                    setupInputs.historyRectMin = entry.rectMin;
-                    setupInputs.historyRectSize = entry.rectSize;
+                    auto straight = StraightenHistory(graph, cache, entry, importedTemporalHistory);
+                    if (!straight) {
+                        return Result<void>::Failure(straight.Error());
+                    }
+
+                    if (straight.Value().color.IsNull()) {
+                        continue;
+                    }
+
+                    forwardSsrColor = straight.Value().color;
+                    setupInputs.historyExtent = straight.Value().extent;
+                    setupInputs.historyRectMin = straight.Value().rectMin;
+                    setupInputs.historyRectSize = straight.Value().rectSize;
                     setupInputs.historyPreExposure = entry.preExposure;
                 }
 
@@ -10269,10 +10278,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         return Result<void>::Failure(custom.Error());
                     }
 
-                    forwardSsrColor = custom.Value();
-                    setupInputs.historyExtent = entry.size;
-                    setupInputs.historyRectMin = entry.rectMin;
-                    setupInputs.historyRectSize = entry.rectSize;
+                    auto straight = StraightenHistory(graph, cache, entry, custom.Value());
+                    if (!straight) {
+                        return Result<void>::Failure(straight.Error());
+                    }
+
+                    if (straight.Value().color.IsNull()) {
+                        continue;
+                    }
+
+                    forwardSsrColor = straight.Value().color;
+                    setupInputs.historyExtent = straight.Value().extent;
+                    setupInputs.historyRectMin = straight.Value().rectMin;
+                    setupInputs.historyRectSize = straight.Value().rectSize;
                     setupInputs.historyPreExposure = entry.preExposure;
                 }
 
@@ -12452,11 +12470,20 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         return Result<void>::Failure(custom.Error());
                     }
 
+                    auto straight = StraightenHistory(graph, cache, entry, custom.Value());
+                    if (!straight) {
+                        return Result<void>::Failure(straight.Error());
+                    }
+
+                    if (straight.Value().color.IsNull()) {
+                        continue;
+                    }
+
                     customInput = true;
-                    traced = custom.Value();
-                    historySize = entry.size;
-                    historyRectMin = entry.rectMin;
-                    historyRectSize = entry.rectSize;
+                    traced = straight.Value().color;
+                    historySize = straight.Value().extent;
+                    historyRectMin = straight.Value().rectMin;
+                    historyRectSize = straight.Value().rectSize;
                     correction =
                         entry.preExposure > 0.0f ? view.view.preExposure / entry.preExposure : 1.0f;
                 }
@@ -12475,10 +12502,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         }
 
                         importedTemporalHistory = history.Value();
-                        traced = history.Value();
-                        historySize = entry.size;
-                        historyRectMin = IntVec2(0, 0);
-                        historyRectSize = entry.size;
+                        auto straight = StraightenHistory(graph, cache, entry, history.Value());
+                        if (!straight) {
+                            return Result<void>::Failure(straight.Error());
+                        }
+
+                        if (straight.Value().color.IsNull()) {
+                            continue;
+                        }
+
+                        traced = straight.Value().color;
+                        historySize = straight.Value().extent;
+                        historyRectMin = straight.Value().rectMin;
+                        historyRectSize = straight.Value().rectSize;
                         correction = entry.preExposure > 0.0f
                                          ? view.view.preExposure / entry.preExposure
                                          : 1.0f;
@@ -16089,6 +16125,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 post.upscalerSharpness = math::Clamp(view.view.post.upscalerSharpness, 0.0f, 1.0f);
                 post.preTranslucencyColor = output.preTranslucencyColor;
                 post.separateTranslucency = defersAfterDof ? afterDofColor : GraphTexture{};
+                // 왜곡하지 않는 프레임에도 준다(앞 프레임의 이력이 왜곡됐을 수 있다).
+                post.lensDistortionShaders = lensDistortion_.IsOpen() ? &lensDistortion_ : nullptr;
             }
 
             if (view.view.temporalAA) {
@@ -16254,10 +16292,48 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 output.displayColor = displayColor.Value();
             }
 
-            // 렌즈 왜곡(51.7.5절 PP4c)은 후처리 사슬부터 편집·디버그 요소까지를 같은 좌표의 중간
-            // 텍스처에 그리게 하고, 마지막에 그것을 왜곡해 원래 대상에 쓴다.
+            // 선택 외곽선을 그리는가다. 셰이더가 없으면 한 번 알린다.
+            if (!editorSelectionCode.IsNull() && !selectionOutlineOpen_ &&
+                !selectionOutlineMissingReported_) {
+                selectionOutlineMissingReported_ = true;
+                Log::Error(LogRenderer, "The engine shader set has no SelectionOutline shaders (an "
+                                        "old cook); selected objects are not outlined");
+            }
+
+            const bool outline =
+                !editorSelectionCode.IsNull() && selectionOutlineOpen_ && !output.depth.IsNull();
+
+            // 렌즈 왜곡(51.7.5절 PP4c)은 시간 업스케일러가 하거나(54.8절 TS5c), 후처리 사슬부터
+            // 편집·디버그 요소까지를 같은 좌표의 중간 텍스처에 그리게 하고 마지막에 그것을 왜곡해
+            // 원래 대상에 쓴다.
+            LensDistortionUses distortionUses;
+            distortionUses.upscalerDistorts =
+                post.temporalAdapter != nullptr &&
+                temporalUpscalerAvailability_.methods[static_cast<uint32>(temporalMethod)]
+                    .distortsLens;
+            distortionUses.setting = view.view.post.superResolution.lensDistortion;
+            distortionUses.selectionOutline = outline;
+            distortionUses.simpleElements =
+                (view.view.editorView &&
+                 view.simpleElements.HasVertices(RenderSimpleElementCollection::Editor)) ||
+                (ROCKS_DEBUG_DRAWING &&
+                 view.simpleElements.HasVertices(RenderSimpleElementCollection::Debug));
+            distortionUses.sceneVisualization =
+                post.depthOfFieldVisualization != nullptr || post.motionVisualization != nullptr;
+            distortionUses.sceneMaterials =
+                drawsPostMaterials && postMaterials.ReadsSceneAfterUpscale();
+            const bool distortsInUpscaler =
+                !distortion.lut.IsNull() && DistortsLensInUpscaler(distortionUses);
+            const bool distortsLast = !distortion.lut.IsNull() && !distortsInUpscaler;
+            const LensDistortionPlan historyDistortion =
+                distortsInUpscaler ? distortion.plan : LensDistortionPlan{};
+            if (distortsInUpscaler) {
+                post.lensDistortion = distortion.plan;
+                post.lensDistortionLut = distortion.lut;
+            }
+
             LensDistortionInputs distortionInputs;
-            if (!distortion.lut.IsNull()) {
+            if (distortsLast) {
                 auto straight = createDisplayTexture("LensDistortionSceneColor");
                 if (!straight) {
                     return Result<void>::Failure(straight.Error());
@@ -16277,15 +16353,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 선택 외곽선(49.5절 SP-RN2b — UE PostProcessSelectionOutline: tone map 뒤, 편집 요소
             // 합성 앞)은 후처리 사슬 출력을 같은 좌표의 중간 텍스처로 돌리고 그것을 읽어 원래
             // 대상에 쓴다.
-            if (!editorSelectionCode.IsNull() && !selectionOutlineOpen_ &&
-                !selectionOutlineMissingReported_) {
-                selectionOutlineMissingReported_ = true;
-                Log::Error(LogRenderer, "The engine shader set has no SelectionOutline shaders (an "
-                                        "old cook); selected objects are not outlined");
-            }
-
-            const bool outline =
-                !editorSelectionCode.IsNull() && selectionOutlineOpen_ && !output.depth.IsNull();
             SelectionOutlineInputs outlineInputs;
             if (outline) {
                 outlineInputs.swapChain = post.swapChain;
@@ -16409,7 +16476,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
-            if (!distortion.lut.IsNull()) {
+            if (distortsLast) {
                 distortionInputs.lut = distortion.lut;
                 distortionInputs.lutSize = distortion.plan.lutSize;
                 distortionInputs.outputRectMin = view.view.outputRectMin;
@@ -16497,7 +16564,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 if (auto pushed = buffers.latestTemporal.TryPushBack(TemporalHistoryEntry{
                         view.view.id, historyHandle.Value(), chain.Value().temporalHistorySize,
                         view.view.preExposure, IntVec2(0, 0), chain.Value().temporalHistorySize,
-                        true, temporalMethod});
+                        true, temporalMethod, historyDistortion});
                     !pushed) {
                     (void)retired.TryPushBack(historyHandle.Value());
                     return pushed;
@@ -16549,7 +16616,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                 if (auto pushed = buffers.latestTemporal.TryPushBack(TemporalHistoryEntry{
                         view.view.id, historyHandle.Value(), view.view.bufferSize,
-                        view.view.preExposure, view.view.viewRectMin, view.view.renderSize, false});
+                        view.view.preExposure, view.view.viewRectMin, view.view.renderSize, false,
+                        TemporalUpscalerMethod::Builtin, LensDistortionPlan{}});
                     !pushed) {
                     (void)retired.TryPushBack(historyHandle.Value());
                     return pushed;
@@ -16566,7 +16634,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 const PostMaterialRect& rect = chain.Value().screenSpaceReflectionInputRect;
                 if (auto pushed = buffers.latestSsrInput.TryPushBack(TemporalHistoryEntry{
                         view.view.id, inputHandle.Value(), rect.extent, view.view.preExposure,
-                        rect.min, rect.size, view.view.temporalAA});
+                        rect.min, rect.size, view.view.temporalAA, temporalMethod,
+                        historyDistortion});
                     !pushed) {
                     (void)retired.TryPushBack(inputHandle.Value());
                     return pushed;
