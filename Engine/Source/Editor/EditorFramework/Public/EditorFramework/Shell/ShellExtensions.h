@@ -10,7 +10,9 @@
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorFramework/Shell/PathPickerExtension.h>
 #include <EditorFramework/Shell/ReferenceViewerExtension.h>
+#include <EditorFramework/Shell/ShellEngineContext.h>
 #include <EditorFramework/Shell/ShellExtensionToken.h>
+#include <EditorFramework/Shell/ShellFrameExtension.h>
 
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
@@ -197,6 +199,16 @@ public:
         return assetSession_;
     }
 
+    // 기능 모듈의 Engine이 셸과 나눌 것을 건다(셸 RunWindows가 걸고 Detach가 비운다).
+    void AttachEngineContext(const ShellEngineContext& context) noexcept {
+        engineContext_ = context;
+    }
+
+    // 셸이 건 엔진 재료다(걸기 전이나 Detach 뒤면 모두 null).
+    const ShellEngineContext& EngineContext() const noexcept {
+        return engineContext_;
+    }
+
     // 셸 실행이 확장을 panels에 올리고 기본 배치 자리에 연다(셸 기본 패널을 연 뒤). 순서는 배치
     // 기준 순이다(relativeTo가 다른 확장이면 그 확장 뒤 — 모듈 시작 순서와 무관, 순환이면 등록이
     // 가장 앞선 하나를 올려 끊는다). 등록 실패는 Error와 그 확장만 빠진다(나머지는 계속). 배치
@@ -366,14 +378,23 @@ public:
     Result<void> ShowReferences(Span<const AssetId> assets) noexcept;
 
     // 에셋 타입의 저장 전 hook을 등록한다(Docs/Design/MaterialEditor 5.4절 — 셸 에셋 편집 기반이
-    // AssetPreSave() 표로 부른다). 토큰을 놓으면 hook(그 lease)을 놓는다. 오류: 빈 type·hook 없음
-    // InvalidArgument, 같은 type AlreadyExists, 할당 실패.
+    // AssetPreSave() 테이블로 부른다). 토큰을 놓으면 hook(그 lease)을 놓는다. 오류: 빈 type·hook
+    // 없음 InvalidArgument, 같은 type AlreadyExists, 할당 실패.
     Result<ShellExtensionToken> RegisterAssetPreSave(AssetPreSaveExtension&& extension) noexcept;
 
-    // 저장 전 hook 표다(셸 에셋 편집 기반이 쥔다 — 이 등록부와 같은 수명).
+    // 저장 전 hook 테이블이다(셸 에셋 편집 기반이 쥔다 — 이 등록부와 같은 수명).
     const AssetPreSaveHooks& AssetPreSave() const noexcept {
         return preSaveHooks_;
     }
+
+    // 프레임마다 할 일을 등록한다(설명은 ShellFrameExtension). 셸에 붙어 있을 때 토큰을 놓으면
+    // detach를 먼저 부른다. 오류: 빈 owner·update 없음 InvalidArgument, 할당 실패.
+    Result<ShellExtensionToken> RegisterFrameExtension(ShellFrameExtension&& extension) noexcept;
+
+    // 붙어 있으면 프레임 확장의 update를 등록 순서로 부른다(셸 프레임 갱신이 부른다).
+    void TickFrameExtensions() noexcept;
+    // 붙어 있고 프레임이 필요한 확장이 있는지다(셸 백그라운드 갱신이 묻는다).
+    bool FrameExtensionsNeedFrames() const noexcept;
 
 private:
     friend class ShellExtensionToken;
@@ -416,12 +437,17 @@ private:
         SharedPtr<ui::CommandList> commands;
     };
 
-    // 저장 전 hook 등록 하나다(표 토큰과 모듈 lease). 멤버는 선언의 역순으로 부서지므로 lease를
-    // token 앞에 둔다 — token(표의 hook Delegate)이 먼저 부서지고 그 뒤 lease가 모듈을 놓는다.
+    // 저장 전 hook 등록 하나다(테이블 토큰과 모듈 lease). 멤버는 선언의 역순으로 부서지므로 lease를
+    // token 앞에 둔다 — token(테이블의 hook Delegate)이 먼저 부서지고 그 뒤 lease가 모듈을 놓는다.
     struct PreSaveEntry {
         uint64 handle = 0;
         ModuleLease lease;
         AssetPreSaveToken token;
+    };
+
+    struct FrameEntry {
+        uint64 handle = 0;
+        ShellFrameExtension extension;
     };
 
     void Release(uint64 handle) noexcept;
@@ -484,9 +510,12 @@ private:
     GraphEditing* graphs_ = nullptr;
     // 셸 에셋 세션이다(AttachAssetSession — Detach가 비운다).
     EditorAssetSession* assetSession_ = nullptr;
-    // 저장 전 hook 표와 그 등록이다(등록이 표보다 먼저 부서진다 — 선언 순서).
+    ShellEngineContext engineContext_;
+    // 저장 전 hook 테이블과 그 등록이다(등록이 표보다 먼저 부서진다 — 선언 순서).
     AssetPreSaveHooks preSaveHooks_;
     Array<PreSaveEntry> preSaves_;
+    // 프레임 확장이다(등록 순서).
+    Array<FrameEntry> frames_;
     uint64 nextHandle_ = 1;
 };
 

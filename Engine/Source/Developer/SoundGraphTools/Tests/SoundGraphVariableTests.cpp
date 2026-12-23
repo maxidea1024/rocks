@@ -189,12 +189,24 @@ TEST(SoundGraphTools_VariableDiagnostics) {
     cycle.Connect(get, "Value", set, "Value");
     OutputValue(cycle, cycle.Add("Sound.VariableGet.Float", VariableRecord(env, "v")), "Value");
     CHECK(compileFails(cycle, SoundGraphDiagnosticCode::Cycle));
+}
 
-    SoundDocument literal(env);
-    const Guid silent = literal.Add("Sound.VariableGet.Audio", VariableRecord(env, "a"));
-    const Guid output = literal.Add("Sound.Output.Mono");
-    literal.Connect(silent, "Value", output, "Out 0");
-    CHECK(compileFails(literal, SoundGraphDiagnosticCode::UnsupportedSource));
+// Set이 없는 Audio 변수를 출력에 바로 이으면 무음이다.
+TEST(SoundGraphTools_VariableSilentOutput) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    SoundDocument document(env);
+    const Guid silent = document.Add("Sound.VariableGet.Audio", VariableRecord(env, "a"));
+    const Guid output = document.Add("Sound.Output.Mono");
+    document.Connect(silent, "Value", output, "Out 0");
+    REQUIRE(document.ready);
+    nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+    auto compiled = document.Compile(diagnostics, {});
+    REQUIRE(compiled);
+    CHECK(diagnostics.items.IsEmpty());
+    UniquePtr<SoundGraphInstance> instance = Instantiate(compiled.Value(), env.allocator);
+    instance->RenderBlock();
+    CHECK(instance->Output(0)[0] == 0.0f && instance->Output(0)[Block - 1] == 0.0f);
 }
 
 // Int Set 입력에 Float를 이으면 Set에서 바뀐다(Get Float는 잘린 값 — UE Set 값은 변수 타입).

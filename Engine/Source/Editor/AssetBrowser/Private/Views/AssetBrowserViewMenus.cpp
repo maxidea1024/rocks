@@ -120,6 +120,16 @@ AssetBrowserView::MakeRegisteredMenu(StringView name, ui::MenuAnchor& owner) noe
     ui::MenuBuilder menu(context.Value(), &owner);
     MenuFillContext fill;
     Result<void> filled = fill.Add(*this);
+    menuSelection_ = {};
+    menuAssets_.Clear();
+    if (filled && menuKey_ != 0 && !menuFromTree_ && !dropMenu_) {
+        filled = SelectedAssets(menuAssets_);
+        if (filled && !menuAssets_.IsEmpty()) {
+            menuSelection_.assets = menuAssets_.View();
+            filled = fill.Add(menuSelection_);
+        }
+    }
+
     if (filled) {
         filled = menus_->Fill(name, menu, fill);
     }

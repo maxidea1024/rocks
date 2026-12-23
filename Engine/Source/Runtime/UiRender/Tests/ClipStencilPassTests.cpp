@@ -24,8 +24,8 @@ namespace {
 using StencilDevice = render::testing::RecordingDevice;
 
 constexpr graphics::PixelFormat ClipStencilFormat = graphics::PixelFormat::D24UnormS8Uint;
-// 창 묶음 하나의 stencil 변형 수다: 그리기 종류 열하나 x (Ignore, Equal), zone 쓰기 둘, 복사 둘.
-constexpr uint64 StencilVariantPipelines = 11 * 2 + 2 + 2;
+// 창 묶음 하나의 stencil 변형 수다: 그리기 종류 열셋 x (Ignore, Equal), zone 쓰기 둘, 복사 둘.
+constexpr uint64 StencilVariantPipelines = 13 * 2 + 2 + 2;
 constexpr float StencilCosine = 0.8660254f;
 constexpr float StencilSine = 0.5f;
 constexpr LinearColor StencilWhite{1, 1, 1, 1};
@@ -107,18 +107,25 @@ Array<graphics::LoadAction> StencilLoads(Allocator& allocator, const StencilDevi
     return loads;
 }
 
-// [from, 끝) 기록의 스왑 체인 pass 시작 동작이다.
-Array<graphics::LoadAction> SwapChainLoads(Allocator& allocator, const StencilDevice& device,
-                                           usize from) noexcept {
-    Array<graphics::LoadAction> loads(allocator);
+// 스왑 체인 pass 하나의 시작 동작과 부호화다.
+struct SwapChainPass {
+    graphics::LoadAction load = graphics::LoadAction::Clear;
+    graphics::SwapChainEncoding encoding = graphics::SwapChainEncoding::Srgb;
+};
+
+// [from, 끝) 기록의 스왑 체인 pass다.
+Array<SwapChainPass> SwapChainPasses(Allocator& allocator, const StencilDevice& device,
+                                     usize from) noexcept {
+    Array<SwapChainPass> passes(allocator);
     const auto calls = device.Calls();
     for (usize index = from; index < calls.Size(); ++index) {
         if (calls[index].op == StencilDevice::Op::BeginFrame) {
-            (void)loads.TryPushBack(static_cast<graphics::LoadAction>(calls[index].value >> 1));
+            (void)passes.TryPushBack({StencilDevice::SwapChainPassLoad(calls[index].value),
+                                      StencilDevice::SwapChainPassEncoding(calls[index].value)});
         }
     }
 
-    return loads;
+    return passes;
 }
 
 // 손으로 만든 사각형 명령과 zone 목록이다(넘침·교대 소모처럼 목록을 정확히 고르는 시험).
@@ -438,9 +445,10 @@ TEST(UiRender_ClipStencilWindowFramesDrawThroughATransientTarget) {
         CHECK(!passes[passStart].swapChain);
         CHECK(passes[passStart].format == ClipStencilFormat);
         CHECK(passes[passStart + 1].swapChain);
-        const auto loads = SwapChainLoads(allocator, device, callStart);
-        REQUIRE(loads.Size() == 1);
-        CHECK(loads[0] == graphics::LoadAction::DontCare);
+        const auto swaps = SwapChainPasses(allocator, device, callStart);
+        REQUIRE(swaps.Size() == 1);
+        CHECK(swaps[0].load == graphics::LoadAction::DontCare);
+        CHECK(swaps[0].encoding == graphics::SwapChainEncoding::Raw);
         // 마지막 그리기는 깊이 없는 복사(전체화면 삼각형)다.
         const auto draws = device.DrawDepthStates();
         REQUIRE(draws.Size() > drawStart);
@@ -471,9 +479,10 @@ TEST(UiRender_ClipStencilWindowFramesDrawThroughATransientTarget) {
     const auto passes = device.PassDepthTargets();
     REQUIRE(passes.Size() == passStart + 1);
     CHECK(passes[passStart].swapChain);
-    const auto loads = SwapChainLoads(allocator, device, callStart);
-    REQUIRE(loads.Size() == 1);
-    CHECK(loads[0] == graphics::LoadAction::Clear);
+    const auto swaps = SwapChainPasses(allocator, device, callStart);
+    REQUIRE(swaps.Size() == 1);
+    CHECK(swaps[0].load == graphics::LoadAction::Clear);
+    CHECK(swaps[0].encoding == graphics::SwapChainEncoding::Raw);
     CHECK(stencil.bench.laneRenderer.Statistics().windowStencilFrames == 1);
     CHECK(device.ValidationErrorCount() == 0);
 }
@@ -481,7 +490,7 @@ TEST(UiRender_ClipStencilWindowFramesDrawThroughATransientTarget) {
 // 창(Load): 앞 pass가 그린 백버퍼를 먼저 배경 칸에 복사하고(스왑 체인 Load pass), 중간 텍스처의
 // 첫 구간이 맨 앞에서 그것을 그린다(Ignore 변형 복사 — 깊이 형식이 pass와 같다).
 TEST(UiRender_ClipStencilWindowLoadRestoresTheBackbufferFirst) {
-    StencilBench stencil(testing::BgraWindow);
+    StencilBench stencil(testing::LinearWindow);
     REQUIRE(stencil.ready);
     StencilDevice& device = stencil.bench.device;
     Allocator& allocator = stencil.bench.allocator;
@@ -494,18 +503,21 @@ TEST(UiRender_ClipStencilWindowLoadRestoresTheBackbufferFirst) {
     REQUIRE(stencil.Draw(FrameOf(zoned), render::GraphLoadAction::Load) == ErrorCode::None);
 
     // 장면 Clear, 백버퍼 복사 Load, 중간 텍스처, 옮기기 DontCare다.
-    const auto loads = SwapChainLoads(allocator, device, callStart);
-    REQUIRE(loads.Size() == 3);
-    CHECK(loads[0] == graphics::LoadAction::Clear);
-    CHECK(loads[1] == graphics::LoadAction::Load);
-    CHECK(loads[2] == graphics::LoadAction::DontCare);
+    const auto swaps = SwapChainPasses(allocator, device, callStart);
+    REQUIRE(swaps.Size() == 3);
+    CHECK(swaps[0].load == graphics::LoadAction::Clear);
+    CHECK(swaps[0].encoding == graphics::SwapChainEncoding::Srgb);
+    CHECK(swaps[1].load == graphics::LoadAction::Load);
+    CHECK(swaps[1].encoding == graphics::SwapChainEncoding::Srgb);
+    CHECK(swaps[2].load == graphics::LoadAction::DontCare);
+    CHECK(swaps[2].encoding == graphics::SwapChainEncoding::Srgb);
     const auto passes = device.PassDepthTargets();
     REQUIRE(passes.Size() == passStart + 4);
     CHECK(passes[passStart + 2].format == ClipStencilFormat);
     CHECK(passes[passStart + 2].stencilLoad == graphics::LoadAction::Clear);
     const auto copies = device.CopyPassTargetFormats();
     REQUIRE(copies.Size() == 1);
-    CHECK(copies[0] == testing::BgraWindow);
+    CHECK(copies[0] == testing::LinearWindow);
 
     // 중간 텍스처 pass의 첫 그리기는 백버퍼 사본 복사(stencil 시험 없음, 같은 깊이 형식)다.
     const auto draws = device.DrawDepthStates();
@@ -634,12 +646,12 @@ TEST(UiRender_ClipStencilVariantsFollowShaderReloads) {
     REQUIRE(stencil.ready);
     StencilDevice& device = stencil.bench.device;
     Allocator& allocator = stencil.bench.allocator;
-    CHECK(device.LivePipelines() == testing::UiFixedPipelineCount);
+    CHECK(device.LivePipelines() == testing::UiOpenPipelineCount);
 
     DrawBatch zoned(allocator);
     REQUIRE(BuildRotatedBoxes(zoned, allocator));
     REQUIRE(stencil.Draw(FrameOf(zoned)) == ErrorCode::None);
-    CHECK(device.LivePipelines() == testing::UiFixedPipelineCount + StencilVariantPipelines);
+    CHECK(device.LivePipelines() == testing::UiOpenPipelineCount + StencilVariantPipelines);
     // 두 번째 프레임은 다시 만들지 않는다.
     const uint64 created = device.PipelineCreateCalls();
     REQUIRE(stencil.Draw(FrameOf(zoned)) == ErrorCode::None);
@@ -649,9 +661,9 @@ TEST(UiRender_ClipStencilVariantsFollowShaderReloads) {
                                                &testing::FillUiLayout);
     REQUIRE(swapped.ready);
     REQUIRE(stencil.bench.laneRenderer.ReloadShaders(device, swapped.set));
-    CHECK(device.LivePipelines() == testing::UiFixedPipelineCount);
+    CHECK(device.LivePipelines() == testing::UiOpenPipelineCount);
     REQUIRE(stencil.Draw(FrameOf(zoned)) == ErrorCode::None);
-    CHECK(device.LivePipelines() == testing::UiFixedPipelineCount + StencilVariantPipelines);
+    CHECK(device.LivePipelines() == testing::UiOpenPipelineCount + StencilVariantPipelines);
     CHECK(device.ValidationErrorCount() == 0);
     stencil.bench.laneRenderer.Close(device);
     CHECK(device.LivePipelines() == 0);
@@ -676,7 +688,7 @@ TEST(UiRender_ClipStencilSkipsZonesWithoutADepthFormat) {
     // 프레임마다 zone 없는 상자 하나만 그린다.
     CHECK(device.DrawDepthStates().Size() == drawStart + 2);
     CHECK(StencilLoads(allocator, device, passStart).IsEmpty());
-    CHECK(device.LivePipelines() == testing::UiFixedPipelineCount);
+    CHECK(device.LivePipelines() == testing::UiOpenPipelineCount);
     CHECK(device.ValidationErrorCount() == 0);
 }
 

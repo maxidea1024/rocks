@@ -25,7 +25,7 @@ public sealed class RocksStrataProgram : ModuleRules
             // The engine runtime reflection modules after VulkanGraphics are carried like UE's editor carries the engine runtime modules: the host
             // starts them after the shell and before the feature modules (StrataRuntimeModules in Main.cpp), and the command mode registers their
             // types (section 40.14 item 7). TerrainMaterial (Developer) registers the terrain material nodes the same way (Docs/Design/Terrain 14.6.3).
-            DynamicModules = ["EditorFramework", "EditorViewport", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "TerrainEditor", "EditorMaterial", "EditorMesh", "D3D11Graphics", "D3D12Graphics", "VulkanGraphics",
+            DynamicModules = ["EditorFramework", "EditorViewport", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorAudio", "D3D11Graphics", "D3D12Graphics", "VulkanGraphics",
                 "Ai", "EngineAudio", "GameplayStateTree", "Plume", "PlumeSchema", "SaveGame", "ScriptRuntime", "ScriptWorld", "StateTree", "StaticLighting", "StaticLightingWorld", "SubtitleUi", "Terrain", "TerrainMaterial", "UiBudgetModels", "UiScreens", "UiWidget", "UiWorld", "WorldIntegration"]
         };
     }

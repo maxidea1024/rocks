@@ -1,0 +1,177 @@
+#include "FillLevelLightingValues.h"
+
+#include "../Fingerprint/BakeFingerprints.h"
+#include "../Lightmap/FindPublishLevel.h"
+#include "LevelLightingValues.h"
+
+#include <Core/Text/StringBuilder.h>
+#include <Ignis/BakeExtractResult.h>
+#include <IgnisCore/Backend/BakeResultFile.h>
+#include <IgnisCore/Lightmap/BakePostProcessVersion.h>
+#include <IgnisCore/Lightmap/BakedAllocationLayers.h>
+
+namespace rocks::bake_publish {
+
+namespace FillLevelLightingValues_cpp {
+
+namespace {
+
+Result<void> FillHeader(const LevelLightingInput& input, LevelLightingValues& out) noexcept {
+    const BakeExtractResult& extracted = *input.desc.extracted;
+    const ignis::BakeResultFile& result = *input.desc.result;
+    const BakeSceneSettings& settings = extracted.scene.settings;
+    const bool isGpu = result.backend == ignis::BakeBackendKind::Gpu;
+    out.bakeSceneRevision = result.sceneRevision;
+    out.checksum = result.checksum;
+    out.seed = settings.seed;
+    out.bakedBackend = isGpu ? LightBakeBackend::Gpu : LightBakeBackend::Cpu;
+    out.bakedQuality = settings.quality;
+    out.bakedSettings = LightBakeWorldSettingsFrom(settings);
+    out.fingerprintVersion = bake_extract::BakeFingerprintVersion;
+    for (const BakeLevelFingerprint& fingerprint : extracted.levelFingerprints) {
+        if (fingerprint.level == extracted.publishLevels[input.level]) {
+            out.levelFingerprint = fingerprint.fingerprint;
+        }
+    }
+
+    auto version =
+        TryFormat(out.backendVersion.GetAllocator(), "{} {}, post {}, {}", isGpu ? "gpu" : "cpu",
+                  result.backendVersion, ignis::BakePostProcessVersion, result.denoiser.View());
+    if (!version) {
+        return Result<void>::Failure(version.Error());
+    }
+
+    out.backendVersion = Move(version.Value());
+    if (auto reserved = out.bakedLevels.TryReserve(extracted.bakedLevels.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const AssetId& level : extracted.bakedLevels) {
+        (void)out.bakedLevels.TryPushBack(level.value);
+    }
+
+    return out.bakedLevelInstances.TryAppend(extracted.bakedLevelInstances.View());
+}
+
+Result<void> AppendLightKeys(const BakeScene& scene, Span<const uint32> lights,
+                             Array<LightBakeKey>& out) noexcept {
+    if (auto reserved = out.TryReserve(lights.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const uint32 light : lights) {
+        (void)out.TryPushBack(scene.lights[light].key);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> FillInstances(const LevelLightingInput& input, LevelLightingValues& out) noexcept {
+    const BakeExtractResult& extracted = *input.desc.extracted;
+    const BakeScene& scene = extracted.scene;
+    // 할당은 인스턴스 번호 순서이고 인스턴스는 (key, lod) 순서다.
+    for (usize index = 0; index < input.desc.entries.Size(); ++index) {
+        const BakedLightmapEntry& baked = input.desc.entries[index];
+        if (baked.level != input.level) {
+            continue;
+        }
+
+        const uint32 number = scene.allocations[index].instance;
+        const BakeInstance& instance = scene.instances[number];
+        LightmapInstanceEntry entry(out.instances.GetAllocator());
+        entry.key = instance.key;
+        entry.lod = instance.lod;
+        entry.inputFingerprint = extracted.instanceFingerprints[number];
+        if (baked.atlas != ignis::BakeNoIndex) {
+            entry.atlas = static_cast<int32>(input.desc.atlases[baked.atlas].indexInLevel);
+            entry.lightmapCoordinateScaleBias = baked.coordinateScaleBias;
+            entry.shadowmapCoordinateScaleBias = baked.coordinateScaleBias;
+            entry.shadowChannelMask = static_cast<uint8>(
+                (baked.layers & ignis::BakedShadowLayers) >> ignis::BakedShadowLayerShift);
+            entry.invUniformPenumbraSize = baked.invUniformPenumbraSize;
+            for (usize row = 0; row < LightmapCoefficientCount; ++row) {
+                entry.scaleVectors[row] = baked.quantization.scaleVectors[row];
+                entry.addVectors[row] = baked.quantization.addVectors[row];
+            }
+        }
+
+        if (auto listed =
+                AppendLightKeys(scene, baked.irrelevantLights.View(), entry.irrelevantLights);
+            !listed) {
+            return listed;
+        }
+
+        if (auto listed = AppendLightKeys(scene, baked.relevantStaticLights.View(),
+                                          entry.relevantStaticLights);
+            !listed) {
+            return listed;
+        }
+
+        if (auto pushed = out.instances.TryPushBack(Move(entry)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+StaticShadowDepthMap DepthMapOf(const LevelLightingInput& input, uint32 light) noexcept {
+    StaticShadowDepthMap out;
+    for (usize index = 0; index < input.desc.depthMaps.Size(); ++index) {
+        const ignis::BakeDepthMapUnitData& map = input.desc.depthMaps[index];
+        if (map.unit.light == light) {
+            out.worldToLight = map.worldToLight;
+            out.sizeX = map.unit.rect.width;
+            out.sizeY = map.unit.rect.height;
+            out.depthSamples = input.depthSamples[index];
+        }
+    }
+
+    return out;
+}
+
+Result<void> FillLights(const LevelLightingInput& input, LevelLightingValues& out) noexcept {
+    const BakeExtractResult& extracted = *input.desc.extracted;
+    const BakeScene& scene = extracted.scene;
+    for (uint32 light = 0; light < scene.lights.Size(); ++light) {
+        if (FindPublishLevel(extracted, extracted.lightLevels[light]) != input.level) {
+            continue;
+        }
+
+        LightBakeLightEntry entry;
+        entry.key = scene.lights[light].key;
+        entry.shadowMapChannel = scene.shadowChannels[light];
+        entry.hasStaticLighting = scene.lights[light].mobility == BakeLightMobility::Static;
+        entry.depthMap = DepthMapOf(input, light);
+        entry.inputFingerprint = extracted.lightFingerprints[light];
+        if (auto pushed = out.lights.TryPushBack(entry); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
+} // namespace FillLevelLightingValues_cpp
+
+Result<void> FillLevelLightingValues(const LevelLightingInput& input,
+                                     LevelLightingValues& out) noexcept {
+    using namespace FillLevelLightingValues_cpp;
+    if (auto filled = FillHeader(input, out); !filled) {
+        return filled;
+    }
+
+    if (auto filled = FillInstances(input, out); !filled) {
+        return filled;
+    }
+
+    if (auto filled = FillLights(input, out); !filled) {
+        return filled;
+    }
+
+    return out.atlases.TryAppend(input.textures);
+}
+
+} // namespace rocks::bake_publish

@@ -12,10 +12,11 @@ using UiTextureId = SlotHandle;
 inline constexpr UiTextureId NoUiTexture{};
 
 // UI 텍스처의 픽셀 형식이다. 글리프 cache 세 형식(Alpha R8·Color BGRA8 sRGB·거리장 RGBA8)과
-// 이미지·렌더 타깃(RGBA8 sRGB)을 덮는다. R16Float는 유리 임의 모양의 부호 거리장 페이지다(half
-// float 한 채널, Docs/Design/UiToolkit 43.8절 1 — 유리 셰이더만 읽고 sampling 뜻은 쓰지 않는다).
-// External은 렌더러 밖 주인이 만든 텍스처를 이은 것이고 (쿠킹 텍스처 에셋 — 41.16절 5항) 형식·
-// mip은 그 장치 텍스처가 정한다. CreateTexture는 External을 받지 않는다.
+// 이미지(RGBA8 sRGB)·렌더 타깃(혼합 공간에 따라 RGBA8·RGBA8 sRGB — UiTargetBlendSpace)을 덮는다.
+// R16Float는 유리 임의 모양의 부호 거리장 페이지다(half float 한 채널, Docs/Design/UiToolkit 43.8절
+// 1 — 유리 셰이더만 읽고 sampling 뜻은 쓰지 않는다). External은 렌더러 밖 주인이 만든 텍스처를 이은
+// 것이고 (쿠킹 텍스처 에셋 — 41.16절 5항) 형식· mip은 그 장치 텍스처가 정한다. CreateTexture는
+// External을 받지 않는다.
 enum class UiTextureFormat : uint8 {
     Rgba8Srgb,
     Bgra8Srgb,
@@ -31,6 +32,16 @@ enum class UiTextureUsage : uint8 {
     Static,
     Dynamic,
     RenderTarget
+};
+
+// 렌더 타깃이 반투명 색을 섞는 공간이다(Docs/Design/UiToolkit 53.8절, UE Slate). 렌더 타깃 형식이
+// 이 값을 정한다(UiRenderTargetFormat).
+enum class UiTargetBlendSpace : uint8 {
+    // sRGB로 부호화한 값끼리 섞는다(창·보관 표면·캡처 — UE 창과 SRetainerWidget). 타깃에는 부호화한
+    // byte가 그대로 들어간다.
+    Gamma,
+    // 선형 값끼리 섞는다(월드 위젯·3D 장면 — UE UWidgetComponent 기본). 장치가 sRGB로 바꿔 담는다.
+    Linear
 };
 
 // 셰이더가 텍스처를 읽는 방식이다. 둥근 상자가 아닌 명령의 셰이더는 이것으로 정해진다.
@@ -55,6 +66,16 @@ struct UiTextureDesc {
     // 초기 픽셀의 GPU 업로드 완료를 조회할 정적 텍스처에만 지정한다.
     bool trackInitialUpload = false;
 };
+
+// 그 혼합 공간의 렌더 타깃 형식이다.
+inline constexpr UiTextureFormat UiRenderTargetFormat(UiTargetBlendSpace space) noexcept {
+    return space == UiTargetBlendSpace::Gamma ? UiTextureFormat::Rgba8 : UiTextureFormat::Rgba8Srgb;
+}
+
+// 렌더 타깃이 가질 수 있는 형식인지다(두 혼합 공간의 형식뿐이다).
+inline constexpr bool IsUiRenderTargetFormat(UiTextureFormat format) noexcept {
+    return format == UiTextureFormat::Rgba8 || format == UiTextureFormat::Rgba8Srgb;
+}
 
 // 형식 한 픽셀의 byte 수다. External은 UI가 픽셀을 다루지 않으므로 0이다.
 inline constexpr uint32 UiTextureBytesPerPixel(UiTextureFormat format) noexcept {

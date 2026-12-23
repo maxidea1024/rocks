@@ -1959,7 +1959,7 @@ TEST(AssetImport_Rejects) {
     {
         StringBuilder<1024> text(env.allocator);
         CHECK(text.TryAppend("outputs="));
-        for (usize index = 0; index < MaxImportOutputs; ++index) {
+        for (usize index = 0; index < MaxImporterOutputs; ++index) {
             CHECK(text.TryAppendFormat(index == 0 ? "k{}" : ",k{}", index));
         }
 
@@ -2379,6 +2379,8 @@ struct CraftedRecord {
     Guid importerId = TestImporterId;
     // 참이면 원본 둘(px·nx — CubeImporter 역할).
     bool twoRoles = false;
+    // 참이면 원본이 없다(도구가 만든 에셋).
+    bool generated = false;
     // 기록 출력 타입(실제 대표 타입은 TestAsset)·참이면 출력은 주 출력만.
     TypeId leafType = IdOf<TestAsset>();
     TypeId villainType = IdOf<TestAsset>();
@@ -2404,7 +2406,10 @@ bool PutCrafted(AssetEnv& env, Sources& sources, ImportScene& scene,
     owned.importerId = crafted.importerId;
     owned.importerName = "TestImporter";
     owned.importerVersion = crafted.importerVersion;
-    owned.sources = recordSources;
+    if (!crafted.generated) {
+        owned.sources = recordSources;
+    }
+
     owned.options = crafted.options;
     owned.outputs = crafted.mainOnly ? Span<const ImportOutputInput>(outputs).Left(1)
                                      : Span<const ImportOutputInput>(outputs);
@@ -2681,6 +2686,14 @@ TEST(AssetReimport_Rejects) {
     newer.importerVersion = TestImporterVersion + 1;
     REQUIRE(crafted(newer));
     CHECK(rejects("/Game/Leaf", {}, ErrorCode::Unsupported, AssetDiagnosticCode::NewerVersion));
+    // 도구가 만든 에셋은 새 원본을 주어도 다시 임포트하지 않는다.
+    CraftedRecord made;
+    made.generated = true;
+    REQUIRE(crafted(made));
+    CHECK(rejects("/Game/Leaf", {}, ErrorCode::InvalidArgument, AssetDiagnosticCode::None));
+    const String newSource = scene.Absolute(env.allocator, RockSource);
+    const AssetImportSourceInput replaced[] = {{{}, newSource.View()}};
+    CHECK(rejects("/Game/Leaf", replaced, ErrorCode::InvalidArgument, AssetDiagnosticCode::None));
     // 열림(주 출력·출력).
     REQUIRE(crafted(CraftedRecord{}));
     {
@@ -3314,6 +3327,13 @@ TEST(AssetImportStatus_Crafted) {
     CHECK(status.sources[0].role.View() == "px" && status.sources[1].role.View() == "nx" &&
           status.sources[1].relative.View() == "SourceArt/nx.png" &&
           status.importer == AssetDiagnosticCode::None);
+    // 도구가 만든 에셋: 원본이 없고, 등록되지 않은 임포터여도 문제로 보지 않는다.
+    CraftedRecord made;
+    made.importerId = UnknownImporterId;
+    made.generated = true;
+    REQUIRE(statusOf(made, "/Game/Leaf"));
+    CHECK((status.Owned() && status.sources.IsEmpty()));
+    CHECK((status.importer == AssetDiagnosticCode::None && status.importerId == UnknownImporterId));
     // 모르는 루트 MissingSource(NotFound).
     CraftedRecord root;
     root.root = "Nope";

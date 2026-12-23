@@ -268,6 +268,22 @@ bool AuthorLit(RegistryScene& scene, bool main, LitLevel& out) noexcept {
     return !out.instanceKey.IsNull() && !out.lightKey.IsNull();
 }
 
+// world의 WorldSettings 하나의 스트리밍을 켜거나 끈다.
+bool SetStreaming(World& world, bool isEnabled) noexcept {
+    bool set = false;
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        if (world.Resolve<WorldSettings>(actor)) {
+            set = world
+                      .With<WorldSettings>(actor,
+                                           [isEnabled](WorldSettings& settings) noexcept {
+                                               settings.streaming.enabled = isEnabled;
+                                           })
+                      .IsOk();
+        }
+    });
+    return set;
+}
+
 LitSpec SpecFor(uint64 id, const LitLevel& level) noexcept {
     LitSpec spec;
     spec.id = id;
@@ -543,6 +559,85 @@ TEST(StaticLightingWorld_ValidityOfUnbakedRelevantLight) {
     REQUIRE(!scene.Adopt(sub.level, 0, {}, false, FixedId(SubLevelId)).IsNull());
     REQUIRE(registry.UpdateValidity());
     CHECK(!registry.FindValidInstance(component, 0).IsFound());
+}
+
+// 스트리밍 World에서 보이지 않는 광원은 내려간 셀의 것일 수 있으므로 무효로 보지 않는다. 셀은
+// 구운 Level로 세지 않는다.
+TEST(StaticLightingWorld_ValidityOfStreamedLights) {
+    for (const bool isStreaming : {false, true}) {
+        AssetEnv env;
+        REQUIRE(RegisterRegistryTypes(env));
+        RegistryScene scene(env);
+        REQUIRE(scene.MakeAuthor());
+        LitLevel main;
+        LitLevel body;
+        REQUIRE((AuthorLit(scene, true, main) && AuthorLit(scene, false, body)));
+        REQUIRE(SetStreaming(*scene.author, isStreaming));
+        // 셀 광원의 항목은 주 Level 자료에 있다.
+        LitSpec cooked = SpecFor(LitAId, main);
+        cooked.lightKey = body.lightKey;
+        const LitSpec specs[] = {cooked};
+        REQUIRE(scene.Cook(Span<const LitSpec>(specs)));
+        REQUIRE(scene.MakeWorld(true));
+        World& world = *scene.world;
+        LevelLightingRegistry& registry = *scene.registry;
+        REQUIRE(!scene.Adopt(main.level, LitAId, {}, true, FixedId(MainLevelId)).IsNull());
+        const ObjectHandle cell = scene.Adopt(body.level, 0, {}, false, FixedId(MainLevelId), 0);
+        REQUIRE(!cell.IsNull());
+        REQUIRE(scene.rig.Settle());
+        const ObjectHandle component = scene.FindComponent(main.instanceKey);
+        const LightBakeKey used[] = {body.lightKey};
+        const Guid baked[] = {FixedId(MainLevelId).value};
+        TableSpec spec;
+        spec.instance = main.instanceKey;
+        spec.usedLights = used;
+        spec.light = body.lightKey;
+        spec.bakedLevels = baked;
+        LightingValidityTable table(env.allocator);
+        REQUIRE(FillTable(env, TablePackageId, spec, table));
+        FakeValidity validity;
+        HookScope installed(&validity);
+        validity.Use(LitAId, table);
+        REQUIRE(registry.UpdateValidity());
+        CHECK(registry.FindValidInstance(component, 0).IsFound());
+
+        // 셀을 내렸다. 스트리밍이 아니면 지워진 광원이다.
+        REQUIRE(world.DestroyLevel(cell));
+        REQUIRE(registry.UpdateValidity());
+        CHECK(registry.FindValidInstance(component, 0).IsFound() == isStreaming);
+    }
+}
+
+// 셀만 있고 주 Level이 아직 없으면, 셀의 Level 에셋 id가 같아도 구운 Level이 있는 것이 아니다.
+TEST(StaticLightingWorld_ValidityIgnoresCellsAsBakedLevels) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryScene scene(env);
+    REQUIRE(scene.MakeAuthor());
+    LitLevel main;
+    LitLevel body;
+    REQUIRE((AuthorLit(scene, true, main) && AuthorLit(scene, false, body)));
+    const LitSpec specs[] = {SpecFor(LitAId, main)};
+    REQUIRE(scene.Cook(Span<const LitSpec>(specs)));
+    REQUIRE(scene.MakeWorld(true));
+    LevelLightingRegistry& registry = *scene.registry;
+    REQUIRE(!scene.Adopt(main.level, LitAId, {}, true, FixedId(MainLevelId)).IsNull());
+    REQUIRE(!scene.Adopt(body.level, 0, {}, false, FixedId(SubLevelId), 0).IsNull());
+    REQUIRE(scene.rig.Settle());
+    // 어느 자료에도 항목이 없고 World에도 없는 광원이다.
+    const LightBakeKey used[] = {LitKey(0x77)};
+    const Guid baked[] = {FixedId(MainLevelId).value, FixedId(SubLevelId).value};
+    TableSpec spec;
+    spec.instance = main.instanceKey;
+    spec.usedLights = used;
+    spec.bakedLevels = baked;
+    LightingValidityTable table(env.allocator);
+    REQUIRE(FillTable(env, TablePackageId, spec, table));
+    FakeValidity validity;
+    HookScope installed(&validity);
+    validity.Use(LitAId, table);
+    REQUIRE(registry.UpdateValidity());
+    CHECK(registry.FindValidInstance(scene.FindComponent(main.instanceKey), 0).IsFound());
 }
 
 // 관련 광원으로 쓰는 곳이 없는 광원이 바뀌어도 그 광원의 Level에 알린다. 알리지 않으면 광원의

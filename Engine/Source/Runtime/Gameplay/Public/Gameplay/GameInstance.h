@@ -34,6 +34,31 @@ public:
 
     virtual void Deinitialize(GameInstance&) noexcept {
     }
+
+    // OpenWorld가 게임 World(Game·Tryout)를 만들고 권한을 정한 뒤, 맵을 준비하기 전이다(Docs/
+    // Design/EngineRuntime 44.4절). World는 Initialized이고 아직 GameInstance::CurrentWorld가
+    // 아니다. map은 여는 맵이고 그 글은 이 호출 동안만 유효하다. 실패하면 OpenWorld가 NetworkAttach
+    // 단계 실패로 끝난다. 이 안의 OpenWorld는 Busy다.
+    virtual Result<void> OnWorldOpening(GameInstance&, World&, const MapDesc&) noexcept {
+        return Result<void>::Success();
+    }
+
+    // 성공한 OnWorldOpening마다 한 번, 초기화 역순으로 부른다: World의 EndPlay 뒤 파괴 앞이거나,
+    // 여는 데 실패해 버리기 앞이다. 누가 World를 직접 파괴했으면 World는 이미 Destroyed이고
+    // 저장소만 유효하다. 시작하지 않은 World(서버의 시작을 기다리던 클라이언트, 열다가 실패)면
+    // Actor가 아직 살아 있다. world 참조를 여기서 놓는다. 이 안의 OpenWorld는 Busy다.
+    virtual void OnWorldClosing(GameInstance&, World&) noexcept {
+    }
+
+    // 엔진 프레임마다 World Tick 앞에 부른다(OnEngineTick — 미룬 OpenWorld보다 앞). World가 없을
+    // 때도 돈다. 이 안의 OpenWorld는 바로 실행된다.
+    //
+    // 사용 예:
+    //   void OnInstanceTick(GameInstance& game) noexcept override {
+    //       if (accepted_) { (void)game.OpenWorld(map_); }
+    //   }
+    virtual void OnInstanceTick(GameInstance&) noexcept {
+    }
 };
 
 using GameInstanceSubsystemType = SubsystemType<GameInstanceSubsystem>;
@@ -75,6 +100,20 @@ struct GameInstanceServices {
 
 } // namespace detail
 
+// 월드 이름을 맵으로 바꾸는 함수다(GameInstance::FindMap — Docs/Design/EngineRuntime 44.10절
+// ERD194). 모르는 이름이면 NotFound다. 돌려준 MapDesc의 글과 context는 GameInstance 수명 동안
+// 살아 있어야 한다.
+//
+// 사용 예:
+//   game.resolveMap = [](StringView name, void*) noexcept -> Result<MapDesc> {
+//       if (name != StringView("Arena")) { return Result<MapDesc>::Failure(ErrorCode::NotFound); }
+//       MapDesc map;
+//       map.name = "Arena";
+//       map.populate = &PopulateArena;
+//       return Result<MapDesc>::Success(map);
+//   };
+using MapResolve = Result<MapDesc> (*)(StringView name, void* context) noexcept;
+
 // GameInstanceClient의 설정이다(18.6절). Span·포인터가 가리키는 것은 client보다 오래 살아야 한다.
 struct GameInstanceConfig {
     // 만들 GameInstance·LocalPlayer 클래스다(비면 기본 클래스). 엔진 TypeRegistry에 등록된
@@ -110,6 +149,9 @@ struct GameInstanceConfig {
     // StartGameInstance가 여는 기본 맵이다(이름이 비면 시작이 InvalidArgument — UE도 기본 맵이
     // 없으면 실패한다). 첫 LocalPlayer의 입력 장치 번호는 0이다.
     MapDesc defaultMap;
+    // 이름으로 여는 맵이다(서버가 알린 월드, 콘솔 명령). 없으면 defaultMap의 이름만 안다.
+    MapResolve resolveMap = nullptr;
+    void* resolveMapContext = nullptr;
     // 액션 이름 사전의 원천 폴더다(Docs/Design/InputActions 8.5절 — 보통 엔진·프로젝트·플러그인
     // `Config/InputActions`). OnEngineStart가 GameInstance를 만들기 전에 폴더마다 `*.json5`를 이름
     // 순으로 읽어 사전을 빌드한다(GameInstance::ActionNames). 없는 폴더는 건너뛴다(모두 없으면 빈
@@ -158,6 +200,12 @@ public:
     NetMode GetNetMode() const noexcept {
         return netMode_;
     }
+
+    // 다음 OpenWorld부터 쓸 모드를 정한다(Standalone과 Client 사이 — 메뉴는 혼자 돌다가 접속하면
+    // Client가 된다, ERD193). 도는 World의 권한은 바뀌지 않는다. 오류: 지금이나 받은 값이
+    // Standalone·Client가 아니면 InvalidArgument, 새 World를 여는 중이면 Busy(옛 World를 닫는
+    // OnWorldClosing까지는 된다).
+    Result<void> SetNetMode(NetMode mode) noexcept;
 
     bool IsDedicatedServer() const noexcept {
         return netMode_ == NetMode::DedicatedServer;
@@ -223,10 +271,43 @@ public:
                                            static_cast<Function&&>(function));
     }
 
+    // Player(LocalPlayer 또는 접속한 사람)를 빌려 function을 부른다(World::With와 같은 반환 규칙).
+    template <class T = Player, class Function>
+    auto WithPlayer(ObjectHandle player, Function&& function) noexcept {
+        return detail::WithEngineObject<T>(engine_->Objects(), player,
+                                           static_cast<Function&&>(function));
+    }
+
+    // player를 현재 World에 로그인시킨다: GameDirector::Login → PlayerController와 잇기 →
+    // PlayerState에 이름·계정 → PostLogin(Docs/Design/EngineRuntime 44.5절). LocalPlayer는
+    // OpenWorld와 CreateLocalPlayer가 스스로 부르므로 접속한 사람에게만 부르면 된다(SetJoinInfo
+    // 뒤에). World Tick 밖이나 엔진 단계 콜백(NetReceive 등)에서 부른다. 로그인 hook 안의
+    // OpenWorld는 다음 OnEngineTick으로 미룬다. 오류: 현재 World가 없거나 Playing이 아니거나
+    // GameDirector가 없으면 NotReady, 이미 PlayerController가 있으면 AlreadyExists, 이 player의
+    // 로그인 hook 안이면 Busy, hook이 player를 내보냈으면 Cancelled, 없는 player는 StaleHandle, 그
+    // 밖은 Login의 오류(만든 것은 파괴하고 이으려던 PlayerState는 다시 간직한다).
+    Result<void> LoginPlayer(ObjectHandle player) noexcept;
+
+    // player의 연결을 끊고 GameDirector::Logout을 부르고 PlayerState를 간직한 뒤 PlayerController와
+    // Pawn을 파괴한다(파괴는 프레임 끝이다). 이 player의 로그인 hook 안이면 로그인이 끝날 때
+    // 내보낸다. PlayerController가 없으면 아무것도 하지 않는다. 오류: 없는 player는 StaleHandle.
+    Result<void> LogoutPlayer(ObjectHandle player) noexcept;
+
     // --- World(18.5절) ---
 
+    // name이 가리키는 맵이다: GameInstanceConfig::resolveMap, 없으면 defaultMap(이름이 같을 때).
+    // 모르는 이름은 NotFound다. 돌려준 글은 GameInstance 수명 동안 유효하다.
+    Result<MapDesc> FindMap(StringView name) const noexcept;
+
+    // 기본 맵이다(GameInstanceConfig::defaultMap — 접속을 마치고 돌아갈 곳 등).
+    const MapDesc& DefaultMap() const noexcept {
+        return config_->defaultMap;
+    }
+
     // 맵을 연다(UE LoadMap): 현재 게임 World를 EndPlay(LevelTransition)로 끝내고 바로 파괴한 뒤 새
-    // World를 만들어 map.prepare(주 예약) → GameDirector → map.populate(편입) → BeginPlay한다. 엔진
+    // World를 만들어 map.prepare(주 예약) → GameDirector → map.populate(편입) → BeginPlay한다.
+    // NetMode::Client의 게임 World는 BeginPlay하지 않고 Initialized로 둔다 — 서버의 시작을
+    // GameplayWorldSubsystem::RequestReplicatedBeginPlay로 알리면 시작한다(44.6절). 엔진
     // 프레임 안(OnEngineTick 밖 — World Tick·loop hook)에서 부르면 요청을 기록하고 다음
     // OnEngineTick에서 실행한다(마지막 요청만 남고 덮어쓰면 Warning). 오류: 이름이 비거나 Engine이
     // Running이 아니거나 prepare만 있고 populate가 없으면 InvalidArgument, OpenWorld 실행 중(정리
@@ -296,17 +377,37 @@ private:
     // 현재 World를 reason으로 끝내고 파괴를 요청한다(없으면 아무것도 하지 않는다). 21.3절 정리를
     // 먼저 한다.
     void CloseCurrentWorld(EndPlayReason reason) noexcept;
-    // 21.3절: LocalPlayer마다 Spawn된 Pawn → PlayerController를 파괴 대기에 넣는다(EndPlay가 그
-    // 순서로 정리한다 — Logout 포함). 배치 Pawn은 남는다.
+    // 21.3절: PlayerController마다(등록 순서 — 접속한 사람 포함) Spawn된 Pawn → PlayerController를
+    // 파괴 대기에 넣는다(EndPlay가 그 순서로 정리한다 — Logout 포함). 배치 Pawn은 남는다.
     void CleanupPlayers(World& world) noexcept;
-    // 재생성 뒤 LocalPlayer의 owner_·playerController_를 옮기는 World listener다(Docs/Design/
-    // EngineRuntime 41장 ERD139 — owner는 이 GameInstance).
-    static uint32 RemapLocalPlayers(void* owner, ActorRegenerationRemap remap, void* user) noexcept;
+    // 재생성 뒤 Player의 PlayerController·PlayerState(와 LocalPlayer의 owner_)를 옮기는 World
+    // listener다(Docs/Design/EngineRuntime 41장 ERD139 — owner는 이 GameInstance).
+    static uint32 RemapPlayers(void* owner, ActorRegenerationRemap remap, void* user) noexcept;
+    Result<uint32> RemapPlayer(ObjectHandle player, ActorRegenerationRemap remap,
+                               void* user) noexcept;
     // 현재 World에 listener를 붙이거나 뗀다(실패는 Warning).
     void AttachRegenerationListener(World& world) noexcept;
     void DetachRegenerationListener(World& world) noexcept;
-    // LocalPlayer 하나를 World에 Login시킨다(Director가 없으면 아무것도 하지 않는다).
-    Result<void> LoginPlayer(World& world, ObjectHandle player) noexcept;
+    // World에 Login시킨다(Director가 없으면 아무것도 하지 않는다). hook이 player를 내보냈으면
+    // 성공이고 left가 참이다.
+    Result<void> LoginPlayer(World& world, ObjectHandle player, bool& left) noexcept;
+    // Login → 잇기 → PostLogin이다. created는 만든 PlayerController다.
+    Result<void> RunLogin(World& world, ObjectHandle director, ObjectHandle player,
+                          ObjectHandle& created) noexcept;
+    // 연결이 끊긴 PlayerController를 Logout시키고 파괴한다.
+    Result<void> RemovePlayerController(World& world, ObjectHandle controller) noexcept;
+    // 나갔거나 없어진 접속자를 목록에서 뺀다.
+    void PruneRemotePlayers() noexcept;
+    // 모든 Player의 PlayerController 연결을 비운다(World가 끝난다).
+    void ForgetPlayerControllers() noexcept;
+    // Subsystem의 OnWorldOpening을 초기화 순서로 부른다. 실패하면 성공한 것만 닫는다.
+    Result<void> AttachSubsystems(World& world, const MapDesc& map) noexcept;
+    // 붙은 World면 OnWorldClosing을 역순으로 부른다(아니면 아무것도 하지 않는다).
+    void DetachSubsystems(World& world) noexcept;
+    void CloseSubsystems(World& world, usize count) noexcept;
+    void TickSubsystems() noexcept;
+    // 서버의 시작을 받은 클라이언트 World를 시작한다(OnEngineTick).
+    void RunReplicatedBeginPlay() noexcept;
     // LocalPlayer를 모두 역순으로 지운다(종료·시작 실패 되돌림).
     void RemoveAllLocalPlayers() noexcept;
     Result<void> RemoveLocalPlayerAt(usize index) noexcept;
@@ -316,7 +417,11 @@ private:
     ROCKS_NATIVE() detail::GameInstanceServices* services_ = nullptr;
     // LocalPlayer 목록이다(강한 GC 간선 — UE LocalPlayers 배열). Registry API로만 고친다.
     ROCKS_PROPERTY(ReadOnly, Name = "localPlayers") ObjectRefArray<LocalPlayer> localPlayers_;
+    // 현재 World에 로그인한 접속자다(소유하지 않는다 — NetGame이 Player를 쥔다).
+    ROCKS_NATIVE() Array<ObjectHandle> remotePlayers_;
     ROCKS_NATIVE() World* currentWorld_ = nullptr;
+    // Subsystem이 OnWorldOpening을 받은 World다.
+    ROCKS_NATIVE() World* attachedWorld_ = nullptr;
     ROCKS_NATIVE() String pendingName_;
     ROCKS_NATIVE() String pendingOptions_;
     ROCKS_NATIVE() MapDesc pendingMap_;
@@ -324,6 +429,10 @@ private:
     ROCKS_NATIVE() bool hasPendingOpen_ = false;
     ROCKS_NATIVE() bool inEngineTick_ = false;
     ROCKS_NATIVE() bool opening_ = false;
+    // 여는 World의 모드가 정해졌다.
+    ROCKS_NATIVE() bool modeFixed_ = false;
+    // 돌고 있는 LoginPlayer 수다.
+    ROCKS_NATIVE() uint32 loginDepth_ = 0;
 };
 
 // 게임 World 안(WorldSubsystem·Actor 등)에서 GameInstance Subsystem을 찾는다(World의 바깥 조회 창 —

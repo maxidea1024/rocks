@@ -44,30 +44,31 @@ Result<SwapChainHandle> D3D12Device::CreateSwapChain(const SwapChainDesc& desc) 
     if (!reserved) {
         return Result<SwapChainHandle>::Failure(reserved.Error());
     }
-    uint32 allocatedViews = 0;
-    for (uint32& rtv : record.rtv) {
+    // 앞 절반은 sRGB view, 뒤 절반은 raw view의 칸이다.
+    constexpr uint32 ViewCount = 2 * SwapChainBufferCount;
+    uint32 rtvIndices[ViewCount];
+    for (uint32 view = 0; view < ViewCount; ++view) {
         auto allocated = rtvs_.Allocate();
         if (!allocated) {
-            for (uint32 index = 0; index < allocatedViews; ++index) {
-                rtvs_.Free(record.rtv[index]);
+            for (uint32 index = 0; index < view; ++index) {
+                rtvs_.Free(rtvIndices[index]);
             }
             return FailWith<SwapChainHandle>("render target descriptor heap is full");
         }
-        rtv = allocated.Value();
-        ++allocatedViews;
+        rtvIndices[view] = allocated.Value();
+    }
+    for (uint32 index = 0; index < SwapChainBufferCount; ++index) {
+        record.rtv[index] = rtvIndices[index];
+        record.rawRtv[index] = rtvIndices[SwapChainBufferCount + index];
     }
     auto views = CreateSwapChainViews(record);
     if (!views) {
-        for (uint32 rtv : record.rtv) {
+        for (uint32 rtv : rtvIndices) {
             rtvs_.Free(rtv);
         }
         return Result<SwapChainHandle>::Failure(views.Error());
     }
 
-    uint32 rtvIndices[SwapChainBufferCount];
-    for (uint32 index = 0; index < SwapChainBufferCount; ++index) {
-        rtvIndices[index] = record.rtv[index];
-    }
     auto added = swapChains_.TryAdd(Move(record));
     if (!added) {
         for (uint32 rtv : rtvIndices) {
@@ -1018,6 +1019,7 @@ void D3D12Device::Retire(SwapChainHandle handle) noexcept {
     // 그리고 있어도 retire 항목이 참조를 쥐므로 EndFrame의 barrier까지 유효하다(present는
     // 생략된다).
     for (uint32 index = 0; index < SwapChainBufferCount; ++index) {
+        Defer(ComRef<ID3D12Resource>(), -1, record->rawRtv[index]);
         Defer(Move(record->buffers[index]), -1, record->rtv[index]);
     }
     Defer(Move(record->swapChain), -1, -1);
@@ -1077,12 +1079,17 @@ Result<void> D3D12Device::CreateSwapChainViews(SwapChainRecord& record) noexcept
     D3D12_RENDER_TARGET_VIEW_DESC view = {};
     view.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     view.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+    // 이미 부호화된 값을 그대로 쓰는 view다(SwapChainEncoding::Raw).
+    D3D12_RENDER_TARGET_VIEW_DESC rawView = view;
+    rawView.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     for (uint32 index = 0; index < SwapChainBufferCount; ++index) {
         if (FAILED(record.swapChain->GetBuffer(index, IID_PPV_ARGS(record.buffers[index].Out())))) {
             return Fail("swap chain GetBuffer failed");
         }
         device_->CreateRenderTargetView(record.buffers[index].Get(), &view,
                                         rtvs_.Cpu(record.rtv[index]));
+        device_->CreateRenderTargetView(record.buffers[index].Get(), &rawView,
+                                        rtvs_.Cpu(record.rawRtv[index]));
     }
     return Result<void>::Success();
 }

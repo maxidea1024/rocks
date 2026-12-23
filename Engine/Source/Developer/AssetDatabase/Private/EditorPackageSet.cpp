@@ -113,7 +113,7 @@ struct EditorPackageSet::Pending {
     // 색인 id 조회 대신 열 파일이다(ID 수정의 루트 — 비면 색인). ID 수정은 `/Game`만이다(4.7절 5 —
     // 엔진 패키지의 ID는 바꾸지 않는다).
     StringView forcedFile;
-    // 사본으로 열기의 루트 소스이다(OpenFromCopy — 없으면 null).
+    // 사본으로 열기의 루트 소스다(OpenFromCopy — 없으면 null).
     const CopySource* copy = nullptr;
     // fileName의 마운트다(4.7절 — 색인 항목의 것, ID 수정의 루트는 `/Game`).
     AssetMount mount = AssetMount::Game;
@@ -316,6 +316,32 @@ Result<void> EditorPackageSet::Referencers(AssetId id, Array<AssetId>& out) noex
     // 열린 패키지 테이블이 id 순이라 목록도 id 순이다.
     for (const EditorPackageInfo& info : open_) {
         const int64* count = edges_.Find(EditorEdgeKey{info.package, target->package});
+        if (info.id == id || count == nullptr || *count <= 0) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(info.id); !pushed) {
+            out.Clear();
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> EditorPackageSet::References(AssetId id, Array<AssetId>& out) noexcept {
+    out.Clear();
+    if (auto synced = SyncReferences(); !synced) {
+        return synced;
+    }
+
+    const EditorPackageInfo* owner = Find(id);
+    if (owner == nullptr) {
+        return Result<void>::Success();
+    }
+
+    for (const EditorPackageInfo& info : open_) {
+        const int64* count = edges_.Find(EditorEdgeKey{owner->package, info.package});
         if (info.id == id || count == nullptr || *count <= 0) {
             continue;
         }

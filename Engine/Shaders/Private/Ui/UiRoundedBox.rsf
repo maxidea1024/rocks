@@ -10,6 +10,8 @@
 // radii = 모서리 반경(왼쪽 위·오른쪽 위·오른쪽 아래·왼쪽 아래), outline = 외곽선 색(linear) 또는
 // 그림자 (offset.x, offset.y, spread, 0), shadowSource = 그림자 원래 상자 반경.
 
+#include "/Engine/Private/Ui/UiOutput.rsh"
+
 struct UiRoundedBoxConstants {
     float4 screen;
     float4 params;
@@ -138,7 +140,7 @@ float4 RoundedShadowPixel(UiRoundedBoxOutput input) {
 
 float4 UiRoundedBoxPixel(UiRoundedBoxOutput input) : SV_Target0 {
     if (Draw.params.x > 0.0) {
-        return RoundedShadowPixel(input);
+        return UiOutputColor(RoundedShadowPixel(input));
     }
 
     const float2 size = Draw.params.zw;
@@ -156,5 +158,5 @@ float4 UiRoundedBoxPixel(UiRoundedBoxOutput input) : SV_Target0 {
     color.a = 0.0;
     color = lerp(color, border, borderCoverage);
     color = lerp(color, fill, fillCoverage);
-    return color;
+    return UiOutputColor(color);
 }

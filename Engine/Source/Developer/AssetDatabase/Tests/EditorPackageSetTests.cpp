@@ -393,6 +393,16 @@ TEST(EditorPackageSet_OpenClosure) {
     CHECK(heroPackage->BulkBytes(heroAsset->pixels));
     CHECK(files.opens == opensBefore + 1);
 
+    // 직접 참조하는 열린 패키지다(id 순, Soft 대상은 없다). 열리지 않은 id는 빈 목록이다.
+    Array<AssetId> references(env.allocator);
+    REQUIRE(set.References(FixedId(VillainId), references));
+    CHECK(references.Size() == 1 && references[0] == FixedId(HeroId));
+    REQUIRE(set.References(FixedId(HeroId), references));
+    CHECK(references.Size() == 2 && references[0] == FixedId(BaseId) &&
+          references[1] == FixedId(DerivedId));
+    REQUIRE(set.References(FixedId(LeafId), references));
+    CHECK(references.IsEmpty());
+
     // 이미 연 패키지는 같은 handle이고 파일을 다시 열지 않는다(경고 없음).
     auto hero = set.Open(FixedId(HeroId), &warnings);
     CHECK(hero && hero.Value() == set.Find(FixedId(HeroId))->package);
@@ -402,7 +412,7 @@ TEST(EditorPackageSet_OpenClosure) {
     CHECK(byPath && byPath.Value() == villain.Value());
     CHECK(files.opens == opensBefore + 1 && set.Count() == 4 && warnings.IsEmpty());
 
-    // 경고 표 없이 연다.
+    // 경고 테이블 없이 연다.
     REQUIRE(set.Open(FixedId(LeafId)));
     CHECK(set.Count() == 5);
 
@@ -728,11 +738,11 @@ TEST(EditorPackageSet_ArgumentsAndLifetime) {
 }
 
 // 할당 실패(7.1절 15): 집합 allocator의 할당을 하나씩 실패시키면 Initialize·Open은 OutOfMemory(진단
-// None)이고 아무것도 열리지 않는다. 예외는 Registry가 계약으로 삼키는 GC 참조 표 할당
+// None)이고 아무것도 열리지 않는다. 예외는 Registry가 계약으로 삼키는 GC 참조 테이블 할당
 // 하나다(실패하면 trace로 대신 — 정확성 같음, ObjectRegistryGcMark — 그 할당만 tag GCRT를 쓴다): 그
 // tag의 실패만 성공을 받는다. 유효 ImportRecord(소유·참조 + ImportOwner)가 있는 Base로 연 Hub
-// 닫힘(8개 — 닫힘 표가 자란다)과 경고가 생기는 닫힘(Base 없이 Villain — 경고 표도 같은 allocator)을
-// 모두 훑는다.
+// 닫힘(8개 — 닫힘 테이블이 자란다)과 경고가 생기는 닫힘(Base 없이 Villain — 경고 테이블도 같은
+// allocator)을 모두 훑는다.
 TEST(EditorPackageSet_AllocationFailures) {
     const BaseShape shapes[] = {BaseShape::OwnedRecord, BaseShape::ReferenceRecord,
                                 BaseShape::Absent};
@@ -912,7 +922,7 @@ Result<void> RecordingOpenRebuild(const AssetTypeHookContext& context,
     return Result<void>::Success();
 }
 
-// 모든 대표 에셋 타입(TestAsset·BaseGameAsset 사슬)에 시험 hook을 건 표다.
+// 모든 대표 에셋 타입(TestAsset·BaseGameAsset 사슬)에 시험 hook을 건 테이블이다.
 struct OpenRebuildHooks {
     explicit OpenRebuildHooks(AssetEnv& env) noexcept : table(env.allocator, env.types) {
         AssetTypeHooks hooks;
@@ -954,7 +964,7 @@ bool AddOpenRebuildFiles(Project& project, Sources& sources) noexcept {
 // 에셋의 hook을 까닭 Open·빈 필드·바뀐 원소 null로 한 번 부르고, 이미 열린 패키지에는 부르지
 // 않는다. hook이 원본을 다시 쓰지 않으면 패키지는 깨끗하고, 다시 쓰면(MarkRebuilt) dirty·세대가
 // 오르며 저장하지 않는다(파일 그대로). 경고는 SourceRebuildWarning(asset = 그 패키지)이다. hook
-// 표가 없으면 부르지 않는다.
+// 테이블이 없으면 부르지 않는다.
 TEST(EditorPackageSet_OpenRebuildCalls) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -1024,7 +1034,7 @@ TEST(EditorPackageSet_OpenRebuildCalls) {
     }
 
     {
-        // hook 표가 없으면 부르지 않는다.
+        // hook 테이블이 없으면 부르지 않는다.
         openRebuild = OpenRebuildRecord{};
         EditorPackageSet set(env.allocator, Config(env, project));
         REQUIRE(set.Initialize());

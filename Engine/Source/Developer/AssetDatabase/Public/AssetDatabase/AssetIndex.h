@@ -55,7 +55,15 @@ struct AssetIndexImportSummary {
     Guid importerId{};
     String importerName;
     uint32 importerVersion = 0;
+    // 도구가 원본 파일 없이 만든 에셋이다(ImportRecord::IsGenerated). 다시 임포트할 수 없다.
+    bool generated = false;
     Array<AssetId> outputs;
+
+    // 원본에서 다시 임포트할 수 있는 패키지 id의 소유 기록인지다. 임포터가 등록돼 있는지는 보지
+    // 않는다.
+    bool CanReimport(AssetId id) const noexcept {
+        return present && owner == id && !generated;
+    }
 };
 
 // 고아 출력의 사유다(AssetIndexDiagnostic::detail — 7.1절 17 A2e4). 고아 = 참조 기록(owner ≠

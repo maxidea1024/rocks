@@ -1,3 +1,5 @@
+#include "PlayerLogin.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Gameplay/Components/PawnMovementComponent.generated.h>
 #include <Gameplay/Components/PawnMovementComponent.h>
@@ -254,7 +256,18 @@ void Controller::PawnPendingDestroy(ObjectHandle pawn) noexcept {
 Result<void> Controller::OnFrameworkPostAwake() noexcept {
     World& world = GetWorld();
     auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
-    if (wantsPlayerState) {
+    // 다시 들어온 플레이어(GameDirector::SpawnPlayerController — 44.5절)나 재생성된
+    // PlayerController(GameInstance::RemapPlayers — 41.2절)는 이을 PlayerState가 정해져 있다.
+    if (!playerState_.IsNull()) {
+        const ObjectHandle self = Handle();
+        auto linked = world.With<PlayerState>(
+            playerState_, [self](PlayerState& state) noexcept { return state.Reactivate(self); });
+        if (!linked) {
+            return linked;
+        }
+    }
+
+    if (wantsPlayerState && playerState_.IsNull()) {
         // PlayerState 생성(UE InitPlayerState — Owner = 이 Controller). 타입은 Director의
         // playerStateType(비면 PlayerState).
         TypeId type = ObjectTypeIdOf<PlayerState>();
@@ -295,18 +308,45 @@ Result<void> Controller::OnFrameworkPostAwake() noexcept {
     return Result<void>::Success();
 }
 
-void Controller::OnFrameworkEndPlay(EndPlayReason) noexcept {
-    // Logout → PlayerState 파괴 → UnPossess(Pawn은 남는다) → 등록 해제(20.3절).
+void Controller::LeaveGame(bool ending) noexcept {
+    // UE AController::Destroyed는 PlayerState가 있을 때만 Logout한다(Controller.cpp:597).
+    World& world = GetWorld();
+    auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
+    if (leftGame_ || playerState_.IsNull() || gameplay == nullptr ||
+        gameplay->Director().IsNull()) {
+        return;
+    }
+
+    leftGame_ = true;
+    const ObjectHandle self = Handle();
+    const ObjectHandle playerState = playerState_;
+    auto kept = world.With<GameDirector>(
+        gameplay->Director(), [self, playerState, ending](GameDirector& director) noexcept {
+            if (director.login_ != nullptr && director.login_->controller == self) {
+                // 끝나지 못한 로그인이다. AbandonLogin이 정리한다.
+                return director.login_->resumed == playerState;
+            }
+
+            director.Logout(self);
+            return !ending && director.TryKeepPlayerState(self, playerState);
+        });
+    if (kept && kept.Value()) {
+        playerState_ = {};
+    }
+}
+
+void Controller::OnFrameworkEndPlay(EndPlayReason reason) noexcept {
+    // Logout → PlayerState 간직 또는 파괴 → UnPossess(Pawn은 남는다) → 등록 해제(20.3절).
     World& world = GetWorld();
     auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
     const ObjectHandle self = Handle();
-    // UE AController::Destroyed는 PlayerState가 있을 때만 Logout한다(Controller.cpp:597).
-    if (gameplay != nullptr && !gameplay->Director().IsNull() && !playerState_.IsNull()) {
-        auto loggedOut =
-            world.With<GameDirector>(gameplay->Director(), [self](GameDirector& director) noexcept {
-                director.Logout(self);
-            });
-        (void)loggedOut;
+    if (HasPlayer() && world.IsEndedForRegeneration(self)) {
+        // 나가는 것이 아니다. 새 PlayerController가 PlayerState를 잇는다(41.2절).
+        playerState_ = {};
+    } else {
+        // World가 끝나는 중이면 간직하지 않는다(목록은 World와 함께 없어진다 — 44.12절).
+        LeaveGame((gameplay != nullptr && gameplay->closing_) ||
+                  reason != EndPlayReason::Destroyed);
     }
 
     if (!playerState_.IsNull()) {
@@ -342,9 +382,14 @@ PlayerController::PlayerController(Allocator& allocator) noexcept
 
 PlayerController::~PlayerController() noexcept = default;
 
+void PlayerController::SetRemotePlayer(ObjectHandle player) noexcept {
+    player_ = player;
+    remote_ = true;
+}
+
 void PlayerController::SetPlayer(ObjectHandle localPlayer, const input::InputState* source,
                                  uint32 gamepad, input::InputUserSettings* userSettings) noexcept {
-    localPlayer_ = localPlayer;
+    player_ = localPlayer;
     inputSource_ = source;
     gamepad_ = gamepad;
     actionInput_.SetUserSettings(userSettings);
@@ -399,7 +444,7 @@ void PlayerController::OnTick(const TickContext& context) noexcept {
 
     // 진동 합성(Docs/Design/InputActions 6.3절 — UE ProcessForceFeedbackAndHaptics). 전달 뒤라 이번
     // 틱 콜백이 시작한 효과도 기여한다. pause 중 deltaSeconds는 unscaled delta다(TickWhenPaused).
-    if (localPlayer_.IsNull()) {
+    if (player_.IsNull() || remote_) {
         motorOutput_ = {};
     } else {
         input::HapticUpdateContext hapticContext;
@@ -542,7 +587,7 @@ void PlayerController::OnFrameworkEndPlay(EndPlayReason reason) noexcept {
         cameraDirector_ = {};
     }
 
-    if (localPlayer_.IsNull() && !PawnHandle().IsNull()) {
+    if (player_.IsNull() && !PawnHandle().IsNull()) {
         auto destroyed = world.DestroyActor(PawnHandle());
         (void)destroyed;
     }

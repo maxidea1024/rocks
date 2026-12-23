@@ -29,6 +29,7 @@ Result<void> asset_index_detail::CopyIndexEntry(Allocator& allocator, const Asse
     to.importRecord.owner = from.importRecord.owner;
     to.importRecord.importerId = from.importRecord.importerId;
     to.importRecord.importerVersion = from.importRecord.importerVersion;
+    to.importRecord.generated = from.importRecord.generated;
     Result<void> step = to.path.TryAssign(from.path.View());
     if (step) {
         step = to.key.TryAssign(from.key.View());

@@ -3,6 +3,7 @@
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/AssetTypeSession.h>
 #include <AssetDatabase/ProjectLayout.h>
+#include <AssetDatabase/ProjectPluginModules.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Core/Build/BuildInfo.h>
@@ -19,12 +20,15 @@ namespace rocks {
 
 struct EditorAssetSourceProject::Impl {
     Impl(Allocator& owner, ModuleLoader& modules, StringView typeModule) noexcept
-        : allocator(owner), layout(owner), types(owner, modules, typeModule),
-          hooks(owner, types.Types()), hookTokens(owner) {
+        : allocator(owner), modules(modules), layout(owner), plugins(owner),
+          types(owner, modules, typeModule), hooks(owner, types.Types()), hookTokens(owner) {
     }
 
     Allocator& allocator;
+    ModuleLoader& modules;
     ProjectLayout layout;
+    // 프로젝트가 켠 플러그인 모듈이다(types가 이름을 빌린다 — 먼저 선언한다).
+    ProjectPluginModules plugins;
     AssetTypeSession types;
     // hook 등록 토큰이 표보다, 서비스가 둘보다 먼저 사라진다(선언 순서).
     AssetTypeHookTable hooks;
@@ -100,6 +104,22 @@ Result<void> ProjectOpen(EditorAssetSourceProject::Impl& impl, StringView projec
         return made;
     }
 
+    // 플러그인이 정의한 에셋 타입도 등록한다(에셋 명령 OpenSession과 같다 — Docs/Design/UiToolkit/
+    // 53-Ut6Completion/53.07-Uh3Design.ko.md 53.7.5절 6항 b).
+    if (auto collected = impl.plugins.Collect(impl.layout, impl.modules); !collected) {
+        Log::Error(detail::LogEditorAssetSourceHost,
+                   "The project plugins could not be resolved: {Reason}", impl.plugins.ErrorText());
+        return collected;
+    }
+
+    for (const StringView name : impl.plugins.NotLinked()) {
+        Log::Warning(detail::LogEditorAssetSourceHost,
+                     "Plugin module '{Module}' is not linked into this host; its asset types are "
+                     "not available",
+                     name);
+    }
+
+    impl.types.SetExtraModules(impl.plugins.Linked());
     if (auto started = impl.types.Start(); !started) {
         return started;
     }

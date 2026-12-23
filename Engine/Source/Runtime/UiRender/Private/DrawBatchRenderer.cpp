@@ -6,6 +6,8 @@
 #include <UiRender/UiShaderTypes.h>
 #include <stddef.h>
 
+#include "UiTargetSpace.h"
+
 namespace rocks::ui {
 
 namespace {
@@ -13,8 +15,10 @@ namespace {
 enum class UiShader {
     Solid,
     Image,
+    GammaImage,
     Mask,
     Retained,
+    GammaRetained,
     AlphaMask,
     Blur,
     RoundedBox,
@@ -111,32 +115,45 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
     // 흐림 합성·사슬·유리·복사는 블렌드 없이 쓴다(합성은 원본과 직접 lerp — 18.9절 4·43.4절).
     if (shader != UiShader::Blur && shader != UiShader::Glass && !chain) {
         // 보관 표면은 premultiplied다(RGB에 알파가 이미 곱해져 있다).
-        desc.blend[0] =
-            shader == UiShader::Retained ? render::PremultipliedAlphaBlend() : render::AlphaBlend();
+        const bool premultiplied =
+            shader == UiShader::Retained || shader == UiShader::GammaRetained;
+        desc.blend[0] = premultiplied ? render::PremultipliedAlphaBlend() : render::AlphaBlend();
     }
 
     ApplyPipelineStencil(stencil, desc);
 
+    // 감마 대상이면 셰이더가 부호화한다(53.8절 4항). 흐림·유리·복사 셰이더는 값을 옮기거나 대상
+    // 값으로 계산하므로 순열이 없다.
+    const bool gamma = detail::IsGammaTargetFormat(format);
+    const uint32 output = UiPixelPermutation(gamma);
     switch (shader) {
     case UiShader::Solid:
-        return CreateUiPipeline(device, shaders, UiSolidVertexType, UiSolidPixelType, desc);
+        return CreateUiPipeline(device, shaders, UiSolidVertexType, UiSolidPixelType, desc, output);
     case UiShader::Image:
-        return CreateUiPipeline(device, shaders, UiImageVertexType, UiImagePixelType, desc);
+        return CreateUiPipeline(device, shaders, UiImageVertexType, UiImagePixelType, desc,
+                                UiPixelPermutation(gamma, false));
+    case UiShader::GammaImage:
+        return CreateUiPipeline(device, shaders, UiImageVertexType, UiImagePixelType, desc,
+                                UiPixelPermutation(gamma, true));
     case UiShader::Mask:
-        return CreateUiPipeline(device, shaders, UiImageVertexType, UiMaskPixelType, desc);
+        return CreateUiPipeline(device, shaders, UiImageVertexType, UiMaskPixelType, desc, output);
     case UiShader::Retained:
-        return CreateUiPipeline(device, shaders, UiImageVertexType, UiRetainedPixelType, desc);
+        return CreateUiPipeline(device, shaders, UiImageVertexType, UiRetainedPixelType, desc,
+                                UiPixelPermutation(gamma, false));
+    case UiShader::GammaRetained:
+        return CreateUiPipeline(device, shaders, UiImageVertexType, UiRetainedPixelType, desc,
+                                UiPixelPermutation(gamma, true));
     case UiShader::RoundedBox:
         return CreateUiPipeline(device, shaders, UiRoundedBoxVertexType, UiRoundedBoxPixelType,
-                                desc);
+                                desc, output);
     case UiShader::Line:
-        return CreateUiPipeline(device, shaders, UiLineVertexType, UiLinePixelType, desc);
+        return CreateUiPipeline(device, shaders, UiLineVertexType, UiLinePixelType, desc, output);
     case UiShader::SdfText:
         return CreateUiPipeline(device, shaders, UiDistanceFieldTextVertexType, UiSdfTextPixelType,
-                                desc);
+                                desc, output);
     case UiShader::MsdfText:
         return CreateUiPipeline(device, shaders, UiDistanceFieldTextVertexType, UiMsdfTextPixelType,
-                                desc);
+                                desc, output);
     case UiShader::BlurResample:
         return CreateUiPipeline(device, shaders, render::FullscreenTriangleVertexType,
                                 UiBlurResamplePixelType, desc);
@@ -146,7 +163,8 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
     case UiShader::Glass:
         return CreateUiPipeline(device, shaders, UiGlassVertexType, UiGlassPixelType, desc);
     case UiShader::AlphaMask:
-        return CreateUiPipeline(device, shaders, UiImageVertexType, UiAlphaMaskPixelType, desc);
+        return CreateUiPipeline(device, shaders, UiImageVertexType, UiAlphaMaskPixelType, desc,
+                                output);
     case UiShader::Blur:
         return CreateUiPipeline(device, shaders, UiBlurVertexType, UiBlurPixelType, desc);
     case UiShader::PresentCopy:
@@ -174,6 +192,13 @@ DrawBatchRenderer::CreateImagePipeline(graphics::Device& device, render::ShaderS
 }
 
 Result<graphics::PipelineHandle>
+DrawBatchRenderer::CreateGammaImagePipeline(graphics::Device& device, render::ShaderSet& shaders,
+                                            graphics::PixelFormat format,
+                                            const UiPipelineStencil& stencil) noexcept {
+    return CreatePipeline(device, shaders, format, UiShader::GammaImage, stencil);
+}
+
+Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreateMaskPipeline(graphics::Device& device, render::ShaderSet& shaders,
                                       graphics::PixelFormat format,
                                       const UiPipelineStencil& stencil) noexcept {
@@ -192,6 +217,13 @@ DrawBatchRenderer::CreateRetainedPipeline(graphics::Device& device, render::Shad
                                           graphics::PixelFormat format,
                                           const UiPipelineStencil& stencil) noexcept {
     return CreatePipeline(device, shaders, format, UiShader::Retained, stencil);
+}
+
+Result<graphics::PipelineHandle>
+DrawBatchRenderer::CreateGammaRetainedPipeline(graphics::Device& device, render::ShaderSet& shaders,
+                                               graphics::PixelFormat format,
+                                               const UiPipelineStencil& stencil) noexcept {
+    return CreatePipeline(device, shaders, format, UiShader::GammaRetained, stencil);
 }
 
 Result<graphics::PipelineHandle>

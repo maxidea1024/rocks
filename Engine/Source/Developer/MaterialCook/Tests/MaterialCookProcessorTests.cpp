@@ -3855,7 +3855,7 @@ TEST(MaterialCook_EngineDefaultMaterialComplete) {
         }
 
         CHECK(uiVertex == 1);
-        CHECK(uiPixel == ui::UiMaterialShapeCount);
+        CHECK(uiPixel == ui::UiMaterialPixelPermutationCount);
     }
 
     // 불완전: 늘 거르는 머티리얼 타입이 있으면 묶음 대신 Report다.
