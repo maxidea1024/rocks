@@ -1,0 +1,249 @@
+#include "EngineShaderComputeProbes.h"
+#include "SandboxShaders.h"
+
+// temporal super resolution 순수 함수 probe의 CPU 쪽이다(Docs/Design/Renderer 54.2절 11항 TS2).
+// 기준은 정의를 double로 따로 쓴 것이다: 부호화는 되돌린 값이 눈금 절반 안인가를, 색 공간은 왕복과
+// 정의를 본다.
+namespace sandbox::engine_shaders {
+
+namespace {
+
+using namespace rocks;
+using namespace rocks::graphics;
+
+constexpr uint32 SuperCases = 4096;
+constexpr uint32 SuperGroupThreads = 64;
+constexpr uint32 SuperRecordsPerCase = 9;
+constexpr uint32 SuperWordsPerRecord = 4;
+constexpr uint32 SuperWordsPerCase = SuperRecordsPerCase * SuperWordsPerRecord;
+constexpr uint32 SuperZeroCases = 4;
+constexpr uint32 SuperLongCases = 8;
+constexpr double SuperPi = 3.14159265358979323846;
+// 셰이더 부호화의 눈금이다(SuperResolutionEncoding.rsh).
+constexpr double VectorSteps = 32767.0;
+constexpr double HoleLengthSteps = 32.0;
+constexpr double HoleAngles = 32.0;
+constexpr double HoleLongest = 8190.5 / 32.0;
+constexpr double OrthoSteps = 8388607.0;
+constexpr double OffsetSteps = 254.0;
+constexpr uint32 HoleMask = (1u << 18) - 1u;
+
+double Record(const uint32* record, uint32 index, uint32 component) noexcept {
+    return static_cast<double>(BitsToFloat(record[index * SuperWordsPerRecord + component]));
+}
+
+// 값 묶음 하나의 가장 나쁜 오차(한도에 대한 비)다.
+struct SuperErrors {
+    double worst = 0.0;
+    uint32 failures = 0;
+    uint32 worstCase = 0;
+
+    void Check(uint32 c, double value, double expected, double limit) noexcept {
+        const double ratio = fabs(value - expected) / limit;
+        // NaN도 실패로 센다.
+        if (!(ratio <= 1.0)) {
+            ++failures;
+        }
+
+        if (!(ratio <= worst)) {
+            worst = ratio;
+            worstCase = c;
+        }
+    }
+
+    void Require(uint32 c, bool passed) noexcept {
+        Check(c, passed ? 0.0 : 2.0, 0.0, 1.0);
+    }
+
+    void Report(ProbeContext& context, const char* label) const noexcept {
+        char detail[160];
+        snprintf(detail, sizeof(detail),
+                 "%u cases, %u values over the limit, worst %.3g of the limit (case %u)",
+                 SuperCases, failures, worst, worstCase);
+        ReportProbe(context, label, failures == 0, detail);
+    }
+};
+
+void CheckEncoding(uint32 c, const uint32* record, SuperErrors& errors) noexcept {
+    const double scale = c < SuperZeroCases ? 0.0 : 1.0;
+    for (uint32 axis = 0; axis < 2; ++axis) {
+        const double motion = static_cast<double>(ProbeSigned(c, axis, 1, 0)) * scale;
+        // m = 2r²이므로 r의 눈금 절반이 4r·dr이 된다.
+        const double step = 0.51 / VectorSteps;
+        const double limit =
+            4.0 * sqrt(fabs(motion) * 0.5) * step + 2.0 * step * step + 8.0 * FloatUlp;
+        const double decoded = Record(record, 0, 1 + axis);
+        errors.Check(c, decoded, motion, limit);
+        const double offset = static_cast<double>(ProbeSigned(c, 5 + axis, -1, 0)) * scale;
+        const double decodedOffset = Record(record, 3, 2 + axis);
+        errors.Check(c, decodedOffset, offset, 0.51 / OffsetSteps);
+        if (c < SuperZeroCases) {
+            // 멈춘 화면이 저절로 흐르지 않도록 0은 정확해야 한다.
+            errors.Require(c, decoded == 0.0 && decodedOffset == 0.0);
+        }
+    }
+
+    const uint32 holeBits = record[3];
+    errors.Require(c, (holeBits & ~HoleMask) == 0u);
+    const double angle = Record(record, 1, 0);
+    const double length = Record(record, 1, 1);
+    if (c >= SuperZeroCases && c < SuperLongCases) {
+        errors.Require(c, length >= HoleLongest);
+    } else {
+        const int exponent = static_cast<int>(c % 12u) - 5;
+        const double x = static_cast<double>(ProbeSigned(c, 2, exponent, 0)) * scale;
+        const double y = static_cast<double>(ProbeSigned(c, 3, exponent, 0)) * scale;
+        const double expected = sqrt(x * x + y * y);
+        // 길이는 올림이라 줄어들지 않는다.
+        errors.Check(c, length, expected + 0.5 / HoleLengthSteps, 0.51 / HoleLengthSteps);
+        if (expected > 0.0) {
+            const double difference = fabs(angle - atan2(y, x));
+            errors.Check(c, fmin(difference, 2.0 * SuperPi - difference), 0.0,
+                         1.02 * SuperPi / HoleAngles);
+        }
+    }
+
+    const double deviceZ = static_cast<double>(ProbeUnit(c, 4, 0));
+    const uint32 occluder = record[SuperWordsPerRecord + 2];
+    errors.Require(c, (occluder & HoleMask) == holeBits);
+    errors.Check(c, Record(record, 1, 3), deviceZ, fmax(deviceZ * 0.000977, 6.2e-8));
+    const uint32 high = record[2 * SuperWordsPerRecord];
+    const uint32 low = record[2 * SuperWordsPerRecord + 1];
+    errors.Require(c, (high >> 9) == (low >> 9));
+    errors.Require(c, record[2 * SuperWordsPerRecord + 3] == holeBits);
+    errors.Check(c, Record(record, 2, 2), deviceZ, 1.5 / OrthoSteps);
+}
+
+void CheckColorSpaces(uint32 c, const uint32* record, SuperErrors& errors) noexcept {
+    const double exposure = ldexp(1.0, static_cast<int>(c % 16u) - 6);
+    double color[3] = {};
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        color[channel] = static_cast<double>(ProbeUnit(c, 7 + channel, 0)) * exposure;
+        const double value = color[channel];
+        // 1 − x로 되돌리므로 상대 오차가 (값 ÷ 더하는 값 + 1)배 커진다.
+        const double guideLimit = 8.0 * FloatUlp * value * (value / 0.17 + 1.0) + 1.0e-7;
+        const double blendLimit = 8.0 * FloatUlp * value * (value + 1.0) + 1.0e-7;
+        errors.Check(c, Record(record, 4, channel), value, guideLimit);
+        errors.Check(c, Record(record, 5, channel), value, blendLimit);
+        const double guide = value / (value + 0.17);
+        errors.Check(c, Record(record, 6, channel), guide * guide, 8.0 * FloatUlp);
+    }
+
+    const double luma4 = color[0] + 2.0 * color[1] + color[2];
+    errors.Check(c, Record(record, 4, 3), luma4, 8.0 * FloatUlp * (luma4 + 1.0));
+    errors.Check(c, Record(record, 5, 3), fmax(1.0 / (luma4 + 4.0), 0.0001), 8.0 * FloatUlp);
+    const double luma = 0.299 * color[0] + 0.587 * color[1] + 0.114 * color[2];
+    errors.Check(c, Record(record, 6, 3), luma / (luma + 0.5), 8.0 * FloatUlp);
+}
+
+double Saturate(double value) noexcept {
+    return fmin(fmax(value, 0.0), 1.0);
+}
+
+double Mitchell(double x) noexcept {
+    // Mitchell–Netravali 정의(B = C = 1/3)다.
+    constexpr double B = 1.0 / 3.0;
+    constexpr double C = 1.0 / 3.0;
+    const double d = fabs(x);
+    if (d < 1.0) {
+        return ((12.0 - 9.0 * B - 6.0 * C) * d * d * d + (-18.0 + 12.0 * B + 6.0 * C) * d * d +
+                6.0 - 2.0 * B) /
+               6.0;
+    }
+
+    if (d < 2.0) {
+        return ((-B - 6.0 * C) * d * d * d + (6.0 * B + 30.0 * C) * d * d +
+                (-12.0 * B - 48.0 * C) * d + 8.0 * B + 24.0 * C) /
+               6.0;
+    }
+
+    return 0.0;
+}
+
+void CheckKernels(uint32 c, const uint32* record, SuperErrors& errors) noexcept {
+    const double scale = static_cast<double>(ProbeUnit(c, 10, 0)) * 4.0;
+    const Double3 delta = ProbeVector(c, 11, 0);
+    const double squared = Saturate(scale * scale * (delta.x * delta.x + delta.y * delta.y));
+    const double weight = Saturate(0.9 * squared * squared - 1.9 * squared + 1.0 + 0.005);
+    errors.Check(c, Record(record, 7, 0), weight, 40.0 * FloatUlp);
+    const double blend = fmax(static_cast<double>(ProbeUnit(c, 13, 0)), 1.0e-4);
+    const double previous = (1.0 - blend) / blend;
+    errors.Check(c, Record(record, 7, 1), previous, 8.0 * FloatUlp * (previous + 1.0));
+    const double at = static_cast<double>(ProbeSigned(c, 14, 1, 0)) * 1.25;
+    errors.Check(c, Record(record, 7, 2), Mitchell(at), 64.0 * FloatUlp);
+    const double alpha = static_cast<double>(ProbeUnit(c, 15, 0));
+    // 문턱은 단정도 상수다.
+    const double snapped = alpha > static_cast<double>(0.995f)
+                               ? 1.0
+                               : (alpha < static_cast<double>(0.005f) ? 0.0 : alpha);
+    errors.Check(c, Record(record, 7, 3), snapped, FloatUlp);
+    const Double3 values[3] = {ProbeVector(c, 16, 0), ProbeVector(c, 19, 0), ProbeVector(c, 22, 0)};
+    const double axes[3][3] = {{values[0].x, values[1].x, values[2].x},
+                               {values[0].y, values[1].y, values[2].y},
+                               {values[0].z, values[1].z, values[2].z}};
+    for (uint32 axis = 0; axis < 3; ++axis) {
+        const double a = axes[axis][0];
+        const double b = axes[axis][1];
+        const double d = axes[axis][2];
+        const double middle = a + b + d - fmin(a, fmin(b, d)) - fmax(a, fmax(b, d));
+        errors.Check(c, Record(record, 8, axis), middle, FloatUlp);
+    }
+}
+
+} // namespace
+
+void RunSuperResolutionProbes(ProbeContext& context, Device& device) noexcept {
+    auto pipeline = ComputePipeline(device, shaders::SuperResolutionProbe, 0, "ProbeRecords");
+    if (!pipeline) {
+        ReportProbe(context, "SuperResolution.Encoding", false, "pipeline creation failed");
+        PrintDeviceError(device);
+        return;
+    }
+
+    constexpr uint32 RecordBytes = SuperWordsPerRecord * sizeof(uint32);
+    StorageBuffer records;
+    Array<uint32> words(context.allocator);
+    bool ok =
+        CreateStorage(device, context.allocator, SuperCases * SuperRecordsPerCase * RecordBytes,
+                      RecordBytes, false, records);
+    auto frame = ok ? device.BeginPass(PassDesc{})
+                    : Result<CommandContext*>::Failure(ErrorCode::OutOfMemory);
+    if (frame) {
+        ProbeConstants constants;
+        constants.control.y = SuperCases;
+        CommandContext& commands = *frame.Value();
+        commands.SetPipeline(pipeline.Value());
+        commands.SetWritableBufferView(0, records.view);
+        ok = commands.SetDrawConstants(ConstantBytes(constants)).IsOk();
+        commands.Dispatch(SuperCases / SuperGroupThreads);
+        ok = device.EndFrame().IsOk() && ok &&
+             ReadWords(device, records.buffer, words,
+                       static_cast<usize>(SuperCases) * SuperWordsPerCase);
+    } else {
+        ok = false;
+    }
+
+    Release(device, records);
+    device.Retire(pipeline.Value());
+    if (!ok) {
+        ReportProbe(context, "SuperResolution.Encoding", false, "dispatch or readback failed");
+        PrintDeviceError(device);
+        return;
+    }
+
+    SuperErrors encoding;
+    SuperErrors colorSpaces;
+    SuperErrors kernels;
+    for (uint32 c = 0; c < SuperCases; ++c) {
+        const uint32* const record = words.Data() + static_cast<usize>(c) * SuperWordsPerCase;
+        CheckEncoding(c, record, encoding);
+        CheckColorSpaces(c, record, colorSpaces);
+        CheckKernels(c, record, kernels);
+    }
+
+    encoding.Report(context, "SuperResolution.Encoding");
+    colorSpaces.Report(context, "SuperResolution.ColorSpace");
+    kernels.Report(context, "SuperResolution.Kernel");
+}
+
+} // namespace sandbox::engine_shaders

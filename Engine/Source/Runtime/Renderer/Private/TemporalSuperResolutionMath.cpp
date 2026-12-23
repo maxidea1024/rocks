@@ -86,7 +86,6 @@ Result<SuperResolutionPlan> MakeSuperResolutionPlan(const PostSuperResolutionSet
         1.0f - settings.velocityWeightClampingSampleCount * plan.hysteresis, 0.0f, 1.0f);
     plan.inversePixelSpeed =
         1.0f / (settings.velocityWeightClampingPixelSpeed * plan.outputToHistory);
-    plan.inputContribution = historyArea;
     plan.historyExposureScale =
         frame.historyPreExposure > 0.0f ? frame.preExposure / frame.historyPreExposure : 1.0f;
 

@@ -37,6 +37,7 @@
 #include "PostLensSelfTest.h"
 #include "SkyLightSelfTest.h"
 #include "TemporalAASelfTest.h"
+#include "TemporalSuperResolutionSelfTest.h"
 #include "SparseVolumeTextureSelfTest.h"
 #include "SubsurfaceScatterSelfTest.h"
 #include "MsaaResolveSelfTest.h"
@@ -654,6 +655,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures += RunPostLensFlareChecks(name, device, result.triangle.GetAllocator());
         failures += RunLensDistortionChecks(name, device, result.triangle.GetAllocator());
         failures += RunTemporalAAChecks(name, device, result.triangle.GetAllocator());
+        failures += RunTemporalSuperResolutionChecks(name, device, result.triangle.GetAllocator());
         failures += RunSubsurfaceScatterChecks(name, device, result.triangle.GetAllocator());
         failures += RunMsaaResolveChecks(name, device, result.triangle.GetAllocator());
         failures += RunSkyLightChecks(name, device, result.triangle.GetAllocator());

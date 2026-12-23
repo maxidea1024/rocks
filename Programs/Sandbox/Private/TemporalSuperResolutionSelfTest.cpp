@@ -1,0 +1,809 @@
+#include "TemporalSuperResolutionSelfTest.h"
+
+#include "PostTestImages.h"
+#include "SandboxShaders.h"
+#include <Core/Containers/Array.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Math/Vector2.h>
+#include <Core/Math/Vector4.h>
+#include <Platform/PlatformMath.h>
+#include <Renderer/PostChainGpu.h>
+#include <Renderer/RendererGpu.h>
+#include <Renderer/SuperResolutionUpscaler.h>
+#include <Renderer/TemporalAA.h>
+#include <Renderer/TemporalSuperResolutionMath.h>
+#include <Renderer/Upscaler.h>
+#include <stdio.h>
+
+namespace sandbox {
+
+namespace {
+
+using namespace rocks;
+using post_test::Image;
+
+uint32 superResolutionFailures = 0;
+const char* superResolutionBackend = "";
+
+void SuperResolutionCheck(bool condition, const char* what) noexcept {
+    if (!condition) {
+        ++superResolutionFailures;
+        printf("  [FAIL] %s: super resolution: %s\n", superResolutionBackend, what);
+    }
+}
+
+// 출력 크기다. 음영 비교의 타일(26 화소)이 여러 개 들어간다.
+constexpr IntVec2 OutputSize(128, 96);
+constexpr IntVec2 HalfSize(64, 48);
+constexpr IntVec2 TwoThirdsSize(86, 64);
+constexpr IntVec2 SixTenthsSize(77, 58);
+// view 사각형은 장면 텍스처의 원점이 아닌 곳에 있고, 둘레는 새어 나오면 바로 보이는 색이다.
+constexpr IntVec2 ViewMin(8, 4);
+constexpr int32 GarbageBorder = 6;
+constexpr float GarbageColor[4] = {40.0f, 0.0f, 40.0f, 1.0f};
+// 초표본 기준의 한 축 표본 수다.
+constexpr int32 ReferenceSamples = 8;
+constexpr float FrameSeconds = 1.0f / 60.0f;
+// 투영이다. 깊이는 배경과 물체 둘뿐이다(cm).
+constexpr double NearPlane = 10.0;
+constexpr double FarPlane = 2000.0;
+constexpr double BackgroundDepth = 1000.0;
+constexpr double ObjectDepth = 500.0;
+constexpr double ObjectSize = 28.0;
+constexpr double ObjectTop = 34.0;
+
+// 통과 문턱이다. PSNR은 톤을 누른 색(x ÷ (1 + x))에서 잰다.
+constexpr double MinHalfPsnr = 24.0;
+constexpr double MinTwoThirdsPsnr = 26.0;
+constexpr double MinNativePsnr = 28.0;
+constexpr double MinPanPsnr = 21.0;
+// 비율이 바뀐 프레임에서 잃어도 되는 PSNR(이력이 끊기면 10 dB 넘게 떨어진다)과 평균 색 변화다.
+constexpr double MaxRatioChangeLoss = 2.0;
+constexpr double MaxRatioChangeAverage = 0.01;
+constexpr double MaxGhostDistance = 0.04;
+constexpr double MaxFlickerRatio = 0.9;
+
+// 식으로 정한 장면이다. 좌표는 출력 화소다.
+struct Pattern {
+    // 바탕 무늬를 옮긴 거리(카메라 회전)와 지난 프레임까지의 이동이다.
+    double panX = 0.0;
+    double panY = 0.0;
+    double panStepX = 0.0;
+    double panStepY = 0.0;
+    // 움직이는 사각형의 왼쪽 가장자리와 이번 이동량이다. 음수면 없다.
+    double objectLeft = -1.0;
+    double objectStep = 0.0;
+    // render 화소와 거의 같은 주기의 세로줄(출력 화소)이다. 0이면 보통 무늬다.
+    double gridPeriod = 0.0;
+};
+
+struct Sample {
+    double color[4] = {};
+    bool object = false;
+};
+
+double Fraction(double value) noexcept {
+    return value - math::Floor(value);
+}
+
+Sample ShadePattern(const Pattern& pattern, double x, double y) noexcept {
+    Sample out;
+    out.color[3] = 1.0;
+    if (pattern.objectLeft >= 0.0 && x >= pattern.objectLeft &&
+        x < pattern.objectLeft + ObjectSize && y >= ObjectTop && y < ObjectTop + ObjectSize) {
+        out.color[0] = 2.0;
+        out.color[1] = 0.2;
+        out.color[2] = 0.1;
+        out.object = true;
+        return out;
+    }
+
+    const double u = x + pattern.panX;
+    const double v = y + pattern.panY;
+    if (pattern.gridPeriod > 0.0) {
+        const double value = Fraction(u / pattern.gridPeriod) < 0.5 ? 0.9 : 0.1;
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            out.color[channel] = value;
+        }
+
+        return out;
+    }
+
+    out.color[0] = 0.25 + 0.35 * Fraction(u / 256.0);
+    out.color[1] = 0.30 + 0.25 * Fraction(v / 192.0);
+    out.color[2] = 0.22;
+    // 비스듬한 띠다(가장자리가 계단이 된다).
+    if (Fraction((u + 0.35 * v) / 14.0) < 0.5) {
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            out.color[channel] *= 0.35;
+        }
+    }
+
+    // 밝은 원판이다. 알파는 여기만 0이다.
+    const double fromDiscX = u - 92.0;
+    const double fromDiscY = v - 28.0;
+    if (fromDiscX * fromDiscX + fromDiscY * fromDiscY < 15.0 * 15.0) {
+        out.color[0] = 2.5;
+        out.color[1] = 2.2;
+        out.color[2] = 1.6;
+        out.color[3] = 0.0;
+    }
+
+    return out;
+}
+
+double Compress(double value) noexcept {
+    return value / (1.0 + value);
+}
+
+// view → clip이다(row vector, reversed Z). 직교는 device Z가 깊이에 선형이다.
+Mat4d TestProjection(bool orthographic) noexcept {
+    const double aspect = static_cast<double>(OutputSize.x) / static_cast<double>(OutputSize.y);
+    if (orthographic) {
+        constexpr double HalfWidth = 500.0;
+        return Mat4d::FromRows(Vec4d(1.0 / HalfWidth, 0.0, 0.0, 0.0),
+                               Vec4d(0.0, aspect / HalfWidth, 0.0, 0.0),
+                               Vec4d(0.0, 0.0, -1.0 / (FarPlane - NearPlane), 0.0),
+                               Vec4d(0.0, 0.0, FarPlane / (FarPlane - NearPlane), 1.0));
+    }
+
+    return Mat4d::FromRows(Vec4d(1.0, 0.0, 0.0, 0.0), Vec4d(0.0, aspect, 0.0, 0.0),
+                           Vec4d(0.0, 0.0, 0.0, 1.0), Vec4d(0.0, 0.0, NearPlane, 0.0));
+}
+
+float TestDeviceDepth(bool orthographic, double depth) noexcept {
+    return static_cast<float>(orthographic ? (FarPlane - depth) / (FarPlane - NearPlane)
+                                           : NearPlane / depth);
+}
+
+struct FrameDesc {
+    Pattern pattern;
+    IntVec2 renderSize = OutputSize;
+    uint32 index = 0;
+    bool reset = false;
+    bool orthographic = false;
+    bool propagateAlpha = false;
+    // 내장 TAA로도 같은 입력을 돌린다.
+    bool compareBuiltIn = false;
+    render::ViewId view{SlotHandle{0, 1}};
+    render::PostSuperResolutionSettings settings;
+};
+
+class Harness {
+public:
+    Harness(graphics::Device& device, Allocator& allocator, render::ShaderSet& shaders) noexcept
+        : upscaler(allocator, device.Caps().limits.textureSize2D, &shaders), output(allocator),
+          builtInOutput(allocator), device_(device), allocator_(allocator), shaders_(shaders),
+          session_(device, allocator, &SuperResolutionCheck), color_(allocator), depth_(allocator),
+          velocity_(allocator), retired_(allocator) {
+    }
+
+    ~Harness() {
+        upscaler.ReleaseAll();
+        SuperResolutionCheck(upscaler.HistoryCount() == 0, "ReleaseAll drops every history");
+        RetireReleased();
+        session_.Retire(builtInHistory_);
+    }
+
+    bool Supported() const noexcept {
+        return upscaler.QueryCaps(device_.Caps()).supported;
+    }
+
+    bool Open() noexcept {
+        return render::OpenPostChain(allocator_, shaders_, session_.Cache(), post_).IsOk();
+    }
+
+    // 프레임 하나를 돌리고 output(과 builtInOutput)을 채운다.
+    bool Run(const FrameDesc& desc) noexcept {
+        if (!BuildInputs(desc)) {
+            SuperResolutionCheck(false, "the frame inputs are built");
+            return false;
+        }
+
+        FrameRun run{this, &desc, render::RenderHandle{}};
+        post_test::Captures captures;
+        const bool ok = session_.Run(&Harness::AddFrame, &run, captures);
+        RetireReleased();
+        session_.Retire(builtInHistory_);
+        builtInHistory_ = run.builtInHistory;
+        return ok;
+    }
+
+    render::SuperResolutionUpscaler upscaler;
+    Image output;
+    Image builtInOutput;
+
+private:
+    struct FrameRun {
+        Harness* self = nullptr;
+        const FrameDesc* desc = nullptr;
+        render::RenderHandle builtInHistory;
+    };
+
+    static Vec2d JitterOf(const FrameDesc& desc) noexcept {
+        const uint32 count = render::SuperResolutionSampleCount(
+            static_cast<double>(desc.renderSize.x) / static_cast<double>(OutputSize.x));
+        return render::TemporalJitterPixels(desc.index % count, true, true);
+    }
+
+    static IntVec2 ExtentOf(const FrameDesc& desc) noexcept {
+        return ViewMin + desc.renderSize + IntVec2(GarbageBorder, GarbageBorder);
+    }
+
+    // 화소 가운데 하나만 표본한다(래스터와 같다). 바탕의 움직임은 행렬로 알 수 있어 velocity를 쓰지
+    // 않고, 물체만 쓴다.
+    bool BuildInputs(const FrameDesc& desc) noexcept {
+        const IntVec2 extent = ExtentOf(desc);
+        if (!color_.Resize(extent, true) || !depth_.Resize(extent, false) ||
+            !velocity_.Resize(extent, true)) {
+            return false;
+        }
+
+        const Vec2d jitter = JitterOf(desc);
+        const double scaleX =
+            static_cast<double>(OutputSize.x) / static_cast<double>(desc.renderSize.x);
+        const double scaleY =
+            static_cast<double>(OutputSize.y) / static_cast<double>(desc.renderSize.y);
+        for (int32 y = 0; y < extent.y; ++y) {
+            for (int32 x = 0; x < extent.x; ++x) {
+                const int32 column = x - ViewMin.x;
+                const int32 row = y - ViewMin.y;
+                const bool inside = column >= 0 && row >= 0 && column < desc.renderSize.x &&
+                                    row < desc.renderSize.y;
+                Sample sample;
+                if (inside) {
+                    // 장면이 jitter만큼 밀려 그려지므로 표본 자리는 반대로 간다.
+                    sample = ShadePattern(desc.pattern, (column + 0.5 - jitter.x) * scaleX,
+                                          (row + 0.5 - jitter.y) * scaleY);
+                }
+
+                for (uint32 channel = 0; channel < 4; ++channel) {
+                    color_.Set(x, y, channel,
+                               inside ? static_cast<float>(sample.color[channel])
+                                      : GarbageColor[channel]);
+                    velocity_.Set(x, y, channel, 0.0f);
+                }
+
+                depth_.Set(x, y, 0,
+                           inside ? TestDeviceDepth(desc.orthographic,
+                                                    sample.object ? ObjectDepth : BackgroundDepth)
+                                  : 1.0f);
+                velocity_.Set(x, y, 0,
+                              sample.object
+                                  ? static_cast<float>(-desc.pattern.objectStep / OutputSize.x)
+                                  : render::RendererVelocityNotWrittenMarker);
+            }
+        }
+
+        return true;
+    }
+
+    static bool AddFrame(void* user, render::RenderGraph& graph, render::PipelineCache& cache,
+                         post_test::Captures& captures) noexcept {
+        FrameRun& run = *static_cast<FrameRun*>(user);
+        Harness& self = *run.self;
+        const FrameDesc& desc = *run.desc;
+        render::UpscaleInputs inputs;
+        if (!Upload(graph, self.allocator_, self.color_, "TsrTestColor", inputs.color) ||
+            !Upload(graph, self.allocator_, self.depth_, "TsrTestDepth", inputs.depth) ||
+            !Upload(graph, self.allocator_, self.velocity_, "TsrTestVelocity", inputs.motion)) {
+            return false;
+        }
+
+        const Vec2d jitter = JitterOf(desc);
+        const Pattern& pattern = desc.pattern;
+        inputs.view = desc.view;
+        inputs.colorRectMin = ViewMin;
+        inputs.colorExtent = ExtentOf(desc);
+        inputs.renderSize = desc.renderSize;
+        inputs.outputSize = OutputSize;
+        inputs.jitter = Vec2(static_cast<float>(jitter.x), static_cast<float>(jitter.y));
+        inputs.deltaTime = FrameSeconds;
+        inputs.resetHistory = desc.reset;
+        inputs.frameIndex = desc.index;
+        inputs.engineShaders = &self.shaders_;
+        inputs.viewToClip = TestProjection(desc.orthographic);
+        inputs.superResolution = desc.settings;
+        inputs.propagateAlpha = desc.propagateAlpha;
+        // 지금 (x, y)에 보이는 바탕은 지난 프레임에 (x + step, y + step)에 있었다. NDC의 y는 위다.
+        inputs.clipToPrevClip = Mat4d::FromRows(
+            Vec4d(1.0, 0.0, 0.0, 0.0), Vec4d(0.0, 1.0, 0.0, 0.0), Vec4d(0.0, 0.0, 1.0, 0.0),
+            Vec4d(2.0 * pattern.panStepX / OutputSize.x, -2.0 * pattern.panStepY / OutputSize.y,
+                  0.0, 1.0));
+        inputs.rotationalClipToPrevClip = inputs.clipToPrevClip;
+        auto written = self.upscaler.AddPasses(graph, cache, inputs);
+        if (!written || !captures.Add(written.Value(), self.output, OutputSize, true)) {
+            return false;
+        }
+
+        return !desc.compareBuiltIn || AddBuiltIn(run, graph, cache, inputs, captures);
+    }
+
+    static bool AddBuiltIn(FrameRun& run, render::RenderGraph& graph, render::PipelineCache& cache,
+                           render::UpscaleInputs inputs, post_test::Captures& captures) noexcept {
+        Harness& self = *run.self;
+        if (!self.builtInHistory_.IsNull()) {
+            auto history = graph.ImportTexture(self.builtInHistory_, "TsrTestBuiltInHistory");
+            if (!history) {
+                return false;
+            }
+
+            inputs.history = history.Value();
+            inputs.historySize = OutputSize;
+        }
+
+        render::TemporalUpscaler builtIn(self.post_.temporal, true);
+        auto written = builtIn.AddPasses(graph, cache, inputs);
+        if (!written) {
+            return false;
+        }
+
+        return captures.AddKept(written.Value(), self.builtInOutput, OutputSize,
+                                run.builtInHistory);
+    }
+
+    void RetireReleased() noexcept {
+        retired_.Clear();
+        upscaler.TakeRetiredHandles(retired_);
+        for (const render::RenderHandle handle : retired_) {
+            session_.Retire(handle);
+        }
+    }
+
+    graphics::Device& device_;
+    Allocator& allocator_;
+    render::ShaderSet& shaders_;
+    post_test::GraphSession session_;
+    render::PostChainShaders post_;
+    Image color_;
+    Image depth_;
+    Image velocity_;
+    Array<render::RenderHandle> retired_;
+    render::RenderHandle builtInHistory_;
+};
+
+// 출력 화소를 초표본한 기준이다.
+bool BuildReference(const Pattern& pattern, Image& out) noexcept {
+    if (!out.Resize(OutputSize, true)) {
+        return false;
+    }
+
+    constexpr double Weight = 1.0 / (ReferenceSamples * ReferenceSamples);
+    for (int32 y = 0; y < OutputSize.y; ++y) {
+        for (int32 x = 0; x < OutputSize.x; ++x) {
+            double sum[4] = {};
+            for (int32 index = 0; index < ReferenceSamples * ReferenceSamples; ++index) {
+                const Sample sample =
+                    ShadePattern(pattern, x + (index % ReferenceSamples + 0.5) / ReferenceSamples,
+                                 y + (index / ReferenceSamples + 0.5) / ReferenceSamples);
+                for (uint32 channel = 0; channel < 4; ++channel) {
+                    sum[channel] += sample.color[channel] * Weight;
+                }
+            }
+
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                out.Set(x, y, channel, static_cast<float>(sum[channel]));
+            }
+        }
+    }
+
+    return true;
+}
+
+// 두 화소의 톤을 누른 색 거리(채널 평균)다. 유한하지 않은 값은 가장 먼 거리다.
+double PixelDistance(const Image& a, const Image& b, int32 x, int32 y) noexcept {
+    double sum = 0.0;
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        const float left = a.At(x, y, channel);
+        const float right = b.At(x, y, channel);
+        if (!math::IsFinite(left) || !math::IsFinite(right)) {
+            return 1.0;
+        }
+
+        sum += math::Abs(Compress(double{left}) - Compress(double{right}));
+    }
+
+    return sum / 3.0;
+}
+
+double Psnr(const Image& image, const Image& reference) noexcept {
+    double sum = 0.0;
+    for (int32 y = 0; y < OutputSize.y; ++y) {
+        for (int32 x = 0; x < OutputSize.x; ++x) {
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                const float value = image.At(x, y, channel);
+                if (!math::IsFinite(value) || value < 0.0f) {
+                    return 0.0;
+                }
+
+                sum += math::Square(Compress(double{value}) -
+                                    Compress(double{reference.At(x, y, channel)}));
+            }
+        }
+    }
+
+    const double error = sum / (3.0 * OutputSize.x * OutputSize.y);
+    return error > 0.0
+               ? -10.0 * platform::PlatformMath::Log2(error) / platform::PlatformMath::Log2(10.0)
+               : 99.0;
+}
+
+double AverageColor(const Image& image) noexcept {
+    double sum = 0.0;
+    for (int32 y = 0; y < OutputSize.y; ++y) {
+        for (int32 x = 0; x < OutputSize.x; ++x) {
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                sum += Compress(double{image.At(x, y, channel)});
+            }
+        }
+    }
+
+    return sum / (3.0 * OutputSize.x * OutputSize.y);
+}
+
+struct StillCase {
+    const char* name;
+    IntVec2 renderSize;
+    float historyPercentage;
+    bool orthographic;
+    bool fullPrecision;
+    double minPsnr;
+};
+
+// 멈춘 화면은 쌓일수록 초표본에 가까워진다.
+void CheckStillFrames(Harness& harness, Allocator& allocator) noexcept {
+    constexpr uint32 Frames = 64;
+    const StillCase cases[] = {
+        {"still 50%", HalfSize, 100.0f, false, false, MinHalfPsnr},
+        {"still 67%", TwoThirdsSize, 100.0f, false, false, MinTwoThirdsPsnr},
+        {"still 100%", OutputSize, 100.0f, false, false, MinNativePsnr},
+        {"still 50% orthographic", HalfSize, 100.0f, true, false, MinHalfPsnr},
+        {"still 67% with a 200% RGBA16Float history", TwoThirdsSize, 200.0f, false, true,
+         MinTwoThirdsPsnr},
+    };
+    Image reference(allocator);
+    SuperResolutionCheck(BuildReference(Pattern{}, reference), "the still reference is built");
+    for (const StillCase& entry : cases) {
+        FrameDesc frame;
+        frame.renderSize = entry.renderSize;
+        frame.orthographic = entry.orthographic;
+        frame.settings.historyScreenPercentage = entry.historyPercentage;
+        frame.settings.historyR11G11B10 = !entry.fullPrecision;
+        frame.compareBuiltIn = true;
+        bool ok = true;
+        for (uint32 index = 0; ok && index < Frames; ++index) {
+            frame.index = index;
+            frame.reset = index == 0;
+            ok = harness.Run(frame);
+        }
+
+        if (!ok) {
+            continue;
+        }
+
+        const double psnr = Psnr(harness.output, reference);
+        const double builtIn = Psnr(harness.builtInOutput, reference);
+        printf("    super resolution %s: %.2f dB (built-in %.2f dB)\n", entry.name, psnr, builtIn);
+        SuperResolutionCheck(psnr >= entry.minPsnr, "a still image converges to the reference");
+        SuperResolutionCheck(psnr >= builtIn, "a still image is at least as close as built-in TAA");
+        bool opaque = true;
+        for (int32 y = 0; y < OutputSize.y; ++y) {
+            for (int32 x = 0; x < OutputSize.x; ++x) {
+                opaque = opaque && harness.output.At(x, y, 3) == 1.0f;
+            }
+        }
+
+        SuperResolutionCheck(opaque, "the alpha is 1 when alpha is not propagated");
+    }
+}
+
+// 카메라 회전은 velocity 없이 행렬만으로 이력을 옮긴다. 가로·세로 부호가 틀리면 흐려진다.
+void CheckCameraPan(Harness& harness, Allocator& allocator) noexcept {
+    constexpr uint32 Frames = 48;
+    FrameDesc frame;
+    frame.renderSize = TwoThirdsSize;
+    frame.pattern.panStepX = 1.3;
+    frame.pattern.panStepY = -0.7;
+    bool ok = true;
+    for (uint32 index = 0; ok && index < Frames; ++index) {
+        frame.index = index;
+        frame.reset = index == 0;
+        frame.pattern.panX = frame.pattern.panStepX * index;
+        frame.pattern.panY = 40.0 + frame.pattern.panStepY * index;
+        ok = harness.Run(frame);
+    }
+
+    Image reference(allocator);
+    if (!ok || !BuildReference(frame.pattern, reference)) {
+        SuperResolutionCheck(false, "the panning frames run");
+        return;
+    }
+
+    const double psnr = Psnr(harness.output, reference);
+    printf("    super resolution camera pan: %.2f dB\n", psnr);
+    SuperResolutionCheck(psnr >= MinPanPsnr, "a panning image stays close to the reference");
+}
+
+// 물체가 떠난 자리에는 잔상이 남지 않고, 새로 드러난 화소는 첫 프레임부터 바탕 색이다.
+void CheckMovingObject(Harness& harness, Allocator& allocator, bool orthographic) noexcept {
+    constexpr uint32 StillFrames = 24;
+    constexpr uint32 MovingFrames = 14;
+    constexpr uint32 SettleFrames = 8;
+    constexpr double Step = 4.0;
+    constexpr double StartLeft = 12.0;
+    FrameDesc frame;
+    frame.renderSize = TwoThirdsSize;
+    frame.orthographic = orthographic;
+    bool ok = true;
+    for (uint32 index = 0; ok && index < StillFrames + MovingFrames; ++index) {
+        const uint32 moved = index < StillFrames ? 0 : index - StillFrames + 1;
+        frame.index = index;
+        frame.reset = index == 0;
+        frame.pattern.objectLeft = StartLeft + Step * moved;
+        frame.pattern.objectStep = moved > 0 ? Step : 0.0;
+        ok = harness.Run(frame);
+    }
+
+    Image background(allocator);
+    Image withObject(allocator);
+    if (!ok || !BuildReference(Pattern{}, background) ||
+        !BuildReference(frame.pattern, withObject)) {
+        SuperResolutionCheck(false, "the moving object frames run");
+        return;
+    }
+
+    // 떠난 지 SettleFrames가 넘은 세로 띠의 가운데 부분이다.
+    const int32 top = static_cast<int32>(ObjectTop) + 2;
+    const int32 bottom = static_cast<int32>(ObjectTop + ObjectSize) - 2;
+    const int32 firstLeft = static_cast<int32>(StartLeft) + 1;
+    const int32 settledRight =
+        static_cast<int32>(StartLeft + Step * (MovingFrames - SettleFrames)) - 1;
+    double sum = 0.0;
+    int32 count = 0;
+    for (int32 y = top; y < bottom; ++y) {
+        for (int32 x = firstLeft; x < settledRight; ++x) {
+            sum += PixelDistance(harness.output, background, x, y);
+            ++count;
+        }
+    }
+
+    const double ghost = sum / count;
+    printf("    super resolution ghost distance%s: %.4f\n", orthographic ? " (orthographic)" : "",
+           ghost);
+    SuperResolutionCheck(ghost <= MaxGhostDistance, "a moving object leaves no trail");
+
+    // 이번 프레임에 드러난 띠다. 물체에 닿은 화소는 가장자리가 섞이므로 뺀다.
+    const int32 revealedRight = static_cast<int32>(frame.pattern.objectLeft) - 1;
+    const int32 revealedLeft = static_cast<int32>(frame.pattern.objectLeft - Step);
+    const int32 middle = static_cast<int32>(frame.pattern.objectLeft + ObjectSize * 0.5);
+    bool revealed = true;
+    for (int32 y = top; y < bottom; ++y) {
+        const double objectDistance = PixelDistance(withObject, background, middle, y);
+        for (int32 x = revealedLeft; x < revealedRight; ++x) {
+            revealed =
+                revealed && PixelDistance(harness.output, background, x, y) < objectDistance * 0.5;
+        }
+    }
+
+    SuperResolutionCheck(revealed, "newly revealed pixels show the background at once");
+    bool object = true;
+    for (int32 y = top; y < bottom; ++y) {
+        object = object && PixelDistance(harness.output, withObject, middle, y) < 0.02;
+    }
+
+    SuperResolutionCheck(object, "the inside of the moving object keeps its color");
+}
+
+// render 화소와 주기가 거의 같은 줄무늬는 jitter마다 통째로 밝아졌다 어두워진다.
+double MeasureFlickering(Harness& harness, Allocator& allocator, bool flickering) noexcept {
+    constexpr uint32 Frames = 72;
+    constexpr uint32 MeasuredFrames = 24;
+    const usize count = static_cast<usize>(OutputSize.x) * static_cast<usize>(OutputSize.y);
+    Array<double> sums(allocator);
+    Array<double> squares(allocator);
+    if (!sums.TryResize(count) || !squares.TryResize(count)) {
+        return -1.0;
+    }
+
+    for (usize index = 0; index < count; ++index) {
+        sums[index] = 0.0;
+        squares[index] = 0.0;
+    }
+
+    FrameDesc frame;
+    frame.renderSize = HalfSize;
+    frame.pattern.gridPeriod = 2.08;
+    frame.settings.flickering = flickering;
+    for (uint32 frameIndex = 0; frameIndex < Frames; ++frameIndex) {
+        frame.index = frameIndex;
+        frame.reset = frameIndex == 0;
+        if (!harness.Run(frame)) {
+            return -1.0;
+        }
+
+        if (frameIndex < Frames - MeasuredFrames) {
+            continue;
+        }
+
+        for (usize index = 0; index < count; ++index) {
+            const int32 x = static_cast<int32>(index % static_cast<usize>(OutputSize.x));
+            const int32 y = static_cast<int32>(index / static_cast<usize>(OutputSize.x));
+            const double value = Compress(double{harness.output.At(x, y, 1)});
+            sums[index] += value;
+            squares[index] += value * value;
+        }
+    }
+
+    double variance = 0.0;
+    for (usize index = 0; index < count; ++index) {
+        const double mean = sums[index] / MeasuredFrames;
+        variance += squares[index] / MeasuredFrames - mean * mean;
+    }
+
+    return variance / static_cast<double>(count);
+}
+
+void CheckFlickering(Harness& harness, Allocator& allocator) noexcept {
+    const double off = MeasureFlickering(harness, allocator, false);
+    const double on = MeasureFlickering(harness, allocator, true);
+    printf("    super resolution flicker variance: %.6f, without the measurement %.6f\n", on, off);
+    SuperResolutionCheck(on >= 0.0 && off > 0.0, "the flickering frames run");
+    SuperResolutionCheck(on <= off * MaxFlickerRatio, "the flicker measurement calms a fine grid");
+}
+
+// 동적 해상도로 render 크기가 바뀌어도 이력은 이어진다.
+void CheckRatioChange(Harness& harness, Allocator& allocator) noexcept {
+    constexpr uint32 Frames = 48;
+    Image reference(allocator);
+    SuperResolutionCheck(BuildReference(Pattern{}, reference), "the ratio reference is built");
+    FrameDesc frame;
+    frame.renderSize = HalfSize;
+    double before = 0.0;
+    double averageBefore = 0.0;
+    for (uint32 index = 0; index <= Frames; ++index) {
+        frame.index = index;
+        frame.reset = index == 0;
+        if (index == Frames) {
+            before = Psnr(harness.output, reference);
+            averageBefore = AverageColor(harness.output);
+            frame.renderSize = SixTenthsSize;
+        }
+
+        if (!harness.Run(frame)) {
+            return;
+        }
+    }
+
+    const double after = Psnr(harness.output, reference);
+    const double averageAfter = AverageColor(harness.output);
+    printf("    super resolution 50%% to 60%%: %.2f dB to %.2f dB, average %.4f to %.4f\n", before,
+           after, averageBefore, averageAfter);
+    SuperResolutionCheck(after >= before - MaxRatioChangeLoss,
+                         "a new render size keeps the history");
+    SuperResolutionCheck(math::Abs(averageAfter - averageBefore) <= MaxRatioChangeAverage,
+                         "a new render size keeps the average color");
+    render::SuperResolutionHistoryState state;
+    SuperResolutionCheck(
+        harness.upscaler.HistoryState(render::RenderSceneId{}, frame.view, state) && state.valid &&
+            state.guideSize == SixTenthsSize,
+        "the stored history remembers the new render size");
+}
+
+// cut 프레임은 앞 이력의 흔적이 없다: 처음 보는 view와 bit까지 같다.
+void CheckCut(Harness& harness, Allocator& allocator) noexcept {
+    constexpr uint32 Frames = 8;
+    FrameDesc frame;
+    frame.renderSize = TwoThirdsSize;
+    frame.pattern.objectLeft = 40.0;
+    bool ok = true;
+    for (uint32 index = 0; ok && index < Frames; ++index) {
+        frame.index = index;
+        frame.reset = index == 0;
+        ok = harness.Run(frame);
+    }
+
+    frame.pattern = Pattern{};
+    frame.index = Frames;
+    frame.reset = true;
+    ok = ok && harness.Run(frame);
+    Image cut(allocator);
+    if (!ok || !cut.Resize(OutputSize, true)) {
+        SuperResolutionCheck(false, "the cut frames run");
+        return;
+    }
+
+    for (int32 y = 0; y < OutputSize.y; ++y) {
+        for (int32 x = 0; x < OutputSize.x; ++x) {
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                cut.Set(x, y, channel, harness.output.At(x, y, channel));
+            }
+        }
+    }
+
+    const usize histories = harness.upscaler.HistoryCount();
+    frame.view = render::ViewId{SlotHandle{1, 1}};
+    frame.reset = false;
+    if (!harness.Run(frame)) {
+        return;
+    }
+
+    bool same = true;
+    for (int32 y = 0; y < OutputSize.y; ++y) {
+        for (int32 x = 0; x < OutputSize.x; ++x) {
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                same = same && cut.At(x, y, channel) == harness.output.At(x, y, channel);
+            }
+        }
+    }
+
+    SuperResolutionCheck(same, "a cut frame equals the first frame of a new view");
+    SuperResolutionCheck(harness.upscaler.HistoryCount() == histories + 1,
+                         "every view has its own history");
+    harness.upscaler.RetireView(frame.view);
+    SuperResolutionCheck(harness.upscaler.HistoryCount() == histories,
+                         "a retired view drops its history");
+}
+
+// 알파 전파는 원판 안 0과 밖 1을 정확히 지킨다.
+void CheckAlpha(Harness& harness) noexcept {
+    constexpr uint32 Frames = 32;
+    FrameDesc frame;
+    frame.renderSize = TwoThirdsSize;
+    frame.propagateAlpha = true;
+    bool ok = true;
+    for (uint32 index = 0; ok && index < Frames; ++index) {
+        frame.index = index;
+        frame.reset = index == 0;
+        ok = harness.Run(frame);
+    }
+
+    SuperResolutionCheck(ok && harness.output.At(92, 28, 3) == 0.0f &&
+                             harness.output.At(30, 70, 3) == 1.0f,
+                         "propagated alpha reaches exactly 0 and 1");
+}
+
+} // namespace
+
+uint32 RunTemporalSuperResolutionChecks(const char* name, graphics::Device& device,
+                                        Allocator& allocator) noexcept {
+    superResolutionFailures = 0;
+    superResolutionBackend = name;
+    render::ShaderSet* set = shaders::ActiveSet();
+    if (set == nullptr) {
+        SuperResolutionCheck(false, "the active engine shader set is ready");
+        return superResolutionFailures;
+    }
+
+    const uint64 validationBefore = device.ValidationErrorCount();
+    {
+        Harness harness(device, allocator, *set);
+        if (!harness.Supported()) {
+            // OpenGL ES의 묶음 한도로는 돌지 않는다(54.0절 TSD4). 다른 장치는 받아야 한다.
+            SuperResolutionCheck(device.Info().backend == graphics::Backend::OpenGL,
+                                 "the device supports super resolution");
+            printf("  [SKIP] %s: super resolution is not supported\n", name);
+            return superResolutionFailures;
+        }
+
+        if (!harness.Open()) {
+            SuperResolutionCheck(false, "the post chain opens for the built-in comparison");
+            return superResolutionFailures;
+        }
+
+        CheckStillFrames(harness, allocator);
+        CheckCameraPan(harness, allocator);
+        CheckMovingObject(harness, allocator, false);
+        CheckMovingObject(harness, allocator, true);
+        CheckFlickering(harness, allocator);
+        CheckRatioChange(harness, allocator);
+        CheckCut(harness, allocator);
+        CheckAlpha(harness);
+    }
+
+    SuperResolutionCheck(device.ValidationErrorCount() == validationBefore, "no validation errors");
+    return superResolutionFailures;
+}
+
+} // namespace sandbox

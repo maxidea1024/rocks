@@ -1,0 +1,135 @@
+// TSR 첫 pass다(엔진 셰이더 타입 SuperResolutionDilateVelocityCompute — Docs/Design/Renderer 54.2절 3항, UE 5.8
+// TSRDilateVelocity.usf): 3 × 3에서 가장 가까운 표면을 골라 그 표면의 이전 깊이와 재투영 벡터를 남기고, 이전
+// 프레임의 자리에 가림 표면을 흩뿌린다. 물체 윤곽의 바깥 화소가 물체와 함께 움직이게 해 계단이 남지 않는다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionCommon.rsh"
+#include "/Engine/Generated/RendererShaders/SuperResolutionDilateVelocityParameters.rsh"
+
+// 이동 하나다: UV 차이(이전 − 현재), 이전 device Z, 화소 표시(VelocityLayout.h).
+struct SuperResolutionMotion {
+    float2 uv;
+    float previousZ;
+    float pixelFlags;
+};
+
+float DilateLoadDepth(int2 pixel) {
+    return sceneDepth.Load(int3(tsrInputRect.xy + SuperResolutionClamp(pixel), 0));
+}
+
+// pixel의 velocity다. 쓰지 않은 화소는 center 자리의 정적인 점(깊이 deviceZ)을 재투영한다.
+SuperResolutionMotion DilateMotionAt(int2 pixel, float2 centerUv, float deviceZ) {
+    const float4 clip = mul(float4(SuperResolutionScreen(centerUv), deviceZ, 1.0), tsrClipToPrevClip);
+    const float w = max(clip.w, VelocityMinClipW);
+    const float2 previousUv = float2(clip.x / w * 0.5 + 0.5, 0.5 - clip.y / w * 0.5);
+    SuperResolutionMotion result;
+    result.uv = clamp(previousUv - centerUv, -VelocityMaxMagnitude, VelocityMaxMagnitude);
+    result.previousZ = clip.z / w;
+    result.pixelFlags = 0.0;
+    if (SuperResolutionHas(SUPER_RESOLUTION_FLAG_VELOCITY)) {
+        const float4 encoded = sceneVelocity.Load(int3(tsrInputRect.xy + SuperResolutionClamp(pixel), 0));
+        if (encoded.x < VelocityNotWrittenMarker) {
+            result.uv = encoded.xy;
+            result.previousZ = deviceZ * (1.0 + encoded.z);
+            result.pixelFlags = encoded.w;
+        }
+    }
+
+    return result;
+}
+
+[numthreads(SUPER_RESOLUTION_GROUP_SIZE, SUPER_RESOLUTION_GROUP_SIZE, 1)]
+void SuperResolutionDilateVelocityCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 pixel = int2(id.xy);
+    const float2 uv = (float2(pixel) + 0.5) * tsrRenderSize.zw;
+    const float depthC = DilateLoadDepth(pixel);
+    const float depthE = DilateLoadDepth(pixel + int2(1, 0));
+    const float depthW = DilateLoadDepth(pixel - int2(1, 0));
+    const float depthS = DilateLoadDepth(pixel + int2(0, 1));
+    const float depthN = DilateLoadDepth(pixel - int2(0, 1));
+    const float pixelError = SuperResolutionDepthError(depthC);
+    const float diffEW = abs(depthE - depthW);
+    const float diffSN = abs(depthS - depthN);
+
+    // 중심보다 분명히 가까운 이웃 짝이 있으면 그중 가장 가까운 texel을 고른다.
+    int2 offset = int2(0, 0);
+    float closest = depthC;
+    if ((depthE + depthW) * 0.5 - depthC > max(diffEW * 0.25, pixelError)) {
+        offset = depthE >= depthW ? int2(1, 0) : int2(-1, 0);
+        closest = max(depthE, depthW);
+    }
+
+    if ((depthS + depthN) * 0.5 - depthC > max(diffSN * 0.25, pixelError) && max(depthS, depthN) > closest) {
+        offset = depthS >= depthN ? int2(0, 1) : int2(0, -1);
+        closest = max(depthS, depthN);
+    }
+
+    // 비탈의 깊이 오차다. 한쪽이 다른 표면이면 그쪽 가중이 0이 된다.
+    const float variationEW = abs(depthC - (depthE + depthW) * 0.5);
+    const float variationSN = abs(depthC - (depthS + depthN) * 0.5);
+    const float4 diffs = abs(float4(depthE, depthW, depthS, depthN) - depthC);
+    const float minimumEW = min(diffEW, min(diffs.x, diffs.y));
+    const float minimumSN = min(diffSN, min(diffs.z, diffs.w));
+    const float slopeEW = min(max(minimumEW, pixelError), max(minimumSN, 8.0 * pixelError));
+    const float slopeSN = min(max(minimumSN, pixelError), max(minimumEW, 8.0 * pixelError));
+    const float2 weightEW = saturate(1.5 - min(diffs.xy, variationEW) / slopeEW);
+    const float2 weightSN = saturate(1.5 - min(diffs.zw, variationSN) / slopeSN);
+    const float depthError = max(dot(diffs.xy, weightEW) * SuperResolutionSafeRcp(weightEW.x + weightEW.y),
+                                 dot(diffs.zw, weightSN) * SuperResolutionSafeRcp(weightSN.x + weightSN.y));
+
+    const SuperResolutionMotion own = DilateMotionAt(pixel, uv, depthC);
+    const SuperResolutionMotion dilated = DilateMotionAt(pixel + offset, uv, closest);
+    const bool pixelAnimation = own.pixelFlags >= VelocityPixelAnimation;
+    const float edge = saturate(1.1 - 1.1 * dot(abs(dilated.uv - own.uv) * tsrRenderSize.xy, float2(1.0, 1.0)));
+
+    // 움직임 마스크: 정적인 점이라면 있을 이전 위치와 실제 이전 위치를 이전 view 공간에서 비교한다.
+    const float2 screen = SuperResolutionScreen(uv);
+    const float4 staticClip = mul(float4(screen, closest, 1.0), tsrClipToPrevClip);
+    const float staticW = max(staticClip.w, VelocityMinClipW);
+    const float3 staticPosition =
+        SuperResolutionViewPosition(staticClip.xy / staticW, SuperResolutionViewDepth(staticClip.z / staticW));
+    const float3 position = SuperResolutionViewPosition(SuperResolutionScreen(uv + dilated.uv),
+                                                        SuperResolutionViewDepth(dilated.previousZ));
+    const float diameter = 2.0 * SuperResolutionPixelRadius(SuperResolutionViewDepth(closest));
+    // 카메라 회전만으로 생긴 이동은 시차가 아니다.
+    const float4 centerClip = mul(float4(screen, depthC, 1.0), tsrClipToPrevClip);
+    const float4 rotationClip = mul(float4(screen, depthC, 1.0), tsrRotationalClipToPrevClip);
+    const float2 parallax = centerClip.xy / max(centerClip.w, VelocityMinClipW) -
+                            rotationClip.xy / max(rotationClip.w, VelocityMinClipW);
+    const float parallaxPixels = 0.5 * length(parallax * tsrRenderSize.xy);
+    const float moving = max(saturate(length(position - staticPosition) / max(diameter, 1.0e-6) - 1.0),
+                             saturate(parallaxPixels * tsrFlicker.x - 0.5));
+
+    if (SuperResolutionInside(pixel, tsrInputRect.zw)) {
+        const float previousZ = max(dilated.previousZ, 0.0);
+        // −0은 음수로 읽히지 않으므로 표시한 화소는 아주 작은 깊이를 준다.
+        tsrClosestDepthTarget[id.xy] = pixelAnimation ? -max(previousZ, 1.0e-30) : previousZ;
+        tsrReprojectionTarget[id.xy] = SuperResolutionEncodeVector(dilated.uv);
+        const float relativeError = depthError / (64.0 * SuperResolutionDepthError(previousZ));
+        tsrDilateMaskTarget[id.xy] =
+            float4(edge, any(offset != int2(0, 0)) ? 1.0 : 0.0, ceil(saturate(relativeError) * 255.0) / 255.0,
+                   pixelAnimation ? 1.0 : moving);
+
+        // 이전 자리의 bilinear 네 texel에 흩뿌린다. 가장 가까운 표면이 남는다.
+        const float2 target = (uv + dilated.uv) * tsrRenderSize.xy;
+        if (all(target > float2(-0.5, -0.5)) && all(target < tsrRenderSize.xy + 0.5)) {
+            const SuperResolutionBilinear at = SuperResolutionBilinearAt(target);
+            const uint hole = SuperResolutionEncodeHole(dilated.uv * tsrRenderSize.xy);
+            const uint packed = SuperResolutionPackOccluder(previousZ, hole);
+            const uint2 orthoPacked = SuperResolutionPackOrthoOccluder(previousZ, hole);
+            [unroll] for (uint index = 0u; index < 4u; ++index) {
+                const int2 texel = SuperResolutionBilinearPixel(at, index);
+                const bool covered = round(SuperResolutionBilinearWeight(at, index) * 63.0) > 0.0;
+                if (covered && SuperResolutionInside(texel, tsrInputRect.zw)) {
+                    uint ignored;
+                    if (tsrViewPlane.w == 0.0) {
+                        InterlockedMax(tsrOccluderTarget[uint2(texel)], packed, ignored);
+                    } else {
+                        InterlockedMax(tsrOccluderTarget[uint2(texel)], orthoPacked.x, ignored);
+                        InterlockedMax(tsrOccluderTarget[uint2(texel + int2(tsrInputRect.z, 0))], orthoPacked.y,
+                                       ignored);
+                    }
+                }
+            }
+        }
+    }
+}

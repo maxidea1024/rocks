@@ -65,7 +65,6 @@ TEST(TemporalSuperResolutionMath_NativePlan) {
     CHECK(Near(plan.rejectionClamp, 0.875));
     CHECK(Near(plan.velocityClamp, 0.75));
     CHECK(Near(plan.inversePixelSpeed, 1.0));
-    CHECK(Near(plan.inputContribution, 1.0));
     CHECK(Near(plan.historyExposureScale, 0.5));
     // 60 fps는 상한과 같아 주기가 2프레임 그대로다: 1 − 0.95², 1 − 0.95⁶.
     CHECK(Near(plan.flickeringPeriod, 2.0));
@@ -95,7 +94,6 @@ TEST(TemporalSuperResolutionMath_UpsampledPlan) {
     CHECK(Near(plan.rejectionClamp, 0.875));
     CHECK(Near(plan.velocityClamp, 0.0));
     CHECK(Near(plan.inversePixelSpeed, 0.5));
-    CHECK(Near(plan.inputContribution, 4.0));
     // 이력이 없으면 배율이 없다.
     CHECK(plan.historyExposureScale == 1.0f);
     // 상한보다 빠르면 주기는 그대로이고 시차 문턱만 프레임 시간을 따른다.

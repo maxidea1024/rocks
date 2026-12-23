@@ -1,0 +1,178 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <RenderGraph/Parameters/GraphTextureParameter.h>
+#include <RenderGraph/Parameters/GraphTextureUavParameter.h>
+#include <ShaderCore/ShaderParameterTypes.h>
+#include <ShaderCore/ShaderResourceTypes.h>
+
+// temporal super resolution pass의 상수와 자원이다(Docs/Design/Renderer 54.2절 TS2). 셰이더는
+// /Engine/Private/PostProcess/SuperResolution/이다. 한 pass가 쓴 텍스처(…Target)를 다음 pass가
+// 같은 이름(Target 없이)으로 읽는다. 순열이 쓰지 않는 멤버는 비워 둔다.
+//
+// 사용 예(어댑터가 pass마다 채운다):
+//   auto* parameters = graph.AllocateParameters<render::SuperResolutionDilateVelocityParameters>();
+//   UpscalerRead(parameters->sceneDepth, inputs.depth);
+//   parameters->tsrClosestDepthTarget.view = closestDepthWrite;
+namespace rocks::render {
+
+// 모든 pass가 읽는 상수다. 텍스처 크기는 화소, 이동은 view UV의 이전 − 현재다.
+ROCKS_SHADER_PARAMETERS(Name = "SuperResolution")
+struct alignas(16) SuperResolutionConstants {
+    // 현재 jitter 없는 clip → 이전 clip(행 벡터 p·M)과, 카메라 이동을 뺀 같은 행렬이다.
+    shader::ShaderFloat4x4 tsrClipToPrevClip;
+    shader::ShaderFloat4x4 tsrRotationalClipToPrevClip;
+    // 장면 텍스처 안 view min과 render 크기다.
+    shader::ShaderInt4 tsrInputRect;
+    // 이력 크기와 출력 크기다.
+    shader::ShaderInt4 tsrHistorySize;
+    // render 크기와 그 역수다.
+    shader::ShaderFloat4 tsrRenderSize;
+    // 이전 guide의 유효 크기(xy)와 텍스처 크기·역수다.
+    shader::ShaderFloat4 tsrPreviousGuide;
+    shader::ShaderFloat4 tsrPreviousGuideExtent;
+    // 이전 이력 크기와 역수다.
+    shader::ShaderFloat4 tsrPreviousHistory;
+    // 투영 행렬의 깊이 성분이다: device Z = (x · 깊이 + y) ÷ (z · 깊이 + w).
+    shader::ShaderFloat4 tsrDepth;
+    // 깊이 1에서 화면 절반의 폭·높이(직교는 절반 크기 cm), 깊이 1에서 화소 반지름, 직교인가(0·1)다.
+    shader::ShaderFloat4 tsrViewPlane;
+    // jitter(render 화소), 이력 폭 ÷ render 폭, 비교할 색의 노출 배율이다.
+    shader::ShaderFloat4 tsrJitterScale;
+    // 이론 섞기 비율, hysteresis, 이력 표본 수, 이력 preExposure 보정이다.
+    shader::ShaderFloat4 tsrBlend;
+    // 버림·속도의 유효도 상한 비율, 속도 상한의 역수, 0이다.
+    shader::ShaderFloat4 tsrClamp;
+    // 시차 속도 문턱의 역수, 변화 횟수 문턱(보통, 가는 물체), 0이다.
+    shader::ShaderFloat4 tsrFlicker;
+    // SUPER_RESOLUTION_FLAG_* bit, 프레임 번호 mod 8, 공간 AA 탐색 화소 수, 0이다.
+    shader::ShaderUint4 tsrFlags;
+};
+
+// 장면 깊이·velocity에서 가까운 표면의 이동을 뽑는 CS의 자원이다.
+ROCKS_SHADER_PARAMETERS(Name = "SuperResolutionDilateVelocityResources")
+struct alignas(16) SuperResolutionDilateVelocityParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneVelocity;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
+        tsrClosestDepthTarget;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<uint32, shader::ShaderImageR32ui>>
+        tsrReprojectionTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        tsrDilateMaskTarget;
+    // 이전 자리에 흩뿌린 가림 표면(atomic)이다. 직교 투영은 폭이 두 배다.
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<uint32, shader::ShaderImageR32ui>>
+        tsrOccluderTarget;
+};
+
+// 이전 guide를 옮기고 새로 드러난 화소를 찾는 CS의 자원이다.
+ROCKS_SHADER_PARAMETERS(Name = "SuperResolutionDecimateHistoryResources")
+struct alignas(16) SuperResolutionDecimateHistoryParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<uint32>> tsrReprojection;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> tsrClosestDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrDilateMask;
+    GraphTextureParameter<shader::ShaderTexture2D<uint32>> tsrOccluder;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrPreviousGuideColor;
+    // ALPHA 순열에서만 쓴다.
+    GraphTextureParameter<shader::ShaderTexture2D<float>> tsrPreviousGuideUncertainty;
+    // FLICKER 순열에서만 쓴다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrPreviousFlicker;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        tsrGuideTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        tsrDecimateMaskTarget;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<uint32, shader::ShaderImageR32ui>>
+        tsrFilledReprojectionTarget;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR8>>
+        tsrGuideUncertaintyTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        tsrFlickerTarget;
+};
+
+// 깜박임 판정 CS의 자원이다.
+ROCKS_SHADER_PARAMETERS(Name = "SuperResolutionMeasureFlickerResources")
+struct alignas(16) SuperResolutionMeasureFlickerParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneColor;
+    // 반투명을 그리기 전 장면 색이다. 반투명이 없으면 sceneColor와 같다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrOpaqueColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrDilateMask;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrDecimateMask;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrReprojectedFlicker;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR16f>>
+        tsrFlickerErrorTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        tsrFlickerHistoryTarget;
+};
+
+// 음영 비교 CS의 자원이다.
+ROCKS_SHADER_PARAMETERS(Name = "SuperResolutionRejectShadingResources")
+struct alignas(16) SuperResolutionRejectShadingParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrDecimateMask;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrReprojectedGuide;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> tsrReprojectedGuideUncertainty;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> tsrFlickerError;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        tsrRejectionTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        tsrGuideHistoryTarget;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR8>>
+        tsrGuideHistoryUncertaintyTarget;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR8>>
+        tsrEdgeLumaTarget;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR8>>
+        tsrEdgeMaskTarget;
+};
+
+// 공간 AA CS의 자원이다.
+ROCKS_SHADER_PARAMETERS(Name = "SuperResolutionSpatialAntiAliasingResources")
+struct alignas(16) SuperResolutionSpatialAntiAliasingParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<float>> tsrEdgeLuma;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> tsrEdgeMask;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        tsrEdgeOffsetTarget;
+};
+
+// 이력 갱신 CS의 자원이다.
+ROCKS_SHADER_PARAMETERS(Name = "SuperResolutionUpdateHistoryResources")
+struct alignas(16) SuperResolutionUpdateHistoryParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneColor;
+    GraphTextureParameter<shader::ShaderTexture2D<uint32>> tsrFilledReprojection;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrRejection;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrEdgeOffset;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrPreviousHistoryColor;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> tsrPreviousHistoryValidity;
+    // ALPHA가 꺼진 순열의 이력 색이다.
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat3, shader::ShaderImageR11g11b10f>>
+        tsrHistoryColorTarget;
+    // ALPHA 순열의 이력 색이다.
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        tsrHistoryColorAlphaTarget;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR8>>
+        tsrHistoryValidityTarget;
+    // WRITE_OUTPUT 순열에서만 쓴다.
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        tsrOutputTarget;
+};
+
+// 이력을 출력 크기로 줄이는 CS의 자원이다.
+ROCKS_SHADER_PARAMETERS(Name = "SuperResolutionResolveHistoryResources")
+struct alignas(16) SuperResolutionResolveHistoryParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrHistoryColor;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        tsrOutputTarget;
+};
+
+} // namespace rocks::render

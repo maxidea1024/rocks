@@ -1,0 +1,124 @@
+// TSR 깜박임 판정 pass다(엔진 셰이더 타입 SuperResolutionMeasureFlickerCompute — Docs/Design/Renderer 54.2절 5항, UE
+// 5.8 TSRShadingAnalysis.ush ComputeMoireError): 멈춘 화면에서 jitter 때문에 밝기가 오르내리는 화소(가는 격자)를 찾아
+// 그 진폭을 오차로 준다. 음영 비교가 그만큼의 차이를 이력을 버릴 까닭으로 보지 않는다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionTile.rsh"
+#include "/Engine/Generated/RendererShaders/SuperResolutionMeasureFlickerParameters.rsh"
+
+// 한 프레임에 섞는 가장 작은 몫과 이력에 남는 몫이다(UE MinBlendFinal — C++ SuperResolutionMinBlend).
+static const float FlickerMinBlend = 0.05;
+static const float FlickerDecay = 1.0 - 0.05;
+// 기울기 이력 8 bit의 한 눈금과 세는 횟수의 한도다.
+static const float FlickerGradientStep = 1.0 / 127.0;
+static const float FlickerMaxCount = 20.0;
+static const float FlickerFilterWeight = 0.25;
+
+float FlickerLuma(float3 color) {
+    const float3 bounded = min(TemporalPositive(color), SuperResolutionMaxInput);
+    return dot(SuperResolutionToMeasure(bounded * tsrJitterScale.w), float3(1.0, 1.0, 1.0) / 3.0);
+}
+
+[numthreads(SUPER_RESOLUTION_TILE_SIZE, SUPER_RESOLUTION_TILE_SIZE, 1)]
+void SuperResolutionMeasureFlickerCompute(uint3 id : SV_GroupThreadID, uint3 group : SV_GroupID) {
+    const int2 thread = int2(id.xy);
+    const int2 pixel = SuperResolutionTilePixel(group, id);
+    const int2 inside = SuperResolutionClamp(pixel);
+    const uint maskBits = uint(round(tsrDecimateMask.Load(int3(inside, 0)).x * 255.0));
+    const bool disoccluded =
+        (maskBits & (SUPER_RESOLUTION_MASK_OFFSCREEN | SUPER_RESOLUTION_MASK_DISOCCLUDED)) != 0u;
+    const float still = 1.0 - tsrDilateMask.Load(int3(inside, 0)).w;
+    const float luma = FlickerLuma(tsrOpaqueColor.Load(int3(tsrInputRect.xy + inside, 0)).rgb);
+    const float sceneLuma = FlickerLuma(sceneColor.Load(int3(tsrInputRect.xy + inside, 0)).rgb);
+    // 휘도를 잰 뒤 반투명이 바꾼 만큼이다.
+    const float covered = max(abs(luma - sceneLuma) - 0.5 / 255.0, 0.0);
+    const float4 previous = tsrReprojectedFlicker.Load(int3(inside, 0));
+    const float previousLuma = previous.x * previous.x;
+    const float previousGradient = previous.y * (255.0 / 127.0) - 1.0;
+    const float previousVariation = previous.z * FlickerDecay * still;
+    const float previousCount = previous.w * FlickerMaxCount * FlickerDecay * still;
+
+    // 음영 비교(SuperResolutionRejectShading)와 같은 판정을 휘도 한 채널로 한다.
+    SuperResolutionTileStore(0u, thread, float4(luma, previousLuma, 0.0, 0.0));
+    GroupMemoryBarrierWithGroupSync();
+    const SuperResolutionRange range = SuperResolutionTileRange(0u, thread);
+    float plusMinimum = luma;
+    float plusMaximum = luma;
+    [unroll] for (uint side = 0u; side < 4u; ++side) {
+        const int along = (side & 1u) != 0u ? 1 : -1;
+        const int2 offset = side < 2u ? int2(along, 0) : int2(0, along);
+        const float neighbor = SuperResolutionTileLoad(0u, thread + offset).x;
+        plusMinimum = min(plusMinimum, neighbor);
+        plusMaximum = max(plusMaximum, neighbor);
+    }
+
+    SuperResolutionTileStore(1u, thread, float4(clamp(previousLuma, range.minimum.x, range.maximum.x),
+                                                clamp(luma, range.minimum.y, range.maximum.y), 0.0, 0.0));
+    GroupMemoryBarrierWithGroupSync();
+    const SuperResolutionRange mutual = SuperResolutionTileRange(1u, thread);
+    const float clampedLuma = clamp(luma, mutual.minimum.x, mutual.maximum.x);
+    const float clampedPrevious = clamp(previousLuma, mutual.minimum.y, mutual.maximum.y);
+    SuperResolutionTileStore(2u, thread, float4(clampedLuma, clampedPrevious, covered, abs(luma - clampedLuma)));
+    GroupMemoryBarrierWithGroupSync();
+    const float4 filtered = SuperResolutionTileBlur(2u, thread);
+    const SuperResolutionRange clampedRange = SuperResolutionTileRange(2u, thread);
+    const float clampedSize = clampedRange.maximum.x - clampedRange.minimum.x;
+    const float4 variationParts = SuperResolutionTileVariation(2u, thread);
+    SuperResolutionTileStore(3u, thread, float4(filtered.x, min(variationParts.w, variationParts.x), 0.0, 0.0));
+    GroupMemoryBarrierWithGroupSync();
+    const SuperResolutionRange box = SuperResolutionTileRange(3u, thread);
+    float clampError = SuperResolutionDisplayError;
+    if (SuperResolutionHas(SUPER_RESOLUTION_FLAG_RESPONSIVE)) {
+        clampError = max(clampError, SuperResolutionTileBlur(3u, thread).y);
+    }
+
+    clampError = max(clampError, clampedSize * (FlickerFilterWeight * 0.25)) + SuperResolutionDisplayError;
+    const float boxSize = clampedSize * FlickerFilterWeight + 2.0 * FlickerFilterWeight * SuperResolutionDisplayError;
+    const float stable = clamp(filtered.y, box.minimum.x - clampError, box.maximum.x + clampError);
+    const float difference = max(abs(filtered.x - filtered.y), boxSize);
+    const float removed = abs(stable - filtered.y);
+    SuperResolutionTileStore(0u, thread, float4(removed, saturate(1.0 - removed / difference), 0.0, 0.0));
+    GroupMemoryBarrierWithGroupSync();
+    SuperResolutionTileStore(1u, thread, SuperResolutionTileMedian(0u, thread));
+    GroupMemoryBarrierWithGroupSync();
+    const SuperResolutionRange widened = SuperResolutionTileRange(1u, thread);
+    const float clampKeep = widened.minimum.y;
+    const float keep = saturate(1.0 - widened.maximum.x / difference);
+
+    // UpdateHistory가 이 휘도에 할 일을 흉내 낸다. 이력을 그대로 이었을 때와의 차가 이번 프레임의 기울기다.
+    const float clampedHistory = clamp(previousLuma, plusMinimum, plusMaximum);
+    const float kept = lerp(clampedHistory, previousLuma, clampKeep);
+    const float finalLuma = lerp(kept, luma, max(1.0 - keep, FlickerMinBlend));
+    const float ghostLuma = lerp(previousLuma, luma, FlickerMinBlend);
+    const float rawGradient = finalLuma - ghostLuma;
+    const float gradientSize = max(abs(rawGradient) - filtered.z, 0.0);
+    const float gradient = rawGradient < 0.0 ? -gradientSize : gradientSize;
+
+    // 기울기의 부호가 뒤집힐 때만 깜박임이다.
+    const bool sameDirection = gradient * previousGradient > 0.0;
+    const bool tooSmall = abs(gradient) < FlickerGradientStep || abs(previousGradient) < FlickerGradientStep;
+    const bool cut = SuperResolutionHas(SUPER_RESOLUTION_FLAG_CAMERA_CUT);
+    const float flicker = sameDirection || tooSmall || cut ? 0.0 : 1.0;
+    // 재투영이 가장 가까운 texel이라 어긋날 수 있다. 두 화소까지 넓힌다.
+    SuperResolutionTileStore(2u, thread,
+                             float4(min(abs(previousGradient), abs(gradient)) * flicker, flicker, 0.0, 0.0));
+    GroupMemoryBarrierWithGroupSync();
+    SuperResolutionTileStore(3u, thread, SuperResolutionTileRange(2u, thread).maximum);
+    GroupMemoryBarrierWithGroupSync();
+    const float2 added = SuperResolutionTileRange(3u, thread).maximum.xy;
+
+    if (SuperResolutionTileWrites(id, pixel)) {
+        const float newGradient = disoccluded ? 0.0 : previousGradient * FlickerDecay * (1.0 - flicker) + gradient;
+        const float count = disoccluded ? 0.0 : previousCount + added.y;
+        // 횟수를 이력 형식의 눈금으로 내리고 합도 같은 비로 줄인다(반올림 때문에 평균이 밀리지 않게).
+        const float storedCount = floor(count * (255.0 / FlickerMaxCount)) * (FlickerMaxCount / 255.0);
+        const float variation =
+            disoccluded ? 0.0 : (previousVariation + added.x) * storedCount * SuperResolutionSafeRcp(count);
+        const float fadeIn = saturate(count * tsrFlicker.y - 0.5);
+        const float error =
+            (abs(variation) * SuperResolutionSafeRcp(count) + count * FlickerGradientStep) * fadeIn;
+        tsrFlickerErrorTarget[uint2(pixel)] = saturate(error * still - covered);
+        tsrFlickerHistoryTarget[uint2(pixel)] =
+            float4(sqrt(finalLuma), newGradient * (127.0 / 255.0) + 127.0 / 255.0, variation,
+                   storedCount / FlickerMaxCount);
+    }
+}

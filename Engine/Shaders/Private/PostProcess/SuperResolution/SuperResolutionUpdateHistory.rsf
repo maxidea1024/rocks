@@ -1,0 +1,186 @@
+// TSR 이력 갱신 pass다(엔진 셰이더 타입 SuperResolutionUpdateHistoryCompute — Docs/Design/Renderer 54.2절 7항, UE 5.8
+// TSRUpdateHistory.usf): 이력 해상도에서 현재 render 화소 다섯과 재투영한 이력을 섞는다. 유효도(R8)는 그 화소에 쌓인
+// 표본의 양이고, 많이 쌓일수록 새 표본의 몫과 kernel이 작아진다.
+// 순열: SUPER_RESOLUTION_ALPHA(RGBA16Float 이력), SUPER_RESOLUTION_WRITE_OUTPUT(이력 크기 = 출력 크기라 출력도 쓴다).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionCommon.rsh"
+#include "/Engine/Generated/RendererShaders/SuperResolutionUpdateHistoryParameters.rsh"
+
+float4 UpdateLoadColor(int2 pixel) {
+    float4 color = sceneColor.Load(int3(tsrInputRect.xy + SuperResolutionClamp(pixel), 0));
+    color.rgb = min(TemporalPositive(color.rgb), SuperResolutionMaxColor);
+#if SUPER_RESOLUTION_ALPHA
+    color.a = SuperResolutionHas(SUPER_RESOLUTION_FLAG_OPAQUE_ALPHA) ? 1.0 : saturate(color.a);
+#else
+    color.a = 1.0;
+#endif
+    return color;
+}
+
+// 표본 index(0–4)의 가운데 화소에서의 offset이다. toward는 이력 화소가 render 화소 중심에서 치우친 쪽(±1), shape는 축마다
+// 1(치우침이 1/4 화소를 넘음) 또는 −1이다. UE CONFIG_SAMPLES_PLUS_MOVE_FAR와 같다.
+int2 UpdateSampleOffset(uint index, int2 toward, int2 shape) {
+    int2 offset = int2(0, 0);
+    if (index == 1u) {
+        offset = int2(toward.x, 0);
+    } else if (index == 2u) {
+        offset = int2(0, toward.y);
+    } else if (index == 3u) {
+        offset = int2(shape.x * toward.x, max(shape.x, 0) * toward.y);
+    } else if (index == 4u) {
+        offset = int2(max(shape.y, 0) * toward.x, shape.y * toward.y);
+    }
+
+    return offset;
+}
+
+int2 UpdatePlusOffset(uint index) {
+    const int along = (index & 1u) != 0u ? 1 : -1;
+    return index == 0u ? int2(0, 0) : (index <= 2u ? int2(along, 0) : int2(0, along));
+}
+
+float UpdatePreviousValidity(float2 uv) {
+    const float2 position = clamp(uv * tsrPreviousHistory.xy, float2(0.5, 0.5), tsrPreviousHistory.xy - 0.5);
+    const SuperResolutionBilinear at = SuperResolutionBilinearAt(position);
+    const int2 limit = int2(tsrPreviousHistory.xy) - 1;
+    float validity = 0.0;
+    [unroll] for (uint index = 0u; index < 4u; ++index) {
+        const int2 texel = clamp(SuperResolutionBilinearPixel(at, index), int2(0, 0), limit);
+        validity += tsrPreviousHistoryValidity.Load(int3(texel, 0)) * SuperResolutionBilinearWeight(at, index);
+    }
+
+    return validity;
+}
+
+// 이전 표본 색이다. 아주 밝은 화소 둘레의 음수·NaN은 bilinear 값으로 바꾼다.
+float4 UpdatePreviousColor(float2 uv) {
+    const float2 border = 0.5 * tsrPreviousHistory.zw;
+    float4 color = TemporalSampleHistory(tsrPreviousHistoryColor, tsrPreviousHistory.xy, uv, border, 1.0 - border);
+    if (!(min(min(color.r, color.g), min(color.b, color.a)) >= 0.0)) {
+        color = PostSampleRect(tsrPreviousHistoryColor, tsrPreviousHistory.xy, float2(0.0, 0.0),
+                               tsrPreviousHistory.xy, uv);
+    }
+
+    return float4(TemporalPositive(color.rgb) * tsrBlend.w, TemporalSaturate(color.a));
+}
+
+[numthreads(SUPER_RESOLUTION_GROUP_SIZE, SUPER_RESOLUTION_GROUP_SIZE, 1)]
+void SuperResolutionUpdateHistoryCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 historyPixel = int2(id.xy);
+    const float2 uv = (float2(historyPixel) + 0.5) / float2(tsrHistorySize.xy);
+    float2 position = uv * tsrRenderSize.xy + tsrJitterScale.xy;
+    int2 pixel = SuperResolutionClamp(int2(floor(position)));
+    const float2 motion = SuperResolutionDecodeVector(tsrFilledReprojection.Load(int3(pixel, 0)));
+    const float4 rejection = tsrRejection.Load(int3(pixel, 0));
+    const float keep = rejection.x;
+    const uint rejectionBits = uint(round(rejection.w * 255.0));
+
+    const float2 previousUv = uv + motion;
+    const bool offscreen = SuperResolutionHas(SUPER_RESOLUTION_FLAG_CAMERA_CUT) ||
+                           any(previousUv <= float2(0.0, 0.0)) || any(previousUv >= float2(1.0, 1.0));
+    const bool disoccluded = !offscreen && (rejectionBits & SUPER_RESOLUTION_REJECTION_CONTINUES) == 0u;
+    const bool restarts = offscreen || disoccluded;
+    float4 previousColor = float4(0.0, 0.0, 0.0, 0.0);
+    float previousValidity = 0.0;
+    if (keep > 0.0 && !offscreen) {
+        previousColor = UpdatePreviousColor(previousUv);
+        previousValidity = UpdatePreviousValidity(previousUv);
+    }
+
+    // 이력을 버린 화소는 가장자리 쪽 색을 읽는다.
+    float noise = 0.0;
+    if (SuperResolutionHas(SUPER_RESOLUTION_FLAG_ANTI_ALIASING)) {
+        const float4 edge = tsrEdgeOffset.Load(int3(pixel, 0));
+        position += SuperResolutionDecodeOffset(edge.xy) * (restarts ? 1.0 : saturate(1.0 - 4.0 * keep));
+        pixel = SuperResolutionClamp(int2(floor(position)));
+        noise = edge.z;
+    }
+
+    // 이력 화소의 중심이 render 화소 중심에서 벗어난 양(render 화소)이다.
+    const float2 center = position - (floor(position) + 0.5);
+    const float inputToHistory = tsrJitterScale.z;
+    const float blend = offscreen ? 1.0 : 1.0 - keep;
+    const float coarse = SuperResolutionSampleWeight(1.0, center, 0.0) * tsrBlend.y;
+    const float ideal = SuperResolutionSampleWeight(inputToHistory, center, 0.0) * tsrBlend.y;
+    previousValidity = min(previousValidity, 1.0 - tsrClamp.x * rejection.z);
+
+    // 이력을 버리는 중이면 넓은 kernel, 표본을 더 쌓는 중이면 이력 화소만 한 kernel이다.
+    const float refining = previousValidity + ideal > 0.0 ? ideal / max(previousValidity + ideal, 1.0e-6) : 1.0;
+    const float rejectedWeight = min(coarse * SuperResolutionPreviousScale(blend), 1.0);
+    const float refinedWeight = min(coarse * SuperResolutionPreviousScale(refining), 1.0);
+    const float isRefining =
+        min(rejectedWeight < refinedWeight ? 0.0 : 1.0, saturate(previousValidity * tsrBlend.z));
+    const float sharpness = restarts ? 0.0 : saturate(16.0 * keep - 13.0) * isRefining;
+    const float kernelScale = lerp(1.0 - 0.5 * noise, inputToHistory, sharpness);
+    const float currentWeight =
+        SuperResolutionSampleWeight(lerp(1.0, inputToHistory, sharpness), center, 0.0) * tsrBlend.y;
+    float previousWeight = min((currentWeight > 0.0 ? currentWeight : coarse) * SuperResolutionPreviousScale(blend),
+                               previousValidity);
+    previousWeight = min(previousWeight, 1.0 - currentWeight);
+
+    const int2 toward = int2(center.x < 0.0 ? -1 : 1, center.y < 0.0 ? -1 : 1);
+    const int2 shape = int2(abs(center.x) < 0.25 ? -1 : 1, abs(center.y) < 0.25 ? -1 : 1);
+    const bool movedSamples = SuperResolutionHas(SUPER_RESOLUTION_FLAG_MOVED_SAMPLES);
+    const float4 centerColor = UpdateLoadColor(pixel);
+    float4 minimum = centerColor;
+    float4 maximum = centerColor;
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    float weightSum = 0.0;
+    [unroll] for (uint index = 0u; index < 5u; ++index) {
+        const int2 offset = movedSamples ? UpdateSampleOffset(index, toward, shape) : UpdatePlusOffset(index);
+        const float4 color = UpdateLoadColor(pixel + offset);
+        // 두 축 모두 치우치면 표본 3과 4가 같은 모서리다.
+        const bool repeated = movedSamples && index == 4u && shape.x + shape.y == 2;
+        const float spatial = SuperResolutionSampleWeight(kernelScale, float2(offset) - center, 0.005);
+        const float weight = repeated ? 0.0 : spatial * SuperResolutionHdrWeight(color.rgb);
+        sum += color * weight;
+        weightSum += weight;
+        minimum = min(minimum, color);
+        maximum = max(maximum, color);
+    }
+
+    const float4 filteredColor = min(sum / max(weightSum, 1.0e-10), SuperResolutionMaxInput);
+
+    // 이력을 현재 표본의 범위로 자른다. 자르지 않아도 되는 만큼은 그대로 둔다.
+    const float4 clamped = clamp(previousColor, minimum, maximum);
+    const float clampedShare = (1.0 - rejection.y) * SuperResolutionHdrWeight(clamped.rgb);
+    const float freeShare = rejection.y * SuperResolutionHdrWeight(previousColor.rgb);
+    const float4 kept =
+        (clamped * clampedShare + previousColor * freeShare) * SuperResolutionSafeRcp(clampedShare + freeShare);
+
+    // 빨리 움직이면 다시 표본한 이력이 흐려지므로 유효도를 줄인다. 대비가 큰 자리는 안정이 먼저다.
+    const float speed = length(motion * float2(tsrHistorySize.xy));
+    const float keptLuma = SuperResolutionLuma4(kept.rgb);
+    const float filteredLuma = SuperResolutionLuma4(filteredColor.rgb);
+    const float contrast = abs(filteredLuma - keptLuma) * SuperResolutionSafeRcp(max(filteredLuma, keptLuma));
+    previousWeight = min(previousWeight, max(1.0 - tsrClamp.y * saturate(speed * tsrClamp.z), contrast));
+
+    const float previousShare = previousWeight * SuperResolutionHdrWeight(kept.rgb);
+    const float currentShare = currentWeight * SuperResolutionHdrWeight(filteredColor.rgb);
+    const float shareSum = previousShare + currentShare;
+    float4 result =
+        shareSum > 0.0 ? (kept * previousShare + filteredColor * currentShare) / max(shareSum, 1.0e-10) : filteredColor;
+    const float validity = ceil(saturate(currentWeight + previousWeight) * 255.0) / 255.0;
+
+    if (SuperResolutionInside(historyPixel, tsrHistorySize.xy)) {
+        const float random = SuperResolutionRandom(historyPixel).x;
+        result.rgb = min(TemporalPositive(result.rgb), SuperResolutionMaxColor);
+        result.a = SuperResolutionSnapAlpha(result.a);
+#if SUPER_RESOLUTION_ALPHA
+        const float quantum = TemporalQuantizationError;
+        const float3 stored = SuperResolutionDither(result.rgb, float3(quantum, quantum, quantum), random);
+#else
+        // R11G11B10의 가수는 6·6·5 bit다.
+        const float3 stored = SuperResolutionDither(result.rgb, float3(1.0 / 64.0, 1.0 / 64.0, 1.0 / 32.0), random);
+#endif
+        tsrHistoryValidityTarget[id.xy] = validity;
+#if SUPER_RESOLUTION_ALPHA
+        tsrHistoryColorAlphaTarget[id.xy] = float4(min(stored, SuperResolutionMaxColor), result.a);
+#else
+        tsrHistoryColorTarget[id.xy] = min(stored, SuperResolutionMaxColor);
+#endif
+#if SUPER_RESOLUTION_WRITE_OUTPUT
+        tsrOutputTarget[id.xy] = result;
+#endif
+    }
+}

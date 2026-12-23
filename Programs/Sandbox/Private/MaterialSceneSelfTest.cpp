@@ -50,6 +50,7 @@
 #include "MaterialSceneSupplyDBuffer.h"
 #include "MaterialSceneSupplyGBuffer.h"
 #include "MaterialSceneSubsurfaceTiles.h"
+#include "MaterialSceneSuperResolution.h"
 #include "MaterialSceneTransmission.h"
 #include "AmbientCubemapSelfTest.h"
 #include "TranslucencyLightingVolumeSelfTest.h"
@@ -122,6 +123,7 @@
 #include <Renderer/TranslucencyLightingVolume.h>
 #include <Renderer/SceneSupply.h>
 #include <Renderer/ShadowSetup.h>
+#include <Renderer/SuperResolutionUpscaler.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Task/WorkerScheduler.h>
 #include <Texture/Texture.generated.h>
@@ -11099,6 +11101,177 @@ void RunMotionBlurScene(graphics::Device& device, Allocator& allocator,
             }
 
             CheckMotionBlurScene(images, samples, &Check);
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
+    close();
+}
+
+// 장면 TS(temporal super resolution — 54.2절 TS2, MaterialSceneSuperResolution.h)다. 장치가 받지
+// 못하면(OpenGL ES) 건너뛴다.
+constexpr render::RenderSceneId SuperResolutionSceneId{70, 1, 0};
+
+void RunSuperResolutionScene(graphics::Device& device, Allocator& allocator,
+                             render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                             render::ShaderSet& projectShaders,
+                             const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                             const MaterialMesh& cube,
+                             Array<render::RenderHandle>& removals) noexcept {
+    auto upscaler = UniquePtr<render::SuperResolutionUpscaler>::TryMake(
+        allocator, allocator, device.Caps().limits.textureSize2D, &engineShaders);
+    if (!upscaler) {
+        Check(false, "the scene TS upscaler is created");
+        return;
+    }
+
+    if (!upscaler.Value()->QueryCaps(device.Caps()).supported) {
+        printf("  [SKIP] scene TS: super resolution is not supported\n");
+        return;
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened =
+        gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+        gpu.InstallMaterialContext(handles).IsOk() &&
+        gpu.SetTemporalUpscalerAdapter(
+               device.Caps(), UniquePtr<render::TemporalUpscalerAdapter>(Move(upscaler.Value())))
+            .IsOk();
+    Check(opened, "the scene TS renderer opens with the super resolution adapter");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId material = MaterialIdOf(TestMaterial::UnlitConstant);
+    // 0은 막대, 1은 움직이는 상자다.
+    render::RenderInstanceAdd instances[2];
+    for (uint32 index = 0; index < 2; ++index) {
+        render::RenderInstanceAdd& instance = instances[index];
+        instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instance.desc.mesh = meshAdds[0].id;
+        instance.desc.localToWorld =
+            index == 0 ? SuperResolutionSceneBar() : SuperResolutionSceneBox(0);
+        instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
+        instance.desc.flags = render::RenderInstanceVisible;
+        instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&material, 1);
+    }
+
+    render::ViewDesc views[SuperResolutionSceneViewCount];
+    for (uint32 index = 0; index < SuperResolutionSceneViewCount; ++index) {
+        views[index] = MakeSuperResolutionSceneView(static_cast<SuperResolutionSceneView>(index));
+    }
+
+    for (uint32 step = 0; step < SuperResolutionSceneFrames; ++step) {
+        const uint64 frame = FirstFrame + step;
+        render::RenderInstanceTransform transform;
+        transform.id = instances[1].id;
+        transform.localToWorld = SuperResolutionSceneBox(step);
+        transform.actorWorldPosition = transform.localToWorld.GetTranslation();
+        render::RendererFramePacket packet;
+        packet.scene = SuperResolutionSceneId;
+        packet.views = Span<const render::ViewDesc>(views, SuperResolutionSceneViewCount);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, 2);
+        } else {
+            packet.changes.transforms = Span<const render::RenderInstanceTransform>(&transform, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[SuperResolutionSceneViewCount] = {};
+        const bool last = step + 1 == SuperResolutionSceneFrames;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, SuperResolutionSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, SuperResolutionSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == SuperResolutionSceneViewCount;
+            Check(ok, "scene TS applies, uploads and adds the scene passes of its views");
+            for (uint32 index = 0; ok && last && index < SuperResolutionSceneViewCount; ++index) {
+                auto handle = graph.ExportTexture(outputs[index].displayColor);
+                ok = handle.IsOk();
+                exported[index] = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "scene TS display color exports");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene TS graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene TS frame");
+        if (ok && last) {
+            Array<uint8> images[SuperResolutionSceneViewCount] = {
+                Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
+                Array<uint8>(allocator)};
+            static_assert(SuperResolutionSceneViewCount == 4,
+                          "RunSuperResolutionScene initializes one image per view");
+            const usize bytes = static_cast<usize>(SuperResolutionSceneSize.x) *
+                                static_cast<usize>(SuperResolutionSceneSize.y) * 4;
+            for (uint32 index = 0; index < SuperResolutionSceneViewCount; ++index) {
+                Check(ReadExported(device, handles, exported[index], bytes, images[index]),
+                      "scene TS display color reads back");
+            }
+
+            CheckSuperResolutionScene(images, &Check);
         }
 
         for (const render::RenderHandle handle : exported) {
@@ -27385,6 +27558,11 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                        cooked.Host().SharedConstantSlots(), content, cube,
                                        responsivePath, removals);
                 }
+
+                // 장면 TS(temporal super resolution — 54.2절 TS2): 두 렌더 경로가 view로 함께 돈다.
+                RunSuperResolutionScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube, removals);
 
                 // 장면 RR(거친 굴절 — 53.10절 FU10): 두 렌더 경로와 Forward+ 4표본이다.
                 for (const render::RenderPath refractionPath : skyPaths) {

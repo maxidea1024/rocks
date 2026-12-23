@@ -131,6 +131,11 @@ struct UpscaleInputs {
     float preExposure = 1.0f;
     Mat4d clipToPrevClip = Mat4d::Identity();
     uint32 frameIndex = 0;
+    // 엔진 super resolution(54.2절 9항)의 입력이다: 설정, 카메라 이동을 뺀 clipToPrevClip(시차를
+    // 가른다), jitter 없는 view → clip 투영(깊이 해독과 직교 판정)이다. 다른 방식은 읽지 않는다.
+    PostSuperResolutionSettings superResolution;
+    Mat4d rotationalClipToPrevClip = Mat4d::Identity();
+    Mat4d viewToClip = Mat4d::Identity();
     // 알파 전파(46.4절 HO1 — PostSettings::propagateAlpha): 내장 temporal은 history 알파에 장면
     // 색 a를 섞고(antighost 끔), spatial은 입력 a를 UE ProcessAlpha로 쓴다. invertAlpha는 spatial
     // 출력 a = 1 − a다(전파가 켜졌을 때만).

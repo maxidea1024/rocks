@@ -1761,6 +1761,9 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         temporal.tanHalfFov = inputs.tanHalfFov;
         temporal.sharpness = inputs.upscalerSharpness;
         temporal.preTranslucencyColor = inputs.preTranslucencyColor;
+        temporal.superResolution = settings.superResolution;
+        temporal.rotationalClipToPrevClip = inputs.temporal.rotationalClipToPrevClip;
+        temporal.viewToClip = inputs.temporal.viewToClip;
         if (inputs.temporalAdapter != nullptr) {
             // 어댑터 history는 어댑터 소유다(50.2절 D8).
             temporal.history = GraphTexture{};

@@ -14078,7 +14078,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         // 외부 업스케일러가 반투명 앞 장면 색을 읽는가다(50.6절 UP2d — UE FSR plugin PostOpaque
-        // 사본 자리, 반투명을 그리는 view만). scene 공급 복사본과 같은 복사 pass를 함께 쓴다.
+        // 사본 자리, 반투명을 그리는 view만). scene 공급 복사본과 같은 복사 pass를 함께 쓴다. 엔진
+        // super resolution은 깜박임 판정을 할 때만 읽는다(54.2절 5항).
         bool upscalerPreTranslucency = false;
         if (translucentDraws && view.view.temporalAA) {
             const TemporalUpscalerMethod method =
@@ -14086,7 +14087,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             upscalerPreTranslucency =
                 method != TemporalUpscalerMethod::Builtin &&
                 temporalUpscalerAvailability_.methods[static_cast<uint32>(method)]
-                    .needsPreTranslucencyColor;
+                    .needsPreTranslucencyColor &&
+                (method != TemporalUpscalerMethod::SuperResolution ||
+                 view.view.post.superResolution.flickering);
         }
 
         GraphTexture translucentSceneColorCopy{};
@@ -15805,6 +15808,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 post.temporal.clipToPrevClip = view.clipToPrevClip;
+                post.temporal.rotationalClipToPrevClip = view.rotationalClipToPrevClip;
+                post.temporal.viewToClip = view.view.viewToClip;
                 post.temporal.jitter = view.view.temporalJitter;
                 post.temporal.reset = view.historyReset;
                 // 노출 이력과 같은 항목이면(이어지는 프레임) 이미 import한 텍스처를 쓴다.

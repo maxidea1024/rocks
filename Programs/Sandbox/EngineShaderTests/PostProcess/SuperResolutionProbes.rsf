@@ -1,0 +1,77 @@
+// temporal super resolution의 순수 함수 probe다(Docs/Design/Renderer 54.2절 11항 TS2). 앞의 몇 사례는 0·경계 값이고
+// 나머지는 난수다. CPU(Sandbox SuperResolutionSelfTest.cpp)가 같은 입력으로 double 기준을 계산해 대조한다.
+//
+// 사례마다 기록 아홉(uint4)이다. 실수는 bit 그대로다.
+// 0: 재투영 벡터 부호화, 되돌린 벡터 xy, 구멍 채움 벡터 부호화
+// 1: 되돌린 구멍 채움 벡터(각, 길이), 원근 가림 표면, 되돌린 원근 깊이
+// 2: 직교 가림 표면 두 낱말, 되돌린 직교 깊이, 되돌린 직교 구멍 채움 벡터
+// 3: 공간 AA 이동량 부호화 xy, 되돌린 이동량 xy
+// 4: guide 왕복 색 rgb, 휘도4
+// 5: 섞기 공간 왕복 rgb, HDR 가중
+// 6: 비교 공간 rgb, 가장자리 휘도
+// 7: 표본 가중, 이전 표본의 배율, Mitchell, 붙인 알파
+// 8: 가운데 값 rgb, 0
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionEncoding.rsh"
+#include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
+
+RWStructuredBuffer<uint4> ProbeRecords;
+
+static const uint ProbeRecordsPerCase = 9u;
+// 처음 네 사례는 벡터·이동량이 0이고, 다음 네 사례는 구멍 채움 벡터가 부호화 한도보다 길다.
+static const uint ProbeZeroCases = 4u;
+static const uint ProbeLongCases = 8u;
+
+[numthreads(64, 1, 1)]
+void SuperResolutionProbe(uint3 dispatchThreadId : SV_DispatchThreadID) {
+    const uint c = dispatchThreadId.x;
+    const float scale = c < ProbeZeroCases ? 0.0 : 1.0;
+    const float2 motion = float2(ProbeSigned(c, 0u, 1), ProbeSigned(c, 1u, 1)) * scale;
+    const uint vectorBits = SuperResolutionEncodeVector(motion);
+    const float2 decodedMotion = SuperResolutionDecodeVector(vectorBits);
+
+    // 길이가 1/64–90 화소까지 고르게 오도록 지수를 바꾼다.
+    const int holeExponent = int(c % 12u) - 5;
+    float2 holePixels = float2(ProbeSigned(c, 2u, holeExponent), ProbeSigned(c, 3u, holeExponent)) * scale;
+    holePixels = c >= ProbeZeroCases && c < ProbeLongCases ? float2(4096.0, 0.0) : holePixels;
+    const uint holeBits = SuperResolutionEncodeHole(holePixels);
+    const float2 hole = SuperResolutionDecodeHole(holeBits);
+    const float deviceZ = ProbeUnit(c, 4u);
+    const uint occluder = SuperResolutionPackOccluder(deviceZ, holeBits);
+    const uint2 orthoOccluder = SuperResolutionPackOrthoOccluder(deviceZ, holeBits);
+
+    const float2 offset = float2(ProbeSigned(c, 5u, -1), ProbeSigned(c, 6u, -1)) * scale;
+    const float2 offsetBits = round(SuperResolutionEncodeOffset(offset) * 255.0);
+    const float2 decodedOffset = SuperResolutionDecodeOffset(offsetBits / 255.0);
+
+    const int colorExponent = int(c % 16u) - 6;
+    const float3 color =
+        float3(ProbeUnit(c, 7u), ProbeUnit(c, 8u), ProbeUnit(c, 9u)) * ProbePowerOfTwo(colorExponent);
+    const float3 guided = SuperResolutionFromGuide(SuperResolutionToGuide(color));
+    const float3 blended = SuperResolutionFromBlend(SuperResolutionToBlend(float4(color, 1.0))).rgb;
+
+    const float weight = SuperResolutionSampleWeight(ProbeUnit(c, 10u) * 4.0, ProbeVector(c, 11u).xy, 0.005);
+    const float previous = SuperResolutionPreviousScale(ProbeUnit(c, 13u));
+    const float mitchell = SuperResolutionMitchell(ProbeSigned(c, 14u, 1) * 1.25);
+    const float alpha = SuperResolutionSnapAlpha(ProbeUnit(c, 15u));
+    const float3 middle =
+        SuperResolutionMiddle(ProbeVector(c, 16u), ProbeVector(c, 19u), ProbeVector(c, 22u));
+
+    const uint firstRecord = c * ProbeRecordsPerCase;
+    if (c < ProbeWidth()) {
+        ProbeRecords[firstRecord] = uint4(vectorBits, asuint(decodedMotion), holeBits);
+        ProbeRecords[firstRecord + 1u] =
+            uint4(asuint(hole), occluder, asuint(SuperResolutionOccluderDepth(occluder)));
+        ProbeRecords[firstRecord + 2u] =
+            uint4(orthoOccluder, asuint(SuperResolutionOrthoOccluderDepth(orthoOccluder.x)),
+                  SuperResolutionOrthoOccluderHole(orthoOccluder.x, orthoOccluder.y));
+        ProbeRecords[firstRecord + 3u] = uint4(uint2(offsetBits), asuint(decodedOffset));
+        ProbeRecords[firstRecord + 4u] = uint4(asuint(guided), asuint(SuperResolutionLuma4(color)));
+        ProbeRecords[firstRecord + 5u] = uint4(asuint(blended), asuint(SuperResolutionHdrWeight(color)));
+        ProbeRecords[firstRecord + 6u] =
+            uint4(asuint(SuperResolutionToMeasure(color)), asuint(SuperResolutionEdgeLuma(color)));
+        ProbeRecords[firstRecord + 7u] =
+            uint4(asuint(weight), asuint(previous), asuint(mitchell), asuint(alpha));
+        ProbeRecords[firstRecord + 8u] = uint4(asuint(middle), 0u);
+    }
+}

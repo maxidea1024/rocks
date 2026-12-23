@@ -6,6 +6,7 @@
 #include <Graphics/Device.h>
 #include <Renderer/FsrUpscaler.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/SuperResolutionUpscaler.h>
 #include <Renderer/TemporalUpscalerRegistry.h>
 
 namespace rocks::render {
@@ -37,6 +38,24 @@ Result<void> RendererLaneScenes::Open(graphics::Device& device, RenderHandleTabl
             device.Caps(), UniquePtr<TemporalUpscalerAdapter>(Move(fsr.Value())));
         !registered) {
         Log::Error(LogRenderer, "The FSR upscaler could not be registered: {Error}",
+                   ErrorCodeName(registered.Error()));
+        return registered;
+    }
+
+    // 엔진의 temporal super resolution(54.2절 TS2)이다. 장치가 받지 못하면 지원 안 함으로 등록되고
+    // 내장 TAA가 대신한다.
+    auto superResolution = UniquePtr<SuperResolutionUpscaler>::TryMake(
+        allocator_, allocator_, device.Caps().limits.textureSize2D, &shaders);
+    if (!superResolution) {
+        Log::Error(LogRenderer, "The super resolution upscaler could not be created: {Error}",
+                   ErrorCodeName(superResolution.Error()));
+        return Result<void>::Failure(superResolution.Error());
+    }
+
+    if (auto registered = gpu_.SetTemporalUpscalerAdapter(
+            device.Caps(), UniquePtr<TemporalUpscalerAdapter>(Move(superResolution.Value())));
+        !registered) {
+        Log::Error(LogRenderer, "The super resolution upscaler could not be registered: {Error}",
                    ErrorCodeName(registered.Error()));
         return registered;
     }

@@ -32,3 +32,4 @@
 - 개정 14(2026-12-23): Renderer 개정 661(53장 FU13a) 반영 — 후속 영역 A36 Plume(UE Niagara 대응, 시뮬레이션·정렬 compute 자리)을 더하고 SLQ3이 Plume 문서를 가리키게 했다. 입자 sprite 정점 입력과 값 읽기는 A05에 넣었다. UE 목록(12장)과 집계는 플러그인이 범위 밖이라 그대로다.
 - 개정 15(2026-12-23): Renderer 개정 662·663(53.13b·53.13c절 FU13b·c) 반영 — A05에 입자 ribbon·mesh 정점 입력(`PlumeRibbon`·`PlumeMesh`)과 공용 입자 정점 파일을 더했다.
 - 개정 16(2026-12-23): Renderer 개정 665(54.1절 TS1) 반영 — A07에 `VelocityMeshFlags.rsh`를 더하고 장면 velocity 값에 깊이 비와 화소 표시를 넣었다.
+- 개정 17(2026-12-23): Renderer 개정 667(54.2절 TS2) 반영 — A17에 `PostProcess/SuperResolution/`(compute 셰이더 일곱과 공용 파일 셋, 공유 상수 `Shared/SuperResolutionLayout.h`)을 더했다. probe는 `EngineShaderTests/PostProcess/SuperResolutionProbes.rsf`다. A24 요약에서 이미 들인 기능을 후속이라고 한 문장을 고쳤다.

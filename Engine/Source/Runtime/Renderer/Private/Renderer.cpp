@@ -1447,6 +1447,9 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.skyLightCapture = false;
     result.clipToPrevClip =
         result.historyReset ? Mat4d::Identity() : ComputeClipToPrevClip(result.view, previous);
+    result.rotationalClipToPrevClip = result.historyReset
+                                          ? Mat4d::Identity()
+                                          : ComputeRotationalClipToPrevClip(result.view, previous);
     // occlusion 허용의 CPU 몫(27.5절): 직전 HZB는 직전 renderSize의 것이라 크기가 같아야 한다.
     result.occlusionFromHistory =
         occlusion_ && !result.historyReset && previous.renderSize == result.view.renderSize;

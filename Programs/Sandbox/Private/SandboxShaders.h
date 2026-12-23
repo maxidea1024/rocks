@@ -243,6 +243,10 @@ inline constexpr ShaderTypeDesc ParticleRibbonProbe =
 inline constexpr ShaderTypeDesc ParticleMeshProbe =
     EngineShaderComputeProbeType("EngineShaderParticleMeshProbe", "ParticleMeshProbe",
                                  "/Plugin/EngineShaderTests/Particles/ParticleMeshProbes.rsf");
+// temporal super resolution의 순수 함수(Docs/Design/Renderer 54.2절 11항 TS2)다.
+inline constexpr ShaderTypeDesc SuperResolutionProbe =
+    EngineShaderComputeProbeType("EngineShaderSuperResolutionProbe", "SuperResolutionProbe",
+                                 "/Plugin/EngineShaderTests/PostProcess/SuperResolutionProbes.rsf");
 
 // 그룹 연산 probe의 그룹 스레드 수(PROBE_GROUP_SIZE 값 순서)다.
 inline constexpr rocks::uint32 GroupOperationProbeSizes[] = {64, 256, 100};

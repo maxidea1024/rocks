@@ -155,7 +155,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 일곱(51.7절 PP4), ACES 출력 변환 LUT CS 둘(51.8절 PP5a), custom stencil 복사 PS(51.9.5절
     // PP6b)와 후처리 머티리얼 PS·입력 복사 PS(51.9.6절 PP6c)가 더해졌다.
     // 거친 굴절 타입 다섯(53.10절 FU10)과 sprite 입자 voxel화 VS·PS(53.13d절 FU13d)가 더해졌다.
-    REQUIRE(types.Size() == 311);
+    // temporal super resolution CS 일곱(54.2절 TS2)이 더해졌다.
+    REQUIRE(types.Size() == 318);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -605,12 +606,14 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         const char* format;
         usize hzbPermutations;
         usize fsrCombinations;
+        // temporal super resolution CS 일곱(54.2절 TS2 — 셋은 순열 넷, GLES에서 빠진다)이다.
+        usize superResolutionCombinations;
         usize heterogeneousVolumeCombinations;
         usize sparseVolumeTextureCombinations;
         // illuminance 계 stamp PS(51.4.5절 PP1e4 — GBuffer D 판은 색 대상 다섯이라 GLES에서
         // 빠진다)다.
         usize illuminanceMeterStampCombinations;
-    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 13, 2}, {"GLES31_PC", 1, 0, 8, 6, 1}};
+    } enumerations[] = {{"D3D12_SM6", 2, 11, 16, 18, 13, 2}, {"GLES31_PC", 1, 0, 0, 8, 6, 1}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);
         Array<shader::ShaderLibraryCombination> combinations(manager_test::TestAllocator());
@@ -725,8 +728,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             TranslucentHoldoutTypeCount + MsaaPassCombinationCount + RectLightAtlasTypeCount +
             ProfileAtlasTypeCount + VoxelizeTypeCount + LightShaftTypeCount +
             VolumetricFogVoxelizeTypeCount + VolumetricCloudTypeCount + expected.fsrCombinations +
-            SkyCloudComposeTypeCount + EditorPickTypeCount + DebugPrintTypeCount +
-            DepthOfFieldTypeCount + MotionBlurTypeCount + LensTypeCount +
+            expected.superResolutionCombinations + SkyCloudComposeTypeCount + EditorPickTypeCount +
+            DebugPrintTypeCount + DepthOfFieldTypeCount + MotionBlurTypeCount + LensTypeCount +
             ConvolutionBloomTypeCount + CustomStencilCopyTypeCount +
             expected.heterogeneousVolumeCombinations + expected.sparseVolumeTextureCombinations +
             expected.illuminanceMeterStampCombinations;

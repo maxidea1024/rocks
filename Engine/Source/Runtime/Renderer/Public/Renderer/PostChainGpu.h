@@ -217,6 +217,10 @@ struct PostTemporalInputs {
     // 현재 → 이전 jitter 없는 clip 행렬(RenderViewResult::clipToPrevClip)과 jitter(render 픽셀)다.
     Mat4d clipToPrevClip = Mat4d::Identity();
     Vec2 jitter;
+    // 카메라 이동을 뺀 clipToPrevClip과 view → clip 투영(UpscaleInputs 같은 이름 칸 — 엔진 super
+    // resolution만 읽는다)이다.
+    Mat4d rotationalClipToPrevClip = Mat4d::Identity();
+    Mat4d viewToClip = Mat4d::Identity();
     // 이력을 버리는가(RenderViewResult::historyReset)다.
     bool reset = true;
 };

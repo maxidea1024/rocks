@@ -18,6 +18,7 @@
 #include "LensShaderTypeDescs.h"
 #include "MotionBlurShaderTypeDescs.h"
 #include "RoughRefractionShaderTypeDescs.h"
+#include "SuperResolutionShaderTypeDescs.h"
 
 // 렌더러 셰이더 타입 desc와 거르기다(Docs/Design/Renderer 21.3–21.5절). 원문은 Engine/Shaders 아래
 // /Engine/Private/BasePass(pass)·/Engine/Private/VertexInput(정점 입력)이다(엔진 셰이더 3장 배치).
@@ -3291,6 +3292,14 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &fsr::AccumulateComputeDesc,
     &fsr::RcasComputeDesc,
     &fsr::GenerateReactiveComputeDesc,
+    // temporal super resolution(54.2절 TS2)이다.
+    &super_resolution::DilateVelocityComputeDesc,
+    &super_resolution::DecimateHistoryComputeDesc,
+    &super_resolution::MeasureFlickerComputeDesc,
+    &super_resolution::RejectShadingComputeDesc,
+    &super_resolution::SpatialAntiAliasingComputeDesc,
+    &super_resolution::UpdateHistoryComputeDesc,
+    &super_resolution::ResolveHistoryComputeDesc,
 };
 
 constexpr shader::ShaderVertexInputType VertexInputs[] = {

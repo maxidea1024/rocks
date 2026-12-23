@@ -375,6 +375,9 @@ struct RenderViewResult {
     bool historyReset = true;
     // TAA 재투영 행렬(현재 → 이전 jitter 없는 clip — 29.9절, historyReset이면 항등)이다.
     Mat4d clipToPrevClip = Mat4d::Identity();
+    // 카메라 이동을 뺀 clipToPrevClip이다(54.1절 — 엔진 super resolution이 시차를 가른다,
+    // historyReset이면 항등).
+    Mat4d rotationalClipToPrevClip = Mat4d::Identity();
     // motion blur 흐림 길이를 목표 프레임 시간에 맞추는 상태다(51.6.3절 PP3 — view 이력에서
     // 잇는다).
     MotionBlurTimeState motionBlurTime;

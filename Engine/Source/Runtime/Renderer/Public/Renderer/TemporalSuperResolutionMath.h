@@ -56,8 +56,6 @@ struct SuperResolutionPlan {
     float rejectionClamp = 0.0f;
     float velocityClamp = 0.0f;
     float inversePixelSpeed = 0.0f;
-    // 이번 프레임 표본의 기여 배율이다.
-    float inputContribution = 1.0f;
     // 이력 색에 곱해 이번 preExposure로 맞춘다.
     float historyExposureScale = 1.0f;
     // 깜박임으로 보는 주기(프레임)다. 0이면 판정을 하지 않는다.
