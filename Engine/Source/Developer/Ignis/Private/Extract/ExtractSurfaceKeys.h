@@ -64,6 +64,9 @@ public:
     // 것이어야 한다.
     Result<ContentHash> CloudDigest() noexcept;
 
+    // 하늘에 찍는 sky 재질(ExtractState::skyMaterials의 number 번)의 요약이다. 조건은 같다.
+    Result<ContentHash> SkyDigest(uint32 number) noexcept;
+
     // ExtractState::meshes의 mesh 번 LOD의 빌드 자료 해시다(Initialize 없이도 부른다).
     Result<ContentHash> MeshDigest(uint32 mesh, uint32 lod) noexcept;
 

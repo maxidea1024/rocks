@@ -14,7 +14,8 @@ constexpr float LoweringPi = 3.1415926535897932f;
 constexpr float LoweringTwoPi = LoweringPi * 2.0f;
 constexpr float LoweringDegreesToRadians = LoweringPi / 180.0f;
 constexpr float LoweringRadiansToDegrees = 180.0f / LoweringPi;
-// UE GetSpawnInterpolation()은 보간 생성이 아니면 1이다(보간 생성 값은 합성 PU4e).
+// UE GetSpawnInterpolation()은 보간 생성이 아니면 1이다(보간 생성의 Spawn 문맥은 번역기가 link
+// 자리 값으로 바꾼다 — 08.18.3절).
 constexpr float LoweringSpawnInterpolation = 1.0f;
 
 using LoweringForm = PlumeOpForm;
@@ -283,7 +284,7 @@ constexpr PlumeOpLowering LoweringTable[] = {
     {.name = "Matrix::TransformVector", .form = LoweringForm::TransformVector},
     {.name = "Vector3::Cross", .form = LoweringForm::Cross},
     {.name = "Util::ExecIndex", .form = LoweringForm::ExecIndex},
-    {.name = "Util::SpawnInterpolation",
+    {.name = PlumeSpawnInterpolationOpName,
      .form = LoweringForm::Constant,
      .constant = LoweringSpawnInterpolation},
 };

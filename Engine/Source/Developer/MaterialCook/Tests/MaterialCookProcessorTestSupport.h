@@ -708,7 +708,7 @@ public:
     }
 
     bool IsReimport() const noexcept override {
-        return false;
+        return !existing.IsNull();
     }
 
     ObjectRegistry& Registry() noexcept override {
@@ -724,7 +724,7 @@ public:
             return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
         }
 
-        output = scene_.MakeAsset<Material>(outputId_, 3);
+        output = existing.IsNull() ? scene_.MakeAsset<Material>(outputId_, 3) : existing;
         return output.IsNull() ? Result<ObjectHandle>::Failure(ErrorCode::OutOfMemory)
                                : Result<ObjectHandle>::Success(output);
     }
@@ -777,6 +777,8 @@ public:
     }
 
     ObjectHandle output{};
+    // 재임포트가 돌려줄 기존 출력이다(null이면 새 임포트).
+    ObjectHandle existing{};
     AssetDiagnosticCode failCode = AssetDiagnosticCode::None;
     uint64 failDetail = 0;
 

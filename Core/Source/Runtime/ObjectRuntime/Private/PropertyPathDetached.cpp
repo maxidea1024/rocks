@@ -179,9 +179,19 @@ Result<void> PathCursor::LocateReferenceAt(void* field, PreparedReference::Publi
     return Result<void>::Success();
 }
 
+Result<void> PathCursor::LocateStruct(void* value) noexcept {
+    if (place_ == nullptr) {
+        return Fail(ErrorCode::Unsupported, PropertyPathError::NotCopyable);
+    }
+
+    *place_ = value;
+    return Result<void>::Success();
+}
+
 Result<void> PathCursor::DetachValue(const RuntimeValueOps& ops, const void* value,
                                      DetachedPathFunction enter) noexcept {
-    if (!ops.copy || !ops.swap) {
+    // 자리 찾기는 강한 참조를 담은 struct에만 쓴다(복사할 수 있는 값은 상자로 기록한다).
+    if (!ops.copy || !ops.swap || place_ != nullptr) {
         return Fail(ErrorCode::Unsupported, PropertyPathError::NotCopyable);
     }
 

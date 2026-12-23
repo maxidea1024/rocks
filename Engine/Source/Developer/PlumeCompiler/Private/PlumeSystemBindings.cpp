@@ -360,7 +360,75 @@ Result<void> BindControls(const PlumeSystemCompileRequest& request,
     return Result<void>::Success();
 }
 
+// 한 스크립트의 uniform·인스턴스 매개변수 근원을 정한다. link 자리 uniform(linkSlots — 08.18.3절)은
+// 근원이 없고(Unbound) 메시지도 내지 않는다(link가 행 값으로 바꾼다).
+Result<void> BindScriptSources(const PlumeSystemCompileRequest& request, const BindScript& entry,
+                               PlumeCompiledSystem& result) noexcept {
+    PlumeCompiledScript& script = *entry.script;
+    script.uniformSources.Clear();
+    for (usize index = 0; index < script.uniforms.Size(); ++index) {
+        bool linkSlot = false;
+        for (const PlumeLinkSlotEntry& slot : script.linkSlots) {
+            linkSlot = linkSlot || slot.uniform == index;
+        }
+
+        if (linkSlot) {
+            if (!script.uniformSources.TryPushBack(PlumeUniformSource{})) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            continue;
+        }
+
+        auto source = BindUniform(request, script.uniforms[index], entry, result);
+        if (!source) {
+            return Result<void>::Failure(source.Error());
+        }
+
+        if (!script.uniformSources.TryPushBack(source.Value())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    // 시스템 단계 인스턴스 매개변수도 같은 규칙이다(근원 Engine·User·Unbound — 8.15.3절).
+    script.parameterSources.Clear();
+    for (const PlumeCompiledParameter& parameter : script.parameters) {
+        auto source = BindExternal(request, parameter.name.View(), parameter.type, entry, result);
+        if (!source) {
+            return Result<void>::Failure(source.Error());
+        }
+
+        if (!script.parameterSources.TryPushBack(source.Value())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
+
+Result<void> BindPlumeLinkInput(const PlumeSystemCompileRequest& request,
+                                PlumeCompiledScript& script, int32 emitter, Guid emitterId,
+                                PlumeCompiledSystem& result) noexcept {
+    const usize firstMessage = result.messages.Size();
+    const BindScript entry{&script, emitter, PlumeScriptRole::ParticleUpdate, emitterId,
+                           firstMessage};
+    if (auto bound = BindScriptSources(request, entry, result); !bound) {
+        return bound;
+    }
+
+    // 같은 그래프의 None 갱신 결합이 이미 같은 메시지를 냈다(8.18.3절 4).
+    if (result.messages.Size() > firstMessage) {
+        if (auto removed =
+                result.messages.TryRemoveAt(firstMessage, result.messages.Size() - firstMessage);
+            !removed) {
+            return removed;
+        }
+    }
+
+    return Result<void>::Success();
+}
 
 Result<void> BindPlumeSystem(const PlumeSystemCompileRequest& request,
                              PlumeCompiledSystem& result) noexcept {
@@ -391,31 +459,8 @@ Result<void> BindPlumeSystem(const PlumeSystemCompileRequest& request,
     }
 
     for (const BindScript& entry : scripts) {
-        PlumeCompiledScript& script = *entry.script;
-        script.uniformSources.Clear();
-        for (const PlumeCompiledUniform& uniform : script.uniforms) {
-            auto source = BindUniform(request, uniform, entry, result);
-            if (!source) {
-                return Result<void>::Failure(source.Error());
-            }
-
-            if (!script.uniformSources.TryPushBack(source.Value())) {
-                return Result<void>::Failure(ErrorCode::OutOfMemory);
-            }
-        }
-
-        // 시스템 단계 인스턴스 매개변수도 같은 규칙이다(근원 Engine·User·Unbound — 8.15.3절).
-        script.parameterSources.Clear();
-        for (const PlumeCompiledParameter& parameter : script.parameters) {
-            auto source =
-                BindExternal(request, parameter.name.View(), parameter.type, entry, result);
-            if (!source) {
-                return Result<void>::Failure(source.Error());
-            }
-
-            if (!script.parameterSources.TryPushBack(source.Value())) {
-                return Result<void>::Failure(ErrorCode::OutOfMemory);
-            }
+        if (auto bound = BindScriptSources(request, entry, result); !bound) {
+            return bound;
         }
     }
 

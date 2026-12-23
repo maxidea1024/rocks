@@ -44,12 +44,26 @@ constexpr TextLiteral SaveContentFailedTitleText =
     Loc("Shell.SaveContent.FailedTitle", "Packages Failed To Save");
 constexpr TextLiteral SaveContentFailedText =
     Loc("Shell.SaveContent.Failed", "{Name} could not be saved ({Error}, {Diagnostic}).");
+constexpr TextLiteral SaveContentFirstFailedText =
+    Loc("Shell.SaveContent.FirstFailed",
+        "{Name} could not be saved. {Other} must be saved first, but it could not be saved "
+        "({Error}, {Diagnostic}).");
 
 // 행 모양이다(이름 열 최소 폭·열 사이·행 사이·글과 목록 사이 — Autosave Restore 창과 같은 값).
 constexpr float SaveContentNameColumnWidth = 220.0f;
 constexpr float SaveContentColumnGap = 16.0f;
 constexpr float SaveContentRowGap = 2.0f;
 constexpr float SaveContentListGap = 12.0f;
+
+bool ContainsAsset(Span<const AssetId> ids, AssetId id) noexcept {
+    for (const AssetId each : ids) {
+        if (each == id) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 // 경로 글은 흐린 글자다.
 void MakeSaveContentSubdued(ui::TextLabel& label) noexcept {
@@ -109,26 +123,23 @@ Result<void> ShellSaveContent::CollectRows(Array<SaveContentRow>& out) const noe
 
     EditorAssetSession& assets = editing_.Assets();
     for (const AssetId id : dirty) {
-        const EditorPackageInfo* info = assets.Packages().Find(id);
-        if (info == nullptr) {
-            return Result<void>::Failure(ErrorCode::NotFound);
-        }
-
-        // 색인 경로가 먼저다(이동·이름 바꾸기를 따른다 — 저장 안 한 새 패키지는 집합의 경로).
-        StringView text = info->logicalPath.View();
-        if (auto indexed = assets.Service().Index().FindById(id); indexed) {
-            text = indexed.Value()->path.View();
-        }
-
+        const StringView text = editing_.PathOf(id);
         auto path = ParseLogicalPath(allocator_, text);
         if (!path) {
             return Result<void>::Failure(path.Error());
         }
 
-        SaveContentRow row{.id = id, .name = String(allocator_), .path = String(allocator_)};
+        SaveContentRow row{.id = id,
+                           .name = String(allocator_),
+                           .path = String(allocator_),
+                           .first = Array<AssetId>(allocator_)};
         auto built = row.name.TryAssign(path.Value().Name());
         if (built) {
             built = row.path.TryAssign(text);
+        }
+
+        if (built) {
+            built = assets.Packages().PendingSaves(id, row.first);
         }
 
         if (built) {
@@ -145,9 +156,28 @@ Result<void> ShellSaveContent::CollectRows(Array<SaveContentRow>& out) const noe
 
 Result<void> ShellSaveContent::SaveSelected(Span<const AssetId> ids,
                                             SaveContentFailure* failure) noexcept {
+    Array<AssetId> done(allocator_);
+    Array<AssetId> also(allocator_);
+    Array<AssetId> outside(allocator_);
     for (const AssetId id : ids) {
+        if (ContainsAsset(done.View(), id)) {
+            continue;
+        }
+
         AssetDiagnostic diagnostic;
-        if (auto saved = editing_.Save(id, &diagnostic); !saved) {
+        auto saved = editing_.Save(id, &diagnostic, &also);
+        // done에 적지 못하면(할당 실패) 한 번 더 저장할 뿐이다. 알림에 적지 못한 것은 로그로
+        // 남긴다.
+        (void)done.TryAppend(also.View());
+        outside.Clear();
+        for (const AssetId each : also) {
+            if (!ContainsAsset(ids, each) && !outside.TryPushBack(each)) {
+                Log::Info(LogEditorFramework, "Asset {Id} was also saved", each);
+            }
+        }
+
+        editing_.ReportAlsoSaved(id, outside.View(), static_cast<bool>(saved));
+        if (!saved) {
             if (failure != nullptr) {
                 *failure =
                     SaveContentFailure{.id = id, .error = saved.Error(), .diagnostic = diagnostic};
@@ -293,6 +323,12 @@ Result<void> ShellSaveContent::AddRow(ui::VerticalStack& column,
     Result<void> built = check.Value()->TryAddChild(name.Value());
     if (built) {
         built = check.Value()->SetState(ui::CheckState::Checked);
+        ShellSaveContent* self = this;
+        const usize index = checks_.Size();
+        check.Value()->SetOnChanged(Delegate<void(ui::CheckState)>::CreateLambda(
+            [self, index](ui::CheckState state) noexcept {
+                self->HandleRowToggled(index, state);
+            }));
     }
 
     if (built) {
@@ -319,6 +355,21 @@ Result<void> ShellSaveContent::AddRow(ui::VerticalStack& column,
     }
 
     return built;
+}
+
+void ShellSaveContent::HandleRowToggled(usize index, ui::CheckState state) noexcept {
+    if (index >= rows_.Size() || index >= checks_.Size()) {
+        return;
+    }
+
+    const bool chosen = state == ui::CheckState::Checked;
+    for (usize other = 0; other < rows_.Size() && other < checks_.Size(); ++other) {
+        const bool linked = chosen ? ContainsAsset(rows_[index].first.View(), rows_[other].id)
+                                   : ContainsAsset(rows_[other].first.View(), rows_[index].id);
+        if (other != index && linked) {
+            (void)checks_[other]->SetState(state);
+        }
+    }
 }
 
 void ShellSaveContent::HandleClosed(int32 result) noexcept {
@@ -352,11 +403,13 @@ void ShellSaveContent::SaveChosen(Continuation&& next) noexcept {
 
     SaveContentFailure failure;
     if (saved = SaveSelected(chosen.View(), &failure); !saved) {
+        const StringView first = editing_.FailedFirstPath(failure.id, failure.diagnostic);
         Log::Error(LogEditorFramework,
-                   "Save Content: asset package {Id} could not be saved ({Error}, {Diagnostic}); "
-                   "the operation is canceled",
-                   failure.id, ErrorCodeName(failure.error),
-                   AssetDiagnosticName(failure.diagnostic.code));
+                   "Save Content: '{Path}' could not be saved ({Error}, {Diagnostic}) while saving "
+                   "'{Chosen}'; the operation is canceled",
+                   first.IsEmpty() ? editing_.PathOf(failure.id) : first,
+                   ErrorCodeName(failure.error), AssetDiagnosticName(failure.diagnostic.code),
+                   editing_.PathOf(failure.id));
         ShowFailure(failure);
         return;
     }
@@ -377,9 +430,11 @@ void ShellSaveContent::ShowFailure(const SaveContentFailure& failure) noexcept {
         }
     }
 
+    const StringView first = editing_.FailedFirstPath(failure.id, failure.diagnostic);
     const Text message = Text::Format(
-        SaveContentFailedText,
+        first.IsEmpty() ? SaveContentFailedText : SaveContentFirstFailedText,
         {{"Name", Text::FromValue(name)},
+         {"Other", Text::FromValue(first)},
          {"Error", Text::FromValue(ErrorCodeName(failure.error))},
          {"Diagnostic", Text::FromValue(AssetDiagnosticName(failure.diagnostic.code))}});
     auto dialog = SharedPtr<ui::MessageDialog>::TryMake(

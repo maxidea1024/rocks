@@ -1,3 +1,4 @@
+#include <Plume/PlumePreviousUniform.h>
 #include <Plume/PlumeCompiledFormat.h>
 
 #include "PlumeAllocator.h"
@@ -145,7 +146,9 @@ struct CompiledReadCursor {
         return true;
     }
 
-    bool Role(PlumeScriptRole expected) noexcept {
+    // 역할을 읽어 out에 둔다. expected가 ParticleSpawn이면 ParticleSpawnInterpolated도 받는다(보간
+    // 생성 — 08.18.3절).
+    bool Role(PlumeScriptRole expected, PlumeScriptRole& out) noexcept {
         uint32 role = 0;
         if (!U32(role)) {
             return false;
@@ -155,7 +158,10 @@ struct CompiledReadCursor {
             return Fail("a script role is unknown");
         }
 
-        return role == static_cast<uint32>(expected) || Fail("script roles are out of order");
+        out = static_cast<PlumeScriptRole>(role);
+        const bool interpolated = expected == PlumeScriptRole::ParticleSpawn &&
+                                  out == PlumeScriptRole::ParticleSpawnInterpolated;
+        return out == expected || interpolated || Fail("script roles are out of order");
     }
 
     bool End() noexcept {
@@ -171,7 +177,8 @@ struct CompiledReadCursor {
 Result<bool> CompiledReadScript(CompiledReadCursor& cursor, PlumeScriptRole role,
                                 PlumeCompiledScriptData& script) noexcept {
     Span<const uint8> bytecode;
-    if (!cursor.Role(role) || !cursor.Bytes(bytecode, CompiledReadBytecodeAlignment)) {
+    PlumeScriptRole read = role;
+    if (!cursor.Role(role, read) || !cursor.Bytes(bytecode, CompiledReadBytecodeAlignment)) {
         return Result<bool>::Success(false);
     }
 
@@ -179,7 +186,7 @@ Result<bool> CompiledReadScript(CompiledReadCursor& cursor, PlumeScriptRole role
         return Result<bool>::Success(cursor.Fail("a bytecode is empty"));
     }
 
-    script.role = role;
+    script.role = read;
     if (!script.bytecode.TryAppend(bytecode)) {
         return Result<bool>::Failure(ErrorCode::OutOfMemory);
     }
@@ -566,6 +573,29 @@ bool CompiledReadEmitterField(const PlumeCompiledSystemData& data,
            data.emitters[source.emitter].enabled;
 }
 
+// 이전 값 uniform에 짝 현재 값 uniform이 있는가(8.18.3절 — 이름은 PREV_ 접두사를 뗀 짝 이름,
+// 타입·근원 종류·index·emitter가 같다).
+bool CompiledReadPreviousPaired(const PlumeCompiledScriptData& script,
+                                const PlumeCompiledUniformData& previous) noexcept {
+    const StringView name = previous.name.View();
+    if (!name.StartsWith(PlumePreviousUniformPrefix, StringComparison::CaseSensitive)) {
+        return false;
+    }
+
+    const usize prefix = PlumePreviousUniformPrefix.ByteCount();
+    const StringView current = name.SliceBytes(prefix, name.ByteCount() - prefix);
+    for (const PlumeCompiledUniformData& candidate : script.uniforms) {
+        if (!candidate.source.previous && NameTextEquals(candidate.name.View(), current)) {
+            return candidate.type == previous.type &&
+                   candidate.source.kind == previous.source.kind &&
+                   candidate.source.index == previous.source.index &&
+                   candidate.source.emitter == previous.source.emitter;
+        }
+    }
+
+    return false;
+}
+
 // 스크립트 하나의 uniform 표다(Engine·User index는 이름 표 번호 그대로 — 뒤에 바꾼다).
 Result<bool> CompiledReadUniforms(CompiledReadCursor& cursor, const PlumeCompiledSystemData& data,
                                   PlumeCompiledScriptData& script) noexcept {
@@ -579,11 +609,19 @@ Result<bool> CompiledReadUniforms(CompiledReadCursor& cursor, const PlumeCompile
         StringView name;
         PlumeCompiledUniformData uniform(detail::PlumeAllocator());
         uint32 kind = 0;
+        uint32 flags = 0;
         if (!cursor.Text(name) || !cursor.Type(uniform.type) || !cursor.U32(uniform.firstSlot) ||
             !cursor.U32(uniform.slotCount) || !cursor.U32(kind) ||
-            !cursor.I32(uniform.source.index) || !cursor.I32(uniform.source.emitter)) {
+            !cursor.I32(uniform.source.index) || !cursor.I32(uniform.source.emitter) ||
+            !cursor.U32(flags)) {
             return Result<bool>::Success(false);
         }
+
+        if ((flags & ~PlumeUniformSourcePreviousFlag) != 0) {
+            return Result<bool>::Success(cursor.Fail("a uniform source flag is unknown"));
+        }
+
+        uniform.source.previous = (flags & PlumeUniformSourcePreviousFlag) != 0;
 
         for (const PlumeCompiledUniformData& earlier : script.uniforms) {
             if (NameTextEquals(earlier.name.View(), name)) {
@@ -607,6 +645,16 @@ Result<bool> CompiledReadUniforms(CompiledReadCursor& cursor, const PlumeCompile
         }
 
         uniform.source.kind = static_cast<PlumeUniformSourceKind>(kind);
+        // 이전 값 근원은 보간 생성 스크립트의 Engine·User·InstanceAttribute만이다(08.18.3절).
+        if (uniform.source.previous &&
+            (script.role != PlumeScriptRole::ParticleSpawnInterpolated ||
+             (uniform.source.kind != PlumeUniformSourceKind::Engine &&
+              uniform.source.kind != PlumeUniformSourceKind::User &&
+              uniform.source.kind != PlumeUniformSourceKind::InstanceAttribute))) {
+            return Result<bool>::Success(
+                cursor.Fail("a previous-frame uniform source is not allowed here"));
+        }
+
         if (!CompiledReadEmitterField(data, uniform.source)) {
             return Result<bool>::Success(
                 cursor.Fail("a uniform source emitter does not match its kind"));
@@ -651,6 +699,13 @@ Result<bool> CompiledReadUniforms(CompiledReadCursor& cursor, const PlumeCompile
 
         if (!uniform.name.TryAppend(name) || !script.uniforms.TryPushBack(Move(uniform))) {
             return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    for (const PlumeCompiledUniformData& previous : script.uniforms) {
+        if (previous.source.previous && !CompiledReadPreviousPaired(script, previous)) {
+            return Result<bool>::Success(
+                cursor.Fail("a previous-frame uniform has no matching current uniform"));
         }
     }
 

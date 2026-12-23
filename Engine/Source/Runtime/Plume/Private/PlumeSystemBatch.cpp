@@ -164,6 +164,7 @@ PlumeScriptInputSources InstanceSources(PlumeSystemInstance& instance,
                                         Span<uint8> userWarnings) noexcept {
     PlumeScriptInputSources sources;
     sources.frame = &frame;
+    sources.previousFrame = &instance.PreviousFrame();
     sources.users = &instance.Users();
     sources.userIndices = userIndices;
     sources.userWarnings = userWarnings;
@@ -299,11 +300,15 @@ Result<void> PlumeSystemBatch::Initialize(const PlumeSystemSimSettings& settings
                          "Emitter {Name} uses GPU simulation, which is not supported yet; the "
                          "emitter is disabled",
                          compiledEmitter.name.View());
-        } else if (emitter.interpolatedSpawn != PlumeInterpolatedSpawnMode::NoInterpolation) {
+        } else if ((emitter.interpolatedSpawn != PlumeInterpolatedSpawnMode::NoInterpolation) !=
+                   (compiledEmitter.particleSpawn.role ==
+                    PlumeScriptRole::ParticleSpawnInterpolated)) {
+            // 보간 생성 설정과 컴파일 생성 역할이 다르다(08.18.4절 — 모드 둘의 차이는 컴파일
+            // 결과에 있고 런타임은 같다).
             state = PlumeExecutionState::Disabled;
             Log::Warning(LogPlume,
-                         "Emitter {Name} uses interpolated spawning, which is not supported yet; "
-                         "the emitter is disabled",
+                         "Emitter {Name} interpolated spawn setting does not match its compiled "
+                         "spawn script; it is disabled",
                          compiledEmitter.name.View());
         }
 
@@ -315,7 +320,7 @@ Result<void> PlumeSystemBatch::Initialize(const PlumeSystemSimSettings& settings
             return pushed;
         }
 
-        // 입자 스크립트는 Active로 시작하는 이미터만 읽는다(꺼짐·GPU·보간은 돌지 않는다).
+        // 입자 스크립트는 Active로 시작하는 이미터만 읽는다(꺼짐·GPU·보간 불일치는 돌지 않는다).
         UniquePtr<PlumeEmitterScripts> scripts;
         if (state == PlumeExecutionState::Active) {
             auto made = UniquePtr<PlumeEmitterScripts>::TryMake(detail::PlumeAllocator());
@@ -461,6 +466,10 @@ Result<void> PlumeSystemBatch::BuildEmitters(PlumeSystemInstance& instance) noex
         return resized;
     }
 
+    if (auto resized = instance.previousEmitterFrames_.TryResize(emitterCount); !resized) {
+        return resized;
+    }
+
     if (auto reserved = instance.emitters_.TryReserve(emitterCount); !reserved) {
         return reserved;
     }
@@ -529,6 +538,11 @@ Result<void> PlumeSystemBatch::ActivateInstance(PlumeSystemInstance& instance,
 
     // 알리기 전에 다시 활성하면 그 알림은 빠진다(UE에서도 그 프레임에 완료되지 않는다).
     CancelNotification(instance);
+    // 결합 재설정(UE Reset의 bBindParams — Complete·Disabled였거나 ResetSystem이 아님)은 이전 엔진
+    // 값을 무효로 둔다(ResetParameters — 첫 프레임 이전 = 지금, 08.18.4절).
+    const bool bindReset = mode != PlumeResetMode::ResetSystem ||
+                           instance.actual_ == PlumeExecutionState::Complete ||
+                           instance.actual_ == PlumeExecutionState::Disabled;
     if (instance.actual_ == PlumeExecutionState::Disabled) {
         mode = PlumeResetMode::ReInit;
     }
@@ -573,6 +587,10 @@ Result<void> PlumeSystemBatch::ActivateInstance(PlumeSystemInstance& instance,
         } else {
             emitter.ResetSimulation(mode == PlumeResetMode::ResetAll, seeds[index]);
         }
+    }
+
+    if (bindReset) {
+        instance.previousValid_ = false;
     }
 
     instance.SetRequestedRaw(PlumeExecutionState::Active);
@@ -1003,6 +1021,12 @@ void PlumeSystemBatch::TickFrame(const PlumeBatchTickArgs& args) noexcept {
 
     if (args.deltaTime >= EmitterTickMinDeltaTime) {
         TickEmitters(args);
+    }
+
+    // 이번 프레임 값을 이전 프레임 값으로 둔다(UE FlipParameterBuffers — 이미터 tick 뒤, dt가
+    // 작아 이미터가 돌지 않은 프레임도. 일시정지 인스턴스는 running_에 없다).
+    for (PlumeSystemInstance* instance : running_) {
+        instance->CopyPreviousFrame();
     }
 
     if (auto completed = CompleteInstances(); !completed) {

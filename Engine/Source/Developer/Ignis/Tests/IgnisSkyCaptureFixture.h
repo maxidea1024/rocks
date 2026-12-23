@@ -85,6 +85,12 @@ struct SkyFixture : Fixture {
     // 가운데 location, 크기 size인 상자다. 실패하면 null이다.
     ObjectHandle AddBox(const Vec3d& location, const Vec3d& size, AssetId material,
                         ComponentMobility mobility = ComponentMobility::Static) noexcept {
+        return AddMesh(mesh, location, size, material, mobility);
+    }
+
+    // 크기 1인 메시를 가운데 location에 size배로 놓는다. 실패하면 null이다.
+    ObjectHandle AddMesh(AssetId source, const Vec3d& location, const Vec3d& size, AssetId material,
+                         ComponentMobility mobility = ComponentMobility::Static) noexcept {
         auto actor = GetWorld().SpawnActor<StaticMeshActor>(
             NextSpawn(Transform(Quatd::Identity(), location, size)));
         if (!actor) {
@@ -100,7 +106,7 @@ struct SkyFixture : Fixture {
                                       component = value.StaticMeshComponentHandle();
                                       return Result<void>::Success();
                                   }) &&
-            meshRef.TryAssign(mesh, "").IsOk() && materialRef.TryAssign(material, "").IsOk() &&
+            meshRef.TryAssign(source, "").IsOk() && materialRef.TryAssign(material, "").IsOk() &&
             Edit<StaticMeshComponent>(
                 component, [&](StaticMeshComponent& value) noexcept -> Result<void> {
                     value.SetMobility(mobility);

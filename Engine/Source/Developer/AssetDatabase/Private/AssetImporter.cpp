@@ -98,6 +98,27 @@ void AssetImporterRegistration::Release() noexcept {
     }
 }
 
+Result<void> AssetImportInspection::AddSource(StringView role, StringView path,
+                                              bool required) noexcept {
+    for (const AssetImportFoundSource& source : sources) {
+        if (source.role.View() == role) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    AssetImportFoundSource made(sources.GetAllocator());
+    if (auto assigned = made.role.TryAssign(role); !assigned) {
+        return assigned;
+    }
+
+    if (auto assigned = made.path.TryAssign(path); !assigned) {
+        return assigned;
+    }
+
+    made.required = required;
+    return sources.TryPushBack(rocks::Move(made));
+}
+
 AssetImporterTable::AssetImporterTable(Allocator& allocator, TypeRegistry& types) noexcept
     : types_(&types), importers_(allocator) {
 }
@@ -135,6 +156,11 @@ Result<void> AssetImporterTable::Validate(const AssetImporterInfo& info, Entry& 
 
     // 가변만 받는 임포터(A5h): 고정 역할이 없고 접두가 하나 이상이다.
     if (info.variableSourcesOnly && (!info.roles.IsEmpty() || info.rolePrefixes.IsEmpty())) {
+        return invalid();
+    }
+
+    // 미리 보기는 고정 역할 하나를 읽는다(MeshEditor 10.12절 3).
+    if (info.inspectsSource && (info.variableSourcesOnly || info.roles.Size() > 1)) {
         return invalid();
     }
 

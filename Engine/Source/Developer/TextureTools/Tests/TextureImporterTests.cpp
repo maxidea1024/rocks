@@ -747,6 +747,40 @@ TEST(TextureImport_Reimport) {
     }
 }
 
+// 메시 임포트가 함께 받는 텍스처: 새 출력은 원본의 샘플러 설정을 쓰고, 다시 받은 출력은 그림만
+// 바뀌고 사용자가 바꾼 설정이 남는다(Docs/Design/MeshEditor 10장 MXD19).
+TEST(TextureImport_SurfaceReimportKeepsSettings) {
+    TextureEnv env;
+    REQUIRE(env.ready);
+    const Array<uint8> small = SolidPng(env.allocator, 4, 4, {1, 2, 3, 255});
+    const Array<uint8> large = SolidPng(env.allocator, 8, 8, {1, 2, 3, 255});
+    SurfaceTextureSettings settings;
+    settings.srgb = false;
+    settings.addressX = TextureAddress::Clamp;
+    Imported first(env, {}, nullptr);
+    REQUIRE(
+        ImportSurfaceTexture(first.context, {}, Source(DefaultImportSourceRole, small), settings));
+    Texture2D* texture = static_cast<Texture2D*>(first.context.Imported());
+    REQUIRE(texture != nullptr);
+    CHECK(texture->srgb == 0 && texture->addressX == TextureAddress::Clamp);
+    texture->srgb = 1;
+    texture->addressX = TextureAddress::Mirror;
+    texture->compressionSettings = TextureCompressionSettings::Grayscale;
+    Imported again(env, {}, nullptr, first.context.output);
+    REQUIRE(
+        ImportSurfaceTexture(again.context, {}, Source(DefaultImportSourceRole, large), settings));
+    CHECK(texture->source.sizeX == 8 && texture->srgb == 1 &&
+          texture->addressX == TextureAddress::Mirror &&
+          texture->compressionSettings == TextureCompressionSettings::Grayscale);
+
+    // 재임포트에서 처음 생긴 출력은 새 임포트처럼 원본의 설정을 쓴다.
+    Imported fresh(env, {}, nullptr, first.context.output);
+    fresh.context.newOutput = true;
+    REQUIRE(
+        ImportSurfaceTexture(fresh.context, {}, Source(DefaultImportSourceRole, small), settings));
+    CHECK(texture->srgb == 0 && texture->addressX == TextureAddress::Clamp);
+}
+
 namespace {
 
 bool SameSource(const TextureSource& a, const TextureSource& b) noexcept {

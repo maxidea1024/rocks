@@ -117,7 +117,7 @@ UiDemo 편집 구간은 둘로 나눈다(rocks-51 합의): WH1 시작 ~ WH1 push
 ### 33.12 구현 기록(WH2)
 
 - 파일: `UiWindowHost/Window/UiWindow.h`·`UiWindowSet.h`·`UiWindowSetListener.h`·`FrameStats.h`(UiDemo에서 이동), `UiWindowHost/Rendering/StandaloneShaderHost.h`·`StandaloneUiLaneProcessor.h`(33.7절 묶음 — UiDemo `DemoShaderHost`·`OpenDemoShaders`·`DemoLaneProcessor`), `UiWindowHost/WindowHostLog.h`(`LogUiWindowHost`), `ToolElements/Docking/DockWindowController.h`, `ToolElements/ToolElementsLog.h`(`LogToolElements`).
-- 확장 지점은 `UiWindowSetListener`(`AddListener`)다: `OnWindowAdded`, `OnWindowFrame(창, visible)`(영역 지도 게시 뒤·그리기 목록 갱신 전, 크기 조절 중 그리기 포함 — 끌기 그림 갱신이 쓴다), `ShouldCloseWindow`(독은 탭이 빈 떠 있는 창), `OnWindowClosing(창, closeRequested)`(실패하면 Step은 닫기 요청을 지우고 Run 끝은 오류), `OnWindowRemoved`. 데스크톱 좌표의 창 찾기는 독 컨트롤러가 자기 항목으로 한다(`WindowAt`는 두지 않았다 — 쓰는 곳이 생기면 더한다).
+- 확장 지점은 `UiWindowSetListener`(`AddListener`)다: `OnWindowAdded`, `OnWindowFrame(창, visible)`(영역 지도 게시 뒤·그리기 목록 갱신 전, 크기 조절 중 그리기 포함 — 끌기 그림 갱신이 쓴다), `ShouldCloseWindow`(독은 탭이 빈 떠 있는 창), `OnWindowClosing(창, closeRequested)`(실패하면 Step은 닫기 요청을 지우고 참을 돌려주며 — 물음 창을 열었을 수 있어 Run이 바로 다시 돈다 — Run 끝은 오류), `OnWindowRemoved`. 데스크톱 좌표의 창 찾기는 독 컨트롤러가 자기 항목으로 한다(`WindowAt`는 두지 않았다 — 쓰는 곳이 생기면 더한다).
 - `Step`은 기다리지 않는다. `Run`이 그린 것이 없을 때 다음 타이머 마감까지 기다린다. 주 창은 첫 `Add`다. 스포이드 커서 그림은 `SetWindowImages`로 받아 `Add`가 창마다 건다(UiDemo `ApplyEyeDropperCursor` 삭제).
 - 탭 띄우기 실패는 이제 `LogToolElements` 경고로 남는다(전에는 조용히 원래 창에 남았다). 창 루프 오류는 UiDemo가 종료 코드 9와 함께 Error로 남긴다.
 - WH2 리뷰(권장 2·참고 5) 반영: Step 시작에서 제출 버퍼 비움, listener·창 반복을 자리 index로, 남은 listener·주 창 Remove·빈 창 Add를 크게 알림, 탭 되돌릴 곳은 `IsPrimary` 창.

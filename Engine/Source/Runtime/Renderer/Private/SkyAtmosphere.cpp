@@ -1395,6 +1395,15 @@ SkyAtmospherePixel EvaluateSkySeparatedAerialPerspective(
     return pixel;
 }
 
+Vec3d SampleSkyViewLut(const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
+                       Span<const float> skyView, const Vec3d& direction) noexcept {
+    const Vec3d local = ToReferential(view, direction);
+    const Vec2d uv =
+        ComputeSkyViewLutUv(local, PlanetCameraKm(view).Length(), atmosphere.bottomRadiusKm);
+    const Vec4d sky = SampleSkyLut2D(skyView, SkyViewLutWidth, SkyViewLutHeight, uv.x, uv.y);
+    return Multiply(Vec3d(sky.x, sky.y, sky.z), atmosphere.skyLuminanceFactor);
+}
+
 SkyAtmospherePixel EvaluateSkyAtmospherePixel(
     const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
     const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount], const SkyAtmosphereLuts& luts,
@@ -1412,12 +1421,8 @@ SkyAtmospherePixel EvaluateSkyAtmospherePixel(
         const double viewHeight = position.Length();
         if (viewHeight < atmosphere.topRadiusKm * SkyPlanetRadiusRatioSafeEdge) {
             // FASTSKY(:1003): sky view LUT.
-            const Vec3d local = ToReferential(view, direction);
-            const Vec2d uv = ComputeSkyViewLutUv(local, viewHeight, atmosphere.bottomRadiusKm);
-            const Vec4d sky =
-                SampleSkyLut2D(luts.skyView.View(), SkyViewLutWidth, SkyViewLutHeight, uv.x, uv.y);
             luminance =
-                luminance + Multiply(Vec3d(sky.x, sky.y, sky.z), atmosphere.skyLuminanceFactor);
+                luminance + SampleSkyViewLut(atmosphere, view, luts.skyView.View(), direction);
             pixel.luminance = MinScalar(luminance, SkyMaxOutputLuminance);
             pixel.transmittance = 1.0;
             return pixel;

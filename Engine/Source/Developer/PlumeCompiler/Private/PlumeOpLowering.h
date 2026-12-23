@@ -29,6 +29,10 @@ struct PlumeOpLowering {
     PlumeOpFold fold = PlumeOpFold::None;
 };
 
+// 보간 계수 연산 이름이다(보간 생성이 아니면 상수 1, link 문맥은 자리 값 — Docs/Design/Plume/
+// 08-Simulation/08.18-Pu5dSpawnDetails.ko.md 8.18.3절).
+inline constexpr StringView PlumeSpawnInterpolationOpName = "Util::SpawnInterpolation";
+
 // seed 난수 rand4의 성분 수다(rand3은 앞 셋만 쓴다).
 inline constexpr usize PlumeOpRandLanes = 4;
 

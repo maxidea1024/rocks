@@ -36,6 +36,9 @@ namespace rocks {
 
 namespace detail {
 
+// undo의 struct 기록이 멤버를 게시하는 통로다(ObjectRuntime/Private/UndoStructElements.h).
+struct UndoStructPublish;
+
 // ObjectRefMap 옛 내용(OrderedMap<K, ObjectHandle>)에 value가 있는지다(묶음 게시의 retained —
 // 재확인에 실패한 값만 찾는다, 리플렉션 B9i5).
 template <class K>
@@ -195,6 +198,7 @@ private:
     friend class ObjectRegistry;
     friend class PreparedAttach;
     friend class PreparedReference;
+    friend struct detail::UndoStructPublish;
 
     // 경로로 찾은 단일 참조 위치(element가 있으면 그 StructRefArray 원소 블록 안)를 target으로
     // 바꾼다(PreparedReference::Publish — 규칙은 SetReference와 같다).
@@ -202,6 +206,12 @@ private:
     void PublishReferenceAt(ObjectRef<T>& field, ObjectHandle target,
                             const detail::StructElementLocation* element) noexcept {
         Registry().PublishBatchReference(field, target, element);
+    }
+
+    // 형식을 모르는 강한 참조 자리 하나를 target으로 바꾼다(undo의 struct 기록 — 기대 타입은 준비가
+    // 등록 타입으로 이미 보았다). 그 밖의 규칙은 SetReference와 같다.
+    void PublishHandle(ObjectHandle& field, ObjectHandle target) noexcept {
+        Registry().PublishBatchEdge(field, target, nullptr, nullptr);
     }
 
     // 값 부분 트리 자리 하나(location부터 bytes — element가 있으면 그 StructRefArray 원소 블록 안,

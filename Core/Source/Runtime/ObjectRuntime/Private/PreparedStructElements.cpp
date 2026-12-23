@@ -205,10 +205,23 @@ void PreparedStructElements::NoteRemoved(void* registry, ObjectHandle handle) no
     static_cast<ObjectRegistry*>(registry)->NoteBatchRemoved(handle);
 }
 
-void PreparedStructElements::NoteAdded(void* registry, ObjectHandle handle) noexcept {
+bool PreparedStructElements::HeldBefore(const void* elements, ObjectHandle handle) noexcept {
+    for (const ObjectHandle removed :
+         static_cast<const PreparedStructElements*>(elements)->references_) {
+        if (removed == handle) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void PreparedStructElements::NoteAdded(void* elements, ObjectHandle handle) noexcept {
     // 블록의 handle은 바꾸지 않는다(null은 쓸 때 정규화했다).
+    auto& stage = *static_cast<PreparedStructElements*>(elements);
     ObjectHandle target = handle;
-    static_cast<ObjectRegistry*>(registry)->PublishBatchTarget(target, nullptr);
+    stage.registry_->PublishBatchTarget(target, nullptr, &PreparedStructElements::HeldBefore,
+                                        &stage);
 }
 
 Result<void> PreparedStructElements::CollectReferences() noexcept {
@@ -295,7 +308,7 @@ void PreparedStructElements::Compact(ObjectRegistry* registry) noexcept {
         const uint32 id = kept_[index];
         void* block = id < original_ ? blocks[id] : added_[id - original_];
         if (id >= original_ && registry != nullptr && trace != nullptr) {
-            TraceVisitor visitor(registry, &PreparedStructElements::NoteAdded);
+            TraceVisitor visitor(this, &PreparedStructElements::NoteAdded);
             trace(block, visitor);
         }
 

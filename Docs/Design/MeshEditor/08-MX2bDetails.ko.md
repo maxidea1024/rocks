@@ -7,12 +7,12 @@ MX2b는 7.3절 방향의 구현이다. UE 근거는 `ED/Persona/Private/PersonaM
 | 단계 | 내용 | 선행 | 검증 |
 |---|---|---|---|
 | MX2b1 | Details 상태 객체(8.2절), 범주 순서, Material Slots 범주(8.3절), MeshTools 공개 섹션 함수(8.5절) | MX2a, MXR7, MXR8 | EditorTests, self-test 캡처 |
-| MX2b2 | LOD n 범주와 섹션 행(8.6절): 머티리얼 슬롯 콤보, 섹션 플래그 체크, Disabled 표시, 스킨 메시 Generate Up To·Recompute Tangents(데이터 먼저) | MX2b1 | EditorTests, self-test 캡처 |
-| MX2b3 | LOD Picker 범주, LOD n 범주의 LOD Info·빌드·축소 묶음(필드 경로 행 — 요청 MXR9), 정적 메시 LOD Settings 범주 | MX2b2 | EditorTests, self-test 캡처 |
+| MX2b2 | LOD n 범주와 섹션 행(8.6절): **MX2b2a** 섹션 값 셋(MeshAnimationAssets 개정 36)·Inspector 보강(MXR10 — Strata 29장 ST6d6), **MX2b2b** 범주 머리 글, 머티리얼 슬롯 콤보, 섹션 플래그 체크, Disabled 표시, Generate Up To·Recompute Tangents, 복사·붙여넣기 | MX2b1 | EditorTests, self-test 캡처 |
+| MX2b3 | LOD Picker 범주, 스킨 메시 LOD Info·축소·빌드 묶음과 정적 메시 Screen Size(필드 경로 행 — 요청 MXR9). 정적 메시 축소·빌드 묶음은 MX2c | MX2b2 | EditorTests, self-test 캡처 |
 | MX2b4 | 머티리얼 행의 텍스처 메뉴(UE `bShowUsedTextures` — ML 216행 콤보) | MX2b1 | EditorTests |
 
 - Highlight·Isolate 체크(P 5252행 머티리얼, P 5529행 섹션, S 2295행)는 viewport가 있어야 뜻이 있어 MX5에서 더한다. MX2b는 그 칸을 두지 않는다(빈 자리를 미리 그리지 않는다).
-- MX2b3·MX2b4의 세부는 그 단계를 시작할 때 이 장에 채운다(8.7절은 방향).
+- MX2b4의 세부는 8.7.1절이다.
 
 ### 8.2 Details 상태 객체
 
@@ -31,14 +31,27 @@ MX2b는 7.3절 방향의 구현이다. UE 근거는 `ED/Persona/Private/PersonaM
    - 모양 기록: 지금 모양을 상태 객체에 적는다.
 5. **값 갱신.**
    - 사용자 정의 행의 값은 Inspector가 모른다(29장 ST6d4). 상태 객체가 문서 구독(`DocumentListener`)으로 직접 맞춘다.
-   - revision 통지를 받으면 다음 프레임에 한 번 처리한다(화면 트리 밖이면 바로).
+   - revision 통지를 받으면 바로 처리한다(문서 하나의 명령 하나에 통지 하나라 미룰 까닭이 없다).
      - 모양이 바뀌었으면 다시 짓기를 요청한다. UE의 `OnMaterialListDirty`(P 5413행)와 `ForceRefreshDetails`에 해당한다.
-     - 모양이 그대로면 살아 있는 행 요소의 값만 지금 값으로 맞춘다. 대상: 슬롯 이름 칸(초점이 있으면 그대로), 에셋 칸, 슬롯 수 글자, 체크.
+     - 모양이 그대로면 살아 있는 행 요소의 값만 지금 값으로 맞춘다. 대상: 슬롯 이름 칸, 에셋 칸, 지우기 단추 켜짐.
+     - 이름 칸은 편집 중일 때만 그대로 둔다. 편집 중은 초점이 있고 글이 마지막으로 맞춘 값과 다른 상태다. 초점만 있고 편집하지 않은 칸은 맞춘다. 옛 글로 두면 초점을 잃을 때 확정되어 방금 한 실행 취소를 무른다.
    - 행 요소는 상태 객체의 약한 참조 목록에 둔다. 행 공장이 만들 때 등록하고, 가상화로 버려진 요소는 다음 맞추기에서 지운다.
 6. **쓰기.**
    - 모든 쓰기는 함수 편집 명령 `EditFields`(Strata 18장 ST4d6)다. 고칠 최상위 필드를 밝히고, UE Transaction 제목(8.3절·8.6절 표)으로 undo 하나를 만든다.
    - 값이 같으면 쓰기 함수가 거짓을 돌려 기록이 없다(UE도 같은 값이면 `Modify`하지 않는 곳과 같은 결과).
    - 명령 결과가 Success가 아니면 Warning 로그를 남긴다(문구는 명령 이름과 결과).
+
+7. **구현 세부(MX2b1).**
+   - 상태 객체는 `MeshDetailsLayout`(EditorMesh Private `MeshDetailsLayout.h` — 행 공장·쓰기는 `MeshDetailsSlots.cpp`)다. `Start(document, commands, mesh, kind)`가 문서 구독을 걸고 `Release()`가 푼다. 창이 세부 내용 release 다음에 부른다.
+   - 지우기 경고는 `confirmDelete` hook(`Delegate<void(Delegate<void(bool)>&&)>`)이 비었으면 `MessageDialog`(OkCancel)를 Delete 단추 창에 연다. 시험은 hook으로 답한다(사람 없는 시험 — 대화상자 없음).
+   - 상태 객체는 `SharedPtr`로 만들고 행 delegate는 약하게 잡는다. 창을 닫아도 격자는 다음 배치까지 행 요소를 쥔다. 그 사이 이름 칸이 초점을 잃으면 확정(`FocusLost`)이 불린다. 상태 객체가 사라졌거나 `Release()` 뒤면 아무것도 쓰지 않는다. 다시 짓기 전의 이름 칸이 낸 확정도 쓰지 않는다(번호가 다른 슬롯일 수 있다).
+   - `Release()`는 열린 지우기 경고를 닫는다. 경고에 답할 때 문서 revision이 물을 때와 다르면 Warning을 남기고 지우지 않는다. 지우기 직전에 범위와 사용 표를 다시 본다.
+   - LOD 원본 하나를 읽지 못해도 Material Slots 범주는 그대로 보인다. 그 LOD가 쓰는 슬롯을 모르므로 지우기만 끄고 Warning을 남긴다. 그 원본은 정체가 바뀔 때 다시 연다.
+   - 덧씌움 줄의 CVar는 다음 문서 revision이나 다시 짓기에서 반영된다.
+   - 두 CVar는 EditorMesh 모듈의 `RegisterSettings`가 등록하고, 설정 문맥이 없는 스레드(시험·self-test 전)에서는 기본값(꺼짐)이다.
+   - 머티리얼 슬롯 쓰기의 실행 취소는 코어 `StructRefArray` 기록(Rocks Strata 17.11절 ST4c3a2)이 맡는다. 그 전에는 `materialSlots`가 `Unsupported`라 기록에 남지 않았다.
+   - 이름 칸은 None을 빈 글로 보이고, 빈 글을 확정하면 None이다.
+   - 의존: EditorMesh에 Inspector·EditorBackend·MeshTools·MeshSource·AssetDatabase·ReflectionText·Config를 더한다(Private).
 
 ### 8.3 MX2b1 — Material Slots
 
@@ -78,9 +91,9 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
    - 줄 툴팁은 "Original Imported Material Name: {가져온 이름}"이다(P 5222행 — 가져온 이름이 None이면 "None").
 5. **덧씌움 줄.**
    - 보이는 조건은 CVar가 켜졌거나 덧씌움이 이미 있을 때다(UE 기본 꺼짐).
-     - 스킨 메시 CVar는 `SkeletalMesh.FeatureFlags.UI.ShowMaterialSlotOverlayMaterial`이다(P 84행).
-     - 정적 메시 CVar는 `StaticMesh.FeatureFlags.UI.ShowMaterialSlotOverlayMaterial`이다(S 84행).
-     - 두 CVar는 EditorMesh가 등록한다(CVar 시스템 — 이름·기본값·설명 UE와 같음).
+     - 스킨 메시 CVar는 `mesh.skeletal.ui_show_material_slot_overlay`다(UE `SkeletalMesh.FeatureFlags.UI.ShowMaterialSlotOverlayMaterial` — P 84행).
+     - 정적 메시 CVar는 `mesh.static.ui_show_material_slot_overlay`다(UE `StaticMesh.FeatureFlags.UI.ShowMaterialSlotOverlayMaterial` — S 84행).
+     - 이름은 CVar 시스템 규칙(소문자 점 경로, 첫 마디는 등록된 영역)이라 UE 이름을 그대로 쓰지 못한다. EditorMesh가 영역 `mesh`(기본 영역 테이블에 없다 — `terrain`·`asset`과 같이 더한다, 이미 있으면 그대로)와 두 CVar를 등록한다. 기본값(꺼짐)은 UE와 같고 설명은 UE 설명 끝에 UE 이름을 붙인다.
    - 모양: 글 "Overlay Material"과 에셋 칸(허용 `MaterialBase`, 비우기 있음)이다.
 6. **쓰기**(모두 `EditFields(fields = {materialSlots})`, 섹션을 고치면 그 필드도 더한다):
 
@@ -96,7 +109,7 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
    | 목록 붙여넣기 | "Persona editor: Pasted material list" | "Staticmesh editor: Pasted material list" | 앞에서부터 겹치는 슬롯마다 머티리얼·덧씌움 |
 
 7. **슬롯 지우기.**
-   - 조건: 슬롯을 쓰는 섹션이 없을 때만 된다(단추가 꺼져 있다 — PCH 2088행).
+   - 조건: 슬롯을 쓰는 섹션이 없고 모든 LOD 원본을 읽었을 때만 된다(아니면 단추가 꺼져 있다 — PCH 2088행).
    - 경고: 상태 객체에서 처음 지울 때 한 번 묻는다. `MessageDialog` OkCancel, 글은 "WARNING - Deleting a material slot can break the game play blueprint or the game play code. All indexes after the delete slot will change"다. Cancel이면 아무것도 하지 않는다.
    - 쓰기: 슬롯을 지우고 섹션 번호를 고친다(8.5절 `ShiftSlotIndicesAfterRemove`). 지운 슬롯 뒤를 쓰던 섹션은 지운 뒤에도 같은 슬롯을 쓴다. 고칠 필드는 `materialSlots`·`sectionInfo`이고, 스킨 메시는 `sourceLods`(`lodMaterialMap`)도 고친다.
    - UE 스킨 메시(P 5400–5418행 — 지운 번호보다 큰 슬롯을 쓰는 섹션마다 `LODMaterialMap`에 줄인 번호를 써 넣음)와 같은 결과다(8.8절 4).
@@ -106,10 +119,12 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
    - 새 값이 있고 `importedSlotName`이 None이면 고유한 이름을 쓴다. 후보는 머티리얼 이름, `{이름}_1`, `{이름}_2`…이고, 다른 슬롯의 `importedSlotName`과 겹치지 않는 첫 이름이다.
    - 값이 모두 같으면 쓰지 않는다.
    - 쓰기 순서: 고른 에셋은 `onChanged` 전에 에셋 칸이 연다(29장 ST6d5 — 콜백은 열린 대표 객체 handle을 받는다). apply 안에서는 명령을 부르지 않는다(Busy — 18장 `EditFields` 계약). 슬롯의 `material`·`overlayMaterial`은 StructRefArray 원소 참조라 `ObjectRegistry::SetElementReference`로 쓴다(`MeshMaterialSlot` 규칙 — 참조 멤버는 Registry가 쓴다). 이름 필드는 원소(`operator[]`)에 직접 쓴다. 슬롯 더하기·지우기도 Registry의 원소 API다.
-9. **복사 글**: 리플렉션 JSON(`ReflectionText` `ExportJson`, 용도 Copy — UE `FJsonObjectConverter`)이다.
-   - 행 복사는 `MeshMaterialSlot` 객체, 목록 복사는 슬롯 배열이다.
-   - 붙여넣기는 `ImportJson`으로 임시 값에 읽은 뒤, 위 표의 필드만 옮긴다.
-   - 읽지 못하면 Warning만 남기고 쓰지 않는다. UE는 조용히 무시한다(8.8절 6).
+9. **복사 글**: 리플렉션 JSON 표기(UE `FJsonObjectConverter`)다.
+   - 행 복사는 `MeshMaterialSlot` 객체 하나, 목록 복사는 그 객체의 배열이다.
+   - 키는 필드 도구 이름(`slotName`·`importedSlotName`·`material`·`overlayMaterial`)이다. Name은 문자열, 참조는 `AssetTextResolver` 글(`/Game/M_Red` — null은 `null`)로 `ReflectionText`와 같은 표기다.
+   - `ExportJson`·`ImportJson`을 부르지 않고 `JsonWriter`·`JsonDocument`로 쓴다. 참조 struct 값은 `AssignmentTarget::Value` 대상이 될 수 없고(강한 참조 — TextAssignments.h), `StructRefArray` 원소 대입은 Unsupported이기 때문이다. `uvDensity`는 쓰지 않는다(DisplayOnly 값 — 붙여넣기가 쓰지 않음).
+   - 붙여넣기는 글을 `JsonDocument`로 읽고 `material`·`overlayMaterial` 글을 resolver로 풀어(Hard — 닫힌 패키지는 연다, 타입 `MaterialBase`) 위 표의 필드만 옮긴다. 키가 없으면 그 필드는 그대로다.
+   - 읽지 못하면(JSON 형식·객체 아님·참조 풀기 실패) Warning만 남기고 쓰지 않는다. UE는 조용히 무시한다(8.8절 6).
 
 ### 8.4 범주 순서
 
@@ -144,36 +159,130 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
   - 시험 `MeshSectionEditing_*`(EngineTests `MeshSectionEditingTests.cpp`): `ChooseSectionInfo`, `SectionSourceOf`, `ResolveSectionSlotsMatchesBuild`, `SetSectionInfo`, `ShiftStaticSlots`, `ShiftSkeletalSlots`.
 - 사용 표(슬롯마다 쓰는 (LOD, 섹션) 목록 — UE `MaterialUsedMap`)는 Details 상태 객체가 원본 있는 LOD마다 `ResolveSectionSlots`로 만든다. 원본은 `SectionSourceOf`가 고른 `MeshSourceData`를 기존 함수로 연다.
 - 섹션 수는 원본 `polygonGroupCount`다. baked 원본이 있는 생성 LOD는 baked 원본이다(쿠킹과 같은 원본 — 5장 3.2절 8).
-- 원본을 매번 열지 않는다. 상태 객체는 LOD마다 묶음 슬롯 이름 목록(`MaterialSlotName` 값)을 원본 정체(BulkDataRef 해시)를 키로 기억하고, revision마다 표 계산(`ResolveSectionSlots`의 이름 비교 단계는 기억한 목록으로)만 다시 한다. 그래서 이름 바꾸기·머티리얼 바꾸기는 원본을 열지 않는다. 원본 정체가 바뀐 LOD(재임포트·LOD 적용)만 다시 연다.
+- 원본을 매번 열지 않는다. 상태 객체는 LOD마다 묶음 슬롯 이름 목록(`MaterialSlotName` 값)을 원본 정체를 키로 기억하고, revision마다 표 계산(`ResolveSectionSlots`의 이름 비교 단계는 기억한 목록으로)만 다시 한다. 그래서 이름 바꾸기·머티리얼 바꾸기는 원본을 열지 않는다. 원본 정체가 바뀐 LOD(재임포트·LOD 적용)만 다시 연다. 정체는 위상 bulk와 묶음 속성 `MaterialSlotName` bulk의 내용(`BulkDataRef::SameContent`)과 묶음 수다. 이름은 위상과 다른 bulk라, 이름만 바뀐 원본은 위상이 같다.
 
 ### 8.6 MX2b2 — LOD n 범주와 섹션 행
 
-UE 사실은 지금까지 읽은 것이다. 세부 표(행 순서·툴팁·`IsEnabled` 조건)는 MX2b2 시작 때 이 절에 채운다.
+두 묶음으로 한다. **MX2b2a**는 데이터(아래 6)와 Inspector 보강(요청 MXR10 — Strata 29장 ST6d6)이고, **MX2b2b**는 범주와 섹션 행이다. 줄 번호는 UE 5.8이다(P = `PersonaMeshDetails.cpp`, S = `StaticMeshEditorTools.cpp`, PCH = `PropertyCustomizationHelpers.cpp`).
 
-1. **범주**: UE 이름은 `LOD{n}`이고 우선순위는 Important다. 범주 머리 오른쪽에 가져옴 여부 글이 기울임꼴로 붙는다(P `GetLODImportedText`, `HeaderContent`).
-2. **섹션 목록**(UE `FSectionList` — PCH): 머리 "Sections"(스킨 메시는 접기 없음), 섹션이 없으면 "No Sections" 행, 섹션 행마다 복사·붙여넣기와 Enable·Disable 문맥 메뉴가 있다.
-3. **섹션 행 이름 칸**: "Section {SectionIndex}"이고, 섹션이 꺼져 있으면 "Disabled" 글이 붙는다(P 5619행 — 툴팁 "The section will not be rendered."). 스킨 메시 LOD 0에는 Generate Up To 체크·값이 있다(P 5577행).
-4. **섹션 행 값 칸**: 머티리얼 칸 모양(읽기 전용 — 고르기 없음)과 "Material Slot" 콤보(슬롯 이름 목록, 천에 묶인 섹션이면 끔)다. 그 아래에 종류별 칸이 있다.
-   - 스킨 메시(P 5626행 아래): Clothing 콤보(MX4), Recompute Tangents 콤보, "Cast Shadows", "Visible In RayTracing".
-   - 정적 메시(S 2331행): "Enable Collision"(충돌 켜짐일 때만), "Cast Shadow", "Visible In Ray Tracing", "Affect Distance Field Lighting", "Force Opaque".
-5. **쓰기**: 섹션 플래그는 `SetSectionInfo`로 `sectionInfo`에 쓴다. 슬롯은 종류마다 다르다.
-   - 정적 메시: `sectionInfo` 항목의 `materialIndex`(S 2250행 — "Staticmesh editor: Section material slot changed").
-   - 스킨 메시: 그 LOD `lodMaterialMap[section]`이다(P 6615행). 기본 슬롯(덮어쓰기 없는 `ResolveSectionSlots` 값)과 같으면 -1로 두고, 다르면 배열을 -1로 늘려 쓴다. 제목은 "Persona editor: Section material slot changed"다.
-   - 제목: 정적 메시는 "Staticmesh editor: Set … For section"·"Clear … For section"(S 2414–2555행), 스킨 메시는 "Persona editor: Set Shadow Casting For Section"·"Clear …"·"Set Visible In RayTracing For Section"이다.
-6. **데이터 먼저**: 스킨 메시 Generate Up To(UE `FSkelMeshSection::GenerateUpToLodIndex`)와 Recompute Tangents(UE `ESkinVertexColorChannel`·`bRecomputeTangent`)는 지금 Rocks 섹션 데이터에 없다.
-   - MX2b2에서 MeshAnimationAssets 개정으로 `MeshSectionInfo`에 칸을 더하고 쿠킹 키에 넣는다.
-   - 효과의 몫: Generate Up To는 LOD 생성(축소)이 그 LOD보다 낮은 품질 LOD에서 섹션을 빼는 것이고 MeshTools다. Recompute Tangents는 실행 중 스킨 캐시가 접선을 다시 구하는 것이고 렌더 몫이다(MX2b2 시작 때 요청 번호를 정한다).
+1. **범주**: 이름 `LOD{n}`, 표시 "LOD {n}", 우선순위 Important다(P 150행, S 3993행). 원본 LOD마다 하나다.
+   - 머리 오른쪽 글(기울임꼴): 스킨 메시는 "[inline reduced]"(생성 LOD이고 원본이 있음)·"[generated]"(생성 LOD이고 원본이 없음)다(P 4640행). 정적 메시는 생성 LOD면 "[generated]"다(S 3997행). 생성 LOD 판정은 Mesh 모듈의 공용 함수(`StaticMeshSourceLod.h`·`SkeletalMeshSourceLod.h`)다.
+   - 정적 메시는 그 옆 오른쪽 끝에 "Triangles: {n}"이 있다(S 4031행). 값은 섹션이 읽는 원본의 삼각형 수다. "Vertices"와 화면 크기 글은 빌드 결과가 필요하므로 viewport와 함께(MX5) 더한다. 빈 칸이나 꺼진 글로 두지 않는다.
+   - UE는 고른 LOD 하나만 보인다(`SetCategoryVisibility`). LOD 고르기(LOD Picker)는 MX2b3이므로 MX2b2에서는 모든 LOD 범주를 보인다(UE Custom Mode를 켠 모양).
+2. **섹션 목록**(UE `FSectionList` — PCH 1792행): 묶음 `Sections`, 머리 "Sections"다. 정적 메시는 처음에 접혀 있고(S 2006행), 스킨 메시는 펼쳐 있다(P 3125행).
+   - 머리 행 복사·붙여넣기: 목록 전체다. 섹션이 없으면 복사가 꺼진다.
+   - 섹션이 없으면 "No Sections" 행 하나(가운데)다.
+3. **섹션 행 이름 칸**: "Section {SectionIndex}"다.
+   - UE의 Highlight·Isolate 체크(P 5548행, S 2300행)는 viewport가 있어야 하므로 MX5에서 더한다.
+   - 스킨 메시 LOD 0: "Generate Up To" 체크, 켜져 있으면 숫자 칸이다. 툴팁은 "Generated LODs will use section {0} up to the specified value, and ignore it for lower quality LODs"다. 최솟값은 그 LOD 번호, 슬라이더 최댓값은 max(8, LOD 수)다. 체크를 켜면 그 LOD 번호, 끄면 -1을 쓴다. 숫자는 확정할 때만 쓴다(슬라이더를 움직이는 동안은 칸 안의 값만 바뀐다 — undo 하나).
+   - 꺼진 섹션(스킨 메시 `disabled`): 위 칸 대신 "Disabled" 글이다. 툴팁은 "The section will not be rendered."다.
+4. **섹션 행 값 칸**: 머티리얼 칸(지금 머티리얼 — 고르기·비우기 없음) 아래에 줄이 있다.
+   - "Material Slot" 콤보: 글은 "[{번호}] {슬롯 이름}"이다. 스킨 메시는 기본 슬롯과 다르면 끝에 " (Modified)"가 붙는다. 메뉴는 지금 슬롯을 뺀 모든 슬롯이고, 기본 슬롯은 이름 끝에 " (Default)"가 붙는다(P 5195행). 항목 툴팁은 "Set the material slot name for this section"이다.
+   - 콤보 툴팁: 기본과 다르면 "This section material slot was change from the default value [{DefaultMaterialIndex}]."다. 천에 묶인 섹션이면 콤보가 꺼지고 "Cannot change the material slot when the mesh section use the cloth system."이다. 묶임은 그 LOD `clothBindings`에 섹션이 있는지다.
+   - 정적 메시 줄(S 2331행, 한 줄에 이어 놓음): "Cast Shadow", "Enable Collision", "Visible In Ray Tracing", "Affect Distance Field Lighting", "Force Opaque" 체크다. "Enable Collision"은 `lodForCollision`이 이 LOD일 때만 켜진다. 툴팁은 꺼졌으면 "This LOD is not used for collision, see the LODForCollision setting."이고, 켜졌으면 "Controls whether this section ever has per-poly collision. Disabling this where possible will lower memory usage for this mesh."다.
+   - 스킨 메시 줄(P 5626행, 한 줄에 하나): Clothing 콤보(MX4에서 더함), "Recompute Tangents" 콤보, "Cast Shadows" 체크, "Visible In RayTracing" 체크다. Recompute Tangents 툴팁은 "Specifies how tangents are recomputed after skinning, at runtime. Requires skin cache to be enabled for this mesh."다.
+   - Recompute Tangents 항목(P 6390행): "Disabled", "Enabled with no mask", "Enabled using red mask", "Enabled using green mask", "Enabled using blue mask"다. 항목 툴팁도 UE 글이다.
+5. **쓰기**: 모두 `EditFields` 하나(undo 하나)다. 같은 값이면 기록이 없다.
+   - 플래그는 `SectionInfoForEdit` → 고침 → `SetSectionInfo`로 `sectionInfo`에 쓴다. 항목이 없던 LOD는 LOD 0 항목 사본에서 시작하므로 다른 값이 바뀌지 않는다.
+   - 스킨 메시 LOD 0의 플래그를 쓸 때, 항목이 없어 그 값을 물려받던 다른 LOD는 같은 쓰기에서 지금 값을 항목으로 남긴다. UE 스킨 메시는 섹션 값이 `LODModel.Sections`에 LOD마다 있어 LOD 0만 바뀌기 때문이다. 정적 메시는 UE도 LOD 0으로 대신하므로(`FMeshSectionInfoMap::Get`) 함께 바뀐다.
+   - 정적 메시 슬롯: 항목 `materialIndex`다(S 2250행).
+   - 스킨 메시 슬롯: 그 LOD `lodMaterialMap[section]`이다(P 6615행). 기본 슬롯은 덮어쓰기를 뺀(`lodMaterialMap` 빈 Span) `ResolveSectionSlots` 값이다. 고른 값이 기본과 같으면 -1로 두고(배열이 짧으면 그대로), 다르면 배열을 -1로 늘려 쓴다.
+   - 제목(정적 메시, 앞에 "Staticmesh editor: "): "Section material slot changed", "Set·Clear Shadow Casting For section", "Set·Clear Collision For section", "Set VisibleInRayTracing For section, the section will be visible in ray tracing effects"·"Clear VisibleInRayTracing For section", "Set AffectDistanceFieldLighting For section, the section will be affect distance field lighting"·"Clear AffectDistanceFieldLighting For section", "Set Force Opaque For section, the section will be considered opaque in ray tracing effects"·"Clear Force Opaque For section", "Pasted section list", "Pasted section item"이다.
+   - 제목(스킨 메시, 앞에 "Persona editor: "): "Section material slot changed", "Set·Clear Shadow Casting For Section", "Set·Clear Visible In RayTracing For Section", "Set Recompute Tangent Vertex Color Mask For Section", "Pasted section list", "Pasted section item"이다. 앞말이 없는 제목은 "Set Generate Up To"와 "Set section disabled flag."다.
+   - Enable·Disable 문맥 메뉴(스킨 메시만 — UE는 delegate가 묶인 목록만 보인다, PCH 2018행): `disabled`를 쓴다.
+6. **데이터**(MX2b2a — MeshAnimationAssets 개정 36, 4.4절): `MeshSectionInfo`에 셋을 더한다.
+   - `generateUpToLodIndex`(int32, 기본 -1, -1–127 — UE int8), `recomputeTangent`(bool, 기본 거짓), `recomputeTangentsVertexMaskChannel`(`SkinVertexColorChannel` — Red 0, Green 1, Blue 2, None 3, 기본 None. UE `ESkinVertexColorChannel` 값과 같다)이다.
+   - `generateUpToLodIndex`는 LOD 0 대체로 물려받지 않는다(-1 — UE는 축소로 만든 LOD를 -1로 둔다). 나머지 둘은 `castShadow`처럼 물려받는다(UE 축소는 원본 LOD의 섹션 값을 옮긴다).
+   - 쿠킹: `recomputeTangent`·채널은 쿠킹 섹션(`MeshRenderSection`)과 쿠킹 키에 들어간다. `generateUpToLodIndex`는 쿠킹 결과를 바꾸지 않으므로 둘 다 넣지 않는다.
+   - 효과의 몫: Generate Up To는 스킨 메시 LOD 축소가 읽는다(LOD n을 만들 때 값이 -1이 아니고 n보다 작은 섹션을 뺀다 — UE `SkeletalMeshReductionPlugin.cpp` 625행). Rocks 스킨 메시 축소기는 아직 없으므로 그 단계의 조건으로 적는다. Recompute Tangents는 skin cache가 읽는다. Rocks skin cache는 렌더러 38장 후속이라 요청 MXR11로 남긴다.
+7. **복사·붙여넣기**(JSON — P 2310·2448행, S 2011·2116행): 행은 객체 하나, 목록은 `"Section_{n}"`마다 객체 하나다.
+   - 키: 정적 메시는 `materialIndex`·`enableCollision`·`castShadow`·`visibleInRayTracing`·`affectDistanceFieldLighting`·`forceOpaque`, 스킨 메시는 `materialIndex`·`disabled`·`recomputeTangent`·`recomputeTangentsVertexMaskChannel`(enum 이름)·`castShadow`·`visibleInRayTracing`·`generateUpToLodIndex`다. `materialIndex`는 보이는 슬롯 번호다.
+   - 붙여넣기는 있는 키만 쓴다. 슬롯은 위 5의 슬롯 쓰기와 같은 규칙이다. 슬롯 수 밖이면 그 키만 건너뛰고 Warning이다. 천에 묶인 섹션의 슬롯도 건너뛴다(콤보가 꺼진 것과 같다).
+   - 목록 붙여넣기에서 지금 LOD에 없는 섹션 번호는 무시한다(UE와 같다).
+8. **보임·다시 짓기**: `MeshDetailsLayout`의 모양(`Shape`)에 LOD마다 섹션 수·슬롯·기본 슬롯·천 묶임·꺼짐·생성 여부·삼각형 수를 더한다. 섹션 수·꺼짐·LOD 수·머리 글이 바뀌면 다시 짓고, 슬롯·플래그·숫자는 값만 맞춘다(`SyncWidgets`). 원본을 읽지 못한 LOD는 8.5절처럼 다룬다: 섹션 수를 원본 헤더 값(`polygonGroupCount`)으로 보이고 슬롯 콤보를 끈다(기본 슬롯을 모른다). 플래그는 원본과 상관없으므로 쓸 수 있다.
+   - `sectionInfo` 필드 행은 숨긴다(섹션 행이 대신한다).
+   - 원본을 읽지 못한 LOD에서 이름이나 묶음 번호로 고르던 섹션은 슬롯을 모른다. 콤보 글은 "Unknown"이고, 복사는 `materialIndex`를 적지 않는다. 명시 번호(`lodMaterialMap`·항목 `materialIndex`)인 섹션은 그 번호를 보인다. 두 경우 모두 콤보 툴팁은 "Cannot change the material slot because the source mesh of this LOD could not be read."다.
+   - 원본 자료가 없는 LOD는 머리에 "Triangles"를 보이지 않는다.
+   - 붙여넣은 `generateUpToLodIndex`가 그 LOD 번호보다 작거나 127보다 크면 그 키만 건너뛰고 Warning이다. 행 붙여넣기에 아는 키가 없거나 목록 붙여넣기에 맞는 섹션이 없으면 쓰지 않고 Warning이다.
+   - 행 검색 글은 섹션 머티리얼의 에셋 이름이다(PCH `AddCustomRow` — 없으면 행 이름). 그래서 섹션 머티리얼이 바뀌면 다시 짓는다.
+   - 짓기 한 번의 사용자 정의 행 상한(`InspectorMaxCustomRows` 1024)을 넘는 LOD는 섹션 행 대신 "Too many sections to show ({Count})" 행 하나와 Warning이다. 슬롯 행과 다른 LOD는 그대로 보인다. UE에는 상한이 없다.
+   - 글자 모드인 Generate Up To 칸이 아직 편집되지 않았으면 문서 값을 따라 글도 바꾼다(8.2절 5의 이름 칸과 같은 까닭). 편집 중인 글은 그대로 둔다.
+9. **UE와 다른 점**:
+   - 슬롯 번호가 슬롯 수 밖인 섹션: UE는 행을 만들지 않는다(P 5177행, S 2228행 — 화면에서 고칠 수 없다). Rocks는 머티리얼 "None"과 "[{번호}]" 글로 보이고 콤보로 고칠 수 있다.
+   - 정적 메시 복사: UE는 셋(`MaterialIndex`·`EnableCollision`·`CastShadow`)만 복사한다. Rocks는 행에 보이는 값을 모두 복사한다.
+   - 스킨 메시 복사: UE의 천 자료(`ClothingData.AssetGuid`·`AssetLodIndex`)는 넣지 않는다. UE 붙여넣기는 매핑 없이 번호만 바꾼다. Rocks에서 묶기는 `BindCloth`(MX4)만 한다.
+   - 섹션 쪼갬("Chunked" — 본 수 제한)이 없다. Rocks 섹션은 원본 다각형 묶음 하나다.
+10. **시험**:
+    - MX2b2a — MeshTools: 새 값의 `SetSectionInfo`·`SectionInfoForEdit`(LOD 0 대체에서 `generateUpToLodIndex` -1), 쿠킹 섹션 왕복, `recomputeTangent`·채널을 바꾸면 쿠킹 키가 바뀜, `generateUpToLodIndex`를 바꾸면 그대로, 손상된 채널 값은 CorruptData. Inspector는 29장 ST6d6이 정한다.
+    - MX2b2b — `MeshDetailsLayoutTests.cpp`: 범주 이름·머리 글(원본·생성), 섹션 수·"No Sections", 정적 메시 묶음 처음 접힘, 슬롯 콤보(글·Modified·Default·기본으로 되돌리면 -1·천에 묶이면 꺼짐·범위 밖 번호), 플래그마다 쓰기·제목·undo와 다른 LOD 값 그대로, 충돌 체크 켜짐 조건, Generate Up To 체크·확정, Recompute Tangents 다섯 항목, Enable·Disable, 행·목록 붙여넣기(빠진 키·범위 밖 슬롯·없는 섹션), 원본을 읽지 못한 LOD.
+    - self-test: 정적·스킨 메시 창 스냅샷(push 전 직접 확인). 섹션이 있는 메시로 본다.
 
-### 8.7 MX2b3·MX2b4 — 방향
+### 8.7 MX2b3 — LOD Picker·LOD 설정 행
 
-1. **LOD Picker**(P 2992행 — 범주 `LODCustomMode`, 표시 "LOD Picker", Important):
-   - "LOD" 콤보는 미리보기 LOD다(MXD9 — viewport 전에는 Details에 보일 LOD 고르기만).
-   - Custom Mode 체크와 LOD별 체크(고급 행)가 있다.
-2. **LOD Info·빌드·축소 묶음**은 UE에서 필드 행이다: `GetProperty("LODInfo")->GetChildHandle(n)->GetChildHandle(멤버)`를 `IDetailGroup::AddPropertyRow`로 넣는다(P 2774–2830행).
-   - Rocks에는 사용자 정의 범주·묶음에 필드 경로 행(`sourceLods[n].screenSize` 같은)을 넣는 길이 없다.
-   - 요청 MXR9(Strata 29장 — 경로 행: 값 칸·되돌리기·복사·편집 조건·`SetProperty` 쓰기가 일반 행과 같음)를 MX2b3 시작 때 29장 개정안으로 적어 Strata에 보낸다.
-3. **정적 메시 LOD Settings**(S 3599행 `FLevelOfDetailSettingsLayout::AddToDetailsPanel`): LOD Group 콤보, "LOD Import", Min LOD, "Number of LODs", "Auto Compute LOD Distances", "Apply Changes"(MX2c)다.
-4. **텍스처 메뉴(MX2b4)**: ML 216행 콤보다. 머티리얼이 참조하는 텍스처 목록을 메뉴로 보이고, 고르면 Asset Browser에서 찾아간다. 머티리얼의 텍스처 참조를 얻는 길(에셋 의존 색인 또는 머티리얼 파라미터)을 MX2b4 시작 때 확인한다.
+두 묶음으로 한다. **MX2b3a**는 Inspector 보강(요청 MXR9 — Strata 29장 ST6d7: 필드 경로 행·고급 펼침)이고, **MX2b3b**는 메시 배치다. 줄 번호는 UE 5.8이다(P·S는 8.6절과 같음).
+
+1. **LOD Picker 범주**(P 2992행, S 3895행): 이름 `LODCustomMode`, 표시 "LOD Picker", Important다. Material Slots 뒤, LOD 범주 앞이다.
+   - 행 "LOD"(tag `SelectLOD`, 검색 글 "Select LOD"): 콤보다. 글은 "Auto (LOD 0)" 또는 "LOD {n}"이고 Auto일 때 툴팁은 "With Auto LOD selected, LOD 0's properties are shown by default"다(P 6004·6026행).
+     - 메뉴는 "Auto (LOD 0)"(툴팁 "With Auto LOD selected, LOD 0's properties are visible for editing.")와 LOD마다 "LOD {n}"이다. LOD가 하나면 메뉴가 비므로(P 6083행) 행(이름과 콤보)을 끈다. 격자가 값 칸의 켜짐을 행의 켜짐으로 덮으므로 콤보만 따로 끄지 않는다.
+     - Custom을 켜면 이름과 콤보가 꺼진다(P 6061행).
+   - 행 "Custom"(tag `LODCustomMode`): 체크다. 툴팁 "Custom Mode shows multiple LOD's properties at the same time for easier editing."
+   - LOD마다 행 "LOD {n}"(고급, tag `LOD{n}`): 체크다. Custom이 꺼져 있으면 꺼진다. 처음 값은 모두 켜짐이다. UE는 tag가 모두 `LODCheckBoxRowName`이지만 Rocks tag는 범주 안에서 유일해야 한다.
+   - 고급 행의 펼침은 Custom 값을 따른다(UE `SetShowAdvanced(bCustomLodEditMode)` — P 3247행).
+2. **보이는 LOD 범주**:
+   - Custom이 꺼져 있으면 고른 LOD 하나만 보인다(Auto는 LOD 0). 켜면 체크한 LOD를 모두 보인다. Custom을 켜거나 끌 때 고른 LOD는 켜면 Auto로 돌아가고(P 3297행) 끄면 그대로다.
+   - 상태(고른 LOD·Custom·LOD별 체크)는 `MeshDetailsLayout`이 창 수명 동안 쥔다(UE toolkit `CustomData` — 창을 닫으면 사라짐). 실행 취소 대상이 아니다. viewport가 생기면(MX5) 고른 LOD가 미리보기 LOD(MXD9)가 된다.
+   - LOD 수가 줄어 고른 LOD가 없어지면 Auto다.
+   - 보이지 않는 LOD 범주는 배치에 넣지 않고, 상태가 바뀌면 다시 짓는다(`Request`). 그래서 8.6절 8의 행 상한은 보이는 LOD만 센다. LOD Picker 행과 보이는 LOD마다의 머리 글·설정 행 자리를 먼저 떼어 두고, 남은 자리를 섹션 행이 쓴다.
+3. **스킨 메시 LOD Info 묶음**(P 2791행): 이름 "LOD Info", 섹션 목록 뒤, 처음에는 접혀 있다. 필드 경로 행이고 순서는 다음과 같다.
+   - `sourceLods[n].screenSize`, `lodHysteresis`, `bonesToPrioritize`, `weightOfPrioritization`, `bonesToRemove`.
+   - UE의 켜짐 조건 `IsLODInfoEditingEnabled`는 LOD 설정 에셋이 그 LOD를 덮을 때만 거짓이다. Rocks에는 그 에셋이 없으므로 늘 켜짐이다.
+4. **스킨 메시 축소·빌드 묶음**(P 3148·3165행): `sourceLods[n].reduction`·`build` struct를 경로 행 하나로 넣는다. 머리 이름은 "Reduction Settings"·"Build Settings"이고 처음에는 접혀 있다.
+   - 멤버 순서·이름·범위·종료 기준별 보임은 필드 메타데이터가 이미 UE와 같다(`SkeletalMeshReductionSettings.h`). 배치가 멤버를 따로 나열하지 않는다.
+   - MX2c1부터 축소 묶음은 메시 축소기가 있을 때만 보인다(9.2절 1 — UE P 3151행).
+   - 축소 묶음은 원본이 없고 자기 자신을 줄이는 LOD(`!hasSource && reduction.baseLod == n`)에서만 빠진다(P 3141행 `LodCannotRegenerate`).
+   - 빌드 묶음은 원본이 있고, 생성 LOD가 아니거나 자기 자신을 줄이는 LOD에만 있다(P 3165행).
+   - 쓰기는 바로 메시에 간다(UE도 `ModifyMeshLODSettings` 뒤 메시 값을 직접 고친다). Transaction 제목은 필드 행 제목이다.
+   - 조건이 바뀌는 값(`baseLod`·`hasSource`·축소 비율)은 `SameRows`가 본다.
+   - 스킨 메시의 기본 필드 행 `sourceLods`는 숨긴다(P 3591행 `HideProperty(LODInfoProperty)`).
+5. **정적 메시 Screen Size**(S 4058행): 섹션 목록 뒤 경로 행 `sourceLods[n].screenSize`다. `autoComputeLodScreenSize`가 참이면 꺼진다(S `CanChangeLODScreenSize`).
+6. **정적 메시 축소·빌드 묶음은 MX2c**다. UE 정적 메시는 이 값을 배치가 모아 두었다가 Apply Changes에서 메시에 쓴다(S 4554행 `IsApplyNeeded`·4588행 `ApplyChanges`). 바로 쓰는 행을 먼저 넣으면 MX2 완료 기준("Apply Changes 전에는 적용되지 않음")과 어긋난다. 세부는 9장이다. 그때까지 정적 메시의 기본 필드 행 `sourceLods`를 남긴다.
+7. **LOD Settings 범주**: 데이터가 있는 필드(LOD Group·Minimum LOD·Num Streamed LODs·Auto Compute LOD Distances)는 이미 기본 필드 행이다. 나머지는 그 기능의 단계에서 더한다.
+   - "Number of LODs"·"Apply Changes": MX2c. "LOD Import"·LOD 단추 줄: MX2d.
+   - Auto Compute를 끌 때 계산된 화면 크기를 각 LOD에 옮겨 쓰는 동작(S 4473행)은 MX2c다(9.4절). 그때까지는 저장된 값이 그대로 쓰인다.
+8. **시험**(`MeshDetailsLodTests.cpp`):
+   - LOD Picker 행·글·툴팁, 메뉴 항목과 고르기, LOD 하나면 콤보 꺼짐, Custom 켬·끔, LOD별 체크, 고급 펼침.
+   - 처음에는 LOD 0만 보임, LOD가 줄면 Auto, 다시 지어도 상태 유지, 행 상한은 보이는 LOD만 셈.
+   - LOD Info 행 순서와 쓰기·실행 취소가 그 LOD에만 감, 축소·빌드 묶음의 조건, 종료 기준을 바꾸면 멤버 행이 바뀜, `sourceLods` 기본 행 없음(스킨)·있음(정적).
+   - 정적 Screen Size가 Auto Compute에 따라 켜지고 꺼짐.
+   - MX2b2 시험은 Custom을 켜고 본다. self-test 스냅샷에 LOD Picker가 보인다.
+
+### 8.7.1 MX2b4 — 텍스처 메뉴
+
+UE는 `FMaterialItemView`의 콤보 단추다(ML 216–235행). 스킨 메시와 정적 메시가 모두 `bShowUsedTextures`를 켠다(P 2982행, S 2800행).
+
+1. **자리와 모양.** 슬롯 줄(8.3절 4)의 맨 왼쪽이다. 아이콘은 Texture2D 종류 아이콘(16×16)이고 아래 화살표가 있다(UE `SComboButton` 기본값 `HasDownArrow(true)`). 단추 뒤 여백은 6이다(UE는 단추 칸 3과 다음 칸 3).
+2. **켜짐과 툴팁**(ML 369–402행):
+
+   | 상태 | 단추 | 툴팁 |
+   |---|---|---|
+   | 머티리얼 없음 | 꺼짐 | "Find the material's textures in the content browser" |
+   | 텍스처 없음 | 꺼짐 | "Find the material's textures in the content browser (no texture)" |
+   | 텍스처 있음 | 켜짐 | "Find {MaterialName}'s textures in the content browser" |
+
+   화면 문구의 "content browser"는 Rocks 이름인 "Asset Browser"로 쓴다.
+3. **메뉴**(ML 404–426행). 텍스처마다 항목 하나다. 글은 에셋 이름(번역하지 않음), 툴팁은 "Find this texture in the Asset Browser"다. 고르면 Asset Browser에서 그 에셋을 찾아간다. 순서는 이름 순서다(UE는 셰이더 식 순서 — 사용자에게 뜻이 없다).
+4. **쓰는 텍스처 모으기.** UE `GetUsedTextures`는 컴파일된 셰이더의 텍스처 식마다 지금 값을 준다. 인스턴스면 덮어쓴 값이다. Rocks 에디터 패키지에는 컴파일 결과가 없으므로 그래프를 번역해서 같은 목록을 얻는다. 셰이더 컴파일은 하지 않는다.
+   - 함수는 MaterialCook의 `CollectMaterialUsedTextures(context, catalog, material, out, attributes = nullptr) → Result<bool>`이다. 머티리얼 창과 다른 Details도 쓸 수 있게 EditorMesh에 두지 않는다.
+   - 인스턴스면 사슬의 static 값·기본 속성·레이어 스택을 `ResolveMaterialStaticVariantInputs`로 푼다. 그다음 `MaterialCookSources`로 함수와 텍스처를 모으고 `TranslateMaterial`로 번역한다. 결과는 번역한 모듈의 텍스처 slot이다.
+   - 출력에 이어지지 않은 노드, static 스위치가 고르지 않은 가지, 숨긴 레이어의 텍스처는 빠진다.
+   - 파라미터 slot은 키(소유 에셋·파라미터 ID·scope·레이어·호출 경로)로 잎에서 루트 쪽으로 덮어쓴 값을 찾는다. null 덮어쓰기는 건너뛴다(런타임 `ResolveMaterialInstanceParameters`와 같은 규칙). 없으면 slot의 기본 텍스처다. 루트의 소유 에셋은 쿠킹과 같은 `MaterialPackageAssetId`(패키지의 id)로 얻는다. `Asset::Id()`는 불러온 에셋에만 채워져서, 방금 만든 머티리얼에서는 덮어쓴 값을 찾지 못한다.
+   - 결과에 같은 텍스처는 하나만 둔다.
+   - 그래프 오류가 있거나 출력 노드가 없으면 false를 돌려주고 목록은 빈다. 열지 못하는(지워진) 텍스처를 쓰는 그래프도 번역 오류라 목록 전체가 빈다. UE도 컴파일하지 못한 머티리얼은 텍스처가 없다.
+   - 모으며 연 함수·텍스처 패키지는 닫지 않는다. 닫으면 공용 에셋 실행 취소 기록이 모두 비워진다(Strata 19.5절 `AssetEditing::OnClosed`). 저장 전 hook과 같은 규칙이고, UE도 올린 텍스처를 그대로 둔다.
+5. **언제 모으나.** 켜짐과 툴팁은 슬롯 행을 지을 때와 슬롯의 머티리얼이 바뀐 다음 프레임에 모은다. 머티리얼 바뀜은 문서 알림으로 알게 되는데, 알림은 실행 취소를 적용하는 도중에도 오므로 그 안에서 번역하거나 패키지를 열지 않는다. 다음 프레임까지는 머티리얼이 있으면 단추를 켜 둔다. 툴팁을 열 때와 메뉴를 펼칠 때는 다시 모은다. 그래서 다른 창에서 머티리얼을 고친 뒤에도 마우스를 올리면 맞는다. 프레임마다 모으지 않는다. 실패하면 Warning을 남기고 단추는 켜 둔다. 펼치면 빈 메뉴다.
+6. **시험.**
+   - MaterialCook(EngineTests `MaterialCook_UsedTextures*`): 이어진 노드만, 인스턴스 덮어쓰기(두 단계 사슬·null·중복), 함수 호출마다 다른 덮어쓰기, 레이어, sparse volume texture, 오류(null 인자·타입·부모 없음), 번역하지 못함(지워진 텍스처·출력 노드 없음).
+   - EditorMesh(EditorTests `MeshDetailsTextures_*`): 세 상태의 켜짐과 툴팁, 항목 이름과 순서, 고르면 찾아가기 요청, 머티리얼 바꾸기와 실행 취소 뒤 갱신, 머티리얼 편집 뒤 툴팁에서 갱신, 닫힌 텍스처를 열어도 실행 취소 기록이 그대로인지, 알림 안에서는 열지 않는지, 에셋 문맥 없음, 창을 닫은 뒤.
 
 ### 8.8 UE와 다른 점
 
@@ -184,6 +293,10 @@ UE 사실은 지금까지 읽은 것이다. 세부 표(행 순서·툴팁·`IsEn
 5. **되돌리기 뒤 보이는 값**: UE 정적 메시는 null을 쓴 뒤 칸에 엔진 기본 머티리얼을 보인다(S 2953행). Rocks는 두 종류 모두 "None"을 보인다(null = 엔진 기본 머티리얼 — 스킨 메시 UE와 같은 모양).
 6. **붙여넣기 실패**: UE는 조용히 무시한다. Rocks는 Warning 로그를 남긴다(조용한 실패 금지).
 7. **슬롯 수 글**: UE 정적 메시는 복수형 없이 "{N} Material Slots"다(S 2939행). Rocks는 두 종류 모두 스킨 메시 글(복수형 — "1 Material Slot")을 쓴다.
+8. **없는 LOD Info 값**: UE `FSkeletalMeshLODInfo`의 `SectionsToPrioritize`·`bAllowMeshDeformer`·`SkinCacheUsage`·`MorphTargetPositionErrorTolerance`·`BakePose`·`BakePoseOverride`와 LOD 설정 에셋(`USkeletalMeshLODSettings`)·`NoRefStreamingLODBias`·Quality Level Min LOD는 Rocks에 데이터가 없다. 쓰는 기능이 생길 때 데이터와 행을 함께 더한다. 빈 행이나 꺼진 행으로 두지 않는다.
+9. **Screen Size 행의 값 칸**: MXR12(Inspector ST6d8)로 UE와 같은 모양이 됐다. 머리 행에 기본값 칸과 덮어쓰기 더하기 단추가 있고, 덮어쓰기마다 지우기 단추가 있는 행이 있다. 남은 차이는 RocksStrata 29장 ST6d8에 적는다.
+10. **LOD 설정 행의 되돌리기 화살표 없음**: 배열 원소 안의 값(`sourceLods[n].*`)은 저장 차이 단위가 아니라 Inspector의 다른 원소 행처럼 화살표가 없다. 값은 실행 취소로 되돌린다.
+11. **텍스처 메뉴의 순서와 갱신**: 메뉴는 이름 순서다(UE는 셰이더 식 순서). 단추 켜짐은 UE처럼 프레임마다 보지 않고 8.7.1절 5의 때에 맞춘다. 저장하거나 컴파일하지 않은 그래프 편집도 목록에 반영된다(UE는 컴파일한 뒤).
 
 ### 8.9 요청 MXR8 — Inspector 공개 에셋 칸
 
@@ -201,7 +314,7 @@ UE 사실은 지금까지 읽은 것이다. 세부 표(행 순서·툴팁·`IsEn
   - `SectionSourceOf`: 생성 LOD baked·원본·원본 없음(쿠킹 입력 고르기와 같음).
   - `SetSectionInfo`: 정렬 넣기, 같은 값이면 넣지 않음, LOD 0 대체에서 `disabled` 거짓, LOD 0 항목이 없을 때 넣은 뒤 `ResolveSectionSlots` 값 그대로(`materialIndex = -1`).
   - `ShiftSlotIndicesAfterRemove`: 명시 번호 큼·같음·작음, 묶음 번호 대체 섹션에 줄인 번호를 써 넣음, 이름 대응 섹션 그대로. 고친 뒤 `ResolveSectionSlots`가 지우기 전과 같은 슬롯(번호는 하나 줄인 값)을 준다.
-- **EditorMesh**(`MeshDetailsLayoutTests.cpp` — 창을 지어 세부 표를 읽는다):
+- **EditorMesh**(`MeshDetailsLayoutTests.cpp` — 디스크 임시 프로젝트 세션의 메시 에셋 문서에 `InspectorView`를 `instanceLayouts`(창과 같은 배치)로 지어 격자 원본을 읽는다. 창 연결은 self-test):
   - 범주 순서(스킨·정적), `materialSlots` 필드 행 없음.
   - 머리 행 글(0·1·2 슬롯 — 복수형), "No Materials", 슬롯이 없으면 목록 복사 꺼짐.
   - 더하기 → 슬롯 수와 다시 짓기, undo·redo, 제목.

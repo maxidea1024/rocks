@@ -45,6 +45,7 @@
 #include <Plume/PlumeDataSetLayout.h>
 #include <Plume/PlumeScriptRole.h>
 #include <Plume/PlumeTypeId.h>
+#include <PlumeCompiler/PlumeLinkSlotEntry.h>
 #include <PlumeCompiler/PlumeCompileMessage.h>
 #include <PlumeCompiler/PlumeCompileTag.h>
 #include <PlumeCompiler/PlumeCompiledParameter.h>
@@ -84,6 +85,11 @@ public:
 
     Array<PlumeCompiledUniform>& Uniforms() noexcept {
         return uniforms_;
+    }
+
+    // link 문맥이 낸 link 자리 uniform이다(08.18.3절 — None 문맥은 비어 있다).
+    Array<PlumeLinkSlotEntry>& LinkSlots() noexcept {
+        return linkSlots_;
     }
 
     // 시스템 단계 인스턴스 매개변수다(데이터셋 1 입력 열 — 처음 읽은 차례, 8.15절 PUD130).
@@ -363,6 +369,12 @@ private:
     // uniform의 defaultValue를 defaultBytes(비면 타입 0)로 둔다.
     uint32 UniformValue(StringView text, PlumeTypeId type, bool rapid,
                         Span<const uint8> defaultBytes, Guid node, Name pin) noexcept;
+    // 보간 생성 link 자리(PlumeScriptTranslatorLink.cpp — 08.18.3절). LinkSlotNamed는 Spawn 문맥의
+    // 맵 읽기 Interpolation.* 이름이면 그 자리를 kind에 둔다. LinkSlotRead는 타입을 검사하고
+    // (다르면 TypeMismatch) 자리 값을 낸다. LinkSlotValue는 자리 uniform(종류마다 하나)이다.
+    bool LinkSlotNamed(StringView text, PlumeLinkSlot& kind) const noexcept;
+    uint32 LinkSlotRead(PlumeLinkSlot kind, PlumeTypeId type, Guid node, Name pin) noexcept;
+    uint32 LinkSlotValue(PlumeLinkSlot kind) noexcept;
     // 시스템 단계에서 text가 인스턴스 매개변수 이름인가(User.·Engine.Owner.·Engine.System.·
     // Engine.Emitter.·Engine.<이미터>. — UE bIsPerInstanceBulkSystemParam, 8.15.2절).
     // 타입은 데이터셋 열이 될 수 있고 half 성분이 없어야 한다(아니면 uniform 그대로).
@@ -908,6 +920,8 @@ private:
     Array<PlumeCompiledUniform> uniforms_;
     // uniforms_와 같은 자리의 값 번호다.
     Array<uint32> uniformValues_;
+    // link 자리 uniform(uniforms_ 번호)이다.
+    Array<PlumeLinkSlotEntry> linkSlots_;
     Array<PlumeCompiledParameter> parameters_;
     // parameters_와 같은 자리의 값 번호다.
     Array<uint32> parameterValues_;

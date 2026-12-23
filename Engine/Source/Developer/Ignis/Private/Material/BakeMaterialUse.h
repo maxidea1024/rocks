@@ -11,7 +11,10 @@ enum class BakeMaterialUse : uint8 {
     Surface = 0,
     // CapturedScene 하늘의 볼륨 구름이다: 추적이 표본점마다 매질 값을 읽는다. 번역 대상은 보통
     // 렌더링과 같다(lightBake 거짓).
-    Cloud = 1
+    Cloud = 1,
+    // CapturedScene 하늘의 sky 재질이다: 하늘 광선이 닿은 점마다 발광을 읽는다(14.14절). 번역
+    // 대상은 보통 렌더링과 같다.
+    Sky = 2
 };
 
 } // namespace rocks::bake_material
