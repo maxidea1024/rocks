@@ -194,3 +194,4 @@
 - [24.82 PU5c1 인스턴스 수명 조작 구현 리뷰](24-Revisions/24.82-Pu5c1ImplementationReview.ko.md)
 - [24.83 PU5c2 인스턴스 일시정지 구현 리뷰](24-Revisions/24.83-Pu5c2ImplementationReview.ko.md)
 - [24.84 PU5d 생성 세부 설계 리뷰](24-Revisions/24.84-Pu5dDesignReview.ko.md)
+- [24.85 PU5d 생성 세부 구현 리뷰](24-Revisions/24.85-Pu5dImplementationReview.ko.md)

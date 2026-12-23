@@ -272,10 +272,17 @@ Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& 
     using Out = Result<PlumeCompiledScript>;
     Allocator& allocator = detail::PlumeCompilerAllocator();
     PlumeCompiledScript result;
+    result.role = request.role;
     // 입자 생성·갱신과 시스템·이미터 생성·갱신 여섯이다(06.12.11 PU4e1 — 나머지는 PUD84).
     const bool instance = CompilerIsInstanceRole(request.role);
-    if (request.role != PlumeScriptRole::ParticleSpawn &&
-        request.role != PlumeScriptRole::ParticleUpdate && !instance) {
+    // link 문맥은 그 쪽 입자 단계만이다(Spawn은 생성, Update는 갱신 — 08.18.3절).
+    const bool linkMismatch = (request.spawnLink == PlumeSpawnLink::Spawn &&
+                               request.role != PlumeScriptRole::ParticleSpawn) ||
+                              (request.spawnLink == PlumeSpawnLink::Update &&
+                               request.role != PlumeScriptRole::ParticleUpdate);
+    if ((request.role != PlumeScriptRole::ParticleSpawn &&
+         request.role != PlumeScriptRole::ParticleUpdate && !instance) ||
+        linkMismatch) {
         if (!CompilerAddMessage(result, PlumeCompileMessageCode::UnsupportedRole, StringView(),
                                 request.role)) {
             return Out::Failure(ErrorCode::OutOfMemory);
@@ -416,6 +423,7 @@ Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& 
     result.succeeded = !translator.HasErrors();
     result.messages = Move(translator.Messages());
     result.uniforms = Move(translator.Uniforms());
+    result.linkSlots = Move(translator.LinkSlots());
     result.parameters = Move(translator.Parameters());
     result.particleLayout = Move(layout);
     if (!result.attributesRead.TryAppend(translator.Read())) {

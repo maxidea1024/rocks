@@ -15,6 +15,9 @@ namespace rocks {
 // - emitter: 엔진 값을 읽을 이미터 번호(근원 이미터, 없으면 스크립트 이미터, 시스템이면 −1).
 // - engineValue: Engine 근원의 공급 종류.
 // - type: 근원 값 타입(User 저장소 타입 비교와 layout offset 읽기에 쓴다).
+// - previous: 이전 프레임 값 uniform이다(보간 생성 — 08.18.4절). Engine 근원은 이전 프레임 엔진
+//   값에서, User·InstanceAttribute는 이미터가 가진 이전 uniform 사본의 짝 slot(pairFirst부터)에서
+//   채운다.
 struct PlumeScriptInputItem {
     PlumeUniformSourceKind kind = PlumeUniformSourceKind::Unbound;
     uint32 first = 0;
@@ -23,6 +26,8 @@ struct PlumeScriptInputItem {
     int32 emitter = -1;
     PlumeEngineValue engineValue = PlumeEngineValue::WorldDeltaTime;
     PlumeTypeId type;
+    bool previous = false;
+    uint32 pairFirst = 0;
 };
 
 } // namespace rocks

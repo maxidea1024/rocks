@@ -4,14 +4,18 @@
 #include <PlumeTestFixtures/PlumeSystemTestEnv.h>
 
 #include <Base/InitializerList.h>
+#include <Core/Move.h>
+#include <Core/Text/String.h>
 #include <Core/Math/Float16.h>
 #include <Plume/ParticleBuffer.h>
 #include <Plume/ParticleSet.h>
 #include <Plume/PlumeCompiledSystemData.h>
+#include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeEngineFrame.h>
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeEngineValue.h>
 #include <Plume/PlumeParameterStore.h>
+#include <Plume/PlumePreviousUniform.h>
 #include <Plume/PlumeScriptInputPlan.h>
 #include <Plume/PlumeCompiledFormat.h>
 #include <PlumeCompiler/PlumeCompiledSystemWriter.h>
@@ -201,6 +205,48 @@ PlumeCompiledSystemData PlanCompile() noexcept {
     Need(static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), data)),
          "plan test read failed");
     return data;
+}
+
+// 근원 종류가 kind인 첫 uniform 번호다(없으면 시험 실패).
+usize PlanFindUniform(const PlumeCompiledScriptData& script, PlumeUniformSourceKind kind) noexcept {
+    for (usize index = 0; index < script.uniforms.Size(); ++index) {
+        if (script.uniforms[index].source.kind == kind) {
+            return index;
+        }
+    }
+
+    Need(false, "plan test uniform kind is missing");
+    return 0;
+}
+
+// 보간 생성 역할로 바꾼 script에 uniforms[pair]의 이전 값 uniform(이름 name, 근원 kind, slot은
+// uniform 끝 뒤)을 붙인다. 붙인 uniform의 첫 slot을 돌려준다(08.18.3절).
+uint32 PlanAppendPrevious(PlumeCompiledScriptData& script, usize pair, StringView name,
+                          PlumeUniformSourceKind kind) noexcept {
+    script.role = PlumeScriptRole::ParticleSpawnInterpolated;
+    PlumeCompiledUniformData previous(TestAllocator());
+    const PlumeCompiledUniformData& current = script.uniforms[pair];
+    previous.type = current.type;
+    previous.firstSlot = script.stats.uniformCount;
+    previous.slotCount = current.slotCount;
+    previous.source = current.source;
+    previous.source.kind = kind;
+    previous.source.previous = true;
+    Need(static_cast<bool>(previous.name.TryAppend(name)), "plan test previous name failed");
+    script.stats.uniformCount += previous.slotCount;
+    const uint32 first = previous.firstSlot;
+    Need(static_cast<bool>(script.uniforms.TryPushBack(Move(previous))),
+         "plan test previous uniform failed");
+    return first;
+}
+
+// PREV_ 접두사를 붙인 짝 이름이다.
+String PlanPreviousName(const PlumeCompiledScriptData& script, usize pair) noexcept {
+    String name(TestAllocator());
+    Need(static_cast<bool>(name.TryAppend(PlumePreviousUniformPrefix)) &&
+             static_cast<bool>(name.TryAppend(script.uniforms[pair].name.View())),
+         "plan test previous name failed");
+    return name;
 }
 
 bool PlanHasKind(const PlumeScriptInputPlan& plan, PlumeUniformSourceKind kind) noexcept {
@@ -560,6 +606,127 @@ TEST(PlumeCompiler_InputPlanRejectsCorruptSources) {
     uniform.type = savedType;
     uniform.source = saved;
     CHECK(static_cast<bool>(PlumeScriptInputPlan::Build(script, data, PlanEmitter)));
+}
+
+TEST(PlumeCompiler_InputPlanPreviousSources) {
+    // 이전 값 근원(08.18.4절): 보간 생성이 아닌 역할·즉시 상수 이전 값·짝 없음·접두사 없음은
+    // CorruptData다. User 이전 값은 FillUniforms가 건너뛰고 FillPreviousCopies가 짝 slot의 이전
+    // 사본에서 복사하며, Engine 이전 값은 짝 없이 previousFrame에서 읽는다.
+    using K = PlumeUniformSourceKind;
+    {
+        PlumeCompiledSystemData data = PlanCompile();
+        PlumeCompiledScriptData& script = data.emitters[0].particleUpdate;
+        const usize user = PlanFindUniform(script, K::User);
+        const String name = PlanPreviousName(script, user);
+        PlanAppendPrevious(script, user, name.View(), K::User);
+        script.role = PlumeScriptRole::ParticleSpawn;
+        auto role = PlumeScriptInputPlan::Build(script, data, PlanEmitter);
+        REQUIRE(!role);
+        CHECK(role.Error() == ErrorCode::CorruptData);
+    }
+
+    {
+        PlumeCompiledSystemData data = PlanCompile();
+        PlumeCompiledScriptData& script = data.emitters[0].particleUpdate;
+        const usize user = PlanFindUniform(script, K::User);
+        const String name = PlanPreviousName(script, user);
+        PlanAppendPrevious(script, user, name.View(), K::LiveConstant);
+        auto live = PlumeScriptInputPlan::Build(script, data, PlanEmitter);
+        REQUIRE(!live);
+        CHECK(live.Error() == ErrorCode::CorruptData);
+    }
+
+    for (const StringView badName : {StringView("PREV_User.Nope"), StringView("User.Previous")}) {
+        PlumeCompiledSystemData data = PlanCompile();
+        PlumeCompiledScriptData& script = data.emitters[0].particleUpdate;
+        PlanAppendPrevious(script, PlanFindUniform(script, K::User), badName, K::User);
+        auto unpaired = PlumeScriptInputPlan::Build(script, data, PlanEmitter);
+        REQUIRE(!unpaired);
+        CHECK(unpaired.Error() == ErrorCode::CorruptData);
+    }
+
+    // User 이전 값: 짝 slot의 이전 사본 값이 이전 값 slot에 들어가고 다른 slot은 그대로다.
+    {
+        PlumeCompiledSystemData data = PlanCompile();
+        PlumeCompiledScriptData& script = data.emitters[0].particleUpdate;
+        const usize user = PlanFindUniform(script, K::User);
+        const uint32 pairFirst = script.uniforms[user].firstSlot;
+        const uint32 count = script.uniforms[user].slotCount;
+        const String name = PlanPreviousName(script, user);
+        const uint32 first = PlanAppendPrevious(script, user, name.View(), K::User);
+        auto plan = PlumeScriptInputPlan::Build(script, data, PlanEmitter);
+        REQUIRE(static_cast<bool>(plan));
+        CHECK(plan.Value().HasPreviousCopies());
+        constexpr uint32 untouched = 0xDEADBEEFu;
+        constexpr uint32 previousBase = 0x1000u;
+        Array<uint32> uniforms(TestAllocator());
+        Array<uint32> previous(TestAllocator());
+        REQUIRE(static_cast<bool>(uniforms.TryResize(plan.Value().UniformCount())));
+        REQUIRE(static_cast<bool>(previous.TryResize(plan.Value().UniformCount())));
+        for (usize slot = 0; slot < uniforms.Size(); ++slot) {
+            uniforms[slot] = untouched;
+            previous[slot] = previousBase + static_cast<uint32>(slot);
+        }
+
+        // FillUniforms는 User 이전 값 slot을 쓰지 않는다.
+        PlumeScriptInputSources sources;
+        plan.Value().FillUniforms(uniforms.View(), sources);
+        for (uint32 component = 0; component < count; ++component) {
+            CHECK(uniforms[first + component] == untouched);
+        }
+
+        for (uint32& slot : uniforms) {
+            slot = untouched;
+        }
+
+        plan.Value().FillPreviousCopies(uniforms.View(), previous.View());
+        for (usize slot = 0; slot < uniforms.Size(); ++slot) {
+            const bool copied = slot >= first && slot < first + count;
+            const uint32 expected =
+                copied ? previousBase + pairFirst + static_cast<uint32>(slot - first) : untouched;
+            CHECK(uniforms[slot] == expected);
+        }
+    }
+
+    // Engine 이전 값: 짝 사본이 없고(HasPreviousCopies false) 값은 previousFrame에서 읽는다.
+    {
+        PlumeCompiledSystemData data = PlanCompile();
+        PlumeCompiledScriptData& script = data.emitters[0].particleUpdate;
+        const usize engine = PlanFindUniform(script, K::Engine);
+        const uint32 current = script.uniforms[engine].firstSlot;
+        const uint32 count = script.uniforms[engine].slotCount;
+        const String name = PlanPreviousName(script, engine);
+        const uint32 first = PlanAppendPrevious(script, engine, name.View(), K::Engine);
+        auto plan = PlumeScriptInputPlan::Build(script, data, PlanEmitter);
+        REQUIRE(static_cast<bool>(plan));
+        CHECK(!plan.Value().HasPreviousCopies());
+        PlumeEngineEmitterFrame emitterFrames[2] = {PlanEmitterFrame(0), PlanEmitterFrame(1)};
+        const PlumeEngineFrame now =
+            PlanFrame(0, Span<const PlumeEngineEmitterFrame>(&emitterFrames[0], 1));
+        const PlumeEngineFrame before =
+            PlanFrame(1, Span<const PlumeEngineEmitterFrame>(&emitterFrames[1], 1));
+        const usize constant = static_cast<usize>(script.uniforms[engine].source.index);
+        REQUIRE(constant < PlumeEngineConstants().Size());
+        auto value = PlumeFindEngineValue(PlumeEngineConstants()[constant].name);
+        REQUIRE(static_cast<bool>(value));
+        Array<uint32> uniforms(TestAllocator());
+        REQUIRE(static_cast<bool>(uniforms.TryResize(plan.Value().UniformCount())));
+        PlumeScriptInputSources sources;
+        sources.frame = &now;
+        sources.previousFrame = &before;
+        plan.Value().FillUniforms(uniforms.View(), sources);
+        const PlumeEngineValueContext nowContext{&now, PlanEmitter, false};
+        const PlumeEngineValueContext beforeContext{&before, PlanEmitter, false};
+        for (uint32 component = 0; component < count; ++component) {
+            CHECK(uniforms[current + component] ==
+                  PlumeEngineValueBits(value.Value(), nowContext, component));
+            CHECK(uniforms[first + component] ==
+                  PlumeEngineValueBits(value.Value(), beforeContext, component));
+        }
+
+        CHECK(PlumeEngineValueBits(value.Value(), nowContext, 0) !=
+              PlumeEngineValueBits(value.Value(), beforeContext, 0));
+    }
 }
 
 } // namespace rocks::plume_compiler_test

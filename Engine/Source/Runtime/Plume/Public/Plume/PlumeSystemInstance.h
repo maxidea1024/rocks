@@ -121,6 +121,11 @@ public:
 
     // 마지막으로 모은 프레임 값이다(엔진 값 공급이 읽은 값 — 시험·디버거용).
     const PlumeEngineFrame& Frame() const noexcept;
+    // 이전 프레임 값이다(보간 생성 엔진 이전 값 — 08.18.4절). 묶음 tick이 이 인스턴스의 이미터
+    // tick까지 끝낸 뒤 Frame()의 깊은 복사로 바뀐다. 결합 재설정(AddInstance·ReInit·ResetAll,
+    // Complete·Disabled였던 인스턴스의 재설정) 뒤 첫 복사 전에는 Frame()이다(UE ParametersValid —
+    // 첫 프레임 이전 = 지금). 일시정지 동안과 돌고 있는 인스턴스의 ResetSystem은 그대로다.
+    const PlumeEngineFrame& PreviousFrame() const noexcept;
 
 private:
     friend class PlumeSystemBatch;
@@ -131,6 +136,9 @@ private:
 
     // 요청 상태 규칙(UE SetRequestedExecutionState의 상태 부분): 요청이 Disabled면 바꾸지 않는다.
     void SetRequestedRaw(PlumeExecutionState state) noexcept;
+    // frame_(이미터 값 배열 포함)을 previousFrame_으로 깊이 복사하고 이전 값을 유효로 둔다(UE
+    // FlipParameterBuffers).
+    void CopyPreviousFrame() noexcept;
 
     PlumeSystemBatch* batch_ = nullptr;
     RandomStream* stream_ = nullptr; // 시드를 뽑는 stream(AddInstance에 준 것)
@@ -147,11 +155,16 @@ private:
     PlumeExecutionState requested_ = PlumeExecutionState::Inactive;
     Transform transform_;
     PlumeEngineFrame frame_;
+    PlumeEngineFrame previousFrame_;
+    // previousFrame_이 한 번 이상 복사되었다(거짓이면 이전 값 읽기는 frame_ — UE
+    // ParametersValid).
+    bool previousValid_ = false;
     PlumeParameterStore users_;
     Array<int32> userIndices_;
     Array<uint8> userWarnings_;
     Array<UniquePtr<PlumeEmitterInstance>> emitters_;
     Array<PlumeEngineEmitterFrame> emitterFrames_;
+    Array<PlumeEngineEmitterFrame> previousEmitterFrames_;
     float age_ = 0.0f;
     int32 tickCount_ = 0;
     int32 randomSeed_ = 0;

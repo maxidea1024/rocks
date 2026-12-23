@@ -445,4 +445,63 @@ TEST(PlumeCook_SimulationHostNaturalDeactivate) {
     CHECK(notes.calls == 1);
 }
 
+// 기본 모듈 시스템(Spawn Rate + Initialize Particle + Gravity·Solve·Particle State)의 보간 생성
+// 컴파일(08.18.6절 PU5d1): 컴파일이 성공하고(System State의 System.CurrentLoopDelay 경고는 PU6에서
+// 정리 — 허용) 입자 생성 역할은 ParticleSpawnInterpolated다. 모듈
+// 입력(LiveConstant)은 이전 값 짝이 없다(근원 종류 — 8.18.1절). 같은 설정으로 돌리면 이미터가
+// Active로 입자를 만든다.
+TEST(PlumeCook_SimulationHostInterpolatedModules) {
+    ModuleBench bench;
+    REQUIRE(bench.ready && bench.ImportAll());
+    HostSystem system(bench);
+    BenchFunctionEmitter function(bench);
+    HostBuild(function);
+    function.Finish(false, false);
+    function.entries[0].interpolatedSpawn = PlumeInterpolatedSpawnMode::Interpolation;
+    BenchCompile compiled(bench, system.system, function.Emitters());
+    if (!compiled.succeeded) {
+        compiled.PrintMessages();
+    }
+
+    REQUIRE(compiled.succeeded);
+    const PlumeCompiledSystemData& data = compiled.data;
+    REQUIRE(data.emitters.Size() == 1);
+    const PlumeCompiledScriptData& spawn = data.emitters[0].particleSpawn;
+    CHECK(spawn.role == PlumeScriptRole::ParticleSpawnInterpolated);
+    usize live = 0;
+    for (const PlumeCompiledUniformData& uniform : spawn.uniforms) {
+        if (uniform.source.kind != PlumeUniformSourceKind::LiveConstant) {
+            continue;
+        }
+
+        ++live;
+        CHECK(!uniform.source.previous);
+        for (const PlumeCompiledUniformData& other : spawn.uniforms) {
+            CHECK(!(other.source.previous && other.source.kind == uniform.source.kind &&
+                    other.source.index == uniform.source.index));
+        }
+    }
+
+    CHECK(live > 0);
+    PlumeSimulationHostSettings hostSettings;
+    hostSettings.seed = HostSeed;
+    PlumeSimulationHost host(hostSettings);
+    PlumeEmitterSimSettings emitters[1];
+    emitters[0].interpolatedSpawn = PlumeInterpolatedSpawnMode::Interpolation;
+    PlumeSystemSimSettings settings;
+    settings.compiled = &data;
+    settings.randomSeed = HostSystemSeed;
+    settings.emitters = Span<const PlumeEmitterSimSettings>(emitters);
+    auto batch = host.AddSystem(settings);
+    REQUIRE(static_cast<bool>(batch));
+    auto instance = batch.Value()->AddInstance(PlumeInstanceSimSettings{});
+    REQUIRE(static_cast<bool>(instance));
+    for (usize frame = 0; frame < HostWarmFrames; ++frame) {
+        REQUIRE(static_cast<bool>(host.Tick(BenchDeltaTime)));
+    }
+
+    CHECK(instance.Value()->Emitter(0).ExecutionState() == PlumeExecutionState::Active);
+    CHECK(instance.Value()->Emitter(0).NumParticles() > 0);
+}
+
 } // namespace rocks::plume_cook_test
