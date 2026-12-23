@@ -74,7 +74,7 @@ usize CountScopes(Allocator& allocator, const TempTracePath& path, bool expectSn
 } // namespace
 
 // 묶음은 설정 데이터다: 엔진 층의 목록을 프로젝트 층이 배열 연산으로 고친다. 묶음 안의 모르는
-// 채널은 실패가 아니라 unknown으로 센다. 명령줄 `--trace=`는 나온 순서대로 적용하고 `-`는 끈다.
+// 채널은 실패가 아니라 pending으로 센다. 명령줄 `--trace=`는 나온 순서대로 적용하고 `-`는 끈다.
 TEST(TraceControl_PresetsExpandFromConfigLayers) {
     ConfigFixture fixture;
     PrepareTraceSettings(fixture);
@@ -96,19 +96,61 @@ TEST(TraceControl_PresetsExpandFromConfigLayers) {
         auto change = control.SetChannels("default", true);
         REQUIRE(change);
         CHECK(change.Value().applied == 2);
-        CHECK(change.Value().unknown == 1);
+        CHECK(change.Value().pending == 1);
+        CHECK(change.Value().unknown == 0);
         CHECK(TraceCpuChannel.IsEnabled());
         CHECK(TraceStatsChannel.IsEnabled());
         CHECK(!TraceTaskChannel.IsEnabled());
 
-        const StringView arguments[] = {"--frames=3", "--trace=-cpu, mark", "--trace=bogus"};
+        const StringView arguments[] = {"--frames=3", "--trace=-cpu, mark",
+                                        "--trace=bogus,Not-A-Name"};
         auto applied = control.ApplyCommandLine(Span<const StringView>(arguments, 3));
         REQUIRE(applied);
         CHECK(applied.Value().applied == 2);
+        CHECK(applied.Value().pending == 1);
         CHECK(applied.Value().unknown == 1);
         CHECK(!TraceCpuChannel.IsEnabled());
         CHECK(TraceMarkChannel.IsEnabled());
         CHECK(TraceStatsChannel.IsEnabled());
+    }
+
+    session.Stop();
+}
+
+// 명령줄은 모듈이 채널을 등록하기 전에 적용된다(호스트 부트 순서). 직접 적은 이름과 묶음의 이름
+// 모두 등록 때 켜지고, `-`로 끈 이름은 켜지지 않는다.
+TEST(TraceControl_CommandLineReachesChannelsRegisteredLater) {
+    ConfigFixture fixture;
+    PrepareTraceSettings(fixture);
+    config::ConfigContext& settings = fixture.Context();
+    REQUIRE(settings.AddLayerText(
+        config::ConfigLayer::Engine, "Engine.json5", "Engine", "<engine>",
+        R"({ "TracePresets": { "default": ["late.preset", "late.removed"] } })"));
+    REQUIRE(settings.Sync());
+
+    SystemAllocator allocator;
+    TraceSession session;
+    REQUIRE(session.Start(ManualSettings(allocator)));
+    TraceChannel named{"late.named", "Named on the command line"};
+    TraceChannel fromPreset{"late.preset", "Named by the default preset"};
+    TraceChannel removed{"late.removed", "Named by the preset and removed again"};
+    TraceChannel other{"late.other", "Not named"};
+    {
+        TraceController control(allocator, session, settings);
+        const StringView arguments[] = {"--trace=late.named", "--trace=default,-late.removed"};
+        auto applied = control.ApplyCommandLine(Span<const StringView>(arguments, 2));
+        REQUIRE(applied);
+        CHECK(applied.Value().applied == 0);
+        CHECK(applied.Value().pending == 4);
+
+        REQUIRE(session.RegisterChannel(named));
+        REQUIRE(session.RegisterChannel(fromPreset));
+        REQUIRE(session.RegisterChannel(removed));
+        REQUIRE(session.RegisterChannel(other));
+        CHECK(named.IsEnabled());
+        CHECK(fromPreset.IsEnabled());
+        CHECK(!removed.IsEnabled());
+        CHECK(!other.IsEnabled());
     }
 
     session.Stop();

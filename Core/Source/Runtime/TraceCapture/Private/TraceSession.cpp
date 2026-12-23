@@ -12,6 +12,7 @@ namespace rocks {
 using detail::TraceChannelAccess;
 using detail::TraceEventTypeAccess;
 using detail::TraceRecordShape;
+using detail::TraceRequestedChannel;
 using detail::TraceSessionState;
 using detail::TraceThreadState;
 using detail::TraceTypeEntry;
@@ -22,8 +23,9 @@ using platform::MemoryOrder;
 namespace detail {
 
 TraceSessionState::TraceSessionState(Allocator& owner) noexcept
-    : allocator(&owner), types(owner), schemaBytes(owner), definitionStore(owner), staging(owner),
-      outputBuffer(owner), definitionBatch(owner), compressed(owner), recent(owner) {
+    : allocator(&owner), requestedChannels(owner), types(owner), schemaBytes(owner),
+      definitionStore(owner), staging(owner), outputBuffer(owner), definitionBatch(owner),
+      compressed(owner), recent(owner) {
 }
 
 namespace {
@@ -294,6 +296,17 @@ bool IsRegistered(const TraceSessionState& state, const TraceChannel& channel) n
     return id < TraceFormat::MaxChannels && state.channels[id] == &channel;
 }
 
+// 켜기 요청에서 이 이름의 자리다. 없으면 요청 수다.
+usize FindRequestedChannel(const TraceSessionState& state, const char* name) noexcept {
+    usize index = 0;
+    while (index < state.requestedChannels.Size() &&
+           !platform::CStringEquals(state.requestedChannels[index].name, name)) {
+        ++index;
+    }
+
+    return index;
+}
+
 // 세션 메모리를 모두 해제한다. writer 스레드는 join됐고 출력은 닫혔어야 한다.
 void DestroyState(TraceSessionState* state) noexcept {
     Allocator& allocator = *state->allocator;
@@ -546,6 +559,9 @@ Result<void> TraceSession::RegisterChannel(TraceChannel& channel, bool enabled) 
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
+    enabled =
+        enabled || FindRequestedChannel(state, channel.Name()) < state.requestedChannels.Size();
+
     // 채널 정보를 먼저 정의 버퍼에 넣고 켠다. 그래서 이 채널의 기록은 항상 채널 정보 뒤에 나간다.
     // 다시 쓰는 id도 정보를 다시 기록한다(분석기는 같은 id의 나중 정보를 쓴다).
     uint8 fixed[TraceFormat::ChannelInfoFixedBytes];
@@ -651,6 +667,64 @@ Result<void> TraceSession::SetChannelEnabled(StringView name, bool enabled) noex
     }
 
     return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+Result<TraceChannelRequest> TraceSession::RequestChannel(StringView name, bool enabled) noexcept {
+    using RequestResult = Result<TraceChannelRequest>;
+    if (state_ == nullptr) {
+        return RequestResult::Failure(ErrorCode::WrongContext);
+    }
+
+    TraceRequestedChannel request;
+    if (name.ByteCount() > TraceFormat::MaxNameBytes) {
+        return RequestResult::Failure(ErrorCode::InvalidArgument);
+    }
+
+    platform::MemoryCopy(request.name, name.Data(), name.ByteCount());
+    if (!IsValidChannelName(request.name) || StringView(request.name) != name) {
+        return RequestResult::Failure(ErrorCode::InvalidArgument);
+    }
+
+    TraceSessionState& state = *state_;
+    platform::LockGuard lock(state.registryMutex);
+    TraceChannel* registered = nullptr;
+    for (TraceChannel* channel : state.channels) {
+        if (channel != nullptr && platform::CStringEquals(channel->Name(), request.name)) {
+            registered = channel;
+            break;
+        }
+    }
+
+    if (registered != nullptr && registered->IsReadOnly()) {
+        return RequestResult::Failure(ErrorCode::Unsupported);
+    }
+
+    // 요청을 먼저 고친다(실패하면 채널 상태도 그대로다).
+    const usize index = FindRequestedChannel(state, request.name);
+    const bool requested = index < state.requestedChannels.Size();
+    if (enabled && !requested) {
+        if (state.requestedChannels.Size() >= TraceFormat::MaxChannels) {
+            return RequestResult::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        if (auto added = state.requestedChannels.TryPushBack(request); !added) {
+            return RequestResult::Failure(added.Error());
+        }
+    } else if (!enabled && requested) {
+        if (auto removed = state.requestedChannels.TryRemoveAtSwap(index); !removed) {
+            return RequestResult::Failure(removed.Error());
+        }
+    }
+
+    if (registered == nullptr) {
+        return RequestResult::Success(TraceChannelRequest::Pending);
+    }
+
+    if (auto changed = ChangeChannel(state, *registered, enabled); !changed) {
+        return RequestResult::Failure(changed.Error());
+    }
+
+    return RequestResult::Success(TraceChannelRequest::Applied);
 }
 
 Result<void> TraceSession::RegisterEventType(TraceEventType& type) noexcept {

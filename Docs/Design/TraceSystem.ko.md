@@ -1,6 +1,6 @@
 # 다중 스레드 trace 설계
 
-기준일: 2026-11-20, 개정 9. 여러 스레드의 CPU 구간·카운터·표지·task 수명·GPU 구간을 하나의 시간축에 기록하는 **trace 수집**(TraceCapture)과, 이를 읽는 **trace 분석**(TraceAnalysis)을 정한다.
+기준일: 2026-12-24, 개정 10. 여러 스레드의 CPU 구간·카운터·표지·task 수명·GPU 구간을 하나의 시간축에 기록하는 **trace 수집**(TraceCapture)과, 이를 읽는 **trace 분석**(TraceAnalysis)을 정한다.
 
 [렌더 기반](RenderBase/README.ko.md)의 선행 작업 CP5(다중 스레드 CPU 구간 계측·카운터·GPU 상관)이고 RB7(`GpuScope`, RenderBase 13절)의 기반이다. 요구는 다음 문서에서 온다.
 - [엔진 구현 계획](EngineImplementationPlan.ko.md) 29.1절(계측 체계), 29.4절(필수 로깅·프로파일러), 29.5절(OB01–OB06)
@@ -163,6 +163,10 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론)의 현재 기본 경로다. 경�
   - 이름은 소문자 점 경로이며, 설정 이름 문법(ConfigSystem 5.1절)과 같은 영역 이름 공간을 쓴다(`cpu`, `task`, `gpu`, `frame`, `log`, `mark`, `counter`, `span`, `context`, `memory.alloc`, `io`, `gc`, `asset`). `span`·`context`는 TR2에서 더했다.
   - UE식 대소문자·접미사 무시 해시(`Channel.cpp:52–84`)는 두지 않는다. 이름은 정확히 일치해야 한다.
   - **다시 등록(개정 9)**: 등록을 푼 채널과 같은 이름을 다시 등록하면 그 채널 id를 다시 쓰고 채널 정보(`Trace.ChannelInfo`)를 다시 기록한다(분석기는 같은 id의 나중 정보를 쓴다). 그래서 그 채널의 형 스키마(채널 id를 담는다)도 그대로 맞고 채널 id 상한(128)을 소모하지 않는다. 세션은 채널 이름을 id마다 복사해 둔다(모듈 코드가 내려간 뒤에도 이름을 비교할 수 있게).
+- **켜기 요청(개정 10)**
+  - 명령줄과 콘솔이 적은 채널은 아직 등록되지 않았을 수 있다. 호스트는 세션을 연 직후 `--trace=`를 적용하고, 모듈의 채널(`gpu` — RenderBase)은 그 뒤 모듈 `Startup`에서 등록하기 때문이다. 세션이 요청을 이름으로 기억하고(`TraceSession::RequestChannel`), 그 이름의 채널이 등록되면 켜진 채로 시작한다. 읽기 전용 채널도 이때는 켤 수 있다(등록 때 상태가 고정된다).
+  - 요청은 세션이 끝나거나 같은 이름을 끌 때까지 남는다. 그래서 모듈이 내려갔다가 다시 등록해도(다음 Engine) 켜져 있다. UE도 명령줄 채널 목록을 기억하고 모듈이 올라올 때마다 다시 켠다(`Core/Private/ProfilingDebugging/TraceAuxiliary.cpp:915–944, 2532–2537`). 모듈 알림이 아니라 채널 등록에 거는 이유는 TraceCapture가 모듈 로더를 모르고, 등록이 모듈 `Startup`보다 늦을 수도 있기 때문이다.
+  - 요청은 채널 수 상한(128)까지 기억하고 넘으면 `CapacityExceeded`다. 이름 문법이 틀린 요청은 기억하지 않는다(`InvalidArgument`).
 - **켜기·끄기**
   - 상태는 원자 정수이고, 읽기는 relaxed다. 여러 채널 조건은 AND로 결합한다.
   - 변경은 정의 기록(채널 변경)으로 스트림에 남긴다.
@@ -176,7 +180,7 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론)의 현재 기본 경로다. 경�
   - 코드 API
 - **구현(TR5).** 설정 계층과 잇는 일은 새 모듈 `TraceControl`(Config·TraceCapture 위)이 맡는다. TraceCapture는 Core만 안다.
   - 묶음은 설정 struct `TracePresetSettings`(branch `Engine`, 섹션 `TracePresets`)의 필드다. 필드 하나가 묶음 하나이고 도구 이름이 묶음 이름이다(`default`). 기본 목록은 `Engine/Config/Engine.json5`에 있다. 프로젝트는 같은 섹션에 배열 연산(`$append`·`$remove` 등)을 쓴다. 배열 연산은 struct 필드에만 되므로(ConfigSystem 4.2절) 묶음을 Map으로 두지 않았다. 묶음을 더하면 필드와 이름 표 항목을 함께 더한다.
-  - 이름 목록은 쉼표로 나눈 채널·묶음 이름이고, 앞의 `-`는 끄기다(`--trace=default,-log`). 묶음 안의 모르는 이름(아직 없는 채널)은 세기만 하고, 직접 적은 모르는 이름은 경고 로그를 한 번 남긴다.
+  - 이름 목록은 쉼표로 나눈 채널·묶음 이름이고, 앞의 `-`는 끄기다(`--trace=default,-log`). 아직 등록되지 않은 이름은 켜기 요청으로 남기고 센다(`TraceChannelChange::pending`). 직접 적은 이름이면 잘못 적은 것일 수 있어 경고 로그를 한 번 남긴다(묶음 안의 이름은 로그 없음). 이름 문법이 틀리면 `unknown`으로 세고 경고한다.
 - **표준 채널(개정 7):** `cpu`·`counter`·`mark`·`span`·`frame`·`context`·`task`·`stats`·`log`(TraceCapture가 세션 Start 때 꺼진 상태로 등록), `gpu`(RenderBase). `log`는 로깅 LG15에서 더했다(6.6절).
   - 콘솔 명령은 CVar 명령 핸들이고 인자는 줄의 나머지다(CVarSystem CVR6): `trace.enable cpu,gpu`, `trace.disable log`, `trace.file <경로>`, `trace.stop`(trace.file이 붙인 출력만 뗀다), `trace.snapshot <경로>`.
   - 세션 설정은 CVar 핸들 `trace.*`다(CVarSystem CVR7 — 개정 8): `trace.pool.max_bytes`·`trace.pool.warn_percent`·`trace.recent.bytes`·`trace.writer.period_ms`·`trace.stats.interval_pumps`는 `BootCVar`(봉인 뒤 이번 실행 고정), `trace.snapshot.lock_timeout_ms`는 `CVar`(실행 중 변경)다. 값은 설정 파일의 `Settings` 섹션·`--set`·콘솔로 넣는다(콘솔 이름 문법이 소문자·밑줄이라 이 문서의 낙타 표기와 다르다). 값은 `Range`로 음수를 거부하고(백분율은 0–100), `ReadTraceCaptureSettings(config)`가 봉인 뒤 snapshot에서 읽어 `TraceCaptureSettings`(리플렉션 없는 값 묶음)를 채운다. 세션 설정으로 옮길 때 너무 큰 값은 그 칸의 최대값이다. 설정 struct `TraceCaptureSettings`(섹션 `Trace`)는 없앴으므로 엔진 층 파일의 `"Trace"` 섹션은 이제 모르는 섹션으로 거부된다(`"Settings": {"trace.pool.max_bytes": …}`로 옮긴다). 채널 묶음 `TracePresets`는 배열 값이라 설정 struct로 남는다.
@@ -413,6 +417,7 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론)의 현재 기본 경로다. 경�
 
 ## 13. 개정 이력
 
+- 개정 10(2026-12-24, 공중 항모 데모 세션): 5절에 켜기 요청을 더했다. 명령줄 `--trace=gpu`가 `gpu` 채널의 등록(RenderBase `Startup`)보다 먼저 적용되어 늘 "모르는 채널"로 버려졌고, 묶음 `default`의 `gpu`는 경고도 없이 빠졌다. 세션이 요청을 기억했다가 채널 등록 때 적용한다. `TraceChannelChange`는 등록되지 않은 이름(`pending`)과 문법이 틀린 이름(`unknown`)을 나눈다.
 - 개정 9(2026-11-20, 모듈 로더 ML1 후속): 4절 형 id·5절 채널 등록에 "다시 등록"을 더했다 — 등록을 푼 같은 이름 채널은 id를 다시 쓰고 채널 정보를 다시 기록하며, 같은 이름·같은 스키마 형은 형 id와 스키마를 다시 쓴다. 모듈 수명에 묶인 등록(RenderBase GPU 형 — 모듈 로더 3.12절)이 같은 세션에서 되풀이되기 때문이다.
 - 개정 8(2026-11-19, CVar 세션): 5절 TraceControl 세션 설정을 CVar 핸들(`trace.*` — CVarSystem CVR7)로, 엔진 층 파일의 `"Trace"` 섹션 거부, 콘솔 명령 인자 표기를 CVR6 명령 핸들(줄의 나머지)로 고쳤다.
 - 개정 7(2026-11-18, 로깅 세션 작성·rocks-95 합의): 상관 id 스택을 Core `CorrelationScope`로 옮기고 trace는 확장 칸·관찰자로 기록을 유지한다(6.4절). 문맥 전파는 task 채널과 무관하게 늘 하고 `DedicatedLane::Post`도 전파한다(7절). 표준 채널 `log`와 `Trace.LogMessageSpec`·`Trace.LogMessage`, 분석 `Logs()`·report `logs`를 더했다(5절·6.6절, 로깅 LG15). 재리뷰 반영: spec id 위치는 문자열 내용 해시, 정의 상한 초과 spec은 바로 동봉, 동봉 템플릿 1024 byte 상한과 잘림 비트 2, 동봉 실패는 sink만 센다(6.6절).

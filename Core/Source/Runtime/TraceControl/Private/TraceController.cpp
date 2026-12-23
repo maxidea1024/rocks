@@ -209,21 +209,35 @@ Result<void> TraceController::RegisterConsoleCommands() noexcept {
 
 Result<void> TraceController::SetChannel(StringView name, bool enabled, bool fromPreset,
                                          TraceChannelChange& change) noexcept {
-    const Result<void> set = session_.SetChannelEnabled(name, enabled);
-    if (set) {
-        ++change.applied;
-        return Result<void>::Success();
-    }
+    const auto requested = session_.RequestChannel(name, enabled);
+    if (requested) {
+        if (requested.Value() == TraceChannelRequest::Applied) {
+            ++change.applied;
+            return Result<void>::Success();
+        }
 
-    switch (set.Error()) {
-    case ErrorCode::NotFound:
-        ++change.unknown;
-        // 묶음의 이름은 아직 등록되지 않은 모듈의 채널일 수 있다(기능이 꺼진 빌드 등).
-        if (!fromPreset) {
-            Log::Warning(LogTraceControl, "Unknown trace channel or preset '{Name}' was ignored",
+        ++change.pending;
+        // 잘못 적은 이름인지는 아직 모른다. 묶음의 이름은 기능이 꺼진 빌드에도 있으므로 알리지
+        // 않는다.
+        if (!fromPreset && enabled) {
+            Log::Warning(LogTraceControl,
+                         "Trace channel '{Name}' is not registered yet; it is enabled when a "
+                         "module registers it",
+                         name);
+        } else if (!fromPreset) {
+            Log::Warning(LogTraceControl,
+                         "Trace channel '{Name}' is not registered; there is nothing to disable",
                          name);
         }
 
+        return Result<void>::Success();
+    }
+
+    switch (requested.Error()) {
+    case ErrorCode::InvalidArgument:
+        ++change.unknown;
+        Log::Warning(LogTraceControl, "Invalid trace channel or preset name '{Name}' was ignored",
+                     name);
         return Result<void>::Success();
     case ErrorCode::Unsupported:
         ++change.readOnly;
@@ -231,7 +245,7 @@ Result<void> TraceController::SetChannel(StringView name, bool enabled, bool fro
                      name);
         return Result<void>::Success();
     default:
-        return Result<void>::Failure(set.Error());
+        return Result<void>::Failure(requested.Error());
     }
 }
 
@@ -304,6 +318,7 @@ TraceController::ApplyCommandLine(Span<const StringView> arguments) noexcept {
         }
 
         total.applied += change.Value().applied;
+        total.pending += change.Value().pending;
         total.unknown += change.Value().unknown;
         total.readOnly += change.Value().readOnly;
     }
@@ -412,9 +427,10 @@ Result<void> RunChannels(cvar::CommandContext& context, StringView channels,
     }
 
     StringBuilder<128> line(context.GetAllocator());
-    static_cast<void>(line.TryAppendFormat("{} channel(s) {}, {} unknown, {} read-only",
-                                           change.Value().applied, enabled ? "enabled" : "disabled",
-                                           change.Value().unknown, change.Value().readOnly));
+    static_cast<void>(line.TryAppendFormat(
+        "{} channel(s) {}, {} not registered yet, {} unknown, {} read-only", change.Value().applied,
+        enabled ? "enabled" : "disabled", change.Value().pending, change.Value().unknown,
+        change.Value().readOnly));
     WriteLine(context, line.View());
     return Result<void>::Success();
 }
