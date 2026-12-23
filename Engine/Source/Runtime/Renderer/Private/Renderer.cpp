@@ -1545,6 +1545,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             VolumetricCloudRenderTargetMode(volumetricCloud_.renderTargetMode);
 
         result.volumetricCloudSettings = volumetricCloud_;
+        result.volumetricCloudWindVelocity = cloud.windVelocity;
         // capture view(44.5f절 VC6c2)와 직교 view(VC6e — UE는 직교에 볼륨 렌더 타깃을 쓰지
         // 않는다)는 직접 배치다(추적 크기 = view 크기).
         const bool orthographic = result.view.projection == ViewProjection::Orthographic;

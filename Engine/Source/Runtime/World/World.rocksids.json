@@ -5008,6 +5008,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::VolumetricCloudComponent::windVelocity_",
+      "id": "e436e7ce282b47c1af921b04606fb5e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::WorldClassesSettings::worldSettingsClass",
       "id": "fe08cbbf02c54e9f93622eaea4e0de2b",
       "aliases": [],

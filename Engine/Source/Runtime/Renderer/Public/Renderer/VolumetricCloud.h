@@ -443,6 +443,20 @@ VolumetricCloudRenderTargetOf(const IntVec2& viewRectMin, const IntVec2& viewSiz
 ROCKS_RENDERER_API VolumetricCloudRenderTarget
 VolumetricCloudDirectTargetOf(const IntVec2& viewRectMin, const IntVec2& viewSize) noexcept;
 
+// 구름 history 재투영 행렬이다(44.5g절 VC8c 11): 현재 clip → 직전 clip에, history를 만든 뒤로
+// 구름이 바람에 실려 간 거리 travel(world cm — 바람 속도 × 지난 시간)을 되돌리는 이동을 끼운다. 이
+// 자리의 구름은 그때 travel만큼 뒤에 있었다. travel이 0이면 clipToPrevClip 그대로다. 행렬 둘은 TAA
+// jitter를 뺀 현재 view의 것이다.
+//
+// 사용 예:
+//   inputs.clipToPrevClip = VolumetricCloudClipToPrevClip(
+//       result.clipToPrevClip, view.clipToTranslatedWorldNoJitter,
+//       view.translatedWorldToClipNoJitter, cloud.windVelocity * (view.time - historyTime));
+ROCKS_RENDERER_API Mat4d VolumetricCloudClipToPrevClip(const Mat4d& clipToPrevClip,
+                                                       const Mat4d& clipToTranslatedWorld,
+                                                       const Mat4d& translatedWorldToClip,
+                                                       const Vec3d& travel) noexcept;
+
 // 재구성 입력이다: history가 있는가, 노출 전 배율 보정(이번 ÷ 직전), 파란 잡음 jitter를 쓰는가(주
 // view — 반사·capture는 0.5), 현재 clip → 직전 clip, TAA jitter를 뺀 clip → translated
 // world(RenderView clipToTranslatedWorldNoJitter)다. forwardShading은 합성이 모든 픽셀을 물

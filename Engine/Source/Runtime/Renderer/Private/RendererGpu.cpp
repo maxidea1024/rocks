@@ -11421,7 +11421,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 // GBuffer B가 없는 view는 합성이 모든 픽셀을 물 픽셀로 본다(44.5f절 VC6j 개정 515 —
                 // UE ForwardShadingEnable).
                 reconstructInputs.forwardShading = !deferred || output.gbufferB.IsNull();
-                reconstructInputs.clipToPrevClip = view.clipToPrevClip;
+                const double cloudHistorySeconds =
+                    cloudHistory != nullptr
+                        ? static_cast<double>(view.view.time) - cloudHistory->time
+                        : 0.0;
+                reconstructInputs.clipToPrevClip = VolumetricCloudClipToPrevClip(
+                    view.clipToPrevClip, view.view.clipToTranslatedWorldNoJitter,
+                    view.view.translatedWorldToClipNoJitter,
+                    view.volumetricCloudWindVelocity * cloudHistorySeconds);
                 reconstructInputs.clipToTranslatedWorld = view.view.clipToTranslatedWorldNoJitter;
                 VolumetricCloudConstants cloudConstants = view.volumetricCloudConstants;
                 ApplyVolumetricCloudRenderTarget(cloudConstants, cloudTarget,
@@ -11801,7 +11808,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                                    view.view.preExposure,
                                                                    exportedSecondary.Value(),
                                                                    exportSecondary,
-                                                                   cloudTarget.mode};
+                                                                   cloudTarget.mode,
+                                                                   view.view.time};
                         if (auto pushed = buffers.latestVolumetricCloud.TryPushBack(exported);
                             !pushed) {
                             // 위에서 자리를 확보했다.

@@ -1125,7 +1125,8 @@ private:
 
     // view 하나의 export한 볼륨 구름 재구성 결과다(44.5c절 VC3 — UE VolumetricReconstructRT
     // ping-pong): 색·깊이, 크기, 프레임 번호, 노출 전 배율, min/max 갈래(44.5g절 VC8c)면 closest
-    // 색, 볼륨 렌더 타깃 방식(44.5g절 VC8e1 — 0 또는 2). historyReset이면 버리고, 방식·크기나
+    // 색, 볼륨 렌더 타깃 방식(44.5g절 VC8e1 — 0 또는 2), 만든 view의 시간
+    // (초 — 바람 재투영). historyReset이면 버리고, 방식·크기나
     // min/max 갈래가 바뀌면 쓰지 않는다(깊이 형식·순환이 다르다).
     struct VolumetricCloudHistoryEntry {
         ViewId view;
@@ -1137,6 +1138,7 @@ private:
         RenderHandle secondary;
         bool minMax = false;
         uint32 mode = 0;
+        float time = 0.0f;
     };
 
     // view·맵 칸 하나(대기 광원 0·1, VolumetricCloudSkyAoSlot은 sky AO)의 export한 구름 맵이다

@@ -809,6 +809,29 @@ TEST(Renderer_VolumetricCloudRenderTarget) {
           CloudNear(constants.cloudClipToTranslatedWorld.m[3][1], 0.5));
 }
 
+// 바람 재투영(44.5g절 VC8c 11): 카메라와 구름이 함께 움직여도, 지금 구름이 있는 점의 화면 자리는 그
+// 구름이 직전에 있던 점(바람만큼 뒤)의 직전 화면 자리로 간다. 바람이 없으면 행렬이 그대로다.
+TEST(Renderer_VolumetricCloudWindReprojection) {
+    // 화면 = 회전 없는 배율 행렬이다: 직전 카메라는 (−30, 0, 0)만큼 뒤에 있었다.
+    const Mat4d toClip = Mat4d::Scale(Vec3d(0.01, 0.02, 0.005));
+    const Mat4d fromClip = Mat4d::Scale(Vec3d(100.0, 50.0, 200.0));
+    const Vec3d cameraTravel(30.0, 0.0, 0.0);
+    const Mat4d clipToPrevClip = fromClip * Mat4d::Translation(cameraTravel) * toClip;
+    CHECK(render::VolumetricCloudClipToPrevClip(clipToPrevClip, fromClip, toClip, Vec3d()) ==
+          clipToPrevClip);
+
+    const Vec3d travel(-300.0, 40.0, 8.0);
+    const Vec3d point(500.0, -120.0, 60.0);
+    const Vec3d now = toClip.TransformPoint(point);
+    const Vec3d expected = toClip.TransformPoint(point - travel + cameraTravel);
+    const Vec3d moved =
+        render::VolumetricCloudClipToPrevClip(clipToPrevClip, fromClip, toClip, travel)
+            .TransformPoint(now);
+    CHECK(CloudNear(moved.x, expected.x, 1.0e-9) && CloudNear(moved.y, expected.y, 1.0e-9) &&
+          CloudNear(moved.z, expected.z, 1.0e-9));
+    CHECK(!CloudNear(clipToPrevClip.TransformPoint(now).x, expected.x, 1.0));
+}
+
 // VC2 상수(44.5b절): 층 중심은 카메라 기준 km, 거리 cm, 표본 수 최대 96, 그림자 표본 10·거리 15 km,
 // 바닥 가시성 1 − 가림, 추적 크기는 view의 1/2 올림이다.
 TEST(Renderer_VolumetricCloudConstants) {

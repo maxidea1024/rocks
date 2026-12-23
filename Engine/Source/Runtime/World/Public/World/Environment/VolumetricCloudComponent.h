@@ -2,6 +2,7 @@
 
 #include <Base/Compiler.h>
 #include <Core/Math/Color.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Result.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
@@ -220,6 +221,18 @@ public:
 
     Result<void> SetVisibleInRealTimeSkyCaptures(bool visible) noexcept;
 
+    // 머티리얼이 구름을 흘려보내는 속도(world, cm/s)다. 구름을 움직이지는 않는다: 여러 프레임에
+    // 걸쳐 모으는 구름 결과가 지난 프레임의 구름을 제자리에서 찾는 데만 쓴다. 0이면(기본) 구름이
+    // 가만히 있다고 본다. 머티리얼의 바람과 다르면 빠르게 흐르는 구름의 가장자리에 자국이 끌린다.
+    // UE에는 없는 값이다.
+    //   (void)cloud.SetWindVelocity(Vec3d(-9000.0, 0.0, 0.0)); // -X로 초속 90 m
+    // 오류: 비유한.
+    const Vec3d& WindVelocity() const noexcept {
+        return windVelocity_;
+    }
+
+    Result<void> SetWindVelocity(const Vec3d& velocity) noexcept;
+
 protected:
     bool WantsSystemState(SystemStateKind kind) const noexcept override;
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
@@ -328,6 +341,11 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "visibleInRealTimeSkyCaptures", Edit, Advanced,
                    Category = "Rendering", Help = "Render the clouds in real time sky captures.")
     bool visibleInRealTimeSkyCaptures_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "windVelocity", Edit, Category = "Rendering",
+                   Help = "Velocity, in centimeters per second, at which the material moves the "
+                          "clouds. It does not move them: it lets the frames accumulated over time "
+                          "follow the clouds. Leave it at zero when the material has no wind.")
+    Vec3d windVelocity_;
     // 렌더 장면 항목(RenderLightScene — generation 0이면 없음)이다.
     ROCKS_NATIVE() uint32 renderCloudIndex_ = 0;
     ROCKS_NATIVE() uint32 renderCloudGeneration_ = 0;

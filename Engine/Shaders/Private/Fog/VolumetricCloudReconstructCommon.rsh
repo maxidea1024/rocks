@@ -25,6 +25,10 @@ static const float VolumetricCloudReconstructClosestDeltaKm = 1.0;
 // 끄는 거리 안에서 두 문턱의 상대 상한이다(44.5g절 VC8c 9 — UE와 다르다). km 고정 문턱만으로는 수백 m 앞의 수백 m
 // 물체가 걸리지 않아 다른 깊이의 history가 남는다.
 static const float VolumetricCloudReconstructNearRelativeDelta = 0.1;
+// 가까운 물체 둘레의 이웃 평균(44.5g절 VC8c 10 — UE와 다르다)이 표본 자리까지의 거리(추적 텍셀)에 주는 감쇠다.
+static const float VolumetricCloudReconstructNearFalloff = 1.5;
+// 가까운 구름·물체의 history를 자르는 폭(이웃 표본의 표준편차 배수)이다.
+static const float VolumetricCloudReconstructNearDeviations = 1.0;
 // 이웃 찾기·상자 제약 시작값(UE 99999999·999999999)이다.
 static const float VolumetricCloudReconstructFarDistance = 99999999.0;
 static const float VolumetricCloudReconstructBoxStart = 999999999.0;
@@ -66,10 +70,14 @@ float4 VolumetricCloudReconstructFixupDepth4(float4 depth) {
     return float4(VolumetricCloudReconstructFixupDepth(depth.xy), VolumetricCloudReconstructFixupDepth(depth.zw));
 }
 
-// 추적 앞 깊이 frontKm을 view Z로 근사해 직전 화면 UV를 구한다(UE :283–297). 직전 UV가 화면 안이고 앞 깊이가
-// 재투영 시작 거리 이상이면 참이다.
+// 추적 앞 깊이 frontKm(광선 거리)의 점이 직전 화면 어디였는지 구한다(UE :283–297). UE는 광선 거리를 view Z로 쓴다. 그러면
+// 화면 가장자리에서 구름을 더 멀게 보아(시야각 90°의 끝에서 1.4배) 카메라가 빨리 움직일 때 덜 옮기므로, view Z가 1 cm인
+// 점까지의 거리로 나눠 바꾼다(44.5g절 VC8c 11). 직전 UV가 화면 안이고 앞 깊이가 재투영 시작 거리 이상이면 참이다.
 bool VolumetricCloudReconstructPreviousUv(float2 screenPosition, float frontKm, out float2 previousUv) {
-    const float frontDeviceZ = ConvertToDeviceZ(frontKm * VolumetricCloudReconstructKilometersToCentimeters);
+    const float4 unitPoint = mul(float4(screenPosition, ConvertToDeviceZ(1.0), 1.0), cloudClipToTranslatedWorld);
+    const float distancePerDepth = max(length(unitPoint.xyz / unitPoint.w), 1.0);
+    const float frontDeviceZ =
+        ConvertToDeviceZ(frontKm * VolumetricCloudReconstructKilometersToCentimeters / distancePerDepth);
     const float4 previousClip = mul(float4(screenPosition, frontDeviceZ, 1.0), cloudClipToPrevClip);
     const float2 previousScreen = previousClip.xy / previousClip.w;
     previousUv = float2(previousScreen.x * 0.5 + 0.5, 0.5 - previousScreen.y * 0.5);
@@ -163,10 +171,68 @@ void VolumetricCloudReconstructShade(float4 svPosition, out float4 outColor, out
     outDepth = depth;
 }
 
+// 끄는 거리 안의 구름·물체가 있는 픽셀의 이번 표본 요약이다(44.5g절 VC8c 10): 추적 텍셀 아홉 가운데 closest·furthest
+// 깊이가 가운데 텍셀과 비슷한 것만 본다. average는 표본 자리까지의 거리로 가중한 평균, low·high는 평균 ± 표준편차다.
+struct VolumetricCloudReconstructNear {
+    float4 average;
+    float4 low;
+    float4 high;
+    float4 averageClosest;
+    float4 lowClosest;
+    float4 highClosest;
+};
+
+VolumetricCloudReconstructNear VolumetricCloudReconstructGatherNear(uint2 pixel, uint2 tracePixel, float4 centerDepth,
+                                                                    float4 centerColor, float4 centerClosest) {
+    const float downsample = float(cloudTraceLayout.z);
+    // 가운데 텍셀의 표본 자리 → 이 픽셀(추적 텍셀 단위)이다.
+    const float2 fromSample = (float2(pixel) - float2(tracePixel) * downsample - float2(cloudReconstructControl.xy)) / downsample;
+    const float2 similar = centerDepth.zw * VolumetricCloudReconstructNearRelativeDelta;
+    float total = exp(-VolumetricCloudReconstructNearFalloff * dot(fromSample, fromSample));
+    // 분산은 가운데 값과의 차로 센다(밝은 휘도에서 자릿수를 잃지 않게).
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    float4 squares = sum;
+    float4 sumClosest = sum;
+    float4 squaresClosest = sum;
+    [unroll] for (uint index = 0u; index < VolumetricCloudReconstructNeighborCount; ++index) {
+        const int2 neighbor = VolumetricCloudReconstructNeighbors[index];
+        const int3 texel = int3(VolumetricCloudReconstructTraceCoord(int2(tracePixel) + neighbor), 0);
+        const float2 difference = abs(VolumetricCloudReconstructFixupDepth4(traceDepth.Load(texel)).zw - centerDepth.zw);
+        const float4 color = traceColor.Load(texel);
+        const float4 closest = traceSecondary.Load(texel);
+        const bool use = all(difference <= similar) && IsFiniteValue(color) && IsFiniteValue(closest);
+        const float2 toSample = fromSample - float2(neighbor);
+        const float weight = use ? exp(-VolumetricCloudReconstructNearFalloff * dot(toSample, toSample)) : 0.0;
+        const float4 delta = use ? color - centerColor : float4(0.0, 0.0, 0.0, 0.0);
+        const float4 deltaClosest = use ? closest - centerClosest : float4(0.0, 0.0, 0.0, 0.0);
+        sum += delta * weight;
+        squares += delta * delta * weight;
+        sumClosest += deltaClosest * weight;
+        squaresClosest += deltaClosest * deltaClosest * weight;
+        total += weight;
+    }
+
+    const float4 mean = sum / total;
+    const float4 meanClosest = sumClosest / total;
+    const float4 range = VolumetricCloudReconstructNearDeviations * sqrt(max(squares / total - mean * mean, 0.0));
+    const float4 rangeClosest =
+        VolumetricCloudReconstructNearDeviations * sqrt(max(squaresClosest / total - meanClosest * meanClosest, 0.0));
+    VolumetricCloudReconstructNear gathered;
+    gathered.average = centerColor + mean;
+    gathered.low = gathered.average - range;
+    gathered.high = gathered.average + range;
+    gathered.averageClosest = centerClosest + meanClosest;
+    gathered.lowClosest = gathered.averageClosest - rangeClosest;
+    gathered.highClosest = gathered.averageClosest + rangeClosest;
+    return gathered;
+}
+
 // min/max 판(44.5g절 VC8c — UE :395–493 CLOUD_MIN_AND_MAX_DEPTH): (휘도, 투과율), closest (휘도, 투과율), 깊이
 // (앞, 장면 = furthest, closest, furthest) km다. 새·history 깊이 가운데 하나라도 끄는 거리(cloudReconstructHistory.z)
-// 아래면 disocclusion을 보고, history를 쓴 픽셀은 closest 깊이 차가 1 km를 넘으면 새 표본이다. 이웃 찾기·상자
-// 제약은 없다(UE와 같다).
+// 아래면 disocclusion을 보고, history를 쓴 픽셀은 closest 깊이 차가 1 km를 넘으면 새 표본이다. 그 거리 안에 물체나
+// 구름(앞 깊이)이 있으면 이웃 아홉의 요약을 쓴다(VC8c 10 — UE와 다르다): 이번에 추적한 자리가 아닌 새 표본은 평균이고,
+// history는 평균 ± 표준편차로 자른다. 구름 속에서는 카메라·물체가 움직이면 밝기가 프레임마다 바뀌어 네 프레임에 걸쳐 갈리는
+// history가 늦고, 새 표본만 쓰는 물체 둘레와 어긋난다. 그 밖에는 상자 제약이 없다(UE와 같다).
 void VolumetricCloudReconstructShadeMinMax(float4 svPosition, out float4 outColor, out float4 outSecondary,
                                            out float4 outDepth) {
     const float2 screenUv = svPosition.xy * cloudReconstructSize.zw;
@@ -180,7 +246,8 @@ void VolumetricCloudReconstructShadeMinMax(float4 svPosition, out float4 outColo
         const uint2 pixel = uint2(svPosition.xy);
         const uint2 tracePixel = pixel / downsample;
         const uint2 sub = pixel - tracePixel * downsample;
-        bool newSample = sub.x == cloudReconstructControl.x && sub.y == cloudReconstructControl.y;
+        const bool traced = sub.x == cloudReconstructControl.x && sub.y == cloudReconstructControl.y;
+        bool newSample = traced;
         const float2 screenPosition = float2(screenUv.x * 2.0 - 1.0, 1.0 - screenUv.y * 2.0);
         const int3 traceTexel = int3(VolumetricCloudReconstructTraceCoord(int2(tracePixel)), 0);
         const float4 newDepthRaw = traceDepth.Load(traceTexel);
@@ -208,21 +275,39 @@ void VolumetricCloudReconstructShadeMinMax(float4 svPosition, out float4 outColo
             newSample = newSample || edge || moved;
         }
 
+        VolumetricCloudReconstructNear gathered;
+        gathered.average = newColor;
+        gathered.averageClosest = newSecondary;
+        gathered.low = newColor;
+        gathered.lowClosest = newSecondary;
+        gathered.high = newColor;
+        gathered.highClosest = newSecondary;
+        const bool gather = (applyDisocclusion || newDepth.x < disableKm) && !traced;
+        [branch] if (gather) {
+            gathered = VolumetricCloudReconstructGatherNear(pixel, tracePixel, newDepth, newColor, newSecondary);
+        }
+
         if (newSample) {
-            color = newColor;
-            secondary = newSecondary;
+            color = gathered.average;
+            secondary = gathered.averageClosest;
             depth = newDepth;
         } else if (validPrevious) {
             if (abs(newDepth.z - historyDepthValue.z) > closestDeltaKm) {
                 // disocclusion이 놓친 경계다(UE :474–484).
-                color = newColor;
-                secondary = newSecondary;
+                color = gathered.average;
+                secondary = gathered.averageClosest;
                 depth = newDepth;
             } else {
                 const float4 history = historyColor.SampleLevel(historyColorSampler, historyUv, 0.0);
                 const float4 historyClosest = historySecondary.SampleLevel(historySecondarySampler, historyUv, 0.0);
                 color = float4(history.rgb * cloudReconstructHistory.x, history.a);
                 secondary = float4(historyClosest.rgb * cloudReconstructHistory.x, historyClosest.a);
+                // clamp는 유한하지 않은 값을 숨기므로, 자르는 쪽도 아래 유한 검사에 걸리게 유한할 때만 자른다.
+                if (gather && IsFiniteValue(color) && IsFiniteValue(secondary)) {
+                    color = clamp(color, gathered.low, gathered.high);
+                    secondary = clamp(secondary, gathered.lowClosest, gathered.highClosest);
+                }
+
                 depth = historyDepthValue;
             }
 

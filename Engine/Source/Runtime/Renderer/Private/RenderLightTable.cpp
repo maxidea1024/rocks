@@ -395,6 +395,10 @@ RenderLightTable::ValidateVolumetricCloud(const RenderVolumetricCloudDesc& cloud
         return "volumetric cloud ground albedo is not finite or negative";
     }
 
+    if (!IsFinite(cloud.windVelocity)) {
+        return "volumetric cloud wind velocity is not finite";
+    }
+
     if (cloud.tracingMaxDistanceMode !=
             RenderVolumetricCloudTracingMaxDistanceMode::DistanceFromCloudLayerEntryPoint &&
         cloud.tracingMaxDistanceMode !=

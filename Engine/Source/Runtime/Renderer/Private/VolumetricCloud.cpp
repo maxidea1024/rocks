@@ -364,6 +364,17 @@ VolumetricCloudRenderTarget VolumetricCloudDirectTargetOf(const IntVec2& viewRec
     return target;
 }
 
+Mat4d VolumetricCloudClipToPrevClip(const Mat4d& clipToPrevClip, const Mat4d& clipToTranslatedWorld,
+                                    const Mat4d& translatedWorldToClip,
+                                    const Vec3d& travel) noexcept {
+    if (travel == Vec3d()) {
+        return clipToPrevClip;
+    }
+
+    return clipToTranslatedWorld * Mat4d::Translation(-travel) * translatedWorldToClip *
+           clipToPrevClip;
+}
+
 void ApplyVolumetricCloudRenderTarget(VolumetricCloudConstants& constants,
                                       const VolumetricCloudRenderTarget& target,
                                       const VolumetricCloudSettings& settings,

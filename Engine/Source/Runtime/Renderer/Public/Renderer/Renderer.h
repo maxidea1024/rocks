@@ -362,6 +362,8 @@ struct RenderViewResult {
     IntVec2 volumetricCloudTraceSize;
     uint32 volumetricCloudMode = VolumetricRenderTargetDefaultMode;
     VolumetricCloudSettings volumetricCloudSettings{};
+    // 구름 바람 속도(world cm/s — 44.5g절 VC8c 11, 구름 history 재투영)다.
+    Vec3d volumetricCloudWindVelocity;
     // 구름 그림자 맵(44.5d절 VC4 — UE ShouldRenderCloudShadowmap, renderInMainPass는 보지 않는다):
     // 맵을 만드는가(장면 구름 present·설정 켬·조명 view·머티리얼 있음·대기 광원 하나라도 맵을 원함
     // — capture view는 GPU가 거른다), 층 기하(world km), 대기 광원 번호마다 맵을 원하는가와 그 광원

@@ -355,6 +355,8 @@ struct RenderVolumetricCloudDesc {
     bool holdout = false;
     bool renderInMainPass = true;
     bool visibleInRealTimeSkyCaptures = true;
+    // 머티리얼이 구름을 흘려보내는 속도(world cm/s)다. 구름 history 재투영만 쓴다(44.5g절 VC8c 11).
+    Vec3d windVelocity;
 };
 
 // sky light 광원 출처다(UE ESkyLightSourceType).
