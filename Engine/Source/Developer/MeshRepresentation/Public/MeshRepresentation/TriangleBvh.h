@@ -50,7 +50,21 @@ public:
 
     // origin에서 origin + direction까지의 선분이 처음 맞는 삼각형이다. 모서리와 꼭짓점에 닿은 것도
     // 맞은 것이고, 삼각형 면과 나란한 광선은 그 삼각형을 맞지 않는다.
-    TriangleBvhHit ClosestHit(const Vec3d& origin, const Vec3d& direction) const noexcept;
+    TriangleBvhHit ClosestHit(const Vec3d& origin, const Vec3d& direction) const noexcept {
+        return ClosestHitAfter(origin, direction, 0.0, TriangleBvhNoTriangle);
+    }
+
+    // 같은 선분에서 distance가 minimum 이상이고 skip이 아닌 첫 삼각형이다. 광선 하나가 지나는
+    // 표면을 차례로 볼 때 쓴다: 앞서 맞은 거리와 그 삼각형을 준다.
+    //
+    // 사용 예:
+    //   TriangleBvhHit hit = bvh.ClosestHit(origin, direction);
+    //   while (hit.triangle != TriangleBvhNoTriangle) {
+    //       Visit(hit);
+    //       hit = bvh.ClosestHitAfter(origin, direction, NextStart(hit), hit.triangle);
+    //   }
+    TriangleBvhHit ClosestHitAfter(const Vec3d& origin, const Vec3d& direction, double minimum,
+                                   uint32 skip) const noexcept;
 
 private:
     // count가 0이면 안쪽 마디이고 first는 왼쪽 자식이다(오른쪽은 first + 1). 아니면 잎이고

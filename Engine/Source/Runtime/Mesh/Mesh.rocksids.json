@@ -829,9 +829,11 @@
     },
     {
       "kind": "field",
-      "name": "rocks::MeshBuildSettings::maxLumenMeshCards",
+      "name": "rocks::MeshBuildSettings::maxRadiaMeshCards",
       "id": "cfef085fa77b48728929c11ce91bf02d",
-      "aliases": [],
+      "aliases": [
+        "rocks::MeshBuildSettings::maxLumenMeshCards"
+      ],
       "retired": false
     },
     {
@@ -2068,6 +2070,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StaticMesh::cards",
+      "id": "b759b3876a3c44788a2002b42f50eb1c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StaticMesh::complexCollisionMesh",
       "id": "d8db75f6ec424f8b949e25858b494340",
       "aliases": [],
@@ -2231,6 +2240,48 @@
       "kind": "field",
       "name": "rocks::StaticMesh::virtualGeometry",
       "id": "799d832dd6f7488e86f1f2844b13dd15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCard::center",
+      "id": "b39ae43439fc40668ce6c78c4ced5d71",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCard::direction",
+      "id": "25bfa440e4da4dbebf4eb1e0e55fee90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCard::halfExtent",
+      "id": "4bc6a511f5eb4e18a2bbc9980a2043a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCards::bounds",
+      "id": "02bd5a1b5503412f95a2c13000f6d29b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCards::cards",
+      "id": "997fd84051264ea29887caaa2bc630e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCards::mostlyTwoSided",
+      "id": "d954f6fac43c49c89be099190c0655cd",
       "aliases": [],
       "retired": false
     },
@@ -2938,6 +2989,20 @@
       "kind": "type",
       "name": "rocks::StaticMesh",
       "id": "f592ecd4c98c480180a0df95bfe3fed4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StaticMeshCard",
+      "id": "8b23e14352ac4e1db3949a33c17afc29",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StaticMeshCards",
+      "id": "72352c597eb04e00b549383cde54b8df",
       "aliases": [],
       "retired": false
     },

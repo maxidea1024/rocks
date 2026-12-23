@@ -1,6 +1,5 @@
 #include "StaticMeshCookDistanceField.h"
 
-#include <AssetNugget/NuggetScc.h>
 #include <AssetRuntime/OutermostPackage.h>
 #include <Base/InitializerList.h>
 #include <ContentHashing/ContentHasher.h>
@@ -30,12 +29,6 @@ constexpr LogCategory LogDistanceFieldCook{"StaticMeshCook"};
 constexpr uint32 DistanceFieldHeaderVersion = 1;
 // 이보다 오래 걸린 빌드를 로그에 남긴다.
 constexpr uint64 DistanceFieldSlowBuildNs = 1'000'000'000;
-
-// 섹션마다의 값이다(원래 메시의 쿠킹 LOD 0 섹션 번호로 찾는다).
-struct DistanceFieldSectionValues {
-    bool included = false;
-    bool twoSided = false;
-};
 
 // 너겟에 담는 값이다.
 struct CookedDistanceField {
@@ -86,10 +79,10 @@ Result<void> ReadMeshValues(const CookContext& context, const DistanceFieldCookI
     return Result<void>::Success();
 }
 
-// 섹션마다 거리장에 넣을지와 양면인지를 정한다. 그리지 않는 섹션도 뺀다.
+// 섹션마다 거리장과 카드에 넣을지, 양면인지를 정한다. 그리지 않는 섹션도 뺀다.
 Result<void> ResolveSectionValues(const CookContext& context, const DistanceFieldCookInput& input,
                                   Span<const ObjectHandle> materials,
-                                  Array<DistanceFieldSectionValues>& out) noexcept {
+                                  Array<RepresentationSection>& out) noexcept {
     if (auto reserved = out.TryReserve(materials.Size()); !reserved) {
         return CookFail(context, AssetDiagnosticCode::None, reserved.Error());
     }
@@ -110,10 +103,10 @@ Result<void> ResolveSectionValues(const CookContext& context, const DistanceFiel
         }
 
         const MeshRenderSection& section = input.lod->sections[index];
-        DistanceFieldSectionValues values;
-        values.included =
-            section.affectDistanceFieldLighting && !section.disabled &&
-            (sides.blendMode == BlendMode::Opaque || sides.blendMode == BlendMode::Masked);
+        RepresentationSection values;
+        values.inCards = section.affectDistanceFieldLighting && !section.disabled;
+        values.inDistanceField = values.inCards && (sides.blendMode == BlendMode::Opaque ||
+                                                    sides.blendMode == BlendMode::Masked);
         values.twoSided = sides.twoSided;
         (void)out.TryPushBack(values);
     }
@@ -130,28 +123,19 @@ void WriteStreamKey(NuggetKeyWriter& writer, const MeshRenderStream& stream) noe
 Result<ContentHash> DistanceFieldKey(const CookContext& context,
                                      const DistanceFieldCookInput& input,
                                      const ReferencedMeshInput& replacement,
-                                     Span<const DistanceFieldSectionValues> sections) noexcept {
+                                     Span<const RepresentationSection> sections) noexcept {
     NuggetKeyWriter writer;
     WriteNuggetKeyHeader(writer, StaticMeshDistanceFieldNuggetProcessorId,
                          context.nuggets->ProjectGeneration());
     writer.WriteU32(MeshDistanceFieldBuildVersion);
     writer.WriteBool(!replacement.mesh.IsNull());
     if (replacement.mesh.IsNull()) {
-        // 쿠킹한 LOD 0 자체가 입력이다: 위치·index byte와 그 배치, 섹션 구간, 메시 상자.
-        writer.WriteDigest(ContentHasher::Hash(input.lodBytes));
-        writer.WriteU32(input.lod->vertexCount);
-        WriteStreamKey(writer, input.lod->positions);
-        WriteStreamKey(writer, input.lod->indices);
-        writer.WriteU32(input.lod->indexFormat);
+        // 쿠킹한 LOD 0 자체가 입력이다.
+        WriteRepresentationGeometryKey(writer, input);
         const double box[] = {input.box.min.x, input.box.min.y, input.box.min.z,
                               input.box.max.x, input.box.max.y, input.box.max.z};
         for (const double component : box) {
             writer.WriteF64(component);
-        }
-
-        for (const MeshRenderSection& section : input.lod->sections) {
-            writer.WriteU32(section.firstIndex);
-            writer.WriteU32(section.triangleCount);
         }
     } else {
         writer.WriteU32(StaticMeshBuildVersion);
@@ -161,8 +145,8 @@ Result<ContentHash> DistanceFieldKey(const CookContext& context,
     }
 
     writer.WriteList(sections.Size());
-    for (const DistanceFieldSectionValues& section : sections) {
-        writer.WriteBool(section.included);
+    for (const RepresentationSection& section : sections) {
+        writer.WriteBool(section.inDistanceField);
         writer.WriteBool(section.twoSided);
     }
 
@@ -326,7 +310,7 @@ void LogSlowBuild(const CookContext& context, const MeshDistanceFieldResult& fie
 Result<void> BuildDistanceField(CookContext& context, NamePool& names,
                                 const DistanceFieldCookInput& input,
                                 const ReferencedMeshInput& replacement,
-                                Span<const DistanceFieldSectionValues> values,
+                                Span<const RepresentationSection> values,
                                 CookedDistanceField& out) noexcept {
     Allocator& allocator = *context.allocator;
     const uint64 started = platform::MonotonicNanoseconds();
@@ -371,7 +355,7 @@ Result<void> BuildDistanceField(CookContext& context, NamePool& names,
         MeshDistanceFieldSection section;
         section.firstIndex = lod->sections[index].firstIndex;
         section.triangleCount = lod->sections[index].triangleCount;
-        section.included = values[index].included;
+        section.included = values[index].inDistanceField;
         section.twoSided = values[index].twoSided;
         triangles += section.included ? section.triangleCount : 0;
         (void)sections.TryPushBack(section);
@@ -431,9 +415,26 @@ Result<void> PutDistanceField(const CookContext& context, const ContentHash& key
 
 } // namespace
 
+void WriteRepresentationGeometryKey(NuggetKeyWriter& writer,
+                                    const DistanceFieldCookInput& input) noexcept {
+    writer.WriteDigest(ContentHasher::Hash(input.lodBytes));
+    writer.WriteU32(input.lod->vertexCount);
+    WriteStreamKey(writer, input.lod->positions);
+    WriteStreamKey(writer, input.lod->indices);
+    writer.WriteU32(input.lod->indexFormat);
+    writer.WriteList(input.lod->sections.Size());
+    for (const MeshRenderSection& section : input.lod->sections) {
+        writer.WriteU32(section.firstIndex);
+        writer.WriteU32(section.triangleCount);
+    }
+}
+
 Result<void> CookStaticMeshDistanceField(CookContext& context, NamePool& names,
                                          const DistanceFieldCookInput& input,
-                                         MeshDistanceFieldResult& out, uint64& builds) noexcept {
+                                         MeshDistanceFieldResult& out,
+                                         Array<RepresentationSection>& sections,
+                                         uint64& builds) noexcept {
+    sections.Clear();
     Allocator& allocator = *context.allocator;
     const float scale = input.build->distanceFieldResolutionScale;
     if (!StaticMeshProfileHasDevice(*context.profile) || !math::IsFinite(scale) ||
@@ -450,7 +451,6 @@ Result<void> CookStaticMeshDistanceField(CookContext& context, NamePool& names,
         return Result<void>::Success();
     }
 
-    Array<DistanceFieldSectionValues> sections(allocator);
     if (auto resolved = ResolveSectionValues(context, input, mesh.materials.View(), sections);
         !resolved) {
         return resolved;
@@ -465,7 +465,6 @@ Result<void> CookStaticMeshDistanceField(CookContext& context, NamePool& names,
     }
 
     NuggetCache* nuggets = context.nuggets;
-    const AssetId assetId = context.entry->id;
     ContentHash sccKey{};
     NuggetCacheGetResult got(allocator);
     CookedDistanceField cooked(allocator);
@@ -476,17 +475,10 @@ Result<void> CookStaticMeshDistanceField(CookContext& context, NamePool& names,
             return CookFail(context, AssetDiagnosticCode::None, localKey.Error());
         }
 
-        const NuggetSccMember member{assetId, localKey.Value()};
-        auto key = NuggetSccKey(allocator, Span<const NuggetSccMember>(&member, 1), {});
-        if (!key) {
-            return CookFail(context, AssetDiagnosticCode::None, key.Error());
-        }
-
-        sccKey = key.Value();
-        got = nuggets->GetSccMember(NuggetBucketMeshDistanceField, sccKey, assetId);
-        if (got.failed && nuggets->IsRequired()) {
-            return CookFail(context, AssetDiagnosticCode::None,
-                            got.error != ErrorCode::None ? got.error : ErrorCode::IoError);
+        if (auto found =
+                FindNugget(context, NuggetBucketMeshDistanceField, localKey.Value(), sccKey, got);
+            !found) {
+            return found;
         }
 
         if (got.status == NuggetStatus::Hit) {
@@ -497,9 +489,10 @@ Result<void> CookStaticMeshDistanceField(CookContext& context, NamePool& names,
 
             hit = accepted.Value();
             if (!hit) {
-                auto rejected = nuggets->Reject(NuggetBucketMeshDistanceField, sccKey, got.digest);
-                if (!rejected && nuggets->IsRequired()) {
-                    return CookFail(context, AssetDiagnosticCode::None, rejected.Error());
+                if (auto rejected =
+                        RejectNugget(context, NuggetBucketMeshDistanceField, sccKey, got);
+                    !rejected) {
+                    return rejected;
                 }
             }
         }

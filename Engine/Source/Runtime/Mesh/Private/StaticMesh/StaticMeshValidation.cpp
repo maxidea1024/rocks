@@ -1,3 +1,4 @@
+#include <Mesh/StaticMesh/StaticMeshCardsValidation.h>
 #include <Mesh/StaticMesh/StaticMeshDistanceFieldValidation.h>
 #include <Mesh/StaticMesh/StaticMeshValidation.h>
 
@@ -63,7 +64,11 @@ Result<void> ValidateStaticMesh(const StaticMesh& mesh, const Package& package, 
         return render;
     }
 
-    return ValidateStaticMeshDistanceField(mesh.distanceField, meshFailure);
+    if (auto field = ValidateStaticMeshDistanceField(mesh.distanceField, meshFailure); !field) {
+        return field;
+    }
+
+    return ValidateStaticMeshCards(mesh.cards, meshFailure);
 }
 
 MeshBounds StaticMeshExtendedBounds(const StaticMesh& mesh) noexcept {

@@ -50,10 +50,10 @@ double BvhBoxDistanceSquared(const Vec3& min, const Vec3& max, const Vec3d& poin
     return total;
 }
 
-// 선분 [0, limit]가 상자에 들어오는 자리다. 닿지 않으면 음수다.
+// 선분 [minimum, limit]가 상자에 들어오는 자리다. 닿지 않으면 음수다.
 double BvhBoxEntry(const Vec3& min, const Vec3& max, const Vec3d& origin, const Vec3d& direction,
-                   double limit) noexcept {
-    double enter = 0.0;
+                   double minimum, double limit) noexcept {
+    double enter = minimum;
     double leave = limit;
     for (uint32 axis = 0; axis < 3; ++axis) {
         const double start = BvhAxis(origin, axis);
@@ -398,11 +398,12 @@ double TriangleBvh::ClosestDistanceSquared(const Vec3d& point, double limitSquar
     return best;
 }
 
-TriangleBvhHit TriangleBvh::ClosestHit(const Vec3d& origin, const Vec3d& direction) const noexcept {
+TriangleBvhHit TriangleBvh::ClosestHitAfter(const Vec3d& origin, const Vec3d& direction,
+                                            double minimum, uint32 skip) const noexcept {
     TriangleBvhHit best;
     best.distance = 1.0;
-    if (nodes_.IsEmpty() ||
-        BvhBoxEntry(nodes_[0].min, nodes_[0].max, origin, direction, best.distance) < 0.0) {
+    if (nodes_.IsEmpty() || BvhBoxEntry(nodes_[0].min, nodes_[0].max, origin, direction, minimum,
+                                        best.distance) < 0.0) {
         return TriangleBvhHit{};
     }
 
@@ -426,8 +427,10 @@ TriangleBvhHit TriangleBvh::ClosestHit(const Vec3d& origin, const Vec3d& directi
                 const Triangle& triangle = triangles_[node.first + index];
                 double distance = 0.0;
                 bool backFace = false;
-                if (!BvhTriangleHit(origin, direction, triangle.a, triangle.b, triangle.c, distance,
-                                    backFace)) {
+                if (triangle.index == skip ||
+                    !BvhTriangleHit(origin, direction, triangle.a, triangle.b, triangle.c, distance,
+                                    backFace) ||
+                    distance < minimum) {
                     continue;
                 }
 
@@ -443,8 +446,10 @@ TriangleBvhHit TriangleBvh::ClosestHit(const Vec3d& origin, const Vec3d& directi
         const double limit = best.distance * BvhSlabPadding;
         const Node& left = nodes_[node.first];
         const Node& right = nodes_[node.first + 1];
-        Entry nearEntry{node.first, BvhBoxEntry(left.min, left.max, origin, direction, limit)};
-        Entry farEntry{node.first + 1, BvhBoxEntry(right.min, right.max, origin, direction, limit)};
+        Entry nearEntry{node.first,
+                        BvhBoxEntry(left.min, left.max, origin, direction, minimum, limit)};
+        Entry farEntry{node.first + 1,
+                       BvhBoxEntry(right.min, right.max, origin, direction, minimum, limit)};
         if (farEntry.distance < nearEntry.distance) {
             const Entry swapped = nearEntry;
             nearEntry = farEntry;

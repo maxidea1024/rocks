@@ -203,6 +203,9 @@ enum class MeshIssue : uint8 {
     // 정적 메시 쿠킹 거리장(Mesh ValidateStaticMeshDistanceField — Docs/Design/Renderer 37.5a절).
     // CorruptPackage, index = mip(상자·mip 수는 MeshNoIndex), count = 틀린 indirection 칸.
     RenderDistanceField,
+    // 정적 메시 쿠킹 카드(Mesh ValidateStaticMeshCards — Docs/Design/Renderer 37.5e절).
+    // CorruptPackage, index = 카드(상자·카드 수는 MeshNoIndex).
+    RenderCards,
     // 천 편집(MeshTools ClothingEditing — Docs/Design/MeshEditor 5.5절). 실패는 InvalidSetting,
     // ClothLodVertexBudget은 경고다.
     ClothEditSection,    // 메시 LOD·섹션 번호 밖·원본 없는 LOD·빈 섹션·이미 묶인 섹션(index = 섹션)

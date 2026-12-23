@@ -13,6 +13,7 @@
 #include <Mesh/Common/VirtualGeometrySettings.h>
 #include <PhysicsAssets/SimpleCollision.h>
 #include <Mesh/StaticMesh/StaticMeshCookedCollision.h>
+#include <Mesh/StaticMesh/StaticMeshCards.h>
 #include <Mesh/StaticMesh/StaticMeshDistanceField.h>
 #include <Mesh/StaticMesh/StaticMeshRenderData.h>
 #include <Mesh/StaticMesh/StaticMeshSourceLod.h>
@@ -58,7 +59,8 @@ public:
 #endif
           materialSlots(allocator), sockets(allocator), simpleCollision(allocator),
           defaultCollision(allocator), minLod(allocator), numStreamedLods(allocator),
-          renderData(allocator), cookedCollision(allocator), distanceField(allocator) {
+          renderData(allocator), cookedCollision(allocator), distanceField(allocator),
+          cards(allocator) {
         numStreamedLods.defaultValue = StaticMeshGroupStreamedLods;
     }
 
@@ -132,6 +134,9 @@ public:
     // 표면까지의 부호 있는 거리다(쿠킹 처리기가 채운다 — Docs/Design/Renderer 37.5a절). 만들지
     // 않았으면 비어 있다.
     ROCKS_PROPERTY() StaticMeshDistanceField distanceField;
+    // 동적 간접광이 표면을 그려 두는 상자들이다(쿠킹 처리기가 채운다 — Docs/Design/Renderer
+    // 37.5e절). 거리장이 없으면 비어 있다.
+    ROCKS_PROPERTY() StaticMeshCards cards;
 };
 
 // Mesh 모듈 리플렉션 타입 등록은 RegisterMeshTypes(Mesh/MeshBuildSettings.h)다.

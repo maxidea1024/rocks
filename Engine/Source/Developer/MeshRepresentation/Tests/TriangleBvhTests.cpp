@@ -157,6 +157,56 @@ TEST(TriangleBvh_MatchesEveryTriangle) {
     }
 }
 
+// 시작 거리와 건너뛸 삼각형을 준 질의가 전수 계산과 같다. 이어 부르면 광선이 지나는 삼각형을 가까운
+// 순서로 모두 만난다.
+TEST(TriangleBvh_ClosestHitAfter) {
+    SystemAllocator allocator;
+    constexpr uint32 Count = 700;
+    Soup soup(allocator);
+    REQUIRE(MakeSoup(9, Count, 25.0f, soup));
+    TriangleBvh bvh(allocator);
+    REQUIRE(bvh.Build(soup.positions.View(), soup.indices.View()));
+    render::LcgFractionStream random(10);
+    uint32 longest = 0;
+    for (uint32 query = 0; query < 200; ++query) {
+        const Vec3d origin(NextPoint(random, 130.0f));
+        const Vec3d direction(NextPoint(random, 300.0f));
+        double minimum = 0.0;
+        uint32 skip = TriangleBvhNoTriangle;
+        uint32 steps = 0;
+        while (steps <= Count) {
+            uint32 nearest = TriangleBvhNoTriangle;
+            double nearestT = 2.0;
+            for (usize triangle = 0; triangle < Count; ++triangle) {
+                double t = 0.0;
+                bool back = false;
+                if (triangle != skip &&
+                    ReferenceHit(origin, direction, Corner(soup, triangle, 0),
+                                 Corner(soup, triangle, 1), Corner(soup, triangle, 2), t, back) &&
+                    t >= minimum && t < nearestT) {
+                    nearest = static_cast<uint32>(triangle);
+                    nearestT = t;
+                }
+            }
+
+            const TriangleBvhHit hit = bvh.ClosestHitAfter(origin, direction, minimum, skip);
+            CHECK(hit.triangle == nearest);
+            if (hit.triangle == TriangleBvhNoTriangle || hit.triangle != nearest) {
+                break;
+            }
+
+            CHECK(hit.distance >= minimum && math::Abs(hit.distance - nearestT) < Tolerance);
+            minimum = hit.distance;
+            skip = hit.triangle;
+            ++steps;
+        }
+
+        longest = math::Max(longest, steps);
+    }
+
+    CHECK(longest >= 5);
+}
+
 // 두 삼각형으로 나눈 사각형이다: 대각선·모서리·꼭짓점을 지나는 광선도 맞고, 같은 거리면 번호가 작은
 // 삼각형이다. 면과 나란한 광선은 맞지 않는다.
 TEST(TriangleBvh_SharedEdgesAndParallelRays) {

@@ -1,14 +1,13 @@
 #include <Base/Endian.h>
 #include <Core/Math/MathUtility.h>
-#include <DeterministicMath/DeterministicMath.h>
 #include <Mesh/StaticMesh/MeshDistanceFieldLayout.h>
 #include <MeshRepresentation/MeshDistanceFieldBuild.h>
-#include <MeshRepresentation/TriangleBvh.h>
 #include <Platform/FloatingPointEnvironment.h>
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
-#include <RenderBase/LcgFractionStream.h>
 #include <Task/ParallelFor.h>
+
+#include "RepresentationTriangles.h"
 
 // 메시 거리장 빌드다(Docs/Design/Renderer 37.5a절, UE BuildSignedDistanceField —
 // MeshDistanceFieldUtilities.cpp).
@@ -22,63 +21,29 @@ constexpr uint32 FieldDirections = 2 * FieldDirectionGrid * FieldDirectionGrid;
 constexpr uint32 FieldInsideHits = FieldDirections / 4 + 1;
 // 시작점을 뒤로 당기는 몫이다(voxel이 정확히 놓인 삼각형도 맞는다 — 상자 메시에서 흔하다).
 constexpr double FieldPullback = 1.0e-4;
-// 넓이가 없는 것으로 보는 법선 길이의 제곱이다.
-constexpr float FieldMinNormalSquared = 1.0e-8f;
 constexpr double FieldMinHalfExtent = 1.0;
 // 한 번에 계산하는 brick 수다(임시 메모리 상한 2 MiB).
 constexpr usize FieldChunkBricks = 4096;
 constexpr uint8 FieldFar = 255;
-constexpr uint32 FieldTriangleCorners = 3;
 
-// 메시마다 한 번 정해지는 값이다.
+// 메시마다 한 번 정해지는 값이다. 한 면 삼각형이 하나도 없으면 안쪽이 없으므로 광선을 쏘지 않는다.
 struct FieldScene {
-    explicit FieldScene(Allocator& allocator) noexcept
-        : bvh(allocator), indices(allocator), twoSided(allocator) {
+    explicit FieldScene(Allocator& allocator) noexcept : triangles(allocator) {
     }
 
-    TriangleBvh bvh;
-    Array<uint32> indices;
-    Array<uint8> twoSided;
+    mesh_representation::RepresentationTriangles triangles;
     Vec3d directions[FieldDirections];
-    // 한 면 삼각형이 하나도 없으면 안쪽이 없으므로 광선을 쏘지 않는다.
-    bool anyOneSided = false;
 };
-
-// 정사각형을 원판으로, 원판을 반구로 옮기는 넓이 보존 사상이다(Shirley·Chiu 1997).
-Vec3d FieldHemisphereDirection(double u, double v) noexcept {
-    const double x = u * 2.0 - 1.0;
-    const double y = v * 2.0 - 1.0;
-    if (x == 0.0 && y == 0.0) {
-        return Vec3d(0.0, 0.0, 0.0);
-    }
-
-    constexpr double quarter = math::Pi<double> / 4.0;
-    const bool wide = math::Abs(x) > math::Abs(y);
-    const double radius = wide ? x : y;
-    const double angle = wide ? quarter * (y / x) : 2.0 * quarter - quarter * (x / y);
-    const double squared = radius * radius;
-    const double side = radius * math::Sqrt(2.0 - squared);
-    return Vec3d(side * deterministic::Cos(angle), side * deterministic::Sin(angle), 1.0 - squared);
-}
 
 void FillFieldDirections(Vec3d (&out)[FieldDirections]) noexcept {
     render::LcgFractionStream random(0);
-    uint32 next = 0;
-    for (uint32 side = 0; side < 2; ++side) {
-        for (uint32 x = 0; x < FieldDirectionGrid; ++x) {
-            for (uint32 y = 0; y < FieldDirectionGrid; ++y) {
-                const double u = (x + static_cast<double>(random.NextFraction())) /
-                                 static_cast<double>(FieldDirectionGrid);
-                const double v = (y + static_cast<double>(random.NextFraction())) /
-                                 static_cast<double>(FieldDirectionGrid);
-                Vec3d direction = FieldHemisphereDirection(u, v);
-                if (side == 1) {
-                    direction.z = -direction.z;
-                }
-
-                out[next++] = direction;
-            }
-        }
+    constexpr uint32 half = FieldDirections / 2;
+    mesh_representation::FillHemisphereDirections(random, FieldDirectionGrid,
+                                                  Span<Vec3d>(out, half));
+    mesh_representation::FillHemisphereDirections(random, FieldDirectionGrid,
+                                                  Span<Vec3d>(out + half, half));
+    for (uint32 index = half; index < FieldDirections; ++index) {
+        out[index].z = -out[index].z;
     }
 }
 
@@ -92,59 +57,7 @@ bool ValidFieldInput(const MeshDistanceFieldInput& input) noexcept {
         return false;
     }
 
-    for (const MeshDistanceFieldSection& section : input.sections) {
-        const uint64 end = static_cast<uint64>(section.firstIndex) +
-                           static_cast<uint64>(section.triangleCount) * FieldTriangleCorners;
-        if (end > input.indices.Size()) {
-            return false;
-        }
-    }
-
-    for (const uint32 index : input.indices) {
-        if (index >= input.positions.Size()) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-Result<void> CollectFieldTriangles(const MeshDistanceFieldInput& input, FieldScene& scene,
-                                   bool& mostlyTwoSided) noexcept {
-    uint64 all = 0;
-    uint64 twoSided = 0;
-    for (const MeshDistanceFieldSection& section : input.sections) {
-        const bool sectionTwoSided = input.asIfTwoSided || section.twoSided;
-        all += section.triangleCount;
-        twoSided += sectionTwoSided ? section.triangleCount : 0;
-        for (uint32 triangle = 0; section.included && triangle < section.triangleCount;
-             ++triangle) {
-            const uint32* corners =
-                input.indices.Data() + section.firstIndex + triangle * FieldTriangleCorners;
-            const Vec3& a = input.positions[corners[0]];
-            const Vec3& b = input.positions[corners[1]];
-            const Vec3& c = input.positions[corners[2]];
-            if (!(Cross(c - a, b - a).LengthSquared() >= FieldMinNormalSquared)) {
-                continue;
-            }
-
-            if (auto added =
-                    scene.indices.TryAppend(Span<const uint32>(corners, FieldTriangleCorners));
-                !added) {
-                return added;
-            }
-
-            if (auto added = scene.twoSided.TryPushBack(sectionTwoSided ? uint8{1} : uint8{0});
-                !added) {
-                return added;
-            }
-
-            scene.anyOneSided = scene.anyOneSided || !sectionTwoSided;
-        }
-    }
-
-    mostlyTwoSided = input.asIfTwoSided || twoSided * 4 >= all;
-    return Result<void>::Success();
+    return mesh_representation::ValidTriangles(input.positions, input.indices, input.sections);
 }
 
 // mip 0의 축 하나의 brick 수다.
@@ -188,10 +101,10 @@ bool IsInsideField(const FieldScene& scene, const Vec3d& position, double band) 
         }
 
         const Vec3d& direction = scene.directions[index];
-        const TriangleBvhHit hit =
-            scene.bvh.ClosestHit(position - direction * (FieldPullback * band), direction * band);
+        const TriangleBvhHit hit = scene.triangles.bvh.ClosestHit(
+            position - direction * (FieldPullback * band), direction * band);
         if (hit.triangle != TriangleBvhNoTriangle && hit.backFace &&
-            scene.twoSided[hit.triangle] == 0) {
+            scene.triangles.twoSided[hit.triangle] == 0) {
             ++backHits;
             if (backHits >= FieldInsideHits) {
                 return true;
@@ -217,7 +130,7 @@ bool BuildFieldBrick(const FieldScene& scene, const MeshDistanceFieldMipLayout& 
     const double halfBrick = MeshDistanceFieldUniqueBrickSize * 0.5;
     const double reach = (band + layout.voxelSize.Length() * halfBrick) * (1.0 + 1.0e-6);
     const double reachSquared = reach * reach;
-    if (scene.bvh.ClosestDistanceSquared(position(0, 0, 0, halfBrick), reachSquared) >=
+    if (scene.triangles.bvh.ClosestDistanceSquared(position(0, 0, 0, halfBrick), reachSquared) >=
         reachSquared) {
         return false;
     }
@@ -228,8 +141,10 @@ bool BuildFieldBrick(const FieldScene& scene, const MeshDistanceFieldMipLayout& 
         for (uint32 y = 0; y < MeshDistanceFieldBrickSize; ++y) {
             for (uint32 x = 0; x < MeshDistanceFieldBrickSize; ++x) {
                 const Vec3d point = position(x, y, z, 0.0);
-                double distance = math::Sqrt(scene.bvh.ClosestDistanceSquared(point, band * band));
-                if (distance < band && scene.anyOneSided && IsInsideField(scene, point, band)) {
+                double distance =
+                    math::Sqrt(scene.triangles.bvh.ClosestDistanceSquared(point, band * band));
+                if (distance < band && scene.triangles.anyOneSided &&
+                    IsInsideField(scene, point, band)) {
                     distance = -distance;
                 }
 
@@ -349,19 +264,17 @@ Result<void> BuildField(const MeshDistanceFieldInput& input,
                         MeshDistanceFieldResult& result) noexcept {
     Allocator& allocator = result.mips.GetAllocator();
     FieldScene scene(allocator);
-    bool mostlyTwoSided = false;
-    if (auto collected = CollectFieldTriangles(input, scene, mostlyTwoSided); !collected) {
+    if (auto collected = mesh_representation::CollectTriangles(
+            input.positions, input.indices, input.sections, input.asIfTwoSided, scene.triangles);
+        !collected) {
         return collected;
     }
 
-    if (scene.indices.IsEmpty()) {
+    if (scene.triangles.IsEmpty()) {
         return Result<void>::Success();
     }
 
-    if (auto built = scene.bvh.Build(input.positions, scene.indices.View()); !built) {
-        return built;
-    }
-
+    const bool mostlyTwoSided = scene.triangles.mostlyTwoSided;
     FillFieldDirections(scene.directions);
 
     // 평면도 두께를 갖게 한다.

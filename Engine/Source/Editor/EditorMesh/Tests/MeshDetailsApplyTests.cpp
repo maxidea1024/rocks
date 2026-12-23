@@ -38,7 +38,7 @@ constexpr StringView BuildTags[] = {"recomputeNormals",
                                     "buildScale",
                                     "distanceFieldResolutionScale",
                                     "generateDistanceFieldAsIfTwoSided",
-                                    "maxLumenMeshCards",
+                                    "maxRadiaMeshCards",
                                     "ApplyChanges"};
 
 // 정적 메시의 LOD Settings 범주와 빌드 묶음까지 보는 Details다.
@@ -466,7 +466,7 @@ TEST(MeshDetailsApply_ApplyUndoRedo) {
     Builds details(scene);
     REQUIRE(details.ready);
     SharedPtr<ui::Element> apply = details.Cell(details.SettingsKey("ApplyChanges"));
-    SharedPtr<ui::Element> cell = details.Cell(details.BuildKey(2, "maxLumenMeshCards"));
+    SharedPtr<ui::Element> cell = details.Cell(details.BuildKey(2, "maxRadiaMeshCards"));
     ui::NumericEntryBox* box = FindNumber(cell.Get());
     REQUIRE(ButtonIn(apply) != nullptr);
     REQUIRE(box != nullptr);
@@ -479,7 +479,7 @@ TEST(MeshDetailsApply_ApplyUndoRedo) {
     CHECK(logs.Take() == 0u);
     CHECK(!details.Stored(0).recomputeNormals);
     CHECK(AreMeshBuildSettingsEqual(details.Stored(1), MeshBuildSettings{}));
-    CHECK(details.Stored(2).maxLumenMeshCards == 20);
+    CHECK(details.Stored(2).maxRadiaMeshCards == 20);
     CHECK(history.UndoCount() == before + 1);
     CHECK(history.NextUndoTitle() == StringView("Apply Changes"));
     CHECK(!details.layout->IsApplyNeeded());
@@ -489,11 +489,11 @@ TEST(MeshDetailsApply_ApplyUndoRedo) {
 
     REQUIRE(details.Undo());
     CHECK(details.Stored(0).recomputeNormals);
-    CHECK(details.Stored(2).maxLumenMeshCards == 12);
+    CHECK(details.Stored(2).maxRadiaMeshCards == 12);
     CHECK(box->Value() && box->Value().Value() == 12.0);
     CHECK(!details.layout->IsApplyNeeded());
     REQUIRE(details.Redo());
-    CHECK(details.Stored(2).maxLumenMeshCards == 20);
+    CHECK(details.Stored(2).maxRadiaMeshCards == 20);
     CHECK(box->Value() && box->Value().Value() == 20.0);
     CHECK(logs.Take() == 0u);
 }

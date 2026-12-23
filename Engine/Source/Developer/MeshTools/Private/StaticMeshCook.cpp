@@ -20,6 +20,7 @@
 #include "CookPhysicsSettings.h"
 #include "MeshBuildSettingsKey.h"
 #include "MeshCookCommon.h"
+#include "StaticMeshCookCards.h"
 #include "StaticMeshCookDistanceField.h"
 #include "StaticMeshCookReference.h"
 #include "StaticMeshLodInputs.h"
@@ -442,6 +443,7 @@ Result<void> Restore(ObjectRegistry& registry, const ObjectAccessContext& access
     mesh.renderData = Move(empty);
     mesh.cookedCollision.Reset();
     mesh.distanceField.Reset();
+    mesh.cards.Reset();
     mesh.minLod.defaultValue = saved.minLod;
     mesh.numStreamedLods.defaultValue = saved.numStreamedLods;
     mesh.lodForCollision = saved.lodForCollision;
@@ -1006,8 +1008,9 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         }
     }
 
-    // 4a. 거리장(Docs/Design/Renderer 37.5a절 — 쿠킹 LOD 0 byte에서 만든다).
+    // 4a. 거리장과 카드(Docs/Design/Renderer 37.5a·37.5e절 — 쿠킹 LOD 0 byte에서 만든다).
     MeshDistanceFieldResult distanceField(allocator);
+    StaticMeshCards cards(allocator);
     {
         mesh_cook::DistanceFieldCookInput field;
         field.mesh = asset.Value();
@@ -1016,8 +1019,15 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         field.lodBytes = cooked.lods[0].bytes.View();
         field.box = cooked.box;
         field.build = &inputs[0].build;
-        if (auto done = mesh_cook::CookStaticMeshDistanceField(context, *names, field,
-                                                               distanceField, distanceFieldBuilds_);
+        Array<mesh_cook::RepresentationSection> sections(allocator);
+        if (auto done = mesh_cook::CookStaticMeshDistanceField(
+                context, *names, field, distanceField, sections, distanceFieldBuilds_);
+            !done) {
+            return done;
+        }
+
+        if (auto done = mesh_cook::CookStaticMeshCards(context, field, distanceField,
+                                                       sections.View(), cards, cardBuilds_);
             !done) {
             return done;
         }
@@ -1112,6 +1122,8 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
             filled =
                 mesh_cook::StoreStaticMeshDistanceField(distanceField, bulk, mesh.distanceField);
         }
+
+        mesh.cards = Move(cards);
 
         // 물리 쿠킹 형상(패키지 안 bulk — 로드 때 바로 쓴다, 7.1.30절 PH6e3b).
         StaticMeshCookedCollision& physics = mesh.cookedCollision;

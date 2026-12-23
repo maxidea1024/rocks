@@ -10,7 +10,8 @@
 #include <Platform/Memory.h>
 
 // 정적 메시 쿠킹의 거리장 단계 시험이다(Docs/Design/Renderer 37.5a절): 만드는 조건(프로파일·메시·
-// 서버·배율·섹션·머티리얼), 너겟(적중·verify·손상·입력 변경), 대체 메시.
+// 서버·배율·섹션·머티리얼), 너겟(적중·verify·손상·입력 변경), 대체 메시. 카드 단계(37.5e절)의
+// 조건과 너겟도 본다.
 using namespace rocks;
 namespace static_mesh_cook_distance_field_tests_file {
 
@@ -371,6 +372,115 @@ TEST(StaticMeshCook_DistanceFieldReplacement) {
     REQUIRE(replace(scene.mesh));
     CookOut self(scene.allocator);
     CHECK(scene.Cook(processor, self));
+}
+
+// 카드(37.5e절 5)는 거리장이 있을 때만 만든다. 한 면 평면은 앞면 쪽 하나, 양면이면 둘이다. 거리장에
+// 넣지 않는 섹션뿐이거나 최대 수가 0이면 없다. 다시 쿠킹한 에디터 값은 비어 있다.
+TEST(StaticMeshCook_CardsConditions) {
+    CookScene scene;
+    REQUIRE(scene.ready && scene.Make(41));
+    StaticMeshCookProcessor processor;
+    CookedField none(scene.allocator);
+    REQUIRE(CookField(scene, processor, none));
+    CHECK(!none.mesh->cards.IsPresent() && processor.CardBuilds() == 0);
+
+    scene.profile.meshDistanceFields.generate = true;
+    CookedField plane(scene.allocator);
+    REQUIRE(CookField(scene, processor, plane));
+    REQUIRE(plane.Present() && processor.CardBuilds() == 1);
+    REQUIRE(plane.mesh->cards.cards.Size() == 1);
+    CHECK(!plane.mesh->cards.mostlyTwoSided);
+    // 상자는 거리장 상자보다 축마다 1 cm 크다.
+    CHECK(plane.mesh->cards.bounds.max.x == plane.mesh->distanceField.bounds.max.x + 1.0);
+
+    REQUIRE(SetMaterial(scene, BlendMode::Masked, true));
+    CookedField twoSided(scene.allocator);
+    REQUIRE(CookField(scene, processor, twoSided));
+    CHECK(twoSided.mesh->cards.cards.Size() == 2 && twoSided.mesh->cards.mostlyTwoSided);
+
+    // 최대 수는 [0, 32]로 자른다.
+    const auto cookLimit = [&](int32 limit, CookedField& field) noexcept {
+        return scene.Edit([&](StaticMesh& value) noexcept {
+            value.sourceLods[0].build.maxRadiaMeshCards = limit;
+            return true;
+        }) && CookField(scene, processor, field);
+    };
+    CookedField one(scene.allocator);
+    REQUIRE(cookLimit(1, one));
+    CHECK(one.mesh->cards.cards.Size() == 1);
+    CookedField zero(scene.allocator);
+    REQUIRE(cookLimit(0, zero));
+    CHECK(zero.Present() && !zero.mesh->cards.IsPresent());
+    CookedField negative(scene.allocator);
+    REQUIRE(cookLimit(-3, negative));
+    CHECK(!negative.mesh->cards.IsPresent());
+    CookedField many(scene.allocator);
+    REQUIRE(cookLimit(100, many));
+    CHECK(many.mesh->cards.cards.Size() == 2 &&
+          CountWarnings(many.out, AssetDiagnosticCode::UnsupportedSetting) == 0);
+
+    REQUIRE(ExcludeSection(scene));
+    CookedField excluded(scene.allocator);
+    REQUIRE(CookField(scene, processor, excluded));
+    CHECK(!excluded.Present() && !excluded.mesh->cards.IsPresent());
+}
+
+// 카드는 거리장과 다른 너겟이다: 최대 수만 바꾸면 거리장은 적중한다. verify는 다시 만들어 비교한다.
+TEST(StaticMeshCook_CardsNuggets) {
+    CookScene scene;
+    REQUIRE(scene.ready && scene.Make(42));
+    scene.profile.meshDistanceFields.generate = true;
+    NuggetScene nuggets(scene.allocator, "static-mesh-cook-cards");
+    REQUIRE(nuggets.ready);
+    StaticMeshCookProcessor processor;
+    CookOut first(scene.allocator);
+    REQUIRE(scene.Cook(processor, first, nuggets.cache.Get()));
+    CHECK(processor.CardBuilds() == 1);
+    CookOut second(scene.allocator);
+    REQUIRE(scene.Cook(processor, second, nuggets.cache.Get()));
+    CHECK(processor.CardBuilds() == 1 && SamePackage(first, second));
+    CookOut verified(scene.allocator);
+    REQUIRE(scene.Cook(processor, verified, nuggets.cache.Get(), true));
+    CHECK(processor.CardBuilds() == 2 && SamePackage(first, verified));
+
+    const uint64 fields = processor.DistanceFieldBuilds();
+    REQUIRE(scene.Edit([](StaticMesh& value) noexcept {
+        value.sourceLods[0].build.maxRadiaMeshCards = 3;
+        return true;
+    }));
+    CookOut limited(scene.allocator);
+    REQUIRE(scene.Cook(processor, limited, nuggets.cache.Get()));
+    CHECK(processor.CardBuilds() == 3 && processor.DistanceFieldBuilds() == fields);
+
+    // 상자가 바뀌면(밀도 → 거의 양면일 때의 상자) 카드 키도 바뀐다. 한 면 메시의 상자는 그대로라
+    // 카드는 적중하고 거리장만 다시 만든다.
+    scene.profile.meshDistanceFields.voxelDensity = 0.4f;
+    CookOut denser(scene.allocator);
+    REQUIRE(scene.Cook(processor, denser, nuggets.cache.Get()));
+    CHECK(processor.CardBuilds() == 3 && processor.DistanceFieldBuilds() == fields + 1);
+}
+
+// 거리장 조명에 참여하는 반투명 섹션은 거리장에는 없지만 카드로는 덮는다.
+TEST(StaticMeshCook_CardsCoverTranslucentSections) {
+    CookScene scene;
+    REQUIRE(scene.ready && scene.Make(43));
+    scene.profile.meshDistanceFields.generate = true;
+    MeshSource sections(scene.allocator);
+    REQUIRE(BuildTwoSections(sections));
+    // 첫 슬롯(섹션 0)만 반투명이고 둘째 섹션은 머티리얼이 없어 불투명이다.
+    REQUIRE(scene.Edit([&](StaticMesh& value) noexcept {
+        return scene.editor->AddElement(scene.EditorAccess(), scene.mesh, value.materialSlots)
+                   .IsOk() &&
+               sections.Store(scene.sourceBulk, scene.names, value.sourceLods[0].source).IsOk();
+    }));
+    REQUIRE(SetMaterial(scene, BlendMode::Translucent, false));
+    StaticMeshCookProcessor processor;
+    CookedField mixed(scene.allocator);
+    REQUIRE(CookField(scene, processor, mixed));
+    REQUIRE(mixed.Present() && mixed.mesh->cards.cards.Size() == 1);
+    const StaticMeshCard full = mixed.mesh->cards.cards[0];
+    // 삼각형 둘을 다 덮으므로 카드가 사각형 전체다.
+    CHECK(full.halfExtent.x > 48.0f && full.halfExtent.y > 48.0f);
 }
 
 } // namespace static_mesh_cook_distance_field_tests_file

@@ -32,7 +32,7 @@ constexpr ExchangeSettingRow BuildMembers[] = {
     Renamed("BuildScale3D", "buildScale"),
     Row("DistanceFieldResolutionScale"),
     Row("DistanceFieldReplacementMesh", Kind::Ignore),
-    Row("MaxLumenMeshCards"),
+    Renamed("MaxLumenMeshCards", "maxRadiaMeshCards"),
 };
 
 // UE FMeshReductionSettings → MeshReductionSettings(enum 값 이름은 접두가 없다).
