@@ -78,3 +78,5 @@ private:
 };
 
 } // namespace rocks
+
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::LineBatchSubsystem, ROCKS_WORLD_API)
