@@ -27,6 +27,10 @@
 #include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.h>
+#include <MaterialSchema/Nodes/Particles/DynamicParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/Particles/DynamicParameterProperties.h>
+#include <MaterialSchema/Nodes/Particles/ParticlePositionProperties.generated.h>
+#include <MaterialSchema/Nodes/Particles/ParticlePositionProperties.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureSampleProperties.generated.h>
@@ -35,6 +39,10 @@
 #include <MaterialSchema/Nodes/Texture/TextureObjectProperties.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleProperties.h>
+#include <MaterialSchema/Nodes/Vectors/TransformPositionProperties.generated.h>
+#include <MaterialSchema/Nodes/Vectors/TransformPositionProperties.h>
+#include <MaterialSchema/Nodes/Vectors/TransformVectorProperties.generated.h>
+#include <MaterialSchema/Nodes/Vectors/TransformVectorProperties.h>
 #include <Platform/File.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
 #include <ShaderCompiler/ShaderCompileOptions.h>
@@ -78,6 +86,12 @@ constexpr usize MaterialCompileCorpusMinimumNodes = 185;
 // noise 시스템 텍스처 선언을 빼는 시험 pass 정의와 LUT 손 모음 이름, 그 판이 낼 #error 문구다.
 constexpr char OmitNoiseTexturesDefine[] = "MATERIAL_TEST_OMIT_NOISE_TEXTURES";
 constexpr StringView NoiseHandMaterial = "Noise";
+// 입자 공급 함수의 실제 원문을 쓰는 시험 pass 표지와 그림자 깊이 판 표지다(6.9절 "입자 공급 함수").
+constexpr char ParticleSupplyDefine[] = "MATERIAL_TEST_PARTICLE_SUPPLY";
+constexpr char ParticleShadowDefine[] = "MATERIAL_PASS_SPHERICAL_OPACITY_FOR_SHADOW_DEPTHS";
+constexpr StringView SceneSupplyDefine = "MATERIAL_SUPPLY_SCENE";
+// dynamic parameter 노드 번호의 개수다(UE ParameterIndex 0–3).
+constexpr uint32 DynamicParameterNodeCount = 4;
 constexpr StringView NoiseTexturesErrorText = "supplies the view without them";
 // 형식마다 진단을 찍는 실패 job 수다.
 constexpr usize FailureReportLimit = 8;
@@ -995,6 +1009,90 @@ bool BuildBentNormal(GraphFixture& fixture, StringView, Guid&, bool&, const void
     return true;
 }
 
+// 출력 핀 하나뿐인 입자 노드다(핀 이름은 비었거나 Result다).
+constexpr StringView ParticleResultNodes[] = {
+    "Material.ParticleDirection", "Material.ParticleMotionBlurFade", "Material.ParticleRadius",
+    "Material.ParticleRandom",    "Material.ParticleRelativeTime",   "Material.ParticleSize",
+    "Material.ParticleSpeed"};
+
+// 입자 값을 모두 읽는 머티리얼이다(6.9절 "입자 공급 함수"). state는 정점 판인가(const bool)다. 정점
+// 판은 픽셀 전용 값(MacroUV·구형 불투명도)을 뺀다.
+bool BuildParticle(GraphFixture& fixture, StringView code, Guid& sink, bool& hasSink,
+                   const void* state) noexcept {
+    const bool vertex = *static_cast<const bool*>(state);
+    TranslatorEnv& env = fixture.env;
+    SinkList outputs;
+    for (uint32 index = 0; index < DynamicParameterNodeCount; ++index) {
+        DynamicParameterProperties properties(env.allocator);
+        properties.parameterIndex = index;
+        const Guid node = fixture.Add("Material.DynamicParameter", env.Save(properties));
+        (void)outputs.Add(fixture, node, "RGBA", MaterialPinType::Float4);
+    }
+
+    for (StringView type : ParticleResultNodes) {
+        (void)outputs.Add(fixture, fixture.Add(type), "Result", MaterialPinType::Numeric);
+    }
+
+    (void)outputs.Add(fixture, fixture.Add("Material.ParticleColor"), "RGBA",
+                      MaterialPinType::Float4);
+    const Guid rotation = fixture.Add("Material.ParticleSpriteRotation");
+    (void)outputs.Add(fixture, rotation, "Rad", MaterialPinType::Float1);
+    (void)outputs.Add(fixture, rotation, "Deg", MaterialPinType::Float1);
+    const Guid subUv = fixture.Add("Material.ParticleSubUvProperties");
+    (void)outputs.Add(fixture, subUv, "TextureCoordinate0", MaterialPinType::Float2);
+    (void)outputs.Add(fixture, subUv, "TextureCoordinate1", MaterialPinType::Float2);
+    (void)outputs.Add(fixture, subUv, "Blend", MaterialPinType::Numeric);
+
+    // 위치 원점 둘과 입자 공간 변환(위치·벡터, 두 방향)이다.
+    Guid positions[2]{};
+    for (uint8 origin = 0; origin < 2; ++origin) {
+        ParticlePositionProperties properties;
+        properties.originType = static_cast<PositionOrigin>(origin);
+        positions[origin] = fixture.Add("Material.ParticlePosition", env.Save(properties));
+        (void)outputs.Add(fixture, positions[origin], "Result", MaterialPinType::Numeric);
+        for (bool toParticle : {false, true}) {
+            const PositionTransformSpace world = origin == 0
+                                                     ? PositionTransformSpace::World
+                                                     : PositionTransformSpace::TranslatedWorld;
+            TransformPositionProperties transform;
+            transform.transformSourceType = toParticle ? world : PositionTransformSpace::Particle;
+            transform.transformType = toParticle ? PositionTransformSpace::Particle : world;
+            const Guid node = fixture.Add("Material.TransformPosition", env.Save(transform));
+            fixture.Connect(positions[toParticle ? origin : 1], "Result", node, "Input");
+            (void)outputs.Add(fixture, node, "Result", MaterialPinType::Numeric);
+        }
+    }
+
+    // World는 world 벡터 변환을, View는 translated world를 거치는 벡터 변환을 쓴다.
+    constexpr VectorTransformSource Sources[] = {VectorTransformSource::World,
+                                                 VectorTransformSource::View};
+    constexpr VectorTransformDestination Destinations[] = {VectorTransformDestination::World,
+                                                           VectorTransformDestination::View};
+    for (usize space = 0; space < 2; ++space) {
+        for (bool toParticle : {false, true}) {
+            TransformVectorProperties transform;
+            transform.transformSourceType =
+                toParticle ? Sources[space] : VectorTransformSource::ParticleWorld;
+            transform.transformType =
+                toParticle ? VectorTransformDestination::ParticleWorld : Destinations[space];
+            const Guid node = fixture.Add("Material.TransformVector", env.Save(transform));
+            fixture.Connect(positions[1], "Result", node, "Input");
+            (void)outputs.Add(fixture, node, "Result", MaterialPinType::Numeric);
+        }
+    }
+
+    if (!vertex) {
+        (void)outputs.Add(fixture, fixture.Add("Material.ParticleMacroUv"), "Result",
+                          MaterialPinType::Numeric);
+        (void)outputs.Add(fixture, fixture.Add("Material.SphericalParticleOpacity"), "Result",
+                          MaterialPinType::Numeric);
+    }
+
+    sink = outputs.Connect(fixture, code, vertex);
+    hasSink = true;
+    return !outputs.Overflowed();
+}
+
 bool IsHostUnsupported(const shader::ShaderCompileJobResult& result) noexcept {
     return result.status == shader::ShaderCompileStatus::UnsupportedCapability;
 }
@@ -1083,6 +1181,91 @@ void DumpFailure(StringView working, usize job, StringView text) noexcept {
         fprintf(stderr, "    source not written: write failed %s\n", path);
     }
 }
+
+// 모음을 컴파일할 준비다(시험 pass·엔진 셰이더 트리, 형식 정의, 워커).
+struct CompileBench {
+    CompileBench() noexcept
+        : tree(shader_source_test::TestAllocator()),
+          snapshots(shader_source_test::TestAllocator()) {
+    }
+
+    // 준비한다. 워커나 도구 저장소가 없으면 성공이고 skip에 까닭을 쓴다. tag는 임시 폴더 이름이다.
+    bool Open(const char* tag, const char*& skip) noexcept {
+        skip = nullptr;
+        if (!manager_test::WorkerExecutable(worker)) {
+            skip = "ShaderCompileWorker is not next to the test executable";
+            return true;
+        }
+
+        if (!work.Make(tag)) {
+            return false;
+        }
+
+        if (!manager_test::ToolsReady(worker, work)) {
+            skip = "shader tool store is not bootstrapped";
+            return true;
+        }
+
+        char engine[manager_test::ManagerPathBytes];
+        char passes[manager_test::ManagerPathBytes];
+        if (!shader_source_test::RepositoryShaderDirectory(engine, sizeof(engine)) ||
+            !platform::GetStandardDirectory(platform::StandardDirectory::Working, working,
+                                            sizeof(working), workingBytes)) {
+            return false;
+        }
+
+        const int bytes = snprintf(passes, sizeof(passes), "%s/%s", working, PassFolder);
+        if (bytes <= 0 || static_cast<usize>(bytes) >= sizeof(passes) ||
+            !tree.Mount("/Engine", StringView(engine)) ||
+            !tree.Mount(PassRoot, StringView(passes)) || !keys.registered) {
+            return false;
+        }
+
+        Allocator& allocator = shader_source_test::TestAllocator();
+        for (const StringView id : manager_test::ShaderFormatIds) {
+            auto snapshot = UniquePtr<shader::ShaderFormatSnapshot>::TryMake(allocator, allocator);
+            if (!snapshot ||
+                !shader::LoadShaderFormatSnapshot(shader::ShaderFormatDirectory, id,
+                                                  *snapshot.Value()) ||
+                !snapshots.TryPushBack(Move(snapshot.Value()))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // jobs를 컴파일한다(결과는 jobs 순서).
+    bool Compile(Span<const shader::ShaderCompileJob> jobs,
+                 Array<shader::ShaderCompileJobResult>& results) noexcept {
+        char workRoot[manager_test::ManagerPathBytes];
+        const int bytes = snprintf(workRoot, sizeof(workRoot), "%s/Work", work.Path());
+        if (bytes <= 0 || static_cast<usize>(bytes) >= sizeof(workRoot)) {
+            return false;
+        }
+
+        shader::ShaderCompileManagerConfig config;
+        config.allocator = &shader_source_test::TestAllocator();
+        config.tree = &tree;
+        config.reflection = keys.Reflection();
+        config.workerExecutable = StringView(worker);
+        config.workRoot = StringView(workRoot);
+        shader::ShaderCompileManager manager(config);
+        return manager.Start() && manager.Compile(jobs, results);
+    }
+
+    StringView Working() const noexcept {
+        return StringView(working, workingBytes);
+    }
+
+    char worker[manager_test::ManagerPathBytes]{};
+    char working[manager_test::ManagerPathBytes]{};
+    usize workingBytes = 0;
+    shader_source_test::Fixture work;
+    shader::ShaderSourceTree tree;
+    manager_test::KeyEnv keys;
+    Array<UniquePtr<shader::ShaderFormatSnapshot>> snapshots;
+};
 
 } // namespace
 
@@ -1256,48 +1439,16 @@ TEST(MaterialShaders_CompileCorpus) {
         shader::ShaderDefine{StringView(OmitNoiseTexturesDefine), "1"}));
 
     // 컴파일이다(워커·도구 저장소가 없으면 SKIP).
-    char worker[manager_test::ManagerPathBytes];
-    if (!manager_test::WorkerExecutable(worker)) {
-        printf("[SKIP] MaterialShaders_CompileCorpus compile: ShaderCompileWorker is not next to "
-               "the test executable\n");
+    CompileBench bench;
+    const char* skip = nullptr;
+    REQUIRE(bench.Open("materialcorpus", skip));
+    if (skip != nullptr) {
+        printf("[SKIP] MaterialShaders_CompileCorpus compile: %s\n", skip);
         return;
-    }
-
-    shader_source_test::Fixture work;
-    REQUIRE(work.Make("materialcorpus"));
-    if (!manager_test::ToolsReady(worker, work)) {
-        printf("[SKIP] MaterialShaders_CompileCorpus compile: shader tool store is not "
-               "bootstrapped\n");
-        return;
-    }
-
-    char engine[manager_test::ManagerPathBytes];
-    REQUIRE(shader_source_test::RepositoryShaderDirectory(engine, sizeof(engine)));
-    char working[manager_test::ManagerPathBytes];
-    usize workingBytes = 0;
-    REQUIRE(platform::GetStandardDirectory(platform::StandardDirectory::Working, working,
-                                           sizeof(working), workingBytes));
-    char passes[manager_test::ManagerPathBytes];
-    {
-        const int bytes = snprintf(passes, sizeof(passes), "%s/%s", working, PassFolder);
-        REQUIRE(bytes > 0 && static_cast<usize>(bytes) < sizeof(passes));
     }
 
     Allocator& allocator = shader_source_test::TestAllocator();
-    shader::ShaderSourceTree tree(allocator);
-    REQUIRE(tree.Mount("/Engine", StringView(engine)));
-    REQUIRE(tree.Mount(PassRoot, StringView(passes)));
-    manager_test::KeyEnv keys;
-    REQUIRE(keys.registered);
-
-    Array<UniquePtr<shader::ShaderFormatSnapshot>> snapshots(allocator);
-    for (const StringView id : manager_test::ShaderFormatIds) {
-        auto snapshot = UniquePtr<shader::ShaderFormatSnapshot>::TryMake(allocator, allocator);
-        REQUIRE(snapshot);
-        REQUIRE(
-            shader::LoadShaderFormatSnapshot(shader::ShaderFormatDirectory, id, *snapshot.Value()));
-        REQUIRE(snapshots.TryPushBack(Move(snapshot.Value())));
-    }
+    const Array<UniquePtr<shader::ShaderFormatSnapshot>>& snapshots = bench.snapshots;
 
     // job: 형식 × 머티리얼 × 엔트리(노드 모음 픽셀 판은 픽셀만) × 공급 퍼뮤테이션이다.
     Array<shader::ShaderCompileJob> jobs(allocator);
@@ -1346,24 +1497,10 @@ TEST(MaterialShaders_CompileCorpus) {
     }
 
     REQUIRE(formatBegins.TryPushBack(jobs.Size()));
-    shader::ShaderCompileManagerConfig config;
-    char workRoot[manager_test::ManagerPathBytes];
-    {
-        const int bytes = snprintf(workRoot, sizeof(workRoot), "%s/Work", work.Path());
-        REQUIRE(bytes > 0 && static_cast<usize>(bytes) < sizeof(workRoot));
-    }
-
-    config.allocator = &allocator;
-    config.tree = &tree;
-    config.reflection = keys.Reflection();
-    config.workerExecutable = StringView(worker);
-    config.workRoot = StringView(workRoot);
-    shader::ShaderCompileManager manager(config);
-    const StringView workingView(working, workingBytes);
+    const StringView workingView = bench.Working();
     ClearFailureFolder(workingView);
-    REQUIRE(manager.Start());
     Array<shader::ShaderCompileJobResult> results(allocator);
-    REQUIRE(manager.Compile(jobs.View(), results));
+    REQUIRE(bench.Compile(jobs.View(), results));
     REQUIRE(results.Size() == jobs.Size());
 
     for (usize format = 0; format < snapshots.Size(); ++format) {
@@ -1468,6 +1605,166 @@ TEST(MaterialShaders_CompileCorpus) {
         printf("  MaterialShaders_CompileCorpus %.*s: %zu jobs compiled, %zu with warnings, %zu "
                "refused as expected\n",
                static_cast<int>(id.ByteCount()), id.Data(), compiled, warned, refused);
+    }
+}
+
+// 입자 공급 함수(MaterialPassParticleSupply.rsh)의 실제 원문을 컴파일한다(6.9절 "입자 공급 함수").
+// 입자 값을 모두 읽는 머티리얼을 장면 공급이 있는 pass·없는 pass·그림자 깊이 pass로 만든다.
+TEST(MaterialParticleSupply_Compile) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    TangentCurve empty(env.allocator);
+    const MaterialColorCurveSnapshot curve{&empty, &empty, &empty, &empty, ColorCurveAdjustments{}};
+    const CorpusSources sources(curve);
+    Corpus corpus(env, sources);
+    StringBuilder<> stubs(env.allocator);
+    const MaterialContextFeature supplied[] = {MaterialContextFeature::Particle};
+    REQUIRE(material_supply_stubs::AppendMaterialSupplyStubs(stubs, {}, supplied));
+    CHECK(!stubs.View().Contains("MaterialPassParticleRadius", StringComparison::CaseSensitive));
+    corpus.stubs = stubs.View();
+
+    MaterialTraitsDesc traits = Traits();
+    traits.blendMode = BlendMode::Translucent;
+    constexpr bool Stages[] = {false, true};
+    for (const bool& vertex : Stages) {
+        const CorpusOutcome outcome =
+            corpus.Add(HandRecipe(&BuildParticle, &vertex),
+                       vertex ? StringView("Particle vertex") : StringView("Particle pixel"),
+                       traits, vertex, nullptr);
+        if (outcome != CorpusOutcome::Added) {
+            printf("    particle material failed: %.*s\n",
+                   static_cast<int>(corpus.firstDiagnostic.View().ByteCount()),
+                   corpus.firstDiagnostic.View().Data());
+        }
+
+        REQUIRE(outcome == CorpusOutcome::Added);
+    }
+
+    // 함수형 입자 값이 정말 원문에 남았는가(지워지면 컴파일이 아무것도 보이지 않는다).
+    const StringView pixelText = corpus.materials[0]->source.text.View();
+    const StringView vertexText = corpus.materials[1]->source.text.View();
+    for (StringView name :
+         {StringView("MaterialContextDynamicParameter("),
+          StringView("MaterialContextParticlePositionAbsolute("),
+          StringView("MaterialContextParticleRadius("),
+          StringView("MaterialContextParticleSpriteRotation("),
+          StringView("MaterialContextTransformWorldPositionToParticle("),
+          StringView("MaterialContextTransformParticlePositionToWorld("),
+          StringView("MaterialContextTransformTranslatedWorldPositionToParticle("),
+          StringView("MaterialContextTransformParticlePositionToTranslatedWorld("),
+          StringView("MaterialContextTransformWorldVectorToParticle("),
+          StringView("MaterialContextTransformParticleVectorToWorld("),
+          StringView("MaterialContextTransformTranslatedWorldVectorToParticle("),
+          StringView("MaterialContextTransformParticleVectorToTranslatedWorld(")}) {
+        CHECK(pixelText.Contains(name, StringComparison::CaseSensitive));
+        CHECK(vertexText.Contains(name, StringComparison::CaseSensitive));
+    }
+
+    CHECK(pixelText.Contains("MaterialContextParticleMacroUv(", StringComparison::CaseSensitive));
+    CHECK(pixelText.Contains("MaterialContextSphericalParticleOpacity(",
+                             StringComparison::CaseSensitive));
+    for (StringView name :
+         {StringView("MaterialContextPreviousParticlePositionAbsolute("),
+          StringView("MaterialContextPreviousTransformTranslatedWorldPositionToParticle("),
+          StringView("MaterialContextPreviousTransformParticlePositionToTranslatedWorld(")}) {
+        CHECK(vertexText.Contains(name, StringComparison::CaseSensitive));
+    }
+
+    CompileBench bench;
+    const char* skip = nullptr;
+    REQUIRE(bench.Open("materialparticle", skip));
+    if (skip != nullptr) {
+        printf("[SKIP] MaterialParticleSupply_Compile: %s\n", skip);
+        return;
+    }
+
+    // pass 셋의 정의다: 장면 공급, 장면 공급 없음, 그림자 깊이.
+    constexpr usize PassCount = 3;
+    constexpr usize ScenePass = 0;
+    constexpr usize ShadowPass = 2;
+    Array<String> names(env.allocator);
+    for (uint32 feature = 0; feature < MaterialContextFeatureCount; ++feature) {
+        String define(env.allocator);
+        REQUIRE((define.TryAssign("MATERIAL_SUPPLY_") &&
+                 define.TryAppend(MaterialContextFeatureDefineName(
+                     static_cast<MaterialContextFeature>(feature))) &&
+                 names.TryPushBack(Move(define))));
+    }
+
+    Array<shader::ShaderDefine> defines[PassCount] = {Array<shader::ShaderDefine>(env.allocator),
+                                                      Array<shader::ShaderDefine>(env.allocator),
+                                                      Array<shader::ShaderDefine>(env.allocator)};
+    for (usize pass = 0; pass < PassCount; ++pass) {
+        for (const String& name : names) {
+            if (pass == ScenePass || name.View() != SceneSupplyDefine) {
+                REQUIRE(defines[pass].TryPushBack(shader::ShaderDefine{name.View(), "1"}));
+            }
+        }
+
+        REQUIRE(
+            defines[pass].TryPushBack(shader::ShaderDefine{StringView(ParticleSupplyDefine), "1"}));
+        if (pass == ShadowPass) {
+            REQUIRE(defines[pass].TryPushBack(
+                shader::ShaderDefine{StringView(ParticleShadowDefine), "1"}));
+        }
+    }
+
+    Allocator& allocator = shader_source_test::TestAllocator();
+    Array<shader::ShaderCompileJob> jobs(allocator);
+    for (const UniquePtr<shader::ShaderFormatSnapshot>& snapshot : bench.snapshots) {
+        for (const UniquePtr<CorpusMaterial>& material : corpus.materials) {
+            for (const Array<shader::ShaderDefine>& pass : defines) {
+                shader::ShaderCompileJob job;
+                job.format = snapshot.Get();
+                job.entryPath = StringView(PassEntry);
+                job.entryPoint =
+                    material->vertex ? StringView(VertexEntry) : StringView(PixelEntry);
+                job.stage = material->vertex ? shader::ShaderStageVertex : shader::ShaderStagePixel;
+                job.defines = pass.View();
+                job.options = shader::DefaultShaderCompileOptions(snapshot->definition);
+                job.options.warningsAsErrors = true;
+                job.materialSource = material->supplied.View();
+                REQUIRE(jobs.TryPushBack(job));
+            }
+        }
+    }
+
+    Array<shader::ShaderCompileJobResult> results(allocator);
+    REQUIRE(bench.Compile(jobs.View(), results));
+    REQUIRE(results.Size() == jobs.Size());
+    const usize perFormat = corpus.materials.Size() * PassCount;
+    for (usize format = 0; format < bench.snapshots.Size(); ++format) {
+        const StringView id = manager_test::ShaderFormatIds[format];
+        if (bench.snapshots[format]->definition.stages == 0) {
+            continue;
+        }
+
+        usize compiled = 0;
+        usize unsupported = 0;
+        for (usize index = format * perFormat; index < (format + 1) * perFormat; ++index) {
+            const shader::ShaderCompileJobResult& result = results[index];
+            if (IsHostUnsupported(result)) {
+                ++unsupported;
+                continue;
+            }
+
+            if (result.status != shader::ShaderCompileStatus::Success) {
+                fprintf(stderr, "%.*s %s pass %zu: %s\n%.*s\n", static_cast<int>(id.ByteCount()),
+                        id.Data(), index % perFormat < PassCount ? "pixel" : "vertex",
+                        index % PassCount, shader::ShaderCompileStatusName(result.status),
+                        static_cast<int>(result.diagnostics.ByteCount()),
+                        result.diagnostics.Data());
+            }
+
+            CHECK(result.status == shader::ShaderCompileStatus::Success);
+            ++compiled;
+        }
+
+        // 한 형식 안에서 일부만 만들 수 없으면 원문 문제다.
+        CHECK((unsupported == 0 || unsupported == perFormat));
+        printf("  MaterialParticleSupply_Compile %.*s: %zu jobs%s\n",
+               static_cast<int>(id.ByteCount()), id.Data(), compiled,
+               unsupported != 0 ? " [SKIP] this host cannot build the format" : "");
     }
 }
 
