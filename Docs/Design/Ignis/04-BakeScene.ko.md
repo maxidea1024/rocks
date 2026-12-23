@@ -81,7 +81,7 @@
 - **CapturedScene**: 런타임 capture(렌더러 RS7a·RS7b5c2)가 sky light 위치에서 보는 것을 추출(부모 process)이 CPU로 계산한다(14.12절, 결정 IGD86). CPU-only 굽기는 GPU 래스터에 기대면 안 되기 때문이다(계획 14.10절). UE도 capture에 대기·안개·구름·`SkyDistanceThreshold` 밖의 기하를 넣는다.
   1. **대기·안개**(IG6d1): 렌더러의 CPU 참조 함수(`Renderer/SkyAtmosphere.h`·`Renderer/HeightFog.h`)로 cube texel마다 계산한다.
   2. **먼 기하**(IG6d2): sky light에서 `skyDistanceThreshold`보다 먼 표면을 경로 추적한다(발광 + 직접광 + 간접광, diffuse). Static sky light면 정적 장면만, Stationary면 Mobility와 관계없이 넣는다. 하늘에만 보이는 물체는 라이트맵을 받지 않고, cube를 만든 뒤 장면에서 떼므로 굽기의 가림에도 들지 않는다(IGD87).
-  3. **볼륨 구름**(IG6d3): 구름 머티리얼(볼륨 도메인)을 `BakeMaterialEvaluator`로 3D 점에서 평가하고(6.4절) 렌더러 CPU 참조식(`Renderer/VolumetricCloud.h`)으로 ray march한다.
+  3. **볼륨 구름**(IG6d3): 구름 머티리얼(볼륨 도메인)을 `BakeMaterialEvaluator`로 3D 점에서 평가하고(6.4절) 렌더러 CPU 참조식(`Renderer/VolumetricCloud.h`)으로 ray march한다. 세부는 14.13절이다.
   4. 먼 표면의 specular는 넣지 않는다(굽기는 diffuse만 계산 — 6.2절, 15.2절).
 - 하늘 cube에서 중요도 표본용 등면적 맵과 밉 사슬을 만든다(14.10.7절). 하반구를 섞은 cube로 만든다. 두 백엔드가 같은 표를 쓴다.
 
@@ -116,7 +116,7 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN005` 머티리얼 미지원 연산 | Error | 6.5절 |
 | `IGN006` 중요도 볼륨 없음 | Warning | 볼륨 라이트맵 범위를 Static 기하 경계로 대신함 |
 | `IGN007` Stationary 채널 넘침 | Warning | 9.3절 |
-| `IGN008` 하늘 capture 자원 없음 | Error | CapturedScene인데 하늘을 계산할 수 없음. 사유 2 = 보이는 볼륨 구름(IG6d3 전 — 14.12절) |
+| `IGN008` | — | 쓰지 않는다(개정 81에서 없앰). 번호는 비워 둔다 |
 | `IGN009` LOD 사이 라이트맵 UV 불일치 | Warning | LOD가 라이트맵을 공유하는데(4.1절) UV가 맞지 않음 |
 | `IGN010` 아직 굽지 않는 대상 | Info | Terrain·인스턴스 메시·Polyte(IG10 전) |
 | `IGN011` 광원 함수 무시 | Warning | 7.4.1절 |
@@ -146,3 +146,4 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN035` 하늘 capture가 비어 있음 | Warning | CapturedScene인데 대기·안개·먼 기하가 모두 없음. 하늘은 검다(하반구 색 제외 — 14.12.4절) |
 | `IGN036` 하늘 capture에서 뺀 대상 | Warning | detail 1 문턱 밖에 보이는 다른 종류(스키닝 메시 등), 2 하늘 전용 메시를 열거나 빌드할 수 없음(14.12.5절). 컴포넌트마다 |
 | `IGN037` 하늘 환경 여럿 | Warning | detail 1 대기, 2 안개, 3 구름. 굽기 키가 가장 작은 것만 씀. 쓰지 않은 쪽마다(14.12.4절) |
+| `IGN038` 하늘의 구름 일부를 뺌 | Warning | detail 1 구름 머티리얼의 도메인이 Volume이 아님(구름 없음), 2 불투명 장면이 구름에 만드는 그림자를 넣지 않음(14.13.8절) |

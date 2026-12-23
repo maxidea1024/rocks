@@ -961,9 +961,31 @@ void ScriptRuntime::SettleStarts() noexcept {
     }
 }
 
+uint32 ScriptRuntime::OverrideFailures(ObjectHandle object) const noexcept {
+    const auto encoded = host_.ToVm(object);
+    const InstanceState* const state = encoded ? instances_.Find(encoded.Value()) : nullptr;
+    return state != nullptr ? state->overrideFailures : 0;
+}
+
 ExternalInvokeOutcome ScriptRuntime::InvokeOverride(detail::ScriptClassRecord& record,
                                                     ObjectHandle handle, const Guid& function,
                                                     void* frame) noexcept {
+    const ExternalInvokeOutcome outcome = RunOverride(record, handle, function, frame);
+    if (!outcome.called) {
+        if (const auto encoded = host_.ToVm(handle)) {
+            // 호출이 instance 표를 바꾸었을 수 있어 다시 찾는다.
+            if (InstanceState* const state = instances_.Find(encoded.Value())) {
+                ++state->overrideFailures;
+            }
+        }
+    }
+
+    return outcome;
+}
+
+ExternalInvokeOutcome ScriptRuntime::RunOverride(detail::ScriptClassRecord& record,
+                                                 ObjectHandle handle, const Guid& function,
+                                                 void* frame) noexcept {
     const auto refused = [](ErrorCode reason) noexcept {
         return ExternalInvokeOutcome{false, reason};
     };

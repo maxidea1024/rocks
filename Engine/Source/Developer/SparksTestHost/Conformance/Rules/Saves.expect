@@ -1,0 +1,18 @@
+# Saves (7.6): the save effect is refused where loads or input and output are refused; waiting for a request
+# with a value is a readiness wait, waiting for Save or Delete is not; a dropped request is S0901.
+error S0904 7:15
+error S0602 10:16
+error S0602 23:9
+error S0602 27:9
+error S0602 29:13
+error S0905 36:17
+error S0901 49:13
+error S0901 50:17
+error S0602 64:9
+error S0602 74:9
+error S0602 78:13
+error S0602 82:13
+error S0602 86:13
+error S0602 91:13
+error S0602 96:13
+error S0602 103:13

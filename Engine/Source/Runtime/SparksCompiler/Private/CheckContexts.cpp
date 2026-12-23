@@ -48,13 +48,16 @@ struct EffectBits {
     // 떼어 낸 async 실행 시작 `Launch`(ScriptRuntime 50장 dl-D1 — await를 막는 hook·문맥이 막는다,
     // on Start·Tick·Changed는 허용한다).
     static constexpr uint32 Launch = 1u << 20;
+    // `Saves` 함수 호출(SL 7.6절). 로드나 입출력을 막는 문맥이 함께 막는다(CheckBodyContext).
+    static constexpr uint32 Save = 1u << 21;
     static constexpr uint32 Markers = ForeignReceiver | InAuthority | NonVirtual;
     // const 엔진 함수 재정의 문맥이 막는 효과다(33.8.6).
-    static constexpr uint32 ConstOverrideForbidden =
-        Write | EditWrite | ObjectWrite | EngineCall | Spawn | Acquire | Load | Emit | Rpc | Launch;
+    static constexpr uint32 ConstOverrideForbidden = Write | EditWrite | ObjectWrite | EngineCall |
+                                                     Spawn | Acquire | Load | Save | Emit | Rpc |
+                                                     Launch;
     // `@pure`와 `@rpc`의 `Validate:` 함수(S1009)가 막는 효과다.
     static constexpr uint32 PureForbidden = Write | ObjectWrite | EditWrite | Emit | AnyAwait |
-                                            Launch | Spawn | Acquire | Load | EngineCall |
+                                            Launch | Spawn | Acquire | Load | Save | EngineCall |
                                             ConstEngineCall | OneShotCall | Rpc;
 };
 
@@ -72,6 +75,7 @@ constexpr EffectText EffectTexts[] = {
     {EffectBits::Spawn, "spawn actors"},
     {EffectBits::Acquire, "acquire held resources"},
     {EffectBits::Load, "load assets"},
+    {EffectBits::Save, "use saves"},
     {EffectBits::Emit, "raise events"},
     {EffectBits::EditWrite, "change serialized fields ('@edit', '@save', '@net')"},
     {EffectBits::ObjectWrite, "change other objects"},
@@ -1020,7 +1024,7 @@ uint32 TypeChecker::AwaitEffect(uint32 module, uint32 operand) noexcept {
 
                     const uint32 value = tree.Child(argument, 1);
                     const uint32 type = value == NoNode ? NoType : c.ExpressionType(module, value);
-                    ready = ready && type != NoType && IsLanguage(NonOptional(type), "LoadRequest");
+                    ready = ready && IsReadinessRequest(type);
                 }
 
                 return ready ? EffectBits::AwaitReady : EffectBits::AwaitOther;
@@ -1046,7 +1050,7 @@ uint32 TypeChecker::AwaitEffect(uint32 module, uint32 operand) noexcept {
     }
 
     const uint32 type = c.ExpressionType(module, operand);
-    if (type != NoType && IsLanguage(NonOptional(type), "LoadRequest")) {
+    if (IsReadinessRequest(type)) {
         return EffectBits::AwaitReady;
     }
 
@@ -1248,7 +1252,9 @@ void TypeChecker::CollectBodyEffects(uint32 bodyIndex) noexcept {
                                          : EffectBits::EngineCall;
                 site(bits, node, symbol); // 엔진 overridable 함수는 재정의의 효과도 온다
             } else if (target.kind == SymbolKind::LanguageFunction) {
-                if (target.name == "Load" || target.name == "LoadAll") {
+                if (IsSavesFunction(symbol)) {
+                    site(EffectBits::Save, node, NoSymbol);
+                } else if (target.name == "Load" || target.name == "LoadAll") {
                     site(EffectBits::Load, node, NoSymbol);
                 }
 
@@ -1988,6 +1994,11 @@ void TypeChecker::CheckBodyContext(uint32 bodyIndex) noexcept {
         // 읽기로 빌려 부르므로 상태를 바꾸는 효과를 막는다. const 엔진 함수 호출은 허용한다.
         constForbidden = body.hidden & ~forbidden;
         forbidden |= constForbidden;
+    }
+
+    // 저장은 로드이자 파일 입출력이다: 둘 중 하나를 막는 문맥은 저장도 막는다(SL 3.13절).
+    if ((forbidden & (EffectBits::Load | EffectBits::Io)) != 0) {
+        forbidden |= EffectBits::Save;
     }
 
     CheckContext context;

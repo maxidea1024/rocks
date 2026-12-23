@@ -11,7 +11,7 @@ namespace rocks {
 //
 // 사용 예:
 //   ROCKS_CLASS()
-//   class HeroSave final : public SaveData {
+//   class HeroSave : public SaveData {
 //       ROCKS_GENERATED_BODY()
 //
 //   public:
@@ -36,12 +36,14 @@ public:
 
     // 지금 데이터 버전이다. 필드의 뜻(단위, 의미)을 바꾸면 올린다. 필드를 더하거나 지우는 것은
     // 버전을 올리지 않아도 된다(5절).
+    ROCKS_FUNCTION(ScriptOverridable)
     virtual uint32 DataVersion() const noexcept {
         return 0;
     }
 
     // 읽은 값을 필드에 모두 채운 뒤 한 번 부른다. storedVersion은 저장할 때의 DataVersion이다. 새로
     // 만든 객체에는 부르지 않는다.
+    ROCKS_FUNCTION(ScriptOverridable)
     virtual void OnLoaded(uint32 storedVersion) noexcept {
         (void)storedVersion;
     }

@@ -1,4 +1,6 @@
+#include "../Material/BakeContextTable.h"
 #include "../Material/BakeMaterialScan.h"
+#include "../Material/BakeMaterialUse.h"
 #include "../Material/BakeMaterialValueBuild.h"
 #include "ExtractState.h"
 
@@ -35,6 +37,10 @@ constexpr uint64 DependencyMissing = 2;
 constexpr uint64 ContractViolation = MaterialContractViolation;
 constexpr uint64 MaterialUnavailable = 4;
 constexpr uint64 TranslationErrorBase = 100;
+// IGN038 detail이다(14.13.8절 — 2는 ExtractSkyCapture.cpp).
+constexpr uint64 CloudDomainMismatch = 1;
+
+using bake_material::BakeMaterialUse;
 
 // 추출을 멈추는 오류다(나머지 열기·조립 실패는 진단으로 남긴다).
 bool IsHardFailure(ErrorCode error) noexcept {
@@ -42,7 +48,7 @@ bool IsHardFailure(ErrorCode error) noexcept {
 }
 
 // 섹션 하나가 쓰는 머티리얼이다.
-struct MaterialUse {
+struct SectionUse {
     AssetId material;
     LightBakeKey key;
     ObjectHandle component{};
@@ -50,7 +56,7 @@ struct MaterialUse {
     bool skyOnly = false;
 };
 
-bool UseLess(const MaterialUse& left, const MaterialUse& right) noexcept {
+bool UseLess(const SectionUse& left, const SectionUse& right) noexcept {
     if (!(left.material == right.material)) {
         return GuidLess(left.material.value, right.material.value);
     }
@@ -66,12 +72,12 @@ bool UseLess(const MaterialUse& left, const MaterialUse& right) noexcept {
 // 인스턴스 섹션의 머티리얼을 material 순 조합으로 모은다(사용자 가운데 키가 가장 작은 컴포넌트와
 // 할당 없는 사용자 유무).
 Result<void> CollectMaterials(ExtractState& state) noexcept {
-    Array<MaterialUse> uses(state.allocator);
+    Array<SectionUse> uses(state.allocator);
     for (const InstanceRecord& instance : state.instances) {
         const MeshComponent& component = state.meshComponents[instance.component];
         const MeshAsset& mesh = state.meshes[component.mesh];
         for (const MeshBuildSection& section : mesh.lods[instance.lod].sections) {
-            MaterialUse use;
+            SectionUse use;
             use.material = SectionMaterial(component, mesh, section.materialIndex);
             use.key = component.key;
             use.component = component.component;
@@ -85,7 +91,7 @@ Result<void> CollectMaterials(ExtractState& state) noexcept {
 
     algo::Sort(uses.View(), UseLess);
     bool isSkyOnlyMaterial = false;
-    for (const MaterialUse& use : uses) {
+    for (const SectionUse& use : uses) {
         const usize count = state.materials.Size();
         if (count > 0 && state.materials[count - 1].material == use.material) {
             MaterialRecord& last = state.materials[count - 1];
@@ -130,16 +136,18 @@ const shader::ShaderFormatFacts* HostFormatFacts(const ExtractState& state) noex
     return nullptr;
 }
 
-// 굽기 번역 대상이다: 품질 None, 프로젝트 셰이더 설정은 쿠킹과 같이 프로필에서, lightBake 참.
+// 굽기 번역 대상이다: 품질 None, 프로젝트 셰이더 설정은 쿠킹과 같이 프로필에서. lightBake는
+// 표면만 참이다. 구름은 하늘에 보이는 그대로 찍으므로 보통 셰이더의 갈래를 쓴다(14.13.3절).
 material::MaterialTranslationTarget BakeTarget(const ExtractState& state,
-                                               const shader::ShaderFormatFacts& facts) noexcept {
+                                               const shader::ShaderFormatFacts& facts,
+                                               BakeMaterialUse use) noexcept {
     material::MaterialTranslationTarget target =
         MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, facts);
     target.clearCoatBottomNormal = state.profile.shaderSettings.clearCoatBottomNormal;
     target.irisNormal = state.profile.shaderSettings.irisNormal;
     target.forwardScreenSpaceReflections =
         state.profile.shaderSettings.forwardScreenSpaceReflections;
-    target.lightBake = true;
+    target.lightBake = use == BakeMaterialUse::Surface;
     return target;
 }
 
@@ -149,9 +157,12 @@ Result<void> TranslationFailed(ExtractState& state, const MaterialRecord& record
                                  IgnisDiagnosticSeverity::Error, detail, node);
 }
 
-// 번역 실행 하나의 공유 값이다.
+// 한 용도의 번역이 나눠 쓰는 값이다.
 struct MaterialPass {
     ExtractState& state;
+    BakeMaterialUse use;
+    // 이 용도의 문맥 값 규칙이다.
+    const bake_material::BakeContextTable& table;
     ObjectRegistry& registry;
     ObjectAccessContext access;
     EditorDependencyOpener& opener;
@@ -189,8 +200,8 @@ Result<void> CheckTranslation(MaterialPass& pass, const MaterialRecord& record,
     }
 
     bake_material::BakeMaterialScan& scan = out.scan;
-    if (auto scanned =
-            bake_material::ScanBakeMaterial(translation.module, pass.prepared.Traits(), scan);
+    if (auto scanned = bake_material::ScanBakeMaterial(translation.module, pass.prepared.Traits(),
+                                                       pass.table, scan);
         !scanned) {
         return scanned;
     }
@@ -302,9 +313,10 @@ bool IsMeshDomain(MaterialDomain domain) noexcept {
 // 조합의 번역을 찾거나 만들고 값을 만든다(record의 evaluated부터 values까지 채운다).
 Result<void> TranslateRecord(MaterialPass& pass, MaterialRecord& record) noexcept {
     ExtractState& state = pass.state;
+    const bool isCloud = pass.use == BakeMaterialUse::Cloud;
     record.evaluated = record.material;
     auto representative = PrepareMaterial(pass, record, record.evaluated);
-    if (representative && !representative.Value().IsNull() &&
+    if (!isCloud && representative && !representative.Value().IsNull() &&
         !IsMeshDomain(pass.prepared.Traits().domain)) {
         // 렌더러와 같은 대체다. 빈 slot 대체처럼 진단은 없다.
         record.evaluated = EngineDefaultSurfaceMaterialId;
@@ -319,19 +331,29 @@ Result<void> TranslateRecord(MaterialPass& pass, MaterialRecord& record) noexcep
         return Result<void>::Success();
     }
 
-    auto lightBake =
-        ResolveMaterialLightBakeSettings(pass.registry, pass.access, representative.Value());
-    if (!lightBake) {
-        return IsHardFailure(lightBake.Error())
-                   ? Result<void>::Failure(lightBake.Error())
-                   : TranslationFailed(state, record, MaterialUnavailable);
+    record.traits = pass.prepared.Traits();
+    const bool isVolume = record.traits.domain == MaterialDomain::Volume;
+    if (isCloud && !isVolume) {
+        // 렌더러도 그리지 않는다.
+        state.cloud.present = false;
+        return AddMaterialDiagnostic(state, record, IgnisDiagnosticCode::SkyCloudPartlyIgnored,
+                                     IgnisDiagnosticSeverity::Warning, CloudDomainMismatch, Guid{});
     }
 
-    record.traits = pass.prepared.Traits();
-    record.lightBake = lightBake.Value();
-    if (record.traits.domain == MaterialDomain::Volume) {
-        record.volume = true;
-        return Result<void>::Success();
+    if (!isCloud) {
+        auto lightBake =
+            ResolveMaterialLightBakeSettings(pass.registry, pass.access, representative.Value());
+        if (!lightBake) {
+            return IsHardFailure(lightBake.Error())
+                       ? Result<void>::Failure(lightBake.Error())
+                       : TranslationFailed(state, record, MaterialUnavailable);
+        }
+
+        record.lightBake = lightBake.Value();
+        record.volume = isVolume;
+        if (isVolume) {
+            return Result<void>::Success();
+        }
     }
 
     // 참조 동기화 밖이면 쿠킹처럼 번역하지 않는다(의존 누락 — 저장하면 맞춰진다).
@@ -350,7 +372,8 @@ Result<void> TranslateRecord(MaterialPass& pass, MaterialRecord& record) noexcep
 
     record.variantHash = key.Value();
     for (usize index = 0; index < state.translations.Size(); ++index) {
-        if (state.translations[index]->variantHash == record.variantHash) {
+        const MaterialTranslationRecord& made = *state.translations[index];
+        if (made.use == pass.use && made.variantHash == record.variantHash) {
             record.translation = static_cast<uint32>(index);
             return BuildValues(pass, representative.Value(), record);
         }
@@ -362,6 +385,7 @@ Result<void> TranslateRecord(MaterialPass& pass, MaterialRecord& record) noexcep
     }
 
     MaterialTranslationRecord& translation = *made.Value();
+    translation.use = pass.use;
     translation.variantHash = record.variantHash;
     NamePool& names = *pass.registry.Names();
     if (auto translated = material::TranslateMaterial(
@@ -403,6 +427,20 @@ Result<void> FinishRecord(ExtractState& state, MaterialRecord& record) noexcept 
                                  IgnisDiagnosticSeverity::Info, site->Detail(), site->node);
 }
 
+Result<void> TranslateRecords(MaterialPass& pass, Span<MaterialRecord> records) noexcept {
+    for (MaterialRecord& record : records) {
+        if (auto translated = TranslateRecord(pass, record); !translated) {
+            return translated;
+        }
+
+        if (auto finished = FinishRecord(pass.state, record); !finished) {
+            return finished;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 } // namespace extract_materials
@@ -427,7 +465,7 @@ Result<void> ResolveMaterials(ExtractState& state) noexcept {
         return collected;
     }
 
-    if (state.materials.IsEmpty()) {
+    if (state.materials.IsEmpty() && !state.cloud.present) {
         return Result<void>::Success();
     }
 
@@ -450,26 +488,38 @@ Result<void> ResolveMaterials(ExtractState& state) noexcept {
         return initialized;
     }
 
+    state.bakeView.deferred = (facts->renderPaths & shader::ShaderRenderPathDeferred) != 0;
+    state.bakeView.capabilityTier = facts->capabilityTier;
     uint64 opens = 0;
     EditorDependencyOpener opener(state.packages, opens);
     const MaterialCookGatherContext gather{&registry, state.packages.Access(), &opener};
-    const material::MaterialTranslationTarget target = extract_materials::BakeTarget(state, *facts);
-    state.bakeView.deferred = (facts->renderPaths & shader::ShaderRenderPathDeferred) != 0;
-    state.bakeView.capabilityTier = facts->capabilityTier;
-    MaterialTranslationPrepared prepared(state.allocator);
-    extract_materials::MaterialPass pass{
-        state, registry, state.packages.Access(), opener, gather, catalog, target, prepared};
-    for (MaterialRecord& record : state.materials) {
-        if (auto translated = extract_materials::TranslateRecord(pass, record); !translated) {
-            return translated;
+    const auto translate = [&](extract_materials::BakeMaterialUse use,
+                               Span<MaterialRecord> records) noexcept {
+        if (records.IsEmpty()) {
+            return Result<void>::Success();
         }
 
-        if (auto finished = extract_materials::FinishRecord(state, record); !finished) {
-            return finished;
+        bake_material::BakeContextTable table(state.allocator);
+        if (auto built = table.Build(use); !built) {
+            return built;
         }
+
+        const material::MaterialTranslationTarget target =
+            extract_materials::BakeTarget(state, *facts, use);
+        MaterialTranslationPrepared prepared(state.allocator);
+        extract_materials::MaterialPass pass{
+            state,  use,    table,   registry, state.packages.Access(),
+            opener, gather, catalog, target,   prepared};
+        return extract_materials::TranslateRecords(pass, records);
+    };
+    if (auto translated =
+            translate(extract_materials::BakeMaterialUse::Surface, state.materials.View());
+        !translated) {
+        return translated;
     }
 
-    return Result<void>::Success();
+    return translate(extract_materials::BakeMaterialUse::Cloud,
+                     Span<MaterialRecord>(&state.cloudMaterial, state.cloud.present ? 1 : 0));
 }
 
 } // namespace rocks::bake_extract

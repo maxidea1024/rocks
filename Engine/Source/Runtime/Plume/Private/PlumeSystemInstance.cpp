@@ -39,6 +39,15 @@ void PlumeSystemInstance::Deactivate(bool immediate) noexcept {
     batch_->DeactivateInstance(*this, immediate);
 }
 
+Result<void> PlumeSystemInstance::SetPaused(bool paused) noexcept {
+    return batch_->PauseInstance(*this, paused);
+}
+
+bool PlumeSystemInstance::IsPaused() const noexcept {
+    return state_ == PlumeSystemInstanceState::Paused ||
+           state_ == PlumeSystemInstanceState::PendingSpawnPaused;
+}
+
 void PlumeSystemInstance::SetRequestedExecutionState(PlumeExecutionState state) noexcept {
     batch_->RequestInstanceState(*this, state);
 }

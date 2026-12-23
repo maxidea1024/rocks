@@ -101,6 +101,16 @@ public:
     //   set.RemoveRowSwap(1); // [A, B, C] → [A, C]
     Result<void> RemoveRowSwap(int32 row) noexcept;
 
+    // source(이 셋과 같은 layout 객체로 만든 버퍼 — 다른 셋의 버퍼이거나 이 셋의 현재 버퍼)의
+    // row행을 현재 버퍼 끝에 붙이고 그 행 번호를 돌려준다(UE TransferInstance — 시스템 인스턴스
+    // 일시정지·풂). 늘 새 쓰기 버퍼에 지금 행을 복사하고 끝에 붙여 현재로 바꾼다(읽는 쪽 버퍼는
+    // 그대로다). 오류: WrongContext(Init 전이거나 쓰는 중), InvalidArgument(다른 layout 객체·행
+    // 범위 밖·이 셋의 현재 아닌 버퍼 — 쓰기 버퍼로 다시 쓰일 수 있다), Unsupported(영속 ID layout),
+    // BeginSimulate·Allocate 오류. 실패하면 현재 버퍼는 그대로다. 수명: 성공하면 현재 버퍼 포인터가
+    // 바뀐다 — CurrentData()를 다시 읽는다.
+    //   auto row = paused.AppendRow(*running.CurrentData(), 2); // paused 끝에 running의 2행
+    Result<int32> AppendRow(const ParticleBuffer& source, int32 row) noexcept;
+
     // 이번 프레임 실행들이 쓸 ID 표를 준비한다(생성 ID 목록 용량 ≥ 지금 + spawnRows). 한 프레임의
     // update·spawn 실행이 같은 표를 차례로 갱신하고 EndIdUpdate가 셋에 되돌린다.
     // 오류: WrongContext(쓰는 중이 아님·영속 ID를 안 씀·이미 열림·음수), OutOfMemory.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Private/Material/BakeContextTable.h"
 #include "../Private/Material/BakeMaterialEvaluator.h"
 #include "BakeMaterialTestConstants.h"
 #include "BakeMaterialTestInputs.h"
@@ -14,7 +15,7 @@
 namespace rocks::bake_material_test {
 
 inline constexpr uint32 MaxTestOutputs = 24;
-inline constexpr uint32 MaxTestExtras = 8;
+inline constexpr uint32 MaxTestExtras = 16;
 inline constexpr StringView OutputSlots[MaxTestOutputs] = {
     "R0",  "R1",  "R2",  "R3",  "R4",  "R5",  "R6",  "R7",  "R8",  "R9",  "R10", "R11",
     "R12", "R13", "R14", "R15", "R16", "R17", "R18", "R19", "R20", "R21", "R22", "R23"};
@@ -24,6 +25,8 @@ struct EvalFixture {
     material::IrBuilder builder{allocator};
     material::IrModule module{allocator};
     TestInputs inputs;
+    // 표면 용도의 규칙이다(다른 용도는 시험이 다시 Build한다).
+    bake_material::BakeContextTable table{allocator};
     bake_material::BakeMaterialEvaluator evaluator{allocator};
     bake_material::BakeMaterialEvaluatorOptions options;
     // 상수 블록 평가의 입력(Build 전에 정한다)과 그 결과다(inputs.constants가 가리킨다).
@@ -37,6 +40,10 @@ struct EvalFixture {
     // 격자 묶음의 무게중심(칸마다 b1, b2)과 담는 칸이다.
     float barycentrics[bake_material::BakeMaterialLanes * 2] = {};
     uint64 resultLanes = bake_material::AllBakeMaterialLanes;
+
+    EvalFixture() noexcept {
+        CHECK(table.Build(bake_material::BakeMaterialUse::Surface).IsOk());
+    }
 
     material::IrValueId Take(Result<material::IrValueId> result) noexcept {
         CHECK(result.IsOk());
@@ -80,6 +87,7 @@ struct EvalFixture {
     }
 
     void Extra(material::IrEntry entry, StringView slot, material::IrValueId value) noexcept {
+        REQUIRE(extraCount < MaxTestExtras);
         extras[extraCount++] = material::IrResult{entry, slot, value};
     }
 
@@ -122,7 +130,7 @@ struct EvalFixture {
 
     Result<void> Prepare() noexcept {
         return evaluator.Prepare(module, Span<const material::IrValueId>(outputs, outputCount),
-                                 options);
+                                 table, options);
     }
 
     // values를 결과로 모듈을 만들고 평가기를 준비한다.
