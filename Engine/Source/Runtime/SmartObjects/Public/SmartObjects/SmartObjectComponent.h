@@ -83,12 +83,14 @@ public:
     // 자리가 기준으로 삼는 지금의 World transform이다. 부모의 비균일 scale이 만든 shear는 버린다.
     Transform SmartObjectTransform() const noexcept;
 
-    // 레벨의 SmartObjectCollection이 이 객체를 모은다(UE bCanBePartOfCollection — 7.4절). 켜면
-    // 레벨이 언로드된 동안에도 찾고 예약할 수 있다. 등록할 때 읽는다.
-    ROCKS_PROPERTY(Edit, Category = "Smart Object",
-                   Help = "Lets a Smart Object Collection of the level keep this object while the "
-                          "level is unloaded.")
-    bool canBePartOfCollection = false;
+    // 레벨의 SmartObjectCollection이 이 객체를 모으는지다(UE bCanBePartOfCollection — 7.4절).
+    bool CanBePartOfCollection() const noexcept {
+        return canBePartOfCollection_;
+    }
+
+    // 켜면 레벨이 언로드된 동안에도 찾고 예약할 수 있다. 레벨을 저장할 때와 등록할 때 읽는다.
+    // 오류: Smart Object로 등록한 동안이면 Warning 뒤 Busy.
+    Result<void> SetCanBePartOfCollection(bool collected) noexcept;
 
     // 등록한 객체다. 등록하지 않았으면 빈 값이다.
     SmartObjectHandle SmartObject() const noexcept {
@@ -123,7 +125,7 @@ protected:
     void ApplyEditEffects(uint8 effects) noexcept override;
 
 #if ROCKS_WITH_EDITOR_DATA
-    // 등록한 동안에는 정의를 바꿀 수 없다.
+    // 등록한 동안에는 정의와 모음에 드는지를 바꿀 수 없다.
     bool CanEditField(const EditQuery& query) const noexcept override;
 #endif
 
@@ -158,6 +160,12 @@ private:
                    Help = "Values this actor changes in the smart object definition.")
     SmartObjectDefinitionParameters definitionParameters_;
     ROCKS_SETTER(AssignDefinitionParameters, definitionParameters_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "canBePartOfCollection", Edit,
+                   Category = "Smart Object",
+                   Help = "Lets a Smart Object Collection of the level keep this object while the "
+                          "level is unloaded.")
+    bool canBePartOfCollection_ = false;
+    ROCKS_SETTER(AssignCanBePartOfCollection, canBePartOfCollection_)
 
     ROCKS_NATIVE() SharedPtr<const SmartObjectTemplate> definition_;
     // 에셋이나 그 매개변수가 바뀌었고 아직 다시 로드하지 않았다.

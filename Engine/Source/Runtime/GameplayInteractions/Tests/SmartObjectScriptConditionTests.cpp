@@ -235,7 +235,8 @@ TEST(SmartObjectScriptCondition_ErrorIsFalse) {
     Logs logs;
     CHECK(scene.Find() == 0 && scene.Find() == 0);
     CHECK(logs.Warnings() == 1 && logs.Errors() == 0);
-    CHECK(logs.Contains("failed (Failed); the condition is false"));
+    // Sparks의 Error.Failed다.
+    CHECK(logs.Contains("failed (DependencyFailed); the condition is false"));
 }
 
 // 찾는 동안이라 자리와 태그를 바꾸지 못한다. 바꾸려 할 때마다 Error다.
@@ -284,10 +285,11 @@ TEST(SmartObjectScriptCondition_TriesAgainWhenTheClassComes) {
     ConditionScene scene;
     scene.attachesLater = true;
     REQUIRE(scene.ready && scene.Input(scene.ForSlot("IsOpen"), "Mode", 1) && scene.Open());
+    // 객체를 놓을 때 이미 만들어 보고 Error를 남겼다.
     Logs logs;
-    CHECK(scene.Find() == 0 && scene.Find() == 0 && logs.Errors() == 1);
+    CHECK(scene.Find() == 0 && scene.Find() == 0 && logs.Errors() == 0);
     REQUIRE(scene.AttachTo(scene.world));
-    CHECK(scene.Find() == 1 && logs.Errors() == 1);
+    CHECK(scene.Find() == 1 && logs.Errors() == 0);
 }
 
 // 만들지 못한 조건은 거짓이고, 클래스가 그대로인 동안 다시 만들지 않는다.

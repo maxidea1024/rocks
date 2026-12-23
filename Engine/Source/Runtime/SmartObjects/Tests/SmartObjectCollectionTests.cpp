@@ -172,8 +172,8 @@ struct EditScene {
         const auto set = world->With<SmartObjectComponent>(seat.Value(), [&](SmartObjectComponent&
                                                                                  value) noexcept {
             SoftObjectRef<SmartObjectDefinition> asset(allocator);
-            value.canBePartOfCollection = bench.collected;
-            return value.SetRelativeLocation(bench.place).IsOk() &&
+            return value.SetCanBePartOfCollection(bench.collected).IsOk() &&
+                   value.SetRelativeLocation(bench.place).IsOk() &&
                    (bench.definition == 0 ||
                     (asset.TryAssign(asset_test::FixedId(bench.definition), bench.part).IsOk() &&
                      value.SetDefinitionAsset(asset).IsOk())) &&
@@ -308,19 +308,25 @@ struct CollectionScene : ParameterSeatScene {
     }
 
     // benches를 놓은 레벨의 본문이 cellBody다.
+    template <class T = TestTagOwnerActor>
     bool SaveCell(std::initializer_list<Bench> benches) noexcept {
         EditScene edit;
-        const ObjectHandle level = edit.PutLevel(benches);
+        const ObjectHandle level = edit.PutLevel<T>(benches);
         return !level.IsNull() && edit.Save(level, cellBody);
     }
 
-    // benches를 cellBody로, 그 벤치들을 모은 모음만 collectionBody로 저장한다.
+    // benches를 cellBody로, 그 벤치들을 모은 모음만 collectionBody로 저장한다. 둘은 다른 레벨이다.
+    // 같은 레벨을 두 번 저장하면 WorldSettings의 Entity가 같아 함께 넣을 수 없다.
     template <class T = TestTagOwnerActor>
     bool SaveBodies(std::initializer_list<Bench> benches) noexcept {
+        if (!SaveCell<T>(benches)) {
+            return false;
+        }
+
         EditScene edit;
         const ObjectHandle level = edit.PutLevel<T>(benches);
-        if (level.IsNull() || !edit.Save(level, cellBody) || edit.PutCollection(level).IsNull() ||
-            !edit.world->Settle() || !edit.world->NotifyLevelSaving(level)) {
+        if (level.IsNull() || edit.PutCollection(level).IsNull() || !edit.world->Settle() ||
+            !edit.world->NotifyLevelSaving(level)) {
             return false;
         }
 
@@ -340,11 +346,16 @@ struct CollectionScene : ParameterSeatScene {
         return !level.IsNull() && Settle() ? level : ObjectHandle{};
     }
 
-    // level의 첫 Actor다.
+    // level에 놓은 첫 Actor다(WorldSettings 제외).
     ObjectHandle FirstActor(ObjectHandle level) noexcept {
+        const ObjectHandle settings = Now().LevelWorldSettings(level);
         ObjectHandle actor;
         (void)Now().With<Level>(level, [&](Level& value) noexcept {
-            actor = value.Actors().IsEmpty() ? ObjectHandle{} : value.Actors()[0];
+            for (const ObjectHandle placed : value.Actors()) {
+                if (actor.IsNull() && placed != settings) {
+                    actor = placed;
+                }
+            }
         });
         return actor;
     }

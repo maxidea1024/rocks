@@ -182,7 +182,7 @@ class SeatFinder : AiController {
 
 #### 고정 id
 
-`DeriveGuid("Rocks.SmartObjects.CollectionObject.v1", World Entity ID, subPath)`다. 목록의 값은 모음의 Level 기준이다. 레벨 인스턴스면 `World::GetLevelInstanceGuid`로 World Entity ID를 만들고, transform에는 `World::GetLevelTransform`을 적용한다. 스트리밍 셀은 인스턴스 GUID가 없으므로 주 Level과 id가 같다. `canBePartOfCollection`이 켜진 컴포넌트만 등록할 때 id를 계산한다.
+`DeriveGuid("Rocks.SmartObjects.CollectionObject.v1", World Entity ID, subPath)`다. 목록의 값은 모음의 Level 기준이다. 레벨 인스턴스면 `World::GetLevelInstanceGuid`로 World Entity ID를 만들고, transform에는 `World::GetLevelTransform`을 적용한다. 스트리밍 셀은 인스턴스 GUID가 없으므로 주 Level과 id가 같다. `canBePartOfCollection`이 켜진 컴포넌트만 등록할 때 id를 계산한다. 등록한 동안에는 바꿀 수 없다(`SetCanBePartOfCollection`이 `Busy`, 편집 거부).
 
 #### 런타임
 

@@ -261,8 +261,11 @@ TEST(SmartObjectComponent_DefinitionField) {
     World& world = scene.world.Current();
     ComponentEditTarget target{&world, &world.Objects().Types(), &scene.world.allocator, seat,
                                GeneratedType<SmartObjectComponent>::Id()};
-    CHECK(BrokenEditFields<SmartObjectComponent>(target) == 0);
-    CHECK(target.CanEdit("definitionAsset") && target.CanEdit("definitionParameters"));
+    // 다음 저장과 등록이 읽는 값이라 바꾼 때 할 일이 없다.
+    constexpr const char* withoutApply[] = {"canBePartOfCollection_"};
+    CHECK(BrokenEditFields<SmartObjectComponent>(target, withoutApply) == 0);
+    CHECK(target.CanEdit("definitionAsset") && target.CanEdit("definitionParameters") &&
+          target.CanEdit("canBePartOfCollection"));
 
     // 편집하면 다시 로드하고, 등록한 동안은 편집할 수 없다.
     EditRecorder recorder(target);
@@ -272,7 +275,11 @@ TEST(SmartObjectComponent_DefinitionField) {
     CHECK(scene.Pending(seat));
     REQUIRE(scene.Settle());
     CHECK(scene.ObjectOf(seat).IsSet() && !target.CanEdit("definitionAsset") &&
-          !target.CanEdit("definitionParameters"));
+          !target.CanEdit("definitionParameters") && !target.CanEdit("canBePartOfCollection"));
+    CHECK(scene.On(seat, [](SmartObjectComponent& value) noexcept {
+        return value.SetCanBePartOfCollection(true).Error() == ErrorCode::Busy &&
+               !value.CanBePartOfCollection();
+    }));
 
     // 등록한 동안의 undo는 다음 등록부터 쓴다.
     const SmartObjectHandle object = scene.ObjectOf(seat);

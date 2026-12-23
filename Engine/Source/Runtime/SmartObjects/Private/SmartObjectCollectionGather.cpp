@@ -227,7 +227,7 @@ private:
     }
 
     Result<void> AddEntry(ObjectHandle actor, const SmartObjectComponent& source) noexcept {
-        if (!source.canBePartOfCollection || source.DefinitionAsset().IsNull()) {
+        if (!source.CanBePartOfCollection() || source.DefinitionAsset().IsNull()) {
             return Result<void>::Success();
         }
 

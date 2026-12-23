@@ -80,7 +80,7 @@
     },
     {
       "kind": "field",
-      "name": "rocks::SmartObjectComponent::canBePartOfCollection",
+      "name": "rocks::SmartObjectComponent::canBePartOfCollection_",
       "id": "1acb36fbca704373ae35c532dd83c41c",
       "aliases": [],
       "retired": false

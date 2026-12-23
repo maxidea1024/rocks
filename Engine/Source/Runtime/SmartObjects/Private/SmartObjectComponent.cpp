@@ -40,7 +40,7 @@ bool SmartObjectComponent::CanChangeDefinition() const noexcept {
     }
 
     Log::Warning(LogSmartObjects,
-                 "The smart object definition of actor {Owner} can't change while it is registered",
+                 "The smart object settings of actor {Owner} can't change while it is registered",
                  GetWorld().GetEntityId(GetOwner()));
     return false;
 }
@@ -102,6 +102,15 @@ Result<void> SmartObjectComponent::SetDefinitionParameters(
     return Result<void>::Success();
 }
 
+Result<void> SmartObjectComponent::SetCanBePartOfCollection(bool collected) noexcept {
+    if (!CanChangeDefinition()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    ChangeField(&SmartObjectComponent::AssignCanBePartOfCollection, collected);
+    return Result<void>::Success();
+}
+
 Result<void>
 SmartObjectComponent::SetDefinition(SharedPtr<const SmartObjectTemplate> definition) noexcept {
     if (auto cleared = SetDefinitionAsset(
@@ -158,7 +167,8 @@ bool SmartObjectComponent::CanEditField(const EditQuery& query) const noexcept {
     using Type = GeneratedType<SmartObjectComponent>;
     if (object_.IsSet() &&
         (query.memberField == Type::NotifyId<&SmartObjectComponent::definitionAsset_>() ||
-         query.memberField == Type::NotifyId<&SmartObjectComponent::definitionParameters_>())) {
+         query.memberField == Type::NotifyId<&SmartObjectComponent::definitionParameters_>() ||
+         query.memberField == Type::NotifyId<&SmartObjectComponent::canBePartOfCollection_>())) {
         return false;
     }
 

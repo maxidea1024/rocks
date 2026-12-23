@@ -293,7 +293,7 @@ void SmartObjectSubsystem::Detach(SmartObjectHandle object) noexcept {
 }
 
 Result<void> SmartObjectSubsystem::DestroyUnbound(const SmartObjectComponent& component) noexcept {
-    if (!state_ || !component.canBePartOfCollection || state_->byCollectionId.Count() == 0) {
+    if (!state_ || !component.CanBePartOfCollection() || state_->byCollectionId.Count() == 0) {
         return Result<void>::Success();
     }
 

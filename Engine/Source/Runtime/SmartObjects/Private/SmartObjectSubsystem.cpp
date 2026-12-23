@@ -225,7 +225,7 @@ Result<void> SmartObjectSubsystem::RegisterNow(SmartObjectComponent& component) 
 
     Guid id;
     ObjectHandle collection;
-    if (component.canBePartOfCollection) {
+    if (component.CanBePartOfCollection()) {
         const auto made = SmartObjectCollectionId(*world_, component.Handle());
         if (!made) {
             return Result<void>::Failure(made.Error());
