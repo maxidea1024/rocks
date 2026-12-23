@@ -17,8 +17,8 @@
 
 // 광선 축 pass의 그래프 쪽이다(Docs/Design/Renderer 40.5g절 LS1b — UE LightShaftRendering.cpp).
 // 엔진 셰이더 FullscreenTriangleVertex·LightShaft*Pixel로 다운샘플(view 크기 ÷ 배율, RGBA16Float) →
-// 방사 흐림(pass 수만큼) → 가림 마무리(가림) 또는 장면 색 가산(bloom)을 그린다. 식은 CPU 참조
-// Renderer/LightShaft.h와 같다.
+// 미리 흐림(bloom만) → 방사 흐림(pass 수만큼) → 가림 마무리(가림) 또는 장면 색 가산(bloom)을
+// 그린다. 식은 CPU 참조 Renderer/LightShaft.h와 같다.
 //
 // 사용 예(view·광원 하나):
 //   render::LightShaftInputs inputs;
@@ -33,6 +33,7 @@ struct LightShaftShaders {
     uint32 vertexEntry = NoShaderSetEntry;
     FullscreenPixelShader downsampleOcclusion;
     FullscreenPixelShader downsampleBloom;
+    FullscreenPixelShader prefilter;
     FullscreenPixelShader blur;
     FullscreenPixelShader finishOcclusion;
     FullscreenPixelShader apply;
@@ -88,7 +89,7 @@ AddLightShaftOcclusionPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet
                              const LightShaftShaders& opened,
                              const LightShaftInputs& inputs) noexcept;
 
-// bloom pass(다운샘플 → 흐림 → 장면 색 가산)를 넣는다. 실패는 가림 pass와 같다.
+// bloom pass(다운샘플 → 미리 흐림 둘 → 방사 흐림 → 장면 색 가산)를 넣는다. 실패는 가림 pass와 같다.
 ROCKS_RENDERER_API Result<void> AddLightShaftBloomPasses(RenderGraph& graph, PipelineCache& cache,
                                                          ShaderSet& shaders,
                                                          const LightShaftShaders& opened,

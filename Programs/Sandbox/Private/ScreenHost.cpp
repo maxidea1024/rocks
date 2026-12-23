@@ -680,6 +680,8 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         packet.postChain = render::PostChainSettingsFromCVars();
         // 볼륨 구름 설정(Renderer 44.5f절 VC6h2)도 같이 싣는다.
         packet.volumetricCloud = render::VolumetricCloudSettingsFromCVars();
+        // 광선 축 설정(Renderer 40.5g절)도 같이 싣는다.
+        packet.lightShaft = render::LightShaftSettingsFromCVars();
         RenderSceneFrame frame;
         if (auto built = scenes_->BuildFrame(arena, &SceneViewOf, this, frame); built) {
             packet.scenes = frame.packets;

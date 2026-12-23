@@ -143,6 +143,12 @@ public:
         renderer_.SetVolumetricCloudSettings(settings);
     }
 
+    // 광선 축 설정을 준다(40.5g절 — 호스트가 게임 lane에서 LightShaftSettingsFromCVars()로 만들어
+    // lane packet에 싣고 Record 전에 이것을 부른다).
+    void SetLightShaftSettings(const LightShaftSettings& settings) noexcept {
+        renderer_.SetLightShaftSettings(settings);
+    }
+
     const Renderer& GetRenderer() const noexcept {
         return renderer_;
     }

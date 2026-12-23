@@ -117,6 +117,14 @@ ROCKS_RENDERER_API Result<void> LightShaftDownsampleBloom(const LightShaftParame
                                                           IntVec2 sceneSize,
                                                           LightShaftImage& out) noexcept;
 
+// bloom 미리 흐림 한 축이다(vertical이면 세로 — 다운샘플 뒤 가로·세로로 한 번씩, 40.5g절, UE에는
+// 없다): 표준 편차 2 texel, 반지름 6 texel Gaussian(합 1)이고 가장자리는 늘인다. 방사 흐림은 광원
+// 근처를 12배쯤 키우므로, 이것이 없으면 작고 밝은 해의 texel 하나하나가 화면에서 네모 격자로
+// 보인다. 오류: 할당 실패. 예: LightShaftPrefilter(low, false, wide); LightShaftPrefilter(wide,
+// true, smooth);
+ROCKS_RENDERER_API Result<void> LightShaftPrefilter(const LightShaftImage& source, bool vertical,
+                                                    LightShaftImage& out) noexcept;
+
 // 방사 흐림 pass 하나다(UE BlurLightShaftsMain — 12 표본 평균, 벡터 = (원점 − uv) ×
 // min(첫 pass 거리 × (0.4·12)^pass, 1)). 오류: 할당 실패.
 ROCKS_RENDERER_API Result<void> LightShaftRadialBlur(const LightShaftParameters& parameters,

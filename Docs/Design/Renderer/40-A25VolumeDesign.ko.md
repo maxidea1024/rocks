@@ -401,15 +401,24 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
   - 매개변수: 흐림 원점(텍스처 공간 — UE `TextureSpaceBlurOrigin`), 종횡비와 역수, UV 최소·최대(bilinear 안전 — UE `UVViewportBilinearMin·Max`), (1/깊이 범위, bloom 배율, 1, 가림 어둡기), (tint, 문턱), 최대 밝기, 흐림 (표본 수, 첫 pass 거리, pass 번호)다.
   - 다운샘플(가림): 장면 view 깊이 d로 mask = saturate(d / 깊이 범위)다. edge = (1 − 8·u(1 − u)·v(1 − v))⁴(정규화 view UV)이고, 출력 x = max(mask, edge)다.
   - 다운샘플(bloom): 휘도 L = max(dot(C, (0.3, 0.59, 0.11)), 6.10352e-5), 조정 = clamp(L − 문턱, 0, 최대 밝기), bloom = 배율 × C / L × 조정 × 2다. 거리 mask = saturate((d − 0.5·범위) / 범위), 원점 mask = 1 − saturate(2·|원점 − uv·역종횡비|)다. 출력 rgb = bloom × tint × 거리 mask × (1 − edge) × 원점 mask²다. C는 pre-exposure가 곱해진 장면 색이다(UE와 같다).
+  - 미리 흐림(bloom만, 개정 642 — UE에는 없다): 다운샘플 결과를 가로·세로 한 번씩 표준 편차 2 texel, 반지름 6 texel Gaussian(합 1, bilinear 짝 셋)으로 편다. 자리는 다운샘플 뒤, 광선 축 TAA 앞이다. 이유는 아래 "해 둘레 격자"다.
   - 방사 흐림(pass i): 배율 = (0.4 × 12)^i, 벡터 = (원점 − uv·역종횡비) × min(첫 pass 거리 × 배율, 1)이다. 12 표본(k/12 간격, UV 최소·최대로 자름)의 평균이다.
   - 가림 마무리: o = lerp(어둡기, 1, x²)를 lerp(o, 1, saturate(0.2·|원점 − uv·역종횡비|))로 원점에서 멀수록 1로 보낸다.
   - bloom 적용: 흐린 결과를 view 사각형에 그려 장면 색 rgb에 더한다(혼합 One·One, 알파 쓰지 않음 — UE `CW_RGB`).
+- **해 둘레 격자(개정 642, 2026-12-23 — SkyCarrier 데모에서 원인을 확정함).**
+  - 증상: 해 둘레 빛무리가 네모 격자(render 픽셀 24개 간격)로 보이고, 카메라가 돌면 그 격자가 해의 반대쪽으로 해보다 약 11배 빨리 미끄러져 해가 울렁거린다. 격자 간격은 화면 비율(screen percentage)에 따라 render 픽셀 기준으로 그대로다.
+  - 원인: 해 원반은 절반 해상도 다운샘플에서 3 texel쯤이다. 방사 흐림 세 pass(거리 0.1·0.48·1)는 원점 쪽으로 12 표본씩 모아 원점 근처 영상을 약 12배로 키운다. 그래서 다운샘플 texel 하나(2 픽셀)가 24 픽셀 네모가 된다. 해가 texel 안에서 조금만 움직여도 그 네모들의 밝기가 바뀐다. UE도 식이 같아 작고 밝은 광원에서 같은 결함이 있다.
+  - 고침: 위 미리 흐림이다. texel보다 넓게 펴면 키워도 격자가 남지 않는다. 모의 계산으로 해가 texel 안에서 움직일 때 같은 거리의 빛무리 밝기 편차는 최대 57% → 1.6%다. 대신 빛무리 봉우리가 낮아지고 조금 넓어진다.
+  - 잰 값(데모 투어 72초부터, 1280×720, 2프레임 간격 표본 11개 창의 이차 추세를 뺀 빛무리 가장자리 표준 편차 — 밝기 180 오른쪽·왼쪽, 140 오른쪽·왼쪽): 고치기 전 0.71·1.21·1.88·2.46 픽셀(159 표본) → 고친 뒤 0.25·0.32·0.38·0.72 픽셀(290 표본). bloom fast blur 제거와 TAA 하늘 가중만으로는 0.62·0.83·1.59·3.01로 거의 줄지 않았다. `--fixed-frame-delta`로 재면 컴퓨터가 바빠도 값이 같다. 표본 창보다 긴 추세를 한꺼번에 빼면 카메라가 돌며 빛무리가 커지는 변화와 가림이 섞여 틀린 값이 나온다.
+  - 단위 시험 `Renderer_LightShaftHaloIsSteady`가 미리 흐림이 없을 때 20% 넘게, 있을 때 5% 미만으로 흔들리는지 본다.
+  - 찾는 법: 중간 pass를 의심할 때는 최종 화면을 모형으로 맞추지 말고, 셰이더에서 화면 띠마다 pass 하나씩을 0에 가깝게 곱해(1e-12 — 0이면 자원 slot이 사라져 pass가 깨진다) 띠에서 무엇이 사라지는지 본다. 셰이더만 바꾸므로 쿠킹 한 번이면 된다.
+- **설정 전달(개정 642).** `LightShaftSettingsFromCVars()`는 시험 밖에서 부르는 곳이 없어 `render.light_shaft.*`를 바꿔도 화면이 그대로였다(그래서 "광선 축을 껐는데도 격자가 남는다"는 틀린 판정이 나왔다). 단위 시험 `Renderer_LightShaftSettingsReachViews`가 설정이 view 결과까지 가는지 본다. 구름 설정처럼 게임 lane이 장면 프레임 설정(`SceneFrameSettings::lightShaft`, Sandbox `ScreenPacket::lightShaft`)에 싣고 `Renderer::SetLightShaftSettings`가 받는다.
 - **프레임 위치(두 경로 같음).**
   - 가림은 조명 뒤, 안개 pass 앞이다(UE `RenderLightShaftOcclusion`). 장면의 directional 중 가림 켬인 광원마다 view에 그린다. 여럿이면 광원 순서상 마지막이 남는다(UE와 같다 — 출력 하나를 덮어쓴다).
   - 안개 pass가 가림 텍스처를 view UV(UV 최소·최대로 자름)로 bilinear 표본해 안개 내산란 rgb에 곱한다. 볼륨 안개 결합(주입한 지역 안개 포함) 뒤, 주입하지 않는 지역 안개 앞, 노출 전이다(UE HeightFogPixelShader 순서 — 독립 LFV pass는 가림을 쓰지 않는다, 40.5e절 개정 449).
   - bloom은 투명 합성 뒤, 후처리 앞에 광원마다 더한다(UE `RenderLightShaftBloom`).
   - 가림은 MSAA면 resolve된 깊이를, bloom은 resolve된 장면 색을 읽는다.
-- **CPU 참조(`Renderer/LightShaft.h`).** 매개변수 계산(`ComputeLightShaftParameters` — 흐림 원점·종횡비·UV 범위·광원 화면 위치 w)과 pass 넷(다운샘플 둘·방사 흐림·가림 마무리)을 작은 영상에 셰이더와 같은 식(fp64, bilinear 표본 포함)으로 돌린다.
+- **CPU 참조(`Renderer/LightShaft.h`).** 매개변수 계산(`ComputeLightShaftParameters` — 흐림 원점·종횡비·UV 범위·광원 화면 위치 w)과 pass 다섯(다운샘플 둘·미리 흐림·방사 흐림·가림 마무리)을 작은 영상에 셰이더와 같은 식(fp64, bilinear 표본 포함)으로 돌린다.
 - **나눔.**
   - LS1a: 광원 속성·렌더 데이터·광원 읽기·CVar·CPU 참조·단위 시험이다.
   - LS1b: 셰이더·pass·안개 적용·bloom 가산·장면 LS(형식 넷)다.
@@ -420,7 +429,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
   - Sandbox 장면 LS(형식 넷): 카메라 앞쪽 위에 낮은 해(directional, 광원 축이 화면 안), 상자 하나가 해를 가린다, 균일 height fog, 회색 하늘 대신 장면 색 0.
     - (1) 가림·bloom 끔 run은 LS1 이전과 byte 같다.
     - (2) 가림 켬: 가림 텍스처 readback이 CPU 참조(같은 깊이 readback으로 pass 넷)와 같다(허용 오차 — RG11B10). 상자 뒤 안개 픽셀 = 가림 끔 run 안개 × 가림 값이다.
-    - (3) bloom 켬: 더해진 색(bloom run − 끔 run)이 CPU 참조(끔 run 장면 색 readback으로 pass 셋)와 같다.
+    - (3) bloom 켬: 더해진 색(bloom run − 끔 run)이 CPU 참조(끔 run 장면 색 readback으로 다운샘플·미리 흐림·방사 흐림)와 같다. 이 run의 bloom 배율은 4다(개정 642). 기본 0.2면 bloom 전체(0.0147)가 절대 허용 오차(0.003)의 몇 배뿐이라 GPU가 미리 흐림을 빼먹어도 통과한다. 미리 흐림이 없는 CPU 참조와는 불일치가 한도를 넘는지도 본다.
     - (4) 광원이 카메라 뒤인 run과 `render.light_shaft.quality` 0 run은 (1)과 같다.
     - (5) Unlit 보기 모드 run은 가림·bloom이 없다.
 - **구현 기록(개정 409 — LS1a push 4f53a9f83, LS1b push e4863f756).**
@@ -438,7 +447,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
 근거(UE 5.8): S/TemporalAA.usf:129–135(`TAA_PASS_CONFIG` 4 — LightShaft), :286–349(기본값: `AA_DYNAMIC` 0, `AA_SAMPLES` 5), :2249–2290(섞기 — `AA_LERP`면 1/64 고정, cut이면 1), :2360–2364(`AA_LOWER_RESOLUTION`), R/LightShaftRendering.cpp:323–339(`AddTemporalAAPass` 조건), :470–476(가림 history — view마다 하나), :585–600(bloom history — 광원 component id마다), :662–683(`TrimHistoryRenderTargets` — 장면에 없는 광원의 history를 버림).
 
 - **조건.** view 안티에일리어싱이 TAA이고(UE `IsTemporalAccumulationBasedMethod`), `render.light_shaft.allow_taa`가 켜져 있으며, capture view가 아니어야 한다. 그 밖의 view는 LS1b와 같다(흐림만).
-- **자리.** 다운샘플 pass 뒤, 방사 흐림 앞이다(UE `AddLightShaftSetupPass` 순서). 가림·bloom 둘 다 같다.
+- **자리.** 다운샘플 pass 뒤, 방사 흐림 앞이다(UE `AddLightShaftSetupPass` 순서). bloom은 다운샘플과 TAA 사이에 미리 흐림이 있다(40.5g절, 개정 642).
 - **셰이더.** `PostProcess/PostTemporalAA.rsf`에 진입점 `PostTemporalAALightShaftCompute`(엔진 타입 같은 이름)를 더한다. UE config 4와 같다:
   - 출력 = 입력 = 다운샘플 텍스처 크기다(`AA_LOWER_RESOLUTION` — 출력 UV는 다운샘플 view UV, 최대 UV로 자른다).
   - 현재 값은 + 모양 다섯 표본의 Gaussian 필터(`AA_FILTERED`, `AA_SAMPLES` 5)이고, history는 YCoCg 이웃 최소·최대로 자른다(`AA_YCOCG`).

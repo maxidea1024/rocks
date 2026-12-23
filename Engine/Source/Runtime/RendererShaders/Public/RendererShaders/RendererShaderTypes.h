@@ -158,6 +158,7 @@ ROCKS_SHADER_TYPE_NAME(HeightFogPixelType, "HeightFogPixel");
 ROCKS_SHADER_TYPE_NAME(LightShaftDownsampleOcclusionPixelType,
                        "LightShaftDownsampleOcclusionPixel");
 ROCKS_SHADER_TYPE_NAME(LightShaftDownsampleBloomPixelType, "LightShaftDownsampleBloomPixel");
+ROCKS_SHADER_TYPE_NAME(LightShaftPrefilterPixelType, "LightShaftPrefilterPixel");
 ROCKS_SHADER_TYPE_NAME(LightShaftBlurPixelType, "LightShaftBlurPixel");
 ROCKS_SHADER_TYPE_NAME(LightShaftFinishOcclusionPixelType, "LightShaftFinishOcclusionPixel");
 ROCKS_SHADER_TYPE_NAME(LightShaftApplyPixelType, "LightShaftApplyPixel");

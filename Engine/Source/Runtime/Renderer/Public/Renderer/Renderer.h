@@ -662,6 +662,12 @@ public:
         volumetricCloud_ = settings;
     }
 
+    // 광선 축 설정을 바꾼다(40.5g절 — 호스트가 프레임마다 준다: RendererLaneScenes::
+    // SetLightShaftSettings). 다음 ApplyFrame부터 쓴다. 주지 않으면 RendererDesc 값이다.
+    void SetLightShaftSettings(const LightShaftSettings& settings) noexcept {
+        lightShaft_ = settings;
+    }
+
     const PostChainSettings& GetPostChainSettings() const noexcept {
         return postChainSettings_;
     }

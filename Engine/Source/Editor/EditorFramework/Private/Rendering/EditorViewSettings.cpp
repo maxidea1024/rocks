@@ -43,6 +43,7 @@ render::SceneFrameSettings EditorSceneFrameSettings() noexcept {
     settings.terrain = render::TerrainRenderSettingsFromCVars();
     settings.postChain = render::PostChainSettingsFromCVars();
     settings.volumetricCloud = render::VolumetricCloudSettingsFromCVars();
+    settings.lightShaft = render::LightShaftSettingsFromCVars();
     return settings;
 }
 

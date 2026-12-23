@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Meta/LaneTransfer.h>
 #include <RenderData/RendererFramePacket.h>
+#include <Renderer/LightShaft.h>
 #include <Renderer/PostChainSettings.h>
 #include <Renderer/SparseVolumeTextureStreamingSettings.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
@@ -31,6 +32,8 @@ struct SceneFrameSettings {
     PostChainSettings postChain;
     // 볼륨 구름 설정이다(VolumetricCloudSettingsFromCVars).
     VolumetricCloudSettings volumetricCloud;
+    // 광선 축 설정이다(LightShaftSettingsFromCVars).
+    LightShaftSettings lightShaft;
 };
 
 // 게임 lane이 RenderLane::SubmitFrame으로 넘기는 장면 프레임 packet이다(41.6c절 RS14c). 목록은

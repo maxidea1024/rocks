@@ -22,6 +22,12 @@ constexpr double LightShaftOcclusionOriginScale = 0.2;
 // bloom 거리 mask의 시작(범위의 반)이다.
 constexpr double LightShaftBloomDepthStart = 0.5;
 
+// bloom 미리 흐림 kernel이다(표준 편차 2 texel, 반지름 6 — 가운데와 양쪽 bilinear 짝 셋의
+// 거리(texel)와 가중치, 셰이더와 같은 값)다.
+constexpr double LightShaftPrefilterCenter = 0.199675627;
+constexpr double LightShaftPrefilterOffsets[3] = {1.4073334, 3.294214972, 5.201813222};
+constexpr double LightShaftPrefilterWeights[3] = {0.297322513, 0.091848343, 0.010991331};
+
 double LightShaftSaturate(double value) noexcept {
     return math::Clamp(value, 0.0, 1.0);
 }
@@ -230,6 +236,33 @@ Result<void> LightShaftDownsampleBloom(const LightShaftParameters& parameters,
                 Vec3d(bloom.x * parameters.bloomTint.x, bloom.y * parameters.bloomTint.y,
                       bloom.z * parameters.bloomTint.z) *
                 masks;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> LightShaftPrefilter(const LightShaftImage& source, bool vertical,
+                                 LightShaftImage& out) noexcept {
+    if (auto resized = LightShaftResize(out, source.size); !resized) {
+        return resized;
+    }
+
+    const Vec2d step = vertical ? Vec2d(0.0, 1.0 / math::Max(source.size.y, 1))
+                                : Vec2d(1.0 / math::Max(source.size.x, 1), 0.0);
+    for (int32 y = 0; y < out.size.y; ++y) {
+        for (int32 x = 0; x < out.size.x; ++x) {
+            const Vec2d uv = LightShaftTexelUv(out.size, x, y);
+            Vec3d sum = SampleLightShaftImage(source, uv) * LightShaftPrefilterCenter;
+            for (uint32 pair = 0; pair < 3; ++pair) {
+                const Vec2d offset = step * LightShaftPrefilterOffsets[pair];
+                sum = sum + (SampleLightShaftImage(source, uv + offset) +
+                             SampleLightShaftImage(source, uv - offset)) *
+                                LightShaftPrefilterWeights[pair];
+            }
+
+            out.texels[static_cast<usize>(y) * static_cast<usize>(out.size.x) +
+                       static_cast<usize>(x)] = sum;
         }
     }
 

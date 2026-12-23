@@ -150,6 +150,8 @@ struct ScreenPacket {
     // 볼륨 구름 설정이다(Renderer 44.5f절 VC6h2 — 게임 lane이 VolumetricCloudSettingsFromCVars()로
     // 싣는다).
     render::VolumetricCloudSettings volumetricCloud;
+    // 광선 축 설정이다(Renderer 40.5g절 — 게임 lane이 LightShaftSettingsFromCVars()로 싣는다).
+    render::LightShaftSettings lightShaft;
     graphics::ClearColor clear;
     render::TonemapConstants tonemap;
     // null이 아니면 마지막 pass 뒤 스왑체인 내용(UI 포함)을 이 텍스처(RGBA8UnormSrgb RenderTarget,

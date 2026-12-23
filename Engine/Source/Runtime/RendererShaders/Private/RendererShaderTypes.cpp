@@ -1096,7 +1096,7 @@ constexpr shader::ShaderTypeDesc MakeHeightFogPixel() noexcept {
 
 constexpr shader::ShaderTypeDesc HeightFogPixelDesc = MakeHeightFogPixel();
 
-// 광선 축 PS 다섯이다(40.5g절 LS1b — 정점 입력 축 없음, 두 렌더 경로, 퍼뮤테이션 없음).
+// 광선 축 PS 여섯이다(40.5g절 LS1b — 정점 입력 축 없음, 두 렌더 경로, 퍼뮤테이션 없음).
 constexpr shader::ShaderParameterLayout LightShaftLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<LightShaftConstants>(),
@@ -1114,6 +1114,8 @@ constexpr shader::ShaderTypeDesc LightShaftDownsampleOcclusionPixelDesc = MakeLi
     LightShaftDownsampleOcclusionPixelType, "LightShaftDownsampleOcclusionPixel");
 constexpr shader::ShaderTypeDesc LightShaftDownsampleBloomPixelDesc =
     MakeLightShaftPixel(LightShaftDownsampleBloomPixelType, "LightShaftDownsampleBloomPixel");
+constexpr shader::ShaderTypeDesc LightShaftPrefilterPixelDesc =
+    MakeLightShaftPixel(LightShaftPrefilterPixelType, "LightShaftPrefilterPixel");
 constexpr shader::ShaderTypeDesc LightShaftBlurPixelDesc =
     MakeLightShaftPixel(LightShaftBlurPixelType, "LightShaftBlurPixel");
 constexpr shader::ShaderTypeDesc LightShaftFinishOcclusionPixelDesc =
@@ -2613,6 +2615,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &HeightFogPixelDesc,
     &LightShaftDownsampleOcclusionPixelDesc,
     &LightShaftDownsampleBloomPixelDesc,
+    &LightShaftPrefilterPixelDesc,
     &LightShaftBlurPixelDesc,
     &LightShaftFinishOcclusionPixelDesc,
     &LightShaftApplyPixelDesc,
