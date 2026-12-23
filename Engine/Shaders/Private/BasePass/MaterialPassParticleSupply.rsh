@@ -99,7 +99,8 @@ float3 MaterialPassPreviousTranslatedToWorldFloat(float3 position) {
     MaterialPassDoubleFromParts(cameraPositionHigh, cameraPositionLow + MaterialPassParticleCenter())
 #define MaterialPassPreviousParticlePositionAbsolute(c)                                                      \
     MaterialPassDoubleFromParts(prevCameraPositionHigh, prevCameraPositionLow + MaterialPassPreviousParticleCenter())
-#define MaterialPassParticleRadius(c) MaterialPassParticleRadiusValue()
+// 반지름으로 나누는 머티리얼을 지키는 하한이다(UE BaseMaterialExpressions.ini ParticleRadius).
+#define MaterialPassParticleRadius(c) max(MaterialPassParticleRadiusValue(), 0.001)
 // (라디안, 도)다(UE BaseMaterialExpressions.ini ParticleSpriteRotation).
 #define MaterialPassParticleSpriteRotation(c)                                                                \
     float2(MaterialPassParticleRotationValue(), degrees(MaterialPassParticleRotationValue()))

@@ -15,6 +15,9 @@
 #define MATERIAL_SUPPLY_PRIMITIVE 1
 #define MATERIAL_SUPPLY_LIGHT 1
 #define MATERIAL_SUPPLY_SKY 1
+// 이 pass에는 물체 경계의 구 불투명도 함수(MaterialPassSphericalObjectOpacity)가 있다. 함수는 머티리얼 문맥 뒤에
+// 정의되므로 문맥의 생성 표가 이 표시를 보고 부른다. 표시가 없는 pass는 기본값 0을 쓴다.
+#define MATERIAL_PASS_HAS_OBJECT_SPHERE 1
 
 // 정점 입력이 더하는 공급 기능(입자)을 머티리얼 문맥보다 먼저 정한다(53.13절 4.2). 본문은 아래에서 다시 include한다.
 #define VERTEX_INPUT_DECLARE_SUPPLY 1
