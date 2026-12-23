@@ -225,9 +225,27 @@ struct LoadRig {
     bool AddMesh(uint64 id, ObjectHandle skeleton) noexcept {
         const ObjectHandle handle = NewAsset<SkeletalMesh>(id);
         auto* mesh = asset_test::Pointer<SkeletalMesh>(*source, handle);
+        if (id == HeroMesh) {
+            heroMeshSource = handle;
+            heroSkeletonSource = skeleton;
+        }
+
         return mesh != nullptr && FillBones(mesh->bones) &&
                source->SetReference(source->OwnerAccess(), handle, mesh->skeleton, skeleton) &&
                WritePackage(id);
+    }
+
+    // 로더를 거치지 않고 만든 HeroMesh의 새 사본이다. 실패하면 null이다.
+    SharedPtr<const SkinnedMeshShared> NewHeroMeshCopy() noexcept {
+        const auto* mesh = asset_test::Pointer<SkeletalMesh>(*source, heroMeshSource);
+        const auto* skeleton = asset_test::Pointer<Skeleton>(*source, heroSkeletonSource);
+        auto made = SharedPtr<SkinnedMeshShared>::TryMake(allocator, allocator);
+        if (mesh == nullptr || skeleton == nullptr || !made ||
+            !ReadSkinnedMeshShared(*mesh, *skeleton, nullptr, source.Get(), *made.Value())) {
+            return {};
+        }
+
+        return SharedPtr<const SkinnedMeshShared>(Move(made.Value()));
     }
 
     // 섹션 Default [0, 1) → End [1, 2], 블렌드는 앞뒤 모두 0.25초 Linear다.
@@ -479,6 +497,9 @@ struct LoadRig {
     Array<String> paths;
     usize brokenFile = 0;
     usize brokenMeshFile = 0;
+    // source registry 안의 HeroMesh와 그 스켈레톤이다.
+    ObjectHandle heroMeshSource{};
+    ObjectHandle heroSkeletonSource{};
     asset_test::TestPackageIo io;
     asset_test::TestLoaderWorker worker;
     UniquePtr<AssetManager> manager;
@@ -789,8 +810,9 @@ TEST(SkeletalMeshCompositionLoad_MeshReload) {
     const Handle waiting = rig.Play(Attack);
     REQUIRE(!playing.IsNull() && rig.IsLoading(waiting));
     rig.recorder.Clear();
-    REQUIRE(rig.With(rig.hero, [](SkeletalMeshComponent& c) noexcept {
-        const SharedPtr<const SkinnedMeshShared> mesh = c.LoadedSkinnedMeshShared();
+    const SharedPtr<const SkinnedMeshShared> mesh = rig.NewHeroMeshCopy();
+    REQUIRE(mesh);
+    REQUIRE(rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
         return c.ApplyLoadedSkinnedMesh(FixedId(HeroMesh), mesh).IsOk();
     }));
     CHECK(rig.recorder.Are({Change(playing, Kind::Ended, true), AllEnded()}));
