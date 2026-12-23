@@ -45,7 +45,7 @@ const void* MemberOf(const NetSchemaField& field, const void* value) noexcept {
 
 NetSchema::NetSchema(Allocator& allocator) noexcept
     : allocator_(&allocator), name_(allocator), fieldNames_(allocator), fields_(allocator),
-      nodes_(allocator), groups_(allocator), counters_(allocator) {
+      nodes_(allocator), groups_(allocator), initialState_(allocator), counters_(allocator) {
 }
 
 Result<UniquePtr<NetSchema>> NetSchema::TryMake(const NetSchemaSource& source,
@@ -65,8 +65,27 @@ Result<UniquePtr<NetSchema>> NetSchema::TryMake(const NetSchemaSource& source,
         return Made::Failure(built.Error());
     }
 
-    schema.Value()->hash_ = HashNetSchema(*schema.Value());
+    NetSchema& made = *schema.Value();
+    if (auto sized = made.initialState_.TryResize(made.stateSize_ / sizeof(uint64)); !sized) {
+        return Made::Failure(sized.Error());
+    }
+
+    const NetValueContext context;
+    NetValueOps ops(made.nodes_.View(), allocator, context);
+    auto* initial = reinterpret_cast<uint8*>(made.initialState_.Data());
+    for (const NetSchemaField& field : made.fields_) {
+        const NetValueNode& node = made.nodes_[field.node];
+        ops.Initialize(node, initial + node.stateOffset);
+    }
+
+    made.hash_ = HashNetSchema(made);
     return schema;
+}
+
+void NetSchema::InitializeState(Span<uint8> state) const noexcept {
+    ROCKS_ASSERT(state.Size() >= stateSize_);
+    // 처음 상태는 상태 밖 블록이 없다.
+    platform::MemoryCopy(state.Data(), initialState_.Data(), stateSize_);
 }
 
 void NetSchema::ReleaseState(Span<uint8> state) const noexcept {
@@ -146,6 +165,7 @@ Result<bool> NetSchema::Read(usize field, NetBitReader& reader, Span<uint8> stat
     ScratchCell scratch(*allocator_, node.stateSize);
     auto cell = scratch.TryPrepare();
     if (!cell) {
+        reader.MarkFailed();
         return Result<bool>::Failure(cell.Error());
     }
 
@@ -153,6 +173,7 @@ Result<bool> NetSchema::Read(usize field, NetBitReader& reader, Span<uint8> stat
     const auto done = ops.Read(node, reader, cell.Value(), audience);
     if (!done || reader.HasFailed()) {
         ops.Release(node, cell.Value());
+        reader.MarkFailed(); // 할당 실패도 값 중간에 멈춘 것이라 이어 읽을 수 없다
         return Result<bool>::Failure(done ? ErrorCode::CorruptData : done.Error());
     }
 

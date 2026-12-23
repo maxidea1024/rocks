@@ -287,6 +287,18 @@ Result<void> NetValueOps::ReadEntries(const NetValueNode& node, NetBitReader& re
             return Result<void>::Success();
         }
 
+        // 짧은 패킷이 큰 원소 수를 적어 할당만 시키지 못하게 먼저 본다. 열거자가 하나인 enum처럼
+        // bit를 쓰지 않는 원소가 아니면 원소마다 1 bit는 쓴다.
+        uint64 entryBits = 0;
+        for (uint32 child = 0; child < node.childCount; ++child) {
+            entryBits += Child(node, child).maxBits;
+        }
+
+        if (entryBits != 0 && count > reader.RemainingBits()) {
+            reader.MarkFailed();
+            return Result<void>::Success();
+        }
+
         auto block = AllocateBlock(static_cast<uint32>(count), count * node.entrySize);
         if (!block) {
             return Result<void>::Failure(block.Error());

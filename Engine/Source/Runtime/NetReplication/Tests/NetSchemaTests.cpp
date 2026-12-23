@@ -329,6 +329,69 @@ TEST(NetSchema_HashChangesOnlyWithTheWire) {
     CHECK(!(Make(pair)->Hash() == Make(reversed)->Hash()));
 }
 
+// 최상위 필드의 방식과 상한은 하나만 달라도 배치가 다르다.
+TEST(NetSchema_HashCoversEncodingsAndLimits) {
+    const FieldNetMeta metas[] = {{},
+                                  {.precision = 1.0},
+                                  {.precision = 0.5},
+                                  {.hasRange = true, .realMaximum = 10.0, .precision = 1.0},
+                                  {.hasRange = true, .realMaximum = 11.0, .precision = 1.0},
+                                  {.hasRange = true, .realMaximum = 10.0, .precision = 0.5}};
+    const FieldNetMeta rotations[] = {
+        {}, {.componentBits = 12}, {.componentBits = 13}, {.quantize = NetQuantizeMode::Full}};
+    const FieldNetMeta sizes[] = {{}, {.maxCount = 10}, {.maxCount = 11}};
+    const NetValueShape element{.kind = ValueKind::Int32};
+    const Span<const NetValueShape> elements(&element, 1);
+    Array<ContentHash> seen(NetAllocator());
+    const auto addUnique = [&](const NetValueShape& shape) noexcept {
+        const ContentHash hash = HashOf(shape);
+        for (const ContentHash& other : seen) {
+            CHECK(!(other == hash));
+        }
+
+        CHECK(seen.TryPushBack(hash));
+    };
+    for (const FieldNetMeta& meta : metas) {
+        addUnique({.id = {1, 1}, .name = "value", .kind = ValueKind::Float64, .net = &meta});
+    }
+
+    for (const FieldNetMeta& meta : rotations) {
+        addUnique({.id = {1, 1},
+                   .name = "value",
+                   .kind = ValueKind::Struct,
+                   .math = NetMathType::Quat,
+                   .net = &meta});
+    }
+
+    for (const FieldNetMeta& meta : sizes) {
+        addUnique({.id = {1, 1}, .name = "value", .kind = ValueKind::Utf8String, .net = &meta});
+        addUnique({.id = {1, 1},
+                   .name = "value",
+                   .kind = ValueKind::Array,
+                   .net = &meta,
+                   .container = rocks::detail::ContainerOpsOf<Array<int32>>(),
+                   .children = elements});
+    }
+
+    addUnique({.id = {1, 1},
+               .name = "value",
+               .kind = ValueKind::Set,
+               .container = rocks::detail::ContainerOpsOf<OrderedSet<int32>>(),
+               .children = elements});
+    addUnique({.id = {1, 1},
+               .name = "value",
+               .kind = ValueKind::StaticArray,
+               .container = rocks::detail::ContainerOpsOf<int32[2]>(),
+               .elementCount = 2,
+               .children = elements});
+    addUnique({.id = {1, 1},
+               .name = "value",
+               .kind = ValueKind::StaticArray,
+               .container = rocks::detail::ContainerOpsOf<int32[3]>(),
+               .elementCount = 3,
+               .children = elements});
+}
+
 TEST(NetSchema_HashCoversNestedValues) {
     NetValueShape members[] = {PairMembers[0], PairMembers[1]};
     const NetValueShape owner{

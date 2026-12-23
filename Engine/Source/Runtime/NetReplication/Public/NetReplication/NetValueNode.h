@@ -68,7 +68,8 @@ struct NetValueNode {
     uint32 stateOffset = 0;
     uint32 stateSize = 0;
     uint32 stateAlignment = 1;
-    // 가장 많이 쓸 때의 bit 수다. 참조는 번호 크기로 센다.
+    // 가장 많이 쓸 때의 bit 수다. 참조는 NetMaxReferenceBits로 센다. 토큰 표가 차서 글자를 싣는
+    // 참조가 있으면 넘을 수 있으므로 패킷 조립은 이 값을 절대 상한으로 쓰지 않는다.
     uint64 maxBits = 0;
     // 상태에 담는 방식과 조종하지 않는 연결에 보내는 방식이다. Predicted 필드만 둘이 다르다.
     NetEncoding stored{};

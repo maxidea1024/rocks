@@ -35,6 +35,9 @@ public:
         : nodes_(nodes), allocator_(allocator), context_(context) {
     }
 
+    // 0으로 지운 칸을 형식의 기본값으로 채운다: 0, 항등 회전, +X 방향, 첫 열거자, 빈
+    // 문자열·컨테이너. 범위에 0이 없으면 가장 가까운 끝이다. 할당하지 않는다.
+    void Initialize(const NetValueNode& node, uint8* cell) noexcept;
     Result<void> Quantize(const NetValueNode& node, const void* value, uint8* cell) noexcept;
     Result<void> Dequantize(const NetValueNode& node, const uint8* cell, void* value) noexcept;
     void Write(const NetValueNode& node, const uint8* cell, NetBitWriter& writer,
@@ -88,6 +91,7 @@ struct NetSoftCell {
     NetStateBlock* path = nullptr;
 };
 
+// soft 참조 경로의 byte 상한이다.
 inline constexpr uint32 NetMaxSoftPathBytes = NetDefaultStringBytes;
 
 } // namespace rocks::net

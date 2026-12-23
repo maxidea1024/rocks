@@ -54,6 +54,17 @@ void StoreAt(uint8* target, usize index, T value) noexcept {
     platform::MemoryCopy(target + index * sizeof(T), &value, sizeof(T));
 }
 
+// float의 -0도 0으로 담는다. 칸은 byte로 비교하므로 부호만 다른 0이 바뀐 값으로 보이면 안 된다.
+template <class T>
+T WithoutNegativeZero(T value) noexcept {
+    return value + T{0};
+}
+
+// 회전으로 받아들이는 제곱 길이의 오차다. 보내는 쪽은 앞의 값 안으로 맞추고 받는 쪽은 뒤의 값까지
+// 받는다.
+constexpr double SentUnitTolerance = 1.0e-4;
+constexpr double ReceivedUnitTolerance = 2.0e-4;
+
 struct Components {
     double values[MaxComponents] = {};
 };
@@ -67,6 +78,59 @@ Components LoadComponents(const NetValueNode& node, const uint8* source) noexcep
     }
 
     return loaded;
+}
+
+bool IsUnit(const Components& rotation, double tolerance) noexcept {
+    double squares = 0.0;
+    for (const double value : rotation.values) {
+        squares += value * value;
+    }
+
+    return math::Abs(squares - 1.0) <= tolerance; // NaN은 거짓이다
+}
+
+// 줄이지 않고 싣는 회전도 단위여야 한다. 단위에 충분히 가까우면 그대로 둔다.
+void MakeUnit(Components& rotation, bool& clamped) noexcept {
+    if (IsUnit(rotation, SentUnitTolerance)) {
+        return;
+    }
+
+    double* v = rotation.values;
+    const auto unit = Quaternion<double>(v[0], v[1], v[2], v[3]).TryNormalize();
+    clamped = clamped || !unit;
+    const Quaternion<double> value = unit ? unit.Value() : Quaternion<double>::Identity();
+    v[0] = value.x;
+    v[1] = value.y;
+    v[2] = value.z;
+    v[3] = value.w;
+}
+
+// 필드가 담을 수 있는 범위다. float 필드의 끝은 float로 반올림한 값까지다(0.1f는 0.1보다 크다).
+struct RealLimits {
+    double low = 0.0;
+    double high = 0.0;
+};
+
+RealLimits LimitsOf(const NetValueNode& node, const NetFixedRange& range) noexcept {
+    if (!IsSingle(node)) {
+        return RealLimits{range.minimum, range.maximum};
+    }
+
+    return RealLimits{
+        math::Min(range.minimum, static_cast<double>(static_cast<float>(range.minimum))),
+        math::Max(range.maximum, static_cast<double>(static_cast<float>(range.maximum)))};
+}
+
+// 범위가 있는 실수를 범위 안으로 옮긴다.
+double Bounded(const NetValueNode& node, const NetFixedRange& range, double value,
+               bool& clamped) noexcept {
+    const RealLimits limits = LimitsOf(node, range);
+    if (!(value >= limits.low && value <= limits.high)) {
+        clamped = true;
+        value = math::IsNaN(value) ? 0.0 : value;
+    }
+
+    return math::Clamp(value, range.minimum, range.maximum);
 }
 
 // 유한한 값만 담는다. float 성분은 float 범위로 자른다.
@@ -92,9 +156,9 @@ void StoreComponents(const NetValueNode& node, const Components& source, uint8* 
     for (uint32 index = 0; index < count; ++index) {
         const double value = Finite(source.values[index], single, clamped);
         if (single) {
-            StoreAt<float>(target, index, static_cast<float>(value));
+            StoreAt<float>(target, index, WithoutNegativeZero(static_cast<float>(value)));
         } else {
-            StoreAt<double>(target, index, value);
+            StoreAt<double>(target, index, WithoutNegativeZero(value));
         }
     }
 }
@@ -115,11 +179,21 @@ void Encode(const NetValueNode& node, const NetEncoding& encoding, const Compone
     const double* v = source.values;
     switch (encoding.kind) {
     case NetEncodingKind::Full:
-        StoreComponents(node, source, cell, clamped);
+        if (node.form == NetValueForm::Rotation) {
+            Components rotation = source;
+            MakeUnit(rotation, clamped);
+            StoreComponents(node, rotation, cell, clamped);
+        } else {
+            StoreComponents(node, source, cell, clamped);
+        }
+
         return;
-    case NetEncodingKind::Fixed:
-        StoreAt<uint32>(cell, 0, static_cast<uint32>(QuantizeFixed(v[0], encoding.range, clamped)));
+    case NetEncodingKind::Fixed: {
+        const double value = Bounded(node, encoding.range, v[0], clamped);
+        StoreAt<uint32>(cell, 0,
+                        static_cast<uint32>(QuantizeFixed(value, encoding.range, clamped)));
         return;
+    }
     case NetEncodingKind::Step:
         for (uint32 index = 0; index < ComponentCount(node); ++index) {
             StoreAt<int64>(cell, index, QuantizeStep(v[index], encoding.precision, clamped));
@@ -131,9 +205,9 @@ void Encode(const NetValueNode& node, const NetEncoding& encoding, const Compone
                         QuantizeDirection(Vec3d(v[0], v[1], v[2]), encoding.bits, clamped));
         return;
     case NetEncodingKind::Smallest:
-        StoreAt<uint64>(
-            cell, 0,
-            QuantizeRotation(Quaternion<double>(v[0], v[1], v[2], v[3]), encoding.bits, clamped));
+        StoreAt<uint64>(cell, 0,
+                        QuantizeRotation(Quaternion<double>(v[0], v[1], v[2], v[3]), encoding.bits,
+                                         IsSingle(node), clamped));
         return;
     case NetEncodingKind::Short:
         for (uint32 index = 0; index < ComponentCount(node); ++index) {
@@ -233,7 +307,8 @@ void ReadCell(const NetValueNode& node, const NetEncoding& encoding, NetBitReade
               uint8* cell) noexcept {
     const uint32 count = ComponentCount(node);
     switch (encoding.kind) {
-    case NetEncodingKind::Full:
+    case NetEncodingKind::Full: {
+        Components received;
         for (uint32 index = 0; index < count; ++index) {
             const double value =
                 IsSingle(node) ? static_cast<double>(reader.ReadFloat()) : reader.ReadDouble();
@@ -242,14 +317,18 @@ void ReadCell(const NetValueNode& node, const NetEncoding& encoding, NetBitReade
                 return;
             }
 
-            if (IsSingle(node)) {
-                StoreAt<float>(cell, index, static_cast<float>(value));
-            } else {
-                StoreAt<double>(cell, index, value);
-            }
+            received.values[index] = value;
         }
 
+        if (node.form == NetValueForm::Rotation && !IsUnit(received, ReceivedUnitTolerance)) {
+            reader.MarkFailed();
+            return;
+        }
+
+        bool clamped = false;
+        StoreComponents(node, received, cell, clamped);
         return;
+    }
     case NetEncodingKind::Fixed:
         StoreAt<uint32>(cell, 0,
                         static_cast<uint32>(reader.ReadBounded(encoding.range.LastStep())));
@@ -270,7 +349,7 @@ void ReadCell(const NetValueNode& node, const NetEncoding& encoding, NetBitReade
         StoreAt<uint64>(cell, 0, ReadDirection(reader, encoding.bits));
         return;
     case NetEncodingKind::Smallest:
-        StoreAt<uint64>(cell, 0, ReadRotation(reader, encoding.bits));
+        StoreAt<uint64>(cell, 0, ReadRotation(reader, encoding.bits, IsSingle(node)));
         return;
     case NetEncodingKind::Short:
         for (uint32 index = 0; index < count; ++index) {
@@ -290,6 +369,12 @@ void ReadCell(const NetValueNode& node, const NetEncoding& encoding, NetBitReade
 
         return;
     }
+}
+
+// 상태는 줄이지 않지만 범위는 지켜야 하는 값이다(Predicted + NetRange).
+bool HasUnstoredRange(const NetValueNode& node) noexcept {
+    return node.stored.kind == NetEncodingKind::Full &&
+           node.observed.kind == NetEncodingKind::Fixed;
 }
 
 } // namespace
@@ -347,8 +432,29 @@ uint64 MaxBits(const NetValueNode& node, const NetEncoding& encoding) noexcept {
 }
 
 void Quantize(const NetValueNode& node, const void* value, uint8* cell, bool& clamped) noexcept {
-    Encode(node, node.stored, LoadComponents(node, static_cast<const uint8*>(value)), cell,
-           clamped);
+    Components source = LoadComponents(node, static_cast<const uint8*>(value));
+    if (HasUnstoredRange(node)) {
+        source.values[0] = Bounded(node, node.observed.range, source.values[0], clamped);
+    }
+
+    Encode(node, node.stored, source, cell, clamped);
+}
+
+void Initialize(const NetValueNode& node, uint8* cell) noexcept {
+    Components source;
+    if (node.form == NetValueForm::Rotation) {
+        source.values[MaxComponents - 1] = 1.0; // 항등 회전
+    } else if (node.stored.kind == NetEncodingKind::Direction) {
+        source.values[0] = 1.0; // +X
+    }
+
+    // 범위에 0이 없으면 가장 가까운 끝이다.
+    bool clamped = false;
+    if (HasUnstoredRange(node)) {
+        source.values[0] = Bounded(node, node.observed.range, source.values[0], clamped);
+    }
+
+    Encode(node, node.stored, source, cell, clamped);
 }
 
 void Dequantize(const NetValueNode& node, const uint8* cell, void* value) noexcept {
@@ -374,6 +480,14 @@ void Read(const NetValueNode& node, const NetEncoding& wire, NetBitReader& reade
           uint8* cell) noexcept {
     if (wire.SameAs(node.stored)) {
         ReadCell(node, wire, reader, cell);
+        if (HasUnstoredRange(node) && !reader.HasFailed()) {
+            const RealLimits limits = LimitsOf(node, node.observed.range);
+            const double value = LoadComponents(node, cell).values[0];
+            if (value < limits.low || value > limits.high) {
+                reader.MarkFailed();
+            }
+        }
+
         return;
     }
 

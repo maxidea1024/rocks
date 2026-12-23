@@ -206,6 +206,70 @@ TEST(NetContainerValue_SetsOfStringsAndNames) {
     CHECK(names.Shutdown());
 }
 
+// 겹친 키를 버릴 때 그 값의 문자열도 돌려주고, 정렬하다 할당이 실패해도 이전 상태가 남는다.
+TEST(NetContainerValue_MergedEntriesReleaseTheirStrings) {
+    SystemAllocator system;
+    NFailAllocator failing(system);
+    ScopedNetAllocatorOverride scope(failing);
+    const NetValueShape bag[] = {{.kind = ValueKind::AssetId}, ItemShape};
+    const FieldNetMeta six{.maxCount = 6};
+    FieldRig items(ContainerShape<OrderedMap<AssetId, Item>>(ValueKind::Map, bag, &six));
+    CHECK(items.schema);
+    items.slackBits = 1024;
+    items.references.missingAssets = true;
+    OrderedMap<AssetId, Item> values(system);
+    for (uint64 key = 5; key > 0; --key) {
+        Item item(system);
+        FillItem(item, static_cast<int32>(key), "label", 1.0F);
+        CHECK(values.Insert(AssetId{{key, 0}}, Move(item)));
+    }
+
+    OrderedMap<AssetId, Item> received(system);
+    CHECK(items.Send(&values, &received) && received.Count() == 1);
+
+    Item extra(system);
+    FillItem(extra, 9, "extra", 1.0F);
+    CHECK(values.Insert(AssetId{{0, 9}}, Move(extra)));
+    uint64 failures = 0;
+    for (uint64 attempt = 1;; ++attempt) {
+        alignas(NetStateAlignment) uint8 before[64] = {};
+        platform::MemoryCopy(before, items.Server().Data(), items.schema->StateSize());
+        failing.FailOnAttempt(attempt);
+        const auto changed = items.schema->Quantize(0, &values, items.Server(), items.context);
+        failing.DisableFailure();
+        if (changed) {
+            CHECK(changed.Value());
+            break;
+        }
+
+        ++failures;
+        CHECK(changed.Error() == ErrorCode::OutOfMemory);
+        CHECK(platform::MemoryCompare(before, items.Server().Data(), items.schema->StateSize()) ==
+              0);
+    }
+
+    CHECK(failures == 9); // 원소 블록, 문자열 여섯, 정렬 순서, 정렬한 블록
+}
+
+TEST(NetContainerValue_ShortInputCannotAskForManyElements) {
+    SystemAllocator system;
+    const FieldNetMeta meta{.maxCount = 16'000};
+    const NetValueShape flag{.kind = ValueKind::Bool};
+    FieldRig rig(
+        ContainerShape<Array<bool>>(ValueKind::Array, Span<const NetValueShape>(&flag, 1), &meta));
+    CHECK(rig.schema);
+    uint8 wire[4] = {};
+    NetBitWriter writer(wire);
+    writer.WriteBounded(15'000, 16'000);
+    NFailAllocator failing(system);
+    ScopedNetAllocatorOverride scope(failing);
+    failing.FailOnAttempt(1);
+    NetBitReader reader(writer.View());
+    const auto read = rig.schema->Read(0, reader, rig.Client(), NetAudience::Observer, rig.context);
+    CHECK(!read && read.Error() == ErrorCode::CorruptData); // 할당하지 않았다
+    failing.DisableFailure();
+}
+
 TEST(NetContainerValue_ClampedKeysKeepTheFirst) {
     SystemAllocator system;
     using Labels = OrderedMap<AssetId, String>;
@@ -374,6 +438,7 @@ TEST(NetContainerValue_AllocationFailureKeepsTheOldState) {
         auto read = rig.schema->Read(0, reader, rig.Client(), NetAudience::Observer, rig.context);
         failing.DisableFailure();
         CHECK(!read && read.Error() == ErrorCode::OutOfMemory);
+        CHECK(reader.HasFailed()); // 값 중간에 멈췄으므로 이어 읽지 못한다
         CHECK(!rig.schema->IsSame(0, rig.Server(), rig.Client()));
         CHECK(rig.schema->Dequantize(0, rig.Client(), &received, rig.context));
         CHECK(received[2].label.View() == "first");

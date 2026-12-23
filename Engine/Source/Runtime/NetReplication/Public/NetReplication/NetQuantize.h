@@ -17,6 +17,8 @@
 // 참으로 만든다. clamped는 참으로만 바꾸므로 여러 값에 이어 쓸 수 있다. Read…는 상대가 보낸 bit를
 // 읽으므로 격자 밖 bit 패턴이면 reader를 실패로 만들고 0을 돌려준다.
 //
+// 되돌린 값을 다시 양자화하면 같은 정수다. 그래서 멈춘 값은 바뀐 것으로 잡히지 않는다.
+//
 // 사용 예:
 //   bool clamped = false;
 //   const NetSteps3 steps = QuantizeVector(position, 1.0, clamped);
@@ -49,6 +51,7 @@ struct NetFixedRange {
     ROCKS_NETREPLICATION_API bool IsValid() const noexcept;
 
     // 가장 큰 격자 번호다(칸 수). 범위가 precision으로 나누어떨어지지 않으면 마지막 칸이 짧다.
+    // 0.3 같은 단위의 표현 오차는 칸 수를 늘리지 않는다.
     ROCKS_NETREPLICATION_API uint64 LastStep() const noexcept;
 };
 
@@ -87,13 +90,15 @@ ROCKS_NETREPLICATION_API void WriteDirection(NetBitWriter& writer, uint64 packed
 ROCKS_NETREPLICATION_API uint64 ReadDirection(NetBitReader& reader, uint32 bitCount) noexcept;
 
 // 회전을 가장 큰 성분의 번호(2 bit)와 나머지 세 성분으로 줄인 값이다(smallest-three). q와 -q는 같은
-// 값이 된다. 단위가 아니면 정규화하고, 정규화할 수 없으면 항등 회전으로 바꾸고 clamped다.
+// 값이 된다. 단위가 아니면 정규화하고, 정규화할 수 없으면 항등 회전으로 바꾸고 clamped다. single은
+// 되돌린 값을 float로 담는지다(같은 정수로 돌아오게 하는 데 쓴다).
 ROCKS_NETREPLICATION_API uint64 QuantizeRotation(const Quaternion<double>& value, uint32 bitCount,
-                                                 bool& clamped) noexcept;
+                                                 bool single, bool& clamped) noexcept;
 ROCKS_NETREPLICATION_API Quaternion<double> DequantizeRotation(uint64 packed,
                                                                uint32 bitCount) noexcept;
 ROCKS_NETREPLICATION_API void WriteRotation(NetBitWriter& writer, uint64 packed,
                                             uint32 bitCount) noexcept;
-ROCKS_NETREPLICATION_API uint64 ReadRotation(NetBitReader& reader, uint32 bitCount) noexcept;
+ROCKS_NETREPLICATION_API uint64 ReadRotation(NetBitReader& reader, uint32 bitCount,
+                                             bool single) noexcept;
 
 } // namespace rocks::net

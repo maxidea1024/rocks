@@ -10,6 +10,13 @@ namespace {
 constexpr double SmallestThreeLimit = 0.70710678118654752440;
 
 constexpr uint32 RotationComponentCount = 4;
+
+// 뺀 성분이 나머지보다 이만큼 크면 다시 양자화해도 같은 성분이 뽑힌다. float 반올림보다 크고 가장
+// 촘촘한 격자의 칸보다 작다.
+constexpr double SettledMargin = 1.0e-6;
+
+// 정규형을 찾는 되풀이의 상한이다. 순환은 동률인 성분 사이를 오가므로 이보다 짧다.
+constexpr uint32 MaxSettleRounds = 8;
 constexpr uint32 RotationIndexBits = 2;
 
 // 0을 정확히 담는 대칭 격자의 반쪽 칸 수다. 격자 번호는 [0, 2 × half]이고 half가 0이다. 가장 큰 bit
@@ -65,24 +72,137 @@ double SignOf(double value) noexcept {
     return value < 0.0 ? -1.0 : 1.0;
 }
 
+// (범위 / 단위)의 칸 수다. 나누어떨어지는 범위가 계산 오차로 한 칸 늘지 않게, 정수에 오차만큼
+// 가까우면 그 정수로 본다.
+double FixedStepCount(const NetFixedRange& range) noexcept {
+    const double ratio = (range.maximum - range.minimum) / range.precision;
+    const double nearest = math::Floor(ratio + 0.5);
+    constexpr double DoubleEpsilon = 0x1p-52;
+    constexpr double MaxTolerance = 0.25;
+    const double tolerance =
+        4.0 * DoubleEpsilon *
+        ((math::Abs(range.minimum) + math::Abs(range.maximum)) / range.precision);
+    const bool whole = nearest >= 1.0 && math::Abs(ratio - nearest) <=
+                                             (tolerance < MaxTolerance ? tolerance : MaxTolerance);
+    return whole ? nearest : math::Ceil(ratio);
+}
+
+// 정팔면체의 바깥 변에서는 두 점이 같은 방향이다. 한쪽으로 모은다.
+uint64 SettleDirection(uint64 packed, uint32 bitCount) noexcept {
+    const uint64 half = HalfSteps(bitCount);
+    const uint64 last = LastSignedStep(bitCount);
+    uint64 u = packed & NetLowBitMask(bitCount);
+    uint64 v = packed >> bitCount;
+    if ((u == 0 || u == last) && v < half) {
+        v = last - v;
+    }
+
+    if ((v == 0 || v == last) && u < half) {
+        u = last - u;
+    }
+
+    return u | (v << bitCount);
+}
+
+// 회전 하나를 그 자리에서 줄인다. 같은 회전도 동률인 성분 가운데 무엇이 뽑히느냐로 표기가 갈릴 수
+// 있어 SettleRotation을 거쳐야 정규형이다.
+uint64 PackRotation(const Quaternion<double>& rotation, uint32 bitCount) noexcept {
+    const double components[RotationComponentCount] = {rotation.x, rotation.y, rotation.z,
+                                                       rotation.w};
+    // 같은 크기면 뒤 성분을 고른다. 항등 회전에서 w가 뽑히는 것과 같은 방향이다.
+    uint32 largest = 0;
+    for (uint32 index = 1; index < RotationComponentCount; ++index) {
+        if (math::Abs(components[index]) >= math::Abs(components[largest])) {
+            largest = index;
+        }
+    }
+
+    // 뺀 성분이 양수가 되는 쪽의 부호를 쓴다(q와 -q는 같은 회전이다).
+    const double scale = SignOf(components[largest]) / SmallestThreeLimit;
+    uint64 packed = 0;
+    uint32 shift = 0;
+    for (uint32 index = 0; index < RotationComponentCount; ++index) {
+        if (index != largest) {
+            packed |= QuantizeSigned(components[index] * scale, bitCount) << shift;
+            shift += bitCount;
+        }
+    }
+
+    return packed | (uint64{largest} << shift);
+}
+
+// 뺀 성분이 나머지보다 뚜렷하게 큰지다.
+bool IsSettledRotation(uint64 packed, uint32 bitCount) noexcept {
+    double squares = 0.0;
+    double greatest = 0.0;
+    for (uint32 index = 0; index + 1 < RotationComponentCount; ++index) {
+        const double component =
+            DequantizeSigned((packed >> (index * bitCount)) & NetLowBitMask(bitCount), bitCount) *
+            SmallestThreeLimit;
+        squares += component * component;
+        greatest = math::Abs(component) > greatest ? math::Abs(component) : greatest;
+    }
+
+    return squares < 1.0 && math::Sqrt(1.0 - squares) > greatest + SettledMargin;
+}
+
+// 되돌린 값을 다시 줄여도 그대로인 정규형이다. 되돌리고 줄이기를 되풀이하면 멈추거나 동률인 표기
+// 몇 개를 도는데, 도는 것들 가운데 가장 작은 번호를 고르면 그중 무엇에서 시작해도 같다.
+uint64 SettleRotation(uint64 packed, uint32 bitCount, bool single) noexcept {
+    if (IsSettledRotation(packed, bitCount)) {
+        return packed;
+    }
+
+    uint64 seen[MaxSettleRounds];
+    uint32 count = 0;
+    while (count < MaxSettleRounds) {
+        seen[count++] = packed;
+        Quaternion<double> value = DequantizeRotation(packed, bitCount);
+        if (single) {
+            value = Quaternion<double>(static_cast<float>(value.x), static_cast<float>(value.y),
+                                       static_cast<float>(value.z), static_cast<float>(value.w));
+        }
+
+        // 되돌린 값은 언제나 단위에 가깝다.
+        packed = PackRotation(value.TryNormalize().Value(), bitCount);
+        for (uint32 start = 0; start < count; ++start) {
+            if (seen[start] != packed) {
+                continue;
+            }
+
+            for (uint32 index = start; index < count; ++index) {
+                packed = seen[index] < packed ? seen[index] : packed;
+            }
+
+            return packed;
+        }
+    }
+
+    return packed;
+}
+
 } // namespace
 
 bool NetFixedRange::IsValid() const noexcept {
     const double span = maximum - minimum;
     return math::IsFinite(minimum) && math::IsFinite(maximum) && math::IsFinite(precision) &&
            math::IsFinite(span) && span > 0.0 && precision > 0.0 &&
-           math::Ceil(span / precision) <= static_cast<double>(NetMaxFixedSteps);
+           FixedStepCount(*this) <= static_cast<double>(NetMaxFixedSteps);
 }
 
 uint64 NetFixedRange::LastStep() const noexcept {
     ROCKS_ASSERT(IsValid());
-    return static_cast<uint64>(math::Ceil((maximum - minimum) / precision));
+    return static_cast<uint64>(FixedStepCount(*this));
 }
 
 uint64 QuantizeFixed(double value, const NetFixedRange& range, bool& clamped) noexcept {
     const uint64 last = range.LastStep();
-    // NaN도 이 조건을 통과하지 못한다.
-    if (!(value >= range.minimum)) {
+    if (math::IsNaN(value)) {
+        clamped = true;
+        value = math::Clamp(0.0, range.minimum, range.maximum);
+    }
+
+    if (value < range.minimum) {
         clamped = true;
         return 0;
     }
@@ -108,7 +228,8 @@ double DequantizeFixed(uint64 step, const NetFixedRange& range) noexcept {
         return range.maximum;
     }
 
-    return range.minimum + static_cast<double>(step) * range.precision;
+    // 마지막 앞 칸도 계산 오차로 끝을 넘을 수 있다.
+    return math::Min(range.minimum + static_cast<double>(step) * range.precision, range.maximum);
 }
 
 int64 QuantizeStep(double value, double precision, bool& clamped) noexcept {
@@ -176,7 +297,8 @@ uint64 QuantizeDirection(const Vec3d& value, uint32 bitCount, bool& clamped) noe
         u = folded;
     }
 
-    return QuantizeSigned(u, bitCount) | (QuantizeSigned(v, bitCount) << bitCount);
+    return SettleDirection(QuantizeSigned(u, bitCount) | (QuantizeSigned(v, bitCount) << bitCount),
+                           bitCount);
 }
 
 Vec3d DequantizeDirection(uint64 packed, uint32 bitCount) noexcept {
@@ -201,39 +323,25 @@ void WriteDirection(NetBitWriter& writer, uint64 packed, uint32 bitCount) noexce
 }
 
 uint64 ReadDirection(NetBitReader& reader, uint32 bitCount) noexcept {
-    return ReadComponents(reader, bitCount, 2);
+    const uint64 packed = ReadComponents(reader, bitCount, 2);
+    if (!reader.HasFailed() && SettleDirection(packed, bitCount) != packed) {
+        reader.MarkFailed();
+    }
+
+    return reader.HasFailed() ? 0 : packed;
 }
 
-uint64 QuantizeRotation(const Quaternion<double>& value, uint32 bitCount, bool& clamped) noexcept {
+uint64 QuantizeRotation(const Quaternion<double>& value, uint32 bitCount, bool single,
+                        bool& clamped) noexcept {
     ROCKS_ASSERT(IsComponentBits(bitCount));
     auto unit = value.TryNormalize();
     if (!unit) {
         clamped = true;
     }
 
-    const Quaternion<double> rotation = unit ? unit.Value() : Quaternion<double>::Identity();
-    const double components[RotationComponentCount] = {rotation.x, rotation.y, rotation.z,
-                                                       rotation.w};
-    // 같은 크기면 뒤 성분을 고른다. 항등 회전에서 w가 뽑히는 것과 같은 방향이다.
-    uint32 largest = 0;
-    for (uint32 index = 1; index < RotationComponentCount; ++index) {
-        if (math::Abs(components[index]) >= math::Abs(components[largest])) {
-            largest = index;
-        }
-    }
-
-    // 뺀 성분이 양수가 되는 쪽의 부호를 쓴다(q와 -q는 같은 회전이다).
-    const double scale = SignOf(components[largest]) / SmallestThreeLimit;
-    uint64 packed = 0;
-    uint32 shift = 0;
-    for (uint32 index = 0; index < RotationComponentCount; ++index) {
-        if (index != largest) {
-            packed |= QuantizeSigned(components[index] * scale, bitCount) << shift;
-            shift += bitCount;
-        }
-    }
-
-    return packed | (uint64{largest} << shift);
+    const uint64 packed =
+        PackRotation(unit ? unit.Value() : Quaternion<double>::Identity(), bitCount);
+    return SettleRotation(packed, bitCount, single);
 }
 
 Quaternion<double> DequantizeRotation(uint64 packed, uint32 bitCount) noexcept {
@@ -265,10 +373,14 @@ void WriteRotation(NetBitWriter& writer, uint64 packed, uint32 bitCount) noexcep
     writer.WriteBits(packed >> (3 * bitCount), RotationIndexBits);
 }
 
-uint64 ReadRotation(NetBitReader& reader, uint32 bitCount) noexcept {
+uint64 ReadRotation(NetBitReader& reader, uint32 bitCount, bool single) noexcept {
     const uint64 components = ReadComponents(reader, bitCount, 3);
     const uint64 largest = reader.ReadBits(RotationIndexBits);
-    return reader.HasFailed() ? 0 : components | (largest << (3 * bitCount));
+    // 정규형이 아닌 표기는 위반으로 보지 않고 맞춘다. 동률 판정은 실수 계산이라 다른 CPU의 상대와
+    // 한 칸 다를 수 있다.
+    return reader.HasFailed()
+               ? 0
+               : SettleRotation(components | (largest << (3 * bitCount)), bitCount, single);
 }
 
 } // namespace rocks::net

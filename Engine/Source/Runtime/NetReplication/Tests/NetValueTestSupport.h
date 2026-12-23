@@ -69,9 +69,13 @@ public:
     }
 
     int CompareNames(Name left, Name right) noexcept override {
+        if (left == right) {
+            return 0;
+        }
+
         auto leftText = names_->Acquire(left);
         auto rightText = names_->Acquire(right);
-        return StringView::CompareBytes(leftText.Value().View(), rightText.Value().View());
+        return CompareIgnoringAsciiCase(leftText.Value().View(), rightText.Value().View());
     }
 
     Result<void> StoreObject(void* member, ValueKind kind, ObjectHandle object) noexcept override {
@@ -125,6 +129,8 @@ public:
         error = made ? ErrorCode::None : made.Error();
         if (made) {
             schema = Move(made.Value());
+            schema->InitializeState(Server());
+            schema->InitializeState(Client());
         }
     }
 

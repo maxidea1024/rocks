@@ -94,6 +94,43 @@ Result<void> NetValueOps::StoreBytes(Span<const uint8> bytes, uint8* cell) noexc
     return Result<void>::Success();
 }
 
+void NetValueOps::Initialize(const NetValueNode& node, uint8* cell) noexcept {
+    switch (node.form) {
+    case NetValueForm::RangedInteger: {
+        bool clamped = false;
+        scalar_cell::StoreUnsigned(node.stateSize, cell, QuantizeRange(node, 0, clamped));
+        return;
+    }
+    case NetValueForm::Enumeration: {
+        const int64 value = IsDeclaredEnumValue(*node.enumeration, 0)
+                                ? 0
+                                : EnumReplacementValue(*node.enumeration, 0);
+        scalar_cell::StoreUnsigned(node.stateSize, cell, static_cast<uint64>(value) - node.minimum);
+        return;
+    }
+    case NetValueForm::Real:
+    case NetValueForm::Vector:
+    case NetValueForm::Rotation:
+    case NetValueForm::Angles:
+        real_cell::Initialize(node, cell);
+        return;
+    case NetValueForm::Struct:
+        for (uint32 index = 0; index < node.childCount; ++index) {
+            Initialize(Child(node, index), cell + Child(node, index).stateOffset);
+        }
+
+        return;
+    case NetValueForm::FixedArray:
+        for (usize index = 0; index < node.maxCount; ++index) {
+            Initialize(Child(node, 0), cell + index * node.entrySize);
+        }
+
+        return;
+    default:
+        return;
+    }
+}
+
 Result<void> NetValueOps::Quantize(const NetValueNode& node, const void* value,
                                    uint8* cell) noexcept {
     switch (node.form) {
@@ -159,6 +196,10 @@ Result<void> NetValueOps::Quantize(const NetValueNode& node, const void* value,
         return QuantizeText(node, value, cell);
     case NetValueForm::SoftObject: {
         const auto& soft = *static_cast<const SoftObjectRef<>*>(value);
+        if (soft.asset.IsNull()) {
+            break; // 에셋이 없으면 경로도 뜻이 없다. 받는 쪽 상태와 같게 비워 둔다
+        }
+
         if (soft.objectPath.ByteCount() > NetMaxSoftPathBytes) {
             return Result<void>::Failure(ErrorCode::CapacityExceeded);
         }

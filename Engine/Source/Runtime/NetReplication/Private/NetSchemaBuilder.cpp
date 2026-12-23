@@ -12,9 +12,6 @@ constexpr FieldNetMeta DefaultMeta{};
 // 등록된 struct의 중첩 한도보다 넉넉하다. 손으로 만든 모양이 스스로를 가리키는 실수를 막는다.
 constexpr uint32 MaxShapeDepth = 64;
 
-// 참조·이름은 번호 크기로 센다. 표가 차서 글자를 싣는 예외는 넣지 않는다.
-constexpr uint64 ReferenceBits = 40;
-
 constexpr usize TransformMemberCount = 3;
 
 // 값을 줄이는 지정자가 하나라도 있는지다.
@@ -68,7 +65,6 @@ NetValueForm FormOf(const NetValueShape& shape) noexcept {
         return NetValueForm::Guid;
     case ValueKind::Utf8String:
         return NetValueForm::String;
-    case ValueKind::ObjectReference:
     case ValueKind::WeakObjectReference:
         return NetValueForm::Object;
     case ValueKind::Enum:
@@ -96,6 +92,7 @@ NetValueForm FormOf(const NetValueShape& shape) noexcept {
     case ValueKind::Text:
         return NetValueForm::Text;
     case ValueKind::Opaque:
+    case ValueKind::ObjectReference: // Registry를 거쳐 써야 한다. 객체 등록부와 함께 온다(NW6)
     case ValueKind::Digest256:
     case ValueKind::InstancedStruct:
     case ValueKind::PropertyBag:
@@ -394,13 +391,13 @@ Result<void> NetSchemaBuilder::BuildNode(uint32 index, const NetValueShape& shap
         return Result<void>::Success();
     case NetValueForm::Asset:
     case NetValueForm::Class:
-        SetCell<rocks::Guid>(node, ReferenceBits);
+        SetCell<rocks::Guid>(node, NetMaxReferenceBits);
         return Result<void>::Success();
     case NetValueForm::Name:
-        SetCell<rocks::Name>(node, ReferenceBits);
+        SetCell<rocks::Name>(node, NetMaxReferenceBits);
         return Result<void>::Success();
     case NetValueForm::Object:
-        SetCell<ObjectHandle>(node, ReferenceBits);
+        SetCell<ObjectHandle>(node, NetMaxReferenceBits);
         return Result<void>::Success();
     case NetValueForm::String:
     case NetValueForm::Text:
@@ -412,7 +409,7 @@ Result<void> NetSchemaBuilder::BuildNode(uint32 index, const NetValueShape& shap
     case NetValueForm::SoftObject:
         node.maxCount = NetMaxSoftPathBytes;
         node.hasBlocks = true;
-        SetCell<NetSoftCell>(node, 1 + ReferenceBits + NetBitsForRange(node.maxCount) +
+        SetCell<NetSoftCell>(node, 1 + NetMaxReferenceBits + NetBitsForRange(node.maxCount) +
                                        uint64{node.maxCount} * NetBitsPerByte);
         return Result<void>::Success();
     case NetValueForm::Struct:
@@ -521,6 +518,12 @@ Result<void> NetSchemaBuilder::BuildReal(NetValueNode& node, const FieldNetMeta&
     if (meta.hasRange) {
         observed.kind = NetEncodingKind::Fixed;
         observed.range = NetFixedRange{meta.realMinimum, meta.realMaximum, meta.precision};
+        constexpr double SingleLimit = static_cast<double>(NumericLimits<float>::Max());
+        if (node.kind == ValueKind::Float32 &&
+            (meta.realMinimum < -SingleLimit || meta.realMaximum > SingleLimit)) {
+            return Fail(ErrorCode::InvalidArgument, "NetRange does not fit in a 32-bit number");
+        }
+
         if (!observed.range.IsValid()) {
             return Fail(ErrorCode::InvalidArgument,
                         "NetRange is empty or has more than 2^32 steps");

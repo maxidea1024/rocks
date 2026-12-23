@@ -8,6 +8,8 @@
 #include <Localization/Loc.h>
 #include <NetReplication/NetReplicationStats.h>
 #include <Object/SoftObjectRef.h>
+#include <Platform/Thread.h>
+#include <TestSupport/NFailAllocator.h>
 
 namespace rocks::net::test {
 namespace net_value_tests_file {
@@ -192,6 +194,399 @@ TEST(NetValue_FullRealsAreExactAndFinite) {
     CHECK(wide.Send(&precise, &receivedWide) && receivedWide == precise && wide.bits == 64);
 }
 
+TEST(NetValue_NegativeZeroIsZero) {
+    FieldRig rig(
+        {.id = {1, 0}, .name = "velocity", .kind = ValueKind::Struct, .math = NetMathType::Vec3});
+    const Vec3 zero;
+    const Vec3 negative(-0.0F, 0.0F, -0.0F);
+    CHECK(rig.schema->Quantize(0, &zero, rig.Server(), rig.context));
+    CHECK(!rig.schema->Quantize(0, &negative, rig.Server(), rig.context).Value());
+    uint8 wire[16] = {};
+    NetBitWriter writer(wire);
+    for (uint32 index = 0; index < 3; ++index) {
+        writer.WriteFloat(-0.0F);
+    }
+
+    NetBitReader reader(writer.View());
+    CHECK(!rig.schema->Read(0, reader, rig.Client(), NetAudience::Observer, rig.context).Value());
+}
+
+// float로 반올림하면 끝을 조금 넘는 값도 범위 안이다.
+TEST(NetValue_FloatRangeEndsAreNotClamped) {
+    for (const double end : {0.1, 0.2, 0.3, 0.7, 1.1}) {
+        for (const bool predicted : {false, true}) {
+            const FieldNetMeta meta{.predicted = predicted,
+                                    .hasRange = true,
+                                    .realMinimum = -end,
+                                    .realMaximum = end,
+                                    .precision = 0.05};
+            FieldRig rig({.id = {1, 0}, .name = "alpha", .kind = ValueKind::Float32, .net = &meta});
+            for (const float value : {static_cast<float>(end), static_cast<float>(-end)}) {
+                float received = 0.0F;
+                for (const NetAudience audience :
+                     {NetAudience::Controller, NetAudience::Observer}) {
+                    CHECK(rig.Send(&value, &received, audience) && received == value);
+                }
+            }
+
+            CHECK(rig.schema->ClampedCount(0) == 0);
+        }
+    }
+
+    const FieldNetMeta huge{
+        .hasRange = true, .realMinimum = 0.0, .realMaximum = 1.0e39, .precision = 1.0e38};
+    FieldRig rejected({.id = {1, 0}, .name = "alpha", .kind = ValueKind::Float32, .net = &huge});
+    CHECK(rejected.error == ErrorCode::InvalidArgument);
+}
+
+TEST(NetValue_FullRotationIsAlwaysAUnit) {
+    const FieldNetMeta full{.quantize = NetQuantizeMode::Full};
+    FieldRig rig({.id = {1, 0},
+                  .name = "rotation",
+                  .kind = ValueKind::Struct,
+                  .math = NetMathType::Quat,
+                  .net = &full});
+    using Quat = Quaternion<float>;
+    const Quat exact = Quat(0.1F, -0.4F, 0.3F, 0.7F).TryNormalize().Value();
+    Quat received;
+    CHECK(rig.Send(&exact, &received) && received == exact);
+    const Quat scaled(0.0F, 0.0F, 3.0F, 4.0F);
+    CHECK(rig.Send(&scaled, &received) && received == Quat(0.0F, 0.0F, 0.6F, 0.8F));
+    CHECK(rig.schema->ClampedCount(0) == 0);
+    for (const Quat& bad :
+         {Quat(0.0F, 0.0F, 0.0F, 0.0F), Quat(static_cast<float>(NotANumber), 0.0F, 0.0F, 1.0F)}) {
+        CHECK(rig.Send(&bad, &received) && received == Quat::Identity());
+    }
+
+    CHECK(rig.schema->ClampedCount(0) == 2);
+    for (const float w : {0.0F, 0.99F, 1.0e30F}) {
+        uint8 wire[16] = {};
+        NetBitWriter writer(wire);
+        for (const float value : {0.0F, 0.0F, 0.0F, w}) {
+            writer.WriteFloat(value);
+        }
+
+        NetBitReader reader(writer.View());
+        CHECK(!rig.schema->Read(0, reader, rig.Client(), NetAudience::Observer, rig.context));
+    }
+}
+
+// 되돌린 값을 상태에 다시 넣어도 바뀐 것이 없다. 예측은 매 스텝 이렇게 이어 간다.
+TEST(NetValue_RequantizingARestoredValueChangesNothing) {
+    RandomStream random(12);
+    for (const bool predicted : {false, true}) {
+        const FieldNetMeta plain{.predicted = predicted};
+        const FieldNetMeta direction{.quantize = NetQuantizeMode::Direction,
+                                     .predicted = predicted};
+        FieldRig rotations({.id = {1, 0},
+                            .name = "rotation",
+                            .kind = ValueKind::Struct,
+                            .math = NetMathType::Quat,
+                            .net = &plain});
+        FieldRig angles({.id = {1, 0},
+                         .name = "angles",
+                         .kind = ValueKind::Struct,
+                         .math = NetMathType::Rotator,
+                         .net = &plain});
+        FieldRig aims({.id = {1, 0},
+                       .name = "aim",
+                       .kind = ValueKind::Struct,
+                       .math = NetMathType::Vec3,
+                       .net = &direction});
+        CHECK(rotations.schema && angles.schema && aims.schema);
+        for (uint32 index = 0; index < 2000; ++index) {
+            const auto next = [&] { return static_cast<float>(random.NextDouble01() * 2.0 - 1.0); };
+            const auto audience = index % 2 == 0 ? NetAudience::Controller : NetAudience::Observer;
+            Quaternion<float> rotation(next(), next(), next(), next());
+            Rotator<float> angle(next() * 360.0F, next() * 360.0F, next() * 360.0F);
+            Vec3 aim(next(), next(), next());
+            const auto settles = [&](FieldRig& rig, auto& value) noexcept {
+                CHECK(rig.Send(&value, &value, audience));
+                CHECK(!rig.schema->Quantize(0, &value, rig.Client(), rig.context).Value());
+            };
+            settles(rotations, rotation);
+            settles(angles, angle);
+            settles(aims, aim);
+        }
+    }
+}
+
+TEST(NetValue_InitialStateIsAcceptedByTheOtherSide) {
+    const EnumeratorSchema positive[] = {{.name = "One", .value = 1}, {.name = "Two", .value = 2}};
+    const EnumeratorSchema negative[] = {{.name = "Low", .value = -3},
+                                         {.name = "Zero", .value = 0}};
+    const EnumSchema startsAtOne{
+        .id = {9, 1}, .name = "Positive", .underlying = ValueKind::UInt8, .values = positive};
+    const EnumSchema hasNegative{
+        .id = {9, 2}, .name = "Negative", .underlying = ValueKind::Int8, .values = negative};
+    const FieldNetMeta full{.quantize = NetQuantizeMode::Full};
+    const FieldNetMeta direction{.quantize = NetQuantizeMode::Direction};
+    const FieldNetMeta away{.hasRange = true, .integerMinimum = 5, .integerSpan = 10};
+    const FieldNetMeta around{
+        .hasRange = true, .integerMinimum = static_cast<uint64>(int64{-5}), .integerSpan = 10};
+    const FieldNetMeta below{.predicted = true,
+                             .hasRange = true,
+                             .realMinimum = -4.0,
+                             .realMaximum = -2.0,
+                             .precision = 0.5};
+    const NetValueShape shapes[] = {
+        {.id = {1, 1}, .name = "a", .kind = ValueKind::Enum, .enumeration = &startsAtOne},
+        {.id = {1, 2}, .name = "b", .kind = ValueKind::Enum, .enumeration = &hasNegative},
+        {.id = {1, 3}, .name = "c", .kind = ValueKind::Struct, .math = NetMathType::Quat},
+        {.id = {1, 4},
+         .name = "d",
+         .kind = ValueKind::Struct,
+         .math = NetMathType::Quatd,
+         .net = &full},
+        {.id = {1, 5},
+         .name = "e",
+         .kind = ValueKind::Struct,
+         .math = NetMathType::Vec3,
+         .net = &direction},
+        {.id = {1, 6}, .name = "f", .kind = ValueKind::Int32, .net = &away},
+        {.id = {1, 7}, .name = "g", .kind = ValueKind::Int32, .net = &around},
+        {.id = {1, 8}, .name = "h", .kind = ValueKind::Float32, .net = &below},
+        {.id = {1, 9}, .name = "i", .kind = ValueKind::Utf8String}};
+    const auto made = NetSchema::TryMake({.name = "Rig", .fields = shapes});
+    REQUIRE(made);
+    const NetSchema& schema = *made.Value();
+    alignas(NetStateAlignment) uint8 server[256] = {};
+    alignas(NetStateAlignment) uint8 client[256] = {};
+    schema.InitializeState(server);
+    schema.InitializeState(client);
+    const NetValueContext context;
+    for (usize field = 0; field < schema.Fields().Size(); ++field) {
+        for (const NetAudience audience : {NetAudience::Controller, NetAudience::Observer}) {
+            uint8 wire[64] = {};
+            NetBitWriter writer(wire);
+            schema.Write(field, server, writer, audience, context);
+            NetBitReader reader(writer.View());
+            const auto read = schema.Read(field, reader, client, audience, context);
+            CHECK(read && !read.Value());
+        }
+    }
+
+    uint8 first = 0;
+    int8 second = 9;
+    Quaternion<float> third(1.0F, 0.0F, 0.0F, 0.0F);
+    Quaternion<double> fourth(1.0, 0.0, 0.0, 0.0);
+    Vec3 fifth;
+    int32 sixth = 0;
+    int32 seventh = 9;
+    float eighth = 0.0F;
+    void* const values[] = {&first, &second, &third, &fourth, &fifth, &sixth, &seventh, &eighth};
+    for (usize field = 0; field < 8; ++field) {
+        CHECK(schema.Dequantize(field, server, values[field], context));
+    }
+
+    CHECK(first == 1 && second == 0);
+    CHECK(third == Quaternion<float>::Identity() && fourth == Quaternion<double>::Identity());
+    CHECK(fifth == Vec3::UnitX() && sixth == 5 && seventh == 0 && eighth == -2.0F);
+    schema.ReleaseState(server);
+    schema.ReleaseState(client);
+}
+
+// 가장 큰 값도 maxBits 안에 든다. 패킷 조립이 이 값으로 자리를 센다.
+TEST(NetValue_WorstCaseFitsInMaxBits) {
+    SystemAllocator system;
+    const auto fits = [](const NetValueShape& shape, const void* value, void* received,
+                         bool exact) noexcept {
+        FieldRig rig(shape);
+        CHECK(rig.schema);
+        CHECK(rig.Send(value, received)); // Send가 maxBits를 본다
+        CHECK(!exact || rig.bits == rig.schema->FieldNode(0).maxBits);
+    };
+    const uint64 greatest = NumericLimits<uint64>::Max();
+    const int64 lowest = NumericLimits<int64>::Min();
+    uint64 receivedGreatest = 0;
+    int64 receivedLowest = 0;
+    fits({.id = {1, 0}, .name = "a", .kind = ValueKind::UInt64}, &greatest, &receivedGreatest,
+         true);
+    fits({.id = {1, 0}, .name = "b", .kind = ValueKind::Int64}, &lowest, &receivedLowest, true);
+    CHECK(receivedGreatest == greatest && receivedLowest == lowest);
+
+    const FieldNetMeta step{.precision = 1.0};
+    const Vec3d far(1.0e300, -1.0e300, static_cast<double>(NetMaxStep));
+    Vec3d receivedFar;
+    fits({.id = {1, 0},
+          .name = "c",
+          .kind = ValueKind::Struct,
+          .math = NetMathType::Vec3d,
+          .net = &step},
+         &far, &receivedFar, true);
+    CHECK(receivedFar.y == -static_cast<double>(NetMaxStep));
+
+    const Rotator<double> angles(1.0, 2.0, 3.0);
+    Rotator<double> receivedAngles;
+    fits({.id = {1, 0}, .name = "d", .kind = ValueKind::Struct, .math = NetMathType::Rotatord},
+         &angles, &receivedAngles, true);
+
+    const NetValueShape label{.kind = ValueKind::Utf8String};
+    const auto text = [&](String& target) noexcept {
+        while (target.ByteCount() < NetDefaultStringBytes) {
+            CHECK(target.TryAppend("x"));
+        }
+    };
+    Array<String> labels(system);
+    Array<String> receivedLabels(system);
+    String longest(system);
+    text(longest);
+    CHECK(labels.TryPushBack(Move(longest)));
+    const FieldNetMeta one{.maxCount = 1};
+    fits({.id = {1, 0},
+          .name = "e",
+          .kind = ValueKind::Array,
+          .net = &one,
+          .container = rocks::detail::ContainerOpsOf<Array<String>>(),
+          .children = Span<const NetValueShape>(&label, 1)},
+         &labels, &receivedLabels, true);
+    CHECK(receivedLabels[0].View() == labels[0].View());
+}
+
+TEST(NetValue_LargeCellsUseTheAllocatorAndSurviveItsFailure) {
+    SystemAllocator system;
+    rocks::test::NFailAllocator failing(system);
+    ScopedNetAllocatorOverride scope(failing);
+    const NetValueShape number{.kind = ValueKind::UInt64};
+    FieldRig rig({.id = {1, 0},
+                  .name = "seeds",
+                  .kind = ValueKind::StaticArray,
+                  .container = rocks::detail::ContainerOpsOf<uint64[64]>(),
+                  .elementCount = 64,
+                  .children = Span<const NetValueShape>(&number, 1)});
+    CHECK(rig.schema && rig.schema->StateSize() == 512);
+    uint64 values[64] = {};
+    uint64 received[64] = {};
+    for (uint64 index = 0; index < 64; ++index) {
+        values[index] = index * index;
+    }
+
+    CHECK(rig.Send(&values, &received));
+    CHECK(platform::MemoryCompare(values, received, sizeof(values)) == 0);
+    values[63] = 1;
+    failing.FailOnAttempt(1);
+    CHECK(rig.schema->Quantize(0, &values, rig.Server(), rig.context).Error() ==
+          ErrorCode::OutOfMemory);
+    CHECK(rig.schema->IsSame(0, rig.Server(), rig.Client()));
+    NetBitReader reader(Span<const uint8>(rig.wire, 512));
+    failing.FailOnAttempt(1);
+    CHECK(rig.schema->Read(0, reader, rig.Client(), NetAudience::Observer, rig.context).Error() ==
+          ErrorCode::OutOfMemory);
+    CHECK(reader.HasFailed());
+    failing.DisableFailure();
+}
+
+// 상대가 보낸 아무 bit나 읽어도, 받아들인 값은 다시 쓰면 같은 값이고 게임 값으로 되돌릴 수 있다.
+TEST(NetValue_ArbitraryBitsAreSafeForEveryForm) {
+    SystemAllocator system;
+    const EnumeratorSchema stances[] = {{.name = "A", .value = -1}, {.name = "B", .value = 5}};
+    const EnumSchema stance{
+        .id = {9, 1}, .name = "Stance", .underlying = ValueKind::Int8, .values = stances};
+    const FieldNetMeta direction{.quantize = NetQuantizeMode::Direction, .componentBits = 4};
+    const FieldNetMeta coarse{.componentBits = 4};
+    const FieldNetMeta full{.quantize = NetQuantizeMode::Full};
+    const FieldNetMeta small{.maxCount = 20};
+    const FieldNetMeta bounded{.predicted = true,
+                               .hasRange = true,
+                               .realMinimum = -1.0,
+                               .realMaximum = 1.0,
+                               .precision = 0.1};
+    const NetValueShape shapes[] = {
+        {.id = {1, 0}, .name = "a", .kind = ValueKind::Enum, .enumeration = &stance},
+        {.id = {1, 1},
+         .name = "b",
+         .kind = ValueKind::Struct,
+         .math = NetMathType::Vec3,
+         .net = &direction},
+        {.id = {1, 2},
+         .name = "c",
+         .kind = ValueKind::Struct,
+         .math = NetMathType::Quat,
+         .net = &coarse},
+        {.id = {1, 3}, .name = "d", .kind = ValueKind::Struct, .math = NetMathType::Rotator},
+        {.id = {1, 4}, .name = "e", .kind = ValueKind::Text, .net = &small},
+        {.id = {1, 5}, .name = "f", .kind = ValueKind::Float32, .net = &bounded},
+        {.id = {1, 6},
+         .name = "g",
+         .kind = ValueKind::Struct,
+         .math = NetMathType::Quat,
+         .net = &full},
+        {.id = {1, 7}, .name = "h", .kind = ValueKind::Int16},
+        {.id = {1, 8}, .name = "i", .kind = ValueKind::Utf8String, .net = &small}};
+    RandomStream random(13);
+    for (const NetValueShape& shape : shapes) {
+        FieldRig rig(shape);
+        REQUIRE(rig.schema);
+        uint32 accepted = 0;
+        for (uint32 round = 0; round < 4000; ++round) {
+            uint8 bytes[32] = {};
+            for (uint8& byte : bytes) {
+                const double draw = random.NextDouble01();
+                byte = draw < 0.6 ? static_cast<uint8>(draw * 8.0)
+                                  : static_cast<uint8>(random.NextDouble01() * 256.0);
+            }
+
+            const NetAudience audience =
+                round % 2 == 0 ? NetAudience::Controller : NetAudience::Observer;
+            NetBitReader reader(
+                Span<const uint8>(bytes, 1 + static_cast<usize>(random.NextDouble01() * 31.0)));
+            const auto read = rig.schema->Read(0, reader, rig.Client(), audience, rig.context);
+            CHECK(static_cast<bool>(read) == !reader.HasFailed());
+            if (!read) {
+                continue;
+            }
+
+            ++accepted;
+            NetBitWriter writer(rig.wire);
+            rig.schema->Write(0, rig.Client(), writer, audience, rig.context);
+            NetBitReader again(writer.View());
+            CHECK(rig.schema->Read(0, again, rig.Server(), audience, rig.context));
+            CHECK(rig.schema->IsSame(0, rig.Server(), rig.Client()));
+        }
+
+        // 줄이지 않는 회전은 아무 bit가 단위가 될 일이 거의 없다.
+        CHECK(accepted > 100 || shape.net == &full);
+    }
+}
+
+TEST(NetValue_ThreadsQuantizeWithOneSchema) {
+    constexpr uint32 ThreadCount = 4;
+    constexpr uint32 Rounds = 2000;
+    const FieldNetMeta range{.hasRange = true, .integerSpan = 1000};
+    FieldRig rig({.id = {1, 0}, .name = "value", .kind = ValueKind::Int32, .net = &range});
+    struct Work {
+        const NetSchema* schema = nullptr;
+        bool valid = true;
+    };
+    Work works[ThreadCount];
+    platform::Thread threads[ThreadCount];
+    for (uint32 index = 0; index < ThreadCount; ++index) {
+        works[index].schema = rig.schema.Get();
+        const auto run = [](void* user) noexcept {
+            auto& work = *static_cast<Work*>(user);
+            alignas(NetStateAlignment) uint8 state[16] = {};
+            work.schema->InitializeState(state);
+            const NetValueContext context;
+            for (uint32 round = 0; round < Rounds; ++round) {
+                // 두 번에 한 번은 범위 밖이다.
+                const int32 value = static_cast<int32>(round % 2 == 0 ? round % 1000 : 5000);
+                int32 back = -1;
+                work.valid = work.valid && work.schema->Quantize(0, &value, state, context) &&
+                             work.schema->Dequantize(0, state, &back, context) &&
+                             back == (round % 2 == 0 ? value : 1000);
+            }
+        };
+        CHECK(threads[index].Start(run, &works[index]) == platform::ThreadStatus::Success);
+    }
+
+    for (uint32 index = 0; index < ThreadCount; ++index) {
+        CHECK(threads[index].Join() == platform::ThreadStatus::Success);
+        CHECK(works[index].valid);
+    }
+
+    CHECK(rig.schema->ClampedCount(0) == ThreadCount * Rounds / 2);
+}
+
 TEST(NetValue_FixedAndStepReals) {
     const FieldNetMeta fixed{
         .hasRange = true, .realMinimum = 0.0, .realMaximum = 1.0, .precision = 0.01};
@@ -312,6 +707,18 @@ TEST(NetValue_PredictedStateIsFinerThanTheObserverWire) {
     float receivedValue = 0.0F;
     CHECK(stamina.Send(&value, &receivedValue, NetAudience::Controller) && receivedValue == value);
     CHECK(stamina.Send(&value, &receivedValue, NetAudience::Observer) && receivedValue == 3.0F);
+
+    // 상태에 줄이지 않고 담아도 범위는 지킨다.
+    const float outside = 12.5F;
+    CHECK(stamina.schema->ClampedCount(0) == 0);
+    CHECK(stamina.Send(&outside, &receivedValue, NetAudience::Controller));
+    CHECK(receivedValue == 10.0F && stamina.schema->ClampedCount(0) == 1);
+    uint8 wire[8] = {};
+    NetBitWriter writer(wire);
+    writer.WriteFloat(outside);
+    NetBitReader reader(writer.View());
+    CHECK(!stamina.schema->Read(0, reader, stamina.Client(), NetAudience::Controller,
+                                stamina.context));
 }
 
 TEST(NetValue_StringsRoundTripAndAreNotCut) {
@@ -414,6 +821,8 @@ TEST(NetValue_ReferencesGoThroughTheCodec) {
     // 받는 쪽에 없는 에셋이면 경로도 남기지 않는다.
     softs.references.missingAssets = true;
     CHECK(softs.Send(&icon, &receivedIcon) && receivedIcon.IsNull());
+    CHECK(!softs.schema->Quantize(0, &receivedIcon, softs.Client(), softs.context).Value());
+    // 에셋이 없는 참조의 경로는 상태에 남지 않는다.
     CHECK(icon.TryAssign(AssetId{}, ""));
     CHECK(softs.Send(&icon, &receivedIcon) && receivedIcon.IsNull() && softs.bits == 1);
 }

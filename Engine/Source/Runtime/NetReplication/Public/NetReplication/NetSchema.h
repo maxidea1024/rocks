@@ -13,7 +13,7 @@ namespace rocks::net {
 inline constexpr usize NetMaxSchemaFields = 256;
 inline constexpr usize NetMaxSchemaGroups = 8;
 inline constexpr usize NetMaxStateBytes = 64 * 1024;
-// 컨테이너 필드 하나가 가장 클 때의 bit 수 상한이다(2 KiB).
+// 컨테이너 필드 하나가 가장 클 때의 bit 수 상한이다(2 KiB). 원소가 하나인 Optional에는 걸지 않는다.
 inline constexpr uint64 NetMaxContainerBits = 16 * 1024;
 inline constexpr uint32 NetDefaultStringBytes = 1024;
 inline constexpr uint32 NetDefaultElementCount = 64;
@@ -95,9 +95,9 @@ struct NetValueContext {
 // 한 타입의 복제 schema다(Docs/Design/GameNetworking 6.2·6.16절). 필드 표와, 게임 값 ↔ 양자화 상태
 // ↔ bit 변환을 갖는다.
 //
-// 상태는 StateSize() byte이고 NetStateAlignment로 정렬한다. 0으로 지운 상태가 처음 상태이며,
-// 문자열과 컨테이너는 상태 밖 블록을 가지므로 버리기 전에 ReleaseState를 부른다. byte로 복사하면 안
-// 된다.
+// 상태는 StateSize() byte이고 NetStateAlignment로 정렬한다. 쓰기 전에 InitializeState로
+// 채운다(0으로 지우기만 하면 항등이 아닌 회전이나 선언하지 않은 enum 값이 된다). 문자열과
+// 컨테이너는 상태 밖 블록을 가지므로 버리기 전에 ReleaseState를 부른다. byte로 복사하면 안 된다.
 //
 // 만든 뒤에는 바뀌지 않는다. 서로 다른 상태에 대한 호출은 여러 스레드에서 함께 할 수
 // 있다(references와 stats는 호출자가 나눈다).
@@ -177,7 +177,12 @@ public:
         return groupFields_[group];
     }
 
-    // 상태가 가진 블록을 모두 돌려주고 0으로 지운다.
+    // 새 상태를 필드마다 기본값으로 채운다: 0, 항등 회전, +X 방향, 첫 열거자, 빈 문자열과 컨테이너.
+    // 0이 범위에 없으면 가장 가까운 끝이다. 언제나 상대가 받아들이는 값이다. 이미 쓴 상태면 먼저
+    // ReleaseState를 부른다.
+    ROCKS_NETREPLICATION_API void InitializeState(Span<uint8> state) const noexcept;
+
+    // 상태가 가진 블록을 모두 돌려주고 0으로 지운다. 다시 쓰려면 InitializeState를 부른다.
     ROCKS_NETREPLICATION_API void ReleaseState(Span<uint8> state) const noexcept;
 
     // 게임 값을 양자화해 상태에 넣는다. value는 원본 필드의 주소다. 결과는 상태가 바뀌었는지다.
@@ -197,8 +202,9 @@ public:
                                         NetAudience audience,
                                         const NetValueContext& context) const noexcept;
 
-    // 상대가 보낸 값을 상태에 넣는다. 결과는 상태가 바뀌었는지다. 실패하면 상태는 그대로다. 오류:
-    // 틀린 bit는 CorruptData(reader도 실패), OutOfMemory.
+    // 상대가 보낸 값을 상태에 넣는다. 결과는 상태가 바뀌었는지다. 실패하면 상태는 그대로이고
+    // reader는 언제나 실패가 된다(값 중간에 멈췄으므로 뒤 필드를 읽을 수 없다). 오류: 틀린 bit는
+    // CorruptData, OutOfMemory는 상대의 잘못이 아니다.
     ROCKS_NETREPLICATION_API Result<bool> Read(usize field, NetBitReader& reader, Span<uint8> state,
                                                NetAudience audience,
                                                const NetValueContext& context) const noexcept;
@@ -230,6 +236,8 @@ private:
     Array<NetSchemaField> fields_;
     Array<NetValueNode> nodes_;
     Array<String> groups_;
+    // InitializeState가 복사하는 상태다.
+    Array<uint64> initialState_;
     // 필드마다 잘린 횟수와 거절한 횟수다. 원자적으로 더한다.
     mutable Array<uint64> counters_;
     NetFieldMask ownerFields_{};
