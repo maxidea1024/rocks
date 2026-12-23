@@ -199,8 +199,9 @@ TEST(PostProcessAssets_CameraLayerWinsOverVolumes) {
     CHECK(rig.Is(post.lens.bloomDirtMask, Dirt));
     CHECK(post.vignetteIntensity == 0.75f);
 
-    // 카메라가 사라지면 놓는다.
+    // 카메라가 사라지면 놓는다. 렌더러가 다음 packet을 받은 뒤라 한 프레임이 더 걸린다.
     REQUIRE(rig.scene.world->DestroyActor(rig.lastActor));
+    REQUIRE(rig.Frame());
     REQUIRE(rig.Frame());
     CHECK(rig.Users(Dirt) == 0);
 }
@@ -292,11 +293,14 @@ TEST(PostProcessAssets_MaterialsBlendInLayerOrder) {
     REQUIRE(rig.EditAssets(
         low, [](PostProcessAssets& assets) noexcept { assets.weightedBlendables.Clear(); }));
     REQUIRE(rig.Frame());
+    REQUIRE(rig.Frame());
     CHECK(rig.Users(Rain) == 0 && rig.Users(Storm) == 1);
     list = rig.Materials();
     REQUIRE(list.Size() == 1);
     CHECK(!(list[0].material == rainId) && list[0].parameterValues[0].x == 8.0);
     REQUIRE(rig.scene.scene->AttachConnection(nullptr));
+    REQUIRE(rig.Frame());
+    REQUIRE(rig.Frame());
     CHECK(rig.Users(Storm) == 0);
 }
 

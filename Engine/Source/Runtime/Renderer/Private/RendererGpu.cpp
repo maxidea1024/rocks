@@ -5681,8 +5681,7 @@ Result<void> RendererGpu::ResolveAmbientCubemapDraws(
         }
 
         if (reason != nullptr) {
-            if (!(ambientCubemapReported_[index] == entry.cubemap)) {
-                ambientCubemapReported_[index] = entry.cubemap;
+            if (ambientCubemapReported_[index].Report(entry.cubemap)) {
                 Log::Warning(LogRenderer,
                              "The ambient cubemap {Entry} of view {Index} {Reason}; the entry is "
                              "skipped",
@@ -5692,10 +5691,7 @@ Result<void> RendererGpu::ResolveAmbientCubemapDraws(
             continue;
         }
 
-        if (ambientCubemapReported_[index] == entry.cubemap) {
-            ambientCubemapReported_[index] = RenderTextureRef{};
-        }
-
+        ambientCubemapReported_[index].Forget(entry.cubemap);
         auto imported = ImportTextureOnce(device, handles, graph, importedTextures,
                                           RenderHandle{entry.cubemap.slot});
         if (!imported) {
@@ -15379,13 +15375,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 if (mask.Value().reason == nullptr) {
-                    if (meterMaskReported_ == meterMask) {
-                        meterMaskReported_ = RenderTextureRef{};
-                    }
-
+                    meterMaskReported_.Forget(meterMask);
                     post.meterMask = mask.Value().texture;
-                } else if (!(meterMaskReported_ == meterMask)) {
-                    meterMaskReported_ = meterMask;
+                } else if (meterMaskReported_.Report(meterMask)) {
                     Log::Warning(LogRenderer,
                                  "The auto exposure meter mask of view {Index} {Reason}; "
                                  "exposure is metered without the mask",

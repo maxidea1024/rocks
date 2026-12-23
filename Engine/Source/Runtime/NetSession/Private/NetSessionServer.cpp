@@ -1,0 +1,592 @@
+#include <NetSession/NetSessionServer.h>
+
+#include <Core/Move.h>
+#include <Crypto/Random.h>
+#include <NetBase/NetTime.h>
+#include <NetSession/NetSessionStats.h>
+
+#include "NetLanGroup.h"
+#include "NetSessionLog.h"
+
+namespace rocks::net {
+namespace {
+
+constexpr double SessionNanosecondsPerMillisecond = 1e6;
+constexpr usize MismatchDetailBytes = 128;
+// 두 값이 다르다는 것을 알아볼 만큼만 적는다.
+constexpr usize MismatchHashBytes = 8;
+
+double ElapsedMilliseconds(uint64 startNs, uint64 endNs) noexcept {
+    return endNs > startNs ? static_cast<double>(endNs - startNs) / SessionNanosecondsPerMillisecond
+                           : 0.0;
+}
+
+void AppendHashPrefix(StringBuilderBase& out, const NetSessionHash& hash) noexcept {
+    for (usize index = 0; index < MismatchHashBytes; ++index) {
+        (void)out.TryAppendFormat("{:02x}", hash.bytes[index]);
+    }
+}
+
+NetSessionPlayer* PlayerOf(NetConnection& connection) noexcept {
+    return static_cast<NetSessionPlayer*>(connection.UserData());
+}
+
+bool ReceivesContent(const NetSessionPlayer& player) noexcept {
+    return player.State() == NetPlayerState::Ready || player.State() == NetPlayerState::Playing;
+}
+
+// 닫히는 중이 아니고 상태가 state인지다. 연결이 있어야 한다.
+bool IsOpenIn(const NetSessionPlayer& player, NetPlayerState state) noexcept {
+    return player.State() == state && player.Connection().State() == NetConnectionState::Open;
+}
+
+} // namespace
+
+const char* NetPlayerStateName(NetPlayerState state) noexcept {
+    switch (state) {
+    case NetPlayerState::Joining:
+        return "joining";
+    case NetPlayerState::Verifying:
+        return "verifying";
+    case NetPlayerState::Loading:
+        return "loading";
+    case NetPlayerState::Ready:
+        return "ready";
+    case NetPlayerState::Playing:
+        return "playing";
+    case NetPlayerState::Rejected:
+        return "rejected";
+    }
+
+    return "unknown";
+}
+
+NetSessionServer::NetSessionServer() noexcept = default;
+
+NetSessionServer::~NetSessionServer() noexcept {
+    for (UniquePtr<NetSessionPlayer>& player : players_) {
+        CancelVerification(*player);
+    }
+}
+
+Result<void> NetSessionServer::TryInitialize(NetSessionServerDesc desc,
+                                             NetSessionServerHandler& handler) noexcept {
+    if (desc.endpoint.serverKey.IsEmpty() || desc.auth == nullptr || desc.limits.maxPlayers == 0 ||
+        desc.limits.maxPending == 0 || desc.tickRate == 0 || desc.sendInterval == 0 ||
+        desc.queryLimits.perSecond == 0 ||
+        !IsNetSessionText(desc.serverName, NetMaxServerNameBytes) ||
+        !IsNetSessionText(desc.buildId, NetMaxBuildIdBytes)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto ready = TrySetWorld(desc.worldName, desc.worldOptions); !ready) {
+        return ready;
+    }
+
+    if (auto registered = TryRegisterNetSessionStats(); !registered) {
+        return registered;
+    }
+
+    if (auto assigned = serverName_.TryAssign(desc.serverName); !assigned) {
+        return assigned;
+    }
+
+    if (auto assigned = buildId_.TryAssign(desc.buildId); !assigned) {
+        return assigned;
+    }
+
+    if (auto ready = queryLimiter_.TryInitialize(desc.queryLimits.prefixPerSecond,
+                                                 desc.queryLimits.prefixBurst);
+        !ready) {
+        return ready;
+    }
+
+    if (auto filled = crypto::TryFillRandom(
+            Span<uint8>(reinterpret_cast<uint8*>(&instance_), sizeof(instance_)));
+        !filled) {
+        return filled;
+    }
+
+    // 정원을 넘은 접속도 까닭을 듣고 나가도록 자리를 남긴다.
+    const uint32 needed = desc.limits.maxPlayers + 2 * desc.limits.maxPending;
+    desc.endpoint.maxConnections =
+        desc.endpoint.maxConnections > needed ? desc.endpoint.maxConnections : needed;
+    handler_ = &handler;
+    auth_ = desc.auth;
+    limits_ = desc.limits;
+    schemaHash_ = desc.schemaHash;
+    contentHash_ = desc.contentHash;
+    tickRate_ = desc.tickRate;
+    sendInterval_ = desc.sendInterval;
+    describeMismatch_ = desc.describeMismatch;
+    queryLimits_ = desc.queryLimits;
+    if (desc.answersStatusQueries) {
+        desc.endpoint.socket.multicastGroup = NetLanMulticastGroup(0);
+    }
+
+    if (auto ready = endpoint_.TryInitialize(Move(desc.endpoint), *this); !ready) {
+        return ready;
+    }
+
+    endpoint_.SetRawHandler(desc.answersStatusQueries ? this : nullptr);
+    return Result<void>::Success();
+}
+
+Result<void> NetSessionServer::TrySetWorld(StringView name, StringView options) noexcept {
+    if (!IsNetSessionText(name, NetMaxWorldNameBytes) ||
+        !IsNetSessionText(options, NetMaxWorldOptionsBytes)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const UniquePtr<NetSessionPlayer>& player : players_) {
+        if (player->connection_ != nullptr && player->HasJoined()) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+    }
+
+    String newName(NetAllocator());
+    if (auto assigned = newName.TryAssign(name); !assigned) {
+        return assigned;
+    }
+
+    if (auto assigned = worldOptions_.TryAssign(options); !assigned) {
+        return assigned;
+    }
+
+    worldName_.Swap(newName);
+    ++worldNumber_;
+    return Result<void>::Success();
+}
+
+Result<uint32> NetSessionServer::Receive(NetTick tick) noexcept {
+    tick_ = tick;
+    return endpoint_.Receive(tick);
+}
+
+Result<uint32> NetSessionServer::Send(NetTick tick) noexcept {
+    tick_ = tick;
+    UpdateTimeouts();
+    auto sent = endpoint_.Send(tick);
+    // 이번에 거절한 까닭이 나간 뒤에 닫는다.
+    LimitPending();
+    usize index = 0;
+    while (index < players_.Size()) {
+        if (players_[index]->connection_ == nullptr) {
+            (void)players_.TryRemoveAt(index);
+        } else {
+            ++index;
+        }
+    }
+
+    return sent;
+}
+
+NetSessionPlayer* NetSessionServer::FindPlayer(uint32 id) noexcept {
+    for (UniquePtr<NetSessionPlayer>& player : players_) {
+        if (player->id_ == id && player->connection_ != nullptr) {
+            return player.Get();
+        }
+    }
+
+    return nullptr;
+}
+
+uint32 NetSessionServer::SeatCount() const noexcept {
+    uint32 count = 0;
+    for (const UniquePtr<NetSessionPlayer>& player : players_) {
+        const bool seated = player->HasJoined() || player->state_ == NetPlayerState::Verifying;
+        count += player->connection_ != nullptr && seated ? 1 : 0;
+    }
+
+    return count;
+}
+
+void NetSessionServer::OnStateChanged(NetConnection& connection,
+                                      NetConnectionState state) noexcept {
+    if (state == NetConnectionState::Open) {
+        AddPlayer(connection);
+    } else if (state == NetConnectionState::Closed) {
+        RemovePlayer(connection);
+    }
+}
+
+void NetSessionServer::AddPlayer(NetConnection& connection) noexcept {
+    auto player = UniquePtr<NetSessionPlayer>::TryMake(NetAllocator());
+    if (!player || !players_.TryPushBack(Move(player.Value()))) {
+        connection.Close(NetCloseReason::InternalError);
+        return;
+    }
+
+    NetSessionPlayer& added = *players_[players_.Size() - 1];
+    added.connection_ = &connection;
+    added.id_ = connection.Id();
+    added.openNs_ = connection.StartNs();
+    added.timeoutMs_ = connection.Settings().timeoutMs;
+    connection.SetUserData(&added);
+    connection.SetReceiveLimits(NetMaxSessionMessageBytes, NetMaxPendingMessages);
+}
+
+void NetSessionServer::LimitPending() noexcept {
+    // 거절한 연결을 먼저 닫는다. 거절 메시지는 이미 한 번 나갔고(Send의 뒤에서 부른다), ACK하지
+    // 않는 상대를 기다리느라 자리를 내주지 않는다.
+    uint32 pending = 0;
+    for (const UniquePtr<NetSessionPlayer>& player : players_) {
+        pending += player->connection_ != nullptr && (IsOpenIn(*player, NetPlayerState::Joining) ||
+                                                      IsOpenIn(*player, NetPlayerState::Rejected))
+                       ? 1
+                       : 0;
+    }
+
+    constexpr NetPlayerState CloseOrder[] = {NetPlayerState::Rejected, NetPlayerState::Joining};
+    for (const NetPlayerState state : CloseOrder) {
+        for (usize index = 0; index < players_.Size() && pending > limits_.maxPending; ++index) {
+            NetSessionPlayer& player = *players_[index];
+            if (player.connection_ == nullptr || !IsOpenIn(player, state)) {
+                continue;
+            }
+
+            --pending;
+            if (state == NetPlayerState::Joining) {
+                endpoint_.Stats().Host().Add(StatSessionJoinPendingTimeout);
+                player.connection_->Close(NetCloseReason::JoinTimeout);
+            } else {
+                // 메시지를 잃은 상대도 닫기 frame에서 문구를 읽는다.
+                player.connection_->Close(player.connection_->CloseReason(),
+                                          player.connection_->CloseText());
+            }
+        }
+    }
+}
+
+void NetSessionServer::CancelVerification(NetSessionPlayer& player) noexcept {
+    if (player.authRequest_ != 0) {
+        const uint64 request = player.authRequest_;
+        player.authRequest_ = 0;
+        auth_->CancelVerify(request);
+    }
+}
+
+void NetSessionServer::RemovePlayer(NetConnection& connection) noexcept {
+    endpoint_.Stats().Host().Add(connection.IsClosedByPeer()
+                                     ? StatSessionClosedByPeer
+                                     : NetSessionClosedStat(connection.CloseReason()));
+    NetSessionPlayer* player = PlayerOf(connection);
+    if (player == nullptr) {
+        return;
+    }
+
+    CancelVerification(*player);
+    if (player->HasJoined()) {
+        Log::Info(LogNetSession, "Player {Conn} '{Name}' left: {Reason} after {Seconds} s",
+                  player->id_, player->Name(), NetCloseReasonName(connection.CloseReason()),
+                  ElapsedMilliseconds(player->openNs_, endpoint_.NowNs()) / 1000.0);
+        handler_->OnPlayerLeft(*player);
+    }
+
+    // 지금 접속자를 도는 중일 수 있어 Send의 끝에서 뺀다.
+    player->connection_ = nullptr;
+    connection.SetUserData(nullptr);
+}
+
+bool NetSessionServer::OnFrame(NetConnection& connection, NetFrameKind kind,
+                               NetBitReader& reader) noexcept {
+    NetSessionPlayer* player = PlayerOf(connection);
+    return player != nullptr && ReceivesContent(*player) &&
+           handler_->OnFrame(*player, kind, reader);
+}
+
+bool NetSessionServer::WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept {
+    NetSessionPlayer* player = PlayerOf(connection);
+    return player != nullptr && ReceivesContent(*player) && handler_->WriteFrames(*player, packet);
+}
+
+void NetSessionServer::OnMessageDelivered(NetConnection& connection, uint32 sequence) noexcept {
+    NetSessionPlayer* player = PlayerOf(connection);
+    if (player != nullptr && ReceivesContent(*player)) {
+        handler_->OnMessageDelivered(*player, sequence);
+    }
+}
+
+void NetSessionServer::OnPacketFate(NetConnection& connection, const NetPacketFate& fate) noexcept {
+    NetSessionPlayer* player = PlayerOf(connection);
+    if (player != nullptr && ReceivesContent(*player)) {
+        handler_->OnPacketFate(*player, fate);
+    }
+}
+
+void NetSessionServer::OnStabilityChanged(NetConnection& connection, bool unstable) noexcept {
+    NetSessionPlayer* player = PlayerOf(connection);
+    if (player != nullptr && ReceivesContent(*player)) {
+        handler_->OnStabilityChanged(*player, unstable);
+    }
+}
+
+bool NetSessionServer::OnMessage(NetConnection& connection, Span<const uint8> message) noexcept {
+    NetSessionPlayer* player = PlayerOf(connection);
+    if (player == nullptr) {
+        return false;
+    }
+
+    if (message[0] >= NetFirstClientMessageKind) {
+        return ReceivesContent(*player) && handler_->OnMessage(*player, message);
+    }
+
+    switch (static_cast<NetSessionMessageKind>(message[0])) {
+    case NetSessionMessageKind::JoinRequest:
+        return HandleJoinRequest(*player, message);
+    case NetSessionMessageKind::WorldReady:
+        return HandleWorldReady(*player, message);
+    default:
+        return false;
+    }
+}
+
+bool NetSessionServer::HandleJoinRequest(NetSessionPlayer& player,
+                                         Span<const uint8> message) noexcept {
+    if (player.state_ != NetPlayerState::Joining) {
+        return false;
+    }
+
+    // 승인은 나중에 끝날 수 있다. 읽은 글이 가리키도록 메시지를 갖는다.
+    if (!player.requestBytes_.TryAppend(message)) {
+        player.connection_->Close(NetCloseReason::InternalError);
+        return true;
+    }
+
+    if (!ReadJoinRequest(player.requestBytes_.View(), player.request_)) {
+        player.requestBytes_.Clear();
+        player.request_ = NetJoinRequest();
+        return false;
+    }
+
+    if (!(player.request_.schemaHash == schemaHash_)) {
+        RejectMismatch(player, NetCloseReason::SchemaMismatch, schemaHash_,
+                       player.request_.schemaHash);
+        return true;
+    }
+
+    if (!(player.request_.contentHash == contentHash_)) {
+        RejectMismatch(player, NetCloseReason::ContentMismatch, contentHash_,
+                       player.request_.contentHash);
+        return true;
+    }
+
+    if (SeatCount() >= limits_.maxPlayers) {
+        RejectPlayer(player, NetCloseReason::ServerFull);
+        return true;
+    }
+
+    player.state_ = NetPlayerState::Verifying;
+    player.verifyNs_ = endpoint_.NowNs();
+    player.authRequest_ = nextAuthRequest_;
+    ++nextAuthRequest_;
+    NetAuthContext context;
+    context.address = player.connection_->RemoteAddress();
+    context.playerName = player.request_.playerName;
+    context.handshakeHash = player.connection_->HandshakeHash();
+    auth_->BeginVerify(player.authRequest_, player.request_.token, context, *this);
+    return true;
+}
+
+void NetSessionServer::OnVerified(uint64 request, Result<NetAuthResult> result) noexcept {
+    NetSessionPlayer* player = nullptr;
+    for (UniquePtr<NetSessionPlayer>& candidate : players_) {
+        player = request != 0 && candidate->authRequest_ == request ? candidate.Get() : player;
+    }
+
+    // 끊겼거나 시한이 지난 요청이다.
+    if (player == nullptr) {
+        return;
+    }
+
+    // 결과를 받았으니 이 뒤로 취소하지 않는다.
+    player->authRequest_ = 0;
+    if (player->connection_->State() != NetConnectionState::Open) {
+        return;
+    }
+
+    endpoint_.Stats().Host().Record(StatSessionJoinAuthMs,
+                                    ElapsedMilliseconds(player->verifyNs_, endpoint_.NowNs()));
+    player->request_.token = {};
+    if (!result) {
+        // 확인하지 못한 것(서비스 장애)과 틀린 것은 운영자에게만 구분해 준다.
+        Log::Info(LogNetSession, "Verifying player {Conn} failed with {Error}", player->id_,
+                  ErrorCodeName(result.Error()));
+        RejectPlayer(*player, NetCloseReason::AuthFailed);
+        return;
+    }
+
+    NetAuthResult& identity = result.Value();
+    if (!IsNetSessionText(identity.account.View(), NetMaxAccountIdBytes) ||
+        !IsNetSessionText(identity.displayName.View(), NetMaxPlayerNameBytes)) {
+        Log::Warning(LogNetSession, "The identity of player {Conn} has invalid text", player->id_);
+        RejectPlayer(*player, NetCloseReason::AuthFailed);
+        return;
+    }
+
+    player->identity_ = Move(identity);
+    ApprovePlayer(*player);
+}
+
+void NetSessionServer::ApprovePlayer(NetSessionPlayer& player) noexcept {
+    char storage[NetMaxRejectTextBytes + 1];
+    FixedStringBuilder reason{Span<char>(storage)};
+    const bool approved = static_cast<bool>(handler_->ApproveJoin(player, reason));
+    if (player.connection_ == nullptr || player.connection_->State() != NetConnectionState::Open) {
+        return;
+    }
+
+    if (approved) {
+        AcceptPlayer(player);
+        return;
+    }
+
+    const bool valid = IsNetSessionText(reason.View(), NetMaxRejectTextBytes);
+    RejectPlayer(player, NetCloseReason::Rejected, valid ? reason.View() : StringView());
+}
+
+void NetSessionServer::AcceptPlayer(NetSessionPlayer& player) noexcept {
+    NetConnection& connection = *player.connection_;
+    if (!crypto::TryFillRandom(Span<uint8>(player.resumeToken_))) {
+        connection.Close(NetCloseReason::InternalError);
+        return;
+    }
+
+    if (player.request_.rate != 0) {
+        connection.SetMaxSendRate(player.request_.rate);
+    }
+
+    connection.SetReceiveLimits(connection.Settings().reliable.maxMessageBytes, NetReliableWindow);
+    if (player.timeoutMs_ != 0) {
+        connection.SetTimeout(limits_.loadTimeoutMs > player.timeoutMs_ ? limits_.loadTimeoutMs
+                                                                        : player.timeoutMs_);
+    }
+
+    NetJoinAccepted accepted;
+    accepted.playerId = player.id_;
+    accepted.tickRate = tickRate_;
+    accepted.serverTick = tick_.ToWire();
+    accepted.sendInterval = sendInterval_;
+    accepted.rate = connection.MaxSendRate();
+    accepted.worldNumber = worldNumber_;
+    accepted.worldName = worldName_.View();
+    accepted.worldOptions = worldOptions_.View();
+    accepted.resumeToken = Span<const uint8>(player.resumeToken_);
+    uint8 buffer[NetMaxSessionMessageBytes];
+    auto written = TryWriteJoinAccepted(accepted, Span<uint8>(buffer));
+    if (!written || !connection.TrySendMessage(Span<const uint8>(buffer, written.Value()))) {
+        connection.Close(NetCloseReason::InternalError);
+        return;
+    }
+
+    player.state_ = NetPlayerState::Loading;
+    const double elapsedMs = ElapsedMilliseconds(player.openNs_, endpoint_.NowNs());
+    endpoint_.Stats().Host().Add(StatSessionJoinAccepted);
+    endpoint_.Stats().Host().Record(StatSessionJoinTimeMs, elapsedMs);
+    Log::Info(LogNetSession,
+              "Player {Conn} '{Name}' joined in {Ms} ms: account '{Account}', {Platform}, build "
+              "'{Build}', {Seats} of {Max} seats",
+              player.id_, player.Name(), elapsedMs, player.Account(),
+              NetPlatformName(player.request_.platform), player.request_.buildId, SeatCount(),
+              limits_.maxPlayers);
+}
+
+void NetSessionServer::RejectMismatch(NetSessionPlayer& player, NetCloseReason reason,
+                                      const NetSessionHash& expected,
+                                      const NetSessionHash& actual) noexcept {
+    char storage[MismatchDetailBytes];
+    FixedStringBuilder detail{Span<char>(storage)};
+    (void)detail.TryAppend("server ");
+    AppendHashPrefix(detail, expected);
+    (void)detail.TryAppend(", client ");
+    AppendHashPrefix(detail, actual);
+    RejectPlayer(player, reason, {}, detail.View());
+}
+
+void NetSessionServer::RejectPlayer(NetSessionPlayer& player, NetCloseReason reason,
+                                    StringView text, StringView detail) noexcept {
+    player.state_ = NetPlayerState::Rejected;
+    endpoint_.Stats().Host().Add(NetSessionRejectedStat(reason));
+    Log::Info(LogNetSession,
+              "Rejected player {Conn} '{Name}': {Reason}, text '{Text}', {Detail}, build '{Build}'",
+              player.id_, player.request_.playerName, NetCloseReasonName(reason), text,
+              detail.IsEmpty() ? StringView("no detail") : detail, player.request_.buildId);
+    NetJoinRejected rejected;
+    rejected.reason = reason;
+    rejected.text = text;
+    rejected.detail = describeMismatch_ ? detail : StringView();
+    uint8 buffer[NetMaxSessionMessageBytes];
+    if (auto written = TryWriteJoinRejected(rejected, Span<uint8>(buffer))) {
+        // 보내지 못해도 Close가 사유를 싣는다.
+        (void)player.connection_->TrySendMessage(Span<const uint8>(buffer, written.Value()));
+    }
+
+    player.connection_->CloseAfterMessages(reason, text);
+}
+
+bool NetSessionServer::HandleWorldReady(NetSessionPlayer& player,
+                                        Span<const uint8> message) noexcept {
+    uint32 worldNumber = 0;
+    if (player.state_ != NetPlayerState::Loading ||
+        !ReadWorldMessage(NetSessionMessageKind::WorldReady, message, worldNumber) ||
+        worldNumber != worldNumber_) {
+        return false;
+    }
+
+    player.state_ = NetPlayerState::Ready;
+    player.connection_->SetTimeout(player.timeoutMs_);
+    handler_->OnPlayerReady(player);
+    return true;
+}
+
+Result<void> NetSessionServer::TryStartPlayer(NetSessionPlayer& player) noexcept {
+    if (player.connection_ == nullptr || player.state_ != NetPlayerState::Ready) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    uint8 buffer[NetMaxSessionMessageBytes];
+    auto written =
+        TryWriteWorldMessage(NetSessionMessageKind::PlayerStart, worldNumber_, Span<uint8>(buffer));
+    if (!written) {
+        return Result<void>::Failure(written.Error());
+    }
+
+    auto sent = player.connection_->TrySendMessage(Span<const uint8>(buffer, written.Value()));
+    if (!sent) {
+        return Result<void>::Failure(sent.Error());
+    }
+
+    player.state_ = NetPlayerState::Playing;
+    return Result<void>::Success();
+}
+
+void NetSessionServer::UpdateTimeouts() noexcept {
+    const uint64 nowNs = endpoint_.NowNs();
+    NetStatBlock& stats = endpoint_.Stats().Host();
+    uint32 pending = 0;
+    for (usize index = 0; index < players_.Size(); ++index) {
+        NetSessionPlayer& player = *players_[index];
+        if (player.connection_ == nullptr ||
+            player.connection_->State() != NetConnectionState::Open) {
+            continue;
+        }
+
+        if (player.state_ == NetPlayerState::Joining) {
+            if (nowNs >= player.openNs_ + NetMsToNs(limits_.joinTimeoutMs)) {
+                stats.Add(StatSessionJoinPendingTimeout);
+                player.connection_->Close(NetCloseReason::JoinTimeout);
+            } else {
+                ++pending;
+            }
+        } else if (player.state_ == NetPlayerState::Verifying &&
+                   nowNs >= player.verifyNs_ + NetMsToNs(limits_.authTimeoutMs)) {
+            CancelVerification(player);
+            RejectPlayer(player, NetCloseReason::AuthTimeout);
+        }
+    }
+
+    stats.Set(StatSessionJoinPending, pending);
+    stats.Set(StatSessionPlayers, SeatCount());
+}
+
+} // namespace rocks::net

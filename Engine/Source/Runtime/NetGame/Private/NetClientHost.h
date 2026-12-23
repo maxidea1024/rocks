@@ -1,0 +1,146 @@
+#pragma once
+
+#include "NetClientJob.h"
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <NetGame/NetHostTypes.h>
+#include <NetSession/NetServerBrowser.h>
+#include <NetSession/NetSessionClient.h>
+
+namespace rocks {
+class GameInstance;
+class World;
+} // namespace rocks
+
+namespace rocks::net {
+
+struct NetHostShared;
+
+// 클라이언트 쪽 NetHost다: 접속 한 번(Docs/Design/GameNetworking 5.11.3절). 주소와 공개키, 비밀번호
+// 키를 차례로 준비한 뒤 세션을 열고, 받아들여지면 서버의 월드를 연다. 끝나면(IsDone) 버린다.
+class NetClientHost final : private NetSessionClientHandler, private NetServerBrowserHandler {
+public:
+    explicit NetClientHost(NetHostShared& shared) noexcept;
+    ~NetClientHost() noexcept;
+
+    NetClientHost(const NetClientHost&) = delete;
+    NetClientHost& operator=(const NetClientHost&) = delete;
+
+    // 오류는 NetHost::TryConnect와 같다.
+    Result<void> TryStart(const NetConnectDesc& desc) noexcept;
+
+    // 나간다. 준비하는 중이면 바로 끝난다.
+    void Disconnect() noexcept;
+
+    // 닫기 알림을 그 자리에서 보낸다. 더 기다릴 수 없을 때 Disconnect 뒤에 부른다.
+    void FlushClose() noexcept;
+
+    // OnInstanceTick에서 부른다. World에 붙어 있으면 송수신은 하지 않는다.
+    void Tick(GameInstance& game) noexcept;
+
+    // 세션 World의 NetReceive·NetSend에서 부른다.
+    void Receive() noexcept;
+    void Send() noexcept;
+
+    // 세션 World를 여는 중인지다. 이때 여는 World에만 붙는다.
+    bool IsOpeningWorld() const noexcept {
+        return openingWorld_;
+    }
+
+    // 고정 스텝을 서버의 tick rate에 맞춘다. 오류: GameClock::SetPolicy의 것.
+    Result<void> AttachWorld(World& world) noexcept;
+
+    // World가 끝났다. 붙은 World가 아니면 아무것도 하지 않는다(앞 접속의 것일 수 있다). 여는 데
+    // 실패한 것이 아니면 게임이 세션을 떠난 것이다.
+    void DetachWorld(GameInstance& game, World& world) noexcept;
+
+    // 메뉴로 돌아갈 World를 열어야 하는지다. 게임이 스스로 떠났으면 아니다.
+    bool NeedsDefaultMap(const GameInstance& game) const noexcept;
+
+    bool IsDone() const noexcept {
+        return phase_ == Phase::Done;
+    }
+
+    NetHostState State() const noexcept;
+
+    NetSessionClient* Session() noexcept {
+        return session_.Get();
+    }
+
+    // IsDone이 참이 된 뒤에 부른다.
+    NetHostEnd TakeEnd() noexcept;
+    // 취소했을 때 아직 끝나지 않은 일이다. 없으면 null이다.
+    UniquePtr<NetClientJob> TakeJob() noexcept;
+
+private:
+    enum class Phase : uint8 {
+        Resolving,
+        AskingKey,
+        DerivingSecret,
+        InSession,
+        Done,
+    };
+
+    void OnJoinAccepted(const NetJoinAccepted& accepted) noexcept override;
+    void OnPlayerStart() noexcept override;
+    void OnSessionClosed(const NetSessionEnd& end) noexcept override;
+    void OnServerFound(uint32 query, const NetFoundServer& server) noexcept override;
+    void OnQueryFinished(uint32 query, uint32 serverCount) noexcept override;
+
+    void UpdateResolving() noexcept;
+    void UpdateAskingKey() noexcept;
+    void UpdateDerivingSecret() noexcept;
+    void UpdateSession(GameInstance& game) noexcept;
+
+    // 주소를 알았다. 필요한 다음 준비로 넘어간다.
+    void StartAskingKey() noexcept;
+    void StartAttempt() noexcept;
+    void StartSession(NetSharedSecret secret) noexcept;
+    Result<void> TryStartSession(NetSharedSecret secret) noexcept;
+    void ReleaseSession() noexcept;
+
+    void OpenSessionWorld(GameInstance& game) noexcept;
+    Result<void> TryOpenSessionWorld(GameInstance& game, const char*& failure) noexcept;
+    void ReturnToStandalone(GameInstance& game) noexcept;
+    void CloseSession(NetCloseReason reason, StringView text) noexcept;
+
+    // 세션 없이 끝낸다.
+    void Fail(ErrorCode error, StringView text) noexcept;
+    void HandleSocketFailure(ErrorCode error) noexcept;
+
+    NetHostShared& shared_;
+    Phase phase_ = Phase::Resolving;
+    NetHostEnd end_;
+
+    NetAddress addresses_[NetClientJob::MaxAddresses];
+    uint32 addressCount_ = 0;
+    // 지금 시도하는 주소다.
+    uint32 address_ = 0;
+    crypto::ChannelPublicKey serverKey_;
+    NetSecretText password_;
+    // 접속 요청이다. 시도할 때마다 다시 읽는다.
+    Array<uint8> request_{NetAllocator()};
+
+    UniquePtr<NetClientJob> job_;
+    UniquePtr<NetServerBrowser> browser_;
+    uint32 pendingQueries_ = 0;
+
+    UniquePtr<NetSessionClient> session_;
+    World* world_ = nullptr;
+    NetTick tick_{1};
+    // 로컬에서 닫을 때 적은 글이다. 세션은 상대에게만 보낸다.
+    String closeText_{NetAllocator()};
+    NetCloseReason closeReason_ = NetCloseReason::None;
+    bool handshakeDone_ = false;
+    bool sessionClosed_ = false;
+    bool retries_ = false;
+    bool accepted_ = false;
+    bool openingWorld_ = false;
+    bool triedWorld_ = false;
+    bool leftByGame_ = false;
+    bool closing_ = false;
+};
+
+} // namespace rocks::net

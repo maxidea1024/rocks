@@ -53,5 +53,9 @@ inline constexpr Guid EditorViewportToggleGameExposureCommand{EditorViewportComm
 inline constexpr Guid EditorViewportWorldSpaceCommand{EditorViewportCommandDomain, 24};
 inline constexpr Guid EditorViewportLocalSpaceCommand{EditorViewportCommandDomain, 25};
 inline constexpr Guid EditorViewportParentSpaceCommand{EditorViewportCommandDomain, 26};
+// 에셋 미리보기의 바닥·배경 토글이다(48.4절 4 — UE FAdvancedPreviewSceneCommands ToggleFloor·
+// ToggleEnvironment). 미리보기 viewport만 동작을 넣는다.
+inline constexpr Guid EditorViewportToggleFloorCommand{EditorViewportCommandDomain, 27};
+inline constexpr Guid EditorViewportToggleEnvironmentCommand{EditorViewportCommandDomain, 28};
 
 } // namespace rocks::editor

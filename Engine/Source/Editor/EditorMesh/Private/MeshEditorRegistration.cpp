@@ -189,8 +189,8 @@ Result<void> MeshEditorRegistration::RegisterKind(const Shell& shell, MeshEditor
          .windowHeight = MeshEditorWindowHeight,
          .layoutVersion = MeshEditorLayoutVersion,
          .selfCheck = AssetEditorSelfCheck::CreateLambda(
-             [self, kind](ui::Element& content, const PanelSelfCheckContext&) noexcept {
-                 return self->SelfCheck(kind, content);
+             [self, kind](ui::Element& content, const PanelSelfCheckContext& context) noexcept {
+                 return self->SelfCheck(kind, content, context);
              }),
          .lease = lease});
     if (!editor) {
@@ -239,18 +239,35 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
 
     // 창 명령 목록은 명령이 생기는 MX2부터다(6.6절 4).
     const SharedPtr<ui::DockManager>& docks = window.Value()->Docks();
-    return Result<AssetEditorContent>::Success({.element = SharedPtr<ui::Element>(docks),
-                                                .commands = {},
-                                                .elementCommands = {},
-                                                .docks = docks.Get(),
-                                                .release = Move(release.Value())});
+    AssetEditorContent content{.element = SharedPtr<ui::Element>(docks),
+                               .commands = {},
+                               .elementCommands = {},
+                               .docks = docks.Get(),
+                               .release = Move(release.Value())};
+    // 적용하지 않은 빌드 설정은 닫기 전에 묻는다(9.7절). 스킨 메시는 모으는 값이 없다.
+    if (kind == MeshEditorKind::Static) {
+        const WeakPtr<MeshEditorWindow> weak(window.Value());
+        content.hasUnapplied = Delegate<bool()>::CreateLambda([weak]() noexcept {
+            const SharedPtr<MeshEditorWindow> live = weak.Lock();
+            return live && live->HasUnapplied();
+        });
+        content.confirmClose = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
+            [weak](AssetEditorCloseReply&& reply) noexcept {
+                const SharedPtr<MeshEditorWindow> live = weak.Lock();
+                return live ? live->AskBeforeClose(Move(reply))
+                            : Result<void>::Failure(ErrorCode::NotReady);
+            });
+    }
+
+    return Result<AssetEditorContent>::Success(Move(content));
 }
 
-bool MeshEditorRegistration::SelfCheck(MeshEditorKind kind, ui::Element& content) noexcept {
+bool MeshEditorRegistration::SelfCheck(MeshEditorKind kind, ui::Element& content,
+                                       const PanelSelfCheckContext& context) noexcept {
     for (const WeakPtr<MeshEditorWindow>& weak : windows_) {
         SharedPtr<MeshEditorWindow> window = weak.Lock();
         if (window && window->Kind() == kind && window->Docks().Get() == &content) {
-            return window->SelfCheck();
+            return window->SelfCheck(context);
         }
     }
 

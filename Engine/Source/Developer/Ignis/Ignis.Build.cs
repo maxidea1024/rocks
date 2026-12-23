@@ -17,10 +17,10 @@ public sealed class Ignis : EngineModuleRules
     // World: the EntityRef of a diagnostic and the World the extraction reads. AssetDatabase: the editor package set the sources open
     // from. Core: containers and results. ObjectRuntime: asset ids and handles. Task: the scheduler the options carry. TargetProfiles:
     // the texture build profile the options carry (section 14.8.4, decision IGD41). StaticLightingWorld: the lighting validity hook
-    // IgnisValidityProvider implements (section 14.9.10) and MakeLightBakeKey.
+    // IgnisValidityProvider implements (section 14.9.10) and MakeLightBakeKey. Progress: the task the worker progress is shown under.
     protected override string[] PublicDependencies =>
         ["Core", "ObjectRuntime", "IgnisCore", "StaticLighting", "StaticLightingTypes", "World", "AssetDatabase", "Task",
-            "TargetProfiles", "StaticLightingWorld"];
+            "TargetProfiles", "StaticLightingWorld", "Progress"];
 
     // WorldIntegration: the static mesh components. Mesh and MeshTools: the static mesh asset, the
     // bake LOD build, the lightmap restrictions, the UV check and the shared LOD comparison. AssetRuntime: the mesh package bulk.
@@ -33,10 +33,14 @@ public sealed class Ignis : EngineModuleRules
     // evaluator samples directly for the Noise LUT functions (section 14.9.2 "library").
     // Renderer: the atmosphere sun selection and the ground transmittance the runtime multiplies into the sun color (section 14.10.3).
     // AssetNugget and Serialization: the surface cache keys, records and value bytes (section 14.9.9, stage IG4a5d).
+    // IgnisCpu: the ray queries of the captured sky (section 14.12.2, decision IGD86).
     // MaterialRuntime: the constant program evaluation the runtime uses, so parameter expressions bake to the values the screen shows
     // (section 14.9.3, decision IGD56).
+    // LevelAssets: the level asset the publish step links to its lighting data (section 14.16.2).
+    // LevelAssetsEditor: the index tag that names the lighting data of a closed level (section 14.16.2).
     protected override string[] PrivateDependencies =>
         ["WorldIntegration", "Renderer", "Mesh", "MeshSource", "MeshTools", "AssetRuntime", "Material", "Texture",
             "TextureTools", "Terrain", "MaterialCook", "MaterialCompiler", "MaterialSchema", "NodeGraph", "ShaderCore", "AssetCooker",
-            "DeterministicMath", "RenderBase", "MaterialRuntime", "AssetNugget", "Serialization"];
+            "DeterministicMath", "RenderBase", "MaterialRuntime", "IgnisCpu", "AssetNugget", "Serialization", "LevelAssets",
+            "LevelAssetsEditor"];
 }

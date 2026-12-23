@@ -22,6 +22,10 @@ constexpr uint32 MaxDensityChanges = 3;
 // 장치의 sin·cos·곱셈 덧셈 오차보다 넉넉한 경계 폭이다(입력 픽셀, 교차 정도, 잡음 값, CoC 비교).
 constexpr float PositionMargin = 1.0e-3f;
 constexpr float ValueMargin = 1.0e-4f;
+// 하드웨어 bilinear(8 bit 자리)로 읽은 모서리 배율의 오차와, 그 오차가 색을 이만큼 넘게 바꿀 수
+// 있으면 판정하지 않는 값이다.
+constexpr double EdgeFactorError = 1.0 / 512.0;
+constexpr double EdgeFactorColorLimit = 0.01;
 
 float Saturate(float value) noexcept {
     return math::Clamp(value, 0.0f, 1.0f);
@@ -505,6 +509,8 @@ private:
         double colorWeight = 0.0;
         double opacity = 0.0;
         double opacityWeight = 0.0;
+        double uncertain = 0.0;
+        float brightest = 1.0f;
         const auto add = [&](const Sample& sample, float intersection, float weight) noexcept {
             const double amount =
                 double{intersection} * weight * Saturate(SlightRadius - math::Abs(sample.coc));
@@ -532,7 +538,37 @@ private:
                 const Sample closer = b.coc > a.coc ? a : b;
                 add(a, closer.intersection, Weight(closer.coc));
                 add(b, closer.intersection, Weight(closer.coc));
+                // 교차 정도를 자르기 전 값이 오차 안에서 0–1에 걸치면 가중이 움직인다. 3에 가까운
+                // CoC의 남은 몫(SlightRadius − |CoC|)도 배율 오차만큼 움직인다.
+                const Vec2 toSample(static_cast<float>(square.x) * source_.squeeze,
+                                    static_cast<float>(square.y));
+                const double reach = math::Sqrt(toSample.x * toSample.x + toSample.y * toSample.y);
+                const double moved = 4.0 * math::Abs(closer.coc) * EdgeFactorError;
+                const double raw = (math::Abs(closer.coc) - reach) * 4.0 + 0.5;
+                const bool partial = raw > -moved && raw < 1.0 + moved;
+                const Sample* const pair[] = {&a, &b};
+                for (const Sample* sample : pair) {
+                    const double shift = math::Abs(sample->coc) * EdgeFactorError;
+                    const double left = double{SlightRadius} - math::Abs(sample->coc);
+                    double change = partial ? moved * math::Clamp(left, 0.0, 1.0) : 0.0;
+                    if (left > -shift && left < 1.0 + shift) {
+                        change += shift * closer.intersection;
+                    }
+
+                    if (change > 0.0) {
+                        uncertain += change * Weight(closer.coc);
+                        for (uint32 channel = 0; channel < 3; ++channel) {
+                            brightest = math::Max(brightest, sample->color[channel]);
+                        }
+                    }
+                }
             }
+        }
+
+        // 가운데가 거의 기여하지 않으면 걸친 표본 몇 개의 작은 가중만 남아 LUT 오차가 커진다.
+        if (source_.bokehLut != nullptr) {
+            result_.uncertainty = uncertain * brightest * SafeRcp(colorWeight);
+            result_.ambiguous |= uncertain * brightest > EdgeFactorColorLimit * colorWeight;
         }
 
         result_.alpha = opacity * SafeRcp(opacityWeight);

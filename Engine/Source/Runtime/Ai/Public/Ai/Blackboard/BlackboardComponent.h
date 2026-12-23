@@ -57,7 +57,7 @@ struct ValueContext;
 // 종류 다름 TypeMismatch, 에셋 없음·key 없음 NotFound, String 할당 실패 그 오류.
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Blackboard", Category = "AI")
 class ROCKS_AI_API BlackboardComponent : public AiBlackboardBase {
     ROCKS_GENERATED_BODY()
 

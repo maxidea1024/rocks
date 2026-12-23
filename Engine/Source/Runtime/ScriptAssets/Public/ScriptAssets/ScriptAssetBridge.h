@@ -34,7 +34,7 @@ inline constexpr uint32 ScriptAssetMaxLoadsPerInstance = 32;
 // Sparks 에셋 bridge다(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.5절 a1-D7·29.11절):
 // ScriptSession 하나의 확장으로 runtime에 host 값 종류 `Asset`(로드한 에셋 값)·`LoadRequest`(로드
 // 요청 handle), host 언어 함수 `Soft.Load`(`Icon.Load()` — 수신자 `Soft<T>`의 T가 기대
-// 타입)·`Assets.LoadAll`· `LoadRequest.Progress`, runtime 수명 통지를 넣는다.
+// 타입)·`Assets.LoadAll`, runtime 수명 통지를 넣는다.
 // - 로드: `Soft.Load`가 AssetManager에 요청(expectedType = T)을 내고 요청 handle을 돌려준다. 끝나면
 //   AssetManager Pump 안 callback이 결과를 VM에 알린다(`try await request` — 성공이면 에셋 값,
 //   없는 에셋은 `Error.NotFound`, 그 밖 실패(타입이 다름 포함)는 `Error.LoadFailed`이고 Warning을
@@ -209,8 +209,8 @@ private:
     static void ReleaseRequest(void* context, uint64 index) noexcept;
     static sparks::VmHost::LoadState WatchRequest(void* context, uint64 index, bool take,
                                                   sparks::VmLoadOutcome& out) noexcept;
-    // `Soft.Load`·`Assets.LoadAll`·`LoadRequest.Progress`·`Assets.Find` 언어
-    // 함수(ScriptLanguageFunction)다.
+    static bool RequestProgress(void* context, uint64 index, double& out) noexcept;
+    // `Soft.Load`·`Assets.LoadAll`·`Assets.Find` 언어 함수(ScriptLanguageFunction)다.
     static Result<uint64> BindLoad(void* context, StringView name, StringView descriptor,
                                    TypeId typeArgument, StringBuilderBase& reason) noexcept;
     static sparks::VmFaultKind CallLoad(void* context, uint64 value,
@@ -219,10 +219,6 @@ private:
                                       TypeId typeArgument, StringBuilderBase& reason) noexcept;
     static sparks::VmFaultKind CallLoadAll(void* context, uint64 value,
                                            sparks::VmHostCall& call) noexcept;
-    static Result<uint64> BindProgress(void* context, StringView name, StringView descriptor,
-                                       TypeId typeArgument, StringBuilderBase& reason) noexcept;
-    static sparks::VmFaultKind CallProgress(void* context, uint64 value,
-                                            sparks::VmHostCall& call) noexcept;
     // `Soft` 리터럴 공급자(ScriptLiteralProvider)다.
     static Result<ScriptLiteralValue> BindSoftLiteral(void* context,
                                                       const ScriptLiteralRequest& request,

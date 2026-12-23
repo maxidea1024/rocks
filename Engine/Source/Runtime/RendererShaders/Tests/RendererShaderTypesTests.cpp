@@ -619,9 +619,11 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 지역 노출 가시화·칸 섞기 PS 둘(51.4.5절 PP1e2)과 HDR 가시화 PS·histogram 축소
         // CS(51.4.5절 PP1e3)를 더한다. illuminance 노출 축소 휘도 CS와 histogram 진단 출력 판
         // (51.4.6절 PP1f4), DOF 가시화 PS(51.5.11절 PP2f)와 움직임 가시화 PS 둘(51.6.8절 PP3d·
-        // PP3e), ACES 출력 변환 LUT CS 둘(51.8절 PP5a), 색 보정 가시화 CS 둘(51.8.7절 PP5b)을
-        // 더한다. SMAA PS 셋(53.8절 FU8)도 더한다.
-        constexpr usize PostChainTypeCount = 35;
+        // PP3e), ACES 출력 변환 LUT CS 둘(51.8절 PP5a), 색 보정 가시화 CS 둘(51.8.7절 PP5b),
+        // 후처리 머티리얼 자리의 복사 PS(51.9.6절 PP6c), SMAA PS 셋(53.8절 FU8)을 더한다.
+        constexpr usize PostChainTypeCount = 36;
+        // custom stencil 복사 PS(51.9.5절 PP6b)다.
+        constexpr usize CustomStencilCopyTypeCount = 1;
         // 셰이더 print 타입 일곱(52.12절 TLV7b1 — 모든 경로)이다.
         constexpr usize DebugPrintTypeCount = 7;
         // DOF CS(51.5.5절 PP2a1): setup 다섯, flatten 하나, dilate 셋, 이웃 비교용 축소 둘, 밉 넷,
@@ -711,7 +713,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             VolumetricFogVoxelizeTypeCount + VolumetricCloudTypeCount + expected.fsrCombinations +
             SkyCloudComposeTypeCount + EditorPickTypeCount + DebugPrintTypeCount +
             DepthOfFieldTypeCount + MotionBlurTypeCount + LensTypeCount +
-            ConvolutionBloomTypeCount + expected.heterogeneousVolumeCombinations +
+            ConvolutionBloomTypeCount + CustomStencilCopyTypeCount +
+            expected.heterogeneousVolumeCombinations +
             expected.sparseVolumeTextureCombinations + expected.illuminanceMeterStampCombinations;
         if (combinations.Size() != expectedCount) {
             PrintRendererShaderCombinationCounts(expected.format, combinations);
@@ -1032,7 +1035,10 @@ TEST(RendererShaders_MaterialFilterTable) {
             for (const BlendMode blend : blends) {
                 for (const uint32 models : shadingModels) {
                     for (const MaterialCapabilityTier tier : tiers) {
-                        for (uint32 flags = 0; flags < 64; ++flags) {
+                        // Surface가 아닌 영역은 flags와 무관하게 메시 pass 타입이 없으므로 두 끝만
+                        // 본다.
+                        const uint32 flagStep = domain == MaterialDomain::Surface ? 1u : 63u;
+                        for (uint32 flags = 0; flags < 64; flags += flagStep) {
                             MaterialShaderTraits traits(manager_test::TestAllocator());
                             traits.domain = domain;
                             traits.blendMode = blend;
@@ -1089,18 +1095,24 @@ TEST(RendererShaders_MaterialFilterTable) {
                                                                             consumed));
                             // decal은 블렌드·shading model과 무관하게 지원하지만 메시 pass
                             // 타입(아래 — supported 식)은 Surface 영역만이다(30.5절 개정 133).
-                            // 광원 함수도 같다(32.14.7절 RS9e4 — emissive만 쓴다).
-                            const bool decalSupported =
+                            // 광원 함수(32.14.7절 RS9e4 — emissive만 쓴다)와 후처리
+                            // 머티리얼(51.9.6절 PP6c — 섞기는 pass가 정한다)도 같다.
+                            const bool otherDomainSupported =
                                 (domain == MaterialDomain::DeferredDecal ||
-                                 domain == MaterialDomain::LightFunction) &&
+                                 domain == MaterialDomain::LightFunction ||
+                                 domain == MaterialDomain::PostProcess) &&
                                 static_cast<uint8>(formatTier) >= static_cast<uint8>(tier);
                             CHECK(render::RendererSupportsMaterial(fixed, facts) ==
-                                  (supported || decalSupported));
-                            // prepass 판정은 그대로다(물·반투명 없음).
-                            CHECK(render::DepthPassVertexNeeded(fixed) ==
-                                  (domain == MaterialDomain::Surface && !translucent &&
-                                   models != Bit(ShadingModel::SingleLayerWater) &&
-                                   (traits.usesWpo || traits.usesPdo || traits.usesOpacityMask)));
+                                  (supported || otherDomainSupported));
+                            // prepass 판정은 Surface 영역에서만 부른다(물·반투명 없음).
+                            if (domain == MaterialDomain::Surface) {
+                                CHECK(
+                                    render::DepthPassVertexNeeded(fixed) ==
+                                    (!translucent &&
+                                     models != Bit(ShadingModel::SingleLayerWater) &&
+                                     (traits.usesWpo || traits.usesPdo || traits.usesOpacityMask)));
+                            }
+
                             CHECK(depthVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
                                                                      facts) == expectDepthVertex);
                             CHECK(depthPixel->materialShouldCompile(bytes.View(), staticMesh, 0,
@@ -1175,21 +1187,13 @@ TEST(RendererShaders_MaterialFilterTable) {
                             CHECK(!forwardVertex->materialShouldCompile(bytes.View(), otherInput, 0,
                                                                         facts));
                             CHECK(forwardVertex->materialShouldCompile(bytes.View(), skinnedMesh, 0,
-                                                                       facts) ==
-                                  forwardVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
-                                                                       facts));
+                                                                       facts) == opaque);
                             CHECK(forwardVertex->materialShouldCompile(bytes.View(), morphMesh, 0,
-                                                                       facts) ==
-                                  forwardVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
-                                                                       facts));
+                                                                       facts) == opaque);
                             CHECK(forwardVertex->materialShouldCompile(bytes.View(), clothMesh, 0,
-                                                                       facts) ==
-                                  forwardVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
-                                                                       facts));
+                                                                       facts) == opaque);
                             CHECK(forwardVertex->materialShouldCompile(bytes.View(), terrain, 0,
-                                                                       facts) ==
-                                  forwardVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
-                                                                       facts));
+                                                                       facts) == opaque);
                             ++checked;
                         }
                     }
@@ -1198,7 +1202,8 @@ TEST(RendererShaders_MaterialFilterTable) {
         }
     }
 
-    CHECK(checked == 5u * 3u * 4u * 10u * 3u * 32u);
+    // 형식 5 × 블렌드 4 × 모델 10 × 등급 3 × (Surface의 flags 64 + 나머지 두 영역의 flags 2씩)이다.
+    CHECK(checked == 5u * 4u * 10u * 3u * (64u + 2u * 2u));
     // 형식 조건의 두 갈래가 모두 테이블에 있다: GLES는 MRT 4(D 모델 GBuffer 없음), 나머지는 MRT 8.
     CHECK(formats[4].limits.renderTargets < render::GBufferPassTargetsWithCustomData &&
           formats[0].limits.renderTargets >= render::GBufferPassTargetsWithCustomData);
@@ -1353,6 +1358,7 @@ constexpr ArgumentRule ArgumentRules[] = {
     {"PeriodicWorldOrigin", "float3(1024.0, 2048.0, 4096.0)"},
     {"PeriodicWorldOriginPow2", "float3(1024.0, 2048.0, 4096.0)"},
     {"PostProcessVolumeFlagTest", "3u"},
+    {"DepthOfFieldFunction", "100.0, 0u"},
     {"PerInstanceCustomData", "0u, 0.5"},
     {"PerInstanceCustomData3Vector", "0u, float3(0.5, 0.5, 0.5)"},
     {"CustomPrimitiveData1", "0u"},
@@ -1686,6 +1692,7 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
     };
 
     Array<UniquePtr<PermutationDefine>> defines(allocator);
+    Array<UniquePtr<Array<shader::ShaderDefine>>> defineLists(allocator);
     for (const UniquePtr<shader::ShaderFormatSnapshot>& snapshot : snapshots) {
         REQUIRE(formatBegins.TryPushBack(jobs.Size()));
         const shader::ShaderFormatFacts facts = shader::MakeShaderFormatFacts(snapshot->definition);
@@ -1752,12 +1759,42 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
             const shader::VertexInputTypeId mainInput =
                 vertexInputAxis ? render::RendererVertexInputTypes()[0].id
                                 : shader::NoVertexInputType;
-            if (type->shouldCompile != nullptr && !type->shouldCompile(mainInput, 0, facts)) {
+            // 차원이 둘 이상이면 거르기를 지난 첫 퍼뮤테이션만 컴파일한다(전부는 쿠킹이 본다).
+            uint32 permutation = 0;
+            while (permutation < permutationCount.Value() && type->shouldCompile != nullptr &&
+                   !type->shouldCompile(mainInput, permutation, facts)) {
+                ++permutation;
+            }
+
+            if (permutation == permutationCount.Value()) {
                 continue;
+            }
+
+            const usize dimensionCount = type->permutation.dimensions.Size();
+            auto permutationDefines =
+                UniquePtr<Array<shader::ShaderDefine>>::TryMake(allocator, allocator);
+            REQUIRE(permutationDefines);
+            uint32 valueIds[8] = {};
+            REQUIRE(dimensionCount <= 8);
+            REQUIRE(shader::DecodeShaderPermutation(type->permutation, permutation,
+                                                    Span<uint32>(valueIds, dimensionCount)));
+            for (usize at = 0; at < dimensionCount; ++at) {
+                const shader::ShaderPermutationDimension& dimension =
+                    type->permutation.dimensions[at];
+                auto made = UniquePtr<PermutationDefine>::TryMake(allocator);
+                REQUIRE(made);
+                auto value = shader::ShaderPermutationDefineValue(dimension, valueIds[at]);
+                REQUIRE(value);
+                (void)snprintf(made.Value()->value, sizeof(made.Value()->value), "%d",
+                               value.Value());
+                REQUIRE(permutationDefines.Value()->TryPushBack(
+                    shader::ShaderDefine{dimension.defineName, StringView(made.Value()->value)}));
+                REQUIRE(defines.TryPushBack(Move(made.Value())));
             }
 
             for (usize index = 0; index < materialCount; ++index) {
                 shader::ShaderCompileJob job;
+                job.defines = permutationDefines.Value()->View();
                 job.format = snapshot.Get();
                 job.entryPath = type->sourcePath;
                 job.entryPoint = type->entryPoint;
@@ -1774,11 +1811,12 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
 
                 REQUIRE(jobs.TryPushBack(job));
                 REQUIRE(infos.TryPushBack(JobInfo{materialType ? sourceNames[index] : "", type}));
-                const bool terrainEngineType = !materialType && type->shouldCompile != nullptr &&
-                                               type->shouldCompile(terrainInput.id, 0, facts);
+                const bool terrainEngineType =
+                    !materialType && type->shouldCompile != nullptr &&
+                    type->shouldCompile(terrainInput.id, permutation, facts);
                 const bool terrainMaterialType =
                     materialType && (type->shouldCompile == nullptr ||
-                                     type->shouldCompile(terrainInput.id, 0, facts));
+                                     type->shouldCompile(terrainInput.id, permutation, facts));
                 if (vertexInputAxis && (terrainMaterialType || terrainEngineType)) {
                     job.vertexInputSource = terrainInput.sourcePath;
                     REQUIRE(jobs.TryPushBack(job));
@@ -1786,6 +1824,8 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
                         JobInfo{materialType ? sourceNames[index] : "Terrain", type}));
                 }
             }
+
+            REQUIRE(defineLists.TryPushBack(Move(permutationDefines.Value())));
         }
     }
 

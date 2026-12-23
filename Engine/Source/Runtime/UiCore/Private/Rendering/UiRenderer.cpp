@@ -111,11 +111,12 @@ Result<void> UiRenderer::ApplyHdrOutput(const UiHdrOutputSettings&) noexcept {
 }
 
 Result<UiTextureId> UiRenderer::CreateRenderTarget(uint32 width, uint32 height,
-                                                   UiTextureSampling sampling) noexcept {
+                                                   UiTextureSampling sampling,
+                                                   UiTargetBlendSpace blendSpace) noexcept {
     UiTextureDesc desc;
     desc.width = width;
     desc.height = height;
-    desc.format = UiTextureFormat::Rgba8Srgb;
+    desc.format = UiRenderTargetFormat(blendSpace);
     desc.usage = UiTextureUsage::RenderTarget;
     desc.sampling = sampling;
     return CreateTexture(desc, {});

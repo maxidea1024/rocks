@@ -11,6 +11,9 @@
 #include <InputActions/Haptics/HapticPlayer.h>
 #include <InputActions/InputActionBindings.h>
 #include <InputActions/PlayerActionInput.h>
+#include <World/Streaming/StreamingSourcePriority.h>
+#include <World/Streaming/IStreamingSourceProvider.h>
+#include <World/Streaming/StreamingSourceShape.h>
 
 namespace rocks {
 
@@ -28,7 +31,7 @@ namespace rocks {
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS(WorldOnly)
-class ROCKS_GAMEPLAY_API PlayerController : public Controller {
+class ROCKS_GAMEPLAY_API PlayerController : public Controller, public IStreamingSourceProvider {
     ROCKS_GENERATED_BODY()
 
 public:
@@ -45,9 +48,45 @@ public:
     void FellOutOfWorld() noexcept override {
     }
 
-    // 연결된 LocalPlayer다(엔진 Registry handle, 없으면 null — 접속 끊김).
-    ObjectHandle LocalPlayerHandle() const noexcept {
-        return localPlayer_;
+    // ---- 월드 스트리밍 소스(Docs/Design/WorldStreaming 2.6.3절) ----
+
+    // 참이면 이 플레이어가 보는 자리 둘레의 셀을 읽는다(UE bEnableStreamingSource).
+    ROCKS_PROPERTY(Edit, Category = "World Streaming",
+                   Help = "Loads streaming cells around what this player looks at.")
+    bool streamingSourceEnabled = true;
+    // 거짓이면 셀을 준비만 하고 World에 편입하지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "World Streaming",
+                   Help = "Activates the cells. When off, cells are only loaded.")
+    bool streamingSourceShouldActivate = true;
+    ROCKS_PROPERTY(Edit, Category = "World Streaming",
+                   Help = "Lets the game wait when cells around this player load too slowly.")
+    bool streamingSourceShouldBlockOnSlowStreaming = true;
+    // 작을수록 이 플레이어의 셀을 먼저 읽는다(StreamingSourcePriority).
+    ROCKS_PROPERTY(Edit, Category = "World Streaming",
+                   Help = "Cells of a source with a lower value load first.")
+    uint8 streamingSourcePriority = StreamingSourcePriority::Normal;
+    // 비면 격자 로드 범위 구 하나다.
+    ROCKS_PROPERTY(Edit, Category = "World Streaming",
+                   Help = "Shapes that pick cells. Empty uses the loading range of each grid.")
+    Array<StreamingSourceShape> streamingSourceShapes;
+
+    // 보는 대상의 눈 시점(없으면 조종 Pawn의 것)에 소스 하나를 낸다. 이 프로세스가 조종하거나
+    // 권한이 있을 때만이다. 볼 것이 없으면 내지 않는다.
+    Result<void> AppendStreamingSources(Array<StreamingSource>& out) const noexcept override;
+
+    ObjectHandle StreamingSourceOwner() const noexcept override {
+        return Handle();
+    }
+
+    // 연결된 Player다(엔진 Registry handle, 없으면 null — 접속 끊김).
+    ObjectHandle PlayerHandle() const noexcept {
+        return player_;
+    }
+
+    // 서버에서 접속한 사람의 것이면 거짓이다. 연결이 끊긴 뒤에도 거짓이다. 클라이언트 World의 것은
+    // Player와 잇기 전에도 참이다(자기 것만 복제된다 — Docs/Design/EngineRuntime 44.6절).
+    bool IsLocalController() const noexcept override {
+        return !remote_;
     }
 
     // 이번 프레임 입력 스냅숏이다(TickPlayerInput이 입력 원천에서 복사한다 — 원천이 없으면 빈
@@ -94,6 +133,10 @@ public:
     // ClearPlayer 전까지 살아 있어야 한다). 스냅숏을 비운다.
     void SetPlayer(ObjectHandle localPlayer, const input::InputState* source, uint32 gamepad,
                    input::InputUserSettings* userSettings = nullptr) noexcept;
+
+    // 접속한 사람과 잇는다(서버 — GameInstance::LoginPlayer가 부른다). 이 프로세스의 입력은
+    // 쓰지 않는다.
+    void SetRemotePlayer(ObjectHandle player) noexcept;
 
     // 이 플레이어의 입력 액션 평가기다(컨텍스트 추가·주입 — Docs/Design/InputActions 4절). OnTick이
     // 평가한다.
@@ -271,10 +314,10 @@ public:
         return gestures_.Gesture(gesture);
     }
 
-    // LocalPlayer 연결을 끊는다(LocalPlayer 제거). 끊긴 PlayerController는 파괴될 때 Pawn도
-    // 지운다(UE PawnLeavingGame).
+    // Player 연결을 끊는다(LocalPlayer 제거, 접속한 사람의 퇴장). 끊긴 PlayerController는 파괴될 때
+    // Pawn도 지운다(UE PawnLeavingGame).
     void ClearPlayer() noexcept {
-        localPlayer_ = {};
+        player_ = {};
         inputSource_ = nullptr;
         gamepad_ = 0;
         actionInput_.SetUserSettings(nullptr);
@@ -297,7 +340,16 @@ protected:
     Result<void> OnPossess(ObjectHandle pawn) noexcept override;
     void OnUnPossess() noexcept override;
 
+    bool HasPlayer() const noexcept override {
+        return !player_.IsNull();
+    }
+
 private:
+    friend class GameDirector;
+
+    // 스트리밍 소스의 자리와 방향이다. 볼 것이 없으면 거짓이다.
+    bool StreamingSourceViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept;
+
     // 쥔 에셋 컨텍스트 하나다(5.4절 — UE AppliedInputContextData가 컨텍스트를 쥐는 역할).
     struct AppliedInputAsset {
         AssetId asset;
@@ -384,7 +436,10 @@ private:
     ROCKS_NATIVE() uint32 gamepad_ = 0;
     // 입력 액션 평가가 실패하고 있다(경고를 실패가 이어지는 동안 한 번만 남긴다).
     ROCKS_NATIVE() bool inputEvaluationFailing_ = false;
-    ROCKS_NATIVE() ObjectHandle localPlayer_;
+    ROCKS_NATIVE() ObjectHandle player_;
+    // 접속한 사람의 PlayerController다(SpawnPlayerController가 켜고 연결이 끊겨도
+    // 그대로다).
+    ROCKS_NATIVE() bool remote_ = false;
     ROCKS_NATIVE() ObjectHandle cameraDirector_;
     // 이번 Tick에 모은 시점 입력이다(UE RotationInput).
     ROCKS_NATIVE() Rotator<double> rotationInput_;

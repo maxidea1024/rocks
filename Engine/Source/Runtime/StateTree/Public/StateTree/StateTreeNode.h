@@ -49,6 +49,23 @@ public:
         return StateTreeInstanceDefaults{};
     }
 
+    // 컴파일이 InstanceDefaults의 값을 template에 복사한 뒤 부른다(UE Compile의 GetInstanceDataView
+    // — Docs/Design/StateTree 11.17절). 저장한 필드에서 계산해 둘 값을 instance에 채운다.
+    // instance는 InstanceDefaults가 말한 형식의 값이고 context.NodeAllocator()보다 먼저 소멸한다.
+    // CreateRuntimeNode가 성공했고 instance가 있는 노드에만 부른다. 실패는 컴파일 Error다.
+    //
+    // 사용 예:
+    //   Result<void> CompileInstance(StateTreeBuildContext& context, void* data) const noexcept {
+    //       static_cast<MyInstance*>(data)->squared = range * range;
+    //       return Result<void>::Success();
+    //   }
+    virtual Result<void> CompileInstance(StateTreeBuildContext& context,
+                                         void* instance) const noexcept {
+        static_cast<void>(context);
+        static_cast<void>(instance);
+        return Result<void>::Success();
+    }
+
     // 실행 runtime data 형식과 기본값이다(UE GetExecutionRuntimeDataType — Docs/Design/StateTree
     // 10.8절). instance data는 상태를 나가면 없어지지만 이 값은 Start에서 Stop까지 산다. 예: 이
     // 실행에서 돈 횟수, 마지막으로 쓴 시각. 모든 종류의 노드가 가질 수 있다. binding이 닿지

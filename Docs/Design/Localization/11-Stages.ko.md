@@ -12,6 +12,7 @@
 | LZ4 | 서식 규칙(하위 단계 LZ4a–LZ4d — 테이블 아래): CLDR 데이터 vendoring과 생성기, `CultureRules`(복수형·서수·숫자), `josa`, 번역문 범주 검사 | 10.1절 서식·CLDR·josa 행, 생성 테이블 크기 기록 |
 | LZ5 | 에셋·쿠킹: 메타데이터 Text(6.2절), 에셋 Text id 규칙(6.4절)과 인스펙터 Text 편집기, 이진 catalog와 쿠킹(7.6절), 언어별 에셋 판(6.5절), 에디터 미리보기 언어(8.4절) | 10.3절 메타데이터·에셋·쿠킹 행, 쿠킹 결정성, Tryout 미리보기 언어 확인 |
 | LZ6 | Sparks: `Loc` 꼴 변경과 컴파일 때 인자 대조(6.3절), 스크립트 수집 | Sparks 규칙별 양성·음성·golden |
+| LZ7 | 조합 이력(Format·Integer)의 저장·전송 형태(4.9절 "LZ7 구현 규칙"): LZ7a Localization `TextHistory.h`(쓰기·검사·읽기), LZ7b wire Text 형태 4 `Composed`와 리플렉션 codec(저장·세이브 게임이 씀 — 복제는 wire 형태만 함께 쓰고 받은 값은 LZ7c로 읽음), LZ7c 받은 문구 읽기 `ReceivedText.h`(빠진 키를 알리지 않음 — 네트워킹 NW5가 씀) | 10장 조합 이력 두 행 |
 
 LZ1b 측정(2026-12-04, Release, `Programs/TextBench`): intern한 리터럴 변환 약 10 ns·할당 0, 600개를 돌아가며 약 12 ns, 처음 보는 리터럴의 첫 변환 약 0.9 µs(리터럴마다 한 번), `Text::FromValue` 약 100 ns·할당 2, `Loc(...).Format({{"Count", n}})` 약 185 ns·할당 5, 그 해석까지 약 315 ns·할당 7, 보통 노드 `Clone` 약 35 ns. 컴파일 시간은 4.5절(`Loc` 1만 개 0.55초, 기준 0.14초).
 
@@ -199,7 +200,7 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 - LZ5의 에셋 판·쿠킹은 에셋 시스템·쿠킹 담당 세션과 함께 정한다.
 - LZ5의 편집 메타데이터 문구: 리플렉션 CU1a(engine-runtime c64d7c53d)가 표시 문자열 조회를 `Object/EditorDisplayText.h`에 모았다. LZ5a1에서 원문 함수는 `…Source`로 이름을 바꾸고(`FieldDisplayNameSource`·`FieldHelpSource`·`FieldCategorySource` 등) 번역 `Text`를 돌려주는 함수를 더했다(6.2절 "LZ5a1 구현 규칙"). 표시하는 곳을 Text로 바꾸는 것은 LZ5a3이다. TextId 파생(6장 메타데이터 행)은 수집기와 byte 배치가 맞아야 하므로 현지화가 정한다. 키의 TypeId는 선언한 타입이다(상속 필드도 기반 타입 — EditorMetadata 1.3절). 원문은 필드 `editor->help`·`editor->category`, 타입 `TypeSchema::editor`, enum `EnumSchema::editor`에 있다.
 - LZ5 검토 목록에 LP1·LP2 허용 목록의 기준선 항목(LZ2d6 — LP1 238·LP2 70, 이유가 "baseline (LZ2d6)")을 더한다: 표시 문구인 것은 Text로 바꾸고 항목을 지우며, 아닌 것은 범주 이유로 고친다. 그 전에도 해당 API를 고치는 세션은 그 자리를 함께 가른다.
-- LZ6은 Sparks 세션의 EI 진행에 맞춘다(SparksLanguage 3.5절 개정이 먼저).
+- LZ6의 언어 쪽(`Loc` 꼴·컴파일 때 대조 — SparksLanguage 3.5절, ScriptRuntime 23절 EI5b)은 Sparks 세션이 끝냈다. 남은 스크립트 수집은 이 세션이 한다(7.3절 "LZ6 구현 규칙"): LZ6a SparksCompiler 구문 수집 `CollectLocCalls`, LZ6b 도구의 패키지 찾기와 연결.
 
 ### 11.3 후속(이 설계의 단계 밖)
 
@@ -210,5 +211,5 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 - 오른쪽에서 왼쪽 언어의 UI 배치 반전(UiToolkit)
 - 언어 태그의 여러 subtag 별칭·regular grandfathered(`zh-hakka` → `hak`)와 문자 체계·변이형 별칭(8.2절 — LZ3b는 한 subtag 언어 별칭과 지역 별칭만)
 - 앱 표시 이름·스토어 문구(플랫폼 패키징)
-- 네트워크로 조합 문구 보내기(Format 이력의 전송 형태 — 8.6절)
+- 조합 이력(4.9절 LZ7)의 JSON 표기(지금은 Unsupported — 사람이 고치는 조합 문구를 쓰는 곳이 생기면)
 - Rocks Strata 안 번역 패널(UE Localization Dashboard·Translation Editor 자리): 언어별 항목 테이블, 화면 미리보기 옆에서 번역, 문구가 보이는 화면 캡처를 번역자 문맥으로 첨부

@@ -48,23 +48,19 @@ Result<void> RendererGpu::PrepareColor(graphics::Device& device, const RenderHan
             found.reason = "is not a lookup table whose width is the square of its height";
         }
 
-        RenderTextureRef& reported = colorLutsReported_[index];
+        TextureReportSet& reported = colorLutsReported_[index];
         if (found.reason == nullptr) {
             PostColorLutTexture& target = inputs.luts[inputs.lutCount];
             target.texture = found.texture;
             target.height = static_cast<uint32>(found.size.y);
             target.weight = lut.weight;
             ++inputs.lutCount;
-            if (reported == lut.texture) {
-                reported = RenderTextureRef{};
-            }
-
+            reported.Forget(lut.texture);
             continue;
         }
 
         inputs.neutralWeight += lut.weight;
-        if (!(reported == lut.texture)) {
-            reported = lut.texture;
+        if (reported.Report(lut.texture)) {
             Log::Warning(LogRenderer,
                          "The color grading lookup texture {Slot} of view {Index} {Reason}; the "
                          "view is drawn without it",

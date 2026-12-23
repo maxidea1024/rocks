@@ -10,6 +10,8 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -21,6 +23,11 @@
 namespace rocks::net {
 
 using SocketAddressLength = socklen_t;
+using NativeSocket = int;
+
+inline int LastSocketError() noexcept {
+    return errno;
+}
 
 // getaddrinfo가 이름은 있으나 주소가 없을 때 내는 오류다. POSIX 표준에서 빠진 값이라 없는 libc가
 // 있다.

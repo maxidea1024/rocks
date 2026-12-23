@@ -14,7 +14,7 @@ namespace rocks {
 // 싣기는 WorldIntegration/Rendering/PostProcessView.h다.
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Post Process", Category = "Rendering")
 class ROCKS_WORLD_API PostProcessComponent : public SceneComponent {
     ROCKS_GENERATED_BODY()
 

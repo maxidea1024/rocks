@@ -483,7 +483,7 @@ TEST(Renderer_EditorPickPlansResolveAndReject) {
 
     // 다음 프레임은 요청이 없다(판정은 프레임마다 다시 한다).
     packet.editorPicks = Span<const EditorPickRequest>();
-    REQUIRE(renderer.ApplyFrame(packet, 2));
+    REQUIRE(renderer.ApplyFrame(packet, 3));
     CHECK(renderer.EditorPicks().IsEmpty());
     CHECK(!renderer.Views()[0].editorHitProxy);
     CHECK(renderer.Views()[0].hitProxyElements.IsEmpty() &&

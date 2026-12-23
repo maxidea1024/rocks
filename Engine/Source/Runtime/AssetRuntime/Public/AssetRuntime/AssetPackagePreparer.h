@@ -72,6 +72,11 @@ public:
     // 것이 있으면 함께 쓰고, 끝난 기록에는 붙지 않는다.
     virtual Result<AssetPrepareHandle> Begin(AssetId asset, LoadPriority priority) noexcept = 0;
 
+    // handle의 우선순위를 바꾼다. 아직 시작하지 않은 준비의 순서에만 듣고, 시작했거나 끝난 준비에는
+    // 아무것도 하지 않는다. priority는 AssetManager가 확인한 LoadPriority 값이다. 오류: 준비자가
+    // 부른 callback 안 WrongContext.
+    virtual Result<void> SetPriority(AssetPrepareHandle handle, LoadPriority priority) noexcept = 0;
+
     // 준비 상태다. AssetManager는 Begin이 준 handle을 Release 전까지만 넘긴다. 다른 값은 준비자
     // 구현이 계약 위반으로 크게(platform::Fatal) 다룬다 — 오류 상태로 조용히 답하지 않는다.
     virtual AssetPrepareStatus Status(AssetPrepareHandle handle) const noexcept = 0;

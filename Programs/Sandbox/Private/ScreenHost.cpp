@@ -1,6 +1,7 @@
 #include "ScreenHost.h"
 
 #include "MemoryPlatformTexture.h"
+#include "SandboxFonts.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
@@ -962,9 +963,11 @@ bool ScreenHost::SceneContentStarting(World& world) noexcept {
         contentScene_ = scene->SceneId();
         contentReady_ = false;
         contentDrawn_ = false;
+        contentLoadSeen_ = false;
     }
 
     const bool loading = cache_ != nullptr && SceneLoadsInFlight(*sceneCaches_, *cache_);
+    contentLoadSeen_ = contentLoadSeen_ || loading;
     if (loading && !contentDrawn_) {
         contentReady_ = false;
     }
@@ -976,7 +979,11 @@ bool ScreenHost::SceneContentStarting(World& world) noexcept {
     if (!loading) {
         contentReady_ = true;
         contentReadyThisFrame_ = true;
-        contentDrawn_ = sceneCaches_->Meshes().CountIn(MeshRenderState::Ready) != 0;
+        // 메시가 없는 장면(지형·하늘만)은 광원이나 지형이 들어온 뒤 끝난 로드가 첫 내용이다.
+        const bool meshes = sceneCaches_->Meshes().CountIn(MeshRenderState::Ready) != 0;
+        const bool anyPrimitives = scene->LivePrimitives() != 0 || scene->PendingPrimitives() != 0;
+        const bool otherContent = scene->LiveLights() != 0 || scene->LiveTerrainComponents() != 0;
+        contentDrawn_ = meshes || (contentLoadSeen_ && !anyPrimitives && otherContent);
     }
 
     return true;
@@ -1398,8 +1405,29 @@ Result<void> ScreenHost::RecordGameViewport(ui::UiDrawBuffer& buffer) noexcept {
 
     // UG1은 Sandbox 입력을 UI로 보내지 않는다(51.5절). 입력 라우팅이 생기면(UG2) BeginFrame은
     // 그 앞으로 옮긴다.
+    // 글꼴 갱신 실패는 그 프레임의 새 글리프만 빠지고 다음 프레임이 다시 시도하므로 UI는 그대로
+    // 그린다.
+    Result<void> fonts =
+        fonts_ != nullptr ? fonts_->BeginFrame(gameViewport_->App()) : Result<void>::Success();
     gameViewport_->BeginFrame();
-    return gameViewport_->Record(surface_, buffer);
+    if (auto recorded = gameViewport_->Record(surface_, buffer); !recorded) {
+        return recorded;
+    }
+
+    // 기록하며 새로 래스터한 글리프를 이 프레임 그리기 전에 올린다.
+    if (fonts_ != nullptr) {
+        if (auto uploaded = fonts_->Upload(); !uploaded) {
+            fonts = Move(uploaded);
+        }
+    }
+
+    if (!fonts && !fontsWarned_) {
+        Log::Warning(LogSandboxScreen, "The game UI fonts were not updated in a frame: {Error}",
+                     ErrorCodeName(fonts.Error()));
+    }
+
+    fontsWarned_ = !fonts;
+    return Result<void>::Success();
 }
 
 Result<ui::UiFramePacket> ScreenHost::RecordUi(FrameArena& arena, bool overlay) noexcept {
@@ -1461,6 +1489,15 @@ void ScreenHost::BlockFrames() noexcept {
     if (started_) {
         lane_.BlockFrames();
     }
+}
+
+Result<void> ScreenHost::FinishFrames() noexcept {
+    if (!started_) {
+        return Result<void>::Success();
+    }
+
+    lane_.BlockFrames();
+    return lane_.WaitFramesIdle();
 }
 
 Result<void> ScreenHost::WaitFramesIdle() noexcept {

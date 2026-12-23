@@ -46,6 +46,15 @@ TEST(SwapChainColorSpace_FormatsPerColorSpace) {
     CHECK(SwapChainBufferFormat(SwapChainColorSpace::Srgb) == PixelFormat::RGBA8Unorm);
     CHECK(SwapChainBufferFormat(SwapChainColorSpace::Hdr10) == PixelFormat::RGB10A2Unorm);
     CHECK(SwapChainBufferFormat(SwapChainColorSpace::ScRgb) == PixelFormat::RGBA16Float);
+    // Raw 패스는 버퍼 형식 그대로다. HDR은 셰이더가 부호화하므로 두 encoding이 같다.
+    CHECK(SwapChainPassFormat(SwapChainEncoding::Srgb, SwapChainColorSpace::Srgb) ==
+          PixelFormat::RGBA8UnormSrgb);
+    CHECK(SwapChainPassFormat(SwapChainEncoding::Raw, SwapChainColorSpace::Srgb) ==
+          PixelFormat::RGBA8Unorm);
+    CHECK(SwapChainPassFormat(SwapChainEncoding::Raw, SwapChainColorSpace::Hdr10) ==
+          PixelFormat::RGB10A2Unorm);
+    CHECK(SwapChainPassFormat(SwapChainEncoding::Srgb, SwapChainColorSpace::ScRgb) ==
+          PixelFormat::RGBA16Float);
     CHECK(IsValidSwapChainColorSpace(SwapChainColorSpace::ScRgb));
     CHECK(!IsValidSwapChainColorSpace(static_cast<SwapChainColorSpace>(3)));
 }

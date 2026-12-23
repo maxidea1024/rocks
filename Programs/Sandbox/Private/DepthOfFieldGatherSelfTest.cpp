@@ -503,9 +503,10 @@ LayerStatistics CompareLayer(const Outputs& out, const render::DepthOfFieldPlan&
             if (expected.ambiguous) {
                 ++statistics.ambiguousMismatches;
             } else if (++statistics.mismatches <= 4) {
-                printf("    %s %s (%d, %d) path %u changes %u: GPU %.6g CPU %.6g\n", caseName, what,
-                       x, y, static_cast<uint32>(expected.path), expected.densityChanges,
-                       worstActual, worstExpected);
+                printf("    %s %s (%d, %d) path %u changes %u uncertainty %.4g: GPU %.6g CPU "
+                       "%.6g\n",
+                       caseName, what, x, y, static_cast<uint32>(expected.path),
+                       expected.densityChanges, expected.uncertainty, worstActual, worstExpected);
             }
         }
     }

@@ -1,12 +1,12 @@
 # 빌드 타깃·모듈 의존·플러그인 조건 설계
 
-기준일: 2026-12-11, 개정 43. Rocks.Build에 없는 UE 5.8 빌드 기능 네 가지를 정한다.
+기준일: 2026-12-23, 개정 52. Rocks.Build에 없는 UE 5.8 빌드 기능 네 가지를 정한다.
 - **타깃 종류 확장**: Editor·Client·Server 타깃과, 타깃 종류에 따라 코드·데이터를 컴파일에서 빼는 매크로.
 - **모듈 의존 공개 범위**: 의존마다 Public(소비자에게 include·정의를 넘김)과 Private(이 모듈 안에서만 씀)을 나눈다.
 - **플러그인 활성 조건**: 프로젝트가 플러그인을 특정 타깃·플랫폼·구성에서만 켠다.
 - **링크 방식**: Editor 타깃은 UE와 같이 모듈마다 공유 라이브러리로 링크한다(모듈 API 매크로, 모듈 사이 공유 상태 규칙).
 
-**전용 서버는 필수 요구다**(사용자 요구 2026-11-19). 네트워크가 구성되면 Rocks 게임은 렌더링 없는 전용 서버(dedicated server)로 돌 수 있어야 한다. 서버 플랫폼은 Windows·macOS·Linux다. 구현은 네트워크 단계에서 하지만 빌드 구조가 서버를 받을 수 있도록 스펙은 지금 잡는다. [전체 계획](../EngineImplementationPlan.ko.md)도 같은 요구를 담고 있다: 130행 플랫폼 표의 "Linux x64 서버", 103행 "M5 Linux 서버 통합", 2498행 "M4 server service boot/shutdown", 1610행 PC08 "Linux 서버와 각 플랫폼 client". 그래서 이 문서에서 Server 타깃과 Linux 빌드 플랫폼은 선택이 아니라 필수 항목이다(3.7절).
+**전용 서버는 필수 요구다**(사용자 요구 2026-11-19). 네트워크가 구성되면 Rocks 게임은 렌더링 없는 전용 서버(dedicated server)로 돌 수 있어야 한다. 서버 플랫폼은 Windows·Linux다. 구현은 네트워크 단계에서 하지만 빌드 구조가 서버를 받을 수 있도록 스펙은 지금 잡는다. [전체 계획](../EngineImplementationPlan.ko.md)도 같은 요구를 담고 있다: 130행 플랫폼 표의 "Linux x64 서버", 103행 "M5 Linux 서버 통합", 2498행 "M4 server service boot/shutdown", 1610행 PC08 "Linux 서버와 각 플랫폼 client". 그래서 이 문서에서 Server 타깃과 Linux 빌드 플랫폼은 선택이 아니라 필수 항목이다(3.7절).
 
 출발점은 UE 5.8 `Templates`(C++ 템플릿 8종의 `*.Target.cs`·`*.Build.cs`, `.uproject` 36개)와 Rocks.Build를 대조한 결과다. C++ 템플릿은 모두 `*Editor.Target.cs`를 가진다. 모듈 규칙은 `PublicDependencyModuleNames`·`PrivateDependencyModuleNames`를 나눠 쓴다. `.uproject` 21개가 `ModelingToolsEditorMode` 플러그인을 참조하고 그중 17개가 `TargetAllowList: ["Editor"]`로 에디터에서만 켠다. `TargetDenyList: ["Server"]`(TP_VehicleAdv·TP_VehicleAdvBP)와 `PlatformAllowList`(TP_UEIntro_BP)도 쓴다.
 

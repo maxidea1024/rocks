@@ -389,10 +389,10 @@ TEST(UiRender_HdrWindowCompositesLayersOnce) {
 
 // 층은 SDR 창에도 낼 수 있다(float view). 그때 마지막 형식은 창 형식이다.
 TEST(UiRender_HdrLayersReachAStandardWindow) {
-    HdrBench scene(testing::BgraWindow);
+    HdrBench scene(testing::LinearWindow);
     REQUIRE(scene.Draws(DrawMode::Layers));
     CHECK(scene.ColorSpace() == SwapChainColorSpace::Srgb);
-    CHECK(scene.LastFormat() == testing::BgraWindow);
+    CHECK(scene.LastFormat() == testing::LinearWindow);
     CHECK(scene.Stats().windowComposites == 1);
     REQUIRE(scene.Draws(DrawMode::OverBackBuffer));
     CHECK(scene.Stats().windowComposites == 1);

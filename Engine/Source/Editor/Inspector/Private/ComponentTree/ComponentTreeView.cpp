@@ -1,11 +1,15 @@
 #include "ComponentTreeView.h"
 
 #include "../InspectorLog.h"
+#include "ComponentTreeHost.h"
 #include "ComponentTreeRow.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Application/Commands.h>
 #include <UiFramework/Lists/TreeView.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::editor {
@@ -27,9 +31,14 @@ ComponentTreeView::ComponentTreeView(Allocator& allocator,
       source_(*this), icons_(allocator), picked_(allocator), known_(allocator) {
 }
 
-ComponentTreeView::~ComponentTreeView() noexcept = default;
+ComponentTreeView::~ComponentTreeView() noexcept {
+    frameTimer_.Reset();
+    if (contextMenu_) {
+        contextMenu_->DisconnectMenu();
+    }
+}
 
-Result<void> ComponentTreeView::Initialize() noexcept {
+Result<void> ComponentTreeView::Initialize(ComponentTreeHost* host) noexcept {
     if (tree_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -59,7 +68,8 @@ Result<void> ComponentTreeView::Initialize() noexcept {
                 ShowPicked();
             }
         }));
-    return Result<void>::Success();
+    host_ = host;
+    return host_ != nullptr ? BuildEditing() : Result<void>::Success();
 }
 
 Result<void> ComponentTreeView::Show(World& world, TypeRegistry* types,
@@ -72,6 +82,7 @@ Result<void> ComponentTreeView::Show(World& world, TypeRegistry* types,
     if (actor != actor_) {
         picked_.Clear();
         known_.Clear();
+        StopPendingRename();
         actor_ = actor;
     }
 
@@ -107,6 +118,7 @@ void ComponentTreeView::Clear() noexcept {
     actor_ = {};
     picked_.Clear();
     known_.Clear();
+    StopPendingRename();
     ClearRows();
 }
 
@@ -226,6 +238,15 @@ void ComponentTreeView::ShowPicked() noexcept {
     syncing_ = false;
 }
 
+void ComponentTreeView::PickOnly(uint64 key) noexcept {
+    // 비우기와 고르기가 알림을 두 번 내지 않게 한 번에 알린다.
+    syncing_ = true;
+    tree_->ClearSelection();
+    WarnComponentTree(tree_->SetItemSelection(key, true), "select the pressed component");
+    syncing_ = false;
+    OnTreeSelectionChanged(ui::SelectionCause::Pointer);
+}
+
 void ComponentTreeView::OnTreeSelectionChanged(ui::SelectionCause cause) noexcept {
     // 코드가 고른 것과 다시 채움 정리(접힌 부모 아래 행을 뺌)는 사용자가 고른 것이 아니다 —
     // 편집기 선택은 그대로 둔다(Outliner와 같다).
@@ -276,6 +297,15 @@ Result<void> ComponentTreeView::Arrange(const ui::Geometry& geometry) noexcept {
     SetGeometry(geometry);
     if (!tree_) {
         return Result<void>::Success();
+    }
+
+    if (contextMenu_) {
+        // 메뉴 자리는 열 때 준 점이다(크기 없는 anchor).
+        if (auto placed =
+                contextMenu_->ArrangeIfNeeded(geometry.MakeChild({}, {1, 0, 0, 1, 0, 0}, {}, {}));
+            !placed) {
+            return placed;
+        }
     }
 
     return tree_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {1, 0, 0, 1, 0, 0}, {}, {}));

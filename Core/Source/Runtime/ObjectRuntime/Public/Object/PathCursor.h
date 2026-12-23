@@ -46,6 +46,8 @@ enum class PathOperation : uint8 {
     Attach,
     // Map·Set 필드의 키를 삽입 순서대로 모두 읽기다(PathReadKeys — 리플렉션 B9i4).
     ReadKeys,
+    // ObjectRefArray 필드의 원소를 순서대로 모두 읽기다(PathReadReferences — 리플렉션 B9i4).
+    ReadReferences,
     // InstancedStruct 값의 형 바꾸기(그 struct 기본 값)·비우기·담긴 타입 조회다(리플렉션 B9j —
     // PathSetInstancedType·PathClearInstanced·PathReadInstancedType). 조회는 경로 실행기가
     // InstancedStruct 뒤 멤버 단계를 해석할 때도 앞 경로로 먼저 돌린다. 조회는 PropertyBag 끝에서
@@ -170,11 +172,12 @@ public:
     Result<void> RequireLive() noexcept;
 
     // 지금 연산이 대상을 바꾸지 않는 읽기(Read·Length·QueryOptional·Contains·ReadKeys·
-    // QueryInstanced·QueryPropertyBag)인지다.
+    // ReadReferences·QueryInstanced·QueryPropertyBag)인지다.
     bool IsReading() const noexcept {
         return operation_ == PathOperation::Read || operation_ == PathOperation::Length ||
                operation_ == PathOperation::QueryOptional ||
                operation_ == PathOperation::Contains || operation_ == PathOperation::ReadKeys ||
+               operation_ == PathOperation::ReadReferences ||
                operation_ == PathOperation::QueryInstanced ||
                operation_ == PathOperation::QueryPropertyBag;
     }
@@ -217,6 +220,11 @@ public:
     // (prepareStore)와 지금 값(게시 뒤 상자에 남길 옛 값)을 출력 PreparedAttach에 둔다.
     Result<void> DetachExternal() noexcept;
     Result<void> AttachExternal() noexcept;
+
+    // 강한 참조를 담아 상자에 담을 수 없는 struct 필드의 Detach 끝 지점이다: 자리 찾기(undo의
+    // struct 기록 — PathRunner::BindPlace)면 value 자리를 출력에 두고 성공한다(값을 복사하지
+    // 않는다). 아니면 Unsupported(NotCopyable)다.
+    Result<void> LocateStruct(void* value) noexcept;
 
     // PathPrepareReference(리플렉션 B9i3c2)인지다: 참조 쓰기 끝 지점이 값을 바꾸지 않고 자리를
     // 찾는다(Write 연산 — 검증은 PathWrite와 같다).
@@ -408,6 +416,31 @@ public:
     // out으로 옮긴다(out의 옛 원소는 고정 밖에서 반환한다).
     Result<void> PublishKeys(Array<FieldValue>& keys) noexcept;
 
+    // ReadReferences 끝 지점이다: source(ObjectRefArray 또는 준비 사본의 handle 목록)의 원소를
+    // out의 allocator로 만든 새 목록에 복사해 게시한다. 고정은 게시된 객체의 배열만 지키고 staged
+    // 객체와 준비 사본은 할당 콜백이 바꿀 수 있으므로, 자리를 먼저 잡고 그 뒤에 source를 본다(할당
+    // 중에 늘었으면 다시 잡는다).
+    template <class Source>
+    Result<void> ReadReferences(const Source& source) noexcept {
+        Array<ObjectHandle> copies(references_->GetAllocator());
+        while (copies.Capacity() < source.Size()) {
+            if (auto reserved = copies.TryReserve(source.Size()); !reserved) {
+                return Fail(reserved.Error());
+            }
+        }
+
+        for (const ObjectHandle element : source.View()) {
+            // 자리를 먼저 잡았으므로 실패하지 않는다.
+            static_cast<void>(copies.TryPushBack(element));
+        }
+
+        return PublishReferences(copies);
+    }
+
+    // ReadReferences: owner를 다시 확인한 뒤 고정을 풀고 elements(out의 allocator로 만든 목록)를
+    // out으로 옮긴다(out의 옛 버퍼는 고정 밖에서 반환한다). 실패하면 out은 그대로다.
+    Result<void> PublishReferences(Array<ObjectHandle>& elements) noexcept;
+
     // 성공한 쓰기·삭제의 옛 값(value)을 Output()으로 옮긴다. 고정을 푼 뒤에 부른다. Output()이
     // 없으면 아무것도 하지 않는다.
     void PublishOutput(FieldValue& value) noexcept;
@@ -475,6 +508,8 @@ private:
     // Detach의 출력 상자·Attach의 입력 상자와 Attach의 출력 자리다.
     DetachedValue* box_ = nullptr;
     PreparedAttach* attach_ = nullptr;
+    // 강한 참조를 담은 struct 필드의 자리를 받을 출력이다(있으면 Detach가 상자 없이 자리만 찾는다).
+    void** place_ = nullptr;
     // Attach가 상자 값 트리의 검증 hook을 부르는지다(PathPrepareAttach의 validateHooks).
     bool validateHooks_ = true;
     // PathPrepareReference의 출력 자리다(리플렉션 B9i3c2).
@@ -494,6 +529,8 @@ private:
     const FieldValue* input_;
     FieldValue* output_;
     Array<FieldValue>* keys_ = nullptr;
+    // ReadReferences의 out이다(그 밖의 연산은 nullptr).
+    Array<ObjectHandle>* references_ = nullptr;
     // QueryInstanced의 출력 lease다(리플렉션 B9j).
     TypeLease* instancedOut_ = nullptr;
     PropertyPathFailure* failure_;

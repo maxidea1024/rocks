@@ -5,8 +5,10 @@
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Result.h>
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/VolumetricCloud.h>
+#include <Renderer/VolumetricCloudMedium.h>
 
 // 볼륨 구름 그림자 맵의 CPU 몫이다(Docs/Design/Renderer 44.5d절 VC4 — UE
 // VolumetricCloudRendering.cpp:1779–1895·2030–2221, VolumetricCloud.usf MainPS·MainShadowFilterCS·
@@ -163,6 +165,16 @@ ROCKS_RENDERER_API VolumetricCloudShadowTexel EvaluateVolumetricCloudShadowTexel
     const VolumetricCloudLayer& layer, const VolumetricCloudShadowMap& map,
     const IntVec2& tracingTexel, VolumetricCloudShadowExtinction extinction,
     const void* context) noexcept;
+
+// 추적 맵의 가로줄 하나를 매질로 만든다(위 함수와 같은 식, 소멸은 RGB의 평균). out의 길이가 줄의
+// 너비이고 out[x]가 texel (x, row)다. 매질은 texel을 가리지 않고 점을 모아 읽는다. 구름 그림자 맵과
+// sky AO 맵이 함께 쓴다. 매질이 실패하면 그 오류이고 out은 쓰지 않은 texel이 남는다.
+//
+// 예(하늘 굽기 — 줄마다): TraceVolumetricCloudShadowRow(layer, map, y, medium,
+//                             Span<VolumetricCloudShadowTexel>(texels + y * width, width));
+ROCKS_RENDERER_API Result<void> TraceVolumetricCloudShadowRow(
+    const VolumetricCloudLayer& layer, const VolumetricCloudShadowMap& map, int32 row,
+    VolumetricCloudMedium& medium, Span<VolumetricCloudShadowTexel> out) noexcept;
 
 // 공간 필터 한 단계의 출력 크기(floor(입력 ÷ 2) — UE :2033)다.
 ROCKS_RENDERER_API IntVec2 VolumetricCloudShadowFilteredSize(const IntVec2& size) noexcept;

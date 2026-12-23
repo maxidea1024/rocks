@@ -1,4 +1,5 @@
 using Rocks.Build;
+using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
 // Metal graphics backend (macOS on Apple silicon, Docs/Design/MacPlatform.ko.md MD7; iOS, Docs/Design/IosPlatform.ko.md section 7).
@@ -8,6 +9,9 @@ using Rocks.Build.Rules;
 public sealed class MetalGraphics : EngineModuleRules
 {
     protected override string ModuleName => "MetalGraphics";
+
+    // Dedicated servers create no graphics device (Docs/Design/BuildTargets section 3.7).
+    protected override ModuleType ModuleType => ModuleType.ClientOnly;
 
     // Unity build: Objective-C++ sources never join a unity batch; the platform-neutral entry point does.
     protected override UnityMode Unity => UnityMode.On;
@@ -26,6 +30,7 @@ public sealed class MetalGraphics : EngineModuleRules
         return new()
         {
             Name = ModuleName,
+            Type = ModuleType,
             ModuleDirectory = ModuleDirectory,
             Unity = UnityFor(context),
             UnityExclude = UnityExclude(context),

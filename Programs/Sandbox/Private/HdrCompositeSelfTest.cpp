@@ -135,11 +135,12 @@ void ApplyColorVision(const Case& entry, double (&color)[3]) noexcept {
     }
 }
 
-// 판 하나의 SDR 신호다.
+// 판 하나의 SDR 신호다. 부호화한 값끼리 섞는다.
 void ExpectedSdr(const Case& entry, const double (&scene)[3], const double (&ui)[3], double alpha,
                  double (&out)[3]) noexcept {
     for (uint32 channel = 0; channel < 3; ++channel) {
-        out[channel] = math::Clamp(scene[channel], 0.0, 1.0) * (1.0 - alpha) + ui[channel] * alpha;
+        const double behind = EncodeSrgb(math::Clamp(scene[channel], 0.0, 1.0));
+        out[channel] = DecodeSrgb(behind * (1.0 - alpha) + EncodeSrgb(ui[channel]) * alpha);
     }
 
     ApplyColorVision(entry, out);
@@ -312,8 +313,9 @@ bool BuildLayers(Image& scene, Image& layer) noexcept {
             const double alpha = Alphas[y % AlphaCount];
             for (uint32 channel = 0; channel < 3; ++channel) {
                 scene.Set(x, y, channel, static_cast<float>(SceneColors[x][channel]));
-                layer.Set(x, y, channel,
-                          static_cast<float>(UiColors[y / AlphaCount][channel] * alpha));
+                layer.Set(
+                    x, y, channel,
+                    static_cast<float>(EncodeSrgb(UiColors[y / AlphaCount][channel]) * alpha));
             }
 
             scene.Set(x, y, 3, 1.0f);

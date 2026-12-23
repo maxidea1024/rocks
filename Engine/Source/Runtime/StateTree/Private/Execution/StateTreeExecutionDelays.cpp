@@ -51,7 +51,7 @@ bool StateTreeExecutionCore::HasExpiredTransition(uint32 stateId) const noexcept
 
 bool StateTreeExecutionCore::RequestExpiredTransition(const StateTreeActiveState& source,
                                                       StateTreeIndex16 transitionIndex) noexcept {
-    const StateTreeCompactTransition& transition = templ_.Transitions()[transitionIndex.value];
+    const StateTreeCompactTransition& transition = templ_->Transitions()[transitionIndex.value];
     for (usize index = 0; index < data_.delayedTransitions_.Size(); ++index) {
         const StateTreeDelayedTransition& delayed = data_.delayedTransitions_[index];
         if (!delayed.expired || delayed.stateId != source.id ||
@@ -65,7 +65,7 @@ bool StateTreeExecutionCore::RequestExpiredTransition(const StateTreeActiveState
         if (RequestTransition(source.id, transition.state, transition.priority, transition.fallback,
                               transition.changeTypeTargetStateRule, event)) {
             if (event.Get() != nullptr && transition.consumeEventOnSelect) {
-                static_cast<void>(data_.events_.Consume(event));
+                static_cast<void>(data_.Root().events_.Consume(event));
             }
 
             return true;
@@ -86,7 +86,7 @@ bool StateTreeExecutionCore::DelayTransition(const StateTreeActiveState& source,
         }
     }
 
-    const StateTreeCompactTransition& transition = templ_.Transitions()[transitionIndex.value];
+    const StateTreeCompactTransition& transition = templ_->Transitions()[transitionIndex.value];
     const float seconds = transition.delay.Draw(state_.random);
     if (seconds <= 0.0f) {
         return false;
@@ -97,7 +97,7 @@ bool StateTreeExecutionCore::DelayTransition(const StateTreeActiveState& source,
     if (!added) {
         Log::Error(LogStateTree,
                    "State Tree ({Asset}) delayed transition from '{State}' can't be stored: {Code}",
-                   templ_.AssetName(), StateNameOf(source.state), ErrorCodeName(added.Error()));
+                   templ_->AssetName(), StateNameOf(source.state), ErrorCodeName(added.Error()));
         return true;
     }
 

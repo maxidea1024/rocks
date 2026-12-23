@@ -253,7 +253,8 @@ TEST(SoundGraphEdit_RefreshPatchNodes) {
     REQUIRE(env.ready);
     SoundGraphPatchSources patches(env.allocator);
     SoundDocument patch(env);
-    const Guid x = patch.AddInput("Sound.Input.Float", "X", 1.0f);
+    // 기본값이 0이면 사본에 기본값을 적지 않는다(값의 사본은 SoundGraphSchemaEdit_PatchDefaults).
+    const Guid x = patch.AddInput("Sound.Input.Float", "X", 0.0f);
     const Guid y = patch.Add("Sound.ValueOutput.Float", OutputRecord(env, "Y"));
     patch.Connect(x, "Value", y, "Value");
     AddPatch(patches, EditPatchId, patch);

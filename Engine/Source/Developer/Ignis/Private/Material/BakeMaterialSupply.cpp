@@ -69,8 +69,9 @@ bool BakeMaterialSupply::ValidTriangle(uint32 triangle) const noexcept {
 Result<void> BakeMaterialSupply::SetPlace(const BakeSupplyPlace& place) noexcept {
     state_.place = BakeSupplyPlace{};
     const bool instanceSpace = state_.space == BakeSupplySpace::Instance;
-    if (place.quads.IsEmpty() == place.vertices.IsEmpty() || state_.view->gridSide == 0 ||
-        (instanceSpace && !ValidMesh())) {
+    const uint32 kinds = (place.quads.IsEmpty() ? 0u : 1u) + (place.vertices.IsEmpty() ? 0u : 1u) +
+                         (place.points.IsEmpty() ? 0u : 1u);
+    if (kinds != 1 || state_.view->gridSide == 0 || (instanceSpace && !ValidMesh())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -86,6 +87,16 @@ Result<void> BakeMaterialSupply::SetPlace(const BakeSupplyPlace& place) noexcept
             const bool even = quad.texelX % BakeMaterialQuadLanes == 0 &&
                               quad.texelY % BakeMaterialQuadLanes == 0;
             if (!even || !ValidTriangle(quad.triangle)) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+    } else if (!place.points.IsEmpty()) {
+        if (!instanceSpace || place.points.Size() > BakeMaterialLanes) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        for (const BakeSupplyPoint& point : place.points) {
+            if (!ValidTriangle(point.triangle)) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
         }
@@ -105,13 +116,24 @@ Result<void> BakeMaterialSupply::SetPlace(const BakeSupplyPlace& place) noexcept
     return Result<void>::Success();
 }
 
+bool BakeMaterialSupply::IsPlaced(const BakeMaterialBatch& batch) const noexcept {
+    switch (batch.kind) {
+    case BakeMaterialBatchKind::Grid:
+        return !state_.place.quads.IsEmpty();
+    case BakeMaterialBatchKind::Vertex:
+        return state_.place.vertices.Size() >= batch.laneCount;
+    case BakeMaterialBatchKind::Point:
+        return state_.place.points.Size() >= batch.laneCount;
+    }
+
+    return false;
+}
+
 Result<void> BakeMaterialSupply::Extern(const material::IrValue& value,
                                         Span<const BakeMaterialSlot> arguments,
                                         const BakeMaterialBatch& batch,
                                         BakeMaterialSlot out) noexcept {
-    const bool grid = batch.kind == BakeMaterialBatchKind::Grid;
-    const bool placed =
-        grid ? !state_.place.quads.IsEmpty() : state_.place.vertices.Size() >= batch.laneCount;
+    const bool placed = IsPlaced(batch);
     const uint64 index = value.immediate[0];
     if (!placed || batch.laneCount == 0 || batch.laneCount > BakeMaterialLanes ||
         index >= table_.Size()) {
@@ -145,6 +167,8 @@ Result<void> BakeMaterialSupply::Extern(const material::IrValue& value,
         return FillView(state_, rule.field, value, batch, out);
     case BakeContextSource::Evaluator:
     case BakeContextSource::Unsupported:
+    case BakeContextSource::Cloud:
+    case BakeContextSource::Sky:
         break;
     }
 
@@ -158,33 +182,7 @@ Span<const float> BakeMaterialSupply::Constants() const noexcept {
 
 Result<void> BakeMaterialSupply::Collection(const material::IrValue& value,
                                             BakeMaterialSlot out) noexcept {
-    if (out.width != EvalWidth(value.type)) {
-        return Result<void>::Failure(ErrorCode::TypeMismatch);
-    }
-
-    const Guid asset{value.immediate[0], value.immediate[1]};
-    const uint64 index = value.immediate[2];
-    for (const BakeMaterialCollection& collection : values_.collections) {
-        if (!(collection.asset == asset)) {
-            continue;
-        }
-
-        if (index >= collection.vectorCount) {
-            break;
-        }
-
-        const Vec4& vector =
-            values_.collectionVectors[collection.firstVector + static_cast<usize>(index)];
-        const float components[] = {vector.x, vector.y, vector.z, vector.w};
-        uint32* words = out.Lane(0);
-        for (uint32 component = 0; component < value.type.components; ++component) {
-            words[component] = EvalBits(components[component]);
-        }
-
-        return Result<void>::Success();
-    }
-
-    return Result<void>::Failure(ErrorCode::InvalidArgument);
+    return FillCollection(values_, value, out);
 }
 
 } // namespace rocks::bake_material

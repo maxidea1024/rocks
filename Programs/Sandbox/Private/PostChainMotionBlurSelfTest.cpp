@@ -76,6 +76,8 @@ struct Context {
     const render::RenderView& view;
     const Case& entry;
     Images& images;
+    // 그래프 실행이 자원 지도를 읽으므로 실행이 끝날 때까지 여기 둔다.
+    render::PostChainShaders chain{};
 };
 
 IntVec2 ColorSize(const Case& entry) noexcept {
@@ -173,7 +175,7 @@ bool AddPasses(void* user, render::RenderGraph& graph, render::PipelineCache& ca
         return false;
     }
 
-    render::PostChainShaders post;
+    render::PostChainShaders& post = context.chain;
     if (!render::OpenPostChain(context.allocator, context.set, cache, post)) {
         return false;
     }

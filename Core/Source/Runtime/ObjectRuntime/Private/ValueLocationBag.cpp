@@ -13,7 +13,7 @@
 #include <Object/ValueCopy.h>
 #include <Platform/Fatal.h>
 
-// 묶음 root의 첫 경로 단계 풀기다(Docs/Design/StateTree 8.2절).
+// 묶음 멤버를 고르는 경로 단계 풀기다(Docs/Design/StateTree 8.2절).
 namespace rocks {
 
 namespace {

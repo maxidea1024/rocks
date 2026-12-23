@@ -39,13 +39,13 @@ void PixelTexCoord(const bake_material::BakeMaterialEvalContext& context,
     }
 }
 
-// PixelNormal이다(평가기가 대표 노멀 단계에서 채운 칸).
-void PixelNormal(const bake_material::BakeMaterialEvalContext& context,
-                 bake_material::BakeMaterialSlot out) noexcept {
-    const bake_material::BakeMaterialSlot& normal = context.stage->pixelNormal;
+// 평가기가 대표 노멀 단계에서 채운 칸(PixelNormal·ReflectionVector)을 옮긴다.
+void CopySlot(const bake_material::BakeMaterialEvalContext& context,
+              const bake_material::BakeMaterialSlot& slot,
+              bake_material::BakeMaterialSlot out) noexcept {
     const uint32 lanes = context.Lanes(out);
     for (uint32 lane = 0; lane < lanes; ++lane) {
-        const uint32* source = normal.Lane(lane);
+        const uint32* source = slot.Lane(lane);
         uint32* result = out.Lane(lane);
         for (uint32 word = 0; word < out.width; ++word) {
             result[word] = source[word];
@@ -76,12 +76,12 @@ Result<void> OpExtern(const BakeMaterialEvalContext& context, const material::Ir
     // 평가기가 채우는 문맥 값이다(14.9.2절 IG4a2b — 픽셀 단계만).
     const BakeMaterialStageState* stage = context.stage;
     if (stage != nullptr && !stage->vertexStage) {
-        if (index == stage->pixelNormalContext) {
-            if (stage->pixelNormal.words == nullptr) {
+        if (const BakeMaterialSlot* slot = stage->EvaluatorSlot(index)) {
+            if (slot->words == nullptr) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
-            bake_material_extern::PixelNormal(context, out);
+            bake_material_extern::CopySlot(context, *slot, out);
             return Result<void>::Success();
         }
 

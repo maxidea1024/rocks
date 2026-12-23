@@ -59,6 +59,8 @@ struct GatherPixel {
     rocks::uint32 densityChanges = 0;
     // 표본 자리가 texel 경계에 걸리는 등 장치의 반올림이 다른 표본을 고를 수 있는 픽셀이다.
     bool ambiguous = false;
+    // 약한 흐림에서 모서리 배율 LUT의 표본 오차가 색을 움직일 수 있는 몫이다(진단).
+    double uncertainty = 0.0;
 };
 
 GatherPixel GatherReference(const GatherSource& source, rocks::IntVec2 pixel) noexcept;

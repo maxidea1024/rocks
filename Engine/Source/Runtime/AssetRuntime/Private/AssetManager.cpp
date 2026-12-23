@@ -16,10 +16,10 @@ namespace rocks {
 AssetManager::Impl::Impl(AssetManager& owner, const AssetManagerConfig& config) noexcept
     : owner(owner), config(config), allocator(*config.loader.allocator),
       loaderConfig(config.loader), redirects(allocator), variantSources(allocator),
-      discardedAssets(allocator), discardedUnitEnds(allocator), tickets(allocator),
-      deferred(allocator), scopes(allocator), primaries(allocator), packages(allocator),
-      entryPackage(allocator), packageOf(allocator), units(allocator), edges(allocator),
-      edgeNodeOf(allocator), edgeNodes(allocator), freeEdgeNodes(allocator),
+      discardedAssets(allocator), discardedUnitEnds(allocator), replaceableWaits(allocator),
+      tickets(allocator), deferred(allocator), scopes(allocator), primaries(allocator),
+      packages(allocator), entryPackage(allocator), packageOf(allocator), units(allocator),
+      edges(allocator), edgeNodeOf(allocator), edgeNodes(allocator), freeEdgeNodes(allocator),
       emptiedEdgeNodes(allocator), published(allocator), changes(allocator), workStack(allocator),
       mergeSet(allocator), cycleOwners(allocator), cycleTargets(allocator),
       scratchAssets(allocator), scratchSlots(allocator), deliver(allocator) {
@@ -360,22 +360,65 @@ Result<void> AssetManager::OnReady(LoadTicket& ticket, TaskLane lane,
     return Result<void>::Success();
 }
 
-Result<AssetLease> AssetManager::LoadBlocking(const AssetRequest& request, const char* site,
-                                              AssetDiagnostic* failure) noexcept {
-    if (impl_ == nullptr) {
-        return Result<AssetLease>::Failure(ErrorCode::InvalidArgument);
+Result<void> AssetManager::SetPriority(const LoadTicket& ticket, LoadPriority priority) noexcept {
+    if (impl_ == nullptr || static_cast<uint32>(priority) >= LoadPriorityCount) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     Impl& impl = *impl_;
     if (!impl.OnOwnerThread()) {
-        return Result<AssetLease>::Failure(ErrorCode::WrongThread);
+        return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.shutDown) {
+        return Result<void>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (ticket.manager_ != this ||
+        !impl.ValidSlot(ticket.slot_, ticket.generation_, ManagerSlotKind::Ticket)) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    ManagerTicket& record = impl.tickets[impl.Slot(ticket.slot_).record];
+    if (record.done) {
+        return Result<void>::Success();
+    }
+
+    // 준비 중이면 아직 로더 요청이 없다. 준비 순서를 바꾸고, 준비가 끝나 요청할 때 이 값을 쓴다.
+    auto changed = record.preparing ? impl.preparer->SetPriority(record.prepareHandle, priority)
+                                    : impl.loader->SetPriority(record.loaderHandle, priority);
+    if (changed) {
+        record.priority = priority;
+    }
+
+    return changed;
+}
+
+Result<void> AssetManager::CheckBlocking() const noexcept {
+    if (impl_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Result<void>::Failure(ErrorCode::WrongThread);
     }
 
     const AssetLoaderConfig& loader = config_.loader;
     if (impl.inCallback || (loader.inFrame != nullptr && loader.inFrame(loader.inFrameContext))) {
-        return Result<AssetLease>::Failure(ErrorCode::WrongContext);
+        return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
+    return impl.shutDown ? Result<void>::Failure(ErrorCode::ShuttingDown) : Result<void>::Success();
+}
+
+Result<AssetLease> AssetManager::LoadBlocking(const AssetRequest& request, const char* site,
+                                              AssetDiagnostic* failure) noexcept {
+    if (auto allowed = CheckBlocking(); !allowed) {
+        return Result<AssetLease>::Failure(allowed.Error());
+    }
+
+    Impl& impl = *impl_;
     if (const ErrorCode error = CheckRequest(request, impl); error != ErrorCode::None) {
         return Result<AssetLease>::Failure(error);
     }
@@ -607,6 +650,7 @@ Result<AssetManagerPumpResult> AssetManager::Pump(const AssetManagerPumpBudget& 
 
     result.callbacks = impl.DeliverCallbacks();
     result.callbacks += impl.DeliverPrimary();
+    result.callbacks += impl.DeliverReplaceable();
     result.deferredCommands = impl.RunDeferred();
     if (!prepared) {
         return Result<AssetManagerPumpResult>::Failure(prepared.Error());
@@ -801,6 +845,7 @@ Result<void> AssetManager::Shutdown() noexcept {
     // 한다. 모든 티켓·lease·보류 명령을 회수하고 아직 부르지 않은 callback·fail에 ShuttingDown을 한
     // 번 전달한다(11.7절 12). 그 뒤 해제 큐를 비운다(이미 소멸한 handle의 슬롯).
     impl.shutDown = true;
+    impl.replaceableWaits.Clear();
     impl.RevokeScope(ManagerNoIndex, ErrorCode::ShuttingDown);
     (void)impl.DeliverCallbacks();
     (void)impl.DeliverPrimary();
@@ -1047,6 +1092,60 @@ Result<void> AssetManager::AppendLoadedHardDependencies(const AssetLease& lease,
     }
 
     return Result<void>::Success();
+}
+
+Result<bool> AssetManager::IsReplaceable(AssetId asset) const noexcept {
+    if (impl_ == nullptr) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Result<bool>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.shutDown) {
+        return Result<bool>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    impl.RequireEntryTableInSync();
+    return Result<bool>::Success(impl.IsFreshOnRequest(impl.redirects.Resolve(asset)));
+}
+
+Result<bool> AssetManager::IsReplacementPending(AssetId asset) const noexcept {
+    if (impl_ == nullptr) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Result<bool>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.shutDown) {
+        return Result<bool>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    return Result<bool>::Success(impl.IsReplacementPending(impl.redirects.Resolve(asset)));
+}
+
+Result<void> AssetManager::NotifyWhenReplaceable(AssetId asset,
+                                                 AssetReplaceableCallback&& callback) noexcept {
+    if (impl_ == nullptr || asset.IsNull() || !callback) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.shutDown) {
+        return Result<void>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    return impl.replaceableWaits.TryPushBack(
+        ManagerReplaceableWait{impl.redirects.Resolve(asset), Move(callback)});
 }
 
 Result<AssetDiscardObserverId> AssetManager::AddDiscardObserver(AssetDiscardObserver observer,

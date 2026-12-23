@@ -145,11 +145,20 @@ uint32 PlumeScriptTranslator::ReadParameter(Name name, PlumeTypeId type, uint32 
         return MakeValue(type, Span<const PlumeIrValue>(&index, 1));
     }
 
-    // 6. 남김 mask(쓰지 않았으면 참).
+    // 보간 생성 link 자리(Spawn 문맥의 Interpolation.* — 08.18.3절).
+    if (PlumeLinkSlot slot = PlumeLinkSlot::SpawnInterp; LinkSlotNamed(text, slot)) {
+        return LinkSlotRead(slot, type, node, pin);
+    }
+
+    // 6. 남김 mask(쓰지 않았으면 참, Update link 문맥은 생성 쪽 마스크 자리).
     if (name == dataInstanceAlive_) {
         if (type != PlumeTypes::Bool) {
             ReportName(PlumeCompileMessageCode::TypeMismatch, node, pin, name);
             return ErrorValue();
+        }
+
+        if (request_.spawnLink == PlumeSpawnLink::Update) {
+            return LinkSlotValue(PlumeLinkSlot::SpawnAlive);
         }
 
         const PlumeIrValue alive = builder_.ConstantBool(true);
@@ -642,7 +651,10 @@ uint32 PlumeScriptTranslator::SpawnIdentity(Name name, StringView text, PlumeTyp
 uint32 PlumeScriptTranslator::AttributeInput(const FrontAttribute& attribute) noexcept {
     // clearEachFrame 구조체(SpawnInfo)는 입력을 읽지 않고 성분마다 0이다 — 갱신 읽기·Initial·
     // Previous·쓰지 않은 커밋의 통과 값 모두(06.12.23절 PUD124, UE NiagaraClearEachFrame).
-    if (PlumeTypeRegistry::ClearsEachFrame(attribute.type)) {
+    // Update link 문맥은 입력을 읽는다(link가 생성 끝 값으로 바꾼다 — UE MapUpdate.Particles 복사,
+    // 08.18.2절).
+    if (PlumeTypeRegistry::ClearsEachFrame(attribute.type) &&
+        request_.spawnLink != PlumeSpawnLink::Update) {
         return ZeroValue(PlumePinTypeRef{attribute.type, false}, Guid{}, Name());
     }
 
@@ -1182,6 +1194,12 @@ bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
     if (LatestWrite(head, dataInstanceAlive_, alive) && !values_[alive].IsError()) {
         // 쓰기가 bool만 받는다(WriteParameter) — 성분은 bool 하나다.
         mask = Components(alive)[0];
+    } else if (request_.spawnLink == PlumeSpawnLink::Update) {
+        // 쓰지 않았으면 처음 값 = 생성 쪽 마스크 자리다(UE MapUpdate.DataInstance 옮기기).
+        const uint32 initial = LinkSlotValue(PlumeLinkSlot::SpawnAlive);
+        if (!values_[initial].IsError()) {
+            mask = Components(initial)[0];
+        }
     }
 
     builder_.AcquireIndex(0, mask);

@@ -160,13 +160,16 @@ void RecombineAccumulatePair(inout RecombineGather gathered, float2 center, floa
     RecombineAccumulate(gathered, second, secondWeight, saturate(largest - abs(second.coc)));
 }
 
+// 층이 전체 해상도이면 이웃 자리가 texel 경계와 겹친다. 어느 texel을 읽을지 반올림에 맡기지 않게 조금 뗀다.
+static const float RecombineLayerNudge = 1.0 / 64.0;
+
 // 전체 해상도 표본은 jitter를 타므로 시간 안정된 half 약한 흐림 층의 범위로 누른다.
 void RecombineClamp(inout RecombineGather gathered, float2 layerPosition, float centerCoc) {
     const float2 layerSize = DepthOfFieldRecombineRoot.recombineLayer.xy;
     float4 lowest = 0.0;
     float4 highest = 0.0;
     [unroll] for (uint corner = 0; corner < 4; ++corner) {
-        const float2 position = layerPosition + float2(DepthOfFieldSquare(corner)) - 0.5;
+        const float2 position = layerPosition + float2(DepthOfFieldSquare(corner)) - 0.5 + RecombineLayerNudge;
         const int2 texel = int2(clamp(floor(position), 0.0, layerSize - 1.0));
         const float4 stable = dofRecombineSlight.Load(int3(texel, 0));
         lowest = corner == 0 ? stable : min(lowest, stable);

@@ -25,6 +25,7 @@
 #include <LocalizationTools/TextStatusCommandlet.h>
 #include <LocalizationTools/TextSyncCommandlet.h>
 #include <ModuleLoader/ModuleLoader.h>
+#include <NetCommandlets/NetQueryCommandlet.h>
 #include <NetCommandlets/NetReportCommandlet.h>
 #include <NodeGraphTools/GraphCommandlets.h>
 #include <Platform/File.h>
@@ -35,9 +36,10 @@
 #include <TextureTools/TextureImport.h>
 #include <TraceAnalysis/TraceReport.h>
 #include <UiAssetTools/UiValidateCommandlet.h>
+#include <UiInventorySampleTools/InventorySampleContentCommandlet.h>
 #include <UiSampleContent/UiSampleContentCommandlet.h>
-#include <GltfImporter/GltfMeshImporter.h>
-#include <UsdImporter/UsdMeshImporter.h>
+#include <GltfImporter/GltfImporterSet.h>
+#include <UsdImporter/UsdImporterSet.h>
 #include <UnrealExchange/ExchangeCommand.h>
 #include <UnrealExchange/ExchangeServiceKind.h>
 #include <UnrealExchange/UnrealExchangeImporterSet.h>
@@ -57,10 +59,8 @@ constexpr StringView UnrealExchangeModuleName = "UnrealExchange";
 // 타입이 UnrealExchange 모듈에 있어 그 모듈이 시작했을 때만 건다.
 struct HostImporters {
     ProductImporterSet product;
-    GltfMeshImporter gltf;
-    UsdMeshImporter usd;
-    GltfMeshImporter gltfSkin{true};
-    UsdMeshImporter usdSkin{true};
+    GltfImporterSet gltf;
+    UsdImporterSet usd;
     UnrealExchangeImporterSet unrealImporters;
     bool unrealExchange = false;
 };
@@ -76,17 +76,12 @@ Result<void> RegisterHostImporters(void* state, AssetImporterTable& table,
         return product;
     }
 
-    AssetImporter* meshes[] = {&importers.gltf, &importers.usd, &importers.gltfSkin,
-                               &importers.usdSkin};
-    for (AssetImporter* mesh : meshes) {
-        auto token = table.Register(*mesh);
-        if (!token) {
-            return Result<void>::Failure(token.Error());
-        }
+    if (auto gltf = RegisterGltfImporters(&importers.gltf, table, tokens); !gltf) {
+        return gltf;
+    }
 
-        if (auto added = tokens.TryPushBack(Move(token.Value())); !added) {
-            return added;
-        }
+    if (auto usd = RegisterUsdImporters(&importers.usd, table, tokens); !usd) {
+        return usd;
     }
 
     return importers.unrealExchange
@@ -392,6 +387,12 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
         return 1;
     }
     registered = registry.Register(
+        {"net-query", "Ask a game server for its status, or find servers on the LAN (--lan).",
+         &net::RunNetQueryCommand, nullptr});
+    if (!registered) {
+        return 1;
+    }
+    registered = registry.Register(
         {"log", "Log file tools: keygen, decode, seal. Never commit or cook the private key.",
          &RunLogCommand, &allocator});
     if (!registered) {
@@ -452,6 +453,13 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     registered =
         registry.Register({"ui-sample-content", "Write the Sandbox HUD widget asset and save it.",
                            &RunUiSampleContentCommand, &assetContext});
+    if (!registered) {
+        return 1;
+    }
+
+    registered = registry.Register({inventory_sample::InventoryContentCommandName,
+                                    "Write the inventory sample screen assets and save them.",
+                                    &inventory_sample::RunInventoryContentCommand, &assetContext});
     if (!registered) {
         return 1;
     }

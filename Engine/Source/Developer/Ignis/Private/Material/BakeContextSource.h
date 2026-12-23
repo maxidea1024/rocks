@@ -21,7 +21,11 @@ enum class BakeContextSource : uint8 {
     // 평가기가 채운다(공급에 오면 계약 위반).
     Evaluator = 6,
     // 굽기가 값을 내지 못한다(훑기가 막는다 — 공급에 오면 계약 위반).
-    Unsupported = 7
+    Unsupported = 7,
+    // 구름 표본점·관측 위치 값이다(BakeCloudSupply — 14.13.4절).
+    Cloud = 8,
+    // sky light를 카메라로 본 값과 대기 값이다(BakeSkySupply — 14.14.4절).
+    Sky = 9
 };
 
 } // namespace rocks::bake_material

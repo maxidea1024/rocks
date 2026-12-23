@@ -2,6 +2,8 @@
 #include "StateTreeEventTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <StateTree/StateTreeCompactParameters.generated.h>
+#include <StateTree/StateTreeCompactParameters.h>
 #include <StateTree/StateTreeCompactState.h>
 #include <StateTree/StateTreeCompactTransition.h>
 #include <StateTree/StateTreePropertyCopy.h>
@@ -471,6 +473,35 @@ TEST(StateTreeEvents_CompileAccess) {
     REQUIRE(!built);
     CHECK(built.Error() == ErrorCode::Unsupported);
     CHECK(logs.Count(LogLevel::Error, ReferenceInParametersTemplate) == 1);
+}
+
+// 묶음이 든 struct는 InstancedStruct에 담기지 않으므로 event의 payload가 될 수 없다. 그 안을
+// 가리키면 컴파일 오류다.
+TEST(StateTreeEvents_CompileRejectsBagPayload) {
+    SourceTree tree;
+    REQUIRE(tree.ready);
+    ExecScene& exec = tree.exec;
+    const Guid payload = GeneratedType<StateTreeCompactParameters>::Id();
+    exec.Get<StateTreeState>(tree.pState)->requiredEventToEnter.payloadType = payload;
+    PropertyBag bag;
+    REQUIRE(state_tree_parameter_test::MakeValueBag(exec, 1, bag));
+    const PropertyRefData values;
+    const Guid reference = AddRefTask(exec, tree.pState, "Ref", values);
+    const StateTreeBindingSegment from[] = {
+        PayloadSegment(exec, payload),
+        state_tree_binding_test::Segment(
+            state_tree_binding_test::FieldOf(exec.scene, payload, "parameters"),
+            StateTreeBindingNoIndex, bag.StructType().Id()),
+        BagValue()};
+    const StateTreeBindingSegment to[] = {FieldSegment<PropertyRefData>(exec, "count")};
+    REQUIRE(reference != Guid{});
+    REQUIRE(BindPath(exec, StateTreeEventSourceId(tree.state), Segments(from), reference,
+                     Segments(to)));
+    TreeLogs logs(LogLevel::Warning);
+    LogInstallScope installed(logs.logs);
+    CHECK(!exec.scene.Build(exec.tree));
+    CHECK(logs.CountContaining(LogLevel::Error, "payload.parameters.Value: StaticTypeMismatch") ==
+          1);
 }
 
 // 같은 에셋을 다시 빌드하면 event 소스의 복사도 같은 순서와 같은 자리다.

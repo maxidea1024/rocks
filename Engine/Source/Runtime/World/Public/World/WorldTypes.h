@@ -36,6 +36,10 @@ inline uint32 RemapRegenerationHandle(ObjectHandle& handle, ActorRegenerationRem
     return 1;
 }
 
+// 스크립트 재생성을 준비하는 listener다(World::AddRegenerationPrepareListener). World 장부 밖에 쥔
+// World 객체를 놓고, 놓은 것이 있으면 참을 돌려준다.
+using RegenerationPrepareListener = bool (*)(void* owner, World& world) noexcept;
+
 // 재생성 handle 옮기기의 World 장부 밖 객체 listener다(World::AddRegenerationHandleListener —
 // ScriptRuntime 31장 32.65절 c5d2-D3). owner는 등록할 때 준 값, remap·user는 옮김 표다. 자기가
 // 가진 handle마다 RemapRegenerationHandle을 부르고 바꾼 수를 돌려준다.
@@ -289,6 +293,13 @@ enum class EngineStage : uint8 {
     // World::AdoptLevel을 받는다(다른 hook 안은 Busy). 문맥 phase는 PreRender이고 pause 중에도
     // 돈다.
     LevelStreaming,
+    // 네트워크 수신 자리다(Docs/Design/EngineRuntime 44.2절 — UE는 World Tick 시작의 TickDispatch).
+    // 시계 진행 뒤, ScriptInput 앞이라 여기서 복제로 만든 Actor는 같은 프레임 시작 처리에서
+    // OnStart를 받는다. 문맥 phase는 PrePhysics이고 pause 중에도 돈다.
+    NetReceive,
+    // 네트워크 송신 자리다(44.2절 — UE TickFlush). LevelStreaming 뒤, GC 조각 앞이다. 이 콜백은
+    // 게임 객체를 만들거나 파괴하지 않는다. 문맥 phase는 PreRender이고 pause 중에도 돈다.
+    NetSend,
     Count
 };
 
@@ -430,7 +441,12 @@ enum class LevelChange : uint8 {
     Adopted,
     // Level 파괴 요청의 첫 번째 때·Actor 파괴를 큐에 넣기 전이다(OnLevelRemoving과 같은 자리).
     Removing,
+    // 레벨 조명 자료를 다시 구웠다(World::SetLevelLightingData). Level은 그대로 있다.
+    LightingDataChanged,
 };
+
+// 스트리밍 셀이 아니라는 셀 번호다(LevelAdoptOptions::streamingCell, World::GetLevelStreamingCell).
+inline constexpr int32 NoStreamingCell = -1;
 
 // 레벨 편입 옵션이다(World::AdoptLevel — Docs/Design/LevelPackage/06-World.ko.md 6.6·6.8절).
 struct LevelAdoptOptions {
@@ -472,6 +488,10 @@ struct LevelAdoptOptions {
     // 값(IsAcceptableLevelTransform 위반)이나 main과 함께인 identity 아닌 값은
     // InvalidArgument다(T3). Level 레코드가 기억하고 World::GetLevelTransform으로 돌려준다.
     Transform levelTransform{};
+    // 월드 스트리밍 셀의 본문이면 levelAsset 안 그 셀의 번호다(Docs/Design/WorldStreaming 4.3.1절).
+    // Level 레코드가 기억하고 World::GetLevelStreamingCell로 돌려준다. 셀은 levelAsset이 있어야
+    // 하고 main·levelInstanceGuid·항등이 아닌 levelTransform과 함께 쓸 수 없다(InvalidArgument).
+    int32 streamingCell = NoStreamingCell;
 };
 
 // 레벨 편입 결과다(World::AdoptLevel — Docs/Design/EngineRuntime 29절).

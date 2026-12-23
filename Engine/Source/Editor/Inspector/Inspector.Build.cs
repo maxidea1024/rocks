@@ -24,6 +24,8 @@ public sealed class Inspector : EngineModuleRules
     // clipboard. World: the panel self-test spawns an actor in its level. InspectorGallery: the gallery page objects (section 29 ST6e2 - its own
     // world and type registry). LevelAssets: the game type self-test reads a level body back in memory (section 30.4 9 ST7e2). Gameplay: the
     // default WorldSettings layout narrows the Director Override class choices to GameDirector (section 41.6 2 - UE DetailCustomizations uses Engine).
+    // AssetRuntime, TargetProfiles and Projects: per-platform value rows and the platform names of their add menu, listed from the engine
+    // Config/TargetProfiles folder (section 29 ST6d8).
     protected override string[] PrivateDependencies =>
-        ["ModuleLoader", "Config", "EditorFramework", "EditorShellApi", "CoreTypeBindings", "PlatformWindow", "World", "ObjectSerialization", "ReflectionText", "InspectorGallery", "LevelAssets", "Gameplay"];
+        ["ModuleLoader", "Config", "EditorFramework", "EditorShellApi", "CoreTypeBindings", "PlatformWindow", "World", "ObjectSerialization", "ReflectionText", "InspectorGallery", "LevelAssets", "Gameplay", "AssetRuntime", "TargetProfiles", "Projects"];
 }

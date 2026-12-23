@@ -107,6 +107,8 @@ struct Context {
     Images& images;
     IntVec2 bloomSize;
     bool referencePass = false;
+    // 그래프 실행이 자원 지도를 읽으므로 실행이 끝날 때까지 여기 둔다.
+    render::PostChainShaders chain{};
 };
 
 // 밝기가 넓게 퍼진 장면이다. 사각형 밖은 읽으면 드러나는 값이다. 값은 모두 half로 정확하다.
@@ -248,7 +250,7 @@ bool AddPasses(void* user, render::RenderGraph& graph, render::PipelineCache& ca
                post_test::Captures& captures) noexcept {
     Context& context = *static_cast<Context*>(user);
     Images& images = context.images;
-    render::PostChainShaders post;
+    render::PostChainShaders& post = context.chain;
     render::PostChainInputs inputs;
     inputs.sceneColorExtent = Extent;
     inputs.viewRectMin = RectMin;

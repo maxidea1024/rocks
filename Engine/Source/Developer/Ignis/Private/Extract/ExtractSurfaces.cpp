@@ -1,5 +1,4 @@
 #include "../Material/BakeContextTable.h"
-#include "../Material/BakeMaterialConstantBlock.h"
 #include "../Material/BakeSupplyInstance.h"
 #include "../Material/BakeSupplyMesh.h"
 #include "../Surface/BakeSurfaceEvaluate.h"
@@ -106,7 +105,7 @@ public:
     }
 
     Result<void> Run() noexcept {
-        if (auto built = table_.Build(); !built) {
+        if (auto built = table_.Build(bake_material::BakeMaterialUse::Surface); !built) {
             return built;
         }
 
@@ -176,22 +175,13 @@ private:
             return FailCombo(combo);
         }
 
-        bake_material::BakeMaterialValues& values = *record.values;
-        const MaterialTranslationRecord& translation = TranslationOf(combo);
-        const material::IrModule& module = translation.translation.module;
-        bake_material::BakeMaterialConstantInputs inputs;
-        inputs.program = &values.program;
-        inputs.parameters = values.parameters.View();
-        inputs.textures = values.slotExtents.View();
-        inputs.sizedTextures = translation.scan.sizedTextures.View();
-        if (auto evaluated = bake_material::EvaluateBakeMaterialConstants(state_.allocator, inputs,
-                                                                          values.constants);
-            !evaluated) {
+        if (auto evaluated = EvaluateMaterialConstants(state_, record); !evaluated) {
             return evaluated.Error() == ErrorCode::OutOfMemory
                        ? Result<void>::Failure(evaluated.Error())
                        : FailCombo(combo);
         }
 
+        const material::IrModule& module = TranslationOf(combo).translation.module;
         auto plan = bake_surface::MakeBakeSurfacePlan(module, record.traits, record.lightBake,
                                                       record.space);
         if (!plan) {
@@ -200,19 +190,11 @@ private:
 
         work.plan = plan.Value();
         work.ready = true;
-        for (const bake_material::BakeScanTexture& texture : translation.scan.textures) {
-            const uint32 source = values.slotSources[texture.slot];
-            if (!texture.sampled || work.sources.Contains(source)) {
-                continue;
-            }
-
-            if (auto pushed = work.sources.TryPushBack(source); !pushed) {
-                return pushed;
-            }
+        if (auto listed = ListMaterialTextures(state_, record, work.sources); !listed) {
+            return listed;
         }
 
-        algo::Sort(work.sources.View());
-        return work.textures.TryResize(values.slotTextures.Size());
+        return work.textures.TryResize(record.values->slotTextures.Size());
     }
 
     // 조합마다 레벨 지문에 드는 요약을 만든다(14.9.10절 "머티리얼 요약").
@@ -252,6 +234,8 @@ private:
             surface.twoSided = plan.twoSided;
             surface.castShadowAsMasked = plan.castShadowAsMasked;
             surface.opacityClip = plan.opacityClip;
+            surface.diffuseBoost = plan.diffuseBoost;
+            surface.emissiveBoost = plan.emissiveBoost;
             if (plan.constant) {
                 if (auto filled = bake_surface::FillConstantBakeSurface(plan, surface.channels);
                     !filled) {
@@ -503,47 +487,13 @@ private:
 
     Result<void> BindTextures(uint32 combo) noexcept {
         ComboWork& work = combos_[combo];
-        const MaterialRecord& record = state_.materials[combo];
-        const Array<uint32>& slotSources = record.values->slotSources;
-        const Array<bake_material::BakeScanTexture>& textures = TranslationOf(combo).scan.textures;
-        // 같은 텍스처를 읽는 slot이 여럿이어도 진단은 텍스처마다 하나다.
-        const auto seenBefore = [&](usize at, uint32 source) noexcept {
-            for (usize index = 0; index < at; ++index) {
-                if (textures[index].sampled && slotSources[textures[index].slot] == source) {
-                    return true;
-                }
-            }
-
-            return false;
-        };
-        for (usize index = 0; index < textures.Size(); ++index) {
-            const bake_material::BakeScanTexture& texture = textures[index];
-            if (!texture.sampled) {
-                continue;
-            }
-
-            const uint32 source = slotSources[texture.slot];
-            work.textures[texture.slot] = textures_.Find(source);
-            const bake_texture::BakeTextureFailure& failure = textures_.Failure(source);
-            if (!failure.failed) {
-                continue;
-            }
-
-            work.ready = false;
-            if (seenBefore(index, source)) {
-                continue;
-            }
-
-            if (auto added = AddMaterialDiagnostic(
-                    state_, record, IgnisDiagnosticCode::MaterialTextureMissing,
-                    IgnisDiagnosticSeverity::Error,
-                    MaterialTextureFailureDetail(MaterialTextureCannotBuild, failure.cause),
-                    texture.node);
-                !added) {
-                return added;
-            }
+        auto bound =
+            BindMaterialTextures(state_, state_.materials[combo], textures_, work.textures.View());
+        if (!bound) {
+            return Result<void>::Failure(bound.Error());
         }
 
+        work.ready = work.ready && bound.Value();
         return Result<void>::Success();
     }
 
@@ -664,16 +614,7 @@ private:
         work.sampling = input.sampling;
         work.size = input.size;
         work.instance = input.instance;
-        work.mesh.indices = built.indices.View();
-        work.mesh.positions = built.positions.View();
-        work.mesh.normals = built.normals.View();
-        work.mesh.tangents = built.tangents.View();
-        work.mesh.binormalSigns = built.binormalSigns.View();
-        work.mesh.texCoordChannels = built.texCoordChannels;
-        work.mesh.texCoords = built.texCoords.View();
-        work.mesh.colors = built.colors.View();
-        work.mesh.lightmapChannel = input.lightmapChannel;
-
+        work.mesh = SupplyMeshOf(built, input.lightmapChannel);
         work.geometry.indices = built.indices.View();
         work.geometry.firstTriangle = input.firstTriangle;
         work.geometry.triangleCount = input.triangleCount;

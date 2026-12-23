@@ -35,6 +35,11 @@ void Check(bool condition, const char* what) noexcept {
 // sRGB로 부호화한 값의 오차다. LUT 텍스처는 8 bit 표본 가중이, ACES는 float 계산이 더해진다.
 constexpr double Tolerance = 0.003;
 constexpr double AcesTolerance = 0.006;
+// PQ 신호는 0 근처에서 기울기가 아주 커서 단정밀도 행렬 곱의 나머지도 신호로는 크게 벌어진다.
+// 나머지는 채널끼리 상쇄되고 남은 값이라 그 색에서 가장 밝은 채널에 비례한다(잰 값 1.2e-4배).
+// 이보다 작은 밝기 차이(nit)는 같은 값으로 본다.
+constexpr double AcesDarkToleranceNits = 0.05;
+constexpr double AcesDarkToleranceRatio = 2.0e-4;
 constexpr int32 FirstLutHeight = 16;
 constexpr int32 SecondLutHeight = 8;
 constexpr double LuminanceAP1[3] = {0.2722287168, 0.6740817658, 0.0536895174};
@@ -688,7 +693,9 @@ void CompareLut(const Reference& reference) noexcept {
     worst.Report(reference.aces || IsHdr(reference.setup) ? AcesTolerance : Tolerance,
                  "the lookup table matches the CPU reference");
     Check(opaque, "the lookup table alpha is one");
-    Check(brightest > 0.5, "the lookup table reaches bright colors");
+    // 톤 곡선이 있는 선형 출력은 1.0(100 nit)이 PQ 신호 0.508이다.
+    Check(brightest > (UsesPqValues(reference.setup) ? 0.45 : 0.5),
+          "the lookup table reaches bright colors");
 }
 
 // 출력이 고른 ACES 화면이다.
@@ -756,12 +763,21 @@ void CompareAces(const Setup& setup, const Images& images,
             for (int32 x = 0; x < side; ++x) {
                 const double signal[3] = {x / last, y / last, z / last};
                 const AcesColor nits = ExpectedAces(setup, tables, display, aces, signal);
+                const double peak = math::Max(nits.c[0], math::Max(nits.c[1], nits.c[2]));
+                const double dark = math::Max(AcesDarkToleranceNits, peak * AcesDarkToleranceRatio);
                 double result[3];
                 double expected[3];
                 for (uint32 channel = 0; channel < 3; ++channel) {
                     result[channel] = images.aces.At(x, z * side + y, channel);
-                    expected[channel] =
-                        IsHdr(setup) ? EncodePq(nits.c[channel]) : Encode(nits.c[channel] / 100.0);
+                    if (!IsHdr(setup)) {
+                        // SDR 신호는 흰색에서 잘린다.
+                        expected[channel] = Encode(math::Clamp(nits.c[channel] / 100.0, 0.0, 1.0));
+                        continue;
+                    }
+
+                    const bool same =
+                        math::Abs(DecodePq(result[channel]) - nits.c[channel]) <= dark;
+                    expected[channel] = same ? result[channel] : EncodePq(nits.c[channel]);
                 }
 
                 worst.Add(IntVec3(x, y, z), result, expected);

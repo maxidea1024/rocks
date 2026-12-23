@@ -215,8 +215,9 @@ public:
     // 안에서 부르면 다음 Step에서 뺀다(OS 콜백 도중 창을 부수지 않는다 — 33.13절).
     void Remove(UiWindow& window) noexcept;
 
-    // 한 바퀴를 돈다(기다리지 않는다). 다시 그린 창이 있으면 참이다. 오류: 주 창이 없으면 NotReady,
-    // 창 갱신·제출 오류는 그 오류(입력 라우팅 오류는 로그만 남긴다 — UI 버그를 찾게).
+    // 한 바퀴를 돈다(기다리지 않는다). 다시 그린 창이 있거나 listener가 창 닫기를 막았으면 참이다
+    // (물음 창을 열었을 수 있어 Run이 바로 다시 돈다). 오류: 주 창이 없으면 NotReady, 창 갱신·제출
+    // 오류는 그 오류(입력 라우팅 오류는 로그만 남긴다 — UI 버그를 찾게).
     Result<bool> Step() noexcept;
 
     // 주 창이 닫힐 때까지 Step을 돈다. 끝나면 남은 창마다 OnWindowClosing(창, false)을 부른다.
@@ -400,6 +401,16 @@ public:
     //       Delegate<text::FontRasterPolicy()>::CreateStatic(&ReadUiFontRasterPolicy));
     void SetFontRasterPolicySource(Delegate<text::FontRasterPolicy()>&& source) noexcept;
 
+    // 한글 줄바꿈 방식(ui.text.hangul_wrapping — 20장)을 읽는 공급자다. 창마다 그리기 앞에서 불러
+    // FontText::SetHangulWrapping에 넘기고, 바뀌었으면 모든 창의 글자가 다시 줄을 나눈다. 비면
+    // (기본) 방식을 바꾸지 않는다(FontText 기본 — 단어 단위). 부르는 스레드·수명 조건은
+    // SetFontRasterPolicySource와 같다.
+    //
+    // 사용 예:
+    //   windows.SetHangulWrappingSource(
+    //       Delegate<text::HangulWrapping()>::CreateStatic(&ReadUiHangulWrapping));
+    void SetHangulWrappingSource(Delegate<text::HangulWrapping()>&& source) noexcept;
+
     // 그리기 목록 기록이 넣은 SVG 자리와 글리프를 GPU에 올린다(DrawWindows 전 — 17.2절). 창 밖에서
     // 따로 그리는 쪽(떠 있는 탭 미리보기)도 부른다.
     Result<void> UploadPaintResources() noexcept;
@@ -440,6 +451,9 @@ private:
     // 글꼴 래스터 정책을 정책 공급자 값으로 맞추고, 바뀌었으면 모든 창의 셰이핑을 무효로 한다
     // (49.2절 UO1b1). 글꼴이나 공급자가 없으면 아무것도 하지 않는다.
     void SyncFontRasterPolicy() noexcept;
+    // 한글 줄바꿈 방식을 공급자 값으로 맞추고, 바뀌었으면 모든 창의 셰이핑을 무효로 한다. 글꼴이나
+    // 공급자가 없으면 아무것도 하지 않는다.
+    void SyncHangulWrapping() noexcept;
     // 거리장 글리프 생성을 진행하고 반영한 글리프가 있으면 이번 Step의 모든 창을 다시 그리게 한다
     // (49.2절 UO1b4). 실패는 오류 종류가 바뀔 때 Error로 남긴다(글리프는 자리표시로 남는다).
     void PumpFontDistanceFields() noexcept;
@@ -532,6 +546,8 @@ private:
     Delegate<bool()> backgroundUpdate_;
     // 글꼴 래스터 정책 공급자다(SetFontRasterPolicySource — 비면 FontText 정책을 바꾸지 않는다).
     Delegate<text::FontRasterPolicy()> fontRasterPolicy_;
+    // 한글 줄바꿈 방식 공급자다(SetHangulWrappingSource — 비면 FontText 값을 바꾸지 않는다).
+    Delegate<text::HangulWrapping()> hangulWrapping_;
     // Step 맨 앞 프레임 갱신이다(SetFrameUpdate — 바로 그리기에서는 부르지 않는다).
     Delegate<void()> frameUpdate_;
     // 제출 바로 앞 갱신이다(SetPreDrawUpdate — 모달 프레임·창 캡처에서는 부르지 않는다).

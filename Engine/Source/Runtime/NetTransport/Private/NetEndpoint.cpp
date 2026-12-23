@@ -5,6 +5,7 @@
 #include <Core/Move.h>
 #include <Crypto/Random.h>
 #include <NetBase/NetMemory.h>
+#include <NetBase/NetTime.h>
 #include <NetTransport/NetTransportStats.h>
 
 #include "NetHandshakeClient.h"
@@ -355,9 +356,35 @@ void NetEndpoint::HandleDatagram(const NetReceiveSlot& slot) noexcept {
         HandleHandshakeReply(slot, datagram);
         break;
     default:
-        lane_.Add(StatSocketUnknownType);
+        if (datagram[0] < NetFirstRawDatagramKind || rawHandler_ == nullptr ||
+            !rawHandler_->OnRawDatagram(*this, slot.address, datagram, slot.receiveTimeNs)) {
+            lane_.Add(StatSocketUnknownType);
+        }
+
         break;
     }
+}
+
+Result<void> NetEndpoint::TrySendRaw(const NetAddress& address,
+                                     Span<const uint8> datagram) noexcept {
+    if (!IsReady() || datagram.IsEmpty() || datagram.Size() > NetMaxDatagramBytes ||
+        datagram[0] < NetFirstRawDatagramKind) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (isBuilding_) {
+        // 다음 송신 buffer는 만드는 중인 패킷의 것이다.
+        if (!PushBacklog(address, datagram)) {
+            lane_.Add(StatSocketSendDropped);
+        }
+
+        return Result<void>::Success();
+    }
+
+    const Span<uint8> buffer = NextSendBuffer();
+    platform::MemoryCopy(buffer.Data(), datagram.Data(), datagram.Size());
+    CommitSend(address, datagram.Size());
+    return Result<void>::Success();
 }
 
 void NetEndpoint::HandleHello(const NetReceiveSlot& slot, Span<const uint8> datagram) noexcept {
@@ -515,9 +542,13 @@ void NetEndpoint::PromoteHalfOpen(uint32 index, const NetReceiveSlot& slot,
     auto added = TryAddConnection(index, slot.address);
     if (!added) {
         // 항목은 시한까지 둔다. Close가 사라져도 다음 패킷에 다시 답한다.
+        const bool full = added.Error() == ErrorCode::CapacityExceeded;
+        if (full) {
+            publisher_.Host().Add(StatHandshakeDroppedFull);
+        }
+
         RefuseSession(entry->session,
-                      added.Error() == ErrorCode::CapacityExceeded ? NetCloseReason::ServerFull
-                                                                   : NetCloseReason::InternalError,
+                      full ? NetCloseReason::ServerFull : NetCloseReason::InternalError,
                       remoteIndex, slot.address);
         ReturnPacket(packet);
         return;
@@ -621,7 +652,7 @@ void NetEndpoint::SendConnection(NetConnection& connection, uint64 nowNs, NetTic
         NetHandshakeClient& handshake = *connection.handshake_;
         connection.nowNs_ = nowNs;
         connection.tick_ = tick;
-        if (nowNs >= handshake.StartNs() + settings_.handshakeTimeoutNs) {
+        if (nowNs >= handshake.StartNs() + NetMsToNs(settings_.handshakeTimeoutMs)) {
             connection.Close(NetCloseReason::Timeout);
         } else if (handshake.IsSendDue(nowNs)) {
             const Span<const uint8> hello = handshake.TakeHello(nowNs);
@@ -636,8 +667,10 @@ void NetEndpoint::SendConnection(NetConnection& connection, uint64 nowNs, NetTic
     connection.UpdateTime(nowNs, tick);
     NetAddress target;
     while (connection.state_ == NetConnectionState::Open) {
-        const usize byteCount =
-            connection.BuildPathPacket(nowNs, tick, lane_, NextSendBuffer(), target);
+        const Span<uint8> buffer = NextSendBuffer();
+        isBuilding_ = true;
+        const usize byteCount = connection.BuildPathPacket(nowNs, tick, lane_, buffer, target);
+        isBuilding_ = false;
         if (byteCount == 0) {
             break;
         }
@@ -649,7 +682,10 @@ void NetEndpoint::SendConnection(NetConnection& connection, uint64 nowNs, NetTic
     bool more = true;
     while (more && count < settings_.maxPacketsPerSend &&
            connection.state_ != NetConnectionState::Closed) {
-        const usize byteCount = connection.BuildPacket(nowNs, tick, lane_, NextSendBuffer(), more);
+        const Span<uint8> buffer = NextSendBuffer();
+        isBuilding_ = true;
+        const usize byteCount = connection.BuildPacket(nowNs, tick, lane_, buffer, more);
+        isBuilding_ = false;
         if (byteCount == 0) {
             break;
         }
@@ -675,6 +711,19 @@ void NetEndpoint::CommitSend(const NetAddress& address, usize byteCount) noexcep
     send.address = address;
     send.bytes = Span<const uint8>(buffers_->sendBytes[sendCount_], byteCount);
     ++sendCount_;
+}
+
+bool NetEndpoint::PushBacklog(const NetAddress& address, Span<const uint8> datagram) noexcept {
+    if (backlogCount_ == EndpointBacklogCount) {
+        return false;
+    }
+
+    uint8* bytes = buffers_->backlogBytes[backlogCount_];
+    platform::MemoryCopy(bytes, datagram.Data(), datagram.Size());
+    buffers_->backlog[backlogCount_].address = address;
+    buffers_->backlog[backlogCount_].bytes = Span<const uint8>(bytes, datagram.Size());
+    ++backlogCount_;
+    return true;
 }
 
 uint32 NetEndpoint::SendDatagrams(Span<const NetSendDatagram> datagrams) noexcept {
@@ -719,18 +768,10 @@ void NetEndpoint::Flush() noexcept {
 
     // 송신 버퍼가 찼다. 들고 있다가 다음에 보내고, 자리가 없으면 손실로 둔다.
     for (; sent < sendCount_; ++sent) {
-        if (backlogCount_ == EndpointBacklogCount) {
+        if (!PushBacklog(buffers_->sends[sent].address, buffers_->sends[sent].bytes)) {
             lane_.Add(StatSocketSendDropped, sendCount_ - sent);
             break;
         }
-
-        const NetSendDatagram& send = buffers_->sends[sent];
-        platform::MemoryCopy(buffers_->backlogBytes[backlogCount_], send.bytes.Data(),
-                             send.bytes.Size());
-        buffers_->backlog[backlogCount_].address = send.address;
-        buffers_->backlog[backlogCount_].bytes =
-            Span<const uint8>(buffers_->backlogBytes[backlogCount_], send.bytes.Size());
-        ++backlogCount_;
     }
 
     sendCount_ = 0;

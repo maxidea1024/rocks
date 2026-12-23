@@ -17,6 +17,7 @@
 #include <UiRender/UiShaderTypes.h>
 
 #include "UiMaterialGpu.h"
+#include "UiTargetSpace.h"
 
 namespace rocks::ui {
 
@@ -48,8 +49,10 @@ bool IsSplitOperation(PaintOperation operation) noexcept {
     return IsBackdropOperation(operation) || operation == PaintOperation::Glass;
 }
 
-graphics::ClearColor ToClear(LinearColor color) noexcept {
-    return {color.r, color.g, color.b, color.a};
+// 대상 형식에 쓸 지우기 색이다(감마 대상이면 rgb를 부호화한다 — 53.8절 4항).
+graphics::ClearColor ToClear(LinearColor color, graphics::PixelFormat format) noexcept {
+    const LinearColor encoded = detail::EncodeForTarget(color, format);
+    return {encoded.r, encoded.g, encoded.b, encoded.a};
 }
 
 // 정점 레이아웃에는 float가 들어가므로 GPU에는 원래 비트 표현을 그대로 전달한다.
@@ -74,10 +77,6 @@ struct BlurConstants {
     // 결과 UV의 bilinear 경계다.
     Vec4 resultBounds;
 };
-
-// 표면 렌더 타깃의 장치 형식이다(UiRenderer::CreateRenderTarget의 Rgba8Srgb — LaneUiRenderer
-// ToPixelFormat).
-constexpr graphics::PixelFormat SurfaceTargetFormat = graphics::PixelFormat::RGBA8UnormSrgb;
 
 // UiBackdropBlurChain.rsf UiBlurPassConstants다(18.9절 3).
 struct BlurPassConstants {
@@ -341,8 +340,10 @@ TraceScopeName UiWindowPresentName("UiWindowPresent");
 enum class DrawKind : uint8 {
     Solid,
     Image,
+    GammaImage,
     Mask,
     Retained,
+    GammaRetained,
     AlphaMask,
     Rounded,
     Line,
@@ -357,17 +358,18 @@ constexpr usize DrawKindCount = static_cast<usize>(DrawKind::Count);
 // stencil 변형 배열의 모드 칸이다(Ignore, Equal).
 constexpr usize StencilVariantCount = 2;
 
-// 텍스처 읽기 방식의 그리기 종류다. 모르는 값(계약 위반)은 Count다.
-DrawKind KindForSampling(UiTextureSampling sampling) noexcept {
-    switch (sampling) {
+// 텍스처 읽기 방식의 그리기 종류다. 감마 렌더 타깃을 색으로 읽으면 Gamma 종류를 고른다. 모르는
+// 값(계약 위반)은 Count다.
+DrawKind KindForTexture(const UiFrameTexture& texture) noexcept {
+    switch (texture.sampling) {
     case UiTextureSampling::Mask:
         return DrawKind::Mask;
     case UiTextureSampling::Premultiplied:
-        return DrawKind::Retained;
+        return texture.gammaSource ? DrawKind::GammaRetained : DrawKind::Retained;
     case UiTextureSampling::AlphaMask:
         return DrawKind::AlphaMask;
     case UiTextureSampling::Image:
-        return DrawKind::Image;
+        return texture.gammaSource ? DrawKind::GammaImage : DrawKind::Image;
     }
 
     return DrawKind::Count;
@@ -418,8 +420,10 @@ graphics::PixelFormat ChooseClipStencilFormat(const graphics::Device& device) no
 struct UiLaneRenderer::Pipelines {
     graphics::PipelineHandle solid{};
     graphics::PipelineHandle image{};
+    graphics::PipelineHandle gammaImage{};
     graphics::PipelineHandle mask{};
     graphics::PipelineHandle retained{};
+    graphics::PipelineHandle gammaRetained{};
     graphics::PipelineHandle alphaMask{};
     graphics::PipelineHandle rounded{};
     graphics::PipelineHandle line{};
@@ -486,10 +490,14 @@ struct UiLaneRenderer::Pipelines {
             return solid;
         case DrawKind::Image:
             return image;
+        case DrawKind::GammaImage:
+            return gammaImage;
         case DrawKind::Mask:
             return mask;
         case DrawKind::Retained:
             return retained;
+        case DrawKind::GammaRetained:
+            return gammaRetained;
         case DrawKind::AlphaMask:
             return alphaMask;
         case DrawKind::Rounded:
@@ -537,8 +545,8 @@ struct UiLaneRenderer::Pipelines {
 
     void Retire(graphics::Device& device) noexcept {
         for (graphics::PipelineHandle* pipeline :
-             {&solid, &image, &mask, &retained, &alphaMask, &rounded, &line, &sdfText, &msdfText,
-              &blur, &blurResample, &blurUpsample, &glass}) {
+             {&solid, &image, &gammaImage, &mask, &retained, &gammaRetained, &alphaMask, &rounded,
+              &line, &sdfText, &msdfText, &blur, &blurResample, &blurUpsample, &glass}) {
             if (!pipeline->IsNull()) {
                 device.Retire(*pipeline);
                 *pipeline = {};
@@ -564,12 +572,14 @@ struct UiLaneRenderer::Pipelines {
     // 텍스처와 거리장 더미는 셰이더와 무관해 옛 것을 그대로 쓰고 next의 더미는 놓는다.
     void Adopt(graphics::Device& device, Pipelines& next) noexcept {
         graphics::PipelineHandle* const olds[] = {
-            &solid,   &image,    &mask, &retained,     &alphaMask,    &rounded, &line,
-            &sdfText, &msdfText, &blur, &blurResample, &blurUpsample, &glass};
+            &solid,         &image,     &gammaImage,   &mask,         &retained,
+            &gammaRetained, &alphaMask, &rounded,      &line,         &sdfText,
+            &msdfText,      &blur,      &blurResample, &blurUpsample, &glass};
         graphics::PipelineHandle* const fresh[] = {
-            &next.solid,        &next.image,        &next.mask,    &next.retained, &next.alphaMask,
-            &next.rounded,      &next.line,         &next.sdfText, &next.msdfText, &next.blur,
-            &next.blurResample, &next.blurUpsample, &next.glass};
+            &next.solid,        &next.image,         &next.gammaImage, &next.mask,
+            &next.retained,     &next.gammaRetained, &next.alphaMask,  &next.rounded,
+            &next.line,         &next.sdfText,       &next.msdfText,   &next.blur,
+            &next.blurResample, &next.blurUpsample,  &next.glass};
         static_assert(sizeof(olds) == sizeof(fresh), "Adopt must move every pipeline");
         for (usize index = 0; index < sizeof(olds) / sizeof(olds[0]); ++index) {
             if (!olds[index]->IsNull()) {
@@ -608,7 +618,7 @@ UiLaneRenderer::UiLaneRenderer(Allocator& allocator) noexcept
 UiLaneRenderer::~UiLaneRenderer() noexcept = default;
 
 bool UiLaneRenderer::IsOpen() const noexcept {
-    return pipelines_.Get() != nullptr;
+    return gammaPipelines_.Get() != nullptr;
 }
 
 Result<void> UiLaneRenderer::Open(graphics::Device& device,
@@ -628,43 +638,31 @@ Result<void> UiLaneRenderer::Open(graphics::Device& device,
 }
 
 UiLaneRenderer::Pipelines& UiLaneRenderer::PipelinesFor(graphics::PixelFormat format) noexcept {
-    return format == SurfaceTargetFormat && surfacePipelines_ ? *surfacePipelines_ : *pipelines_;
+    return detail::IsGammaTargetFormat(format) ? *gammaPipelines_ : *linearPipelines_;
 }
 
 Result<void> UiLaneRenderer::BuildPipelineSets(graphics::Device& device, render::ShaderSet& shaders,
-                                               graphics::PixelFormat format,
-                                               UniquePtr<Pipelines>& window,
-                                               UniquePtr<Pipelines>& surface) noexcept {
-    auto made = UniquePtr<Pipelines>::TryMake(allocator_);
-    if (!made) {
-        return Result<void>::Failure(made.Error());
+                                               UniquePtr<Pipelines>& gamma,
+                                               UniquePtr<Pipelines>& linear) noexcept {
+    auto first = UniquePtr<Pipelines>::TryMake(allocator_);
+    auto second = UniquePtr<Pipelines>::TryMake(allocator_);
+    if (!first || !second) {
+        return Result<void>::Failure(!first ? first.Error() : second.Error());
     }
 
-    if (auto built = BuildPipelines(device, shaders, format, *made.Value()); !built) {
+    if (auto built = BuildPipelines(device, shaders, detail::GammaTargetFormat, *first.Value());
+        !built) {
         return built;
     }
 
-    // 창 형식이 보관 표면 형식과 다르면 보관·흐림 pass용 묶음을 하나 더 만든다(45.7절 SH-F3 —
-    // RGBA 표면을 BGRA 창 pipeline으로 그리지 않게).
-    UniquePtr<Pipelines> retained;
-    if (format != SurfaceTargetFormat) {
-        auto second = UniquePtr<Pipelines>::TryMake(allocator_);
-        if (!second) {
-            made.Value()->Retire(device);
-            return Result<void>::Failure(second.Error());
-        }
-
-        if (auto built = BuildPipelines(device, shaders, SurfaceTargetFormat, *second.Value());
-            !built) {
-            made.Value()->Retire(device);
-            return built;
-        }
-
-        retained = Move(second.Value());
+    if (auto built = BuildPipelines(device, shaders, detail::LinearTargetFormat, *second.Value());
+        !built) {
+        first.Value()->Retire(device);
+        return built;
     }
 
-    window = Move(made.Value());
-    surface = Move(retained);
+    gamma = Move(first.Value());
+    linear = Move(second.Value());
     return Result<void>::Success();
 }
 
@@ -684,19 +682,16 @@ Result<void> UiLaneRenderer::ReloadShaders(graphics::Device& device,
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    UniquePtr<Pipelines> window;
-    UniquePtr<Pipelines> surface;
-    if (auto built = BuildPipelineSets(device, shaders, format_, window, surface); !built) {
+    UniquePtr<Pipelines> gamma;
+    UniquePtr<Pipelines> linear;
+    if (auto built = BuildPipelineSets(device, shaders, gamma, linear); !built) {
         shaders.ReleaseLease();
         return built;
     }
 
-    // 새 묶음이 모두 만들어진 뒤에만 옛 것을 놓는다(배경 텍스처는 그대로 둔다). 보관 형식 묶음은
-    // 창 형식이 같으면 둘 다 없다.
-    pipelines_->Adopt(device, *window);
-    if (surfacePipelines_ && surface) {
-        surfacePipelines_->Adopt(device, *surface);
-    }
+    // 새 묶음이 모두 만들어진 뒤에만 옛 것을 놓는다(배경 텍스처는 그대로 둔다).
+    gammaPipelines_->Adopt(device, *gamma);
+    linearPipelines_->Adopt(device, *linear);
 
     RetireColorVision(device);
     RetireHdrComposite(device);
@@ -713,6 +708,14 @@ Result<void> UiLaneRenderer::Open(graphics::Device& device, render::ShaderSet& s
                                   const render::BuiltinResources* builtins) noexcept {
     if (IsOpen()) {
         return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (!detail::IsUiTargetFormat(format)) {
+        Log::Error(LogUiLane,
+                   "The UI renderer cannot draw {Format} windows; open it with RGBA8Unorm (gamma "
+                   "space blending) or RGBA8UnormSrgb (linear space blending)",
+                   graphics::PixelFormatName(format));
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     // 파이프라인이 집합의 셰이더를 붙잡는 동안 집합이 파괴되지 않게 lease를 잡는다(ShaderSetSlot
@@ -745,20 +748,17 @@ Result<void> UiLaneRenderer::Open(graphics::Device& device, render::ShaderSet& s
         return Result<void>::Failure(cache.Error());
     }
 
-    UniquePtr<Pipelines> window;
-    UniquePtr<Pipelines> surface;
-    if (auto built = BuildPipelineSets(device, shaders, format, window, surface); !built) {
+    UniquePtr<Pipelines> gamma;
+    UniquePtr<Pipelines> linear;
+    if (auto built = BuildPipelineSets(device, shaders, gamma, linear); !built) {
         releaseLeases();
         return built;
     }
 
     auto pool = UniquePtr<render::GraphResourcePool>::TryMake(allocator_, allocator_, device);
     if (!pool) {
-        window->Retire(device);
-        if (surface) {
-            surface->Retire(device);
-        }
-
+        gamma->Retire(device);
+        linear->Retire(device);
         releaseLeases();
         return Result<void>::Failure(pool.Error());
     }
@@ -784,8 +784,8 @@ Result<void> UiLaneRenderer::Open(graphics::Device& device, render::ShaderSet& s
     resources_ = nullptr;
     format_ = format;
     pool_ = Move(pool.Value());
-    pipelines_ = Move(window);
-    surfacePipelines_ = Move(surface);
+    gammaPipelines_ = Move(gamma);
+    linearPipelines_ = Move(linear);
     materialGpu_ = Move(cache.Value());
     return Result<void>::Success();
 }
@@ -807,8 +807,10 @@ Result<void> UiLaneRenderer::BuildPipelines(graphics::Device& device, render::Sh
     const Creation creations[] = {
         {&pipelines.solid, &DrawBatchRenderer::CreateSolidPipeline},
         {&pipelines.image, &DrawBatchRenderer::CreateImagePipeline},
+        {&pipelines.gammaImage, &DrawBatchRenderer::CreateGammaImagePipeline},
         {&pipelines.mask, &DrawBatchRenderer::CreateMaskPipeline},
         {&pipelines.retained, &DrawBatchRenderer::CreateRetainedPipeline},
+        {&pipelines.gammaRetained, &DrawBatchRenderer::CreateGammaRetainedPipeline},
         {&pipelines.alphaMask, &DrawBatchRenderer::CreateAlphaMaskPipeline},
         {&pipelines.rounded, &DrawBatchRenderer::CreateRoundedBoxPipeline},
         {&pipelines.line, &DrawBatchRenderer::CreateLinePipeline},
@@ -913,13 +915,19 @@ bool UiLaneRenderer::PrepareStencilPipelines(graphics::Device& device,
                                                         graphics::PixelFormat,
                                                         const UiPipelineStencil&) noexcept;
     // DrawKind 순서다.
-    const Create creators[DrawKindCount] = {
-        &DrawBatchRenderer::CreateSolidPipeline,     &DrawBatchRenderer::CreateImagePipeline,
-        &DrawBatchRenderer::CreateMaskPipeline,      &DrawBatchRenderer::CreateRetainedPipeline,
-        &DrawBatchRenderer::CreateAlphaMaskPipeline, &DrawBatchRenderer::CreateRoundedBoxPipeline,
-        &DrawBatchRenderer::CreateLinePipeline,      &DrawBatchRenderer::CreateSdfTextPipeline,
-        &DrawBatchRenderer::CreateMsdfTextPipeline,  &DrawBatchRenderer::CreateBlurPipeline,
-        &DrawBatchRenderer::CreateGlassPipeline};
+    const Create creators[DrawKindCount] = {&DrawBatchRenderer::CreateSolidPipeline,
+                                            &DrawBatchRenderer::CreateImagePipeline,
+                                            &DrawBatchRenderer::CreateGammaImagePipeline,
+                                            &DrawBatchRenderer::CreateMaskPipeline,
+                                            &DrawBatchRenderer::CreateRetainedPipeline,
+                                            &DrawBatchRenderer::CreateGammaRetainedPipeline,
+                                            &DrawBatchRenderer::CreateAlphaMaskPipeline,
+                                            &DrawBatchRenderer::CreateRoundedBoxPipeline,
+                                            &DrawBatchRenderer::CreateLinePipeline,
+                                            &DrawBatchRenderer::CreateSdfTextPipeline,
+                                            &DrawBatchRenderer::CreateMsdfTextPipeline,
+                                            &DrawBatchRenderer::CreateBlurPipeline,
+                                            &DrawBatchRenderer::CreateGlassPipeline};
     const UiStencilMode modes[StencilVariantCount] = {UiStencilMode::Ignore, UiStencilMode::Equal};
     for (usize mode = 0; mode < StencilVariantCount; ++mode) {
         for (usize kind = 0; kind < DrawKindCount; ++kind) {
@@ -949,7 +957,7 @@ bool UiLaneRenderer::PrepareStencilPipelines(graphics::Device& device,
     pipelines.zoneNext = next.Value();
 
     // 창 묶음만 zone 프레임 복사 pipeline을 가진다(45.7절 SH-F4b 3항).
-    if (&pipelines == pipelines_.Get()) {
+    if (pipelines.format == format_) {
         auto copy =
             DrawBatchRenderer::CreatePresentCopyPipeline(device, *shaders_, pipelines.format);
         if (!copy) {
@@ -995,14 +1003,11 @@ void UiLaneRenderer::Close(graphics::Device& device) noexcept {
         pool_.Reset();
     }
 
-    if (pipelines_) {
-        pipelines_->Retire(device);
-        pipelines_.Reset();
-    }
-
-    if (surfacePipelines_) {
-        surfacePipelines_->Retire(device);
-        surfacePipelines_.Reset();
+    for (UniquePtr<Pipelines>* pipelines : {&gammaPipelines_, &linearPipelines_}) {
+        if (*pipelines) {
+            (*pipelines)->Retire(device);
+            pipelines->Reset();
+        }
     }
 
     RetireColorVision(device);
@@ -1311,14 +1316,13 @@ Result<void> UiLaneRenderer::AddBatchPass(
     uint32 width, uint32 height, UiMaterialTargetKind targetKind, graphics::PixelFormat format,
     const BatchTarget& target, Span<const render::RenderHandle> producedTargets,
     Span<const render::GraphTexture> producedTextures, TraceScopeName& name) noexcept {
-    // 묶음은 창 형식과 보관 형식 둘뿐이다(45.7절 SH-F3). 다른 형식 대상은 맞는 묶음이 없으므로
-    // 아무 묶음으로나 그리지 않고 거부한다.
-    if (format != format_ && format != SurfaceTargetFormat) {
+    // 묶음은 감마와 선형 둘뿐이다(53.8절 4항). 다른 형식 대상은 맞는 묶음이 없으므로 아무
+    // 묶음으로나 그리지 않고 거부한다.
+    if (!detail::IsUiTargetFormat(format)) {
         Log::Error(LogUiLane,
-                   "A UI pass target has pixel format {Format}, but pipelines exist only for the "
-                   "window format {Window} and the surface format {Surface}",
-                   static_cast<uint32>(format), static_cast<uint32>(format_),
-                   static_cast<uint32>(SurfaceTargetFormat));
+                   "A UI pass target has pixel format {Format}, but UI pipelines exist only for "
+                   "RGBA8Unorm and RGBA8UnormSrgb",
+                   graphics::PixelFormatName(format));
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1709,7 +1713,8 @@ Result<void> UiLaneRenderer::AddBatchPass(
             restoreSource = prepared.Value();
             firstLoad = render::GraphLoadAction::DontCare;
             render::GraphPassAccesses accesses(graph);
-            accesses.SwapChainTarget(target.swapChain, render::GraphLoadAction::Load, target.clear);
+            accesses.SwapChainTarget(target.swapChain, render::GraphLoadAction::Load, target.clear,
+                                     detail::SwapChainEncodingOf(format));
             if (accesses.Error() != ErrorCode::None) {
                 return Result<void>::Failure(accesses.Error());
             }
@@ -1750,7 +1755,8 @@ Result<void> UiLaneRenderer::AddBatchPass(
                                 bool restore) noexcept -> Result<void> {
         render::GraphPassAccesses accesses(graph);
         if (!target.swapChain.IsNull() && !transient) {
-            accesses.SwapChainTarget(target.swapChain, load, target.clear);
+            accesses.SwapChainTarget(target.swapChain, load, target.clear,
+                                     detail::SwapChainEncodingOf(format));
         } else {
             accesses.RenderTarget(colorTarget, load, target.clear);
         }
@@ -1965,14 +1971,14 @@ Result<void> UiLaneRenderer::AddBatchPass(
                     // 거리장은 비트맵 글리프와 같은 R8 페이지에 있다 — 49.2절 UO1a).
                     const bool distanceField =
                         textured && command.distanceField.mode != PaintDistanceFieldMode::None;
-                    const DrawKind kind =
-                        glass                ? DrawKind::Glass
-                        : backdrop           ? DrawKind::Blur
-                        : command.roundedBox ? DrawKind::Rounded
-                        : command.line       ? DrawKind::Line
-                        : distanceField      ? DistanceFieldDrawKind(command.distanceField.mode)
-                        : textured           ? KindForSampling(batch.textures[index].sampling)
-                                             : DrawKind::Solid;
+                    const DrawKind kind = glass                ? DrawKind::Glass
+                                          : backdrop           ? DrawKind::Blur
+                                          : command.roundedBox ? DrawKind::Rounded
+                                          : command.line       ? DrawKind::Line
+                                          : distanceField
+                                              ? DistanceFieldDrawKind(command.distanceField.mode)
+                                          : textured ? KindForTexture(batch.textures[index])
+                                                     : DrawKind::Solid;
                     const graphics::PipelineHandle next = pipelines.Draw(kind, stencilMode);
                     // 모르는 읽기 방식·거리장 모드(계약 위반)는 pipeline이 없어 그리지 않고 끝에
                     // Error로 센다.
@@ -2018,8 +2024,10 @@ Result<void> UiLaneRenderer::AddBatchPass(
                             continue;
                         }
 
-                        const GlassShaderConstants constants = MakeGlassShaderConstants(
+                        GlassShaderConstants constants = MakeGlassShaderConstants(
                             screen, blur.resultRect, blur.downsample, draw);
+                        // 유리는 대상 값으로 계산하므로 색조만 대상 공간으로 바꾼다(53.8절 4항).
+                        constants.tint = detail::EncodeForTarget(constants.tint, pipelines.format);
                         (void)commands.SetDrawConstants(graphics::DrawConstantBytes(constants));
                         commands.SetTexture(graphics::ShaderStage::Pixel,
                                             pipelines.glassBackdropSlot, backdropTexture);
@@ -2205,7 +2213,9 @@ Result<void> UiLaneRenderer::AddBatchPass(
 
     // 중간 텍스처를 스왑 체인에 옮긴다(blend 끔 — 전체를 덮으므로 백버퍼는 DontCare).
     render::GraphPassAccesses accesses(graph);
-    accesses.SwapChainTarget(target.swapChain, render::GraphLoadAction::DontCare, target.clear)
+    accesses
+        .SwapChainTarget(target.swapChain, render::GraphLoadAction::DontCare, target.clear,
+                         detail::SwapChainEncodingOf(format))
         .Texture(colorTarget, graphics::ResourceAccess::SrvGraphics);
     if (accesses.Error() != ErrorCode::None) {
         return Result<void>::Failure(accesses.Error());
@@ -2261,14 +2271,16 @@ UiLaneRenderer::AddSurfaceBlurPass(render::RenderGraph& graph, const UiFramePass
         return Result<void>::Failure(plan.Error());
     }
 
-    // 표면 흐림은 보관 형식 묶음의 사슬 pipeline이다(45.7절 SH-F3).
-    const Pipelines& pipelines = PipelinesFor(SurfaceTargetFormat);
+    // 표면 흐림은 그 표면 형식 묶음의 사슬 pipeline이다. 감마 표면은 부호화된 값을 흐린다(UE와
+    // 같다 — 53.8절 4항).
+    const graphics::PixelFormat format = detail::TargetFormatOf(pass.blendSpace);
+    const Pipelines& pipelines = PipelinesFor(format);
     const BlurChainPipelines chain{pipelines.blurResample, pipelines.blurUpsample,
                                    pipelines.blurSourceSlot};
     const BlurRegion region{0, 0, pass.width, pass.height};
-    // 사슬 임시 텍스처는 보관 표면 형식이다(보관 pass와 같은 pipeline 묶음을 쓴다).
+    // 사슬 임시 텍스처는 그 표면 형식이다(보관 pass와 같은 pipeline 묶음을 쓴다).
     auto result = AddBlurChain(graph, chain, plan.Value(), region, {.graph = source}, pass.width,
-                               pass.height, SurfaceTargetFormat);
+                               pass.height, format);
     if (!result) {
         return Result<void>::Failure(result.Error());
     }
@@ -2340,12 +2352,13 @@ Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
             producedTextures.Value().Slice(0, producedCount - (imported ? 0 : 1));
         switch (pass.kind) {
         case UiSurfacePassKind::Retained: {
+            const graphics::PixelFormat format = detail::TargetFormatOf(pass.blendSpace);
             BatchTarget surface;
             surface.texture = texture;
-            surface.clear = ToClear(pass.clear);
+            surface.clear = ToClear(pass.clear, format);
             if (auto added = AddBatchPass(graph, context, pass.content, pass.width, pass.height,
-                                          UiMaterialTargetKind::Offscreen, SurfaceTargetFormat,
-                                          surface, earlier, earlierTextures, UiSurfacePassName);
+                                          UiMaterialTargetKind::Offscreen, format, surface, earlier,
+                                          earlierTextures, UiSurfacePassName);
                 !added) {
                 return added;
             }
@@ -2375,7 +2388,8 @@ Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
 
         if (!scene.TargetWritten()) {
             render::GraphPassAccesses accesses(graph);
-            accesses.RenderTarget(texture, render::GraphLoadAction::Clear, ToClear(pass.clear));
+            accesses.RenderTarget(texture, render::GraphLoadAction::Clear,
+                                  ToClear(pass.clear, detail::LinearTargetFormat));
             auto added = graph.AddPass(UiSceneClearName, render::GraphPassKind::Raster,
                                        render::GraphPassFlags::HasSideEffects, accesses,
                                        [](render::GraphPassContext&) noexcept {});
@@ -2394,8 +2408,12 @@ Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
         }
     }
 
+    // 창은 렌더러를 연 형식, 오프스크린 대상은 그 렌더 타깃의 형식으로 그린다(53.8절 1항).
+    const bool offscreen = target.window.IsNull();
+    const graphics::PixelFormat targetFormat =
+        offscreen ? detail::TargetFormatOf(target.blendSpace) : format_;
     BatchTarget batchTarget{};
-    batchTarget.clear = ToClear(target.clear);
+    batchTarget.clear = ToClear(target.clear, targetFormat);
     if (!target.window.IsNull()) {
         WindowSurface* window = FindWindow(target.window);
         if (!window) {
@@ -2452,11 +2470,8 @@ Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
     }
 
     // 창은 UE 블렌드 식, 오프스크린 대상(캡처·끌기 미리보기)은 premultiplied 합성 식이다(10항).
-    // 오프스크린 대상은 RenderTarget 계약상 언제나 보관 형식이므로 보관 묶음으로 그린다.
-    const bool offscreen = target.window.IsNull();
     const UiMaterialTargetKind targetKind =
         offscreen ? UiMaterialTargetKind::Offscreen : UiMaterialTargetKind::Window;
-    const graphics::PixelFormat targetFormat = offscreen ? SurfaceTargetFormat : format_;
     if (auto added =
             AddBatchPass(graph, context, target.batch, target.width, target.height, targetKind,
                          targetFormat, batchTarget, producedTargets.Value().Slice(0, producedCount),
@@ -2476,15 +2491,16 @@ Result<void> UiLaneRenderer::AddBatchToScene(UiScenePassContext& scene,
     }
 
     // 장면 대상은 stencil 경로가 없다(회전 clip은 경계 상자로만 — Error 한 번, 45.7절 SH-F4b 7항).
+    // 장면 대상은 늘 선형이다(53.8절 1항 — LaneUiRenderer가 감마 타깃을 거부한다).
     BatchTarget target;
     target.texture = scene.Target();
     target.load = scene.TargetLoad();
-    target.clear = ToClear(scene.Clear());
+    target.clear = ToClear(scene.Clear(), detail::LinearTargetFormat);
     target.stencil = false;
     // 장면 대상은 premultiplied 합성 표면이 아니라 창 식이다(41.11절 b3b 5항).
     auto added = AddBatchPass(scene.Graph(), scene.Lane(), batch, scene.Width(), scene.Height(),
-                              UiMaterialTargetKind::Window, SurfaceTargetFormat, target, {}, {},
-                              UiScenePassName);
+                              UiMaterialTargetKind::Window, detail::LinearTargetFormat, target, {},
+                              {}, UiScenePassName);
     if (added) {
         scene.MarkTargetWritten();
     }

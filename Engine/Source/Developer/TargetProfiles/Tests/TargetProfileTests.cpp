@@ -19,7 +19,7 @@
 // TargetProfiles 단독): 셰이더 칸 구조 검증(어휘·중복·상한·형식 목록·키·형식 id 문법·전역
 // 중복·셰이더 없는 프로파일), Map Replace(프로젝트가 한 backend만 적으면 형식 Map 전체 교체)와 LOD
 // 그룹 키별 병합(필드 플래그), 프로젝트 층 생략, 설정 JSON 층 도우미의 단계, 호스트 프로파일, 엔진
-// 파일 셋.
+// 파일 셋, 프로파일 id 목록.
 using namespace rocks;
 namespace target_profile_tests_file {
 
@@ -614,6 +614,76 @@ TEST(TargetProfile_ManifestBackends) {
     REQUIRE(profile.graphicsBackends[2].TryAssign("Metal"));
     CHECK(MakeCookedManifestBackends(allocator, profile, out).Error() ==
           ErrorCode::InvalidArgument);
+}
+
+// 프로파일 id 목록(RocksStrata 29장 ST6d8): 엔진 폴더의 `<id>.json5` 파일 이름만 byte 순서로 둔다.
+// 내용은 읽지 않고, 프로젝트 폴더는 보지 않는다. 실패하면 목록이 빈다.
+TEST(TargetProfile_ListProfileIds) {
+    ProfileScene scene;
+    REQUIRE(scene.Ready());
+    Array<String> ids(scene.allocator);
+    const auto list = [&]() noexcept {
+        return ListTargetProfileIds(scene.files, EngineDirectory, ids);
+    };
+    // 폴더가 없으면 NotFound이고 앞의 목록을 남기지 않는다.
+    REQUIRE(ids.TryEmplaceBack(scene.allocator));
+    CHECK(list().Error() == ErrorCode::NotFound);
+    CHECK(ids.IsEmpty());
+
+    REQUIRE(scene.files.AddDirectory("Engine/TargetProfiles"));
+    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5", "not json"));
+    REQUIRE(scene.Write("Engine/TargetProfiles/Android.json5", "{}"));
+    REQUIRE(scene.Write("Engine/TargetProfiles/Mac.json5", "{}"));
+    REQUIRE(scene.Write("Engine/TargetProfiles/Notes.txt", "{}"));
+    REQUIRE(scene.Write("Engine/TargetProfiles/Old.json", "{}"));
+    REQUIRE(scene.Write("Engine/TargetProfiles/.json5", "{}"));
+    REQUIRE(scene.Write("Engine/TargetProfiles/Bad Name.json5", "{}"));
+    REQUIRE(scene.files.AddDirectory("Engine/TargetProfiles/Folder.json5"));
+    REQUIRE(scene.Write("Engine/TargetProfiles/Nested/Inner.json5", "{}"));
+    REQUIRE(scene.Write("Project/TargetProfiles/Extra.json5", "{}"));
+    REQUIRE(list());
+    REQUIRE(ids.Size() == 3);
+    CHECK(ids[0].View() == "Android" && ids[1].View() == "Mac" && ids[2].View() == "Windows");
+
+    // 할당 실패는 어느 단계든 OutOfMemory이고 목록이 빈다.
+    test::NFailAllocator failing(scene.allocator);
+    uint32 failures = 0;
+    for (uint64 attempt = 1;; ++attempt) {
+        failing.FailOnAttempt(attempt);
+        Array<String> partial(failing);
+        auto listed = ListTargetProfileIds(scene.files, EngineDirectory, partial);
+        if (failing.Attempts() < attempt) {
+            REQUIRE(listed);
+            CHECK(partial.Size() == 3);
+            break;
+        }
+
+        CHECK(listed.Error() == ErrorCode::OutOfMemory);
+        CHECK(partial.IsEmpty());
+        ++failures;
+    }
+
+    failing.DisableFailure();
+    CHECK(failures > 0);
+
+    // 훑기 실패는 파일 시스템 오류 그대로다.
+    scene.files.Remove("Engine/TargetProfiles");
+    REQUIRE(scene.files.AddDirectory("Engine/TargetProfiles", false,
+                                     asset_database_test::MemoryFault::Enumerate));
+    const auto failed = list();
+    CHECK(!failed && failed.Error() != ErrorCode::NotFound);
+    CHECK(ids.IsEmpty());
+
+    // 저장소의 엔진 설정이다.
+    const String config = EngineConfigFromSource(scene.allocator);
+    REQUIRE(ListTargetProfileIds(platform::PhysicalFileSystem(), config.View(), ids));
+    bool windows = false;
+    for (usize index = 0; index < ids.Size(); ++index) {
+        windows = windows || ids[index].View() == "Windows";
+        CHECK(index == 0 || StringView::CompareBytes(ids[index - 1].View(), ids[index].View()) < 0);
+    }
+
+    CHECK(windows);
 }
 
 } // namespace target_profile_tests_file

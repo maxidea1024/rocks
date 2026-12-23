@@ -21,6 +21,8 @@ constexpr float EmptyValidity = 0.001f;
 // 장치 계산 오차보다 넉넉한 경계 폭이다(texel 자리, 문턱 비교).
 constexpr float PositionMargin = 1.0e-4f;
 constexpr float ValueMargin = 1.0e-3f;
+// 약한 흐림 층의 이웃 자리를 texel 경계에서 떼는 거리다(셰이더 RecombineLayerNudge).
+constexpr float LayerNudge = 1.0f / 64.0f;
 // bilinear로 읽는 네 texel이 이보다 많이 다르면 장치의 8 bit 보간 가중이 결과를 흔든다.
 constexpr float LayerStepLimit = 0.1f;
 
@@ -261,8 +263,8 @@ void ClampToSlight(Gather& gathered, const RecombineSource& source, Vec2 at, flo
     float lowest[4] = {};
     float highest[4] = {};
     for (int32 corner = 0; corner < 4; ++corner) {
-        const float x = at.x + static_cast<float>(corner % 2) - 0.5f;
-        const float y = at.y + static_cast<float>(corner / 2) - 0.5f;
+        const float x = at.x + static_cast<float>(corner % 2) - 0.5f + LayerNudge;
+        const float y = at.y + static_cast<float>(corner / 2) - 0.5f + LayerNudge;
         const float* texel = slight.Texel(math::Clamp(FloorAt(x, ambiguous), 0, size.x - 1),
                                           math::Clamp(FloorAt(y, ambiguous), 0, size.y - 1));
         for (uint32 channel = 0; channel < 4; ++channel) {

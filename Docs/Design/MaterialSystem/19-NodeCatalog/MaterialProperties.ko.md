@@ -43,7 +43,7 @@
 | `bIsThinSurface` | 564 | `traits.thinSurface` | 필드 | Substrate thin 표면(10절) |
 | `DitheredLODTransition` | 568 | `traits.ditheredLodTransition` | 필드(효과는 Renderer) | Renderer LOD dither |
 | `DitherOpacityMask` | 572 | `traits.ditherOpacityMask` | 필드 | Masked + TAA dither |
-| `bAllowNegativeEmissiveColor` | 576 | `traits.allowNegativeEmissive` | 필드 | 번역이 emissive를 max(0)로 자르지 않는다 |
+| `bAllowNegativeEmissiveColor` | 576 | `traits.allowNegativeEmissive` | 필드 | 번역이 emissive를 max(0)로 자르지 않는다. Unlit이 아니면 번역 오류(6.8절) |
 | `bHasPixelAnimation` | 582 | `traits.hasPixelAnimation` | 필드(효과는 Renderer) | Renderer velocity |
 | `bEnableTessellation` | 586 | `traits.displacement.enableTessellation` | 필드 + TODO | MPQ-VirtualizedGeometry |
 | `bEnableDisplacementFade` | 590 | `traits.displacement.enableFade` | 필드 + TODO | MPQ-VirtualizedGeometry |
@@ -104,7 +104,7 @@
 | `bCastRayTracedShadows` | 1077 | `traits.castRayTracedShadows` | 필드(효과는 Renderer) | ray tracing(M8) |
 | `bUseTranslucencyVertexFog` | 1081 | `traits.translucencyVertexFog` | 필드(효과는 Renderer) | Renderer 안개 |
 | `bApplyCloudFogging` | 1085 | `traits.applyCloudFogging` | 필드(효과는 Renderer) | Renderer 대기 |
-| `bIsSky` | 1089 | `traits.isSky` | 필드(효과는 Renderer) | Renderer 53.2절(끝남 — Unlit·Opaque·Masked만) |
+| `bIsSky` | 1089 | `traits.isSky` | 필드(효과는 Renderer) | Renderer 53.2절(끝남). Opaque·Masked와 Unlit이 아니면 번역 오류(6.8절) |
 | `bComputeFogPerPixel` | 1093 | `traits.fogPerPixel` | 필드(효과는 Renderer) | Renderer 안개 |
 | `bOutputTranslucentVelocity` | 1097 | `traits.outputTranslucentVelocity` | 필드(효과는 Renderer) | Renderer velocity |
 | `bIsTranslucencyVelocityFromDepth` | 1104 | `traits.translucencyVelocityFromDepth` | 필드(효과는 Renderer) | Renderer velocity |

@@ -772,6 +772,7 @@ render::RenderLightDesc SceneELight(uint32 index) noexcept {
         desc.color = Vec3d(360000.0, 360000.0, 480000.0);
         break;
     }
+
     case 3:
         desc.position = Vec3d(420.0, -40.0, -120.0);
         desc.attenuationRadius = 250.0;
@@ -10482,6 +10483,7 @@ void RunIlluminanceExposureScene(graphics::Device& device, Allocator& allocator,
                                  VolumetricFogSceneLight()};
     // 카메라가 보는 앞면(법선 −X)을 비춘다(광원 쪽 방향).
     light.desc.direction = Vec3d(-1.0, 0.0, 1.0).NormalizedOr(Vec3d(-1.0, 0.0, 0.0));
+    light.desc.tangent = Vec3d(0.0, 1.0, 0.0);
     render::ViewDesc views[IlluminanceExposureViewCount];
     for (uint32 index = 0; index < IlluminanceExposureViewCount; ++index) {
         render::ViewDesc& view = views[index];
@@ -15845,7 +15847,8 @@ void CheckTranslucencyDebugRun(const TranslucentVolumeSceneReadback& run, bool m
               text);
         snprintf(text, sizeof(text), "scene TY %s cascade %u prints the marked voxel count", what,
                  cascade);
-        Check(marked ? marks > 0 && marks < Total : marks == Total, text);
+        // 반투명 판이 모두 안쪽 볼륨에 있어 바깥 볼륨의 표지는 0이어도 된다.
+        Check(marked ? marks < Total && (marks > 0 || cascade > 0) : marks == Total, text);
         markedVoxels += marked ? marks : 0u;
 
         bool totals = true;

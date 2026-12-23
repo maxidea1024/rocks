@@ -60,7 +60,7 @@ UE는 월드 관리자가 tick 그룹마다 tick 함수를 걸고, 컴포넌트 
 - 생성 수는 이미터 갱신 단계의 모듈(Spawn Rate·Spawn Burst Instantaneous·Spawn Per Unit 등)이 `SpawnInfo`{count, interpStartDt, intervalDt, spawnGroup}(UE `FNiagaraSpawnInfo`)를 이미터 속성으로 써서 정한다. 이미터 인스턴스가 이 값을 모아 그 프레임 생성 수를 정한다.
 - 생성 단계: 새 행에 대해 입자 생성 스크립트 실행. `interpolatedSpawn`:
   - `NoInterpolation`: 새 입자는 그 프레임 갱신 스크립트를 건너뛴다.
-  - `RunUpdateScript`: 생성 뒤 갱신도 실행(보간 없음).
+  - `RunUpdateScript`: 생성 뒤 갱신도 실행. 모든 새 입자의 생성 시각이 같다(`dt − interpStartDt`). UE 주석은 "값 보간 없음"이지만 코드는 매개변수 보간도 한다(PUD142 — 8.18.1절).
   - `Interpolation`: 생성 시점이 프레임 안에 고르게 퍼졌다고 보고(`interpStartDt + i × intervalDt`), 남은 시간만큼 갱신을 돈다. 빠르게 움직이는 이미터에서 끊김이 없다.
 - 생성 index: `Engine.ExecIndex`, 생성 묶음 안 index, spawn group(UE와 같다).
 - 상한: `FixedCount`는 넘는 생성을 버린다. GPU는 `maxGpuSpawnPerFrame` 상한(8.11절).
@@ -135,3 +135,6 @@ GPU 경로는 Renderer의 compute·간접 dispatch·async compute 규칙을 따�
 - [8.14 PU5 세부 단계](08-Simulation/08.14-Pu5Plan.ko.md)
 - [8.15 시스템 단계 인스턴스 매개변수 데이터셋(PU5a)](08-Simulation/08.15-Pu5aInstanceParameters.ko.md)
 - [8.16 시뮬레이션 핵심(PU5b)](08-Simulation/08.16-Pu5bSimulationCore.ko.md)
+- [8.17 인스턴스 상태 기계(PU5c)](08-Simulation/08.17-Pu5cInstanceStateMachine.ko.md)
+- [8.18 생성 세부 — 보간 생성·영속 ID(PU5d)](08-Simulation/08.18-Pu5dSpawnDetails.ko.md)
+- [8.19 공간·경계 — 소유자 값·LWC tile·경계(PU5e)](08-Simulation/08.19-Pu5eSpaceAndBounds.ko.md)

@@ -5,6 +5,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Material/MaterialGraphReferences.h>
 #include <MaterialCompiler/MaterialConstants.h>
+#include <MaterialCompiler/MaterialTranslationRuleVersion.h>
 #include <MaterialCook/MaterialTranslationKey.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
@@ -457,6 +458,7 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
     NuggetKeyWriter writer;
     WriteNuggetKeyHeader(writer, MaterialTranslationNuggetId, desc.projectGeneration);
     writer.WriteU32(MaterialTranslationKeyLayoutVersion);
+    writer.WriteU32(material::MaterialTranslationRuleVersion);
     writer.WriteGuid(desc.assetType);
     if (auto graph = WriteGraph(writer, *desc.catalog, *desc.root); !graph) {
         return Result<ContentHash>::Failure(graph.Error());

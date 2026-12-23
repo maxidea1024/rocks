@@ -4,13 +4,14 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 163 | 2026-12-23 | responsive AA(Renderer 53.8절 FU8): 셰이더 특성에 `responsiveAntialiasing`(판 17)을 더했다. 반투명만 값이 있고 셰이더는 바뀌지 않는다 |
-| 162 | 2026-12-23 | 재질의 하늘 값(Renderer 53.6절 FU6): 메시 재질 pass가 문맥 기능 `SKY`와 `LIGHT`를 공급한다. 광원 값은 모든 메시 pass, LUT와 cubemap 값은 색을 내는 pass만이다. `PerInstanceFadeAmount`와 구간 fade의 공급 없는 기본값을 1로 고쳤다(UE와 같다). 하늘 재질에만 생성 정의 `MATERIAL_IS_SKY`를 더했다 |
-| 161 | 2026-12-23 | WPO 한도(Renderer 53.5절 FU5): 셰이더 특성에 `alwaysEvaluatesWpo`(판 16)와 생성 정의 `MATERIAL_ALWAYS_EVALUATE_WPO`를 더했다. 번역 너겟 판 9. `ResolveMaterialMaxWorldPositionOffset`이 인스턴스 사슬에서 최대 변위를 푼다. 최대 변위는 값이라 셰이더를 나누지 않는다 |
-| 160 | 2026-12-23 | 하늘 재질(Renderer 53.2절 FU2): 셰이더 특성에 `isSky`(판 15)를 더했다. isSky 재질이 Unlit이 아니거나 Opaque·Masked가 아니면 `ShadingModelRule` 오류다. `ReflectionCaptureSwitch`는 capture view에서, `ShadowPassSwitch`는 그림자 깊이 셰이더에서 참이다 |
-| 159 | 2026-12-23 | 쇼케이스의 Toon과 Hatching 전시물을 `Surface Toon`으로 바꿨다([ToonShading](../ToonShading.ko.md) 8.1절). profile 에셋 둘과 빗금 texture를 더하고, 빗금의 먼 곳 흐리기 행을 뺐다 |
-| 158 | 2026-12-23 | Toon([ToonShading](../ToonShading.ko.md) TO1): `SurfaceToon` 번역, `ToonProfile` 에셋, IR·상수 프로그램 연산 `ToonProfile`(IR 연산 104개), `Material::toonProfiles`·`MaterialInstance::toonProfileOverride`, 상수 프로그램 판 3, 번역 너겟 판 8. `MPQ-ToonShading`은 충족이다(ID는 번호 보존을 위해 남긴다) |
-| 157 | 2026-12-23 | LayeredSurface LS2g1: Adaptive 대상의 closure 여럿 내보내기. IR 출력 `LayeredSurface`(11), 생성 원문 `EvaluateMaterialLayeredClosures`·`CombineMaterialLayeredClosures`, `MaterialSurfaceLayout::layeredShadingModels`(traits 버전 14), 번역 너겟 판 7. 6.11절 접기 항목을 고쳤다 |
+| 166 | 2026-12-23 | responsive AA(Renderer 53.8절 FU8): 셰이더 특성에 `responsiveAntialiasing`(판 17)을 더했다. 반투명만 값이 있고 셰이더는 바뀌지 않는다 |
+| 165 | 2026-12-23 | 재질의 하늘 값(Renderer 53.6절 FU6): 메시 재질 pass가 문맥 기능 `SKY`와 `LIGHT`를 공급한다. 광원 값은 모든 메시 pass, LUT와 cubemap 값은 색을 내는 pass만이다. `PerInstanceFadeAmount`와 구간 fade의 공급 없는 기본값을 1로 고쳤다(UE와 같다). 하늘 재질에만 생성 정의 `MATERIAL_IS_SKY`를 더했다 |
+| 164 | 2026-12-23 | WPO 한도(Renderer 53.5절 FU5): 셰이더 특성에 `alwaysEvaluatesWpo`(판 16)와 생성 정의 `MATERIAL_ALWAYS_EVALUATE_WPO`를 더했다. 번역 너겟 판 9. `ResolveMaterialMaxWorldPositionOffset`이 인스턴스 사슬에서 최대 변위를 푼다. 최대 변위는 값이라 셰이더를 나누지 않는다 |
+| 163 | 2026-12-23 | 하늘 재질(Renderer 53.2절 FU2): 셰이더 특성에 `isSky`(판 15)를 더했다. isSky 재질이 Unlit이 아니거나 Opaque·Masked가 아니면 `ShadingModelRule` 오류다. `ReflectionCaptureSwitch`는 capture view에서, `ShadowPassSwitch`는 그림자 깊이 셰이더에서 참이다 |
+| 162 | 2026-12-23 | 쇼케이스의 Toon과 Hatching 전시물을 `Surface Toon`으로 바꿨다([ToonShading](../ToonShading.ko.md) 8.1절). profile 에셋 둘과 빗금 texture를 더하고, 빗금의 먼 곳 흐리기 행을 뺐다 |
+| 161 | 2026-12-23 | Toon([ToonShading](../ToonShading.ko.md) TO1): `SurfaceToon` 번역, `ToonProfile` 에셋, IR·상수 프로그램 연산 `ToonProfile`(IR 연산 104개), `Material::toonProfiles`·`MaterialInstance::toonProfileOverride`, 상수 프로그램 판 3, 번역 너겟 판 8. `MPQ-ToonShading`은 충족이다(ID는 번호 보존을 위해 남긴다) |
+| 160 | 2026-12-23 | LayeredSurface LS2g1: Adaptive 대상의 closure 여럿 내보내기. IR 출력 `LayeredSurface`(11), 생성 원문 `EvaluateMaterialLayeredClosures`·`CombineMaterialLayeredClosures`, `MaterialSurfaceLayout::layeredShadingModels`(traits 버전 14), 번역 너겟 판 7. 6.11절 접기 항목을 고쳤다 |
+| 159 | 2026-12-23 | 6.8절 "머티리얼 설정 규칙"(Ignis 요청): UE `FinalCompileValidation`에서 빠져 있던 오류 여덟 — `isSky`·`allowNegativeEmissive`·AbsorptionMedium 둘은 진단 109, LightFunction·Volume·DeferredDecal 블렌드 모드와 Modulate + AfterMotionBlur는 새 진단 110 `DomainBlendRule`. 번역 키·쿠킹 설정 키에 `MaterialTranslationRuleVersion` |
 | 156 | 2026-12-22 | Ignis IG4a3b·IG4a5 접수와 SVT 병합: 파라미터 표·연결은 쿠킹 처리기에서 뺀 공개 클래스 `MaterialTranslationLinker`가 만든다(SVT 번호 공간 포함). `ApplyMaterialInstanceOverrides`는 참조 표 `MaterialReferenceTables`를 받는다. `MPQ-LightBake`는 충족 |
 | 155 | 2026-12-22 | 6.14절 MS12b 리뷰 반영과 MS12c 구현 정정: b와 c는 함께 push. SVT slot은 자기 샘플러 예산(V9)에서 둘로 세고 텍스처·상수 블록은 컴파일된 셰이더의 수를 본다. 번역 키는 SVT를 참조 위치 목록에만 쓴다(이름 있는 파라미터 기본값은 사실만). 쿠킹 표에 null 기본 SVT 항목은 생기지 않는다(개정 152 정정). 렌더러 SVT id는 render cache가 아니라 장면 연결이 매기고, 머티리얼 추가가 SVT를 기다린다(Failed면 null). UI 머티리얼은 SVT를 그리지 않고 Failed다. DynamicMaterialInstance `SetSparseVolumeTexture` |
 | 154 | 2026-12-22 | 6.14절 MS12b 구현 정정: HLSL 생성(7항)을 MS12c에서 MS12b로 옮김, tile 샘플러는 텍스처마다 하나(`TileASampler`·`TileBSampler` — 셰이더 시스템 7.2절 9항, 렌더와 합의), slot 상한은 텍스처 셋·샘플러 둘·상수 블록 하나, 선행 수 13 → 12, 좌표는 핀 형 Float3 변환(Float2는 V1 — 편차), 샘플러 출처는 셋뿐, 빌더 형 검사와 텍스처 노드의 SVT 거부 문구 |

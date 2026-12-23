@@ -1,6 +1,8 @@
 #include "BakeMaterialContextEval.h"
 
+#include "BakeMaterialContextSlots.h"
 #include "BakeMaterialEvalCommon.h"
+#include "BakeMaterialValues.h"
 #include "BakeSupplyCanvas.h"
 #include "BakeSupplyGeometry.h"
 
@@ -14,87 +16,7 @@ namespace rocks::bake_material_context_eval {
 
 namespace {
 
-using bake_material::BakeMaterialBatch;
-using bake_material::BakeMaterialSlot;
 using bake_material::BakeSupplyInstance;
-
-// 값 하나의 최대 원소 수다(Float4x4).
-constexpr uint32 MaxElements = 16;
-constexpr uint32 VectorComponents = 3;
-constexpr uint32 MatrixSide = 4;
-
-uint32 LaneCount(const BakeMaterialBatch& batch, BakeMaterialSlot out) noexcept {
-    return out.wide ? batch.laneCount : 1;
-}
-
-// values를 형 type의 칸에 쓴다(Double은 tile·offset, Bool은 0·1).
-void Write(material::IrType type, const double* values, uint32* words) noexcept {
-    const uint32 elements = bake_material::EvalElements(type);
-    for (uint32 element = 0; element < elements; ++element) {
-        const double value = values[element];
-        switch (type.scalar) {
-        case material::IrScalar::Float:
-            words[element] = bake_material::EvalBits(static_cast<float>(value));
-            break;
-        case material::IrScalar::Double: {
-            const material::MaterialDoubleParts parts = material::SplitMaterialDouble(value);
-            words[element * bake_material::EvalDoubleWords] = bake_material::EvalBits(parts.tile);
-            words[element * bake_material::EvalDoubleWords + 1] =
-                bake_material::EvalBits(parts.offset);
-            break;
-        }
-        case material::IrScalar::Bool:
-            words[element] = value != 0.0 ? 1 : 0;
-            break;
-        default:
-            // 정수 문맥 값의 굽기 값은 모두 0이다.
-            words[element] = 0;
-            break;
-        }
-    }
-}
-
-void WriteVector(material::IrType type, const Vec3d& value, uint32* words) noexcept {
-    const double values[MaxElements] = {value.x, value.y, value.z};
-    Write(type, values, words);
-}
-
-// 칸 하나를 성분 components개로 읽는다. 폭이 성분 수의 두 배면 Double(tile·offset)이다. 폭이 맞지
-// 않으면 거짓이다.
-bool Read(const BakeMaterialSlot& slot, uint32 lane, uint32 components, double* values) noexcept {
-    const uint32* words = slot.Lane(lane);
-    if (slot.width == components) {
-        for (uint32 component = 0; component < components; ++component) {
-            values[component] = bake_material::EvalFloat(words[component]);
-        }
-
-        return true;
-    }
-
-    if (slot.width != components * bake_material::EvalDoubleWords) {
-        return false;
-    }
-
-    for (uint32 component = 0; component < components; ++component) {
-        const uint32* parts = words + component * bake_material::EvalDoubleWords;
-        const double tile = bake_material::EvalFloat(parts[0]);
-        values[component] =
-            tile * material::MaterialDoubleTileSize + bake_material::EvalFloat(parts[1]);
-    }
-
-    return true;
-}
-
-// 첫 인자를 벡터로 읽는다. 인자가 없거나 폭이 다르면 거짓이다.
-bool ReadVector(Span<const BakeMaterialSlot> arguments, uint32 lane, Vec3d& out) noexcept {
-    double values[VectorComponents] = {};
-    if (arguments.IsEmpty() || !Read(arguments[0], lane, VectorComponents, values)) {
-        return false;
-    }
-
-    out = Vec3d(values[0], values[1], values[2]);
-    return true;
-}
 
 // world bounds 반 크기다(MaterialPassSupply.rsh MaterialPassWorldBoundsExtent).
 Vec3d WorldBoundsExtent(const BakeSupplyInstance& instance) noexcept {
@@ -114,33 +36,6 @@ double WorldSphereRadius(const BakeSupplyInstance& instance) noexcept {
         instance.sphereRadius * platform::PlatformMath::Sqrt(squared.MaxComponent());
     const double diagonal = WorldBoundsExtent(instance).Length();
     return scaled < diagonal ? scaled : diagonal;
-}
-
-// 인자 0에 function(Vec3d) → Vec3d를 적용해 칸마다 쓴다.
-template <typename Function>
-Result<void> MapVector(const material::IrValue& value, Span<const BakeMaterialSlot> arguments,
-                       const BakeMaterialBatch& batch, BakeMaterialSlot out,
-                       Function function) noexcept {
-    const uint32 lanes = LaneCount(batch, out);
-    for (uint32 lane = 0; lane < lanes; ++lane) {
-        Vec3d input;
-        if (!ReadVector(arguments, lane, input)) {
-            return Result<void>::Failure(ErrorCode::TypeMismatch);
-        }
-
-        WriteVector(value.type, function(input), out.Lane(lane));
-    }
-
-    return Result<void>::Success();
-}
-
-// 모든 칸에 같은 값을 쓴다.
-void Broadcast(const material::IrValue& value, const double* values, const BakeMaterialBatch& batch,
-               BakeMaterialSlot out) noexcept {
-    const uint32 lanes = LaneCount(batch, out);
-    for (uint32 lane = 0; lane < lanes; ++lane) {
-        Write(value.type, values, out.Lane(lane));
-    }
 }
 
 } // namespace
@@ -225,9 +120,9 @@ Result<void> FillGeometry(const BakeSupplyState& state, BakeContextField field,
     const uint32 lanes = LaneCount(batch, out);
     const bool texCoord = field == BakeContextField::TexCoord;
     if (texCoord) {
-        // 격자 묶음의 픽셀 단계 TexCoord는 평가기가 CustomizedUv 보간으로 채운다(14.9.2절 IG4a2b).
-        const bool pixel =
-            batch.kind == BakeMaterialBatchKind::Grid && batch.corner >= BakeMaterialCorners;
+        // 삼각형 안의 점의 픽셀 단계 TexCoord는 평가기가 CustomizedUv 보간으로 채운다(14.9.2절
+        // IG4a2b).
+        const bool pixel = batch.Interpolates() && batch.corner >= BakeMaterialCorners;
         if (pixel || arguments.IsEmpty() || arguments[0].width != 1) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
@@ -486,6 +381,119 @@ Result<void> FillView(const BakeSupplyState& state, BakeContextField field,
     }
 
     return Result<void>::Success();
+}
+
+Result<void> FillCloud(const BakeCloudPlace& place, BakeContextField field,
+                       const material::IrValue& value, Span<const BakeMaterialSlot> arguments,
+                       const BakeMaterialBatch& batch, BakeMaterialSlot out) noexcept {
+    using namespace bake_material_context_eval;
+    if (field == BakeContextField::CloudTangentNormal) {
+        // normalize(mul(v, M))이고 M은 단위 행렬이다.
+        return MapVector(value, arguments, batch, out, [](const Vec3d& input) noexcept {
+            return input.NormalizedOr(Vec3d::Zero());
+        });
+    }
+
+    if (field == BakeContextField::CloudPeriodicOrigin) {
+        return MapVector(value, arguments, batch, out, [&place](const Vec3d& scale) noexcept {
+            return PeriodicOrigin(place.cameraCm, scale);
+        });
+    }
+
+    const uint32 lanes = LaneCount(batch, out);
+    for (uint32 lane = 0; lane < lanes; ++lane) {
+        const render::VolumetricCloudMediumPoint& point = place.points[lane];
+        const Vec3d translated = point.worldCm - place.cameraCm;
+        double values[MaxElements] = {};
+        const auto put = [&values](const Vec3d& vector) noexcept {
+            values[0] = vector.x;
+            values[1] = vector.y;
+            values[2] = vector.z;
+        };
+
+        switch (field) {
+        case BakeContextField::CloudWorldPosition:
+            put(point.worldCm);
+            break;
+        case BakeContextField::CloudTranslatedPosition:
+            put(translated);
+            break;
+        case BakeContextField::CloudCameraVector:
+            put((-translated).NormalizedOr(Vec3d::Zero()));
+            break;
+        case BakeContextField::CloudReflectionVector:
+            put(translated.NormalizedOr(Vec3d::Zero()));
+            break;
+        case BakeContextField::CloudAltitude:
+            values[0] = point.altitudeCm;
+            break;
+        case BakeContextField::CloudAltitudeInLayer:
+            values[0] = point.altitudeInLayerCm;
+            break;
+        case BakeContextField::CloudNormAltitude:
+            values[0] = point.normAltitude;
+            break;
+        case BakeContextField::CloudShadowDistance:
+            values[0] = point.shadowDistanceCm;
+            break;
+        case BakeContextField::CloudConservativeDensity: {
+            const Vec4 density = place.conservativeDensity.IsEmpty()
+                                     ? Vec4(1.0f, 1.0f, 1.0f, 1.0f)
+                                     : place.conservativeDensity[lane];
+            values[0] = density.x;
+            values[1] = density.y;
+            values[2] = density.z;
+            values[3] = density.w;
+            break;
+        }
+        case BakeContextField::CloudSkippingRadius:
+            values[0] = point.skippingRadiusCm;
+            break;
+        case BakeContextField::CloudCameraPosition:
+            put(place.cameraCm);
+            break;
+        case BakeContextField::CloudPreViewTranslation:
+            put(-place.cameraCm);
+            break;
+        default:
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        Write(value.type, values, out.Lane(lane));
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> FillCollection(const BakeMaterialValues& values, const material::IrValue& value,
+                            BakeMaterialSlot out) noexcept {
+    if (out.width != EvalWidth(value.type)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    const Guid asset{value.immediate[0], value.immediate[1]};
+    const uint64 index = value.immediate[2];
+    for (const BakeMaterialCollection& collection : values.collections) {
+        if (!(collection.asset == asset)) {
+            continue;
+        }
+
+        if (index >= collection.vectorCount) {
+            break;
+        }
+
+        const Vec4& vector =
+            values.collectionVectors[collection.firstVector + static_cast<usize>(index)];
+        const float components[] = {vector.x, vector.y, vector.z, vector.w};
+        uint32* words = out.Lane(0);
+        for (uint32 component = 0; component < value.type.components; ++component) {
+            words[component] = EvalBits(components[component]);
+        }
+
+        return Result<void>::Success();
+    }
+
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
 } // namespace rocks::bake_material

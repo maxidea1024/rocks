@@ -341,10 +341,13 @@ struct SwapChainRecord {
     VkExtent2D extent = {};
     VkFormat imageFormat = VK_FORMAT_UNDEFINED;
     SwapChainColorSpace colorSpace = SwapChainColorSpace::Srgb;
-    // 중간 이미지(SwapChainBufferFormat)와 그리기 view(SwapChainFormat)다.
+    // 중간 이미지(SwapChainBufferFormat, MUTABLE_FORMAT)와 그리기 view·framebuffer다. 형식은
+    // targetView가 SwapChainFormat, rawView가 SwapChainBufferFormat이다(SwapChainEncoding).
     VkImage target = VK_NULL_HANDLE;
     VkImageView targetView = VK_NULL_HANDLE;
     VkFramebuffer framebuffer = VK_NULL_HANDLE;
+    VkImageView rawView = VK_NULL_HANDLE;
+    VkFramebuffer rawFramebuffer = VK_NULL_HANDLE;
     MemoryAllocation targetMemory;
     VkImageLayout targetLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     uint32 width = 0;
@@ -383,6 +386,8 @@ struct Retired {
     VkImageView view = VK_NULL_HANDLE;
     VkImageView attachmentView = VK_NULL_HANDLE;
     VkFramebuffer framebuffer = VK_NULL_HANDLE;
+    // 스왑체인 중간 이미지의 raw framebuffer다(raw view는 attachmentView에 둔다).
+    VkFramebuffer rawFramebuffer = VK_NULL_HANDLE;
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout setLayouts[2] = {};
@@ -992,6 +997,10 @@ private:
     Result<void> RebuildSwapChain(SwapChainRecord& record, uint32 width, uint32 height,
                                   SwapChainColorSpace colorSpace) noexcept;
     Result<void> CreateSwapChainTarget(SwapChainRecord& record) noexcept;
+    // 중간 이미지를 format으로 보는 view와 framebuffer를 만든다. 실패하면 만든 것까지 view·
+    // framebuffer에 남긴다(호출자가 DestroySwapChainTarget으로 놓는다).
+    Result<void> CreateSwapChainTargetView(const SwapChainRecord& record, VkFormat format,
+                                           VkImageView& view, VkFramebuffer& framebuffer) noexcept;
     void DestroySwapChainTarget(SwapChainRecord& record) noexcept;
     void DestroySwapChainImages(SwapChainRecord& record, bool keepSwapchain) noexcept;
     Result<void> RecreateSwapChain(SwapChainRecord& record) noexcept;

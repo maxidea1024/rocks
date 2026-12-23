@@ -31,6 +31,7 @@ class EditorAssetSession;
 class EditorCommands;
 class EditorNotifications;
 class EditorLevelSession;
+class LevelViewportKeys;
 class MenuRegistry;
 class PanelHost;
 class ShellAssetBrowsing;
@@ -106,6 +107,9 @@ struct PanelContext {
     // "Load on Startup" 설정이다(43장 STD262 — 설정 화면 Startup 행이 보이고 바꾼다, 셸 수명).
     // 패널보다 오래 산다. 없을 수 있다(셸 밖 시험 패널 — 그때 그 행이 없다).
     StartupProject* startupProject = nullptr;
+    // 받지 않은 키를 지금 레벨 viewport에 보내는 길이다(37.17절 STD276, 셸 수명). 패널보다 오래
+    // 산다. 없을 수 있다(셸 밖 시험 패널 — 그때 키는 위로 올라간다).
+    LevelViewportKeys* levelKeys = nullptr;
     // 이 내용이 든 자리와 그 자리의 패널 id다(Docs/Design/RocksStrata 20.10절 STD162 — 독 탭이면
     // 패널 등록부, 서랍이면 셸 서랍). 셸 수명 동안 산다(id 문자열도). 없을 수 있다(셸 밖 시험
     // 패널).

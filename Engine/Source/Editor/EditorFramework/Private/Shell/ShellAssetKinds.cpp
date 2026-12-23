@@ -19,7 +19,7 @@ constexpr ui::VectorImageKey KindIcon(const char* name) noexcept {
 // 도구 이름 → 종류다(표시 이름은 UE 클래스 표시 이름을 따르고 Rocks 고유 형식은 Rocks 이름 — 색은
 // 견본 Content Browser 형식 색과 같다). 같은 아이콘을 쓰는 형식이 여럿일 수 있다. Material은
 // EditorMaterial 모듈이, StaticMesh·SkeletalMesh는 EditorMesh 모듈이 같은 표시 이름·아이콘·색·
-// 분류로 등록한다(Docs/Design/MaterialEditor 5.8절·MeshEditor 6.4절 — 표에 두면 그 등록이
+// 분류로 등록한다(Docs/Design/MaterialEditor 5.8절·MeshEditor 6.4절 — 테이블에 두면 그 등록이
 // AlreadyExists다, STD148).
 constexpr ShellAssetKindRow ShellAssetKindTable[] = {
     {"MaterialInstance", Loc("AssetKind.MaterialInstance", "Material Instance"),
@@ -54,19 +54,6 @@ constexpr ShellAssetKindRow ShellAssetKindTable[] = {
      KindIcon("AssetBrowser/AnimationClip"), ui::ThemeSlot::AccentPink, AssetCategory::Animation},
     {"PrefabAsset", Loc("AssetKind.PrefabAsset", "Prefab"), KindIcon("AssetBrowser/Prefab"),
      ui::ThemeSlot::AccentBlue, AssetCategory::Basic},
-    {"SoundClip", Loc("AssetKind.SoundClip", "Sound Clip"), KindIcon("AssetBrowser/Sound"),
-     ui::ThemeSlot::AccentPurple, AssetCategory::Audio},
-    {"SoundGraph", Loc("AssetKind.SoundGraph", "Sound Graph"), KindIcon("AssetBrowser/SoundEvent"),
-     ui::ThemeSlot::AccentPurple, AssetCategory::Audio},
-    {"SoundGraphPatch", Loc("AssetKind.SoundGraphPatch", "Sound Graph Patch"),
-     KindIcon("AssetBrowser/SoundEvent"), ui::ThemeSlot::AccentPurple, AssetCategory::Audio},
-    {"AttenuationSettings", Loc("AssetKind.AttenuationSettings", "Sound Attenuation"),
-     KindIcon("AssetBrowser/AttenuationSettings"), ui::ThemeSlot::AccentPurple,
-     AssetCategory::Audio},
-    {"DialogueLine", Loc("AssetKind.DialogueLine", "Dialogue Line"), KindIcon("AssetBrowser/Sound"),
-     ui::ThemeSlot::AccentPurple, AssetCategory::Audio},
-    {"DialogueVoice", Loc("AssetKind.DialogueVoice", "Dialogue Voice"),
-     KindIcon("AssetBrowser/Sound"), ui::ThemeSlot::AccentPurple, AssetCategory::Audio},
     {"FloatCurveAsset", Loc("AssetKind.FloatCurveAsset", "Float Curve"),
      KindIcon("AssetBrowser/Curve"), ui::ThemeSlot::AccentYellow, AssetCategory::Misc},
     {"VectorCurveAsset", Loc("AssetKind.VectorCurveAsset", "Vector Curve"),
@@ -148,7 +135,7 @@ Result<void> ShellAssetKinds::Register(AssetKindRegistry& kinds, TypeRegistry& t
             continue;
         }
 
-        // 칸은 위에서 표 크기만큼 잡았다.
+        // 칸은 위에서 테이블 크기만큼 잡았다.
         (void)tokens_.TryPushBack(Move(token.Value()));
     }
 

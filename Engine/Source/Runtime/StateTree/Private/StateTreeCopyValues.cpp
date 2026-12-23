@@ -76,6 +76,15 @@ StateTreeNumber StateTreeReadNumber(ValueKind kind, const void* value) noexcept 
     case ValueKind::UInt8:
         number.integer = *static_cast<const uint8*>(value);
         break;
+    case ValueKind::UInt16:
+        number.integer = *static_cast<const uint16*>(value);
+        break;
+    case ValueKind::Int8:
+        number.integer = *static_cast<const int8*>(value);
+        break;
+    case ValueKind::Int16:
+        number.integer = *static_cast<const int16*>(value);
+        break;
     case ValueKind::Int32:
         number.integer = *static_cast<const int32*>(value);
         break;
@@ -84,6 +93,10 @@ StateTreeNumber StateTreeReadNumber(ValueKind kind, const void* value) noexcept 
         break;
     case ValueKind::Int64:
         number.integer = *static_cast<const int64*>(value);
+        break;
+    // enum underlying으로만 온다. 열거자 값의 표현처럼 bit를 그대로 옮긴다(11.8절).
+    case ValueKind::UInt64:
+        number.integer = static_cast<int64>(*static_cast<const uint64*>(value));
         break;
     case ValueKind::Float32:
         number.real = true;

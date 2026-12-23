@@ -1,5 +1,6 @@
 #include <Renderer/SkyAtmosphere.h>
 
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 #include <RenderBase/LcgFractionStream.h>
@@ -198,6 +199,8 @@ struct SkySampling {
 struct SkyIntegration {
     SkySampling sampling;
     bool ground = false;
+    // 광선이 지면에 닿는 곳에서 자르는가다. 끝점을 지면으로 이미 옮긴 구간은 거짓으로 둔다.
+    bool isClippedToGround = true;
     bool mieRayPhase = false;
     Vec3d lightDirection{0.0, 0.0, 1.0};
     Vec3d lightIlluminance;
@@ -353,7 +356,7 @@ SkyIntegrationResult Integrate(const RenderSkyAtmosphereDesc& atmosphere, const 
         return result;
     }
 
-    if (noBottom) {
+    if (noBottom || !input.isClippedToGround) {
         tMax = math::Max(topHit.x, topHit.y);
     } else {
         tBottom = math::Max(0.0, math::Min(bottomHit.x, bottomHit.y));
@@ -1091,6 +1094,78 @@ Vec2d SkyAerialPerspective360Uv(const Vec3d& direction) noexcept {
 
 namespace {
 
+// 카메라에서 표본점까지의 AP 적분 구간이다.
+struct SkyAerialRay {
+    Vec3d start;
+    Vec3d direction;
+    double lengthKm = 0.0;
+    // 지평선 아래의 표본점을 지면이나 지평선 너머의 대칭점으로 옮겼는가다.
+    bool isMovedToGround = false;
+    // 거짓이면 구간이 대기를 지나지 않는다(휘도 0, 투과율 1).
+    bool isInAtmosphere = false;
+};
+
+// 카메라에서 direction 쪽으로 AP 시작 거리 + distanceKm에 있는 표본점까지의 구간이다. 표본점이 지면
+// 아래이거나 지평선 너머면 카메라를 올리고 표본점을 지면으로 옮기고, 대기 밖 카메라는 대기
+// 꼭대기에서 시작한다.
+SkyAerialRay MakeSkyAerialRay(const RenderSkyAtmosphereDesc& atmosphere,
+                              const SkyAtmosphereViewData& view, Vec3d camera, Vec3d direction,
+                              double distanceKm) noexcept {
+    const double bottom = atmosphere.bottomRadiusKm;
+    double tMax = distanceKm;
+    Vec3d rayStart = camera + direction * view.aerialPerspectiveStartDepthKm;
+    Vec3d voxel = rayStart + direction * tMax;
+    const double voxelHeight = voxel.Length();
+    const bool underGround = voxelHeight < bottom;
+    const Vec3d cameraToVoxel = voxel - camera;
+    const double cameraToVoxelLength = cameraToVoxel.Length();
+    const Vec3d cameraToVoxelDirection = cameraToVoxel / cameraToVoxelLength;
+    const double planetNear =
+        RaySphereIntersectNearest(camera, cameraToVoxelDirection, Vec3d(), bottom);
+    const bool belowHorizon = planetNear > 0.0 && cameraToVoxelLength > planetNear;
+    if (belowHorizon || underGround) {
+        camera = camera + Normalized(camera) * SkyAerialPerspectiveCameraLiftKm;
+        const Vec3d voxelNormal = Normalized(voxel);
+        const Vec3d cameraOnGround = Normalized(camera) * bottom;
+        const Vec3d voxelOnGround = voxelNormal * bottom;
+        const Vec3d voxelGroundToRayStart = camera - voxelOnGround;
+        if (belowHorizon && Dot(Normalized(voxelGroundToRayStart), voxelNormal) <
+                                SkyAerialPerspectiveGroundDotLimit) {
+            const Vec3d middle = (cameraOnGround + voxelOnGround) * 0.5;
+            const Vec3d middleOnGround = Normalized(middle) * bottom;
+            voxel = camera + (middleOnGround - camera) * 2.0;
+        } else if (underGround) {
+            voxel = voxelNormal * bottom;
+        }
+
+        direction = Normalized(voxel - camera);
+        rayStart = camera + direction * view.aerialPerspectiveStartDepthKm;
+        tMax = (voxel - rayStart).Length();
+    }
+
+    SkyAerialRay ray;
+    ray.isMovedToGround = belowHorizon || underGround;
+    if (rayStart.Length() >= atmosphere.topRadiusKm) {
+        const Vec3d previous = rayStart;
+        if (!MoveToTopAtmosphere(rayStart, direction, atmosphere.topRadiusKm)) {
+            return ray;
+        }
+
+        const double toAtmosphere = (previous - rayStart).Length();
+        if (tMax < toAtmosphere) {
+            return ray;
+        }
+
+        tMax = math::Max(0.0, tMax - toAtmosphere);
+    }
+
+    ray.start = rayStart;
+    ray.direction = direction;
+    ray.lengthKm = tMax;
+    ray.isInAtmosphere = true;
+    return ray;
+}
+
 // AP 볼륨 본체다. clipToTranslatedWorld가 null이면 360 방식(위도·경도 셀 — 44.5f절 VC6d2)이다.
 Result<void>
 BuildAerialPerspectiveVolume(const RenderSkyAtmosphereDesc& atmosphere,
@@ -1119,7 +1194,6 @@ BuildAerialPerspectiveVolume(const RenderSkyAtmosphereDesc& atmosphere,
     const SkySampleCounts counts = ResolveSkySampleCounts(atmosphere);
     const double depthResolution = SkyAerialPerspectiveLutDepth;
     const double sliceLengthKm = SkyAerialPerspectiveDepthKm / depthResolution;
-    const double bottom = atmosphere.bottomRadiusKm;
     SkyIntegration input;
     input.mieRayPhase = true;
     SetSkyIntegrationLights(atmosphere, lights, input);
@@ -1145,68 +1219,27 @@ BuildAerialPerspectiveVolume(const RenderSkyAtmosphereDesc& atmosphere,
                                     x;
                 const double u = (x + 0.5) / SkyAerialPerspectiveLutSize;
                 const double v = (y + 0.5) / SkyAerialPerspectiveLutSize;
-                Vec3d direction =
+                const Vec3d direction =
                     clipToTranslatedWorld == nullptr
                         ? SkyAerialPerspective360Direction(u, v)
                         : ScreenDirection(*clipToTranslatedWorld, u * 2.0 - 1.0, 1.0 - v * 2.0);
-                Vec3d camera =
+                const Vec3d camera =
                     SkyAtmosphereRayStartKm(atmosphere, view, u * 2.0 - 1.0, 1.0 - v * 2.0);
                 double slice = (z + 0.5) / depthResolution;
                 slice *= slice;
                 slice *= depthResolution;
-                Vec3d rayStart = camera + direction * view.aerialPerspectiveStartDepthKm;
-                double tMax = slice * sliceLengthKm;
-                Vec3d voxel = rayStart + direction * tMax;
-                const double voxelHeight = voxel.Length();
-                const bool underGround = voxelHeight < bottom;
-                const Vec3d cameraToVoxel = voxel - camera;
-                const double cameraToVoxelLength = cameraToVoxel.Length();
-                const Vec3d cameraToVoxelDirection = cameraToVoxel / cameraToVoxelLength;
-                const double planetNear =
-                    RaySphereIntersectNearest(camera, cameraToVoxelDirection, Vec3d(), bottom);
-                const bool belowHorizon = planetNear > 0.0 && cameraToVoxelLength > planetNear;
-                if (belowHorizon || underGround) {
-                    camera = camera + Normalized(camera) * SkyAerialPerspectiveCameraLiftKm;
-                    const Vec3d voxelNormal = Normalized(voxel);
-                    const Vec3d cameraOnGround = Normalized(camera) * bottom;
-                    const Vec3d voxelOnGround = voxelNormal * bottom;
-                    const Vec3d voxelGroundToRayStart = camera - voxelOnGround;
-                    if (belowHorizon && Dot(Normalized(voxelGroundToRayStart), voxelNormal) <
-                                            SkyAerialPerspectiveGroundDotLimit) {
-                        const Vec3d middle = (cameraOnGround + voxelOnGround) * 0.5;
-                        const Vec3d middleOnGround = Normalized(middle) * bottom;
-                        voxel = camera + (middleOnGround - camera) * 2.0;
-                    } else if (underGround) {
-                        voxel = voxelNormal * bottom;
-                    }
-
-                    direction = Normalized(voxel - camera);
-                    rayStart = camera + direction * view.aerialPerspectiveStartDepthKm;
-                    tMax = (voxel - rayStart).Length();
-                }
-
-                double tMaxMax = tMax;
-                if (rayStart.Length() >= atmosphere.topRadiusKm) {
-                    const Vec3d previous = rayStart;
-                    if (!MoveToTopAtmosphere(rayStart, direction, atmosphere.topRadiusKm)) {
-                        storeEmpty(texel);
-                        continue;
-                    }
-
-                    const double toAtmosphere = (previous - rayStart).Length();
-                    if (tMaxMax < toAtmosphere) {
-                        storeEmpty(texel);
-                        continue;
-                    }
-
-                    tMaxMax = math::Max(0.0, tMaxMax - toAtmosphere);
+                const SkyAerialRay ray =
+                    MakeSkyAerialRay(atmosphere, view, camera, direction, slice * sliceLengthKm);
+                if (!ray.isInAtmosphere) {
+                    storeEmpty(texel);
+                    continue;
                 }
 
                 input.sampling.sampleCount =
                     math::Max(1.0, (z + 1.0) * counts.aerialPerspectiveSamplesPerSlice);
-                input.maxTraceKm = tMaxMax;
+                input.maxTraceKm = ray.lengthKm;
                 const SkyIntegrationResult result =
-                    Integrate(atmosphere, rayStart, direction, input);
+                    Integrate(atmosphere, ray.start, ray.direction, input);
                 Store(out, texel, result.luminance, GreyScale(result.transmittance));
                 if (separate) {
                     Store(*mieOnly, texel, result.luminanceMie, GreyScale(result.transmittanceMie));
@@ -1273,6 +1306,31 @@ Vec4d SampleSkyLut3D(Span<const float> lut, uint32 width, uint32 height, uint32 
     return slice(z0) * (1.0 - fz) + slice(z0 + 1.0) * fz;
 }
 
+namespace {
+
+// 하늘 픽셀 ray march의 적분 입력이다(가변 표본 수).
+SkyIntegration MakeSkyRayMarchInput(const RenderSkyAtmosphereDesc& atmosphere,
+                                    const SkyAtmosphereViewData& view,
+                                    const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount],
+                                    const SkyAtmosphereLuts& luts,
+                                    const SkyCloudShadowSampler* cloudShadow) noexcept {
+    const SkySampleCounts counts = ResolveSkySampleCounts(atmosphere);
+    SkyIntegration input;
+    input.sampling.variable = true;
+    input.sampling.minCount = SkySampleCountMin;
+    input.sampling.maxCount = counts.sampleCountMax;
+    input.sampling.distanceToMaxInv = 1.0 / SkyDistanceToSampleCountMaxKm;
+    input.mieRayPhase = true;
+    SetSkyIntegrationLights(atmosphere, lights, input);
+    input.transmittance = luts.transmittance.View();
+    input.multiScattering = luts.multiScattering.View();
+    input.cloudShadow = cloudShadow;
+    input.cloudShadowView = &view;
+    return input;
+}
+
+} // namespace
+
 SkyAtmospherePixel EvaluateSkyAtmosphereRayMarch(
     const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
     const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount], const SkyAtmosphereLuts& luts,
@@ -1287,18 +1345,7 @@ SkyAtmospherePixel EvaluateSkyAtmosphereRayMarch(
 
     // 시작 거리는 대기 꼭대기로 옮긴 뒤 더한다(UE :1094 — 44.5f절 VC6h1).
     position = position + direction * options.startKm;
-    const SkySampleCounts counts = ResolveSkySampleCounts(atmosphere);
-    SkyIntegration input;
-    input.sampling.variable = true;
-    input.sampling.minCount = SkySampleCountMin;
-    input.sampling.maxCount = counts.sampleCountMax;
-    input.sampling.distanceToMaxInv = 1.0 / SkyDistanceToSampleCountMaxKm;
-    input.mieRayPhase = true;
-    SetSkyIntegrationLights(atmosphere, lights, input);
-    input.transmittance = luts.transmittance.View();
-    input.multiScattering = luts.multiScattering.View();
-    input.cloudShadow = cloudShadow;
-    input.cloudShadowView = &view;
+    SkyIntegration input = MakeSkyRayMarchInput(atmosphere, view, lights, luts, cloudShadow);
     input.viewDistanceScale = options.viewDistanceScale;
     input.maxTraceKm = options.maxDistanceKm;
     const SkyIntegrationResult result = Integrate(atmosphere, position, direction, input);
@@ -1307,6 +1354,90 @@ SkyAtmospherePixel EvaluateSkyAtmosphereRayMarch(
                           : result.luminance;
     pixel.transmittance = GreyScale(result.transmittance);
     return pixel;
+}
+
+namespace {
+
+// view 시작 거리에서 lengthKm만큼 간 공중 원근 구간의 적분이다. 구간이 없거나 대기를 지나지 않으면
+// 거짓이다.
+bool IntegrateSkyAerialPerspective(const RenderSkyAtmosphereDesc& atmosphere,
+                                   const SkyAtmosphereViewData& view,
+                                   const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount],
+                                   const SkyAtmosphereLuts& luts, const Vec3d& direction,
+                                   double lengthKm, const SkyCloudShadowSampler* cloudShadow,
+                                   bool separateMieRayleigh,
+                                   SkyIntegrationResult& result) noexcept {
+    if (lengthKm <= 0.0) {
+        return false;
+    }
+
+    const SkyAerialRay ray = MakeSkyAerialRay(atmosphere, view, PlanetCameraKm(view), direction, lengthKm);
+    if (!ray.isInAtmosphere) {
+        return false;
+    }
+
+    SkyIntegration input = MakeSkyRayMarchInput(atmosphere, view, lights, luts, cloudShadow);
+    input.viewDistanceScale = atmosphere.aerialPerspectiveViewDistanceScale;
+    input.maxTraceKm = ray.lengthKm;
+    // 옮긴 구간은 지면에 접하기도 한다. 그때 지면에서 자르면 반올림에 따라 절반만 적분한다.
+    input.isClippedToGround = !ray.isMovedToGround;
+    input.separateMieRayleigh = separateMieRayleigh;
+    result = Integrate(atmosphere, ray.start, ray.direction, input);
+    return true;
+}
+
+} // namespace
+
+SkyAtmospherePixel EvaluateSkyAerialPerspective(
+    const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
+    const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount], const SkyAtmosphereLuts& luts,
+    const Vec3d& direction, double distanceKm, const SkyCloudShadowSampler* cloudShadow) noexcept {
+    SkyAtmospherePixel pixel;
+    SkyIntegrationResult result;
+    if (IntegrateSkyAerialPerspective(atmosphere, view, lights, luts, direction,
+                                      distanceKm - view.aerialPerspectiveStartDepthKm, cloudShadow,
+                                      false, result)) {
+        pixel.luminance = result.luminance;
+        pixel.transmittance = GreyScale(result.transmittance);
+    }
+
+    return pixel;
+}
+
+SkyAtmospherePixel EvaluateSkySeparatedAerialPerspective(
+    const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
+    const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount], const SkyAtmosphereLuts& luts,
+    const Vec3d& direction, double distanceKm, const SkyAerialComponentStart& rayleigh,
+    const SkyAerialComponentStart& mie, const SkyCloudShadowSampler* cloudShadow) noexcept {
+    SkyAtmospherePixel pixel;
+    for (const bool isMie : {false, true}) {
+        const SkyAerialComponentStart& component = isMie ? mie : rayleigh;
+        const double depthKm =
+            distanceKm - math::Max(view.aerialPerspectiveStartDepthKm, component.startKm);
+        SkyIntegrationResult result;
+        if (!IntegrateSkyAerialPerspective(atmosphere, view, lights, luts, direction, depthKm,
+                                           cloudShadow, true, result)) {
+            continue;
+        }
+
+        const double weight = SkySaturate(depthKm * component.fadeInvKm);
+        const double transmittance =
+            GreyScale(isMie ? result.transmittanceMie : result.transmittanceRay);
+        pixel.luminance =
+            pixel.luminance + (isMie ? result.luminanceMie : result.luminanceRay) * weight;
+        pixel.transmittance *= 1.0 - weight * (1.0 - transmittance);
+    }
+
+    return pixel;
+}
+
+Vec3d SampleSkyViewLut(const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
+                       Span<const float> skyView, const Vec3d& direction) noexcept {
+    const Vec3d local = ToReferential(view, direction);
+    const Vec2d uv =
+        ComputeSkyViewLutUv(local, PlanetCameraKm(view).Length(), atmosphere.bottomRadiusKm);
+    const Vec4d sky = SampleSkyLut2D(skyView, SkyViewLutWidth, SkyViewLutHeight, uv.x, uv.y);
+    return Multiply(Vec3d(sky.x, sky.y, sky.z), atmosphere.skyLuminanceFactor);
 }
 
 SkyAtmospherePixel EvaluateSkyAtmospherePixel(
@@ -1327,12 +1458,8 @@ SkyAtmospherePixel EvaluateSkyAtmospherePixel(
         const double viewHeight = PlanetCameraKm(view).Length();
         if (viewHeight < atmosphere.topRadiusKm * SkyPlanetRadiusRatioSafeEdge) {
             // FASTSKY(:1003): sky view LUT.
-            const Vec3d local = ToReferential(view, direction);
-            const Vec2d uv = ComputeSkyViewLutUv(local, viewHeight, atmosphere.bottomRadiusKm);
-            const Vec4d sky =
-                SampleSkyLut2D(luts.skyView.View(), SkyViewLutWidth, SkyViewLutHeight, uv.x, uv.y);
             luminance =
-                luminance + Multiply(Vec3d(sky.x, sky.y, sky.z), atmosphere.skyLuminanceFactor);
+                luminance + SampleSkyViewLut(atmosphere, view, luts.skyView.View(), direction);
             pixel.luminance = MinScalar(luminance, SkyMaxOutputLuminance);
             pixel.transmittance = 1.0;
             return pixel;

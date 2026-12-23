@@ -11,10 +11,10 @@ Texture2D<float4> PreviousColorTexture;
 
 float4 VisualizeReprojectionPixel(float4 position : SV_Position, float2 texcoord : TEXCOORD0) : SV_Target0 {
     const int2 pixel = int2(position.xy);
-    const float2 uv = position.xy / VisualizeMotion.target.xy;
+    const float2 uv = position.xy / target.xy;
     const VisualizedMotion motion = LoadVisualizedMotion(uv);
     const float4 color = SceneColorTexture.Load(int3(pixel, 0));
-    const float4 previous = PostSampleClamped(PreviousColorTexture, VisualizeMotion.target.zw, uv - motion.delta);
+    const float4 previous = PostSampleClamped(PreviousColorTexture, target.zw, uv - motion.delta);
     const float luminance = dot(color.rgb, PostLuminanceWeights);
     const float previousLuminance = dot(previous.rgb, PostLuminanceWeights);
     const float average = (luminance + previousLuminance) * 0.5;

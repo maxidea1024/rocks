@@ -1,4 +1,7 @@
+#include <Base/InitializerList.h>
 #include <TestSupport/Test.h>
+#include <NetBase/NetMemory.h>
+#include <NetSocket/NetInterfaces.h>
 #include <NetSocket/NetResolver.h>
 #include <NetSocket/NetSocket.h>
 #include <NetSocket/NetSocketStats.h>
@@ -173,6 +176,43 @@ TEST(NetUdpSocket_OpenErrorsAndRebind) {
     CHECK(after.Port() != before.Port() && after.WithPort(1) == before.WithPort(1));
 }
 
+// 망의 수와 주소는 기계마다 다르다. 어디서나 참인 것만 본다.
+TEST(NetInterfaces_EntriesAreConsistent) {
+    Array<NetInterface> interfaces(NetAllocator());
+    REQUIRE(TryListNetInterfaces(interfaces));
+    bool hasLoopback = false;
+    for (const NetInterface& entry : interfaces) {
+        CHECK(entry.address.IsIp() && entry.address.Port() == 0 && entry.index != 0);
+        CHECK(entry.isLoopback || !entry.address.IsLoopback());
+        CHECK(!entry.broadcast.IsValid() || (entry.broadcast.Kind() == NetAddressKind::Ipv4 &&
+                                             !(entry.broadcast == entry.address)));
+        hasLoopback = hasLoopback || entry.isLoopback;
+    }
+
+    CHECK(hasLoopback);
+}
+
+TEST(NetUdpSocket_LanOptionsDoNotBreakTheSocket) {
+    REQUIRE(TryRegisterNetSocketStats());
+    auto group = NetAddress::TryParse("[ff12::526f:636b]:1");
+    REQUIRE(group);
+    NetSocketDesc desc;
+    desc.allowBroadcast = true;
+    desc.multicastGroup = group.Value();
+    auto server = NetSocket::TryOpen(desc);
+    auto client = NetSocket::TryOpen(desc);
+    REQUIRE(server && client);
+    NetStatBlock stats;
+    const uint8 payload[] = {1, 2, 3};
+    const uint16 port = server.Value().LocalAddress().Port();
+    REQUIRE(
+        SendOne(client.Value(), NetAddress::Ipv4Loopback(port), Span<const uint8>(payload), stats));
+    uint8 buffer[16];
+    NetReceiveSlot slot;
+    REQUIRE(ReceiveOne(server.Value(), Span<uint8>(buffer), slot, stats));
+    CHECK(slot.byteCount == 3);
+}
+
 TEST(NetResolver_LiteralsAndErrors) {
     NetAddress addresses[4];
     auto count = TryResolveNetHost("127.0.0.1", 80, Span<NetAddress>(addresses));
@@ -189,6 +229,34 @@ TEST(NetResolver_LiteralsAndErrors) {
     CHECK(rejects("", 80) && rejects("localhost", 0) && rejects("a b", 80));
     CHECK(rejects("\xED\x95\x9C", 80));
     CHECK(TryResolveNetHost("localhost", 80, {}).Error() == ErrorCode::InvalidArgument);
+}
+
+TEST(NetResolver_TargetText) {
+    NetAddress addresses[2];
+    const auto resolve = [&](StringView text) noexcept {
+        return TryResolveNetTarget(text, 7777, Span<NetAddress>(addresses));
+    };
+    auto count = resolve("203.0.113.7");
+    REQUIRE(count);
+    CHECK(count.Value() == 1 && addresses[0].Port() == 7777);
+    REQUIRE(resolve("[2001:db8::1]:80"));
+    CHECK(addresses[0].Kind() == NetAddressKind::Ipv6 && addresses[0].Port() == 80);
+    REQUIRE(resolve("localhost:81"));
+    CHECK(addresses[0].IsLoopback() && addresses[0].Port() == 81);
+    REQUIRE(resolve("localhost"));
+    CHECK(addresses[0].IsLoopback() && addresses[0].Port() == 7777);
+
+    for (const StringView text :
+         {StringView(""), StringView("localhost:"), StringView("localhost:0"),
+          StringView("localhost:65536"), StringView("localhost:x"), StringView(":80")}) {
+        CHECK(resolve(text).Error() == ErrorCode::InvalidArgument);
+        CHECK(TrySplitNetTarget(text, 7777).Error() == ErrorCode::InvalidArgument);
+    }
+
+    auto split = TrySplitNetTarget("play.example.com:81", 7777);
+    REQUIRE(split);
+    CHECK(split.Value().host == StringView("play.example.com") && split.Value().port == 81);
+    CHECK(TryResolveNetTarget("203.0.113.7", 7777, {}).Error() == ErrorCode::InvalidArgument);
 }
 
 } // namespace net_udp_socket_tests_file

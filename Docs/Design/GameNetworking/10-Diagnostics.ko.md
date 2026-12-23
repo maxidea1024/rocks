@@ -62,7 +62,7 @@ public:
 | 영역 | 이름(`net.` 생략) | 범위·단계 |
 | --- | --- | --- |
 | 소켓 | `socket.recv_datagrams`·`recv_bytes`·`sent_datagrams`·`sent_bytes`, `socket.send_blocked`(송신 버퍼 참), `socket.send_failed`(그 datagram만의 실패), `socket.recv_overflow`(OS 버림), `socket.recv_truncated`(buffer보다 김), `socket.batch_size`(히스토그램), `socket.send_dropped`(송신 버퍼가 풀리지 않아 끝점이 버림), `socket.sim_dropped`(조건 시뮬레이터가 버림), `socket.unknown_type`, `socket.unknown_index` | L·0 |
-| handshake | `handshake.hello`·`cookie_sent`·`cookie_forced`·`welcome`·`completed`, `handshake.dropped.rate`·`.format`·`.half_open_full`·`.bad_key`, `handshake.time_ms`(히스토그램) | H·0 |
+| handshake | `handshake.hello`·`cookie_sent`·`cookie_forced`·`welcome`·`completed`, `handshake.dropped.rate`·`.format`·`.half_open_full`·`.bad_key`·`.full`(연결 수 상한), `handshake.time_ms`(히스토그램) | H·0 |
 | 암호 | `crypto.seal_ns`·`open_ns`(표본 측정), `crypto.open_failed`, `crypto.replay_rejected` | L·1 |
 | 패킷 | `packet.sent`·`recv`·`sent_bytes`·`recv_bytes`·`lost`·`late`·`duplicate`, `packet.ack_unknown`, `packet.record_pool_full`, `packet.size`(히스토그램), `packet.wasted_bits`(NW5 — bit 단위로 채우는 frame이 생길 때), `packet.per_tick`(히스토그램) | C·0 |
 | frame | `frame.<종류>.bytes`·`count`(종류 13개, 3.5절) | C·1 |
@@ -71,7 +71,7 @@ public:
 | 신뢰 | `reliable.sent`·`resent`·`delivered`, `reliable.queued_bytes`, `reliable.window_full`, `reliable.reorder_depth` | C·0 |
 | 주소 이동 | `path.migrated`(같은 종류에서 주소만 바뀜), `path.probe_failed` | C·0 |
 | 경로·NAT | `path.kind.<종류>`(연결 수), `path.switch.up`·`down`, `nat.type.<종류>`, `nat.punch.success`·`timeout`·`skipped_symmetric`·`no_candidate`, `nat.punch.time_ms`, `relay.bytes_in`·`bytes_out`, `relay.slot_dropped` | H·0, P·0 |
-| 세션 | `session.join.accepted`·`rejected.<사유>`, `session.join.pending`(gauge)·`pending_timeout`, `session.join.verify_ms`·`auth_ms`·`approve_ms`·`time_ms`, `session.initial_sync.ms`·`bytes`·`objects`, `session.close.<사유>`, `session.reconnect.ok`·`expired`, `session.connections`(gauge) | H·0 |
+| 세션 | `session.join.accepted`·`rejected.<사유>`, `session.join.pending`(gauge)·`pending_timeout`, `session.join.auth_ms`·`time_ms`, `session.initial_sync.ms`·`bytes`·`objects`, `session.close.<사유>`·`by_peer`, `session.reconnect.ok`·`expired`, `session.players`(gauge — 참가했거나 승인을 기다리는 수), `query.recv`·`answered`·`limited` | H·0 |
 | 복제 | `repl.objects`(gauge), `repl.dirty_objects`, `repl.quantized`·`repl.unchanged_after_quantize`, `repl.created`·`destroyed`, `repl.create_replaced`·`destroy_unknown`, `repl.stale_block_records`, `repl.epoch_skipped`, `repl.level_block_pending`(gauge), `repl.asset_waiting`(gauge), `repl.slots_awaiting_reuse`(gauge), `repl.records_sent`, `repl.shared_hits`·`shared_misses`, `repl.oversize`, `repl.resent_records`, `repl.tokens`·`token_bytes`·`tokens_full`·`token_unresolved`, `repl.local_replicated_class`, `repl.unresolved_refs`, `quantize.clamped` | H·0, C·0 |
 | 복제(타입) | `schema.<타입>.bytes`·`records`·`creates`·`resent`, `schema.<타입>.field.<필드>.bits`·`count` | S·1, 필드는 2 |
 | 관심 | `interest.scope_size`(gauge), `interest.entered`·`left`·`leave_pending`, `interest.candidates`, `interest.refine_checks`, `interest.cell_moves`, `filter.<이름>.checks`·`ns` | C·0, F·1 |
@@ -228,6 +228,12 @@ public:
 - 캡처 파일은 기록 재생의 source(5.10절)와 사전 학습 압축의 학습 자료(7.8절)로도 쓴다. 형식을 하나로 둔다.
 - wire 형식 회귀 시험의 golden도 이 형식이다(11.4절).
 
+`net-query` Commandlet(같은 모듈)은 서버 상태 질의(5.9절)를 보낸다. 운영 감시 스크립트와 LAN 확인에 쓴다.
+
+- `net-query <주소[:port]>`: 서버 하나를 묻는다. 이름이면 푼 주소(최대 4개)를 모두 묻고 첫 답을 쓴다. 답이 없으면 종료 코드 1이다.
+- `net-query --lan [--port <port>] [--port-count <수>]`: LAN의 서버를 모두 적는다.
+- `--format text|json`. RTT, 인원·정원, 월드, 빌드 ID, 해시, 공개키, 속성을 낸다.
+
 ## 10.11 질의와 검증 도구
 
 **`net.object <객체> [연결]`** — 등록 여부, `NetObjectId`, schema, 필터 종류, 격자 칸, 소유 연결, 역할. 필드마다 지금 값·양자화 값·변경 순번. 연결을 주면 그 연결의 상태(6.6절), `sentRev`·`ackedRev`, 마지막 송신 순번, 지금 우선순위와 순위, 송신 주기 단계.
@@ -278,7 +284,7 @@ Door_12 (id 4821) -> conn 3
 
 전용 서버, `NetRelay`, `NetMatch`가 밖으로 내는 값이다(`NetMatch`의 통계 표와 경보 값은 13.5절).
 
-- `net.metrics.interval`(기본 10 s)마다 한 묶음: 단계 0 호스트 집계, 연결 사이 분포(RTT·손실·rate·굶음의 p50·p95·최댓값), tick 시간 p50·p99·최댓값과 넘침 수, 네트워크 단계별 CPU, 메모리, 종료 사유별 수, 경로 종류별 연결 수.
+- `net.metrics.interval`(기본 10 s)마다 한 묶음: 단계 0 호스트 집계, 연결 사이 분포(RTT·손실·rate·굶음의 p50·p95·최댓값), tick 시간 p50·p99·최댓값과 넘침 수, 프로세스 전체와 네트워크 단계별 CPU 시간, 메모리, 송수신 byte(UDP·IP 머리 포함)와 패킷 수, 종료 사유별 수, 경로 종류별 연결 수. 용량 산정표(11.7절)와 같은 항목·단위다.
 - 내보내는 곳: (a) 로그 한 줄 JSON(`LogNetMetrics`) (b) `--net-metrics-file <경로>` JSON lines (c) `net.metrics.statsd <주소:port>` statsd 형식 UDP. 서버가 HTTP endpoint를 열지는 않는다(수집기 쪽에서 변환한다).
 - 60 s마다 사람이 읽는 요약 한 줄을 `LogNet`에 쓴다.
 - 경보로 삼을 값: `tick.overrun`·`tick.dropped` 증가, `priority.starved` > 0 지속, `session.close.reliable_overflow`·`timeout` 급증, `handshake.dropped.*` 급증, `socket.recv_overflow` > 0.
@@ -291,6 +297,7 @@ Door_12 (id 4821) -> conn 3
 - `store` 방식: 전송·세션·복제 수신까지 돌고 받은 상태는 저장소에만 쓴다(게임 객체를 만들지 않는다). 입력은 입력 타입의 범위 안에서 만든 값이나 캡처의 입력이다. 프로세스 하나에 수백–수천 개를 띄운다.
 - `full` 방식: 게임 클라이언트를 화면 없이 돌린다(예측 포함). 게임 프로젝트의 봇 타깃으로 빌드한다. 수는 적다. 클라이언트 타깃이 있는 플랫폼에서만 된다(Linux는 Server·Program 타깃뿐이라 `store` 방식만 쓴다 — BuildTargets 3.7절).
 - 프로세스 안 봇: 서버 인자 `--net-bots N`은 같은 프로세스에 `store` 봇 N개를 메모리 소켓으로 붙인다. 가상 시각으로 돌릴 수 있어 CI의 결정적 규모 시험에 쓴다(11.4절).
+- 용량 측정: `--sweep <파일>`은 파일에 적은 축(연결 수·송신 상한·접속 속도 등)을 차례로 돌리고, 서버의 운영 지표(10.14절)와 합쳐 JSON과 표를 만든다(11.7절). 봇이 서버와 같은 기계에 있으면 서버의 비용은 프로세스 CPU 시간으로만 세고 결과에 그 사실을 적는다. `--plan <결과 파일> --inputs <입력 파일>`은 잰 결과로 인프라 산출서를 만든다.
 - 매치 방식: `--match <주소> --queue <이름> --party-size <분포>`는 매치메이킹을 거쳐 게임 서버에 붙는다(13.5절).
 - 보고: 봇 쪽 수신 byte·RTT·갱신 간격 분포. 서버 쪽 판단은 10.14절 지표로 한다.
 

@@ -149,6 +149,7 @@ TEST(Renderer_PostMaterialUserSceneTextures) {
 
     SystemAllocator allocator;
     NamePool pool(allocator);
+    REQUIRE(pool.Initialize(NamePoolConfig{}));
     auto bloomName = pool.TryIntern("Bloom");
     auto blurName = pool.TryIntern("Blur");
     REQUIRE(bloomName);
@@ -238,6 +239,8 @@ TEST(Renderer_PostMaterialGather) {
     SystemAllocator allocator;
     WorkerScheduler scheduler(allocator);
     render::Renderer renderer(allocator, render::RendererDesc{&scheduler, 2});
+    // 후처리가 없는 보기 모드(Wireframe)를 장치가 그릴 수 있다고 알린다.
+    renderer.SetWireframeFill(true);
     renderer_test::TestMaterialContext context;
     renderer.SetMaterialContext(&context.context);
     renderer_test::TestMaterialOptions post;

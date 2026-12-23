@@ -2,12 +2,14 @@
 
 #include <Core/Result.h>
 #include <TextLayout/FontDistanceFieldSettings.h>
+#include <TextLayout/LineBreaks.h>
 
 namespace rocks::config {
 class ConfigContext;
 } // namespace rocks::config
 
-// ui.font.* 글자 래스터 설정 변수다(Docs/Design/UiToolkit 49.2절 UO1b1, Docs/Design/Font 6.5·11절).
+// ui.font.*·ui.text.* 글자 설정 변수다(Docs/Design/UiToolkit 49.2절 UO1b1·20장, Docs/Design/Font
+// 6.5·11절).
 // UiWindowHost 모듈의 RegisterSettings가 등록하고, 설정 문맥이 묶인 게임 스레드에서 읽는다.
 // - ui.font.distance_field_enable(기본 true, UE UI.SlateSDFText.Enable): 거짓이면 모든 face가
 //   비트맵이다.
@@ -17,19 +19,27 @@ class ConfigContext;
 //   — 20.12절).
 // - ui.font.distance_field_level(기본 2, UE UI.SlateSDFText.ResolutionLevel): 1 low·2 medium·3 high
 //   해상도다.
+// - ui.text.hangul_wrapping(기본 1, UE Localization.HangulTextWrappingMethod): 0이면 한글 음절
+//   사이마다, 1이면 단어 단위로 줄을 나눈다. 다른 값은 UE처럼 1이다.
 //
 // 사용 예(창 묶음이 창마다 그리기 앞에서 읽어 FontText에 넘긴다 — 값이 같으면 아무것도 하지
 // 않는다):
 //   windows.SetFontRasterPolicySource(
 //       Delegate<text::FontRasterPolicy()>::CreateStatic(&ReadUiFontRasterPolicy));
+//   windows.SetHangulWrappingSource(
+//       Delegate<text::HangulWrapping()>::CreateStatic(&ReadUiHangulWrapping));
 namespace rocks::ui {
 
-// ui.font.* 변수를 등록한다(모듈 RegisterSettings가 부르고, 설정 문맥을 직접 만드는 시험도 부른다).
+// 위 변수를 모두 등록한다(모듈 RegisterSettings가 부르고, 설정 문맥을 직접 만드는 시험도 부른다).
 // 같은 문맥에 다시 부르면 멱등이다.
 ROCKS_UIWINDOWHOST_API Result<void> RegisterUiFontSettings(config::ConfigContext& context) noexcept;
 
-// 세 변수를 정책으로 읽는다. 범위 밖 level은 그대로 담기고 ResolveFontFaceRaster가 UE처럼 1 이하는
-// low, 3 이상은 high로 고른다. 설정 문맥이 묶인 스레드에서만 부른다(아니면 Fatal — CVar::Get 계약).
+// 거리장 세 변수를 정책으로 읽는다. 범위 밖 level은 그대로 담기고 ResolveFontFaceRaster가 UE처럼 1
+// 이하는 low, 3 이상은 high로 고른다. 설정 문맥이 묶인 스레드에서만 부른다(아니면 Fatal — CVar::Get
+// 계약).
 ROCKS_UIWINDOWHOST_API text::FontRasterPolicy ReadUiFontRasterPolicy() noexcept;
+
+// ui.text.hangul_wrapping을 읽는다. 스레드 조건은 위와 같다.
+ROCKS_UIWINDOWHOST_API text::HangulWrapping ReadUiHangulWrapping() noexcept;
 
 } // namespace rocks::ui

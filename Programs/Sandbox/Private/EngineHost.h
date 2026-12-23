@@ -24,7 +24,7 @@ struct EnginePadInjection {
 };
 
 // `--inject-pad-after-hud-ready`를 받는 횟수다.
-inline constexpr rocks::usize MaxEnginePadInjections = 8;
+inline constexpr rocks::usize MaxEnginePadInjections = 16;
 
 // 실행 이름이다(모듈 이름 — Game 타깃 `Sandbox`, 원천 모드 Program 타깃 `SandboxSource`).
 // 충돌 보고 프로그램 이름·로그 호스트 이름·시작 단계 보정 대상 이름이 이것이라 두 실행의 값이
@@ -49,6 +49,10 @@ struct EngineHostOptions {
     // UiToolkit 51.5절 "Sandbox HUD"). 없으면 창 렌더 실행은 HUD가 쿠킹에 있을 때 띄우고
     // capture 실행은 띄우지 않는다.
     bool hud = false;
+    // HUD를 띄운 뒤 첫 프레임 전에 inventory 견본(W_Inventory)을 연다(`--inventory` — Docs/Design/
+    // UiToolkit/53-Ut6Completion/53.07-Uh3Design.ko.md 53.7.5절 UH3e4). 글꼴이나 쿠킹의 견본이
+    // 없어 열지 못하면 실행 실패다. hud가 참이어야 한다.
+    bool inventory = false;
     // 기본 맵 대신 채울 쇼케이스다(`--showcase <name>` — Docs/Design/MaterialSystem 20장).
     SandboxShowcase showcase = SandboxShowcase::None;
     // 쇼케이스 자동 투어로 시작한다(`--showcase-tour` — Docs/Design/MaterialSystem 20.12절).
@@ -94,6 +98,9 @@ struct EngineHostOptions {
     bool graphicsValidation = false;
     // 창 모드의 시작 화면(스플래시)을 띄우지 않는다(`--no-splash`, Docs/Design/SplashScreen 4절).
     bool noSplash = false;
+    // 창을 화면에 띄우지 않는다(`--hidden-window` — 그리기·capture는 그대로 돌고 시작 화면도 없다).
+    // 자체 검사의 자식 실행이 쓴다.
+    bool hiddenWindow = false;
     // 화면 capture PNG 경로다(`--capture <path>`, Docs/Design/Renderer 23.7절 RS0b4e — 창 렌더
     // 경로와 frames가 있어야 한다). 상태 패널은 끄고, captureFrame 번째 프레임부터 매 프레임
     // capture해 실행 뒤 마지막 것을 RGBA8 PNG로 쓴다(쓰지 못하면 실행 실패).

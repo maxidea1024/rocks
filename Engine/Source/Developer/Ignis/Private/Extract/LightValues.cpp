@@ -87,6 +87,29 @@ BakeLightType BakeTypeOf(LightKind kind) noexcept {
     }
 }
 
+// 정적 그림자의 반그림자 폭이다(Docs/Design/Ignis 14.15.7절 — UE GetUniformPenumbraSize,
+// DirectionalLightComponent.cpp·PointLightComponent.cpp·RectLightComponent.cpp:302–314).
+float UniformPenumbraSizeOf(const BakeLight& light) noexcept {
+    constexpr float MinSize = 0.0001f;
+    constexpr float MaxSize = 1.0f;
+    constexpr float SizePerDegree = 0.05f;
+    constexpr float SizePerCentimeter = 0.005f;
+    constexpr float PointSize = 0.05f;
+    // 면적 그림자는 값이 이미 보이는 비율이다.
+    if (light.useAreaShadowsForStationaryLight) {
+        return MaxSize;
+    }
+
+    if (light.type == BakeLightType::Directional) {
+        return math::Clamp(light.lightSourceAngle * SizePerDegree, MinSize, MaxSize);
+    }
+
+    const float radius = light.type == BakeLightType::Rect
+                             ? math::Sqrt(light.sourceWidth * light.sourceHeight)
+                             : light.sourceRadius;
+    return math::Clamp(radius == 0.0f ? PointSize : radius * SizePerCentimeter, MinSize, MaxSize);
+}
+
 } // namespace
 
 } // namespace light_values
@@ -136,9 +159,12 @@ Result<void> ReadLightValues(World& world, ObjectHandle component, LightValues& 
         light.useAreaShadowsForStationaryLight =
             value.LightBakeSettings().useAreaShadowsForStationaryLight;
         light.castShadow = value.CastsShadows() && value.CastsStaticShadows();
+        out.castsRealTimeShadow = value.CastsShadows() && value.CastsDynamicShadows();
         out.useIesBrightness = value.UsesIesBrightness();
         out.iesBrightnessScale = value.IesBrightnessScale();
         out.lightFunction = !value.LightFunctionMaterial().asset.IsNull();
+        light.usesShadowChannel =
+            value.CastsStaticShadows() && (value.CastsShadows() || out.lightFunction);
         // Directional은 IES를 쓰지 않는다(런타임 RenderLightReader와 같다).
         out.ies = kind != LightKind::Directional ? value.IesTexture().asset : AssetId{};
     });
@@ -187,6 +213,7 @@ Result<void> ReadLightValues(World& world, ObjectHandle component, LightValues& 
             component, [&](DirectionalLightComponent& value) noexcept {
                 light.lightSourceAngle = value.LightSourceAngle();
                 light.lightSourceSoftAngle = value.LightSourceSoftAngle();
+                out.forwardShadingPriority = value.ForwardShadingPriority();
                 out.atmosphereSunIndex =
                     value.IsAtmosphereSunLight() ? value.AtmosphereSunLightIndex() : -1;
             });
@@ -195,6 +222,7 @@ Result<void> ReadLightValues(World& world, ObjectHandle component, LightValues& 
         break;
     }
 
+    light.uniformPenumbraSize = UniformPenumbraSizeOf(light);
     return specific;
 }
 

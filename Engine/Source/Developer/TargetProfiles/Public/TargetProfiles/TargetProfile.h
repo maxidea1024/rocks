@@ -362,6 +362,24 @@ ReadTargetProfile(const TargetProfileContext& context, StringView id, TargetProf
                   reflection_text::TextDiagnostics& diagnostics,
                   TargetProfileFailure* failure) noexcept;
 
+// 엔진 설정 폴더의 프로파일 id를 모두 out에 byte 순서로 둔다: engineConfigDirectory(엔진 Config
+// 폴더)의 `TargetProfiles/<id>.json5` 파일 이름이다. 하위 폴더, 다른 확장자, id 형식이 아닌 이름은
+// 건너뛴다. 파일 내용은 읽지 않는다. ReadTargetProfile이 엔진 파일을 요구하므로 이 목록이 고를 수
+// 있는 id 전부다(편집기 플랫폼 목록 — Docs/Design/RocksStrata 29장 ST6d8). out은 먼저 비운다.
+// 오류(out은 빈다): 폴더가 없음 NotFound, 그 밖의 파일 시스템 오류(FileErrorCode), 할당 실패.
+//
+// 사용 예:
+//   Array<String> ids(allocator);
+//   if (auto listed = ListTargetProfileIds(platform::PhysicalFileSystem(),
+//   "D:/Rocks/Engine/Config",
+//                                          ids);
+//       listed) {
+//       // ids: "Android", "IOS", "IOSSimulator", "Mac", "Windows"
+//   }
+ROCKS_TARGETPROFILES_API Result<void> ListTargetProfileIds(platform::FileSystem& files,
+                                                           StringView engineConfigDirectory,
+                                                           Array<String>& out) noexcept;
+
 // 호스트 플랫폼 프로파일을 읽는다(10.3.1절 4번): platform이 비지 않았으면 그 이름(HostSettings
 // 플랫폼 이름 재정의), 비면 HostConfig HostPlatformName()(Windows·Mac·Android)이다. 오류는
 // ReadTargetProfile과 같다(엔진 프로파일 파일이 없는 플랫폼은 엔진 파일 없음).

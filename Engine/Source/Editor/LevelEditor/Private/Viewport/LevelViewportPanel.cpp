@@ -2,6 +2,8 @@
 
 #include "../LevelEditorLog.h"
 #include "../LevelEditorTryoutKeys.h"
+#include "../Outliner/OutlinerLevelTarget.h"
+#include "../Selection/LevelSelection.h"
 #include "LevelViewportFocus.h"
 #include "LevelViewportGizmo.h"
 #include "LevelViewportInteraction.h"
@@ -15,13 +17,16 @@
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Menus/ShellMenuToolBar.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
+#include <EditorFramework/Shell/ShellTryoutState.h>
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportGizmoGuideView.h>
 #include <EditorViewport/EditorViewportGrid.h>
+#include <EditorViewport/EditorViewportViewCommands.h>
 #include <LevelEditor/LevelViewportControlSettings.generated.h>
 #include <Platform/File.h>
 #include <PlatformWindow/RemoteSession.h>
@@ -86,6 +91,7 @@ LevelViewportPanel::~LevelViewportPanel() noexcept {
     if (viewport_) {
         // 요소는 트리가 더 쥘 수 있다 — 이 패널을 가리키는 처리기·입력 hook을 먼저 푼다.
         viewport_->SetOnRealtimeChanged({});
+        viewport_->SetOnExposureCommitted({});
         viewport_->SetOnViewChanged({});
         viewport_->SetInteraction(nullptr);
     }
@@ -180,6 +186,8 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     LevelViewportPanel* self = this;
     viewport_->SetOnRealtimeChanged(EditorViewportView::RealtimeChangedHandler::CreateLambda(
         [self](bool) noexcept { self->SaveViewportSettings(); }));
+    viewport_->SetOnExposureCommitted(EditorViewportView::ExposureCommittedHandler::CreateLambda(
+        [self]() noexcept { self->SaveViewportSettings(); }));
     viewport_->SetOnViewChanged(EditorViewportView::ViewChangedHandler::CreateLambda(
         [self]() noexcept { self->OnViewChanged(); }));
 
@@ -197,6 +205,11 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     }
 
     Result<void> built = BuildCommands();
+    toolbarTarget_ = {.view = viewport_.Get(), .commands = commands_.Get(), .shaper = shaper_};
+    if (built) {
+        built = BuildGenericCommands();
+    }
+
     if (built) {
         built = TryAddChild(viewport_);
     }
@@ -221,6 +234,9 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     if (built && args_.tracker != nullptr) {
         built = args_.tracker->Add(*this);
         tracked_ = built.IsOk();
+        if (tracked_ && args_.keys != nullptr) {
+            args_.tracker->ReceiveKeys(*args_.keys);
+        }
     }
 
     if (!built) {
@@ -289,27 +305,26 @@ void LevelViewportPanel::ApplySavedSettings() noexcept {
     }
 }
 
-void LevelViewportPanel::SetExposure(const EditorViewportExposure& exposure) noexcept {
-    if (auto set = viewport_->SetExposure(exposure); !set) {
-        Log::Warning(LogLevelEditor, "The viewport exposure could not be changed ({Error})",
-                     ErrorCodeName(set.Error()));
-    }
-}
-
 Text LevelViewportPanel::HintText() const noexcept {
     return hintShown_ != nullptr ? Text(*hintShown_) : Text();
 }
 
 void LevelViewportPanel::FrameSelection() noexcept {
+    if (const WorldDocument* document = session_.Document(); document != nullptr) {
+        FrameObjects(document->Selection().Elements());
+    }
+}
+
+void LevelViewportPanel::FrameObjects(Span<const ObjectHandle> objects) noexcept {
     World* world = session_.GetWorld();
-    WorldDocument* document = session_.Document();
-    if (world == nullptr || document == nullptr) {
+    if (world == nullptr) {
         return;
     }
 
-    auto box = LevelSelectionFocusBox(*world, document->Selection().Elements(), allocator_);
+    auto box = LevelSelectionFocusBox(*world, objects, allocator_);
     if (!box) {
-        Log::Warning(LogLevelEditor, "The selection bounds could not be read ({Error})",
+        Log::Warning(LogLevelEditor,
+                     "The bounds of the objects to frame could not be read ({Error})",
                      ErrorCodeName(box.Error()));
         return;
     }
@@ -321,7 +336,7 @@ void LevelViewportPanel::FrameSelection() noexcept {
 
     const Box<double>& bounds = box.Value().Value();
     if (auto framed = viewport_->FrameBox(bounds.Center(), bounds.HalfExtents()); !framed) {
-        Log::Warning(LogLevelEditor, "The viewport could not frame the selection ({Error})",
+        Log::Warning(LogLevelEditor, "The viewport could not frame the objects ({Error})",
                      ErrorCodeName(framed.Error()));
     }
 }
@@ -395,8 +410,9 @@ Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept 
 ui::KeyReply LevelViewportPanel::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     // viewport 요소가 먼저 받는다(비행 키). 받지 않은 키가 목록으로 간다(UE SEditorViewport
     // OnKeyDown ProcessCommandBindings — Outliner와 같은 꼴, Tryout 키는 창 목록에 양보한다).
-    if (key.input.type == input::InputEventType::KeyDown && commands_ &&
-        !YieldsToTryout(key.chord) && commands_->Process(key.chord, key.input.repeat)) {
+    if (key.input.type == input::InputEventType::KeyDown && !YieldsToTryout(key.chord) &&
+        ((commands_ && commands_->Process(key.chord, key.input.repeat)) ||
+         (genericCommands_ && genericCommands_->Process(key.chord, key.input.repeat)))) {
         return ui::KeyReply::Handled();
     }
 
@@ -517,6 +533,55 @@ void LevelViewportPanel::ConnectSelection() noexcept {
     }
 }
 
+void LevelViewportPanel::OnFrameRequested(EditorLevelSession&,
+                                          Span<const ObjectHandle> objects) noexcept {
+    FrameObjects(objects);
+}
+
+bool LevelViewportPanel::CanDeleteSelection() const noexcept {
+    return session_.IsOpen() && (args_.tryout == nullptr || !args_.tryout->IsTryoutInProgress()) &&
+           LevelSelection::CanDelete(MakeOutlinerLevelTarget(allocator_, session_));
+}
+
+void LevelViewportPanel::DeleteSelection() noexcept {
+    const CommandResult deleted =
+        LevelSelection::Delete(MakeOutlinerLevelTarget(allocator_, session_));
+    if (!deleted.IsSuccess()) {
+        Log::Warning(LogLevelEditor,
+                     "The viewport could not delete the selection ({Status}, {Issue}, {Error})",
+                     CommandStatusName(deleted.status), CommandIssueName(deleted.issue),
+                     ErrorCodeName(deleted.error));
+    }
+}
+
+Result<void> LevelViewportPanel::BuildGenericCommands() noexcept {
+    const ui::CommandSet* generic =
+        args_.commands != nullptr ? args_.commands->FindSet(GenericCommandSetName) : nullptr;
+    if (generic == nullptr) {
+        Log::Warning(LogLevelEditor,
+                     "The level viewport has no Generic command set; Delete is unavailable");
+        return Result<void>::Success();
+    }
+
+    auto list = SharedPtr<ui::CommandList>::TryMake(allocator_, allocator_, *generic,
+                                                    args_.commands->Bindings());
+    if (!list) {
+        return Result<void>::Failure(list.Error());
+    }
+
+    LevelViewportPanel* self = this;
+    auto mapped = list.Value()->Map(
+        GenericDeleteCommand,
+        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->DeleteSelection(); }),
+         .canExecute = Delegate<bool()>::CreateLambda(
+             [self]() noexcept { return self->CanDeleteSelection(); })});
+    if (mapped) {
+        genericCommands_ = Move(list.Value());
+    }
+
+    return mapped;
+}
+
 Result<void> LevelViewportPanel::BuildCommands() noexcept {
     const ui::CommandSet* set =
         args_.commands != nullptr ? args_.commands->FindSet(EditorViewportCommandSetName) : nullptr;
@@ -536,75 +601,14 @@ Result<void> LevelViewportPanel::BuildCommands() noexcept {
     }
 
     LevelViewportPanel* self = this;
-    Result<void> mapped = Result<void>::Success();
-    for (const EditorViewportTypeCommand& command : EditorViewportTypeCommands) {
-        const EditorViewportType type = command.type;
-        mapped = list.Value()->Map(
-            command.id, {.execute = Delegate<void()>::CreateLambda(
-                             [self, type]() noexcept { self->viewport_->SetViewportType(type); }),
-                         .isChecked = Delegate<bool()>::CreateLambda([self, type]() noexcept {
-                             return self->viewport_->ViewportType() == type;
-                         })});
-        if (!mapped) {
-            return mapped;
-        }
-    }
-
-    for (const EditorViewportViewModeCommand& command : EditorViewportViewModeCommands) {
-        const render::RenderViewMode mode = command.mode;
-        mapped = list.Value()->Map(
-            command.id, {.execute = Delegate<void()>::CreateLambda([self, mode]() noexcept {
-                             if (auto changed = self->viewport_->SetViewMode(mode); !changed) {
-                                 Log::Warning(LogLevelEditor,
-                                              "The view mode could not be changed ({Error})",
-                                              ErrorCodeName(changed.Error()));
-                             }
-                         }),
-                         .isChecked = Delegate<bool()>::CreateLambda([self, mode]() noexcept {
-                             return self->viewport_->ViewMode() == mode;
-                         })});
-        if (!mapped) {
-            return mapped;
-        }
-    }
-
-    mapped = list.Value()->Map(EditorViewportToggleRealtimeCommand,
-                               {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
-                                    self->viewport_->SetRealtime(!self->viewport_->IsRealtime());
-                                }),
-                                .isChecked = Delegate<bool()>::CreateLambda(
-                                    [self]() noexcept { return self->viewport_->IsRealtime(); })});
+    // 보기 명령은 에셋 미리보기와 같다(48.4절 4).
+    Result<void> mapped = MapEditorViewportViewCommands(*list.Value(), *viewport_);
     if (mapped) {
         mapped = list.Value()->Map(EditorViewportFrameSelectedCommand,
                                    {.execute = Delegate<void()>::CreateLambda(
                                         [self]() noexcept { self->FrameSelection(); }),
                                     .canExecute = Delegate<bool()>::CreateLambda(
                                         [self]() noexcept { return self->CanFrameSelection(); })});
-    }
-
-    if (mapped) {
-        mapped = list.Value()->Map(
-            EditorViewportToggleGridCommand,
-            {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
-                 self->viewport_->SetGridVisible(!self->viewport_->IsGridVisible());
-             }),
-             .isChecked = Delegate<bool()>::CreateLambda(
-                 [self]() noexcept { return self->viewport_->IsGridVisible(); })});
-    }
-
-    // 노출 토글이다(UE SEditorViewport::ChangeExposureSetting — 켜짐 = 게임 설정).
-    if (mapped) {
-        mapped = list.Value()->Map(EditorViewportToggleGameExposureCommand,
-                                   {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
-                                        EditorViewportExposure exposure =
-                                            self->viewport_->Exposure();
-                                        exposure.fixed = !exposure.fixed;
-                                        self->SetExposure(exposure);
-                                        self->SaveViewportSettings();
-                                    }),
-                                    .isChecked = Delegate<bool()>::CreateLambda([self]() noexcept {
-                                        return !self->viewport_->Exposure().fixed;
-                                    })});
     }
 
     // gizmo 모드·좌표계다(42.8절 5 — UE SelectMode·TranslateMode·RotateMode·ScaleMode·Cycle 명령).

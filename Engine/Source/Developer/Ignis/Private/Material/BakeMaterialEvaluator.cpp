@@ -97,20 +97,33 @@ BakeMaterialEvaluator::BakeMaterialEvaluator(Allocator& allocator) noexcept
 
 Result<void> BakeMaterialEvaluator::Prepare(const material::IrModule& module,
                                             Span<const material::IrValueId> roots,
+                                            const BakeContextTable& table,
                                             const BakeMaterialEvaluatorOptions& options) noexcept {
     prepared_ = false;
     failedValue_ = material::NoIrValue;
+    const uint32 pixelNormal = PixelNormalContextIndex();
+    const uint32 reflection = ReflectionVectorContextIndex();
+    if (pixelNormal >= table.Size() || reflection >= table.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const auto evaluated = [&table](uint32 context) noexcept {
+        return table.Rule(context).source == BakeContextSource::Evaluator ? context
+                                                                          : NoContextIndex;
+    };
+    pixelNormalContext_ = evaluated(pixelNormal);
+    reflectionContext_ = evaluated(reflection);
     values_ = module.Values();
     options_ = options;
     if (auto found = FindConstantBlock(module); !found) {
         return found;
     }
 
-    if (auto marked = MarkStages(module, roots); !marked) {
+    if (auto marked = MarkStages(module, roots, table); !marked) {
         return marked;
     }
 
-    if (auto allocated = AllocateSlots(); !allocated) {
+    if (auto allocated = AllocateSlots(table); !allocated) {
         return allocated;
     }
 
@@ -167,7 +180,8 @@ Result<void> BakeMaterialEvaluator::FindConstantBlock(const material::IrModule& 
 }
 
 Result<void> BakeMaterialEvaluator::MarkStages(const material::IrModule& module,
-                                               Span<const material::IrValueId> roots) noexcept {
+                                               Span<const material::IrValueId> roots,
+                                               const BakeContextTable& table) noexcept {
     namespace evaluator = bake_material_evaluator;
     const usize count = values_.Size();
     if (auto found = FindBakeMaterialStageResults(module, results_); !found) {
@@ -216,7 +230,8 @@ Result<void> BakeMaterialEvaluator::MarkStages(const material::IrModule& module,
         pixelReach_[root] = evaluator::Marked;
     }
 
-    // 픽셀 닿음(Interpolate에서 멈춤)이다. PixelNormal이 닿으면 Normal 결과를 더한다(대표 노멀).
+    // 픽셀 닿음(Interpolate에서 멈춤)이다. PixelNormal이나 ReflectionVector가 닿으면 Normal 결과를
+    // 더한다(대표 노멀).
     material::IrValueId violation =
         PropagateBakeMaterialReach(values_, pixelReach_.View(), true, constantLeaves_.View());
     if (violation != material::NoIrValue) {
@@ -225,11 +240,8 @@ Result<void> BakeMaterialEvaluator::MarkStages(const material::IrModule& module,
     }
 
     normalRoot_ = material::NoIrValue;
-    pixelNormalValue_ = material::NoIrValue;
-    pixelNormalValue_ =
-        FindReachedBakeMaterialContext(values_, pixelReach_.View(), PixelNormalContextIndex());
-
-    if (pixelNormalValue_ != material::NoIrValue && results_.normal != material::NoIrValue) {
+    evaluatorValue_ = FindReachedEvaluatorContext(values_, pixelReach_.View(), table);
+    if (evaluatorValue_ != material::NoIrValue && results_.normal != material::NoIrValue) {
         normalRoot_ = results_.normal;
         pixelReach_[normalRoot_] = evaluator::Marked;
         violation =
@@ -320,7 +332,7 @@ Result<void> BakeMaterialEvaluator::MarkStages(const material::IrModule& module,
     return Result<void>::Success();
 }
 
-Result<void> BakeMaterialEvaluator::AllocateSlots() noexcept {
+Result<void> BakeMaterialEvaluator::AllocateSlots(const BakeContextTable& table) noexcept {
     namespace evaluator = bake_material_evaluator;
     const usize count = values_.Size();
     if (auto sized = slots_.TryResize(count); !sized) {
@@ -342,8 +354,8 @@ Result<void> BakeMaterialEvaluator::AllocateSlots() noexcept {
         // Instance다 — 14.9.3절), 넓은 피연산자를 가진 값이 넓다.
         const material::IrValue& value = values_[id];
         bool wide = evaluator::VariesPerLane(value.frequency) ||
-                    (value.op == evaluator::IrOp::Extern &&
-                     ContextRule(static_cast<uint32>(value.immediate[0])).perLane);
+                    (value.op == evaluator::IrOp::Extern && value.immediate[0] < table.Size() &&
+                     table.Rule(static_cast<usize>(value.immediate[0])).perLane);
         // 상수 블록 값은 피연산자를 읽지 않는 묶음 공통 한 칸이다.
         const uint32 operands = constantLeaves_[id] != 0 ? 0 : value.operandCount;
         for (uint32 at = 0; at < operands; ++at) {
@@ -421,12 +433,18 @@ Result<void> BakeMaterialEvaluator::AllocateStageSlots() noexcept {
         }
     }
 
-    // 대표 노멀 칸과 부호 칸이다(PixelNormal이 닿을 때만).
+    // 대표 노멀 칸과 부호 칸, 하늘 용도의 카메라·반사 벡터 칸이다(PixelNormal이나
+    // ReflectionVector가 닿을 때만).
     stage_ = BakeMaterialStageState{};
     signSlot_ = BakeMaterialSlot{};
+    cameraSlot_ = BakeMaterialSlot{};
     normalWords_.Clear();
-    if (pixelNormalValue_ != material::NoIrValue) {
-        if (auto sized = normalWords_.TryResize(evaluator::NormalWords + evaluator::SignWords);
+    if (evaluatorValue_ != material::NoIrValue) {
+        constexpr usize CameraFirst = evaluator::NormalWords + evaluator::SignWords;
+        constexpr usize ReflectionFirst = CameraFirst + evaluator::NormalWords;
+        const bool reflects = reflectionContext_ != NoContextIndex;
+        if (auto sized = normalWords_.TryResize(reflects ? ReflectionFirst + evaluator::NormalWords
+                                                         : CameraFirst);
             !sized) {
             return sized;
         }
@@ -438,6 +456,12 @@ Result<void> BakeMaterialEvaluator::AllocateStageSlots() noexcept {
         stage_.pixelNormal =
             BakeMaterialSlot{normalWords_.Data(), evaluator::NormalComponents, true};
         signSlot_ = BakeMaterialSlot{normalWords_.Data() + evaluator::NormalWords, 1, true};
+        if (reflects) {
+            cameraSlot_ = BakeMaterialSlot{normalWords_.Data() + CameraFirst,
+                                           evaluator::NormalComponents, true};
+            stage_.reflection = BakeMaterialSlot{normalWords_.Data() + ReflectionFirst,
+                                                 evaluator::NormalComponents, true};
+        }
     }
 
     // 부호 공급 호출 값이다(TwoSidedSign — Float1, 빈도 Pixel, 인자 없음). 픽셀 전용 문맥 값이라
@@ -446,6 +470,9 @@ Result<void> BakeMaterialEvaluator::AllocateStageSlots() noexcept {
     twoSidedSign_.op = evaluator::IrOp::Extern;
     twoSidedSign_.frequency = material::IrFrequency::Pixel;
     twoSidedSign_.immediate[0] = TwoSidedSignContextIndex();
+    cameraVector_ = twoSidedSign_;
+    cameraVector_.type = material::IrFloat(evaluator::NormalComponents);
+    cameraVector_.immediate[0] = CameraVectorContextIndex();
 
     pendingMasks_.Clear();
     if (!pendings_.IsEmpty()) {
@@ -459,7 +486,8 @@ Result<void> BakeMaterialEvaluator::AllocateStageSlots() noexcept {
     }
 
     stage_.texCoordContext = TexCoordContextIndex();
-    stage_.pixelNormalContext = PixelNormalContextIndex();
+    stage_.pixelNormalContext = pixelNormalContext_;
+    stage_.reflectionContext = reflectionContext_;
     stage_.texCoordSource = options_.pixelTexCoordSource;
     for (uint32 channel = 0; channel < BakeMaterialTexCoordChannels; ++channel) {
         stage_.customizedUvs[channel] = results_.customizedUvs[channel];
@@ -480,8 +508,7 @@ Result<void> BakeMaterialEvaluator::Evaluate(const BakeMaterialBatch& batch,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (batch.kind == BakeMaterialBatchKind::Grid && !vertexRoots_.IsEmpty() &&
-        batch.barycentrics == nullptr) {
+    if (batch.Interpolates() && !vertexRoots_.IsEmpty() && batch.barycentrics == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -515,10 +542,17 @@ void BakeMaterialEvaluator::EvaluateAll() noexcept {
         return;
     }
 
-    if (pixelNormalValue_ != material::NoIrValue) {
+    if (evaluatorValue_ != material::NoIrValue) {
         if (auto normal = EvaluatePixelNormal(); !normal) {
             status_ = normal.Error();
             return;
+        }
+
+        if (reflectionContext_ != NoContextIndex) {
+            if (auto reflection = EvaluateReflection(); !reflection) {
+                status_ = reflection.Error();
+                return;
+            }
         }
     }
 
@@ -538,12 +572,12 @@ void BakeMaterialEvaluator::EvaluateAll() noexcept {
 
 Result<void> BakeMaterialEvaluator::EvaluateVertexStage() noexcept {
     namespace evaluator = bake_material_evaluator;
-    const bool grid = batch_.kind == BakeMaterialBatchKind::Grid;
+    const bool hasCorners = batch_.Interpolates();
     const usize count = values_.Size();
-    stage_.cornerCount = vertexRoots_.IsEmpty() ? 0 : (grid ? BakeMaterialCorners : 1);
+    stage_.cornerCount = vertexRoots_.IsEmpty() ? 0 : (hasCorners ? BakeMaterialCorners : 1);
     stage_.vertexStage = true;
     for (uint32 corner = 0; corner < stage_.cornerCount; ++corner) {
-        batch_.corner = grid ? corner : NoBakeMaterialCorner;
+        batch_.corner = hasCorners ? corner : NoBakeMaterialCorner;
         ResetVertexComputed();
         for (const material::IrValueId root : vertexRoots_) {
             if (auto visited = Visit(root); !visited) {
@@ -582,7 +616,7 @@ Result<void> BakeMaterialEvaluator::EvaluatePixelNormal() noexcept {
         if (auto supplied =
                 inputs_->Extern(twoSidedSign_, Span<const BakeMaterialSlot>(), batch_, signSlot_);
             !supplied) {
-            failedValue_ = pixelNormalValue_;
+            failedValue_ = evaluatorValue_;
             return supplied;
         }
     }
@@ -602,6 +636,34 @@ Result<void> BakeMaterialEvaluator::EvaluatePixelNormal() noexcept {
         const float sign = EvalFloat(signSlot_.Lane(lane)[0]);
         for (uint32 component = 0; component < evaluator::NormalComponents; ++component) {
             normal[component] = EvalBits(EvalFloat(normal[component]) * sign);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> BakeMaterialEvaluator::EvaluateReflection() noexcept {
+    namespace evaluator = bake_material_evaluator;
+    if (auto supplied =
+            inputs_->Extern(cameraVector_, Span<const BakeMaterialSlot>(), batch_, cameraSlot_);
+        !supplied) {
+        failedValue_ = evaluatorValue_;
+        return supplied;
+    }
+
+    // −v + n × dot(n, v) × 2다(StaticMeshVertexInput.rsh VertexInputFinishMaterialInputs).
+    for (uint32 lane = 0; lane < batch_.laneCount; ++lane) {
+        const uint32* normal = stage_.pixelNormal.Lane(lane);
+        const uint32* camera = cameraSlot_.Lane(lane);
+        uint32* reflection = stage_.reflection.Lane(lane);
+        float cosine = 0.0f;
+        for (uint32 component = 0; component < evaluator::NormalComponents; ++component) {
+            cosine += EvalFloat(normal[component]) * EvalFloat(camera[component]);
+        }
+
+        for (uint32 component = 0; component < evaluator::NormalComponents; ++component) {
+            reflection[component] = EvalBits(EvalFloat(normal[component]) * cosine * 2.0f -
+                                             EvalFloat(camera[component]));
         }
     }
 
@@ -782,9 +844,9 @@ void BakeMaterialEvaluator::UpdatePendingMasks(material::IrValueId id) noexcept 
         return;
     }
 
-    // PixelNormal은 Normal 결과의 mask다(대표 노멀 단계 값).
+    // PixelNormal과 그것으로 만든 ReflectionVector는 Normal 결과의 mask다(대표 노멀 단계 값).
     if (value.op == evaluator::IrOp::Extern && !stage_.vertexStage &&
-        value.immediate[0] == stage_.pixelNormalContext) {
+        stage_.EvaluatorSlot(value.immediate[0]) != nullptr) {
         for (usize pending = 0; pending < pendingCount; ++pending) {
             masks[pending] =
                 normalRoot_ != material::NoIrValue ? operandMask(normalRoot_, pending) : 0;
@@ -842,7 +904,7 @@ void BakeMaterialEvaluator::UpdatePendingMasks(material::IrValueId id) noexcept 
 
     // 미분은 quad 네 칸을 읽는다(격자 묶음).
     const bool derivative = value.op == evaluator::IrOp::Ddx || value.op == evaluator::IrOp::Ddy;
-    if (derivative && batch_.kind == BakeMaterialBatchKind::Grid) {
+    if (derivative && batch_.HasQuads()) {
         for (usize pending = 0; pending < pendingCount; ++pending) {
             masks[pending] = evaluator::ExpandToQuads(masks[pending]);
         }

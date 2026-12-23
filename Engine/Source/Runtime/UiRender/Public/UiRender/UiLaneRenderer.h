@@ -98,7 +98,7 @@ struct UiWindowOutput {
 // 사용 예(UI 전용 처리기):
 //   Result<void> OnLaneStart(render::RenderLaneContext& context) noexcept override {
 //       ...엔진 셰이더 집합을 연다...
-//       return ui.Open(context.Device(), *resources.Shaders(), PixelFormat::RGBA8UnormSrgb);
+//       return ui.Open(context.Device(), *resources.Shaders(), PixelFormat::RGBA8Unorm);
 //   }
 //   void OnLaneStop(render::RenderLaneContext& context) noexcept override {
 //       ui.Close(context.Device());
@@ -148,9 +148,10 @@ public:
     UiLaneRenderer& operator=(const UiLaneRenderer&) = delete;
 
     // 렌더 lane에서 연다: UI 파이프라인(format 색 대상), 텍스처 slot, 그래프 자원 풀. format은 창
-    // 대상(스왑 체인) 형식이다. 보관 표면·오프스크린 대상·장면 대상은 RGBA8UnormSrgb이므로 format이
-    // 그와 다르면 그 대상용 파이프라인 묶음을 하나 더 만든다(Docs/Design/UiToolkit 45.7절 SH-F3 —
-    // 둘 다 만들어야 성공한다). 두 형식 밖의 대상은 그 pass만 InvalidArgument로 거부한다. 닫히거나
+    // 대상(스왑 체인)의 혼합 공간이다(Docs/Design/UiToolkit 53.8절 1항): RGBA8Unorm이면 감마 공간
+    // (UE Slate — 백버퍼를 부호화된 값으로 그린다), RGBA8UnormSrgb이면 선형 공간이다. 보관 표면·
+    // 오프스크린·장면 대상은 저마다 공간이 있으므로 파이프라인 묶음은 늘 감마·선형 둘을 만든다(둘
+    // 다 만들어야 성공한다). 닫히거나
     // 다른 집합으로 다시 만들 때까지 shaders에 lease를 잡는다(ShaderSetSlot — 교체로 Retire되어도
     // 그 사이 파괴되지 않는다). project는 UI 머티리얼 묶음이 든 Project 셰이더 집합이다(없으면 null
     // — 머티리얼 명령은 tint 단색, Warning 한 줄, 41.11절 6항). 있으면 Close까지 lease를 잡는다.
@@ -158,8 +159,8 @@ public:
     // builtins는 LUT Noise 머티리얼이 읽는 noise 시스템 텍스처의 원천인 내장 자원 팩이다(41.17절 —
     // 이 렌더러가 닫힐 때까지 산다). null이거나 준비 전이면 그런 머티리얼만 tint로 그리고 Error를
     // 한 번 남긴다.
-    // 실패: 셰이더 집합(project 포함)이 Ready가 아니거나 Retire되었으면 NotReady, UI 셰이더가
-    // 없으면 NotFound, 장치 오류는 그 오류.
+    // 실패: format이 두 형식이 아니면 InvalidArgument, 셰이더 집합(project 포함)이 Ready가 아니거나
+    // Retire되었으면 NotReady, UI 셰이더가 없으면 NotFound, 장치 오류는 그 오류.
     //
     // 사용 예(자기 그래프에 UI를 더하는 처리기):
     //   ui.Open(device, *resources.Shaders(), format, resources.ProjectShaders(),
@@ -331,13 +332,12 @@ public:
 private:
     struct Pipelines;
 
-    // format으로 그리는 대상의 묶음이다(Docs/Design/UiToolkit 45.7절 SH-F3). 보관 형식이고 창
-    // 형식과 다르면 보관 형식 묶음, 아니면 창 묶음이다.
+    // format 대상을 그리는 묶음이다(감마 또는 선형 — Docs/Design/UiToolkit 53.8절 4항).
     Pipelines& PipelinesFor(graphics::PixelFormat format) noexcept;
-    // 창 형식 묶음과(다르면) 보관 형식 묶음을 만든다. 실패하면 만든 것을 모두 Retire한다.
+    // 감마·선형 묶음을 만든다. 실패하면 만든 것을 모두 Retire한다.
     Result<void> BuildPipelineSets(graphics::Device& device, render::ShaderSet& shaders,
-                                   graphics::PixelFormat format, UniquePtr<Pipelines>& window,
-                                   UniquePtr<Pipelines>& surface) noexcept;
+                                   UniquePtr<Pipelines>& gamma,
+                                   UniquePtr<Pipelines>& linear) noexcept;
     // shaders로 UI 파이프라인·텍스처 slot을 pipelines에 만든다. 실패하면 만든 것을 Retire한다.
     Result<void> BuildPipelines(graphics::Device& device, render::ShaderSet& shaders,
                                 graphics::PixelFormat format, Pipelines& pipelines) noexcept;
@@ -465,7 +465,7 @@ private:
     detail::UiMaterialPipeline* PrepareMaterialPipeline(graphics::Device& device,
                                                         const UiMaterialRow& row, bool roundedBox,
                                                         UiMaterialTargetKind targetKind,
-                                                        graphics::PixelFormat format,
+                                                        graphics::PixelFormat format, bool noEncode,
                                                         const UiPipelineStencil& stencil) noexcept;
     graphics::TextureHandle MaterialWhiteTexture(graphics::Device& device) noexcept;
     // 모르는 id·tint 로그를 id마다 한 번 남긴다.
@@ -499,7 +499,8 @@ private:
     UniquePtr<detail::UiMaterialGpuCache> materialGpu_;
     // 지금 AddPasses 대상의 머티리얼 시간이다(표면·장면 batch도 쓴다).
     UiMaterialTime materialTime_;
-    graphics::PixelFormat format_ = graphics::PixelFormat::RGBA8UnormSrgb;
+    // 창 대상의 형식이다(Open이 받은 값).
+    graphics::PixelFormat format_ = graphics::PixelFormat::RGBA8Unorm;
     // 회전 clip stencil의 깊이·stencil 형식이다(Open이 고른다 — 없으면 Unknown, 45.7절 SH-F4b 8항).
     graphics::PixelFormat depthFormat_ = graphics::PixelFormat::Unknown;
     // 형식이 없어 회전 clip 명령을 건너뛴 Error, 장면 batch의 회전 clip Error를 남겼다(한 번씩).
@@ -507,10 +508,9 @@ private:
     bool sceneZonesReported_ = false;
     // 배경 칸이 모자라 pass를 못 그린 것을 이미 Error로 남겼다(처음 한 번만).
     bool backdropCapacityReported_ = false;
-    UniquePtr<Pipelines> pipelines_;
-    // 보관 표면(SurfaceTargetFormat) 묶음이다. 창 형식이 보관 형식과 같으면 비고 pipelines_를
-    // 쓴다(45.7절 SH-F3).
-    UniquePtr<Pipelines> surfacePipelines_;
+    // 대상 혼합 공간마다의 묶음이다(53.8절 4항 — 열려 있으면 둘 다 있다).
+    UniquePtr<Pipelines> gammaPipelines_;
+    UniquePtr<Pipelines> linearPipelines_;
     ColorVisionSettings colorVision_;
     // 색각 파이프라인과 사본 텍스처 slot이다(처음 쓸 때 만든다 — 창 형식).
     graphics::PipelineHandle colorVisionPipeline_{};

@@ -46,10 +46,23 @@ Result<InspectorValueCell> MakeColorValue(const InspectorValueArgs& args) noexce
 // Optional(원본이 부른다 — 모양이 원본 몫이라 등록부 밖): 모두 unset이면 "Set to Value" 단추,
 // 대상마다 다르면 "Multiple States" 콤보("Set all to Value"·"Set all to None"), 모두 set이면 안쪽
 // 칸(inner — 안쪽 형식 공장, 없으면 생략) 뒤 지우기 단추, 읽지 못하면 빈 칸이다(UE
-// SPropertyEditorOptional — 29장 ST6b3c 세부 3).
+// SPropertyEditorOptional — 29장 ST6b3c 세부 3). platforms면 안쪽이 플랫폼별 값이라 안쪽 칸이
+// MakePlatformHeaderValue다(ST6d8).
 Result<InspectorValueCell> MakeOptionalValue(const InspectorValueArgs& args,
                                              const InspectorShape& shape,
-                                             InspectorValueFactory inner) noexcept;
+                                             InspectorValueFactory inner, bool platforms) noexcept;
+
+// 플랫폼별 값(PerPlatformFloat·Int32·Bool) 머리 행(원본이 부른다 — 29장 ST6d8): 기본값 칸(inner) 뒤
+// 더하기 단추다. 누르면 덮어쓰지 않은 플랫폼 메뉴를 펼치고, 고르면 AddPlatform이다(UE
+// SPerPlatformPropertiesWidget의 기본값 칸·콤보 단추).
+Result<InspectorValueCell> MakePlatformHeaderValue(const InspectorValueArgs& args,
+                                                   InspectorValueFactory inner) noexcept;
+
+// 플랫폼 덮어쓰기 행(원본이 부른다 — 29장 ST6d8): 값 칸(inner) 뒤 지우기 단추(RemovePlatform)다.
+// partial(일부 대상에만 있는 이름)이면 값 칸은 꺼지고 지우기만 된다. platform은 툴팁의 이름이다.
+Result<InspectorValueCell> MakePlatformOverrideValue(const InspectorValueArgs& args,
+                                                     InspectorValueFactory inner, bool partial,
+                                                     StringView platform) noexcept;
 
 // InstancedStruct: 형 콤보("None" + 담을 수 있는 struct 후보 표시 이름 — 고르면 SetInstancedType,
 // 대상마다 형이 다르면 고름 없음 — UE SInstancedStructPicker, 29장 ST6b3c 세부 4).
@@ -75,8 +88,8 @@ Result<InspectorValueCell> MakeAssetValue(const InspectorValueArgs& args) noexce
 Result<InspectorValueCell> MakeAssetObjectValue(const InspectorValueArgs& args) noexcept;
 
 // Text: 원문 글자 상자 + 고급 메뉴 단추(Localize·Code Text·Unlink·읽기 전용 줄 — Docs/Design/
-// Localization 6.4절 "LZ5c1 구현 규칙", UE STextPropertyEditableTextBox). 코드 문구·저장할 수 없는
-// 값이 섞이면 상자는 읽기 전용이다. 서식 오류는 상자 오류 표시다.
+// Localization 6.4절 "LZ5c1 구현 규칙", UE STextPropertyEditableTextBox). 코드 문구·잎 형태가 없는
+// 값(Format·숫자 이력)이 섞이면 상자는 읽기 전용이다. 서식 오류는 상자 오류 표시다.
 Result<InspectorValueCell> MakeTextValue(const InspectorValueArgs& args) noexcept;
 
 // String·Name 후보 콤보(Docs/Design/EditorMetadata 2.5절 Options — UE GetOptions,

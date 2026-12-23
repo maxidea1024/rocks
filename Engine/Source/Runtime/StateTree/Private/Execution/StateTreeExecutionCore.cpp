@@ -28,9 +28,29 @@ static_assert(sizeof(StateTreeLogIndentText) - 1 >=
 } // namespace
 
 StateTreeExecutionCore::StateTreeExecutionCore(StateTreeExecutionContext& context) noexcept
-    : context_(context), data_(context.data_), templ_(*context.data_.Template()),
+    : context_(context), data_(context.data_), templ_(context.data_.Template()),
       state_(context.data_.state_), selectedParameters_(context.data_.allocator_),
       droppedEvents_(context.data_.allocator_) {
+    UseRootTree();
+}
+
+void StateTreeExecutionCore::UseRootTree() noexcept {
+    tree_ = data_.trees_.IsEmpty() ? nullptr : data_.trees_[0].Get();
+    templ_ = data_.Template();
+}
+
+void StateTreeExecutionCore::UseTree(uint32 id) noexcept {
+    if (tree_ != nullptr && tree_->id == id) {
+        return;
+    }
+
+    StateTreeInstanceTree* const tree = data_.FindTree(id);
+    if (tree == nullptr) {
+        platform::Fatal("StateTree execution tree is missing");
+    }
+
+    tree_ = tree;
+    templ_ = tree->templ.Get();
 }
 
 StateTreeRunStatus
@@ -42,7 +62,7 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
     // 4.5절 2: 노드 콜백 안에서 부른 Start(UE ensure).
     if (state_.phase != StateTreeUpdatePhase::Unset) {
         Log::Error(LogStateTree, "State Tree ({Asset}) can't be started while it is updating",
-                   templ_.AssetName());
+                   templ_->AssetName());
         return StateTreeRunStatus::Failed;
     }
 
@@ -50,20 +70,26 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
     // 값으로 다시 시작) 값을 잃지 않는다.
     auto globalParameters = StartGlobalParameters(parameters);
     if (state_.treeRunStatus == StateTreeRunStatus::Running) {
+        // 나가기 콜백도 쓰는 것이 있어야 한다. 없으면 돌던 tree를 그대로 둔다.
+        if (!CheckOpenTrees()) {
+            return StateTreeRunStatus::Failed;
+        }
+
         Stop(StateTreeRunStatus::Stopped);
     }
 
     // 4.5절 4a: 실행 상태를 초기값으로 되돌린다(요청 대기열 포함). 시작 대상 찾기가 실패해도
     // 실행 상태는 시작 전이다(UE InstanceData.Reset 1493 뒤 GetSelectStartStateInfo 1520).
     data_.ResetExecution();
+    UseRootTree();
     if (!globalParameters) {
         Log::Error(LogStateTree, "State Tree ({Asset}) can't be started: {Code}",
-                   templ_.AssetName(), ErrorCodeName(globalParameters.Error()));
+                   templ_->AssetName(), ErrorCodeName(globalParameters.Error()));
         return StateTreeRunStatus::Failed;
     }
 
-    // 9.3절: event 서술의 태그를 볼 수 없는 문맥으로는 시작하지 않는다.
-    if (!CheckTagDictionary()) {
+    // 노드와 event 서술이 쓰는 것이 없는 문맥으로는 시작하지 않는다(9.3·11.10절).
+    if (!CheckRequirements(*templ_)) {
         return StateTreeRunStatus::Failed;
     }
 
@@ -84,11 +110,12 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
     // 4.5절 4b: frame을 만든다(SRD26 — 그 자리 Failed는 이 단계뿐이다).
     if (auto made = data_.CreateFrame(frameRoot); !made) {
         Log::Error(LogStateTree, "State Tree ({Asset}) can't be started: {Code}",
-                   templ_.AssetName(), ErrorCodeName(made.Error()));
+                   templ_->AssetName(), ErrorCodeName(made.Error()));
         data_.ResetExecution();
         return StateTreeRunStatus::Failed;
     }
 
+    UseRootTree();
     state_.phase = StateTreeUpdatePhase::StartTree;
 
     StateTreeTransitionResult startTransition;
@@ -102,7 +129,9 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
         state_.lastTickStatus = StateTreeRunStatus::Unset;
 
         SelectArgs args{state_.activeStates};
+        args.targetTree = tree_->id;
         args.target = startTarget;
+        args.rules = templ_->StateSelectionRules();
         StateTreeSelectionResult selection;
         if (SelectState(args, selection)) {
             // UE 1599: 들어가기 전환의 대상은 frame 뿌리다(시작 태그로 고른 상태가 아니다).
@@ -118,7 +147,7 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
                 Log::Error(LogStateTree,
                            "State Tree ({Asset}) failed to enter the initial state. Check that the "
                            "State Tree logic can always select a state at start.",
-                           templ_.AssetName());
+                           templ_->AssetName());
                 globalStatus = StateTreeRunStatus::Failed;
                 state_.treeRunStatus = StateTreeRunStatus::Failed;
             }
@@ -126,7 +155,7 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
             Log::Error(LogStateTree,
                        "State Tree ({Asset}) failed to select the initial state. Check that the "
                        "State Tree logic can always select a state at start.",
-                       templ_.AssetName());
+                       templ_->AssetName());
             globalStatus = StateTreeRunStatus::Failed;
             state_.treeRunStatus = StateTreeRunStatus::Failed;
         }
@@ -144,6 +173,7 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
         stopTransition.changeType = StateTreeStateChangeType::Changed;
         StopGlobals(stopTransition);
         data_.DestroyFrame();
+        UseRootTree();
     }
 
     state_.phase = StateTreeUpdatePhase::Unset;
@@ -158,7 +188,7 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
 
 Result<PropertyBag>
 StateTreeExecutionCore::StartGlobalParameters(const StateTreeStartParameters& parameters) noexcept {
-    const PropertyBag& defaults = templ_.DefaultParameters();
+    const PropertyBag& defaults = templ_->DefaultParameters();
     const PropertyBag* source = &defaults;
     if (parameters.globalParameters != nullptr) {
         // 같은 id라도 멤버 형식 revision이 바뀐 배치가 있으므로 배치 주소로 비교한다(8.2절).
@@ -168,7 +198,7 @@ StateTreeExecutionCore::StartGlobalParameters(const StateTreeStartParameters& pa
             Log::Error(LogStateTree,
                        "State Tree ({Asset}) start parameters don't match the layout of the tree's "
                        "parameters. The default values are used",
-                       templ_.AssetName());
+                       templ_->AssetName());
         }
     }
 
@@ -202,6 +232,11 @@ StateTreeRunStatus StateTreeExecutionCore::Stop(StateTreeRunStatus completion) n
         return StateTreeRunStatus::Running;
     }
 
+    // 나가기 콜백이 쓰는 것이 없는 문맥으로는 멈추지 않는다(11.10절).
+    if (!CheckOpenTrees()) {
+        return StateTreeRunStatus::Failed;
+    }
+
     state_.phase = StateTreeUpdatePhase::StopTree;
     StateTreeRunStatus result = state_.treeRunStatus;
     if (state_.treeRunStatus == StateTreeRunStatus::Running) {
@@ -214,6 +249,7 @@ StateTreeRunStatus StateTreeExecutionCore::Stop(StateTreeRunStatus completion) n
 
     // 4.6절 5: UE InstanceData.Reset — treeRunStatus도 Unset이 된다.
     data_.ResetExecution();
+    UseRootTree();
     return result;
 }
 
@@ -239,6 +275,7 @@ StateTreeRunStatus StateTreeExecutionCore::Tick(float deltaTime) noexcept {
     }
 
     TickUpdateTasksInternal(deltaTime);
+    const HoldEventsScope events(data_);
     TickTriggerTransitionsInternal();
     return TickPostlude();
 }
@@ -259,6 +296,7 @@ StateTreeRunStatus StateTreeExecutionCore::TickTriggerTransitions() noexcept {
         return prelude;
     }
 
+    const HoldEventsScope events(data_);
     TickTriggerTransitionsInternal();
     return TickPostlude();
 }
@@ -288,7 +326,8 @@ StateTreeRunStatus StateTreeExecutionCore::TickPrelude(StringView function) noex
         return StateTreeRunStatus::Failed;
     }
 
-    if (!CheckTagDictionary()) {
+    // 문맥은 호출마다 다를 수 있으므로 부른 에셋의 것도 다시 본다.
+    if (!CheckOpenTrees()) {
         return StateTreeRunStatus::Failed;
     }
 
@@ -298,7 +337,7 @@ StateTreeRunStatus StateTreeExecutionCore::TickPrelude(StringView function) noex
 
 void StateTreeExecutionCore::ReportTickWhileUpdating() const noexcept {
     Log::Error(LogStateTree, "State Tree ({Asset}) can't be ticked while it is updating",
-               templ_.AssetName());
+               templ_->AssetName());
 }
 
 StateTreeRunStatus StateTreeExecutionCore::TickPostlude() noexcept {
@@ -374,11 +413,11 @@ void* StateTreeExecutionCore::NodeInstance(const StateTreeRuntimeNode& node,
             return nullptr;
         }
 
-        type = templ_.InstanceTemplates()[node.InstanceTemplateIndex().value].Type().Id();
+        type = templ_->InstanceTemplates()[node.InstanceTemplateIndex().value].Type().Id();
         return ScopeOf(node) + node.EvaluationScopeOffset();
     }
 
-    const StateTreeInstanceValue* const slot = data_.Slot(handle);
+    const StateTreeInstanceValue* const slot = data_.Slot(handle, *tree_);
     if (slot == nullptr || slot->IsEmpty()) {
         return nullptr;
     }
@@ -388,15 +427,28 @@ void* StateTreeExecutionCore::NodeInstance(const StateTreeRuntimeNode& node,
 }
 
 void StateTreeExecutionCore::TickEvaluators(float deltaTime) noexcept {
-    const uint32 end = static_cast<uint32>(templ_.EvaluatorsBegin()) + templ_.EvaluatorsNum();
-    for (uint32 index = templ_.EvaluatorsBegin(); index < end; ++index) {
+    const uint32 end = static_cast<uint32>(templ_->EvaluatorsBegin()) + templ_->EvaluatorsNum();
+    for (uint32 index = templ_->EvaluatorsBegin(); index < end; ++index) {
         const StateTreeRuntimeEvaluator& evaluator = EvaluatorAt(index);
+        // 유지한 채 멈춘 전역을 다시 시작하기 전에 들어가기가 실패하면 시작하지 않은 채로 남는다.
+        if (!HasEntered(tree_->activeNodeIndex, index)) {
+            Log::Trace(LogStateTree,
+                       "  Skipped 'Tick' for evaluator that didn't get the TreeStart: '{Node}'",
+                       evaluator.NodeName());
+            return;
+        }
+
         static_cast<void>(CopyInputs(evaluator));
         Log::Trace(LogStateTree, "  Tick: '{Node}'", evaluator.NodeName());
         CallNode(StateTreeStateHandle::Invalid(), evaluator,
                  [&]() noexcept { evaluator.Tick(context_, deltaTime); });
         CopyOutputs(evaluator);
     }
+}
+
+bool StateTreeExecutionCore::IsGlobalTask(uint32 nodeIndex) const noexcept {
+    const uint32 begin = templ_->GlobalTasksBegin();
+    return nodeIndex >= begin && nodeIndex < begin + templ_->GlobalTasksNum();
 }
 
 uint32 StateTreeExecutionCore::NextStateId() noexcept {
@@ -409,9 +461,11 @@ uint32 StateTreeExecutionCore::NextStateId() noexcept {
 }
 
 uint32 StateTreeExecutionCore::CurrentStateId() const noexcept {
-    const uint32 selected =
-        selection_ != nullptr ? selection_->states.IdOfReverse(context_.currentState_) : 0;
-    return selected != 0 ? selected : state_.activeStates.IdOfReverse(context_.currentState_);
+    const uint32 selected = selection_ != nullptr
+                                ? selection_->states.IdOf(context_.currentState_, CurrentTreeId())
+                                : 0;
+    return selected != 0 ? selected
+                         : state_.activeStates.IdOf(context_.currentState_, CurrentTreeId());
 }
 
 void StateTreeExecutionCore::RequestStop(StateTreeRunStatus status) noexcept {
@@ -421,13 +475,12 @@ void StateTreeExecutionCore::RequestStop(StateTreeRunStatus status) noexcept {
 }
 
 StateTreeTasksCompletionStatus StateTreeExecutionCore::GlobalTasksStatus() noexcept {
-    return StateTreeGlobalTasksView(GlobalFrame(), templ_);
+    return StateTreeGlobalTasksView(*tree_);
 }
 
 StateTreeTasksCompletionStatus
 StateTreeExecutionCore::StateTasksStatus(uint32 activeIndex) noexcept {
-    return StateTreeStateTasksView(FrameOf(activeIndex),
-                                   StateOf(state_.activeStates[activeIndex].state));
+    return StateTreeStateTasksView(FrameOf(activeIndex), StateAt(state_.activeStates, activeIndex));
 }
 
 bool StateTreeExecutionCore::IsActiveCompleted(const StateTreeActiveState& state) noexcept {
@@ -439,13 +492,9 @@ StateTreeExecutionFrame& StateTreeExecutionCore::FrameOf(uint32 activeIndex) noe
     return data_.frames_[state_.activeStates.FrameOf(activeIndex)];
 }
 
-StateTreeExecutionFrame& StateTreeExecutionCore::GlobalFrame() noexcept {
-    return data_.frames_[0];
-}
-
 const StateTreeCompactState&
 StateTreeExecutionCore::StateOf(StateTreeStateHandle state) const noexcept {
-    const Span<const StateTreeCompactState> states = templ_.States();
+    const Span<const StateTreeCompactState> states = templ_->States();
     if (state.index >= states.Size()) {
         platform::Fatal("StateTree state handle is out of range");
     }
@@ -453,8 +502,32 @@ StateTreeExecutionCore::StateOf(StateTreeStateHandle state) const noexcept {
     return states[state.index];
 }
 
+const StateTreeCompactState& StateTreeExecutionCore::StateAt(const StateTreeActiveStates& path,
+                                                             uint32 index) const noexcept {
+    return TemplateAt(path, index).States()[path[index].state.index];
+}
+
+const StateTreeTemplate& StateTreeExecutionCore::TemplateAt(const StateTreeActiveStates& path,
+                                                            uint32 index) const noexcept {
+    const uint32 id = path.TreeOf(index);
+    if (id == CurrentTreeId()) {
+        return *templ_;
+    }
+
+    const StateTreeInstanceTree* const tree = data_.FindTree(id);
+    if (tree == nullptr) {
+        platform::Fatal("StateTree execution tree is missing");
+    }
+
+    return *tree->templ;
+}
+
+StateTreeInstanceValue* StateTreeExecutionCore::ExecutionRuntime(StateTreeIndex16 index) noexcept {
+    return index.IsValid() ? &tree_->runtime->values[index.value] : nullptr;
+}
+
 const StateTreeRuntimeTask& StateTreeExecutionCore::TaskAt(uint32 nodeIndex) const noexcept {
-    const StateTreeRuntimeNode& node = templ_.Node(nodeIndex);
+    const StateTreeRuntimeNode& node = templ_->Node(nodeIndex);
     if (node.Kind() != StateTreeNodeKind::Task) {
         platform::Fatal("StateTree node is not a task");
     }
@@ -464,7 +537,7 @@ const StateTreeRuntimeTask& StateTreeExecutionCore::TaskAt(uint32 nodeIndex) con
 
 const StateTreeRuntimeCondition&
 StateTreeExecutionCore::ConditionAt(uint32 nodeIndex) const noexcept {
-    const StateTreeRuntimeNode& node = templ_.Node(nodeIndex);
+    const StateTreeRuntimeNode& node = templ_->Node(nodeIndex);
     if (node.Kind() != StateTreeNodeKind::Condition) {
         platform::Fatal("StateTree node is not a condition");
     }
@@ -474,7 +547,7 @@ StateTreeExecutionCore::ConditionAt(uint32 nodeIndex) const noexcept {
 
 const StateTreeRuntimeConsideration&
 StateTreeExecutionCore::ConsiderationAt(uint32 nodeIndex) const noexcept {
-    const StateTreeRuntimeNode& node = templ_.Node(nodeIndex);
+    const StateTreeRuntimeNode& node = templ_->Node(nodeIndex);
     if (node.Kind() != StateTreeNodeKind::Consideration) {
         platform::Fatal("StateTree node is not a consideration");
     }
@@ -484,7 +557,7 @@ StateTreeExecutionCore::ConsiderationAt(uint32 nodeIndex) const noexcept {
 
 const StateTreeRuntimeEvaluator&
 StateTreeExecutionCore::EvaluatorAt(uint32 nodeIndex) const noexcept {
-    const StateTreeRuntimeNode& node = templ_.Node(nodeIndex);
+    const StateTreeRuntimeNode& node = templ_->Node(nodeIndex);
     if (node.Kind() != StateTreeNodeKind::Evaluator) {
         platform::Fatal("StateTree node is not an evaluator");
     }
@@ -492,9 +565,8 @@ StateTreeExecutionCore::EvaluatorAt(uint32 nodeIndex) const noexcept {
     return static_cast<const StateTreeRuntimeEvaluator&>(node);
 }
 
-bool StateTreeExecutionCore::HasEntered(const StateTreeExecutionFrame& frame,
-                                        uint32 nodeIndex) noexcept {
-    return frame.activeNodeIndex.IsValid() && nodeIndex <= frame.activeNodeIndex.value;
+bool StateTreeExecutionCore::HasEntered(StateTreeIndex16 entered, uint32 nodeIndex) noexcept {
+    return entered.IsValid() && nodeIndex <= entered.value;
 }
 
 StringView StateTreeExecutionCore::StateNameOf(StateTreeStateHandle state) const noexcept {
@@ -510,21 +582,26 @@ StringView StateTreeExecutionCore::StateNameOf(StateTreeStateHandle state) const
         return "Stopped";
     }
 
-    if (!state.IsValid() || state.index >= templ_.States().Size()) {
+    if (!state.IsValid() || state.index >= templ_->States().Size()) {
         return "(none)";
     }
 
-    return templ_.StateName(state);
+    return templ_->StateName(state);
+}
+
+StringView StateTreeExecutionCore::StateNameAt(const StateTreeActiveStates& path,
+                                               uint32 index) const noexcept {
+    return TemplateAt(path, index).StateName(path[index].state);
 }
 
 void StateTreeExecutionCore::AppendPath(FixedStringBuilder& out,
-                                        Span<const StateTreeActiveState> states) const noexcept {
-    for (usize index = 0; index < states.Size(); ++index) {
+                                        const StateTreeActiveStates& path) const noexcept {
+    for (uint32 index = 0; index < path.Num(); ++index) {
         if (index != 0) {
             out.Append(".");
         }
 
-        out.Append(StateNameOf(states[index].state));
+        out.Append(StateNameAt(path, index));
     }
 }
 

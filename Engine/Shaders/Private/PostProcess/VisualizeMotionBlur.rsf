@@ -23,8 +23,8 @@ float MotionChecker(float3 position) {
 
 float3 MotionCheckerboard(float2 uv, float deviceZ) {
     const float4 clip = VisualizeMotionClip(uv, max(deviceZ, MotionMinDeviceZ));
-    const float4 world = mul(clip, VisualizeMotion.clipToTranslatedWorld);
-    const float3 position = frac((world.xyz / world.w + VisualizeMotion.worldOrigin.xyz) / MotionCheckerPeriod);
+    const float4 world = mul(clip, clipToTranslatedWorld);
+    const float3 position = frac((world.xyz / world.w + worldOrigin.xyz) / MotionCheckerPeriod);
     const float checker =
         MotionChecker(position) * 0.1 + MotionChecker(position * 8.0) * 0.3 + MotionChecker(position * 64.0) * 0.6;
     return float3(checker, checker, checker) * 0.3;
@@ -45,7 +45,7 @@ float3 MotionDirectionColor(float2 direction, float magnitude) {
 
 float3 MotionEncodedColor(float3 color, float2 position, float2 pixels) {
     const float reach = length(pixels);
-    const bool byDirection = VisualizeMotion.options.x == 1;
+    const bool byDirection = options.x == 1;
     const float magnitude = reach / MotionArrowTile;
     const float3 encoded =
         byDirection ? MotionDirectionColor(pixels, magnitude) : PlasmaColorMapSrgb(MotionMeterValue(magnitude));
@@ -73,18 +73,18 @@ float MotionArrowMask(float2 offset, float2 direction) {
 
 float4 VisualizeMotionBlurPixel(float4 position : SV_Position, float2 texcoord : TEXCOORD0) : SV_Target0 {
     // 화살표와 타일의 단위는 velocity 픽셀이다.
-    const float2 size = float2(VisualizeMotion.depthRect.zw);
-    const float2 uv = position.xy / VisualizeMotion.target.xy;
+    const float2 size = float2(depthRect.zw);
+    const float2 uv = position.xy / target.xy;
     const float2 pixel = uv * size;
     const float2 center = (floor(pixel / MotionArrowTile) + 0.5) * MotionArrowTile;
     const VisualizedMotion here = LoadVisualizedMotion(uv);
     const VisualizedMotion tile = LoadVisualizedMotion(center / size);
 
     const float3 checker = MotionCheckerboard(uv, here.deviceZ);
-    float3 color = VisualizeMotion.options.y != 0 ? checker : float3(0.0, 0.0, 0.0);
+    float3 color = options.y != 0 ? checker : float3(0.0, 0.0, 0.0);
     color = lerp(color, here.written ? float3(0.5, 0.5, 0.2) : float3(0.5, 0.5, 0.5), 0.45);
     const float2 pixels = float2(here.delta.x, -here.delta.y) * 2.0 * size;
-    color = VisualizeMotion.options.x != 0 ? MotionEncodedColor(color, position.xy, pixels) : color;
+    color = options.x != 0 ? MotionEncodedColor(color, position.xy, pixels) : color;
 
     const float2 offset = pixel - center;
     const float2 direction = tile.delta * size;

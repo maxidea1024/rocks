@@ -5,6 +5,12 @@
   "domain": "EditorViewport",
   "use": "tools",
   "texts": {
+    "AssetEditor.Preview.Preparing": {
+      "source": "Preparing preview..."
+    },
+    "AssetEditor.Preview.Unavailable": {
+      "source": "The preview is not available"
+    },
     "EditorViewport.Commands.Back": {
       "source": "Back"
     },
@@ -122,6 +128,18 @@
     "EditorViewport.Commands.SelectModeToolTip": {
       "source": "Select objects"
     },
+    "EditorViewport.Commands.ToggleEnvironment": {
+      "source": "Environment"
+    },
+    "EditorViewport.Commands.ToggleEnvironmentToolTip": {
+      "source": "Toggles environment visibility"
+    },
+    "EditorViewport.Commands.ToggleFloor": {
+      "source": "Floor"
+    },
+    "EditorViewport.Commands.ToggleFloorToolTip": {
+      "source": "Toggles floor visibility"
+    },
     "EditorViewport.Commands.ToggleGrid": {
       "source": "Grid"
     },
@@ -163,6 +181,51 @@
     },
     "EditorViewport.Commands.WireframeModeToolTip": {
       "source": "Renders the scene in wireframe"
+    },
+    "EditorViewport.Toolbar.CameraSpeed": {
+      "source": "Camera Speed"
+    },
+    "EditorViewport.Toolbar.CameraToolTip": {
+      "source": "Camera type and movement options"
+    },
+    "EditorViewport.Toolbar.CommonShowFlagsHeading": {
+      "source": "Common Show Flags"
+    },
+    "EditorViewport.Toolbar.FieldOfView": {
+      "source": "Field of View"
+    },
+    "EditorViewport.Toolbar.MouseScrollCameraSpeed": {
+      "source": "Mouse Scroll Camera Speed"
+    },
+    "EditorViewport.Toolbar.MovementHeading": {
+      "source": "Movement"
+    },
+    "EditorViewport.Toolbar.OrthographicHeading": {
+      "source": "Orthographic"
+    },
+    "EditorViewport.Toolbar.Performance": {
+      "source": "Performance and Scalability"
+    },
+    "EditorViewport.Toolbar.PerspectiveHeading": {
+      "source": "Perspective"
+    },
+    "EditorViewport.Toolbar.Settings": {
+      "source": "Settings"
+    },
+    "EditorViewport.Toolbar.ShowToolTip": {
+      "source": "Show flags related to the current viewport"
+    },
+    "EditorViewport.Toolbar.ViewHeading": {
+      "source": "View"
+    },
+    "EditorViewport.Toolbar.ViewModeHeading": {
+      "source": "View Mode"
+    },
+    "EditorViewport.Toolbar.ViewModesToolTip": {
+      "source": "View mode options"
+    },
+    "EditorViewport.Toolbar.ViewportHeading": {
+      "source": "Viewport"
     },
     "EditorViewport.ViewMode.DetailLighting": {
       "source": "Detail Lighting"

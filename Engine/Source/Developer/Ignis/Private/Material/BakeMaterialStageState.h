@@ -40,9 +40,21 @@ struct BakeMaterialStageState {
     // 평가기가 이름으로 아는 문맥 값 번호다.
     uint32 texCoordContext = NoContextIndex;
     uint32 pixelNormalContext = NoContextIndex;
+    uint32 reflectionContext = NoContextIndex;
     BakeMaterialTexCoordSource texCoordSource = BakeMaterialTexCoordSource::Interpolated;
-    // 대표 노멀 칸이다(Float3 — PixelNormal이 닿지 않으면 words가 null).
+    // 대표 노멀 칸이다(Float3 — PixelNormal도 ReflectionVector도 닿지 않으면 words가 null).
     BakeMaterialSlot pixelNormal;
+    // 대표 노멀로 만든 반사 벡터 칸이다(Float3 — ReflectionVector가 닿지 않으면 words가 null).
+    BakeMaterialSlot reflection;
+
+    // 번호 context가 평가기가 채우는 칸이면 그 칸이다. 아니면 null이다.
+    const BakeMaterialSlot* EvaluatorSlot(uint64 context) const noexcept {
+        if (context == pixelNormalContext) {
+            return &pixelNormal;
+        }
+
+        return context == reflectionContext ? &reflection : nullptr;
+    }
 };
 
 } // namespace rocks::bake_material

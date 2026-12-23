@@ -36,7 +36,8 @@ graphics::PipelineBindingNames SelectBindingNames() noexcept {
     graphics::PipelineBindingNames names;
     names.writableTextures[0] = "dofSelectColorTarget";
     names.writableTextures[1] = "dofSelectCocTarget";
-    names.writableBuffers[0] = "dofSelectList";
+    // 쓰기 텍스처와 쓰기 버퍼는 slot 번호를 같이 쓴다.
+    names.writableBuffers[2] = "dofSelectList";
     return names;
 }
 

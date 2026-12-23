@@ -399,6 +399,11 @@ private:
     // ---- 유지 자원·로드(CheckResources.cpp, 3.14절 — Rules 단계) ----
     // 유지 자원 타입(schema `held` 엔진 객체, `LoadRequest<T>`, 그 `T?`)인지다.
     bool IsHeldType(uint32 type) noexcept;
+    // await가 준비 대기인 요청 타입인지다: 값을 주는 `LoadRequest<T>`(값이 없는 저장·지우기 요청
+    // `LoadRequest<void>`는 아니다 — SL 7.6절).
+    bool IsReadinessRequest(uint32 type) noexcept;
+    // `Saves`의 함수인지다.
+    bool IsSavesFunction(uint32 symbol) const noexcept;
     void CheckResources(uint32 module) noexcept;
     // `acquire` 효과의 엔진 함수가 유지 자원 타입을 돌려주는지 본다(S1120).
     void CheckAcquireReturns() noexcept;

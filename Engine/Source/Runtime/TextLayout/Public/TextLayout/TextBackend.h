@@ -86,7 +86,8 @@ public:
     virtual Result<UniquePtr<BackendFace>> OpenFace(const FontFaceDesc& desc) noexcept = 0;
 
     // utf8의 경계 byte 위치를 out에 쓴다(0은 빼고 끝은 넣는다, 오름차순). culture는 경계 규칙
-    // 로캘이다 (예 "th", 비면 root). 잘못된 UTF-8은 InvalidArgument다.
+    // 로캘이다 (예 "th", 비면 root). 줄을 나누는 쪽은 한글 줄바꿈 방식까지 반영하는
+    // FindLineBreaks(TextLayout/LineBreaks.h)를 쓴다. 잘못된 UTF-8은 InvalidArgument다.
     virtual Result<void> FindBoundaries(TextBoundaryKind kind, StringView utf8, StringView culture,
                                         Array<usize>& out) noexcept = 0;
 

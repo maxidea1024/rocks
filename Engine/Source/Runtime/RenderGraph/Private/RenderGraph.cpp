@@ -221,14 +221,16 @@ GraphPassAccesses& GraphPassAccesses::DepthTarget(const GraphDepthTarget& target
     return *this;
 }
 
-GraphPassAccesses& GraphPassAccesses::SwapChainTarget(graphics::SwapChainHandle swapChain,
-                                                      GraphLoadAction load,
-                                                      const graphics::ClearColor& clear) noexcept {
+GraphPassAccesses&
+GraphPassAccesses::SwapChainTarget(graphics::SwapChainHandle swapChain, GraphLoadAction load,
+                                   const graphics::ClearColor& clear,
+                                   graphics::SwapChainEncoding encoding) noexcept {
     target_ = {};
     target_.kind = GraphTargetKind::SwapChain;
     target_.swapChain = swapChain;
     target_.load = load;
     target_.clear = clear;
+    target_.encoding = encoding;
     return *this;
 }
 

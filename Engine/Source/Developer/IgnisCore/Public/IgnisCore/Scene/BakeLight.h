@@ -76,7 +76,14 @@ struct BakeLight {
 
     // 그림자: castShadow = castShadows && castStaticShadows(UE Lights.cpp:56).
     bool castShadow = true;
+    // Stationary면 정적 그림자 채널을 받는다: castStaticShadows && (castShadows || 광원 함수 있음)
+    // (UE LightComponent.cpp ReassignStationaryLightChannels). 광원 함수만 있는 광원은 castShadow가
+    // 거짓이고 이 값이 참이다.
+    bool usesShadowChannel = true;
     bool useAreaShadowsForStationaryLight = false;
+    // 정적 그림자 거리장의 반그림자 폭이다((0, 1] — UE GetUniformPenumbraSize). 면적 그림자는
+    // 1이다.
+    float uniformPenumbraSize = 1.0f;
 
     // IES 방향 테이블이다(국소 광원만 — 없으면 빈다).
     Optional<BakeIesProfile> iesProfile;

@@ -1,3 +1,5 @@
+#include "UiTargetSpace.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Platform/Clock.h>
 #include <UiRender/UiLaneRenderer.h>
@@ -13,7 +15,9 @@ constexpr LogCategory LogUiHdrWindow{"UiRender"};
 // 층에 그리는 pass의 이름은 창에 바로 그리는 pass와 같은 뜻이다.
 TraceScopeName UiLayerPassName("UiWindowLayer");
 
-constexpr graphics::PixelFormat LayerFormat = graphics::PixelFormat::RGBA8UnormSrgb;
+// 층과 갈무리는 SDR 창의 UI와 같은 감마 대상이다(Docs/Design/UiToolkit 53.8절). 그래서 반투명
+// UI끼리 섞이는 색이 SDR 창과 같다.
+constexpr graphics::PixelFormat LayerFormat = detail::GammaTargetFormat;
 // 화면을 다시 묻는 간격이다. OS 설정에서 HDR을 켜거나 창을 다른 화면으로 옮긴 것을 이 안에 따른다.
 constexpr uint64 DisplayQueryIntervalMs = 1000;
 
@@ -184,9 +188,9 @@ UiLaneRenderer::AddWindowLayerPass(render::RenderGraph& graph, render::RenderLan
         batch.texture = created.Value();
         batch.load = render::GraphLoadAction::Clear;
         // 호스트가 합치는 층은 투명에서 시작한다. UI만 있는 창은 바탕색이 불투명하게 깔린다.
+        const LinearColor back = detail::EncodeForTarget(target.clear, LayerFormat);
         batch.clear = layers != nullptr ? graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f}
-                                        : graphics::ClearColor{target.clear.r, target.clear.g,
-                                                               target.clear.b, 1.0f};
+                                        : graphics::ClearColor{back.r, back.g, back.b, 1.0f};
     }
 
     if (auto added = AddBatchPass(graph, context, target.batch, target.width, target.height,

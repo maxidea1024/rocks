@@ -303,12 +303,16 @@ double ExpectedLuminance(const IlluminanceScene& scene, IntVec2 at,
     }
 
     const Vec3d baseColor(surface.baseColor.x, surface.baseColor.y, surface.baseColor.z);
-    const double metallic = surface.metallic;
+    // Eye의 B r은 홍채 거리이고 조명 metallic은 0이다(셰이더 MakeShadingParameters).
+    const double metallic =
+        model == static_cast<uint32>(ShadingModel::Eye) ? 0.0 : surface.metallic;
     const double dielectric = DielectricSpecularScale * surface.specular;
     const Vec3d f0 =
         Vec3d(dielectric, dielectric, dielectric) * (1.0 - metallic) + baseColor * metallic;
-    // 시험 view는 산란 켬이라 profile 픽셀은 base color 1이다.
-    const bool scattering = model == static_cast<uint32>(ShadingModel::SubsurfaceProfile);
+    // 시험 view는 산란 켬이라 profile을 쓰는 픽셀(Eye 포함 — ShadingModelUsesSubsurfaceProfile)은
+    // base color 1이다.
+    const bool scattering = model == static_cast<uint32>(ShadingModel::SubsurfaceProfile) ||
+                            model == static_cast<uint32>(ShadingModel::Eye);
     const Vec3d diffuse = (scattering ? Vec3d(1.0, 1.0, 1.0) : baseColor) * (1.0 - metallic);
     const Vec3d normal(surface.normal.x, surface.normal.y, surface.normal.z);
     const double u = (at.x - ViewMin.x + 0.5) / ViewSize.x;

@@ -50,6 +50,7 @@
 
 - `OnFrameworkPostAwake`: Controller 부분(PlayerState) → CameraDirector spawn(Owner = 이 PlayerController) → `state = Spectating`.
 - `SetPlayer(LocalPlayer&)`: 양방향 연결(LocalPlayer의 PlayerController handle) → `playerInput` 초기화 → Spectating이면 관전 시작 상태 유지.
+- 원격 플레이어도 받도록 인자를 공통 기반 `Player`로 넓히는 것은 [44.5절](44-NetworkWorld.ko.md)이다(설계만).
 - **PlayerTick.** PlayerController의 `OnTick`은 엔진이 닫고(`final`) ① `TickPlayerInput`(LocalPlayer의 `InputSource`에서 이번 프레임 키·마우스·게임패드 상태를 `playerInput`으로 복사) → ② `OnPlayerTick(ctx)`(UE `PlayerTick` — 입력 해석) → ③ `OnControllerTick(ctx)`(UE `Tick` 본문) 순으로 부른다. Pawn은 `Controller().PlayerInput()`으로 읽는다.
 - **pause.** PlayerController Tick은 `tickWhenPaused`가 참이다(UE `PlayerController.cpp:204`). pause 중에는 ① `TickPlayerInput` → ③ `OnControllerTick`만 부르고 ② `OnPlayerTick`은 건너뛴다(UE pause 중 `TickPlayerInput`·`Tick`만 — `PlayerController.cpp:5504–5519`). pause 해제 입력은 `OnControllerTick`에서 `ctx.paused`를 보고 처리한다.
 - **입력 스택**(UE `PushInputComponent`·`BuildInputStack`)과 Pawn 입력 컴포넌트(`SetupPlayerInputComponent`)는 `InputComponent`(입력 액션·매핑 — [컴포넌트 도입](../ComponentCatalog/04-Prerequisites.ko.md) CR21·CR26)와 함께 들인다. 이 단계는 9절 경계(PlayerController가 LocalPlayer `InputState`를 읽는다)까지다.
@@ -76,7 +77,7 @@
 |---|---|
 | `Controller` | `PawnHandle`·`PlayerStateHandle`·`ControlRotation`(`Rotator<double>`)·`SetControlRotation`·`State`(`ControllerState`). `Possess`(권한 — GameplayWorldSubsystem이 있고 권한이 없으면(Client) `InvalidArgument`, 대상이 Pawn이 아니면 `InvalidArgument`) → `virtual OnPossess` → 바뀌었으면 `virtual OnPossessedPawnChanged(old, new)`. `UnPossess` → `virtual OnUnPossess`. `PawnPendingDestroy`. `wantsPlayerState`(protected). 프레임워크 hook은 PlayerController가 이어 쓰므로 Controller에서는 닫지 않고 PlayerController·AiController에서 `final`로 닫는다 |
 | `Pawn` | `ControllerHandle`·`PlayerStateHandle`·`IsPlacedInWorld`·`GetControlRotation`, `autoPossessAi`(기본 `PlacedInWorld` — UE `Pawn.cpp:53`)·`aiControllerType`(protected). 사용자 hook `OnPossessed(controller)`·`OnUnpossessed()`·`OnControllerChanged(old, new)`·`OnRestart()` |
-| `PlayerController` | `LocalPlayerHandle`·`PlayerInput()`(`input::InputState` 스냅숏)·`CameraDirectorHandle`. `OnTick`을 닫고 `TickPlayerInput` → `OnPlayerTick`(pause 중 생략) → `OnControllerTick`. 생성자에서 `tick`·`tickWhenPaused`를 켠다 |
+| `PlayerController` | `PlayerHandle`·`PlayerInput()`(`input::InputState` 스냅숏)·`CameraDirectorHandle`. `OnTick`을 닫고 `TickPlayerInput` → `OnPlayerTick`(pause 중 생략) → `OnControllerTick`. 생성자에서 `tick`·`tickWhenPaused`를 켠다 |
 | `CameraDirector` | `ViewTarget`·`SetViewTarget`·`View()`(`CameraView{location, rotation, fov = 90}`)·`UpdateCamera(dt)`·사용자 hook `OnUpdateView(CameraView&)`. view target이 Controller면 위치는 직전 값을 두고 회전만 그 controlRotation이다(Controller는 root가 없다) |
 | `AiController` | `wantsPlayerState` 기본 거짓 |
 | `GameDirector` | `playerControllerType`·`defaultPawnType`·`aiControllerType`(protected), `Login(localPlayer)`(PlayerController 지연 Spawn → FinishSpawning → `InitNewPlayer`), `PostLogin` → `HandleStartingNewPlayer` → `RestartPlayer`(`FindPlayerStart` → `SpawnDefaultPawnFor` → `FinishRestartPlayer`: Possess → controlRotation = 시작 위치 회전(roll 0 — UE와 같다)), `RestartPlayer`는 파괴 대기 Controller면 하지 않고 Pawn이 있으면 다시 쓰며, 만든 Pawn을 Possess하지 못하면 파괴한다(UE `FailedToRestartPlayer`), `Logout`. 모두 `virtual`이며 기본 흐름은 `GameDirector::이름`으로 부른다 |

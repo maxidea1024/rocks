@@ -39,11 +39,11 @@ public:
     // 번역 텍스처 slot(IrModule::Textures 순)마다의 자료를 둔다(표본하지 않는 slot은 null).
     void SetTextures(Span<const bake_texture::BakeTexture* const> textures) noexcept;
 
-    // 다음 묶음의 자리를 둔다. quads와 vertices 가운데 하나만 채운다.
-    // 오류(InvalidArgument — 자리는 비워진다): 둘 다 비거나 참, quad 수가 16이 아님, 홀수 texel
-    // 원점, 정점 배열이 BakeMaterialLanes보다 김, 삼각형·정점 번호가 메시(재질 공간은 캔버스) 밖,
-    // 재질 공간의 정점 묶음, 인스턴스 공간 격자 묶음인데 메시에 라이트맵 UV 채널이 없음, 메시 배열
-    // 길이가 정점 수와 다름, 격자 한 변 0.
+    // 다음 묶음의 자리를 둔다. quads, vertices, points 가운데 하나만 채운다.
+    // 오류(InvalidArgument — 자리는 비워진다): 채운 것이 하나가 아님, quad 수가 16이 아님, 홀수
+    // texel 원점, 정점이나 점 배열이 BakeMaterialLanes보다 김, 삼각형·정점 번호가 메시(재질 공간은
+    // 캔버스) 밖, 재질 공간의 정점 묶음이나 점 묶음, 인스턴스 공간 격자 묶음인데 메시에 라이트맵 UV
+    // 채널이 없음, 메시 배열 길이가 정점 수와 다름, 격자 한 변 0.
     Result<void> SetPlace(const BakeSupplyPlace& place) noexcept;
 
     // 오류: 묶음 종류와 자리가 다름, 재질 공간의 인스턴스 값, Unsupported·Evaluator 출처, 칸마다
@@ -59,8 +59,15 @@ public:
     // SetTextures로 받은 자료다(없으면 null).
     const bake_texture::BakeTexture* Texture(uint32 slot) const noexcept override;
 
+    // 지금 묶음의 자료다(BakeSkySupply가 같은 자리에서 카메라 값을 만든다).
+    const BakeSupplyState& State() const noexcept {
+        return state_;
+    }
+
 private:
     bool ValidMesh() const noexcept;
+    // 지금 자리가 batch의 종류와 칸 수에 맞는가다.
+    bool IsPlaced(const BakeMaterialBatch& batch) const noexcept;
     bool ValidTriangle(uint32 triangle) const noexcept;
 
     const BakeContextTable& table_;

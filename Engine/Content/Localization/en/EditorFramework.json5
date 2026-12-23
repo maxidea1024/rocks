@@ -71,20 +71,11 @@
     "AssetKind.AnimationClip": {
       "source": "Animation Clip"
     },
-    "AssetKind.AttenuationSettings": {
-      "source": "Sound Attenuation"
-    },
     "AssetKind.ColorCurveAsset": {
       "source": "Color Curve"
     },
     "AssetKind.CurveTableAsset": {
       "source": "Curve Table"
-    },
-    "AssetKind.DialogueLine": {
-      "source": "Dialogue Line"
-    },
-    "AssetKind.DialogueVoice": {
-      "source": "Dialogue Voice"
     },
     "AssetKind.FloatCurveAsset": {
       "source": "Float Curve"
@@ -122,15 +113,6 @@
     "AssetKind.Skeleton": {
       "source": "Skeleton"
     },
-    "AssetKind.SoundClip": {
-      "source": "Sound Clip"
-    },
-    "AssetKind.SoundGraph": {
-      "source": "Sound Graph"
-    },
-    "AssetKind.SoundGraphPatch": {
-      "source": "Sound Graph Patch"
-    },
     "AssetKind.SubsurfaceProfile": {
       "source": "Subsurface Profile"
     },
@@ -167,8 +149,32 @@
     "AssetWindow.Error.Save": {
       "source": "The asset could not be saved ({Error}, {Diagnostic})."
     },
+    "AssetWindow.Error.SaveFirst": {
+      "source": "The asset could not be saved. {Other} must be saved first, but it could not be saved ({Error}, {Diagnostic})."
+    },
     "AssetWindow.Error.Title": {
       "source": "Asset"
+    },
+    "BasicShapes.Cone": {
+      "source": "Cone"
+    },
+    "BasicShapes.Cube": {
+      "source": "Cube"
+    },
+    "BasicShapes.Cylinder": {
+      "source": "Cylinder"
+    },
+    "BasicShapes.Plane": {
+      "source": "Plane"
+    },
+    "BasicShapes.Sphere": {
+      "source": "Sphere"
+    },
+    "EditorFramework.Menu.RedoTitle": {
+      "source": "Redo {Title}"
+    },
+    "EditorFramework.Menu.UndoTitle": {
+      "source": "Undo {Title}"
     },
     "ElementTree.Column.DesiredSize": {
       "source": "Desired Size"
@@ -242,12 +248,6 @@
     "Levels.Error.Title": {
       "source": "Level"
     },
-    "Levels.Menu.RedoTitle": {
-      "source": "Redo {Title}"
-    },
-    "Levels.Menu.UndoTitle": {
-      "source": "Undo {Title}"
-    },
     "Levels.Prompt.Discard": {
       "source": "Don''t Save"
     },
@@ -268,6 +268,12 @@
     },
     "Shell.AddMenu.ImportContentToolTip": {
       "source": "Import Content into a specified location"
+    },
+    "Shell.AssetSave.AlsoSavedMany": {
+      "source": "Saved {Name} and {Count} other assets"
+    },
+    "Shell.AssetSave.AlsoSavedOne": {
+      "source": "Saved {Name} and {Other}"
     },
     "Shell.AssetSource.StartFailed": {
       "source": "The editor asset source could not start. Tryout runs without assets."
@@ -816,6 +822,9 @@
     },
     "Shell.SaveContent.FailedTitle": {
       "source": "Packages Failed To Save"
+    },
+    "Shell.SaveContent.FirstFailed": {
+      "source": "{Name} could not be saved. {Other} must be saved first, but it could not be saved ({Error}, {Diagnostic})."
     },
     "Shell.SaveContent.Message": {
       "source": "Select Content to Save"

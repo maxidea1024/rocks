@@ -60,6 +60,7 @@
 #include <Renderer/TemporalUpscalerAdapter.h>
 #include <Renderer/TemporalUpscalerSelection.h>
 #include <Renderer/TemporalUpscalerViewStates.h>
+#include <Renderer/TextureReportSet.h>
 #include <Renderer/TranslucencyComposeGpu.h>
 #include <Renderer/TranslucentHoldoutGpu.h>
 #include <Renderer/TranslucencyLightingVolumeGpu.h>
@@ -2783,7 +2784,7 @@ private:
     DeferredLightingShaders layeredClosureReflection_;
     bool layeredGBufferResolveMissingReported_ = false;
     bool ambientCubemapCompositeMissingReported_ = false;
-    RenderTextureRef ambientCubemapReported_[PostSettings::MaxAmbientCubemaps];
+    TextureReportSet ambientCubemapReported_[PostSettings::MaxAmbientCubemaps];
     // rect light source texture atlas 채우기·필터(32.14.5절 RS9e2c)와 알림 마커다.
     RectLightAtlasShaders rectAtlas_;
     bool rectAtlasOpen_ = false;
@@ -2925,14 +2926,14 @@ private:
     PostLensShaders lens_;
     bool lensMissingReported_ = false;
     static constexpr uint32 LensTextureReportCount = 4;
-    RenderTextureRef lensTexturesReported_[LensTextureReportCount];
+    TextureReportSet lensTexturesReported_[LensTextureReportCount];
     // convolution bloom 셰이더(51.8.11절 PP5c)와, 쓸 수 없어 알린 커널 텍스처다.
     ConvolutionBloomShaders convolutionBloom_;
     bool convolutionBloomMissingReported_ = false;
-    RenderTextureRef bloomKernelReported_;
+    TextureReportSet bloomKernelReported_;
     // ACES 2.0 표(51.8.4절 PP5a)와, 쓸 수 없어 알린 색 보정 LUT 텍스처다.
     AcesTransformTables acesTables_;
-    RenderTextureRef colorLutsReported_[GradingLutSelection::MaxLuts];
+    TextureReportSet colorLutsReported_[GradingLutSelection::MaxLuts];
     // 렌즈 왜곡 셰이더(51.7.5절 PP4c)와, 왜곡할 수 없는 view를 이미 알렸는가다.
     LensDistortionShaders lensDistortion_;
     bool lensDistortionMissingReported_ = false;
@@ -3046,9 +3047,9 @@ private:
     // import가 거부한 cube(다른 cube가 올 때까지 sky light 없음 — 30.3절 RS7b5b)다.
     RenderTextureRef skyCubemapReported_;
     RenderTextureRef skyCubemapRejected_;
-    // 쓸 수 없다고 알린 마지막 노출 미터링 mask다(51.4.2절 PP1b3 — 같은 mask에는 Warning 한 번, 쓸
+    // 쓸 수 없다고 알린 노출 미터링 mask다(51.4.2절 PP1b3 — 같은 mask에는 Warning 한 번, 쓸
     // 수 있게 되면 비운다).
-    RenderTextureRef meterMaskReported_;
+    TextureReportSet meterMaskReported_;
     // 반사 capture의 같은 규칙이다(Ready 아님 Warning을 낸 cube, import가 거부한 cube — 거부한
     // cube의 capture는 다시 찍지 않는다, 30.3절 RS7b5c).
     RenderTextureRef captureCubemapReported_;

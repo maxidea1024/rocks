@@ -18,6 +18,8 @@ constexpr double ShadowCentimetersToMeters = 0.01;
 constexpr double ShadowKilometersToMeters = 1000.0;
 // 셰이더 소멸 자르기(UE SampleExtinctionCoefficients — 44.5b절 [0, 65000])다.
 constexpr double ShadowMaxExtinction = 65000.0;
+// 첫 표본의 자리(UE ShadowT = 0.5)다.
+constexpr double ShadowFirstSample = 0.5;
 // 표면 구름 그림자를 받는 광원이 없음을 뜻하는 광원 데이터 번호다(44.5d절 VC4b3 — 셰이더는 음수를
 // 없음으로 읽는다).
 constexpr double CloudShadowNoSurfaceLight = -1.0;
@@ -329,14 +331,36 @@ void PackCloudShadowSamplingBuffer(
     out[CloudShadowSamplingBufferSkyOpaque + 1] = constants.skyOpaqueShadow1;
 }
 
-VolumetricCloudShadowTexel
-EvaluateVolumetricCloudShadowTexel(const VolumetricCloudLayer& layer,
-                                   const VolumetricCloudShadowMap& map, const IntVec2& tracingTexel,
-                                   VolumetricCloudShadowExtinction extinction,
-                                   const void* context) noexcept {
-    VolumetricCloudShadowTexel texel;
+namespace {
+
+// 맵 texel 하나의 광선이다(UE MainPS :2108–2162).
+struct ShadowRay {
+    // 층에 들어가는 점(world cm), 원점부터 층 구간(cm), 표본 간격(m)이다.
+    Vec3d onLayerCm;
+    double tMinCm = 0.0;
+    double tMaxCm = 0.0;
+    double stepMeters = 0.0;
+};
+
+// 표본을 쌓는 합이다.
+struct ShadowSums {
+    double nearDepthCm = 0.0;
+    double extinction = 0.0;
+    double mediumCount = 0.0;
+    double opticalDepth = 0.0;
+};
+
+double ShadowDefaultFarCm(const VolumetricCloudShadowMap& map) noexcept {
+    return map.farDepthKm * ShadowKilometersToCentimeters;
+}
+
+// texel의 광선을 정한다. 추적할 구간이 없으면 texel에 그 값을 쓰고 거짓이다.
+bool BeginShadowRay(const VolumetricCloudLayer& layer, const VolumetricCloudShadowMap& map,
+                    const IntVec2& tracingTexel, ShadowRay& ray,
+                    VolumetricCloudShadowTexel& texel) noexcept {
+    texel = VolumetricCloudShadowTexel();
     if (map.resolution == 0) {
-        return texel;
+        return false;
     }
 
     // SV 위치(픽셀 + 0.5) × 배율 + 오프셋 → uv → near 평면(clip z 1) world 점이다(UE :2108–2111).
@@ -356,7 +380,7 @@ EvaluateVolumetricCloudShadowTexel(const VolumetricCloudLayer& layer,
     double topFar = 0.0;
     if (!ShadowSphereRoots(originKm, d, layer.centerKm, layer.topRadiusKm, topNear, topFar)) {
         texel.frontDepthKm = map.farDepthKm;
-        return texel;
+        return false;
     }
 
     double tMin = topNear;
@@ -365,61 +389,232 @@ EvaluateVolumetricCloudShadowTexel(const VolumetricCloudLayer& layer,
     double bottomFar = 0.0;
     if (ShadowSphereRoots(originKm, d, layer.centerKm, layer.bottomRadiusKm, bottomNear,
                           bottomFar)) {
-        // 둘 다 앞이면 가까운 쪽, 아니면 먼 쪽이다. 바닥이 앞에 있어야 층 위에서 내려오는 광선이고
-        // 아니면 층 아래 안쪽에서 시작이라 (0, 0, 0)이다(UE :2128–2145).
-        double tempTop =
-            topNear > 0.0 && topFar > 0.0 ? math::Min(topNear, topFar) : math::Max(topNear, topFar);
-        const double tempBottom = bottomNear > 0.0 && bottomFar > 0.0
-                                      ? math::Min(bottomNear, bottomFar)
-                                      : math::Max(bottomNear, bottomFar);
-        if (bottomNear > 0.0 && bottomFar > 0.0) {
-            tempTop = math::Max(0.0, math::Min(topNear, topFar));
-        } else {
-            return texel;
+        // 바닥이 앞에 있어야 층 위에서 내려오는 광선이고, 아니면 층 아래 안쪽에서 시작이라
+        // (0, 0, 0)이다(UE :2128–2145).
+        if (!(bottomNear > 0.0 && bottomFar > 0.0)) {
+            return false;
         }
 
-        tMin = math::Min(tempBottom, tempTop);
-        tMax = math::Max(tempBottom, tempTop);
+        const double top = math::Max(0.0, math::Min(topNear, topFar));
+        const double bottom = math::Min(bottomNear, bottomFar);
+        tMin = math::Min(bottom, top);
+        tMax = math::Max(bottom, top);
     }
 
-    tMin = math::Max(0.0, tMin) * ShadowKilometersToCentimeters;
-    tMax = math::Max(0.0, tMax) * ShadowKilometersToCentimeters;
-    const Vec3d onLayer = nearCm + d * tMin;
+    ray.tMinCm = math::Max(0.0, tMin) * ShadowKilometersToCentimeters;
+    ray.tMaxCm = math::Max(0.0, tMax) * ShadowKilometersToCentimeters;
+    ray.onLayerCm = nearCm + d * ray.tMinCm;
+    ray.stepMeters = map.sampleCount > 0.0
+                         ? (ray.tMaxCm - ray.tMinCm) * ShadowCentimetersToMeters / map.sampleCount
+                         : 0.0;
+    return true;
+}
 
-    const double defaultFar = map.farDepthKm * ShadowKilometersToCentimeters;
-    double nearDepth = defaultFar;
-    double extinctionSum = 0.0;
-    double mediumCount = 0.0;
-    double opticalDepth = 0.0;
-    const double length = tMax - tMin;
-    const double count = map.sampleCount;
-    const double stepMeters = count > 0.0 ? length * ShadowCentimetersToMeters / count : 0.0;
-    for (double t = 0.5; t < count; t += 1.0) {
-        const double sampleT = length * (t / count);
-        double sigma = 0.0;
-        if (extinction != nullptr) {
-            sigma =
-                math::Clamp(extinction(onLayer + d * sampleT, context), 0.0, ShadowMaxExtinction);
-        }
-
-        const bool medium = sigma > 0.0;
-        if (medium) {
-            nearDepth = math::Min(nearDepth, sampleT);
-            mediumCount += 1.0;
-        }
-
-        extinctionSum += sigma;
-        opticalDepth += sigma * stepMeters;
+// 회색 소멸 sigma(1/m)인 표본을 쌓는다. sampleCm는 층에 들어간 점부터의 거리다.
+void AccumulateShadow(ShadowSums& sums, double sigma, double sampleCm, double stepMeters) noexcept {
+    if (sigma > 0.0) {
+        sums.nearDepthCm = math::Min(sums.nearDepthCm, sampleCm);
+        sums.mediumCount += 1.0;
     }
 
-    // 회색 소멸·광학 깊이에 세기를 곱한다(UE :2211–2215).
-    texel.meanExtinction = map.strength * extinctionSum / math::Max(1.0, mediumCount);
-    texel.maxOpticalDepth = map.strength * opticalDepth;
-    const double front = nearDepth == defaultFar
-                             ? tMax * ShadowCentimetersToKilometers
-                             : (tMin + nearDepth) * ShadowCentimetersToKilometers;
+    sums.extinction += sigma;
+    sums.opticalDepth += sigma * stepMeters;
+}
+
+// 회색 소멸·광학 깊이에 세기를 곱한다(UE :2211–2215).
+VolumetricCloudShadowTexel FinishShadow(const VolumetricCloudShadowMap& map, const ShadowRay& ray,
+                                        const ShadowSums& sums) noexcept {
+    VolumetricCloudShadowTexel texel;
+    texel.meanExtinction = map.strength * sums.extinction / math::Max(1.0, sums.mediumCount);
+    texel.maxOpticalDepth = map.strength * sums.opticalDepth;
+    const double front = sums.nearDepthCm == ShadowDefaultFarCm(map)
+                             ? ray.tMaxCm * ShadowCentimetersToKilometers
+                             : (ray.tMinCm + sums.nearDepthCm) * ShadowCentimetersToKilometers;
     texel.frontDepthKm = math::Max(0.0, front + map.depthBias);
     return texel;
+}
+
+// 맵의 가로줄 하나를 매질로 만든다. 여러 texel의 표본을 한 묶음에 담는다. 표본은 texel 순서라서
+// 합은 하나만 들고 있으면 된다.
+class ShadowRowTrace {
+public:
+    ShadowRowTrace(const VolumetricCloudLayer& layer, const VolumetricCloudShadowMap& map,
+                   VolumetricCloudMedium& medium, Span<VolumetricCloudShadowTexel> out) noexcept
+        : layer_(layer), map_(map), medium_(medium), out_(out) {
+    }
+
+    Result<void> Run(int32 row) noexcept {
+        for (usize x = 0; x < out_.Size(); ++x) {
+            ShadowRay ray;
+            if (!BeginShadowRay(layer_, map_, IntVec2(static_cast<int32>(x), row), ray, out_[x])) {
+                continue;
+            }
+
+            if (auto added = AddTexel(x, ray); !added) {
+                return added;
+            }
+        }
+
+        if (auto flushed = Flush(); !flushed) {
+            return flushed;
+        }
+
+        FinishCurrent();
+        return Result<void>::Success();
+    }
+
+private:
+    static constexpr usize BatchCount = VolumetricCloudMedium::MaxPoints;
+
+    // 표본 하나가 속한 texel과 그 광선이다.
+    struct Target {
+        usize texel = 0;
+        ShadowRay ray;
+    };
+
+    Result<void> AddTexel(usize texel, const ShadowRay& ray) noexcept {
+        // 표본이 하나도 없어도 texel의 값은 정해진다.
+        if (!(ShadowFirstSample < map_.sampleCount)) {
+            ShadowSums sums;
+            sums.nearDepthCm = ShadowDefaultFarCm(map_);
+            out_[texel] = FinishShadow(map_, ray, sums);
+            return Result<void>::Success();
+        }
+
+        const double lengthCm = ray.tMaxCm - ray.tMinCm;
+        for (double t = ShadowFirstSample; t < map_.sampleCount; t += 1.0) {
+            const double sampleCm = lengthCm * (t / map_.sampleCount);
+            points_[count_] = MakePoint(ray.onLayerCm + map_.traceDirection * sampleCm, sampleCm);
+            targets_[count_] = {texel, ray};
+            ++count_;
+            if (count_ == BatchCount) {
+                if (auto flushed = Flush(); !flushed) {
+                    return flushed;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    VolumetricCloudMediumPoint MakePoint(const Vec3d& worldCm, double sampleCm) const noexcept {
+        const double radiusKm =
+            (worldCm * ShadowCentimetersToKilometers - layer_.centerKm).Length();
+        VolumetricCloudMediumPoint point;
+        point.worldCm = worldCm;
+        point.shadowDistanceCm = sampleCm;
+        point.altitudeCm = (radiusKm - layer_.planetRadiusKm) * ShadowKilometersToCentimeters;
+        point.altitudeInLayerCm =
+            (radiusKm - layer_.bottomRadiusKm) * ShadowKilometersToCentimeters;
+        point.normAltitude = math::Clamp((radiusKm - layer_.bottomRadiusKm) /
+                                             (layer_.topRadiusKm - layer_.bottomRadiusKm),
+                                         0.0, 1.0);
+        return point;
+    }
+
+    Result<void> Flush() noexcept {
+        const usize count = count_;
+        count_ = 0;
+        if (count == 0) {
+            return Result<void>::Success();
+        }
+
+        for (usize index = 0; index < count; ++index) {
+            values_[index] = VolumetricCloudMediumValue();
+        }
+
+        if (auto read = medium_.Sample(VolumetricCloudMediumUse::Extinction,
+                                       Span<const VolumetricCloudMediumPoint>(points_, count),
+                                       Span<VolumetricCloudMediumValue>(values_, count));
+            !read) {
+            return read;
+        }
+
+        for (usize index = 0; index < count; ++index) {
+            const Target& target = targets_[index];
+            if (!hasCurrent_ || current_.texel != target.texel) {
+                FinishCurrent();
+                current_ = target;
+                sums_ = ShadowSums();
+                sums_.nearDepthCm = ShadowDefaultFarCm(map_);
+                hasCurrent_ = true;
+            }
+
+            const VolumetricCloudMediumValue& value = values_[index];
+            if (value.conservativeDensity > 0.0) {
+                const double sigma =
+                    (ClampExtinction(value.extinction.x) + ClampExtinction(value.extinction.y) +
+                     ClampExtinction(value.extinction.z)) /
+                    3.0;
+                AccumulateShadow(sums_, sigma, points_[index].shadowDistanceCm,
+                                 target.ray.stepMeters);
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // HLSL clamp처럼 NaN은 0이 된다.
+    static double ClampExtinction(double value) noexcept {
+        return value > 0.0 ? math::Min(value, ShadowMaxExtinction) : 0.0;
+    }
+
+    void FinishCurrent() noexcept {
+        if (hasCurrent_) {
+            out_[current_.texel] = FinishShadow(map_, current_.ray, sums_);
+            hasCurrent_ = false;
+        }
+    }
+
+    const VolumetricCloudLayer& layer_;
+    const VolumetricCloudShadowMap& map_;
+    VolumetricCloudMedium& medium_;
+    Span<VolumetricCloudShadowTexel> out_;
+    usize count_ = 0;
+    bool hasCurrent_ = false;
+    Target current_;
+    ShadowSums sums_;
+    VolumetricCloudMediumPoint points_[BatchCount];
+    VolumetricCloudMediumValue values_[BatchCount];
+    Target targets_[BatchCount];
+};
+
+} // namespace
+
+VolumetricCloudShadowTexel
+EvaluateVolumetricCloudShadowTexel(const VolumetricCloudLayer& layer,
+                                   const VolumetricCloudShadowMap& map, const IntVec2& tracingTexel,
+                                   VolumetricCloudShadowExtinction extinction,
+                                   const void* context) noexcept {
+    VolumetricCloudShadowTexel texel;
+    ShadowRay ray;
+    if (!BeginShadowRay(layer, map, tracingTexel, ray, texel)) {
+        return texel;
+    }
+
+    ShadowSums sums;
+    sums.nearDepthCm = ShadowDefaultFarCm(map);
+    const double lengthCm = ray.tMaxCm - ray.tMinCm;
+    for (double t = ShadowFirstSample; t < map.sampleCount; t += 1.0) {
+        const double sampleCm = lengthCm * (t / map.sampleCount);
+        double sigma = 0.0;
+        if (extinction != nullptr) {
+            sigma = math::Clamp(extinction(ray.onLayerCm + map.traceDirection * sampleCm, context),
+                                0.0, ShadowMaxExtinction);
+        }
+
+        AccumulateShadow(sums, sigma, sampleCm, ray.stepMeters);
+    }
+
+    return FinishShadow(map, ray, sums);
+}
+
+Result<void> TraceVolumetricCloudShadowRow(const VolumetricCloudLayer& layer,
+                                           const VolumetricCloudShadowMap& map, int32 row,
+                                           VolumetricCloudMedium& medium,
+                                           Span<VolumetricCloudShadowTexel> out) noexcept {
+    ShadowRowTrace trace(layer, map, medium, out);
+    return trace.Run(row);
 }
 
 IntVec2 VolumetricCloudShadowFilteredSize(const IntVec2& size) noexcept {

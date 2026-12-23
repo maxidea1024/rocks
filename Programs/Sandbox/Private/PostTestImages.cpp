@@ -224,6 +224,11 @@ bool RunGraph(graphics::Device& device, Allocator& allocator,
         render::RenderGraph graph(graphDesc);
         ok = addPasses(user, graph, cache, captures);
         check(ok, "the post process passes are added");
+        if (!ok) {
+            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+
         // 같은 텍스처의 밉 여럿은 한 번만 내보내고 handle을 같이 쓴다.
         for (uint32 index = 0; ok && index < captures.count_; ++index) {
             Captures::Item& item = captures.items_[index];

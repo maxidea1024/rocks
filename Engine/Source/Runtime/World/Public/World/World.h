@@ -50,7 +50,9 @@ class PhysicsScene;
 class NavigationSystem;
 class BodyMaterialResolver;
 class ScriptObjectHost;
+class IStreamingSourceProvider;
 struct ScriptObjectPrepare;
+struct StreamingSource;
 class RenderLightScene;
 class RenderVisualizerScene;
 class RenderTerrainScene;
@@ -148,6 +150,9 @@ using WorldSubsystemType = SubsystemType<WorldSubsystem>;
 ROCKS_WORLD_API bool WorldSubsystemGameOnly(const void* owner) noexcept;
 // Editor World에서만 참이다 — 편집 World 전용 형.
 ROCKS_WORLD_API bool WorldSubsystemEditorOnly(const void* owner) noexcept;
+// Game·Editor·Tryout·Preview World에서 참이다 — 에셋 미리보기 World에도 서야 하는 형(렌더 장면,
+// 에셋 로드 — Docs/Design/RocksStrata 48.4절 2). 게임 규칙·저장 형은 넣지 않는다.
+ROCKS_WORLD_API bool WorldSubsystemWithPreview(const void* owner) noexcept;
 
 // World 모듈의 리플렉션 타입(Level·Actor·Component·SceneComponent — WorldOnly)을 registration에
 // 등록한다(rocks::generated::World::RegisterModuleTypes — 의존 모듈 CoreTypeBindings의 struct를
@@ -359,6 +364,15 @@ struct ActorLedgerRetag {
     uint32 ledgerInstance = 0;
 };
 
+// 펼친 Actor가 속한 배치 원소다(LevelPlacementHooks::memberOf·World::GetPlacementMember).
+struct LevelPlacementMember {
+    // 원소의 인스턴스 Guid(배치 기록이 저장하는 값)다. 빈 Guid면 배치에서 온 Actor가 아니다.
+    Guid instance{};
+    // 그 인스턴스의 첫 Actor(원형 순서로 처음 살아 있고 클래스가 EditorOnly가 아닌 것)인지다.
+    // 배치 하나를 나타내는 값이 필요한 곳(스트리밍 격자·층)이 이 Actor의 값을 쓴다.
+    bool first = false;
+};
+
 // 배치 기록 원소 타입 하나의 hook이다(World::BindLevelPlacementHooks — Docs/Design/Prefab/
 // 11-Pf5Placement.ko.md 14.7절). Level::Placements의 원소 타입은 World가 모르므로 타입을 아는
 // 모듈(Prefab)이 묶는다. Game 스레드에서 hook 밖으로(World 구조를 바꿔도 된다) 부른다. 배치 hook
@@ -380,6 +394,11 @@ struct LevelPlacementHooks {
     // (SyncLevelPlacements DependencyFailed — SetLevelPlacements가 기록을 통째로 정하면 풀린다).
     Result<void> (*sync)(World& world, ObjectHandle level, LevelPlacementSyncPurpose purpose,
                          Array<InstancedStruct<>>& out, void* user) noexcept = nullptr;
+    // actor가 이 hook이 펼친 Actor면 어느 원소의 것인지 답한다(아니면 빈 값 —
+    // World::GetPlacementMember, 레벨 저장이 펼친 Actor를 배치 원소에 잇는다). null이면 이 타입의
+    // 펼친 Actor를 찾지 못한다. World 구조를 바꾸지 않는다.
+    LevelPlacementMember (*memberOf)(World& world, ObjectHandle actor,
+                                     void* user) noexcept = nullptr;
     // 묶음을 풀 때까지 살아야 한다.
     void* user = nullptr;
 };
@@ -959,6 +978,27 @@ public:
                                                void* owner) noexcept;
     Result<void> RemoveRegenerationHandleListener(RegenerationHandleListener listener,
                                                   void* owner) noexcept;
+
+    // 스크립트 재생성이 대상을 모으기 앞에 부를 listener를 더한다·지운다(Docs/Design/WorldStreaming
+    // 4.6절). 재생성은 World 장부 밖의 스크립트 객체를 만나면 실패한다. 편입 전 레벨처럼 World
+    // 객체를 장부 밖에 쥐는 쪽이 이 listener에서 놓는다. listener 안에서 World 구조를 바꾸지
+    // 않는다. owner는 뺄 때까지 산다. 오류: null listener InvalidArgument, 이미 있음 AlreadyExists,
+    // 없음 NotFound, listener 안 Busy, 할당 실패.
+    //
+    // 사용 예:
+    //   static bool DropPrepared(void* owner, World&) noexcept {
+    //       return static_cast<Streamer*>(owner)->DropPrepared();
+    //   }
+    //   (void)world.AddRegenerationPrepareListener(&DropPrepared, &streamer);
+    Result<void> AddRegenerationPrepareListener(RegenerationPrepareListener listener,
+                                                void* owner) noexcept;
+    Result<void> RemoveRegenerationPrepareListener(RegenerationPrepareListener listener,
+                                                   void* owner) noexcept;
+
+    // listener를 더한 순서로 부르고, 놓은 객체가 있으면 바로 회수한다. ScriptSession이 reload를
+    // 적용하기 앞에 부른다. 오류: listener 안이거나 World 객체를 빌린 동안이라 회수할 수 없으면
+    // Busy다(놓은 객체가 재생성 대상에 남는다).
+    Result<void> NotifyRegenerationPrepare() noexcept;
 
     // object가 지금 재생성 묶음에서 끝났는지다(32장 32.79절 c6b-D1): object나 그 Outer 사슬의
     // 객체를 재생성 끝내기(EndActorsForRegeneration·EndComponentsForRegeneration·
@@ -1555,7 +1595,8 @@ public:
     // Level이 편입될 때(LevelChange::Adopted — 확정 뒤·Actor 시작 앞)와 파괴 요청될 때
     // (Removing — 첫 요청에서 한 번, Actor 파괴를 큐에 넣기 전) 더한 순서로 부를 listener를
     // 더한다·지운다(Docs/Design/Ignis 14.6.6절). CreateLevel·persistent Level·EndPlay·Shutdown
-    // 정리는 알리지 않는다. Removing은 Adopted를 받은 Level만 받는다(CreateLevel로 만든 Level의
+    // 정리는 알리지 않는다. 조명을 다시 구우면 LightingDataChanged가 온다(SetLevelLightingData).
+    // Removing은 Adopted를 받은 Level만 받는다(CreateLevel로 만든 Level의
     // 파괴는 알리지 않는다). listener는 hook이다 — 그 안의 편입(AdoptLevel)·파괴(DestroyLevel)·
     // Shutdown은 Busy다. owner는 그동안 살아 있어야 한다.
     // 오류: listener가 null InvalidArgument, 같은 (listener, owner)가 있으면 AlreadyExists,
@@ -1569,6 +1610,26 @@ public:
     //   (void)world.AddLevelListener(&OnLevel, &registry);
     Result<void> AddLevelListener(LevelListener listener, void* owner) noexcept;
     Result<void> RemoveLevelListener(LevelListener listener, void* owner) noexcept;
+
+    // 셀 스트리밍 소스 제공자를 더한다·뺀다(UE UWorldPartitionSubsystem::
+    // RegisterStreamingSourceProvider — Docs/Design/WorldStreaming 4.2절). 스트리밍을 쓰지 않는
+    // World에서도 된다. provider는 뺄 때까지 살아 있어야 한다. 주인 객체(StreamingSourceOwner)가
+    // 있으면 그 객체가 끝난 뒤에는 부르지 않는다. hook 안에서도 된다.
+    // 오류: 이미 있으면 AlreadyExists, 뺄 것이 없으면 NotFound, 소스를 모으는 중
+    // (AppendStreamingSources 안)이면 Busy, 할당 실패 OutOfMemory.
+    //
+    // 사용 예(컴포넌트 등록 hook):
+    //   (void)GetWorld().AddStreamingSourceProvider(*this);
+    Result<void> AddStreamingSourceProvider(IStreamingSourceProvider& provider) noexcept;
+    Result<void> RemoveStreamingSourceProvider(IStreamingSourceProvider& provider) noexcept;
+
+    // 등록된 제공자의 지금 소스를 등록 순으로 out 끝에 더한다. 오류: 제공자의 오류(이번에 더한
+    // 것은 모두 뺀다), 모으는 중이면 Busy.
+    //
+    // 사용 예:
+    //   Array<StreamingSource> sources(allocator);
+    //   if (auto collected = world.CollectStreamingSources(sources); !collected) { ... }
+    Result<void> CollectStreamingSources(Array<StreamingSource>& out) noexcept;
 
     // 맡아 둔 유효 WorldSettings 값(중력·KillZ·시간 범위 — Docs/Design/WorldSettings 3.4.2절)이다.
     // 유효 WorldSettings가 바뀔 때(listener보다 먼저)·물리 장면 접점을 바꿀 때·Tick 시작·
@@ -1977,6 +2038,17 @@ public:
     // LevelPackage 6.6절). 이 World의 Level이 아니면 StaleHandle이다.
     Result<AssetId> GetLevelAsset(ObjectHandle level) const noexcept;
 
+    // level이 월드 스트리밍 셀이면 레벨 에셋 안 그 셀의 번호, 아니면 NoStreamingCell이다
+    // (LevelAdoptOptions::streamingCell — Docs/Design/WorldStreaming 4.10절). 셀은 조명·내비게이션
+    // 자료를 갖지 않으므로, 그 자료가 필요한 쪽은 셀이면 주 Level의 것을 본다. 이 World의 Level이
+    // 아니면 StaleHandle이다.
+    //
+    // 사용 예:
+    //   auto cell = world.GetLevelStreamingCell(level);
+    //   const bool streamed = cell && cell.Value() != NoStreamingCell;
+    //   const ObjectHandle baked = streamed ? world.MainLevel() : level;
+    Result<int32> GetLevelStreamingCell(ObjectHandle level) const noexcept;
+
     // level을 편입할 때 받은 레벨 조명 자료 AssetId다(LevelAdoptOptions::lightingData —
     // CreateLevel·자료 없는 편입은 빈 값, Docs/Design/Ignis 14.6.6절). 이 World의 Level이 아니면
     // StaleHandle이다.
@@ -1985,6 +2057,18 @@ public:
     //   auto data = world.GetLevelLightingData(level);
     //   if (data && !data.Value().IsNull()) { /* 자료 요청 */ }
     Result<AssetId> GetLevelLightingData(ObjectHandle level) const noexcept;
+
+    // level의 조명 자료를 바꾸고 레벨 listener에 LevelChange::LightingDataChanged를 알린다. 조명을
+    // 구워 저장한 뒤 부른다(Docs/Design/Ignis 14.16.3절). id가 전과 같아도 알린다. 내용이
+    // 바뀌었다는 뜻이다. 조명 등록부가 옛 판을 놓고 새 판을 읽는다. 빈 id면 구운 조명이 없어진다.
+    //
+    // 예:
+    //   (void)world.SetLevelLightingData(world.MainLevel(), published.data);
+    //
+    // 오류: 이 World의 Level이 아니면 StaleHandle, Level 인스턴스나 스트리밍 셀이거나(자료는 주
+    // Level의 것이다) Adopted를 알리지 않은 Level이면 InvalidArgument, 파괴를 요청한 Level이면
+    // Destroyed, 레벨 listener에 알리는 중이면 Busy.
+    Result<void> SetLevelLightingData(ObjectHandle level, AssetId lightingData) noexcept;
 
     // 이 World에 LightComponent가 새로 들어올 때마다 오르는 번호다(컴포넌트 더하기·Actor Spawn·
     // Level과 Actor 묶음 편입 — 묶음은 광원이 몇 개든 한 번). 광원을 찾는 테이블을 둔 쪽이 다시
@@ -2067,6 +2151,13 @@ public:
     // elementType의 묶음을 푼다. World hook 안·종료 뒤에도 부를 수 있다. 오류: 배치 hook 안 Busy,
     // 묶이지 않음 NotFound.
     Result<void> UnbindLevelPlacementHooks(TypeId elementType) noexcept;
+
+    // actor가 속한 배치 원소다(LevelPlacementHooks::memberOf — 묶인 순서로 처음 답한 값). 배치에서
+    // 온 Actor가 아니면 instance가 빈 Guid다. 게임 실행 중 spawn한 인스턴스도 값을 가질 수
+    // 있으므로, 저장하는 배치인지는 Level::Placements의 원소와 맞춰 본다. 예:
+    //   const LevelPlacementMember member = world.GetPlacementMember(actor);
+    //   if (member.instance != Guid{}) { /* 같은 instance의 배치 원소에 속한다 */ }
+    LevelPlacementMember GetPlacementMember(ObjectHandle actor) noexcept;
 
     // level의 배치 기록을 원소 타입별로 나눠 묶인 spawn hook에 넘기고 펼치지 못한 원소 수의 합을
     // 돌려준다(레벨 편입 뒤 — LevelAssets AdoptLevelBody가 부른다). 묶인 hook이 없는 타입의 원소와
@@ -2235,6 +2326,14 @@ public:
             }
         }
     }
+
+    // 형식을 실행 중에 아는 위의 것이다(UE AActor::FindComponentByClass): actor의 Component 중
+    // type(또는 파생)인 첫 번째다. 파괴 대기 Component는 뺀다. 없거나 이 World의 Actor가 아니면
+    // null이다.
+    //
+    // 사용 예:
+    //   const ObjectHandle found = world.FindComponent(actor, descs[index].type);
+    ObjectHandle FindComponent(ObjectHandle actor, TypeId type) noexcept;
 
     // --- 태그 찾기(Docs/Design/EngineRuntime 31.5절) ---
 
@@ -2569,6 +2668,8 @@ private:
         // 편입한 레벨 패키지의 AssetId다(CreateLevel·패키지 없는 편입은 빈 값 —
         // LevelPackage 6.6절).
         AssetId levelAsset;
+        // 편입 때 받은 스트리밍 셀 번호다(셀이 아니면 NoStreamingCell).
+        int32 streamingCell = NoStreamingCell;
         // 편입 때 받은 레벨 조명 자료 AssetId다(Docs/Design/Ignis 14.6.6절 — 없으면 빈 값).
         AssetId lightingData;
         // 편입 때 받은 레벨 Transform이다(Docs/Design/Prefab 16.42.2절 T1 — 기본 identity).
@@ -3200,6 +3301,13 @@ private:
     void NotifyWorldSettingsIfChanged() noexcept;
     // 레벨 listener를 hook 범위 안에서 더한 순서로 부른다(Docs/Design/Ignis 14.6.6절).
     void NotifyLevelListeners(ObjectHandle level, LevelChange change) noexcept;
+
+    struct StreamingProviderEntry {
+        IStreamingSourceProvider* provider = nullptr;
+        ObjectHandle owner;
+    };
+    // 제공자의 주인 객체가 살아 있는지다(주인이 없으면 참).
+    bool IsStreamingSourceProviderAlive(const StreamingProviderEntry& entry) noexcept;
     // World API 밖에서 파괴된 Actor를 World 파괴로 돌린다(Tick·GC 앞 복구). Level의 WorldSettings면
     // Error를 남기고 정리한 뒤 알린다.
     void DestroyBypassedActor(ObjectHandle actor) noexcept;
@@ -3344,6 +3452,14 @@ private:
         void* owner = nullptr;
     };
     Array<RegenerationListenerEntry> regenerationListeners_;
+    // 재생성 준비 listener다(더한 순서).
+    struct RegenerationPrepareEntry {
+        RegenerationPrepareListener listener = nullptr;
+        void* owner = nullptr;
+    };
+    Array<RegenerationPrepareEntry> regenerationPrepareListeners_;
+    // NotifyRegenerationPrepare가 listener를 부르는 중이다.
+    bool preparingRegeneration_ = false;
     // RemapRegeneratedHandles가 listener를 부르는 중이다(더하기·지우기 Busy).
     bool remappingHandles_ = false;
     // WorldSettings(Docs/Design/WorldSettings 2장): 만들 클래스, 주 Level, 예약한 Level과 그
@@ -3365,6 +3481,8 @@ private:
     };
     Array<LevelListenerEntry> levelListeners_;
     bool notifyingLevels_ = false;
+    Array<StreamingProviderEntry> streamingProviders_;
+    bool collectingStreamingSources_ = false;
     // 맡아 둔 유효 WorldSettings 값(3.4.2절)과 비정상 값 Warning 기억(필드마다 마지막 값의
     // bit — 같은 값이 이어지는 동안 한 번)이다.
     WorldSettingsValues settingsValues_;

@@ -11,13 +11,11 @@ namespace rocks {
 struct StateTreeExecutionFrame {
     // 이 frame의 첫 활성 자리 번호다. 컴파일이 준 자리 번호는 여기서 센다.
     uint32 slotsBegin = 0;
-    // 완료 칸 두 버퍼다(4.4절 — 버퍼 0은 전역 task).
+    // 상태 task의 완료 칸 두 버퍼다(4.4절 — 전역 task의 것은 실행 tree에 있다).
     uint32 firstCompletionBits[StateTreeMaxTasksStatusMasks]{};
     uint32 secondCompletionBits[StateTreeMaxTasksStatusMasks]{};
-    // 들어가기를 부른 마지막 노드 번호다(evaluator → 전역 task → 상태 task 순 — 4.10절 2).
+    // 들어가기를 부른 마지막 상태 task 번호다(4.10절 2).
     StateTreeIndex16 activeNodeIndex;
-    // 전역 노드가 시작됐다(UE bHaveEntered — 첫 frame만).
-    bool haveEntered = false;
 };
 
 } // namespace rocks

@@ -9,6 +9,7 @@
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
 #include <World/Actor.generated.h>
+#include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/WorldSettings.generated.h>
 
@@ -216,6 +217,12 @@ Result<void> LayoutWorldSettings(InspectorLayoutBuilder& layout) noexcept {
     return layout.RestrictFieldClass(WorldSettingsDirectorField, GeneratedType<GameDirector>::Id());
 }
 
+// 컴포넌트 이름은 트리가 보이고 바꾼다(47.6.1절 8) — 속성에는 두지 않는다. 클래스가 선언한
+// 컴포넌트의 이름은 어디에도 쓰지 않으므로 고칠 칸이 있으면 헷갈린다.
+Result<void> LayoutComponent(InspectorLayoutBuilder& layout) noexcept {
+    return layout.HideField(Component::LabelFieldName);
+}
+
 } // namespace
 
 Result<void> RegisterDefaultClassLayouts(InspectorClassLayouts& layouts) noexcept {
@@ -223,6 +230,12 @@ Result<void> RegisterDefaultClassLayouts(InspectorClassLayouts& layouts) noexcep
                                       &LayoutActor);
         !actor) {
         return actor;
+    }
+
+    if (auto component = layouts.Register(GeneratedType<Component>::Id(),
+                                          InspectorDefaultLayoutsOwner, &LayoutComponent);
+        !component) {
+        return component;
     }
 
     if (auto scene = layouts.Register(GeneratedType<SceneComponent>::Id(),

@@ -9,6 +9,7 @@
 #include <LevelAssets/LevelEntityLookup.h>
 #include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <World/EntityRef.h>
+#include <World/Level.h>
 #include <World/LevelStrip.h>
 
 // 편집 구성 레벨 본문을 Cooked 구성으로 다시 쓴다(Docs/Design/LevelPackage 4.1절 쿠킹, Docs/Design/
@@ -70,6 +71,31 @@ struct LevelRecodeComponentData {
     void* user = nullptr;
 };
 
+// 나눈 본문 하나다(LevelRecodeCells).
+struct LevelRecodePart {
+    explicit LevelRecodePart(Allocator& allocator) noexcept
+        : body(allocator), placementSoft(allocator) {
+    }
+
+    LevelBodyEncodeResult body;
+    // 이 본문의 배치 원소 payload 안 Soft 값이다(LevelRecodePlacements::softValues를 줄 때만).
+    Array<SoftObjectRef<>> placementSoft;
+};
+
+// 쿠킹이 레벨 본문을 여러 본문으로 나누는 자리다(Docs/Design/WorldStreaming 3.6절 — 스트리밍 셀).
+// Tryout 복제는 주지 않는다. split은 배치 기록 고치기 뒤·인코딩 전에 한 번 불려, level의 Actor
+// 일부를 새 Level들로 옮기고 cells에 더한다(더하지 않으면 나누지 않은 것이다). 본문마다 셀 검증
+// (LevelCheckPoint::CookedCell)과 인코딩을 하고 parts에 cells 순서로 둔다. 본문이 다른 본문의
+// Actor까지 담으면 — 강한 참조가 셀을 넘으면 — 다시 쓰기가 CorruptData로 실패한다
+// (report.code StreamingDescriptorsStale).
+struct LevelRecodeCells {
+    Result<void> (*split)(ObjectRegistry& registry, const ObjectAccessContext& access,
+                          ObjectHandle level, Array<RootRef<Level>>& cells,
+                          void* user) noexcept = nullptr;
+    void* user = nullptr;
+    Array<LevelRecodePart>* parts = nullptr;
+};
+
 // editorBytes(편집 구성 graph v2 본문, tables는 그 타입 표)를 registry의 타입·이름 pool로 정책 없는
 // 임시 Registry에 해석하고 EditorOnly 클래스 객체를 뺀 뒤(StripEditorOnlyLevelObjects) Cooked
 // 구성으로 다시 인코딩해 out에 둔다. 임시 Registry는 이 호출 안에서 context로 만들고
@@ -78,8 +104,9 @@ struct LevelRecodeComponentData {
 // 고치고 다시 넣은 뒤 인코딩하고, 고친 원소의 payload 안 Soft 값·Entity 값을 모은다(쿠킹 —
 // 16.37.3절 B2, 16.39.2절 PA1f3c4). nodeCheck를 주면 인코딩 뒤 그 노드가 Cooked 본문에 실리는지
 // carried에 둔다(LevelRecodeNodeCheck). componentData를 주면 Strip 전에 componentData->locate를,
-// 인코딩·nodeCheck 뒤에 componentData->cook을 부른다(LevelRecodeComponentData). 세 hook은 null이면
-// 하지 않는다.
+// 인코딩·nodeCheck 뒤에 componentData->cook을 부른다(LevelRecodeComponentData — 나누었으면 모든
+// 본문의 노드로 한 번). cells를 주면 본문을 나누고 out에는 남은 주 본문을 둔다(LevelRecodeCells).
+// hook은 null이면 하지 않는다.
 // 소유 스레드(registry 소유) 전용이다.
 //
 // 오류: 본문 해석·검증 오류(report.code에 진단 — CorruptPackage 등, 모르는 타입 NotFound),
@@ -87,13 +114,11 @@ struct LevelRecodeComponentData {
 // 배치 기록 꺼내기·고치기(cook)·Soft 값·Entity 값 모으기 오류(Error 로그), nodeCheck 노드가 본문에
 // 없음 InvalidArgument(Error 로그), componentData->locate·cook의 오류, 임시 Registry 닫기 오류,
 // 할당 실패.
-Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registry, AssetId asset,
-                                   Span<const uint8> editorBytes, const WorldBodyTables& tables,
-                                   ContextId context, StringView use, LevelBodyEncodeResult& out,
-                                   LevelRecodeReport& report,
-                                   const LevelRecodePlacements* placements,
-                                   const LevelRecodeNodeCheck* nodeCheck,
-                                   const LevelRecodeComponentData* componentData,
-                                   const LevelScriptRegistryBinder* binder) noexcept;
+Result<void> RecodeLevelBodyCooked(
+    Allocator& allocator, ObjectRegistry& registry, AssetId asset, Span<const uint8> editorBytes,
+    const WorldBodyTables& tables, ContextId context, StringView use, LevelBodyEncodeResult& out,
+    LevelRecodeReport& report, const LevelRecodePlacements* placements,
+    const LevelRecodeNodeCheck* nodeCheck, const LevelRecodeComponentData* componentData,
+    const LevelRecodeCells* cells, const LevelScriptRegistryBinder* binder) noexcept;
 
 } // namespace rocks::level_detail

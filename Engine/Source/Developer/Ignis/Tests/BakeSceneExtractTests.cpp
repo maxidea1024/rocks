@@ -24,6 +24,7 @@
 #include <Object/PropertyPath.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <ShaderCore/ShaderFormatFacts.h>
+#include <StaticLighting/Lightmap/LightmapConstants.h>
 #include <StaticLightingTypes/LightBakeWorldSettingsField.h>
 #include <StaticLightingWorld/ComponentLightBakeKey.h>
 #include <TargetProfiles/TargetProfile.h>
@@ -44,6 +45,8 @@
 #include <World/Environment/SkyAtmosphereSettings.generated.h>
 #include <World/LightBake/LightBakeImportanceVolumeComponent.generated.h>
 #include <World/LightBake/LightBakeImportanceVolumeComponent.h>
+#include <World/Lights/PointLightComponent.generated.h>
+#include <World/Lights/PointLightComponent.h>
 #include <World/Lights/DirectionalLight.generated.h>
 #include <World/Lights/DirectionalLight.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
@@ -312,6 +315,95 @@ TEST(BakeSceneExtract_LightInclusionRules) {
     CHECK(result.scene.lights[0].mobility == BakeLightMobility::Stationary);
     CHECK(!result.scene.lights[0].castShadow);
     CHECK(result.diagnostics.IsEmpty());
+}
+
+// 14.11.2절: 겹치는 Stationary 광원 다섯이면 하나가 채널을 받지 못하고 그 광원에 IGN007이 난다.
+// Actor를 만드는 순서와 관계없이 같은 결과다. 그림자를 끈 광원은 광원 함수가 있을 때만 후보다.
+TEST(BakeSceneExtract_ShadowChannels) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    CornellBoxOptions options;
+    options.guidSeed = Seed;
+    options.lightMobility = ComponentMobility::Stationary;
+    REQUIRE(fixture.Build(options));
+    constexpr uint64 ExtraLightHigh = 0x1600'0000'0000'0000ull;
+    constexpr uint32 ExtraLights = 4;
+    const auto addLights = [&](TestWorld& target, bool isReversed) noexcept {
+        for (uint32 step = 0; step < ExtraLights; ++step) {
+            const uint32 number = isReversed ? ExtraLights - 1 - step : step;
+            SpawnParams params = SpawnParams::At(
+                Transform(Quatd::Identity(), Vec3d(10.0 * number, 0.0, 0.0), Vec3d::One()),
+                target.level);
+            params.entityGuid = Guid{ExtraLightHigh | number, Seed};
+            auto actor = target.world->SpawnActor<PointLight>(params);
+            if (!actor) {
+                return false;
+            }
+
+            auto component = ignis_test::detail::LightComponentOf(*target.world, actor.Value());
+            if (!component || !target.world->With<SceneComponent>(
+                                  component.Value(), [](SceneComponent& light) noexcept {
+                                      light.SetMobility(ComponentMobility::Stationary);
+                                  })) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    REQUIRE(addLights(fixture.scene, false));
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    CHECK(result.status == BakeExtractStatus::Ok);
+    REQUIRE(result.scene.lights.Size() == ExtraLights + 1);
+    REQUIRE(result.scene.shadowChannels.Size() == ExtraLights + 1);
+    uint32 used = 0;
+    usize missing = result.scene.lights.Size();
+    for (usize index = 0; index < result.scene.lights.Size(); ++index) {
+        const int32 channel = result.scene.shadowChannels[index];
+        if (channel == NoShadowMapChannel) {
+            missing = index;
+            continue;
+        }
+
+        used |= 1u << static_cast<uint32>(channel);
+    }
+
+    CHECK(used == StaticShadowChannelMaskBits);
+    REQUIRE(missing < result.scene.lights.Size());
+    CHECK(CountCode(result, IgnisDiagnosticCode::StationaryChannelOverflow) == 1);
+    const BakeDiagnostic* overflow =
+        FindCode(result, IgnisDiagnosticCode::StationaryChannelOverflow);
+    REQUIRE(overflow != nullptr);
+    CHECK(overflow->severity == IgnisDiagnosticSeverity::Warning);
+    CHECK(overflow->objectKey == result.scene.lights[missing].key);
+
+    // BuildIn은 fixture.box를 새로 만든 상자로 바꾼다.
+    const ObjectHandle boxLight = fixture.box.light;
+    TestWorld reversed(fixture.env, 2);
+    REQUIRE(reversed.Ready());
+    REQUIRE(addLights(reversed, true));
+    REQUIRE(fixture.BuildIn(reversed, options));
+    BakeExtractResult other;
+    REQUIRE(fixture.ExtractIn(reversed, other).IsOk());
+    CHECK(RevisionOf(other) == RevisionOf(result));
+
+    // 상자 광원의 그림자를 끄면 후보에서 빠져 나머지 넷이 모두 채널을 받는다.
+    REQUIRE(fixture.Edit<LightComponentBase>(
+        boxLight, [](LightComponentBase& light) noexcept { return light.SetCastShadows(false); }));
+    BakeExtractResult four;
+    REQUIRE(fixture.Extract(four).IsOk());
+    CHECK(CountCode(four, IgnisDiagnosticCode::StationaryChannelOverflow) == 0);
+
+    // 그림자를 꺼도 광원 함수가 있으면 다시 후보다.
+    SoftObjectRef<Object> function(fixture.env.allocator);
+    REQUIRE(function.TryAssign(Materials.white, "").IsOk());
+    REQUIRE(fixture.Edit<LightComponent>(boxLight, [&](LightComponent& light) noexcept {
+        return light.SetLightFunctionMaterial(function);
+    }));
+    BakeExtractResult again;
+    REQUIRE(fixture.Extract(again).IsOk());
+    CHECK(CountCode(again, IgnisDiagnosticCode::StationaryChannelOverflow) == 1);
 }
 
 // 14.8.7절: point·spot·directional·rect마다 위치·방향(원점 기준)·각·크기·감쇠 칸이 컴포넌트 값과
@@ -583,28 +675,25 @@ TEST(BakeSceneExtract_SettingDiagnostics) {
     }
 }
 
-// 14.8.7절 하늘 진단: CapturedScene 하늘 IGN008 detail 1(Blocked), cubemap 없는 SpecifiedCubemap
+// 14.8.7절 하늘 진단: cubemap 없는 SpecifiedCubemap
 // IGN030 detail 1(Blocked), 하늘 둘은 키가 큰 쪽에 IGN029.
 TEST(BakeSceneExtract_SkyDiagnostics) {
-    for (const SkyLightSourceType source :
-         {SkyLightSourceType::CapturedScene, SkyLightSourceType::SpecifiedCubemap}) {
+    {
         Fixture fixture;
         REQUIRE(fixture.ready);
         CornellBoxOptions options;
         options.skyLight = true;
         REQUIRE(fixture.Build(options));
         REQUIRE(
-            fixture.Edit<SkyLightComponent>(fixture.box.sky, [&](SkyLightComponent& sky) noexcept {
-                return sky.SetSourceType(source);
+            fixture.Edit<SkyLightComponent>(fixture.box.sky, [](SkyLightComponent& sky) noexcept {
+                return sky.SetSourceType(SkyLightSourceType::SpecifiedCubemap);
             }));
         BakeExtractResult result;
         REQUIRE(fixture.Extract(result).IsOk());
         PrintDiagnostics(result);
         CHECK(result.status == BakeExtractStatus::Blocked);
-        const IgnisDiagnosticCode code = source == SkyLightSourceType::CapturedScene
-                                             ? IgnisDiagnosticCode::SkyCaptureSourceMissing
-                                             : IgnisDiagnosticCode::ReferencedTextureMissing;
-        const BakeDiagnostic* diagnostic = FindCode(result, code);
+        const BakeDiagnostic* diagnostic =
+            FindCode(result, IgnisDiagnosticCode::ReferencedTextureMissing);
         REQUIRE(diagnostic != nullptr);
         CHECK(diagnostic->detail == 1);
         CHECK(diagnostic->severity == IgnisDiagnosticSeverity::Error);
@@ -723,7 +812,7 @@ TEST(BakeSceneExtract_MeshSourceDiagnostics) {
     CHECK(result.scene.instances.IsEmpty());
 }
 
-// 14.8.7절: Blocked일 때 진단이 여럿(IGN004·IGN026·IGN008)이면 모두 나온다.
+// 14.8.7절: Blocked일 때 진단이 여럿(IGN004·IGN026·IGN030)이면 모두 나온다.
 TEST(BakeSceneExtract_BlockedKeepsAllErrors) {
     Fixture fixture;
     REQUIRE(fixture.ready);
@@ -735,7 +824,7 @@ TEST(BakeSceneExtract_BlockedKeepsAllErrors) {
         settings.lightBakeSettings.packedLightAndShadowMapTextureSize = BadTextureSize;
     }));
     REQUIRE(fixture.Edit<SkyLightComponent>(fixture.box.sky, [](SkyLightComponent& sky) noexcept {
-        return sky.SetSourceType(SkyLightSourceType::CapturedScene);
+        return sky.SetSourceType(SkyLightSourceType::SpecifiedCubemap);
     }));
     BakeExtractResult result;
     REQUIRE(fixture.Extract(result).IsOk());
@@ -743,7 +832,7 @@ TEST(BakeSceneExtract_BlockedKeepsAllErrors) {
     CHECK(result.status == BakeExtractStatus::Blocked);
     CHECK(CountCode(result, IgnisDiagnosticCode::LightmapResolutionOutOfRange) == 1);
     CHECK(CountCode(result, IgnisDiagnosticCode::SettingOutOfRange) == 1);
-    CHECK(CountCode(result, IgnisDiagnosticCode::SkyCaptureSourceMissing) == 1);
+    CHECK(CountCode(result, IgnisDiagnosticCode::ReferencedTextureMissing) == 1);
 
     // 진단은 (code, object 유무, 키, detail) 순이다.
     for (usize index = 1; index < result.diagnostics.Size(); ++index) {
@@ -770,6 +859,20 @@ TEST(BakeSceneExtract_LodInstances) {
         CHECK(result.scene.meshes.Size() == 2);
         CHECK(result.scene.instances.Size() == CornellInstances * 2);
         CHECK(result.scene.allocations.Size() == CornellInstances * 2);
+        // LOD가 달라도 컴포넌트는 하나이므로 객체 참조를 함께 쓴다.
+        CHECK(result.bakedObjects.Size() == CornellInstances);
+        REQUIRE(result.allocationObjects.Size() == CornellInstances * 2);
+        for (usize a = 0; a < result.scene.allocations.Size(); ++a) {
+            for (usize b = 0; b < a; ++b) {
+                const BakeInstance& left =
+                    result.scene.instances[result.scene.allocations[a].instance];
+                const BakeInstance& right =
+                    result.scene.instances[result.scene.allocations[b].instance];
+                CHECK((left.key == right.key) ==
+                      (result.allocationObjects[a] == result.allocationObjects[b]));
+            }
+        }
+
         const LightBakeKey key = fixture.PartKey(CornellPart::ShortBlock);
         const BakeInstance* lod0 = FindInstance(result, key, 0);
         const BakeInstance* lod1 = FindInstance(result, key, 1);
@@ -1021,19 +1124,6 @@ bool FaceIs(const BakeSky& sky, usize face, const LinearColor& color) noexcept {
     }
 
     return true;
-}
-
-// 진단 하나가 code·detail·수준·object로 있는지다.
-bool HasDiagnostic(const BakeExtractResult& result, IgnisDiagnosticCode code, uint64 detail,
-                   IgnisDiagnosticSeverity severity, const LightBakeKey& object) noexcept {
-    for (const BakeDiagnostic& diagnostic : result.diagnostics) {
-        if (diagnostic.code == code && diagnostic.detail == detail &&
-            diagnostic.severity == severity && diagnostic.objectKey == object) {
-            return true;
-        }
-    }
-
-    return false;
 }
 
 // IGN030처럼 detail 위 32bit에 원인을 두는 진단이 아래 32bit(종류)로 있는지다.
@@ -1703,6 +1793,73 @@ TEST(BakeSceneExtract_LightRuntimeValues) {
     constexpr float ConeGap = 0.1f;
     CHECK((light.outerConeAngle > WideInner && light.outerConeAngle < WideInner + ConeGap));
     CHECK(light.innerConeAngle <= light.outerConeAngle);
+}
+
+// 14.15.7절: 정적 그림자의 반그림자 폭은 UE GetUniformPenumbraSize다. 종류마다 크기에서 구하고,
+// 면적 그림자를 쓰면 1이다.
+TEST(BakeSceneExtract_LightPenumbraWidth) {
+    struct Case {
+        BakeLightType type = BakeLightType::Point;
+        // point의 반지름(cm), directional의 각(°), rect의 폭(cm — 높이는 Cornell 값)이다.
+        float size = 0.0f;
+        float expected = 0.0f;
+        bool hasAreaShadow = false;
+    };
+
+    const float rectSize = math::Sqrt(8.0f * CornellLightHeight) * 0.005f;
+    const Case cases[] = {
+        {BakeLightType::Point, 0.0f, 0.05f},         {BakeLightType::Point, 40.0f, 0.2f},
+        {BakeLightType::Spot, 1000.0f, 1.0f},        {BakeLightType::Directional, 2.0f, 0.1f},
+        {BakeLightType::Directional, 0.0f, 0.0001f}, {BakeLightType::Rect, 8.0f, rectSize},
+        {BakeLightType::Point, 40.0f, 1.0f, true}};
+    for (const Case& test : cases) {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        CornellBoxOptions options;
+        options.light = test.type;
+        options.lightMobility = ComponentMobility::Stationary;
+        REQUIRE(fixture.Build(options));
+        const ObjectHandle light = fixture.box.light;
+        if (test.type == BakeLightType::Directional) {
+            REQUIRE(fixture.Edit<DirectionalLightComponent>(
+                light, [&](DirectionalLightComponent& value) noexcept {
+                    return value.SetLightSourceAngle(test.size);
+                }));
+        } else if (test.type == BakeLightType::Rect) {
+            REQUIRE(
+                fixture.Edit<RectLightComponent>(light, [&](RectLightComponent& value) noexcept {
+                    return value.SetSourceWidth(test.size);
+                }));
+        } else {
+            REQUIRE(
+                fixture.Edit<PointLightComponent>(light, [&](PointLightComponent& value) noexcept {
+                    return value.SetSourceRadius(test.size);
+                }));
+        }
+
+        REQUIRE(fixture.Edit<LightComponent>(light, [&](LightComponent& value) noexcept {
+            LightBakeLightSettings settings = value.LightBakeSettings();
+            settings.useAreaShadowsForStationaryLight = test.hasAreaShadow;
+            return value.SetLightBakeSettings(settings);
+        }));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        REQUIRE(result.scene.lights.Size() == 1);
+        CHECK(Near(result.scene.lights[0].uniformPenumbraSize, test.expected));
+    }
+}
+
+// 14.15.3절: LQ 라이트맵을 만드는지는 부르는 쪽이 프로젝트 설정에서 읽어 넘긴다.
+TEST(BakeSceneExtract_LowQualityFollowsOption) {
+    Fixture fixture;
+    REQUIRE((fixture.ready && fixture.Build(CornellBoxOptions{})));
+    BakeExtractOptions options = fixture.Options();
+    for (const bool isSupported : {true, false}) {
+        options.supportLowQualityLightmaps = isSupported;
+        BakeExtractResult result;
+        REQUIRE(ExtractBakeScene(fixture.GetWorld(), options, result));
+        CHECK(result.scene.settings.supportLowQualityLightmaps == isSupported);
+    }
 }
 
 // 결정 IGD79: 대기 태양의 색에 지면 투과율을 곱한다. 같은 번호에 더 밝은 Movable 태양이 있으면

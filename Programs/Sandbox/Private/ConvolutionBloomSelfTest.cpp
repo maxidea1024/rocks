@@ -106,6 +106,8 @@ struct Context {
     render::ConvolutionBloomPlan plan;
     Images& images;
     bool referencePass = false;
+    // 그래프 실행이 자원 지도를 읽으므로 실행이 끝날 때까지 여기 둔다.
+    render::PostChainShaders chain{};
 };
 
 IntVec2 SceneExtent(const Case& entry) noexcept {
@@ -233,7 +235,7 @@ bool AddPasses(void* user, render::RenderGraph& graph, render::PipelineCache& ca
     Context& context = *static_cast<Context*>(user);
     Images& images = context.images;
     const IntVec2 renderSize = context.entry.renderSize;
-    render::PostChainShaders post;
+    render::PostChainShaders& post = context.chain;
     render::PostChainInputs inputs;
     inputs.sceneColorExtent = SceneExtent(context.entry);
     inputs.viewRectMin = context.entry.rectMin;

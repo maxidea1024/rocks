@@ -53,8 +53,8 @@ Result<void> EditorLaneProcessor::OnLaneStart(render::RenderLaneContext& context
     }
 
     // 집합 소스로 연다 — 감시 재컴파일의 셰이더 교체를 UI 프레임마다 받는다(SSD76).
-    if (auto opened = ui_.Open(device, resources_, graphics::PixelFormat::RGBA8UnormSrgb);
-        !opened) {
+    // 창은 UE Slate처럼 감마 공간에서 섞는다(UiToolkit 53.8절).
+    if (auto opened = ui_.Open(device, resources_, graphics::PixelFormat::RGBA8Unorm); !opened) {
         Log::Error(LogEditorFramework, "The editor UI renderer could not be opened ({Error})",
                    ErrorCodeName(opened.Error()));
         return opened;

@@ -1110,22 +1110,30 @@ TEST(Environment_ReflectionAndSaveRoundTrip) {
 
     // 필드 수는 상속분을 포함한다(SceneComponent 15 — 물리 볼륨 35.14절·transformUpdated 사건
     // CM16a2a 포함, Actor 12 — Actor 표지 셋 WorldSettings 3.4.1절·영속 Entity ID·태그 ER 31.4절
-    // 포함). 더하는 수는 대기·안개 1, decal 9, 후처리 6, 반사 캡처 기반 8, Sphere·Box·Plane 1, 환경
-    // Actor 0이다. 에디터 데이터 빌드는 Actor에 편집 전용 label 필드가 하나 더
-    // 있다(Docs/Design/LevelPackage/ 06-World.ko.md 6.1절 LP-W2).
-    constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
+    // 포함). 더하는 수는 대기·안개 1, decal 9, 후처리 7, 반사 캡처 기반 8, Sphere·Box·Plane 1, 환경
+    // Actor 0이다. 에디터 데이터 빌드는 Actor에 편집 전용 필드가 넷 더 있다(label —
+    // LevelPackage 6.1절, runtimeGrid·spatiallyLoaded·worldLayers — WorldStreaming 2.3절).
+    constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 4 : 0;
+    // Component는 에디터 데이터 빌드에 편집 전용 componentLabel 필드가 하나 더 있다
+    // (Docs/Design/RocksStrata/47-ComponentTree.ko.md).
+    constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
-        {ObjectTypeIdOf<SkyAtmosphereComponent>(), ObjectTypeIdOf<SceneComponent>(), 16, false},
-        {ObjectTypeIdOf<HeightFogComponent>(), ObjectTypeIdOf<SceneComponent>(), 16, false},
-        {ObjectTypeIdOf<DecalComponent>(), ObjectTypeIdOf<SceneComponent>(), 24, false},
-        {ObjectTypeIdOf<PostProcessComponent>(), ObjectTypeIdOf<SceneComponent>(), 21, false},
-        {ObjectTypeIdOf<ReflectionCaptureComponent>(), ObjectTypeIdOf<SceneComponent>(), 24, true},
+        {ObjectTypeIdOf<SkyAtmosphereComponent>(), ObjectTypeIdOf<SceneComponent>(),
+         16 + ComponentEditorFields, false},
+        {ObjectTypeIdOf<HeightFogComponent>(), ObjectTypeIdOf<SceneComponent>(),
+         16 + ComponentEditorFields, false},
+        {ObjectTypeIdOf<DecalComponent>(), ObjectTypeIdOf<SceneComponent>(),
+         24 + ComponentEditorFields, false},
+        {ObjectTypeIdOf<PostProcessComponent>(), ObjectTypeIdOf<SceneComponent>(),
+         22 + ComponentEditorFields, false},
+        {ObjectTypeIdOf<ReflectionCaptureComponent>(), ObjectTypeIdOf<SceneComponent>(),
+         24 + ComponentEditorFields, true},
         {ObjectTypeIdOf<SphereReflectionCaptureComponent>(),
-         ObjectTypeIdOf<ReflectionCaptureComponent>(), 25, false},
+         ObjectTypeIdOf<ReflectionCaptureComponent>(), 25 + ComponentEditorFields, false},
         {ObjectTypeIdOf<BoxReflectionCaptureComponent>(),
-         ObjectTypeIdOf<ReflectionCaptureComponent>(), 25, false},
+         ObjectTypeIdOf<ReflectionCaptureComponent>(), 25 + ComponentEditorFields, false},
         {ObjectTypeIdOf<PlaneReflectionCaptureComponent>(),
-         ObjectTypeIdOf<ReflectionCaptureComponent>(), 25, false},
+         ObjectTypeIdOf<ReflectionCaptureComponent>(), 25 + ComponentEditorFields, false},
         // 환경 Actor는 선언 root 1을 더한다(Prefab 10.7절 — 기반 ReflectionCapture는 없다).
         {ObjectTypeIdOf<SkyAtmosphere>(), ObjectTypeIdOf<Actor>(), 13 + ActorEditorFields, false},
         {ObjectTypeIdOf<HeightFog>(), ObjectTypeIdOf<Actor>(), 13 + ActorEditorFields, false},
@@ -1149,12 +1157,12 @@ TEST(Environment_ReflectionAndSaveRoundTrip) {
         CHECK(schema.fields.Size() == entry.fields);
     }
 
-    // 설정 구조체 필드 수(후처리는 값 42 + override 플래그 42).
+    // 설정 구조체 필드 수(후처리는 값 160 + override 플래그 160).
     CHECK(GeneratedType<SkyAtmosphereSettings>::Schema().fields.Size() == 26);
     CHECK(GeneratedType<SkyAtmosphereTentDistribution>::Schema().fields.Size() == 3);
     CHECK(GeneratedType<HeightFogSettings>::Schema().fields.Size() == 32);
     CHECK(GeneratedType<HeightFogData>::Schema().fields.Size() == 3);
-    CHECK(GeneratedType<PostProcessSettings>::Schema().fields.Size() == 84);
+    CHECK(GeneratedType<PostProcessSettings>::Schema().fields.Size() == 320);
 
     World& world = *fixture.world;
     REQUIRE(world.Initialize());

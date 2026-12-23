@@ -98,7 +98,7 @@ double LodOf(const BakeMaterialEvalContext& context, const material::IrValue& va
     }
 
     double lod = 0.0;
-    if (context.batch->kind == BakeMaterialBatchKind::Grid) {
+    if (context.batch->HasQuads()) {
         const BakeMaterialSlot& source = context.Operand(value, CoordinateOperand);
         QuadDerivative(source, lane, true, mode.derivatives, ddx);
         QuadDerivative(source, lane, false, mode.derivatives, ddy);

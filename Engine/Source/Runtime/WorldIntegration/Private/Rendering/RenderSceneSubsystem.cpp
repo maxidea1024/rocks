@@ -86,6 +86,7 @@ WorldSubsystemType RenderSceneSubsystem::Type() noexcept {
     WorldSubsystemType type;
     type.key = SubsystemKeyOf<RenderSceneSubsystem>();
     type.name = "RenderScene";
+    type.shouldCreate = &WorldSubsystemWithPreview;
     type.create = [](Allocator& allocator) noexcept -> Result<UniquePtr<WorldSubsystem>> {
         auto created = UniquePtr<RenderSceneSubsystem>::TryMake(allocator, allocator);
         if (!created) {

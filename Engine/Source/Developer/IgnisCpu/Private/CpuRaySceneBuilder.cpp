@@ -56,12 +56,16 @@ bool WatchMemory(void* user, ssize_t bytes, bool post) noexcept {
     return budget.TryReserve(static_cast<uint64>(bytes));
 }
 
-// BVH를 만드는 중에 취소를 본다. 거짓이면 Embree가 RTC_ERROR_CANCELLED로 끝낸다.
-bool ContinueBuild(void* user, double) noexcept {
-    return !static_cast<const CancelToken*>(user)->IsCancellationRequested();
-}
-
 } // namespace CpuRaySceneBuilder_cpp
+
+bool CpuRaySceneBuilder::ContinueBuild(void* user, double) noexcept {
+    const auto& builder = *static_cast<const CpuRaySceneBuilder*>(user);
+    if (builder.options_.workCounter != nullptr) {
+        (void)builder.options_.workCounter->FetchAdd<platform::MemoryOrder::Relaxed>(1);
+    }
+
+    return !builder.cancel_.IsCancellationRequested();
+}
 
 ErrorCode CpuRaySceneBuilder::Build() noexcept {
     if (const ErrorCode error = OpenDevice(); error != ErrorCode::None) {
@@ -106,8 +110,9 @@ ErrorCode CpuRaySceneBuilder::PlanParts() noexcept {
     for (usize index = 0; index < scene_.instances.Size(); ++index) {
         const BakeInstance& instance = scene_.instances[index];
         instanceParts_[index] = NoCpuMeshPart;
-        if (!HasBakeInstanceFlag(instance, BakeInstanceFlags::CastShadow) ||
-            scene_.meshes[instance.mesh].indices.IsEmpty()) {
+        const bool isVisible = HasBakeInstanceFlag(instance, BakeInstanceFlags::CastShadow) ||
+                               HasBakeInstanceFlag(instance, BakeInstanceFlags::SkyCapture);
+        if (!isVisible || scene_.meshes[instance.mesh].indices.IsEmpty()) {
             continue;
         }
 
@@ -134,21 +139,24 @@ ErrorCode CpuRaySceneBuilder::PlanParts() noexcept {
 }
 
 ErrorCode CpuRaySceneBuilder::BuildParts() noexcept {
+    const auto buildRange = [this](usize begin, usize end) noexcept {
+        ErrorCode error = ErrorCode::None;
+        // 부동소수점 환경은 스레드마다 따로다.
+        RunDeterministicBody([&]() noexcept {
+            for (usize index = begin; index < end && error == ErrorCode::None; ++index) {
+                error = BuildPart(parts_[index]);
+            }
+        });
+        return error;
+    };
+
+    if (options_.scheduler == nullptr) {
+        return buildRange(0, parts_.Size());
+    }
+
     ParallelForOptions options;
     options.maxHelpers = options_.maxHelpers;
-    auto built = ParallelFor(
-        *options_.scheduler, allocator_, parts_.Size(),
-        [this](usize begin, usize end) noexcept {
-            ErrorCode error = ErrorCode::None;
-            // 부동소수점 환경은 스레드마다 따로다.
-            RunDeterministicBody([&]() noexcept {
-                for (usize index = begin; index < end && error == ErrorCode::None; ++index) {
-                    error = BuildPart(parts_[index]);
-                }
-            });
-            return error;
-        },
-        options);
+    auto built = ParallelFor(*options_.scheduler, allocator_, parts_.Size(), buildRange, options);
     return built ? ErrorCode::None : built.Error();
 }
 
@@ -164,8 +172,7 @@ ErrorCode CpuRaySceneBuilder::NewScene(EmbreeScene& out) noexcept {
                                                 RTC_SCENE_FLAG_FILTER_FUNCTION_IN_ARGUMENTS));
     // 높은 품질(삼각형을 나눠 담기)은 robust 장면에 없다. 같은 삼각형이 두 번 오지 않는다.
     rtcSetSceneBuildQuality(out.Get(), RTC_BUILD_QUALITY_MEDIUM);
-    rtcSetSceneProgressMonitorFunction(out.Get(), &ContinueBuild,
-                                       const_cast<CancelToken*>(&cancel_));
+    rtcSetSceneProgressMonitorFunction(out.Get(), &ContinueBuild, this);
     return TakeEmbreeError(device_.Get());
 }
 
@@ -184,7 +191,7 @@ ErrorCode CpuRaySceneBuilder::BuildPart(CpuMeshPart& part) noexcept {
 
     rtcCommitScene(part.scene.Get());
     const ErrorCode error = TakeEmbreeError(device_.Get());
-    // cancel_은 만드는 동안만 산다.
+    // builder는 만드는 동안만 산다.
     rtcSetSceneProgressMonitorFunction(part.scene.Get(), nullptr, nullptr);
     return error;
 }

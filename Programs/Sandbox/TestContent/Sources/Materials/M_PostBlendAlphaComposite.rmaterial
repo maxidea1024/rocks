@@ -1,4 +1,4 @@
-// Renderer PP6c self-test material (Docs/Design/Renderer 51.9.6, scene PM): PostProcess, before bloom, AlphaComposite with output alpha, color = constant (0.2, 0.4, 0.6), opacity 0.25.
+// Renderer PP6c self-test material (Docs/Design/Renderer 51.9.6, scene PM): PostProcess, before bloom, AlphaComposite with output alpha, color = constant (0.2, 0.4, 0.6), output opacity 0.25 (AlphaComposite reads the Opacity pin of the output node).
 {
   "format": "rocks.material-source",
   "formatVersion": 1,
@@ -84,7 +84,7 @@
               "Result"
             ],
             "to": [
-              "00000000-0000-06c8-0001-000000000002",
+              "00000000-0000-06c8-0001-000000000001",
               "Opacity"
             ]
           }

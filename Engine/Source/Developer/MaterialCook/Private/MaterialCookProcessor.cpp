@@ -20,6 +20,7 @@
 #include <MaterialCompiler/MaterialDiagnosticCode.h>
 #include <MaterialCompiler/MaterialShaderTraitsBuilder.h>
 #include <MaterialCompiler/MaterialSourceWriter.h>
+#include <MaterialCompiler/MaterialTranslationRuleVersion.h>
 #include <MaterialCompiler/MaterialTranslator.h>
 #include <Material/MaterialReferenceTables.h>
 #include <MaterialCook/MaterialArtifactBuild.h>
@@ -1002,6 +1003,7 @@ void MaterialCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
     (void)entry;
     // 계약·형식 버전이다.
     writer.WriteU32(MaterialTranslationKeyLayoutVersion);
+    writer.WriteU32(material::MaterialTranslationRuleVersion);
     writer.WriteU32(MaterialCommonContractVersion);
     writer.WriteU32(material::MaterialConstantProgramVersion);
     writer.WriteU32(material::MaterialShaderTraitsVersion);

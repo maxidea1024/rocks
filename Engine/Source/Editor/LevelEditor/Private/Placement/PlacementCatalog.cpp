@@ -3,8 +3,8 @@
 #include "../LevelEditorLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <EditorFramework/Style/BasicShapes.h>
 #include <EditorFramework/Style/ClassIcons.h>
-#include <Localization/Loc.h>
 #include <Meta/EditorMetadata.h>
 #include <Object/EditorDisplayText.h>
 #include <Object/TypeRegistry.h>
@@ -27,33 +27,8 @@ constexpr StringView PlacementVisualEffectTypes[] = {
     "LocalFogVolume",    "SphereReflectionCapture", "BoxReflectionCapture", "PlanarReflection",
     "DecalActor"};
 
-// 기본 도형 표다(36.3절 24 STD230 — UE PlacementModeModule.cpp 194–247행 순서·글, 놓는 타입은
-// StaticMeshActor, 그림은 클래스 아이콘 표의 도형 이름).
-struct PlacementShape {
-    StringView path;
-    StringView iconName;
-    TextLiteral label;
-};
-
+// 기본 도형을 놓는 타입이다(36.3절 24 STD230 — 도형 표는 EditorFramework BasicShapes).
 constexpr StringView PlacementShapeActorType = "StaticMeshActor";
-
-constexpr PlacementShape PlacementShapes[] = {
-    {"/Engine/BasicShapes/Cube", "Cube", Loc("LevelEditor.Placement.Shape.Cube", "Cube")},
-    {"/Engine/BasicShapes/Sphere", "Sphere", Loc("LevelEditor.Placement.Shape.Sphere", "Sphere")},
-    {"/Engine/BasicShapes/Cylinder", "Cylinder",
-     Loc("LevelEditor.Placement.Shape.Cylinder", "Cylinder")},
-    {"/Engine/BasicShapes/Cone", "Cone", Loc("LevelEditor.Placement.Shape.Cone", "Cone")},
-    {"/Engine/BasicShapes/Plane", "Plane", Loc("LevelEditor.Placement.Shape.Plane", "Plane")}};
-
-const PlacementShape* FindPlacementShape(StringView path) noexcept {
-    for (const PlacementShape& shape : PlacementShapes) {
-        if (shape.path == path) {
-            return &shape;
-        }
-    }
-
-    return nullptr;
-}
 
 StringView PlacementToolName(const TypeSchema& schema) noexcept {
     return StringView(schema.toolName.Data(), schema.toolName.Size());
@@ -134,7 +109,7 @@ Result<void> PlacementCatalog::Collect(PlacementCategory category, Span<const St
 
         return Result<void>::Success();
     case PlacementCategory::Shapes:
-        for (const PlacementShape& shape : PlacementShapes) {
+        for (const BasicShape& shape : BasicShapes::All()) {
             if (auto added = AppendShape(shape.path, out); !added) {
                 return added;
             }
@@ -181,7 +156,7 @@ Result<void> PlacementCatalog::AppendNamed(StringView name, Array<PlacementItem>
 }
 
 Result<void> PlacementCatalog::AppendShape(StringView path, Array<PlacementItem>& out) noexcept {
-    const PlacementShape* shape = FindPlacementShape(path);
+    const BasicShape* shape = BasicShapes::Find(path);
     if (shape == nullptr) {
         if (NoteLeftOut(path)) {
             Log::Info(LogLevelEditor,
@@ -216,8 +191,8 @@ Result<void> PlacementCatalog::AppendShape(StringView path, Array<PlacementItem>
     }
 
     item.displayName = Text(shape->label);
-    item.iconName = shape->iconName;
-    item.icon = ClassIcons::KeyOf(shape->iconName);
+    item.iconName = shape->name;
+    item.icon = ClassIcons::KeyOf(shape->name);
     item.asset = shape->path;
     return out.TryPushBack(Move(item));
 }
