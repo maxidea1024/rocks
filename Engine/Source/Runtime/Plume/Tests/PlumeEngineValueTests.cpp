@@ -53,6 +53,8 @@ struct ValueFrame {
             emitter.age = static_cast<float>(base) + 0.25f;
             emitter.spawnGroup = base + 5;
             emitter.executionCount = base + 6;
+            emitter.spawnInterval = static_cast<float>(base) + 0.125f;
+            emitter.interpStartDt = static_cast<float>(base) + 0.0625f;
             emitter.localSpace = index == 0;
             emitter.determinism = index == 1;
         }
@@ -102,7 +104,7 @@ uint32 Scalar(const ValueFrame& value, PlumeEngineValue kind, int32 emitter,
 } // namespace
 
 TEST(Plume_EngineValueTableCoverage) {
-    // 엔진 상수 51개 이름 전부가 공급 종류를 갖고, 종류는 서로 다르며 0..50을 모두 덮는다.
+    // 엔진 상수 53개 이름 전부가 공급 종류를 갖고, 종류는 서로 다르며 0..52를 모두 덮는다.
     CHECK(PlumeEngineValueCount == PlumeEngineConstantCount);
     bool seen[PlumeEngineValueCount] = {};
     bool allFound = true;
@@ -221,6 +223,8 @@ TEST(Plume_EngineValueEmitter) {
             {"Engine.Emitter.InstanceSeed", Bits(emitter.instanceSeed)},
             {"Emitter.SpawnGroup", Bits(emitter.spawnGroup)},
             {"Engine.ExecutionCount", Bits(emitter.executionCount)},
+            {"Emitter.SpawnInterval", Bits(emitter.spawnInterval)},
+            {"Emitter.InterpSpawnStartDt", Bits(emitter.interpStartDt)},
         };
 
         for (const Expect& expect : expects) {

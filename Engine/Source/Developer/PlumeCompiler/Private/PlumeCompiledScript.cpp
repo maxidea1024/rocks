@@ -14,7 +14,7 @@ PlumeCompiledScript::PlumeCompiledScript() noexcept
       attributesChainWritten(detail::PlumeCompilerAllocator()),
       compileTags(detail::PlumeCompilerAllocator()),
       compileTagsEditorOnly(detail::PlumeCompilerAllocator()),
-      messages(detail::PlumeCompilerAllocator()) {
+      messages(detail::PlumeCompilerAllocator()), linkSlots(detail::PlumeCompilerAllocator()) {
 }
 
 } // namespace rocks

@@ -8,6 +8,7 @@
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeParameterStore.h>
+#include <Plume/PlumePreviousUniform.h>
 #include <Plume/PlumeScriptInputPlan.h>
 #include <Plume/PlumeTypeRegistry.h>
 
@@ -34,7 +35,33 @@ uint32 LayoutComponents(const PlumeTypeLayout& layout) noexcept {
 bool IsRunEngineValue(PlumeEngineValue value) noexcept {
     return value == PlumeEngineValue::ExecutionCount ||
            value == PlumeEngineValue::EmitterTotalSpawnedParticles ||
-           value == PlumeEngineValue::EmitterSpawnGroup;
+           value == PlumeEngineValue::EmitterSpawnGroup ||
+           value == PlumeEngineValue::EmitterSpawnInterval ||
+           value == PlumeEngineValue::EmitterInterpSpawnStartDt;
+}
+
+// 이전 값 uniform의 짝(같은 근원의 지금 값 uniform — 이름은 PREV_ 뒤 글)의 첫 slot이다. 없거나
+// slot 수가 다르면 false다(08.18.3절 — 결과 형식 결함).
+bool FindPreviousPair(const PlumeCompiledScriptData& script,
+                      const PlumeCompiledUniformData& uniform, uint32& pairFirst) noexcept {
+    const StringView name = uniform.name.View();
+    const usize prefix = PlumePreviousUniformPrefix.ByteCount();
+    if (!name.StartsWith(PlumePreviousUniformPrefix, StringComparison::CaseSensitive)) {
+        return false;
+    }
+
+    const StringView pairName = name.SliceBytes(prefix, name.ByteCount() - prefix);
+    for (const PlumeCompiledUniformData& pair : script.uniforms) {
+        if (!pair.source.previous && pair.name.View() == pairName &&
+            pair.source.kind == uniform.source.kind && pair.source.index == uniform.source.index &&
+            pair.source.emitter == uniform.source.emitter && pair.type == uniform.type &&
+            pair.slotCount == uniform.slotCount) {
+            pairFirst = pair.firstSlot;
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // 값 byte의 offset에서 4 byte를 읽는다. 범위 밖이면 0이다.
@@ -168,8 +195,28 @@ Result<PlumeScriptInputPlan> PlumeScriptInputPlan::Build(const PlumeCompiledScri
         item.index = uniform.source.index;
         item.emitter = uniform.source.emitter >= 0 ? uniform.source.emitter : scriptEmitter;
         item.type = uniform.type;
+        item.previous = uniform.source.previous;
         const usize index = static_cast<usize>(uniform.source.index);
         const bool indexed = uniform.source.index >= 0;
+        // 이전 값 원소(08.18.4절): 보간 생성 스크립트의 Engine·User·InstanceAttribute만이고,
+        // Engine이 아니면 짝 uniform이 있어야 한다(이미터 이전 uniform 사본에서 그 slot을 읽는다).
+        if (item.previous) {
+            const bool allowed = item.kind == PlumeUniformSourceKind::Engine ||
+                                 item.kind == PlumeUniformSourceKind::User ||
+                                 item.kind == PlumeUniformSourceKind::InstanceAttribute;
+            if (script.role != PlumeScriptRole::ParticleSpawnInterpolated || !allowed) {
+                return PlanResult::Failure(ErrorCode::CorruptData);
+            }
+
+            if (item.kind != PlumeUniformSourceKind::Engine) {
+                if (!FindPreviousPair(script, uniform, item.pairFirst)) {
+                    return PlanResult::Failure(ErrorCode::CorruptData);
+                }
+
+                plan.previousCopies_ = true;
+            }
+        }
+
         switch (item.kind) {
         case PlumeUniformSourceKind::InstanceAttribute: {
             if (!indexed || uniform.source.index >= data.instanceLayout.VariableCount()) {
@@ -196,7 +243,7 @@ Result<PlumeScriptInputPlan> PlumeScriptInputPlan::Build(const PlumeCompiledScri
             }
 
             item.engineValue = value.Value();
-            if (IsRunEngineValue(item.engineValue) &&
+            if (IsRunEngineValue(item.engineValue) && !item.previous &&
                 !plan.runUniforms_.TryPushBack(static_cast<uint32>(plan.uniforms_.Size()))) {
                 return PlanResult::Failure(ErrorCode::OutOfMemory);
             }
@@ -321,11 +368,18 @@ void PlumeScriptInputPlan::FillUniforms(Span<uint32> uniforms,
     }
 
     for (const PlumeScriptInputItem& item : uniforms_) {
-        if (item.kind == PlumeUniformSourceKind::LiveConstant) {
+        // 즉시 상수는 FillConstants, 엔진이 아닌 이전 값은 FillPreviousCopies가 쓴다.
+        if (item.kind == PlumeUniformSourceKind::LiveConstant ||
+            (item.previous && item.kind != PlumeUniformSourceKind::Engine)) {
             continue;
         }
 
-        const PlumeEngineValueContext context{sources.frame, item.emitter, systemStage_};
+        if (item.previous && sources.previousFrame == nullptr) {
+            platform::Fatal("Plume input plan needs the previous engine frame");
+        }
+
+        const PlumeEngineValueContext context{item.previous ? sources.previousFrame : sources.frame,
+                                              item.emitter, systemStage_};
         const PlumeDataSetVariable variable = item.kind == PlumeUniformSourceKind::InstanceAttribute
                                                   ? data_->instanceLayout.Variable(item.index)
                                                   : PlumeDataSetVariable{};
@@ -364,6 +418,27 @@ void PlumeScriptInputPlan::RefillRunUniforms(Span<uint32> uniforms,
                 PlumeEngineValueBits(item.engineValue, context, component);
         }
     }
+}
+
+void PlumeScriptInputPlan::FillPreviousCopies(Span<uint32> uniforms,
+                                              Span<const uint32> previous) const noexcept {
+    if (uniforms.Size() < uniformCount_ || (previousCopies_ && previous.Size() < uniformCount_)) {
+        platform::Fatal("Plume input plan uniform span is too small");
+    }
+
+    for (const PlumeScriptInputItem& item : uniforms_) {
+        if (!item.previous || item.kind == PlumeUniformSourceKind::Engine) {
+            continue;
+        }
+
+        for (uint32 component = 0; component < item.count; ++component) {
+            uniforms[item.first + component] = previous[item.pairFirst + component];
+        }
+    }
+}
+
+bool PlumeScriptInputPlan::HasPreviousCopies() const noexcept {
+    return previousCopies_;
 }
 
 void PlumeScriptInputPlan::FillParameterRow(Span<float* const> floatColumns,
