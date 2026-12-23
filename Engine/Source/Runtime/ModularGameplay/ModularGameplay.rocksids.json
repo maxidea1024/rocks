@@ -2,6 +2,118 @@
   "schema": 1,
   "entries": [
     {
+      "kind": "field",
+      "name": "rocks::ActorExtensionSystem::extensionEventSent",
+      "id": "f7f7a61f8f294c56a5afd0b05fae2f21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ActorExtensionSystem::initStateChanged",
+      "id": "d999c2f02eb848f6bf0a0f956f164b84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ActorExtensionSystem::AddReceiver",
+      "id": "ab04b2e3318640348c9c982030ec2ffe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ActorExtensionSystem::ChangeInitState",
+      "id": "ac683308c05b4b88b6df923abc3a3dde",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ActorExtensionSystem::HasReached",
+      "id": "7873b7a4400e466b99c511fe3450fddc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ActorExtensionSystem::HaveAllReached",
+      "id": "de32c3ecf6ac4d27b659cfbadbf87d9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ActorExtensionSystem::Implementer",
+      "id": "d1276d2e7c2f4811b84aa31bba8b67ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ActorExtensionSystem::InitState",
+      "id": "3a3b713aed174e6396df1d018eff8db4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ActorExtensionSystem::IsAtOrAfter",
+      "id": "e53041dab7084400ba759535ce7c84aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ActorExtensionSystem::IsReceiver",
+      "id": "69a2463eea2d4daea79b02d9f9af9d51",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ActorExtensionSystem::RegisterFeature",
+      "id": "62766b3bac29435b850ee3a5bfa6dbbf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ActorExtensionSystem::RegisterInitState",
+      "id": "1be5f2bc75ff423f9022c3a2cb514442",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ActorExtensionSystem::RemoveFeatures",
+      "id": "2b2701de9ea24537a043c3ca8a192d92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ActorExtensionSystem::RemoveReceiver",
+      "id": "39043ebcfbc44b9bb59e5b9a574a1767",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ActorExtensionSystem::SendEvent",
+      "id": "a0336632a70c4a90817e421de9a0ad24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ActorExtensionSystem",
+      "id": "db6d3c6e32f7412c8eeb7de0bf399096",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::IInitStateParticipant",
       "id": "c08e439bef0a43708aa2100fe1533f78",
