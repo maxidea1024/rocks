@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Delegate.h>
+#include <Core/Function.h>
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Memory/Allocator.h>
@@ -10,11 +11,13 @@
 #include <EditorFramework/Thumbnails/AssetThumbnailStage.h>
 #include <Meta/TypeSchema.h>
 #include <Object/AssetId.h>
+#include <Task/WorkerScheduler.h>
 #include <UiCore/Rendering/UiTexture.h>
 
 namespace rocks {
 
 class AssetManager;
+class EditorPackageSet;
 
 } // namespace rocks
 
@@ -50,6 +53,12 @@ public:
 // 없거나 장면 재료가 서지 않음 NotReady, 만들기의 오류.
 using AssetThumbnailStageLender = Delegate<Result<AssetThumbnailStage*>()>;
 
+// 일감의 오래 걸리는 계산을 썸네일 워커에 맡기는 함수다(52.4절 7). 맡긴 함수는 일감보다 오래 살 수
+// 있으므로 일감을 가리키지 않고 필요한 것을 나누어 쥔다(SharedPtr). 일감은 부서질 때 돌려받은
+// 핸들에 취소를 요청하고 기다리지 않는다. 등록한 모듈의 코드는 맡긴 함수가 끝날 때까지 남는다.
+// 오류: 워커 시작의 오류, WorkerScheduler::Submit의 오류, 할당 실패.
+using AssetThumbnailWork = Delegate<Result<WorkerTaskHandle>(Function<void(WorkerTaskContext&)>&&)>;
+
 // 일감의 재료다. preview의 서비스들은 일감보다 오래 산다.
 struct AssetThumbnailArgs {
     Allocator& allocator;
@@ -60,6 +69,11 @@ struct AssetThumbnailArgs {
     // 에셋 객체를 로드하는 viewport AssetManager다(없으면 null). 저장하지 않은 변경이 있으면 그
     // 모습을 준다. 일감보다 오래 산다.
     AssetManager* assets = nullptr;
+    // 에셋의 원본을 읽는 편집 패키지다(없으면 null). 잠깐 연 패키지는 같은 호출 안에서 닫는다.
+    // 일감보다 오래 산다.
+    EditorPackageSet* packages = nullptr;
+    // 오래 걸리는 계산을 맡긴다(만드는 함수 안에서 부른다).
+    AssetThumbnailWork work{};
     // 장면으로 그리는 일감이 쓰는 무대다(만드는 함수 안에서 부른다).
     AssetThumbnailStageLender stage{};
     // 그림 긴 변의 최대 픽셀 수다.

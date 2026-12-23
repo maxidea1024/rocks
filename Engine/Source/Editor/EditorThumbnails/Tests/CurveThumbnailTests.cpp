@@ -133,7 +133,7 @@ TEST(CurveThumbnail_VectorChannelsHaveColors) {
     REQUIRE(PaintCurveLines(curve, drawn.image));
     CHECK(drawn.At(PlotMiddle, PlotLast) == Color(255, 0, 0));
     CHECK(drawn.At(PlotMiddle, PlotMiddle) == Color(0, 255, 0));
-    CHECK(drawn.At(PlotMiddle, PlotFirst) == Color(51, 51, 255));
+    CHECK(drawn.At(PlotMiddle, PlotFirst) == Color(124, 124, 255));
 
     // 키가 없는 채널은 그리지 않는다.
     curve.MutableChannel(1).Reset();
@@ -141,6 +141,27 @@ TEST(CurveThumbnail_VectorChannelsHaveColors) {
     REQUIRE(PaintCurveLines(curve, two.image));
     CHECK(two.At(PlotMiddle, PlotMiddle) == Color(0, 0, 0));
     CHECK(two.At(PlotMiddle, PlotLast) == Color(255, 0, 0));
+}
+
+// 다른 채널의 시간까지 외삽한 선은 값 범위를 벗어나면 그림 밖으로 나간다(가장자리에 눕지 않는다).
+TEST(CurveThumbnail_ExtrapolationLeavesImage) {
+    SystemAllocator allocator;
+    VectorCurveAsset curve(allocator);
+    TangentCurve& steep = curve.MutableChannel(0);
+    REQUIRE(steep.TryAddKey(0.0f, 0.0f));
+    REQUIRE(steep.TryAddKey(1.0f, 1.0f));
+    steep.postExtrapolation = CurveExtrapolation::Linear;
+    TangentCurve& level = curve.MutableChannel(1);
+    REQUIRE(level.TryAddKey(0.0f, 0.0f));
+    REQUIRE(level.TryAddKey(10.0f, 1.0f));
+    ThumbnailImage drawn;
+    REQUIRE(PaintCurveLines(curve, drawn.image));
+    CHECK(drawn.At(PlotFirst, PlotLast - 1).r > 0);
+    for (uint32 y = 0; y < ImageSize; ++y) {
+        CHECK(drawn.At(PlotMiddle, y).r == 0);
+    }
+
+    CHECK(drawn.At(PlotMiddle, PlotMiddle - 1).g > 0);
 }
 
 TEST(CurveThumbnail_ColorCurveFillsBand) {
@@ -168,6 +189,16 @@ TEST(CurveThumbnail_RejectsUnboundedValues) {
     REQUIRE(line.curve.TryAddKey(1.0f, infinity));
     ThumbnailImage drawn;
     CHECK(PaintCurveLines(line, drawn.image).Error() == ErrorCode::InvalidArgument);
+
+    // 값 범위는 유한하지만 외삽한 값이 유한하지 않다.
+    VectorCurveAsset leading(allocator);
+    TangentCurve& broken = leading.MutableChannel(0);
+    REQUIRE(broken.TryAddKey(0.0f, 1.0f));
+    REQUIRE(broken.TryAddKey(0.0f, 1.0f));
+    REQUIRE(broken.TryAddKey(1.0f, 2.0f));
+    REQUIRE(broken.TrySetKeyValue(0, infinity - infinity));
+    REQUIRE(leading.MutableChannel(1).TryAddKey(-1.0f, 0.0f));
+    CHECK(PaintCurveLines(leading, drawn.image).Error() == ErrorCode::InvalidArgument);
 
     ColorCurveAsset color(allocator);
     REQUIRE(color.r.TryAddKey(0.0f, infinity));

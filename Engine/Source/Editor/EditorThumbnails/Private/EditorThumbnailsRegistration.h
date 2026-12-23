@@ -6,7 +6,7 @@
 
 namespace rocks::editor {
 
-// 이 모듈이 그리는 에셋 종류를 셸 확장에 올린다(Docs/Design/RocksStrata 52.4절 12).
+// 이 모듈이 그리는 에셋 종류를 셸 확장에 올린다(Docs/Design/RocksStrata 52.4절 12·13).
 //
 // 사용 예(모듈 Startup):
 //   if (auto registered = registration_.Register(shell->Extensions(), context.Lease());
@@ -21,6 +21,7 @@ public:
 
 private:
     ShellExtensionToken curves_;
+    ShellExtensionToken sounds_;
 };
 
 } // namespace rocks::editor

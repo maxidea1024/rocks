@@ -7,6 +7,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
+#include <Core/Function.h>
 #include <Core/Hash/ContentHash.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Memory/Allocator.h>
@@ -14,12 +15,14 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
+#include <Task/WorkerScheduler.h>
 #include <UiCore/Rendering/UiTexture.h>
 
 namespace rocks {
 
 class AssetIndex;
 class AssetManager;
+class EditorPackageSet;
 
 } // namespace rocks
 
@@ -97,8 +100,8 @@ public:
     // 지금의 viewport AssetManager를 찾는다(아직 서지 않았으면 null).
     using AssetManagerFinder = Delegate<AssetManager*()>;
 
-    // canPaint는 비워도 된다(막지 않음). assets도 비워도 된다(에셋을 로드하는 일감은 실패한다).
-    // editVersion·editRevision은 함께 비워도 된다(편집본 없음). 나머지는 있어야 한다.
+    // canPaint는 비워도 된다(막지 않음). assets·packages도 비워도 된다(그것을 쓰는 일감은
+    // 실패한다). editVersion·editRevision은 함께 비워도 된다(편집본 없음). 나머지는 있어야 한다.
     struct Sources {
         const AssetIndex& index;
         const AssetKindRegistry& kinds;
@@ -109,6 +112,8 @@ public:
         TargetRelease releaseTarget{};
         AssetEditorPreviewArgs preview{};
         AssetManagerFinder assets{};
+        // 원본을 읽는 일감이 쓰는 편집 패키지다.
+        EditorPackageSet* packages = nullptr;
         PaintGate canPaint{};
         EditVersion editVersion{};
         EditRevision editRevision{};
@@ -241,6 +246,9 @@ private:
     void DropPainting() noexcept;
     // 버린 그림의 읽기 결과를 렌더러에서 거둔다.
     void CollectAbandoned() noexcept;
+    // 일감이 맡긴 계산을 워커에 건다(처음이면 워커를 띄운다). lease는 body가 부서질 때까지 쥔다.
+    Result<WorkerTaskHandle> SubmitWork(const ModuleLease& lease,
+                                        Function<void(WorkerTaskContext&)>&& body) noexcept;
     // 일감에 무대를 빌려준다(없으면 만든다).
     Result<AssetThumbnailStage*> LendStage() noexcept;
     // 만들던 일감이 무대를 쓰지 않고 쉰 지 오래면 놓는다.
@@ -274,6 +282,9 @@ private:
     UniquePtr<Painting> painting_;
     // 열쇠를 셈할 때 닿은 에셋이다(재사용하는 버퍼).
     Array<AssetId> closure_;
+    // 일감의 계산을 돌린다. 소멸자가 멈춘 뒤에 나머지가 부서진다.
+    WorkerScheduler workers_;
+    bool hasWorkers_ = false;
     // 읽기를 건 채 버린 그림의 읽기 번호다.
     Array<uint64> abandoned_;
     uint64 indexRevision_ = 0;

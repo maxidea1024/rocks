@@ -1,6 +1,10 @@
 #include "AssetThumbnailTestSupport.h"
 
 #include <Base/Compiler.h>
+#include <Core/Function.h>
+#include <Core/Lifetime/ModuleLease.h>
+#include <Platform/Atomics.h>
+#include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 
 // 에셋 썸네일 열쇠와 서비스의 시험이다(Docs/Design/RocksStrata 52.6절): 열쇠는 의존이 바뀌어도
@@ -351,6 +355,67 @@ TEST(AssetThumbnailService_PaintsPixelsWithoutTarget) {
     rig.Settle();
     CHECK(rig.StateOf(WheelId) == AssetThumbnailState::Unavailable);
     CHECK(!rig.store.Has(rig.KeyOf(WheelId)));
+}
+
+// 일감이 맡긴 계산은 등록의 lease를 끝날 때까지 쥔다. 일감과 서비스가 사라지면 모두 놓인다.
+TEST(AssetThumbnailService_WorkKeepsLease) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    platform::Atomic<uint32> leases{0};
+    platform::Atomic<uint32> ran{0};
+    auto lease = ModuleLease::Acquire(
+        &leases,
+        [](void* count) noexcept {
+            static_cast<platform::Atomic<uint32>*>(count)
+                ->FetchAdd<platform::MemoryOrder::AcquireRelease>(1);
+        },
+        [](void* count) noexcept {
+            static_cast<platform::Atomic<uint32>*>(count)
+                ->FetchSub<platform::MemoryOrder::AcquireRelease>(1);
+        });
+    REQUIRE(lease);
+    WorkerTaskHandle task;
+    rig.token.Reset();
+    editor::AssetThumbnailExtension extension{
+        .make = AssetThumbnailMaker::CreateLambda([&](const AssetThumbnailArgs& args) noexcept {
+            using Made = Result<UniquePtr<AssetThumbnailJob>>;
+            auto body = Function<void(WorkerTaskContext&)>::TryCreate(
+                args.allocator, [&ran](WorkerTaskContext&) noexcept {
+                    ran.FetchAdd<platform::MemoryOrder::AcquireRelease>(1);
+                });
+            if (!body) {
+                return Made::Failure(body.Error());
+            }
+
+            auto submitted = args.work.Execute(Move(body.Value()));
+            if (!submitted) {
+                return Made::Failure(submitted.Error());
+            }
+
+            task = Move(submitted.Value());
+            auto job = UniquePtr<FakeJob>::TryMake(args.allocator, rig.jobs);
+            if (!job) {
+                return Made::Failure(job.Error());
+            }
+
+            return Made::Success(UniquePtr<AssetThumbnailJob>(Move(job.Value())));
+        }),
+        .lease = Move(lease.Value())};
+    const TypeId types[] = {GeneratedType<EditableAsset>::Id()};
+    auto registered = rig.extensions.RegisterAssetThumbnail(types, Move(extension));
+    REQUIRE(registered);
+    AssetThumbnailToken axle = rig.Request(AxleId);
+    rig.Settle();
+    CHECK(rig.StateOf(AxleId) == AssetThumbnailState::Ready);
+    REQUIRE(task.IsValid());
+    REQUIRE(task.Wait());
+    CHECK(ran.Load<platform::MemoryOrder::Acquire>() == 1);
+
+    // 등록과 서비스가 쥔 것까지 놓으면 계산이 쥔 것도 남지 않는다.
+    axle.Reset();
+    registered.Value().Reset();
+    rig.service.Reset();
+    CHECK(leases.Load<platform::MemoryOrder::Acquire>() == 0);
 }
 
 // 등록이 없는 타입은 그 종류의 등록을 쓴다. 등록이 빠지면 일감을 놓고 그림을 내린다.

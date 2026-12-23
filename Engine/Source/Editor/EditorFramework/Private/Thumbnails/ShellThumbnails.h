@@ -46,6 +46,8 @@ public:
         const ShellTryout& tryout;
         const ShellSceneConnection& sceneConnection;
         const ShellUnsavedEdits& unsavedEdits;
+        // 원본을 읽는 일감이 쓰는 편집 패키지다.
+        EditorPackageSet& packages;
     };
 
     ShellThumbnails(Allocator& allocator, const Sources& sources) noexcept;

@@ -27,12 +27,22 @@ constexpr usize ThumbnailBytesPerPixel = 4;
 // 10초쯤이다.
 constexpr uint32 MaxPaintingTicks = 600;
 
+// 일감이 맡긴 계산이다. 계산(모듈의 코드)을 먼저 부순 뒤 모듈의 lease를 놓는다.
+struct LeasedWork {
+    ModuleLease lease;
+    Function<void(WorkerTaskContext&)> body;
+
+    void operator()(WorkerTaskContext& context) noexcept {
+        body(context);
+    }
+};
+
 } // namespace
 
 AssetThumbnailService::AssetThumbnailService(Allocator& allocator, Sources&& sources) noexcept
     : allocator_(allocator), sources_(Move(sources)), entries_(allocator), holders_(allocator),
-      closure_(allocator), abandoned_(allocator), indexRevision_(sources_.index.Revision()),
-      kindRevision_(sources_.kinds.Revision()),
+      closure_(allocator), workers_(allocator), abandoned_(allocator),
+      indexRevision_(sources_.index.Revision()), kindRevision_(sources_.kinds.Revision()),
       editRevision_(sources_.editRevision.IsBound() ? sources_.editRevision.Execute() : 0),
       extensionRevision_(sources_.extensions.AssetThumbnailRevision()) {
 }
@@ -43,6 +53,15 @@ AssetThumbnailService::~AssetThumbnailService() noexcept {
     }
 
     DropPainting();
+    if (hasWorkers_) {
+        // 버린 일감의 계산이 남아 있을 수 있다. 시작한 것은 취소를 보고 멈춘다.
+        if (auto stopped = workers_.Shutdown(WorkerShutdownMode::Cancel); !stopped) {
+            Log::Error(LogEditorFramework,
+                       "The asset thumbnail workers did not shut down cleanly ({Error})",
+                       ErrorCodeName(stopped.Error()));
+        }
+    }
+
     DropStage();
     for (Entry& entry : entries_) {
         Hide(entry);
@@ -555,6 +574,11 @@ Result<void> AssetThumbnailService::BeginPainting(const Entry& entry) noexcept {
         .type = type,
         .preview = sources_.preview,
         .assets = sources_.assets.IsBound() ? sources_.assets.Execute() : nullptr,
+        .packages = sources_.packages,
+        .work = AssetThumbnailWork::CreateLambda(
+            [this, lease = &extension->lease](Function<void(WorkerTaskContext&)>&& body) noexcept {
+                return SubmitWork(*lease, Move(body));
+            }),
         .stage = AssetThumbnailStageLender::CreateLambda(
             [this, using_ = &painting.Value()->usesStage]() noexcept {
                 *using_ = true;
@@ -572,6 +596,28 @@ Result<void> AssetThumbnailService::BeginPainting(const Entry& entry) noexcept {
     painting.Value()->job = Move(job.Value());
     painting_ = Move(painting.Value());
     return Result<void>::Success();
+}
+
+Result<WorkerTaskHandle>
+AssetThumbnailService::SubmitWork(const ModuleLease& lease,
+                                  Function<void(WorkerTaskContext&)>&& body) noexcept {
+    using Submitted = Result<WorkerTaskHandle>;
+    if (!hasWorkers_) {
+        // 그림은 한 번에 하나씩 만들므로 워커도 하나다.
+        if (auto started = workers_.Start(WorkerSchedulerConfig{.workerCount = 1}); !started) {
+            return Submitted::Failure(started.Error());
+        }
+
+        hasWorkers_ = true;
+    }
+
+    auto leased = Function<void(WorkerTaskContext&)>::TryCreate(
+        allocator_, LeasedWork{.lease = lease, .body = Move(body)});
+    if (!leased) {
+        return Submitted::Failure(leased.Error());
+    }
+
+    return workers_.Submit(Move(leased.Value()));
 }
 
 void AssetThumbnailService::DropPainting() noexcept {
