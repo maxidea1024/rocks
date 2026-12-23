@@ -43,6 +43,8 @@ struct TickTarget {
     ObjectHandle object;
     uint8 kind = 0;
     uint8 hook = 0;
+    // 객체가 아닌 대상의 종류별 번호다(WorldSubsystem은 초기화 순서 번호 — 객체 대상은 0).
+    uint32 slot = 0;
 };
 
 // 등록 정책이다.

@@ -3212,6 +3212,76 @@ TEST(MaterialCook_UsageDerivation) {
     }
 }
 
+// Plume 에셋이 내는 정점 입력 태그다(렌더러 종류마다 — 8.4절 개정 127·160).
+constexpr StringView TestPlumeVertexInputs[] = {material::PlumeSpriteVertexInputName,
+                                                material::PlumeRibbonVertexInputName,
+                                                material::PlumeMeshVertexInputName};
+
+Result<void> TestPlumeTags(const AssetTypeHookContext&, AssetTagSink& sink) noexcept {
+    for (StringView name : TestPlumeVertexInputs) {
+        if (auto added = sink.Add(material::VertexInputTypeTagKey, name); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 한 참조자가 낸 Plume 이름 셋이 모두 사용 대상으로 유도된다(정점 입력 타입 등록 전이어도 — 8.4절).
+TEST(MaterialCook_UsageDerivationPlume) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    Allocator& allocator = scene.env.allocator;
+    asset_database_test::TempProject root("material-cook-plume");
+    editor_set_test::Project project(allocator, root.Root());
+    AssetDatabaseLock lock;
+    REQUIRE((root.made && project.ready && project.files.Ready() && project.Rebuild()));
+    REQUIRE(lock.Acquire(project.layout, 0));
+    AssetTypeHookTable hooks(allocator, scene.env.types);
+    auto token = hooks.Register(GeneratedType<asset_fixture::TestAsset>::Id(),
+                                AssetTypeHooks{&TestPlumeTags, nullptr, nullptr, nullptr});
+    REQUIRE(token);
+    EditorPackageSetConfig config = editor_set_test::Config(scene.env, project);
+    config.hooks = &hooks;
+    EditorPackageSet set(allocator, config);
+    REQUIRE(set.Initialize());
+    scene.editing = &set.Registry();
+
+    constexpr uint64 PlumeMaterialIdValue = 0x9e0;
+    constexpr uint64 PlumeEffectIdValue = 0x9e1;
+    const auto create = [&](StringView path, TypeId type, uint64 id) noexcept {
+        auto logical = ParseLogicalPath(allocator, path);
+        return logical && set.Create(logical.Value(), type, asset_test::FixedId(id)).IsOk()
+                   ? editor_set_test::RepresentativeOf(set, id)
+                   : ObjectHandle{};
+    };
+
+    const ObjectHandle material =
+        create("/Game/PlumeMaterial", GeneratedType<Material>::Id(), PlumeMaterialIdValue);
+    REQUIRE(!material.IsNull());
+    REQUIRE(scene.BuildGraph(material, false));
+    REQUIRE(set.Save(asset_test::FixedId(PlumeMaterialIdValue), lock, EditorSaveOptions{}));
+    const ObjectHandle effect = create(
+        "/Game/PlumeEffect", GeneratedType<asset_fixture::TestAsset>::Id(), PlumeEffectIdValue);
+    REQUIRE(!effect.IsNull());
+    REQUIRE(asset_test::WithBorrow<asset_fixture::TestAsset>(
+        set.Registry(), effect, [&](asset_fixture::TestAsset& value) noexcept {
+            return set.Registry()
+                .AddReference(set.Access(), effect, value.hardList, material)
+                .IsOk();
+        }));
+    REQUIRE(set.Save(asset_test::FixedId(PlumeEffectIdValue), lock, EditorSaveOptions{}));
+
+    // 결과는 이름의 byte 순서다.
+    Array<String> derived(allocator);
+    REQUIRE(DeriveMaterialVertexInputs(project.index, asset_test::FixedId(PlumeMaterialIdValue),
+                                       derived));
+    REQUIRE(derived.Size() == 3);
+    CHECK(derived[0].View() == material::PlumeMeshVertexInputName);
+    CHECK(derived[1].View() == material::PlumeRibbonVertexInputName);
+    CHECK(derived[2].View() == material::PlumeSpriteVertexInputName);
+}
+
 // 지형 태그 시험의 고정 id와 그 36자 텍스트다(hook은 할당자가 없어 텍스트를 상수로 둔다 — 시험이
 // FixedId 서식과 같은지 먼저 확인한다).
 constexpr uint64 TerrainMaterialIdValue = 0xa60;

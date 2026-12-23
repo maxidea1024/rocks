@@ -41,10 +41,12 @@ struct ServerGame final : public NetSessionServerHandler {
         CHECK(player.UserData() == userData);
     }
 
-    bool OnFrame(NetSessionPlayer&, NetFrameKind kind, NetBitReader& reader) noexcept override {
+    NetFrameOutcome OnFrame(NetSessionPlayer&, NetFrameKind kind,
+                            NetBitReader& reader) noexcept override {
         ++frames;
         (void)reader.ReadBits(8);
-        return kind == NetFrameKind::Datagram;
+        return kind == NetFrameKind::Datagram ? NetFrameOutcome::Accepted
+                                              : NetFrameOutcome::Rejected;
     }
 
     void OnStabilityChanged(NetSessionPlayer&, bool unstable) noexcept override {

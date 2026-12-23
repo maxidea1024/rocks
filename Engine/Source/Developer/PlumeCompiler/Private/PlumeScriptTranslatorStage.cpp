@@ -554,9 +554,43 @@ bool PlumeScriptTranslator::ReadOutputRole(const nodegraph::GraphNode& node, int
     return true;
 }
 
+bool PlumeScriptTranslator::ReadOutputStageId(const nodegraph::GraphNode& node,
+                                              Guid& stageId) noexcept {
+    auto reader =
+        nodegraph::NodePropertyReader::Open(allocator_, node.properties.bytes.View(),
+                                            GeneratedType<PlumeOutputNodeProperties>::Schema());
+    auto read =
+        reader ? reader.Value().ReadGuid("stageId", Guid{}) : Result<Guid>::Failure(reader.Error());
+    if (!read) {
+        outOfMemory_ = outOfMemory_ || read.Error() == ErrorCode::OutOfMemory;
+        return false;
+    }
+
+    stageId = read.Value();
+    return true;
+}
+
 void PlumeScriptTranslator::CheckDuplicateOutputs(Guid output) noexcept {
     const Name outputType = kindTypes_[static_cast<uint32>(PlumeNodeKind::Output)];
     const auto stageRole = static_cast<int64>(request_.role);
+    // 처리기·시뮬레이션 단계는 한 그래프에 여럿이라 stageId까지 같아야 겹침이다(08.21.2절).
+    const bool keyedByStage = request_.role == PlumeScriptRole::ParticleEvent ||
+                              request_.role == PlumeScriptRole::ParticleSimulationStage;
+    Guid stageId;
+    if (keyedByStage) {
+        bool found = false;
+        for (const nodegraph::GraphNode& node : frames_[0].graph->nodes) {
+            if (node.id == output) {
+                found = ReadOutputStageId(node, stageId);
+                break;
+            }
+        }
+
+        if (!found) {
+            return;
+        }
+    }
+
     for (const nodegraph::GraphNode& node : frames_[0].graph->nodes) {
         if (outputType.IsNone() || node.type != outputType || node.id == output ||
             node.enableState == nodegraph::NodeEnableState::Disabled) {
@@ -564,10 +598,17 @@ void PlumeScriptTranslator::CheckDuplicateOutputs(Guid output) noexcept {
         }
 
         int64 role = 0;
-        if (ReadOutputRole(node, role) && role == stageRole) {
-            Report(PlumeCompileMessageCode::DuplicateOutputNode, node.id, Name(),
-                   StageRoleNames[static_cast<usize>(request_.role)]);
+        if (!ReadOutputRole(node, role) || role != stageRole) {
+            continue;
         }
+
+        Guid otherStageId;
+        if (keyedByStage && (!ReadOutputStageId(node, otherStageId) || otherStageId != stageId)) {
+            continue;
+        }
+
+        Report(PlumeCompileMessageCode::DuplicateOutputNode, node.id, Name(),
+               StageRoleNames[static_cast<usize>(request_.role)]);
     }
 }
 

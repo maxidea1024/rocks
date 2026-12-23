@@ -82,7 +82,25 @@ public:
         return Text();
     }
 
-    // 행 메뉴(Copy·Open Source 뒤)에 이 listing의 항목을 더한다. selected는 고른 메시지
+    // index 메시지의 위치를 listing이 여는지다(물체·에셋처럼 파일이 아닌 위치 — Docs/Design/Ignis
+    // 14.16.7절). 참이면 위치 글 누르기와 행 메뉴가 Open을 부르고, 거짓이면 location의 파일을 소스
+    // 편집기로 연다.
+    virtual bool CanOpen(usize index) const noexcept {
+        (void)index;
+        return false;
+    }
+
+    // CanOpen이 참인 메시지의 위치를 연다. 열지 못하면 listing이 까닭을 로그에 남긴다.
+    virtual void Open(usize index) noexcept {
+        (void)index;
+    }
+
+    // 행 메뉴의 여는 항목 글이다. 무효 Text면 "Open Source"다.
+    virtual Text OpenLabel() const noexcept {
+        return Text();
+    }
+
+    // 행 메뉴(Copy·여는 항목 뒤)에 이 listing의 항목을 더한다. selected는 고른 메시지
     // index다(보이는 순서, 비지 않음). index는 이 호출 동안만 맞다: 항목은 필요한 값(예: 은퇴 항목
     // 글)을 복사해 쥐고, 실행 때 Version()이 지을 때와 다르면 아무것도 하지 않는다(메뉴가 열린
     // 동안 목록이 바뀔 수 있다 — Docs/Design/ScriptRuntime/37-EI6f4d.ko.md d3 재리뷰 N1).
