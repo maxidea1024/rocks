@@ -3,7 +3,9 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Object/ObjectHandle.h>
+#include <UiWorld/ViewportWorldInput.h>
 #include <UiWorld/WorldWidgetPlayerView.h>
+#include <UiWorld/WorldWidgetPointer.h>
 #include <UiWorld/WorldWidgetPresenter.h>
 #include <World/World.h>
 
@@ -17,8 +19,10 @@ class WorldWidgetComponent;
 //
 // 사용 예(호스트, 게임 lane, World Tick 뒤):
 //   auto* widgets = world.GetSubsystem<ui::WorldWidgetSubsystem>();
+//   (void)widgets->AttachRenderer(uiRenderer);    // World를 시작할 때 한 번
+//   (void)widgets->AttachViewport(viewport);
 //   (void)widgets->SetPlayerView(0, view);        // 이 프레임 장면의 시점
-//   (void)widgets->PlaceScreenWidgets(viewport);  // 화면 공간 위젯 — viewport.Record 전
+//   (void)widgets->PlaceScreenWidgets();          // 화면 공간 위젯 — viewport.Record 전
 //   (void)widgets->Draw(frame, buffer);           // 월드 공간 위젯 — 장면 pass 전
 //   ... buffer를 렌더 lane에 넘긴다 ...
 //
@@ -30,7 +34,8 @@ class WorldWidgetComponent;
 // 수명: 붙인 렌더러는 DetachRenderer나 World 종료까지 산다. Draw가 쌓은 pass는 이 객체가 가진
 // 그리기 묶음을 가리키므로, 그 buffer를 렌더 lane에 넘기기 전에 World를 Tick하거나 컴포넌트를
 // 지우지 않는다. 스레드: World의 게임 lane 전용이다.
-class ROCKS_UIWORLD_API WorldWidgetSubsystem final : public WorldSubsystem {
+class ROCKS_UIWORLD_API WorldWidgetSubsystem final : public WorldSubsystem,
+                                                     public ViewportWorldInput {
 public:
     explicit WorldWidgetSubsystem(Allocator& allocator) noexcept;
     ~WorldWidgetSubsystem() noexcept override;
@@ -56,10 +61,18 @@ public:
     // 정해 둔 시점이다. 없으면 null이고, 다음 SetPlayerView·ClearPlayerView까지 유효하다.
     const WorldWidgetPlayerView* PlayerView(uint32 playerId) const noexcept;
 
+    // 이 World를 보이는 게임 화면이다. 화면 공간 위젯이 그 위에 놓이고, 화면 UI가 받지 않은
+    // 포인터와 키가 receiveHardwareInput인 월드 위젯으로 온다(53.11.6절). 화면이 먼저 사라지면
+    // 스스로 떨어진다. 오류: 이미 붙었거나 그 화면에 다른 World가 붙었으면 Busy.
+    Result<void> AttachViewport(GameViewportUi& viewport) noexcept;
+    // 화면 공간 위젯을 모두 떼고 입력을 놓는다. 붙지 않았으면 아무것도 하지 않는다.
+    void DetachViewport() noexcept;
+
     // 화면 공간 위젯을 소유 플레이어 layer 아래의 월드 위젯 canvas에 놓는다. 시점이나 layer가
     // 없거나 보이지 않거나 카메라 뒤면 뗀다. 위젯 하나의 오류는 Error로 한 번 남기고 나머지를
-    // 계속한다. 놓인 위젯 수를 돌려준다. 오류: 목록 할당 실패.
-    Result<uint32> PlaceScreenWidgets(GameViewportUi& viewport) noexcept;
+    // 계속한다. 놓인 위젯 수를 돌려준다. 카메라나 위젯이 움직였을 수 있으므로 멈춘 포인터의 hover도
+    // 여기서 다시 정한다. 오류: 화면이 붙지 않았으면 NotReady, 목록 할당 실패.
+    Result<uint32> PlaceScreenWidgets() noexcept;
 
     // 월드 공간 위젯 가운데 다시 그릴 때가 된 것을 보관 타깃에 그리는 pass를 buffer에 쌓는다. 그린
     // 것이 바뀌지 않은 위젯은 pass를 쌓지 않는다. 다시 그린 위젯 수를 돌려준다. 위젯 하나가
@@ -80,6 +93,21 @@ public:
     void RemoveComponent(ObjectHandle component) noexcept;
     usize ComponentCount() const noexcept;
 
+    // --- ViewportWorldInput(GameViewportUi가 부른다) ---
+
+    Result<bool> RoutePointer(uint32 player, uint32 user,
+                              const PointerEvent& event) noexcept override;
+    bool HasPointerCapture(uint32 player, uint32 user, PointerSource source,
+                           uint32 pointer) noexcept override;
+    void LeavePointer(uint32 player, PointerSource source, uint32 pointer) noexcept override;
+    void LeavePointers(uint32 player) noexcept override;
+    Result<bool> RouteKey(uint32 player, uint32 user,
+                          const input::InputEvent& event) noexcept override;
+    bool HasFocus(uint32 player) const noexcept override;
+    void ClearFocus(uint32 player, uint32 user) noexcept override;
+    void ReleasePlayers() noexcept override;
+    void OnViewportDestroyed() noexcept override;
+
 private:
     struct Entry;
     struct PlayerSlot {
@@ -87,7 +115,36 @@ private:
         WorldWidgetPlayerView view;
     };
 
+    // 한 플레이어 포인터의 상태다.
+    struct PointerSlot {
+        uint32 player = 0;
+        uint32 user = 0;
+        WorldWidgetPointer pointer;
+        // viewport 픽셀 자리와, 마지막으로 위젯에 알린 위젯 좌표다.
+        Vec2 position{};
+        Vec2 local{};
+        // 화면 UI에 가리거나 잡히지 않고 장면 위에 있는지다.
+        bool overScene = false;
+    };
+
+    struct FocusSlot {
+        uint32 player = 0;
+        uint32 user = 0;
+        WorldWidgetFocus focus;
+    };
+
     Entry* FindEntry(ObjectHandle component) const noexcept;
+    PointerSlot* FindPointer(uint32 player, PointerSource source, uint32 pointer) noexcept;
+    Result<PointerSlot*> EnsurePointer(uint32 player, uint32 user, PointerSource source,
+                                       uint32 pointer) noexcept;
+    Result<FocusSlot*> EnsureFocus(uint32 player, uint32 user) noexcept;
+    // slot.position을 지나는 광선이 맞힌, 입력을 받는 위젯을 가리키게 하고 위젯 좌표를 정한다. 위젯
+    // 처리기가 목록을 바꿀 수 있으므로 slot은 목록 밖의 사본이다.
+    void AimPointer(PointerSlot& slot) noexcept;
+    // 사본을 목록에 되돌려 놓는다. 그 사이 지워진 칸이면 버린다.
+    void StorePointer(const PointerSlot& slot) noexcept;
+    // 멈춘 마우스 아래의 위젯이 움직였으면 hover를 고친다.
+    void RefreshPointers() noexcept;
     // 지금 목록의 handle 사본을 만든다(위젯 코드가 도는 동안 목록이 바뀐다).
     Result<void> Snapshot(Array<ObjectHandle>& handles) const noexcept;
     // 위젯 하나를 그린다. 참이면 다시 그렸다.
@@ -104,6 +161,9 @@ private:
     UiRenderer* renderer_ = nullptr;
     Array<UniquePtr<Entry>> entries_;
     Array<PlayerSlot> views_;
+    GameViewportUi* viewport_ = nullptr;
+    Array<PointerSlot> pointers_;
+    Array<FocusSlot> focuses_;
     // 순회 중이다. 그동안 해제된 항목은 표시만 하고 끝에 지운다.
     bool visiting_ = false;
 };

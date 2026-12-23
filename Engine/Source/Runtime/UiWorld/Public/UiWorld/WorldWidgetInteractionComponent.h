@@ -5,6 +5,7 @@
 #include <Object/ObjectRefs.h>
 #include <UiWorld/WidgetInteractionSource.h>
 #include <UiWorld/WorldWidgetComponent.h>
+#include <UiWorld/WorldWidgetPointer.h>
 #include <World/Physics/HitResult.h>
 #include <World/SceneComponent.h>
 
@@ -108,6 +109,9 @@ public:
     void OnDisable() noexcept override;
     void OnDestroy(EndPlayReason reason) noexcept override;
 
+protected:
+    Result<void> OnRegister() noexcept override;
+
 private:
     // 이번 광선을 정하고 맞은 위젯 컴포넌트를 찾는다(없으면 null).
     Result<ObjectHandle> Trace() noexcept;
@@ -117,15 +121,10 @@ private:
     // 소유 Actor의 부착 트리에서 월드 위젯이 아닌 프리미티브를 모은다.
     Result<void> CollectIgnored(Array<ObjectHandle>& ignored) const noexcept;
     bool CanInteract(const WorldWidgetComponent& component) const noexcept;
+    // 가리키는 위젯을 바꾸고, 바뀌었으면 알린다.
     void SetHovered(ObjectHandle component) noexcept;
     void ReadHoverState() noexcept;
-    // 누름을 잡은 위젯이 있으면 그것, 없으면 가리키는 위젯이다.
-    ObjectHandle PointerTarget() noexcept;
-    Result<bool> RoutePointer(ObjectHandle target, PointerEventType type, input::MouseButton button,
-                              float wheel) noexcept;
     Result<bool> RouteKeyEvent(const input::InputEvent& event) noexcept;
-    // focus가 component의 창으로 옮겨 갔다(null이면 없음). 옛 창의 focus를 지운다.
-    void MoveFocusTo(ObjectHandle component) noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Name = "source", Edit, Category = "Interaction",
                    Help = "Where the ray that points at widgets comes from.")
@@ -154,9 +153,8 @@ private:
     ROCKS_NATIVE() Vec3d rayOrigin_ {};
     ROCKS_NATIVE() Vec3d rayDirection_ {};
     ROCKS_NATIVE() Vec2 localHit_ {};
-    ROCKS_NATIVE() ObjectHandle hovered_;
-    ROCKS_NATIVE() ObjectHandle pressed_;
-    ROCKS_NATIVE() ObjectHandle focused_;
+    ROCKS_NATIVE() WorldWidgetPointer pointer_ {};
+    ROCKS_NATIVE() WorldWidgetFocus focus_ {};
     // 누른 단추 묶음이다(MouseButton 값 번째 bit).
     ROCKS_NATIVE() uint8 pressedButtons_ = 0;
     ROCKS_NATIVE() bool overInteractable_ = false;

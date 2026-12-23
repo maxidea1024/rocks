@@ -57,6 +57,11 @@ bool IsPointerEvent(input::InputEventType type) noexcept {
     }
 }
 
+bool IsTouchEvent(input::InputEventType type) noexcept {
+    return type == input::InputEventType::TouchBegan || type == input::InputEventType::TouchMoved ||
+           type == input::InputEventType::TouchEnded;
+}
+
 } // namespace
 
 GameViewportUi::GameViewportUi(Allocator& allocator, GameViewportHost& host,
@@ -71,6 +76,10 @@ GameViewportUi::~GameViewportUi() noexcept {
                    "A game viewport was destroyed while attached; detach it from "
                    "GameViewportUiSubsystem first");
         attachedTo_->Detach();
+    }
+
+    if (worldInput_ != nullptr) {
+        Exchange(worldInput_, nullptr)->OnViewportDestroyed();
     }
 
     ReleaseCapture();
@@ -210,6 +219,10 @@ Result<void> GameViewportUi::RemovePlayerLayer(ObjectHandle player) noexcept {
         }
 
         const uint32 user = entries_[index].user;
+        if (worldInput_ != nullptr) {
+            worldInput_->ReleasePlayers();
+        }
+
         (void)players_->RemoveChild(*layer);
         if (auto& widgets = entries_[index].worldWidgets) {
             (void)players_->RemoveChild(*widgets);
@@ -458,17 +471,25 @@ Result<bool> GameViewportUi::RouteUnhandled(ui::ScreenInputRouter* router,
 
 Result<InputRoute> GameViewportUi::RoutePointer(ObjectHandle player, const input::InputEvent& event,
                                                 ui::ScreenInputRouter* router) noexcept {
-    if (event.type != input::InputEventType::MouseMove || !event.relative) {
+    // 자리 없는 단추·휠 사건은 마지막 자리에서 일어난 것이다.
+    const bool placed =
+        event.type == input::InputEventType::MouseMove ? !event.relative : event.hasPointerPosition;
+    if (placed || IsTouchEvent(event.type)) {
         lastPointer_ = Vec2(event.x, event.y);
         pointerKnown_ = true;
     }
 
     TrackButtons(event);
+    const uint32 index = PlayerIndex(player);
     // capture 중 포인터는 UI를 거치지 않는다(UE에서 capture한 viewport가 바로 받는다). 그 단추
     // 사건도 viewport InputKey로 라우터를 거치므로 Menu·modal이면 게임에 주지 않는다.
     if (captured_) {
         if (ReleasesCaptureOn(event)) {
             ReleaseCapture();
+        }
+
+        if (worldInput_ != nullptr) {
+            worldInput_->LeavePointers(index);
         }
 
         auto blocked = RouteUnhandled(router, event);
@@ -477,6 +498,20 @@ Result<InputRoute> GameViewportUi::RoutePointer(ObjectHandle player, const input
         }
 
         return Result<InputRoute>::Success(blocked.Value() ? InputRoute::ToUi : InputRoute::ToGame);
+    }
+
+    // 월드 위젯을 누른 채 끌면 화면 UI 위로 가도 그 위젯이 받는다(UE 마우스 capture).
+    if (!state_.ignoreInput && WorldHasCapture(index, event)) {
+        auto world = RouteWorldPointer(index, event, true);
+        if (!world) {
+            return Result<InputRoute>::Failure(world.Error());
+        }
+
+        if (router != nullptr && FindPlayer(player) != nullptr) {
+            router->NoteHandled(event);
+        }
+
+        return Result<InputRoute>::Success(InputRoute::ToUi);
     }
 
     auto handled = adapter_.Route(event);
@@ -491,6 +526,26 @@ Result<InputRoute> GameViewportUi::RoutePointer(ObjectHandle player, const input
 
     if (state_.ignoreInput || handled.Value()) {
         if (router != nullptr && handled.Value()) {
+            router->NoteHandled(event);
+        }
+
+        LeaveWorldPointer(index, event);
+        SyncWorldFocus(index, event.userId);
+        return Result<InputRoute>::Success(InputRoute::ToUi);
+    }
+
+    auto world = RouteWorldPointer(index, event, false);
+    if (!world) {
+        return Result<InputRoute>::Failure(world.Error());
+    }
+
+    // 월드 위젯 처리기가 이 플레이어를 지웠으면 라우터도 없다.
+    if (FindPlayer(player) == nullptr) {
+        return Result<InputRoute>::Success(InputRoute::ToUi);
+    }
+
+    if (world.Value()) {
+        if (router != nullptr) {
             router->NoteHandled(event);
         }
 
@@ -539,6 +594,30 @@ Result<InputRoute> GameViewportUi::RouteKey(ObjectHandle player, const input::In
     // InputKey로 간다 — 라우터가 있으면 라우터가 먼저 보고(동작·focus 없는 navigation·뒤로·차단),
     // 없으면 게임이다.
     const bool focused = static_cast<bool>(app_.GetFocus(event.userId));
+    const uint32 index = PlayerIndex(player);
+    SyncWorldFocus(index, event.userId);
+    if (!focused && worldInput_ != nullptr && worldInput_->HasFocus(index)) {
+        auto world = worldInput_->RouteKey(index, event.userId, event);
+        if (!world) {
+            return Result<InputRoute>::Failure(world.Error());
+        }
+
+        const bool removed = FindPlayer(player) == nullptr;
+        if (world.Value() || removed) {
+            // 화면 UI는 이 패드 상태를 받지 않았다(아래와 같은 까닭으로 맞춘다).
+            if (event.type == input::InputEventType::GamepadState) {
+                app_.SyncGamepadState(removed ? GameViewportUnroutedUser : event.userId,
+                                      event.gamepadIndex, event.gamepad);
+            }
+
+            if (router != nullptr && !removed) {
+                router->NoteHandled(event);
+            }
+
+            return Result<InputRoute>::Success(InputRoute::ToUi);
+        }
+    }
+
     if (focused) {
         auto handled = adapter_.Route(event);
         if (!handled) {
@@ -582,7 +661,110 @@ Result<InputRoute> GameViewportUi::RouteKey(ObjectHandle player, const input::In
     return Result<InputRoute>::Success(blocked.Value() ? InputRoute::ToUi : InputRoute::ToGame);
 }
 
+Result<void> GameViewportUi::SetWorldInput(ViewportWorldInput* input) noexcept {
+    if (input != nullptr && worldInput_ != nullptr && worldInput_ != input) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    worldInput_ = input;
+    return Result<void>::Success();
+}
+
+uint32 GameViewportUi::PlayerIndex(ObjectHandle player) const noexcept {
+    uint32 index = 0;
+    while (index < entries_.Size() && entries_[index].player != player) {
+        ++index;
+    }
+
+    return index;
+}
+
+bool GameViewportUi::WorldHasCapture(uint32 player, const input::InputEvent& event) noexcept {
+    if (worldInput_ == nullptr) {
+        return false;
+    }
+
+    const bool touch = IsTouchEvent(event.type);
+    return worldInput_->HasPointerCapture(
+        player, event.userId, touch ? ui::PointerSource::Touch : ui::PointerSource::Mouse,
+        touch ? event.touchIndex : 0);
+}
+
+Result<bool> GameViewportUi::RouteWorldPointer(uint32 player, const input::InputEvent& event,
+                                               bool captured) noexcept {
+    const bool touch = IsTouchEvent(event.type);
+    if (worldInput_ == nullptr || (!touch && !pointerKnown_)) {
+        return Result<bool>::Success(false);
+    }
+
+    const Vec2 position = touch ? Vec2(event.x, event.y) : lastPointer_;
+    // 처리하지 않아도 화면 UI 요소가 위에 있으면 가려진 것이다.
+    if (!captured && app_.HitTest(position) != nullptr) {
+        LeaveWorldPointer(player, event);
+        return Result<bool>::Success(false);
+    }
+
+    ui::PointerEvent pointer{ui::PointerEventType::Move, position};
+    pointer.userId = event.userId;
+    pointer.button = event.mouseButton;
+    pointer.clickCount = event.clickCount;
+    switch (event.type) {
+    case input::InputEventType::MouseDown:
+        pointer.type = ui::PointerEventType::Down;
+        break;
+    case input::InputEventType::MouseUp:
+        pointer.type = ui::PointerEventType::Up;
+        break;
+    case input::InputEventType::MouseWheel:
+        pointer.type = ui::PointerEventType::Wheel;
+        pointer.wheel = event.wheel;
+        break;
+    case input::InputEventType::TouchBegan:
+        pointer.type = ui::PointerEventType::Down;
+        break;
+    case input::InputEventType::TouchEnded:
+        pointer.type = event.cancelled ? ui::PointerEventType::Cancel : ui::PointerEventType::Up;
+        break;
+    default:
+        break;
+    }
+
+    if (touch) {
+        pointer.source = ui::PointerSource::Touch;
+        pointer.pointerId = event.touchIndex;
+        pointer.button = input::MouseButton::Left;
+    }
+
+    auto handled = worldInput_->RoutePointer(player, event.userId, pointer);
+    // 누름으로 월드 위젯이 focus를 얻었으면 화면 UI의 focus는 없다.
+    if (handled && pointer.type == ui::PointerEventType::Down && worldInput_->HasFocus(player)) {
+        (void)app_.SetFocus(event.userId, SharedPtr<ui::Element>{});
+    }
+
+    return handled;
+}
+
+void GameViewportUi::LeaveWorldPointer(uint32 player, const input::InputEvent& event) noexcept {
+    if (worldInput_ != nullptr) {
+        const bool touch = IsTouchEvent(event.type);
+        worldInput_->LeavePointer(player,
+                                  touch ? ui::PointerSource::Touch : ui::PointerSource::Mouse,
+                                  touch ? event.touchIndex : 0);
+    }
+}
+
+void GameViewportUi::SyncWorldFocus(uint32 player, uint32 user) noexcept {
+    if (worldInput_ != nullptr && app_.GetFocus(user)) {
+        worldInput_->ClearFocus(player, user);
+    }
+}
+
 Result<void> GameViewportUi::RouteWindow(const input::InputEvent& routed) noexcept {
+    // 창이 포인터를 잃었다. 마우스는 첫 플레이어 몫이다.
+    if (worldInput_ != nullptr && !entries_.IsEmpty()) {
+        worldInput_->LeavePointers(0);
+    }
+
     if (routed.type == input::InputEventType::FocusLost) {
         LoseWindowFocus();
     } else if (routed.type == input::InputEventType::PointerCaptureLost) {
@@ -708,7 +890,12 @@ Result<void> GameViewportUi::ClearUserFocus(ObjectHandle player) noexcept {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    auto cleared = app_.SetFocus(entry->user, SharedPtr<ui::Element>{});
+    const uint32 user = entry->user;
+    if (worldInput_ != nullptr) {
+        worldInput_->ClearFocus(PlayerIndex(player), user);
+    }
+
+    auto cleared = app_.SetFocus(user, SharedPtr<ui::Element>{});
     SyncWindow();
     return cleared;
 }
@@ -756,7 +943,12 @@ bool GameViewportUi::ViewportHasFocus() const noexcept {
         return false;
     }
 
-    return entries_.Size() == 0 || !app_.GetFocus(entries_[0].user);
+    if (entries_.Size() == 0) {
+        return true;
+    }
+
+    return !app_.GetFocus(entries_[0].user) &&
+           (worldInput_ == nullptr || !worldInput_->HasFocus(0));
 }
 
 bool GameViewportUi::CursorShown() const noexcept {

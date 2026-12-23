@@ -617,6 +617,22 @@ uint32 WorldWidgetComponent::PlayerId() const noexcept {
     return playerId_;
 }
 
+void WorldWidgetComponent::SetReceiveHardwareInput(bool enabled) noexcept {
+    receiveHardwareInput_ = enabled;
+}
+
+bool WorldWidgetComponent::ReceivesHardwareInput() const noexcept {
+    return receiveHardwareInput_;
+}
+
+void WorldWidgetComponent::SetWindowFocusable(bool focusable) noexcept {
+    windowFocusable_ = focusable;
+}
+
+bool WorldWidgetComponent::IsWindowFocusable() const noexcept {
+    return windowFocusable_;
+}
+
 void WorldWidgetComponent::SetRedrawInterval(uint32 milliseconds) noexcept {
     redrawInterval_ = milliseconds;
 }

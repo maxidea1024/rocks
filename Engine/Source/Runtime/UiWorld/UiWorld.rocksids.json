@@ -143,6 +143,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::receiveHardwareInput",
+      "id": "f0cd63becfbe4777a90c27f35e384532",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::WorldWidgetComponent::redrawInterval_",
       "id": "27696ff856d54ac2a67303ea8148374d",
       "aliases": [],
@@ -187,6 +194,13 @@
       "kind": "field",
       "name": "rocks::ui::WorldWidgetComponent::widget_",
       "id": "e9c23321986c449fa18ebe4152b774ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::windowFocusable",
+      "id": "722a6a35c13c46ffa57a393bed2fb6ce",
       "aliases": [],
       "retired": false
     },

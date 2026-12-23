@@ -37,6 +37,12 @@ WorldWidgetInteractionComponent::WorldWidgetInteractionComponent(Allocator& allo
     PrimaryTick().phase = TickPhase::PrePhysics;
 }
 
+Result<void> WorldWidgetInteractionComponent::OnRegister() noexcept {
+    // 역직렬화한 번호를 쓴다.
+    pointer_ = WorldWidgetPointer(PointerSource::Mouse, pointerIndex_);
+    return SceneComponent::OnRegister();
+}
+
 void WorldWidgetInteractionComponent::SetSource(WidgetInteractionSource source) noexcept {
     source_ = source;
 }
@@ -75,6 +81,7 @@ void WorldWidgetInteractionComponent::SetVirtualUser(uint32 userIndex,
     ReleaseInput();
     virtualUserIndex_ = userIndex;
     pointerIndex_ = pointerIndex;
+    pointer_ = WorldWidgetPointer(PointerSource::Mouse, pointerIndex_);
 }
 
 uint32 WorldWidgetInteractionComponent::VirtualUser() const noexcept {
@@ -98,11 +105,11 @@ void WorldWidgetInteractionComponent::SetCustomHitResult(const HitResult& hit) n
 }
 
 ObjectHandle WorldWidgetInteractionComponent::HoveredWidget() const noexcept {
-    return hovered_;
+    return pointer_.Hovered();
 }
 
 ObjectHandle WorldWidgetInteractionComponent::FocusedWidget() const noexcept {
-    return focused_;
+    return focus_.Component();
 }
 
 bool WorldWidgetInteractionComponent::IsOverInteractable() const noexcept {
@@ -340,24 +347,13 @@ Result<ObjectHandle> WorldWidgetInteractionComponent::Trace() noexcept {
 }
 
 void WorldWidgetInteractionComponent::SetHovered(ObjectHandle component) noexcept {
-    if (hovered_ == component) {
-        return;
-    }
-
     World& world = GetWorld();
-    const ObjectHandle previous = hovered_;
-    hovered_ = component;
-    if (auto old =
-            world.Objects().ResolveForWrite<WorldWidgetComponent>(world.Access(), previous)) {
-        auto& widget = *old.Value().Get().Value();
-        widget.WindowApplication().ClearHover(VirtualUser());
-        widget.WindowApplication().ForgetPointer(VirtualUser());
-        widget.RequestRedraw();
+    const ObjectHandle previous = pointer_.Hovered();
+    if (pointer_.SetHovered(world, VirtualUser(), component)) {
+        hoveredWidgetChanged.Broadcast({world.Objects(), world.Access(), Handle()},
+                                       WeakObjectRef<WorldWidgetComponent>(component),
+                                       WeakObjectRef<WorldWidgetComponent>(previous));
     }
-
-    hoveredWidgetChanged.Broadcast({world.Objects(), world.Access(), Handle()},
-                                   WeakObjectRef<WorldWidgetComponent>(component),
-                                   WeakObjectRef<WorldWidgetComponent>(previous));
 }
 
 void WorldWidgetInteractionComponent::ReadHoverState() noexcept {
@@ -365,7 +361,8 @@ void WorldWidgetInteractionComponent::ReadHoverState() noexcept {
     overFocusable_ = false;
     overHitTestVisible_ = false;
     World& world = GetWorld();
-    auto hovered = world.Objects().ResolveForWrite<WorldWidgetComponent>(world.Access(), hovered_);
+    auto hovered =
+        world.Objects().ResolveForWrite<WorldWidgetComponent>(world.Access(), pointer_.Hovered());
     if (!hovered) {
         return;
     }
@@ -379,43 +376,6 @@ void WorldWidgetInteractionComponent::ReadHoverState() noexcept {
             overFocusable_ = overFocusable_ || element->SupportsKeyboardFocus();
         }
     }
-}
-
-ObjectHandle WorldWidgetInteractionComponent::PointerTarget() noexcept {
-    if (pressed_.IsNull()) {
-        return hovered_;
-    }
-
-    World& world = GetWorld();
-    auto pressed = world.Objects().ResolveForWrite<WorldWidgetComponent>(world.Access(), pressed_);
-    if (!pressed || !pressed.Value().Get().Value()->WindowApplication().HasPointerCapture(
-                        PointerSource::Mouse, VirtualUser(), pointerIndex_)) {
-        pressed_ = {};
-        return hovered_;
-    }
-
-    return pressed_;
-}
-
-Result<bool> WorldWidgetInteractionComponent::RoutePointer(ObjectHandle target,
-                                                           PointerEventType type,
-                                                           input::MouseButton button,
-                                                           float wheel) noexcept {
-    if (target.IsNull()) {
-        return Result<bool>::Success(false);
-    }
-
-    World& world = GetWorld();
-    auto component = world.Objects().ResolveForWrite<WorldWidgetComponent>(world.Access(), target);
-    if (!component) {
-        return Result<bool>::Failure(component.Error());
-    }
-
-    auto& widget = *component.Value().Get().Value();
-    widget.RequestRedraw();
-    return widget.RoutePointerRay(
-        rayOrigin_, rayDirection_,
-        {type, {}, pointerIndex_, VirtualUser(), PointerSource::Mouse, button, wheel});
 }
 
 Result<void> WorldWidgetInteractionComponent::UpdatePointer() noexcept {
@@ -446,17 +406,19 @@ Result<void> WorldWidgetInteractionComponent::UpdatePointer() noexcept {
     if (showDebug_ &&
         (source_ == WidgetInteractionSource::World || source_ == WidgetInteractionSource::Custom)) {
         DrawDebugLine(GetWorld(), rayOrigin_,
-                      hovered_.IsNull() ? rayOrigin_ + rayDirection_ * interactionDistance_
-                                        : lastHit_.impactPoint,
+                      pointer_.Hovered().IsNull()
+                          ? rayOrigin_ + rayDirection_ * interactionDistance_
+                          : lastHit_.impactPoint,
                       InteractionDebugColor);
     }
 
-    if (showDebug_ && !hovered_.IsNull()) {
+    if (showDebug_ && !pointer_.Hovered().IsNull()) {
         DrawDebugSphere(GetWorld(), lastHit_.impactPoint, InteractionDebugRadius,
                         InteractionDebugSegments, InteractionDebugColor);
     }
 
-    auto moved = RoutePointer(PointerTarget(), PointerEventType::Move, input::MouseButton::Left, 0);
+    pointer_.SetRay(rayOrigin_, rayDirection_);
+    auto moved = pointer_.Route(GetWorld(), VirtualUser(), {PointerEventType::Move, {}});
     ReadHoverState();
     // 위젯이 아직 준비되지 않은 것(NotReady)은 다음 Tick에 다시 본다.
     return moved || moved.Error() == ErrorCode::NotReady ? Result<void>::Success()
@@ -479,31 +441,13 @@ Result<bool> WorldWidgetInteractionComponent::PressPointerKey(input::MouseButton
     ObjectAccessScope scope(GetWorld().Access());
     pressedButtons_ |= ButtonBit(button);
     // 아직 가리킨 것이 없으면(터치처럼 누르면서 닿음) 지금 찾는다.
-    if (hovered_.IsNull()) {
+    if (pointer_.Hovered().IsNull()) {
         if (auto updated = UpdatePointer(); !updated) {
             return Result<bool>::Failure(updated.Error());
         }
     }
 
-    const ObjectHandle target = PointerTarget();
-    auto routed = RoutePointer(target, PointerEventType::Down, button, 0);
-    if (!routed || target.IsNull()) {
-        return routed;
-    }
-
-    World& world = GetWorld();
-    auto component = world.Objects().ResolveForWrite<WorldWidgetComponent>(world.Access(), target);
-    if (component) {
-        auto& app = component.Value().Get().Value()->WindowApplication();
-        if (app.HasPointerCapture(PointerSource::Mouse, VirtualUser(), pointerIndex_)) {
-            pressed_ = target;
-        }
-
-        // 초점을 받는 것이 없는 자리를 누르면 이 포인터의 focus는 없어진다.
-        MoveFocusTo(app.GetFocus(VirtualUser()) ? target : ObjectHandle{});
-    }
-
-    return routed;
+    return pointer_.Press(GetWorld(), VirtualUser(), focus_, button);
 }
 
 Result<bool>
@@ -518,10 +462,7 @@ WorldWidgetInteractionComponent::ReleasePointerKey(input::MouseButton button) no
 
     ObjectAccessScope scope(GetWorld().Access());
     pressedButtons_ &= static_cast<uint8>(~ButtonBit(button));
-    auto routed = RoutePointer(PointerTarget(), PointerEventType::Up, button, 0);
-    // 놓음으로 capture가 풀렸으면 잊는다.
-    (void)PointerTarget();
-    return routed;
+    return pointer_.Release(GetWorld(), VirtualUser(), button);
 }
 
 Result<bool> WorldWidgetInteractionComponent::ScrollWheel(float delta) noexcept {
@@ -534,27 +475,19 @@ Result<bool> WorldWidgetInteractionComponent::ScrollWheel(float delta) noexcept 
     }
 
     ObjectAccessScope scope(GetWorld().Access());
-    return RoutePointer(PointerTarget(), PointerEventType::Wheel, input::MouseButton::Left, delta);
+    PointerEvent event{PointerEventType::Wheel, {}};
+    event.wheel = delta;
+    return pointer_.Route(GetWorld(), VirtualUser(), event);
 }
 
 Result<bool>
 WorldWidgetInteractionComponent::RouteKeyEvent(const input::InputEvent& event) noexcept {
-    if (!HasWorld() || focused_.IsNull()) {
+    if (!HasWorld()) {
         return Result<bool>::Success(false);
     }
 
-    World& world = GetWorld();
-    ObjectAccessScope scope(world.Access());
-    auto component =
-        world.Objects().ResolveForWrite<WorldWidgetComponent>(world.Access(), focused_);
-    if (!component) {
-        focused_ = {};
-        return Result<bool>::Success(false);
-    }
-
-    auto& widget = *component.Value().Get().Value();
-    widget.RequestRedraw();
-    return widget.RouteVirtualKey(VirtualUser(), event);
+    ObjectAccessScope scope(GetWorld().Access());
+    return focus_.RouteKey(GetWorld(), VirtualUser(), event);
 }
 
 Result<bool> WorldWidgetInteractionComponent::PressKey(input::Key key, bool repeat) noexcept {
@@ -594,22 +527,6 @@ Result<bool> WorldWidgetInteractionComponent::SendText(StringView text) noexcept
     return Result<bool>::Success(handled);
 }
 
-void WorldWidgetInteractionComponent::MoveFocusTo(ObjectHandle component) noexcept {
-    if (focused_ == component) {
-        return;
-    }
-
-    World& world = GetWorld();
-    if (auto old =
-            world.Objects().ResolveForWrite<WorldWidgetComponent>(world.Access(), focused_)) {
-        auto& widget = *old.Value().Get().Value();
-        (void)widget.WindowApplication().SetFocus(VirtualUser(), SharedPtr<Element>{});
-        widget.RequestRedraw();
-    }
-
-    focused_ = component;
-}
-
 Result<void> WorldWidgetInteractionComponent::SetFocus(ObjectHandle component,
                                                        ObjectHandle widget) noexcept {
     if (!HasWorld()) {
@@ -619,7 +536,7 @@ Result<void> WorldWidgetInteractionComponent::SetFocus(ObjectHandle component,
     World& world = GetWorld();
     ObjectAccessScope scope(world.Access());
     if (widget.IsNull()) {
-        MoveFocusTo({});
+        focus_.MoveTo(world, VirtualUser(), {});
         return Result<void>::Success();
     }
 
@@ -645,7 +562,7 @@ Result<void> WorldWidgetInteractionComponent::SetFocus(ObjectHandle component,
     auto focused =
         target.Value().Get().Value()->WindowApplication().SetFocus(VirtualUser(), element);
     if (focused) {
-        MoveFocusTo(component);
+        focus_.MoveTo(world, VirtualUser(), component);
     }
 
     return focused;
@@ -657,14 +574,16 @@ void WorldWidgetInteractionComponent::ReleaseInput() noexcept {
     }
 
     ObjectAccessScope scope(GetWorld().Access());
-    if (const ObjectHandle target = PointerTarget(); !pressed_.IsNull()) {
-        (void)RoutePointer(target, PointerEventType::Cancel, input::MouseButton::Left, 0);
+    focus_.MoveTo(GetWorld(), VirtualUser(), {});
+    const ObjectHandle previous = pointer_.Hovered();
+    pointer_.Reset(GetWorld(), VirtualUser());
+    pressedButtons_ = 0;
+    if (!previous.IsNull()) {
+        hoveredWidgetChanged.Broadcast({GetWorld().Objects(), GetWorld().Access(), Handle()},
+                                       WeakObjectRef<WorldWidgetComponent>{},
+                                       WeakObjectRef<WorldWidgetComponent>(previous));
     }
 
-    pressed_ = {};
-    pressedButtons_ = 0;
-    MoveFocusTo({});
-    SetHovered({});
     ReadHoverState();
 }
 

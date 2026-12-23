@@ -257,6 +257,8 @@ TEST(UiWorld_ScreenWidgetsGoToTheirPlayerLayer) {
     GameViewportUi viewport(bench.allocator, host);
     REQUIRE(viewport.Create());
     REQUIRE(viewport.Resize(200, 160, 2));
+    CHECK(bench.widgets->PlaceScreenWidgets().Error() == ErrorCode::NotReady);
+    REQUIRE(bench.widgets->AttachViewport(viewport));
     const ObjectHandle first = bench.AddWidget(), second = bench.AddWidget(),
                        far = bench.AddWidget();
     REQUIRE(!first.IsNull() && !second.IsNull() && !far.IsNull());
@@ -272,12 +274,12 @@ TEST(UiWorld_ScreenWidgetsGoToTheirPlayerLayer) {
     REQUIRE(bench.Step(0.1));
 
     // 플레이어가 없으면 놓을 곳이 없다(오류가 아니다).
-    auto none = bench.widgets->PlaceScreenWidgets(viewport);
+    auto none = bench.widgets->PlaceScreenWidgets();
     REQUIRE(none);
     CHECK(none.Value() == 0);
     // layer의 열쇠로만 쓰는 handle이다.
     REQUIRE(viewport.AddPlayerLayer(first) && viewport.AddPlayerLayer(second));
-    auto one = bench.widgets->PlaceScreenWidgets(viewport);
+    auto one = bench.widgets->PlaceScreenWidgets();
     REQUIRE(one);
     CHECK(one.Value() == 2);
 
@@ -286,7 +288,7 @@ TEST(UiWorld_ScreenWidgetsGoToTheirPlayerLayer) {
     right.rectMin = {100, 0};
     right.rectSize = {101, 160};
     REQUIRE(bench.widgets->SetPlayerView(1, right));
-    auto both = bench.widgets->PlaceScreenWidgets(viewport);
+    auto both = bench.widgets->PlaceScreenWidgets();
     REQUIRE(both);
     CHECK(both.Value() == 3);
     auto firstLayer = viewport.EnsureWorldWidgetLayer(0);
@@ -310,16 +312,16 @@ TEST(UiWorld_ScreenWidgetsGoToTheirPlayerLayer) {
     }
 
     REQUIRE(bench.widgets->SetPlayerView(1, behind));
-    REQUIRE(bench.widgets->PlaceScreenWidgets(viewport));
+    REQUIRE(bench.widgets->PlaceScreenWidgets());
     CHECK(secondLayer.Value()->ChildCount() == 0);
     REQUIRE(bench.widgets->SetPlayerView(1, right));
-    REQUIRE(bench.widgets->PlaceScreenWidgets(viewport));
+    REQUIRE(bench.widgets->PlaceScreenWidgets());
     CHECK(secondLayer.Value()->ChildCount() == 1);
 
     // 플레이어 layer를 지우면 월드 위젯 canvas도 사라지고, 시점을 지우면 위젯이 빠진다.
     REQUIRE(viewport.RemovePlayerLayer(second));
     bench.widgets->ClearPlayerView(0);
-    auto cleared = bench.widgets->PlaceScreenWidgets(viewport);
+    auto cleared = bench.widgets->PlaceScreenWidgets();
     REQUIRE(cleared);
     CHECK(cleared.Value() == 0);
     CHECK(firstLayer.Value()->ChildCount() == 0);

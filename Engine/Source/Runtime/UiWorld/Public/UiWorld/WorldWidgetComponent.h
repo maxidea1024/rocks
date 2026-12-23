@@ -63,6 +63,14 @@ public:
     bool IsScreenSpace() const noexcept;
     uint32 PlayerId() const noexcept;
 
+    // 켜면 게임 화면의 마우스·터치·키보드를 직접 받는다(UE ReceiveHardwareInput — 53.11.6절).
+    // 앞면만 받고, 화면 UI와 장면 물체에 가리면 받지 않는다.
+    void SetReceiveHardwareInput(bool enabled) noexcept;
+    bool ReceivesHardwareInput() const noexcept;
+    // 끄면 눌러도 키보드 focus를 받지 않는다(UE bWindowFocusable).
+    void SetWindowFocusable(bool focusable) noexcept;
+    bool IsWindowFocusable() const noexcept;
+
     // 월드 공간 위젯을 다시 그리는 규칙이다(UE RedrawTime·bManuallyRedraw·TickWhenOffscreen·
     // TimingPolicy). 간격은 ms이고 0이면 매 프레임이다.
     void SetRedrawInterval(uint32 milliseconds) noexcept;
@@ -177,6 +185,13 @@ private:
                    EnableIf = "space == WidgetSpace::World",
                    Help = "Clock that drives the redraw interval and widget animations.")
     WidgetTimingPolicy timingPolicy_ = WidgetTimingPolicy::RealTime;
+    ROCKS_PROPERTY(ReadOnly, Name = "receiveHardwareInput", Edit, Category = "Interaction",
+                   EnableIf = "space == WidgetSpace::World",
+                   Help = "Let players use the widget directly with the mouse, touch and keyboard.")
+    bool receiveHardwareInput_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "windowFocusable", Edit, Category = "Interaction",
+                   Help = "Let the widget take keyboard focus when it is pressed.")
+    bool windowFocusable_ = true;
     ROCKS_NATIVE() Vec2 currentDrawSize_ {};
     ROCKS_NATIVE() bool started_ = false;
     ROCKS_NATIVE() bool redrawRequested_ = true;
