@@ -17,6 +17,8 @@ public:
     Result<void> Build() noexcept;
 
 private:
+    static constexpr uint32 NoRegion = ~uint32{0};
+
     // layerIndices_ 안의 구간이다.
     struct LayerRange {
         usize first = 0;
@@ -28,7 +30,7 @@ private:
         LayerRange layers;
     };
 
-    // 참조로 이어진 행의 묶음이다.
+    // 참조로 이어진 행의 묶음이거나 공간 자료 하나다.
     struct Cluster {
         // 첫 행의 자리다.
         uint32 first = 0;
@@ -42,6 +44,8 @@ private:
         StreamingCellPlacement placement;
         // 놓인 셀 번호다. PersistentCell이면 주 본문이다.
         uint32 cell = 0;
+        // 공간 자료의 입력 번호다. NoRegion이면 행의 묶음이다.
+        uint32 region = NoRegion;
     };
 
     Result<void> CheckInput() noexcept;
@@ -53,6 +57,7 @@ private:
     Result<void> JoinReferences() noexcept;
     Result<void> BuildClusters() noexcept;
     Result<void> SettleCluster(Cluster& cluster) noexcept;
+    Result<void> AddRegions() noexcept;
     Result<void> BuildCells() noexcept;
     Result<void> StartCell(const Cluster& cluster) noexcept;
     Result<void> NameCell(StreamingCellPlan& cell) noexcept;
@@ -65,6 +70,7 @@ private:
     const StreamingActorDescriptor& Row(uint32 order) const noexcept;
     Result<void> AddIssue(StreamingPartitionIssueKind kind, uint32 order, AssetId layer) noexcept;
     Result<void> Reject(StreamingPartitionIssueKind kind, uint32 order) noexcept;
+    Result<void> RejectRegion(StreamingPartitionIssueKind kind, uint32 region) noexcept;
 
     const StreamingPartitionInput& input_;
     StreamingPartition& out_;

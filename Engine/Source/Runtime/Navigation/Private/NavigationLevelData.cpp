@@ -389,6 +389,16 @@ NavigationWorldSubsystem::AttachLevel(ObjectHandle level, Span<const uint8> data
         return LevelAttach::Unusable;
     }
 
+    // 셀에 나눈 데이터를 붙이는 일은 NV9b다(Docs/Design/Navigation 8.6절). 그 전에는 쿠킹도 만들지
+    // 않는다.
+    if (opened.Value().Kind() != NavLevelDataKind::Whole) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navigation data of level {Level} is split into streaming cells, which this "
+                     "engine version cannot attach; the level has no navigation data",
+                     asset);
+        return LevelAttach::Unusable;
+    }
+
     // 모든 agent의 상자가 0이면 걷는 영역 없음 표지다(5.4절 — 경계 volume 없는 레벨).
     const Span<const NavLevelAgent> agentData = opened.Value().Agents();
     bool noArea = !agentData.IsEmpty();

@@ -3,6 +3,7 @@
 
 #include "NavBoundsTiles.h"
 #include "NavBuildLimits.h"
+#include "NavLevelDataFormat.h"
 #include "NavMeshState.h"
 #include "NavTileCanonical.h"
 #include "NavigationLog.h"
@@ -67,49 +68,6 @@ constexpr uint32 DetourLayoutKey() noexcept {
 }
 
 constexpr uint32 NavDetourLayoutKey = DetourLayoutKey();
-
-// 결정적 byte 쓰기(little endian).
-class ByteWriter {
-public:
-    explicit ByteWriter(Array<uint8>& out) noexcept : out_(out) {
-    }
-
-    bool Bytes(const void* data, usize size) noexcept {
-        return out_.TryAppend(Span<const uint8>(static_cast<const uint8*>(data), size)).IsOk();
-    }
-
-    bool U32(uint32 value) noexcept {
-        uint8 bytes[4];
-        for (int i = 0; i < 4; ++i) {
-            bytes[i] = static_cast<uint8>(value >> (8 * i));
-        }
-
-        return Bytes(bytes, sizeof(bytes));
-    }
-
-    bool I32(int32 value) noexcept {
-        return U32(static_cast<uint32>(value));
-    }
-
-    bool U64(uint64 value) noexcept {
-        return U32(static_cast<uint32>(value)) && U32(static_cast<uint32>(value >> 32));
-    }
-
-    bool F32(float value) noexcept {
-        uint32 bits = 0;
-        memcpy(&bits, &value, sizeof(bits));
-        return U32(bits);
-    }
-
-    bool F64(double value) noexcept {
-        uint64 bits = 0;
-        memcpy(&bits, &value, sizeof(bits));
-        return U64(bits);
-    }
-
-private:
-    Array<uint8>& out_;
-};
 
 // 결정적 byte 읽기(little endian, 끝을 넘으면 거짓).
 class ByteReader {
@@ -497,6 +455,24 @@ ErrorCode ReadAgent(ByteReader& reader, NavLevelAgent& agent) noexcept {
         (void)agent.boxes.TryPushBack(box);
     }
 
+    uint32 streamedCount = 0;
+    if (!reader.U32(streamedCount) || streamedCount > navigation::NavMaxTiles) {
+        return ErrorCode::CorruptData;
+    }
+
+    // 손상된 수로 크게 잡지 않게 읽은 만큼만 늘린다.
+    for (uint32 i = 0; i < streamedCount; ++i) {
+        NavTileCoord coord;
+        if (!reader.I32(coord.x) || !reader.I32(coord.y) ||
+            (i > 0 && !navigation::TileCoordBefore(agent.streamed[i - 1], coord))) {
+            return ErrorCode::CorruptData;
+        }
+
+        if (!agent.streamed.TryPushBack(coord)) {
+            return ErrorCode::OutOfMemory;
+        }
+    }
+
     uint32 tileCount = 0;
     if (!reader.U32(tileCount) || tileCount > navigation::NavMaxTiles) {
         return ErrorCode::CorruptData;
@@ -525,8 +501,33 @@ ErrorCode ReadAgent(ByteReader& reader, NavLevelAgent& agent) noexcept {
     return ErrorCode::None;
 }
 
+bool ValidKind(uint32 kind) noexcept {
+    return kind <= static_cast<uint32>(NavLevelDataKind::Cell);
+}
+
+// 종류에 맞는 내용인지다(8.3절).
+bool MatchesKind(NavLevelDataKind kind, Span<const NavLevelAgent> agents) noexcept {
+    if (kind != NavLevelDataKind::Whole && agents.IsEmpty()) {
+        return false;
+    }
+
+    for (const NavLevelAgent& agent : agents) {
+        const bool matches =
+            kind == NavLevelDataKind::Main
+                ? agent.tiles.IsEmpty()
+                : agent.streamed.IsEmpty() && (kind == NavLevelDataKind::Whole ||
+                                               (agent.boxes.IsEmpty() && !agent.tiles.IsEmpty()));
+        if (!matches) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // navmesh tile 하나를 정규형(link 영역·firstLink 0)으로 쓴다.
-bool WriteTile(ByteWriter& writer, const dtMeshTile& tile, Array<float>& verts) noexcept {
+bool WriteTile(navigation::NavByteWriter& writer, const dtMeshTile& tile,
+               Array<float>& verts) noexcept {
     const dtMeshHeader& header = *tile.header;
     const TileLayout layout = LayoutOf(header);
     if (layout.total != static_cast<uint64>(tile.dataSize) || layout.total > NavMaxTileBytes) {
@@ -577,6 +578,41 @@ bool WriteTile(ByteWriter& writer, const dtMeshTile& tile, Array<float>& verts) 
 
 } // namespace
 
+namespace navigation {
+
+bool WriteLevelDataHeader(NavByteWriter& writer, NavLevelDataKind kind,
+                          uint32 agentCount) noexcept {
+    return writer.Bytes(LevelDataMagic, sizeof(LevelDataMagic)) &&
+           writer.U32(NavLevelDataVersion) && writer.U32(static_cast<uint32>(DT_NAVMESH_VERSION)) &&
+           writer.U32(NavDetourLayoutKey) && writer.U32(static_cast<uint32>(kind)) &&
+           writer.U32(agentCount);
+}
+
+bool WriteLevelDataAgent(NavByteWriter& writer, const NavLevelAgentHead& head,
+                         uint32 tileCount) noexcept {
+    bool written = writer.U32(static_cast<uint32>(head.name.ByteCount())) &&
+                   writer.Bytes(head.name.Data(), head.name.ByteCount()) &&
+                   writer.Bytes(head.fingerprint.bytes, ContentHash::Bytes) &&
+                   writer.F64(head.origin.x) && writer.F64(head.origin.y) &&
+                   writer.F64(head.origin.z) && writer.F32(head.tileWidth) &&
+                   writer.F32(head.minHeight) && writer.F32(head.maxHeight) &&
+                   writer.U32(static_cast<uint32>(head.boxes.Size()));
+    for (usize i = 0; written && i < head.boxes.Size(); ++i) {
+        const Box<double>& box = head.boxes[i];
+        written = writer.F64(box.min.x) && writer.F64(box.min.y) && writer.F64(box.min.z) &&
+                  writer.F64(box.max.x) && writer.F64(box.max.y) && writer.F64(box.max.z);
+    }
+
+    written = written && writer.U32(static_cast<uint32>(head.streamed.Size()));
+    for (usize i = 0; written && i < head.streamed.Size(); ++i) {
+        written = writer.I32(head.streamed[i].x) && writer.I32(head.streamed[i].y);
+    }
+
+    return written && writer.U32(tileCount);
+}
+
+} // namespace navigation
+
 NavLevelData::NavLevelData() noexcept : agents_(NavigationAllocator()) {
 }
 
@@ -602,11 +638,14 @@ Result<NavLevelData> NavLevelData::Open(Span<const uint8> bytes) noexcept {
         return Result<NavLevelData>::Failure(ErrorCode::Unsupported);
     }
 
-    if (!reader.U32(agentCount) || agentCount > NavMaxSupportedAgents) {
+    uint32 kind = 0;
+    if (!reader.U32(kind) || !ValidKind(kind) || !reader.U32(agentCount) ||
+        agentCount > NavMaxSupportedAgents) {
         return Corrupt();
     }
 
     NavLevelData data;
+    data.kind_ = static_cast<NavLevelDataKind>(kind);
     if (!data.agents_.TryReserve(agentCount)) {
         return Result<NavLevelData>::Failure(ErrorCode::OutOfMemory);
     }
@@ -625,7 +664,7 @@ Result<NavLevelData> NavLevelData::Open(Span<const uint8> bytes) noexcept {
         }
     }
 
-    if (!reader.AtEnd()) {
+    if (!reader.AtEnd() || !MatchesKind(data.kind_, data.agents_.View())) {
         return Corrupt();
     }
 
@@ -723,21 +762,17 @@ Result<void> NavLevelDataWriter::AddAgent(const NavMesh& navMesh, StringView age
 
     (void)coords.TryResize(unique);
     const usize before = body_.Size();
-    ByteWriter writer(body_);
-    bool written = writer.U32(static_cast<uint32>(agentName.ByteCount())) &&
-                   writer.Bytes(agentName.Data(), agentName.ByteCount()) &&
-                   writer.Bytes(fingerprint.Value().bytes, ContentHash::Bytes) &&
-                   writer.F64(state->origin.x) && writer.F64(state->origin.y) &&
-                   writer.F64(state->origin.z) && writer.F32(state->plan.tileWidth) &&
-                   writer.F32(state->plan.minHeight) && writer.F32(state->plan.maxHeight) &&
-                   writer.U32(static_cast<uint32>(sorted.Size()));
-    for (usize i = 0; written && i < sorted.Size(); ++i) {
-        const Box<double>& box = sorted[i];
-        written = writer.F64(box.min.x) && writer.F64(box.min.y) && writer.F64(box.min.z) &&
-                  writer.F64(box.max.x) && writer.F64(box.max.y) && writer.F64(box.max.z);
-    }
-
-    written = written && writer.U32(static_cast<uint32>(coords.Size()));
+    navigation::NavByteWriter writer(body_);
+    navigation::NavLevelAgentHead head;
+    head.name = agentName;
+    head.fingerprint = fingerprint.Value();
+    head.origin = state->origin;
+    head.tileWidth = state->plan.tileWidth;
+    head.minHeight = state->plan.minHeight;
+    head.maxHeight = state->plan.maxHeight;
+    head.boxes = sorted.View();
+    bool written =
+        navigation::WriteLevelDataAgent(writer, head, static_cast<uint32>(coords.Size()));
     Array<float> verts(NavigationAllocator());
     for (usize i = 0; written && i < coords.Size(); ++i) {
         written = WriteTile(writer, *state->mesh->getTileAt(coords[i].x, coords[i].y, 0), verts);
@@ -755,10 +790,9 @@ Result<void> NavLevelDataWriter::AddAgent(const NavMesh& navMesh, StringView age
 
 Result<Array<uint8>> NavLevelDataWriter::Finish() noexcept {
     Array<uint8> out(NavigationAllocator());
-    ByteWriter writer(out);
-    if (!writer.Bytes(LevelDataMagic, sizeof(LevelDataMagic)) || !writer.U32(NavLevelDataVersion) ||
-        !writer.U32(static_cast<uint32>(DT_NAVMESH_VERSION)) || !writer.U32(NavDetourLayoutKey) ||
-        !writer.U32(agentCount_) || !writer.Bytes(body_.Data(), body_.Size())) {
+    navigation::NavByteWriter writer(out);
+    if (!navigation::WriteLevelDataHeader(writer, NavLevelDataKind::Whole, agentCount_) ||
+        !writer.Bytes(body_.Data(), body_.Size())) {
         return Result<Array<uint8>>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -780,7 +814,7 @@ Result<ContentHash> NavBuildFingerprint(const NavAgentSettings& agent,
     // 지문 입력은 고정 길이 값과 길이 붙은 이름 글자다(같은 설정이면 같은 byte). 빌드 고정 값도
     // 넣는다(바뀌면 NavTileBuildVersion을 올리지 않아도 무효가 된다).
     Array<uint8> input(NavigationAllocator());
-    ByteWriter writer(input);
+    navigation::NavByteWriter writer(input);
     bool written = writer.U32(NavTileBuildVersion) &&
                    writer.U32(static_cast<uint32>(navigation::NavMaxVertsPerPoly)) &&
                    writer.F32(navigation::NavDetailSampleDistance) &&

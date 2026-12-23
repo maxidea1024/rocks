@@ -528,6 +528,18 @@ private:
 
     // 경고는 알리고 넘어가고 오류는 쿠킹을 멈춘다.
     Result<void> NoteIssue(const StreamingPartitionIssue& issue) noexcept {
+        // 공간 자료의 issue에는 행이 없다.
+        if (issue.kind == StreamingPartitionIssueKind::InvalidRegion ||
+            issue.kind == StreamingPartitionIssueKind::RegionOutOfRange) {
+            Log::Error(
+                LogLevelStreamingSplit,
+                "Level {Level} spatial data region {Region} has invalid bounds or is too far "
+                "away for the streaming grid",
+                state_.level.value, issue.region);
+            return Report(AssetDiagnosticCode::StreamingCellTooLarge, ErrorCode::InvalidArgument,
+                          AssetId{});
+        }
+
         const StreamingActorDescriptor& row = state_.descriptors[issue.row];
         const Guid& level = state_.level.value;
         switch (issue.kind) {
@@ -554,6 +566,8 @@ private:
         case StreamingPartitionIssueKind::DuplicateRow:
             return Stale(row.entity, "an entity has two rows");
         case StreamingPartitionIssueKind::ClusterOutOfRange:
+        case StreamingPartitionIssueKind::InvalidRegion:
+        case StreamingPartitionIssueKind::RegionOutOfRange:
             break;
         }
 
