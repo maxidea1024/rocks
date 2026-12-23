@@ -26,8 +26,9 @@ public:
     BakeContextTable(const BakeContextTable&) = delete;
     BakeContextTable& operator=(const BakeContextTable&) = delete;
 
-    // use의 규칙을 채운다. 오류: 할당 실패.
-    Result<void> Build(BakeMaterialUse use) noexcept;
+    // use의 규칙을 채운다. isStaticSky는 Sky 용도만 읽는다: Static sky light인가다(시간 0이 정확한
+    // 값이다 — SkyContextRule). 오류: 할당 실패.
+    Result<void> Build(BakeMaterialUse use, bool isStaticSky = false) noexcept;
 
     // Build에 준 용도다.
     BakeMaterialUse Use() const noexcept {

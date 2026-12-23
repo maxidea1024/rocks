@@ -1,5 +1,7 @@
 #include "InspectorPanel.h"
 
+#include "ComponentTree/ComponentCatalog.h"
+#include "ComponentTree/ComponentTreeRow.h"
 #include "ComponentTree/ComponentTreeView.h"
 #include "InspectorLog.h"
 #include "InspectorNameArea.h"
@@ -15,6 +17,8 @@
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <Inspector/InspectorView.h>
+#include <ToolElements/Controls/ActionButton.h>
+#include <ToolElements/Controls/InlineEditableText.h>
 #include <ToolElements/Inputs/TransformRowValue.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiFramework/Lists/TreeView.h>
@@ -32,8 +36,9 @@
 // 값·Transaction 제목("Edit Enabled")이 맞고, 캡처(Inspector.ppm)한 프레임의 Scale 행 이름 뒤에
 // 배율 잠금이 있고, Undo로 돌아가 값 칸이 다시 읽는지, 잠그면 다른 선택(label 붙은 Actor)에도 첫
 // Actor를 보이고 풀면 지금 선택을 따르는지, 컴포넌트 트리에서 고르면 선택·속성·이름 줄이
-// 맞는지(47장 — InspectorComponents.ppm), 점 광원을 고르면 컴포넌트 행이 함께 보이는지
-// (InspectorActorFields.ppm), 선택을 비우면 대상 없음 안내인지 확인하고 레벨을 닫는다
+// 맞는지(47장 — InspectorComponents.ppm), 더하기 목록이 열리고(InspectorAddComponent.ppm)
+// 도형을 더하면 이름 편집이 열리는지(InspectorRenameComponent.ppm), 점 광원을 고르면 컴포넌트 행이
+// 함께 보이는지 (InspectorActorFields.ppm), 선택을 비우면 대상 없음 안내인지 확인하고 레벨을 닫는다
 // (셸 self-test는 레벨 없는 상태를 다시 본다).
 namespace rocks::editor {
 
@@ -54,6 +59,12 @@ constexpr StringView ScaleRow = TransformRows[2];
 constexpr StringView InspectorCaptureFileName = "Inspector.ppm";
 constexpr StringView InspectorTreeCaptureFileName = "InspectorComponents.ppm";
 constexpr StringView InspectorFieldsCaptureFileName = "InspectorActorFields.ppm";
+constexpr StringView InspectorAddCaptureFileName = "InspectorAddComponent.ppm";
+constexpr StringView InspectorRenameCaptureFileName = "InspectorRenameComponent.ppm";
+// 더하기 흐름이 놓을 기본 도형이다.
+constexpr StringView AddedShapePath = "/Engine/BasicShapes/Cube";
+// 이름 편집이 열리기를 기다리는 프레임 수다(트리가 기다리는 상한과 같다).
+constexpr uint32 RenameOpenFrames = 8;
 // 점 광원 Actor를 골랐을 때의 컴포넌트 행과 Actor 자신의 행이다(47.5절 CT2 — 같은 범주).
 constexpr StringView LightComponentRow = "PointLight/Rendering/pointLightComponent/visible";
 constexpr StringView LightActorRow = "PointLight/Rendering/hidden";
@@ -249,6 +260,7 @@ bool InspectorPanel::CheckLevelFlow(const PanelSelfCheckContext& context) noexce
         }
 
         passed = CheckComponentTree(context, actor) && passed;
+        passed = CheckComponentEdit(context, actor) && passed;
         passed = CheckComponentFields(context) && passed;
         // 다음 흐름은 첫 Actor에서 시작한다.
         const ObjectHandle first[] = {actor};
@@ -320,6 +332,95 @@ bool InspectorPanel::CheckComponentTree(const PanelSelfCheckContext& context,
     view_->FlushPending();
     expect(selection.Count() == 1 && selection.Contains(actor),
            "the actor row clears the component selection");
+    return passed;
+}
+
+bool InspectorPanel::CheckComponentEdit(const PanelSelfCheckContext& context,
+                                        ObjectHandle actor) noexcept {
+    bool passed = true;
+    const auto expect = [&passed](bool condition, StringView check) noexcept {
+        if (!condition) {
+            Log::Error(LogInspector, "Shell self-test check failed: {Check}", check);
+            passed = false;
+        }
+
+        return condition;
+    };
+    if (!context.drawFrames.IsBound() || session_.Types() == nullptr) {
+        return passed;
+    }
+
+    // 단추 보이기는 프레임마다 정한다.
+    if (!expect(context.drawFrames.Execute() && add_->GetVisibility() == ui::Visibility::Visible,
+                "the Inspector shows the Add button for an actor")) {
+        return passed;
+    }
+
+    if (expect(add_->Open().IsOk() && context.drawFrames.Execute() && add_->IsOpen(),
+               "the component list opens") &&
+        context.capture.IsBound()) {
+        expect(context.capture.Execute(InspectorAddCaptureFileName),
+               "the component list is captured");
+    }
+
+    add_->Close();
+    expect(context.drawFrames.Execute() && !add_->IsOpen(), "the component list closes");
+
+    Array<ComponentCatalogEntry> entries(allocator_);
+    expect(ComponentCatalog::Collect(*session_.Types(), entries).IsOk(),
+           "the component list is collected");
+    const ComponentCatalogEntry* shape = nullptr;
+    for (const ComponentCatalogEntry& entry : entries) {
+        shape = entry.shapePath == AddedShapePath ? &entry : shape;
+    }
+
+    if (!expect(shape != nullptr, "the component list has the basic shapes")) {
+        return passed;
+    }
+
+    const uint32 before = components_->Model().ItemCount();
+    AddComponent(*shape);
+    const ObjectHandle added =
+        components_->Picked().Size() == 1 ? components_->Picked()[0] : ObjectHandle{};
+    if (!expect(components_->Model().ItemCount() == before + 1 && !added.IsNull(),
+                "the Inspector adds a basic shape component and selects it")) {
+        return passed;
+    }
+
+    const SelectionSet& selection = session_.Document()->Selection();
+    expect(selection.Count() == 2 && selection.Contains(actor) && selection.Contains(added),
+           "the added component is selected with its actor");
+    const auto editing = [this, added]() noexcept {
+        const uint32 item = components_->Model().FindByObject(added);
+        const ComponentTreeRow* row = item != ComponentTreeNoItem
+                                          ? components_->RowFor(components_->Model().Item(item).key)
+                                          : nullptr;
+        return row != nullptr && row->Editor() != nullptr ? row->Editor() : nullptr;
+    };
+    bool opened = false;
+    for (uint32 frame = 0; frame < RenameOpenFrames && !opened; ++frame) {
+        opened = context.drawFrames.Execute() && editing() != nullptr && editing()->IsInEditMode();
+    }
+
+    if (expect(opened, "the added component opens its name for editing")) {
+        if (context.capture.IsBound()) {
+            expect(context.capture.Execute(InspectorRenameCaptureFileName),
+                   "the component name edit is captured");
+        }
+
+        if (ui::InlineEditableText* editor = editing()) {
+            editor->CancelEditMode();
+        }
+    }
+
+    WorldDocument& document = *session_.Document();
+    expect(session_.Commands()
+                   .Undo(CommandHeader{.requestId = ++requestId_, .document = document.Id()})
+                   .status == CommandStatus::Success,
+           "the added component is undone");
+    view_->FlushPending();
+    expect(components_->Model().ItemCount() == before,
+           "the undo removes the added component from the tree");
     return passed;
 }
 

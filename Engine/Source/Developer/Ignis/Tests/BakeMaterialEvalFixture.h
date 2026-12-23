@@ -148,8 +148,7 @@ struct EvalFixture {
         batch.kind = kind;
         batch.laneCount = lanes;
         batch.resultLanes = resultLanes;
-        const bool grid = kind == bake_material::BakeMaterialBatchKind::Grid;
-        batch.barycentrics = grid && withBarycentrics ? barycentrics : nullptr;
+        batch.barycentrics = batch.Interpolates() && withBarycentrics ? barycentrics : nullptr;
         return evaluator.Evaluate(batch, inputs);
     }
 

@@ -26,7 +26,7 @@ namespace rocks {
 //   });
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Nav Link", Category = "Navigation")
 class ROCKS_NAVIGATION_API NavLinkComponent : public NavLinkSourceComponent {
     ROCKS_GENERATED_BODY()
 

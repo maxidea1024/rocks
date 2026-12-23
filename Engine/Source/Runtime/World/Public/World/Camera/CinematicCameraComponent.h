@@ -36,7 +36,7 @@ namespace rocks {
 // 리플렉션으로 잘못된 값이 들어오면 GetCameraView가 Error를 한 번 남기고 기본 카메라 view만 낸다.
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Cinematic Camera", Category = "Camera")
 class ROCKS_WORLD_API CinematicCameraComponent : public CameraComponent {
     ROCKS_GENERATED_BODY()
 

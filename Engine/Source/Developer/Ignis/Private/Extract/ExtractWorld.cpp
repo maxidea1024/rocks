@@ -329,6 +329,9 @@ Result<void> CollectDirectional(ExtractState& state, ObjectHandle component,
     record.desc.color = Vec3d(color.r, color.g, color.b);
     record.desc.atmosphereSunLightIndex = values.atmosphereSunIndex;
     record.desc.forwardShadingPriority = values.forwardShadingPriority;
+    record.groundIlluminance = record.desc.color;
+    // 렌더 장면에 있는데 굽기 대상이 아닌 것은 Movable뿐이다.
+    record.isMovable = !values.bakeable;
     // Static 광원은 실시간 그림자가 없다.
     const bool isStatic = values.bakeable && values.light.mobility == BakeLightMobility::Static;
     record.desc.castShadows = values.castsRealTimeShadow && !isStatic;

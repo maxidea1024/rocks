@@ -1035,12 +1035,20 @@ TEST(Movement_ReflectionAndSaveRoundTrip) {
     // simulationUseScopedMovement — 물리 PH12b), PathMover
     // 16(teleportType·checkIfStillInWorld, 이벤트 다섯 포함 — 26.1절·34.8절), SpringArm 17
     // (probeChannel — 34.5절).
+    // Component는 에디터 데이터 빌드에 편집 전용 componentLabel 필드가 하나 더 있다
+    // (Docs/Design/RocksStrata/47-ComponentTree.ko.md).
+    constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
-        {ObjectTypeIdOf<MovementComponent>(), ObjectTypeIdOf<Component>(), 14},
-        {ObjectTypeIdOf<RotatingMovementComponent>(), ObjectTypeIdOf<MovementComponent>(), 17},
-        {ObjectTypeIdOf<ProjectileMovementComponent>(), ObjectTypeIdOf<MovementComponent>(), 37},
-        {ObjectTypeIdOf<PathMoverComponent>(), ObjectTypeIdOf<MovementComponent>(), 30},
-        {ObjectTypeIdOf<SpringArmComponent>(), ObjectTypeIdOf<SceneComponent>(), 32},
+        {ObjectTypeIdOf<MovementComponent>(), ObjectTypeIdOf<Component>(),
+         14 + ComponentEditorFields},
+        {ObjectTypeIdOf<RotatingMovementComponent>(), ObjectTypeIdOf<MovementComponent>(),
+         17 + ComponentEditorFields},
+        {ObjectTypeIdOf<ProjectileMovementComponent>(), ObjectTypeIdOf<MovementComponent>(),
+         37 + ComponentEditorFields},
+        {ObjectTypeIdOf<PathMoverComponent>(), ObjectTypeIdOf<MovementComponent>(),
+         30 + ComponentEditorFields},
+        {ObjectTypeIdOf<SpringArmComponent>(), ObjectTypeIdOf<SceneComponent>(),
+         32 + ComponentEditorFields},
     };
     for (const Expected& entry : expected) {
         auto lease = fixture.types.Acquire(entry.id);

@@ -1,5 +1,7 @@
 #include "ExtractParallel.h"
 #include "ExtractState.h"
+#include "SkyMaterialRow.h"
+#include "SkyMaterials.h"
 #include "SkyMedium.h"
 
 #include <Core/Math/MathUtility.h>
@@ -17,7 +19,7 @@
 #include <Platform/Atomics.h>
 #include <StaticLighting/Lightmap/LightmapConstants.h>
 
-// CapturedScene 하늘 cube 계산이다(Docs/Design/Ignis 14.12.4·14.12.5·14.13절).
+// CapturedScene 하늘 cube 계산이다(Docs/Design/Ignis 14.12.4·14.12.5·14.13·14.14절).
 namespace rocks::bake_extract {
 
 namespace extract_sky_capture {
@@ -127,19 +129,41 @@ private:
     BakeSceneSettings settings_;
 };
 
+// 광선 묶음 하나의 작업 자료다. 번호는 모두 같다.
+struct RayBatch {
+    explicit RayBatch(Allocator& allocator) noexcept
+        : rays(allocator), samples(allocator), points(allocator), luminance(allocator) {
+    }
+
+    // hasMaterials가 거짓이면 sky 재질의 자료는 비워 둔다.
+    bool Resize(usize count, bool hasMaterials) noexcept {
+        const usize pointCount = hasMaterials ? count : 0;
+        return rays.TryResize(count) && samples.TryResize(count) && points.TryResize(pointCount) &&
+               luminance.TryResize(pointCount);
+    }
+
+    Array<ignis::BakeSkyRay> rays;
+    Array<ignis::BakeSkySample> samples;
+    // sky 재질의 자리와 그 발광이다.
+    Array<SkyMaterialPoint> points;
+    Array<Vec3d> luminance;
+};
+
 class SkyCapture {
 public:
     SkyCapture(ExtractState& state, BakeScene& scene) noexcept
         : state_(state), scene_(scene), record_(state.skies[0]),
-          resolution_(record_.sky.resolution), medium_(state, resolution_),
-          side_(SampleSide(resolution_)), position_(record_.position - scene.origin) {
+          resolution_(record_.sky.resolution), medium_(state, resolution_), materials_(state),
+          side_(SampleSide(resolution_)), position_(record_.position - scene.origin),
+          rowErrors_(state.allocator), failures_(state.allocator) {
     }
 
     Result<void> Run(bool hasTargets) noexcept {
         Array<LinearColor> faces(state_.allocator);
         const usize texels =
             static_cast<usize>(resolution_) * resolution_ * bake_texture::BakeCubeFaces;
-        if (!faces.TryResize(texels)) {
+        if (!faces.TryResize(texels) || !rowErrors_.TryResize(resolution_) ||
+            !failures_.TryResize(resolution_)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -155,6 +179,13 @@ public:
         backendBytes_ = limit - cloudBytes;
         if (auto prepared = medium_.Prepare(); !prepared || HasError(state_)) {
             return prepared;
+        }
+
+        if (hasTargets) {
+            if (auto prepared = materials_.Prepare(scene_, resolution_);
+                !prepared || HasError(state_)) {
+                return prepared;
+            }
         }
 
         auto computed = hasTargets ? ComputeWithTargets(faces) : ComputeFaces(faces, nullptr);
@@ -210,17 +241,39 @@ private:
                 return begun;
             }
 
+            materials_.SetView(medium_.Air().Camera(), medium_.Air());
             auto computed = RunExtractTasks(state_, resolution_, [&](usize y) noexcept {
                 const usize row = static_cast<usize>(face) * resolution_ + y;
                 const Span<LinearColor> texels(faces.Data() + row * resolution_, resolution_);
-                return ComputeRow(static_cast<uint32>(row), texels, backend);
+                rowErrors_[y] = ComputeRow(static_cast<uint32>(row), texels, backend);
+                return rowErrors_[y];
             });
             if (!computed) {
-                return computed;
+                return FinishFailure(computed);
             }
         }
 
         return Result<void>::Success();
+    }
+
+    // sky 재질을 평가하지 못했으면 진단으로 내고 성공을 돌려준다.
+    Result<void> FinishFailure(const Result<void>& failed) noexcept {
+        const ErrorCode error = failed.Error();
+        if (error == ErrorCode::OutOfMemory || error == ErrorCode::Cancelled) {
+            return Result<void>::Failure(error);
+        }
+
+        // 돌려받은 오류는 실패한 첫 줄의 것이다. 다른 줄이 재질에서 실패했어도 그 줄의 까닭을 낸다.
+        for (uint32 row = 0; row < resolution_; ++row) {
+            if (rowErrors_[row] == ErrorCode::None) {
+                continue;
+            }
+
+            return failures_[row].HasValue() ? materials_.Report(failures_[row].Value())
+                                             : Result<void>::Failure(error);
+        }
+
+        return Result<void>::Failure(error);
     }
 
     // 면 안의 자리((x + offset) / 한 변)가 가리키는 방향이다.
@@ -261,11 +314,11 @@ private:
                          ignis::BakeBackend& backend) noexcept {
         const uint32 perTexel = side_ * side_;
         const uint32 texelsPerBatch = ignis::BakeMaxRayBatch / perTexel;
-        Array<ignis::BakeSkyRay> rays(state_.allocator);
-        Array<ignis::BakeSkySample> samples(state_.allocator);
+        RayBatch batch(state_.allocator);
+        SkyMaterialRow materials(materials_);
         const usize capacity =
             static_cast<usize>(math::Min(texelsPerBatch, resolution_)) * perTexel;
-        if (!rays.TryResize(capacity) || !samples.TryResize(capacity)) {
+        if (!batch.Resize(capacity, !materials_.IsEmpty())) {
             return ErrorCode::OutOfMemory;
         }
 
@@ -274,22 +327,26 @@ private:
             const usize total = static_cast<usize>(count) * perTexel;
             ignis::RunDeterministicBody([&]() noexcept {
                 for (uint32 index = 0; index < count; ++index) {
-                    MakeRays(row, first + index,
-                             Span<ignis::BakeSkyRay>(rays.Data() + index * perTexel, perTexel));
+                    MakeRays(row, first + index, index * perTexel, batch);
                 }
             });
             const auto captured = backend.CaptureSky(
-                Span<const ignis::BakeSkyRay>(rays.Data(), total), medium_,
-                Span<ignis::BakeSkySample>(samples.Data(), total), state_.cancel);
+                Span<const ignis::BakeSkyRay>(batch.rays.Data(), total), medium_,
+                Span<ignis::BakeSkySample>(batch.samples.Data(), total), state_.cancel);
             if (!captured) {
                 return captured.Error();
             }
 
+            if (!materials_.IsEmpty()) {
+                if (auto evaluated = EvaluateMaterials(materials, batch, total); !evaluated) {
+                    failures_[row % resolution_] = materials.Failure();
+                    return evaluated.Error();
+                }
+            }
+
             ignis::RunDeterministicBody([&]() noexcept {
                 for (uint32 index = 0; index < count; ++index) {
-                    AddSamples(Span<const ignis::BakeSkySample>(samples.Data() + index * perTexel,
-                                                                perTexel),
-                               texels[first + index]);
+                    AddSamples(batch, index * perTexel, texels[first + index]);
                 }
             });
         }
@@ -297,22 +354,38 @@ private:
         return ErrorCode::None;
     }
 
-    // texel을 정사각 칸으로 나눠 칸마다 광선 하나를 만든다.
-    void MakeRays(uint32 row, uint32 x, Span<ignis::BakeSkyRay> rays) const noexcept {
+    // sky 재질에 닿은 표본의 발광을 구한다.
+    Result<void> EvaluateMaterials(SkyMaterialRow& materials, RayBatch& batch,
+                                   usize total) const noexcept {
+        for (usize index = 0; index < total; ++index) {
+            batch.points[index].backdrop = batch.samples[index].backdrop;
+        }
+
+        return materials.Evaluate(Span<const SkyMaterialPoint>(batch.points.Data(), total),
+                                  Span<Vec3d>(batch.luminance.Data(), total));
+    }
+
+    // texel을 정사각 칸으로 나눠 칸마다 광선 하나를 만든다. first는 texel의 첫 표본 번호다.
+    void MakeRays(uint32 row, uint32 x, usize first, RayBatch& batch) const noexcept {
         const uint32 texel = row * resolution_ + x;
         const uint64 seed = scene_.settings.seed;
         const LightBakeKey& key = record_.sky.key;
         const uint32 jitterSeed = ignis::BakeTexelSeed(seed, key, 0, 0, texel, JitterStream);
         const uint32 reflectionSeed =
             ignis::BakeTexelSeed(seed, key, 0, 0, texel, ReflectionStream);
-        for (uint32 index = 0; index < rays.Size(); ++index) {
+        for (uint32 index = 0; index < side_ * side_; ++index) {
             const ignis::BakeSample4 jitter = ignis::BakeSequence(jitterSeed, index).Next4D();
             const double cellX = (index % side_ + static_cast<double>(jitter.x)) / side_;
             const double cellY = (index / side_ + static_cast<double>(jitter.y)) / side_;
-            const Vec3d direction = DirectionOf(row, x + cellX, row % resolution_ + cellY);
+            const Vec2d place(x + cellX, row % resolution_ + cellY);
+            const Vec3d direction = DirectionOf(row, place.x, place.y);
+            if (!batch.points.IsEmpty()) {
+                batch.points[first + index].position = place;
+            }
+
             const double axis = math::Max(
                 math::Abs(direction.x), math::Max(math::Abs(direction.y), math::Abs(direction.z)));
-            ignis::BakeSkyRay& out = rays[index];
+            ignis::BakeSkyRay& out = batch.rays[first + index];
             out = ignis::BakeSkyRay();
             out.ray.origin = Vec3(static_cast<float>(position_.x), static_cast<float>(position_.y),
                                   static_cast<float>(position_.z));
@@ -328,17 +401,24 @@ private:
         }
     }
 
-    void AddSamples(Span<const ignis::BakeSkySample> samples, LinearColor& texel) noexcept {
-        const Vec3d sky(texel.r, texel.g, texel.b);
+    // first부터의 표본 perTexel개를 texel(먼 표면이 없는 하늘)에 놓는다.
+    void AddSamples(const RayBatch& batch, usize first, LinearColor& texel) noexcept {
+        const Vec3d background(texel.r, texel.g, texel.b);
+        const usize perTexel = static_cast<usize>(side_) * side_;
         Vec3d sum;
         uint32 valid = 0;
         uint64 overflow = 0;
-        for (const ignis::BakeSkySample& sample : samples) {
+        for (usize index = first; index < first + perTexel; ++index) {
+            const ignis::BakeSkySample& sample = batch.samples[index];
             overflow += sample.overflowRays;
             if (!sample.isValid) {
                 continue;
             }
 
+            const Vec3d sky = sample.backdrop.IsHit()
+                                  ? medium_.CoverSky(Vec3d(batch.rays[index].ray.direction),
+                                                     batch.luminance[index])
+                                  : background;
             const Vec3d transmittance(sample.transmittance);
             sum = sum + Vec3d(sample.radiance) +
                   Vec3d(sky.x * transmittance.x, sky.y * transmittance.y, sky.z * transmittance.z);
@@ -346,7 +426,7 @@ private:
         }
 
         overflowRays_.FetchAdd<platform::MemoryOrder::Relaxed>(overflow);
-        rejectedSamples_.FetchAdd<platform::MemoryOrder::Relaxed>(samples.Size() - valid);
+        rejectedSamples_.FetchAdd<platform::MemoryOrder::Relaxed>(perTexel - valid);
         const Vec3d mean = valid > 0 ? sum / valid : Vec3d();
         texel = LinearColor(static_cast<float>(mean.x), static_cast<float>(mean.y),
                             static_cast<float>(mean.z), 1.0f);
@@ -400,24 +480,47 @@ private:
     const SkyRecord& record_;
     uint32 resolution_;
     SkyMedium medium_;
+    // 먼 표면이 있을 때만 준비한다.
+    SkyMaterials materials_;
     uint32 side_;
     // 구름이 쓰는 byte와, 그것을 뺀 백엔드의 몫이다.
     uint64 cloudBytes_ = 0;
     uint64 backendBytes_ = 0;
     // 장면 원점 기준의 sky light 위치다.
     Vec3d position_;
+    // 면의 줄마다 sky 재질의 평가 실패다.
+    // 지금 면의 줄마다의 오류와, 재질을 평가하지 못한 줄의 까닭이다.
+    Array<ErrorCode> rowErrors_;
+    Array<Optional<SkyMaterialFailure>> failures_;
     platform::Atomic<uint64> overflowRays_{0};
     platform::Atomic<uint64> rejectedSamples_{0};
 };
 
-// 구름의 상수 블록을 평가하고(지문도 읽는다), 다르게 보이는 설정을 알린다.
+// 하늘에만 쓰는 기록의 상수 블록을 평가한다(지문도 읽는다).
+Result<void> PrepareConstants(ExtractState& state, MaterialRecord& record) noexcept {
+    auto evaluated = EvaluateMaterialConstants(state, record);
+    if (evaluated || evaluated.Error() == ErrorCode::OutOfMemory) {
+        return evaluated;
+    }
+
+    return AddMaterialDiagnostic(state, record, IgnisDiagnosticCode::MaterialTranslationFailed,
+                                 IgnisDiagnosticSeverity::Error, MaterialContractViolation, Guid{});
+}
+
+Result<void> PrepareSkyMaterials(ExtractState& state) noexcept {
+    for (MaterialRecord& record : state.skyMaterials) {
+        if (auto prepared = PrepareConstants(state, record); !prepared) {
+            return prepared;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 구름의 상수 블록을 평가하고, 다르게 보이는 설정을 알린다.
 Result<void> PrepareCloud(ExtractState& state) noexcept {
-    if (auto evaluated = EvaluateMaterialConstants(state, state.cloudMaterial); !evaluated) {
-        return evaluated.Error() == ErrorCode::OutOfMemory
-                   ? Result<void>::Failure(evaluated.Error())
-                   : AddMaterialDiagnostic(
-                         state, state.cloudMaterial, IgnisDiagnosticCode::MaterialTranslationFailed,
-                         IgnisDiagnosticSeverity::Error, MaterialContractViolation, Guid{});
+    if (auto prepared = PrepareConstants(state, state.cloudMaterial); !prepared) {
+        return prepared;
     }
 
     // 렌더러는 대기 광원 0의 불투명 그림자만 구름에 드리운다(결정 IGD92).
@@ -440,7 +543,13 @@ Result<void> CaptureSky(ExtractState& state, BakeScene& scene) noexcept {
         return Result<void>::Success();
     }
 
-    // Error가 있으면 구름의 값이 없을 수 있다.
+    // Error가 있으면 재질의 값이 없을 수 있다.
+    if (!HasError(state)) {
+        if (auto prepared = extract_sky_capture::PrepareSkyMaterials(state); !prepared) {
+            return prepared;
+        }
+    }
+
     if (state.cloud.present && !HasError(state)) {
         if (auto prepared = extract_sky_capture::PrepareCloud(state); !prepared) {
             return prepared;

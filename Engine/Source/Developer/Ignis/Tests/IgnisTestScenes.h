@@ -117,6 +117,8 @@ struct BakeTestMeshSpec {
     uint32 sourceLods = 1;
     uint32 reducedLods = 0;
     bool emptySources = false;
+    // 참이면 면이 안쪽을 본다(하늘 돔).
+    bool inward = false;
     BakeTestUvs uvs = BakeTestUvs::CubeFaces;
     bool generateLightmapUvs = true;
     int32 lightMapCoordinateIndex = 1;
@@ -227,8 +229,8 @@ inline bool MarkEdgesHard(MeshSource& mesh) noexcept {
     return true;
 }
 
-// 단위 정육면체 원본을 data에 쓰고 bulk를 id 패키지로 옮긴다.
-inline Result<void> StoreCube(EditorPackageSet& set, AssetId id, BakeTestUvs uvs,
+// 단위 정육면체 원본을 data에 쓰고 bulk를 id 패키지로 옮긴다. inward면 면이 안쪽을 본다.
+inline Result<void> StoreCube(EditorPackageSet& set, AssetId id, BakeTestUvs uvs, bool inward,
                               MeshSourceData& data) noexcept {
     Allocator& allocator = set.Registry().ObjectAllocator();
     NamePool* names = set.Registry().Names();
@@ -237,8 +239,10 @@ inline Result<void> StoreCube(EditorPackageSet& set, AssetId id, BakeTestUvs uvs
     }
 
     MeshSource cube(allocator);
-    const bool built = uvs == BakeTestUvs::None ? mesh_tools_test::BuildCubeShape(cube, 1.0f)
-                                                : mesh_tools_test::BuildCube(cube, 1.0f);
+    // 점을 원점에 대칭하면 감기 방향은 그대로인데 면이 뒤집힌다.
+    const float size = inward ? -1.0f : 1.0f;
+    const bool built = uvs == BakeTestUvs::None ? mesh_tools_test::BuildCubeShape(cube, size)
+                                                : mesh_tools_test::BuildCube(cube, size);
     if (!built || !MarkEdgesHard(cube)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -562,7 +566,8 @@ inline Result<AssetId> MakeBakeTestMesh(EditorPackageSet& set, uint64 guidSeed,
         lod.build.generateLightmapUVs = spec.generateLightmapUvs;
         lod.hasSource = !spec.emptySources && index < spec.sourceLods;
         if (lod.hasSource) {
-            if (auto stored = detail::StoreCube(set, id, spec.uvs, lod.source); !stored) {
+            if (auto stored = detail::StoreCube(set, id, spec.uvs, spec.inward, lod.source);
+                !stored) {
                 return Out::Failure(stored.Error());
             }
         }

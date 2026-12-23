@@ -59,7 +59,7 @@ Strata가 기대는 다른 영역의 작업이다. 각 항목은 소유 문서�
 | SP-RN2 | 편집용 그리기(격자·선택 외곽선·gizmo)와 picking 방식 | 렌더러(요청 — [42장](42-LevelViewportEditing.ko.md) 42.4절 SP-RN2a picking·SP-RN2b 선택 외곽선). 격자·gizmo는 편집 단순 요소(RS13 — 37.14절·42장 STD244) | 요청함(2026-12-19) | ST9c1·ST9c4 |
 | SP-RN3 | 한 프레임에 여러 view(viewport 여러 개, 에셋 편집기 미리보기) | [렌더러](../Renderer/README.ko.md) 41장 RS14 | 풀림(World당 view 목록 — `RenderSceneMaxViewsPerWorld` 8) | — |
 | SP-RN6 | 편집 보기 모드(Unlit·Wireframe·Detail Lighting·Lighting Only·Reflections — UE `EViewModeIndex`)를 `ViewDesc`에 | 렌더러(요청 — [37장](37-LevelViewport.ko.md) 37.8절) | 요청함 | ST9b3 뒤 View Modes |
-| SP-RN4 | 에셋 thumbnail 렌더와 캐시 | 없음 | 없음 | ST8b |
+| SP-RN4 | 에셋 thumbnail 렌더와 캐시 | [52장](52-AssetThumbnails.ko.md) — 새 렌더 요청 없음, 미리보기 바탕을 쓴다 | 없음 | ST8b |
 
 ### 8.5 에셋·World·그 밖
 
@@ -85,5 +85,5 @@ Strata가 기대는 다른 영역의 작업이다. 각 항목은 소유 문서�
 - **Core 작업을 기다린다:** ST6(SP-RF3 편집 메타데이터).
 - **World 쪽 작업을 기다린다:** ST4c·ST4d(SP-WD1 안정 ID), ST4e 중 World 문서와 ST9a(SP-AS2 레벨 패키지), ST6·ST9의 실제 컴포넌트 편집(SP-WD2).
 - **빌드·모듈 로더 후속이 먼저다:** ST7(SP-B3·SP-B4).
-- **렌더 세션을 기다린다:** ST9b·ST9c(SP-RN1·SP-RN2), ST8b(SP-RN4).
-- **스펙이 아예 없어 새로 써야 한다:** SP-UI7(알림·modal), SP-UI8(파일 대화상자), SP-UI11(`StyleSet` 확장), SP-RN2(편집용 그리기·picking), SP-RN4(thumbnail), SP-AS4(에디터 콘텐츠 쿠킹 제외), SP-WD1(객체 안정 ID), SP-WD2(World 필드 편집 경로).
+- **렌더 세션을 기다린다:** ST9b·ST9c(SP-RN1·SP-RN2).
+- **스펙이 아예 없어 새로 써야 한다:** SP-UI7(알림·modal), SP-UI8(파일 대화상자), SP-UI11(`StyleSet` 확장), SP-RN2(편집용 그리기·picking), SP-AS4(에디터 콘텐츠 쿠킹 제외), SP-WD1(객체 안정 ID), SP-WD2(World 필드 편집 경로).

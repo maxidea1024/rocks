@@ -614,16 +614,7 @@ private:
         work.sampling = input.sampling;
         work.size = input.size;
         work.instance = input.instance;
-        work.mesh.indices = built.indices.View();
-        work.mesh.positions = built.positions.View();
-        work.mesh.normals = built.normals.View();
-        work.mesh.tangents = built.tangents.View();
-        work.mesh.binormalSigns = built.binormalSigns.View();
-        work.mesh.texCoordChannels = built.texCoordChannels;
-        work.mesh.texCoords = built.texCoords.View();
-        work.mesh.colors = built.colors.View();
-        work.mesh.lightmapChannel = input.lightmapChannel;
-
+        work.mesh = SupplyMeshOf(built, input.lightmapChannel);
         work.geometry.indices = built.indices.View();
         work.geometry.firstTriangle = input.firstTriangle;
         work.geometry.triangleCount = input.triangleCount;
