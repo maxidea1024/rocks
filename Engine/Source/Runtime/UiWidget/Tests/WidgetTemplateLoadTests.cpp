@@ -148,6 +148,24 @@ struct LoadScene {
         return {};
     }
 
+    // 갓 Start한 load가 화면을 읽고 그 안의 에셋을 읽기 시작할 때까지 돌린다. 읽기 작업이 두 번째로
+    // 시작하는 때다(첫 번째는 화면이다). 캐시가 비어 있어야 한다. 오류: 한도를 넘거나 먼저 끝나면
+    // 거짓이다.
+    bool PumpUntilNested(WidgetTemplateLoad& load) noexcept {
+        const uint32 before = scene.worker.runs;
+        for (uint32 round = 0; round < LoadPumpLimit; ++round) {
+            if (load.Poll() || !scene.manager->Pump()) {
+                return false;
+            }
+
+            if (scene.worker.runs - before >= 2) {
+                return load.IsActive();
+            }
+        }
+
+        return false;
+    }
+
     uint32 LeasesOfAll() noexcept {
         uint32 total = 0;
         for (uint64 id = LoadSheetLow; id <= LoadTwoFailuresLow; ++id) {
@@ -218,10 +236,18 @@ TEST(UiWidget_TemplateLoadPreparesNestedAssets) {
     CHECK(library.CachedCount() == 3);
     CHECK(bench.LeasesOfAll() == 0);
 
-    // 동기 길도 같은 것을 준다(다시 읽지 않는다).
-    auto blocking = library.FindOrCompile(asset_test::FixedId(LoadScreenLow));
+    // 동기 길도 캐시의 같은 것을 준다(다시 읽지 않는다).
+    auto shared = library.FindOrCompile(asset_test::FixedId(LoadScreenLow));
+    REQUIRE(shared);
+    CHECK(shared.Value().Get() == made.Get());
+    // 동기 길만 쓰는 라이브러리가 만든 화면과 결과가 같다.
+    WidgetTemplateLibrary separate(source, bench.env.allocator);
+    auto blocking = separate.FindOrCompile(asset_test::FixedId(LoadScreenLow));
     REQUIRE(blocking);
-    CHECK(blocking.Value().Get() == made.Get());
+    CHECK(blocking.Value().Get() != made.Get());
+    CHECK(!blocking.Value()->HasUnresolvedAssets());
+    CHECK(HasSheet(bench, *blocking.Value()));
+    CHECK(separate.CachedCount() == library.CachedCount());
     auto nested = library.FindOrCompile(asset_test::FixedId(LoadNestedEntryLow));
     REQUIRE(nested);
     CHECK(HasSheet(bench, *nested.Value()));
@@ -261,7 +287,10 @@ TEST(UiWidget_TemplateLoadReportsBlockingDiagnostics) {
         const AssetId screen = asset_test::FixedId(expected.screen);
         AssetManagerWidgetAssetSource source(*bench.scene.manager);
         WidgetTemplateLibrary blocking(source, bench.env.allocator);
+        // 앞 실패가 남은 진단을 다시 써도 이번 실패만 남는다.
         WidgetCompileDiagnostic blockingWhy(bench.env.allocator);
+        blockingWhy.code = WidgetCompileDiagnosticCode::BindingInvalid;
+        REQUIRE(blockingWhy.slot.TryAssign("Old"));
         auto blockingMade = blocking.FindOrCompile(screen, &blockingWhy);
         REQUIRE(!blockingMade);
         CHECK(blockingMade.Error() == expected.error);
@@ -271,6 +300,8 @@ TEST(UiWidget_TemplateLoadReportsBlockingDiagnostics) {
         WidgetTemplateLoad load(library, *bench.scene.manager);
         REQUIRE(load.Start(screen));
         WidgetCompileDiagnostic why(bench.env.allocator);
+        why.code = WidgetCompileDiagnosticCode::BindingInvalid;
+        REQUIRE(why.slot.TryAssign("Old"));
         auto done = bench.Finish(load, &why);
         REQUIRE(done);
         REQUIRE(!*done);
@@ -278,6 +309,8 @@ TEST(UiWidget_TemplateLoadReportsBlockingDiagnostics) {
         CHECK(why.code == expected.code);
         CHECK(why.widget == blockingWhy.widget);
         CHECK(why.entryCode == blockingWhy.entryCode);
+        CHECK(why.slot.View() == blockingWhy.slot.View());
+        CHECK(why.slot.IsEmpty());
         CHECK(library.CachedCount() == blocking.CachedCount());
         CHECK(!load.IsActive());
     }
@@ -310,6 +343,24 @@ TEST(UiWidget_TemplateLoadCancels) {
         REQUIRE(done);
         CHECK(*done);
         library.InvalidateAll();
+
+        // 화면이 도착했지만 Poll이 읽기 전에 취소한다.
+        REQUIRE(load.Start(asset_test::FixedId(LoadScreenLow)));
+        for (uint32 round = 0; round < LoadPumpLimit; ++round) {
+            REQUIRE(bench.scene.manager->Pump());
+        }
+
+        load.Cancel();
+        CHECK(!load.Poll());
+        CHECK(bench.LeasesOfAll() == 0);
+
+        // 화면은 읽었고 엔트리를 기다리는 중에 취소한다.
+        REQUIRE(load.Start(asset_test::FixedId(LoadScreenLow)));
+        REQUIRE(bench.PumpUntilNested(load));
+        load.Cancel();
+        CHECK(!load.Poll());
+        CHECK(library.CachedCount() == 0);
+        CHECK(bench.LeasesOfAll() == 0);
         REQUIRE(load.Start(asset_test::FixedId(LoadScreenLow)));
     }
 
@@ -321,7 +372,7 @@ TEST(UiWidget_TemplateLoadCancels) {
     CHECK(bench.LeasesOfAll() == 0);
 }
 
-// 준비 중에 캐시를 버리면 캐시에 기대던 엔트리까지 처음부터 다시 읽어 끝낸다.
+// 준비 중에 캐시를 버리면 캐시에 기대던 엔트리와 이미 읽은 화면까지 처음부터 다시 읽어 끝낸다.
 TEST(UiWidget_TemplateLoadRestartsAfterInvalidate) {
     LoadScene bench;
     REQUIRE(bench.ready);
@@ -341,6 +392,34 @@ TEST(UiWidget_TemplateLoadRestartsAfterInvalidate) {
     CHECK(!done->Value()->HasUnresolvedAssets());
     CHECK(HasSheet(bench, *done->Value()));
     CHECK(library.CachedCount() == 3);
+
+    // 처음부터 끝까지 읽는 데 드는 읽기 작업 수다.
+    library.InvalidateAll();
+    CHECK(bench.LeasesOfAll() == 0);
+    const uint32 beforeFull = bench.scene.worker.runs;
+    REQUIRE(load.Start(asset_test::FixedId(LoadScreenLow)));
+    done = bench.Finish(load);
+    REQUIRE(done);
+    REQUIRE(*done);
+    const uint32 full = bench.scene.worker.runs - beforeFull;
+    CHECK(full >= 4);
+
+    // 화면을 읽은 뒤 버리면 화면도 다시 읽는다. 버린 Poll은 요청하지 않는다.
+    library.InvalidateAll();
+    CHECK(bench.LeasesOfAll() == 0);
+    REQUIRE(load.Start(asset_test::FixedId(LoadScreenLow)));
+    REQUIRE(bench.PumpUntilNested(load));
+    library.InvalidateAll();
+    const uint32 beforeRestart = bench.scene.worker.runs;
+    CHECK(!load.Poll());
+    CHECK(load.IsActive());
+    CHECK(bench.LeasesOfAll() == 0);
+    CHECK(bench.scene.worker.runs == beforeRestart);
+    done = bench.Finish(load);
+    REQUIRE(done);
+    REQUIRE(*done);
+    CHECK(bench.scene.worker.runs - beforeRestart == full);
+    CHECK(library.CachedCount() == 3);
 }
 
 // 어느 할당이 실패해도 OutOfMemory로 끝나고, 그 뒤 다시 시작하면 된다.
@@ -350,7 +429,7 @@ TEST(UiWidget_TemplateLoadSurvivesAllocationFailure) {
     AssetManagerWidgetAssetSource source(*bench.scene.manager);
     bool finished = false;
     for (uint64 attempt = 1; attempt < LoadAllocationLimit && !finished; ++attempt) {
-        test::NFailAllocator allocator(bench.env.allocator);
+        rocks::test::NFailAllocator allocator(bench.env.allocator);
         {
             WidgetTemplateLibrary library(source, allocator);
             WidgetTemplateLoad load(library, *bench.scene.manager);

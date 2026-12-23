@@ -33,6 +33,22 @@ void WriteEntryFailure(WidgetCompileDiagnostic* diagnostic, ErrorCode error, Gui
     }
 }
 
+// source를 target에 옮겨 쓴다(target이 null이면 아무 일도 하지 않는다). slot은 target의
+// allocator로 복사한다 — 진단을 라이브러리보다 오래 쥐어도 된다. 복사하지 못하면 slot만 비운다.
+void CopyDiagnostic(WidgetCompileDiagnostic* target,
+                    const WidgetCompileDiagnostic& source) noexcept {
+    if (target == nullptr) {
+        return;
+    }
+
+    target->code = source.code;
+    target->widget = source.widget;
+    target->field = source.field;
+    target->entryCode = source.entryCode;
+    target->slot.Clear();
+    (void)target->slot.TryAssign(source.slot.View());
+}
+
 // 엔트리 ViewModel 위반을 목록 노드의 RUI1021로 쓴다.
 void WriteEntryViewModelFailure(WidgetCompileDiagnostic* diagnostic, ErrorCode error,
                                 Guid widget) noexcept {
@@ -200,18 +216,22 @@ Result<WidgetTemplate>
 WidgetTemplateLibrary::CompileFromSource(AssetId asset,
                                          WidgetCompileDiagnostic* diagnostic) noexcept {
     Result<WidgetTemplate> compiled = Result<WidgetTemplate>::Failure(ErrorCode::NotReady);
+    // 코드 없는 실패(열기 실패·할당 실패)도 앞서 쓰던 진단을 비우도록 따로 받아 옮긴다.
+    WidgetCompileDiagnostic why(allocator_);
     auto compile = [&](ObjectRegistry& objects, ObjectHandle object) noexcept -> Result<void> {
-        compiled = CompileObject(objects, object, diagnostic);
+        compiled = CompileObject(objects, object, &why);
         return compiled ? Result<void>::Success() : Result<void>::Failure(compiled.Error());
     };
     if (auto opened = source_.WithAsset(asset, GeneratedType<WidgetAsset>::Id(),
                                         WidgetAssetSource::Visit(compile));
         !opened) {
+        CopyDiagnostic(diagnostic, why);
         return Result<WidgetTemplate>::Failure(opened.Error());
     }
 
     // 소스가 visit을 부르지 않고 성공을 돌려주면 계약 위반이다.
     if (!compiled) {
+        CopyDiagnostic(diagnostic, why);
         Log::Error(LogWidgetTemplateLibrary,
                    "A widget asset source reported success without visiting the asset ({Error})",
                    ErrorCodeName(compiled.Error()));
@@ -227,10 +247,8 @@ WidgetTemplateLibrary::TakePrepared(AssetId asset, WidgetCompileDiagnostic* diag
         return Result<WidgetTemplate>::Failure(ErrorCode::NotReady);
     }
 
-    // 열지 못한 에셋에는 코드가 없다. 그때는 동기 길처럼 진단을 그대로 둔다.
-    if (!prepared->compiled && diagnostic != nullptr &&
-        prepared->diagnostic.code != WidgetCompileDiagnosticCode::None) {
-        *diagnostic = Move(prepared->diagnostic);
+    if (!prepared->compiled) {
+        CopyDiagnostic(diagnostic, prepared->diagnostic);
     }
 
     return Move(prepared->compiled);

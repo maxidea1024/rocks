@@ -43,7 +43,8 @@ public:
     WidgetTemplateLibrary& operator=(const WidgetTemplateLibrary&) = delete;
 
     // asset의 template이다(캐시에 있으면 그것, 없으면 열어 Compile하고 엔트리를 푼다).
-    // diagnostic이 있으면 실패 때 원인을 쓴다(성공이면 그대로 둔다). 엔트리 에셋 실패는 그 목록
+    // diagnostic이 있으면 실패 때 원인을 쓴다(성공이면 그대로 둔다). 화면 에셋을 열지 못한 것처럼
+    // 코드가 없는 실패는 None을 쓴다. 엔트리 에셋 실패는 그 목록
     // 노드의 RUI1020 ListEntryInvalid다 — 없는 에셋 NotFound, WidgetAsset이 아님 TypeMismatch,
     // 엔트리 사슬 순환 InvalidArgument, 엔트리 Compile 실패는 그 오류(엔트리의 원인 코드는 Warning
     // 로그). 스타일 시트 실패는 그 서식 텍스트 노드의 RUI1022 TextStyleSheetInvalid다 — 없는 에셋

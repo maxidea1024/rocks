@@ -43,17 +43,17 @@ WidgetTemplateLoad::Poll(WidgetCompileDiagnostic* diagnostic) noexcept {
         return {};
     }
 
-    bool changed = false;
+    // 놓은 티켓은 다음 Pump가 처리한다. 여기서 바로 다시 요청하면 로더가 아직 쥔 앞 내용에
+    // 합쳐지므로 버리기만 하고 다음 Poll에서 요청한다.
     if (invalidations_ != library_.invalidations_) {
         invalidations_ = library_.invalidations_;
         Discard();
-        changed = true;
+        return {};
     }
 
     auto complete = TakeArrived();
     if (complete) {
-        changed = changed || complete.Value();
-        if (!changed && !requests_.IsEmpty()) {
+        if (!complete.Value() && !requests_.IsEmpty()) {
             return {};
         }
 

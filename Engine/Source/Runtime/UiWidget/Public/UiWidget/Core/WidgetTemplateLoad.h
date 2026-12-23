@@ -42,13 +42,16 @@ public:
     WidgetTemplateLoad& operator=(const WidgetTemplateLoad&) = delete;
 
     // asset의 준비를 시작한다. 이미 캐시에 있으면 다음 Poll이 바로 돌려준다. 에셋이 없거나 타입이
-    // 다른 오류는 Poll의 결과로 온다. priority는 엔트리와 시트에도 쓴다. 오류: 빈 ID
-    // InvalidArgument, 준비 중 Busy, 할당 실패 OutOfMemory(시작하지 않은 상태로 돌아간다).
+    // 다른 오류, 로더가 요청을 받지 못한 오류(그 안의 할당 실패 포함)는 Poll의 결과로 온다.
+    // priority는 엔트리와 시트에도 쓴다. 오류: 빈 ID InvalidArgument, 준비 중 Busy, 이 객체의 할당
+    // 실패 OutOfMemory(시작하지 않은 상태로 돌아간다).
     Result<void> Start(AssetId asset, LoadPriority priority = LoadPriority::Normal) noexcept;
 
     // 도착한 에셋을 읽고 더 필요한 것을 요청한다. 아직이면 비어 있고, 끝났으면 결과를 한 번
     // 돌려준 뒤 시작 전 상태로 돌아간다. 오류와 diagnostic은 WidgetTemplateLibrary::FindOrCompile과
-    // 같다. 준비 중에 라이브러리의 캐시를 버리면(Invalidate) 처음부터 다시 읽는다.
+    // 같다. 준비 중에 라이브러리의 캐시를 버리면(Invalidate) 읽던 것을 버리고 비어 있는 값을 준 뒤,
+    // 다음 Poll부터 처음부터 다시 읽는다. 그 사이에 AssetManager::Pump가 돌아야 앞 내용이 놓인다.
+    // 다른 곳이 lease를 쥔 에셋은 로더가 쥔 내용 그대로 온다(FindOrCompile도 같다).
     Optional<Result<SharedPtr<const WidgetTemplate>>>
     Poll(WidgetCompileDiagnostic* diagnostic = nullptr) noexcept;
 
