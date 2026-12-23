@@ -128,9 +128,9 @@ TEST(EditorPackageTextSourceSession_EngineOnly) {
 
     const StringView engine = layout.ContentDirectory(AssetMount::Engine);
     Array<TextSyncAssetEntry> entries(TextAllocator());
-    CHECK(session.Value()->Source().ListAssets(TextSyncAssetMount::Engine, engine, entries));
+    CHECK(session.Value()->Source().ListAssets("/Engine", engine, entries));
     CHECK(entries.IsEmpty());
-    auto game = session.Value()->Source().ListAssets(TextSyncAssetMount::Game, engine, entries);
+    auto game = session.Value()->Source().ListAssets("/Game", engine, entries);
     CHECK(!game && game.Error() == ErrorCode::WrongContext);
     CHECK(entries.IsEmpty());
 }
@@ -174,7 +174,7 @@ TEST(EditorPackageTextSourceSession_DiskProject) {
         const ProjectLayout& layout = session.Value()->Layout();
         REQUIRE(layout.HasMount(AssetMount::Game));
         CHECK(session.Value()->Source().ListAssets(
-            TextSyncAssetMount::Game, layout.ContentDirectory(AssetMount::Game), entries));
+            "/Game", layout.ContentDirectory(AssetMount::Game), entries));
         CHECK(entries.IsEmpty());
 
         const TestPath descriptor(project.Root(), DescriptorFile);
@@ -190,7 +190,7 @@ TEST(EditorPackageTextSourceSession_DiskProject) {
     REQUIRE(session);
     const ProjectLayout& layout = session.Value()->Layout();
     auto listed = session.Value()->Source().ListAssets(
-        TextSyncAssetMount::Game, layout.ContentDirectory(AssetMount::Game), entries);
+        "/Game", layout.ContentDirectory(AssetMount::Game), entries);
     CHECK(!listed && listed.Error() == ErrorCode::CorruptData);
     CHECK(!CacheExists(layout));
 }

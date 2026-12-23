@@ -2,6 +2,7 @@
 #include <AssetCooker/CookProcessor.h>
 #include <AssetDatabase/LocalizedAssetPath.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetDatabase/ProjectLayout.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
@@ -21,8 +22,8 @@ bool AssetIdLess(AssetId left, AssetId right) noexcept {
     return GuidLess(left.value, right.value);
 }
 
-// 언어별 에셋 판을 찾는 마운트 폴더다(Docs/Design/Localization 6.5절 "LZ5d2b 구현 규칙").
-constexpr StringView LocalizedCookFolders[] = {"/Game/Localized", "/Engine/Localized"};
+// 마운트 바로 아래의 지역화 폴더 이름이다(`/<마운트>/Localized` — LocalizedAssetPath.h).
+constexpr StringView LocalizedCookFolder = "Localized";
 
 // 원본 하나와 그 판 하나다(원본 AssetId·판 AssetId 순으로 정렬해 원본마다 찾는다).
 struct LocalizedCookLink {
@@ -87,9 +88,9 @@ struct PathMatcher {
     }
 };
 
-// text의 판정을 만든다. 형식이 틀리면 InvalidArgument다.
-Result<void> MakeMatcher(Allocator& allocator, StringView text, PathMatcher& out) noexcept {
-    auto kind = ClassifyCookPath(allocator, text);
+// text의 판정을 만든다. 형식이 틀리거나 layout에 없는 마운트면 InvalidArgument다.
+Result<void> MakeMatcher(const ProjectLayout& layout, StringView text, PathMatcher& out) noexcept {
+    auto kind = ClassifyCookPath(layout, text);
     if (!kind) {
         return Result<void>::Failure(kind.Error());
     }
@@ -102,18 +103,17 @@ Result<void> MakeMatcher(Allocator& allocator, StringView text, PathMatcher& out
     const bool directory = kind.Value() == CookPathKind::Directory;
     const StringView path = directory ? StringView(text.Data(), text.ByteCount() - 1) : text;
     if (directory) {
-        AssetMount mount = AssetMount::Game;
-        auto isMount = TryParseAssetMount(allocator, path, mount);
-        if (!isMount) {
-            return Result<void>::Failure(isMount.Error());
+        auto mount = layout.ParseMount(path);
+        if (!mount) {
+            return Result<void>::Failure(mount.Error());
         }
 
-        if (isMount.Value()) {
-            return out.key.TryAssign(AssetMountKey(mount));
+        if (mount.Value() != AssetMount::None) {
+            return out.key.TryAssign(layout.MountKey(mount.Value()));
         }
     }
 
-    auto parsed = ParseLogicalPath(allocator, path, nullptr);
+    auto parsed = layout.ParsePath(path);
     if (!parsed) {
         return Result<void>::Failure(parsed.Error());
     }
@@ -121,15 +121,15 @@ Result<void> MakeMatcher(Allocator& allocator, StringView text, PathMatcher& out
     return out.key.TryAssign(parsed.Value().Key());
 }
 
-Result<void> MakeMatchers(Allocator& allocator, Span<const String> texts,
-                          Array<PathMatcher>& out) noexcept {
+Result<void> MakeMatchers(const ProjectLayout& layout, Allocator& allocator,
+                          Span<const String> texts, Array<PathMatcher>& out) noexcept {
     if (auto reserved = out.TryReserve(texts.Size()); !reserved) {
         return reserved;
     }
 
     for (const String& text : texts) {
         PathMatcher matcher(allocator);
-        if (auto made = MakeMatcher(allocator, text.View(), matcher); !made) {
+        if (auto made = MakeMatcher(layout, text.View(), matcher); !made) {
             return made;
         }
 
@@ -156,7 +156,7 @@ using AssetIdSet = HashSet<AssetId, SeededHash<AssetId>>;
 class TargetWalk {
 public:
     TargetWalk(Allocator& allocator, const CookTargetRequest& request, CookTargetSet& out) noexcept
-        : allocator_(allocator), request_(request), out_(out),
+        : allocator_(allocator), request_(request), layout_(request.index->Layout()), out_(out),
           source_(request.mode == CookTargetMode::EditorSource), never_(allocator),
           primary_(allocator), primaryList_(allocator), visited_(allocator), excluded_(allocator),
           queue_(allocator), reversed_(allocator), reverseQueue_(allocator), cultures_(allocator),
@@ -165,7 +165,8 @@ public:
 
     Result<void> Run() noexcept {
         const CookSettings& settings = *request_.settings;
-        if (auto made = MakeMatchers(allocator_, settings.neverCook.View(), never_); !made) {
+        if (auto made = MakeMatchers(layout_, allocator_, settings.neverCook.View(), never_);
+            !made) {
             return made;
         }
 
@@ -276,11 +277,11 @@ private:
     // 원천 모드는 EditorOnly 클래스만 본다(에디터 프로세스는 neverCook·에디터 콘텐츠를 쓴다
     // — 22.4절 3).
     // 게임 쿠킹은 쓰지 않을 언어별 에셋 판(지정 밖 언어·경로 오류·원본 오류 —
-    // ScanLocalizedVariants)도 제외 대상이다.
+    // ScanLocalizedVariants)과 대상에서 꺼지는 플러그인의 에셋도 제외 대상이다.
     bool IsNever(const AssetIndexEntry& entry) noexcept {
-        if (!source_ &&
-            (IsEngineEditorContentKey(entry.key.View()) ||
-             AnyMatches(never_.View(), entry.key.View()) || localizedNever_.Contains(entry.id))) {
+        if (!source_ && (IsEngineEditorContentKey(entry.key.View()) ||
+                         AnyMatches(never_.View(), entry.key.View()) ||
+                         localizedNever_.Contains(entry.id) || IsDisabledMount(entry.mount))) {
             return true;
         }
 
@@ -291,6 +292,72 @@ private:
         }
 
         return editorOnly.Value();
+    }
+
+    // 쿠킹 대상에서 꺼지는 플러그인의 마운트인지다(AssetSystem 4.8절 8).
+    bool IsDisabledMount(AssetMount mount) const noexcept {
+        for (const AssetMount disabled : request_.disabledMounts) {
+            if (disabled == mount) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // 쿠킹하는 from이 to를 참조해도 되는지다(AssetSystem 4.8절 5·8 — 어기면 오류
+    // CrossMountReference와 원인을 적은 Log Error 한 줄). 없는 에셋·같은 id는 Follow가 진단하므로
+    // 참이다. 에디터 원천은 보지 않는다(저장이 이미 막았고, 에디터는 켠 플러그인을 모두 본다).
+    bool CheckReference(const AssetIndexEntry& from, AssetId to) noexcept {
+        if (source_) {
+            return true;
+        }
+
+        auto found = request_.index->FindById(to);
+        if (!found) {
+            return true;
+        }
+
+        const AssetIndexEntry& target = *found.Value();
+        if (IsDisabledMount(target.mount)) {
+            Log::Error(LogCookTargets,
+                       "Asset {From} references {To}, but plugin mount {Mount} is off for the "
+                       "{Platform} game; enable the plugin for that target or remove the reference",
+                       from.path.View(), target.path.View(), layout_.MountName(target.mount),
+                       request_.profile != nullptr ? request_.profile->id.View() : StringView());
+        } else if (!layout_.CanReference(from.mount, target.mount)) {
+            Log::Error(LogCookTargets,
+                       "Asset {From} references {To}, but {FromMount} may not reference {ToMount}",
+                       from.path.View(), target.path.View(), layout_.MountName(from.mount),
+                       layout_.MountName(target.mount));
+        } else {
+            return true;
+        }
+
+        Diagnose(AssetDiagnosticCode::CrossMountReference, false, from.id, to);
+        return false;
+    }
+
+    // CheckReference의 판정만이다(진단하지 않는다 — 의존을 볼 때 이미 진단했다).
+    bool CanFollow(const AssetIndexEntry& from, AssetId to) const noexcept {
+        auto found = request_.index->FindById(to);
+        return source_ || !found ||
+               (!IsDisabledMount(found.Value()->mount) &&
+                layout_.CanReference(from.mount, found.Value()->mount));
+    }
+
+    // entry의 의존을 보며 to의 참조 방향을 이미 봤는지다(bundle 구성원의 참조를 두 번 진단하지
+    // 않는다). 처리기가 Skip한 간선은 보지 않았다.
+    bool HasCheckedEdge(const CookProcessor* classifier, const AssetIndexEntry& entry,
+                        AssetId to) const noexcept {
+        for (const PackageDependencyEntry& dependency : entry.dependencies) {
+            if (dependency.asset == to &&
+                CookDependencyFollowed(classifier, request_.profile, entry, dependency, true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // 마운트마다 `/<마운트>/Localized` 아래 항목을 가른다(Localization 6.5절 "LZ5d2b 구현 규칙").
@@ -315,9 +382,22 @@ private:
             }
         }
 
-        for (StringView folder : LocalizedCookFolders) {
+        for (usize index = 0; index < layout_.MountCount(); ++index) {
+            const AssetMount mount = AssetMountAt(index);
+            if (!layout_.HasMount(mount) || IsDisabledMount(mount)) {
+                continue;
+            }
+
+            String folder(allocator_);
+            const StringView pieces[] = {layout_.MountName(mount), "/", LocalizedCookFolder};
+            for (const StringView piece : pieces) {
+                if (auto appended = folder.TryAppend(piece); !appended) {
+                    return appended;
+                }
+            }
+
             Array<const AssetIndexEntry*> entries(allocator_);
-            if (auto listed = request_.index->ListUnder(folder, true, entries); !listed) {
+            if (auto listed = request_.index->ListUnder(folder.View(), true, entries); !listed) {
                 return listed;
             }
 
@@ -500,7 +580,8 @@ private:
             }
 
             Array<PathMatcher> directories(allocator_);
-            if (auto made = MakeMatchers(allocator_, rule.directories.View(), directories); !made) {
+            if (auto made = MakeMatchers(layout_, allocator_, rule.directories.View(), directories);
+                !made) {
                 return made;
             }
 
@@ -635,7 +716,7 @@ private:
     // 대상은 자신은 넣지 않고 역방향 Build만 넓힌다(원천만 고친 뒤의 부분 쿠킹 — 10.5절 결정 3).
     Result<void> AddRoots(StringView text, uint32 setting, bool fromSettings) noexcept {
         PathMatcher matcher(allocator_);
-        if (auto made = MakeMatcher(allocator_, text, matcher); !made) {
+        if (auto made = MakeMatcher(layout_, text, matcher); !made) {
             return made;
         }
 
@@ -656,9 +737,11 @@ private:
             } else if (IsNever(*entry)) {
                 // 디렉터리가 품은 쓰지 않을 언어별 에셋 판도 진단 없이 뺀다(지정 밖 언어 — 오류
                 // 판은 ScanLocalizedVariants가 이미 진단했다).
-                const bool quietVariant =
-                    matcher.kind == CookPathKind::Directory && localizedNever_.Contains(entry->id);
-                if ((editorItem || !IsEngineEditorContentKey(entry->key.View())) && !quietVariant) {
+                // 디렉터리가 품은, 대상에서 꺼지는 플러그인의 에셋도 같다.
+                const bool quietEntry =
+                    matcher.kind == CookPathKind::Directory &&
+                    (localizedNever_.Contains(entry->id) || IsDisabledMount(entry->mount));
+                if ((editorItem || !IsEngineEditorContentKey(entry->key.View())) && !quietEntry) {
                     // 명시한 에셋이 NeverCook이다 — NeverCook이 이긴다(UE와 같다).
                     Diagnose(AssetDiagnosticCode::NeverCookReferenced, true, entry->id, {},
                              setting);
@@ -692,7 +775,7 @@ private:
     // 않는다.
     Result<void> AddSourceRoots(StringView text, uint32 setting) noexcept {
         PathMatcher matcher(allocator_);
-        if (auto made = MakeMatcher(allocator_, text, matcher); !made) {
+        if (auto made = MakeMatcher(layout_, text, matcher); !made) {
             return made;
         }
 
@@ -724,7 +807,7 @@ private:
                                  Array<const AssetIndexEntry*>& entries,
                                  bool fromSettings) noexcept {
         if (matcher.kind == CookPathKind::Asset) {
-            auto path = ParseLogicalPath(allocator_, text, nullptr);
+            auto path = layout_.ParsePath(text);
             if (!path) {
                 return Result<void>::Failure(path.Error());
             }
@@ -873,6 +956,13 @@ private:
         const bool soft = !source_ && request_.settings->cookSoftReferences;
         const CookProcessor* classifier = Classifier(entry);
         for (const PackageDependencyEntry& dependency : entry.dependencies) {
+            // 참조 방향은 따라가지 않는 Soft도 본다(실행 중에 로드하지 못한다 — 4.8절 5). Skip한
+            // 간선은 쿠킹 결과가 쓰지 않으므로 보지 않는다.
+            if (CookDependencyFollowed(classifier, request_.profile, entry, dependency, true) &&
+                !CheckReference(entry, dependency.asset)) {
+                continue;
+            }
+
             // Skip한 간선은 진단·excluded 없이 빠진다(다른 대상이 걸면 그 간선으로 대상이 된다).
             if (CookDependencyFollowed(classifier, request_.profile, entry, dependency, soft)) {
                 Follow(id, dependency.asset, dependency.kind == PackageDependencyKind::Hard);
@@ -888,7 +978,9 @@ private:
                 const AssetId member = CookBundleTagMember(tag);
                 if (member.IsNull()) {
                     Diagnose(AssetDiagnosticCode::CorruptPackage, false, id);
-                } else {
+                } else if (HasCheckedEdge(classifier, entry, member)
+                               ? CanFollow(entry, member)
+                               : CheckReference(entry, member)) {
                     Follow(id, member, true);
                 }
             }
@@ -1012,6 +1104,7 @@ private:
 
     Allocator& allocator_;
     const CookTargetRequest& request_;
+    const ProjectLayout& layout_;
     CookTargetSet& out_;
     // 에디터 원천 모드인지다(22.4절 3).
     bool source_ = false;
@@ -1056,7 +1149,7 @@ CookPrimaryAssetJudge::CookPrimaryAssetJudge(Allocator& allocator) noexcept
       kinds_(allocator) {
 }
 
-Result<void> CookPrimaryAssetJudge::Initialize(TypeRegistry& types,
+Result<void> CookPrimaryAssetJudge::Initialize(const ProjectLayout& layout, TypeRegistry& types,
                                                const CookSettings& settings) noexcept {
     if (ready_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -1073,7 +1166,7 @@ Result<void> CookPrimaryAssetJudge::Initialize(TypeRegistry& types,
         built = ruleTypes_.TryPushBack(wanted.Value());
         for (usize at = 0; built && at < rule.directories.Size(); ++at) {
             PathMatcher matcher(*allocator_);
-            built = MakeMatcher(*allocator_, rule.directories[at].View(), matcher);
+            built = MakeMatcher(layout, rule.directories[at].View(), matcher);
             if (built) {
                 built = kinds_.TryPushBack(matcher.kind);
             }
@@ -1137,13 +1230,13 @@ Result<bool> CookPrimaryAssetJudge::Judge(const AssetIndexEntry& entry) const no
     return Result<bool>::Success(false);
 }
 
-Result<bool> IsCookPrimaryAsset(Allocator& scratch, TypeRegistry& types,
-                                const CookSettings& settings,
+Result<bool> IsCookPrimaryAsset(Allocator& scratch, const ProjectLayout& layout,
+                                TypeRegistry& types, const CookSettings& settings,
                                 const AssetIndexEntry& entry) noexcept {
     // 대상 계산(MarkPrimaryAssets)처럼 모든 규칙의 타입·디렉터리를 본다 — 앞 규칙이 맞아도 뒤
     // 규칙의 설정 위반은 오류다(같은 설정에 같은 오류).
     CookPrimaryAssetJudge judge(scratch);
-    if (auto ready = judge.Initialize(types, settings); !ready) {
+    if (auto ready = judge.Initialize(layout, types, settings); !ready) {
         return Result<bool>::Failure(ready.Error());
     }
 

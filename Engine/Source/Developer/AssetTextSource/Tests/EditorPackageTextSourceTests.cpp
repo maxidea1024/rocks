@@ -425,8 +425,7 @@ struct ReadSide {
     }
 
     Result<void> List() noexcept {
-        return source.ListAssets(TextSyncAssetMount::Game,
-                                 layout.ContentDirectory(AssetMount::Game), entries);
+        return source.ListAssets("/Game", layout.ContentDirectory(AssetMount::Game), entries);
     }
 
     const TextSyncAssetEntry* Find(uint64 id) const noexcept {
@@ -561,9 +560,9 @@ TEST(EditorPackageTextSource_ListAndGather) {
     CHECK(town->file.View().EndsWith(TownFileName));
 
     Array<TextSyncAssetEntry> other(TextAllocator());
-    auto engine = read.source.ListAssets(TextSyncAssetMount::Engine, content, other);
+    auto engine = read.source.ListAssets("/Engine", content, other);
     CHECK(!engine && engine.Error() == ErrorCode::WrongContext);
-    auto elsewhere = read.source.ListAssets(TextSyncAssetMount::Game, OtherContentFolder, other);
+    auto elsewhere = read.source.ListAssets("/Game", OtherContentFolder, other);
     CHECK(!elsewhere && elsewhere.Error() == ErrorCode::WrongContext);
     CHECK(other.IsEmpty());
 
@@ -757,7 +756,7 @@ TEST(EditorPackageTextSource_SessionDiskGather) {
     EditorPackageTextSource& source = session.Value()->Source();
     const StringView content = session.Value()->Layout().ContentDirectory(AssetMount::Game);
     Array<TextSyncAssetEntry> entries(TextAllocator());
-    REQUIRE(source.ListAssets(TextSyncAssetMount::Game, content, entries));
+    REQUIRE(source.ListAssets("/Game", content, entries));
     REQUIRE(entries.Size() == 1);
     CHECK(entries[0].id == FixedId(TextPrefabId).value);
     CHECK(entries[0].path.View() == TextPrefabPath);

@@ -7,6 +7,7 @@
 #include <AssetCooker/CookHeaderHashes.h>
 #include <AssetCooker/CookKeys.h>
 #include <AssetCooker/EditorSourceManifest.h>
+#include <AssetDatabase/ProjectLayout.h>
 #include <AssetRuntime/LocalizedAssetCulture.h>
 #include <TargetProfiles/TargetProfile.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -33,14 +34,19 @@ namespace {
 constexpr StringView Root = "cook-config";
 constexpr StringView EngineDirectory = "cook-config/Engine";
 constexpr StringView ProjectDirectory = "cook-config/Project";
+// 쿠킹 규칙의 경로를 읽는 배치의 루트다(디스크는 보지 않는다).
+constexpr StringView LayoutProjectRoot =
+    IsWindows ? "C:/CookConfig/Project" : "/CookConfig/Project";
+constexpr StringView LayoutEngineRoot = IsWindows ? "C:/CookConfig/Engine" : "/CookConfig/Engine";
 
 Span<const uint8> Text(const char* text) noexcept {
     return Span<const uint8>(reinterpret_cast<const uint8*>(text), strlen(text));
 }
 
 struct ConfigScene {
-    ConfigScene() noexcept : files(env.allocator, Root) {
-        registered = static_cast<bool>(generated::AssetCooker::RegisterModuleTypes(env.modules));
+    ConfigScene() noexcept : files(env.allocator, Root), layout(env.allocator) {
+        registered = generated::AssetCooker::RegisterModuleTypes(env.modules) &&
+                     layout.Initialize(LayoutProjectRoot, LayoutEngineRoot);
     }
 
     bool Ready() const noexcept {
@@ -56,6 +62,7 @@ struct ConfigScene {
         context.types = &env.types;
         context.engineConfigDirectory = EngineDirectory;
         context.projectConfigDirectory = ProjectDirectory;
+        context.layout = &layout;
         return context;
     }
 
@@ -79,6 +86,7 @@ struct ConfigScene {
 
     AssetEnv env;
     MemoryFileSystem files;
+    ProjectLayout layout;
     bool registered = false;
 };
 
@@ -305,14 +313,16 @@ TEST(CookConfig_SettingsFields) {
         {"/Engines/", CookPathKind::Invalid},
     };
     for (const PathCase& item : paths) {
-        auto kind = ClassifyCookPath(allocator, item.text);
+        auto kind = ClassifyCookPath(scene.layout, item.text);
         CHECK(kind && kind.Value() == item.kind);
     }
 
     // 할당 실패는 규칙 위반과 구분한다.
     test::NFailAllocator failing(allocator);
+    ProjectLayout failingLayout(failing);
+    REQUIRE(failingLayout.Initialize(LayoutProjectRoot, LayoutEngineRoot));
     failing.FailOnAttempt(1);
-    auto failed = ClassifyCookPath(failing, "/Game/SomewhatLongerDirectoryName/Asset");
+    auto failed = ClassifyCookPath(failingLayout, "/Game/SomewhatLongerDirectoryName/Asset");
     const bool attempted = failing.Attempts() >= 1;
     failing.DisableFailure();
     CHECK(!attempted || (!failed && failed.Error() == ErrorCode::OutOfMemory));

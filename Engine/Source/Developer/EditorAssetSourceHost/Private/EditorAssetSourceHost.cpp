@@ -341,7 +341,8 @@ Result<void> HostReadConfiguration(EditorAssetSourceHost::Impl& impl) noexcept {
                                    desc.configAccess,
                                    desc.types,
                                    impl.engineConfig.View(),
-                                   desc.layout->ConfigDirectory()};
+                                   desc.layout->ConfigDirectory(),
+                                   desc.layout};
     const TargetProfileContext profileContext{&impl.allocator,
                                               &impl.files,
                                               desc.configRegistry,

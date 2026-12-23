@@ -17,7 +17,8 @@
 // 쿠킹 매니페스트 헤더·cookKey 입력이다(NuggetKeyWriter WriteReflected — 필드 이름·타입·값).
 //
 // 사용 예:
-//   CookConfigContext context{&allocator, &files, &registry, access, &types, engineConfig, config};
+//   CookConfigContext context{&allocator,   &files, &registry, access, &types,
+//                             engineConfig, config, &layout};
 //   TargetProfile profile(allocator);
 //   TextDiagnostics diagnostics(allocator);
 //   CookConfigFailure failure;
@@ -27,6 +28,7 @@
 //   auto settingsHash = HashTargetProfile(context, profile);
 namespace rocks {
 
+class ProjectLayout;
 class TypeRegistry;
 
 // PrimaryAsset 규칙 하나다(UE FPrimaryAssetTypeInfo의 타입·Directories 대응): type(클래스 도구
@@ -129,6 +131,9 @@ struct CookConfigContext {
     // 엔진 설정 디렉터리(`Engine/Config`)와 프로젝트 설정 디렉터리(`<Project>/Config`)다.
     StringView engineConfigDirectory{};
     StringView projectConfigDirectory{};
+    // 쿠킹 규칙의 경로를 읽는 프로젝트 배치다(ReadCookSettings가 쓴다 — 어떤 마운트가 있는지는
+    // 배치가 안다, Docs/Design/AssetSystem 4.8절 3).
+    const ProjectLayout* layout = nullptr;
 };
 
 // 실패한 파일이다.
@@ -209,9 +214,9 @@ ROCKS_ASSETCOOKER_API Result<void> ReadTargetProfile(const CookConfigContext& co
                                                      reflection_text::TextDiagnostics& diagnostics,
                                                      CookConfigFailure* failure) noexcept;
 
-// 쿠킹 규칙을 읽는다(파일이 없으면 기본값). 거부(InvalidSetting): JSON 문법, 대입 진단, 경로(논리
-// 경로·디렉터리 규칙), PrimaryAsset 타입(등록된 Asset 파생 클래스가 아님)·디렉터리. 그 밖 오류는
-// ReadTargetProfile과 같다.
+// 쿠킹 규칙을 읽는다(파일이 없으면 기본값). context.layout이 없으면 InvalidArgument다.
+// 거부(InvalidSetting): JSON 문법, 대입 진단, 경로(논리 경로·디렉터리 규칙), PrimaryAsset
+// 타입(등록된 Asset 파생 클래스가 아님)·디렉터리. 그 밖 오류는 ReadTargetProfile과 같다.
 ROCKS_ASSETCOOKER_API Result<void> ReadCookSettings(const CookConfigContext& context,
                                                     CookSettings& out,
                                                     reflection_text::TextDiagnostics& diagnostics,
@@ -253,13 +258,15 @@ enum class CookPathKind : uint8 {
     Invalid,
     // 논리 경로 하나(`/Game/A/B`).
     Asset,
-    // 디렉터리(끝 '/' — `/Game/`·`/Engine/`은 그 마운트 전체, Docs/Design/AssetSystem 4.7절).
+    // 디렉터리(끝 '/' — `/Game/`·`/Engine/`·`/Fishing/`은 그 마운트 전체, Docs/Design/AssetSystem
+    // 4.7절·4.8절).
     Directory
 };
 
-// text의 형식을 판정한다(디렉터리는 끝 '/'를 뗀 경로가 마운트이거나 논리 경로 규칙을 지킨다 — 규칙
-// 위반은 Invalid). 오류: 할당 실패 OutOfMemory(규칙 위반과 구분한다).
-ROCKS_ASSETCOOKER_API Result<CookPathKind> ClassifyCookPath(Allocator& allocator,
+// text의 형식을 판정한다(디렉터리는 끝 '/'를 뗀 경로가 layout의 마운트이거나 논리 경로 규칙을
+// 지킨다 — 규칙 위반과 layout에 없는 마운트는 Invalid). 오류: 할당 실패 OutOfMemory(규칙 위반과
+// 구분한다).
+ROCKS_ASSETCOOKER_API Result<CookPathKind> ClassifyCookPath(const ProjectLayout& layout,
                                                             StringView text) noexcept;
 
 } // namespace rocks

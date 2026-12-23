@@ -122,6 +122,10 @@ struct CookTargetRequest {
     // 보는 시험이 쓰고, 쿠킹 흐름(CookProject)과 에디터 원천 준비는 늘 준다.
     const CookProcessorTable* processors = nullptr;
     const TargetProfile* profile = nullptr;
+    // 쿠킹 대상에서 꺼지는 플러그인의 마운트다(ProjectCookPluginMounts —
+    // Docs/Design/AssetSystem 4.8절 8). 그 아래 에셋은 쿠킹하지 않고, 쿠킹하는 에셋이 참조하면 오류
+    // CrossMountReference다. 에디터 원천은 쓰지 않는다(에디터가 켠 플러그인을 그대로 본다).
+    Span<const AssetMount> disabledMounts{};
 };
 
 struct CookTargetSet {
@@ -157,13 +161,17 @@ struct CookTargetSet {
 // alwaysCook·인자로 명시하면 경고지만, 항목 자신이 에디터 콘텐츠가 아닌 더 넓은 지정(`/Engine/`)이
 // 품은 에디터 콘텐츠는 진단 없이 뺀다. 부분 쿠킹 인자의 제외 대상은 자신은 넣지 않고 역방향
 // Build만 넓힌다.
-// 언어별 에셋 판(`/<마운트>/Localized/<언어>/…` — Docs/Design/Localization 6.5절 "LZ5d2b 구현
-// 규칙"): 원본이 대상이 되면 settings->cultures 언어 하나라도 고를 수 있는 언어 폴더의 판도
-// 대상이고 그 의존을 따라간다. 지정 밖 언어의 판과 원본이 neverCook·`/Engine/Editor/`로 빠지는
-// 판은 제외 대상이다(디렉터리가 품으면 진단 없음). 경로·언어 폴더 오류와 원본 없음은 오류
-// InvalidPath, 같은 경로 원본 DuplicatePath, 원본과 대표 타입이 다르면 TypeMismatch, 판 자신이
-// 같은 id면 DuplicateAssetId(asset = 판)이고 그 판은 쿠킹하지 않는다. 에디터 원천 모드는 판을
-// 넣지 않는다.
+// 참조 방향(AssetSystem 4.8절 5): 쿠킹하는 에셋의 Hard·Soft 의존과 bundle 구성원이
+// ProjectLayout::CanReference를 어기거나 disabledMounts를 가리키면 오류 CrossMountReference(asset =
+// 참조하는 에셋, related = 대상)와 영어 Log Error 한 줄이고 그 의존은 따라가지 않는다(판정 처리기가
+// Skip한 의존은 보지 않는다). disabledMounts 아래 에셋은 디렉터리·PrimaryAsset 규칙이 품으면 진단
+// 없이 빠지고, 경로로 명시하면 NeverCookReferenced 경고다. 언어별 에셋
+// 판(`/<마운트>/Localized/<언어>/…` — Docs/Design/Localization 6.5절 "LZ5d2b 구현 규칙"): 원본이
+// 대상이 되면 settings->cultures 언어 하나라도 고를 수 있는 언어 폴더의 판도 대상이고 그 의존을
+// 따라간다. 지정 밖 언어의 판과 원본이 neverCook·`/Engine/Editor/`로 빠지는 판은 제외
+// 대상이다(디렉터리가 품으면 진단 없음). 경로·언어 폴더 오류와 원본 없음은 오류 InvalidPath, 같은
+// 경로 원본 DuplicatePath, 원본과 대표 타입이 다르면 TypeMismatch, 판 자신이 같은 id면
+// DuplicateAssetId(asset = 판)이고 그 판은 쿠킹하지 않는다. 에디터 원천 모드는 판을 넣지 않는다.
 // 오류: 요청 인자(engineContent 포함) null·모르는 mode·EditorSource의 빈 paths·디렉터리 인자·
 // existing·processors와 profile 중 하나만 줌 InvalidArgument, 색인·TypeRegistry 조회 오류
 // (ListByType·처리기 Find의 ShuttingDown 등), 언어 폴더 고르기 오류, 할당 실패. 설정 경로·언어는
@@ -208,7 +216,7 @@ ROCKS_ASSETCOOKER_API Result<bool> IsCookEditorOnlyType(TypeRegistry& types, Typ
 // Initialize 때 한 번 만들어 준비마다 쓴다(설정은 원천 수명 동안 고정). 판정은
 // IsCookPrimaryAsset·대상 계산의 PrimaryAsset 표시와 같다. 한 스레드에서 쓴다. 예:
 //   CookPrimaryAssetJudge judge(allocator);
-//   if (auto ready = judge.Initialize(types, settings); !ready) { ... }
+//   if (auto ready = judge.Initialize(layout, types, settings); !ready) { ... }
 //   auto primary = judge.Judge(*entry);
 class ROCKS_ASSETCOOKER_API CookPrimaryAssetJudge final {
 public:
@@ -216,11 +224,12 @@ public:
     CookPrimaryAssetJudge(const CookPrimaryAssetJudge&) = delete;
     CookPrimaryAssetJudge& operator=(const CookPrimaryAssetJudge&) = delete;
 
-    // 규칙마다 타입(AcquireByToolName)과 디렉터리 판정을 만든다. types는 판정기보다 오래 산다.
-    // 실패하면 판정기는 비고 다시 부를 수 있다. 오류: 두 번째 호출(성공 뒤) InvalidArgument, 규칙
-    // 타입 이름이 등록되지 않음·디렉터리 형식 위반 InvalidArgument, TypeRegistry 조회의 그 밖의
-    // 오류, 할당 실패.
-    Result<void> Initialize(TypeRegistry& types, const CookSettings& settings) noexcept;
+    // 규칙마다 타입(AcquireByToolName)과 디렉터리 판정을 만든다. layout은 부르는 동안만 쓰고
+    // types는 판정기보다 오래 산다. 실패하면 판정기는 비고 다시 부를 수 있다. 오류: 두 번째
+    // 호출(성공 뒤) InvalidArgument, 규칙 타입 이름이 등록되지 않음·디렉터리 형식 위반
+    // InvalidArgument, TypeRegistry 조회의 그 밖의 오류, 할당 실패.
+    Result<void> Initialize(const ProjectLayout& layout, TypeRegistry& types,
+                            const CookSettings& settings) noexcept;
 
     // entry가 어느 규칙(타입 또는 등록된 파생, 디렉터리 아래)에 맞는지다(규칙 순으로 보고 처음
     // 맞으면 참). 오류: Initialize 전 InvalidArgument, IsA의 NotFound·TypeMismatch 밖 오류(종료 뒤
@@ -243,12 +252,12 @@ private:
 // 그 마운트 전체)에 맞는지다. 대상 계산의 PrimaryAsset 표시와 같은 판정이다(판정기를 만들어 한 번
 // 쓴다 — 여러 번 판정하면 CookPrimaryAssetJudge를 쓴다). 대상 계산처럼 모든 규칙의 타입·디렉터리를
 // 본다(앞 규칙이 맞아도 뒤 규칙의 설정 위반은 오류다). scratch는 판정기의 임시 저장소다. 예:
-//   auto primary = IsCookPrimaryAsset(allocator, types, settings, *entry);
+//   auto primary = IsCookPrimaryAsset(allocator, layout, types, settings, *entry);
 // 오류: 규칙 타입 이름이 등록되지 않음·디렉터리 형식 위반 InvalidArgument, TypeRegistry 조회의 그
 // 밖의 오류, 할당 실패.
-ROCKS_ASSETCOOKER_API Result<bool> IsCookPrimaryAsset(Allocator& scratch, TypeRegistry& types,
-                                                      const CookSettings& settings,
-                                                      const AssetIndexEntry& entry) noexcept;
+ROCKS_ASSETCOOKER_API Result<bool>
+IsCookPrimaryAsset(Allocator& scratch, const ProjectLayout& layout, TypeRegistry& types,
+                   const CookSettings& settings, const AssetIndexEntry& entry) noexcept;
 
 // entry의 `Bundle.<이름>` 태그가 모두 이름이 있고 값이 null이 아닌 AssetId인지다(대상 계산은
 // 틀린 태그를 CorruptPackage 진단으로, 에디터 원천 PrimaryInfo는 CorruptData로 답한다 —

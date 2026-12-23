@@ -1,8 +1,8 @@
 #include "AssetBrowserActions.h"
 
-#include "../AssetBrowserGamePath.h"
 #include "../AssetBrowserLog.h"
 #include "../AssetBrowserPathLeaf.h"
+#include "../AssetBrowserWritablePath.h"
 #include "../Model/AssetBrowserModel.h"
 
 #include <AssetDatabase/AssetIndex.h>
@@ -240,6 +240,10 @@ AssetBrowserFailureKind AssetBrowserActions::Classify(AssetBrowserActionKind act
         return AssetBrowserFailureKind::Occupied;
     }
 
+    if (!report.moveConflicts.IsEmpty()) {
+        return AssetBrowserFailureKind::CrossMountReference;
+    }
+
     if (action == AssetBrowserActionKind::Undo &&
         report.diagnostic.code == AssetDiagnosticCode::ReferencedBy) {
         return AssetBrowserFailureKind::ReferencedSince;
@@ -348,7 +352,8 @@ void AssetBrowserActions::Fail(ErrorCode error, StringView path) noexcept {
                            .kind = Classify(action_, error, report_),
                            .path = shown,
                            .error = error,
-                           .diagnostic = report_.diagnostic.code});
+                           .diagnostic = report_.diagnostic.code,
+                           .conflicts = report_.moveConflicts.View()});
     Finish();
 }
 
@@ -435,9 +440,8 @@ Result<void> AssetBrowserActions::CreateFolder(StringView path, DoneCallback&& o
         return begun;
     }
 
-    // 쓸 수 있는 곳은 임포트·New Level과 같은 `/Game` 아래다(33.12절 4). 마운트 뿌리 자신은 만들
-    // 대상이 아니다.
-    if (!IsAssetBrowserGamePath(path) || path == GameMount) {
+    // 쓸 수 있는 곳은 임포트·New Level과 같다(33.12절 4). 마운트 뿌리 자신은 만들 대상이 아니다.
+    if (!IsAssetBrowserWritablePath(session_.Layout(), path) || IsAssetBrowserMountRoot(path)) {
         Fail(ErrorCode::InvalidArgument, path);
         return Result<void>::Success();
     }
@@ -485,18 +489,22 @@ bool AssetBrowserActions::CanMoveItem(const AssetBrowserModel& model, StringView
         parent = item.folder;
     }
 
-    // 다른 마운트·제자리·자기 자신은 거부한다. 폴더를 자기 아래로 옮기지 않는다.
-    return model.Folder(parent)->mount == target->mount && parent != targetFolder &&
-           key != targetKey && !(entry.folder && IsStrictlyBelowFolder(key, targetKey));
+    // 다른 마운트로는 둘 다 쓸 수 있는 콘텐츠일 때만 옮긴다(`/Game`↔프로젝트 플러그인 — AssetSystem
+    // 4.8절 7, 금지된 참조가 생기는지는 세션이 본다). 제자리·자기 자신은 거부한다. 폴더를 자기
+    // 아래로 옮기지 않는다.
+    const AssetBrowserFolder& source = *model.Folder(parent);
+    const bool mounts =
+        source.mount == target->mount || (source.IsWritable() && target->IsWritable());
+    return mounts && parent != targetFolder && key != targetKey &&
+           !(entry.folder && IsStrictlyBelowFolder(key, targetKey));
 }
 
 bool AssetBrowserActions::CanCopyItem(const AssetBrowserModel& model, StringView path,
                                       uint32 targetFolder) noexcept {
     const AssetBrowserFolder* target = model.Folder(targetFolder);
     const AssetBrowserViewEntry entry = model.FindEntryByViewKey(model.FindViewKeyByPath(path));
-    // 쓸 수 있는 곳은 임포트·New Folder와 같은 `/Game` 아래다(UE bCanBeModified).
-    if (target == nullptr || target->pending || !entry.IsValid() ||
-        !IsAssetBrowserGamePath(target->path.View())) {
+    // 쓸 수 있는 곳은 임포트·New Folder와 같다(UE bCanBeModified).
+    if (target == nullptr || target->pending || !entry.IsValid() || !target->IsWritable()) {
         return false;
     }
 
@@ -528,21 +536,33 @@ Result<void> AssetBrowserActions::MoveTo(Span<const StringView> paths, StringVie
     }
 
     group_ = rocks::Move(group.Value());
+    // 마운트를 넘어 함께 옮기는 에셋이다(AssetSystem 4.8절 7 — 고른 순서와 관계없이 서로의 참조를
+    // 도착한 뒤로 본다).
+    Array<AssetMovePeer> peers(allocator_);
+    if (auto collected = CollectMovePeers(paths, targetFolder, peers); !collected) {
+        Fail(collected.Error(), paths.IsEmpty() ? targetFolder : paths[0]);
+        return Result<void>::Success();
+    }
+
     String target(allocator_);
+    usize recorded = 0;
     for (const StringView path : paths) {
         // 같은 이름으로 대상 폴더 안에 둔다(경로 마지막 구성 요소).
         const StringView name = AssetBrowserPathLeaf(path);
         if (!target.TryAssign(targetFolder) || !target.TryAppend("/") || !target.TryAppend(name)) {
+            RevertCrossMountMoves(peers.View(), recorded);
             Fail(ErrorCode::OutOfMemory, path);
             return Result<void>::Success();
         }
 
-        if (auto moved = session_.Move(path, target.View(), report_); !moved) {
+        if (auto moved = session_.Move(path, target.View(), report_, peers.View()); !moved) {
+            RevertCrossMountMoves(peers.View(), recorded);
             Fail(moved.Error(), path);
             return Result<void>::Success();
         }
 
         result_.changed = true;
+        recorded += report_.recorded ? 1 : 0;
         if (!AddSelect(report_.path.View())) {
             Log::Warning(LogAssetBrowser, "The moved asset '{Path}' could not be selected",
                          report_.path.View());
@@ -553,14 +573,66 @@ Result<void> AssetBrowserActions::MoveTo(Span<const StringView> paths, StringVie
     return Result<void>::Success();
 }
 
+Result<void> AssetBrowserActions::CollectMovePeers(Span<const StringView> paths,
+                                                   StringView targetFolder,
+                                                   Array<AssetMovePeer>& out) noexcept {
+    // 대상 폴더는 마운트 뿌리("/Fishing")이거나 그 아래 경로다.
+    const ProjectLayout& layout = session_.Layout();
+    auto root = layout.ParseMount(targetFolder);
+    if (!root) {
+        return Result<void>::Failure(root.Error());
+    }
+
+    AssetMount arrival = root.Value();
+    if (arrival == AssetMount::None) {
+        auto folder = layout.ParsePath(targetFolder);
+        if (!folder) {
+            return Result<void>::Failure(folder.Error());
+        }
+
+        arrival = layout.MountOf(folder.Value());
+    }
+
+    for (const StringView path : paths) {
+        if (auto collected = session_.CollectMovePeers(path, arrival, out); !collected) {
+            return collected;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void AssetBrowserActions::RevertCrossMountMoves(Span<const AssetMovePeer> peers,
+                                                usize count) noexcept {
+    // 한 마운트 안의 이동은 성공한 것을 남긴다(22.5절). 마운트를 넘는 이동은 되돌리지 않으면 금지된
+    // 참조가 남을 수 있다.
+    if (peers.IsEmpty() || count == 0) {
+        return;
+    }
+
+    AssetOperationReport reverted(allocator_);
+    for (usize at = 0; at < count; ++at) {
+        if (auto step = session_.RevertGroupStep(reverted); !step) {
+            Log::Error(LogAssetBrowser,
+                       "A move across content mounts failed and {Count} earlier moves could not be "
+                       "reverted ({Error}); undo the move to try again",
+                       count - at, ErrorCodeName(step.Error()));
+            return;
+        }
+    }
+
+    result_.changed = false;
+    result_.select.Clear();
+}
+
 Result<void> AssetBrowserActions::CopyTo(Span<const StringView> paths, StringView targetFolder,
                                          DoneCallback&& onDone) noexcept {
     if (auto begun = Begin(AssetBrowserActionKind::Copy, rocks::Move(onDone)); !begun) {
         return begun;
     }
 
-    // 쓸 수 있는 곳은 `/Game` 아래다(36.3절 21).
-    if (paths.IsEmpty() || !IsAssetBrowserGamePath(targetFolder)) {
+    // 쓸 수 있는 콘텐츠 아래로만 복사한다(36.3절 21).
+    if (paths.IsEmpty() || !IsAssetBrowserWritablePath(session_.Layout(), targetFolder)) {
         Fail(ErrorCode::InvalidArgument, paths.IsEmpty() ? targetFolder : paths[0]);
         return Result<void>::Success();
     }
@@ -655,7 +727,7 @@ Result<void> AssetBrowserActions::CopyFolder(const LogicalPath& source, StringVi
     // 원본 폴더와 그 아래 폴더 기록·에셋 경로를 먼저 복사해 둔다(복사가 색인을 바꾼다).
     const AssetIndex& index = session_.Service().Index();
     Array<const AssetIndexFolder*> records(allocator_);
-    if (auto listed = index.Folders(source.GetMount(), records); !listed) {
+    if (auto listed = index.Folders(session_.Layout().MountOf(source), records); !listed) {
         return listed;
     }
 
@@ -827,8 +899,8 @@ Result<bool> AssetBrowserActions::FindFolderRecord(StringView path, String& spel
     }
 
     Array<const AssetIndexFolder*> records(allocator_);
-    if (auto listed = session_.Service().Index().Folders(parsed.Value().GetMount(), records);
-        !listed) {
+    const AssetMount mount = session_.Layout().MountOf(parsed.Value());
+    if (auto listed = session_.Service().Index().Folders(mount, records); !listed) {
         return Result<bool>::Failure(listed.Error());
     }
 
@@ -851,11 +923,12 @@ Result<usize> AssetBrowserActions::PrepareDelete() noexcept {
         return Result<usize>::Failure(reserved.Error());
     }
 
+    const ProjectLayout& layout = session_.Layout();
     usize dirty = 0;
     for (const String& path : paths_) {
         AssetId id{};
         if (auto parsed = ParseLogicalPath(allocator_, path.View()); parsed) {
-            engine_ = engine_ || parsed.Value().GetMount() == AssetMount::Engine;
+            engine_ = engine_ || layout.IsEngineOwned(layout.MountOf(parsed.Value()));
             if (auto entry = session_.Service().Index().FindByPath(parsed.Value()); entry) {
                 id = entry.Value()->id;
             } else if (auto owner = session_.Packages().FindPathOwner(parsed.Value(), AssetId{});
@@ -1024,7 +1097,7 @@ Result<void> AssetBrowserActions::CollectFolderDelete(Span<const StringView> fol
 
     for (const StringView folder : folders) {
         auto parsed = ParseLogicalPath(allocator_, folder);
-        if (!parsed || !IsAssetBrowserGamePath(folder) || folder == GameMount) {
+        if (!parsed || !IsAssetBrowserWritablePath(session_.Layout(), folder)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -1068,8 +1141,16 @@ Result<void> AssetBrowserActions::CollectFolderDelete(Span<const StringView> fol
 
     // 대상과 그 아래 폴더 기록을 깊은 것(긴 경로)부터 둔다 — 자손 경로는 늘 조상보다 길다.
     Array<const AssetIndexFolder*> records(allocator_);
-    if (auto listed = index.Folders(AssetMount::Game, records); !listed) {
-        return listed;
+    const ProjectLayout& layout = session_.Layout();
+    for (usize at = 0; at < layout.MountCount(); ++at) {
+        const AssetMount mount = AssetMountAt(at);
+        if (!IsEditableContentMount(layout, mount)) {
+            continue;
+        }
+
+        if (auto listed = index.Folders(mount, records); !listed) {
+            return listed;
+        }
     }
 
     for (const AssetIndexFolder* record : records) {

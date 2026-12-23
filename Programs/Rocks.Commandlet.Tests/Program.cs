@@ -1209,7 +1209,7 @@ try
 
     // 엔진 표(AssetSystem 4.7절 "EC1b 구현 세부" 3·8): 임시 엔진(--engine-dir)의 Config/AssetAliases.json.
     // 목록은 /Game 표 다음 /Engine 표, remove는 경로의 마운트 표, 기본 prune은 엔진 표를 남기고
-    // --mount=Engine만 정리, 잘못된 --mount 값은 사용법 2, 엔진 표 줄은 {Engine}/Config.
+    // --mount=Engine만 정리, 모르는 --mount 이름은 2와 있는 이름, 엔진 표 줄은 Engine/Config(4.8절 6).
     string engineDirectory = Path.Combine(aliasDirectory, "Engine");
     string engineConfig = Path.Combine(engineDirectory, "Config");
     Directory.CreateDirectory(engineConfig);
@@ -1239,13 +1239,13 @@ try
     ProcessResult enginePrune = await RunAlias("asset-alias-prune", "--mount=Engine", projectOption, engineOption);
     ReportAlias("asset-alias-prune --mount=Engine", enginePrune.ExitCode == 0 &&
         enginePrune.StdOut == "asset-alias-prune: 1 removed, 1 in use, 1 kept\n" &&
-        enginePrune.StdErr.Contains("asset-alias-prune: AliasInUse: {Engine}/Config/Engine.ini:2: warning /Engine/Al/Named is still named",
+        enginePrune.StdErr.Contains("asset-alias-prune: AliasInUse: Engine/Config/Engine.ini:2: warning /Engine/Al/Named is still named",
             StringComparison.Ordinal) &&
         !File.ReadAllText(engineAliasFile).Contains("/Engine/Al/Old", StringComparison.Ordinal) &&
         File.ReadAllText(aliasFile).Contains("/Game/Al/Kept", StringComparison.Ordinal), enginePrune);
     ProcessResult badMount = await RunAlias("asset-alias-prune", "--mount=Plugin", projectOption, engineOption);
     ReportAlias("asset-alias-prune bad --mount", badMount.ExitCode == 2 &&
-        badMount.StdErr.StartsWith("usage: asset-alias-prune", StringComparison.Ordinal), badMount);
+        badMount.StdErr.Contains("--mount=Plugin: no such content mount (mounts: Game, Engine", StringComparison.Ordinal), badMount);
     ProcessResult engineRemoved = await RunAlias("asset-alias-remove", "/Engine/Al/Named", projectOption, engineOption);
     ReportAlias("asset-alias-remove /Engine", engineRemoved.ExitCode == 0 &&
         engineRemoved.StdOut == "asset-alias-remove: removed /Engine/Al/Named\n" &&
@@ -1254,7 +1254,7 @@ try
     File.WriteAllText(engineAliasFile, "{\"version\": 2, \"aliases\": []}");
     ProcessResult engineCorrupt = await RunAlias("asset-alias-list", projectOption, engineOption);
     ReportAlias("asset-alias-list corrupt engine table", engineCorrupt.ExitCode == 1 &&
-        engineCorrupt.StdErr.Contains("CorruptAliasTable: {Engine}/Config/AssetAliases.json: invalid version", StringComparison.Ordinal),
+        engineCorrupt.StdErr.Contains("CorruptAliasTable: Engine/Config/AssetAliases.json: invalid version", StringComparison.Ordinal),
         engineCorrupt);
     File.Delete(engineAliasFile);
     File.Delete(aliasFile);

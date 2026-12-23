@@ -11,7 +11,7 @@
 namespace rocks::editor {
 
 // text를 논리 경로로 푼다. 규칙 위반은 report 진단 InvalidPath다.
-Result<LogicalPath> ParseImportPath(Allocator& allocator, StringView text,
+Result<LogicalPath> ParseImportPath(const ProjectLayout& layout, StringView text,
                                     AssetOperationReport& report) noexcept;
 
 // 결과의 주 출력·추가 출력을 report에 옮긴다(경로는 imported, id는 ids — 주 출력 먼저). ids는

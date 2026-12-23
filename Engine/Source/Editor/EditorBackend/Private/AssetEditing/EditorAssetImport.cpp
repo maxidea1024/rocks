@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
+#include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/EditorBackendLog.h>
 #include <ReflectionText/TextDiagnostics.h>
@@ -31,9 +32,9 @@ StringView FileExtension(StringView file) noexcept {
 
 } // namespace
 
-Result<LogicalPath> ParseImportPath(Allocator& allocator, StringView text,
+Result<LogicalPath> ParseImportPath(const ProjectLayout& layout, StringView text,
                                     AssetOperationReport& report) noexcept {
-    auto path = ParseLogicalPath(allocator, text);
+    auto path = layout.ParsePath(text);
     if (!path && path.Error() == ErrorCode::InvalidArgument) {
         report.diagnostic.code = AssetDiagnosticCode::InvalidPath;
     }
@@ -122,13 +123,13 @@ Result<void> EditorAssetSession::Import(StringView sourceFile, StringView target
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto target = ParseImportPath(*allocator_, targetPath, report);
+    auto target = ParseImportPath(layout_, targetPath, report);
     if (!target) {
         return Result<void>::Failure(target.Error());
     }
 
     // 엔진 콘텐츠에는 임포트하지 않는다(STD52 — 명령 도구로).
-    if (target.Value().GetMount() != AssetMount::Game) {
+    if (!IsEditableContentMount(layout_, layout_.MountOf(target.Value()))) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -283,7 +284,7 @@ Result<void> EditorAssetSession::Reimport(StringView path, StringView newSource,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto target = ParseImportPath(*allocator_, path, report);
+    auto target = ParseImportPath(layout_, path, report);
     if (!target) {
         return Result<void>::Failure(target.Error());
     }

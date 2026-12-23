@@ -10,10 +10,10 @@ namespace rocks {
 
 namespace {
 
-constexpr StringView PluginKeys[] = {"fileVersion",  "version",     "versionName",
-                                     "friendlyName", "description", "category",
-                                     "enabledByDefault", "modules", "plugins",
-                                     "platforms"};
+constexpr StringView PluginKeys[] = {"fileVersion", "version",   "versionName",      "friendlyName",
+                                     "description", "category",  "enabledByDefault", "modules",
+                                     "plugins",     "platforms", "gameFeature"};
+constexpr StringView GameFeatureKeys[] = {"initialState"};
 
 } // namespace
 
@@ -37,6 +37,8 @@ void PluginDescriptor::Clear() noexcept {
     platforms_ = DescriptorValueSet{};
     version_ = 0;
     enabledByDefault_ = false;
+    isGameFeature_ = false;
+    gameFeatureInitialState_ = DescriptorGameFeatureState::Installed;
 }
 
 StringView PluginDescriptor::FilePath() const noexcept {
@@ -128,10 +130,33 @@ bool PluginDescriptor::ReadContent() noexcept {
         !reader.OptionalBool(root, "enabledByDefault", enabledByDefault_, present) ||
         !reader.ReadModules(root, modules_) || !reader.ReadReferences(root, true, dependencies_) ||
         !reader.OptionalValueSet(root, "platforms", "plugin",
-                                 Span<const StringView>(DescriptorPlatformNames), platforms_)) {
+                                 Span<const StringView>(DescriptorPlatformNames), platforms_) ||
+        !ReadGameFeature(reader, root)) {
         return failed();
     }
 
+    return true;
+}
+
+bool PluginDescriptor::ReadGameFeature(detail::DescriptorReader& reader, JsonValue root) noexcept {
+    const JsonValue feature = root.Find("gameFeature");
+    if (!feature.IsValid()) {
+        return true;
+    }
+
+    if (!feature.IsObject()) {
+        return reader.Corrupt("gameFeature must be a JSON object.");
+    }
+
+    uint32 state = 0;
+    if (!reader.RequireKeys(feature, "gameFeature", Span<const StringView>(GameFeatureKeys)) ||
+        !reader.RequiredEnum(feature, "initialState",
+                             Span<const StringView>(DescriptorGameFeatureStateNames), state)) {
+        return false;
+    }
+
+    isGameFeature_ = true;
+    gameFeatureInitialState_ = static_cast<DescriptorGameFeatureState>(state);
     return true;
 }
 

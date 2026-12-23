@@ -108,11 +108,11 @@
 7. **시험**: `AssetEdit_EngineMountRules`(CrossMountReference·반대 방향 정상·삭제 force·ID 수정 거부), `AssetLock_EngineWriteLockAndTempCleanup`(엔진 잠금을 다른 객체가 쥐면 엔진 저장 Busy·`/Game` 저장은 됨, 정리가 엔진 잠금을 못 잡으면 엔진 임시 파일을 남김·잡으면 지움, 엔진 전용 배치), `AssetAlias_EngineTableAndPrune`(엔진 경로 이동의 별칭이 엔진 표, 풀기, 기본 prune이 엔진 표를 건드리지 않음·`--mount=Engine`, 표 마운트 검증), `AssetSources_EngineRootReserved`(내장 `Engine`·예약 거부), `/Engine` 대상 임포트의 원본 루트(`AssetCookCommand_EngineContentRejects`의 끝 — 프로젝트 원본은 InvalidSource). 위 단계 표의 EC1b 시험 이름은 이 목록으로 읽는다(`AssetEngineEditTests.cpp`).
 8. **EC1b 후속**(2026-12-01 — 리뷰가 남긴 사소한 셋):
    - **원본 루트 겹침**: 엔진 디렉터리 아래(같은 경로 포함) 파일은 늘 `Engine` 루트로 기록한다 — `Locate`가 더 깊은 다른 루트보다 `Engine`을 먼저 고른다(엔진 원본 기록이 프로젝트 설정과 무관하게 같고, `/Engine` 임포트 원본 규칙이 사용자 루트에 가려지지 않는다). 그래서 `Config/AssetSources.json5` 항목의 경로가 엔진 디렉터리와 같거나 그 아래면 쓰일 수 없는 루트라 `InvalidSource`(InvalidArgument, detail = 항목 번호 + 1)다(조용히 무시하지 않는다). 파일에 없어서 더한 기본 `Project` 루트는 검사하지 않는다(엔진 디렉터리 안 프로젝트 — 그 아래 원본도 `Engine` 루트로 기록된다). 엔진 전용 배치(설정이 엔진의 `Config`)와 엔진 안 프로젝트에서는 엔진 안을 가리키는 항목(명시한 `"Project": "."` 포함)이 모두 거부된다 — 그 아래 파일은 어차피 `Engine` 루트이고, 엔진 밖 루트만 뜻이 있다.
-   - **별칭 명령 문구**: 엔진 표의 줄은 표 이름을 `{Engine}/Config/AssetAliases.json`으로 쓴다(`/Game` 표는 지금처럼 `Config/AssetAliases.json` — 깨진 표·읽기·쓰기 실패 줄). `asset-alias-prune --mount=Engine`의 `AliasInUse` 파일은 `{Engine}/Config/...`이고, 검색·쓰기 실패와 `AliasSearchTruncated` 줄의 디렉터리는 그 표의 Config 디렉터리(`AssetAliasTable::ConfigDirectory()` — 새 접근자)다.
+   - **별칭 명령 문구**: 엔진 표의 줄은 표 이름을 `Engine/Config/AssetAliases.json`으로 쓴다(`/Game` 표는 지금처럼 `Config/AssetAliases.json` — 깨진 표·읽기·쓰기 실패 줄). `asset-alias-prune --mount=Engine`의 `AliasInUse` 파일은 `Engine/Config/...`이고, 검색·쓰기 실패와 `AliasSearchTruncated` 줄의 디렉터리는 그 표의 Config 디렉터리(`AssetAliasTable::ConfigDirectory()` — 새 접근자)다.
    - **prune 텍스트 검색의 마운트**(CLI 시험이 찾은 EC1b 결함): 쓰임 검색이 `/Game` 텍스트만 찾아 엔진 표 prune이 쓰이는 `/Engine` 별칭을 지웠다. 검색은 표의 마운트(`/Game`·`/Engine`, ASCII 대소문자 무시)로 시작하는 경로 후보를 본다.
-   - **CLI 시험**: C# 제품 시험의 별칭 묶음이 임시 엔진(`--engine-dir`)으로 본다 — `asset-alias-list`가 `/Game` 표 다음 `/Engine` 표, `asset-alias-remove /Engine/...`가 엔진 표에서 지움, 기본 prune이 엔진 표를 남기고 `--mount=Engine`이 정리(`AliasInUse: {Engine}/Config/...`), 잘못된 `--mount` 값은 사용법 2, 깨진 엔진 표 줄의 `{Engine}/Config/AssetAliases.json`. 단위 시험 `AssetSources_EngineRootReserved`에 겹침(엔진과 같은 루트·엔진 아래 루트 거부, 엔진 안 기본 Project 루트의 원본이 `Engine`)을 더한다.
+   - **CLI 시험**: C# 제품 시험의 별칭 묶음이 임시 엔진(`--engine-dir`)으로 본다 — `asset-alias-list`가 `/Game` 표 다음 `/Engine` 표, `asset-alias-remove /Engine/...`가 엔진 표에서 지움, 기본 prune이 엔진 표를 남기고 `--mount=Engine`이 정리(`AliasInUse: Engine/Config/...`), 잘못된 `--mount` 값은 사용법 2, 깨진 엔진 표 줄의 `Engine/Config/AssetAliases.json`. 단위 시험 `AssetSources_EngineRootReserved`에 겹침(엔진과 같은 루트·엔진 아래 루트 거부, 엔진 안 기본 Project 루트의 원본이 `Engine`)을 더한다.
 
-### 4.8 플러그인 콘텐츠 마운트 `/<플러그인>`(설계 — 2026-12-24, MG5a–MG5c)
+### 4.8 플러그인 콘텐츠 마운트 `/<플러그인>`(2026-12-24, MG5a–MG5c)
 
 켜진 플러그인의 `Content/`를 `/<플러그인 이름>/...`으로 본다. 요청: [모듈식 게임플레이](../ModularGameplay/05-GameFeatures.ko.md) 5.2절. 4.7절의 마운트 둘을 목록으로 넓히는 일이고, 여기 적지 않은 것은 4.7절과 같다. UE 대조(UE 5.8): `PluginManager`가 켜진 플러그인의 `Content`를 `/<이름>/`으로 마운트하고, 참조 방향은 `AssetReferenceRestrictions` 플러그인의 기본 영역 규칙이 정한다.
 
@@ -121,9 +121,9 @@
    - `AssetMount`는 그 배치 안의 번호다. `Game` = 0과 `Engine` = 1은 고정이고, 플러그인은 2부터 이름 키 순서로 매긴다. `None` = 255는 "이 배치에 없음"이다. 플러그인 마운트의 상한은 250이고 넘으면 `CapacityExceeded`다. 번호는 디스크와 프로세스 밖으로 나가지 않는다(색인 캐시는 6번).
    - `ProjectLayout::SetPlugins(Span<const PluginMountDesc>)`가 `Initialize` 뒤에 목록을 바꾼다. 항목은 이름, 절대 경로, 소유자(프로젝트·엔진), `gameFeature` 여부, 선언한 의존 플러그인 이름이다. 배치는 지금처럼 디스크를 보지 않는다.
    - `ProjectPluginMounts::Collect(layout)`이 디스크를 읽어 그 목록을 만든다. 해석은 `ProjectPluginModules`와 같은 문맥(Editor 타깃, 호스트 플랫폼, 이 빌드의 구성)이고 두 곳이 해석 함수 하나를 같이 쓴다. `Content` 폴더가 있는 플러그인만 넣는다. 기술자나 해석이 틀리면 도구 시작 오류다. 플러그인 없이 조용히 열지 않는다.
-   - 프로젝트를 여는 자리는 모두 이 순서다: `Initialize` → `Collect` → `SetPlugins`. 자리는 `AssetCommandletSupport::OpenProject`, Strata의 프로젝트 열기, `EditorAssetSourceProject`다. 엔진 전용 배치(`asset-cook --engine`)에는 플러그인이 없다. 엔진 플러그인도 프로젝트가 켜야 있는 것이기 때문이다.
+   - 프로젝트를 여는 자리는 모두 이 순서다: `Initialize` → `Collect` → `SetPlugins`. 셋을 한 번에 하는 함수가 `MountProjectPlugins(layout, error)`다. 자리는 `AssetCommandletSupport::OpenProject`, Strata의 `EditorAssetSession::Open`, `EditorAssetSourceProject`, 문구 도구의 `EditorPackageTextSourceSession`이다. 엔진 전용 배치(`asset-cook --engine`)에는 플러그인이 없다. 엔진 플러그인도 프로젝트가 켜야 있는 것이기 때문이다.
 2. **이름**
-   - 플러그인 이름은 `Game`·`Engine`일 수 없다(대소문자 무시). `Content`가 있든 없든 카탈로그 오류다. C#(`Rocks.Build`)과 C++(`Projects`)의 문장이 같다.
+   - 플러그인 이름은 `Game`·`Engine`·`Project`일 수 없다(대소문자 무시). 앞의 둘은 콘텐츠 마운트, `Project`는 기본 원본 루트의 이름이다. `Content`가 있든 없든 카탈로그 오류다. C#(`Rocks.Build`)과 C++(`Projects`)의 문장이 같다.
    - `Content`가 있는 플러그인의 이름은 4.2절의 이름 구성 요소 규칙을 지켜야 한다. 어기면 `Collect`가 그 이름을 적은 오류를 낸다.
 3. **경로 파싱**
    - `ParseLogicalPath`는 꼴만 본다. 마운트 이름도 다른 구성 요소와 같은 규칙으로 정규화하고 키를 만든다. `/game`·`/engine`은 지금처럼 `/Game`·`/Engine` 철자로 바꾼다. 마운트가 있는지는 보지 않으므로 `UnknownMount`를 내지 않는다.
@@ -142,7 +142,7 @@
 | 에디터의 엔진 콘텐츠 보호 | 걸리지 않는다 | 걸린다 |
 | 임포트 원본 | 아무 원본 루트 | `Engine` 루트 아래만 |
 
-5. **참조 방향**: 규칙 함수는 `layout.CheckReference(from, to)` 하나다. 어기면 `CrossMountReference` 오류다.
+5. **참조 방향**: 규칙 함수는 `layout.CanReference(from, to)` 하나다. 거짓이면 `CrossMountReference` 오류다.
 
 | 참조하는 쪽 | 볼 수 있는 것(자기 자신은 늘 된다) |
 |---|---|
@@ -166,20 +166,28 @@
 7. **편집**
    - 이동·이름 변경은 프로젝트 소유 마운트끼리면 된다(`/Game` ↔ `/Fishing`, `/Fishing` ↔ `/Racing`). 콘텐츠를 기능 플러그인으로 옮기는 것이 흔한 일이고 같은 잠금 아래이기 때문이다. 4.7절 5번의 "마운트를 넘는 이동은 거부"는 엔진 소유 마운트가 끼는 경우로 좁힌다.
    - 마운트를 넘는 이동은 옮긴 뒤의 참조 방향을 먼저 본다. 옮길 에셋이 참조하는 것과 옮길 에셋을 참조하는 것(색인 기준) 가운데 하나라도 규칙을 어기면 아무것도 옮기지 않고 `CrossMountReference`로 그 쌍을 모두 알린다. 폴더 이동은 함께 옮기는 에셋끼리의 참조를 옮긴 뒤 위치로 본다.
+   - 여러 에셋을 골라 한 번에 옮길 때도 같다. `Move`에 함께 옮기는 에셋과 그 도착 마운트(`AssetMovePeer`)를 넘긴다. 그러면 고른 순서와 관계없이 결과가 같다. 되돌리기와 다시 하기도 같은 기록의 이동 단계를 서로의 함께 옮기는 에셋으로 넘긴다.
+   - 여러 개를 마운트를 넘겨 옮기다가 하나가 실패하면 앞서 옮긴 것을 되돌린다. 금지된 참조가 중간 상태로 남지 않게 하려는 것이다. 한 마운트 안의 이동은 지금처럼 성공한 것을 남긴다.
+   - 같은 ID 파일이 둘인 에셋은 마운트를 넘기지 못한다(`DuplicateAssetId`). 어느 파일의 참조를 봐야 하는지 정할 수 없기 때문이다.
    - 별칭 표는 마운트마다 하나다. 플러그인의 표는 `<플러그인>/Config/AssetAliases.json`이다. 플러그인을 다른 프로젝트로 옮겨도 별칭이 따라간다. 표의 왼쪽(옛 경로)은 그 마운트여야 하고, 오른쪽(새 경로)은 같은 소유자의 마운트면 된다.
    - `asset-alias-prune`은 `--mount`가 없으면 `/Game` 표를 정리한다. 텍스트 쓰임 검색은 표의 소유자가 가진 모든 마운트의 `Config`를 본다. `/Game` 경로를 플러그인 설정이 쓸 수 있기 때문이다.
-   - 프로젝트 플러그인마다 이름이 플러그인 이름인 내장 원본 루트가 있다(`{Fishing}/SourceArt/...`). 그 폴더 아래 파일은 `Project`나 다른 루트보다 먼저 이 루트로 기록한다. `Config/AssetSources.json5`이 켜진 프로젝트 플러그인의 이름을 정의하면 `InvalidSource`다. 엔진 플러그인은 `Engine` 루트를 쓴다.
+   - 프로젝트 플러그인마다 이름이 플러그인 이름인 내장 원본 루트가 있다(`{Fishing}/SourceArt/...`). 그 폴더 아래 파일은 `Project`나 다른 루트보다 먼저 이 루트로 기록한다. `Config/AssetSources.json5`이 켜진 프로젝트 플러그인의 이름을 정의하면 `InvalidSource`이고, 진단에 그 항목의 번호를 적는다. 엔진 플러그인은 `Engine` 루트를 쓴다.
 8. **쿠킹**
    - 결과는 한 매니페스트다. 경로 힌트는 `/<플러그인>/...` 그대로다.
    - 게임 기능이 아닌 플러그인의 콘텐츠는 참조되거나 쿠킹 설정(`alwaysCook`의 `"/Fishing/"` 등)이 가리킬 때 든다. 게임 기능의 뿌리는 `GameFeatureData`다(MG6). UE도 플러그인 콘텐츠를 저절로 다 쿠킹하지 않는다.
    - 언어별 에셋 폴더(`LocalizedCookFolders`)는 마운트마다 하나다.
-   - 배치는 에디터에서 켜진 플러그인을 보지만 쿠킹 대상에서 켜지는 플러그인은 다를 수 있다(`platforms`·`targets` 조건, 플러그인의 지원 플랫폼). 쿠킹은 대상 플랫폼의 Game 타깃으로 한 번 더 해석해서, 거기서 꺼진 플러그인의 콘텐츠는 쿠킹하지 않는다. 쿠킹하는 에셋이 그것을 참조하면 `CrossMountReference`이고, 문장에 플러그인과 플랫폼을 적는다. 거꾸로 대상에서만 켜진 플러그인에 `Content`가 있으면 쿠킹 오류다("Editor에서도 켜라"). 빠진 콘텐츠가 조용히 넘어가지 않게 한다. 구성 조건(`configurations`)은 대상 구성을 쿠킹이 모르므로 어느 구성에서든 켜지면 켜진 것으로 본다.
-9. **에디터**: 에셋 브라우저는 `/Game` 아래에 플러그인 묶음을, 그 아래에 `/Engine`을 둔다. 플러그인 묶음은 UE의 "Show Plugin Content"처럼 켜고 끌 수 있고, 엔진 소유 플러그인은 "엔진 콘텐츠 보기"도 켜야 보인다. 새 에셋·임포트·이동의 대상 폴더로 프로젝트 플러그인도 고를 수 있다.
-10. **문구**: 플러그인 에셋의 문구는 그 플러그인의 지역화 폴더(`<플러그인>/Content/Localization`)로 모은다. 코드 문구가 이미 그렇다.
+   - 배치는 에디터에서 켜진 플러그인을 보지만 쿠킹 대상에서 켜지는 플러그인은 다를 수 있다(`platforms`·`targets` 조건, 플러그인의 지원 플랫폼). 쿠킹은 대상 플랫폼의 Game 타깃으로 한 번 더 해석해서(`ProjectCookPluginMounts`), 거기서 꺼진 플러그인의 콘텐츠는 쿠킹하지 않는다. 쿠킹하는 에셋이 그것을 참조하면 `CrossMountReference`이고, 문장에 플러그인과 플랫폼을 적는다. 거꾸로 대상에서만 켜진 플러그인에 `Content`가 있으면 쿠킹 오류다("Editor에서도 켜라"). 빠진 콘텐츠가 조용히 넘어가지 않게 한다. 구성 조건(`configurations`)은 대상 구성을 쿠킹이 모르므로 어느 구성에서든 켜지면 켜진 것으로 본다.
+   - 쿠킹 설정이 꺼진 플러그인의 에셋을 하나씩 가리키면 `neverCook`을 가리킨 것과 같은 경고(`NeverCookReferenced`)를 남기고 뺀다. 폴더가 품은 것은 말없이 뺀다.
+   - 플랫폼을 모르는 쿠킹 프로파일은 플러그인이 하나라도 있을 때만 `Unsupported`다.
+   - 에디터 원천으로 쿠킹할 때(Strata Tryout)는 참조 방향을 다시 보지 않는다. 저장이 이미 막았고, 에디터는 켠 플러그인을 모두 본다.
+9. **에디터**: 에셋 브라우저의 뿌리는 Content(`/Game`), 플러그인 마운트(이름 순), Engine(`/Engine`) 순서다. 플러그인을 묶는 폴더는 두지 않는다. 플러그인 뿌리는 UE의 "Show Plugin Content"처럼 켜고 끌 수 있고(처음에는 켜져 있다), 엔진 소유 플러그인은 "Show Engine Content"도 켜야 보인다. 새 에셋·임포트·이동의 대상 폴더로 프로젝트 플러그인도 고를 수 있다. 휴지통은 소유자마다 하나다(프로젝트 플러그인은 `/Game`, 엔진 플러그인은 `/Engine`과 같은 곳). 옮기기가 참조 방향 때문에 거부되면 첫 참조의 두 경로와 나머지 개수를 대화상자로 알린다.
+10. **문구**: 플러그인 에셋의 문구는 그 플러그인의 지역화 폴더(`<플러그인>/Content/Localization`)로 모은다. 코드 문구가 이미 그렇다. 프로젝트가 켜지 않은 플러그인은 에셋을 열 수 없으므로 그 에셋 문구 파일을 그대로 두고 한 줄로 알린다(`the asset texts of /Fishing are not read because the project does not enable the plugin; its text files are kept`).
 11. **단계와 시험**
 
 | 단계 | 내용 | 시험 |
 |---|---|---|
-| MG5a | 마운트 목록·`Collect`·예약 이름, 파싱과 `layout.ParsePath`, 색인·감시·캐시·목록·진단, 쿠킹 경로 분류, 에디터 세션의 고정 배열 | `LogicalPath_PluginMountSpelling`, `ProjectLayout_PluginMounts`(번호 순서·상한·없는 마운트·왕복·표시 폴더), `ProjectPluginMounts_Collect`(켬·끔·`Content` 없음·틀린 이름·틀린 기술자), `PluginCatalog_ReservedNames`(C++·C#), `AssetIndex_ScansPluginMounts`, `AssetIndexCache_PluginSetChangeRescans`, `AssetCommands_PluginMounts`, `CookTargets_PluginMount` |
-| MG5b | 소유자 규칙, 참조 방향(저장·쿠킹), `gameFeature` 읽기, 별칭 표, 원본 루트, 프로젝트 안의 마운트 넘는 이동, 쿠킹 대상의 플러그인 해석 | `AssetReference_MountRules`(표의 모든 칸), `AssetEdit_MoveAcrossProjectMounts`, `AssetAlias_PluginTables`, `AssetLock_EnginePluginWrites`, `AssetSources_PluginRoots`, `Cook_PluginDisabledForTarget`, `PluginDescriptor_GameFeature`(C++·C#) |
-| MG5c | 에셋 브라우저, 대상 폴더, 문구 모으기 | 화면 self-test, `TextSync_PluginAssets` |
+| MG5a | 마운트 목록·`Collect`·예약 이름, 파싱과 `layout.ParsePath`, 색인·감시·캐시·목록·진단, 쿠킹 경로 분류, 에디터 세션의 고정 배열 | `LogicalPath_PluginMountSpelling`, `ProjectLayout_PluginMounts`·`ProjectLayout_ReferenceRules`(번호 순서·상한·없는 마운트·왕복·표시 폴더), `ProjectPluginMounts_Collect`(켬·끔·`Content` 없음·틀린 이름·틀린 기술자), `PluginCatalog_ReservedNames`(C++·C#), `AssetIndex_ScansPluginMounts`, `AssetIndexCache_PluginSetChangeRescans`, `AssetCommands_PluginMounts`, `CookTargets_PluginMount` |
+| MG5b | 소유자 규칙, 참조 방향(저장·쿠킹), `gameFeature` 읽기, 별칭 표, 원본 루트, 프로젝트 안의 마운트 넘는 이동, 쿠킹 대상의 플러그인 해석 | `AssetReference_MountRules`(표의 모든 칸), `AssetEdit_MoveAcrossProjectMounts`, `AssetEdit_MoveTogetherAcrossMounts`, `AssetAlias_PluginTables`, `AssetLock_EnginePluginWrites`, `AssetSources_PluginRoots`, `ProjectCookPluginMounts_Disabled`, `CookTargets_PluginReferenceDirection`, `CookTargets_PluginBundleOfSkippedDependency`, `Cook_PluginDisabledForTarget`, `PluginDescriptor_GameFeature`(C++·C#), `EditorAssetSession_PluginMounts`·`_MoveAcrossPluginMounts`·`_MoveTogetherAcrossPluginMounts`·`_RefusesBrokenPlugins` |
+| MG5c | 에셋 브라우저, 대상 폴더, 문구 모으기 | `AssetBrowserModel_PluginRoots`, `AssetBrowserActions_MoveAcrossPluginMounts`, 화면 self-test, `TextSync_PluginAssets` |
+
+셋을 한 묶음으로 구현했다. 마운트를 목록으로 바꾸면 세 단계의 코드가 함께 바뀌기 때문이다.

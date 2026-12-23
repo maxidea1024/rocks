@@ -251,7 +251,7 @@ TEST(AssetImport_FixedIdOldFile) {
         REQUIRE(unsupported != nullptr);
         CHECK(unsupported->asset == hero);
         StringBuilder<256> line(env.allocator);
-        REQUIRE(AppendAssetIndexDiagnosticLine(line, *unsupported));
+        REQUIRE(AppendAssetIndexDiagnosticLine(line, scene.layout, *unsupported));
         StringBuilder<64> idText(env.allocator);
         REQUIRE(idText.TryAppendFormat(" asset {}\n", hero));
         CHECK(line.View().StartsWith("UnsupportedVersion: Content/Hero.rasset: package check "

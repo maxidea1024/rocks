@@ -67,6 +67,12 @@ constexpr TextLiteral ReferencedSinceText =
 constexpr TextLiteral OccupiedText =
     Loc("AssetBrowser.Failure.Occupied",
         "Could not {Action} ''{Path}'': another asset or folder is already there.");
+constexpr TextLiteral CrossMountReferenceText = Loc(
+    "AssetBrowser.Failure.CrossMountReference",
+    "Could not {Action} ''{Path}'': ''{Referencer}'' uses ''{Target}'', and an asset cannot use "
+    "another one across these content folders after this change."
+    "{More, plural, =0 {} one {\n\n# more reference is affected.} other {\n\n# more "
+    "references are affected.}}");
 constexpr TextLiteral StaleText =
     Loc("AssetBrowser.Failure.Stale",
         "''{Path}'' changed outside the Asset Browser, so this step cannot be undone. It was "
@@ -223,6 +229,16 @@ Text FailureText(const AssetBrowserFailure& failure) noexcept {
     case AssetBrowserFailureKind::Occupied:
         return Text::Format(OccupiedText, {{"Action", ActionText(failure.action)},
                                            {"Path", Text::FromValue(failure.path)}});
+    case AssetBrowserFailureKind::CrossMountReference: {
+        // 분류가 이 갈래를 고를 때 conflicts는 비지 않는다(Classify).
+        const AssetMoveConflict& first = failure.conflicts[0];
+        return Text::Format(CrossMountReferenceText,
+                            {{"Action", ActionText(failure.action)},
+                             {"Path", Text::FromValue(failure.path)},
+                             {"Referencer", Text::FromValue(first.referencerPath.View())},
+                             {"Target", Text::FromValue(first.targetPath.View())},
+                             {"More", static_cast<int64>(failure.conflicts.Size() - 1)}});
+    }
     case AssetBrowserFailureKind::Stale:
         return Text::Format(StaleText, {{"Path", Text::FromValue(failure.path)}});
     case AssetBrowserFailureKind::General:

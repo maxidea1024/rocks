@@ -2,6 +2,7 @@
 
 #include <AssetCooker/CookConfig.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetDatabase/ProjectLayout.h>
 #include <AssetNugget/NuggetReflected.h>
 #include <AssetRuntime/LocalizedAssetCulture.h>
 #include <AssetRuntime/Package.generated.h>
@@ -99,22 +100,21 @@ Result<ContentHash> HashReflected(const CookConfigContext& context, const T& val
 
 } // namespace
 
-Result<CookPathKind> ClassifyCookPath(Allocator& allocator, StringView text) noexcept {
+Result<CookPathKind> ClassifyCookPath(const ProjectLayout& layout, StringView text) noexcept {
     const bool directory = text.EndsWith("/", StringComparison::CaseSensitive);
     const StringView path = directory ? StringView(text.Data(), text.ByteCount() - 1) : text;
     if (directory) {
-        AssetMount mount = AssetMount::Game;
-        auto isMount = TryParseAssetMount(allocator, path, mount);
-        if (!isMount) {
-            return Result<CookPathKind>::Failure(isMount.Error());
+        auto mount = layout.ParseMount(path);
+        if (!mount) {
+            return Result<CookPathKind>::Failure(mount.Error());
         }
 
-        if (isMount.Value()) {
+        if (mount.Value() != AssetMount::None) {
             return Result<CookPathKind>::Success(CookPathKind::Directory);
         }
     }
 
-    auto parsed = ParseLogicalPath(allocator, path, nullptr);
+    auto parsed = layout.ParsePath(path);
     if (!parsed) {
         return parsed.Error() == ErrorCode::OutOfMemory
                    ? Result<CookPathKind>::Failure(parsed.Error())
@@ -197,6 +197,11 @@ Result<void> ReadCookSettings(const CookConfigContext& context, CookSettings& ou
         *failure = CookConfigFailure{};
     }
 
+    if (context.layout == nullptr) {
+        return Fail(failure, CookConfigFile::None, CookConfigField::None,
+                    ErrorCode::InvalidArgument);
+    }
+
     Allocator& allocator = *context.allocator;
     out = CookSettings(allocator);
     auto lease =
@@ -228,7 +233,7 @@ Result<void> ReadCookSettings(const CookConfigContext& context, CookSettings& ou
                               {&out.neverCook, CookConfigField::NeverCook}};
     for (const PathList& item : lists) {
         for (usize index = 0; index < item.list->Size(); ++index) {
-            auto kind = ClassifyCookPath(allocator, (*item.list)[index].View());
+            auto kind = ClassifyCookPath(*context.layout, (*item.list)[index].View());
             if (!kind) {
                 return Fail(failure, CookConfigFile::CookSettings, CookConfigField::None,
                             kind.Error());
@@ -291,7 +296,7 @@ Result<void> ReadCookSettings(const CookConfigContext& context, CookSettings& ou
         }
 
         for (usize item = 0; item < rule.directories.Size(); ++item) {
-            auto kind = ClassifyCookPath(allocator, rule.directories[item].View());
+            auto kind = ClassifyCookPath(*context.layout, rule.directories[item].View());
             if (!kind) {
                 return Fail(failure, CookConfigFile::CookSettings, CookConfigField::None,
                             kind.Error());
@@ -426,7 +431,7 @@ Result<void> ReadEngineContentSettings(const CookConfigContext& context, EngineC
             return reject(index, EngineRequiredAssetField::Path);
         }
 
-        if (parsed.Value().GetMount() != AssetMount::Engine) {
+        if (parsed.Value().MountKey() != EngineMountKey) {
             return reject(index, EngineRequiredAssetField::Path);
         }
 

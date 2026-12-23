@@ -51,7 +51,7 @@ Result<void> AssetService::ImportStatus(StringView target, AssetImportStatus& ou
     // 대상: 논리 경로(색인에 없으면 별칭) 또는 AssetId.
     const AssetIndexEntry* entry = nullptr;
     if (target.StartsWith("/", StringComparison::CaseSensitive)) {
-        auto path = ParseLogicalPath(allocator, target);
+        auto path = layout_->ParsePath(target);
         if (!path) {
             return FailStatus<void>(failure,
                                     path.Error() == ErrorCode::InvalidArgument

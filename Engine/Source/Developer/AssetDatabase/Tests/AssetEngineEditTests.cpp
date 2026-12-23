@@ -190,7 +190,7 @@ TEST(AssetLock_EngineWriteLockAndTempCleanup) {
     CHECK(!SetValue(env, service, scene.lock, "/Engine/Leaf", "value=5", &failure));
     CHECK(failure.error == ErrorCode::Busy);
     CHECK(SetValue(env, service, scene.lock, "/Game/Hero", "value=6", nullptr));
-    AssetMoveResult moved;
+    AssetMoveResult moved(env.allocator);
     auto busyMove = service.Move(scene.lock, "/Engine/Base", "/Engine/Moved/Base", moved);
     CHECK(!busyMove && busyMove.Error() == ErrorCode::Busy &&
           scene.files.Has("Engine/Content/Base.rasset"));
@@ -230,7 +230,7 @@ TEST(AssetLock_EngineWriteLockAndTempCleanup) {
     AssetService engineService(env.allocator, engineOnly, config);
     REQUIRE(engineService.Initialize());
     CHECK(SetValue(env, engineService, engineLock, "/Engine/Leaf", "value=8", nullptr));
-    AssetMoveResult engineMoved;
+    AssetMoveResult engineMoved(env.allocator);
     REQUIRE(engineService.Move(engineLock, "/Engine/Leaf", "/Engine/Moved/Leaf", engineMoved));
     CHECK(engineMoved.aliases == 1 && scene.files.Has("Engine/Config/AssetAliases.json"));
 }
@@ -248,7 +248,7 @@ TEST(AssetAlias_EngineTableAndPrune) {
     REQUIRE(scene.ready);
     AssetService service(env.allocator, scene.layout, scene.Config(env));
     REQUIRE(service.Initialize());
-    AssetMoveResult moved;
+    AssetMoveResult moved(env.allocator);
     REQUIRE(service.Move(scene.lock, "/Engine/Leaf", "/Engine/Moved/Leaf", moved));
     CHECK(moved.aliases == 1 && scene.files.Has("Engine/Config/AssetAliases.json") &&
           !scene.files.Has("Config/AssetAliases.json"));
@@ -275,7 +275,7 @@ TEST(AssetAlias_EngineTableAndPrune) {
     AssetAliasPruneReport inUse(env.allocator);
     REQUIRE(service.AliasPrune(scene.lock, inUse, nullptr, AssetMount::Engine));
     CHECK(inUse.removed == 0 && inUse.inUse == 1 && inUse.uses.Size() == 1 &&
-          inUse.uses[0].file.View() == "Config/Engine.ini" && inUse.uses[0].line == 2 &&
+          inUse.uses[0].file.View() == "Engine/Config/Engine.ini" && inUse.uses[0].line == 2 &&
           engineTable.Value()->Count() == 1);
     scene.files.Remove("Engine/Config/Engine.ini");
     AssetAliasPruneReport engineReport(env.allocator);

@@ -5,15 +5,21 @@
 #include <Core/Text/Json.h>
 #include <Core/Text/StringView.h>
 #include <Projects/DescriptorValueSet.h>
+#include <Projects/DescriptorValues.h>
 #include <Projects/ModuleDescriptor.h>
 #include <Projects/PluginReference.h>
 
 // 플러그인 기술자(`<폴더>/<이름>.rocksplugin`) 읽기다(Docs/Design/RocksStrata 30.4절 5 — UE
 // FPluginDescriptor 대응). 형식·값 규칙은 C# Rocks.Build `DescriptorReader.ReadPlugin`과 같다: 파일
 // 이름이 폴더 이름과 같음, 필수 fileVersion(=1)·version(1 이상)·versionName·friendlyName, 선택
-// description·category·enabledByDefault(기본 거짓)·modules·plugins(의존 — `{ name, enabled: true }`만)·
-// platforms(지원 플랫폼, 생략은 모두).
+// description·category·enabledByDefault(기본 거짓)·modules·plugins(의존 — `{ name, enabled: true
+// }`만)· platforms(지원 플랫폼, 생략은 모두)·gameFeature(게임 기능 플러그인 —
+// `{ "initialState": "Registered" }`, initialState 필수, Docs/Design/ModularGameplay 5.1절).
 namespace rocks {
+
+namespace detail {
+class DescriptorReader;
+} // namespace detail
 
 class ROCKS_PROJECTS_API PluginDescriptor final {
 public:
@@ -88,12 +94,25 @@ public:
         return platforms_;
     }
 
+    // 게임 기능 플러그인인지다(기술자에 gameFeature가 있다 — Docs/Design/ModularGameplay 5.1절).
+    // 게임 기능은 실행 중에 켜고 끄므로, 늘 켜진 플러그인과 게임 콘텐츠는 여기에 기대지 못한다.
+    bool IsGameFeature() const noexcept {
+        return isGameFeature_;
+    }
+
+    // 게임 기능이 엔진 시작 때 자동으로 갈 상태다(게임 기능이 아니면 Installed — 뜻이 없다).
+    DescriptorGameFeatureState GameFeatureInitialState() const noexcept {
+        return gameFeatureInitialState_;
+    }
+
     // 마지막 TryRead 실패 이유다(영어, 경로 포함). 성공했으면 빈 값이다.
     StringView ErrorText() const noexcept;
 
 private:
     void Clear() noexcept;
     bool ReadContent() noexcept;
+    // root의 선택 gameFeature다(없으면 게임 기능이 아니다).
+    bool ReadGameFeature(detail::DescriptorReader& reader, JsonValue root) noexcept;
 
     Array<char> path_;
     JsonDocument document_;
@@ -107,6 +126,8 @@ private:
     DescriptorValueSet platforms_;
     int64 version_ = 0;
     bool enabledByDefault_ = false;
+    bool isGameFeature_ = false;
+    DescriptorGameFeatureState gameFeatureInitialState_ = DescriptorGameFeatureState::Installed;
     ErrorCode code_ = ErrorCode::None;
     char error_[ErrorTextBytes]{};
 };

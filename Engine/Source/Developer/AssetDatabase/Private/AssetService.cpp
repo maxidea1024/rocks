@@ -10,6 +10,7 @@
 #include <AssetRuntime/PackageRangeReader.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Core/Assert.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
 #include <Core/Text/Json.h>
@@ -211,10 +212,8 @@ AssetService::AssetService(Allocator& allocator, const ProjectLayout& layout,
       set_(allocator, MakeSetConfig(config, layout, index_)), read_(config.packages.read),
       types_(config.packages.types), files_(config.packages.files),
       cacheFiles_(config.cacheFiles != nullptr ? config.cacheFiles : config.packages.files),
-      useCache_(config.useCache), aliases_(allocator, layout),
-      engineAliases_(allocator, layout, MaxAssetAliases, AssetMount::Engine), aliasLookup_(*this),
-      clock_(config.clock), aliasDays_(config.aliasDays), aliasSearch_(config.aliasSearch),
-      importers_(config.importers) {
+      useCache_(config.useCache), aliases_(allocator), aliasLookup_(*this), clock_(config.clock),
+      aliasDays_(config.aliasDays), aliasSearch_(config.aliasSearch), importers_(config.importers) {
     read_.expectedKind = PackageKind::Editor;
 }
 
@@ -262,18 +261,126 @@ struct MovedPackage {
     bool saved = false;
 };
 
+// 참조 방향을 정하는 의존 종류다(4.8절 5 — 에디터 전용 참조도 본다).
+constexpr uint32 DirectedDependencyKinds = DependencyKindBit(PackageDependencyKind::Hard) |
+                                           DependencyKindBit(PackageDependencyKind::Soft) |
+                                           DependencyKindBit(PackageDependencyKind::EditorOnly);
+
+// 이동이 금지하게 될 참조 하나(referencer → target)를 out에 더한다.
+Result<void> AddMoveConflict(Allocator& allocator, const AssetIndexEntry& referencer,
+                             AssetId target, StringView targetPath,
+                             Array<AssetMoveConflict>& out) noexcept {
+    AssetMoveConflict conflict(allocator);
+    conflict.referencer = referencer.id;
+    conflict.target = target;
+    Result<void> step = conflict.referencerPath.TryAssign(referencer.path.View());
+    if (step) {
+        step = conflict.targetPath.TryAssign(targetPath);
+    }
+
+    if (!step) {
+        return step;
+    }
+
+    return out.TryPushBack(rocks::Move(conflict));
+}
+
+// moved를 arrival 마운트로 옮긴 뒤 금지되는 참조를 out에 모은다(색인 기준). 함께 옮기는
+// 에셋(moved와 peers)은 도착한 마운트로 본다. 오류: 같은 id 파일이 둘인 패키지
+// AlreadyExists(failure DuplicateAssetId), 할당 실패.
+Result<void> CheckMovedReferences(Allocator& allocator, const AssetIndex& index,
+                                  const ProjectLayout& layout, Span<const MovedPackage> moved,
+                                  AssetMount arrival, Span<const AssetMovePeer> peers,
+                                  Array<AssetMoveConflict>& out,
+                                  AssetDiagnostic* failure) noexcept {
+    HashMap<AssetId, AssetMount, SeededHash<AssetId>> arrivals(allocator);
+    for (const AssetMovePeer& peer : peers) {
+        if (auto inserted = arrivals.InsertOrAssign(peer.id, peer.arrival); !inserted) {
+            return Result<void>::Failure(inserted.Error());
+        }
+    }
+
+    for (const MovedPackage& package : moved) {
+        if (auto inserted = arrivals.InsertOrAssign(package.id, arrival); !inserted) {
+            return Result<void>::Failure(inserted.Error());
+        }
+    }
+
+    Array<const PackageDependencyEntry*> dependencies(allocator);
+    Array<const AssetIndexEntry*> referencers(allocator);
+    for (const MovedPackage& package : moved) {
+        // 저장하지 않은 새 패키지는 첫 저장이 본다.
+        if (!package.saved) {
+            continue;
+        }
+
+        // 저장된 패키지는 색인에서 왔으므로 실패는 같은 id 파일이 둘인 것뿐이다.
+        auto entry = index.FindById(package.id);
+        if (!entry) {
+            return FailAsset<void>(failure, AssetDiagnosticCode::DuplicateAssetId, entry.Error(),
+                                   package.id);
+        }
+
+        dependencies.Clear();
+        if (auto listed = index.Dependencies(package.id, DirectedDependencyKinds, dependencies);
+            !listed) {
+            return listed;
+        }
+
+        for (const PackageDependencyEntry* dependency : dependencies) {
+            const AssetMount* together = arrivals.Find(dependency->asset);
+            if (together != nullptr ? layout.CanReference(arrival, *together)
+                                    : index.CanReference(arrival, dependency->asset)) {
+                continue;
+            }
+
+            auto target = index.FindById(dependency->asset);
+            if (auto added =
+                    AddMoveConflict(allocator, *entry.Value(), dependency->asset,
+                                    target ? target.Value()->path.View() : StringView(), out);
+                !added) {
+                return added;
+            }
+        }
+
+        referencers.Clear();
+        if (auto listed = index.Referencers(package.id, DirectedDependencyKinds, referencers);
+            !listed) {
+            return listed;
+        }
+
+        for (const AssetIndexEntry* referencer : referencers) {
+            const AssetMount* together = arrivals.Find(referencer->id);
+            if (layout.CanReference(together != nullptr ? *together : referencer->mount, arrival)) {
+                continue;
+            }
+
+            if (auto added = AddMoveConflict(allocator, *referencer, package.id,
+                                             package.oldPath.View(), out);
+                !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> AssetService::Move(const AssetDatabaseLock& lock, StringView source, StringView target,
                                 AssetMoveResult& result, Array<EditorWarning>* warnings,
-                                AssetDiagnostic* failure) noexcept {
-    result = AssetMoveResult{};
+                                AssetDiagnostic* failure,
+                                Span<const AssetMovePeer> peers) noexcept {
+    result.packages = 0;
+    result.aliases = 0;
+    result.conflicts.Clear();
     if (!initialized_ || !lock.IsHeldFor(*layout_)) {
         return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
-    auto from = ParseLogicalPath(*allocator_, source);
-    auto to = ParseLogicalPath(*allocator_, target);
+    auto from = layout_->ParsePath(source);
+    auto to = layout_->ParsePath(target);
     if (!from || !to) {
         const ErrorCode error = !from ? from.Error() : to.Error();
         return FailAsset<void>(failure,
@@ -288,21 +395,23 @@ Result<void> AssetService::Move(const AssetDatabaseLock& lock, StringView source
         return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
-    // 마운트를 넘는 이동은 하지 않는다(4.7절 5 — 복제는 된다). 마운트가 레이아웃에 없으면 경로가
-    // 없다.
-    const AssetMount mount = from.Value().GetMount();
-    if (to.Value().GetMount() != mount || !layout_->HasMount(mount)) {
+    // 엔진 소유 마운트가 끼면 마운트를 넘지 못한다(4.7절 5, 4.8절 7 — 복제는 된다).
+    const AssetMount mount = layout_->MountOf(from.Value());
+    const AssetMount arrival = layout_->MountOf(to.Value());
+    const bool crossing = arrival != mount;
+    if (crossing && (layout_->IsEngineOwned(mount) || layout_->IsEngineOwned(arrival))) {
         return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
-    // `/Engine` 이동은 엔진 쓰기 잠금 아래에서 한다(4.7절 5 "EC1b 구현 세부" 1).
+    // 엔진 소유 마운트의 이동은 엔진 쓰기 잠금 아래에서 한다(4.7절 5 "EC1b 구현 세부" 1).
     EditorEngineWrite engineWrite(set_);
     if (auto begun = engineWrite.Begin(mount); !begun) {
         return FailAsset<void>(failure, AssetDiagnosticCode::None, begun.Error());
     }
 
     const StringView content = layout_->ContentDirectory(mount);
-    // Content 상대 OS 이름(파일은 `.rasset`까지, 디렉터리는 확장자 없이)이다.
+    const StringView arrivalContent = layout_->ContentDirectory(arrival);
+    // 그 마운트의 Content 상대 OS 이름(파일은 `.rasset`까지, 디렉터리는 확장자 없이)이다.
     auto relativeOf = [&](const LogicalPath& path, bool directory, String& out) noexcept {
         String file(*allocator_);
         Result<void> made = layout_->TryMakeFilePath(path, file);
@@ -311,8 +420,8 @@ Result<void> AssetService::Move(const AssetDatabaseLock& lock, StringView source
         }
 
         const usize trim = directory ? EditorPackageExtension.ByteCount() : 0;
-        return out.TryAssign(StringView(file.View().Data() + content.ByteCount() + 1,
-                                        file.View().ByteCount() - content.ByteCount() - 1 - trim));
+        const usize skip = layout_->ContentDirectory(layout_->MountOf(path)).ByteCount() + 1;
+        return out.TryAssign(file.View().SliceBytes(skip, file.View().ByteCount() - skip - trim));
     };
     auto pathFailure = [&](ErrorCode error) noexcept {
         return FailAsset<void>(failure,
@@ -469,7 +578,7 @@ Result<void> AssetService::Move(const AssetDatabaseLock& lock, StringView source
         }
 
         String full(*allocator_);
-        const StringView pieces[] = {content, "/", toRelative.View()};
+        const StringView pieces[] = {arrivalContent, "/", toRelative.View()};
         for (StringView piece : pieces) {
             if (auto appended = full.TryAppend(piece); !appended) {
                 return appended;
@@ -488,11 +597,32 @@ Result<void> AssetService::Move(const AssetDatabaseLock& lock, StringView source
         }
     }
 
-    // 별칭: 옮긴 패키지마다 옛 경로 → id(대소문자만이면 없음), 새 경로의 별칭이 같은 에셋이면
-    // 지우고(되돌아오기 — UE TryMoveRedirector), 다른 에셋이면 점유.
+    // 옮긴 뒤의 참조 방향이다(4.8절 7 — 하나라도 어기면 아무것도 옮기지 않는다).
+    if (crossing) {
+        if (auto allowed = CheckMovedReferences(*allocator_, index_, *layout_, moved.View(),
+                                                arrival, peers, result.conflicts, failure);
+            !allowed) {
+            return allowed;
+        }
+
+        if (!result.conflicts.IsEmpty()) {
+            const AssetMoveConflict& first = result.conflicts[0];
+            return FailAsset<void>(failure, AssetDiagnosticCode::CrossMountReference,
+                                   ErrorCode::InvalidArgument, first.referencer, 0, 0,
+                                   first.target);
+        }
+    }
+
+    // 별칭: 옮긴 패키지마다 옛 경로 → id(대소문자만이면 없음 — 옛 마운트의 표), 새 경로의 별칭이
+    // 같은 에셋이면 지우고(되돌아오기 — UE TryMoveRedirector), 다른 에셋이면 점유(새 마운트의 표).
     auto aliases = Aliases(mount, failure);
     if (!aliases) {
         return Result<void>::Failure(aliases.Error());
+    }
+
+    auto arrivalAliases = Aliases(arrival, failure);
+    if (!arrivalAliases) {
+        return Result<void>::Failure(arrivalAliases.Error());
     }
 
     AssetClock& clock = clock_ != nullptr ? *clock_ : systemClock_;
@@ -516,10 +646,10 @@ Result<void> AssetService::Move(const AssetDatabaseLock& lock, StringView source
                                    made.Error(), package.id);
         }
 
-        const usize alias = aliases.Value()->Find(newPath.Value().Key());
+        const usize alias = arrivalAliases.Value()->Find(newPath.Value().Key());
         if (alias != AssetAliasNone) {
-            if (aliases.Value()->At(alias).asset != package.id) {
-                return occupied(aliases.Value()->At(alias).asset);
+            if (arrivalAliases.Value()->At(alias).asset != package.id) {
+                return occupied(arrivalAliases.Value()->At(alias).asset);
             }
 
             String key(*allocator_);
@@ -556,7 +686,7 @@ Result<void> AssetService::Move(const AssetDatabaseLock& lock, StringView source
     String fromFull(*allocator_);
     String toFull(*allocator_);
     const StringView fromPieces[] = {content, "/", fromRelative.View()};
-    const StringView toPieces[] = {content, "/", toRelative.View()};
+    const StringView toPieces[] = {arrivalContent, "/", toRelative.View()};
     for (StringView piece : fromPieces) {
         if (auto appended = fromFull.TryAppend(piece); !appended) {
             return appended;
@@ -598,6 +728,7 @@ Result<void> AssetService::Move(const AssetDatabaseLock& lock, StringView source
     const AssetIndexMove indexMove{fromRelative.View(), toRelative.View()};
     AssetIndexRefreshPaths paths;
     paths.mount = mount;
+    paths.moveMount = arrival;
     if (onDisk) {
         paths.moves = Span<const AssetIndexMove>(&indexMove, 1);
     }
@@ -619,22 +750,60 @@ Result<void> AssetService::Move(const AssetDatabaseLock& lock, StringView source
         }
     }
 
-    // 경고 자리를 미리 잡는다(경고는 이 호출에 많아야 하나 — 성공의 NotDurable 또는 OS 실패의
+    // 표마다의 쓰기다. 마운트를 넘으면 지우기는 새 마운트의 표, 더하기는 옛 마운트의 표다.
+    struct AliasWrite {
+        AssetAliasTable* table;
+        Span<const StringView> removes;
+        Span<const AssetAliasInput> adds;
+        bool written = false;
+    };
+    AliasWrite writes[] = {
+        {arrivalAliases.Value(), removeViews.View(),
+         crossing ? Span<const AssetAliasInput>() : adds.View()},
+        {aliases.Value(), {}, crossing ? adds.View() : Span<const AssetAliasInput>()}};
+    // 경고 자리를 미리 잡는다(경고는 이 호출에 많아야 표마다 하나 — 성공의 NotDurable 또는 실패의
     // AliasNotRestored, 바꾼 뒤에는 할당 실패가 없어야 한다).
     if (warnings != nullptr) {
-        if (auto reserved = warnings->TryReserve(warnings->Size() + 1); !reserved) {
+        const usize most = sizeof(writes) / sizeof(writes[0]);
+        if (auto reserved = warnings->TryReserve(warnings->Size() + most); !reserved) {
             return reserved;
         }
     }
 
-    const bool writeAliases = !adds.IsEmpty() || !removeViews.IsEmpty();
+    // 쓴 별칭을 되돌린다(되돌리지 못한 별칭은 옮기지 못한 옛 경로 → 그 에셋 — 색인이 이겨 해롭지
+    // 않다, 경고로 알린다).
+    auto restoreAliases = [&]() noexcept {
+        for (AliasWrite& write : writes) {
+            if (!write.written) {
+                continue;
+            }
+
+            if (auto restored = write.table->Restore(*files_, lock);
+                !restored && warnings != nullptr) {
+                EditorWarning warning;
+                warning.kind = EditorWarningKind::AliasNotRestored;
+                warning.diagnostic.error = restored.Error();
+                // 자리는 위에서 잡았다.
+                (void)warnings->TryPushBack(warning);
+            }
+        }
+    };
     bool notDurable = false;
-    if (writeAliases) {
-        if (auto written = aliases.Value()->Write(*files_, lock, removeViews.View(), adds.View(),
-                                                  notDurable, failure);
+    for (AliasWrite& write : writes) {
+        if (write.removes.IsEmpty() && write.adds.IsEmpty()) {
+            continue;
+        }
+
+        bool unsynced = false;
+        if (auto written =
+                write.table->Write(*files_, lock, write.removes, write.adds, unsynced, failure);
             !written) {
+            restoreAliases();
             return written;
         }
+
+        write.written = true;
+        notDurable = notDurable || unsynced;
     }
 
     if (onDisk) {
@@ -658,19 +827,7 @@ Result<void> AssetService::Move(const AssetDatabaseLock& lock, StringView source
         }
 
         if (osError != ErrorCode::None) {
-            // 별칭을 되돌린다(되돌리지 못한 별칭은 옮기지 못한 옛 경로 → 그 에셋 — 색인이 이겨
-            // 해롭지 않다, 경고로 알린다).
-            if (writeAliases) {
-                if (auto restored = aliases.Value()->Restore(*files_, lock);
-                    !restored && warnings != nullptr) {
-                    EditorWarning warning;
-                    warning.kind = EditorWarningKind::AliasNotRestored;
-                    warning.diagnostic.error = restored.Error();
-                    // 자리는 위에서 잡았다.
-                    (void)warnings->TryPushBack(warning);
-                }
-            }
-
+            restoreAliases();
             return FailAsset<void>(failure, AssetDiagnosticCode::None, osError);
         }
     }
@@ -732,7 +889,7 @@ Result<void> AssetService::DeletePackage(const AssetDatabaseLock& lock, StringVi
     const AssetIndexEntry* entry = nullptr;
     const EditorPackageInfo* unsaved = nullptr;
     if (target.StartsWith("/", StringComparison::CaseSensitive)) {
-        auto path = ParseLogicalPath(*allocator_, target);
+        auto path = layout_->ParsePath(target);
         if (!path) {
             return FailAsset<void>(failure,
                                    path.Error() == ErrorCode::InvalidArgument
@@ -796,9 +953,9 @@ Result<void> AssetService::DeletePackage(const AssetDatabaseLock& lock, StringVi
 
     const AssetId id = entry != nullptr ? entry->id : unsaved->id;
     const AssetMount mount = entry != nullptr ? entry->mount : unsaved->mount;
-    // `/Engine` 패키지는 다른 프로젝트의 참조자를 볼 수 없으므로 늘 force가 있어야 한다(4.7절 5 —
-    // related null).
-    if (mount == AssetMount::Engine && !force) {
+    // 엔진 소유 마운트의 패키지는 다른 프로젝트의 참조자를 볼 수 없으므로 늘 force가 있어야
+    // 한다(4.7절 5, 4.8절 4 — related null).
+    if (layout_->IsEngineOwned(mount) && !force) {
         return FailAsset<void>(failure, AssetDiagnosticCode::ReferencedBy,
                                ErrorCode::InvalidArgument, id);
     }
@@ -1049,7 +1206,7 @@ Result<void> AssetService::Restore(const AssetDatabaseLock& lock, StringView tra
         return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
-    auto path = ParseLogicalPath(*allocator_, target);
+    auto path = layout_->ParsePath(target);
     if (!path) {
         return FailAsset<void>(failure,
                                path.Error() == ErrorCode::InvalidArgument
@@ -1058,10 +1215,7 @@ Result<void> AssetService::Restore(const AssetDatabaseLock& lock, StringView tra
                                path.Error());
     }
 
-    const AssetMount mount = path.Value().GetMount();
-    if (!layout_->HasMount(mount)) {
-        return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
-    }
+    const AssetMount mount = layout_->MountOf(path.Value());
 
     EditorEngineWrite engineWrite(set_);
     if (auto begun = engineWrite.Begin(mount); !begun) {
@@ -1188,7 +1342,7 @@ Result<void> AssetService::DeleteOrphan(const AssetDatabaseLock& lock, StringVie
         return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
-    auto parsed = ParseLogicalPath(*allocator_, path);
+    auto parsed = layout_->ParsePath(path);
     if (!parsed) {
         return FailAsset<void>(failure,
                                parsed.Error() == ErrorCode::InvalidArgument
@@ -1227,7 +1381,7 @@ Result<void> AssetService::FixDuplicateId(const AssetDatabaseLock& lock, StringV
         return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
-    auto parsed = ParseLogicalPath(*allocator_, path);
+    auto parsed = layout_->ParsePath(path);
     if (!parsed) {
         return FailAsset<void>(failure,
                                parsed.Error() == ErrorCode::InvalidArgument
@@ -1236,8 +1390,9 @@ Result<void> AssetService::FixDuplicateId(const AssetDatabaseLock& lock, StringV
                                parsed.Error());
     }
 
-    // 엔진 패키지의 ID는 바꾸지 않는다(다른 프로젝트·엔진 코드 상수가 그 ID로 가리킨다 — 4.7절 5).
-    if (parsed.Value().GetMount() == AssetMount::Engine) {
+    // 엔진 소유 패키지의 ID는 바꾸지 않는다(다른 프로젝트·엔진 코드 상수가 그 ID로 가리킨다 — 4.7절
+    // 5, 4.8절 4).
+    if (layout_->IsEngineOwned(layout_->MountOf(parsed.Value()))) {
         return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
@@ -1288,7 +1443,8 @@ Result<void> AssetService::FixDuplicateId(const AssetDatabaseLock& lock, StringV
         return FailAsset<void>(failure, AssetDiagnosticCode::None, made.Error(), oldId);
     }
 
-    if (auto fixed = set_.FixDuplicateId(fileName.View(), made.Value(), lock, warnings, failure);
+    if (auto fixed = set_.FixDuplicateId(layout_->MountOf(parsed.Value()), fileName.View(),
+                                         made.Value(), lock, warnings, failure);
         !fixed) {
         return fixed;
     }
@@ -1305,7 +1461,7 @@ Result<void> AssetService::ReissueTextIds(const AssetDatabaseLock& lock, StringV
         return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
-    auto parsed = ParseLogicalPath(*allocator_, path);
+    auto parsed = layout_->ParsePath(path);
     if (!parsed) {
         const AssetDiagnosticCode code = parsed.Error() == ErrorCode::InvalidArgument
                                              ? AssetDiagnosticCode::InvalidPath
@@ -1343,7 +1499,7 @@ Result<void> AssetService::Duplicate(const AssetDatabaseLock& lock,
         return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
-    auto to = ParseLogicalPath(*allocator_, target);
+    auto to = layout_->ParsePath(target);
     if (!to) {
         return FailAsset<void>(failure,
                                to.Error() == ErrorCode::InvalidArgument
@@ -1353,7 +1509,7 @@ Result<void> AssetService::Duplicate(const AssetDatabaseLock& lock,
     }
 
     // 별칭 점유(어느 에셋의 별칭이든 — 사본은 새 에셋이다, 대상 마운트의 표).
-    auto aliases = Aliases(to.Value().GetMount(), failure);
+    auto aliases = Aliases(layout_->MountOf(to.Value()), failure);
     if (!aliases) {
         return Result<void>::Failure(aliases.Error());
     }
@@ -1402,11 +1558,33 @@ Result<AssetAliasTable*> AssetService::Aliases(AssetMount mount,
                                            ErrorCode::InvalidArgument);
     }
 
-    // 엔진 표는 여러 프로젝트가 함께 쓰므로 파일이 바뀌었으면 다시 읽는다(4.7절 5). 쓰기는 엔진
-    // 쓰기 구간의 잠금으로 확인한다.
-    AssetAliasTable& table = mount == AssetMount::Engine ? engineAliases_ : aliases_;
-    if (mount == AssetMount::Engine) {
-        engineAliases_.SetEngineLock(&set_.EngineWriteLock());
+    if (!layout_->HasMount(mount)) {
+        return FailAsset<AssetAliasTable*>(failure, AssetDiagnosticCode::None,
+                                           ErrorCode::InvalidArgument);
+    }
+
+    const usize slot = AssetMountIndex(mount);
+    if (slot >= aliases_.Size()) {
+        if (auto sized = aliases_.TryResize(layout_->MountCount()); !sized) {
+            return Result<AssetAliasTable*>::Failure(sized.Error());
+        }
+    }
+
+    if (aliases_[slot].Get() == nullptr) {
+        auto made = UniquePtr<AssetAliasTable>::TryMake(*allocator_, *allocator_, *layout_,
+                                                        MaxAssetAliases, mount);
+        if (!made) {
+            return Result<AssetAliasTable*>::Failure(made.Error());
+        }
+
+        aliases_[slot] = rocks::Move(made.Value());
+    }
+
+    // 엔진 소유 마운트의 표는 여러 프로젝트가 함께 쓰므로 파일이 바뀌었으면 다시 읽는다(4.7절 5).
+    // 쓰기는 엔진 쓰기 구간의 잠금으로 확인한다.
+    AssetAliasTable& table = *aliases_[slot];
+    if (layout_->IsEngineOwned(mount)) {
+        table.SetEngineLock(&set_.EngineWriteLock());
         if (auto refreshed = table.Refresh(*files_, failure); !refreshed) {
             return Result<AssetAliasTable*>::Failure(refreshed.Error());
         }
@@ -1428,7 +1606,7 @@ Result<AssetId> AssetService::ResolveAliasPath(const LogicalPath& path,
                                                Array<EditorWarning>* warnings,
                                                AssetDiagnostic* failure) noexcept {
     AssetDiagnostic unreadable;
-    auto aliases = Aliases(path.GetMount(), &unreadable);
+    auto aliases = Aliases(layout_->MountOf(path), &unreadable);
     if (!aliases) {
         if (failure != nullptr) {
             *failure = unreadable;
@@ -1476,7 +1654,7 @@ Result<AssetId> AssetService::ResolveAliasPath(const LogicalPath& path,
 Result<void> AssetService::AliasRemove(const AssetDatabaseLock& lock, StringView path,
                                        bool& notDurable, AssetDiagnostic* failure) noexcept {
     notDurable = false;
-    auto parsed = ParseLogicalPath(*allocator_, path);
+    auto parsed = layout_->ParsePath(path);
     if (!parsed) {
         return FailAsset<void>(failure,
                                parsed.Error() == ErrorCode::InvalidArgument
@@ -1486,11 +1664,11 @@ Result<void> AssetService::AliasRemove(const AssetDatabaseLock& lock, StringView
     }
 
     EditorEngineWrite engineWrite(set_);
-    if (auto begun = engineWrite.Begin(parsed.Value().GetMount()); !begun) {
+    if (auto begun = engineWrite.Begin(layout_->MountOf(parsed.Value())); !begun) {
         return FailAsset<void>(failure, AssetDiagnosticCode::None, begun.Error());
     }
 
-    auto aliases = Aliases(parsed.Value().GetMount(), failure);
+    auto aliases = Aliases(layout_->MountOf(parsed.Value()), failure);
     if (!aliases) {
         return Result<void>::Failure(aliases.Error());
     }
@@ -1550,7 +1728,7 @@ Result<ObjectHandle> AssetService::OpenTarget(StringView target, AssetId& id,
                                               AssetDiagnostic* failure) noexcept {
     Result<ObjectHandle> opened = Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
     if (target.StartsWith("/", StringComparison::CaseSensitive)) {
-        auto path = ParseLogicalPath(*allocator_, target);
+        auto path = layout_->ParsePath(target);
         if (!path) {
             return FailAsset<ObjectHandle>(failure,
                                            path.Error() == ErrorCode::InvalidArgument
@@ -1642,7 +1820,7 @@ Result<AssetId> AssetService::New(const AssetDatabaseLock& lock, StringView type
         return FailAsset<AssetId>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
-    auto parsed = ParseLogicalPath(*allocator_, path);
+    auto parsed = layout_->ParsePath(path);
     if (!parsed) {
         return FailAsset<AssetId>(failure,
                                   parsed.Error() == ErrorCode::InvalidArgument
@@ -1653,7 +1831,7 @@ Result<AssetId> AssetService::New(const AssetDatabaseLock& lock, StringView type
 
     // 경로 점유(별칭 — 7.1절 12·17, 별칭을 지운 뒤 쓴다 — 색인·저장하지 않은 열린 새 패키지·색인
     // 밖 디스크 파일)를 먼저 본다(7.1절 27 A2l — 지정 id 임포트와 같은 순서·같은 함수).
-    auto aliases = Aliases(parsed.Value().GetMount(), failure);
+    auto aliases = Aliases(layout_->MountOf(parsed.Value()), failure);
     if (!aliases) {
         return Result<AssetId>::Failure(aliases.Error());
     }

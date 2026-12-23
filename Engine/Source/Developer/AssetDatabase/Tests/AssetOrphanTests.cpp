@@ -199,7 +199,7 @@ TEST(AssetOrphan_Judgement) {
         ++warnings;
         CHECK(AssetIndexDiagnosticIsWarning(diagnostic) && diagnostic.error == ErrorCode::NotFound);
         StringBuilder<256> line(env.allocator);
-        REQUIRE(AppendAssetIndexDiagnosticLine(line, diagnostic));
+        REQUIRE(AppendAssetIndexDiagnosticLine(line, project.layout, diagnostic));
         if (diagnostic.asset == FixedId(LostOwnerId)) {
             CHECK(diagnostic.relatedAsset == FixedId(MissingId));
             lines[0] = line.View().StartsWith("OrphanedOutput: Content/LostOwner.rasset: warning "

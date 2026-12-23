@@ -1537,7 +1537,7 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
     // 다른 프로세스가 끼지 않게 — 4.7절 5 "EC1b 구현 세부" 1).
     EditorEngineWrite engineWrite(set_);
     for (const UniquePtr<ImportRun>& one : runs) {
-        if (auto begun = engineWrite.Begin(one->path->GetMount()); !begun) {
+        if (auto begun = engineWrite.Begin(layout_->MountOf(*one->path)); !begun) {
             return abandon(FailImport<void>(failure, AssetDiagnosticCode::None, begun.Error()));
         }
     }
@@ -1575,8 +1575,8 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
         // 갱신·검색까지 지운 파일 항목을 남긴다(같은 경로 임포트는 DuplicatePath — 7.1절 18).
         // 마운트마다 따로 갱신한다(색인 갱신은 마운트 하나씩 — 4.7절 4). 이름은 savedFiles와 같은
         // 순서다.
-        for (usize mountIndex = 0; mountIndex < AssetMountCount; ++mountIndex) {
-            const AssetMount mount = static_cast<AssetMount>(mountIndex);
+        for (usize mountIndex = 0; mountIndex < layout_->MountCount(); ++mountIndex) {
+            const AssetMount mount = AssetMountAt(mountIndex);
             usize kept = 0;
             for (usize index = 0; index < savedNames.Size(); ++index) {
                 if (savedMounts[index] == mount) {
@@ -2177,7 +2177,7 @@ Result<void> AssetService::PrepareImport(ImportRun& run, AssetDiagnostic* failur
         return FailImport<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
-    auto parsed = ParseLogicalPath(allocator, member.path);
+    auto parsed = layout_->ParsePath(member.path);
     if (!parsed) {
         return FailImport<void>(failure,
                                 parsed.Error() == ErrorCode::InvalidArgument
@@ -2188,11 +2188,11 @@ Result<void> AssetService::PrepareImport(ImportRun& run, AssetDiagnostic* failur
 
     // 쓰기 보호 마운트(편집기의 `/Engine`)에는 새 출력을 만들 수 없다(EditorPackageSet::Create가
     // 거부한다 — 원본을 읽기 전에 본다, MaterialEditor 5.7절 ME1b4).
-    if (set_.ProtectsMount(parsed.Value().GetMount())) {
+    if (set_.ProtectsMount(layout_->MountOf(parsed.Value()))) {
         return FailImport<void>(failure, AssetDiagnosticCode::None, ErrorCode::PermissionDenied);
     }
 
-    auto aliases = Aliases(parsed.Value().GetMount(), failure);
+    auto aliases = Aliases(layout_->MountOf(parsed.Value()), failure);
     if (!aliases) {
         return Result<void>::Failure(aliases.Error());
     }
@@ -2591,9 +2591,9 @@ Result<void> AssetService::StageImport(ImportRun& run, Span<const ImportGroupMem
                                     {}, index);
         }
 
-        // `/Engine` 대상의 원본은 Engine 루트 아래여야 한다(4.7절 6 — 다른 프로젝트에서 재임포트할
-        // 수 없는 기록을 막는다).
-        if (run.path->GetMount() == AssetMount::Engine &&
+        // 엔진 소유 마운트의 원본은 Engine 루트 아래여야 한다(4.7절 6, 4.8절 4 — 다른 프로젝트에서
+        // 재임포트할 수 없는 기록을 막는다).
+        if (layout_->IsEngineOwned(layout_->MountOf(*run.path)) &&
             source.location.root.View() != EngineSourceRootName) {
             return FailImport<void>(failure, AssetDiagnosticCode::InvalidSource,
                                     ErrorCode::InvalidArgument, {}, index);
@@ -3094,7 +3094,7 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
         return FailImport<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
-    auto parsed = ParseLogicalPath(allocator, member.path);
+    auto parsed = layout_->ParsePath(member.path);
     if (!parsed) {
         return FailImport<void>(failure,
                                 parsed.Error() == ErrorCode::InvalidArgument
@@ -3127,7 +3127,7 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
     }
 
     // 쓰기 보호 마운트(편집기의 `/Engine`)의 출력은 저장할 수 없다(MaterialEditor 5.7절 ME1b4).
-    if (set_.ProtectsMount(parsed.Value().GetMount())) {
+    if (set_.ProtectsMount(layout_->MountOf(parsed.Value()))) {
         return FailImport<void>(failure, AssetDiagnosticCode::None, ErrorCode::PermissionDenied,
                                 mainId);
     }

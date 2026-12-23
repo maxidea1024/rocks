@@ -2,15 +2,22 @@
 
 [목차](README.ko.md)
 
+구현 세부와 이 장을 고친 것은 [6장](06-GameFeaturesDetails.ko.md)에 있다.
+
 단계 MG5–MG7. UE: `GF/Public/GameFeaturesSubsystem.h`, `GameFeatureData.h`, `GameFeatureAction*.h`, `GF/Private/GameFeaturePluginStateMachine.{h,cpp}`.
 
 ## 5.1 단위
 
 기능 하나는 플러그인 하나다. 플러그인 기술자에 `gameFeature`가 있으면 기능이다.
 
+`Plugins/Fishing/Fishing.rocksplugin`이다(플러그인 이름은 파일 이름이다).
+
 ```json
 {
-  "name": "Fishing",
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "1.0",
+  "friendlyName": "Fishing",
   "plugins": [ { "name": "Inventory", "enabled": true } ],
   "gameFeature": { "initialState": "Registered" }
 }
@@ -20,7 +27,7 @@
 - 기능이 기대는 다른 기능은 `plugins`에서 온다. 기능이 아닌 플러그인은 늘 켜져 있으니 상태를 따지지 않는다.
 - 기능이 아닌 플러그인이 기능에 기대면 빌드 오류다. 늘 켜진 코드가 꺼질 수 있는 것에 기대기 때문이다. UE는 막지 않는다.
 - 기술자는 C#(`Rocks.Build`)과 C++(`Projects`)이 함께 읽는다. 두 쪽의 오류 문장은 같다.
-- 빌드가 켠 플러그인만 기능이 될 수 있다. 목록은 실행 파일의 manifest가 준다.
+- 빌드가 켠 플러그인만 기능이 될 수 있다. 목록은 빌드와 같은 해석 함수가 기술자 파일에서 만든다(6.1절).
 
 기능 데이터는 플러그인 콘텐츠 맨 위의 `/<플러그인>/<플러그인>` 에셋이고 타입은 `GameFeatureData`다(UE와 같은 규칙).
 
@@ -80,10 +87,9 @@ public:
 | `OnLoading`·`OnUnloading` | Loaded에 들고 날 때 |
 | `OnActivating(GameFeatureActivation&)` | 켤 때. `Result`를 돌려주고 실패하면 켜기가 되돌아간다 |
 | `OnDeactivating(GameFeatureDeactivation&)` | 끌 때 |
-| `CollectBundleAssets(collector)` | 쿠킹 때 bundle에 넣을 에셋을 말한다(에디터 데이터 빌드) |
 
 - 등록한 것은 해제 token으로 action이 갖는다. 토큰을 놓으면 되돌아간다. `OnDeactivating`은 토큰을 놓는 일만 하면 된다.
-- 에셋 객체는 읽기 전용이다. action의 실행 상태는 에셋에 두지 않고, 기능 상태 기계가 action마다 만드는 `GameFeatureActionState` 객체에 둔다. behavior tree·StateTree와 같은 규칙이다.
+- 에셋 객체는 읽기 전용이다. action의 실행 상태는 에셋에 두지 않고, 기능 상태 기계가 action마다 만드는 `GameFeatureActionRun` 객체에 둔다(6.2절). behavior tree·StateTree와 같은 규칙이다.
 
 **끄기.** `OnDeactivating`을 action 역순으로 부른다. action은 `deactivation.Hold("reason")`으로 token을 받아 끄기를 붙잡을 수 있다. 예: 진행 중인 컷씬이 끝날 때까지. 모든 token이 풀려야 Loaded로 내려간다. 붙잡힌 채 10초가 지나면 이유 목록을 Warning으로 한 번 남긴다. 강제로 풀지는 않는다.
 
@@ -104,15 +110,15 @@ public:
 - Standalone과 ListenServer는 양쪽이고, DedicatedServer는 서버, Client는 클라이언트다. 맵을 바꾸면서 모드가 바뀌면 필요한 것만 더하고 뺀다(UE의 새 World 추적과 같다).
 - 검사: 빈 클래스, 둘 다 꺼진 항목, 같은 (Actor, 컴포넌트)에 다른 flag는 데이터 검사 오류다.
 
-bundle은 `Client`·`Server` 둘이다. 데이터 에셋의 PrimaryAsset bundle이고, 실행 파일 종류에 맞는 것을 로드한다. `CollectBundleAssets`가 어느 bundle인지 말한다. 컴포넌트가 스크립트 클래스면 그 모듈 에셋이 들어간다.
+bundle은 `Client`·`Server` 둘이다. 데이터 에셋의 PrimaryAsset bundle이고, 실행 파일 종류에 맞는 것을 로드한다. 어느 bundle인지는 필드 지정자 `AssetBundles`가 말한다(6.2절).
 
 ## 5.7 정책과 알림
 
 - `GameFeaturePolicy`(native, 게임 모듈이 등록, 없으면 기본): `IsAllowed(feature, reason)`, `InitialState(feature, declared)`, `ExtraPreloadAssets(feature, out)`. 허락하지 않은 기능을 올리려 하면 `Unsupported`와 이유다.
-- 명령줄 `--game-features=Fishing:Active,Racing:Installed`가 시작 상태를 바꾼다. 시험과 개발용이고 정책보다 약하다.
+- CVar `game.features`(`Fishing:Active,Racing:Installed`)가 시작 상태를 바꾼다. 시험과 개발용이고 정책보다 약하다(6.6절).
 - 알림은 subsystem의 native event `stateChanged(feature, from, to)`와 `failed(feature, state, error)`다. 단계가 끝난 뒤에 온다. UE의 앞·뒤 알림 십여 개는 action이 대신한다.
-- 콘솔 명령 `game_feature.list`, `game_feature.set <이름> <상태>`.
-- 스크립트: `GameFeatures.IsActive(name)`, `GameFeatures.SetActive(name, active)`(비동기).
+- 콘솔 명령 `game.listfeatures`, `game.setfeature <이름> <상태>`.
+- 스크립트: `GameFeatureSystem`(6.9절).
 
 ## 5.8 나머지 action(MG7)
 

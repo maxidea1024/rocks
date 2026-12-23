@@ -27,6 +27,23 @@ using platform::DirectoryChangeKind;
 using platform::DirectoryEntryKind;
 
 inline constexpr int64 SessionStartTicks = 638000000000000000;
+// 세션이 여는 프로젝트의 기술자다(플러그인 없음 — PluginSessionScene은 이 파일을 바꾼다).
+inline constexpr const char* SessionProjectFile = "Scene.rocksproject";
+inline constexpr const char* SessionProjectText =
+    "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\" }\n";
+
+// 결과의 오류다(성공이면 None).
+template <class T>
+ErrorCode ErrorOf(const Result<T>& result) noexcept {
+    return result ? ErrorCode::None : result.Error();
+}
+
+// 디스크에 path 파일이나 디렉터리가 있는지다.
+inline bool FileExists(StringView path) noexcept {
+    platform::FileInfo info;
+    return static_cast<bool>(
+        platform::PhysicalFileSystem().Stat(path.Data(), path.ByteCount(), info));
+}
 
 // 시험이 이벤트를 넣는 변경 원천이다(열기 실패를 고를 수 있다).
 class SessionChangeSource final : public AssetChangeSource {
@@ -97,12 +114,16 @@ struct SessionScene {
         : allocator(env.allocator), project(projectTag), engine(engineTag),
           clock(SessionStartTicks), hooks(env.allocator, env.types), gameSource(env.allocator),
           engineSource(env.allocator), session(env.allocator) {
+        sources[AssetMountIndex(AssetMount::Game)] = &gameSource;
+        sources[AssetMountIndex(AssetMount::Engine)] = &engineSource;
     }
 
-    // 엔진 Content를 만들고, sources가 있으면 프로젝트 Content에 시험 원본 다섯을 쓴다.
+    // 엔진 Content와 프로젝트 기술자를 만들고, sources가 있으면 프로젝트 Content에 시험 원본 다섯을
+    // 쓴다.
     bool Prepare(AssetEnv& env, const Sources* sources) noexcept {
         if (!project.made || !engine.made || !MakeDirectory(engine.Root(), "/Content") ||
-            !MakeDirectory(project.Root(), "/Content")) {
+            !MakeDirectory(project.Root(), "/Content") ||
+            !WriteText(project.Root(), SessionProjectFile, SessionProjectText)) {
             return false;
         }
 
@@ -126,6 +147,16 @@ struct SessionScene {
                                            path.View().ByteCount());
     }
 
+    // root 아래 relative 파일에 text를 쓴다(폴더는 있어야 한다).
+    bool WriteText(StringView root, StringView relative, StringView text) noexcept {
+        String path(allocator);
+        platform::File file;
+        return path.TryAssign(root) && path.TryAppend("/") && path.TryAppend(relative) &&
+               file.Open(platform::PhysicalFileSystem(), path.View().Data(),
+                         path.View().ByteCount(), platform::FileOpenMode::CreateAlways) &&
+               file.WriteAll(text.Data(), text.ByteCount()).status && file.Close();
+    }
+
     EditorAssetSessionConfig Config(AssetEnv& env, bool engineOnly = false) noexcept {
         EditorAssetSessionConfig config;
         config.projectRoot = engineOnly ? StringView() : project.Root();
@@ -133,8 +164,7 @@ struct SessionScene {
         config.types = &env.types;
         config.names = &env.names;
         config.hooks = &hooks;
-        config.sources[static_cast<usize>(AssetMount::Game)] = &gameSource;
-        config.sources[static_cast<usize>(AssetMount::Engine)] = &engineSource;
+        config.sources = sources;
         config.clock = &clock;
         config.engineVersion = TestEngineVersion;
         return config;
@@ -179,6 +209,8 @@ struct SessionScene {
     AssetTypeHookTable hooks;
     SessionChangeSource gameSource;
     SessionChangeSource engineSource;
+    // 마운트 번호 순서의 변경 원천이다(플러그인 마운트는 세션의 기본 원천을 쓴다).
+    AssetChangeSource* sources[AssetMountIndex(AssetMount::FirstPlugin)] = {};
     EditorAssetSession session;
 };
 

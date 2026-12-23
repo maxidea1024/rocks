@@ -1,0 +1,139 @@
+# 모듈식 게임플레이 — 6. Game Feature 구현 세부(MG6)
+
+[목차](README.ko.md)
+
+5장이 정한 동작을 코드로 만드는 규칙이다. 5장과 어긋나면 이 장이 맞다.
+
+| 소단계 | 내용 | 절 |
+|---|---|---|
+| MG6a | 실행 중 플러그인 목록 `ProjectPluginSet`, 호스트 연결 | 6.1 |
+| MG6b | `GameFeatureData`·`GameFeatureAction`, 하위 객체의 bundle, 쿠킹 규칙 | 6.2, 6.3 |
+| MG6c | 상태 기계 `GameFeatureSubsystem`, 의존, 끄기 붙잡기, 정책, 진단 | 6.4–6.6 |
+| MG6d | GameInstance 연결, 컴포넌트 action, 스크립트, 쿠킹부터 끄기까지의 전체 시험 | 6.7–6.9 |
+
+## 6.1 플러그인 목록(MG6a)
+
+게임은 어느 플러그인이 켜져 있고 어느 것이 기능인지 실행 중에 알아야 한다. 지금은 호스트가 `GameStartSources::pluginDirectories`에 빈 목록을 넘겨서 플러그인의 태그 폴더와 액션 이름 폴더도 읽지 않는다. 둘을 한 번에 고친다.
+
+- `Projects` 모듈에 `ProjectPluginSet`을 둔다. MG5가 `AssetDatabase` 안에 만든 같은 이름의 private 클래스를 옮기고 넓힌 것이다. `AssetDatabase`는 이것을 쓴다.
+- `Load(projectDirectory, engineDirectory)`가 기술자와 카탈로그를 읽고, `Resolve(context)`가 켜진 플러그인을 의존 순서로 정한다. 항목은 이름, 폴더, 소유자, 기능 여부, 시작 상태, 직접 적은 의존이다.
+- 게임은 자기 타깃 종류(Game·Client·Server)·플랫폼·구성으로 해석한다. 빌드가 쓴 해석과 같은 함수라서 빌드가 켠 플러그인과 같다. Tryout은 Editor 타깃으로 해석한다(MG5의 마운트와 같다).
+- 목록의 정본은 기술자 파일이다. 실행 파일 manifest의 `plugins`는 쓰지 않는다. 모듈이 있는 플러그인만 싣고, Monolithic에는 없기 때문이다(5.1절을 이것으로 고친다). UE도 배포본에 `.uproject`와 `.uplugin`을 싣는다. 패키징 도구가 생기면 기술자 파일을 함께 복사한다.
+- 프로젝트가 없는 실행(엔진 샘플)은 빈 목록이다. 프로젝트가 있는데 읽기나 해석이 실패하면 시작 오류다. 플러그인 없이 조용히 돌지 않는다.
+- 호스트(`DedicatedServer`, Strata 셸)는 목록을 `HostServices`에 올리고, 같은 목록으로 태그 폴더(`Config/Tags`)와 `pluginDirectories`를 채운다. 기능 플러그인의 태그와 액션 이름도 처음부터 넣는다. 두 사전은 시작 때 한 번 만들고 다시 만들지 않기 때문이다. 기능의 설정 층은 여기서 넣지 않는다(5.8절).
+
+## 6.2 데이터와 action 타입(MG6b)
+
+```cpp
+ROCKS_CLASS()
+class ROCKS_GAMEFEATURES_API GameFeatureData final : public Asset {
+    ROCKS_PROPERTY(Edit) ObjectRefArray<GameFeatureAction> actions;
+    // 켜기 전에 메모리에 올릴 에셋이다. 앞의 것은 양쪽, 뒤의 둘은 한쪽만이다.
+    ROCKS_PROPERTY(Edit, AssetBundles = "Client,Server") Array<SoftObjectRef<Asset>> preload;
+    ROCKS_PROPERTY(Edit, AssetBundles = "Client") Array<SoftObjectRef<Asset>> clientPreload;
+    ROCKS_PROPERTY(Edit, AssetBundles = "Server") Array<SoftObjectRef<Asset>> serverPreload;
+};
+
+ROCKS_CLASS(Abstract)
+class ROCKS_GAMEFEATURES_API GameFeatureAction : public Object {
+public:
+    virtual Result<UniquePtr<GameFeatureActionRun>>
+    CreateRun(const GameFeatureActionInit& init) const noexcept = 0;
+};
+
+class ROCKS_GAMEFEATURES_API GameFeatureActionRun {
+public:
+    virtual Result<void> OnRegistering() noexcept;
+    virtual void OnUnregistering() noexcept;
+    virtual Result<void> OnLoading() noexcept;
+    virtual void OnUnloading() noexcept;
+    virtual Result<void> OnActivating(GameFeatureActivation&) noexcept;
+    virtual void OnDeactivating(GameFeatureDeactivation&) noexcept;
+    virtual Result<void> OnInstanceAdded(GameFeatureInstance&) noexcept;
+    virtual void OnInstanceNetModeChanged(GameFeatureInstance&) noexcept;
+    virtual void OnInstanceRemoved(GameFeatureInstance&) noexcept;
+};
+```
+
+- `GameFeatureAction`은 에셋 안의 읽기 전용 편집 데이터다. `Registered`로 들어갈 때 action마다 `CreateRun`을 한 번 부르고, 뒤의 hook은 모두 그 실행 객체가 받는다. `init`은 기능 이름, allocator, `Engine`을 준다. `CreateRun`은 필요한 값을 복사한다. 에셋 객체는 그 호출 동안만 빌리기 때문이다.
+- 5.5절의 `GameFeatureActionState`는 `GameFeatureActionRun`으로 부른다. "상태"가 기능의 상태와 헷갈리기 때문이다.
+- 들어가는 hook은 모두 `Result`를 돌려준다. UE는 `void`라 실패한 action이 있어도 기능이 켜진다.
+- `actions`의 null 항목은 쿠킹과 등록에서 오류다. 플러그인이 꺼져 클래스를 찾지 못한 action이 조용히 빠지는 것을 막는다.
+
+**하위 객체의 bundle.** `CollectAssetBundleTags`는 지금 대표 에셋만 본다. 저장이 패키지의 모든 객체를 하나씩 보도록 넓힌다. 그러면 action은 필드에 `AssetBundles = "Client"`만 적으면 되고, 5.5절의 `CollectBundleAssets` hook은 필요 없다. 객체마다 목록의 교집합을 새로 시작한다. 하위 객체를 담은 필드의 목록은 안쪽을 제한하지 않는다.
+
+Sparks 클래스는 에셋이 아니라 프로그램에 들어 있으므로 컴포넌트 클래스는 bundle에 넣지 않는다(5.6절을 이것으로 고친다).
+
+## 6.3 쿠킹(MG6b)
+
+- 게임 기능 마운트마다 `/<기능>/<기능>` 에셋이 뿌리이고 PrimaryAsset이다. 쿠킹 설정에 적지 않아도 된다.
+- 그 에셋이 없으면 쿠킹 오류다. 문장은 `Game feature Fishing has no data asset /Fishing/Fishing`이다. 대상에서 꺼진 플러그인은 보지 않는다.
+- 규칙은 `AssetCooker`에 있고 타입은 보지 않는다. 엔진 모듈의 클래스를 쿠커가 알 필요가 없게 하려는 것이다. 타입이 다르면 등록할 때 `InvalidArgument`다.
+- `AssetManager::HasBundle(asset, name)`을 더한다. 빈 bundle은 매니페스트에 없고 `LoadPrimaryAsset`은 없는 이름을 거부하므로, 있는 것만 골라 부른다.
+
+## 6.4 상태 기계(MG6c)
+
+기능마다 갖는 것: 지금 상태, 바라는 상태(`wanted` — 사용자나 시작 상태가 정한다), 가는 중인 단계 하나, 마지막 오류, 답을 기다리는 `done` 하나.
+
+**목표.** 기능 F의 목표 = max(`wanted`(F), F에 기대는 G마다 max(목표(G), 상태(G))). 기대는 쪽이 아직 내려가지 않았으면 그 상태를 지켜야 하므로 G의 지금 상태도 넣는다. 의존은 순환이 없고 목록이 의존 순서라 뒤에서 앞으로 한 번 훑으면 된다.
+
+**한 걸음.** 목표가 위면 한 단계 올라가고 아래면 한 단계 내려간다.
+
+- 오르기는 기대는 기능이 모두 그 단계에 있을 때만 시작한다. 내려가기는 나에게 기대는 기능이 모두 그 아래에 있을 때만 시작한다.
+- 걸음은 `OnFrameBegin`에서 간다. 오르기는 의존 순서, 내려가기는 역순으로 훑고, 더 갈 것이 없을 때까지 되풀이한다. 한 기능은 한 프레임에 6걸음까지다(끝에서 끝까지 갔다 오는 거리). hook이 목표를 서로 뒤집어도 프레임이 멈추지 않는다.
+- 에셋을 기다리는 걸음은 다음 프레임에 이어 본다. 기다리는 동안 목표가 아래로 바뀌면 요청을 취소하고 앞 상태에 남는다.
+- hook 안의 `SetTargetState`는 목표만 바꾼다. 지금 도는 걸음이 끝난 뒤에 본다.
+
+**실패.** 걸음이 실패하면 그 걸음에서 성공한 hook을 역순으로 되돌리고 앞 상태에 남는다. `wanted`를 지금 상태로 바꾸고, 이유를 Error 로그와 `LastError`에 남긴다. F를 기다리던 기대는 기능도 `DependencyFailed`로 실패한다. 그 이유에 F의 이름을 적는다.
+
+**사용자가 낮출 때(MGD9).** F의 `wanted`를 낮추면 F에 기대는 기능(건너 기대는 것 포함) 가운데 `wanted`가 더 높은 것을 같은 상태로 낮춘다. 이름 목록을 Info로 남긴다.
+
+**답.** `done`은 상태가 바뀌는 자리(`OnFrameBegin`)에서만 부른다. 부른 함수 안에서 바로 오지 않는다. 이미 그 상태여도 다음 프레임에 온다. 새 요청이 오면 앞의 답은 `Cancelled`다. 엔진이 끝나면 `ShuttingDown`이다. 의존 때문에 F가 `wanted`보다 위에 남아 있어도 답은 성공이다. 요청한 상태를 만족하기 때문이다.
+
+**시작.** 첫 GameInstance가 시작할 때 모든 기능의 시작 상태까지 가고 나서 돌아온다. 에셋은 기다려 읽는다. 그래서 첫 맵의 Actor는 시작 때 켜는 기능을 처음부터 받는다. UE는 순서를 보장하지 않아 게임마다 따로 기다려야 한다(MGD13). 시작 상태에 이르지 못한 기능은 Error를 남기고 게임은 계속 시작한다.
+
+**종료.** `BeginShutdown`에서 모든 기능을 `Installed`로 내린다. 끄기를 붙잡은 token은 기다리지 않고 이유를 Info로 남긴다. 그 뒤의 `SetTargetState`는 `ShuttingDown`이다. World와 `AssetManager`가 아직 살아 있는 때라 lease와 컴포넌트 요청을 정상으로 놓는다.
+
+**순서.** `GameFeatureSubsystem`은 `EngineAssetsSubsystem`에 기댄다. 그래서 그 프레임에 끝난 로드를 같은 프레임에 본다. 엔진은 Subsystem의 `OnFrameBegin`을 GameInstance Tick보다 먼저 부른다.
+
+## 6.5 끄기 붙잡기(MG6c)
+
+- `GameFeatureDeactivation::Hold(reason)`이 이동만 되는 `GameFeatureHold`를 준다. 놓으면 풀린다. `OnDeactivating` 동안에만 부를 수 있다.
+- 모든 action의 `OnDeactivating`을 부른 뒤 token이 남았으면 그 걸음은 가는 중이다. 상태는 아직 `Active`이고 `IsActive`는 거짓이다.
+- 붙잡는 동안 다시 켜라고 하면 token이 모두 풀린 뒤 `Loaded`를 거쳐 다시 켠다.
+- 10초(`game.feature_hold_warning_ms`)가 지나면 이유 목록을 Warning으로 한 번 남긴다. 시간은 실제 시간이다. 게임이 멈춰 있어도 센다.
+- token은 subsystem보다 오래 살아도 된다.
+
+## 6.6 정책·설정·진단(MG6c)
+
+- 정책은 `HostServices`에 올리는 `GameFeaturePolicy` 객체 하나다. 없으면 모두 허락하고 기술자의 시작 상태를 쓴다. `IsAllowed`는 `Installed`보다 위로 올리려 할 때 묻는다. 의존 때문에 올라가는 기능도 묻는다.
+- 시작 상태를 바꾸는 값은 CVar `game.features`(문자열, 시작 때 한 번 읽음)다. `--set=game.features=Fishing:Active,Racing:Installed`처럼 준다. 5.7절의 전용 명령줄 인자는 두지 않는다. 같은 일을 하는 길이 둘이 되기 때문이다. 모르는 기능이나 상태 이름은 시작 오류다. 정책이 이것보다 세다.
+- 콘솔 명령은 `game.listfeatures`(이름, 지금·목표 상태, 기대는 기능, 붙잡은 이유, 마지막 오류)와 `game.setfeature <이름> <상태>`다. 명령 이름의 첫 마디는 정해진 목록에 있어야 하므로 5.7절의 이름을 이것으로 고친다.
+- 알림 `stateChanged`·`failed`는 걸음이 끝난 뒤 보낸다.
+
+## 6.7 GameInstance 연결(MG6d)
+
+- `GameFeatureInstance`는 `GameInstanceSubsystem`이고 모듈이 목록에 올린다. `ActorExtensionSubsystem`에 기댄다. 엔진에 `GameFeatureSubsystem`이 없으면 만들지 않는다.
+- 게임 World를 처음 열 때(`OnWorldOpening`) 켜진 기능의 실행 객체마다 `OnInstanceAdded`를 부른다. 이때는 다른 GameInstance Subsystem이 모두 있고 Actor는 아직 없다. 그 뒤에 켜진 기능은 켤 때 이미 있는 instance마다 부른다.
+- 켤 때 부른 `OnInstanceAdded`가 실패하면 켜기가 실패한다. 나중에 온 instance에서 실패하면 Error를 남기고 그 instance만 뺀다. 돌고 있는 기능을 다른 게임 때문에 끄지 않는다.
+- 다음 World를 다른 네트워크 모드로 열면 `OnInstanceNetModeChanged`를 부른다.
+- `GameFeatureInstance::GetSubsystem<T>()`가 그 게임의 Subsystem을, `GetNetMode()`가 지금 World의 모드를 준다.
+
+## 6.8 컴포넌트 action(MG6d)
+
+- 항목은 5.6절의 네 칸이다. 클래스 칸은 `ClassRef<Actor>`·`ClassRef<Component>`다.
+- 실행 객체는 instance마다 요청 handle 배열을 갖는다. `OnInstanceAdded`가 모드에 맞는 항목의 요청을 넣는다. 하나라도 실패하면 이 instance에 넣은 것을 놓고 그 오류를 돌려준다.
+- 모드가 바뀌면 필요 없어진 요청을 놓고 필요해진 요청을 넣는다. 계속 필요한 것은 그대로 둔다.
+- 놓은 요청의 컴포넌트는 `ActorExtensionSubsystem`이 뗀다(3.3절).
+
+## 6.9 스크립트와 시험(MG6d)
+
+`World.System<GameFeatureSystem>()`: `IsActive(name) -> bool`, `StateOf(name) -> GameFeatureState?`, `SetTargetState(name, state) -> bool`(받아들였는지), event `StateChanged(name, state)`, `Failed(name, state)`.
+
+시험은 5.9절 목록에 다음을 더한다.
+
+- 목록: 기능·의존·소유자·폴더, 프로젝트 없음, 깨진 기술자, 게임 타깃에서만 꺼진 플러그인, 서버가 플러그인의 태그와 액션 이름을 읽음.
+- bundle: 하위 객체의 필드가 태그가 됨, 하위 객체의 하위 객체, `EditorOnly` 필드는 빠짐.
+- 쿠킹: 데이터 에셋이 저절로 뿌리가 됨, 없으면 오류, 대상에서 꺼지면 보지 않음.
+- 걸음: 한 프레임 상한, hook 안의 목표 바꾸기, 목표를 서로 뒤집는 hook, 이미 그 상태인 요청의 답, 종료 때 붙잡힌 기능.
+- 시작: 첫 맵의 Actor가 컴포넌트를 처음부터 가짐, 하나가 실패해도 나머지가 켜짐.

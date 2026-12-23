@@ -5,11 +5,13 @@
 
 #include <AssetDatabase/AssetImporter.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetDatabase/ProjectLayout.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/NameComponent.h>
 #include <Core/Text/Path.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/AssetEditing/DuplicateNameSequence.h>
+#include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 
 // Asset Browser 임포트·재임포트 흐름이다(Docs/Design/RocksStrata/23-AssetImport.ko.md 23.4절 세부
@@ -86,27 +88,25 @@ Result<void> AssetBrowserActions::Import(Span<const StringView> files, StringVie
         return begun;
     }
 
-    // `/Game` 아래만 받는다(23장 STD52 — 엔진 콘텐츠는 명령 도구로).
+    // 쓸 수 있는 콘텐츠 아래만 받는다(23장 STD52 — 엔진 콘텐츠는 명령 도구로).
     // 대상은 마운트 뿌리("/Game")이거나 그 아래 논리 폴더다(뿌리는 논리 경로가 아니다).
-    AssetMount mount = AssetMount::Engine;
-    auto root = TryParseAssetMount(allocator_, targetFolder, mount);
+    const ProjectLayout& layout = session_.Layout();
+    auto root = layout.ParseMount(targetFolder);
     if (!root) {
         Fail(root.Error(), targetFolder);
         return Result<void>::Success();
     }
 
-    auto folder = root.Value() ? Result<LogicalPath>::Failure(ErrorCode::InvalidArgument)
-                               : ParseLogicalPath(allocator_, targetFolder);
-    if (!root.Value() && folder) {
-        mount = folder.Value().GetMount();
-    }
-
-    if (!session_.CanImport() || (!root.Value() && !folder) || mount != AssetMount::Game) {
+    const bool isRoot = root.Value() != AssetMount::None;
+    auto folder = isRoot ? Result<LogicalPath>::Failure(ErrorCode::InvalidArgument)
+                         : layout.ParsePath(targetFolder);
+    const AssetMount mount = folder ? layout.MountOf(folder.Value()) : root.Value();
+    if (!session_.CanImport() || !IsEditableContentMount(layout, mount)) {
         Fail(ErrorCode::InvalidArgument, targetFolder);
         return Result<void>::Success();
     }
 
-    const StringView folderText = root.Value() ? AssetMountName(mount) : folder.Value().Text();
+    const StringView folderText = isRoot ? layout.MountName(mount) : folder.Value().Text();
 
     if (auto reserved = imports_.TryReserve(files.Size()); !reserved) {
         Fail(reserved.Error(), targetFolder);

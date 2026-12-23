@@ -1328,13 +1328,24 @@ TEST(AssetEditing_RetainedBulkBudget) {
     CHECK(bulk.scene.set->RetainedBulkBytes(0) == 0);
 }
 
-// 편집 가능 콘텐츠 판정(Docs/Design/MaterialEditor 5.7절 ME1b4 세부 1): `/Game`만 쓸 수 있고
-// `/Engine`은 읽기 전용으로 연다.
+// 편집 가능 콘텐츠 판정(Docs/Design/MaterialEditor 5.7절 ME1b4 세부 1, AssetSystem 4.8절 4):
+// 프로젝트 소유 마운트(`/Game`·프로젝트 플러그인)만 쓸 수 있고 엔진 소유 마운트(`/Engine`·엔진
+// 플러그인)는 읽기 전용으로 연다. 배치에 없는 마운트는 거짓이다.
 TEST(EditableContent_Mounts) {
-    static_assert(editor::IsEditableContentMount(AssetMount::Game));
-    static_assert(!editor::IsEditableContentMount(AssetMount::Engine));
-    CHECK(editor::IsEditableContentMount(AssetMount::Game));
-    CHECK(!editor::IsEditableContentMount(AssetMount::Engine));
+    SystemAllocator allocator;
+    ProjectLayout layout(allocator);
+    REQUIRE(layout.Initialize("C:/EditableContent/Project", "C:/EditableContent/Engine"));
+    const PluginMountDesc plugins[] = {
+        {.name = "Fishing", .directory = "C:/EditableContent/Project/Plugins/Fishing"},
+        {.name = "Water",
+         .directory = "C:/EditableContent/Engine/Plugins/Water",
+         .owner = AssetMountOwner::Engine}};
+    REQUIRE(layout.SetPlugins(plugins));
+    CHECK(editor::IsEditableContentMount(layout, AssetMount::Game));
+    CHECK(!editor::IsEditableContentMount(layout, AssetMount::Engine));
+    CHECK(editor::IsEditableContentMount(layout, layout.FindMount("fishing")));
+    CHECK(!editor::IsEditableContentMount(layout, layout.FindMount("water")));
+    CHECK(!editor::IsEditableContentMount(layout, AssetMount::None));
 }
 
 } // namespace asset_editing_tests_file
