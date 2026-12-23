@@ -931,6 +931,7 @@ Result<World*> Engine::CreateWorld(const WorldCreateDesc& desc) noexcept {
 
     WorldDesc worldDesc;
     worldDesc.name = desc.name;
+    worldDesc.seed = desc.seed ? desc.seed : config_.worldSeed;
     worldDesc.context = {
         WorldContextHigh,
         platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&NextWorldContext, uint64{1}) + 1};

@@ -458,7 +458,8 @@ void VmLibrary::FreeShell(VmLibraryContext& context, VmBuffer* buffer) noexcept 
 }
 
 RandomStream& VmLibrary::Random(VmLibraryContext& context) noexcept {
-    return context.execution->random_;
+    VmExecution& execution = *context.execution;
+    return execution.session_ != nullptr ? execution.session_->CurrentRandom() : execution.random_;
 }
 
 bool VmLibrary::Alive(VmLibraryContext& context, uint64 handle) noexcept {

@@ -1164,7 +1164,6 @@ private:
         uint32 instance = NoBytecodeIndex;
         uint64 serial = 0; // instance 생성 번호(재개 순서 key — 번호 재사용에 안정)
         uint64 order = 0;
-        RandomStream random{0}; // 실행의 Random stream(재개가 이어 쓴다 — SL 6.3절)
         uint64 childWait = 0;   // 하위 실행이면 부모 묶음 안의 하위 대기 handle
         uint32 depthOffset = 0; // 바깥 frame 수(재개 때 누적 호출 깊이 — LC6c2 리뷰 B1)
         // 이벤트 handler로 시작된 실행이면 그 발행자·handler(재진입 판정 — SD11).
@@ -1447,6 +1446,11 @@ private:
                                Span<const uint64> scalars, Span<const uint64> refs,
                                Span<VmBuffer* const> buffers) noexcept;
 
+    // 지금 실행의 Random stream이다: 실행을 시작한 instance의 것이고, 없으면(최상위 함수) session의
+    // 것이다. 다른 객체의 함수를 불러도 시작한 instance의 stream을 쓴다. 다음 instance 생성까지
+    // 유효하다.
+    RandomStream& CurrentRandom() noexcept;
+
     struct Instance {
         explicit Instance(Allocator& allocator) noexcept
             : scalars(allocator), refs(allocator), buffers(allocator), written(allocator) {
@@ -1471,6 +1475,10 @@ private:
         uint64 spawnScope = 0;     // 붙인 spawn 범위 번호(범위 밖에서 붙였으면 0 — 29.18절 b-D3)
         uint64 faultFrames[IsolationFaults] = {};
         uint32 faultCount = 0;
+        // 이 instance가 시작한 모든 실행이 이어 쓰는 Random stream이다(SL 6.3절). 처음 쓸 때 host의
+        // seed로 시작한다(randomSeeded).
+        RandomStream random{0};
+        bool randomSeeded = false;
         // 실행 중 fault가 정한 격리다(맨 바깥 실행이 끝나면 적용 — 33.9절 e10c-D6).
         bool isolatePending = false;
         Array<uint64> scalars;
@@ -1554,6 +1562,10 @@ private:
     uint64 fixedStep_ = 0;
     uint64 nextWaitOrder_ = 1;
     uint32 currentInstance_ = NoBytecodeIndex; // 실행 중인 조각의 instance(정지 실행의 주인)
+    // instance 없는 실행의 Random stream이다(CurrentRandom). World 상태를 놓으면 새 seed로 다시
+    // 시작한다.
+    RandomStream random_{0};
+    bool randomSeeded_ = false;
     uint32 pendingInstances_ = 0; // VM 마커로 파괴 대기인 붙은 instance 수(HiddenPending 빠른 길)
     // 실행 중인 handler 조각의 발행자·handler(정지 실행에 남긴다).
     uint64 currentPublisher_ = 0;

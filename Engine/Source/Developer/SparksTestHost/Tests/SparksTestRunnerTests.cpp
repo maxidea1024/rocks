@@ -514,6 +514,10 @@ TEST(SparksTestRunner_CallFunctionSession) {
     await Delay(100.0, Clock.Game);
 }
 
+fn Roll(): int {
+    return Random.Int(1, 1000000000);
+}
+
 class Box : ScriptableComponent {
     fn Size(): int {
         return 1;
@@ -555,6 +559,18 @@ class Box : ScriptableComponent {
         CHECK(added.Value().outcome == VmOutcome::Returned);
         REQUIRE(session.Execution().ReturnedSlots().Size() == 1);
         CHECK(session.Execution().ReturnedSlots()[0] == 5);
+
+        // instance 없는 실행은 session의 Random stream 하나를 이어 쓴다: 부를 때마다 처음부터 다시
+        // 뽑지 않는다(SL 6.3절).
+        uint64 rolls[3] = {};
+        for (uint64& roll : rolls) {
+            auto rolled = session.CallFunction(linked, function("Roll"), {}, {}, {});
+            REQUIRE(rolled);
+            REQUIRE(session.Execution().ReturnedSlots().Size() == 1);
+            roll = session.Execution().ReturnedSlots()[0];
+        }
+
+        CHECK(rolls[0] != rolls[1] && rolls[1] != rolls[2] && rolls[0] != rolls[2]);
 
         // 인자 모양·함수 번호가 틀리면 거부한다.
         const uint64 one[] = {2};

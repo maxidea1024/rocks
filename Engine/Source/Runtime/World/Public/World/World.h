@@ -9,6 +9,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Math/Transform.h>
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Core/Time/GameClock.h>
 #include <Core/Traits.h>
@@ -424,6 +425,9 @@ inline constexpr usize MaxLevelPlacementHookTypes = 16;
 struct WorldDesc {
     // 진단용 이름이다. World가 복사해 보관한다.
     StringView name;
+    // World의 난수 seed다(World::Seed). 비우면 OS 난수로 정한다. 같은 결과를 되풀이해야 하는
+    // 실행(replay·시험)은 값을 준다.
+    Optional<uint64> seed;
     // 이 World 객체들의 실행 문맥이다. 살아 있는 World끼리 겹치지 않는 값이어야 한다.
     ContextId context;
     TimeStepPolicy timeStep;
@@ -1306,6 +1310,25 @@ public:
     // Level의 Actor 배열은 순서를 정하지 않으므로(7.2절) 만든 순서가 필요한 곳(PlayerStart 선택 —
     // Docs/Design/EngineRuntime 19.2절)은 이 번호를 쓴다. 레코드가 없으면 StaleHandle이다.
     Result<uint64> GetSpawnOrder(ObjectHandle actor) const noexcept;
+
+    // 이 World의 난수 seed다(WorldDesc::seed, 없으면 만들 때 OS 난수로 정한 값). 되풀이하려면 이
+    // 값을 남겼다가 다음 World의 WorldCreateDesc::seed로 준다.
+    uint64 Seed() const noexcept {
+        return seed_;
+    }
+
+    // object의 난수 stream seed다. World seed와 객체의 안정 key를 섞은 값이라, 같은 World seed로
+    // 같은 순서로 실행하면 같은 객체가 같은 값을 받는다. 안정 key는 다음과 같다.
+    // - 레벨에 놓인 Actor와 entityGuid를 주고 Spawn한 Actor: Entity ID
+    // - 게임 중 Spawn한 Actor: 이 World에서 게임 중 Spawn한 순번(레벨 스트리밍은 세지 않는다)
+    // - Actor 아래 객체(Component 등): 그 Actor의 key와 Actor부터의 이름들
+    // - Actor에 속하지 않은 객체: 이 함수를 처음 부른 순번 — 결과를 보관해 쓴다(부를 때마다
+    //   다르다)
+    // null은 World 자체의 stream seed다. 암호용 값이 아니다.
+    //
+    // 사용 예(Actor마다 다르고 되풀이되는 난수):
+    //   RandomStream random(world.RandomSeedOf(actor));
+    uint64 RandomSeedOf(ObjectHandle object) noexcept;
 
     // 레코드가 있는 모든 Actor(Constructed·파괴 대기 포함)의 handle을 visitor(ObjectHandle)로
     // 넘긴다. 순회 중 Spawn·Destroy 요청은 허용하며 새 Actor는 이번 순회에 포함되지 않을 수 있다.
@@ -2611,6 +2634,8 @@ private:
         Transform spawnTransform;
         // Spawn 순번이다(GetSpawnOrder — spawnedTotal_로 매긴다).
         uint64 spawnOrder = 0;
+        // 게임 중 Spawn 순번이다(엔진이 Entity ID를 새로 낸 Actor만, 아니면 0 — RandomSeedOf).
+        uint64 runtimeSpawn = 0;
         // World 안 Entity ID다(entityIndex_의 key — 레벨 인스턴스면 결합 값, WorldEditing 2.3절).
         Guid entityId;
         // 마지막 SetLifeSpan의 번호다(0이면 없음 — 힙의 오래된 항목은 번호가 달라 무시한다).
@@ -3614,6 +3639,10 @@ private:
     uint32 componentCount_ = 0;
     uint64 lightRevision_ = 0;
     uint64 spawnedTotal_ = 0;
+    // 난수 seed와 안정 key 순번이다(RandomSeedOf).
+    uint64 seed_ = 0;
+    uint64 runtimeSpawns_ = 0;
+    uint64 looseRandomSeeds_ = 0;
     uint64 destroyedTotal_ = 0;
     uint64 phaseNanoseconds_[TickPhaseCount] = {};
     uint64 tickNanoseconds_ = 0;
