@@ -1,12 +1,15 @@
 #include "CookedCellSource.h"
 
-#include <LevelAssets/LevelAsset.generated.h>
+#include <Engine/EngineBlockingSection.h>
+#include <EngineAssets/EngineAssetsSubsystem.h>
 #include <LevelAssets/StreamingCellRecord.h>
 
 namespace rocks {
 
-CookedCellSource::CookedCellSource(Allocator& allocator, LevelLoader& loader) noexcept
-    : allocator_(allocator), loader_(loader), map_(allocator), pending_(allocator) {
+CookedCellSource::CookedCellSource(Allocator& allocator, LevelLoader& loader,
+                                   Engine* engine) noexcept
+    : allocator_(allocator), loader_(loader), engine_(engine), map_(allocator),
+      pending_(allocator) {
 }
 
 CookedCellSource::~CookedCellSource() {
@@ -18,8 +21,9 @@ CookedCellSource::~CookedCellSource() {
     loader_.SetPrepareBudget({});
 }
 
-Result<UniquePtr<StreamingCellSource>>
-CookedCellSource::Create(Allocator& allocator, LevelLoader& loader, AssetId map) noexcept {
+Result<UniquePtr<StreamingCellSource>> CookedCellSource::Create(Allocator& allocator, World& world,
+                                                                LevelLoader& loader,
+                                                                AssetId map) noexcept {
     using Out = Result<UniquePtr<StreamingCellSource>>;
     if (loader.Manager() == nullptr) {
         return Out::Failure(ErrorCode::Unsupported);
@@ -30,7 +34,9 @@ CookedCellSource::Create(Allocator& allocator, LevelLoader& loader, AssetId map)
         return Out::Failure(lease.Error());
     }
 
-    auto made = UniquePtr<CookedCellSource>::TryMake(allocator, allocator, loader);
+    auto* assets = GetEngineSubsystem<EngineAssetsSubsystem>(world);
+    Engine* engine = assets != nullptr ? &assets->OwnerEngine() : nullptr;
+    auto made = UniquePtr<CookedCellSource>::TryMake(allocator, allocator, loader, engine);
     if (!made) {
         return Out::Failure(made.Error());
     }
@@ -45,36 +51,28 @@ CookedCellSource::Create(Allocator& allocator, LevelLoader& loader, AssetId map)
 
 Result<Array<StreamingCellInfo>> CookedCellSource::MakeCells(Allocator& allocator) noexcept {
     using Out = Result<Array<StreamingCellInfo>>;
-    AssetManager& manager = *loader_.Manager();
     Array<StreamingCellInfo> cells(allocator);
-    auto read = Result<void>::Success();
-    auto opened = manager.With(lease_, [&](ObjectHandle object) noexcept {
-        ObjectRegistry& registry = manager.Registry();
-        auto asset = registry.Resolve<LevelAsset>(registry.OwnerAccess(), object);
-        if (!asset) {
-            read = Result<void>::Failure(asset.Error());
-            return;
-        }
-
-        auto level = asset.Value().Get();
-        if (!level) {
-            read = Result<void>::Failure(level.Error());
-            return;
-        }
-
-        const Array<StreamingCellRecord>& records = level.Value()->streamingCells;
-        read = cells.TryReserve(records.Size());
-        for (usize index = 0; read && index < records.Size(); ++index) {
+    auto read = ReadLevel([&](const LevelAsset& level) noexcept {
+        const Array<StreamingCellRecord>& records = level.streamingCells;
+        auto made = cells.TryReserve(records.Size());
+        for (usize index = 0; made && index < records.Size(); ++index) {
             auto cell = MakeStreamingCellInfo(allocator, records[index]);
-            read =
+            made =
                 cell ? cells.TryPushBack(Move(cell.Value())) : Result<void>::Failure(cell.Error());
         }
-    });
-    if (!opened) {
-        return Out::Failure(opened.Error());
-    }
 
+        return made;
+    });
     return read ? Out::Success(Move(cells)) : Out::Failure(read.Error());
+}
+
+Result<Array<WorldLayerType>> CookedCellSource::MakeLayerTypes(Allocator& allocator) noexcept {
+    using Out = Result<Array<WorldLayerType>>;
+    Array<WorldLayerType> types(allocator);
+    auto read = ReadLevel([&](const LevelAsset& level) noexcept {
+        return types.TryAppend(level.streamingLayerTypes.View());
+    });
+    return read ? Out::Success(Move(types)) : Out::Failure(read.Error());
 }
 
 usize CookedCellSource::Find(uint32 cell) const noexcept {
@@ -147,6 +145,25 @@ bool CookedCellSource::TakePrepared(uint32 cell, Result<PreparedLevel>& out) noe
     out = Move(pending_[index]->result.Value());
     (void)pending_.TryRemoveAtSwap(index);
     return true;
+}
+
+Result<void> CookedCellSource::FinishPrepare(uint32 cell) noexcept {
+    const usize index = Find(cell);
+    if (index == pending_.Size()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    Pending& pending = *pending_[index];
+    if (pending.result) {
+        return Result<void>::Success();
+    }
+
+    if (engine_ == nullptr) {
+        return loader_.FinishRequest(pending.ticket);
+    }
+
+    EngineBlockingSection blocking(*engine_, "WorldStreaming.FinishCell");
+    return loader_.FinishRequest(pending.ticket);
 }
 
 void CookedCellSource::SetPrepareBudget(uint64 nanoseconds) noexcept {

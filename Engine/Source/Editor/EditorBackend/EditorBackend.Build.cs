@@ -28,5 +28,6 @@ public sealed class EditorBackend : EngineModuleRules
     // ScriptRuntime/38-EI6f3b.ko.md section 32.129 b2-D8).
     // Localization: the preview game language options start with the source culture tag (Docs/Design/Localization section 8.4 "LZ5e
     // implementation rules").
-    protected override string[] PrivateDependencies => ["ObjectSerialization", "LevelAssets", "HostConfig", "EngineAssets", "ContentHashing", "ReflectionText", "ScriptLevelHooks", "Localization"];
+    // WorldStreaming: a Tryout of a streaming level feeds its cells from memory (Docs/Design/WorldStreaming section 4.12).
+    protected override string[] PrivateDependencies => ["ObjectSerialization", "LevelAssets", "HostConfig", "EngineAssets", "ContentHashing", "ReflectionText", "ScriptLevelHooks", "Localization", "WorldStreaming"];
 }
