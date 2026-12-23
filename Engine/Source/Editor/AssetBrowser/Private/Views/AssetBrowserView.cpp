@@ -129,7 +129,7 @@ AssetBrowserView::AssetBrowserView(Allocator& allocator, EditorAssetSession& ses
     : Element(allocator), allocator_(allocator), session_(session), events_(events), types_(types),
       shaper_(Move(shaper)), allLabel_(allocator), gameRootLabel_(allocator),
       engineRootLabel_(allocator), folderTypeName_(allocator), model_(allocator),
-      dropPaths_(allocator), dropFolder_(allocator), commitName_(allocator),
+      menuAssets_(allocator), dropPaths_(allocator), dropFolder_(allocator), commitName_(allocator),
       createFolderKey_(allocator), createName_(allocator), folderCreateParentKey_(allocator),
       folderCreateName_(allocator), currentKey_(allocator), history_(allocator), shown_(allocator),
       query_(allocator), typeFilter_(allocator) {
@@ -1371,6 +1371,10 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeSettingsMenu() noexcept {
 }
 
 bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept {
+    if (context.sampleAssets) {
+        return CheckPreview(context);
+    }
+
     // 처음 상태를 적어 둔다(22.5절 ST8a4 12 — 끝에 되돌린다). 이력·필터는 옮겨 두고 빈 채로 본다.
     const AssetBrowserViewMode mode = mode_;
     const AssetBrowserSortColumn sortColumn = sortColumn_;
@@ -1401,6 +1405,7 @@ bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     passed = CheckContextMenus() && passed;
     passed = CheckBrowsing() && passed;
     passed = CheckKinds(context) && passed;
+    passed = CheckPreview(context) && passed;
     if (context.scratchProject) {
         passed = CheckImport() && passed;
         passed = CheckNewAsset() && passed;

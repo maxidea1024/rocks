@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <TestSupport/Test.h>
 #include <NetBase/NetMemory.h>
 #include <NetSocket/NetInterfaces.h>
@@ -228,6 +229,34 @@ TEST(NetResolver_LiteralsAndErrors) {
     CHECK(rejects("", 80) && rejects("localhost", 0) && rejects("a b", 80));
     CHECK(rejects("\xED\x95\x9C", 80));
     CHECK(TryResolveNetHost("localhost", 80, {}).Error() == ErrorCode::InvalidArgument);
+}
+
+TEST(NetResolver_TargetText) {
+    NetAddress addresses[2];
+    const auto resolve = [&](StringView text) noexcept {
+        return TryResolveNetTarget(text, 7777, Span<NetAddress>(addresses));
+    };
+    auto count = resolve("203.0.113.7");
+    REQUIRE(count);
+    CHECK(count.Value() == 1 && addresses[0].Port() == 7777);
+    REQUIRE(resolve("[2001:db8::1]:80"));
+    CHECK(addresses[0].Kind() == NetAddressKind::Ipv6 && addresses[0].Port() == 80);
+    REQUIRE(resolve("localhost:81"));
+    CHECK(addresses[0].IsLoopback() && addresses[0].Port() == 81);
+    REQUIRE(resolve("localhost"));
+    CHECK(addresses[0].IsLoopback() && addresses[0].Port() == 7777);
+
+    for (const StringView text :
+         {StringView(""), StringView("localhost:"), StringView("localhost:0"),
+          StringView("localhost:65536"), StringView("localhost:x"), StringView(":80")}) {
+        CHECK(resolve(text).Error() == ErrorCode::InvalidArgument);
+        CHECK(TrySplitNetTarget(text, 7777).Error() == ErrorCode::InvalidArgument);
+    }
+
+    auto split = TrySplitNetTarget("play.example.com:81", 7777);
+    REQUIRE(split);
+    CHECK(split.Value().host == StringView("play.example.com") && split.Value().port == 81);
+    CHECK(TryResolveNetTarget("203.0.113.7", 7777, {}).Error() == ErrorCode::InvalidArgument);
 }
 
 } // namespace net_udp_socket_tests_file

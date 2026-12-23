@@ -1669,6 +1669,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::Player",
+      "id": "dffad80fa20e4ab3bb39fe774f910ee8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlayerController",
       "id": "4d112200159c4861a8781c9b302da99d",
       "aliases": [],

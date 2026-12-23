@@ -1,0 +1,85 @@
+# 5. 타임라인 계산
+
+이 장의 함수는 상태와 부작용이 없다. 같은 입력이면 어느 기기에서 몇 번을 나눠 불러도 같은 섹션과 위치를 낸다. 나눠 부를 때의 차이는 부동소수점 반올림뿐이다.
+
+**시간의 기준.** 이 문서의 경과 시간은 컴포넌트의 애니메이션 시간이다. 프레임 시간에 `globalAnimRateScale`을 곱해 쌓은 값이고 `pauseAnims`이면 흐르지 않는다. 재생마다의 배율은 들어 있지 않다.
+
+## 5.1 위치 구하기
+
+```cpp
+struct AnimationCompositionLink {
+    Name section;
+    Name nextSection;                // 비어 있으면 연결을 끊는다
+};
+
+struct AnimationCompositionStart {
+    uint32 section = 0;
+    float position = 0.0f;           // 타임라인 위치(초)
+    float rate = 1.0f;               // 재생 배율 × rateScale. 음수면 역재생
+};
+
+struct AnimationCompositionPosition {
+    uint32 section = 0;
+    float position = 0.0f;
+    bool reachedEnd = false;         // 이어질 섹션이 없는 끝에 닿았다
+    double endedAt = 0.0;            // reachedEnd일 때 끝에 닿은 경과 시간(초)
+};
+
+AnimationCompositionPosition LocateAnimationComposition(
+    const AnimationCompositionTimeline& timeline, const AnimationCompositionStart& start,
+    double elapsed) noexcept;
+```
+
+- `AnimationCompositionTimeline`은 재생 자료의 섹션 연결에 `AnimationCompositionLink` 목록을 덮어써 만든다. 재생 중에 연결을 바꾸면 그 재생에만 적용되고 에셋은 바뀌지 않는다.
+- 정방향은 섹션 끝에서 `nextSection`의 시작으로 간다. 역방향은 섹션 시작에서 이전 섹션의 끝으로 간다.
+- 이전 섹션은 자신을 `nextSection`으로 가리키는 섹션이다. 둘 이상이면 뒤에 놓인 섹션을 고른다. 연결을 바꾼 순서는 영향을 주지 않는다.
+- 섹션이 끝나는 순간에는 이미 다음 섹션에 들어간 것으로 본다. 이어질 섹션이 없으면 끝 위치에 머문다.
+- 배율이 0이면 위치가 그대로이고 끝에 닿지 않는다. 일시정지는 위치 계산에서 배율 0과 같다.
+- 배율, 위치, 섹션 연결을 바꾸면 그 순간의 섹션과 위치를 새 `AnimationCompositionStart`로 삼는다. 배율의 부호가 바뀌어도 같다.
+- 섹션을 따라가다 이미 지난 섹션을 다시 만나면 한 바퀴 길이로 나눈 나머지만 계산한다. 반복이 아무리 많아도 섹션 수만큼만 걷는다.
+
+## 5.2 지나간 시간 범위
+
+```cpp
+struct AnimationCompositionRange {
+    uint32 section = 0;
+    float begin = 0.0f, end = 0.0f;  // 타임라인 위치. 역재생이면 begin > end
+    double elapsedAtBegin = 0.0;     // 이 범위에 들어온 경과 시간
+};
+
+// 모두 담았으면 참, maxRanges에서 잘렸으면 거짓이다.
+Result<bool> CollectAnimationCompositionRanges(
+    const AnimationCompositionTimeline& timeline, const AnimationCompositionStart& start,
+    double from, double to, uint32 maxRanges, Array<AnimationCompositionRange>& out) noexcept;
+```
+
+경과 시간 `from`부터 `to`까지 지나간 부분을 섹션 경계에서 나눠 순서대로 낸다. 이벤트와 root motion은 모두 이 목록에서 뽑는다. 범위가 `maxRanges`보다 많으면 앞에서부터 그만큼만 담고 거짓을 돌려준다.
+
+## 5.3 끝나는 시간과 자동 블렌드 아웃
+
+끝에 닿는 시간 E는 섹션을 따라가면 바로 나온다. 반복에 들어가거나 배율이 0이면 끝이 없고, 자동 블렌드 아웃도 없다. B는 블렌드 아웃 시간, L은 마지막 섹션(이어질 섹션이 없는 섹션)에 들어간 시간이다.
+
+| 설정 | 시작하는 시간 | 걸리는 시간 |
+|---|---|---|
+| `blendOutTriggerTime` < 0 | E − B와 L 중 늦은 쪽 | E까지 남은 시간 |
+| `blendOutTriggerTime` = T ≥ 0 | E − T와 L 중 늦은 쪽 | B |
+
+마지막 섹션에 들어가기 전에는 게임이 연결을 바꿀 수 있으므로 블렌드 아웃을 시작하지 않는다. UE와 같다. 연결, 위치, 배율을 바꾸면 그 시점부터 다시 구한다. 이미 시작한 블렌드 아웃은 배율을 바꿔도 처음 정한 시간대로 간다.
+
+## 5.4 재생 가중
+
+```cpp
+struct AnimationCompositionWeightSpan {
+    double startTime = 0.0;          // 이 변화가 시작한 경과 시간
+    float from = 0.0f, to = 1.0f;
+    float blendTime = 0.0f;          // 초
+    BlendEasing easing = BlendEasing::Hermite;
+    const TangentCurve* customCurve = nullptr;   // 재생 자료가 소유한다
+};
+float EvaluateAnimationCompositionWeight(const AnimationCompositionWeightSpan& span,
+                                         double time) noexcept;
+```
+
+가중은 from + (to − from) × 곡선(지난 시간 ÷ 블렌드 시간)이다. 블렌드 시간이 0이면 바로 `to`다. 가중은 재생 배율과 일시정지의 영향을 받지 않는다. UE와 같다.
+
+블렌드 인 도중에 정지하면 그 순간의 가중에서 0으로 가는 새 변화를 만든다. 가중을 다시 구하려면 블렌드 인이 시작한 시각과 그때의 가중, 정지한 시각이 필요하다. 네트워크 기록도 이 값을 담아야 한다(8.5절).
