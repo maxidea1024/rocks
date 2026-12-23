@@ -92,6 +92,7 @@ private:
     // Register가 받은 셸 재료다(Release까지).
     ShellExtensions* extensions_ = nullptr;
     const MeshFileReaderRegistry* readers_ = nullptr;
+    const EditorCommands* commands_ = nullptr;
     // 명령 셋 정의다(첫 Register가 만든다 — 다시 시작하면 같은 정의를 올린다, 6.6절 3).
     SharedPtr<ui::CommandSet> staticCommands_;
     SharedPtr<ui::CommandSet> skeletalCommands_;

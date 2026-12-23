@@ -853,6 +853,10 @@ Result<void> RenameClothMask(SkeletalMesh& mesh, const ClothEditContext& context
         return Result<void>::Failure(FailWith(failure, interned.Error()));
     }
 
+    if (interned.Value().IsNone()) {
+        return Result<void>::Failure(Reject(failure, MeshIssue::ClothEditName, mask));
+    }
+
     found.Value()->name = interned.Value();
     return Result<void>::Success();
 }

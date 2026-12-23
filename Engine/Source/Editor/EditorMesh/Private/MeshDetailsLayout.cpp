@@ -14,12 +14,14 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 #include <Mesh/Common/MeshMaterialSlot.generated.h>
 #include <Mesh/Common/MeshMaterialSlot.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshClothBinding.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshSourceLod.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
@@ -37,14 +39,15 @@ namespace rocks::editor {
 
 namespace {
 
-bool ContainsSection(const Array<uint32>& sections, uint32 section) noexcept {
-    for (const uint32 one : sections) {
-        if (one == section) {
-            return true;
+const SkeletalMeshClothBinding* FindBinding(const Array<SkeletalMeshClothBinding>& bindings,
+                                            uint32 section) noexcept {
+    for (const SkeletalMeshClothBinding& one : bindings) {
+        if (one.section == section) {
+            return &one;
         }
     }
 
-    return false;
+    return nullptr;
 }
 
 // 생성 LOD인지다(정적·스킨 메시 공용 이름).
@@ -60,8 +63,23 @@ bool IsLodGenerated(const SkeletalMesh& mesh, uint32 lod) noexcept {
 
 bool MeshDetailsLayout::Shape::SameRows(const Shape& other) const noexcept {
     if (slots != other.slots || overlay.Size() != other.overlay.Size() ||
-        lods.Size() != other.lods.Size()) {
+        lods.Size() != other.lods.Size() || cloths.Size() != other.cloths.Size()) {
         return false;
+    }
+
+    // 천 이름과 통계는 Clothing 범주의 행과 콤보 글이다.
+    for (usize index = 0; index < cloths.Size(); ++index) {
+        const ClothState& left = cloths[index];
+        const ClothState& right = other.cloths[index];
+        if (left.name != right.name || left.lods.Size() != right.lods.Size()) {
+            return false;
+        }
+
+        for (usize lod = 0; lod < left.lods.Size(); ++lod) {
+            if (!(left.lods[lod] == right.lods[lod])) {
+                return false;
+            }
+        }
     }
 
     for (usize index = 0; index < overlay.Size(); ++index) {
@@ -122,6 +140,7 @@ Result<void> MeshDetailsLayout::Start(const StartArgs& args) noexcept {
     target_.Set(args.kind, *args.document, *args.commands, args.mesh);
     reductionAvailable_ = args.reductionAvailable;
     lodImport_ = args.lodImport;
+    window_ = args.window;
     started_ = true;
     return Result<void>::Success();
 }
@@ -135,6 +154,7 @@ void MeshDetailsLayout::Release() noexcept {
     document_->RemoveListener(*this);
     document_ = nullptr;
     lodImport_ = nullptr;
+    window_ = nullptr;
     target_.Reset();
     refresh_ = InspectorRefreshRequest();
     slotWidgets_.Clear();
@@ -205,7 +225,7 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
     // 스킨 메시 LOD 설정은 LOD 범주의 경로 행이 보인다(UE HideProperty(LODInfoProperty)). 정적
     // 메시는 AddLodSettingsCategory가 숨긴다.
     if (kind_ == MeshEditorKind::Skeletal) {
-        // 천은 편집 명령이 쓰는 필드라 노출돼 있지만 천 화면(MX4) 전에는 보이지 않는다.
+        // 천은 Clothing 범주의 묶음이 보인다(12.4절 2 — 설정은 Clothing 탭 몫이다).
         for (const StringView field : {StringView("sourceLods"), StringView("clothing")}) {
             if (auto hidden = layout.HideField(field); !hidden) {
                 return hidden;
@@ -273,8 +293,14 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
         if (auto added = AddLodSettingsCategory(layout, rowsLeft); !added) {
             return added;
         }
-    } else if (auto added = AddSkeletalLodImport(layout, rowsLeft); !added) {
-        return added;
+    } else {
+        if (auto added = AddSkeletalLodImport(layout, rowsLeft); !added) {
+            return added;
+        }
+
+        if (auto added = AddClothing(layout, rowsLeft); !added) {
+            return added;
+        }
     }
 
     // 보이는 LOD마다 섹션 자리(적어도 알림 행 하나)와 설정 행을 남겨 둔다.
@@ -445,7 +471,7 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
     struct SourceLod {
         const MeshSourceData* data = nullptr;
         Array<int32> map;
-        Array<uint32> clothSections;
+        Array<SkeletalMeshClothBinding> clothBindings;
         bool generated = false;
         bool hasSource = false;
         bool showsReduction = false;
@@ -461,8 +487,14 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
         bool overlay = false;
     };
 
-    int32 collisionLod = 0;
-    bool autoScreenSize = false;
+    // 메시 전체의 값이다.
+    struct SourceMesh {
+        int32 collisionLod = 0;
+        bool autoScreenSize = false;
+        Array<ClothState> cloths;
+    };
+
+    SourceMesh whole{.cloths = Array<ClothState>(allocator_)};
     Array<SourceLod> lods(allocator_);
     Array<MeshSectionInfoEntry> table(allocator_);
     Array<SourceSlot> sourceSlots(allocator_);
@@ -485,14 +517,40 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
                 }
 
                 if constexpr (requires { mesh.lodForCollision; }) {
-                    collisionLod = mesh.lodForCollision;
-                    autoScreenSize = mesh.autoComputeLodScreenSize;
+                    whole.collisionLod = mesh.lodForCollision;
+                    whole.autoScreenSize = mesh.autoComputeLodScreenSize;
+                }
+
+                if constexpr (requires { mesh.clothing; }) {
+                    for (usize index = 0; index < mesh.clothing.Size(); ++index) {
+                        const ClothingData& data = mesh.clothing[index];
+                        ClothState cloth(allocator_);
+                        cloth.name = data.name;
+                        for (const ClothingLod& lod : data.lods) {
+                            const ClothSimMesh& sim = lod.simMesh;
+                            // 고정 정점 수는 천 편집 함수가 마스크를 바꿀 때마다 다시 센다(MXC3).
+                            const uint32 vertices = static_cast<uint32>(sim.positions.Size());
+                            const uint32 fixed =
+                                math::Clamp(sim.fixedVertexCount, 0, static_cast<int32>(vertices));
+                            if (!cloth.lods.TryPushBack(
+                                    {.simulatedVertices = vertices - fixed,
+                                     .fixedVertices = fixed,
+                                     .triangles = static_cast<uint32>(sim.indices.Size() / 3),
+                                     .boneWeights = static_cast<uint32>(sim.maxBoneWeights)})) {
+                                return Result<bool>::Failure(ErrorCode::OutOfMemory);
+                            }
+                        }
+
+                        if (!whole.cloths.TryPushBack(Move(cloth))) {
+                            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+                        }
+                    }
                 }
 
                 for (uint32 lod = 0; lod < mesh.sourceLods.Size(); ++lod) {
                     SourceLod entry{.data = SectionSourceOf(mesh, lod),
                                     .map = Array<int32>(allocator_),
-                                    .clothSections = Array<uint32>(allocator_),
+                                    .clothBindings = Array<SkeletalMeshClothBinding>(allocator_),
                                     .generated = IsLodGenerated(mesh, lod),
                                     .hasSource = mesh.sourceLods[lod].hasSource,
                                     .importRoot = String(allocator_),
@@ -516,10 +574,9 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
                             return Result<bool>::Failure(ErrorCode::OutOfMemory);
                         }
 
-                        for (const auto& binding : mesh.sourceLods[lod].clothBindings) {
-                            if (!entry.clothSections.TryPushBack(binding.section)) {
-                                return Result<bool>::Failure(ErrorCode::OutOfMemory);
-                            }
+                        if (!entry.clothBindings.TryAppend(
+                                mesh.sourceLods[lod].clothBindings.View())) {
+                            return Result<bool>::Failure(ErrorCode::OutOfMemory);
                         }
                     } else {
                         // UE는 원본(mesh description)이 있는 LOD에만 빌드 묶음을 둔다(S 3968행).
@@ -563,8 +620,9 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
     const uint32 slotCount = static_cast<uint32>(sourceSlots.Size());
     out.slots = slotCount;
     out.usageKnown = true;
-    out.collisionLod = collisionLod;
-    out.autoScreenSize = autoScreenSize;
+    out.collisionLod = whole.collisionLod;
+    out.autoScreenSize = whole.autoScreenSize;
+    out.cloths = Move(whole.cloths);
     out.used.Clear();
     out.overlay.Clear();
     out.lods.Clear();
@@ -660,7 +718,12 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
                 SectionState value;
                 value.slot = slotOf(shown[section]);
                 value.defaultSlot = slotOf(defaults[section]);
-                value.cloth = ContainsSection(lods[lod].clothSections, section);
+                if (const SkeletalMeshClothBinding* bound =
+                        FindBinding(lods[lod].clothBindings, section)) {
+                    value.cloth = bound->dataIndex;
+                    value.clothLod = bound->clothLod;
+                }
+
                 if (value.slot < sourceSlots.Size()) {
                     value.material = sourceSlots[value.slot].material;
                 }

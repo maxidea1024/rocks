@@ -112,6 +112,7 @@ Result<void> MeshEditorRegistration::Register(const Shell& shell, ModuleLease le
 
     extensions_ = &shell.extensions;
     readers_ = shell.readers;
+    commands_ = &shell.commands;
     return Result<void>::Success();
 }
 
@@ -119,6 +120,7 @@ void MeshEditorRegistration::Release() noexcept {
     ReleaseTokens();
     extensions_ = nullptr;
     readers_ = nullptr;
+    commands_ = nullptr;
 }
 
 void MeshEditorRegistration::ReleaseTokens() noexcept {
@@ -233,8 +235,11 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
         return Result<AssetEditorContent>::Failure(window.Error());
     }
 
-    if (auto built = window.Value()->Build(
-            {.kind = kind, .editor = &args, .extensions = extensions_, .readers = readers_});
+    if (auto built = window.Value()->Build({.kind = kind,
+                                            .editor = &args,
+                                            .extensions = extensions_,
+                                            .readers = readers_,
+                                            .commands = commands_});
         !built) {
         return Result<AssetEditorContent>::Failure(built.Error());
     }

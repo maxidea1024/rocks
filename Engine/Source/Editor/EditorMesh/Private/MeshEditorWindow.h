@@ -22,7 +22,9 @@ class TextShaper;
 namespace rocks::editor {
 
 class AssetWindowReimport;
+class ClothingTab;
 class EditDocument;
+class EditorCommands;
 class MeshDetailsLayout;
 class MeshLodImport;
 class SkeletalContentImport;
@@ -44,6 +46,8 @@ struct MeshEditorWindowArgs {
     ShellExtensions* extensions = nullptr;
     // LOD로 읽을 수 있는 메시 파일 형식이다. null이면 LOD Import가 꺼진다.
     const MeshFileReaderRegistry* readers = nullptr;
+    // 셸 명령이다. null이면 Clothing 탭 목록의 F2·Delete 키가 없다.
+    const EditorCommands* commands = nullptr;
 };
 
 // 메시 편집기 창 내용이다(Docs/Design/MeshEditor 6.7절 MX1 — UE FStaticMeshEditor·
@@ -109,6 +113,11 @@ public:
         return docks_;
     }
 
+    // Clothing 탭이다(정적 메시이거나 Build 전·Release 뒤에는 null).
+    ClothingTab* Clothing() const noexcept {
+        return released_ ? nullptr : clothing_.Get();
+    }
+
     // Details 상태다(Build 전·Release 뒤에는 null — 시험·self-test).
     MeshDetailsLayout* DetailsLayout() const noexcept {
         return layout_.Get();
@@ -127,7 +136,8 @@ public:
     // 셸 self-test 내용 검사다(6.8절): 탭 둘이 열려 있고, Viewport 탭 줄이 숨겨져 있고, 탭 내용이
     // 세부 요소·viewport인지 본다. 버려도 되는 프로젝트면(context.scratchProject) 정적 메시에
     // 빌드 설정을 하나 모은 채로 두고(빌드 묶음 캡처와 셸의 닫기 물음 검사가 쓴다), 스킨 메시는
-    // 형상을 따로 읽은 것으로 적는다(원본 셋을 보이는 재임포트 펼침 캡처). 아니고 context가
+    // Clothing 탭을 본 뒤(CheckClothingTab — 천 둘이 남는다) 형상을 따로 읽은 것으로 적는다(원본
+    // 셋을 보이는 재임포트 펼침 캡처). 아니고 context가
     // 프레임·캡처 함수를 주면 정적 메시의 미리보기 그림을 본다. 실패는 항목마다 Error 로그와
     // 거짓이다.
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
@@ -147,6 +157,8 @@ private:
     // 스킨 메시의 내용 임포트를 만든다.
     Result<void> StartContentImport(const MeshEditorWindowArgs& args) noexcept;
     Result<void> BuildDocks(const MeshEditorWindowArgs& args) noexcept;
+    // 스킨 메시의 Clothing 탭을 등록한다(열지는 않는다).
+    Result<void> RegisterClothing(const MeshEditorWindowArgs& args, ui::DockManager& area) noexcept;
 
     Allocator& allocator_;
     MeshEditorKind kind_ = MeshEditorKind::Static;
@@ -157,6 +169,8 @@ private:
     // Details 상태가 빌리므로 그보다 오래 산다.
     SharedPtr<MeshLodImport> lodImport_;
     SharedPtr<SkeletalContentImport> contentImport_;
+    // 탭 생성기도 쥔다. 내용은 탭을 처음 열 때 만든다.
+    SharedPtr<ClothingTab> clothing_;
     AssetDetailsContent details_{};
     // Details 상태와 그 인스턴스 배치다(세부 내용이 빌린다 — release까지 산다). 행 요소는 상태를
     // 약하게 잡는다.

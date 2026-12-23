@@ -56,6 +56,7 @@ enum class CheckState : uint8;
 
 namespace rocks::editor {
 
+class AssetEditorWindow;
 class EditCommands;
 class EditDocument;
 class MeshLodImport;
@@ -114,6 +115,8 @@ public:
         bool reductionAvailable = false;
         // LOD를 파일에서 가져오는 길이다(창이 쥔다 — Release까지 산다). null이면 그 행들이 꺼진다.
         MeshLodImport* lodImport = nullptr;
+        // 알림을 띄울 창이다(Release까지 산다). null이면 로그만 남는다.
+        AssetEditorWindow* window = nullptr;
     };
 
     explicit MeshDetailsLayout(Allocator& allocator) noexcept;
@@ -179,6 +182,10 @@ public:
     // Warning이다(콤보가 꺼져 있다).
     void SetSectionSlot(uint32 lod, uint32 section, uint32 slot) noexcept;
     void SetSectionFlag(uint32 lod, uint32 section, SectionFlag flag, bool on) noexcept;
+    // 섹션을 cloth번 천의 clothLod번 LOD에 묶는다(스킨 메시 — MeshDetailsCloth.cpp, 12.4절 1).
+    // NoCloth면 끊기만 하고, 다른 천에 묶여 있으면 끊고 묶는다. 지금과 같으면 기록이 없다. 묶지
+    // 못하면 끊은 상태로 남고 Warning과 알림이다(MXC3). 콤보가 꺼진 섹션·없는 천이면 Warning이다.
+    void SetSectionCloth(uint32 lod, uint32 section, uint32 cloth, uint32 clothLod) noexcept;
     // Generate Up To 값이다(-1 = 제한 없음, 그 밖은 lod 이상 127 이하 — 벗어나면 Warning).
     void SetGenerateUpTo(uint32 lod, uint32 section, int32 value) noexcept;
     // Recompute Tangents 항목 번호다(0 끔, 1 마스크 없음, 2–4 빨강·초록·파랑 마스크 — UE
@@ -261,14 +268,17 @@ public:
 
     // 섹션 슬롯을 모르는 값이다(원본을 읽지 못한 LOD의 이름 대응 섹션).
     static constexpr uint32 UnknownSlot = NumericLimits<uint32>::Max();
+    // 천에 묶이지 않은 섹션의 천 번호다.
+    static constexpr uint32 NoCloth = NumericLimits<uint32>::Max();
 
     // 섹션 하나의 지금 값이다(마지막 모양). info.materialIndex는 쓰지 않는다 — 슬롯은 slot이다.
     struct SectionState {
         uint32 slot = UnknownSlot;
         // lodMaterialMap 덮어쓰기를 뺀 슬롯이다(정적 메시는 slot과 같다).
         uint32 defaultSlot = UnknownSlot;
-        // 천에 묶였는지다(그 LOD clothBindings에 있음 — 슬롯을 바꿀 수 없다).
-        bool cloth = false;
+        // 묶인 천 번호와 그 천의 LOD 번호다(그 LOD clothBindings — 묶이면 슬롯을 바꿀 수 없다).
+        uint32 cloth = NoCloth;
+        uint32 clothLod = 0;
         // 슬롯의 머티리얼이다(행 검색 글 — 모르는 슬롯·없는 슬롯은 빈 값).
         ObjectHandle material{};
         MeshSectionInfo info{};
@@ -280,6 +290,9 @@ public:
     const SectionState* FindSection(uint32 lod, uint32 section) const noexcept;
     // 섹션 슬롯을 바꿀 수 있는지다(콤보 켜짐).
     bool CanChangeSectionSlot(uint32 lod, uint32 section) const noexcept;
+    // 섹션의 천을 바꿀 수 있는지다(콤보 켜짐): 스킨 메시, 원본을 읽은 LOD, 켜진 섹션, 고칠 수 있는
+    // 문서.
+    bool CanChangeSectionCloth(uint32 lod, uint32 section) const noexcept;
 
     uint32 SlotCount() const noexcept;
     // 슬롯을 쓰는 섹션이 있는지다(마지막 모양 — 8.5절 사용 표).
@@ -347,10 +360,29 @@ private:
         Array<SectionState> sections;
     };
 
+    // 천 LOD 하나의 통계다(UE UClothingAssetCommon::GetStats).
+    struct ClothLodStats {
+        bool operator==(const ClothLodStats&) const noexcept = default;
+
+        uint32 simulatedVertices = 0;
+        uint32 fixedVertices = 0;
+        uint32 triangles = 0;
+        uint32 boneWeights = 0;
+    };
+
+    // 천 하나의 지금 값이다.
+    struct ClothState {
+        explicit ClothState(Allocator& allocator) noexcept : lods(allocator) {
+        }
+
+        Name name;
+        Array<ClothLodStats> lods;
+    };
+
     // 메시의 지금 모양이다.
     struct Shape {
         explicit Shape(Allocator& allocator) noexcept
-            : used(allocator), overlay(allocator), lods(allocator) {
+            : used(allocator), overlay(allocator), lods(allocator), cloths(allocator) {
         }
 
         // 행 구성이 같은지다(다르면 다시 짓는다 — 섹션 머티리얼은 행 검색 글이라 본다). 슬롯 사용·
@@ -367,6 +399,8 @@ private:
         Array<bool> used;
         Array<bool> overlay;
         Array<LodState> lods;
+        // 메시의 천이다(정적 메시는 빈다).
+        Array<ClothState> cloths;
     };
 
     // 슬롯 행의 살아 있는 요소다(마지막으로 만든 것 — 약한 참조).
@@ -393,6 +427,8 @@ private:
         WeakPtr<ui::TextLabel> slotText;
         // "Material Slot" 이름표다(콤보와 같은 툴팁).
         WeakPtr<ui::TextLabel> slotLabel;
+        WeakPtr<ui::ComboButton> cloth;
+        WeakPtr<ui::TextLabel> clothText;
         WeakPtr<ui::TextLabel> recomputeText;
         // SectionFlag 차례다.
         WeakPtr<ui::CheckBox> flags[SectionFlagCount];
@@ -510,6 +546,25 @@ private:
                                                        uint32 section) noexcept;
     Result<SharedPtr<ui::Element>> MakeRecomputeMenu(ui::ComboButton& combo, uint32 lod,
                                                      uint32 section) noexcept;
+
+    // ---- 천(MeshDetailsCloth.cpp — 12.4절) ----
+
+    // 천의 글이다: "{이름} - LOD{번호}", NoCloth나 없는 천이면 "None".
+    Text ClothText(uint32 cloth, uint32 clothLod) const noexcept;
+    // 섹션의 Clothing 콤보다(widgets에 살아 있는 요소를 적는다).
+    Result<SharedPtr<ui::ComboButton>> MakeSectionClothCombo(Allocator& allocator, uint32 lod,
+                                                             uint32 section) noexcept;
+    Result<SharedPtr<ui::Element>> MakeSectionClothMenu(ui::ComboButton& combo, uint32 lod,
+                                                        uint32 section) noexcept;
+    // 메뉴 항목을 골랐다. 메뉴를 만든 뒤 문서가 바뀌었으면(revision) Warning 뒤 아무 일도 하지
+    // 않는다 — 천 번호가 다른 천일 수 있다.
+    void PickSectionCloth(uint64 revision, uint32 lod, uint32 section, uint32 cloth,
+                          uint32 clothLod) noexcept;
+    // Clothing 범주에 천마다 묶음 하나를 더한다(천이 없으면 아무것도 하지 않는다). 자리가 모자라면
+    // Warning과 알림 행이다.
+    Result<void> AddClothing(InspectorLayoutBuilder& layout, usize& rowsLeft) noexcept;
+    Result<SharedPtr<ui::Element>> MakeClothHeader(Allocator& allocator, uint32 cloth) noexcept;
+    Result<SharedPtr<ui::Element>> MakeClothStats(Allocator& allocator, uint32 cloth) noexcept;
 
     // LOD Picker 범주·LOD 설정 행 공장이다(MeshDetailsLods.cpp — 8.7절). 행 자리가 모자라면 LOD
     // Picker는 Warning 뒤 빠진다.
@@ -684,6 +739,7 @@ private:
     bool started_ = false;
     bool reductionAvailable_ = false;
     MeshLodImport* lodImport_ = nullptr;
+    AssetEditorWindow* window_ = nullptr;
     // 행 구성의 판이다. 다시 짓거나 다시 짓기를 요청할 때 오른다 — 앞 판의 메뉴·단추·칸은 LOD
     // 번호가 어긋날 수 있어 쓰지 않는다.
     uint32 rowGeneration_ = 0;

@@ -10,6 +10,8 @@
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <Inspector/InspectorView.h>
 
+#include "Clothing/ClothingSelfCheck.h"
+#include "Clothing/ClothingTab.h"
 #include "EditorMeshLog.h"
 #include "MeshDetailsLayout.h"
 #include "MeshLodImport.h"
@@ -84,6 +86,8 @@ constexpr TextLiteral SkeletalMeshEditorViewportText =
     Loc("SkeletalMeshEditor.Tab.Viewport", "Viewport 1");
 constexpr TextLiteral SkeletalMeshEditorAssetDetailsText =
     Loc("SkeletalMeshEditor.Tab.AssetDetails", "Asset Details");
+constexpr TextLiteral SkeletalMeshEditorClothingText =
+    Loc("SkeletalMeshEditor.Tab.Clothing", "Clothing");
 constexpr TextLiteral MeshEditorViewportHintText =
     Loc("MeshEditor.Viewport.Hint", "The preview viewport will appear here.");
 
@@ -229,7 +233,8 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
                                               .commands = editor.details.commands,
                                               .mesh = editor.details.object,
                                               .reductionAvailable = IsMeshReductionAvailable(),
-                                              .lodImport = lodImport.Value().Get()});
+                                              .lodImport = lodImport.Value().Get(),
+                                              .window = editor.window});
         !started) {
         return started;
     }
@@ -375,6 +380,10 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
                                      true, true, Move(detailsSpawner.Value()));
     }
 
+    if (ready && args.kind == MeshEditorKind::Skeletal) {
+        ready = RegisterClothing(args, area);
+    }
+
     // 기본 배치: Viewport가 남은 자리, 세부가 오른쪽 기둥, Viewport 탭 줄 숨김(UE).
     if (ready) {
         ready = area.OpenTab(tabs.viewport);
@@ -394,6 +403,46 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
 
     docks_ = Move(docks.Value());
     return Result<void>::Success();
+}
+
+Result<void> MeshEditorWindow::RegisterClothing(const MeshEditorWindowArgs& args,
+                                                ui::DockManager& area) noexcept {
+    const AssetEditorArgs& editor = *args.editor;
+    auto made = SharedPtr<ClothingTab>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    if (auto started = made.Value()->Start({.details = editor.details,
+                                            .extensions = args.extensions,
+                                            .window = editor.window,
+                                            .commands = args.commands});
+        !started) {
+        return started;
+    }
+
+    auto spawner = ui::DockTabSpawner::TryCreateLambda(
+        allocator_,
+        [clothing = made.Value(), shaper = editor.details.shaper](
+            Allocator& allocator) noexcept -> Result<ui::DockTabViews> {
+            auto header = ui::MakeStyledLabel(
+                allocator, shaper, Text(SkeletalMeshEditorClothingText), ui::FontStyle{});
+            auto content = clothing->Content();
+            if (!header || !content) {
+                return Result<ui::DockTabViews>::Failure(!header ? header.Error()
+                                                                 : content.Error());
+            }
+
+            return Result<ui::DockTabViews>::Success(
+                {.header = SharedPtr<ui::Element>(header.Value()), .content = content.Value()});
+        });
+    if (!spawner) {
+        return Result<void>::Failure(spawner.Error());
+    }
+
+    clothing_ = Move(made.Value());
+    return area.RegisterSpawner(SkeletalMeshEditorClothingTab, Text(SkeletalMeshEditorClothingText),
+                                {}, ui::DockRole::Panel, true, true, Move(spawner.Value()));
 }
 
 bool MeshEditorWindow::HasUnapplied() const noexcept {
@@ -433,6 +482,14 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     if (context.scratchProject && kind_ == MeshEditorKind::Static) {
         passed = SelfCheckBuildSettings(context) && passed;
     } else if (context.scratchProject) {
+        MeshEditorSelfExpect(clothing_ && document_ != nullptr && assets_ != nullptr &&
+                                 CheckClothingTab({.docks = *docks_,
+                                                   .tab = *clothing_,
+                                                   .history = document_->History(),
+                                                   .packages = assets_->Packages(),
+                                                   .mesh = mesh_},
+                                                  context),
+                             "the clothing tab edits the mesh", passed);
         MeshEditorSelfExpect(SelfCheckContentSources() && contentImport_->ReadSources() &&
                                  contentImport_->ReadSources().Value().separate,
                              "the mesh records a separate geometry source", passed);
@@ -568,6 +625,10 @@ void MeshEditorWindow::Release() noexcept {
     released_ = true;
     if (preview_) {
         preview_->Release();
+    }
+
+    if (const SharedPtr<ClothingTab> clothing = Move(clothing_)) {
+        clothing->Release();
     }
 
     if (details_.release.IsBound()) {

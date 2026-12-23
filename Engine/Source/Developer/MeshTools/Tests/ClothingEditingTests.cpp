@@ -824,6 +824,11 @@ TEST(ClothingEditing_Masks) {
         return RenameClothMask(value, context, 0, 0, 1, "", &empty);
     }));
     CHECK(Rejected(empty, MeshIssue::ClothEditName, 1));
+    MeshDiagnostic noneName;
+    CHECK(!edit([&](SkeletalMesh& value, const ClothEditContext& context) noexcept {
+        return RenameClothMask(value, context, 0, 0, 1, "none", &noneName);
+    }));
+    CHECK(Rejected(noneName, MeshIssue::ClothEditName, 1));
     REQUIRE(edit([](SkeletalMesh& value, const ClothEditContext& context) noexcept {
         return RenameClothMask(value, context, 0, 0, 1, " Edge ");
     }));

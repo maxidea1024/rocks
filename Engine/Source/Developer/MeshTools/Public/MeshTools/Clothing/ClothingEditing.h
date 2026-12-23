@@ -151,8 +151,8 @@ ROCKS_MESHTOOLS_API Result<void> DeleteClothMask(SkeletalMesh& mesh,
                                                  uint32 clothLod, uint32 mask,
                                                  MeshDiagnostic* failure = nullptr) noexcept;
 
-// 마스크 이름을 바꾼다(자르지 않음, 빈 이름 거부 — MeshEditor 3.2절 10).
-// 오류: 번호 밖 ClothEditTarget, 빈 이름 ClothEditName, Name pool 오류.
+// 마스크 이름을 바꾼다(자르지 않음, 빈 이름과 "None" 거부 — MeshEditor 3.2절 10).
+// 오류: 번호 밖 ClothEditTarget, 빈 이름과 "None" ClothEditName, Name pool 오류.
 ROCKS_MESHTOOLS_API Result<void> RenameClothMask(SkeletalMesh& mesh,
                                                  const ClothEditContext& context, uint32 dataIndex,
                                                  uint32 clothLod, uint32 mask, StringView name,

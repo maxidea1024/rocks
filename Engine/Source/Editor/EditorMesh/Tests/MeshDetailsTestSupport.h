@@ -550,7 +550,8 @@ struct Details {
     // reduction은 메시 축소기가 있는 것처럼 짓는지다(축소 묶음이 보인다). lodImport는 LOD 임포트
     // 행이 부를 곳이다(보기보다 오래 산다).
     Details(Scene& scene, MeshEditorKind kind, AssetDocument* document, ObjectHandle mesh,
-            bool reduction = true, MeshLodImport* lodImport = nullptr) noexcept
+            bool reduction = true, MeshLodImport* lodImport = nullptr,
+            editor::AssetEditorWindow* window = nullptr) noexcept
         : editors(scene.allocator) {
         auto state = SharedPtr<MeshDetailsLayout>::TryMake(scene.allocator, scene.allocator);
         if (!state) {
@@ -564,7 +565,8 @@ struct Details {
                              .commands = &scene.commands,
                              .mesh = mesh,
                              .reductionAvailable = reduction,
-                             .lodImport = lodImport})
+                             .lodImport = lodImport,
+                             .window = window})
                     .IsOk() &&
                 editor::RegisterDefaultValueEditors(editors).IsOk();
         if (!ready) {
@@ -795,9 +797,11 @@ inline bool TypeNumber(ui::NumericEntryBox& box, StringView text) noexcept {
 // 바로 다시 짓는다).
 struct Sections : Details {
     Sections(Scene& scene, MeshEditorKind kind, bool allLods = true, bool reduction = true,
-             MeshLodImport* lodImport = nullptr) noexcept
+             MeshLodImport* lodImport = nullptr,
+             editor::AssetEditorWindow* window = nullptr) noexcept
         : Details(scene, kind, kind == MeshEditorKind::Skeletal ? scene.bodyDoc : scene.boxDoc,
-                  kind == MeshEditorKind::Skeletal ? scene.body : scene.box, reduction, lodImport),
+                  kind == MeshEditorKind::Skeletal ? scene.body : scene.box, reduction, lodImport,
+                  window),
           allocator(scene.allocator),
           type(kind == MeshEditorKind::Skeletal ? "SkeletalMesh" : "StaticMesh") {
         if (ready && allLods) {
