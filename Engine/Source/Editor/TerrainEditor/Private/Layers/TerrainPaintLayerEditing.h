@@ -98,7 +98,8 @@ public:
     // 새 에셋으로 옮긴다. 결과는 만든 에셋이고, 하지 못했으면
     // null이다.
     AssetId CreateLayerInfo(Name layer) noexcept;
-    // path에 새 layer info를 만들어 넣는다(사람이 고른 경로다). 나머지는 CreateLayerInfo와 같다.
+    // path에 새 layer info를 만들어 넣는다(사람이 고른 경로다). 이미 쓰는 경로면 실패를 알린다.
+    // path가 비면 CreateLayerInfo와 같다.
     AssetId CreateLayerInfoAt(Name layer, StringView path) noexcept;
     // 고른 edit layer에서 layer를 빼기로 섞을지다. 숨기거나 잠근 edit layer도 바꾼다(UE).
     bool SetSubtractive(Name layer, bool isSubtractive) noexcept;
@@ -117,9 +118,12 @@ public:
     // 새 이름으로 쓸 수 없는 까닭의 글이다. 쓸 수 있으면 빈 글이다. current는 이름을 바꾸는
     // layer다. 글자를 칠 때마다 부른다.
     Text NameProblem(StringView name, Name current) const noexcept;
-    // 고른 edit layer에서 layer의 칠을 고칠 수 없는 까닭이다(Fill, Clear). layer가 빈 이름이면 edit
-    // layer만 본다(ClearHeights, ClearHoles). 할 수 있으면 None이다.
-    TerrainEditBlock WeightBlock(Name layer) const noexcept;
+    // 고른 edit layer에서 Fill을 할 수 없는 까닭이다. 할 수 있으면 None이다. 지워진 layer info는
+    // 없는 것이다.
+    TerrainEditBlock FillBlock(Name layer) const noexcept;
+    // 고른 edit layer에서 Clear를 할 수 없는 까닭이다. 지워진 layer info의 칠도 지울 수 있다.
+    // layer가 빈 이름이면 edit layer만 본다(ClearHeights, ClearHoles).
+    TerrainEditBlock ClearBlock(Name layer) const noexcept;
     // 지형과 component의 머티리얼이 쓰는 칠 layer다.
     TerrainMaterialLayers& MaterialLayers() noexcept {
         return materialLayers_;
@@ -162,6 +166,8 @@ private:
 
     // 대상 지형의 주인이다. 없으면 null이다.
     ObjectHandle Owner() const noexcept;
+    // layer의 layer info를 쓸 수 없는 까닭이다. canBeDeleted면 에셋이 지워져도 된다.
+    TerrainEditBlock InfoBlock(const TerrainInfoLayer* layer, bool canBeDeleted) const noexcept;
     // 목록의 layer다. 구멍 layer와 없는 이름은 null이다.
     const TerrainInfoLayer* Find(Name layer) const noexcept;
     // layer에 새 layer info를 만들어도 되는지다. 오류: 목록에 없으면 NotFound, 이미 있으면

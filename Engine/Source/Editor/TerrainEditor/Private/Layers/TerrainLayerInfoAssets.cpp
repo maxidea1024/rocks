@@ -135,6 +135,18 @@ Result<AssetId> TerrainLayerInfoAssets::Create(StringView layerName,
 Result<AssetId> TerrainLayerInfoAssets::CreateAt(StringView layerName,
                                                  StringView path) const noexcept {
     using Made = Result<AssetId>;
+    // 에셋 세션의 만들기는 쓰는 경로면 다음 빈 이름으로 바꾼다. 고른 경로 그대로여야 하므로 먼저
+    // 본다.
+    editor::AssetOperationReport free(TerrainAllocator());
+    auto available = session_.IsPathAvailable(path, free);
+    if (!available || !available.Value()) {
+        const ErrorCode error = available ? ErrorCode::AlreadyExists : available.Error();
+        Log::Error(LogTerrainEditor,
+                   "The layer info of layer {Layer} cannot be made at {Path}: {Error}", layerName,
+                   path, ErrorCodeName(error));
+        return Made::Failure(error);
+    }
+
     const StringView source = DefaultSource();
     const TerrainSettings fallback(TerrainAllocator());
     const struct {

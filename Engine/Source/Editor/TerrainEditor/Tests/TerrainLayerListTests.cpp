@@ -7,6 +7,11 @@
 #include <Core/Text/NamePool.h>
 #include <Terrain/Layers/TerrainLayerInfo.generated.h>
 #include <Terrain/TerrainAllocator.h>
+#include <Terrain/TerrainEngineAssetIds.h>
+#include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
+#include <TerrainTools/Edit/TerrainEditData.h>
+#include <TerrainTools/World/TerrainEditLayerOps.h>
+#include <TerrainTools/World/TerrainWorldEdit.h>
 #include <TestSupport/Test.h>
 
 #include "../Private/Layers/TerrainLayerEntry.h"
@@ -187,6 +192,80 @@ TEST(TerrainLayerList_ReadsEntries) {
     rock = list.Find(scene.Layer("Rock"));
     REQUIRE(rock != nullptr);
     CHECK(rock->layerInfo == OpsRock && !rock->hasLayerInfo);
+    // 채울 수는 없고, 남은 칠은 지울 수 있다.
+    TerrainPaintLayerEditing& layers = scene.Layers();
+    CHECK(layers.FillBlock(rock->layer) == TerrainEditBlock::NoLayerInfo);
+    CHECK(layers.ClearBlock(rock->layer) == TerrainEditBlock::None);
+    CHECK(!layers.Fill(scene.Layer("Rock")) && scene.HasNotice(ui::NoticeKind::Warning));
+    CHECK(!layers.SetSubtractive(scene.Layer("Rock"), true));
+    CHECK(scene.HasNotice(ui::NoticeKind::Warning));
+}
+
+// 읽지 못한 머티리얼은 다음에 다시 읽는다.
+TEST(TerrainLayerList_ReadsMaterialAgain) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LayersScene scene(env);
+    REQUIRE(scene.StartLayers(env));
+    ServiceTerrainScene& setup = scene.tools.setup;
+    TerrainLayerList& list = scene.Mode()->LayerList();
+    // 아직 없는 에셋이다.
+    REQUIRE(SetGroundMaterial(setup, scene.Info().Owner(), HoleMaskedId));
+    REQUIRE(list.Refresh(true));
+    CHECK(!list.Find(scene.Layer("Rock"))->isInMaterial);
+    REQUIRE(MakeHoleMaterial(setup, HoleMaskedPath, HoleMaskedId, true));
+    REQUIRE(scene.AddLayerNode(HoleMaskedId, 1, "Rock"));
+    REQUIRE(list.Refresh(true));
+    CHECK(list.Find(scene.Layer("Rock"))->isInMaterial);
+}
+
+// 높이와 구멍 지우기는 고른 edit layer에서 자기 것만 지우고, 잠근 edit layer는 거부한다.
+TEST(TerrainLayerList_ClearsHeightsAndHoles) {
+    constexpr uint16 RaisedHeight = 40000;
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LayersScene scene(env);
+    REQUIRE(scene.StartLayers(env));
+    ServiceTerrainScene& setup = scene.tools.setup;
+    const Guid editLayer = scene.tools.target->EditLayer();
+    const TerrainVertexRect vertex{SculptTestVertex, SculptTestVertex};
+    const auto edit = [&](auto&& change) noexcept {
+        TerrainDiscardChangeSink discard;
+        auto opened = TerrainWorldEdit::Open(setup.GetWorld(), scene.tools.guid, vertex, discard);
+        return opened && change(opened.Value().Data());
+    };
+    const auto height = [&]() noexcept {
+        uint16 value = 0;
+        CHECK(edit([&](TerrainEditData& data) noexcept {
+            return data.ReadHeights(editLayer, vertex, Span<uint16>(&value, 1)).IsOk();
+        }));
+        return value;
+    };
+    {
+        const auto unrecorded = setup.History().BeginUnrecorded();
+        const uint8 hole = 255;
+        REQUIRE(edit([&](TerrainEditData& data) noexcept {
+            return data.WriteHeights(editLayer, vertex, Span<const uint16>(&RaisedHeight, 1)) &&
+                   data.WriteWeights(editLayer, EngineTerrainHoleLayerId, vertex,
+                                     Span<const uint8>(&hole, 1));
+        }));
+    }
+    REQUIRE(scene.Settle());
+
+    TerrainPaintLayerEditing& layers = scene.Layers();
+    CHECK(layers.ClearHeights() && height() != RaisedHeight);
+    CHECK(scene.Weight(EngineTerrainHoleLayerId) == 255);
+    REQUIRE(scene.Level().Undo());
+    CHECK(height() == RaisedHeight);
+    CHECK(layers.ClearHoles() && scene.Weight(EngineTerrainHoleLayerId) == 0);
+    CHECK(height() == RaisedHeight && !layers.ClearHoles() && !layers.Notice());
+
+    {
+        const auto unrecorded = setup.History().BeginUnrecorded();
+        REQUIRE(SetTerrainEditLayerLocked(setup.GetWorld(), scene.Info().Owner(), editLayer, true));
+    }
+    CHECK(!layers.ClearHeights() && scene.HasNotice(ui::NoticeKind::Warning));
+    CHECK(layers.ClearBlock(Name{}) != TerrainEditBlock::None && height() == RaisedHeight);
 }
 
 // 쓰지 않는 layer를 숨기면 병합 결과에 칠이 있는 것만 보인다.
@@ -234,6 +313,8 @@ TEST(TerrainLayerList_EditsOrder) {
     CHECK(isOrder(grass, bare, rock));
     CHECK(list.Ordering().order == TerrainTargetLayerOrder::Custom);
     CHECK(scene.Level().UndoCount() == undo + 2);
+    CHECK(!layers.MoveLayer(bare, bare, list.Order()) && !layers.Notice());
+    CHECK(scene.Level().UndoCount() == undo + 2);
     CHECK(!layers.MoveLayer(scene.Layer("Missing"), grass, list.Order()));
     CHECK(scene.HasNotice(ui::NoticeKind::Error));
 
@@ -245,6 +326,12 @@ TEST(TerrainLayerList_EditsOrder) {
     CHECK(layers.Rename(bare, "Mud") && isOrder(grass, scene.Layer("Mud"), rock));
     REQUIRE(scene.Level().Undo() && scene.Level().Undo() && scene.Level().Undo());
     CHECK(isOrder(grass, bare, rock));
+
+    // 지우면 차례에서도 빠지고, 되돌리면 제자리에 돌아온다.
+    CHECK(layers.Remove(bare) && list.Refresh(true) && list.Order().Size() == 2);
+    CHECK(list.Ordering().names.Size() == 2);
+    REQUIRE(scene.Level().Undo());
+    CHECK(isOrder(grass, bare, rock));
     REQUIRE(scene.Level().Undo() && scene.Level().Undo());
     CHECK(isOrder(grass, rock, bare));
 
@@ -252,9 +339,12 @@ TEST(TerrainLayerList_EditsOrder) {
     REQUIRE(list.Refresh(true));
     CHECK(list.Find(rock)->isSubtractive && !list.Find(grass)->isSubtractive);
     CHECK(!layers.SetSubtractive(bare, true) && scene.HasNotice(ui::NoticeKind::Warning));
-    CHECK(layers.WeightBlock(bare) == TerrainEditBlock::NoLayerInfo);
-    CHECK(layers.WeightBlock(rock) == TerrainEditBlock::None);
-    CHECK(layers.WeightBlock(scene.Layer("Missing")) == TerrainEditBlock::NoPaintLayer);
+    CHECK(layers.FillBlock(bare) == TerrainEditBlock::NoLayerInfo);
+    CHECK(layers.ClearBlock(bare) == TerrainEditBlock::NoLayerInfo);
+    CHECK(layers.FillBlock(rock) == TerrainEditBlock::None);
+    CHECK(layers.ClearBlock(rock) == TerrainEditBlock::None);
+    CHECK(layers.ClearBlock(Name{}) == TerrainEditBlock::None);
+    CHECK(layers.FillBlock(scene.Layer("Missing")) == TerrainEditBlock::NoPaintLayer);
     REQUIRE(scene.Level().Undo());
     REQUIRE(list.Refresh(true));
     CHECK(!list.Find(rock)->isSubtractive);

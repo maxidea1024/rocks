@@ -37,8 +37,9 @@ public:
     TerrainMaterialLayers& operator=(const TerrainMaterialLayers&) = delete;
 
     // 겹치지 않는 이름들이다. 빈 이름과 구멍 layer는 뺀다. 다음 Names까지 유효하다. 처음 보는
-    // 머티리얼의 패키지를 연다. 읽지 못한 머티리얼은 Warning을 남기고 건너뛴다. 오류: 할당 실패,
-    // World에 이름 pool이 없으면 NotReady.
+    // 머티리얼의 패키지를 연다. 읽지 못한 머티리얼은 건너뛰고 다음에 다시
+    // 읽는다. Warning은 읽지 못하는 동안 한 번이다. 오류: 할당 실패, World에 이름 pool이 없으면
+    // NotReady.
     Result<Span<const Name>> Names() noexcept;
 
 private:
@@ -52,6 +53,8 @@ private:
     // names_를 읽은 머티리얼과 패키지의 번호다.
     Array<AssetId> materials_{TerrainAllocator()};
     Array<Name> names_{TerrainAllocator()};
+    // 마지막 읽기에서 읽지 못한 머티리얼이다.
+    Array<AssetId> failed_{TerrainAllocator()};
     uint64 packagesRevision_ = 0;
     bool isRead_ = false;
 };

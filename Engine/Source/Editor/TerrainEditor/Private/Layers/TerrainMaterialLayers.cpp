@@ -65,7 +65,8 @@ Result<Span<const Name>> TerrainMaterialLayers::Names() noexcept {
         return Found::Failure(collected.Error());
     }
 
-    if (!isRead_ || packagesRevision_ != service_.PackagesRevision() ||
+    // 읽지 못한 머티리얼은 다음에 다시 읽는다. 지운 에셋을 되살려도 패키지의 번호는 그대로다.
+    if (!isRead_ || !failed_.IsEmpty() || packagesRevision_ != service_.PackagesRevision() ||
         !MaterialLayersAreSame(materials, materials_)) {
         isRead_ = false;
         materials_ = Move(materials);
@@ -83,6 +84,8 @@ Result<Span<const Name>> TerrainMaterialLayers::Names() noexcept {
 
 Result<void> TerrainMaterialLayers::Read() noexcept {
     names_.Clear();
+    const Array<AssetId> failedBefore = Move(failed_);
+    failed_ = Array<AssetId>(TerrainAllocator());
     NamePool* names = target_.GetWorld().Objects().Names();
     if (names == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
@@ -93,10 +96,17 @@ Result<void> TerrainMaterialLayers::Read() noexcept {
     Array<Name> found(TerrainAllocator());
     for (const AssetId& material : materials_) {
         if (auto read = service_.CollectMaterialLayers(material, *names, found); !read) {
-            Log::Warning(LogTerrainEditor,
-                         "The paint layers of terrain material {Material} could not be read: "
-                         "{Error}",
-                         material, ErrorCodeName(read.Error()));
+            if (!failedBefore.Contains(material)) {
+                Log::Warning(LogTerrainEditor,
+                             "The paint layers of terrain material {Material} could not be read: "
+                             "{Error}",
+                             material, ErrorCodeName(read.Error()));
+            }
+
+            if (auto added = failed_.TryPushBack(material); !added) {
+                return added;
+            }
+
             continue;
         }
 

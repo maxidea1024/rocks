@@ -492,7 +492,6 @@ TEST(Terrain_TargetLayerRename) {
     CHECK(ListIs(scene, after));
 }
 
-// 고른 edit layer에서만 255다. 이미 가득 찬 component는 기록하지 않는다.
 // 보이는 차례는 지형에 남고, 이름 바꾸기와 지우기를 따라간다. 목록의 차례는 그대로다.
 TEST(Terrain_TargetLayerOrdering) {
     PaintScene scene(1, 1);
@@ -533,6 +532,7 @@ TEST(Terrain_TargetLayerOrdering) {
     CHECK(!ReadTerrainTargetLayerOrdering(world, ObjectHandle{}, read));
 }
 
+// 고른 edit layer에서만 255다. 이미 가득 찬 component는 기록하지 않는다.
 TEST(Terrain_FillPaintLayer) {
     PaintScene scene(2, 1);
     REQUIRE(scene.ready);

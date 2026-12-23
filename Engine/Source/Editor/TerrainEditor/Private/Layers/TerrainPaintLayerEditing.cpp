@@ -327,9 +327,8 @@ bool TerrainPaintLayerEditing::SetSubtractive(Name layer, bool isSubtractive) no
     }
 
     const TerrainInfoLayer* found = Find(layer);
-    if (found == nullptr || found->layerInfo.IsNull()) {
-        return End(Refuse(TerrainEditBlockText(found == nullptr ? TerrainEditBlock::NoPaintLayer
-                                                                : TerrainEditBlock::NoLayerInfo)));
+    if (const TerrainEditBlock block = InfoBlock(found, false); block != TerrainEditBlock::None) {
+        return End(Refuse(TerrainEditBlockText(block)));
     }
 
     const AssetId layerInfo = found->layerInfo;
@@ -346,16 +345,21 @@ bool TerrainPaintLayerEditing::SetSubtractive(Name layer, bool isSubtractive) no
 
 bool TerrainPaintLayerEditing::SetOrder(TerrainTargetLayerOrder order, bool isDescending,
                                         Span<const Name> shown) noexcept {
+    // shown은 보통 목록이 가진 값의 뷰다. Begin이 목록을 새로 만들 수 있으므로 먼저 옮겨 담는다.
+    Array<Name> shownNames(TerrainAllocator());
+    const Result<void> copied = shownNames.TryAppend(shown);
     if (!Begin()) {
         return false;
     }
 
     TerrainTargetLayerOrdering ordering;
-    Result<void> ready = ReadTerrainTargetLayerOrdering(target_.GetWorld(), Owner(), ordering);
+    Result<void> ready =
+        !copied ? Result<void>::Failure(copied.Error())
+                : ReadTerrainTargetLayerOrdering(target_.GetWorld(), Owner(), ordering);
     ordering.order = order;
     ordering.isDescending = isDescending;
     if (ready && order == TerrainTargetLayerOrder::Custom && ordering.names.IsEmpty()) {
-        ready = ordering.names.TryAppend(shown);
+        ready = ordering.names.TryAppend(shownNames);
     }
 
     return End(ready ? RunOrdering(LayerOrderTitle, ordering)
@@ -363,15 +367,24 @@ bool TerrainPaintLayerEditing::SetOrder(TerrainTargetLayerOrder order, bool isDe
 }
 
 bool TerrainPaintLayerEditing::MoveLayer(Name layer, Name target, Span<const Name> shown) noexcept {
+    // 제자리에 놓으면 바뀌지 않는다. 저장된 차례를 보이는 차례로 덮지 않는다.
+    if (layer == target) {
+        return false;
+    }
+
+    Array<Name> shownNames(TerrainAllocator());
+    const Result<void> copied = shownNames.TryAppend(shown);
     if (!Begin()) {
         return false;
     }
 
     TerrainTargetLayerOrdering ordering;
-    Result<void> ready = ReadTerrainTargetLayerOrdering(target_.GetWorld(), Owner(), ordering);
+    Result<void> ready =
+        !copied ? Result<void>::Failure(copied.Error())
+                : ReadTerrainTargetLayerOrdering(target_.GetWorld(), Owner(), ordering);
     ordering.order = TerrainTargetLayerOrder::Custom;
     if (ready) {
-        ready = TerrainLayerOrdering::Move(shown, layer, target, ordering.names);
+        ready = TerrainLayerOrdering::Move(shownNames.View(), layer, target, ordering.names);
     }
 
     return End(ready ? RunOrdering(LayerMoveTitle, ordering)
@@ -449,16 +462,30 @@ Result<void> TerrainPaintLayerEditing::CollectMaterialNames(Array<Name>& out) no
     return Result<void>::Success();
 }
 
-TerrainEditBlock TerrainPaintLayerEditing::WeightBlock(Name layer) const noexcept {
-    if (!layer.IsNone()) {
-        const TerrainInfoLayer* found = Find(layer);
-        if (found == nullptr || found->layerInfo.IsNull()) {
-            return found == nullptr ? TerrainEditBlock::NoPaintLayer
-                                    : TerrainEditBlock::NoLayerInfo;
-        }
+TerrainEditBlock TerrainPaintLayerEditing::InfoBlock(const TerrainInfoLayer* layer,
+                                                     bool canBeDeleted) const noexcept {
+    if (layer == nullptr) {
+        return TerrainEditBlock::NoPaintLayer;
     }
 
-    return TerrainLayerBlock(target_);
+    // 에셋 세션이 없으면(시험) 지워졌는지 알 수 없다.
+    const bool isKnown = assets_ != nullptr && assets_->IsOpen();
+    const bool isDeleted =
+        !canBeDeleted && isKnown &&
+        !TerrainLayerInfoAssets(*assets_, preferences_.ProjectSettings()).Exists(layer->layerInfo);
+    return layer->layerInfo.IsNull() || isDeleted ? TerrainEditBlock::NoLayerInfo
+                                                  : TerrainEditBlock::None;
+}
+
+TerrainEditBlock TerrainPaintLayerEditing::FillBlock(Name layer) const noexcept {
+    const TerrainEditBlock block = InfoBlock(Find(layer), false);
+    return block != TerrainEditBlock::None ? block : TerrainLayerBlock(target_);
+}
+
+TerrainEditBlock TerrainPaintLayerEditing::ClearBlock(Name layer) const noexcept {
+    const TerrainEditBlock block =
+        layer.IsNone() ? TerrainEditBlock::None : InfoBlock(Find(layer), true);
+    return block != TerrainEditBlock::None ? block : TerrainLayerBlock(target_);
 }
 
 Result<AssetId> TerrainPaintLayerEditing::Prepare(const TerrainLayerInfoAssets& assets, Name layer,
@@ -646,8 +673,7 @@ bool TerrainPaintLayerEditing::RunWeights(StringView title, Name layer, bool isF
         return Fail(title, ErrorCode::NotFound, TerrainLayerFailedText());
     }
 
-    const TerrainEditBlock block =
-        found->layerInfo.IsNull() ? TerrainEditBlock::NoLayerInfo : TerrainLayerBlock(target_);
+    const TerrainEditBlock block = isFill ? FillBlock(layer) : ClearBlock(layer);
     if (block != TerrainEditBlock::None) {
         return Refuse(TerrainEditBlockText(block));
     }
