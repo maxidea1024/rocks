@@ -363,6 +363,33 @@ Result<void> World::RemoveLevelListener(LevelListener listener, void* owner) noe
     return Result<void>::Failure(ErrorCode::NotFound);
 }
 
+Result<void> World::NotifyLevelAdoptionFinished(ObjectHandle level) noexcept {
+    if (notifyingLevels_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    LevelRecord* record = FindLevelRecord(level);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (record->pendingDestroy) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    if (!record->announced) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (record->adoptionFinished) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    record->adoptionFinished = true;
+    NotifyLevelListeners(level, LevelChange::AdoptionFinished);
+    return Result<void>::Success();
+}
+
 void World::NotifyLevelListeners(ObjectHandle level, LevelChange change) noexcept {
     // listener 안에서 다시 알릴 일(Level 편입·파괴)은 hook 규칙이 막는다. 목록은 알리는 동안
     // 바뀌지 않는다(추가·제거 Busy).

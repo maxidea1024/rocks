@@ -1592,6 +1592,7 @@ public:
     // (Removing — 첫 요청에서 한 번, Actor 파괴를 큐에 넣기 전) 더한 순서로 부를 listener를
     // 더한다·지운다(Docs/Design/Ignis 14.6.6절). CreateLevel·persistent Level·EndPlay·Shutdown
     // 정리는 알리지 않는다. 조명을 다시 구우면 LightingDataChanged가 온다(SetLevelLightingData).
+    // 배치된 prefab까지 펼친 뒤에는 AdoptionFinished가 온다(NotifyLevelAdoptionFinished).
     // Removing은 Adopted를 받은 Level만 받는다(CreateLevel로 만든 Level의
     // 파괴는 알리지 않는다). listener는 hook이다 — 그 안의 편입(AdoptLevel)·파괴(DestroyLevel)·
     // Shutdown은 Busy다. owner는 그동안 살아 있어야 한다.
@@ -1606,6 +1607,20 @@ public:
     //   (void)world.AddLevelListener(&OnLevel, &registry);
     Result<void> AddLevelListener(LevelListener listener, void* owner) noexcept;
     Result<void> RemoveLevelListener(LevelListener listener, void* owner) noexcept;
+
+    // level의 편입이 끝났다고 레벨 listener에 LevelChange::AdoptionFinished를 알린다. 레벨 로더의
+    // AdoptPreparedLevel이 배치 펼치기·참조 되살리기·레벨 스크립트 깨우기 뒤에 부른다. AdoptLevel을
+    // 직접 쓰는 쪽은 펼칠 것을 마친 뒤 부른다(부르지 않으면 이 알림이 없다 —
+    // Docs/Design/WorldStreaming 4.10절).
+    // 오류: 이 World의 Level이 아니면 StaleHandle, 파괴를 요청한 Level이면 Destroyed, Adopted를
+    // 알리지 않은 Level이면 InvalidArgument, 이미 알렸으면 AlreadyExists, 레벨 listener에 알리는
+    // 중이면 Busy.
+    //
+    // 사용 예:
+    //   auto adopted = world.AdoptLevel(Move(root), Move(options));
+    //   /* 레벨에 딸린 것을 만든다 */
+    //   (void)world.NotifyLevelAdoptionFinished(adopted.Value().level);
+    Result<void> NotifyLevelAdoptionFinished(ObjectHandle level) noexcept;
 
     // 셀 스트리밍 소스 제공자를 더한다·뺀다(UE UWorldPartitionSubsystem::
     // RegisterStreamingSourceProvider — Docs/Design/WorldStreaming 4.2절). 스트리밍을 쓰지 않는
@@ -2720,6 +2735,8 @@ private:
         Transform levelTransform;
         // 레벨 listener에 Adopted를 알렸다(Removing은 이 Level만 알린다 — 14.6.6절).
         bool announced = false;
+        // 레벨 listener에 AdoptionFinished를 알렸다(한 번만 알린다).
+        bool adoptionFinished = false;
         // Level이 World에 있는 동안 살려 둘 것이다(편입 옵션 — 레코드를 지운 뒤 소멸, 6.8절).
         UniquePtr<LevelKeepAlive> keepAlive;
         // sync가 묶인 타입의 spawn hook이 통째로 실패해(오류·잘못된 실패 수) 보관을 장담할 수 없는

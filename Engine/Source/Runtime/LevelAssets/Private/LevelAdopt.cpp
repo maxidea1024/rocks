@@ -223,6 +223,10 @@ Result<LevelAdoption> AdoptPreparedLevel(World& world, PreparedLevel&& prepared)
         navigation->OnLevelAdopted(result.level);
     }
 
+    // 레벨 listener에도 알린다(Docs/Design/WorldStreaming 4.10절). 앞 hook이 그 Level을 지웠으면
+    // 알릴 것이 없다.
+    (void)world.NotifyLevelAdoptionFinished(result.level);
+
     return Result<LevelAdoption>::Success(result);
 }
 
