@@ -49,6 +49,7 @@
   - 개정 46(UH4a 리뷰 반영과 UH4c 구현 세부 — 53.9.2·53.9.4·53.9.8절): 위젯 에셋의 Soft 의존은 늘 함께 쿠킹하고(53.7.3절 5항의 틀린 설명을 바로잡음) 시트 쿠킹 처리기가 항목을 검사한다. `Default` 행이 기울임만 켜도 `italic`을 끈 태그는 곧다. 끈 색은 검사하지 않는다. 글꼴 크기를 바꾸면 말줄임 표지도 다시 만든다. Sandbox HUD는 라이브러리로 만든다. 글자 드러내기 `SetRevealedClusters`를 구현하고, 숨은 인라인 Element를 `Hidden`으로 바꾼다. 비동기 준비는 새 단계 UH4e로 둔다.
   - 개정 47(UH4d 구현 세부 — 53.9.5절): 견본 플러그인 `UiConversationSample`의 화면·자료·명령·Sandbox 옵션을 정한다. 채팅은 뒤로로 닫히게 `ChatScreen`(화면)으로 한다. 마우스로 보내기를 누르면 초점 이동이 조합을 확정하므로 확정된 글자를 보낸다. `EditableTextWidget::IsComposing`, `ScrollDistanceRemaining`을 더하고 위젯 에셋 짓기 도우미를 `UiSampleContent`로 옮긴다. 화면이 앱에 붙은 뒤 할 일을 두도록 `UserWidget::OnHostAttached`를 연다. UH4b·UH4c 리뷰 반영(`e802c8fc0`)도 이 개정에 든다.
   - 개정 48(UH4e 구현 세부 — 53.9.8절): 위젯 template의 비동기 준비 `WidgetTemplateLoad`를 정한다. 콜백 없이 `Poll`로 받고, 모인 에셋은 동기 길과 같은 `Build`가 잇는다. 자막 화면이 첫 사용처다.
+  - 개정 49(UH5 세부 설계 — 53.10절): UH5를 UH5a(`CachePanel` — 창 캐시를 다시 만들 때 안 바뀐 가지를 옮겨 씀, `canCache`), UH5b(보관 표면의 `retainRendering`·`renderOnPhase`·`renderOnInvalidation`), UH5c(`UiFrameStatistics`와 Trace 카운터·`--budget` 보고), UH5d(HUD 견본과 측정)로 나눈다. 창 캐시가 늘 켜져 있어 지금 `CachePanel`은 창 안에서 효과가 없다.
 
 | 절 | 내용 |
 |---|---|
@@ -61,3 +62,4 @@
 | [53.7 UH3 세부 설계](53.07-Uh3Design.ko.md) | Widget 층 엔트리 목록 — UH3a 엔트리 계약, UH3b 차이 반영, UH3c 에셋 엔트리·엔트리 ViewModel, UH3d ViewModel 컬렉션 결합, UH3e 패드·inventory 견본 |
 | [53.8 UHB 세부 설계](53.08-UhbDesign.ko.md) | UI 혼합 공간을 UE와 맞춤 — UHB1 백버퍼 인코딩, UHB2 렌더 타깃·셰이더, UHB3 소비자·색 선택기·기준 이미지 |
 | [53.9 UH4 세부 설계](53.09-Uh4Design.ko.md) | 서식 텍스트 넓힘과 대화·자막·채팅 견본 — UH4a 스타일 시트, UH4b 인라인 Widget, UH4c 글자 드러내기, UH4d 견본 |
+| [53.10 UH5 세부 설계](53.10-Uh5Design.ko.md) | cache·retained 활용과 UI 통계 — UH5a CachePanel, UH5b 보관 갱신 규칙, UH5c 통계, UH5d 견본·측정 |
