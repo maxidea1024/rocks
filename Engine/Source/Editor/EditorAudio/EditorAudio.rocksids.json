@@ -9,9 +9,93 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::editor::SoundGraphEditorUserSettings::loudnessTarget",
+      "id": "c31e60c67a0b425092c7b59720dd37cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SoundGraphEditorUserSettings::scopeThreshold",
+      "id": "1dfe537428494126bcd88a24a64cedc6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SoundGraphEditorUserSettings::scopeTrigger",
+      "id": "7884937c383b4fb98b5b426ef6bbfa92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SoundGraphEditorUserSettings::scopeWindowMs",
+      "id": "3de24a685b08404c924b17f0ca6acf50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SoundGraphEditorUserSettings::showLoudness",
+      "id": "fa3b84aa638641edba98645515e838b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SoundGraphEditorUserSettings::showMeter",
+      "id": "54ac07c1aa2f41338405fe3a6c3d00de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SoundGraphEditorUserSettings::showOscilloscope",
+      "id": "19cde1926f67452bace2db5520c99d99",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SoundGraphEditorUserSettings::showSpectrogram",
+      "id": "2f0b73b80201467d970cace51395fbd7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SoundGraphEditorUserSettings::showSpectrum",
+      "id": "69626f9f38864423bc53d635667e7e2b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SoundGraphEditorUserSettings::showVectorscope",
+      "id": "47a7d9889c5f4f309a0e1a72826dc6f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SoundGraphEditorUserSettings::truePeakLimit",
+      "id": "b4697fcb2e634a32abffc2d9414e58e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::editor::SoundGraphEditorUserSettings",
       "id": "8f184d4cb34a4006a42ead0ccdd65751",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::SoundScopeTrigger",
+      "id": "10b958e858624e2ab2a0594401f50eb9",
       "aliases": [],
       "retired": false
     }
