@@ -43,6 +43,34 @@ bool Unbound(Scene& scene, uint32 lod) noexcept {
     });
 }
 
+// "Clothing" 줄의 콤보다. 머티리얼 에셋 콤보도 "None"을 보이므로 글이 아니라 줄로 찾는다.
+ui::ComboButton* FindClothCombo(ui::Element* root) noexcept {
+    if (root == nullptr) {
+        return nullptr;
+    }
+
+    for (usize index = 0; index < root->ChildCount(); ++index) {
+        const ui::TextLabel* label = ui::ElementCast<ui::TextLabel>(root->ChildAt(index));
+        if (label != nullptr && ShowsAs(label->BoundText(), "Clothing")) {
+            return FindPart<ui::ComboButton>(root,
+                                             [](const ui::ComboButton&) noexcept { return true; });
+        }
+    }
+
+    for (usize index = 0; index < root->ChildCount(); ++index) {
+        if (ui::ComboButton* found = FindClothCombo(root->ChildAt(index))) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+// 콤보가 text를 보이는지다.
+bool ComboShows(ui::ComboButton& combo, StringView text) noexcept {
+    return FindText(&combo, text) != nullptr;
+}
+
 // 천이 있는 Body의 Details다.
 struct ClothBench {
     ClothBench() noexcept : window(scene.allocator, "") {
@@ -84,7 +112,7 @@ TEST(MeshDetailsCloth_BindFromMenu) {
     SharedPtr<ui::Element> value = bench.details->Value(0, 1);
     CHECK(FindText(value.Get(), "Clothing") != nullptr);
     ui::ComboButton* slot = FindCombo(value.Get(), "[1] Green");
-    ui::ComboButton* combo = FindCombo(value.Get(), "None");
+    ui::ComboButton* combo = FindClothCombo(value.Get());
     REQUIRE(slot != nullptr && combo != nullptr);
     CHECK(combo->IsEnabled());
 
@@ -106,18 +134,18 @@ TEST(MeshDetailsCloth_BindFromMenu) {
     CHECK(history.NextUndoTitle() == ClothTitle);
     CHECK(BoundOnlyTo(bench.scene, 0, {.section = 1, .dataIndex = 0, .clothLod = 1}));
     CHECK(bench.details->SectionKey(0, 1) == rowKey);
-    CHECK(FindCombo(value.Get(), "Cloak - LOD1") == combo);
+    CHECK(FindClothCombo(value.Get()) == combo && ComboShows(*combo, "Cloak - LOD1"));
     CHECK(!slot->IsEnabled());
     CHECK(!bench.Layout().CanChangeSectionSlot(0, 1));
     CHECK(bench.Layout().CanChangeSectionSlot(0, 0));
 
     REQUIRE(bench.scene.commands.Undo(bench.scene.Header(bench.scene.bodyDoc)).IsSuccess());
     CHECK(Unbound(bench.scene, 0));
-    CHECK(FindCombo(value.Get(), "None") == combo);
+    CHECK(FindClothCombo(value.Get()) == combo && ComboShows(*combo, "None"));
     CHECK(slot->IsEnabled());
     REQUIRE(bench.scene.commands.Redo(bench.scene.Header(bench.scene.bodyDoc)).IsSuccess());
     CHECK(BoundOnlyTo(bench.scene, 0, {.section = 1, .dataIndex = 0, .clothLod = 1}));
-    CHECK(FindCombo(value.Get(), "Cloak - LOD1") == combo);
+    CHECK(FindClothCombo(value.Get()) == combo && ComboShows(*combo, "Cloak - LOD1"));
     CHECK(bench.window.notices == 0u);
 }
 
@@ -194,13 +222,13 @@ TEST(MeshDetailsCloth_BindFailures) {
 
     // 묶여 있던 섹션은 끊긴다.
     SharedPtr<ui::Element> value = bench.details->Value(1, 1);
-    ui::ComboButton* combo = FindCombo(value.Get(), "Belt - LOD0");
+    ui::ComboButton* combo = FindClothCombo(value.Get());
     REQUIRE(combo != nullptr);
     layout.SetSectionCloth(1, 1, 0, 0);
     CHECK(history.UndoCount() == before + 1);
     CHECK(history.NextUndoTitle() == ClothTitle);
     CHECK(Unbound(bench.scene, 1));
-    CHECK(FindCombo(value.Get(), "None") == combo);
+    CHECK(FindClothCombo(value.Get()) == combo && ComboShows(*combo, "None"));
     CHECK(bench.window.notices == 3u);
     REQUIRE(bench.scene.commands.Undo(bench.scene.Header(bench.scene.bodyDoc)).IsSuccess());
     CHECK(BoundOnlyTo(bench.scene, 1, {.section = 1, .dataIndex = 1, .clothLod = 0}));
@@ -218,7 +246,7 @@ TEST(MeshDetailsCloth_StaleMenu) {
     ClothBench bench;
     REQUIRE(bench.ready);
     SharedPtr<ui::Element> value = bench.details->Value(0, 0);
-    ui::ComboButton* combo = FindCombo(value.Get(), "None");
+    ui::ComboButton* combo = FindClothCombo(value.Get());
     REQUIRE(combo != nullptr);
     MenuBench menu(bench.scene.allocator, value);
     REQUIRE(menu.Open(*combo));
@@ -240,7 +268,7 @@ TEST(MeshDetailsCloth_DisabledSection) {
     REQUIRE(bench.ready);
     bench.Layout().SetSectionEnabled(0, 0, false);
     SharedPtr<ui::Element> value = bench.details->Value(0, 0);
-    ui::ComboButton* combo = FindCombo(value.Get(), "None");
+    ui::ComboButton* combo = FindClothCombo(value.Get());
     REQUIRE(combo != nullptr);
     CHECK(!combo->IsEnabled());
     CHECK(!bench.Layout().CanChangeSectionCloth(0, 0));

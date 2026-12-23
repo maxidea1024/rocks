@@ -520,6 +520,13 @@ TEST(MeshEditorCommands_ContentReimportContinuesToLods) {
     mesh_import_flow_test::SourceArt files(scene);
     REQUIRE(AddSkinFormat(readers) && files.Put("Skin.trock", "skin") &&
             RecordContent(scene, SkeletalMeshContent::SkinWeights, "SourceArt/Skin.trock"));
+    // LOD 1을 따로 넣은 LOD로 만든다(장면의 LOD 1은 줄여 만드는 LOD다).
+    const StringView lodFields[] = {"sourceLods"};
+    REQUIRE(scene.EditBody(lodFields, [](SkeletalMesh& mesh) noexcept {
+        mesh.sourceLods[1].reduction.percentTriangles = 1.0f;
+        CHECK(!IsSkeletalMeshLodGenerated(mesh.sourceLods[1], 1) &&
+              IsSkeletalMeshLodGenerated(mesh.sourceLods[2], 2));
+    }));
     CountingReimport reimport;
     CountingWindow host;
     CommandBench bench(scene, MeshEditorKind::Skeletal, &reimport, &readers, &host);

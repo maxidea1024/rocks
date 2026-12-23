@@ -85,7 +85,9 @@ struct PanelBench {
         auto madeState = SharedPtr<ClothingState>::TryMake(scene.allocator, scene.allocator);
         auto madePanel = SharedPtr<ClothingPanel>::TryMake(scene.allocator, scene.allocator);
         auto details = SharedPtr<ui::Overlay>::TryMake(scene.allocator, scene.allocator);
-        ready = scene.ready && generic.ready && madeState && madePanel && details &&
+        // 메뉴 층은 Overlay 뿌리에 붙는다(제품의 창과 같다).
+        auto madeRoot = SharedPtr<ui::Overlay>::TryMake(scene.allocator, scene.allocator);
+        ready = scene.ready && generic.ready && madeState && madePanel && details && madeRoot &&
                 AddCloths(scene, true);
         if (!ready) {
             return;
@@ -107,9 +109,10 @@ struct PanelBench {
                      .commands = &generic.commands,
                      .details = details.Value(),
                      .onSynced = Delegate<void()>::CreateLambda([this]() noexcept { ++synced; })})
-                .IsOk();
+                .IsOk() &&
+            madeRoot.Value()->TryAddChild(panel).IsOk();
         if (ready) {
-            app.SetRoot(panel);
+            app.SetRoot(madeRoot.Value());
             Frame();
         }
     }
