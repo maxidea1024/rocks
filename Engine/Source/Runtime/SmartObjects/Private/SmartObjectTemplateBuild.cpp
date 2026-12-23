@@ -1,5 +1,6 @@
 #include "SmartObjectsLog.h"
 
+#include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -12,6 +13,12 @@
 #include <SmartObjects/SmartObjectDefinition.generated.h>
 #include <SmartObjects/SmartObjectDefinition.h>
 #include <SmartObjects/SmartObjectSlotDefinition.generated.h>
+#include <SmartObjects/SmartObjectSlotEntrance.generated.h>
+#include <SmartObjects/SmartObjectSlotEntrance.h>
+#include <SmartObjects/SmartObjectSlotLink.generated.h>
+#include <SmartObjects/SmartObjectSlotLink.h>
+#include <SmartObjects/SmartObjectSlotUserCollision.generated.h>
+#include <SmartObjects/SmartObjectSlotUserCollision.h>
 #include <SmartObjects/SmartObjectTemplate.h>
 #include <Tags/TagDictionary.h>
 #include <Tags/TagValues.h>
@@ -45,6 +52,14 @@ Result<void> ReadSmartObjectAsset(ObjectRegistry& assets, const ObjectAccessCont
     return fn(value);
 }
 
+bool IsUsableEntrance(const SmartObjectSlotEntrance& entrance) noexcept {
+    return entrance.offset.IsFinite() && entrance.rotation.IsFinite() &&
+           math::IsFinite(entrance.trajectoryStartHeight) &&
+           math::IsFinite(entrance.trajectorySlotHeight) &&
+           math::IsFinite(entrance.transitionCheckRadius) &&
+           (entrance.transitionCheckRadius > 0.0f || !entrance.checkTransitionTrajectory);
+}
+
 // 정의 하나의 검사다. 데이터 잘못은 모아 두고 이어 간다.
 class DefinitionCheck {
 public:
@@ -52,7 +67,8 @@ public:
                     const SmartObjectDefinition& definition,
                     Array<SmartObjectDefinitionIssue>& out) noexcept
         : assets_(assets), access_(access), definition_(definition), out_(out),
-          seenObjects_(out.GetAllocator()), seenIds_(out.GetAllocator()) {
+          seenObjects_(out.GetAllocator()), seenIds_(out.GetAllocator()),
+          links_(out.GetAllocator()) {
     }
 
     Result<void> Run() noexcept {
@@ -81,10 +97,25 @@ public:
             }
         }
 
+        // 뒤의 자리로 이어질 수 있으므로 id를 모두 본 다음이다.
+        for (const LinkToCheck& link : links_) {
+            if (link.target == Guid{} || !seenIds_.Contains(link.target)) {
+                if (auto added = Add(IssueKind::UnknownLinkedSlot, link.slot, link.item); !added) {
+                    return added;
+                }
+            }
+        }
+
         return Result<void>::Success();
     }
 
 private:
+    struct LinkToCheck {
+        Guid target;
+        uint32 slot = 0;
+        uint32 item = 0;
+    };
+
     Result<void> Add(IssueKind kind, uint32 slot = SmartObjectDefinitionIssue::NoSlot,
                      uint32 item = 0) noexcept {
         return out_.TryPushBack(SmartObjectDefinitionIssue{kind, slot, item});
@@ -167,8 +198,33 @@ private:
             }
         }
 
+        for (usize item = 0; item < slot.definitionData.Size(); ++item) {
+            if (auto checked =
+                    CheckSlotData(slot.definitionData[item], index, static_cast<uint32>(item));
+                !checked) {
+                return checked;
+            }
+        }
+
         return CheckCommon(slot.behaviors.View(), slot.userTagFilter, slot.selectionConditions,
                            index);
+    }
+
+    Result<void> CheckSlotData(const InstancedStruct<>& data, uint32 slot, uint32 item) noexcept {
+        const auto* const entrance = data.GetAs<SmartObjectSlotEntrance>();
+        if (entrance != nullptr && !IsUsableEntrance(*entrance)) {
+            return Add(IssueKind::InvalidEntrance, slot, item);
+        }
+
+        const auto* const collision = data.GetAs<SmartObjectSlotUserCollision>();
+        if (collision != nullptr && !collision->useUserCapsuleSize &&
+            !collision->capsule.IsValid()) {
+            return Add(IssueKind::InvalidUserCollision, slot, item);
+        }
+
+        const auto* const link = data.GetAs<SmartObjectSlotLink>();
+        return link == nullptr ? Result<void>::Success()
+                               : links_.TryPushBack(LinkToCheck{link->linkedSlotId, slot, item});
     }
 
     ObjectRegistry& assets_;
@@ -177,6 +233,7 @@ private:
     Array<SmartObjectDefinitionIssue>& out_;
     HashSet<ObjectHandle> seenObjects_;
     HashSet<Guid> seenIds_;
+    Array<LinkToCheck> links_;
 };
 
 } // namespace
@@ -211,6 +268,10 @@ private:
                                                                    ObjectHandle schema) noexcept;
     Result<void> AddSlot(const SmartObjectDefinition& definition, ObjectHandle handle,
                          uint32 index) noexcept;
+    // 자리마다 definitionData를 형식별 목록으로 모은다. 모든 자리를 넣은 다음에 부른다.
+    Result<void> ListSlotData() noexcept;
+    Result<void> ListData(const InstancedStruct<>& data, const HashMap<Guid, uint16>& numbers,
+                          SmartObjectTemplate::Slot& slot) noexcept;
     Result<void> FillObject(const SmartObjectDefinition& definition) noexcept;
 
     // 데이터의 잘못(code)이면 첫 오류로 적고 이어 가게 한다. 한 번에 모두 알리려고다(3.6절).
@@ -531,6 +592,51 @@ Result<void> SmartObjectTemplateBuilder::AddSlot(const SmartObjectDefinition& de
         });
 }
 
+Result<void> SmartObjectTemplateBuilder::ListSlotData() noexcept {
+    HashMap<Guid, uint16> numbers(allocator_);
+    for (usize index = 0; index < output_->slots_.Size(); ++index) {
+        if (auto added = numbers.Insert(output_->slots_[index].id, static_cast<uint16>(index));
+            !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    for (SmartObjectTemplate::Slot& slot : output_->slots_) {
+        for (const InstancedStruct<>& data : slot.definitionData) {
+            if (auto listed = ListData(data, numbers, slot); !listed) {
+                return listed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> SmartObjectTemplateBuilder::ListData(const InstancedStruct<>& data,
+                                                  const HashMap<Guid, uint16>& numbers,
+                                                  SmartObjectTemplate::Slot& slot) noexcept {
+    // 담긴 값은 따로 할당된 블록이라 목록이나 자리가 옮겨져도 주소가 그대로다.
+    if (const auto* const entrance = data.GetAs<SmartObjectSlotEntrance>()) {
+        return slot.entrances.TryPushBack(entrance);
+    }
+
+    if (const auto* const collision = data.GetAs<SmartObjectSlotUserCollision>()) {
+        return slot.userCollisions.TryPushBack(collision);
+    }
+
+    const auto* const link = data.GetAs<SmartObjectSlotLink>();
+    if (link == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 정의에 있는 id인지는 검사가 봤다.
+    SmartObjectTemplate::Link entry;
+    entry.tag = tags::Resolve(dictionary_, link->tag);
+    entry.slot = *numbers.Find(link->linkedSlotId);
+    WarnUnknownTags(link->tag != tags::Tag{} && !entry.tag.IsValid() ? 1u : 0u);
+    return slot.links.TryPushBack(entry);
+}
+
 Result<void>
 SmartObjectTemplateBuilder::FillObject(const SmartObjectDefinition& definition) noexcept {
     output_->userTagsFilteringPolicy_ = definition.userTagsFilteringPolicy;
@@ -572,7 +678,7 @@ SmartObjectTemplateBuilder::FillObject(const SmartObjectDefinition& definition) 
         }
     }
 
-    return Result<void>::Success();
+    return ListSlotData();
 }
 
 Result<SharedPtr<const SmartObjectTemplate>>

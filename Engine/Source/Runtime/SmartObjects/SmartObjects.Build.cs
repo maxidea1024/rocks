@@ -17,7 +17,7 @@ public sealed class SmartObjects : EngineModuleRules
     // queries. World: the Actor context data of the selection conditions. WorldConditions: the condition expressions.
     protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "AssetRuntime", "Tags", "World", "WorldConditions"];
 
-    // Config: the default policies of new definitions and the CVars. EngineAssets: the loader of component definition assets. SpatialIndex: the
+    // Ai: the nav agent of a slot user. Config: the default policies of new definitions and the CVars. EngineAssets: the loader of component definition assets. SpatialIndex: the
     // index of smart object bounds.
-    protected override string[] PrivateDependencies => ["Config", "EngineAssets", "SpatialIndex"];
+    protected override string[] PrivateDependencies => ["Ai", "Config", "EngineAssets", "SpatialIndex"];
 }

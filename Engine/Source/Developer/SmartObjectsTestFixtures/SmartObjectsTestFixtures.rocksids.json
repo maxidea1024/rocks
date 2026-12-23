@@ -94,6 +94,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::smart_object_fixture::TestAbstractFilter",
+      "id": "24b51b9f8b2541fb9342ca51a8768ede",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::smart_object_fixture::TestIntrudingUser",
       "id": "518e447574784e22b6b91de9dfc96b70",
       "aliases": [],
@@ -145,6 +152,20 @@
       "kind": "type",
       "name": "rocks::smart_object_fixture::TestSlotData",
       "id": "36ac48291e624321a3ba368d3b184cc4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestSlotFilter",
+      "id": "ee273e4d2fb74d4ca631fd97bab11ad2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestWideFilter",
+      "id": "b8dedeea22d1425db00469bc88bb6d68",
       "aliases": [],
       "retired": false
     }

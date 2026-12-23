@@ -15,6 +15,9 @@
 #include <Object/ObjectHandle.h>
 #include <SmartObjects/SmartObjectClaimHandle.h>
 #include <SmartObjects/SmartObjectClaimPriority.h>
+#include <SmartObjects/SmartObjectEntranceHandle.h>
+#include <SmartObjects/SmartObjectEntranceRequest.h>
+#include <SmartObjects/SmartObjectEntranceResult.h>
 #include <SmartObjects/SmartObjectEvent.h>
 #include <SmartObjects/SmartObjectHandle.h>
 #include <SmartObjects/SmartObjectOccupancy.h>
@@ -198,6 +201,34 @@ public:
     //   (void)objects.FilterByConditions(nearest, user);
     Result<void> FilterByConditions(Array<SmartObjectSlotHandle>& slots,
                                     const InstancedStruct<>& user) noexcept;
+
+    // --- 입구(5장) ---
+
+    // slot에서 확인을 모두 통과한 첫 입구다. 순서는 우선순위, 그다음 request.selection이다. 예약은
+    // 보지 않는다. 오류: StaleHandle(자리나 사용자가 없다), NotFound(쓸 수 있는 입구가 없다),
+    // InvalidArgument(사용자의 크기나 filter를 쓸 수 없다), NotReady(navmesh로 옮기는데 navmesh가
+    // 없다), 할당 실패.
+    //
+    // 사용 예:
+    //   SmartObjectEntranceRequest request;
+    //   request.user = npc;
+    //   auto entrance = objects->FindEntrance(claim.Value().slot, request);
+    //   if (entrance) { MoveTo(entrance.Value().location.location); }
+    Result<SmartObjectEntranceResult>
+    FindEntrance(SmartObjectSlotHandle slot, const SmartObjectEntranceRequest& request) noexcept;
+    // 앞에서 받은 그 입구만 다시 확인한다. 그 입구가 request.locationType에 맞지 않으면 없는 것과
+    // 같다. 오류는 위와, InvalidArgument(그 번호의 입구가 정의에 없다).
+    Result<SmartObjectEntranceResult>
+    UpdateEntrance(const SmartObjectEntranceHandle& entrance,
+                   const SmartObjectEntranceRequest& request) noexcept;
+    // 등록하지 않은 definition을 transform에 놓았을 때의 모든 입구와, 쓸 수 있는지다(편집기와 배치
+    // 도구). out을 먼저 비운다. 자리 번호 순이고, 자리 안은 고르는 순서다. 이미 놓은 객체면
+    // ignoredActor에 그 Actor를 준다. 오류(out은 빈다): 위와, InvalidArgument(유효하지 않은
+    // transform).
+    static Result<void> QueryEntrances(World& world, const SmartObjectTemplate& definition,
+                                       const Transform& transform,
+                                       const SmartObjectEntranceRequest& request,
+                                       Array<SmartObjectEntranceResult>& out) noexcept;
 
     // --- 태그·event·자리 값(4.8절) ---
 
@@ -387,6 +418,11 @@ private:
     Result<void> FindInBox(const Box<double>& box, const SmartObjectRequestFilter& filter,
                            const InstancedStruct<>& user, bool firstOnly,
                            Array<SmartObjectSlotHandle>& out) noexcept;
+
+    // only가 nullptr이면 모든 입구에서 찾는다.
+    Result<SmartObjectEntranceResult>
+    FindEntranceOf(SmartObjectSlotHandle slot, const SmartObjectEntranceHandle* only,
+                   const SmartObjectEntranceRequest& request) noexcept;
 
     // 컴포넌트에, 이어서 구독자에게 보낸다. 부르고 나면 앞에서 찾은 포인터는 무효다.
     void Send(const SmartObjectEvent& event) noexcept;

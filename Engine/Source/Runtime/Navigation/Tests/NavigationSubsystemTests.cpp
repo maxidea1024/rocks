@@ -108,7 +108,7 @@ constexpr const char* TwoAgentsLayer = R"({
   "Navigation": {
     "supportedAgents": [
       { "name": "Small", "agent": { "radius": 20, "height": 100 } },
-      { "name": "Large", "agent": { "radius": 120, "height": 200 } }
+      { "name": "Large", "agent": { "radius": 120, "height": 200, "maxStepHeight": 45 } }
     ]
   }
 })";
@@ -567,6 +567,13 @@ TEST(NavSubsystem_TwoAgentsBuildDifferently) {
     CHECK(Crosses(*navigation, Sized(10.0f, 90.0f)));
     CHECK(!Crosses(*navigation, Sized(100.0f, 150.0f)));
 
+    // 넘어갈 수 있는 높이도 고른 agent의 설정이다(기본 35).
+    const Result<float> smallStep = navigation->AgentStepHeight(Sized(10.0f, 90.0f));
+    const Result<float> largeStep = navigation->AgentStepHeight(Sized(100.0f, 150.0f));
+    REQUIRE(smallStep && largeStep);
+    CHECK(smallStep.Value() == DefaultNavAgentMaxStepHeight);
+    CHECK(largeStep.Value() == 45.0f);
+
     // 이름으로 고르면 크기를 보지 않는다.
     auto large = fixture.settings.names.TryIntern("Large");
     REQUIRE(large);
@@ -613,6 +620,8 @@ TEST(NavSubsystem_OneAgentBuildFails) {
               ->FindPath(PathQuery({-PathEndX, 0.0, 0.0}, {PathEndX, 0.0, 0.0}),
                          Sized(100.0f, 150.0f))
               .result == NavQueryResult::Error);
+    CHECK(navigation->AgentStepHeight(Sized(10.0f, 90.0f)));
+    CHECK(navigation->AgentStepHeight(Sized(100.0f, 150.0f)).Error() == ErrorCode::NotReady);
 }
 
 TEST(NavSubsystem_QueriesAfterDeinitialize) {
@@ -636,6 +645,7 @@ TEST(NavSubsystem_QueriesAfterDeinitialize) {
           NavQueryResult::Error);
     CHECK(navigation->ProjectPoint({0.0, 0.0, 0.0}).Error() == ErrorCode::NotReady);
     CHECK(navigation->Rebuild().Error() == ErrorCode::NotReady);
+    CHECK(navigation->AgentStepHeight().Error() == ErrorCode::NotReady);
 
     // crowd 따라가기 조회도 agent가 없어 NotReady다(7.6절 NV7b1 — 범위 밖 InvalidArgument가
     // 아니다).

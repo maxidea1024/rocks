@@ -7,6 +7,12 @@
 #include <Platform/PlatformMath.h>
 #include <SmartObjects/SmartObjectSettings.generated.h>
 #include <SmartObjects/SmartObjectSettings.h>
+#include <SmartObjects/SmartObjectSlotEntrance.generated.h>
+#include <SmartObjects/SmartObjectSlotEntrance.h>
+#include <SmartObjects/SmartObjectSlotLink.generated.h>
+#include <SmartObjects/SmartObjectSlotLink.h>
+#include <SmartObjects/SmartObjectSlotUserCollision.generated.h>
+#include <SmartObjects/SmartObjectSlotUserCollision.h>
 #include <SmartObjects/SmartObjectsModule.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
@@ -28,6 +34,52 @@ constexpr int32 SlotMarker = 2;
 constexpr Vec3d SlotOffset{10.0, -20.0, 30.0};
 constexpr uint8 ConditionDepth = 3;
 constexpr uint8 PreconditionDepth = 1;
+
+// 자리에 넣는 엔진의 값 셋을 기본값과 다르게 채운다. 이어지는 자리는 1번이다.
+bool FillEngineData(DefinitionScene& scene, ObjectHandle slot) noexcept {
+    auto& entrance = scene.AddSlotData<SmartObjectSlotEntrance>(slot);
+    entrance.offset = SlotOffset;
+    entrance.rotation = Rotator<double>(0.0, 45.0, 0.0);
+    entrance.isEntry = false;
+    entrance.isExit = false;
+    entrance.traceGroundLocation = false;
+    entrance.checkTransitionTrajectory = true;
+    entrance.priority = SmartObjectEntrancePriority::Higher;
+    entrance.trajectoryStartHeight = 1.0f;
+    entrance.trajectorySlotHeight = 2.0f;
+    entrance.transitionCheckRadius = 3.0f;
+    auto& link = scene.AddSlotData<SmartObjectSlotLink>(slot);
+    link.tag = scene.tags.Tag("Player");
+    link.linkedSlotId = Guid{DefinitionScene::DefinitionId, 1};
+    auto& collision = scene.AddSlotData<SmartObjectSlotUserCollision>(slot);
+    collision.useUserCapsuleSize = false;
+    collision.capsule.radius = 4.0f;
+    collision.capsule.height = 5.0f;
+    collision.capsule.stepHeight = 6.0f;
+    return scene.AddTag(entrance.tags, "Sit");
+}
+
+void CheckEngineData(DefinitionScene& scene, const SmartObjectSlotDefinition& slot) noexcept {
+    REQUIRE(slot.definitionData.Size() == 3);
+    const auto* const entrance = slot.definitionData[0].Get<SmartObjectSlotEntrance>();
+    const auto* const link = slot.definitionData[1].Get<SmartObjectSlotLink>();
+    const auto* const collision = slot.definitionData[2].Get<SmartObjectSlotUserCollision>();
+    REQUIRE(entrance != nullptr && link != nullptr && collision != nullptr);
+    CHECK(entrance->offset == SlotOffset);
+    CHECK(entrance->rotation == Rotator<double>(0.0, 45.0, 0.0));
+    REQUIRE(entrance->tags.tags.Size() == 1);
+    CHECK(entrance->tags.tags[0] == scene.tags.Tag("Sit"));
+    CHECK(!entrance->isEntry && !entrance->isExit && !entrance->traceGroundLocation);
+    CHECK(entrance->checkTransitionTrajectory);
+    CHECK(entrance->priority == SmartObjectEntrancePriority::Higher);
+    CHECK(entrance->trajectoryStartHeight == 1.0f && entrance->trajectorySlotHeight == 2.0f);
+    CHECK(entrance->transitionCheckRadius == 3.0f);
+    CHECK(link->tag == scene.tags.Tag("Player"));
+    CHECK(link->linkedSlotId == Guid(DefinitionScene::DefinitionId, 1));
+    CHECK(!collision->useUserCapsuleSize);
+    CHECK(collision->capsule.radius == 4.0f && collision->capsule.height == 5.0f &&
+          collision->capsule.stepHeight == 6.0f);
+}
 
 // 모든 필드를 기본값과 다르게 채운다.
 bool FillDefinition(DefinitionScene& scene) noexcept {
@@ -63,7 +115,7 @@ bool FillDefinition(DefinitionScene& scene) noexcept {
     slot->offset = SlotOffset;
     slot->rotation = Rotator<double>(0.0, 90.0, 0.0);
     slot->enabled = false;
-    return scene.Require(definition.userTagFilter, "Player") &&
+    return FillEngineData(scene, second) && scene.Require(definition.userTagFilter, "Player") &&
            scene.AddTag(definition.activityTags, "Sit") &&
            scene.AddData(definition.definitionData, DefinitionPrice) &&
            scene.Add(scene.definition, &SmartObjectDefinition::defaultBehaviors,
@@ -137,6 +189,7 @@ void CheckRoundTrip(PackageKind kind) noexcept {
     REQUIRE(slot != nullptr && plain != nullptr);
     CHECK(slot->id == Guid(DefinitionScene::DefinitionId, 1));
     CHECK(plain->id == Guid(DefinitionScene::DefinitionId, 2) && plain->enabled);
+    CheckEngineData(scene, *plain);
 #if ROCKS_WITH_EDITOR_DATA
     CHECK(slot->name.IsNone() == (kind == PackageKind::Cooked));
 #endif
@@ -425,6 +478,67 @@ TEST(SmartObjectValidation_ConditionsNeedTheSchema) {
     CHECK(scene.Issues().Size() == 2);
     REQUIRE(scene.AddSchema());
     CHECK(scene.Issues().IsEmpty());
+}
+
+TEST(SmartObjectValidation_Entrances) {
+    ValidDefinition valid;
+    REQUIRE(valid.ready);
+    REQUIRE(valid.scene.AddData(valid.Second().definitionData, SlotPrice));
+    auto& entrance = valid.scene.AddSlotData<SmartObjectSlotEntrance>(valid.second);
+    CHECK(valid.scene.Issues().IsEmpty());
+    const SmartObjectDefinitionIssue expected{IssueKind::InvalidEntrance, 1, 1};
+    entrance.offset.x = platform::PlatformMath::Infinity<double>();
+    CHECK(valid.Reports(expected));
+    entrance.offset = Vec3d{};
+    entrance.rotation.roll = platform::PlatformMath::QuietNaN<double>();
+    CHECK(valid.Reports(expected));
+    entrance.rotation = Rotator<double>{};
+    for (float SmartObjectSlotEntrance::* const field :
+         {&SmartObjectSlotEntrance::trajectoryStartHeight,
+          &SmartObjectSlotEntrance::trajectorySlotHeight,
+          &SmartObjectSlotEntrance::transitionCheckRadius}) {
+        const float before = entrance.*field;
+        entrance.*field = platform::PlatformMath::Infinity<float>();
+        CHECK(valid.Reports(expected));
+        entrance.*field = before;
+    }
+
+    // 반지름은 길을 확인할 때만 쓴다.
+    entrance.transitionCheckRadius = 0.0f;
+    CHECK(valid.scene.Issues().IsEmpty());
+    entrance.checkTransitionTrajectory = true;
+    CHECK(valid.Reports(expected));
+}
+
+TEST(SmartObjectValidation_UserCollisions) {
+    ValidDefinition valid;
+    REQUIRE(valid.ready);
+    auto& collision = valid.scene.AddSlotData<SmartObjectSlotUserCollision>(valid.first);
+    collision.capsule.radius = 0.0f;
+    CHECK(valid.scene.Issues().IsEmpty());
+    collision.useUserCapsuleSize = false;
+    CHECK(valid.Reports({IssueKind::InvalidUserCollision, 0, 0}));
+    collision.capsule = SmartObjectUserCapsule{};
+    CHECK(valid.scene.Issues().IsEmpty());
+    collision.capsule.height = platform::PlatformMath::Infinity<float>();
+    CHECK(valid.Reports({IssueKind::InvalidUserCollision, 0, 0}));
+    collision.capsule = SmartObjectUserCapsule{};
+    collision.capsule.stepHeight = -1.0f;
+    CHECK(valid.Reports({IssueKind::InvalidUserCollision, 0, 0}));
+}
+
+TEST(SmartObjectValidation_SlotLinks) {
+    ValidDefinition valid;
+    REQUIRE(valid.ready);
+    auto& link = valid.scene.AddSlotData<SmartObjectSlotLink>(valid.first);
+    CHECK(valid.Reports({IssueKind::UnknownLinkedSlot, 0, 0}));
+    link.linkedSlotId = Guid{DefinitionScene::DefinitionId, 9};
+    CHECK(valid.Reports({IssueKind::UnknownLinkedSlot, 0, 0}));
+    // 뒤의 자리와 자기 자신은 된다.
+    link.linkedSlotId = valid.Second().id;
+    CHECK(valid.scene.Issues().IsEmpty());
+    link.linkedSlotId = valid.First().id;
+    CHECK(valid.scene.Issues().IsEmpty());
 }
 
 TEST(SmartObjectValidation_BuildReportsEveryIssue) {

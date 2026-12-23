@@ -181,7 +181,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AID74 | batch 투영·여러 높이 투영·경로 거리 검색은 `NavigationSystem` virtual(Navigation ND52–ND54, 12.8절) | Ai는 Detour를 모른다 |
 | AID75 | 경로 거리 검색 결과는 UE node pool과 같은 집합, 펼치지 않은 node 거리는 거절된 가장 작은 거리(12.8절) | UE `HasPath`를 지키고 0 비용 결함은 따르지 않는다 |
 | AID76 | AI8b를 AI8b1(내비)·AI8b2(물리·Volume·PerceivedActors)로 나눈다(12.1절) | 선행과 시험 장면이 다르다 |
-| AID77 | nav agent 풀기는 Ai Private `EqsNavAgentOf`(12.3절) | Pawn·Controller 두 경우, World interface는 쓰는 곳이 늘면 |
+| AID77 | nav agent 풀기는 Ai 공개 `FindActorNavAgent`(12.3절) | Pawn·Controller 두 경우다. EQS와 Smart Object 입구 찾기가 같이 쓴다 |
 | AID78 | 뜻이 분명한 UE 결함은 따르지 않고 차이로 적는다(12.9절) | 결함을 옮기면 같은 오작동이다 |
 | AID79 | behavior tree 노드의 질의 template은 묶음을 만들 때 함께 만들어 실행 노드가 쥔다(13.4절) | 묶음은 World 밖에서 만들고 실행 중 에셋 접근이 없다 |
 | AID80 | 질의 완료 delegate는 owner component handle과 실행 노드를 담는다(13.7절) | 공유 실행 노드는 component를 모른다. 주인 Pawn에서 찾으면 Controller가 바뀔 때 틀린다 |
@@ -208,6 +208,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 - 개정 63(2026-12-16): AI8c 남은 시험 끝(13.16절) — 재귀 시험에 두 질의 동시 진행 확인, 질의 중 World 끝내기 Error 없음. manager 정리 때 살아 있는 component는 World 끝에서 생기지 않음(Actor 정리가 앞).
 - 개정 64(2026-12-18): AI7 상세 설계(14장) — 단계 AI7a–AI7d, Sparks 세션 선행 S1–S3(재정의 판정 공개판·World 범위 스크립트 객체·비동기 취소), 스크립트 기반 셋, 노드 instance 수명, 호출 규칙(호출마다 판정·빈 본문 표지·AI 버전), task·decorator·service 실행, 노드별 값·함수 모음, 결정 AID82–AID92. 설계 리뷰 반영(같은 날).
 - 개정 65(2026-12-18): AI7a 구현 세부(14.12절) — 받은 Sparks 기반 S1–S3·EI10f와 요청의 차이, 파일, 호출 상태·주인·목록 넣기·두 번 정리·자기 instance 상태(AID93–AID97), 로그 문구, 시험 장면, 비동기 취소 시험 미룸.
+- 개정 72(2026-12-23): `EqsNavAgentOf`를 공개 함수 `FindActorNavAgent`(`Ai/ActorNavAgent.h`)로 올림(12.3절) — Smart Object 입구 찾기가 같이 쓴다.
 - 개정 71(2026-12-23): AI7d EQS 스크립트 context·생성기와 smart link 설계(14.15절, AID113–AID117) — context 필드가 Sparks 클래스 id도 받음, 생성기 노드 `EnvQueryGeneratorScript`, `NavLinkProxy` 스크립트 노출.
 - 개정 70(2026-12-23): AI7c 노드별 값·blackboard key·함수(14.9절·14.14절, AID107–AID112) — 공용 모듈 `PropertyBinding`, `scriptValues`, `BlackboardScriptKey`와 decorator 관찰 key, `BtScriptNode`의 blackboard 함수, `BlackboardComponent`의 이름 함수.
 - 개정 69(2026-12-23): AI7b 스크립트 decorator·service(14.13절 AID103–AID106) — 공통 기반 `BtScriptNode`와 실행 노드 공통 몫 `BtScriptBinding`, 조건 Error 표지는 객체에, 조건 tick은 tick마다 판정, `NotifyParentActivation` virtual, `checkConditionOnlyBlackboardChanges`는 AI7c로.

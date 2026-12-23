@@ -185,6 +185,20 @@ struct DefinitionScene {
         return BuildSmartObjectTemplate(registry, access, definition, tags.dictionary, counting);
     }
 
+    // slot의 자유 값에 기본값인 T를 더한다. 돌려준 주소는 값을 더 더해도 그대로다. 실패하면
+    // Fatal이다.
+    template <class T>
+    T& AddSlotData(ObjectHandle slot) noexcept {
+        InstancedStruct<> value;
+        SmartObjectSlotDefinition* const target = Get<SmartObjectSlotDefinition>(slot);
+        if (target == nullptr || !value.Emplace<T>(env.types, env.allocator) ||
+            !target->definitionData.TryPushBack(Move(value))) {
+            platform::Fatal("Test slot data could not be added");
+        }
+
+        return *target->definitionData[target->definitionData.Size() - 1].Get<T>();
+    }
+
     // 정의의 잘못들이다. 검사 자체가 실패하면 Fatal이다.
     Array<SmartObjectDefinitionIssue> Issues() noexcept;
 

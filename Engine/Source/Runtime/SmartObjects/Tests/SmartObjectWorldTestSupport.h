@@ -120,8 +120,13 @@ struct WorldScene {
     static constexpr double SlotSpacing = 100.0;
     static constexpr int32 BehaviorMarker = 7;
 
-    // World를 만들지 않으면 Ready가 거짓이다.
-    explicit WorldScene(uint32 slots = 1, WorldKind kind = WorldKind::Game) noexcept {
+    static constexpr usize MaxExtraSubsystems = 2;
+
+    // World를 만들지 않으면 Ready가 거짓이다. extras는 SmartObjectSubsystem 말고 더 둘 것이다.
+    // settings는 World보다 오래 살아야 한다.
+    explicit WorldScene(uint32 slots = 1, WorldKind kind = WorldKind::Game,
+                        Span<const WorldSubsystemType> extras = {},
+                        config::ConfigContext* settings = nullptr) noexcept {
         bool made =
             definitions.Ready() &&
             definitions.Add(definitions.definition, &SmartObjectDefinition::defaultBehaviors,
@@ -136,11 +141,15 @@ struct WorldScene {
         }
 
         made = made && tags::BindNativeTags(definitions.tags.dictionary).bound;
-        if (!made) {
+        if (!made || extras.Size() > MaxExtraSubsystems) {
             return;
         }
 
-        const WorldSubsystemType subsystems[] = {SmartObjectSubsystem::Type()};
+        WorldSubsystemType subsystems[MaxExtraSubsystems + 1] = {SmartObjectSubsystem::Type()};
+        for (usize index = 0; index < extras.Size(); ++index) {
+            subsystems[index + 1] = extras[index];
+        }
+
         WorldDesc desc;
         desc.name = "SmartObjects";
         desc.context = {0x534d4f574f524c44ull, 1};
@@ -148,7 +157,8 @@ struct WorldScene {
         desc.kind = kind;
         desc.objects.names = &definitions.env.names;
         desc.tags = &definitions.tags.dictionary;
-        desc.subsystems = subsystems;
+        desc.settings = settings;
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, extras.Size() + 1);
         auto created =
             UniquePtr<World>::TryMake(allocator, definitions.counting, definitions.env.types, desc);
         if (created && created.Value()->Initialize()) {

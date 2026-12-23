@@ -30,7 +30,15 @@ struct SmartObjectDefinitionIssue {
         // 사용자 태그 질의의 모양이 깨졌다(slot이 NoSlot이면 객체의 질의).
         MalformedUserTagFilter,
         // 조건이 있는데 conditionSchema가 비어 있다(slot이 NoSlot이면 preconditions).
-        MissingConditionSchema
+        MissingConditionSchema,
+        // definitionData의 item번째 SmartObjectSlotEntrance에 유한하지 않은 값이 있거나, 길을
+        // 확인하는데 transitionCheckRadius가 0 이하다.
+        InvalidEntrance,
+        // definitionData의 item번째 SmartObjectSlotUserCollision이 쓸 수 없는 크기의 capsule을
+        // 쓴다.
+        InvalidUserCollision,
+        // definitionData의 item번째 SmartObjectSlotLink의 linkedSlotId가 비었거나 정의에 없다.
+        UnknownLinkedSlot
     };
 
     static constexpr uint32 NoSlot = NumericLimits<uint32>::Max();

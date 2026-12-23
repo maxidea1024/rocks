@@ -34,6 +34,16 @@ usize SmartObjectTemplate::FindSlot(const Guid& id) const noexcept {
     return IndexNone;
 }
 
+Transform SmartObjectTemplate::SlotTransform(usize slot, const Transform& object) const noexcept {
+    if (slot >= slots_.Size()) {
+        platform::Fatal("SmartObjectTemplate slot index out of range");
+    }
+
+    return Transform3d::MultiplyDiscardShear(slots_[slot].local.ToTransform3d(),
+                                             object.ToTransform3d())
+        .ToTransform();
+}
+
 const SmartObjectRuntimeBehavior* SmartObjectTemplate::FindBehavior(usize slot,
                                                                     TypeId type) const noexcept {
     if (slot >= slots_.Size()) {
@@ -87,6 +97,12 @@ const char* DescribeSmartObjectIssue(SmartObjectDefinitionIssue::Kind kind) noex
         return "the user tag filter is malformed";
     case Kind::MissingConditionSchema:
         return "there are conditions but the definition has no condition schema";
+    case Kind::InvalidEntrance:
+        return "an entrance has a value that is not finite or a transition check radius of zero";
+    case Kind::InvalidUserCollision:
+        return "a user collision has an unusable capsule size";
+    case Kind::UnknownLinkedSlot:
+        return "a slot link points to a slot that is not in the definition";
     }
 
     return "unknown problem";

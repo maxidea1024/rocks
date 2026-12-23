@@ -98,6 +98,14 @@ public:
         return false;
     }
 
+    // agent가 고르는 navmesh가 오르는 단 높이(cm)다(UE FNavDataConfig::AgentStepHeight). 오류: 그
+    // agent의 navmesh 없음(NotReady — 기본 구현).
+    // 예: auto step = navigation->AgentStepHeight(agent);
+    virtual Result<float> AgentStepHeight(const NavAgentProperties& agent = {}) noexcept {
+        (void)agent;
+        return Result<float>::Failure(ErrorCode::NotReady);
+    }
+
     // 점들을 한 번에 투영한다(Docs/Design/Navigation 3.7절 ND52 — UE BatchProjectPoints). 범위는
     // 질의 범위 규칙(없으면 agent 기본 범위, 높이에 수직 보정)이고, 항목마다 3차원 가장 가까운
     // 다각형의 점이 범위 상자 대각의 구 안이면 projected다(단일 ProjectPoint는 상자 확인 — 다르다).

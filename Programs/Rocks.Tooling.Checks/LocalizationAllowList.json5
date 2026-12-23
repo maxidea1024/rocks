@@ -551,6 +551,7 @@
     {symbol: "PrimitiveComponent", name: "collisionProfileName_", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "RichTextStyle", name: "name", reason: "style, theme, font or icon name (identifier)"},
     {symbol: "SceneComponent", name: "attachSocket_", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
+    {symbol: "SmartObjectTraceParams", name: "profile", reason: "collision profile name (identifier, UE FCollisionProfileName), not shown as text"},
     {symbol: "SoftEntityId", name: "subPath", reason: "path or URL, not translated"},
     {symbol: "SoundArrayElementValue", name: "stringValue", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "SoundBeatClockProperties", name: "clock", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},

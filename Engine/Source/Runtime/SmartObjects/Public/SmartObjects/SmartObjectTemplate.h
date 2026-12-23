@@ -27,6 +27,9 @@ namespace rocks {
 struct ObjectAccessContext;
 class ObjectRegistry;
 
+struct SmartObjectSlotEntrance;
+struct SmartObjectSlotUserCollision;
+
 namespace tags {
 class TagDictionary;
 } // namespace tags
@@ -49,11 +52,18 @@ public:
         UniquePtr<SmartObjectRuntimeBehavior> behavior;
     };
 
+    // 같은 정의의 자리 slot으로 이어진다(SmartObjectSlotLink). tag가 비었거나 사전에 없으면 0이다.
+    struct Link {
+        tags::TagId tag;
+        uint16 slot = 0;
+    };
+
     struct Slot {
         Slot(const tags::TagDictionary& dictionary, Allocator& allocator) noexcept
             : activityTags(dictionary, allocator), ownActivityTags(dictionary, allocator),
               runtimeTags(dictionary, allocator), userTagFilter(allocator), behaviors(allocator),
-              definitionData(allocator) {
+              definitionData(allocator), entrances(allocator), userCollisions(allocator),
+              links(allocator) {
         }
 
         Guid id;
@@ -71,6 +81,10 @@ public:
         SharedPtr<const WorldConditionTemplate> selectionConditions;
         Array<Behavior> behaviors;
         Array<InstancedStruct<>> definitionData;
+        // definitionData 안의 값을 형식별로 적힌 순서대로 모은 것이다(5.1절). 사본과 같이 산다.
+        Array<const SmartObjectSlotEntrance*> entrances;
+        Array<const SmartObjectSlotUserCollision*> userCollisions;
+        Array<Link> links;
         bool enabled = true;
     };
 
@@ -94,6 +108,10 @@ public:
 
     // id인 자리의 번호다. 없으면 IndexNone이다.
     usize FindSlot(const Guid& id) const noexcept;
+
+    // 객체가 object에 있을 때 자리 slot의 월드 위치와 방향이다. 비균일 scale이 만드는 shear는
+    // 버린다(UE FTransform의 곱). slot은 범위 안이어야 한다(아니면 Fatal).
+    Transform SlotTransform(usize slot, const Transform& object) const noexcept;
 
     // 자리 slot에서 type이거나 그 파생인 첫 행동이다. 자리에 없으면 정의의 기본 행동에서 찾는다(UE
     // GetBehaviorDefinition). 없으면 nullptr이다. slot은 범위 안이어야 한다(아니면 Fatal).

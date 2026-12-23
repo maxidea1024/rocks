@@ -1,5 +1,12 @@
 #include "SmartObjectTestSupport.h"
 
+#include <SmartObjects/SmartObjectSlotEntrance.generated.h>
+#include <SmartObjects/SmartObjectSlotEntrance.h>
+#include <SmartObjects/SmartObjectSlotLink.generated.h>
+#include <SmartObjects/SmartObjectSlotLink.h>
+#include <SmartObjects/SmartObjectSlotUserCollision.generated.h>
+#include <SmartObjects/SmartObjectSlotUserCollision.h>
+
 // 정의의 실행 사본이다(Docs/Design/SmartObject 3.3–3.5절).
 namespace rocks::test {
 
@@ -64,6 +71,81 @@ TEST(SmartObjectTemplate_CopiesSlots) {
     CHECK(output.LocalBounds().min == Vec3d(-40.0, -40.0, -90.0));
     CHECK(output.LocalBounds().max == Vec3d(140.0, 40.0, 90.0));
     CHECK(logs.Total() == 0);
+}
+
+// 자유 값에 섞인 입구·연결·충돌을 적힌 순서대로 모은다.
+TEST(SmartObjectTemplate_ListsEngineSlotData) {
+    ConditionLogs logs;
+    DefinitionScene scene;
+    REQUIRE(scene.Ready());
+    const ObjectHandle first = MakeOneSlot(scene);
+    const ObjectHandle second = scene.Slot(2);
+    REQUIRE(!first.IsNull() && !second.IsNull());
+    scene.AddSlotData<SmartObjectSlotEntrance>(first).offset.x = 1.0;
+    auto& forward = scene.AddSlotData<SmartObjectSlotLink>(first);
+    forward.tag = scene.tags.Tag("Sit");
+    forward.linkedSlotId = Guid{DefinitionScene::DefinitionId, 2};
+    REQUIRE(scene.AddData(scene.Get<SmartObjectSlotDefinition>(first)->definitionData, 5));
+    scene.AddSlotData<SmartObjectSlotEntrance>(first).offset.x = 2.0;
+    scene.AddSlotData<SmartObjectSlotUserCollision>(first).capsule.radius = 3.0f;
+    // 태그가 없는 연결도 된다.
+    scene.AddSlotData<SmartObjectSlotLink>(second).linkedSlotId =
+        Guid{DefinitionScene::DefinitionId, 1};
+    const auto made = scene.Build();
+    REQUIRE(made.IsOk());
+    const SmartObjectTemplate::Slot& left = made.Value()->Slots()[0];
+    const SmartObjectTemplate::Slot& right = made.Value()->Slots()[1];
+    REQUIRE(left.entrances.Size() == 2 && left.links.Size() == 1);
+    CHECK(left.entrances[0]->offset.x == 1.0 && left.entrances[1]->offset.x == 2.0);
+    CHECK(left.links[0].tag == scene.tags.dictionary.Find("Sit") && left.links[0].slot == 1);
+    REQUIRE(left.userCollisions.Size() == 1);
+    CHECK(left.userCollisions[0]->capsule.radius == 3.0f);
+    // 목록은 사본 안의 값을 가리킨다.
+    REQUIRE(left.definitionData.Size() == 5);
+    CHECK(left.definitionData[3].Get<SmartObjectSlotEntrance>() == left.entrances[1]);
+    CHECK(right.entrances.IsEmpty() && right.userCollisions.IsEmpty());
+    REQUIRE(right.links.Size() == 1);
+    CHECK(!right.links[0].tag.IsValid() && right.links[0].slot == 0);
+    CHECK(logs.Total() == 0);
+}
+
+TEST(SmartObjectTemplate_UnknownLinkTagWarns) {
+    ConditionLogs logs;
+    DefinitionScene scene;
+    REQUIRE(scene.Ready());
+    const ObjectHandle first = MakeOneSlot(scene);
+    REQUIRE(!first.IsNull());
+    auto& link = scene.AddSlotData<SmartObjectSlotLink>(first);
+    link.tag = tags::Tag{Guid{1, 2}};
+    link.linkedSlotId = Guid{DefinitionScene::DefinitionId, 1};
+    const auto made = scene.Build();
+    REQUIRE(made.IsOk());
+    REQUIRE(made.Value()->Slots()[0].links.Size() == 1);
+    CHECK(!made.Value()->Slots()[0].links[0].tag.IsValid());
+    CHECK(logs.Count(LogLevel::Warning, "uses 1 tags that are not in the tag dictionary") == 1);
+    CHECK(logs.Total() == 1);
+}
+
+// 뒤집힌 객체에서도 자리가 객체를 따라간다.
+TEST(SmartObjectTemplate_SlotTransformFollowsNegativeScale) {
+    DefinitionScene scene;
+    REQUIRE(scene.Ready());
+    SmartObjectSlotDefinition* const slot =
+        scene.Get<SmartObjectSlotDefinition>(MakeOneSlot(scene));
+    REQUIRE(slot != nullptr);
+    slot->offset = Vec3d{50.0, 10.0, 0.0};
+    slot->rotation = Rotator<double>(0.0, 30.0, 0.0);
+    const auto made = scene.Build();
+    REQUIRE(made.IsOk());
+    const Transform mirrored(Quatd::Identity(), Vec3d(1000.0, 0.0, 0.0), Vec3d(-1.0, 1.0, 1.0));
+    const Transform place = made.Value()->SlotTransform(0, mirrored);
+    constexpr double Tolerance = 1.0e-6;
+    CHECK((place.translation - Vec3d(950.0, 10.0, 0.0)).IsNearlyZero(Tolerance));
+    // 자리의 앞으로 10은 월드에서도 뒤집힌 앞이다.
+    const Vec3d ahead = place.TransformPoint(Vec3d(10.0, 0.0, 0.0));
+    const Vec3d expected = mirrored.TransformPoint(
+        made.Value()->Slots()[0].local.TransformPoint(Vec3d(10.0, 0.0, 0.0)));
+    CHECK((ahead - expected).IsNearlyZero(Tolerance));
 }
 
 TEST(SmartObjectTemplate_BoundsHoldTheOrigin) {
@@ -317,6 +399,10 @@ TEST(SmartObjectTemplate_AllocationFailures) {
     REQUIRE(scene.AddTag(slot->runtimeTags, "Guard"));
     REQUIRE(scene.Require(slot->userTagFilter, "Guard"));
     REQUIRE(scene.AddData(slot->definitionData, 2));
+    REQUIRE(scene.AddTag(scene.AddSlotData<SmartObjectSlotEntrance>(first).tags, "Sit"));
+    (void)scene.AddSlotData<SmartObjectSlotUserCollision>(first);
+    scene.AddSlotData<SmartObjectSlotLink>(first).linkedSlotId =
+        Guid{DefinitionScene::DefinitionId, 2};
     REQUIRE(scene.Add(first, &SmartObjectSlotDefinition::behaviors,
                       scene.Behavior<TestSitBehavior>(SlotMarker)));
     REQUIRE(

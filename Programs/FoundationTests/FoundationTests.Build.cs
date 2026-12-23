@@ -172,8 +172,9 @@ public abstract class TestsModule : ModuleRules
         // The smart object tests (Docs/Design/SmartObject section 3.7) build templates from the fixture behaviors, round trip the asset package
         // and set the default policies through the config test support. The runtime tests (sections 4.10 and 4.11) test the tags of the fixture tag
         // owner actor, load cooked definitions into a world with the cooked scene support of the AI tests and edit the component definition field.
+        // The entrance tests (section 5.5) use a world with physics, a navmesh and a character.
         ["SmartObjects"] = ["SmartObjectsTestFixtures", "WorldConditionsTestFixtures", "Ai", "AiTestFixtures", "AssetTestFixtures", "Config", "ConfigTestFixtures",
-            "ContentHashing", "EngineAssets"],
+            "ContentHashing", "EngineAssets", "Gameplay", "Navigation", "Physics"],
         // The save game tests (Docs/Design/SaveGame.ko.md, SV1 to SV3) store the fixture save classes, rewrite file headers with their own hash and
         // set save.directory through the config test support.
         ["SaveGame"] = ["SaveGameTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing", "ObjectSerialization", "Task"],

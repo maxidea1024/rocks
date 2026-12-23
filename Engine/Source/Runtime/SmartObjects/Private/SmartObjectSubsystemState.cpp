@@ -483,12 +483,8 @@ Result<Transform> SmartObjectSubsystem::SlotTransform(SmartObjectSlotHandle slot
     SmartObjectRuntime& object = *FindAny(slot.object);
     RefreshTransform(object);
 
-    // UE FTransform의 곱과 같다: 비균일 scale이 만드는 shear는 버린다.
-    const Transform& world = object.transform;
-    const Transform& local = object.definition->Slots()[slot.slot].local;
-    return Result<Transform>::Success(Transform(world.rotation * local.rotation,
-                                                world.TransformPoint(local.translation),
-                                                world.scale * local.scale));
+    return Result<Transform>::Success(
+        object.definition->SlotTransform(slot.slot, object.transform));
 }
 
 usize SmartObjectSubsystem::ObjectCount() const noexcept {

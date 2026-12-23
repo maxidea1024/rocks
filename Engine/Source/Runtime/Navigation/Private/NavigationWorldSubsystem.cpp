@@ -2504,6 +2504,16 @@ bool NavigationWorldSubsystem::HasNavMesh(const NavAgentProperties& agent) noexc
     return Selected(agent).IsValid();
 }
 
+Result<float> NavigationWorldSubsystem::AgentStepHeight(const NavAgentProperties& agent) noexcept {
+    if (navMeshes_.IsEmpty()) {
+        return Result<float>::Failure(ErrorCode::NotReady);
+    }
+
+    const usize index = SelectAgent(agent);
+    return navMeshes_[index].IsValid() ? Result<float>::Success(agents_[index].agent.maxStepHeight)
+                                       : Result<float>::Failure(ErrorCode::NotReady);
+}
+
 Result<void> NavigationWorldSubsystem::BatchProjectPoints(Span<NavProjectionWork> work,
                                                           const Optional<Vec3d>& extent,
                                                           const NavAgentProperties& agent,
