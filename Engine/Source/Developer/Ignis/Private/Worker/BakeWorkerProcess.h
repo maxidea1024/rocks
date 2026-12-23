@@ -32,13 +32,18 @@ private:
     ErrorCode ReadDiagnostics() noexcept;
     ErrorCode CheckExit(const platform::ProcessExit& exit, bool hasStalled) noexcept;
     ErrorCode CheckResult() noexcept;
-    // 단위 파일 끝의 해시로 checksum을 다시 만들어 맞춘다.
-    ErrorCode CheckUnits(uint32 unitCount, const ContentHash& checksum, bool& matches) noexcept;
+    // 단위 파일과 할당 파일 끝의 해시로 checksum을 다시 만들어 맞춘다.
+    ErrorCode CheckFiles(const ignis::BakeResultFile& file, bool& matches) noexcept;
     ErrorCode Fail(ignis::BakeWorkerFailure failure, uint64 value) noexcept;
     bool HasError() const noexcept;
     ErrorCode ReadOutput(StringView name, Array<uint8>& bytes, bool& isRead) noexcept;
-    // 단위 파일 끝의 해시만 읽는다. 그림자 단위 파일은 수백 MB일 수 있어 통째로 읽지 않는다.
-    ErrorCode ReadUnitHash(uint32 unit, ContentHash& hash, bool& isRead) noexcept;
+    // folder의 0번부터 count개 파일의 해시를 읽는다. 하나라도 읽지 못하면 areRead가 false다.
+    ErrorCode ReadHashes(StringView folder, uint32 count,
+                         Result<String> (*nameOf)(uint32, Allocator&) noexcept,
+                         Array<ContentHash>& hashes, bool& areRead) noexcept;
+    // 파일 끝의 해시만 읽는다. 파일은 수백 MB일 수 있어 통째로 읽지 않는다.
+    ErrorCode ReadTailHash(StringView folder, const Result<String>& name, ContentHash& hash,
+                           bool& isRead) noexcept;
 
     const BakeWorkerRunDesc& desc_;
     BakeWorkerRunResult& out_;

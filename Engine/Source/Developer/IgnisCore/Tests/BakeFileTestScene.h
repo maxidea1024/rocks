@@ -41,6 +41,8 @@ public:
         BakeScene& scene = builder_.Scene();
         scene.settings.seed = 77;
         scene.settings.maxBounces = 2;
+        // 가장 싼 잡음 제거기다. Oidn은 그 시험이 따로 본다.
+        scene.settings.denoiser = LightBakeDenoiser::FireflyRemover;
         scene.settings.giSamples = static_cast<int32>(samples);
         for (BakeMaterialSurface& surface : scene.materialSurfaces) {
             MakeWritable(surface);

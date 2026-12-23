@@ -365,7 +365,7 @@ Result<void> EditorAssetSession::CheckReimportable(const AssetIndexEntry& main,
     }
 
     const AssetIndexImportSummary& summary = main.importRecord;
-    if (!summary.present || summary.owner != id) {
+    if (!summary.CanReimport(id)) {
         return refuse(AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
                       summary.present ? summary.owner : AssetId{});
     }

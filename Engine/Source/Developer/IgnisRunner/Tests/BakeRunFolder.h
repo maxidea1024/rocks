@@ -73,18 +73,24 @@ public:
         return Write(out_.View(), name, bytes);
     }
 
-    // out/units의 파일 수다.
-    usize UnitFileCount() const noexcept {
-        Array<String> paths(*allocator_);
-        auto units = TryFormat(*allocator_, "{}/units", out_.View());
-        bool exists = false;
-        CHECK(units);
-        CHECK(ListDirectoryFiles(platform::PhysicalFileSystem(), units.Value().View(), "", paths,
-                                 exists));
-        return paths.Size();
+    // out 아래 파일을 지운다.
+    bool Remove(StringView name) noexcept {
+        auto path = TryFormat(*allocator_, "{}/{}", out_.View(), name);
+        return path && static_cast<bool>(platform::PhysicalFileSystem().Delete(
+                           path.Value().View().Data(), path.Value().View().ByteCount()));
     }
 
-    // 두 폴더의 결과(단위 파일·result.rigr)가 byte까지 같은지다.
+    // out/units의 파일 수다.
+    usize UnitFileCount() const noexcept {
+        return FileCount("units");
+    }
+
+    // out/final의 파일 수다.
+    usize AllocationFileCount() const noexcept {
+        return FileCount("final");
+    }
+
+    // 두 폴더의 결과(단위 파일·할당 파일·result.rigr)가 byte까지 같은지다.
     static bool SameResults(const BakeRunFolder& left, const BakeRunFolder& right,
                             uint32 unitCount) noexcept {
         if (!SameFile(left, right, "result.rigr")) {
@@ -98,7 +104,16 @@ public:
             }
         }
 
-        return left.UnitFileCount() == unitCount && right.UnitFileCount() == unitCount;
+        const usize allocationCount = left.AllocationFileCount();
+        for (usize allocation = 0; allocation < allocationCount; ++allocation) {
+            auto name = TryFormat(*left.allocator_, "final/{:08x}.rigl", allocation);
+            if (!name || !SameFile(left, right, name.Value().View())) {
+                return false;
+            }
+        }
+
+        return left.UnitFileCount() == unitCount && right.UnitFileCount() == unitCount &&
+               allocationCount > 0 && right.AllocationFileCount() == allocationCount;
     }
 
     static bool SameFile(const BakeRunFolder& left, const BakeRunFolder& right,
@@ -112,7 +127,27 @@ public:
 private:
     static constexpr StringView SceneName = "scene.bin";
 
+    usize FileCount(StringView folder) const noexcept {
+        Array<String> paths(*allocator_);
+        auto path = TryFormat(*allocator_, "{}/{}", out_.View(), folder);
+        bool exists = false;
+        CHECK(path);
+        CHECK(ListDirectoryFiles(platform::PhysicalFileSystem(), path.Value().View(), "", paths,
+                                 exists));
+        return paths.Size();
+    }
+
     bool Write(StringView directory, StringView name, Span<const uint8> bytes) noexcept {
+        for (usize end = name.ByteCount(); end > 0; --end) {
+            if (name.Data()[end - 1] == '/') {
+                auto folder =
+                    TryFormat(*allocator_, "{}/{}", directory, StringView(name.Data(), end - 1));
+                return folder &&
+                       Write(folder.Value().View(),
+                             StringView(name.Data() + end, name.ByteCount() - end), bytes);
+            }
+        }
+
         return static_cast<bool>(WriteFileAtomically(platform::PhysicalFileSystem(), *allocator_,
                                                      directory, name, bytes));
     }

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Rocks.Tooling.Common;
 
@@ -11,8 +12,21 @@ namespace Rocks.Build;
 public sealed record IspcTool(string Path, string Version, string Digest);
 
 /// <summary>
+/// 원본이 요구하는 벡터 폭(레인 수 4·8)과 주소 폭(bit 32·64)이다(Docs/Design/BuildTargets 3.12절 BD47a). 커널이 특정 폭을 가정하거나 음수
+/// 오프셋을 64비트로 더하는 서드파티만 <c>ThirdParty.json</c>의 <c>ispc</c> 칸으로 바꾼다(예: OpenImageDenoise — 8·64).
+/// </summary>
+public sealed record IspcOptions(int Width = 4, int Addressing = 32)
+{
+    /// <summary>엔진 원본과 <c>ispc</c> 칸이 없는 서드파티의 값이다(폭 4, 32비트 주소).</summary>
+    public static readonly IspcOptions Default = new();
+
+    /// <summary>받을 수 있는 값인지다.</summary>
+    public bool IsValid => Width is 4 or 8 && Addressing is 32 or 64;
+}
+
+/// <summary>
 /// ISPC 원본 컴파일의 고정 규칙이다(Docs/Design/BuildTargets 3.12절). 출력 byte가 호스트 CPU와 무관하도록 아키텍처당 타깃 하나이고
-/// 곱셈·덧셈 합치기(FMA)와 fast-math를 끈다. 모듈 인자로 바꿀 수 없다.
+/// 곱셈·덧셈 합치기(FMA)와 fast-math를 끈다. 폭과 주소 폭(<see cref="IspcOptions"/>) 말고는 모듈마다 바꿀 수 없다.
 /// </summary>
 public static class IspcTools
 {
@@ -29,23 +43,24 @@ public static class IspcTools
     public const string IdentityMacro = "ROCKS_ISPC_IDENTITY";
 
     /// <summary>
-    /// 대상 아키텍처의 ISPC 타깃과 <c>--arch</c> 값이다. X64는 SSE4(i32x4), Arm64는 NEON(i32x4) 하나다. 다중 타깃 dispatch는 쓰지 않는다
-    /// (호스트 CPU마다 다른 경로가 돈다).
+    /// 대상 아키텍처의 ISPC 타깃과 <c>--arch</c> 값이다. X64는 SSE4, Arm64는 NEON 하나이고 폭은 options를 따른다(기본 i32x4). 다중 타깃
+    /// dispatch는 쓰지 않는다(호스트 CPU마다 다른 경로가 돈다).
     /// </summary>
-    public static (string Target, string Architecture) TargetOf(NativeArchitecture architecture) => architecture switch
+    public static (string Target, string Architecture) TargetOf(NativeArchitecture architecture, IspcOptions options) => architecture switch
     {
-        NativeArchitecture.X64 => ("sse4-i32x4", "x86-64"),
-        NativeArchitecture.Arm64 => ("neon-i32x4", "aarch64"),
+        NativeArchitecture.X64 => ("sse4-i32x" + options.Width.ToString(CultureInfo.InvariantCulture), "x86-64"),
+        NativeArchitecture.Arm64 => ("neon-i32x" + options.Width.ToString(CultureInfo.InvariantCulture), "aarch64"),
         _ => throw new ArgumentOutOfRangeException(nameof(architecture), architecture, "No ISPC target for this architecture.")
     };
 
     /// <summary>
-    /// 대상 플랫폼의 고정 인자다(원본·출력·include·의존 인자는 빼고). Android는 <see cref="NotSupportedException"/>이다(쿠커는 데스크톱
-    /// 호스트에서만 돈다 — BD46).
+    /// 대상 플랫폼의 고정 인자다(원본·출력·include·의존 인자는 빼고). options를 생략하면 <see cref="IspcOptions.Default"/>다. Android는
+    /// <see cref="NotSupportedException"/>이다(쿠커는 데스크톱 호스트에서만 돈다 — BD46).
     /// </summary>
-    public static IReadOnlyList<string> Arguments(NativePlatform platform, NativeArchitecture architecture)
+    public static IReadOnlyList<string> Arguments(NativePlatform platform, NativeArchitecture architecture, IspcOptions? options = null)
     {
-        (string target, string arch) = TargetOf(architecture);
+        options ??= IspcOptions.Default;
+        (string target, string arch) = TargetOf(architecture, options);
         string os = platform switch
         {
             NativePlatform.Windows => "windows",
@@ -53,6 +68,11 @@ public static class IspcTools
             _ => throw new NotSupportedException($"ISPC sources are not supported for {platform} targets (Docs/Design/BuildTargets section 3.12).")
         };
         List<string> arguments = ["-O2", "--target=" + target, "--arch=" + arch, "--target-os=" + os, "--opt=disable-fma", "--math-lib=default"];
+        if (options.Addressing != IspcOptions.Default.Addressing)
+        {
+            arguments.Add("--addressing=" + options.Addressing.ToString(CultureInfo.InvariantCulture));
+        }
+
         if (platform != NativePlatform.Windows)
         {
             arguments.Add("--pic");
@@ -65,8 +85,8 @@ public static class IspcTools
     /// 버전과 고정 인자를 이은 ISPC 신원이다(예: <c>ispc 1.32.0 -O2 --target=sse4-i32x4 ...</c>). 출력 byte를 정하는 값만 담는다 — 실행 파일
     /// 경로는 담지 않는다.
     /// </summary>
-    public static string Identity(NativePlatform platform, NativeArchitecture architecture) =>
-        "ispc " + ToolchainTable.IspcVersion + " " + string.Join(' ', Arguments(platform, architecture));
+    public static string Identity(NativePlatform platform, NativeArchitecture architecture, IspcOptions? options = null) =>
+        "ispc " + ToolchainTable.IspcVersion + " " + string.Join(' ', Arguments(platform, architecture, options));
 
     /// <summary>
     /// ISPC 원본을 가진 모듈이 소비자에게 내는 정의다(<c>ROCKS_ISPC_IDENTITY="..."</c> — C 문자열 리터럴). 사용 예(모듈 규칙):
@@ -74,8 +94,8 @@ public static class IspcTools
     /// PublicDefines = [IspcTools.IdentityDefine(context.Platform, context.Architecture)]
     /// </code>
     /// </summary>
-    public static string IdentityDefine(NativePlatform platform, NativeArchitecture architecture) =>
-        IdentityMacro + "=\"" + Identity(platform, architecture) + "\"";
+    public static string IdentityDefine(NativePlatform platform, NativeArchitecture architecture, IspcOptions? options = null) =>
+        IdentityMacro + "=\"" + Identity(platform, architecture, options) + "\"";
 
     /// <summary>
     /// stage 실행 action(NativeAction.StageWorkingDirectory)이 절대 경로 인자를 받는 철자다: action 임시 디렉터리

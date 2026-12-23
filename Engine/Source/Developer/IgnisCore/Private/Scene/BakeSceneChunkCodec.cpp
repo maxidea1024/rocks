@@ -369,6 +369,7 @@ void EncodeSettings(const BakeScene& scene, ChunkEncoder& encoder) noexcept {
     encoder.F32(settings.volumeLightmapMaximumBrickMemoryMiB);
     encoder.I32(settings.packedLightAndShadowMapTextureSize);
     encoder.Bool(settings.compressLightmaps);
+    encoder.Bool(settings.supportLowQualityLightmaps);
     encoder.U8(static_cast<uint8>(settings.denoise));
     encoder.U8(static_cast<uint8>(settings.denoiser));
     encoder.U64(settings.seed);
@@ -391,6 +392,7 @@ void DecodeSettings(ChunkDecoder& decoder, BakeScene& scene) noexcept {
     settings.volumeLightmapMaximumBrickMemoryMiB = decoder.F32();
     settings.packedLightAndShadowMapTextureSize = decoder.I32();
     settings.compressLightmaps = decoder.Bool();
+    settings.supportLowQualityLightmaps = decoder.Bool();
     settings.denoise = decoder.Enum(LightBakeDenoiseMode::DuringInteractivePreview);
     settings.denoiser = decoder.Enum(LightBakeDenoiser::FireflyRemover);
     settings.seed = decoder.U64();
@@ -636,6 +638,7 @@ void EncodeLights(const BakeScene& scene, ChunkEncoder& encoder) noexcept {
         encoder.Bool(light.castShadow);
         encoder.Bool(light.usesShadowChannel);
         encoder.Bool(light.useAreaShadowsForStationaryLight);
+        encoder.F32(light.uniformPenumbraSize);
         encoder.Bool(light.iesProfile.HasValue());
         if (light.iesProfile.HasValue()) {
             const BakeIesProfile& profile = light.iesProfile.Value();
@@ -705,6 +708,7 @@ void DecodeLights(ChunkDecoder& decoder, BakeScene& scene) noexcept {
         light.castShadow = decoder.Bool();
         light.usesShadowChannel = decoder.Bool();
         light.useAreaShadowsForStationaryLight = decoder.Bool();
+        light.uniformPenumbraSize = decoder.F32();
         if (decoder.Bool()) {
             BakeIesProfile& profile = light.iesProfile.Emplace(allocator);
             profile.width = decoder.U32();
@@ -825,10 +829,11 @@ void DecodeStationaryChannels(ChunkDecoder& decoder, BakeScene& scene) noexcept 
     decoder.Elements(scene.shadowChannels, sizeof(int32), [&]() noexcept { return decoder.I32(); });
 }
 
-// chunk의 schema 판이다(Lights 4·StationaryChannels 2 — IG6a, MaterialCombos 2 — IG4a1,
-// MaterialSurfaces 2 — IG4a5).
+// chunk의 schema 판이다(값의 내력은 BakeSceneFile.h).
 uint32 SchemaOf(BakeSceneChunk kind) noexcept {
     switch (kind) {
+    case BakeSceneChunk::Settings:
+        return BakeSceneSettingsSchemaVersion;
     case BakeSceneChunk::Lights:
         return BakeSceneLightsSchemaVersion;
     case BakeSceneChunk::MaterialCombos:

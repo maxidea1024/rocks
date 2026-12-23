@@ -247,10 +247,13 @@ Result<bool> ReadEntry(ByteReader& reader, AssetIndexCacheEntry& entry) noexcept
         }
 
         entry.importRecord.importerVersion = reader.ReadU32LE();
+        const uint8 generated = reader.ReadU8();
         const uint32 outputs = reader.ReadU32LE();
-        if (reader.Failed() || outputs > MaxImportOutputs) {
+        if (reader.Failed() || generated > 1 || outputs > MaxImportOutputs) {
             return Result<bool>::Success(false);
         }
+
+        entry.importRecord.generated = generated == 1;
 
         if (auto reserved = entry.importRecord.outputs.TryReserve(outputs); !reserved) {
             return Result<bool>::Failure(reserved.Error());
@@ -556,6 +559,7 @@ Result<void> EncodeAssetIndexCache(const AssetIndex& index, const AssetIndexCach
             WriteGuid(writer, entry->importRecord.importerId);
             WriteText(writer, entry->importRecord.importerName.View());
             writer.WriteU32LE(entry->importRecord.importerVersion);
+            writer.WriteU8(entry->importRecord.generated ? 1 : 0);
             writer.WriteU32LE(static_cast<uint32>(entry->importRecord.outputs.Size()));
             for (AssetId output : entry->importRecord.outputs) {
                 WriteGuid(writer, output.value);

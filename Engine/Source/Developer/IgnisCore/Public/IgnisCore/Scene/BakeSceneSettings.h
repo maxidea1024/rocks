@@ -27,6 +27,8 @@ struct BakeSceneSettings {
     float volumeLightmapMaximumBrickMemoryMiB = 30.0f;
     int32 packedLightAndShadowMapTextureSize = 1024;
     bool compressLightmaps = true;
+    // 프로젝트 설정이다(StaticLightingSettings). World 설정에는 없다.
+    bool supportLowQualityLightmaps = true;
     LightBakeDenoiseMode denoise = LightBakeDenoiseMode::OnCompletion;
     LightBakeDenoiser denoiser = LightBakeDenoiser::Oidn;
     uint64 seed = 0;
@@ -39,7 +41,8 @@ struct BakeSceneSettings {
 
 // World 설정에서 결과를 바꾸는 값만 옮긴다.
 inline BakeSceneSettings BakeSceneSettingsFrom(const LightBakeWorldSettings& world,
-                                               bool forceVolumeLightmapsOnly) noexcept {
+                                               bool forceVolumeLightmapsOnly,
+                                               bool supportLowQualityLightmaps = true) noexcept {
     BakeSceneSettings settings;
     settings.quality = world.quality;
     settings.giSamples = world.giSamples;
@@ -57,6 +60,7 @@ inline BakeSceneSettings BakeSceneSettingsFrom(const LightBakeWorldSettings& wor
     settings.seed = world.seed;
     settings.maxRayDistance = world.maxRayDistance;
     settings.forceVolumeLightmapsOnly = forceVolumeLightmapsOnly;
+    settings.supportLowQualityLightmaps = supportLowQualityLightmaps;
     return settings;
 }
 

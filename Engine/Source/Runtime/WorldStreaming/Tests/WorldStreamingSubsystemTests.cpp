@@ -430,6 +430,18 @@ TEST(WorldStreaming_FailsOnBadCellTable) {
     CHECK(!scene.world->MainLevel().IsNull());
 }
 
+// 조명을 다시 구워도 맵은 그대로 있다(Docs/Design/Ignis 14.16.3절).
+TEST(WorldStreaming_KeepsCellsWhenLightingChanges) {
+    StreamingScene scene;
+    REQUIRE((scene.ready && scene.Frames(2)));
+    REQUIRE(scene.StateOf(0) == StreamingCellState::Activated);
+    REQUIRE(scene.world->SetLevelLightingData(scene.world->MainLevel(), AssetId{Guid{1, 2}}));
+    CHECK(scene.streaming->State() == WorldStreamingState::Running);
+    REQUIRE(scene.Frames(2));
+    CHECK(scene.streaming->State() == WorldStreamingState::Running);
+    CHECK((scene.StateOf(0) == StreamingCellState::Activated && scene.CellLevels() == 1));
+}
+
 TEST(WorldStreaming_StopsWithMainLevel) {
     StreamingScene scene;
     REQUIRE(scene.ready && scene.Frame());
