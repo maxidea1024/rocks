@@ -24,19 +24,24 @@ struct FoldedCombinationLayer {
 };
 
 void AppendCombinationName(StringBuilderBase& text, StringView name) noexcept {
-    for (const char character : name) {
+    // UTF-8 글자를 byte로 자르지 않도록 그대로 두는 글자를 통째로 붙인다.
+    usize kept = 0;
+    for (usize at = 0; at < name.ByteCount(); ++at) {
+        const char character = name.Data()[at];
         const auto byte = static_cast<uint8>(character);
         const bool escaped =
             character == '%' || character == ',' || byte < FirstPrintableByte || byte == DeleteByte;
         if (!escaped) {
-            text << StringView(&character, 1);
             continue;
         }
 
         const char hex[] = {'%', CombinationHexDigits[byte >> NibbleBits],
                             CombinationHexDigits[byte & LowNibbleMask]};
-        text << StringView(hex, sizeof(hex));
+        text << name.SliceBytes(kept, at - kept) << StringView(hex, sizeof(hex));
+        kept = at + 1;
     }
+
+    text << name.SliceBytes(kept, name.ByteCount() - kept);
 }
 
 } // namespace

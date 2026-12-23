@@ -121,6 +121,12 @@ Result<void> detail::ValidateNodeDefinition(const MaterialNodeDefinition& defini
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // NodeTypeRegistry의 규칙과 같다. 카탈로그를 만들 때가 아니라 등록할 때 알린다.
+    if (definition.schemaVersion == 0 ||
+        (definition.schemaVersion > 1 && definition.migrate == nullptr)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     const bool missing = definition.status == MaterialNodeStatus::PrerequisiteMissing;
     const bool implemented = definition.status == MaterialNodeStatus::Implemented;
     if (!missing && !implemented) {

@@ -124,8 +124,9 @@ inline Result<void> BlendLayerAttributes(MaterialLoweringContext& context,
         }
     }
 
-    blended = Move(merged);
-    return Result<void>::Success();
+    // 옮기면 이 함수의 allocator까지 따라가므로 복사한다.
+    blended.Clear();
+    return blended.TryAppend(merged.View());
 }
 
 inline Result<void> LowerWeightedBlend(MaterialLoweringContext& context) noexcept {

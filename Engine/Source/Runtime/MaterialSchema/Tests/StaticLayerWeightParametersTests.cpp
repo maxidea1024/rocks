@@ -43,6 +43,8 @@ TEST(MaterialSchema_LayerNameFolding) {
     String name(allocator);
     REQUIRE(FoldLayerName("AZaz_09[@`{ 풀", name));
     CHECK(name.View() == StringView("azaz_09[@`{ 풀"));
+    REQUIRE(FoldLayerName("젖은Grass흙", name));
+    CHECK(name.View() == StringView("젖은grass흙"));
     REQUIRE(FoldLayerName(StringView(), name));
     CHECK(name.IsEmpty());
 }

@@ -161,7 +161,8 @@ TEST(TerrainMaterialCombination_DescribesOnlyCanonicalValues) {
                                   "-1:grass",
                                   "4294967296:grass",
                                   "0 :grass",
-                                  "0:a%GGb"};
+                                  "0:a%GGb",
+                                  "0:a%FF"};
     for (const StringView value : invalid) {
         DerivedAssetDescription description(scene.Memory());
         const Result<void> described =
@@ -169,9 +170,9 @@ TEST(TerrainMaterialCombination_DescribesOnlyCanonicalValues) {
         CHECK(!described && described.Error() == ErrorCode::InvalidArgument);
     }
 
-    for (const StringView value :
-         {StringView("0:a%2Cb,3:rock"), StringView("0:grass,1:grass"), StringView("holes,0:holes"),
-          StringView("holes"), StringView()}) {
+    for (const StringView value : {StringView("0:a%2Cb,3:rock"), StringView("0:젖은%2Cgrass%25흙"),
+                                   StringView("0:grass,1:grass"), StringView("holes,0:holes"),
+                                   StringView("holes"), StringView()}) {
         DerivedAssetDescription description(scene.Memory());
         REQUIRE(
             scene.generator.Describe({TerrainMaterialGeneratorName, material, value}, description));

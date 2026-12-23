@@ -1364,14 +1364,28 @@ struct ExchangeMaterialGraphBuilder {
                 return Corrupt(index);
             }
 
+            // UTF-8 글자를 byte로 자르지 않도록 대문자 사이를 통째로 붙인다.
             StringBuilder<256> lowered(allocator);
-            for (usize at = 0; at < name.GetString().ByteCount(); ++at) {
-                const char letter = name.GetString().Data()[at];
-                const char lower =
-                    letter >= 'A' && letter <= 'Z' ? static_cast<char>(letter - 'A' + 'a') : letter;
-                if (auto appended = lowered.TryAppend(StringView(&lower, 1)); !appended) {
+            const StringView spelled = name.GetString();
+            usize kept = 0;
+            for (usize at = 0; at < spelled.ByteCount(); ++at) {
+                const char letter = spelled.Data()[at];
+                if (letter < 'A' || letter > 'Z') {
+                    continue;
+                }
+
+                lowered << spelled.SliceBytes(kept, at - kept);
+                if (auto appended = lowered.TryAppendAscii(static_cast<char>(letter - 'A' + 'a'));
+                    !appended) {
                     return appended;
                 }
+
+                kept = at + 1;
+            }
+
+            lowered << spelled.SliceBytes(kept, spelled.ByteCount() - kept);
+            if (auto status = lowered.Status(); !status) {
+                return status;
             }
 
             const usize* existing = leaders.Find(lowered.View());

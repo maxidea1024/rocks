@@ -28,12 +28,23 @@ uint64 ReadHashHalf(const ContentHash& hash, usize first) noexcept {
 Result<void> FoldLayerName(StringView layerName, String& out) noexcept {
     SystemAllocator scratch;
     StringBuilder<> text(scratch);
-    for (const char character : layerName) {
-        const bool upper = character >= 'A' && character <= 'Z';
-        const char folded = upper ? static_cast<char>(character - 'A' + 'a') : character;
-        text << StringView(&folded, 1);
+    // UTF-8 글자를 byte로 자르지 않도록 대문자 사이를 통째로 붙인다.
+    usize kept = 0;
+    for (usize index = 0; index < layerName.ByteCount(); ++index) {
+        const char character = layerName.Data()[index];
+        if (character < 'A' || character > 'Z') {
+            continue;
+        }
+
+        text << layerName.SliceBytes(kept, index - kept);
+        if (auto added = text.TryAppendAscii(static_cast<char>(character - 'A' + 'a')); !added) {
+            return added;
+        }
+
+        kept = index + 1;
     }
 
+    text << layerName.SliceBytes(kept, layerName.ByteCount() - kept);
     if (auto status = text.Status(); !status) {
         return status;
     }

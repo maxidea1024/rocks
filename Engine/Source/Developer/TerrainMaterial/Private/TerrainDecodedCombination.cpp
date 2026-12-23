@@ -25,13 +25,14 @@ uint32 CombinationHexValue(char character) noexcept {
 
 Result<void> ReadCombinationName(Allocator& allocator, StringView escaped, String& out) noexcept {
     StringBuilder<> text(allocator);
+    // UTF-8 글자를 byte로 자르지 않도록 escape 사이를 통째로 붙인다.
+    usize kept = 0;
     for (usize at = 0; at < escaped.ByteCount(); ++at) {
-        const char character = escaped.Data()[at];
-        if (character != '%') {
-            text << StringView(&character, 1);
+        if (escaped.Data()[at] != '%') {
             continue;
         }
 
+        text << escaped.SliceBytes(kept, at - kept);
         if (escaped.ByteCount() - at <= EscapeDigits) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
@@ -42,10 +43,17 @@ Result<void> ReadCombinationName(Allocator& allocator, StringView escaped, Strin
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
+        // 정규형은 ASCII 글자만 바꿔 적는다. 아니면 여기서 거부된다.
         const char decoded = static_cast<char>(high * CombinationHexBase + low);
-        text << StringView(&decoded, 1);
+        if (auto added = text.TryAppendAscii(decoded); !added) {
+            return added;
+        }
+
         at += EscapeDigits;
+        kept = at + 1;
     }
+
+    text << escaped.SliceBytes(kept, escaped.ByteCount() - kept);
 
     if (auto status = text.Status(); !status) {
         return status;

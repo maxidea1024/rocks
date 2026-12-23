@@ -53,6 +53,9 @@ TEST(TerrainMaterialCombinationText_EscapesSeparators) {
     String text(allocator);
     REQUIRE(EncodeTerrainMaterialCombination(allocator, layers, false, text));
     CHECK(text.View() == "0:a%2Cb,1:c%25d,2:e%0Af%7F,3:g:h");
+    const TerrainCombinationLayer korean[] = {{"젖은,Grass%흙", 0}};
+    REQUIRE(EncodeTerrainMaterialCombination(allocator, korean, false, text));
+    CHECK(text.View() == "0:젖은%2Cgrass%25흙");
 }
 
 // 구멍 마커는 맨 앞이고, 마커가 없는 글은 마커가 생기기 전과 같다.
