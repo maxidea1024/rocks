@@ -18,7 +18,7 @@ constexpr usize RefGrowth = 1024;
 NetStateCapture::NetStateCapture(ObjectRegistry& registry, const ObjectAccessContext& access,
                                  NetSchemaCache& schemas, NetStateStore& store) noexcept
     : registry_(&registry), access_(access), schemas_(&schemas), store_(&store),
-      refs_(NetAllocator()), changed_(NetAllocator()) {
+      refs_(NetAllocator()), changed_(NetAllocator()), targets_(NetAllocator()) {
 }
 
 NetStateCapture::~NetStateCapture() {
@@ -100,12 +100,46 @@ Result<NetStateRef> NetStateCapture::Add(ObjectHandle object, NetStateOrigin ori
     }
 
     if (!ready) {
-        store_->Remove(ref);
+        Discard(ref);
         return Result<NetStateRef>::Failure(ready.Error());
     }
 
     refs_[object.slot] = ref;
     return added;
+}
+
+// 상태를 가리키는 기록까지 지운다.
+void NetStateCapture::Discard(NetStateRef ref) noexcept {
+    uses_.RemoveState(ref);
+    store_->Remove(ref);
+}
+
+void NetStateCapture::MarkUsers(ObjectHandle object) noexcept {
+    uses_.VisitUsers(NetReferenceTarget::KeyOf(object), [&](const NetReferenceUser& user) noexcept {
+        store_->MarkDirty(user.state, NetTypeSchema::FieldRange{.first = user.field, .count = 1});
+    });
+}
+
+Result<bool> NetStateCapture::QuantizeField(NetStateRef ref, const Object& object, usize field,
+                                            NetValueContext& context, bool& recorded) noexcept {
+    const NetTypeSchema& type = *store_->Type(ref);
+    const bool refers = type.Schema().FieldNode(field).hasObjects;
+    targets_.Clear();
+    context.targets = refers ? &targets_ : nullptr;
+    auto changed =
+        type.Schema().Quantize(field, type.Value(object, field), store_->State(ref), context);
+    // 거절한 값이면 상태도 가리키는 것도 그대로다. 다만 그사이 없어진 대상의 번호는 남기지 않는다.
+    // 남기면 나중에 들어온 상대가 없는 대상을 기다린다.
+    if (refers && !changed && changed.Error() != ErrorCode::OutOfMemory &&
+        type.Schema().DropObjects(field, store_->State(ref), context)) {
+        recorded = true;
+        return Result<bool>::Success(true);
+    }
+
+    recorded = !refers || !changed ||
+               uses_.Assign(NetReferenceUser{.state = ref, .field = static_cast<uint32>(field)},
+                            targets_.View());
+    return changed;
 }
 
 // 거절된 필드는 처음 상태로 둔다. 받는 쪽도 같은 값을 양자화해 같은 상태에 이른다.
@@ -125,11 +159,10 @@ Result<void> NetStateCapture::CaptureBaseline(NetStateRef ref,
     stamped.revision = 0; // 쿠킹된 값 그대로다
     const NetTypeSchema& type = *store_->Type(ref);
     for (usize field = 0; field < type.Schema().Fields().Size(); ++field) {
-        const auto done = type.Schema().Quantize(
-            field, type.Value(static_cast<const Object&>(*object.Value()), field),
-            store_->State(ref), stamped);
-        if (!done && done.Error() == ErrorCode::OutOfMemory) {
-            return Result<void>::Failure(done.Error());
+        bool recorded = false;
+        const auto done = QuantizeField(ref, *object.Value(), field, stamped, recorded);
+        if (!recorded || (!done && done.Error() == ErrorCode::OutOfMemory)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
 
@@ -159,7 +192,7 @@ void NetStateCapture::DropChanged(NetStateRef ref) noexcept {
 void NetStateCapture::Forget(ObjectHandle object, NetStateRef ref) noexcept {
     refs_[object.slot] = NetStateRef{};
     DropChanged(ref);
-    store_->Remove(ref);
+    Discard(ref);
 }
 
 void NetStateCapture::Remove(ObjectHandle object) noexcept {
@@ -240,10 +273,7 @@ Result<NetCaptureResult> NetStateCapture::Capture(uint32 revision,
 bool NetStateCapture::CaptureObject(NetStateRef ref, const Object& object,
                                     const NetValueContext& context,
                                     NetCaptureResult& result) noexcept {
-    const uint32 revision = context.revision;
-    const NetTypeSchema& type = *store_->Type(ref);
-    const NetSchema& schema = type.Schema();
-    const Span<uint8> state = store_->State(ref);
+    NetValueContext own = context;
     const NetFieldMask dirty = store_->DirtyFields(ref);
     // 처음 보는 객체는 값이 schema의 처음 상태와 같아도 바뀐 것이다. 받는 쪽 객체의 기본값은 그
     // 상태와 다를 수 있다.
@@ -257,14 +287,15 @@ bool NetStateCapture::CaptureObject(NetStateRef ref, const Object& object,
                 word * NetFieldMask::WordBits + platform::PlatformMath::CountTrailingZeros64(rest);
             rest &= rest - 1;
             ++result.fields;
-            const auto done = schema.Quantize(field, type.Value(object, field), state, context);
-            if (!done && done.Error() == ErrorCode::OutOfMemory) {
+            bool recorded = false;
+            const auto done = QuantizeField(ref, object, field, own, recorded);
+            if (!recorded || (!done && done.Error() == ErrorCode::OutOfMemory)) {
                 remaining.Set(field);
                 ++result.deferred;
             }
 
             if (created || (done && done.Value())) {
-                store_->SetFieldRevision(ref, field, revision);
+                store_->SetFieldRevision(ref, field, context.revision);
                 changed = true;
             } else if (done) {
                 ++result.unchanged;
@@ -280,7 +311,7 @@ bool NetStateCapture::CaptureObject(NetStateRef ref, const Object& object,
 
     store_->KeepDirty(ref, remaining);
     if (created) {
-        store_->SetCreation(ref, revision);
+        store_->SetCreation(ref, context.revision);
     }
 
     return changed;
@@ -313,6 +344,7 @@ NetStateRef NetStateCapture::Finish(ObjectHandle object, uint32 revision,
 
     refs_[object.slot] = NetStateRef{};
     DropChanged(ref);
+    uses_.RemoveState(ref);
     store_->KeepDirty(ref, NetFieldMask{});
     store_->SetObject(ref, ObjectHandle{});
     return ref;
@@ -422,7 +454,7 @@ void NetStateCapture::OnNetTypeReplaced(ObjectHandle object) noexcept {
     store_->SetCreation(added.Value(), NetRevisionPending);
     store_->MarkAllDirty(added.Value());
     DropChanged(old);
-    store_->Remove(old);
+    Discard(old);
     refs_[object.slot] = added.Value();
 }
 

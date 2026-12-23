@@ -1,5 +1,6 @@
 #pragma once
 
+#include <NetReplication/NetReferenceIndex.h>
 #include <NetReplication/NetStateStore.h>
 #include <Object/NetDirtySink.h>
 #include <Object/ObjectAccessContext.h>
@@ -71,6 +72,10 @@ public:
     // 모든 필드를 다음 패스에 다시 양자화하게 한다.
     ROCKS_NETREPLICATION_API void MarkAllDirty(ObjectHandle object) noexcept;
 
+    // object를 가리키는 필드를 모두 다음 패스에 다시 양자화하게 한다. object의 번호가 생기거나
+    // 없어졌을 때 부른다.
+    ROCKS_NETREPLICATION_API void MarkUsers(ObjectHandle object) noexcept;
+
     // dirty 필드를 양자화하고 값이 바뀐 필드에 revision을 적는다. revision은 부를 때마다 커야 하고
     // 0과 NetRevisionPending은 쓸 수 없다. 파괴 요청된 객체는 건너뛴다(마지막 상태가 남는다).
     // 양자화를 거절한 필드(상한을 넘은 문자열 등)는 이전 상태가 남고 값이 다시 쓰일 때까지 두며,
@@ -112,6 +117,11 @@ private:
     // 생겼거나 값이 바뀌었는지를 돌려준다.
     bool CaptureObject(NetStateRef ref, const Object& object, const NetValueContext& context,
                        NetCaptureResult& result) noexcept;
+    // 필드 하나를 양자화하고 그것이 가리키는 대상을 적는다. 적지 못하면 recorded가 거짓이고 그
+    // 필드는 다음에 다시 해야 한다.
+    Result<bool> QuantizeField(NetStateRef ref, const Object& object, usize field,
+                               NetValueContext& context, bool& recorded) noexcept;
+    void Discard(NetStateRef ref) noexcept;
     uint32 VerifyObject(NetStateRef ref, const Object& object,
                         const NetValueContext& context) noexcept;
     void DropChanged(NetStateRef ref) noexcept;
@@ -124,6 +134,9 @@ private:
     // Registry 슬롯 번호로 찾는 자리다. 세대는 store의 Object와 비교한다.
     Array<NetStateRef> refs_;
     Array<NetStateRef> changed_;
+    NetReferenceIndex uses_;
+    // 지금 양자화하는 필드의 대상이다.
+    Array<NetReferenceTarget> targets_;
     uint32 lastRevision_ = 0;
     // VerifyDirty가 다음에 볼 refs_의 자리다.
     usize verifyNext_ = 0;

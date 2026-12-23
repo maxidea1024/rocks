@@ -2,9 +2,14 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Object/NetContainers.h>
 
 namespace rocks::net::test {
 namespace net_schema_tests_file {
+
+struct StrongHolder {
+    ObjectRef<Object> item;
+};
 
 struct Pair {
     int32 first = 0;
@@ -218,6 +223,50 @@ TEST(NetSchema_RejectsBadStructsAndContainers) {
                             .container = rocks::detail::ContainerOpsOf<Array<int32>>(),
                             .children = Span<const NetValueShape>(&real, 1)};
     CHECK(FailureOf(set) == ErrorCode::Unsupported);
+
+    // 상대가 모르는 에셋은 ID를 함께 싣는다. 처음 보낼 때 신뢰 메시지에 들어가지 않을 수를 막는다.
+    const NetValueShape type{.kind = ValueKind::ClassReference};
+    NetValueShape types{.id = {1, 0},
+                        .name = "bad",
+                        .kind = ValueKind::Set,
+                        .container = rocks::detail::ContainerOpsOf<NetSet<Guid>>(),
+                        .children = Span<const NetValueShape>(&type, 1)};
+    const FieldNetMeta many{.maxCount = 14'000};
+    types.net = &many;
+    CHECK(FailureOf(types) == ErrorCode::CapacityExceeded);
+    // 에셋은 번호와 128 bit ID, 하위 객체 경로를 함께 싣는다.
+    const NetValueShape soft{.id = {1, 0}, .name = "soft", .kind = ValueKind::SoftObjectReference};
+    CHECK(Make(Span<const NetValueShape>(&soft, 1))->FieldNode(0).maxBits >
+          NetMaxIdReferenceBits + uint64{NetDefaultStringBytes} * NetBitsPerByte);
+    const FieldNetMeta fewer{.maxCount = 6'000};
+    types.net = &fewer;
+    CHECK(Make(Span<const NetValueShape>(&types, 1)));
+
+    // 강한 참조는 Registry를 거쳐 쓰는 함수가 있어야 한다.
+    const NetValueShape strong{.id = {1, 0}, .name = "bad", .kind = ValueKind::ObjectReference};
+    CHECK(FailureOf(strong) == ErrorCode::Unsupported);
+    const NetValueShape inside{.id = {2, 0},
+                               .name = "inside",
+                               .kind = ValueKind::ObjectReference,
+                               .address = [](void* value) noexcept { return value; }};
+    const NetValueShape holder{.id = {1, 0},
+                               .name = "bad",
+                               .kind = ValueKind::Struct,
+                               .children = Span<const NetValueShape>(&inside, 1)};
+    CHECK(FailureOf(holder) == ErrorCode::Unsupported);
+    const NetValueShape member{.kind = ValueKind::ObjectReference};
+    NetValueShape strongList{.id = {1, 0},
+                             .name = "bad",
+                             .kind = ValueKind::StaticArray,
+                             .container = rocks::detail::ContainerOpsOf<int32[2]>(),
+                             .elementCount = 2,
+                             .children = Span<const NetValueShape>(&member, 1)};
+    CHECK(FailureOf(strongList) == ErrorCode::Unsupported);
+    // 제자리에 쓰지만 원소가 참조가 아닌 표다.
+    strongList.container = rocks::detail::ContainerOpsOf<StrongHolder[2]>();
+    CHECK(FailureOf(strongList) == ErrorCode::Unsupported);
+    strongList.container = rocks::detail::ContainerOpsOf<ObjectRef<Object>[2]>();
+    CHECK(Make(Span<const NetValueShape>(&strongList, 1)));
 
     // 문자열 64개는 2 KiB를 넘을 수 있다.
     const NetValueShape text{.kind = ValueKind::Utf8String};

@@ -1,10 +1,13 @@
 #include "NetReplicationLog.h"
+#include "NetServerReferences.h"
 #include "NetStateWire.h"
+#include "NetSumReferences.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Assert.h>
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetServerReplication.h>
+#include <Object/ObjectRegistry.h>
 
 namespace rocks::net {
 
@@ -23,17 +26,19 @@ NetServerReplication::NetServerReplication(ObjectRegistry& registry,
                                            const ObjectAccessContext& access,
                                            NetSchemaCache& schemas,
                                            const NetSchemaTable& table) noexcept
-    : table_(&table), capture_(registry, access, schemas, store_), slots_(NetAllocator()),
-      indexOf_(NetAllocator()), connections_(NetAllocator()), written_(NetAllocator()),
-      lost_(NetAllocator()), touched_(NetAllocator()), message_(NetAllocator()),
-      sumScratch_(NetAllocator()), traffic_(NetAllocator()) {
+    : registry_(&registry), access_(access), table_(&table),
+      capture_(registry, access, schemas, store_), slots_(NetAllocator()), indexOf_(NetAllocator()),
+      connections_(NetAllocator()), written_(NetAllocator()), lost_(NetAllocator()),
+      touched_(NetAllocator()), message_(NetAllocator()), sumScratch_(NetAllocator()),
+      traffic_(NetAllocator()) {
 }
 
 NetServerReplication::~NetServerReplication() = default;
 
 Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc& desc) noexcept {
     if (maxObjects_ != 0 || desc.maxObjects < 2 || desc.maxObjects - 1 > NetObjectId::MaxIndex ||
-        desc.lastRevision == NetRevisionPending || desc.maxGroups > NetMaxGroups) {
+        desc.lastRevision == NetRevisionPending || desc.maxGroups > NetMaxGroups ||
+        desc.maxTokens > NetMaxTokens) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -49,6 +54,18 @@ Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc&
         return sized;
     }
 
+    const uint32 indexBits = NetBitsForRange(desc.maxObjects - 1);
+    auto references = UniquePtr<NetServerReferences>::TryMake(
+        NetAllocator(), *this, *registry_, access_, *table_, indexBits, desc.maxTokens);
+    if (!references) {
+        return Result<void>::Failure(references.Error());
+    }
+
+    auto sums = UniquePtr<NetSumReferences>::TryMake(NetAllocator(), registry_->Names());
+    if (!sums) {
+        return Result<void>::Failure(sums.Error());
+    }
+
     // 자리 0은 null이다.
     if (slots_.IsEmpty()) {
         if (auto pushed = slots_.TryPushBack(Slot(NetAllocator())); !pushed) {
@@ -60,13 +77,22 @@ Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc&
         return attached;
     }
 
+    references_ = Move(references.Value());
+    sumReferences_ = Move(sums.Value());
     maxObjects_ = desc.maxObjects;
     maxGroups_ = desc.maxGroups;
     checksumInterval_ = desc.checksumInterval;
-    indexBits_ = NetBitsForRange(desc.maxObjects - 1);
+    indexBits_ = indexBits;
     recordGuards_ = desc.recordGuards;
     revision_ = desc.lastRevision;
     return Result<void>::Success();
+}
+
+NetValueContext
+NetServerReplication::WithReferences(const NetValueContext& context) const noexcept {
+    NetValueContext own = context;
+    own.references = references_.Get();
+    return own;
 }
 
 NetServerReplication::Connection* NetServerReplication::ConnectionOf(uint32 number) const noexcept {
@@ -164,7 +190,7 @@ void NetServerReplication::ReleaseSlot(uint32 index) noexcept {
 // 부른 쪽이 parts의 자리를 잡아 두었다. 실패하면 아무것도 바뀌지 않는다.
 Result<void> NetServerReplication::TryAddPart(uint32 index, ObjectHandle object, uint32 serial,
                                               const NetValueContext& context) noexcept {
-    auto added = capture_.Add(object, NetStateOrigin::Spawned, context);
+    auto added = capture_.Add(object, NetStateOrigin::Spawned, WithReferences(context));
     if (!added) {
         return Result<void>::Failure(added.Error());
     }
@@ -184,6 +210,7 @@ Result<void> NetServerReplication::TryAddPart(uint32 index, ObjectHandle object,
     indexOf_[object.slot] = index;
     (void)slots_[index].parts.TryPushBack(
         NetObjectPart{.object = object, .schema = schema, .serial = serial});
+    capture_.MarkUsers(object); // 등록 전에 null로 담은 참조다
     return done;
 }
 
@@ -199,6 +226,7 @@ void NetServerReplication::DropPart(uint32 index, const NetObjectPart& part) noe
     }
 
     capture_.Remove(part.object);
+    capture_.MarkUsers(part.object); // 다음 패스에 null이 된다
 }
 
 Result<NetObjectId> NetServerReplication::Register(const NetObjectDesc& desc,
@@ -321,8 +349,8 @@ void NetServerReplication::StopReplication(NetObjectId id,
             continue;
         }
 
-        indexOf_[part.object.slot] = 0;
-        part.last = capture_.Finish(part.object, revision, context);
+        // 부분끼리의 참조는 남으므로 모두 담은 뒤에 번호를 거둔다.
+        part.last = capture_.Finish(part.object, revision, WithReferences(context));
         // 한 번도 담지 못한 부분은 어느 연결에도 간 적이 없다. 처음 상태로 보낸다.
         if (store_.Creation(part.last) == NetRevisionPending) {
             store_.SetCreation(part.last, revision);
@@ -330,6 +358,13 @@ void NetServerReplication::StopReplication(NetObjectId id,
 
         const uint32 newest = store_.Revision(part.last);
         slot->revision = newest > slot->revision ? newest : slot->revision;
+    }
+
+    for (const NetObjectPart& part : slot->parts) {
+        if (!part.object.IsNull()) {
+            indexOf_[part.object.slot] = 0;
+            capture_.MarkUsers(part.object);
+        }
     }
 
     slot->revision = slot->structure > slot->revision ? slot->structure : slot->revision;
@@ -546,6 +581,35 @@ NetObjectId NetServerReplication::Find(ObjectHandle object) const noexcept {
     }
 
     return NetObjectId{};
+}
+
+NetObjectReference NetServerReplication::FindReference(ObjectHandle object) const noexcept {
+    const NetObjectId id = Find(object);
+    if (id.IsNull()) {
+        return NetObjectReference{};
+    }
+
+    const Array<NetObjectPart>& parts = slots_[id.Index()].parts;
+    uint32 number = 0;
+    while (!(parts[number].object == object)) {
+        ++number;
+    }
+
+    const uint32 serial = parts[number].serial;
+    return NetObjectReference{
+        .object = id, .part = serial != 0 ? NetObjectReference::AddedPart + serial : number};
+}
+
+bool NetServerReplication::HasPart(const NetObjectReference& reference) const noexcept {
+    const Span<const NetObjectPart> parts = Parts(reference.object);
+    for (usize number = 0; number < parts.Size(); ++number) {
+        const uint32 serial = parts[number].serial;
+        if ((serial != 0 ? NetObjectReference::AddedPart + serial : number) == reference.part) {
+            return !parts[number].object.IsNull();
+        }
+    }
+
+    return false;
 }
 
 bool NetServerReplication::IsRegistered(NetObjectId id) const noexcept {

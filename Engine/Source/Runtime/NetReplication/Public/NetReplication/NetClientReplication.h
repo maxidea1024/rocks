@@ -3,7 +3,8 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <NetBase/NetBitReader.h>
-#include <NetReplication/NetObjectId.h>
+#include <NetReplication/NetObjectReference.h>
+#include <NetReplication/NetReferenceIndex.h>
 #include <NetReplication/NetRole.h>
 #include <NetReplication/NetSchemaTable.h>
 #include <NetReplication/NetStateStore.h>
@@ -72,6 +73,9 @@ protected:
     ~NetObjectHost() = default;
 };
 
+class NetClientReferences;
+class NetSumReferences;
+
 struct NetClientReplicationDesc {
     // 보내는 쪽의 recordGuards와 같아야 한다.
     bool recordGuards = false;
@@ -80,12 +84,17 @@ struct NetClientReplicationDesc {
     // 이보다 큰 객체 번호는 위반이다. 상대가 보낸 번호로 이쪽 메모리를 끝없이 잡지 못하게 한다.
     // 보내는 쪽의 maxObjects 이상이어야 한다.
     uint32 maxObjects = 1'048'576;
+    // 상대가 보낸 이름 가운데 Registry의 이름 표에 새로 넣는 것의 수다. 이름 표는 프로세스가 함께
+    // 쓰고 넣은 이름을 놓지 않으므로, 월드를 바꾸거나 Clear를 불러도 다시 세지 않는다.
+    uint32 maxNewNames = 16'384;
 };
 
 // 받는 쪽의 복제다(Docs/Design/GameNetworking 7.11절). State frame을 읽어 상태를 저장소에 쓰고,
 // frame이 끝나면 객체에 옮긴다. 상대가 보낸 bit는 모두 믿지 않는다.
 //
-// Registry의 소유 스레드에서만 쓴다. registry·host·table은 이것보다 오래 살아야 한다.
+// Registry의 소유 스레드에서만 쓴다. registry·host·table은 이것보다 오래 살아야 한다. 받은 이름은
+// Registry의 이름 표에 넣는다. 넘겨받는 context의 references는 보지 않는다. host의 함수와 필드 통지를
+// 받은 코드에서는 이 클래스의 바꾸는 함수를 부르지 않는다.
 //
 // 사용 예:
 //   NetClientReplication replication(registry, access, host, table, {});
@@ -114,7 +123,9 @@ public:
     // frame의 내용 하나를 읽고 객체에 쓴다. 실패해도 그 앞의 레코드는 적용한다(상대는 이 패킷을
     // 손실로 보고 다시 보낸다). 실패한 패킷은 반드시 ACK하지 않는다. ACK하면 상대가 받은 것으로
     // 알아 그 객체가 영구히 어긋난다. 오류: 틀린 내용이면 CorruptData, OutOfMemory(상대의 잘못이
-    // 아니다). 다른 월드의 frame은 건너뛰고 성공이다.
+    // 아니다), Registry에 이름 표가 없는데 이름이 오면 Unsupported, 이름 표가 찼거나 상대가 새
+    // 이름을 maxNewNames보다 많이 보냈으면 CapacityExceeded. OutOfMemory만 다시 해 볼 만하고
+    // 나머지는 연결을 닫아야 한다. 다른 월드의 frame은 건너뛰고 성공이다.
     ROCKS_NETREPLICATION_API Result<void> ReadState(NetBitReader& reader,
                                                     const NetValueContext& context) noexcept;
 
@@ -129,13 +140,14 @@ public:
     // 받은 객체를 모두 없애고 처음으로 돌아간다(월드 전환, 재접속).
     ROCKS_NETREPLICATION_API void Clear() noexcept;
 
-    // 지금 월드의 번호다. 하위 4 bit만 비교한다.
-    void SetWorldEpoch(uint8 epoch) noexcept {
-        worldEpoch_ = epoch;
-    }
+    // 지금 월드의 번호다. 하위 4 bit만 비교한다. 바뀌면 이름·에셋·클래스의 번호를 모두 잊는다.
+    ROCKS_NETREPLICATION_API void SetWorldEpoch(uint8 epoch) noexcept;
 
     // 이 번호의 루트다. 없거나 만들지 못했으면 null이다.
     ROCKS_NETREPLICATION_API ObjectHandle Find(NetObjectId id) const noexcept;
+
+    // 참조가 가리키는 루트나 부분이다. 없거나 만들지 못했으면 null이다.
+    ROCKS_NETREPLICATION_API ObjectHandle Find(const NetObjectReference& reference) const noexcept;
 
     // 이 프로세스에서 맡은 역할이다. 없는 객체면 None이다.
     ROCKS_NETREPLICATION_API NetRole RoleOf(NetObjectId id) const noexcept;
@@ -154,6 +166,11 @@ public:
     // 이 번호의 상태다. part 0이 루트이고 순서는 NetServerReplication::Parts와 같다. 없거나 빠진
     // 자리면 IsValid()가 거짓이다.
     ROCKS_NETREPLICATION_API NetStateRef StateOf(NetObjectId id, usize part = 0) const noexcept;
+
+    // 받은 참조 가운데 대상이 아직 이쪽에 없어 null로 둔 것의 수다.
+    usize UnresolvedReferences() const noexcept {
+        return uses_.MissingCount();
+    }
 
     uint32 ObjectCount() const noexcept {
         return liveCount_;
@@ -194,6 +211,7 @@ private:
         Array<Part> parts; // 비었으면 없는 객체다
         // 이 순번까지는 빠짐없이 받았다. 합을 견줄 수 있는지를 정한다.
         uint32 complete = 0;
+        uint8 completeEpoch = 0; // complete가 어느 회차의 것인지
         uint16 baseParts = 0;
         uint8 generation = 0;
         bool owned = false;
@@ -219,9 +237,13 @@ private:
         Slot slots[PageSlots];
     };
 
+    static uint32 PartNumber(const Slot& slot, usize part) noexcept;
+    NetValueContext WithReferences(const NetValueContext& context) const noexcept;
     const Slot* FindSlot(uint32 index) const noexcept;
     Slot* FindSlot(uint32 index) noexcept;
     Result<Slot*> TrySlot(uint32 index) noexcept;
+    // 처음 읽을 때 참조 변환을 만든다.
+    Result<void> TryPrepare() noexcept;
     // 다른 월드의 것이면 거짓이다. 순번이 oldest보다 앞서면 틀린 것이다.
     Result<bool> OpenState(NetBitReader& reader, uint32 oldest,
                            const NetValueContext& context) noexcept;
@@ -243,10 +265,18 @@ private:
     Result<void> ReadDestroy(NetBitReader& reader, uint32 index,
                              const NetValueContext& context) noexcept;
     void Remove(uint32 index, Slot& slot, NetDestroyReason reason) noexcept;
-    void RemovePart(uint32 index, const Slot& slot, const Part& part) noexcept;
-    void ResetSlot(Slot& slot) noexcept;
+    void Drop(uint32 index, Slot& slot) noexcept;
+    void RemovePart(uint32 index, const Slot& slot, const Part& part, uint32 number) noexcept;
+    void DropState(NetStateRef ref) noexcept;
+    void ResetSlot(uint32 index, Slot& slot) noexcept;
+    void Enqueue(uint32 index, Slot& slot) noexcept;
+    // 이 대상을 가리키는 필드를 객체에 다시 쓰게 한다.
+    void RewriteUsers(const NetObjectReference& target) noexcept;
     void SpawnObject(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
     void SpawnParts(uint32 index, Slot& slot) noexcept;
+    // 필드 하나를 객체에 쓰고 그것이 가리키는 대상을 적는다.
+    Result<void> WriteField(uint32 index, NetStateRef ref, usize field, Object& object,
+                            NetValueContext& context) noexcept;
     bool IsMade(NetStateRef ref, ObjectHandle object) const noexcept;
     void ApplyObject(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
     void FinishObject(uint32 index, Slot& slot) noexcept;
@@ -257,8 +287,14 @@ private:
     NetObjectHost* host_;
     const NetSchemaTable* table_;
     NetStateStore store_;
+    NetReferenceIndex uses_;
+    // 지금 쓰는 필드의 대상이다.
+    Array<NetReferenceTarget> targets_;
+    UniquePtr<NetClientReferences> references_;
+    UniquePtr<NetSumReferences> sumReferences_;
     Array<UniquePtr<Page>> pages_;
-    // 객체에 옮길 것이 있는 자리다. 실린 순서다.
+    // 객체에 옮길 것이 있는 자리다. 실린 순서이고 겹치지 않는다(Slot::queued). 용량은 언제나 살아
+    // 있는 객체 수 이상이라, 필드를 다시 쓰게 하는 일은 실패하지 않는다.
     Array<uint32> queue_;
     // 합이 달랐던 객체다.
     Array<NetObjectId> mismatches_;
@@ -269,6 +305,7 @@ private:
     uint32 readRevision_ = 0;
     uint32 lastServerTick_ = 0;
     uint32 maxObjects_;
+    uint32 maxNewNames_;
     uint32 indexBits_ = 0; // 첫 frame에서 정해진다
     uint8 worldEpoch_ = 0;
     bool recordGuards_ = false;

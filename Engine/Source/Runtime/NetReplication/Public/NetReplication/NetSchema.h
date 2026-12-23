@@ -91,8 +91,28 @@ struct NetSchemaSource {
     Span<const NetValueShape> fields{};
 };
 
+// 양자화하거나 객체에 쓴 값이 가리킨 대상 하나다(NetReferenceIndex).
+struct NetReferenceTarget {
+    // 권한 쪽은 양자화한 핸들, 받는 쪽은 상태에 든 번호다.
+    static uint64 KeyOf(ObjectHandle object) noexcept {
+        return object.slot | uint64{object.generation} << 32;
+    }
+
+    static uint64 KeyOf(const NetObjectReference& reference) noexcept {
+        return reference.object.value | uint64{reference.part} << 32;
+    }
+
+    uint64 key = 0;
+    // 아직 번호가 없거나(권한 쪽) 객체가 없어(받는 쪽) null이 되었다.
+    bool missing = false;
+
+    friend constexpr bool operator==(const NetReferenceTarget&,
+                                     const NetReferenceTarget&) noexcept = default;
+};
+
 struct NetValueContext {
-    // 참조·이름·에셋·클래스 값이 있는 schema면 필요하다(없으면 Fatal).
+    // 참조·이름·에셋·클래스 값이 있는 schema면 필요하다(없으면 Fatal). NetServerReplication과
+    // NetClientReplication은 받은 값과 무관하게 자기 것을 쓴다.
     NetReferenceCodec* references = nullptr;
     // 호스트 통계다. 없으면 세지 않는다.
     NetStatBlock* stats = nullptr;
@@ -102,6 +122,12 @@ struct NetValueContext {
     // Quantize가 원소 단위 컨테이너의 바뀐 원소에 적는 순번이다(WriteSince). 0이면 이력을 만들지
     // 않는다: 쿠킹된 값이거나 받는 쪽이다. 이력이 있는 상태에 0으로 양자화하면 안 된다.
     uint32 revision = 0;
+    // 있으면 Quantize와 Dequantize가 null이 아닌 객체 참조마다 하나씩 더한다. 더할 메모리가 없으면
+    // OutOfMemory다.
+    Array<NetReferenceTarget>* targets = nullptr;
+    // 강한 참조가 있는 필드를 Dequantize할 때 그 값을 가진 객체다(없으면 Fatal). 호출자가 객체의
+    // Borrow를 쥔다.
+    const RuntimeReferenceOwner* owner = nullptr;
 };
 
 // 한 타입의 복제 schema다(Docs/Design/GameNetworking 6.2·6.16절). 필드 표와, 게임 값 ↔ 양자화 상태
@@ -199,13 +225,21 @@ public:
 
     // 게임 값을 양자화해 상태에 넣는다. value는 원본 필드의 주소다. 결과는 상태가 바뀌었는지다.
     // 실패하면 상태는 그대로다. 오류: 상한을 넘은 문자열·컨테이너와 이력 한도를 넘은 Text는
-    // CapacityExceeded, 보낼 수 없는 Text는 Unsupported, OutOfMemory.
+    // CapacityExceeded, 보낼 수 없는 Text는 Unsupported, 보낼 수 없는 이름은 CheckName의 오류,
+    // OutOfMemory.
     ROCKS_NETREPLICATION_API Result<bool> Quantize(usize field, const void* value,
                                                    Span<uint8> state,
                                                    const NetValueContext& context) const noexcept;
 
+    // 거절된 값 대신 남은 상태에서, 이제 없는 대상(NetReferenceCodec::HasObject)을 가리키는 객체
+    // 참조를 null로 바꾼다. 결과는 바꾼 것이 있는지다.
+    ROCKS_NETREPLICATION_API bool DropObjects(usize field, Span<uint8> state,
+                                              const NetValueContext& context) const noexcept;
+
     // 상태를 게임 값에 쓴다. value는 원본 필드의 주소다. 컨테이너와 문자열은 실패하면 이전 내용이
-    // 남지만, struct는 앞 멤버까지 바뀌어 있을 수 있다.
+    // 남지만, struct와 강한 참조를 담은 컨테이너(ObjectRefArray는 뺀다)는 앞부분까지 바뀌어 있을 수
+    // 있다. 다시 부르면 맞춰진다. 오류: OutOfMemory, 객체가 받지 않는 값의 오류, 강한 참조가 있으면
+    // Registry의 쓰기 오류(Busy면 나중에 다시 할 수 있다).
     ROCKS_NETREPLICATION_API Result<void> Dequantize(usize field, Span<const uint8> state,
                                                      void* value,
                                                      const NetValueContext& context) const noexcept;

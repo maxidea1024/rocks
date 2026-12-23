@@ -163,6 +163,58 @@ TEST(NetStateWire_GuardsFindTheEndOfARecord) {
     }
 }
 
+// 참조 자리 하나를 쓰고 읽는다. 문법이 틀리면 null과 false다.
+bool ReadsReference(const NetObjectReference& reference, uint32 maxObjects) noexcept {
+    uint8 bytes[16]{};
+    NetBitWriter writer{Span<uint8>(bytes)};
+    WriteObjectReference(writer, reference, Header.indexBits);
+    writer.WriteBits(0x15, 5);
+    NetBitReader reader(writer.View());
+    const NetObjectReference read = ReadObjectReference(reader, Header.indexBits, maxObjects);
+    if (reader.HasFailed()) {
+        CHECK(read.IsNull());
+        return false;
+    }
+
+    CHECK((read == reference && reader.ReadBits(5) == 0x15));
+    return true;
+}
+
+TEST(NetStateWire_ReferencesNameOneObject) {
+    constexpr uint32 MaxObjects = 1'000;
+    CHECK(ReadsReference({}, MaxObjects));
+    for (const uint32 index : {1u, 77u, MaxObjects - 1}) {
+        CHECK(ReadsReference({.object = NetObjectId(index, 0)}, MaxObjects));
+        CHECK(ReadsReference({.object = NetObjectId(index, 3), .part = 1}, MaxObjects));
+        CHECK(ReadsReference({.object = NetObjectId(index, 1), .part = NetMaxObjectParts - 1},
+                             MaxObjects));
+        CHECK(ReadsReference(
+            {.object = NetObjectId(index, 2), .part = NetObjectReference::AddedPart + 0xffff},
+            MaxObjects));
+    }
+
+    // 이 월드에 있을 수 없는 번호다.
+    CHECK(!ReadsReference({.object = NetObjectId(MaxObjects, 0)}, MaxObjects));
+    CHECK(!ReadsReference({.object = NetObjectId((1u << Header.indexBits) - 1, 0)}, MaxObjects));
+    CHECK(!ReadsReference({.object = NetObjectId(5, 0), .part = NetObjectReference::AddedPart},
+                          MaxObjects));
+
+    // 0번 객체와 0번 부분은 쓰는 쪽이 만들지 않는다. null은 앞의 bit로 온다.
+    for (const uint32 index : {0u, 5u}) {
+        uint8 bytes[16]{};
+        NetBitWriter writer{Span<uint8>(bytes)};
+        writer.WriteBool(true);
+        writer.WriteBits(index, Header.indexBits);
+        writer.WriteBits(1, NetObjectId::GenerationBits);
+        writer.WriteBool(index != 0);
+        writer.WriteBool(false);
+        writer.WriteBounded(0, NetMaxObjectParts - 1);
+        NetBitReader reader(writer.View());
+        CHECK(ReadObjectReference(reader, Header.indexBits, MaxObjects).IsNull());
+        CHECK(reader.HasFailed());
+    }
+}
+
 TEST(NetStateWire_ForgedRecordsAreRejected) {
     ReplicationTypes types;
     const uint32 writer = types.table.Find(TypeIdOf<ReplicatedWriter>());

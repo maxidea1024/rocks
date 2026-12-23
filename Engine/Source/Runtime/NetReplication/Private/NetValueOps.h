@@ -32,7 +32,8 @@ class NetValueOps {
 public:
     NetValueOps(Span<const NetValueNode> nodes, Allocator& allocator,
                 const NetValueContext& context) noexcept
-        : nodes_(nodes), allocator_(allocator), context_(context) {
+        : nodes_(nodes), allocator_(allocator), context_(context),
+          owner_(context.owner != nullptr ? *context.owner : RuntimeReferenceOwner{}) {
     }
 
     // 0으로 지운 칸을 형식의 기본값으로 채운다: 0, 항등 회전, +X 방향, 첫 열거자, 빈
@@ -60,6 +61,8 @@ public:
     Result<bool> ReadKeyed(const NetValueNode& node, NetBitReader& reader, uint8* cell,
                            NetAudience audience) noexcept;
 
+    // 이제 없는 대상을 가리키는 객체 참조를 null로 바꾼다. 결과는 바꾼 것이 있는지다.
+    bool DropObjects(const NetValueNode& node, uint8* cell) noexcept;
     bool IsSame(const NetValueNode& node, const uint8* left, const uint8* right) const noexcept;
     void Release(const NetValueNode& node, uint8* cell) noexcept;
 
@@ -77,13 +80,17 @@ private:
     }
 
     NetReferenceCodec& References() const noexcept;
+    RuntimeReferenceOwner& Owner() noexcept;
     Result<NetStateBlock*> AllocateBlock(uint32 count, usize size) noexcept;
     void FreeBlock(NetStateBlock* block) noexcept;
+    Result<void> NoteTarget(uint64 key, bool missing) noexcept;
     Result<void> StoreBytes(Span<const uint8> bytes, uint8* cell) noexcept;
 
     Result<void> QuantizeText(const NetValueNode& node, const void* value, uint8* cell) noexcept;
     Result<void> QuantizeEntries(const NetValueNode& node, const void* value, uint8* cell) noexcept;
     Result<void> SortEntries(const NetValueNode& node, uint8* cell) noexcept;
+    Result<void> DequantizeObject(const NetValueNode& node, const uint8* cell,
+                                  void* value) noexcept;
     Result<void> DequantizeEntries(const NetValueNode& node, const uint8* entries, usize count,
                                    void* value) noexcept;
 
@@ -109,6 +116,8 @@ private:
     Span<const NetValueNode> nodes_;
     Allocator& allocator_;
     const NetValueContext& context_;
+    // StructRefArray의 원소를 쓰는 동안 element가 그 원소다.
+    RuntimeReferenceOwner owner_;
     bool clamped_ = false;
 };
 
@@ -127,12 +136,6 @@ struct NetKeyedCell {
 // 원소가 entries개일 때 남겨 두는 지운 키(묘비)의 상한이다. 넘으면 오래된 것을 버린다.
 constexpr uint32 NetTombstoneLimit(uint32 entries) noexcept {
     return entries > 16 ? entries : 16;
-}
-
-// 이쪽에 대상이 없으면 읽을 때 null이 되는 값이다. 키라면 순서와 유일함이 달라질 수 있다.
-constexpr bool IsReferenceForm(NetValueForm form) noexcept {
-    return form == NetValueForm::Asset || form == NetValueForm::Class ||
-           form == NetValueForm::SoftObject || form == NetValueForm::Name;
 }
 
 // soft 참조 경로의 byte 상한이다.

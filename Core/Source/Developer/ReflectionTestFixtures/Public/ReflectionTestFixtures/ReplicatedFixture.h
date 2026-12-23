@@ -13,6 +13,7 @@
 #include <Core/Text/String.h>
 #include <Localization/Text.h>
 #include <Meta/Annotations.h>
+#include <Object/ClassRef.h>
 #include <Object/NetContainers.h>
 #include <Object/Object.h>
 #include <Object/ObjectRefArray.h>
@@ -24,7 +25,9 @@
 // 복제 지정자의 시험 대상이다(Docs/Design/GameNetworking 6.2·6.16절): 지정자마다 필드 하나, 값
 // 지정자가 있는 struct, 필드를 더하는 파생, 복제할 수 없는 필드가 있는 클래스를 둔다.
 // 등록(ReplicatedFieldTests)과 복제 schema(NetTypeSchemaTests)가 쓴다. ReplicatedWriter와
-// ReplicatedLinks는 쓰기 경로마다 변경 표시가 서는지 본다(NetDirtyTests·NetStateTests).
+// ReplicatedLinks는 쓰기 경로마다 변경 표시가 서는지(NetDirtyTests·NetStateTests), 강한 참조와
+// Registry 컨테이너가 받는 쪽에 쓰이는지(NetStrongReferenceTests) 본다.
+// ReplicatedReferences는 상대가 아는 번호로 바꿔 싣는 값을 둔다(NetReferenceTests).
 // ReplicatedInventory는 원소 단위로 복제하는 컨테이너를 둔다(NetContainersTests).
 namespace rocks::reflection_fixture {
 
@@ -125,7 +128,7 @@ public:
     }
 };
 
-// 강한 참조는 아직 복제할 수 없다. 등록은 되고 schema 만들기가 필드 이름과 함께 실패한다.
+// 다른 복제 타입의 강한 참조를 둔다.
 ROCKS_CLASS()
 class ReplicatedOwner : public Object {
     ROCKS_GENERATED_BODY()
@@ -225,7 +228,9 @@ public:
     ROCKS_PROPERTY(Replicated) ObjectRef<ReplicatedWriter> target;
     ROCKS_PROPERTY(Replicated, Notify) ObjectRefArray<ReplicatedWriter> members;
     ROCKS_PROPERTY(Replicated) ObjectRefMap<int32, ReplicatedWriter> named;
-    ROCKS_PROPERTY(Replicated) StructRefArray<ReplicatedSlot> slots;
+    ROCKS_PROPERTY(Replicated, Notify) StructRefArray<ReplicatedSlot> slots;
+    ROCKS_PROPERTY(Replicated) ObjectRef<ReplicatedWriter> pair[2];
+    ROCKS_PROPERTY(Replicated) ReplicatedSlot spare;
     ROCKS_PROPERTY() ObjectRef<ReplicatedWriter> hidden;
 };
 
@@ -246,6 +251,28 @@ public:
     ROCKS_PROPERTY(Replicated) NetArray<uint8> bytes;
     ROCKS_PROPERTY(Replicated) int32 coins = 0;
     ROCKS_PROPERTY(Replicated, NetMaxCount = 8) NetMap<int32, ReplicatedHit> wounds;
+};
+
+// 이 프로세스에서만 뜻이 있는 값들이다: 약한 참조, 이름, 에셋, 클래스(NetReferenceTests).
+ROCKS_CLASS()
+class ReplicatedReferences : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedReferences(Allocator& allocator) noexcept
+        : members(allocator), named(allocator), tags(allocator), history(allocator),
+          icon(allocator) {
+    }
+
+    ROCKS_PROPERTY(Replicated, Transient) WeakObjectRef<Object> target;
+    ROCKS_PROPERTY(Replicated, Transient, NetMaxCount = 8) Array<WeakObjectRef<Object>> members;
+    ROCKS_PROPERTY(Replicated, Transient) NetMap<int32, WeakObjectRef<Object>> named;
+    ROCKS_PROPERTY(Replicated) Name title;
+    ROCKS_PROPERTY(Replicated) OrderedSet<Name> tags;
+    ROCKS_PROPERTY(Replicated) NetList<Name> history;
+    ROCKS_PROPERTY(Replicated) SoftObjectRef<> icon;
+    ROCKS_PROPERTY(Replicated) ClassRef<ReplicatedModel> kind;
+    ROCKS_PROPERTY(Replicated) int32 count = 0;
 };
 
 } // namespace rocks::reflection_fixture

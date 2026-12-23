@@ -936,6 +936,44 @@ TEST(NetReplication_ChecksumsSkipWhatIsNotSent) {
     }
 }
 
+// 같은 순번 안에서 처음부터 다시 보낸 레코드를 잃으면, 앞서 받은 그 순번으로는 다 받은 것이 아니다.
+TEST(NetReplication_ChecksumsKnowWhereSendingRestarted) {
+    ReplicationTypes types;
+    ServerSide server(types, {.checksumInterval = 1});
+    ClientSide client(types, {.checksum = true});
+    const uint32 connection = Connect(server);
+    auto root = server.Make<ReplicatedModel>();
+    ReplicatedModel& model = server.Get(root);
+    model.velocity = Vec3d(0.0137, -0.51, 3.0); // 조종하는 쪽만 정밀한 값을 받는다
+    const NetObjectId id = Register(server, {.root = root.Handle()});
+    server.Pass();
+    CHECK(Deliver(server, client, connection) == 1);
+    REQUIRE(server.replication.SetController(id, connection));
+    TestPacket lost;
+    WritePacket(server, connection, lost);
+    REQUIRE(lost.itemCount == 1);
+    model.health = 3;
+    server.Mark(root.Handle(), "health");
+    server.Pass();
+    TestPacket next;
+    WritePacket(server, connection, next);
+    REQUIRE(next.itemCount == 1);
+    CHECK(ReadPacket(client, next.Body()) == ErrorCode::None);
+    CHECK(!Converged(server, client, connection, id));
+    CHECK(client.stats.Total(StatReplChecksumMismatch) == 0);
+    Resolve(server, connection, lost, false);
+    Resolve(server, connection, next, true);
+    (void)Deliver(server, client, connection);
+    CHECK(Converged(server, client, connection, id));
+
+    // 다 받은 뒤에는 다시 견준다.
+    model.health = 4;
+    server.Mark(root.Handle(), "health");
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    CHECK(client.stats.Total(StatReplChecksumMismatch) == 0);
+}
+
 TEST(NetReplication_FailedChangesLeaveNothing) {
     ReplicationTypes types;
     SystemAllocator system;

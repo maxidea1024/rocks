@@ -801,10 +801,31 @@ TEST(NetValue_ReferencesGoThroughTheCodec) {
     SystemAllocator system;
     FieldRig objects({.id = {1, 0}, .name = "target", .kind = ValueKind::WeakObjectReference});
     objects.slackBits = 128;
+    CHECK((objects.schema->FieldNode(0).hasObjects && !objects.schema->FieldNode(0).hasBlocks));
     const WeakObjectRef<Object> target(ObjectHandle{3, 4, 5});
     WeakObjectRef<Object> received;
     CHECK(objects.Send(&target, &received) && received.Handle() == target.Handle());
-    CHECK(objects.references.storedObjects == 1);
+
+    // 가리킨 대상을 null까지 구별해 알린다.
+    Array<NetReferenceTarget> targets(system);
+    objects.context.targets = &targets;
+    const uint64 sent = NetReferenceTarget::KeyOf(target.Handle());
+    CHECK(objects.schema->Quantize(0, &target, objects.Server(), objects.context));
+    CHECK((targets.Size() == 1 && targets[0] == NetReferenceTarget{sent, false}));
+    targets.Clear();
+    CHECK(objects.schema->Dequantize(0, objects.Client(), &received, objects.context));
+    CHECK((targets.Size() == 1 && !targets[0].missing));
+    objects.references.missingObjects = true;
+    targets.Clear();
+    CHECK(objects.schema->Dequantize(0, objects.Client(), &received, objects.context));
+    CHECK((targets.Size() == 1 && targets[0].missing && received.Handle().IsNull()));
+    targets.Clear();
+    CHECK(objects.schema->Quantize(0, &target, objects.Server(), objects.context).Value());
+    CHECK((targets.Size() == 1 && targets[0] == NetReferenceTarget{sent, true}));
+    targets.Clear();
+    received = WeakObjectRef<Object>();
+    CHECK(!objects.schema->Quantize(0, &received, objects.Server(), objects.context).Value());
+    CHECK(targets.IsEmpty());
 
     FieldRig assets({.id = {1, 0}, .name = "mesh", .kind = ValueKind::AssetId});
     assets.slackBits = 128;
@@ -818,10 +839,29 @@ TEST(NetValue_ReferencesGoThroughTheCodec) {
     SoftObjectRef<> receivedIcon(system);
     CHECK(icon.TryAssign(mesh, "Icons/Rock"));
     CHECK(softs.Send(&icon, &receivedIcon) && receivedIcon == icon);
-    // 받는 쪽에 없는 에셋이면 경로도 남기지 않는다.
-    softs.references.missingAssets = true;
-    CHECK(softs.Send(&icon, &receivedIcon) && receivedIcon.IsNull());
-    CHECK(!softs.schema->Quantize(0, &receivedIcon, softs.Client(), softs.context).Value());
+    // null은 앞의 bit로만 온다.
+    uint8 wire[32] = {};
+    NetBitWriter writer(wire);
+    writer.WriteBool(true);
+    softs.references.WriteAsset(writer, AssetId{});
+    writer.WriteBounded(0, NetDefaultStringBytes);
+    NetBitReader reader(writer.View());
+    auto refused =
+        softs.schema->Read(0, reader, softs.Client(), NetAudience::Observer, softs.context);
+    CHECK((!refused && refused.Error() == ErrorCode::CorruptData));
+    // 변환의 오류는 그대로 나오고 상태는 남는다.
+    for (FieldRig* rig : {&assets, &softs}) {
+        rig->references.readError = ErrorCode::OutOfMemory;
+        NetBitWriter again(rig->wire);
+        rig->schema->Write(0, rig->Server(), again, NetAudience::Observer, rig->context);
+        NetBitReader retried(again.View());
+        auto failed =
+            rig->schema->Read(0, retried, rig->Client(), NetAudience::Observer, rig->context);
+        CHECK((!failed && failed.Error() == ErrorCode::OutOfMemory && retried.HasFailed()));
+        CHECK(rig->schema->IsSame(0, rig->Server(), rig->Client()));
+        rig->references.readError = ErrorCode::None;
+    }
+
     // 에셋이 없는 참조의 경로는 상태에 남지 않는다.
     CHECK(icon.TryAssign(AssetId{}, ""));
     CHECK(softs.Send(&icon, &receivedIcon) && receivedIcon.IsNull() && softs.bits == 1);
@@ -841,6 +881,17 @@ TEST(NetValue_NameIgnoresPaddingBytes) {
         CHECK(rig.Send(value, &received) && received == *value);
         const Name clean = names.TryIntern("Rock_3").Value();
         CHECK(!rig.schema->Quantize(0, &clean, rig.Server(), rig.context).Value());
+
+        // 보낼 수 없는 이름이면 전의 값이 남는다. 표시만 다른 None은 모두 같다.
+        const Name other = names.TryIntern("Moss").Value();
+        rig.references.nameError = ErrorCode::InvalidArgument;
+        auto refused = rig.schema->Quantize(0, &other, rig.Server(), rig.context);
+        CHECK((!refused && refused.Error() == ErrorCode::InvalidArgument));
+        CHECK(rig.schema->RejectedCount(0) == 1);
+        CHECK(!rig.schema->Quantize(0, &clean, rig.Client(), rig.context));
+        const Name none = names.TryIntern("nONE").Value();
+        CHECK(none.kind == NameKind::NoneDisplay);
+        CHECK((rig.Send(&none, &received) && received.kind == NameKind::None));
     }
 
     CHECK(names.Shutdown());

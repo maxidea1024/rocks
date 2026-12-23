@@ -21,6 +21,8 @@ struct ReplicationTypes {
     ReplicationTypes() noexcept;
 
     SystemAllocator allocator;
+    // 양쪽이 함께 쓴다. 그래서 두 상태의 이름을 byte로 견줄 수 있다.
+    NamePool names;
     TypeRegistry types;
     ModuleRegistration bindings;
     TypeRegistrationToken childToken{}; // ReplicatedWriterChild
@@ -120,8 +122,9 @@ struct ServerSide {
 };
 
 struct ClientSide {
+    // names가 null이면 types의 이름 표를 쓴다.
     explicit ClientSide(ReplicationTypes& types, const NetClientReplicationDesc& desc = {},
-                        Allocator* objects = nullptr) noexcept;
+                        Allocator* objects = nullptr, NamePool* names = nullptr) noexcept;
 
     // 이 번호의 부분이다. 없으면 null이다.
     template <class T>

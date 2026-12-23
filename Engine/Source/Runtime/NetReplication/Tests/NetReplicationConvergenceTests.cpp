@@ -4,7 +4,7 @@
 
 // 수렴 불변식이다(Docs/Design/GameNetworking 11.4절): 임의의 변경과 임의의 망 조건 뒤에 변경을
 // 멈추고 충분히 주고받으면, 받는 쪽의 상태가 권한 쪽의 그 연결 몫과 같다. 값뿐 아니라 소유, 조종,
-// 그룹, 필드 문, subobject의 구성, 멈춤, 복제 끝내기도 함께 바꾼다.
+// 그룹, 필드 문, subobject의 구성, 멈춤, 복제 끝내기, 서로 가리키는 참조와 이름도 함께 바꾼다.
 namespace rocks::net::test {
 namespace net_replication_convergence_tests_file {
 
@@ -15,16 +15,27 @@ constexpr usize MaxFlying = 48;
 constexpr uint32 ConnectionCount = 2;
 constexpr usize GroupCount = 3;
 constexpr usize MaxExtras = 3;
+constexpr usize NameCount = 40;
+constexpr int32 NamedKeys = 12;
 
 struct Entry {
     RootRef<ReplicatedModel> model;
     RootRef<ReplicatedInventory> inventory;
+    RootRef<ReplicatedReferences> references;
+    RootRef<ReplicatedLinks> links;
     RootRef<ReplicatedWriter> part;
     // 실행 중에 더한 것이다.
     RootRef<ReplicatedWriter> extras[MaxExtras];
     NetObjectId id{};
     TestScope scope{};
     bool partRemoved = false;
+
+    ObjectHandle Root() const noexcept {
+        return !model.Handle().IsNull()       ? model.Handle()
+               : !inventory.Handle().IsNull() ? inventory.Handle()
+               : !links.Handle().IsNull()     ? links.Handle()
+                                              : references.Handle();
+    }
 };
 
 struct FlyingMessage {
@@ -65,12 +76,22 @@ public:
         : types_(types), random_(seed), guards_(seed % 2 == 0), checksum_(seed % 3 == 0),
           server_(types, {.maxObjects = 40,
                           .recordGuards = guards_,
-                          .checksumInterval = checksum_ ? 2u : 0u}) {
+                          .checksumInterval = checksum_ ? 2u : 0u,
+                          .maxTokens = seed % 5 == 0 ? 10u : 65'535u}) {
         constexpr StringView Names[GroupCount] = {"Red", "Blue", "Watchers"};
         for (usize index = 0; index < GroupCount; ++index) {
             auto added = server_.replication.AddGroup(Names[index]);
             REQUIRE(added);
             groups_[index] = added.Value();
+        }
+
+        for (usize index = 0; index < NameCount; ++index) {
+            char text[] = "Some name 00";
+            text[sizeof(text) - 3] = static_cast<char>('A' + index / 10);
+            text[sizeof(text) - 2] = static_cast<char>('A' + index % 10);
+            auto name = types.names.TryIntern(text);
+            REQUIRE(name);
+            names_[index] = name.Value();
         }
 
         for (UniquePtr<Link>& link : links_) {
@@ -116,6 +137,7 @@ public:
                       HasConverged(server_, link->client, link->connection,
                                    Span<const NetObjectId>(ids, count),
                                    Span<const TestScope>(scopes, count)) &&
+                      HaveReferencesConverged(*link) &&
                       link->client.stats.Total(StatReplCreateReplaced) == 0 &&
                       link->client.stats.Total(StatReplChecksumMismatch) == 0;
             seen_.large += server_.stats.Total(StatReplLargeRecords);
@@ -127,7 +149,93 @@ public:
         return settled;
     }
 
+    // 가리키는 객체가 이쪽에 있으면 그것이고, 없으면 null이다.
+    bool HaveReferencesConverged(Link& link) noexcept {
+        ClientSide& client = link.client;
+        const auto same = [&](const WeakObjectRef<Object>& mine,
+                              const WeakObjectRef<Object>& theirs) noexcept {
+            const ObjectHandle expected =
+                client.replication.Find(server_.replication.FindReference(mine.Handle()));
+            ++(expected.IsNull() ? seen_.missing : seen_.resolved);
+            return theirs.Handle() == expected;
+        };
+        bool converged = true;
+        for (const Entry& entry : entries_) {
+            converged = converged && HaveLinksConverged(link, entry);
+        }
+
+        for (const Entry& entry : entries_) {
+            const ReplicatedReferences* copy = client.Get<ReplicatedReferences>(entry.id);
+            // 멈춘 객체는 옛 값으로 남아 있다.
+            if (entry.references.Handle().IsNull() || copy == nullptr ||
+                server_.replication.RecordState(link.connection, entry.id) !=
+                    NetRecordState::Present) {
+                continue;
+            }
+
+            const ReplicatedReferences& root = server_.Get(entry.references);
+            converged = converged && same(root.target, copy->target) &&
+                        root.members.Size() == copy->members.Size() &&
+                        root.named.Count() == copy->named.Count();
+            for (usize index = 0; converged && index < root.members.Size(); ++index) {
+                converged = same(root.members[index], copy->members[index]);
+            }
+
+            for (int32 key = 0; converged && key < NamedKeys; ++key) {
+                const auto* mine = root.named.Find(key);
+                const auto* theirs = copy->named.Find(key);
+                converged = (mine == nullptr) == (theirs == nullptr) &&
+                            (mine == nullptr || same(*mine, *theirs));
+            }
+        }
+
+        return converged;
+    }
+
+    // 강한 참조도 같다.
+    bool HaveLinksConverged(Link& link, const Entry& entry) noexcept {
+        const ReplicatedLinks* copy = link.client.Get<ReplicatedLinks>(entry.id);
+        if (entry.links.Handle().IsNull() || copy == nullptr ||
+            server_.replication.RecordState(link.connection, entry.id) != NetRecordState::Present) {
+            return true;
+        }
+
+        const auto same = [&](ObjectHandle mine, ObjectHandle theirs) noexcept {
+            const ObjectHandle expected =
+                link.client.replication.Find(server_.replication.FindReference(mine));
+            ++(expected.IsNull() ? seen_.strongMissing : seen_.strongResolved);
+            return theirs == expected;
+        };
+        const ReplicatedLinks& root = server_.Get(entry.links);
+        const bool open = entry.scope.closed != StringView("members");
+        bool converged = same(root.target.Handle(), copy->target.Handle()) &&
+                         same(root.pair[1].Handle(), copy->pair[1].Handle()) &&
+                         same(root.spare.item.Handle(), copy->spare.item.Handle()) &&
+                         (!open || root.members.Size() == copy->members.Size()) &&
+                         root.named.Count() == copy->named.Count() &&
+                         root.slots.Size() == copy->slots.Size();
+        for (usize index = 0; open && converged && index < root.members.Size(); ++index) {
+            converged = same(root.members[index], copy->members[index]);
+        }
+
+        for (const auto& item : root.named.View()) {
+            const ObjectHandle* theirs = copy->named.Find(item.key);
+            converged = converged && theirs != nullptr && same(item.value, *theirs);
+        }
+
+        for (usize index = 0; converged && index < root.slots.Size(); ++index) {
+            converged = same(root.slots[index].item.Handle(), copy->slots[index].item.Handle()) &&
+                        root.slots[index].count == copy->slots[index].count;
+        }
+
+        return converged;
+    }
+
     struct Seen {
+        uint32 strongResolved = 0;
+        uint32 strongMissing = 0;
+        uint32 resolved = 0;
+        uint32 missing = 0;
         double large = 0.0;
         uint32 detached = 0;
         uint32 roles = 0;
@@ -164,9 +272,16 @@ private:
                                 .group = desc.group};
         entry.partRemoved = false;
         ObjectHandle subobjects[1];
-        if (random_.NextUInt32Below(2) == 0) {
+        const uint32 kind = random_.NextUInt32Below(4);
+        if (kind == 0) {
+            entry.references = server_.Make<ReplicatedReferences>();
+            desc.root = entry.references.Handle();
+        } else if (kind == 1) {
             entry.model = server_.Make<ReplicatedModel>();
             desc.root = entry.model.Handle();
+        } else if (kind == 2) {
+            entry.links = server_.Make<ReplicatedLinks>();
+            desc.root = entry.links.Handle();
         } else {
             entry.inventory = server_.Make<ReplicatedInventory>();
             entry.part = server_.Make<ReplicatedWriter>();
@@ -194,6 +309,8 @@ private:
         entry.id = NetObjectId{};
         entry.model.Reset();
         entry.inventory.Reset();
+        entry.references.Reset();
+        entry.links.Reset();
         entry.part.Reset();
         for (RootRef<ReplicatedWriter>& extra : entry.extras) {
             extra.Reset();
@@ -248,19 +365,24 @@ private:
 
         if (!entry.model.Handle().IsNull()) {
             ChangeModel(entry, pick, value);
+        } else if (!entry.references.Handle().IsNull()) {
+            ChangeReferences(entry, pick, value);
+        } else if (!entry.links.Handle().IsNull()) {
+            ChangeLinks(entry, pick, value);
         } else {
             ChangeInventory(entry, pick, value);
         }
     }
 
     void ToggleField(Entry& entry) noexcept {
-        const bool model = !entry.model.Handle().IsNull();
-        const ObjectHandle root = model ? entry.model.Handle() : entry.inventory.Handle();
+        const ObjectHandle root = entry.Root();
         const bool closed = !entry.scope.closed.IsEmpty();
-        const StringView field = closed                ? entry.scope.closed
-                                 : model               ? StringView("health")
-                                 : ++toggles_ % 2 == 0 ? StringView("order")
-                                                       : StringView("tags");
+        const StringView field = closed                                ? entry.scope.closed
+                                 : !entry.model.Handle().IsNull()      ? StringView("health")
+                                 : !entry.references.Handle().IsNull() ? StringView("history")
+                                 : !entry.links.Handle().IsNull()      ? StringView("members")
+                                 : ++toggles_ % 2 == 0                 ? StringView("order")
+                                                                       : StringView("tags");
         CHECK(server_.replication.SetFieldReplicated(root, server_.FieldId(root, field), closed));
         entry.scope.closed = closed ? StringView() : field;
     }
@@ -290,6 +412,144 @@ private:
             if (!extra.Handle().IsNull()) {
                 CHECK(server_.Get(extra).SetGold(value));
             }
+        }
+    }
+
+    Name AnyName() noexcept {
+        const uint32 pick = random_.NextUInt32Below(NameCount + 1);
+        return pick == NameCount ? Name{} : names_[pick];
+    }
+
+    // 루트, 부분, 등록하지 않은 자리의 null 가운데 하나다.
+    WeakObjectRef<Object> AnyObject() noexcept {
+        const Entry& entry = entries_[random_.NextUInt32Below(MaxObjects)];
+        const uint32 pick = random_.NextUInt32Below(4 + MaxExtras);
+        return WeakObjectRef<Object>(pick < MaxExtras    ? entry.extras[pick].Handle()
+                                     : pick == MaxExtras ? entry.part.Handle()
+                                                         : entry.Root());
+    }
+
+    void ChangeReferences(Entry& entry, uint32 pick, int32 value) noexcept {
+        ReplicatedReferences& root = server_.Get(entry.references);
+        const auto mark = [&](StringView field) noexcept {
+            server_.Mark(entry.references.Handle(), field);
+        };
+        switch (pick % 7) {
+        case 0:
+            if (root.members.Size() == 8) {
+                CHECK(root.members.TryRemoveAt(static_cast<usize>(value) % 8));
+            } else {
+                CHECK(root.members.TryPushBack(AnyObject()));
+            }
+
+            mark("members");
+            break;
+        case 1:
+            if (value % 3 == 0) {
+                (void)root.named.Erase(value % NamedKeys);
+            } else {
+                CHECK(root.named.InsertOrAssign(value % NamedKeys, AnyObject()));
+            }
+
+            break;
+        case 2:
+            root.title = AnyName();
+            mark("title");
+            break;
+        case 3:
+            if (const Name name = AnyName(); root.tags.Contains(name)) {
+                CHECK(root.tags.Erase(name));
+            } else {
+                CHECK(root.tags.Add(name));
+            }
+
+            mark("tags");
+            break;
+        case 4:
+            if (root.history.Size() > 60) {
+                root.history.Clear();
+            } else {
+                for (int32 count = value % 40 == 0 ? 120 : 1; count != 0; --count) {
+                    CHECK(root.history.TryPushBack(AnyName()));
+                }
+            }
+
+            break;
+        case 5:
+            root.icon.asset = AssetId{Guid{7, static_cast<uint64>(value % 4)}};
+            root.kind = value % 5 == 0 ? ClassRef<ReplicatedModel>()
+                                       : ClassRef<ReplicatedModel>(TypeIdOf<ReplicatedModel>());
+            mark("icon");
+            mark("kind");
+            break;
+        default:
+            root.target = AnyObject();
+            mark("target");
+            break;
+        }
+    }
+
+    // 강한 참조가 받는 타입은 부분뿐이다. 떼어 낸 뒤에도 이쪽 필드가 붙들고 있을 수 있다.
+    ObjectHandle AnyWriter() noexcept {
+        ObjectHandle found;
+        for (uint32 tries = 0; tries < 8 && found.IsNull(); ++tries) {
+            const Entry& entry = entries_[random_.NextUInt32Below(MaxObjects)];
+            const uint32 pick = random_.NextUInt32Below(1 + MaxExtras);
+            found = pick < MaxExtras ? entry.extras[pick].Handle() : entry.part.Handle();
+        }
+
+        return found;
+    }
+
+    void ChangeLinks(Entry& entry, uint32 pick, int32 value) noexcept {
+        ObjectRegistry& registry = server_.registry;
+        const ObjectAccessContext& access = server_.access;
+        const ObjectHandle owner = entry.links.Handle();
+        auto held = registry.Resolve<ReplicatedLinks>(access, owner);
+        REQUIRE(held);
+        ReplicatedLinks& root = server_.Get(entry.links);
+        switch (pick % 6) {
+        case 0:
+            CHECK(root.members.Size() == 8
+                      ? registry.RemoveReferenceAt(access, owner, root.members,
+                                                   static_cast<usize>(value) % 8)
+                      : registry.AddReference(access, owner, root.members, AnyWriter()));
+            break;
+        case 1:
+            if (value % 3 == 0) {
+                (void)registry.EraseMapReference(access, owner, root.named, value % NamedKeys);
+            } else {
+                CHECK(registry.SetMapReference(access, owner, root.named, value % NamedKeys,
+                                               AnyWriter()));
+            }
+
+            break;
+        case 2:
+            if (root.slots.Size() == 5) {
+                CHECK(registry.RemoveElementAt(access, owner, root.slots,
+                                               static_cast<usize>(value) % 5));
+            } else {
+                CHECK(registry.AddElement(access, owner, root.slots));
+                root.slots[root.slots.Size() - 1].count = value;
+                server_.Mark(owner, "slots");
+            }
+
+            break;
+        case 3:
+            if (!root.slots.IsEmpty()) {
+                const usize at = static_cast<usize>(value) % root.slots.Size();
+                CHECK(registry.SetElementReference(access, owner, root.slots, at,
+                                                   root.slots[at].item, AnyWriter()));
+            }
+
+            break;
+        case 4:
+            CHECK(registry.SetReference(
+                access, owner, value % 2 == 0 ? root.pair[1] : root.spare.item, AnyWriter()));
+            break;
+        default:
+            CHECK(registry.SetReference(access, owner, root.target, AnyWriter()));
+            break;
         }
     }
 
@@ -504,6 +764,7 @@ private:
     bool guards_;
     bool checksum_;
     NetGroupId groups_[GroupCount];
+    Name names_[NameCount];
     Seen seen_;
     ServerSide server_;
     UniquePtr<Link> links_[ConnectionCount];
@@ -533,10 +794,16 @@ TEST(NetReplication_ConvergesAfterRandomChangesAndLoss) {
         total.detached += seen.detached;
         total.roles += seen.roles;
         total.subobjects += seen.subobjects;
+        total.resolved += seen.resolved;
+        total.missing += seen.missing;
+        total.strongResolved += seen.strongResolved;
+        total.strongMissing += seen.strongMissing;
     }
 
     CHECK((total.large > 100.0 && total.detached > 100));
     CHECK((total.roles > 100 && total.subobjects > 100));
+    CHECK((total.resolved > 500 && total.missing > 500));
+    CHECK((total.strongResolved > 500 && total.strongMissing > 500));
 }
 
 } // namespace net_replication_convergence_tests_file

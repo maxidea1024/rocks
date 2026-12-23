@@ -20,6 +20,16 @@ struct Item {
     float weight = 0.0F;
 };
 
+enum class Grade : uint8 {
+    Low,
+    High
+};
+
+constexpr EnumeratorSchema GradeValues[] = {{.name = "Low", .value = 0},
+                                            {.name = "High", .value = 1}};
+constexpr EnumSchema GradeSchema{
+    .id = {40, 9}, .name = "Grade", .underlying = ValueKind::UInt8, .values = GradeValues};
+
 const FieldNetMeta WeightMeta{.precision = 0.5};
 const FieldNetMeta LabelMeta{.maxCount = 16};
 
@@ -201,6 +211,21 @@ TEST(NetContainerValue_SetsOfStringsAndNames) {
         CHECK(tags.Send(&values, &received) && received.Count() == 3);
         // 글자 순서로 늘어놓는다.
         CHECK(*received.begin() == names.TryIntern("Ash").Value());
+
+        // 이름 표는 비교할 때마다가 아니라 이름마다 한 번 본다. 이미 순서대로인지 보는 데에는
+        // 이웃한 둘씩 본다.
+        values.Clear();
+        constexpr uint32 Names = 60;
+        for (uint32 index = 0; index < Names; ++index) {
+            char text[] = "N00";
+            text[1] = static_cast<char>('a' + index * 7 % Names / 10);
+            text[2] = static_cast<char>('a' + index * 7 % Names % 10);
+            CHECK(values.Add(names.TryIntern(text).Value()));
+        }
+
+        tags.references.textReads = 0;
+        CHECK(tags.schema->Quantize(0, &values, tags.Server(), tags.context));
+        CHECK(tags.references.textReads <= Names * 3);
     }
 
     CHECK(names.Shutdown());
@@ -211,25 +236,24 @@ TEST(NetContainerValue_MergedEntriesReleaseTheirStrings) {
     SystemAllocator system;
     NFailAllocator failing(system);
     ScopedNetAllocatorOverride scope(failing);
-    const NetValueShape bag[] = {{.kind = ValueKind::AssetId}, ItemShape};
+    const NetValueShape bag[] = {{.kind = ValueKind::Enum, .enumeration = &GradeSchema}, ItemShape};
     const FieldNetMeta six{.maxCount = 6};
-    FieldRig items(ContainerShape<OrderedMap<AssetId, Item>>(ValueKind::Map, bag, &six));
-    CHECK(items.schema);
-    items.slackBits = 1024;
-    items.references.missingAssets = true;
-    OrderedMap<AssetId, Item> values(system);
+    FieldRig items(ContainerShape<OrderedMap<Grade, Item>>(ValueKind::Map, bag, &six));
+    REQUIRE(items.schema);
+    OrderedMap<Grade, Item> values(system);
     for (uint64 key = 5; key > 0; --key) {
         Item item(system);
         FillItem(item, static_cast<int32>(key), "label", 1.0F);
-        CHECK(values.Insert(AssetId{{key, 0}}, Move(item)));
+        // 선언하지 않은 값은 모두 같은 열거자가 된다.
+        CHECK(values.Insert(static_cast<Grade>(10 + key), Move(item)));
     }
 
-    OrderedMap<AssetId, Item> received(system);
+    OrderedMap<Grade, Item> received(system);
     CHECK(items.Send(&values, &received) && received.Count() == 1);
 
     Item extra(system);
     FillItem(extra, 9, "extra", 1.0F);
-    CHECK(values.Insert(AssetId{{0, 9}}, Move(extra)));
+    CHECK(values.Insert(received.Contains(Grade::Low) ? Grade::High : Grade::Low, Move(extra)));
     uint64 failures = 0;
     for (uint64 attempt = 1;; ++attempt) {
         alignas(NetStateAlignment) uint8 before[64] = {};
@@ -272,8 +296,6 @@ TEST(NetContainerValue_ShortInputCannotAskForManyElements) {
 
 TEST(NetContainerValue_ClampedKeysKeepTheFirst) {
     SystemAllocator system;
-    using Labels = OrderedMap<AssetId, String>;
-    const FieldNetMeta meta{.maxCount = 1};
     const NetValueShape element{.kind = ValueKind::UInt8};
     const FieldNetMeta range{.hasRange = true, .integerSpan = 3, .maxCount = 8};
     FieldRig rig(ContainerShape<OrderedSet<uint8>>(ValueKind::Set,
@@ -287,35 +309,34 @@ TEST(NetContainerValue_ClampedKeysKeepTheFirst) {
     CHECK(rig.Send(&values, &received) && received.Count() == 2);
     CHECK(received.Contains(uint8{1}) && received.Contains(uint8{3}));
     CHECK(rig.schema->ClampedCount(0) == 1);
-
-    // 받는 쪽에 없는 에셋 키는 null 하나로 모인다. 위반이 아니다.
-    const NetValueShape parts[] = {{.kind = ValueKind::AssetId}, {.kind = ValueKind::Utf8String}};
-    FieldRig assets(ContainerShape<Labels>(ValueKind::Map, parts, &meta));
-    CHECK(assets.schema);
-    assets.slackBits = 256;
-    assets.references.missingAssets = true;
-    Labels labels(system);
-    String label(system);
-    CHECK(label.TryAssign("rock"));
-    CHECK(labels.Insert(AssetId{{3, 0}}, Move(label)));
-    Labels receivedLabels(system);
-    CHECK(assets.Send(&labels, &receivedLabels) && receivedLabels.Count() == 1);
-    CHECK(receivedLabels.Find(AssetId{}) != nullptr);
 }
 
-TEST(NetContainerValue_MissingReferenceKeysAreMerged) {
+TEST(NetContainerValue_ReferenceKeysMustBeInOrder) {
     SystemAllocator system;
     const FieldNetMeta meta{.maxCount = 4};
     const NetValueShape element{.kind = ValueKind::AssetId};
     FieldRig rig(ContainerShape<OrderedSet<AssetId>>(
         ValueKind::Set, Span<const NetValueShape>(&element, 1), &meta));
+    REQUIRE(rig.schema);
     rig.slackBits = 512;
-    rig.references.missingAssets = true;
+    const AssetId low{{1, 0}};
+    const AssetId high{{3, 0}};
     OrderedSet<AssetId> values(system);
-    CHECK(values.Add(AssetId{{3, 0}}) && values.Add(AssetId{{1, 0}}) &&
-          values.Add(AssetId{{2, 0}}));
+    CHECK((values.Add(high) && values.Add(low) && values.Add(AssetId{})));
     OrderedSet<AssetId> received(system);
-    CHECK(rig.Send(&values, &received) && received.Count() == 1);
+    CHECK((rig.Send(&values, &received) && received.Count() == 3 && received.Contains(high)));
+
+    const AssetId wrong[][2] = {{high, low}, {low, low}, {low, AssetId{}}};
+    for (const auto& pair : wrong) {
+        uint8 wire[64] = {};
+        NetBitWriter writer(wire);
+        writer.WriteBounded(2, 4);
+        rig.references.WriteAsset(writer, pair[0]);
+        rig.references.WriteAsset(writer, pair[1]);
+        NetBitReader reader(writer.View());
+        auto read = rig.schema->Read(0, reader, rig.Client(), NetAudience::Observer, rig.context);
+        CHECK((!read && read.Error() == ErrorCode::CorruptData));
+    }
 }
 
 TEST(NetContainerValue_OptionalAndFixedArray) {

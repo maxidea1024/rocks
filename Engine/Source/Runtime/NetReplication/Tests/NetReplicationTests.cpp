@@ -28,7 +28,7 @@ Span<const NetObjectId> One(const NetObjectId& id) noexcept {
 
 TEST(NetSchemaTable_NumbersFollowTheTypeIds) {
     ReplicationTypes types;
-    CHECK(types.table.Count() == 5);
+    CHECK(types.table.Count() == 7);
     for (uint32 number = 0; number < types.table.Count(); ++number) {
         CHECK(types.table.Find(types.table.At(number)->Type().Id()) == number);
     }

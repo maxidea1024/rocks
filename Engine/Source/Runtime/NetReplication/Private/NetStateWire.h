@@ -2,7 +2,7 @@
 
 #include <NetBase/NetBitReader.h>
 #include <NetBase/NetBitWriter.h>
-#include <NetReplication/NetObjectId.h>
+#include <NetReplication/NetObjectReference.h>
 #include <NetReplication/NetSchema.h>
 
 // State frame의 문법이다(Docs/Design/GameNetworking 7.9절). 쓰는 쪽과 읽는 쪽이 함께 쓴다.
@@ -15,7 +15,10 @@
 //                [partMask] fields* tail
 //   structure := [hasRemoved(1) [removedMask]] count (serial(16) schema)*
 //   fields    := fieldMask value*
-//   tail      := 검사를 켰을 때만: from(32, Update만) hasSums(1) [(fieldMask sum(32))*]
+//   reference := present(1) [index generation(8) hasPart(1)
+//                [added(1) (serial(16) | base(8))]]
+//   token     := form(2) [number] [content](NetTokenTable.h)
+//   tail      := 검사를 켰을 때만: from(32, Update만) epoch(4) hasSums(1) [(fieldMask sum(32))*]
 //
 // 한 패킷에 들어가지 않는 레코드는 신뢰 메시지 하나로 간다: 종류(1 byte) header record(3.7절).
 namespace rocks::net {
@@ -28,6 +31,8 @@ enum class NetRecordKind : uint8 {
 };
 
 inline constexpr uint32 NetRecordKindBits = 2;
+// 토큰 정의 하나의 NetPacketItem::kind다. NetRecordKind와 겹치지 않는다.
+inline constexpr uint32 NetTokenItemKind = 4;
 
 // 파괴 레코드의 까닭이다.
 enum class NetRecordEnd : uint8 {
@@ -39,6 +44,9 @@ enum class NetRecordEnd : uint8 {
 inline constexpr uint32 NetRecordEndBits = 2;
 inline constexpr uint32 NetPartSerialBits = 16;
 inline constexpr uint32 NetRecordSumBits = 32;
+// 송신 기록의 회차다(NetPacketItem::id의 위 4 bit). 같은 순번 안에서 처음부터 다시 보내기도 하므로
+// 받는 쪽은 회차까지 같아야 앞의 것을 다 받았다고 본다.
+inline constexpr uint32 NetRecordEpochBits = 4;
 
 // 한 루트에 딸린 부분(루트 포함)의 상한이다.
 inline constexpr uint32 NetMaxObjectParts = 256;
@@ -58,6 +66,12 @@ NetStateHeader ReadStateHeader(NetBitReader& reader) noexcept;
 // 목록·bit 그대로 가운데 하나. count는 1–256이다.
 void WriteFieldMask(NetBitWriter& writer, const NetFieldMask& mask, uint32 count) noexcept;
 NetFieldMask ReadFieldMask(NetBitReader& reader, uint32 count) noexcept;
+
+void WriteObjectReference(NetBitWriter& writer, const NetObjectReference& reference,
+                          uint32 indexBits) noexcept;
+// 틀린 값이거나 번호가 maxObjects 이상이면 reader가 실패한다.
+NetObjectReference ReadObjectReference(NetBitReader& reader, uint32 indexBits,
+                                       uint32 maxObjects) noexcept;
 
 // fields에 든 필드를 이 상대에게 보낼 bit로 써서 합을 낸다(net.debug.checksum). 같은 상태면
 // 양쪽이 같다. scratch는 처음 부를 때 잡고 다시 쓴다. 오류: OutOfMemory.

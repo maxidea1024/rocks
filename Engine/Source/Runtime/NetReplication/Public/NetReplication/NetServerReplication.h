@@ -3,13 +3,16 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <NetReplication/NetGroupSet.h>
-#include <NetReplication/NetObjectId.h>
+#include <NetReplication/NetObjectReference.h>
 #include <NetReplication/NetSchemaTable.h>
 #include <NetReplication/NetStateCapture.h>
 #include <NetReplication/NetStateStore.h>
 #include <NetTransport/NetPacketWriter.h>
 
 namespace rocks::net {
+
+class NetServerReferences;
+class NetSumReferences;
 
 // 객체를 어느 연결에 보내는지다. 거리로 고르는 것은 NW8에서 더한다.
 enum class NetObjectFilter : uint8 {
@@ -65,6 +68,8 @@ struct NetServerReplicationDesc {
     uint32 checksumInterval = 0;
     // 복제 그룹의 수다. 65,536까지다.
     uint32 maxGroups = 4096;
+    // 이름·에셋·클래스에 매기는 번호의 수다. 0–65,535. 넘으면 번호 없이 내용을 매번 싣는다.
+    uint32 maxTokens = 65'535;
     // 첫 패스의 순번은 이것 + 1이다.
     uint32 lastRevision = 0;
 };
@@ -92,7 +97,8 @@ struct NetSchemaTraffic {
 //
 // Registry의 소유 스레드에서만 쓴다. registry·schemas·table은 이것보다 오래 살아야 한다.
 //
-// 객체는 회수되기 전에 Unregister한다.
+// 객체는 회수되기 전에 Unregister한다. 이름 필드는 Registry의 이름 표를 쓴다. 넘겨받는 context의
+// references는 보지 않는다.
 //
 // 사용 예:
 //   NetServerReplication replication(registry, access, schemas, table);
@@ -156,7 +162,12 @@ public:
     // 루트나 subobject의 번호다. 어느 쪽이든 루트의 번호이고, 없으면 null이다.
     ROCKS_NETREPLICATION_API NetObjectId Find(ObjectHandle object) const noexcept;
 
+    // 이 루트나 subobject를 가리키는 필드에 실을 값이다. 등록하지 않은 객체면 null이다.
+    ROCKS_NETREPLICATION_API NetObjectReference FindReference(ObjectHandle object) const noexcept;
+
     ROCKS_NETREPLICATION_API bool IsRegistered(NetObjectId id) const noexcept;
+    // FindReference가 준 번호가 아직 그 객체를 가리키는지다.
+    ROCKS_NETREPLICATION_API bool HasPart(const NetObjectReference& reference) const noexcept;
 
     // 루트가 앞이고 subobject가 등록한 순서로 뒤다. 옛 번호면 비어 있다. 다음 Register나
     // Unregister까지 유효하다.
@@ -394,16 +405,22 @@ private:
 
     // 상대가 아직 처리하지 않은 큰 레코드의 메시지다.
     struct LargeRecord {
+        explicit LargeRecord(Allocator& allocator) noexcept : tokens(allocator) {
+        }
+
         uint32 sequence = 0;
         usize bytes = 0;
         NetPacketItem item{};
+        // 함께 정의한 번호와 그때의 월드다.
+        Array<uint32> tokens;
+        uint8 worldEpoch = 0;
     };
 
     struct Connection {
         explicit Connection(Allocator& allocator) noexcept
             : pages(allocator), pending{PendingObjects(allocator), PendingObjects(allocator),
                                         PendingObjects(allocator), PendingObjects(allocator)},
-              messages(allocator) {
+              messages(allocator), knownTokens(allocator) {
         }
 
         Array<UniquePtr<Page>> pages;
@@ -412,6 +429,8 @@ private:
         // 보낸 순서다.
         Array<LargeRecord> messages;
         usize messageBytes = 0;
+        // 상대가 아는 토큰 번호의 bitmap이다.
+        Array<uint64> knownTokens;
         // 결말을 모르는 레코드의 수다.
         uint32 outstanding = 0;
         uint32 blocked = 0;
@@ -434,6 +453,7 @@ private:
     static constexpr uint32 EpochBits = NetPacketItem::IdBits - NetObjectId::IndexBits;
     static constexpr uint32 EpochCount = 1u << EpochBits;
 
+    NetValueContext WithReferences(const NetValueContext& context) const noexcept;
     Connection* ConnectionOf(uint32 number) const noexcept;
     static Record& RecordOf(Connection& connection, uint32 index) noexcept;
     static const Record* FindRecord(const Connection& connection, uint32 index) noexcept;
@@ -453,6 +473,9 @@ private:
     void Touch(uint32 index) noexcept;
     // 켜기로 한 필드를 연다.
     void OpenFields(Slot& slot, uint32 revision) noexcept;
+    // 토큰 번호는 월드마다 처음부터 매긴다.
+    void EnterWorld(uint8 worldEpoch) noexcept;
+    static bool IsSameWorld(uint32 left, uint32 right) noexcept;
     void ApplyTouched() noexcept;
 
     bool UsesGroup(const Slot& slot, NetGroupId group) const noexcept;
@@ -480,8 +503,7 @@ private:
     WriteOutcome WriteObject(uint32 number, const Record& record, const Slot& slot, bool create,
                              NetBitWriter& writer, const NetValueContext& context) noexcept;
     void WriteStructure(const Slot& slot, NetBitWriter& writer) const noexcept;
-    void WriteSums(uint32 number, const Slot& slot, NetBitWriter& writer,
-                   const NetValueContext& context) noexcept;
+    void WriteSums(uint32 number, const Slot& slot, NetBitWriter& writer) noexcept;
     WriteOutcome WriteMessage(uint32 number, Connection& connection, uint32 index,
                               NetMessageSender& sender, const NetValueContext& context) noexcept;
     void CommitWritten(Connection& connection, const NetValueContext& context) noexcept;
@@ -492,10 +514,15 @@ private:
     void KeepLost(uint32 index) noexcept;
     void DropLostObjects() noexcept;
 
+    ObjectRegistry* registry_;
+    ObjectAccessContext access_;
     const NetSchemaTable* table_;
     NetStateStore store_;
     NetStateCapture capture_;
     NetGroupSet groups_;
+    // TryInitialize가 만든다.
+    UniquePtr<NetServerReferences> references_;
+    UniquePtr<NetSumReferences> sumReferences_;
     Array<Slot> slots_;
     // Registry 슬롯 번호로 찾는 자리다.
     Array<uint32> indexOf_;

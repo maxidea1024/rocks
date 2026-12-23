@@ -68,6 +68,8 @@ struct NetValueNode {
     ValueKind kind = ValueKind::Opaque;
     // 상태나 그 안의 값이 상태 밖 블록을 가질 수 있다. 아니면 byte 비교·복사로 다룬다.
     bool hasBlocks = false;
+    // 값이나 그 안에 객체 참조가 있다.
+    bool hasObjects = false;
     // 필드 지정자가 하나도 없는 벡터다(net.schema가 표시한다).
     bool unreduced = false;
     // 부모 상태 안의 위치, 크기, 정렬이다. 컨테이너 원소의 위치는 원소 칸 안의 위치다.
@@ -94,6 +96,9 @@ struct NetValueNode {
     const EnumSchema* enumeration = nullptr;
     const RuntimeContainerOps* container = nullptr;
     void* (*address)(void* structValue) noexcept = nullptr;
+    // 있으면 받은 참조를 이것으로 쓴다(ObjectRef). 없으면 handle을 그대로 둔다: 약한 참조와,
+    // ObjectRefArray·ObjectRefMap에 넘길 값이다.
+    RuntimeReferenceAssignFunction assignReference = nullptr;
 };
 
 } // namespace rocks::net

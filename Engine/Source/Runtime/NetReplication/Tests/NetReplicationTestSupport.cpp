@@ -6,7 +6,19 @@ namespace rocks::net::test {
 
 using namespace reflection_fixture;
 
-ReplicationTypes::ReplicationTypes() noexcept : types(allocator), bindings(types, allocator) {
+namespace {
+
+RegistryOptions NamedBy(NamePool& names) noexcept {
+    RegistryOptions options;
+    options.names = &names;
+    return options;
+}
+
+} // namespace
+
+ReplicationTypes::ReplicationTypes() noexcept
+    : names(allocator), types(allocator), bindings(types, allocator) {
+    REQUIRE(names.Initialize());
     REQUIRE(TryRegisterNetReplicationStats());
     REQUIRE(generated::CoreTypeBindings::RegisterModuleTypes(bindings));
     REQUIRE(GeneratedType<ReplicatedStance>::Register(types));
@@ -18,9 +30,13 @@ ReplicationTypes::ReplicationTypes() noexcept : types(allocator), bindings(types
     childToken = child.Value();
     REQUIRE(GeneratedType<ReplicatedInventory>::Register(types));
     REQUIRE(GeneratedType<ReplicatedModelChild>::Register(types));
-    const TypeId ids[] = {TypeIdOf<ReplicatedModel>(), TypeIdOf<ReplicatedWriter>(),
+    REQUIRE(GeneratedType<ReplicatedReferences>::Register(types));
+    REQUIRE(GeneratedType<ReplicatedSlot>::Register(types));
+    REQUIRE(GeneratedType<ReplicatedLinks>::Register(types));
+    const TypeId ids[] = {TypeIdOf<ReplicatedModel>(),       TypeIdOf<ReplicatedWriter>(),
                           TypeIdOf<ReplicatedWriterChild>(), TypeIdOf<ReplicatedInventory>(),
-                          TypeIdOf<ReplicatedModelChild>()};
+                          TypeIdOf<ReplicatedModelChild>(),  TypeIdOf<ReplicatedReferences>(),
+                          TypeIdOf<ReplicatedLinks>()};
     constexpr usize Count = sizeof(ids) / sizeof(ids[0]);
     SharedPtr<const NetTypeSchema> found[Count];
     for (usize index = 0; index < Count; ++index) {
@@ -181,8 +197,9 @@ void RegistryHost::Lose(ObjectHandle root) noexcept {
 }
 
 ServerSide::ServerSide(ReplicationTypes& types, const NetServerReplicationDesc& desc) noexcept
-    : registry(types.allocator, types.types, {0x4e525356, 1}), access(registry.OwnerAccess()),
-      replication(registry, access, types.schemas, types.table) {
+    : references(&types.names),
+      registry(types.allocator, types.types, {0x4e525356, 1}, NamedBy(types.names)),
+      access(registry.OwnerAccess()), replication(registry, access, types.schemas, types.table) {
     REQUIRE(stats.TryInitialize(NetStatScope::Host));
     context.references = &references;
     context.stats = &stats;
@@ -212,8 +229,10 @@ Guid ServerSide::FieldId(ObjectHandle object, StringView field) noexcept {
 }
 
 ClientSide::ClientSide(ReplicationTypes& types, const NetClientReplicationDesc& desc,
-                       Allocator* objects) noexcept
-    : registry(objects != nullptr ? *objects : types.allocator, types.types, {0x4e52434c, 1}),
+                       Allocator* objects, NamePool* names) noexcept
+    : references(names != nullptr ? names : &types.names),
+      registry(objects != nullptr ? *objects : types.allocator, types.types, {0x4e52434c, 1},
+               NamedBy(names != nullptr ? *names : types.names)),
       host(registry, types.allocator), replication(registry, host.access, host, types.table, desc) {
     REQUIRE(stats.TryInitialize(NetStatScope::Host));
     context.references = &references;
@@ -362,6 +381,10 @@ bool HasPartConverged(ServerSide& server, ClientSide& client, NetStateRef mine, 
         same =
             same && IsSameFor(schema, field, server.replication.Store().State(mine),
                               client.replication.Store().State(theirs), audience, server.context);
+        if (schema.FieldNode(field).hasObjects) {
+            continue; // 이쪽에 없는 대상은 객체에 null로 있다. NetReferenceTests가 따로 본다
+        }
+
         // 객체에 쓴 값도 다시 양자화하면 같다.
         auto matches = schema.Matches(field, type.Value(object, field),
                                       client.replication.Store().State(theirs), client.context);

@@ -142,6 +142,14 @@ Result<bool> NetSchema::Quantize(usize field, const void* value, Span<uint8> sta
                                   : Result<bool>::Success(Adopt(node, target, cell.Value()));
 }
 
+bool NetSchema::DropObjects(usize field, Span<uint8> state,
+                            const NetValueContext& context) const noexcept {
+    ROCKS_ASSERT(state.Size() >= stateSize_);
+    const NetValueNode& node = FieldNode(field);
+    return NetValueOps(nodes_.View(), *allocator_, context)
+        .DropObjects(node, state.Data() + node.stateOffset);
+}
+
 Result<void> NetSchema::Dequantize(usize field, Span<const uint8> state, void* value,
                                    const NetValueContext& context) const noexcept {
     ROCKS_ASSERT(state.Size() >= stateSize_);

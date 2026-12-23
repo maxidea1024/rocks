@@ -142,6 +142,55 @@ NetFieldMask ReadFieldMask(NetBitReader& reader, uint32 count) noexcept {
     return reader.HasFailed() ? NetFieldMask{} : mask;
 }
 
+void WriteObjectReference(NetBitWriter& writer, const NetObjectReference& reference,
+                          uint32 indexBits) noexcept {
+    writer.WriteBool(!reference.IsNull());
+    if (reference.IsNull()) {
+        return;
+    }
+
+    writer.WriteBits(reference.object.Index(), indexBits);
+    writer.WriteBits(reference.object.Generation(), NetObjectId::GenerationBits);
+    writer.WriteBool(reference.part != 0);
+    if (reference.part == 0) {
+        return;
+    }
+
+    const bool added = reference.part >= NetObjectReference::AddedPart;
+    writer.WriteBool(added);
+    if (added) {
+        writer.WriteBits(reference.part - NetObjectReference::AddedPart, NetPartSerialBits);
+    } else {
+        writer.WriteBounded(reference.part, NetMaxObjectParts - 1);
+    }
+}
+
+NetObjectReference ReadObjectReference(NetBitReader& reader, uint32 indexBits,
+                                       uint32 maxObjects) noexcept {
+    if (!reader.ReadBool()) {
+        return NetObjectReference{};
+    }
+
+    const auto index = static_cast<uint32>(reader.ReadBits(indexBits));
+    const auto generation = static_cast<uint8>(reader.ReadBits(NetObjectId::GenerationBits));
+    uint32 part = 0;
+    bool valid = index != 0 && index < maxObjects;
+    if (reader.ReadBool()) {
+        const bool added = reader.ReadBool();
+        part = static_cast<uint32>(added ? reader.ReadBits(NetPartSerialBits)
+                                         : reader.ReadBounded(NetMaxObjectParts - 1));
+        valid = valid && part != 0;
+        part += added ? NetObjectReference::AddedPart : 0;
+    }
+
+    if (!valid || reader.HasFailed()) {
+        reader.MarkFailed();
+        return NetObjectReference{};
+    }
+
+    return NetObjectReference{.object = NetObjectId(index, generation), .part = part};
+}
+
 Result<uint32> SumFields(const NetSchema& schema, Span<const uint8> state,
                          const NetFieldMask& fields, NetAudience audience,
                          const NetValueContext& context, Array<uint8>& scratch) noexcept {

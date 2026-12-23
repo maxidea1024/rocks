@@ -420,8 +420,8 @@ Result<bool> NetValueOps::MergeDelta(const NetValueNode& node, uint8* cell, uint
     usize added = 0;
     while (NextKey(key, Span<KeyCursor>(cursors))) {
         if (after.at != nullptr) {
-            // 바뀌면서 지워진 키는 없다. 다만 이쪽에 없는 참조는 모두 null이 되어 겹칠 수 있다.
-            if (gone.at != nullptr && !IsReferenceForm(key.form)) {
+            // 바뀌면서 지워진 키는 없다.
+            if (gone.at != nullptr) {
                 reader.MarkFailed();
                 return Result<bool>::Success(false);
             }

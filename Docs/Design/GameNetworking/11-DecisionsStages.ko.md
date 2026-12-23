@@ -75,6 +75,8 @@
 | NWD65 | 객체 참조의 양자화 상태는 handle이 아니라 `NetObjectId`다 | 서버와 클라이언트의 상태가 같은 값이라 수렴 시험과 `checksum`이 바로 비교한다. 받는 쪽은 대상이 늦게 와도 번호를 잃지 않는다(6.17절) |
 | NWD66 | 실행 중에 더하고 뺀 subobject는 하위 생성·파괴 레코드가 아니라 지금 구성 전체로 싣고, 확정될 때까지 되풀이한다 | 사건을 따로 보내면 하나만 잃었을 때의 순서와 묘비를 연결마다 다뤄야 한다. 구성이 바뀌는 일은 드물고 목록은 짧다(6.7절) |
 | NWD67 | 큰 레코드의 메시지가 처리될 때까지 그 객체의 다른 레코드를 보내지 않는다 | 신뢰 흐름과 `State`는 도착 순서가 서로 정해지지 않는다. 겹쳐 보내면 옛 값이 새 값을 덮는다(3.7절) |
+| NWD68 | 쿠킹이 만드는 정적 토큰 표를 두지 않는다. 에셋·클래스의 정의는 16 byte ID다 | 표가 있으면 쿠킹 대상과 무관한 입력, 경로 해시, 표 해시의 불일치 거절이 모두 필요하다. 아끼는 것은 연결마다 에셋 하나에 18 byte쯤, 한 번이다 |
+| NWD69 | 토큰의 정의를 따로 된 frame이 아니라 처음 쓰는 자리에 싣는다 | 정의할 자리의 예약과 "이 frame을 먼저 적용"이 없어진다. 레코드를 되돌리면 정의도 함께 되돌아가고, 큰 레코드의 메시지도 같은 형식이다. 확정된 뒤의 비용은 같다 |
 
 ## 11.2 UE와 다른 점
 
@@ -192,7 +194,7 @@
 | 리플렉션 확장·[함수 리플렉션](../FunctionReflection.ko.md) FD12 | 필드 지정자(6.2절 표), 타입 지정자 `NetDelta`·`NetLod`·`NetInput`, 함수 지정자 `Rpc`·`Reliable`·`Unreliable`·`SkipOwner`·`NetRateLimit`·`NetBurst`·`Validate`(FD12가 예약해 둔 `Server`·`Client`·`NetMulticast`를 대체), 매개변수에 지정자를 다는 기구와 `NetRange`·`NetPrecision`·`NetMaxCount`·`NetSensitive`, 선언 매크로 `ROCKS_RPC_SENDER`. 메타 컴파일러의 schema·보내는 함수 생성 |
 | [Sparks 14장](../SparksLanguage/14-Network.ko.md)·6장·12장 | 8.8절 목록, 6.2절의 schema 생성과 hot reload 규칙. 반영됨(Sparks 14장 2026-12-22 개정). 14.10절의 질문 Q1–Q11은 8.8절의 표로 답했다. 개정 5에서 바뀐 것(복제 클래스 instance의 `HasAuthority`, 문맥의 `fromNetwork`, 입력 조각의 자리 번호)은 Sparks 14.7·14.4·14.6절에 영향이 있다 |
 | [월드 스트리밍](../WorldStreaming/04-Runtime.ko.md) 4.9·5.2절 | 클라이언트 셀 보고와 `LevelBlock`(7.4절), listen server 언급 삭제, 레벨이 다 들어온 뒤의 통지 `LevelChange::AdoptionFinished`(6.17절) |
-| 레벨 패키지·쿠킹 | 복제 배치 객체의 안정 순서 목록, 정적 토큰 표, 콘텐츠 manifest 해시(5.2·6.1·6.9절). 표와 해시는 쿠킹 대상(클라이언트·서버)과 무관한 입력으로 만들고, 그 패키지에 실리지 않는 에셋은 경로 해시만 싣는다(6.9절). 추가 콘텐츠별로 표를 나눌지는 쿠킹 쪽이 정한다 |
+| 레벨 패키지·쿠킹 | 콘텐츠 manifest 해시(5.2·6.1절). 쿠킹 대상(클라이언트·서버)과 무관한 입력으로 만든다 |
 | 물리 | 판정 도형의 tick별 transform 읽기(9.10절), 관찰 객체의 kinematic 전환(9.12절), 네트워크 권한 World에서 고정 스텝마다 결과 반영(2.5절) |
 | [Trace](../TraceSystem.ko.md) | `net.*` 채널, 역할을 붙인 counter 이름 `net.sv.*`·`net.cl.*`(10.2절), `trace-report --net`(10.4절) |
 | CVar 13.2절·24장 | `Authority` 치트의 전달 경로(8.7절). `ConfigContext::SetNetworkRole`을 `NetHost`가 부른다. 문맥의 네트워크 역할을 GameInstance 단위로(한 프로세스에 서버와 클라이언트가 함께 있을 때) |
