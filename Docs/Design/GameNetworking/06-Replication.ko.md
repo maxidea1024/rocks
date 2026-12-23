@@ -313,7 +313,7 @@ NW5는 네 단계로 나눈다. 단계마다 시험과 진단을 함께 끝낸�
 - 번호는 등록이 계산해 둔다: `TypeLease::NetFieldCount()`·`NetFieldIndex(id)`·`NetFieldAt(번호)`(`Notify` 번호와 같은 방식). 변경 표시(NW5c)와 schema가 같은 번호를 쓴다.
 - struct 멤버는 struct schema의 표 순서(안정 ID 순)로 펼친다. 멤버 순서는 통지에 보이지 않는다.
 - 컨테이너 연산은 `RuntimeFieldOps::container`·`RuntimeStructFieldOps::container`로 싣는다. 생성 코드가 `Replicated` 필드와 모든 struct 컨테이너 멤버에 채운다. Registry 컨테이너(`ObjectRefArray`·`ObjectRefMap`·`StructRefArray`)와 강한 참조는 Registry를 거쳐 써야 하므로 NW6에서 더한다. 그전까지는 schema 만들기가 Unsupported다.
-- 수학 타입은 struct의 native 형식 키로 알아본다. `CoreTypeBindings`에 의존하지 않는다.
+- 수학 타입은 `CoreTypeBindings`의 안정 타입 ID로 알아본다. native 형식 키는 모듈을 DLL로 나누는 빌드에서 모듈마다 다르므로 쓰지 않는다. struct의 `EditorOnly` 멤버는 에디터 데이터가 없는 빌드와 배치가 같도록 싣지 않는다.
 - 리플렉션 `MaxElements`가 기본 상한보다 작으면 그것이 상한이다. `NetMaxCount`가 `MaxElements`보다 크면 오류다.
 - 자기 자신을 담는 struct(`Array<Self>`)와 bit 멤버가 있는 struct는 Unsupported다.
 - `NetTypeSchema`가 `TypeLease`, `NetSchema`, 필드마다의 `storage`·`onReplicated` 함수를 함께 갖는다. `NetSchemaCache`는 타입 등록 revision마다 하나를 만들어 둔다. 옛 revision의 것은 쓰는 쪽이 놓을 때까지 산다.
