@@ -28,6 +28,15 @@ RibbonSceneBatch* ParticleSceneFrame::AddRibbon() noexcept {
     return &ribbons.Last();
 }
 
+MeshSceneBatch* ParticleSceneFrame::AddMesh() noexcept {
+    if (!meshes.TryReserve(MaxMeshBatches) || meshes.Size() == MaxMeshBatches ||
+        !meshes.TryEmplaceBack()) {
+        return nullptr;
+    }
+
+    return &meshes.Last();
+}
+
 render::ViewDesc MakeParticleSceneView(render::RenderPath path) noexcept {
     render::ViewDesc view;
     view.id = render::ViewId{SlotHandle{0, 1}};

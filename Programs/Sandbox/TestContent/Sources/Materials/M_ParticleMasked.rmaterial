@@ -1,4 +1,4 @@
-// Renderer FU13 self-test material (Docs/Design/Renderer 53.13, scenes PT and PB): Unlit masked, emissive = particle color, opacity mask = 1 where UV 0 x >= 0.5.
+// Renderer FU13 self-test material (Docs/Design/Renderer 53.13, scenes PT, PB and PX): Unlit masked, emissive = particle color, opacity mask = 1 where UV 0 x >= 0.5.
 {
   "format": "rocks.material-source",
   "formatVersion": 1,

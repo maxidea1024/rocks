@@ -1,4 +1,4 @@
-// Renderer FU13 self-test material (Docs/Design/Renderer 53.13, scenes PT and PB): Unlit translucent, emissive = particle color, opacity = particle alpha.
+// Renderer FU13 self-test material (Docs/Design/Renderer 53.13, scenes PT, PB and PX): Unlit translucent, emissive = particle color, opacity = particle alpha.
 {
   "format": "rocks.material-source",
   "formatVersion": 1,

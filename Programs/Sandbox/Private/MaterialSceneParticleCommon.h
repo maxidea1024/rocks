@@ -10,20 +10,25 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/Allocator.h>
+#include <RenderData/RenderMeshParticleBatch.h>
 #include <RenderData/RenderParticles.h>
 #include <RenderData/RenderRibbonBatch.h>
 #include <RenderData/SceneChangeList.h>
 #include <RenderData/ViewDesc.h>
 #include <stdio.h>
 
-// 입자 장면(PT sprite, PB ribbon — Docs/Design/Renderer 53.13절)이 함께 쓰는 화면 배치·입력
-// 프레임·판정이다. 원점 카메라가 +X를 보고(수평 화각 90°), 화면을 32화소 칸 8 × 4로 나눠 칸마다
-// 한 가지를 CPU 식과 대조한다. 첫 프레임은 마스크 입자가 그림자를 드리우지 않고 둘째 프레임은
-// 드리운다.
+// 입자 장면(PT sprite, PB ribbon, PX mesh — Docs/Design/Renderer 53.13절)이 함께 쓰는 화면
+// 배치·입력 프레임·판정이다. 원점 카메라가 +X를 보고(수평 화각 90°), 화면을 32화소 칸 8 × 4로 나눠
+// 칸마다 한 가지를 CPU 식과 대조한다. 첫 프레임은 마스크 입자가 그림자를 드리우지 않고 둘째
+// 프레임은 드리운다.
 namespace sandbox {
 
 inline constexpr rocks::IntVec2 ParticleSceneSize(256, 128);
 inline constexpr rocks::uint32 ParticleSceneFrames = 2;
+
+// 장면에 있는 메시다. 둘 다 한 변 100 cm cube이고, 뒤의 것은 index를 반으로 나눈 섹션이 둘이다.
+inline constexpr rocks::render::RenderMeshId ParticleSceneCubeMesh{rocks::SlotHandle{0, 1}};
+inline constexpr rocks::render::RenderMeshId ParticleSceneSplitMesh{rocks::SlotHandle{1, 1}};
 
 struct ParticleSceneMaterials {
     rocks::render::RenderMaterialId values;
@@ -47,20 +52,30 @@ struct RibbonSceneBatch {
     rocks::render::RenderRibbonSlicePair pairs[2];
 };
 
+// mesh 묶음 하나가 가리키는 배열이다.
+struct MeshSceneBatch {
+    rocks::render::RenderMeshParticleBatch mesh;
+    rocks::render::RenderMeshParticleLod lods[2];
+    // LOD마다의 섹션이다.
+    rocks::render::RenderMeshParticleSection sections[2][2];
+};
+
 // 한 프레임의 입자 값과 묶음이다.
 struct ParticleSceneFrame {
     static constexpr rocks::usize MaxRibbonBatches = 32;
+    static constexpr rocks::usize MaxMeshBatches = 32;
 
     explicit ParticleSceneFrame(rocks::Allocator& allocator) noexcept
         : values(allocator), halfValues(allocator), intValues(allocator), overrides(allocator),
-          batches(allocator), ribbons(allocator) {
+          batches(allocator), ribbons(allocator), meshes(allocator) {
     }
 
     rocks::render::RenderParticleFrame Packet() const noexcept;
 
-    // 새 ribbon 묶음이다. 자리가 없으면 nullptr다. 묶음이 이 주소를 가리키므로 배열은 자라지
+    // 새 ribbon·mesh 묶음이다. 자리가 없으면 nullptr다. 묶음이 이 주소를 가리키므로 배열은 자라지
     // 않는다.
     RibbonSceneBatch* AddRibbon() noexcept;
+    MeshSceneBatch* AddMesh() noexcept;
 
     rocks::Array<float> values;
     rocks::Array<rocks::uint16> halfValues;
@@ -68,6 +83,7 @@ struct ParticleSceneFrame {
     rocks::Array<rocks::render::RenderParticleMaterialOverride> overrides;
     rocks::Array<rocks::render::RenderParticleBatch> batches;
     rocks::Array<RibbonSceneBatch> ribbons;
+    rocks::Array<MeshSceneBatch> meshes;
 };
 
 using ParticleSceneCheck = void (*)(bool, const char*) noexcept;

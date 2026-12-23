@@ -20,6 +20,7 @@
 #include "MaterialSceneMotionBlur.h"
 #include "MaterialSceneMsaa.h"
 #include "MaterialSceneNoise.h"
+#include "MaterialSceneMeshParticles.h"
 #include "MaterialSceneParticles.h"
 #include "MaterialScenePostMaterials.h"
 #include "MaterialSceneRibbons.h"
@@ -12244,7 +12245,7 @@ void RunVelocityScene(graphics::Device& device, Allocator& allocator,
     }
 }
 
-// 입자 장면 PT(sprite)·PB(ribbon) 하나를 그리고 대조한다(53.13절 FU13 —
+// 입자 장면 PT(sprite)·PB(ribbon)·PX(mesh) 하나를 그리고 대조한다(53.13절 FU13 —
 // MaterialSceneParticleCommon.h).
 void RunParticleScene(const ParticleSceneCase& scene, graphics::Device& device,
                       Allocator& allocator, render::RenderHandleTable& handles,
@@ -12305,8 +12306,14 @@ void RunParticleScene(const ParticleSceneCase& scene, graphics::Device& device,
 
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
-    const render::RenderMeshAdd meshAdds[] = {
-        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    // 둘째는 index를 반으로 나눈 섹션이 둘인 같은 cube다.
+    const uint32 halfIndices = cube.section.indexCount / 2;
+    const render::RenderMeshSection splitSections[] = {
+        {cube.section.firstIndex, halfIndices},
+        {cube.section.firstIndex + halfIndices, halfIndices}};
+    render::RenderMeshAdd meshAdds[] = {{ParticleSceneCubeMesh, MeshDescOf(cube, false)},
+                                        {ParticleSceneSplitMesh, MeshDescOf(cube, false)}};
+    meshAdds[1].desc.sections = splitSections;
     const render::RenderMaterialId meshMaterial = MaterialIdOf(TestMaterial::Translucent);
     const render::RenderMaterialId wallMaterial = MaterialIdOf(TestMaterial::LitOccluded);
     constexpr uint32 MaxObjects = 8;
@@ -12318,7 +12325,7 @@ void RunParticleScene(const ParticleSceneCase& scene, graphics::Device& device,
         instance.desc = scene.object(index);
         instance.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
         if (instance.desc.kind != render::RenderInstanceKind::Particles) {
-            instance.desc.mesh = meshAdds[0].id;
+            instance.desc.mesh = ParticleSceneCubeMesh;
             instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(
                 index == scene.wall ? &wallMaterial : &meshMaterial, 1);
         }
@@ -12347,7 +12354,7 @@ void RunParticleScene(const ParticleSceneCase& scene, graphics::Device& device,
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
-            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.meshAdds = meshAdds;
             packet.changes.adds =
                 Span<const render::RenderInstanceAdd>(instances, scene.objectCount);
             packet.changes.lightAdds = lightAdds;
@@ -27398,9 +27405,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     }
                 }
 
-                // 장면 PT(sprite 입자 — 53.13절 FU13a)와 PB(ribbon 입자 — 53.13b절 FU13b): 같은 두
-                // 렌더 경로다.
-                const ParticleSceneCase particleScenes[] = {SpriteSceneCase(), RibbonSceneCase()};
+                // 장면 PT(sprite 입자 — 53.13절 FU13a), PB(ribbon 입자 — 53.13b절 FU13b), PX(mesh
+                // 입자 — 53.13c절 FU13c): 같은 두 렌더 경로다.
+                const ParticleSceneCase particleScenes[] = {SpriteSceneCase(), RibbonSceneCase(),
+                                                            MeshSceneCase()};
                 for (const ParticleSceneCase& particleScene : particleScenes) {
                     for (const render::RenderPath particlePath : skyPaths) {
                         RunParticleScene(particleScene, device, allocator, handles,

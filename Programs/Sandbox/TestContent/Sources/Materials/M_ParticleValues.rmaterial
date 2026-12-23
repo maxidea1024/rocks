@@ -1,4 +1,4 @@
-// Renderer FU13 self-test material (Docs/Design/Renderer 53.13, scenes PT and PB): Unlit opaque, emissive = particle color + Tint parameter + one group of particle values picked by dynamic parameter 0 (age, random, speed / 1000; size / 100, rotation; radius / 100, SubUV blend, dynamic parameter 1 alpha with default 0.75; UV 0).
+// Renderer FU13 self-test material (Docs/Design/Renderer 53.13, scenes PT, PB and PX): Unlit opaque, emissive = particle color + Tint parameter + one group of particle values picked by dynamic parameter 0 (age, random, speed / 1000; size / 100, rotation; radius / 100, SubUV blend, dynamic parameter 1 alpha with default 0.75; UV 0) + dynamic parameter 1 red * the SubUV coordinates of both frames.
 {
   "format": "rocks.material-source",
   "formatVersion": 1,
@@ -136,7 +136,7 @@
             "properties": {
               "type": "CustomHlslProperties",
               "value": {
-                "code": "return Color.rgb + Tint.rgb + Select.x * float3(Age, Random, Speed / 1000.0) + Select.y * float3(Size / 100.0, Rotation) + Select.z * float3(Radius / 100.0, Blend, Fallback.w) + Select.w * float3(UV, 0.0);",
+                "code": "return Color.rgb + Tint.rgb + Select.x * float3(Age, Random, Speed / 1000.0) + Select.y * float3(Size / 100.0, Rotation) + Select.z * float3(Radius / 100.0, Blend, Fallback.w) + Select.w * float3(UV, 0.0) + Fallback.x * float3(SubUvA, SubUvB.x);",
                 "outputType": "Float3",
                 "description": "Particle values as color",
                 "inputs": [
@@ -175,6 +175,12 @@
                   },
                   {
                     "inputName": "UV"
+                  },
+                  {
+                    "inputName": "SubUvA"
+                  },
+                  {
+                    "inputName": "SubUvB"
                   }
                 ]
               }
@@ -300,6 +306,26 @@
             "to": [
               "00000000-0000-06e0-0001-00000000000f",
               "Blend"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e0-0001-000000000005",
+              "TextureCoordinate0"
+            ],
+            "to": [
+              "00000000-0000-06e0-0001-00000000000f",
+              "SubUvA"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e0-0001-000000000005",
+              "TextureCoordinate1"
+            ],
+            "to": [
+              "00000000-0000-06e0-0001-00000000000f",
+              "SubUvB"
             ]
           },
           {
