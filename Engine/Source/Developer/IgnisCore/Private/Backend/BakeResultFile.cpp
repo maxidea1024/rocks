@@ -9,21 +9,39 @@ namespace rocks::ignis {
 namespace BakeResultFile_cpp {
 
 // 할당 하나가 파일에서 차지하는 크기다.
-constexpr usize TotalsBytes = 3 * sizeof(uint64);
+constexpr usize AllocationBytes = 3 * sizeof(uint64) + 3 * sizeof(uint32);
 
 } // namespace BakeResultFile_cpp
 
 ContentHash HashBakeUnits(Span<const ContentHash> units) noexcept {
+    return HashBakeResult(units, {});
+}
+
+ContentHash HashBakeResult(Span<const ContentHash> units,
+                           Span<const ContentHash> allocations) noexcept {
+    // 단위와 할당의 경계가 달라도 해시가 달라지게 단위 수를 먼저 넣는다.
+    uint8 count[sizeof(uint64)];
+    for (usize index = 0; index < sizeof(count); ++index) {
+        count[index] = static_cast<uint8>(uint64{units.Size()} >> (index * 8));
+    }
+
     ContentHasher hasher;
+    hasher.Update(Span<const uint8>(count));
     for (const ContentHash& unit : units) {
         hasher.Update(Span<const uint8>(unit.bytes, ContentHash::Bytes));
+    }
+
+    for (const ContentHash& allocation : allocations) {
+        hasher.Update(Span<const uint8>(allocation.bytes, ContentHash::Bytes));
     }
 
     return hasher.Finish();
 }
 
 Result<void> WriteBakeResultFile(const BakeResultFile& result, Array<uint8>& out) noexcept {
-    if (result.allocations.Size() > NumericLimits<uint32>::Max()) {
+    const StringView denoiser = result.denoiser.View();
+    if (result.allocations.Size() > NumericLimits<uint32>::Max() ||
+        denoiser.ByteCount() > BakeMaxDenoiserIdentityBytes) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
@@ -33,11 +51,19 @@ Result<void> WriteBakeResultFile(const BakeResultFile& result, Array<uint8>& out
     writer.Hash(result.sceneRevision);
     writer.U32(result.unitCount);
     writer.Hash(result.checksum);
+    writer.U32(static_cast<uint32>(result.backend));
+    writer.U32(result.backendVersion);
+    writer.U32(static_cast<uint32>(denoiser.ByteCount()));
+    writer.Raw(
+        Span<const uint8>(reinterpret_cast<const uint8*>(denoiser.Data()), denoiser.ByteCount()));
     writer.U32(static_cast<uint32>(result.allocations.Size()));
-    for (const BakeSampleTotals& totals : result.allocations) {
-        writer.U64(totals.finishedSamples);
-        writer.U64(totals.rejectedSamples);
-        writer.U64(totals.overflowRays);
+    for (const BakeAllocationResult& allocation : result.allocations) {
+        writer.U64(allocation.samples.finishedSamples);
+        writer.U64(allocation.samples.rejectedSamples);
+        writer.U64(allocation.samples.overflowRays);
+        writer.U32(allocation.coveredTexels);
+        writer.U32(allocation.invalidTexels);
+        writer.U32(allocation.layers);
     }
 
     writer.Hash(ContentHasher::Hash(writer.View()));
@@ -66,9 +92,25 @@ Result<BakeResultFile> ReadBakeResultFile(Span<const uint8> bytes, Allocator& al
     out.sceneRevision = reader.Hash();
     out.unitCount = reader.U32();
     out.checksum = reader.Hash();
+    const uint32 backend = reader.U32();
+    out.backendVersion = reader.U32();
+    const uint32 denoiserBytes = reader.U32();
+    if (backend > static_cast<uint32>(BakeBackendKind::Gpu) ||
+        denoiserBytes > BakeMaxDenoiserIdentityBytes) {
+        return Result<BakeResultFile>::Failure(ErrorCode::CorruptData);
+    }
+
+    out.backend = static_cast<BakeBackendKind>(backend);
+    const Span<const uint8> denoiser = reader.Raw(denoiserBytes);
+    if (auto assigned = out.denoiser.TryAssign(
+            StringView(reinterpret_cast<const char*>(denoiser.Data()), denoiser.Size()));
+        !assigned) {
+        return Result<BakeResultFile>::Failure(assigned.Error());
+    }
+
     const uint32 count = reader.U32();
     // 손상된 개수로 큰 메모리를 잡지 않게 남은 크기와 먼저 맞춘다.
-    if (reader.Failed() || count > bytes.Size() / BakeResultFile_cpp::TotalsBytes) {
+    if (reader.Failed() || count > bytes.Size() / BakeResultFile_cpp::AllocationBytes) {
         return Result<BakeResultFile>::Failure(ErrorCode::CorruptData);
     }
 
@@ -76,10 +118,13 @@ Result<BakeResultFile> ReadBakeResultFile(Span<const uint8> bytes, Allocator& al
         return Result<BakeResultFile>::Failure(ErrorCode::OutOfMemory);
     }
 
-    for (BakeSampleTotals& totals : out.allocations) {
-        totals.finishedSamples = reader.U64();
-        totals.rejectedSamples = reader.U64();
-        totals.overflowRays = reader.U64();
+    for (BakeAllocationResult& allocation : out.allocations) {
+        allocation.samples.finishedSamples = reader.U64();
+        allocation.samples.rejectedSamples = reader.U64();
+        allocation.samples.overflowRays = reader.U64();
+        allocation.coveredTexels = reader.U32();
+        allocation.invalidTexels = reader.U32();
+        allocation.layers = reader.U32();
     }
 
     const ContentHash hash = reader.Hash();

@@ -8,8 +8,10 @@ namespace rocks {
 struct LevelLightingRegistryStats {
     // 올린 자료 수다.
     uint32 registered = 0;
-    // 기다리는 자료 수다(요청 중·manager 묶기 대기).
+    // 기다리는 자료 수다(요청 중·manager 묶기 대기·옛 판이 놓이기를 기다림).
     uint32 pending = 0;
+    // 그 가운데 다시 구운 자료를 읽으려고 옛 판이 놓이기를 기다리는 수다.
+    uint32 draining = 0;
     // 올리지 못한 자료 누적 수다(로드·형·Validate 실패).
     uint64 failed = 0;
     // 버린 늦은 callback 누적 수다(내린 뒤·다시 편입한 뒤의 Cancelled·늦은 성공).

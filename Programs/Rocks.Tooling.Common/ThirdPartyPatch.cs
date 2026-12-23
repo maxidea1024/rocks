@@ -180,8 +180,8 @@ public static class ThirdPartyPatch
 
         original.AddRange(currentLines[cursor..]);
         bool hunkReachesEnd = cursor == currentLines.Length && last is not null;
-        bool expectedCurrentFinalNewline = !(hunkReachesEnd && last!.NewMissingFinalNewline);
-        if (currentLines.Length > 0 && currentFinalNewline != expectedCurrentFinalNewline)
+        // 끝에 닿은 hunk만 끝 줄바꿈을 안다. 닿지 않으면 원본의 것이 그대로 남아 있다.
+        if (hunkReachesEnd && currentLines.Length > 0 && currentFinalNewline == last!.NewMissingFinalNewline)
         {
             throw new FormatException($"{patch.Path}: final newline of the current file does not match the patch");
         }

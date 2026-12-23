@@ -441,6 +441,8 @@ enum class LevelChange : uint8 {
     Adopted,
     // Level 파괴 요청의 첫 번째 때·Actor 파괴를 큐에 넣기 전이다(OnLevelRemoving과 같은 자리).
     Removing,
+    // 레벨 조명 자료를 다시 구웠다(World::SetLevelLightingData). Level은 그대로 있다.
+    LightingDataChanged,
 };
 
 // 스트리밍 셀이 아니라는 셀 번호다(LevelAdoptOptions::streamingCell, World::GetLevelStreamingCell).

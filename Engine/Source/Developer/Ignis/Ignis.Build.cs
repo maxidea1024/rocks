@@ -36,8 +36,11 @@ public sealed class Ignis : EngineModuleRules
     // IgnisCpu: the ray queries of the captured sky (section 14.12.2, decision IGD86).
     // MaterialRuntime: the constant program evaluation the runtime uses, so parameter expressions bake to the values the screen shows
     // (section 14.9.3, decision IGD56).
+    // LevelAssets: the level asset the publish step links to its lighting data (section 14.16.2).
+    // LevelAssetsEditor: the index tag that names the lighting data of a closed level (section 14.16.2).
     protected override string[] PrivateDependencies =>
         ["WorldIntegration", "Renderer", "Mesh", "MeshSource", "MeshTools", "AssetRuntime", "Material", "Texture",
             "TextureTools", "Terrain", "MaterialCook", "MaterialCompiler", "MaterialSchema", "NodeGraph", "ShaderCore", "AssetCooker",
-            "DeterministicMath", "RenderBase", "MaterialRuntime", "IgnisCpu", "AssetNugget", "Serialization"];
+            "DeterministicMath", "RenderBase", "MaterialRuntime", "IgnisCpu", "AssetNugget", "Serialization", "LevelAssets",
+            "LevelAssetsEditor"];
 }

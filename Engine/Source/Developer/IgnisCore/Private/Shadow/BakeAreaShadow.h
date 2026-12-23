@@ -25,7 +25,8 @@ public:
     bool IsRelevant() const noexcept;
 
     // 비추는 texel 가운데 아직 값이 없는 칸(BakeShadowNotCovered)에 보이는 비율의 제곱근을 쓴다.
-    ErrorCode WriteTo(Array<float>& channel) const noexcept;
+    // gain은 채널의 폭에 맞춘 기울기다(SteepenBakeShadow).
+    ErrorCode WriteTo(Array<float>& channel, float gain) const noexcept;
 
 private:
     ErrorCode TraceTile(const BakeTexelRect& tile) noexcept;

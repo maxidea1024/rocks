@@ -1,7 +1,9 @@
 // 라이트맵·정적 그림자·하늘 가림 인코딩(Docs/Design/Ignis 9.1·9.3·9.4·14.6.5절 — UE Lightmass
 // LightingSystem.cpp·LightmapData.cpp).
 #include <Core/Math/MathUtility.h>
+#include <DeterministicMath/DeterministicMath.h>
 #include <IgnisCore/Lightmap/LightmapEncode.h>
+#include <IgnisCore/Lightmap/LightmapQuantizer.h>
 #include <Platform/PlatformMath.h>
 
 namespace rocks::ignis {
@@ -113,15 +115,25 @@ LightmapLuvw LightmapGetLuvw(const Vec3& rgb) noexcept {
     return result;
 }
 
+// 결과가 굽기 checksum에 들어가므로 모든 기계에서 같은 bit를 내는 식을 쓴다(Docs/Design/Ignis
+// 14.15.3절). 제곱근은 IEEE가 정확한 반올림을 정하므로 그대로 쓴다.
+float LightmapLog2(float value) noexcept {
+    return static_cast<float>(deterministic::Log2(static_cast<double>(value)));
+}
+
+float LightmapBlackPoint(float logScale) noexcept {
+    return static_cast<float>(deterministic::Exp2(static_cast<double>(-LightmapHalf * logScale)));
+}
+
 // HQ·LQ LogL이다(UE log2(L + 2^−5.75), log2(L + 2^−8) / 16 + 0.5).
 float LightmapHqLogL(float luminance) noexcept {
-    const float blackPoint = platform::PlatformMath::Pow(2.0f, -LightmapHalf * LightmapHqLogScale);
-    return platform::PlatformMath::Log2(luminance + blackPoint);
+    const float blackPoint = LightmapBlackPoint(LightmapHqLogScale);
+    return LightmapLog2(luminance + blackPoint);
 }
 
 float LightmapLqLogL(float luminance) noexcept {
-    const float blackPoint = platform::PlatformMath::Pow(2.0f, -LightmapHalf * LightmapLqLogScale);
-    return platform::PlatformMath::Log2(luminance + blackPoint) / LightmapLqLogScale + LightmapHalf;
+    const float blackPoint = LightmapBlackPoint(LightmapLqLogScale);
+    return LightmapLog2(luminance + blackPoint) / LightmapLqLogScale + LightmapHalf;
 }
 
 // UE ConvertToLightSampleHelper다(계수 둘 — 색, 방향).
@@ -145,42 +157,37 @@ void LightmapConvertPair(const GatheredLightmapSample& gathered, Vec3& color,
                      -LightmapDirectionScale * dirLuma[3] * dirScale);
 }
 
-struct LightmapRange {
-    float minimum[LightmapCoefficientCount][LightmapCoefficientCount];
-    float maximum[LightmapCoefficientCount][LightmapCoefficientCount];
+void LightmapIncludeTexel(const LightmapTexelValue& texel, LightmapTexelRange& range) noexcept {
+    const auto include = [&](uint32 coefficient, uint32 channel, float value) noexcept {
+        range.minimum[coefficient][channel] = math::Min(range.minimum[coefficient][channel], value);
+        range.maximum[coefficient][channel] = math::Max(range.maximum[coefficient][channel], value);
+    };
 
-    void Include(uint32 coefficient, uint32 channel, float value) noexcept {
-        minimum[coefficient][channel] = math::Min(minimum[coefficient][channel], value);
-        maximum[coefficient][channel] = math::Max(maximum[coefficient][channel], value);
-    }
-};
-
-void LightmapIncludeTexel(const LightmapTexelValue& texel, LightmapRange& range) noexcept {
     const LightmapLuvw hq = LightmapGetLuvw(texel.coefficients[LightmapHqCoefficientIndex]);
     const float hqLogL = LightmapHqLogL(hq.l);
     for (uint32 channel = 0; channel < LightmapColorChannels; ++channel) {
-        range.Include(LightmapHqCoefficientIndex, channel, hq.uvw[channel]);
+        include(LightmapHqCoefficientIndex, channel, hq.uvw[channel]);
     }
 
-    range.Include(LightmapHqCoefficientIndex, LightmapColorChannels, hqLogL);
+    include(LightmapHqCoefficientIndex, LightmapColorChannels, hqLogL);
     const float hqDampen = math::Clamp(hq.l * LightmapDampenScale, 0.0f, 1.0f);
     for (uint32 channel = 0; channel < LightmapColorChannels; ++channel) {
-        range.Include(LightmapHqCoefficientIndex + 1, channel,
-                      hqDampen * LightmapChannel(texel.coefficients[LightmapHqCoefficientIndex + 1],
-                                                 channel));
+        include(LightmapHqCoefficientIndex + 1, channel,
+                hqDampen *
+                    LightmapChannel(texel.coefficients[LightmapHqCoefficientIndex + 1], channel));
     }
 
     const LightmapLuvw lq = LightmapGetLuvw(texel.coefficients[LightmapLqCoefficientIndex]);
     const float lqLogL = LightmapLqLogL(lq.l);
     for (uint32 channel = 0; channel < LightmapColorChannels; ++channel) {
-        range.Include(LightmapLqCoefficientIndex, channel, lqLogL * lq.uvw[channel]);
+        include(LightmapLqCoefficientIndex, channel, lqLogL * lq.uvw[channel]);
     }
 
     const float lqDampen = math::Clamp(lq.l * LightmapDampenScale, 0.0f, 1.0f);
     for (uint32 channel = 0; channel < LightmapColorChannels; ++channel) {
-        range.Include(LightmapLqCoefficientIndex + 1, channel,
-                      lqDampen * LightmapChannel(texel.coefficients[LightmapLqCoefficientIndex + 1],
-                                                 channel));
+        include(LightmapLqCoefficientIndex + 1, channel,
+                lqDampen *
+                    LightmapChannel(texel.coefficients[LightmapLqCoefficientIndex + 1], channel));
     }
 }
 
@@ -250,34 +257,37 @@ LightmapTexelValue ConvertLightmapTexel(const LightmapTexelInput& input) noexcep
     return result;
 }
 
-Result<void> QuantizeLightmap(Span<const LightmapTexelValue> texels,
-                              Span<QuantizedLightmapTexel> out,
-                              LightmapQuantization& range) noexcept {
-    if (out.Size() != texels.Size()) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    LightmapRange bounds;
+LightmapTexelRange::LightmapTexelRange() noexcept {
     for (uint32 coefficient = 0; coefficient < LightmapCoefficientCount; ++coefficient) {
         for (uint32 channel = 0; channel < LightmapCoefficientCount; ++channel) {
-            bounds.minimum[coefficient][channel] = LightmapRangeStart;
-            bounds.maximum[coefficient][channel] = -LightmapRangeStart;
+            minimum[coefficient][channel] = LightmapRangeStart;
+            maximum[coefficient][channel] = -LightmapRangeStart;
         }
     }
+}
 
-    for (const LightmapTexelValue& texel : texels) {
-        if (texel.mapped) {
-            LightmapIncludeTexel(texel, bounds);
-        }
+void LightmapTexelRange::Include(const LightmapTexelValue& texel) noexcept {
+    if (texel.mapped) {
+        LightmapIncludeTexel(texel, *this);
     }
+}
 
-    Vec4 multiply[LightmapCoefficientCount];
-    Vec4 add[LightmapCoefficientCount];
-    LightmapQuantization output;
+void LightmapTexelRange::Merge(const LightmapTexelRange& other) noexcept {
     for (uint32 coefficient = 0; coefficient < LightmapCoefficientCount; ++coefficient) {
         for (uint32 channel = 0; channel < LightmapCoefficientCount; ++channel) {
-            float& minimum = bounds.minimum[coefficient][channel];
-            float& maximum = bounds.maximum[coefficient][channel];
+            minimum[coefficient][channel] =
+                math::Min(minimum[coefficient][channel], other.minimum[coefficient][channel]);
+            maximum[coefficient][channel] =
+                math::Max(maximum[coefficient][channel], other.maximum[coefficient][channel]);
+        }
+    }
+}
+
+LightmapQuantizer::LightmapQuantizer(const LightmapTexelRange& range) noexcept {
+    for (uint32 coefficient = 0; coefficient < LightmapCoefficientCount; ++coefficient) {
+        for (uint32 channel = 0; channel < LightmapCoefficientCount; ++channel) {
+            float minimum = range.minimum[coefficient][channel];
+            float maximum = range.maximum[coefficient][channel];
             if (minimum > maximum) {
                 minimum = 0.0f;
                 maximum = 0.0f;
@@ -286,29 +296,47 @@ Result<void> QuantizeLightmap(Span<const LightmapTexelValue> texels,
             const float width = math::Max(maximum - minimum, LightmapRangeDelta);
             const float scale = 1.0f / width;
             const float offset = -minimum / width;
-            LightmapSetVectorChannel(multiply[coefficient], channel, scale);
-            LightmapSetVectorChannel(add[coefficient], channel, offset);
-            LightmapSetVectorChannel(output.scaleVectors[coefficient], channel, 1.0f / scale);
-            LightmapSetVectorChannel(output.addVectors[coefficient], channel, -offset / scale);
+            LightmapSetVectorChannel(multiply_[coefficient], channel, scale);
+            LightmapSetVectorChannel(add_[coefficient], channel, offset);
+            LightmapSetVectorChannel(restore_.scaleVectors[coefficient], channel, 1.0f / scale);
+            LightmapSetVectorChannel(restore_.addVectors[coefficient], channel, -offset / scale);
         }
     }
 
     for (uint32 channel = 0; channel < LightmapColorChannels; ++channel) {
-        Vec4& lqAdd = output.addVectors[LightmapLqCoefficientIndex];
+        Vec4& lqAdd = restore_.addVectors[LightmapLqCoefficientIndex];
         LightmapSetVectorChannel(
             lqAdd, channel, math::Max(LightmapVectorChannel(lqAdd, channel), LightmapLqMinimumAdd));
     }
 
-    output.scaleVectors[LightmapHqCoefficientIndex + 1].w = 0.0f;
-    output.addVectors[LightmapHqCoefficientIndex + 1].w = LightmapShConstantTerm;
-    output.scaleVectors[LightmapLqCoefficientIndex + 1].w = 0.0f;
-    output.addVectors[LightmapLqCoefficientIndex + 1].w = LightmapShConstantTerm;
+    restore_.scaleVectors[LightmapHqCoefficientIndex + 1].w = 0.0f;
+    restore_.addVectors[LightmapHqCoefficientIndex + 1].w = LightmapShConstantTerm;
+    restore_.scaleVectors[LightmapLqCoefficientIndex + 1].w = 0.0f;
+    restore_.addVectors[LightmapLqCoefficientIndex + 1].w = LightmapShConstantTerm;
+}
 
-    for (usize index = 0; index < texels.Size(); ++index) {
-        out[index] = LightmapQuantizeTexel(texels[index], multiply, add);
+QuantizedLightmapTexel LightmapQuantizer::Quantize(const LightmapTexelValue& texel) const noexcept {
+    return LightmapQuantizeTexel(texel, multiply_, add_);
+}
+
+Result<void> QuantizeLightmap(Span<const LightmapTexelValue> texels,
+                              Span<QuantizedLightmapTexel> out,
+                              LightmapQuantization& range) noexcept {
+    if (out.Size() != texels.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    range = output;
+    LightmapTexelRange bounds;
+    for (const LightmapTexelValue& texel : texels) {
+        bounds.Include(texel);
+    }
+
+    const LightmapQuantizer quantizer(bounds);
+    for (usize index = 0; index < texels.Size(); ++index) {
+        out[index] = quantizer.Quantize(texels[index]);
+    }
+
+    range = quantizer.Restore();
     return Result<void>::Success();
 }
 
@@ -329,7 +357,7 @@ Color EncodeSkyOcclusion(const Vec3& skyOcclusion) noexcept {
     if (squared == 1.0f) {
         direction = skyOcclusion;
     } else if (squared >= LightmapSafeNormalSquaredMinimum) {
-        const float inverse = platform::PlatformMath::InvSqrt(squared);
+        const float inverse = 1.0f / length;
         direction =
             Vec3(skyOcclusion.x * inverse, skyOcclusion.y * inverse, skyOcclusion.z * inverse);
     }
