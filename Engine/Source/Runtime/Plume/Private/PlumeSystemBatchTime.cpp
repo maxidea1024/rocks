@@ -38,8 +38,10 @@ Result<void> PlumeSystemBatch::Tick(const PlumeBatchTickArgs& args) noexcept {
     // 다른 묶음을 도는 동안(그 알림 안) 따로 돌 수 없다(한 프레임 두 번 돎). solo 묶음은 호스트
     // ManualTick·전진만 돌린다(UE solo 시뮬레이션은 컴포넌트 tick이 돌린다 — 8.20.3절). 이 묶음
     // 프레임 도중(tile 재설정 warmup의 처리기)이나 전진이 쥔 동안에도 막는다(한 프레임이 겹친다).
+    // 호스트의 열린 프레임(BeginFrame–EndFrame) 동안에는 무리 tick만 돌린다(8.22.2절).
     if (dispatching_ || home_ != nullptr || frameDepth_ > 0 || advancing_ > 0 ||
-        (host_ != nullptr && host_->ticking_ && host_->tickingBatch_ != this)) {
+        (host_ != nullptr && (host_->ticking_ || host_->frameOpen_) &&
+         host_->tickingBatch_ != this)) {
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
@@ -145,6 +147,10 @@ void PlumeSystemBatch::TickStep(const PlumeBatchTickArgs& args, const TickStepIn
 
 const Optional<float>& PlumeSystemBatch::FixedTick() const noexcept {
     return fixedTick_;
+}
+
+uint32 PlumeSystemBatch::TickGroup() const noexcept {
+    return tickGroup_;
 }
 
 bool PlumeSystemBatch::HasMaxDeltaTime(const PlumeBatchTickArgs& args) const noexcept {

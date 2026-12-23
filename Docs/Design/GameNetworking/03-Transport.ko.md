@@ -136,7 +136,7 @@ Transport 패킷의 평문 본문은 frame의 나열이다. frame은 byte 경계
 
 - 본문을 읽다 실패한 패킷은 ACK하지 않는다(받지 않은 것으로 친다). 그 전에 처리한 frame은 되돌리지 않는다. 신뢰 메시지는 순번으로 중복을 거르고, 상태는 다시 실려 온다.
 - 쓰는 순서와 예산 배분은 7.7절이 정한다.
-- 연결은 종류 1–6을 직접 처리한다. 7 이상은 끝점의 소유자가 준 `NetConnectionClient`가 맡는다: 받은 frame 읽기(`OnFrame` — 실패하면 위반으로 세고 그 패킷을 ACK하지 않는다), 보낼 frame 쓰기(`WriteFrames` — 결말을 알아야 하는 것은 항목으로 적는다), 항목의 도착·손실(`OnPacketFate`), 상태 변화(`OnStateChanged`). 신뢰 메시지는 `NetConnection::TrySendMessage`로 보내고, `OnMessage`(순서대로 — 거짓이면 위반)와 `OnMessageDelivered`(보낸 것의 도착)로 받는다.
+- 연결은 종류 1–6을 직접 처리한다. 7 이상은 끝점의 소유자가 준 `NetConnectionClient`가 맡는다: 받은 frame 읽기(`OnFrame` — 결과는 셋이다. `Accepted`, 위반으로 세고 ACK하지 않는 `Rejected`, 메모리가 없어 지금 받을 수 없을 때의 `Retry`. `Retry`는 위반이 아니고, ACK하지 않으므로 상대가 손실로 보고 다시 보낸다), 보낼 frame 쓰기(`WriteFrames` — 결말을 알아야 하는 것은 항목으로 적는다), 항목의 도착·손실(`OnPacketFate`), 상태 변화(`OnStateChanged`). 신뢰 메시지는 `NetConnection::TrySendMessage`로 보내고, `OnMessage`(순서대로 — 거짓이면 위반)와 `OnMessageDelivered`(보낸 것의 도착)로 받는다.
 - 항목의 종류 15는 연결이 메시지 조각에 쓴다. 위 계층은 0–14를 쓰고 자기 항목만 통지받는다.
 
 ## 3.6 신뢰 메시지

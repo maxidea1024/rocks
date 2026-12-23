@@ -45,13 +45,16 @@ struct PlumeCompiledSystemData;
 //   batch.Value()->RemoveInstance(instance);
 //
 // 오류(Create): compiled 없음·이미터 설정 수가 다름 InvalidArgument, 프로그램 적재 실패·데이터셋
-// 수·uniform 수·매개변수 layout·인스턴스 열을 다 쓰지 않는 시스템 스크립트·제어 열이 어긋남
-// CorruptData, 외부 함수가 있는 프로그램 Unsupported(PU7), 입력 계획 오류(PlumeScriptInputPlan),
-// 입자 스크립트 오류(PlumeEmitterScripts::Load — Active로 시작하는 이미터만 읽는다), OutOfMemory.
-// GPU·보간 생성 이미터는 Disabled로 두고 경고 로그를 한 번 낸다. 이미터 실행 실패는 그 이미터만
-// Disabled와 경고 한 번이다(PlumeEmitterInstance).
+// 수·uniform 수·매개변수 layout·인스턴스 열을 다 쓰지 않는 시스템 스크립트·제어 열이 어긋남·
+// emitterOrder가 켜진 이미터의 순열이 아님(08.21.4절) CorruptData, 외부 함수가 있는 프로그램
+// Unsupported(PU7), 입력 계획 오류(PlumeScriptInputPlan), 입자 스크립트
+// 오류(PlumeEmitterScripts::Load — Active로 시작하는 이미터만 읽는다), OutOfMemory. GPU·보간 생성
+// 이미터는 Disabled로 두고 경고 로그를 한 번 낸다. 이미터 실행 실패는 그 이미터만 Disabled와 경고
+// 한 번이다(PlumeEmitterInstance).
+//
 // 실행 중 실패는 묶음 Disabled(모든 인스턴스 실제 Disabled·요청 Complete·이미터 강제 완료·묶음
 // 밖, 데이터셋 행 0)와 경고 한 번이고 Tick은 성공이다.
+//
 // 수명: settings.compiled와 이미터 설정의 estimate는 묶음보다 오래 살아야 한다. 인스턴스 포인터는
 // RemoveInstance나 묶음이 없어질 때까지 유효하다. 스레드: 한 스레드에서 쓴다.
 class ROCKS_PLUME_API PlumeSystemBatch {
@@ -102,8 +105,9 @@ public:
     //   args.deltaTime = args.worldDeltaTime = 1.0f / 60.0f;
     //   (void)batch->Tick(args);
     // 오류: args가 PlumeBatchTickArgsValid를 어김 InvalidArgument(아무것도 바꾸지 않는다), 완료
-    // 알림 안에서 부름·호스트가 다른 묶음을 도는 중(호스트 묶음)·solo 묶음(호스트 ManualTick으로
-    // 돈다) WrongContext. 실행 실패는 오류가 아니라 묶음 Disabled로 알린다.
+    // 알림 안에서 부름·호스트가 다른 묶음을 도는 중(호스트 묶음)·호스트의 열린 프레임 중(무리
+    // tick만 돌린다 — 8.22.2절)·solo 묶음(호스트 ManualTick으로 돈다) WrongContext. 실행 실패는
+    // 오류가 아니라 묶음 Disabled로 알린다.
     Result<void> Tick(const PlumeBatchTickArgs& args) noexcept;
 
     // 실행 실패로 묶음이 꺼졌는가(그 뒤 Tick은 아무것도 하지 않고 AddInstance는 WrongContext다.
@@ -144,6 +148,9 @@ public:
 
     // 고정 틱 간격이다(settings.fixedTick — 없으면 프레임 dt로 돈다, 8.20.2절).
     const Optional<float>& FixedTick() const noexcept;
+
+    // 호스트 무리 번호다(settings.tickGroup — solo 묶음은 home 값, 8.22.2절).
+    uint32 TickGroup() const noexcept;
 
 private:
     friend class PlumeSimulationHost;
@@ -257,6 +264,9 @@ private:
     // instance를 지금 묶음(instance.batch_)에서 이 묶음으로 옮긴다(UE TransferInstance — 상태
     // 다섯). 오류: 행 붙이기·지우기·목록 늘리기 실패(아무것도 바꾸지 않는다 — 붙인 행은 되돌린다).
     Result<void> TransferInstance(PlumeSystemInstance& instance) noexcept;
+    // 같은 컴파일 결과 묶음 사이로 옮긴 instance의 이미터가 이 묶음 입자 스크립트를 가리키게
+    // 한다(PlumeSimulationHost::MoveInstance — 8.22.2절).
+    void RebindEmitterScripts(PlumeSystemInstance& instance) noexcept;
     // 이미터 index의 입자 스크립트다(solo는 home 것 — Active로 시작하지 않는 이미터는 nullptr).
     const PlumeEmitterScripts* EmitterScripts(usize index) const noexcept;
     // instance가 활성할 때 쓸 warmup이다(인스턴스 override −1이면 시스템 값). 돌 warmup이 있으면
@@ -328,6 +338,10 @@ private:
     // warmup 시스템 값(8.20.3절).
     int32 warmupTickCount_ = 0;
     float warmupTickDelta_ = 0.0f;
+    // 호스트 무리 번호와, 열린 프레임의 무리 tick 안에서 더해져 그 프레임에 돌지 않는 표시다
+    // (8.22.2절 — EndFrame이 지운다).
+    uint32 tickGroup_ = 0;
+    bool skipFrame_ = false;
     // solo 묶음의 home이다(없으면 home 묶음).
     PlumeSystemBatch* home_ = nullptr;
     // 호스트 ManualTick·MultiTick·전진이 이 묶음을 쥐고 있는 깊이다(RemoveSystem·Tick이 거절한다).

@@ -11,7 +11,8 @@ namespace rocks {
 
 PlumeSimulationHost::PlumeSimulationHost(const PlumeSimulationHostSettings& settings) noexcept
     : settings_(settings), random_(settings.seed, PlumeHostRandomStream),
-      batches_(detail::PlumeAllocator()), soloBatches_(detail::PlumeAllocator()) {
+      batches_(detail::PlumeAllocator()), soloBatches_(detail::PlumeAllocator()),
+      frameGroups_(detail::PlumeAllocator()) {
 }
 
 PlumeSimulationHost::~PlumeSimulationHost() noexcept = default;
@@ -31,6 +32,8 @@ PlumeSimulationHost::AddSystem(const PlumeSystemSimSettings& settings) noexcept 
     PlumeSystemBatch* batch = created.Value().Get();
     batch->hostRandom_ = &random_;
     batch->host_ = this;
+    // 열린 프레임의 무리 tick 안(완료 처리기)에서 더한 묶음은 다음 프레임부터 돈다(8.22.2절).
+    batch->skipFrame_ = frameOpen_ && ticking_;
     (void)batches_.TryPushBack(Move(created.Value())); // 위에서 자리를 잡았다
     return BatchResult::Success(batch);
 }
@@ -415,8 +418,8 @@ Result<void> PlumeSimulationHost::Tick(float deltaTime) noexcept {
     }
 
     // 호스트 Tick 안이거나 묶음(solo 포함)이 알림을 돌리는 중(호스트 Tick 밖 Activate·Deactivate의
-    // 알림)이면 아무것도 바꾸지 않는다(8.17.6절, 8.20.3절).
-    if (Busy()) {
+    // 알림)이면 아무것도 바꾸지 않는다(8.17.6절, 8.20.3절). 열린 프레임은 무리 tick만 돈다.
+    if (Busy() || frameOpen_) {
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
@@ -445,6 +448,126 @@ Result<void> PlumeSimulationHost::Tick(float deltaTime) noexcept {
 
     ticking_ = false;
     tickingBatch_ = nullptr;
+    return Result<void>::Success();
+}
+
+Result<void> PlumeSimulationHost::BeginFrame(float deltaTime) noexcept {
+    if (!math::IsFinite(deltaTime) || deltaTime < 0.0f) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (Busy() || frameOpen_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    // Tick의 앞부분과 같다(시간을 한 번 정해 프레임 동안 쥔다 — 8.22.2절).
+    const PlumeBatchTickArgs args =
+        MakeTickArgs(deltaTime, time_ + deltaTime, realTime_ + deltaTime);
+    if (!PlumeBatchTickArgsValid(args)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ReapSolos();
+    time_ = args.time;
+    realTime_ = args.realTime;
+    frameArgs_ = args;
+    frameGroups_.Clear();
+    frameOpen_ = true;
+    return Result<void>::Success();
+}
+
+Result<void> PlumeSimulationHost::TickGroup(uint32 group) noexcept {
+    if (!frameOpen_ || Busy()) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    for (const uint32 done : frameGroups_) {
+        if (done == group) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+    }
+
+    if (auto pushed = frameGroups_.TryPushBack(group); !pushed) {
+        return pushed;
+    }
+
+    // Tick과 같이 시작 때 수만큼 번호로 돈다(처리기의 AddSystem이 batches_를 다시 잡아도 된다 —
+    // 그 묶음은 skipFrame_ 표시로 이번 프레임 어느 무리에서도 돌지 않는다).
+    ticking_ = true;
+    const usize count = batches_.Size();
+    for (usize index = 0; index < count; ++index) {
+        PlumeSystemBatch& batch = *batches_[index];
+        if (batch.tickGroup_ != group || batch.skipFrame_) {
+            continue;
+        }
+
+        tickingBatch_ = &batch;
+        if (auto ticked = batch.Tick(frameArgs_); !ticked) {
+            ticking_ = false;
+            tickingBatch_ = nullptr;
+            return ticked;
+        }
+    }
+
+    ticking_ = false;
+    tickingBatch_ = nullptr;
+    return Result<void>::Success();
+}
+
+Result<void> PlumeSimulationHost::EndFrame() noexcept {
+    if (!frameOpen_ || Busy()) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    frameOpen_ = false;
+    for (const UniquePtr<PlumeSystemBatch>& batch : batches_) {
+        batch->skipFrame_ = false;
+    }
+
+    return Result<void>::Success();
+}
+
+bool PlumeSimulationHost::IsFrameOpen() const noexcept {
+    return frameOpen_;
+}
+
+Result<void> PlumeSimulationHost::MoveInstance(PlumeSystemInstance& instance,
+                                               PlumeSystemBatch& target) noexcept {
+    PlumeSystemBatch& source = *instance.batch_;
+    // 인자 검사(InvalidArgument)가 먼저다: 이 호스트의 두 home 묶음, 같은 컴파일 결과, 같은
+    // 이미터 스크립트 유무(이미터가 대상 스크립트를 가리키게 바꾼다).
+    if (!Owns(instance) || target.host_ != this || target.home_ != nullptr || instance.IsSolo() ||
+        target.compiled_ != source.compiled_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < source.emitterScripts_.Size(); ++index) {
+        if ((source.EmitterScripts(index) == nullptr) !=
+            (target.EmitterScripts(index) == nullptr)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    if (Busy() || instance.removed_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (&source == &target) {
+        return Result<void>::Success();
+    }
+
+    // 꺼진 묶음의 인스턴스를 켜진 묶음으로 옮기면 다시 돌게 된다(SetSolo와 같은 규칙).
+    if (source.disabled_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (auto moved = target.TransferInstance(instance); !moved) {
+        return moved;
+    }
+
+    target.RebindEmitterScripts(instance);
+    // 꺼진 묶음으로 와 Disabled가 됐으면 그 알림을 돌린다.
+    target.DispatchNotifications();
     return Result<void>::Success();
 }
 

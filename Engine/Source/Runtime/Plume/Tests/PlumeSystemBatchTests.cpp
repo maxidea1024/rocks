@@ -1,3 +1,5 @@
+#include <PlumeTestFixtures/PlumeHandSystem.h>
+
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/LogSystem.h>
@@ -17,8 +19,6 @@
 #include <Plume/PlumeSystemBatch.h>
 #include <PlumeVm/PlumeVmProgramBuilder.h>
 #include <TestSupport/Test.h>
-
-#include "PlumeHandSystem.h"
 
 #include <string.h>
 
