@@ -62,7 +62,7 @@ class CutsceneTrigger : ScriptableComponent {
   - **stream의 주인:** 실행을 시작한 instance다. 그 실행이 다른 객체의 함수를 불러도 시작한 instance의 stream을 쓴다. 한 instance의 모든 실행(handler·hook·정지했다 재개한 실행)이 stream 하나를 이어 쓴다. instance 없이 도는 실행(최상위 함수)은 session의 stream을 쓰고, World가 바뀌면 새 seed로 다시 시작한다. 예외로, 네이티브 코드가 스크립트의 override를 부르면 그 override를 가진 instance가 실행을 시작한 것이다.
   - **seed:** World seed와 instance의 안정 key를 섞은 값이고, instance가 `Random`을 처음 쓸 때 정한다(`World::RandomSeedOf`). key가 이미 객체 하나를 가리키므로 클래스 TypeId는 넣지 않는다. 안정 key는 다음과 같다.
     - **레벨에 놓인 Actor, 게임이 ID를 정해 Spawn한 Actor:** Entity ID. 레벨을 내렸다 올리면 새 instance이므로 같은 값을 처음부터 다시 뽑는다.
-    - **게임 중 Spawn한 Actor(prefab 포함):** 그 World에서 게임 중 Spawn한 순번. 놓인 Actor는 세지 않는다. 스트리밍으로 올라온 Actor가 Spawn한 것은 세므로, 레벨이 올라오는 시점이 실행마다 다르면 그 뒤의 순번이 달라질 수 있다.
+    - **게임 중 Spawn한 Actor(prefab 포함):** 그 World에서 게임 중 Spawn한 순번. 놓인 Actor는 세지 않는다. World를 시작할 때 만드는 persistent Level의 WorldSettings가 늘 첫 순번이다. 스트리밍으로 올라온 Actor가 Spawn한 것은 세므로, 레벨이 올라오는 시점이 실행마다 다르면 그 뒤의 순번이 달라질 수 있다.
     - **저장에서 되살린 Actor:** 되살린 순번. 게임 중 Spawn 순번과 따로 센다. Entity ID는 그 저장을 만든 실행이 낸 난수라 쓰지 않는다.
     - **Component 등 Actor 아래 객체:** 그 Actor의 key와 이름.
   - **World seed:** `WorldCreateDesc::seed`, 없으면 `EngineConfig::worldSeed`, 그것도 없으면 OS 난수다. `World::Seed()`로 읽어 남기면 같은 실행을 되풀이할 수 있다. `EngineConfig::worldSeed`는 모든 World에 같은 값을 준다(맵을 옮겨 만든 World도 같다). `--deterministic` 명령줄은 AppInfo 구현이 `EngineConfig::worldSeed`를 채운다.

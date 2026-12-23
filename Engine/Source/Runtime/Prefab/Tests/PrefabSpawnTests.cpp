@@ -181,9 +181,10 @@ struct SpawnScene {
     }
 
     template <class T>
-    ObjectHandle Author() noexcept {
+    ObjectHandle Author(const Guid& entity = Guid{}) noexcept {
         SpawnParams params;
         params.level = sourceLevel;
+        params.entityGuid = entity;
         auto actor = source->SpawnActor<T>(params);
         CHECK(actor);
         return actor ? actor.Value() : ObjectHandle{};
@@ -656,7 +657,8 @@ TEST(SpawnPrefab_RandomSeedRepeatsWithTheWorldSeed) {
     for (uint32 run = 0; run < RunCount; ++run) {
         SpawnScene scene(40 + run);
         REQUIRE(scene.Ready());
-        const ObjectHandle roots[] = {scene.Author<SaveActor>()};
+        // 인스턴스의 Entity ID는 원형 Actor의 ID에서 파생한다. 에셋처럼 실행마다 같게 둔다.
+        const ObjectHandle roots[] = {scene.Author<SaveActor>(Guid{0x524f4f54, 1})};
         auto archetype = scene.Make(roots, SpawnAsset);
         REQUIRE(archetype);
         World& world = *scene.target;

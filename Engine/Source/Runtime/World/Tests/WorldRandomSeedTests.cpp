@@ -188,7 +188,10 @@ TEST(WorldRandomSeed_ValuesStayTheSame) {
     REQUIRE(component);
     CHECK(world.RandomSeedOf(ObjectHandle{}) == 0xda69973d2e09bc2cull);
     CHECK(world.RandomSeedOf(placed) == 0x3d8460ac346630afull);
-    CHECK(world.RandomSeedOf(spawned) == 0x6695f9e94d9b5ab3ull);
+    // 순번 1은 World가 시작할 때 만든 persistent Level의 WorldSettings다.
+    CHECK(world.RandomSeedOf(world.LevelWorldSettings(world.PersistentLevel())) ==
+          0x6695f9e94d9b5ab3ull);
+    CHECK(world.RandomSeedOf(spawned) == 0xced8941864185340ull);
     CHECK(world.RandomSeedOf(respawned) == 0xbc9ad35069119744ull);
     // 이름은 "SeedComponent_0"이다.
     CHECK(world.RandomSeedOf(component.Value()) == 0x46d0dce4315efc81ull);
