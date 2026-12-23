@@ -8,6 +8,7 @@
 #include "CurveKeyInsertion.h"
 #include "CurveViewTrack.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Charts/ChartTicks.h>
@@ -24,6 +25,7 @@ namespace rocks::ui {
 
 namespace {
 
+constexpr LogCategory LogCurvePaint{"ToolElements.Curves"};
 // 격자 선의 불투명도다(글자색에 곱한다).
 constexpr float CurveMinorGridAlpha = 0.05f;
 constexpr float CurveMajorGridAlpha = 0.10f;
@@ -131,15 +133,16 @@ Result<void> CurveView::PaintTrack(PaintList& list, const Track& track, bool hov
 
     // 점은 x가 줄지 않는다. 첫 키와 마지막 키의 x로 셋으로 나눈다(경계 점은 양쪽이 함께 쓴다).
     const CurveSpace space = SpaceOf(track);
-    const double firstKey = space.TimeToPixel(track.keys[0].time);
-    const double lastKey = space.TimeToPixel(track.keys[track.keys.Size() - 1].time);
+    // 점과 같은 float로 재야 키 자신의 점이 키 밖으로 밀리지 않는다.
+    const float firstKey = space.ToPixel(track.keys[0].time, 0).x;
+    const float lastKey = space.ToPixel(track.keys[track.keys.Size() - 1].time, 0).x;
     usize first = 0;
-    while (first < points.Size() && static_cast<double>(points[first].x) < firstKey) {
+    while (first < points.Size() && points[first].x < firstKey) {
         ++first;
     }
 
     usize last = first;
-    while (last < points.Size() && static_cast<double>(points[last].x) <= lastKey) {
+    while (last < points.Size() && points[last].x <= lastKey) {
         ++last;
     }
 
@@ -295,8 +298,8 @@ Result<void> CurveView::OnPaint(PaintList& list, int32 layer) const noexcept {
                    : Move(painted);
 }
 
-Result<SharedPtr<Element>> CurveView::MakeHoverToolTip() noexcept {
-    using Made = Result<SharedPtr<Element>>;
+Result<Text> CurveView::HoverText() const noexcept {
+    using Made = Result<Text>;
     const Track* track = FindTrack(hovered_.curve);
     if (track == nullptr || gesture_ != Gesture::None || !space_.IsValid()) {
         return Made::Failure(ErrorCode::NotFound);
@@ -325,12 +328,34 @@ Result<SharedPtr<Element>> CurveView::MakeHoverToolTip() noexcept {
         return Made::Failure(written.Error());
     }
 
-    auto label =
-        MakePlainLabel(allocator_, shaper_,
-                       CurveToolTipText.Format({{"Name", track->source->Name()},
-                                                {"Time", Text::FromValue(timeText.View())},
-                                                {"Value", Text::FromValue(valueText.View())}}),
-                       fontSize_);
+    return Made::Success(CurveToolTipText.Format({{"Name", track->source->Name()},
+                                                  {"Time", Text::FromValue(timeText.View())},
+                                                  {"Value", Text::FromValue(valueText.View())}}));
+}
+
+void CurveView::UpdateHoverToolTip() noexcept {
+    const SharedPtr<TextLabel> label = hoverLabel_.Lock();
+    if (!label) {
+        return;
+    }
+
+    auto text = HoverText();
+    if (auto bound = text ? BindPlainLabel(*label, shaper_, text.Value(), fontSize_)
+                          : Result<void>::Failure(text.Error());
+        !bound) {
+        Log::Warning(LogCurvePaint, "The curve tooltip could not be updated: {Error}",
+                     ErrorCodeName(bound.Error()));
+    }
+}
+
+Result<SharedPtr<Element>> CurveView::MakeHoverToolTip() noexcept {
+    using Made = Result<SharedPtr<Element>>;
+    auto text = HoverText();
+    if (!text) {
+        return Made::Failure(text.Error());
+    }
+
+    auto label = MakePlainLabel(allocator_, shaper_, text.Value(), fontSize_);
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
     if (!label || !tip) {
         return Made::Failure(!label ? label.Error() : tip.Error());
@@ -340,6 +365,7 @@ Result<SharedPtr<Element>> CurveView::MakeHoverToolTip() noexcept {
         return Made::Failure(built.Error());
     }
 
+    hoverLabel_ = WeakPtr<TextLabel>(label.Value());
     return Made::Success(tip.Value());
 }
 

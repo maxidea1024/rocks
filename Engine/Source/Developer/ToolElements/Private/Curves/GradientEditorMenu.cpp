@@ -68,6 +68,10 @@ Result<void> GradientEditor::OpenColorPicker(uint32 user) noexcept {
     return pickerAnchor_->OpenAt(at, user, FocusCause::Pointer);
 }
 
+bool GradientEditor::IsSelected(uint32 version) const noexcept {
+    return selected_ && selectionVersion_ == version;
+}
+
 ColorPicker* GradientEditor::Picker() const noexcept {
     return picker_.Lock().Get();
 }
@@ -89,10 +93,10 @@ Result<SharedPtr<Element>> GradientEditor::MakePicker() noexcept {
     args.useAlpha = false;
     args.settings = pickerSettings_;
     args.themes = themes_;
-    args.onCommitted =
-        Delegate<void(LinearColor)>::CreateLambda([this](LinearColor color) noexcept {
-            // 확인은 색을 바꾸지 않아도 알린다.
-            if (!IsNearlySameColor(color, SelectedColor())) {
+    args.onCommitted = Delegate<void(LinearColor)>::CreateLambda(
+        [this, selection = selectionVersion_](LinearColor color) noexcept {
+            // 확인은 색을 바꾸지 않아도 알린다. 그사이 다른 정지점을 골랐으면 쓰지 않는다.
+            if (IsSelected(selection) && !IsNearlySameColor(color, SelectedColor())) {
                 WriteLive(color);
             }
         });
@@ -161,7 +165,12 @@ Result<void> GradientEditor::AddOpacityBox(MenuBuilder& menu) noexcept {
         FinishLive(true);
     }));
     spin.SetOnCommitted(Delegate<void(double, SpinCommitReason)>::CreateLambda(
-        [this, dragging, write](double value, SpinCommitReason) noexcept {
+        [this, dragging, write, selection = selectionVersion_](double value,
+                                                               SpinCommitReason) noexcept {
+            if (!IsSelected(selection)) {
+                return;
+            }
+
             if (*dragging) {
                 write(value);
                 return;
@@ -200,8 +209,8 @@ Result<void> GradientEditor::AddTimeBox(MenuBuilder& menu) noexcept {
     }
 
     box.Value()->SetOnCommitted(Delegate<void(double, SpinCommitReason)>::CreateLambda(
-        [this](double value, SpinCommitReason) noexcept {
-            if (!selected_ || IsSameFieldValue(value, selected_->time)) {
+        [this, selection = selectionVersion_](double value, SpinCommitReason) noexcept {
+            if (!IsSelected(selection) || IsSameFieldValue(value, selected_->time)) {
                 return;
             }
 

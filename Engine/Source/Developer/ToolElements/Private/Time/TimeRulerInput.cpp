@@ -95,6 +95,12 @@ PointerReply TimeRuler::OnPointerEvent(const PointerEvent& event) noexcept {
         return Element::OnPointerEvent(event);
     }
 
+    // 끌기를 시작한 포인터만 그 끌기를 잇고 끝낸다.
+    if (gesture_ != Gesture::None && event.type != PointerEventType::Wheel &&
+        !grip_.IsFrom(event)) {
+        return {.handled = true};
+    }
+
     switch (event.type) {
     case PointerEventType::Wheel:
         if (TimeNavigation::Wheel(*scale_, local->x, width, event.wheel,
@@ -122,6 +128,10 @@ PointerReply TimeRuler::OnPress(const PointerEvent& event, Vec2 local) noexcept 
     if (gesture_ != Gesture::None) {
         return {.handled = true};
     }
+
+    // 고른 것을 고치는 글자 칸이 선택이 바뀌기 전에 확정하게 초점을 먼저 받는다.
+    TakePointerFocus(*this, event.userId);
+    grip_ = PointerGrip::Of(event);
 
     switch (event.button) {
     case input::MouseButton::Left:
@@ -234,7 +244,8 @@ PointerReply TimeRuler::OnRelease(const PointerEvent& event, Vec2 local) noexcep
             IsPlayRangePart() ? scale_->PlayRange() : scale_->SelectionRange();
         WriteRange(last ? *last : startRange_, EditChange::Final);
         if (listener_) {
-            listener_->EndEdit(true);
+            // 제자리로 돌려놓았으면 바뀐 것이 없다.
+            listener_->EndEdit(last && !(*last == startRange_));
         }
 
         break;
@@ -358,7 +369,10 @@ void TimeRuler::CancelGesture() noexcept {
 }
 
 void TimeRuler::OnPointerCaptureLost(PointerSource source, uint32 user, uint32 pointer) noexcept {
-    CancelGesture();
+    if (grip_.Is(source, user, pointer)) {
+        CancelGesture();
+    }
+
     Element::OnPointerCaptureLost(source, user, pointer);
 }
 

@@ -63,15 +63,20 @@ Result<void> GradientEditor::PaintBar(PaintList& list, int32 layer) const noexce
                    : Move(painted);
 }
 
-Result<void> GradientEditor::PaintStop(PaintList& list, const GradientStopMark& stop, bool selected,
-                                       int32 layer) const noexcept {
+bool GradientEditor::IsStopShown(const GradientStopMark& stop) const noexcept {
+    // 반 픽셀은 끝 정지점의 반올림이다.
     const Box2<float> bar = BarBox();
     const float x = TimeToX(stop.time);
-    // 막대 밖 시간의 정지점은 그리지 않는다. 반 픽셀은 끝 정지점의 반올림이다.
-    if (x < bar.min.x - 0.5f || x > bar.max.x + 0.5f) {
+    return x >= bar.min.x - 0.5f && x <= bar.max.x + 0.5f;
+}
+
+Result<void> GradientEditor::PaintStop(PaintList& list, const GradientStopMark& stop, bool selected,
+                                       int32 layer) const noexcept {
+    if (!IsStopShown(stop)) {
         return Result<void>::Success();
     }
 
+    const float x = TimeToX(stop.time);
     const Geometry& geometry = GetGeometry();
     const Vec2 size = icons::GradientStopSize;
     const Vec2 swatch = icons::GradientStopSwatchSize;

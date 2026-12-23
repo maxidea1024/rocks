@@ -293,6 +293,12 @@ PointerReply TrackLaneView::OnPointerEvent(const PointerEvent& event) noexcept {
         return Element::OnPointerEvent(event);
     }
 
+    // 끌기를 시작한 포인터만 그 끌기를 잇고 끝낸다.
+    if (gesture_ != Gesture::None && event.type != PointerEventType::Wheel &&
+        !grip_.IsFrom(event)) {
+        return {.handled = true};
+    }
+
     switch (event.type) {
     case PointerEventType::Wheel:
         if (OnWheel(event, *local)) {
@@ -342,6 +348,11 @@ PointerReply TrackLaneView::OnPress(const PointerEvent& event, Vec2 local) noexc
         return {.handled = true};
     }
 
+    // 고른 것을 고치는 글자 칸이 선택이 바뀌기 전에 확정하게 초점을 먼저 받는다.
+    TakePointerFocus(*this, event.userId);
+    grip_ = PointerGrip::Of(event);
+
+    Sync();
     const TrackHit hit = HitTestLocal(local);
     switch (event.button) {
     case input::MouseButton::Left: {
@@ -443,6 +454,8 @@ void TrackLaneView::UpdateDrag() noexcept {
 }
 
 Result<void> TrackLaneView::FinishDrag(bool apply) noexcept {
+    // 제자리로 돌려놓고 놓으면 바뀐 것이 없으니 기록을 남기지 않는다.
+    apply = apply && drag_->HasMoved();
     Result<void> ended = apply ? drag_->Finish() : Result<void>::Success();
     const bool applied = apply && ended;
     if (applied) {
@@ -570,7 +583,10 @@ void TrackLaneView::CancelGesture() noexcept {
 
 void TrackLaneView::OnPointerCaptureLost(PointerSource source, uint32 user,
                                          uint32 pointer) noexcept {
-    CancelGesture();
+    if (grip_.Is(source, user, pointer)) {
+        CancelGesture();
+    }
+
     Element::OnPointerCaptureLost(source, user, pointer);
 }
 

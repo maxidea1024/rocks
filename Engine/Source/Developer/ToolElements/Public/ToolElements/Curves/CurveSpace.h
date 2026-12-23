@@ -32,6 +32,9 @@ public:
     // 보이는 범위다. ViewRangeLimit 안으로 자르고 ViewRangeMinimumSpan보다 짧으면 가운데를
     // 지켜 늘린다. 비유한이거나 거꾸로면 InvalidArgument이고 바꾸지 않는다.
     Result<void> SetView(const Interval<double>& time, const Interval<double>& value) noexcept;
+    // 값 축만 바꾼다. 화면을 옮기는 것이 아니라 곡선마다 다른 배율을 얹는 변환이라 SetView처럼
+    // 범위를 자르지 않는다(자르면 그림과 잡는 자리가 어긋난다). 비었거나 뒤집힌 범위는 무시한다.
+    void MapValue(const Interval<double>& value) noexcept;
     // 음수·비유한은 0으로 둔다.
     void SetSize(Vec2 pixels) noexcept;
     // 그릴 넓이가 있는지다. 거짓이면 아래 변환을 쓰지 않는다.

@@ -151,6 +151,8 @@ Result<CurveId> CurveView::AddCurve(CurveSource& source) noexcept {
         fitPending_ = true;
         // 함께 쓰는 시간 축은 곡선을 더했다고 바꾸지 않는다.
         fitPendingTime_ = !timeScale_;
+        fitPendingValue_ = true;
+        fitPendingSelected_ = false;
     }
 
     TracksChanged();
@@ -255,8 +257,7 @@ CurveSpace CurveView::SpaceOf(const Track& track) const noexcept {
     }
 
     const double scale = track.range.Size();
-    (void)space.SetView(space_.Time(),
-                        {track.range.min + shown.min * scale, track.range.min + shown.max * scale});
+    space.MapValue({track.range.min + shown.min * scale, track.range.min + shown.max * scale});
     return space;
 }
 
@@ -359,6 +360,16 @@ void CurveView::FitValue() noexcept {
 }
 
 void CurveView::Fit(bool selected, bool fitTime, bool fitValue) noexcept {
+    if (!space_.IsValid()) {
+        // 첫 배치가 크기를 주면 같은 맞춤을 한다.
+        fitPendingTime_ = fitTime || (fitPending_ && fitPendingTime_);
+        fitPendingValue_ = fitValue || (fitPending_ && fitPendingValue_);
+        fitPendingSelected_ = selected;
+        fitPending_ = true;
+        InvalidateArrangement();
+        return;
+    }
+
     selected = selected && !selection_.IsEmpty();
     Optional<Interval<double>> time;
     Optional<Interval<double>> value;
@@ -391,7 +402,7 @@ void CurveView::Fit(bool selected, bool fitTime, bool fitValue) noexcept {
     }
 
     if (!selected && fitValue && mode_ != CurveViewMode::Absolute) {
-        if (space_.IsValid() && value) {
+        if (value) {
             // Absolute로 돌아갔을 때도 전체가 보이게 한다.
             absoluteValue_ =
                 PaddedView(*value, absoluteValue_, static_cast<double>(space_.Size().y));
@@ -413,13 +424,6 @@ void CurveView::Fit(bool selected, bool fitTime, bool fitValue) noexcept {
 }
 
 void CurveView::FitTo(const Interval<double>& time, const Interval<double>& value) noexcept {
-    if (!space_.IsValid()) {
-        fitPending_ = true;
-        fitPendingTime_ = true;
-        InvalidateArrangement();
-        return;
-    }
-
     const double height = static_cast<double>(space_.Size().y);
     // 키가 없어 지금 범위를 그대로 받은 축은 여백을 더하지 않는다.
     const Interval<double> nextTime =
@@ -435,7 +439,7 @@ void CurveView::FitTo(const Interval<double>& time, const Interval<double>& valu
 void CurveView::ApplyPendingFit() noexcept {
     if (fitPending_ && space_.IsValid()) {
         fitPending_ = false;
-        Fit(false, fitPendingTime_, true);
+        Fit(fitPendingSelected_, fitPendingTime_, fitPendingValue_);
     }
 }
 

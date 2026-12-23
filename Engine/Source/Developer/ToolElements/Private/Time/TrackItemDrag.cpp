@@ -2,6 +2,7 @@
 
 #include "../Editing/OverlappedKeys.h"
 
+#include <Core/Containers/HashMap.h>
 #include <Core/Math/MathUtility.h>
 #include <ToolElements/Time/TimeScale.h>
 
@@ -76,16 +77,57 @@ Result<void> TrackItemDrag::Move(const TimeScale& scale, double seconds,
         }
     }
 
-    return source_->MoveItems(last_.View(), change);
+    return Write(false, change);
+}
+
+bool TrackItemDrag::HasMoved() const noexcept {
+    for (usize i = 0; i < start_.Size(); ++i) {
+        if (last_[i].start != start_[i].start || last_[i].end != start_[i].end) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> TrackItemDrag::Write(bool restore, EditChange change) noexcept {
+    const Array<TrackItemPlace>& places = restore ? start_ : last_;
+    if (places.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto written = source_->MoveItems(places.View(), change);
+    if (written || written.Error() != ErrorCode::NotFound) {
+        return written;
+    }
+
+    // 끄는 동안 밖에서 지운 항목이 있다. 그것만 빼고 나머지를 옮긴다.
+    const usize before = start_.Size();
+    TrackItem item;
+    for (usize i = before; i > 0; --i) {
+        if (source_->FindItem(start_[i - 1].id, item)) {
+            continue;
+        }
+
+        (void)origins_.TryRemoveAt(i - 1);
+        (void)start_.TryRemoveAt(i - 1);
+        (void)last_.TryRemoveAt(i - 1);
+    }
+
+    if (start_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    return start_.Size() == before ? rocks::Move(written)
+                                   : source_->MoveItems(places.View(), change);
 }
 
 Result<void> TrackItemDrag::Finish() noexcept {
-    return source_->MoveItems(last_.View(), EditChange::Final);
+    return Write(false, EditChange::Final);
 }
 
 Result<void> TrackItemDrag::Cancel() noexcept {
-    return IsEmpty() ? Result<void>::Success()
-                     : source_->MoveItems(start_.View(), EditChange::Final);
+    return Write(true, EditChange::Final);
 }
 
 void TrackItemDrag::Clear() noexcept {
@@ -115,7 +157,8 @@ Result<void> TrackItemDrag::RemoveOverlapped() noexcept {
 }
 
 Result<void> TrackItemDrag::RemoveOverlappedIn(usize lane) noexcept {
-    HashSet<TrackItemId> moved(allocator_);
+    // 옮긴 키의 처음 시간이다.
+    HashMap<TrackItemId, double> moved(allocator_);
     Interval<double> reach(0, 0);
     for (usize i = 0; i < last_.Size(); ++i) {
         // 시간이 그대로면 이 끌기가 겹치게 한 것이 아니다.
@@ -126,7 +169,7 @@ Result<void> TrackItemDrag::RemoveOverlappedIn(usize lane) noexcept {
 
         reach = moved.IsEmpty() ? Interval<double>(last_[i].start, last_[i].start)
                                 : reach.ExpandedToInclude(last_[i].start);
-        if (auto added = moved.Add(last_[i].id); !added) {
+        if (auto added = moved.Insert(last_[i].id, start_[i].start); !added) {
             return Result<void>::Failure(added.Error());
         }
     }
@@ -146,6 +189,7 @@ Result<void> TrackItemDrag::RemoveOverlappedIn(usize lane) noexcept {
         TrackItemId id;
         double time;
         usize order;
+        bool readOnly;
     };
     Array<Key> keys(allocator_);
     for (const TrackItem& item : items) {
@@ -153,7 +197,8 @@ Result<void> TrackItemDrag::RemoveOverlappedIn(usize lane) noexcept {
             continue;
         }
 
-        if (auto added = keys.TryPushBack({item.id, item.start, keys.Size()}); !added) {
+        if (auto added = keys.TryPushBack({item.id, item.start, keys.Size(), item.readOnly});
+            !added) {
             return added;
         }
     }
@@ -165,8 +210,14 @@ Result<void> TrackItemDrag::RemoveOverlappedIn(usize lane) noexcept {
     Array<TrackItemId> removed(allocator_);
     auto collected = VisitOverlappedKeys(
         keys.Size(), [&](usize i) noexcept { return keys[i].time; },
-        [&](usize i) noexcept { return moved.Contains(keys[i].id); },
-        [&](usize i) noexcept { return removed.TryPushBack(keys[i].id); });
+        [&](usize i) noexcept {
+            const double* from = moved.Find(keys[i].id);
+            return from ? Optional<double>(*from) : Optional<double>();
+        },
+        [&](usize i) noexcept {
+            // 읽기 전용 키는 겹쳐도 지우지 못한다.
+            return keys[i].readOnly ? Result<void>::Success() : removed.TryPushBack(keys[i].id);
+        });
     return collected && !removed.IsEmpty() ? source_->RemoveItems(removed.View())
                                            : rocks::Move(collected);
 }

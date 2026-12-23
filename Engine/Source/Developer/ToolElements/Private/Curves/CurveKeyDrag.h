@@ -36,6 +36,8 @@ public:
     // Move와 같다.
     Result<void> MoveTo(usize index, Optional<double> time, Optional<double> value,
                         EditChange change) noexcept;
+    // 마지막 자리가 처음과 다른 키가 있는지다.
+    bool HasMoved() const noexcept;
     // 마지막 자리를 Final로 쓴다.
     Result<void> Finish() noexcept;
     // 시간이 바뀐 키와 겹친 다른 키를 지운다. 옮긴 키끼리 겹치면 시간 순서로 뒤의 것이 남는다.
@@ -59,6 +61,9 @@ private:
     };
 
     Result<void> RemoveOverlappedIn(const Group& group) noexcept;
+    // 처음 자리나 마지막 자리를 소스에 쓴다. 끄는 동안 밖에서 지운 키는 빼고 다시 쓴다(소스는
+    // 하나라도 없으면 모두 거절한다).
+    Result<void> Write(Group& group, bool restore, EditChange change) noexcept;
 
     Allocator& allocator_;
     Array<Group> groups_;

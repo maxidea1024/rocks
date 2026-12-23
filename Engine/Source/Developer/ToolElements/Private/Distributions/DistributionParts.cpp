@@ -304,14 +304,14 @@ Result<void> DistributionValueBox::AddPreviews(DistributionParts& parts) noexcep
     return Result<void>::Success();
 }
 
-Result<void> DistributionValueBox::AddGradient(DistributionParts& parts) noexcept {
+Result<Interval<double>> DistributionValueBox::GradientTime() noexcept {
     // 보이는 시간 밖에 키가 있으면 거기까지 넓힌다.
     Interval<double> time = args_.gradientTime;
     Array<CurveKeyView> keys(allocator_);
     const uint32 channels = StoredChannels();
     for (uint32 channel = 0; channel < channels; ++channel) {
         if (auto read = source_->Curve(channel).ReadKeys(keys); !read) {
-            return read;
+            return Result<Interval<double>>::Failure(read.Error());
         }
 
         if (!keys.IsEmpty()) {
@@ -320,9 +320,36 @@ Result<void> DistributionValueBox::AddGradient(DistributionParts& parts) noexcep
         }
     }
 
+    return Result<Interval<double>>::Success(time);
+}
+
+void DistributionValueBox::FitGradientTime() noexcept {
+    if (!parts_ || !parts_->gradient) {
+        return;
+    }
+
+    auto time = GradientTime();
+    auto fitted = time ? Result<void>::Success() : Result<void>::Failure(time.Error());
+    if (time && !(time.Value() == parts_->gradient->TimeRange())) {
+        fitted = parts_->gradient->SetTimeRange(time.Value());
+    }
+
+    if (!fitted) {
+        Log::Warning(LogDistributionParts, "The gradient could not show every stop: {Error}",
+                     ErrorCodeName(fitted.Error()));
+    }
+}
+
+Result<void> DistributionValueBox::AddGradient(DistributionParts& parts) noexcept {
+    const auto time = GradientTime();
+    if (!time) {
+        return Result<void>::Failure(time.Error());
+    }
+
+    const uint32 channels = StoredChannels();
     auto made = SharedPtr<GradientEditor>::TryMake(allocator_, allocator_, shaper_, platform_);
     auto ready = made ? made.Value()->Initialize({.fontSize = args_.fontSize,
-                                                  .time = time,
+                                                  .time = time.Value(),
                                                   .listener = args_.listener,
                                                   .themes = args_.themes})
                       : Result<void>::Failure(made.Error());

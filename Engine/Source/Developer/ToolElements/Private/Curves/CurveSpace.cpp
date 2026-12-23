@@ -14,6 +14,12 @@ Result<void> CurveSpace::SetView(const Interval<double>& time,
     return Result<void>::Success();
 }
 
+void CurveSpace::MapValue(const Interval<double>& value) noexcept {
+    if (value.IsValid() && value.Size() > 0) {
+        value_ = value;
+    }
+}
+
 void CurveSpace::SetSize(Vec2 pixels) noexcept {
     size_ = pixels.IsFinite() ? Vec2(math::Max(pixels.x, 0.0f), math::Max(pixels.y, 0.0f)) : Vec2{};
 }

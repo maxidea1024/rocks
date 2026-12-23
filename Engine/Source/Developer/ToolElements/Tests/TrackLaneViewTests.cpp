@@ -91,6 +91,17 @@ public:
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
+        if (change == EditChange::Final && failFinals > 0) {
+            --failFinals;
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (const TrackItemPlace& place : places) {
+            if (Find(static_cast<uint64>(place.id)) == nullptr) {
+                return Result<void>::Failure(ErrorCode::NotFound);
+            }
+        }
+
         for (const TrackItemPlace& place : places) {
             for (FakeItem& item : items) {
                 if (item.id == place.id) {
@@ -137,6 +148,8 @@ public:
     int32 reads = 0;
     int32 finals = 0;
     bool failMoves = false;
+    // 다음 확정 쓰기를 이만큼 거절한다.
+    int32 failFinals = 0;
 };
 
 // 400×60 픽셀에 0–10초, 10 fps다: 1초 = 40 px, 한 프레임 = 4 px. 20 px 행 넷 가운데 셋이 보인다.
@@ -325,6 +338,55 @@ TEST(ToolElements_TrackLaneViewRemovesOverlappedKeys) {
     CHECK(Near(bench.Start(10), 2) && bench.tracks.Find(11) == nullptr);
     CHECK(bench.tracks.Find(20) != nullptr && bench.tracks.Find(12) != nullptr);
     CHECK(bench.log.begun == 1 && bench.log.kept == 1);
+}
+
+TEST(ToolElements_TrackLaneViewKeepsKeysThatWereAlreadyTogether) {
+    TrackBench bench;
+    REQUIRE(bench.Make());
+    // 처음부터 붙어 있던 키 21과 읽기 전용 키 22다.
+    REQUIRE(bench.tracks.Key(21, 1, 1.00005));
+    REQUIRE(bench.tracks.Add({TrackItemId{22}, 1, TrackItemKind::Key, 2, 2, true}));
+    REQUIRE(bench.Paint());
+    REQUIRE(bench.view->Select(TrackItemId{10}, SelectMode::Replace));
+    REQUIRE(bench.view->Select(TrackItemId{21}, SelectMode::Add));
+    REQUIRE(bench.Drag({40, 30}, {80, 30}));
+    CHECK(Near(bench.Start(10), 2) && Near(bench.Start(21), 2));
+    CHECK(bench.tracks.Find(11) == nullptr && bench.tracks.Find(22) != nullptr);
+    CHECK(bench.log.kept == 1);
+}
+
+TEST(ToolElements_TrackLaneViewDragSurvivesOutsideChanges) {
+    TrackBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.view->Select(TrackItemId{10}, SelectMode::Replace));
+    REQUIRE(bench.view->Select(TrackItemId{12}, SelectMode::Add));
+    REQUIRE(bench.Send(PointerEventType::Down, {40, 30}));
+    REQUIRE(bench.Send(PointerEventType::Move, {50, 30}));
+    // 끄는 동안 하나가 사라져도 나머지는 따라온다.
+    const TrackItemId gone{12};
+    REQUIRE(bench.tracks.RemoveItems({&gone, 1}));
+    REQUIRE(bench.Send(PointerEventType::Move, {60, 30}));
+    CHECK(Near(bench.Start(10), 1.5));
+    // 다른 포인터는 끌기를 움직이거나 끝내지 않는다.
+    PointerEvent other{PointerEventType::Up, {200, 30}};
+    other.pointerId = 3;
+    other.source = PointerSource::Touch;
+    CHECK(bench.view->OnPointerEvent(other).handled);
+    bench.view->OnPointerCaptureLost(PointerSource::Touch, 0, 3);
+    CHECK(bench.view->IsDragging() && Near(bench.Start(10), 1.5));
+    REQUIRE(bench.Send(PointerEventType::Up, {60, 30}));
+    CHECK(Near(bench.Start(10), 1.5) && bench.log.kept == 1);
+
+    // 제자리로 돌려놓으면 기록하지 않는다.
+    REQUIRE(bench.Send(PointerEventType::Down, {60, 30}));
+    REQUIRE(bench.Send(PointerEventType::Move, {100, 30}));
+    REQUIRE(bench.Send(PointerEventType::Up, {60, 30}));
+    CHECK(Near(bench.Start(10), 1.5) && bench.log.kept == 1 && bench.log.dropped == 1);
+
+    // 확정만 실패해도 처음 자리로 돌리고 묶음을 버린다.
+    bench.tracks.failFinals = 1;
+    REQUIRE(bench.Drag({60, 30}, {68, 30}));
+    CHECK(Near(bench.Start(10), 1.5) && bench.log.kept == 1 && bench.log.dropped == 2);
 }
 
 TEST(ToolElements_TrackLaneViewKeyboard) {

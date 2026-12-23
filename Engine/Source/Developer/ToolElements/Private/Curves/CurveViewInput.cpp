@@ -128,6 +128,11 @@ CurveHit CurveView::HitTestLocal(Vec2 local) const noexcept {
 
 void CurveView::SetHovered(const CurveHit& hit) noexcept {
     if (hit == hovered_) {
+        // 같은 곡선을 따라 움직이면 열린 툴팁의 시간과 값만 바뀐다.
+        if (hit.curve != CurveId::None && !hit.IsKey()) {
+            UpdateHoverToolTip();
+        }
+
         return;
     }
 
@@ -146,6 +151,12 @@ PointerReply CurveView::OnPointerEvent(const PointerEvent& event) noexcept {
     const Optional<Vec2> local = LocalPoint(*this, event.position);
     if (!initialized_ || !local || !space_.IsValid()) {
         return Element::OnPointerEvent(event);
+    }
+
+    // 끌기를 시작한 포인터만 그 끌기를 잇고 끝낸다.
+    if (gesture_ != Gesture::None && event.type != PointerEventType::Wheel &&
+        !grip_.IsFrom(event)) {
+        return {.handled = true};
     }
 
     switch (event.type) {
@@ -180,6 +191,10 @@ PointerReply CurveView::OnPress(const PointerEvent& event, Vec2 local) noexcept 
     if (gesture_ != Gesture::None) {
         return {.handled = true};
     }
+
+    // 고른 것을 고치는 글자 칸이 선택이 바뀌기 전에 확정하게 초점을 먼저 받는다.
+    TakePointerFocus(*this, event.userId);
+    grip_ = PointerGrip::Of(event);
 
     SyncAll();
     button_ = event.button;
@@ -285,6 +300,10 @@ void CurveView::PressMiddle(const PointerEvent& event, Vec2 local) noexcept {
     // Shift는 고른 키를 옮기겠다는 뜻이다(UE).
     if (track == nullptr || track->source->IsReadOnly() ||
         (ModifiersOf(*this, event.userId).shift && !selection_.IsEmpty())) {
+        // 손잡이를 골랐으면 키가 아니라 손잡이를 끈다(UE).
+        selection_.ForEach([this](const CurveKeyRef& ref) noexcept {
+            pressPart_ = ref.part != CurveKeyPart::Key ? ref.part : pressPart_;
+        });
         return;
     }
 
@@ -478,6 +497,8 @@ void CurveView::UpdateKeyDrag(uint32 user, EditChange change) noexcept {
 }
 
 void CurveView::EndKeyDrag(bool apply) noexcept {
+    // 제자리로 돌려놓고 놓으면 바뀐 것이 없으니 기록을 남기지 않는다.
+    apply = apply && (insertion_->IsActive() || drag_->HasMoved());
     Result<void> ended = apply ? drag_->Finish() : Result<void>::Success();
     const bool applied = apply && ended;
     if (applied) {
@@ -692,7 +713,10 @@ void CurveView::CancelGesture() noexcept {
 }
 
 void CurveView::OnPointerCaptureLost(PointerSource source, uint32 user, uint32 pointer) noexcept {
-    CancelGesture();
+    if (grip_.Is(source, user, pointer)) {
+        CancelGesture();
+    }
+
     Element::OnPointerCaptureLost(source, user, pointer);
 }
 

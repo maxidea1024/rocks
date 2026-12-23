@@ -209,6 +209,20 @@ TEST(ToolElements_CurveViewDragsHandlesAsOneEdit) {
     CHECK(bench.curves[0].Keys()[1].leaveTangent == 0);
 }
 
+TEST(ToolElements_CurveViewMiddleButtonDragsSelectedHandles) {
+    Bench bench;
+    REQUIRE(MakeCubic(bench, CurveTangentMode::User));
+    const CurveKeyRef middle = bench.KeyAt(bench.first, 1);
+    REQUIRE(bench.view->Select({bench.a, middle.key, CurveKeyPart::Leave}, SelectMode::Replace));
+    REQUIRE(bench.Paint());
+    // 빈 곳에서 끌어도 키가 아니라 고른 손잡이가 움직인다.
+    REQUIRE(bench.Drag({20, 10}, {20, 40}, input::MouseButton::Middle));
+    CHECK(Near(static_cast<double>(bench.curves[0].Keys()[1].time), 5));
+    CHECK(Near(static_cast<double>(bench.curves[0].Keys()[1].value), 0.5));
+    CHECK(bench.curves[0].Keys()[1].leaveTangent < 0);
+    CHECK(bench.log.kept == 1);
+}
+
 TEST(ToolElements_CurveViewWeightedHandleKeepsItsDirection) {
     Bench bench;
     REQUIRE(MakeCubic(bench, CurveTangentMode::User));

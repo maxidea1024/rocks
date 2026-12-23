@@ -7,6 +7,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
 #include <ToolElements/Editing/EditListener.h>
+#include <ToolElements/Editing/PointerGrip.h>
 #include <ToolElements/Editing/SelectMode.h>
 #include <ToolElements/Time/TimeScaleChange.h>
 #include <ToolElements/Time/TimeTick.h>
@@ -94,7 +95,8 @@ public:
     void SetOnRightClick(ClickHandler&& handler) noexcept;
 
     // 아래는 편집 묶음 하나다. 바꿀 것이 없으면(읽기 전용뿐이거나 선택이 비었으면) 묶음을 열지 않고
-    // 성공한다. 끌고 있으면 Busy다. 실패하면 바뀐 것을 되돌린 뒤 그 오류를 돌려준다.
+    // 성공한다. 끌고 있으면 Busy다. 옮기다 실패하면 되돌린 뒤 그 오류를 돌려준다. 겹친
+    // 키를 지우지 못한 오류면 옮긴 자리는 남는다.
     Result<void> DeleteSelected() noexcept;
     // 고른 항목을 steps프레임(프레임이 없으면 보이는 폭의 1%씩) 옮긴다.
     Result<void> NudgeSelected(int32 steps) noexcept;
@@ -219,6 +221,8 @@ private:
 
     Gesture gesture_ = Gesture::None;
     input::MouseButton button_ = input::MouseButton::Left;
+    // 지금 끌기를 시작한 포인터다.
+    PointerGrip grip_;
     TrackItemPart pressPart_ = TrackItemPart::Body;
     Vec2 pressAt_{};
     Vec2 dragAt_{};

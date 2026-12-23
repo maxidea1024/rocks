@@ -85,6 +85,11 @@ void AddFrameSteps(IntervalList& list, double interval, int32 perSecond) noexcep
     }
 }
 
+// 1을 더하면 값이 바뀌는 번호인지다. 넘으면 눈금을 셀 수 없다.
+bool CanCount(double index) noexcept {
+    return math::Abs(index) < 9007199254740992.0;
+}
+
 } // namespace
 
 TimeTickStep FindTimeTickStep(const TimeFormat& format, double pixelsPerSecond,
@@ -102,7 +107,8 @@ TimeTickStep FindTimeTickStep(const TimeFormat& format, double pixelsPerSecond,
     double second = 1;
     if (!format.rate) {
         AddDecimalSteps(list, 1, smallest, 1);
-    } else if (const double fps = math::Round(format.rate->AsDecimal()); fps >= 1) {
+    } else if (format.rate->AsDecimal() >= 1) {
+        const double fps = math::Round(format.rate->AsDecimal());
         const double interval = format.rate->AsInterval();
         AddFrameSteps(list, interval, static_cast<int32>(fps));
         second = format.display == TimeDisplay::Seconds ? 1 : fps * interval;
@@ -131,7 +137,7 @@ Result<void> BuildTimeTicks(const Interval<double>& range, const TimeTickStep& s
     const double divisions = step.divisions;
     const double first = math::Floor(range.min / step.major) * divisions;
     const double last = math::Floor(range.max / step.major * divisions);
-    if (!(last - first < MaximumTicks)) {
+    if (!(last - first < MaximumTicks) || !CanCount(first) || !CanCount(last)) {
         return Result<void>::Success();
     }
 

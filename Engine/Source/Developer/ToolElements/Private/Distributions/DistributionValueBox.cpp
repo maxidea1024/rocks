@@ -298,6 +298,7 @@ void DistributionValueBox::Sync() noexcept {
     if (const uint64 revision = source_->Revision(); revision != revision_) {
         revision_ = revision;
         ShowValues();
+        FitGradientTime();
     }
 }
 

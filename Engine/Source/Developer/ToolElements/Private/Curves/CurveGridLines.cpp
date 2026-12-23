@@ -36,7 +36,9 @@ Result<double> BuildCurveGridLines(const Interval<double>& range, double pixels,
     const double minor = step / CurveGridMinorDivisions;
     const double first = math::Ceil(range.min / minor);
     const double last = math::Floor(range.max / minor);
-    if (!(minor > 0) || !(last - first < CurveGridMaximumLines)) {
+    // 2^53을 넘는 번호는 1을 더해도 바뀌지 않아 셀 수 없다.
+    if (!(minor > 0) || !(last - first < CurveGridMaximumLines) ||
+        !(math::Max(math::Abs(first), math::Abs(last)) < 9007199254740992.0)) {
         return Result<double>::Success(0);
     }
 

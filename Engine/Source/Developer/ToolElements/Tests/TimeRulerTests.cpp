@@ -168,6 +168,28 @@ TEST(ToolElements_TimeRulerMovesRangeEnds) {
     CHECK(bench.ruler->HitTest({43, 5}) == TimeRulerPart::Ruler);
 }
 
+TEST(ToolElements_TimeRulerFollowsOnePointer) {
+    RulerBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Send(PointerEventType::Down, 100));
+    REQUIRE(bench.Send(PointerEventType::Move, 120));
+    PointerEvent other{PointerEventType::Up, {300, 15}};
+    other.pointerId = 2;
+    other.source = PointerSource::Touch;
+    CHECK(bench.ruler->OnPointerEvent(other).handled);
+    bench.ruler->OnPointerCaptureLost(PointerSource::Touch, 0, 2);
+    CHECK(bench.ruler->IsScrubbing() && Near(bench.scrubbed, 3) && bench.final == 0);
+    REQUIRE(bench.Send(PointerEventType::Up, 120));
+    CHECK(bench.final == 1);
+
+    // 범위를 제자리로 돌려놓으면 기록하지 않는다.
+    REQUIRE(bench.Send(PointerEventType::Down, 43));
+    REQUIRE(bench.Send(PointerEventType::Move, 83));
+    REQUIRE(bench.Send(PointerEventType::Up, 43));
+    CHECK(Near(bench.scale->PlayRange()->min, 1));
+    CHECK(bench.log.begun == 1 && bench.log.dropped == 1 && bench.log.kept == 0);
+}
+
 TEST(ToolElements_TimeRulerNavigates) {
     RulerBench bench;
     REQUIRE(bench.Make());

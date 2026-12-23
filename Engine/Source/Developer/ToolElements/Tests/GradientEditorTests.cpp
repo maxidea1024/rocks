@@ -302,6 +302,49 @@ TEST(ToolElements_GradientEditorPicksColorInOneEdit) {
     bench.app.Shutdown();
 }
 
+TEST(ToolElements_GradientEditorIgnoresLateEditsOfAnotherStop) {
+    GradientBench bench;
+    REQUIRE(bench.MakeThree());
+    REQUIRE(bench.editor->Select(GradientStopKind::Color, 1));
+    REQUIRE(bench.editor->OpenColorPicker());
+    REQUIRE(bench.Paint());
+    REQUIRE(bench.editor->Picker() != nullptr);
+    // 창을 연 채 다른 정지점을 고르면, 늦게 확정한 색은 그 정지점에 써지지 않는다.
+    REQUIRE(bench.editor->Select(GradientStopKind::Color, 2));
+    EditableText& hex = bench.editor->Picker()->HexBox()->Editor();
+    REQUIRE(bench.app.SetFocus(0, hex, FocusCause::Pointer));
+    hex.SelectAllText();
+    const StringView red("FF0000");
+    for (usize i = 0; i < red.ByteCount(); ++i) {
+        REQUIRE(bench.app.RouteKey(0, input::InputEvent::Text(static_cast<uint8>(red.Data()[i]))));
+    }
+
+    REQUIRE(bench.Tap(input::Key::Enter));
+    CHECK(bench.curves[0].Keys()[2].value == 0.0f && bench.curves[2].Keys()[2].value == 1.0f);
+    CHECK(bench.log.begun == 0);
+    bench.app.Shutdown();
+}
+
+TEST(ToolElements_GradientEditorKeepsNoEditWhenDraggedBack) {
+    GradientBench bench;
+    REQUIRE(bench.MakeThree());
+    REQUIRE(bench.Send(PointerEventType::Down, {106.5f, 8}));
+    REQUIRE(bench.Send(PointerEventType::Move, {146.5f, 8}));
+    REQUIRE(bench.Send(PointerEventType::Move, {106.5f, 8}));
+    REQUIRE(bench.Send(PointerEventType::Up, {106.5f, 8}));
+    CHECK(bench.Colors()[1].time == 0.5);
+    CHECK(bench.log.begun == 1 && bench.log.dropped == 1 && bench.log.kept == 0);
+}
+
+TEST(ToolElements_GradientEditorSkipsHiddenStops) {
+    GradientBench bench;
+    REQUIRE(bench.AddColor(0, {1, 0, 0, 1}) && bench.AddColor(1.02, {0, 0, 1, 1}) && bench.Make());
+    // 막대 밖이라 그리지 않은 정지점은 잡히지 않고, 끝에 새로 넣는다.
+    REQUIRE(bench.Click({208, 8}));
+    REQUIRE(bench.Colors().Size() == 3);
+    CHECK(bench.Colors()[1].time == 1);
+}
+
 void CollectMenuRows(Element& element, Array<MenuRow*>& rows) noexcept {
     if (auto* row = ElementCast<MenuRow>(&element)) {
         CHECK(rows.TryPushBack(row));

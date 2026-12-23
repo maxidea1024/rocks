@@ -297,9 +297,13 @@ void GradientEditor::SetOnSelectionChanged(ChangedHandler&& handler) noexcept {
     onSelectionChanged_ = Move(handler);
 }
 
-void GradientEditor::SelectMark(const Optional<GradientStopMark>& mark) noexcept {
+void GradientEditor::SelectMark(const Optional<GradientStopMark>& mark, bool sameStop) noexcept {
     const bool same = mark.HasValue() == selected_.HasValue() &&
                       (!mark || (mark->SameKeys(*selected_) && mark->time == selected_->time));
+    if (!sameStop && !(mark && selected_ && mark->SameKeys(*selected_))) {
+        ++selectionVersion_;
+    }
+
     selected_ = mark;
     if (!same) {
         InvalidatePaint();
@@ -334,7 +338,7 @@ void GradientEditor::Sync() noexcept {
         }
     }
 
-    SelectMark(next);
+    SelectMark(next, true);
 }
 
 void GradientEditor::StopsChanged() noexcept {
@@ -676,6 +680,8 @@ Result<void> GradientEditor::WriteColor(const LinearColor& color, EditChange cha
 }
 
 Result<void> GradientEditor::CloseEdit(bool apply) noexcept {
+    // 제자리로 돌려놓았으면 바뀐 것이 없으니 기록을 남기지 않는다.
+    apply = apply && drag_->HasMoved();
     Result<void> closed = apply ? drag_->Finish() : Result<void>::Success();
     const bool applied = apply && closed;
     if (applied) {

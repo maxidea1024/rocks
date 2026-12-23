@@ -2,6 +2,7 @@
 
 #include "../Editing/OverlappedKeys.h"
 
+#include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 
 namespace rocks::ui {
@@ -58,7 +59,7 @@ Result<void> CurveKeyDrag::Move(usize index, double time, double value, const Cu
         last.value = value != 0 ? CurveSnap::Apply(start.value + value, snap.value) : start.value;
     }
 
-    return group.source->MoveKeys(group.last.View(), change);
+    return Write(group, false, change);
 }
 
 Result<void> CurveKeyDrag::MoveTo(usize index, Optional<double> time, Optional<double> value,
@@ -69,12 +70,65 @@ Result<void> CurveKeyDrag::MoveTo(usize index, Optional<double> time, Optional<d
         group.last[i].value = value ? *value : group.start[i].value;
     }
 
-    return group.source->MoveKeys(group.last.View(), change);
+    return Write(group, false, change);
+}
+
+bool CurveKeyDrag::HasMoved() const noexcept {
+    for (const Group& group : groups_) {
+        for (usize i = 0; i < group.start.Size(); ++i) {
+            if (group.last[i].time != group.start[i].time ||
+                group.last[i].value != group.start[i].value) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+Result<void> CurveKeyDrag::Write(Group& group, bool restore, EditChange change) noexcept {
+    const Array<CurveKeyMove>& places = restore ? group.start : group.last;
+    if (places.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto written = group.source->MoveKeys(places.View(), change);
+    if (written || written.Error() != ErrorCode::NotFound) {
+        return written;
+    }
+
+    // 끄는 동안 밖에서 지운 키가 있다. 그것만 빼고 나머지를 옮긴다.
+    Array<CurveKeyView> keys(allocator_);
+    HashSet<uint32> alive(allocator_);
+    if (auto read = group.source->ReadKeys(keys); !read) {
+        return read;
+    }
+
+    for (const CurveKeyView& key : keys) {
+        if (auto added = alive.Add(key.handle.value); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    const usize before = group.start.Size();
+    for (usize i = before; i > 0; --i) {
+        if (!alive.Contains(group.start[i - 1].handle.value)) {
+            (void)group.start.TryRemoveAt(i - 1);
+            (void)group.last.TryRemoveAt(i - 1);
+        }
+    }
+
+    if (group.start.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    return group.start.Size() == before ? rocks::Move(written)
+                                        : group.source->MoveKeys(places.View(), change);
 }
 
 Result<void> CurveKeyDrag::Finish() noexcept {
-    for (const Group& group : groups_) {
-        if (auto moved = group.source->MoveKeys(group.last.View(), EditChange::Final); !moved) {
+    for (Group& group : groups_) {
+        if (auto moved = Write(group, false, EditChange::Final); !moved) {
             return moved;
         }
     }
@@ -94,8 +148,8 @@ Result<void> CurveKeyDrag::RemoveOverlapped() noexcept {
 
 Result<void> CurveKeyDrag::Cancel() noexcept {
     Result<void> result = Result<void>::Success();
-    for (const Group& group : groups_) {
-        auto restored = group.source->MoveKeys(group.start.View(), EditChange::Final);
+    for (Group& group : groups_) {
+        auto restored = Write(group, true, EditChange::Final);
         if (!restored && result) {
             result = rocks::Move(restored);
         }
@@ -117,7 +171,8 @@ void CurveKeyDrag::RemoveCurve(CurveId curve) noexcept {
 }
 
 Result<void> CurveKeyDrag::RemoveOverlappedIn(const Group& group) noexcept {
-    HashSet<uint32> moved(allocator_);
+    // 옮긴 키의 처음 시간이다.
+    HashMap<uint32, double> moved(allocator_);
     Array<CurveKeyView> keys(allocator_);
     auto ready = moved.Reserve(group.last.Size());
     if (ready) {
@@ -134,7 +189,7 @@ Result<void> CurveKeyDrag::RemoveOverlappedIn(const Group& group) noexcept {
             continue;
         }
 
-        if (auto added = moved.Add(group.last[i].handle.value); !added) {
+        if (auto added = moved.Insert(group.last[i].handle.value, group.start[i].time); !added) {
             return Result<void>::Failure(added.Error());
         }
     }
@@ -142,7 +197,10 @@ Result<void> CurveKeyDrag::RemoveOverlappedIn(const Group& group) noexcept {
     Array<CurveKeyHandle> removed(allocator_);
     auto collected = VisitOverlappedKeys(
         keys.Size(), [&](usize i) noexcept { return keys[i].time; },
-        [&](usize i) noexcept { return moved.Contains(keys[i].handle.value); },
+        [&](usize i) noexcept {
+            const double* from = moved.Find(keys[i].handle.value);
+            return from ? Optional<double>(*from) : Optional<double>();
+        },
         [&](usize i) noexcept { return removed.TryPushBack(keys[i].handle); });
     return collected && !removed.IsEmpty() ? group.source->RemoveKeys(removed.View())
                                            : rocks::Move(collected);

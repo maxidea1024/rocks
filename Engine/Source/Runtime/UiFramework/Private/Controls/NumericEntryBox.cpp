@@ -527,10 +527,14 @@ void NumericEntryBox::SyncFieldVisibility() noexcept {
 
 Result<void> NumericEntryBox::RefreshText() noexcept {
     // 치는 중에는 글자를 바꾸지 않는다.
-    if (!text_ || text_->Editor().IsFocused()) {
-        return Result<void>::Success();
-    }
+    return !text_ || text_->Editor().IsFocused() ? Result<void>::Success() : WriteShownText();
+}
 
+Result<void> NumericEntryBox::RevertText() noexcept {
+    return text_ ? WriteShownText() : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+Result<void> NumericEntryBox::WriteShownText() noexcept {
     String text(allocator_);
     if (value_) {
         auto formatted = FormatNumberWithUnit(value_.Value(), FormatOptions(), units_, text);

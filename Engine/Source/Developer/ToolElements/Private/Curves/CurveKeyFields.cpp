@@ -26,10 +26,16 @@ constexpr TextLiteral CurveFieldMixedText =
 
 void ShowField(NumericEntryBox& box, const Optional<double>& value, bool mixed,
                bool enabled) noexcept {
+    const bool changed = !(box.Value() == value);
     auto shown =
         box.SetUndeterminedText(mixed ? Text(CurveFieldMixedText) : Text::FromValue(StringView()));
     if (shown) {
         shown = box.SetValue(value);
+    }
+
+    // 치는 중이어도 값이 밖에서 바뀌었으면 옛 글자를 버린다. 남기면 초점을 잃을 때 옛 값을 쓴다.
+    if (shown && changed) {
+        shown = box.RevertText();
     }
 
     if (!shown) {

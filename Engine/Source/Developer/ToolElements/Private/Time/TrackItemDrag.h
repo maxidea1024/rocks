@@ -29,6 +29,8 @@ public:
     // 처음 자리에서 seconds만큼 옮기거나 자른다. 결과는 scale의 프레임에 맞춘다. 오류:
     // TrackLaneSource::MoveItems와 같다.
     Result<void> Move(const TimeScale& scale, double seconds, EditChange change) noexcept;
+    // 마지막 자리가 처음과 다른 항목이 있는지다.
+    bool HasMoved() const noexcept;
     // 마지막 자리를 Final로 쓴다.
     Result<void> Finish() noexcept;
     // 시간이 바뀐 키와 겹친 같은 행의 다른 키를 지운다. Finish 뒤에 부른다.
@@ -43,6 +45,9 @@ private:
     };
 
     Result<void> RemoveOverlappedIn(usize lane) noexcept;
+    // 처음 자리나 마지막 자리를 소스에 쓴다. 끄는 동안 밖에서 지운 항목은 빼고 다시 쓴다(소스는
+    // 하나라도 없으면 모두 거절한다).
+    Result<void> Write(bool restore, EditChange change) noexcept;
 
     Allocator& allocator_;
     TrackLaneSource* source_ = nullptr;

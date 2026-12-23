@@ -129,6 +129,9 @@ private:
     Result<void> SetUpField(NumericEntryBox& field) const noexcept;
     Result<void> AddPreviews(DistributionParts& parts) noexcept;
     Result<void> AddGradient(DistributionParts& parts) noexcept;
+    // 그라데이션이 보일 시간이다. args_.gradientTime 밖의 키까지 넓힌다.
+    Result<Interval<double>> GradientTime() noexcept;
+    void FitGradientTime() noexcept;
     Result<SharedPtr<Element>> MakeMenu() noexcept;
 
     uint32 StoredChannels() const noexcept;

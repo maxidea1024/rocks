@@ -9,6 +9,7 @@
 #include <ToolElements/Colors/ColorPickerSettings.h>
 #include <ToolElements/Editing/EditChange.h>
 #include <ToolElements/Editing/EditListener.h>
+#include <ToolElements/Editing/PointerGrip.h>
 #include <ToolElements/Curves/GradientSources.h>
 #include <ToolElements/Curves/GradientStopMark.h>
 #include <UiCore/Element.h>
@@ -148,12 +149,18 @@ private:
     // 그 자리의 줄이다. 막대나 밖이면 비어 있다.
     Optional<GradientStopKind> StripAt(Vec2 local) const noexcept;
     const GradientStopMark* StopAt(Vec2 local) const noexcept;
+    // 메뉴나 색 고르기 창을 열 때의 선택이 그대로인지다. 늦은 확정이 다른 정지점에 써지지 않게
+    // 본다.
+    bool IsSelected(uint32 version) const noexcept;
+    // 정지점이 보이는 시간 안에 있는지다. 밖의 것은 그리지도 잡지도 않는다.
+    bool IsStopShown(const GradientStopMark& stop) const noexcept;
 
     void StartPolling() noexcept;
     // 소스가 바뀌었으면 다시 읽고 선택을 맞춘다.
     void Sync() noexcept;
     void StopsChanged() noexcept;
-    void SelectMark(const Optional<GradientStopMark>& mark) noexcept;
+    // sameStop은 바깥 변경을 따라간 같은 정지점이라는 뜻이다(핸들이 바뀌어도 선택은 그대로다).
+    void SelectMark(const Optional<GradientStopMark>& mark, bool sameStop = false) noexcept;
     Result<void> SampleBar() noexcept;
     Result<void> MakeHint(GradientStopKind kind, SharedPtr<TextLabel>& out) noexcept;
 
@@ -198,6 +205,8 @@ private:
     Interval<double> time_{0, 1};
     UniquePtr<GradientStopTable> table_;
     Optional<GradientStopMark> selected_;
+    // 다른 정지점을 고를 때마다 는다.
+    uint32 selectionVersion_ = 0;
     ChangedHandler onSelectionChanged_;
     SharedPtr<MenuAnchor> menu_;
     SharedPtr<MenuAnchor> pickerAnchor_;
@@ -217,6 +226,8 @@ private:
 
     Gesture gesture_ = Gesture::None;
     input::MouseButton button_ = input::MouseButton::Left;
+    // 지금 끌기를 시작한 포인터다.
+    PointerGrip grip_;
     Vec2 pressAt_{};
     // 누른 정지점의 시간과 누른 자리의 시간 차이다.
     double grabOffset_ = 0;

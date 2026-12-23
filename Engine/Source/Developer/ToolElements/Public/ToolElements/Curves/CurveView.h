@@ -6,6 +6,7 @@
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <ToolElements/Editing/EditListener.h>
+#include <ToolElements/Editing/PointerGrip.h>
 #include <ToolElements/Curves/CurveGridLine.h>
 #include <ToolElements/Curves/CurveHit.h>
 #include <ToolElements/Editing/SelectMode.h>
@@ -162,7 +163,8 @@ public:
     void RemoveOnKeysChanged(DelegateHandle handle) noexcept;
 
     // 아래는 모두 편집 묶음 하나다. 바꿀 것이 없으면(읽기 전용 곡선뿐이거나 선택이 비었으면) 묶음을
-    // 열지 않고 성공한다. 끌고 있으면 Busy다. 실패하면 바뀐 것을 되돌린 뒤 그 오류를 돌려준다.
+    // 열지 않고 성공한다. 끌고 있으면 Busy다. 옮기다 실패하면 되돌린 뒤 그 오류를
+    // 돌려준다. 겹친 키를 지우지 못한 오류면 옮긴 자리는 남는다.
     Result<void> DeleteSelected() noexcept;
     // 고른 키를 시간 스냅 steps칸(스냅이 없으면 보이는 폭의 1%씩) 옮긴다.
     Result<void> NudgeSelected(int32 steps) noexcept;
@@ -332,6 +334,10 @@ private:
     void CancelGesture() noexcept;
     void SetHovered(const CurveHit& hit) noexcept;
     Result<SharedPtr<Element>> MakeHoverToolTip() noexcept;
+    // 올려놓은 곡선의 이름과 그 자리의 시간·값이다. 오류: 올려놓은 곡선이 없으면 NotFound, 할당
+    // 실패.
+    Result<Text> HoverText() const noexcept;
+    void UpdateHoverToolTip() noexcept;
 
     void BeginEdit(const Text& label) noexcept;
     void EndEdit(bool applied) noexcept;
@@ -373,6 +379,8 @@ private:
     bool fitPending_ = false;
     // 미룬 맞춤이 시간 축도 바꾸는지다.
     bool fitPendingTime_ = false;
+    bool fitPendingValue_ = true;
+    bool fitPendingSelected_ = false;
     Array<CurveGridLine> valueLines_;
     Array<TimeTick> timeTicks_;
     // 눈금 글자의 너비를 재는 레이블이다. 그리지 않는다.
@@ -382,10 +390,13 @@ private:
     uint64 samples_ = 0;
     CurveHit hovered_;
     Vec2 hoverAt_{};
+    WeakPtr<TextLabel> hoverLabel_;
 
     // 누름 상태다.
     Gesture gesture_ = Gesture::None;
     input::MouseButton button_ = input::MouseButton::Left;
+    // 지금 끌기를 시작한 포인터다.
+    PointerGrip grip_;
     Vec2 pressAt_{};
     Vec2 dragAt_{};
     // 누른 자리의 시간이다(값은 곡선마다 다르므로 Track이 갖는다).

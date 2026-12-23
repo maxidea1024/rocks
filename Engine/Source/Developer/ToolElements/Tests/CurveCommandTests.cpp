@@ -458,6 +458,40 @@ TEST(ToolElements_CurveKeyFieldsKeepUntouchedValues) {
     CHECK(bench.TextOf(bench.fields->ValueBox()) == "0.1");
 }
 
+TEST(ToolElements_CurveKeyFieldsCommitToTheKeyTheyShow) {
+    FieldBench bench;
+    REQUIRE(bench.MakeFields());
+    const auto put = [&bench](StringView text) noexcept {
+        bool sent = bench.Focus(bench.fields->ValueBox()->TextBox()->Editor());
+        for (usize i = 0; sent && i < text.ByteCount(); ++i) {
+            sent = static_cast<bool>(
+                bench.app.RouteKey(0, input::InputEvent::Text(static_cast<uint8>(text.Data()[i]))));
+        }
+
+        return sent;
+    };
+    // Enter 없이 화면의 다른 키를 누르면 앞 키에 확정한 뒤 고른다. 숫자 칸이 화면을 덮으므로
+    // 누름은 화면에 바로 준다.
+    REQUIRE(SelectKey(bench, bench.first, 1));
+    REQUIRE(put("0.75"));
+    PointerEvent press{PointerEventType::Down, bench.At(8, 0)};
+    press.button = input::MouseButton::Left;
+    CHECK(bench.view->OnPointerEvent(press).handled);
+    press.type = PointerEventType::Up;
+    CHECK(bench.view->OnPointerEvent(press).handled);
+    CHECK(KeyOf(bench, 0, 1).value == 0.75f && KeyOf(bench, 0, 2).value == 0.0f);
+    CHECK(bench.log.kept == 1);
+    CHECK(bench.fields->TimeBox()->Value() && *bench.fields->TimeBox()->Value() == 8.0);
+
+    // 함수로 선택을 바꾸면 치던 글자를 버리고 새 키의 값을 보인다.
+    REQUIRE(put("9"));
+    REQUIRE(SelectKey(bench, bench.first, 1));
+    CHECK(bench.TextOf(bench.fields->ValueBox()) == "0.75");
+    REQUIRE(bench.Focus(*bench.view));
+    CHECK(KeyOf(bench, 0, 1).value == 0.75f && KeyOf(bench, 0, 2).value == 0.0f);
+    CHECK(bench.log.begun == 1);
+}
+
 TEST(ToolElements_CurveKeyFieldsStopListeningWhenDestroyed) {
     Bench bench;
     REQUIRE(bench.Make());

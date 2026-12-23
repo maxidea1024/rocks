@@ -78,6 +78,8 @@ TEST(ToolElements_TimeTickStepPicksTheSmallestThatFits) {
     // 29.97 fps를 프레임으로 보이면 1초는 30프레임이다. 초로 보이면 1초다.
     CHECK(Near(step(Framed(30000, 1001), 40).major, 1.001));
     CHECK(Near(step(Framed(30000, 1001, TimeDisplay::Seconds), 40).major, 1));
+    // 1 fps보다 조금 느린 속도도 프레임 단위로 센다(반올림하면 1초로 잘못 센다).
+    CHECK(Near(step(Framed(7, 10), 40).major, 10.0 / 7));
     // 한 프레임이 2초인 느린 속도다.
     CHECK(Near(step(Framed(1, 2), 1).major, 40));
 
@@ -108,6 +110,9 @@ TEST(ToolElements_TimeTicksCoverTheRange) {
     REQUIRE(BuildTimeTicks({0, 1}, {}, ticks));
     CHECK(ticks.IsEmpty());
     REQUIRE(BuildTimeTicks({0, 1.0e9}, {1, 1}, ticks));
+    CHECK(ticks.IsEmpty());
+    // 1을 더해도 번호가 바뀌지 않는 자리면 비운다.
+    REQUIRE(BuildTimeTicks({1.0e17, 1.0e17 + 64}, {1, 1}, ticks));
     CHECK(ticks.IsEmpty());
 }
 

@@ -53,6 +53,10 @@ const GradientStopMark* GradientEditor::StopAt(Vec2 local) const noexcept {
     float nearest = icons::GradientStopSize.x * 0.5f;
     for (const GradientStopMark& stop : table_->Stops(*strip)) {
         const float distance = math::Abs(TimeToX(stop.time) - local.x);
+        if (!IsStopShown(stop)) {
+            continue;
+        }
+
         if (distance < nearest || (distance == nearest && !(found != nullptr && selected_ &&
                                                             found->SameKeys(*selected_)))) {
             nearest = distance;
@@ -67,6 +71,12 @@ PointerReply GradientEditor::OnPointerEvent(const PointerEvent& event) noexcept 
     const Optional<Vec2> local = LocalPoint(*this, event.position);
     if (!initialized_ || !showStops_ || !local || !table_->HasSources()) {
         return Element::OnPointerEvent(event);
+    }
+
+    // 끌기를 시작한 포인터만 그 끌기를 잇고 끝낸다.
+    if (gesture_ != Gesture::None && event.type != PointerEventType::Wheel &&
+        !grip_.IsFrom(event)) {
+        return {.handled = true};
     }
 
     switch (event.type) {
@@ -96,6 +106,13 @@ PointerReply GradientEditor::OnPress(const PointerEvent& event, Vec2 local) noex
         return Element::OnPointerEvent(event);
     }
 
+    // 고른 것을 고치는 글자 칸이 선택이 바뀌기 전에 확정하게 초점을 먼저 받는다.
+    TakePointerFocus(*this, event.userId);
+    grip_ = PointerGrip::Of(event);
+    // 열려 있던 메뉴와 색 고르기 창의 편집도 앞 정지점에서 끝낸다.
+    menu_->Close();
+    pickerAnchor_->Close();
+    FinishLive(true);
     Sync();
     button_ = event.button;
     pressAt_ = local;
@@ -238,7 +255,10 @@ void GradientEditor::CancelGesture() noexcept {
 
 void GradientEditor::OnPointerCaptureLost(PointerSource source, uint32 user,
                                           uint32 pointer) noexcept {
-    CancelGesture();
+    if (grip_.Is(source, user, pointer)) {
+        CancelGesture();
+    }
+
     Element::OnPointerCaptureLost(source, user, pointer);
 }
 

@@ -394,6 +394,19 @@ TEST(ToolElements_DistributionBoxFollowsOutsideChanges) {
     bench.app.Shutdown();
 }
 
+TEST(ToolElements_DistributionBoxGradientShowsLaterKeys) {
+    BoxBench bench;
+    REQUIRE(bench.Make(Of(DistributionForm::Curve, DistributionLayout::Color)));
+    REQUIRE(bench.box->Gradient() != nullptr);
+    CHECK(bench.box->Gradient()->TimeRange().max == 1);
+    // 만든 뒤 밖에서 더한 키도 보이게 넓힌다.
+    REQUIRE(bench.source.Curve(0).AddKey(2, 1, {}).IsOk());
+    bench.box->Refresh();
+    REQUIRE(bench.box->Gradient() != nullptr);
+    CHECK(bench.box->Gradient()->TimeRange().max == 2);
+    bench.app.Shutdown();
+}
+
 TEST(ToolElements_DistributionBoxAsksToEditCurves) {
     BoxBench bench;
     REQUIRE(bench.Make(CurveEach));

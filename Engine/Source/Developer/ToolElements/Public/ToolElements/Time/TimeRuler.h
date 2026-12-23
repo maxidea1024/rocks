@@ -7,6 +7,7 @@
 #include <Core/Text/String.h>
 #include <ToolElements/Editing/EditChange.h>
 #include <ToolElements/Editing/EditListener.h>
+#include <ToolElements/Editing/PointerGrip.h>
 #include <ToolElements/Time/TimeRulerPart.h>
 #include <ToolElements/Time/TimeScaleChange.h>
 #include <ToolElements/Time/TimeTick.h>
@@ -146,6 +147,8 @@ private:
 
     Gesture gesture_ = Gesture::None;
     input::MouseButton button_ = input::MouseButton::Left;
+    // 지금 끌기를 시작한 포인터다.
+    PointerGrip grip_;
     TimeRulerPart part_ = TimeRulerPart::None;
     float pressX_ = 0;
     float dragX_ = 0;

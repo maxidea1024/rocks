@@ -36,6 +36,10 @@ TEST(ToolElements_CurveGridLinesFollowUeSteps) {
     step = BuildCurveGridLines({0, 1}, 0, 40, lines);
     REQUIRE(step);
     CHECK(step.Value() == 0 && lines.IsEmpty());
+    // 1을 더해도 번호가 바뀌지 않는 자리면 비운다.
+    step = BuildCurveGridLines({1.0e17, 1.0e17 + 64}, 200, 40, lines);
+    REQUIRE(step);
+    CHECK(step.Value() == 0 && lines.IsEmpty());
 }
 
 TEST(ToolElements_CurveViewSelectsWithModifiers) {
@@ -291,6 +295,112 @@ TEST(ToolElements_CurveViewPansZoomsAndFits) {
     CHECK(Near(bench.view->Space().Time().min, 0.5) && Near(bench.view->Space().Time().max, 9.5));
     CHECK(Near(bench.view->Space().Value().min, -0.25));
     CHECK(bench.view->SetView({1, 0}, {0, 1}).Error() == ErrorCode::InvalidArgument);
+}
+
+TEST(ToolElements_CurveViewFitsAfterTheFirstLayout) {
+    Bench bench;
+    REQUIRE(bench.Make());
+    auto shaper = SharedPtr<RichTestShaper>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(shaper);
+    auto made = SharedPtr<CurveView>::TryMake(bench.allocator, bench.allocator, shaper.Value());
+    REQUIRE(made && made.Value()->Initialize({.fontSize = 8}));
+    CurveView& view = *made.Value();
+    const auto curve = view.AddCurve(bench.first);
+    REQUIRE(curve);
+    // 크기를 받기 전에 부탁한 맞춤은 고른 키에 맞춘다는 것까지 기억한다.
+    REQUIRE(view.Select({curve.Value(), bench.KeyAt(bench.first, 0).key}, SelectMode::Replace));
+    view.FitSelection();
+    REQUIRE(bench.view->Parent()->TryAddChild(made.Value()));
+    REQUIRE(bench.Paint());
+    const Interval<double> time = view.Space().Time();
+    CHECK(Near((time.min + time.max) * 0.5, 2));
+}
+
+TEST(ToolElements_CurveViewKeepsNoEditWhenDraggedBack) {
+    Bench bench;
+    REQUIRE(bench.Make());
+    const Vec2 key = bench.At(5, 0.5);
+    REQUIRE(bench.Send(PointerEventType::Down, key));
+    REQUIRE(bench.Send(PointerEventType::Move, bench.At(6, 0.9)));
+    REQUIRE(bench.Send(PointerEventType::Move, key));
+    REQUIRE(bench.Send(PointerEventType::Up, key));
+    CHECK(bench.log.begun == 1 && bench.log.kept == 0 && bench.log.dropped == 1);
+    CHECK(bench.curves[0].Keys()[1].time == 5.0f && bench.curves[0].Keys()[1].value == 0.5f);
+
+    // 가운데 단추로 넣은 키는 제자리로 돌려놓아도 넣은 것이다.
+    const Vec2 added = bench.At(3.5, 0.3);
+    REQUIRE(bench.Send(PointerEventType::Down, added, input::MouseButton::Middle));
+    REQUIRE(bench.Send(PointerEventType::Move, added + Vec2(40, 0), input::MouseButton::Middle));
+    REQUIRE(bench.Send(PointerEventType::Move, added, input::MouseButton::Middle));
+    REQUIRE(bench.Send(PointerEventType::Up, added, input::MouseButton::Middle));
+    CHECK(bench.curves[0].KeyCount() == 4 && bench.log.kept == 1);
+}
+
+TEST(ToolElements_CurveViewIgnoresOtherPointersWhileDragging) {
+    Bench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Send(PointerEventType::Down, bench.At(5, 0.5)));
+    REQUIRE(bench.Send(PointerEventType::Move, bench.At(6, 0.5)));
+    PointerEvent other{PointerEventType::Move, bench.At(2, 0)};
+    other.pointerId = 5;
+    other.source = PointerSource::Touch;
+    CHECK(bench.view->OnPointerEvent(other).handled);
+    other.type = PointerEventType::Up;
+    CHECK(bench.view->OnPointerEvent(other).handled);
+    other.type = PointerEventType::Cancel;
+    CHECK(bench.view->OnPointerEvent(other).handled);
+    bench.view->OnPointerCaptureLost(PointerSource::Touch, 0, 5);
+    CHECK(bench.view->IsDraggingKeys() && Near(bench.curves[0].Keys()[1].time, 6));
+    REQUIRE(bench.Send(PointerEventType::Up, bench.At(6, 0.5)));
+    CHECK(Near(bench.curves[0].Keys()[1].time, 6) && bench.log.kept == 1);
+}
+
+TEST(ToolElements_CurveViewDragSurvivesRemovedKeys) {
+    Bench bench;
+    REQUIRE(bench.Make());
+    const CurveKeyRef gone = bench.KeyAt(bench.first, 0);
+    REQUIRE(bench.view->Select(gone, SelectMode::Replace));
+    REQUIRE(bench.view->Select(bench.KeyAt(bench.first, 1), SelectMode::Add));
+    REQUIRE(bench.Send(PointerEventType::Down, bench.At(5, 0.5)));
+    REQUIRE(bench.Send(PointerEventType::Move, bench.At(5.5, 0.5)));
+    REQUIRE(bench.first.RemoveKeys({&gone.key, 1}));
+    REQUIRE(bench.Send(PointerEventType::Move, bench.At(6, 0.5)));
+    REQUIRE(bench.Send(PointerEventType::Up, bench.At(6, 0.5)));
+    REQUIRE(bench.curves[0].KeyCount() == 2);
+    CHECK(Near(bench.curves[0].Keys()[0].time, 6) && bench.log.kept == 1);
+}
+
+TEST(ToolElements_CurveViewToolTipFollowsThePointer) {
+    Bench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Send(PointerEventType::Move, bench.At(3.5, 0.25)));
+    auto tip = bench.view->MakeToolTip();
+    REQUIRE(tip && tip.Value());
+    const auto labelOf = [](Element& root) noexcept {
+        Element* at = &root;
+        while (at != nullptr && ElementCast<TextLabel>(at) == nullptr) {
+            at = at->ChildCount() > 0 ? at->ChildAt(0) : nullptr;
+        }
+
+        return ElementCast<TextLabel>(at);
+    };
+    TextLabel* label = labelOf(*tip.Value());
+    REQUIRE(label != nullptr);
+    CHECK(label->GetText().Contains("3.5"));
+    REQUIRE(bench.Send(PointerEventType::Move, bench.At(4.5, 0.41)));
+    CHECK(label->GetText().Contains("4.5"));
+}
+
+TEST(ToolElements_CurveSpaceMapsValuesWithoutClamping) {
+    CurveSpace space;
+    REQUIRE(space.SetView({0, 10}, {0, 1}));
+    space.SetSize({400, 200});
+    space.MapValue({0, ViewRangeLimit * 1000});
+    CHECK(space.Value().max == ViewRangeLimit * 1000);
+    CHECK(space.ToPixel(0, ViewRangeLimit * 500).y == 100);
+    space.MapValue({1, 1});
+    space.MapValue({2, 1});
+    CHECK(space.Value().min == 0);
 }
 
 TEST(ToolElements_CurveViewRunsCommandKeys) {
