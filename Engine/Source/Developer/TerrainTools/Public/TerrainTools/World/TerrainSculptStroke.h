@@ -20,6 +20,7 @@ class TerrainChangeSink;
 class TerrainWorldEdit;
 class World;
 struct TerrainBrushValues;
+struct TerrainStrokeBrush;
 
 // 붓 도구를 누른 채 끄는 동작 하나다(Docs/Design/Terrain 8.9.2절 — UE FLandscapeToolStrokeSculpt,
 // Erase, Smooth, Flatten, Noise). 포인터가 지나간 자리를 받아 World에 놓인 지형의 edit layer
@@ -31,7 +32,7 @@ struct TerrainBrushValues;
 // 사용 예:
 //   TerrainSculptStroke stroke(TerrainSculptTool::Smooth, terrainGuid, layerGuid);
 //   const TerrainBrushPosition pressed[] = {{Vec2d(120.5, 64.0)}};
-//   auto changed = stroke.Apply(world, values, pressed, seconds, sink);
+//   auto changed = stroke.Apply(world, values, TerrainStrokeBrush{}, pressed, seconds, sink);
 //   // 포인터가 움직이면 모은 자리로 다시 Apply를 부른다
 //
 // 게임 스레드 전용이다.
@@ -40,10 +41,12 @@ public:
     TerrainSculptStroke(TerrainSculptTool tool, const Guid& terrainGuid,
                         const Guid& layerGuid) noexcept;
 
-    // positions에 한 번 적용한다. values는 부를 때마다 달라도 된다. seconds는 앞 적용에서 지난
+    // positions에 한 번 적용한다. values와 brush는 부를 때마다 달라도 된다. 원의 크기와 감쇠는
+    // values의 것이다. seconds는 앞 적용에서 지난
     // 시간이고 Sculpt만 쓴다. 결과는 달라진 정점의 사각형(max는 들지 않는다)이고, 달라진 것이
     // 없으면 비어 있으며 기록과 예약도 없다. 오류:
-    // - 유한하지 않은 자리, 유효하지 않은 설정(TerrainSculptValues::IsValid) InvalidArgument
+    // - 유한하지 않은 자리, 유효하지 않은 설정(TerrainSculptValues::IsValid)이나 붓
+    //   (TerrainStrokeBrush::Evaluate) InvalidArgument
     // - World의 다른 편집이 진행 중이면 Busy
     // - 지형, 주인, layer가 없으면 NotFound
     // - 고칠 수 없는 layer PermissionDenied(까닭은 CheckTerrainToolLayer)
@@ -51,6 +54,7 @@ public:
     // - 읽기, 기록, 예약의 오류(Error 로그)
     // 병합 예약이 실패한 때를 빼면 지형은 그대로다. 그때는 부르는 쪽이 기록을 되돌린다.
     Result<IntRect> Apply(World& world, const TerrainSculptValues& values,
+                          const TerrainStrokeBrush& brush,
                           Span<const TerrainBrushPosition> positions, double seconds,
                           TerrainChangeSink& sink) noexcept;
 

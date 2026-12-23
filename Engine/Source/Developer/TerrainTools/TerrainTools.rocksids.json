@@ -3,6 +3,83 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::TerrainBrushImageValues::centersOnOrigin",
+      "id": "713093fc703144eb99ce03bfc1f52364",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainBrushImageValues::channel",
+      "id": "26593d9dee6541699720f0f70b7ab5ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainBrushImageValues::followsStroke",
+      "id": "a7ac7abf11ce44d88b8f8bc182d7ba97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainBrushImageValues::origin",
+      "id": "53a9a5d441d04460a6ed6dd716e527d5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainBrushImageValues::panU",
+      "id": "040b678a4c9244cfb6dd006bc99609f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainBrushImageValues::panV",
+      "id": "e107fa673a85495e9c66750a0f72cccf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainBrushImageValues::repeatSize",
+      "id": "db31c8fe07584dc083c262fa9297afe5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainBrushImageValues::rotation",
+      "id": "5647fdac865b478dbec7fe28fafe4d9e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainBrushImageValues::scale",
+      "id": "ae6b07521ba9495e9fc125b2c6103260",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainBrushImageValues::usesWorldSpace",
+      "id": "4a99414d77cb4b5ba3d1e704d6ddec55",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainBrushImageValues::worldRotation",
+      "id": "c2e03aa335f94840a946dca4f4127bdc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainSculptValues::brushFalloff",
       "id": "19d3833c2ad94988aaf06466ead619f2",
       "aliases": [],
@@ -150,6 +227,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::TerrainBrushImageValues",
+      "id": "46166a68c3d94b3890a1c36b9f674ab7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::TerrainBrushShape",
       "id": "beb424c416324df2bfff52b5c7990d8f",
       "aliases": [],
@@ -159,6 +243,13 @@
       "kind": "type",
       "name": "rocks::TerrainFlattenMode",
       "id": "b90a2e0660b54781a5cab26d31200793",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainImageChannel",
+      "id": "1f78edb06f5843529014e7462e0abceb",
       "aliases": [],
       "retired": false
     },

@@ -20,7 +20,9 @@
 #include <TerrainTools/Edit/TerrainEditData.h>
 #include <TerrainTools/Sculpt/TerrainLayerHeights.h>
 #include <TerrainTools/Sculpt/TerrainSculpt.h>
+#include <TerrainTools/World/TerrainBrushSpace.h>
 #include <TerrainTools/World/TerrainSculptStroke.h>
+#include <TerrainTools/World/TerrainStrokeBrush.h>
 #include <TerrainTools/World/TerrainToolLayer.h>
 #include <TerrainTools/World/TerrainWorldEdit.h>
 #include <World/World.h>
@@ -30,11 +32,7 @@ namespace rocks {
 // 적용 한 번이 보는 지형의 자리와 크기다.
 struct TerrainSculptStroke::Frame {
     TerrainWorldSubsystem* subsystem = nullptr;
-    int32 quads = 0;
-    // 지형의 정점 사각형이다(max는 들지 않는다).
-    IntRect extent;
-    Vec3d scale{};
-    double originZ = 0.0;
+    TerrainBrushSpace space;
 };
 
 namespace {
@@ -46,12 +44,6 @@ Result<IntRect> SculptFailed(const Guid& terrain, StringView what, ErrorCode err
     Log::Error(LogTerrainTools, "Terrain {Terrain} sculpt stroke could not {What}: {Error}",
                terrain, what, ErrorCodeName(error));
     return Result<IntRect>::Failure(error);
-}
-
-// 칸 범위의 정점 사각형이다. 등록이 좌표를 int32 안으로 지킨다.
-IntRect SculptExtent(IntVec2 firstKey, IntVec2 lastKey, int32 quads) noexcept {
-    return IntRect(IntVec2(firstKey.x * quads, firstKey.y * quads),
-                   IntVec2((lastKey.x + 1) * quads + 1, (lastKey.y + 1) * quads + 1));
 }
 
 TerrainVertexRect SculptInclusive(const IntRect& rect) noexcept {
@@ -66,6 +58,7 @@ TerrainSculptStroke::TerrainSculptStroke(TerrainSculptTool tool, const Guid& ter
 }
 
 Result<IntRect> TerrainSculptStroke::Apply(World& world, const TerrainSculptValues& values,
+                                           const TerrainStrokeBrush& brush,
                                            Span<const TerrainBrushPosition> positions,
                                            double seconds, TerrainChangeSink& sink) noexcept {
     using ApplyResult = Result<IntRect>;
@@ -90,54 +83,49 @@ Result<IntRect> TerrainSculptStroke::Apply(World& world, const TerrainSculptValu
     // 위 검사가 subsystem과 지형이 있음을 확인했다.
     Frame frame;
     frame.subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
-    const Optional<Transform> toWorld = frame.subsystem->TerrainToWorld(terrainGuid_);
-    const TerrainInfo* info = frame.subsystem->FindInfo(terrainGuid_);
-    IntVec2 firstKey;
-    IntVec2 lastKey;
-    if (info == nullptr || !toWorld.HasValue() || !info->ComponentBounds(firstKey, lastKey)) {
+    const Optional<TerrainBrushSpace> space = TerrainBrushSpace::Of(*frame.subsystem, terrainGuid_);
+    if (!space) {
         return ApplyResult::Failure(ErrorCode::NotFound);
     }
 
-    frame.quads = info->ComponentSizeQuads();
-    frame.extent = SculptExtent(firstKey, lastKey, frame.quads);
-    frame.scale = toWorld->scale;
-    frame.originZ = toWorld->translation.z;
-    const double scaleX = math::Abs(frame.scale.x);
-    if (!(scaleX > 0.0)) {
+    frame.space = *space;
+    const double spacing = space->VertexSpacing();
+    if (!(spacing > 0.0)) {
         return ApplyResult::Failure(ErrorCode::InvalidArgument);
     }
 
     TerrainCircleBrush circle;
-    circle.radius = static_cast<float>(static_cast<double>(values.brushRadius) / scaleX);
+    circle.radius = static_cast<float>(static_cast<double>(values.brushRadius) / spacing);
     circle.falloff = values.brushFalloff;
     circle.shape = values.brushShape;
-    TerrainBrushValues brush;
-    if (auto evaluated = circle.Evaluate(positions, frame.extent, brush); !evaluated) {
+    TerrainBrushValues amounts;
+    if (auto evaluated = brush.Evaluate(circle, positions, *space, amounts); !evaluated) {
         return ApplyResult::Failure(evaluated.Error());
     }
 
     if (values.usesRegion) {
-        if (auto masked = brush.ApplyMask(info->Selection(), values.invertsRegion); !masked) {
+        if (auto masked = amounts.ApplyMask(space->info->Selection(), values.invertsRegion);
+            !masked) {
             return ApplyResult::Failure(masked.Error());
         }
     }
 
-    if (brush.IsEmpty()) {
+    if (amounts.IsEmpty()) {
         return ApplyResult::Success(IntRect{});
     }
 
-    auto changed = ApplyBrush(world, values, frame, brush, positions, seconds, sink);
+    auto changed = ApplyBrush(world, values, frame, amounts, positions, seconds, sink);
     if (!changed || changed.Value().IsEmpty()) {
         return changed;
     }
 
     // 병합은 component마다 예약한다. 겹친 정점을 가진 이웃도 값이 바뀌었다.
     const TerrainVertexRect vertices = SculptInclusive(changed.Value());
-    const IntVec2 first = TerrainWorldEdit::FirstKey(vertices, frame.quads);
-    const IntVec2 last = TerrainWorldEdit::LastKey(vertices, frame.quads);
+    const IntVec2 first = TerrainWorldEdit::FirstKey(vertices, space->quads);
+    const IntVec2 last = TerrainWorldEdit::LastKey(vertices, space->quads);
     for (int32 y = first.y; y <= last.y; ++y) {
         for (int32 x = first.x; x <= last.x; ++x) {
-            const ObjectHandle component = info->FindComponent(IntVec2(x, y));
+            const ObjectHandle component = space->info->FindComponent(IntVec2(x, y));
             if (component.IsNull()) {
                 continue;
             }
@@ -186,15 +174,16 @@ Result<IntRect> TerrainSculptStroke::ApplyBrush(World& world, const TerrainSculp
         return SculptFailed(terrainGuid_, "read the heights", heights.Error());
     }
 
+    const Vec3d& scale = frame.space.toWorld.scale;
     TerrainHeightGrid& grid = heights.Value().Grid();
     Result<void> sculpted = Result<void>::Success();
     switch (tool_) {
     case TerrainSculptTool::Sculpt: {
         const bool isLowering = positions[positions.Size() - 1].isInverted;
         const float amount =
-            TerrainSculpt::RaiseAmount(values.strength, values.brushRadius, frame.scale.z, seconds);
+            TerrainSculpt::RaiseAmount(values.strength, values.brushRadius, scale.z, seconds);
         if (values.usesClay) {
-            sculpted = TerrainSculpt::RaiseClay(brush, amount, isLowering, frame.scale, grid);
+            sculpted = TerrainSculpt::RaiseClay(brush, amount, isLowering, scale, grid);
         } else {
             TerrainSculpt::Raise(brush, amount, isLowering, grid);
         }
@@ -215,14 +204,14 @@ Result<IntRect> TerrainSculptStroke::ApplyBrush(World& world, const TerrainSculp
         rule.mode = values.flattenMode;
         rule.interval = values.terraceInterval;
         rule.smoothness = values.terraceSmoothness;
-        rule.scaleZ = frame.scale.z;
-        rule.originZ = frame.originZ;
+        rule.scaleZ = scale.z;
+        rule.originZ = frame.space.toWorld.translation.z;
         TerrainSculpt::Flatten(brush, values.strength, rule, *flatten_, grid);
         break;
     }
     case TerrainSculptTool::Noise:
         TerrainSculpt::AddNoise(
-            brush, TerrainSculpt::NoiseAmount(values.strength, values.brushRadius, frame.scale.z),
+            brush, TerrainSculpt::NoiseAmount(values.strength, values.brushRadius, scale.z),
             values.noiseMode, values.noiseScale, grid);
         break;
     }
@@ -242,12 +231,14 @@ Result<bool> TerrainSculptStroke::PrepareFlatten(const TerrainWorldEdit& edit,
                                                  const Vec2d& position) noexcept {
     using FlattenResult = Result<bool>;
     if (values.usesFlattenHeight) {
-        const double scaleZ = frame.scale.z;
+        const double scaleZ = frame.space.toWorld.scale.z;
         if (scaleZ == 0.0) {
             return FlattenResult::Success(false);
         }
 
-        const double local = (static_cast<double>(values.flattenHeight) - frame.originZ) / scaleZ;
+        const double local =
+            (static_cast<double>(values.flattenHeight) - frame.space.toWorld.translation.z) /
+            scaleZ;
         flatten_ = TerrainFlattenTarget::FromHeight(
             TerrainHeightCodec::FromLocalHeight(static_cast<float>(local)));
         return FlattenResult::Success(true);
@@ -258,7 +249,7 @@ Result<bool> TerrainSculptStroke::PrepareFlatten(const TerrainWorldEdit& edit,
     }
 
     // 지형 밖의 자리에는 읽을 높이가 없다. 정수로 바꾸기 전에 거른다.
-    const IntRect& extent = frame.extent;
+    const IntRect& extent = frame.space.extent;
     const bool isOnTerrain = position.x >= static_cast<double>(extent.min.x) &&
                              position.y >= static_cast<double>(extent.min.y) &&
                              position.x <= static_cast<double>(extent.max.x - 1) &&

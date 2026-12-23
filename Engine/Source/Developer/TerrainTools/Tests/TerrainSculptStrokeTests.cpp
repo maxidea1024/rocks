@@ -9,6 +9,7 @@
 #include <TerrainTools/World/TerrainSculptStroke.h>
 #include <TerrainTools/World/TerrainSculptTool.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
+#include <TerrainTools/World/TerrainStrokeBrush.h>
 #include <TerrainTools/World/TerrainToolLayer.h>
 #include <TestSupport/Test.h>
 
@@ -35,7 +36,8 @@ Result<IntRect> StrokeOnce(SculptScene& scene, TerrainSculptStroke& stroke,
                            const TerrainSculptValues& values, Vec2d position, bool isInverted,
                            TerrainChangeSink& sink) noexcept {
     const TerrainBrushPosition positions[] = {{position, isInverted}};
-    return stroke.Apply(scene.GetWorld(), values, positions, StrokeSeconds, sink);
+    return stroke.Apply(scene.GetWorld(), values, TerrainStrokeBrush{}, positions, StrokeSeconds,
+                        sink);
 }
 
 } // namespace
@@ -191,7 +193,8 @@ TEST(Terrain_SculptStrokeFlattenTarget) {
     // 다른 자리가 지형에 닿아도 첫 자리가 아주 멀면 읽을 높이가 없다.
     const TerrainBrushPosition far[] = {{Vec2d(1.0e18, 0.0), false}, {Vec2d(10.0, 10.0), false}};
     TerrainSculptStroke farStroke(TerrainSculptTool::Flatten, scene.guid, scene.base);
-    auto farOutside = farStroke.Apply(scene.GetWorld(), values, far, StrokeSeconds, records);
+    auto farOutside = farStroke.Apply(scene.GetWorld(), values, TerrainStrokeBrush{}, far,
+                                      StrokeSeconds, records);
     REQUIRE(farOutside);
     CHECK(farOutside.Value().IsEmpty());
     CHECK(records.records.IsEmpty());

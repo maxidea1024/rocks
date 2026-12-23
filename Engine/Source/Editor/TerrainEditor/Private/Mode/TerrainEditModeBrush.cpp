@@ -41,7 +41,8 @@ void TerrainEditMode::BeginBrush(const Ray<double>& ray, bool isShift) noexcept 
     const Optional<TerrainToolHit> hit = target_->HitSurface(ray);
     const Optional<TerrainToolPreferences::Values> values =
         hit ? ReadValues() : Optional<TerrainToolPreferences::Values>();
-    if (!tool || !values || !brush_->Begin(*tool, *hit, isShift, values->sculpt)) {
+    if (!tool || !values ||
+        !brush_->Begin(*tool, *hit, isShift, values->sculpt, TerrainStrokeBrush{})) {
         return;
     }
 
@@ -52,7 +53,7 @@ void TerrainEditMode::BeginBrush(const Ray<double>& ray, bool isShift) noexcept 
 void TerrainEditMode::UpdateBrushValues() noexcept {
     // 읽지 못하면(Error 로그) 앞 값으로 이어 간다.
     if (const Optional<TerrainToolPreferences::Values> values = ReadValues()) {
-        brush_->SetValues(values->sculpt);
+        brush_->SetValues(values->sculpt, TerrainStrokeBrush{});
         appliesWithoutMoving_ = values->applyWithoutMovingSculpt;
     }
 }

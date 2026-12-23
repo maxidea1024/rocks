@@ -1,4 +1,4 @@
-// 원형 붓 도구 누름 하나의 진행(Docs/Design/Terrain 8.9.3절).
+// 붓 도구 누름 하나의 진행(Docs/Design/Terrain 8.9.3절).
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -25,7 +25,8 @@ TerrainBrushStroke::~TerrainBrushStroke() {
 }
 
 bool TerrainBrushStroke::Begin(TerrainSculptTool tool, const TerrainToolHit& hit, bool isShift,
-                               const TerrainSculptValues& values) noexcept {
+                               const TerrainSculptValues& values,
+                               const TerrainStrokeBrush& brush) noexcept {
     ROCKS_ASSERT(!IsActive());
     auto transaction = UniquePtr<TerrainToolTransaction>::TryMake(TerrainAllocator(), target_,
                                                                   TerrainSculptTitle(tool));
@@ -38,7 +39,7 @@ bool TerrainBrushStroke::Begin(TerrainSculptTool tool, const TerrainToolHit& hit
     transaction_ = Move(transaction.Value());
     tool_ = tool;
     sculpt_ = TerrainSculptStroke(tool, target_.TerrainGuid(), target_.EditLayer());
-    values_ = values;
+    SetValues(values, brush);
     stillSeconds_ = 0.0;
     Add(hit.position, isShift);
     Apply(PressSeconds);
@@ -77,8 +78,8 @@ void TerrainBrushStroke::Apply(double seconds) noexcept {
     }
 
     const auto edit = [this, seconds](TerrainChangeSink& sink) noexcept -> Result<void> {
-        auto changed =
-            sculpt_->Apply(target_.GetWorld(), values_, positions_.View(), seconds, sink);
+        auto changed = sculpt_->Apply(target_.GetWorld(), values_, strokeBrush_, positions_.View(),
+                                      seconds, sink);
         return changed ? Result<void>::Success() : Result<void>::Failure(changed.Error());
     };
     const Result<void> applied =

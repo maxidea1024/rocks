@@ -18,13 +18,14 @@
 #include <TerrainTools/World/TerrainSculptStroke.h>
 #include <TerrainTools/World/TerrainSculptTool.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
+#include <TerrainTools/World/TerrainStrokeBrush.h>
 
 namespace rocks {
 
 class TerrainToolTarget;
 class TerrainToolTransaction;
 
-// 원형 붓 도구의 누름 하나다(Docs/Design/Terrain 8.9.3절 — UE FLandscapeToolBase). 포인터 ray가
+// 붓 도구의 누름 하나다(Docs/Design/Terrain 8.9.3절 — UE FLandscapeToolBase). 포인터 ray가
 // 맞힌 자리를 모아 두었다가 프레임마다 한 번에 적용한다. 지형을 벗어난 ray는 버린다. 누름 하나가
 // 레벨의 undo 하나다.
 //
@@ -32,7 +33,7 @@ class TerrainToolTransaction;
 //
 // 사용 예:
 //   TerrainBrushStroke stroke(target);
-//   if (stroke.Begin(TerrainSculptTool::Sculpt, *hit, isShift, values)) {
+//   if (stroke.Begin(TerrainSculptTool::Sculpt, *hit, isShift, values, brush)) {
 //       stroke.AddRay(ray, isShift);          // 포인터가 움직일 때마다
 //       stroke.Tick(seconds, true, isShift);  // 프레임마다
 //       stroke.End();                         // 놓을 때 — 남은 자리도 적용한다
@@ -55,15 +56,16 @@ public:
     // hit에서 시작하고 그 자리에 바로 적용한다. 대상의 지금 edit layer를 끝까지 쓴다. 진행 중이
     // 아닐 때만 부른다(계약). 거짓이면 시작하지 못했다(Error 로그).
     bool Begin(TerrainSculptTool tool, const TerrainToolHit& hit, bool isShift,
-               const TerrainSculptValues& values) noexcept;
+               const TerrainSculptValues& values, const TerrainStrokeBrush& brush) noexcept;
 
     bool IsActive() const noexcept {
         return sculpt_.HasValue();
     }
 
-    // 다음 적용부터 쓸 설정이다.
-    void SetValues(const TerrainSculptValues& values) noexcept {
+    // 다음 적용부터 쓸 설정과 붓이다.
+    void SetValues(const TerrainSculptValues& values, const TerrainStrokeBrush& brush) noexcept {
         values_ = values;
+        strokeBrush_ = brush;
     }
 
     // 포인터가 지나간 자리를 모은다. 진행 중이 아니면 버린다.
@@ -104,6 +106,7 @@ private:
     TerrainSculptTool tool_ = TerrainSculptTool::Sculpt;
     UniquePtr<TerrainToolTransaction> transaction_;
     TerrainSculptValues values_;
+    TerrainStrokeBrush strokeBrush_;
     // 아직 적용하지 않은 자리다.
     Array<TerrainBrushPosition> positions_{TerrainAllocator()};
     // 마지막으로 맞힌 자리와 그 뒤로 지난 시간(초)이다.
