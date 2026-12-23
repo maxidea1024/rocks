@@ -131,6 +131,49 @@ TEST(EditorAssetSession_MoveAcrossPluginMounts) {
     CHECK(report.moveConflicts.IsEmpty() && scene.Entry("/Racing/Hero") != nullptr);
 }
 
+// 함께 옮긴 에셋은 되돌리기와 다시 하기에서도 서로를 옮긴 뒤로 본다.
+TEST(EditorAssetSession_MoveTogetherAcrossPluginMounts) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    PluginSessionScene scene(env, "session-plugin-group", "session-plugin-group-engine");
+    REQUIRE(scene.PreparePlugins(env, &sources));
+    REQUIRE(scene.OpenPlugins(env));
+    EditorAssetSession& session = scene.session;
+    AssetOperationReport report(env.allocator);
+    const AssetMount fishing = session.Layout().FindMount("fishing");
+    Array<AssetMovePeer> peers(env.allocator);
+    REQUIRE(session.CollectMovePeers("/Game/Hero", fishing, peers));
+    REQUIRE(session.CollectMovePeers("/Game/Villain", fishing, peers));
+    // 마운트를 넘지 않는 것은 모으지 않는다.
+    REQUIRE(session.CollectMovePeers("/Game/Leaf", AssetMount::Game, peers));
+    REQUIRE(peers.Size() == 2);
+    CHECK(peers[0].id == FixedId(HeroId) && peers[0].arrival == fishing &&
+          peers[1].id == FixedId(VillainId));
+    {
+        // Villain이 참조하는 Hero를 먼저 옮긴다.
+        auto group = session.BeginGroup();
+        REQUIRE(group);
+        REQUIRE(session.Move("/Game/Hero", "/Fishing/Hero", report, peers.View()));
+        REQUIRE(session.Move("/Game/Villain", "/Fishing/Villain", report, peers.View()));
+        // 묶음 안에서 하나씩 되돌릴 때도 같다.
+        REQUIRE(session.RevertGroupStep(report));
+        REQUIRE(session.RevertGroupStep(report));
+        CHECK(scene.Entry("/Game/Hero") != nullptr && scene.Entry("/Game/Villain") != nullptr);
+        REQUIRE(session.Move("/Game/Hero", "/Fishing/Hero", report, peers.View()));
+        REQUIRE(session.Move("/Game/Villain", "/Fishing/Villain", report, peers.View()));
+    }
+
+    // 되돌리기는 Villain부터 `/Game`으로 보낸다. 그때 Hero는 아직 Fishing에 있다.
+    REQUIRE(session.Undo(report));
+    CHECK(scene.Entry("/Game/Hero") != nullptr && scene.Entry("/Game/Villain") != nullptr &&
+          scene.Entry("/Fishing/Hero") == nullptr);
+    REQUIRE(session.Redo(report));
+    CHECK(scene.Entry("/Fishing/Hero") != nullptr && scene.Entry("/Fishing/Villain") != nullptr &&
+          scene.Entry("/Game/Hero") == nullptr);
+}
+
 // 플러그인 기술자가 틀리면 플러그인 없이 열지 않는다.
 TEST(EditorAssetSession_RefusesBrokenPlugins) {
     AssetEnv env;

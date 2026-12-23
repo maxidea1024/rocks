@@ -241,6 +241,13 @@ struct AssetMoveConflict {
     String targetPath;
 };
 
+// 같은 동작에서 함께 옮기는 다른 에셋과 그 도착 마운트다(4.8절 7). 여러 에셋을 하나씩 Move하는
+// 호출자가 넘긴다. 이동 전의 참조 검사가 이 에셋을 이미 도착한 것으로 본다.
+struct AssetMovePeer {
+    AssetId id{};
+    AssetMount arrival = AssetMount::None;
+};
+
 // asset-move 결과다(7.1절 17 A2e2).
 struct AssetMoveResult {
     explicit AssetMoveResult(Allocator& allocator) noexcept : conflicts(allocator) {
@@ -440,11 +447,14 @@ public:
     // 열린 패키지 Detach → 별칭 쓰기 → 대상 부모 디렉터리 → OS 이동 한 번(디렉터리도 — 디스크에
     // 없으면 건너뜀) → 확정. OS 이동이 실패하면 별칭 표를 되돌린다(되돌리지 못하면 경고
     // AliasNotRestored). 별칭 쓰기의 NotDurable은 경고 NotDurable이다. 프로젝트 소유 마운트끼리는
-    // 마운트를 넘어 옮길 수 있다(4.8절 7 — 옛 경로 별칭은 원래 마운트의 표에 남는다).
+    // 마운트를 넘어 옮길 수 있다(4.8절 7 — 옛 경로 별칭은 원래 마운트의 표에 남는다). peers는 같은
+    // 동작에서 함께 옮기는 에셋이다: 그 에셋과의 참조는 둘 다 옮긴 뒤의 위치로 본다(호출자가 모두
+    // 옮기거나 되돌려야 한다).
     //
     // 오류(failure 진단): Initialize 전·잠금 아님 InvalidArgument, 마운트를 넘는데 한쪽이 엔진 소유
     // InvalidArgument, 옮긴 뒤의 참조 방향이 금지됨 CrossMountReference / InvalidArgument(asset =
-    // 참조하는 쪽, related = 대상 — result.conflicts에 모두), 경로 규칙 InvalidPath /
+    // 참조하는 쪽, related = 대상 — result.conflicts에 모두), 마운트를 넘는데 같은 id 파일이 둘
+    // DuplicateAssetId / AlreadyExists, 경로 규칙 InvalidPath /
     // InvalidArgument, 원본이 없음 NotFound(진단 None), 원본 경로 키 둘 DuplicatePath /
     // AlreadyExists, 대상이 원본 아래 InvalidArgument, 대상이 차 있음(색인·파일·디렉터리·새 패키지·
     // missing 패키지·다른 에셋의 별칭) DuplicatePath / AlreadyExists, 새 경로 규칙 위반(길이)
@@ -453,7 +463,8 @@ public:
     // bulk는 동작이 같다).
     Result<void> Move(const AssetDatabaseLock& lock, StringView source, StringView target,
                       AssetMoveResult& result, Array<EditorWarning>* warnings = nullptr,
-                      AssetDiagnostic* failure = nullptr) noexcept;
+                      AssetDiagnostic* failure = nullptr,
+                      Span<const AssetMovePeer> peers = {}) noexcept;
 
     // asset-delete <path|AssetId> [--force]: 패키지 하나를 지운다(7.1절 17 A2e3). 대상은 지금
     // 이름이다(별칭으로 풀지 않는다). 색인 항목이면 파일을 지우고, 저장하지 않은 새 패키지면

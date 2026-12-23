@@ -536,21 +536,33 @@ Result<void> AssetBrowserActions::MoveTo(Span<const StringView> paths, StringVie
     }
 
     group_ = rocks::Move(group.Value());
+    // 마운트를 넘어 함께 옮기는 에셋이다(AssetSystem 4.8절 7 — 고른 순서와 관계없이 서로의 참조를
+    // 도착한 뒤로 본다).
+    Array<AssetMovePeer> peers(allocator_);
+    if (auto collected = CollectMovePeers(paths, targetFolder, peers); !collected) {
+        Fail(collected.Error(), paths.IsEmpty() ? targetFolder : paths[0]);
+        return Result<void>::Success();
+    }
+
     String target(allocator_);
+    usize recorded = 0;
     for (const StringView path : paths) {
         // 같은 이름으로 대상 폴더 안에 둔다(경로 마지막 구성 요소).
         const StringView name = AssetBrowserPathLeaf(path);
         if (!target.TryAssign(targetFolder) || !target.TryAppend("/") || !target.TryAppend(name)) {
+            RevertCrossMountMoves(peers.View(), recorded);
             Fail(ErrorCode::OutOfMemory, path);
             return Result<void>::Success();
         }
 
-        if (auto moved = session_.Move(path, target.View(), report_); !moved) {
+        if (auto moved = session_.Move(path, target.View(), report_, peers.View()); !moved) {
+            RevertCrossMountMoves(peers.View(), recorded);
             Fail(moved.Error(), path);
             return Result<void>::Success();
         }
 
         result_.changed = true;
+        recorded += report_.recorded ? 1 : 0;
         if (!AddSelect(report_.path.View())) {
             Log::Warning(LogAssetBrowser, "The moved asset '{Path}' could not be selected",
                          report_.path.View());
@@ -559,6 +571,58 @@ Result<void> AssetBrowserActions::MoveTo(Span<const StringView> paths, StringVie
 
     Finish();
     return Result<void>::Success();
+}
+
+Result<void> AssetBrowserActions::CollectMovePeers(Span<const StringView> paths,
+                                                   StringView targetFolder,
+                                                   Array<AssetMovePeer>& out) noexcept {
+    // 대상 폴더는 마운트 뿌리("/Fishing")이거나 그 아래 경로다.
+    const ProjectLayout& layout = session_.Layout();
+    auto root = layout.ParseMount(targetFolder);
+    if (!root) {
+        return Result<void>::Failure(root.Error());
+    }
+
+    AssetMount arrival = root.Value();
+    if (arrival == AssetMount::None) {
+        auto folder = layout.ParsePath(targetFolder);
+        if (!folder) {
+            return Result<void>::Failure(folder.Error());
+        }
+
+        arrival = layout.MountOf(folder.Value());
+    }
+
+    for (const StringView path : paths) {
+        if (auto collected = session_.CollectMovePeers(path, arrival, out); !collected) {
+            return collected;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void AssetBrowserActions::RevertCrossMountMoves(Span<const AssetMovePeer> peers,
+                                                usize count) noexcept {
+    // 한 마운트 안의 이동은 성공한 것을 남긴다(22.5절). 마운트를 넘는 이동은 되돌리지 않으면 금지된
+    // 참조가 남을 수 있다.
+    if (peers.IsEmpty() || count == 0) {
+        return;
+    }
+
+    AssetOperationReport reverted(allocator_);
+    for (usize at = 0; at < count; ++at) {
+        if (auto step = session_.RevertGroupStep(reverted); !step) {
+            Log::Error(LogAssetBrowser,
+                       "A move across content mounts failed and {Count} earlier moves could not be "
+                       "reverted ({Error}); undo the move to try again",
+                       count - at, ErrorCodeName(step.Error()));
+            return;
+        }
+    }
+
+    result_.changed = false;
+    result_.select.Clear();
 }
 
 Result<void> AssetBrowserActions::CopyTo(Span<const StringView> paths, StringView targetFolder,

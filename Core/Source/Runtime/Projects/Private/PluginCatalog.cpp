@@ -15,8 +15,16 @@ namespace {
 
 // 훑지 않는 폴더 이름이다(C# PluginCatalog.Visit와 같다).
 constexpr StringView SkippedFolders[] = {"bin", "obj", "out", ".git"};
-// 플러그인이 쓸 수 없는 이름이다(콘텐츠 마운트 `/Game`·`/Engine` — C# PluginCatalog와 같다).
-constexpr StringView ReservedNames[] = {"Game", "Engine"};
+// 플러그인이 쓸 수 없는 이름과 그 이름을 이미 쓰는 것이다(C# PluginCatalog와 같다). 콘텐츠 마운트와
+// 에셋 원본 루트가 플러그인 이름을 그대로 쓴다(Docs/Design/AssetSystem 4.8절 2·7).
+struct ReservedPluginName {
+    StringView name;
+    StringView use;
+};
+
+constexpr ReservedPluginName ReservedNames[] = {{"Game", "the '/Game' content mount"},
+                                                {"Engine", "the '/Engine' content mount"},
+                                                {"Project", "the 'Project' asset source root"}};
 // 폴더 이름 조각 하나의 byte 상한이다(파일 시스템 이름 한도 255 + 여유).
 constexpr usize MaxFolderNameBytes = 260;
 
@@ -197,11 +205,10 @@ private:
             return Fail(read.Error(), "{}", plugin.ErrorText());
         }
 
-        for (const StringView reserved : ReservedNames) {
-            if (EqualsIgnoringAsciiCase(reserved, plugin.Name())) {
-                return Fail(ErrorCode::CorruptData,
-                            "{}: plugin name '{}' is reserved for the '/{}' content mount.",
-                            plugin.FilePath(), plugin.Name(), reserved);
+        for (const ReservedPluginName& reserved : ReservedNames) {
+            if (EqualsIgnoringAsciiCase(reserved.name, plugin.Name())) {
+                return Fail(ErrorCode::CorruptData, "{}: plugin name '{}' is reserved for {}.",
+                            plugin.FilePath(), plugin.Name(), reserved.use);
             }
         }
 

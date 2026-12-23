@@ -736,8 +736,13 @@ public static class DescriptorReader
 /// <summary>플러그인을 찾고 프로젝트에 맞게 켤 플러그인을 정한다.</summary>
 public static class PluginCatalog
 {
-    // 플러그인이 쓸 수 없는 이름이다(콘텐츠 마운트 /Game·/Engine — Docs/Design/AssetSystem 4.8절 2). C++ Projects PluginCatalog와 같다.
-    private static readonly string[] ReservedNames = ["Game", "Engine"];
+    // 플러그인이 쓸 수 없는 이름과 그 이름을 이미 쓰는 것이다(Docs/Design/AssetSystem 4.8절 2·7). C++ Projects PluginCatalog와 같다.
+    private static readonly (string Name, string Use)[] ReservedNames =
+    [
+        ("Game", "the '/Game' content mount"),
+        ("Engine", "the '/Engine' content mount"),
+        ("Project", "the 'Project' asset source root")
+    ];
 
     /// <summary>
     /// roots 아래에서 &lt;이름&gt;/&lt;이름&gt;.rocksplugin을 모두 찾아 읽는다. 엔진 플러그인 폴더(Engine/Plugins)와
@@ -903,9 +908,12 @@ public static class PluginCatalog
         if (File.Exists(candidate))
         {
             PluginDescriptor plugin = DescriptorReader.ReadPlugin(candidate);
-            if (ReservedNames.FirstOrDefault(reserved => string.Equals(reserved, plugin.Name, StringComparison.OrdinalIgnoreCase)) is { } mount)
+            foreach ((string reserved, string use) in ReservedNames)
             {
-                throw new DescriptorException(plugin.FilePath, $"plugin name '{plugin.Name}' is reserved for the '/{mount}' content mount.");
+                if (string.Equals(reserved, plugin.Name, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new DescriptorException(plugin.FilePath, $"plugin name '{plugin.Name}' is reserved for {use}.");
+                }
             }
 
             if (found.TryGetValue(plugin.Name, out PluginDescriptor? existing))

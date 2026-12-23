@@ -348,9 +348,11 @@ private:
     usize ScriptRoot(StringView package) const noexcept;
     // root번째 루트의 에셋을 정렬해 entries에, 마운트 접두(`/Engine/`)를 prefix에 둔다. 공급이 열지
     // 않은 플러그인 루트면 mounted가 거짓이고 entries는 빈다(GatherAssets·ReportLocalizedAssets
-    // 공용 — TextToolAssets.cpp). 반환은 GatherAssets와 같다.
-    Result<int32> ListRootAssets(TextSyncAssetSource& source, usize root, String& prefix,
-                                 Array<TextSyncAssetEntry>& entries, bool& mounted) noexcept;
+    // 공용 — TextToolAssets.cpp). announceUnread가 참이면 그 루트에 콘텐츠가 있을 때 읽지 않는다고
+    // 한 줄로 알린다. 반환은 GatherAssets와 같다.
+    Result<int32> ListRootAssets(TextSyncAssetSource& source, usize root, bool announceUnread,
+                                 String& prefix, Array<TextSyncAssetEntry>& entries,
+                                 bool& mounted) noexcept;
     // 에셋 하나를 모아 root의 domain에 붙인다(GatherAssets — TextToolAssets.cpp).
     Result<int32> GatherAssetEntry(TextSyncAssetSource& source, const TextSyncAssetEntry& entry,
                                    StringView prefix, bool engine, TextSyncRoot& root,

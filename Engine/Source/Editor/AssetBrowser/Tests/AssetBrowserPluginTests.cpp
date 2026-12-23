@@ -34,6 +34,7 @@ namespace {
 constexpr uint64 RodId = 2985;
 constexpr uint64 CarId = 2986;
 constexpr uint64 WaveId = 2987;
+constexpr uint64 TakenId = 2988;
 constexpr usize RootTotal = 5;
 
 // 실패만 적는 prompter다(이 시험의 옮기기는 아무것도 묻지 않는다 — 물으면 거절하고 센다).
@@ -232,9 +233,22 @@ TEST(AssetBrowserActions_MoveAcrossPluginMounts) {
     CHECK(done.calls == 2 && !done.changed && prompter.shown == 1 && prompter.asked == 0);
     CHECK(prompter.kind == AssetBrowserFailureKind::CrossMountReference &&
           prompter.conflicts == 1 && prompter.path.View() == "/Game/Hero");
-    CHECK(prompter.referencer.View() == "/Game/Villain" &&
-          prompter.target.View() == "/Fishing/Hero");
+    CHECK(prompter.referencer.View() == "/Game/Villain" && prompter.target.View() == "/Game/Hero");
     CHECK(scene.Entry("/Game/Hero") != nullptr);
+
+    // 둘을 함께 고르면 순서와 관계없이 옮긴다. 하나라도 실패하면(이름이 차 있음) 앞의 것도
+    // 되돌린다.
+    const StringView both[] = {"/Game/Hero", "/Game/Villain"};
+    REQUIRE(scene.CreateSaved("/Fishing/Villain", TakenId));
+    REQUIRE(actions.MoveTo(both, "/Fishing", done.Callback()));
+    CHECK(done.calls == 3 && !done.changed && prompter.shown == 2 &&
+          prompter.kind == AssetBrowserFailureKind::Occupied);
+    CHECK(scene.Entry("/Game/Hero") != nullptr && scene.Entry("/Game/Villain") != nullptr &&
+          scene.Entry("/Fishing/Hero") == nullptr);
+    REQUIRE(actions.MoveTo(both, "/Fishing/Tools", done.Callback()));
+    CHECK(done.calls == 4 && done.changed && prompter.shown == 2);
+    CHECK(scene.Entry("/Fishing/Tools/Hero") != nullptr &&
+          scene.Entry("/Fishing/Tools/Villain") != nullptr);
 }
 
 } // namespace asset_browser_plugin_tests_file

@@ -29,7 +29,7 @@ constexpr TextLiteral PathPickerNameText = Loc("AssetBrowser.PathPicker.Name", "
 // 줄 여백·머리글과 상자 사이 간격이다(Asset Browser 막대와 같은 값).
 constexpr float PathPickerPadding = 4.0f;
 constexpr float PathPickerLabelGap = 8.0f;
-// 쓸 수 있는 마운트 뿌리 경로다(경로 선택기는 /Game만 — 38장 세부 5).
+// 처음 고르는 폴더다(선택기는 쓸 수 있는 마운트를 모두 보인다 — 38장 세부 5).
 constexpr StringView PathPickerGameRoot = "/Game";
 
 ui::StackSlot PathPickerPaddedSlot() noexcept {

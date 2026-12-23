@@ -36,8 +36,8 @@ public:
     // 않는다.
     // - `bin`·`obj`·`out`·`.git`과 link 폴더는 건너뛴다. 없는 뿌리는 건너뛴다.
     // - 같은 이름(대소문자 무시)이 둘이면 오류다.
-    // - `Game`·`Engine`(대소문자 무시)은 오류다. 콘텐츠 마운트 `/Game`·`/Engine`의 이름이다
-    //   (Docs/Design/AssetSystem 4.8절 2).
+    // - `Game`·`Engine`·`Project`(대소문자 무시)는 오류다. 콘텐츠 마운트 `/Game`·`/Engine`과 에셋
+    //   원본 루트 `Project`의 이름이다(Docs/Design/AssetSystem 4.8절 2).
     // 결과는 이름 순(byte 순)이다. 실패하면 비고 ErrorText()가 "<경로>: <영어 이유>"다.
     //
     // 사용 예(Launch):

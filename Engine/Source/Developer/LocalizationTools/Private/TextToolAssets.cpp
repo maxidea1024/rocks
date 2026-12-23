@@ -310,7 +310,8 @@ TextAssetCodeUse::TextAssetCodeUse() noexcept
 }
 
 Result<int32> TextToolCommand::ListRootAssets(TextSyncAssetSource& source, usize root,
-                                              String& prefix, Array<TextSyncAssetEntry>& entries,
+                                              bool announceUnread, String& prefix,
+                                              Array<TextSyncAssetEntry>& entries,
                                               bool& mounted) noexcept {
     entries.Clear();
     mounted = true;
@@ -340,7 +341,8 @@ Result<int32> TextToolCommand::ListRootAssets(TextSyncAssetSource& source, usize
             return Failed(exists.Error());
         }
 
-        if (exists.Value()) {
+        // 한 실행에서 뿌리마다 한 줄이다(ReportLocalizedAssets는 GatherAssets 뒤에 다시 훑는다).
+        if (exists.Value() && announceUnread) {
             if (auto printed = Print(CommandletStream::Output,
                                      "{}: the asset texts of {} are not read because the project "
                                      "does not enable the plugin; its text files are kept\n",
@@ -380,7 +382,7 @@ Result<int32> TextToolCommand::GatherAssets(TextSyncAssetSource& source,
         String prefix(TextMemory());
         Array<TextSyncAssetEntry> entries(TextMemory());
         bool mounted = false;
-        auto listed = ListRootAssets(source, root, prefix, entries, mounted);
+        auto listed = ListRootAssets(source, root, true, prefix, entries, mounted);
         if (!listed || listed.Value() != TextToolExitSuccess) {
             return listed;
         }
@@ -408,7 +410,7 @@ Result<int32> TextToolCommand::ReportLocalizedAssets(TextSyncAssetSource& source
         String prefix(TextMemory());
         Array<TextSyncAssetEntry> entries(TextMemory());
         bool mounted = false;
-        auto listed = ListRootAssets(source, root, prefix, entries, mounted);
+        auto listed = ListRootAssets(source, root, false, prefix, entries, mounted);
         if (!listed || listed.Value() != TextToolExitSuccess) {
             return listed;
         }

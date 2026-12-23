@@ -174,6 +174,55 @@ TEST(AssetEdit_MoveAcrossProjectMounts) {
     CHECK(scene.Matches(env, service.Index()));
 }
 
+// 여러 에셋을 하나씩 옮길 때(4.8절 7) 함께 옮기는 에셋은 도착한 마운트로 본다 — 순서와 관계없다.
+// 도착 마운트가 다르면 그 방향을 본다. 같은 id 파일이 둘이면 넘기지 못한다.
+TEST(AssetEdit_MoveTogetherAcrossMounts) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    PluginEditScene scene(env, "plugin-move-together");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Put("/Game/Hero", sources.hero));
+    REQUIRE(scene.Put("/Game/Base", sources.base));
+    REQUIRE(scene.Put("/Game/Derived", sources.derived));
+    REQUIRE(scene.Put("/Game/Villain", sources.villain));
+    // 원래 마운트에 도착할 상대 경로와 같은 이름이 있다. 옮긴 항목이 그것과 섞이지 않아야 한다.
+    REQUIRE(scene.Put("/Game/Set/Hero", sources.leaf));
+    AssetService service(env.allocator, scene.layout, scene.Config(env));
+    REQUIRE(service.Initialize());
+    AssetMoveResult moved(env.allocator);
+    AssetDiagnostic failure;
+
+    // Villain이 Hero를 참조한다. Villain이 `/Game`에 남거나 `/Game`으로 가면 Hero만 못 간다.
+    const AssetMovePeer stays[] = {{FixedId(VillainId), AssetMount::Game}};
+    CHECK(!service.Move(scene.lock, "/Game/Hero", "/Fishing/Set/Hero", moved, nullptr, &failure,
+                        stays));
+    CHECK(failure.code == AssetDiagnosticCode::CrossMountReference && moved.conflicts.Size() == 1);
+    const AssetMovePeer together[] = {{FixedId(VillainId), FishingMount},
+                                      {FixedId(HeroId), FishingMount}};
+    REQUIRE(service.Move(scene.lock, "/Game/Hero", "/Fishing/Set/Hero", moved, nullptr, &failure,
+                         together));
+    CHECK(scene.Matches(env, service.Index()));
+    REQUIRE(service.Move(scene.lock, "/Game/Villain", "/Fishing/Set/Villain", moved, nullptr,
+                         &failure, together));
+    CHECK(scene.Has("/Fishing/Set/Hero") && scene.Has("/Fishing/Set/Villain") &&
+          scene.Has("/Game/Set/Hero") && service.Index().Diagnostics().IsEmpty() &&
+          scene.Matches(env, service.Index()));
+
+    // 같은 id 파일이 둘이면 어느 쪽의 참조를 볼지 정할 수 없다.
+    REQUIRE(scene.Put("/Racing/Copy", sources.leaf));
+    AssetService duplicated(env.allocator, scene.layout, scene.Config(env));
+    REQUIRE(duplicated.Initialize());
+    auto refused =
+        duplicated.Move(scene.lock, "/Racing/Copy", "/Fishing/Copy", moved, nullptr, &failure);
+    CHECK(!refused && refused.Error() == ErrorCode::AlreadyExists &&
+          failure.code == AssetDiagnosticCode::DuplicateAssetId &&
+          failure.asset == FixedId(LeafId) && scene.Has("/Racing/Copy"));
+    // 한 마운트 안에서는 옮긴다.
+    REQUIRE(duplicated.Move(scene.lock, "/Racing/Copy", "/Racing/Copy2", moved));
+}
+
 // 별칭 표(4.8절 7): 플러그인의 표는 `<플러그인>/Config/AssetAliases.json`이고 왼쪽 경로는 그
 // 마운트의 것이어야 한다. prune은 고른 마운트의 표만 보고, 쓰임 검색은 같은 소유자의 모든 Config를
 // 본다(파일 이름은 마운트의 표시 폴더로 시작한다).

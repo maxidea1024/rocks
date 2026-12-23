@@ -197,7 +197,17 @@ public:
     // 마운트가 끼는데 마운트를 넘음 InvalidArgument(진단 None), 옮긴 뒤의 참조 방향이 금지됨
     // CrossMountReference / InvalidArgument(report.moveConflicts에 어긴 참조 모두), 경로 규칙
     // InvalidPath, BeginWrite·서비스의 오류.
-    Result<void> Move(StringView source, StringView target, AssetOperationReport& report) noexcept;
+    //
+    // peers는 같은 동작에서 함께 옮기는 에셋이다(여러 개 옮기기 — AssetSystem 4.8절 7,
+    // CollectMovePeers로 만든다). 참조 방향을 볼 때 도착한 것으로 본다. 묶음 안에서 부르고, 하나가
+    // 실패하면 RevertGroupStep으로 앞의 이동을 되돌린다.
+    Result<void> Move(StringView source, StringView target, AssetOperationReport& report,
+                      Span<const AssetMovePeer> peers = {}) noexcept;
+    // path(패키지 또는 논리 디렉터리)를 arrival 마운트로 옮길 때의 peers를 out에 붙인다(디스크에
+    // 있는 패키지만 — 저장하지 않은 새 패키지의 참조는 첫 저장이 본다). 마운트를 넘지 않으면
+    // 아무것도 붙이지 않는다. 오류: 열리지 않음·경로 규칙 위반 InvalidArgument, 할당 실패.
+    Result<void> CollectMovePeers(StringView path, AssetMount arrival,
+                                  Array<AssetMovePeer>& out) noexcept;
     // Delete: path의 패키지를 이 실행 휴지통으로 옮긴다(AssetService::DeleteToTrash). 열려 있으면
     // 먼저 닫는다 — closer가 있으면 그것으로(discard = DiscardsChanges(mode)), 없으면 dirty일 때
     // DiscardChanges 계열만 진행하고 집합 Close로 닫는다. 저장하지 않은 새 패키지와 색인 항목이
@@ -511,8 +521,12 @@ private:
     // 복제 후보 candidate가 비어 있는지다(색인·별칭·집합·디스크).
     Result<bool> IsPathFree(const LogicalPath& candidate) noexcept;
     // 조작 넷의 본체다(기록하지 않는다 — 공개 조작 = Core + Record, 되돌리기는 Core만 부른다).
-    Result<void> MoveCore(StringView source, StringView target,
+    Result<void> MoveCore(StringView source, StringView target, Span<const AssetMovePeer> peers,
                           AssetOperationReport& report) noexcept;
+    // record의 이동 단계를 되돌릴 때(undo — 적용된 단계) 또는 다시 할 때(남은 단계) 서로의 peers를
+    // out에 붙인다. 같은 에셋이 두 번 나오면 마지막 것이 끝 위치다.
+    Result<void> CollectReplayPeers(const AssetOperationRecord& record, bool undo,
+                                    Array<AssetMovePeer>& out) noexcept;
     Result<void> DeleteCore(StringView path, AssetDeleteMode mode, AssetOperationReport& report,
                             Span<const AssetId> peers) noexcept;
     // targetDirectory가 비면 source의 디렉터리다(Duplicate).
@@ -567,11 +581,12 @@ private:
                                AssetOperationReport& report) noexcept;
     // 묶음 하나를 닫는다(가장 바깥이면 대기 기록을 기록부에 넣는다). 옛 세대 묶음은 무시한다.
     void EndGroup(uint64 generation) noexcept;
-    // 되돌리기·다시 하기 단계 하나다(undo는 역연산, redo는 재연산). peers는 휴지통 삭제에 넘긴다.
+    // 되돌리기·다시 하기 단계 하나다(undo는 역연산, redo는 재연산). peers는 휴지통 삭제에, moves는
+    // 이동에 넘긴다.
     Result<void> UndoStep(AssetOperationStep& step, AssetDeleteMode mode, Span<const AssetId> peers,
-                          AssetOperationReport& report) noexcept;
+                          Span<const AssetMovePeer> moves, AssetOperationReport& report) noexcept;
     Result<void> RedoStep(AssetOperationStep& step, AssetDeleteMode mode, Span<const AssetId> peers,
-                          AssetOperationReport& report) noexcept;
+                          Span<const AssetMovePeer> moves, AssetOperationReport& report) noexcept;
     // 휴지통 파일이 있는지 먼저 보고(없으면 report.staleRecord와 NotFound — 영구 실패)
     // RestoreCore를 부른다.
     Result<void> RestoreStep(StringView trashFile, StringView path,

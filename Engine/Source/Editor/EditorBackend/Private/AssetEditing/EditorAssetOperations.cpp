@@ -83,13 +83,74 @@ Result<void> EditorAssetSession::Rename(StringView path, StringView newName,
 }
 
 Result<void> EditorAssetSession::Move(StringView source, StringView target,
-                                      AssetOperationReport& report) noexcept {
-    auto moved = MoveCore(source, target, report);
+                                      AssetOperationReport& report,
+                                      Span<const AssetMovePeer> peers) noexcept {
+    auto moved = MoveCore(source, target, peers, report);
     if (moved) {
         Record(AssetOperationKind::Move, source, false, report);
     }
 
     return moved;
+}
+
+Result<void> EditorAssetSession::CollectMovePeers(StringView path, AssetMount arrival,
+                                                  Array<AssetMovePeer>& out) noexcept {
+    if (!open_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto parsed = layout_.ParsePath(path);
+    if (!parsed) {
+        return Result<void>::Failure(parsed.Error());
+    }
+
+    if (layout_.MountOf(parsed.Value()) == arrival) {
+        return Result<void>::Success();
+    }
+
+    const AssetIndex& index = service_->Index();
+    if (auto entry = index.FindByPath(parsed.Value()); entry) {
+        return out.TryPushBack({.id = entry.Value()->id, .arrival = arrival});
+    }
+
+    // 같은 경로 키 둘은 이동이 진단한다. 그 밖은 폴더이거나 저장하지 않은 새 패키지다.
+    Array<const AssetIndexEntry*> under(*allocator_);
+    if (auto listed = index.ListUnder(parsed.Value().Text(), true, under); !listed) {
+        return listed;
+    }
+
+    for (const AssetIndexEntry* entry : under) {
+        if (auto pushed = out.TryPushBack({.id = entry->id, .arrival = arrival}); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> EditorAssetSession::CollectReplayPeers(const AssetOperationRecord& record, bool undo,
+                                                    Array<AssetMovePeer>& out) noexcept {
+    const usize first = undo ? 0 : record.applied;
+    const usize last = undo ? record.applied : record.steps.Size();
+    for (usize at = first; at < last; ++at) {
+        const AssetOperationStep& step = record.steps[undo ? last - 1 - at : at];
+        if (step.kind != AssetOperationKind::Move) {
+            continue;
+        }
+
+        auto arrival = layout_.ParsePath(undo ? step.before.View() : step.after.View());
+        if (!arrival) {
+            return Result<void>::Failure(arrival.Error());
+        }
+
+        if (auto collected = CollectMovePeers(undo ? step.after.View() : step.before.View(),
+                                              layout_.MountOf(arrival.Value()), out);
+            !collected) {
+            return collected;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> EditorAssetSession::Delete(StringView path, AssetDeleteMode mode,
@@ -124,6 +185,7 @@ Result<void> EditorAssetSession::Copy(StringView source, StringView targetDirect
 }
 
 Result<void> EditorAssetSession::MoveCore(StringView source, StringView target,
+                                          Span<const AssetMovePeer> peers,
                                           AssetOperationReport& report) noexcept {
     report.Clear();
     if (!open_) {
@@ -162,7 +224,7 @@ Result<void> EditorAssetSession::MoveCore(StringView source, StringView target,
 
     AssetMoveResult result(*allocator_);
     if (auto moved = service_->Move(scope.Value().Lock(), from.Value().Text(), to.Value().Text(),
-                                    result, &report.warnings, &report.diagnostic);
+                                    result, &report.warnings, &report.diagnostic, peers);
         !moved) {
         report.path.Clear();
         report.moveConflicts = rocks::Move(result.conflicts);
@@ -954,7 +1016,13 @@ Result<void> EditorAssetSession::RevertGroupStep(AssetOperationReport& report,
     // 실패하면 단계는 대기 기록에 그대로 남는다(묶음이 끝나면 기록된다 — 사용자가 undo로 다시 할 수
     // 있다).
     AssetOperationStep& step = pending_.steps[pending_.steps.Size() - 1];
-    if (auto reverted = UndoStep(step, AssetDeleteMode::Normal, peers, report); !reverted) {
+    Array<AssetMovePeer> moves(*allocator_);
+    if (auto collected = CollectReplayPeers(pending_, true, moves); !collected) {
+        return collected;
+    }
+
+    if (auto reverted = UndoStep(step, AssetDeleteMode::Normal, peers, moves.View(), report);
+        !reverted) {
         return reverted;
     }
 
@@ -1080,6 +1148,7 @@ Result<void> EditorAssetSession::RestoreStep(StringView trashFile, StringView pa
 
 Result<void> EditorAssetSession::UndoStep(AssetOperationStep& step, AssetDeleteMode mode,
                                           Span<const AssetId> peers,
+                                          Span<const AssetMovePeer> moves,
                                           AssetOperationReport& report) noexcept {
     switch (step.kind) {
     case AssetOperationKind::Move:
@@ -1087,7 +1156,7 @@ Result<void> EditorAssetSession::UndoStep(AssetOperationStep& step, AssetDeleteM
             return checked;
         }
 
-        return MoveCore(step.after.View(), step.before.View(), report);
+        return MoveCore(step.after.View(), step.before.View(), moves, report);
     case AssetOperationKind::Duplicate:
     case AssetOperationKind::Import:
     case AssetOperationKind::Create: {
@@ -1119,6 +1188,7 @@ Result<void> EditorAssetSession::UndoStep(AssetOperationStep& step, AssetDeleteM
 
 Result<void> EditorAssetSession::RedoStep(AssetOperationStep& step, AssetDeleteMode mode,
                                           Span<const AssetId> peers,
+                                          Span<const AssetMovePeer> moves,
                                           AssetOperationReport& report) noexcept {
     switch (step.kind) {
     case AssetOperationKind::Move:
@@ -1126,7 +1196,7 @@ Result<void> EditorAssetSession::RedoStep(AssetOperationStep& step, AssetDeleteM
             return checked;
         }
 
-        return MoveCore(step.before.View(), step.after.View(), report);
+        return MoveCore(step.before.View(), step.after.View(), moves, report);
     case AssetOperationKind::Duplicate:
     case AssetOperationKind::Import:
     case AssetOperationKind::Create: {
@@ -1265,6 +1335,11 @@ Result<void> EditorAssetSession::Undo(AssetOperationReport& report, AssetDeleteM
         return Result<void>::Failure(scope.Error());
     }
 
+    Array<AssetMovePeer> moves(*allocator_);
+    if (auto collected = CollectReplayPeers(*record, true, moves); !collected) {
+        return collected;
+    }
+
     // 아직 되돌리지 않은 임포트 출력 중 열린 것을 먼저 모두 닫는다(23장 STD51 — 열린 주 출력이
     // 추가 출력을 메모리로 참조하면 서비스 삭제가 force여도 거부한다). 거부면 아무 단계도 하지
     // 않았다. 복제 사본은 서로 참조하지 않으므로 단계마다 닫는다(22.5절).
@@ -1296,7 +1371,7 @@ Result<void> EditorAssetSession::Undo(AssetOperationReport& report, AssetDeleteM
     while (record->applied != 0) {
         const usize index = record->applied - 1;
         AssetOperationStep& step = record->steps[index];
-        if (auto done = UndoStep(step, mode, peers.View(), report); !done) {
+        if (auto done = UndoStep(step, mode, peers.View(), moves.View(), report); !done) {
             FinishFailedReplay(*record, index, done, true, inRedo, report);
             return done;
         }
@@ -1356,10 +1431,15 @@ Result<void> EditorAssetSession::Redo(AssetOperationReport& report, AssetDeleteM
         return Result<void>::Failure(scope.Error());
     }
 
+    Array<AssetMovePeer> moves(*allocator_);
+    if (auto collected = CollectReplayPeers(*record, false, moves); !collected) {
+        return collected;
+    }
+
     while (record->applied < record->steps.Size()) {
         const usize index = record->applied;
         AssetOperationStep& step = record->steps[index];
-        if (auto done = RedoStep(step, mode, peers.View(), report); !done) {
+        if (auto done = RedoStep(step, mode, peers.View(), moves.View(), report); !done) {
             FinishFailedReplay(*record, index, done, false, inUndo, report);
             return done;
         }

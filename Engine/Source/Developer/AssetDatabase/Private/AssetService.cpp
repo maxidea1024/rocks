@@ -10,7 +10,7 @@
 #include <AssetRuntime/PackageRangeReader.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Core/Assert.h>
-#include <Core/Containers/HashSet.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
 #include <Core/Text/Json.h>
@@ -285,14 +285,23 @@ Result<void> AddMoveConflict(Allocator& allocator, const AssetIndexEntry& refere
     return out.TryPushBack(rocks::Move(conflict));
 }
 
-// moved를 arrival 마운트로 옮긴 뒤 금지되는 참조를 out에 모은다(색인 기준). 함께 옮기는 에셋끼리의
-// 참조는 옮긴 뒤 같은 마운트라 늘 된다.
+// moved를 arrival 마운트로 옮긴 뒤 금지되는 참조를 out에 모은다(색인 기준). 함께 옮기는
+// 에셋(moved와 peers)은 도착한 마운트로 본다. 오류: 같은 id 파일이 둘인 패키지
+// AlreadyExists(failure DuplicateAssetId), 할당 실패.
 Result<void> CheckMovedReferences(Allocator& allocator, const AssetIndex& index,
                                   const ProjectLayout& layout, Span<const MovedPackage> moved,
-                                  AssetMount arrival, Array<AssetMoveConflict>& out) noexcept {
-    HashSet<AssetId, SeededHash<AssetId>> together(allocator);
+                                  AssetMount arrival, Span<const AssetMovePeer> peers,
+                                  Array<AssetMoveConflict>& out,
+                                  AssetDiagnostic* failure) noexcept {
+    HashMap<AssetId, AssetMount, SeededHash<AssetId>> arrivals(allocator);
+    for (const AssetMovePeer& peer : peers) {
+        if (auto inserted = arrivals.InsertOrAssign(peer.id, peer.arrival); !inserted) {
+            return Result<void>::Failure(inserted.Error());
+        }
+    }
+
     for (const MovedPackage& package : moved) {
-        if (auto inserted = together.Add(package.id); !inserted) {
+        if (auto inserted = arrivals.InsertOrAssign(package.id, arrival); !inserted) {
             return Result<void>::Failure(inserted.Error());
         }
     }
@@ -301,9 +310,15 @@ Result<void> CheckMovedReferences(Allocator& allocator, const AssetIndex& index,
     Array<const AssetIndexEntry*> referencers(allocator);
     for (const MovedPackage& package : moved) {
         // 저장하지 않은 새 패키지는 첫 저장이 본다.
-        auto entry = index.FindById(package.id);
-        if (!package.saved || !entry) {
+        if (!package.saved) {
             continue;
+        }
+
+        // 저장된 패키지는 색인에서 왔으므로 실패는 같은 id 파일이 둘인 것뿐이다.
+        auto entry = index.FindById(package.id);
+        if (!entry) {
+            return FailAsset<void>(failure, AssetDiagnosticCode::DuplicateAssetId, entry.Error(),
+                                   package.id);
         }
 
         dependencies.Clear();
@@ -313,8 +328,9 @@ Result<void> CheckMovedReferences(Allocator& allocator, const AssetIndex& index,
         }
 
         for (const PackageDependencyEntry* dependency : dependencies) {
-            if (together.Contains(dependency->asset) ||
-                index.CanReference(arrival, dependency->asset)) {
+            const AssetMount* together = arrivals.Find(dependency->asset);
+            if (together != nullptr ? layout.CanReference(arrival, *together)
+                                    : index.CanReference(arrival, dependency->asset)) {
                 continue;
             }
 
@@ -334,8 +350,8 @@ Result<void> CheckMovedReferences(Allocator& allocator, const AssetIndex& index,
         }
 
         for (const AssetIndexEntry* referencer : referencers) {
-            if (together.Contains(referencer->id) ||
-                layout.CanReference(referencer->mount, arrival)) {
+            const AssetMount* together = arrivals.Find(referencer->id);
+            if (layout.CanReference(together != nullptr ? *together : referencer->mount, arrival)) {
                 continue;
             }
 
@@ -354,7 +370,8 @@ Result<void> CheckMovedReferences(Allocator& allocator, const AssetIndex& index,
 
 Result<void> AssetService::Move(const AssetDatabaseLock& lock, StringView source, StringView target,
                                 AssetMoveResult& result, Array<EditorWarning>* warnings,
-                                AssetDiagnostic* failure) noexcept {
+                                AssetDiagnostic* failure,
+                                Span<const AssetMovePeer> peers) noexcept {
     result.packages = 0;
     result.aliases = 0;
     result.conflicts.Clear();
@@ -583,7 +600,7 @@ Result<void> AssetService::Move(const AssetDatabaseLock& lock, StringView source
     // 옮긴 뒤의 참조 방향이다(4.8절 7 — 하나라도 어기면 아무것도 옮기지 않는다).
     if (crossing) {
         if (auto allowed = CheckMovedReferences(*allocator_, index_, *layout_, moved.View(),
-                                                arrival, result.conflicts);
+                                                arrival, peers, result.conflicts, failure);
             !allowed) {
             return allowed;
         }

@@ -569,19 +569,19 @@ private:
 
     // start(Content 상대 — 빈 문자열은 Content)부터 깊이 우선으로 걸어 found·diagnostics에 더한다
     // (Rebuild·RefreshPaths 공용). Content 자신의 열거 실패만 오류다.
-    // renameTo가 비지 않으면 start 아래 이름을 renameTo 아래 이름으로 색인한다(내용은 지금 이름에서
-    // 읽는다 — 이동 전 준비, 캐시는 쓰지 않는다).
+    // renameTo가 비지 않으면 start 아래 이름을 renameMount의 renameTo 아래 이름으로 색인한다(내용은
+    // 지금 이름에서 읽는다 — 이동 전 준비, 캐시는 쓰지 않는다). 비면 renameMount는 mount다.
     // 걷는 디렉터리(start 자신이 디렉터리면 그것도, Content 자신은 빼고)를 folders에 더한다(7.1절
     // 25 — 이름 규칙을 어긴 것은 빼고, 이름 바꾸기면 바꾼 이름이다).
     Result<void> ScanTree(platform::FileSystem& files, const PackageReadOptions& editor,
                           const AssetIndexCache* cache, AssetMount mount, StringView start,
-                          StringView renameTo, Array<AssetIndexEntry>& found,
-                          Array<AssetIndexDiagnostic>& diagnostics,
+                          AssetMount renameMount, StringView renameTo,
+                          Array<AssetIndexEntry>& found, Array<AssetIndexDiagnostic>& diagnostics,
                           Array<AssetIndexFolder>& folders) const noexcept;
     Result<void> ScanTreeIn(platform::FileSystem& files, const PackageReadOptions& editor,
                             const AssetIndexCache* cache, AssetMount mount, StringView start,
-                            StringView renameTo, Array<AssetIndexEntry>& found,
-                            Array<AssetIndexDiagnostic>& diagnostics,
+                            AssetMount renameMount, StringView renameTo,
+                            Array<AssetIndexEntry>& found, Array<AssetIndexDiagnostic>& diagnostics,
                             Array<AssetIndexFolder>& folders) const noexcept;
     // Content 상대 디렉터리 이름 relative를 폴더로 folders에 더한다(이름 규칙 위반은 더하지
     // 않는다). 오류: 할당 실패.

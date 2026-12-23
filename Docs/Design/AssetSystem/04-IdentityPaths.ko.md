@@ -123,7 +123,7 @@
    - `ProjectPluginMounts::Collect(layout)`이 디스크를 읽어 그 목록을 만든다. 해석은 `ProjectPluginModules`와 같은 문맥(Editor 타깃, 호스트 플랫폼, 이 빌드의 구성)이고 두 곳이 해석 함수 하나를 같이 쓴다. `Content` 폴더가 있는 플러그인만 넣는다. 기술자나 해석이 틀리면 도구 시작 오류다. 플러그인 없이 조용히 열지 않는다.
    - 프로젝트를 여는 자리는 모두 이 순서다: `Initialize` → `Collect` → `SetPlugins`. 셋을 한 번에 하는 함수가 `MountProjectPlugins(layout, error)`다. 자리는 `AssetCommandletSupport::OpenProject`, Strata의 `EditorAssetSession::Open`, `EditorAssetSourceProject`, 문구 도구의 `EditorPackageTextSourceSession`이다. 엔진 전용 배치(`asset-cook --engine`)에는 플러그인이 없다. 엔진 플러그인도 프로젝트가 켜야 있는 것이기 때문이다.
 2. **이름**
-   - 플러그인 이름은 `Game`·`Engine`일 수 없다(대소문자 무시). `Content`가 있든 없든 카탈로그 오류다. C#(`Rocks.Build`)과 C++(`Projects`)의 문장이 같다.
+   - 플러그인 이름은 `Game`·`Engine`·`Project`일 수 없다(대소문자 무시). 앞의 둘은 콘텐츠 마운트, `Project`는 기본 원본 루트의 이름이다. `Content`가 있든 없든 카탈로그 오류다. C#(`Rocks.Build`)과 C++(`Projects`)의 문장이 같다.
    - `Content`가 있는 플러그인의 이름은 4.2절의 이름 구성 요소 규칙을 지켜야 한다. 어기면 `Collect`가 그 이름을 적은 오류를 낸다.
 3. **경로 파싱**
    - `ParseLogicalPath`는 꼴만 본다. 마운트 이름도 다른 구성 요소와 같은 규칙으로 정규화하고 키를 만든다. `/game`·`/engine`은 지금처럼 `/Game`·`/Engine` 철자로 바꾼다. 마운트가 있는지는 보지 않으므로 `UnknownMount`를 내지 않는다.
@@ -166,6 +166,9 @@
 7. **편집**
    - 이동·이름 변경은 프로젝트 소유 마운트끼리면 된다(`/Game` ↔ `/Fishing`, `/Fishing` ↔ `/Racing`). 콘텐츠를 기능 플러그인으로 옮기는 것이 흔한 일이고 같은 잠금 아래이기 때문이다. 4.7절 5번의 "마운트를 넘는 이동은 거부"는 엔진 소유 마운트가 끼는 경우로 좁힌다.
    - 마운트를 넘는 이동은 옮긴 뒤의 참조 방향을 먼저 본다. 옮길 에셋이 참조하는 것과 옮길 에셋을 참조하는 것(색인 기준) 가운데 하나라도 규칙을 어기면 아무것도 옮기지 않고 `CrossMountReference`로 그 쌍을 모두 알린다. 폴더 이동은 함께 옮기는 에셋끼리의 참조를 옮긴 뒤 위치로 본다.
+   - 여러 에셋을 골라 한 번에 옮길 때도 같다. `Move`에 함께 옮기는 에셋과 그 도착 마운트(`AssetMovePeer`)를 넘긴다. 그러면 고른 순서와 관계없이 결과가 같다. 되돌리기와 다시 하기도 같은 기록의 이동 단계를 서로의 함께 옮기는 에셋으로 넘긴다.
+   - 여러 개를 마운트를 넘겨 옮기다가 하나가 실패하면 앞서 옮긴 것을 되돌린다. 금지된 참조가 중간 상태로 남지 않게 하려는 것이다. 한 마운트 안의 이동은 지금처럼 성공한 것을 남긴다.
+   - 같은 ID 파일이 둘인 에셋은 마운트를 넘기지 못한다(`DuplicateAssetId`). 어느 파일의 참조를 봐야 하는지 정할 수 없기 때문이다.
    - 별칭 표는 마운트마다 하나다. 플러그인의 표는 `<플러그인>/Config/AssetAliases.json`이다. 플러그인을 다른 프로젝트로 옮겨도 별칭이 따라간다. 표의 왼쪽(옛 경로)은 그 마운트여야 하고, 오른쪽(새 경로)은 같은 소유자의 마운트면 된다.
    - `asset-alias-prune`은 `--mount`가 없으면 `/Game` 표를 정리한다. 텍스트 쓰임 검색은 표의 소유자가 가진 모든 마운트의 `Config`를 본다. `/Game` 경로를 플러그인 설정이 쓸 수 있기 때문이다.
    - 프로젝트 플러그인마다 이름이 플러그인 이름인 내장 원본 루트가 있다(`{Fishing}/SourceArt/...`). 그 폴더 아래 파일은 `Project`나 다른 루트보다 먼저 이 루트로 기록한다. `Config/AssetSources.json5`이 켜진 프로젝트 플러그인의 이름을 정의하면 `InvalidSource`이고, 진단에 그 항목의 번호를 적는다. 엔진 플러그인은 `Engine` 루트를 쓴다.
@@ -184,7 +187,7 @@
 | 단계 | 내용 | 시험 |
 |---|---|---|
 | MG5a | 마운트 목록·`Collect`·예약 이름, 파싱과 `layout.ParsePath`, 색인·감시·캐시·목록·진단, 쿠킹 경로 분류, 에디터 세션의 고정 배열 | `LogicalPath_PluginMountSpelling`, `ProjectLayout_PluginMounts`·`ProjectLayout_ReferenceRules`(번호 순서·상한·없는 마운트·왕복·표시 폴더), `ProjectPluginMounts_Collect`(켬·끔·`Content` 없음·틀린 이름·틀린 기술자), `PluginCatalog_ReservedNames`(C++·C#), `AssetIndex_ScansPluginMounts`, `AssetIndexCache_PluginSetChangeRescans`, `AssetCommands_PluginMounts`, `CookTargets_PluginMount` |
-| MG5b | 소유자 규칙, 참조 방향(저장·쿠킹), `gameFeature` 읽기, 별칭 표, 원본 루트, 프로젝트 안의 마운트 넘는 이동, 쿠킹 대상의 플러그인 해석 | `AssetReference_MountRules`(표의 모든 칸), `AssetEdit_MoveAcrossProjectMounts`, `AssetAlias_PluginTables`, `AssetLock_EnginePluginWrites`, `AssetSources_PluginRoots`, `ProjectCookPluginMounts_Disabled`, `CookTargets_PluginReferenceDirection`, `Cook_PluginDisabledForTarget`, `PluginDescriptor_GameFeature`(C++·C#), `EditorAssetSession_PluginMounts`·`_MoveAcrossPluginMounts`·`_RefusesBrokenPlugins` |
+| MG5b | 소유자 규칙, 참조 방향(저장·쿠킹), `gameFeature` 읽기, 별칭 표, 원본 루트, 프로젝트 안의 마운트 넘는 이동, 쿠킹 대상의 플러그인 해석 | `AssetReference_MountRules`(표의 모든 칸), `AssetEdit_MoveAcrossProjectMounts`, `AssetEdit_MoveTogetherAcrossMounts`, `AssetAlias_PluginTables`, `AssetLock_EnginePluginWrites`, `AssetSources_PluginRoots`, `ProjectCookPluginMounts_Disabled`, `CookTargets_PluginReferenceDirection`, `CookTargets_PluginBundleOfSkippedDependency`, `Cook_PluginDisabledForTarget`, `PluginDescriptor_GameFeature`(C++·C#), `EditorAssetSession_PluginMounts`·`_MoveAcrossPluginMounts`·`_MoveTogetherAcrossPluginMounts`·`_RefusesBrokenPlugins` |
 | MG5c | 에셋 브라우저, 대상 폴더, 문구 모으기 | `AssetBrowserModel_PluginRoots`, `AssetBrowserActions_MoveAcrossPluginMounts`, 화면 self-test, `TextSync_PluginAssets` |
 
 셋을 한 묶음으로 구현했다. 마운트를 목록으로 바꾸면 세 단계의 코드가 함께 바뀌기 때문이다.

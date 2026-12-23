@@ -178,13 +178,19 @@ internal static class DescriptorTests
             ExpectFailure(() => DescriptorReader.ReadPlugin(WriteFeature(directory, feature)), "game feature " + feature, expected);
         }
 
-        // 콘텐츠 마운트 이름은 플러그인 이름이 될 수 없다(문장은 C++ PluginCatalog_ReservedNames와 같다).
-        foreach ((string name, string mount, string folder) in new[] { ("Game", "Game", "Upper"), ("Engine", "Engine", "Engine"), ("gAME", "Game", "Mixed") })
+        // 콘텐츠 마운트와 원본 루트의 이름은 플러그인 이름이 될 수 없다(문장은 C++ PluginCatalog_ReservedNames와 같다).
+        foreach ((string name, string use, string folder) in new[]
+                 {
+                     ("Game", "the '/Game' content mount", "Upper"),
+                     ("Engine", "the '/Engine' content mount", "Engine"),
+                     ("gAME", "the '/Game' content mount", "Mixed"),
+                     ("project", "the 'Project' asset source root", "Project")
+                 })
         {
             string root = Path.Combine(directory, "Reserved" + folder);
             Write(root, $"{name}/{name}.rocksplugin", $"{{ \"fileVersion\": 1, \"version\": 1, \"versionName\": \"1\", \"friendlyName\": \"{name}\" }}");
             ExpectFailure(() => PluginCatalog.Discover([root]), "reserved plugin name " + name,
-                $"plugin name '{name}' is reserved for the '/{mount}' content mount.");
+                $"plugin name '{name}' is reserved for {use}.");
         }
     }
 

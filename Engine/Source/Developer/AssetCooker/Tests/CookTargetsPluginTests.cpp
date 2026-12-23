@@ -1,6 +1,8 @@
 #include "../../AssetDatabase/Tests/PluginMountTestSupport.h"
 #include "CookTestSupport.h"
 
+#include <AssetCooker/CookProcessor.h>
+
 // 플러그인 마운트의 쿠킹 대상 시험이다(Docs/Design/AssetSystem 4.8절 5·8): 플러그인 디렉터리·에셋
 // 뿌리와 PrimaryAsset 규칙, 마운트를 넘는 의존, 마운트마다 있는 언어별 폴더, 참조 방향을 어긴
 // Hard·Soft·bundle 간선, 대상에서 꺼지는 플러그인.
@@ -40,6 +42,20 @@ struct PluginCookScene : CookScene {
     }
 
     bool mounted;
+};
+
+// 모든 의존을 결과가 쓰지 않는다고 답하는 처리기다.
+class PluginSkipProcessor final : public CookProcessor {
+public:
+    NuggetProcessorId Identity() const noexcept override {
+        return NuggetProcessorId{Guid{0x534b495050525243ull, 1}, Guid{0x534b495050525256ull, 1}};
+    }
+
+    CookDependencyRule
+    ClassifyCookDependency(const AssetIndexEntry&, const TargetProfile&,
+                           const PackageDependencyEntry&) const noexcept override {
+        return CookDependencyRule::Skip;
+    }
 };
 
 } // namespace
@@ -156,6 +172,43 @@ TEST(CookTargets_PluginReferenceDirection) {
     CHECK(SameTargets(out, wave));
     const ExpectedDiagnostic engine[] = {{C::CrossMountReference, false, WaveId, PropId, 0}};
     CHECK(SameDiagnostics(out.diagnostics, engine));
+}
+
+// 처리기가 뺀 의존은 방향을 보지 않지만, 같은 에셋이 bundle 구성원이면 그 참조로 본다.
+TEST(CookTargets_PluginBundleOfSkippedDependency) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PluginCookScene scene(env);
+    REQUIRE(scene.mounted);
+    const uint64 textIds[] = {RodId};
+    IdTexts ids(env.allocator, textIds);
+    REQUIRE(ids.ready);
+    const Dep levelDeps[] = {{RodId, K::Hard}};
+    const PackageTagInput levelTags[] = {{"Bundle.Tools", ids(RodId)}};
+    const Node nodes[] = {{LevelFile, LevelId, NodeType::Test, levelDeps, levelTags},
+                          {RodFile, RodId}};
+    REQUIRE(scene.Build(nodes));
+    REQUIRE(Push(scene.settings.alwaysCook, "/Game/"));
+    DefaultCookProcessor fallback;
+    PluginSkipProcessor skipping;
+    CookProcessorTable table(env.allocator, env.types, fallback);
+    REQUIRE(table.Register(IdOf<TestAsset>(), skipping));
+    TargetProfile profile(env.allocator);
+    REQUIRE(profile.id.TryAssign("Windows"));
+    CookTargetRequest request = scene.Request();
+    request.processors = &table;
+    request.profile = &profile;
+    CookTargetSet out(env.allocator);
+    REQUIRE(ComputeCookTargets(env.allocator, request, out));
+    CHECK(out.diagnostics.IsEmpty());
+
+    const StringView maps[] = {"/Game/Maps/"};
+    REQUIRE(AddRule(scene.settings, "TestAsset", maps));
+    REQUIRE(ComputeCookTargets(env.allocator, request, out));
+    const uint64 expected[] = {LevelId};
+    CHECK(SameTargets(out, expected));
+    const ExpectedDiagnostic diagnostics[] = {{C::CrossMountReference, false, LevelId, RodId, 0}};
+    CHECK(SameDiagnostics(out.diagnostics, diagnostics));
 }
 
 // 대상에서 꺼지는 플러그인의 콘텐츠는 쿠킹하지 않는다. 디렉터리와 규칙은 조용히 비켜 가고, 경로로

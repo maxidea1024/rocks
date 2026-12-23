@@ -139,9 +139,11 @@ Result<void> ProjectCookPluginMounts::CollectDisabled(const ProjectLayout& layou
             StringBuilder<ReasonBytes> reason(*allocator_);
             if (auto made = reason.TryAppendFormat(
                     "the plugin has a Content folder and is on for the {} game, but it is off in "
-                    "the editor on {}, so its content cannot be cooked; enable it for the Editor "
-                    "target and that platform too",
+                    "the {} editor on {}, so its content cannot be cooked; enable it for the "
+                    "Editor target, that configuration and that platform too",
                     profileId,
+                    DescriptorConfigurationNames[static_cast<usize>(
+                        ToolPluginContext.configuration)],
                     DescriptorPlatformNames[static_cast<usize>(ToolPluginContext.platform)]);
                 !made) {
                 return made;

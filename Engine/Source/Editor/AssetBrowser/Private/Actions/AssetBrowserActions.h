@@ -129,7 +129,8 @@ public:
     static bool CanCopyItem(const AssetBrowserModel& model, StringView path,
                             uint32 targetFolder) noexcept;
     // paths를 targetFolder(논리 경로) 안 같은 이름으로 하나씩 옮긴다(22.5절 ST8a5c 3 — 묶음 하나,
-    // 실패하면 멈춤). 결과 select는 옮긴 경로들이다. 오류는 Rename과 같다.
+    // 실패하면 멈춤). 마운트를 넘으면 고른 것끼리의 참조는 옮긴 뒤 위치로 보고, 실패하면 앞의
+    // 이동도 되돌린다(AssetSystem 4.8절 7). 결과 select는 옮긴 경로들이다. 오류는 Rename과 같다.
     Result<void> MoveTo(Span<const StringView> paths, StringView targetFolder,
                         DoneCallback&& onDone) noexcept;
     // paths(에셋·폴더 논리 경로)를 targetFolder(쓸 수 있는 콘텐츠 아래 논리 폴더) 안으로 하나씩
@@ -239,6 +240,12 @@ private:
                             String& failed) noexcept;
     // path(논리 폴더)의 색인 폴더 기록(비교 키)이 있는지다. 있으면 spelled에 기록 철자를 둔다.
     Result<bool> FindFolderRecord(StringView path, String& spelled) noexcept;
+    // 마운트를 넘어 targetFolder로 옮기는 에셋을 out에 모은다(MoveTo).
+    Result<void> CollectMovePeers(Span<const StringView> paths, StringView targetFolder,
+                                  Array<AssetMovePeer>& out) noexcept;
+    // 마운트를 넘는 옮기기가 실패하면 기록된 앞의 이동 count개를 되돌린다(peers가 비면 하지
+    // 않는다).
+    void RevertCrossMountMoves(Span<const AssetMovePeer> peers, usize count) noexcept;
     Result<void> CollectReplaySelect(bool undo) noexcept;
     void RunReplay() noexcept;
 

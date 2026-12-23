@@ -85,8 +85,8 @@ TEST(PluginCatalog_DiscoversPluginFoldersInNameOrder) {
     CHECK(catalog.Count() == 3);
 }
 
-// 콘텐츠 마운트 이름은 플러그인 이름이 될 수 없다(Docs/Design/AssetSystem 4.8절 2 — Content 폴더가
-// 없어도).
+// 콘텐츠 마운트와 원본 루트의 이름은 플러그인 이름이 될 수 없다(Docs/Design/AssetSystem 4.8절 2 —
+// Content 폴더가 없어도).
 TEST(PluginCatalog_ReservedNames) {
     struct Case {
         const char* name;
@@ -95,7 +95,8 @@ TEST(PluginCatalog_ReservedNames) {
     const Case cases[] = {
         {"Game", "plugin name 'Game' is reserved for the '/Game' content mount."},
         {"Engine", "plugin name 'Engine' is reserved for the '/Engine' content mount."},
-        {"gAME", "plugin name 'gAME' is reserved for the '/Game' content mount."}};
+        {"gAME", "plugin name 'gAME' is reserved for the '/Game' content mount."},
+        {"project", "plugin name 'project' is reserved for the 'Project' asset source root."}};
     for (const Case& entry : cases) {
         ProjectTestTree tree;
         REQUIRE(tree.ready);

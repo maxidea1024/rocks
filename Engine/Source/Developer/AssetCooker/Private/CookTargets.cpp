@@ -338,7 +338,7 @@ private:
         return false;
     }
 
-    // CheckReference의 판정만이다(진단하지 않는다).
+    // CheckReference의 판정만이다(진단하지 않는다 — 의존을 볼 때 이미 진단했다).
     bool CanFollow(const AssetIndexEntry& from, AssetId to) const noexcept {
         auto found = request_.index->FindById(to);
         return source_ || !found ||
@@ -346,11 +346,13 @@ private:
                 layout_.CanReference(from.mount, found.Value()->mount));
     }
 
-    // entry가 to를 Hard·Soft로도 의존하는지다(bundle 구성원의 참조를 두 번 진단하지 않는다).
-    static bool HasCookEdge(const AssetIndexEntry& entry, AssetId to) noexcept {
+    // entry의 의존을 보며 to의 참조 방향을 이미 봤는지다(bundle 구성원의 참조를 두 번 진단하지
+    // 않는다). 처리기가 Skip한 간선은 보지 않았다.
+    bool HasCheckedEdge(const CookProcessor* classifier, const AssetIndexEntry& entry,
+                        AssetId to) const noexcept {
         for (const PackageDependencyEntry& dependency : entry.dependencies) {
-            if (dependency.asset == to && (dependency.kind == PackageDependencyKind::Hard ||
-                                           dependency.kind == PackageDependencyKind::Soft)) {
+            if (dependency.asset == to &&
+                CookDependencyFollowed(classifier, request_.profile, entry, dependency, true)) {
                 return true;
             }
         }
@@ -976,8 +978,9 @@ private:
                 const AssetId member = CookBundleTagMember(tag);
                 if (member.IsNull()) {
                     Diagnose(AssetDiagnosticCode::CorruptPackage, false, id);
-                } else if (HasCookEdge(entry, member) ? CanFollow(entry, member)
-                                                      : CheckReference(entry, member)) {
+                } else if (HasCheckedEdge(classifier, entry, member)
+                               ? CanFollow(entry, member)
+                               : CheckReference(entry, member)) {
                     Follow(id, member, true);
                 }
             }

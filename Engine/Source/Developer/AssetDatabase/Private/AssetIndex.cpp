@@ -750,20 +750,21 @@ Result<bool> AssetIndex::IndexCached(platform::FileSystem& files, const AssetInd
 
 Result<void> AssetIndex::ScanTree(platform::FileSystem& files, const PackageReadOptions& editor,
                                   const AssetIndexCache* cache, AssetMount mount, StringView start,
-                                  StringView renameTo, Array<AssetIndexEntry>& found,
+                                  AssetMount renameMount, StringView renameTo,
+                                  Array<AssetIndexEntry>& found,
                                   Array<AssetIndexDiagnostic>& diagnostics,
                                   Array<AssetIndexFolder>& folders) const noexcept {
     const usize firstEntry = found.Size();
     const usize firstDiagnostic = diagnostics.Size();
-    auto scanned =
-        ScanTreeIn(files, editor, cache, mount, start, renameTo, found, diagnostics, folders);
-    StampMount(mount, found, firstEntry, diagnostics, firstDiagnostic);
+    auto scanned = ScanTreeIn(files, editor, cache, mount, start, renameMount, renameTo, found,
+                              diagnostics, folders);
+    StampMount(renameMount, found, firstEntry, diagnostics, firstDiagnostic);
     return scanned;
 }
 
 Result<void> AssetIndex::ScanTreeIn(platform::FileSystem& files, const PackageReadOptions& editor,
                                     const AssetIndexCache* cache, AssetMount mount,
-                                    StringView start, StringView renameTo,
+                                    StringView start, AssetMount renameMount, StringView renameTo,
                                     Array<AssetIndexEntry>& found,
                                     Array<AssetIndexDiagnostic>& diagnostics,
                                     Array<AssetIndexFolder>& folders) const noexcept {
@@ -853,7 +854,8 @@ Result<void> AssetIndex::ScanTreeIn(platform::FileSystem& files, const PackageRe
                 return assigned;
             }
 
-            return IndexFile(files, editor, mount, Move(name),
+            // 읽을 경로를 주므로 이름은 도착 마운트의 것이다.
+            return IndexFile(files, editor, renameMount, Move(name),
                              renameTo.IsEmpty() ? StringView() : full.View(), info.modifiedTicks,
                              found, diagnostics);
         }
@@ -866,7 +868,8 @@ Result<void> AssetIndex::ScanTreeIn(platform::FileSystem& files, const PackageRe
             return renamed;
         }
 
-        if (auto recorded = RecordFolder(mount, StringView(mapped.Data(), mapped.Size()), folders);
+        if (auto recorded =
+                RecordFolder(renameMount, StringView(mapped.Data(), mapped.Size()), folders);
             !recorded) {
             return recorded;
         }
@@ -983,8 +986,8 @@ Result<void> AssetIndex::ScanTreeIn(platform::FileSystem& files, const PackageRe
                     return renamed;
                 }
 
-                if (auto recorded =
-                        RecordFolder(mount, StringView(mapped.Data(), mapped.Size()), folders);
+                if (auto recorded = RecordFolder(renameMount,
+                                                 StringView(mapped.Data(), mapped.Size()), folders);
                     !recorded) {
                     return recorded;
                 }
@@ -1024,7 +1027,8 @@ Result<void> AssetIndex::ScanTreeIn(platform::FileSystem& files, const PackageRe
         }
     }
 
-    return ReadCandidates(files, editor, cache, mount, candidates, found, diagnostics);
+    // 이름 바꾸기의 후보는 읽을 경로를 따로 갖는다(IndexFile은 그것을 읽는다).
+    return ReadCandidates(files, editor, cache, renameMount, candidates, found, diagnostics);
 }
 
 Result<void> AssetIndex::ReadCandidates(platform::FileSystem& files,
@@ -1131,8 +1135,8 @@ Result<void> AssetIndex::Rebuild(platform::FileSystem& files, const PackageReadO
             continue;
         }
 
-        if (auto scanned = ScanTree(files, editor, cache, mount, StringView(), StringView(), found,
-                                    diagnostics, folders);
+        if (auto scanned = ScanTree(files, editor, cache, mount, StringView(), mount, StringView(),
+                                    found, diagnostics, folders);
             !scanned) {
             return scanned;
         }
@@ -1183,8 +1187,8 @@ Result<void> AssetIndex::RebuildMount(platform::FileSystem& files,
     PackageReadOptions editor = options;
     editor.expectedKind = PackageKind::Editor;
     editor.types = nullptr;
-    if (auto scanned = ScanTree(files, editor, cache, mount, StringView(), StringView(), found,
-                                diagnostics, folders);
+    if (auto scanned = ScanTree(files, editor, cache, mount, StringView(), mount, StringView(),
+                                found, diagnostics, folders);
         !scanned) {
         return scanned;
     }
@@ -1691,8 +1695,9 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
     refreshed.Finish();
     refreshedDisplays.Finish();
     for (StringView root : roots) {
-        if (auto scanned = ScanTree(files, editor, nullptr, paths.mount, root, StringView(),
-                                    plan.added_, plan.fileDiagnostics_, plan.foundFolders_);
+        if (auto scanned =
+                ScanTree(files, editor, nullptr, paths.mount, root, paths.mount, StringView(),
+                         plan.added_, plan.fileDiagnostics_, plan.foundFolders_);
             !scanned) {
             return scanned;
         }
@@ -1704,8 +1709,9 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
         const usize entriesBefore = plan.added_.Size();
         const usize diagnosticsBefore = plan.fileDiagnostics_.Size();
         const usize foldersBefore = plan.foundFolders_.Size();
-        if (auto scanned = ScanTree(files, editor, nullptr, paths.mount, move.from, move.to,
-                                    plan.added_, plan.fileDiagnostics_, plan.foundFolders_);
+        if (auto scanned =
+                ScanTree(files, editor, nullptr, paths.mount, move.from, arrivalMount, move.to,
+                         plan.added_, plan.fileDiagnostics_, plan.foundFolders_);
             !scanned) {
             return scanned;
         }
@@ -1713,7 +1719,7 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
         if (plan.added_.Size() != entriesBefore ||
             plan.fileDiagnostics_.Size() != diagnosticsBefore ||
             plan.foundFolders_.Size() != foldersBefore) {
-            if (auto recorded = RecordAncestorFolders(paths.mount, move.to, plan.foundFolders_);
+            if (auto recorded = RecordAncestorFolders(arrivalMount, move.to, plan.foundFolders_);
                 !recorded) {
                 return recorded;
             }
