@@ -218,6 +218,24 @@
     "Inspector.Panel.WorldSettingsToolTip": {
       "source": "Open the World Settings tab, in which global properties of the level can be viewed and edited."
     },
+    "Inspector.Platform.AddEntryToolTip": {
+      "source": "Add Override specifically for {Platform}"
+    },
+    "Inspector.Platform.AddToolTip": {
+      "source": "Add an override for a specific platform"
+    },
+    "Inspector.Platform.DefaultToolTip": {
+      "source": "This property can have per-platform overrides.\nThis is the default value used when no override has been set for a platform."
+    },
+    "Inspector.Platform.Heading": {
+      "source": "Platforms"
+    },
+    "Inspector.Platform.OverrideToolTip": {
+      "source": "Override for {Platform}"
+    },
+    "Inspector.Platform.RemoveToolTip": {
+      "source": "Remove Override for {Platform}"
+    },
     "Inspector.PropertyBag.Summary": {
       "source": "PropertyBag ({Count})"
     },

@@ -174,8 +174,8 @@ Result<ContentHash> SurfaceKeys::TextureDigest(uint32 number) noexcept {
 }
 
 // slot마다 크기와 (표본하면) 텍스처다. 크기만 읽는 slot은 byte가 결과에 닿지 않는다.
-Result<void> SurfaceKeys::WriteTextures(NuggetKeyWriter& writer, uint32 combo) noexcept {
-    const MaterialRecord& record = state_.materials[combo];
+Result<void> SurfaceKeys::WriteTextures(NuggetKeyWriter& writer,
+                                        const MaterialRecord& record) noexcept {
     const Array<bake_material::BakeScanTexture>& textures =
         state_.translations[record.translation]->scan.textures;
     writer.WriteList(textures.Size());
@@ -202,12 +202,24 @@ Result<void> SurfaceKeys::WriteTextures(NuggetKeyWriter& writer, uint32 combo) n
 }
 
 Result<ContentHash> SurfaceKeys::ComboDigest(uint32 combo) noexcept {
-    using namespace extract_surface_keys;
     if (combos_[combo].HasValue()) {
         return Result<ContentHash>::Success(combos_[combo].Value());
     }
 
-    const MaterialRecord& record = state_.materials[combo];
+    auto digest = RecordDigest(state_.materials[combo]);
+    if (digest) {
+        combos_[combo] = digest.Value();
+    }
+
+    return digest;
+}
+
+Result<ContentHash> SurfaceKeys::CloudDigest() noexcept {
+    return RecordDigest(state_.cloudMaterial);
+}
+
+Result<ContentHash> SurfaceKeys::RecordDigest(const MaterialRecord& record) noexcept {
+    using namespace extract_surface_keys;
     const material::IrModule& module = state_.translations[record.translation]->translation.module;
     NuggetKeyWriter writer;
     writer.WriteDigest(module.Hash());
@@ -227,16 +239,11 @@ Result<ContentHash> SurfaceKeys::ComboDigest(uint32 combo) noexcept {
     writer.WriteU32(bake_material::BakeSubsurfaceProfileRow);
     writer.WriteBool(state_.bakeView.deferred);
     writer.WriteU32(static_cast<uint32>(state_.bakeView.capabilityTier));
-    if (auto written = WriteTextures(writer, combo); !written) {
+    if (auto written = WriteTextures(writer, record); !written) {
         return Result<ContentHash>::Failure(written.Error());
     }
 
-    auto digest = writer.Finish();
-    if (digest) {
-        combos_[combo] = digest.Value();
-    }
-
-    return digest;
+    return writer.Finish();
 }
 
 Result<ContentHash>

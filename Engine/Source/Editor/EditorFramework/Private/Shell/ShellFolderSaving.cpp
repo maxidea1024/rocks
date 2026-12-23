@@ -41,7 +41,7 @@ void ShellFolderSaving::ConfirmSaveDirty(Continuation&& next) noexcept {
         return;
     }
 
-    prompts_->ConfirmDiscard(Move(next));
+    prompts_->ConfirmSave(Move(next));
 }
 
 Result<void> ShellFolderSaving::Collect(Span<const StringView> folders, Array<AssetId>& assets,

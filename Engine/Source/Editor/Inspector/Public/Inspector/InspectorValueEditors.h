@@ -66,6 +66,11 @@ struct InspectorValueCell {
 using InspectorValueFactory =
     Result<InspectorValueCell> (*)(const InspectorValueArgs& args) noexcept;
 
+// 플랫폼 이름 목록 함수다(29장 ST6d8 — 플랫폼별 값의 더하기 메뉴). out(빈 배열로 온다)에
+// TargetProfile id를 둔다 — 순서는 상관없다(메뉴가 이름 순서로 놓는다). 메뉴를 펼칠 때마다, 그리고
+// 행을 다시 지을 때마다 편집기 스레드에서 불린다. 실패는 그 오류다.
+using InspectorPlatformLister = Delegate<Result<void>(Array<String>& out)>;
+
 // 값 칸 공장 등록부다(Docs/Design/RocksStrata 29장 STD112 — UE FPropertyEditorModule의
 // RegisterCustomPropertyTypeLayout과 기본 값 위젯 고르기). 값 종류(ValueKind)마다 기본 공장 하나,
 // struct TypeId마다 사용자 정의 공장 하나, 필드 ID마다 필드 공장 하나다(Localization 8.4절
@@ -105,7 +110,23 @@ public:
     Result<void> RegisterField(const Guid& field, StringView owner,
                                InspectorValueFactory factory) noexcept;
 
-    // owner가 등록한 공장을 모두 지우고 지운 수를 돌려준다.
+    // 플랫폼별 값(PerPlatformFloat 등)의 더하기 메뉴가 쓸 플랫폼 이름 목록을 등록한다(29장 ST6d8 —
+    // 등록부에 하나). 오류: owner가 비었거나 lister가 비었음 InvalidArgument, 이미 있음
+    // AlreadyRegistered, 할당 실패.
+    //
+    // 사용 예:
+    //   (void)editors.SetPlatformNames("MyModule", InspectorPlatformLister::CreateStatic(&List));
+    Result<void> SetPlatformNames(StringView owner, InspectorPlatformLister&& lister) noexcept;
+
+    // 플랫폼 이름 목록이 등록되어 있는지다(PlatformNames의 NotReady가 등록 없음인지 목록 함수의
+    // 오류인지 가린다).
+    bool HasPlatformNames() const noexcept;
+
+    // 등록한 목록 함수로 플랫폼 이름을 out에 둔다(out은 먼저 비운다). 오류: 등록이 없으면
+    // NotReady(등록부마다 Warning 한 번 — 더하기 단추가 꺼진다), 목록 함수의 오류.
+    Result<void> PlatformNames(Array<String>& out) const noexcept;
+
+    // owner가 등록한 공장과 플랫폼 이름 목록을 모두 지우고 지운 공장 수를 돌려준다.
     usize UnregisterOwner(StringView owner) noexcept;
 
     // 값 형식 type의 공장이다(struct는 그 TypeId, 그 밖은 종류 — 행 값 형식은 FieldHandle::Type,
@@ -136,6 +157,11 @@ private:
     Array<Entry> entries_;
     // 필드 공장 수다(0이면 FindField가 항목을 보지 않는다 — 행마다 부른다).
     usize fieldEntries_ = 0;
+    // 플랫폼 이름 목록과 그 주인이다(없으면 빈 이름).
+    String platformOwner_;
+    InspectorPlatformLister platformLister_;
+    // 목록이 없다고 알렸는지다.
+    mutable bool warnedPlatforms_ = false;
 };
 
 // 후보 값 value의 보이는 글자를 out에 둔다(MakeLabeledOptionsCell — out은 빈 문자열로 온다).

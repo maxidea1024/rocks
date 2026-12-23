@@ -62,7 +62,7 @@ struct SupplyFixture {
     material::IrExternVariant variant = material::IrExternVariant::Current;
 
     SupplyFixture() noexcept {
-        CHECK(table.Build().IsOk());
+        CHECK(table.Build(bake_material::BakeMaterialUse::Surface).IsOk());
         mesh.indices = indices;
         mesh.positions = positions;
         mesh.normals = normals;
@@ -164,7 +164,7 @@ struct SupplyFixture {
     }
 
     // name을 넓은 칸(narrow면 한 칸)에 채운다. 형은 문맥 값 테이블에서 온다.
-    Result<void> Call(bake_material::BakeMaterialSupply& supply, StringView name,
+    Result<void> Call(bake_material::BakeMaterialInputs& supply, StringView name,
                       const bake_material::BakeMaterialBatch& batch, bool narrow = false) noexcept {
         const uint32 index = ContextIndex(name);
         const Span<const material::MaterialContextValue> values = material::MaterialContextValues();

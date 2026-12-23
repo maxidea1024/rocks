@@ -219,6 +219,13 @@ Result<ObjectHandle> ImportSurfaceMaterial(AssetImportContext& context, StringVi
     if (!output) {
         return output;
     }
+
+    // 이미 있던 머티리얼은 사용자가 고친 그래프와 traits를 그대로 둔다(Docs/Design/MeshEditor 10장
+    // MXD19 — 원본의 머티리얼을 다시 받으려면 그 에셋을 지우고 재임포트한다).
+    if (context.IsExistingOutput(output.Value())) {
+        return output;
+    }
+
     surface_material_import::OutputTextures textures(context);
     {
         auto material =

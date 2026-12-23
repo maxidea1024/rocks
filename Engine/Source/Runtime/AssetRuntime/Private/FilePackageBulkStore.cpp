@@ -136,7 +136,7 @@ void PackageFileCache::Close(StringView path) noexcept {
 // id 하나의 bulk다. 파일 entry(fileId != 0)이거나 메모리에만 있는 것이다. raw는 처음 읽을 때
 // 채우고 저장소 수명까지 옮기지 않는다(span 유효).
 struct FilePackageBulkStore::Slot {
-    explicit Slot(Allocator& allocator) noexcept : raw(allocator) {
+    explicit Slot(Allocator& allocator) noexcept : raw(allocator), stored(allocator) {
     }
 
     PackageBulkEntry entry{};
@@ -146,6 +146,11 @@ struct FilePackageBulkStore::Slot {
     ContentHash hash{};
     bool loaded = false;
     Array<uint8> raw;
+    // 실행 취소용으로 남긴 것이면 그때의 꼬리표(0 = 아님)와, 파일에서 읽어 둔 저장 byte다(23.3절 —
+    // entry의 codec·crc32로 푼다).
+    uint64 retainTag = 0;
+    bool hasStored = false;
+    Array<uint8> stored;
 };
 
 FilePackageBulkStore::FilePackageBulkStore(Allocator& allocator, PackageFileCache& cache) noexcept
@@ -225,7 +230,8 @@ FilePackageBulkStore::FindSlot(const BulkDataRef& ref) noexcept {
     return Result<Slot*>::Success(&slot);
 }
 
-Result<void> FilePackageBulkStore::Load(Slot& slot, AssetDiagnostic* failure) noexcept {
+Result<void> FilePackageBulkStore::ReadStored(const Slot& slot, Array<uint8>& out,
+                                              AssetDiagnostic* failure) const noexcept {
     auto reader = cache_->Acquire(path_.View(), fingerprint_, failure);
     if (!reader) {
         if (failure != nullptr) {
@@ -237,17 +243,28 @@ Result<void> FilePackageBulkStore::Load(Slot& slot, AssetDiagnostic* failure) no
         return Result<void>::Failure(reader.Error());
     }
 
-    Array<uint8> stored(*allocator_);
-    if (auto sized = stored.TryResize(static_cast<usize>(slot.entry.storedBytes)); !sized) {
+    if (auto sized = out.TryResize(static_cast<usize>(slot.entry.storedBytes)); !sized) {
         return Fail(failure, AssetDiagnosticCode::None, sized.Error(), asset_, BulkSection,
                     slot.fileId);
     }
 
-    if (auto read = reader.Value()->ReadAt(slot.fileOffset, stored.View()); !read) {
+    if (auto read = reader.Value()->ReadAt(slot.fileOffset, out.View()); !read) {
         return Fail(failure, AssetDiagnosticCode::None, read.Error(), asset_, BulkSection,
                     slot.fileId);
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> FilePackageBulkStore::Load(Slot& slot, AssetDiagnostic* failure) noexcept {
+    Array<uint8> read(*allocator_);
+    if (!slot.hasStored) {
+        if (auto done = ReadStored(slot, read, failure); !done) {
+            return done;
+        }
+    }
+
+    const Array<uint8>& stored = slot.hasStored ? slot.stored : read;
     if (Crc32(stored.View()) != slot.entry.crc32) {
         return Fail(failure, AssetDiagnosticCode::CorruptPackage, ErrorCode::CorruptData, asset_,
                     BulkSection, slot.fileId);
@@ -298,21 +315,14 @@ Result<PackageStoredBulk> FilePackageBulkStore::ReadStoredBulk(const BulkDataRef
     }
 
     const Slot& found = *slot.Value();
-    if (found.fileId == 0 || !IsAttached()) {
-        return Result<Out>::Failure(ErrorCode::NotFound);
-    }
+    if (!found.hasStored) {
+        if (found.fileId == 0 || !IsAttached()) {
+            return Result<Out>::Failure(ErrorCode::NotFound);
+        }
 
-    auto reader = cache_->Acquire(path_.View(), fingerprint_, nullptr);
-    if (!reader) {
-        return Result<Out>::Failure(reader.Error());
-    }
-
-    if (auto sized = stored_.TryResize(static_cast<usize>(found.entry.storedBytes)); !sized) {
-        return Result<Out>::Failure(sized.Error());
-    }
-
-    if (auto read = reader.Value()->ReadAt(found.fileOffset, stored_.View()); !read) {
-        return Result<Out>::Failure(read.Error());
+        if (auto read = ReadStored(found, stored_, nullptr); !read) {
+            return Result<Out>::Failure(read.Error());
+        }
     }
 
     PackageStoredBulk out;
@@ -320,7 +330,7 @@ Result<PackageStoredBulk> FilePackageBulkStore::ReadStoredBulk(const BulkDataRef
     out.crc32 = found.entry.crc32;
     out.rawBytes = found.rawBytes;
     out.hash = found.hash;
-    out.stored = stored_.View();
+    out.stored = found.hasStored ? found.stored.View() : stored_.View();
     return Result<Out>::Success(out);
 }
 
@@ -375,9 +385,11 @@ Result<BulkDataRef> FilePackageBulkStore::CopyFrom(PackageBulkStore& source, con
 Result<void> FilePackageBulkStore::Rebind(StringView path, const PackageFingerprint& fingerprint,
                                           uint64 bulkSectionOffset,
                                           Span<const PackageBulkEntry> entries,
-                                          Span<const BulkRemapEntry> remap) noexcept {
+                                          Span<const BulkRemapEntry> remap,
+                                          const BulkRetention* retention) noexcept {
     BulkRebindPlan plan(*allocator_);
-    if (auto prepared = PrepareRebind(plan, path, fingerprint, bulkSectionOffset, entries, remap);
+    if (auto prepared =
+            PrepareRebind(plan, path, fingerprint, bulkSectionOffset, entries, remap, retention);
         !prepared) {
         return prepared;
     }
@@ -390,11 +402,16 @@ Result<void> FilePackageBulkStore::PrepareRebind(BulkRebindPlan& plan, StringVie
                                                  const PackageFingerprint& fingerprint,
                                                  uint64 bulkSectionOffset,
                                                  Span<const PackageBulkEntry> entries,
-                                                 Span<const BulkRemapEntry> remap) const noexcept {
+                                                 Span<const BulkRemapEntry> remap,
+                                                 const BulkRetention* retention) const noexcept {
     plan.ready_ = false;
     plan.table_.Clear();
     plan.updates_.Clear();
     plan.kept_.Clear();
+    plan.retained_.Clear();
+    plan.lost_ = 0;
+    plan.lostError_ = ErrorCode::None;
+    plan.applied_ = retention != nullptr ? retention->applied : retentionApplied_;
     if (path.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -432,6 +449,14 @@ Result<void> FilePackageBulkStore::PrepareRebind(BulkRebindPlan& plan, StringVie
         return assigned;
     }
 
+    if (retention != nullptr && retention->newest != 0) {
+        table_.ForEach([&](const uint32& id, const usize& index) noexcept {
+            if (plan.table_.Find(id) == nullptr) {
+                Retain(plan, id, index, *retention);
+            }
+        });
+    }
+
     if (auto sized = plan.kept_.TryResize(slots_.Size()); !sized) {
         return sized;
     }
@@ -448,6 +473,57 @@ Result<void> FilePackageBulkStore::PrepareRebind(BulkRebindPlan& plan, StringVie
     return Result<void>::Success();
 }
 
+void FilePackageBulkStore::ReleaseStored(Slot& slot) noexcept {
+    slot.stored = Array<uint8>(*allocator_);
+    slot.hasStored = false;
+    slot.retainTag = 0;
+}
+
+void FilePackageBulkStore::Retain(BulkRebindPlan& plan, uint32 id, usize index,
+                                  const BulkRetention& retention) const noexcept {
+    const Slot& slot = *slots_[index];
+    BulkRebindPlan::Retained kept(*allocator_);
+    kept.slot = index;
+    kept.tag = retention.newest;
+    // 앞 저장이 남겼고 그 뒤 실행 취소를 적용한 적이 없으면 계속 끊겨 있었다. 그러면 되살릴 수 있는
+    // 기록은 여전히 그때의 꼬리표 이하뿐이다.
+    if (slot.retainTag != 0 && retention.applied == retentionApplied_) {
+        if (slot.retainTag < retention.oldest) {
+            return;
+        }
+
+        kept.tag = slot.retainTag;
+    }
+
+    Result<void> ready = Result<void>::Success();
+    // 이미 푼 raw와 앞 저장이 읽어 둔 저장 byte는 저장소가 쥐고 있다.
+    if (!slot.loaded && !slot.hasStored) {
+        ready = ReadStored(slot, kept.stored, nullptr);
+        if (ready && Crc32(kept.stored.View()) != slot.entry.crc32) {
+            ready = Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        kept.hasStored = true;
+    }
+
+    // 표에 넣는 것이 마지막이다(남긴 기록 없이 표에만 있는 id를 만들지 않는다).
+    if (ready) {
+        ready = plan.retained_.TryPushBack(Move(kept));
+    }
+
+    if (ready) {
+        if (auto inserted = plan.table_.Insert(id, index); !inserted) {
+            (void)plan.retained_.TryRemoveAt(plan.retained_.Size() - 1);
+            ready = Result<void>::Failure(inserted.Error());
+        }
+    }
+
+    if (!ready) {
+        plan.lostError_ = plan.lost_ == 0 ? ready.Error() : plan.lostError_;
+        ++plan.lost_;
+    }
+}
+
 void FilePackageBulkStore::CommitRebind(BulkRebindPlan& plan) noexcept {
     ROCKS_ASSERT(plan.ready_ && plan.revision_ == revision_);
     for (const BulkRebindPlan::Update& update : plan.updates_) {
@@ -455,14 +531,30 @@ void FilePackageBulkStore::CommitRebind(BulkRebindPlan& plan) noexcept {
         slot.entry = update.entry;
         slot.fileId = update.fileId;
         slot.fileOffset = update.fileOffset;
+        // 되살아난 bulk는 새 파일에서 읽는다(23.2절 5).
+        ReleaseStored(slot);
     }
 
-    // 표에서 빠진 id의 slot은 파일 연결만 끊는다(이미 푼 raw는 남는다).
+    // 표에서 빠진 id의 slot은 파일 연결과 쥔 저장 byte만 놓는다(이미 푼 raw는 남는다).
     for (usize index = 0; index < plan.kept_.Size(); ++index) {
         if (!plan.kept_[index]) {
             slots_[index]->fileId = 0;
+            ReleaseStored(*slots_[index]);
         }
     }
+
+    for (BulkRebindPlan::Retained& kept : plan.retained_) {
+        Slot& slot = *slots_[kept.slot];
+        slot.fileId = 0;
+        slot.retainTag = kept.tag;
+        if (kept.hasStored) {
+            slot.stored = Move(kept.stored);
+            slot.hasStored = true;
+        }
+    }
+
+    plan.retained_.Clear();
+    retentionApplied_ = plan.applied_;
 
     if (!path_.IsEmpty()) {
         cache_->Close(path_.View());
@@ -493,6 +585,15 @@ Result<void> FilePackageBulkStore::Detach(AssetDiagnostic* failure) noexcept {
     return Result<void>::Success();
 }
 
+uint64 FilePackageBulkStore::RetainedBytes(uint64 oldest) const noexcept {
+    uint64 bytes = 0;
+    for (const UniquePtr<Slot>& slot : slots_) {
+        bytes += slot->hasStored && slot->retainTag >= oldest ? slot->stored.Size() : 0;
+    }
+
+    return bytes;
+}
+
 usize FilePackageBulkStore::UnloadedCount() const noexcept {
     if (!IsAttached()) {
         return 0;
@@ -512,8 +613,9 @@ Result<void> FilePackageBulkStore::RemoveUnsaved(const BulkDataRef& ref) noexcep
         return Result<void>::Failure(found.Error());
     }
 
+    // 파일에서 온 id는 실행 취소용으로 남아 파일 연결이 없어도 저장하지 않은 bulk가 아니다.
     Slot& slot = *found.Value();
-    if (slot.fileId != 0) {
+    if (slot.fileId != 0 || (ref.bulkId & UnsavedBulkIdBit) == 0) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
@@ -522,6 +624,7 @@ Result<void> FilePackageBulkStore::RemoveUnsaved(const BulkDataRef& ref) noexcep
     slot.raw = Array<uint8>(*allocator_);
     slot.rawBytes = 0;
     slot.hash = ContentHash{};
+    ReleaseStored(slot);
     ++revision_;
     return Result<void>::Success();
 }

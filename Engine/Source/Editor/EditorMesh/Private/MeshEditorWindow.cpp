@@ -4,11 +4,14 @@
 
 #include "MeshEditorWindow.h"
 
+#include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/MeshEditorIds.h>
 #include <EditorViewport/EditorPreviewViewport.h>
+#include <Inspector/InspectorView.h>
 
 #include "EditorMeshLog.h"
+#include "MeshDetailsLayout.h"
 #include "Preview/StaticMeshPreview.h"
 
 #include <Core/Delegate.h>
@@ -16,8 +19,16 @@
 #include <Core/Move.h>
 #include <Core/Text/StringView.h>
 #include <Localization/Loc.h>
+#include <Mesh/MeshBuildSettings.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <Mesh/StaticMesh/StaticMesh.h>
+#include <MeshTools/MeshLodEditing.h>
+#include <Object/NativeClass.h>
 #include <TextLayout/TextLayoutModel.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiCore/Brush.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/Styles/FontStyle.h>
@@ -37,6 +48,8 @@ constexpr float StaticMeshEditorDetailsShare = 0.25f / (0.7f + 0.25f);
 constexpr float SkeletalMeshEditorDetailsShare = 0.2f;
 // Viewport 안내 글의 줄바꿈 폭이다(0 = 칸이 준 폭에서 나눈다 — TextLabel SetLayoutOptions).
 constexpr float MeshEditorHintWrapWidth = 0.0f;
+// 펼친 빌드 묶음의 self-test 캡처다.
+constexpr StringView BuildSettingsCaptureName = "StaticMeshBuildSettings.ppm";
 
 constexpr TextLiteral StaticMeshEditorViewportText =
     Loc("StaticMeshEditor.Tab.Viewport", "Viewport");
@@ -130,9 +143,35 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // Details 상태를 먼저 짓고 세부 공장에 인스턴스 배치로 건다(8.2절 2 — 메시 타입).
+    auto layout = SharedPtr<MeshDetailsLayout>::TryMake(allocator_, allocator_);
+    if (!layout) {
+        return Result<void>::Failure(layout.Error());
+    }
+
+    if (auto started = layout.Value()->Start({.kind = args.kind,
+                                              .document = editor.details.document,
+                                              .commands = editor.details.commands,
+                                              .mesh = editor.details.object,
+                                              .reductionAvailable = IsMeshReductionAvailable()});
+        !started) {
+        return started;
+    }
+
+    released_ = false;
+    layout_ = Move(layout.Value());
+    instanceLayouts_[0] = {.type = args.kind == MeshEditorKind::Skeletal
+                                       ? ObjectTypeIdOf<SkeletalMesh>()
+                                       : ObjectTypeIdOf<StaticMesh>(),
+                           .customize = Delegate<Result<void>(InspectorLayoutBuilder&)>::CreateRaw(
+                               layout_.Get(), &MeshDetailsLayout::Customize)};
+    AssetDetailsArgs detailsArgs = editor.details;
+    detailsArgs.instanceLayouts = Span<const InspectorInstanceLayout>(instanceLayouts_, 1);
+
     // 세부는 셸 세부 공장(Inspector)이 만든다 — 대상은 메시 객체다(6.7절 1).
-    auto details = args.extensions->MakeAssetDetails(editor.details);
+    auto details = args.extensions->MakeAssetDetails(detailsArgs);
     if (!details) {
+        Release();
         return Result<void>::Failure(details.Error());
     }
 
@@ -255,7 +294,19 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
     return Result<void>::Success();
 }
 
-bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) const noexcept {
+bool MeshEditorWindow::HasUnapplied() const noexcept {
+    return layout_ && layout_->HasUnapplied();
+}
+
+Result<void> MeshEditorWindow::AskBeforeClose(AssetEditorCloseReply&& reply) noexcept {
+    if (!layout_ || !docks_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return layout_->AskBeforeClose(*docks_, Move(reply));
+}
+
+bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept {
     bool passed = true;
     if (!MeshEditorSelfExpect(docks_ && details_.element && viewport_,
                               "the window has its dock area and tab contents", passed)) {
@@ -272,8 +323,44 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) const noe
                          "the details tab shows the asset details", passed);
     MeshEditorSelfExpect(MeshEditorIsInside(*viewport_, area), "the viewport tab shows its content",
                          passed);
-    if (preview_) {
+    // 버려도 되는 프로젝트의 메시는 비어 있다 — 미리보기 그림은 엔진 메시 창이 본다.
+    if (preview_ && !context.scratchProject) {
         MeshEditorSelfExpect(preview_->SelfCheck(context), "the preview shows the mesh", passed);
+    }
+
+    if (context.scratchProject && kind_ == MeshEditorKind::Static) {
+        passed = SelfCheckBuildSettings(context) && passed;
+    }
+
+    return passed;
+}
+
+bool MeshEditorWindow::SelfCheckBuildSettings(const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    auto* view = ui::ElementCast<InspectorView>(details_.element.Get());
+    if (!MeshEditorSelfExpect(layout_ && view != nullptr && context.drawFrames.IsBound(),
+                              "the build settings check has the details view", passed) ||
+        !MeshEditorSelfExpect(layout_->AddSourceLod() && context.drawFrames.Execute(),
+                              "the empty mesh gets a source LOD", passed)) {
+        return false;
+    }
+
+    const uint64 group = view->FindField("StaticMesh/LOD0/BuildSettings").Key();
+    MeshEditorSelfExpect(group != 0 && view->Grid() != nullptr &&
+                             view->Grid()->SetExpanded(group, true).IsOk() &&
+                             context.drawFrames.Execute(),
+                         "LOD 0 shows its build settings", passed);
+    if (context.capture.IsBound()) {
+        MeshEditorSelfExpect(context.capture.Execute(BuildSettingsCaptureName),
+                             "the build settings capture is written", passed);
+    }
+
+    const MeshBuildSettings* build = layout_->FindBuild(0);
+    if (MeshEditorSelfExpect(build != nullptr, "LOD 0 has build settings", passed)) {
+        MeshBuildSettings next = *build;
+        next.recomputeNormals = !next.recomputeNormals;
+        MeshEditorSelfExpect(layout_->StageBuild(0, next) && HasUnapplied(),
+                             "a changed build setting waits for Apply Changes", passed);
     }
 
     return passed;
@@ -292,6 +379,11 @@ void MeshEditorWindow::Release() noexcept {
     if (details_.release.IsBound()) {
         Delegate<void()> release = Move(details_.release);
         release.Execute();
+    }
+
+    // 세부 내용이 먼저, 상태 객체가 뒤다(29장 ST6d4 "인스턴스 배치").
+    if (const SharedPtr<MeshDetailsLayout> layout = Move(layout_)) {
+        layout->Release();
     }
 }
 

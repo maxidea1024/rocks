@@ -4,6 +4,7 @@
 #include <IgnisCore/Estimate/BakeRadianceSum.h>
 #include <IgnisCore/Estimate/BakeRayOffset.h>
 #include <IgnisCore/Estimate/BakeSampling.h>
+#include <IgnisCore/Sky/BakeSkyMedium.h>
 
 namespace rocks::ignis {
 
@@ -57,6 +58,8 @@ struct BakePathEstimator::Path {
     // 눈에 보이는 표면에서 시작했다(EstimateReflected). 첫 정점의 빛도 반사율을 곱해 indirect에
     // 더한다.
     bool isFromSurface = false;
+    // 표면에서 시작한 경로의 첫 정점에 닿는 직접광의 투과율이다(아니면 null).
+    const BakeSkyMedium* medium = nullptr;
     BakePathSample out;
     int32 bounce = 0;
 
@@ -102,6 +105,7 @@ BakePathSample BakePathEstimator::Estimate(const BakePathStart& start,
 
 BakeReflectedSample BakePathEstimator::EstimateReflected(const BakeSurfacePoint& surface,
                                                          float hitDistance,
+                                                         const BakeSkyMedium& medium,
                                                          BakeSequence sequence) const noexcept {
     const BakePathStart start{.position = surface.position,
                               .geometricNormal = surface.geometricNormal,
@@ -110,6 +114,7 @@ BakeReflectedSample BakePathEstimator::EstimateReflected(const BakeSurfacePoint&
     Path path;
     path.start = &start;
     path.isFromSurface = true;
+    path.medium = &medium;
     path.position = surface.position;
     path.geometricNormal = surface.geometricNormal;
     path.shadingNormal = surface.shadingNormal;
@@ -289,8 +294,13 @@ void BakePathEstimator::AddLight(Path& path, uint32 emitter, const Vec3& directi
     path.out.isValid = path.out.isValid && IsBakeRadiance(weightedRadiance);
     const float cosine = Dot(direction, path.shadingNormal);
     if (!path.IsTexel()) {
+        // 하늘과 환경색에는 구름 그림자가 없다.
+        const bool isShaded =
+            path.medium != nullptr && path.IsFirst() && emitter < lighting_->LightCount();
+        const float transmittance =
+            isShaded ? path.medium->LightTransmittance(emitter, path.position) : 1.0f;
         path.indirect += path.throughput * path.albedo * weightedRadiance *
-                         (math::Max(cosine, 0.0f) * InversePi);
+                         (math::Max(cosine, 0.0f) * InversePi * transmittance);
         return;
     }
 

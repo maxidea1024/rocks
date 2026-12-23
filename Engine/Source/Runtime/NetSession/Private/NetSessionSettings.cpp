@@ -38,6 +38,12 @@ constinit CVar<float> LoadTimeoutVar =
         .Range(1.0F, 3600.0F)
         .Clamp();
 
+constinit CVar<int32> TickRateVar =
+    cvar::Var("net.tick.rate", 60)
+        .Help("Simulation ticks per second of a server. Applies to servers started afterwards.")
+        .Range(NetMinTickRate, NetMaxTickRate)
+        .Clamp();
+
 constinit CVar<bool> StatusQueryVar =
     cvar::Var("net.server.status_query", true)
         .Help("Answer server status queries and be found on the LAN. Applies to sessions created "
@@ -55,11 +61,17 @@ constinit CVar<int32> LanPortCountVar = cvar::Var("net.lan.port_count", 8)
 
 Result<void> RegisterNetSessionSettings(config::ConfigContext& context) noexcept {
     return context.Register(MaxPlayersVar, MaxPendingVar, JoinTimeoutVar, AuthTimeoutVar,
-                            LoadTimeoutVar, StatusQueryVar, LanPortVar, LanPortCountVar);
+                            LoadTimeoutVar, TickRateVar, StatusQueryVar, LanPortVar,
+                            LanPortCountVar);
+}
+
+uint16 NetTickRateSetting() noexcept {
+    return static_cast<uint16>(TickRateVar.Get());
 }
 
 void ApplyNetSessionSettings(NetSessionServerDesc& desc) noexcept {
     ApplyNetTransportSettings(desc.endpoint);
+    desc.tickRate = NetTickRateSetting();
     desc.limits.maxPlayers = static_cast<uint32>(MaxPlayersVar.Get());
     desc.limits.maxPending = static_cast<uint32>(MaxPendingVar.Get());
     desc.limits.joinTimeoutMs = NetSecondsToMs(JoinTimeoutVar.Get());

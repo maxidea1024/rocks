@@ -2473,6 +2473,7 @@ TEST(AssetReimport_InPlace) {
     REQUIRE(service.Import(scene.lock, "/Game/Rock", inputs, {}, first.list.View(), diagnostics,
                            imported));
     REQUIRE(imported.outputs.Size() == 1);
+    CHECK(scene.test.lastExistingOutputs == 0 && scene.test.lastNewOutputs == 2);
     const AssetId extraId = imported.outputs[0].id;
     // 다른 패키지가 주 출력을 참조한다(재임포트 뒤에도 같은 id로 풀린다).
     Assignments user(env.allocator);
@@ -2494,6 +2495,9 @@ TEST(AssetReimport_InPlace) {
     REQUIRE(again.Reimport(scene.lock, "/Game/Rock", {}, {}, diagnostics, result, &warnings));
     CHECK(result.id == imported.id && result.path.View() == "/Game/Rock" && warnings.IsEmpty() &&
           scene.test.calls == calls + 1 && scene.test.lastReimport);
+    // 출력마다 전부터 있던 것인지 알리고(주·extra — fresh는 새 출력), 옛 bulk(01)를 읽게 한다.
+    CHECK(scene.test.lastExistingOutputs == 2 && scene.test.lastNewOutputs == 1 &&
+          scene.test.lastOldBulkBytes == 1);
     REQUIRE(result.outputs.Size() == 2);
     CHECK(result.outputs[0].key.View() == "extra" && result.outputs[0].id == extraId &&
           result.outputs[0].path.View() == "/Game/Moved/Extra" &&

@@ -265,6 +265,46 @@ Result<void> ParticleSet::RemoveRowSwap(int32 row) noexcept {
     return Result<void>::Success();
 }
 
+Result<int32> ParticleSet::AppendRow(const ParticleBuffer& source, int32 row) noexcept {
+    using RowResult = Result<int32>;
+    if (layout_ == nullptr || destination_ != nullptr) {
+        return RowResult::Failure(ErrorCode::WrongContext);
+    }
+
+    if (layout_->RequiresPersistentIds()) {
+        return RowResult::Failure(ErrorCode::Unsupported);
+    }
+
+    if (source.layout_ != layout_ || row < 0 || row >= source.InstanceCount()) {
+        return RowResult::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // source가 현재 버퍼여도 된다(쓰기 버퍼는 늘 다른 버퍼다). 이 셋의 현재 아닌 버퍼는 쓰기 버퍼로
+    // 다시 쓰일 수 있어 막는다.
+    if (&source != current_) {
+        for (const ParticleBuffer* buffer : buffers_) {
+            if (buffer == &source) {
+                return RowResult::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+    }
+
+    const int32 count = current_ != nullptr ? current_->InstanceCount() : 0;
+    if (auto begun = BeginSimulate(); !begun) {
+        return RowResult::Failure(begun.Error());
+    }
+
+    if (auto allocated = Allocate(count + 1, true); !allocated) {
+        EndSimulate(false);
+        return RowResult::Failure(allocated.Error());
+    }
+
+    CopyParticleRow(*layout_, source, row, *destination_, count);
+    SetDestinationCount(count + 1);
+    EndSimulate();
+    return RowResult::Success(count);
+}
+
 Result<void> ParticleSet::BeginIdUpdate(int32 spawnRows) noexcept {
     if (destination_ == nullptr || !layout_->RequiresPersistentIds() || spawnRows < 0 ||
         idUpdateOpen_) {

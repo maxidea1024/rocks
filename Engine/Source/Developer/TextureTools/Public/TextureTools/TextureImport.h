@@ -76,7 +76,8 @@ struct SurfaceTextureSettings {
 };
 
 // 현재 임포트의 보조 출력에 디코딩한 Texture2D를 저장한다. image의 바이트는 호출 동안 유효해야
-// 한다.
+// 한다. settings는 새로 생긴 출력에만 쓴다. 재임포트로 다시 받은 텍스처는 그림만 바뀌고 설정은
+// 그대로다.
 ROCKS_TEXTURETOOLS_API Result<ObjectHandle>
 ImportSurfaceTexture(AssetImportContext& context, StringView key, const AssetImportSource& image,
                      const SurfaceTextureSettings& settings) noexcept;

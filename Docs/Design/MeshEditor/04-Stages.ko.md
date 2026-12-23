@@ -43,7 +43,12 @@
 | MXR5 | Strata(23장 임포트) | 열린 문서를 둔 채 제자리 재임포트하고 문서를 새 값으로 바꾸는 공개 진입점(지금 STD51은 열린 출력을 먼저 닫고 dirty면 Busy, 진입점은 AssetBrowser 안쪽). "+ LODs"(LOD 원본 재임포트)와 "Reimport Content"(Geometry·Skinning And Weights만 다시 읽기)도 포함. **물리 세션이 23장을 개정하고 구현한다**(Strata 답 — 구현 전 스펙 diff를 보여 STD51 충돌을 확인받는다) | MX2 |
 | MXR7 | Strata(18장 편집 명령) | 함수 편집 명령 `EditFields`(UE `FScopedTransaction` + `Modify` + 직접 쓰기): 고칠 최상위 필드를 밝히고 쓰기 함수로 고친다(undo 하나). 섹션 정보 테이블 항목 넣기(MX2b — `MeshSectionInfoEntry::lod`·`section`은 DisplayOnly라 `SetProperty`로 쓰지 못함), 천 묶기·풀기(MX4), LOD 적용(MX2c), 칠하기 한 획(MX6)이 쓴다. **물리 세션이 18장 개정 24(ST4d6)으로 구현**(Strata 확인) | MX2b |
 | MXR8 | Strata(29장 Inspector) | 공개 에셋 칸 `InspectorObjectEntryBox`(UE `SObjectPropertyEntryBox` — 지금 값 getter·바뀜 콜백·허용 타입·비우기·아래 줄 요소), 에셋 메뉴 값 연결 분리(`FieldHandle`·delegate), 배치 UI 재료 `InspectorLayoutBuilder::RowUi()`. 세부 8.9절. **물리 세션이 29장 ST6d5로 개정·구현**(구현 전 diff를 Strata에 보임) | MX2b1 |
-| MXR9 | Strata(29장 Inspector) | 사용자 정의 범주·묶음의 필드 경로 행(UE `GetChildHandle` + `AddPropertyRow` — LOD Info·빌드·축소 묶음). MX2b3 시작 때 29장 개정안으로 적는다 | MX2b3 |
+| MXR9 | Strata(29장 Inspector) | 사용자 정의 범주·묶음의 필드 경로 행(UE `GetChildHandle` + `AddPropertyRow` — LOD Info·빌드·축소 묶음). 29장 ST6d7(개정 51), 고급 펼침 `SetShowAdvanced` 포함 | MX2b3 |
+| MXR10 | Strata(29장 Inspector) | 범주 머리 오른쪽 내용(UE `HeaderContent`), 사용자 정의 행 문맥 메뉴 항목(UE `AddCustomContextMenuAction`), 사용자 정의 묶음 머리 복사·붙여넣기(UE 머리 행 `CopyAction`·`PasteAction`). **물리 세션이 29장 ST6d6으로 개정·구현**(구현 전 diff를 Strata에 보임) | MX2b2a |
+| MXR11 | 렌더(Renderer 38장 skin cache 후속) | 쿠킹 섹션 `recomputeTangent`·`recomputeTangentsVertexMaskChannel`을 읽어 skinning 뒤 접선 다시 구하기(UE `RecomputeTangentsPerTrianglePass`). skin cache를 만들 때 함께 한다(급하지 않음) | — |
+| MXR12 | Strata(29장 Inspector) | `PerPlatformFloat`·`PerPlatformInt32`·`PerPlatformBool` 행을 UE 모양으로: 머리 행의 기본값 칸과 덮어쓰기 더하기 메뉴, 덮어쓰기마다 값 칸과 지우기 단추 행(UE `FPerPlatformPropertyCustomNodeBuilder`). 메시뿐 아니라 텍스처 등 모든 Details에 적용된다. **구현**(29장 ST6d8 — 물리 세션) | MX2c 전 |
+| MXR13 | Strata(33장 에셋 창·끝내기 사슬) | 에셋 편집기 창을 닫기 전에 묻는 연결점 `AssetEditorContent::hasUnapplied`·`confirmClose`와 에디터 끝내기 사슬의 에셋 창 물음(UE `OnRequestClose`·`CanCloseManager` — 9.7절, 계약은 RocksStrata 33.15절). **구현**(물리 세션) | MX2c2 |
+| MXR14 | 에셋 시스템(7장 저장)·Strata(19장) | 실행 취소 기록이 남은 패키지를 저장할 때 참조가 끊긴 bulk를 메모리에 남겨, 저장 뒤 실행 취소가 원본 메시를 되찾게 하기(9.8절 5). **구현**(물리 세션). 설계는 AssetSystem 23장(UB1·UB2) | MX2c3 |
 | MXR6 | 렌더 | 쿠킹 `MeshRenderSection::disabled`(MXC15) 섹션을 그리지 않기(정적·스킨 공통 렌더 섹션 — 그림자·hit proxy 포함) | MX5 |
 
 ### 4.4 시험

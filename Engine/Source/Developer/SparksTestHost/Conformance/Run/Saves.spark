@@ -1,0 +1,66 @@
+class HeroSave : SaveData {
+    @save var Coins: int = 0;
+}
+
+class Progress : ScriptableComponent {
+    var Data: SaveData?;
+
+    async fn Load() {
+        let request = Saves.Load<SaveData>("Main");
+        Log.Info("before ${request.IsDone} ${request.Progress}");
+        Data = try await request;
+        Log.Info("loaded");
+    }
+
+    async fn Store() {
+        let hero = Data ?? return;
+        let saved = await Saves.Save(hero, "Main");
+        if (let error = saved.Error) {
+            Log.Warning("save failed ${error}");
+        } else {
+            Log.Info("saved");
+        }
+    }
+
+    async fn StoreTry() {
+        let hero = Data ?? return;
+        try await Saves.Save(hero, "Main");
+        Log.Info("stored");
+    }
+
+    async fn Check(slot: string) {
+        let found = await Saves.Exists(slot);
+        if (found.Value != null) {
+            Log.Info("exists ${found.Value ?? false}");
+        } else {
+            Log.Warning("exists failed");
+        }
+    }
+
+    async fn CheckTry(slot: string) {
+        let found = try await Saves.Exists(slot);
+        Log.Info("found ${found}");
+    }
+
+    async fn Both(slot: string) {
+        let hero = Data ?? return;
+        let saving = Saves.Save(hero, slot);
+        let finding = Saves.Exists(slot);
+        await All(saving, finding);
+        try await saving;
+        let found = try await finding;
+        Log.Info("both ${found}");
+    }
+
+    async fn Wrong(slot: string) {
+        let found = try await Saves.Exists(slot);
+        Log.Info("unreachable ${found}");
+    }
+
+    fn Forget() {
+        Data = Saves.New<HeroSave>();
+        if (let hero = Data) {
+            Saves.SaveAndForget(hero, "Auto");
+        }
+    }
+}
