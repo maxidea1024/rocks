@@ -332,6 +332,14 @@
       "source": "World",
       "context": "rocks::CameraShakePlaySpace::World DisplayName"
     },
+    "3476b5cc-13f3-3cf8-bede-9d888120e932": {
+      "source": "Lets the game wait when cells around this player load too slowly.",
+      "context": "rocks::PlayerController::streamingSourceShouldBlockOnSlowStreaming Help"
+    },
+    "350c6ba9-7823-a4b9-2680-612627dc6381": {
+      "source": "Streaming Source Enabled",
+      "context": "rocks::PlayerController::streamingSourceEnabled DisplayName"
+    },
     "351f1a57-98b1-3c1c-3e0f-8ee484769e6c": {
       "source": "Ai Request Id",
       "context": "rocks::AiRequestId DisplayName"
@@ -508,6 +516,10 @@
       "source": "Gravity Scale",
       "context": "rocks::CharacterMovementSettings::gravityScale DisplayName"
     },
+    "4e1f8fec-55d4-c0ed-6fe4-3df8beb5bd49": {
+      "source": "Streaming Source Priority",
+      "context": "rocks::PlayerController::streamingSourcePriority DisplayName"
+    },
     "4e54a81c-6844-9217-dd46-dae32c2f37f5": {
       "source": "Character Movement: Swimming",
       "context": "Category Character Movement: Swimming"
@@ -616,6 +628,10 @@
       "source": "Path Following",
       "context": "rocks::PathFollowingComponent DisplayName"
     },
+    "5ea9e6ad-36f2-5ed5-4cb3-6bf980863a5a": {
+      "source": "World Streaming",
+      "context": "Category World Streaming"
+    },
     "5ed70028-5641-cb1a-74ce-37aeb89f2bcc": {
       "source": "Keep",
       "context": "rocks::PathFollowingVelocityMode::Keep DisplayName"
@@ -636,6 +652,10 @@
       "source": "Spectator Pawn Movement",
       "context": "rocks::SpectatorPawnMovement DisplayName"
     },
+    "60c0d189-831b-a1c9-d2a1-da3c416a60ca": {
+      "source": "Activates the cells. When off, cells are only loaded.",
+      "context": "rocks::PlayerController::streamingSourceShouldActivate Help"
+    },
     "6188e73f-d881-35cd-0cb3-85c6d913e456": {
       "source": "Braking Friction",
       "context": "rocks::CharacterMovementSettings::brakingFriction DisplayName"
@@ -651,6 +671,10 @@
     "6371df61-f843-a640-d1ab-6ed38f1bad23": {
       "source": "Character Movement: Flying",
       "context": "Category Character Movement: Flying"
+    },
+    "63f16c9b-e630-6fd8-4778-2e16a92cdf3a": {
+      "source": "Cells of a source with a lower value load first.",
+      "context": "rocks::PlayerController::streamingSourcePriority Help"
     },
     "6510646b-dd8a-65eb-6947-40387bda0a8a": {
       "source": "Under this distance from the source, shakes are at full intensity.",
@@ -747,6 +771,10 @@
     "7466b037-7b83-e4df-b1ba-ea1f6224f772": {
       "source": "Camera shake this source starts.",
       "context": "rocks::CameraShakeSourceComponent::cameraShake_ Help"
+    },
+    "75f6c0de-fe31-91a2-c71c-25f31f184f69": {
+      "source": "Streaming Source Should Activate",
+      "context": "rocks::PlayerController::streamingSourceShouldActivate DisplayName"
     },
     "7683c835-4402-f3a2-7062-30b1f964ce4a": {
       "source": "Slow down when approaching the goal.",
@@ -920,6 +948,10 @@
       "source": "Optimize Topology",
       "context": "rocks::CrowdFollowingComponent::optimizeTopology_ DisplayName"
     },
+    "9396ac5c-cdac-5f69-b558-b630cfa57f2c": {
+      "source": "Shapes that pick cells. Empty uses the loading range of each grid.",
+      "context": "rocks::PlayerController::streamingSourceShapes Help"
+    },
     "939bcac8-3424-f348-df69-4d3ca867008c": {
       "source": "Kind",
       "context": "rocks::CameraShakePatternSettings::kind DisplayName"
@@ -1059,6 +1091,10 @@
     "b053dfc7-5b7d-3c44-d0d7-10e3262200d1": {
       "source": "Restart the playing instance instead of starting another one.",
       "context": "rocks::CameraShakeDefinition::singleInstance Help"
+    },
+    "b0c30bc9-f2c7-28bd-edba-1a20836b486e": {
+      "source": "Loads streaming cells around what this player looks at.",
+      "context": "rocks::PlayerController::streamingSourceEnabled Help"
     },
     "b0f0d74a-fac6-3fc1-a0d0-7ce50f792339": {
       "source": "Default Classes",
@@ -1228,6 +1264,10 @@
       "source": "Air Control Boost Multiplier",
       "context": "rocks::CharacterMovementSettings::airControlBoostMultiplier DisplayName"
     },
+    "ca1396f8-7f34-16d0-5180-5da725f3f31f": {
+      "source": "Streaming Source Shapes",
+      "context": "rocks::PlayerController::streamingSourceShapes DisplayName"
+    },
     "ca1ff9e6-edbb-805f-8a38-fe3fac4a77e9": {
       "source": "Team",
       "context": "Category Team"
@@ -1343,6 +1383,10 @@
     "db0d707e-34a2-3514-5d1a-2f4263e6a339": {
       "source": "Impart Base Velocity Y",
       "context": "rocks::CharacterMovementSettings::impartBaseVelocityY DisplayName"
+    },
+    "dbcbb862-66f3-1242-7657-a6daad5579c5": {
+      "source": "Streaming Source Should Block on Slow Streaming",
+      "context": "rocks::PlayerController::streamingSourceShouldBlockOnSlowStreaming DisplayName"
     },
     "de70a475-b283-e66b-2c7d-46783897c99e": {
       "source": "Clean up the brain when the pawn is unpossessed.",
