@@ -1,5 +1,6 @@
 // 묶음의 공간 값이다: 소유자 변환·속도·LWC tile, tile 다시 정하기, 경계(Docs/Design/Plume/
 // 08-Simulation/08.19-Pu5eSpaceAndBounds.ko.md). PlumeSystemBatch.cpp에서 나눴다.
+#include "PlumeAllocator.h"
 #include "PlumeLog.h"
 
 #include <Core/Math/MathUtility.h>
@@ -9,6 +10,7 @@
 #include <Plume/PlumeEngineFrame.h>
 #include <Plume/PlumeLimits.h>
 #include <Plume/PlumeLwcTile.h>
+#include <Plume/PlumeSimulationHost.h>
 #include <Plume/PlumeSystemBatch.h>
 #include <Plume/PlumeTypeId.h>
 
@@ -219,6 +221,17 @@ void PlumeSystemBatch::RecacheTiles(const PlumeBatchTickArgs& args) noexcept {
         WriteOwnerTransform(*instance);
     }
 
+    // warmup할 인스턴스다(호스트가 있을 때만 — 호스트 없는 묶음에는 warmup 인스턴스가 없다).
+    // 지역 목록이다: solo 묶음의 warmup은 이 묶음을 다시 tick해 tileResets_를 다시 쓴다.
+    Array<PlumeSystemInstance*> warmups(detail::PlumeAllocator());
+    if (host_ != nullptr) {
+        if (auto reserved = warmups.TryReserve(tileResets_.Size()); !reserved) {
+            tileResets_.Clear();
+            Disable("could not prepare the LWC tile recache", reserved.Error());
+            return;
+        }
+    }
+
     for (PlumeSystemInstance* instance : tileResets_) {
         if (instance->tickCount_ > 1) {
             Log::Warning(LogPlume, "System {Name} instance required LWC tile recache and was reset",
@@ -226,7 +239,7 @@ void PlumeSystemBatch::RecacheTiles(const PlumeBatchTickArgs& args) noexcept {
         }
 
         // UE Reset(ResetAll): pending으로 옮겨 이번 프레임 다시 모은다(새 tile은 그 모으기).
-        if (auto resetDone = ResetInstance(*instance, PlumeResetMode::ResetAll); !resetDone) {
+        if (auto resetDone = ResetInstanceCore(*instance, PlumeResetMode::ResetAll); !resetDone) {
             tileResets_.Clear();
             Disable("could not reset an instance for the LWC tile recache", resetDone.Error());
             return;
@@ -235,9 +248,51 @@ void PlumeSystemBatch::RecacheTiles(const PlumeBatchTickArgs& args) noexcept {
         if (disabled_) {
             break;
         }
+
+        int32 ticks = 0;
+        float deltaTime = 0.0f;
+        if (host_ != nullptr && instance->state_ == PlumeSystemInstanceState::PendingSpawn &&
+            ResolveWarmup(*instance, ticks, deltaTime)) {
+            (void)warmups.TryPushBack(instance); // 위에서 자리를 잡았다
+        }
     }
 
     tileResets_.Clear();
+    if (disabled_ || warmups.IsEmpty()) {
+        return;
+    }
+
+    // warmup(8.20.3절): 판정 패스가 끝난 자리에서 내부 전진한다. 처리기가 지워도 남게 모두
+    // 붙잡는다. Running으로 돌아온 인스턴스는 TickFrame이 이어서 모은다. warmup 하나가 실패하면
+    // 묶음을 끈다(재설정 실패와 같다 — 옮기기 실패로 solo에 남은 인스턴스는 그 solo에 남는다).
+    for (PlumeSystemInstance* instance : warmups) {
+        ++instance->pinned_;
+    }
+
+    for (PlumeSystemInstance* instance : warmups) {
+        int32 ticks = 0;
+        float deltaTime = 0.0f;
+        if (disabled_ || instance->removed_ || instance->batch_ != this ||
+            instance->state_ != PlumeSystemInstanceState::PendingSpawn ||
+            !ResolveWarmup(*instance, ticks, deltaTime)) {
+            continue;
+        }
+
+        if (auto warmed = host_->AdvanceInternal(*instance, ticks, deltaTime, nullptr, true);
+            !warmed) {
+            Disable("could not warm up an instance after the LWC tile recache", warmed.Error());
+        }
+    }
+
+    // 붙잡기를 푼다. 다른 묶음(옮기기 실패로 남은 solo)에서 지운 인스턴스는 그 묶음이 없앤다.
+    for (PlumeSystemInstance* instance : warmups) {
+        --instance->pinned_;
+        if (instance->removed_ && instance->batch_ != this) {
+            instance->batch_->DestroyRemovedInstances();
+        }
+    }
+
+    DestroyRemovedInstances();
 }
 
 PlumeBounds PlumeSystemBatch::InitialBounds() const noexcept {

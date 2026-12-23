@@ -1,18 +1,37 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Transform.h>
+#include <Plume/PlumeSimUserParameter.h>
 
 namespace rocks {
 
 // 시스템 인스턴스 하나의 실행 설정이다(Docs/Design/Plume/08-Simulation/
-// 08.16-Pu5bSimulationCore.ko.md 8.16.4·8.16.6절).
+// 08.16-Pu5bSimulationCore.ko.md 8.16.4·8.16.6절, 08.20-Pu5fTimeAndDeterminism.ko.md 8.20.3절).
 // - randomSeedOffset: 시드 offset(UE RandomSeedOffset — 컴포넌트 randomSeedOffset, 12장).
 //   Engine.System.RandomSeed와 이미터 시드에 더한다(int32 wrap).
+// - warmupTickCount·warmupTickDelta: warmup override(UE SetWarmupSettings). 수가 −1이면 시스템 값을
+//   쓴다. 수는 −1 이상, 간격은 유한이어야 한다(아니면 AddInstance가 InvalidArgument).
+// - transform·userValues: AddInstance가 활성 전에 두는 처음 변환과 User 값(PUD153 — UE Init이
+//   컴포넌트 값을 묶은 뒤 Reset(ReInit)하는 것과 같다. 첫 warmup이 이 값으로 돈다). transform은
+//   유한해야 하고, userValues의 이름은 시스템 User 선언에 있고 형식·크기가 같아야 한다(아니면
+//   InvalidArgument). position User 값은 Vec3d byte다.
 //
 // 사용 예:
-//   auto instance = batch->AddInstance({.randomSeedOffset = 3}, stream);
+//   PlumeInstanceSimSettings instanceSettings;
+//   instanceSettings.transform.translation = Vec3d(100.0, 0.0, 0.0);
+//   instanceSettings.warmupTickCount = 30;
+//   instanceSettings.warmupTickDelta = 1.0f / 30.0f;
+//   auto instance = batch->AddInstance(instanceSettings);
+//
+// 수명: userValues는 AddInstance 동안만 유효하면 된다(인스턴스 User 저장소에 복사한다).
 struct PlumeInstanceSimSettings {
     int32 randomSeedOffset = 0;
+    int32 warmupTickCount = -1;
+    float warmupTickDelta = 0.0f;
+    Transform transform;
+    Span<const PlumeSimUserParameter> userValues;
 };
 
 } // namespace rocks
