@@ -1050,28 +1050,40 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 편집 World 시계는 hook 사이의 실제 시간만큼 흐른다(37.18절 STD278 — UE LEVELTICK_TimeOnly).
     // 다시 구울 물체는 유효성을 물은 바로 뒤에 센다(Ignis 14.16.7절).
     // 첫 hook은 0이고, 긴 멈춤 뒤의 큰 값은 World 게임 프레임 시간 최대가 view delta를 자른다.
-    ShellSceneRendering* sceneRendering = &scenes;
-    EditorLevelSession* levelSession = &levels.Session();
-    ShellLightingValidity* bakedLighting = &lightingValidity;
-    ShellUnbuiltLighting* unbuilt = &unbuiltLighting;
-    // 열린 에셋 미리보기 World도 같은 자리에서 갱신한다(48장 48.4절 2).
-    ShellPreviewWorlds* previews = &previewWorlds;
-    // 텍스처 미리보기는 장면 프레임 다음이다(TextureEditor 7.2절).
-    ShellTexturePreview* texturePreview = &textures;
-    windows.SetPreDrawUpdate(Delegate<void()>::CreateLambda(
-        [sceneRendering, levelSession, bakedLighting, unbuilt, previews, texturePreview,
-         lastFrame = uint64{0}]() mutable noexcept {
-            const uint64 now = platform::MonotonicNanoseconds();
-            const double frameSeconds =
-                lastFrame == 0 ? 0.0 : static_cast<double>(now - lastFrame) * NanosecondsToSeconds;
-            lastFrame = now;
-            levelSession->UpdateWorldFrame(frameSeconds);
-            bakedLighting->UpdateWorld(levelSession->GetWorld());
-            unbuilt->Update(bakedLighting->Provider());
-            previews->UpdateFrames(frameSeconds);
-            sceneRendering->Frame();
-            texturePreview->Frame();
-        }));
+    // 갱신 대상이다(포인터가 많아 delegate 안에 직접 담지 않는다 — 이 함수가 끝날 때까지 산다).
+    struct PreDrawTargets {
+        ShellSceneRendering* sceneRendering;
+        EditorLevelSession* levelSession;
+        ShellLightingValidity* lightingValidity;
+        ShellUnbuiltLighting* unbuiltLighting;
+        // 열린 에셋 미리보기 World도 같은 자리에서 갱신한다(48장 48.4절 2).
+        ShellPreviewWorlds* previewWorlds;
+        // 텍스처 미리보기는 장면 프레임 다음이다(TextureEditor 7.2절).
+        ShellTexturePreview* texturePreview;
+        // 앞 hook의 시각이다(ns, 0 = 아직 없음).
+        uint64 lastFrame = 0;
+    };
+    PreDrawTargets preDrawTargets{.sceneRendering = &scenes,
+                                  .levelSession = &levels.Session(),
+                                  .lightingValidity = &lightingValidity,
+                                  .unbuiltLighting = &unbuiltLighting,
+                                  .previewWorlds = &previewWorlds,
+                                  .texturePreview = &textures};
+    PreDrawTargets* preDraw = &preDrawTargets;
+    windows.SetPreDrawUpdate(Delegate<void()>::CreateLambda([preDraw]() noexcept {
+        const uint64 now = platform::MonotonicNanoseconds();
+        const double frameSeconds =
+            preDraw->lastFrame == 0
+                ? 0.0
+                : static_cast<double>(now - preDraw->lastFrame) * NanosecondsToSeconds;
+        preDraw->lastFrame = now;
+        preDraw->levelSession->UpdateWorldFrame(frameSeconds);
+        preDraw->lightingValidity->UpdateWorld(preDraw->levelSession->GetWorld());
+        preDraw->unbuiltLighting->Update(preDraw->lightingValidity->Provider());
+        preDraw->previewWorlds->UpdateFrames(frameSeconds);
+        preDraw->sceneRendering->Frame();
+        preDraw->texturePreview->Frame();
+    }));
     ROCKS_ON_SCOPE_EXIT {
         progress.DetachWindows();
     };

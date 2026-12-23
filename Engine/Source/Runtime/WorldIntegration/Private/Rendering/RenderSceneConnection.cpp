@@ -1486,7 +1486,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
 
             for (uint32 index = 0; index < filled; ++index) {
                 if (auto copied = CopyPostMaterials(arena, slots.Value()[index]); !copied) {
-                    ClearAddsInFlight();
+                    ClearInFlight();
                     return copied;
                 }
             }
