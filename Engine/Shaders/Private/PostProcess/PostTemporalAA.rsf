@@ -212,6 +212,10 @@ void TemporalAAOutputPixel(uint3 id, bool upsampling) {
         }
     }
 
+    // 하늘(깊이 cross까지 모두 먼 평면)은 HDR 가중 없이 섞는다(UE와 다르다 — 29.9절 해 원반 안정). HDR 가중은
+    // 밝은 표본을 지워, 하늘보다 수만 배 밝고 지름이 몇 픽셀인 해 원반의 총 밝기를 jitter마다 바꾼다.
+    const float weightExposure = posN.z > 0.0 ? exposure : 0.0;
+
     // 재투영: 카메라 이동분(clipToPrevClip) 또는 동적 velocity(Rocks (이전 − 현재) viewport UV → UE BackN)다.
     const float4 prevClip = mul(float4(posN.xy, posN.z, 1.0), PostTemporalAA.clipToPrevClip);
     float2 backN = posN.xy - prevClip.xy / prevClip.w;
@@ -301,7 +305,7 @@ void TemporalAAOutputPixel(uint3 id, bool upsampling) {
 
         for (uint tap = 0; tap < 9; ++tap) {
             const float spatial = TemporalKernel(u2, float2(TemporalOffsets[tap]) - dko);
-            const float weight = spatial * TemporalHdrWeight(neighbors[tap].x, exposure);
+            const float weight = spatial * TemporalHdrWeight(neighbors[tap].x, weightExposure);
             filteredSum += weight * neighbors[tap];
             filteredAlphaSum += weight * neighborAlphas[tap];
             weightSum += weight;
@@ -315,7 +319,7 @@ void TemporalAAOutputPixel(uint3 id, bool upsampling) {
             const uint tap = TemporalPlusIndexes[plus];
             const float2 delta = float2(TemporalOffsets[tap]) - jitter;
             const float spatial = exp(-TemporalMainGaussianScale * dot(delta, delta));
-            const float weight = spatial * TemporalHdrWeight(neighbors[tap].x, exposure);
+            const float weight = spatial * TemporalHdrWeight(neighbors[tap].x, weightExposure);
             filteredSum += weight * neighbors[tap];
             filteredAlphaSum += weight * neighborAlphas[tap];
             weightSum += weight;
@@ -339,8 +343,8 @@ void TemporalAAOutputPixel(uint3 id, bool upsampling) {
     }
 
     // HDR 가중 blend(UE WeightedLerpFactors)다.
-    const float historyWeight = TemporalHdrWeight(history.x, exposure);
-    const float filterWeight = TemporalHdrWeight(filtered.x, exposure);
+    const float historyWeight = TemporalHdrWeight(history.x, weightExposure);
+    const float filterWeight = TemporalHdrWeight(filtered.x, weightExposure);
     float blendA = (1.0 - blendFinal) * historyWeight;
     float blendB = blendFinal * filterWeight;
     const float rcpBlend = 1.0 / (blendA + blendB);
