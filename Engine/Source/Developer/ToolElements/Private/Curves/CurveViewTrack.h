@@ -1,7 +1,9 @@
 #pragma once
 
 #include "CurveKeyDrag.h"
+#include "CurveTangentHandles.h"
 
+#include <Core/Math/MathUtility.h>
 #include <ToolElements/Curves/CurveView.h>
 
 namespace rocks::ui {
@@ -48,5 +50,47 @@ struct CurveView::Track {
     Array<Vec2> points;
     bool sampled = false;
 };
+
+// 보이는 접선 손잡이마다 callback(키, 쪽, 키 픽셀, 손잡이 픽셀)을 부른다. 그리기와 hit가 같은 것을
+// 쓴다. 화면 밖 키의 손잡이는 길이만큼까지만 본다(UE처럼 가중 접선의 긴 손잡이도 그 키가 보일 때만
+// 나온다).
+template <typename Callback>
+void CurveView::ForEachHandle(const Track& track, Callback&& callback) const noexcept {
+    if (tangentVisibility_ == CurveTangentVisibility::None ||
+        (tangentVisibility_ == CurveTangentVisibility::Selected && selection_.IsEmpty())) {
+        return;
+    }
+
+    const CurveSpace& space = SpaceOf(track);
+    const double reach = static_cast<double>(CurveHandleLength) / space.PixelsPerTime();
+    constexpr CurveKeyPart sides[] = {CurveKeyPart::Arrive, CurveKeyPart::Leave};
+    bool shown = false;
+    Vec2 previous{};
+    for (usize i = track.FirstKeyFrom(space.Time().min - reach);
+         i < track.keys.Size() && track.keys[i].time <= space.Time().max + reach; ++i) {
+        const CurveKeyView& key = track.keys[i];
+        const bool selected = selection_.ContainsKey(track.id, key.handle);
+        if ((tangentVisibility_ == CurveTangentVisibility::Selected && !selected) ||
+            (tangentVisibility_ == CurveTangentVisibility::User &&
+             key.shape.tangentMode == CurveTangentMode::Auto)) {
+            continue;
+        }
+
+        // 같은 픽셀에 몰린 키는 하나만 보인다(고른 키는 모두).
+        const Vec2 at = space.ToPixel(key.time, key.value);
+        if (shown && !selected && math::Abs(at.x - previous.x) < 1 &&
+            math::Abs(at.y - previous.y) < 1) {
+            continue;
+        }
+
+        shown = true;
+        previous = at;
+        for (const CurveKeyPart side : sides) {
+            if (HasCurveHandle(track.keys.View(), i, side)) {
+                callback(key, side, at, at + CurveHandleOffset(space, key.shape, side));
+            }
+        }
+    }
+}
 
 } // namespace rocks::ui

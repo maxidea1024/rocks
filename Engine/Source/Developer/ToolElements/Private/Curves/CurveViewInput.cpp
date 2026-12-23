@@ -1,3 +1,4 @@
+#include "CurveHandleDrag.h"
 #include "CurveKeyDrag.h"
 #include "CurveKeyInsertion.h"
 #include "CurveViewTrack.h"
@@ -25,6 +26,9 @@ constexpr double CurveDragZoomMinimum = 1.0e-3;
 
 constexpr TextLiteral CurveMoveKeysText = Loc("ToolElements.CurveView.MoveKeys", "Move Keys",
                                               {.note = "Undo entry of the curve editor."});
+constexpr TextLiteral CurveEditTangentsText =
+    Loc("ToolElements.CurveView.EditTangents", "Edit Tangents",
+        {.note = "Undo entry of the curve editor: dragging tangent handles."});
 constexpr TextLiteral CurveAddKeyText =
     Loc("ToolElements.CurveView.AddKey", "Add Key", {.note = "Undo entry of the curve editor."});
 
@@ -61,7 +65,7 @@ CurveHit CurveView::HitTestLocal(Vec2 local) const noexcept {
         return {};
     }
 
-    // 키가 먼저다. 거리가 같으면 위에 그린 것(뒤의 곡선)이다.
+    // 키, 손잡이, 곡선 선의 순서다. 거리가 같으면 위에 그린 것(뒤의 곡선)이다.
     CurveHit hit;
     const float reach = icons::CurveKeySize.x * 0.5f + CurveKeyHitMargin;
     float nearest = reach * 2;
@@ -77,6 +81,24 @@ CurveHit CurveView::HitTestLocal(Vec2 local) const noexcept {
                 hit = {track->id, track->keys[i].handle};
             }
         }
+    }
+
+    if (hit.IsKey()) {
+        return hit;
+    }
+
+    const float handleReach = icons::CurveHandleSize.x * 0.5f + CurveKeyHitMargin;
+    nearest = handleReach;
+    for (const auto& track : tracks_) {
+        ForEachHandle(*track,
+                      [&](const CurveKeyView& key, CurveKeyPart part, Vec2, Vec2 at) noexcept {
+                          const Vec2 gap = at - local;
+                          const float distance = math::Sqrt(gap.x * gap.x + gap.y * gap.y);
+                          if (distance <= nearest) {
+                              nearest = distance;
+                              hit = {track->id, key.handle, part};
+                          }
+                      });
     }
 
     if (hit.IsKey()) {
@@ -188,6 +210,7 @@ PointerReply CurveView::OnPress(const PointerEvent& event, Vec2 local) noexcept 
     pressAt_ = local;
     dragAt_ = local;
     lock_ = AxisLock::None;
+    pressPart_ = CurveKeyPart::Key;
     pressTime_ = space_.TimeAt(static_cast<double>(local.x));
     pressValue_ = space_.ValueAt(static_cast<double>(local.y));
     switch (event.button) {
@@ -199,18 +222,7 @@ PointerReply CurveView::OnPress(const PointerEvent& event, Vec2 local) noexcept 
         }
 
         gesture_ = Gesture::PressKey;
-        const CurveKeyRef ref{hit.curve, hit.key};
-        const CurveSelectMode mode = ModeFor(event.userId);
-        // 이미 고른 키를 그냥 누르면 선택을 그대로 두고 함께 끈다.
-        if (mode == CurveSelectMode::Replace && selection_.Contains(ref)) {
-            break;
-        }
-
-        if (auto selected = Select(ref, mode); !selected) {
-            Log::Warning(LogCurveInput, "A curve key could not be selected: {Error}",
-                         ErrorCodeName(selected.Error()));
-        }
-
+        PressPart(hit, ModeFor(event.userId));
         break;
     }
     case input::MouseButton::Middle:
@@ -231,16 +243,64 @@ PointerReply CurveView::OnPress(const PointerEvent& event, Vec2 local) noexcept 
     return {.handled = true, .capture = true};
 }
 
+void CurveView::PressPart(const CurveHit& hit, CurveSelectMode mode) noexcept {
+    const CurveKeyRef ref{hit.curve, hit.key, hit.part};
+    pressPart_ = hit.part;
+    Result<void> selected = Result<void>::Success();
+    if (mode != CurveSelectMode::Replace) {
+        selected = Select(ref, mode);
+    } else if (hit.part != CurveKeyPart::Key) {
+        selected = SelectHandle(ref);
+    } else if (!selection_.Contains(ref)) {
+        // 이미 고른 키를 그냥 누르면 선택을 그대로 두고 함께 끈다.
+        selected = Select(ref, mode);
+    }
+
+    if (!selected) {
+        Log::Warning(LogCurveInput, "A curve key could not be selected: {Error}",
+                     ErrorCodeName(selected.Error()));
+    }
+}
+
+Result<void> CurveView::SelectHandle(const CurveKeyRef& ref) noexcept {
+    if (!selection_.ContainsKey(ref.curve, ref.key)) {
+        return Select(ref, CurveSelectMode::Replace);
+    }
+
+    const CurveKeyPart opposite =
+        ref.part == CurveKeyPart::Arrive ? CurveKeyPart::Leave : CurveKeyPart::Arrive;
+    Array<CurveKeyRef> handles(allocator_);
+    auto collected = handles.TryPushBack(ref);
+    selection_.ForEach([&](const CurveKeyRef& other) noexcept {
+        if (collected && other.part != opposite) {
+            collected = handles.TryPushBack({other.curve, other.key, ref.part});
+        }
+    });
+    if (!collected) {
+        return collected;
+    }
+
+    if (!selection_.Contains(ref)) {
+        selection_.Clear();
+    }
+
+    for (const CurveKeyRef& handle : handles) {
+        if (auto added = selection_.Add(handle); !added) {
+            collected = Move(added);
+        }
+    }
+
+    SelectionChanged();
+    return collected;
+}
+
 void CurveView::PressMiddle(const PointerEvent& event, Vec2 local) noexcept {
     gesture_ = Gesture::PressMiddle;
     const CurveHit hit = HitTestLocal(local);
     Track* track = FindTrack(hit.curve);
     if (hit.IsKey()) {
-        // 이미 키가 있는 자리다. 그 키를 끈다.
-        if (!selection_.Contains({hit.curve, hit.key})) {
-            (void)Select({hit.curve, hit.key}, CurveSelectMode::Replace);
-        }
-
+        // 이미 키나 손잡이가 있는 자리다. 그것을 끈다.
+        PressPart(hit, CurveSelectMode::Replace);
         return;
     }
 
@@ -297,6 +357,10 @@ PointerReply CurveView::OnMove(const PointerEvent& event, Vec2 local) noexcept {
         dragAt_ = local;
         UpdateKeyDrag(event.userId, CurveChange::Interactive);
         break;
+    case Gesture::MoveHandles:
+        dragAt_ = local;
+        UpdateHandleDrag(event.userId);
+        break;
     case Gesture::Marquee:
         dragAt_ = local;
         InvalidatePaint();
@@ -341,6 +405,15 @@ void CurveView::StartDrag() noexcept {
         break;
     case Gesture::PressKey:
     case Gesture::PressMiddle:
+        if (pressPart_ != CurveKeyPart::Key) {
+            if (BeginHandleDrag()) {
+                BeginEdit(CurveEditTangentsText);
+                gesture_ = Gesture::MoveHandles;
+            }
+
+            break;
+        }
+
         if (!BeginKeyDrag()) {
             break;
         }
@@ -369,7 +442,7 @@ bool CurveView::BeginKeyDrag() noexcept {
         keys.Clear();
         Result<void> collected = Result<void>::Success();
         for (usize i = 0; collected && i < track->keys.Size(); ++i) {
-            if (selection_.Contains({track->id, track->keys[i].handle})) {
+            if (selection_.ContainsKey(track->id, track->keys[i].handle)) {
                 collected = keys.TryPushBack(track->keys[i]);
             }
         }
@@ -449,36 +522,123 @@ void CurveView::EndKeyDrag(bool apply) noexcept {
     SyncAll();
 }
 
+bool CurveView::BeginHandleDrag() noexcept {
+    SyncAll();
+    handleDrag_->Clear();
+    for (const auto& track : tracks_) {
+        if (track->source->IsReadOnly()) {
+            continue;
+        }
+
+        if (auto added = handleDrag_->AddCurve(track->id, *track->source, SpaceOf(*track),
+                                               track->keys.View(), selection_);
+            !added) {
+            handleDrag_->Clear();
+            Log::Warning(LogCurveInput, "The selected tangents could not be dragged: {Error}",
+                         ErrorCodeName(added.Error()));
+            return false;
+        }
+    }
+
+    return !handleDrag_->IsEmpty();
+}
+
+void CurveView::UpdateHandleDrag(uint32 user) noexcept {
+    const Application* app = Application::Find(*this);
+    const bool shift = app && app->IsShiftDown(user);
+    const bool control = app && app->IsControlDown(user);
+    for (usize i = 0; i < handleDrag_->CurveCount(); ++i) {
+        const Track* track = FindTrack(handleDrag_->CurveAt(i));
+        if (track == nullptr) {
+            continue;
+        }
+
+        if (auto moved = handleDrag_->Move(i, SpaceOf(*track), dragAt_ - pressAt_, shift && control,
+                                           shift && !control);
+            !moved) {
+            Log::Warning(LogCurveInput, "The dragged tangents could not be changed: {Error}",
+                         ErrorCodeName(moved.Error()));
+        }
+    }
+
+    SyncAll();
+}
+
+void CurveView::EndHandleDrag(bool apply) noexcept {
+    Result<void> ended = apply ? handleDrag_->Finish() : Result<void>::Success();
+    const bool applied = apply && ended;
+    if (!applied) {
+        auto restored = handleDrag_->Cancel();
+        ended = ended ? Move(restored) : Move(ended);
+    }
+
+    if (!ended) {
+        Log::Error(LogCurveInput, "The tangent drag could not be finished: {Error}",
+                   ErrorCodeName(ended.Error()));
+    }
+
+    handleDrag_->Clear();
+    EndEdit(applied);
+    SyncAll();
+}
+
 void CurveView::FinishMarquee(uint32 user) noexcept {
     const Vec2 low{math::Min(pressAt_.x, dragAt_.x), math::Min(pressAt_.y, dragAt_.y)};
     const Vec2 high{math::Max(pressAt_.x, dragAt_.x), math::Max(pressAt_.y, dragAt_.y)};
     const CurveSelectMode mode = ModeFor(user);
-    if (mode == CurveSelectMode::Replace) {
-        selection_.Clear();
-    }
-
+    // 상자 안의 키와 손잡이다. 콜백과 선택을 섞지 않게 먼저 모은다.
+    Array<CurveKeyRef> keys(allocator_);
+    Array<CurveKeyRef> handles(allocator_);
+    Result<void> changed = Result<void>::Success();
     for (const auto& track : tracks_) {
         const CurveSpace& space = SpaceOf(*track);
         const double end = space.TimeAt(static_cast<double>(high.x));
         for (usize i = track->FirstKeyFrom(space.TimeAt(static_cast<double>(low.x)));
-             i < track->keys.Size() && track->keys[i].time <= end; ++i) {
+             changed && i < track->keys.Size() && track->keys[i].time <= end; ++i) {
             const double y = space.ValueToPixel(track->keys[i].value);
             if (y < static_cast<double>(low.y) || y > static_cast<double>(high.y)) {
                 continue;
             }
 
-            const CurveKeyRef ref{track->id, track->keys[i].handle};
-            if (mode == CurveSelectMode::Remove) {
-                selection_.Remove(ref);
-            } else if (auto changed = mode == CurveSelectMode::Toggle ? selection_.Toggle(ref)
-                                                                      : selection_.Add(ref);
-                       !changed) {
-                Log::Warning(LogCurveInput, "The curve keys could not all be selected: {Error}",
-                             ErrorCodeName(changed.Error()));
-                SelectionChanged();
-                return;
-            }
+            changed = keys.TryPushBack({track->id, track->keys[i].handle});
         }
+
+        ForEachHandle(
+            *track, [&](const CurveKeyView& key, CurveKeyPart part, Vec2, Vec2 at) noexcept {
+                if (changed && at.x >= low.x && at.x <= high.x && at.y >= low.y && at.y <= high.y) {
+                    changed = handles.TryPushBack({track->id, key.handle, part});
+                }
+            });
+    }
+
+    // 키와 손잡이를 섞어 고르지 않는다. 더하거나 뺄 때는 이미 고른 쪽을, 아니면 키를 먼저
+    // 고른다(UE).
+    bool keysSelected = false;
+    selection_.ForEach([&keysSelected](const CurveKeyRef& ref) noexcept {
+        keysSelected = keysSelected || ref.part == CurveKeyPart::Key;
+    });
+    const bool pickKeys =
+        mode == CurveSelectMode::Replace || selection_.IsEmpty() ? !keys.IsEmpty() : keysSelected;
+    if (changed && mode == CurveSelectMode::Replace) {
+        selection_.Clear();
+    }
+
+    for (const CurveKeyRef& ref : pickKeys ? keys.View() : handles.View()) {
+        if (!changed) {
+            break;
+        }
+
+        if (mode == CurveSelectMode::Remove) {
+            selection_.Remove(ref);
+        } else {
+            changed =
+                mode == CurveSelectMode::Toggle ? selection_.Toggle(ref) : selection_.Add(ref);
+        }
+    }
+
+    if (!changed) {
+        Log::Warning(LogCurveInput, "The curve keys could not all be selected: {Error}",
+                     ErrorCodeName(changed.Error()));
     }
 
     SelectionChanged();
@@ -496,6 +656,12 @@ PointerReply CurveView::OnRelease(const PointerEvent& event, Vec2 local) noexcep
         UpdateKeyDrag(event.userId, CurveChange::Interactive);
         gesture_ = Gesture::None;
         EndKeyDrag(true);
+        break;
+    case Gesture::MoveHandles:
+        dragAt_ = local;
+        UpdateHandleDrag(event.userId);
+        gesture_ = Gesture::None;
+        EndHandleDrag(true);
         break;
     case Gesture::Marquee:
         dragAt_ = local;
@@ -530,6 +696,8 @@ void CurveView::CancelGesture() noexcept {
     gesture_ = Gesture::None;
     if (ended == Gesture::MoveKeys || (ended == Gesture::PressMiddle && editing_)) {
         EndKeyDrag(false);
+    } else if (ended == Gesture::MoveHandles) {
+        EndHandleDrag(false);
     }
 
     if (ended != Gesture::None) {

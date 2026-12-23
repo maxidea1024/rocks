@@ -13,6 +13,25 @@ usize CurveSelection::Size() const noexcept {
     return refs_.Count();
 }
 
+bool CurveSelection::ContainsKey(CurveId curve, CurveKeyHandle key) const noexcept {
+    return Contains({curve, key, CurveKeyPart::Key}) ||
+           Contains({curve, key, CurveKeyPart::Arrive}) ||
+           Contains({curve, key, CurveKeyPart::Leave});
+}
+
+usize CurveSelection::KeyCount() const noexcept {
+    usize count = 0;
+    refs_.ForEach([this, &count](const CurveKeyRef& ref) noexcept {
+        // 같은 키의 자리 가운데 앞의 것 하나만 센다.
+        const bool counted =
+            (ref.part != CurveKeyPart::Key && Contains({ref.curve, ref.key, CurveKeyPart::Key})) ||
+            (ref.part == CurveKeyPart::Leave &&
+             Contains({ref.curve, ref.key, CurveKeyPart::Arrive}));
+        count += counted ? 0 : 1;
+    });
+    return count;
+}
+
 bool CurveSelection::Contains(const CurveKeyRef& ref) const noexcept {
     return refs_.Contains(ref);
 }

@@ -1,3 +1,4 @@
+#include "CurveHandleDrag.h"
 #include "CurveKeyDrag.h"
 #include "CurveKeyInsertion.h"
 #include "CurveViewTrack.h"
@@ -82,8 +83,9 @@ Result<void> CurveView::Initialize(const Args& args) noexcept {
     }
 
     auto drag = UniquePtr<CurveKeyDrag>::TryMake(allocator_, allocator_);
+    auto handleDrag = UniquePtr<CurveHandleDrag>::TryMake(allocator_, allocator_);
     auto insertion = UniquePtr<CurveKeyInsertion>::TryMake(allocator_, allocator_);
-    if (!drag || !insertion) {
+    if (!drag || !handleDrag || !insertion) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -94,6 +96,7 @@ Result<void> CurveView::Initialize(const Args& args) noexcept {
     }
 
     drag_ = Move(drag.Value());
+    handleDrag_ = Move(handleDrag.Value());
     insertion_ = Move(insertion.Value());
     listener_ = args.listener;
     fontSize_ = args.fontSize > 0 ? args.fontSize : SmallFontSize;
@@ -238,7 +241,7 @@ void CurveView::FitSelection() noexcept {
     Optional<Interval<double>> value;
     for (const auto& track : tracks_) {
         for (const CurveKeyView& key : track->keys) {
-            if (selection_.Contains({track->id, key.handle})) {
+            if (selection_.ContainsKey(track->id, key.handle)) {
                 Include(time, key.time);
                 Include(value, key.value);
             }
@@ -306,6 +309,18 @@ void CurveView::SetCurrentTime(double time) noexcept {
     if (math::IsFinite(time)) {
         currentTime_ = time;
     }
+}
+
+void CurveView::SetTangentVisibility(CurveTangentVisibility visibility) noexcept {
+    if (visibility != tangentVisibility_) {
+        tangentVisibility_ = visibility;
+        SetHovered({});
+        InvalidatePaint();
+    }
+}
+
+CurveTangentVisibility CurveView::TangentVisibility() const noexcept {
+    return tangentVisibility_;
 }
 
 const CurveSelection& CurveView::Selection() const noexcept {
@@ -680,7 +695,7 @@ Result<void> CurveView::DeleteSelected() noexcept {
 
         Removal removal{track->source, Array<CurveKeyHandle>(allocator_)};
         for (const CurveKeyView& key : track->keys) {
-            if (!selection_.Contains({track->id, key.handle})) {
+            if (!selection_.ContainsKey(track->id, key.handle)) {
                 continue;
             }
 
@@ -809,7 +824,7 @@ Result<void> CurveView::AddKeysAtCurrentTime() noexcept {
 }
 
 bool CurveView::IsDraggingKeys() const noexcept {
-    return gesture_ == Gesture::MoveKeys;
+    return gesture_ == Gesture::MoveKeys || gesture_ == Gesture::MoveHandles;
 }
 
 const CurveHit& CurveView::Hovered() const noexcept {
@@ -821,7 +836,7 @@ AccessibleRole CurveView::GetAccessibleRole() const noexcept {
 }
 
 Text CurveView::DefaultAccessibleText() const noexcept {
-    return CurveSummaryText.Format({{"Curves", tracks_.Size()}, {"Keys", selection_.Size()}});
+    return CurveSummaryText.Format({{"Curves", tracks_.Size()}, {"Keys", selection_.KeyCount()}});
 }
 
 } // namespace rocks::ui

@@ -1,3 +1,4 @@
+#include "CurveHandleDrag.h"
 #include "CurveKeyDrag.h"
 #include "CurveKeyInsertion.h"
 #include "CurveViewTrack.h"
@@ -28,6 +29,9 @@ constexpr float CurveHoverThickness = 1.5f;
 constexpr float CurveOutsideDash = 4.0f;
 // 키 그림을 곡선 선과 떼어 보이는 바탕 테두리다.
 constexpr float CurveKeyBorder = 1.0f;
+// 키와 접선 손잡이를 잇는 선이다.
+constexpr float CurveHandleLineAlpha = 0.6f;
+constexpr float CurveHandleLineThickness = 1.0f;
 // 선택 상자의 채움과 테두리 불투명도다.
 constexpr float CurveMarqueeFillAlpha = 0.15f;
 constexpr float CurveMarqueeEdgeAlpha = 0.8f;
@@ -187,7 +191,8 @@ Result<void> CurveView::PaintKeys(PaintList& list, const Track& track, int32 lay
         drewSelected = selected;
         previous = at;
         const VectorImageKey image = KeyIcon(key.shape.interp);
-        const bool hovered = hovered_.curve == track.id && hovered_.key == key.handle;
+        const bool hovered = hovered_.curve == track.id && hovered_.key == key.handle &&
+                             hovered_.part == CurveKeyPart::Key;
         const Vec2 extent = hovered ? size + border * 2 : size;
         auto painted = icon(at, extent + border * 2, image, backing);
         if (painted) {
@@ -202,6 +207,40 @@ Result<void> CurveView::PaintKeys(PaintList& list, const Track& track, int32 lay
     return Result<void>::Success();
 }
 
+Result<void> CurveView::PaintHandles(PaintList& list, const Track& track,
+                                     int32 layer) const noexcept {
+    const Geometry& geometry = GetGeometry();
+    const LinearColor selectedInk = list.Theme().Get(ThemeSlot::ForegroundHover);
+    const LinearColor color = track.source->Color();
+    Result<void> painted = Result<void>::Success();
+    ForEachHandle(track, [&](const CurveKeyView& key, CurveKeyPart part, Vec2 from,
+                             Vec2 to) noexcept {
+        if (!painted) {
+            return;
+        }
+
+        const Vec2 line[] = {from, to};
+        painted = list.TryAddLines(geometry, line,
+                                   {.color = WithAlpha(color, CurveHandleLineAlpha),
+                                    .thickness = CurveHandleLineThickness},
+                                   layer);
+        if (!painted) {
+            return;
+        }
+
+        const bool hovered = hovered_ == CurveHit{track.id, key.handle, part};
+        const Vec2 extent = hovered
+                                ? icons::CurveHandleSize + Vec2{CurveKeyBorder, CurveKeyBorder} * 2
+                                : icons::CurveHandleSize;
+        const Vec2 at = to - extent * 0.5f;
+        painted = list.TryAddBrush(
+            geometry.MakeChild(extent, {1, 0, 0, 1, at.x, at.y}, {}, {}),
+            Brush::Vector(icons::CurveTangentHandle, extent),
+            selection_.Contains({track.id, key.handle, part}) ? selectedInk : color, layer);
+    });
+    return painted;
+}
+
 Result<void> CurveView::OnPaint(PaintList& list, int32 layer) const noexcept {
     const Geometry& geometry = GetGeometry();
     auto painted = PaintSolid(list, geometry, {{0, 0}, geometry.size},
@@ -213,6 +252,10 @@ Result<void> CurveView::OnPaint(PaintList& list, int32 layer) const noexcept {
     painted = PaintGrid(list, layer);
     for (usize i = 0; painted && i < tracks_.Size(); ++i) {
         painted = PaintTrack(list, *tracks_[i], tracks_[i]->id == hovered_.curve, layer);
+    }
+
+    for (usize i = 0; painted && i < tracks_.Size(); ++i) {
+        painted = PaintHandles(list, *tracks_[i], layer);
     }
 
     for (usize i = 0; painted && i < tracks_.Size(); ++i) {

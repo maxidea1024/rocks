@@ -8,9 +8,12 @@ namespace rocks::ui {
 struct CurveHit {
     // None이면 아무것도 없다.
     CurveId curve = CurveId::None;
-    // 키 위면 그 키다. 곡선 선 위면 유효하지 않은 핸들이다.
+    // 키나 접선 손잡이 위면 그 키다. 곡선 선 위면 유효하지 않은 핸들이다.
     CurveKeyHandle key;
+    // 키 위면 Key, 접선 손잡이 위면 그쪽이다.
+    CurveKeyPart part = CurveKeyPart::Key;
 
+    // 고르고 끌 수 있는 자리(키나 접선 손잡이)인지다.
     bool IsKey() const noexcept {
         return key.IsValid();
     }
