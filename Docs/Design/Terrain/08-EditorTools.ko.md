@@ -57,9 +57,9 @@ UE 붓 집합(`LE/Private/LandscapeEdModeBrushes.cpp:1666–1689`): Circle(Smoot
 | 도구 | 내용 |
 | --- | --- |
 | New | 빈 지형 만들기(`TerrainSizing` 규칙 — 2.2절)·파일에서 가져오기(8.8절). 위치 (0, 0, 0)·회전 0·scale (100, 100, 100)(`LE/Private/LandscapeEditorObject.cpp:32–34`), 머티리얼(마지막 쓴 것을 프로젝트 사용자 설정에), 칠 layer 목록(머티리얼의 layer 노드에서 채움), World Partition 격자·영역 크기. 미리보기는 viewport에 크기 상자를 그린다 |
-| Select | component 선택(누르기·끌기, Shift 더하기) |
+| Select | component 선택(누르기·끌기). 첫 칸이 이미 골라져 있으면 그 끌기 내내 빼고, 아니면 더한다(7.9절) |
 | Add | 비어 있는 격자 자리에 component 더하기(이웃 가장자리 높이를 이어 받음 — UE `FLandscapeToolStrokeAddComponent` :556) |
-| Delete | 고른 component 지우기 |
+| Delete | 고른 component 지우기. 고른 것이 없으면 붓 아래를 지운다(7.9절) |
 | Move to Region | 고른 component를 다른 region(World Partition 셀)으로 옮기기(UE MoveToLevel — 9장) |
 | Resize | QuadsPerSection·SectionsPerComponent·ComponentCount 바꾸기, 변환 모드 Expand(기본)·Clip·Resample(`ELandscapeConvertMode` — `LE/Public/LandscapeEditorObject.h:118–130`) — 새 지형을 만들어 데이터를 옮긴다(UE `FLandscapeToolResizeLandscape` :2342). 새 지형에 edit layer를 같은 종류·속성으로 복제한다(UE `DuplicateLayerAndMoveBrushes` — 새 GUID, 데이터는 옮기는 쪽이 쓴다, 5.5절 TN2d2 세부) |
 | Splines | 8.6절 |
