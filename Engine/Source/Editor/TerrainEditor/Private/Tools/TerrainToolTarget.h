@@ -16,6 +16,7 @@
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
 #include <TerrainTools/World/TerrainAddCandidates.h>
+#include <TerrainTools/World/TerrainEditLayerRefusal.h>
 
 namespace rocks {
 
@@ -48,7 +49,7 @@ public:
     TerrainToolTarget(World& world, TerrainEditorWorldService& service,
                       editor::TransactionHistory& history) noexcept;
 
-    // 대상을 바꾼다. null GUID는 대상 없음이다.
+    // 대상을 바꾼다. null GUID는 대상 없음이다. 다른 지형이면 고른 edit layer를 잊는다.
     void SetTerrain(const Guid& terrainGuid) noexcept;
 
     const Guid& TerrainGuid() const noexcept {
@@ -77,6 +78,19 @@ public:
 
     // component 한 변의 quad 수다. 대상이 없으면 0이다.
     int32 ComponentSizeQuads() const noexcept;
+    // 정점 사이의 World 길이(cm)다. 대상이 없으면 0이다. 붓 반경을 정점 단위로 바꿀 때 쓴다.
+    double VertexSpacing() const noexcept;
+
+    // 붓 도구가 고칠 edit layer의 GUID다. 고른 것이 지금 지형에 없으면 맨 아래 layer고, layer나
+    // 주인이 없으면 null GUID다.
+    Guid EditLayer() const noexcept;
+    // 붓 도구가 고칠 edit layer를 고른다. 지금 없는 GUID도 기억한다: 지운 layer가 undo로 돌아오면
+    // 다시 그 layer를 쓴다.
+    void SetEditLayer(const Guid& layerGuid) noexcept {
+        layerGuid_ = layerGuid;
+    }
+    // EditLayer()를 도구로 고칠 수 있는지다(CheckTerrainToolLayer). layer가 없으면 NotFound다.
+    Result<TerrainEditLayerRefusal> CheckEditLayer() const noexcept;
 
     // ray가 처음 만나는 지형 표면의 자리다. 구멍은 지나간다.
     Optional<TerrainToolHit> HitSurface(const Ray<double>& ray) noexcept;
@@ -102,6 +116,8 @@ private:
     TerrainEditorWorldService& service_;
     editor::TransactionHistory& history_;
     Guid terrainGuid_{};
+    // 고른 edit layer다. null이면 고르지 않았다.
+    Guid layerGuid_{};
     TerrainAddCandidates candidates_;
     // candidates_를 만든 색인의 번호다.
     uint64 candidatesSerial_ = 0;

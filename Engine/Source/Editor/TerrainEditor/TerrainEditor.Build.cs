@@ -37,7 +37,8 @@ public sealed class TerrainEditor : EngineModuleRules
     // Input: the default keys of the mode commands. Task: the worker that reads height files (section 7.9.5, stage TN6b3). Inspector and
     // UiCore: the settings part of the mode panel and its elements. DesktopDialogs: choosing a height file (section 7.9.6, stage TN6b4).
     // LevelEditor: the edit modes the terrain mode registers with, and the viewport menu that gets the terrain view modes (section 7.9.7,
-    // stage TN6b5). The module therefore starts after the level editor and shuts down before it.
+    // stage TN6b5). The module therefore starts after the level editor and shuts down before it. ReflectionText: the text of the sculpt
+    // settings in the user layer (section 8.9.3, stage TN7b1).
     protected override string[] PrivateDependencies => ["Config", "AssetDatabase", "DesktopDialogs", "PhysicsAssets", "ModuleLoader", "EditorShellApi",
-        "EditorFramework", "EditorViewport", "Input", "Inspector", "LevelEditor", "Localization", "PlatformWindow", "Task", "ToolElements", "UiCore", "UiFramework"];
+        "EditorFramework", "EditorViewport", "Input", "Inspector", "LevelEditor", "Localization", "PlatformWindow", "ReflectionText", "Task", "ToolElements", "UiCore", "UiFramework"];
 }

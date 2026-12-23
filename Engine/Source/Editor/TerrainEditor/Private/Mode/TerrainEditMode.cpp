@@ -1,11 +1,11 @@
-// 지형 편집 모드의 켜고 끄기, 도구와 대상(Docs/Design/Terrain 7.9.4절). 입력과 표시는
-// TerrainEditModeInput.cpp다.
+// 지형 편집 모드의 켜고 끄기, 도구와 대상(Docs/Design/Terrain 7.9.4절). 입력은
+// TerrainEditModeInput.cpp, 붓은 TerrainEditModeBrush.cpp, 가져오기와 새 지형은
+// TerrainEditModeNew.cpp다.
 #include "TerrainEditMode.h"
 
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainEditorLog.h"
-#include "../Tools/TerrainNewCreate.h"
 #include "../Panel/TerrainEditorPanel.h"
 #include "TerrainEditCommands.h"
 #include "TerrainEditDialogPrompter.h"
@@ -16,12 +16,11 @@
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
-#include <Core/Text/Path.h>
-#include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorBackend/Transactions/TransactionScope.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/EditorCommands.h>
@@ -43,8 +42,6 @@
 #include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <TerrainTools/Display/TerrainWorldDisplay.h>
-#include <TerrainTools/Files/TerrainFileFormatRegistry.h>
-#include <TerrainTools/Files/TerrainImportSizing.h>
 #include <UiFramework/Application/Commands.h>
 #include <World/World.h>
 
@@ -52,7 +49,6 @@ namespace rocks {
 
 namespace {
 
-constexpr StringView TerrainFitTitle("Fit New Terrain To Data");
 constexpr Guid TerrainModeCommand{TerrainEditCommandDomain, 100};
 constexpr TextLiteral TerrainModeName = Loc("TerrainEditor.Mode.Name", "Terrain");
 constexpr ui::VectorImageKey TerrainModeIcon = ui::VectorImageKey::FromPath("Terrain/Mode");
@@ -94,7 +90,7 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
                                   ? &services.assets->Service().Index()
                                   : nullptr;
     auto preferences = UniquePtr<TerrainToolPreferences>::TryMake(
-        allocator_, services.settings, platform::PhysicalFileSystem(), index);
+        allocator_, services.settings, platform::PhysicalFileSystem(), index, world.Objects());
     if (!preferences) {
         return Result<void>::Failure(preferences.Error());
     }
@@ -109,6 +105,8 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
     const auto fill = [&stored](TerrainToolSettings& settings) noexcept {
         settings.material.asset = stored.material;
         settings.brushComponentSize = stored.brushComponentSize;
+        settings.sculpt = stored.sculpt;
+        settings.applyWithoutMovingSculpt = stored.applyWithoutMovingSculpt;
     };
     if (auto started = document.Value()->Start(*levels->Types(), world.Objects().Names(),
                                                TerrainToolDocument::Fill::CreateLambda(fill));
@@ -136,6 +134,12 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
     }
 
     stroke_ = Move(stroke.Value());
+    auto brush = UniquePtr<TerrainBrushStroke>::TryMake(allocator_, *target_);
+    if (!brush) {
+        return Result<void>::Failure(brush.Error());
+    }
+
+    brush_ = Move(brush.Value());
     levelDocument_ = &level;
     if (auto listening = Listen(); !listening) {
         return listening;
@@ -250,6 +254,8 @@ void TerrainEditMode::Stop() noexcept {
 
     // 빌린 쪽부터 부순다.
     commands_ = {};
+    sizing_.Reset();
+    brush_.Reset();
     stroke_.Reset();
     new_.Reset();
     target_.Reset();
@@ -285,18 +291,28 @@ void TerrainEditMode::BuildCommands(const editor::PanelServices& services) noexc
     auto list = SharedPtr<ui::CommandList>::TryMake(allocator_, allocator_, *set,
                                                     services.commands->Bindings());
     Result<void> mapped = list ? Result<void>::Success() : Result<void>::Failure(list.Error());
-    const auto map = [&](const Guid& id, const auto& run, bool repeat) noexcept {
+    const auto mapWhen = [&](const Guid& id, const auto& run, const auto& canRun,
+                             bool repeat) noexcept {
         if (mapped) {
             mapped = list.Value()->Map(id, {.execute = Delegate<void()>::CreateLambda(run),
-                                            .canExecute = Delegate<bool()>::CreateLambda(
-                                                [this]() noexcept { return modes_.CanEdit(); }),
+                                            .canExecute = Delegate<bool()>::CreateLambda(canRun),
                                             .repeat = repeat});
         }
+    };
+    const auto map = [&](const Guid& id, const auto& run, bool repeat) noexcept {
+        mapWhen(id, run, [this]() noexcept { return modes_.CanEdit(); }, repeat);
+    };
+    const auto mapSculpt = [&](const Guid& id, const auto& run) noexcept {
+        mapWhen(id, run, [this]() noexcept { return modes_.CanEdit() && IsSculpting(); }, true);
     };
     map(TerrainPreviousToolCommand, [this]() noexcept { StepTool(-1); }, false);
     map(TerrainNextToolCommand, [this]() noexcept { StepTool(1); }, false);
     map(TerrainDecreaseBrushSizeCommand, [this]() noexcept { StepBrushSize(-1); }, true);
     map(TerrainIncreaseBrushSizeCommand, [this]() noexcept { StepBrushSize(1); }, true);
+    mapSculpt(TerrainDecreaseBrushStrengthCommand, [this]() noexcept { StepBrushStrength(-1); });
+    mapSculpt(TerrainIncreaseBrushStrengthCommand, [this]() noexcept { StepBrushStrength(1); });
+    mapSculpt(TerrainDecreaseBrushFalloffCommand, [this]() noexcept { StepBrushFalloff(-1); });
+    mapSculpt(TerrainIncreaseBrushFalloffCommand, [this]() noexcept { StepBrushFalloff(1); });
     if (!mapped) {
         Log::Warning(LogTerrainEditor,
                      "The terrain editor keys could not be connected: {Error}; terrain tools have "
@@ -319,6 +335,11 @@ TerrainTool* TerrainEditMode::ActiveTool() noexcept {
     case TerrainToolKind::Delete:
         return &delete_;
     case TerrainToolKind::New:
+    case TerrainToolKind::Sculpt:
+    case TerrainToolKind::Erase:
+    case TerrainToolKind::Smooth:
+    case TerrainToolKind::Flatten:
+    case TerrainToolKind::Noise:
         break;
     }
 
@@ -341,21 +362,29 @@ bool TerrainEditMode::SetTool(TerrainToolKind kind) noexcept {
 }
 
 void TerrainEditMode::StepTool(int32 step) noexcept {
-    const int32 last = static_cast<int32>(TerrainToolKindCount) - 1;
-    const int32 next = math::Clamp(static_cast<int32>(kind_) + step, 0, last);
-    (void)SetTool(static_cast<TerrainToolKind>(next));
+    const Span<const TerrainToolKind> tools = TerrainToolsOf(ToolMode());
+    int32 now = 0;
+    for (usize index = 0; index < tools.Size(); ++index) {
+        now = tools[index] == kind_ ? static_cast<int32>(index) : now;
+    }
+
+    const int32 next = math::Clamp(now + step, 0, static_cast<int32>(tools.Size()) - 1);
+    (void)SetTool(tools[static_cast<usize>(next)]);
+}
+
+bool TerrainEditMode::SetToolMode(TerrainToolMode mode) noexcept {
+    return mode == ToolMode() || SetTool(remembered_[static_cast<usize>(mode)]);
 }
 
 void TerrainEditMode::ChangeTool(TerrainToolKind kind) noexcept {
     ClearBrush();
     kind_ = kind;
+    remembered_[static_cast<usize>(ToolMode())] = kind;
     isCreatingAfterRead_ = false;
     newNotice_ = TerrainNewNotice::None;
-    const TerrainTool* tool = ActiveTool();
-    if (TerrainWorldDisplay* display = target_->Display(); display != nullptr) {
-        display->SetToolDisplay(tool != nullptr ? tool->Display() : TerrainToolDisplay{});
-    }
-
+    const Optional<TerrainToolPreferences::Values> values =
+        IsSculpting() ? ReadValues() : Optional<TerrainToolPreferences::Values>();
+    ShowToolDisplay(values ? &*values : nullptr);
     RefreshBrush();
 }
 
@@ -374,25 +403,12 @@ Optional<TerrainToolPreferences::Values> TerrainEditMode::ReadValues() const noe
         return {};
     }
 
-    return TerrainToolPreferences::Values{.material = settings.Value()->material.asset,
-                                          .brushComponentSize =
-                                              settings.Value()->brushComponentSize};
-}
-
-int32 TerrainEditMode::BrushSize() const noexcept {
-    const Optional<TerrainToolPreferences::Values> values = ReadValues();
-    return values ? values->brushComponentSize : TerrainToolSettings::MinBrushComponentSize;
-}
-
-void TerrainEditMode::StepBrushSize(int32 step) noexcept {
-    // 끝에 닿은 채 누르고 있는 key가 빈 편집을 쌓지 않게 한다.
-    const int32 now = BrushSize();
-    const int32 next = math::Clamp(now + step, TerrainToolSettings::MinBrushComponentSize,
-                                   TerrainToolSettings::MaxBrushComponentSize);
-    if (next != now) {
-        // 실패는 문서가 로그로 남긴다. 바뀌면 문서의 알림이 붓을 다시 보게 한다.
-        (void)document_->SetBrushComponentSize(next);
-    }
+    const TerrainToolSettings& value = *settings.Value();
+    return TerrainToolPreferences::Values{.material = value.material.asset,
+                                          .brushComponentSize = value.brushComponentSize,
+                                          .sculpt = value.sculpt,
+                                          .applyWithoutMovingSculpt =
+                                              value.applyWithoutMovingSculpt};
 }
 
 TerrainEditBlock TerrainEditMode::Block() const noexcept {
@@ -413,8 +429,35 @@ TerrainEditBlock TerrainEditMode::Block() const noexcept {
         return TerrainEditBlock::NoTerrain;
     }
 
-    const bool changes = kind_ == TerrainToolKind::Add || kind_ == TerrainToolKind::Delete;
-    return changes && !target_->HasOwner() ? TerrainEditBlock::NoOwner : TerrainEditBlock::None;
+    if (kind_ == TerrainToolKind::Select) {
+        return TerrainEditBlock::None;
+    }
+
+    if (!target_->HasOwner()) {
+        return TerrainEditBlock::NoOwner;
+    }
+
+    return IsSculpting() ? LayerBlock() : TerrainEditBlock::None;
+}
+
+TerrainEditBlock TerrainEditMode::LayerBlock() const noexcept {
+    const Result<TerrainEditLayerRefusal> refusal = target_->CheckEditLayer();
+    if (!refusal) {
+        return TerrainEditBlock::NoLayer;
+    }
+
+    switch (refusal.Value()) {
+    case TerrainEditLayerRefusal::None:
+        return TerrainEditBlock::None;
+    case TerrainEditLayerRefusal::Hidden:
+        return TerrainEditBlock::LayerHidden;
+    case TerrainEditLayerRefusal::Locked:
+        return TerrainEditBlock::LayerLocked;
+    case TerrainEditLayerRefusal::ReservedForSplines:
+        return TerrainEditBlock::LayerSplines;
+    default:
+        return TerrainEditBlock::LayerUnsupported;
+    }
 }
 
 // --- 대상
@@ -635,277 +678,6 @@ void TerrainEditMode::RefreshTarget() noexcept {
     }
 }
 
-// --- 가져오기
-
-void TerrainEditMode::StartReading(StringView path, bool flipY,
-                                   const TerrainFileSize& size) noexcept {
-    if (path.IsEmpty()) {
-        reader_.Clear();
-        return;
-    }
-
-    if (auto started = reader_.Start(path, flipY, service_.FileFormats().FindHeight(path), size);
-        !started) {
-        Log::Error(LogTerrainEditor, "Reading the heightmap file {File} could not start: {Error}",
-                   path, ErrorCodeName(started.Error()));
-    }
-}
-
-void TerrainEditMode::ChooseImportFile(StringView file, bool flipY) noexcept {
-    // file은 버릴 결과나 설정의 것일 수 있다.
-    String path(allocator_);
-    if (auto copied = path.TryAssign(file); !copied) {
-        Log::Error(LogTerrainEditor, "The heightmap file {File} could not be chosen: {Error}", file,
-                   ErrorCodeName(copied.Error()));
-        return;
-    }
-
-    KeepImportFolder(path.View());
-    newNotice_ = TerrainNewNotice::None;
-    isCreatingAfterRead_ = false;
-    StartReading(path.View(), flipY);
-    isChoosingImport_ = reader_.IsReading();
-    if (!isChoosingImport_) {
-        // 비웠거나 시작하지 못했다. 실패는 문서가 로그로 남긴다.
-        (void)document_->SetImport(path.View(), flipY, nullptr);
-    }
-
-    modes_.RequestUpdate();
-}
-
-void TerrainEditMode::KeepImportFolder(StringView path) noexcept {
-    const auto folder = Path::Directory(path);
-    if (!folder || folder.Value().IsEmpty()) {
-        return;
-    }
-
-    if (auto kept = importFolder_.TryAssign(folder.Value()); !kept) {
-        Log::Warning(LogTerrainEditor, "The last heightmap folder could not be kept: {Error}",
-                     ErrorCodeName(kept.Error()));
-    }
-}
-
-void TerrainEditMode::ChooseImportSize(const TerrainFileSize& size) noexcept {
-    const TerrainHeightReading* reading = reader_.Reading();
-    if (reading == nullptr || reading->report.IsError() || reading->size == size) {
-        return;
-    }
-
-    // 읽기를 시작하면 reading이 사라진다. size도 그 안의 것일 수 있다.
-    const TerrainFileSize wanted = size;
-    const bool flipY = reading->flipY;
-    String path(allocator_);
-    if (auto copied = path.TryAssign(reading->path.View()); !copied) {
-        Log::Error(LogTerrainEditor, "The heightmap resolution could not be chosen: {Error}",
-                   ErrorCodeName(copied.Error()));
-        return;
-    }
-
-    newNotice_ = TerrainNewNotice::None;
-    isCreatingAfterRead_ = false;
-    StartReading(path.View(), flipY, wanted);
-    isChoosingImport_ = reader_.IsReading();
-    modes_.RequestUpdate();
-}
-
-void TerrainEditMode::UpdateImport() noexcept {
-    // 끌기(테두리, gizmo, 패널의 값) 안에서 바꾸면 그 undo에 섞이고, 끌기의 다음 걸음이 새 크기를
-    // 덮어쓴다.
-    if (document_->History().IsOpen() || !reader_.Update()) {
-        return;
-    }
-
-    if (isCreatingAfterRead_) {
-        isCreatingAfterRead_ = false;
-        FinishRereading();
-        return;
-    }
-
-    // 패널이 읽은 결과를 보인다.
-    modes_.RequestUpdate();
-    const TerrainHeightReading* reading = reader_.Reading();
-    const bool isChoosing = isChoosingImport_;
-    isChoosingImport_ = false;
-    if (!isChoosing || reading == nullptr) {
-        return;
-    }
-
-    const Optional<TerrainSizing> sizing = ChooseImportSizing(*reading);
-    // 실패는 문서가 로그로 남긴다.
-    (void)document_->SetImport(reading->path.View(), reading->flipY, sizing ? &*sizing : nullptr);
-}
-
-Optional<TerrainSizing>
-TerrainEditMode::ChooseImportSizing(const TerrainHeightReading& reading) const noexcept {
-    if (reading.report.IsError()) {
-        return {};
-    }
-
-    auto borrow = document_->Read();
-    auto settings =
-        borrow ? borrow.Value().Get() : Result<TerrainToolSettings*>::Failure(borrow.Error());
-    return settings ? Optional<TerrainSizing>(
-                          TerrainImportSizing::Choose(reading.size, settings.Value()->Sizing()))
-                    : Optional<TerrainSizing>();
-}
-
-void TerrainEditMode::RefreshImport() noexcept {
-    if (isChoosingImport_) {
-        return;
-    }
-
-    String path(allocator_);
-    bool flipY = false;
-    {
-        auto borrow = document_->Read();
-        if (!borrow) {
-            return;
-        }
-
-        auto settings = borrow.Value().Get();
-        if (!settings) {
-            return;
-        }
-
-        const StringView file = settings.Value()->heightmapFile.View();
-        flipY = settings.Value()->flipYAxis;
-        if (file.IsEmpty()) {
-            reader_.Clear();
-            return;
-        }
-
-        if (reader_.IsFor(file, flipY)) {
-            return;
-        }
-
-        if (auto copied = path.TryAssign(file); !copied) {
-            Log::Error(LogTerrainEditor, "The heightmap file could not be read again: {Error}",
-                       ErrorCodeName(copied.Error()));
-            return;
-        }
-    }
-
-    // 다시 읽던 파일이 아니다(undo가 경로를 바꿨다).
-    isCreatingAfterRead_ = false;
-    StartReading(path.View(), flipY);
-}
-
-// --- 새 지형 만들기
-
-void TerrainEditMode::SetImporting(bool importing) noexcept {
-    if (isImporting_ == importing) {
-        return;
-    }
-
-    isImporting_ = importing;
-    isCreatingAfterRead_ = false;
-    newNotice_ = TerrainNewNotice::None;
-    modes_.RequestUpdate();
-}
-
-bool TerrainEditMode::CanCreateNewTerrain() const noexcept {
-    if (kind_ != TerrainToolKind::New || !modes_.CanEdit() || document_->History().IsOpen()) {
-        return false;
-    }
-
-    const TerrainHeightReading* reading = reader_.Reading();
-    return !isImporting_ || (reading != nullptr && !reading->report.IsError());
-}
-
-void TerrainEditMode::CreateNewTerrain() noexcept {
-    if (!CanCreateNewTerrain()) {
-        return;
-    }
-
-    newNotice_ = TerrainNewNotice::None;
-    const TerrainHeightReading* reading = isImporting_ ? reader_.Reading() : nullptr;
-    if (reading == nullptr || !reading->file.HasChanged(platform::PhysicalFileSystem())) {
-        CreateNow(reading);
-        return;
-    }
-
-    // 읽기를 시작하면 reading이 사라진다.
-    String path(allocator_);
-    if (auto copied = path.TryAssign(reading->path.View()); !copied) {
-        Log::Error(LogTerrainEditor, "The changed heightmap file could not be read again: {Error}",
-                   ErrorCodeName(copied.Error()));
-        newNotice_ = TerrainNewNotice::CreateFailed;
-        modes_.RequestUpdate();
-        return;
-    }
-
-    rereadSize_ = reading->size;
-    StartReading(path.View(), reading->flipY, rereadSize_);
-    isCreatingAfterRead_ = reader_.IsReading();
-    newNotice_ = isCreatingAfterRead_ ? TerrainNewNotice::None : TerrainNewNotice::CreateFailed;
-    modes_.RequestUpdate();
-}
-
-void TerrainEditMode::FinishRereading() noexcept {
-    modes_.RequestUpdate();
-    const TerrainHeightReading* reading = reader_.Reading();
-    if (reading == nullptr || reading->report.IsError()) {
-        // 파일 줄이 까닭을 보인다.
-        return;
-    }
-
-    if (reading->size == rereadSize_) {
-        // 읽는 동안 Tryout이 시작했으면 만들지 않는다.
-        if (CanCreateNewTerrain()) {
-            CreateNow(reading);
-        }
-
-        return;
-    }
-
-    newNotice_ = TerrainNewNotice::FileSizeChanged;
-    const Optional<TerrainSizing> sizing = ChooseImportSizing(*reading);
-    // 실패는 문서가 로그로 남긴다.
-    (void)document_->SetImport(reading->path.View(), reading->flipY, sizing ? &*sizing : nullptr);
-}
-
-void TerrainEditMode::CreateNow(const TerrainHeightReading* reading) noexcept {
-    Optional<TerrainCreateParams> params;
-    if (auto borrow = document_->Read()) {
-        if (auto settings = borrow.Value().Get()) {
-            params = TerrainNewCreate::MakeParams(*settings.Value());
-        }
-    }
-
-    if (!params) {
-        Log::Error(LogTerrainEditor, "The terrain tool settings could not be read");
-        newNotice_ = TerrainNewNotice::CreateFailed;
-        modes_.RequestUpdate();
-        return;
-    }
-
-    FinishPress();
-    params->level = services_->levels->Level();
-    auto created = TerrainNewCreate::Run(*target_, service_, *params, reading);
-    if (!created) {
-        Log::Error(LogTerrainEditor, "The terrain could not be created: {Error}",
-                   ErrorCodeName(created.Error()));
-        newNotice_ = TerrainNewNotice::CreateFailed;
-        modes_.RequestUpdate();
-        return;
-    }
-
-    // 색인에 새로 생긴 지형이 대상이 되고 도구가 Select로 바뀐다.
-    SelectOnly(created.Value());
-    RefreshTarget();
-    modes_.RequestUpdate();
-}
-
-void TerrainEditMode::FitToImport() noexcept {
-    const TerrainHeightReading* reading = reader_.Reading();
-    const Optional<TerrainSizing> sizing =
-        reading != nullptr ? ChooseImportSizing(*reading) : Optional<TerrainSizing>();
-    if (sizing) {
-        // 실패는 문서가 로그로 남긴다.
-        (void)document_->SetSizing(*sizing, TerrainFitTitle);
-    }
-}
-
 // --- 알림
 
 void TerrainEditMode::SettingsListener::OnRevisionChanged(const editor::EditDocument& document,
@@ -922,6 +694,7 @@ void TerrainEditMode::OnTransactionEvent(const editor::TransactionEvent& event) 
     if (event.kind == editor::TransactionEventKind::Canceled ||
         event.kind == editor::TransactionEventKind::Finalized) {
         stroke_->OnTransactionEnded(event.id);
+        brush_->OnTransactionEnded(event.id);
     }
 
     OnHistoryEvent(event.kind);

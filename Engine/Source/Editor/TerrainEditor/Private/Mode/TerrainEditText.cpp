@@ -15,8 +15,20 @@ constexpr TextLiteral EditBlockNoTerrain =
     Loc("TerrainEditor.Blocked.NoTerrain", "There is no terrain in the level. Create one first.");
 constexpr TextLiteral EditBlockNoOwner =
     Loc("TerrainEditor.Blocked.NoOwner",
-        "The Terrain actor that owns this terrain is not loaded, so components cannot be added or "
-        "deleted. Load the level that contains it.");
+        "The Terrain actor that owns this terrain is not loaded, so the terrain cannot be changed. "
+        "Load the level that contains it.");
+constexpr TextLiteral EditBlockNoLayer =
+    Loc("TerrainEditor.Blocked.NoLayer",
+        "No layer selected. You must first choose a layer to work on.");
+constexpr TextLiteral EditBlockLayerHidden = Loc(
+    "TerrainEditor.Blocked.LayerHidden", "Painting or sculpting in a hidden layer is not allowed.");
+constexpr TextLiteral EditBlockLayerLocked =
+    Loc("TerrainEditor.Blocked.LayerLocked",
+        "This layer is locked. You must unlock it before you can work on this layer.");
+constexpr TextLiteral EditBlockLayerSplines =
+    Loc("TerrainEditor.Blocked.LayerSplines", "This layer is reserved for Terrain Splines.");
+constexpr TextLiteral EditBlockLayerUnsupported = Loc(
+    "TerrainEditor.Blocked.LayerUnsupported", "This layer's type doesn't support direct editing.");
 
 constexpr TextLiteral NewNoticeFileSize =
     Loc("TerrainEditor.New.FileSizeChanged",
@@ -41,6 +53,23 @@ constexpr TextLiteral DeleteToolNameText = Loc("TerrainEditor.Tool.Delete", "Del
 constexpr TextLiteral DeleteToolTipText =
     Loc("TerrainEditor.Tool.Delete.Description",
         "Delete the selected terrain components, or the ones under the brush.");
+constexpr TextLiteral SculptToolNameText = Loc("TerrainEditor.Tool.Sculpt", "Sculpt");
+constexpr TextLiteral SculptToolTipText =
+    Loc("TerrainEditor.Tool.Sculpt.Description",
+        "Sculpt height data. Click to raise, Shift+Click to lower.");
+constexpr TextLiteral EraseToolNameText = Loc("TerrainEditor.Tool.Erase", "Erase");
+constexpr TextLiteral EraseToolTipText =
+    Loc("TerrainEditor.Tool.Erase.Description", "Erase the height data of the edit layer.");
+constexpr TextLiteral SmoothToolNameText = Loc("TerrainEditor.Tool.Smooth", "Smooth");
+constexpr TextLiteral SmoothToolTipText =
+    Loc("TerrainEditor.Tool.Smooth.Description", "Smooth the height data under the brush.");
+constexpr TextLiteral FlattenToolNameText = Loc("TerrainEditor.Tool.Flatten", "Flatten");
+constexpr TextLiteral FlattenToolTipText =
+    Loc("TerrainEditor.Tool.Flatten.Description",
+        "Flatten an area of height data to the height of the clicked point or a target height.");
+constexpr TextLiteral NoiseToolNameText = Loc("TerrainEditor.Tool.Noise", "Noise");
+constexpr TextLiteral NoiseToolTipText =
+    Loc("TerrainEditor.Tool.Noise.Description", "Add noise to the height data.");
 
 } // namespace
 
@@ -54,6 +83,16 @@ Text TerrainEditBlockText(TerrainEditBlock block) noexcept {
         return Text(EditBlockNoTerrain);
     case TerrainEditBlock::NoOwner:
         return Text(EditBlockNoOwner);
+    case TerrainEditBlock::NoLayer:
+        return Text(EditBlockNoLayer);
+    case TerrainEditBlock::LayerHidden:
+        return Text(EditBlockLayerHidden);
+    case TerrainEditBlock::LayerLocked:
+        return Text(EditBlockLayerLocked);
+    case TerrainEditBlock::LayerSplines:
+        return Text(EditBlockLayerSplines);
+    case TerrainEditBlock::LayerUnsupported:
+        return Text(EditBlockLayerUnsupported);
     case TerrainEditBlock::None:
         break;
     }
@@ -84,6 +123,16 @@ Text TerrainToolName(TerrainToolKind kind) noexcept {
         return Text(AddToolNameText);
     case TerrainToolKind::Delete:
         return Text(DeleteToolNameText);
+    case TerrainToolKind::Sculpt:
+        return Text(SculptToolNameText);
+    case TerrainToolKind::Erase:
+        return Text(EraseToolNameText);
+    case TerrainToolKind::Smooth:
+        return Text(SmoothToolNameText);
+    case TerrainToolKind::Flatten:
+        return Text(FlattenToolNameText);
+    case TerrainToolKind::Noise:
+        return Text(NoiseToolNameText);
     }
 
     return Text();
@@ -99,6 +148,16 @@ Text TerrainToolDescription(TerrainToolKind kind) noexcept {
         return Text(AddToolTipText);
     case TerrainToolKind::Delete:
         return Text(DeleteToolTipText);
+    case TerrainToolKind::Sculpt:
+        return Text(SculptToolTipText);
+    case TerrainToolKind::Erase:
+        return Text(EraseToolTipText);
+    case TerrainToolKind::Smooth:
+        return Text(SmoothToolTipText);
+    case TerrainToolKind::Flatten:
+        return Text(FlattenToolTipText);
+    case TerrainToolKind::Noise:
+        return Text(NoiseToolTipText);
     }
 
     return Text();

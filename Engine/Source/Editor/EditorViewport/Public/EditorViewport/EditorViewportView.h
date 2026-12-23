@@ -116,6 +116,15 @@ public:
     // null로 풀어야 한다. 받은 누름이 진행 중이면 그 누름을 잃음으로 끝낸 뒤 바꾼다.
     void SetInteraction(EditorViewportInteraction* interaction) noexcept;
 
+    // 이 화면을 마지막으로 누른 사용자가 지금 누르고 있는 수정키다. 모드가 누름을 받은 동안 새로
+    // 누른 키는 모드의 OnKey에 오지 않으므로, 포인터가 멈춘 프레임에는 이것을 읽는다.
+    //
+    // 사용 예(모드의 Tick):
+    //   stroke.Tick(seconds, view.HeldModifiers().shift);
+    EditorViewportModifiers HeldModifiers() const noexcept {
+        return ModifiersOf(user_);
+    }
+
     // 사각형 선택이 켜져 있는가다(끌기 문턱을 넘은 사각형 — 42.9절 2, 시험·진단).
     bool IsMarqueeActive() const noexcept {
         return marquee_ == MarqueeState::Active;
@@ -253,7 +262,7 @@ private:
     IntVec2 pixelSize_{};
     // 끌기 직전 포인터 자리(창 좌표 — 잠그지 않은 직교 끌기의 이동량)다.
     Vec2 lastPointer_{};
-    // 끌기를 시작한 사용자다(프레임 Tick의 수정키).
+    // 마지막으로 누른 사용자다(프레임 Tick의 수정키).
     uint32 user_ = 0;
     uint32 frameIndex_ = 0;
     // 다시 그리기 판정이다(37.13절 4).

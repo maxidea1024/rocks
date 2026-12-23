@@ -8,12 +8,18 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Math/Transform.h>
 #include <Platform/PlatformMath.h>
+#include <Terrain/Actors/Terrain.generated.h>
+#include <Terrain/Actors/Terrain.h>
+#include <Terrain/EditLayers/TerrainEditLayer.generated.h>
+#include <Terrain/EditLayers/TerrainEditLayer.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainWorldRayHit.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
+#include <TerrainTools/World/TerrainToolLayer.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -29,6 +35,7 @@ void TerrainToolTarget::SetTerrain(const Guid& terrainGuid) noexcept {
     }
 
     terrainGuid_ = terrainGuid;
+    layerGuid_ = Guid{};
     candidates_.Clear();
     candidatesReady_ = false;
 }
@@ -66,6 +73,49 @@ bool TerrainToolTarget::HasOwner() const noexcept {
 int32 TerrainToolTarget::ComponentSizeQuads() const noexcept {
     const TerrainInfo* info = Info();
     return info != nullptr ? info->ComponentSizeQuads() : 0;
+}
+
+double TerrainToolTarget::VertexSpacing() const noexcept {
+    TerrainWorldSubsystem* subsystem = Subsystem();
+    const Optional<Transform> frame =
+        Info() != nullptr ? subsystem->TerrainToWorld(terrainGuid_) : Optional<Transform>();
+    return frame ? math::Abs(frame->scale.x) : 0.0;
+}
+
+Guid TerrainToolTarget::EditLayer() const noexcept {
+    const TerrainInfo* info = Info();
+    if (info == nullptr || info->Owner().IsNull()) {
+        return Guid{};
+    }
+
+    Guid bottom{};
+    for (usize index = 0;; ++index) {
+        // 목록의 끝이거나 읽지 못하는 주인이면 null이다.
+        const auto layer = world_.With<Terrain>(info->Owner(), [index](Terrain& owner) noexcept {
+            return index < owner.editLayers.Size() ? owner.editLayers[index] : ObjectHandle{};
+        });
+        if (!layer || layer.Value().IsNull()) {
+            return bottom;
+        }
+
+        const auto guid = world_.With<TerrainEditLayer>(
+            layer.Value(), [](TerrainEditLayer& value) noexcept { return value.guid; });
+        if (!guid) {
+            return bottom;
+        }
+
+        if (guid.Value() == layerGuid_) {
+            return layerGuid_;
+        }
+
+        bottom = index == 0 ? guid.Value() : bottom;
+    }
+}
+
+Result<TerrainEditLayerRefusal> TerrainToolTarget::CheckEditLayer() const noexcept {
+    const Guid layer = EditLayer();
+    return layer == Guid{} ? Result<TerrainEditLayerRefusal>::Failure(ErrorCode::NotFound)
+                           : CheckTerrainToolLayer(world_, terrainGuid_, layer);
 }
 
 Optional<TerrainToolHit> TerrainToolTarget::HitSurface(const Ray<double>& ray) noexcept {

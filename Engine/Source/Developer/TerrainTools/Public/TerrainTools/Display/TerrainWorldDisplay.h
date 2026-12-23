@@ -126,6 +126,11 @@ public:
         uint64 colorRevision = 1;
     };
 
+    // 지금까지 받은 입력이다(시험과 진단). 다음 Update()가 보일 것이고, 참조는 이 객체와 함께 산다.
+    const Inputs& CurrentInputs() const noexcept {
+        return inputs_;
+    }
+
 private:
     bool WantsDisplay() const noexcept;
 

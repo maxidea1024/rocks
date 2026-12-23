@@ -18,6 +18,7 @@
 #include <Terrain/TerrainSizing.h>
 #include <TerrainEditor/Tools/TerrainNewPlacement.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
+#include <TerrainTools/World/TerrainSculptValues.h>
 
 namespace rocks {
 
@@ -72,6 +73,15 @@ public:
     // 붓 한 변의 칸 수를 바꾼다. 허용 범위로 자른다. 같으면 기록이 없다. 오류: 편집 명령의 거부와
     // 실패(Warning).
     Result<void> SetBrushComponentSize(int32 size) noexcept;
+    // Sculpt 도구들의 값을 한 번에 바꾼다(undo 하나). 허용 범위로 자른다. 같으면 기록이 없다.
+    // title은 undo 메뉴에 보이는 이름이다. 오류: 유한하지 않은 값은 InvalidArgument(바꾸지 않는다),
+    // 편집 명령의 거부와 실패(Warning).
+    //
+    // 사용 예:
+    //   TerrainSculptValues values = settings.sculpt;
+    //   values.brushRadius = 1000.0f;
+    //   (void)document.SetSculpt(values, "Change Brush Size");
+    Result<void> SetSculpt(const TerrainSculptValues& values, StringView title) noexcept;
     // 새 지형의 자리와 component 수를 한 번에 바꾼다(undo 하나). component 수는 지금 section 크기의
     // 상한으로 자른다. 오류: 유한하지 않은 값이나 0 scale은 InvalidArgument(바꾸지 않는다), 편집
     // 명령의 거부와 실패(Warning).

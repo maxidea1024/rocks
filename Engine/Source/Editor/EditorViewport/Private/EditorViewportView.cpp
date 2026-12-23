@@ -375,6 +375,7 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
             // 부르기 전에 표시한다.
             interactionPress_ = true;
             interactionButton_ = *button;
+            user_ = event.userId;
             const bool taken = interaction_->OnPress(*pointer);
             const bool kept = interactionPress_;
             if (taken) {

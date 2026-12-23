@@ -7,12 +7,15 @@
 #include "../Import/TerrainHeightReader.h"
 #include "../Import/TerrainHeightReading.h"
 #include "../Tools/TerrainAddTool.h"
+#include "../Tools/TerrainBrushStroke.h"
 #include "../Tools/TerrainDeleteTool.h"
 #include "../Tools/TerrainNewTool.h"
 #include "../Tools/TerrainSelectTool.h"
 #include "../Tools/TerrainToolKind.h"
+#include "../Tools/TerrainToolMode.h"
 #include "../Tools/TerrainToolPreferences.h"
 #include "../Tools/TerrainToolStroke.h"
+#include "../Tools/TerrainToolTable.h"
 #include "../Tools/TerrainToolTarget.h"
 #include "TerrainEditBlock.h"
 #include "TerrainEditChoice.h"
@@ -34,6 +37,7 @@
 #include <EditorViewport/Modes/EditorMode.h>
 #include <EditorViewport/Modes/EditorModeToken.h>
 #include <TerrainEditor/Tools/TerrainToolDocument.h>
+#include <TerrainTools/World/TerrainSculptValues.h>
 
 namespace rocks {
 
@@ -42,6 +46,7 @@ class TerrainEditorWorldService;
 namespace editor {
 
 class EditorModeManager;
+class TransactionScope;
 class WorldDocument;
 
 } // namespace editor
@@ -51,7 +56,8 @@ class WorldDocument;
 //
 // - 대상: 고른 Terrain Actor의 지형이다. 고른 것이 없으면 첫 지형이고, 지형이 없으면 New 도구다.
 //   New를 쓰는 동안 지형이 생기면 그 지형의 Select 도구가 된다.
-// - 왼쪽 누름 하나가 레벨 undo 하나다. New의 끌기는 도구 문서의 undo다.
+// - 왼쪽 누름 하나가 레벨 undo 하나다. New의 끌기와 붓 크기 끌기는 도구 문서의 undo다.
+// - 도구는 탭(TerrainToolMode)으로 나뉘고, 탭마다 마지막에 쓴 도구를 기억한다.
 // - 할 일이 없으면 NeedsTick이 거짓이라 편집기가 쉰다.
 //
 // 등록은 RegisterTerrainEditMode로 한다. 함수는 셸 UI 스레드에서 EditorModeManager가 부른다.
@@ -78,12 +84,23 @@ public:
         return kind_;
     }
 
+    TerrainToolMode ToolMode() const noexcept {
+        return TerrainToolModeOf(kind_);
+    }
+
     // 도구를 바꾼다. 하던 누름은 먼저 끝낸다. 지형이 없는데 New가 아니면 거짓이고 그대로다.
     bool SetTool(TerrainToolKind kind) noexcept;
-    // 도구 막대의 앞이나 뒤 도구로 옮긴다. 끝에서 멈춘다.
+    // 탭을 바꾼다. 그 탭에서 마지막에 쓴 도구가 된다. 지형이 없는데 Sculpt면 거짓이고 그대로다.
+    bool SetToolMode(TerrainToolMode mode) noexcept;
+    // 지금 탭의 도구 막대에서 앞이나 뒤 도구로 옮긴다. 끝에서 멈춘다.
     void StepTool(int32 step) noexcept;
-    // 붓 한 변의 칸 수를 step만큼 바꾼다.
+
+    // 붓을 한 걸음 키우거나(양수) 줄인다: component 붓은 칸 수, 원형 붓은 반경이다. 도구 설정의
+    // undo 하나다.
     void StepBrushSize(int32 step) noexcept;
+    // 원형 붓의 감쇠와 도구 세기를 한 걸음 바꾼다. 높이를 고치는 도구가 아니면 아무 일도 없다.
+    void StepBrushFalloff(int32 step) noexcept;
+    void StepBrushStrength(int32 step) noexcept;
 
     // 지금 도구를 쓸 수 없는 까닭이다.
     TerrainEditBlock Block() const noexcept;
@@ -138,7 +155,7 @@ public:
 
     // CreateNewTerrain이 지금 일을 할 수 있는지다(단추가 켜지는 때).
     bool CanCreateNewTerrain() const noexcept;
-    // 도구 설정대로 지형을 만들고, 만든 지형의 Select 도구가 된다. 레벨의 undo 하나다. 가져올
+    // 도구 설정대로 지형을 만들고, 만든 지형의 Sculpt 도구가 된다. 레벨의 undo 하나다. 가져올
     // 파일이 읽은 뒤에 바뀌었으면 다시 읽고 끝나는 대로 만든다. 만들지 못한 까닭은 NewNotice에
     // 남는다. CanCreateNewTerrain이 거짓이면 아무 일도 없다.
     void CreateNewTerrain() noexcept;
@@ -180,11 +197,15 @@ public:
     Result<SharedPtr<ui::Element>> MakePanel(const editor::PanelContext& context) noexcept override;
 
 private:
-    // 받은 왼쪽 누름이 하는 일이다.
+    // 받은 누름이 하는 일이다.
     enum class Press : uint8 {
         None,
-        // 도구가 적용하는 중이다.
+        // component 도구가 적용하는 중이다.
         Stroke,
+        // 원형 붓 도구가 적용하는 중이다.
+        Brush,
+        // Ctrl+Alt+오른쪽으로 끌어 붓의 크기와 감쇠를 바꾼다.
+        Sizing,
         // New의 테두리를 끈다.
         Border,
         // 쓸 수 없는 도구다. 놓을 때 까닭을 보인다.
@@ -224,7 +245,14 @@ private:
     // 명령 목록을 만든다. 셸 명령이 없으면 키 없이 간다(Warning).
     void BuildCommands(const editor::PanelServices& services) noexcept;
 
+    // 지금 component 도구다. New와 원형 붓 도구면 null이다.
     TerrainTool* ActiveTool() noexcept;
+    // 원형 붓으로 높이를 고치는 도구인지다.
+    bool IsSculpting() const noexcept {
+        return TerrainSculptToolOf(kind_).HasValue();
+    }
+    // 대상의 edit layer를 고칠 수 없는 까닭이다.
+    TerrainEditBlock LayerBlock() const noexcept;
     // 사용자 층에 저장하는 도구 값의 지금 값이다. 읽지 못하면 Error 로그와 빈 값이다.
     Optional<TerrainToolPreferences::Values> ReadValues() const noexcept;
     int32 BrushSize() const noexcept;
@@ -266,6 +294,26 @@ private:
     // 대상 지형에서 고른 component를 out에 담는다(먼저 비운다). 실패하면 Warning을 남기고 거짓이다.
     bool ReadSelectedComponents(Array<ObjectHandle>& out) const noexcept;
 
+    // 누름이 값을 바꾸는 중인지다. 이 동안 대상과 붓을 다시 맞추지 않는다.
+    bool IsChanging() const noexcept {
+        return press_ == Press::Stroke || press_ == Press::Brush || press_ == Press::Sizing ||
+               press_ == Press::Border;
+    }
+    // 누르는 동안 도구를 쓸 수 없게 되었는지다.
+    bool IsPressStopped() const noexcept;
+    // Sculpt 도구의 값을 바꾼다. now와 같으면 아무 일도 없다.
+    void SetSculptValues(const TerrainToolPreferences::Values& now, const TerrainSculptValues& next,
+                         StringView title) noexcept;
+    // 원형 붓 도구의 누름을 시작한다. 지형을 맞히지 않았으면 누름은 버려진다.
+    void BeginBrush(const Ray<double>& ray, bool isShift) noexcept;
+    // 누름이 쓸 설정을 지금 도구 설정으로 바꾼다.
+    void UpdateBrushValues() noexcept;
+    // 붓 크기 끌기를 받을 누름이면 시작하고 참이다.
+    bool PressSizing(const editor::EditorViewportView& view,
+                     const editor::EditorViewportPointer& pointer) noexcept;
+    void DragSizing(const Vec2d& pixel) noexcept;
+    void CancelSizing() noexcept;
+
     // 하던 누름을 마지막으로 받은 값으로 끝낸다. 뗄 때까지의 입력은 버린다.
     void FinishPress() noexcept;
     void CancelPress() noexcept;
@@ -276,8 +324,14 @@ private:
     void RefreshHover(const editor::EditorViewportView& view) noexcept;
     // 붓 아래를 다시 찾아 표시를 바꾼다.
     void RefreshBrush() noexcept;
+    void RefreshCircleBrush() noexcept;
     Result<void> ShowBrush(const TerrainTool& tool, const TerrainToolHit& hit) noexcept;
     void ClearBrush() noexcept;
+    bool IsBrushShown() const noexcept {
+        return isCircleShown_ || !brushKeys_.IsEmpty();
+    }
+    // 지금 도구가 지형 위에 보일 것을 표시에 준다.
+    void ShowToolDisplay(const TerrainToolPreferences::Values* values) noexcept;
     // 문서나 선택이 바뀌었다. 다음 Tick이나 입력이 대상과 붓을 다시 본다.
     void MarkStale() noexcept;
     // 바뀐 것이 있으면 병합을 마치고 대상을 맞춘다. 도구로 끄는 동안은 미룬다.
@@ -296,6 +350,9 @@ private:
     UniquePtr<TerrainToolTarget> target_;
     UniquePtr<TerrainNewTool> new_;
     UniquePtr<TerrainToolStroke> stroke_;
+    UniquePtr<TerrainBrushStroke> brush_;
+    // 붓 크기를 끄는 동안의 도구 설정 Transaction이다.
+    UniquePtr<editor::TransactionScope> sizing_;
     SharedPtr<ui::CommandList> commands_;
     bool isListeningHistory_ = false;
     bool isListeningSelection_ = false;
@@ -307,7 +364,16 @@ private:
     TerrainAddTool add_;
     TerrainDeleteTool delete_;
     TerrainToolKind kind_ = TerrainToolKind::Select;
+    // 탭마다 마지막에 쓴 도구다. 모드를 껐다 켜도 남는다.
+    TerrainToolKind remembered_[TerrainToolModeCount] = {TerrainToolKind::Select,
+                                                         TerrainToolKind::Sculpt};
     Press press_ = Press::None;
+    // Press::Blocked의 까닭이다. 놓을 때 보인다.
+    TerrainEditBlock blocked_ = TerrainEditBlock::None;
+    // 붓 크기 끌기가 마지막으로 본 픽셀이다.
+    Vec2d sizingPixel_{};
+    // Press::Brush가 멈춘 채로도 적용하는지다.
+    bool appliesWithoutMoving_ = false;
     // 마지막으로 본 지형들이다(New에서 새 지형을 알아본다).
     Array<Guid> known_{TerrainAllocator()};
 
@@ -322,7 +388,9 @@ private:
     Optional<Ray<double>> hover_;
     // hoverPixel_을 준 viewport다. 같은지 볼 때만 쓴다(viewport가 먼저 사라질 수 있다).
     const editor::EditorViewportView* hoverView_ = nullptr;
-    // 붓이 덮은 칸이다.
+    // 원형 붓이 보인다.
+    bool isCircleShown_ = false;
+    // component 붓이 덮은 칸이다.
     Array<IntVec2> brushKeys_{TerrainAllocator()};
     Array<ObjectHandle> brushComponents_{TerrainAllocator()};
     bool isStale_ = false;

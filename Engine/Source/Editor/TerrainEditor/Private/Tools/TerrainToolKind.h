@@ -4,15 +4,20 @@
 
 namespace rocks {
 
-// 지형 편집 모드의 도구다(Docs/Design/Terrain 7.9.4절 — UE Manage 모드의 NewLandscape·Select·
-// AddComponent·DeleteComponent). 값의 순서는 도구 막대와 `,`·`.` 키가 옮겨 가는 순서다.
+// 지형 편집 모드의 도구다(Docs/Design/Terrain 7.9.4절과 8.9.3절 — UE FLandscapeTool). 도구가 드는
+// 모드와 도구 막대의 순서는 TerrainToolTable.h가 정한다.
 enum class TerrainToolKind : uint8 {
+    // --- Manage
     New,
     Select,
     Add,
-    Delete
+    Delete,
+    // --- Sculpt
+    Sculpt,
+    Erase,
+    Smooth,
+    Flatten,
+    Noise
 };
-
-inline constexpr usize TerrainToolKindCount = 4;
 
 } // namespace rocks

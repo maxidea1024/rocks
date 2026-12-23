@@ -14,8 +14,25 @@ enum class TerrainEditBlock : uint8 {
     Tryout,
     // 레벨에 지형이 없다. New는 쓸 수 있다.
     NoTerrain,
-    // 지형의 주인 Terrain Actor가 열려 있지 않다. Add와 Delete를 쓸 수 없다.
-    NoOwner
+    // 지형의 주인 Terrain Actor가 열려 있지 않다. Select 말고는 쓸 수 없다.
+    NoOwner,
+
+    // 아래는 높이를 고치는 도구만의 까닭이다(8.9.3절 — UE FEdModeLandscape::CanEditLayer).
+
+    // 고칠 edit layer가 없다.
+    NoLayer,
+    LayerHidden,
+    LayerLocked,
+    // spline 도구만 쓰는 layer다.
+    LayerSplines,
+    // 종류가 직접 고치는 것을 받지 않는다.
+    LayerUnsupported
 };
+
+// 지형은 있지만 지금 도구가 쓸 수 없는 까닭인지다. 이때 모드는 누름을 받아 두었다가 놓을 때 까닭을
+// 보인다. 나머지 까닭의 누름은 넘긴다.
+constexpr bool IsTerrainToolBlock(TerrainEditBlock block) noexcept {
+    return block >= TerrainEditBlock::NoOwner;
+}
 
 } // namespace rocks

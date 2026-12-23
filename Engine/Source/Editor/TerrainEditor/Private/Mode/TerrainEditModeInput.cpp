@@ -1,13 +1,9 @@
-// 지형 편집 모드의 입력, 붓 표시, 그리기(Docs/Design/Terrain 7.9.4절).
+// 지형 편집 모드의 입력과 그리기(Docs/Design/Terrain 7.9.4절과 8.9.3절).
 #include "TerrainEditMode.h"
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../TerrainEditorLog.h"
-
-#include <Core/Diagnostics/Log.h>
-#include <Core/Error.h>
-#include <Core/Math/Rect.h>
+#include <EditorBackend/Transactions/TransactionScope.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Rendering/SceneViewElements.h>
 #include <EditorViewport/EditorViewportInteraction.h>
@@ -16,8 +12,6 @@
 #include <EditorViewport/EditorViewportView.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
-#include <TerrainTools/Display/TerrainWorldDisplay.h>
-#include <TerrainTools/World/TerrainComponentOps.h>
 
 namespace rocks {
 
@@ -47,6 +41,10 @@ bool TerrainEditMode::AcceptsControl(bool control) const noexcept {
 
 bool TerrainEditMode::OnPress(editor::EditorViewportView& view,
                               const editor::EditorViewportPointer& pointer) noexcept {
+    if (PressSizing(view, pointer)) {
+        return true;
+    }
+
     const Optional<editor::EditorViewportProjection> projection = TerrainModeProjection(view);
     const bool isTool = pointer.button == editor::EditorViewportButton::Left &&
                         !pointer.modifiers.alt && AcceptsControl(pointer.modifiers.control);
@@ -60,12 +58,11 @@ bool TerrainEditMode::OnPress(editor::EditorViewportView& view,
 
     RefreshStale();
     const TerrainEditBlock block = Block();
-    if (block != TerrainEditBlock::None && block != TerrainEditBlock::NoOwner) {
+    if (block != TerrainEditBlock::None && !IsTerrainToolBlock(block)) {
         return false;
     }
 
-    TerrainTool* tool = ActiveTool();
-    if (tool == nullptr) {
+    if (kind_ == TerrainToolKind::New) {
         if (!new_->Press(*projection, pointer.pixel)) {
             return false;
         }
@@ -75,16 +72,19 @@ bool TerrainEditMode::OnPress(editor::EditorViewportView& view,
         return true;
     }
 
-    if (block == TerrainEditBlock::NoOwner) {
+    if (block != TerrainEditBlock::None) {
         press_ = Press::Blocked;
+        blocked_ = block;
         return true;
     }
 
     // 자리가 없어도 누름을 먹는다. 넘기면 선택까지 가서 고른 Actor가 바뀐다.
     press_ = Press::Ignored;
     const Ray<double> ray = projection->PixelToRay(pointer.pixel);
-    if (const Optional<TerrainToolHit> hit = tool->Locate(*target_, ray);
-        hit && stroke_->Begin(*tool, *hit, BrushSize())) {
+    if (TerrainTool* tool = ActiveTool(); tool == nullptr) {
+        BeginBrush(ray, pointer.modifiers.shift);
+    } else if (const Optional<TerrainToolHit> hit = tool->Locate(*target_, ray);
+               hit && stroke_->Begin(*tool, *hit, BrushSize())) {
         press_ = Press::Stroke;
     }
 
@@ -98,6 +98,18 @@ bool TerrainEditMode::OnPress(editor::EditorViewportView& view,
 
 void TerrainEditMode::OnDrag(editor::EditorViewportView& view,
                              const editor::EditorViewportPointer& pointer) noexcept {
+    if (IsPressStopped()) {
+        FinishPress();
+    }
+
+    if (press_ == Press::Sizing) {
+        // 붓은 누른 자리에 남는다(UE).
+        DragSizing(pointer.pixel);
+        RefreshBrush();
+        view.RequestRedraw();
+        return;
+    }
+
     const Optional<editor::EditorViewportProjection> projection = TerrainModeProjection(view);
     if (!projection) {
         return;
@@ -106,12 +118,13 @@ void TerrainEditMode::OnDrag(editor::EditorViewportView& view,
     hoverPixel_ = pointer.pixel;
     hoverView_ = &view;
     hover_ = projection->PixelToRay(pointer.pixel);
-    if (press_ != Press::None && press_ != Press::Blocked && Block() != TerrainEditBlock::None) {
-        FinishPress();
-    }
-
     if (press_ == Press::Stroke) {
         stroke_->AddRay(*hover_);
+    } else if (press_ == Press::Brush) {
+        brush_->AddRay(*hover_, pointer.modifiers.shift);
+        if (!NeedsTick()) {
+            RefreshBrush(); // 다음 Tick이 없다(지형을 벗어났다)
+        }
     } else if (press_ == Press::Border) {
         new_->Drag(*projection, pointer.pixel);
     } else {
@@ -123,13 +136,22 @@ void TerrainEditMode::OnDrag(editor::EditorViewportView& view,
 
 void TerrainEditMode::OnRelease(editor::EditorViewportView& view,
                                 const editor::EditorViewportPointer& pointer) noexcept {
-    // 끌기와 같은 길로 마지막 자리까지 적용한다.
-    if (press_ == Press::Stroke || press_ == Press::Border) {
+    // 끌기와 같은 길로 마지막 자리까지 적용한다. 원형 붓은 같은 자리에 또 적용할 수 있으므로 움직인
+    // 때만 준다.
+    const bool hasMoved = !hoverPixel_ || !(*hoverPixel_ == pointer.pixel);
+    if (press_ == Press::Stroke || press_ == Press::Border ||
+        (press_ == Press::Brush && hasMoved)) {
         OnDrag(view, pointer);
     }
 
+    if (press_ == Press::Sizing) {
+        DragSizing(pointer.pixel);
+        // 붓이 포인터가 있는 자리로 돌아간다.
+        hoverPixel_ = pointer.pixel;
+    }
+
     if (press_ == Press::Blocked) {
-        prompter_->ShowBlocked(view, services_->shaper, TerrainEditBlock::NoOwner);
+        prompter_->ShowBlocked(view, services_->shaper, blocked_);
     }
 
     FinishPress();
@@ -166,6 +188,11 @@ void TerrainEditMode::FinishPress() noexcept {
         if (kind_ == TerrainToolKind::Select) {
             ShowSelectedComponents(true);
         }
+    } else if (ending == Press::Brush) {
+        UpdateBrushValues();
+        brush_->End();
+    } else if (ending == Press::Sizing) {
+        sizing_.Reset();
     } else if (ending == Press::Border) {
         new_->Release();
     }
@@ -176,6 +203,10 @@ void TerrainEditMode::CancelPress() noexcept {
     press_ = Press::Ignored;
     if (ending == Press::Stroke) {
         stroke_->Cancel();
+    } else if (ending == Press::Brush) {
+        brush_->Cancel();
+    } else if (ending == Press::Sizing) {
+        CancelSizing();
     } else if (ending == Press::Border) {
         new_->Cancel();
     }
@@ -183,8 +214,7 @@ void TerrainEditMode::CancelPress() noexcept {
 
 bool TerrainEditMode::OnKey(editor::EditorViewportView& view,
                             const editor::EditorViewportKey& key) noexcept {
-    const bool isPressing =
-        press_ == Press::Stroke || press_ == Press::Border || press_ == Press::Blocked;
+    const bool isPressing = IsChanging() || press_ == Press::Blocked;
     if (key.key != input::Key::Escape || !key.down || !isPressing) {
         return false;
     }
@@ -199,13 +229,13 @@ bool TerrainEditMode::OnKey(editor::EditorViewportView& view,
 
 void TerrainEditMode::OnHover(editor::EditorViewportView& view,
                               const Optional<editor::EditorViewportPointer>& pointer) noexcept {
-    const bool wasShown = !brushKeys_.IsEmpty();
+    const bool wasShown = IsBrushShown();
     hoverPixel_ = pointer ? Optional<Vec2d>(pointer->pixel) : Optional<Vec2d>();
     hoverView_ = &view;
     RefreshStale();
     RefreshHover(view);
     RefreshBrush();
-    if (wasShown || !brushKeys_.IsEmpty()) {
+    if (wasShown || IsBrushShown()) {
         view.RequestRedraw();
     }
 }
@@ -223,66 +253,8 @@ void TerrainEditMode::RefreshHover(const editor::EditorViewportView& view) noexc
                         : Optional<Ray<double>>();
 }
 
-void TerrainEditMode::ClearBrush() noexcept {
-    brushKeys_.Clear();
-    brushComponents_.Clear();
-    if (TerrainWorldDisplay* display = target_->Display(); display != nullptr) {
-        display->ClearBrush();
-    }
-}
-
-void TerrainEditMode::RefreshBrush() noexcept {
-    TerrainTool* tool = ActiveTool();
-    if (tool == nullptr || !hover_ || !modes_.CanEdit()) {
-        ClearBrush();
-        return;
-    }
-
-    const Optional<TerrainToolHit> hit = tool->Locate(*target_, *hover_);
-    if (!hit) {
-        ClearBrush();
-        return;
-    }
-
-    if (auto shown = ShowBrush(*tool, *hit); !shown) {
-        Log::Error(LogTerrainEditor, "The terrain brush could not be shown: {Error}",
-                   ErrorCodeName(shown.Error()));
-        ClearBrush();
-    }
-}
-
-Result<void> TerrainEditMode::ShowBrush(const TerrainTool& tool,
-                                        const TerrainToolHit& hit) noexcept {
-    const IntRect rect =
-        TerrainComponentBrushKeys(hit.position, target_->ComponentSizeQuads(), BrushSize());
-    brushKeys_.Clear();
-    for (int32 y = rect.min.y; y < rect.max.y; ++y) {
-        for (int32 x = rect.min.x; x < rect.max.x; ++x) {
-            if (auto added = brushKeys_.TryPushBack(IntVec2(x, y)); !added) {
-                return Result<void>::Failure(added.Error());
-            }
-        }
-    }
-
-    TerrainWorldDisplay* display = target_->Display();
-    if (display == nullptr) {
-        return Result<void>::Success();
-    }
-
-    if (!tool.ShowsBrushComponents()) {
-        display->ClearBrush();
-        return Result<void>::Success();
-    }
-
-    if (auto found = target_->ComponentsAt(brushKeys_.View(), brushComponents_); !found) {
-        return found;
-    }
-
-    return display->SetComponentBrush(target_->TerrainGuid(), brushComponents_.View());
-}
-
 void TerrainEditMode::RefreshStale() noexcept {
-    if (!isStale_ || press_ == Press::Stroke || press_ == Press::Border) {
+    if (!isStale_ || IsChanging()) {
         return;
     }
 
@@ -310,17 +282,21 @@ bool TerrainEditMode::NeedsTick() const noexcept {
         return stroke_->HasPending();
     }
 
-    return isStale_ && press_ != Press::Border;
+    if (press_ == Press::Brush) {
+        return brush_->HasPending() || (appliesWithoutMoving_ && brush_->IsActive());
+    }
+
+    return isStale_ && !IsChanging();
 }
 
 void TerrainEditMode::Tick(editor::EditorViewportView& view, double seconds) noexcept {
-    (void)seconds;
-    if (press_ == Press::Stroke) {
-        if (Block() != TerrainEditBlock::None) {
-            FinishPress();
-        } else {
-            stroke_->Apply();
-        }
+    if (IsPressStopped()) {
+        FinishPress();
+    } else if (press_ == Press::Stroke) {
+        stroke_->Apply();
+    } else if (press_ == Press::Brush) {
+        UpdateBrushValues();
+        brush_->Tick(seconds, appliesWithoutMoving_, view.HeldModifiers().shift);
     }
 
     UpdateImport();
@@ -360,13 +336,15 @@ Result<void> TerrainEditMode::AppendElements(const editor::EditorViewportView& v
         }
     }
 
-    TerrainTool* tool = ActiveTool();
-    if (tool == nullptr) {
+    if (kind_ == TerrainToolKind::New) {
         return new_->AppendElements(*projection, elements);
     }
 
-    return brushKeys_.IsEmpty() ? Result<void>::Success()
-                                : tool->AppendElements(*target_, brushKeys_.View(), elements);
+    // 원형 붓은 지형 표시가 그린다.
+    TerrainTool* tool = ActiveTool();
+    return tool == nullptr || brushKeys_.IsEmpty()
+               ? Result<void>::Success()
+               : tool->AppendElements(*target_, brushKeys_.View(), elements);
 }
 
 // --- 편집기의 동작을 고르는 답

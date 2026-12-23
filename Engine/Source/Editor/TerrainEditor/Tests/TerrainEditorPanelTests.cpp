@@ -463,7 +463,7 @@ TEST(TerrainEditorPanel_Buttons) {
     CHECK(ShownNotice(actions)->Kind() == ui::NoticeKind::Error);
     PressElement(*Part<ui::Button>(actions, 1));
     CHECK(scene.tools.setup.Subsystem().InfoCount() == 1);
-    CHECK(mode.Tool() == TerrainToolKind::Select);
+    CHECK(mode.Tool() == TerrainToolKind::Sculpt);
     REQUIRE(scene.Update());
     CHECK(scene.CategoryName(0) == "Brush Settings");
 }

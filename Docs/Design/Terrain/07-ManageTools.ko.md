@@ -204,7 +204,7 @@ UE의 New 미리보기는 quad 선을 모두 그린다. 255 quad × 32 칸이면
 4. 머티리얼의 칠 layer 이름을 모아 `targetLayers`를 채운다. layer info는 비어 있다. 머티리얼을 읽지 못하면 Warning을 남기고 layer 없이 만든다. 머티리얼 참조는 그대로 넣는다.
 5. label은 겹치지 않는 "Terrain"이다. 두 번째는 "Terrain2"다.
 6. 레벨의 Transaction 하나로 만들고 병합까지 끝낸다. 제목은 "Creating New Terrain", 가져오면 "Creating and Importing New Terrain"이다. 만들기가 실패하면 모두 되돌리고 까닭을 알린다. 병합 실패는 되돌리지 않는다: 병합 처리기가 로그로 알리고, 남은 예약을 다음 조작이나 저장 전에 다시 처리한다.
-7. 만든 Actor를 고르고, 그 지형을 대상으로 Select 도구가 된다. undo하면 지형이 사라져 다시 New다. redo하면 다시 Select다.
+7. 만든 Actor를 고르고, 그 지형을 대상으로 Sculpt 탭의 Sculpt 도구가 된다(8.9.3절). Manage 탭은 Select를 기억한다. undo하면 지형이 사라져 다시 New다. redo하면 다시 Select다.
 
 알림은 다음 만들기, 방식 바꾸기, 파일 고르기에서 지워진다. 알림은 단추와 같은 줄의 아래에 있고, 알릴 것이 없으면 접힌다. 알림 때문에 줄을 다시 짓지 않으므로, 크기를 끄는 동안 알림이 나타나도 끌기가 이어진다.
 

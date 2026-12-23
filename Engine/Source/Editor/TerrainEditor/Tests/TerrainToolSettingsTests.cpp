@@ -1,7 +1,7 @@
 // 지형 편집 모드의 도구 설정 시험이다(Docs/Design/Terrain 7.9.4절 TN6b2 — 에디터 데이터 빌드):
 // 설정 문서(처음 값·두 번 시작·붓 크기 자르기와 undo·redo·같은 값은 기록 없음·새 지형 자리의 상한과
-// 거부·끌기 하나가 undo 하나·취소), 사용자 층 저장(왕복·쓰지 않은 값·범위 밖 붓·프로젝트 기본
-// 머티리얼·없는 경로 Warning·사용자 폴더 없음·문맥 없음), Ctrl 규칙.
+// 거부·끌기 하나가 undo 하나·취소·Sculpt 값의 자르기와 거부), 사용자 층 저장(왕복·쓰지 않은 값·범위
+// 밖 붓·프로젝트 기본 머티리얼·없는 경로 Warning·사용자 폴더 없음·문맥 없음), Ctrl 규칙.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -151,7 +151,7 @@ struct ToolPreferencesScene {
 
     TerrainToolPreferences Preferences() noexcept {
         return TerrainToolPreferences(config.Get(), platform::PhysicalFileSystem(),
-                                      &assets.session.Service().Index());
+                                      &assets.session.Service().Index(), objects);
     }
 
     // 사용자 층의 설정 값 하나를 바꾼다(설정 화면의 변경과 같은 길).
@@ -253,6 +253,41 @@ TEST(TerrainToolSettings_BrushSizeClampsAndUndoes) {
     CHECK(BrushOf(document) == TerrainToolSettings::MinBrushComponentSize);
     REQUIRE(document.History().Redo());
     CHECK(BrushOf(document) == 4);
+}
+
+TEST(TerrainToolSettings_SculptValuesAreOneField) {
+    AssetEnv env;
+    REQUIRE(env.Ready() && RegisterToolTestTypes(env.modules));
+    TerrainToolDocument document(env.allocator);
+    REQUIRE(document.Start(env.types, &env.names, {}));
+    const auto sculpt = [&]() noexcept {
+        auto borrow = document.Read();
+        CHECK(borrow);
+        auto settings =
+            borrow ? borrow.Value().Get() : Result<TerrainToolSettings*>::Failure(borrow.Error());
+        return settings ? settings.Value()->sculpt : TerrainSculptValues{};
+    };
+    CHECK(sculpt() == TerrainSculptValues{});
+
+    // 여러 값이 undo 하나로 바뀌고, 범위 밖의 값은 잘린다.
+    TerrainSculptValues wanted;
+    wanted.strength = 99.0f;
+    wanted.smoothRadius = 0;
+    wanted.brushShape = TerrainBrushShape::Linear;
+    REQUIRE(document.SetSculpt(wanted, "Change Sculpt"));
+    CHECK(sculpt().strength == TerrainSculptValues::MaxStrength);
+    CHECK(sculpt().smoothRadius == TerrainSculptValues::MinSmoothRadius);
+    CHECK(sculpt().brushShape == TerrainBrushShape::Linear);
+    CHECK(document.History().UndoCount() == 1);
+    CHECK(document.History().NextUndoTitle() == StringView("Change Sculpt"));
+
+    // 자른 뒤 같은 값이면 기록이 없고, 유한하지 않은 값은 받지 않는다.
+    REQUIRE(document.SetSculpt(wanted, "Change Sculpt"));
+    wanted.flattenHeight = platform::PlatformMath::QuietNaN<float>();
+    CHECK(document.SetSculpt(wanted, "Change Sculpt").Error() == ErrorCode::InvalidArgument);
+    CHECK(document.History().UndoCount() == 1);
+    REQUIRE(document.History().Undo());
+    CHECK(sculpt() == TerrainSculptValues{});
 }
 
 TEST(TerrainToolSettings_PlacementLimitsAndRefusals) {
@@ -472,6 +507,42 @@ TEST(TerrainToolSettings_PreferencesRoundTrip) {
     CHECK(scene.Warnings() == 0 && scene.Errors() == 0);
 }
 
+// Sculpt 값은 struct 하나로 저장되고 필드마다 되살아난다.
+TEST(TerrainToolSettings_PreferencesKeepSculptValues) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ToolPreferencesScene scene(env);
+    REQUIRE(scene.ready);
+    TerrainToolPreferences preferences = scene.Preferences();
+    TerrainToolPreferences::Values values = preferences.Load();
+    CHECK(values.sculpt == TerrainSculptValues{} && values.applyWithoutMovingSculpt);
+    CHECK(preferences.BrushSizeUiMax() == 8192.0f);
+    values.sculpt.strength = 0.123f;
+    values.sculpt.flattenMode = TerrainFlattenMode::Terrace;
+    values.sculpt.brushShape = TerrainBrushShape::Tip;
+    values.sculpt.smoothRadius = 9;
+    values.sculpt.usesRegion = false;
+    values.applyWithoutMovingSculpt = false;
+    REQUIRE(preferences.Save(values));
+    const String saved = scene.UserFile();
+
+    REQUIRE(scene.MakeConfig(env.allocator, true));
+    REQUIRE(config::AddUserFileText(*scene.config, config::UserChangeTag, "Editor", "<saved>",
+                                    saved.View()));
+    REQUIRE(scene.config->Sync());
+    TerrainToolPreferences reloaded = scene.Preferences();
+    CHECK((reloaded.Load() == values));
+
+    // 범위 밖의 값은 자르고, 유한하지 않은 값이 있으면 모두 기본값이다.
+    REQUIRE(scene.Assign("Editor.TerrainEditor.sculpt.strength", "50"));
+    CHECK(reloaded.Load().sculpt.strength == TerrainSculptValues::MaxStrength);
+    CHECK(reloaded.Load().sculpt.smoothRadius == 9);
+    CHECK(scene.Warnings() == 0);
+    REQUIRE(scene.Assign("Editor.TerrainEditor.sculpt.flattenHeight", "nan"));
+    CHECK(reloaded.Load().sculpt == TerrainSculptValues{});
+    CHECK(scene.Warnings() == 1 && scene.Errors() == 0);
+}
+
 TEST(TerrainToolSettings_PreferencesCheckStoredValues) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -518,7 +589,9 @@ TEST(TerrainToolSettings_PreferencesWithoutPlaceToSave) {
     CHECK(preferences.Load().brushComponentSize == 5);
 
     // 설정 문맥이 없으면 기본값이고 저장은 할 일이 없다.
-    TerrainToolPreferences detached(nullptr, platform::PhysicalFileSystem(), nullptr);
+    TerrainToolPreferences detached(nullptr, platform::PhysicalFileSystem(), nullptr,
+                                    scene.objects);
+    CHECK(detached.BrushSizeUiMax() == 8192.0f);
     CHECK((detached.Load() == TerrainToolPreferences::Values{}));
     CHECK(detached.Save({.material = ToolTestGroundId, .brushComponentSize = 5}));
     CHECK(detached.ControlType() == TerrainEditorControlType::IgnoreCtrl);

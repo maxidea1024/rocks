@@ -2,7 +2,7 @@
 
 [목차](README.ko.md) · [8장 편집 도구](08-EditorTools.ko.md)
 
-## 8.9 Sculpt 도구 세부(TN7, 2026-12-23, 개정 164)
+## 8.9 Sculpt 도구 세부(TN7, 2026-12-23, 개정 166)
 
 Sculpt 도구 모드의 도구 12개와 붓을 만든다. 식의 근거는 8.1–8.3절 테이블이고, 여기서는 그 식을 어디에 어떤 모양으로 두는지와 테이블에 없는 규칙을 정한다. `PT`는 UE `LE/Private/LandscapeEdModePaintTools.cpp`, `TL`은 `LE/Private/LandscapeEdModeTools.h`, `BR`은 `LE/Private/LandscapeEdModeBrushes.cpp`, `EM`은 `LE/Private/LandscapeEdMode.cpp`다.
 
@@ -99,18 +99,18 @@ TN7c–g의 세부는 각 단계를 시작할 때 이 절에 더한다.
 
 ### 8.9.3 TN7b — 편집 모드
 
-둘로 나눈다.
+둘로 나눈다. TN7b1은 구현했다(문법 검사까지 — 빌드와 시험 실행은 다음 묶음).
 
 | 단계 | 내용 |
 | --- | --- |
 | TN7b1 | 설정 값과 저장, 도구 모드와 도구 종류, 누름(`TerrainBrushStroke`), 쓰는 edit layer, 쓸 수 없는 까닭, 붓 표시, 키와 끌기, 시험 |
 | TN7b2 | 패널: Manage와 Sculpt 탭, 도구 단추와 아이콘, 붓 모양 단추, 도구마다 보이는 줄, 화면 시험 |
 
-**도구 모드.** 탭 Manage와 Sculpt를 보인다. 모드마다 마지막에 쓴 도구를 기억한다(UE `FLandscapeToolMode::CurrentToolName`). 도구 막대, `,`와 `.`, 설명은 지금 모드의 도구만 본다. 지형이 없으면 Sculpt 탭은 꺼져 있다. 새 지형을 만들면 UE처럼 Sculpt의 Sculpt 도구가 된다(UE `OnCreateButtonClicked` — 7.9.6절의 "Select 도구가 된다"를 바꾼다).
+**도구 모드.** 탭 Manage와 Sculpt를 보인다. 모드마다 마지막에 쓴 도구를 기억한다(UE `FLandscapeToolMode::CurrentToolName`). 도구 막대, `,`와 `.`, 설명은 지금 모드의 도구만 본다. 지형이 없으면 Sculpt 탭은 꺼져 있다. 새 지형을 만들면 UE처럼 Sculpt의 Sculpt 도구가 된다(UE `OnCreateButtonClicked` — 7.9.6절).
 
 **누름.** `TerrainBrushStroke`(`TerrainEditor`)가 포인터 ray를 받는 대로 정점 자리로 바꿔 모으고 `TerrainSculptStroke`에 준다. Transaction은 component 도구와 같은 `TerrainToolTransaction`이다.
 
-- 누를 때 한 번, 그 뒤로는 `Tick`마다, 놓을 때 남은 자리를 적용한다. 지형을 벗어난 자리는 버린다.
+- 누를 때 한 번, 그 뒤로는 `Tick`마다, 놓을 때 남은 자리를 적용한다. 놓은 자리는 포인터가 움직였을 때만 더한다. 그래서 움직이지 않고 누르고 놓으면 한 번만 적용한다. 지형을 벗어난 자리는 버린다.
 - **멈춘 채 적용.** `applyWithoutMovingSculpt`가 참이면 마지막으로 움직이고 0.25초 뒤부터 `Tick`마다 마지막 자리에 적용한다(TL:1290). 그래서 누르는 동안 `NeedsTick`이 참이다. 거짓이면 자리가 있을 때만 참이다.
 - 초는 `Tick`이 받은 값이다. 누를 때와 놓을 때는 잰 시간이 없어 1/60초로 본다. UE는 앞 프레임의 시간을 쓴다.
 - Shift는 자리마다 적는다. Sculpt는 마지막 자리의 Shift로 올리기와 내리기를 정한다. 멈춘 채 적용할 때는 그때의 Shift다(`EditorViewportView::HeldModifiers` — 누르는 동안 새로 누른 키는 모드의 `OnKey`에 오지 않는다).
@@ -118,7 +118,7 @@ TN7c–g의 세부는 각 단계를 시작할 때 이 절에 더한다.
 - 설정은 적용마다 도구 설정에서 읽는다. 누르는 동안 키로 바꾼 세기와 크기가 다음 적용부터 듣는다.
 - 적용이 실패하면 누름 전체를 되돌리고 Error를 한 번 남긴다.
 
-**고칠 수 없는 layer.** 누르면 적용하지 않고 놓을 때 까닭을 창으로 알린다(7.9.4절의 `Blocked`와 같은 길). 붓은 빨간색이다(`canPaint` 거짓). 문구는 UE와 같고 "Landscape"만 "Terrain"으로 바꾼다. `TerrainEditBlock`에 `NoLayer`, `LayerHidden`, `LayerLocked`, `LayerSplines`, `LayerUnsupported`를 더한다. 주인 Actor가 열려 있지 않으면 `NoOwner`다. 누르는 동안 까닭이 생기면 그때까지의 것으로 누름을 끝낸다.
+**고칠 수 없는 layer.** 누르면 적용하지 않고 놓을 때 까닭을 창으로 알린다(7.9.4절의 `Blocked`와 같은 길). 붓은 빨간색이다(`canPaint` 거짓). 문구는 UE와 같고 "Landscape"만 "Terrain"으로 바꾼다. 다만 `LayerUnsupported`의 문구에는 layer 종류의 이름을 넣지 않는다(UE는 넣는다). `TerrainEditBlock`에 `NoLayer`, `LayerHidden`, `LayerLocked`, `LayerSplines`, `LayerUnsupported`를 더한다. 주인 Actor가 열려 있지 않으면 `NoOwner`다. 누르는 동안 까닭이 생기면 그때까지의 것으로 누름을 끝낸다.
 
 **쓰는 edit layer.** `TerrainToolTarget`이 고른 layer를 GUID로 갖고 있다. 고른 것이 없거나 그 layer가 지금 없으면 맨 아래 layer다. 지운 layer를 undo로 되살리면 고른 것도 돌아온다. 지형을 바꾸면 고른 것을 잊는다. 고르는 화면은 TN9다.
 
@@ -135,6 +135,6 @@ TN7c–g의 세부는 각 단계를 시작할 때 이 절에 더한다.
 | Ctrl+Shift+`]`, Ctrl+Shift+`[` | 감쇠 5 %씩, 적어도 0.05. 0에서 1까지 |
 | Ctrl+Alt+오른쪽 끌기 | 가로가 크면 반경, 세로가 크면 감쇠(위로 끌면 커진다). 포인터가 움직일 때마다 한 단계. 끄는 동안 붓은 제자리에 있다 |
 
-키 한 번과 끌기 하나는 각각 도구 설정의 undo 하나다. 세기와 감쇠 키는 Sculpt 도구에서만 듣는다. 끌기는 New를 뺀 모든 도구에서 듣고, component 붓에서는 가로만 본다(한 칸씩). 끄는 동안 Esc는 끌기 전 값으로 되돌린다.
+Shift나 Super를 함께 누른 오른쪽 끌기는 카메라의 것이다. 키 한 번과 끌기 하나는 각각 도구 설정의 undo 하나다. 세기와 감쇠 키는 Sculpt 도구에서만 듣는다. 끌기는 New를 뺀 모든 도구에서 듣고, component 붓에서는 가로만 본다(한 칸씩). 끄는 동안 Esc는 끌기 전 값으로 되돌린다.
 
 **시험.** 탭과 기억한 도구, `,`와 `.`, 누름과 놓기의 undo 하나, 0.25초 앞뒤의 적용 횟수, Shift로 내리기, 누르는 동안 바꾼 세기, 키마다의 값과 끝 값, Ctrl+Alt+오른쪽 끌기의 가로와 세로, 잠근 layer의 알림과 붓 색, layer가 사라진 뒤의 대상, 새 지형을 만든 뒤의 도구.

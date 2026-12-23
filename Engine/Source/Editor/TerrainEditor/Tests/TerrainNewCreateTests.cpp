@@ -179,8 +179,8 @@ struct CreateScene : ModeScene {
 
 } // namespace
 
-// 만들면 레벨의 undo 하나이고, 만든 지형을 고른 Select 도구가 된다. undo는 New로, redo는 Select로
-// 돌린다.
+// 만들면 레벨의 undo 하나이고, 만든 지형을 고른 Sculpt 도구가 된다(Manage 탭은 Select를 기억한다).
+// undo는 New로, redo는 Select로 돌린다.
 TEST(TerrainNewCreate_FollowsSettings) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -195,7 +195,10 @@ TEST(TerrainNewCreate_FollowsSettings) {
     REQUIRE(mode.CanCreateNewTerrain());
     mode.CreateNewTerrain();
     REQUIRE(scene.TerrainCount() == 1);
-    CHECK(mode.Tool() == TerrainToolKind::Select && mode.NewNotice() == TerrainNewNotice::None);
+    CHECK(mode.Tool() == TerrainToolKind::Sculpt && mode.NewNotice() == TerrainNewNotice::None);
+    REQUIRE(mode.SetToolMode(TerrainToolMode::Manage));
+    CHECK(mode.Tool() == TerrainToolKind::Select);
+    REQUIRE(mode.SetToolMode(TerrainToolMode::Sculpt));
     CHECK(!mode.CanCreateNewTerrain());
     const Guid guid = mode.TerrainGuid();
     CHECK(PartsInfo(scene.TheWorld(), guid)->ComponentCount() == 2);

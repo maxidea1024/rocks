@@ -38,7 +38,8 @@ constexpr StringView PanelFields[] = {"quadsPerSection", "sectionsPerComponent",
                                       "componentCount",  "location",
                                       "rotation",        "scale",
                                       "material",        "heightmapFile",
-                                      "flipYAxis",       "brushComponentSize"};
+                                      "flipYAxis",       "brushComponentSize",
+                                      "sculpt",          "applyWithoutMovingSculpt"};
 
 constexpr TextLiteral PanelSourceText = Loc("TerrainEditor.Panel.Source", "Source");
 constexpr TextLiteral PanelFileText = Loc("TerrainEditor.Panel.File", "Heightmap File");

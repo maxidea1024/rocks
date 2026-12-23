@@ -222,6 +222,23 @@ Result<void> TerrainToolDocument::SetBrushComponentSize(int32 size) noexcept {
                       }));
 }
 
+Result<void> TerrainToolDocument::SetSculpt(const TerrainSculptValues& values,
+                                            StringView title) noexcept {
+    const TerrainSculptValues wanted = values.Clamped();
+    if (!wanted.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const StringView names[] = {"sculpt"};
+    return Change(names, title,
+                  Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+                      [&wanted](TerrainToolSettings& settings) noexcept {
+                          const bool isChanged = !(settings.sculpt == wanted);
+                          settings.sculpt = wanted;
+                          return isChanged;
+                      }));
+}
+
 Result<void> TerrainToolDocument::SetPlacement(const TerrainNewPlacement& placement) noexcept {
     const Vec3d& scale = placement.scale;
     if (!IsFiniteVector(placement.location) || !IsFiniteVector(scale) ||
