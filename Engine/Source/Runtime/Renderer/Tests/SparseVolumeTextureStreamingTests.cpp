@@ -1,6 +1,6 @@
 #include <Base/NumericLimits.h>
 #include <Core/Memory/SystemAllocator.h>
-#include <Renderer/MemorySparseVolumeTextureStreamSource.h>
+#include <Renderer/MemoryRenderStreamSource.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
 #include <Renderer/SparseVolumeTexturePool.h>
 #include <Renderer/SparseVolumeTextureStreaming.h>
@@ -49,13 +49,13 @@ void StreamingFillPattern(uint8* bytes, usize size, uint32 seed) noexcept {
 }
 
 // 읽기를 쌓아 두고 시험이 complete를 낸다.
-class FakeStreamSource final : public RenderSparseVolumeTextureStreamSource {
+class FakeStreamSource final : public RenderStreamSource {
 public:
     explicit FakeStreamSource(Allocator& allocator) noexcept
         : pending(allocator), cancelled(allocator) {
     }
 
-    Result<void> Read(RenderSparseVolumeTextureStreamRead& read, bool critical) noexcept override {
+    Result<void> Read(RenderStreamRead& read, bool critical) noexcept override {
         ++readCount;
         criticalCount += critical ? 1u : 0u;
         if (failStart) {
@@ -66,7 +66,7 @@ public:
         return Result<void>::Success();
     }
 
-    void Cancel(RenderSparseVolumeTextureStreamRead& read) noexcept override {
+    void Cancel(RenderStreamRead& read) noexcept override {
         (void)cancelled.TryPushBack(&read);
     }
 
@@ -76,9 +76,9 @@ public:
 
     // which번째 진행 읽기를 error로 끝낸다(None이면 frames 바이트를 복사한다).
     void Complete(usize which, ErrorCode error) noexcept {
-        RenderSparseVolumeTextureStreamRead& read = *pending[which];
+        RenderStreamRead& read = *pending[which];
         if (error == ErrorCode::None) {
-            const Span<const uint8> source = frames[read.frame];
+            const Span<const uint8> source = frames[read.part];
             memcpy(read.destination.Data(), source.Data() + read.offset, read.destination.Size());
         }
 
@@ -86,8 +86,8 @@ public:
         read.complete(read, error);
     }
 
-    bool WasCancelled(const RenderSparseVolumeTextureStreamRead* read) const noexcept {
-        for (const RenderSparseVolumeTextureStreamRead* cancel : cancelled) {
+    bool WasCancelled(const RenderStreamRead* read) const noexcept {
+        for (const RenderStreamRead* cancel : cancelled) {
             if (cancel == read) {
                 return true;
             }
@@ -96,8 +96,8 @@ public:
         return false;
     }
 
-    Array<RenderSparseVolumeTextureStreamRead*> pending;
-    Array<RenderSparseVolumeTextureStreamRead*> cancelled;
+    Array<RenderStreamRead*> pending;
+    Array<RenderStreamRead*> cancelled;
     Span<const uint8> frames[2];
     uint32 readCount = 0;
     uint32 criticalCount = 0;
@@ -367,8 +367,8 @@ TEST(SparseVolumeTextureStreaming_RequestInstall) {
     REQUIRE(fixture.Update());
     CHECK(fixture.out.IsEmpty());
     REQUIRE(fixture.source.pending.Size() == 1);
-    const RenderSparseVolumeTextureStreamRead& read = *fixture.source.pending[0];
-    CHECK(read.frame == 0 && read.offset == 0 && read.destination.Size() == StreamableBytes);
+    const RenderStreamRead& read = *fixture.source.pending[0];
+    CHECK(read.part == 0 && read.offset == 0 && read.destination.Size() == StreamableBytes);
     CHECK(fixture.source.criticalCount == 0);
     CHECK(fixture.streaming.PendingRequestCount() == 1);
     CHECK(fixture.streaming.IsTileStreaming(index, 0, 1));
@@ -436,9 +436,9 @@ TEST(SparseVolumeTextureStreaming_FractionalAndIgnoredRequests) {
 // blocking 요청은 같은 갱신 안에서 읽기를 기다려 설치한다(소스가 Read 안에서 complete).
 TEST(SparseVolumeTextureStreaming_BlockingInstallsInSameUpdate) {
     Fixture fixture;
-    MemorySparseVolumeTextureStreamSource memory(fixture.allocator);
+    MemoryRenderStreamSource memory(fixture.allocator);
     const Span<const uint8> frames[] = {Span<const uint8>(fixture.streamable, StreamableBytes)};
-    REQUIRE(memory.SetFrames(frames));
+    REQUIRE(memory.SetParts(frames));
     fixture.svtDesc.streamSource = &memory;
     SparseVolumeTextureGpuUpdate initial(fixture.allocator);
     REQUIRE(fixture.AddAndActivate(initial));
@@ -479,7 +479,7 @@ TEST(SparseVolumeTextureStreaming_FifoReady) {
     fixture.Request(1.0f, 0.0f, 0, 2);
     REQUIRE(fixture.Update());
     REQUIRE(fixture.source.pending.Size() == 2);
-    CHECK(fixture.source.pending[0]->frame == 0 && fixture.source.pending[1]->frame == 1);
+    CHECK(fixture.source.pending[0]->part == 0 && fixture.source.pending[1]->part == 1);
 
     fixture.source.Complete(1, ErrorCode::None);
     REQUIRE(fixture.Update());
@@ -536,7 +536,7 @@ TEST(SparseVolumeTextureStreaming_EvictedRangeIsCancelled) {
     const uint32 index = fixture.id.slot.index;
     fixture.Request(0.0f, 0.0f);
     REQUIRE(fixture.Update());
-    const RenderSparseVolumeTextureStreamRead* first = fixture.source.pending[0];
+    const RenderStreamRead* first = fixture.source.pending[0];
     fixture.Request(1.0f, 0.0f, 0, 2);
     REQUIRE(fixture.Update());
     CHECK(fixture.source.WasCancelled(first));
@@ -606,7 +606,7 @@ TEST(SparseVolumeTextureStreaming_UntrackWaitsForReads) {
     const uint32 index = fixture.id.slot.index;
     fixture.Request(0.0f, 0.0f);
     REQUIRE(fixture.Update());
-    const RenderSparseVolumeTextureStreamRead* read = fixture.source.pending[0];
+    const RenderStreamRead* read = fixture.source.pending[0];
     fixture.streaming.Untrack(index);
     REQUIRE(fixture.table.Remove(fixture.id));
     CHECK(fixture.source.WasCancelled(read));
@@ -684,7 +684,7 @@ TEST(SparseVolumeTextureStreaming_PrefetchFrames) {
     REQUIRE(fixture.Update());
     // 프레임 1(우선순위 1)이 먼저, 감긴 프레임 0(우선순위 0)이 다음이다.
     REQUIRE(fixture.source.pending.Size() == 2);
-    CHECK(fixture.source.pending[0]->frame == 1 && fixture.source.pending[1]->frame == 0);
+    CHECK(fixture.source.pending[0]->part == 1 && fixture.source.pending[1]->part == 0);
     CHECK(fixture.streaming.IsTileStreaming(index, 0, 1));
     fixture.source.Complete(0, ErrorCode::None);
     fixture.source.Complete(0, ErrorCode::None);

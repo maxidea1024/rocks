@@ -1,4 +1,4 @@
-#include <WorldIntegration/Textures/StreamedBulkSparseVolumeTextureStreamSource.h>
+#include <WorldIntegration/Streaming/StreamedBulkRenderStreamSource.h>
 
 #include <Base/PlacementNew.h>
 #include <Core/Move.h>
@@ -9,55 +9,52 @@ namespace rocks {
 
 // 읽기 하나의 기록이다. pins는 손잡이를 쓰는 Read·Cancel 수다(그동안 callback이 기록을 지우지
 // 않는다). finished는 callback이 시작됐다는 뜻이고 그 뒤 손잡이는 Pending이 아니다.
-struct StreamedBulkSparseVolumeTextureStreamSource::Op {
-    StreamedBulkSparseVolumeTextureStreamSource* source = nullptr;
-    render::RenderSparseVolumeTextureStreamRead* read = nullptr;
+struct StreamedBulkRenderStreamSource::Op {
+    StreamedBulkRenderStreamSource* source = nullptr;
+    render::RenderStreamRead* read = nullptr;
     BulkReadHandle handle;
     uint32 pins = 0;
     bool finished = false;
 };
 
-StreamedBulkSparseVolumeTextureStreamSource::StreamedBulkSparseVolumeTextureStreamSource(
-    Allocator& allocator) noexcept
+StreamedBulkRenderStreamSource::StreamedBulkRenderStreamSource(Allocator& allocator) noexcept
     : allocator_(allocator), bulks_(allocator), ops_(allocator) {
 }
 
-StreamedBulkSparseVolumeTextureStreamSource::
-    ~StreamedBulkSparseVolumeTextureStreamSource() noexcept {
+StreamedBulkRenderStreamSource::~StreamedBulkRenderStreamSource() noexcept {
     if (!ops_.IsEmpty()) {
-        platform::Fatal("Sparse volume texture stream source destroyed with reads in flight");
+        platform::Fatal("Render stream source destroyed with reads in flight");
     }
 }
 
-Result<StreamedBulkSparseVolumeTextureStreamSource*>
-StreamedBulkSparseVolumeTextureStreamSource::Create(Allocator& allocator, AssetManager& manager,
-                                                    const AssetLease& lease,
-                                                    Span<const Frame> frames) noexcept {
-    using Created = Result<StreamedBulkSparseVolumeTextureStreamSource*>;
-    auto memory = allocator.Allocate(sizeof(StreamedBulkSparseVolumeTextureStreamSource),
-                                     alignof(StreamedBulkSparseVolumeTextureStreamSource));
+Result<StreamedBulkRenderStreamSource*>
+StreamedBulkRenderStreamSource::Create(Allocator& allocator, AssetManager& manager,
+                                       const AssetLease& lease, Span<const Part> parts) noexcept {
+    using Created = Result<StreamedBulkRenderStreamSource*>;
+    auto memory = allocator.Allocate(sizeof(StreamedBulkRenderStreamSource),
+                                     alignof(StreamedBulkRenderStreamSource));
     if (!memory) {
         return Created::Failure(memory.Error());
     }
 
-    auto* source = ::new (memory.Value()) StreamedBulkSparseVolumeTextureStreamSource(allocator);
+    auto* source = ::new (memory.Value()) StreamedBulkRenderStreamSource(allocator);
     const auto fail = [source](ErrorCode error) noexcept {
         source->Drop();
         return Created::Failure(error);
     };
-    if (auto reserved = source->bulks_.TryReserve(frames.Size()); !reserved) {
+    if (auto reserved = source->bulks_.TryReserve(parts.Size()); !reserved) {
         return fail(reserved.Error());
     }
 
-    for (const Frame& frame : frames) {
+    for (const Part& part : parts) {
         StreamedBulk bulk;
-        if (frame.bytes != 0) {
-            auto opened = manager.OpenStreamedBulk(lease, frame.bulk);
+        if (part.bytes != 0) {
+            auto opened = manager.OpenStreamedBulk(lease, part.bulk);
             if (!opened) {
                 return fail(opened.Error());
             }
 
-            if (opened.Value().Bytes() != frame.bytes) {
+            if (opened.Value().Bytes() != part.bytes) {
                 return fail(ErrorCode::CorruptData);
             }
 
@@ -72,8 +69,8 @@ StreamedBulkSparseVolumeTextureStreamSource::Create(Allocator& allocator, AssetM
     return Created::Success(source);
 }
 
-UniquePtr<StreamedBulkSparseVolumeTextureStreamSource::Op>
-StreamedBulkSparseVolumeTextureStreamSource::TakeOp(const Op* op) noexcept {
+UniquePtr<StreamedBulkRenderStreamSource::Op>
+StreamedBulkRenderStreamSource::TakeOp(const Op* op) noexcept {
     for (usize index = 0; index < ops_.Size(); ++index) {
         if (ops_[index].Get() == op) {
             UniquePtr<Op> taken = Move(ops_[index]);
@@ -85,8 +82,7 @@ StreamedBulkSparseVolumeTextureStreamSource::TakeOp(const Op* op) noexcept {
     return UniquePtr<Op>();
 }
 
-Result<void>
-StreamedBulkSparseVolumeTextureStreamSource::Read(render::RenderSparseVolumeTextureStreamRead& read,
+Result<void> StreamedBulkRenderStreamSource::Read(render::RenderStreamRead& read,
                                                   bool critical) noexcept {
     Op* op = nullptr;
     StreamedBulk* bulk = nullptr;
@@ -96,7 +92,7 @@ StreamedBulkSparseVolumeTextureStreamSource::Read(render::RenderSparseVolumeText
             return Result<void>::Failure(ErrorCode::ShuttingDown);
         }
 
-        if (read.frame >= bulks_.Size() || !bulks_[read.frame].IsValid()) {
+        if (read.part >= bulks_.Size() || !bulks_[read.part].IsValid()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -113,7 +109,7 @@ StreamedBulkSparseVolumeTextureStreamSource::Read(render::RenderSparseVolumeText
             return pushed;
         }
 
-        bulk = &bulks_[read.frame];
+        bulk = &bulks_[read.part];
         ++bulkUsers_;
     }
 
@@ -144,8 +140,7 @@ StreamedBulkSparseVolumeTextureStreamSource::Read(render::RenderSparseVolumeText
     return handle ? Result<void>::Success() : Result<void>::Failure(handle.Error());
 }
 
-void StreamedBulkSparseVolumeTextureStreamSource::Cancel(
-    render::RenderSparseVolumeTextureStreamRead& read) noexcept {
+void StreamedBulkRenderStreamSource::Cancel(render::RenderStreamRead& read) noexcept {
     Op* op = nullptr;
     {
         platform::LockGuard lock(mutex_);
@@ -174,11 +169,11 @@ void StreamedBulkSparseVolumeTextureStreamSource::Cancel(
     }
 }
 
-void StreamedBulkSparseVolumeTextureStreamSource::OnBulkRead(
-    void* context, const BulkReadResult& result) noexcept {
+void StreamedBulkRenderStreamSource::OnBulkRead(void* context,
+                                                const BulkReadResult& result) noexcept {
     Op* op = static_cast<Op*>(context);
-    StreamedBulkSparseVolumeTextureStreamSource& source = *op->source;
-    render::RenderSparseVolumeTextureStreamRead& read = *op->read;
+    StreamedBulkRenderStreamSource& source = *op->source;
+    render::RenderStreamRead& read = *op->read;
     ErrorCode error = result.error;
     if (error == ErrorCode::None && result.bytes != read.destination.Size()) {
         error = ErrorCode::CorruptData;
@@ -199,25 +194,25 @@ void StreamedBulkSparseVolumeTextureStreamSource::OnBulkRead(
     read.complete(read, error);
 }
 
-void StreamedBulkSparseVolumeTextureStreamSource::OnRendererReleased() noexcept {
+void StreamedBulkRenderStreamSource::OnRendererReleased() noexcept {
     Drop();
 }
 
-void StreamedBulkSparseVolumeTextureStreamSource::Retain() noexcept {
+void StreamedBulkRenderStreamSource::Retain() noexcept {
     (void)platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&references_, 1u);
 }
 
-void StreamedBulkSparseVolumeTextureStreamSource::Drop() noexcept {
+void StreamedBulkRenderStreamSource::Drop() noexcept {
     if (platform::AtomicFetchSub<platform::MemoryOrder::AcquireRelease>(&references_, 1u) != 1u) {
         return;
     }
 
     Allocator& allocator = allocator_;
-    this->~StreamedBulkSparseVolumeTextureStreamSource();
+    this->~StreamedBulkRenderStreamSource();
     (void)allocator.Deallocate(this);
 }
 
-void StreamedBulkSparseVolumeTextureStreamSource::Detach() noexcept {
+void StreamedBulkRenderStreamSource::Detach() noexcept {
     Array<StreamedBulk> dropped(allocator_);
     platform::LockGuard lock(mutex_);
     detached_ = true;
@@ -226,12 +221,12 @@ void StreamedBulkSparseVolumeTextureStreamSource::Detach() noexcept {
     }
 }
 
-uint32 StreamedBulkSparseVolumeTextureStreamSource::PendingReads() const noexcept {
+uint32 StreamedBulkRenderStreamSource::PendingReads() const noexcept {
     platform::LockGuard lock(mutex_);
     return static_cast<uint32>(ops_.Size());
 }
 
-uint32 StreamedBulkSparseVolumeTextureStreamSource::References() const noexcept {
+uint32 StreamedBulkRenderStreamSource::References() const noexcept {
     return platform::AtomicLoad<platform::MemoryOrder::Acquire>(&references_);
 }
 

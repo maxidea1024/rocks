@@ -9,16 +9,16 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Platform/Sync.h>
-#include <RenderData/RenderSparseVolumeTextureStream.h>
+#include <RenderData/RenderStreamSource.h>
 
 namespace rocks {
 
-// SVT 에셋 프레임의 streamable 바이트(sidecar bulk)를 렌더러 스트리밍에 읽어 주는 소스다
-// (Docs/Design/Renderer 48.9절 10 — SVT3b). 프레임마다 AssetManager::OpenStreamedBulk로 연
+// 에셋 bulk(sidecar)를 렌더러 스트리밍에 읽어 주는 소스다(Docs/Design/Renderer 48.9절 10, 37.5b절
+// RDD12). 조각(SVT 프레임이나 거리장 mip)마다 AssetManager::OpenStreamedBulk로 연
 // StreamedBulk를 쥐고, Read를 StreamedBulk::Read로 옮긴다(읽은 byte는 덮는 sidecar 블록 해시로
 // 검증된다 — 손상은 CorruptData). blocking 요청은 IO 우선순위 Critical, 나머지는 Low다.
 //
-// 공유 수명(계수): 만든 쪽(SparseVolumeTextureRenderCache)이 참조 하나를 쥐고, 렌더러에 간 추가
+// 공유 수명(계수): 만든 쪽(렌더 캐시)이 참조 하나를 쥐고, 렌더러에 간 추가
 // packet마다 하나가 더해진다(Retain — 렌더러는 받은 추가마다 OnRendererReleased를 한 번 부르고 그게
 // Drop이다). 마지막 Drop이 소스를 파괴한다(렌더 lane이어도 된다 — allocator는 다른 스레드 해제를
 // 허용해야 한다). 렌더러가 소스를 캐시보다 오래 쥘 수 있다(호스트 종료 순서).
@@ -28,9 +28,9 @@ namespace rocks {
 // 즉시 실패다. 진행 중 읽기는 StreamedBulk와 무관하게 끝난다(손잡이가 파일을 쥔다).
 //
 // 사용 예(캐시 — 게임 lane):
-//   // frames[i] = {svt.frames[i].streamableMips, svt.frames[i].streamableBytes}(manager.With 밖)
-//   auto source = StreamedBulkSparseVolumeTextureStreamSource::Create(allocator, manager, lease,
-//                                                                     frames.View());
+//   // parts[i] = {svt.frames[i].streamableMips, svt.frames[i].streamableBytes}(manager.With 밖)
+//   auto source = StreamedBulkRenderStreamSource::Create(allocator, manager, lease,
+//                                                                     parts.View());
 //   desc.streamSource = source.Value();
 //   // 추가 packet을 실을 때 source->Retain(), 그 packet이 거부되면 source->Drop()
 //   // 다 쓰면: source->Detach(); source->Drop();
@@ -38,35 +38,32 @@ namespace rocks {
 // 스레드: Read·Cancel·OnRendererReleased는 렌더 lane, Create·Detach는 게임 lane(AssetManager 소유
 // 스레드), Retain·Drop은 아무 스레드다. StreamedBulk callback(worker 스레드 — 제출 실패면 Read·
 // Cancel 안)은 자기 읽기 기록만 정리하고 read.complete를 부른다.
-class ROCKS_WORLDINTEGRATION_API StreamedBulkSparseVolumeTextureStreamSource final
-    : public render::RenderSparseVolumeTextureStreamSource {
+class ROCKS_WORLDINTEGRATION_API StreamedBulkRenderStreamSource final
+    : public render::RenderStreamSource {
 public:
-    StreamedBulkSparseVolumeTextureStreamSource(
-        const StreamedBulkSparseVolumeTextureStreamSource&) = delete;
-    StreamedBulkSparseVolumeTextureStreamSource&
-    operator=(const StreamedBulkSparseVolumeTextureStreamSource&) = delete;
+    StreamedBulkRenderStreamSource(const StreamedBulkRenderStreamSource&) = delete;
+    StreamedBulkRenderStreamSource& operator=(const StreamedBulkRenderStreamSource&) = delete;
 
-    // 에셋 프레임 하나의 streamable bulk다(SparseVolumeTextureFrameData::streamableMips·
-    // streamableBytes).
-    struct Frame {
+    // 조각 하나의 bulk와 그 byte 수다.
+    struct Part {
         BulkDataRef bulk;
         uint64 bytes = 0;
     };
 
-    // frames(lease가 가리키는 에셋의 프레임 순)마다 streamable bulk를 열어 참조 하나로 만든다.
-    // bytes가 0인 프레임은 열지 않는다(그 프레임 Read는 InvalidArgument). manager.With 밖에서
+    // parts(lease가 가리키는 에셋의 조각 순)마다 bulk를 열어 참조 하나로 만든다.
+    // bytes가 0인 조각은 열지 않는다(그 조각 Read는 InvalidArgument). manager.With 밖에서
     // 부른다. 오류: OpenStreamedBulk의 오류(범위 IO 없음 Unsupported·패키지 안 bulk Unsupported
     // 등), 열린 bulk 크기가 bytes와 다름 CorruptData, 할당 실패.
-    static Result<StreamedBulkSparseVolumeTextureStreamSource*>
-    Create(Allocator& allocator, AssetManager& manager, const AssetLease& lease,
-           Span<const Frame> frames) noexcept;
+    static Result<StreamedBulkRenderStreamSource*> Create(Allocator& allocator,
+                                                          AssetManager& manager,
+                                                          const AssetLease& lease,
+                                                          Span<const Part> parts) noexcept;
 
     // 렌더러 경계(48.9절 1). Read 오류(즉시 — complete 없음): Detach 뒤 ShuttingDown, 없는
-    // 프레임·streamable 없는 프레임 InvalidArgument, StreamedBulk::Read 오류, 할당 실패. Cancel은
+    // 조각·byte가 0인 조각 InvalidArgument, StreamedBulk::Read 오류, 할당 실패. Cancel은
     // 제출 전이면 complete를 이 호출 안에서 부를 수 있다(worker 제출 실패 경로).
-    Result<void> Read(render::RenderSparseVolumeTextureStreamRead& read,
-                      bool critical) noexcept override;
-    void Cancel(render::RenderSparseVolumeTextureStreamRead& read) noexcept override;
+    Result<void> Read(render::RenderStreamRead& read, bool critical) noexcept override;
+    void Cancel(render::RenderStreamRead& read) noexcept override;
     // Drop이다(렌더러가 받은 추가 하나를 놓았다).
     void OnRendererReleased() noexcept override;
 
@@ -85,8 +82,8 @@ public:
 private:
     struct Op;
 
-    explicit StreamedBulkSparseVolumeTextureStreamSource(Allocator& allocator) noexcept;
-    ~StreamedBulkSparseVolumeTextureStreamSource() noexcept;
+    explicit StreamedBulkRenderStreamSource(Allocator& allocator) noexcept;
+    ~StreamedBulkRenderStreamSource() noexcept;
 
     static void OnBulkRead(void* context, const BulkReadResult& result) noexcept;
     // ops_에서 op를 빼 돌려준다(mutex_를 쥐고 부른다).
@@ -94,7 +91,7 @@ private:
 
     Allocator& allocator_;
     mutable platform::Mutex mutex_;
-    // 프레임마다의 bulk다(Create 뒤 크기가 바뀌지 않는다 — Detach가 통째로 놓는다).
+    // 조각마다의 bulk다(Create 뒤 크기가 바뀌지 않는다 — Detach가 통째로 놓는다).
     Array<StreamedBulk> bulks_;
     // 진행 중 읽기 기록이다(callback·Cancel·Read가 정리한다).
     Array<UniquePtr<Op>> ops_;

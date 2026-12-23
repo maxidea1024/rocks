@@ -52,7 +52,7 @@ struct StreamReadSignal {
     ErrorCode error = ErrorCode::None;
 };
 
-void CompleteStreamRead(RenderSparseVolumeTextureStreamRead& read, ErrorCode error) noexcept {
+void CompleteStreamRead(RenderStreamRead& read, ErrorCode error) noexcept {
     StreamReadSignal& signal = *static_cast<StreamReadSignal*>(read.owner);
     signal.error = error;
     signal.done.Signal();
@@ -544,7 +544,7 @@ struct SparseVolumeTextureStreaming::Entry {
     }
 
     const RenderSparseVolumeTexture* row = nullptr;
-    RenderSparseVolumeTextureStreamSource* source = nullptr;
+    RenderStreamSource* source = nullptr;
     bool active = false;
     uint32 activation = 0;
     SparseVolumeTileAllocator tileAllocator;
@@ -558,10 +558,10 @@ struct SparseVolumeTextureStreaming::Slot {
     explicit Slot(Allocator& allocator) noexcept : buffer(allocator) {
     }
 
-    RenderSparseVolumeTextureStreamRead read;
+    RenderStreamRead read;
     Array<uint8> buffer;
     StreamReadSignal signal;
-    RenderSparseVolumeTextureStreamSource* source = nullptr;
+    RenderStreamSource* source = nullptr;
     uint32 index = 0;
     uint32 activation = 0;
     uint32 frame = 0;
@@ -578,9 +578,8 @@ struct SparseVolumeTextureStreaming::Slot {
 
 namespace {
 
-Result<void> StartStreamRead(RenderSparseVolumeTextureStreamSource& source,
-                             RenderSparseVolumeTextureStreamRead& read, StreamReadSignal& signal,
-                             bool critical, bool& inFlight) noexcept {
+Result<void> StartStreamRead(RenderStreamSource& source, RenderStreamRead& read,
+                             StreamReadSignal& signal, bool critical, bool& inFlight) noexcept {
     signal.done.Reset();
     signal.error = ErrorCode::None;
     platform::AtomicStore<platform::MemoryOrder::Relaxed>(&signal.completed, 0u);
@@ -617,7 +616,7 @@ SparseVolumeTextureStreaming::~SparseVolumeTextureStreaming() noexcept {
         }
     }
 
-    for (RenderSparseVolumeTextureStreamSource* source : draining_) {
+    for (RenderStreamSource* source : draining_) {
         source->OnRendererReleased();
     }
 
@@ -1065,7 +1064,7 @@ void SparseVolumeTextureStreaming::ObserveCompletions() noexcept {
 
 void SparseVolumeTextureStreaming::ReleaseDrainedSources() noexcept {
     for (usize index = draining_.Size(); index-- > 0;) {
-        RenderSparseVolumeTextureStreamSource* source = draining_[index];
+        RenderStreamSource* source = draining_[index];
         bool busy = false;
         for (const UniquePtr<Slot>& slot : slots_) {
             busy = busy || (slot != nullptr && slot->inFlight && slot->source == source);
@@ -1419,7 +1418,7 @@ Result<void> SparseVolumeTextureStreaming::IssueRequests() noexcept {
             return sized;
         }
 
-        slot.read.frame = range.frame;
+        slot.read.part = range.frame;
         slot.read.offset = slot.readOffset;
         slot.read.destination = slot.buffer.View();
         slot.read.sourceState = nullptr;
