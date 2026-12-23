@@ -12,6 +12,7 @@
 #include <IgnisCore/Backend/BakeUnitFile.h>
 #include <IgnisCore/Backend/BakeUnitFileField.h>
 #include <IgnisCore/Estimate/BakeSampleCounts.h>
+#include <IgnisCore/Lightmap/BakedAllocationFile.h>
 #include <IgnisCore/Worker/BakeDiagnosticFile.h>
 #include <IgnisCore/Worker/BakeWorkerFailure.h>
 #include <IgnisCore/Worker/BakeWorkerFiles.h>
@@ -153,7 +154,7 @@ TEST(RunBake_AllocationSpansBatches) {
     REQUIRE(result);
     REQUIRE(result.Value().allocations.Size() == SmallPlates + 1);
     // 여백 말고는 모두 표본이 있다.
-    CHECK(result.Value().allocations[SmallPlates].finishedSamples >=
+    CHECK(result.Value().allocations[SmallPlates].samples.finishedSamples >=
           uint64{LargeResolution - 2} * (LargeResolution - 2));
 }
 
@@ -236,7 +237,7 @@ TEST(RunBake_ShadowUnitsResume) {
     REQUIRE(once.Read("units/00000000.rigu", lightmapBytes));
     auto lightmap = ReadBakeUnitFile(lightmapBytes.View(), allocator);
     REQUIRE(lightmap);
-    CHECK(lightmap.Value().totals == result.Value().allocations[0]);
+    CHECK(lightmap.Value().totals == result.Value().allocations[0].samples);
 
     // 작은 단위의 자리에 놓인 큰 파일은 손상이 아니라 다른 단위의 파일이다.
     static_assert(LightmapUnits == 0xc);
@@ -308,7 +309,10 @@ TEST(RunBake_ResultMatchesUnitFiles) {
     CHECK(result.Value().unitCount == UnitCount);
     REQUIRE(result.Value().allocations.Size() == UnitCount);
 
+    CHECK(result.Value().denoiser.View() == "firefly 1");
+
     ContentHash hashes[UnitCount];
+    ContentHash allocations[UnitCount];
     uint64 finished = 0;
     for (uint32 unit = 0; unit < UnitCount; ++unit) {
         auto name = TryFormat(allocator, "units/{:08x}.rigu", unit);
@@ -319,11 +323,33 @@ TEST(RunBake_ResultMatchesUnitFiles) {
         CHECK(file.Value().header.targetSamples == Samples);
         hashes[unit] = file.Value().hash;
         finished += file.Value().totals.finishedSamples;
-        CHECK(file.Value().totals == result.Value().allocations[unit]);
+        CHECK(file.Value().totals == result.Value().allocations[unit].samples);
     }
 
     CHECK(finished > 0);
-    CHECK(HashBakeUnits(Span<const ContentHash>(hashes, UnitCount)) == result.Value().checksum);
+    for (uint32 allocation = 0; allocation < UnitCount; ++allocation) {
+        auto name = TryFormat(allocator, "final/{:08x}.rigl", allocation);
+        REQUIRE(name);
+        REQUIRE(folder.Read(name.Value().View(), bytes));
+        auto file = ReadBakedAllocationFile(bytes.View(), 1, allocator);
+        REQUIRE(file);
+        // 할당마다 단위가 하나다.
+        CHECK(file.Value().baked.key.units ==
+              HashBakeUnits(Span<const ContentHash>(hashes + allocation, 1)));
+        CHECK(file.Value().baked.key.sceneRevision == result.Value().sceneRevision);
+        CHECK(file.Value().baked.coveredTexels ==
+              result.Value().allocations[allocation].coveredTexels);
+        CHECK(file.Value().baked.layers == result.Value().allocations[allocation].layers);
+        CHECK(file.Value().baked.invalidTexels ==
+              result.Value().allocations[allocation].invalidTexels);
+        auto hash = ReadBakeUnitFileHash(bytes.View());
+        REQUIRE(hash);
+        allocations[allocation] = hash.Value();
+    }
+
+    CHECK(HashBakeResult(Span<const ContentHash>(hashes, UnitCount),
+                         Span<const ContentHash>(allocations, UnitCount)) ==
+          result.Value().checksum);
 }
 
 TEST(RunBake_RecomputesDamagedAndForeignUnits) {
@@ -399,6 +425,42 @@ TEST(RunBake_FailureLeavesNoOldResult) {
 
     desc.scenePath = "no-such-folder/scene.bin";
     CHECK(RunBake(desc, allocator) == BakeWorkerExit::BadInput);
+}
+
+// 단위 파일은 썼지만 할당 파일을 쓰지 못한다.
+TEST(RunBake_ReportsAllocationWriteFailure) {
+    SystemAllocator allocator;
+    BakeRunFolder folder(allocator);
+    REQUIRE(Prepare(folder, Samples, allocator));
+    // 할당 파일의 자리에 폴더가 있다.
+    const uint8 garbage[] = {1, 2, 3};
+    REQUIRE(folder.WriteOut("final/00000000.rigl/x", Span<const uint8>(garbage)));
+    CHECK(RunBake(DescOf(folder), allocator) == BakeWorkerExit::Failed);
+    CHECK(!folder.Has(BakeResultFileName));
+    const Array<BakeRunDiagnostic> found = DiagnosticsOf(folder, allocator);
+    REQUIRE(found.Size() == 1);
+    CHECK(found[0].code == IgnisDiagnosticCode::WorkerFailed);
+    CHECK(found[0].detail == static_cast<uint64>(BakeWorkerFailure::WriteFailed));
+}
+
+// 거의 모든 texel이 다른 면의 뒤에 붙어 있으면 알린다. 앞이 트인 판은 알리지 않는다.
+TEST(RunBake_ReportsBuriedAllocation) {
+    constexpr uint32 OpenPlates = 1;
+    constexpr float BuriedHeight = -30.0f;
+    SystemAllocator allocator;
+    BakeFileTestScene scene(OpenPlates, Samples, allocator);
+    scene.AddPlate(Vec3(0.0f, 0.0f, BuriedHeight), 5.0f, 16, false);
+    scene.AddBlocker(BuriedHeight + 0.25f);
+    REQUIRE(scene.IsReady());
+    BakeRunFolder folder(allocator);
+    REQUIRE(folder.WriteScene(scene.Scene()));
+    REQUIRE(RunBake(DescOf(folder), allocator) == BakeWorkerExit::Success);
+    const Array<BakeRunDiagnostic> found = DiagnosticsOf(folder, allocator);
+    REQUIRE(found.Size() == 1);
+    CHECK(found[0].code == IgnisDiagnosticCode::ManyInvalidTexels);
+    CHECK(found[0].severity == IgnisDiagnosticSeverity::Warning);
+    CHECK(found[0].allocation == OpenPlates);
+    CHECK((found[0].detail > 0 && found[0].detail <= found[0].values[0]));
 }
 
 TEST(RunBake_MemoryLimitIsReported) {

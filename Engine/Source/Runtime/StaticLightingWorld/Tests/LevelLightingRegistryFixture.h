@@ -473,13 +473,22 @@ struct RegistryScene {
     }
 
     // 등록부를 가진 대상 World를 만든다. bind면 AssetManager에 묶는다.
-    bool MakeWorld(bool bind) noexcept {
+    // isOuter면 묶는 대신 World 바깥 조회 창에 AssetManager를 둔다(에디터 편집 World와 같다).
+    bool MakeWorld(bool bind, bool isOuter = false) noexcept {
         subsystems[0] = LevelLightingRegistry::Type();
         WorldDesc desc;
         desc.name = "LightingTarget";
         desc.context = {0x4c5447ull, 1};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         desc.subsystems = Span<const WorldSubsystemType>(subsystems, 1);
+        if (isOuter) {
+            desc.outerSubsystems.context = rig.manager.Get();
+            desc.outerSubsystems.find = [](const void* context,
+                                           SubsystemKey key) noexcept -> void* {
+                return key == SubsystemKeyOf<AssetManager>() ? const_cast<void*>(context) : nullptr;
+            };
+        }
+
         auto made = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
         if (!made || !made.Value()->Initialize()) {
             return false;
@@ -492,7 +501,8 @@ struct RegistryScene {
 
     // authored Level을 대상 World로 옮겨 편입한다(lighting이 0이면 자료 없음).
     ObjectHandle Adopt(const AuthoredLevel& authored, uint64 lighting, Guid instance = {},
-                       bool main = false, AssetId levelAsset = {}) noexcept {
+                       bool main = false, AssetId levelAsset = {},
+                       int32 streamingCell = NoStreamingCell) noexcept {
         auto bytes =
             SaveObjectGraph(env.allocator, author->Objects(), author->Access(), authored.level);
         if (!bytes) {
@@ -523,6 +533,7 @@ struct RegistryScene {
         options.levelInstanceGuid = instance;
         options.levelAsset = levelAsset;
         options.main = main;
+        options.streamingCell = streamingCell;
         auto adopted = world->AdoptLevel(Move(loaded.Value()), Move(options));
         return adopted ? level : ObjectHandle{};
     }

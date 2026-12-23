@@ -49,6 +49,7 @@
 | BD45 | ISPC 도구 고정(3.12절): `Build/Toolchain.json` `ispc`(버전·호스트별 url·sha256), `InstallIspc.ps1`, `ROCKS_ISPC` → 기본 위치, 버전 대조 실패는 빌드 오류, ISPC 원본이 대상에 있을 때만 요구 |
 | BD46 | ISPC 원본 선언(3.12절): `NativeModuleInput.IspcSources`·manifest `ispcUnits`(명시 목록만), Android 대상은 Unsupported |
 | BD47 | action `Ispc`(3.12절): 원본마다 object·`_ispc.h`·`.deps`, 아키텍처당 타깃 하나(X64 `sse4-i32x4`, Arm64 `neon-i32x4`), `--opt=disable-fma`, fast-math·다중 타깃 금지(모듈 인자로 못 바꿈) |
+| BD47a | ISPC 폭(4·8)과 주소 폭(32·64)은 서드파티 원본이 요구할 때만 manifest `ispc`로 정한다(3.12절) |
 | BD48 | ISPC 생성 헤더(3.12절): `<out>/Ispc/<모듈>/`(계획 때 만듦, Private include, 입력 스냅샷·목록 제외), 같은 모듈 C++ compile이 의존하고 DeclaredInputs로 받음 |
 | BD49 | ISPC 증분 key(3.12절): Identity에 버전·실행 파일 sha256(찾을 때 한 번)·타깃·인자, `.isph`는 depfile(`-MMM`)·헤더 확장자 목록 |
 | BD50 | ISPC 빌드 ID·인코더 신원(3.12절): 도구 빌드 ID가 Ispc action을 원본 키로 셈, `ToolchainFingerprint`는 그대로(실행 파일 간 대조 계약), ISPC 신원은 생성 정의 `ROCKS_ISPC_IDENTITY`로 인코더 너겟 키에 |

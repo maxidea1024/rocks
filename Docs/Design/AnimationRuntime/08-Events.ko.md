@@ -85,7 +85,7 @@ UE `UAnimInstance::TriggerAnimNotifies`(`E/Private/Animation/AnimInstance.cpp`)�
 4. 활성 목록 = 새 활성 목록, 그 순서대로 `ticked`에 넣는다.
 
 - 처리 순서는 UE와 같다: 일반 이벤트(queue 순, 2단계에서 바로 — UE `TriggerSingleAnimNotify`), 끝(3), 시작(2단계에서 모은 순), 진행(4). 부르는 쪽이 이 순서로 처리기를 부른다.
-- UE `NoMergeOnConcurrentPlay`(같은 이벤트를 여러 플레이어가 동시에 재생할 때 플레이어별로 따로)·montage/그래프만 처리 방식·출처 갱신 정책은 그래프·montage 단계다. 지금은 같은 source·eventIndex를 하나로 합친다(UE 기본).
+- UE `NoMergeOnConcurrentPlay`(같은 이벤트를 여러 플레이어가 동시에 재생할 때 플레이어별로 따로)·montage/그래프만 처리 방식·출처 갱신 정책은 그래프 단계와 [애니메이션 컴포지션](../AnimationComposition/08-EventsRootMotion.ko.md) 8.1절에서 정한다. 지금은 같은 source·eventIndex를 하나로 합친다(UE 기본).
 - UE와 다른 점: UE `GetNextNotifyInstanceID`는 프로세스 전역 static 수(int32 끝에서 0으로)라 모든 인스턴스에서 유일하다. Rocks는 tracker마다 1부터 센다(결정 — 전역 상태·스레드 경쟁 없이 결정적, uint64라 돌지 않는다). 여러 인스턴스에 걸친 상태(처리기·전역 서비스)의 키는 (인스턴스, instanceId)다.
 - `Reset()`: 활성 목록을 비운다(끝을 내지 않는다 — 부르는 쪽이 필요하면 `EndAll`로 받는다).
 - `EndAll(out)`: 활성 목록 전부를 `ended`로 내고 비운다(UE `EndNotifyStates` — 인스턴스 정리). out의 다른 목록은 비운다.

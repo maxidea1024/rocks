@@ -31,8 +31,8 @@ inline constexpr StringView AssetIndexCacheFileName = "AssetIndex.cache";
 inline constexpr uint32 AssetIndexCacheFormatVersion = 3;
 // 항목 스키마 버전(본문 항목의 칸)이다. AssetIndexEntry·요약 칸이 바뀌면 올린다.
 // 2: 요약의 출력 수가 출력 id 목록이 됐다(7.1절 17 A2e4). 4: export 타입 목록(A5c). 5: 항목
-// 마운트(4.7절 EC1a).
-inline constexpr uint32 AssetIndexCacheSchemaVersion = 5;
+// 마운트(4.7절 EC1a). 6: 원본 없이 만든 에셋 표시(Docs/Design/Ignis 14.16.2절).
+inline constexpr uint32 AssetIndexCacheSchemaVersion = 6;
 // 판정 의미 버전이다. 색인 판정 규칙(ReadPackageIndex·ImportRecord·Tags 파서·ImportOwner 대조·
 // 논리 경로 규칙)을 바꾸면 올린다 — 도구 빌드 ID는 키가 아니므로(7.1절 16).
 inline constexpr uint32 AssetIndexCacheSemanticVersion = 1;

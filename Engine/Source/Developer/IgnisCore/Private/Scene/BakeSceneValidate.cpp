@@ -101,6 +101,7 @@ Result<void> ValidateLight(const BakeLight& light) noexcept {
     if (static_cast<uint8>(light.type) > static_cast<uint8>(BakeLightType::Rect) ||
         static_cast<uint8>(light.mobility) > static_cast<uint8>(BakeLightMobility::Stationary) ||
         !(light.brightness >= 0.0f && light.brightness <= NumericLimits<float>::Max()) ||
+        !(light.uniformPenumbraSize > 0.0f && light.uniformPenumbraSize <= 1.0f) ||
         !HasValidReach(light)) {
         return Invalid();
     }

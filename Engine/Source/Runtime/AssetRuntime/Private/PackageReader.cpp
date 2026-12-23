@@ -1261,6 +1261,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "MissingSourceIgnored";
     case AssetDiagnosticCode::RecordedSourceUsed:
         return "RecordedSourceUsed";
+    case AssetDiagnosticCode::SoundGraphReferencesOutOfSync:
+        return "SoundGraphReferencesOutOfSync";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:

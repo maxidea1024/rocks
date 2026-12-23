@@ -27,6 +27,9 @@ namespace rocks {
 // - bakedLevels: 추출 때 World에 있던 Level의 에셋 id다(id 순, 저장하지 않은 Level과 Level
 //   인스턴스는 뺀다).
 // - bakedLevelInstances: 추출 때 World에 있던 Level 인스턴스의 Guid다(GuidLess 순).
+// - mainLevel: 주 Level의 에셋 id다. Level 인스턴스의 결과는 이 Level의 자료에 넣는다(9.6절).
+// - publishLevels: 결과를 게시할 Level의 에셋 id다(id 순). 굽기 집합에 든 Level이고 Level
+//   인스턴스는 없다. 저장하지 않은 Level은 빈 id로 들어간다.
 //
 // 예:
 //   BakeExtractResult result;
@@ -51,6 +54,8 @@ struct ROCKS_IGNIS_API BakeExtractResult {
     Array<uint32> allocationObjects;
     Array<AssetId> bakedLevels;
     Array<Guid> bakedLevelInstances;
+    AssetId mainLevel;
+    Array<AssetId> publishLevels;
 };
 
 } // namespace rocks
