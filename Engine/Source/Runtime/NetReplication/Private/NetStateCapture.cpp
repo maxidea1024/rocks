@@ -121,11 +121,13 @@ Result<void> NetStateCapture::CaptureBaseline(NetStateRef ref,
         return Result<void>::Failure(object.Error());
     }
 
+    NetValueContext stamped = context;
+    stamped.revision = 0; // 쿠킹된 값 그대로다
     const NetTypeSchema& type = *store_->Type(ref);
     for (usize field = 0; field < type.Schema().Fields().Size(); ++field) {
         const auto done = type.Schema().Quantize(
             field, type.Value(static_cast<const Object&>(*object.Value()), field),
-            store_->State(ref), context);
+            store_->State(ref), stamped);
         if (!done && done.Error() == ErrorCode::OutOfMemory) {
             return Result<void>::Failure(done.Error());
         }
@@ -134,8 +136,29 @@ Result<void> NetStateCapture::CaptureBaseline(NetStateRef ref,
     return Result<void>::Success();
 }
 
+void NetStateCapture::DropChanged(NetStateRef ref) noexcept {
+    // 비운 자리는 다음 객체가 곧 다시 쓴다. 남겨 두면 목록이 엉뚱한 객체를 가리킨다. 목록은 자리
+    // 순서다.
+    usize low = 0;
+    usize high = changed_.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        const NetStateRef at = changed_[middle];
+        if (at.pool < ref.pool || (at.pool == ref.pool && at.cell < ref.cell)) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    if (low < changed_.Size() && changed_[low] == ref) {
+        (void)changed_.TryRemoveAt(low);
+    }
+}
+
 void NetStateCapture::Forget(ObjectHandle object, NetStateRef ref) noexcept {
     refs_[object.slot] = NetStateRef{};
+    DropChanged(ref);
     store_->Remove(ref);
 }
 
@@ -172,6 +195,8 @@ Result<NetCaptureResult> NetStateCapture::Capture(uint32 revision,
     }
 
     lastRevision_ = revision;
+    NetValueContext stamped = context;
+    stamped.revision = revision;
     NetCaptureResult result;
     ErrorCode failed = ErrorCode::None;
     store_->VisitDirty([&](NetStateRef ref) noexcept {
@@ -194,7 +219,7 @@ Result<NetCaptureResult> NetStateCapture::Capture(uint32 revision,
         }
 
         ++result.objects;
-        CaptureObject(ref, *object.Value(), revision, context, result);
+        CaptureObject(ref, *object.Value(), stamped, result);
         return true;
     });
 
@@ -209,9 +234,10 @@ Result<NetCaptureResult> NetStateCapture::Capture(uint32 revision,
                                      : Result<NetCaptureResult>::Failure(failed);
 }
 
-void NetStateCapture::CaptureObject(NetStateRef ref, const Object& object, uint32 revision,
+void NetStateCapture::CaptureObject(NetStateRef ref, const Object& object,
                                     const NetValueContext& context,
                                     NetCaptureResult& result) noexcept {
+    const uint32 revision = context.revision;
     const NetTypeSchema& type = *store_->Type(ref);
     const NetSchema& schema = type.Schema();
     const Span<uint8> state = store_->State(ref);
@@ -259,6 +285,77 @@ void NetStateCapture::CaptureObject(NetStateRef ref, const Object& object, uint3
     }
 }
 
+Result<uint32> NetStateCapture::VerifyDirty(uint32 portion,
+                                            const NetValueContext& context) noexcept {
+    if (portion == 0) {
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    uint32 missed = 0;
+    const usize slots = refs_.Size();
+    for (usize left = (slots + portion - 1) / portion; left != 0; --left) {
+        verifyNext_ = verifyNext_ < slots ? verifyNext_ : 0;
+        const NetStateRef ref = refs_[verifyNext_++];
+        if (!ref.IsValid() || store_->Creation(ref) == NetRevisionPending) {
+            continue;
+        }
+
+        auto borrowed = registry_->Resolve<Object>(access_, store_->Object(ref));
+        if (!borrowed) {
+            if (borrowed.Error() == ErrorCode::Destroyed ||
+                borrowed.Error() == ErrorCode::StaleHandle) {
+                continue;
+            }
+
+            return Result<uint32>::Failure(borrowed.Error());
+        }
+
+        auto object = borrowed.Value().Get();
+        if (!object) {
+            return Result<uint32>::Failure(object.Error());
+        }
+
+        missed += VerifyObject(ref, *object.Value(), context);
+    }
+
+    if (context.stats != nullptr) {
+        context.stats->Add(StatReplMissedDirty, missed);
+    }
+
+    return Result<uint32>::Success(missed);
+}
+
+uint32 NetStateCapture::VerifyObject(NetStateRef ref, const Object& object,
+                                     const NetValueContext& context) noexcept {
+    const NetTypeSchema& type = *store_->Type(ref);
+    const NetSchema& schema = type.Schema();
+    const NetFieldMask& dirty = store_->DirtyFields(ref);
+    uint32 missed = 0;
+    for (usize field = 0; field < schema.Fields().Size(); ++field) {
+        if (dirty.Test(field)) {
+            continue;
+        }
+
+        // 지금 값을 양자화할 수 없으면 비교할 것이 없다. 거절은 양자화 패스가 이미 셌다.
+        const auto same =
+            schema.Matches(field, type.Value(object, field), store_->State(ref), context);
+        if (!same || same.Value()) {
+            continue;
+        }
+
+        ++missed;
+        if (schema.CountMissed(field) == 0) {
+            const ObjectHandle handle = store_->Object(ref);
+            Log::Error(LogNetRepl,
+                       "Field {Field} of {Type} changed without being marked (object {Slot}, "
+                       "generation {Generation}). Use a setter or ROCKS_NET_DIRTY",
+                       schema.Fields()[field].name, schema.Name(), handle.slot, handle.generation);
+        }
+    }
+
+    return missed;
+}
+
 void NetStateCapture::OnNetFieldDirty(ObjectHandle object, uint32 field) noexcept {
     if (const NetStateRef ref = Find(object); ref.IsValid()) {
         store_->MarkDirty(ref, store_->Type(ref)->SchemaFields(field));
@@ -291,6 +388,7 @@ void NetStateCapture::OnNetTypeReplaced(ObjectHandle object) noexcept {
     // 새 배치의 상태는 처음부터 다시 채운다. 받는 쪽도 새 schema로 모두 다시 받아야 한다.
     store_->SetCreation(added.Value(), NetRevisionPending);
     store_->MarkAllDirty(added.Value());
+    DropChanged(old);
     store_->Remove(old);
     refs_[object.slot] = added.Value();
 }

@@ -28,9 +28,14 @@ constinit NetStat StatReplUnchanged{"net.repl.unchanged_after_quantize",
                                     NetStatUnit::Count,
                                     "Written fields whose quantized value did not change"};
 
+constinit NetStat StatReplMissedDirty{
+    "net.repl.missed_dirty", NetStatKind::Counter, NetStatScope::Host,
+    NetStatAlways,           NetStatUnit::Count,   "Fields found changed without being marked"};
+
 Result<void> TryRegisterNetReplicationStats() noexcept {
     NetStat* const stats[] = {&StatQuantizeClamped,  &StatQuantizeRejected, &StatReplObjects,
-                              &StatReplDirtyObjects, &StatReplQuantized,    &StatReplUnchanged};
+                              &StatReplDirtyObjects, &StatReplQuantized,    &StatReplUnchanged,
+                              &StatReplMissedDirty};
     return NetStatRegistry::TryRegister(stats);
 }
 

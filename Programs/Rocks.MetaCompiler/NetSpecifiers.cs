@@ -62,6 +62,7 @@ internal static partial class NetSpecifiers
     private static readonly string[] TextKeys = ["OnReplicated", "NetCondition", "NetGroup", "NetRange", "NetQuantize"];
     private static readonly string[] NumberKeys = ["NetPrecision", "NetBits", "NetMaxCount", "NetMaxElementBytes"];
     private static readonly string[] Conditions = ["OwnerOnly", "SkipOwner", "InitialOnly"];
+    private static readonly string[] DeltaContainers = ["NetArray", "NetList", "NetMap", "NetSet"];
     private static readonly string[] QuantizeModes = ["Full", "Direction"];
     private static readonly string[] IntegerKinds = ["Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64"];
 
@@ -164,6 +165,11 @@ internal static partial class NetSpecifiers
     {
         foreach (ClassModel model in models)
         {
+            foreach (FieldModel field in model.OwnFields)
+            {
+                CheckDeltaContainer(model, field);
+            }
+
             uint order = 0;
             foreach (FieldModel field in model.OwnFields.Where(own => !own.Spec.Net.IsEmpty))
             {
@@ -179,6 +185,22 @@ internal static partial class NetSpecifiers
 
     private static MetadataException Rejected(FieldModel field, string message, string rule, string hint) =>
         new MetadataException($"{field.Owner}::{field.Name}: {message}", rule, hint).At(field.Site);
+
+    // 원소 단위로 복제하는 컨테이너는 복제하는 클래스 필드에만 쓴다(RMC3506). 다른 자리에서는 변경을 알릴 곳이 없다.
+    private static void CheckDeltaContainer(ClassModel model, FieldModel field)
+    {
+        string spelling = field.NativeSpelling.TrimStart();
+        spelling = spelling.StartsWith("::", StringComparison.Ordinal) ? spelling[2..] : spelling;
+        string? container = DeltaContainers.FirstOrDefault(name => spelling.StartsWith($"rocks::{name}<", StringComparison.Ordinal));
+        if (container is null || (!model.IsStruct && field.Spec.Net.Replicated))
+        {
+            return;
+        }
+
+        string plain = container switch { "NetMap" => "OrderedMap", "NetSet" => "OrderedSet", _ => "Array" };
+        throw Rejected(field, model.IsStruct ? $"{container} cannot be a struct member" : $"{container} needs Replicated", "RMC3506",
+            $"{container} sends its changed elements and is only for Replicated class fields; use rocks::{plain} here.");
+    }
 
     private static void CheckPlace(ClassModel model, FieldModel field)
     {

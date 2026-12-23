@@ -4,7 +4,7 @@ using Rocks.Tooling.Common;
 namespace Rocks.ToolTests;
 
 // meta 시험 중 복제 지정자다(ROCKS_PROPERTY(Replicated, Net…) — Docs/Design/GameNetworking 6.2·6.16절): 생성 schema의 FieldNetMeta와 함수표 칸,
-// descriptor의 net 칸, 생성 코드 컴파일, 거부 사례(RMC3500–3505).
+// descriptor의 net 칸, 생성 코드 컴파일, 거부 사례(RMC3500–3506).
 internal static partial class MetaTests
 {
     private const string NetPreamble = "#include <Meta/Annotations.h>\n#include <Object/ObjectRefs.h>\n#include <Object/Object.h>\n#include <Object/Event.h>\n" +
@@ -182,6 +182,34 @@ internal static partial class MetaTests
             NetValue(Many(257, "Replicated")),
             NetValue(Many(9, "Replicated, NetGroup = \"G#\""))],
             "RMC3505", "at most");
+
+        // 원소 단위 컨테이너는 복제하는 클래스 필드에만 쓴다(RMC3506).
+        const string Containers = "#include <Object/NetContainers.h>\n#include <Core/Containers/OrderedSet.h>\n";
+        suite.Add("Meta.NetContainers", async () =>
+        {
+            using Probe probe = new(options, actualEnvironment, generator, compiler);
+            await probe.GenerateAsync(Containers + NetValue(
+                "explicit Value(rocks::Allocator& allocator) noexcept : items(allocator), levels(allocator), names(allocator), weights(allocator) {}\n" +
+                "ROCKS_PROPERTY(Replicated, NetMaxCount = 200, NetRange = \"0..10\") rocks::NetArray<rocks::int32> items;\n" +
+                "ROCKS_PROPERTY(Replicated) rocks::NetList<rocks::int32> levels;\n" +
+                "ROCKS_PROPERTY(Replicated, NetMaxElementBytes = 16) rocks::NetMap<rocks::int32, rocks::String> names;\n" +
+                "ROCKS_PROPERTY(Replicated) rocks::NetSet<rocks::int32> weights;"));
+            using (JsonDocument descriptor = JsonDocument.Parse(File.ReadAllBytes(probe.Descriptor)))
+            {
+                string[] kinds = DescriptorType(descriptor, "probe::Value").GetProperty("fields").EnumerateArray()
+                    .Select(field => field.GetProperty("name").GetString() + ":" + field.GetProperty("value").GetProperty("kind").GetString())
+                    .Order(StringComparer.Ordinal).ToArray();
+                Verify.Equal("items:Array levels:Array names:Map weights:Set", string.Join(' ', kinds), "containers keep their plain kinds");
+            }
+
+            ProcessResult compiled = await probe.CompileGeneratedAsync();
+            Verify.Equal(0, compiled.ExitCode, "generated code compiles: " + compiled.StdOut + compiled.StdErr);
+        });
+        string[] containers = ["rocks::NetArray<rocks::int32>", "rocks::NetList<rocks::int32>", "rocks::NetMap<rocks::int32, rocks::int32>", "rocks::NetSet<rocks::int32>"];
+        AddRejectGroup(context, "Meta.NetContainerPlacement", [
+            .. containers.Select(type => Containers + NetValue(Counted + $"ROCKS_PROPERTY() {type} items;")),
+            .. containers.Select(type => Containers + NetStruct($"explicit Leaf(rocks::Allocator& allocator) noexcept : count(allocator) {{}}\nROCKS_PROPERTY() {type} count;"))],
+            "RMC3506", "changed elements");
 
         // OnReplicated의 모양(RMC3504)은 생성 코드의 검증 컴파일이 본다.
         string[] wrongFunctions = ["", "void OnValue(rocks::int64) noexcept {}", "void OnValue() {}", "rocks::int32 OnValue() noexcept { return 0; }",

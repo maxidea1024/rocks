@@ -1,162 +1,16 @@
-#include <ReflectionTestFixtures/ReplicatedFixture.generated.h>
-#include <CoreTypeBindings/CoreTypeBindings.module.generated.h>
+#include "NetDirtyTestSupport.h"
+
 #include <Base/InitializerList.h>
-#include <Core/Memory/SystemAllocator.h>
+#include <Object/EditObjects.h>
 #include <Object/FieldNotifications.h>
-#include <Object/NetDirtySink.h>
-#include <Object/ObjectRegistry.h>
-#include <Object/PropertyPath.h>
-#include <Object/TypeRegistry.h>
-#include <TestSupport/Test.h>
+#include <Platform/Thread.h>
 
 // 복제 필드의 변경 표시 시험이다(Docs/Design/GameNetworking 6.4·6.16절): 쓰기 경로마다 켠 객체의
 // 복제 필드만 표시가 서고, 같은 값·실패한 쓰기·끈 객체에는 서지 않는다.
 using namespace rocks;
-using reflection_fixture::ReplicatedHit;
-using reflection_fixture::ReplicatedLinks;
-using reflection_fixture::ReplicatedWriter;
-using reflection_fixture::ReplicatedWriterChild;
+using namespace rocks::net_dirty_test;
 
 namespace net_dirty_tests_file {
-namespace {
-
-class Recording final : public NetDirtySink {
-public:
-    static constexpr uint32 Capacity = 32;
-
-    void OnNetFieldDirty(ObjectHandle object, uint32 field) noexcept override {
-        REQUIRE(marks < Capacity);
-        objects[marks] = object;
-        fields[marks++] = field;
-    }
-
-    void OnNetObjectReclaimed(ObjectHandle object) noexcept override {
-        ++reclaimed;
-        last = object;
-    }
-
-    void OnNetTypeReplaced(ObjectHandle object) noexcept override {
-        ++replaced;
-        last = object;
-    }
-
-    ObjectHandle objects[Capacity]{};
-    uint32 fields[Capacity]{};
-    uint32 marks = 0;
-    uint32 reclaimed = 0;
-    uint32 replaced = 0;
-    ObjectHandle last{};
-};
-
-template <class T>
-ErrorCode ErrorOf(const Result<T>& result) noexcept {
-    return result ? ErrorCode::None : result.Error();
-}
-
-struct Scene {
-    explicit Scene(Allocator& allocator_) noexcept
-        : allocator(allocator_), types(allocator_), bindings(types, allocator_),
-          registry(allocator_, types, {0x4e444952, 1}) {
-        REQUIRE(generated::CoreTypeBindings::RegisterModuleTypes(bindings));
-        REQUIRE(GeneratedType<ReplicatedHit>::Register(types));
-        REQUIRE(GeneratedType<ReplicatedWriter>::Register(types));
-        auto child = GeneratedType<ReplicatedWriterChild>::Register(types);
-        REQUIRE(child);
-        childToken = child.Value();
-        REQUIRE(GeneratedType<ReplicatedLinks>::Register(types));
-    }
-
-    ~Scene() {
-        // 등록한 객체가 회수된 뒤 sink를 뗀다.
-        CHECK(registry.Shutdown(access));
-        CHECK(registry.SetNetDirtySink(access, nullptr));
-    }
-
-    template <class T>
-    RootRef<T> Make() noexcept {
-        auto created = registry.NewObject<T>(access, TypeIdOf<T>(), {}, {});
-        CHECK(created);
-        return created ? Move(created.Value()) : RootRef<T>();
-    }
-
-    // 시험은 한 스레드이고 root가 객체를 붙들므로 빌린 뒤에도 주소를 쓴다.
-    template <class T>
-    T& Get(const RootRef<T>& root) noexcept {
-        auto borrow = registry.Resolve<T>(access, root.Handle());
-        CHECK(borrow);
-        return *borrow.Value().Get().Value();
-    }
-
-    uint32 Number(TypeId type, StringView name) noexcept {
-        auto lease = types.Acquire(type);
-        CHECK(lease);
-        return lease.Value().NetFieldIndex(IdOf(lease.Value(), name));
-    }
-
-    static Guid IdOf(const TypeLease& lease, StringView name) noexcept {
-        for (const FieldSchema& field : lease.Schema().fields) {
-            if (StringView(field.name.Data(), field.name.Size()) == name) {
-                return field.id;
-            }
-        }
-
-        CHECK(false);
-        return Guid{};
-    }
-
-    Result<void> Write(ObjectHandle object, TypeId type, StringView text,
-                       const FieldValue& value) noexcept {
-        auto lease = types.Acquire(type);
-        CHECK(lease);
-        PropertyPathBuffer path;
-        CHECK(ParsePropertyPath(lease.Value(), text, path));
-        return PathWrite(registry, access, object, path.View(), value);
-    }
-
-    // 등록된 write를 경로 없이 바로 부른다.
-    Result<void> WriteField(ObjectHandle object, TypeId type, StringView name,
-                            const FieldValue& value) noexcept {
-        auto lease = types.Acquire(type);
-        CHECK(lease);
-        const usize index = lease.Value().FieldIndex(IdOf(lease.Value(), name));
-        return lease.Value().FieldOps(index)->write(registry, access, object, value);
-    }
-
-    FieldValue Int(int64 number) noexcept {
-        FieldValue value(allocator);
-        value.kind = ValueKind::Int32;
-        value.signedInteger = number;
-        return value;
-    }
-
-    // 표시가 name 하나만, 그 객체에 한 번 이상 섰는지 보고 지운다.
-    bool TookOnly(ObjectHandle object, TypeId type, StringView name) noexcept {
-        const uint32 number = Number(type, name);
-        bool only = sink.marks != 0 && number != NetFieldIndexNone;
-        for (uint32 index = 0; index < sink.marks; ++index) {
-            only = only && sink.objects[index] == object && sink.fields[index] == number;
-        }
-
-        sink.marks = 0;
-        return only;
-    }
-
-    bool TookNothing() noexcept {
-        const bool nothing = sink.marks == 0;
-        sink.marks = 0;
-        return nothing;
-    }
-
-    Allocator& allocator;
-    Recording sink;
-    TypeRegistry types;
-    ModuleRegistration bindings;
-    ObjectRegistry registry;
-    ObjectAccessContext access = registry.OwnerAccess();
-    TypeRegistrationToken childToken{};
-};
-
-} // namespace
 
 TEST(NetDirty_SettersMarkChangedFields) {
     SystemAllocator allocator;
@@ -297,6 +151,18 @@ TEST(NetDirty_ReferenceAndContainerWritesMark) {
         REQUIRE(borrow);
         REQUIRE(scene.registry.AddReference(scene.access, object, links.members, target.Handle()));
         CHECK(scene.TookOnly(object, type, "members"));
+        REQUIRE(
+            scene.registry.SetMapReference(scene.access, object, links.named, 3, target.Handle()));
+        CHECK(scene.TookOnly(object, type, "named"));
+        REQUIRE(scene.registry.EraseMapReference(scene.access, object, links.named, 3));
+        CHECK(scene.TookOnly(object, type, "named"));
+        REQUIRE(scene.registry.AddElement(scene.access, object, links.slots));
+        CHECK(scene.TookOnly(object, type, "slots"));
+        REQUIRE(scene.registry.SetElementReference(scene.access, object, links.slots, 0,
+                                                   links.slots[0].item, target.Handle()));
+        CHECK(scene.TookOnly(object, type, "slots"));
+        REQUIRE(scene.registry.RemoveElementAt(scene.access, object, links.slots, 0));
+        CHECK(scene.TookOnly(object, type, "slots"));
     }
 
     REQUIRE(scene.registry.SetReference(scene.access, object, links.hidden, target.Handle()));
@@ -386,6 +252,71 @@ TEST(NetDirty_TypeReplacementIsReported) {
     CHECK(scene.registry.IsNetDirtyWatched(object));
     REQUIRE(scene.Get(root).SetSpeed(8));
     CHECK(scene.TookOnly(object, TypeIdOf<ReplicatedWriterChild>(), "speed"));
+}
+
+TEST(NetDirty_RestoredAndAssignedValuesMark) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.registry.SetNetDirtySink(scene.access, &scene.sink));
+    auto root = scene.Make<ReplicatedWriter>();
+    const ObjectHandle object = root.Handle();
+    const TypeId type = TypeIdOf<ReplicatedWriter>();
+    REQUIRE(scene.registry.WatchNetDirty(scene.access, object));
+    auto lease = scene.types.Acquire(type);
+    REQUIRE(lease);
+    const Guid gold = Scene::IdOf(lease.Value(), "gold");
+
+    // 로드 복원은 통지하지 않지만 표시는 한다.
+    uint32 notices = 0;
+    REQUIRE(scene.registry.TrySubscribeAll(
+        scene.access, object,
+        FieldChangeDelegate::CreateLambda([&notices](ObjectHandle, Guid) noexcept { ++notices; })));
+    const PathStep steps[] = {{gold}};
+    const PropertyPath path{Span<const PathStep>(steps, 1)};
+    REQUIRE(PathRestoreValue(scene.registry, scene.access, object, path, scene.Int(21)));
+    CHECK(notices == 0 && scene.TookOnly(object, type, "gold"));
+
+    // 분리한 값을 다른 객체에 쓰기와 undo다.
+    Allocator& objects = scene.registry.ObjectAllocator();
+    DetachedValue box(objects);
+    REQUIRE(CaptureUndoValue(scene.registry, scene.access, object, gold, box));
+    CHECK(scene.TookNothing());
+    auto otherRoot = scene.Make<ReplicatedWriter>();
+    const ObjectHandle other = otherRoot.Handle();
+    REQUIRE(scene.registry.WatchNetDirty(scene.access, other));
+    const Guid fields[] = {gold};
+    DetachedValue* const boxes[] = {&box};
+    REQUIRE(AssignDetachedValues(scene.registry, scene.access,
+                                 UndoTarget{other, fields, boxes, {}, {}}));
+    CHECK(scene.Get(otherRoot).gold == 21 && scene.TookOnly(other, type, "gold"));
+    const UndoTarget back[] = {{other, fields, boxes, {}, {}}};
+    REQUIRE(ApplyUndo(scene.registry, scene.access, back));
+    CHECK(scene.Get(otherRoot).gold == 0 && scene.TookOnly(other, type, "gold"));
+}
+
+struct WorkerCall {
+    ReplicatedWriter* writer = nullptr;
+    ErrorCode error = ErrorCode::None;
+};
+
+// 복제하지 않는 필드의 통지다. 표시할 것이 없으므로 멈추지 않고 오류만 받는다.
+TEST(NetDirty_OtherThreadsOnlyFailForPlainFields) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.registry.SetNetDirtySink(scene.access, &scene.sink));
+    auto root = scene.Make<ReplicatedWriter>();
+    REQUIRE(scene.registry.WatchNetDirty(scene.access, root.Handle()));
+    WorkerCall call{&scene.Get(root)};
+    platform::Thread thread;
+    REQUIRE(thread.Start(
+                [](void* raw) noexcept {
+                    auto& worker = *static_cast<WorkerCall*>(raw);
+                    worker.error = ErrorOf(worker.writer->TouchWatched());
+                },
+                &call) == platform::ThreadStatus::Success);
+    REQUIRE(thread.Join() == platform::ThreadStatus::Success);
+    CHECK(call.error == ErrorCode::WrongThread);
+    CHECK(scene.TookNothing());
 }
 
 } // namespace net_dirty_tests_file

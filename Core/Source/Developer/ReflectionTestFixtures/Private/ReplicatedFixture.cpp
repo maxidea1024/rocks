@@ -12,6 +12,10 @@ Result<void> ReplicatedWriter::TouchRank() noexcept {
     return NotifyChanged<&ReplicatedWriter::rank>();
 }
 
+Result<void> ReplicatedWriter::TouchWatched() noexcept {
+    return NotifyChanged<&ReplicatedWriter::watched>();
+}
+
 Result<void> ReplicatedWriter::AddMark(int32 mark) noexcept {
     if (auto added = marks.TryPushBack(mark); !added) {
         return added;

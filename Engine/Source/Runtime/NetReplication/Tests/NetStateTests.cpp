@@ -14,6 +14,7 @@ namespace rocks::net::test {
 namespace net_state_tests_file {
 
 using reflection_fixture::ReplicatedHit;
+using reflection_fixture::ReplicatedInventory;
 using reflection_fixture::ReplicatedLinks;
 using reflection_fixture::ReplicatedWriter;
 using reflection_fixture::ReplicatedWriterChild;
@@ -28,7 +29,11 @@ struct Scene {
         auto child = GeneratedType<ReplicatedWriterChild>::Register(types);
         REQUIRE(child);
         childToken = child.Value();
+        REQUIRE(GeneratedType<reflection_fixture::ReplicatedSlot>::Register(types));
         REQUIRE(GeneratedType<ReplicatedLinks>::Register(types));
+        auto inventory = GeneratedType<ReplicatedInventory>::Register(types);
+        REQUIRE(inventory);
+        inventoryToken = inventory.Value();
     }
 
     template <class T>
@@ -61,6 +66,7 @@ struct Scene {
     ObjectAccessContext access = registry.OwnerAccess();
     NetSchemaCache schemas;
     TypeRegistrationToken childToken{};
+    TypeRegistrationToken inventoryToken{};
 };
 
 usize FieldNamed(const NetSchema& schema, StringView name) noexcept {
@@ -157,6 +163,7 @@ TEST(NetStateStore_AllocationFailuresChangeNothing) {
             succeeded = static_cast<bool>(added);
             CHECK(added || added.Error() == ErrorCode::OutOfMemory);
             CHECK(store.Count() == (succeeded ? 1u : 0u));
+            CHECK(store.ReleaseEmptyPools() == 0); // 방금 만든 pool도 남지 않는다
         }
 
         CHECK(succeeded);
@@ -446,6 +453,221 @@ TEST(NetStateCapture_ReplacedTypesStartOver) {
     REQUIRE(capture.Capture(2, context));
     CHECK(store.Creation(moved) == 2 && store.Revision(moved) == 2);
     CHECK(store.ReleaseEmptyPools() == 1);
+}
+
+// 객체 안 필드의 복제 지정자가 다른 판으로는 객체를 옮길 수 없다. 거절된 객체는 그대로 복제한다.
+TEST(NetStateCapture_ReplacementsKeepTheNetSpecifiers) {
+    Scene scene;
+    NetStateStore store;
+    const NetValueContext context;
+    NetStateCapture capture(scene.registry, scene.access, scene.schemas, store);
+    REQUIRE(capture.TryAttach());
+    auto root = scene.Make<ReplicatedInventory>();
+    auto added = capture.Add(root.Handle(), NetStateOrigin::Spawned, context);
+    REQUIRE(added);
+    REQUIRE(capture.Capture(1, context));
+
+    TypeSchema schema = GeneratedType<ReplicatedInventory>::Schema();
+    Array<FieldSchema> fields(scene.allocator);
+    FieldNetMeta changed{};
+    for (const FieldSchema& field : schema.fields) {
+        REQUIRE(fields.TryPushBack(field));
+        if (StringView(field.name.Data(), field.name.Size()) == "bytes") {
+            changed = *field.net;
+            changed.maxCount = 4;
+            fields.Last().net = &changed;
+        }
+    }
+
+    REQUIRE(changed.maxCount == 4);
+    schema.fields = fields.View();
+    REQUIRE(scene.types.RegisterRevision(scene.inventoryToken, schema,
+                                         GeneratedType<ReplicatedInventory>::Ops()));
+    auto next = scene.types.Acquire(TypeIdOf<ReplicatedInventory>());
+    REQUIRE(next);
+    auto replaced = scene.registry.ReplaceRevision(scene.access, root.Handle(), next.Value());
+    CHECK(!replaced && replaced.Error() == ErrorCode::TypeMismatch);
+    CHECK(capture.Find(root.Handle()) == added.Value());
+    REQUIRE(scene.Get(root).order.TryPushBack(3));
+    auto pass = capture.Capture(2, context);
+    REQUIRE(pass);
+    CHECK(pass.Value().objects == 1 && store.Revision(added.Value()) == 2);
+}
+
+TEST(NetStateCapture_FailedReplacementsStopReplicating) {
+    Scene scene;
+    SystemAllocator system;
+    rocks::test::NFailAllocator failing(system);
+    {
+        ScopedNetAllocatorOverride scope(failing);
+        NetSchemaCache schemas;
+        NetStateStore store;
+        const NetValueContext context;
+        NetStateCapture capture(scene.registry, scene.access, schemas, store);
+        REQUIRE(capture.TryAttach());
+        auto root = scene.Make<ReplicatedWriterChild>();
+        uint32 revision = 0;
+        uint32 failures = 0;
+        bool moved = false;
+        for (uint32 attempt = 1; attempt < 100 && !moved; ++attempt) {
+            if (!capture.Find(root.Handle()).IsValid()) {
+                REQUIRE(capture.Add(root.Handle(), NetStateOrigin::Spawned, context));
+            }
+
+            REQUIRE(capture.Capture(++revision, context));
+            auto registered = scene.types.RegisterRevision(
+                scene.childToken, GeneratedType<ReplicatedWriterChild>::Schema(),
+                GeneratedType<ReplicatedWriterChild>::Ops());
+            REQUIRE(registered);
+            scene.childToken = registered.Value();
+            auto next = scene.types.Acquire(TypeIdOf<ReplicatedWriterChild>());
+            REQUIRE(next);
+            failing.FailOnAttempt(attempt);
+            auto replaced =
+                scene.registry.ReplaceRevision(scene.access, root.Handle(), next.Value());
+            failing.DisableFailure();
+            REQUIRE(replaced); // 타입은 바뀐다. 멈추는 것은 복제뿐이다
+            moved = capture.Find(root.Handle()).IsValid();
+            CHECK(moved == scene.registry.IsNetDirtyWatched(root.Handle()));
+            CHECK(store.Count() == (moved ? 1u : 0u) && capture.Changed().IsEmpty());
+            if (moved) {
+                continue;
+            }
+
+            ++failures;
+            REQUIRE(scene.Get(root).SetSpeed(static_cast<int32>(attempt)));
+            auto idle = capture.Capture(++revision, context);
+            REQUIRE(idle);
+            CHECK(idle.Value().objects == 0);
+        }
+
+        CHECK(moved && failures > 0);
+    }
+}
+
+TEST(NetStateCapture_ChangedForgetsLostObjects) {
+    Scene scene;
+    NetStateStore store;
+    const NetValueContext context;
+    NetStateCapture capture(scene.registry, scene.access, scene.schemas, store);
+    REQUIRE(capture.TryAttach());
+    RootRef<ReplicatedWriter> roots[4];
+    NetStateRef refs[4];
+    for (usize index = 0; index < 4; ++index) {
+        roots[index] = scene.Make<ReplicatedWriter>();
+        auto added = capture.Add(roots[index].Handle(), NetStateOrigin::Spawned, context);
+        REQUIRE(added);
+        refs[index] = added.Value();
+    }
+
+    REQUIRE(capture.Capture(1, context));
+    CHECK(capture.Changed().Size() == 4);
+    capture.Remove(roots[1].Handle());
+    CHECK(capture.Changed().Size() == 3);
+    roots[3].Reset();
+    REQUIRE(scene.registry.Collect(scene.access));
+    REQUIRE(capture.Changed().Size() == 2);
+    CHECK(capture.Changed()[0] == refs[0] && capture.Changed()[1] == refs[2]);
+
+    // 비운 자리를 새 객체가 써도 목록에 들지 않는다.
+    auto next = scene.Make<ReplicatedWriter>();
+    auto added = capture.Add(next.Handle(), NetStateOrigin::Spawned, context);
+    REQUIRE(added);
+    CHECK(added.Value() == refs[1] || added.Value() == refs[3]);
+    CHECK(capture.Changed().Size() == 2);
+}
+
+TEST(NetStateCapture_VerifyDirtyFindsUnmarkedWrites) {
+    Scene scene;
+    NetStateStore store;
+    NetStatBlock stats;
+    REQUIRE(stats.TryInitialize(NetStatScope::Host));
+    const NetValueContext context{.stats = &stats};
+    NetStateCapture capture(scene.registry, scene.access, scene.schemas, store);
+    REQUIRE(capture.TryAttach());
+    auto root = scene.Make<ReplicatedWriter>();
+    auto other = scene.Make<ReplicatedWriter>();
+    ReplicatedWriter& writer = scene.Get(root);
+    auto added = capture.Add(root.Handle(), NetStateOrigin::Spawned, context);
+    REQUIRE(added && capture.Add(other.Handle(), NetStateOrigin::Spawned, context));
+    const auto verify = [&](uint32 portion) noexcept {
+        auto missed = capture.VerifyDirty(portion, context);
+        CHECK(missed);
+        return missed ? missed.Value() : NumericLimits<uint32>::Max();
+    };
+    CHECK(capture.VerifyDirty(0, context).Error() == ErrorCode::InvalidArgument);
+    writer.speed = 3;
+    CHECK(verify(1) == 0); // 첫 패스를 기다린다
+    REQUIRE(capture.Capture(1, context));
+    CHECK(verify(1) == 0);
+
+    writer.speed = 4;
+    writer.hit.damage = 9;
+    CHECK(verify(1) == 2 && verify(1) == 2); // 고치지 않으므로 다시 찾는다
+    CHECK(stats.Total(StatReplMissedDirty) == 4 && !store.IsDirty(added.Value()));
+    writer.hit.damage = 0;
+    // 나눠 살펴도 한 바퀴에 한 번은 찾는다.
+    uint32 found = 0;
+    for (uint32 step = 0; step < 2048; ++step) {
+        found += verify(2048);
+    }
+
+    CHECK(found == 2048 / 1024);
+
+    // 표시된 필드와 양자화할 수 없는 값은 세지 않는다.
+    REQUIRE(writer.SetSpeed(5));
+    CHECK(verify(1) == 0);
+    REQUIRE(capture.Capture(2, context));
+    REQUIRE(writer.title.TryAssign("Much too long"));
+    CHECK(verify(1) == 0 && stats.Total(StatQuantizeRejected) == 0);
+    REQUIRE(writer.title.TryAssign("Ann"));
+    CHECK(verify(1) == 1);
+    REQUIRE(scene.registry.RequestDestroy(scene.access, root.Handle()));
+    CHECK(verify(1) == 0);
+}
+
+TEST(NetStateCapture_ContainerElementsGetTheRevision) {
+    Scene scene;
+    NetStateStore store;
+    const NetValueContext context;
+    NetStateCapture capture(scene.registry, scene.access, scene.schemas, store);
+    REQUIRE(capture.TryAttach());
+    auto root = scene.Make<ReplicatedInventory>();
+    ReplicatedInventory& inventory = scene.Get(root);
+    for (int32 value = 0; value < 8; ++value) {
+        REQUIRE(inventory.order.TryPushBack(value));
+    }
+
+    // 배치된 객체다. 양쪽이 같은 값에서 시작한다.
+    auto added = capture.Add(root.Handle(), NetStateOrigin::Baseline, context);
+    REQUIRE(added);
+    const NetStateRef ref = added.Value();
+    const NetSchema& schema = store.Type(ref)->Schema();
+    const usize order = FieldNamed(schema, "order");
+    auto client = store.Add(store.Type(ref), FakeObject(900));
+    REQUIRE(client);
+    REQUIRE(schema.Quantize(order, &inventory.order, store.State(client.Value()), context));
+    const auto send = [&](uint32 since) noexcept {
+        uint8 wire[256] = {};
+        NetBitWriter writer(Span<uint8>(wire, sizeof(wire)));
+        schema.WriteSince(order, store.State(ref), since, writer, NetAudience::Observer, context);
+        NetBitReader reader(writer.View());
+        CHECK(schema.Read(order, reader, store.State(client.Value()), NetAudience::Observer,
+                          context));
+        CHECK(schema.IsSame(order, store.State(ref), store.State(client.Value())));
+        return writer.BitPosition();
+    };
+    REQUIRE(inventory.order.TrySet(3, 500));
+    REQUIRE(capture.Capture(1, context));
+    CHECK(store.FieldRevisions(ref)[order] == 1);
+    const usize full = send(0);
+    REQUIRE(inventory.order.TryPushBack(9));
+    REQUIRE(capture.Capture(2, context));
+    // 원소 하나: 앞 bit, 원소 수 11, ID 8, 값 10, 지운 수 11
+    CHECK(send(1) == 1 + 11 + 8 + 10 + 11 && send(1) < full);
+    REQUIRE(inventory.order.TryRemoveAt(0) && inventory.order.TryPushBack(10));
+    REQUIRE(capture.Capture(3, context));
+    CHECK(send(2) == 1 + 11 + 8 + 10 + 11 + 8);
 }
 
 } // namespace net_state_tests_file

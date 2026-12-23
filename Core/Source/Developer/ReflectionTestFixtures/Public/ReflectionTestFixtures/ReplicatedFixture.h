@@ -12,15 +12,19 @@
 #include <Core/Text/String.h>
 #include <Localization/Text.h>
 #include <Meta/Annotations.h>
+#include <Object/NetContainers.h>
 #include <Object/Object.h>
 #include <Object/ObjectRefArray.h>
+#include <Object/ObjectRefMap.h>
 #include <Object/ObjectRefs.h>
 #include <Object/SoftObjectRef.h>
+#include <Object/StructRefArray.h>
 
 // 복제 지정자의 시험 대상이다(Docs/Design/GameNetworking 6.2·6.16절): 지정자마다 필드 하나, 값
 // 지정자가 있는 struct, 필드를 더하는 파생, 복제할 수 없는 필드가 있는 클래스를 둔다.
 // 등록(ReplicatedFieldTests)과 복제 schema(NetTypeSchemaTests)가 쓴다. ReplicatedWriter와
-// ReplicatedLinks는 쓰기 경로마다 변경 표시가 서는지 본다(NetDirtyTests·NetStateCaptureTests).
+// ReplicatedLinks는 쓰기 경로마다 변경 표시가 서는지 본다(NetDirtyTests·NetStateTests).
+// ReplicatedInventory는 원소 단위로 복제하는 컨테이너를 둔다(NetContainersTests).
 namespace rocks::reflection_fixture {
 
 ROCKS_ENUM()
@@ -175,6 +179,7 @@ public:
     // 생성 헤더가 필요한 함수라 ReplicatedFixture.cpp에 있다.
     Result<bool> PutRank(int32 next) noexcept;
     Result<void> TouchRank() noexcept;
+    Result<void> TouchWatched() noexcept;
     Result<void> AddMark(int32 mark) noexcept;
 
 private:
@@ -199,17 +204,47 @@ public:
     void AddSpeed(int32 amount) noexcept;
 };
 
+ROCKS_STRUCT()
+struct ReplicatedSlot {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() ObjectRef<ReplicatedWriter> item;
+    ROCKS_PROPERTY() int32 count = 0;
+};
+
 ROCKS_CLASS()
 class ReplicatedLinks : public Object {
     ROCKS_GENERATED_BODY()
 
 public:
-    explicit ReplicatedLinks(Allocator& allocator) noexcept : members(allocator) {
+    explicit ReplicatedLinks(Allocator& allocator) noexcept
+        : members(allocator), named(allocator), slots(allocator) {
     }
 
     ROCKS_PROPERTY(Replicated) ObjectRef<ReplicatedWriter> target;
     ROCKS_PROPERTY(Replicated, Notify) ObjectRefArray<ReplicatedWriter> members;
+    ROCKS_PROPERTY(Replicated) ObjectRefMap<int32, ReplicatedWriter> named;
+    ROCKS_PROPERTY(Replicated) StructRefArray<ReplicatedSlot> slots;
     ROCKS_PROPERTY() ObjectRef<ReplicatedWriter> hidden;
+};
+
+ROCKS_CLASS()
+class ReplicatedInventory : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedInventory(Allocator& allocator) noexcept
+        : hits(allocator), order(allocator), labels(allocator), tags(allocator), bytes(allocator),
+          wounds(allocator) {
+    }
+
+    ROCKS_PROPERTY(Replicated, NetMaxCount = 32) NetArray<ReplicatedHit> hits;
+    ROCKS_PROPERTY(Replicated, NetRange = "0..1000") NetList<int32> order;
+    ROCKS_PROPERTY(Replicated, NetMaxElementBytes = 16) NetMap<int32, String> labels;
+    ROCKS_PROPERTY(Replicated) NetSet<int32> tags;
+    ROCKS_PROPERTY(Replicated) NetArray<uint8> bytes;
+    ROCKS_PROPERTY(Replicated) int32 coins = 0;
+    ROCKS_PROPERTY(Replicated, NetMaxCount = 8) NetMap<int32, ReplicatedHit> wounds;
 };
 
 } // namespace rocks::reflection_fixture

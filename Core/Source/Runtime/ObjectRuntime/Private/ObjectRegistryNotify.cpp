@@ -579,13 +579,14 @@ Result<void> ObjectRegistry::NotifyIfTarget(const ObjectAccessContext& access, O
 
 Result<void> ObjectRegistry::NotifySelf(ObjectHandle handle, const Object* object,
                                         Guid id) noexcept {
+    // 값은 이미 바뀌었으므로 통지가 실패할 때도 복제 표시는 세운다.
     MarkNetWritten(handle, id);
     auto access = ScopedAccess();
     if (!access) {
         return Result<void>::Failure(access.Error());
     }
 
-    // 슬롯을 읽기 전에 소유 스레드·문맥을 본다(구독 상태는 소유 스레드만 바꾼다 — CN-D8).
+    // 구독 상태를 읽기 전에 소유 스레드·문맥을 본다(구독 상태는 소유 스레드만 바꾼다 — CN-D8).
     if (auto valid = CheckAccess(access.Value()); !valid) {
         return valid;
     }

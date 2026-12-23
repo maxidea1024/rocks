@@ -15,6 +15,11 @@ inline constexpr usize NetMaxSchemaGroups = 8;
 inline constexpr usize NetMaxStateBytes = 64 * 1024;
 // 컨테이너 필드 하나가 가장 클 때의 bit 수 상한이다(2 KiB). 원소가 하나인 Optional에는 걸지 않는다.
 inline constexpr uint64 NetMaxContainerBits = 16 * 1024;
+// 원소 단위로 복제하는 컨테이너(NetArray·NetList·NetMap·NetSet)의 상한이다. 원소 하나와, 전체를 한
+// 번에 보낼 때의 bit 수다(6.16절).
+inline constexpr uint64 NetMaxKeyedEntryBits = 16 * 1024;
+inline constexpr uint64 NetMaxKeyedBits = 2 * 1024 * 1024;
+inline constexpr uint32 NetDefaultKeyedCount = 1024;
 inline constexpr uint32 NetDefaultStringBytes = 1024;
 inline constexpr uint32 NetDefaultElementCount = 64;
 inline constexpr uint32 NetMaxElementCount = 65'535;
@@ -90,6 +95,9 @@ struct NetValueContext {
     // 게임 값에 새로 만드는 Optional·정적 배열 원소의 allocator다(보통 객체 allocator). 없으면
     // NetAllocator다. 문자열과 다른 컨테이너는 자기 allocator를 쓴다.
     Allocator* valueAllocator = nullptr;
+    // Quantize가 원소 단위 컨테이너의 바뀐 원소에 적는 순번이다(WriteSince). 0이면 이력을 만들지
+    // 않는다: 쿠킹된 값이거나 받는 쪽이다. 이력이 있는 상태에 0으로 양자화하면 안 된다.
+    uint32 revision = 0;
 };
 
 // 한 타입의 복제 schema다(Docs/Design/GameNetworking 6.2·6.16절). 필드 표와, 게임 값 ↔ 양자화 상태
@@ -202,6 +210,20 @@ public:
                                         NetAudience audience,
                                         const NetValueContext& context) const noexcept;
 
+    // 순번 since까지 받은 상대에게 보낸다. 원소 단위 컨테이너는 그 뒤에 바뀐 원소와 지운 키만 싣고,
+    // 다른 형식은 Write와 같은 bit이다. since가 0이거나, 지운 키의 기록을 이미 버렸거나, 전체보다
+    // 나을 것이 없으면 전체를 싣는다. 어느 쪽이든 Read로 읽는다.
+    //
+    // 받는 쪽 상태는 since 이후 이 상태까지의 어느 시점이어도 된다(여러 번 적용해도 같다).
+    // since보다 앞선 상태면 옛 원소가 남고, 그래서 상한을 넘는 만큼 새 원소를 받지 않는다. 받는
+    // 쪽이 실제로 가진 순번부터 다시 보내면 같아진다.
+    //
+    // 사용 예:
+    //   schema.WriteSince(field, state, connection.sentRevision, writer, audience, context);
+    ROCKS_NETREPLICATION_API void WriteSince(usize field, Span<const uint8> state, uint32 since,
+                                             NetBitWriter& writer, NetAudience audience,
+                                             const NetValueContext& context) const noexcept;
+
     // 상대가 보낸 값을 상태에 넣는다. 결과는 상태가 바뀌었는지다. 실패하면 상태는 그대로이고
     // reader는 언제나 실패가 된다(값 중간에 멈췄으므로 뒤 필드를 읽을 수 없다). 오류: 틀린 bit는
     // CorruptData, OutOfMemory는 상대의 잘못이 아니다.
@@ -213,6 +235,15 @@ public:
     ROCKS_NETREPLICATION_API bool IsSame(usize field, Span<const uint8> left,
                                          Span<const uint8> right) const noexcept;
 
+    // 게임 값을 양자화하면 지금 상태와 같은지다(NetStateCapture::VerifyDirty). 상태를 바꾸지 않고
+    // 잘림과 거절을 세지도 알리지도 않는다. 오류는 Quantize와 같다.
+    ROCKS_NETREPLICATION_API Result<bool> Matches(usize field, const void* value,
+                                                  Span<const uint8> state,
+                                                  const NetValueContext& context) const noexcept;
+
+    // 표시 없이 바뀐 것을 하나 세고 그 전까지의 수를 돌려준다.
+    uint64 CountMissed(usize field) const noexcept;
+
     // 범위로 잘린 횟수와 거절한 횟수다(필드별, 이 프로세스에서).
     ROCKS_NETREPLICATION_API uint64 ClampedCount(usize field) const noexcept;
     ROCKS_NETREPLICATION_API uint64 RejectedCount(usize field) const noexcept;
@@ -220,8 +251,8 @@ public:
 private:
     friend class NetSchemaBuilder;
 
-    // 필드 하나의 계수 칸 수다: 잘린 횟수, 거절한 횟수.
-    static constexpr usize CounterCount = 2;
+    // 필드 하나의 계수 칸 수다: 잘린 횟수, 거절한 횟수, 표시를 놓친 횟수.
+    static constexpr usize CounterCount = 3;
 
     void ReportClamped(usize field, const NetValueContext& context) const noexcept;
     void ReportRejected(usize field, ErrorCode error,
@@ -238,7 +269,7 @@ private:
     Array<String> groups_;
     // InitializeState가 복사하는 상태다.
     Array<uint64> initialState_;
-    // 필드마다 잘린 횟수와 거절한 횟수다. 원자적으로 더한다.
+    // 필드마다 CounterCount개다. 원자적으로 더한다.
     mutable Array<uint64> counters_;
     NetFieldMask ownerFields_{};
     NetFieldMask otherFields_{};

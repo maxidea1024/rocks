@@ -112,7 +112,8 @@ protected:
     // (&Base::Function)으로 쓴다. 생성자 안(Registry 없음)·게시 전 객체·구독자 없는 객체는 아무것도
     // 하지 않고 Success다.
     // 오류: 접근 문맥·스레드(WrongContext·WrongThread 등 Registry 접근 검사의 오류), Registry 종료
-    // ShuttingDown, 처리 표시·묶음 게시 구간 Busy.
+    // ShuttingDown, 처리 표시·묶음 게시 구간 Busy. 복제 중인 객체의 복제 필드를 다른 스레드에서
+    // 알리면 오류가 아니라 Fatal이다(MarkNetDirty와 같다).
     // 수명: 구독자는 이 호출 안에서 동기로 불린다(CN-D6).
     //
     // 사용 예:

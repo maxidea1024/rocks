@@ -86,7 +86,7 @@ Result<uint32> NetStateStore::OpenChunk(Pool& pool) noexcept {
     }
 
     const auto added = static_cast<uint32>(pool.chunks.Size());
-    if (auto reserved = pool.chunks.TryReserve(added + 1); !reserved) {
+    if (auto reserved = pool.chunks.TryEnsureCapacity(added + 1); !reserved) {
         return Result<uint32>::Failure(reserved.Error());
     }
 
@@ -118,6 +118,11 @@ Result<NetStateRef> NetStateStore::Add(const SharedPtr<const NetTypeSchema>& sch
     Pool& pool = *pools_[index.Value()];
     auto chunk = OpenChunk(pool);
     if (!chunk) {
+        // 방금 만든 pool이면 놓는다. 남기면 빈 pool이 타입 lease를 쥔다.
+        if (pool.chunks.IsEmpty()) {
+            FreePool(index.Value());
+        }
+
         return Result<NetStateRef>::Failure(chunk.Error());
     }
 

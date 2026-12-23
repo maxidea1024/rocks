@@ -29,6 +29,10 @@ uint32 AlignUp(uint32 value, uint32 alignment) noexcept {
     return (value + alignment - 1) / alignment * alignment;
 }
 
+bool IsKeyed(const NetValueShape& shape) noexcept {
+    return shape.container != nullptr && shape.container->identity != RuntimeElementIdentity::None;
+}
+
 NetValueForm FormOf(const NetValueShape& shape) noexcept {
     switch (shape.math) {
     case NetMathType::Vec3:
@@ -72,7 +76,7 @@ NetValueForm FormOf(const NetValueShape& shape) noexcept {
     case ValueKind::Struct:
         return NetValueForm::Struct;
     case ValueKind::Array:
-        return NetValueForm::List;
+        return IsKeyed(shape) ? NetValueForm::KeyedMap : NetValueForm::List;
     case ValueKind::AssetId:
         return NetValueForm::Asset;
     case ValueKind::SoftObjectReference:
@@ -84,9 +88,9 @@ NetValueForm FormOf(const NetValueShape& shape) noexcept {
     case ValueKind::Optional:
         return NetValueForm::Optional;
     case ValueKind::Map:
-        return NetValueForm::Map;
+        return IsKeyed(shape) ? NetValueForm::KeyedMap : NetValueForm::Map;
     case ValueKind::Set:
-        return NetValueForm::Set;
+        return IsKeyed(shape) ? NetValueForm::KeyedSet : NetValueForm::Set;
     case ValueKind::StaticArray:
         return NetValueForm::FixedArray;
     case ValueKind::Text:
@@ -101,6 +105,9 @@ NetValueForm FormOf(const NetValueShape& shape) noexcept {
 
     return NetValueForm::None;
 }
+
+// NetArray·NetList 원소의 ID다.
+constexpr NetValueShape ElementIdShape{.kind = ValueKind::UInt32};
 
 constexpr bool IsContainerForm(NetValueForm form) noexcept {
     return form >= NetValueForm::List;
@@ -207,6 +214,11 @@ Result<void> NetSchemaBuilder::AddSourceField(const NetValueShape& shape, uint32
     for (const NetValueShape& member : shape.children) {
         failure_.member = member.name;
         const FieldNetMeta& valueMeta = member.net != nullptr ? *member.net : DefaultMeta;
+        if (IsKeyedForm(FormOf(member))) {
+            return Fail(ErrorCode::Unsupported,
+                        "NetArray, NetList, NetMap and NetSet must be replicated fields");
+        }
+
         if (member.address == nullptr || HasFieldSpecifier(valueMeta)) {
             return Fail(ErrorCode::InvalidArgument,
                         "a struct member needs an address and no field specifiers");
@@ -353,7 +365,7 @@ Result<void> NetSchemaBuilder::BuildNode(uint32 index, const NetValueShape& shap
 
     const bool sized = node.form == NetValueForm::String || node.form == NetValueForm::Text ||
                        node.form == NetValueForm::List || node.form == NetValueForm::Set ||
-                       node.form == NetValueForm::Map;
+                       node.form == NetValueForm::Map || IsKeyedForm(node.form);
     if (meta.maxCount != 0 && (!sized || meta.maxCount > NetMaxElementCount)) {
         return Fail(ErrorCode::InvalidArgument,
                     "NetMaxCount needs a string or a container and at most 65535");
@@ -425,6 +437,15 @@ Result<void> NetSchemaBuilder::BuildNode(uint32 index, const NetValueShape& shap
     case NetValueForm::Map:
     case NetValueForm::Optional:
     case NetValueForm::FixedArray:
+        return BuildContainer(index, shape, meta, predicted, depth);
+    case NetValueForm::KeyedMap:
+    case NetValueForm::KeyedSet:
+        // 변경 순번은 필드 상태에 하나다. 메타 컴파일러도 막는다(RMC3506).
+        if (depth != 0) {
+            return Fail(ErrorCode::Unsupported,
+                        "NetArray, NetList, NetMap and NetSet must be replicated fields");
+        }
+
         return BuildContainer(index, shape, meta, predicted, depth);
     }
 
@@ -650,8 +671,12 @@ Result<void> NetSchemaBuilder::BuildContainer(uint32 index, const NetValueShape&
                                               const FieldNetMeta& meta, bool predicted,
                                               uint32 depth) noexcept {
     const NetValueForm form = schema_.nodes_[index].form;
-    const usize partCount = form == NetValueForm::Map ? 2 : 1;
-    if (shape.container == nullptr || shape.children.Size() != partCount ||
+    const bool keyed = IsKeyedForm(form);
+    // NetArray·NetList의 모양에는 원소만 있다. 키인 ID는 여기서 더한다.
+    const bool elementId = keyed && shape.container->identity == RuntimeElementIdentity::ElementId;
+    const usize partCount = form == NetValueForm::Map || form == NetValueForm::KeyedMap ? 2 : 1;
+    const usize shapeCount = elementId ? 1 : partCount;
+    if (shape.container == nullptr || shape.children.Size() != shapeCount ||
         (form == NetValueForm::FixedArray && shape.elementCount == 0)) {
         return Fail(ErrorCode::InvalidArgument,
                     "the container operations, element or element count is missing");
@@ -678,17 +703,18 @@ Result<void> NetSchemaBuilder::BuildContainer(uint32 index, const NetValueShape&
     bool holdsText = false;
     for (usize child = 0; child < partCount; ++child) {
         // Map의 키는 문자열 상한만 받는다.
-        const bool key = form == NetValueForm::Map && child == 0;
+        const bool key = partCount == 2 && child == 0;
+        const NetValueShape& childShape =
+            elementId ? (key ? ElementIdShape : shape.children[0]) : shape.children[child];
         FieldNetMeta childMeta = key ? DefaultMeta : elementMeta;
-        const NetValueForm childForm = FormOf(shape.children[child]);
+        const NetValueForm childForm = FormOf(childShape);
         if (childForm == NetValueForm::String || childForm == NetValueForm::Text) {
             childMeta.maxCount = meta.maxElementBytes;
             holdsText = true;
         }
 
         const auto node = static_cast<uint32>(first + child);
-        if (auto built = BuildNode(node, shape.children[child], childMeta, predicted, depth + 1);
-            !built) {
+        if (auto built = BuildNode(node, childShape, childMeta, predicted, depth + 1); !built) {
             return built;
         }
 
@@ -697,7 +723,8 @@ Result<void> NetSchemaBuilder::BuildContainer(uint32 index, const NetValueShape&
             return Fail(ErrorCode::Unsupported, "a container cannot hold another container");
         }
 
-        if ((key || form == NetValueForm::Set) && !IsKeyForm(built.form)) {
+        if ((key || form == NetValueForm::Set || form == NetValueForm::KeyedSet) &&
+            !IsKeyForm(built.form)) {
             return Fail(ErrorCode::Unsupported, "this type cannot be a key");
         }
 
@@ -734,12 +761,31 @@ Result<void> NetSchemaBuilder::BuildContainer(uint32 index, const NetValueShape&
             return Fail(ErrorCode::InvalidArgument, "NetMaxCount is larger than MaxElements");
         }
 
-        const uint32 fallback = shape.maxElements != 0 && shape.maxElements < NetDefaultElementCount
-                                    ? shape.maxElements
-                                    : NetDefaultElementCount;
+        const uint32 standard = keyed ? NetDefaultKeyedCount : NetDefaultElementCount;
+        const uint32 fallback =
+            shape.maxElements != 0 && shape.maxElements < standard ? shape.maxElements : standard;
         node.maxCount = meta.maxCount != 0 ? meta.maxCount : fallback;
         node.hasBlocks = true;
-        SetCell<NetStateBlock*>(node, NetBitsForRange(node.maxCount) + entryBits * node.maxCount);
+        const uint64 fullBits = NetBitsForRange(node.maxCount) + entryBits * node.maxCount;
+        if (keyed) {
+            // delta는 바뀐 원소와 지운 키를 더해 전체 원소 수보다 적을 때만 쓰므로, 전체보다 많이
+            // 쓰는 것은 지운 키의 수뿐이다.
+            SetCell<NetKeyedCell>(node,
+                                  1 + fullBits + NetBitsForRange(NetTombstoneLimit(node.maxCount)));
+            if (entryBits > NetMaxKeyedEntryBits) {
+                return Fail(ErrorCode::CapacityExceeded,
+                            "an element can need more than 16384 bits; lower NetMaxElementBytes or "
+                            "reduce the element");
+            }
+
+            return node.maxBits <= NetMaxKeyedBits
+                       ? Result<void>::Success()
+                       : Fail(ErrorCode::CapacityExceeded,
+                              "the container can need more than 2097152 bits; lower NetMaxCount or "
+                              "NetMaxElementBytes, or reduce the element");
+        }
+
+        SetCell<NetStateBlock*>(node, fullBits);
     }
 
     if (node.maxBits > NetMaxContainerBits) {

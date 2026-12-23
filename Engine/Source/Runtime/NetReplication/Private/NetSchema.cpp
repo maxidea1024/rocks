@@ -137,7 +137,9 @@ Result<bool> NetSchema::Quantize(usize field, const void* value, Span<uint8> sta
         ReportClamped(field, context);
     }
 
-    return Result<bool>::Success(Adopt(node, state.Data() + node.stateOffset, cell.Value()));
+    uint8* target = state.Data() + node.stateOffset;
+    return IsKeyedForm(node.form) ? ops.AdoptKeyed(node, target, cell.Value())
+                                  : Result<bool>::Success(Adopt(node, target, cell.Value()));
 }
 
 Result<void> NetSchema::Dequantize(usize field, Span<const uint8> state, void* value,
@@ -158,10 +160,37 @@ void NetSchema::Write(usize field, Span<const uint8> state, NetBitWriter& writer
     ops.Write(node, state.Data() + node.stateOffset, writer, audience);
 }
 
+void NetSchema::WriteSince(usize field, Span<const uint8> state, uint32 since, NetBitWriter& writer,
+                           NetAudience audience, const NetValueContext& context) const noexcept {
+    ROCKS_ASSERT(state.Size() >= stateSize_);
+    const NetValueNode& node = FieldNode(field);
+    const uint8* cell = state.Data() + node.stateOffset;
+    NetValueOps ops(nodes_.View(), *allocator_, context);
+    if (IsKeyedForm(node.form)) {
+        ops.WriteKeyed(node, cell, since, writer, audience);
+    } else {
+        ops.Write(node, cell, writer, audience);
+    }
+}
+
 Result<bool> NetSchema::Read(usize field, NetBitReader& reader, Span<uint8> state,
                              NetAudience audience, const NetValueContext& context) const noexcept {
     ROCKS_ASSERT(state.Size() >= stateSize_);
     const NetValueNode& node = FieldNode(field);
+    NetValueOps ops(nodes_.View(), *allocator_, context);
+    if (IsKeyedForm(node.form)) {
+        auto changed = ops.ReadKeyed(node, reader, state.Data() + node.stateOffset, audience);
+        if (changed && reader.HasFailed()) {
+            return Result<bool>::Failure(ErrorCode::CorruptData);
+        }
+
+        if (!changed) {
+            reader.MarkFailed();
+        }
+
+        return changed;
+    }
+
     ScratchCell scratch(*allocator_, node.stateSize);
     auto cell = scratch.TryPrepare();
     if (!cell) {
@@ -169,7 +198,6 @@ Result<bool> NetSchema::Read(usize field, NetBitReader& reader, Span<uint8> stat
         return Result<bool>::Failure(cell.Error());
     }
 
-    NetValueOps ops(nodes_.View(), *allocator_, context);
     const auto done = ops.Read(node, reader, cell.Value(), audience);
     if (!done || reader.HasFailed()) {
         ops.Release(node, cell.Value());
@@ -187,6 +215,28 @@ bool NetSchema::IsSame(usize field, Span<const uint8> left,
     const NetValueContext context;
     const NetValueOps ops(nodes_.View(), *allocator_, context);
     return ops.IsSame(node, left.Data() + node.stateOffset, right.Data() + node.stateOffset);
+}
+
+Result<bool> NetSchema::Matches(usize field, const void* value, Span<const uint8> state,
+                                const NetValueContext& context) const noexcept {
+    ROCKS_ASSERT(state.Size() >= stateSize_);
+    const NetValueNode& node = FieldNode(field);
+    ScratchCell scratch(*allocator_, node.stateSize);
+    auto cell = scratch.TryPrepare();
+    if (!cell) {
+        return Result<bool>::Failure(cell.Error());
+    }
+
+    NetValueOps ops(nodes_.View(), *allocator_, context);
+    const auto done = ops.Quantize(node, MemberOf(fields_[field], value), cell.Value());
+    const bool same = done && ops.IsSame(node, state.Data() + node.stateOffset, cell.Value());
+    ops.Release(node, cell.Value());
+    return done ? Result<bool>::Success(same) : Result<bool>::Failure(done.Error());
+}
+
+uint64 NetSchema::CountMissed(usize field) const noexcept {
+    return platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(
+        &counters_[field * CounterCount + 2], 1);
 }
 
 uint64 NetSchema::ClampedCount(usize field) const noexcept {

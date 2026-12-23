@@ -1,5 +1,7 @@
 #include "ObjectRegistryInternal.h"
 
+#include <Object/ContainerValueOps.h>
+#include <Object/NetContainers.h>
 #include <Object/NetDirtySink.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
@@ -58,8 +60,30 @@ Result<void> ObjectRegistry::WatchNetDirty(const ObjectAccessContext& access,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    BindNetContainers(*found.Value());
     SetNetWatched(*found.Value(), true);
     return Result<void>::Success();
+}
+
+void ObjectRegistry::BindNetContainers(const Slot& slot) noexcept {
+    const uint32 count = slot.type.NetFieldCount();
+    for (uint32 number = 0; number < count; ++number) {
+        const usize index = slot.type.NetFieldAt(number);
+        const RuntimeFieldOps* ops = slot.type.FieldOps(index);
+        if (ops == nullptr || ops->container == nullptr || ops->container->bind == nullptr) {
+            continue;
+        }
+
+        // 등록이 복제 필드에 storage를 요구한다.
+        ops->container->bind(
+            const_cast<uint8*>(ops->storage(*slot.object).Data()),
+            detail::NetFieldBinding{this, ObjectHandle{domain_, slot.index, slot.generation},
+                                    slot.type.Schema().fields[index].id});
+    }
+}
+
+void detail::NetContainerBase::MarkBoundField() const noexcept {
+    binding_.registry->MarkNetWritten(binding_.object, binding_.field);
 }
 
 Result<void> ObjectRegistry::UnwatchNetDirty(const ObjectAccessContext& access,
@@ -99,20 +123,19 @@ void ObjectRegistry::MarkNetWritten(ObjectHandle object, Guid field) noexcept {
         return;
     }
 
+    // 회수로 넘어간 슬롯은 타입이 비어 있다.
+    const uint32 number =
+        slot->type.IsValid() ? slot->type.NetFieldIndex(field) : NetFieldIndexNone;
+    if (number == NetFieldIndexNone) {
+        return;
+    }
+
     // 목록을 두 스레드가 함께 고치면 표시가 사라진다. 값만 놓치는 것보다 바로 멈추는 편이 낫다.
     if (platform::CurrentThreadId() != ownerThread_) {
         platform::Fatal("A replicated field was written outside its registry owner thread");
     }
 
-    // 회수로 넘어간 슬롯은 타입이 비어 있다.
-    if (!slot->type.IsValid()) {
-        return;
-    }
-
-    const uint32 number = slot->type.NetFieldIndex(field);
-    if (number != NetFieldIndexNone) {
-        netDirtySink_->OnNetFieldDirty(object, number);
-    }
+    netDirtySink_->OnNetFieldDirty(object, number);
 }
 
 void ObjectRegistry::SetNetWatched(Slot& slot, bool on) noexcept {

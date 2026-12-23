@@ -6,6 +6,7 @@
 #include <Core/Containers/OrderedSet.h>
 #include <Core/Optional.h>
 #include <Object/GeneratedFieldAccess.h>
+#include <Object/NetContainersForward.h>
 
 namespace rocks {
 
@@ -13,7 +14,18 @@ namespace rocks {
 // 통째로 바꾸는 연산이다(Docs/Design/GameNetworking 6.16절 — 복제 직렬화기가 쓴다). C++ 형식마다
 // detail::ContainerOpsOf<T>()가 정적 표를 준다.
 //
-// key와 value는 원소 주소다. Map만 key가 있고 나머지는 null이다.
+// key와 value는 원소 주소다. key는 Map과 identity가 ElementId인 컨테이너만 있고 나머지는 null이다.
+namespace detail {
+struct NetFieldBinding;
+} // namespace detail
+
+// 원소 단위로 복제하는 컨테이너(Object/NetContainers.h)의 원소를 알아보는 방법이다.
+enum class RuntimeElementIdentity : uint8 {
+    None,      // 보통 컨테이너. 필드를 통째로 보낸다
+    Key,       // NetMap·NetSet. 키가 원소를 가리킨다
+    ElementId, // NetArray·NetList. visit와 replace의 key가 uint32 ID의 주소다
+};
+
 struct RuntimeContainerOps {
     usize (*count)(const void* container) noexcept = nullptr;
 
@@ -25,8 +37,9 @@ struct RuntimeContainerOps {
 
     // 내용을 원소 count개로 바꾼다. 원소마다 기본값을 만들어 fill에 넘기고, 모두 성공한 뒤에
     // 바꾸므로 실패하면 이전 내용이 남는다. allocator는 자기 allocator가 없는
-    // 컨테이너(Optional·정적 배열)의 원소가 쓴다. 오류: fill의 오류, 할당 실패, 겹치는 키는
-    // InvalidArgument, Optional에 둘 이상이거나 정적 배열의 원소 수와 다르면 InvalidArgument.
+    // 컨테이너(Optional·정적 배열)의 원소가 쓴다. identity가 있는 컨테이너는 묶인 필드를 표시한다.
+    // 오류: fill의 오류, 할당 실패, 겹치는 키는 InvalidArgument, Optional에 둘 이상이거나 정적
+    // 배열의 원소 수와 다르면 InvalidArgument, 나올 수 없는 원소 ID도 InvalidArgument.
     //
     // 사용 예:
     //   ops.replace(&names, 2, allocator, &source,
@@ -37,6 +50,12 @@ struct RuntimeContainerOps {
     using FillFunction = Result<void> (*)(void* user, usize index, void* key, void* value) noexcept;
     Result<void> (*replace)(void* container, usize count, Allocator& allocator, void* user,
                             FillFunction fill) noexcept = nullptr;
+
+    RuntimeElementIdentity identity = RuntimeElementIdentity::None;
+
+    // identity가 있는 컨테이너에 변경을 표시할 필드를 알려 준다(ObjectRegistry::WatchNetDirty).
+    // 보통 컨테이너면 null이다.
+    void (*bind)(void* container, const detail::NetFieldBinding& binding) noexcept = nullptr;
 };
 
 namespace detail {
@@ -47,8 +66,12 @@ struct ContainerValueAccess {
     static constexpr bool Supported = false;
 };
 
+struct PlainContainerAccess {
+    static constexpr RuntimeElementIdentity Identity = RuntimeElementIdentity::None;
+};
+
 template <class E>
-struct ContainerValueAccess<Array<E>> {
+struct ContainerValueAccess<Array<E>> : PlainContainerAccess {
     static constexpr bool Supported = true;
 
     static usize Count(const Array<E>& container) noexcept {
@@ -90,7 +113,7 @@ struct ContainerValueAccess<Array<E>> {
 };
 
 template <class K, class Hasher, class KeyEqual>
-struct ContainerValueAccess<OrderedSet<K, Hasher, KeyEqual>> {
+struct ContainerValueAccess<OrderedSet<K, Hasher, KeyEqual>> : PlainContainerAccess {
     using Container = OrderedSet<K, Hasher, KeyEqual>;
     static constexpr bool Supported = true;
 
@@ -138,7 +161,7 @@ struct ContainerValueAccess<OrderedSet<K, Hasher, KeyEqual>> {
 };
 
 template <class K, class V, class Hasher, class KeyEqual>
-struct ContainerValueAccess<OrderedMap<K, V, Hasher, KeyEqual>> {
+struct ContainerValueAccess<OrderedMap<K, V, Hasher, KeyEqual>> : PlainContainerAccess {
     using Container = OrderedMap<K, V, Hasher, KeyEqual>;
     static constexpr bool Supported = true;
 
@@ -187,7 +210,7 @@ struct ContainerValueAccess<OrderedMap<K, V, Hasher, KeyEqual>> {
 };
 
 template <class E>
-struct ContainerValueAccess<Optional<E>> {
+struct ContainerValueAccess<Optional<E>> : PlainContainerAccess {
     static constexpr bool Supported = true;
 
     static usize Count(const Optional<E>& container) noexcept {
@@ -221,7 +244,7 @@ struct ContainerValueAccess<Optional<E>> {
 };
 
 template <class E, usize N>
-struct ContainerValueAccess<E[N]> {
+struct ContainerValueAccess<E[N]> : PlainContainerAccess {
     // 바꾸기는 새 원소를 옮겨 넣는다. 옮길 수 없는 원소(ObjectRef를 담은 것)는 Registry를 거쳐 써야
     // 하므로 표를 주지 않는다.
     static constexpr bool Supported = IsNothrowMoveConstructibleV<E> && IsNothrowMoveAssignableV<E>;
@@ -262,6 +285,132 @@ struct ContainerValueAccess<E[N]> {
     }
 };
 
+// 저장된 ID와 함께 원소를 넘긴다. 바꿀 때는 받은 ID를 그대로 갖는다.
+template <class Container, class E>
+struct NetSequenceAccess {
+    static constexpr bool Supported = true;
+    static constexpr RuntimeElementIdentity Identity = RuntimeElementIdentity::ElementId;
+
+    static usize Count(const Container& container) noexcept {
+        return container.Size();
+    }
+
+    template <class Visitor>
+    static bool Visit(const Container& container, Visitor&& visitor) noexcept {
+        for (usize index = 0; index < container.Size(); ++index) {
+            const uint32 id = container.IdAt(index);
+            if (!visitor(&id, &container[index])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    static Result<void> Replace(Container& container, usize count, Allocator&, void* user,
+                                RuntimeContainerOps::FillFunction fill) noexcept {
+        Allocator& allocator = container.GetAllocator();
+        Array<E> elements(allocator);
+        Array<uint32> ids(allocator);
+        if (auto reserved = elements.TryReserve(count); !reserved) {
+            return reserved;
+        }
+
+        if (auto reserved = ids.TryReserve(count); !reserved) {
+            return reserved;
+        }
+
+        for (usize index = 0; index < count; ++index) {
+            uint32 id = 0;
+            E element = MakeAllocatedValue<E>(allocator);
+            if (auto filled = fill(user, index, &id, &element); !filled) {
+                return filled;
+            }
+
+            if (!ContainerValueAccess<Container>::IsReceivableId(id)) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (auto pushed = elements.TryPushBack(Move(element)); !pushed) {
+                return pushed;
+            }
+
+            if (auto pushed = ids.TryPushBack(id); !pushed) {
+                return pushed;
+            }
+        }
+
+        ContainerValueAccess<Container>::Adopt(container, Move(elements), Move(ids));
+        return Result<void>::Success();
+    }
+};
+
+template <class E>
+struct ContainerValueAccess<NetArray<E>> : NetSequenceAccess<NetArray<E>, E> {
+    static bool IsReceivableId(uint32 id) noexcept {
+        return id != 0 && id <= NetArray<E>::MaxReceivedId;
+    }
+
+    static void Adopt(NetArray<E>& container, Array<E>&& elements, Array<uint32>&& ids) noexcept {
+        container.Adopt(Move(elements), Move(ids));
+    }
+};
+
+template <class E>
+struct ContainerValueAccess<NetList<E>> : NetSequenceAccess<NetList<E>, E> {
+    static bool IsReceivableId(uint32 id) noexcept {
+        return id != 0 && id <= NetList<E>::MaxReceivedId;
+    }
+
+    static void Adopt(NetList<E>& container, Array<E>&& elements, Array<uint32>&& ids) noexcept {
+        container.Adopt(Move(elements), Move(ids));
+    }
+};
+
+template <class K, class V>
+struct ContainerValueAccess<NetMap<K, V>> : ContainerValueAccess<OrderedMap<K, V>> {
+    static constexpr RuntimeElementIdentity Identity = RuntimeElementIdentity::Key;
+
+    static Result<void> Replace(NetMap<K, V>& container, usize count, Allocator& allocator,
+                                void* user, RuntimeContainerOps::FillFunction fill) noexcept {
+        auto replaced = ContainerValueAccess<OrderedMap<K, V>>::Replace(container, count, allocator,
+                                                                        user, fill);
+        if (replaced) {
+            container.MarkNetChanged();
+        }
+
+        return replaced;
+    }
+};
+
+template <class K>
+struct ContainerValueAccess<NetSet<K>> : ContainerValueAccess<OrderedSet<K>> {
+    static constexpr RuntimeElementIdentity Identity = RuntimeElementIdentity::Key;
+
+    static Result<void> Replace(NetSet<K>& container, usize count, Allocator& allocator, void* user,
+                                RuntimeContainerOps::FillFunction fill) noexcept {
+        auto replaced =
+            ContainerValueAccess<OrderedSet<K>>::Replace(container, count, allocator, user, fill);
+        if (replaced) {
+            container.MarkNetChanged();
+        }
+
+        return replaced;
+    }
+};
+
+template <class T>
+constexpr auto ContainerBindFunction() noexcept
+    -> void (*)(void*, const NetFieldBinding&) noexcept {
+    if constexpr (ContainerValueAccess<T>::Identity == RuntimeElementIdentity::None) {
+        return nullptr;
+    } else {
+        return [](void* container, const NetFieldBinding& binding) noexcept {
+            static_cast<T*>(container)->BindNetField(binding);
+        };
+    }
+}
+
 // T의 컨테이너 연산 표다(정적 수명). 컨테이너가 아니면 null이다.
 //
 // 사용 예:
@@ -284,7 +433,8 @@ const RuntimeContainerOps* ContainerOpsOf() noexcept {
             [](void* container, usize count, Allocator& allocator, void* user,
                RuntimeContainerOps::FillFunction fill) noexcept -> Result<void> {
                 return Access::Replace(*static_cast<T*>(container), count, allocator, user, fill);
-            }};
+            },
+            Access::Identity, ContainerBindFunction<T>()};
         return &Ops;
     } else {
         return nullptr;

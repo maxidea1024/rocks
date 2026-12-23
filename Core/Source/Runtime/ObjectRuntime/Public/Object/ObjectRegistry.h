@@ -34,6 +34,9 @@ class PathCursor;
 // 시험 전용 내부 계수 통로다(정의는 ObjectRuntime/Private/ObjectRegistryAccess.h).
 struct ObjectRegistryAccess;
 
+// 원소 단위로 복제하는 컨테이너의 공통 부분이다(Object/NetContainers.h).
+class NetContainerBase;
+
 // 스크립트 재정의 dispatch의 슬롯 조회 통로다(정의는 ObjectRuntime/Private/ScriptProxy.cpp).
 struct ScriptObjectAccess;
 
@@ -1123,6 +1126,7 @@ private:
     friend Result<void> detail::SetPathMemberReference(detail::PathCursor&, ObjectRef<T>&,
                                                        ObjectHandle) noexcept;
     friend struct detail::ObjectRegistryAccess;
+    friend class detail::NetContainerBase;
     friend struct detail::ScriptObjectAccess;
     friend class ObjectBatchPublish;
     friend class PreparedStructElements;
@@ -1372,6 +1376,8 @@ private:
                                 Guid targetId, uint32 index) noexcept;
     // 복제 필드의 변경 표시다(ObjectRegistryNetDirty.cpp). 켠 객체를 다른 스레드가 쓰면 Fatal이다.
     void MarkNetWritten(ObjectHandle object, Guid field) noexcept;
+    // 원소 단위 컨테이너 필드에 자기 자리를 알려 준다.
+    void BindNetContainers(const Slot& slot) noexcept;
     void SetNetWatched(Slot& slot, bool on) noexcept;
     void NetReclaimed(ReclaimWork& work) noexcept;
     // 쓰기 경로의 통지(CN1b — CN-D10). NotifyWatched는 객체에 통지 상태가 있는지(구독자 있음 — 소유

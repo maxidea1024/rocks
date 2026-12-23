@@ -45,6 +45,19 @@ public:
     // 틀린 bit는 reader를 실패로 만들고 성공을 돌려준다. 오류는 할당 실패뿐이다.
     Result<void> Read(const NetValueNode& node, NetBitReader& reader, uint8* cell,
                       NetAudience audience) noexcept;
+
+    // 원소 단위 컨테이너(IsKeyedForm)의 일이다.
+    //
+    // 새로 양자화한 칸 fresh로 cell을 바꾸고 바뀐 원소와 지운 키에 context의 순번을 적는다. 같으면
+    // fresh를 버리고 거짓이다. 실패하면 fresh는 돌아가고 cell은 그대로다.
+    Result<bool> AdoptKeyed(const NetValueNode& node, uint8* cell, uint8* fresh) noexcept;
+    void WriteKeyed(const NetValueNode& node, const uint8* cell, uint32 since, NetBitWriter& writer,
+                    NetAudience audience) noexcept;
+    // 전체나 delta를 읽어 cell을 바꾼다. 결과는 바뀌었는지다. 틀린 bit면 reader가 실패가 되고,
+    // 실패하면 cell은 그대로다.
+    Result<bool> ReadKeyed(const NetValueNode& node, NetBitReader& reader, uint8* cell,
+                           NetAudience audience) noexcept;
+
     bool IsSame(const NetValueNode& node, const uint8* left, const uint8* right) const noexcept;
     void Release(const NetValueNode& node, uint8* cell) noexcept;
 
@@ -55,6 +68,7 @@ public:
 
 private:
     struct EntryVisit;
+    struct KeyCursor;
 
     const NetValueNode& Child(const NetValueNode& node, uint32 index) const noexcept {
         return nodes_[node.firstChild + index];
@@ -76,6 +90,17 @@ private:
     Result<void> ReadEntries(const NetValueNode& node, NetBitReader& reader, uint8* cell,
                              NetAudience audience) noexcept;
 
+    bool IsSameEntry(const NetValueNode& node, const uint8* left,
+                     const uint8* right) const noexcept;
+    bool NextKey(const NetValueNode& key, Span<KeyCursor> cursors) const noexcept;
+    // cell의 옛 내용과 fresh의 새 원소를 견줘 이력 블록을 만든다. 성공하면 지운 키의 칸을 옛
+    // 내용에서 옮겨 간다(옛 칸은 0이 된다).
+    Result<NetStateBlock*> MakeHistory(const NetValueNode& node, uint8* cell,
+                                       const uint8* fresh) noexcept;
+    void ReleaseHistory(const NetValueNode& node, uint8* cell) noexcept;
+    Result<bool> MergeDelta(const NetValueNode& node, uint8* cell, uint8* changed, uint8* removed,
+                            NetBitReader& reader) noexcept;
+
     // Map·Set 원소의 순서다(키의 상태로 정한다).
     int CompareKeys(const NetValueNode& key, const uint8* left, const uint8* right) const noexcept;
 
@@ -90,6 +115,23 @@ struct NetSoftCell {
     AssetId asset{};
     NetStateBlock* path = nullptr;
 };
+
+// 상태 칸의 원소 단위 컨테이너다. entries는 Map·Set의 블록과 같고, history는 권한 쪽에만 있다.
+struct NetKeyedCell {
+    NetStateBlock* entries = nullptr;
+    NetStateBlock* history = nullptr;
+};
+
+// 원소가 entries개일 때 남겨 두는 지운 키(묘비)의 상한이다. 넘으면 오래된 것을 버린다.
+constexpr uint32 NetTombstoneLimit(uint32 entries) noexcept {
+    return entries > 16 ? entries : 16;
+}
+
+// 이쪽에 대상이 없으면 읽을 때 null이 되는 값이다. 키라면 순서와 유일함이 달라질 수 있다.
+constexpr bool IsReferenceForm(NetValueForm form) noexcept {
+    return form == NetValueForm::Asset || form == NetValueForm::Class ||
+           form == NetValueForm::SoftObject || form == NetValueForm::Name;
+}
 
 // soft 참조 경로의 byte 상한이다.
 inline constexpr uint32 NetMaxSoftPathBytes = NetDefaultStringBytes;

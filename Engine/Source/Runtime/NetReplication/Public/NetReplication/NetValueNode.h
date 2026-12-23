@@ -31,7 +31,13 @@ enum class NetValueForm : uint8 {
     Map,
     Optional,
     FixedArray,
+    KeyedMap, // NetMap, 그리고 원소 ID를 키로 하는 NetArray·NetList. 바뀐 키만 보낼 수 있다
+    KeyedSet, // NetSet
 };
+
+constexpr bool IsKeyedForm(NetValueForm form) noexcept {
+    return form == NetValueForm::KeyedMap || form == NetValueForm::KeyedSet;
+}
 
 // 실수·벡터·회전을 정수로 바꾸는 방식이다. schema 해시에 들어간다.
 enum class NetEncodingKind : uint8 {
@@ -79,7 +85,7 @@ struct NetValueNode {
     uint64 span = 0;
     // 컨테이너·문자열의 상한이다. FixedArray는 원소 수다.
     uint32 maxCount = 0;
-    // 컨테이너 원소 칸 하나의 크기다(Map은 키와 값).
+    // 컨테이너 원소 칸 하나의 크기다(Map·KeyedMap은 키와 값).
     uint32 entrySize = 0;
     uint32 firstChild = 0;
     uint32 childCount = 0;

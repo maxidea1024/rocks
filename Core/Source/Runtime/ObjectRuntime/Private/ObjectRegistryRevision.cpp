@@ -125,13 +125,16 @@ Result<uint32> ObjectRegistry::ReplaceRevision(const ObjectAccessContext& access
         processing_ = false;
     }
 
+    // 아래 소멸자가 복제 필드를 고치면 새 타입의 번호로 표시한다. 그 전에 sink가 새 타입을 안다.
+    if (slot->netWatched) {
+        BindNetContainers(*slot);
+        netDirtySink_->OnNetTypeReplaced(handle);
+    }
+
     // 지운 구독의 소멸(포획 값의 소멸자가 Registry를 다시 부를 수 있다)과 옛 lease 반환은 상태를 다
     // 바꾼 뒤 잠금 밖이다.
     removed.Clear();
     previous.Reset();
-    if (slot->netWatched) {
-        netDirtySink_->OnNetTypeReplaced(handle);
-    }
 
     return Result<uint32>::Success(dropped.Value());
 }

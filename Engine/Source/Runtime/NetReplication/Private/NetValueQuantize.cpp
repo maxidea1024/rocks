@@ -224,6 +224,8 @@ Result<void> NetValueOps::Quantize(const NetValueNode& node, const void* value,
     case NetValueForm::Map:
     case NetValueForm::Optional:
     case NetValueForm::FixedArray:
+    case NetValueForm::KeyedMap:
+    case NetValueForm::KeyedSet:
         return QuantizeEntries(node, value, cell);
     }
 
@@ -301,9 +303,9 @@ Result<void> NetValueOps::QuantizeEntries(const NetValueNode& node, const void* 
         return Result<void>::Failure(visit.error);
     }
 
-    return node.form == NetValueForm::Set || node.form == NetValueForm::Map
-               ? SortEntries(node, cell)
-               : Result<void>::Success();
+    const bool sorted =
+        node.form == NetValueForm::Set || node.form == NetValueForm::Map || IsKeyedForm(node.form);
+    return sorted ? SortEntries(node, cell) : Result<void>::Success();
 }
 
 Result<void> NetValueOps::SortEntries(const NetValueNode& node, uint8* cell) noexcept {
@@ -469,7 +471,9 @@ Result<void> NetValueOps::Dequantize(const NetValueNode& node, const uint8* cell
         break;
     case NetValueForm::List:
     case NetValueForm::Set:
-    case NetValueForm::Map: {
+    case NetValueForm::Map:
+    case NetValueForm::KeyedMap:
+    case NetValueForm::KeyedSet: {
         const auto* block = Load<NetStateBlock*>(cell);
         return DequantizeEntries(node, block != nullptr ? block->Data() : nullptr,
                                  block != nullptr ? block->count : 0, value);
@@ -513,6 +517,18 @@ Result<void> NetValueOps::DequantizeEntries(const NetValueNode& node, const uint
         });
 }
 
+bool NetValueOps::IsSameEntry(const NetValueNode& node, const uint8* left,
+                              const uint8* right) const noexcept {
+    for (uint32 child = 0; child < node.childCount; ++child) {
+        const NetValueNode& part = Child(node, child);
+        if (!IsSame(part, left + part.stateOffset, right + part.stateOffset)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 bool NetValueOps::IsSame(const NetValueNode& node, const uint8* left,
                          const uint8* right) const noexcept {
     if (!node.hasBlocks) {
@@ -521,12 +537,9 @@ bool NetValueOps::IsSame(const NetValueNode& node, const uint8* left,
 
     const auto sameEntries = [&](const uint8* a, const uint8* b, usize count) noexcept {
         for (usize index = 0; index < count; ++index) {
-            for (uint32 child = 0; child < node.childCount; ++child) {
-                const NetValueNode& part = Child(node, child);
-                const usize offset = index * node.entrySize + part.stateOffset;
-                if (!IsSame(part, a + offset, b + offset)) {
-                    return false;
-                }
+            const usize offset = index * node.entrySize;
+            if (!IsSameEntry(node, a + offset, b + offset)) {
+                return false;
             }
         }
 
@@ -556,7 +569,9 @@ bool NetValueOps::IsSame(const NetValueNode& node, const uint8* left,
     }
     case NetValueForm::List:
     case NetValueForm::Set:
-    case NetValueForm::Map: {
+    case NetValueForm::Map:
+    case NetValueForm::KeyedMap: // 이력은 값이 아니다
+    case NetValueForm::KeyedSet: {
         const auto* a = Load<NetStateBlock*>(left);
         const auto* b = Load<NetStateBlock*>(right);
         if (a == nullptr || b == nullptr) {
@@ -592,6 +607,10 @@ void NetValueOps::Release(const NetValueNode& node, uint8* cell) noexcept {
     case NetValueForm::FixedArray:
         releaseEntries(cell, node.maxCount);
         return;
+    case NetValueForm::KeyedMap:
+    case NetValueForm::KeyedSet:
+        ReleaseHistory(node, cell);
+        break;
     default:
         break;
     }

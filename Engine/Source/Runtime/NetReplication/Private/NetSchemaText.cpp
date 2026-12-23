@@ -51,6 +51,10 @@ const char* FormName(NetValueForm form) noexcept {
         return "optional";
     case NetValueForm::FixedArray:
         return "fixed array";
+    case NetValueForm::KeyedMap:
+        return "keyed map";
+    case NetValueForm::KeyedSet:
+        return "keyed set";
     }
 
     return "none";

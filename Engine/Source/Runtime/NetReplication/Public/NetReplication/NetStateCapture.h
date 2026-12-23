@@ -49,7 +49,8 @@ public:
     // 오류는 ObjectRegistry::SetNetDirtySink와 같다.
     ROCKS_NETREPLICATION_API Result<void> TryAttach() noexcept;
 
-    // 객체의 복제를 시작한다. 실패하면 아무것도 바뀌지 않는다. 오류: 이미 있으면 AlreadyExists,
+    // 객체의 복제를 시작한다. 실패하면 등록되지 않는다(그 타입의 빈 pool은 남을 수 있다 —
+    // NetStateStore::ReleaseEmptyPools). 오류: 이미 있으면 AlreadyExists,
     // 살아 있지 않으면 StaleHandle·Destroyed, 붙지 않았으면 InvalidArgument, schema를 만들 수
     // 없으면 NetSchemaCache::Find의 오류, OutOfMemory.
     ROCKS_NETREPLICATION_API Result<NetStateRef> Add(ObjectHandle object, NetStateOrigin origin,
@@ -75,11 +76,25 @@ public:
     ROCKS_NETREPLICATION_API Result<NetCaptureResult>
     Capture(uint32 revision, const NetValueContext& context) noexcept;
 
-    // 마지막 Capture에서 생기거나 값이 바뀐 객체다. 다음 Capture까지 유효하지만, 그 사이에 뺀
-    // 객체의 자리가 들어 있을 수 있다(NetStateStore::Contains).
+    // 마지막 Capture에서 생기거나 값이 바뀐 객체다. 그 뒤에 빠지거나 회수된 객체는 여기서도 빠진다.
+    // 다음 Capture, 추가, 제거, 회수 가운데 먼저 오는 것까지 유효하다.
     Span<const NetStateRef> Changed() const noexcept {
         return changed_.View();
     }
+
+    // 표시 없이 바뀐 필드를 찾는다(개발 도구 — net.debug.verify_dirty). 등록 객체의 1/portion을
+    // 살피고 다음 호출은 그 뒤를 잇는다. Capture 다음에 부른다. 찾으면 타입의 필드마다 한 번 오류를
+    // 남기고 net.repl.missed_dirty에 더한다. 상태도 dirty도 바꾸지 않으므로 다음에도 다시 찾는다.
+    // 결과는 찾은 수다.
+    //
+    // 양자화한 값으로 비교하므로 정밀도보다 작은 차이는 찾지 못한다. dirty로 남은 필드, 첫 패스를
+    // 기다리거나 파괴 요청된 객체, 양자화할 수 없는 값은 건너뛴다. 오류: portion이 0이면
+    // InvalidArgument, 객체를 읽을 수 없으면 Registry의 오류.
+    //
+    // 사용 예:
+    //   (void)capture.VerifyDirty(60, context); // 60 tick에 한 바퀴
+    ROCKS_NETREPLICATION_API Result<uint32> VerifyDirty(uint32 portion,
+                                                        const NetValueContext& context) noexcept;
 
 private:
     void OnNetFieldDirty(ObjectHandle object, uint32 field) noexcept override;
@@ -88,8 +103,11 @@ private:
 
     Result<SharedPtr<const NetTypeSchema>> SchemaOf(ObjectHandle object) noexcept;
     Result<void> CaptureBaseline(NetStateRef ref, const NetValueContext& context) noexcept;
-    void CaptureObject(NetStateRef ref, const Object& object, uint32 revision,
-                       const NetValueContext& context, NetCaptureResult& result) noexcept;
+    void CaptureObject(NetStateRef ref, const Object& object, const NetValueContext& context,
+                       NetCaptureResult& result) noexcept;
+    uint32 VerifyObject(NetStateRef ref, const Object& object,
+                        const NetValueContext& context) noexcept;
+    void DropChanged(NetStateRef ref) noexcept;
     void Forget(ObjectHandle object, NetStateRef ref) noexcept;
 
     ObjectRegistry* registry_;
@@ -100,6 +118,8 @@ private:
     Array<NetStateRef> refs_;
     Array<NetStateRef> changed_;
     uint32 lastRevision_ = 0;
+    // VerifyDirty가 다음에 볼 refs_의 자리다.
+    usize verifyNext_ = 0;
 };
 
 } // namespace rocks::net

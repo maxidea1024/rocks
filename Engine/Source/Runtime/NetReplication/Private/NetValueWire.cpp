@@ -3,6 +3,8 @@
 #include "NetTextCell.h"
 #include "NetValueOps.h"
 
+#include <Platform/Fatal.h>
+
 namespace rocks::net {
 
 using scalar_cell::Load;
@@ -42,11 +44,6 @@ void ReadInteger(const NetValueNode& node, NetBitReader& reader, uint8* cell) no
     if (scalar_cell::LoadInteger(node.kind, cell) != value) {
         reader.MarkFailed();
     }
-}
-
-constexpr bool IsReferenceForm(NetValueForm form) noexcept {
-    return form == NetValueForm::Asset || form == NetValueForm::Class ||
-           form == NetValueForm::SoftObject || form == NetValueForm::Name;
 }
 
 void WriteGuid(NetBitWriter& writer, const Guid& id) noexcept {
@@ -138,6 +135,10 @@ void NetValueOps::Write(const NetValueNode& node, const uint8* cell, NetBitWrite
     }
     case NetValueForm::FixedArray:
         writeEntries(cell, node.maxCount);
+        return;
+    case NetValueForm::KeyedMap:
+    case NetValueForm::KeyedSet:
+        WriteKeyed(node, cell, 0, writer, audience);
         return;
     }
 }
@@ -268,6 +269,10 @@ Result<void> NetValueOps::Read(const NetValueNode& node, NetBitReader& reader, u
     case NetValueForm::Optional:
     case NetValueForm::FixedArray:
         return ReadEntries(node, reader, cell, audience);
+    case NetValueForm::KeyedMap:
+    case NetValueForm::KeyedSet:
+        // 이전 상태가 있어야 읽을 수 있다. 필드 자체로만 있으므로 NetSchema가 ReadKeyed로 읽는다.
+        platform::Fatal("NetSchema: a keyed container is read together with its state");
     }
 
     return Result<void>::Success();
