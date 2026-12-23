@@ -18,6 +18,7 @@
 | 영속 형태 | CodeLiteral(키) 저장·읽기에서 코드의 지금 원문이 보임(코드 원문을 바꾼 뒤에도), 등록부에 없는 키는 Error와 저장된 원문, 읽은 노드는 intern되지 않음(반복 읽기에 intern 수 불변), Empty·Invariant·Localized 왕복, `IsIdentical` |
 | 조합 이력(LZ7a) | `TextHistory`: 형태마다 고정 byte와 왕복(`IsIdentical`·다시 쓴 byte 같음 — 잎 셋·중첩 Format·Integer·숫자 셋·NaN·int64 최소·내부 NUL), 읽은 문구가 번역 문맥에서 다시 풀림(복수형 포함), 코드 원문이 바뀌면 지금 원문으로, 인자가 어긋난 pattern은 `{Name}`과 `missingArguments`(Fatal 아님), 잎·빈 Text·메타데이터 인자 Unsupported와 `out` 그대로, 모든 자리 잘림·byte마다 바꾼 값이 `CheckTextHistory`와 `ReadTextHistory`에서 같은 판정, 규칙마다 CorruptData, 깊이 64·65, 노드 1024·1025(공유 노드가 두 배씩 펴지는 DAG 포함), 1 MiB, 할당 실패 sweep의 누수 0 |
 | 조합 이력 codec(LZ7b) | `TextWire`: 형태 4 고정 byte·왕복·빈 이력·칸 불일치 거부. `TextGraph`: 필드·배열·정적 배열·Map 값·struct 멤버의 조합 문구 왕복과 다시 저장한 byte 같음, 손상 이력은 1단계 CorruptData(객체 그대로), 2단계 할당 실패 rollback, 이력 안 id는 재발급하지 않음, 단일 값 비교(`SameFieldValue`)가 조합 문구를 이력 구조로 견줌(숫자 종류가 다르면 다름). `text-check`·JSON은 앞과 같음 |
+| 받은 문구(LZ7c) | `ReceivedText`: 읽기 순서(Loc·등록부·받은 원문)와 거부가 저장된 문구 읽기와 같음, 모르는 키 1100개와 모르는 키가 든 이력을 등록부를 채우기 전·뒤에 읽어도 로그 0, 그 뒤 저장된 문구의 빠진 키는 키마다 한 번 알림, 할당 실패 sweep의 누수 0 |
 | intern 빠른 길 | 주소로 찾기, 모듈 내림 통지 뒤 그 범위 주소 항목 삭제·같은 주소의 다른 내용은 내용 해시로 다시 찾음 |
 | 패턴 마커 | 코드·에셋 문구는 패턴(`'{'` → `{`), Invariant·메타데이터는 글자 그대로(`Invariant("{")`가 `{`), `Invariant`를 Format 패턴으로 쓸 때만 해석 |
 | Format 처리 출처 | 코드 패턴 불일치는 개발 Fatal, 에셋 패턴 불일치는 Error와 원문 패턴(에디터가 죽지 않음) |

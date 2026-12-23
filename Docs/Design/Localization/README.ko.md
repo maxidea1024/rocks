@@ -57,4 +57,5 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론 `C:\github\UnrealEngine`)다. 경
 | 7 | 2026-12-07 | LZ1e 구현 반영: `TextContextSnapshot`(사슬·전역 revision·`Source()`·무효 문맥 거부)과 사슬 조회 규칙, 빈 사슬은 진단을 세지 않음(5.6절), `TextContextProvider`·`SourceTextContextProvider`(8.3절), `ResolveText`는 `Localization/TextContext.h`로, 스플래시·진행 보고 문서의 문맥 표기 |
 | 9 | 2026-12-11 | Sparks 세션(ScriptRuntime EI5b3a)이 스크립트 쪽 API를 더함: `Text::ScriptCode`·`Text::FindCodeText`, 등록부 조회의 놓친 키 기록 선택(4.9절), 6.3절 구현 위치 |
 | 10 | 2026-12-23 | LZ7 설계: 조합 이력(Format·Integer)의 저장·전송 형태 — `TextHistory.h`, wire Text 형태 4(4.9절), 서버 문구(8.6절) |
+| 11 | 2026-12-23 | LZ7c: 네트워크에서 받은 문구 읽기 `ReceivedText.h`(4.9절·8.6절 — 네트워킹 요청) |
 | 8 | 2026-12-07 | LZ2 하위 단계(LZ2a–d)와 UI·Strata 세션 조율(11장), LZ2a 설계와 구현 반영: 호스트 문맥·`Application` 공급자·기본 공급자 설치 범위·`Element::ApplyTextContext`·`TextLabel::BindText`·`RefreshText`·`TextShaper::ShapeStyled`(9.2a절), 9.3절 문맥 반영은 프레임마다 보기 |

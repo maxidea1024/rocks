@@ -1,6 +1,7 @@
 #include "LocalizationInternal.h"
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
+#include <Localization/ReceivedText.h>
 #include <Localization/TextHistory.h>
 #include <Localization/TextKey.h>
 
@@ -189,6 +190,14 @@ private:
 
 } // namespace
 
+// 이력이 어디서 왔는지다. 이 프로세스에 없는 키를 알릴지를 정한다.
+enum class TextHistoryOrigin : uint8 {
+    // 저장한 데이터다. 없는 키는 코드에서 지운 문구라 한 번 알린다(Text::CodeLiteral).
+    Stored,
+    // 네트워크 상대가 보냈다. 키를 지어낼 수 있어 알리지도 기록하지도 않는다(ReceivedText.h).
+    Received
+};
+
 // Text의 friend다(노드를 읽고, 만든 노드를 Text로 돌려준다).
 class TextHistoryCodec {
 public:
@@ -196,7 +205,41 @@ public:
         return text.node_;
     }
 
-    explicit TextHistoryCodec(Span<const uint8> bytes) noexcept : reader_(bytes) {
+    TextHistoryCodec(Span<const uint8> bytes, TextHistoryOrigin origin) noexcept
+        : reader_(bytes), origin_(origin) {
+    }
+
+    // 이력 하나를 Text로 만든다.
+    static Result<Text> Make(Span<const uint8> bytes, TextHistoryOrigin origin) noexcept {
+        TextHistoryCodec codec(bytes, origin);
+        Text made;
+        if (auto read = codec.Run(&made); !read) {
+            return Result<Text>::Failure(read.Error());
+        }
+
+        return Result<Text>::Success(Move(made));
+    }
+
+    // 받은 코드 문구다. 검사와 읽기 순서(intern, 등록부, 함께 온 원문)는 Text::CodeLiteral과 같다.
+    static Result<Text> ReceivedCodeText(StringView key, StringView source) noexcept {
+        if (!IsValidTextKey(key)) {
+            return Result<Text>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (source.ByteCount() > TextCreateLimits{}.maxSourceBytes) {
+            return Result<Text>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        if (auto valid = source.ValidateUtf8(); !valid) {
+            return Result<Text>::Failure(valid.Error());
+        }
+
+        auto found = Text::FindCodeText(key);
+        if (found || found.Error() != ErrorCode::NotFound) {
+            return found;
+        }
+
+        return Text::NewCodeText(key, source);
     }
 
     // 이력 하나를 끝까지 읽는다. out이 null이면 검사만 한다.
@@ -330,7 +373,9 @@ private:
             return read;
         }
 
-        return Adopt(Text::CodeLiteral(key, source), *out);
+        return Adopt(origin_ == TextHistoryOrigin::Received ? ReceivedCodeText(key, source)
+                                                            : Text::CodeLiteral(key, source),
+                     *out);
     }
 
     Result<void> ReadSigned(TextKind kind, Text* out) noexcept {
@@ -436,6 +481,7 @@ private:
     }
 
     ByteReader reader_;
+    TextHistoryOrigin origin_;
     uint32 nodes_ = 0;
     // 지금 읽는 Format들의 인자 이름 자리다(바깥 것부터 쌓는다). 이름마다 값 노드가 따르므로 노드
     // 한도만큼이면 된다. 재귀 칸마다 두지 않아 호출 스택이 작다.
@@ -470,18 +516,21 @@ Result<void> WriteTextHistory(const Text& text, Array<uint8>& out) noexcept {
 }
 
 Result<void> CheckTextHistory(Span<const uint8> bytes) noexcept {
-    detail::TextHistoryCodec codec(bytes);
+    // 검사는 키를 찾지 않으므로 출처와 무관하다.
+    detail::TextHistoryCodec codec(bytes, detail::TextHistoryOrigin::Stored);
     return codec.Run(nullptr);
 }
 
 Result<Text> ReadTextHistory(Span<const uint8> bytes) noexcept {
-    detail::TextHistoryCodec codec(bytes);
-    Text made;
-    if (auto read = codec.Run(&made); !read) {
-        return Result<Text>::Failure(read.Error());
-    }
+    return detail::TextHistoryCodec::Make(bytes, detail::TextHistoryOrigin::Stored);
+}
 
-    return Result<Text>::Success(Move(made));
+Result<Text> ReadReceivedCodeText(StringView key, StringView receivedSource) noexcept {
+    return detail::TextHistoryCodec::ReceivedCodeText(key, receivedSource);
+}
+
+Result<Text> ReadReceivedTextHistory(Span<const uint8> bytes) noexcept {
+    return detail::TextHistoryCodec::Make(bytes, detail::TextHistoryOrigin::Received);
 }
 
 } // namespace rocks
