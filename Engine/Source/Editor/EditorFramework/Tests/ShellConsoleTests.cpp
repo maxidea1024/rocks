@@ -31,6 +31,8 @@ namespace {
 
 // Registry 문맥 ID다(시험 전용 고정 값).
 constexpr ContextId ConsoleTestContext{0x434f4e534f4c4554, 1};
+// 기본 영역 테이블에 없는 이름의 첫 마디다.
+constexpr StringView ConsoleTestRegion = "strata";
 constexpr StringView ConsoleTestName = "strata.console_test.amount";
 constexpr Vec2 ConsoleTestViewport{800, 400};
 
@@ -45,6 +47,7 @@ struct ConsoleScene {
         REQUIRE(made);
         config = Move(made.Value());
         REQUIRE(config->Initialize());
+        REQUIRE(config->RegisterConsoleRegion(ConsoleTestRegion));
         REQUIRE(config->Register(ConsoleTestVar));
     }
 
