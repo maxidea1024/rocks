@@ -454,6 +454,49 @@ TEST(ParticleDrawTable_CullsParticles) {
     CHECK(bench.Batches(render::MeshPass::BasePass).IsEmpty());
 }
 
+// 투명 입자는 물체의 정렬 우선순위가 거리를 이기고, 같은 물체의 묶음은 sortOrderHint 순이다. 투명
+// 묶음은 정렬 설정대로 정렬하고 base pass에 들지 않는다.
+TEST(ParticleDrawTable_TranslucentOrder) {
+    Bench bench;
+    renderer_test::TestMaterialOptions options;
+    options.blendMode = BlendMode::Translucent;
+    const renderer_test::TestMaterial translucent(bench.allocator, options);
+    REQUIRE(translucent.ready && bench.materials.table.Add(Material(1), translucent.Desc()));
+    // 물체 0은 가깝지만 우선순위가 낮아(먼저 그림) 앞에 온다.
+    RenderInstanceAdd adds[] = {
+        {Instance(0), ParticleObject(Mat4d::Translation(Vec3d(100.0, 0.0, 0.0)))},
+        {Instance(1), ParticleObject(Mat4d::Translation(Vec3d(900.0, 0.0, 0.0)))}};
+    adds[0].desc.translucencySortPriority = -1;
+    REQUIRE(bench.AddObjects(adds));
+    const float values[6] = {10.0f, 20.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    RenderParticleBatch batches[3] = {PositionBatch(2), PositionBatch(2), PositionBatch(2)};
+    for (RenderParticleBatch& batch : batches) {
+        batch.material = Material(1);
+        batch.sort.mode = RenderParticleSortMode::ViewDepth;
+    }
+
+    batches[0].object = Instance(1);
+    batches[1].sortOrderHint = 5;
+    batches[2].sortOrderHint = -5;
+    RenderParticleFrame frame;
+    frame.values = values;
+    frame.batches = batches;
+    REQUIRE(bench.Build(frame));
+    bench.table.BeginView(ParticleSortView{});
+    const uint32 rows[] = {0, 1};
+    Array<uint32> indices(bench.allocator);
+    Array<render::InstanceBatch> drawn(bench.allocator);
+    REQUIRE(render::AppendTranslucentBatches(
+        bench.scene, bench.gpu, rows, render::MeshPass::Translucent, Vec3d(0.0, 0.0, 0.0), 1024,
+        bench.allocator, indices, drawn, nullptr, 0, &bench.table));
+    REQUIRE(drawn.Size() == 3);
+    CHECK(drawn[0].particleDraw == 2 && drawn[1].particleDraw == 1 && drawn[2].particleDraw == 0);
+    CHECK(drawn[0].offset != ParticleIdentityIndices);
+    CHECK(bench.Batches(render::MeshPass::BasePass).IsEmpty());
+    const uint32 depthOrder[2] = {1, 0};
+    CHECK(Same(bench.Order(ParticleSortView{}), depthOrder));
+}
+
 // 묶음의 덮어쓰기 상수는 같은 값을 준 머티리얼의 상수와 같다. 목록이 같은 이웃 묶음은 한 벌을 같이
 // 쓰고, 틀린 항목은 무시하며, 머티리얼 행은 바뀌지 않는다.
 TEST(ParticleDrawTable_MaterialOverrides) {
