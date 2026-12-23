@@ -9,9 +9,10 @@
 namespace rocks::detail {
 namespace {
 
-// from 뒤에 쌓인 진단을 남긴다. 앞의 것은 다른 쪽의 것이라 그대로 둔다.
-void ReportConfigDiagnostics(config::ConfigContext& settings, StringView feature,
-                             usize from) noexcept {
+// from 뒤에 쌓인 진단을 남긴다. 앞의 것은 다른 쪽의 것이라 그대로 둔다. 모음이 차면 개수만 남으므로
+// omitted 뒤로 몇 개를 잃었는지도 말한다.
+void ReportConfigDiagnostics(config::ConfigContext& settings, StringView feature, usize from,
+                             uint64 omitted) noexcept {
     const config::ConfigDiagnostics& all = settings.Diagnostics();
     for (usize index = from; index < all.Count(); ++index) {
         const config::ConfigDiagnostic item = all.Get(index);
@@ -27,6 +28,13 @@ void ReportConfigDiagnostics(config::ConfigContext& settings, StringView feature
                          item.message);
         }
     }
+
+    if (all.Omitted() > omitted) {
+        Log::Warning(LogGameFeatures,
+                     "{Feature}: {Count} more problems in its settings files were not kept "
+                     "because earlier problems filled the list; fix those first",
+                     feature, all.Omitted() - omitted);
+    }
 }
 
 } // namespace
@@ -34,6 +42,7 @@ void ReportConfigDiagnostics(config::ConfigContext& settings, StringView feature
 Result<bool> ApplyGameFeatureConfig(config::ConfigContext& settings, StringView feature,
                                     StringView directory) noexcept {
     const usize from = settings.Diagnostics().Count();
+    const uint64 omitted = settings.Diagnostics().Omitted();
     auto added = config::LoadTaggedConfigFiles(settings, platform::PhysicalFileSystem(),
                                                config::ConfigLayer::Feature, feature, directory);
     ErrorCode error = added ? ErrorCode::None : added.Error();
@@ -44,7 +53,7 @@ Result<bool> ApplyGameFeatureConfig(config::ConfigContext& settings, StringView 
         }
     }
 
-    ReportConfigDiagnostics(settings, feature, from);
+    ReportConfigDiagnostics(settings, feature, from, omitted);
     return error == ErrorCode::None ? Result<bool>::Success(added.Value() != 0)
                                     : Result<bool>::Failure(error);
 }

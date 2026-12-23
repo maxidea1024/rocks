@@ -545,11 +545,34 @@ Result<void> GameInstance::RunLogin(World& world, ObjectHandle director, ObjectH
     (void)world.With<PlayerController>(
         created, [](PlayerController& value) noexcept { value.NotifyReceivedPlayer(); });
     for (usize index = 0; index < services_->subsystems.Count(); ++index) {
+        // 앞의 hook이 플레이어를 내보냈거나 World를 없앴으면 알릴 것이 없다.
+        if (!IsLoggedIn(world, player, created)) {
+            break;
+        }
+
         services_->subsystems.At(index)->OnPlayerJoined(*this, world, created);
+    }
+
+    if (currentWorld_ != &world) {
+        return Result<void>::Failure(ErrorCode::Cancelled);
     }
 
     return world.With<GameDirector>(
         director, [created](GameDirector& value) noexcept { value.PostLogin(created); });
+}
+
+bool GameInstance::IsLoggedIn(World& world, ObjectHandle player,
+                              ObjectHandle playerController) noexcept {
+    // 없어진 World는 읽지 않는다.
+    if (currentWorld_ != &world || world.IsDestroyRequested(playerController)) {
+        return false;
+    }
+
+    const auto linked = world.With<PlayerController>(
+        playerController, [player](const PlayerController& value) noexcept {
+            return value.player_ == player && !value.playerLeaving_;
+        });
+    return linked && linked.Value();
 }
 
 void GameInstance::CleanupPlayers(World& world) noexcept {

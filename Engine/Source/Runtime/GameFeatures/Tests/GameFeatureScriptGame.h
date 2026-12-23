@@ -3,6 +3,7 @@
 #include "GameFeatureGameScene.h"
 
 #include <Base/InitializerList.h>
+#include <GameFeatures/GameFeatureScriptSubsystem.h>
 #include <GameplayInteractions/Tests/InteractionScriptSession.h>
 #include <ScriptRuntime/Tests/NamedProgramTestSupport.h>
 #include <ScriptWorld/ScriptWorldSubsystem.h>
@@ -16,7 +17,8 @@ struct FeatureScriptGame {
     FeatureScriptGame(const char* tag, const test::script_runtime::NamedProgram& namedProgram,
                       StringView schemaText) noexcept
         : program(namedProgram), schema(schemaText), compiled(allocator), game(tag) {
-        static const WorldSubsystemType worldTypes[] = {ScriptWorldSubsystem::Type()};
+        static const WorldSubsystemType worldTypes[] = {ScriptWorldSubsystem::Type(),
+                                                        GameFeatureScriptSubsystem::Type()};
         game.game.worldSubsystems = worldTypes;
     }
 

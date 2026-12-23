@@ -143,6 +143,20 @@
     },
     {
       "kind": "function",
+      "name": "rocks::GameFeatureScript::ReceiveActivation",
+      "id": "6a1a64ebf0ea4596849fb571a801c0c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::GameFeatureScript::ReceiveDeactivation",
+      "id": "970340167a00421c9038ba3991329345",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::GameFeatureSystem::IsActive",
       "id": "333128784a6c4ba2a1f7252d0dee2e3d",
       "aliases": [],

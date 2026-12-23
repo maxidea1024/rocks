@@ -950,10 +950,17 @@ TEST(PlayerSession_JoinHookRunsBeforePostLogin) {
     CHECK(TookEvents(failed));
     SessionDirector::failInit = false;
 
+    // 앞의 hook이 내보낸 플레이어는 뒤의 Subsystem에 오지 않는다.
     const ObjectHandle leaving = fixture.Join("acct-3", "Sora");
     REQUIRE(!leaving.IsNull());
-    HookB::leaveOnJoin = true;
+    eventCount = 0;
+    HookA::leaveOnJoin = true;
     (void)fixture.Login(leaving);
+    CHECK(eventCount >= 2 && strcmp(events[1], "a.joined") == 0);
+    for (uint32 index = 0; index < eventCount; ++index) {
+        CHECK(strcmp(events[index], "b.joined") != 0);
+    }
+
     REQUIRE(fixture.engine->RunFrame());
     REQUIRE(fixture.engine->RunFrame());
     CHECK(fixture.ActiveCount() == 1);

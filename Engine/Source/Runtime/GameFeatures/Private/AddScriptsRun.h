@@ -4,12 +4,12 @@
 #include <Core/Text/String.h>
 #include <GameFeatures/GameFeatureActionRun.h>
 #include <GameFeatures/GameFeatureScriptEntry.h>
-#include <Object/ObjectRefs.h>
+#include <Object/ObjectHandle.h>
 
 namespace rocks::detail {
 
-// GameFeatureActionAddScripts의 실행 객체다(Docs/Design/ModularGameplay 7.4절). World마다 만든
-// 객체를 쥔다.
+// GameFeatureActionAddScripts의 실행 객체다(Docs/Design/ModularGameplay 7.4절). 만든 객체의 주인은
+// World의 GameFeatureScriptSubsystem이고, 여기에는 끌 때 뺄 handle만 둔다.
 class AddScriptsRun final : public GameFeatureActionRun {
 public:
     explicit AddScriptsRun(Allocator& allocator) noexcept
@@ -24,12 +24,11 @@ public:
 private:
     struct Made {
         World* world = nullptr;
-        RootRef<Object> object;
+        ObjectHandle script;
     };
 
-    Result<RootRef<Object>> Create(World& world, TypeId scriptClass) noexcept;
     // world에 만든 것을 역순으로 끝낸다.
-    void DestroyIn(World& world) noexcept;
+    void RemoveFrom(World& world) noexcept;
 
     String feature_;
     Array<GameFeatureScriptEntry> entries_;

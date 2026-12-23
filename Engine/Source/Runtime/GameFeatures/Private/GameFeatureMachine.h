@@ -140,6 +140,11 @@ private:
     // World에 있는 플레이어를 out 뒤에 붙인다.
     Result<void> CollectPlayers(GameFeatureInstance& instance,
                                 Array<ObjectHandle>& out) const noexcept;
+    // player가 World에 살아 있는 플레이어의 PlayerController인지다.
+    static bool IsPlayer(World& world, ObjectHandle playerController) noexcept;
+    // 플레이어를 모든 action에 알린다. hook이 World를 없애거나 플레이어를 내보내면 거기서 그친다.
+    static void TellPlayer(GameFeatureRecord& record, GameFeatureInstance& instance, World& world,
+                           ObjectHandle playerController) noexcept;
     // 앞의 count개 action에서 World를 역순으로 뺀다. World가 없으면 아무것도 하지 않는다.
     void RemoveWorld(GameFeatureRecord& record, GameFeatureInstance& instance,
                      usize count) noexcept;
@@ -162,6 +167,15 @@ private:
     // 다음 프레임에도 할 일이 있는지 다시 본다.
     void RefreshPending() noexcept;
     void WarnLongHolds(double seconds) noexcept;
+
+    // World를 넣거나 빼며 action을 도는 중이다. hook이 그 World를 없애면 CloseWorld가 남은 몫을
+    // 마저 뺀다.
+    struct WorldWalk {
+        GameFeatureRecord* record = nullptr;
+        GameFeatureInstance* instance = nullptr;
+        // World를 가진 앞의 action 수다.
+        usize count = 0;
+    };
 
     Allocator& allocator_;
     Engine& engine_;
@@ -186,6 +200,7 @@ private:
     bool closed_ = false;
     // 정책에 묻는 중이다.
     bool asking_ = false;
+    WorldWalk walk_;
 };
 
 } // namespace detail

@@ -68,6 +68,19 @@ TEST(GameFeatureConfig_LaterFeatureWins) {
     CHECK(Passes(game) == DefaultPasses);
 }
 
+// 사용자와 명령줄의 값은 기능보다 세다.
+TEST(GameFeatureConfig_SessionValueWins) {
+    FeatureGame game("configsession");
+    REQUIRE(game.Add("Fish") != nullptr && game.AddFile("Fish", RenderFile, FivePasses));
+    REQUIRE(game.Start());
+    REQUIRE(game.settings.Context().AddAssignment(config::ConfigLayer::Session, "test",
+                                                  "Render.RenderGraph.maxPasses", "7"));
+    REQUIRE(game.Reach("Fish", State::Registered));
+    CHECK(Passes(game) == 7);
+    REQUIRE(game.Reach("Fish", State::Installed));
+    CHECK(Passes(game) == 7);
+}
+
 // 틀린 파일이 있으면 등록이 실패하고 맞는 파일의 값도 남지 않는다. 로그가 자리를 말한다.
 TEST(GameFeatureConfig_RejectedFileStopsTheRegistration) {
     GameFeatureLogs logs;

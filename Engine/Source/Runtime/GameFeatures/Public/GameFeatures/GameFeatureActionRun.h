@@ -58,15 +58,17 @@ public:
 
     // instance가 게임 World를 열 때마다(맵의 Actor가 놓이기 전), 그리고 켤 때 이미 연 World에
     // 부른다. OnInstanceAdded와 OnInstanceNetModeChanged 뒤다. 켤 때 실패하면 켜기가 실패하고,
-    // 나중에 연 World에서 실패하면 그 게임에서만 이 기능이 빠진다.
+    // 나중에 연 World에서 실패하면 그 게임에서만 이 기능이 빠진다. 여기서 그 World를 없앤 action은
+    // 실패한 것으로 본다.
     virtual Result<void> OnWorldAdded(GameFeatureInstance& instance, World& world) noexcept;
     // 끌 때와 그 World가 끝난 뒤다(OnInstanceRemoved 앞). 끝난 World의 Actor는 이미 없고, 누가
-    // World를 직접 없앴으면 저장소만 남아 있다. world 참조를 여기서 놓는다.
+    // World를 직접 없앴으면 저장소만 남아 있다. world 참조를 여기서 놓는다. World의 객체를
+    // RootRef로 쥐면 안 된다. World는 그것이 사라져야 끝나고, 이 hook은 그 뒤에 온다.
     virtual void OnWorldRemoved(GameFeatureInstance& instance, World& world) noexcept;
 
     // 플레이어가 PlayerController와 이어진 뒤, Pawn을 만들기 전이다. 접속한 사람도 온다. 켤 때 이미
-    // 있는 플레이어에는 OnWorldAdded 뒤에 부른다. 나갈 때의 hook은 없다. PlayerController가
-    // World에서 사라진다.
+    // 있는 플레이어에는 OnWorldAdded 뒤에 부른다. 앞의 hook이 내보낸 플레이어는 뒤의 action에 오지
+    // 않는다. 나갈 때의 hook은 없다. PlayerController가 World에서 사라진다.
     virtual void OnPlayerJoined(GameFeatureInstance& instance, World& world,
                                 ObjectHandle playerController) noexcept;
 };
