@@ -2,7 +2,7 @@
 
 [목차](README.ko.md) · [8장 편집 도구](08-EditorTools.ko.md)
 
-## 8.9 Sculpt 도구 세부(TN7, 2026-12-23, 개정 172)
+## 8.9 Sculpt 도구 세부(TN7, 2026-12-23, 개정 174)
 
 Sculpt 도구 모드의 도구 12개와 붓을 만든다. 식의 근거는 8.1–8.3절 테이블이고, 여기서는 그 식을 어디에 어떤 모양으로 두는지와 테이블에 없는 규칙을 정한다. `PT`는 UE `LE/Private/LandscapeEdModePaintTools.cpp`, `TL`은 `LE/Private/LandscapeEdModeTools.h`, `BR`은 `LE/Private/LandscapeEdModeBrushes.cpp`, `EM`은 `LE/Private/LandscapeEdMode.cpp`다.
 
@@ -18,7 +18,7 @@ Sculpt 도구 모드의 도구 12개와 붓을 만든다. 식의 근거는 8.1�
 | TN7f | region gizmo, Copy/Paste, Mirror | 식 대조 시험, 실제 화면 |
 | TN7g | 기존 지형에 가져오기, 내보내기, Resize, 명령줄 `terrain-import`와 `terrain-export` | 왕복 시험 |
 
-TN7e–g의 세부는 각 단계를 시작할 때 이 절에 더한다.
+TN7f–g의 세부는 각 단계를 시작할 때 이 절에 더한다.
 
 ### 8.9.2 TN7a — 계산
 
@@ -336,3 +336,87 @@ Ramp는 `TerrainRampTool`이 갖는다. 두 점은 지형 좌표로 갖고, 도�
 **패널.** 침식의 줄은 위 테이블의 차례다. Tool Strength와 Combined Layers Operation은 침식 둘에, Combined Layers Operation은 Ramp에도 보인다. 침식 도구에는 붓 줄과 Select Mask 줄이 보이고 Ramp에는 보이지 않는다. Ramp는 안내("Click to add ramp points, then press "Add Ramp".")와 단추 둘(Reset, Add Ramp)을 더한다. 아이콘은 `Terrain/Ramp`, `Terrain/Erosion`, `Terrain/HydroErosion`이다.
 
 **시험.** 침식: UE 식을 그대로 옮긴 참조 계산과 정점마다 비교(난수 높이, 세기와 문턱을 바꿔), 0과 65535에서 자르기, 문턱보다 완만하면 그대로, 반복을 일찍 끝냄, 붓 밖으로는 한 정점까지만, 단단함 1이면 그대로이고 0.5면 덜 깎임, 비 두 방식, 물이 마르면 끝남. World: 병합 weight와 고른 layer weight의 차이, 소스가 없거나 답하지 못한 때, undo. Ramp: 수평과 비스듬한 방향, 감쇠 0과 1, 끝과 가장자리 정점, 뒤집은 두 점이 같은 결과, 지형 밖으로 나간 경사로, 같은 XY, alpha 0.5 layer에서 병합 높이. 모드: 위 입력 테이블의 줄마다, 적용 뒤에 남는 점, 지형을 바꾸면 지워짐, 단추의 켜짐, 도구마다 보이는 줄.
+
+### 8.9.6 TN7e — Visibility, Mask, 선택 영역의 undo
+
+UE 식은 `LandscapeEdModeComponentTools.cpp:164–388`(CT), 칠할 수 있는지는 `LandscapeEdModeBrushes.cpp:111–164`(BR)다.
+
+| 단계 | 내용 |
+| --- | --- |
+| TN7e1 | 계산: 구멍을 지나지 않는 ray, 구멍 칠하기, 영역 값, `TerrainSelection`의 타일 맞바꾸기, 머티리얼의 구멍 노드 찾기 |
+| TN7e2 | 편집기: 두 도구, 영역 undo, 구멍을 낼 수 없는 자리의 막기, Delete가 지운 칸의 영역, 패널과 아이콘 |
+
+**도구.** 둘 다 붓 도구이고 붓은 Circle, Alpha, Pattern이다.
+
+| | Visibility | Mask(화면 이름 Region Selection) |
+| --- | --- | --- |
+| 고치는 것 | 고른 edit layer의 구멍 layer weight | `TerrainSelection`의 영역 |
+| 식 | 붓 값(영역 mask를 곱한 뒤) > 0이면 255 | `값 + 붓 값 · 세기`, 1까지(펜 압력은 TNR12까지 1) |
+| Shift | 0(메움) | 빼고 0까지 |
+| 세기 | 쓰지 않음 | `sculpt.strength` |
+| 영역을 mask로 | 쓴다. 다만 화면에 영역을 보이지 않는다 | 쓰지 않음(자기 값을 고친다) |
+| edit layer | 고칠 수 있어야 한다 | 보지 않는다. 잠긴 layer에서도, 주인이 없어도 된다 |
+| component가 없는 정점 | 쓰지 않음 | 쓰지 않음(UE `IsValidPosition`) |
+| 멈춘 채 적용 | 하지 않음(같은 자리에 또 적용해도 같다) | `applyWithoutMovingSculpt` |
+
+두 방향을 정하는 Shift는 모은 자리 가운데 마지막 자리의 것이다(UE). Visibility는 layer의 weight만 쓰고 다른 칠 layer를 줄이지 않는다(UE `FLandscapeVisCache`).
+
+**구멍과 ray(TN7e1).** 붓의 ray는 구멍에 막히지 않아야 한다. 구멍을 지나가면 구멍 위에서 붓이 사라져 다시 메울 수 없다. UE의 편집 전용 형상에는 구멍이 없다(`LandscapeCollision.cpp:1026`). 지금까지 Rocks의 붓은 구멍을 지나갔다. `TerrainHeightQuery::RayCast`와 `TerrainWorldSubsystem::RayCast`에 `TerrainRayHoles { PassThrough, Solid }`를 더한다. 기본은 PassThrough이고 편집 도구의 `TerrainToolTarget::HitSurface`만 Solid를 쓴다. 도구 모두에 해당한다.
+
+**계산(TN7e1, `TerrainTools/World`).**
+
+- `TerrainHoleStroke(지형, layer)`: `Apply(world, values, brush, positions, sink)`가 붓 값을 만들고, 구멍 layer의 weight를 읽어 바꾸고, 바뀐 정점의 component에 weight 병합을 예약한다. 결과와 오류는 `TerrainSculptStroke::Apply`와 같은 약속이다. `FindComponents(world, values, brush, positions, out)`는 붓 값이 0보다 큰 정점을 가진 component다. 화면의 칠할 수 있음 표시와 적용이 같은 함수를 쓴다.
+- `EvaluateTerrainRegion(world, 지형, values, brush, positions, change)`: 새 영역 값만 만든다(`TerrainRegionChange`: 정점 사각형과 값). 달라지는 정점이 없으면 비어 있다. 쓰기는 부르는 쪽이 undo 값을 잡은 뒤에 한다.
+- 붓 값을 만드는 앞부분(설정 검사, 붓 자리, 원, 영역 mask)은 높이 도구와 함께 쓰는 함수 하나로 모은다.
+- `TerrainSelection::SwapTile(key, values)`: 칸 하나(CSQ × CSQ 정점)의 값을 통째로 맞바꾼다. 빈 배열은 모두 0이라는 뜻이다. `RegionTiles(out)`는 0이 아닌 칸의 목록이고 `CopyTile(key, out)`는 사본이다.
+
+**영역의 undo(TN7e2).** UE는 `LandscapeInfo->Modify()`로 영역 전체를 누름마다 복사한다. Rocks는 누름이 처음 건드리는 칸의 앞 값만 갖는다.
+
+- `TerrainRegionRecord`가 칸마다 "반대쪽" 값을 갖는다. 누르는 동안은 앞 값이고, undo하면 맞바꾸어 뒤 값이 된다. 오래 끌어도 건드린 칸마다 한 벌이다.
+- `TerrainRegionStep`(`StructuralStep`)이 record를 함께 쥔다. 첫 적용이 단계를 기록하고, 그 뒤 적용은 쓰기 전에 새로 건드리는 칸을 같은 record에 더한다. 누름이 끝나면 도구는 record를 놓는다.
+- `ChangesContent()`는 거짓이다. 레벨을 고친 것이 아니다(component 선택과 같다). 칸마다 지금 어느 쪽인지 적어, 도중에 실패한 적용을 다시 하면 남은 칸만 옮긴다.
+- 지형이 없거나 component 크기가 달라졌으면 아무것도 하지 않는다.
+- Transaction 제목은 도구가 "Terrain Editing: Mask", 단추가 "Clearing Region Selection"이다.
+
+**Delete와 영역.** component를 지우면 그 칸의 영역도 비운다(UE `LandscapeEdMode.cpp:3616–3624`). 칸 하나는 `TerrainSelection`의 타일 하나다. 고른 것을 지우는 때와 붓으로 지우는 때가 같다. 지우기 전에 `TerrainRegionStep`을 기록하므로 undo하면 component가 먼저 돌아오고 영역도 돌아온다. 남은 component의 영역은 그대로다.
+
+**구멍을 낼 수 없는 자리(TN7e2).** UE는 붓 아래 component 하나라도 구멍 머티리얼이 맞지 않으면 붓을 빨갛게 하고 칠하지 않는다(BR:157).
+
+- 맞는 머티리얼: component의 구멍 머티리얼, 없으면 proxy의 것, 없으면 지형 머티리얼(LOD 0)이고, 그 그래프나 함수에 `Terrain.VisibilityMask` 노드가 있어야 한다(UE `IsLandscapeHoleMaterialValid`). null은 맞지 않는다. 노드가 연결되었는지는 보지 않는다(UE). 14.7.4절의 알림(`TerrainHoleMasking`)과는 다른 물음이다. 그쪽은 이미 칠한 구멍이 조합에서 뚫리는지를 본다.
+- 답은 `TerrainMaterial`의 `HasTerrainVisibilityMask(packages, 머티리얼)`이다. 칠 layer 이름을 모으는 함수(7.9.6절)와 같은 길로 그래프를 연다. 편집기의 `TerrainEditorHoleMasks`가 머티리얼마다 답을 기억하고, 패키지가 바뀌었다는 알림이 오면 모두 버린다(함수만 바뀌어도 답이 달라진다). 읽지 못한 머티리얼은 맞지 않는 것이고 Warning을 한 번 남긴다.
+- 표시: 붓이 덮는 component(`FindComponents`)에 맞지 않는 것이 있으면 `canPaint`가 거짓이다.
+- 누를 때 그 자리가 그러면 `TerrainEditBlock::NoHoleMaterial`이고 놓을 때 창으로 까닭을 보인다. UE는 아무 일도 하지 않는다. 누름이 조용히 듣지 않는 까닭을 알리는 규칙(7.9.4절)을 따른다.
+- 끄는 동안에는 맞지 않는 component를 덮은 적용만 건너뛴다. 맞는 자리로 돌아오면 이어진다. Shift(메움)도 같다(UE).
+- 패널: Visibility 도구이고 지형의 어느 component라도 맞지 않으면 Tool Settings에 주의 상자를 보인다. UE는 Target Layers 묶음에 보인다. 그 묶음을 만드는 TN8이 옮긴다. 문구는 UE와 같은 뜻이다: "Some areas cannot show holes because their component or terrain material has no Terrain Visibility Mask node."
+
+칠 제한(`PaintingRestriction`)은 Visibility에도 듣는다(BR:140). 설정과 함께 TN8에서 더한다.
+
+**편집 모드.** `TerrainBrushStroke`는 자리를 모으고, 시간을 재고, Transaction을 갖는다. 무엇을 고치는지는 `TerrainBrushEffect`가 안다: 제목과, 모은 자리를 한 번 적용하는 함수다. 높이(`TerrainSculptStroke`), 구멍, 영역이 하나씩이고 Paint(TN8)가 넷째다. 붓을 고르는 도구인지는 `TerrainBrushesOf(kind)`가 비었는지로 본다.
+
+- 도구 막대의 차례는 … Hydro, Noise, Visibility, (Mirror, Copy/Paste — TN7f), Mask다(`SLandscapeEditor.cpp`). `,`와 `.`도 이 차례다.
+- 세기 명령은 세기를 쓰지 않는 Visibility에서 듣지 않는다.
+- Mask 도구는 `usesRegion`을 꺼도 영역을 보인다. Visibility는 영역을 보이지 않는다(UE `SetEditRenderType`).
+
+**패널.** 줄은 다음과 같다. 나머지 붓 줄은 다른 붓 도구와 같다.
+
+| 줄 | Visibility | Mask | 영역을 mask로 쓰는 도구(Sculpt 등) |
+| --- | --- | --- | --- |
+| Tool Strength | | 보임 | 보임 |
+| Apply Without Moving | | 보임 | 보임 |
+| Clear Region Selection(단추) | | 보임 | 영역이 있을 때 |
+| Use Region as Mask, Negative Mask | | 보임 | 영역이 있을 때 |
+
+"영역을 mask로 쓰는 도구"는 UE `SupportsMask`다. Visibility의 `SupportsMask`는 거짓이라 줄은 없지만 붓은 영역을 곱한다. UE의 이 어긋남은 그대로 둔다: 영역을 만든 뒤 Visibility로 바꾸면 영역 안만 뚫린다. 단추는 영역이 비면 꺼진다. 아이콘은 `Terrain/Visibility`, `Terrain/Mask`다.
+
+**시험.**
+
+| 항목 | 단언 |
+| --- | --- |
+| ray | 구멍 칸에서 Solid는 맞고 PassThrough는 지나감, 구멍 없는 칸은 둘이 같음, 도구가 구멍을 맞힘 |
+| 구멍 | 0보다 큰 붓 값 모두 255, Shift는 0, 영역 mask 안만, 다른 layer의 weight는 그대로, 바뀐 것이 없으면 기록과 예약이 없음, 빈 칸의 정점은 바뀐 것으로 세지 않음, 잠긴 layer는 거부, undo 뒤 평면까지 앞과 같음 |
+| 영역 | 더하고 빼는 식(손으로 계산한 값), 0과 1에서 자름, 빈 칸 제외, mask 설정이 값을 바꾸지 않음, 그대로면 빈 결과 |
+| 타일 | 맞바꾸기 두 번이면 처음과 같음, 빈 배열은 0, 번호가 오름, 할당 실패면 그대로 |
+| 머티리얼 | 루트 그래프, 함수 안, instance, 없음, 연결하지 않은 노드, null |
+| undo | 누름 하나가 하나, 여러 칸에 걸친 긴 끌기, undo와 redo를 되풀이, 레벨이 dirty가 되지 않음, 취소, 지형이 사라진 뒤의 undo, Delete 뒤 undo가 component와 영역을 함께 되돌림 |
+| 모드 | 두 도구의 누름과 Shift, 잠긴 layer에서 Mask는 됨, 구멍 머티리얼이 없을 때 빨간 붓과 창, 끄는 동안 건너뜀, 세기 명령, 표시 |
+| 패널 | 위 테이블의 줄, 단추가 영역을 비우고 undo 하나, 주의 상자 |

@@ -23,7 +23,7 @@
 | Select는 포인터 아래 칸(붓의 첫 칸이 아니다)이 이미 골라져 있으면 그 끌기 내내 빼고, 아니면 더한다. Shift 규칙은 없다 | `LandscapeEdModeComponentTools.cpp:32–155` |
 | Add는 component에 이웃한 여덟 방향의 빈 칸만 가리킬 수 있다. 네 모서리 높이로 만든 삼각형 둘과 ray를 견준다. 가리킨 칸은 초록 (0, 255, 128), 더할 수 없으면 빨강 (255, 0, 64) 테두리다 | 같은 파일 `:556–900`, `L/LandscapeCollision.cpp:2197` |
 | Add는 편집할 수 있는 edit layer마다 이웃 가장자리에서 높이를 이어 받는다. weight는 비어 있다. 충돌 component도 같은 Transaction에 만든다 | 같은 곳, `L/LandscapeEditInterface.cpp:857–1290` |
-| Delete는 적용할 때마다 고른 component가 있으면 그것을, 없으면 붓 아래를 지운다. 끝나면 선택과 선택 영역을 비운다 | `:905–965`, `LandscapeEdMode.cpp:3505–3700` |
+| Delete는 적용할 때마다 고른 component가 있으면 그것을, 없으면 붓 아래를 지운다. 끝나면 선택을 비우고, 지운 component 칸의 선택 영역도 비운다(`:3616–3624`) | `:905–965`, `LandscapeEdMode.cpp:3505–3700` |
 | New의 미리보기는 테두리를 끌어 component 수를, gizmo로 자리, 회전(Z만), 크기를 바꾼다 | `LandscapeEdModeComponentTools.cpp:1879–2335` |
 | 새 지형을 만들면 그 지형의 높이를 대상으로 하고 Sculpt로 간다 | `LandscapeEditorDetailCustomization_NewLandscape.cpp:1145–1293` |
 | 편집 명령은 Cut만 막고, Delete와 Duplicate는 도구가 받지 않으면 넘긴다. Copy와 Paste는 복사 영역이 보일 때만 받는다 | `LandscapeEdMode.cpp:1494–1616` |
@@ -128,7 +128,7 @@
 - **편집 명령.** UE와 같다(`LandscapeEdMode.cpp:1494–1616`). Cut은 막고 나머지 넷은 넘긴다. 그래서 Delete 키는 고른 지형 Actor를 지운다. 도구가 먼저 받는 길(spline 점, 복사 영역)은 TN7과 TN10이 더한다.
 - **끝낼 때.** 하던 누름은 이미 끝나 있다. 설정을 저장하고 표시를 걷는다. component 선택은 남는다(UE와 같다). Actor 선택은 비운다.
 
-**선택 undo.** component 선택은 World 밖 값이라 필드 기록이 없다. `TerrainSelectionStep`(`StructuralStep`)이 앞과 뒤의 handle 목록을 갖고 되돌린다. `ChangesContent()`는 거짓이라 레벨을 고친 것으로 치지 않는다. 지워진 component의 handle은 적용할 때 건너뛴다. Delete 도구는 지우기 **전에** 이 단계를 기록한다. 그래서 undo하면 component가 먼저 되살아나고 선택도 돌아온다. 선택 영역을 비우는 것과 그 기록은 영역을 만드는 TN7이 같은 자리에 더한다.
+**선택 undo.** component 선택은 World 밖 값이라 필드 기록이 없다. `TerrainSelectionStep`(`StructuralStep`)이 앞과 뒤의 handle 목록을 갖고 되돌린다. `ChangesContent()`는 거짓이라 레벨을 고친 것으로 치지 않는다. 지워진 component의 handle은 적용할 때 건너뛴다. Delete 도구는 지우기 **전에** 이 단계를 기록한다. 그래서 undo하면 component가 먼저 되살아나고 선택도 돌아온다. 지운 칸의 선택 영역을 비우는 것과 그 기록은 8.9.6절이다.
 
 **도구.**
 

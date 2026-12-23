@@ -42,7 +42,7 @@
 | `TerrainWorldSubsystem::SampleHeight(terrainGuid, vertex)` | 병합 높이 배열(에디터 — TN2c2b) 또는 쿠킹 충돌 높이(게임 — TN3) | 정수 격자 높이(cm, 로컬) |
 | `TerrainWorldSubsystem::SampleHeightAt(terrainGuid, x, y)`·`SampleNormalAt` | 같음, 칸 삼각형 보간(대각선 (x, y)–(x + 1, y + 1) — 물리 U3) | 로컬 높이·world 법선 |
 | `TerrainWorldSubsystem::HeightAtLocation(terrainGuid, worldLocation)` | 같음 | 표면 점의 world Z |
-| `TerrainWorldSubsystem::RayCast(terrainGuid, worldOrigin, worldDirection, maxDistance)` | `SampleHeight`와 같은 소스(7.4절 — TND14) | 맞은 위치·법선(world)·component |
+| `TerrainWorldSubsystem::RayCast(terrainGuid, worldOrigin, worldDirection, maxDistance, holes)`(구멍은 기본으로 지나가고, 편집 도구는 `TerrainRayHoles::Solid`로 막는다 — 8.9.6절) | `SampleHeight`와 같은 소스(7.4절 — TND14) | 맞은 위치·법선(world)·component |
 | `TerrainWorldSubsystem::GetLayerWeightAt(terrainGuid, layerInfo, x, y)` | 병합 weight — 에디터 전용(`#if ROCKS_WITH_EDITOR_DATA`) | 0–1 |
 
 - 게임에서는 칠 layer weight를 질의하지 않는다(UE `GetLayerWeightAtLocation`도 `WITH_EDITOR` — 1.3절). 게임에서 표면 종류가 필요하면 물리 머티리얼 질의를 쓴다. grass map에는 grass type별 밀도와 높이만 있고 칠 weight는 없다(6.6절).
