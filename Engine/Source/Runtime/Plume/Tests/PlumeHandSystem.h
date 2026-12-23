@@ -101,7 +101,7 @@ inline constexpr const char* DisabledTemplate = "System batch disabled: {Reason}
 inline constexpr const char* GpuTemplate =
     "Emitter {Name} uses GPU simulation, which is not supported yet; the emitter is disabled";
 inline constexpr const char* InterpolatedTemplate =
-    "Emitter {Name} uses interpolated spawning, which is not supported yet; the emitter is "
+    "Emitter {Name} interpolated spawn setting does not match its compiled spawn script; it is "
     "disabled";
 inline constexpr const char* EmitterFailedTemplate =
     "Emitter {Name} was disabled: {Reason} ({Error})";

@@ -256,7 +256,8 @@ TEST(Plume_SystemBatchExecutionStates) {
     CHECK(logs.Count(DisabledTemplate) == 1);
 }
 
-// 꺼진 이미터: GPU·보간 생성은 Disabled + 만들기 때 경고 한 번, 꺼진 이미터는 경고 없음. 모든
+// 꺼진 이미터: GPU·보간 생성 설정과 컴파일 생성 역할 불일치(08.18.4절)는 Disabled + 만들기 때 경고
+// 한 번, 꺼진 이미터는 경고 없음. 모든
 // 이미터가 Disabled면 곧바로 Complete(묶음 밖)이고 인스턴스 시드를 뽑지 않는다(비결정이어도
 // randomSeed). User 기본값 크기가 틀리면 InvalidArgument이고 인스턴스를 만들지 않으며 난수를 쓰지
 // 않는다.

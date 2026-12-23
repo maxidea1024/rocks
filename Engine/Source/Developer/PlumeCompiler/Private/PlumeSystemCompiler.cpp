@@ -2,6 +2,7 @@
 #include "PlumeCompilerLog.h"
 #include "PlumeCompileMessageRules.h"
 #include <Plume/PlumeEmitterNameRules.h>
+#include "PlumeInterpolatedSpawnLink.h"
 #include "PlumeSystemBindings.h"
 
 #include <Base/InitializerList.h>
@@ -23,8 +24,8 @@ namespace {
 
 constexpr StringView SystemCompileUniqueIdName = "Particles.UniqueID";
 constexpr StringView SystemCompileIdName = "Particles.ID";
-// 보간 생성 거부 메시지의 subject다(보간 생성 스크립트는 PU5 — PUD84).
-constexpr StringView SystemCompileInterpolatedSubject = "InterpolatedSpawn";
+// 보간 생성 link 실패 메시지의 subject다(08.18.3절 link 5).
+constexpr StringView SystemCompileLinkSubject = "InterpolatedSpawn link";
 // 수식 속성 이름 머리와 원 속성 이름 머리다(6.12.9절 — 다듬기의 수식 → 원 속성 규칙).
 constexpr StringView SystemCompilePreviousPrefix = "Particles.Previous.";
 constexpr StringView SystemCompileInitialPrefix = "Particles.Initial.";
@@ -77,6 +78,29 @@ bool SystemCompileAddMessage(PlumeCompiledSystem& result, PlumeCompileMessageCod
     return message.subject.TryAppend(subject) && result.messages.TryPushBack(Move(message));
 }
 
+// 보간 생성 link 메시지다(role ParticleSpawnInterpolated, 그 이미터 — 08.18.3절). false는 할당
+// 실패뿐이다.
+bool SystemCompileLinkMessage(PlumeCompiledSystem& result, PlumeCompileMessageCode code,
+                              Guid emitter) noexcept {
+    PlumeCompileMessage message(detail::PlumeCompilerAllocator());
+    message.severity = PlumeCompileMessageSeverity(code);
+    message.code = code;
+    message.role = PlumeScriptRole::ParticleSpawnInterpolated;
+    message.emitter = emitter;
+    return message.subject.TryAppend(SystemCompileLinkSubject) &&
+           result.messages.TryPushBack(Move(message));
+}
+
+// link 실패 오류의 메시지다(한도 초과는 스크립트 크기, 이벤트 데이터셋은 미지원, 나머지는 결함).
+PlumeCompileMessageCode SystemCompileLinkFailureCode(ErrorCode error) noexcept {
+    if (error == ErrorCode::CapacityExceeded) {
+        return PlumeCompileMessageCode::ScriptTooLarge;
+    }
+
+    return error == ErrorCode::Unsupported ? PlumeCompileMessageCode::UnsupportedFeature
+                                           : PlumeCompileMessageCode::InternalError;
+}
+
 // 단계 결과 메시지를 시스템 결과 끝에 복사한다. 입자 단계는 emitter에 그 이미터 id를 넣는다
 // (단계 컴파일은 이미터를 모른다 — 06.12.11 PU4e5). false는 할당 실패뿐이다.
 bool SystemCompileCopyMessages(const PlumeCompiledScript& compiled, PlumeCompiledSystem& result,
@@ -94,8 +118,8 @@ bool SystemCompileCopyMessages(const PlumeCompiledScript& compiled, PlumeCompile
     return true;
 }
 
-// 이미터 검사다(PU4e2 순서 1): 이름 꼴·겹침(PU4e1 — 비활성 포함), 활성 이미터의 문서 없음·Gpu·
-// 보간 생성. 오류가 있으면 valid가 거짓이다. false는 할당 실패뿐이다.
+// 이미터 검사다(PU4e2 순서 1): 이름 꼴·겹침(PU4e1 — 비활성 포함), 활성 이미터의 문서 없음·Gpu.
+// 오류가 있으면 valid가 거짓이다. false는 할당 실패뿐이다.
 bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
                                 PlumeCompiledSystem& result, bool& valid) noexcept {
     valid = true;
@@ -141,14 +165,6 @@ bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
             valid = false;
             if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::UnsupportedTarget,
                                          emitter.name, emitter.id)) {
-                return false;
-            }
-        }
-
-        if (emitter.interpolatedSpawn == PlumeInterpolatedSpawnMode::Interpolation) {
-            valid = false;
-            if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::UnsupportedFeature,
-                                         SystemCompileInterpolatedSubject, emitter.id)) {
                 return false;
             }
         }
@@ -802,6 +818,12 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
         return Out::Failure(built.Error());
     }
 
+    // 보간 이미터의 Update 문맥 갱신(link 입력 — 결합 뒤 link가 쓴다, slot 번호마다).
+    Array<PlumeCompiledScript> linkUpdates(allocator);
+    if (!linkUpdates.TryResize(request.emitters.Size())) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
     // 이미터마다 입자 속성 모으기 → 입자 생성·갱신 컴파일(slot 순서).
     for (usize index = 0; index < request.emitters.Size(); ++index) {
         const PlumeSystemCompileEmitter& emitter = request.emitters[index];
@@ -928,6 +950,37 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
             }
         }
 
+        // 보간 생성(08.18.3절 컴파일 차례 2·3): 마지막 None 컴파일과 같은 입력으로 link 입력 둘을
+        // 컴파일한다. Spawn 문맥 생성이 slot 입자 생성(과 그 메시지)을 대신하고, Update 문맥
+        // 갱신의 메시지는 버린다(None 갱신과 성공 여부가 다르면 link 자리 결함).
+        if (emitter.interpolatedSpawn != PlumeInterpolatedSpawnMode::NoInterpolation) {
+            PlumeScriptCompileRequest spawnStage = particleRequest(
+                true, particles.View(), discarded.View(), Span<const Name>(), request.optimize);
+            spawnStage.spawnLink = PlumeSpawnLink::Spawn;
+            PlumeScriptCompileRequest updateStage =
+                particleRequest(false, particles.View(), discarded.View(),
+                                slot.particleSpawn.attributesChainWritten.View(), request.optimize);
+            updateStage.spawnLink = PlumeSpawnLink::Update;
+            auto linkSpawn = CompilePlumeScript(spawnStage);
+            if (!linkSpawn) {
+                return Out::Failure(linkSpawn.Error());
+            }
+
+            auto linkUpdate = CompilePlumeScript(updateStage);
+            if (!linkUpdate) {
+                return Out::Failure(linkUpdate.Error());
+            }
+
+            if (linkUpdate.Value().succeeded != slot.particleUpdate.succeeded &&
+                !SystemCompileLinkMessage(result, PlumeCompileMessageCode::InternalError,
+                                          emitter.id)) {
+                return Out::Failure(ErrorCode::OutOfMemory);
+            }
+
+            slot.particleSpawn = Move(linkSpawn.Value());
+            linkUpdates[index] = Move(linkUpdate.Value());
+        }
+
         if (!SystemCompileCopyMessages(slot.particleSpawn, result, emitter.id) ||
             !SystemCompileCopyMessages(slot.particleUpdate, result, emitter.id)) {
             return Out::Failure(ErrorCode::OutOfMemory);
@@ -945,6 +998,42 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
     if (SystemCompileNoErrors(result)) {
         if (auto bound = plume_compiler_detail::BindPlumeSystem(request, result); !bound) {
             return Out::Failure(bound.Error());
+        }
+
+        // 보간 생성 link(08.18.3절 컴파일 차례 4·5): Update 문맥 갱신을 결합하고 slot 입자 생성과
+        // 잇는다. 결합이 오류(TypeMismatch 등)를 냈으면 실패한 결과라 link하지 않는다(link
+        // InternalError가 진단을 흐리지 않게).
+        const bool linkable = SystemCompileNoErrors(result);
+        for (usize index = 0; linkable && index < request.emitters.Size(); ++index) {
+            const PlumeSystemCompileEmitter& emitter = request.emitters[index];
+            if (!emitter.enabled ||
+                emitter.interpolatedSpawn == PlumeInterpolatedSpawnMode::NoInterpolation) {
+                continue;
+            }
+
+            PlumeCompiledScript& update = linkUpdates[index];
+            if (auto bound = plume_compiler_detail::BindPlumeLinkInput(
+                    request, update, static_cast<int32>(index), emitter.id, result);
+                !bound) {
+                return Out::Failure(bound.Error());
+            }
+
+            auto linked = plume_compiler_detail::PlumeLinkInterpolatedSpawn(
+                result.emitters[index].particleSpawn, update, emitter.interpolatedSpawn,
+                static_cast<int32>(index), request.optimize);
+            if (!linked) {
+                if (linked.Error() == ErrorCode::OutOfMemory) {
+                    return Out::Failure(ErrorCode::OutOfMemory);
+                }
+
+                Log::Error(LogPlumeCompiler,
+                           "Plume interpolated spawn link failed for emitter {Emitter}: {Error}",
+                           emitter.name, ErrorCodeName(linked.Error()));
+                if (!SystemCompileLinkMessage(result, SystemCompileLinkFailureCode(linked.Error()),
+                                              emitter.id)) {
+                    return Out::Failure(ErrorCode::OutOfMemory);
+                }
+            }
         }
     }
 
