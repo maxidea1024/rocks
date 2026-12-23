@@ -939,6 +939,37 @@ TEST(UiFramework_TextComboBoxOptionToolTipsFollowRowsAndSelection) {
     logs.Stop();
 }
 
+// 콤보가 글자보다 좁으면 글자를 제 칸에서 자른다(화살표 위로 넘치지 않는다 — 31.7절 개정 4).
+TEST(UiFramework_TextComboBoxClipsNarrowLabel) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto combo = SharedPtr<TextComboBox>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    auto host = SharedPtr<AnchorCanvas>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(bench.shaper && combo && host);
+    const StringView options[] = {"A label that is far wider than the combo"};
+    REQUIRE(combo.Value()->Initialize({.options = options, .selected = 0}));
+    REQUIRE(
+        host.Value()->TryAddSlot(combo.Value(), {.offset = Vec4(10, 10, 60, 24), .alignment = {}}));
+    const auto frame = [&bench]() noexcept {
+        bench.app.BeginFrame();
+        return bench.app.UpdatePaintCache(Geometry::Root(ComboTipHoverArea, {}), 1).IsOk();
+    };
+    bench.app.SetRoot(host.Value());
+    REQUIRE(frame());
+    const TextLabel* label = FindComboTipLabel(*combo.Value()->Combo());
+    REQUIRE(label != nullptr);
+    CHECK(label->GetEffectiveClipping() == ElementClipping::ClipToBounds &&
+          label->GetGeometry().size.x < 60);
+
+    // 넉넉하면 자르지 않는다(그리기 묶음을 나누지 않는다).
+    const StringView small[] = {"A"};
+    REQUIRE(combo.Value()->SetOptions(small) && combo.Value()->Select(0) && frame());
+    label = FindComboTipLabel(*combo.Value()->Combo());
+    REQUIRE(label != nullptr);
+    CHECK(label->GetEffectiveClipping() == ElementClipping::Inherit);
+    bench.app.SetRoot({});
+}
+
 // toolTipFor가 없으면 머리·행 모두 툴팁이 없다(지금과 같다).
 TEST(UiFramework_TextComboBoxWithoutToolTipForHasNone) {
     BasicsBench bench;

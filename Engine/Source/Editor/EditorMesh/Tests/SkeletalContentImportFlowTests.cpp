@@ -12,6 +12,7 @@
 #include <Animation/Skeleton.generated.h>
 #include <Animation/Skeleton.h>
 #include <AssetDatabase/AssetImporter.h>
+#include <Core/Memory/SystemAllocator.h>
 
 // 스킨 메시의 형상만, 또는 본과 가중치만 다시 읽는 흐름의 시험이다(Docs/Design/MeshEditor 11.4절):
 // 내용마다 다른 파일의 기록, 기본 원본의 파일, 물음과 취소, 실패하면 메시·실행 취소 기록·bulk가
@@ -44,8 +45,8 @@ Result<bool> InspectRock(const AssetImportSource& source, AssetImportInspection&
 // 시험 형식의 읽는 함수다. 파일 글이 종류다: "broken"은 실패, "empty"는 삼각형 없음, "plain"은 스킨
 // 없는 삼각형 둘(묶음 Red·Blue), "plain far"는 멀리 떨어진 삼각형 하나를 더한 것, "boneless"는 본
 // 없음, "weightless"는 가중치 없음, "other"는 뿌리 이름이 "spine", "grown"은 뿌리 아래 "hand"에
-// 붙은 것, 그 밖은 "root"에 붙은 것이다. 스킨이 있는 파일은 스킨으로만, 없는 파일은 스킨 없이만
-// 읽힌다.
+// 붙은 것, "crowded"는 본이 상한을 넘은 것, 그 밖은 "root"에 붙은 것이다. 스킨이 있는 파일은
+// 스킨으로만, 없는 파일은 스킨 없이만 읽힌다.
 Result<void> ReadRock(Span<const AssetImportSource> sources,
                       mesh_import::InterchangeMesh& out) noexcept {
     const StringView text = TextOf(sources[0]);
@@ -59,6 +60,10 @@ Result<void> ReadRock(Span<const AssetImportSource> sources,
                                  NoParentBone, Mat4d::Identity());
         if (added && grown) {
             added = out.AddBone("hand", 0, Mat4d::Identity());
+        }
+
+        for (uint32 bone = 0; added && text == "crowded" && bone < MeshMaxBones; ++bone) {
+            added = out.AddBone("extra", 0, Mat4d::Identity());
         }
 
         if (!added) {
@@ -114,6 +119,10 @@ public:
 
     bool CanReimport() const noexcept override {
         return true;
+    }
+
+    bool IsBusy() const noexcept override {
+        return false;
     }
 
     Result<void> Request(AssetReimportMode, DoneCallback&&) noexcept override {
@@ -279,6 +288,48 @@ bool ChangeBody(Scene& scene, Fn&& fn) noexcept {
     return value && fn(*value.Value());
 }
 
+// 본 "root" 하나인 스켈레톤을 만들어 Body에 잇는다(실패하면 null).
+ObjectHandle AddSkeleton(Scene& scene) noexcept {
+    if (!scene.Create("/Game/Bones", ObjectTypeIdOf<Skeleton>(), SkeletonId)) {
+        return {};
+    }
+
+    const ObjectHandle skeleton = RepresentativeOf(scene.assets.session.Packages(), SkeletonId);
+    {
+        auto borrowed = scene.Registry().ResolveForWrite<Skeleton>(scene.Access(), skeleton);
+        if (!borrowed) {
+            return {};
+        }
+
+        auto value = borrowed.Value().Get();
+        BoneInfo root(scene.Registry().ObjectAllocator());
+        root.name = scene.Intern("root");
+        if (!value || !root.exportName.TryAssign("root") ||
+            !value.Value()->bones.bones.TryPushBack(Move(root)) ||
+            !value.Value()->bones.referencePose.TryPushBack(Transform()) ||
+            !value.Value()->retargetModes.TryPushBack(BoneTranslationRetarget::Animation)) {
+            return {};
+        }
+    }
+
+    const bool linked = ChangeBody(scene, [&](SkeletalMesh& mesh) noexcept {
+        return scene.Registry()
+            .SetReference(scene.Access(), scene.body, mesh.skeleton, skeleton)
+            .IsOk();
+    });
+    return linked ? skeleton : ObjectHandle{};
+}
+
+// 스켈레톤의 본 수다(본마다 리타기팅 방식이 없으면 0).
+usize SkeletonBones(Scene& scene, ObjectHandle skeleton) noexcept {
+    usize count = 0;
+    CHECK(scene.ReadMesh<Skeleton>(skeleton, [&count](const Skeleton& value) noexcept {
+        count = value.bones.bones.Size();
+        return value.retargetModes.Size() == count;
+    }));
+    return count;
+}
+
 } // namespace
 
 // 가중치만 읽으면 형상은 그대로이고 본과 가중치가 파일의 것이 된다. 이어 형상만 읽으면 그 가중치를
@@ -365,8 +416,9 @@ TEST(SkeletalContentImportFlow_ChoosesFile) {
     CHECK(flow.Import(SkeletalMeshContent::Geometry) == ErrorCode::None);
     CHECK(flow.script.shown == 1 && flow.window.notices == 3u);
 
-    REQUIRE(flow.files.Remove(ShapeName));
-    CHECK(flow.Read(SkeletalMeshContent::Geometry, "Other.trock", "plain") == ErrorCode::None);
+    REQUIRE(flow.files.Remove(ShapeName) && flow.files.Put("Other.trock", "plain") &&
+            flow.files.Pick(flow.script, "Other.trock"));
+    CHECK(flow.Import(SkeletalMeshContent::Geometry) == ErrorCode::None);
     CHECK(flow.script.shown == 2 && EndsWith(flow.script.directory.View(), "SourceArt") &&
           flow.Records(SkeletalMeshContent::Geometry, "Other.trock"));
 
@@ -436,6 +488,8 @@ TEST(SkeletalContentImportFlow_BadFiles) {
          "Failed to import the skinning weights: the file has no bones."},
         {SkeletalMeshContent::SkinWeights, "weightless",
          "Failed to import the skinning weights: the file has no skin weights."},
+        {SkeletalMeshContent::SkinWeights, "crowded",
+         "Failed to import the skinning weights: the bones of the file are not valid."},
         {SkeletalMeshContent::SkinWeights, "other",
          "Failed to import the skinning weights: the file has no bone 'root', which the socket "
          "'Grip' uses."},
@@ -469,6 +523,38 @@ TEST(SkeletalContentImportFlow_BadFiles) {
     CHECK(flow.window.errors == ++errors && untouched());
 }
 
+// LOD 0의 옛 원본을 읽지 못하면 형상 임포트는 그 오류로 실패한다. 구운 원본만 읽지 못해도 섹션
+// 설정을 잃지 않게 실패한다.
+TEST(SkeletalContentImportFlow_UnreadablePreviousSource) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Flow flow(scene);
+    REQUIRE(flow.ready);
+    REQUIRE(flow.Read(SkeletalMeshContent::SkinWeights, SkinName, "skin") == ErrorCode::None);
+    const usize undos = flow.History().UndoCount();
+    const usize bulks = BulkCountOf(scene, BodyId);
+    const BulkDataRef missing{.bulkId = 0x7FFFFFF0, .rawBytes = 16};
+    const auto fails = [&](uint32 errors) noexcept {
+        CHECK(flow.Read(SkeletalMeshContent::Geometry, ShapeName, "plain") == ErrorCode::None);
+        return flow.window.errors == errors && !flow.succeeded &&
+               flow.window.message.View() !=
+                   "Failed to import the geometry: LOD0 of the mesh has no skin weights to keep." &&
+               flow.History().UndoCount() == undos && BulkCountOf(scene, BodyId) == bulks;
+    };
+    REQUIRE(ChangeBody(scene, [&missing](SkeletalMesh& mesh) noexcept {
+        mesh.sourceLods[0].hasBakedSource = true;
+        mesh.sourceLods[0].bakedSource.topology = missing;
+        return true;
+    }));
+    CHECK(fails(1));
+    REQUIRE(ChangeBody(scene, [&missing](SkeletalMesh& mesh) noexcept {
+        mesh.sourceLods[0].hasBakedSource = false;
+        mesh.sourceLods[0].source.topology = missing;
+        return true;
+    }));
+    CHECK(fails(2));
+}
+
 // 쓰기가 실패하면(슬롯이 상한) 되돌리고 넣어 둔 bulk를 뗀다.
 TEST(SkeletalContentImportFlow_FailedWriteIsReverted) {
     Scene scene;
@@ -498,36 +584,10 @@ TEST(SkeletalContentImportFlow_FailedWriteIsReverted) {
 TEST(SkeletalContentImportFlow_GrowsSkeleton) {
     Scene scene;
     REQUIRE(scene.ready);
-    REQUIRE(scene.Create("/Game/Bones", ObjectTypeIdOf<Skeleton>(), SkeletonId));
     EditorPackageSet& packages = scene.assets.session.Packages();
-    const ObjectHandle skeleton = RepresentativeOf(packages, SkeletonId);
+    const ObjectHandle skeleton = AddSkeleton(scene);
     REQUIRE(!skeleton.IsNull());
-    {
-        auto borrowed = scene.Registry().ResolveForWrite<Skeleton>(scene.Access(), skeleton);
-        REQUIRE(borrowed);
-        auto value = borrowed.Value().Get();
-        REQUIRE(value);
-        BoneInfo root(scene.allocator);
-        root.name = scene.Intern("root");
-        REQUIRE(root.exportName.TryAssign("root") &&
-                value.Value()->bones.bones.TryPushBack(Move(root)) &&
-                value.Value()->bones.referencePose.TryPushBack(Transform()) &&
-                value.Value()->retargetModes.TryPushBack(BoneTranslationRetarget::Animation));
-    }
-
-    REQUIRE(ChangeBody(scene, [&](SkeletalMesh& mesh) noexcept {
-        return scene.Registry()
-            .SetReference(scene.Access(), scene.body, mesh.skeleton, skeleton)
-            .IsOk();
-    }));
-    const auto bones = [&]() noexcept {
-        usize count = 0;
-        CHECK(scene.ReadMesh<Skeleton>(skeleton, [&count](const Skeleton& value) noexcept {
-            count = value.bones.bones.Size();
-            return value.retargetModes.Size() == count;
-        }));
-        return count;
-    };
+    const auto bones = [&]() noexcept { return SkeletonBones(scene, skeleton); };
     Flow flow(scene);
     REQUIRE(flow.ready && bones() == 1u);
     REQUIRE(packages.SetDirty(FixedId(SkeletonId), false));
@@ -625,6 +685,55 @@ TEST(SkeletalContentImportFlow_AllocationFailures) {
 
         CHECK(failures > 0u);
     }
+}
+
+// 세션과 Registry의 할당이 몇 번째에서 실패해도(원본 bulk 두기, 스켈레톤을 고친 뒤의 메시 쓰기,
+// 기록) 메시·스켈레톤·실행 취소 기록·bulk가 그대로이거나 임포트가 끝까지 된다.
+TEST(SkeletalContentImportFlow_SessionAllocationFailures) {
+    SystemAllocator system;
+    editor_session_test::TaggedFailAllocator failing(system);
+    Scene scene(&failing);
+    REQUIRE(scene.ready);
+    const ObjectHandle skeleton = AddSkeleton(scene);
+    REQUIRE(!skeleton.IsNull());
+    Flow flow(scene);
+    REQUIRE(flow.ready && flow.PutMain(MainName, "grown"));
+    const auto undo = [&]() noexcept {
+        return scene.commands.Undo(scene.Header(scene.bodyDoc)).IsSuccess();
+    };
+    const auto run = [&](SkeletalMeshContent content, usize bones, uint32 bone) noexcept {
+        uint32 failures = 0;
+        for (uint64 attempt = 1;; ++attempt) {
+            const usize undos = flow.History().UndoCount();
+            const usize bulks = BulkCountOf(scene, BodyId);
+            const uint32 notices = flow.window.notices;
+            failing.FailOnAttempt(attempt);
+            (void)flow.Import(content);
+            const bool failed = failing.Failed();
+            failing.DisableFailure();
+            const bool imported = flow.window.notices != notices;
+            REQUIRE(flow.import->CanImport() && !flow.History().IsOpen());
+            if (imported) {
+                REQUIRE(flow.Last() == content && flow.Bones() == 2u &&
+                        SkeletonBones(scene, skeleton) == 2u && undo());
+            } else {
+                ++failures;
+                REQUIRE(failed && flow.History().UndoCount() == undos &&
+                        BulkCountOf(scene, BodyId) == bulks);
+            }
+
+            REQUIRE(flow.Bones() == bones && SkeletonBones(scene, skeleton) == bones &&
+                    flow.BoneOfLod0() == bone);
+            if (imported && !failed) {
+                break;
+            }
+        }
+
+        CHECK(failures > 0u);
+    };
+    run(SkeletalMeshContent::SkinWeights, 1, MeshNoIndex);
+    REQUIRE(flow.Import(SkeletalMeshContent::SkinWeights) == ErrorCode::None && flow.succeeded);
+    run(SkeletalMeshContent::Geometry, 2, 1);
 }
 
 } // namespace skeletal_content_import_flow_tests_file

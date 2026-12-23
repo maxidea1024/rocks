@@ -93,10 +93,13 @@ private:
 
 // 세션 장면이다: 디스크 임시 프로젝트·엔진 폴더(빈 Content), 마운트별 가짜 원천, 수동 시계.
 struct SessionScene {
-    SessionScene(AssetEnv& env, const char* projectTag, const char* engineTag) noexcept
+    // sessionAllocator는 세션과 그 Registry가 쓰는 할당기다(할당 실패 시험 — null이면 env의 것).
+    SessionScene(AssetEnv& env, const char* projectTag, const char* engineTag,
+                 Allocator* sessionAllocator = nullptr) noexcept
         : allocator(env.allocator), project(projectTag), engine(engineTag),
           clock(SessionStartTicks), hooks(env.allocator, env.types), gameSource(env.allocator),
-          engineSource(env.allocator), session(env.allocator) {
+          engineSource(env.allocator),
+          session(sessionAllocator != nullptr ? *sessionAllocator : env.allocator) {
     }
 
     // 엔진 Content를 만들고, sources가 있으면 프로젝트 Content에 시험 원본 다섯을 쓴다.

@@ -260,6 +260,7 @@ Strata가 동의한 세 가지(10.4절 2, MXD14)의 구현 규칙이다. 화면�
 
 1. **`AssetWindowReimport`**(EditorFramework 공개, `EditorFramework/Shell/AssetWindowReimport.h`). 에셋 창 하나의 재임포트 흐름이다. host가 창마다 하나 만들고 `AssetEditorArgs::reimport`로 넘긴다. 창 내용의 release까지 산다.
    - `CanReimport()`: 임포트할 수 있는 세션이고, 이 에셋이 소유 임포트 기록을 가졌고, 패키지가 읽기 전용이 아니고, 이 흐름이 이미 돌고 있지 않다. 툴바가 자주 묻기 때문에 기록은 패키지 세대가 바뀔 때만 다시 읽는다.
+   - `IsBusy()`: 재임포트가 돌거나 파일을 묻는 중인지다. 같은 창의 다른 임포트가 그동안 꺼진다(11.4절 3).
    - `Request(AssetReimportMode)`: `Recorded`(기록된 원본)나 `NewFile`(새 파일)로 시작한다. 이미 돌고 있으면 Busy다.
    - 끌기나 열린 Transaction이 있으면 `ReimportOpen`이 Busy로 거부한다. 이것은 아래 5의 실패 창으로 알린다.
 2. **차례.**

@@ -139,8 +139,9 @@ Result<void> ReadMeshFile(EditorAssetSession& assets, const MeshFileReaderRegist
     return Result<void>::Success();
 }
 
-usize ReportMeshFile(StringView subject, StringView path, const MeshFile& file) noexcept {
-    if (file.file.location.absolute) {
+usize ReportMeshFile(StringView subject, StringView path, const MeshFile& file,
+                     bool recorded) noexcept {
+    if (recorded && file.file.location.absolute) {
         Log::Info(LogEditorMesh,
                   "'{Path}' is outside the project source folders; {Subject} keeps the absolute "
                   "path",
@@ -174,8 +175,8 @@ Result<void> DescribeMeshInput(const MeshFile& file, bool record,
     return input.file.path.TryAssign(file.file.location.relative.View());
 }
 
-Result<void> ReadMeshLod(const MeshEditTarget& target, uint32 lod, MeshSource& source,
-                         bool& hasSource, Array<String>& groups) noexcept {
+Result<void> ReadMeshLod(const MeshEditTarget& target, uint32 lod, PreviousSourceUse use,
+                         MeshSource& source, bool& hasSource, Array<String>& groups) noexcept {
     // 원본 열기는 Borrow 밖이다(패키지 읽기가 같은 Registry를 쓴다).
     hasSource = false;
     const MeshSourceData* sections = nullptr;
@@ -192,11 +193,16 @@ Result<void> ReadMeshLod(const MeshEditTarget& target, uint32 lod, MeshSource& s
         return Result<void>::Failure(found.Error());
     }
 
-    // 읽지 못하는 옛 원본은 없는 것으로 본다. 섹션 설정과 프로필을 옮기지 못할 뿐이다.
     const auto load = [&](const MeshSourceData& from) noexcept -> Result<bool> {
         auto loaded = target.LoadSource(from, source);
         if (loaded || loaded.Error() == ErrorCode::OutOfMemory) {
             return loaded ? Result<bool>::Success(true) : Result<bool>::Failure(loaded.Error());
+        }
+
+        if (use == PreviousSourceUse::Required) {
+            Log::Error(LogEditorMesh, "The source of LOD {Lod} could not be read ({Error})", lod,
+                       ErrorCodeName(loaded.Error()));
+            return Result<bool>::Failure(loaded.Error());
         }
 
         Log::Warning(LogEditorMesh,
@@ -308,6 +314,15 @@ Text MeshNameText(NamePool& names, Name name) noexcept {
     return lease ? Text::FromValue(lease.Value().View()) : Text(UnnamedText);
 }
 
+StringView MeshNameForLog(NamePool& names, Name name, String& buffer) noexcept {
+    if (name.IsNone()) {
+        return "None";
+    }
+
+    auto lease = names.Acquire(name);
+    return lease && buffer.TryAssign(lease.Value().View()) ? buffer.View() : StringView("?");
+}
+
 void WarnUnboundCloths(Allocator& allocator, const MeshEditTarget& target, NamePool& names,
                        uint32 lod, Span<const uint32> cloths) noexcept {
     for (const uint32 cloth : cloths) {
@@ -321,13 +336,11 @@ void WarnUnboundCloths(Allocator& allocator, const MeshEditTarget& target, NameP
                 return Result<bool>::Success(false);
             }));
         String text(allocator);
-        auto lease = names.Acquire(name);
-        const bool named = lease && text.TryAssign(lease.Value().View());
         Log::Warning(
             LogEditorMesh,
             "The clothing '{Cloth}' is no longer bound to LOD {Lod}: the new source has no "
             "section it can use",
-            named ? text.View() : StringView("?"), lod);
+            MeshNameForLog(names, name, text), lod);
     }
 }
 

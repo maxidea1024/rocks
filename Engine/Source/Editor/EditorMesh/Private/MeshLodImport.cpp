@@ -84,6 +84,26 @@ MeshLodImportFile& ImportFileOf(const MeshView& view, uint32 lod) noexcept {
                                       : view.skeletalMesh->sourceLods[lod].importFile;
 }
 
+// 로그에 쓰는 까닭의 이름이다.
+StringView LodIssueForLog(SkeletalLodIssue issue) noexcept {
+    switch (issue) {
+    case SkeletalLodIssue::None:
+        break;
+    case SkeletalLodIssue::NoBones:
+        return "the file has no bones";
+    case SkeletalLodIssue::RootBone:
+        return "the root bone differs";
+    case SkeletalLodIssue::MissingBone:
+        return "the mesh lacks the bone";
+    case SkeletalLodIssue::BoneParent:
+        return "the parent bone differs";
+    case SkeletalLodIssue::SocketBone:
+        return "the file lacks the bone of a socket";
+    }
+
+    return "unknown";
+}
+
 usize LodCountOf(const MeshView& view) noexcept {
     return view.staticMesh != nullptr ? view.staticMesh->sourceLods.Size()
                                       : view.skeletalMesh->sourceLods.Size();
@@ -655,7 +675,9 @@ MeshLodImport::Outcome MeshLodImport::Perform(uint32 lod, StringView path) noexc
     MeshSource previous(allocator_);
     bool hasPrevious = false;
     Array<String> previousNames(allocator_);
-    if (auto got = ReadMeshLod(target_, lod, previous, hasPrevious, previousNames); !got) {
+    if (auto got = ReadMeshLod(target_, lod, PreviousSourceUse::Optional, previous, hasPrevious,
+                               previousNames);
+        !got) {
         return failed(got.Error());
     }
 
@@ -675,6 +697,7 @@ MeshLodImport::Outcome MeshLodImport::Perform(uint32 lod, StringView path) noexc
         if (!ready) {
             outcome = failed(ready.Error());
             if (problem.issue != SkeletalLodIssue::None) {
+                LogBoneProblem(subject.View(), problem);
                 outcome.reason = BoneReason(problem);
             }
 
@@ -699,7 +722,8 @@ MeshLodImport::Outcome MeshLodImport::Perform(uint32 lod, StringView path) noexc
 
     WarnDroppedProfiles(lod, dropped.View());
     WarnUnboundCloths(allocator_, target_, *registry.Names(), lod, unbound.View());
-    outcome.warnings = dropped.Size() + unbound.Size() + ReportMeshFile(subject.View(), path, file);
+    outcome.warnings =
+        dropped.Size() + unbound.Size() + ReportMeshFile(subject.View(), path, file, true);
     return outcome;
 }
 
@@ -777,6 +801,20 @@ Result<void> MeshLodImport::Write(uint32 lod, const MeshFile& file, Span<const S
 
 // ---- 알림 ----
 
+void MeshLodImport::LogBoneProblem(StringView subject,
+                                   const SkeletalLodDiagnostic& problem) const noexcept {
+    NamePool& names = *document_->History().Registry().Names();
+    String bone(allocator_);
+    String found(allocator_);
+    String expected(allocator_);
+    Log::Error(LogEditorMesh,
+               "The bones of {Subject} cannot be used: {Issue} (bone '{Bone}', found '{Found}', "
+               "expected '{Expected}')",
+               subject, LodIssueForLog(problem.issue), MeshNameForLog(names, problem.bone, bone),
+               MeshNameForLog(names, problem.found, found),
+               MeshNameForLog(names, problem.expected, expected));
+}
+
 Text MeshLodImport::BoneReason(const SkeletalLodDiagnostic& problem) const noexcept {
     NamePool& names = *document_->History().Registry().Names();
     switch (problem.issue) {
@@ -804,12 +842,10 @@ void MeshLodImport::WarnDroppedProfiles(uint32 lod, Span<const Name> profiles) c
     NamePool& names = *document_->History().Registry().Names();
     for (const Name profile : profiles) {
         String text(allocator_);
-        auto lease = names.Acquire(profile);
-        const bool named = lease && text.TryAssign(lease.Value().View());
         Log::Warning(LogEditorMesh,
                      "The skin weight profile '{Profile}' of LOD {Lod} was removed: the new source "
                      "has a different vertex count and no profile of that name",
-                     named ? text.View() : StringView("?"), lod);
+                     MeshNameForLog(names, profile, text), lod);
     }
 }
 

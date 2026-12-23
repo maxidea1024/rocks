@@ -154,6 +154,8 @@ private:
                            SkeletalSkinPlan& plan) noexcept;
     // 원본이 있는 모든 LOD를 plan에 읽는다.
     Result<void> LoadLods(SkeletalSkinPlan& plan) const noexcept;
+    // 본과 가중치의 까닭을 Error 로그로 남긴다(창이 없어도 까닭이 남는다).
+    void LogSkinProblem(StringView path, const SkeletalSkinDiagnostic& problem) const noexcept;
     Text SkinReason(const SkeletalSkinDiagnostic& problem) const noexcept;
     // 청한 쪽에 끝났음을 알린다. 콜백이 창을 닫을 수 있으므로 부른 뒤에는 이 객체를 쓰지 않는다.
     void Finish(bool imported) noexcept;

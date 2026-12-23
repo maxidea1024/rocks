@@ -7,6 +7,7 @@
 #include "../Private/MeshReimportMenu.h"
 #include "../Private/SkeletalContentImport.h"
 #include "MeshDetailsTestSupport.h"
+#include "MeshImportFlowTestSupport.h"
 
 #include <EditorFramework/Menus/MenuFillContext.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
@@ -18,6 +19,7 @@
 #include <MeshTools/Import/InterchangeMesh.h>
 #include <MeshTools/Import/MeshFileReaderRegistry.h>
 
+#include <AssetDatabase/AssetSourceRoots.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Menus/MenuBuilder.h>
@@ -47,6 +49,10 @@ public:
         return enabled;
     }
 
+    bool IsBusy() const noexcept override {
+        return busy;
+    }
+
     Result<void> Request(AssetReimportMode mode, DoneCallback&& done = {}) noexcept override {
         ++(mode == AssetReimportMode::Recorded ? recorded : newFile);
         waitsForDone = done.IsBound();
@@ -66,6 +72,7 @@ public:
     }
 
     bool enabled = true;
+    bool busy = false;
     // 끝 알림에 줄 결과다.
     bool result = true;
     // 참이면 알림을 바로 부르지 않고 held에 둔다(파일을 묻는 동안).
@@ -77,7 +84,7 @@ public:
     bool waitsForDone = false;
 };
 
-// 오류 창을 세는 창이다.
+// 오류 창과 알림을 세는 창이다.
 class CountingWindow final : public editor::AssetEditorWindow {
 public:
     AssetId Asset() const noexcept override {
@@ -92,9 +99,11 @@ public:
     }
 
     void Notify(ui::NotificationInfo&&, bool) noexcept override {
+        ++notices;
     }
 
     uint32 errors = 0;
+    uint32 notices = 0;
 };
 
 // 세부 내용 대신 빈 요소를 주는 세부 공장이다.
@@ -173,6 +182,42 @@ bool AddUnreadableFormat(MeshFileReaderRegistry& readers) noexcept {
                       return Result<void>::Failure(ErrorCode::Unsupported);
                   }})
         .IsOk();
+}
+
+// 뿌리 "root"에 붙은 삼각형 하나를 주는 스킨 파일 형식이다.
+bool AddSkinFormat(MeshFileReaderRegistry& readers) noexcept {
+    static constexpr StringView extensions[] = {"tskin"};
+    const auto read = [](Span<const AssetImportSource>,
+                         mesh_import::InterchangeMesh& out) noexcept -> Result<void> {
+        const Vec3 points[] = {Vec3(0, 0, 0), Vec3(100, 0, 0), Vec3(0, 100, 0)};
+        const uint32 triangle[] = {0, 1, 2};
+        const PolygonSpec polygons[] = {{Span<const uint32>(triangle, 3), 0}};
+        if (auto added = out.AddBone("root", NoParentBone, Mat4d::Identity()); !added) {
+            return added;
+        }
+
+        if (!BuildPolygonMesh(out.source, points, polygons, 1, false)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        auto weights = out.source.AddAttribute(MeshElement::Vertex, MeshAttributeName::SkinWeights,
+                                               MeshValueType::BoneInfluences, 1);
+        if (!weights) {
+            return Result<void>::Failure(weights.Error());
+        }
+
+        const BoneInfluence influence{0, BoneWeightTotal};
+        for (uint32 vertex = 0; vertex < 3; ++vertex) {
+            auto set = out.source.SetInfluences(weights.Value(), vertex,
+                                                Span<const BoneInfluence>(&influence, 1));
+            if (!set) {
+                return set;
+            }
+        }
+
+        return Result<void>::Success();
+    };
+    return readers.Add({.name = "Skin", .extensions = extensions, .read = read}).IsOk();
 }
 
 // 스킨 메시 창의 재임포트 펼침을 연 것이다. 하위 메뉴를 열 수 있게 화면 요소에 붙인다.
@@ -270,7 +315,7 @@ bool RecordContent(Scene& scene, SkeletalMeshContent content, StringView path) n
     MeshLodImportFile& file =
         content == SkeletalMeshContent::Geometry ? sources.geometry : sources.skinWeights;
     sources.last = content;
-    return file.root.TryAssign("Project") && file.path.TryAssign(path);
+    return file.root.TryAssign(ProjectSourceRootName) && file.path.TryAssign(path);
 }
 
 } // namespace
@@ -462,6 +507,50 @@ TEST(MeshEditorCommands_SkeletalReimportSources) {
     REQUIRE(RecordContent(scene, SkeletalMeshContent::All, {}));
     CHECK(bench.list->Execute(editor::SkeletalMeshReimportNewFileCommand) &&
           reimport.newFile == 3 && host.errors == 3u);
+}
+
+// 내용만 다시 읽어도 "+ LODs"는 성공한 뒤 LOD로 이어 간다. LOD에는 기록된 파일이 없고 창이 화면에
+// 없으므로, 이어 간 것은 LOD 파일을 묻지 못한 오류 창 하나로 드러난다.
+TEST(MeshEditorCommands_ContentReimportContinuesToLods) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    MeshFileReaderRegistry readers(scene.allocator);
+    mesh_import_flow_test::SourceArt files(scene);
+    REQUIRE(AddSkinFormat(readers) && files.Put("Skin.tskin", "skin") &&
+            RecordContent(scene, SkeletalMeshContent::SkinWeights, "SourceArt/Skin.tskin"));
+    CountingReimport reimport;
+    CountingWindow host;
+    CommandBench bench(scene, MeshEditorKind::Skeletal, &reimport, &readers, &host);
+    REQUIRE(bench.list);
+    CHECK(bench.list->Execute(editor::SkeletalMeshReimportCommand) && host.notices == 1u &&
+          host.errors == 0u);
+    CHECK(bench.list->Execute(editor::SkeletalMeshReimportLodsCommand) && host.notices == 2u &&
+          host.errors == 1u && reimport.recorded == 0);
+}
+
+// 창의 다른 임포트가 도는 동안은 어느 내용도 시작하지 않는다.
+TEST(MeshEditorCommands_OneImportAtATime) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    MeshFileReaderRegistry readers(scene.allocator);
+    REQUIRE(AddUnreadableFormat(readers));
+    CountingReimport reimport;
+    CountingWindow host;
+    CommandBench bench(scene, MeshEditorKind::Skeletal, &reimport, &readers, &host);
+    REQUIRE(bench.list);
+    for (const SkeletalMeshContent content :
+         {SkeletalMeshContent::All, SkeletalMeshContent::Geometry,
+          SkeletalMeshContent::SkinWeights}) {
+        for (const bool withLods : {false, true}) {
+            const editor::MeshReimportChoice choice{.content = content, .withLods = withLods};
+            reimport.busy = false;
+            CHECK(editor::CanReimportMesh(bench.window, choice));
+            reimport.busy = true;
+            CHECK(!editor::CanReimportMesh(bench.window, choice));
+            editor::ReimportMesh(bench.window, choice);
+            CHECK(reimport.recorded == 0 && host.errors == 0u && host.notices == 0u);
+        }
+    }
 }
 
 } // namespace mesh_editor_commands_tests_file

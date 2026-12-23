@@ -65,6 +65,8 @@ constexpr TextLiteral NoTrianglesText =
     Loc("MeshEditor.ContentImport.NoTriangles", "the file has no triangles");
 constexpr TextLiteral InvalidBonesText = Loc("MeshEditor.ContentImport.InvalidBones",
                                              "the bones of the file are not valid (''{Bone}'')");
+constexpr TextLiteral InvalidHierarchyText =
+    Loc("MeshEditor.ContentImport.InvalidHierarchy", "the bones of the file are not valid");
 constexpr TextLiteral LodBoneText =
     Loc("MeshEditor.ContentImport.LodBone",
         "the file has no bone ''{Bone}'', which LOD{Lod} of the mesh uses");
@@ -77,6 +79,9 @@ constexpr TextLiteral ClothBoneText =
 constexpr TextLiteral SkeletonMismatchText =
     Loc("MeshEditor.ContentImport.SkeletonMismatch",
         "the bone ''{Bone}'' of the file does not match the skeleton of the mesh");
+constexpr TextLiteral HierarchyMismatchText =
+    Loc("MeshEditor.ContentImport.HierarchyMismatch",
+        "the bones of the file do not match the skeleton of the mesh");
 constexpr TextLiteral VirtualBoneNameText =
     Loc("MeshEditor.ContentImport.VirtualBoneName",
         "the skeleton already has a virtual bone named ''{Bone}''");
@@ -88,6 +93,34 @@ constexpr StringView SkinTitle = "Reimport Skinning Weights";
 
 constexpr StringView SubjectOf(SkeletalMeshContent content) noexcept {
     return content == SkeletalMeshContent::Geometry ? GeometrySubject : SkinSubject;
+}
+
+// 로그에 쓰는 까닭의 이름이다.
+StringView SkinIssueForLog(SkeletalSkinIssue issue) noexcept {
+    switch (issue) {
+    case SkeletalSkinIssue::None:
+        break;
+    case SkeletalSkinIssue::NoBones:
+        return "the file has no bones";
+    case SkeletalSkinIssue::NoWeights:
+        return "the file has no skin weights";
+    case SkeletalSkinIssue::NoTriangles:
+        return "the file has no triangles";
+    case SkeletalSkinIssue::InvalidBones:
+        return "the bones of the file are not valid";
+    case SkeletalSkinIssue::LodBone:
+        return "the file lacks a bone that a LOD uses";
+    case SkeletalSkinIssue::SocketBone:
+        return "the file lacks the bone of a socket";
+    case SkeletalSkinIssue::ClothBone:
+        return "the file lacks a bone of the clothing";
+    case SkeletalSkinIssue::SkeletonMismatch:
+        return "the bones do not match the skeleton";
+    case SkeletalSkinIssue::VirtualBoneName:
+        return "a virtual bone has the same name";
+    }
+
+    return "unknown";
 }
 
 // content의 기록이다(All은 기록이 없다).
@@ -407,13 +440,18 @@ Result<usize> SkeletalContentImport::ImportGeometry(StringView path, bool record
     MeshSource previous(allocator_);
     bool hasPrevious = false;
     Array<String> names(allocator_);
-    if (auto got = ReadMeshLod(target_, 0, previous, hasPrevious, names); !got) {
+    if (auto got =
+            ReadMeshLod(target_, 0, PreviousSourceUse::Required, previous, hasPrevious, names);
+        !got) {
         return failed(got.Error());
     }
 
     if (!hasPrevious || previous.FindAttribute(MeshElement::Vertex,
                                                MeshAttributeName::SkinWeights) == MeshNoAttribute) {
-        (void)failed(ErrorCode::InvalidArgument);
+        Log::Error(LogEditorMesh,
+                   "{Subject} could not be imported from '{Path}': LOD 0 of the mesh has no skin "
+                   "weights to keep",
+                   GeometrySubject, path);
         reason = Text(NoSkinToKeepText);
         return Result<usize>::Failure(ErrorCode::InvalidArgument);
     }
@@ -444,7 +482,7 @@ Result<usize> SkeletalContentImport::ImportGeometry(StringView path, bool record
     WarnUnboundCloths(allocator_, target_, *document_->History().Registry().Names(), 0,
                       unbound.View());
     return Result<usize>::Success(unbound.Size() + (unmatched.Value() != 0 ? 1 : 0) +
-                                  ReportMeshFile(GeometrySubject, path, file));
+                                  ReportMeshFile(GeometrySubject, path, file, record));
 }
 
 Result<void> SkeletalContentImport::WriteGeometry(const MeshFile& file, bool record,
@@ -586,7 +624,10 @@ Result<usize> SkeletalContentImport::ImportSkin(StringView path, bool record,
     }
 
     if (plan.lods.IsEmpty() || plan.lods[0].lod != 0 || !plan.lods[0].hasSource) {
-        (void)failed(ErrorCode::InvalidArgument);
+        Log::Error(LogEditorMesh,
+                   "{Subject} could not be imported from '{Path}': LOD 0 of the mesh has no "
+                   "geometry to keep",
+                   SkinSubject, path);
         reason = Text(NoGeometryToKeepText);
         return Result<usize>::Failure(ErrorCode::InvalidArgument);
     }
@@ -617,11 +658,12 @@ Result<usize> SkeletalContentImport::ImportSkin(StringView path, bool record,
                           return planSkin(view);
                       }));
     if (!planned) {
-        (void)failed(planned.Error());
-        if (problem.issue != SkeletalSkinIssue::None) {
-            reason = SkinReason(problem);
+        if (problem.issue == SkeletalSkinIssue::None) {
+            return failed(planned.Error());
         }
 
+        LogSkinProblem(path, problem);
+        reason = SkinReason(problem);
         return Result<usize>::Failure(planned.Error());
     }
 
@@ -638,7 +680,7 @@ Result<usize> SkeletalContentImport::ImportSkin(StringView path, bool record,
     }
 
     return Result<usize>::Success((unmatched != 0 ? 1 : 0) +
-                                  ReportMeshFile(SkinSubject, path, file));
+                                  ReportMeshFile(SkinSubject, path, file, record));
 }
 
 Result<void> SkeletalContentImport::WriteSkin(const MeshFile& file, bool record,
@@ -708,6 +750,19 @@ Result<void> SkeletalContentImport::WriteSkin(const MeshFile& file, bool record,
 
 // ---- 알림 ----
 
+void SkeletalContentImport::LogSkinProblem(StringView path,
+                                           const SkeletalSkinDiagnostic& problem) const noexcept {
+    NamePool& names = *document_->History().Registry().Names();
+    String bone(allocator_);
+    String owner(allocator_);
+    Log::Error(LogEditorMesh,
+               "{Subject} could not be imported from '{Path}': {Issue} (bone '{Bone}', used by "
+               "'{Owner}', LOD {Lod})",
+               SkinSubject, path, SkinIssueForLog(problem.issue),
+               MeshNameForLog(names, problem.bone, bone),
+               MeshNameForLog(names, problem.owner, owner), problem.lod);
+}
+
 Text SkeletalContentImport::SkinReason(const SkeletalSkinDiagnostic& problem) const noexcept {
     NamePool& names = *document_->History().Registry().Names();
     const Text bone = MeshNameText(names, problem.bone);
@@ -721,7 +776,8 @@ Text SkeletalContentImport::SkinReason(const SkeletalSkinDiagnostic& problem) co
     case SkeletalSkinIssue::NoTriangles:
         return Text(NoTrianglesText);
     case SkeletalSkinIssue::InvalidBones:
-        return InvalidBonesText.Format({{"Bone", bone}});
+        return problem.bone.IsNone() ? Text(InvalidHierarchyText)
+                                     : InvalidBonesText.Format({{"Bone", bone}});
     case SkeletalSkinIssue::LodBone:
         return LodBoneText.Format({{"Bone", bone}, {"Lod", problem.lod}});
     case SkeletalSkinIssue::SocketBone:
@@ -729,7 +785,8 @@ Text SkeletalContentImport::SkinReason(const SkeletalSkinDiagnostic& problem) co
     case SkeletalSkinIssue::ClothBone:
         return ClothBoneText.Format({{"Bone", bone}, {"Owner", owner}});
     case SkeletalSkinIssue::SkeletonMismatch:
-        return SkeletonMismatchText.Format({{"Bone", bone}});
+        return problem.bone.IsNone() ? Text(HierarchyMismatchText)
+                                     : SkeletonMismatchText.Format({{"Bone", bone}});
     case SkeletalSkinIssue::VirtualBoneName:
         return VirtualBoneNameText.Format({{"Bone", bone}});
     }

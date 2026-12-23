@@ -1,6 +1,6 @@
 ## 11. MX2d5 — 스킨 메시 Reimport Content
 
-상태: 설계(2026-12-23), MX2d5a 구현(개정 34), MX2d5b 구현(개정 35). 10.5절 MX2d5의 세부다. 스킨 메시의 형상만, 또는 스킨 가중치만 다른 파일에서 다시 읽는다. UE 근거의 줄임말은 K = `SkeletalMeshEditor.cpp`, IF = `InterchangeSkeletalMeshFactory.cpp`, SO = `SkeletalMeshOperations.cpp`(모두 UE 5.8)다.
+상태: 설계(2026-12-23), MX2d5a 구현(개정 34), MX2d5b 구현(개정 35), 리뷰 반영(개정 36). 10.5절 MX2d5의 세부다. 스킨 메시의 형상만, 또는 스킨 가중치만 다른 파일에서 다시 읽는다. UE 근거의 줄임말은 K = `SkeletalMeshEditor.cpp`, IF = `InterchangeSkeletalMeshFactory.cpp`, SO = `SkeletalMeshOperations.cpp`(모두 UE 5.8)다.
 
 ### 11.1 UE 동작
 
@@ -72,7 +72,7 @@ MeshTools에 둔다. 화면과 파일은 모른다.
 
 1. **쓰기.** 본과 소켓은 편집 필드가 아니라서 `EditFields`로 쓸 수 없다. EditorBackend에 자유 함수 `EditRecorded(history, packages, title, objects, write, reverted)`를 더한다(`EditorBackend/AssetEditing/RecordedEdit.h`).
    - Transaction 하나를 열고, `objects`마다 `RecordObject`를 부르고, `write`가 필드를 직접 고친다. 끝에 구조 단계 하나로 고친 패키지를 알려 문서와 미리보기가 다시 읽게 한다. `ReimportOpen`이 쓰는 방식과 같다.
-   - `write`나 기록이 실패하면 취소해 값을 모두 되돌린다(`CancelFailedEdit` — `ReimportOpen`과 함께 쓴다). 되돌리지 못하면 Error를 남기고 `reverted`가 거짓이다. 그때는 메시가 새 원본을 가리킬 수 있으므로 넣어 둔 bulk를 떼지 않는다.
+   - `write`나 기록이 실패하면 취소해 값을 모두 되돌린다(`CancelFailedEdit` — `ReimportOpen`과 함께 쓴다). 되돌리지 못하면 Error를 남기고 `reverted`가 거짓이다. 그때는 메시가 새 원본을 가리킬 수 있으므로 넣어 둔 bulk를 떼지 않는다. `write`를 부르기 전에 실패했으면 객체는 그대로이므로 `reverted`는 늘 참이다.
    - 다른 편집이 열려 있으면 Busy다. 바깥 기록에 섞이거나 바깥 편집까지 취소하지 않게 한다.
    - 고칠 수 없는 패키지(읽기 전용 등)는 쓰기 전에 거부한다. 스켈레톤이 더해질 본이 있는데 고칠 수 없으면 전체가 실패한다.
    - 실행 취소 이름은 "Reimport Geometry"·"Reimport Skinning Weights"다.
@@ -82,11 +82,13 @@ MeshTools에 둔다. 화면과 파일은 모른다.
    - 기본 원본의 파일은 `AssetWindowReimport::SourceFile(out, exists)`로 안다(임포트 기록의 주 원본).
    - 형상만 읽을 때는 스킨이 없는 파일도 받는다. 리더는 스킨이 있는 파일과 없는 파일을 다르게 읽으므로, `MeshFileReader::inspect`로 파일에 스킨이 있는지 먼저 묻는다.
    - 성공하면 5초 알린다: "Geometry imported successfully!"·"Skinning weights imported successfully!". 본 0에 붙은 정점이 있으면 경고 수를 함께 적는다.
-   - 실패는 창으로 까닭을 알린다. 까닭이 본이면 본 이름을 적는다.
+   - 실패는 창으로 까닭을 알린다. 까닭이 본이면 본 이름을 적고, 본 하나의 잘못이 아니면(본이 너무 많음 등) 이름 없는 글을 쓴다. 같은 까닭을 Error 로그에도 남긴다.
+   - 형상만 읽을 때 LOD 0의 옛 원본(구운 원본 포함)을 읽지 못하면 그 오류로 실패한다. LOD 임포트는 Warning을 남기고 이어 간다. LOD는 옛 값 없이도 되지만, 형상 임포트는 옛 가중치와 섹션 이름이 꼭 필요하다.
+   - 소스 폴더 밖 파일의 절대 경로를 적었다는 로그는 실제로 기록했을 때만 남긴다.
 3. **펼침 메뉴.** 스킨 메시의 `Reimport` 묶음을 동적 묶음으로 바꾼다. 열 때마다 메시의 `contentSources`를 본다.
    - 두 파일이 모두 비면 네 명령과 하위 메뉴 "Reimport Content"다(11.1절 1).
    - 하나라도 있으면 네 하위 메뉴와 원본 셋이다(11.1절 3). 빈 원본의 도움말에는 기본 원본의 경로를 적는다.
-   - 창은 문맥 객체 `AssetEditorMenuContext::docks`로 찾는다(`MeshEditorRegistration::FindWindow`). 창 문서가 읽기 전용이거나 다른 임포트가 도는 동안은 항목이 꺼진다.
+   - 창은 문맥 객체 `AssetEditorMenuContext::docks`로 찾는다(`MeshEditorRegistration::FindWindow`). 창 문서가 읽기 전용이거나 이 창의 임포트 셋(기본 재임포트·내용·LOD) 가운데 하나라도 돌거나 파일을 묻는 동안은 모든 항목이 꺼진다(`AssetWindowReimport::IsBusy` 등).
 4. **어느 파일을 읽나.**
 
    | 고른 것 | 원본 "Geometry and Skinning Weights" | "Geometry"·"Skinning Weights" |
@@ -107,6 +109,10 @@ MeshTools에 둔다. 화면과 파일은 모른다.
 3. 가중치 프로필도 옮긴다(MXD24).
 4. 남는 LOD·소켓·천이 쓰는 본이 없으면 실패한다(MXD25). UE는 LOD를 빼고, 소켓은 없는 본을 가리킨 채 남긴다.
 5. 가까운 정점을 찾지 못한 정점을 Warning으로 알린다.
+6. 가까운 정점의 후보는 삼각형이 쓰는 정점뿐이다. UE는 삼각형이 쓰지 않는 정점도 찾은 것으로 세어 그 상자에서 멈춘다(11.3절 1).
+7. 정점 수와 자리가 모두 같으면 번호대로 옮긴다. UE에는 이 길이 없다(11.3절 1).
+8. LOD 0의 가중치만 바꾼다. UE는 파일이 준 LOD마다 옮긴다(MXD23).
+9. 따로 읽은 적이 없는 내용은 기본 원본의 파일을 따라간다. UE는 경로를 베껴 둔다(MXD22).
 
 ### 11.6 단계
 
@@ -119,6 +125,6 @@ MeshTools에 둔다. 화면과 파일은 모른다.
 
 - MeshTools: 같은 자리·가까운 자리·먼 자리, 겹친 정점을 삼각형으로 가르기, 거리 합이 같을 때, 쓰지 않는 정점, 모든 정점이 한 자리, 원점에서 먼 메시, 가중치 없는 `rig`, 프로필, 형상 쓰기의 슬롯·섹션·천·보존 값, 스킨 쓰기의 본 순서 바뀜·본 더하기·부모 어긋남, 남는 LOD·소켓·천의 없는 본, 다른 LOD의 섹션 값, 맞지 않는 LOD 목록, 가상 본 이름, 모든 후보를 보는 느린 찾기와 같은 결과, 할당 실패(계획 단계는 메시와 스켈레톤을 읽기만 한다).
 - MeshTools 임포트: 재임포트가 두 파일의 기록을 지키고 `last`를 `All`로 되돌림.
-- EditorBackend: `EditRecorded`의 성공·쓰기 실패·읽기 전용·실행 취소와 다시 하기, 문서 다시 읽기.
-- EditorMesh: 두 가지 펼침, 원본별 파일 고르기, 빈 기록, 새 파일, 취소, 마지막 내용, "+ LODs", 실패 글, 스켈레톤을 함께 고치기, 쓰기 실패·할당 실패 때 둔 bulk를 모두 뗌(`StageSkeletalSkin` 포함).
+- EditorBackend: `EditRecorded`의 성공·쓰기 실패·취소 실패·읽기 전용·실행 취소와 다시 하기, 문서 다시 읽기.
+- EditorMesh: 두 가지 펼침, 원본별 파일 고르기, 빈 기록, 새 파일, 취소, 마지막 내용, "+ LODs", 실패 글, 스켈레톤을 함께 고치기, 읽지 못하는 옛 원본, 한 번에 임포트 하나, 쓰기 실패·할당 실패(세션과 Registry의 할당 포함) 때 메시와 스켈레톤이 그대로이고 둔 bulk를 모두 뗌(`StageSkeletalSkin` 포함).
 - self-test: 원본이 하나일 때와 셋일 때의 펼침 캡처.

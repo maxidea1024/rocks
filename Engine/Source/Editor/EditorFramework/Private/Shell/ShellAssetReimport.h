@@ -58,12 +58,11 @@ public:
     void Release() noexcept;
 
     bool CanReimport() const noexcept override;
+    bool IsBusy() const noexcept override;
     Result<void> Request(AssetReimportMode mode, DoneCallback&& done = {}) noexcept override;
     Result<void> SourceFile(String& out, bool& exists) const noexcept override;
 
 private:
-    // 도는 중이거나 파일을 묻는 중이다.
-    bool IsBusy() const noexcept;
     // 기록이 이 에셋의 것인지다(패키지 세대가 바뀔 때만 다시 읽는다).
     bool OwnsRecord(const EditorPackageInfo& info) const noexcept;
     // status에서 재임포트가 여는 파일 하나를 고른다(고정 역할 원본, 없으면 null).

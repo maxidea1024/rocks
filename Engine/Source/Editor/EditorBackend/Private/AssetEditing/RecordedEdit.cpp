@@ -34,9 +34,10 @@ Result<void> CheckWritable(EditorPackageSet& packages, Span<const ObjectHandle> 
     return Result<void>::Success();
 }
 
-// 열린 Transaction 안의 일이다: 모두 기록하고 고친 뒤 알린다.
+// 열린 Transaction 안의 일이다: 모두 기록하고 고친 뒤 알린다. write를 불렀으면 wrote가 참이다.
 Result<void> WriteRecorded(TransactionHistory& history, Span<const ObjectHandle> objects,
-                           const RecordedWrite& write, UniquePtr<StructuralStep>& notice) noexcept {
+                           const RecordedWrite& write, UniquePtr<StructuralStep>& notice,
+                           bool& wrote) noexcept {
     // 다 고친 뒤 알림이 실패하지 않게 단계 자리를 먼저 잡는다.
     if (auto reserved = history.ReserveStructural(); !reserved) {
         return reserved;
@@ -50,6 +51,7 @@ Result<void> WriteRecorded(TransactionHistory& history, Span<const ObjectHandle>
     }
 
     if (done) {
+        wrote = true;
         done = write.Execute();
     }
 
@@ -127,10 +129,12 @@ Result<void> EditRecorded(TransactionHistory& history, EditorPackageSet& package
     }
 
     UniquePtr<StructuralStep> step = Move(notice.Value());
-    if (auto done = WriteRecorded(history, objects, write, step); !done) {
+    bool wrote = false;
+    if (auto done = WriteRecorded(history, objects, write, step, wrote); !done) {
         const bool restored = CancelFailedEdit(history, begun.Value(), title);
         if (reverted != nullptr) {
-            *reverted = restored;
+            // write를 부르기 전이면 취소하지 못했어도 객체는 그대로다.
+            *reverted = restored || !wrote;
         }
 
         return done;

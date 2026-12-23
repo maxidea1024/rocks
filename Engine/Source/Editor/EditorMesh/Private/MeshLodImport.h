@@ -86,6 +86,8 @@ public:
     // 지금 시작할 수 있는지다: 고칠 수 있는 메시이고, 임포트할 수 있는 세션과 읽을 형식이 있고, 앞
     // 임포트가 끝났다. 매 프레임 물어도 된다.
     bool CanImport() const noexcept;
+    // 임포트가 도는 중이거나 파일을 묻는 중인지다.
+    bool IsBusy() const noexcept;
     // 만들 수 있는 LOD 수의 상한이다.
     uint32 MaxLods() const noexcept;
     // LOD lod를 임포트한다. lod가 LOD 수와 같으면 끝에 새로 만든다. 묻지 않으면 돌아오기 전에
@@ -143,7 +145,6 @@ private:
         Text failures{};
     };
 
-    bool IsBusy() const noexcept;
     // CanImport에서 도는 중인지를 뺀 것이다(파일 물음의 결과를 받을 때).
     bool CanWrite() const noexcept;
     // LOD lod가 따로 넣은 원본 LOD인지다.
@@ -179,6 +180,8 @@ private:
     // 원본 bulk를 두고 편집 명령 하나로 쓴다. 실패하면 메시와 bulk를 되돌린다.
     Result<void> Write(uint32 lod, const MeshFile& file, Span<const StringView> groups,
                        Span<const StringView> previousGroups, Array<uint32>& unbound) noexcept;
+    // 본의 까닭을 Error 로그로 남긴다(창이 없어도 까닭이 남는다).
+    void LogBoneProblem(StringView subject, const SkeletalLodDiagnostic& problem) const noexcept;
     Text BoneReason(const SkeletalLodDiagnostic& problem) const noexcept;
     // 빠진 프로필을 Warning으로 남긴다.
     void WarnDroppedProfiles(uint32 lod, Span<const Name> profiles) const noexcept;

@@ -100,7 +100,7 @@ void ShellAssetReimport::Release() noexcept {
 }
 
 bool ShellAssetReimport::IsBusy() const noexcept {
-    return running_ || (dialog_ && dialog_->IsPending());
+    return !released_ && (running_ || (dialog_ && dialog_->IsPending()));
 }
 
 bool ShellAssetReimport::OwnsRecord(const EditorPackageInfo& info) const noexcept {

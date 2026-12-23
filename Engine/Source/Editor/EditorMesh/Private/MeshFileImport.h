@@ -75,17 +75,28 @@ Text MeshImportFailure(StringView subject, StringView path, ErrorCode error,
                        AssetDiagnosticCode code = AssetDiagnosticCode::None) noexcept;
 
 // 파일을 쓴 뒤 알릴 것(소스 폴더 밖의 절대 경로, 빠진 속성)을 로그에 남기고 경고 수를 준다.
-usize ReportMeshFile(StringView subject, StringView path, const MeshFile& file) noexcept;
+// recorded는 파일의 자리를 메시에 적었는지다(적지 않았으면 경로는 알리지 않는다).
+usize ReportMeshFile(StringView subject, StringView path, const MeshFile& file,
+                     bool recorded) noexcept;
 
 // file의 자리와 다시 계산할 법선·접선을 input에 적는다. record가 거짓이면 자리는 비워 둔다. 오류:
 // 할당 실패.
 Result<void> DescribeMeshInput(const MeshFile& file, bool record,
                                MeshLodImportInput& input) noexcept;
 
+// 옛 원본이 있는데 읽지 못할 때다.
+enum class PreviousSourceUse : uint8 {
+    // Warning을 남기고 없는 것으로 본다. 섹션 설정과 프로필을 옮기지 못할 뿐이다.
+    Optional,
+    // 옛 값을 지켜야 하는 임포트다. Error를 남기고 그 오류로 실패한다.
+    Required,
+};
+
 // LOD lod의 옛 원본을 source에, 섹션(다각형 묶음)의 슬롯 이름을 groups에 읽는다. 원본이 없거나
-// 읽지 못하면 hasSource가 거짓이다(읽지 못한 까닭은 Warning). 오류: 메시 읽기의 오류, 할당 실패.
-Result<void> ReadMeshLod(const MeshEditTarget& target, uint32 lod, MeshSource& source,
-                         bool& hasSource, Array<String>& groups) noexcept;
+// 읽지 못하면(Optional) hasSource가 거짓이다. 오류: 메시 읽기의 오류, 원본 읽기의 오류(Required),
+// 할당 실패.
+Result<void> ReadMeshLod(const MeshEditTarget& target, uint32 lod, PreviousSourceUse use,
+                         MeshSource& source, bool& hasSource, Array<String>& groups) noexcept;
 
 // names가 쥔 글을 가리키는 목록을 만든다. 오류: 할당 실패.
 Result<void> ViewNames(Span<const String> names, Array<StringView>& out) noexcept;
@@ -107,6 +118,9 @@ void NotifyMeshImport(Allocator& allocator, AssetEditorWindow* window, Text&& te
 
 // 창에 보일 이름이다(이름이 없으면 "None").
 Text MeshNameText(NamePool& names, Name name) noexcept;
+
+// 로그에 쓸 이름이다(이름이 없으면 "None", 얻지 못하면 "?"). 글은 buffer가 쥔다.
+StringView MeshNameForLog(NamePool& names, Name name, String& buffer) noexcept;
 
 // LOD lod에서 떨어진 천 cloths(메시의 천 번호)를 Warning으로 남긴다.
 void WarnUnboundCloths(Allocator& allocator, const MeshEditTarget& target, NamePool& names,

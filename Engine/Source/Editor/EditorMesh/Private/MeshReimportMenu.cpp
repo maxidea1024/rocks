@@ -82,6 +82,16 @@ ui::MenuAction ChoiceAction(const WeakPtr<MeshEditorWindow>& weak, const MeshRei
             .toolTip = Move(toolTip)};
 }
 
+// 창의 임포트 가운데 하나라도 도는 중이거나 파일을 묻는 중인지다. 둘이 겹치면 파일 대화상자가
+// 이어서 뜬다.
+bool IsImporting(const MeshEditorWindow& window) noexcept {
+    const AssetWindowReimport* reimport = window.Reimport();
+    const SkeletalContentImport* import = window.ContentImport();
+    const MeshLodImport* lods = window.LodImport();
+    return (reimport != nullptr && reimport->IsBusy()) || (import != nullptr && import->IsBusy()) ||
+           (lods != nullptr && lods->IsBusy());
+}
+
 // "Reimport Content" 하위 메뉴다. 늘 새 파일을 묻는다.
 Result<void> FillContentMenu(ui::MenuBuilder& menu,
                              const WeakPtr<MeshEditorWindow>& weak) noexcept {
@@ -157,7 +167,7 @@ SkeletalMeshContent LastMeshContent(const WeakPtr<MeshEditorWindow>& weak) noexc
 bool CanReimportMesh(const WeakPtr<MeshEditorWindow>& weak,
                      const MeshReimportChoice& choice) noexcept {
     const SharedPtr<MeshEditorWindow> window = weak.Lock();
-    if (!window) {
+    if (!window || IsImporting(*window)) {
         return false;
     }
 
@@ -172,8 +182,7 @@ bool CanReimportMesh(const WeakPtr<MeshEditorWindow>& weak,
     }
 
     const AssetWindowReimport* reimport = window->Reimport();
-    return reimport != nullptr && reimport->CanReimport() &&
-           (import == nullptr || !import->IsBusy());
+    return reimport != nullptr && reimport->CanReimport();
 }
 
 void ReimportMesh(const WeakPtr<MeshEditorWindow>& weak,
@@ -187,6 +196,12 @@ void ReimportMesh(const WeakPtr<MeshEditorWindow>& weak,
     SkeletalContentImport* import = window->ContentImport();
     const bool whole = choice.content == SkeletalMeshContent::All;
     if (whole ? reimport == nullptr : import == nullptr) {
+        return;
+    }
+
+    if (IsImporting(*window)) {
+        Log::Warning(LogEditorMesh,
+                     "The mesh reimport could not start because another import is running");
         return;
     }
 

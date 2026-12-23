@@ -45,6 +45,9 @@ public:
     // 지금 시작할 수 있는지다: 임포트할 수 있는 세션이고, 이 에셋이 자기 임포트 기록을 가졌고, 읽기
     // 전용이 아니고, 앞 재임포트가 끝났다. 매 프레임 물어도 된다.
     virtual bool CanReimport() const noexcept = 0;
+    // 재임포트가 도는 중이거나 파일을 묻는 중인지다. 같은 창의 다른 임포트를 그동안 끄는 데 쓴다.
+    // release 뒤에는 거짓이다.
+    virtual bool IsBusy() const noexcept = 0;
     // 재임포트를 시작한다. 원본이 있으면 돌아오기 전에 끝나고, 파일을 물으면 고른 뒤에 한다. 시작한
     // 뒤의 실패는 창으로 알리고 여기서는 성공이다. 오류: release 뒤 NotReady, 앞 재임포트가 안 끝남
     // Busy, 그 밖에 CanReimport가 거짓인 까닭 InvalidArgument, 할당 실패.

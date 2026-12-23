@@ -163,6 +163,31 @@ TEST(RecordedEdit_FailedWriteReverts) {
     CHECK(at.Holds(4));
 }
 
+// 취소까지 실패하면 고친 값이 남고 reverted가 거짓이다. 닫힌 기록으로 되돌릴 수 있다.
+TEST(RecordedEdit_FailedCancelKeepsWrite) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    TaggedFailAllocator failing(env.allocator);
+    Fixture at(env, "recorded-edit-stuck", "recorded-edit-stuck-engine", failing);
+    REQUIRE(at.ready);
+    editor::TransactionHistory& history = at.editing.History();
+    const auto write = [&at, &failing]() noexcept {
+        at.Asset(0)->value = 9;
+        // 다음 할당은 첫 취소가 기억할 번호의 자리다.
+        failing.FailOnAttempt(1);
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    };
+    bool reverted = true;
+    auto done = EditRecorded(history, at.Set(), EditTitle, Span<const ObjectHandle>(at.objects, 1),
+                             RecordedWrite::CreateLambda(write), &reverted);
+    const bool failed = failing.Failed();
+    failing.DisableFailure();
+    CHECK(ErrorOf(done) == ErrorCode::CapacityExceeded && failed && !reverted);
+    CHECK(at.Asset(0)->value == 9 && !history.IsOpen() && history.CheckIdle());
+    REQUIRE(history.UndoCount() == 1 && history.Undo());
+    CHECK(at.Holds(3));
+}
+
 // 앞검사에서 거절하면 write를 부르지 않고, 되돌릴 것이 없으므로 reverted는 참이다.
 TEST(RecordedEdit_Refusals) {
     AssetEnv env;

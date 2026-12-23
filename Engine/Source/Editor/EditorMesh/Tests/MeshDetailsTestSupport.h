@@ -193,11 +193,12 @@ inline bool EndsWith(StringView text, StringView tail) noexcept {
 // 시험 장면이다: 에셋 세션(Box·M_Red·M_Blue·Rig·Body — 모두 열림, 임포터는 확장자 trock 하나,
 // SourceArt 폴더), 편집 기반, 시험 셰이퍼.
 struct Scene {
-    Scene() noexcept
+    // sessionAllocator는 에셋 세션이 쓰는 할당기다(할당 실패 시험 — null이면 장면의 것).
+    explicit Scene(Allocator* sessionAllocator = nullptr) noexcept
         : allocator(env.allocator), importers(env.allocator, env.types),
           importer(import_test::TestImporterInfo()),
-          assets(env, "mesh-details", "mesh-details-engine"), documents(env.allocator),
-          commands(env.allocator, documents), bulk(env.allocator) {
+          assets(env, "mesh-details", "mesh-details-engine", sessionAllocator),
+          documents(env.allocator), commands(env.allocator, documents), bulk(env.allocator) {
         ready = env.Ready() && RegisterMaterialTypes(env.modules).IsOk() &&
                 RegisterMeshTypes(env.modules).IsOk() && assets.Prepare(env, nullptr) &&
                 assets.MakeDirectory(assets.project.Root(), "/SourceArt") && WriteBox() &&
