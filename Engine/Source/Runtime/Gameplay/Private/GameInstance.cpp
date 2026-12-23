@@ -544,6 +544,9 @@ Result<void> GameInstance::RunLogin(World& world, ObjectHandle director, ObjectH
     // PostLogin이 Pawn을 만들기 전이다(UE ReceivedPlayer도 SetPlayer 안이다).
     (void)world.With<PlayerController>(
         created, [](PlayerController& value) noexcept { value.NotifyReceivedPlayer(); });
+    for (usize index = 0; index < services_->subsystems.Count(); ++index) {
+        services_->subsystems.At(index)->OnPlayerJoined(*this, world, created);
+    }
 
     return world.With<GameDirector>(
         director, [created](GameDirector& value) noexcept { value.PostLogin(created); });
