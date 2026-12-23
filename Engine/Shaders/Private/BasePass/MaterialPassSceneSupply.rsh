@@ -18,6 +18,10 @@
 // DBuffer 조회(28.7.2절 RS5f2b)는 pass 원문이 MATERIAL_SUPPLY_DBUFFER도 정의했을 때만이다(Forward+와 다층
 // 표면 base pass — 메시 pass 파라미터 dbufferA·B·C, decal이 없는 view는 clear 값의 1×1). 그 밖의 scene 공급
 // pass는 생성 표 기본값 (0, 0, 0, 1)이다(번역기가 투명 머티리얼의 DBuffer 노드를 막는다).
+//
+// decal pass(53.7절, Decal/DecalCommon.rsh — MATERIAL_PASS_DECAL)는 SceneDepth·CustomDepth·CustomStencil·
+// WorldNormal만 낸다(번역기가 다른 id를 막는다). GBuffer 법선을 읽지 못하는 단계의 WorldNormal은 깊이로
+// 되살린 면 법선이다(Decal/DecalSceneDepth.rsh).
 #pragma once
 
 #ifndef MATERIAL_SUPPLY_DBUFFER
@@ -244,6 +248,48 @@ float2 MaterialPassSceneTextureDefaultUvOf(MaterialInputs c) {
 // 화면 AO를 복제한다, SeparateTranslucency는 1이다(UE "todo" 값), GBuffer id는 묶인 GBuffer의 해독
 // 값이다(Forward+ view는 1×1 검정이라 UE 대체 값 — 28.7.1절), 나머지는 0이다. 모든 표본은 UE처럼
 // filtered와 무관한 point다.
+#if MATERIAL_PASS_DECAL
+// decal이 읽는 world 법선이다. 저장된 법선이 있으면 그 값(w 0), 없으면 면 법선(w 1)이다. DBuffer decal은
+// GBuffer 앞이라 늘 면 법선이고, GBuffer A를 묶지 못한 pass는 검정을 묶는다.
+float4 MaterialPassDecalWorldNormalAt(float2 bufferUv) {
+    uint width = 0u;
+    uint height = 0u;
+    float4 result = float4(0.0, 0.0, 0.0, 1.0);
+#if DECAL_RENDERSTAGE != DECAL_RENDERSTAGE_BEFOREBASEPASS
+    sceneGBufferA.GetDimensions(width, height);
+    const float3 stored = sceneGBufferA.Load(MaterialPassScenePointTexel(bufferUv, width, height)).rgb;
+    const bool written = any(stored != 0.0);
+    result = written ? float4(stored * 2.0 - 1.0, 0.0) : result;
+    [branch] if (!written)
+#endif
+    {
+        sceneDepth.GetDimensions(width, height);
+        result.xyz = DecalGeometricNormal(MaterialPassScenePointTexel(bufferUv, width, height).xy);
+    }
+
+    return result;
+}
+
+float4 MaterialPassSceneTextureLookupAt(float2 bufferUv, uint sceneTextureId, bool filtered) {
+    if (sceneTextureId == SceneTextureIdSceneDepth) {
+        return MaterialPassSceneDepthAtUv(bufferUv).xxxx;
+    }
+
+    if (sceneTextureId == SceneTextureIdCustomDepth) {
+        return MaterialPassSceneCustomDepthAtUv(bufferUv).xxxx;
+    }
+
+    if (sceneTextureId == SceneTextureIdCustomStencil) {
+        return MaterialPassSceneCustomStencilAtUv(bufferUv).xxxx;
+    }
+
+    if (sceneTextureId == SceneTextureIdWorldNormal) {
+        return MaterialPassDecalWorldNormalAt(bufferUv);
+    }
+
+    return float4(0.0, 0.0, 0.0, 0.0);
+}
+#else
 float4 MaterialPassSceneTextureLookupAt(float2 bufferUv, uint sceneTextureId, bool filtered) {
     if (sceneTextureId == SceneTextureIdSceneDepth) {
         return MaterialPassSceneDepthAtUv(bufferUv).xxxx;
@@ -271,6 +317,7 @@ float4 MaterialPassSceneTextureLookupAt(float2 bufferUv, uint sceneTextureId, bo
 
     return float4(0.0, 0.0, 0.0, 0.0);
 }
+#endif
 
 // UE MaterialExpressionDBufferTextureLookup이 decal을 받지 않는 그리기·없는 색인에 내는 값이다.
 #define MaterialPassDBufferNone float4(0.0, 0.0, 0.0, 1.0)

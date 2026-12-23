@@ -419,6 +419,8 @@ struct RendererSceneOutput {
     // custom depth·stencil(51.9.5절 PP6b — 시험·진단이 export해 읽는다, 장면 깊이 형식·장면 크기·
     // 1표본)이다. 켠 물체를 그린 view만 있고 나머지는 비어 있다.
     GraphTexture customDepth{};
+    // 굴절 누적(28.5절 — 시험·진단이 export해 읽는다)이다. 굴절 머티리얼을 그린 view만 있다.
+    GraphTexture distortion{};
     // 외부 업스케일러의 반투명 앞 장면 색(50.6절 UP2d — 시험·진단이 export해 읽는다,
     // SceneColorCopyFormat 장면 extent)이다. 고른 어댑터가 읽고(caps needsPreTranslucencyColor)
     // 반투명을 그린 view만 있다. scene 공급 복사본이 있으면 같은 텍스처다.
@@ -2482,8 +2484,13 @@ private:
         Span<const ViewDecal> decals;
         const RenderView* view = nullptr;
         const SharedConstantBindings* bindings = nullptr;
-        // 장면 자원 파라미터(메시 pass와 같은 값 — sceneDepth는 이 함수가 채운다)다.
+        // 장면 자원 파라미터(메시 pass와 같은 값 — sceneDepth는 이 함수가 채운다)다. readsScene이면
+        // sceneGBufferA(검정 자리)·sceneCustomDepth·sceneCustomStencil도 채워져 있다.
         const MeshPassParameters* sceneParameters = nullptr;
+        // 이 stage의 어떤 decal이 장면 텍스처를 읽는가다(53.7절 FU7). readsWorldNormal이면 GBuffer
+        // A를 attachment로 묶지 않은 구간이 그 법선을 읽는다.
+        bool readsScene = false;
+        bool readsWorldNormal = false;
         GraphTexture sceneColor;
         GraphTexture gbufferA;
         GraphTexture gbufferB;
@@ -3018,11 +3025,9 @@ private:
     TranslucencyComposeShaders translucencyCompose_;
     // 반투명 holdout 초기화·합성(46.7절 HO4)이다.
     TranslucentHoldoutShaders translucentHoldout_;
-    // scene을 읽는 decal 머티리얼을 알렸는가(28.7절 RS5f — decal은 scene 공급 밖, Warning 한 번)다.
-    bool decalSceneReadsReported_ = false;
-    // OpenGL backend에서 투명 pass가 깊이 attachment와 같은 텍스처를 표본함을 알렸는가(28.7절 RS5f
-    // — GLES feedback, RS-T23 전 Warning 한 번)다.
-    bool translucentDepthFeedbackReported_ = false;
+    // DBuffer decal이 아직 그리지 않은 custom depth를 읽음을 알렸는가(53.7절 FU7 —
+    // render.custom_depth.order 1, Warning 한 번)다.
+    bool decalCustomDepthReported_ = false;
     // Forward+ view에서 GBuffer scene texture를 읽는 투명 머티리얼을 알렸는가(28.7.1절 RS5f2a —
     // 검정 해독 값, Warning 한 번)다.
     bool forwardGBufferReadsReported_ = false;

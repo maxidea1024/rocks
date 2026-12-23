@@ -1,6 +1,6 @@
 # 53. 후속 묶음 설계(FU1–FU12)
 
-상태: 렌더러 개정 653(2026-12-23 — FU1–FU5 구현, FU6 설계·구현. 빌드·시험은 묶음 끝).
+상태: 렌더러 개정 654(2026-12-23 — FU1–FU7 구현. 빌드·시험은 묶음 끝).
 
 앞 장들이 "후속(RS-T번호)"으로 남긴 일을 기능별로 묶어 순서대로 끝낸다. 각 단계의 세부는 구현 직전에 이 장의 절로 적는다. 빌드와 시험은 묶음 끝에 한 번이다.
 
@@ -300,3 +300,30 @@
 - **UE와 다른 점(FUD10).** UE의 직교 보정은 km 위치에 cm 위치를 더하고, 공중 원근에서 상대 위치를 두 번 더한다. Rocks는 위의 식을 쓴다.
 
 **시험.** 단위: 장면 상수의 대기 광원 값(대기 있음·없음, 광원 없음), 새 광원 속성의 전달과 검사, cascade 구의 near 확장, view별 불투명 그림자 칸, 화소별 투과율 기록과 CPU 적분이 LUT와 맞는지, 직교 광선 시작점과 공중 원근의 거리. 화면: 장면 SV(`MaterialSceneSkyValues`)가 노드 값을 CPU 참조와 대조하고, 벽 그림자가 대기 산란을 줄이는지, 화소별 투과율이 높은 곳에 있는 판의 색을 참조 비율만큼 바꾸는지, 직교 view의 하늘이 CPU 참조와 맞는지 확인한다(Deferred·Forward+).
+
+## 53.7 FU7 — decal의 장면 텍스처와 깊이 사본(개정 654)
+
+**목표.** 세 가지를 마친다.
+
+- decal 재질이 장면 깊이, custom depth·stencil, world 법선을 읽지 못해 0이다. UE decal은 이 넷을 읽는다.
+- OpenGL 계열에서 깊이를 attachment로 묶은 채 같은 텍스처를 읽는다. 결과가 정의되지 않는다.
+- 굴절 누적 pass가 읽는 장면 값(깊이, GBuffer, AO decal 뒤의 AO)을 GPU에서 대조한 적이 없다.
+
+**decal이 읽는 값.** decal pass가 문맥 기능 SCENE을 공급한다. 읽을 수 있는 id는 번역기가 이미 UE처럼 넷으로 제한한다.
+
+| id | 값 |
+|---|---|
+| SceneDepth | 장면 깊이. MSAA view는 resolve된 깊이 |
+| CustomDepth, CustomStencil | custom depth pass의 값. 아직 그리지 않았으면 먼 깊이와 0 |
+| WorldNormal | GBuffer 법선. 읽을 GBuffer 법선이 없는 단계에서는 깊이로 되살린 면 법선 |
+
+- 면 법선은 그 화소와 좌우·상하 이웃의 깊이로 구한다. 이웃 둘 가운데 깊이 차가 작은 쪽을 쓰고, view 사각형 밖 이웃은 쓰지 않는다.
+- 면 법선을 쓰는 단계는 셋이다. base pass 앞의 DBuffer 단계, Forward+의 Emissive 단계, 그리고 법선을 쓰는 GBuffer decal(GBuffer A가 렌더 타깃이다)이다. 렌더러가 이때 1×1 검정을 묶고, 셰이더는 저장된 법선이 비어 있으면 깊이로 되살린다.
+- custom depth는 `render.custom_depth.order`에 따라 DBuffer decal보다 늦을 수 있다(값 1). 그때 DBuffer decal이 custom depth를 읽으면 Warning을 한 번 낸다.
+
+**깊이 사본.** OpenGL 계열에서는 attachment로 묶은 깊이와 읽는 깊이가 같은 텍스처일 때만 R32Float 사본을 만들어 읽는다. 해당하는 pass는 decal과 장면을 읽는 반투명이다(굴절 누적은 깊이를 묶지 않고 셰이더에서 비교하므로 사본이 필요 없다). view마다 한 번 만들어 같이 쓰고, base pass나 물 pass가 깊이를 바꾸면 다시 만든다. 정의되지 않은 동작이라는 Warning은 없앤다.
+
+- **UE와 다른 점(FUD11).** UE는 법선을 쓰는 decal이 WorldNormal을 읽으면 DBuffer를 켠 프로젝트가 아닌 한 컴파일 오류를 낸다. Rocks는 한 재질을 Deferred와 Forward+ 양쪽으로 쿠킹하므로, 두 경로 모두 UE의 DBuffer decal과 같은 면 법선을 준다.
+- **UE와 다른 점(FUD12).** UE의 `r.Decal.NormalReprojectionEnabled`(기본 끔)는 이전 프레임 GBuffer 법선을 재투영해 면 법선을 다듬는다. DBuffer decal을 쓰는 Rocks의 Forward+에는 GBuffer 법선이 없어 두지 않는다.
+
+**시험.** 단위: 깊이로 되살린 법선(기운 평면, 깊이 경계, view 가장자리), 깊이 사본이 필요한 조건. 화면: 장면 DS(`MaterialSceneDecalSupply`)를 Deferred와 Forward+로 그린다. decal 둘이 읽은 깊이·custom depth·stencil·법선을 CPU 값과 대조하고, AO decal을 건 뒤 굴절 판의 누적 offset이 깊이·AO·법선에서 계산한 값과 같은지 본다.

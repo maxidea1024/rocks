@@ -3,6 +3,7 @@
 #include "ForwardLightingReference.h"
 #include "MaterialSceneAmbientOcclusion.h"
 #include "MaterialSceneCoverage.h"
+#include "MaterialSceneDecalSupply.h"
 #include "MaterialSceneDecals.h"
 #include "MaterialSceneDepthOfField.h"
 #include "MaterialSceneCustomDepth.h"
@@ -316,6 +317,11 @@ enum class TestMaterial : uint8 {
     WaveOffset,
     // 하늘·주 방향 광원 노드 값을 칸마다 내는 머티리얼(53.6절 FU6 — 장면 SV만 쓴다)이다.
     SkyValues,
+    // decal과 굴절 pass의 장면 텍스처 머티리얼(53.7절 FU7 — 장면 DS만 쓴다)이다.
+    DecalSupplyReceiver,
+    DecalSupplyProbe,
+    DecalSupplyNormal,
+    RefractionSupply,
     Count
 };
 
@@ -442,7 +448,11 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_ToonMetal",
     "/Game/Materials/M_SkyDome",
     "/Game/Materials/M_WaveOffset",
-    "/Game/Materials/M_SkyValues"};
+    "/Game/Materials/M_SkyValues",
+    "/Game/Materials/M_DecalSupplyReceiver",
+    "/Game/Materials/M_DecalSupplyProbe",
+    "/Game/Materials/M_DecalSupplyNormal",
+    "/Game/Materials/M_RefractionSupply"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -474,7 +484,8 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.5f, 0.25f, 0.125f},
-    {0.2f, 0.6f, 0.4f},    {0.0f, 0.0f, 0.0f}};
+    {0.2f, 0.6f, 0.4f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1591,9 +1602,13 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 106, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 110, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -12184,6 +12199,178 @@ void RunVelocityScene(graphics::Device& device, Allocator& allocator,
     close();
     if (complete) {
         CheckVelocityScene(velocity, limited, &Check);
+    }
+}
+
+// 장면 DS(decal의 장면 텍스처와 굴절 pass의 장면 값 — 53.7절 FU7, MaterialSceneDecalSupply.h)를
+// 그리고 대조한다.
+constexpr render::RenderSceneId DecalSupplySceneId{61, 1, 0};
+
+void RunDecalSupplyScene(graphics::Device& device, Allocator& allocator,
+                         render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                         render::ShaderSet& projectShaders,
+                         const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                         const MaterialMesh& cube, render::RenderPath path,
+                         Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene DS renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId instanceMaterials[DecalSupplyObjectCount] = {
+        MaterialIdOf(TestMaterial::DecalSupplyReceiver), MaterialIdOf(TestMaterial::UnlitConstant),
+        MaterialIdOf(TestMaterial::RefractionSupply)};
+    render::RenderInstanceAdd instances[DecalSupplyObjectCount];
+    for (uint32 index = 0; index < DecalSupplyObjectCount; ++index) {
+        const DecalSupplyObject object = static_cast<DecalSupplyObject>(index);
+        render::RenderInstanceAdd& instance = instances[index];
+        instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instance.desc.mesh = meshAdds[0].id;
+        instance.desc.localToWorld = DecalSupplyObjectTransform(object);
+        instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
+        instance.desc.customDepth = DecalSupplyCustomDepth(object);
+        instance.desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(&instanceMaterials[index], 1);
+    }
+
+    const render::RenderMaterialId decalMaterials[DecalSupplyDecalCount] = {
+        MaterialIdOf(TestMaterial::DecalSupplyProbe), MaterialIdOf(TestMaterial::DecalSupplyNormal),
+        MaterialIdOf(TestMaterial::DecalOcclusion)};
+    render::RenderDecalAdd decals[DecalSupplyDecalCount];
+    for (uint32 index = 0; index < DecalSupplyDecalCount; ++index) {
+        decals[index].id = render::RenderDecalId{SlotHandle{index, 1}};
+        decals[index].desc.decalToWorld = DecalSupplyDecalBox(static_cast<DecalSupplyDecal>(index));
+        decals[index].desc.material = decalMaterials[index];
+        decals[index].desc.fadeScreenSize = 0.0;
+    }
+
+    DecalFrameReadback frames[DecalSupplyFrames] = {DecalFrameReadback(allocator),
+                                                    DecalFrameReadback(allocator)};
+    Array<uint8> distortion(allocator);
+    bool complete = true;
+    for (uint32 step = 0; complete && step < DecalSupplyFrames; ++step) {
+        const uint64 frame = FirstFrame + 1 + step;
+        const render::ViewDesc view = MakeDecalSupplyView(path, step);
+        // 둘째 프레임은 굴절 판과 AO decal을 더한다.
+        constexpr uint32 FirstObjects = DecalSupplyObjectCount - 1;
+        constexpr uint32 FirstDecals = DecalSupplyDecalCount - 1;
+        render::RendererFramePacket packet;
+        packet.scene = DecalSupplySceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, FirstObjects);
+            packet.changes.decalAdds = Span<const render::RenderDecalAdd>(decals, FirstDecals);
+        } else {
+            packet.changes.adds =
+                Span<const render::RenderInstanceAdd>(instances + FirstObjects, 1);
+            packet.changes.decalAdds = Span<const render::RenderDecalAdd>(decals + FirstDecals, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[DecalExportCount];
+        render::RenderHandle distortionExport;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, DecalSupplySceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, DecalSupplySceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == 1 && renderer.Views().Size() == 1;
+            Check(ok, "scene DS applies, uploads and adds the scene passes");
+            if (ok) {
+                frames[step].view = renderer.Views()[0].view;
+                ok = ExportDecalFrame(graph, outputs[0], step != 0, exported);
+                if (ok && step != 0) {
+                    ok = !outputs[0].distortion.IsNull();
+                    auto handle = ok ? graph.ExportTexture(outputs[0].distortion)
+                                     : Result<render::RenderHandle>::Failure(ErrorCode::NotFound);
+                    ok = handle.IsOk();
+                    distortionExport = handle ? handle.Value() : render::RenderHandle{};
+                }
+
+                Check(ok, "scene DS targets export");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene DS graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene DS frame");
+        if (ok) {
+            ReadDecalFrame(device, handles, gpu, exported, frames[step]);
+            const usize bytes =
+                static_cast<usize>(view.bufferSize.x) * static_cast<usize>(view.bufferSize.y) * 8;
+            ok = frames[step].present &&
+                 ReadExported(device, handles, distortionExport, bytes, distortion);
+            Check(ok, "scene DS targets read back");
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        RetireHandle(device, handles, distortionExport, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        complete = ok;
+    }
+
+    close();
+    if (complete) {
+        CheckDecalSupplyScene(frames[0], frames[1], distortion, &Check);
     }
 }
 
@@ -26019,6 +26206,14 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                      *resources.ProjectShaders(),
                                      cooked.Host().SharedConstantSlots(), content, cube, valuePath,
                                      removals);
+                }
+
+                // 장면 DS(decal과 굴절 pass의 장면 텍스처 — 53.7절 FU7): 같은 두 렌더 경로다.
+                for (const render::RenderPath supplyPath : skyPaths) {
+                    RunDecalSupplyScene(device, allocator, handles, *resources.Shaders(),
+                                        *resources.ProjectShaders(),
+                                        cooked.Host().SharedConstantSlots(), content, cube,
+                                        supplyPath, removals);
                 }
 
                 // 장면 OS(그림자 품질과 물체별 그림자 — 53.3절 FU3): 같은 두 렌더 경로다.

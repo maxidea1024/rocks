@@ -1586,8 +1586,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     msaaSamples_ = 1;
     msaaDecided_ = false;
     msaaDeferredReported_ = false;
-    decalSceneReadsReported_ = false;
-    translucentDepthFeedbackReported_ = false;
+    decalCustomDepthReported_ = false;
     forwardGBufferReadsReported_ = false;
     deferredDBufferLookupReported_ = false;
     heightFog_ = Move(fog);
@@ -4521,21 +4520,6 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     if (decal) {
         if (const char* reason = PrepareDecalPasses(*found, textureCount, renderPaths, *entry)) {
             return fail(reason);
-        }
-
-        // decal pass는 scene 공급 밖이다(28.7절 RS5f — UE는 decal의 SceneDepth·WorldNormal을
-        // 허용한다, RS-T). 조용히 0이 되지 않게 처음 하나를 알린다.
-        if (!decalSceneReadsReported_ &&
-            (material::HasFeature(found->traits.pixelFeatures,
-                                  material::MaterialContextFeature::Scene) ||
-             material::HasFeature(found->traits.vertexFeatures,
-                                  material::MaterialContextFeature::Scene))) {
-            decalSceneReadsReported_ = true;
-            Log::Warning(LogRenderer,
-                         "Render material {Index}:{Generation} is a decal that reads scene "
-                         "textures; scene reads in decals are not supplied yet and return 0 "
-                         "(reported once)",
-                         id.slot.index, id.slot.generation);
         }
     }
 
@@ -9577,31 +9561,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        // screenAmbientOcclusion은 AmbientOcclusion stage만 쓴다.
-        const auto addDecals =
-            [&](DecalRenderStage stage,
-                GraphTexture screenAmbientOcclusion = {}) noexcept -> Result<void> {
-            DecalStageInputs decalInputs;
-            decalInputs.stage = stage;
-            decalInputs.decals = viewDecals.View();
-            decalInputs.view = &view.view;
-            decalInputs.bindings = &bindings;
-            decalInputs.sceneParameters = parameters;
-            decalInputs.sceneColor = output.sceneColor;
-            decalInputs.gbufferA = output.gbufferA;
-            decalInputs.gbufferB = output.gbufferB;
-            decalInputs.gbufferC = output.gbufferC;
-            decalInputs.dbufferA = dbuffer[0];
-            decalInputs.dbufferB = dbuffer[1];
-            decalInputs.dbufferC = dbuffer[2];
-            decalInputs.screenAmbientOcclusion = screenAmbientOcclusion;
-            // DBuffer는 1표본 대상이라 resolve된 깊이를 attachment로도 쓴다(UE도 resolve 깊이).
-            const bool singleSample = stage == DecalRenderStage::BeforeBasePass;
-            decalInputs.depthTarget = singleSample ? depth.Value() : depthAttachment;
-            decalInputs.depthRead = depth.Value();
-            decalInputs.sampleCount = singleSample ? 1u : viewSamples;
-            return AddDecalStage(device, handles, graph, cache, importedTextures, decalInputs);
-        };
         const auto addScreenAo = [&](GraphTexture gbufferA,
                                      GraphTexture& screen) noexcept -> Result<void> {
             AmbientOcclusionPlan aoPlan;
@@ -10703,6 +10662,117 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .TextureView(target.sceneCustomStencil.view, graphics::ResourceAccess::SrvGraphics);
             return Result<void>::Success();
         };
+        // 깊이를 attachment로 묶은 pass가 읽을 장면 깊이다(53.7절 FU7). OpenGL 계열에서 두 텍스처가
+        // 같으면 R32Float 사본이다. 깊이를 쓰는 pass 뒤에는 depthReadCopy를 비워 다시 만들게 한다.
+        GraphTexture depthReadCopy{};
+        const auto readableDepth = [&](GraphTexture attached,
+                                       GraphTexture& read) noexcept -> Result<void> {
+            read = depth.Value();
+            if (!SceneDepthReadNeedsCopy(device.Info().backend, attached == read)) {
+                return Result<void>::Success();
+            }
+
+            if (depthReadCopy.IsNull()) {
+                auto copied = AddDepthToColorCopyPass(graph, cache, *shaders_, msaaResolve_, read,
+                                                      IntVec2(static_cast<int32>(depthDesc.width),
+                                                              static_cast<int32>(depthDesc.height)),
+                                                      "SceneDepthReadCopy");
+                if (!copied) {
+                    return Result<void>::Failure(copied.Error());
+                }
+
+                depthReadCopy = copied.Value();
+            }
+
+            read = depthReadCopy;
+            return Result<void>::Success();
+        };
+        // screenAmbientOcclusion은 AmbientOcclusion stage만 쓴다.
+        const auto addDecals =
+            [&](DecalRenderStage stage,
+                GraphTexture screenAmbientOcclusion = {}) noexcept -> Result<void> {
+            DecalStageInputs decalInputs;
+            decalInputs.stage = stage;
+            decalInputs.decals = viewDecals.View();
+            decalInputs.view = &view.view;
+            decalInputs.bindings = &bindings;
+            decalInputs.sceneParameters = parameters;
+            decalInputs.sceneColor = output.sceneColor;
+            decalInputs.gbufferA = output.gbufferA;
+            decalInputs.gbufferB = output.gbufferB;
+            decalInputs.gbufferC = output.gbufferC;
+            decalInputs.dbufferA = dbuffer[0];
+            decalInputs.dbufferB = dbuffer[1];
+            decalInputs.dbufferC = dbuffer[2];
+            decalInputs.screenAmbientOcclusion = screenAmbientOcclusion;
+            // DBuffer는 1표본 대상이라 resolve된 깊이를 attachment로도 쓴다(UE도 resolve 깊이).
+            const bool singleSample = stage == DecalRenderStage::BeforeBasePass;
+            decalInputs.depthTarget = singleSample ? depth.Value() : depthAttachment;
+            decalInputs.sampleCount = singleSample ? 1u : viewSamples;
+            bool drawsStage = false;
+            uint32 usedSceneTextures = 0;
+            for (const ViewDecal& decal : viewDecals.View()) {
+                if (!DecalStageCompatible(decal.desc, stage)) {
+                    continue;
+                }
+
+                drawsStage = true;
+                if (const RenderMaterial* table = renderer_->Materials().Find(decal.material)) {
+                    usedSceneTextures |= table->traits.usedSceneTextures;
+                    decalInputs.readsScene =
+                        decalInputs.readsScene ||
+                        material::HasFeature(table->traits.pixelFeatures,
+                                             material::MaterialContextFeature::Scene);
+                }
+            }
+
+            if (!drawsStage) {
+                return Result<void>::Success();
+            }
+
+            if (auto readable = readableDepth(decalInputs.depthTarget, decalInputs.depthRead);
+                !readable) {
+                return readable;
+            }
+
+            if (decalInputs.readsScene) {
+                MeshPassParameters* decalParameters =
+                    graph.AllocateParameters<MeshPassParameters>();
+                if (decalParameters == nullptr) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+
+                *decalParameters = *parameters;
+                // 접근 선언은 AddDecalStage가 구간마다 한다. 여기서는 자원만 고른다.
+                GraphPassAccesses chosen(graph);
+                if (auto bound = bindCustomDepth(*decalParameters, chosen, usedSceneTextures);
+                    !bound) {
+                    return bound;
+                }
+
+                if (auto black = sceneColorCopyBlackOf(); !black) {
+                    return black;
+                }
+
+                decalParameters->sceneGBufferA.texture = sceneColorCopyBlack;
+                decalInputs.sceneParameters = decalParameters;
+                decalInputs.readsWorldNormal = SceneTexturesReadGBuffer(usedSceneTextures);
+                const bool readsCustomDepth = SceneTexturesReadCustomDepth(usedSceneTextures) ||
+                                              SceneTexturesReadCustomStencil(usedSceneTextures);
+                if (stage == DecalRenderStage::BeforeBasePass && readsCustomDepth &&
+                    !customDepthBeforeBase && view.view.customDepthSettings.mode != 0 &&
+                    !decalCustomDepthReported_) {
+                    decalCustomDepthReported_ = true;
+                    Log::Warning(
+                        LogRenderer,
+                        "A DBuffer decal reads custom depth, but render.custom_depth.order "
+                        "1 draws it after the base pass; the decal reads the far depth "
+                        "and stencil 0 (reported once)");
+                }
+            }
+
+            return AddDecalStage(device, handles, graph, cache, importedTextures, decalInputs);
+        };
 
         // prepass가 없는 view의 앞 자리다. prepass가 있으면 DBuffer decal 앞에서 그린다.
         if (customDepthBeforeBase && !prepass) {
@@ -10995,6 +11065,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             output.exposureIlluminanceEmissive = emissive.Value();
         }
 
+        // base pass가 깊이를 썼을 수 있다.
+        depthReadCopy = GraphTexture{};
         // DBuffer 경로의 Emissive decal(30.5절 RS7d3 — UE ProcessAfterBasePass: base pass 뒤 장면
         // 색, 수신 스텐실)이다.
         if (decalView && dbufferView) {
@@ -12642,6 +12714,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(added.Error());
             }
 
+            // 물이 깊이를 썼다.
+            depthReadCopy = GraphTexture{};
+
             // Deferred 반사 합성(32.13절 RS9d3c — UE RenderSingleLayerWaterReflections, Forward+는
             // 물 pass가 반사를 더했다)이다.
             if (deferred && !waterCompositeOpen_) {
@@ -13536,17 +13611,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentSceneColorCopy = sceneColorCopyBlack;
         }
 
-        // 1표본 view는 읽기 전용 깊이 attachment와 같은 텍스처를 표본한다. GLES 3.x에서는 정의되지
-        // 않은 feedback이라(RS-T23 전) OpenGL backend에서 처음 한 번 알린다.
-        if (translucentSceneReads && viewSamples == 1 && !translucentDepthFeedbackReported_ &&
-            device.Info().backend == graphics::Backend::OpenGL) {
-            translucentDepthFeedbackReported_ = true;
-            Log::Warning(
-                LogRenderer,
-                "Translucent scene depth reads sample the bound depth attachment, which is "
-                "undefined on OpenGL and OpenGL ES until RS-T23 (reported once)");
-        }
-
         // scene texture GBuffer A–D·화면 AO(28.7.1절 RS5f2a)를 scene 공급 pass(투명·굴절 누적)에
         // 묶는다. Deferred view는 그 view의 GBuffer(D가 없으면 1×1 검정)이고 Forward+ view는 1×1
         // 검정이다 — 셰이더가 늘 해독해 UE SystemTextures.Black 대체 값이 된다. AO는 그 view의 화면
@@ -13893,11 +13957,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .Texture(toonProfileAtlas, graphics::ResourceAccess::SrvGraphics);
             // scene 공급(28.7절 RS5f)이다: 장면 깊이(1표본)와 부호화 색 복사본(bilinear clamp).
             if (translucentSceneReads) {
-                translucentParameters->sceneDepth.texture = depth.Value();
+                GraphTexture readDepth{};
+                if (auto readable =
+                        readableDepth(depthTest ? depthAttachment : GraphTexture{}, readDepth);
+                    !readable) {
+                    return readable;
+                }
+
+                translucentParameters->sceneDepth.texture = readDepth;
                 translucentParameters->sceneColorCopy.texture = translucentSceneColorCopy;
                 translucentParameters->sceneColorCopy.sampler =
                     SamplerOverride::Of(SceneColorCopySampler());
-                translucentAccesses.Texture(depth.Value(), graphics::ResourceAccess::SrvGraphics)
+                translucentAccesses.Texture(readDepth, graphics::ResourceAccess::SrvGraphics)
                     .Texture(translucentSceneColorCopy, graphics::ResourceAccess::SrvGraphics);
                 if (auto bound = bindSceneTextures(*translucentParameters, translucentAccesses,
                                                    translucentGBufferReads, translucentAoReads,
@@ -14179,6 +14250,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(added.Error());
             }
 
+            output.distortion = distortionTexture.Value();
             DistortionApplyInputs apply;
             apply.sceneColor = output.sceneColor;
             apply.distortion = distortionTexture.Value();
