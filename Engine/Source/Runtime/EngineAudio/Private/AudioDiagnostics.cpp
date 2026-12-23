@@ -466,10 +466,11 @@ Result<void> AudioEngineSubsystem::DescribeStats(StringBuilderBase& out) const n
         mixer.clippedSamples, mixer.nonFiniteSamples, mixer.streamStarvedFrames, mixer.lateCommands,
         mixer.activeBuses);
     const audio::AudioOutputDeviceInfo& device = device_->Info();
-    (void)out.TryAppendFormat("audio device {} null={} swaps={} swapFailures={} lastSwap={}\n",
-                              StringView(device.backendName != nullptr ? device.backendName : ""),
-                              device.usingNull, device.swaps, device.swapFailures,
-                              audio::AudioDeviceSwapReasonName(device.lastSwapReason));
+    (void)out.TryAppendFormat(
+        "audio device {} null={} suspended={} swaps={} swapFailures={} lastSwap={}\n",
+        StringView(device.backendName != nullptr ? device.backendName : ""), device.usingNull,
+        device_->IsSuspended(), device.swaps, device.swapFailures,
+        audio::AudioDeviceSwapReasonName(device.lastSwapReason));
     // 렌더 시간·깨움 지연(3.50.10절): 분위수는 칸 위 끝(%), 넘침 칸은 ">200"이다.
     const audio::AudioRenderTiming timing = device_->RenderTimingSnapshot();
     const auto percent = [&out](uint32 value) noexcept {
@@ -915,11 +916,12 @@ const audio::AudioOutputDeviceInfo* AudioEngineSubsystem::OutputDeviceInfo() con
 }
 
 void AudioEngineSubsystem::UpdateDeviceSwap(Engine& engine) noexcept {
-    if (device_ == nullptr || drained_ || !device_->HasBackend()) {
+    if (device_ == nullptr || drained_ || device_->IsSuspended()) {
         return;
     }
 
-    // 끝난 교체를 거둔다(장치 정보 갱신 — 로그는 장치가 남겼다). Null 재시도가 실패하면 간격을
+    // 끝난 교체를 거둔다(장치 정보 갱신 — 로그는 장치가 남겼다). Null로만 연 장치도 멈췄다가 다시
+    // 시작한 결과(3.62.5절)가 온다. Null 재시도가 실패하면 간격을
     // 두 배로(상한 1분), 실 장치로 돌아가면 처음 간격으로 되돌린다(장치 없는 기계에서 열기를
     // 되풀이하는 비용 — 3.50.8절).
     constexpr uint32 MaxDeviceRetryMs = 60000;
@@ -928,11 +930,13 @@ void AudioEngineSubsystem::UpdateDeviceSwap(Engine& engine) noexcept {
         device_->Info().lastSwapReason == audio::AudioDeviceSwapReason::Retry) {
         deviceRetryMs_ =
             deviceRetryMs_ * 2 < MaxDeviceRetryMs ? deviceRetryMs_ * 2 : MaxDeviceRetryMs;
-    } else if (finished == audio::AudioDeviceSwapStatus::Succeeded) {
+    } else if (finished == audio::AudioDeviceSwapStatus::Succeeded && !device_->Info().usingNull) {
+        // 멈췄던 Null을 다시 시작한 것은 실 장치로 돌아간 것이 아니다.
         deviceRetryMs_ = 0;
     }
 
-    if (finished != audio::AudioDeviceSwapStatus::Idle || device_->IsSwapping()) {
+    if (finished != audio::AudioDeviceSwapStatus::Idle || device_->IsSwapping() ||
+        !device_->HasBackend()) {
         return;
     }
 

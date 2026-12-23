@@ -1538,6 +1538,21 @@ void GameInstanceClient::OnWorldDestroyed(Engine&, World& world) noexcept {
     (void)cleared;
 }
 
+void GameInstanceClient::OnAppLifecycleEvent(Engine&, platform::AppLifecycleEvent event) noexcept {
+    if (!instance_.IsValid()) {
+        return;
+    }
+
+    auto notified = WithInstance([event](GameInstance& game) noexcept {
+        for (usize index = 0; index < game.services_->subsystems.Count(); ++index) {
+            game.services_->subsystems.At(index)->OnAppLifecycleEvent(game, event);
+        }
+
+        game.OnAppLifecycleEvent(event);
+    });
+    (void)notified;
+}
+
 void GameInstanceClient::BindConsoleCommands(Engine& engine) noexcept {
     config::ConfigContext* settings = engine.Settings();
     if (settings == nullptr) {

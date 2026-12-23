@@ -2,6 +2,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
+#include <Platform/AppLifecycle.h>
 #include <Platform/Clock.h>
 #include <Platform/Sync.h>
 #include <Platform/DynamicLibrary.h>
@@ -2363,6 +2364,11 @@ private:
                 liveResizing_ = false;
             }
 
+            return 0;
+        case WM_ACTIVATEAPP:
+            // 앱의 모든 창에 온다. 같은 상태는 큐가 거른다.
+            PostAppLifecycleEvent(wParam != FALSE ? AppLifecycleEvent::Activated
+                                                  : AppLifecycleEvent::Deactivated);
             return 0;
         case WM_SETFOCUS:
             focused_ = true;

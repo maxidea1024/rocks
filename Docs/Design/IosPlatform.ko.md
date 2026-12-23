@@ -155,7 +155,7 @@ iOS는 백그라운드 앱이 GPU 명령을 제출하면 그 command buffer를 �
   2. 게임 스레드의 호스트가 렌더 lane에 drawable·swapchain을 놓게 하고 진행 중인 command buffer 완료를 기다린 뒤 `AcknowledgeSurfaceLost()`를 부른다.
   3. 메인 스레드는 gate를 기다린 뒤 돌아온다. 제한 시간은 `BackgroundGpuIdleTimeoutMilliseconds`(= 2000)다. OS가 `sceneDidEnterBackground:`에 주는 시간이 몇 초뿐이라 Android(4초)보다 짧게 둔다. 넘으면 Error 로그 뒤 진행한다.
   4. 백그라운드 동안 `IsMinimized`가 true라 호스트는 present를 건너뛴다(데스크톱 최소화와 같은 계약).
-- 앱 수명 이벤트 전달은 PlatformLayer "앱 수명 이벤트"의 고정 크기 큐 그대로다. iOS 행을 그 절에 더한다.
+- 앱 수명 이벤트 전달은 PlatformLayer "앱 수명 이벤트"의 고정 크기 큐 그대로다. `EnteredBackground`는 gate보다 먼저 넣고, 호스트는 그 이벤트를 전한 뒤에 `AcknowledgeSurfaceLost()`를 부른다. 답한 뒤에는 OS가 앱을 얼릴 수 있다. 뒤로 간 동안 게임 루프와 소리가 멈춘다([오디오 3.62절](AudioSystem/03-Design/03.62-Au9eAppLifecycle.ko.md)).
 
 ### 6.3 터치
 
@@ -218,7 +218,7 @@ iOS는 백그라운드 앱이 GPU 명령을 제출하면 그 command buffer를 �
 ## 8. 오디오·HTTP
 
 - **오디오:** miniaudio의 Core Audio backend가 iOS를 지원한다. iOS 경로는 `AVAudioSession`(Objective-C)을 쓰므로 miniaudio 구현을 넣는 번역 단위를 iOS에서 `.mm`으로 컴파일한다. 세션 범주 기본값은 다른 앱 소리와 섞이는 `Ambient`다(무음 스위치를 따른다 — UE 기본값 대조 U1).
-  - 오디오 세션 인터럽션(전화 등)은 `AudioFocusLostTransient`, 끝나면 `AudioFocusGained`로 앱 수명 큐에 넣는다(PlatformLayer 앱 수명 이벤트의 iOS 행).
+  - 오디오 세션 인터럽션(전화 등)은 `AudioFocusLostTransient`, 끝나면 `AudioFocusGained`로 앱 수명 큐에 넣는다(PlatformLayer 앱 수명 이벤트의 iOS 항목). 세션과 인터럽션, 마이크 입력은 [오디오 3.62.7절](AudioSystem/03-Design/03.62-Au9eAppLifecycle.ko.md)이 정한다(AU9e3).
 - **HTTP:** macOS와 같이 libcurl + Mbed TLS(`Private/Posix`)다. 인증서 저장소 위치는 macOS 구현과 같은 방식을 확인하고, 다르면 번들에 CA 묶음을 넣는다(R2).
 
 ## 9. 앱 번들 (Rocks.Build.Cli)

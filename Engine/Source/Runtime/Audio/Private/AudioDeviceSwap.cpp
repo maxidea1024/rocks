@@ -35,6 +35,8 @@ const char* AudioDeviceSwapReasonName(AudioDeviceSwapReason reason) noexcept {
         return "Stalled";
     case AudioDeviceSwapReason::Retry:
         return "Retry";
+    case AudioDeviceSwapReason::Resumed:
+        return "Resumed";
     }
 
     return "Unknown";
@@ -42,7 +44,7 @@ const char* AudioDeviceSwapReasonName(AudioDeviceSwapReason reason) noexcept {
 
 Result<void> AudioOutputDevice::RequestSwap(const AudioDeviceId& device,
                                             AudioDeviceSwapReason reason) noexcept {
-    if (!backend_ || !mixer_) {
+    if (!backend_ || !mixer_ || suspended_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
@@ -55,6 +57,7 @@ Result<void> AudioOutputDevice::RequestSwap(const AudioDeviceId& device,
     swapStartNanoseconds_ = platform::MonotonicNanoseconds();
     swapInfo_ = info_;
     swapInfo_.device = device;
+    resuming_ = false;
     swapState_.Store<MemoryOrder::Release>(SwapRunning);
     if (options_.renderMode == AudioRenderMode::Manual) {
         RunSwap();
@@ -131,7 +134,7 @@ bool AudioOutputDevice::IsSwapping() const noexcept {
 }
 
 uint32 AudioOutputDevice::PollDeviceEvents() noexcept {
-    if (IsSwapping() || active_ == nullptr || info_.usingNull) {
+    if (IsSwapping() || suspended_ || active_ == nullptr || info_.usingNull) {
         return 0;
     }
 
@@ -139,9 +142,10 @@ uint32 AudioOutputDevice::PollDeviceEvents() noexcept {
 }
 
 bool AudioOutputDevice::CheckStall(uint64 nowNanoseconds, uint64 stallNanoseconds) noexcept {
-    // 스레드 렌더의 실 장치만 본다(수동 렌더·Null·교체 중은 소비가 시험·타이머에 달렸다).
+    // 스레드 렌더의 실 장치만 본다(수동 렌더·Null·교체 중은 소비가 시험·타이머에 달렸다). 멈춘
+    // 장치는 소비하지 않는 것이 맞다.
     if (options_.renderMode != AudioRenderMode::Thread || info_.usingNull || IsSwapping() ||
-        active_ == nullptr || stallNanoseconds == 0) {
+        suspended_ || active_ == nullptr || stallNanoseconds == 0) {
         stallLastCheck_ = 0;
         return false;
     }
@@ -191,7 +195,17 @@ void AudioOutputDevice::SwapThreadMain(void* context) noexcept {
         (void)device.swapWake_.Wait();
         // 교체를 먼저 끝낸다(동기 호출 — 닫기 — 은 진행 중인 교체 뒤에 온다).
         if (device.swapState_.Load<MemoryOrder::Acquire>() == SwapRunning) {
-            device.RunSwap();
+            if (device.resuming_) {
+                device.RunResume();
+            } else {
+                device.RunSwap();
+            }
+        }
+
+        if (const uint32 serial = device.suspendPending_.Exchange<MemoryOrder::AcquireRelease>(0)) {
+            device.RunSuspend();
+            device.suspendFinished_.Store<MemoryOrder::Release>(serial);
+            device.suspendDone_.Signal();
         }
 
         if (device.deviceCallPending_.Load<MemoryOrder::Acquire>() != 0) {

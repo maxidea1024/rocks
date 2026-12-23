@@ -80,9 +80,9 @@ mobile은 Android를 먼저 한다(PlatformLayer "모바일 플랫폼"). 지금 
 | `onNativeWindowCreated` | `ANativeWindow`를 잡고(`ANativeWindow_acquire`) 크기를 갱신한다. `NativeHandle().window`가 그 포인터가 되고 "창 있음" 세대가 올라간다 |
 | `onNativeWindowDestroyed` | 창 파괴 gate(아래) 뒤 `ANativeWindow_release`, "창 없음". 콜백이 돌아오면 OS가 surface를 없앤다 |
 | `onNativeWindowResized`·`onConfigurationChanged`(회전) | 크기 갱신, `ConsumeResize`가 알린다. 회전·크기 변경에 액티비티가 다시 만들어지지 않게 manifest 틀에 `android:configChanges`(orientation·screenSize·screenLayout·keyboardHidden 등, UE `UEDeployAndroid.cs:2833`)를 둔다 |
-| `onWindowFocusChanged` | `HasFocus`. 잃으면 `FocusLost`(모든 손가락 취소 — TouchInput 3.3절) |
-| `onPause`·`onResume` | 앱 수명 `EnteredBackground`·`EnteredForeground`(앱 수명 큐는 AU9에서 연결 — 지금은 로그만) |
-| `onLowMemory` | 앱 수명 `LowMemory`(PlatformLayer 이벤트 목록, 연결은 위와 같다) |
+| `onWindowFocusChanged` | `HasFocus`, 앱 수명 `Activated`·`Deactivated`. 잃으면 `FocusLost`(모든 손가락 취소 — TouchInput 3.3절) |
+| `onPause`·`onResume` | 앱 수명 `EnteredBackground`·`EnteredForeground`. 뒤로 간 동안 게임 루프와 소리가 멈춘다([오디오 3.62절](AudioSystem/03-Design/03.62-Au9eAppLifecycle.ko.md)) |
+| `onLowMemory` | 앱 수명 `LowMemory`(PlatformLayer 이벤트 목록) |
 | `onInputQueueCreated`·`onInputQueueDestroyed` | 입력 스레드 looper에 붙이고(`AInputQueue_attachLooper`) 뗀다(5절) |
 | `onDestroy` | `WillTerminate`, 종료 요청 → 게임 스레드 join → 프로세스 종료(3절) |
 

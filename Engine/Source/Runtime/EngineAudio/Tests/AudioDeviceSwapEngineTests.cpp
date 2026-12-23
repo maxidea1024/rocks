@@ -26,6 +26,8 @@ constexpr uint32 FakeDeviceCount = 2;
 struct EngineFakeState {
     uint32 events = 0;
     uint32 opens = 0;
+    uint32 starts = 0;
+    uint32 stops = 0;
     audio::AudioDeviceId lastRequested;
 };
 
@@ -46,10 +48,12 @@ public:
     }
 
     Result<void> Start() noexcept override {
+        ++FakeState.starts;
         return Result<void>::Success();
     }
 
     Result<void> Stop() noexcept override {
+        ++FakeState.stops;
         return Result<void>::Success();
     }
 
@@ -137,6 +141,47 @@ TEST(EngineAudio_DeviceSwapTriggers) {
     REQUIRE(fixture.engine.RunFrame());
     info = fixture.audio->OutputDeviceInfo();
     CHECK(info->swaps == 2 && info->lastSwapReason == audio::AudioDeviceSwapReason::Rerouted);
+}
+
+// 앱이 뒤로 가면 장치가 멈추고 묶음을 보내지 않는다. 그동안의 재생 명령과 장치 이벤트는 돌아온 뒤에
+// 처리한다. 활성만 잃은 것은 장치를 멈추지 않는다.
+TEST(EngineAudio_BackgroundSuspendsDevice) {
+    AudioEngine fixture(FakeOptions());
+    REQUIRE(fixture.initialized);
+    REQUIRE(fixture.engine.RunFrame());
+    REQUIRE(fixture.engine.RunFrame());
+    fixture.engine.DispatchAppLifecycleEvent(platform::AppLifecycleEvent::Deactivated);
+    CHECK(FakeState.stops == 0);
+
+    fixture.engine.DispatchAppLifecycleEvent(platform::AppLifecycleEvent::EnteredBackground);
+    CHECK(FakeState.stops == 1 && FakeState.starts == 1);
+    const uint64 submitted = fixture.audio->Stats().submittedBatches;
+    const SoundSourceRef sound =
+        MakeSound(fixture.allocator, MakeConstantPcm(fixture.allocator, 0.5f, TestRate), true);
+    auto played = fixture.audio->Play2D(sound);
+    REQUIRE(played);
+    FakeState.events = audio::AudioDeviceEventLost;
+    REQUIRE(fixture.engine.RunFrame());
+    REQUIRE(fixture.engine.RunFrame());
+    CHECK(fixture.audio->Stats().submittedBatches == submitted && FakeState.opens == 1);
+
+    fixture.engine.DispatchAppLifecycleEvent(platform::AppLifecycleEvent::EnteredForeground);
+    CHECK(FakeState.starts == 2 && FakeState.opens == 1);
+    REQUIRE(fixture.engine.RunFrame());
+    REQUIRE(fixture.engine.RunFrame());
+    REQUIRE(fixture.engine.RunFrame());
+    CHECK(fixture.audio->Stats().submittedBatches > submitted);
+    CHECK(fixture.audio->Status(played.Value()) != PlaybackStatus::Finished);
+    // 멈춘 동안 온 장치 이벤트가 이제 교체를 일으켰다.
+    CHECK(FakeState.opens == 2);
+}
+
+// 뒤에 있는 채 끝나도 닫는다.
+TEST(EngineAudio_ShutsDownInBackground) {
+    AudioEngine fixture(FakeOptions());
+    REQUIRE(fixture.initialized);
+    fixture.engine.DispatchAppLifecycleEvent(platform::AppLifecycleEvent::EnteredBackground);
+    CHECK(fixture.engine.Shutdown());
 }
 
 // 콘솔: audio.devices가 목록을, audio.device 1이 그 장치로의 교체를, 범위 밖 index는 NotFound를

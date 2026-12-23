@@ -8,6 +8,7 @@
 #include <Object/ModuleRegistration.h>
 #include <Object/ModuleTypeRegistrations.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/AppLifecycle.h>
 #include <Tags/TagDictionary.h>
 #include <Task/WorkerScheduler.h>
 #include <World/Subsystem.h>
@@ -92,6 +93,11 @@ public:
     virtual void* FindOuterObject(SubsystemKey key) noexcept {
         static_cast<void>(key);
         return nullptr;
+    }
+
+    // 앱 수명 이벤트다(Engine::DispatchAppLifecycleEvent — 초기화 순). EnteredBackground에서
+    // 돌아온 뒤 호스트가 게임 루프를 멈추므로, 멈출 장치와 놓을 자원은 이 안에서 처리한다.
+    virtual void OnAppLifecycleEvent(Engine&, platform::AppLifecycleEvent) noexcept {
     }
 
     // 종료 1단계(계획 3.2절 "신규 요청 차단")다. 새 작업 제출을 막는다. 종료 중 한 번만 불린다.
@@ -201,6 +207,12 @@ public:
 
     // 매 프레임 World Tick 전에 호출된다.
     virtual void OnEngineTick(Engine&) noexcept {
+    }
+
+    // 앱 수명 이벤트다(UE FCoreDelegates::ApplicationWillEnterBackgroundDelegate 등). Subsystem
+    // 다음에 온다. 게임은 EnteredBackground에서 저장한다 — OS가 뒤로 간 앱을 알림 없이 끝낼 수
+    // 있다.
+    virtual void OnAppLifecycleEvent(Engine&, platform::AppLifecycleEvent) noexcept {
     }
 
     // 엔진 종료의 첫 단계다(World 파괴 전).
@@ -452,6 +464,26 @@ public:
 
     bool IsExitRequested() const noexcept {
         return exitRequested_;
+    }
+
+    // 앱 수명 이벤트를 Subsystem(초기화 순), client 순으로 알린다. 게임 스레드에서 프로세스 큐를
+    // 꺼내는 호스트가 PumpEvents 안에서 부른다. Running이 아니면 아무것도 하지 않는다.
+    //
+    // 사용 예(호스트의 PumpEvents):
+    //   platform::AppLifecycleEvent events[platform::AppLifecycleQueue::Capacity];
+    //   const uint32 count =
+    //       platform::TakeAppLifecycleEvents(events, platform::AppLifecycleQueue::Capacity);
+    //   for (uint32 index = 0; index < count; ++index) {
+    //       engine.DispatchAppLifecycleEvent(events[index]);
+    //   }
+    void DispatchAppLifecycleEvent(platform::AppLifecycleEvent event) noexcept;
+
+    // PumpEvents 안에서 앱이 뒤로 가 기다린 시간을 이번 프레임의 delta와 프레임 시간 통계
+    // (EngineStats::frameNanoseconds)에서 뺀다. 잰 delta보다 길면 delta는 0이다. 고정
+    // delta(fixedFrameDeltaSeconds)에는 영향이 없다.
+    void ExcludeElapsedTime(uint64 nanoseconds) noexcept {
+        lastClock_ += nanoseconds;
+        excludedNanoseconds_ += nanoseconds;
     }
 
     // 엔진을 정리한다. Uninitialized·Stopped·Failed에서는 아무것도 하지 않고 성공한다. 다음 경우에
@@ -738,6 +770,8 @@ private:
     EngineState state_ = EngineState::Uninitialized;
     uint64 lastClock_ = 0;
     uint64 frameNanoseconds_ = 0;
+    // 이번 프레임에서 뺀 시간이다(ExcludeElapsedTime).
+    uint64 excludedNanoseconds_ = 0;
     uint64 worldTickNanoseconds_ = 0;
     uint32 initializedSteps_ = 0;
     // 종료 hook 단계의 진행 정도다(재시도 때 같은 hook을 다시 부르지 않는다).

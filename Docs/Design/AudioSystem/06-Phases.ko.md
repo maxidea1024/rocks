@@ -13,7 +13,7 @@
 | PR6 | 모듈 유형 `ClientOnly`, Server 대상 오디오 제외 | 완료(BS2 0d9c3a8b) | BuildTargets 구현 | AU2(서버 빌드 확인은 AU3) |
 | PR7 | `RunTraits::audioOutput`·`audioMuted` | 설계(AppInfo 개정 4, 10.2절) | AppInfo AP1 구현 또는 AU3 임시 판정(개정 32: AU3이 `ResolveAudioRunTraits`로 임시 판정 — 3.35.2절) | AU3 |
 | PR8 | Engine 종료 재시도 게이트 | 설계(EngineRuntime 6절, CrashHandlingAndLaunch 개정 13 20절) | 개정 32: 오디오에는 불필요(backend `Stop` 장벽·시간 상한 있는 join — 3.35.9절). 일반 게이트는 쓰는 쪽이 생길 때 | — |
-| PR9 | 앱 수명 이벤트(활성·비활성·백그라운드·오디오 포커스) | 데스크톱 창 포커스는 구현(PlatformWindow), 앱 수준 이벤트는 설계(PlatformLayer "앱 수명 이벤트" 절) | Windows·macOS 활성 이벤트는 AU3과, Android는 AU9와 함께 구현 | AU9 |
+| PR9 | 앱 수명 이벤트(활성·비활성·백그라운드·오디오 포커스) | 큐와 활성, 배경, 메모리, 종료 이벤트는 구현(AU9e1, 3.62.4절). 오디오 포커스는 설계 | Android 포커스는 AU9e2, iOS 인터럽션은 AU9e3 | AU9 |
 | PR10 | 에셋 A2f 임포트 프레임워크 | A2f1a 구현, A2f1b·A2f2 설계(7.1절 18) | 계획 순서대로 | AU4 |
 | PR11 | 에셋 A3 AssetNugget·A4 AssetCooker | 설계 | 계획 순서대로 | AU5, AU6 |
 | PR12 | sidecar 범위 읽기(AssetSystem 20절 — 형식 PR12a·쿠킹 PR12b·런타임 손잡이 PR12c, 설계 7c0dfb41d). 준비 티켓은 오디오(AU6b) 몫이다(에셋은 읽기 요청 하나의 상태만 준다 — 개정 44) | 없음(`ReadyMask`는 Cpu·Render) | AssetSystem 개정 | AU6b |
@@ -39,7 +39,7 @@
 | AU6 | (개정 37: PR12 전 AU6a1–a3 상주 압축 스트리밍, PR12 뒤 AU6b — 3.40절. loop 머리 PCM은 같은 디코더 재열기로, seek는 새 재생으로 대체) 로딩 동작(`Inherited` 포함), `AudioChunkCache`, sidecar 게시, 디코드 worker·PCM 링, seek·loop·loop 머리 PCM, 준비 티켓, 굶음 정책 | AU5, PR12 | 3분 곡 첫 음 전 전체 read 없음, 100회 seek 메모리 상한, 늦은 완료 폐기, Opus loop 이음매 불연속 없음 |
 | AU7 | (개정 39: AU7a–AU7h로 나눔 — 3.41.0절, AU7a–c 세부 3.41절. 개정 172: 재생별 일시정지 AU7e3 — 3.58절) `ConcurrencyGroup`·해결 규칙, voice 상한·steal, 가상화, `SoundCategory`·`MixSnapshot`, `MixBus` graph·send·plan 교체, EQ·compressor·plate 리버브·delay, 리버브 존(3.15절), 감쇠 나머지(모양·공기 흡수·거리별 send), 차폐 목표값 입력 | AU3(AU6과 병행 가능), 차폐 완성은 PR16 | 3.19절 동시 발음·가상화·리버브 존 시험, 그래프 교체 시 꼬리 보존 |
 | AU8 | trace 채널·카운터, 재생 추적, 콘솔 명령, WAV 캡처. 3D 시각화·`AudioInspector`는 PR17 뒤 같은 단계의 후반(AU8b) | AU3(AU8b는 PR17) | "왜 안 들리나"를 `audio.playback`으로 재현, trace-report 집계 |
-| AU9 | (개정 73: AU9a1 다채널 → AU9a2 다채널 스트리밍·Opus → AU9b 장치 교체 → AU9c 품질 → AU9d 측정, 앱 수명·모바일은 AU9e(PR9 뒤) — 3.50절) 장치 교체·rate 변경·앱 수명·모바일 세션, 다채널 출력·downmix, 품질 프로필, 1시간 부하, 실시간 등급 판단, 병렬 렌더 판단 | AU2, PR9(AU9e), PR13, PR15·PR19(해당 시험) | 3.18절 목표, 콜백 종료 뒤 접근 0, 실행 플랫폼별 결과 기록 |
+| AU9 | (개정 73: AU9a1 다채널 → AU9a2 다채널 스트리밍·Opus → AU9b 장치 교체 → AU9c 품질 → AU9d 측정, 앱 수명·모바일은 AU9e(e1–e3 — 3.62절) — 3.50절) 장치 교체·rate 변경·앱 수명·모바일 세션, 다채널 출력·downmix, 품질 프로필, 1시간 부하, 실시간 등급 판단, 병렬 렌더 판단 | AU2, PR9(AU9e), PR13, PR15·PR19(해당 시험) | 3.18절 목표, 콜백 종료 뒤 접근 0, 실행 플랫폼별 결과 기록 |
 | AU10 | `BeatClock`, 모듈레이션, `SoundGraph`(M7 — 합성 사운드는 이것 하나, AD29), `SignalBus`, 공간화·soundfield 확장 인터페이스(HRTF·ambisonics), convolution 리버브, 지역화 대사, 에디터 미리듣기. 마이크 입력은 capture backend 설계를 이 문서 개정으로 먼저 정한다 | AU6, AU7, AU8, PR17, PR20 | 기능별 CPU·메모리 예산 측정, 그래프 교체·꼬리 보존, 오프라인 재현 |
 
 단계마다 리뷰어 1명이 교차 검증하고, 스펙·문서 관점은 묶음 끝에 본다.

@@ -1,6 +1,7 @@
 #include "MacMainThread.h"
 
 #include <Launch/Application.h>
+#include <Platform/AppLifecycle.h>
 #include <Platform/Atomics.h>
 #include <Platform/Fatal.h>
 #include <Platform/Thread.h>
@@ -147,6 +148,7 @@ void RunMainThreadCall(void* raw) noexcept {
     (void)sender;
     rocks::platform::hostState.terminatePending = true;
     rocks::launch::RequestTermination();
+    rocks::platform::PostAppLifecycleEvent(rocks::platform::AppLifecycleEvent::WillTerminate);
     rocks::platform::mac::RequestCloseAllWindows();
     // 본문이 이미 끝나 정지가 메인 큐에 들어가 있으면 그 정지가 곧 응답한다.
     return NSTerminateLater;
@@ -155,11 +157,13 @@ void RunMainThreadCall(void* raw) noexcept {
 - (void)applicationDidBecomeActive:(NSNotification*)notification {
     (void)notification;
     rocks::platform::AtomicStore(&rocks::platform::hostState.foreground, rocks::uint32{1});
+    rocks::platform::PostAppLifecycleEvent(rocks::platform::AppLifecycleEvent::Activated);
 }
 
 - (void)applicationDidResignActive:(NSNotification*)notification {
     (void)notification;
     rocks::platform::AtomicStore(&rocks::platform::hostState.foreground, rocks::uint32{0});
+    rocks::platform::PostAppLifecycleEvent(rocks::platform::AppLifecycleEvent::Deactivated);
 }
 
 - (void)applicationWillTerminate:(NSNotification*)notification {

@@ -131,6 +131,9 @@ public:
     void OnFrameBegin(Engine& engine) noexcept override;
     // 마스터 gain을 붙여 이번 프레임 묶음을 제어 쪽에 보낸다.
     void OnFrameEnd(Engine& engine) noexcept override;
+    // 앱이 뒤로 가면 출력 장치와 마이크를 멈추고 돌아오면 다시 시작한다(3.62.5절). 재생과 박자
+    // 시계는 멈춘 자리에서 이어진다. 그동안 부른 재생 명령은 쌓였다가 돌아온 첫 프레임에 간다.
+    void OnAppLifecycleEvent(Engine& engine, platform::AppLifecycleEvent event) noexcept override;
     // 새 재생을 닫는다(ShuttingDown).
     void BeginShutdown(Engine& engine) noexcept override;
     // 제어 pipe drain → stop-all → 꼬리 대기(상한 ShutdownDrainTimeoutMs) → 장치 Close → 참조 해제.
@@ -1260,6 +1263,10 @@ private:
     void UpdateDeviceSwap(Engine& engine) noexcept;
     // 마이크 입력: 묶음마다 stream Update(장치 사라짐), 종료 때 Shutdown(3.57.45.6절).
     void UpdateCaptures() noexcept;
+    // 앱이 뒤로 간 동안의 멈춤이다(AudioSuspension.cpp).
+    void SetSuspended(bool suspended) noexcept;
+    // since(ns) 뒤로 소리가 흐른 시간이다: 마지막 멈춤 동안은 뺀다. since가 앞날이면 0이다.
+    uint64 SoundNanosecondsSince(uint64 since) const noexcept;
     void ShutdownCaptures() noexcept;
     // 장치가 멈춰 끝나지 않을 캡처를 버리고 Warning을 남긴다(Drain).
     void DiscardOutputCapture() noexcept;
@@ -1336,6 +1343,10 @@ private:
     // 앞 프레임의 렌더 시간 스냅숏이다(trace 구간 최대 — 3.50.10절).
     audio::AudioTimingHistogram lastRenderTiming_;
     bool foreground_ = true;
+    // 앱이 뒤로 가 출력과 마이크를 멈췄다. 두 시각은 마지막 멈춤의 시작과 끝이다(ns).
+    bool suspended_ = false;
+    uint64 suspendedAtNanoseconds_ = 0;
+    uint64 resumedAtNanoseconds_ = 0;
     float transientMasterVolume_ = 1.0f;
     bool accepting_ = false;
     // 엔진에 설정 문맥이 있었는지다(CVar를 읽을 수 있다).

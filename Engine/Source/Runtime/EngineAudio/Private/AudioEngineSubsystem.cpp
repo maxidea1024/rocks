@@ -2692,6 +2692,11 @@ Result<void> AudioEngineSubsystem::SetTransientMasterVolume(float volume) noexce
 }
 
 void AudioEngineSubsystem::SubmitCurrent() noexcept {
+    // 멈춘 동안 AudioRT는 명령을 꺼내지 않는다. 이 묶음에 계속 쌓았다가 돌아온 뒤 보낸다.
+    if (suspended_) {
+        return;
+    }
+
     if (freeBatches_.IsEmpty()) {
         ++stats_.deferredFrames;
         return;
@@ -2764,9 +2769,10 @@ void AudioEngineSubsystem::Drain() noexcept {
             const audio::AudioOutputDeviceInfo& info = device_->Info();
             const bool manualNull =
                 info.usingNull && options_.nullMode == audio::NullAudioOutputMode::Manual;
-            // 장치 교체 중에는 소비자가 없어 꼬리가 닿지 않으므로 기다리지 않는다(3.50.8절).
+            // 장치 교체 중이거나 멈췄으면 소비자가 없어 꼬리가 닿지 않으므로 기다리지
+            // 않는다(3.50.8절, 3.62.5절).
             if (options_.renderMode == audio::AudioRenderMode::Thread && !manualNull &&
-                !device_->IsSwapping()) {
+                !device_->IsSwapping() && !device_->IsSuspended()) {
                 // 꼬리 대기(3.35.9절 4단계): voice가 모두 놓이고, 출력 링이 렌더한 frame을 다 낼
                 // 때까지. 상한을 넘어도 아래 Close가 수명 장벽이다.
                 const uint64 deadline = platform::MonotonicNanoseconds() +

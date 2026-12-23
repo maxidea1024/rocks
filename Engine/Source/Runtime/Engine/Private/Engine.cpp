@@ -233,6 +233,22 @@ void WarnIfCrashFilterReplaced() noexcept {
 
 } // namespace
 
+void Engine::DispatchAppLifecycleEvent(platform::AppLifecycleEvent event) noexcept {
+    if (state_ != EngineState::Running) {
+        return;
+    }
+
+    Log::Info(LogEngine, "App lifecycle: {Event}", platform::AppLifecycleEventName(event));
+    ObjectAccessScope scope(objects_->OwnerAccess());
+    for (usize index = 0; index < subsystems_.Count(); ++index) {
+        subsystems_.At(index)->OnAppLifecycleEvent(*this, event);
+    }
+
+    if (config_.client != nullptr) {
+        config_.client->OnAppLifecycleEvent(*this, event);
+    }
+}
+
 void Engine::RequestExit() noexcept {
     if constexpr (!IsReleaseBuild) {
         // 소유 스레드 규약(설계 20절). Initialize 전에는 소유자가 없다.
@@ -1163,6 +1179,7 @@ Result<void> Engine::RunFrame() noexcept {
     }
 
     const uint64 frameStart = platform::MonotonicNanoseconds();
+    excludedNanoseconds_ = 0;
     inFrame_ = true;
     frameRunning_ = true;
     // hook은 Registry scope 없이 부른다(World 객체는 World::With가 자기 scope를 세운다). 엔진
@@ -1175,7 +1192,7 @@ Result<void> Engine::RunFrame() noexcept {
 
     // 2) 시간 갱신.
     const uint64 now = platform::MonotonicNanoseconds();
-    const double measured = static_cast<double>(now - lastClock_) * 1.0e-9;
+    const double measured = now > lastClock_ ? static_cast<double>(now - lastClock_) * 1.0e-9 : 0.0;
     lastClock_ = now;
     time_.deltaSeconds =
         config_.fixedFrameDeltaSeconds > 0.0 ? config_.fixedFrameDeltaSeconds : measured;
@@ -1297,7 +1314,9 @@ Result<void> Engine::RunFrame() noexcept {
 
     inFrame_ = false;
     frameRunning_ = false;
-    frameNanoseconds_ = platform::MonotonicNanoseconds() - frameStart;
+    const uint64 frameElapsed = platform::MonotonicNanoseconds() - frameStart;
+    frameNanoseconds_ =
+        frameElapsed > excludedNanoseconds_ ? frameElapsed - excludedNanoseconds_ : 0;
     if (config_.maxFrames != 0 && time_.frameIndex >= config_.maxFrames) {
         exitRequested_ = true;
         maxFramesReached_ = true;
