@@ -120,19 +120,12 @@ void TerrainRegionFile::StartWriting(StringView path, TerrainHeightFormatRef for
     }
 }
 
-void TerrainRegionFile::LogWriting() const noexcept {
-    if (writer_.Report().IsError()) {
-        Log::Error(LogTerrainEditor, "The copied heights could not be written to {File}: {Error}",
-                   writer_.Path(), ErrorCodeName(writer_.Report().error));
-    }
-}
-
 bool TerrainRegionFile::UpdateWriting(bool isShown) noexcept {
     if (!writer_.Update()) {
         return false;
     }
 
-    LogWriting();
+    // 쓰지 못한 까닭은 writer_가 로그에 남겼다.
     const TerrainFileReport& report = writer_.Report();
     if (!isShown) {
         return true;
@@ -150,10 +143,7 @@ bool TerrainRegionFile::UpdateWriting(bool isShown) noexcept {
 
 void TerrainRegionFile::Stop() noexcept {
     reader_.Clear();
-    if (writer_.Finish()) {
-        LogWriting();
-    }
-
+    (void)writer_.Finish();
     notice_ = {};
 }
 

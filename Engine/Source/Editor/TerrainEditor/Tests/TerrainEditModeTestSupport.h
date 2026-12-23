@@ -61,6 +61,7 @@ struct ImportSizeQuestion {
 // Target Layers의 마지막 물음이다. accept를 부르면 사용자가 그렇게 답한 것이다.
 struct LayerQuestion {
     int32 removeCount = 0;
+    int32 newFillCount = 0;
     int32 fillCount = 0;
     Delegate<void()> remove;
     Delegate<void(const TerrainAutoFillOptions&)> fill;
@@ -105,6 +106,17 @@ public:
         (void)shaper;
         CHECK(!folder.IsEmpty());
         ++layers_.fillCount;
+        layers_.fill = Move(accept);
+    }
+
+    void
+    AskFillNewLayers(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                     StringView folder,
+                     Delegate<void(const TerrainAutoFillOptions&)>&& accept) noexcept override {
+        (void)from;
+        (void)shaper;
+        CHECK(!folder.IsEmpty());
+        ++layers_.newFillCount;
         layers_.fill = Move(accept);
     }
 

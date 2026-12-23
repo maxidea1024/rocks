@@ -16,10 +16,11 @@ namespace rocks {
 
 class TerrainToolSettings;
 struct TerrainFileLayer;
+struct TerrainNewLayer;
 
 // Import/Export 도구에서 체크한 파일들이다(Docs/Design/Terrain 8.10.6절 TN8e2). 도구 설정과 대상
 // 지형의 칠 layer에서 그때마다 만든다. 지형에 없거나 layer info가 없는 칠 layer는 체크했어도 들지
-// 않는다.
+// 않는다. 새 지형의 파일도 같은 길로 읽으므로 New 도구의 것도 담는다(ReadNew).
 //
 // 사용 예:
 //   TerrainTransferSelection selection;
@@ -34,6 +35,7 @@ struct TerrainTransferSelection {
         }
 
         Name name;
+        // ReadNew가 채운 것은 null일 수 있다.
         AssetId layerInfo;
         // 정하지 않았으면 비어 있다.
         String file{TerrainAllocator()};
@@ -43,6 +45,9 @@ struct TerrainTransferSelection {
     // 그대로 남는다. 오류: 할당 실패 OutOfMemory(이 객체는 아무것도 체크하지 않은 것이 된다).
     Result<void> Read(const TerrainToolSettings& settings, Span<const TerrainFileLayer> layers,
                       bool isExporting) noexcept;
+    // New 도구에서 가져올 것이다: 높이 파일과, 파일을 정한 칠 layer. 오류는 Read와 같다.
+    Result<void> ReadNew(const TerrainToolSettings& settings,
+                         Span<const TerrainNewLayer> rows) noexcept;
 
     // 체크한 것의 수다.
     usize Count() const noexcept {
@@ -68,6 +73,7 @@ struct TerrainTransferSelection {
     bool flipY = false;
     // 내보낼 때 고른 edit layer만 읽는다.
     bool usesEditLayer = true;
+    // usesHeightmap이 거짓이면 비어 있다.
     String heightmapFile{TerrainAllocator()};
     Array<Layer> layers{TerrainAllocator()};
 };

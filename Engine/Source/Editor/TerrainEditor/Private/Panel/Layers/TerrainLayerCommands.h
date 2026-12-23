@@ -12,6 +12,7 @@
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
+#include <EditorFramework/Shell/ShellPathDialogArgs.h>
 #include <Inspector/InspectorLayoutBuilder.h>
 #include <Localization/Text.h>
 #include <Object/AssetId.h>
@@ -126,6 +127,12 @@ public:
     void Assign(Name layer, const AssetId& asset) noexcept;
     // 만들 경로를 고르게 하고, 만든 에셋을 에셋 브라우저에 보인다.
     void AskCreateInfo(Name layer, const ui::Element& from) noexcept;
+    // layerName의 새 layer info를 만들 경로를 묻는다. 고르면 accept를 부른다. 취소하거나 창을 열지
+    // 못하면(Error 로그) 부르지 않는다.
+    void AskInfoPath(StringView layerName, const ui::Element& from,
+                     editor::PathDialogCallback&& accept) noexcept;
+    // 만든 layer info를 에셋 브라우저에 보인다. null이면 아무 일도 없다.
+    void ShowInfo(const AssetId& layerInfo) noexcept;
     // layer info의 편집기를 연다.
     void OpenInfo(const AssetId& layerInfo) noexcept;
 
@@ -137,7 +144,6 @@ public:
 private:
     TerrainWorldDisplay* Display() const noexcept;
     void AutoFill(const TerrainAutoFillOptions& options) noexcept;
-    void CreateInfoAt(Name layer, StringView path) noexcept;
 
     TerrainEditMode* mode_ = nullptr;
     editor::InspectorRowUi ui_;

@@ -12,6 +12,7 @@
 #include "../Tools/TerrainToolTable.h"
 #include "Layers/TerrainLayerFileRows.h"
 #include "Layers/TerrainLayerSection.h"
+#include "Layers/TerrainNewLayerRows.h"
 #include "TerrainHeightDropperButton.h"
 
 #include <Base/InitializerList.h>
@@ -20,7 +21,6 @@
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <Localization/Loc.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
-#include <TerrainTools/Files/TerrainFileTiles.h>
 #include <UiCore/Element.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Controls/Button.h>
@@ -55,6 +55,8 @@ constexpr StringView PanelFields[] = {"quadsPerSection",
                                       "exportEditLayer",
                                       "usesHeightmapFile",
                                       "layerFiles",
+                                      "alphamapType",
+                                      "newLayers",
                                       "brushComponentSize",
                                       "sculpt",
                                       "paint",
@@ -145,14 +147,23 @@ TerrainPanelLayout::~TerrainPanelLayout() = default;
 Result<void> TerrainPanelLayout::Attach(TerrainEditMode& mode) noexcept {
     auto layers = SharedPtr<TerrainLayerSection>::TryMake(allocator_, allocator_);
     auto files = SharedPtr<TerrainLayerFileRows>::TryMake(allocator_, allocator_);
+    auto newRows = SharedPtr<TerrainNewLayerRows>::TryMake(allocator_, allocator_);
     auto made = layers ? layers.Value()->Attach(mode) : Result<void>::Failure(layers.Error());
-    if (made && !files) {
-        made = Result<void>::Failure(files.Error());
+    if (made && (!files || !newRows)) {
+        made = Result<void>::Failure(!files ? files.Error() : newRows.Error());
     }
 
     if (made) {
+        const auto browse = [this]() noexcept {
+            return Delegate<void(StringView)>::CreateWeak(SharedFromThis(),
+                                                          &TerrainPanelLayout::PressBrowseLayer);
+        };
         files.Value()->Attach(mode, layers.Value()->Commands());
+        files.Value()->SetOnBrowse(browse());
+        newRows.Value()->Attach(mode, layers.Value()->Commands());
+        newRows.Value()->SetOnBrowse(browse());
         fileRows_ = Move(files.Value());
+        newRows_ = Move(newRows.Value());
         layers_ = Move(layers.Value());
         mode_ = &mode;
     }
@@ -174,6 +185,11 @@ void TerrainPanelLayout::Detach() noexcept {
         fileRows_.Reset();
     }
 
+    if (newRows_) {
+        newRows_->Detach();
+        newRows_.Reset();
+    }
+
     if (layers_) {
         layers_->Detach();
         layers_.Reset();
@@ -183,13 +199,17 @@ void TerrainPanelLayout::Detach() noexcept {
     cells_.Clear();
 }
 
-void TerrainPanelLayout::SetOnBrowseLayer(Delegate<void(StringView)>&& browse) noexcept {
-    fileRows_->SetOnBrowse(Move(browse));
+void TerrainPanelLayout::PressBrowseLayer(StringView layer) noexcept {
+    auto kept = browsedLayer_.TryAssign(layer);
+    LogSync(kept);
+    if (kept) {
+        browseLayer_.ExecuteIfBound(browsedLayer_.View());
+    }
 }
 
 void TerrainPanelLayout::ChooseLayerFile(StringView path) noexcept {
-    if (fileRows_) {
-        fileRows_->Choose(path);
+    if (mode_ != nullptr && !browsedLayer_.IsEmpty()) {
+        mode_->ChooseLayerFile(browsedLayer_.View(), path);
     }
 }
 
@@ -308,8 +328,11 @@ Result<void> TerrainPanelLayout::AddNewRows(editor::InspectorLayoutBuilder& layo
         }
     }
 
-    for (const StringView field :
-         {StringView("material"), StringView("location"), StringView("rotation")}) {
+    if (added) {
+        added = AddNewLayerRows(layout);
+    }
+
+    for (const StringView field : {StringView("location"), StringView("rotation")}) {
         if (added) {
             added = AddField(layout, PanelNewCategory, field);
         }
@@ -329,6 +352,19 @@ Result<void> TerrainPanelLayout::AddNewRows(editor::InspectorLayoutBuilder& layo
     }
 
     return added;
+}
+
+Result<void> TerrainPanelLayout::AddNewLayerRows(editor::InspectorLayoutBuilder& layout) noexcept {
+    auto added = AddField(layout, PanelNewCategory, "material");
+    if (added && shape_.isImporting) {
+        added = AddField(layout, PanelNewCategory, "alphamapType");
+    }
+
+    if (added) {
+        added = layers_->AddFolderRow(layout, PanelNewCategory);
+    }
+
+    return added ? newRows_->AddRows(layout, PanelNewCategory) : Move(added);
 }
 
 Result<void> TerrainPanelLayout::AddFileRow(editor::InspectorLayoutBuilder& layout,
@@ -477,12 +513,7 @@ TerrainPanelLayout::Shape TerrainPanelLayout::CurrentShape() const noexcept {
 
     shape.isExporting = isTransfer && mode_->IsExporting();
     shape.isImporting = isTransfer ? !shape.isExporting : mode_->IsImporting();
-    if (shape.isImporting) {
-        Read([&](const TerrainToolSettings& settings) noexcept {
-            shape.isTiled = TerrainFileTiles::IsPattern(settings.heightmapFile.View());
-        });
-    }
-
+    shape.isTiled = shape.isImporting && mode_->HasTiledImport();
     return shape;
 }
 
@@ -507,21 +538,14 @@ Optional<TerrainEditNotice> TerrainPanelLayout::CurrentNotice() const noexcept {
                                                            .message = Move(refusal)});
     }
 
-    const TerrainNewNotice notice = mode_->NewNotice();
-    if (notice != TerrainNewNotice::None) {
-        return Notice{.kind = notice == TerrainNewNotice::CreateFailed ? ui::NoticeKind::Error
-                                                                       : ui::NoticeKind::Warning,
-                      .message = TerrainNewNoticeText(notice)};
+    if (Optional<Notice> notice = mode_->NewNotice()) {
+        return notice;
     }
 
     const TerrainHeightReading* reading = mode_->ImportReading();
     if (!mode_->IsImporting() || reading == nullptr || reading->report.IsError()) {
         // 읽지 못한 까닭은 파일 칸이 보인다.
         return {};
-    }
-
-    if (reading->report.outcome == TerrainFileOutcome::Warning) {
-        return Notice{.kind = ui::NoticeKind::Warning, .message = reading->report.message.Clone()};
     }
 
     const TerrainSizing sizing = Sizing();
@@ -550,7 +574,9 @@ void TerrainPanelLayout::Refresh() noexcept {
     }
 
     const bool isTransfer = shape_.tool == TerrainToolKind::ImportExport;
-    if (!(CurrentShape() == shape_) || (isTransfer && fileRows_->IsStale())) {
+    const bool isNew = shape_.tool == TerrainToolKind::New;
+    if (!(CurrentShape() == shape_) || (isTransfer && fileRows_->IsStale()) ||
+        (isNew && newRows_->IsStale())) {
         refresh_.Request();
         return;
     }
@@ -559,6 +585,8 @@ void TerrainPanelLayout::Refresh() noexcept {
     layers_->Refresh();
     if (isTransfer) {
         fileRows_->Refresh();
+    } else if (isNew) {
+        newRows_->Refresh();
     }
 }
 

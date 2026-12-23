@@ -17,6 +17,8 @@
 #include <Object/PropertyPath.h>
 #include <Platform/PlatformMath.h>
 #include <TerrainEditor/Tools/TerrainLayerFileValues.h>
+#include <TerrainEditor/Tools/TerrainNewLayerChange.h>
+#include <TerrainEditor/Tools/TerrainNewLayerValues.h>
 #include <TerrainEditor/Tools/TerrainToolDocument.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
 
@@ -144,6 +146,61 @@ Result<void> CopyLayerFiles(const Array<TerrainLayerFileSettings>& now, StringVi
     }
 
     return isAdded ? Result<void>::Success() : add(layer, values);
+}
+
+Result<void> StoreNewLayer(StringView layer, const TerrainNewLayerValues& values,
+                           TerrainNewLayerSettings& out) noexcept {
+    out.layerInfo.asset = values.layerInfo;
+    auto copied = out.layerName.TryAssign(layer);
+    return copied ? out.file.TryAssign(values.file) : Move(copied);
+}
+
+// changes가 layer에 정한 값이다. 여럿이면 마지막 것이고, 없으면 null이다.
+const TerrainNewLayerValues* FindNewLayerChange(Span<const TerrainNewLayerChange> changes,
+                                                StringView layer) noexcept {
+    for (usize index = changes.Size(); index > 0; --index) {
+        if (EqualsIgnoringAsciiCase(changes[index - 1].layer, layer)) {
+            return &changes[index - 1].values;
+        }
+    }
+
+    return nullptr;
+}
+
+// now에 changes를 넣은 목록을 out에 담는다. 차례는 그대로이고 새 것은 끝이다. 결과는 달라진 것이
+// 있는지다.
+Result<bool> CopyNewLayers(const TerrainToolSettings& now,
+                           Span<const TerrainNewLayerChange> changes, Allocator& allocator,
+                           Array<TerrainNewLayerSettings>& out) noexcept {
+    bool isChanged = false;
+    Result<void> copied = Result<void>::Success();
+    const auto add = [&](StringView name, const TerrainNewLayerValues& values) noexcept {
+        TerrainNewLayerSettings layer(allocator);
+        copied = StoreNewLayer(name, values, layer);
+        if (copied) {
+            copied = out.TryPushBack(Move(layer));
+        }
+    };
+    for (const TerrainNewLayerSettings& kept : now.newLayers) {
+        const TerrainNewLayerValues before = TerrainNewLayerValues::Of(&kept);
+        const TerrainNewLayerValues* wanted = FindNewLayerChange(changes, kept.layerName.View());
+        const TerrainNewLayerValues& values = wanted != nullptr ? *wanted : before;
+        isChanged = isChanged || !(values == before);
+        if (copied && !values.IsDefault()) {
+            add(kept.layerName.View(), values);
+        }
+    }
+
+    for (const TerrainNewLayerChange& change : changes) {
+        const bool isLast = FindNewLayerChange(changes, change.layer) == &change.values;
+        if (copied && isLast && !change.values.IsDefault() &&
+            now.FindNewLayer(change.layer) == nullptr) {
+            add(change.layer, change.values);
+            isChanged = true;
+        }
+    }
+
+    return copied ? Result<bool>::Success(isChanged) : Result<bool>::Failure(copied.Error());
 }
 
 bool AreValidSections(int32 quads, int32 sections) noexcept {
@@ -691,6 +748,42 @@ Result<void> TerrainToolDocument::SetLayerFile(StringView layer,
                   Delegate<bool(TerrainToolSettings&)>::CreateLambda(
                       [&files](TerrainToolSettings& settings) noexcept {
                           settings.layerFiles = Move(files);
+                          return true;
+                      }));
+}
+
+Result<void> TerrainToolDocument::SetNewLayers(Span<const TerrainNewLayerChange> changes,
+                                               StringView title) noexcept {
+    for (const TerrainNewLayerChange& change : changes) {
+        if (change.layer.IsEmpty()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    // changes의 글은 바뀔 필드의 것일 수 있다. 새 목록을 먼저 만든다.
+    Array<TerrainNewLayerSettings> layers(allocator_);
+    {
+        auto borrow = Read();
+        if (!borrow) {
+            return Result<void>::Failure(borrow.Error());
+        }
+
+        auto settings = borrow.Value().Get();
+        if (!settings) {
+            return Result<void>::Failure(settings.Error());
+        }
+
+        const auto changed = CopyNewLayers(*settings.Value(), changes, allocator_, layers);
+        if (!changed || !changed.Value()) {
+            return changed ? Result<void>::Success() : Result<void>::Failure(changed.Error());
+        }
+    }
+
+    const StringView names[] = {"newLayers"};
+    return Change(names, title,
+                  Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+                      [&layers](TerrainToolSettings& settings) noexcept {
+                          settings.newLayers = Move(layers);
                           return true;
                       }));
 }

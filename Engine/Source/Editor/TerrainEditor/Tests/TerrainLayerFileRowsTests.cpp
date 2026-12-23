@@ -139,7 +139,9 @@ TEST(TerrainLayerFileRows_CheckAndFile) {
     auto* exportBox = Part<ui::EditableTextBox>(exported);
     REQUIRE(exportBox != nullptr);
     CHECK(exportBox->IsEnabled() && exportBox->Editor().GetText().IsEmpty());
+    // 돌아오면 가져올 파일을 다시 연다.
     mode.SetExporting(false);
+    scene.FinishImport();
     REQUIRE(scene.Update());
 
     // 초기화는 체크와 경로를 비운다. undo가 모두 되돌린다.
@@ -150,7 +152,9 @@ TEST(TerrainLayerFileRows_CheckAndFile) {
     auto* clearedBox = Part<ui::EditableTextBox>(cleared);
     REQUIRE(clearedBox != nullptr);
     CHECK(!clearedBox->IsEnabled() && clearedBox->Editor().GetText().IsEmpty());
-    REQUIRE(scene.Settings().Undo() && scene.Update());
+    REQUIRE(scene.Settings().Undo());
+    scene.FinishImport();
+    REQUIRE(scene.Update());
     CHECK(scene.IsChecked("Grass"));
     CHECK(clearedBox->Editor().GetText() == scene.folder.Path("Grass.png"));
 }
@@ -178,6 +182,21 @@ TEST(TerrainLayerFileRows_HeightmapCheck) {
         REQUIRE(scene.Update());
         CHECK(check->GetState() == ui::CheckState::Checked && box->IsEnabled());
     }
+}
+
+// 타일인 칠 파일에도 세로 뒤집기가 있다. 체크를 끄면 사라진다.
+TEST(TerrainLayerFileRows_TiledLayerFlips) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    FileRowsScene scene(env);
+    REQUIRE(scene.StartRows(env));
+    CHECK(scene.RowKey("flipYAxis") == 0);
+    scene.ChooseLayer("Grass", "Grass_x<x>_y<y>.png");
+    REQUIRE(scene.Update());
+    CHECK(scene.RowKey("flipYAxis") != 0);
+    scene.Mode()->SetLayerFileSelected("Grass", false);
+    REQUIRE(scene.Update());
+    CHECK(scene.RowKey("flipYAxis") == 0);
 }
 
 // 창에 붙지 않은 패널은 창을 열지 못한다. 고른 경로는 누른 줄의 것이 된다.

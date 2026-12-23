@@ -16,7 +16,7 @@
 
 다른 단계로 가는 것:
 
-- 칠 layer 파일의 형식, 가져오기, 내보내기와 그 목록 줄: TN8. 대상 layer 메뉴의 Import, Export, Reimport와 다시 가져올 경로를 지형에 적는 것도 TN8이다(UE도 그 메뉴만 경로를 읽는다). 읽는 곳이 생길 때 필드를 둔다.
+- 칠 layer 파일의 형식, 가져오기, 내보내기와 그 목록 줄: 8.10.6절(TN8e). UE의 다시 가져올 경로는 읽는 화면이 없어 두지 않는다(같은 절).
 - region마다 파일을 나누는 내보내기(`exportSingleFile`, 내보낼 때의 `flipYAxis`)와 로드하지 않은 region(`importExportMode`): region이 생기는 TN12b. UE도 region이 없는 지형에서는 두 줄을 감추거나 끈다.
 - spline 옮기기: spline이 생기는 TN10. 식생을 옮기는 것은 이 문서 밖이다.
 
@@ -109,12 +109,12 @@ Manage 탭의 도구다. UE의 이름은 "Import Export"이고, 화면의 줄은
 | Import Type | 콤보 Original, Expand(기본), Resample, Subregion. 툴팁은 UE 문구 |
 | Import Position | 정점 수 칸 둘. Resample이면 꺼진다. UE에는 없고 gizmo로만 옮긴다. 정확한 자리에 놓으려면 수가 필요하다 |
 | Heightmap Resolution | 파일의 크기 후보 콤보 |
-| Flip Y Axis | 가져오기이고 타일 파일일 때만 |
+| Flip Y Axis | 가져오기이고, 쓰는 파일(높이와 칠 layer) 가운데 타일 파일이 있을 때만. 하나가 모두에 듣는다 |
 | Export Edit Layer | 내보내기: 켜면(기본) 고른 edit layer, 끄면 병합된 높이 |
 | 단추 | Import 또는 Export |
 | 알림 | 쓰는 중, 지금 할 수 없는 까닭(닿는 component가 없음, 쓸 수 없는 확장자), 마지막 결과나 실패한 까닭, 파일의 Warning 가운데 앞의 것 하나 |
 
-UE의 파일 앞 체크 상자는 칠 layer 목록과 함께 고르기 위한 것이라 목록이 생기는 TN8이 더한다. 지금은 높이가 늘 골라진 것과 같다.
+파일 줄 앞의 체크 상자와 칠 layer마다의 줄은 8.10.6절의 TN8e2가 더한다.
 
 **가져오기.** 파일을 읽었고, 편집할 수 있고, 파일이 닿는 component가 있을 때 켜진다. 누르면:
 
@@ -140,7 +140,7 @@ Copy/Paste 도구의 "Tool Settings"에서 단추 넷 다음에 오는 묶음 "G
 - 알림은 읽는 중, 쓰는 중, 마지막 결과다. 읽지 못한 까닭도 여기에 보인다. 새로 복사하거나 비우면 앞의 결과를 지운다. 도구를 바꾼 뒤에 끝난 쓰기는 알리지 않고, 실패만 로그에 남는다. 두 단추는 읽거나 쓰는 동안 꺼진다. 모드를 끝내면 쓰던 파일은 다 쓰고, 읽던 것은 버린다.
 - 형식은 등록된 것 모두다. UE는 크기를 손으로 넣은 RAW만 받고, 파일의 byte 수를 나눈 크기 후보를 보인다. Rocks의 RAW는 `.json`이나 정사각형으로 크기를 알므로 그 두 줄이 없다. 크기를 알 수 없으면 읽기가 까닭을 알린다.
 - 파일 칸은 Import/Export 도구의 것과 따로다(UE `GizmoHeightmapFilenameString`). 저장하지 않는다. 여는 창은 New와 같고(타일 물음 포함) 마지막 폴더를 함께 쓴다. 필드는 `TerrainToolSettings::regionHeightmapFile`이고 바꾸면 도구 설정의 undo 하나다.
-- 복사본의 상한은 한 변 16384, 모두 2^26 샘플이다. 넘는 파일은 까닭을 로그에 남기고 넣지 않는다. weight는 TN8에서 함께 온다(UE `GizmoImportLayers`).
+- 복사본의 상한은 한 변 16384, 모두 2^26 샘플이다. 넘는 파일은 까닭을 로그에 남기고 넣지 않는다. weight 파일의 줄은 8.10.6절의 TN8e4다(UE `GizmoImportLayers`).
 - UE는 Export에서 읽을 때 `Y`의 시작을 빼지 않아 회전한 복사본의 첫 줄이 어긋난다(GA:1080). Rocks의 복사본은 늘 0부터라 해당하지 않는다.
 
 ### 명령줄(TN7g5)
@@ -162,7 +162,7 @@ RocksStrata <프로젝트> --run=terrain-export --level=/Game/Maps/Alps --file=A
 - 내보내기는 레벨을 저장하지 않는다. 확장자를 적지 않으면 편집기처럼 png다. `--merged`는 남은 병합을 먼저 끝낸다.
 - 명령을 등록하고 세션을 여는 길은 [RocksStrata 53장](../RocksStrata/53-ShellCommandlets.ko.md)이다. TerrainEditor가 두 명령을 등록한다.
 - 레벨은 셸의 `SaveCommandletLevel`로 저장한다. 편집 뒤에 미룬 World의 일을 먼저 처리한다.
-- 편집 모드와 명령이 함께 쓰는 두 함수를 `Private/Import/`에 둔다: `ApplyTerrainHeights`(Transaction 하나로 가져오고 실패하면 되돌림)와 `ReadTerrainExportHeights`(layer나 병합의 높이, 병합이 남았으면 NotReady).
+- 편집 모드와 명령이 함께 쓰는 두 함수를 `Private/Import/`에 둔다: `ApplyTerrainImport`(높이와 weight를 Transaction 하나로 가져오고 하나라도 실패하면 모두 되돌림)와 `ReadTerrainExportHeights`(layer나 병합의 높이, 병합이 남았으면 NotReady).
 
 ### 시험
 

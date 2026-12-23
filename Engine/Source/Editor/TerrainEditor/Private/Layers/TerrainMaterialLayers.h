@@ -41,8 +41,13 @@ public:
     // 읽는다. Warning은 읽지 못하는 동안 한 번이다. 오류: 할당 실패, World에 이름 pool이 없으면
     // NotReady.
     Result<Span<const Name>> Names() noexcept;
+    // 지형 대신 materials의 칠 layer다(아직 없는 지형의 머티리얼). 나머지는 Names와 같다. 한
+    // 객체에서 둘을 섞어 부르면 그때마다 다시 읽는다.
+    Result<Span<const Name>> NamesOf(Span<const AssetId> materials) noexcept;
 
 private:
+    // 앞에 읽은 것과 다르면 다시 읽는다.
+    Result<Span<const Name>> Update(Array<AssetId>&& materials) noexcept;
     // 지형이 쓰는 머티리얼을 겹치지 않게 담는다.
     Result<void> CollectMaterials(Array<AssetId>& out) const noexcept;
     // materials_의 이름을 다시 읽는다.

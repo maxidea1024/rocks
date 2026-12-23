@@ -388,6 +388,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::TerrainAlphamapType",
+      "id": "ea3e7026bef949308ee952eb96ed414a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::TerrainBrushImageValues",
       "id": "46166a68c3d94b3890a1c36b9f674ab7",
       "aliases": [],

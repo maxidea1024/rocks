@@ -347,21 +347,8 @@ void TerrainLayerFileRows::Commit(Name layer, StringView path, bool isForced) no
 
 void TerrainLayerFileRows::PressBrowse(Name layer) noexcept {
     const Row* row = mode_ != nullptr ? Find(layer) : nullptr;
-    if (row == nullptr) {
-        return;
-    }
-
-    if (auto kept = browsed_.TryAssign(row->layer.text.View()); !kept) {
-        LogFileRow(kept);
-        return;
-    }
-
-    browse_.ExecuteIfBound(browsed_.View());
-}
-
-void TerrainLayerFileRows::Choose(StringView path) noexcept {
-    if (mode_ != nullptr && !browsed_.IsEmpty()) {
-        mode_->ChooseLayerFile(browsed_.View(), path);
+    if (row != nullptr) {
+        browse_.ExecuteIfBound(row->layer.text.View());
     }
 }
 

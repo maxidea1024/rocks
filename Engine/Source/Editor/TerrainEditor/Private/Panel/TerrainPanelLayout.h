@@ -54,6 +54,7 @@ struct SegmentOption;
 
 class TerrainHeightDropperButton;
 class TerrainLayerFileRows;
+class TerrainNewLayerRows;
 class TerrainLayerSection;
 
 // 지형 패널의 설정 줄이다(Docs/Design/Terrain 7.9.6절과 8.9.3절 — UE FLandscapeEditorDetails와
@@ -130,7 +131,9 @@ public:
 
     // 칠 layer의 파일을 고르는 단추("...")가 부를 함수다. 인자는 칠 layer의 이름이다. Attach한 뒤에
     // 부른다.
-    void SetOnBrowseLayer(Delegate<void(StringView)>&& browse) noexcept;
+    void SetOnBrowseLayer(Delegate<void(StringView)>&& browse) noexcept {
+        browseLayer_ = Move(browse);
+    }
     // 창이 고른 path를 그 칠 layer의 파일로 정한다. 모드를 놓았으면 아무 일도 없다.
     void ChooseLayerFile(StringView path) noexcept;
 
@@ -252,6 +255,8 @@ private:
                                  StringView field) noexcept;
     Result<void> AddNewRows(editor::InspectorLayoutBuilder& layout) noexcept;
     // 가져올 파일의 칸과, 그 파일의 크기 후보와 타일의 차례다. New와 Import가 함께 쓴다.
+    // 새 지형의 머티리얼과 칠 layer 줄이다(8.10.6절).
+    Result<void> AddNewLayerRows(editor::InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddFileRow(editor::InspectorLayoutBuilder& layout, StringView category) noexcept;
     Result<void> AddFileSizeRows(editor::InspectorLayoutBuilder& layout,
                                  StringView category) noexcept;
@@ -433,6 +438,7 @@ private:
     void PressRegionExport() noexcept;
     void PressResize() noexcept;
     void PressBrowseExport() noexcept;
+    void PressBrowseLayer(StringView layer) noexcept;
     void PressTransfer() noexcept;
 
     Allocator& allocator_;
@@ -447,6 +453,10 @@ private:
     SharedPtr<TerrainLayerSection> layers_;
     // Import/Export 도구의 칠 layer 줄이다. 모드를 놓으면 null이다.
     SharedPtr<TerrainLayerFileRows> fileRows_;
+    SharedPtr<TerrainNewLayerRows> newRows_;
+    Delegate<void(StringView)> browseLayer_;
+    // 마지막으로 "..."을 누른 칠 layer다.
+    String browsedLayer_{TerrainAllocator()};
     // 마지막으로 지은 줄의 것이다.
     Shape shape_;
     Array<Cell> cells_{TerrainAllocator()};

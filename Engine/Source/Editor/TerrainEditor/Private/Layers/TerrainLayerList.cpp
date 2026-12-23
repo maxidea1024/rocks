@@ -133,9 +133,10 @@ Result<void> TerrainLayerList::Read(Array<TerrainLayerEntry>& out) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> TerrainLayerList::ReadBlend(TerrainLayerEntry& entry) noexcept {
+Result<void> TerrainLayerList::ReadInfo(World& world, TerrainEditorWorldService& service,
+                                        TerrainLayerEntry& entry) noexcept {
     TerrainPaintLayerBlend blend;
-    if (entry.layerInfo.IsNull() || !service_.PaintLayers().Find(entry.layerInfo, blend)) {
+    if (entry.layerInfo.IsNull() || !service.PaintLayers().Find(entry.layerInfo, blend)) {
         return Result<void>::Success();
     }
 
@@ -143,7 +144,7 @@ Result<void> TerrainLayerList::ReadBlend(TerrainLayerEntry& entry) noexcept {
     entry.blendMethod = blend.blendMethod;
     if (blend.IsPremultipliedAlphaBlended() && !blend.blendGroup.IsNone()) {
         // 편집기는 World와 에셋 패키지가 이름 pool 하나를 쓴다.
-        auto lease = target_.GetWorld().Objects().Names()->Acquire(blend.blendGroup);
+        auto lease = world.Objects().Names()->Acquire(blend.blendGroup);
         Result<void> named = lease ? entry.blendGroup.TryAssign(lease.Value().View())
                                    : Result<void>::Failure(lease.Error());
         if (!named) {
@@ -151,8 +152,16 @@ Result<void> TerrainLayerList::ReadBlend(TerrainLayerEntry& entry) noexcept {
         }
     }
 
-    if (auto color = service_.LayerColors().Find(entry.layerInfo)) {
+    if (auto color = service.LayerColors().Find(entry.layerInfo)) {
         entry.usageColor = color.Value();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TerrainLayerList::ReadBlend(TerrainLayerEntry& entry) noexcept {
+    if (auto read = ReadInfo(target_.GetWorld(), service_, entry); !read || !entry.hasLayerInfo) {
+        return read;
     }
 
     // edit layer가 없으면 빼기도 없다.

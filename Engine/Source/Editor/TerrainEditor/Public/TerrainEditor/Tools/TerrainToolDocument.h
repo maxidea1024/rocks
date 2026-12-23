@@ -31,6 +31,7 @@ namespace rocks {
 class NamePool;
 class TypeRegistry;
 struct TerrainLayerFileValues;
+struct TerrainNewLayerChange;
 
 // 지형 편집 모드의 설정 문서다(Docs/Design/Terrain 7.9.4절). 자기 Registry에 TerrainToolSettings
 // 하나를 두고 편집 명령과 undo를 준다. 패널의 Inspector는 Document()·Commands()·Settings()를 받고,
@@ -166,6 +167,9 @@ public:
     // InvalidArgument, 편집 명령의 거부와 실패(Warning), 할당 실패 OutOfMemory.
     Result<void> SetLayerFile(StringView layer, const TerrainLayerFileValues& values,
                               StringView title) noexcept;
+    // New 도구의 칠 layer들의 값을 한 번에 바꾼다(undo 하나). 규칙은 SetLayerFile과 같다. 같은
+    // layer가 둘이면 뒤의 것이 남는다.
+    Result<void> SetNewLayers(Span<const TerrainNewLayerChange> changes, StringView title) noexcept;
     // 영역 상자로 읽어들일 높이 파일을 바꾼다. 규칙과 오류는 SetExportFile과 같다.
     Result<void> SetRegionFile(StringView file) noexcept;
     // 새 layer info를 두는 폴더(8.10.4절)와 그것을 쓸지를 한 번에 바꾼다(undo 하나). 같으면 기록이

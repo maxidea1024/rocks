@@ -20,6 +20,7 @@ namespace rocks {
 class TerrainEditorWorldService;
 class TerrainMaterialLayers;
 class TerrainToolTarget;
+class World;
 
 // 대상 지형의 Target Layers 목록이다(Docs/Design/Terrain 8.10.5절 — UE Target Layers 패널의 자료).
 // 줄마다의 값과 보이는 차례, 거르기를 갖는다. 지형을 바꾸지 않는다(바꾸는 것은
@@ -79,6 +80,11 @@ public:
     StringView Filter() const noexcept {
         return filter_.View();
     }
+
+    // entry의 layer info에서 hasLayerInfo, 섞기 방식과 묶음, 표시 색을 채운다. 읽지 못하면 그대로
+    // 두고 성공이다. 오류: 할당 실패.
+    static Result<void> ReadInfo(World& world, TerrainEditorWorldService& service,
+                                 TerrainLayerEntry& entry) noexcept;
 
 private:
     // 지형의 목록을 더한 차례로 읽는다.

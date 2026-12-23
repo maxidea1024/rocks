@@ -5,6 +5,8 @@
 
 #include "../Import/TerrainSampleReading.h"
 #include "../TerrainEditorLog.h"
+#include "TerrainNewCreateInput.h"
+#include "TerrainNewCreateLayer.h"
 #include "TerrainToolTarget.h"
 #include "TerrainToolTransaction.h"
 
@@ -12,14 +14,19 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Math/Rotator.h>
+#include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/WorldEditing/ActorLabels.h>
-#include <Object/ObjectRegistry.h>
+#include <Terrain/Layers/TerrainPaintLayerBlend.h>
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <TerrainTools/Files/TerrainImportSizing.h>
+#include <TerrainTools/Files/TerrainLayeredWeightResolve.h>
+#include <TerrainTools/Files/TerrainLayeredWeights.h>
+#include <TerrainTools/Files/TerrainSampleImage.h>
 #include <TerrainTools/World/TerrainCreate.h>
+#include <TerrainTools/World/TerrainCreateTargetLayer.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -29,31 +36,78 @@ namespace {
 constexpr StringView TerrainCreateTitle("Creating New Terrain");
 constexpr StringView TerrainImportCreateTitle("Creating and Importing New Terrain");
 
-// 머티리얼이 쓰는 칠 layer를 out에 담는다. 읽지 못하면 Warning을 남기고 비운다. 오류: 할당 실패.
-Result<void> CollectCreateLayers(World& world, TerrainEditorWorldService& service,
-                                 const AssetId& material,
-                                 Array<TerrainCreateTargetLayer>& out) noexcept {
-    NamePool* names = world.Objects().Names();
-    if (material.IsNull() || names == nullptr) {
-        return Result<void>::Success();
-    }
+// 새 지형에 넣을 칠 layer다. layers의 weight는 fitted의 것이다.
+struct CreateLayers {
+    Array<Array<uint8>> fitted{TerrainAllocator()};
+    Array<TerrainCreateTargetLayer> layers{TerrainAllocator()};
+};
 
-    Array<Name> found(TerrainAllocator());
-    if (auto collected = service.CollectMaterialLayers(material, *names, found); !collected) {
-        Log::Warning(LogTerrainEditor,
-                     "The paint layers of terrain material {Material} could not be read: {Error}; "
-                     "the new terrain has no paint layers",
-                     material, ErrorCodeName(collected.Error()));
-        return Result<void>::Success();
-    }
+Result<void> ResolveCreateWeights(TerrainEditorWorldService& service,
+                                  Span<TerrainCreateTargetLayer> layers,
+                                  Span<Array<uint8>> fitted) noexcept {
+    Array<TerrainLayeredWeights> resolved(TerrainAllocator());
+    usize next = 0;
+    for (const TerrainCreateTargetLayer& layer : layers) {
+        if (layer.weights.IsEmpty()) {
+            continue;
+        }
 
-    for (const Name name : found) {
-        if (auto added = out.TryPushBack({.name = name, .layerInfo = {}}); !added) {
+        TerrainPaintLayerBlend blend;
+        if (auto found = service.PaintLayers().Find(layer.layerInfo, blend); !found) {
+            Log::Error(LogTerrainEditor, "The layer info {Asset} could not be read: {Error}",
+                       layer.layerInfo, ErrorCodeName(found.Error()));
+            return found;
+        }
+
+        // fitted는 weight가 있는 layer와 차례가 같다.
+        if (auto added = resolved.TryPushBack(
+                {.values = Span<uint8>(fitted[next].Data(), fitted[next].Size()),
+                 .isBlended = blend.blendMethod != TerrainLayerBlendMethod::None});
+            !added) {
             return added;
         }
+
+        ++next;
     }
 
-    return Result<void>::Success();
+    return ResolveLayeredWeights(resolved.View());
+}
+
+// input의 칠 layer를 sizing의 크기에 맞춰 out에 담는다.
+Result<void> MakeCreateLayers(TerrainEditorWorldService& service, const TerrainSizing& sizing,
+                              const TerrainNewCreateInput& input, CreateLayers& out) noexcept {
+    auto made = out.layers.TryReserve(input.layers.Size());
+    if (made) {
+        made = out.fitted.TryReserve(input.layers.Size());
+    }
+
+    if (!made) {
+        return made;
+    }
+
+    for (const TerrainNewCreateLayer& layer : input.layers) {
+        TerrainCreateTargetLayer target{.name = layer.name, .layerInfo = layer.layerInfo};
+        if (layer.weights != nullptr) {
+            Array<uint8> values(TerrainAllocator());
+            auto fitted = TerrainImportSizing::Fit(layer.weights->values.View(),
+                                                   layer.weights->size, sizing, values);
+            if (!fitted) {
+                return fitted;
+            }
+
+            // 옮겨도 값의 자리는 그대로다. 둘 다 자리를 확보했다.
+            (void)out.fitted.TryPushBack(Move(values));
+            target.weights = out.fitted[out.fitted.Size() - 1].View();
+        }
+
+        (void)out.layers.TryPushBack(target);
+    }
+
+    return input.alphamapType == TerrainAlphamapType::Layered
+               ? ResolveCreateWeights(
+                     service, Span<TerrainCreateTargetLayer>(out.layers.Data(), out.layers.Size()),
+                     Span<Array<uint8>>(out.fitted.Data(), out.fitted.Size()))
+               : Result<void>::Success();
 }
 
 } // namespace
@@ -71,9 +125,10 @@ TerrainCreateParams TerrainNewCreate::MakeParams(const TerrainToolSettings& sett
 Result<ObjectHandle> TerrainNewCreate::Run(TerrainToolTarget& target,
                                            TerrainEditorWorldService& service,
                                            TerrainCreateParams params,
-                                           const TerrainHeightReading* reading) noexcept {
+                                           const TerrainNewCreateInput& input) noexcept {
     using Made = Result<ObjectHandle>;
     World& world = target.GetWorld();
+    const TerrainHeightReading* reading = input.heights;
     Array<uint16> heights(TerrainAllocator());
     if (reading != nullptr) {
         if (auto fitted = TerrainImportSizing::Fit(reading->image.values.View(),
@@ -86,9 +141,12 @@ Result<ObjectHandle> TerrainNewCreate::Run(TerrainToolTarget& target,
         }
     }
 
-    Array<TerrainCreateTargetLayer> layers(TerrainAllocator());
-    if (auto collected = CollectCreateLayers(world, service, params.material, layers); !collected) {
-        return Made::Failure(collected.Error());
+    CreateLayers layers;
+    if (auto made = MakeCreateLayers(service, params.sizing, input, layers); !made) {
+        Log::Error(LogTerrainEditor,
+                   "The paint layers of the new terrain could not be prepared: {Error}",
+                   ErrorCodeName(made.Error()));
+        return Made::Failure(made.Error());
     }
 
     String label(TerrainAllocator());
@@ -98,7 +156,7 @@ Result<ObjectHandle> TerrainNewCreate::Run(TerrainToolTarget& target,
         return Made::Failure(named.Error());
     }
 
-    params.targetLayers = layers.View();
+    params.targetLayers = layers.layers.View();
     params.label = label.View();
     TerrainToolTransaction transaction(target, reading != nullptr ? TerrainImportCreateTitle
                                                                   : TerrainCreateTitle);

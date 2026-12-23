@@ -86,6 +86,9 @@ constexpr TextLiteral NewNoticeFailed =
     Loc("TerrainEditor.New.CreateFailed",
         "The terrain could not be created. The Output Log has the details.");
 
+constexpr TextLiteral NewLayerFileNoInfo =
+    Loc("TerrainEditor.New.LayerFileWithoutInfo", "Can't import a layer file without a layer info");
+
 constexpr TextLiteral LayerNameEmpty =
     Loc("TerrainEditor.Layers.NameEmpty", "Target layer name cannot be empty");
 constexpr TextLiteral LayerNameReserved = Loc(
@@ -317,17 +320,12 @@ Text TerrainEditBlockText(TerrainEditBlock block) noexcept {
     return Text();
 }
 
-Text TerrainNewNoticeText(TerrainNewNotice notice) noexcept {
-    switch (notice) {
-    case TerrainNewNotice::FileSizeChanged:
-        return Text(NewNoticeFileSize);
-    case TerrainNewNotice::CreateFailed:
-        return Text(NewNoticeFailed);
-    case TerrainNewNotice::None:
-        break;
-    }
+Text TerrainNewSizeChangedText() noexcept {
+    return Text(NewNoticeFileSize);
+}
 
-    return Text();
+Text TerrainNewFailedText() noexcept {
+    return Text(NewNoticeFailed);
 }
 
 Text TerrainResizeRefusalText(TerrainResizeRefusal refusal) noexcept {
@@ -403,6 +401,10 @@ Text TerrainImportMismatchText(const TerrainFileSize& file, const TerrainFileSiz
                                         {"FileHeight", file.height},
                                         {"Width", other.width},
                                         {"Height", other.height}});
+}
+
+Text TerrainNewLayerFileNoInfoText() noexcept {
+    return Text(NewLayerFileNoInfo);
 }
 
 Text TerrainLayerFileNoInfoText() noexcept {

@@ -56,6 +56,11 @@ public:
     // 세지 않는다. 없으면 null이다. 오류: folder가 폴더 경로가 아니면 InvalidArgument, 할당 실패.
     Result<AssetId> Find(StringView layerName, StringView folder) const noexcept;
 
+    // Find로 찾고, 없고 createsMissing이면 Create로 만든다. 만들지 않았으면 null일 수 있다.
+    // 오류(Error 로그)는 둘의 것이다.
+    Result<AssetId> FindOrCreate(StringView layerName, StringView folder,
+                                 bool createsMissing) const noexcept;
+
     // asset이 프로젝트에 있는지다. 지운 에셋을 가리키는 layer는 layer info가 없는 것으로 본다(UE).
     bool Exists(const AssetId& asset) const noexcept;
 

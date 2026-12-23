@@ -6,6 +6,7 @@
 #include <TerrainEditor/Tools/TerrainEditorControlType.h>
 #include <TerrainEditor/Tools/TerrainRegionToolValues.h>
 #include <TerrainTools/Brush/TerrainBrushImageValues.h>
+#include <TerrainTools/World/TerrainAlphamapType.h>
 #include <TerrainTools/World/TerrainImportTransform.h>
 #include <TerrainTools/World/TerrainMirrorValues.h>
 #include <TerrainTools/World/TerrainPaintValues.h>
@@ -70,6 +71,10 @@ struct TerrainEditorUserSettings {
     // 놓는 자리는 저장하지 않는다.
     ROCKS_PROPERTY(UserConfig)
     TerrainImportTransform importTransform = TerrainImportTransform::Expand;
+
+    // 새 지형에 함께 가져올 weight 파일들의 뜻이다(모르는 값은 읽을 때 Additive가 된다).
+    ROCKS_PROPERTY(UserConfig)
+    TerrainAlphamapType alphamapType = TerrainAlphamapType::Additive;
 
     // Sculpt 탭의 붓이 누른 채 멈춰 있어도 이어서 적용한다.
     ROCKS_PROPERTY(UserConfig) bool applyWithoutMovingSculpt = true;

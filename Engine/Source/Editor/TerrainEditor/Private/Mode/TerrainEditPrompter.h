@@ -44,6 +44,13 @@ public:
     virtual void AskAutoFill(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
                              StringView folder,
                              Delegate<void(const TerrainAutoFillOptions&)>&& accept) noexcept = 0;
+
+    // 새 지형의 빈 칠 layer에 folder의 layer info를 넣을지 묻는다(8.10.6절). 넣는다고 답하면 고른
+    // 방식(createsMissing만 뜻이 있다)으로 accept를 부른다. 취소하거나 묻지 못하면 부르지 않는다.
+    virtual void
+    AskFillNewLayers(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                     StringView folder,
+                     Delegate<void(const TerrainAutoFillOptions&)>&& accept) noexcept = 0;
 };
 
 } // namespace rocks

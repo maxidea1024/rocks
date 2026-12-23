@@ -58,12 +58,11 @@ public:
     void Attach(TerrainEditMode& mode, const SharedPtr<TerrainLayerCommands>& commands) noexcept;
     void Detach() noexcept;
 
-    // "..." 단추가 부를 함수다. 인자는 칠 layer의 이름이다. 고른 파일은 Choose로 준다.
+    // "..." 단추가 부를 함수다. 인자는 칠 layer의 이름이다. 고른 파일은
+    // TerrainEditMode::ChooseLayerFile로 준다.
     void SetOnBrowse(Delegate<void(StringView)>&& browse) noexcept {
         browse_ = Move(browse);
     }
-    // 마지막으로 "..."을 누른 칠 layer의 파일로 path를 정한다. 모드를 놓았으면 아무 일도 없다.
-    void Choose(StringView path) noexcept;
 
     // "Layers" 헤더와 칠 layer마다의 줄을 더한다. 오류: 할당 실패, 작성기의 오류.
     Result<void> AddRows(editor::InspectorLayoutBuilder& layout, StringView category) noexcept;
@@ -105,7 +104,6 @@ private:
     TerrainEditMode* mode_ = nullptr;
     SharedPtr<TerrainLayerCommands> commands_;
     Delegate<void(StringView)> browse_;
-    String browsed_{TerrainAllocator()};
     Array<Row> rows_{TerrainAllocator()};
 };
 

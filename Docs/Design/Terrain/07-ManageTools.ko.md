@@ -194,7 +194,7 @@ UE의 New 미리보기는 quad 선을 모두 그린다. 255 quad × 32 칸이면
 - **Scale**은 0을 받지 않는다. 0을 넣으면 앞 값이 음수일 때 −1, 아니면 1이다. X와 Y는 함께 바뀐다. undo 하나다.
 - **Fill World**는 자리를 원점으로 하고, 월드 한 변(2 × `HalfWorldMax`)을 덮는 component 수를 상한으로 잘라 넣는다. UE는 int32로 바꾼 뒤 자르므로 작은 section에서 값이 넘친다. Rocks는 실수로 자르고, 음수 scale은 크기만 본다.
 - **Fit To Data**는 파일에 맞는 배치를 다시 고른다(`TerrainImportSizing::Choose`).
-- 칠 layer 목록과 Auto-Fill, Layer Alphamap Type은 layer info를 만드는 TN8이 더한다. World Partition 격자와 영역 크기는 TN12b다. 다시 가져올 파일 경로를 지형에 적는 것은 그 경로를 읽는 Reimport 메뉴와 함께 TN8이 더한다.
+- 칠 layer 목록과 Auto-Fill, Layer Alphamap Type은 8.10.6절의 TN8e3이다. World Partition 격자와 영역 크기는 TN12b다. 다시 가져올 파일 경로는 두지 않는다(8.10.6절).
 
 **만들기.** `TerrainEditMode::CreateNewTerrain()` 하나가 두 단추를 받는다.
 

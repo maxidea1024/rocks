@@ -43,7 +43,8 @@ public:
     TerrainFileWriter(const TerrainFileWriter&) = delete;
     TerrainFileWriter& operator=(const TerrainFileWriter&) = delete;
 
-    // files를 차례로 쓰기 시작한다. 하나를 쓰지 못해도 나머지는 쓴다. 형식은 다 쓰면 놓는다. 오류:
+    // files를 차례로 쓰기 시작한다. 하나를 쓰지 못해도 나머지는 쓰고, 쓰지 못한 파일마다 Error
+    // 로그를 남긴다. 형식은 다 쓰면 놓는다. 오류:
     // 빈 files는 InvalidArgument, 나머지는 아래와 같다.
     Result<void> Start(TerrainExportFiles&& files) noexcept;
     // 높이 한 장을 path에 쓰기 시작한다. format은 다 쓰면 놓는다. 결과는 TerrainHeightFile::Write의

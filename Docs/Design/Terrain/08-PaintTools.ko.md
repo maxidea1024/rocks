@@ -395,9 +395,9 @@ UE의 Rebuild Materials는 두지 않는다. 조합 머티리얼은 내용으로
 
 **단추.** 골라진 것이 하나 이상이고, 골라진 것마다 파일이 있고, Error가 없고, 기준 크기가 지형에 닿을 때 켜진다. 내보내기는 모두 쓸 수 있는 형식이고 서로 다른 파일일 때다. 두 줄의 경로나 함께 쓰는 파일(`.json`)이 겹치면 "Two exports write to the same file."을 알리고 꺼진다. UE는 말없이 덮어쓴다. 골라진 것 가운데 일부만 파일이 있으면 "Choose a file for every checked row."를 알린다. 아직 아무 파일도 고르지 않았으면 알리지 않는다.
 
-**가져오기.** 크기가 지형과 다를 때의 물음은 모두에 한 번이다. Transaction 하나로 높이, layer들의 차례로 넣고 한 번 병합한다. 하나라도 실패하면 모두 되돌린다. 제목은 높이만이면 "Importing Terrain Heightmap", layer만이면 "Importing Terrain Layers", 둘 다면 "Importing Terrain Heightmap and Layers"다. UE는 파일마다 묻고 파일마다 Transaction이다. 읽는 동안 고른 것, 목록의 layer, layer info 가운데 하나라도 바뀌었으면 넣지 않고 "The files or the target layers changed while the files were read. Import again."을 알린다. 다시 연 파일의 크기가 달라졌으면 멈추고 알린다.
+**가져오기.** 크기가 지형과 다를 때의 물음은 모두에 한 번이다. Transaction 하나로 높이, layer들의 차례로 넣고 한 번 병합한다. 하나라도 실패하면 모두 되돌린다. 제목은 높이만이면 "Importing Terrain Heightmap", layer만이면 "Importing Terrain Layers", 둘 다면 "Importing Terrain Heightmap and Layers"다. UE는 파일마다 묻고 파일마다 Transaction이다. 읽는 동안 고른 것, 방식과 자리, 목록의 layer, layer info 가운데 하나라도 바뀌었으면 넣지 않고 "The files or the target layers changed while the files were read. Import again."을 알린다. 다시 연 파일의 크기가 달라졌으면 멈추고 알린다. 높이를 고르지 않은 가져오기는 높이 파일을 새로 고르거나 되돌려도 그대로 간다. 읽는 동안 같은 파일을 다시 골라도 멈추지 않는다. 값은 줄이 연 것과 따로 읽는다.
 
-**내보내기.** 골라진 것을 모두 게임 스레드에서 읽고 작업 스레드가 차례로 쓴다. 같은 때의 지형이다. `exportEditLayer`는 weight에도 쓴다. 한 파일을 쓰지 못해도 나머지는 쓰고, 알림은 실패한 첫 파일의 까닭이다. 성공하면 하나일 때 그 이름, 여럿이면 수를 알린다.
+**내보내기.** 골라진 것을 모두 게임 스레드에서 읽고 작업 스레드가 차례로 쓴다. 같은 때의 지형이다. `exportEditLayer`는 weight에도 쓴다. 한 파일을 쓰지 못해도 나머지는 쓰고, 알림은 실패한 첫 파일의 까닭이다. 로그에는 실패한 파일마다 남는다. 성공하면 하나일 때 그 이름, 여럿이면 수를 알린다.
 
 ##### 새 지형의 줄(TN8e3)
 
@@ -407,14 +407,16 @@ New 도구에 UE와 같은 차례로 더한다: Material, Layer Alphamap Type, D
 | --- | --- |
 | Layer Alphamap Type | 콤보 Additive(기본), Layered. 파일에서 가져올 때만 보인다. 사용자 설정이다 |
 | Default Layer Asset Path | 8.10.5절의 폴더 줄과 같은 값 |
-| Layers | 헤더. 오른쪽에 Auto-Fill 단추. 머티리얼에 칠 layer가 없으면 까닭을 알린다 |
-| 칠 layer마다 | 작은 그림, 이름 / layer info 칸, "+", 오류 표시, 파일 칸, "..." |
+| Layers | 헤더. 오른쪽에 Auto-Fill 단추. 칠 layer가 없으면 단추가 꺼지고 다음 줄이 UE의 안내다: "Hint: Assign a material to see the terrain layers it handles. Use Auto-Fill button to populate layer assets." |
+| 칠 layer마다 | 작은 그림, 이름 / layer info 칸과 "+", 가져올 때는 그 아래에 오류 표시, 파일 칸, "..." |
 
-- 목록은 고른 머티리얼의 칠 layer이고 늘 지금의 머티리얼에서 만든다. 줄의 값은 도구 문서의 `newLayers`(`TerrainNewLayerSettings{layerName, layerInfo, file}`)에 이름으로 둔다. 규칙은 `layerFiles`와 같다.
-- layer info 칸은 이름이 맞는 것만 보인다. "+"(Create Layer Info)는 비어 있을 때만 나오고 이름과 폴더를 묻는 창을 연다. Auto-Fill은 8.10.5절의 창에서 "create new assets"만 있는 것이고 빈 칸만 채운다. 에셋을 만드는 규칙은 8.10.4절이다.
+- 목록은 고른 머티리얼의 칠 layer이고 늘 지금의 머티리얼에서 만든다. 줄의 값은 도구 문서의 `newLayers`(`TerrainNewLayerSettings{layerName, layerInfo, file}`)에 이름으로 둔다. 규칙은 `layerFiles`와 같다. 되돌리기 화살표는 값이 있을 때 나오고 layer info와 파일을 함께 비운다.
+- 구멍은 줄이 아니다. UE는 가져올 때 Visibility 줄을 보인다. Rocks에서는 만든 뒤 Import/Export 도구로 넣는다.
+- layer info 칸은 이름이 맞는 것만 보인다. 다른 줄이 쓰는 에셋은 거부하고 알린다. "+"(Create Layer Info)는 비어 있을 때만 켜지고 이름과 폴더를 묻는 창을 연다. Auto-Fill은 8.10.5절의 창에서 "create new assets"만 있는 것이고 빈 칸만 채운다. 에셋을 만드는 규칙은 8.10.4절이다.
 - 파일 칸은 가져올 때만 있다. 파일이 있는데 layer info가 없으면 "Can't import a layer file without a layer info"이고 만들 수 없다. 크기는 높이 파일과 같아야 한다.
 - 만들면 줄마다 지형의 목록에 하나씩 들어간다. layer info가 없는 것도 빈 채로 들어간다. 파일이 있는 것은 `Fit`과 방식 풀기를 거쳐 처음 edit layer의 weight가 된다. 새로 만들기(파일 없음)는 칠이 없다.
-- 읽기와 다시 읽기는 TN8e2의 것을 쓴다: Create를 누르면 weight를 읽고, 끝나면 만든다.
+- 읽기와 다시 읽기는 TN8e2의 것을 쓴다: Create를 누르면 weight를 읽고, 끝나면 만든다. 읽는 동안 줄이나 높이 파일이 바뀌었으면 만들지 않고 같은 문구로 알린다. 높이의 크기만 달라졌으면 배치를 새 크기에 맞추고 다시 누르게 한다(7.9.6절).
+- 알림은 하나다. 읽는 중, 만들지 못한 까닭, 줄의 명령을 하지 못한 까닭, 파일의 Warning의 차례로 앞의 것이다.
 
 ##### 상자의 weight와 명령줄(TN8e4)
 

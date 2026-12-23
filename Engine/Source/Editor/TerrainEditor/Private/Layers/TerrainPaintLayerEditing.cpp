@@ -496,16 +496,7 @@ Result<AssetId> TerrainPaintLayerEditing::Prepare(const TerrainLayerInfoAssets& 
         return Result<AssetId>::Failure(read.Error());
     }
 
-    auto found = assets.Find(name.View(), folder);
-    if (!found) {
-        Log::Error(LogTerrainEditor,
-                   "The layer info of layer {Layer} could not be looked up in {Folder}: {Error}",
-                   name.View(), folder, ErrorCodeName(found.Error()));
-        return found;
-    }
-
-    return found.Value().IsNull() && createsMissing ? assets.Create(name.View(), folder)
-                                                    : Move(found);
+    return assets.FindOrCreate(name.View(), folder, createsMissing);
 }
 
 Result<void> TerrainPaintLayerEditing::CheckNoInfo(Name layer) const noexcept {

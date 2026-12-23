@@ -117,8 +117,20 @@ Result<void> TerrainEditDialogPrompter::Ask(const ui::Element& from,
 void TerrainEditDialogPrompter::AskAutoFill(
     const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper, StringView folder,
     Delegate<void(const TerrainAutoFillOptions&)>&& accept) noexcept {
+    OpenAutoFill(from, shaper, folder, false, Move(accept));
+}
+
+void TerrainEditDialogPrompter::AskFillNewLayers(
+    const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper, StringView folder,
+    Delegate<void(const TerrainAutoFillOptions&)>&& accept) noexcept {
+    OpenAutoFill(from, shaper, folder, true, Move(accept));
+}
+
+void TerrainEditDialogPrompter::OpenAutoFill(
+    const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper, StringView folder,
+    bool isNewTerrain, Delegate<void(const TerrainAutoFillOptions&)>&& accept) noexcept {
     auto dialog = SharedPtr<TerrainAutoFillDialog>::TryMake(allocator_, allocator_, shaper);
-    Result<void> shown = dialog ? dialog.Value()->Open(from, folder, Move(accept))
+    Result<void> shown = dialog ? dialog.Value()->Open(from, folder, isNewTerrain, Move(accept))
                                 : Result<void>::Failure(dialog.Error());
     if (!shown) {
         Log::Warning(LogTerrainEditor,

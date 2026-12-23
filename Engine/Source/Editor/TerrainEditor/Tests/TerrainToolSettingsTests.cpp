@@ -37,6 +37,8 @@
 #include <Terrain/TerrainSettings.generated.h>
 #include <TerrainEditor/TerrainEditor.module.generated.h>
 #include <TerrainEditor/Tools/TerrainEditorUserSettings.generated.h>
+#include <TerrainEditor/Tools/TerrainNewLayerChange.h>
+#include <TerrainEditor/Tools/TerrainNewLayerValues.h>
 #include <TerrainEditor/Tools/TerrainNewPlacement.h>
 #include <TerrainEditor/Tools/TerrainToolDocument.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
@@ -779,6 +781,66 @@ TEST(TerrainToolSettings_PreferencesKeepImportTransform) {
     }
 
     CHECK(scene.Warnings() == 0 && scene.Errors() == 0);
+}
+
+TEST(TerrainToolSettings_PreferencesKeepAlphamapType) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ToolPreferencesScene scene(env);
+    REQUIRE(scene.ready);
+    TerrainToolPreferences preferences = scene.Preferences();
+    TerrainToolPreferences::Values values = preferences.Load();
+    CHECK(values.alphamapType == TerrainAlphamapType::Additive);
+    values.alphamapType = TerrainAlphamapType::Layered;
+    REQUIRE(preferences.Save(values));
+    const String saved = scene.UserFile();
+    // 칠 layer의 값은 머티리얼과 작업마다 다른 값이라 저장하지 않는다.
+    CHECK(!saved.View().Contains("newLayers"));
+
+    REQUIRE(scene.MakeConfig(env.allocator, true));
+    REQUIRE(config::AddUserFileText(*scene.config, config::UserChangeTag, "Editor", "<saved>",
+                                    saved.View()));
+    REQUIRE(scene.config->Sync());
+    TerrainToolPreferences reloaded = scene.Preferences();
+    CHECK((reloaded.Load() == values));
+    CHECK(scene.Warnings() == 0 && scene.Errors() == 0);
+}
+
+// 새 지형의 칠 layer는 여럿을 undo 하나로 바꾸고, 기본값이 된 것은 목록에서 빠진다.
+TEST(TerrainToolSettings_NewLayers) {
+    AssetEnv env;
+    REQUIRE(env.Ready() && RegisterToolTestTypes(env.modules));
+    TerrainToolDocument document(env.allocator);
+    REQUIRE(document.Start(env.types, &env.names, {}));
+    // layer의 지금 값이 layerInfo와 file인지와 목록의 크기다.
+    const auto isKept = [&document](StringView layer, const AssetId& layerInfo, StringView file,
+                                    usize count) noexcept {
+        auto borrow = document.Read();
+        auto settings =
+            borrow ? borrow.Value().Get() : Result<TerrainToolSettings*>::Failure(borrow.Error());
+        return settings && settings.Value()->newLayers.Size() == count &&
+               TerrainNewLayerValues::Of(settings.Value()->FindNewLayer(layer)) ==
+                   TerrainNewLayerValues{.layerInfo = layerInfo, .file = file};
+    };
+    const TerrainNewLayerChange both[] = {
+        {.layer = "Grass", .values = {.layerInfo = ToolTestGroundId}},
+        {.layer = "Rock", .values = {.file = "C:/Rock.png"}},
+        {.layer = "grass", .values = {.layerInfo = ToolTestCliffId}}};
+    REQUIRE(document.SetNewLayers(both, "Test"));
+    // 같은 layer를 두 번 주면 마지막 것이다. 이름은 대소문자를 가리지 않는다.
+    CHECK(isKept("GRASS", ToolTestCliffId, {}, 2) && isKept("Rock", {}, "C:/Rock.png", 2));
+    CHECK(document.History().UndoCount() == 1);
+    REQUIRE(document.SetNewLayers(Span<const TerrainNewLayerChange>(both + 1, 1), "Test"));
+    CHECK(document.History().UndoCount() == 1);
+
+    const TerrainNewLayerChange cleared[] = {{.layer = "Grass"}, {.layer = "Moss"}};
+    REQUIRE(document.SetNewLayers(cleared, "Test"));
+    CHECK(isKept("Grass", {}, {}, 1) && document.History().UndoCount() == 2);
+    REQUIRE(document.History().Undo());
+    CHECK(isKept("Grass", ToolTestCliffId, {}, 2));
+    const TerrainNewLayerChange unnamed;
+    CHECK(document.SetNewLayers(Span<const TerrainNewLayerChange>(&unnamed, 1), "Test").Error() ==
+          ErrorCode::InvalidArgument);
 }
 
 // 가져올 자리와 내보낼 파일은 undo 하나씩이고, 모드가 되돌린 자리는 undo에 남지 않는다.

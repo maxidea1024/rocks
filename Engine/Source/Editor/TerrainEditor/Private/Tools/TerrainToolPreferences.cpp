@@ -27,6 +27,7 @@
 #include <TerrainEditor/Tools/TerrainRegionToolValues.generated.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <TerrainTools/Brush/TerrainBrushImageValues.generated.h>
+#include <TerrainTools/World/TerrainAlphamapType.generated.h>
 #include <TerrainTools/World/TerrainImportTransform.generated.h>
 #include <TerrainTools/World/TerrainMirrorValues.generated.h>
 #include <TerrainTools/World/TerrainPaintRules.h>
@@ -52,6 +53,7 @@ constexpr StringView ToolPreferencesMirror = "mirror";
 constexpr StringView ToolPreferencesRegion = "region";
 constexpr StringView ToolPreferencesResizeMode = "resizeMode";
 constexpr StringView ToolPreferencesImportTransform = "importTransform";
+constexpr StringView ToolPreferencesAlphamapType = "alphamapType";
 constexpr StringView ToolPreferencesWithoutMoving = "applyWithoutMovingSculpt";
 constexpr StringView ToolPreferencesPaintWithoutMoving = "applyWithoutMovingPaint";
 constexpr StringView ToolPreferencesUsesFolder = "usesLayerInfoFolder";
@@ -62,6 +64,8 @@ constexpr StringView ToolPreferencesResizeModes[] = {"Expand", "Clip", "Resample
 // TerrainImportTransform의 값 차례로 적은 이름이다.
 constexpr StringView ToolPreferencesImportTransforms[] = {"Original", "Expand", "Resample",
                                                           "Subregion"};
+// TerrainAlphamapType의 값 차례로 적은 이름이다.
+constexpr StringView ToolPreferencesAlphamapTypes[] = {"Additive", "Layered"};
 // 사용자 층 입력의 출처 이름이다(진단에 보인다).
 constexpr StringView ToolPreferencesSource = "<Terrain Tools>";
 // 입력 글의 처음 칸이다. 경로 둘(상한이 저마다 256 byte)과 묶음들의 필드가 들어간다.
@@ -152,6 +156,8 @@ Result<void> TerrainToolPreferences::Write(StringBuilderBase& out, StringView ma
     next(writer.Key(ToolPreferencesImportTransform));
     next(
         writer.String(ToolPreferencesImportTransforms[static_cast<usize>(values.importTransform)]));
+    next(writer.Key(ToolPreferencesAlphamapType));
+    next(writer.String(ToolPreferencesAlphamapTypes[static_cast<usize>(values.alphamapType)]));
     next(writer.Key(ToolPreferencesWithoutMoving));
     next(writer.Bool(values.applyWithoutMovingSculpt));
     next(writer.Key(ToolPreferencesPaintWithoutMoving));
@@ -206,6 +212,9 @@ TerrainToolPreferences::Values TerrainToolPreferences::Load() noexcept {
         loaded_.importTransform = user->importTransform <= TerrainImportTransform::Subregion
                                       ? user->importTransform
                                       : TerrainImportTransform::Expand;
+        loaded_.alphamapType = user->alphamapType <= TerrainAlphamapType::Layered
+                                   ? user->alphamapType
+                                   : TerrainAlphamapType::Additive;
     }
 
     const TerrainSettings* project = ProjectSettings();

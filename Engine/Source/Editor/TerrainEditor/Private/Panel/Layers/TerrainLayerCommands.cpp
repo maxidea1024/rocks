@@ -20,6 +20,7 @@
 #include <AssetDatabase/AssetService.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
@@ -229,11 +230,27 @@ void TerrainLayerCommands::AskCreateInfo(Name layer, const ui::Element& from) no
         return;
     }
 
+    const auto create = [weak = WeakPtr<TerrainLayerCommands>(WeakFromThis()),
+                         layer](StringView path) noexcept {
+        const SharedPtr<TerrainLayerCommands> self = weak.Lock();
+        if (self && self->mode_ != nullptr) {
+            self->ShowInfo(self->mode_->PaintLayers().CreateLayerInfoAt(layer, path));
+        }
+    };
+    AskInfoPath(entry->name.View(), from, editor::PathDialogCallback::CreateLambda(create));
+}
+
+void TerrainLayerCommands::AskInfoPath(StringView layerName, const ui::Element& from,
+                                       editor::PathDialogCallback&& accept) noexcept {
+    if (mode_ == nullptr) {
+        return;
+    }
+
     String folder(TerrainAllocator());
     StringBuilder<LayerInfoNameCapacity> name(TerrainAllocator());
     auto opened = mode_->PaintLayers().ReadFolder(folder);
     if (opened) {
-        opened = TerrainLayerInfoNames::AppendName(entry->name.View(), 0, name);
+        opened = TerrainLayerInfoNames::AppendName(layerName, 0, name);
     }
 
     if (opened) {
@@ -241,16 +258,8 @@ void TerrainLayerCommands::AskCreateInfo(Name layer, const ui::Element& from) no
                                                .mode = editor::PathPickerMode::AssetName,
                                                .defaultFolder = folder.View(),
                                                .defaultName = name.View()};
-        const WeakPtr<TerrainLayerCommands> weak = WeakFromThis();
         opened = ui_.assets.browsing != nullptr
-                     ? ui_.assets.browsing->OpenPathDialog(
-                           from, args,
-                           editor::PathDialogCallback::CreateLambda(
-                               [weak, layer](StringView path) noexcept {
-                                   if (const SharedPtr<TerrainLayerCommands> self = weak.Lock()) {
-                                       self->CreateInfoAt(layer, path);
-                                   }
-                               }))
+                     ? ui_.assets.browsing->OpenPathDialog(from, args, Move(accept))
                      : Result<void>::Failure(ErrorCode::NotReady);
     }
 
@@ -261,17 +270,12 @@ void TerrainLayerCommands::AskCreateInfo(Name layer, const ui::Element& from) no
     }
 }
 
-void TerrainLayerCommands::CreateInfoAt(Name layer, StringView path) noexcept {
-    if (mode_ == nullptr) {
+void TerrainLayerCommands::ShowInfo(const AssetId& layerInfo) noexcept {
+    if (layerInfo.IsNull() || ui_.assets.browsing == nullptr) {
         return;
     }
 
-    const AssetId created = mode_->PaintLayers().CreateLayerInfoAt(layer, path);
-    if (created.IsNull() || ui_.assets.browsing == nullptr) {
-        return;
-    }
-
-    if (auto shown = ui_.assets.browsing->ShowAsset(created); !shown) {
+    if (auto shown = ui_.assets.browsing->ShowAsset(layerInfo); !shown) {
         Log::Warning(LogTerrainEditor,
                      "The new terrain layer info could not be shown in the Asset Browser: {Error}",
                      ErrorCodeName(shown.Error()));

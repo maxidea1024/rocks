@@ -38,7 +38,6 @@
 #include "TerrainEditChoice.h"
 #include "TerrainEditNotice.h"
 #include "TerrainEditPrompter.h"
-#include "TerrainNewNotice.h"
 #include "TerrainViewMemory.h"
 
 #include <Base/Guid.h>
@@ -74,9 +73,11 @@ namespace rocks {
 
 class TerrainEditorWorldService;
 class TerrainLayerList;
+class TerrainNewLayerEditing;
 class TerrainPaintLayerEditing;
 class TerrainPasteEffect;
 class TerrainWorldDisplay;
+struct TerrainNewCreateLayer;
 struct TerrainRegionClip;
 
 namespace editor {
@@ -162,6 +163,10 @@ public:
     // 칠 layer 목록을 바꾸는 명령이다(8.10.4절).
     TerrainPaintLayerEditing& PaintLayers() noexcept {
         return *layers_;
+    }
+    // New 도구의 칠 layer 줄이다(8.10.6절).
+    TerrainNewLayerEditing& NewLayers() noexcept {
+        return *newLayers_;
     }
     // Target Layers 목록이다(8.10.5절). 패널이 보이기 전에 Refresh한다.
     TerrainLayerList& LayerList() noexcept {
@@ -329,6 +334,10 @@ public:
 
     // --- 새 지형 만들기(7.9.6절)
 
+    // 가져올 파일 가운데 타일로 나눈 것(TerrainFileTiles)이 있는지다. 가져오는 중이 아니면
+    // 거짓이다.
+    bool HasTiledImport() const noexcept;
+
     // 새로 만들지(거짓) 파일에서 가져올지(참)다. 설정이 아니라 모드의 상태라 undo에 남지 않는다.
     bool IsImporting() const noexcept {
         return isImporting_;
@@ -337,13 +346,13 @@ public:
 
     // CreateNewTerrain이 지금 일을 할 수 있는지다(단추가 켜지는 때).
     bool CanCreateNewTerrain() const noexcept;
-    // 도구 설정대로 지형을 만들고, 만든 지형의 Sculpt 도구가 된다. 레벨의 undo 하나다. 가져올
-    // 파일이 읽은 뒤에 바뀌었으면 다시 읽고 끝나는 대로 만든다. 만들지 못한 까닭은 NewNotice에
-    // 남는다. CanCreateNewTerrain이 거짓이면 아무 일도 없다.
+    // 도구 설정대로 지형을 만들고, 만든 지형의 Sculpt 도구가 된다. 레벨의 undo 하나다. 칠 layer
+    // 파일과, 읽은 뒤에 바뀐 높이 파일은 작업 스레드에서 읽고 끝나는 대로 만든다. 만들지 못한
+    // 까닭은 NewNotice에 남는다. CanCreateNewTerrain이 거짓이면 아무 일도 없다.
     void CreateNewTerrain() noexcept;
-    TerrainNewNotice NewNotice() const noexcept {
-        return newNotice_;
-    }
+    // 단추 아래에 보일 알림이다: 읽는 중, 마지막으로 만들지 못한 까닭, 칠 layer 줄의 마지막 명령을
+    // 하지 못한 까닭, 파일의 주의. 없으면 비어 있다.
+    Optional<TerrainEditNotice> NewNotice() const noexcept;
     // 읽은 파일에 맞는 새 지형 크기를 다시 고른다(undo 하나). 읽은 파일이 없으면 아무 일도 없다.
     void FitToImport() noexcept;
 
@@ -381,7 +390,7 @@ public:
     void SetLayerFileSelected(StringView layer, bool selected) noexcept;
     // 칠 layer의 가져오거나 내보낼 파일을 정한다(도구 설정의 undo 하나). 내보낼 파일에 확장자가
     // 없으면 .png를 붙인다. 빈 file은 고른 것을 지운다. 가져올 파일은 작업 스레드에서 열고, 까닭은
-    // LayerFileError에 남는다. 같은 파일이면 다시 연다.
+    // LayerFileError에 남는다. 같은 파일이면 다시 연다. New 도구면 새 지형의 칠 layer다.
     void ChooseLayerFile(StringView layer, StringView file) noexcept;
     // 칠 layer를 체크했거나 파일을 정했는지다.
     bool HasLayerFile(StringView layer) const noexcept;
@@ -572,15 +581,35 @@ private:
     void KeepImportFolder(StringView path) noexcept;
     // 읽은 파일에 맞는 크기다. 읽지 못했으면 비어 있다.
     Optional<TerrainSizing> ChooseImportSizing(const TerrainHeightReading& reading) const noexcept;
-    // 바뀐 파일을 같은 크기로 다시 읽기 시작한다. 읽고 나면 next를 한다. 읽은 파일이 있을 때만
-    // 부른다. 시작하지 못하면 Error 로그와 거짓이다.
-    bool ReadAgain(TerrainAfterReading next) noexcept;
+    // 고른 높이 파일을 다 읽었으면 도구 설정에 넣는다.
+    void FinishChoosing() noexcept;
+
+    // wanted의 weight와 바뀐 높이 파일을 읽고 next를 한다. 읽을 것이 없으면 바로 한다. 고른 파일의
+    // 크기가 있을 때(ImportSize)만 부른다. 실패하면 부르는 쪽이 ForgetAfterReading을 부른다.
+    Result<void> StartPending(TerrainTransferSelection&& wanted, TerrainAfterReading next) noexcept;
+    // 하려던 일이 기다리는 파일이 남았는지다.
+    bool IsReadingPending() const noexcept {
+        return (pending_.usesHeightmap && reader_.IsReading()) || weights_.IsLoading();
+    }
+    // 바뀐 높이 파일을 rereadSize_로 다시 읽기 시작한다. 읽은 파일이 있을 때만 부른다. 시작하지
+    // 못하면 Error 로그와 거짓이다.
+    bool ReadAgain() noexcept;
+    // 하려던 일의 파일을 모두 읽었다. 그동안 달라진 것이 없으면 하고, 읽은 weight를 버린다.
+    void FinishReading() noexcept;
+    // 읽은 것이 하려던 것(wanted)과 같은지다. 아니면 까닭을 알린다.
+    bool CheckRead(const TerrainTransferSelection& wanted, TerrainAfterReading next) noexcept;
     // 읽고 나서 하려던 일을 버린다.
     void ForgetAfterReading() noexcept;
-    // 만들려던 파일을 다시 읽었다. 크기가 그대로면 만든다.
-    void FinishCreateReading() noexcept;
-    // 지금 설정으로 지형을 만들고 고른다. reading이 null이면 평평하다.
-    void CreateNow(const TerrainHeightReading* reading) noexcept;
+    // 높이 파일이 바뀌었다. 그 파일로 하려던 일이면 버리고 알린다.
+    void StopPendingHeights() noexcept;
+    // next를 하는 도구의 알림을 바꾼다.
+    void NoteReading(TerrainAfterReading next, ui::NoticeKind kind, Text&& message) noexcept;
+    // 지금 설정으로 지형을 만들고 고른다. importsFiles면 읽은 높이와 weight를 넣고, 아니면 평평하고
+    // 칠이 없다.
+    void CreateNow(bool importsFiles) noexcept;
+    // CreateNow가 넣을 칠 layer를 out에 담는다. 오류: 할당 실패, 도구 설정을 읽지 못한 오류.
+    Result<void> CollectNewLayers(bool importsFiles,
+                                  Array<TerrainNewCreateLayer>& out) const noexcept;
 
     // 고른 Actor 가운데 마지막 지형이다. 없으면 null handle이다.
     ObjectHandle SelectedTerrainActor() const noexcept;
@@ -660,6 +689,10 @@ private:
     bool IsPlacingImport() const noexcept {
         return kind_ == TerrainToolKind::ImportExport && !isExporting_;
     }
+    // 파일을 읽어 지형에 넣으려는 중인지다: Import, 또는 New에서 파일로 만들기.
+    bool ReadsImport() const noexcept {
+        return kind_ == TerrainToolKind::New ? isImporting_ : IsPlacingImport();
+    }
     // 자리를 끄던 것을 끝내고, 물음과 알림과 다시 읽고 하려던 가져오기를 버린다.
     void EndTransfer() noexcept;
     // 가져올 자리를 지형의 모서리로 되돌린다. undo에 남지 않는다.
@@ -667,6 +700,11 @@ private:
     void NoteTransfer(ui::NoticeKind kind, Text&& message) noexcept;
     // 지금 체크한 것이다. 읽지 못하면 Error 로그와 아무것도 체크하지 않은 값이다.
     TerrainTransferSelection ReadTransfer() const noexcept;
+    // 지금 도구가 가져올 것이다. New면 새 지형의 파일이고 아니면 ReadTransfer다.
+    TerrainTransferSelection ReadFiles() const noexcept;
+    // selection의 칠 layer마다 layer info가 있고, 파일이 읽을 수 있고 size 크기인지다.
+    bool AreLayersReady(const TerrainTransferSelection& selection,
+                        const TerrainFileSize& size) const noexcept;
     // 칠 layer 하나의 파일 설정을 change로 바꾸고 파일을 다시 맞춘다.
     template <class Change>
     void ChangeLayerFile(StringView layer, StringView title, Change&& change) noexcept;
@@ -691,11 +729,6 @@ private:
     // 체크한 것의 값을 읽고 넣는다. 읽을 것이 없으면 바로 넣는다. CanImportFiles가 참일 때만
     // 부른다. 실패는 로그와 알림을 남긴다.
     void ContinueImport() noexcept;
-    Result<void> StartImport() noexcept;
-    // 넣을 파일을 모두 읽었다. 그동안 달라진 것이 없으면 넣고, 읽은 weight를 버린다.
-    void FinishImport() noexcept;
-    // 읽은 것이 넣으려던 것(wanted)과 같은지다. 아니면 까닭을 알린다.
-    bool CheckImported(const TerrainTransferSelection& wanted) noexcept;
     void ImportNow(const TerrainTransferSelection& selection) noexcept;
     // 견주지 못하면 Error 로그와 쓸 수 없는 값이다.
     ExportState ReadExport(const TerrainTransferSelection& selection) const noexcept;
@@ -801,6 +834,8 @@ private:
     UniquePtr<TerrainRegionGizmo> region_;
     UniquePtr<TerrainImportGizmo> importGizmo_;
     UniquePtr<TerrainPaintLayerEditing> layers_;
+    // layers_의 폴더를 빌린다.
+    UniquePtr<TerrainNewLayerEditing> newLayers_;
     // layers_의 머티리얼 이름을 빌린다.
     UniquePtr<TerrainLayerList> layerList_;
     UniquePtr<TerrainToolStroke> stroke_;
@@ -874,10 +909,12 @@ private:
     bool isChoosingImport_ = false;
     // 칠 layer마다의 파일이다. Import/Export 도구에서 가져올 때만 연다.
     TerrainWeightReader weights_;
-    // 읽는 중이면 끝나고 할 일이다. rereadSize_는 고른 때의 크기이고, importing_은 넣으려던 것이다.
+    // 읽는 중이면 끝나고 할 일이다. rereadSize_는 고른 때의 크기이고, pending_과
+    // pendingPlacement_는 넣으려던 것과 그 자리다.
     TerrainAfterReading afterReading_ = TerrainAfterReading::None;
     TerrainFileSize rereadSize_;
-    TerrainTransferSelection importing_;
+    TerrainTransferSelection pending_;
+    Optional<TerrainImportPlacement> pendingPlacement_;
 
     TerrainFileWriter writer_;
     // 답을 기다리는 물음이다. 놓으면 답을 듣지 않는다.
@@ -889,7 +926,8 @@ private:
     bool isImporting_ = false;
     bool isExporting_ = false;
     String importFolder_{TerrainAllocator()};
-    TerrainNewNotice newNotice_ = TerrainNewNotice::None;
+    // 마지막으로 새 지형을 만들지 못한 까닭이다.
+    Optional<TerrainEditNotice> newNotice_;
     bool resizeFailed_ = false;
     TerrainViewMemory view_;
 

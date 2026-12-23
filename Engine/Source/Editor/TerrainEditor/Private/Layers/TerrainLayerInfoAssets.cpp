@@ -256,6 +256,19 @@ Result<AssetId> TerrainLayerInfoAssets::Find(StringView layerName,
     return Found::Success(nearest != nullptr ? nearest->id : AssetId{});
 }
 
+Result<AssetId> TerrainLayerInfoAssets::FindOrCreate(StringView layerName, StringView folder,
+                                                     bool createsMissing) const noexcept {
+    auto found = Find(layerName, folder);
+    if (!found) {
+        Log::Error(LogTerrainEditor,
+                   "The layer info of layer {Layer} could not be looked up in {Folder}: {Error}",
+                   layerName, folder, ErrorCodeName(found.Error()));
+        return found;
+    }
+
+    return found.Value().IsNull() && createsMissing ? Create(layerName, folder) : Move(found);
+}
+
 bool TerrainLayerInfoAssets::Exists(const AssetId& asset) const noexcept {
     auto entry = session_.Service().Index().FindById(asset);
     return entry || entry.Error() != ErrorCode::NotFound;

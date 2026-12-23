@@ -8,6 +8,8 @@
 #include "../Import/TerrainExportPath.h"
 #include "../Import/TerrainExportTarget.h"
 #include "../Import/TerrainFileTransfer.h"
+#include "../Layers/TerrainNewLayer.h"
+#include "../Layers/TerrainNewLayerEditing.h"
 #include "../TerrainEditorLog.h"
 #include "TerrainEditText.h"
 
@@ -43,6 +45,30 @@ constexpr StringView TerrainResetLayerFileTitle("Reset Layer File");
 
 Result<void> TerrainEditMode::CollectFileLayers(Array<TerrainFileLayer>& layers) const noexcept {
     return CollectTerrainFileLayers(*target_, layers);
+}
+
+TerrainTransferSelection TerrainEditMode::ReadFiles() const noexcept {
+    if (kind_ != TerrainToolKind::New) {
+        return ReadTransfer();
+    }
+
+    TerrainTransferSelection selection;
+    Array<TerrainNewLayer> rows(allocator_);
+    auto read = newLayers_->Collect(rows);
+    if (read) {
+        auto borrow = document_->Read();
+        auto settings =
+            borrow ? borrow.Value().Get() : Result<TerrainToolSettings*>::Failure(borrow.Error());
+        read = settings ? selection.ReadNew(*settings.Value(), rows.View())
+                        : Result<void>::Failure(settings.Error());
+    }
+
+    if (!read) {
+        Log::Error(LogTerrainEditor, "The files of the new terrain could not be read: {Error}",
+                   ErrorCodeName(read.Error()));
+    }
+
+    return selection;
 }
 
 TerrainTransferSelection TerrainEditMode::ReadTransfer() const noexcept {
@@ -93,7 +119,8 @@ void TerrainEditMode::ResetLayerFile(StringView layer) noexcept {
 void TerrainEditMode::ChooseLayerFile(StringView layer, StringView file) noexcept {
     // file은 도구 설정의 것일 수 있다.
     String path(allocator_);
-    const auto made = isExporting_ ? MakeTerrainExportPath(file, path) : path.TryAssign(file);
+    const bool isExporting = isExporting_ && kind_ != TerrainToolKind::New;
+    const auto made = isExporting ? MakeTerrainExportPath(file, path) : path.TryAssign(file);
     if (!made) {
         Log::Error(LogTerrainEditor,
                    "The file {File} of the layer {Layer} could not be chosen: "
@@ -103,9 +130,15 @@ void TerrainEditMode::ChooseLayerFile(StringView layer, StringView file) noexcep
     }
 
     KeepImportFolder(path.View());
-    if (!isExporting_) {
+    if (!isExporting) {
         // 같은 파일을 다시 고르면 다시 연다.
         ForgetLayerReading(layer);
+    }
+
+    if (kind_ == TerrainToolKind::New) {
+        newNotice_ = {};
+        (void)newLayers_->SetFile(layer, path.View());
+        return;
     }
 
     ChangeLayerFile(layer, TerrainChooseLayerFileTitle,
@@ -389,17 +422,12 @@ void TerrainEditMode::ChooseExportFile(StringView file) noexcept {
 }
 
 void TerrainEditMode::NoteExported() noexcept {
-    const TerrainFileReport& report = writer_.Report();
-    if (report.IsError()) {
-        Log::Error(LogTerrainEditor, "The terrain could not be written to {File}: {Error}",
-                   writer_.Path(), ErrorCodeName(report.error));
-    }
-
-    // 도구를 바꾼 뒤에 끝났으면 알리지 않는다.
+    // 쓰지 못한 까닭은 writer_가 로그에 남겼다. 도구를 바꾼 뒤에 끝났으면 알리지 않는다.
     if (kind_ != TerrainToolKind::ImportExport || !isExporting_) {
         return;
     }
 
+    const TerrainFileReport& report = writer_.Report();
     if (report.outcome == TerrainFileOutcome::Success) {
         NoteTransfer(ui::NoticeKind::Info,
                      TerrainExportedText(TerrainFileDisplayName(writer_.Path()), writer_.Count()));

@@ -14,6 +14,7 @@
 #include <TerrainEditor/Tools/TerrainRegionToolValues.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <TerrainTools/Brush/TerrainBrushImageValues.h>
+#include <TerrainTools/World/TerrainAlphamapType.h>
 #include <TerrainTools/World/TerrainImportTransform.h>
 #include <TerrainTools/World/TerrainMirrorValues.h>
 #include <TerrainTools/World/TerrainPaintValues.h>
@@ -65,6 +66,7 @@ public:
         TerrainRegionToolValues region{};
         TerrainResizeMode resizeMode = TerrainResizeMode::Expand;
         TerrainImportTransform importTransform = TerrainImportTransform::Expand;
+        TerrainAlphamapType alphamapType = TerrainAlphamapType::Additive;
         // 멈춘 채 누르고 있어도 이어서 적용한다. 탭마다 하나다.
         bool applyWithoutMovingSculpt = true;
         bool applyWithoutMovingPaint = true;

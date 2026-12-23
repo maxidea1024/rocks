@@ -82,7 +82,6 @@ public:
 
 private:
     void Note(ui::NoticeKind kind, Text&& message) noexcept;
-    void LogWriting() const noexcept;
 
     TerrainHeightReader reader_;
     TerrainFileWriter writer_;

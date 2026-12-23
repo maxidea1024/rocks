@@ -578,7 +578,8 @@ void TerrainEditorPanel::BrowseLayer(StringView layer) noexcept {
         return;
     }
 
-    if (!mode_->IsExporting()) {
+    // New 도구는 가져오기만 한다.
+    if (mode_->Tool() == TerrainToolKind::New || !mode_->IsExporting()) {
         // 실패는 창이 로그로 남긴다.
         (void)layerDialog_->Open(mode_->ImportFolder());
         return;

@@ -27,7 +27,7 @@ class TextShaper;
 //
 // 사용 예:
 //   auto dialog = SharedPtr<TerrainAutoFillDialog>::TryMake(allocator, allocator, shaper);
-//   (void)dialog.Value()->Open(from, "/Game/Maps/Valley_sharedassets", Move(accept));
+//   (void)dialog.Value()->Open(from, "/Game/Maps/Valley_sharedassets", false, Move(accept));
 //
 // 수명: 열린 창이 이 객체를 쥔다. 열지 못하면 바로 버려도 된다. UI 스레드 전용이다.
 class TerrainAutoFillDialog final : public EnableSharedFromThis<TerrainAutoFillDialog> {
@@ -41,9 +41,11 @@ public:
     TerrainAutoFillDialog& operator=(const TerrainAutoFillDialog&) = delete;
 
     // from이 붙은 창 위에 연다. 채우는 단추를 누르면 고른 방식으로 accept를 한 번 부른다.
-    // 취소하거나 창을 닫으면 부르지 않는다. 한 번만 부른다. 오류: 창을 만들거나 열지 못함(accept를
-    // 부르지 않는다).
-    Result<void> Open(const ui::Element& from, StringView folder, AcceptCallback&& accept) noexcept;
+    // 취소하거나 창을 닫으면 부르지 않는다. isNewTerrain이면 New 도구의 것이다: 빈 layer만 채우므로
+    // 어느 layer인지 묻지 않고 채우는 단추가 하나다(8.10.6절). 한 번만 부른다. 오류: 창을 만들거나
+    // 열지 못함(accept를 부르지 않는다).
+    Result<void> Open(const ui::Element& from, StringView folder, bool isNewTerrain,
+                      AcceptCallback&& accept) noexcept;
 
     // --- 시험용
     ui::CustomDialog* Dialog() const noexcept {
@@ -54,7 +56,7 @@ public:
     }
 
 private:
-    Result<SharedPtr<ui::Element>> MakeContent(StringView folder) noexcept;
+    Result<SharedPtr<ui::Element>> MakeContent(StringView folder, bool isNewTerrain) noexcept;
     void Closed(int32 pressed) noexcept;
 
     Allocator& allocator_;
@@ -62,6 +64,7 @@ private:
     SharedPtr<ui::CustomDialog> dialog_;
     SharedPtr<ui::CheckBox> create_;
     AcceptCallback accept_;
+    bool isNewTerrain_ = false;
 };
 
 } // namespace rocks

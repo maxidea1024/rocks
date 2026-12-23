@@ -34,12 +34,15 @@ constexpr TextLiteral AutoFillCreateText =
         "Create new assets in the default folder if none are found.");
 constexpr TextLiteral AutoFillWhichText =
     Loc("TerrainEditor.Layers.AutoFill.Which", "Please specify which target layers should be set.");
+constexpr TextLiteral AutoFillNewText =
+    Loc("TerrainEditor.Layers.AutoFill.New", "Do you want to auto-fill all target layers?");
 constexpr TextLiteral AutoFillUnassignedText =
     Loc("TerrainEditor.Layers.AutoFill.Unassigned", "Unassigned Layers Only");
 constexpr TextLiteral AutoFillAllText = Loc("TerrainEditor.Layers.AutoFill.All", "All Layers");
+constexpr TextLiteral AutoFillAcceptText = ui::CommonText::Ok;
 constexpr TextLiteral AutoFillCancelText = ui::CommonText::Cancel;
 
-// 단추의 차례다.
+// 단추의 차례다. New 도구의 창에는 첫 단추와 취소만 있다.
 constexpr int32 AutoFillUnassignedButton = 0;
 constexpr int32 AutoFillAllButton = 1;
 
@@ -56,12 +59,12 @@ TerrainAutoFillDialog::TerrainAutoFillDialog(Allocator& allocator,
 TerrainAutoFillDialog::~TerrainAutoFillDialog() = default;
 
 Result<void> TerrainAutoFillDialog::Open(const ui::Element& from, StringView folder,
-                                         AcceptCallback&& accept) noexcept {
+                                         bool isNewTerrain, AcceptCallback&& accept) noexcept {
     if (dialog_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    auto content = MakeContent(folder);
+    auto content = MakeContent(folder, isNewTerrain);
     if (!content) {
         return Result<void>::Failure(content.Error());
     }
@@ -77,14 +80,23 @@ Result<void> TerrainAutoFillDialog::Open(const ui::Element& from, StringView fol
          .primary = true},
         {.text = Text(AutoFillAllText)},
         {.text = Text(AutoFillCancelText), .role = ui::CustomDialogButtonRole::Cancel}};
+    ui::CustomDialogButton newButtons[] = {
+        {.text = Text(AutoFillAcceptText),
+         .role = ui::CustomDialogButtonRole::Confirm,
+         .primary = true},
+        {.text = Text(AutoFillCancelText), .role = ui::CustomDialogButtonRole::Cancel}};
     auto made = dialog.Value()->Initialize(
-        {.title = Text(AutoFillTitle), .content = content.Value(), .buttons = buttons});
+        {.title = Text(AutoFillTitle),
+         .content = content.Value(),
+         .buttons = isNewTerrain ? Span<ui::CustomDialogButton>(newButtons)
+                                 : Span<ui::CustomDialogButton>(buttons)});
     if (!made) {
         return made;
     }
 
     dialog_ = dialog.Value();
     accept_ = Move(accept);
+    isNewTerrain_ = isNewTerrain;
     const auto closed = [self = SharedFromThis()](int32 pressed) noexcept {
         self->Closed(pressed);
     };
@@ -96,7 +108,8 @@ Result<void> TerrainAutoFillDialog::Open(const ui::Element& from, StringView fol
     return shown;
 }
 
-Result<SharedPtr<ui::Element>> TerrainAutoFillDialog::MakeContent(StringView folder) noexcept {
+Result<SharedPtr<ui::Element>> TerrainAutoFillDialog::MakeContent(StringView folder,
+                                                                  bool isNewTerrain) noexcept {
     using Made = Result<SharedPtr<ui::Element>>;
     auto lines = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
     auto create = SharedPtr<ui::CheckBox>::TryMake(allocator_, allocator_);
@@ -105,8 +118,9 @@ Result<SharedPtr<ui::Element>> TerrainAutoFillDialog::MakeContent(StringView fol
         ui::NormalFontSize);
     auto option =
         ui::MakePlainLabel(allocator_, shaper_, Text(AutoFillCreateText), ui::NormalFontSize);
-    auto which =
-        ui::MakePlainLabel(allocator_, shaper_, Text(AutoFillWhichText), ui::NormalFontSize);
+    auto which = ui::MakePlainLabel(allocator_, shaper_,
+                                    Text(isNewTerrain ? AutoFillNewText : AutoFillWhichText),
+                                    ui::NormalFontSize);
     if (!lines || !create || !explain || !option || !which) {
         return Made::Failure(ErrorCode::OutOfMemory);
     }
@@ -142,10 +156,11 @@ Result<SharedPtr<ui::Element>> TerrainAutoFillDialog::MakeContent(StringView fol
 void TerrainAutoFillDialog::Closed(int32 pressed) noexcept {
     // 부르는 동안 이 객체가 다시 쓰이지 않게 먼저 옮긴다.
     const AcceptCallback accept = Move(accept_);
-    if (pressed == AutoFillUnassignedButton || pressed == AutoFillAllButton) {
-        accept.ExecuteIfBound(TerrainAutoFillOptions{
-            .includesAssigned = pressed == AutoFillAllButton,
-            .createsMissing = create_->GetState() == ui::CheckState::Checked});
+    const bool isAll = !isNewTerrain_ && pressed == AutoFillAllButton;
+    if (pressed == AutoFillUnassignedButton || isAll) {
+        accept.ExecuteIfBound(TerrainAutoFillOptions{.includesAssigned = isAll,
+                                                     .createsMissing = create_->GetState() ==
+                                                                       ui::CheckState::Checked});
     }
 }
 

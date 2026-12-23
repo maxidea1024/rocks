@@ -3,8 +3,12 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Layers/TerrainNewLayer.h"
+#include "../Layers/TerrainNewLayerEditing.h"
 #include "../TerrainEditorLog.h"
 #include "../Tools/TerrainNewCreate.h"
+#include "../Tools/TerrainNewCreateInput.h"
+#include "../Tools/TerrainNewCreateLayer.h"
 #include "TerrainEditText.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -56,9 +60,9 @@ void TerrainEditMode::ChooseImportFile(StringView file, bool flipY) noexcept {
     }
 
     KeepImportFolder(path.View());
-    newNotice_ = TerrainNewNotice::None;
+    newNotice_ = {};
     transferNotice_ = {};
-    ForgetAfterReading();
+    StopPendingHeights();
     StartReading(path.View(), flipY);
     isChoosingImport_ = reader_.IsReading();
     if (!isChoosingImport_) {
@@ -97,9 +101,9 @@ void TerrainEditMode::ChooseImportSize(const TerrainFileSize& size) noexcept {
         return;
     }
 
-    newNotice_ = TerrainNewNotice::None;
+    newNotice_ = {};
     transferNotice_ = {};
-    ForgetAfterReading();
+    StopPendingHeights();
     StartReading(path.View(), flipY, wanted);
     isChoosingImport_ = reader_.IsReading();
     modes_.RequestUpdate();
@@ -113,31 +117,23 @@ void TerrainEditMode::UpdateImport() noexcept {
     }
 
     const bool isHeightDone = reader_.Update();
-    if (!weights_.Update() && !isHeightDone) {
+    const bool isWeightDone = weights_.Update();
+    if (!isHeightDone && !isWeightDone) {
         return;
     }
 
     // 패널이 읽은 결과를 보인다.
     modes_.RequestUpdate();
-    if (afterReading_ == TerrainAfterReading::Import) {
-        // 함께 넣을 파일을 모두 읽어야 한다.
-        if (!reader_.IsReading() && !weights_.IsLoading()) {
-            FinishImport();
-        }
-
-        return;
+    if (isHeightDone) {
+        FinishChoosing();
     }
 
-    if (!isHeightDone) {
-        return;
+    if (afterReading_ != TerrainAfterReading::None && !IsReadingPending()) {
+        FinishReading();
     }
+}
 
-    if (afterReading_ == TerrainAfterReading::Create) {
-        ForgetAfterReading();
-        FinishCreateReading();
-        return;
-    }
-
+void TerrainEditMode::FinishChoosing() noexcept {
     const TerrainHeightReading* reading = reader_.Reading();
     const bool isChoosing = isChoosingImport_;
     isChoosingImport_ = false;
@@ -168,8 +164,27 @@ TerrainEditMode::ChooseImportSizing(const TerrainHeightReading& reading) const n
 
 void TerrainEditMode::ForgetAfterReading() noexcept {
     afterReading_ = TerrainAfterReading::None;
-    importing_ = {};
+    pending_ = {};
+    pendingPlacement_ = {};
     weights_.Unload();
+}
+
+void TerrainEditMode::StopPendingHeights() noexcept {
+    // 높이 파일을 쓰지 않는 가져오기는 그대로 간다.
+    if (afterReading_ == TerrainAfterReading::None || !pending_.usesHeightmap) {
+        return;
+    }
+
+    const TerrainAfterReading next = afterReading_;
+    ForgetAfterReading();
+    NoteReading(next, ui::NoticeKind::Warning, TerrainImportChangedText());
+}
+
+void TerrainEditMode::NoteReading(TerrainAfterReading next, ui::NoticeKind kind,
+                                  Text&& message) noexcept {
+    (next == TerrainAfterReading::Create ? newNotice_ : transferNotice_) =
+        TerrainEditNotice{.kind = kind, .message = Move(message)};
+    modes_.RequestUpdate();
 }
 
 void TerrainEditMode::RefreshImport() noexcept {
@@ -199,6 +214,7 @@ void TerrainEditMode::RefreshHeightmap() noexcept {
         flipY = settings.Value()->flipYAxis;
         if (file.IsEmpty()) {
             reader_.Clear();
+            StopPendingHeights();
             return;
         }
 
@@ -214,7 +230,7 @@ void TerrainEditMode::RefreshHeightmap() noexcept {
     }
 
     // 다시 읽던 파일이 아니다(undo가 경로를 바꿨다).
-    ForgetAfterReading();
+    StopPendingHeights();
     StartReading(path.View(), flipY);
 }
 
@@ -227,17 +243,55 @@ void TerrainEditMode::SetImporting(bool importing) noexcept {
 
     isImporting_ = importing;
     ForgetAfterReading();
-    newNotice_ = TerrainNewNotice::None;
+    RefreshLayerFiles();
+    newNotice_ = {};
+    newLayers_->ForgetNotice();
     modes_.RequestUpdate();
 }
 
+Optional<TerrainEditNotice> TerrainEditMode::NewNotice() const noexcept {
+    if (afterReading_ == TerrainAfterReading::Create) {
+        return TerrainEditNotice{.kind = ui::NoticeKind::Info, .message = TerrainReadingText()};
+    }
+
+    const auto show = [](ui::NoticeKind kind, const Text& message) noexcept {
+        return Optional<TerrainEditNotice>(
+            TerrainEditNotice{.kind = kind, .message = message.Clone()});
+    };
+    if (newNotice_) {
+        return show(newNotice_->kind, newNotice_->message);
+    }
+
+    if (kind_ != TerrainToolKind::New) {
+        return {};
+    }
+
+    if (const Optional<TerrainEditNotice>& notice = newLayers_->Notice()) {
+        return show(notice->kind, notice->message);
+    }
+
+    if (isImporting_) {
+        if (const TerrainFileReport* warning = ImportWarning(ReadFiles())) {
+            return show(ui::NoticeKind::Warning, warning->message);
+        }
+    }
+
+    return {};
+}
+
 bool TerrainEditMode::CanCreateNewTerrain() const noexcept {
-    if (kind_ != TerrainToolKind::New || !modes_.CanEdit() || document_->History().IsOpen()) {
+    if (kind_ != TerrainToolKind::New || afterReading_ == TerrainAfterReading::Create ||
+        !modes_.CanEdit() || document_->History().IsOpen()) {
         return false;
     }
 
-    const TerrainHeightReading* reading = reader_.Reading();
-    return !isImporting_ || (reading != nullptr && !reading->report.IsError());
+    if (!isImporting_) {
+        return true;
+    }
+
+    const TerrainTransferSelection selection = ReadFiles();
+    const Optional<TerrainFileSize> size = ImportSize(selection);
+    return size && AreLayersReady(selection, *size);
 }
 
 void TerrainEditMode::CreateNewTerrain() noexcept {
@@ -245,82 +299,74 @@ void TerrainEditMode::CreateNewTerrain() noexcept {
         return;
     }
 
-    newNotice_ = TerrainNewNotice::None;
-    const TerrainHeightReading* reading = isImporting_ ? reader_.Reading() : nullptr;
-    if (reading == nullptr || !reading->file.HasChanged(platform::PhysicalFileSystem())) {
-        CreateNow(reading);
-        return;
-    }
-
-    if (!ReadAgain(TerrainAfterReading::Create)) {
-        newNotice_ = TerrainNewNotice::CreateFailed;
-    }
-
+    newNotice_ = {};
+    newLayers_->ForgetNotice();
     modes_.RequestUpdate();
-}
-
-bool TerrainEditMode::ReadAgain(TerrainAfterReading next) noexcept {
-    // 읽기를 시작하면 reading이 사라진다.
-    const TerrainHeightReading& reading = *reader_.Reading();
-    const bool flipY = reading.flipY;
-    String path(allocator_);
-    if (auto copied = path.TryAssign(reading.path.View()); !copied) {
-        Log::Error(LogTerrainEditor, "The changed heightmap file could not be read again: {Error}",
-                   ErrorCodeName(copied.Error()));
-        return false;
-    }
-
-    rereadSize_ = reading.image.size;
-    StartReading(path.View(), flipY, rereadSize_);
-    afterReading_ = reader_.IsReading() ? next : TerrainAfterReading::None;
-    return reader_.IsReading();
-}
-
-void TerrainEditMode::FinishCreateReading() noexcept {
-    const TerrainHeightReading* reading = reader_.Reading();
-    if (reading == nullptr || reading->report.IsError()) {
-        // 파일 줄이 까닭을 보인다.
+    if (!isImporting_) {
+        CreateNow(false);
         return;
     }
 
-    if (reading->image.size == rereadSize_) {
-        // 읽는 동안 Tryout이 시작했으면 만들지 않는다.
-        if (CanCreateNewTerrain()) {
-            CreateNow(reading);
-        }
-
-        return;
+    if (auto started = StartPending(ReadFiles(), TerrainAfterReading::Create); !started) {
+        Log::Error(LogTerrainEditor, "The files of the new terrain could not be read: {Error}",
+                   ErrorCodeName(started.Error()));
+        ForgetAfterReading();
+        NoteReading(TerrainAfterReading::Create, ui::NoticeKind::Error, TerrainNewFailedText());
     }
-
-    newNotice_ = TerrainNewNotice::FileSizeChanged;
-    const Optional<TerrainSizing> sizing = ChooseImportSizing(*reading);
-    // 실패는 문서가 로그로 남긴다.
-    (void)document_->SetImport(reading->path.View(), reading->flipY, sizing ? &*sizing : nullptr);
 }
 
-void TerrainEditMode::CreateNow(const TerrainHeightReading* reading) noexcept {
+Result<void> TerrainEditMode::CollectNewLayers(bool importsFiles,
+                                               Array<TerrainNewCreateLayer>& out) const noexcept {
+    Array<TerrainNewLayer> rows(allocator_);
+    auto collected = newLayers_->Collect(rows);
+    if (collected) {
+        collected = out.TryReserve(rows.Size());
+    }
+
+    if (!collected) {
+        return collected;
+    }
+
+    for (const TerrainNewLayer& row : rows) {
+        // CheckRead가 파일이 있는 줄을 모두 읽은 것을 보았다.
+        const TerrainWeightReading* reading =
+            importsFiles && !row.file.IsEmpty() ? weights_.Loaded(row.name) : nullptr;
+        // 자리를 확보했다.
+        (void)out.TryPushBack({.name = row.name,
+                               .layerInfo = row.layerInfo,
+                               .weights = reading != nullptr ? &reading->image : nullptr});
+    }
+
+    return Result<void>::Success();
+}
+
+void TerrainEditMode::CreateNow(bool importsFiles) noexcept {
+    TerrainNewCreateInput input;
     Optional<TerrainCreateParams> params;
     if (auto borrow = document_->Read()) {
         if (auto settings = borrow.Value().Get()) {
             params = TerrainNewCreate::MakeParams(*settings.Value());
+            input.alphamapType = settings.Value()->alphamapType;
         }
     }
 
-    if (!params) {
-        Log::Error(LogTerrainEditor, "The terrain tool settings could not be read");
-        newNotice_ = TerrainNewNotice::CreateFailed;
-        modes_.RequestUpdate();
+    Array<TerrainNewCreateLayer> layers(allocator_);
+    if (auto collected = CollectNewLayers(importsFiles, layers); !collected || !params) {
+        Log::Error(LogTerrainEditor, "The terrain tool settings could not be read: {Error}",
+                   ErrorCodeName(collected ? ErrorCode::NotReady : collected.Error()));
+        NoteReading(TerrainAfterReading::Create, ui::NoticeKind::Error, TerrainNewFailedText());
         return;
     }
 
+    input.heights = importsFiles ? reader_.Reading() : nullptr;
+    input.layers = layers.View();
     FinishPress();
     params->level = services_->levels->Level();
-    auto created = TerrainNewCreate::Run(*target_, service_, *params, reading);
+    auto created = TerrainNewCreate::Run(*target_, service_, *params, input);
     if (!created) {
         Log::Error(LogTerrainEditor, "The terrain could not be created: {Error}",
                    ErrorCodeName(created.Error()));
-        newNotice_ = TerrainNewNotice::CreateFailed;
-        modes_.RequestUpdate();
+        NoteReading(TerrainAfterReading::Create, ui::NoticeKind::Error, TerrainNewFailedText());
         return;
     }
 

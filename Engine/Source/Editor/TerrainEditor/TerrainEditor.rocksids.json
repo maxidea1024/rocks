@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::alphamapType",
+      "id": "0d44ca5bb7014f5db6b8dcbc565ba9b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainEditorUserSettings::applyWithoutMovingPaint",
       "id": "4451bc5f5dd14da48ce6dbb607e0e7ac",
       "aliases": [],
@@ -150,6 +157,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainNewLayerSettings::file",
+      "id": "d692b9677592472796fcb52fefe0edb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainNewLayerSettings::layerInfo",
+      "id": "211c9c0113ed4017945bdc8a1da51f13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainNewLayerSettings::layerName",
+      "id": "699ecb69bec34f9ab8f6e43d195ec269",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainRegionToolValues::copiesAllLayers",
       "id": "9641ed08d6984f6b88dcbad0b371b214",
       "aliases": [],
@@ -173,6 +201,13 @@
       "kind": "field",
       "name": "rocks::TerrainRegionToolValues::snap",
       "id": "16cc9296d5f546a5afee110db9875373",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::alphamapType",
+      "id": "f2e5e6869225430fab200258e38bae25",
       "aliases": [],
       "retired": false
     },
@@ -306,6 +341,13 @@
       "kind": "field",
       "name": "rocks::TerrainToolSettings::mirrorPoint",
       "id": "19dd4bbc30bd411ba2f3088620e32cbf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::newLayers",
+      "id": "c4c8a7df2ecc481aa923f01bb2b8e53a",
       "aliases": [],
       "retired": false
     },
@@ -460,6 +502,13 @@
       "kind": "type",
       "name": "rocks::TerrainLayerFileSettings",
       "id": "49994779152a4b6590cef204289b3a67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainNewLayerSettings",
+      "id": "f6c25f6aeb0f4b6392e1e3d4e8bb9251",
       "aliases": [],
       "retired": false
     },

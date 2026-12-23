@@ -21,6 +21,7 @@
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
 #include <TerrainTools/Files/TerrainFileFormatRegistry.h>
+#include <TerrainTools/Files/TerrainFileTiles.h>
 #include <TerrainTools/Files/TerrainSampleImage.h>
 #include <TerrainTools/World/TerrainBrushSpace.h>
 #include <TerrainTools/World/TerrainImportPlacement.h>
@@ -39,6 +40,15 @@ bool ImportHasSize(const TerrainWeightReading& reading, const TerrainFileSize& s
     return false;
 }
 
+bool ImportIsSamePlacement(const Optional<TerrainImportPlacement>& left,
+                           const Optional<TerrainImportPlacement>& right) noexcept {
+    if (!left || !right) {
+        return !left && !right;
+    }
+
+    return left->transform == right->transform && left->position == right->position;
+}
+
 } // namespace
 
 // 크기가 다른 파일을 넣을지 물은 것이다. 답은 이것이 살아 있을 때만 듣는다.
@@ -50,12 +60,12 @@ struct TerrainEditMode::ImportQuestion {
 // --- 칠 layer의 파일
 
 void TerrainEditMode::RefreshLayerFiles() noexcept {
-    if (!IsPlacingImport()) {
+    if (!ReadsImport()) {
         weights_.Clear();
         return;
     }
 
-    const TerrainTransferSelection selection = ReadTransfer();
+    const TerrainTransferSelection selection = ReadFiles();
     Array<TerrainWeightReader::Request> requests(allocator_);
     if (auto listed = ListWeightRequests(selection, requests); !listed) {
         Log::Error(LogTerrainEditor, "The layer files could not be opened: {Error}",
@@ -115,11 +125,56 @@ TerrainEditMode::ImportSize(const TerrainTransferSelection& selection) const noe
 }
 
 Optional<TerrainFileSize> TerrainEditMode::ImportSize() const noexcept {
-    return IsPlacingImport() ? ImportSize(ReadTransfer()) : Optional<TerrainFileSize>();
+    return ReadsImport() ? ImportSize(ReadFiles()) : Optional<TerrainFileSize>();
+}
+
+bool TerrainEditMode::AreLayersReady(const TerrainTransferSelection& selection,
+                                     const TerrainFileSize& size) const noexcept {
+    for (const TerrainTransferSelection::Layer& layer : selection.layers) {
+        const TerrainWeightReading* reading = weights_.Find(layer.name);
+        if (layer.layerInfo.IsNull() || reading == nullptr || reading->report.IsError() ||
+            !ImportHasSize(*reading, size)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool TerrainEditMode::HasTiledImport() const noexcept {
+    if (!ReadsImport()) {
+        return false;
+    }
+
+    const TerrainTransferSelection selection = ReadFiles();
+    // 쓰지 않는 높이 파일은 비어 있다.
+    if (TerrainFileTiles::IsPattern(selection.heightmapFile.View())) {
+        return true;
+    }
+
+    for (const TerrainTransferSelection::Layer& layer : selection.layers) {
+        if (TerrainFileTiles::IsPattern(layer.file.View())) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 Text TerrainEditMode::LayerFileError(Name layer) const noexcept {
-    const TerrainWeightReading* reading = IsPlacingImport() ? weights_.Find(layer) : nullptr;
+    if (!ReadsImport()) {
+        return {};
+    }
+
+    // Import의 줄은 layer info가 없으면 고를 수 없으므로 New에서만 없을 수 있다.
+    const TerrainTransferSelection selection = ReadFiles();
+    for (const TerrainTransferSelection::Layer& chosen : selection.layers) {
+        if (chosen.name == layer && chosen.layerInfo.IsNull()) {
+            return TerrainNewLayerFileNoInfoText();
+        }
+    }
+
+    const TerrainWeightReading* reading = weights_.Find(layer);
     if (reading == nullptr) {
         return {};
     }
@@ -128,7 +183,7 @@ Text TerrainEditMode::LayerFileError(Name layer) const noexcept {
         return reading->report.message.Clone();
     }
 
-    const Optional<TerrainFileSize> size = ImportSize();
+    const Optional<TerrainFileSize> size = ImportSize(selection);
     return size && !ImportHasSize(*reading, *size)
                ? TerrainImportMismatchText(reading->file.Sizes()[0], *size)
                : Text();
@@ -150,18 +205,7 @@ bool TerrainEditMode::CanImportFiles() const noexcept {
     const TerrainTransferSelection selection = ReadTransfer();
     const Optional<TerrainFileSize> size =
         selection.HasEveryFile() ? ImportSize(selection) : Optional<TerrainFileSize>();
-    if (!size) {
-        return false;
-    }
-
-    for (const TerrainTransferSelection::Layer& layer : selection.layers) {
-        const TerrainWeightReading* reading = weights_.Find(layer.name);
-        if (reading == nullptr || reading->report.IsError() || !ImportHasSize(*reading, *size)) {
-            return false;
-        }
-    }
-
-    return importGizmo_->Touches(*size);
+    return size && AreLayersReady(selection, *size) && importGizmo_->Touches(*size);
 }
 
 Optional<TerrainEditMode::ImportQuestion>
@@ -230,7 +274,7 @@ void TerrainEditMode::AcceptImportSize() noexcept {
 }
 
 void TerrainEditMode::ContinueImport() noexcept {
-    if (auto started = StartImport(); !started) {
+    if (auto started = StartPending(ReadTransfer(), TerrainAfterReading::Import); !started) {
         Log::Error(LogTerrainEditor, "The terrain files could not be read: {Error}",
                    ErrorCodeName(started.Error()));
         ForgetAfterReading();
@@ -238,57 +282,101 @@ void TerrainEditMode::ContinueImport() noexcept {
     }
 }
 
-Result<void> TerrainEditMode::StartImport() noexcept {
-    importing_ = ReadTransfer();
-    // CanImportFiles가 참이라 있다.
-    rereadSize_ = *ImportSize(importing_);
+// --- 읽고 나서 할 일. 새 지형 만들기와 함께 쓴다.
+
+Result<void> TerrainEditMode::StartPending(TerrainTransferSelection&& wanted,
+                                           TerrainAfterReading next) noexcept {
+    pending_ = Move(wanted);
+    // 부르는 쪽이 크기가 있음을 보았다.
+    rereadSize_ = *ImportSize(pending_);
+    pendingPlacement_ = next == TerrainAfterReading::Import ? importGizmo_->Placement()
+                                                            : Optional<TerrainImportPlacement>();
     Array<TerrainWeightReader::Request> requests(allocator_);
-    auto started = ListWeightRequests(importing_, requests);
+    auto started = ListWeightRequests(pending_, requests);
     if (started) {
         started =
-            weights_.Load(requests.View(), importing_.flipY, service_.FileFormats(), rereadSize_);
+            weights_.Load(requests.View(), pending_.flipY, service_.FileFormats(), rereadSize_);
     }
 
     if (!started) {
         return started;
     }
 
-    afterReading_ = TerrainAfterReading::Import;
-    if (importing_.usesHeightmap &&
-        reader_.Reading()->file.HasChanged(platform::PhysicalFileSystem()) &&
-        !ReadAgain(TerrainAfterReading::Import)) {
+    afterReading_ = next;
+    if (pending_.usesHeightmap &&
+        reader_.Reading()->file.HasChanged(platform::PhysicalFileSystem()) && !ReadAgain()) {
         // 까닭은 ReadAgain이 로그에 남겼다.
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
-    // 높이만 가져오고 파일이 그대로면 읽을 것이 없다.
-    if (!reader_.IsReading() && !weights_.IsLoading()) {
-        FinishImport();
+    // 높이만 쓰고 파일이 그대로면 읽을 것이 없다.
+    if (!IsReadingPending()) {
+        FinishReading();
     }
 
     return Result<void>::Success();
 }
 
-void TerrainEditMode::FinishImport() noexcept {
+bool TerrainEditMode::ReadAgain() noexcept {
+    // 읽기를 시작하면 reading이 사라진다.
+    const TerrainHeightReading& reading = *reader_.Reading();
+    const bool flipY = reading.flipY;
+    String path(allocator_);
+    if (auto copied = path.TryAssign(reading.path.View()); !copied) {
+        Log::Error(LogTerrainEditor, "The changed heightmap file could not be read again: {Error}",
+                   ErrorCodeName(copied.Error()));
+        return false;
+    }
+
+    StartReading(path.View(), flipY, rereadSize_);
+    return reader_.IsReading();
+}
+
+void TerrainEditMode::FinishReading() noexcept {
     modes_.RequestUpdate();
-    const TerrainTransferSelection wanted = Move(importing_);
+    const TerrainAfterReading next = afterReading_;
+    const TerrainTransferSelection wanted = Move(pending_);
     afterReading_ = TerrainAfterReading::None;
-    if (CheckImported(wanted)) {
-        ImportNow(wanted);
+    if (CheckRead(wanted, next)) {
+        if (next == TerrainAfterReading::Create) {
+            CreateNow(true);
+        } else {
+            ImportNow(wanted);
+        }
     }
 
     // 넣었거나 멈췄다. 큰 값을 들고 있지 않는다.
     ForgetAfterReading();
 }
 
-bool TerrainEditMode::CheckImported(const TerrainTransferSelection& wanted) noexcept {
+bool TerrainEditMode::CheckRead(const TerrainTransferSelection& wanted,
+                                TerrainAfterReading next) noexcept {
+    const bool isCreating = next == TerrainAfterReading::Create;
+    const Optional<TerrainImportPlacement> placement =
+        isCreating ? Optional<TerrainImportPlacement>() : importGizmo_->Placement();
+    if (!(ReadFiles() == wanted) || !ImportIsSamePlacement(placement, pendingPlacement_)) {
+        NoteReading(next, ui::NoticeKind::Warning, TerrainImportChangedText());
+        return false;
+    }
+
     const TerrainHeightReading* heights = reader_.Reading();
     if (wanted.usesHeightmap && (heights == nullptr || heights->report.IsError())) {
         // 파일 줄이 까닭을 보인다.
         return false;
     }
 
+    const Text failed = isCreating ? TerrainNewFailedText() : TerrainImportFailedText();
     bool isSameSize = !wanted.usesHeightmap || heights->image.size == rereadSize_;
+    if (isCreating && !isSameSize) {
+        // 새 크기에 맞춘 배치를 보이고 다시 누르게 한다.
+        const Optional<TerrainSizing> sizing = ChooseImportSizing(*heights);
+        // 실패는 문서가 로그로 남긴다.
+        (void)document_->SetImport(heights->path.View(), heights->flipY,
+                                   sizing ? &*sizing : nullptr);
+        NoteReading(next, ui::NoticeKind::Warning, TerrainNewSizeChangedText());
+        return false;
+    }
+
     for (const TerrainTransferSelection::Layer& layer : wanted.layers) {
         const TerrainWeightReading* reading = weights_.Loaded(layer.name);
         const bool isRead = reading != nullptr && !reading->report.IsError();
@@ -301,8 +389,8 @@ bool TerrainEditMode::CheckImported(const TerrainTransferSelection& wanted) noex
         weights_.Forget(layer.name);
         RefreshLayerFiles();
         if (!isRead) {
-            NoteTransfer(ui::NoticeKind::Error,
-                         reason.IsEmpty() ? TerrainImportFailedText() : Move(reason));
+            NoteReading(next, ui::NoticeKind::Error,
+                        reason.IsEmpty() ? failed.Clone() : Move(reason));
             return false;
         }
 
@@ -310,20 +398,19 @@ bool TerrainEditMode::CheckImported(const TerrainTransferSelection& wanted) noex
     }
 
     if (!isSameSize) {
-        NoteTransfer(ui::NoticeKind::Warning, TerrainImportSizeChangedText());
+        NoteReading(next, ui::NoticeKind::Warning, TerrainImportSizeChangedText());
         return false;
     }
 
-    if (!(ReadTransfer() == wanted)) {
-        NoteTransfer(ui::NoticeKind::Warning, TerrainImportChangedText());
-        return false;
-    }
-
-    // 읽는 동안 편집할 수 없게 되었으면 넣지 않는다.
-    if (!CanImportFiles()) {
-        Log::Warning(LogTerrainEditor, "The files were read again but not imported because the "
+    // 읽는 동안 편집할 수 없게 되었으면 넣지 않는다. 줄이 연 파일은 다시 여는 중일 수 있어 보지
+    // 않는다.
+    const bool canEdit =
+        modes_.CanEdit() && (isCreating || (ImportBlock() == TerrainEditBlock::None &&
+                                            importGizmo_->Touches(rereadSize_)));
+    if (!canEdit) {
+        Log::Warning(LogTerrainEditor, "The terrain files were read but not used because the "
                                        "terrain can no longer be edited");
-        NoteTransfer(ui::NoticeKind::Error, TerrainImportFailedText());
+        NoteReading(next, ui::NoticeKind::Error, failed.Clone());
         return false;
     }
 
@@ -345,7 +432,7 @@ void TerrainEditMode::ImportNow(const TerrainTransferSelection& selection) noexc
     }
 
     for (const TerrainTransferSelection::Layer& layer : selection.layers) {
-        // 자리를 확보했고, CheckImported가 모두 읽은 것을 보았다.
+        // 자리를 확보했고, CheckRead가 모두 읽은 것을 보았다.
         (void)weights.TryPushBack(
             {.layerInfo = layer.layerInfo, .image = &weights_.Loaded(layer.name)->image});
     }

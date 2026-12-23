@@ -37,6 +37,12 @@ struct TerrainFileWriter::Writing {
             // 결과는 오래 남는다. 큰 값과 형식의 모듈까지 붙들지 않는다.
             item.image = {};
             item.format = {};
+            if (written.IsError()) {
+                // 결과에는 처음 실패한 파일만 남는다.
+                Log::Error(LogTerrainEditor, "The terrain could not be written to {File}: {Error}",
+                           item.path.View(), ErrorCodeName(written.error));
+            }
+
             const bool isWorse = written.IsError()
                                      ? !report.IsError()
                                      : report.outcome == TerrainFileOutcome::Success &&

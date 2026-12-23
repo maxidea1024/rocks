@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Layers/TerrainLayerList.h"
+#include "../Layers/TerrainNewLayerEditing.h"
 #include "../Layers/TerrainPaintLayerEditing.h"
 #include "../TerrainEditorLog.h"
 #include "../Tools/TerrainAllowListEffect.h"
@@ -89,7 +90,18 @@ Result<void> TerrainEditMode::MakePaintLayers(const editor::PanelServices& servi
         return Result<void>::Failure(list.Error());
     }
 
+    auto newLayers = UniquePtr<TerrainNewLayerEditing>::TryMake(
+        allocator_, *target_, *document_, *preferences_, service_, services.assets, *layers.Value(),
+        Delegate<void()>::CreateLambda([this]() noexcept {
+            RefreshLayerFiles();
+            modes_.RequestUpdate();
+        }));
+    if (!newLayers) {
+        return Result<void>::Failure(newLayers.Error());
+    }
+
     layers_ = Move(layers.Value());
+    newLayers_ = Move(newLayers.Value());
     layerList_ = Move(list.Value());
     return Result<void>::Success();
 }

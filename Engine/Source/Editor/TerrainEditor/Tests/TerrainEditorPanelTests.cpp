@@ -109,9 +109,10 @@ TEST(TerrainEditorPanel_RowsFollowTool) {
 
     REQUIRE(mode.SetTool(TerrainToolKind::New) && scene.Update());
     CHECK(scene.CategoryName(0) == "New Terrain");
-    CHECK(scene.HasRows({{"Source", "material", "location", "rotation", "Scale", "SectionSize",
-                          "SectionsPerComponent", "NumberOfComponents", "OverallResolution",
-                          "TotalComponents", "Actions"}}));
+    CHECK(
+        scene.HasRows({{"Source", "material", "layerInfoFolder", "NewLayers", "NewLayersHint",
+                        "location", "rotation", "Scale", "SectionSize", "SectionsPerComponent",
+                        "NumberOfComponents", "OverallResolution", "TotalComponents", "Actions"}}));
 
     // 전환 단추는 모드의 상태를 바꾸고, 파일 줄이 생긴다. 설정의 undo에는 남지 않는다.
     const SharedPtr<ui::Element> source = scene.MakeCell("Source");
@@ -121,7 +122,8 @@ TEST(TerrainEditorPanel_RowsFollowTool) {
     CHECK(mode.IsImporting() && scene.SettingsUndo() == 0);
     REQUIRE(scene.Update());
     CHECK(
-        scene.HasRows({{"Source", "HeightmapFile", "HeightmapResolution", "material", "location",
+        scene.HasRows({{"Source", "HeightmapFile", "HeightmapResolution", "material",
+                        "alphamapType", "layerInfoFolder", "NewLayers", "NewLayersHint", "location",
                         "rotation", "Scale", "SectionSize", "SectionsPerComponent",
                         "NumberOfComponents", "OverallResolution", "TotalComponents", "Actions"}}));
 
@@ -455,7 +457,8 @@ TEST(TerrainEditorPanel_Buttons) {
         // 레벨에 다른 편집이 열려 있으면 만들지 못한다.
         editor::TransactionScope other(scene.tools.setup.History(), "Other");
         PressElement(*Part<ui::Button>(actions, 1));
-        CHECK(mode.NewNotice() == TerrainNewNotice::CreateFailed);
+        const Optional<TerrainEditNotice> notice = mode.NewNotice();
+        CHECK(notice && notice->kind == ui::NoticeKind::Error);
     }
 
     REQUIRE(scene.Update());

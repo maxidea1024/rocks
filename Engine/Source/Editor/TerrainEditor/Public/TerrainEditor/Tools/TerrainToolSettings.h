@@ -14,8 +14,10 @@
 #include <Object/SoftObjectRef.h>
 #include <Terrain/TerrainSizing.h>
 #include <TerrainEditor/Tools/TerrainLayerFileSettings.h>
+#include <TerrainEditor/Tools/TerrainNewLayerSettings.h>
 #include <TerrainEditor/Tools/TerrainRegionToolValues.h>
 #include <TerrainTools/Brush/TerrainBrushImageValues.h>
+#include <TerrainTools/World/TerrainAlphamapType.h>
 #include <TerrainTools/World/TerrainImportTransform.h>
 #include <TerrainTools/World/TerrainMirrorValues.h>
 #include <TerrainTools/World/TerrainPaintValues.h>
@@ -47,9 +49,9 @@ public:
         Guid{0xbcd9156566225ab0ull, 0x86639f26710c7719ull}};
 
     explicit TerrainToolSettings(Allocator& allocator) noexcept
-        : material(allocator), heightmapFile(allocator), heightmapExportFile(allocator),
-          layerFiles(allocator), brushTexture(allocator), regionHeightmapFile(allocator),
-          layerInfoFolder(allocator) {
+        : material(allocator), newLayers(allocator), heightmapFile(allocator),
+          heightmapExportFile(allocator), layerFiles(allocator), brushTexture(allocator),
+          regionHeightmapFile(allocator), layerInfoFolder(allocator) {
         brushTexture.asset = DefaultBrushTexture;
     }
 
@@ -66,6 +68,17 @@ public:
         for (const TerrainLayerFileSettings& file : layerFiles) {
             if (EqualsIgnoringAsciiCase(file.layerName.View(), layer)) {
                 return &file;
+            }
+        }
+
+        return nullptr;
+    }
+
+    // New 도구에서 칠 layer에 정한 값이다(대소문자 무시). 기본값이면 null이다.
+    const TerrainNewLayerSettings* FindNewLayer(StringView layer) const noexcept {
+        for (const TerrainNewLayerSettings& kept : newLayers) {
+            if (EqualsIgnoringAsciiCase(kept.layerName.View(), layer)) {
+                return &kept;
             }
         }
 
@@ -122,6 +135,16 @@ public:
     ROCKS_PROPERTY(Edit, Category = "New Terrain", DisplayName = "Material",
                    Help = "Material initially applied to the terrain.")
     SoftObjectRef<MaterialBase> material;
+
+    // 새 지형에 함께 가져올 weight 파일들의 뜻이다(8.10.6절).
+    ROCKS_PROPERTY(Edit, Category = "New Terrain", DisplayName = "Layer Alphamap Type",
+                   Help = "What the values of the imported layer files mean.")
+    TerrainAlphamapType alphamapType = TerrainAlphamapType::Additive;
+
+    // 새 지형의 칠 layer마다의 값이다(8.10.6절). 기본값이 아닌 layer만 있다. 저장하지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "New Terrain", DisplayName = "Layers",
+                   Help = "The layer info and the file of each paint layer of the material.")
+    Array<TerrainNewLayerSettings> newLayers;
 
     // 가져올 높이 파일이다.
     ROCKS_PROPERTY(Edit, Category = "Import", DisplayName = "Heightmap File",

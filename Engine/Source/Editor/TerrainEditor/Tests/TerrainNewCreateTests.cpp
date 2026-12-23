@@ -24,6 +24,7 @@
 #include <TestSupport/Test.h>
 #include <World/SceneComponent.generated.h>
 
+#include "../Private/Mode/TerrainEditText.h"
 #include "TerrainEditModeTestSupport.h"
 #include "TerrainImportTestFolder.h"
 
@@ -81,6 +82,20 @@ struct CreateScene : ModeScene {
         }
 
         return label;
+    }
+
+    // New 도구의 알림이 kind와 expected인지다.
+    bool ShowsNotice(ui::NoticeKind kind, const Text& expected) noexcept {
+        const Optional<TerrainEditNotice> notice = Mode()->NewNotice();
+        if (!notice) {
+            return false;
+        }
+
+        SourceTextContextProvider source;
+        auto shown = ResolveText(notice->message, source.Acquire());
+        auto wanted = ResolveText(expected, source.Acquire());
+        return shown && wanted && notice->kind == kind &&
+               shown.Value().value.View() == wanted.Value().value.View();
     }
 
     // 지형의 모든 정점이 height인지다.
@@ -195,7 +210,7 @@ TEST(TerrainNewCreate_FollowsSettings) {
     REQUIRE(mode.CanCreateNewTerrain());
     mode.CreateNewTerrain();
     REQUIRE(scene.TerrainCount() == 1);
-    CHECK(mode.Tool() == TerrainToolKind::Sculpt && mode.NewNotice() == TerrainNewNotice::None);
+    CHECK(mode.Tool() == TerrainToolKind::Sculpt && !mode.NewNotice());
     REQUIRE(mode.SetToolMode(TerrainToolMode::Manage));
     CHECK(mode.Tool() == TerrainToolKind::Select);
     REQUIRE(mode.SetToolMode(TerrainToolMode::Sculpt));
@@ -289,7 +304,7 @@ TEST(TerrainNewCreate_TakesMaterialLayers) {
     REQUIRE(mode.SetTool(TerrainToolKind::New));
     REQUIRE(scene.SetMaterial(ServiceIceId));
     mode.CreateNewTerrain();
-    CHECK(scene.TerrainCount() == 2 && mode.NewNotice() == TerrainNewNotice::None);
+    CHECK(scene.TerrainCount() == 2 && !mode.NewNotice());
     CHECK(scene.tools.setup.EditorWarnings() == 1 && scene.tools.setup.EditorErrors() == 0);
 }
 
@@ -353,7 +368,7 @@ TEST(TerrainNewCreate_StopsOnResizedFile) {
     mode.CreateNewTerrain();
     scene.FinishImport();
     CHECK(scene.TerrainCount() == 0 && scene.Level().UndoCount() == 0);
-    CHECK(mode.NewNotice() == TerrainNewNotice::FileSizeChanged);
+    CHECK(scene.ShowsNotice(ui::NoticeKind::Warning, TerrainNewSizeChangedText()));
     {
         auto borrow = mode.Settings().Read();
         REQUIRE(borrow);
@@ -365,7 +380,7 @@ TEST(TerrainNewCreate_StopsOnResizedFile) {
     // 확인하고 다시 누르면 만든다.
     REQUIRE(mode.CanCreateNewTerrain());
     mode.CreateNewTerrain();
-    CHECK(scene.TerrainCount() == 1 && mode.NewNotice() == TerrainNewNotice::None);
+    CHECK(scene.TerrainCount() == 1 && !mode.NewNotice());
     REQUIRE(scene.Settle());
 
     // 사라진 파일은 읽기 오류가 남는다.
@@ -376,7 +391,7 @@ TEST(TerrainNewCreate_StopsOnResizedFile) {
     CHECK(scene.TerrainCount() == 1);
     REQUIRE(mode.ImportReading() != nullptr);
     CHECK(mode.ImportReading()->report.IsError());
-    CHECK(!mode.CanCreateNewTerrain() && mode.NewNotice() == TerrainNewNotice::None);
+    CHECK(!mode.CanCreateNewTerrain() && !mode.NewNotice());
 }
 
 // 다시 읽는 동안 도구를 바꾸면 만들지 않는다.
@@ -413,7 +428,7 @@ TEST(TerrainNewCreate_FailureLeavesNothing) {
     mode.CreateNewTerrain();
     CHECK(scene.TerrainCount() == 0 && scene.Level().UndoCount() == 0);
     CHECK(!scene.Level().IsOpen());
-    CHECK(mode.NewNotice() == TerrainNewNotice::CreateFailed);
+    CHECK(scene.ShowsNotice(ui::NoticeKind::Error, TerrainNewFailedText()));
     CHECK(mode.Tool() == TerrainToolKind::New);
 
     // 값을 고치면 바로 만들 수 있다.
@@ -447,15 +462,15 @@ TEST(TerrainNewCreate_RefusesWhileBusy) {
         REQUIRE(other.IsOpen());
         mode.CreateNewTerrain();
         CHECK(scene.TerrainCount() == 0);
-        CHECK(mode.NewNotice() == TerrainNewNotice::CreateFailed);
+        CHECK(scene.ShowsNotice(ui::NoticeKind::Error, TerrainNewFailedText()));
         CHECK(mode.Tool() == TerrainToolKind::New);
     }
 
     mode.SetImporting(true);
-    CHECK(mode.NewNotice() == TerrainNewNotice::None);
+    CHECK(!mode.NewNotice());
     mode.SetImporting(false);
     mode.CreateNewTerrain();
-    CHECK(scene.TerrainCount() == 1 && mode.NewNotice() == TerrainNewNotice::None);
+    CHECK(scene.TerrainCount() == 1 && !mode.NewNotice());
 }
 
 } // namespace rocks::test::terrain_editor::new_create_tests_file

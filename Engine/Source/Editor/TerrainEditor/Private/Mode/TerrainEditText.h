@@ -3,7 +3,6 @@
 #include "../Tools/TerrainToolKind.h"
 #include "../Tools/TerrainToolMode.h"
 #include "TerrainEditBlock.h"
-#include "TerrainNewNotice.h"
 
 #include <Core/Text/StringView.h>
 #include <Localization/Text.h>
@@ -18,8 +17,12 @@ namespace rocks {
 // 도구를 쓸 수 없는 까닭이다. None이면 빈 글이다.
 Text TerrainEditBlockText(TerrainEditBlock block) noexcept;
 
-// 새 지형을 만들지 못한 까닭이다. None이면 빈 글이다.
-Text TerrainNewNoticeText(TerrainNewNotice notice) noexcept;
+// 읽는 동안 높이 파일의 크기가 달라져 새 지형의 크기를 다시 골랐다.
+Text TerrainNewSizeChangedText() noexcept;
+// 새 지형을 만들지 못했다.
+Text TerrainNewFailedText() noexcept;
+// 새 지형의 칠 layer에 파일만 있고 layer info가 없다(UE).
+Text TerrainNewLayerFileNoInfoText() noexcept;
 
 // 지형의 component 크기를 바꿀 수 없는 까닭이다(8.9.8절). None이거나, 바꾼 값이 없을 뿐인
 // SameSize면 빈 글이다.

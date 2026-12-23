@@ -3,6 +3,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Layers/TerrainNewLayer.h"
 #include "TerrainFileLayer.h"
 
 #include <Core/Move.h>
@@ -18,9 +19,12 @@ Result<void> ReadSelection(const TerrainToolSettings& settings, Span<const Terra
     out.usesHeightmap = settings.usesHeightmapFile;
     out.flipY = settings.flipYAxis;
     out.usesEditLayer = settings.exportEditLayer;
-    const String& heightmap = isExporting ? settings.heightmapExportFile : settings.heightmapFile;
-    if (auto copied = out.heightmapFile.TryAssign(heightmap.View()); !copied) {
-        return copied;
+    if (out.usesHeightmap) {
+        const String& heightmap =
+            isExporting ? settings.heightmapExportFile : settings.heightmapFile;
+        if (auto copied = out.heightmapFile.TryAssign(heightmap.View()); !copied) {
+            return copied;
+        }
     }
 
     for (const TerrainFileLayer& layer : layers) {
@@ -46,6 +50,31 @@ Result<void> ReadSelection(const TerrainToolSettings& settings, Span<const Terra
     return Result<void>::Success();
 }
 
+Result<void> ReadNewSelection(const TerrainToolSettings& settings, Span<const TerrainNewLayer> rows,
+                              TerrainTransferSelection& out) noexcept {
+    out.usesHeightmap = true;
+    out.flipY = settings.flipYAxis;
+    auto read = out.heightmapFile.TryAssign(settings.heightmapFile.View());
+    for (const TerrainNewLayer& row : rows) {
+        if (row.file.IsEmpty()) {
+            continue;
+        }
+
+        TerrainTransferSelection::Layer layer;
+        layer.name = row.name;
+        layer.layerInfo = row.layerInfo;
+        if (read) {
+            read = layer.file.TryAssign(row.file.View());
+        }
+
+        if (read) {
+            read = out.layers.TryPushBack(Move(layer));
+        }
+    }
+
+    return read;
+}
+
 } // namespace
 
 Result<void> TerrainTransferSelection::Read(const TerrainToolSettings& settings,
@@ -53,6 +82,17 @@ Result<void> TerrainTransferSelection::Read(const TerrainToolSettings& settings,
                                             bool isExporting) noexcept {
     *this = {};
     auto read = ReadSelection(settings, fileLayers, isExporting, *this);
+    if (!read) {
+        *this = {};
+    }
+
+    return read;
+}
+
+Result<void> TerrainTransferSelection::ReadNew(const TerrainToolSettings& settings,
+                                               Span<const TerrainNewLayer> rows) noexcept {
+    *this = {};
+    auto read = ReadNewSelection(settings, rows, *this);
     if (!read) {
         *this = {};
     }

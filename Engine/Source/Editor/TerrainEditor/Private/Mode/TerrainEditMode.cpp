@@ -7,6 +7,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Layers/TerrainLayerList.h"
+#include "../Layers/TerrainNewLayerEditing.h"
 #include "../Layers/TerrainPaintLayerEditing.h"
 #include "../TerrainEditorLog.h"
 #include "../Panel/TerrainEditorPanel.h"
@@ -126,6 +127,7 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
         settings.region = stored.region;
         settings.resizeMode = stored.resizeMode;
         settings.importTransform = stored.importTransform;
+        settings.alphamapType = stored.alphamapType;
         if (*kept) {
             const TerrainRegionToolState& state = **kept;
             settings.regionLocation = state.box.location;
@@ -295,12 +297,8 @@ void TerrainEditMode::Exit() noexcept {
 }
 
 void TerrainEditMode::Stop() noexcept {
-    // 쓰던 파일은 버리지 않는다.
-    if (writer_.Finish() && writer_.Report().IsError()) {
-        Log::Error(LogTerrainEditor, "The terrain heights could not be written to {File}: {Error}",
-                   writer_.Path(), ErrorCodeName(writer_.Report().error));
-    }
-
+    // 쓰던 파일은 버리지 않는다. 쓰지 못한 까닭은 writer_가 로그에 남긴다.
+    (void)writer_.Finish();
     regionFile_.Stop();
 
     // 켜다가 실패했으면 앞에 둔 상자를 그대로 둔다.
@@ -352,6 +350,7 @@ void TerrainEditMode::Stop() noexcept {
     brush_.Reset();
     stroke_.Reset();
     layerList_.Reset();
+    newLayers_.Reset();
     layers_.Reset();
     importGizmo_.Reset();
     region_.Reset();
@@ -374,7 +373,7 @@ void TerrainEditMode::Stop() noexcept {
     ForgetAfterReading();
     weights_.Clear();
     isChoosingImport_ = false;
-    newNotice_ = TerrainNewNotice::None;
+    newNotice_ = {};
     importQuestion_ = {};
     transferNotice_ = {};
     resizeFailed_ = false;
@@ -530,7 +529,8 @@ void TerrainEditMode::ChangeTool(TerrainToolKind kind) noexcept {
 
     ForgetAfterReading();
     RefreshLayerFiles();
-    newNotice_ = TerrainNewNotice::None;
+    newNotice_ = {};
+    newLayers_->ForgetNotice();
     const Optional<TerrainToolPreferences::Values> values =
         UsesBrush() ? ReadValues() : Optional<TerrainToolPreferences::Values>();
     ShowToolDisplay(values ? &*values : nullptr);
@@ -565,6 +565,7 @@ Optional<TerrainToolPreferences::Values> TerrainEditMode::ReadValues() const noe
         .region = value.region,
         .resizeMode = value.resizeMode,
         .importTransform = value.importTransform,
+        .alphamapType = value.alphamapType,
         .applyWithoutMovingSculpt = value.applyWithoutMovingSculpt,
         .applyWithoutMovingPaint = value.applyWithoutMovingPaint,
         .showsUnusedLayers = value.showsUnusedLayers};
@@ -862,6 +863,9 @@ void TerrainEditMode::ChangeTarget(const Guid& terrainGuid) noexcept {
         if (kind_ == TerrainToolKind::Resize) {
             PlaceResize();
         }
+
+        // 칠 layer가 다른 지형이면 여는 파일도 다르다.
+        RefreshLayerFiles();
     }
 }
 

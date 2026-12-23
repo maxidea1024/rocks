@@ -65,6 +65,22 @@ Result<Span<const Name>> TerrainMaterialLayers::Names() noexcept {
         return Found::Failure(collected.Error());
     }
 
+    return Update(Move(materials));
+}
+
+Result<Span<const Name>> TerrainMaterialLayers::NamesOf(Span<const AssetId> materials) noexcept {
+    Array<AssetId> wanted(TerrainAllocator());
+    for (const AssetId& material : materials) {
+        if (auto added = MaterialLayersAdd(wanted, material); !added) {
+            return Result<Span<const Name>>::Failure(added.Error());
+        }
+    }
+
+    return Update(Move(wanted));
+}
+
+Result<Span<const Name>> TerrainMaterialLayers::Update(Array<AssetId>&& materials) noexcept {
+    using Found = Result<Span<const Name>>;
     // 읽지 못한 머티리얼은 다음에 다시 읽는다. 지운 에셋을 되살려도 패키지의 번호는 그대로다.
     if (!isRead_ || !failed_.IsEmpty() || packagesRevision_ != service_.PackagesRevision() ||
         !MaterialLayersAreSame(materials, materials_)) {

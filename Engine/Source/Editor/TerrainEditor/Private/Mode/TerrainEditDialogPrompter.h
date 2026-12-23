@@ -26,8 +26,14 @@ public:
     void AskAutoFill(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
                      StringView folder,
                      Delegate<void(const TerrainAutoFillOptions&)>&& accept) noexcept override;
+    void AskFillNewLayers(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                          StringView folder,
+                          Delegate<void(const TerrainAutoFillOptions&)>&& accept) noexcept override;
 
 private:
+    void OpenAutoFill(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                      StringView folder, bool isNewTerrain,
+                      Delegate<void(const TerrainAutoFillOptions&)>&& accept) noexcept;
     // 단추 둘의 창을 열고, answer를 누르면 accept를 부른다.
     Result<void> Ask(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
                      ui::AppMessageType type, Text&& message, Text&& title,
