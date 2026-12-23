@@ -5,10 +5,10 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
-#include <ToolElements/Curves/CurveEditListener.h>
+#include <ToolElements/Editing/EditListener.h>
 #include <ToolElements/Curves/CurveGridLine.h>
 #include <ToolElements/Curves/CurveHit.h>
-#include <ToolElements/Curves/CurveSelectMode.h>
+#include <ToolElements/Editing/SelectMode.h>
 #include <ToolElements/Curves/CurveSelection.h>
 #include <ToolElements/Curves/CurveSelectionInfo.h>
 #include <ToolElements/Curves/CurveSide.h>
@@ -17,6 +17,8 @@
 #include <ToolElements/Curves/CurveSpace.h>
 #include <ToolElements/Curves/CurveTangentVisibility.h>
 #include <ToolElements/Curves/CurveViewMode.h>
+#include <ToolElements/Time/TimeScaleChange.h>
+#include <ToolElements/Time/TimeTick.h>
 #include <UiCore/Element.h>
 
 namespace rocks::ui {
@@ -28,10 +30,12 @@ class CurveCommandBinding;
 class CurveHandleDrag;
 class CurveKeyDrag;
 class CurveKeyInsertion;
+class LabelPool;
 class MenuAnchor;
 class MenuBuilder;
 class TextLabel;
 class TextShaper;
+class TimeScale;
 class UiTimer;
 
 // 곡선 화면의 크기 값이다(UE UCurveEditorSettings·SInteractiveCurveEditorView).
@@ -56,7 +60,7 @@ inline constexpr float CurveLaneGap = 10;
 // 메뉴다.
 //
 // 곡선은 CurveSource로 빌린다. 소스를 부수기 전에 RemoveCurve를 부른다. 밖에서 소스를
-// 바꾸면(되돌리기 등) 다음 프레임에 스스로 다시 읽는다. 끌기 한 번은 CurveEditListener의 편집 묶음
+// 바꾸면(되돌리기 등) 다음 프레임에 스스로 다시 읽는다. 끌기 한 번은 EditListener의 편집 묶음
 // 하나다.
 //
 // 스레드: UI 스레드 전용이다.
@@ -74,7 +78,7 @@ public:
         // 축 글자 크기다. 0이면 작은 글자 크기다.
         float fontSize = 0;
         // 편집 묶음을 듣는 곳이다. 화면보다 오래 살아야 한다. null이면 알리지 않는다.
-        CurveEditListener* listener = nullptr;
+        EditListener* listener = nullptr;
         // 앱이 가진 명령 정의(DefineCurveViewCommands로 채운 것)와 단축키다. 사용자가 바꾼
         // 단축키를 쓸 때 준다. 둘 다 주거나 둘 다 비우고, 화면보다 오래 살아야 한다. 비우면
         // 기본 단축키를 쓴다.
@@ -126,6 +130,12 @@ public:
     // 보이는 범위가 바뀔 때마다(SetView 포함) 불린다.
     void SetOnViewChanged(ChangedHandler&& handler) noexcept;
 
+    // 시간 축을 시간 눈금·트랙과 함께 쓴다(53.12.8절). 보이는 시간, 시간 글자의 형식, 현재 시간이
+    // scale을 따르고, 여기서 옮기거나 확대하면 scale도 바뀐다. scale이 프레임에 맞추면 시간 스냅도
+    // 한 프레임이 된다(그 뒤 SetTimeSnap으로 바꿀 수 있다). 첫 곡선을 더할 때는 값만 맞춘다.
+    // null이면 연결을 끊는다. 오류는 TimeScale::AddOnChanged와 같다.
+    Result<void> SetTimeScale(SharedPtr<TimeScale> scale) noexcept;
+
     // 키를 옮길 때 맞출 간격이다(초·값 단위). 0이면 맞추지 않는다. 음수·비유한은 0으로 본다.
     void SetTimeSnap(double seconds) noexcept;
     void SetValueSnap(double interval) noexcept;
@@ -140,7 +150,7 @@ public:
 
     const CurveSelection& Selection() const noexcept;
     // 오류: 없는 곡선·키 NotFound, 할당 실패.
-    Result<void> Select(const CurveKeyRef& ref, CurveSelectMode mode) noexcept;
+    Result<void> Select(const CurveKeyRef& ref, SelectMode mode) noexcept;
     Result<void> SelectAll() noexcept;
     void ClearSelection() noexcept;
     void SetOnSelectionChanged(ChangedHandler&& handler) noexcept;
@@ -216,13 +226,6 @@ public:
 private:
     struct Track;
 
-    // 축 글자 하나다. 트리 밖이라 직접 놓고 그린다.
-    struct AxisLabel {
-        SharedPtr<TextLabel> label;
-        Vec2 at{};
-        Vec2 pivot{};
-    };
-
     // 누른 단추가 하는 일이다.
     enum class Gesture : uint8 {
         None,
@@ -267,14 +270,14 @@ private:
     // 곡선 점과 격자·축 글자를 다시 만든다.
     Result<void> Rebuild() noexcept;
     Result<void> RebuildLabels() noexcept;
-    // Stacked의 칸 글자다. used는 쓴 글자 수에 이어 센다.
-    Result<void> BuildLaneLabels(usize& used) noexcept;
-    // index번째 축 글자를 만들어 at에 놓는다. pivot은 글자 상자에서 at에 닿는 자리다(0–1).
-    Result<void> ShapeLabel(usize index, StringView text, ColorRef color, Vec2 at,
-                            Vec2 pivot) noexcept;
-    Result<void> ShapeValueLabel(usize index, double value, double step, Vec2 at,
-                                 Vec2 pivot) noexcept;
+    // Stacked의 칸 글자다.
+    Result<void> BuildLaneLabels() noexcept;
+    // pivot은 글자 상자에서 at에 닿는 자리다(0–1).
+    Result<void> AddLabel(StringView text, ColorRef color, Vec2 at, Vec2 pivot) noexcept;
+    Result<void> AddValueLabel(double value, double step, Vec2 at, Vec2 pivot) noexcept;
     void ViewChanged() noexcept;
+    void OnTimeScaleChanged(TimeScaleChange change) noexcept;
+    void FollowTimeFormat() noexcept;
     void SelectionChanged() noexcept;
     // 선택이나 키가 바뀌었다. 공통 값을 버리고 듣는 쪽에 알린다.
     void KeysChanged() noexcept;
@@ -291,23 +294,20 @@ private:
     template <typename Callback>
     void ForEachHandle(const Track& track, Callback&& callback) const noexcept;
 
-    Optional<Vec2> Local(Vec2 position) const noexcept;
     CurveHit HitTestLocal(Vec2 local) const noexcept;
-    CurveSelectMode ModeFor(uint32 user) const noexcept;
-    bool ShiftDown(uint32 user) const noexcept;
     PointerReply OnPress(const PointerEvent& event, Vec2 local) noexcept;
     PointerReply OnMove(const PointerEvent& event, Vec2 local) noexcept;
     PointerReply OnRelease(const PointerEvent& event, Vec2 local) noexcept;
     void PressMiddle(const PointerEvent& event, Vec2 local) noexcept;
     // 키나 손잡이를 눌렀다. 선택을 규칙대로 바꾼다.
-    void PressPart(const CurveHit& hit, CurveSelectMode mode) noexcept;
+    void PressPart(const CurveHit& hit, SelectMode mode) noexcept;
     // 손잡이를 고른다. 그 키를 이미 골랐으면 고른 다른 키의 같은 쪽 손잡이도 함께다(UE).
     Result<void> SelectHandle(const CurveKeyRef& ref) noexcept;
     // 누른 채 문턱을 넘었다.
     void StartDrag() noexcept;
     // 고른 키의 끌기를 연다. 바꿀 키가 없으면 거짓이다.
     bool BeginKeyDrag() noexcept;
-    void UpdateKeyDrag(uint32 user, CurveChange change) noexcept;
+    void UpdateKeyDrag(uint32 user, EditChange change) noexcept;
     void EndKeyDrag(bool apply) noexcept;
     // 고른 손잡이의 끌기를 연다. 바꿀 손잡이가 없으면 거짓이다.
     bool BeginHandleDrag() noexcept;
@@ -340,7 +340,7 @@ private:
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
-    CurveEditListener* listener_ = nullptr;
+    EditListener* listener_ = nullptr;
     float fontSize_ = 0;
     bool initialized_ = false;
     Array<UniquePtr<Track>> tracks_;
@@ -350,6 +350,8 @@ private:
     // 다른 방식을 보는 동안의 Absolute 값 범위다.
     Interval<double> absoluteValue_;
     CurveSnap snap_;
+    SharedPtr<TimeScale> timeScale_;
+    DelegateHandle timeScaleHandle_;
     double currentTime_ = 0;
     CurveSelection selection_;
     CurveTangentVisibility tangentVisibility_ = CurveTangentVisibility::Selected;
@@ -369,9 +371,13 @@ private:
     bool viewDirty_ = true;
     bool viewSet_ = false;
     bool fitPending_ = false;
+    // 미룬 맞춤이 시간 축도 바꾸는지다.
+    bool fitPendingTime_ = false;
     Array<CurveGridLine> valueLines_;
-    Array<CurveGridLine> timeLines_;
-    Array<AxisLabel> labels_;
+    Array<TimeTick> timeTicks_;
+    // 눈금 글자의 너비를 재는 레이블이다. 그리지 않는다.
+    SharedPtr<TextLabel> probe_;
+    UniquePtr<LabelPool> labels_;
     String scratch_;
     uint64 samples_ = 0;
     CurveHit hovered_;

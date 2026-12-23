@@ -4,7 +4,7 @@
 #include <Core/Math/Color.h>
 #include <Core/Result.h>
 #include <Localization/Text.h>
-#include <ToolElements/Curves/CurveChange.h>
+#include <ToolElements/Editing/EditChange.h>
 #include <ToolElements/Distributions/DistributionEnd.h>
 #include <ToolElements/Distributions/DistributionMode.h>
 
@@ -26,7 +26,7 @@ constexpr uint32 StoredDistributionChannels(const DistributionMode& mode, uint32
 // - 저장하는 채널 수는 StoredDistributionChannels다(Uniform이면 1, 아니면 ChannelCount). 아래의
 // channel과 values는 이 수를
 //   따른다.
-// - 되돌리기 기록은 CurveEditListener가 묶는다. 소스는 값만 바꾼다.
+// - 되돌리기 기록은 EditListener가 묶는다. 소스는 값만 바꾼다.
 //
 // 스레드: UI 스레드 전용이다.
 class DistributionSource {
@@ -56,7 +56,7 @@ public:
     // 한쪽 끝의 모든 채널을 쓴다. 전부 되거나 하나도 되지 않는다. 오류: 비유한·수가 다르면
     // InvalidArgument, Unsupported, 할당 실패.
     virtual Result<void> SetValues(DistributionEnd end, Span<const double> values,
-                                   CurveChange change) noexcept = 0;
+                                   EditChange change) noexcept = 0;
 
     // 채널의 곡선이다. 곡선 방식이 아니면 비어 있어도 된다. 방식이 바뀌어도 소스가 사는 동안
     // 유효하다. channel은 ChannelCount보다 작다.

@@ -1,14 +1,17 @@
+#include "../Charts/PowerOfTen.h"
+#include "../Editing/EditPaint.h"
+#include "../Editing/LabelPool.h"
 #include "CurveCommandBinding.h"
 #include "CurveHandleDrag.h"
 #include "CurveKeyDrag.h"
 #include "CurveKeyInsertion.h"
-#include "CurvePaint.h"
 #include "CurveViewTrack.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Charts/ChartTicks.h>
 #include <ToolElements/Curves/CurveIcons.h>
+#include <ToolElements/Time/TimeScale.h>
 #include <UiCore/PaintList.h>
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Popups/ToolTip.h>
@@ -89,36 +92,28 @@ Result<void> CurveView::PaintGrid(PaintList& list, int32 layer) const noexcept {
     const Geometry& geometry = GetGeometry();
     const Vec2 size = geometry.size;
     const LinearColor ink = list.Theme().Get(ThemeSlot::Foreground);
-    const auto alpha = [](const CurveGridLine& line) noexcept {
-        return line.value == 0 ? CurveZeroGridAlpha
-               : line.major    ? CurveMajorGridAlpha
-                               : CurveMinorGridAlpha;
+    const auto alpha = [](double value, bool major) noexcept {
+        return value == 0 ? CurveZeroGridAlpha : major ? CurveMajorGridAlpha : CurveMinorGridAlpha;
     };
     for (const CurveGridLine& line : valueLines_) {
         const auto y = static_cast<float>(math::Round(space_.ValueToPixel(line.value)));
         if (auto painted = PaintSolid(list, geometry, {{0, y}, {size.x, y + 1}},
-                                      WithAlpha(ink, alpha(line)), layer);
+                                      WithAlpha(ink, alpha(line.value, line.major)), layer);
             !painted) {
             return painted;
         }
     }
 
-    for (const CurveGridLine& line : timeLines_) {
-        const auto x = static_cast<float>(math::Round(space_.TimeToPixel(line.value)));
+    for (const TimeTick& tick : timeTicks_) {
+        const auto x = static_cast<float>(math::Round(space_.TimeToPixel(tick.time)));
         if (auto painted = PaintSolid(list, geometry, {{x, 0}, {x + 1, size.y}},
-                                      WithAlpha(ink, alpha(line)), layer);
+                                      WithAlpha(ink, alpha(tick.time, tick.major)), layer);
             !painted) {
             return painted;
         }
     }
 
-    for (const AxisLabel& axis : labels_) {
-        if (auto painted = axis.label->OnPaint(list, layer); !painted) {
-            return painted;
-        }
-    }
-
-    return Result<void>::Success();
+    return labels_->Paint(list, layer);
 }
 
 Result<void> CurveView::PaintTrack(PaintList& list, const Track& track, bool hovered,
@@ -314,7 +309,8 @@ Result<SharedPtr<Element>> CurveView::MakeHoverToolTip() noexcept {
     String timeText(allocator_);
     String valueText(allocator_);
     auto written =
-        FormatChartValue(time, CurveToolTipPixels / space.PixelsPerTime(), false, timeText);
+        FormatTime(timeScale_ ? timeScale_->Format() : TimeFormat{}, time,
+                   PowerOfTenAtMost(CurveToolTipPixels / space.PixelsPerTime()), timeText);
     if (written) {
         written =
             FormatChartValue(value, CurveToolTipPixels / space.PixelsPerValue(), false, valueText);

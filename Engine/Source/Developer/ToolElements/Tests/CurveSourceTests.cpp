@@ -68,8 +68,8 @@ TEST(ToolElements_CurveSpaceConvertsPansAndZooms) {
     CHECK(Near(space.Time().Size(), 5) && Near(space.Value().Size(), 4));
 
     space.ZoomAround({0, 0}, 1e30, 1e-30);
-    CHECK(space.Time().max <= CurveSpaceLimit && space.Time().min >= -CurveSpaceLimit);
-    CHECK(space.Value().Size() >= CurveSpaceMinimumSpan * 0.5);
+    CHECK(space.Time().max <= ViewRangeLimit && space.Time().min >= -ViewRangeLimit);
+    CHECK(space.Value().Size() >= ViewRangeMinimumSpan * 0.5);
     CHECK(space.SetView({1, 0}, {0, 1}).Error() == ErrorCode::InvalidArgument);
 }
 
@@ -81,7 +81,7 @@ TEST(ToolElements_TangentCurveSourceMovesKeysTogether) {
 
     // 순서가 바뀌어도 핸들은 같은 키를 가리킨다.
     const CurveKeyMove moves[] = {{a, 3, 1}, {b, 4, 11}};
-    REQUIRE(bench.source.MoveKeys(moves, CurveChange::Interactive));
+    REQUIRE(bench.source.MoveKeys(moves, EditChange::Interactive));
     CHECK(bench.source.Revision() > revision);
     REQUIRE(bench.Read());
     REQUIRE(bench.keys.Size() == 3);
@@ -90,11 +90,11 @@ TEST(ToolElements_TangentCurveSourceMovesKeysTogether) {
 
     // 하나라도 틀리면 아무것도 바꾸지 않는다.
     const CurveKeyMove wrong[] = {{a, 0, 0}, {CurveKeyHandle{77}, 1, 1}};
-    CHECK(bench.source.MoveKeys(wrong, CurveChange::Final).Error() == ErrorCode::NotFound);
+    CHECK(bench.source.MoveKeys(wrong, EditChange::Final).Error() == ErrorCode::NotFound);
     const CurveKeyMove twice[] = {{a, 0, 0}, {a, 1, 1}};
-    CHECK(bench.source.MoveKeys(twice, CurveChange::Final).Error() == ErrorCode::InvalidArgument);
+    CHECK(bench.source.MoveKeys(twice, EditChange::Final).Error() == ErrorCode::InvalidArgument);
     const CurveKeyMove huge[] = {{a, 1e300, 0}};
-    CHECK(bench.source.MoveKeys(huge, CurveChange::Final).Error() == ErrorCode::InvalidArgument);
+    CHECK(bench.source.MoveKeys(huge, EditChange::Final).Error() == ErrorCode::InvalidArgument);
     CHECK(bench.curve.Keys()[1].time == 3.0f);
 
     const CurveKeyHandle gone[] = {c, b};
@@ -103,7 +103,7 @@ TEST(ToolElements_TangentCurveSourceMovesKeysTogether) {
     CHECK(bench.source.RemoveKeys(gone).Error() == ErrorCode::NotFound);
     bench.source.SetReadOnly(true);
     CHECK(bench.source.AddKey(0, 0, {}).Error() == ErrorCode::Unsupported);
-    CHECK(bench.source.MoveKeys(twice, CurveChange::Final).Error() == ErrorCode::Unsupported);
+    CHECK(bench.source.MoveKeys(twice, EditChange::Final).Error() == ErrorCode::Unsupported);
 }
 
 TEST(ToolElements_TangentCurveSourceNoticesOutsideChanges) {
@@ -135,7 +135,7 @@ TEST(ToolElements_TangentCurveSourceFollowsTangentRules) {
     CurveKeyEdit edit;
     edit.handle = middle;
     edit.leaveTangent = 0.75f;
-    REQUIRE(bench.source.EditKeys({&edit, 1}, CurveChange::Final));
+    REQUIRE(bench.source.EditKeys({&edit, 1}, EditChange::Final));
     CHECK(bench.curve.Keys()[1].tangentMode == CurveTangentMode::User);
     CHECK(bench.curve.Keys()[1].arriveTangent == 0.75f);
 
@@ -143,7 +143,7 @@ TEST(ToolElements_TangentCurveSourceFollowsTangentRules) {
     CurveKeyEdit weighted;
     weighted.handle = middle;
     weighted.tangentWeight = CurveTangentWeight::Both;
-    REQUIRE(bench.source.EditKeys({&weighted, 1}, CurveChange::Final));
+    REQUIRE(bench.source.EditKeys({&weighted, 1}, EditChange::Final));
     CHECK(Near(bench.curve.Keys()[1].leaveTangentWeight, 1.25 / 3, 1e-6));
     CHECK(Near(bench.curve.Keys()[1].arriveTangentWeight, 1.25 / 3, 1e-6));
 
@@ -152,7 +152,7 @@ TEST(ToolElements_TangentCurveSourceFollowsTangentRules) {
     broken.handle = middle;
     broken.tangentMode = CurveTangentMode::Break;
     broken.arriveTangent = -3.0f;
-    REQUIRE(bench.source.EditKeys({&broken, 1}, CurveChange::Final));
+    REQUIRE(bench.source.EditKeys({&broken, 1}, EditChange::Final));
     CHECK(bench.curve.Keys()[1].arriveTangent == -3.0f);
     CHECK(bench.curve.Keys()[1].leaveTangent == 0.75f);
 
@@ -160,7 +160,7 @@ TEST(ToolElements_TangentCurveSourceFollowsTangentRules) {
     CurveKeyEdit automatic;
     automatic.handle = middle;
     automatic.tangentMode = CurveTangentMode::Auto;
-    REQUIRE(bench.source.EditKeys({&automatic, 1}, CurveChange::Final));
+    REQUIRE(bench.source.EditKeys({&automatic, 1}, EditChange::Final));
     CHECK(bench.curve.Keys()[1].tangentWeight == CurveTangentWeight::None);
     CHECK(Near(bench.curve.Keys()[1].leaveTangent, 2, 1e-6));
 }

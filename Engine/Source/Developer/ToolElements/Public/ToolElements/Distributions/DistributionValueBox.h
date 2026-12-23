@@ -14,7 +14,7 @@ namespace rocks::ui {
 class ColorPickerButton;
 class ColorThemeStore;
 class ComboButton;
-class CurveEditListener;
+class EditListener;
 class CurvePreview;
 class DistributionCustomContent;
 class Frame;
@@ -29,7 +29,7 @@ struct DistributionParts;
 // 방식을 바꾸면 값을 옮긴다(상수 → 범위는 두 끝이 같은 값).
 //
 // 값은 DistributionSource로 빌린다. 소스를 부수기 전에 SetSource(nullptr)를 부른다. 밖에서 소스를
-// 바꿔도 다음 프레임에 스스로 알아챈다. 편집마다 CurveEditListener가 한 묶음을 받는다.
+// 바꿔도 다음 프레임에 스스로 알아챈다. 편집마다 EditListener가 한 묶음을 받는다.
 //
 // 스레드: UI 스레드 전용이다.
 //
@@ -55,7 +55,7 @@ public:
         // 색 그라데이션이 보이는 시간이다. 이 밖에 키가 있으면 거기까지 넓힌다.
         Interval<double> gradientTime{0, 1};
         // 아래 셋은 상자보다 오래 살아야 한다. 모두 null이어도 된다.
-        CurveEditListener* listener = nullptr;
+        EditListener* listener = nullptr;
         // 색 고르기 창의 테마·최근 색이다.
         ColorThemeStore* themes = nullptr;
         // DistributionForm::Custom 방식의 이름과 내용이다. null이면 그 방식은 메뉴에 나오지 않는다.

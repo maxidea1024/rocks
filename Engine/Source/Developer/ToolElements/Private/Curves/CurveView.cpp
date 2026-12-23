@@ -1,3 +1,4 @@
+#include "../Editing/LabelPool.h"
 #include "CurveCommandBinding.h"
 #include "CurveHandleDrag.h"
 #include "CurveKeyDrag.h"
@@ -9,6 +10,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Curves/CurveSampling.h>
+#include <ToolElements/Time/TimeScale.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/UiTimer.h>
@@ -56,11 +58,15 @@ void Include(Optional<Interval<double>>& range, double value) noexcept {
 CurveView::CurveView(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), tracks_(allocator),
       selection_(allocator), onKeysChanged_(allocator), valueLines_(allocator),
-      timeLines_(allocator), labels_(allocator), scratch_(allocator) {
+      timeTicks_(allocator), scratch_(allocator) {
     SetClipToBounds(true);
 }
 
-CurveView::~CurveView() noexcept = default;
+CurveView::~CurveView() noexcept {
+    if (timeScale_) {
+        timeScale_->RemoveOnChanged(timeScaleHandle_);
+    }
+}
 
 Result<void> CurveView::Initialize(const Args& args) noexcept {
     if (initialized_) {
@@ -75,7 +81,9 @@ Result<void> CurveView::Initialize(const Args& args) noexcept {
     auto drag = UniquePtr<CurveKeyDrag>::TryMake(allocator_, allocator_);
     auto handleDrag = UniquePtr<CurveHandleDrag>::TryMake(allocator_, allocator_);
     auto insertion = UniquePtr<CurveKeyInsertion>::TryMake(allocator_, allocator_);
-    if (!drag || !handleDrag || !insertion) {
+    auto labels = UniquePtr<LabelPool>::TryMake(allocator_, allocator_);
+    auto probe = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
+    if (!drag || !handleDrag || !insertion || !labels || !probe) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -103,6 +111,8 @@ Result<void> CurveView::Initialize(const Args& args) noexcept {
     drag_ = Move(drag.Value());
     handleDrag_ = Move(handleDrag.Value());
     insertion_ = Move(insertion.Value());
+    labels_ = Move(labels.Value());
+    probe_ = probe.Value();
     listener_ = args.listener;
     fontSize_ = args.fontSize > 0 ? args.fontSize : SmallFontSize;
     initialized_ = true;
@@ -137,7 +147,12 @@ Result<CurveId> CurveView::AddCurve(CurveSource& source) noexcept {
     }
 
     ++nextCurve_;
-    fitPending_ = fitPending_ || (tracks_.Size() == 1 && !viewSet_);
+    if (tracks_.Size() == 1 && !viewSet_ && !fitPending_) {
+        fitPending_ = true;
+        // 함께 쓰는 시간 축은 곡선을 더했다고 바꾸지 않는다.
+        fitPendingTime_ = !timeScale_;
+    }
+
     TracksChanged();
     return Result<CurveId>::Success(tracks_[tracks_.Size() - 1]->id);
 }
@@ -400,6 +415,7 @@ void CurveView::Fit(bool selected, bool fitTime, bool fitValue) noexcept {
 void CurveView::FitTo(const Interval<double>& time, const Interval<double>& value) noexcept {
     if (!space_.IsValid()) {
         fitPending_ = true;
+        fitPendingTime_ = true;
         InvalidateArrangement();
         return;
     }
@@ -419,12 +435,82 @@ void CurveView::FitTo(const Interval<double>& time, const Interval<double>& valu
 void CurveView::ApplyPendingFit() noexcept {
     if (fitPending_ && space_.IsValid()) {
         fitPending_ = false;
-        FitAll();
+        Fit(false, fitPendingTime_, true);
+    }
+}
+
+Result<void> CurveView::SetTimeScale(SharedPtr<TimeScale> scale) noexcept {
+    if (scale == timeScale_) {
+        return Result<void>::Success();
+    }
+
+    DelegateHandle handle;
+    if (scale) {
+        auto added = scale->AddOnChanged(
+            TimeScale::ChangedHandler::CreateRaw(this, &CurveView::OnTimeScaleChanged));
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        handle = added.Value();
+    }
+
+    if (timeScale_) {
+        timeScale_->RemoveOnChanged(timeScaleHandle_);
+    }
+
+    timeScale_ = Move(scale);
+    timeScaleHandle_ = handle;
+    viewDirty_ = true;
+    InvalidateArrangement();
+    InvalidatePaint();
+    if (timeScale_) {
+        fitPendingTime_ = false;
+        currentTime_ = timeScale_->CurrentTime();
+        FollowTimeFormat();
+        OnTimeScaleChanged(TimeScaleChange::Range);
+    }
+
+    return Result<void>::Success();
+}
+
+void CurveView::FollowTimeFormat() noexcept {
+    const TimeFormat& format = timeScale_->Format();
+    snap_.time = timeScale_->WholeFrames() && format.rate ? format.rate->AsInterval() : 0;
+}
+
+void CurveView::OnTimeScaleChanged(TimeScaleChange change) noexcept {
+    switch (change) {
+    case TimeScaleChange::Range:
+        if (!(timeScale_->Range() == space_.Time()) &&
+            space_.SetView(timeScale_->Range(), space_.Value())) {
+            ViewChanged();
+        }
+
+        break;
+    case TimeScaleChange::Format:
+        FollowTimeFormat();
+        viewDirty_ = true;
+        InvalidateArrangement();
+        InvalidatePaint();
+        break;
+    case TimeScaleChange::CurrentTime:
+        currentTime_ = timeScale_->CurrentTime();
+        break;
+    case TimeScaleChange::PlayRange:
+    case TimeScaleChange::SelectionRange:
+        break;
     }
 }
 
 void CurveView::ViewChanged() noexcept {
     viewDirty_ = true;
+    if (timeScale_) {
+        // 눈금 축의 한도로 달라진 범위를 되받는다. 범위가 같아지면 알림이 멈춘다.
+        (void)timeScale_->SetRange(space_.Time());
+        (void)space_.SetView(timeScale_->Range(), space_.Value());
+    }
+
     InvalidateArrangement();
     InvalidatePaint();
     onViewChanged_.ExecuteIfBound();
@@ -449,6 +535,9 @@ const CurveSnap& CurveView::Snap() const noexcept {
 void CurveView::SetCurrentTime(double time) noexcept {
     if (math::IsFinite(time)) {
         currentTime_ = time;
+        if (timeScale_) {
+            timeScale_->SetCurrentTime(time);
+        }
     }
 }
 
@@ -468,27 +557,27 @@ const CurveSelection& CurveView::Selection() const noexcept {
     return selection_;
 }
 
-Result<void> CurveView::Select(const CurveKeyRef& ref, CurveSelectMode mode) noexcept {
+Result<void> CurveView::Select(const CurveKeyRef& ref, SelectMode mode) noexcept {
     if (FindKey(ref) == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
     Result<void> changed = Result<void>::Success();
     switch (mode) {
-    case CurveSelectMode::Replace:
+    case SelectMode::Replace:
         // 넣지 못하면 앞 선택도 지우지 않는다.
         if (changed = selection_.Add(ref); changed) {
             selection_.Clear();
             changed = selection_.Add(ref);
         }
         break;
-    case CurveSelectMode::Add:
+    case SelectMode::Add:
         changed = selection_.Add(ref);
         break;
-    case CurveSelectMode::Toggle:
+    case SelectMode::Toggle:
         changed = selection_.Toggle(ref);
         break;
-    case CurveSelectMode::Remove:
+    case SelectMode::Remove:
         selection_.Remove(ref);
         break;
     }
@@ -736,15 +825,8 @@ Result<void> CurveView::Arrange(const Geometry& geometry) noexcept {
                      ErrorCodeName(rebuilt.Error()));
     }
 
-    // 축 글자는 트리 밖이다. 직접 배치한다.
-    for (const AxisLabel& axis : labels_) {
-        const Vec2 size = axis.label->ComputeDesiredSize(1);
-        const Vec2 at{axis.at.x - axis.pivot.x * size.x, axis.at.y - axis.pivot.y * size.y};
-        if (auto arranged =
-                axis.label->Arrange(geometry.MakeChild(size, {1, 0, 0, 1, at.x, at.y}, {}, {}));
-            !arranged) {
-            return arranged;
-        }
+    if (auto arranged = labels_->Arrange(geometry); !arranged) {
+        return arranged;
     }
 
     // 문맥 메뉴 자리는 원점에 크기 0이다(지점은 OpenAt이 준다).

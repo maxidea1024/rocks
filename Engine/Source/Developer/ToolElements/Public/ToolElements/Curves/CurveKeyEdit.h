@@ -12,7 +12,7 @@ namespace rocks::ui {
 //   CurveKeyEdit edit;
 //   edit.handle = key;
 //   edit.leaveTangent = 2.0f;
-//   (void)source.EditKeys({&edit, 1}, CurveChange::Final);
+//   (void)source.EditKeys({&edit, 1}, EditChange::Final);
 struct CurveKeyEdit {
     CurveKeyHandle handle;
     Optional<CurveInterp> interp{};

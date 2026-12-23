@@ -158,7 +158,7 @@ Result<void> CurveView::NudgeSelected(int32 steps) noexcept {
 
     const double step = snap_.time > 0 ? snap_.time : space_.Time().Size() * CurveNudgeFraction;
     return MoveSelected(CurveNudgeKeysText, [this, step, steps](usize index) noexcept {
-        return drag_->Move(index, step * steps, 0, snap_, CurveChange::Final);
+        return drag_->Move(index, step * steps, 0, snap_, EditChange::Final);
     });
 }
 
@@ -193,7 +193,7 @@ Result<void> CurveView::SetSelectedPlace(Optional<double> time, Optional<double>
 
     return MoveSelected(time ? CurveSetTimeText : CurveSetValueText,
                         [this, &time, &value](usize index) noexcept {
-                            return drag_->MoveTo(index, time, value, CurveChange::Final);
+                            return drag_->MoveTo(index, time, value, EditChange::Final);
                         });
 }
 
@@ -405,9 +405,9 @@ Result<void> CurveView::EditSelectedShapes(const Text& label, Make&& make) noexc
     usize touched = 0;
     for (; edited && touched < changes.Size(); ++touched) {
         const Change& change = changes[touched];
-        edited = change.source->EditKeys(change.first.View(), CurveChange::Final);
+        edited = change.source->EditKeys(change.first.View(), EditChange::Final);
         if (edited && !change.second.IsEmpty()) {
-            edited = change.source->EditKeys(change.second.View(), CurveChange::Final);
+            edited = change.source->EditKeys(change.second.View(), EditChange::Final);
         }
     }
 

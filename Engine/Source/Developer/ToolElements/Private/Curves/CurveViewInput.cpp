@@ -1,3 +1,4 @@
+#include "../Editing/ElementInput.h"
 #include "CurveCommandBinding.h"
 #include "CurveHandleDrag.h"
 #include "CurveKeyDrag.h"
@@ -46,17 +47,8 @@ float DistanceToSegment(Vec2 point, Vec2 from, Vec2 to) noexcept {
 
 } // namespace
 
-Optional<Vec2> CurveView::Local(Vec2 position) const noexcept {
-    AffineTransform2D inverse;
-    if (!GetGeometry().render.TryInverse(inverse)) {
-        return {};
-    }
-
-    return inverse.Apply(position);
-}
-
 CurveHit CurveView::HitTest(Vec2 position) const noexcept {
-    const Optional<Vec2> local = Local(position);
+    const Optional<Vec2> local = LocalPoint(*this, position);
     return local ? HitTestLocal(*local) : CurveHit{};
 }
 
@@ -134,23 +126,6 @@ CurveHit CurveView::HitTestLocal(Vec2 local) const noexcept {
     return hit;
 }
 
-bool CurveView::ShiftDown(uint32 user) const noexcept {
-    const Application* app = Application::Find(*this);
-    return app && app->IsShiftDown(user);
-}
-
-CurveSelectMode CurveView::ModeFor(uint32 user) const noexcept {
-    const Application* app = Application::Find(*this);
-    if (!app) {
-        return CurveSelectMode::Replace;
-    }
-
-    return app->IsShiftDown(user)     ? CurveSelectMode::Add
-           : app->IsAltDown(user)     ? CurveSelectMode::Remove
-           : app->IsControlDown(user) ? CurveSelectMode::Toggle
-                                      : CurveSelectMode::Replace;
-}
-
 void CurveView::SetHovered(const CurveHit& hit) noexcept {
     if (hit == hovered_) {
         return;
@@ -168,7 +143,7 @@ void CurveView::SetHovered(const CurveHit& hit) noexcept {
 }
 
 PointerReply CurveView::OnPointerEvent(const PointerEvent& event) noexcept {
-    const Optional<Vec2> local = Local(event.position);
+    const Optional<Vec2> local = LocalPoint(*this, event.position);
     if (!initialized_ || !local || !space_.IsValid()) {
         return Element::OnPointerEvent(event);
     }
@@ -226,15 +201,14 @@ PointerReply CurveView::OnPress(const PointerEvent& event, Vec2 local) noexcept 
         }
 
         gesture_ = Gesture::PressKey;
-        PressPart(hit, ModeFor(event.userId));
+        PressPart(hit, SelectModeOf(ModifiersOf(*this, event.userId)));
         break;
     }
     case input::MouseButton::Middle:
         PressMiddle(event, local);
         break;
     case input::MouseButton::Right: {
-        const Application* app = Application::Find(*this);
-        const bool zoom = app && app->IsAltDown(event.userId);
+        const bool zoom = ModifiersOf(*this, event.userId).alt;
         gesture_ = zoom ? Gesture::PressZoom : Gesture::PressPan;
         zoomStart_ = space_;
         break;
@@ -247,11 +221,11 @@ PointerReply CurveView::OnPress(const PointerEvent& event, Vec2 local) noexcept 
     return {.handled = true, .capture = true};
 }
 
-void CurveView::PressPart(const CurveHit& hit, CurveSelectMode mode) noexcept {
+void CurveView::PressPart(const CurveHit& hit, SelectMode mode) noexcept {
     const CurveKeyRef ref{hit.curve, hit.key, hit.part};
     pressPart_ = hit.part;
     Result<void> selected = Result<void>::Success();
-    if (mode != CurveSelectMode::Replace) {
+    if (mode != SelectMode::Replace) {
         selected = Select(ref, mode);
     } else if (hit.part != CurveKeyPart::Key) {
         selected = SelectHandle(ref);
@@ -268,7 +242,7 @@ void CurveView::PressPart(const CurveHit& hit, CurveSelectMode mode) noexcept {
 
 Result<void> CurveView::SelectHandle(const CurveKeyRef& ref) noexcept {
     if (!selection_.ContainsKey(ref.curve, ref.key)) {
-        return Select(ref, CurveSelectMode::Replace);
+        return Select(ref, SelectMode::Replace);
     }
 
     const CurveKeyPart opposite =
@@ -304,20 +278,20 @@ void CurveView::PressMiddle(const PointerEvent& event, Vec2 local) noexcept {
     Track* track = FindTrack(hit.curve);
     if (hit.IsKey()) {
         // 이미 키나 손잡이가 있는 자리다. 그것을 끈다.
-        PressPart(hit, CurveSelectMode::Replace);
+        PressPart(hit, SelectMode::Replace);
         return;
     }
 
     // Shift는 고른 키를 옮기겠다는 뜻이다(UE).
     if (track == nullptr || track->source->IsReadOnly() ||
-        (ShiftDown(event.userId) && !selection_.IsEmpty())) {
+        (ModifiersOf(*this, event.userId).shift && !selection_.IsEmpty())) {
         return;
     }
 
     const CurveSpace space = SpaceOf(*track);
     const double time = CurveSnap::Apply(space.TimeAt(static_cast<double>(local.x)), snap_.time);
     if (const usize taken = track->FindKeyAt(time); taken != track->keys.Size()) {
-        (void)Select({track->id, track->keys[taken].handle}, CurveSelectMode::Replace);
+        (void)Select({track->id, track->keys[taken].handle}, SelectMode::Replace);
         return;
     }
 
@@ -327,8 +301,7 @@ void CurveView::PressMiddle(const PointerEvent& event, Vec2 local) noexcept {
     const double value =
         flat ? range->min
              : CurveSnap::Apply(space.ValueAt(static_cast<double>(local.y)), snap_.value);
-    const Application* app = Application::Find(*this);
-    const bool keepShape = app && app->IsControlDown(event.userId);
+    const bool keepShape = ModifiersOf(*this, event.userId).control;
     BeginEdit(CurveAddKeyText);
     auto added = insertion_->Insert(*track->source, track->keys.View(), time, value, keepShape);
     if (!added) {
@@ -340,7 +313,7 @@ void CurveView::PressMiddle(const PointerEvent& event, Vec2 local) noexcept {
 
     const CurveId curve = track->id;
     SyncAll();
-    (void)Select({curve, added.Value()}, CurveSelectMode::Replace);
+    (void)Select({curve, added.Value()}, SelectMode::Replace);
 }
 
 PointerReply CurveView::OnMove(const PointerEvent& event, Vec2 local) noexcept {
@@ -359,7 +332,7 @@ PointerReply CurveView::OnMove(const PointerEvent& event, Vec2 local) noexcept {
     switch (gesture_) {
     case Gesture::MoveKeys:
         dragAt_ = local;
-        UpdateKeyDrag(event.userId, CurveChange::Interactive);
+        UpdateKeyDrag(event.userId, EditChange::Interactive);
         break;
     case Gesture::MoveHandles:
         dragAt_ = local;
@@ -386,7 +359,7 @@ PointerReply CurveView::OnMove(const PointerEvent& event, Vec2 local) noexcept {
         const double value =
             math::Max(1.0 + static_cast<double>(total.y / size.y), CurveDragZoomMinimum);
         space_ = zoomStart_;
-        const double other = ShiftDown(event.userId) ? value : time;
+        const double other = ModifiersOf(*this, event.userId).shift ? value : time;
         space_.ZoomAround(pressAt_, time, mode_ == CurveViewMode::Stacked ? 1.0 : other);
         viewSet_ = true;
         ViewChanged();
@@ -469,9 +442,9 @@ bool CurveView::BeginKeyDrag() noexcept {
     return !drag_->IsEmpty();
 }
 
-void CurveView::UpdateKeyDrag(uint32 user, CurveChange change) noexcept {
+void CurveView::UpdateKeyDrag(uint32 user, EditChange change) noexcept {
     Vec2 to = dragAt_;
-    if (!ShiftDown(user)) {
+    if (!ModifiersOf(*this, user).shift) {
         lock_ = AxisLock::None;
     } else {
         if (lock_ == AxisLock::None) {
@@ -552,17 +525,15 @@ bool CurveView::BeginHandleDrag() noexcept {
 }
 
 void CurveView::UpdateHandleDrag(uint32 user) noexcept {
-    const Application* app = Application::Find(*this);
-    const bool shift = app && app->IsShiftDown(user);
-    const bool control = app && app->IsControlDown(user);
+    const ModifierKeys keys = ModifiersOf(*this, user);
     for (usize i = 0; i < handleDrag_->CurveCount(); ++i) {
         const Track* track = FindTrack(handleDrag_->CurveAt(i));
         if (track == nullptr) {
             continue;
         }
 
-        if (auto moved = handleDrag_->Move(i, SpaceOf(*track), dragAt_ - pressAt_, shift && control,
-                                           shift && !control);
+        if (auto moved = handleDrag_->Move(i, SpaceOf(*track), dragAt_ - pressAt_,
+                                           keys.shift && keys.control, keys.shift && !keys.control);
             !moved) {
             Log::Warning(LogCurveInput, "The dragged tangents could not be changed: {Error}",
                          ErrorCodeName(moved.Error()));
@@ -593,7 +564,7 @@ void CurveView::EndHandleDrag(bool apply) noexcept {
 void CurveView::FinishMarquee(uint32 user) noexcept {
     const Vec2 low{math::Min(pressAt_.x, dragAt_.x), math::Min(pressAt_.y, dragAt_.y)};
     const Vec2 high{math::Max(pressAt_.x, dragAt_.x), math::Max(pressAt_.y, dragAt_.y)};
-    const CurveSelectMode mode = ModeFor(user);
+    const SelectMode mode = SelectModeOf(ModifiersOf(*this, user));
     // 상자 안의 키와 손잡이다. 콜백과 선택을 섞지 않게 먼저 모은다.
     Array<CurveKeyRef> keys(allocator_);
     Array<CurveKeyRef> handles(allocator_);
@@ -626,8 +597,8 @@ void CurveView::FinishMarquee(uint32 user) noexcept {
         keysSelected = keysSelected || ref.part == CurveKeyPart::Key;
     });
     const bool pickKeys =
-        mode == CurveSelectMode::Replace || selection_.IsEmpty() ? !keys.IsEmpty() : keysSelected;
-    if (changed && mode == CurveSelectMode::Replace) {
+        mode == SelectMode::Replace || selection_.IsEmpty() ? !keys.IsEmpty() : keysSelected;
+    if (changed && mode == SelectMode::Replace) {
         selection_.Clear();
     }
 
@@ -636,11 +607,10 @@ void CurveView::FinishMarquee(uint32 user) noexcept {
             break;
         }
 
-        if (mode == CurveSelectMode::Remove) {
+        if (mode == SelectMode::Remove) {
             selection_.Remove(ref);
         } else {
-            changed =
-                mode == CurveSelectMode::Toggle ? selection_.Toggle(ref) : selection_.Add(ref);
+            changed = mode == SelectMode::Toggle ? selection_.Toggle(ref) : selection_.Add(ref);
         }
     }
 
@@ -661,7 +631,7 @@ PointerReply CurveView::OnRelease(const PointerEvent& event, Vec2 local) noexcep
     switch (ended) {
     case Gesture::MoveKeys:
         dragAt_ = local;
-        UpdateKeyDrag(event.userId, CurveChange::Interactive);
+        UpdateKeyDrag(event.userId, EditChange::Interactive);
         gesture_ = Gesture::None;
         EndKeyDrag(true);
         break;
@@ -679,7 +649,7 @@ PointerReply CurveView::OnRelease(const PointerEvent& event, Vec2 local) noexcep
     case Gesture::PressEmpty:
         gesture_ = Gesture::None;
         // 빈 곳을 그냥 누르면 선택을 지운다.
-        if (ModeFor(event.userId) == CurveSelectMode::Replace) {
+        if (SelectModeOf(ModifiersOf(*this, event.userId)) == SelectMode::Replace) {
             ClearSelection();
         }
 

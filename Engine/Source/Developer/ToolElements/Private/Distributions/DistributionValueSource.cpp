@@ -100,7 +100,7 @@ double DistributionValueSource::Value(uint32 channel, DistributionEnd end) const
 }
 
 Result<void> DistributionValueSource::SetValues(DistributionEnd end, Span<const double> values,
-                                                CurveChange) noexcept {
+                                                EditChange) noexcept {
     if (readOnly_) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }

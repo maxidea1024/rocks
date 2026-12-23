@@ -23,8 +23,8 @@ Vec2 Direction(Vec2 value) noexcept {
 }
 
 Vec2 ToOffset(double x, double y) noexcept {
-    return {static_cast<float>(math::Clamp(x, -CurveSpaceLimit, CurveSpaceLimit)),
-            static_cast<float>(math::Clamp(y, -CurveSpaceLimit, CurveSpaceLimit))};
+    return {static_cast<float>(math::Clamp(x, -ViewRangeLimit, ViewRangeLimit)),
+            static_cast<float>(math::Clamp(y, -ViewRangeLimit, ViewRangeLimit))};
 }
 
 } // namespace

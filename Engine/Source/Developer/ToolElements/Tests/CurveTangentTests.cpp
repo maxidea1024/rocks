@@ -48,7 +48,7 @@ bool MakeCubic(Bench& bench, CurveTangentMode mode) noexcept {
             edit.leaveTangent = 0.0f;
         }
 
-        if (!bench.first.EditKeys({&edit, 1}, CurveChange::Final)) {
+        if (!bench.first.EditKeys({&edit, 1}, EditChange::Final)) {
             return false;
         }
     }
@@ -130,7 +130,7 @@ TEST(ToolElements_CurveViewShowsHandlesByRule) {
     const Vec2 leave = bench.At(5, 0.5) + Vec2(60, 0), arrive = bench.At(5, 0.5) - Vec2(60, 0);
     CHECK(!bench.view->HitTest(leave).IsKey());
 
-    REQUIRE(bench.view->Select(middle, CurveSelectMode::Replace));
+    REQUIRE(bench.view->Select(middle, SelectMode::Replace));
     REQUIRE(bench.Paint());
     CHECK(bench.view->HitTest(leave) == CurveHit(bench.a, middle.key, CurveKeyPart::Leave));
     CHECK(bench.view->HitTest(arrive) == CurveHit(bench.a, middle.key, CurveKeyPart::Arrive));
@@ -150,16 +150,16 @@ TEST(ToolElements_CurveViewShowsHandlesByRule) {
     CHECK(bench.view->HitTest(leave).IsKey());
     CurveKeyEdit edit{.handle = middle.key, .tangentMode = CurveTangentMode::Auto};
     bench.first.guarded = false;
-    REQUIRE(bench.first.EditKeys({&edit, 1}, CurveChange::Final));
+    REQUIRE(bench.first.EditKeys({&edit, 1}, EditChange::Final));
     bench.view->Refresh();
     REQUIRE(bench.Paint());
     CHECK(!bench.view->HitTest(leave).IsKey());
 
     // 앞 구간이 직선이면 도착 손잡이가 없다.
     edit = {.handle = first.key, .interp = CurveInterp::Linear};
-    REQUIRE(bench.first.EditKeys({&edit, 1}, CurveChange::Final));
+    REQUIRE(bench.first.EditKeys({&edit, 1}, EditChange::Final));
     edit = {.handle = middle.key, .tangentMode = CurveTangentMode::Break, .leaveTangent = 0.0f};
-    REQUIRE(bench.first.EditKeys({&edit, 1}, CurveChange::Final));
+    REQUIRE(bench.first.EditKeys({&edit, 1}, EditChange::Final));
     bench.view->Refresh();
     REQUIRE(bench.Paint());
     CHECK(bench.view->HitTest(leave).part == CurveKeyPart::Leave);
@@ -170,8 +170,8 @@ TEST(ToolElements_CurveViewDragsHandlesAsOneEdit) {
     Bench bench;
     REQUIRE(MakeCubic(bench, CurveTangentMode::User));
     const CurveKeyRef first = bench.KeyAt(bench.first, 0), middle = bench.KeyAt(bench.first, 1);
-    REQUIRE(bench.view->Select(middle, CurveSelectMode::Replace));
-    REQUIRE(bench.view->Select(first, CurveSelectMode::Add));
+    REQUIRE(bench.view->Select(middle, SelectMode::Replace));
+    REQUIRE(bench.view->Select(first, SelectMode::Add));
     const Vec2 leave = bench.At(5, 0.5) + Vec2(60, 0);
 
     REQUIRE(bench.Send(PointerEventType::Down, leave));
@@ -199,9 +199,9 @@ TEST(ToolElements_CurveViewDragsHandlesAsOneEdit) {
                       .arriveTangent = 0.0f,
                       .leaveTangent = 0.0f};
     bench.first.guarded = false;
-    REQUIRE(bench.first.EditKeys({&edit, 1}, CurveChange::Final));
+    REQUIRE(bench.first.EditKeys({&edit, 1}, EditChange::Final));
     bench.view->Refresh();
-    REQUIRE(bench.view->Select(middle, CurveSelectMode::Replace));
+    REQUIRE(bench.view->Select(middle, SelectMode::Replace));
     REQUIRE(bench.Paint());
     const Vec2 arrive = bench.At(5, 0.5) - Vec2(60, 0);
     REQUIRE(bench.Drag(arrive, arrive + Vec2(0, 30)));
@@ -216,9 +216,9 @@ TEST(ToolElements_CurveViewWeightedHandleKeepsItsDirection) {
     CurveKeyEdit edit{
         .handle = middle.key, .tangentWeight = CurveTangentWeight::Both, .leaveWeight = 2.0f};
     bench.first.guarded = false;
-    REQUIRE(bench.first.EditKeys({&edit, 1}, CurveChange::Final));
+    REQUIRE(bench.first.EditKeys({&edit, 1}, EditChange::Final));
     bench.view->Refresh();
-    REQUIRE(bench.view->Select(middle, CurveSelectMode::Replace));
+    REQUIRE(bench.view->Select(middle, SelectMode::Replace));
     REQUIRE(bench.Paint());
     const Vec2 leave = bench.At(5, 0.5) + Vec2(80, 0);
     REQUIRE(bench.Send(PointerEventType::Down, leave));
@@ -235,7 +235,7 @@ TEST(ToolElements_CurveViewCancelRestoresTangents) {
     REQUIRE(MakeCubic(bench, CurveTangentMode::Auto));
     const CurveKeyRef middle = bench.KeyAt(bench.first, 1);
     const TangentCurveKey before = bench.curves[0].Keys()[1];
-    REQUIRE(bench.view->Select(middle, CurveSelectMode::Replace));
+    REQUIRE(bench.view->Select(middle, SelectMode::Replace));
     REQUIRE(bench.Paint());
     CurveKeyShape shape;
     shape.arriveTangent = before.arriveTangent;
@@ -259,7 +259,7 @@ TEST(ToolElements_CurveViewBoxSelectsKeysOrHandles) {
     Bench bench;
     REQUIRE(MakeCubic(bench, CurveTangentMode::User));
     const CurveKeyRef middle = bench.KeyAt(bench.first, 1);
-    REQUIRE(bench.view->Select(middle, CurveSelectMode::Replace));
+    REQUIRE(bench.view->Select(middle, SelectMode::Replace));
     REQUIRE(bench.Paint());
     const Vec2 key = bench.At(5, 0.5);
     // 키가 들었으면 키만 고른다.

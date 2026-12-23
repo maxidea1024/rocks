@@ -213,7 +213,7 @@ Result<void> TangentCurveSource::BeginWrite(Array<Entry>& entries) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> TangentCurveSource::Write(Array<Entry>& entries, CurveChange change) noexcept {
+Result<void> TangentCurveSource::Write(Array<Entry>& entries, EditChange change) noexcept {
     entries.Sort([](const Entry& left, const Entry& right) noexcept {
         if (left.key.time != right.key.time) {
             return left.key.time < right.key.time;
@@ -273,7 +273,7 @@ Result<CurveKeyHandle> TangentCurveSource::AddKey(double time, double value,
     added.key.arriveTangentWeight = shape.arriveWeight;
     added.key.leaveTangentWeight = shape.leaveWeight;
     (void)entries.TryPushBack(added); // BeginWrite가 한 칸 더 잡아 두었다
-    if (auto written = Write(entries, CurveChange::Final); !written) {
+    if (auto written = Write(entries, EditChange::Final); !written) {
         return Result<CurveKeyHandle>::Failure(written.Error());
     }
 
@@ -324,7 +324,7 @@ Result<void> TangentCurveSource::RemoveKeys(Span<const CurveKeyHandle> keys) noe
     }
 
     (void)entries.TryResize(kept); // 줄이기는 실패하지 않는다
-    return Write(entries, CurveChange::Final);
+    return Write(entries, EditChange::Final);
 }
 
 Result<void> TangentCurveSource::BeginEdit(Array<Entry>& entries, Array<uint64>& slots) noexcept {
@@ -361,7 +361,7 @@ TangentCurveSource::Entry* TangentCurveSource::FindEntry(Array<Entry>& entries,
 }
 
 Result<void> TangentCurveSource::MoveKeys(Span<const CurveKeyMove> moves,
-                                          CurveChange change) noexcept {
+                                          EditChange change) noexcept {
     Array<Entry> entries(allocator_);
     Array<uint64> slots(allocator_);
     if (auto begun = BeginEdit(entries, slots); !begun) {
@@ -389,7 +389,7 @@ Result<void> TangentCurveSource::MoveKeys(Span<const CurveKeyMove> moves,
 }
 
 Result<void> TangentCurveSource::EditKeys(Span<const CurveKeyEdit> edits,
-                                          CurveChange change) noexcept {
+                                          EditChange change) noexcept {
     Array<Entry> entries(allocator_);
     Array<uint64> slots(allocator_);
     if (auto begun = BeginEdit(entries, slots); !begun) {
@@ -429,11 +429,11 @@ Result<void> TangentCurveSource::SetExtrapolation(CurveExtrapolation before,
     curve_.postExtrapolation = after;
     // 바뀐 것을 알아채고 revision을 올린다.
     auto synced = Sync();
-    OnChanged(CurveChange::Final);
+    OnChanged(EditChange::Final);
     return synced;
 }
 
-void TangentCurveSource::OnChanged(CurveChange) noexcept {
+void TangentCurveSource::OnChanged(EditChange) noexcept {
 }
 
 } // namespace rocks::ui

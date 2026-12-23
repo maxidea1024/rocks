@@ -3,13 +3,9 @@
 #include <Core/Math/Interval.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Result.h>
+#include <ToolElements/Editing/ViewRange.h>
 
 namespace rocks::ui {
-
-// 보이는 범위의 끝이 넘지 않는 크기다(UE ClampRange).
-inline constexpr double CurveSpaceLimit = 1.0e9;
-// 보이는 범위의 가장 짧은 길이다. 더 확대하면 좌표를 구별하지 못한다.
-inline constexpr double CurveSpaceMinimumSpan = 1.0e-6;
 
 // 곡선 화면의 시간·값과 픽셀을 서로 바꾼다(Docs/Design/UiToolkit 53.12.3절 — UE
 // FCurveEditorScreenSpace). 픽셀 (0, 0)은 왼쪽 위이고 값은 위로 갈수록 크다.
@@ -33,7 +29,7 @@ public:
         return size_;
     }
 
-    // 보이는 범위다. CurveSpaceLimit 안으로 자르고 CurveSpaceMinimumSpan보다 짧으면 가운데를
+    // 보이는 범위다. ViewRangeLimit 안으로 자르고 ViewRangeMinimumSpan보다 짧으면 가운데를
     // 지켜 늘린다. 비유한이거나 거꾸로면 InvalidArgument이고 바꾸지 않는다.
     Result<void> SetView(const Interval<double>& time, const Interval<double>& value) noexcept;
     // 음수·비유한은 0으로 둔다.

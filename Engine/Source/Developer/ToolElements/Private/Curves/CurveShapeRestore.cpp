@@ -32,8 +32,8 @@ Result<void> RestoreCurveShapes(Allocator& allocator, CurveSource& source,
         }
     }
 
-    auto restored = source.EditKeys(values.View(), CurveChange::Final);
-    return restored && !modes.IsEmpty() ? source.EditKeys(modes.View(), CurveChange::Final)
+    auto restored = source.EditKeys(values.View(), EditChange::Final);
+    return restored && !modes.IsEmpty() ? source.EditKeys(modes.View(), EditChange::Final)
                                         : Move(restored);
 }
 

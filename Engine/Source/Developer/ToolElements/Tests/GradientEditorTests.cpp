@@ -31,7 +31,7 @@ public:
                       : TangentCurveSource::AddKey(time, value, shape);
     }
 
-    Result<void> MoveKeys(Span<const CurveKeyMove> moves, CurveChange change) noexcept override {
+    Result<void> MoveKeys(Span<const CurveKeyMove> moves, EditChange change) noexcept override {
         return refuse ? Result<void>::Failure(ErrorCode::Unsupported)
                       : TangentCurveSource::MoveKeys(moves, change);
     }
@@ -137,7 +137,7 @@ TEST(ToolElements_GradientEditorPairsColorKeys) {
     Array<CurveKeyView> keys(bench.allocator);
     REQUIRE(bench.green.ReadKeys(keys) && keys.Size() == 3);
     const CurveKeyMove move{keys[1].handle, 0.6, 1};
-    REQUIRE(bench.green.MoveKeys({&move, 1}, CurveChange::Final));
+    REQUIRE(bench.green.MoveKeys({&move, 1}, EditChange::Final));
     bench.editor->Refresh();
     REQUIRE(bench.Colors().Size() == 2);
     CHECK(bench.Colors()[0].time == 0 && bench.Colors()[1].time == 1);

@@ -1,4 +1,4 @@
-#include "CurvePaint.h"
+#include "../Editing/EditPaint.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -20,7 +20,7 @@ constexpr float CurvePreviewKeyAlpha = 0.25f;
 constexpr double CurvePreviewFlatHalf = 0.5;
 
 Interval<double> ShownRange(double low, double high) noexcept {
-    return high - low > CurveSpaceMinimumSpan
+    return high - low > ViewRangeMinimumSpan
                ? Interval<double>(low, high)
                : Interval<double>(low - CurvePreviewFlatHalf, high + CurvePreviewFlatHalf);
 }

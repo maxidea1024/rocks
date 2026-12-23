@@ -92,7 +92,7 @@ Result<CurveKeyHandle> CurveKeyInsertion::Insert(CurveSource& source, Span<const
     }
 
     if (!pins.IsEmpty()) {
-        if (auto pinned = source.EditKeys(pins.View(), CurveChange::Interactive); !pinned) {
+        if (auto pinned = source.EditKeys(pins.View(), EditChange::Interactive); !pinned) {
             undo_.Clear();
             return Result<CurveKeyHandle>::Failure(pinned.Error());
         }
@@ -101,7 +101,7 @@ Result<CurveKeyHandle> CurveKeyInsertion::Insert(CurveSource& source, Span<const
     auto added = source.AddKey(time, value, shape);
     if (!added) {
         if (!undo_.IsEmpty()) {
-            (void)source.EditKeys(undo_.View(), CurveChange::Final);
+            (void)source.EditKeys(undo_.View(), EditChange::Final);
         }
 
         undo_.Clear();
@@ -122,7 +122,7 @@ Result<void> CurveKeyInsertion::Revert() noexcept {
     source_ = nullptr;
     auto removed = source.RemoveKeys({&key_, 1});
     if (removed && !undo_.IsEmpty()) {
-        removed = source.EditKeys(undo_.View(), CurveChange::Final);
+        removed = source.EditKeys(undo_.View(), EditChange::Final);
     }
 
     undo_.Clear();

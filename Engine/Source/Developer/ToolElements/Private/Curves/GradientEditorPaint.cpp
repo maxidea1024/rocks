@@ -1,5 +1,5 @@
 #include "CurveKeyDrag.h"
-#include "CurvePaint.h"
+#include "../Editing/EditPaint.h"
 #include "GradientStopTable.h"
 
 #include <Base/InitializerList.h>

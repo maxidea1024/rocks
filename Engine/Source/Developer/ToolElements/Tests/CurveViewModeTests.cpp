@@ -82,8 +82,8 @@ TEST(ToolElements_CurveViewModeKeepsTheAbsoluteRange) {
 
     // 고른 키에 맞출 때도 곡선마다의 0–1로 잰다: a의 (2, 0)–(5, 0.5)는 0–1이고 여백이 1/4이다.
     bench.view->SetMode(CurveViewMode::Normalized);
-    REQUIRE(bench.view->Select(bench.KeyAt(bench.first, 0), CurveSelectMode::Replace));
-    REQUIRE(bench.view->Select(bench.KeyAt(bench.first, 1), CurveSelectMode::Add));
+    REQUIRE(bench.view->Select(bench.KeyAt(bench.first, 0), SelectMode::Replace));
+    REQUIRE(bench.view->Select(bench.KeyAt(bench.first, 1), SelectMode::Add));
     bench.view->FitSelection();
     CHECK(Near(bench.view->Space().Value().min, -0.25) &&
           Near(bench.view->Space().Value().max, 1.25));

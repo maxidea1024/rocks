@@ -7,8 +7,8 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <ToolElements/Colors/ColorPickerSettings.h>
-#include <ToolElements/Curves/CurveChange.h>
-#include <ToolElements/Curves/CurveEditListener.h>
+#include <ToolElements/Editing/EditChange.h>
+#include <ToolElements/Editing/EditListener.h>
 #include <ToolElements/Curves/GradientSources.h>
 #include <ToolElements/Curves/GradientStopMark.h>
 #include <UiCore/Element.h>
@@ -35,7 +35,7 @@ inline constexpr Vec2 GradientEditorDefaultSize{240, 75};
 // 넣고, 끌면 옮기고, 두 번 누르면 색 고르기 창, 오른쪽 클릭은 메뉴, Delete는 삭제다.
 //
 // 곡선은 CurveSource로 빌린다. 소스를 부수기 전에 SetSources({})를 부른다. 밖에서 소스를 바꿔도
-// 다음 프레임에 스스로 알아챈다. 편집마다 CurveEditListener가 한 묶음을 받는다.
+// 다음 프레임에 스스로 알아챈다. 편집마다 EditListener가 한 묶음을 받는다.
 //
 // 스레드: UI 스레드 전용이다.
 //
@@ -58,7 +58,7 @@ public:
         bool showStops = true;
         bool separateOpacity = false;
         // 편집 묶음을 듣는 곳이다. 편집기보다 오래 살아야 한다. null이면 알리지 않는다.
-        CurveEditListener* listener = nullptr;
+        EditListener* listener = nullptr;
         // 색 고르기 창의 테마·최근 색이다. 편집기보다 오래 살아야 한다. null이면 두지 않는다.
         ColorThemeStore* themes = nullptr;
     };
@@ -148,7 +148,6 @@ private:
     // 그 자리의 줄이다. 막대나 밖이면 비어 있다.
     Optional<GradientStopKind> StripAt(Vec2 local) const noexcept;
     const GradientStopMark* StopAt(Vec2 local) const noexcept;
-    Optional<Vec2> Local(Vec2 position) const noexcept;
 
     void StartPolling() noexcept;
     // 소스가 바뀌었으면 다시 읽고 선택을 맞춘다.
@@ -171,8 +170,8 @@ private:
     // 고른 정지점의 키를 옮길 준비를 하고 편집 묶음을 연다. 오류: Busy, Unsupported, 할당 실패.
     Result<void> OpenEdit(const Text& label) noexcept;
     Result<void> OpenColorEdit() noexcept;
-    Result<void> WriteTime(double time, CurveChange change) noexcept;
-    Result<void> WriteColor(const LinearColor& color, CurveChange change) noexcept;
+    Result<void> WriteTime(double time, EditChange change) noexcept;
+    Result<void> WriteColor(const LinearColor& color, EditChange change) noexcept;
     // OpenEdit로 연 편집을 확정하거나 처음 값으로 돌린다.
     Result<void> CloseEdit(bool apply) noexcept;
     // 창이나 메뉴에서 이어지는 편집이다. 처음 바꿀 때 묶음을 연다.
@@ -189,7 +188,7 @@ private:
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
     Platform platform_;
-    CurveEditListener* listener_ = nullptr;
+    EditListener* listener_ = nullptr;
     ColorThemeStore* themes_ = nullptr;
     float fontSize_ = 0;
     bool initialized_ = false;

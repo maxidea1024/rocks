@@ -20,7 +20,7 @@ inline bool Near(double value, double expected, double tolerance = 1e-5) noexcep
 }
 
 // 편집 묶음을 센다.
-struct EditLog final : CurveEditListener {
+struct EditLog final : EditListener {
     void BeginEdit(const Text&) noexcept override {
         CHECK(!open);
         open = true;
@@ -51,9 +51,9 @@ public:
     int32 final = 0;
 
 protected:
-    void OnChanged(CurveChange change) noexcept override {
+    void OnChanged(EditChange change) noexcept override {
         CHECK(!guarded || log_.open);
-        ++(change == CurveChange::Interactive ? interactive : final);
+        ++(change == EditChange::Interactive ? interactive : final);
     }
 
 public:

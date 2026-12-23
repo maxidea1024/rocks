@@ -64,7 +64,7 @@ constexpr CurveMenuExtrapolation CurveMenuExtrapolations[] = {
 void CurveView::OpenContextMenu(Vec2 local, uint32 user) noexcept {
     menuHit_ = HitTestLocal(local);
     if (menuHit_.IsKey() && !selection_.ContainsKey(menuHit_.curve, menuHit_.key)) {
-        PressPart(menuHit_, CurveSelectMode::Replace);
+        PressPart(menuHit_, SelectMode::Replace);
     }
 
     if (const Track* track = FindTrack(menuHit_.curve)) {

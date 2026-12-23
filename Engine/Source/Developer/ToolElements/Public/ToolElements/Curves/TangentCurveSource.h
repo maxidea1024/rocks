@@ -35,14 +35,14 @@ public:
     Result<CurveKeyHandle> AddKey(double time, double value,
                                   const CurveKeyShape& shape) noexcept override;
     Result<void> RemoveKeys(Span<const CurveKeyHandle> keys) noexcept override;
-    Result<void> MoveKeys(Span<const CurveKeyMove> moves, CurveChange change) noexcept override;
-    Result<void> EditKeys(Span<const CurveKeyEdit> edits, CurveChange change) noexcept override;
+    Result<void> MoveKeys(Span<const CurveKeyMove> moves, EditChange change) noexcept override;
+    Result<void> EditKeys(Span<const CurveKeyEdit> edits, EditChange change) noexcept override;
     Result<void> SetExtrapolation(CurveExtrapolation before,
                                   CurveExtrapolation after) noexcept override;
 
 protected:
     // 이 소스로 커브를 바꾼 뒤 불린다.
-    virtual void OnChanged(CurveChange change) noexcept;
+    virtual void OnChanged(EditChange change) noexcept;
 
 private:
     struct Entry;
@@ -56,7 +56,7 @@ private:
     static Entry* FindEntry(Array<Entry>& entries, Span<const uint64> slots,
                             CurveKeyHandle handle) noexcept;
     // entries로 커브를 바꾸고 자동 접선을 다시 계산한다.
-    Result<void> Write(Array<Entry>& entries, CurveChange change) noexcept;
+    Result<void> Write(Array<Entry>& entries, EditChange change) noexcept;
 
     Allocator& allocator_;
     TangentCurve& curve_;

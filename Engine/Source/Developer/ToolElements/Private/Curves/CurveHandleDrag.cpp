@@ -75,7 +75,7 @@ Result<void> CurveHandleDrag::Move(usize index, const CurveSpace& space, Vec2 pi
         }
     }
 
-    auto edited = group.source->EditKeys(group.last.View(), CurveChange::Interactive);
+    auto edited = group.source->EditKeys(group.last.View(), EditChange::Interactive);
     group.moved = group.moved || edited;
     return edited;
 }
@@ -86,7 +86,7 @@ Result<void> CurveHandleDrag::Finish() noexcept {
             continue;
         }
 
-        if (auto edited = group.source->EditKeys(group.last.View(), CurveChange::Final); !edited) {
+        if (auto edited = group.source->EditKeys(group.last.View(), EditChange::Final); !edited) {
             return edited;
         }
     }

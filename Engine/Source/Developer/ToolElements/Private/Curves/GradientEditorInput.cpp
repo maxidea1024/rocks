@@ -1,3 +1,4 @@
+#include "../Editing/ElementInput.h"
 #include "CurveKeyDrag.h"
 #include "GradientStopTable.h"
 
@@ -24,15 +25,6 @@ constexpr TextLiteral GradientMoveText =
     Loc("ToolElements.GradientEditor.MoveStop", "Move Gradient Stop", {.note = "Undo entry."});
 
 } // namespace
-
-Optional<Vec2> GradientEditor::Local(Vec2 position) const noexcept {
-    AffineTransform2D inverse;
-    if (!GetGeometry().render.TryInverse(inverse)) {
-        return {};
-    }
-
-    return inverse.Apply(position);
-}
 
 Optional<GradientStopKind> GradientEditor::StripAt(Vec2 local) const noexcept {
     const Vec2 size = GetGeometry().size;
@@ -72,7 +64,7 @@ const GradientStopMark* GradientEditor::StopAt(Vec2 local) const noexcept {
 }
 
 PointerReply GradientEditor::OnPointerEvent(const PointerEvent& event) noexcept {
-    const Optional<Vec2> local = Local(event.position);
+    const Optional<Vec2> local = LocalPoint(*this, event.position);
     if (!initialized_ || !showStops_ || !local || !table_->HasSources()) {
         return Element::OnPointerEvent(event);
     }
@@ -140,7 +132,7 @@ void GradientEditor::MoveDraggedStop(Vec2 local) noexcept {
         time = math::Clamp(time, time_.min, time_.max);
     }
 
-    if (auto moved = WriteTime(time, CurveChange::Interactive); !moved) {
+    if (auto moved = WriteTime(time, EditChange::Interactive); !moved) {
         Log::Warning(LogGradientInput, "The dragged gradient stop could not be moved: {Error}",
                      ErrorCodeName(moved.Error()));
     }

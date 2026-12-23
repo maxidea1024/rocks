@@ -25,12 +25,12 @@ public:
         : TangentCurveSource(allocator, curve, Text::FromValue("Refusing"), LinearColor::White()) {
     }
 
-    Result<void> MoveKeys(Span<const CurveKeyMove> moves, CurveChange change) noexcept override {
+    Result<void> MoveKeys(Span<const CurveKeyMove> moves, EditChange change) noexcept override {
         return refuse ? Result<void>::Failure(ErrorCode::Unsupported)
                       : TangentCurveSource::MoveKeys(moves, change);
     }
 
-    Result<void> EditKeys(Span<const CurveKeyEdit> edits, CurveChange change) noexcept override {
+    Result<void> EditKeys(Span<const CurveKeyEdit> edits, EditChange change) noexcept override {
         return refuse ? Result<void>::Failure(ErrorCode::Unsupported)
                       : TangentCurveSource::EditKeys(edits, change);
     }
@@ -49,7 +49,7 @@ const TangentCurveKey& KeyOf(const Bench& bench, usize curve, usize index) noexc
 }
 
 bool SelectKey(Bench& bench, CurveSource& source, usize index,
-               CurveSelectMode mode = CurveSelectMode::Replace) noexcept {
+               SelectMode mode = SelectMode::Replace) noexcept {
     return static_cast<bool>(bench.view->Select(bench.KeyAt(source, index), mode));
 }
 
@@ -108,7 +108,7 @@ TEST(ToolElements_CurveCommandsSetInterpolation) {
     CHECK(KeyOf(bench, 0, 0).interp == CurveInterp::Linear);
 
     // 섞이면 아무것도 체크되지 않는다.
-    REQUIRE(SelectKey(bench, bench.first, 0, CurveSelectMode::Add));
+    REQUIRE(SelectKey(bench, bench.first, 0, SelectMode::Add));
     CHECK(!bench.view->SelectionInfo().interp);
     CHECK(!commands.IsChecked(CurveInterpConstantCommand));
     CHECK(!commands.IsChecked(CurveInterpLinearCommand));
@@ -123,7 +123,7 @@ TEST(ToolElements_CurveCommandsShapeTangents) {
     bench.first.guarded = false;
     const CurveKeyEdit edit{
         .handle = bench.KeyAt(bench.first, 1).key, .arriveTangent = 0.25f, .leaveTangent = 0.75f};
-    REQUIRE(bench.first.EditKeys({&edit, 1}, CurveChange::Final));
+    REQUIRE(bench.first.EditKeys({&edit, 1}, EditChange::Final));
     bench.first.guarded = true;
 
     REQUIRE(commands.Execute(CurveStraightenCommand));
@@ -138,7 +138,7 @@ TEST(ToolElements_CurveCommandsShapeTangents) {
     bench.first.guarded = false;
     const CurveKeyEdit longer{
         .handle = bench.KeyAt(bench.first, 1).key, .arriveWeight = 2.0f, .leaveWeight = 2.5f};
-    REQUIRE(bench.first.EditKeys({&longer, 1}, CurveChange::Final));
+    REQUIRE(bench.first.EditKeys({&longer, 1}, EditChange::Final));
     bench.first.guarded = true;
     REQUIRE(commands.Process({.key = input::Key::Digit6}, false));
     const TangentCurveKey& flat = KeyOf(bench, 0, 1);
@@ -196,7 +196,7 @@ TEST(ToolElements_CurveCommandsRestoreEveryCurveOnFailure) {
     const TangentCurveKey before = KeyOf(bench, 0, 1);
     Array<CurveKeyView> keys(bench.allocator);
     REQUIRE(refusing.ReadKeys(keys) && keys.Size() == 1);
-    REQUIRE(bench.view->Select({added.Value(), keys[0].handle}, CurveSelectMode::Add));
+    REQUIRE(bench.view->Select({added.Value(), keys[0].handle}, SelectMode::Add));
 
     refusing.refuse = true;
     CHECK(!bench.view->SetSelectedInterp(CurveInterp::Constant));
@@ -222,7 +222,7 @@ TEST(ToolElements_CurveViewSetsSelectedTimeAndValue) {
 
     // 곡선마다 하나면 시간도 함께 정한다.
     REQUIRE(SelectKey(bench, bench.first, 0));
-    REQUIRE(SelectKey(bench, bench.second, 0, CurveSelectMode::Add));
+    REQUIRE(SelectKey(bench, bench.second, 0, SelectMode::Add));
     const CurveSelectionInfo& pair = bench.view->SelectionInfo();
     CHECK(pair.keyCount == 2 && pair.timeEditable && pair.editable && !pair.hasTangents);
     CHECK(pair.time && *pair.time == 2.0);
@@ -237,7 +237,7 @@ TEST(ToolElements_CurveViewSetsSelectedTimeAndValue) {
     CHECK(bench.view->SetSelectedValue(0.25) && bench.log.begun == 2);
 
     // 한 곡선에서 둘이면 시간을 정하지 못한다.
-    REQUIRE(SelectKey(bench, bench.first, 1, CurveSelectMode::Add));
+    REQUIRE(SelectKey(bench, bench.first, 1, SelectMode::Add));
     CHECK(!bench.view->SelectionInfo().timeEditable);
     auto stacked = bench.view->SetSelectedTime(4);
     CHECK(!stacked && stacked.Error() == ErrorCode::Unsupported);
@@ -298,7 +298,7 @@ TEST(ToolElements_CurveViewUsesAppShortcuts) {
     auto curve = view.Value()->AddCurve(bench.first);
     REQUIRE(curve);
     REQUIRE(view.Value()->Select({curve.Value(), bench.KeyAt(bench.first, 1).key},
-                                 CurveSelectMode::Replace));
+                                 SelectMode::Replace));
     REQUIRE(view.Value()->SetSelectedInterp(CurveInterp::Cubic, CurveTangentMode::User));
     CHECK(!view.Value()->Commands().Process({.key = input::Key::Digit6}, false));
     CHECK(view.Value()->Commands().Process({.key = input::Key::T}, false));
@@ -427,7 +427,7 @@ TEST(ToolElements_CurveKeyFieldsShowAndSetKeys) {
     CHECK(time->Value() && *time->Value() == 4.0);
 
     // 값이 다르면 글자로 알리고, 넣으면 모두 그 값이다.
-    REQUIRE(SelectKey(bench, bench.first, 0, CurveSelectMode::Add));
+    REQUIRE(SelectKey(bench, bench.first, 0, SelectMode::Add));
     CHECK(!time->IsEnabled() && value->IsEnabled());
     CHECK(!value->Value() && bench.TextOf(value) == "Multiple Values");
     REQUIRE(bench.Type(value, "0.25"));

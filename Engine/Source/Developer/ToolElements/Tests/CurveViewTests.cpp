@@ -71,15 +71,15 @@ TEST(ToolElements_CurveViewSelectsWithModifiers) {
     REQUIRE(bench.Click(bench.At(5, -0.9)));
     CHECK(bench.view->Selection().IsEmpty());
     CHECK(bench.log.begun == 0);
-    CHECK(bench.view->Select({bench.a, CurveKeyHandle{999}}, CurveSelectMode::Add).Error() ==
+    CHECK(bench.view->Select({bench.a, CurveKeyHandle{999}}, SelectMode::Add).Error() ==
           ErrorCode::NotFound);
 }
 
 TEST(ToolElements_CurveViewDragsKeysAsOneEdit) {
     Bench bench;
     REQUIRE(bench.Make());
-    REQUIRE(bench.view->Select(bench.KeyAt(bench.first, 1), CurveSelectMode::Replace));
-    REQUIRE(bench.view->Select(bench.KeyAt(bench.second, 1), CurveSelectMode::Add));
+    REQUIRE(bench.view->Select(bench.KeyAt(bench.first, 1), SelectMode::Replace));
+    REQUIRE(bench.view->Select(bench.KeyAt(bench.second, 1), SelectMode::Add));
 
     // 끌기 시작 거리 전에는 아무것도 부르지 않는다.
     const Vec2 from = bench.At(5, 0.5);
@@ -206,7 +206,7 @@ TEST(ToolElements_CurveViewAddsKeysWithTheMiddleButton) {
     CHECK(Near(bench.curves[1].Keys()[1].value, -0.5));
 
     // 빈 곳의 가운데 끌기는 고른 키를 옮긴다.
-    REQUIRE(bench.view->Select(bench.KeyAt(bench.first, 0), CurveSelectMode::Replace));
+    REQUIRE(bench.view->Select(bench.KeyAt(bench.first, 0), SelectMode::Replace));
     REQUIRE(bench.Drag(bench.At(1, 0.9), bench.At(1.5, 0.9), input::MouseButton::Middle));
     CHECK(Near(bench.curves[0].Keys()[0].time, 2.5) && bench.curves[0].KeyCount() == 4);
 }
@@ -214,7 +214,7 @@ TEST(ToolElements_CurveViewAddsKeysWithTheMiddleButton) {
 TEST(ToolElements_CurveViewAddsKeysKeepingTheShape) {
     Bench bench;
     REQUIRE(bench.Make());
-    REQUIRE(bench.view->Select(bench.KeyAt(bench.first, 0), CurveSelectMode::Replace));
+    REQUIRE(bench.view->Select(bench.KeyAt(bench.first, 0), SelectMode::Replace));
     bench.first.guarded = false;
     const CurveKeyHandle gone[] = {bench.KeyAt(bench.first, 0).key, bench.KeyAt(bench.first, 1).key,
                                    bench.KeyAt(bench.first, 2).key};
@@ -284,7 +284,7 @@ TEST(ToolElements_CurveViewPansZoomsAndFits) {
     CHECK(Near(bench.view->Space().Value().min, -0.75));
     CHECK(Near(bench.view->Space().Value().max, 0.75));
     // 키 하나에 맞추면 배율은 그대로다.
-    REQUIRE(bench.view->Select(bench.KeyAt(bench.first, 1), CurveSelectMode::Replace));
+    REQUIRE(bench.view->Select(bench.KeyAt(bench.first, 1), SelectMode::Replace));
     REQUIRE(bench.Paint());
     REQUIRE(bench.Click(bench.At(5, 0.5)));
     REQUIRE(bench.Tap(input::Key::F));
@@ -327,7 +327,7 @@ TEST(ToolElements_CurveViewRunsCommandKeys) {
 TEST(ToolElements_CurveViewFollowsOutsideChanges) {
     Bench bench;
     REQUIRE(bench.Make());
-    REQUIRE(bench.view->Select(bench.KeyAt(bench.first, 1), CurveSelectMode::Replace));
+    REQUIRE(bench.view->Select(bench.KeyAt(bench.first, 1), SelectMode::Replace));
     const uint64 samples = bench.view->SampleCount();
     bench.app.BeginFrame();
     REQUIRE(bench.Paint());

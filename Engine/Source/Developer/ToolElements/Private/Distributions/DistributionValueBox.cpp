@@ -6,7 +6,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Localization/Loc.h>
-#include <ToolElements/Curves/CurveEditListener.h>
+#include <ToolElements/Editing/EditListener.h>
 #include <ToolElements/Distributions/DistributionCustomContent.h>
 #include <ToolElements/Distributions/DistributionIcons.h>
 #include <ToolElements/Distributions/DistributionValueBox.h>
@@ -492,7 +492,7 @@ void DistributionValueBox::WriteLive(Span<const double> values) noexcept {
         }
     }
 
-    if (auto set = source_->SetValues(live_.end, values, CurveChange::Interactive); !set) {
+    if (auto set = source_->SetValues(live_.end, values, EditChange::Interactive); !set) {
         Warn("could not change the value", set.Error());
     }
 }
@@ -529,7 +529,7 @@ void DistributionValueBox::FinishLive(bool keep) noexcept {
 
         bool applied = false;
         if (keep && !same) {
-            auto set = source_->SetValues(live_.end, {values, stored}, CurveChange::Final);
+            auto set = source_->SetValues(live_.end, {values, stored}, EditChange::Final);
             applied = set.IsOk();
             if (!applied) {
                 Warn("could not keep the value", set.Error());
@@ -537,7 +537,7 @@ void DistributionValueBox::FinishLive(bool keep) noexcept {
         }
 
         if (!applied) {
-            if (auto set = source_->SetValues(live_.end, {live_.start, stored}, CurveChange::Final);
+            if (auto set = source_->SetValues(live_.end, {live_.start, stored}, EditChange::Final);
                 !set) {
                 Warn("could not restore the value", set.Error());
             }

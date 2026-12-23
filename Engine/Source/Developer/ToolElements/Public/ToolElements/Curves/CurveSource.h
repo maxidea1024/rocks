@@ -5,7 +5,7 @@
 #include <Core/Math/Interval.h>
 #include <Core/Optional.h>
 #include <Localization/Text.h>
-#include <ToolElements/Curves/CurveChange.h>
+#include <ToolElements/Editing/EditChange.h>
 #include <ToolElements/Curves/CurveKeyEdit.h>
 #include <ToolElements/Curves/CurveKeyMove.h>
 #include <ToolElements/Curves/CurveKeyView.h>
@@ -17,7 +17,7 @@ namespace rocks::ui {
 //
 // - 시간과 값은 double이다. 키는 CurveKeyHandle로 가리키고, 핸들은 키를 옮겨도 같다.
 // - 쓰기 함수는 전부 되거나 하나도 되지 않는다. 읽기 전용 곡선은 Unsupported다.
-// - 되돌리기 기록은 화면의 CurveEditListener가 묶는다. 소스는 값만 바꾼다.
+// - 되돌리기 기록은 화면의 EditListener가 묶는다. 소스는 값만 바꾼다.
 //
 // 스레드: UI 스레드 전용이다.
 class CurveSource {
@@ -47,11 +47,11 @@ public:
     virtual Result<void> RemoveKeys(Span<const CurveKeyHandle> keys) noexcept = 0;
     // 키의 시간과 값을 바꾼다. 다른 키와 시간이 같아져도 지우지 않는다. 오류: 비유한 값·겹친 핸들
     // InvalidArgument, NotFound, Unsupported, 할당 실패.
-    virtual Result<void> MoveKeys(Span<const CurveKeyMove> moves, CurveChange change) noexcept = 0;
+    virtual Result<void> MoveKeys(Span<const CurveKeyMove> moves, EditChange change) noexcept = 0;
     // 키의 모양을 바꾼다. 칸끼리의 규칙은 UE FRichCurveEditorModel::SetKeyAttributes와 같다: 자동
     // 접선 키에 접선을 주면 사용자 접선이 되고, 꺾기가 아니면 두 접선이 같이 바뀐다. 오류는
     // MoveKeys와 같다.
-    virtual Result<void> EditKeys(Span<const CurveKeyEdit> edits, CurveChange change) noexcept = 0;
+    virtual Result<void> EditKeys(Span<const CurveKeyEdit> edits, EditChange change) noexcept = 0;
     virtual Result<void> SetExtrapolation(CurveExtrapolation before,
                                           CurveExtrapolation after) noexcept = 0;
 };

@@ -161,10 +161,10 @@ Result<void> DistributionSnapshot::Write(DistributionSource& source) const noexc
     }
 
     auto written =
-        source.SetValues(DistributionEnd::Minimum, {values[0], stored}, CurveChange::Final);
+        source.SetValues(DistributionEnd::Minimum, {values[0], stored}, EditChange::Final);
     if (written && mode.form == DistributionForm::Range) {
         written =
-            source.SetValues(DistributionEnd::Maximum, {values[1], stored}, CurveChange::Final);
+            source.SetValues(DistributionEnd::Maximum, {values[1], stored}, EditChange::Final);
     }
 
     return written;

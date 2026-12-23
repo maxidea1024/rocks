@@ -51,8 +51,8 @@ public:
     using DistributionValueSource::DistributionValueSource;
 
     Result<void> SetValues(DistributionEnd end, Span<const double> values,
-                           CurveChange change) noexcept override {
-        ++(change == CurveChange::Interactive ? interactive : final);
+                           EditChange change) noexcept override {
+        ++(change == EditChange::Interactive ? interactive : final);
         // 앞의 끝은 쓰고 뒤의 끝에서 실패한다.
         return refuseMaximum && end == DistributionEnd::Maximum
                    ? Result<void>::Failure(ErrorCode::Unsupported)

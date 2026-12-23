@@ -39,7 +39,7 @@ public:
     Result<void> SetMode(const DistributionMode& mode) noexcept override;
     double Value(uint32 channel, DistributionEnd end) const noexcept override;
     Result<void> SetValues(DistributionEnd end, Span<const double> values,
-                           CurveChange change) noexcept override;
+                           EditChange change) noexcept override;
     CurveSource& Curve(uint32 channel) noexcept override;
 
 private:

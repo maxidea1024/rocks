@@ -47,7 +47,7 @@ Result<void> CurveKeyDrag::AddCurve(CurveId curve, CurveSource& source,
 }
 
 Result<void> CurveKeyDrag::Move(usize index, double time, double value, const CurveSnap& snap,
-                                CurveChange change) noexcept {
+                                EditChange change) noexcept {
     Group& group = groups_[index];
     for (usize i = 0; i < group.start.Size(); ++i) {
         const CurveKeyMove& start = group.start[i];
@@ -60,7 +60,7 @@ Result<void> CurveKeyDrag::Move(usize index, double time, double value, const Cu
 }
 
 Result<void> CurveKeyDrag::MoveTo(usize index, Optional<double> time, Optional<double> value,
-                                  CurveChange change) noexcept {
+                                  EditChange change) noexcept {
     Group& group = groups_[index];
     for (usize i = 0; i < group.start.Size(); ++i) {
         group.last[i].time = time ? *time : group.start[i].time;
@@ -72,7 +72,7 @@ Result<void> CurveKeyDrag::MoveTo(usize index, Optional<double> time, Optional<d
 
 Result<void> CurveKeyDrag::Finish() noexcept {
     for (const Group& group : groups_) {
-        if (auto moved = group.source->MoveKeys(group.last.View(), CurveChange::Final); !moved) {
+        if (auto moved = group.source->MoveKeys(group.last.View(), EditChange::Final); !moved) {
             return moved;
         }
     }
@@ -93,7 +93,7 @@ Result<void> CurveKeyDrag::RemoveOverlapped() noexcept {
 Result<void> CurveKeyDrag::Cancel() noexcept {
     Result<void> result = Result<void>::Success();
     for (const Group& group : groups_) {
-        auto restored = group.source->MoveKeys(group.start.View(), CurveChange::Final);
+        auto restored = group.source->MoveKeys(group.start.View(), EditChange::Final);
         if (!restored && result) {
             result = rocks::Move(restored);
         }

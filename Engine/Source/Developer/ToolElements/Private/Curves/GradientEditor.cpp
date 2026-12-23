@@ -655,7 +655,7 @@ Result<void> GradientEditor::OpenEdit(const Text& label) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> GradientEditor::WriteTime(double time, CurveChange change) noexcept {
+Result<void> GradientEditor::WriteTime(double time, EditChange change) noexcept {
     Result<void> written = Result<void>::Success();
     for (usize i = 0; written && i < drag_->CurveCount(); ++i) {
         written = drag_->MoveTo(i, time, {}, change);
@@ -664,7 +664,7 @@ Result<void> GradientEditor::WriteTime(double time, CurveChange change) noexcept
     return written;
 }
 
-Result<void> GradientEditor::WriteColor(const LinearColor& color, CurveChange change) noexcept {
+Result<void> GradientEditor::WriteColor(const LinearColor& color, EditChange change) noexcept {
     Result<void> written = Result<void>::Success();
     for (usize i = 0; written && i < drag_->CurveCount(); ++i) {
         const float value = Component(color, ChannelOf(drag_->CurveAt(i)));
@@ -710,7 +710,7 @@ Result<void> GradientEditor::SetSelectedTime(double time) noexcept {
         return opened;
     }
 
-    auto written = WriteTime(time, CurveChange::Interactive);
+    auto written = WriteTime(time, EditChange::Interactive);
     auto closed = CloseEdit(static_cast<bool>(written));
     return written ? Move(closed) : Move(written);
 }
@@ -744,7 +744,7 @@ Result<void> GradientEditor::SetSelectedColor(const LinearColor& color) noexcept
         return opened;
     }
 
-    auto written = WriteColor(color, CurveChange::Interactive);
+    auto written = WriteColor(color, EditChange::Interactive);
     auto closed = CloseEdit(static_cast<bool>(written));
     return written ? Move(closed) : Move(written);
 }
@@ -752,7 +752,7 @@ Result<void> GradientEditor::SetSelectedColor(const LinearColor& color) noexcept
 void GradientEditor::WriteLive(const LinearColor& color) noexcept {
     auto written = editing_ ? Result<void>::Success() : OpenColorEdit();
     if (written) {
-        written = WriteColor(color, CurveChange::Interactive);
+        written = WriteColor(color, EditChange::Interactive);
         Sync();
     }
 
