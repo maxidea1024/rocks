@@ -365,7 +365,7 @@ void TerrainEditMode::RefreshStale() noexcept {
 }
 
 bool TerrainEditMode::NeedsTick() const noexcept {
-    if (reader_.IsReading() || writer_.IsWriting() || regionFile_.IsBusy()) {
+    if (reader_.IsReading() || weights_.IsBusy() || writer_.IsWriting() || regionFile_.IsBusy()) {
         return true;
     }
 
@@ -462,10 +462,8 @@ Result<void> TerrainEditMode::AppendElements(const editor::EditorViewportView& v
     }
 
     if (kind_ == TerrainToolKind::ImportExport) {
-        const TerrainHeightReading* reading = isExporting_ ? nullptr : reader_.Reading();
-        return reading != nullptr && !reading->report.IsError()
-                   ? importGizmo_->AppendElements(reading->image.size, elements)
-                   : Result<void>::Success();
+        const Optional<TerrainFileSize> size = ImportSize();
+        return size ? importGizmo_->AppendElements(*size, elements) : Result<void>::Success();
     }
 
     // 붓 도구의 붓은 지형 표시가 그린다.

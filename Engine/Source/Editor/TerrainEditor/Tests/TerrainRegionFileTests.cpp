@@ -20,7 +20,7 @@
 #include <UiFramework/Controls/EditableTextBox.h>
 
 #include "../Private/Mode/TerrainEditText.h"
-#include "../Private/Panel/TerrainHeightFileDialog.h"
+#include "../Private/Panel/TerrainFileDialog.h"
 #include "../Private/Tools/TerrainRegionToolState.h"
 #include "TerrainTransferTestSupport.h"
 
@@ -320,7 +320,7 @@ TEST(TerrainRegionFile_PanelCells) {
     CHECK(mode.HasCopiedRegion() && save->IsEnabled());
     CHECK(notice->GetVisibility() == ui::Visibility::Visible);
     CHECK(notice->Kind() == ui::NoticeKind::Info);
-    CHECK(notice->Message() == "Imported the heights from Peak.png.");
+    CHECK(notice->Message() == "Imported Peak.png.");
 
     // 창에 붙지 않은 패널은 저장 창을 열지 못한다. 쓰기는 창이 고른 뒤에 한다.
     PressElement(*save);

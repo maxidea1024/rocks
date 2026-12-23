@@ -163,7 +163,7 @@ TEST(TerrainTransferMode_ImportIsOneUndo) {
     const usize undo = scene.Level().UndoCount();
 
     // 파일이 없으면 아무 일도 없다.
-    CHECK(!mode.CanImportHeights() && !mode.TransferNotice());
+    CHECK(!mode.CanImportFiles() && !mode.TransferNotice());
     scene.Import();
     CHECK(scene.Level().UndoCount() == undo);
 
@@ -172,7 +172,7 @@ TEST(TerrainTransferMode_ImportIsOneUndo) {
     REQUIRE(scene.Choose("Peak.png"));
     CHECK(scene.Sizing().VertexCountX() == sizing.VertexCountX());
     CHECK(scene.Sizing().VertexCountY() == sizing.VertexCountY());
-    REQUIRE(mode.CanImportHeights());
+    REQUIRE(mode.CanImportFiles());
     CHECK(!mode.TransferNotice());
 
     scene.Import();
@@ -208,14 +208,14 @@ TEST(TerrainTransferMode_OriginalAtPosition) {
     const TerrainHeightImage before = scene.Layer();
 
     REQUIRE(scene.SetPosition(IntVec2(TransferTestExtent.width, 0)));
-    CHECK(!mode.CanImportHeights());
+    CHECK(!mode.CanImportFiles());
     CHECK(scene.ShowsNotice(ui::NoticeKind::Warning, TerrainImportOutsideText()));
     const usize undo = scene.Level().UndoCount();
     scene.Import();
     CHECK(scene.Level().UndoCount() == undo && TransferScene::IsSame(scene.Layer(), before));
 
     REQUIRE(scene.SetPosition(TransferTestPosition));
-    CHECK(mode.CanImportHeights() && !mode.TransferNotice());
+    CHECK(mode.CanImportFiles() && !mode.TransferNotice());
     scene.Import();
     CHECK(scene.question.count == 0 && scene.Level().UndoCount() == undo + 1);
     CHECK(IsPatched(scene.Layer(), before, pattern, TransferTestPosition));
@@ -291,9 +291,9 @@ TEST(TerrainTransferMode_ReadsChangedFile) {
     const TerrainHeightImage pattern = TransferScene::Pattern(TransferTestExtent);
     REQUIRE(scene.WriteImage("Peak.png", pattern));
     const usize undo = scene.Level().UndoCount();
-    mode.ImportHeights(*scene.host);
+    mode.ImportFiles(*scene.host);
     CHECK(mode.IsReadingImport() && scene.Level().UndoCount() == undo);
-    CHECK(!mode.CanImportHeights());
+    CHECK(!mode.CanImportFiles());
     scene.FinishImport();
     CHECK(scene.Level().UndoCount() == undo + 1);
     CHECK(TransferScene::IsSame(scene.Layer(), pattern));
@@ -303,13 +303,13 @@ TEST(TerrainTransferMode_ReadsChangedFile) {
     CHECK(scene.Level().UndoCount() == undo + 1 && scene.question.count == 0);
     CHECK(scene.ShowsNotice(ui::NoticeKind::Warning, TerrainImportSizeChangedText()));
     REQUIRE(mode.ImportReading() != nullptr);
-    CHECK(mode.ImportReading()->image.size == TransferTestSmall && mode.CanImportHeights());
+    CHECK(mode.ImportReading()->image.size == TransferTestSmall && mode.CanImportFiles());
 
     // 다시 읽는 동안 도구를 바꾸면 넣지 않는다.
     REQUIRE(scene.WriteImage("Peak.png", pattern) && scene.Choose("Peak.png"));
     REQUIRE(
         scene.WriteImage("Peak.png", TransferScene::Flat(TransferTestExtent, TransferTestFlat)));
-    mode.ImportHeights(*scene.host);
+    mode.ImportFiles(*scene.host);
     REQUIRE(mode.IsReadingImport() && mode.SetTool(TerrainToolKind::Select));
     scene.FinishImport();
     CHECK(scene.Level().UndoCount() == undo + 1);
@@ -320,7 +320,7 @@ TEST(TerrainTransferMode_ReadsChangedFile) {
     scene.folder.Delete("Peak.png");
     scene.Import();
     REQUIRE(mode.ImportReading() != nullptr);
-    CHECK(mode.ImportReading()->report.IsError() && !mode.CanImportHeights());
+    CHECK(mode.ImportReading()->report.IsError() && !mode.CanImportFiles());
     CHECK(!mode.TransferNotice() && scene.Level().UndoCount() == undo + 1);
 }
 
@@ -344,7 +344,7 @@ TEST(TerrainTransferMode_ImportRefusals) {
         return unrecorded && SetTerrainEditLayerLocked(world, owner, layer, isLocked);
     };
     REQUIRE(setLocked(true));
-    CHECK(mode.CanImportHeights());
+    CHECK(mode.CanImportFiles());
     scene.Import();
     REQUIRE(scene.blocks.Size() == 1);
     CHECK(scene.blocks[0] == TerrainEditBlock::LayerLocked && scene.question.count == 0);
@@ -358,27 +358,27 @@ TEST(TerrainTransferMode_ImportRefusals) {
     REQUIRE(setLocked(false));
 
     scene.block = EditorModeBlock::Tryout;
-    CHECK(!mode.CanImportHeights());
+    CHECK(!mode.CanImportFiles());
     scene.Import();
     CHECK(scene.question.count == 1);
     scene.block = EditorModeBlock::None;
     {
         editor::TransactionScope drag(scene.Settings(), "Drag");
-        CHECK(!mode.CanImportHeights());
+        CHECK(!mode.CanImportFiles());
         CHECK(drag.Cancel());
     }
 
     REQUIRE(scene.SetTransform(TerrainImportTransform::Original));
     {
         editor::TransactionScope other(scene.Level(), "Other");
-        mode.ImportHeights(*scene.host);
+        mode.ImportFiles(*scene.host);
         CHECK(scene.ShowsNotice(ui::NoticeKind::Error, TerrainImportFailedText()));
         CHECK(other.Cancel());
     }
 
     CHECK(TransferScene::IsSame(scene.Layer(), before));
     REQUIRE(mode.SetTool(TerrainToolKind::Select));
-    CHECK(!mode.CanImportHeights() && !mode.CanExportHeights());
+    CHECK(!mode.CanImportFiles() && !mode.CanExportFiles());
 }
 
 // 내보낸 파일을 지형의 모서리에 다시 넣으면 바뀌는 것이 없다.
@@ -390,7 +390,7 @@ TEST(TerrainTransferMode_ExportRoundTrip) {
     TerrainEditMode& mode = *scene.Mode();
     REQUIRE(scene.SetPosition(TransferTestPosition));
     mode.SetExporting(true);
-    CHECK(!mode.CanExportHeights() && !mode.TransferNotice());
+    CHECK(!mode.CanExportFiles() && !mode.TransferNotice());
 
     // 확장자가 없으면 .png다.
     mode.ChooseExportFile(scene.folder.Path("Out"));
@@ -399,12 +399,12 @@ TEST(TerrainTransferMode_ExportRoundTrip) {
         CHECK(settings.heightmapExportFile.View() == scene.folder.Path("Out.png"));
     });
     CHECK(mode.ImportFolder().ByteCount() > 0);
-    REQUIRE(mode.CanExportHeights());
+    REQUIRE(mode.CanExportFiles());
     const usize level = scene.Level().UndoCount();
     const usize undo = scene.Settings().UndoCount();
     const TerrainHeightImage layer = scene.Layer();
-    mode.ExportHeights();
-    CHECK(mode.NeedsTick() && !mode.CanExportHeights());
+    mode.ExportFiles();
+    CHECK(mode.NeedsTick() && !mode.CanExportFiles());
     scene.FinishImport();
     CHECK(scene.ShowsNotice(ui::NoticeKind::Info, TerrainExportedText("Out.png")));
     TerrainHeightImage written;
@@ -430,14 +430,14 @@ TEST(TerrainTransferMode_ExportRoundTrip) {
     }
 
     mode.SetExporting(true);
-    REQUIRE(scene.SetExportsLayer(false) && mode.CanExportHeights());
-    mode.ExportHeights();
+    REQUIRE(scene.SetExportsLayer(false) && mode.CanExportFiles());
+    mode.ExportFiles();
     scene.FinishImport();
     REQUIRE(scene.ReadImage("Out.png", written));
     CHECK(TransferScene::IsSame(written, scene.Merged()));
     CHECK(!TransferScene::IsSame(written, layer));
     REQUIRE(scene.SetExportsLayer(true));
-    mode.ExportHeights();
+    mode.ExportFiles();
     scene.FinishImport();
     REQUIRE(scene.ReadImage("Out.png", written));
     CHECK(TransferScene::IsSame(written, layer));
@@ -458,25 +458,25 @@ TEST(TerrainTransferMode_ExportRefusals) {
     REQUIRE(format && formats.AddHeight(format.Value()));
     mode.SetExporting(true);
     mode.ChooseExportFile(scene.folder.Path("Out.txt"));
-    CHECK(!mode.CanExportHeights());
+    CHECK(!mode.CanExportFiles());
     CHECK(scene.ShowsNotice(ui::NoticeKind::Warning, TerrainExportFormatText()));
-    mode.ExportHeights();
+    mode.ExportFiles();
     CHECK(!mode.NeedsTick());
 
     mode.ChooseExportFile(scene.folder.Path("Bad.held"));
-    REQUIRE(mode.CanExportHeights() && !mode.TransferNotice());
+    REQUIRE(mode.CanExportFiles() && !mode.TransferNotice());
     scene.block = EditorModeBlock::Tryout;
-    CHECK(!mode.CanExportHeights());
+    CHECK(!mode.CanExportFiles());
     scene.block = EditorModeBlock::None;
-    mode.ExportHeights();
+    mode.ExportFiles();
     scene.FinishImport();
     CHECK(scene.ShowsNotice(ui::NoticeKind::Error,
                             Text::FromValue(import_support::GatedWriteFormat::Problem)));
-    CHECK(mode.CanExportHeights());
+    CHECK(mode.CanExportFiles());
 
     // 파일을 비우면 알림도 없다.
     mode.ChooseExportFile({});
-    CHECK(!mode.CanExportHeights() && !mode.TransferNotice());
+    CHECK(!mode.CanExportFiles() && !mode.TransferNotice());
     formats.RemoveHeight(*format.Value());
 }
 
@@ -496,22 +496,22 @@ TEST(TerrainTransferMode_LeavesWhileWriting) {
     REQUIRE(format && formats.AddHeight(format.Value()));
     mode.SetExporting(true);
     mode.ChooseExportFile(scene.folder.Path("Slow.held"));
-    REQUIRE(mode.CanExportHeights());
-    mode.ExportHeights();
+    REQUIRE(mode.CanExportFiles());
+    mode.ExportFiles();
     arrived.Wait();
-    CHECK(mode.NeedsTick() && !mode.CanExportHeights());
+    CHECK(mode.NeedsTick() && !mode.CanExportFiles());
     CHECK(scene.ShowsNotice(ui::NoticeKind::Info, TerrainExportingText("Slow.held")));
     REQUIRE(mode.SetTool(TerrainToolKind::Select));
     proceed.Open();
     scene.FinishImport();
     REQUIRE(mode.SetTool(TerrainToolKind::ImportExport) && mode.IsExporting());
-    CHECK(!mode.TransferNotice() && mode.CanExportHeights());
+    CHECK(!mode.TransferNotice() && mode.CanExportFiles());
 
     // 끝까지 쓴 파일이 남는다.
     const TerrainHeightImage layer = scene.Layer();
     mode.ChooseExportFile(scene.folder.Path("Left.png"));
-    REQUIRE(mode.CanExportHeights());
-    mode.ExportHeights();
+    REQUIRE(mode.CanExportFiles());
+    mode.ExportFiles();
     REQUIRE(scene.modes.Activate(editor::SelectionModeId));
     TerrainHeightImage written;
     REQUIRE(scene.ReadImage("Left.png", written));

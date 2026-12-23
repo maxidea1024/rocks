@@ -3,7 +3,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../Import/TerrainHeightReading.h"
+#include "../Import/TerrainSampleReading.h"
 #include "../TerrainEditorLog.h"
 #include "TerrainToolTarget.h"
 #include "TerrainToolTransaction.h"

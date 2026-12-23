@@ -22,7 +22,7 @@
 #include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Controls/VectorInputBox.h>
 
-#include "../Private/Panel/TerrainHeightFileDialog.h"
+#include "../Private/Panel/TerrainFileDialog.h"
 #include "TerrainImportTestFolder.h"
 #include "TerrainPanelTestSupport.h"
 
@@ -578,21 +578,21 @@ TEST(TerrainEditorPanel_AsksForTiles) {
     REQUIRE(env.Ready());
     PanelScene scene(env);
     REQUIRE(scene.Start(env, false) && scene.MakePanel() && scene.Update());
-    TerrainHeightFileDialog& dialog = *scene.panel->FileDialog();
+    TerrainFileDialog& dialog = *scene.panel->FileDialog();
     import_support::ImportTestFolder folder;
     REQUIRE(folder.created && folder.WriteHeights("Alps_x0_y0.r16", 8, PanelHeight) &&
             folder.WriteHeights("Alps_x1_y0.r16", 8, PanelHeight) &&
             folder.WriteHeights("Peak.r16", 8, PanelHeight));
     Array<String> picked(env.allocator);
     dialog.SetOnPicked(
-        TerrainHeightFileDialog::PickedCallback::CreateLambda([&picked](StringView path) noexcept {
+        TerrainFileDialog::PickedCallback::CreateLambda([&picked](StringView path) noexcept {
             String copy(TerrainAllocator());
             CHECK(copy.TryAssign(path) && picked.TryPushBack(Move(copy)));
         }));
     int32 asks = 0;
     ui::AppReturnType answer = ui::AppReturnType::Yes;
-    dialog.SetOnAsk(TerrainHeightFileDialog::AskCallback::CreateLambda(
-        [&](Text message, TerrainHeightFileDialog::AnswerCallback reply) noexcept {
+    dialog.SetOnAsk(TerrainFileDialog::AskCallback::CreateLambda(
+        [&](Text message, TerrainFileDialog::AnswerCallback reply) noexcept {
             CHECK(PanelShowsAs(message, "Use 'Alps_x<x>_y<y>.r16' Tiled Image?"));
             ++asks;
             reply.Execute(answer);

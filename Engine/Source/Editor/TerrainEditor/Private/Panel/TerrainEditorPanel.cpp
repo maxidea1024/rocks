@@ -7,7 +7,7 @@
 #include "../Mode/TerrainEditText.h"
 #include "../TerrainEditorLog.h"
 #include "../Tools/TerrainToolTable.h"
-#include "TerrainHeightFileDialog.h"
+#include "TerrainFileDialog.h"
 #include "TerrainPanelLayout.h"
 
 #include <Base/InitializerList.h>
@@ -154,15 +154,19 @@ Result<void> TerrainEditorPanel::Initialize(const Args& args) noexcept {
 
 Result<void> TerrainEditorPanel::BuildParts(const Args& args) noexcept {
     auto layout = SharedPtr<TerrainPanelLayout>::TryMake(allocator_, allocator_);
-    auto dialog = SharedPtr<TerrainHeightFileDialog>::TryMake(allocator_, allocator_, *this,
-                                                              shaper_, *args.formats);
-    auto regionDialog = SharedPtr<TerrainHeightFileDialog>::TryMake(allocator_, allocator_, *this,
-                                                                    shaper_, *args.formats);
+    const auto makeDialog = [&](TerrainFileDialogKind kind) noexcept {
+        return SharedPtr<TerrainFileDialog>::TryMake(allocator_, allocator_, *this, shaper_,
+                                                     *args.formats, kind);
+    };
+    auto dialog = makeDialog(TerrainFileDialogKind::Heightmap);
+    auto regionDialog = makeDialog(TerrainFileDialogKind::Heightmap);
+    auto layerDialog = makeDialog(TerrainFileDialogKind::Layer);
     auto notice = SharedPtr<ui::NoticeBox>::TryMake(allocator_, allocator_, shaper_);
     auto description = ui::MakePlainLabel(
         allocator_, shaper_, TerrainToolDescription(mode_->Tool()), ui::NormalFontSize);
     auto targets = SharedPtr<ui::TextComboBox>::TryMake(allocator_, allocator_, shaper_);
-    if (!layout || !dialog || !regionDialog || !notice || !description || !targets) {
+    if (!layout || !dialog || !regionDialog || !layerDialog || !notice || !description ||
+        !targets) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -173,20 +177,27 @@ Result<void> TerrainEditorPanel::BuildParts(const Args& args) noexcept {
     layout_ = layout.Value();
     layout_->SetOnBrowse(Delegate<void()>::CreateRaw(this, &TerrainEditorPanel::Browse));
     dialog_ = dialog.Value();
-    dialog_->SetOnPicked(TerrainHeightFileDialog::PickedCallback::CreateWeak(
-        layout_, &TerrainPanelLayout::ChooseFile));
+    dialog_->SetOnPicked(
+        TerrainFileDialog::PickedCallback::CreateWeak(layout_, &TerrainPanelLayout::ChooseFile));
     layout_->SetOnBrowseExport(
         Delegate<void()>::CreateRaw(this, &TerrainEditorPanel::BrowseExport));
-    dialog_->SetOnSaved(TerrainHeightFileDialog::PickedCallback::CreateWeak(
-        layout_, &TerrainPanelLayout::ChooseExport));
+    dialog_->SetOnSaved(
+        TerrainFileDialog::PickedCallback::CreateWeak(layout_, &TerrainPanelLayout::ChooseExport));
+    layout_->SetOnBrowseLayer(
+        Delegate<void(StringView)>::CreateRaw(this, &TerrainEditorPanel::BrowseLayer));
+    layerDialog_ = layerDialog.Value();
+    layerDialog_->SetOnPicked(TerrainFileDialog::PickedCallback::CreateWeak(
+        layout_, &TerrainPanelLayout::ChooseLayerFile));
+    layerDialog_->SetOnSaved(TerrainFileDialog::PickedCallback::CreateWeak(
+        layout_, &TerrainPanelLayout::ChooseLayerFile));
     layout_->SetOnBrowseRegion(
         Delegate<void()>::CreateRaw(this, &TerrainEditorPanel::BrowseRegion));
     layout_->SetOnSaveRegion(Delegate<void()>::CreateRaw(this, &TerrainEditorPanel::SaveRegion));
     regionDialog_ = regionDialog.Value();
-    regionDialog_->SetOnPicked(TerrainHeightFileDialog::PickedCallback::CreateWeak(
+    regionDialog_->SetOnPicked(TerrainFileDialog::PickedCallback::CreateWeak(
         layout_, &TerrainPanelLayout::ChooseRegionFile));
-    regionDialog_->SetOnSaved(TerrainHeightFileDialog::PickedCallback::CreateWeak(
-        layout_, &TerrainPanelLayout::ExportRegion));
+    regionDialog_->SetOnSaved(
+        TerrainFileDialog::PickedCallback::CreateWeak(layout_, &TerrainPanelLayout::ExportRegion));
     notice_ = notice.Value();
     description_ = description.Value();
     targets_ = targets.Value();
@@ -560,6 +571,32 @@ void TerrainEditorPanel::BrowseExport() noexcept {
 
     // 지금 정한 파일의 이름으로 시작한다. 실패는 창이 로그로 남긴다.
     (void)dialog_->Save(mode_->ImportFolder(), settings.Value()->heightmapExportFile.View());
+}
+
+void TerrainEditorPanel::BrowseLayer(StringView layer) noexcept {
+    if (mode_ == nullptr) {
+        return;
+    }
+
+    if (!mode_->IsExporting()) {
+        // 실패는 창이 로그로 남긴다.
+        (void)layerDialog_->Open(mode_->ImportFolder());
+        return;
+    }
+
+    auto borrow = mode_->Settings().Read();
+    auto settings =
+        borrow ? borrow.Value().Get() : Result<TerrainToolSettings*>::Failure(borrow.Error());
+    if (!settings) {
+        Log::Error(LogTerrainEditor, "The terrain panel could not read the tool settings: {Error}",
+                   ErrorCodeName(settings.Error()));
+        return;
+    }
+
+    // 지금 정한 파일의 이름으로 시작하고, 없으면 칠 layer의 이름이다(UE).
+    const TerrainLayerFileSettings* file = settings.Value()->FindLayerFile(layer);
+    const bool hasFile = file != nullptr && !file->exportFile.IsEmpty();
+    (void)layerDialog_->Save(mode_->ImportFolder(), hasFile ? file->exportFile.View() : layer);
 }
 
 void TerrainEditorPanel::BrowseRegion() noexcept {

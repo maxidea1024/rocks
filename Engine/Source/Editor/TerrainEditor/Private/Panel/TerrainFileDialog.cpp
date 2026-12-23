@@ -1,5 +1,5 @@
-// 높이 파일을 고르는 창(Docs/Design/Terrain 7.9.6절과 8.9.8절).
-#include "TerrainHeightFileDialog.h"
+// 높이나 칠 layer의 파일을 고르는 창(Docs/Design/Terrain 7.9.6절, 8.9.8절, 8.10.6절).
+#include "TerrainFileDialog.h"
 
 #if ROCKS_WITH_EDITOR_DATA
 
@@ -27,31 +27,35 @@ namespace {
 constexpr TextLiteral FileDialogTitle = Loc("TerrainEditor.FileDialog.Title", "Import Heightmap");
 constexpr TextLiteral FileDialogSaveTitle =
     Loc("TerrainEditor.FileDialog.Save.Title", "Export Heightmap");
+constexpr TextLiteral FileDialogLayerTitle =
+    Loc("TerrainEditor.FileDialog.Layer.Title", "Import Layer");
+constexpr TextLiteral FileDialogSaveLayerTitle =
+    Loc("TerrainEditor.FileDialog.SaveLayer.Title", "Export Layer");
 constexpr TextLiteral FileDialogTiledTitle = Loc("TerrainEditor.FileDialog.Tiled.Title", "Terrain");
 constexpr TextLiteral FileDialogTiledMessage =
     Loc("TerrainEditor.FileDialog.Tiled.Message", "Use ''{Name}'' Tiled Image?");
 
 } // namespace
 
-TerrainHeightFileDialog::TerrainHeightFileDialog(Allocator& allocator, const ui::Element& from,
-                                                 SharedPtr<ui::TextShaper> shaper,
-                                                 const TerrainFileFormatRegistry& formats) noexcept
-    : allocator_(allocator), from_(from), shaper_(Move(shaper)), formats_(formats) {
+TerrainFileDialog::TerrainFileDialog(Allocator& allocator, const ui::Element& from,
+                                     SharedPtr<ui::TextShaper> shaper,
+                                     const TerrainFileFormatRegistry& formats,
+                                     TerrainFileDialogKind kind) noexcept
+    : allocator_(allocator), from_(from), shaper_(Move(shaper)), formats_(formats), kind_(kind) {
 }
 
-Result<void> TerrainHeightFileDialog::Open(StringView folder) noexcept {
+Result<void> TerrainFileDialog::Open(StringView folder) noexcept {
     return Post(folder, {}, false);
 }
 
-Result<void> TerrainHeightFileDialog::Save(StringView folder, StringView file) noexcept {
+Result<void> TerrainFileDialog::Save(StringView folder, StringView file) noexcept {
     const auto name = Path::FileName(file);
     return Post(folder, name ? name.Value() : StringView(), true);
 }
 
-Result<void> TerrainHeightFileDialog::Post(StringView folder, StringView fileName,
-                                           bool saves) noexcept {
+Result<void> TerrainFileDialog::Post(StringView folder, StringView fileName, bool saves) noexcept {
     const auto fail = [](ErrorCode error) noexcept {
-        Log::Warning(LogTerrainEditor, "The heightmap file dialog could not open: {Error}",
+        Log::Warning(LogTerrainEditor, "The terrain file dialog could not open: {Error}",
                      ErrorCodeName(error));
         return Result<void>::Failure(error);
     };
@@ -74,10 +78,9 @@ Result<void> TerrainHeightFileDialog::Post(StringView folder, StringView fileNam
     }
 
     // 고른 파일은 모달 범위를 닫은 뒤 넘긴다. 물음 창이 그 밖에서 열린다.
-    const SharedPtr<TerrainHeightFileDialog> self = SharedFromThis();
-    auto posted =
-        service->Post(ui::SystemModalTask::CreateWeak(self, &TerrainHeightFileDialog::Run),
-                      ui::SystemModalDone::CreateWeak(self, &TerrainHeightFileDialog::Deliver));
+    const SharedPtr<TerrainFileDialog> self = SharedFromThis();
+    auto posted = service->Post(ui::SystemModalTask::CreateWeak(self, &TerrainFileDialog::Run),
+                                ui::SystemModalDone::CreateWeak(self, &TerrainFileDialog::Deliver));
     if (!posted) {
         return fail(posted.Error());
     }
@@ -87,7 +90,7 @@ Result<void> TerrainHeightFileDialog::Post(StringView folder, StringView fileNam
     return posted;
 }
 
-Result<void> TerrainHeightFileDialog::Resolve(const Text& text, String& out) const noexcept {
+Result<void> TerrainFileDialog::Resolve(const Text& text, String& out) const noexcept {
     // 풀지 못하면 Error 로그를 남기고 원문을 담는다. 그대로 연다.
     auto shown = from_.ResolveDisplayText(text, out);
     return shown || (shown.Error() != ErrorCode::OutOfMemory &&
@@ -96,10 +99,15 @@ Result<void> TerrainHeightFileDialog::Resolve(const Text& text, String& out) con
                : Move(shown);
 }
 
-Result<void> TerrainHeightFileDialog::BuildFilters() noexcept {
+Result<void> TerrainFileDialog::BuildFilters() noexcept {
     filters_.Clear();
     names_.Clear();
-    const Span<const TerrainHeightFormatRef> formats = formats_.HeightFormats();
+    return kind_ == TerrainFileDialogKind::Layer ? AddFilters(formats_.WeightFormats())
+                                                 : AddFilters(formats_.HeightFormats());
+}
+
+template <class FormatRef>
+Result<void> TerrainFileDialog::AddFilters(Span<const FormatRef> formats) noexcept {
     // 이름 배열이 자리를 옮기지 않게 먼저 잡는다.
     auto built = names_.TryReserve(formats.Size());
     for (usize index = 0; built && index < formats.Size(); ++index) {
@@ -122,11 +130,14 @@ Result<void> TerrainHeightFileDialog::BuildFilters() noexcept {
     return built;
 }
 
-Result<bool> TerrainHeightFileDialog::ShowDialog(const ui::SystemModalOwner& owner) noexcept {
+Result<bool> TerrainFileDialog::ShowDialog(const ui::SystemModalOwner& owner) noexcept {
     String title(allocator_);
     auto ready = BuildFilters();
     if (ready) {
-        ready = Resolve(Text(isSaving_ ? FileDialogSaveTitle : FileDialogTitle), title);
+        const bool isLayer = kind_ == TerrainFileDialogKind::Layer;
+        const TextLiteral& opening = isLayer ? FileDialogLayerTitle : FileDialogTitle;
+        const TextLiteral& saving = isLayer ? FileDialogSaveLayerTitle : FileDialogSaveTitle;
+        ready = Resolve(Text(isSaving_ ? saving : opening), title);
     }
 
     if (!ready) {
@@ -160,16 +171,16 @@ Result<bool> TerrainHeightFileDialog::ShowDialog(const ui::SystemModalOwner& own
     return desktop_dialogs::ShowOpenFileDialog(allocator_, args, files_);
 }
 
-void TerrainHeightFileDialog::Run(const ui::SystemModalOwner& owner) noexcept {
+void TerrainFileDialog::Run(const ui::SystemModalOwner& owner) noexcept {
     files_.Clear();
     if (const auto chosen = ShowDialog(owner); !chosen) {
         files_.Clear();
-        Log::Warning(LogTerrainEditor, "The heightmap file dialog failed: {Error}",
+        Log::Warning(LogTerrainEditor, "The terrain file dialog failed: {Error}",
                      ErrorCodeName(chosen.Error()));
     }
 }
 
-void TerrainHeightFileDialog::Deliver() noexcept {
+void TerrainFileDialog::Deliver() noexcept {
     isPending_ = false;
     if (files_.IsEmpty()) {
         return;
@@ -184,7 +195,7 @@ void TerrainHeightFileDialog::Deliver() noexcept {
     }
 }
 
-void TerrainHeightFileDialog::TakeFile(StringView path) noexcept {
+void TerrainFileDialog::TakeFile(StringView path) noexcept {
     String pattern(allocator_);
     auto asked = TerrainFileTiles::MakePattern(platform::PhysicalFileSystem(), path, pattern);
     if (asked && !pattern.IsEmpty()) {
@@ -205,16 +216,15 @@ void TerrainHeightFileDialog::TakeFile(StringView path) noexcept {
     }
 
     if (!asked) {
-        Log::Warning(LogTerrainEditor,
-                     "The heightmap tiles next to {File} could not be offered: {Error}", path,
-                     ErrorCodeName(asked.Error()));
+        Log::Warning(LogTerrainEditor, "The tiles next to {File} could not be offered: {Error}",
+                     path, ErrorCodeName(asked.Error()));
     }
 
     picked_.ExecuteIfBound(path);
 }
 
-Result<void> TerrainHeightFileDialog::Ask(Text&& message) noexcept {
-    auto answer = AnswerCallback::CreateWeak(SharedFromThis(), &TerrainHeightFileDialog::Answer);
+Result<void> TerrainFileDialog::Ask(Text&& message) noexcept {
+    auto answer = AnswerCallback::CreateWeak(SharedFromThis(), &TerrainFileDialog::Answer);
     if (ask_.IsBound()) {
         return ask_.Execute(Move(message), Move(answer));
     }
@@ -230,7 +240,7 @@ Result<void> TerrainHeightFileDialog::Ask(Text&& message) noexcept {
     return shown ? dialog.Value()->Show(from_, Move(answer)) : Move(shown);
 }
 
-void TerrainHeightFileDialog::Answer(ui::AppReturnType answer) noexcept {
+void TerrainFileDialog::Answer(ui::AppReturnType answer) noexcept {
     // 부르는 동안 다음 물음이 두 답을 바꿀 수 있다.
     const String chosen = Move(answer == ui::AppReturnType::Yes ? tiled_ : single_);
     tiled_ = String(TerrainAllocator());

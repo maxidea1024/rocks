@@ -20,7 +20,7 @@ namespace rocks {
 
 class TerrainEditMode;
 class TerrainFileFormatRegistry;
-class TerrainHeightFileDialog;
+class TerrainFileDialog;
 class TerrainPanelLayout;
 enum class TerrainToolKind : uint8;
 
@@ -105,10 +105,13 @@ public:
     ui::TextLabel* Description() const noexcept {
         return description_.Get();
     }
-    TerrainHeightFileDialog* FileDialog() const noexcept {
+    TerrainFileDialog* FileDialog() const noexcept {
         return dialog_.Get();
     }
-    TerrainHeightFileDialog* RegionFileDialog() const noexcept {
+    TerrainFileDialog* LayerFileDialog() const noexcept {
+        return layerDialog_.Get();
+    }
+    TerrainFileDialog* RegionFileDialog() const noexcept {
         return regionDialog_.Get();
     }
 
@@ -140,6 +143,7 @@ private:
     void ChooseTarget(int32 index) noexcept;
     void Browse() noexcept;
     void BrowseExport() noexcept;
+    void BrowseLayer(StringView layer) noexcept;
     void BrowseRegion() noexcept;
     void SaveRegion() noexcept;
 
@@ -150,9 +154,11 @@ private:
 
     SharedPtr<TerrainPanelLayout> layout_;
     editor::InspectorInstanceLayout layouts_[1];
-    SharedPtr<TerrainHeightFileDialog> dialog_;
+    SharedPtr<TerrainFileDialog> dialog_;
+    // 칠 layer의 파일을 고른다.
+    SharedPtr<TerrainFileDialog> layerDialog_;
     // 영역 상자의 파일을 고른다. 고른 것을 받는 곳이 다르다.
-    SharedPtr<TerrainHeightFileDialog> regionDialog_;
+    SharedPtr<TerrainFileDialog> regionDialog_;
 
     SharedPtr<ui::VerticalStack> stack_;
     SharedPtr<ui::NoticeBox> notice_;

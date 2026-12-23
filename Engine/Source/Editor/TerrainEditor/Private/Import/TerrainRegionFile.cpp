@@ -5,7 +5,7 @@
 
 #include "../Mode/TerrainEditText.h"
 #include "../TerrainEditorLog.h"
-#include "TerrainHeightReading.h"
+#include "TerrainSampleReading.h"
 
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>

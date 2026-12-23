@@ -58,7 +58,7 @@ void TerrainEditMode::ChooseImportFile(StringView file, bool flipY) noexcept {
     KeepImportFolder(path.View());
     newNotice_ = TerrainNewNotice::None;
     transferNotice_ = {};
-    afterReading_ = TerrainAfterReading::None;
+    ForgetAfterReading();
     StartReading(path.View(), flipY);
     isChoosingImport_ = reader_.IsReading();
     if (!isChoosingImport_) {
@@ -99,7 +99,7 @@ void TerrainEditMode::ChooseImportSize(const TerrainFileSize& size) noexcept {
 
     newNotice_ = TerrainNewNotice::None;
     transferNotice_ = {};
-    afterReading_ = TerrainAfterReading::None;
+    ForgetAfterReading();
     StartReading(path.View(), flipY, wanted);
     isChoosingImport_ = reader_.IsReading();
     modes_.RequestUpdate();
@@ -108,19 +108,36 @@ void TerrainEditMode::ChooseImportSize(const TerrainFileSize& size) noexcept {
 void TerrainEditMode::UpdateImport() noexcept {
     // 끌기(테두리, gizmo, 패널의 값) 안에서 바꾸면 그 undo에 섞이고, 끌기의 다음 걸음이 새 크기를
     // 덮어쓴다.
-    if (document_->History().IsOpen() || !reader_.Update()) {
+    if (document_->History().IsOpen()) {
         return;
     }
 
-    if (afterReading_ != TerrainAfterReading::None) {
-        const TerrainAfterReading next = afterReading_;
-        afterReading_ = TerrainAfterReading::None;
-        FinishRereading(next);
+    const bool isHeightDone = reader_.Update();
+    if (!weights_.Update() && !isHeightDone) {
         return;
     }
 
     // 패널이 읽은 결과를 보인다.
     modes_.RequestUpdate();
+    if (afterReading_ == TerrainAfterReading::Import) {
+        // 함께 넣을 파일을 모두 읽어야 한다.
+        if (!reader_.IsReading() && !weights_.IsLoading()) {
+            FinishImport();
+        }
+
+        return;
+    }
+
+    if (!isHeightDone) {
+        return;
+    }
+
+    if (afterReading_ == TerrainAfterReading::Create) {
+        ForgetAfterReading();
+        FinishCreateReading();
+        return;
+    }
+
     const TerrainHeightReading* reading = reader_.Reading();
     const bool isChoosing = isChoosingImport_;
     isChoosingImport_ = false;
@@ -149,7 +166,18 @@ TerrainEditMode::ChooseImportSizing(const TerrainHeightReading& reading) const n
                     : Optional<TerrainSizing>();
 }
 
+void TerrainEditMode::ForgetAfterReading() noexcept {
+    afterReading_ = TerrainAfterReading::None;
+    importing_ = {};
+    weights_.Unload();
+}
+
 void TerrainEditMode::RefreshImport() noexcept {
+    RefreshHeightmap();
+    RefreshLayerFiles();
+}
+
+void TerrainEditMode::RefreshHeightmap() noexcept {
     if (isChoosingImport_) {
         return;
     }
@@ -186,7 +214,7 @@ void TerrainEditMode::RefreshImport() noexcept {
     }
 
     // 다시 읽던 파일이 아니다(undo가 경로를 바꿨다).
-    afterReading_ = TerrainAfterReading::None;
+    ForgetAfterReading();
     StartReading(path.View(), flipY);
 }
 
@@ -198,7 +226,7 @@ void TerrainEditMode::SetImporting(bool importing) noexcept {
     }
 
     isImporting_ = importing;
-    afterReading_ = TerrainAfterReading::None;
+    ForgetAfterReading();
     newNotice_ = TerrainNewNotice::None;
     modes_.RequestUpdate();
 }
@@ -248,31 +276,14 @@ bool TerrainEditMode::ReadAgain(TerrainAfterReading next) noexcept {
     return reader_.IsReading();
 }
 
-void TerrainEditMode::FinishRereading(TerrainAfterReading next) noexcept {
-    modes_.RequestUpdate();
+void TerrainEditMode::FinishCreateReading() noexcept {
     const TerrainHeightReading* reading = reader_.Reading();
     if (reading == nullptr || reading->report.IsError()) {
         // 파일 줄이 까닭을 보인다.
         return;
     }
 
-    const bool isSameSize = reading->image.size == rereadSize_;
-    if (next == TerrainAfterReading::Import) {
-        // 읽는 동안 편집할 수 없게 되었으면 넣지 않는다.
-        if (isSameSize && CanImportHeights()) {
-            ImportNow(*reading);
-        } else if (!isSameSize) {
-            NoteTransfer(ui::NoticeKind::Warning, TerrainImportSizeChangedText());
-        } else {
-            Log::Warning(LogTerrainEditor, "The heightmap file was read again but not imported "
-                                           "because the terrain can no longer be edited");
-            NoteTransfer(ui::NoticeKind::Error, TerrainImportFailedText());
-        }
-
-        return;
-    }
-
-    if (isSameSize) {
+    if (reading->image.size == rereadSize_) {
         // 읽는 동안 Tryout이 시작했으면 만들지 않는다.
         if (CanCreateNewTerrain()) {
             CreateNow(reading);

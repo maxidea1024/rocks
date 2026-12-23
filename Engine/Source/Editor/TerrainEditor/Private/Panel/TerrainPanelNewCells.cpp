@@ -7,6 +7,7 @@
 #include "../Mode/TerrainEditMode.h"
 #include "../TerrainEditorLog.h"
 #include "../Tools/TerrainNewSizing.h"
+#include "TerrainPathCell.h"
 #include "TerrainSectionText.h"
 
 #include <Base/InitializerList.h>
@@ -22,7 +23,6 @@
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
-#include <UiFramework/Controls/ErrorHint.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Controls/SegmentOption.h>
 #include <UiFramework/Controls/SegmentedControl.h>
@@ -49,9 +49,6 @@ constexpr TextLiteral NewImportSourceText =
     Loc("TerrainEditor.Panel.Source.Import", "Import from File");
 constexpr TextLiteral NewImportSourceTip =
     Loc("TerrainEditor.Panel.Source.Import.ToolTip", "Create a new terrain from a heightmap file.");
-constexpr TextLiteral NewFileHint =
-    Loc("TerrainEditor.Panel.File.Hint", "(Please specify a heightmap)");
-constexpr TextLiteral NewBrowseText = Invariant("...");
 constexpr TextLiteral NewBrowseTip =
     Loc("TerrainEditor.Panel.File.Browse", "Choose a heightmap file.");
 constexpr TextLiteral NewFileSizeFormat =
@@ -137,65 +134,27 @@ TerrainPanelLayout::MakeModeSwitch(Allocator& allocator, Span<const ui::SegmentO
 // --- 파일
 
 TerrainPanelLayout::ElementResult TerrainPanelLayout::MakeFileCell(Allocator& allocator) noexcept {
-    auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator, allocator);
-    auto hint = SharedPtr<ui::ErrorHint>::TryMake(allocator, allocator, rowUi_.shaper);
-    auto box = SharedPtr<ui::EditableTextBox>::TryMake(allocator, allocator, rowUi_.shaper,
-                                                       rowUi_.platform, false);
-    auto browse = MakeButton(allocator, Text(NewBrowseText), Text(NewBrowseTip), false,
-                             &TerrainPanelLayout::PressBrowse);
-    if (!row || !hint || !box || !browse) {
-        return ElementResult::Failure(!row    ? row.Error()
-                                      : !hint ? hint.Error()
-                                      : !box  ? box.Error()
-                                              : browse.Error());
-    }
-
+    const WeakPtr<TerrainPanelLayout> weak = WeakFromThis();
     // 읽는 동안 다시 지은 칸도 지금 설정의 경로로 시작한다.
     shownPath_.Clear();
-    auto made = Result<void>::Success();
     Read([&](const TerrainToolSettings& settings) noexcept {
-        made = shownPath_.TryAssign(settings.heightmapFile.View());
+        LogSync(shownPath_.TryAssign(settings.heightmapFile.View()));
     });
-    if (made) {
-        made = hint.Value()->Initialize();
+    auto cell =
+        MakeTerrainPathCell(allocator, rowUi_,
+                            {.path = shownPath_.View(),
+                             .browseTip = Text(NewBrowseTip),
+                             .onBrowse = Delegate<void()>::CreateLambda([weak]() noexcept {
+                                 if (const SharedPtr<TerrainPanelLayout> self = weak.Lock()) {
+                                     self->browse_.ExecuteIfBound();
+                                 }
+                             }),
+                             .showsError = true});
+    if (!cell) {
+        return ElementResult::Failure(cell.Error());
     }
 
-    if (made) {
-        made = box.Value()->Initialize(shownPath_.View(), rowUi_.fontSize);
-    }
-
-    if (made) {
-        made = box.Value()->Editor().SetHintText(Text(NewFileHint));
-    }
-
-    if (made) {
-        made = box.Value()->SetErrorReporter(hint.Value());
-    }
-
-    if (made) {
-        made = SetFileToolTip(*box.Value(), allocator);
-    }
-
-    if (made) {
-        made = row.Value()->TryAddSlot(hint.Value(), {.alignment = ui::StackAlignment::Center});
-    }
-
-    if (made) {
-        made = row.Value()->TryAddSlot(box.Value(), {.rule = ui::StackSizeRule::Fill,
-                                                     .alignment = ui::StackAlignment::Center});
-    }
-
-    if (made) {
-        made = row.Value()->TryAddSlot(
-            browse.Value(), {.before = NewCellGap, .alignment = ui::StackAlignment::Center});
-    }
-
-    if (!made) {
-        return ElementResult::Failure(made.Error());
-    }
-
-    const WeakPtr<TerrainPanelLayout> weak = WeakFromThis();
-    box.Value()->Editor().SetOnTextCommitted(
+    cell.Value().box->Editor().SetOnTextCommitted(
         Delegate<void(StringView, ui::TextCommitReason)>::CreateLambda(
             [weak](StringView text, ui::TextCommitReason reason) noexcept {
                 const SharedPtr<TerrainPanelLayout> self = weak.Lock();
@@ -203,43 +162,30 @@ TerrainPanelLayout::ElementResult TerrainPanelLayout::MakeFileCell(Allocator& al
                     self->ApplyFile(text, reason == ui::TextCommitReason::Enter);
                 }
             }));
-    return Keep(row.Value(), Delegate<void(const TerrainToolSettings&)>::CreateLambda(
-                                 [this, target = box.Value().Get()](
-                                     const TerrainToolSettings& settings) noexcept {
-                                     SyncFile(settings, *target);
-                                 }));
+    return Keep(cell.Value().line,
+                Delegate<void(const TerrainToolSettings&)>::CreateLambda(
+                    [this, box = cell.Value().box.Get(), browse = cell.Value().browse.Get()](
+                        const TerrainToolSettings& settings) noexcept {
+                        // New에서는 체크를 보지 않는다.
+                        const bool isEnabled = shape_.tool != TerrainToolKind::ImportExport ||
+                                               settings.usesHeightmapFile;
+                        box->SetEnabled(isEnabled);
+                        browse->SetEnabled(isEnabled);
+                        SyncFile(settings, isEnabled, *box);
+                    }));
 }
 
-Result<void> TerrainPanelLayout::SetFileToolTip(ui::EditableTextBox& box,
-                                                Allocator& allocator) noexcept {
-    // 좁은 칸에서도 경로 전체를 볼 수 있다.
-    return ui::SetTextToolTip(box, allocator, rowUi_.shaper,
-                              shownPath_.IsEmpty() ? Text(NewFileHint)
-                                                   : Text::FromValue(shownPath_.View()));
-}
-
-void TerrainPanelLayout::SyncFile(const TerrainToolSettings& settings,
+void TerrainPanelLayout::SyncFile(const TerrainToolSettings& settings, bool showsError,
                                   ui::EditableTextBox& box) noexcept {
     if (mode_->IsReadingImport()) {
         // 고른 경로는 읽기가 끝나야 설정에 들어간다. 그때까지 친 글과 앞 결과를 그대로 둔다.
         return;
     }
 
-    if (settings.heightmapFile.View() != shownPath_.View()) {
-        auto shown = shownPath_.TryAssign(settings.heightmapFile.View());
-        if (shown) {
-            shown = box.Editor().SetText(shownPath_.View());
-        }
-
-        if (shown) {
-            shown = SetFileToolTip(box, allocator_);
-        }
-
-        LogSync(shown);
-    }
-
+    LogSync(
+        ShowTerrainPath(allocator_, rowUi_.shaper, settings.heightmapFile.View(), shownPath_, box));
     const TerrainHeightReading* reading = mode_->ImportReading();
-    LogSync(box.SetError(reading != nullptr && reading->report.IsError()
+    LogSync(box.SetError(showsError && reading != nullptr && reading->report.IsError()
                              ? reading->report.message.Clone()
                              : Text()));
 }
@@ -256,10 +202,6 @@ void TerrainPanelLayout::ApplyFile(StringView path, bool isForced) noexcept {
     if (isForced || !isSame) {
         mode_->ChooseImportFile(path, flipY);
     }
-}
-
-void TerrainPanelLayout::PressBrowse() noexcept {
-    browse_.ExecuteIfBound();
 }
 
 TerrainPanelLayout::ElementResult

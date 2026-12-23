@@ -53,6 +53,7 @@ struct SegmentOption;
 } // namespace ui
 
 class TerrainHeightDropperButton;
+class TerrainLayerFileRows;
 class TerrainLayerSection;
 
 // 지형 패널의 설정 줄이다(Docs/Design/Terrain 7.9.6절과 8.9.3절 — UE FLandscapeEditorDetails와
@@ -127,6 +128,12 @@ public:
         }
     }
 
+    // 칠 layer의 파일을 고르는 단추("...")가 부를 함수다. 인자는 칠 layer의 이름이다. Attach한 뒤에
+    // 부른다.
+    void SetOnBrowseLayer(Delegate<void(StringView)>&& browse) noexcept;
+    // 창이 고른 path를 그 칠 layer의 파일로 정한다. 모드를 놓았으면 아무 일도 없다.
+    void ChooseLayerFile(StringView path) noexcept;
+
     // 저장 창이 고른 path를 내보낼 파일로 정한다. 모드를 놓았으면 아무 일도 없다.
     void ChooseExport(StringView path) noexcept {
         if (mode_ != nullptr) {
@@ -175,6 +182,8 @@ private:
         // 값 칸을 만든다. isWhole이면 이름 없이 줄 전체다.
         ElementResult (TerrainPanelLayout::*make)(Allocator&) noexcept = nullptr;
         bool isWhole = false;
+        // 이름 칸을 만든다. null이면 name의 글이다.
+        ElementResult (TerrainPanelLayout::*makeName)(Allocator&) noexcept = nullptr;
         // 기본값으로 되돌린다. null이면 화살표가 없다.
         void (TerrainPanelLayout::*reset)() noexcept = nullptr;
         bool (*isDefault)(const TerrainToolSettings&) noexcept = nullptr;
@@ -198,6 +207,8 @@ private:
         String TerrainPanelLayout::* shown;
         TextLiteral browseTip;
         void (TerrainPanelLayout::*browse)() noexcept;
+        // 꺼지면 칸도 꺼지는 설정이다. null이면 늘 켜져 있다.
+        bool TerrainToolSettings::* enabledBy = nullptr;
         void (TerrainEditMode::*choose)(StringView) noexcept;
     };
 
@@ -325,6 +336,8 @@ private:
     ElementResult MakeResizeTotalCell(Allocator& allocator) noexcept;
     ElementResult MakeResizeButtons(Allocator& allocator) noexcept;
     ElementResult MakeTransferSwitch(Allocator& allocator) noexcept;
+    // Import/Export 도구의 높이 줄이다: 체크 상자와 이름.
+    ElementResult MakeHeightmapName(Allocator& allocator) noexcept;
     ElementResult MakeExportFileCell(Allocator& allocator) noexcept;
     ElementResult MakePathCell(Allocator& allocator, const PathCell& cell) noexcept;
     ElementResult MakeTransferButtons(Allocator& allocator) noexcept;
@@ -392,12 +405,9 @@ private:
     // 파일 칸의 글을 가져올 파일로 정한다. isForced가 아니면 설정과 같은 경로는 다시 읽지 않는다.
     void ApplyFile(StringView path, bool isForced) noexcept;
     void ApplyFileSize(usize index) noexcept;
-    Result<void> SetFileToolTip(ui::EditableTextBox& box, Allocator& allocator) noexcept;
-    void SyncFile(const TerrainToolSettings& settings, ui::EditableTextBox& box) noexcept;
+    void SyncFile(const TerrainToolSettings& settings, bool showsError,
+                  ui::EditableTextBox& box) noexcept;
     void SyncFileSizes(ui::TextComboBox& combo) noexcept;
-    Result<void> SetPathToolTip(StringView path, ui::EditableTextBox& box) noexcept;
-    // shown은 칸에 마지막으로 넣은 경로다.
-    void SyncPath(StringView path, String& shown, ui::EditableTextBox& box) noexcept;
 
     void ResetScale() noexcept;
     void ResetSectionSize() noexcept;
@@ -410,7 +420,6 @@ private:
     void PressCreate() noexcept;
     void PressClearSelection() noexcept;
     void PressClearRegion() noexcept;
-    void PressBrowse() noexcept;
     void PressResetRamp() noexcept;
     void PressAddRamp() noexcept;
     void PressRecenterMirror() noexcept;
@@ -436,6 +445,8 @@ private:
     editor::InspectorRefreshRequest refresh_;
     // Target Layers 묶음의 목록이다. 모드를 놓으면 null이다.
     SharedPtr<TerrainLayerSection> layers_;
+    // Import/Export 도구의 칠 layer 줄이다. 모드를 놓으면 null이다.
+    SharedPtr<TerrainLayerFileRows> fileRows_;
     // 마지막으로 지은 줄의 것이다.
     Shape shape_;
     Array<Cell> cells_{TerrainAllocator()};

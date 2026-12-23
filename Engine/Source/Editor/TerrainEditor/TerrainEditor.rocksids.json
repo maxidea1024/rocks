@@ -122,6 +122,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainLayerFileSettings::exportFile",
+      "id": "27b8817a9570482b88ef3bfc61160b44",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainLayerFileSettings::importFile",
+      "id": "1712912d33264259b9ef7d0683902a8f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainLayerFileSettings::isSelected",
+      "id": "777b4ab26e394b1ebc5a8f17ee287e2f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainLayerFileSettings::layerName",
+      "id": "021f3a6e29aa4db5b8ef5f577b45efab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainRegionToolValues::copiesAllLayers",
       "id": "9641ed08d6984f6b88dcbad0b371b214",
       "aliases": [],
@@ -236,6 +264,13 @@
       "kind": "field",
       "name": "rocks::TerrainToolSettings::importTransform",
       "id": "008d6efc30884e80801bcc1cc11c1c7f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::layerFiles",
+      "id": "7a3fbedf86f24379bb93e91fa1ad877c",
       "aliases": [],
       "retired": false
     },
@@ -395,6 +430,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainToolSettings::usesHeightmapFile",
+      "id": "044c0851f03f4404b605cba860edceca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainToolSettings::usesLayerInfoFolder",
       "id": "b469fce8ec2b4339bfc614b92d33026e",
       "aliases": [],
@@ -411,6 +453,13 @@
       "kind": "type",
       "name": "rocks::TerrainEditorUserSettings",
       "id": "77d742edc9b94a639ea13c6c250b05b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainLayerFileSettings",
+      "id": "49994779152a4b6590cef204289b3a67",
       "aliases": [],
       "retired": false
     },

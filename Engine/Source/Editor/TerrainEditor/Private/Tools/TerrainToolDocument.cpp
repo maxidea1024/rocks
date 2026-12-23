@@ -11,10 +11,12 @@
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Core/Text/StringView.h>
 #include <EditorBackend/RegistryEditing.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Object/PropertyPath.h>
 #include <Platform/PlatformMath.h>
+#include <TerrainEditor/Tools/TerrainLayerFileValues.h>
 #include <TerrainEditor/Tools/TerrainToolDocument.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
 
@@ -29,6 +31,7 @@ constexpr StringView TerrainToolBrushTitle("Change Brush Size");
 constexpr StringView TerrainToolPlacementTitle("Change New Terrain Placement");
 constexpr StringView TerrainToolImportTitle("Change Heightmap File");
 constexpr StringView TerrainToolExportTitle("Change Heightmap Export File");
+constexpr StringView TerrainToolUsesHeightmapTitle("Select Heightmap File");
 constexpr StringView TerrainToolRegionFileTitle("Change Gizmo Heightmap File");
 constexpr StringView TerrainToolFolderTitle("Set Target Layer Asset File Path");
 constexpr StringView TerrainToolUnusedTitle("Change Layer Visibility");
@@ -103,6 +106,44 @@ bool StoreImportPosition(const IntVec2& position, TerrainToolSettings& settings)
     const bool isChanged = !(settings.importPosition == kept);
     settings.importPosition = kept;
     return isChanged;
+}
+
+Result<void> StoreLayerFile(StringView layer, const TerrainLayerFileValues& values,
+                            TerrainLayerFileSettings& out) noexcept {
+    out.isSelected = values.isSelected;
+    auto copied = out.layerName.TryAssign(layer);
+    if (copied) {
+        copied = out.importFile.TryAssign(values.importFile);
+    }
+
+    return copied ? out.exportFile.TryAssign(values.exportFile) : Move(copied);
+}
+
+// now에서 layer의 값만 values로 바꾼 목록을 out에 담는다. 차례는 그대로이고 새 것은 끝이다.
+Result<void> CopyLayerFiles(const Array<TerrainLayerFileSettings>& now, StringView layer,
+                            const TerrainLayerFileValues& values, Allocator& allocator,
+                            Array<TerrainLayerFileSettings>& out) noexcept {
+    const auto add = [&](StringView name, const TerrainLayerFileValues& kept) noexcept {
+        TerrainLayerFileSettings copy(allocator);
+        auto added = StoreLayerFile(name, kept, copy);
+        return added ? out.TryPushBack(Move(copy)) : Move(added);
+    };
+    bool isAdded = values.IsDefault();
+    for (const TerrainLayerFileSettings& file : now) {
+        const bool isChanged = EqualsIgnoringAsciiCase(file.layerName.View(), layer);
+        if (isChanged && isAdded) {
+            continue;
+        }
+
+        isAdded = isAdded || isChanged;
+        if (auto added =
+                add(file.layerName.View(), isChanged ? values : TerrainLayerFileValues::Of(&file));
+            !added) {
+            return added;
+        }
+    }
+
+    return isAdded ? Result<void>::Success() : add(layer, values);
 }
 
 bool AreValidSections(int32 quads, int32 sections) noexcept {
@@ -601,6 +642,57 @@ Result<void> TerrainToolDocument::PlaceImportPosition(const IntVec2& position) n
 Result<void> TerrainToolDocument::SetExportFile(StringView file) noexcept {
     return SetPath(file, &TerrainToolSettings::heightmapExportFile, "heightmapExportFile",
                    TerrainToolExportTitle);
+}
+
+Result<void> TerrainToolDocument::SetUsesHeightmapFile(bool uses) noexcept {
+    const StringView names[] = {"usesHeightmapFile"};
+    return Change(names, TerrainToolUsesHeightmapTitle,
+                  Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+                      [uses](TerrainToolSettings& settings) noexcept {
+                          const bool isChanged = settings.usesHeightmapFile != uses;
+                          settings.usesHeightmapFile = uses;
+                          return isChanged;
+                      }));
+}
+
+Result<void> TerrainToolDocument::SetLayerFile(StringView layer,
+                                               const TerrainLayerFileValues& values,
+                                               StringView title) noexcept {
+    if (layer.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // values와 layer는 바뀔 필드의 것일 수 있다. 새 목록을 먼저 만든다.
+    Array<TerrainLayerFileSettings> files(allocator_);
+    {
+        auto borrow = Read();
+        if (!borrow) {
+            return Result<void>::Failure(borrow.Error());
+        }
+
+        auto settings = borrow.Value().Get();
+        if (!settings) {
+            return Result<void>::Failure(settings.Error());
+        }
+
+        if (TerrainLayerFileValues::Of(settings.Value()->FindLayerFile(layer)) == values) {
+            return Result<void>::Success();
+        }
+
+        if (auto copied =
+                CopyLayerFiles(settings.Value()->layerFiles, layer, values, allocator_, files);
+            !copied) {
+            return copied;
+        }
+    }
+
+    const StringView names[] = {"layerFiles"};
+    return Change(names, title,
+                  Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+                      [&files](TerrainToolSettings& settings) noexcept {
+                          settings.layerFiles = Move(files);
+                          return true;
+                      }));
 }
 
 Result<void> TerrainToolDocument::SetRegionFile(StringView file) noexcept {

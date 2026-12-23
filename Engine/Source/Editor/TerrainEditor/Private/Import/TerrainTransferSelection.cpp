@@ -1,0 +1,92 @@
+// Import/Export 도구에서 체크한 파일들(Docs/Design/Terrain 8.10.6절 TN8e2).
+#include "TerrainTransferSelection.h"
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "TerrainFileLayer.h"
+
+#include <Core/Move.h>
+#include <Core/Text/StringView.h>
+#include <TerrainEditor/Tools/TerrainToolSettings.h>
+
+namespace rocks {
+
+namespace {
+
+Result<void> ReadSelection(const TerrainToolSettings& settings, Span<const TerrainFileLayer> layers,
+                           bool isExporting, TerrainTransferSelection& out) noexcept {
+    out.usesHeightmap = settings.usesHeightmapFile;
+    out.flipY = settings.flipYAxis;
+    out.usesEditLayer = settings.exportEditLayer;
+    const String& heightmap = isExporting ? settings.heightmapExportFile : settings.heightmapFile;
+    if (auto copied = out.heightmapFile.TryAssign(heightmap.View()); !copied) {
+        return copied;
+    }
+
+    for (const TerrainFileLayer& layer : layers) {
+        const TerrainLayerFileSettings* file = settings.FindLayerFile(layer.text.View());
+        if (file == nullptr || !file->isSelected || layer.layerInfo.IsNull()) {
+            continue;
+        }
+
+        TerrainTransferSelection::Layer selected;
+        selected.name = layer.name;
+        selected.layerInfo = layer.layerInfo;
+        auto added =
+            selected.file.TryAssign((isExporting ? file->exportFile : file->importFile).View());
+        if (added) {
+            added = out.layers.TryPushBack(Move(selected));
+        }
+
+        if (!added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> TerrainTransferSelection::Read(const TerrainToolSettings& settings,
+                                            Span<const TerrainFileLayer> fileLayers,
+                                            bool isExporting) noexcept {
+    *this = {};
+    auto read = ReadSelection(settings, fileLayers, isExporting, *this);
+    if (!read) {
+        *this = {};
+    }
+
+    return read;
+}
+
+usize TerrainTransferSelection::FileCount() const noexcept {
+    usize count = usesHeightmap && !heightmapFile.IsEmpty() ? 1u : 0u;
+    for (const Layer& layer : layers) {
+        count += layer.file.IsEmpty() ? 0u : 1u;
+    }
+
+    return count;
+}
+
+bool operator==(const TerrainTransferSelection& left,
+                const TerrainTransferSelection& right) noexcept {
+    if (left.usesHeightmap != right.usesHeightmap || left.flipY != right.flipY ||
+        left.usesEditLayer != right.usesEditLayer ||
+        left.heightmapFile.View() != right.heightmapFile.View() ||
+        left.layers.Size() != right.layers.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.layers.Size(); ++index) {
+        if (!(left.layers[index] == right.layers[index])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

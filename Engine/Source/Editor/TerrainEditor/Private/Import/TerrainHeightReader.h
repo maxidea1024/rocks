@@ -4,7 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "TerrainHeightReading.h"
+#include "TerrainSampleReading.h"
 
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>

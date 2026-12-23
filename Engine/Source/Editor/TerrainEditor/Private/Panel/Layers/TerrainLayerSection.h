@@ -80,6 +80,11 @@ public:
     // 살아 있는 칸을 지금 지형에 맞춘다.
     void Refresh() noexcept;
 
+    // 줄이 부르는 명령이다. Attach한 뒤에 있다.
+    const SharedPtr<TerrainLayerCommands>& Commands() const noexcept {
+        return commands_;
+    }
+
     // 화면에 있는 목록이다. 없으면 null이다(시험).
     SharedPtr<TerrainLayerListView> ListView() const noexcept {
         return list_.Lock();

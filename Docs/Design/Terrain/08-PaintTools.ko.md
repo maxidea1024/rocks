@@ -393,9 +393,9 @@ UE의 Rebuild Materials는 두지 않는다. 조합 머티리얼은 내용으로
 
 **크기.** 골라진 파일은 모두 같은 크기여야 한다. 기준은 높이가 골라졌으면 높이 파일의 고른 크기이고, 아니면 목록에서 첫 layer 파일이다(지형과 같은 크기 후보, 없으면 첫 후보). 다른 파일은 그 크기가 후보에 없으면 줄에 "The size of this file (W×H) is not the same as the other files (W×H)."를 보이고 단추가 꺼진다. gizmo와 그림이 보이는 사각형이 모든 파일의 것이 된다. UE는 높이와 다를 때만 막는다.
 
-**단추.** 골라진 것이 하나 이상이고, 골라진 것마다 파일이 있고, Error가 없고, 기준 크기가 지형에 닿을 때 켜진다. 내보내기는 모두 쓸 수 있는 형식이고 서로 다른 파일일 때다. 두 줄의 경로나 함께 쓰는 파일(`.json`)이 겹치면 "Two exports write to the same file."을 알리고 꺼진다. UE는 말없이 덮어쓴다.
+**단추.** 골라진 것이 하나 이상이고, 골라진 것마다 파일이 있고, Error가 없고, 기준 크기가 지형에 닿을 때 켜진다. 내보내기는 모두 쓸 수 있는 형식이고 서로 다른 파일일 때다. 두 줄의 경로나 함께 쓰는 파일(`.json`)이 겹치면 "Two exports write to the same file."을 알리고 꺼진다. UE는 말없이 덮어쓴다. 골라진 것 가운데 일부만 파일이 있으면 "Choose a file for every checked row."를 알린다. 아직 아무 파일도 고르지 않았으면 알리지 않는다.
 
-**가져오기.** 크기가 지형과 다를 때의 물음은 모두에 한 번이다. Transaction 하나로 높이, layer들의 차례로 넣고 한 번 병합한다. 하나라도 실패하면 모두 되돌린다. 제목은 높이만이면 "Importing Terrain Heightmap", layer만이면 "Importing Terrain Layers", 둘 다면 "Importing Terrain Heightmap and Layers"다. UE는 파일마다 묻고 파일마다 Transaction이다. 읽는 동안 layer가 지워지거나 layer info가 바뀌었으면 넣지 않고 알린다. 다시 연 파일의 크기가 달라졌으면 멈추고 알린다.
+**가져오기.** 크기가 지형과 다를 때의 물음은 모두에 한 번이다. Transaction 하나로 높이, layer들의 차례로 넣고 한 번 병합한다. 하나라도 실패하면 모두 되돌린다. 제목은 높이만이면 "Importing Terrain Heightmap", layer만이면 "Importing Terrain Layers", 둘 다면 "Importing Terrain Heightmap and Layers"다. UE는 파일마다 묻고 파일마다 Transaction이다. 읽는 동안 고른 것, 목록의 layer, layer info 가운데 하나라도 바뀌었으면 넣지 않고 "The files or the target layers changed while the files were read. Import again."을 알린다. 다시 연 파일의 크기가 달라졌으면 멈추고 알린다.
 
 **내보내기.** 골라진 것을 모두 게임 스레드에서 읽고 작업 스레드가 차례로 쓴다. 같은 때의 지형이다. `exportEditLayer`는 weight에도 쓴다. 한 파일을 쓰지 못해도 나머지는 쓰고, 알림은 실패한 첫 파일의 까닭이다. 성공하면 하나일 때 그 이름, 여럿이면 수를 알린다.
 

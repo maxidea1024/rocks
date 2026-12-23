@@ -30,20 +30,31 @@ Text TerrainResizeFailedText() noexcept;
 // 화면에 보일 파일 이름이다. 이름이 없으면 path 전체다.
 StringView TerrainFileDisplayName(StringView path) noexcept;
 
-// 높이 파일의 알림이다(8.9.8절). file은 폴더를 뺀 파일 이름이다.
-Text TerrainExportingText(StringView file) noexcept;
-Text TerrainExportedText(StringView file) noexcept;
+// 높이와 weight 파일의 알림이다(8.9.8절, 8.10.6절). file은 폴더를 뺀 첫 파일 이름이고, count가 둘
+// 이상이면 이름 대신 수를 보인다.
+Text TerrainExportingText(StringView file, usize count = 1) noexcept;
+Text TerrainExportedText(StringView file, usize count = 1) noexcept;
 Text TerrainExportFailedText() noexcept;
+// 두 줄이 같은 파일을 쓴다.
+Text TerrainExportClashText() noexcept;
 // 내보낼 파일의 확장자가 쓸 수 있는 형식이 아니다.
 Text TerrainExportFormatText() noexcept;
-Text TerrainImportedText(StringView file) noexcept;
-// 파일의 값이 지형의 값과 모두 같다.
-Text TerrainImportUnchangedText() noexcept;
+Text TerrainImportedText(StringView file, usize count = 1) noexcept;
+// count개 파일의 값이 지형의 값과 모두 같다.
+Text TerrainImportUnchangedText(usize count = 1) noexcept;
 Text TerrainImportFailedText() noexcept;
-// 높이는 들어갔지만 edit layer를 합치지 못해 화면이 아직 옛 모양이다.
+// 값은 들어갔지만 edit layer를 합치지 못해 화면이 아직 옛 모양이다.
 Text TerrainImportNotMergedText() noexcept;
-// 높이 파일을 읽는 중이다.
+// 파일을 읽는 중이다.
 Text TerrainReadingText() noexcept;
+// 체크한 것 가운데 파일을 정하지 않은 것이 있다.
+Text TerrainTransferMissingFileText() noexcept;
+// Import를 누른 뒤 파일을 읽는 동안 고른 파일이나 칠 layer가 달라졌다.
+Text TerrainImportChangedText() noexcept;
+// 파일의 크기가 함께 가져올 다른 파일(other)과 다르다.
+Text TerrainImportMismatchText(const TerrainFileSize& file, const TerrainFileSize& other) noexcept;
+// 칠 layer에 layer info가 없어 파일을 쓸 수 없다(UE).
+Text TerrainLayerFileNoInfoText() noexcept;
 // 파일이 놓인 자리에 component가 없다.
 Text TerrainImportOutsideText() noexcept;
 // 읽은 뒤에 파일의 크기가 바뀌었다.

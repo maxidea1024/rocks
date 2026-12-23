@@ -37,8 +37,19 @@ inline constexpr TerrainFileSize TransferTestSmall{.width = 8, .height = 8};
 inline constexpr Guid TransferTestTransformField{0x008d6efc30884e80ull, 0x801bcc1cc11c1c7full};
 inline constexpr Guid TransferTestLayerField{0x6e50ce1e17ed4ab8ull, 0x86e1626e29b07c96ull};
 
-struct TransferScene : PanelScene {
-    using PanelScene::PanelScene;
+// Base는 패널을 만들 수 있는 지형 모드의 장면이다.
+template <typename Base>
+struct TransferSceneOf : Base {
+    using Base::Base;
+    using Base::FinishImport;
+    using Base::host;
+    using Base::Mode;
+    using Base::modes;
+    using Base::Settle;
+    using Base::Start;
+    using Base::tools;
+    using Base::view;
+    using Base::WithSettings;
 
     bool StartTransfer(AssetEnv& env) noexcept {
         return folder.created && Start(env) && Settle() &&
@@ -161,7 +172,7 @@ struct TransferScene : PanelScene {
 
     // 단추를 누르고, 다시 읽을 파일이 있으면 끝까지 기다린다.
     void Import() noexcept {
-        Mode()->ImportHeights(*host);
+        Mode()->ImportFiles(*host);
         FinishImport();
     }
 
@@ -208,6 +219,8 @@ struct TransferScene : PanelScene {
     ImportTestFolder folder;
     uint64 requests = 1000;
 };
+
+using TransferScene = TransferSceneOf<PanelScene>;
 
 } // namespace rocks::test::terrain_editor::transfer_support
 

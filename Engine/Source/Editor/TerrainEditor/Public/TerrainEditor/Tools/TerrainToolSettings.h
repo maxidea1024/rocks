@@ -1,16 +1,19 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
 #include <Material/MaterialBase.h>
 #include <Meta/Annotations.h>
 #include <Object/AssetId.h>
 #include <Object/Object.h>
 #include <Object/SoftObjectRef.h>
 #include <Terrain/TerrainSizing.h>
+#include <TerrainEditor/Tools/TerrainLayerFileSettings.h>
 #include <TerrainEditor/Tools/TerrainRegionToolValues.h>
 #include <TerrainTools/Brush/TerrainBrushImageValues.h>
 #include <TerrainTools/World/TerrainImportTransform.h>
@@ -45,7 +48,8 @@ public:
 
     explicit TerrainToolSettings(Allocator& allocator) noexcept
         : material(allocator), heightmapFile(allocator), heightmapExportFile(allocator),
-          brushTexture(allocator), regionHeightmapFile(allocator), layerInfoFolder(allocator) {
+          layerFiles(allocator), brushTexture(allocator), regionHeightmapFile(allocator),
+          layerInfoFolder(allocator) {
         brushTexture.asset = DefaultBrushTexture;
     }
 
@@ -55,6 +59,17 @@ public:
                              .numSubsections = sectionsPerComponent,
                              .componentCountX = componentCount.x,
                              .componentCountY = componentCount.y};
+    }
+
+    // 칠 layer의 파일 설정이다(대소문자 무시). 기본값이면 null이다.
+    const TerrainLayerFileSettings* FindLayerFile(StringView layer) const noexcept {
+        for (const TerrainLayerFileSettings& file : layerFiles) {
+            if (EqualsIgnoringAsciiCase(file.layerName.View(), layer)) {
+                return &file;
+            }
+        }
+
+        return nullptr;
     }
 
     // Resize 도구가 만들 새 크기다.
@@ -141,6 +156,16 @@ public:
                    Help = "When enabled, exports the selected edit layer. When disabled, exports "
                           "the blended result of every edit layer.")
     bool exportEditLayer = true;
+
+    // Import/Export 도구가 높이를 가져오거나 내보낼지다(8.10.6절). 저장하지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Import", DisplayName = "Import or Export Heightmap",
+                   Help = "Whether the heightmap is part of the import or export.")
+    bool usesHeightmapFile = true;
+
+    // Import/Export 도구가 칠 layer마다 쓰는 파일이다. 기본값이 아닌 것만 있다. 저장하지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Import", DisplayName = "Layer Files",
+                   Help = "The files that the paint layers are imported from or exported to.")
+    Array<TerrainLayerFileSettings> layerFiles;
 
     // component 붓의 한 변 칸 수다.
     ROCKS_PROPERTY(Edit, Category = "Brush Settings", DisplayName = "Brush Size", Min = 1, Max = 64,

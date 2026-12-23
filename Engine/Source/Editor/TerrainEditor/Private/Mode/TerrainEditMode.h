@@ -4,10 +4,13 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Import/TerrainFileLayer.h"
+#include "../Import/TerrainFileWriter.h"
 #include "../Import/TerrainHeightReader.h"
-#include "../Import/TerrainHeightReading.h"
-#include "../Import/TerrainHeightWriter.h"
 #include "../Import/TerrainRegionFile.h"
+#include "../Import/TerrainSampleReading.h"
+#include "../Import/TerrainTransferSelection.h"
+#include "../Import/TerrainWeightReader.h"
 #include "../Layers/TerrainLayerAction.h"
 #include "../Tools/TerrainAddTool.h"
 #include "../Tools/TerrainBrushEffect.h"
@@ -361,7 +364,7 @@ public:
         return resizeFailed_;
     }
 
-    // --- Import/Export(8.9.8절). 파일은 New와 함께 쓴다.
+    // --- Import/Export(8.9.8절, 8.10.6절). 높이 파일은 New와 함께 쓴다.
 
     // 가져올지(거짓) 내보낼지(참)다. 설정이 아니라 모드의 상태라 undo에 남지 않고, 모드를 껐다 켜도
     // 남는다.
@@ -370,23 +373,40 @@ public:
     }
     void SetExporting(bool exporting) noexcept;
 
-    // ImportHeights가 지금 일을 할 수 있는지다(단추가 켜지는 때): 파일을 읽었고 그 자리에
-    // component가 있다. 고칠 수 없는 layer는 ImportHeights가 알린다.
-    bool CanImportHeights() const noexcept;
-    // 읽은 파일을 대상 지형의 고른 edit layer에 넣는다. 레벨의 undo 하나다. 넣을 수 없는 까닭과,
-    // 크기가 달라 맞춰 넣어도 되는지 묻는 창은 from이 붙은 창 위에 보인다. 파일이 읽은 뒤에
-    // 바뀌었으면 다시 읽고 끝나는 대로 넣는다. 결과는 TransferNotice에 남는다. CanImportHeights가
-    // 거짓이면 아무 일도 없다.
-    void ImportHeights(const ui::Element& from) noexcept;
+    // 파일을 고를 수 있는 칠 layer다(CollectTerrainFileLayers). 패널의 줄이 된다.
+    Result<void> CollectFileLayers(Array<TerrainFileLayer>& layers) const noexcept;
+    // 높이를 가져오거나 내보낼지를 바꾼다(도구 설정의 undo 하나).
+    void SetUsesHeightmapFile(bool uses) noexcept;
+    // 칠 layer 하나를 가져오거나 내보낼지를 바꾼다(도구 설정의 undo 하나). layer는 이름이다.
+    void SetLayerFileSelected(StringView layer, bool selected) noexcept;
+    // 칠 layer의 가져오거나 내보낼 파일을 정한다(도구 설정의 undo 하나). 내보낼 파일에 확장자가
+    // 없으면 .png를 붙인다. 빈 file은 고른 것을 지운다. 가져올 파일은 작업 스레드에서 열고, 까닭은
+    // LayerFileError에 남는다. 같은 파일이면 다시 연다.
+    void ChooseLayerFile(StringView layer, StringView file) noexcept;
+    // 칠 layer를 체크했거나 파일을 정했는지다.
+    bool HasLayerFile(StringView layer) const noexcept;
+    // 칠 layer의 체크와 파일을 처음으로 되돌린다(도구 설정의 undo 하나).
+    void ResetLayerFile(StringView layer) noexcept;
+    // 칠 layer의 파일을 가져올 수 없는 까닭이다. 없거나 아직 여는 중이면 빈 글이다.
+    Text LayerFileError(Name layer) const noexcept;
 
-    // ExportHeights가 지금 일을 할 수 있는지다(단추가 켜지는 때).
-    bool CanExportHeights() const noexcept;
-    // 도구 설정대로 대상 지형의 높이를 파일로 쓴다. 높이는 바로 읽고, 쓰는 일은 작업 스레드가
-    // 한다. 쓰는 동안 모드를 끝내면 다 쓸 때까지 기다린다. 결과는 TransferNotice에 남는다.
-    // CanExportHeights가 거짓이면 아무 일도 없다.
-    void ExportHeights() noexcept;
-    // 내보낼 파일을 정한다(도구 설정의 undo 하나). 확장자가 없으면 .png를 붙인다. 빈 file은 고른
-    // 것을 지운다.
+    // ImportFiles가 지금 일을 할 수 있는지다(단추가 켜지는 때): 체크한 파일을 모두 읽을 수 있고,
+    // 크기가 같고, 그 자리에 component가 있다. 고칠 수 없는 layer는 ImportFiles가 알린다.
+    bool CanImportFiles() const noexcept;
+    // 체크한 파일을 대상 지형의 고른 edit layer에 넣는다. 레벨의 undo 하나다. 넣을 수 없는 까닭과,
+    // 크기가 달라 맞춰 넣어도 되는지 묻는 창은 from이 붙은 창 위에 보인다. weight와 바뀐 높이
+    // 파일은 작업 스레드에서 읽고 끝나는 대로 넣는다. 그동안 고른 것이 달라졌으면 넣지 않는다.
+    // 결과는 TransferNotice에 남는다. CanImportFiles가 거짓이면 아무 일도 없다.
+    void ImportFiles(const ui::Element& from) noexcept;
+
+    // ExportFiles가 지금 일을 할 수 있는지다(단추가 켜지는 때).
+    bool CanExportFiles() const noexcept;
+    // 체크한 것을 도구 설정대로 파일로 쓴다. 값은 바로 읽고, 쓰는 일은 작업 스레드가 한다. 쓰는
+    // 동안 모드를 끝내면 다 쓸 때까지 기다린다. 결과는 TransferNotice에 남는다. CanExportFiles가
+    // 거짓이면 아무 일도 없다.
+    void ExportFiles() noexcept;
+    // 높이를 내보낼 파일을 정한다(도구 설정의 undo 하나). 확장자가 없으면 .png를 붙인다. 빈 file은
+    // 고른 것을 지운다.
     void ChooseExportFile(StringView file) noexcept;
     // 패널에 보일 알림이다: 쓰는 중, 할 수 없는 까닭, 마지막 결과, 파일의 주의. 없으면 비어 있다.
     Optional<TerrainEditNotice> TransferNotice() const noexcept;
@@ -542,6 +562,9 @@ private:
     // 도구 설정이 가리키는 파일을 읽었거나 읽고 있는지 보고, 아니면 읽는다(undo와 redo가 경로를
     // 바꾼 때).
     void RefreshImport() noexcept;
+    void RefreshHeightmap() noexcept;
+    // 체크한 칠 layer의 파일을 연다. 가져오는 중이 아니면 연 것을 버린다.
+    void RefreshLayerFiles() noexcept;
     // 끝난 읽기를 받는다. 설정 문서에서 끌기가 열려 있으면 끝날 때까지 미룬다.
     void UpdateImport() noexcept;
     // size는 읽을 크기 후보다. 비어 있거나 파일에 없으면 첫 후보다.
@@ -552,8 +575,10 @@ private:
     // 바뀐 파일을 같은 크기로 다시 읽기 시작한다. 읽고 나면 next를 한다. 읽은 파일이 있을 때만
     // 부른다. 시작하지 못하면 Error 로그와 거짓이다.
     bool ReadAgain(TerrainAfterReading next) noexcept;
-    // 바뀐 파일을 다시 읽었다. 크기가 그대로면 하려던 next를 한다.
-    void FinishRereading(TerrainAfterReading next) noexcept;
+    // 읽고 나서 하려던 일을 버린다.
+    void ForgetAfterReading() noexcept;
+    // 만들려던 파일을 다시 읽었다. 크기가 그대로면 만든다.
+    void FinishCreateReading() noexcept;
     // 지금 설정으로 지형을 만들고 고른다. reading이 null이면 평평하다.
     void CreateNow(const TerrainHeightReading* reading) noexcept;
 
@@ -621,17 +646,14 @@ private:
 
     struct ImportQuestion;
 
-    // 내보내기 설정이다.
+    // 체크한 것을 내보낼 수 있는지다.
     struct ExportState {
-        bool hasFile = false;
-        // 확장자가 쓸 수 있는 형식이다.
-        bool canWrite = false;
-        // 고른 edit layer만 내보낸다.
-        bool usesLayer = true;
-
-        bool HasUnknownFormat() const noexcept {
-            return hasFile && !canWrite;
-        }
+        // 모두 쓸 수 있다.
+        bool isReady = false;
+        // 쓸 수 없는 확장자가 있다.
+        bool hasUnknownFormat = false;
+        // 둘이 같은 파일을 쓴다.
+        bool hasClash = false;
     };
 
     // 가져올 파일의 자리를 정하는 중인지다.
@@ -643,18 +665,41 @@ private:
     // 가져올 자리를 지형의 모서리로 되돌린다. undo에 남지 않는다.
     void PlaceImport() noexcept;
     void NoteTransfer(ui::NoticeKind kind, Text&& message) noexcept;
+    // 지금 체크한 것이다. 읽지 못하면 Error 로그와 아무것도 체크하지 않은 값이다.
+    TerrainTransferSelection ReadTransfer() const noexcept;
+    // 칠 layer 하나의 파일 설정을 change로 바꾸고 파일을 다시 맞춘다.
+    template <class Change>
+    void ChangeLayerFile(StringView layer, StringView title, Change&& change) noexcept;
+    void ForgetLayerReading(StringView layer) noexcept;
+    // 파일을 정한 칠 layer마다의 요청이다. 경로는 selection의 것이다.
+    Result<void> ListWeightRequests(const TerrainTransferSelection& selection,
+                                    Array<TerrainWeightReader::Request>& requests) const noexcept;
+    // 대상 지형의 정점 수다. 없거나 너무 넓으면 비어 있다.
+    Optional<TerrainFileSize> TerrainVertexSize() const noexcept;
+    // 함께 가져올 크기다(8.10.6절 "크기"). 읽은 파일이 없으면 비어 있다.
+    Optional<TerrainFileSize> ImportSize(const TerrainTransferSelection& selection) const noexcept;
+    Optional<TerrainFileSize> ImportSize() const noexcept;
+    // 체크한 파일을 읽으며 남은 첫 주의다. 없으면 null이다.
+    const TerrainFileReport*
+    ImportWarning(const TerrainTransferSelection& selection) const noexcept;
     // 파일을 넣을 수 없는 까닭이다.
     TerrainEditBlock ImportBlock() const noexcept;
     // 크기가 다른 파일을 늘이거나 잘라 맞춘다면 물을 것이다. 묻지 않아도 되면 비어 있다.
-    Optional<ImportQuestion> ImportSizeQuestion(const TerrainHeightReading& reading) const noexcept;
+    Optional<ImportQuestion> ImportSizeQuestion(const TerrainFileSize& file) const noexcept;
     // 물음에 계속한다고 답했다.
     void AcceptImportSize() noexcept;
-    // 바뀐 파일이면 다시 읽고, 아니면 바로 넣는다. CanImportHeights가 참일 때만 부른다.
+    // 체크한 것의 값을 읽고 넣는다. 읽을 것이 없으면 바로 넣는다. CanImportFiles가 참일 때만
+    // 부른다. 실패는 로그와 알림을 남긴다.
     void ContinueImport() noexcept;
-    void ImportNow(const TerrainHeightReading& reading) noexcept;
-    // 읽지 못하면 Error 로그와 파일이 없는 값이다.
-    ExportState ReadExport() const noexcept;
-    Result<void> StartExport() noexcept;
+    Result<void> StartImport() noexcept;
+    // 넣을 파일을 모두 읽었다. 그동안 달라진 것이 없으면 넣고, 읽은 weight를 버린다.
+    void FinishImport() noexcept;
+    // 읽은 것이 넣으려던 것(wanted)과 같은지다. 아니면 까닭을 알린다.
+    bool CheckImported(const TerrainTransferSelection& wanted) noexcept;
+    void ImportNow(const TerrainTransferSelection& selection) noexcept;
+    // 견주지 못하면 Error 로그와 쓸 수 없는 값이다.
+    ExportState ReadExport(const TerrainTransferSelection& selection) const noexcept;
+    Result<void> StartExport(const TerrainTransferSelection& selection) noexcept;
     // 쓰기가 끝났다. 실패는 로그에도 남는다.
     void NoteExported() noexcept;
 
@@ -827,11 +872,14 @@ private:
     // 읽기가 끝나면 도구 설정을 바꾼다(ChooseImportFile). 아니면 설정에 있는 파일을 다시 읽는
     // 것이다.
     bool isChoosingImport_ = false;
-    // 바뀐 파일을 다시 읽는 중이면 끝나고 할 일이다. rereadSize_는 바뀌기 전의 크기다.
+    // 칠 layer마다의 파일이다. Import/Export 도구에서 가져올 때만 연다.
+    TerrainWeightReader weights_;
+    // 읽는 중이면 끝나고 할 일이다. rereadSize_는 고른 때의 크기이고, importing_은 넣으려던 것이다.
     TerrainAfterReading afterReading_ = TerrainAfterReading::None;
     TerrainFileSize rereadSize_;
+    TerrainTransferSelection importing_;
 
-    TerrainHeightWriter writer_;
+    TerrainFileWriter writer_;
     // 답을 기다리는 물음이다. 놓으면 답을 듣지 않는다.
     SharedPtr<ImportQuestion> importQuestion_;
     // 마지막으로 가져오거나 내보낸 결과다.

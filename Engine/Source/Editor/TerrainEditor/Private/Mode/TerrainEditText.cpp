@@ -122,33 +122,54 @@ constexpr TextLiteral LayerAutoFillPartial =
 
 constexpr TextLiteral ExportNoticeWriting =
     Loc("TerrainEditor.Transfer.Exporting", "Exporting {File}\u2026");
-constexpr TextLiteral ExportNoticeDone =
-    Loc("TerrainEditor.Transfer.Exported", "Exported the heights to {File}.");
+constexpr TextLiteral ExportNoticeDone = Loc("TerrainEditor.Transfer.Exported", "Exported {File}.");
+constexpr TextLiteral ExportNoticeWritingFiles =
+    Loc("TerrainEditor.Transfer.ExportingFiles", "Exporting {Count} files\u2026");
+constexpr TextLiteral ExportNoticeDoneFiles =
+    Loc("TerrainEditor.Transfer.ExportedFiles", "Exported {Count} files.");
+constexpr TextLiteral ExportNoticeClash =
+    Loc("TerrainEditor.Transfer.ExportClash", "Two exports write to the same file.");
 constexpr TextLiteral ExportNoticeFailed =
     Loc("TerrainEditor.Transfer.ExportFailed",
-        "The heights could not be exported. The log has the reason.");
+        "The terrain could not be exported. The log has the reason.");
 constexpr TextLiteral ExportNoticeFormat =
     Loc("TerrainEditor.Transfer.ExportFormat",
-        "Heights cannot be written to a file with this extension.");
-constexpr TextLiteral ImportNoticeDone =
-    Loc("TerrainEditor.Transfer.Imported", "Imported the heights from {File}.");
+        "The terrain cannot be written to a file with this extension.");
+constexpr TextLiteral ImportNoticeDone = Loc("TerrainEditor.Transfer.Imported", "Imported {File}.");
+constexpr TextLiteral ImportNoticeDoneFiles =
+    Loc("TerrainEditor.Transfer.ImportedFiles", "Imported {Count} files.");
 constexpr TextLiteral ImportNoticeReading =
-    Loc("TerrainEditor.Transfer.Reading", "Reading the heightmap file\u2026");
+    Loc("TerrainEditor.Transfer.Reading", "Reading files\u2026");
 constexpr TextLiteral ImportNoticeUnchanged = Loc(
-    "TerrainEditor.Transfer.ImportUnchanged", "The terrain already has the heights of the file.");
+    "TerrainEditor.Transfer.ImportUnchanged", "The terrain already has the values of the file.");
+constexpr TextLiteral ImportNoticeUnchangedFiles =
+    Loc("TerrainEditor.Transfer.ImportUnchangedFiles",
+        "The terrain already has the values of the files.");
+constexpr TextLiteral ImportNoticeMissingFile =
+    Loc("TerrainEditor.Transfer.MissingFile", "Choose a file for every checked row.");
+constexpr TextLiteral ImportNoticeChanged =
+    Loc("TerrainEditor.Transfer.ImportChanged",
+        "The files or the target layers changed while the files were read. Import again.");
+constexpr TextLiteral ImportNoticeMismatch =
+    Loc("TerrainEditor.Transfer.ImportSizeMismatch",
+        "The size of this file ({FileWidth}\u00D7{FileHeight}) is not the same as the other files "
+        "({Width}\u00D7{Height}).");
+constexpr TextLiteral LayerFileNoInfo =
+    Loc("TerrainEditor.Transfer.LayerWithoutInfo",
+        "This layer doesn't have a valid Layer Info object assigned.");
 constexpr TextLiteral ImportNoticeFailed =
     Loc("TerrainEditor.Transfer.ImportFailed",
-        "The heights could not be imported. The log has the reason.");
+        "The files could not be imported. The log has the reason.");
 constexpr TextLiteral ImportNoticeNotMerged =
     Loc("TerrainEditor.Transfer.ImportNotMerged",
-        "The heights were imported, but the edit layers could not be merged. The log has the "
+        "The files were imported, but the edit layers could not be merged. The log has the "
         "reason.");
 constexpr TextLiteral ImportNoticeOutside =
     Loc("TerrainEditor.Transfer.ImportOutside",
         "The file does not cover any component of the terrain. Move the import position.");
 constexpr TextLiteral ImportNoticeFileSize =
     Loc("TerrainEditor.Transfer.ImportFileSizeChanged",
-        "The heightmap file changed to another size. Check the placement, then import again.");
+        "A file changed to another size. Check the placement, then import again.");
 constexpr TextLiteral ImportSizeQuestionText =
     Loc("TerrainEditor.Transfer.ImportSize.Message",
         "The import size ({FileWidth}\u00D7{FileHeight}) does not match the current Terrain "
@@ -171,8 +192,9 @@ constexpr TextLiteral DeleteToolTipText =
         "Delete the selected terrain components, or the ones under the brush.");
 constexpr TextLiteral ImportExportToolNameText =
     Loc("TerrainEditor.Tool.ImportExport", "Import Export");
-constexpr TextLiteral ImportExportToolTipText = Loc("TerrainEditor.Tool.ImportExport.Description",
-                                                    "Import or export the heights of the terrain.");
+constexpr TextLiteral ImportExportToolTipText =
+    Loc("TerrainEditor.Tool.ImportExport.Description",
+        "Import or export the heightmap and the layers of the terrain.");
 constexpr TextLiteral ResizeToolNameText = Loc("TerrainEditor.Tool.Resize", "Resize");
 constexpr TextLiteral ResizeToolTipText =
     Loc("TerrainEditor.Tool.Resize.Description", "Change the component size of the terrain.");
@@ -337,12 +359,18 @@ StringView TerrainFileDisplayName(StringView path) noexcept {
     return name && !name.Value().IsEmpty() ? name.Value() : path;
 }
 
-Text TerrainExportingText(StringView file) noexcept {
-    return ExportNoticeWriting.Format({{"File", Text::FromValue(file)}});
+Text TerrainExportingText(StringView file, usize count) noexcept {
+    return count > 1 ? ExportNoticeWritingFiles.Format({{"Count", static_cast<uint64>(count)}})
+                     : ExportNoticeWriting.Format({{"File", Text::FromValue(file)}});
 }
 
-Text TerrainExportedText(StringView file) noexcept {
-    return ExportNoticeDone.Format({{"File", Text::FromValue(file)}});
+Text TerrainExportedText(StringView file, usize count) noexcept {
+    return count > 1 ? ExportNoticeDoneFiles.Format({{"Count", static_cast<uint64>(count)}})
+                     : ExportNoticeDone.Format({{"File", Text::FromValue(file)}});
+}
+
+Text TerrainExportClashText() noexcept {
+    return Text(ExportNoticeClash);
 }
 
 Text TerrainExportFailedText() noexcept {
@@ -353,12 +381,32 @@ Text TerrainExportFormatText() noexcept {
     return Text(ExportNoticeFormat);
 }
 
-Text TerrainImportedText(StringView file) noexcept {
-    return ImportNoticeDone.Format({{"File", Text::FromValue(file)}});
+Text TerrainImportedText(StringView file, usize count) noexcept {
+    return count > 1 ? ImportNoticeDoneFiles.Format({{"Count", static_cast<uint64>(count)}})
+                     : ImportNoticeDone.Format({{"File", Text::FromValue(file)}});
 }
 
-Text TerrainImportUnchangedText() noexcept {
-    return Text(ImportNoticeUnchanged);
+Text TerrainImportUnchangedText(usize count) noexcept {
+    return Text(count > 1 ? ImportNoticeUnchangedFiles : ImportNoticeUnchanged);
+}
+
+Text TerrainTransferMissingFileText() noexcept {
+    return Text(ImportNoticeMissingFile);
+}
+
+Text TerrainImportChangedText() noexcept {
+    return Text(ImportNoticeChanged);
+}
+
+Text TerrainImportMismatchText(const TerrainFileSize& file, const TerrainFileSize& other) noexcept {
+    return ImportNoticeMismatch.Format({{"FileWidth", file.width},
+                                        {"FileHeight", file.height},
+                                        {"Width", other.width},
+                                        {"Height", other.height}});
+}
+
+Text TerrainLayerFileNoInfoText() noexcept {
+    return Text(LayerFileNoInfo);
 }
 
 Text TerrainReadingText() noexcept {

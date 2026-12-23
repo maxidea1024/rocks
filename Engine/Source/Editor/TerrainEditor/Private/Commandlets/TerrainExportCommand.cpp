@@ -4,7 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Import/TerrainExportPath.h"
-#include "../Import/TerrainHeightTransfer.h"
+#include "../Import/TerrainFileTransfer.h"
 #include "../Mode/TerrainEditText.h"
 #include "TerrainCommandReport.h"
 #include "TerrainCommandTarget.h"

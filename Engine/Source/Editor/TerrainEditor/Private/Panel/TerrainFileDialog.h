@@ -4,7 +4,10 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "TerrainFileDialogKind.h"
+
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
@@ -27,31 +30,32 @@ enum class AppReturnType : uint8;
 
 } // namespace ui
 
-// 높이 파일을 고르는 창이다(Docs/Design/Terrain 7.9.6절과 8.9.8절 — UE
-// OnHeightmapFilenameButtonClicked). 등록된 높이 형식으로 OS 파일 창을 연다. 열 파일이 타일 가운데
+// 높이나 칠 layer의 파일을 고르는 창이다(Docs/Design/Terrain 7.9.6절, 8.9.8절, 8.10.6절 — UE
+// OnHeightmapFilenameButtonClicked). 등록된 형식으로 OS 파일 창을 연다. 열 파일이 타일 가운데
 // 하나면 타일 전체를 쓸지 묻는다. 저장할 파일은 쓸 수 있는 형식만 보이고 묻지 않는다.
 //
 // 사용 예:
-//   auto dialog = SharedPtr<TerrainHeightFileDialog>::TryMake(allocator, allocator, panel, shaper,
-//                                                             service.FileFormats());
+//   auto dialog = SharedPtr<TerrainFileDialog>::TryMake(allocator, allocator, panel, shaper,
+//                                                       service.FileFormats(),
+//                                                       TerrainFileDialogKind::Heightmap);
 //   dialog.Value()->SetOnPicked(onPicked);        // 고른 경로(타일이면 자리 표시가 든 경로)
 //   auto opened = dialog.Value()->Open(mode.ImportFolder());
 //
 // 수명: from(창을 띄울 자리와 문구의 언어를 정하는 요소), formats는 이 객체보다 오래 산다. 창이
 // 열린 동안 이 객체가 사라지면 결과를 버린다. UI 스레드 전용이다.
-class TerrainHeightFileDialog final : public EnableSharedFromThis<TerrainHeightFileDialog> {
+class TerrainFileDialog final : public EnableSharedFromThis<TerrainFileDialog> {
 public:
     using PickedCallback = Delegate<void(StringView)>;
     using AnswerCallback = Delegate<void(ui::AppReturnType)>;
     // 물음 창을 띄운다. 답은 answer로 온다. 오류: 띄우지 못함(answer는 불리지 않는다).
     using AskCallback = Delegate<Result<void>(Text message, AnswerCallback answer)>;
 
-    TerrainHeightFileDialog(Allocator& allocator, const ui::Element& from,
-                            SharedPtr<ui::TextShaper> shaper,
-                            const TerrainFileFormatRegistry& formats) noexcept;
+    TerrainFileDialog(Allocator& allocator, const ui::Element& from,
+                      SharedPtr<ui::TextShaper> shaper, const TerrainFileFormatRegistry& formats,
+                      TerrainFileDialogKind kind) noexcept;
 
-    TerrainHeightFileDialog(const TerrainHeightFileDialog&) = delete;
-    TerrainHeightFileDialog& operator=(const TerrainHeightFileDialog&) = delete;
+    TerrainFileDialog(const TerrainFileDialog&) = delete;
+    TerrainFileDialog& operator=(const TerrainFileDialog&) = delete;
 
     void SetOnPicked(PickedCallback&& picked) noexcept {
         picked_ = Move(picked);
@@ -87,6 +91,8 @@ private:
     Result<bool> ShowDialog(const ui::SystemModalOwner& owner) noexcept;
     // 저장할 때는 쓸 수 있는 형식만 담는다.
     Result<void> BuildFilters() noexcept;
+    template <class FormatRef>
+    Result<void> AddFilters(Span<const FormatRef> formats) noexcept;
     Result<void> Resolve(const Text& text, String& out) const noexcept;
     Result<void> Ask(Text&& message) noexcept;
     void Answer(ui::AppReturnType answer) noexcept;
@@ -95,6 +101,7 @@ private:
     const ui::Element& from_;
     SharedPtr<ui::TextShaper> shaper_;
     const TerrainFileFormatRegistry& formats_;
+    TerrainFileDialogKind kind_;
     PickedCallback picked_;
     PickedCallback saved_;
     AskCallback ask_;

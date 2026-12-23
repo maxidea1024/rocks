@@ -4,6 +4,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Import/TerrainSampleReading.h"
+
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
 #include <TerrainTools/World/TerrainCreateParams.h>
@@ -13,7 +15,6 @@ namespace rocks {
 class TerrainEditorWorldService;
 class TerrainToolSettings;
 class TerrainToolTarget;
-struct TerrainHeightReading;
 
 // 새 지형 화면의 값으로 지형을 만든다(Docs/Design/Terrain 7.9.6절 — UE
 // FLandscapeEditorDetailCustomization_NewLandscape::OnCreateButtonClicked).

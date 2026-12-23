@@ -15,6 +15,9 @@ struct TerrainLayerEntry;
 
 // Target Layers의 줄이 보이는 글과 색이다(Docs/Design/Terrain 8.10.5절).
 
+// 구멍의 이름이다.
+Text TerrainVisibilityLayerText() noexcept;
+
 Text TerrainBlendMethodText(TerrainLayerBlendMethod method) noexcept;
 
 // 줄의 섞기 방식 글이다. 이름 있는 섞기 묶음이면 묶음 이름을 덧붙인다. layer info가 없으면 빈

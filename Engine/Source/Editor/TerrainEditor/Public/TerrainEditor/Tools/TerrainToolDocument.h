@@ -30,6 +30,7 @@ namespace rocks {
 
 class NamePool;
 class TypeRegistry;
+struct TerrainLayerFileValues;
 
 // 지형 편집 모드의 설정 문서다(Docs/Design/Terrain 7.9.4절). 자기 Registry에 TerrainToolSettings
 // 하나를 두고 편집 명령과 undo를 준다. 패널의 Inspector는 Document()·Commands()·Settings()를 받고,
@@ -157,6 +158,14 @@ public:
     // 높이를 내보낼 파일을 바꾼다(undo 하나). 같으면 기록이 없다. 오류: 편집 명령의 거부와
     // 실패(Warning), 할당 실패 OutOfMemory.
     Result<void> SetExportFile(StringView file) noexcept;
+    // Import/Export 도구가 높이를 가져오거나 내보낼지를 바꾼다(undo 하나). 같으면 기록이 없다.
+    // 오류: 편집 명령의 거부와 실패(Warning).
+    Result<void> SetUsesHeightmapFile(bool uses) noexcept;
+    // 칠 layer 하나의 파일 설정을 바꾼다(undo 하나). 기본값이면 목록에서 뺀다. 같으면 기록이 없다.
+    // values의 글은 지금 설정의 것이어도 된다. title은 undo 메뉴에 보이는 이름이다. 오류: 빈 이름은
+    // InvalidArgument, 편집 명령의 거부와 실패(Warning), 할당 실패 OutOfMemory.
+    Result<void> SetLayerFile(StringView layer, const TerrainLayerFileValues& values,
+                              StringView title) noexcept;
     // 영역 상자로 읽어들일 높이 파일을 바꾼다. 규칙과 오류는 SetExportFile과 같다.
     Result<void> SetRegionFile(StringView file) noexcept;
     // 새 layer info를 두는 폴더(8.10.4절)와 그것을 쓸지를 한 번에 바꾼다(undo 하나). 같으면 기록이

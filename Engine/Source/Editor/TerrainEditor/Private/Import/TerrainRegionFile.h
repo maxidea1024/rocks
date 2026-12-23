@@ -6,7 +6,7 @@
 
 #include "../Mode/TerrainEditNotice.h"
 #include "TerrainHeightReader.h"
-#include "TerrainHeightWriter.h"
+#include "TerrainFileWriter.h"
 
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/SharedPtr.h>
@@ -37,7 +37,7 @@ class FileSystem;
 //   }
 //   file.UpdateWriting(true);                          // 프레임마다
 //
-// 스레드와 수명은 TerrainHeightReader와 TerrainHeightWriter의 것이다.
+// 스레드와 수명은 TerrainHeightReader와 TerrainFileWriter의 것이다.
 class TerrainRegionFile final {
 public:
     explicit TerrainRegionFile(platform::FileSystem& files) noexcept
@@ -85,7 +85,7 @@ private:
     void LogWriting() const noexcept;
 
     TerrainHeightReader reader_;
-    TerrainHeightWriter writer_;
+    TerrainFileWriter writer_;
     Optional<TerrainEditNotice> notice_;
 };
 

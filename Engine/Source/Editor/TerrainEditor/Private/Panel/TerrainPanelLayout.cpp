@@ -10,6 +10,7 @@
 #include "../Mode/TerrainEditText.h"
 #include "../TerrainEditorLog.h"
 #include "../Tools/TerrainToolTable.h"
+#include "Layers/TerrainLayerFileRows.h"
 #include "Layers/TerrainLayerSection.h"
 #include "TerrainHeightDropperButton.h"
 
@@ -52,6 +53,8 @@ constexpr StringView PanelFields[] = {"quadsPerSection",
                                       "importPosition",
                                       "heightmapExportFile",
                                       "exportEditLayer",
+                                      "usesHeightmapFile",
+                                      "layerFiles",
                                       "brushComponentSize",
                                       "sculpt",
                                       "paint",
@@ -141,8 +144,15 @@ TerrainPanelLayout::~TerrainPanelLayout() = default;
 
 Result<void> TerrainPanelLayout::Attach(TerrainEditMode& mode) noexcept {
     auto layers = SharedPtr<TerrainLayerSection>::TryMake(allocator_, allocator_);
+    auto files = SharedPtr<TerrainLayerFileRows>::TryMake(allocator_, allocator_);
     auto made = layers ? layers.Value()->Attach(mode) : Result<void>::Failure(layers.Error());
+    if (made && !files) {
+        made = Result<void>::Failure(files.Error());
+    }
+
     if (made) {
+        files.Value()->Attach(mode, layers.Value()->Commands());
+        fileRows_ = Move(files.Value());
         layers_ = Move(layers.Value());
         mode_ = &mode;
     }
@@ -159,6 +169,11 @@ void TerrainPanelLayout::Detach() noexcept {
     }
 
     dropper_ = {};
+    if (fileRows_) {
+        fileRows_->Detach();
+        fileRows_.Reset();
+    }
+
     if (layers_) {
         layers_->Detach();
         layers_.Reset();
@@ -166,6 +181,16 @@ void TerrainPanelLayout::Detach() noexcept {
 
     mode_ = nullptr;
     cells_.Clear();
+}
+
+void TerrainPanelLayout::SetOnBrowseLayer(Delegate<void(StringView)>&& browse) noexcept {
+    fileRows_->SetOnBrowse(Move(browse));
+}
+
+void TerrainPanelLayout::ChooseLayerFile(StringView path) noexcept {
+    if (fileRows_) {
+        fileRows_->Choose(path);
+    }
 }
 
 // --- 줄
@@ -228,6 +253,10 @@ editor::InspectorCustomRow TerrainPanelLayout::MakeRow(Row&& row) noexcept {
     custom.name = Move(row.name);
     custom.toolTip = Move(row.toolTip);
     (row.isWhole ? custom.makeWholeRow : custom.makeValue) = MakeFactory(row.make);
+    if (row.makeName != nullptr) {
+        custom.makeName = MakeFactory(row.makeName);
+    }
+
     if (row.reset != nullptr) {
         custom.reset = Delegate<void()>::CreateLambda([weak, reset = row.reset]() noexcept {
             if (const SharedPtr<TerrainPanelLayout> self = weak.Lock();
@@ -308,7 +337,10 @@ Result<void> TerrainPanelLayout::AddFileRow(editor::InspectorLayoutBuilder& layo
                   {.tag = "HeightmapFile",
                    .name = Text(PanelFileText),
                    .toolTip = Text(PanelFileTip),
-                   .make = &TerrainPanelLayout::MakeFileCell});
+                   .make = &TerrainPanelLayout::MakeFileCell,
+                   .makeName = shape_.tool == TerrainToolKind::ImportExport
+                                   ? &TerrainPanelLayout::MakeHeightmapName
+                                   : nullptr});
 }
 
 Result<void> TerrainPanelLayout::AddFileSizeRows(editor::InspectorLayoutBuilder& layout,
@@ -517,13 +549,17 @@ void TerrainPanelLayout::Refresh() noexcept {
         EndDrag();
     }
 
-    if (!(CurrentShape() == shape_)) {
+    const bool isTransfer = shape_.tool == TerrainToolKind::ImportExport;
+    if (!(CurrentShape() == shape_) || (isTransfer && fileRows_->IsStale())) {
         refresh_.Request();
         return;
     }
 
     SyncCells();
     layers_->Refresh();
+    if (isTransfer) {
+        fileRows_->Refresh();
+    }
 }
 
 void TerrainPanelLayout::SyncCells() noexcept {

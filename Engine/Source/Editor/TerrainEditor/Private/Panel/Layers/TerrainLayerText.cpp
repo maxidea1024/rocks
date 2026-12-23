@@ -33,7 +33,13 @@ constexpr TextLiteral LayerTipGroupText =
 // 섞기 묶음의 열쇠를 짓는 자리다.
 constexpr usize LayerGroupKeyCapacity = 128;
 
+constexpr TextLiteral LayerVisibilityText = Loc("TerrainEditor.Layers.Visibility", "Visibility");
+
 } // namespace
+
+Text TerrainVisibilityLayerText() noexcept {
+    return Text(LayerVisibilityText);
+}
 
 Text TerrainBlendMethodText(TerrainLayerBlendMethod method) noexcept {
     switch (method) {

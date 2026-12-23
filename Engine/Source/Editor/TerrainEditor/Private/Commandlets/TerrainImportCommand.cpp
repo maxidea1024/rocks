@@ -3,8 +3,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../Import/TerrainHeightReading.h"
-#include "../Import/TerrainHeightTransfer.h"
+#include "../Import/TerrainSampleReading.h"
+#include "../Import/TerrainFileTransfer.h"
 #include "../Import/TerrainImportReach.h"
 #include "../Mode/TerrainEditText.h"
 #include "../Mode/TerrainLayerBlock.h"
@@ -70,7 +70,7 @@ Result<int32> ImportIntoLevel(const TerrainCommandReport& report,
         return report.FailedText(TerrainImportOutsideText());
     }
 
-    const Result<IntRect> changed = ApplyTerrainHeights(tool, reading.image, placement);
+    const Result<IntRect> changed = ApplyTerrainImport(tool, &reading.image, {}, placement);
     if (!changed) {
         return report.Failed("the heights could not be imported ({}); the level was not saved",
                              ErrorCodeName(changed.Error()));

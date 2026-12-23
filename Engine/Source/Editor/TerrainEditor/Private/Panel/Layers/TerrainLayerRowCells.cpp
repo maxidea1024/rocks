@@ -7,6 +7,7 @@
 #include "../../Layers/TerrainLayerEntry.h"
 #include "TerrainLayerCommands.h"
 #include "TerrainLayerIconButton.h"
+#include "TerrainLayerText.h"
 #include "TerrainLayerThumbnail.h"
 
 #include <Core/Delegate.h>
@@ -42,7 +43,6 @@ namespace rocks {
 namespace {
 
 constexpr TextLiteral RowHeightText = Loc("TerrainEditor.Layers.Heightmap", "Heightmap");
-constexpr TextLiteral RowVisibilityText = Loc("TerrainEditor.Layers.Visibility", "Visibility");
 constexpr TextLiteral RowCreateTip =
     Loc("TerrainEditor.Layers.CreateInfo.ToolTip", "Create a new layer info asset for this layer.");
 constexpr TextLiteral RowRemoveTip =
@@ -124,7 +124,8 @@ Result<void> TerrainLayerRow::MakeParts() noexcept {
 }
 
 Result<void> TerrainLayerRow::MakeTargetLabel(ui::HorizontalStack& cells) noexcept {
-    const Text name(target_ == TerrainLayerTarget::Height ? RowHeightText : RowVisibilityText);
+    const Text name =
+        target_ == TerrainLayerTarget::Height ? Text(RowHeightText) : TerrainVisibilityLayerText();
     auto label = ui::MakePlainLabel(allocator_, commands_->RowUi().shaper, name,
                                     commands_->RowUi().fontSize);
     return label ? cells.TryAddSlot(label.Value(), RowFillCenteredSlot())

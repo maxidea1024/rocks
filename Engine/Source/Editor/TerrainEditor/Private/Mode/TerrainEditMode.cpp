@@ -67,8 +67,9 @@ TerrainEditMode::TerrainEditMode(Allocator& allocator, TerrainEditorWorldService
                                  UniquePtr<TerrainEditPrompter> prompter,
                                  const ui::Platform& platform) noexcept
     : allocator_(allocator), service_(service), modes_(modes), prompter_(Move(prompter)),
-      reader_(platform::PhysicalFileSystem()), writer_(platform::PhysicalFileSystem()),
-      clipboard_(platform), regionFile_(platform::PhysicalFileSystem()) {
+      reader_(platform::PhysicalFileSystem()), weights_(platform::PhysicalFileSystem()),
+      writer_(platform::PhysicalFileSystem()), clipboard_(platform),
+      regionFile_(platform::PhysicalFileSystem()) {
 }
 
 TerrainEditMode::~TerrainEditMode() {
@@ -370,8 +371,9 @@ void TerrainEditMode::Stop() noexcept {
     ForgetHover();
     isPointerInside_ = false;
     reader_.Clear();
+    ForgetAfterReading();
+    weights_.Clear();
     isChoosingImport_ = false;
-    afterReading_ = TerrainAfterReading::None;
     newNotice_ = TerrainNewNotice::None;
     importQuestion_ = {};
     transferNotice_ = {};
@@ -526,7 +528,8 @@ void TerrainEditMode::ChangeTool(TerrainToolKind kind) noexcept {
         PlaceResize();
     }
 
-    afterReading_ = TerrainAfterReading::None;
+    ForgetAfterReading();
+    RefreshLayerFiles();
     newNotice_ = TerrainNewNotice::None;
     const Optional<TerrainToolPreferences::Values> values =
         UsesBrush() ? ReadValues() : Optional<TerrainToolPreferences::Values>();

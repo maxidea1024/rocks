@@ -13,7 +13,7 @@
 #include <UiFramework/Controls/SegmentedControl.h>
 
 #include "../Private/Mode/TerrainEditText.h"
-#include "../Private/Panel/TerrainHeightFileDialog.h"
+#include "../Private/Panel/TerrainFileDialog.h"
 #include "TerrainTransferTestSupport.h"
 
 namespace rocks::test::terrain_editor::transfer_panel_tests_file {
@@ -27,8 +27,9 @@ TEST(TerrainTransferPanel_RowsFollowDirection) {
     REQUIRE(scene.StartTransfer(env) && scene.MakePanel() && scene.Update());
     TerrainEditMode& mode = *scene.Mode();
     CHECK(scene.CategoryName(0) == "Import / Export");
+    // 칠 layer가 없는 지형에도 구멍의 줄이 있다.
     CHECK(scene.HasRows({{"TransferMode", "HeightmapFile", "importTransform", "importPosition",
-                          "HeightmapResolution", "TransferAction"}}));
+                          "HeightmapResolution", "LayerFiles", "LayerFile0", "TransferAction"}}));
 
     // 전환 단추는 모드의 상태만 바꾼다.
     const SharedPtr<ui::Element> source = scene.MakeCell("TransferMode");
@@ -37,8 +38,8 @@ TEST(TerrainTransferPanel_RowsFollowDirection) {
     PressElement(*control->Segment(1));
     CHECK(mode.IsExporting() && scene.SettingsUndo() == 0);
     REQUIRE(scene.Update());
-    CHECK(scene.HasRows(
-        {{"TransferMode", "HeightmapExportFile", "exportEditLayer", "TransferAction"}}));
+    CHECK(scene.HasRows({{"TransferMode", "HeightmapExportFile", "exportEditLayer", "LayerFiles",
+                          "LayerFile0", "TransferAction"}}));
     PressElement(*control->Segment(0));
     REQUIRE(!mode.IsExporting() && scene.Update());
 
@@ -70,7 +71,7 @@ TEST(TerrainTransferPanel_ImportButton) {
     CHECK(TransferScene::IsSame(scene.Layer(), pattern));
     CHECK(notice->GetVisibility() == ui::Visibility::Visible);
     CHECK(notice->Kind() == ui::NoticeKind::Info);
-    CHECK(notice->Message() == "Imported the heights from Peak.png.");
+    CHECK(notice->Message() == "Imported Peak.png.");
 
     // 지형 밖에 놓으면 단추가 꺼지고 까닭이 보인다.
     REQUIRE(scene.SetTransform(TerrainImportTransform::Original));
