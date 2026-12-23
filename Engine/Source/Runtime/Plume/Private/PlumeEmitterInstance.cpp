@@ -31,6 +31,9 @@ PlumeBounds DefaultEmitterFixedBounds() noexcept {
     return PlumeBounds::FromMinMax(-extent, extent);
 }
 
+// 이벤트 생성의 InterpStartDt 배율이다(UE — dt × 0.5, 08.21.5절 5단계).
+constexpr float EventSpawnStartDtScale = 0.5f;
+
 int64 Capped(int64 value) noexcept {
     return value < SpawnTotalCap ? value : SpawnTotalCap;
 }
@@ -39,7 +42,11 @@ int64 Capped(int64 value) noexcept {
 
 PlumeEmitterInstance::PlumeEmitterInstance() noexcept
     : spawnRequests_(detail::PlumeAllocator()), spawnUniforms_(detail::PlumeAllocator()),
-      updateUniforms_(detail::PlumeAllocator()), previousSpawnUniforms_(detail::PlumeAllocator()) {
+      updateUniforms_(detail::PlumeAllocator()), previousSpawnUniforms_(detail::PlumeAllocator()),
+      eventSets_(detail::PlumeAllocator()), eventCounts_(detail::PlumeAllocator()),
+      handlerUniforms_(detail::PlumeAllocator()), handlerUniformStarts_(detail::PlumeAllocator()),
+      grabbed_(detail::PlumeAllocator()), eventSpawns_(detail::PlumeAllocator()),
+      bindings_(detail::PlumeAllocator()) {
 }
 
 PlumeEmitterInstance::~PlumeEmitterInstance() noexcept {
@@ -104,11 +111,36 @@ PlumeEmitterInstance::InitializeParticles(const PlumeEmitterScripts& scripts) no
 
     spawn.FillConstants(spawnUniforms_.View());
     update.FillConstants(updateUniforms_.View());
+    if (auto events = InitializeEvents(scripts); !events) {
+        return events;
+    }
+
     scripts_ = &scripts;
     // UE MaxAllocationCount = GetMaxParticleCountEstimate()(초기화 때 — :248).
     const ParticleAllocationEstimate* estimate = scripts.Settings().estimate;
     maxAllocation_ = estimate != nullptr ? estimate->Estimate() : 0;
     return Result<void>::Success();
+}
+
+void PlumeEmitterInstance::RebindScripts(const PlumeEmitterScripts& scripts) noexcept {
+    ParticleAllocationEstimate* const previous =
+        scripts_ != nullptr ? scripts_->Settings().estimate : nullptr;
+    const PlumeEmitterSimSettings& settings = scripts.Settings();
+    scripts_ = &scripts;
+    if (previous == settings.estimate) {
+        return;
+    }
+
+    if (previous != nullptr) {
+        previous->Forget(ReporterKey());
+    }
+
+    // 새 추정은 최대치가 커질 때만 알림을 받으므로 지금까지의 최대치를 바로
+    // 알린다(AutomaticEstimate만 — Tick의 알림 규칙과 같다).
+    if (settings.allocation == ParticleAllocationMode::AutomaticEstimate &&
+        settings.estimate != nullptr && maxAllocation_ > 0) {
+        (void)settings.estimate->Report(ReporterKey(), maxAllocation_);
+    }
 }
 
 Span<const PlumeSpawnRequest> PlumeEmitterInstance::SpawnRequests() const noexcept {
@@ -208,7 +240,9 @@ void PlumeEmitterInstance::PreTick() noexcept {
     particles_.SetAcquireTag(static_cast<int32>(tickCount_));
 }
 
-void PlumeEmitterInstance::Tick(float deltaTime, const PlumeScriptInputSources& sources,
+void PlumeEmitterInstance::Tick(float deltaTime,
+                                Span<const UniquePtr<PlumeEmitterInstance>> emitters,
+                                const PlumeScriptInputSources& sources,
                                 PlumeEngineEmitterFrame& slot, const PlumeVmExecuteOptions& options,
                                 WorkerScheduler* scheduler,
                                 const PlumeEmitterBoundsInputs& bounds) noexcept {
@@ -234,6 +268,9 @@ void PlumeEmitterInstance::Tick(float deltaTime, const PlumeScriptInputSources& 
         return;
     }
 
+    // 이벤트 2단계(08.21.5절): 원천 버퍼를 잡고 SpawnedParticles 생성 목록을 만든다. 잡은 버퍼는
+    // 아래 모든 return 길에서 놓는다.
+    int64 eventSpawnTotal = GrabEventSources(emitters);
     // 생성 합계: Active일 때만 양수 count를 더한다(UE SpawnTotal).
     int64 spawnTotal = 0;
     if (state_ == PlumeExecutionState::Active) {
@@ -246,7 +283,8 @@ void PlumeEmitterInstance::Tick(float deltaTime, const PlumeScriptInputSources& 
 
     const PlumeEmitterSimSettings& settings = scripts_->Settings();
     ParticleAllocationEstimate* estimate = settings.estimate;
-    const int32 required = static_cast<int32>(Capped(static_cast<int64>(previous) + spawnTotal));
+    const int32 required = static_cast<int32>(
+        Capped(Capped(static_cast<int64>(previous) + spawnTotal) + eventSpawnTotal));
     const ParticleAllocation plan =
         ComputeParticleAllocation(settings.allocation, settings.preAllocationCount,
                                   estimate != nullptr ? estimate->Estimate() : 0, required);
@@ -276,6 +314,8 @@ void PlumeEmitterInstance::Tick(float deltaTime, const PlumeScriptInputSources& 
 
         allocation = previous;
         spawnTotal = 0;
+        eventSpawnTotal = 0;
+        eventSpawns_.Clear();
     }
 
     if (allocation < previous) {
@@ -304,21 +344,39 @@ void PlumeEmitterInstance::Tick(float deltaTime, const PlumeScriptInputSources& 
         spawnPlan.FillPreviousCopies(spawnUniforms_.View(), previousSpawnUniforms_.View());
     }
 
+    // 처리기 uniform도 생성·갱신과 함께 채운다(08.21.5절 처리기 uniform).
+    for (usize handler = 0; handler < scripts_->HandlerCount(); ++handler) {
+        const usize start = handlerUniformStarts_[handler];
+        scripts_->HandlerPlan(handler).FillUniforms(
+            Span<uint32>(handlerUniforms_.Data() + start,
+                         handlerUniformStarts_[handler + 1] - start),
+            sources);
+    }
+
+    // 이번 tick 생성 행(일반 + 이벤트 — 둘 다 생성 스크립트로 만든다)이다. 실제로 만드는 수는
+    // 할당 남은 자리까지라(아래 remaining) 생성 쪽 이벤트 행·ID 표도 그 수로 자른다 — FixedCount는
+    // need가 커도 한도 초과가 아니어서 자르지 않으면 할당 상한을 넘는다.
+    const int64 wantedRows = Capped(spawnTotal + eventSpawnTotal);
+    const int64 freeRows = static_cast<int64>(allocation - previous);
+    const int32 spawnRows = static_cast<int32>(wantedRows < freeRows ? wantedRows : freeRows);
     if (auto begun = particles_.BeginSimulate(); !begun) {
+        ReleaseEventSources();
         FailTick("could not begin the particle simulation", begun.Error());
         return;
     }
 
     if (auto allocated = particles_.Allocate(allocation); !allocated) {
         particles_.EndSimulate(false);
+        ReleaseEventSources();
         FailTick("could not allocate particles", allocated.Error());
         return;
     }
 
     const bool persistentIds = scripts_->Compiled().particleLayout.RequiresPersistentIds();
     if (persistentIds) {
-        if (auto opened = particles_.BeginIdUpdate(static_cast<int32>(spawnTotal)); !opened) {
+        if (auto opened = particles_.BeginIdUpdate(spawnRows); !opened) {
             particles_.EndSimulate(false);
+            ReleaseEventSources();
             FailTick("could not prepare the particle ID table", opened.Error());
             return;
         }
@@ -330,17 +388,28 @@ void PlumeEmitterInstance::Tick(float deltaTime, const PlumeScriptInputSources& 
         }
 
         particles_.EndSimulate(false);
+        EndEvents(false);
+        ReleaseEventSources();
         FailTick(reason, error);
     };
 
+    // 이벤트 4단계: 생성기 쓰기 버퍼(갱신에서 씀 = 앞 입자, 생성에서 씀 = 생성 행).
+    if (auto opened = BeginEvents(previous, spawnRows); !opened) {
+        abandon("could not allocate event buffers", opened.Error());
+        return;
+    }
+
+    PlumeVmExecutionReport report;
     int32 kept = 0;
     if (previous > 0) {
-        const PlumeVmDataSetBinding binding =
-            particles_.MakeVmBinding(0, 0, ParticleBindingInput::Current);
-        auto updated = Execute(scripts_->UpdateProgram(), updateUniforms_.View(), binding, previous,
-                               PlumeParticleRunUpdate, options, scheduler);
-        if (!updated) {
-            abandon("the particle update script failed", updated.Error());
+        BindWriterEvents(scripts_->UpdateProgram(), false,
+                         particles_.MakeVmBinding(0, 0, ParticleBindingInput::Current));
+        auto updated = Execute(scripts_->UpdateProgram(), updateUniforms_.View(), bindings_.View(),
+                               previous, PlumeParticleRunUpdate, options, scheduler, &report);
+        auto counted = updated ? CountWriterEvents(false, report, previous)
+                               : Result<void>::Failure(updated.Error());
+        if (!counted) {
+            abandon("the particle update script failed", counted.Error());
             return;
         }
 
@@ -369,13 +438,15 @@ void PlumeEmitterInstance::Tick(float deltaTime, const PlumeScriptInputSources& 
             slot.totalSpawnedParticles = frame_.totalSpawnedParticles;
             scripts_->SpawnPlan().RefillRunUniforms(spawnUniforms_.View(), *sources.frame);
             const int32 offset = kept + spawned;
-            const PlumeVmDataSetBinding binding =
-                particles_.MakeVmBinding(offset, offset, scripts_->SpawnInput());
-            auto made =
-                Execute(scripts_->SpawnProgram(), spawnUniforms_.View(), binding, count,
-                        PlumeParticleSpawnRun(static_cast<uint32>(index)), options, scheduler);
-            if (!made) {
-                abandon("the particle spawn script failed", made.Error());
+            BindWriterEvents(scripts_->SpawnProgram(), true,
+                             particles_.MakeVmBinding(offset, offset, scripts_->SpawnInput()));
+            auto made = Execute(scripts_->SpawnProgram(), spawnUniforms_.View(), bindings_.View(),
+                                count, PlumeParticleSpawnRun(static_cast<uint32>(index)), options,
+                                scheduler, &report);
+            auto counted =
+                made ? CountWriterEvents(true, report, count) : Result<void>::Failure(made.Error());
+            if (!counted) {
+                abandon("the particle spawn script failed", counted.Error());
                 return;
             }
 
@@ -386,13 +457,65 @@ void PlumeEmitterInstance::Tick(float deltaTime, const PlumeScriptInputSources& 
         }
     }
 
+    // 이벤트 5단계: 일반 생성 뒤 처리기·목록 차례로 min(수, 남은 자리)개를 생성 스크립트로 만든다
+    // (SpawnInterval 0, InterpStartDt dt × 0.5, SpawnGroup 0). 실제 만든 수로 목록을 고친다.
+    const int32 eventSpawnStart = kept + spawned;
+    for (PlumeEventSpawnEntry& entry : eventSpawns_) {
+        const int32 count = Smaller(entry.count, remaining);
+        entry.count = 0;
+        if (count <= 0) {
+            continue;
+        }
+
+        slot.executionCount = count;
+        slot.spawnGroup = 0;
+        slot.spawnInterval = 0.0f;
+        slot.interpStartDt = deltaTime * EventSpawnStartDtScale;
+        slot.totalSpawnedParticles = frame_.totalSpawnedParticles;
+        scripts_->SpawnPlan().RefillRunUniforms(spawnUniforms_.View(), *sources.frame);
+        const int32 offset = kept + spawned;
+        BindWriterEvents(scripts_->SpawnProgram(), true,
+                         particles_.MakeVmBinding(offset, offset, scripts_->SpawnInput()));
+        auto made =
+            Execute(scripts_->SpawnProgram(), spawnUniforms_.View(), bindings_.View(), count,
+                    PlumeParticleEventSpawnRun(static_cast<uint32>(entry.handler),
+                                               static_cast<uint32>(entry.row)),
+                    options, scheduler, &report);
+        auto counted =
+            made ? CountWriterEvents(true, report, count) : Result<void>::Failure(made.Error());
+        if (!counted) {
+            abandon("the particle spawn script failed for an event", counted.Error());
+            return;
+        }
+
+        entry.start = offset;
+        entry.count = made.Value();
+        spawned += made.Value();
+        frame_.totalSpawnedParticles += count;
+        remaining -= count;
+    }
+
     if (persistentIds) {
         particles_.EndIdUpdate();
     }
 
     particles_.SetDestinationCount(kept + spawned);
     particles_.EndSimulate();
-    frame_.numParticles = kept + spawned;
+    EndEvents(true);
+    // 이벤트 6·7단계: 처리기(입자 버퍼를 닫은 뒤 — 새 쓰기 버퍼에 돈다).
+    auto handled = RunSpawnedHandlers(eventSpawnStart, sources, slot, options, scheduler);
+    if (handled) {
+        handled = RunEveryParticleHandlers(sources, slot, options, scheduler);
+    }
+
+    // 이벤트 8단계: 잡은 원천 버퍼를 놓는다.
+    ReleaseEventSources();
+    if (!handled) {
+        FailTick("an event handler script failed", handled.Error());
+        return;
+    }
+
+    frame_.numParticles = NumParticles();
     slot.totalSpawnedParticles = frame_.totalSpawnedParticles;
     // UE PostTick CopyCurrToPrev: 이번 실행의 지금 값이 다음 Tick의 이전 값이다.
     if (previousCopies) {
@@ -473,21 +596,25 @@ void PlumeEmitterInstance::CopySpawnUniformsToPrevious() noexcept {
     }
 }
 
-Result<int32> PlumeEmitterInstance::Execute(const PlumeVmProgram& program,
-                                            Span<const uint32> uniforms,
-                                            const PlumeVmDataSetBinding& binding, int32 rowCount,
-                                            uint32 run, const PlumeVmExecuteOptions& options,
-                                            WorkerScheduler* scheduler) noexcept {
+Result<int32>
+PlumeEmitterInstance::Execute(const PlumeVmProgram& program, Span<const uint32> uniforms,
+                              Span<const PlumeVmDataSetBinding> bindings, int32 rowCount,
+                              uint32 run, const PlumeVmExecuteOptions& options,
+                              WorkerScheduler* scheduler, PlumeVmExecutionReport* report) noexcept {
     PlumeVmExecuteArgs args;
     args.rowCount = rowCount;
     args.uniforms = uniforms;
-    args.dataSets = Span<const PlumeVmDataSetBinding>(&binding, 1);
+    args.dataSets = bindings;
     args.randomSeed = PlumeParticleRunSeed(frame_.instanceSeed, frame_.randomSeed, tickCount_, run);
     args.options = options;
     args.scheduler = scheduler;
-    auto report = ExecutePlumeVm(program, args);
-    if (!report) {
-        return Result<int32>::Failure(report.Error());
+    auto executed = ExecutePlumeVm(program, args);
+    if (!executed) {
+        return Result<int32>::Failure(executed.Error());
+    }
+
+    if (report != nullptr) {
+        *report = executed.Value();
     }
 
     // 남긴 행 수: acquire_index를 쓰면 보고 값(실행 행 수보다 크면 계약 위반), 아니면 실행 행 수다.
@@ -495,7 +622,7 @@ Result<int32> PlumeEmitterInstance::Execute(const PlumeVmProgram& program,
         return Result<int32>::Success(rowCount);
     }
 
-    const int32 kept = report.Value().outputCount[ParticleDataSet];
+    const int32 kept = executed.Value().outputCount[ParticleDataSet];
     if (kept < 0 || kept > rowCount) {
         return Result<int32>::Failure(ErrorCode::CorruptData);
     }
@@ -526,6 +653,8 @@ void PlumeEmitterInstance::ResetParticles() noexcept {
     }
 
     frame_.numParticles = 0;
+    // 입자를 비우는 자리(끝남·재설정·비활성화·실패·tile 재설정)는 이벤트도 비운다(08.21.5절).
+    ClearEvents();
 }
 
 uint64 PlumeEmitterInstance::ReporterKey() const noexcept {

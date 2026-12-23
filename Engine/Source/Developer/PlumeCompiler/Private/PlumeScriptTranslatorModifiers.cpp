@@ -79,6 +79,15 @@ FrontModifier PlumeScriptTranslator::ModifierOf(StringView text, Name& source, G
     return modifier;
 }
 
+bool PlumeScriptTranslator::EventOverwritesModifier(FrontModifier modifier) const noexcept {
+    if (modifier == FrontModifier::Previous) {
+        return request_.eventSpawn;
+    }
+
+    return modifier == FrontModifier::Initial && request_.eventSpawn &&
+           request_.updateInitialValues;
+}
+
 bool PlumeScriptTranslator::EngineManagedAttribute(StringView text) const noexcept {
     StringView tail;
     return ModifierSplit(text, tail) != FrontModifier::None || text == TranslatorParticleIdName ||
@@ -184,8 +193,11 @@ uint32 PlumeScriptTranslator::ReadModified(Name name, StringView text, FrontModi
         return ErrorValue();
     }
 
-    // 이 단계가 커밋하는 수식 속성은 쓰는 속성처럼 layout에 모은다(생성은 둘, 갱신은 Previous).
-    if ((spawn_ || modifier == FrontModifier::Previous) && !NoteCommitted(name, type)) {
+    // 이 단계가 커밋하는 수식 속성은 쓰는 속성처럼 layout에 모은다(생성은 둘, 갱신은 Previous,
+    // 처리기는 끝에 덮어쓰는 열 — 08.21.3절).
+    const bool commits =
+        event_ ? EventOverwritesModifier(modifier) : spawn_ || modifier == FrontModifier::Previous;
+    if (commits && !NoteCommitted(name, type)) {
         return ErrorValue();
     }
 
@@ -204,7 +216,8 @@ uint32 PlumeScriptTranslator::ReadModified(Name name, StringView text, FrontModi
     }
 
     // 갱신 단계: Previous는 원본의 데이터셋 입력, Initial은 수식 속성 자체의 데이터셋 입력이다.
-    const bool previous = modifier == FrontModifier::Previous;
+    // 처리기는 둘 다 저장된 열 그대로다(갱신의 Previous 바꿈 없음 — 08.21.3절).
+    const bool previous = modifier == FrontModifier::Previous && !event_;
     const FrontAttribute* attribute = previous ? FindAttribute(source) : own;
     if (attribute == nullptr) {
         if (collect_ || Discarded(previous ? source : name)) {
@@ -250,8 +263,15 @@ uint32 PlumeScriptTranslator::CommitModified(const FrontAttribute& attribute,
         return FrontNone;
     }
 
+    // 처리기는 덮어쓰지 않는 열을 입력 그대로 넘기고(attributesWritten에 없다), 덮어쓰는 열은
+    // 끝의 원본 값이다(쓴 값, 없으면 원본 입력 — UE HandlePreviousValuesForSpawn·
+    // EventSpawnInitialAttribWrites, 08.21.3절).
+    if (event_ && !EventOverwritesModifier(modifier)) {
+        return AttributeInput(attribute);
+    }
+
     // 갱신 Initial은 입력을 그대로 넘긴다(새 값을 쓰지 않으므로 attributesWritten에 없다).
-    if (!spawn_ && modifier == FrontModifier::Initial) {
+    if (!spawn_ && !event_ && modifier == FrontModifier::Initial) {
         return AttributeInput(attribute);
     }
 
@@ -262,8 +282,9 @@ uint32 PlumeScriptTranslator::CommitModified(const FrontAttribute& attribute,
         if (!LatestWrite(head, source, value) && !FindImplicit(source, value)) {
             value = AttributeDefault(sourceText, attribute.type, node, Name());
         }
-    } else {
-        // 갱신 Previous는 원본의 시작 값(데이터셋 입력)이다.
+    } else if (!event_ || !LatestWrite(head, source, value)) {
+        // 갱신 Previous·처리기가 쓰지 않은 원본은 원본의 시작 값(데이터셋 입력)이다(처리기가 쓴
+        // 원본은 위 LatestWrite의 끝 값).
         const FrontAttribute* sourceAttribute = FindAttribute(source);
         if (sourceAttribute == nullptr) {
             if (!ModifierReported(messages_.View(), PlumeCompileMessageCode::AttributeNotWritten,

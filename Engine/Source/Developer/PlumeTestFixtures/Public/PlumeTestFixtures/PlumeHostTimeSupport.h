@@ -8,8 +8,7 @@
 #include <Plume/PlumeSimulationHost.h>
 #include <Plume/PlumeSystemBatch.h>
 #include <Plume/PlumeSystemInstance.h>
-
-#include "PlumeHandSystem.h"
+#include <PlumeTestFixtures/PlumeHandSystem.h>
 
 // PU5f 호스트 시간 시험(solo·전진·warmup·나이 갱신)이 같이 쓰는 도우미다(Docs/Design/Plume/
 // 08-Simulation/08.20-Pu5fTimeAndDeterminism.ko.md 8.20.5절). 손 조립 시스템(PlumeHandSystem.h)을
