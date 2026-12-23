@@ -130,8 +130,8 @@ struct FieldValue {
     Name name{};
     // Text 값이다(리플렉션 B9l — Docs/Design/ReflectionExtensions.ko.md 13절). 노드는 프로세스
     // 수명의 문구 allocator에 있어(Docs/Design/Localization 4.8절) 읽기·쓰기 모두 Clone으로
-    // 공유하고, Registry 수명과 무관하다. 비어 있음(IsValid 거짓)도 값이다. 저장은 비어
-    // 있음·Invariant·Localized만 받는다 (Format·Integer 이력은 encode Unsupported).
+    // 공유하고, Registry 수명과 무관하다. 비어 있음(IsValid 거짓)도 값이다. 저장은 잎
+    // 문구와 조합 문구(Format·Integer 이력)를 받고 메타데이터 문구는 encode Unsupported다.
     Text text;
     // Enum 값의 enum 스키마 ID다(B3b).
     TypeId type{};
