@@ -45,7 +45,12 @@ bool IsValidSuperResolutionSettings(const PostSuperResolutionSettings& settings)
            SuperResolutionInRange(settings.flickeringPeriod, 0.0f, 60.0f) &&
            SuperResolutionInRange(settings.flickeringMaxParallaxVelocity, 0.01f, 1000.0f) &&
            SuperResolutionInRange(settings.velocityWeightClampingSampleCount, 0.0f, 32.0f) &&
-           SuperResolutionInRange(settings.velocityWeightClampingPixelSpeed, 0.001f, 1000.0f);
+           SuperResolutionInRange(settings.velocityWeightClampingPixelSpeed, 0.001f, 1000.0f) &&
+           SuperResolutionInRange(settings.reprojectionFieldAntiAliasPixelSpeed, 0.0f, 100.0f) &&
+           settings.resurrectionPersistentFrameCount >= SuperResolutionMinPersistentFrames &&
+           settings.resurrectionPersistentFrameCount <= SuperResolutionMaxPersistentFrames &&
+           settings.resurrectionPersistentFrameInterval >= SuperResolutionMinPersistentInterval &&
+           settings.resurrectionPersistentFrameInterval <= SuperResolutionMaxPersistentInterval;
 }
 
 Result<SuperResolutionPlan> MakeSuperResolutionPlan(const PostSuperResolutionSettings& settings,
@@ -104,6 +109,9 @@ Result<SuperResolutionPlan> MakeSuperResolutionPlan(const PostSuperResolutionSet
     plan.antiAliasingQuality = settings.historyUpdateQuality == 0
                                    ? 0u
                                    : math::Clamp(settings.rejectionAntiAliasingQuality, 1u, 2u);
+    plan.fieldThreshold =
+        math::Square(math::Max(settings.reprojectionFieldAntiAliasPixelSpeed / plan.outputToInput,
+                               SuperResolutionMinFieldSpeed));
     return PlanResult::Success(plan);
 }
 

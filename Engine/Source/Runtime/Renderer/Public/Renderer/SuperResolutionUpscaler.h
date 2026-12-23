@@ -3,9 +3,12 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/IntVector.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <RenderBase/RenderHandle.h>
+#include <RenderData/PostSuperResolutionSettings.h>
 #include <Renderer/SuperResolutionHistory.h>
 #include <Renderer/TemporalUpscalerAdapter.h>
 #include <Renderer/UpscalerComputePass.h>
@@ -22,21 +25,24 @@
 //       (void)gpu.SetTemporalUpscalerAdapter(device.Caps(), Move(made.Value()));
 //   }
 //
-// 수명: 이력은 (장면, view)마다 두 벌이다. 그래프가 만들어 export하고 다음 프레임에 import한다.
+// 수명: 이력은 (장면, view)마다 두 벌이고, 되살리기(54.4절)를 켜면 남기는 수만큼 더 있다. 그래프가
+// 만들어 export하고 다음 프레임에 import한다.
 // 놓은 handle은 TakeRetiredHandles로 넘긴다. 객체는 렌더러 스레드 하나에서 쓴다.
 namespace rocks::render {
 
-// 여는 CS와 순열이다. 순열이 있는 셋은 번호가 이어진다(…First + 순열 번호).
-inline constexpr uint32 SuperResolutionPermutationCount = 4;
+// 여는 CS와 순열이다. 순열이 있는 넷은 번호가 이어진다(…First + 순열 번호).
+inline constexpr uint32 SuperResolutionDilatePermutationCount = 2;
+inline constexpr uint32 SuperResolutionGuidePermutationCount = 8;
+inline constexpr uint32 SuperResolutionUpdatePermutationCount = 4;
 
 enum class SuperResolutionPass : uint32 {
-    DilateVelocity = 0,
-    DecimateHistoryFirst = 1,
-    MeasureFlicker = DecimateHistoryFirst + SuperResolutionPermutationCount,
+    DilateVelocityFirst = 0,
+    DecimateHistoryFirst = DilateVelocityFirst + SuperResolutionDilatePermutationCount,
+    MeasureFlicker = DecimateHistoryFirst + SuperResolutionGuidePermutationCount,
     RejectShadingFirst,
-    SpatialAntiAliasing = RejectShadingFirst + SuperResolutionPermutationCount,
+    SpatialAntiAliasing = RejectShadingFirst + SuperResolutionGuidePermutationCount,
     UpdateHistoryFirst,
-    ResolveHistory = UpdateHistoryFirst + SuperResolutionPermutationCount
+    ResolveHistory = UpdateHistoryFirst + SuperResolutionUpdatePermutationCount
 };
 
 inline constexpr uint32 SuperResolutionPassCount =
@@ -53,7 +59,7 @@ enum class SuperResolutionTexture : uint32 {
 
 inline constexpr uint32 SuperResolutionTextureCount =
     static_cast<uint32>(SuperResolutionTexture::Flicker) + 1;
-inline constexpr uint32 SuperResolutionSlotCount = 2;
+inline constexpr uint32 SuperResolutionMaxSlotCount = 2 + SuperResolutionMaxPersistentFrames;
 
 // 받는 화면 비율(render ÷ 출력, 축마다)이다.
 inline constexpr float SuperResolutionMinFraction = 0.25f;
@@ -99,15 +105,21 @@ public:
 private:
     struct Slot {
         SuperResolutionHistoryState state;
+        // 쓴 프레임의 카메라다(되살릴 자리를 구한다).
+        Vec3d cameraLocation;
+        Mat4d translatedWorldToClip = Mat4d::Identity();
         RenderHandle textures[SuperResolutionTextureCount];
     };
 
-    // (장면, view) 이력이다. current는 지난 프레임에 쓴 벌이다.
+    // (장면, view) 이력이다. current는 지난 프레임에 쓴 벌이다. 첫 프레임은 벌 1을 읽지 않으므로
+    // 1에서 시작한다.
     struct Context {
         RenderSceneId scene;
         ViewId view;
-        Slot slots[SuperResolutionSlotCount];
-        uint32 current = 0;
+        Slot slots[SuperResolutionMaxSlotCount];
+        uint32 current = 1;
+        SuperResolutionRetention retention;
+        SuperResolutionSequence sequence;
     };
 
     // 엔진 집합 하나에서 연 CS다.
@@ -121,7 +133,12 @@ private:
     struct Frame;
 
     Result<void> OpenShaders(ShaderSet& set) noexcept;
-    Result<void> ImportSlot(RenderGraph& graph, const Slot& slot, Frame& frame) const noexcept;
+    // 벌의 차례를 처음부터 센다. 지난 프레임의 벌은 1로 옮겨 계속 읽고, 남는 벌은 놓는다.
+    void RestartSequence(Context& context, const SuperResolutionRetention& retention) noexcept;
+    // 벌의 텍스처를 가져온다. 없거나 쓰지 않는 자리는 frame.black이다. names는 그래프 이름이다.
+    Result<void> ImportSlot(RenderGraph& graph, const Slot& slot, const Frame& frame,
+                            const char* const (&names)[SuperResolutionTextureCount],
+                            GraphTexture (&textures)[SuperResolutionTextureCount]) const noexcept;
     Result<void> CreateTextures(RenderGraph& graph, const Slot& write, Frame& frame) const noexcept;
     Result<void> AddShadingPasses(RenderGraph& graph, PipelineCache& cache,
                                   const UpscaleInputs& inputs, Frame& frame) const noexcept;

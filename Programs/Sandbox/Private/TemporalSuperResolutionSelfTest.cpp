@@ -59,6 +59,10 @@ constexpr double MinHalfPsnr = 24.0;
 constexpr double MinTwoThirdsPsnr = 26.0;
 constexpr double MinNativePsnr = 28.0;
 constexpr double MinPanPsnr = 21.0;
+constexpr double MinZoomPsnr = 19.0;
+// field를 켜서 잃어도 되는 PSNR과, 되살린 자리의 거리가 줄어야 하는 비율이다.
+constexpr double MaxFieldLoss = 0.2;
+constexpr double MaxResurrectionRatio = 0.9;
 // 비율이 바뀐 프레임에서 잃어도 되는 PSNR(이력이 끊기면 10 dB 넘게 떨어진다)과 평균 색 변화다.
 constexpr double MaxRatioChangeLoss = 2.0;
 constexpr double MaxRatioChangeAverage = 0.01;
@@ -80,6 +84,9 @@ struct Pattern {
     // 움직이는 사각형의 왼쪽 가장자리와 이번 이동량이다. 음수면 없다.
     double objectLeft = -1.0;
     double objectStep = 0.0;
+    // 화면 가운데를 중심으로 한 확대 배율과 지난 프레임의 배율이다(카메라가 다가간다).
+    double zoom = 1.0;
+    double previousZoom = 1.0;
     // render 화소와 거의 같은 주기의 세로줄(출력 화소)이다. 0이면 보통 무늬다.
     double gridPeriod = 0.0;
     // 반투명 판을 합성한 색이다.
@@ -111,8 +118,10 @@ Sample ShadeOpaque(const Pattern& pattern, double x, double y) noexcept {
         return out;
     }
 
-    const double u = x + pattern.panX;
-    const double v = y + pattern.panY;
+    const double centerX = OutputSize.x * 0.5;
+    const double centerY = OutputSize.y * 0.5;
+    const double u = centerX + (x - centerX) / pattern.zoom + pattern.panX;
+    const double v = centerY + (y - centerY) / pattern.zoom + pattern.panY;
     if (pattern.gridPeriod > 0.0) {
         const double value = Fraction(u / pattern.gridPeriod) < 0.5 ? 0.9 : 0.1;
         for (uint32 channel = 0; channel < 3; ++channel) {
@@ -175,6 +184,20 @@ Mat4d TestProjection(bool orthographic) noexcept {
 
     return Mat4d::FromRows(Vec4d(1.0, 0.0, 0.0, 0.0), Vec4d(0.0, aspect, 0.0, 0.0),
                            Vec4d(0.0, 0.0, 0.0, 1.0), Vec4d(0.0, 0.0, NearPlane, 0.0));
+}
+
+// 카메라 기준 세계 → clip이다. 세계 좌표를 무늬를 놓은 평면의 NDC로 잡으므로 깊이와 무관하게
+// ShadeOpaque의 이동·확대와 같다. NDC의 y는 위다.
+Mat4d TestWorldToClip(double panX, double panY, double zoom) noexcept {
+    return Mat4d::FromRows(
+        Vec4d(zoom, 0.0, 0.0, 0.0), Vec4d(0.0, zoom, 0.0, 0.0), Vec4d(0.0, 0.0, 1.0, 0.0),
+        Vec4d(-2.0 * zoom * panX / OutputSize.x, 2.0 * zoom * panY / OutputSize.y, 0.0, 1.0));
+}
+
+Mat4d TestClipToWorld(double panX, double panY, double zoom) noexcept {
+    return Mat4d::FromRows(Vec4d(1.0 / zoom, 0.0, 0.0, 0.0), Vec4d(0.0, 1.0 / zoom, 0.0, 0.0),
+                           Vec4d(0.0, 0.0, 1.0, 0.0),
+                           Vec4d(2.0 * panX / OutputSize.x, -2.0 * panY / OutputSize.y, 0.0, 1.0));
 }
 
 float TestDeviceDepth(bool orthographic, double depth) noexcept {
@@ -350,11 +373,13 @@ private:
         inputs.viewToClip = TestProjection(desc.orthographic);
         inputs.superResolution = desc.settings;
         inputs.propagateAlpha = desc.propagateAlpha;
-        // 지금 (x, y)에 보이는 바탕은 지난 프레임에 (x + step, y + step)에 있었다. NDC의 y는 위다.
-        inputs.clipToPrevClip = Mat4d::FromRows(
-            Vec4d(1.0, 0.0, 0.0, 0.0), Vec4d(0.0, 1.0, 0.0, 0.0), Vec4d(0.0, 0.0, 1.0, 0.0),
-            Vec4d(2.0 * pattern.panStepX / OutputSize.x, -2.0 * pattern.panStepY / OutputSize.y,
-                  0.0, 1.0));
+        // 지금 (x, y)에 보이는 바탕은 확대가 없으면 지난 프레임에 (x + step, y + step)에 있었다.
+        inputs.translatedWorldToClip = TestWorldToClip(pattern.panX, pattern.panY, pattern.zoom);
+        inputs.clipToTranslatedWorld = TestClipToWorld(pattern.panX, pattern.panY, pattern.zoom);
+        inputs.clipToPrevClip =
+            inputs.clipToTranslatedWorld * TestWorldToClip(pattern.panX - pattern.panStepX,
+                                                           pattern.panY - pattern.panStepY,
+                                                           pattern.previousZoom);
         inputs.rotationalClipToPrevClip = inputs.clipToPrevClip;
         auto written = self.upscaler.AddPasses(graph, cache, inputs);
         if (!written || !captures.Add(written.Value(), self.output, OutputSize, true)) {
@@ -487,12 +512,22 @@ double AverageColor(const Image& image) noexcept {
     return sum / (3.0 * OutputSize.x * OutputSize.y);
 }
 
+// 재투영 field와 되살리기를 켠다. 남긴 프레임 넷이 28프레임마다 한 바퀴 돈다.
+void UseKeptFrames(render::PostSuperResolutionSettings& settings) noexcept {
+    settings.reprojectionField = true;
+    settings.resurrection = true;
+    settings.resurrectionPersistentFrameCount = 4;
+    settings.resurrectionPersistentFrameInterval = 7;
+}
+
 struct StillCase {
     const char* name;
     IntVec2 renderSize;
     float historyPercentage;
     bool orthographic;
     bool fullPrecision;
+    // 재투영 field와 이력 되살리기를 켠다(54.4절).
+    bool kept;
     double minPsnr;
 };
 
@@ -500,12 +535,14 @@ struct StillCase {
 void CheckStillFrames(Harness& harness, Allocator& allocator) noexcept {
     constexpr uint32 Frames = 64;
     const StillCase cases[] = {
-        {"still 50%", HalfSize, 100.0f, false, false, MinHalfPsnr},
-        {"still 67%", TwoThirdsSize, 100.0f, false, false, MinTwoThirdsPsnr},
-        {"still 100%", OutputSize, 100.0f, false, false, MinNativePsnr},
-        {"still 50% orthographic", HalfSize, 100.0f, true, false, MinHalfPsnr},
-        {"still 67% with a 200% RGBA16Float history", TwoThirdsSize, 200.0f, false, true,
+        {"still 50%", HalfSize, 100.0f, false, false, false, MinHalfPsnr},
+        {"still 67%", TwoThirdsSize, 100.0f, false, false, false, MinTwoThirdsPsnr},
+        {"still 100%", OutputSize, 100.0f, false, false, false, MinNativePsnr},
+        {"still 50% orthographic", HalfSize, 100.0f, true, false, false, MinHalfPsnr},
+        {"still 67% with a 200% RGBA16Float history", TwoThirdsSize, 200.0f, false, true, false,
          MinTwoThirdsPsnr},
+        {"still 50% with the field and resurrection", HalfSize, 100.0f, false, false, true,
+         MinHalfPsnr},
     };
     Image reference(allocator);
     SuperResolutionCheck(BuildReference(Pattern{}, reference), "the still reference is built");
@@ -515,6 +552,10 @@ void CheckStillFrames(Harness& harness, Allocator& allocator) noexcept {
         frame.orthographic = entry.orthographic;
         frame.settings.historyScreenPercentage = entry.historyPercentage;
         frame.settings.historyR11G11B10 = !entry.fullPrecision;
+        if (entry.kept) {
+            UseKeptFrames(frame.settings);
+        }
+
         frame.compareBuiltIn = true;
         bool ok = true;
         for (uint32 index = 0; ok && index < Frames; ++index) {
@@ -635,8 +676,94 @@ void CheckCameraPan(Harness& harness, Allocator& allocator) noexcept {
     SuperResolutionCheck(psnr >= MinPanPsnr, "a panning image stays close to the reference");
 }
 
+// 다가가는 카메라다. 확대되는 면은 화소마다 벡터가 달라서, field가 이력 화소 자리의 벡터를
+// 바로잡는다.
+double MeasureZoom(Harness& harness, Allocator& allocator, bool field) noexcept {
+    constexpr uint32 StillFrames = 24;
+    constexpr uint32 ZoomFrames = 16;
+    constexpr double ZoomStep = 1.05;
+    FrameDesc frame;
+    frame.renderSize = HalfSize;
+    frame.settings.reprojectionField = field;
+    for (uint32 index = 0; index < StillFrames + ZoomFrames; ++index) {
+        frame.index = index;
+        frame.reset = index == 0;
+        frame.pattern.previousZoom = frame.pattern.zoom;
+        if (index >= StillFrames) {
+            frame.pattern.zoom *= ZoomStep;
+        }
+
+        if (!harness.Run(frame)) {
+            return -1.0;
+        }
+    }
+
+    Image reference(allocator);
+    return BuildReference(frame.pattern, reference) ? Psnr(harness.output, reference) : -1.0;
+}
+
+void CheckZoom(Harness& harness, Allocator& allocator) noexcept {
+    const double off = MeasureZoom(harness, allocator, false);
+    const double on = MeasureZoom(harness, allocator, true);
+    printf("    super resolution zoom: %.2f dB, without the field %.2f dB\n", on, off);
+    SuperResolutionCheck(on >= MinZoomPsnr, "a zooming image stays close to the reference");
+    SuperResolutionCheck(on >= off - MaxFieldLoss, "the reprojection field does not blur a zoom");
+}
+
+// 잠깐 가렸다가 드러난 자리다. 되살리면 첫 프레임부터 오래 쌓은 색이 보인다.
+double MeasureUncovered(Harness& harness, const Image& background, bool resurrection) noexcept {
+    constexpr uint32 StillFrames = 64;
+    constexpr uint32 CoveredFrames = 6;
+    constexpr double Left = 40.0;
+    FrameDesc frame;
+    frame.renderSize = HalfSize;
+    if (resurrection) {
+        UseKeptFrames(frame.settings);
+        frame.settings.reprojectionField = false;
+    }
+
+    for (uint32 index = 0; index <= StillFrames + CoveredFrames; ++index) {
+        frame.index = index;
+        frame.reset = index == 0;
+        const bool covered = index >= StillFrames && index < StillFrames + CoveredFrames;
+        frame.pattern.objectLeft = covered ? Left : -1.0;
+        if (!harness.Run(frame)) {
+            return -1.0;
+        }
+    }
+
+    double sum = 0.0;
+    int32 count = 0;
+    for (int32 y = static_cast<int32>(ObjectTop) + 2;
+         y < static_cast<int32>(ObjectTop + ObjectSize) - 2; ++y) {
+        for (int32 x = static_cast<int32>(Left) + 2; x < static_cast<int32>(Left + ObjectSize) - 2;
+             ++x) {
+            sum += PixelDistance(harness.output, background, x, y);
+            ++count;
+        }
+    }
+
+    return sum / count;
+}
+
+void CheckResurrection(Harness& harness, Allocator& allocator) noexcept {
+    Image background(allocator);
+    if (!BuildReference(Pattern{}, background)) {
+        SuperResolutionCheck(false, "the resurrection reference is built");
+        return;
+    }
+
+    const double off = MeasureUncovered(harness, background, false);
+    const double on = MeasureUncovered(harness, background, true);
+    printf("    super resolution uncovered distance: %.4f, without resurrection %.4f\n", on, off);
+    SuperResolutionCheck(on >= 0.0 && off > 0.0, "the uncovered frames run");
+    SuperResolutionCheck(on <= off * MaxResurrectionRatio,
+                         "resurrection restores what was hidden for a moment");
+}
+
 // 물체가 떠난 자리에는 잔상이 남지 않고, 새로 드러난 화소는 첫 프레임부터 바탕 색이다.
-void CheckMovingObject(Harness& harness, Allocator& allocator, bool orthographic) noexcept {
+void CheckMovingObject(Harness& harness, Allocator& allocator, bool orthographic,
+                       bool kept) noexcept {
     constexpr uint32 StillFrames = 24;
     constexpr uint32 MovingFrames = 14;
     constexpr uint32 SettleFrames = 8;
@@ -645,6 +772,10 @@ void CheckMovingObject(Harness& harness, Allocator& allocator, bool orthographic
     FrameDesc frame;
     frame.renderSize = TwoThirdsSize;
     frame.orthographic = orthographic;
+    if (kept) {
+        UseKeptFrames(frame.settings);
+    }
+
     bool ok = true;
     for (uint32 index = 0; ok && index < StillFrames + MovingFrames; ++index) {
         const uint32 moved = index < StillFrames ? 0 : index - StillFrames + 1;
@@ -679,8 +810,8 @@ void CheckMovingObject(Harness& harness, Allocator& allocator, bool orthographic
     }
 
     const double ghost = sum / count;
-    printf("    super resolution ghost distance%s: %.4f\n", orthographic ? " (orthographic)" : "",
-           ghost);
+    printf("    super resolution ghost distance%s%s: %.4f\n", orthographic ? " (orthographic)" : "",
+           kept ? " (field and resurrection)" : "", ghost);
     SuperResolutionCheck(ghost <= MaxGhostDistance, "a moving object leaves no trail");
 
     // 이번 프레임에 드러난 띠다. 물체에 닿은 화소는 가장자리가 섞이므로 뺀다.
@@ -904,8 +1035,12 @@ uint32 RunTemporalSuperResolutionChecks(const char* name, graphics::Device& devi
         CheckStillFrames(harness, allocator);
         CheckSeparateTranslucency(harness, allocator);
         CheckCameraPan(harness, allocator);
-        CheckMovingObject(harness, allocator, false);
-        CheckMovingObject(harness, allocator, true);
+        CheckZoom(harness, allocator);
+        CheckMovingObject(harness, allocator, false, false);
+        CheckMovingObject(harness, allocator, true, false);
+        CheckMovingObject(harness, allocator, false, true);
+        CheckMovingObject(harness, allocator, true, true);
+        CheckResurrection(harness, allocator);
         CheckFlickering(harness, allocator);
         CheckRatioChange(harness, allocator);
         CheckCut(harness, allocator);

@@ -57,9 +57,12 @@ inline constexpr shader::ShaderParameterLayout ResolveHistoryLayouts[] = {
     shader::ShaderParameterLayoutOf<SuperResolutionConstants>(),
     shader::ShaderParameterLayoutOf<SuperResolutionResolveHistoryParameters>()};
 
+inline constexpr shader::ShaderPermutationDimension DilateVelocityDimensions[] = {
+    shader::ShaderPermutationDimension::Bool(SuperResolutionFieldDimension)};
 inline constexpr shader::ShaderPermutationDimension GuideDimensions[] = {
     shader::ShaderPermutationDimension::Bool(SuperResolutionAlphaDimension),
-    shader::ShaderPermutationDimension::Bool(SuperResolutionFlickerDimension)};
+    shader::ShaderPermutationDimension::Bool(SuperResolutionFlickerDimension),
+    shader::ShaderPermutationDimension::Bool(SuperResolutionResurrectionDimension)};
 inline constexpr shader::ShaderPermutationDimension UpdateHistoryDimensions[] = {
     shader::ShaderPermutationDimension::Bool(SuperResolutionAlphaDimension),
     shader::ShaderPermutationDimension::Bool(SuperResolutionWriteOutputDimension)};
@@ -77,8 +80,9 @@ MakeCompute(shader::ShaderTypeName name, StringView source,
     return desc;
 }
 
-inline constexpr shader::ShaderTypeDesc DilateVelocityComputeDesc = MakeCompute(
-    SuperResolutionDilateVelocityComputeType, DilateVelocitySource, DilateVelocityLayouts);
+inline constexpr shader::ShaderTypeDesc DilateVelocityComputeDesc =
+    MakeCompute(SuperResolutionDilateVelocityComputeType, DilateVelocitySource,
+                DilateVelocityLayouts, DilateVelocityDimensions);
 inline constexpr shader::ShaderTypeDesc DecimateHistoryComputeDesc =
     MakeCompute(SuperResolutionDecimateHistoryComputeType, DecimateHistorySource,
                 DecimateHistoryLayouts, GuideDimensions);

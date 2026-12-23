@@ -1,6 +1,7 @@
 // TSR 첫 pass다(엔진 셰이더 타입 SuperResolutionDilateVelocityCompute — Docs/Design/Renderer 54.2절 3항, UE 5.8
 // TSRDilateVelocity.usf): 3 × 3에서 가장 가까운 표면을 골라 그 표면의 이전 깊이와 재투영 벡터를 남기고, 이전
 // 프레임의 자리에 가림 표면을 흩뿌린다. 물체 윤곽의 바깥 화소가 물체와 함께 움직이게 해 계단이 남지 않는다.
+// 순열: SUPER_RESOLUTION_FIELD(벡터의 jacobian과 물체 윤곽의 경계도 남긴다 — 54.4절 3항).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionCommon.rsh"
 #include "/Engine/Generated/RendererShaders/SuperResolutionDilateVelocityParameters.rsh"
@@ -37,6 +38,63 @@ SuperResolutionMotion DilateMotionAt(int2 pixel, float2 centerUv, float deviceZ)
     return result;
 }
 
+// 가운데 화소와 이웃 넷(동·서·남·북 또는 네 대각)이 한 표면으로 이어지는 정도다. 마주 보는 짝마다 합이 1이거나 0이다.
+struct DilateSurface {
+    float4 weights;
+    // 비탈의 깊이 오차다.
+    float error;
+    // 이어지는 이웃이 하나라도 있는가다.
+    bool found;
+};
+
+DilateSurface DilateFindSurface(float own, float4 around, float pixelError) {
+    const float4 diffs = abs(around - own);
+    const float diffX = abs(around.x - around.y);
+    const float diffY = abs(around.z - around.w);
+    const float variationX = abs(own - (around.x + around.y) * 0.5);
+    const float variationY = abs(own - (around.z + around.w) * 0.5);
+    const float minimumX = min(diffX, min(diffs.x, diffs.y));
+    const float minimumY = min(diffY, min(diffs.z, diffs.w));
+    const float slopeX = min(max(minimumX, pixelError), max(minimumY, 8.0 * pixelError));
+    const float slopeY = min(max(minimumY, pixelError), max(minimumX, 8.0 * pixelError));
+    // 한쪽이 다른 표면이면 그쪽 가중이 0이 된다.
+    const float2 weightX = saturate(1.5 - min(diffs.xy, variationX) / slopeX);
+    const float2 weightY = saturate(1.5 - min(diffs.zw, variationY) / slopeY);
+    DilateSurface surface;
+    surface.weights = float4(weightX * SuperResolutionSafeRcp(weightX.x + weightX.y),
+                             weightY * SuperResolutionSafeRcp(weightY.x + weightY.y));
+    surface.error = max(dot(diffs.xy, surface.weights.xy), dot(diffs.zw, surface.weights.zw));
+    surface.found = weightX.x + weightX.y + weightY.x + weightY.y > 0.0;
+    return surface;
+}
+
+#if SUPER_RESOLUTION_FIELD
+float SuperResolutionEdgeValue(int2 pixel) {
+    return DilateLoadDepth(pixel);
+}
+
+// 경계를 찾으러 한쪽으로 가는 화소 수다.
+#define SUPER_RESOLUTION_EDGE_STEPS 3
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionEdge.rsh"
+
+// 화소 제 표면의 벡터(render 화소)다.
+float2 DilatePixelMotion(int2 pixel) {
+    const int2 inside = SuperResolutionClamp(pixel);
+    const float2 uv = (float2(inside) + 0.5) * tsrRenderSize.zw;
+    return DilateMotionAt(inside, uv, DilateLoadDepth(inside)).uv * tsrRenderSize.xy;
+}
+
+// 두 축(alongX, alongY)으로 한 칸 갈 때 벡터의 변화다. 이어진 이웃 쪽 차만 쓴다.
+float4 DilateMotionChange(int2 pixel, int2 alongX, int2 alongY, float4 weights) {
+    const float2 own = DilatePixelMotion(pixel);
+    const float2 x = (DilatePixelMotion(pixel + alongX) - own) * weights.x +
+                     (own - DilatePixelMotion(pixel - alongX)) * weights.y;
+    const float2 y = (DilatePixelMotion(pixel + alongY) - own) * weights.z +
+                     (own - DilatePixelMotion(pixel - alongY)) * weights.w;
+    return float4(x, y);
+}
+#endif
+
 [numthreads(SUPER_RESOLUTION_GROUP_SIZE, SUPER_RESOLUTION_GROUP_SIZE, 1)]
 void SuperResolutionDilateVelocityCompute(uint3 id : SV_DispatchThreadID) {
     const int2 pixel = int2(id.xy);
@@ -63,23 +121,42 @@ void SuperResolutionDilateVelocityCompute(uint3 id : SV_DispatchThreadID) {
         closest = max(depthS, depthN);
     }
 
-    // 비탈의 깊이 오차다. 한쪽이 다른 표면이면 그쪽 가중이 0이 된다.
-    const float variationEW = abs(depthC - (depthE + depthW) * 0.5);
-    const float variationSN = abs(depthC - (depthS + depthN) * 0.5);
-    const float4 diffs = abs(float4(depthE, depthW, depthS, depthN) - depthC);
-    const float minimumEW = min(diffEW, min(diffs.x, diffs.y));
-    const float minimumSN = min(diffSN, min(diffs.z, diffs.w));
-    const float slopeEW = min(max(minimumEW, pixelError), max(minimumSN, 8.0 * pixelError));
-    const float slopeSN = min(max(minimumSN, pixelError), max(minimumEW, 8.0 * pixelError));
-    const float2 weightEW = saturate(1.5 - min(diffs.xy, variationEW) / slopeEW);
-    const float2 weightSN = saturate(1.5 - min(diffs.zw, variationSN) / slopeSN);
-    const float depthError = max(dot(diffs.xy, weightEW) * SuperResolutionSafeRcp(weightEW.x + weightEW.y),
-                                 dot(diffs.zw, weightSN) * SuperResolutionSafeRcp(weightSN.x + weightSN.y));
+    DilateSurface surface = DilateFindSurface(depthC, float4(depthE, depthW, depthS, depthN), pixelError);
+#if SUPER_RESOLUTION_FIELD
+    float4 jacobian = float4(0.0, 0.0, 0.0, 0.0);
+    if (surface.found) {
+        jacobian = DilateMotionChange(pixel, int2(1, 0), int2(0, 1), surface.weights);
+    } else {
+        // 사방이 다른 표면이면 대각선 이웃으로 구해 45도 돌린다.
+        const float4 corners = float4(DilateLoadDepth(pixel + int2(1, 1)), DilateLoadDepth(pixel - int2(1, 1)),
+                                      DilateLoadDepth(pixel + int2(-1, 1)), DilateLoadDepth(pixel - int2(-1, 1)));
+        surface = DilateFindSurface(depthC, corners, pixelError * sqrt(2.0));
+        const float4 change = DilateMotionChange(pixel, int2(1, 1), int2(-1, 1), surface.weights);
+        jacobian = float4(change.xy - change.zw, change.xy + change.zw) * 0.5;
+    }
+#endif
 
+    const float depthError = surface.error;
     const SuperResolutionMotion own = DilateMotionAt(pixel, uv, depthC);
     const SuperResolutionMotion dilated = DilateMotionAt(pixel + offset, uv, closest);
     const bool pixelAnimation = own.pixelFlags >= VelocityPixelAnimation;
     const float edge = saturate(1.1 - 1.1 * dot(abs(dilated.uv - own.uv) * tsrRenderSize.xy, float2(1.0, 1.0)));
+
+#if SUPER_RESOLUTION_FIELD
+    // 물체와 함께 움직이는 윤곽 화소만 경계를 나눈다. 이동 차가 작으면 어느 벡터를 써도 같다.
+    uint boundary = SuperResolutionEncodeBoundary(offset, SuperResolutionFullBoundary);
+    const float2 apart = (dilated.uv - own.uv) * tsrRenderSize.xy;
+    const float2 dilatedUv = uv + dilated.uv;
+    if (dot(apart, apart) > tsrClamp.w && all(dilatedUv >= float2(0.0, 0.0)) && all(dilatedUv <= float2(1.0, 1.0))) {
+        const SuperResolutionEdgeSite site = SuperResolutionFindEdge(pixel);
+        const SuperResolutionEdgeSearch forward =
+            SuperResolutionBrowseEdge(pixel, site, site.direction, SUPER_RESOLUTION_EDGE_STEPS);
+        const SuperResolutionEdgeSearch backward =
+            SuperResolutionBrowseEdge(pixel, site, -site.direction, SUPER_RESOLUTION_EDGE_STEPS);
+        boundary = SuperResolutionEncodeBoundary(
+            offset, SuperResolutionEdgeBoundary(forward, backward, site.side, float(SUPER_RESOLUTION_EDGE_STEPS)));
+    }
+#endif
 
     // 움직임 마스크: 정적인 점이라면 있을 이전 위치와 실제 이전 위치를 이전 view 공간에서 비교한다.
     const float2 screen = SuperResolutionScreen(uv);
@@ -102,8 +179,12 @@ void SuperResolutionDilateVelocityCompute(uint3 id : SV_DispatchThreadID) {
     if (SuperResolutionInside(pixel, tsrInputRect.zw)) {
         const float previousZ = max(dilated.previousZ, 0.0);
         // −0은 음수로 읽히지 않으므로 표시한 화소는 아주 작은 깊이를 준다.
-        tsrClosestDepthTarget[id.xy] = pixelAnimation ? -max(previousZ, 1.0e-30) : previousZ;
+        tsrClosestDepthTarget[id.xy] = float2(pixelAnimation ? -max(previousZ, 1.0e-30) : previousZ, closest);
         tsrReprojectionTarget[id.xy] = SuperResolutionEncodeVector(dilated.uv);
+#if SUPER_RESOLUTION_FIELD
+        tsrJacobianTarget[id.xy] = SuperResolutionEncodeJacobian(jacobian);
+        tsrBoundaryTarget[id.xy] = boundary;
+#endif
         const float relativeError = depthError / (64.0 * SuperResolutionDepthError(previousZ));
         tsrDilateMaskTarget[id.xy] =
             float4(edge, any(offset != int2(0, 0)) ? 1.0 : 0.0, ceil(saturate(relativeError) * 255.0) / 255.0,

@@ -68,14 +68,18 @@ float4 SuperResolutionTileBlur(uint slot, int2 thread) {
     return sum;
 }
 
-// 총 변동의 크기다: 가운데가 이웃 여덟의 평균에서 벗어난 양이다.
-float4 SuperResolutionTileVariation(uint slot, int2 thread) {
+float4 SuperResolutionTileSum(uint slot, int2 thread) {
     float4 sum = float4(0.0, 0.0, 0.0, 0.0);
     [unroll] for (uint index = 0u; index < 9u; ++index) {
         sum += SuperResolutionTileLoad(slot, thread + SuperResolutionTileOffset(index));
     }
 
-    return abs(1.125 * SuperResolutionTileLoad(slot, thread) - sum / 8.0);
+    return sum;
+}
+
+// 총 변동의 크기다: 가운데가 이웃 여덟의 평균에서 벗어난 양이다.
+float4 SuperResolutionTileVariation(uint slot, int2 thread) {
+    return abs(1.125 * SuperResolutionTileLoad(slot, thread) - SuperResolutionTileSum(slot, thread) / 8.0);
 }
 
 // 아홉 값의 가운데 값이다. 열마다 정렬한 뒤 줄마다 고른다.

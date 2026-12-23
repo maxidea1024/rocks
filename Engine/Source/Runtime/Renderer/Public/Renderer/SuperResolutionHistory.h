@@ -3,9 +3,10 @@
 #include <Base/Types.h>
 #include <Core/Math/IntVector.h>
 
-// temporal super resolution 이력 두 벌의 수명 판단이다(Docs/Design/Renderer 54.2절 8항). 한 벌은
+// temporal super resolution 이력 벌의 수명 판단이다(Docs/Design/Renderer 54.2절 8항). 한 벌은
 // 이력 색·유효도와 guide(·불확실도·깜박임 이력)이고, 프레임마다 지난 벌을 읽고 다른 벌에 쓴다.
-// 장치를 쓰지 않는 순수 함수다(텍스처는 SuperResolutionUpscaler가 만든다).
+// 되살리기(54.4절 4항)를 켜면 몇십 프레임마다 하나를 남기는 벌이 더 있다. 장치를 쓰지 않는 순수
+// 함수다(텍스처는 SuperResolutionUpscaler가 만든다).
 //
 // 사용 예:
 //   const SuperResolutionHistoryPlan plan = PlanSuperResolutionHistory(read, write, request);
@@ -39,6 +40,12 @@ struct SuperResolutionHistoryRequest {
     bool reset = false;
 };
 
+// 벌의 이력을 이번 프레임이 이어 쓸 수 있는가다(쓴 적이 있고 색 형식·알파가 같다). 크기는 달라도
+// 된다.
+ROCKS_RENDERER_API bool
+CanReadSuperResolutionHistory(const SuperResolutionHistoryState& state,
+                              const SuperResolutionHistoryRequest& request) noexcept;
+
 struct SuperResolutionHistoryPlan {
     // 읽을 벌을 쓰지 않는다(처음부터 쌓는다).
     bool reset = true;
@@ -59,5 +66,45 @@ struct SuperResolutionHistoryPlan {
 ROCKS_RENDERER_API SuperResolutionHistoryPlan PlanSuperResolutionHistory(
     const SuperResolutionHistoryState& read, const SuperResolutionHistoryState& write,
     const SuperResolutionHistoryRequest& request) noexcept;
+
+// 되살리려고 남기는 벌의 구성이다. 끄면 count가 0이고 벌은 둘이다.
+struct SuperResolutionRetention {
+    uint32 count = 0;
+    uint32 interval = 1;
+
+    bool operator==(const SuperResolutionRetention&) const noexcept = default;
+
+    // 벌의 수다. 0·1은 번갈아 쓰는 벌, 2부터 남기는 벌이다(interval이 1이면 모두 차례로 쓴다).
+    uint32 SlotCount() const noexcept {
+        return 2 + count;
+    }
+};
+
+// 벌을 쓴 차례다. 처음부터 다시 쌓을 때 새 객체로 시작한다.
+struct SuperResolutionSequence {
+    // 마지막으로 쓴 차례의 번호와 지금까지 쓴 수다. 수는 한 바퀴에서 멈춘다.
+    uint32 frame = 0;
+    uint32 length = 0;
+};
+
+struct SuperResolutionSlots {
+    // 이번에 쓸 벌과 되살릴 벌이다. 되살릴 벌이 없으면 resurrects가 거짓이다.
+    uint32 write = 0;
+    uint32 resurrected = 0;
+    bool resurrects = false;
+    // 이 프레임을 쓴 뒤의 차례다.
+    SuperResolutionSequence next;
+};
+
+// 설정의 수(짝수로 올림)와 간격(홀수로 올림)이다. 끄면 수가 0이다.
+//   MakeSuperResolutionRetention(true, 3, 30) → {4, 31}
+ROCKS_RENDERER_API SuperResolutionRetention
+MakeSuperResolutionRetention(bool enabled, uint32 frameCount, uint32 frameInterval) noexcept;
+
+// 이번 프레임이 쓸 벌과 되살릴 벌을 정한다. 앞 프레임은 언제나 마지막으로 쓴 벌이고, 쓸 벌과
+// 되살릴 벌은 그 벌이 아니다. 차례를 새로 시작하는 프레임(sequence.length 0)은 벌 0(간격 1이거나
+// 끔) 또는 2에 쓰므로, 읽을 앞 프레임이 있으면 부르는 쪽이 벌 1로 옮겨 둔다.
+ROCKS_RENDERER_API SuperResolutionSlots PlanSuperResolutionSlots(
+    const SuperResolutionRetention& retention, const SuperResolutionSequence& sequence) noexcept;
 
 } // namespace rocks::render

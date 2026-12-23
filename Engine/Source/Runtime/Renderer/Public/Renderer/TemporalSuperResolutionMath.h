@@ -24,6 +24,8 @@ namespace rocks::render {
 inline constexpr float SuperResolutionMinBlend = 0.05f;
 // 가는 물체 자리는 깜박임을 이 배수만큼 긴 주기로 본다(UE 3).
 inline constexpr float SuperResolutionThinPeriodScale = 3.0f;
+// 재투영 경계를 나누는 이동 차의 하한(render 화소)이다. 벡터 부호화 눈금보다 크다.
+inline constexpr float SuperResolutionMinFieldSpeed = 1.0f / 64.0f;
 // 시차 속도 문턱의 기준 화면 폭(화소)이다.
 inline constexpr float SuperResolutionReferenceWidth = 1920.0f;
 
@@ -66,6 +68,8 @@ struct SuperResolutionPlan {
     float inverseMaxParallax = 0.0f;
     // 이력을 버린 자리의 공간 anti-aliasing 품질(0이면 건너뜀, 1·2)이다.
     uint32 antiAliasingQuality = 0;
+    // 재투영 경계를 나누는 이동 차(render 화소)의 제곱이다(54.4절 3항).
+    float fieldThreshold = 0.0f;
 };
 
 // 계수를 만든다. 비율 200%의 이력이 장치 한도를 넘으면 100%로 만든다(UE와 같다). 오류: 크기가 1

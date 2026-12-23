@@ -28,6 +28,11 @@ inline constexpr uint32 LastSuperResolutionAntiAliasingQuality = 3;
 // 이력 화소 하나가 쌓는 표본 수의 범위다.
 inline constexpr float SuperResolutionMinSampleCount = 8.0f;
 inline constexpr float SuperResolutionMaxSampleCount = 32.0f;
+// 되살리려고 남기는 옛 프레임 수와 그 간격(프레임)의 범위다.
+inline constexpr uint32 SuperResolutionMinPersistentFrames = 2;
+inline constexpr uint32 SuperResolutionMaxPersistentFrames = 16;
+inline constexpr uint32 SuperResolutionMinPersistentInterval = 1;
+inline constexpr uint32 SuperResolutionMaxPersistentInterval = 1024;
 
 struct PostSuperResolutionSettings {
     // 출력 화소 하나에 쌓는 표본 수([8, 32])다. 크면 정지 화면이 더 매끈하고 변화가 느리다.
@@ -62,6 +67,18 @@ struct PostSuperResolutionSettings {
     // 별도 반투명을 끈 view도 DOF 뒤 반투명을 따로 그려 준다. 이력 비교가 반투명과 배경을 나눠
     // 본다.
     bool forceSeparateTranslucency = true;
+    // 이력을 render 화소보다 잘게 옮긴다. 회전하는 면이 또렷하고 움직이는 윤곽에 계단이 없다. GPU
+    // 시간이 는다.
+    bool reprojectionField = false;
+    // 이웃 표면과의 이동 차가 이 속도([0, 100] 화소 ÷ 프레임)를 넘는 윤곽 화소만 화소 안에서
+    // 나눈다.
+    float reprojectionFieldAntiAliasPixelSpeed = 0.125f;
+    // 몇십 프레임 전 이력을 남겨 두고, 앞 프레임보다 지금과 더 닮은 자리에 쓴다. 물체에 잠시
+    // 가렸던 배경이 바로 또렷해진다. 이력 메모리가 남기는 수만큼 는다.
+    bool resurrection = false;
+    // 남기는 프레임 수([2, 16], 홀수는 다음 짝수)와 간격([1, 1024] 프레임, 짝수는 다음 홀수)이다.
+    uint32 resurrectionPersistentFrameCount = 2;
+    uint32 resurrectionPersistentFrameInterval = 31;
 
     bool operator==(const PostSuperResolutionSettings&) const noexcept = default;
 };

@@ -17,7 +17,7 @@
 #include <RendererShaders/SuperResolutionShaderTypes.h>
 #include <Shared/SuperResolutionLayout.h>
 
-// temporal super resolution 어댑터다(Docs/Design/Renderer 54.2절 TS2 — UE 5.8
+// temporal super resolution 어댑터다(Docs/Design/Renderer 54.2절 TS2·54.4절 TS4a — UE 5.8
 // AddTemporalSuperResolutionPasses).
 namespace rocks::render {
 
@@ -38,7 +38,7 @@ constexpr graphics::PixelFormat SuperResolutionFullColorFormat = graphics::Pixel
 constexpr graphics::PixelFormat SuperResolutionMaskFormat = graphics::PixelFormat::RGBA8Unorm;
 constexpr graphics::PixelFormat SuperResolutionScalarFormat = graphics::PixelFormat::R8Unorm;
 constexpr graphics::PixelFormat SuperResolutionErrorFormat = graphics::PixelFormat::R16Float;
-constexpr graphics::PixelFormat SuperResolutionDepthFormat = graphics::PixelFormat::R32Float;
+constexpr graphics::PixelFormat SuperResolutionDepthFormat = graphics::PixelFormat::RG32Float;
 constexpr graphics::PixelFormat SuperResolutionPackedFormat = graphics::PixelFormat::R32Uint;
 static_assert(RendererSceneColorFormat == SuperResolutionFullColorFormat,
               "super resolution writes the scene color as RGBA16Float (tsrOutputTarget)");
@@ -51,23 +51,20 @@ constexpr uint32 SuperResolutionSharedBytes = 32 * 1024;
 constexpr uint32 SuperResolutionEdgeSteps[] = {0, 3, 8};
 constexpr uint32 SuperResolutionFrameCount = 8;
 
-// 이력 텍스처의 그래프 이름이다([벌][SuperResolutionTexture]).
-const char* const SuperResolutionTextureNames[SuperResolutionSlotCount]
-                                             [SuperResolutionTextureCount] = {
-                                                 {
-                                                     "SuperResolutionHistoryColor0",
-                                                     "SuperResolutionHistoryValidity0",
-                                                     "SuperResolutionGuide0",
-                                                     "SuperResolutionGuideUncertainty0",
-                                                     "SuperResolutionFlickerHistory0",
-                                                 },
-                                                 {
-                                                     "SuperResolutionHistoryColor1",
-                                                     "SuperResolutionHistoryValidity1",
-                                                     "SuperResolutionGuide1",
-                                                     "SuperResolutionGuideUncertainty1",
-                                                     "SuperResolutionFlickerHistory1",
-                                                 },
+// 이력 텍스처의 그래프 이름이다(SuperResolutionTexture 순서): 읽는 앞 프레임, 쓰는 벌, 되살리는 벌.
+constexpr const char* SuperResolutionPreviousNames[SuperResolutionTextureCount] = {
+    "SuperResolutionPreviousColor",   "SuperResolutionPreviousValidity",
+    "SuperResolutionPreviousGuide",   "SuperResolutionPreviousUncertainty",
+    "SuperResolutionPreviousFlicker",
+};
+constexpr const char* SuperResolutionWrittenNames[SuperResolutionTextureCount] = {
+    "SuperResolutionHistoryColor",     "SuperResolutionHistoryValidity", "SuperResolutionGuide",
+    "SuperResolutionGuideUncertainty", "SuperResolutionFlickerHistory",
+};
+constexpr const char* SuperResolutionResurrectedNames[SuperResolutionTextureCount] = {
+    "SuperResolutionResurrectedColor",   "SuperResolutionResurrectedValidity",
+    "SuperResolutionResurrectedGuide",   "SuperResolutionResurrectedUncertainty",
+    "SuperResolutionResurrectedFlicker",
 };
 
 struct SuperResolutionPassDesc {
@@ -90,22 +87,29 @@ UpscalerComputePassInfo SuperResolutionPassInfo(uint32 index) noexcept {
         info.what = what;
         info.permutation = permutation;
     };
-    // index는 순열이 있는 셋 가운데 하나면 첫 번호와의 차가 순열이다.
-    const auto permutationOf = [index](SuperResolutionPass first, uint32& permutation) noexcept {
+    // index는 순열이 있는 넷 가운데 하나면 첫 번호와의 차가 순열이다.
+    const auto permutationOf = [index](SuperResolutionPass first, uint32 count,
+                                       uint32& permutation) noexcept {
         const uint32 start = static_cast<uint32>(first);
         permutation = index - start;
-        return index >= start && index < start + SuperResolutionPermutationCount;
+        return index >= start && index < start + count;
     };
     uint32 permutation = 0;
-    if (index == static_cast<uint32>(SuperResolutionPass::DilateVelocity)) {
+    if (permutationOf(SuperResolutionPass::DilateVelocityFirst,
+                      SuperResolutionDilatePermutationCount, permutation)) {
         fill(SuperResolutionDilateVelocityComputeType,
              shader::ShaderParameterLayoutOf<SuperResolutionDilateVelocityParameters>(),
-             SuperResolutionDilateName, "super resolution dilate velocity", 0);
+             SuperResolutionDilateName, "super resolution dilate velocity", permutation);
         writes[0] = "tsrClosestDepthTarget";
         writes[1] = "tsrReprojectionTarget";
         writes[2] = "tsrDilateMaskTarget";
         writes[3] = "tsrOccluderTarget";
-    } else if (permutationOf(SuperResolutionPass::DecimateHistoryFirst, permutation)) {
+        if ((permutation & SuperResolutionFieldPermutation) != 0) {
+            writes[4] = "tsrJacobianTarget";
+            writes[5] = "tsrBoundaryTarget";
+        }
+    } else if (permutationOf(SuperResolutionPass::DecimateHistoryFirst,
+                             SuperResolutionGuidePermutationCount, permutation)) {
         fill(SuperResolutionDecimateHistoryComputeType,
              shader::ShaderParameterLayoutOf<SuperResolutionDecimateHistoryParameters>(),
              SuperResolutionDecimateName, "super resolution decimate history", permutation);
@@ -119,13 +123,21 @@ UpscalerComputePassInfo SuperResolutionPassInfo(uint32 index) noexcept {
         if ((permutation & SuperResolutionFlickerPermutation) != 0) {
             writes[4] = "tsrFlickerTarget";
         }
+
+        if ((permutation & SuperResolutionResurrectionPermutation) != 0) {
+            writes[5] = "tsrMovedResurrectedGuideTarget";
+            if ((permutation & SuperResolutionAlphaPermutation) != 0) {
+                writes[6] = "tsrMovedResurrectedUncertaintyTarget";
+            }
+        }
     } else if (index == static_cast<uint32>(SuperResolutionPass::MeasureFlicker)) {
         fill(SuperResolutionMeasureFlickerComputeType,
              shader::ShaderParameterLayoutOf<SuperResolutionMeasureFlickerParameters>(),
              SuperResolutionFlickerName, "super resolution measure flicker", 0);
         writes[0] = "tsrFlickerErrorTarget";
         writes[1] = "tsrFlickerHistoryTarget";
-    } else if (permutationOf(SuperResolutionPass::RejectShadingFirst, permutation)) {
+    } else if (permutationOf(SuperResolutionPass::RejectShadingFirst,
+                             SuperResolutionGuidePermutationCount, permutation)) {
         fill(SuperResolutionRejectShadingComputeType,
              shader::ShaderParameterLayoutOf<SuperResolutionRejectShadingParameters>(),
              SuperResolutionRejectName, "super resolution reject shading", permutation);
@@ -141,7 +153,8 @@ UpscalerComputePassInfo SuperResolutionPassInfo(uint32 index) noexcept {
              shader::ShaderParameterLayoutOf<SuperResolutionSpatialAntiAliasingParameters>(),
              SuperResolutionSpatialName, "super resolution spatial anti-aliasing", 0);
         writes[0] = "tsrEdgeOffsetTarget";
-    } else if (permutationOf(SuperResolutionPass::UpdateHistoryFirst, permutation)) {
+    } else if (permutationOf(SuperResolutionPass::UpdateHistoryFirst,
+                             SuperResolutionUpdatePermutationCount, permutation)) {
         fill(SuperResolutionUpdateHistoryComputeType,
              shader::ShaderParameterLayoutOf<SuperResolutionUpdateHistoryParameters>(),
              SuperResolutionUpdateName, "super resolution update history", permutation);
@@ -273,13 +286,19 @@ struct SuperResolutionUpscaler::Frame {
     SuperResolutionPlan plan;
     SuperResolutionHistoryRequest request;
     SuperResolutionHistoryPlan history;
-    // 쓸 벌의 번호다.
-    uint32 write = 0;
+    // 쓸 벌과 되살릴 벌의 차례다.
+    SuperResolutionSlots slots;
+    // 되살릴 벌을 읽는가다(차례가 있고 이어 쓸 수 있다).
+    bool resurrects = false;
+    // 이번 카메라다(벌과 함께 남긴다).
+    Vec3d cameraLocation;
+    Mat4d translatedWorldToClip = Mat4d::Identity();
     float preExposure = 1.0f;
     GraphConstantBuffer constants;
     // 이력이 없거나 읽지 않는 자리에 묶는 1×1 검정이다.
     GraphTexture black;
     GraphTexture previous[SuperResolutionTextureCount];
+    GraphTexture resurrected[SuperResolutionTextureCount];
     GraphTexture written[SuperResolutionTextureCount];
     GraphTextureView writtenViews[SuperResolutionTextureCount];
     // 이번 그래프가 새로 만든 텍스처인가다.
@@ -288,6 +307,9 @@ struct SuperResolutionUpscaler::Frame {
     GraphTexture reprojection;
     GraphTexture rejection;
     GraphTexture edgeOffset;
+    GraphTexture closestDepth;
+    GraphTexture jacobian;
+    GraphTexture boundary;
 };
 
 SuperResolutionUpscaler::SuperResolutionUpscaler(Allocator& allocator, uint32 maxTextureSize,
@@ -396,23 +418,44 @@ void SuperResolutionUpscaler::RemoveContextAt(usize index) noexcept {
     (void)contexts_.TryRemoveAtSwap(index);
 }
 
-Result<void> SuperResolutionUpscaler::ImportSlot(RenderGraph& graph, const Slot& slot,
-                                                 Frame& frame) const noexcept {
-    const uint32 read = frame.write ^ 1u;
+void SuperResolutionUpscaler::RestartSequence(Context& context,
+                                              const SuperResolutionRetention& retention) noexcept {
+    if (context.current != 1) {
+        const Slot kept = context.slots[context.current];
+        context.slots[context.current] = context.slots[1];
+        context.slots[1] = kept;
+        context.current = 1;
+    }
+
+    for (uint32 index = retention.SlotCount(); index < SuperResolutionMaxSlotCount; ++index) {
+        for (RenderHandle& handle : context.slots[index].textures) {
+            Retire(handle);
+        }
+
+        context.slots[index] = Slot{};
+    }
+
+    context.retention = retention;
+    context.sequence = SuperResolutionSequence{};
+}
+
+Result<void> SuperResolutionUpscaler::ImportSlot(
+    RenderGraph& graph, const Slot& slot, const Frame& frame,
+    const char* const (&names)[SuperResolutionTextureCount],
+    GraphTexture (&textures)[SuperResolutionTextureCount]) const noexcept {
     for (uint32 index = 0; index < SuperResolutionTextureCount; ++index) {
-        frame.previous[index] = frame.black;
+        textures[index] = frame.black;
         if (frame.history.reset || !SuperResolutionNeeds(frame.request, index) ||
             slot.textures[index].IsNull()) {
             continue;
         }
 
-        auto imported =
-            graph.ImportTexture(slot.textures[index], SuperResolutionTextureNames[read][index]);
+        auto imported = graph.ImportTexture(slot.textures[index], names[index]);
         if (!imported) {
             return Result<void>::Failure(imported.Error());
         }
 
-        frame.previous[index] = imported.Value();
+        textures[index] = imported.Value();
     }
 
     return Result<void>::Success();
@@ -425,7 +468,7 @@ Result<void> SuperResolutionUpscaler::CreateTextures(RenderGraph& graph, const S
             continue;
         }
 
-        const char* name = SuperResolutionTextureNames[frame.write][index];
+        const char* name = SuperResolutionWrittenNames[index];
         GraphTexture& texture = frame.written[index];
         if (!SuperResolutionRecreates(frame.history, index)) {
             // 불러오지 못하면(장치가 놓은 텍스처) 새로 만든다. 옛 handle은 StoreHistory가 놓는다.
@@ -463,12 +506,11 @@ Result<void> SuperResolutionUpscaler::CreateTextures(RenderGraph& graph, const S
 namespace {
 
 // 셰이더 상수다(식의 근거는 54.1절 4항과 54.2절).
-SuperResolutionConstants MakeSuperResolutionConstants(const UpscaleInputs& inputs,
-                                                      const SuperResolutionPlan& plan,
-                                                      const SuperResolutionHistoryRequest& request,
-                                                      const SuperResolutionHistoryPlan& history,
-                                                      const SuperResolutionHistoryState& read,
-                                                      bool antiAliasing) noexcept {
+SuperResolutionConstants MakeSuperResolutionConstants(
+    const UpscaleInputs& inputs, const SuperResolutionPlan& plan,
+    const SuperResolutionHistoryRequest& request, const SuperResolutionHistoryPlan& history,
+    const SuperResolutionHistoryState& read, const SuperResolutionHistoryState* resurrected,
+    const Mat4d& clipToResurrectedClip) noexcept {
     const Mat4d& projection = inputs.viewToClip;
     const IntVec2 one(1, 1);
     const IntVec2 previousGuide = history.reset ? one : read.guideSize;
@@ -476,6 +518,7 @@ SuperResolutionConstants MakeSuperResolutionConstants(const UpscaleInputs& input
     SuperResolutionConstants constants;
     constants.tsrClipToPrevClip = ToShaderMatrix(inputs.clipToPrevClip);
     constants.tsrRotationalClipToPrevClip = ToShaderMatrix(inputs.rotationalClipToPrevClip);
+    constants.tsrClipToResurrectedClip = ToShaderMatrix(clipToResurrectedClip);
     constants.tsrInputRect = {inputs.colorRectMin.x, inputs.colorRectMin.y, inputs.renderSize.x,
                               inputs.renderSize.y};
     constants.tsrHistorySize = {plan.historySize.x, plan.historySize.y, inputs.outputSize.x,
@@ -487,6 +530,14 @@ SuperResolutionConstants MakeSuperResolutionConstants(const UpscaleInputs& input
         SuperResolutionSizeAndInverse(history.reset ? one : read.guideExtent);
     constants.tsrPreviousHistory =
         SuperResolutionSizeAndInverse(history.reset ? one : read.historySize);
+    const IntVec2 resurrectedGuide = resurrected != nullptr ? resurrected->guideSize : one;
+    constants.tsrResurrectedGuide = {
+        static_cast<float>(resurrectedGuide.x), static_cast<float>(resurrectedGuide.y),
+        resurrected != nullptr ? inputs.preExposure / resurrected->preExposure : 1.0f, 0.0f};
+    constants.tsrResurrectedGuideExtent =
+        SuperResolutionSizeAndInverse(resurrected != nullptr ? resurrected->guideExtent : one);
+    constants.tsrResurrectedHistory =
+        SuperResolutionSizeAndInverse(resurrected != nullptr ? resurrected->historySize : one);
     constants.tsrDepth = {
         static_cast<float>(projection.At(2, 2)), static_cast<float>(projection.At(3, 2)),
         static_cast<float>(projection.At(2, 3)), static_cast<float>(projection.At(3, 3))};
@@ -499,7 +550,8 @@ SuperResolutionConstants MakeSuperResolutionConstants(const UpscaleInputs& input
         platform::PlatformMath::Pow(2.0f, settings.rejectionExposureOffset)};
     constants.tsrBlend = {plan.theoreticalBlend, plan.hysteresis, plan.historySamples,
                           history.reset ? 1.0f : plan.historyExposureScale};
-    constants.tsrClamp = {plan.rejectionClamp, plan.velocityClamp, plan.inversePixelSpeed, 0.0f};
+    constants.tsrClamp = {plan.rejectionClamp, plan.velocityClamp, plan.inversePixelSpeed,
+                          plan.fieldThreshold};
     constants.tsrFlicker = {plan.inverseMaxParallax, plan.variationThreshold.x,
                             plan.variationThreshold.y, 0.0f};
     uint32 flags = history.reset ? uint32{SUPER_RESOLUTION_FLAG_CAMERA_CUT} : 0u;
@@ -509,7 +561,9 @@ SuperResolutionConstants MakeSuperResolutionConstants(const UpscaleInputs& input
                  : 0u;
     flags |= settings.historyUpdateQuality >= 2 ? uint32{SUPER_RESOLUTION_FLAG_MOVED_SAMPLES} : 0u;
     flags |= request.alpha ? 0u : uint32{SUPER_RESOLUTION_FLAG_OPAQUE_ALPHA};
-    flags |= antiAliasing ? uint32{SUPER_RESOLUTION_FLAG_ANTI_ALIASING} : 0u;
+    flags |= plan.antiAliasingQuality != 0 ? uint32{SUPER_RESOLUTION_FLAG_ANTI_ALIASING} : 0u;
+    flags |= settings.reprojectionField ? uint32{SUPER_RESOLUTION_FLAG_FIELD} : 0u;
+    flags |= resurrected != nullptr ? uint32{SUPER_RESOLUTION_FLAG_RESURRECTION} : 0u;
     flags |= inputs.separateTranslucency.IsNull() ? 0u : uint32{SUPER_RESOLUTION_FLAG_TRANSLUCENCY};
     flags |=
         inputs.passthroughTranslucencyAlpha ? uint32{SUPER_RESOLUTION_FLAG_PASSTHROUGH_ALPHA} : 0u;
@@ -564,6 +618,19 @@ Result<GraphTexture> SuperResolutionUpscaler::AddPasses(RenderGraph& graph, Pipe
         context->view = inputs.view;
     }
 
+    const PostSuperResolutionSettings& settings = inputs.superResolution;
+    const SuperResolutionRetention retention = MakeSuperResolutionRetention(
+        settings.resurrection, settings.resurrectionPersistentFrameCount,
+        settings.resurrectionPersistentFrameInterval);
+    if (!IsValidSuperResolutionSettings(settings)) {
+        Log::Error(LogRenderer, "Renderer super resolution settings are out of range");
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (inputs.resetHistory || context->retention != retention) {
+        RestartSequence(*context, retention);
+    }
+
     const Slot& read = context->slots[context->current];
     SuperResolutionFrame planInputs;
     planInputs.renderSize = inputs.renderSize;
@@ -575,7 +642,8 @@ Result<GraphTexture> SuperResolutionUpscaler::AddPasses(RenderGraph& graph, Pipe
     auto plan = MakeSuperResolutionPlan(inputs.superResolution, planInputs);
     if (!plan) {
         Log::Error(LogRenderer,
-                   "Renderer super resolution settings or pre-exposure are out of range ({Error})",
+                   "Renderer super resolution output size or pre-exposure is out of range "
+                   "({Error})",
                    ErrorCodeName(plan.Error()));
         return ResultType::Failure(plan.Error());
     }
@@ -586,14 +654,16 @@ Result<GraphTexture> SuperResolutionUpscaler::AddPasses(RenderGraph& graph, Pipe
     frame.outputSize = inputs.outputSize;
     frame.plan = plan.Value();
     frame.preExposure = inputs.preExposure;
-    frame.write = context->current ^ 1u;
+    frame.slots = PlanSuperResolutionSlots(retention, context->sequence);
+    frame.cameraLocation = inputs.cameraLocation;
+    frame.translatedWorldToClip = inputs.translatedWorldToClip;
     frame.request.historySize = frame.plan.historySize;
     frame.request.renderSize = inputs.renderSize;
     frame.request.alpha = inputs.propagateAlpha;
     frame.request.fullPrecision = inputs.propagateAlpha || !inputs.superResolution.historyR11G11B10;
     frame.request.flicker = frame.plan.flickeringPeriod > 0.0f;
     frame.request.reset = inputs.resetHistory;
-    const Slot& write = context->slots[frame.write];
+    const Slot& write = context->slots[frame.slots.write];
     frame.history = PlanSuperResolutionHistory(read.state, write.state, frame.request);
 
     const uint8 blackPixel[4] = {};
@@ -605,15 +675,41 @@ Result<GraphTexture> SuperResolutionUpscaler::AddPasses(RenderGraph& graph, Pipe
     }
 
     frame.black = black.Value();
-    if (auto imported = ImportSlot(graph, read, frame); !imported) {
+    if (auto imported =
+            ImportSlot(graph, read, frame, SuperResolutionPreviousNames, frame.previous);
+        !imported) {
         Log::Warning(LogRenderer,
                      "Renderer super resolution history could not be imported ({Error}); the "
                      "view's history restarts",
                      ErrorCodeName(imported.Error()));
         frame.request.reset = true;
         frame.history = PlanSuperResolutionHistory(read.state, write.state, frame.request);
-        if (auto cleared = ImportSlot(graph, read, frame); !cleared) {
+        if (auto cleared =
+                ImportSlot(graph, read, frame, SuperResolutionPreviousNames, frame.previous);
+            !cleared) {
             return ResultType::Failure(cleared.Error());
+        }
+    }
+
+    Slot& older = context->slots[frame.slots.resurrected];
+    frame.resurrects = frame.slots.resurrects && !frame.history.reset &&
+                       CanReadSuperResolutionHistory(older.state, frame.request);
+    if (frame.resurrects) {
+        if (auto imported =
+                ImportSlot(graph, older, frame, SuperResolutionResurrectedNames, frame.resurrected);
+            !imported) {
+            Log::Warning(LogRenderer,
+                         "Renderer super resolution could not import a kept frame ({Error}); it "
+                         "is not used until it is written again",
+                         ErrorCodeName(imported.Error()));
+            older.state.valid = false;
+            frame.resurrects = false;
+        }
+    }
+
+    if (!frame.resurrects) {
+        for (GraphTexture& texture : frame.resurrected) {
+            texture = frame.black;
         }
     }
 
@@ -621,9 +717,15 @@ Result<GraphTexture> SuperResolutionUpscaler::AddPasses(RenderGraph& graph, Pipe
         return ResultType::Failure(created.Error());
     }
 
-    const SuperResolutionConstants values =
-        MakeSuperResolutionConstants(inputs, frame.plan, frame.request, frame.history, read.state,
-                                     frame.plan.antiAliasingQuality != 0);
+    // 두 프레임의 카메라에서 바로 구한다. 프레임마다 곱해 가면 오차가 쌓인다.
+    const Mat4d clipToResurrectedClip =
+        frame.resurrects ? inputs.clipToTranslatedWorld *
+                               Mat4d::Translation(inputs.cameraLocation - older.cameraLocation) *
+                               older.translatedWorldToClip
+                         : Mat4d::Identity();
+    const SuperResolutionConstants values = MakeSuperResolutionConstants(
+        inputs, frame.plan, frame.request, frame.history, read.state,
+        frame.resurrects ? &older.state : nullptr, clipToResurrectedClip);
     auto constants = graph.CreateConstants(
         Span<const uint8>(reinterpret_cast<const uint8*>(&values), sizeof(values)),
         "SuperResolution");
@@ -658,6 +760,7 @@ Result<void> SuperResolutionUpscaler::AddShadingPasses(RenderGraph& graph, Pipel
     const uint32 occluderWidth = orthographic ? width * 2 : width;
     const bool alpha = frame.request.alpha;
     const bool flicker = frame.request.flicker;
+    const bool field = inputs.superResolution.reprojectionField;
 
     struct Work {
         GraphTexture texture;
@@ -713,6 +816,24 @@ Result<void> SuperResolutionUpscaler::AddShadingPasses(RenderGraph& graph, Pipel
         flickerError = create(width, SuperResolutionErrorFormat, "SuperResolutionFlickerError");
     }
 
+    Work jacobian;
+    Work boundary;
+    if (field) {
+        jacobian = create(width, SuperResolutionPackedFormat, "SuperResolutionJacobian");
+        boundary = create(width, SuperResolutionPackedFormat, "SuperResolutionBoundary");
+    }
+
+    Work resurrectedGuide;
+    Work resurrectedUncertainty;
+    if (frame.resurrects) {
+        resurrectedGuide =
+            create(width, SuperResolutionFullColorFormat, "SuperResolutionMovedResurrectedGuide");
+        if (alpha) {
+            resurrectedUncertainty = create(width, SuperResolutionScalarFormat,
+                                            "SuperResolutionMovedResurrectedUncertainty");
+        }
+    }
+
     if (!made) {
         return made;
     }
@@ -739,8 +860,10 @@ Result<void> SuperResolutionUpscaler::AddShadingPasses(RenderGraph& graph, Pipel
         SuperResolutionGroups(frame.renderSize, SUPER_RESOLUTION_GROUP_SIZE);
     const ComputeGroupCount tiles =
         SuperResolutionGroups(frame.renderSize, SUPER_RESOLUTION_TILE_OUTPUT);
-    const uint32 guidePermutation = (alpha ? SuperResolutionAlphaPermutation : 0u) |
-                                    (flicker ? SuperResolutionFlickerPermutation : 0u);
+    const uint32 guidePermutation =
+        (alpha ? SuperResolutionAlphaPermutation : 0u) |
+        (flicker ? SuperResolutionFlickerPermutation : 0u) |
+        (frame.resurrects ? SuperResolutionResurrectionPermutation : 0u);
 
     const GraphTexture translucency =
         inputs.separateTranslucency.IsNull() ? frame.black : inputs.separateTranslucency;
@@ -750,7 +873,11 @@ Result<void> SuperResolutionUpscaler::AddShadingPasses(RenderGraph& graph, Pipel
     dilate->tsrReprojectionTarget.view = motion.view;
     dilate->tsrDilateMaskTarget.view = dilateMask.view;
     dilate->tsrOccluderTarget.view = occluder.view;
-    if (auto added = add(static_cast<uint32>(SuperResolutionPass::DilateVelocity), dilate, groups);
+    dilate->tsrJacobianTarget.view = jacobian.view;
+    dilate->tsrBoundaryTarget.view = boundary.view;
+    if (auto added = add(static_cast<uint32>(SuperResolutionPass::DilateVelocityFirst) +
+                             (field ? SuperResolutionFieldPermutation : 0u),
+                         dilate, groups);
         !added) {
         return added;
     }
@@ -765,6 +892,12 @@ Result<void> SuperResolutionUpscaler::AddShadingPasses(RenderGraph& graph, Pipel
                  frame.previous[SuperResolutionIndex(SuperResolutionTexture::Uncertainty)]);
     UpscalerRead(decimate->tsrPreviousFlicker,
                  frame.previous[SuperResolutionIndex(SuperResolutionTexture::Flicker)]);
+    UpscalerRead(decimate->tsrResurrectedGuideColor,
+                 frame.resurrected[SuperResolutionIndex(SuperResolutionTexture::Guide)]);
+    UpscalerRead(decimate->tsrResurrectedGuideUncertainty,
+                 frame.resurrected[SuperResolutionIndex(SuperResolutionTexture::Uncertainty)]);
+    decimate->tsrMovedResurrectedGuideTarget.view = resurrectedGuide.view;
+    decimate->tsrMovedResurrectedUncertaintyTarget.view = resurrectedUncertainty.view;
     decimate->tsrGuideTarget.view = guide.view;
     decimate->tsrDecimateMaskTarget.view = decimateMask.view;
     decimate->tsrFilledReprojectionTarget.view = filledMotion.view;
@@ -802,6 +935,8 @@ Result<void> SuperResolutionUpscaler::AddShadingPasses(RenderGraph& graph, Pipel
     UpscalerRead(reject->tsrReprojectedGuide, guide.texture);
     UpscalerRead(reject->tsrReprojectedGuideUncertainty, uncertainty.texture);
     UpscalerRead(reject->tsrFlickerError, flickerError.texture);
+    UpscalerRead(reject->tsrMovedResurrectedGuide, resurrectedGuide.texture);
+    UpscalerRead(reject->tsrMovedResurrectedUncertainty, resurrectedUncertainty.texture);
     reject->tsrRejectionTarget.view = rejection.view;
     reject->tsrGuideHistoryTarget.view =
         frame.writtenViews[SuperResolutionIndex(SuperResolutionTexture::Guide)];
@@ -816,7 +951,11 @@ Result<void> SuperResolutionUpscaler::AddShadingPasses(RenderGraph& graph, Pipel
         return added;
     }
 
+    frame.closestDepth = closestDepth.texture;
     frame.reprojection = filledMotion.texture;
+    // field를 끄면 셰이더가 읽지 않는다. 같은 형식의 텍스처를 묶어 둔다.
+    frame.jacobian = field ? jacobian.texture : filledMotion.texture;
+    frame.boundary = field ? boundary.texture : filledMotion.texture;
     frame.rejection = rejection.texture;
     frame.edgeOffset = frame.black;
     if (frame.plan.antiAliasingQuality == 0) {
@@ -870,6 +1009,11 @@ Result<GraphTexture> SuperResolutionUpscaler::AddHistoryPasses(RenderGraph& grap
     UpscalerRead(update->tsrEdgeOffset, frame.edgeOffset);
     UpscalerRead(update->tsrPreviousHistoryColor, frame.previous[color]);
     UpscalerRead(update->tsrPreviousHistoryValidity, frame.previous[validity]);
+    UpscalerRead(update->tsrJacobian, frame.jacobian);
+    UpscalerRead(update->tsrBoundary, frame.boundary);
+    UpscalerRead(update->tsrClosestDepth, frame.closestDepth);
+    UpscalerRead(update->tsrResurrectedHistoryColor, frame.resurrected[color]);
+    UpscalerRead(update->tsrResurrectedHistoryValidity, frame.resurrected[validity]);
     (frame.request.fullPrecision ? update->tsrHistoryColorAlphaTarget.view
                                  : update->tsrHistoryColorTarget.view) = frame.writtenViews[color];
     update->tsrHistoryValidityTarget.view = frame.writtenViews[validity];
@@ -905,16 +1049,29 @@ Result<GraphTexture> SuperResolutionUpscaler::AddHistoryPasses(RenderGraph& grap
 
 Result<void> SuperResolutionUpscaler::StoreHistory(RenderGraph& graph, Context& context,
                                                    const Frame& frame) noexcept {
-    // 읽은 벌은 다음 프레임에 쓸 벌이 된다. 같은 handle로 읽기 상태를 남긴다.
-    for (const GraphTexture previous : frame.previous) {
-        if (previous.IsNull() || previous == frame.black) {
-            continue;
+    // 읽은 벌은 뒤 프레임이 다시 읽거나 쓴다. 같은 handle로 읽기 상태를 남긴다.
+    const auto keep = [&graph, &frame](Span<const GraphTexture> textures) noexcept {
+        for (const GraphTexture texture : textures) {
+            if (texture.IsNull() || texture == frame.black) {
+                continue;
+            }
+
+            if (auto kept = graph.ExportTexture(texture, graphics::ResourceAccess::SrvCompute);
+                !kept) {
+                return Result<void>::Failure(kept.Error());
+            }
         }
 
-        if (auto kept = graph.ExportTexture(previous, graphics::ResourceAccess::SrvCompute);
-            !kept) {
-            return Result<void>::Failure(kept.Error());
-        }
+        return Result<void>::Success();
+    };
+    if (auto kept = keep(Span<const GraphTexture>(frame.previous, SuperResolutionTextureCount));
+        !kept) {
+        return kept;
+    }
+
+    if (auto kept = keep(Span<const GraphTexture>(frame.resurrected, SuperResolutionTextureCount));
+        !kept) {
+        return kept;
     }
 
     RenderHandle exported[SuperResolutionTextureCount];
@@ -938,7 +1095,7 @@ Result<void> SuperResolutionUpscaler::StoreHistory(RenderGraph& graph, Context& 
         exported[index] = handle.Value();
     }
 
-    Slot& slot = context.slots[frame.write];
+    Slot& slot = context.slots[frame.slots.write];
     for (uint32 index = 0; index < SuperResolutionTextureCount; ++index) {
         // 다시 만들었거나 이번에 쓰지 않은 텍스처의 옛 handle을 놓는다.
         if (frame.created[index] || frame.written[index].IsNull()) {
@@ -956,7 +1113,10 @@ Result<void> SuperResolutionUpscaler::StoreHistory(RenderGraph& graph, Context& 
     slot.state.guideExtent = frame.history.guideExtent;
     slot.state.guideSize = frame.request.renderSize;
     slot.state.preExposure = frame.preExposure;
-    context.current = frame.write;
+    slot.cameraLocation = frame.cameraLocation;
+    slot.translatedWorldToClip = frame.translatedWorldToClip;
+    context.current = frame.slots.write;
+    context.sequence = frame.slots.next;
     return Result<void>::Success();
 }
 

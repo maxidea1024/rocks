@@ -4,6 +4,7 @@
 // 순열: SUPER_RESOLUTION_ALPHA(RGBA16Float 이력), SUPER_RESOLUTION_WRITE_OUTPUT(이력 크기 = 출력 크기라 출력도 쓴다).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionCommon.rsh"
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionField.rsh"
 #include "/Engine/Generated/RendererShaders/SuperResolutionUpdateHistoryParameters.rsh"
 
 float4 UpdateLoadColor(int2 pixel) {
@@ -44,29 +45,43 @@ int2 UpdatePlusOffset(uint index) {
     return index == 0u ? int2(0, 0) : (index <= 2u ? int2(along, 0) : int2(0, along));
 }
 
-float UpdatePreviousValidity(float2 uv) {
-    const float2 position = clamp(uv * tsrPreviousHistory.xy, float2(0.5, 0.5), tsrPreviousHistory.xy - 0.5);
+// 이력 하나(앞 프레임 것 또는 되살린 것)의 유효도다. size는 크기와 역수다.
+float UpdateSampleValidity(Texture2D<float> source, float4 size, float2 uv) {
+    const float2 position = clamp(uv * size.xy, float2(0.5, 0.5), size.xy - 0.5);
     const SuperResolutionBilinear at = SuperResolutionBilinearAt(position);
-    const int2 limit = int2(tsrPreviousHistory.xy) - 1;
+    const int2 limit = int2(size.xy) - 1;
     float validity = 0.0;
     [unroll] for (uint index = 0u; index < 4u; ++index) {
         const int2 texel = clamp(SuperResolutionBilinearPixel(at, index), int2(0, 0), limit);
-        validity += tsrPreviousHistoryValidity.Load(int3(texel, 0)) * SuperResolutionBilinearWeight(at, index);
+        validity += source.Load(int3(texel, 0)) * SuperResolutionBilinearWeight(at, index);
     }
 
     return validity;
 }
 
-// 이전 표본 색이다. 아주 밝은 화소 둘레의 음수·NaN은 bilinear 값으로 바꾼다.
-float4 UpdatePreviousColor(float2 uv) {
-    const float2 border = 0.5 * tsrPreviousHistory.zw;
-    float4 color = TemporalSampleHistory(tsrPreviousHistoryColor, tsrPreviousHistory.xy, uv, border, 1.0 - border);
+// 이력 색을 이번 preExposure로 맞춘 값이다. 아주 밝은 화소 둘레의 음수·NaN은 bilinear 값으로 바꾼다.
+float4 UpdateSampleColor(Texture2D<float4> source, float4 size, float exposureScale, float2 uv) {
+    const float2 border = 0.5 * size.zw;
+    float4 color = TemporalSampleHistory(source, size.xy, uv, border, 1.0 - border);
     if (!(min(min(color.r, color.g), min(color.b, color.a)) >= 0.0)) {
-        color = PostSampleRect(tsrPreviousHistoryColor, tsrPreviousHistory.xy, float2(0.0, 0.0),
-                               tsrPreviousHistory.xy, uv);
+        color = PostSampleRect(source, size.xy, float2(0.0, 0.0), size.xy, uv);
     }
 
-    return float4(TemporalPositive(color.rgb) * tsrBlend.w, TemporalSaturate(color.a));
+    return float4(TemporalPositive(color.rgb) * exposureScale, TemporalSaturate(color.a));
+}
+
+// 벡터를 읽을 render 화소다. 윤곽 화소는 이력 화소가 윤곽선의 어느 쪽인가에 따라 이웃을 고른다(54.4절 3항).
+int2 UpdateFieldPixel(int2 pixel, float2 center) {
+    int2 offset = int2(0, 0);
+    if (SuperResolutionHas(SUPER_RESOLUTION_FLAG_FIELD)) {
+        const uint boundary = tsrBoundary.Load(int3(pixel, 0));
+        const int2 neighbor = SuperResolutionBoundaryOffset(boundary);
+        const bool within =
+            SuperResolutionInsideBoundary(center, SuperResolutionBoundaryVector(boundary), 1.0 / tsrJitterScale.z);
+        offset = within ? neighbor : -neighbor;
+    }
+
+    return SuperResolutionClamp(pixel + offset);
 }
 
 [numthreads(SUPER_RESOLUTION_GROUP_SIZE, SUPER_RESOLUTION_GROUP_SIZE, 1)]
@@ -75,21 +90,51 @@ void SuperResolutionUpdateHistoryCompute(uint3 id : SV_DispatchThreadID) {
     const float2 uv = (float2(historyPixel) + 0.5) / float2(tsrHistorySize.xy);
     float2 position = uv * tsrRenderSize.xy + tsrJitterScale.xy;
     int2 pixel = SuperResolutionClamp(int2(floor(position)));
-    const float2 motion = SuperResolutionDecodeVector(tsrFilledReprojection.Load(int3(pixel, 0)));
-    const float4 rejection = tsrRejection.Load(int3(pixel, 0));
+    const int2 fieldPixel = UpdateFieldPixel(pixel, position - (float2(pixel) + 0.5));
+    float2 motion = SuperResolutionDecodeVector(tsrFilledReprojection.Load(int3(fieldPixel, 0)));
+    // 버림은 두 화소 가운데 더 버리는 쪽, 표지는 벡터를 읽은 화소의 것이다.
+    const float4 fieldRejection = tsrRejection.Load(int3(fieldPixel, 0));
+    float4 rejection = tsrRejection.Load(int3(pixel, 0));
+    rejection.xy = min(rejection.xy, fieldRejection.xy);
+    rejection.z = max(rejection.z, fieldRejection.z);
     const float keep = rejection.x;
-    const uint rejectionBits = uint(round(rejection.w * 255.0));
+    const uint rejectionBits = uint(round(fieldRejection.w * 255.0));
+    const bool resurrected = SuperResolutionHas(SUPER_RESOLUTION_FLAG_RESURRECTION) &&
+                             (rejectionBits & SUPER_RESOLUTION_REJECTION_RESURRECTED) != 0u;
+    const bool field = SuperResolutionHas(SUPER_RESOLUTION_FLAG_FIELD);
+    float4 jacobian = float4(0.0, 0.0, 0.0, 0.0);
+    if (resurrected) {
+        const float closestZ = tsrClosestDepth.Load(int3(fieldPixel, 0)).y;
+        motion = SuperResolutionResurrectedUv(uv, closestZ) - uv;
+        const float2 besideX = float2(tsrRenderSize.z, 0.0);
+        const float2 besideY = float2(0.0, tsrRenderSize.w);
+        const float2 motionX = SuperResolutionResurrectedUv(uv + besideX, closestZ) - uv - besideX;
+        const float2 motionY = SuperResolutionResurrectedUv(uv + besideY, closestZ) - uv - besideY;
+        jacobian = float4((motionX - motion) * tsrRenderSize.xy, (motionY - motion) * tsrRenderSize.xy);
+    } else if (field && (rejectionBits & SUPER_RESOLUTION_REJECTION_HOLE_FILLED) == 0u) {
+        jacobian = SuperResolutionDecodeJacobian(tsrJacobian.Load(int3(fieldPixel, 0)));
+        motion += SuperResolutionApplyJacobian(jacobian, position - (float2(fieldPixel) + 0.5)) * tsrRenderSize.zw;
+    }
+
+    // 다가가는 면에서는 이력 texel 하나가 여러 화소로 퍼지므로 이력의 몫을 줄인다.
+    const float magnifyShare = field ? SuperResolutionMagnifyShare(jacobian) : 1.0;
 
     const float2 previousUv = uv + motion;
     const bool offscreen = SuperResolutionHas(SUPER_RESOLUTION_FLAG_CAMERA_CUT) ||
                            any(previousUv <= float2(0.0, 0.0)) || any(previousUv >= float2(1.0, 1.0));
     const bool disoccluded = !offscreen && (rejectionBits & SUPER_RESOLUTION_REJECTION_CONTINUES) == 0u;
-    const bool restarts = offscreen || disoccluded;
+    const bool restarts = offscreen || (disoccluded && !resurrected);
     float4 previousColor = float4(0.0, 0.0, 0.0, 0.0);
     float previousValidity = 0.0;
     if (keep > 0.0 && !offscreen) {
-        previousColor = UpdatePreviousColor(previousUv);
-        previousValidity = UpdatePreviousValidity(previousUv);
+        if (resurrected) {
+            previousColor = UpdateSampleColor(tsrResurrectedHistoryColor, tsrResurrectedHistory,
+                                              tsrResurrectedGuide.z, previousUv);
+            previousValidity = UpdateSampleValidity(tsrResurrectedHistoryValidity, tsrResurrectedHistory, previousUv);
+        } else {
+            previousColor = UpdateSampleColor(tsrPreviousHistoryColor, tsrPreviousHistory, tsrBlend.w, previousUv);
+            previousValidity = UpdateSampleValidity(tsrPreviousHistoryValidity, tsrPreviousHistory, previousUv);
+        }
     }
 
     // 이력을 버린 화소는 가장자리 쪽 색을 읽는다.
@@ -104,7 +149,7 @@ void SuperResolutionUpdateHistoryCompute(uint3 id : SV_DispatchThreadID) {
     // 이력 화소의 중심이 render 화소 중심에서 벗어난 양(render 화소)이다.
     const float2 center = position - (floor(position) + 0.5);
     const float inputToHistory = tsrJitterScale.z;
-    const float blend = offscreen ? 1.0 : 1.0 - keep;
+    const float blend = offscreen ? 1.0 : 1.0 - min(keep, magnifyShare);
     const float coarse = SuperResolutionSampleWeight(1.0, center, 0.0) * tsrBlend.y;
     const float ideal = SuperResolutionSampleWeight(inputToHistory, center, 0.0) * tsrBlend.y;
     previousValidity = min(previousValidity, 1.0 - tsrClamp.x * rejection.z);

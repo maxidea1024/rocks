@@ -55,6 +55,15 @@ float SuperResolutionDepthError(float deviceZ) {
     return max(abs(SuperResolutionDeviceZ(depth + 2.0 * SuperResolutionPixelRadius(depth)) - deviceZ), 1.0e-30);
 }
 
+// ---- 되살린 이력 ----
+
+// 멈춘 표면이 되살릴 프레임에 있던 view UV다(54.4절 4항). 카메라 뒤였으면 화면 밖 값이다.
+float2 SuperResolutionResurrectedUv(float2 uv, float deviceZ) {
+    const float4 clip = mul(float4(SuperResolutionScreen(uv), deviceZ, 1.0), tsrClipToResurrectedClip);
+    const float2 projected = clip.xy / max(clip.w, 1.0e-6);
+    return clip.w > 1.0e-6 ? float2(projected.x * 0.5 + 0.5, 0.5 - projected.y * 0.5) : float2(-1.0, -1.0);
+}
+
 // ---- bilinear ----
 
 // 텍스처 좌표(화소, 중심이 .5)의 bilinear 네 texel이다.

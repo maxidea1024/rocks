@@ -5,39 +5,13 @@
 #include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionCommon.rsh"
 #include "/Engine/Generated/RendererShaders/SuperResolutionSpatialAntiAliasingParameters.rsh"
 
-// 한쪽으로 가장 멀리 보는 화소 수다(품질 2).
-static const uint EdgeMaxSteps = 8u;
-
-float EdgeLuma(int2 pixel) {
+float SuperResolutionEdgeValue(int2 pixel) {
     return tsrEdgeLuma.Load(int3(SuperResolutionClamp(pixel), 0));
 }
 
-// 한 방향 탐색의 결과다: 화소 수, 가장자리 쪽 밝기가 되어 멈췄는가, 제 쪽 밝기가 되어 멈췄는가.
-struct EdgeSearch {
-    float steps;
-    bool intoEdge;
-    bool intoOwn;
-};
-
-EdgeSearch EdgeBrowse(int2 pixel, int2 direction, int2 side, float own, float other) {
-    const float middle = 0.5 * (own + other);
-    const float range = 0.25 * abs(other - own);
-    const float towardEdge = other > own ? 1.0 : -1.0;
-    EdgeSearch result;
-    result.steps = 0.0;
-    result.intoEdge = false;
-    result.intoOwn = false;
-    [unroll] for (uint index = 1u; index <= EdgeMaxSteps; ++index) {
-        const bool stopped = result.intoEdge || result.intoOwn || index > tsrFlags.z;
-        const int2 at = pixel + direction * int(index);
-        const float delta = (0.5 * (EdgeLuma(at) + EdgeLuma(at + side)) - middle) * towardEdge;
-        result.intoEdge = result.intoEdge || (!stopped && delta > range);
-        result.intoOwn = result.intoOwn || (!stopped && delta < -range);
-        result.steps += stopped || abs(delta) > range ? 0.0 : 1.0;
-    }
-
-    return result;
-}
+// 한쪽으로 가장 멀리 보는 화소 수다(품질 2).
+#define SUPER_RESOLUTION_EDGE_STEPS 8
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionEdge.rsh"
 
 [numthreads(SUPER_RESOLUTION_GROUP_SIZE, SUPER_RESOLUTION_GROUP_SIZE, 1)]
 void SuperResolutionSpatialAntiAliasingCompute(uint3 id : SV_DispatchThreadID) {
@@ -45,38 +19,13 @@ void SuperResolutionSpatialAntiAliasingCompute(uint3 id : SV_DispatchThreadID) {
     float2 offset = float2(0.0, 0.0);
     float noise = 0.0;
     if (tsrEdgeMask.Load(int3(SuperResolutionClamp(pixel), 0)) > 0.5) {
-        const float c = EdgeLuma(pixel);
-        const float n = EdgeLuma(pixel + int2(0, -1));
-        const float s = EdgeLuma(pixel + int2(0, 1));
-        const float e = EdgeLuma(pixel + int2(1, 0));
-        const float w = EdgeLuma(pixel + int2(-1, 0));
-        const float ne = EdgeLuma(pixel + int2(1, -1));
-        const float nw = EdgeLuma(pixel + int2(-1, -1));
-        const float se = EdgeLuma(pixel + int2(1, 1));
-        const float sw = EdgeLuma(pixel + int2(-1, 1));
-        const float rowC = abs(0.5 * (e + w) - c);
-        const float columnC = abs(0.5 * (n + s) - c);
-        const float rows = abs(0.5 * (ne + nw) - n) + rowC + abs(0.5 * (se + sw) - s);
-        const float columns = abs(0.5 * (ne + se) - e) + columnC + abs(0.5 * (nw + sw) - w);
-        const float diffN = abs(n - c);
-        const float diffS = abs(s - c);
-        const float diffE = abs(e - c);
-        const float diffW = abs(w - c);
-        noise = max(saturate(2.0 * rowC - max(diffE, diffW)), saturate(2.0 * columnC - max(diffN, diffS)));
-
-        // 가로 변동이 크면 가장자리가 세로로 놓였다.
-        const bool vertical = rows > columns;
-        const int2 direction = vertical ? int2(0, 1) : int2(1, 0);
-        int2 side = int2(0, diffN > diffS ? -1 : 1);
-        float other = diffN > diffS ? n : s;
-        if (vertical) {
-            side = int2(diffW > diffE ? -1 : 1, 0);
-            other = diffW > diffE ? w : e;
-        }
-
-        const float lumaDelta = 0.5 * abs(other - c);
-        const EdgeSearch forward = EdgeBrowse(pixel, direction, side, c, other);
-        const EdgeSearch backward = EdgeBrowse(pixel, -direction, side, c, other);
+        const SuperResolutionEdgeSite site = SuperResolutionFindEdge(pixel);
+        const float lumaDelta = 0.5 * abs(site.other - site.own);
+        const SuperResolutionEdgeSearch forward =
+            SuperResolutionBrowseEdge(pixel, site, site.direction, tsrFlags.z);
+        const SuperResolutionEdgeSearch backward =
+            SuperResolutionBrowseEdge(pixel, site, -site.direction, tsrFlags.z);
+        noise = site.noise;
         const float total = 1.0 + forward.steps + backward.steps;
         float distance = 0.0;
         if (forward.intoEdge && backward.intoEdge) {
@@ -89,7 +38,7 @@ void SuperResolutionSpatialAntiAliasingCompute(uint3 id : SV_DispatchThreadID) {
 
         // 제 쪽으로만 끝난 가장자리(볼록한 끝)는 옮기지 않는다.
         distance = lumaDelta > SuperResolutionMinEdgeLuma ? max(distance, 0.0) : 0.0;
-        offset = float2(side) * distance;
+        offset = float2(site.side) * distance;
     }
 
     if (SuperResolutionInside(pixel, tsrInputRect.zw)) {

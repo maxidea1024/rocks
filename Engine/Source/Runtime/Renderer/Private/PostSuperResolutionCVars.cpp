@@ -109,6 +109,41 @@ constinit CVar<bool> ForceSeparateTranslucencyVar =
         .Help("Draw After DOF translucency separately in views that use temporal super resolution "
               "even if separate translucency is off (UE r.TSR.ForceSeparateTranslucency).");
 
+constinit CVar<bool> ReprojectionFieldVar =
+    cvar::Var("render.tsr.reprojection_field.enabled", Defaults.reprojectionField)
+        .Help("Move the history with finer detail than a render pixel: rotating surfaces stay "
+              "sharp and moving outlines do not show render pixel steps (UE "
+              "r.TSR.ReprojectionField).");
+
+constinit CVar<float> ReprojectionFieldSpeedVar =
+    cvar::Var("render.tsr.reprojection_field.anti_alias_pixel_speed",
+              Defaults.reprojectionFieldAntiAliasPixelSpeed)
+        .Help("Outline pixels are split along the edge once the two surfaces move apart faster "
+              "than this, in pixels per frame (UE r.TSR.ReprojectionField.AntiAliasPixelSpeed).")
+        .Range(0.0f, 100.0f);
+
+constinit CVar<bool> ResurrectionVar =
+    cvar::Var("render.tsr.resurrection.enabled", Defaults.resurrection)
+        .Help("Keep a few older frames and reuse them where they match the current image better "
+              "than the previous frame, for instance behind an object that passed by. Costs "
+              "memory for every kept frame (UE r.TSR.Resurrection).");
+
+constinit CVar<int32> ResurrectionCountVar =
+    cvar::Var("render.tsr.resurrection.persistent_frame_count",
+              static_cast<int32>(Defaults.resurrectionPersistentFrameCount))
+        .Help("Number of older frames kept, rounded up to an even number (UE "
+              "r.TSR.Resurrection.PersistentFrameCount).")
+        .Range(static_cast<int32>(SuperResolutionMinPersistentFrames),
+               static_cast<int32>(SuperResolutionMaxPersistentFrames));
+
+constinit CVar<int32> ResurrectionIntervalVar =
+    cvar::Var("render.tsr.resurrection.persistent_frame_interval",
+              static_cast<int32>(Defaults.resurrectionPersistentFrameInterval))
+        .Help("Frames between two kept frames, rounded up to an odd number (UE "
+              "r.TSR.Resurrection.PersistentFrameInterval).")
+        .Range(static_cast<int32>(SuperResolutionMinPersistentInterval),
+               static_cast<int32>(SuperResolutionMaxPersistentInterval));
+
 } // namespace post_super_resolution_cvars_detail
 
 Result<void> RegisterSuperResolutionCVars(config::ConfigContext& context) noexcept {
@@ -120,7 +155,9 @@ Result<void> RegisterSuperResolutionCVars(config::ConfigContext& context) noexce
                             cvars::FlickeringFrameRateCapVar, cvars::FlickeringAdjustVar,
                             cvars::FlickeringPeriodVar, cvars::FlickeringMaxParallaxVar,
                             cvars::WeightClampingSampleCountVar, cvars::WeightClampingPixelSpeedVar,
-                            cvars::ForceSeparateTranslucencyVar);
+                            cvars::ForceSeparateTranslucencyVar, cvars::ReprojectionFieldVar,
+                            cvars::ReprojectionFieldSpeedVar, cvars::ResurrectionVar,
+                            cvars::ResurrectionCountVar, cvars::ResurrectionIntervalVar);
 }
 
 void FillSuperResolutionSettings(PostSuperResolutionSettings& out) noexcept {
@@ -142,6 +179,12 @@ void FillSuperResolutionSettings(PostSuperResolutionSettings& out) noexcept {
     out.velocityWeightClampingSampleCount = cvars::WeightClampingSampleCountVar.Get();
     out.velocityWeightClampingPixelSpeed = cvars::WeightClampingPixelSpeedVar.Get();
     out.forceSeparateTranslucency = cvars::ForceSeparateTranslucencyVar.Get();
+    out.reprojectionField = cvars::ReprojectionFieldVar.Get();
+    out.reprojectionFieldAntiAliasPixelSpeed = cvars::ReprojectionFieldSpeedVar.Get();
+    out.resurrection = cvars::ResurrectionVar.Get();
+    out.resurrectionPersistentFrameCount = static_cast<uint32>(cvars::ResurrectionCountVar.Get());
+    out.resurrectionPersistentFrameInterval =
+        static_cast<uint32>(cvars::ResurrectionIntervalVar.Get());
 }
 
 } // namespace rocks::render

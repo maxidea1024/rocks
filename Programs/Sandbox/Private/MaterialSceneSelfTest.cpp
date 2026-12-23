@@ -11266,8 +11266,8 @@ void RunSuperResolutionScene(graphics::Device& device, Allocator& allocator,
         if (ok && last) {
             Array<uint8> images[SuperResolutionSceneViewCount] = {
                 Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
-                Array<uint8>(allocator)};
-            static_assert(SuperResolutionSceneViewCount == 4,
+                Array<uint8>(allocator), Array<uint8>(allocator)};
+            static_assert(SuperResolutionSceneViewCount == 5,
                           "RunSuperResolutionScene initializes one image per view");
             const usize bytes = static_cast<usize>(SuperResolutionSceneSize.x) *
                                 static_cast<usize>(SuperResolutionSceneSize.y) * 4;

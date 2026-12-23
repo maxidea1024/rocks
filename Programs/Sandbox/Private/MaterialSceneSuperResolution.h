@@ -23,6 +23,8 @@ enum class SuperResolutionSceneView : rocks::uint8 {
     ForwardPlus,
     // 같은 비율의 내장 TAA다. 결과가 달라야 어댑터가 돈 것이다.
     BuiltIn,
+    // Deferred에 재투영 field와 이력 되살리기(54.4절)를 켰다.
+    Kept,
     // 화면 비율 200%, AA 없음이다.
     Reference,
     Count

@@ -15832,6 +15832,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 post.temporal.clipToPrevClip = view.clipToPrevClip;
                 post.temporal.rotationalClipToPrevClip = view.rotationalClipToPrevClip;
                 post.temporal.viewToClip = view.view.viewToClip;
+                post.temporal.cameraLocation = view.view.cameraLocation;
+                post.temporal.translatedWorldToClip = view.view.translatedWorldToClipNoJitter;
+                post.temporal.clipToTranslatedWorld = view.view.clipToTranslatedWorldNoJitter;
                 post.temporal.jitter = view.view.temporalJitter;
                 post.temporal.reset = view.historyReset;
                 // 노출 이력과 같은 항목이면(이어지는 프레임) 이미 import한 텍스처를 쓴다.

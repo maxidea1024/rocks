@@ -116,6 +116,23 @@ TEST(TemporalSuperResolutionMath_UpsampledPlan) {
     CHECK(rounded.Value().historySize == IntVec2(2882, 1620));
 }
 
+// 재투영 field를 쓰는 속도 문턱(render 화소)의 제곱이다. 아주 느린 움직임은 언제나 보통 이력이다.
+TEST(TemporalSuperResolutionMath_FieldThreshold) {
+    render::PostSuperResolutionSettings settings;
+    auto native = render::MakeSuperResolutionPlan(settings, NativeFrame());
+    REQUIRE(native);
+    CHECK(Near(native.Value().fieldThreshold, 0.125 * 0.125));
+    render::SuperResolutionFrame frame = NativeFrame();
+    frame.renderSize = IntVec2(960, 540);
+    auto upsampled = render::MakeSuperResolutionPlan(settings, frame);
+    REQUIRE(upsampled);
+    CHECK(Near(upsampled.Value().fieldThreshold, 0.25 * 0.25));
+    settings.reprojectionFieldAntiAliasPixelSpeed = 0.0f;
+    auto slowest = render::MakeSuperResolutionPlan(settings, frame);
+    REQUIRE(slowest);
+    CHECK(Near(slowest.Value().fieldThreshold, 1.0 / 4096.0));
+}
+
 // 깜박임 주기: 느린 프레임은 줄고, 맞추기를 끄거나 시간이 0이면 그대로, 끄면 0이다.
 TEST(TemporalSuperResolutionMath_FlickeringPeriod) {
     render::PostSuperResolutionSettings settings;
@@ -196,6 +213,15 @@ TEST(TemporalSuperResolutionMath_RejectsInvalidInput) {
     render::PostSuperResolutionSettings settings;
     settings.historySampleCount = 7.0f;
     CHECK(fails(settings, NativeFrame()));
+    settings = defaults;
+    settings.reprojectionFieldAntiAliasPixelSpeed = nan;
+    CHECK(fails(settings, NativeFrame()));
+    settings = defaults;
+    settings.resurrectionPersistentFrameCount = render::SuperResolutionMaxPersistentFrames + 1;
+    CHECK(fails(settings, NativeFrame()));
+    settings = defaults;
+    settings.resurrectionPersistentFrameInterval = 0;
+    CHECK(fails(settings, NativeFrame()));
 }
 
 // jitter 표본 수는 round(8 ÷ f²)를 11 이상의 소수로 올린 값이다. 표를 넘으면 그대로다.
@@ -248,49 +274,65 @@ TEST(RendererSettings_SuperResolutionDefaultsAndValues) {
         render::PostSettings filled;
         filled.superResolution.historySampleCount = 9.0f;
         filled.superResolution.flickering = false;
+        filled.superResolution.resurrection = true;
+        filled.superResolution.reprojectionField = true;
         filled.superResolution.rejectionMode = render::SuperResolutionRejectionMode::Responsive;
         render::FillPostAntiAliasingSettings(filled);
         CHECK(filled.superResolution.historySampleCount == defaults.historySampleCount);
         CHECK(filled.superResolution.flickering == defaults.flickering);
         CHECK(filled.superResolution.rejectionMode == defaults.rejectionMode);
+        CHECK(filled.superResolution.resurrection == defaults.resurrection);
+        CHECK(filled.superResolution.reprojectionField == defaults.reprojectionField);
         CHECK(render::IsValidSuperResolutionSettings(filled.superResolution));
     }
 
     test::config::ConfigFixture settings(test::config::DevelopmentRules());
     config::ConfigContext& context = settings.Context();
     REQUIRE(render::RegisterRendererSettings(context));
-    const char* const assignments[][2] = {{"render.anti_aliasing.method", "4"},
-                                          {"render.tsr.history.sample_count", "24"},
-                                          {"render.tsr.history.screen_percentage", "200"},
-                                          {"render.tsr.history.r11g11b10", "false"},
-                                          {"render.tsr.history.update_quality", "1"},
-                                          {"render.tsr.rejection.mode", "0"},
-                                          {"render.tsr.rejection.sample_count", "3"},
-                                          {"render.tsr.rejection.exposure_offset", "-1.5"},
-                                          {"render.tsr.rejection.anti_aliasing_quality", "1"},
-                                          {"render.tsr.flickering.enabled", "false"},
-                                          {"render.tsr.flickering.frame_rate_cap", "30"},
-                                          {"render.tsr.flickering.adjust_to_frame_rate", "false"},
-                                          {"render.tsr.flickering.period", "4"},
-                                          {"render.tsr.flickering.max_parallax_velocity", "20"},
-                                          {"render.tsr.velocity.weight_clamping_sample_count", "8"},
-                                          {"render.tsr.velocity.weight_clamping_pixel_speed", "2"}};
+    const char* const assignments[][2] = {
+        {"render.anti_aliasing.method", "4"},
+        {"render.tsr.history.sample_count", "24"},
+        {"render.tsr.history.screen_percentage", "200"},
+        {"render.tsr.history.r11g11b10", "false"},
+        {"render.tsr.history.update_quality", "1"},
+        {"render.tsr.rejection.mode", "0"},
+        {"render.tsr.rejection.sample_count", "3"},
+        {"render.tsr.rejection.exposure_offset", "-1.5"},
+        {"render.tsr.rejection.anti_aliasing_quality", "1"},
+        {"render.tsr.flickering.enabled", "false"},
+        {"render.tsr.flickering.frame_rate_cap", "30"},
+        {"render.tsr.flickering.adjust_to_frame_rate", "false"},
+        {"render.tsr.flickering.period", "4"},
+        {"render.tsr.flickering.max_parallax_velocity", "20"},
+        {"render.tsr.reprojection_field.enabled", "true"},
+        {"render.tsr.reprojection_field.anti_alias_pixel_speed", "0.5"},
+        {"render.tsr.resurrection.enabled", "true"},
+        {"render.tsr.resurrection.persistent_frame_count", "6"},
+        {"render.tsr.resurrection.persistent_frame_interval", "15"},
+        {"render.tsr.velocity.weight_clamping_sample_count", "8"},
+        {"render.tsr.velocity.weight_clamping_pixel_speed", "2"}};
     for (const auto& assignment : assignments) {
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                       assignment[1]));
     }
 
-    const char* const rejected[][2] = {{"render.tsr.history.sample_count", "7"},
-                                       {"render.tsr.history.sample_count", "33"},
-                                       {"render.tsr.history.screen_percentage", "99"},
-                                       {"render.tsr.history.screen_percentage", "201"},
-                                       {"render.tsr.history.update_quality", "4"},
-                                       {"render.tsr.rejection.mode", "2"},
-                                       {"render.tsr.rejection.anti_aliasing_quality", "4"},
-                                       {"render.tsr.flickering.frame_rate_cap", "0"},
-                                       {"render.tsr.flickering.period", "-1"},
-                                       {"render.tsr.flickering.max_parallax_velocity", "0"},
-                                       {"render.tsr.velocity.weight_clamping_pixel_speed", "0"}};
+    const char* const rejected[][2] = {
+        {"render.tsr.history.sample_count", "7"},
+        {"render.tsr.history.sample_count", "33"},
+        {"render.tsr.history.screen_percentage", "99"},
+        {"render.tsr.history.screen_percentage", "201"},
+        {"render.tsr.history.update_quality", "4"},
+        {"render.tsr.rejection.mode", "2"},
+        {"render.tsr.rejection.anti_aliasing_quality", "4"},
+        {"render.tsr.flickering.frame_rate_cap", "0"},
+        {"render.tsr.flickering.period", "-1"},
+        {"render.tsr.flickering.max_parallax_velocity", "0"},
+        {"render.tsr.reprojection_field.anti_alias_pixel_speed", "-0.1"},
+        {"render.tsr.resurrection.persistent_frame_count", "1"},
+        {"render.tsr.resurrection.persistent_frame_count", "17"},
+        {"render.tsr.resurrection.persistent_frame_interval", "0"},
+        {"render.tsr.resurrection.persistent_frame_interval", "1025"},
+        {"render.tsr.velocity.weight_clamping_pixel_speed", "0"}};
     REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
                                   "render.tsr.force_separate_translucency", "false"));
     for (const auto& assignment : rejected) {
@@ -314,6 +356,9 @@ TEST(RendererSettings_SuperResolutionDefaultsAndValues) {
     CHECK(read.flickeringMaxParallaxVelocity == 20.0f);
     CHECK(read.velocityWeightClampingSampleCount == 8.0f);
     CHECK(read.velocityWeightClampingPixelSpeed == 2.0f);
+    CHECK(read.reprojectionField && read.reprojectionFieldAntiAliasPixelSpeed == 0.5f);
+    CHECK(read.resurrection && read.resurrectionPersistentFrameCount == 6u);
+    CHECK(read.resurrectionPersistentFrameInterval == 15u);
     CHECK(!read.forceSeparateTranslucency);
 }
 
@@ -323,6 +368,9 @@ TEST(RenderView_RejectsSuperResolutionValuesOutOfRange) {
     desc.post.antiAliasing = render::AntiAliasingMethod::TemporalSuperResolution;
     CHECK(render::ValidateViewDesc(desc) == nullptr);
     desc.post.superResolution.historyScreenPercentage = 250.0f;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc = BasicView();
+    desc.post.superResolution.resurrectionPersistentFrameCount = 1;
     CHECK(render::ValidateViewDesc(desc) != nullptr);
     desc = BasicView();
     desc.post.superResolution.flickeringPeriod = platform::PlatformMath::QuietNaN<float>();

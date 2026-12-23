@@ -139,6 +139,13 @@ render::ViewDesc MakeSuperResolutionSceneView(SuperResolutionSceneView kind) noe
                              : kind == SuperResolutionSceneView::BuiltIn
                                  ? render::AntiAliasingMethod::TemporalAA
                                  : render::AntiAliasingMethod::TemporalSuperResolution;
+    if (kind == SuperResolutionSceneView::Kept) {
+        // 32프레임 안에 남긴 프레임을 한 바퀴 넘게 돈다.
+        view.post.superResolution.reprojectionField = true;
+        view.post.superResolution.resurrection = true;
+        view.post.superResolution.resurrectionPersistentFrameInterval = 7;
+    }
+
     // 꼭 절반으로 줄일 때 bilinear는 화소 넷의 평균이다.
     view.post.upscaleMethod = render::UpscaleMethod::Bilinear;
     view.post.ambientOcclusionIntensity = 0.0f;
@@ -187,12 +194,15 @@ void CheckSuperResolutionScene(const Array<uint8> (&images)[SuperResolutionScene
     const Array<uint8>& builtIn = images[static_cast<uint32>(SuperResolutionSceneView::BuiltIn)];
     const double builtInPsnr = SceneViewPsnr(builtIn, reference);
     for (const SuperResolutionSceneView kind :
-         {SuperResolutionSceneView::Deferred, SuperResolutionSceneView::ForwardPlus}) {
+         {SuperResolutionSceneView::Deferred, SuperResolutionSceneView::ForwardPlus,
+          SuperResolutionSceneView::Kept}) {
         const Array<uint8>& image = images[static_cast<uint32>(kind)];
         const double psnr = SceneViewPsnr(image, reference);
         printf("    scene TS %s: %.2f dB (built-in %.2f dB)\n",
-               kind == SuperResolutionSceneView::Deferred ? "Deferred" : "Forward+", psnr,
-               builtInPsnr);
+               kind == SuperResolutionSceneView::Deferred      ? "Deferred"
+               : kind == SuperResolutionSceneView::ForwardPlus ? "Forward+"
+                                                               : "with field and resurrection",
+               psnr, builtInPsnr);
         check(psnr >= MinPsnr, "scene TS super resolution stays close to the reference");
         check(TrailIsClear(image), "scene TS the moving box leaves no trail");
         check(PlateMatches(image, reference, 1.0),

@@ -22,6 +22,8 @@ struct alignas(16) SuperResolutionConstants {
     // 현재 jitter 없는 clip → 이전 clip(행 벡터 p·M)과, 카메라 이동을 뺀 같은 행렬이다.
     shader::ShaderFloat4x4 tsrClipToPrevClip;
     shader::ShaderFloat4x4 tsrRotationalClipToPrevClip;
+    // 현재 clip → 되살릴 프레임의 clip이다(54.4절 4항).
+    shader::ShaderFloat4x4 tsrClipToResurrectedClip;
     // 장면 텍스처 안 view min과 render 크기다.
     shader::ShaderInt4 tsrInputRect;
     // 이력 크기와 출력 크기다.
@@ -33,6 +35,11 @@ struct alignas(16) SuperResolutionConstants {
     shader::ShaderFloat4 tsrPreviousGuideExtent;
     // 이전 이력 크기와 역수다.
     shader::ShaderFloat4 tsrPreviousHistory;
+    // 되살릴 guide의 유효 크기(xy)·그 이력의 preExposure 보정(z), guide 텍스처와 이력의
+    // 크기·역수다.
+    shader::ShaderFloat4 tsrResurrectedGuide;
+    shader::ShaderFloat4 tsrResurrectedGuideExtent;
+    shader::ShaderFloat4 tsrResurrectedHistory;
     // 투영 행렬의 깊이 성분이다: device Z = (x · 깊이 + y) ÷ (z · 깊이 + w).
     shader::ShaderFloat4 tsrDepth;
     // 깊이 1에서 화면 절반의 폭·높이(직교는 절반 크기 cm), 깊이 1에서 화소 반지름, 직교인가(0·1)다.
@@ -41,7 +48,8 @@ struct alignas(16) SuperResolutionConstants {
     shader::ShaderFloat4 tsrJitterScale;
     // 이론 섞기 비율, hysteresis, 이력 표본 수, 이력 preExposure 보정이다.
     shader::ShaderFloat4 tsrBlend;
-    // 버림·속도의 유효도 상한 비율, 속도 상한의 역수, 0이다.
+    // 버림·속도의 유효도 상한 비율, 속도 상한의 역수, 재투영 경계를 나누는 이동 차(render 화소)의
+    // 제곱이다.
     shader::ShaderFloat4 tsrClamp;
     // 시차 속도 문턱의 역수, 변화 횟수 문턱(보통, 가는 물체), 0이다.
     shader::ShaderFloat4 tsrFlicker;
@@ -54,7 +62,9 @@ ROCKS_SHADER_PARAMETERS(Name = "SuperResolutionDilateVelocityResources")
 struct alignas(16) SuperResolutionDilateVelocityParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneVelocity;
-    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
+    // 가장 가까운 표면의 이전 device Z(음수면 화소 애니메이션)와 현재 device Z다.
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat2, shader::ShaderImageRg32f>>
         tsrClosestDepthTarget;
     GraphTextureUavParameter<shader::ShaderRWTexture2D<uint32, shader::ShaderImageR32ui>>
         tsrReprojectionTarget;
@@ -64,13 +74,18 @@ struct alignas(16) SuperResolutionDilateVelocityParameters {
     // 이전 자리에 흩뿌린 가림 표면(atomic)이다. 직교 투영은 폭이 두 배다.
     GraphTextureUavParameter<shader::ShaderRWTexture2D<uint32, shader::ShaderImageR32ui>>
         tsrOccluderTarget;
+    // FIELD 순열에서만 쓴다(54.4절 3항).
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<uint32, shader::ShaderImageR32ui>>
+        tsrJacobianTarget;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<uint32, shader::ShaderImageR32ui>>
+        tsrBoundaryTarget;
 };
 
 // 이전 guide를 옮기고 새로 드러난 화소를 찾는 CS의 자원이다.
 ROCKS_SHADER_PARAMETERS(Name = "SuperResolutionDecimateHistoryResources")
 struct alignas(16) SuperResolutionDecimateHistoryParameters {
     GraphTextureParameter<shader::ShaderTexture2D<uint32>> tsrReprojection;
-    GraphTextureParameter<shader::ShaderTexture2D<float>> tsrClosestDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<shader::ShaderFloat2>> tsrClosestDepth;
     GraphTextureParameter<shader::ShaderTexture2D<>> tsrDilateMask;
     GraphTextureParameter<shader::ShaderTexture2D<uint32>> tsrOccluder;
     GraphTextureParameter<shader::ShaderTexture2D<>> tsrPreviousGuideColor;
@@ -78,6 +93,9 @@ struct alignas(16) SuperResolutionDecimateHistoryParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> tsrPreviousGuideUncertainty;
     // FLICKER 순열에서만 쓴다.
     GraphTextureParameter<shader::ShaderTexture2D<>> tsrPreviousFlicker;
+    // RESURRECTION 순열에서만 쓴다(불확실도는 ALPHA도 켜졌을 때).
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrResurrectedGuideColor;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> tsrResurrectedGuideUncertainty;
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
         tsrGuideTarget;
@@ -91,6 +109,11 @@ struct alignas(16) SuperResolutionDecimateHistoryParameters {
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
         tsrFlickerTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        tsrMovedResurrectedGuideTarget;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR8>>
+        tsrMovedResurrectedUncertaintyTarget;
 };
 
 // 깜박임 판정 CS의 자원이다.
@@ -121,6 +144,9 @@ struct alignas(16) SuperResolutionRejectShadingParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> tsrReprojectedGuide;
     GraphTextureParameter<shader::ShaderTexture2D<float>> tsrReprojectedGuideUncertainty;
     GraphTextureParameter<shader::ShaderTexture2D<float>> tsrFlickerError;
+    // RESURRECTION 순열에서만 쓴다(불확실도는 ALPHA도 켜졌을 때).
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrMovedResurrectedGuide;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> tsrMovedResurrectedUncertainty;
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
         tsrRejectionTarget;
@@ -156,6 +182,13 @@ struct alignas(16) SuperResolutionUpdateHistoryParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> tsrEdgeOffset;
     GraphTextureParameter<shader::ShaderTexture2D<>> tsrPreviousHistoryColor;
     GraphTextureParameter<shader::ShaderTexture2D<float>> tsrPreviousHistoryValidity;
+    // 재투영 field다. FIELD 표지가 꺼지면 읽지 않는다(같은 형식의 벡터 텍스처를 묶어 둔다).
+    GraphTextureParameter<shader::ShaderTexture2D<uint32>> tsrJacobian;
+    GraphTextureParameter<shader::ShaderTexture2D<uint32>> tsrBoundary;
+    // 되살린 이력이다. RESURRECTION 표지가 꺼지면 읽지 않는다.
+    GraphTextureParameter<shader::ShaderTexture2D<shader::ShaderFloat2>> tsrClosestDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrResurrectedHistoryColor;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> tsrResurrectedHistoryValidity;
     // ALPHA가 꺼진 순열의 이력 색이다.
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat3, shader::ShaderImageR11g11b10f>>

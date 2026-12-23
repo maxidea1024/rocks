@@ -1,7 +1,7 @@
-// temporal super resolution의 순수 함수 probe다(Docs/Design/Renderer 54.2절 11항 TS2). 앞의 몇 사례는 0·경계 값이고
+// temporal super resolution의 순수 함수 probe다(Docs/Design/Renderer 54.2절 11항 TS2·54.4절 TS4a). 앞의 몇 사례는 0·경계 값이고
 // 나머지는 난수다. CPU(Sandbox SuperResolutionSelfTest.cpp)가 같은 입력으로 double 기준을 계산해 대조한다.
 //
-// 사례마다 기록 아홉(uint4)이다. 실수는 bit 그대로다.
+// 사례마다 기록 열넷(uint4)이다. 실수는 bit 그대로다.
 // 0: 재투영 벡터 부호화, 되돌린 벡터 xy, 구멍 채움 벡터 부호화
 // 1: 되돌린 구멍 채움 벡터(각, 길이), 원근 가림 표면, 되돌린 원근 깊이
 // 2: 직교 가림 표면 두 낱말, 되돌린 직교 깊이, 되돌린 직교 구멍 채움 벡터
@@ -11,16 +11,33 @@
 // 6: 비교 공간 rgb, 가장자리 휘도
 // 7: 표본 가중, 이전 표본의 배율, Mitchell, 붙인 알파
 // 8: 가운데 값 rgb, 0
+// 9: 되돌린 jacobian
+// 10: jacobian을 곱한 이동량 xy, 확대 배율의 역수, jacobian 부호화
+// 11: 되돌린 경계의 이웃 xy(정수), 되돌린 경계 벡터 xy
+// 12: 이력 화소가 경계 안인가, 0, 0, 0
+// 13: 가장자리 탐색이 낸 경계 벡터 xy, 0, 0
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionEncoding.rsh"
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionField.rsh"
 #include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
 
 RWStructuredBuffer<uint4> ProbeRecords;
 
-static const uint ProbeRecordsPerCase = 9u;
+static const uint ProbeRecordsPerCase = 14u;
 // 처음 네 사례는 벡터·이동량이 0이고, 다음 네 사례는 구멍 채움 벡터가 부호화 한도보다 길다.
 static const uint ProbeZeroCases = 4u;
 static const uint ProbeLongCases = 8u;
+// 가장자리 탐색이 한쪽으로 보는 화소 수다.
+static const float ProbeLongestEdge = 7.0;
+
+// kind 0은 끝까지 갔다, 1은 가장자리 쪽, 2는 제 쪽에서 멈췄다.
+SuperResolutionEdgeSearch ProbeEdgeSearch(uint steps, uint kind) {
+    SuperResolutionEdgeSearch search;
+    search.steps = float(steps);
+    search.intoEdge = kind == 1u;
+    search.intoOwn = kind == 2u;
+    return search;
+}
 
 [numthreads(64, 1, 1)]
 void SuperResolutionProbe(uint3 dispatchThreadId : SV_DispatchThreadID) {
@@ -57,6 +74,23 @@ void SuperResolutionProbe(uint3 dispatchThreadId : SV_DispatchThreadID) {
     const float3 middle =
         SuperResolutionMiddle(ProbeVector(c, 16u), ProbeVector(c, 19u), ProbeVector(c, 22u));
 
+    const float4 jacobian =
+        float4(ProbeSigned(c, 25u, 1), ProbeSigned(c, 26u, 1), ProbeSigned(c, 27u, 1), ProbeSigned(c, 28u, 1)) * scale;
+    const uint jacobianBits = SuperResolutionEncodeJacobian(jacobian);
+    const float4 decodedJacobian = SuperResolutionDecodeJacobian(jacobianBits);
+    const float2 delta = float2(ProbeSigned(c, 31u, -1), ProbeSigned(c, 32u, -1));
+    const float2 applied = SuperResolutionApplyJacobian(decodedJacobian, delta);
+    const float2 boundary = float2(ProbeSigned(c, 29u, 0), ProbeSigned(c, 30u, 0)) * scale;
+    const int2 neighbor = int2(int(c % 3u), int((c / 3u) % 3u)) - 1;
+    const uint boundaryBits = SuperResolutionEncodeBoundary(neighbor, boundary);
+    const bool insideBoundary = SuperResolutionInsideBoundary(delta, boundary, 0.25 + 0.75 * ProbeUnit(c, 33u));
+    const uint sideAxis = (c >> 10u) & 1u;
+    const int sideSign = (c >> 11u) != 0u ? 1 : -1;
+    const int2 side = sideAxis == 0u ? int2(sideSign, 0) : int2(0, sideSign);
+    const float2 edge =
+        SuperResolutionEdgeBoundary(ProbeEdgeSearch(c & 7u, (c >> 6u) % 3u),
+                                    ProbeEdgeSearch((c >> 3u) & 7u, (c >> 8u) % 3u), side, ProbeLongestEdge);
+
     const uint firstRecord = c * ProbeRecordsPerCase;
     if (c < ProbeWidth()) {
         ProbeRecords[firstRecord] = uint4(vectorBits, asuint(decodedMotion), holeBits);
@@ -73,5 +107,12 @@ void SuperResolutionProbe(uint3 dispatchThreadId : SV_DispatchThreadID) {
         ProbeRecords[firstRecord + 7u] =
             uint4(asuint(weight), asuint(previous), asuint(mitchell), asuint(alpha));
         ProbeRecords[firstRecord + 8u] = uint4(asuint(middle), 0u);
+        ProbeRecords[firstRecord + 9u] = asuint(decodedJacobian);
+        ProbeRecords[firstRecord + 10u] =
+            uint4(asuint(applied), asuint(SuperResolutionMagnifyShare(decodedJacobian)), jacobianBits);
+        ProbeRecords[firstRecord + 11u] = uint4(asuint(SuperResolutionBoundaryOffset(boundaryBits)),
+                                                asuint(SuperResolutionBoundaryVector(boundaryBits)));
+        ProbeRecords[firstRecord + 12u] = uint4(insideBoundary ? 1u : 0u, 0u, 0u, 0u);
+        ProbeRecords[firstRecord + 13u] = uint4(asuint(edge), 0u, 0u);
     }
 }

@@ -1,7 +1,8 @@
 #include "EngineShaderComputeProbes.h"
 #include "SandboxShaders.h"
 
-// temporal super resolution 순수 함수 probe의 CPU 쪽이다(Docs/Design/Renderer 54.2절 11항 TS2).
+// temporal super resolution 순수 함수 probe의 CPU 쪽이다(Docs/Design/Renderer 54.2절 11항 TS2·
+// 54.4절 TS4a).
 // 기준은 정의를 double로 따로 쓴 것이다: 부호화는 되돌린 값이 눈금 절반 안인가를, 색 공간은 왕복과
 // 정의를 본다.
 namespace sandbox::engine_shaders {
@@ -13,7 +14,7 @@ using namespace rocks::graphics;
 
 constexpr uint32 SuperCases = 4096;
 constexpr uint32 SuperGroupThreads = 64;
-constexpr uint32 SuperRecordsPerCase = 9;
+constexpr uint32 SuperRecordsPerCase = 14;
 constexpr uint32 SuperWordsPerRecord = 4;
 constexpr uint32 SuperWordsPerCase = SuperRecordsPerCase * SuperWordsPerRecord;
 constexpr uint32 SuperZeroCases = 4;
@@ -26,6 +27,9 @@ constexpr double HoleAngles = 32.0;
 constexpr double HoleLongest = 8190.5 / 32.0;
 constexpr double OrthoSteps = 8388607.0;
 constexpr double OffsetSteps = 254.0;
+constexpr double JacobianSteps = 127.0;
+constexpr double BoundarySteps = 1023.0;
+constexpr double LongestEdge = 7.0;
 constexpr uint32 HoleMask = (1u << 18) - 1u;
 
 double Record(const uint32* record, uint32 index, uint32 component) noexcept {
@@ -190,6 +194,123 @@ void CheckKernels(uint32 c, const uint32* record, SuperErrors& errors) noexcept 
     }
 }
 
+// 가장자리 탐색 한쪽이다. kind 0은 끝까지 갔다, 1은 가장자리 쪽, 2는 제 쪽에서 멈췄다.
+struct EdgeSearch {
+    double steps = 0.0;
+    uint32 kind = 0;
+};
+
+// 가장자리 쪽 몫의 허용 범위다. 한쪽만 멈추면 그쪽 끝에서 윤곽선이 화소 모서리를 지나고, 양쪽이
+// 같은 쪽으로 멈추면 가까운 끝을 가장 긴 가장자리의 기울기로 잇는다.
+struct EdgeShare {
+    double limit = 0.0;
+    double slope = 0.0;
+    bool found = false;
+};
+
+EdgeShare FindEdgeShare(const EdgeSearch& forward, const EdgeSearch& backward,
+                        uint32 kind) noexcept {
+    constexpr double Shortest = 1.0 / (LongestEdge + 1.0);
+    const double slope = fmax(1.0 / (1.0 + forward.steps + backward.steps), Shortest);
+    EdgeShare share;
+    share.found = forward.kind == kind || backward.kind == kind;
+    if (forward.kind == kind && backward.kind == kind) {
+        share.limit = (fmin(forward.steps, backward.steps) + 0.5) * Shortest;
+        share.slope = forward.steps == backward.steps  ? 0.0
+                      : forward.steps < backward.steps ? -Shortest
+                                                       : Shortest;
+    } else if (forward.kind == kind) {
+        share.limit = (forward.steps + 0.5) * slope;
+        share.slope = -slope;
+    } else if (backward.kind == kind) {
+        share.limit = (backward.steps + 0.5) * slope;
+        share.slope = slope;
+    }
+
+    return share;
+}
+
+void CheckEdgeBoundary(uint32 c, const uint32* record, SuperErrors& errors) noexcept {
+    const EdgeSearch forward{static_cast<double>(c & 7u), (c >> 6) % 3u};
+    const EdgeSearch backward{static_cast<double>((c >> 3) & 7u), (c >> 8) % 3u};
+    const EdgeShare own = FindEdgeShare(forward, backward, 2);
+    const EdgeShare edge = FindEdgeShare(forward, backward, 1);
+    const double most = own.found ? own.limit : 1.0;
+    // 파고드는 가장자리는 방향이 반대다.
+    const double least = fmax(edge.found ? 1.0 - edge.limit : 0.0, 1.0 / BoundarySteps);
+    const double x = Record(record, 13, 0);
+    const double y = Record(record, 13, 1);
+    const double sign = (c >> 11) != 0u ? 1.0 : -1.0;
+    const bool alongX = ((c >> 10) & 1u) == 0u;
+    const double toward = (alongX ? x : y) * sign;
+    const double across = alongX ? y : x;
+    errors.Require(c, toward > 0.0);
+    // 정확히 절반이면 단정도 반올림이 기울기를 쓸지 가른다.
+    if (fabs(most - 0.5) < 1.0e-6 || fabs(least - 0.5) < 1.0e-6) {
+        return;
+    }
+
+    const double share = fmax(least, fmin(most, 0.5));
+    const double inclination = least > 0.5 ? -edge.slope : (most < 0.5 ? own.slope : 0.0);
+    // 벡터는 윤곽선에 수직이고, 끝은 벡터 쪽 화소 모서리다. 윤곽선은 이웃 쪽 변에서 share만큼
+    // 들어온 점을 지난다.
+    const double length = sqrt(1.0 + inclination * inclination);
+    const double expected = (share + 0.5 * fabs(inclination)) / length;
+    errors.Check(c, toward, expected / length, 16.0 * FloatUlp);
+    errors.Check(c, across, expected * inclination / length, 16.0 * FloatUlp);
+}
+
+void CheckField(uint32 c, const uint32* record, SuperErrors& errors) noexcept {
+    const double scale = c < SuperZeroCases ? 0.0 : 1.0;
+    double decoded[4] = {};
+    for (uint32 index = 0; index < 4; ++index) {
+        const double value = static_cast<double>(ProbeSigned(c, 25 + index, 1, 0)) * scale;
+        decoded[index] = Record(record, 9, index);
+        const double step = 0.51 / JacobianSteps;
+        errors.Check(c, decoded[index], value,
+                     4.0 * sqrt(fabs(value) * 0.5) * step + 2.0 * step * step + 8.0 * FloatUlp);
+        errors.Require(c, c >= SuperZeroCases || decoded[index] == 0.0);
+    }
+
+    const double deltaX = static_cast<double>(ProbeSigned(c, 31, -1, 0));
+    const double deltaY = static_cast<double>(ProbeSigned(c, 32, -1, 0));
+    for (uint32 axis = 0; axis < 2; ++axis) {
+        errors.Check(c, Record(record, 10, axis),
+                     deltaX * decoded[axis] + deltaY * decoded[2 + axis], 16.0 * FloatUlp);
+    }
+
+    // 이전 화면에서 이력 화소의 두 변이다. 줄어든 변은 1로 센다.
+    const double sideX = fmax(hypot(1.0 - decoded[0], decoded[1]), 1.0);
+    const double sideY = fmax(hypot(decoded[2], 1.0 - decoded[3]), 1.0);
+    errors.Check(c, Record(record, 10, 2), 1.0 / (sideX * sideY), 16.0 * FloatUlp);
+
+    const double boundary[2] = {static_cast<double>(ProbeSigned(c, 29, 0, 0)) * scale,
+                                static_cast<double>(ProbeSigned(c, 30, 0, 0)) * scale};
+    const int32 neighbor[2] = {static_cast<int32>(c % 3u) - 1,
+                               static_cast<int32>((c / 3u) % 3u) - 1};
+    for (uint32 axis = 0; axis < 2; ++axis) {
+        errors.Require(c, static_cast<int32>(record[11 * SuperWordsPerRecord + axis]) ==
+                              neighbor[axis]);
+        errors.Check(c, Record(record, 11, 2 + axis), boundary[axis], 0.51 / BoundarySteps);
+    }
+
+    // 이력 화소에서 이웃 쪽으로 가장 먼 모서리가 윤곽선을 넘는가다. 선에 닿은 사례는 가르지 않는다.
+    const double size = 0.25 + 0.75 * static_cast<double>(ProbeUnit(c, 33, 0));
+    const double center[2] = {deltaX, deltaY};
+    double beyond = 0.0;
+    for (uint32 axis = 0; axis < 2; ++axis) {
+        const double corner = boundary[axis] < 0.0 ? -0.5 : 0.5;
+        const double line = corner - boundary[axis];
+        beyond += (center[axis] + corner * size - line) * boundary[axis];
+    }
+
+    if (c < SuperZeroCases || fabs(beyond) > 1.0e-5) {
+        errors.Require(c, record[12 * SuperWordsPerRecord] == (beyond > 0.0 ? 1u : 0u));
+    }
+
+    CheckEdgeBoundary(c, record, errors);
+}
+
 } // namespace
 
 void RunSuperResolutionProbes(ProbeContext& context, Device& device) noexcept {
@@ -234,16 +355,19 @@ void RunSuperResolutionProbes(ProbeContext& context, Device& device) noexcept {
     SuperErrors encoding;
     SuperErrors colorSpaces;
     SuperErrors kernels;
+    SuperErrors field;
     for (uint32 c = 0; c < SuperCases; ++c) {
         const uint32* const record = words.Data() + static_cast<usize>(c) * SuperWordsPerCase;
         CheckEncoding(c, record, encoding);
         CheckColorSpaces(c, record, colorSpaces);
         CheckKernels(c, record, kernels);
+        CheckField(c, record, field);
     }
 
     encoding.Report(context, "SuperResolution.Encoding");
     colorSpaces.Report(context, "SuperResolution.ColorSpace");
     kernels.Report(context, "SuperResolution.Kernel");
+    field.Report(context, "SuperResolution.Field");
 }
 
 } // namespace sandbox::engine_shaders
