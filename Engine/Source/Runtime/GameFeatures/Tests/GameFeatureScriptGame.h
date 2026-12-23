@@ -3,6 +3,8 @@
 #include "GameFeatureGameScene.h"
 
 #include <Base/InitializerList.h>
+#include <GameFeatures/GameFeatureScriptSubsystem.h>
+#include <GameFeatures/GameFeatureState.generated.h>
 #include <GameplayInteractions/Tests/InteractionScriptSession.h>
 #include <ScriptRuntime/Tests/NamedProgramTestSupport.h>
 #include <ScriptWorld/ScriptWorldSubsystem.h>
@@ -16,7 +18,8 @@ struct FeatureScriptGame {
     FeatureScriptGame(const char* tag, const test::script_runtime::NamedProgram& namedProgram,
                       StringView schemaText) noexcept
         : program(namedProgram), schema(schemaText), compiled(allocator), game(tag) {
-        static const WorldSubsystemType worldTypes[] = {ScriptWorldSubsystem::Type()};
+        static const WorldSubsystemType worldTypes[] = {ScriptWorldSubsystem::Type(),
+                                                        GameFeatureScriptSubsystem::Type()};
         game.game.worldSubsystems = worldTypes;
     }
 
@@ -29,9 +32,11 @@ struct FeatureScriptGame {
             return false;
         }
 
+        // 열거형은 도구 이름으로 찾을 수 없다.
+        const test::script_runtime::NamedTypeId named[] = {
+            {"GameFeatureState", TypeIdOf<GameFeatureState>()}};
         const sparks::BytecodeModule* const module = test::script_runtime::CompileProgram(
-            game.Current().Objects().Types(), allocator, compiled, program, schema,
-            Span<const test::script_runtime::NamedTypeId>());
+            game.Current().Objects().Types(), allocator, compiled, program, schema, named);
         auto* const scripts = game.engine->GetSubsystem<InteractionScriptSession>();
         if (module == nullptr || scripts == nullptr) {
             return false;

@@ -23,9 +23,8 @@ namespace {
 constexpr double ExtensionFrameSeconds = 1.0 / 60.0;
 
 template <class T>
-Result<void> RegisterExtensionType(TypeRegistry& types) noexcept {
-    auto registered = RegisterNativeClass<T>(types);
-    return registered ? Result<void>::Success() : Result<void>::Failure(registered.Error());
+Result<TypeRegistrationToken> RegisterExtensionType(TypeRegistry& types) noexcept {
+    return RegisterNativeClass<T>(types);
 }
 
 LogSystemConfig ExtensionLogConfig() noexcept {
@@ -38,7 +37,14 @@ LogSystemConfig ExtensionLogConfig() noexcept {
 } // namespace
 
 Result<void> RegisterExtensionTypes(TypeRegistry& types) noexcept {
-    using Register = Result<void> (*)(TypeRegistry&) noexcept;
+    SystemAllocator allocator;
+    Array<TypeRegistrationToken> tokens(allocator);
+    return RegisterExtensionTypes(types, tokens);
+}
+
+Result<void> RegisterExtensionTypes(TypeRegistry& types,
+                                    Array<TypeRegistrationToken>& tokens) noexcept {
+    using Register = Result<TypeRegistrationToken> (*)(TypeRegistry&) noexcept;
     constexpr Register all[] = {
         &RegisterExtensionType<HeroActor>,   &RegisterExtensionType<SquireActor>,
         &RegisterExtensionType<CartActor>,   &RegisterExtensionType<RockActor>,
@@ -47,8 +53,13 @@ Result<void> RegisterExtensionTypes(TypeRegistry& types) noexcept {
         &RegisterExtensionType<ScenePart>,   &RegisterExtensionType<SinglePart>,
     };
     for (const Register registerType : all) {
-        if (auto registered = registerType(types); !registered) {
-            return registered;
+        auto registered = registerType(types);
+        if (!registered) {
+            return Result<void>::Failure(registered.Error());
+        }
+
+        if (auto kept = tokens.TryPushBack(registered.Value()); !kept) {
+            return kept;
         }
     }
 

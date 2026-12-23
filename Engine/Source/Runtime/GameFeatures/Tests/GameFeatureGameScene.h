@@ -252,6 +252,8 @@ private:
 
     Definition* AddDefinition(StringView name, StringView needs) noexcept;
     Definition* FindDefinition(StringView name) noexcept;
+    // bundle의 에셋이 데이터의 의존에 없으면 Soft로 더한다. 매니페스트는 의존만 bundle에 받는다.
+    bool DependOnBundles(const Definition& definition, CookedManifestEntry& entry) noexcept;
     // definition의 데이터에 action을 잇는다.
     bool Link(Definition& definition, ObjectHandle action) noexcept;
     bool WriteProject() noexcept;
@@ -262,6 +264,8 @@ private:
     Array<PluginFile> files_;
     Array<InputContextAsset> inputContexts_;
     Array<AssetLease> warm_;
+    // disk.env에 손으로 등록한 타입이다. 환경이 모듈을 내리기 전에 역순으로 해제한다.
+    Array<TypeRegistrationToken> extensionTypes_;
     projects_test::ProjectTestTree tree_;
     ProjectPluginSet plugins_;
     GameFeaturePolicy* policy_ = nullptr;

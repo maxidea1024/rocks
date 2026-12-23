@@ -158,11 +158,12 @@ GameFeatureCallback FeatureLog::Answer(StringView tag) noexcept {
 FeatureGame::FeatureGame(const char* tag) noexcept
     : disk(tag), log(disk.env.allocator), settings(test::config::DevelopmentRules()),
       definitions_(disk.env.allocator), files_(disk.env.allocator),
-      inputContexts_(disk.env.allocator), warm_(disk.env.allocator) {
+      inputContexts_(disk.env.allocator), warm_(disk.env.allocator),
+      extensionTypes_(disk.env.allocator) {
     typesReady_ = disk.env.Ready() && input::RegisterInputActionsTypes(disk.env.modules) &&
                   RegisterGameFeaturesTypes(disk.env.modules) &&
                   generated::GameFeaturesTestFixtures::RegisterModuleTypes(disk.env.modules) &&
-                  test::actor_extension::RegisterExtensionTypes(disk.env.types);
+                  test::actor_extension::RegisterExtensionTypes(disk.env.types, extensionTypes_);
     static const GameInstanceSubsystemType subsystems[] = {ActorExtensionSubsystem::Type(),
                                                            GameFeatureInstance::Type()};
     game.subsystems = subsystems;
@@ -183,6 +184,9 @@ FeatureGame::FeatureGame(const char* tag) noexcept
 FeatureGame::~FeatureGame() {
     CHECK(Stop());
     game_feature_fixture::SetTestFeatureProbe(nullptr);
+    for (usize index = extensionTypes_.Size(); index-- > 0;) {
+        CHECK(disk.env.types.Unregister(extensionTypes_[index]));
+    }
 }
 
 FeatureGame::Definition* FeatureGame::AddDefinition(StringView name, StringView needs) noexcept {
@@ -449,6 +453,32 @@ bool FeatureGame::WriteProject() noexcept {
     return project.TryAppend("] }") && tree_.Write("Shop/Shop.rocksproject", project.View());
 }
 
+bool FeatureGame::DependOnBundles(const Definition& definition,
+                                  CookedManifestEntry& entry) noexcept {
+    for (const Definition::BundleOf& bundle : definition.bundles) {
+        for (const uint64 id : bundle.ids) {
+            const AssetId asset = asset_test::FixedId(id);
+            // 의존은 AssetId 오름차순이다.
+            usize at = 0;
+            while (at < entry.dependencies.Size() &&
+                   entry.dependencies[at].asset.value.low < asset.value.low) {
+                ++at;
+            }
+
+            if (at < entry.dependencies.Size() && entry.dependencies[at].asset == asset) {
+                continue;
+            }
+
+            if (!entry.dependencies.TryInsert(
+                    CookedManifestDependency{asset, PackageDependencyKind::Soft}, at)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 bool FeatureGame::WriteAssets() noexcept {
     Allocator& allocator = disk.env.allocator;
     for (Definition& definition : definitions_) {
@@ -497,6 +527,10 @@ bool FeatureGame::WriteAssets() noexcept {
             if (!entry.pathHint.TryAppend(part)) {
                 return false;
             }
+        }
+
+        if (!DependOnBundles(definition, entry)) {
+            return false;
         }
 
         for (const Definition::BundleOf& bundle : definition.bundles) {

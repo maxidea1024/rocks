@@ -178,4 +178,73 @@ TEST(GameFeatureWorld_RemotePlayersJoin) {
                         "Fish=Active"));
 }
 
+// hook 안에서 World를 없애도 된다. 이미 받은 action은 그 World가 끝나는 것을 한 번씩 보고, 받지
+// 않은 action은 보지 않는다.
+TEST(GameFeatureWorld_HooksMayDestroyTheWorld) {
+    FeatureGame game("worldgone");
+    game.log.worlds = true;
+    REQUIRE(game.Add("Fish", "", "abc") != nullptr);
+    REQUIRE(game.Start({.play = true}));
+    REQUIRE(game.Reach("Fish", State::Loaded));
+    FeatureLog::Hook when = FeatureLog::Hook::WorldAdded;
+    bool armed = true;
+    game.log.Watch([&](FeatureLog::Hook hook, StringView who) noexcept {
+        if (armed && hook == when && who == "Fish.b") {
+            armed = false;
+            CHECK(game.engine->DestroyWorld(game.log.lastWorld));
+        }
+    });
+    game.log.Clear();
+    REQUIRE(game.Go("Fish", State::Active, "up") == ErrorCode::None && game.Frame(2));
+    CHECK(!armed);
+    CHECK(game.log.Took("Fish.a+on Fish.b+on Fish.c+on Fish.a+join:Standalone "
+                        "Fish.b+join:Standalone Fish.c+join:Standalone Fish.a+world:Harbor "
+                        "Fish.b+world:Harbor Fish.a-world:Harbor Fish.c-join:Standalone "
+                        "Fish.b-join:Standalone Fish.a-join:Standalone Fish.c-on Fish.b-on "
+                        "Fish.a-on Fish!Active:Cancelled up:Cancelled"));
+
+    // World가 없는 게임에도 들어가고, 다음 맵부터 받는다.
+    REQUIRE(game.Reach("Fish", State::Active) && game.OpenNext());
+    CHECK(game.log.Text().EndsWith("Fish.a+world:Island Fish.b+world:Island Fish.c+world:Island "
+                                   "Fish.a+player Fish.b+player Fish.c+player"));
+    REQUIRE(game.Reach("Fish", State::Loaded));
+
+    // 플레이어를 알리는 가운데다. 켜기는 이루어진다.
+    game.log.Clear();
+    when = FeatureLog::Hook::PlayerJoined;
+    armed = true;
+    REQUIRE(game.Reach("Fish", State::Active));
+    CHECK(!armed);
+    CHECK(game.log.Text().EndsWith("Fish.c+world:Island Fish.a+player Fish.b+player "
+                                   "Fish.c-world:Island Fish.b-world:Island Fish.a-world:Island "
+                                   "Fish=Active"));
+
+    // 끄는 가운데다.
+    REQUIRE(game.OpenNext());
+    game.log.Clear();
+    when = FeatureLog::Hook::WorldRemoved;
+    armed = true;
+    REQUIRE(game.Reach("Fish", State::Loaded));
+    CHECK(!armed);
+    CHECK(game.log.Text().StartsWith("Fish.c-world:Island Fish.b-world:Island "
+                                     "Fish.a-world:Island Fish.c-join:Standalone"));
+}
+
+// 앞의 action이 내보낸 플레이어는 뒤의 action에 오지 않는다.
+TEST(GameFeatureWorld_LeavingPlayersAreNotTold) {
+    FeatureGame game("worldleaving");
+    game.log.worlds = true;
+    REQUIRE(game.Add("Fish", "", "ab") != nullptr);
+    REQUIRE(game.Start({.play = true}));
+    REQUIRE(game.Reach("Fish", State::Loaded));
+    game.log.Watch([&game](FeatureLog::Hook hook, StringView who) noexcept {
+        if (hook == FeatureLog::Hook::PlayerJoined && who == "Fish.a") {
+            CHECK(game.log.lastWorld->DestroyActor(game.log.lastPlayer));
+        }
+    });
+    game.log.Clear();
+    REQUIRE(game.Reach("Fish", State::Active));
+    CHECK(game.log.Text().EndsWith("Fish.b+world:Harbor Fish.a+player Fish=Active"));
+}
+
 } // namespace game_feature_world_tests_file

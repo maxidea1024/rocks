@@ -409,6 +409,8 @@ private:
     // Login → 잇기 → PostLogin이다. created는 만든 PlayerController다.
     Result<void> RunLogin(World& world, ObjectHandle director, ObjectHandle player,
                           ObjectHandle& created) noexcept;
+    // world가 아직 현재 World이고 거기서 player가 그 PlayerController로 남아 있는지다.
+    bool IsLoggedIn(World& world, ObjectHandle player, ObjectHandle playerController) noexcept;
     // 연결이 끊긴 PlayerController를 Logout시키고 파괴한다.
     Result<void> RemovePlayerController(World& world, ObjectHandle controller) noexcept;
     // 나갔거나 없어진 접속자를 목록에서 뺀다.

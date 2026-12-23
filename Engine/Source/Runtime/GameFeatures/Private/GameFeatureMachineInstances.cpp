@@ -67,6 +67,11 @@ Result<void> GameFeatureMachine::OpenWorld(GameFeatureInstance& instance,
 
     running_ = true;
     for (const UniquePtr<GameFeatureRecord>& record : records_) {
+        // 앞 기능의 hook이 World를 없앴으면 열 것이 없다.
+        if (instance.CurrentWorld() == nullptr) {
+            break;
+        }
+
         if (!record->instances.Contains(&instance)) {
             continue;
         }
@@ -87,8 +92,9 @@ Result<void> GameFeatureMachine::OpenWorld(GameFeatureInstance& instance,
                    "{Feature} does not work in this game any more: action {Action} failed in the "
                    "world that just opened ({Error})",
                    record->name.View(), failed, ErrorCodeName(added.Error()));
-        Leave(*record, instance, record->runs.Size());
+        // hook이 부른 로그인이 떠나는 기능에 오지 않게 먼저 뺀다.
         Forget(record->instances, instance);
+        Leave(*record, instance, record->runs.Size());
     }
 
     running_ = false;
@@ -98,7 +104,10 @@ Result<void> GameFeatureMachine::OpenWorld(GameFeatureInstance& instance,
 void GameFeatureMachine::CloseWorld(GameFeatureInstance& instance) noexcept {
     for (usize index = records_.Size(); index-- > 0;) {
         GameFeatureRecord& record = Record(index);
-        if (record.instances.Contains(&instance)) {
+        // 도는 중인 기능은 아직(이제) 일부만 World를 가졌다.
+        if (walk_.record == &record && walk_.instance == &instance) {
+            RemoveWorld(record, instance, walk_.count);
+        } else if (record.instances.Contains(&instance)) {
             RemoveWorld(record, instance, record.runs.Size());
         }
     }
@@ -107,12 +116,9 @@ void GameFeatureMachine::CloseWorld(GameFeatureInstance& instance) noexcept {
 void GameFeatureMachine::JoinPlayer(GameFeatureInstance& instance,
                                     ObjectHandle playerController) noexcept {
     for (const UniquePtr<GameFeatureRecord>& record : records_) {
-        if (!record->instances.Contains(&instance)) {
-            continue;
-        }
-
-        for (const UniquePtr<GameFeatureActionRun>& run : record->runs) {
-            run->OnPlayerJoined(instance, *instance.CurrentWorld(), playerController);
+        World* const world = instance.CurrentWorld();
+        if (world != nullptr && record->instances.Contains(&instance)) {
+            TellPlayer(*record, instance, *world, playerController);
         }
     }
 }
@@ -140,7 +146,8 @@ Result<void> GameFeatureMachine::Join(GameFeatureRecord& record, GameFeatureInst
         }
     }
 
-    if (instance.CurrentWorld() == nullptr) {
+    World* const world = instance.CurrentWorld();
+    if (world == nullptr) {
         return record.instances.TryPushBack(&instance);
     }
 
@@ -163,10 +170,8 @@ Result<void> GameFeatureMachine::Join(GameFeatureRecord& record, GameFeatureInst
         return kept;
     }
 
-    for (const ObjectHandle player : players) {
-        for (const UniquePtr<GameFeatureActionRun>& run : record.runs) {
-            run->OnPlayerJoined(instance, *instance.CurrentWorld(), player);
-        }
+    for (usize index = 0; index < players.Size() && instance.CurrentWorld() == world; ++index) {
+        TellPlayer(record, instance, *world, players[index]);
     }
 
     return Result<void>::Success();
@@ -174,16 +179,28 @@ Result<void> GameFeatureMachine::Join(GameFeatureRecord& record, GameFeatureInst
 
 Result<void> GameFeatureMachine::AddWorld(GameFeatureRecord& record, GameFeatureInstance& instance,
                                           usize& failed) noexcept {
-    for (usize at = 0; at < record.runs.Size(); ++at) {
-        if (auto added = record.runs[at]->OnWorldAdded(instance, *instance.CurrentWorld());
-            !added) {
-            RemoveWorld(record, instance, at);
+    World* const world = instance.CurrentWorld();
+    const WorldWalk outer = walk_;
+    Result<void> added = Result<void>::Success();
+    for (usize at = 0; at < record.runs.Size() && added; ++at) {
+        walk_ = WorldWalk{&record, &instance, at};
+        added = record.runs[at]->OnWorldAdded(instance, *world);
+        // World를 없앤 action은 실패한 것과 같다. 앞의 action에서는 CloseWorld가 이미 뺐다.
+        if (instance.CurrentWorld() != world) {
+            added = Result<void>::Failure(added ? ErrorCode::Cancelled : added.Error());
+        }
+
+        if (!added) {
             failed = at;
-            return added;
         }
     }
 
-    return Result<void>::Success();
+    walk_ = outer;
+    if (!added && instance.CurrentWorld() == world) {
+        RemoveWorld(record, instance, failed);
+    }
+
+    return added;
 }
 
 Result<void> GameFeatureMachine::CollectPlayers(GameFeatureInstance& instance,
@@ -195,12 +212,7 @@ Result<void> GameFeatureMachine::CollectPlayers(GameFeatureInstance& instance,
     }
 
     for (const ObjectHandle controller : gameplay->Controllers()) {
-        // AI의 Controller와 아직 잇지 않은 PlayerController는 플레이어가 아니다.
-        const auto joined =
-            world.With<PlayerController>(controller, [](const PlayerController& value) noexcept {
-                return !value.PlayerHandle().IsNull();
-            });
-        if (!joined || !joined.Value()) {
+        if (!IsPlayer(world, controller)) {
             continue;
         }
 
@@ -215,8 +227,34 @@ Result<void> GameFeatureMachine::CollectPlayers(GameFeatureInstance& instance,
 void GameFeatureMachine::RemoveWorld(GameFeatureRecord& record, GameFeatureInstance& instance,
                                      usize count) noexcept {
     World* const world = instance.CurrentWorld();
-    for (usize at = world != nullptr ? count : 0; at-- > 0;) {
-        record.runs[at]->OnWorldRemoved(instance, *world);
+    const WorldWalk outer = walk_;
+    // hook이 World를 없애면 남은 action에서는 CloseWorld가 뺐다.
+    for (usize at = count; at > 0 && world != nullptr && instance.CurrentWorld() == world; --at) {
+        walk_ = WorldWalk{&record, &instance, at - 1};
+        record.runs[at - 1]->OnWorldRemoved(instance, *world);
+    }
+
+    walk_ = outer;
+}
+
+bool GameFeatureMachine::IsPlayer(World& world, ObjectHandle playerController) noexcept {
+    // AI의 Controller와 아직 잇지 않은 PlayerController는 플레이어가 아니다.
+    const auto joined =
+        world.With<PlayerController>(playerController, [](const PlayerController& value) noexcept {
+            return !value.PlayerHandle().IsNull();
+        });
+    return joined && joined.Value() && !world.IsDestroyRequested(playerController);
+}
+
+void GameFeatureMachine::TellPlayer(GameFeatureRecord& record, GameFeatureInstance& instance,
+                                    World& world, ObjectHandle playerController) noexcept {
+    for (const UniquePtr<GameFeatureActionRun>& run : record.runs) {
+        // 앞 hook이 World를 없앴을 수 있다. 그러면 world를 읽지 않는다.
+        if (instance.CurrentWorld() != &world || !IsPlayer(world, playerController)) {
+            return;
+        }
+
+        run->OnPlayerJoined(instance, world, playerController);
     }
 }
 

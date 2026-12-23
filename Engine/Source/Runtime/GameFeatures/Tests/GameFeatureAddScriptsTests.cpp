@@ -4,6 +4,8 @@
 #include <GameFeatures/GameFeatureActionAddScripts.generated.h>
 #include <GameFeatures/GameFeatureActionAddScripts.h>
 #include <GameFeatures/Script/GameFeatureScript.generated.h>
+#include <GameFeatures/Script/GameFeatureSystem.generated.h>
+#include <Gameplay/GameInstance.generated.h>
 #include <TestSupport/Test.h>
 
 // Sparks 객체를 두는 action의 시험이다(Docs/Design/ModularGameplay 7.4절). 프로그램은 첫 World를 연
@@ -21,36 +23,49 @@ namespace {
 constexpr StringView RulesSchema =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
 { "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
-{ "name": "GameFeatureScript", "id": @{GameFeatureScript}, "kind": "object", "scriptExtensible": true }
+{ "name": "ScriptWorldSystem", "id": @{ScriptWorldSystem}, "kind": "object" },
+{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "functions": [
+  { "name": "System", "id": @{ScriptWorldContext:System}, "typeParameters": [ { "name": "T", "constraint": "ScriptWorldSystem" } ], "returns": "T", "pure": true } ] },
+{ "name": "GameFeatureSystem", "id": @{GameFeatureSystem}, "kind": "object", "base": "ScriptWorldSystem", "functions": [
+  { "name": "IsActive", "id": @{GameFeatureSystem:IsActive}, "parameters": [ { "name": "feature", "type": "string" } ], "returns": "bool", "pure": true } ] },
+{ "name": "GameFeatureScript", "id": @{GameFeatureScript}, "kind": "object", "scriptExtensible": true, "worldAccess": true, "functions": [
+  { "name": "ReceiveActivation", "id": @{GameFeatureScript:ReceiveActivation}, "overridable": true },
+  { "name": "ReceiveDeactivation", "id": @{GameFeatureScript:ReceiveDeactivation}, "overridable": true } ] }
 ] })";
 
-// 부른 hook을 `<이름>`으로 로그에 남긴다.
+// 부른 함수를 `<이름>`으로 로그에 남긴다.
 constexpr StringView RulesText = R"spark(class Rules : GameFeatureScript {
-    on Awake() { Log.Warning("<rules.awake>"); }
-    on Enable() { Log.Warning("<rules.enable>"); }
-    on Disable() { Log.Warning("<rules.disable>"); }
-    on Destroy() { Log.Warning("<rules.destroy>"); }
+    override fn ReceiveActivation() {
+        // 켜는 가운데와 이미 켜진 뒤 연 World를 가른다.
+        if (World.System<GameFeatureSystem>().IsActive("Fish")) {
+            Log.Warning("<rules.again>");
+        } else {
+            Log.Warning("<rules.on>");
+        }
+    }
+
+    override fn ReceiveDeactivation() { Log.Warning("<rules.off>"); }
 }
 
 class Bait : GameFeatureScript {
-    on Enable() { Log.Warning("<bait.enable>"); }
-    on Disable() { Log.Warning("<bait.disable>"); }
+    override fn ReceiveActivation() { Log.Warning("<bait.on>"); }
+    override fn ReceiveDeactivation() { Log.Warning("<bait.off>"); }
 }
 
 class Broken : GameFeatureScript {
-    on Enable() { Assert(false, "broken enable"); }
+    override fn ReceiveActivation() { Assert(false, "broken activation"); }
+    override fn ReceiveDeactivation() { Log.Warning("<broken.off>"); }
 }
 
-// 이 객체에는 Start가 오지 않는다.
-class Starting : GameFeatureScript {
-    on Start() { Log.Warning("<starting.start>"); }
+// 재정의한 것이 없어도 된다.
+class Quiet : GameFeatureScript {
 }
 
 class Stranger : Actor {
 }
 )spark";
 
-constexpr StringView RulesNames[] = {"Rules", "Bait", "Broken", "Starting", "Stranger"};
+constexpr StringView RulesNames[] = {"Rules", "Bait", "Broken", "Quiet", "Stranger"};
 
 constexpr script_runtime::NamedProgram RulesProgram{RulesText, RulesNames};
 
@@ -58,7 +73,9 @@ constexpr script_runtime::NamedProgram RulesProgram{RulesText, RulesNames};
 bool WriteScripts(FeatureGame& game, Span<const GameFeatureScriptEntry> entries) noexcept {
     using Action = GameFeatureActionAddScripts;
     SystemAllocator allocator;
-    ObjectRegistry& objects = game.engine->Objects();
+    // 읽은 에셋은 게임 객체와 다른 Registry에 산다.
+    ObjectRegistry& objects =
+        game.engine->GetSubsystem<EngineAssetsSubsystem>()->Manager().Registry();
     Array<ObjectHandle> all(allocator);
     if (!objects.CollectObjects(objects.OwnerAccess(), all)) {
         return false;
@@ -152,20 +169,55 @@ TEST(GameFeatureAddScripts_FollowsTheFeature) {
     CHECK(script.Said("") && script.Alive() == 0);
     for (uint32 round = 0; round < 2; ++round) {
         REQUIRE(game.Reach("Fish", State::Active));
-        CHECK(script.Said("rules.awake rules.enable bait.enable") && script.Alive() == 2);
+        CHECK(script.Said("rules.on bait.on") && script.Alive() == 2);
         REQUIRE(game.Reach("Fish", State::Loaded));
-        CHECK(script.Said("bait.disable rules.disable rules.destroy") && script.Alive() == 0);
+        CHECK(script.Said("bait.off rules.off") && script.Alive() == 0);
     }
 
     REQUIRE(game.Reach("Fish", State::Active));
-    CHECK(script.Said("rules.awake rules.enable bait.enable"));
+    CHECK(script.Said("rules.on bait.on"));
     REQUIRE(game.OpenNext());
-    // 끝나는 World의 객체는 ScriptWorld가 모두 Disable한 뒤 모두 Destroy한다.
-    CHECK(script.Said("bait.disable rules.disable rules.destroy rules.awake rules.enable "
-                      "bait.enable"));
-    CHECK(script.Alive() == 2);
+    CHECK(script.Said("bait.off rules.off rules.again bait.on") && script.Alive() == 2);
     REQUIRE(game.Stop());
-    CHECK(script.Said("bait.disable rules.disable rules.destroy"));
+    CHECK(script.Said("bait.off rules.off"));
+}
+
+// 누가 World를 직접 없애도 스크립트가 끝을 보고, 남은 참조가 파괴를 막지 않는다. 그 뒤 기능을 끄고
+// 켤 수 있다.
+TEST(GameFeatureAddScripts_WorldDestroyedDirectly) {
+    RulesGame script("addscriptgone");
+    FeatureGame& game = script.game;
+    REQUIRE(game.Add("Fish", "", "") != nullptr && game.AddScripts("Fish", {}));
+    REQUIRE(script.Begin());
+    const GameFeatureScriptEntry entries[] = {Entry("Rules"), Entry("Bait")};
+    REQUIRE(script.SetScripts(entries) && game.Reach("Fish", State::Active));
+    CHECK(script.Said("rules.on bait.on"));
+    CHECK(game.engine->DestroyWorld(&game.Current()));
+    CHECK(script.Said("bait.off rules.off"));
+    const auto gone = game.WithGame([](GameInstance& instance) noexcept {
+        return instance.CurrentWorld() == nullptr ? Result<void>::Success()
+                                                  : Result<void>::Failure(ErrorCode::Busy);
+    });
+    CHECK(gone);
+    REQUIRE(game.Reach("Fish", State::Loaded) && game.Reach("Fish", State::Active));
+    CHECK(script.Said(""));
+    REQUIRE(game.OpenNext());
+    CHECK(script.Said("rules.again bait.on") && script.Alive() == 2);
+}
+
+// 함수를 재정의하지 않아도 되고, 켤 때의 스크립트 오류는 기능을 끄지 않는다.
+TEST(GameFeatureAddScripts_ScriptErrorsKeepTheFeature) {
+    RulesGame script("addscriptbroken");
+    FeatureGame& game = script.game;
+    REQUIRE(game.Add("Fish", "", "") != nullptr && game.AddScripts("Fish", {}));
+    REQUIRE(script.Begin());
+    const GameFeatureScriptEntry entries[] = {Entry("Broken"), Entry("Quiet"), Entry("Bait")};
+    REQUIRE(script.SetScripts(entries) && game.Reach("Fish", State::Active));
+    script.logs.Pump();
+    CHECK(script.logs.text.Text().Contains("broken activation"));
+    CHECK(script.Said("bait.on") && script.Alive() == 3);
+    REQUIRE(game.Reach("Fish", State::Loaded));
+    CHECK(script.Said("bait.off broken.off") && script.Alive() == 0);
 }
 
 // 어느 쪽에 두는지는 World를 열 때마다 그 모드로 정한다.
@@ -177,59 +229,68 @@ TEST(GameFeatureAddScripts_Sides) {
     const GameFeatureScriptEntry entries[] = {Entry("Rules", false, true),
                                               Entry("Bait", true, false)};
     REQUIRE(script.SetScripts(entries) && game.Reach("Fish", State::Active));
-    CHECK(script.Said("rules.awake rules.enable bait.enable"));
+    CHECK(script.Said("rules.on bait.on"));
     REQUIRE(game.OpenNext(NetMode::Client));
-    CHECK(script.Said("bait.disable rules.disable rules.destroy bait.enable"));
+    CHECK(script.Said("bait.off rules.off bait.on"));
     REQUIRE(game.OpenNext());
-    CHECK(script.Said("bait.disable rules.awake rules.enable bait.enable"));
+    CHECK(script.Said("bait.off rules.again bait.on"));
 }
 
-TEST(GameFeatureAddScripts_DedicatedServerSide) {
-    RulesGame script("addscriptserver");
-    FeatureGame& game = script.game;
-    game.game.netMode = NetMode::DedicatedServer;
-    REQUIRE(game.Add("Fish", "", "") != nullptr && game.AddScripts("Fish", {}));
-    REQUIRE(script.Begin());
-    const GameFeatureScriptEntry entries[] = {Entry("Rules", false, true),
-                                              Entry("Bait", true, false)};
-    REQUIRE(script.SetScripts(entries) && game.Reach("Fish", State::Active));
-    CHECK(script.Said("rules.awake rules.enable") && script.Alive() == 1);
+// 전용 서버에는 서버 쪽만, 손님을 받는 게임에는 둘 다다.
+TEST(GameFeatureAddScripts_ServerSides) {
+    for (const NetMode mode : {NetMode::DedicatedServer, NetMode::ListenServer}) {
+        const bool dedicated = mode == NetMode::DedicatedServer;
+        RulesGame script(dedicated ? "addscriptserver" : "addscriptlisten");
+        FeatureGame& game = script.game;
+        game.game.netMode = mode;
+        REQUIRE(game.Add("Fish", "", "") != nullptr && game.AddScripts("Fish", {}));
+        REQUIRE(script.Begin());
+        const GameFeatureScriptEntry entries[] = {Entry("Rules", false, true),
+                                                  Entry("Bait", true, false)};
+        REQUIRE(script.SetScripts(entries) && game.Reach("Fish", State::Active));
+        CHECK(script.Said(dedicated ? "rules.on" : "rules.on bait.on"));
+    }
 }
 
 // 만들지 못하면 앞에서 만든 것을 끝내고 켜기가 실패한다. 로그가 항목을 말한다.
 TEST(GameFeatureAddScripts_FailureUndoesTheActivation) {
-    struct Case {
-        const char* tag;
-        StringView script;
-        ErrorCode error;
-    };
-    for (const Case& entry : {Case{"addscriptbroken", "Broken", ErrorCode::DependencyFailed},
-                              Case{"addscriptstart", "Starting", ErrorCode::Unsupported},
-                              Case{"addscriptactor", "Stranger", ErrorCode::InvalidArgument}}) {
-        RulesGame script(entry.tag);
-        FeatureGame& game = script.game;
-        REQUIRE(game.Add("Fish", "", "") != nullptr && game.AddScripts("Fish", {}));
-        REQUIRE(script.Begin());
-        const GameFeatureScriptEntry entries[] = {Entry("Bait"), Entry(entry.script)};
-        REQUIRE(script.SetScripts(entries) && game.Reach("Fish", State::Loaded));
-        game.log.Clear();
-        REQUIRE(game.Go("Fish", State::Active, "up") == ErrorCode::None);
-        REQUIRE(game.Frame(2));
-        CHECK(game.IsAt("Fish", State::Loaded) && script.Alive() == 0);
-        StringBuilder<> expected(script.allocator);
-        REQUIRE(expected.TryAppendFormat("Fish!Active:{0} up:{0}", ErrorCodeName(entry.error)));
-        CHECK(game.log.Took(expected.View()));
-        script.logs.Pump();
-        CHECK(script.logs.text.Text().Contains(
-            "Fish: the object of script entry 1 could not be created"));
-        CHECK(script.Said("bait.enable bait.disable"));
-    }
+    RulesGame script("addscriptactor");
+    FeatureGame& game = script.game;
+    REQUIRE(game.Add("Fish", "", "") != nullptr && game.AddScripts("Fish", {}));
+    REQUIRE(script.Begin());
+    const GameFeatureScriptEntry entries[] = {Entry("Bait"), Entry("Stranger")};
+    REQUIRE(script.SetScripts(entries) && game.Reach("Fish", State::Loaded));
+    game.log.Clear();
+    REQUIRE(game.Go("Fish", State::Active, "up") == ErrorCode::None);
+    REQUIRE(game.Frame(2));
+    CHECK(game.IsAt("Fish", State::Loaded) && script.Alive() == 0);
+    CHECK(game.log.Took("Fish!Active:InvalidArgument up:InvalidArgument"));
+    script.logs.Pump();
+    CHECK(script.logs.text.Text().Contains(
+        "Fish: the object of script entry 1 could not be created (InvalidArgument)"));
+    CHECK(script.Said("bait.on bait.off"));
+}
+
+// 호스트가 World Subsystem을 빼면 그것을 말한다.
+TEST(GameFeatureAddScripts_NeedsTheWorldSubsystem) {
+    GameFeatureLogs logs;
+    FeatureGame game("addscripthost");
+    REQUIRE(game.Add("Fish", "", "") != nullptr && game.AddScripts("Fish", {}));
+    REQUIRE(game.Start({.play = true}));
+    const GameFeatureScriptEntry entry = Entry("Rules");
+    REQUIRE(WriteScripts(game, Span<const GameFeatureScriptEntry>(&entry, 1)));
+    REQUIRE(game.Go("Fish", State::Active, "up") == ErrorCode::None && game.Frame(4));
+    CHECK(game.IsAt("Fish", State::Loaded) && game.log.Text().EndsWith("up:NotReady"));
+    logs.Pump();
+    CHECK(logs.text.Text().Contains("the host does not list GameFeatureScriptSubsystem"));
 }
 
 // 스크립트가 없는 게임에는 그 클래스가 없다.
 TEST(GameFeatureAddScripts_NeedsTheScriptClass) {
     GameFeatureLogs logs;
     FeatureGame game("addscriptnone");
+    static const WorldSubsystemType worldTypes[] = {GameFeatureScriptSubsystem::Type()};
+    game.game.worldSubsystems = worldTypes;
     REQUIRE(game.Add("Fish", "", "") != nullptr && game.AddScripts("Fish", {}));
     REQUIRE(game.Start({.play = true}));
     const GameFeatureScriptEntry entry = Entry("Rules");

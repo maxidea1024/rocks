@@ -197,15 +197,16 @@ TEST(GameFeatureDependency_ShutdownTurnsEverythingOff) {
     REQUIRE(game.Add("Raft") != nullptr);
     REQUIRE(game.Start());
     REQUIRE(game.Reach("Fish", State::Active));
+    // 올라가던 가운데에 끝난다.
+    REQUIRE(game.Reach("Raft", State::Registered));
     REQUIRE(game.Go("Raft", State::Active, "raft") == ErrorCode::None);
-    // 데이터를 읽는 중에 끝난다.
-    REQUIRE(game.Frame());
     game.log.Clear();
     REQUIRE(game.Stop());
     CHECK(game.log.Text().EndsWith("Dock.a-reg Dock.a-make Dock=Installed raft:ShuttingDown"));
     CHECK(game.log.Text().Contains("Fish.a-on Fish=Loaded Fish.a-load Fish=Registered Fish.a-reg "
                                    "Fish.a-make Fish=Installed Dock.a-on"));
-    CHECK(!game.log.Text().Contains("Raft"));
+    CHECK(game.log.Text().Contains("Raft.a-reg Raft.a-make Raft=Installed"));
+    CHECK(!game.log.Text().Contains("Raft=Loaded"));
 }
 
 } // namespace game_feature_dependency_tests_file
