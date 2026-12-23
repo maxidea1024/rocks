@@ -54,6 +54,24 @@ constexpr TextLiteral NewNoticeFileSize =
     Loc("TerrainEditor.New.FileSizeChanged",
         "The heightmap file now has a different size, so the terrain size was chosen again. Check "
         "it and import again.");
+constexpr TextLiteral ResizeNoticeEmpty =
+    Loc("TerrainEditor.Resize.Empty", "This terrain has no components.");
+constexpr TextLiteral ResizeNoticeRegions =
+    Loc("TerrainEditor.Resize.HasRegions",
+        "This terrain is divided into regions, so its component size cannot be changed.");
+constexpr TextLiteral ResizeNoticeInvalid =
+    Loc("TerrainEditor.Resize.InvalidSize", "Choose a section size and a number of sections.");
+constexpr TextLiteral ResizeNoticeTooLarge =
+    Loc("TerrainEditor.Resize.TooLarge",
+        "The terrain would be larger than the maximum supported terrain resolution. Choose a "
+        "smaller component size, or another resize mode.");
+constexpr TextLiteral ResizeNoticeNothing =
+    Loc("TerrainEditor.Resize.NothingLeft",
+        "No component of this terrain would be left after clipping it. Choose another resize "
+        "mode.");
+constexpr TextLiteral ResizeNoticeFailed =
+    Loc("TerrainEditor.Resize.Failed",
+        "The component size could not be changed. The Output Log has the details.");
 constexpr TextLiteral NewNoticeFailed =
     Loc("TerrainEditor.New.CreateFailed",
         "The terrain could not be created. The Output Log has the details.");
@@ -73,6 +91,9 @@ constexpr TextLiteral DeleteToolNameText = Loc("TerrainEditor.Tool.Delete", "Del
 constexpr TextLiteral DeleteToolTipText =
     Loc("TerrainEditor.Tool.Delete.Description",
         "Delete the selected terrain components, or the ones under the brush.");
+constexpr TextLiteral ResizeToolNameText = Loc("TerrainEditor.Tool.Resize", "Resize");
+constexpr TextLiteral ResizeToolTipText =
+    Loc("TerrainEditor.Tool.Resize.Description", "Change the component size of the terrain.");
 constexpr TextLiteral SculptToolNameText = Loc("TerrainEditor.Tool.Sculpt", "Sculpt");
 constexpr TextLiteral SculptToolTipText =
     Loc("TerrainEditor.Tool.Sculpt.Description",
@@ -184,6 +205,30 @@ Text TerrainNewNoticeText(TerrainNewNotice notice) noexcept {
     return Text();
 }
 
+Text TerrainResizeRefusalText(TerrainResizeRefusal refusal) noexcept {
+    switch (refusal) {
+    case TerrainResizeRefusal::Empty:
+        return Text(ResizeNoticeEmpty);
+    case TerrainResizeRefusal::HasRegions:
+        return Text(ResizeNoticeRegions);
+    case TerrainResizeRefusal::InvalidSize:
+        return Text(ResizeNoticeInvalid);
+    case TerrainResizeRefusal::TooLarge:
+        return Text(ResizeNoticeTooLarge);
+    case TerrainResizeRefusal::NothingLeft:
+        return Text(ResizeNoticeNothing);
+    case TerrainResizeRefusal::None:
+    case TerrainResizeRefusal::SameSize:
+        break;
+    }
+
+    return Text();
+}
+
+Text TerrainResizeFailedText() noexcept {
+    return Text(ResizeNoticeFailed);
+}
+
 Text TerrainToolModeName(TerrainToolMode mode) noexcept {
     return Text(mode == TerrainToolMode::Manage ? ManageModeNameText : SculptModeNameText);
 }
@@ -202,6 +247,8 @@ Text TerrainToolName(TerrainToolKind kind) noexcept {
         return Text(AddToolNameText);
     case TerrainToolKind::Delete:
         return Text(DeleteToolNameText);
+    case TerrainToolKind::Resize:
+        return Text(ResizeToolNameText);
     case TerrainToolKind::Sculpt:
         return Text(SculptToolNameText);
     case TerrainToolKind::Erase:
@@ -241,6 +288,8 @@ Text TerrainToolDescription(TerrainToolKind kind) noexcept {
         return Text(AddToolTipText);
     case TerrainToolKind::Delete:
         return Text(DeleteToolTipText);
+    case TerrainToolKind::Resize:
+        return Text(ResizeToolTipText);
     case TerrainToolKind::Sculpt:
         return Text(SculptToolTipText);
     case TerrainToolKind::Erase:

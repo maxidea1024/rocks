@@ -2,7 +2,7 @@
 
 [목차](README.ko.md) · [8장 편집 도구](08-EditorTools.ko.md) · [8.9 Sculpt 도구](08-SculptTools.ko.md)
 
-## 8.9.8 TN7g — Resize, 가져오기, 내보내기(2026-12-23, 개정 181)
+## 8.9.8 TN7g — Resize, 가져오기, 내보내기(2026-12-24, 개정 183)
 
 `CT`는 UE `LE/Private/LandscapeEdModeComponentTools.cpp`, `EM`은 `LE/Private/LandscapeEdMode.cpp`, `EO`는 `LE/Public/LandscapeEditorObject.h`, `IH`는 `LE/Private/LandscapeImportHelper.cpp`, `IX`는 `LE/Private/LandscapeEditorDetailCustomization_ImportExport.cpp`, `CP`는 `LE/Private/LandscapeEditorDetailCustomization_CopyPaste.cpp`, `CH`는 `L/Public/LandscapeConfigHelper.h`, `GA`는 `L/Private/LandscapeGizmoActor.cpp`다. 높이 파일을 찾고 읽는 규칙은 7.9.5절이다.
 
@@ -41,20 +41,20 @@ component의 크기(section의 quad 수, section 수)를 바꾼 새 지형을 �
 | Clip | `max(1, floor(N0 · C0 / C))` | 같음 | 같음 |
 | Resample | `N0` | 옛 칸과 새 칸이 하나씩 짝. 칸 안의 비율이 같은 자리의 bilinear 값 | 자리 그대로, X와 Y scale에 `C0 / C`를 곱함 |
 
-`V`는 정점 수(`N · C + 1`)다. UE의 `/ 2`는 0 쪽으로 버려서 Expand와 Clip의 치우침이 다르다. Rocks는 늘 내림이다. Resample의 값은 반올림한다. UE는 버려서 평평한 곳이 1씩 내려갈 수 있다. 옛 지형보다 새 component 하나가 더 크면 Clip도 지형이 커진다(UE).
+`V`는 정점 수(`N · C + 1`)다. UE의 `/ 2`는 0 쪽으로 버려서 Expand와 Clip의 치우침이 다르다. Rocks는 늘 내림이다. Resample의 값은 반올림한다. 섞인 height alpha는 알파만 비율로 섞고, 마커는 비중이 가장 큰 샘플의 것이다. UE는 높이를 버려서 평평한 곳이 1씩 내려갈 수 있다. 옛 지형보다 새 component 하나가 더 크면 Clip도 지형이 커진다(UE).
 
 **만드는 것** `ResizeTerrain(World&, terrainGuid, TerrainResize{subsectionSizeQuads, numSubsections, mode}, sink) → 새 지형의 handle`:
 
-1. 새 배치를 본다. 한 변의 상한(8.5절)을 넘으면 거부한다. 지금 배치와 같아도 거부한다.
-2. edit layer마다 자료를 읽어 새 component의 편집 소스를 만든다. layer 하나씩 읽고 놓으므로, 지형 전체의 값은 한 번에 layer 하나만 메모리에 있다.
-3. 주인 Actor를 같은 레벨에 만든다. 지형 GUID는 새 값이고 공유 속성(2.5절), `sectionBase`, 표시 이름을 옮긴다. component마다의 덮어쓰기 값(`forcedLod`, 머티리얼)은 옮기지 않는다(UE). 칸이 짝을 이루지 않기 때문이다.
+1. 새 배치를 본다(`CheckTerrainResize`). 한 변의 상한(8.5절)을 넘거나, 지금 배치와 같거나, component가 없거나, 가운데가 빈 지형을 Clip으로 줄여 남는 component가 없으면 거부한다.
+2. 새 component마다 옛 편집 소스에서 바로 샘플해 새 편집 소스를 만든다. 지형 전체의 값을 따로 펼치지 않는다. 칠한 정점이 하나도 없는 칠 layer의 칸은 만들지 않는다.
+3. 주인 Actor를 같은 레벨에 만든다. 지형 GUID는 새 값이고 공유 속성(2.5절)과 표시 이름을 옮긴다. `sectionBase`는 (0, 0)이고, Actor를 새 정점 0에 대응하는 옛 정점의 자리에 놓는다. component마다의 덮어쓰기 값(`forcedLod`, 머티리얼)은 옮기지 않는다(UE). 칸이 짝을 이루지 않기 때문이다.
 4. edit layer를 같은 종류로 만들고 속성을 모두 베낀다. GUID만 새 값이다(UE `DuplicateLayerAndMoveBrushes`). 잠긴 layer와 숨은 layer도 그대로 옮긴다.
 5. 옛 component가 있던 곳에만 component를 만든다. Resample은 같은 칸이고, 나머지는 옛 component와 넓이가 겹치는 칸이다. UE는 모두 만든 뒤 지운다.
 6. 옛 지형을 지우고 전체 병합을 예약한다.
 
-undo 하나다. 제목은 "Changing Terrain Component Size"다. 실패하면 모두 되돌린다. region이 있는 지형은 거부한다(Warning). region의 격자를 다시 나누는 일은 TN12b다.
+undo 하나다. 제목은 "Changing Terrain Component Size"다. 실패하면 모두 되돌린다. 옛 지형을 지우지 못해도 새 지형을 없앤다. region이 있는 지형은 거부한다(Warning). region의 격자를 다시 나누는 일은 TN12b다.
 
-**도구와 패널.** Manage 탭의 Resize다. 켤 때와 대상 지형이 바뀔 때 새 값을 지금 값으로 되돌린다(UE `EnterTool`). 되돌리기는 undo에 남지 않는다. viewport에는 아무것도 그리지 않는다(UE).
+**도구와 패널.** Manage 탭의 Resize다. 켤 때와 대상 지형이 바뀔 때 새 값을 지금 값으로 되돌린다(UE `EnterTool`). 되돌리기는 undo에 남지 않는다. viewport에는 아무것도 그리지 않고, 누름은 선택으로 넘긴다(UE).
 
 | 줄 | 내용 |
 | --- | --- |
@@ -66,7 +66,7 @@ undo 하나다. 제목은 "Changing Terrain Component Size"다. 실패하면 모
 | Apply | 크기가 그대로거나, 상한을 넘거나, 편집할 수 없거나, 도구 문서에서 끌기가 열려 있으면 꺼진다. UE는 크기가 같아도 새로 만든다 |
 | 알림 | 상한을 넘은 까닭, 실패한 까닭 |
 
-끝나면 새 지형을 고르고 대상으로 삼으며 도구는 Resize 그대로다(UE). 새 값은 새 지형의 값이 된다. undo하면 옛 지형이 대상이 된다. 선택 영역과 고른 component는 옛 지형의 것이라 사라지고, 복사본은 남는다.
+끝나면 새 지형을 고르고 대상으로 삼으며 도구는 Resize 그대로다(UE). 새 값은 새 지형의 값이 된다. undo하면 옛 지형이, redo하면 새 지형이 대상이 된다: 대상이 사라진 때에 함께 나타난 지형이 있으면 그것이 목록의 첫 지형보다 먼저다. 선택 영역과 고른 component는 옛 지형의 것이라 사라지고, 복사본은 남는다.
 
 ### 높이 파일 쓰기(TN7g2)
 

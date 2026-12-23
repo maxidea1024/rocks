@@ -14,6 +14,8 @@
 #include <TerrainEditor/Tools/TerrainRegionToolValues.h>
 #include <TerrainTools/Brush/TerrainBrushImageValues.h>
 #include <TerrainTools/World/TerrainMirrorValues.h>
+#include <TerrainTools/World/TerrainResize.h>
+#include <TerrainTools/World/TerrainResizeMode.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
 #include <Texture/Texture.h>
 
@@ -48,6 +50,13 @@ public:
                              .numSubsections = sectionsPerComponent,
                              .componentCountX = componentCount.x,
                              .componentCountY = componentCount.y};
+    }
+
+    // Resize 도구가 만들 새 크기다.
+    TerrainResize Resize() const noexcept {
+        return TerrainResize{.subsectionSizeQuads = resizeQuadsPerSection,
+                             .numSubsections = resizeSectionsPerComponent,
+                             .mode = resizeMode};
     }
 
     // 영역 상자를 놓았는지다. 크기 0이 놓지 않음이다.
@@ -168,6 +177,23 @@ public:
 
     ROCKS_PROPERTY(Edit, Category = "Tool Settings", DisplayName = "Gizmo Height Scale")
     double regionHeightScale = 1.0;
+
+    // Resize 도구가 만들 section 한 변의 quad 수다. 편집 모드가 도구를 켤 때 지금 지형의 값에서
+    // 시작한다. 아래 값과 함께 지형마다 다른 값이라 저장하지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Change Component Size", DisplayName = "Section Size", Min = 7,
+                   Max = 255, Help = "Number of quads per terrain section.")
+    int32 resizeQuadsPerSection = TerrainSizing::DefaultSubsectionSizeQuads;
+
+    // Resize 도구가 만들 component 한 변의 section 수다(1이나 2).
+    ROCKS_PROPERTY(Edit, Category = "Change Component Size", DisplayName = "Sections Per Component",
+                   Min = 1, Max = 2, Help = "Number of sections per terrain component.")
+    int32 resizeSectionsPerComponent = TerrainSizing::DefaultNumSubsections;
+
+    // 새 component 크기를 지형에 맞추는 방식이다.
+    ROCKS_PROPERTY(Edit, Category = "Change Component Size", DisplayName = "Resize Mode",
+                   Help = "Determines how the new component size will be applied to the existing "
+                          "terrain geometry.")
+    TerrainResizeMode resizeMode = TerrainResizeMode::Expand;
 
     // 누른 채 멈춰 있어도 이어서 적용한다.
     ROCKS_PROPERTY(Edit, Category = "Brush Settings", DisplayName = "Apply Without Moving",

@@ -55,6 +55,9 @@ constexpr StringView PanelFields[] = {"quadsPerSection",
                                       "regionSize",
                                       "regionHeightBase",
                                       "regionHeightScale",
+                                      "resizeQuadsPerSection",
+                                      "resizeSectionsPerComponent",
+                                      "resizeMode",
                                       "applyWithoutMovingSculpt",
                                       "brushComponentIncludesBorder",
                                       "brushTexture",
@@ -153,6 +156,10 @@ Result<void> TerrainPanelLayout::Customize(editor::InspectorLayoutBuilder& layou
     shape_ = CurrentShape();
     if (shape_.tool == TerrainToolKind::New) {
         return AddNewRows(layout);
+    }
+
+    if (shape_.tool == TerrainToolKind::Resize) {
+        return AddResizeRows(layout);
     }
 
     return TerrainToolModeOf(shape_.tool) == TerrainToolMode::Sculpt ? AddSculptRows(layout)
@@ -408,6 +415,17 @@ TerrainPanelLayout::Shape TerrainPanelLayout::CurrentShape() const noexcept {
 }
 
 Optional<TerrainPanelLayout::Notice> TerrainPanelLayout::CurrentNotice() const noexcept {
+    if (shape_.tool == TerrainToolKind::Resize) {
+        if (mode_->HasResizeFailed()) {
+            return Notice{.kind = ui::NoticeKind::Error, .message = TerrainResizeFailedText()};
+        }
+
+        Text refusal = TerrainResizeRefusalText(mode_->ResizeRefusal());
+        return refusal.IsEmpty() ? Optional<Notice>()
+                                 : Optional<Notice>(Notice{.kind = ui::NoticeKind::Warning,
+                                                           .message = Move(refusal)});
+    }
+
     const TerrainNewNotice notice = mode_->NewNotice();
     if (notice != TerrainNewNotice::None) {
         return Notice{.kind = notice == TerrainNewNotice::CreateFailed ? ui::NoticeKind::Error

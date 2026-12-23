@@ -47,10 +47,13 @@
 #include <EditorBackend/Transactions/TransactionListener.h>
 #include <EditorViewport/Modes/EditorMode.h>
 #include <EditorViewport/Modes/EditorModeToken.h>
+#include <Terrain/TerrainSizing.h>
 #include <TerrainEditor/Tools/TerrainToolDocument.h>
 #include <TerrainTools/Brush/TerrainBrushDirection.h>
 #include <TerrainTools/Brush/TerrainBrushImage.h>
 #include <TerrainTools/Brush/TerrainBrushKind.h>
+#include <TerrainTools/World/TerrainResize.h>
+#include <TerrainTools/World/TerrainResizeRefusal.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
 #include <TerrainTools/World/TerrainStrokeBrush.h>
 #include <UiFramework/Application/Platform.h>
@@ -279,6 +282,23 @@ public:
     // 읽은 파일에 맞는 새 지형 크기를 다시 고른다(undo 하나). 읽은 파일이 없으면 아무 일도 없다.
     void FitToImport() noexcept;
 
+    // --- Resize(8.9.8절)
+
+    // 대상 지형의 지금 크기다. component가 없으면 component 수가 0이고, 대상이 없으면 비어 있다.
+    Optional<TerrainSizing> CurrentSizing() const noexcept;
+    // 도구 설정의 새 크기로 바꿀 수 없는 까닭이다. 대상이나 설정을 읽지 못하면 Empty다.
+    TerrainResizeRefusal ResizeRefusal() const noexcept;
+    // ApplyResize가 지금 일을 할 수 있는지다(단추가 켜지는 때).
+    bool CanApplyResize() const noexcept;
+    // 도구 설정의 크기로 새 지형을 만들고 옛 지형을 지운다. 레벨의 undo 하나다. 새 지형이 골라지고
+    // 대상이 되며 도구는 그대로다. 실패하면 모두 되돌리고 HasResizeFailed가 참이 된다.
+    // CanApplyResize가 거짓이면 아무 일도 없다.
+    void ApplyResize() noexcept;
+    // 마지막 ApplyResize가 실패했는지다. 다시 적용하거나, 도구나 대상을 바꾸면 거짓이 된다.
+    bool HasResizeFailed() const noexcept {
+        return resizeFailed_;
+    }
+
     // --- EditorMode
 
     bool OnKey(editor::EditorViewportView& view,
@@ -470,6 +490,11 @@ private:
     // 선을 대상 지형의 처음 자리에 놓는다. undo에 남지 않는다.
     void PlaceMirrorPoint() noexcept;
 
+    // Resize의 새 값을 대상 지형의 지금 값으로 되돌린다. undo에 남지 않는다.
+    void PlaceResize() noexcept;
+    // 도구 설정의 새 크기다. 읽지 못하면 Error 로그와 빈 값이다.
+    Optional<TerrainResize> WantedResize() const noexcept;
+
     // Copy와 Paste 명령을 모드가 하는 도구인지다.
     bool UsesRegionCommands() const noexcept;
     // 처음 놓는 상자다: 지형 가운데의 component 하나. 복사본이 있으면 크기는 복사한 상자의 것이다.
@@ -629,6 +654,7 @@ private:
     bool isImporting_ = false;
     String importFolder_{TerrainAllocator()};
     TerrainNewNotice newNotice_ = TerrainNewNotice::None;
+    bool resizeFailed_ = false;
     TerrainViewMemory view_;
 
     // 복사한 영역이다. 모드를 껐다 켜도 남고, 그때 상자도 keptRegion_으로 돌아온다.

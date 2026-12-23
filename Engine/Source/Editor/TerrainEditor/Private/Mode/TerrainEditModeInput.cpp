@@ -64,6 +64,10 @@ bool TerrainEditMode::OnPress(editor::EditorViewportView& view,
     }
 
     RefreshStale();
+    if (kind_ == TerrainToolKind::Resize) {
+        return false; // 패널만 쓴다. 누름은 선택으로 간다(UE)
+    }
+
     const TerrainEditBlock block = Block();
     if (block != TerrainEditBlock::None && !IsTerrainToolBlock(block)) {
         return false;

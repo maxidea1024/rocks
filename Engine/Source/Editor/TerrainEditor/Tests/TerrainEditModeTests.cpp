@@ -846,8 +846,10 @@ TEST(TerrainEditMode_Commands) {
 
     CHECK(press(input::Key::Period) && mode.Tool() == TerrainToolKind::Add);
     CHECK(press(input::Key::Period) && mode.Tool() == TerrainToolKind::Delete);
+    CHECK(press(input::Key::Period) && mode.Tool() == TerrainToolKind::Resize);
     // 끝에서 멈춘다.
-    CHECK(press(input::Key::Period) && mode.Tool() == TerrainToolKind::Delete);
+    CHECK(press(input::Key::Period) && mode.Tool() == TerrainToolKind::Resize);
+    CHECK(press(input::Key::Comma) && mode.Tool() == TerrainToolKind::Delete);
     CHECK(press(input::Key::Comma) && mode.Tool() == TerrainToolKind::Add);
 
     // 붓 크기는 누르고 있으면 되풀이된다.

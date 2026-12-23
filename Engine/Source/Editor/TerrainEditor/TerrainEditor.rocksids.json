@@ -59,6 +59,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::resizeMode",
+      "id": "7d2b04f787c540d0bc54e03c26ae5b53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainEditorUserSettings::sculpt",
       "id": "8bba8aeb4a6c402abc4a7ebb8e9f6eb0",
       "aliases": [],
@@ -229,6 +236,27 @@
       "kind": "field",
       "name": "rocks::TerrainToolSettings::regionSize",
       "id": "ca8e49c907d94411bbea68aae2667057",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::resizeMode",
+      "id": "9d0acd62bab74ceb8155dfc55e20bcf0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::resizeQuadsPerSection",
+      "id": "7352ac0ebdd54841932ca8740acf6698",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::resizeSectionsPerComponent",
+      "id": "e768c0c87ab64f3d8510805544666cfc",
       "aliases": [],
       "retired": false
     },

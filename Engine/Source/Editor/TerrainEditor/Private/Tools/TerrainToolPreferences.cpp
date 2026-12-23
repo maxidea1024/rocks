@@ -27,6 +27,7 @@
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <TerrainTools/Brush/TerrainBrushImageValues.generated.h>
 #include <TerrainTools/World/TerrainMirrorValues.generated.h>
+#include <TerrainTools/World/TerrainResizeMode.generated.h>
 #include <TerrainTools/World/TerrainSculptValues.generated.h>
 
 namespace rocks {
@@ -44,7 +45,10 @@ constexpr StringView ToolPreferencesImage = "brushImage";
 constexpr StringView ToolPreferencesSculpt = "sculpt";
 constexpr StringView ToolPreferencesMirror = "mirror";
 constexpr StringView ToolPreferencesRegion = "region";
+constexpr StringView ToolPreferencesResizeMode = "resizeMode";
 constexpr StringView ToolPreferencesWithoutMoving = "applyWithoutMovingSculpt";
+// TerrainResizeMode의 값 차례로 적은 이름이다.
+constexpr StringView ToolPreferencesResizeModes[] = {"Expand", "Clip", "Resample"};
 // 사용자 층 입력의 출처 이름이다(진단에 보인다).
 constexpr StringView ToolPreferencesSource = "<Terrain Tools>";
 // 입력 글의 처음 칸이다. 경로 둘(상한이 저마다 256 byte)과 묶음들의 필드가 들어간다.
@@ -127,6 +131,8 @@ Result<void> TerrainToolPreferences::Write(StringBuilderBase& out, StringView ma
     next(ToolPreferencesWriteStruct(objects_, writer, values.mirror));
     next(writer.Key(ToolPreferencesRegion));
     next(ToolPreferencesWriteStruct(objects_, writer, values.region));
+    next(writer.Key(ToolPreferencesResizeMode));
+    next(writer.String(ToolPreferencesResizeModes[static_cast<usize>(values.resizeMode)]));
     next(writer.Key(ToolPreferencesWithoutMoving));
     next(writer.Bool(values.applyWithoutMovingSculpt));
     next(writer.EndObject());
@@ -156,6 +162,9 @@ TerrainToolPreferences::Values TerrainToolPreferences::Load() noexcept {
         loaded_.sculpt = ToolPreferencesCheck(user->sculpt, "sculpt");
         loaded_.mirror = ToolPreferencesCheck(user->mirror, "mirror");
         loaded_.region = ToolPreferencesCheck(user->region, "copy and paste");
+        loaded_.resizeMode = user->resizeMode <= TerrainResizeMode::Resample
+                                 ? user->resizeMode
+                                 : TerrainResizeMode::Expand;
     }
 
     const TerrainSettings* project = ProjectSettings();

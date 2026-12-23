@@ -7,6 +7,7 @@
 #include <TerrainEditor/Tools/TerrainRegionToolValues.h>
 #include <TerrainTools/Brush/TerrainBrushImageValues.h>
 #include <TerrainTools/World/TerrainMirrorValues.h>
+#include <TerrainTools/World/TerrainResizeMode.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
 
 namespace rocks {
@@ -56,6 +57,9 @@ struct TerrainEditorUserSettings {
 
     // Copy/Paste 도구의 값이다(모르는 값은 읽을 때 기본값이 된다). 상자의 자리는 저장하지 않는다.
     ROCKS_PROPERTY(UserConfig) TerrainRegionToolValues region;
+
+    // Resize 도구가 새 component 크기를 지형에 맞추는 방식이다(모르는 값은 읽을 때 Expand가 된다).
+    ROCKS_PROPERTY(UserConfig) TerrainResizeMode resizeMode = TerrainResizeMode::Expand;
 
     // 누른 채 멈춰 있어도 이어서 적용한다.
     ROCKS_PROPERTY(UserConfig) bool applyWithoutMovingSculpt = true;

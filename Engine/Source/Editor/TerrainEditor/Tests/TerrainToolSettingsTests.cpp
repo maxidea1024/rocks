@@ -652,6 +652,62 @@ TEST(TerrainToolSettings_PreferencesKeepRegion) {
     CHECK(scene.Warnings() == 0 && scene.Errors() == 0);
 }
 
+TEST(TerrainToolSettings_PreferencesKeepResizeMode) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ToolPreferencesScene scene(env);
+    REQUIRE(scene.ready);
+    CHECK(scene.Preferences().Load().resizeMode == TerrainResizeMode::Expand);
+    for (const TerrainResizeMode mode : {TerrainResizeMode::Clip, TerrainResizeMode::Resample}) {
+        TerrainToolPreferences preferences = scene.Preferences();
+        TerrainToolPreferences::Values values = preferences.Load();
+        values.resizeMode = mode;
+        REQUIRE(preferences.Save(values));
+        // 새 크기는 지형마다 다른 값이라 저장하지 않는다.
+        const String saved = scene.UserFile();
+        CHECK(!saved.View().Contains("resizeQuadsPerSection"));
+
+        REQUIRE(scene.MakeConfig(env.allocator, true));
+        REQUIRE(config::AddUserFileText(*scene.config, config::UserChangeTag, "Editor", "<saved>",
+                                        saved.View()));
+        REQUIRE(scene.config->Sync());
+        TerrainToolPreferences reloaded = scene.Preferences();
+        CHECK((reloaded.Load() == values));
+    }
+
+    CHECK(scene.Warnings() == 0 && scene.Errors() == 0);
+}
+
+// 새 크기는 undo 하나씩이고, 처음 값으로 되돌리는 것은 undo에 남지 않는다.
+TEST(TerrainToolSettings_ResizeSections) {
+    AssetEnv env;
+    REQUIRE(env.Ready() && RegisterToolTestTypes(env.modules));
+    TerrainToolDocument document(env.allocator);
+    REQUIRE(document.Start(env.types, &env.names, {}));
+    const auto sections = [&document]() noexcept {
+        auto borrow = document.Read();
+        auto settings =
+            borrow ? borrow.Value().Get() : Result<TerrainToolSettings*>::Failure(borrow.Error());
+        CHECK(settings);
+        return settings ? IntVec2(settings.Value()->resizeQuadsPerSection,
+                                  settings.Value()->resizeSectionsPerComponent)
+                        : IntVec2();
+    };
+    CHECK(sections() == IntVec2(63, 1));
+    REQUIRE(document.PlaceResizeSections(7, 2));
+    CHECK(sections() == IntVec2(7, 2) && document.History().UndoCount() == 0);
+
+    REQUIRE(document.SetResizeSections(31, 1, "Test"));
+    REQUIRE(document.SetResizeSections(31, 1, "Test"));
+    CHECK(sections() == IntVec2(31, 1) && document.History().UndoCount() == 1);
+    CHECK(document.SetResizeSections(32, 1, "Test").Error() == ErrorCode::InvalidArgument);
+    CHECK(document.SetResizeSections(31, 3, "Test").Error() == ErrorCode::InvalidArgument);
+    CHECK(document.PlaceResizeSections(0, 0).Error() == ErrorCode::InvalidArgument);
+    CHECK(sections() == IntVec2(31, 1) && document.History().UndoCount() == 1);
+    REQUIRE(document.History().Undo());
+    CHECK(sections() == IntVec2(7, 2));
+}
+
 // 상자를 놓는 것은 undo에 남지 않고, 옮기는 것과 간격을 바꾸는 것은 하나씩이다.
 TEST(TerrainToolSettings_RegionBox) {
     AssetEnv env;

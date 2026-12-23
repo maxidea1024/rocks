@@ -84,6 +84,19 @@ bool StoreRegionHeights(const TerrainRegionHeightFit& heights,
     return isChanged;
 }
 
+bool StoreResizeSections(int32 quads, int32 sections, TerrainToolSettings& settings) noexcept {
+    const bool isChanged =
+        settings.resizeQuadsPerSection != quads || settings.resizeSectionsPerComponent != sections;
+    settings.resizeQuadsPerSection = quads;
+    settings.resizeSectionsPerComponent = sections;
+    return isChanged;
+}
+
+bool AreValidSections(int32 quads, int32 sections) noexcept {
+    return TerrainSizing::IsValidSubsectionSizeQuads(quads) &&
+           TerrainSizing::IsValidNumSubsections(sections);
+}
+
 } // namespace
 
 // Registry 하나와 설정 객체 하나를 다루는 편집 문서다.
@@ -374,6 +387,31 @@ Result<void> TerrainToolDocument::PlaceRegion(const TerrainRegionBox& box,
         [&box, &heights](TerrainToolSettings& settings) noexcept {
             const bool isMoved = StoreRegionBox(box, settings);
             return StoreRegionHeights(heights, settings) || isMoved;
+        }));
+}
+
+Result<void> TerrainToolDocument::SetResizeSections(int32 quads, int32 sections,
+                                                    StringView title) noexcept {
+    if (!AreValidSections(quads, sections)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const StringView names[] = {"resizeQuadsPerSection", "resizeSectionsPerComponent"};
+    return Change(names, title,
+                  Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+                      [quads, sections](TerrainToolSettings& settings) noexcept {
+                          return StoreResizeSections(quads, sections, settings);
+                      }));
+}
+
+Result<void> TerrainToolDocument::PlaceResizeSections(int32 quads, int32 sections) noexcept {
+    if (!AreValidSections(quads, sections)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Place(Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+        [quads, sections](TerrainToolSettings& settings) noexcept {
+            return StoreResizeSections(quads, sections, settings);
         }));
 }
 

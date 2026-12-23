@@ -7,6 +7,7 @@
 #include "../Mode/TerrainEditMode.h"
 #include "../TerrainEditorLog.h"
 #include "../Tools/TerrainNewSizing.h"
+#include "TerrainSectionText.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Assert.h>
@@ -41,9 +42,6 @@ namespace {
 // 칸 안에서 붙어 있는 것 사이와, 단추 줄의 단추 사이의 간격이다.
 constexpr float NewCellGap = 4;
 
-constexpr int32 NewSectionSizes[] = {7, 15, 31, 63, 127, 255};
-constexpr int32 NewSectionCounts[] = {1, 2};
-
 constexpr TextLiteral NewCreateSourceText = Loc("TerrainEditor.Panel.Source.Create", "Create New");
 constexpr TextLiteral NewCreateSourceTip =
     Loc("TerrainEditor.Panel.Source.Create.ToolTip", "Create a new flat terrain.");
@@ -59,12 +57,6 @@ constexpr TextLiteral NewBrowseTip =
 constexpr TextLiteral NewFileSizeFormat =
     Loc("TerrainEditor.Panel.FileSize.Option", "{Width}\u00D7{Height}");
 constexpr TextLiteral NewFileSizeInvalid = Loc("TerrainEditor.Panel.FileSize.Invalid", "(invalid)");
-constexpr TextLiteral NewSectionSizeFormat =
-    Loc("TerrainEditor.Panel.SectionSize.Option", "{Quads}\u00D7{Quads} Quads");
-constexpr TextLiteral NewOneSectionText =
-    Loc("TerrainEditor.Panel.SectionCount.One", "1\u00D71 Section");
-constexpr TextLiteral NewFourSectionsText =
-    Loc("TerrainEditor.Panel.SectionCount.Four", "2\u00D72 Sections");
 constexpr TextLiteral NewTimesText = Invariant("\u00D7");
 constexpr TextLiteral NewFillText = Loc("TerrainEditor.Panel.FillWorld", "Fill World");
 constexpr TextLiteral NewFillTip =
@@ -91,14 +83,6 @@ constexpr StringView NewCountTitles[] = {"Change Number of Components X",
                                          "Change Number of Components Y"};
 constexpr StringView NewResolutionTitles[] = {"Change Terrain Resolution X",
                                               "Change Terrain Resolution Y"};
-
-Text SectionSizeOption(int32 quads) noexcept {
-    return NewSectionSizeFormat.Format({{"Quads", quads}});
-}
-
-Text SectionCountOption(int32 count) noexcept {
-    return Text(count == 1 ? NewOneSectionText : NewFourSectionsText);
-}
 
 } // namespace
 
@@ -430,10 +414,7 @@ TerrainPanelLayout::MakeSizingCombo(Allocator& allocator, const SizingChoice& ch
                      return;
                  }
 
-                 TerrainSizing sizing = self->Sizing();
-                 sizing.*choice.field = choice.values[static_cast<usize>(index)];
-                 // 실패는 문서가 로그로 남긴다.
-                 (void)self->mode_->Settings().SetSizing(sizing, choice.title);
+                 (self.Get()->*choice.apply)(choice.values[static_cast<usize>(index)]);
              }),
          .labelFor = ui::TextComboBox::LabelFactory::CreateLambda(
              [&choice](usize index) noexcept { return choice.label(choice.values[index]); })});
@@ -445,7 +426,7 @@ TerrainPanelLayout::MakeSizingCombo(Allocator& allocator, const SizingChoice& ch
         combo.Value(),
         Delegate<void(const TerrainToolSettings&)>::CreateLambda(
             [&choice, target = combo.Value().Get()](const TerrainToolSettings& settings) noexcept {
-                const int32 current = settings.Sizing().*choice.field;
+                const int32 current = settings.*choice.field;
                 int32 selected = -1;
                 for (usize index = 0; index < choice.values.Size(); ++index) {
                     if (choice.values[index] == current) {
@@ -461,19 +442,19 @@ TerrainPanelLayout::MakeSizingCombo(Allocator& allocator, const SizingChoice& ch
 
 TerrainPanelLayout::ElementResult
 TerrainPanelLayout::MakeSectionSizeCell(Allocator& allocator) noexcept {
-    static constexpr SizingChoice Choice{.values = Span<const int32>(NewSectionSizes),
-                                         .label = &SectionSizeOption,
-                                         .field = &TerrainSizing::subsectionSizeQuads,
-                                         .title = NewSectionSizeTitle};
+    static constexpr SizingChoice Choice{.values = Span<const int32>(TerrainSectionSizes),
+                                         .label = &TerrainSectionSizeText,
+                                         .field = &TerrainToolSettings::quadsPerSection,
+                                         .apply = &TerrainPanelLayout::ApplySectionSize};
     return MakeSizingCombo(allocator, Choice);
 }
 
 TerrainPanelLayout::ElementResult
 TerrainPanelLayout::MakeSectionCountCell(Allocator& allocator) noexcept {
-    static constexpr SizingChoice Choice{.values = Span<const int32>(NewSectionCounts),
-                                         .label = &SectionCountOption,
-                                         .field = &TerrainSizing::numSubsections,
-                                         .title = NewSectionCountTitle};
+    static constexpr SizingChoice Choice{.values = Span<const int32>(TerrainSectionCounts),
+                                         .label = &TerrainSectionCountText,
+                                         .field = &TerrainToolSettings::sectionsPerComponent,
+                                         .apply = &TerrainPanelLayout::ApplySectionCount};
     return MakeSizingCombo(allocator, Choice);
 }
 
@@ -602,16 +583,25 @@ void TerrainPanelLayout::ResetScale() noexcept {
     (void)mode_->Settings().SetScaleAxis(2, TerrainToolSettings::DefaultScale);
 }
 
-void TerrainPanelLayout::ResetSectionSize() noexcept {
+void TerrainPanelLayout::ApplySectionSize(int32 quads) noexcept {
     TerrainSizing sizing = Sizing();
-    sizing.subsectionSizeQuads = TerrainSizing::DefaultSubsectionSizeQuads;
+    sizing.subsectionSizeQuads = quads;
+    // 실패는 문서가 로그로 남긴다.
     (void)mode_->Settings().SetSizing(sizing, NewSectionSizeTitle);
 }
 
-void TerrainPanelLayout::ResetSectionCount() noexcept {
+void TerrainPanelLayout::ApplySectionCount(int32 count) noexcept {
     TerrainSizing sizing = Sizing();
-    sizing.numSubsections = TerrainSizing::DefaultNumSubsections;
+    sizing.numSubsections = count;
     (void)mode_->Settings().SetSizing(sizing, NewSectionCountTitle);
+}
+
+void TerrainPanelLayout::ResetSectionSize() noexcept {
+    ApplySectionSize(TerrainSizing::DefaultSubsectionSizeQuads);
+}
+
+void TerrainPanelLayout::ResetSectionCount() noexcept {
+    ApplySectionCount(TerrainSizing::DefaultNumSubsections);
 }
 
 void TerrainPanelLayout::ResetCount() noexcept {

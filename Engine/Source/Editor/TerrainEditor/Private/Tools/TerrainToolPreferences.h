@@ -57,6 +57,7 @@ public:
         TerrainSculptValues sculpt{};
         TerrainMirrorValues mirror{};
         TerrainRegionToolValues region{};
+        TerrainResizeMode resizeMode = TerrainResizeMode::Expand;
         // 멈춘 채 누르고 있어도 이어서 적용한다.
         bool applyWithoutMovingSculpt = true;
 

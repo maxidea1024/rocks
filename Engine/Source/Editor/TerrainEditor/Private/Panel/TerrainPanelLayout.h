@@ -145,8 +145,10 @@ private:
         Span<const int32> values;
         // 값의 화면 글이다.
         Text (*label)(int32) noexcept;
-        int32 TerrainSizing::* field;
-        StringView title;
+        // 지금 값이 있는 필드다.
+        int32 TerrainToolSettings::* field;
+        // 고른 값으로 바꾼다.
+        void (TerrainPanelLayout::*apply)(int32) noexcept;
     };
 
     // 수 칸 둘이 바꾸는 것이다.
@@ -190,6 +192,8 @@ private:
     Result<void> AddImportRows(editor::InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddSizeRows(editor::InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddBrushRows(editor::InspectorLayoutBuilder& layout) noexcept;
+    // Resize의 줄이다. 값 칸은 "Original"과 "New" 두 칸으로 나뉜다.
+    Result<void> AddResizeRows(editor::InspectorLayoutBuilder& layout) noexcept;
     // Sculpt 탭의 도구들이다. 경사로와 Mirror에는 붓과 영역의 줄이 없다.
     Result<void> AddSculptRows(editor::InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddRampRows(editor::InspectorLayoutBuilder& layout, StringView category) noexcept;
@@ -238,6 +242,21 @@ private:
     ElementResult MakeRegionFitHeights(Allocator& allocator) noexcept;
     ElementResult MakeRegionClear(Allocator& allocator) noexcept;
     ElementResult MakeRegionSnapCell(Allocator& allocator) noexcept;
+    ElementResult MakeResizeHeader(Allocator& allocator) noexcept;
+    ElementResult MakeResizeSectionSizeCell(Allocator& allocator) noexcept;
+    ElementResult MakeResizeSectionCountCell(Allocator& allocator) noexcept;
+    ElementResult MakeResizeCountCell(Allocator& allocator) noexcept;
+    ElementResult MakeResizeResolutionCell(Allocator& allocator) noexcept;
+    ElementResult MakeResizeTotalCell(Allocator& allocator) noexcept;
+    ElementResult MakeResizeButtons(Allocator& allocator) noexcept;
+    // 같은 너비의 두 칸이다.
+    static ElementResult MakeResizePair(Allocator& allocator, ElementResult&& original,
+                                        ElementResult&& next) noexcept;
+    // 지금 크기와 새 크기의 글이다. text는 크기 하나의 글을 준다. 대상이 없으면 빈 글이다.
+    ElementResult MakeResizeTexts(Allocator& allocator,
+                                  Text (*text)(const TerrainSizing&) noexcept) noexcept;
+    ElementResult MakeResizeText(Allocator& allocator, bool isNext,
+                                 Text (*text)(const TerrainSizing&) noexcept) noexcept;
     Result<void> SyncFlattenHeight(const TerrainSculptValues& sculpt,
                                    ui::NumericEntryBox& box) noexcept;
     // cm를 끌거나 치는 칸이다. 큰 값은 m나 km로 보인다.
@@ -276,6 +295,10 @@ private:
 
     void ApplyPair(Pair pair, int32 axis, double value) noexcept;
     void ApplyScale(int32 axis, double value) noexcept;
+    void ApplySectionSize(int32 quads) noexcept;
+    void ApplySectionCount(int32 count) noexcept;
+    void ApplyResizeSectionSize(int32 quads) noexcept;
+    void ApplyResizeSectionCount(int32 count) noexcept;
     // Sculpt 값을 change(TerrainSculptValues&)로 바꾼다(undo 하나). 실패는 문서가 로그로 남긴다.
     template <typename Change>
     void ChangeSculpt(StringView title, const Change& change) noexcept;
@@ -305,6 +328,7 @@ private:
     void PressRegionFit() noexcept;
     void PressRegionFitHeights() noexcept;
     void PressRegionClear() noexcept;
+    void PressResize() noexcept;
 
     Allocator& allocator_;
     TerrainEditMode* mode_ = nullptr;

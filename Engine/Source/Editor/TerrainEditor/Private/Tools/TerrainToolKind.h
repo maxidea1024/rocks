@@ -12,6 +12,7 @@ enum class TerrainToolKind : uint8 {
     Select,
     Add,
     Delete,
+    Resize,
     // --- Sculpt
     Sculpt,
     Erase,
@@ -29,6 +30,6 @@ enum class TerrainToolKind : uint8 {
 };
 
 // 도구의 수다.
-inline constexpr usize TerrainToolKindCount = 16;
+inline constexpr usize TerrainToolKindCount = 17;
 
 } // namespace rocks

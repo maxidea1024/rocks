@@ -116,6 +116,7 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
         settings.sculpt = stored.sculpt;
         settings.mirror = stored.mirror;
         settings.region = stored.region;
+        settings.resizeMode = stored.resizeMode;
         if (*kept) {
             const TerrainRegionToolState& state = **kept;
             settings.regionLocation = state.box.location;
@@ -334,6 +335,7 @@ void TerrainEditMode::Stop() noexcept {
     isChoosingImport_ = false;
     isCreatingAfterRead_ = false;
     newNotice_ = TerrainNewNotice::None;
+    resizeFailed_ = false;
     known_.Clear();
     noted_.Clear();
     notedTerrain_ = Guid{};
@@ -410,6 +412,7 @@ TerrainTool* TerrainEditMode::ActiveTool() noexcept {
     case TerrainToolKind::Delete:
         return &delete_;
     case TerrainToolKind::New:
+    case TerrainToolKind::Resize:
     case TerrainToolKind::Sculpt:
     case TerrainToolKind::Erase:
     case TerrainToolKind::Smooth:
@@ -471,6 +474,8 @@ void TerrainEditMode::ChangeTool(TerrainToolKind kind) noexcept {
         PlaceMirrorPoint();
     } else if (kind == TerrainToolKind::CopyPaste) {
         (void)EnsureRegionPlaced();
+    } else if (kind == TerrainToolKind::Resize) {
+        PlaceResize();
     }
 
     isCreatingAfterRead_ = false;
@@ -506,6 +511,7 @@ Optional<TerrainToolPreferences::Values> TerrainEditMode::ReadValues() const noe
         .sculpt = value.sculpt,
         .mirror = value.mirror,
         .region = value.region,
+        .resizeMode = value.resizeMode,
         .applyWithoutMovingSculpt = value.applyWithoutMovingSculpt};
 }
 
@@ -823,6 +829,10 @@ void TerrainEditMode::ChangeTarget(const Guid& terrainGuid) noexcept {
         if (!clip_) {
             ResetRegion();
         }
+
+        if (kind_ == TerrainToolKind::Resize) {
+            PlaceResize();
+        }
     }
 }
 
@@ -841,6 +851,9 @@ void TerrainEditMode::RefreshTarget() noexcept {
         const Guid picked = TerrainGuidOf(SelectedTerrainActor());
         if (subsystem != nullptr && subsystem->FindInfo(picked) != nullptr) {
             ChangeTarget(picked);
+        } else if (target_->Info() == nullptr && !(appeared == Guid{})) {
+            // 크기를 바꾼 것을 되돌리거나 다시 했다. 대상이 다른 지형으로 바뀌었다.
+            ChangeTarget(appeared);
         } else if (target_->Info() == nullptr) {
             ChangeTarget(subsystem != nullptr && subsystem->InfoCount() > 0
                              ? subsystem->InfoAt(0).TerrainGuid()
