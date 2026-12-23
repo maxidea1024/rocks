@@ -20,6 +20,8 @@
 //   비어 있다.
 // 결합(스크립트 uniformSources·liveConstants·실행 상태 열)은 모든 단계가 성공했을 때만 한다.
 // - emitters: 요청 slot 순서다(비활성 이미터는 스크립트 없이 자리만).
+// - emitterOrder: 활성 이미터 slot의 실행 차례다(08.21.3절 — 의존 우선순위 오름차순, 같으면 slot
+//   차례). 순환은 뒤 간선 하나만 무시한다(EmitterOrderCycle Warning).
 //
 // 사용 예:
 //   auto compiled = CompilePlumeSystem(request);
@@ -45,6 +47,7 @@ struct ROCKS_PLUMECOMPILER_API PlumeCompiledSystem {
     int32 systemExecutionState = -1;
     Array<PlumeCompiledEmitter> emitters;
     Array<PlumeLiveConstant> liveConstants;
+    Array<int32> emitterOrder;
 };
 
 } // namespace rocks

@@ -1,3 +1,5 @@
+#include <PlumeTestFixtures/PlumeHostTimeSupport.h>
+
 #include <Plume/PlumeAgeDriver.h>
 #include <Plume/PlumeAgeUpdateMode.h>
 #include <Plume/PlumeResetMode.h>
@@ -5,8 +7,6 @@
 #include <Plume/PlumeSystemBatch.h>
 #include <Plume/PlumeSystemInstance.h>
 #include <TestSupport/Test.h>
-
-#include "PlumeHostTimeSupport.h"
 
 // PU5f3 나이 갱신·결정성 시험이다(Docs/Design/Plume/08-Simulation/
 // 08.20-Pu5fTimeAndDeterminism.ko.md 8.20.4·8.20.5절).

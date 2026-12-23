@@ -1,4 +1,5 @@
 #include <IgnisCore/Worker/BakeWorkerExit.h>
+#include <IgnisRunner/PrintBakeWorkerVersion.h>
 #include <IgnisRunner/RunBakeWorkerProcess.h>
 #include <Launch/EntryPoint.h>
 #include <Platform/CrashReporting.h>
@@ -15,7 +16,8 @@ char crashDirectory[rocks::platform::CrashReportingOptions::MaxOutputDirectoryBy
 void Configure(rocks::Span<const rocks::StringView> arguments,
                rocks::launch::ApplicationSettings& settings) noexcept {
     rocks::ignis::BakeWorkerArguments parsed;
-    if (!rocks::ignis::ParseBakeWorkerArguments(arguments, parsed)) {
+    if (!rocks::ignis::ParseBakeWorkerArguments(arguments, parsed) ||
+        parsed.outDirectory.IsEmpty()) {
         return;
     }
 
@@ -32,8 +34,15 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     if (!rocks::ignis::ParseBakeWorkerArguments(context.Arguments(), arguments)) {
         fprintf(stderr, "usage: IgnisWorker --scene=<file> --out=<folder> [--backend=Cpu] "
                         "[--threads=<n>] [--memory-budget-mib=<n>] [--progress=console|jsonl] "
-                        "[--no-progress] [--parent-control]\n");
+                        "[--no-progress] [--parent-control]\n"
+                        "       IgnisWorker --print-version "
+                        "[--denoiser=None|FireflyRemover|Oidn]\n");
         return static_cast<int>(rocks::ignis::BakeWorkerExit::BadInput);
+    }
+
+    if (arguments.printsVersion) {
+        return static_cast<int>(
+            rocks::ignis::PrintBakeWorkerVersion(arguments, context.DefaultAllocator()));
     }
 
     return static_cast<int>(

@@ -212,6 +212,10 @@ void ObjectRegistry::DestroyReclaimed(ReclaimWork& work) noexcept {
         NotifyReclaimed(work);
     }
 
+    if (work.slot->netWatched) {
+        NetReclaimed(work);
+    }
+
     // 회수(GC로 Retire된 객체·Discard된 객체 포함)는 남은 변경 통지 상태를 반환한다(Docs/Design/
     // ChangeNotification.ko.md CN-D11 — 잠금 밖, 회수는 소유 스레드).
     if (work.slot->notified) {

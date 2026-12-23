@@ -1065,7 +1065,7 @@ Result<void> PathMember(PathCursor& cursor, Member& member) noexcept {
     } else if constexpr (container) {
         return PathContainer<Target>(cursor, member);
     } else if constexpr (keyed) {
-        return PathKeyedContainer<Target>(cursor, member);
+        return PathKeyedContainer<Target>(cursor, PlainContainer(member));
     } else if constexpr (optional) {
         if constexpr (Target == ValueKind::Struct) {
             return PathOptionalStruct(cursor, member);

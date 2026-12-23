@@ -22,6 +22,7 @@
 #include <EditorFramework/Menus/ShellMenuToolBar.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
+#include <EditorFramework/Shell/ShellLightingState.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportGizmoGuideView.h>
@@ -47,6 +48,12 @@ constexpr TextLiteral LevelViewportNoLevelHint =
 // 장면 연결이 없을 때다(STD193 — 편집기 에셋 소스가 있어야 장면을 그린다).
 constexpr TextLiteral LevelViewportNoSceneHint =
     Loc("LevelEditor.Viewport.NoScene", "Scene rendering needs the editor asset source");
+
+// 구운 조명이 낡았다는 알림이다(Docs/Design/Ignis 14.16.7절 — UE "LIGHTING NEEDS TO BE REBUILT").
+constexpr TextLiteral LevelViewportRebuildLightingText = Loc(
+    "LevelEditor.Viewport.RebuildLighting", "LIGHTING NEEDS TO BE REBUILT ({N} unbuilt objects)");
+// 알림과 viewport 왼쪽 위 모서리 사이다.
+constexpr float LevelViewportNoticeMargin = 8.0f;
 
 // 다른 패널(Outliner)에서 넘겨 받는 명령이다(37.17절 2 — 선택에 쓰는 것만, viewport 자체를
 // 바꾸는 보기 종류·보기 모드·Realtime·격자는 넣지 않는다).
@@ -84,6 +91,10 @@ LevelViewportPanel::~LevelViewportPanel() noexcept {
 
     if (synced_.IsValid()) {
         (void)args_.settings->OnSynced().Remove(synced_);
+    }
+
+    if (unbuiltChanged_.IsValid()) {
+        (void)args_.lighting->OnUnbuiltCountChanged().Remove(unbuiltChanged_);
     }
 
     registration_.Reset();
@@ -134,6 +145,12 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
         return Result<void>::Failure(hint.Error());
     }
 
+    auto lightingNotice = ui::MakePlainLabel(
+        allocator_, shaper_, Text(LevelViewportRebuildLightingText), ui::NormalFontSize);
+    if (!lightingNotice) {
+        return Result<void>::Failure(lightingNotice.Error());
+    }
+
     viewport_ = Move(viewport.Value());
     auto guide = SharedPtr<EditorViewportGizmoGuideView>::TryMake(allocator_, allocator_, shaper_);
     if (!guide) {
@@ -174,6 +191,9 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     hint_ = Move(hint.Value());
     hint_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
     hint_->SetVisibility(ui::Visibility::Collapsed);
+    lightingNotice_ = Move(lightingNotice.Value());
+    lightingNotice_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::AccentRed));
+    lightingNotice_->SetVisibility(ui::Visibility::Collapsed);
 
     // Realtime 초깃값은 처리기를 달기 전에 둔다(시작 값을 다시 저장하지 않는다 — STD197·STD203).
     if (args_.preferences != nullptr && args_.settings != nullptr) {
@@ -204,6 +224,16 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
         synced_ = synced.Value();
     }
 
+    if (args_.lighting != nullptr) {
+        auto watched = args_.lighting->OnUnbuiltCountChanged().TryAddLambda(
+            [self]() noexcept { self->UpdateLightingNotice(); });
+        if (!watched) {
+            return Result<void>::Failure(watched.Error());
+        }
+
+        unbuiltChanged_ = watched.Value();
+    }
+
     Result<void> built = BuildCommands();
     toolbarTarget_ = {.view = viewport_.Get(), .commands = commands_.Get(), .shaper = shaper_};
     if (built) {
@@ -220,6 +250,10 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
 
     if (built) {
         built = TryAddChild(hint_);
+    }
+
+    if (built) {
+        built = TryAddChild(lightingNotice_);
     }
 
     if (built) {
@@ -248,6 +282,7 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     ConnectGizmo();
     ConnectSelection();
     UpdateHint();
+    UpdateLightingNotice();
     return Result<void>::Success();
 }
 
@@ -401,6 +436,13 @@ Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept 
         const Vec2 size = hint_->GetDesiredSize();
         arranged = hint_->ArrangeIfNeeded(geometry.MakeChild(
             size, LevelViewportOffset((width - size.x) * 0.5f, bar + (below - size.y) * 0.5f), {},
+            {}));
+    }
+
+    if (arranged && lightingNotice_->GetVisibility() != ui::Visibility::Collapsed) {
+        arranged = lightingNotice_->ArrangeIfNeeded(geometry.MakeChild(
+            lightingNotice_->GetDesiredSize(),
+            LevelViewportOffset(LevelViewportNoticeMargin, bar + LevelViewportNoticeMargin), {},
             {}));
     }
 
@@ -772,6 +814,32 @@ void LevelViewportPanel::UpdateHint() noexcept {
     // 안내 글은 맞음 대상이 아니다(누름은 viewport가 받는다).
     hint_->SetVisibility(shown != nullptr ? ui::Visibility::HitTestInvisible
                                           : ui::Visibility::Collapsed);
+    InvalidateLayout();
+}
+
+StringView LevelViewportPanel::LightingNoticeText() const noexcept {
+    return lightingNotice_->GetVisibility() != ui::Visibility::Collapsed
+               ? lightingNotice_->GetText()
+               : StringView();
+}
+
+void LevelViewportPanel::UpdateLightingNotice() noexcept {
+    const usize count = args_.lighting != nullptr ? args_.lighting->UnbuiltCount() : 0;
+    if (count != 0) {
+        const Text text =
+            Text::Format(LevelViewportRebuildLightingText, {{"N", static_cast<int64>(count)}});
+        if (auto bound =
+                ui::BindPlainLabel(*lightingNotice_, shaper_, text.Clone(), ui::NormalFontSize);
+            !bound) {
+            Log::Warning(LogLevelEditor,
+                         "The level viewport lighting notice could not be shown ({Error})",
+                         ErrorCodeName(bound.Error()));
+        }
+    }
+
+    // 누름은 viewport가 받는다.
+    lightingNotice_->SetVisibility(count != 0 ? ui::Visibility::HitTestInvisible
+                                              : ui::Visibility::Collapsed);
     InvalidateLayout();
 }
 

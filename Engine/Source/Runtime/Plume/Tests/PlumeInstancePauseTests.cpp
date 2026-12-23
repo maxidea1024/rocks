@@ -1,3 +1,5 @@
+#include <PlumeTestFixtures/PlumeHandSystem.h>
+
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Math/RandomStream.h>
@@ -10,8 +12,6 @@
 #include <Plume/PlumeSystemBatch.h>
 #include <Plume/PlumeSystemInstance.h>
 #include <TestSupport/Test.h>
-
-#include "PlumeHandSystem.h"
 
 // PU5c2 인스턴스 일시정지 시험이다(Docs/Design/Plume/08-Simulation/
 // 08.17-Pu5cInstanceStateMachine.ko.md 8.17.7·8.17.9절). 손으로 조립한

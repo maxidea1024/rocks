@@ -176,7 +176,8 @@ bool LiveValuesReads(const PlumeCompiledScriptData& script, uint32 element) noex
 }
 
 // 메시지 자리다: 즉시 상수 element를 근원으로 가진 첫 스크립트(ParameterLayouts 순서 — 시스템
-// 생성·갱신, 활성 이미터의 입자 생성·갱신)의 role과 이미터 id(06.12.11 PU4e5). 읽는 스크립트가
+// 생성·갱신, 활성 이미터의 입자 생성·갱신·처리기 스크립트)의 role과 이미터 id(06.12.11 PU4e5,
+// 08.21.4절). 읽는 스크립트가
 // 없으면 거짓이다(형식 모순 — 결합이 읽는 uniform에서만 즉시 상수를 만든다).
 bool LiveValuesPlace(const PlumeCompiledSystemData& data, uint32 element,
                      PlumeCompileMessage& message) noexcept {
@@ -196,6 +197,15 @@ bool LiveValuesPlace(const PlumeCompiledSystemData& data, uint32 element,
              {&emitter.particleSpawn, &emitter.particleUpdate}) {
             if (LiveValuesReads(*script, element)) {
                 message.role = script->role;
+                message.emitter = emitter.id;
+                return true;
+            }
+        }
+
+        // 처리기 스크립트도 즉시 상수를 읽는다(형식 6 — 08.21.4절).
+        for (const PlumeCompiledScriptData& script : emitter.eventHandlerScripts) {
+            if (LiveValuesReads(script, element)) {
+                message.role = script.role;
                 message.emitter = emitter.id;
                 return true;
             }

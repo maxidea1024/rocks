@@ -72,7 +72,7 @@ public:
 | 주소 이동 | `path.migrated`(같은 종류에서 주소만 바뀜), `path.probe_failed` | C·0 |
 | 경로·NAT | `path.kind.<종류>`(연결 수), `path.switch.up`·`down`, `nat.type.<종류>`, `nat.punch.success`·`timeout`·`skipped_symmetric`·`no_candidate`, `nat.punch.time_ms`, `relay.bytes_in`·`bytes_out`, `relay.slot_dropped` | H·0, P·0 |
 | 세션 | `session.join.accepted`·`rejected.<사유>`, `session.join.pending`(gauge)·`pending_timeout`, `session.join.auth_ms`·`time_ms`, `session.initial_sync.ms`·`bytes`·`objects`, `session.close.<사유>`·`by_peer`, `session.reconnect.ok`·`expired`, `session.players`(gauge — 참가했거나 승인을 기다리는 수), `query.recv`·`answered`·`limited` | H·0 |
-| 복제 | `repl.objects`(gauge), `repl.dirty_objects`, `repl.quantized`·`repl.unchanged_after_quantize`, `repl.created`·`destroyed`, `repl.create_replaced`·`destroy_unknown`, `repl.stale_block_records`, `repl.epoch_skipped`, `repl.level_block_pending`(gauge), `repl.asset_waiting`(gauge), `repl.slots_awaiting_reuse`(gauge), `repl.records_sent`, `repl.shared_hits`·`shared_misses`, `repl.oversize`, `repl.resent_records`, `repl.tokens`·`token_bytes`·`tokens_full`·`token_unresolved`, `repl.local_replicated_class`, `repl.unresolved_refs`, `quantize.clamped` | H·0, C·0 |
+| 복제 | `repl.objects`(gauge), `repl.dirty_objects`, `repl.quantized`·`repl.unchanged_after_quantize`, `repl.missed_dirty`(6.4절), `repl.created`·`destroyed`, `repl.create_replaced`·`destroy_unknown`, `repl.stale_block_records`, `repl.epoch_skipped`, `repl.level_block_pending`(gauge), `repl.asset_waiting`(gauge), `repl.slots_awaiting_reuse`(gauge), `repl.records_sent`, `repl.shared_hits`·`shared_misses`, `repl.oversize`, `repl.apply_retry`·`apply_rejected`, `repl.resent_records`, `repl.tokens`·`token_bytes`·`tokens_full`·`token_unresolved`, `repl.local_replicated_class`, `repl.unresolved_refs`, `quantize.clamped`·`rejected` | H·0, C·0 |
 | 복제(타입) | `schema.<타입>.bytes`·`records`·`creates`·`resent`, `schema.<타입>.field.<필드>.bits`·`count` | S·1, 필드는 2 |
 | 관심 | `interest.scope_size`(gauge), `interest.entered`·`left`·`leave_pending`, `interest.candidates`, `interest.refine_checks`, `interest.cell_moves`, `filter.<이름>.checks`·`ns` | C·0, F·1 |
 | 우선순위 | `priority.pending`(gauge), `priority.starved`(gauge), `priority.max_wait_ticks`, `priority.eval_capped`, `lod.skipped` | C·0 |
@@ -175,7 +175,7 @@ public:
 - **단계 2**: `net.stats.fields 1`이면 `NetBitWriter`에 **주석 sink**가 붙는다. 직렬화기가 필드를 쓸 때마다 (bit 시작, 길이, 종류, 객체, 타입, 필드)를 남긴다. 필드별 통계와 캡처 주석이 여기서 나온다.
 - `net.top`: 지금 초당 byte 기준 상위 N개. `objects`는 객체별(단계 2 필요), `schemas`·`rpcs`는 단계 1.
 - 보고 항목: 타입별 `byte/s`, 레코드당 평균 bit, 헤더 비율(index·mask·tick), 재전송 비율, 공통 레코드 사용률, delta 절약. "필드 값보다 헤더가 큰 타입"을 바로 찾을 수 있다.
-- 정적 추정: `net.schema <타입>`은 필드별 최소·최대 bit를 보여 준다(실행 없이 설계 단계에서 본다).
+- 정적 추정: `net.schema <타입>`은 필드마다 번호·이름·종류·최대 bit·조건·지정자와 줄이지 않은 벡터의 표시, 상태 크기, schema 해시를 보여 준다. 만들 수 없는 타입이면 필드 이름과 이유를 보여 준다. 연결이 없어도 된다(설계 단계에서 본다).
 
 ## 10.9 조건 시뮬레이터
 
