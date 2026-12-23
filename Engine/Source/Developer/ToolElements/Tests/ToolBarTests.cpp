@@ -285,17 +285,23 @@ TEST(ToolElements_ToolBarLabelFollowsState) {
     const TextLabel* label = FindToolBarLabel(*live);
     const TextLabel* fixedLabel = FindToolBarLabel(*fixed);
     REQUIRE(label != nullptr && fixedLabel != nullptr);
-    REQUIRE(fixture.bench.Frame());
+    // 시험대의 폭에서는 글이 있는 단추가 넘침 메뉴로 들어간다. 잘린 단추의 글은 갱신하지 않으므로
+    // 넓은 화면으로 본다. 첫 배치가 단추를 다시 보이고, 글은 그다음 배치부터 따라온다.
+    const auto wideFrame = [&fixture]() noexcept {
+        fixture.bench.app.BeginFrame();
+        return fixture.bench.app.PrepareLayout(Geometry::Root({800, 100}, {}), 1).IsOk();
+    };
+    REQUIRE(wideFrame() && wideFrame());
     CHECK(label->GetText() == "Activate");
     const float narrow = label->GetDesiredSize().x;
     shown = "Deactivate the tool";
-    REQUIRE(fixture.bench.Frame());
+    REQUIRE(wideFrame());
     CHECK(label->GetText() == "Deactivate the tool");
     CHECK(label->GetDesiredSize().x > narrow);
     CHECK(live->DefaultAccessibleText().IsIdentical(Text::FromValue("Deactivate the tool")));
     CHECK(fixedLabel->GetText() == "Fixed");
     shown = {};
-    REQUIRE(fixture.bench.Frame());
+    REQUIRE(wideFrame());
     CHECK(label->GetText() == "Save");
 }
 

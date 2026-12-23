@@ -189,8 +189,13 @@ struct PaintBench {
         token.Reset();
     }
 
+    // 이름 바꾸기와 지우기는 천·마스크 목록이 찾는 명령이다.
     bool MakeCommands() noexcept {
         if (!editor::RegisterDefaultValueEditors(editors) ||
+            !generic.Add(editor::GenericRenameCommand, Invariant("Rename"), Invariant("Rename"),
+                         {.primary = {.key = input::Key::F2}, .secondary = {}}) ||
+            !generic.Add(editor::GenericDeleteCommand, Invariant("Delete"), Invariant("Delete"),
+                         {.primary = {.key = input::Key::Delete}, .secondary = {}}) ||
             !generic.Add(editor::GenericUndoCommand, Invariant("Undo"), Invariant("Undo"),
                          {.primary = {.key = input::Key::Z, .control = true}, .secondary = {}}) ||
             !generic.Add(editor::GenericRedoCommand, Invariant("Redo"), Invariant("Redo"),

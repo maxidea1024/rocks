@@ -155,8 +155,11 @@ void InspectorSource::ReadConditions() noexcept {
         return;
     }
 
-    // ShowIf 결과가 지을 때와 다르면 행이 생기거나 사라진다 — 다시 짓는다(STD113). 이미 다시 지어야
-    // 하면 보지 않는다(사라진 원소의 조건을 평가하지 않는다).
+    // 값을 읽다가 다시 지어야 함을 알았으면 행이 가리키는 원소가 이미 없거나 형이 바뀌었을 수 있다.
+    // 그때는 조건을 평가하지 않는다.
+    const bool stale = structureChanged_;
+
+    // ShowIf 결과가 지을 때와 다르면 행이 생기거나 사라진다 — 다시 짓는다(STD113).
     for (const ShowCheck& check : showChecks_) {
         if (structureChanged_) {
             break;
@@ -170,15 +173,15 @@ void InspectorSource::ReadConditions() noexcept {
         }
     }
 
-    // 부모가 앞 번호라(마디는 부모 다음에 만든다) 한 번 훑기로 꺼짐이 아래로 이어진다. 다시 지을
-    // 표의 EnableIf도 평가하지 않고 앞선 판정을 둔다(사라진 원소·형이 바뀐 상자의 멤버는 실패한다).
+    // 부모가 앞 번호라(마디는 부모 다음에 만든다) 한 번 훑기로 꺼짐이 아래로 이어진다. 평가하지
+    // 않을 때는 앞선 판정을 둔다. ShowIf만 바뀐 때는 원소가 그대로 있으므로 평가한다.
     for (InspectorNode& node : table_.nodes) {
-        if (!structureChanged_) {
+        if (!stale) {
             node.condition = EditConditionResult::True;
         }
 
-        if (!structureChanged_ && !node.pathStale && IsFieldNode(node) &&
-            node.field->editor != nullptr && !node.field->editor->enableIf.ops.IsEmpty()) {
+        if (!stale && !node.pathStale && IsFieldNode(node) && node.field->editor != nullptr &&
+            !node.field->editor->enableIf.ops.IsEmpty()) {
             // 평가 실패는 켜짐이다(EditorMetadata 3.4절 — 로그는 평가 함수가 낸다).
             auto evaluated =
                 EvaluateCondition(node.group, *node.field, node.field->editor->enableIf,
