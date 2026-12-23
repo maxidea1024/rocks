@@ -1,6 +1,7 @@
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/RandomStream.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <MeshTools/Clothing/ClothPaintOps.h>
 #include <TestSupport/Test.h>
@@ -106,6 +107,37 @@ TEST(ClothPaint_Trace) {
     CHECK(bottom.Value().triangle == 1u && Near(bottom.Value().position.z, 0.0f));
 }
 
+// 기울고 꺾인 두 삼각형이 함께 쓰는 변을 겨눈 ray는 언제나 하나에 맞는다(반올림으로 둘 다 빗나가지
+// 않는다). 유한하지 않은 교점은 맞지 않은 것이다.
+TEST(ClothPaint_TraceSharedEdge) {
+    RandomStream random(20261224);
+    const auto pick = [&random](float low, float high) noexcept {
+        return random.NextFloatInRange(low, high);
+    };
+    uint32 missed = 0;
+    for (uint32 round = 0; round < 20000; ++round) {
+        const Vec3 fold[] = {Vec3(pick(-20.0f, -5.0f), pick(-9.0f, 9.0f), pick(-9.0f, 9.0f)),
+                             Vec3(pick(-3.0f, 3.0f), pick(-20.0f, -10.0f), pick(-9.0f, 9.0f)),
+                             Vec3(pick(-3.0f, 3.0f), pick(10.0f, 20.0f), pick(-9.0f, 9.0f)),
+                             Vec3(pick(5.0f, 20.0f), pick(-9.0f, 9.0f), pick(-9.0f, 9.0f))};
+        const uint32 sides[] = {0, 1, 2, 2, 1, 3};
+        const Vec3d origin(pick(-2.0f, 2.0f), pick(-2.0f, 2.0f), 200.0);
+        const Vec3d low(fold[1]);
+        const Vec3d target = low + (Vec3d(fold[2]) - low) * pick(0.1f, 0.9f);
+        const ClothPaintSurface surface{.positions = fold, .indices = sides};
+        missed += TraceClothPaint(surface, origin, target - origin).HasValue() ? 0 : 1;
+    }
+
+    // 겨눈 점 자체가 반올림되어 변에서 조금 벗어나도 두 삼각형 중 하나 안이다.
+    CHECK(missed == 0u);
+
+    const Vec3 flat[] = {Vec3(), Vec3(10.0f, 0.0f, 0.0f), Vec3(0.0f, 10.0f, 0.0f)};
+    const uint32 one[] = {0, 1, 2};
+    CHECK(!TraceClothPaint({.positions = flat, .indices = one}, Vec3d(0.0, 1.0, 50.0),
+                           Vec3d(1.0, 0.0, -1.0e-310))
+               .HasValue());
+}
+
 // 고르기: 반지름 경계는 든다, 삼각형이 쓰지 않는 정점은 뺀다, 앞면만이면 시점을 등진 삼각형을
 // 뺀다. 가장 가까운 정점은 거리가 같으면 번호가 작은 것이다.
 TEST(ClothPaint_CollectAndNearest) {
@@ -200,6 +232,14 @@ TEST(ClothPaint_Fill) {
     REQUIRE(FillClothVertices(topology, 3, 0.0f, 9.0f, flat));
     CHECK(flat[3] == 9.0f && flat[2] == 9.0f && flat[6] == 9.0f && flat[7] == 9.0f &&
           flat[0] == 4.0f);
+
+    // 채움 값이 문턱 안이어도 이미 그 값인 정점은 지나가지 않는다(0–1–2 사슬).
+    const uint32 chain[] = {0, 1, 1, 1, 2, 2};
+    ClothPaintTopology links(allocator);
+    REQUIRE(links.Build(chain, 3));
+    float gate[] = {4.0f, 9.0f, 4.0f};
+    REQUIRE(FillClothVertices(links, 0, 5.0f, 9.0f, gate));
+    CHECK(gate[0] == 9.0f && gate[1] == 9.0f && gate[2] == 4.0f);
 
     CHECK(FillClothVertices(topology, StripVertices, 0.0f, 1.0f, flat).Error() ==
           ErrorCode::InvalidArgument);

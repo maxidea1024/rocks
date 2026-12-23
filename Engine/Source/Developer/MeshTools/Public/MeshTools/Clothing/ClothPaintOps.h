@@ -18,14 +18,15 @@
 //   const auto hit = TraceClothPaint(surface, rayOrigin, rayDirection);
 //   if (!hit.HasValue()) { return; }
 //   const ClothPaintBrush brush{.position = hit.Value().position, .normal = hit.Value().normal,
-//                               .viewPosition = rayOrigin, .radius = 128.0f};
+//                               .viewPosition = Vec3(rayOrigin), .radius = 128.0f};
 //   if (auto found = CollectClothPaintVertices(surface, brush, vertices); !found) { ... }
 //   PaintClothVertices(surface, brush, vertices.View(), 100.0f, values);
 //
 // 스레드: 인자만 읽고 쓴다.
 namespace rocks {
 
-// 칠할 면이다. indices는 삼각형 목록이고 번호는 positions 안이어야 한다(Debug에서 검사).
+// 칠할 면이다. indices는 삼각형 목록이고(셋이 안 되는 끝은 보지 않는다) 번호는 positions 안이어야
+// 한다. 밖이면 Fatal이다.
 struct ClothPaintSurface {
     Span<const Vec3> positions;
     Span<const uint32> indices;

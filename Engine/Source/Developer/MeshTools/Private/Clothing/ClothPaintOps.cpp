@@ -102,20 +102,27 @@ Optional<ClothPaintHit> TraceClothPaint(const ClothPaintSurface& surface, const 
 
         // direction 길이를 단위로 한 거리다(모든 삼각형이 같은 단위라 그대로 견준다).
         const double distance = Dot(a - origin, normal) / facing;
-        if (!(distance >= 0.0) || (nearest.HasValue() && distance >= nearestDistance)) {
+        if (!math::IsFinite(distance) || distance < 0.0 ||
+            (nearest.HasValue() && distance >= nearestDistance)) {
             continue;
         }
 
-        // 변 위의 점도 받는다(UE는 버린다 — 14.3절 1).
-        const Vec3d point = origin + direction * distance;
-        if (Dot(Cross(b - a, point - a), normal) < 0.0 ||
-            Dot(Cross(c - b, point - b), normal) < 0.0 ||
-            Dot(Cross(a - c, point - c), normal) < 0.0) {
+        // 세 변이 ray의 같은 쪽이면 안이다. 변 위도 받는다(UE는 버린다 — 14.3절 1). 교점이 아니라
+        // ray로 재므로 함께 쓰는 변의 값은 두 삼각형에서 부호만 반대다. 그래서 틈이 없다.
+        const Vec3d fromA = a - origin;
+        const Vec3d fromB = b - origin;
+        const Vec3d fromC = c - origin;
+        const double sideAb = Dot(direction, Cross(fromA, fromB));
+        const double sideBc = Dot(direction, Cross(fromB, fromC));
+        const double sideCa = Dot(direction, Cross(fromC, fromA));
+        const bool inside = (sideAb >= 0.0 && sideBc >= 0.0 && sideCa >= 0.0) ||
+                            (sideAb <= 0.0 && sideBc <= 0.0 && sideCa <= 0.0);
+        if (!inside) {
             continue;
         }
 
         nearestDistance = distance;
-        nearest = ClothPaintHit{.position = Vec3(point),
+        nearest = ClothPaintHit{.position = Vec3(origin + direction * distance),
                                 .normal = Vec3(normal * (1.0 / length)),
                                 .triangle = static_cast<uint32>(triangle)};
     }
