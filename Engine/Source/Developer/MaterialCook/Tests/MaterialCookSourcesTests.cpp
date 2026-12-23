@@ -607,7 +607,7 @@ TEST(MaterialCook_GatherEdgesAndSourceKey) {
     REQUIRE(nodes);
     const MaterialCookGatherContext closed{&source, access, nullptr, nodes.Value().Get()};
     // 노드 스냅숏이 없어도 InvalidArgument다.
-    const MaterialCookGatherContext blind{&source, access, &opener};
+    const MaterialCookGatherContext blind{&source, access, &opener, nullptr};
     REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
         return sources.Gather(closed, value.graph).Error() == ErrorCode::InvalidArgument &&
                sources.Gather(blind, value.graph).Error() == ErrorCode::InvalidArgument;
