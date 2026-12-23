@@ -2,7 +2,7 @@
 
 [목차](../README.ko.md)
 
-상태: 설계 개정 319(2026-12-13), RD1 세부 개정 676·RD2a 세부 개정 677·678(구현)(2026-12-24).
+상태: 설계 개정 319(2026-12-13), RD1 세부 개정 676·RD2a 세부 개정 677·678(구현), RD2b 세부 개정 679(2026-12-24).
 
 UE Lumen에 대응하는 동적 GI·반사 방식이다.
 
@@ -11,3 +11,4 @@ UE Lumen에 대응하는 동적 GI·반사 방식이다.
 - [37.0 근거·결정·단계·대응표](37.00-Design.ko.md)
 - [37.5a RD1 — 메시 거리장 빌드](37.05a-RD1-MeshDistanceField.ko.md)
 - [37.5b RD2a — 장면 거리장](37.05b-RD2a-DistanceFieldScene.ko.md)
+- [37.5c RD2b — 전역 거리장](37.05c-RD2b-GlobalDistanceField.ko.md)
