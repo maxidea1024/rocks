@@ -4,6 +4,8 @@
 #include "IgnisSkyDomeFixture.h"
 
 #include <Base/InitializerList.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/ShadingModelProperties.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/ShadingModelProperties.h>
 #include <MaterialSchema/Nodes/Math/ComponentMaskProperties.generated.h>
 #include <MaterialSchema/Nodes/Math/ComponentMaskProperties.h>
 #include <MaterialSchema/Nodes/Sky/SkyAtmosphereLightDirectionProperties.generated.h>
@@ -655,30 +657,39 @@ TEST(BakeSkyDome_Switches) {
     }
 }
 
-// isSky여도 Lit이거나 반투명이면 보통 표면이다. isSky를 끈 것과 같은 하늘이다.
-TEST(BakeSkyDome_OnlyUnlitOpaque) {
-    for (const bool isTranslucent : {false, true}) {
-        DomeFixture fixture;
-        REQUIRE((fixture.ready && MakeDirectionDome(fixture)));
-        if (isTranslucent) {
-            REQUIRE(EditAsset<Material>(fixture, DomeId, [](Material& material) noexcept {
-                material.traits.blendMode = BlendMode::Additive;
-            }));
-        } else {
-            REQUIRE(MakeSkyMaterial(
-                fixture, OtherId, "/Game/Ignis/M_DomeLit", LinearColor::Black(), Dim,
-                [](Material& material) noexcept { material.traits.isSky = true; }));
-        }
-
-        const AssetId used = isTranslucent ? DomeId : OtherId;
-        REQUIRE((!fixture.AddFog(FogHeight, DenseFog).IsNull() && !fixture.AddDome(used).IsNull()));
-        const Optional<BakeSky> marked = DomeSky(fixture);
-        REQUIRE(EditAsset<Material>(
-            fixture, used, [](Material& material) noexcept { material.traits.isSky = false; }));
-        const Optional<BakeSky> plain = DomeSky(fixture);
-        REQUIRE((marked.HasValue() && plain.HasValue()));
-        CHECK(SameFaces(marked.Value(), plain.Value()));
-    }
+// Unlit과 lit을 함께 내는 동적 shading model의 isSky 재질은 보통 표면이다. isSky를 끈 것과 같은
+// 하늘이다. Lit뿐이거나 반투명인 sky 재질은 번역 오류다(BakeSkyDomeExtract_MaterialErrors).
+TEST(BakeSkyDome_MixedModelIsSurface) {
+    DomeFixture fixture;
+    REQUIRE((fixture.ready &&
+             MakeTestMaterial(
+                 fixture.set, DomeId, "/Game/Ignis/M_DomeMixed",
+                 [](TestMaterialGraph& graph, Material& material) noexcept -> Result<void> {
+                     material.traits.isSky = true;
+                     DomeGraph dome{{graph}};
+                     const auto model = [&dome](material::ShadingModelPreset preset) noexcept {
+                         material::ShadingModelProperties properties;
+                         properties.shadingModel = preset;
+                         return dome.Node("Material.ShadingModel", properties);
+                     };
+                     const Guid choice = dome.Node("Material.ShadowPassSwitch");
+                     dome.Link(model(material::ShadingModelPreset::Unlit), "Result", choice,
+                               "Default");
+                     dome.Link(model(material::ShadingModelPreset::DefaultLit), "Result", choice,
+                               "Shadow");
+                     dome.Link(choice, "Result", TestMaterialSurfaceNode, "ShadingModel");
+                     dome.Link(dome.DirectionColor(), "Result", TestMaterialSurfaceNode,
+                               "EmissiveColor");
+                     return Move(dome.status);
+                 })
+                 .IsOk()));
+    REQUIRE((!fixture.AddFog(FogHeight, DenseFog).IsNull() && !fixture.AddDome().IsNull()));
+    const Optional<BakeSky> marked = DomeSky(fixture);
+    REQUIRE(EditAsset<Material>(
+        fixture, DomeId, [](Material& material) noexcept { material.traits.isSky = false; }));
+    const Optional<BakeSky> plain = DomeSky(fixture);
+    REQUIRE((marked.HasValue() && plain.HasValue()));
+    CHECK(SameFaces(marked.Value(), plain.Value()));
 }
 
 } // namespace bake_sky_dome_tests_file

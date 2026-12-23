@@ -278,6 +278,9 @@
     "MeshEditor.Details.Sections.TooMany": {
       "source": "Too many sections to show ({Count})"
     },
+    "MeshEditor.Preview.LoadFailed": {
+      "source": "The mesh could not be shown. See the Output Log for details."
+    },
     "MeshEditor.Viewport.Hint": {
       "source": "The preview viewport will appear here."
     },

@@ -52,4 +52,5 @@
 | 48 | 2026-12-23 | 3.7절 BS7: 서버 플랫폼에서 macOS를 뺐다(사용자 결정 2026-12-22). 그래픽 backend 여섯을 `ClientOnly`로 둔다. BS7을 a 플랫폼·모듈 type, b 설치 SDK의 Server 변형과 템플릿, c 화면 없는 부트로 나눴다 |
 | 49 | 2026-12-23 | 3.7절 BS7b 구현 세부: 엔진 타깃 `EngineServer`, `sdk --variants …+Server`·`--server-target`, `Configurations/<구성>/Server/` 배치(공개 헤더는 Game과 한 벌), manifest 18, 게임 템플릿의 Server 타깃과 실행 모듈. BD5·3.2절의 변형 목록 갱신 |
 | 50 | 2026-12-23 | 3.7절 BS7c 구현 세부: `DedicatedServer` 모듈(frame 박자 `ServerFramePacer`, 루프 `ServerLoop`, 부트 `RunDedicatedServer`), 사용자 설정 층을 읽지 않음, 오디오 엔진 없음, CVar `net.tick.rate`, 첫 Server 실행 파일 `Programs/SandboxServer` |
+| 51 | 2026-12-23 | 3.10절 2항: 에셋 명령은 프로젝트가 켠 플러그인의 링크된 Runtime·ClientOnly·ServerOnly 모듈을 시작해 에셋 타입을 등록한다. C++ `PluginResolveContext::hostTool`(호스트에서 도는 도구 — `targetPlatforms`에 호스트가 없어도 되고 호스트를 지원하지 않는 플러그인은 뺀다)은 빌드 도구(C#)에 대응이 없다(빌드는 늘 대상 플랫폼으로 해석한다) |
 | 52 | 2026-12-23 | 3.12절 BD47a: 서드파티 manifest의 선택 칸 `ispc`(폭·주소 폭). OpenImageDenoise가 폭 8과 64비트 주소를 요구한다(Ignis 14.15.5절) |

@@ -3,10 +3,10 @@
 #include "../Actions/AssetBrowserActions.h"
 #include "../Actions/AssetBrowserDropVerdict.h"
 #include "../AssetBrowserLog.h"
-#include "AssetBrowserDragOperation.h"
 #include "AssetBrowserScrollPanel.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <EditorFramework/DragDrop/AssetDragOperation.h>
 #include <Localization/Loc.h>
 #include <UiCore/DragEvent.h>
 #include <UiCore/OsFileDragOperation.h>
@@ -49,7 +49,7 @@ ui::PointerReply AssetBrowserView::BeginAssetDrag(uint64 key, const ui::PointerE
         }
     }
 
-    Array<StringView> paths(allocator_);
+    Array<AssetDragItem> items(allocator_);
     StringView name;
     for (const uint64 shownKey : shown_) {
         if (!dragged(shownKey)) {
@@ -77,7 +77,14 @@ ui::PointerReply AssetBrowserView::BeginAssetDrag(uint64 key, const ui::PointerE
             continue;
         }
 
-        if (!paths.TryPushBack(PathOfKey(shownKey))) {
+        // 다른 창이 받을 수 있게 id와 타입도 싣는다(폴더는 0이다).
+        AssetDragItem item{.path = PathOfKey(shownKey)};
+        if (!entry.folder) {
+            item.asset = AssetIdOf(shownKey);
+            item.type = model_.Type(model_.ItemAt(entry.index).type).id;
+        }
+
+        if (!items.TryPushBack(item)) {
             Log::Warning(LogAssetBrowser,
                          "The Asset Browser could not start a drag (out of memory)");
             return {};
@@ -87,16 +94,16 @@ ui::PointerReply AssetBrowserView::BeginAssetDrag(uint64 key, const ui::PointerE
             entry.folder ? model_.Folder(entry.index)->Name() : model_.ItemAt(entry.index).Name();
     }
 
-    if (paths.IsEmpty()) {
+    if (items.IsEmpty()) {
         return {};
     }
 
     const Text label =
-        paths.Size() == 1
+        items.Size() == 1
             ? Text::FromValue(name)
-            : Text::Format(DragItemsText, {{"Count", static_cast<int64>(paths.Size())}});
-    auto operation = SharedPtr<AssetBrowserDragOperation>::TryMake(allocator_, allocator_, shaper_);
-    auto ready = operation ? operation.Value()->Initialize(paths.View(), label.Clone())
+            : Text::Format(DragItemsText, {{"Count", static_cast<int64>(items.Size())}});
+    auto operation = SharedPtr<AssetDragOperation>::TryMake(allocator_, allocator_, shaper_);
+    auto ready = operation ? operation.Value()->Initialize(items.View(), label.Clone())
                            : Result<void>::Failure(operation.Error());
     if (!ready) {
         Log::Warning(LogAssetBrowser, "The Asset Browser could not start a drag ({Error})",
@@ -131,7 +138,7 @@ ui::DragOverReply AssetBrowserView::DragOverFolder(uint64 key,
         return DragFilesOver(folder, *files);
     }
 
-    auto* operation = ui::DragOperationCast<AssetBrowserDragOperation>(event.operation.Get());
+    auto* operation = ui::DragOperationCast<AssetDragOperation>(event.operation.Get());
     if (!operation) {
         return ui::DragOverReply::Unhandled;
     }
@@ -158,7 +165,7 @@ ui::DragOverReply AssetBrowserView::DragOverFolder(uint64 key,
 }
 
 void AssetBrowserView::LeaveFolder(const ui::DragEvent& event) noexcept {
-    if (auto* operation = ui::DragOperationCast<AssetBrowserDragOperation>(event.operation.Get())) {
+    if (auto* operation = ui::DragOperationCast<AssetDragOperation>(event.operation.Get())) {
         operation->SetVerdict(ui::DragOverReply::Unhandled);
     }
 
@@ -172,7 +179,7 @@ bool AssetBrowserView::DropOnFolder(uint64 key, const ui::DragEvent& event) noex
         return !asset && DropFiles(folder, event);
     }
 
-    auto* operation = ui::DragOperationCast<AssetBrowserDragOperation>(event.operation.Get());
+    auto* operation = ui::DragOperationCast<AssetDragOperation>(event.operation.Get());
     if (!operation || DragOverFolder(key, event) != ui::DragOverReply::Accept) {
         return false;
     }

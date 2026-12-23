@@ -103,6 +103,10 @@ const char* EngineStageName(EngineStage stage) noexcept {
         return "CrowdUpdate";
     case EngineStage::LevelStreaming:
         return "LevelStreaming";
+    case EngineStage::NetReceive:
+        return "NetReceive";
+    case EngineStage::NetSend:
+        return "NetSend";
     case EngineStage::Count:
         break;
     }
@@ -789,7 +793,7 @@ bool StageRunsAtStart(EngineStage stage) noexcept {
     return stage == EngineStage::Timers || stage == EngineStage::TickableSubsystems ||
            stage == EngineStage::CameraUpdate || stage == EngineStage::ScriptInput ||
            stage == EngineStage::ScriptFixedResume || stage == EngineStage::ScriptResume ||
-           stage == EngineStage::CrowdUpdate;
+           stage == EngineStage::CrowdUpdate || stage == EngineStage::NetReceive;
 }
 
 // 덤프에 쓰는 자리 설명이다(15.4절).
@@ -807,6 +811,10 @@ const char* StagePlace(EngineStage stage, bool atStart) noexcept {
         return "after destroy cleanup";
     case EngineStage::LevelStreaming:
         return "after script frame end";
+    case EngineStage::NetReceive:
+        return "before script input";
+    case EngineStage::NetSend:
+        return "after level streaming";
     default:
         return atStart ? "at start" : "at end";
     }
@@ -823,6 +831,7 @@ bool StageBelongsTo(EngineStage stage, TickPhase phase) noexcept {
     case EngineStage::TickableSubsystems:
     case EngineStage::CameraUpdate:
         return phase == TickPhase::LateUpdate;
+    case EngineStage::NetReceive:
     case EngineStage::ScriptInput:
     case EngineStage::CrowdUpdate:
         return phase == TickPhase::PrePhysics;
@@ -832,6 +841,7 @@ bool StageBelongsTo(EngineStage stage, TickPhase phase) noexcept {
         return phase == TickPhase::PostPhysics;
     case EngineStage::ScriptFrameEnd:
     case EngineStage::LevelStreaming:
+    case EngineStage::NetSend:
         return phase == TickPhase::PreRender;
     case EngineStage::Count:
         break;

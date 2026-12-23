@@ -194,6 +194,11 @@ public:
         return connection_ != nullptr;
     }
 
+    // 장면이 쓰는 메시·머티리얼·텍스처의 로드나 업로드, 머티리얼 셰이더 컴파일이 남았는가다(연결이
+    // 없으면 거짓). 컴파일이 실패한 머티리얼은 기다리지 않는다.
+    // self-test가 다 갖춘 그림을 기다리는 gate다.
+    bool IsContentLoading() const noexcept;
+
     // 셸 렌더 lane과 그 장치다(재료가 캐시·연결을 만든다).
     render::RenderLane& Lane() const noexcept {
         return lane_;
@@ -290,6 +295,8 @@ private:
     ShellSceneTestFrame testFrame_{};
     bool testFramePending_ = false;
     bool testRemovePending_ = false;
+    // 앞 프레임에 머티리얼 셰이더 묶음을 기다렸는가다(기다림이 끝난 프레임에 한 번 더 그린다).
+    bool shadersWaiting_ = false;
     // 시험 장면이 렌더러에 들어가 있다(보낸 뒤·빼기 전).
     bool testSceneLive_ = false;
     uint64 framesSubmitted_ = 0;

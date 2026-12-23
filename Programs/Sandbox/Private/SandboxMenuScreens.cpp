@@ -5,6 +5,7 @@
 #include "SandboxPauseScreen.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
 #include <Object/ObjectRegistry.h>
 #include <UiScreens/Screen.generated.h>
 #include <UiScreens/ScreenStackWidget.generated.h>
@@ -15,8 +16,10 @@
 #include <UiWidget/Layout/AnchorCanvasWidget.generated.h>
 #include <UiWidget/Layout/BorderWidget.generated.h>
 #include <UiWidget/Layout/SizeBoxWidget.generated.h>
+#include <UiWidget/Layout/SizeBoxWidgetSlot.generated.h>
 #include <UiWidget/Layout/StackWidgetSlot.generated.h>
 #include <UiWidget/Layout/VerticalBoxWidget.generated.h>
+#include <UiWidget/Text/TextLabelWidget.generated.h>
 
 namespace sandbox {
 
@@ -43,13 +46,22 @@ constexpr StringView PauseSettingsName = "Settings";
 constexpr StringView SettingsInvertLookName = "InvertLook";
 // 항목 높이 상자 이름의 뒤붙이다(`<항목>Size`).
 constexpr StringView MenuItemSizeSuffix = "Size";
+// 항목 문구 이름의 뒤붙이다(`<항목>Caption`).
+constexpr StringView MenuItemCaptionSuffix = "Caption";
+// 항목 문구의 글자 크기와, 체크 상자와 문구 사이 여백(px)이다.
+constexpr float MenuCaptionFontSize = 20;
+constexpr float MenuCheckCaptionGap = 12;
+// 밝은 단추 위 글자와 어두운 판 위 글자의 색이다.
+constexpr LinearColor MenuButtonCaptionTint{0.01f, 0.01f, 0.012f, 1};
+constexpr LinearColor MenuPanelCaptionTint{0.9f, 0.9f, 0.9f, 1};
 // 메뉴 화면 항목 수의 상한이다(메뉴 둘 다 이보다 적다).
 constexpr usize MenuMaxItems = 4;
 
-// 메뉴 항목 하나다(type의 name Widget — 높이 상자를 내용으로 둔다).
+// 메뉴 항목 하나다(type의 name Widget — 높이 상자와 그 안의 문구를 내용으로 둔다).
 struct MenuItem {
     TypeId type;
     StringView name;
+    TextLiteral caption;
 };
 
 // 캔버스 전체 칸이다.
@@ -91,6 +103,76 @@ Result<RootRef<ui::Widget>> MenuBorder(ObjectRegistry& objects, ui::WidgetTree& 
     }
 
     return made;
+}
+
+// size 상자에 item의 문구를 넣는다. 단추는 가운데, 체크 상자는 상자 옆 왼쪽에 맞춘다. 글꼴 서비스가
+// 없는 빌드(SandboxFonts::IsSupported가 거짓)는 비지 않은 글자를 그리지 못하므로 문구 없이 둔다.
+Result<void> AddMenuCaption(ObjectRegistry& objects, ui::WidgetTree& tree, const MenuItem& item,
+                            ObjectHandle size) noexcept {
+    if (!tree.FindTextShaper(objects)) {
+        return Result<void>::Success();
+    }
+
+    char captionName[64] = {};
+    FixedStringBuilder nameText{Span<char>(captionName)};
+    if (auto named = nameText.TryAppendFormat("{}{}", item.name, MenuItemCaptionSuffix); !named) {
+        return named;
+    }
+
+    auto made =
+        tree.ConstructWidget(objects, GeneratedType<ui::TextLabelWidget>::Id(), nameText.View());
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    const ObjectAccessContext access = objects.OwnerAccess();
+    const bool button = item.type == GeneratedType<ui::ButtonWidget>::Id();
+    {
+        auto label = objects.ResolveForWrite<ui::TextLabelWidget>(access, made.Value().Handle());
+        if (!label) {
+            return Result<void>::Failure(label.Error());
+        }
+
+        ui::TextLabelWidget& value = *label.Value().Get().Value();
+        if (auto tinted = value.SetTint(button ? MenuButtonCaptionTint : MenuPanelCaptionTint);
+            !tinted) {
+            return tinted;
+        }
+
+        if (auto sized = value.SetFontSize(MenuCaptionFontSize); !sized) {
+            return sized;
+        }
+
+        if (auto set = value.SetText(Text(item.caption)); !set) {
+            return set;
+        }
+    }
+
+    ObjectHandle slot;
+    {
+        auto box = objects.ResolveForWrite<ui::SizeBoxWidget>(access, size);
+        if (!box) {
+            return Result<void>::Failure(box.Error());
+        }
+
+        ui::SizeBoxWidget& value = *box.Value().Get().Value();
+        if (auto set = value.SetContent(objects, made.Value().Handle()); !set) {
+            return set;
+        }
+
+        slot = value.GetContentSlot();
+    }
+
+    auto placed = objects.ResolveForWrite<ui::SizeBoxWidgetSlot>(access, slot);
+    if (!placed) {
+        return Result<void>::Failure(placed.Error());
+    }
+
+    ui::SlotPlacement layout = placed.Value().Get().Value()->Layout();
+    layout.horizontal = button ? ui::StackAlignment::Center : ui::StackAlignment::Start;
+    layout.vertical = ui::StackAlignment::Center;
+    layout.padding = button ? Vec4{} : Vec4{MenuCheckCaptionGap, 0, 0, 0};
+    return placed.Value().Get().Value()->SetLayout(objects, layout);
 }
 
 // 메뉴 트리를 짓는다: 루트 캔버스에 화면 전체 막과 가운데 판, 판 안 세로 상자에 items(각각 높이
@@ -187,6 +269,11 @@ Result<void> BuildMenuTree(ObjectRegistry& objects, ObjectHandle treeHandle,
             }
         }
 
+        if (auto captioned = AddMenuCaption(objects, widgets, items[index], size.Value().Handle());
+            !captioned) {
+            return captioned;
+        }
+
         {
             auto content =
                 objects.ResolveForWrite<ui::ContentWidget>(access, item.Value().Handle());
@@ -271,8 +358,10 @@ void SandboxPauseScreen::OnDestruct() noexcept {
 
 Result<void> SandboxPauseScreen::OnInitializeTree(ObjectRegistry& objects) noexcept {
     objects_ = &objects;
-    const MenuItem items[] = {{GeneratedType<ui::ButtonWidget>::Id(), PauseResumeName},
-                              {GeneratedType<ui::ButtonWidget>::Id(), PauseSettingsName}};
+    const MenuItem items[] = {{GeneratedType<ui::ButtonWidget>::Id(), PauseResumeName,
+                               Loc("Sandbox.Menu.Resume", "Resume")},
+                              {GeneratedType<ui::ButtonWidget>::Id(), PauseSettingsName,
+                               Loc("Sandbox.Menu.Settings", "Settings")}};
     ObjectHandle handles[2] = {};
     if (auto built = BuildMenuTree(objects, Tree(), items, handles); !built) {
         return built;
@@ -354,7 +443,8 @@ void SandboxPadSettingsScreen::OnActivated() noexcept {
 
 Result<void> SandboxPadSettingsScreen::OnInitializeTree(ObjectRegistry& objects) noexcept {
     objects_ = &objects;
-    const MenuItem items[] = {{GeneratedType<ui::CheckBoxWidget>::Id(), SettingsInvertLookName}};
+    const MenuItem items[] = {{GeneratedType<ui::CheckBoxWidget>::Id(), SettingsInvertLookName,
+                               Loc("Sandbox.Menu.InvertLook", "Invert look")}};
     ObjectHandle handles[1] = {};
     if (auto built = BuildMenuTree(objects, Tree(), items, handles); !built) {
         return built;

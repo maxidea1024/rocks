@@ -325,7 +325,17 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
         out.pinsError = collected.Error();
     }
 
-    if (registered != nullptr && !registered->descriptor.menu.displayName.IsEmpty()) {
+    String title(allocator);
+    if (const nodegraph::GraphSchema* titles = registry.FindSchema(domain);
+        registered != nullptr && titles != nullptr) {
+        if (auto described = titles->DescribeNodeTitle(node, allocator, title); !described) {
+            return described;
+        }
+    }
+
+    if (!title.IsEmpty()) {
+        out.title = Text::FromValue(title.View());
+    } else if (registered != nullptr && !registered->descriptor.menu.displayName.IsEmpty()) {
         out.title = Text::FromValue(registered->descriptor.menu.displayName);
     } else {
         out.title = typeText.Value().Clone();

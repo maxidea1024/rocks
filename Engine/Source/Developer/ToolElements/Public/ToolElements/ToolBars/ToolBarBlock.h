@@ -34,6 +34,8 @@ struct ToolBarBlock {
     Delegate<bool()> canExecute{};
     Delegate<bool()> isChecked{};
     Delegate<bool()> isVisible{};
+    // 툴팁을 열 때의 상태 글이다(CommandAction::describe — 빈 Text면 toolTip).
+    Delegate<Text()> describe{};
     // Toggle 블록(AddToggle)의 바뀜 알림이다(새 체크 값). 명령 토글은 execute를 부른다.
     Delegate<void(bool)> onToggled{};
     // ComboButton 블록의 메뉴 채우기다(넘침 메뉴의 하위 메뉴와 나눠 쓴다).

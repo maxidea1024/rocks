@@ -134,7 +134,7 @@ struct Exporter {
 // Text 값(리플렉션 B9l — 10.4절 JSON 열)은 비어 있으면 null, Invariant면 원문 문자열, Localized면
 // `{"id": "<TextId>", "revision": <sourceRevision>, "source": "<fallback>"}`, 코드 문구(CodeLiteral
 // — Docs/Design/Localization 4.9절)면 `{"key": "<키>", "source": "<지금 원문>"}`이다.
-// Format·Integer 이력은 Unsupported다(저장 형태가 없다).
+// Format·Integer 이력은 Unsupported다(JSON 표기가 없다 — Docs/Design/Localization 11.3절).
 Result<void> Exporter::WriteText(const Text& value) noexcept {
     TextPersistentView view;
     if (auto got = value.TryGetPersistentForm(view); !got) {

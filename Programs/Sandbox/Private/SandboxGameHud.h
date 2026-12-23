@@ -1,11 +1,15 @@
 #pragma once
 
+#include "SandboxInventory.h"
 #include "SandboxViewportHost.h"
 
 #include <AssetRuntime/AssetManager.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Move.h>
 #include <Object/ObjectRefs.h>
 #include <UiFramework/Assets/UiAssetResolver.h>
+#include <UiFramework/Text/TextShaper.h>
 #include <UiWidget/Core/UserWidget.h>
 #include <UiWorld/GameViewportUi.h>
 
@@ -42,7 +46,8 @@ inline constexpr StringView SandboxGameHudJumpActionPath = "/Game/Input/IA_Sandb
 // UG6a 2항).
 inline constexpr StringView SandboxGameHudPauseActionPath = "/Game/Input/IA_SandboxPause";
 inline constexpr StringView SandboxGameHudContextPath = "/Game/Input/IC_SandboxHud";
-// 표시줄 기대 항목 수다(키보드 장치 — 점프, 뒤로. 일시 정지는 패드 key만 있어 빠진다).
+// 표시줄 기대 항목 수다(키보드 장치 — 점프, 뒤로. 일시 정지는 패드 key만 있어 빠진다. inventory를
+// 열 수 있으면 그 항목 하나가 더 있다).
 inline constexpr usize SandboxGameHudActionCount = 2;
 // --hud가 넣는 아이콘 자료 설정이다(Sandbox는 프로젝트 설정 층이 없다 — TestContent
 // Config/Game.json5의 InputIcons와 같은 값).
@@ -54,6 +59,8 @@ inline constexpr StringView SandboxGameHudIconSetsSetting =
 // `ui.input.show_keys`).
 struct SandboxGameHudActionBarState {
     usize entries = 0;
+    // 지금 화면(HUD나 inventory)의 키보드 기대 항목 수다.
+    usize expected = 0;
     usize iconsShown = 0;
     // 아직 로드 중인 아이콘 자료 수다(0이면 NotReady로 접힌 아이콘이 없다).
     usize pendingIconSets = 0;
@@ -67,7 +74,8 @@ struct SandboxGameHudActionBarState {
 // 동작 표시줄 견본(51.7절 UG3c4c): HUD의 화면 스택을 플레이어 화면 입력에 등록하고 화면 하나를
 // 올려 HUD 입력 context·점프 바인딩(표시 전용)·뒤로 표시를 건다 — 표시줄이 점프·뒤로 두 항목을
 // 보인다. 일시 정지 메뉴(51.10절 UG6a): 견본 화면의 일시 정지 바인딩(패드 Start)이 같은 스택에
-// SandboxPauseScreen을 올린다.
+// SandboxPauseScreen을 올린다. inventory 견본(53.7.5절 UH3e4): 글꼴이 있고 쿠킹에 견본이 있으면
+// 패드 View·키보드 I가 같은 스택에 W_Inventory를 올린다(SandboxInventory).
 //
 // 사용 예(RunEngine — 화면 시작 뒤, 엔진 Run 전·Shutdown 전):
 //   auto hud = UniquePtr<SandboxGameHud>::TryMake(allocator, allocator, *window);
@@ -115,6 +123,22 @@ public:
         resolver_ = resolver;
     }
 
+    // HUD 트리에 줄 글꼴 서비스다(Show 전에 부른다 — SandboxFonts::Shaper). null이면 글자 없이
+    // 띄우고(동작 표시줄은 아이콘만) inventory를 열 수 없다.
+    void SetTextShaper(SharedPtr<ui::TextShaper> shaper) noexcept {
+        shaper_ = Move(shaper);
+    }
+
+    // inventory를 반드시 열 수 있어야 하는지다(Show 전에 부른다 — `--inventory`). 켜면 글꼴이나
+    // 쿠킹의 견본이 없을 때 Show가 실패한다.
+    void RequireInventory(bool required) noexcept {
+        inventoryRequired_ = required;
+    }
+
+    // HUD 화면 스택에 inventory를 올린다(입력 동작과 `--inventory`가 부른다). 참이면 올렸다. 실패는
+    // Error 로그 뒤 거짓이다.
+    bool OpenInventory() noexcept;
+
     // 동작 표시줄의 지금 상태다. 오류: 띄우지 않았음 NotReady, 표시줄을 읽지 못함(Resolve의 오류).
     Result<SandboxGameHudActionBarState> ActionBarState() noexcept;
 
@@ -130,8 +154,12 @@ private:
     // 없으면(낡은 쿠킹) required가 아니면 Info 뒤 false, 아니면 Error와 NotFound다.
     Result<bool> PrepareActions(Engine& engine, AssetManager& manager, ObjectHandle hud,
                                 bool required) noexcept;
-    // 화면 스택에 견본 화면을 올리고 입력 context·점프·일시 정지 바인딩·뒤로 표시와 두 mapping을
-    // 건다.
+    // HUD 트리에 글꼴 서비스를 준다(Element를 만들기 전). 오류: Resolve의 오류.
+    Result<void> ApplyTextShaper(Engine& engine, ObjectHandle hud) noexcept;
+    // 글꼴과 쿠킹의 견본이 있으면 inventory를 준비한다(없으면 Info, 필수면 Error와 실패).
+    Result<void> PrepareInventory(AssetManager& manager) noexcept;
+    // 화면 스택에 견본 화면을 올리고 입력 context·점프·일시 정지·inventory 바인딩·뒤로 표시와
+    // 동작 mapping을 건다.
     Result<void> PushActionScreen(Engine& engine) noexcept;
     // 일시 정지 바인딩 콜백이다: 화면 스택에 일시 정지 메뉴를 올리고 그 스택을 메뉴에 준다. 참이면
     // 처리했다(실패는 Error 로그 뒤 거짓 — 누름이 게임에 간다).
@@ -147,6 +175,9 @@ private:
     ObjectHandle player_{};
     RootRef<ui::UserWidget> hud_;
     ui::UiAssetResolver* resolver_ = nullptr;
+    SharedPtr<ui::TextShaper> shaper_;
+    SandboxInventory inventory_;
+    bool inventoryRequired_ = false;
     // HUD 트리의 화면 스택·표시줄과 올린 화면이다.
     ObjectHandle screens_{};
     ObjectHandle actionBar_{};

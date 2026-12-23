@@ -1,0 +1,44 @@
+#pragma once
+
+#include <Config/ConfigContext.h>
+#include <Config/ConsoleSettings.h>
+#include <NetDiagnostics/NetDiagnostics.h>
+#include <NetGame/NetHostTypes.h>
+#include <Object/ObjectHandle.h>
+
+namespace rocks {
+class Engine;
+} // namespace rocks
+
+namespace rocks::net {
+
+// 마지막 알림을 이만큼 보내면 연결이 닫힌다(NetSessionClient·NetSessionServer 주석의 Close 규칙).
+inline constexpr uint32 CloseSendCount = 3;
+
+// NetHost와 그 서버·클라이언트가 함께 보는 값이다. NetHost::Initialize가 채운다.
+struct NetHostShared {
+    Engine* engine = nullptr;
+    // 설정 문맥이 없는 엔진(시험)이면 null이다. 그러면 CVar를 읽지 않는다.
+    config::ConfigContext* settings = nullptr;
+    ObjectHandle instance;
+    bool dedicatedServer = false;
+    // 글은 serverName·buildId의 것을 가리킨다.
+    NetHostDesc desc;
+    String serverName{NetAllocator()};
+    String buildId{NetAllocator()};
+    NetDiagnostics diagnostics;
+    NetHostEnd lastEnd;
+    bool commandsBound = false;
+    NetTickStatsSource tickStats = nullptr;
+    void* tickStatsContext = nullptr;
+    // 서버 키를 받았는지다. 듣기 시작할 때 세션으로 옮기므로 desc에는 남지 않는다.
+    bool hasServerKey = false;
+
+    // 콘솔 변수의 권한 판정에 쓰는 역할이다.
+    void SetRole(config::NetworkRole role) noexcept;
+    // 설정 문맥이 없으면 CVar의 기본값과 같다.
+    bool AllowsUnverifiedPlayers() const noexcept;
+    bool TrustsAnyKey() const noexcept;
+};
+
+} // namespace rocks::net

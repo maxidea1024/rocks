@@ -293,6 +293,13 @@ enum class EngineStage : uint8 {
     // World::AdoptLevel을 받는다(다른 hook 안은 Busy). 문맥 phase는 PreRender이고 pause 중에도
     // 돈다.
     LevelStreaming,
+    // 네트워크 수신 자리다(Docs/Design/EngineRuntime 44.2절 — UE는 World Tick 시작의 TickDispatch).
+    // 시계 진행 뒤, ScriptInput 앞이라 여기서 복제로 만든 Actor는 같은 프레임 시작 처리에서
+    // OnStart를 받는다. 문맥 phase는 PrePhysics이고 pause 중에도 돈다.
+    NetReceive,
+    // 네트워크 송신 자리다(44.2절 — UE TickFlush). LevelStreaming 뒤, GC 조각 앞이다. 이 콜백은
+    // 게임 객체를 만들거나 파괴하지 않는다. 문맥 phase는 PreRender이고 pause 중에도 돈다.
+    NetSend,
     Count
 };
 

@@ -140,11 +140,13 @@ struct PipelineRecord {
     uint32 sampleCount = 1;
 };
 
-// flip model 스왑체인이다. D3D11 runtime이 버퍼를 돌리므로 버퍼 0과 그 RTV만 쥔다.
+// flip model 스왑체인이다. D3D11 runtime이 버퍼를 돌리므로 버퍼 0과 그 RTV 둘만 쥔다(rtv는
+// UNORM_SRGB, rawRtv는 UNORM — SwapChainEncoding).
 struct SwapChainRecord {
     ComRef<IDXGISwapChain1> swapChain;
     ComRef<ID3D11Texture2D> buffer;
     ComRef<ID3D11RenderTargetView> rtv;
+    ComRef<ID3D11RenderTargetView> rawRtv;
     uint32 width = 0;
     uint32 height = 0;
     bool vsync = true;
@@ -363,7 +365,7 @@ private:
         ID3D11Resource* resource = nullptr;
         uint32 width = 0;
         uint32 height = 0;
-        // 패스 대상의 형식이다(스왑체인은 RGBA8UnormSrgb view).
+        // 패스 대상의 형식이다(스왑체인은 SwapChainPassFormat).
         PixelFormat format = PixelFormat::Unknown;
         // offscreen 패스의 대상 텍스처다(스왑체인 패스는 null).
         TextureHandle texture;

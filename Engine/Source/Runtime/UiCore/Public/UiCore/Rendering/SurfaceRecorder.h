@@ -16,6 +16,8 @@ namespace rocks::ui {
 // - 표면의 렌더 타깃(보관·viewport·post buffer)은 이 객체가 UiRenderer로 만들고 크기를 바꾸며, 표면
 //   Element에 id를 알린다(SetManagedSurface·SetPostBuffer). 트리에서 떨어진 표면의 타깃은 다음
 //   Record나 소멸 때 돌려준다.
+// - 보관 표면·흐림·post buffer 타깃은 대상과 같은 공간에서 섞는다(생성자의 blendSpace, 53.8절 3항).
+//   3D 장면을 담는 표면은 장면이 선형 값을 내므로 늘 Linear다.
 // - 보관 표면 내용은 다시 그릴 때만 pass를 쌓는다(바뀌지 않으면 지난 내용을 그대로 쓴다).
 //
 // 사용 예(대상 하나, 매 프레임):
@@ -30,7 +32,10 @@ namespace rocks::ui {
 // DrawWindows가 끝날 때까지 이 객체를 부수거나 다시 Record하지 않는다.
 class ROCKS_UICORE_API SurfaceRecorder {
 public:
-    SurfaceRecorder(Allocator& allocator, UiRenderer& renderer) noexcept;
+    // blendSpace는 이 트리를 그리는 대상의 혼합 공간이다(창·캡처 Gamma, 월드 위젯 Linear). 대상과
+    // 다르면 표면을 거친 반투명 색이 바로 그린 것과 달라진다.
+    SurfaceRecorder(Allocator& allocator, UiRenderer& renderer,
+                    UiTargetBlendSpace blendSpace = UiTargetBlendSpace::Gamma) noexcept;
     ~SurfaceRecorder() noexcept;
 
     SurfaceRecorder(const SurfaceRecorder&) = delete;
@@ -70,13 +75,15 @@ private:
                         UiDrawBuffer& buffer) noexcept;
     Result<UiTextureId> PrepareTarget(UiTextureId current, uint32 currentWidth,
                                       uint32 currentHeight, uint32 width, uint32 height,
-                                      UiTextureSampling sampling) noexcept;
+                                      UiTextureSampling sampling,
+                                      UiTargetBlendSpace blendSpace) noexcept;
     void ReleaseTarget(Entry& entry) noexcept;
     // entry를 감싸는 보관 표면이 이번 프레임에 다시 캡처하는지다(없으면 true).
     bool EnclosingCaptures(const Entry& entry, uint64 frame) const noexcept;
 
     Allocator& allocator_;
     UiRenderer& renderer_;
+    const UiTargetBlendSpace blendSpace_;
     UniquePtr<PostBufferGroup> postBuffers_;
     Array<UniquePtr<Entry>> entries_;
     Array<Entry*> order_;
