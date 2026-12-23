@@ -2,7 +2,7 @@
 
 [목차](README.ko.md) · [8장 편집 도구](08-EditorTools.ko.md)
 
-## 8.9 Sculpt 도구 세부(TN7, 2026-12-23, 개정 166)
+## 8.9 Sculpt 도구 세부(TN7, 2026-12-23, 개정 167)
 
 Sculpt 도구 모드의 도구 12개와 붓을 만든다. 식의 근거는 8.1–8.3절 테이블이고, 여기서는 그 식을 어디에 어떤 모양으로 두는지와 테이블에 없는 규칙을 정한다. `PT`는 UE `LE/Private/LandscapeEdModePaintTools.cpp`, `TL`은 `LE/Private/LandscapeEdModeTools.h`, `BR`은 `LE/Private/LandscapeEdModeBrushes.cpp`, `EM`은 `LE/Private/LandscapeEdMode.cpp`다.
 
@@ -99,12 +99,13 @@ TN7c–g의 세부는 각 단계를 시작할 때 이 절에 더한다.
 
 ### 8.9.3 TN7b — 편집 모드
 
-둘로 나눈다. TN7b1은 구현했다(문법 검사까지 — 빌드와 시험 실행은 다음 묶음).
+셋으로 나눈다. TN7b1과 TN7b2는 구현했다(문법 검사까지 — 빌드와 시험 실행은 다음 묶음).
 
 | 단계 | 내용 |
 | --- | --- |
 | TN7b1 | 설정 값과 저장, 도구 모드와 도구 종류, 누름(`TerrainBrushStroke`), 쓰는 edit layer, 쓸 수 없는 까닭, 붓 표시, 키와 끌기, 시험 |
 | TN7b2 | 패널: Manage와 Sculpt 탭, 도구 단추와 아이콘, 붓 모양 단추, 도구마다 보이는 줄, 화면 시험 |
+| TN7b3 | Flatten 목표 높이: viewport에서 고르는 eyedropper, 미리보기 평면(`bShowFlattenTargetPreview`), 값에 따라 넓어지는 끌기 범위(UE `LandscapeEditorDetailCustomization_MiscTools.cpp:70–120`, PT:1375–1550) |
 
 **도구 모드.** 탭 Manage와 Sculpt를 보인다. 모드마다 마지막에 쓴 도구를 기억한다(UE `FLandscapeToolMode::CurrentToolName`). 도구 막대, `,`와 `.`, 설명은 지금 모드의 도구만 본다. 지형이 없으면 Sculpt 탭은 꺼져 있다. 새 지형을 만들면 UE처럼 Sculpt의 Sculpt 도구가 된다(UE `OnCreateButtonClicked` — 7.9.6절).
 
@@ -122,9 +123,28 @@ TN7c–g의 세부는 각 단계를 시작할 때 이 절에 더한다.
 
 **쓰는 edit layer.** `TerrainToolTarget`이 고른 layer를 GUID로 갖고 있다. 고른 것이 없거나 그 layer가 지금 없으면 맨 아래 layer다. 지운 layer를 undo로 되살리면 고른 것도 돌아온다. 지형을 바꾸면 고른 것을 잊는다. 고르는 화면은 TN9다.
 
-**설정.** `TerrainSculptValues`(8.9.2절)를 리플렉션 struct로 만들고 `TerrainToolSettings`와 사용자 층의 `TerrainEditorUserSettings`가 `sculpt` 필드로 그대로 갖는다. 값마다 필드를 두 번 적지 않아 한쪽만 바뀌는 일이 없다. `TerrainFlattenMode`, `TerrainNoiseMode`, `TerrainBrushShape`도 리플렉션 enum이 된다. `applyWithoutMovingSculpt`는 편집 모드만 쓰므로 struct 밖의 필드다. 사용자 층에는 `reflection_text::ExportJson`으로 쓴다. 읽을 때 범위 밖의 값은 자르고, 유한하지 않은 값이 있으면 기본값을 쓰고 Warning을 남긴다. Inspector에는 지금 도구가 쓰는 줄만 보인다. 붓 반경의 끌기 범위는 1에서 `brushSizeUiMax`까지, 입력 범위는 `brushSizeClampMax`까지다.
+**설정.** `TerrainSculptValues`(8.9.2절)를 리플렉션 struct로 만들고 `TerrainToolSettings`와 사용자 층의 `TerrainEditorUserSettings`가 `sculpt` 필드로 그대로 갖는다. 값마다 필드를 두 번 적지 않아 한쪽만 바뀌는 일이 없다. `TerrainFlattenMode`, `TerrainNoiseMode`, `TerrainBrushShape`도 리플렉션 enum이 된다. `applyWithoutMovingSculpt`는 편집 모드만 쓰므로 struct 밖의 필드다. 사용자 층에는 `reflection_text::ExportJson`으로 쓴다. 읽을 때 범위 밖의 값은 자르고, 유한하지 않은 값이 있으면 기본값을 쓰고 Warning을 남긴다.
 
-**붓 고르기.** 도구 막대 아래에 붓 종류(지금은 Circle)와 감쇠 모양 넷(Smooth, Linear, Spherical, Tip)을 단추로 보인다(UE `SLandscapeEditor`의 Brush와 Falloff). 종류가 하나뿐인 동안 종류 단추는 숨긴다. 아이콘은 SVG다.
+**패널(TN7b2).** 도구 막대 위에 Manage와 Sculpt 탭(`SegmentedControl`)을 둔다. 도구 막대는 탭마다 하나씩 만들어 지금 탭의 것만 보인다. 대상 지형이 없으면 Sculpt 탭이 꺼지고, 편집할 수 없으면 두 탭이 모두 꺼진다. 도구가 바뀌면 설정 줄을 다시 짓는다. 묶음의 순서는 UE와 같다(`LandscapeEditorDetails.cpp:62–84`).
+
+| 묶음 | 줄 | 보이는 도구 |
+| --- | --- | --- |
+| Terrain Editor | Brush Falloff: 감쇠 모양 단추 넷(Smooth, Linear, Spherical, Tip) | 모두 |
+| Tool Settings | Tool Strength | 모두 |
+| | Combined Layers Operation | Smooth, Flatten |
+| | Flatten Mode, Use Slope Flatten, Pick Value Per Apply, Flatten Target. 고급: Terrace Interval, Terrace Smoothing | Flatten |
+| | Filter Kernel Radius, Detail Smooth | Smooth |
+| | Noise Mode, Noise Scale | Noise |
+| Brush Settings | Brush Size, Brush Falloff | 모두 |
+| | Use Clay Brush | Sculpt |
+| | Apply Without Moving | 모두 |
+| Select Mask | Use Region as Mask, Negative Mask | 모두. 선택 영역이 있을 때만(UE `ShowForMask`) |
+
+- 붓 종류 단추(Circle, Alpha 등)는 종류가 하나뿐인 동안 없다. TN7c가 Terrain Editor 묶음의 첫 줄로 더한다(UE `GetBrushSelectorIsVisible`).
+- 줄은 대부분 `sculpt.` 아래의 경로 줄이라 값 편집기, 되돌리기, 복사가 그대로 붙는다. Flatten Target과 Detail Smooth의 체크 상자는 그 줄 앞에 있다.
+- Brush Size는 자기 줄이다. 범위가 프로젝트 설정에서 오기 때문이다: 끌기는 1에서 `brushSizeUiMax`, 입력은 1에서 `brushSizeClampMax`까지다. 소수는 두 자리까지 보인다. 끌기 하나가 undo 하나다.
+- 편집할 수 없을 때 UE는 설정 줄을 모두 감춘다. Rocks는 까닭만 위에 더하고 줄은 남긴다. 잠긴 layer에서도 붓을 미리 맞춰 둘 수 있다.
+- 아이콘은 SVG다: `Terrain/Sculpt`, `Erase`, `Smooth`, `Flatten`, `Noise`, `FalloffSmooth`, `FalloffLinear`, `FalloffSpherical`, `FalloffTip`.
 
 **키와 끌기**(EM:1840–1950, 990–1030, `LandscapeEditorCommands.cpp:134–147`).
 

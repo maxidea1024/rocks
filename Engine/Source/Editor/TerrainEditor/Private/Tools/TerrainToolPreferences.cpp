@@ -117,8 +117,7 @@ TerrainToolPreferences::Values TerrainToolPreferences::Load() noexcept {
         }
     }
 
-    const auto* project = static_cast<const TerrainSettings*>(
-        config_->FindSettings(GeneratedType<TerrainSettings>::Id()));
+    const TerrainSettings* project = ProjectSettings();
     if (path.IsEmpty() && project != nullptr) {
         path = project->defaultTerrainMaterial.View();
     }
@@ -183,12 +182,23 @@ TerrainEditorControlType TerrainToolPreferences::ControlType() const noexcept {
     return user == nullptr ? TerrainEditorControlType::IgnoreCtrl : user->terrainEditorControlType;
 }
 
-float TerrainToolPreferences::BrushSizeUiMax() const noexcept {
-    const auto* project = config_ == nullptr
-                              ? nullptr
+const TerrainSettings* TerrainToolPreferences::ProjectSettings() const noexcept {
+    return config_ == nullptr ? nullptr
                               : static_cast<const TerrainSettings*>(
                                     config_->FindSettings(GeneratedType<TerrainSettings>::Id()));
+}
+
+float TerrainToolPreferences::BrushSizeUiMax() const noexcept {
+    const TerrainSettings* project = ProjectSettings();
     return project == nullptr ? ToolPreferencesBrushSizeUiMax : project->brushSizeUiMax;
+}
+
+float TerrainToolPreferences::BrushSizeClampMax() const noexcept {
+    const TerrainSettings* project = ProjectSettings();
+    return project == nullptr
+               ? TerrainSculptValues::MaxBrushRadius
+               : math::Clamp(project->brushSizeClampMax, TerrainSculptValues::MinBrushRadius,
+                             TerrainSculptValues::MaxBrushRadius);
 }
 
 AssetId TerrainToolPreferences::FindMaterial(StringView path) const noexcept {

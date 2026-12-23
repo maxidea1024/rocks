@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Tools/TerrainToolKind.h"
+#include "../Tools/TerrainToolMode.h"
 #include "TerrainEditBlock.h"
 #include "TerrainNewNotice.h"
 
@@ -19,5 +20,9 @@ Text TerrainNewNoticeText(TerrainNewNotice notice) noexcept;
 // 도구의 이름과 한 줄 설명이다(UE 도구 막대의 이름과 툴팁).
 Text TerrainToolName(TerrainToolKind kind) noexcept;
 Text TerrainToolDescription(TerrainToolKind kind) noexcept;
+
+// 탭의 이름과 한 줄 설명이다.
+Text TerrainToolModeName(TerrainToolMode mode) noexcept;
+Text TerrainToolModeDescription(TerrainToolMode mode) noexcept;
 
 } // namespace rocks

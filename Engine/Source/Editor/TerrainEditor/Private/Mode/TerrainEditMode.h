@@ -118,8 +118,16 @@ public:
     // 없다.
     void ClearComponentSelection() noexcept;
 
+    // 대상 지형에 선택 영역(0이 아닌 mask)이 있는지다.
+    bool HasSelectedRegion() const noexcept;
+
     TerrainToolDocument& Settings() noexcept {
         return *document_;
+    }
+
+    // 사용자 층과 프로젝트 설정이다(붓 크기의 최대값).
+    const TerrainToolPreferences& Preferences() const noexcept {
+        return *preferences_;
     }
 
     // 가져올 높이 파일을 고른다(7.9.5절). 작업 스레드에서 읽고, 읽기가 끝나면 도구 설정의 경로와

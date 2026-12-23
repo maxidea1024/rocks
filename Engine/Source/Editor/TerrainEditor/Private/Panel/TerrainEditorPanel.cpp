@@ -1,4 +1,4 @@
-// 지형 편집 모드의 패널(Docs/Design/Terrain 7.9.6절).
+// 지형 편집 모드의 패널(Docs/Design/Terrain 7.9.6절과 8.9.3절).
 #include "TerrainEditorPanel.h"
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -6,6 +6,7 @@
 #include "../Mode/TerrainEditMode.h"
 #include "../Mode/TerrainEditText.h"
 #include "../TerrainEditorLog.h"
+#include "../Tools/TerrainToolTable.h"
 #include "TerrainHeightFileDialog.h"
 #include "TerrainPanelLayout.h"
 
@@ -25,6 +26,8 @@
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/SegmentOption.h>
+#include <UiFramework/Controls/SegmentedControl.h>
 #include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Popups/TextToolTip.h>
@@ -169,23 +172,53 @@ Result<void> TerrainEditorPanel::BuildParts(const Args& args) noexcept {
         built = ui::SetTextToolTip(*targets_, allocator_, shaper_, Text(PanelTargetTip));
     }
 
-    if (!built) {
-        return built;
+    if (built) {
+        built = BuildToolModes();
     }
 
-    ui::ToolBarBuilder builder(allocator_, shaper_, {}, ui::ToolBarKind::Normal);
-    for (const TerrainToolKind kind : {TerrainToolKind::New, TerrainToolKind::Select,
-                                       TerrainToolKind::Add, TerrainToolKind::Delete}) {
-        AddTool(builder, kind);
+    return built ? BuildTools() : Move(built);
+}
+
+Result<void> TerrainEditorPanel::BuildToolModes() noexcept {
+    auto control = SharedPtr<ui::SegmentedControl>::TryMake(allocator_, allocator_, shaper_);
+    if (!control) {
+        return Result<void>::Failure(control.Error());
     }
 
-    auto tools = builder.MakeToolBar();
-    if (!tools) {
-        return Result<void>::Failure(tools.Error());
+    constexpr TerrainToolMode Manage = TerrainToolMode::Manage;
+    constexpr TerrainToolMode Sculpt = TerrainToolMode::Sculpt;
+    const ui::SegmentOption options[] = {{.value = static_cast<uint64>(Manage),
+                                          .text = TerrainToolModeName(Manage),
+                                          .toolTip = TerrainToolModeDescription(Manage)},
+                                         {.value = static_cast<uint64>(Sculpt),
+                                          .text = TerrainToolModeName(Sculpt),
+                                          .toolTip = TerrainToolModeDescription(Sculpt)}};
+    if (auto made = control.Value()->Initialize({.options = options}); !made) {
+        return made;
     }
 
-    tools_ = Move(tools.Value());
-    return built;
+    toolModes_ = control.Value();
+    toolModes_->SetOnValueChanged(ui::SegmentedControl::ValueHandler::CreateLambda(
+        [this](uint64 value) noexcept { ChooseToolMode(static_cast<TerrainToolMode>(value)); }));
+    return Result<void>::Success();
+}
+
+Result<void> TerrainEditorPanel::BuildTools() noexcept {
+    for (usize index = 0; index < TerrainToolModeCount; ++index) {
+        ui::ToolBarBuilder builder(allocator_, shaper_, {}, ui::ToolBarKind::Normal);
+        for (const TerrainToolKind kind : TerrainToolsOf(static_cast<TerrainToolMode>(index))) {
+            AddTool(builder, kind);
+        }
+
+        auto tools = builder.MakeToolBar();
+        if (!tools) {
+            return Result<void>::Failure(tools.Error());
+        }
+
+        tools_[index] = Move(tools.Value());
+    }
+
+    return Result<void>::Success();
 }
 
 void TerrainEditorPanel::AddTool(ui::ToolBarBuilder& builder, TerrainToolKind kind) noexcept {
@@ -245,7 +278,13 @@ Result<void> TerrainEditorPanel::BuildStack() noexcept {
 
     auto built = stack.Value()->TryAddSlot(notice_, PanelPaddedSlot());
     if (built) {
-        built = stack.Value()->TryAddSlot(tools_, {});
+        built = stack.Value()->TryAddSlot(toolModes_, PanelPaddedSlot());
+    }
+
+    for (const SharedPtr<ui::ToolBar>& tools : tools_) {
+        if (built) {
+            built = stack.Value()->TryAddSlot(tools, {});
+        }
     }
 
     if (built) {
@@ -350,6 +389,10 @@ void TerrainEditorPanel::Refresh() noexcept {
     inspector_->SetEnabled(block != TerrainEditBlock::NoLevel && block != TerrainEditBlock::Tryout);
     auto shown = RefreshNotice();
     if (shown) {
+        shown = RefreshToolModes();
+    }
+
+    if (shown) {
         shown = RefreshDescription();
     }
 
@@ -370,6 +413,22 @@ Result<void> TerrainEditorPanel::RefreshNotice() noexcept {
     notice_->SetVisibility(PanelShown(block != TerrainEditBlock::None));
     return block != TerrainEditBlock::None ? notice_->SetMessage(TerrainEditBlockText(block))
                                            : Result<void>::Success();
+}
+
+Result<void> TerrainEditorPanel::RefreshToolModes() noexcept {
+    const TerrainToolMode mode = mode_->ToolMode();
+    for (usize index = 0; index < TerrainToolModeCount; ++index) {
+        const TerrainToolMode each = static_cast<TerrainToolMode>(index);
+        tools_[index]->SetVisibility(PanelShown(each == mode));
+        // 탭의 차례는 enum의 차례다. Manage 말고는 대상 지형이 있어야 한다.
+        toolModes_->Segment(index)->SetEnabled(
+            modes_->CanEdit() &&
+            (each == TerrainToolMode::Manage || !(mode_->TerrainGuid() == Guid{})));
+    }
+
+    const uint64 value = static_cast<uint64>(mode);
+    return toolModes_->HasValue(value) ? Result<void>::Success()
+                                       : toolModes_->SetValues(Span<const uint64>(&value, 1));
 }
 
 Result<void> TerrainEditorPanel::RefreshDescription() noexcept {
@@ -418,6 +477,13 @@ Result<void> TerrainEditorPanel::RefreshTargets() noexcept {
     }
 
     return made;
+}
+
+void TerrainEditorPanel::ChooseToolMode(TerrainToolMode mode) noexcept {
+    if (mode_ != nullptr && (!modes_->CanEdit() || !mode_->SetToolMode(mode))) {
+        // 화살표 키는 꺼진 탭으로도 옮긴다. 탭을 지금 것으로 되돌린다.
+        Schedule();
+    }
 }
 
 void TerrainEditorPanel::ChooseTarget(int32 index) noexcept {

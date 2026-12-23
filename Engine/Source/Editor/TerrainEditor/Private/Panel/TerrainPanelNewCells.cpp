@@ -92,12 +92,6 @@ constexpr StringView NewCountTitles[] = {"Change Number of Components X",
 constexpr StringView NewResolutionTitles[] = {"Change Terrain Resolution X",
                                               "Change Terrain Resolution Y"};
 
-// 값이 다를 때만 넣는다. 같은 값을 넣으면 고치는 중인 글이 지워진다.
-Result<void> ShowNewNumber(ui::NumericEntryBox& box, double value) noexcept {
-    const Optional<double> shown = box.Value();
-    return shown && *shown == value ? Result<void>::Success() : box.SetValue(value);
-}
-
 Text SectionSizeOption(int32 quads) noexcept {
     return NewSectionSizeFormat.Format({{"Quads", quads}});
 }
@@ -548,34 +542,10 @@ TerrainPanelLayout::MakePairEntry(Allocator& allocator, Pair pair, int32 axis) n
         return Made::Failure(made.Error());
     }
 
-    const WeakPtr<TerrainPanelLayout> weak = WeakFromThis();
-    const WeakPtr<ui::NumericEntryBox> cell = box.Value();
-    const StringView title = pair == Pair::Count ? NewCountTitles[axis] : NewResolutionTitles[axis];
-    entry.SetOnDragBegin(Delegate<void()>::CreateLambda([weak, cell, title]() noexcept {
-        if (const SharedPtr<TerrainPanelLayout> self = weak.Lock()) {
-            self->BeginDrag(cell.Lock(), title);
-        }
-    }));
-    entry.SetOnValueChanged(Delegate<void(double)>::CreateLambda([weak, pair,
-                                                                  axis](double value) noexcept {
-        // 끌지 않을 때의 값은 확정 알림으로 온다.
-        if (const SharedPtr<TerrainPanelLayout> self = weak.Lock(); self && self->IsDragging()) {
-            self->ApplyPair(pair, axis, value);
-        }
-    }));
-    entry.SetOnValueCommitted(Delegate<void(double, ui::SpinCommitReason)>::CreateLambda(
-        [weak, pair, axis](double value, ui::SpinCommitReason) noexcept {
-            if (const SharedPtr<TerrainPanelLayout> self = weak.Lock();
-                self && self->mode_ != nullptr) {
-                self->ApplyPair(pair, axis, value);
-                self->SyncCells();
-            }
-        }));
-    entry.SetOnDragEnd(Delegate<void(double)>::CreateLambda([weak](double) noexcept {
-        if (const SharedPtr<TerrainPanelLayout> self = weak.Lock()) {
-            self->EndDrag();
-        }
-    }));
+    HookNumber(box.Value(), pair == Pair::Count ? NewCountTitles[axis] : NewResolutionTitles[axis],
+               [pair, axis](TerrainPanelLayout& self, double value) noexcept {
+                   self.ApplyPair(pair, axis, value);
+               });
     auto kept = Keep(box.Value(), Delegate<void(const TerrainToolSettings&)>::CreateLambda(
                                       [pair, axis, target = box.Value().Get()](
                                           const TerrainToolSettings& settings) noexcept {
@@ -587,7 +557,7 @@ TerrainPanelLayout::MakePairEntry(Allocator& allocator, Pair pair, int32 axis) n
 void TerrainPanelLayout::SyncPairEntry(Pair pair, int32 axis, const TerrainSizing& sizing,
                                        ui::NumericEntryBox& box) noexcept {
     if (pair == Pair::Resolution) {
-        LogSync(ShowNewNumber(box, axis == 0 ? sizing.VertexCountX() : sizing.VertexCountY()));
+        LogSync(ShowNumber(box, axis == 0 ? sizing.VertexCountX() : sizing.VertexCountY()));
         return;
     }
 
@@ -599,7 +569,7 @@ void TerrainPanelLayout::SyncPairEntry(Pair pair, int32 axis, const TerrainSizin
     }
 
     if (shown) {
-        shown = ShowNewNumber(box, axis == 0 ? sizing.componentCountX : sizing.componentCountY);
+        shown = ShowNumber(box, axis == 0 ? sizing.componentCountX : sizing.componentCountY);
     }
 
     LogSync(shown);

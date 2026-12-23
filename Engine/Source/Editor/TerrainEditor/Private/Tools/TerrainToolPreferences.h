@@ -15,6 +15,7 @@ namespace rocks {
 
 class AssetIndex;
 class ObjectRegistry;
+struct TerrainSettings;
 
 namespace config {
 
@@ -80,7 +81,13 @@ public:
     // TerrainSettings::brushSizeUiMax).
     float BrushSizeUiMax() const noexcept;
 
+    // 칸에 넣을 수 있는 붓 반경의 최대값(cm)이다(프로젝트 설정 TerrainSettings::brushSizeClampMax.
+    // TerrainSculptValues의 범위를 넘지 않는다).
+    float BrushSizeClampMax() const noexcept;
+
 private:
+    // 프로젝트 설정이다. 설정 문맥이 없으면(시험) null이다.
+    const TerrainSettings* ProjectSettings() const noexcept;
     AssetId FindMaterial(StringView path) const noexcept;
     // values를 사용자 층 입력 글로 쓴다.
     Result<void> Write(StringBuilderBase& out, StringView material,

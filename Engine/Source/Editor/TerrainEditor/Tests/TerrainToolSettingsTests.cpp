@@ -516,7 +516,7 @@ TEST(TerrainToolSettings_PreferencesKeepSculptValues) {
     TerrainToolPreferences preferences = scene.Preferences();
     TerrainToolPreferences::Values values = preferences.Load();
     CHECK(values.sculpt == TerrainSculptValues{} && values.applyWithoutMovingSculpt);
-    CHECK(preferences.BrushSizeUiMax() == 8192.0f);
+    CHECK(preferences.BrushSizeUiMax() == 8192.0f && preferences.BrushSizeClampMax() == 65536.0f);
     values.sculpt.strength = 0.123f;
     values.sculpt.flattenMode = TerrainFlattenMode::Terrace;
     values.sculpt.brushShape = TerrainBrushShape::Tip;
@@ -591,7 +591,7 @@ TEST(TerrainToolSettings_PreferencesWithoutPlaceToSave) {
     // 설정 문맥이 없으면 기본값이고 저장은 할 일이 없다.
     TerrainToolPreferences detached(nullptr, platform::PhysicalFileSystem(), nullptr,
                                     scene.objects);
-    CHECK(detached.BrushSizeUiMax() == 8192.0f);
+    CHECK(detached.BrushSizeUiMax() == 8192.0f && detached.BrushSizeClampMax() == 65536.0f);
     CHECK((detached.Load() == TerrainToolPreferences::Values{}));
     CHECK(detached.Save({.material = ToolTestGroundId, .brushComponentSize = 5}));
     CHECK(detached.ControlType() == TerrainEditorControlType::IgnoreCtrl);

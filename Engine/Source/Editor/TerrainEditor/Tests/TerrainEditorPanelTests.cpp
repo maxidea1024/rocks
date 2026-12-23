@@ -435,7 +435,7 @@ TEST(TerrainEditorPanel_ChoosesImportSize) {
     formats.RemoveHeight(*format.Value());
 }
 
-// 단추가 지형을 만들고, 패널이 Select 도구로 바뀐다. 실패는 알림 줄이 보인다.
+// 단추가 지형을 만들고, 패널이 Sculpt 도구로 바뀐다. 실패는 알림 줄이 보인다.
 TEST(TerrainEditorPanel_Buttons) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -465,7 +465,7 @@ TEST(TerrainEditorPanel_Buttons) {
     CHECK(scene.tools.setup.Subsystem().InfoCount() == 1);
     CHECK(mode.Tool() == TerrainToolKind::Sculpt);
     REQUIRE(scene.Update());
-    CHECK(scene.CategoryName(0) == "Brush Settings");
+    CHECK(scene.CategoryName(0) == "Terrain Editor");
 }
 
 // 고른 component 수와 비우기 단추다. 비우기는 레벨의 undo 하나다.

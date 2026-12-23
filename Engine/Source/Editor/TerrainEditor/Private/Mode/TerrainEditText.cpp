@@ -71,6 +71,14 @@ constexpr TextLiteral NoiseToolNameText = Loc("TerrainEditor.Tool.Noise", "Noise
 constexpr TextLiteral NoiseToolTipText =
     Loc("TerrainEditor.Tool.Noise.Description", "Add noise to the height data.");
 
+constexpr TextLiteral ManageModeNameText = Loc("TerrainEditor.ToolMode.Manage", "Manage");
+constexpr TextLiteral ManageModeTipText =
+    Loc("TerrainEditor.ToolMode.Manage.Description",
+        "Create terrain, and select, add or delete its components.");
+constexpr TextLiteral SculptModeNameText = Loc("TerrainEditor.ToolMode.Sculpt", "Sculpt");
+constexpr TextLiteral SculptModeTipText =
+    Loc("TerrainEditor.ToolMode.Sculpt.Description", "Change the height of the terrain.");
+
 } // namespace
 
 Text TerrainEditBlockText(TerrainEditBlock block) noexcept {
@@ -111,6 +119,14 @@ Text TerrainNewNoticeText(TerrainNewNotice notice) noexcept {
     }
 
     return Text();
+}
+
+Text TerrainToolModeName(TerrainToolMode mode) noexcept {
+    return Text(mode == TerrainToolMode::Manage ? ManageModeNameText : SculptModeNameText);
+}
+
+Text TerrainToolModeDescription(TerrainToolMode mode) noexcept {
+    return Text(mode == TerrainToolMode::Manage ? ManageModeTipText : SculptModeTipText);
 }
 
 Text TerrainToolName(TerrainToolKind kind) noexcept {

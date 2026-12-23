@@ -1,0 +1,223 @@
+// 지형 패널의 Sculpt 탭 시험이다(Docs/Design/Terrain 8.9.3절 TN7b2 — 에디터 데이터 빌드): 탭과 도구
+// 막대, 도구마다 보이는 줄, 감쇠 모양 단추, 붓 크기 칸의 범위와 undo, 선택 영역의 줄.
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <Terrain/World/TerrainSelection.h>
+#include <TerrainTools/World/TerrainSculptValues.h>
+#include <TestSupport/Test.h>
+#include <ToolElements/ToolBars/ToolBar.h>
+#include <UiFramework/Controls/CheckBox.h>
+#include <UiFramework/Controls/SegmentedControl.h>
+
+#include "TerrainPanelTestSupport.h"
+
+namespace rocks::test::terrain_editor::sculpt_panel_tests_file {
+
+using namespace panel_support;
+
+namespace {
+
+constexpr usize SculptTab = static_cast<usize>(TerrainToolMode::Sculpt);
+
+struct SculptPanelScene : PanelScene {
+    using PanelScene::PanelScene;
+
+    bool StartSculpt(AssetEnv& env) noexcept {
+        return Start(env) && MakePanel() && Mode()->SetToolMode(TerrainToolMode::Sculpt) &&
+               Update();
+    }
+
+    // index번 범주가 name이고 그 줄이 tags와 같은 차례인지다.
+    bool HasCategory(uint32 index, StringView name, Span<const StringView> tags) noexcept {
+        if (!(CategoryName(index) == name)) {
+            return false;
+        }
+
+        const uint64 category = Rows().RootKey(index);
+        if (Rows().ChildCount(category) != tags.Size()) {
+            return false;
+        }
+
+        for (usize row = 0; row < tags.Size(); ++row) {
+            if (!IsRow(Rows().ChildKey(category, static_cast<uint32>(row)), tags[row])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    TerrainSculptValues Values() noexcept {
+        TerrainSculptValues values;
+        WithSettings(
+            [&](const TerrainToolSettings& settings) noexcept { values = settings.sculpt; });
+        return values;
+    }
+
+    bool IsToolBarShown(TerrainToolMode mode) noexcept {
+        return panel->Tools(mode)->GetVisibility() == ui::Visibility::Visible;
+    }
+};
+
+} // namespace
+
+// 탭은 도구 막대를 바꾸고, 지형이 없거나 편집할 수 없으면 꺼진다.
+TEST(TerrainSculptPanel_Tabs) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SculptPanelScene scene(env);
+    REQUIRE(scene.Start(env) && scene.MakePanel() && scene.Update());
+    TerrainEditMode& mode = *scene.Mode();
+    ui::SegmentedControl& tabs = *scene.panel->ToolModes();
+    REQUIRE(tabs.SegmentCount() == TerrainToolModeCount);
+    CHECK(tabs.HasValue(static_cast<uint64>(TerrainToolMode::Manage)));
+    CHECK(scene.IsToolBarShown(TerrainToolMode::Manage));
+    CHECK(!scene.IsToolBarShown(TerrainToolMode::Sculpt));
+
+    PressElement(*tabs.Segment(SculptTab));
+    CHECK(mode.Tool() == TerrainToolKind::Sculpt);
+    REQUIRE(scene.Update());
+    CHECK(tabs.HasValue(static_cast<uint64>(TerrainToolMode::Sculpt)));
+    CHECK(!scene.IsToolBarShown(TerrainToolMode::Manage));
+    CHECK(scene.IsToolBarShown(TerrainToolMode::Sculpt));
+
+    // 코드가 도구를 바꿔도 탭이 따라온다.
+    REQUIRE(mode.SetTool(TerrainToolKind::Add) && scene.Update());
+    CHECK(tabs.HasValue(static_cast<uint64>(TerrainToolMode::Manage)));
+
+    scene.block = EditorModeBlock::Tryout;
+    scene.modes.RequestUpdate();
+    REQUIRE(scene.Update());
+    CHECK(!tabs.Segment(0)->IsEnabled() && !tabs.Segment(SculptTab)->IsEnabled());
+
+    PanelScene empty(env);
+    REQUIRE(empty.Start(env, false) && empty.MakePanel() && empty.Update());
+    ui::SegmentedControl& emptyTabs = *empty.panel->ToolModes();
+    CHECK(emptyTabs.Segment(0)->IsEnabled() && !emptyTabs.Segment(SculptTab)->IsEnabled());
+}
+
+TEST(TerrainSculptPanel_RowsFollowTool) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SculptPanelScene scene(env);
+    REQUIRE(scene.StartSculpt(env));
+    TerrainEditMode& mode = *scene.Mode();
+    REQUIRE(scene.Rows().RootCount() == 3);
+    CHECK(scene.HasCategory(0, "Terrain Editor", {{"BrushShape"}}));
+    CHECK(scene.HasCategory(1, "Tool Settings", {{"strength"}}));
+    CHECK(scene.HasCategory(2, "Brush Settings",
+                            {{"BrushRadius", "brushFalloff", "usesClay", "applyWithoutMoving"}}));
+
+    REQUIRE(mode.SetTool(TerrainToolKind::Erase) && scene.Update());
+    CHECK(scene.HasCategory(1, "Tool Settings", {{"strength"}}));
+    CHECK(scene.HasCategory(2, "Brush Settings",
+                            {{"BrushRadius", "brushFalloff", "applyWithoutMoving"}}));
+
+    REQUIRE(mode.SetTool(TerrainToolKind::Smooth) && scene.Update());
+    CHECK(scene.HasCategory(1, "Tool Settings",
+                            {{"strength", "combinesLayers", "smoothRadius", "detailScale"}}));
+
+    REQUIRE(mode.SetTool(TerrainToolKind::Flatten) && scene.Update());
+    CHECK(scene.HasCategory(
+        1, "Tool Settings",
+        {{"strength", "combinesLayers", "flattenMode", "followsSlope", "picksEachTime",
+          "flattenHeight", "terraceInterval", "terraceSmoothness"}}));
+    // 켜는 체크 상자는 그 줄 앞에 있고, 계단 줄은 고급이다.
+    ui::PropertyGridItem item;
+    REQUIRE(scene.Rows().Describe(scene.RowKey("flattenHeight"), item));
+    CHECK(item.editConditionToggle == Optional<ui::CheckState>(ui::CheckState::Unchecked));
+    CHECK(!item.advanced);
+    REQUIRE(scene.Rows().Describe(scene.RowKey("terraceInterval"), item));
+    CHECK(item.advanced);
+
+    REQUIRE(mode.SetTool(TerrainToolKind::Noise) && scene.Update());
+    CHECK(scene.HasCategory(1, "Tool Settings", {{"strength", "noiseMode", "noiseScale"}}));
+}
+
+// 선택 영역이 있을 때만 mask 줄이 보인다.
+TEST(TerrainSculptPanel_MaskRowsNeedRegion) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SculptPanelScene scene(env);
+    REQUIRE(scene.StartSculpt(env));
+    CHECK(scene.RowKey("usesRegion") == 0);
+    const float chosen[] = {1.0f};
+    REQUIRE(scene.tools.Selection().WriteRegion(IntVec2(3, 3), IntVec2(3, 3), chosen));
+    scene.modes.RequestUpdate();
+    REQUIRE(scene.Update());
+    REQUIRE(scene.Rows().RootCount() == 4);
+    CHECK(scene.HasCategory(3, "Select Mask", {{"usesRegion", "invertsRegion"}}));
+    scene.tools.Selection().ClearRegion();
+    scene.modes.RequestUpdate();
+    REQUIRE(scene.Update());
+    CHECK(scene.Rows().RootCount() == 3);
+}
+
+TEST(TerrainSculptPanel_BrushShapeButtons) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SculptPanelScene scene(env);
+    REQUIRE(scene.StartSculpt(env));
+    const SharedPtr<ui::Element> cell = scene.MakeCell("BrushShape");
+    auto* shapes = Part<ui::SegmentedControl>(cell);
+    REQUIRE(shapes != nullptr && shapes->SegmentCount() == 4);
+    CHECK(shapes->HasValue(static_cast<uint64>(TerrainBrushShape::Smooth)));
+    PressElement(*shapes->Segment(3));
+    CHECK(scene.Values().brushShape == TerrainBrushShape::Tip);
+    CHECK(scene.SettingsUndo() == 1);
+    CHECK(scene.Mode()->Settings().History().NextUndoTitle() ==
+          StringView("Change Brush Falloff Type"));
+    REQUIRE(scene.Mode()->Settings().History().Undo() && scene.Update());
+    CHECK(shapes->HasValue(static_cast<uint64>(TerrainBrushShape::Smooth)));
+}
+
+TEST(TerrainSculptPanel_BrushRadius) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SculptPanelScene scene(env);
+    REQUIRE(scene.StartSculpt(env));
+    TransactionHistory& history = scene.Mode()->Settings().History();
+    const SharedPtr<ui::Element> cell = scene.MakeCell("BrushRadius");
+    auto* entry = Part<ui::NumericEntryBox>(cell);
+    REQUIRE(entry != nullptr && entry->Spin() != nullptr);
+    CHECK(entry->Value() == Optional<double>(2048.0));
+
+    // 손으로는 끌기의 최대값보다 크게 넣을 수 있고, 입력의 최대값에서 잘린다.
+    REQUIRE(TypeNumber(*entry, "20000 cm"));
+    CHECK(scene.Values().brushRadius == 20000.0f && scene.SettingsUndo() == 1);
+    REQUIRE(TypeNumber(*entry, "90000 cm"));
+    CHECK(scene.Values().brushRadius == 65536.0f && scene.SettingsUndo() == 2);
+    REQUIRE(scene.Update());
+    ui::PropertyGridItem item;
+    REQUIRE(scene.Rows().Describe(scene.RowKey("BrushRadius"), item));
+    CHECK(item.customResetVisible);
+    scene.Rows().OnResetToDefault(scene.RowKey("BrushRadius"));
+    CHECK(scene.Values().brushRadius == 2048.0f && scene.SettingsUndo() == 3);
+    REQUIRE(scene.Update());
+    CHECK(entry->Value() == Optional<double>(2048.0));
+
+    // 끌기 하나가 undo 하나다. 키로 바꾼 값도 칸이 따라온다.
+    ui::SpinBox& spin = *entry->Spin();
+    (void)spin.OnPointerEvent({.type = ui::PointerEventType::Down, .position = {0.0f, 4.0f}});
+    for (const float at : {-40.0f, -80.0f, -120.0f}) {
+        (void)spin.OnPointerEvent({.type = ui::PointerEventType::Move, .position = {at, 4.0f}});
+        REQUIRE(scene.Update());
+    }
+
+    CHECK(history.IsOpen());
+    (void)spin.OnPointerEvent({.type = ui::PointerEventType::Up, .position = {-120.0f, 4.0f}});
+    CHECK(!history.IsOpen() && scene.SettingsUndo() == 4);
+    CHECK(scene.Values().brushRadius < 2048.0f);
+    CHECK(history.NextUndoTitle() == StringView("Change Brush Size"));
+    REQUIRE(history.Undo());
+    scene.Mode()->StepBrushSize(1);
+    REQUIRE(scene.Update());
+    CHECK(entry->Value() == Optional<double>(static_cast<double>(scene.Values().brushRadius)));
+    CHECK(scene.Values().brushRadius > 2048.0f);
+}
+
+} // namespace rocks::test::terrain_editor::sculpt_panel_tests_file
+
+#endif // ROCKS_WITH_EDITOR_DATA

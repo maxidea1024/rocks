@@ -519,6 +519,11 @@ usize TerrainEditMode::SelectedComponentCount() const noexcept {
     return selection != nullptr ? selection->ComponentCount() : 0;
 }
 
+bool TerrainEditMode::HasSelectedRegion() const noexcept {
+    const TerrainSelection* selection = target_->Selection();
+    return selection != nullptr && selection->HasAnyRegion();
+}
+
 void TerrainEditMode::ClearComponentSelection() noexcept {
     if (!modes_.CanEdit()) {
         return;

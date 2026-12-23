@@ -1,5 +1,5 @@
-// 지형 패널의 설정 줄(Docs/Design/Terrain 7.9.6절): 줄의 차례, 값 맞추기, 붓 묶음. 새 지형의 칸은
-// TerrainPanelNewCells.cpp다.
+// 지형 패널의 설정 줄(Docs/Design/Terrain 7.9.6절): 줄의 차례, 값 맞추기, component 붓 묶음. 새
+// 지형의 칸은 TerrainPanelNewCells.cpp, Sculpt 도구의 줄은 TerrainPanelSculptRows.cpp다.
 #include "TerrainPanelLayout.h"
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -7,6 +7,7 @@
 #include "../Mode/TerrainEditMode.h"
 #include "../Mode/TerrainEditText.h"
 #include "../TerrainEditorLog.h"
+#include "../Tools/TerrainToolTable.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
@@ -126,7 +127,11 @@ Result<void> TerrainPanelLayout::Customize(editor::InspectorLayoutBuilder& layou
     }
 
     shape_ = CurrentShape();
-    return shape_.tool == TerrainToolKind::New ? AddNewRows(layout) : AddBrushRows(layout);
+    if (shape_.tool == TerrainToolKind::New) {
+        return AddNewRows(layout);
+    }
+
+    return TerrainSculptToolOf(shape_.tool) ? AddSculptRows(layout) : AddBrushRows(layout);
 }
 
 Result<void> TerrainPanelLayout::HideFields(editor::InspectorLayoutBuilder& layout) noexcept {
@@ -348,6 +353,7 @@ TerrainSizing TerrainPanelLayout::Sizing() const noexcept {
 TerrainPanelLayout::Shape TerrainPanelLayout::CurrentShape() const noexcept {
     Shape shape{.tool = mode_->Tool()};
     if (shape.tool != TerrainToolKind::New) {
+        shape.hasRegion = TerrainSculptToolOf(shape.tool).HasValue() && mode_->HasSelectedRegion();
         return shape;
     }
 
@@ -436,6 +442,11 @@ TerrainPanelLayout::Keep(const SharedPtr<ui::Element>& element,
     }
 
     return ElementResult::Success(element);
+}
+
+Result<void> TerrainPanelLayout::ShowNumber(ui::NumericEntryBox& box, double value) noexcept {
+    const Optional<double> shown = box.Value();
+    return shown && *shown == value ? Result<void>::Success() : box.SetValue(value);
 }
 
 void TerrainPanelLayout::LogSync(const Result<void>& shown) noexcept {

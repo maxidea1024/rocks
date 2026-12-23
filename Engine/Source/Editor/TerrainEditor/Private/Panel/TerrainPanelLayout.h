@@ -26,6 +26,8 @@
 #include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <UiFramework/Controls/NoticeKind.h>
+#include <UiFramework/Controls/NumericEntryBox.h>
+#include <UiFramework/Controls/SpinCommitReason.h>
 
 namespace rocks {
 
@@ -39,12 +41,11 @@ namespace ui {
 
 class Button;
 class EditableTextBox;
-class NumericEntryBox;
 class TextComboBox;
 
 } // namespace ui
 
-// 지형 패널의 설정 줄이다(Docs/Design/Terrain 7.9.6절 — UE FLandscapeEditorDetails와
+// 지형 패널의 설정 줄이다(Docs/Design/Terrain 7.9.6절과 8.9.3절 — UE FLandscapeEditorDetails와
 // FLandscapeEditorDetailCustomization_NewLandscape). TerrainToolSettings의 Inspector 배치로 걸려서
 // 도구마다 보일 줄을 짓는다. 값은 도구 문서의 함수로 바꾸고, 문서나 모드가 바뀌면 보이는 칸을
 // 맞춘다.
@@ -99,6 +100,8 @@ private:
         TerrainToolKind tool = TerrainToolKind::Select;
         bool isImporting = false;
         bool isTiled = false;
+        // 선택 영역이 있다. mask 줄이 보인다.
+        bool hasRegion = false;
 
         friend bool operator==(const Shape&, const Shape&) noexcept = default;
     };
@@ -175,6 +178,9 @@ private:
     Result<void> AddImportRows(editor::InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddSizeRows(editor::InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddBrushRows(editor::InspectorLayoutBuilder& layout) noexcept;
+    Result<void> AddSculptRows(editor::InspectorLayoutBuilder& layout) noexcept;
+    Result<void> AddSculptToolRows(editor::InspectorLayoutBuilder& layout) noexcept;
+    Result<void> AddSculptBrushRows(editor::InspectorLayoutBuilder& layout) noexcept;
 
     // 만든 칸을 기억하고 지금 값을 넣는다.
     ElementResult Keep(const SharedPtr<ui::Element>& element,
@@ -195,6 +201,8 @@ private:
     ElementResult MakeNotice(Allocator& allocator) noexcept;
     ElementResult MakeSelectedCountCell(Allocator& allocator) noexcept;
     ElementResult MakeClearSelection(Allocator& allocator) noexcept;
+    ElementResult MakeBrushShapeCell(Allocator& allocator) noexcept;
+    ElementResult MakeBrushRadiusCell(Allocator& allocator) noexcept;
 
     ElementResult MakePairCell(Allocator& allocator, Pair pair) noexcept;
     Result<SharedPtr<ui::NumericEntryBox>> MakePairEntry(Allocator& allocator, Pair pair,
@@ -211,6 +219,14 @@ private:
                                Text (*text)(const TerrainPanelLayout&,
                                             const TerrainToolSettings&) noexcept) noexcept;
 
+    // 값이 다를 때만 넣는다. 같은 값을 넣으면 고치는 중인 글이 지워진다.
+    static Result<void> ShowNumber(ui::NumericEntryBox& box, double value) noexcept;
+    // 수 칸의 끌기와 확정을 apply(TerrainPanelLayout&, double)에 잇는다. 끌기 하나가 undo 하나다.
+    // title은 이 객체보다 오래 산다.
+    template <typename Apply>
+    void HookNumber(const SharedPtr<ui::NumericEntryBox>& box, StringView title,
+                    const Apply& apply) noexcept;
+
     // 수 칸을 끄는 동안의 undo 하나다. title은 이 객체보다 오래 산다.
     void BeginDrag(const SharedPtr<ui::Element>& cell, StringView title) noexcept;
     // 끌기를 확정한다. 끌던 칸도 정해진 값에 맞춘다.
@@ -221,6 +237,9 @@ private:
 
     void ApplyPair(Pair pair, int32 axis, double value) noexcept;
     void ApplyScale(int32 axis, double value) noexcept;
+    // Sculpt 값을 change(TerrainSculptValues&)로 바꾼다(undo 하나). 실패는 문서가 로그로 남긴다.
+    template <typename Change>
+    void ChangeSculpt(StringView title, const Change& change) noexcept;
     // 파일 칸의 글을 가져올 파일로 정한다. isForced가 아니면 설정과 같은 경로는 다시 읽지 않는다.
     void ApplyFile(StringView path, bool isForced) noexcept;
     void ApplyFileSize(usize index) noexcept;
@@ -232,6 +251,7 @@ private:
     void ResetSectionSize() noexcept;
     void ResetSectionCount() noexcept;
     void ResetCount() noexcept;
+    void ResetBrushRadius() noexcept;
     void PressFillWorld() noexcept;
     void PressFit() noexcept;
     void PressCreate() noexcept;
@@ -253,6 +273,38 @@ private:
     // 파일 칸에 마지막으로 넣은 경로다. 고치는 중인 글을 덮지 않는다.
     String shownPath_{TerrainAllocator()};
 };
+
+template <typename Apply>
+void TerrainPanelLayout::HookNumber(const SharedPtr<ui::NumericEntryBox>& box, StringView title,
+                                    const Apply& apply) noexcept {
+    const WeakPtr<TerrainPanelLayout> weak = WeakFromThis();
+    const WeakPtr<ui::NumericEntryBox> cell = box;
+    box->SetOnDragBegin(Delegate<void()>::CreateLambda([weak, cell, title]() noexcept {
+        if (const SharedPtr<TerrainPanelLayout> self = weak.Lock()) {
+            self->BeginDrag(cell.Lock(), title);
+        }
+    }));
+    box->SetOnValueChanged(Delegate<void(double)>::CreateLambda([weak,
+                                                                 apply](double value) noexcept {
+        // 끌지 않을 때의 값은 확정 알림으로 온다.
+        if (const SharedPtr<TerrainPanelLayout> self = weak.Lock(); self && self->IsDragging()) {
+            apply(*self, value);
+        }
+    }));
+    box->SetOnValueCommitted(Delegate<void(double, ui::SpinCommitReason)>::CreateLambda(
+        [weak, apply](double value, ui::SpinCommitReason) noexcept {
+            if (const SharedPtr<TerrainPanelLayout> self = weak.Lock();
+                self && self->mode_ != nullptr) {
+                apply(*self, value);
+                self->SyncCells();
+            }
+        }));
+    box->SetOnDragEnd(Delegate<void(double)>::CreateLambda([weak](double) noexcept {
+        if (const SharedPtr<TerrainPanelLayout> self = weak.Lock()) {
+            self->EndDrag();
+        }
+    }));
+}
 
 } // namespace rocks
 

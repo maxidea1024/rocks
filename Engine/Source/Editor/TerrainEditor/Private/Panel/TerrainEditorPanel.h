@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Mode/TerrainEditChoice.h"
+#include "../Tools/TerrainToolMode.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
@@ -35,6 +36,7 @@ namespace ui {
 
 class Application;
 class NoticeBox;
+class SegmentedControl;
 class TextComboBox;
 class TextLabel;
 class TextShaper;
@@ -46,9 +48,9 @@ class VerticalStack;
 } // namespace ui
 
 // 지형 편집 모드의 패널이다(Docs/Design/Terrain 7.9.6절 — UE FLandscapeToolKit과
-// FLandscapeEditorDetails). 위에서부터 편집할 수 없는 까닭, 도구 막대, 도구 설명, 대상 지형, 도구의
-// 설정이다. 모드가 알리면(EditorModeListener) 다음 프레임에 모아서 맞춘다. 알림 안에서는 World를
-// 읽지 않는다.
+// FLandscapeEditorDetails). 위에서부터 편집할 수 없는 까닭, 탭, 도구 막대, 도구 설명, 대상 지형,
+// 도구의 설정이다. 모드가 알리면(EditorModeListener) 다음 프레임에 모아서 맞춘다. 알림 안에서는
+// World를 읽지 않는다.
 //
 // 사용 예(TerrainEditMode::MakePanel):
 //   auto panel = SharedPtr<TerrainEditorPanel>::TryMake(allocator, allocator, shaper);
@@ -91,6 +93,12 @@ public:
     ui::NoticeBox* BlockNotice() const noexcept {
         return notice_.Get();
     }
+    ui::SegmentedControl* ToolModes() const noexcept {
+        return toolModes_.Get();
+    }
+    ui::ToolBar* Tools(TerrainToolMode mode) const noexcept {
+        return tools_[static_cast<usize>(mode)].Get();
+    }
     ui::TextComboBox* TargetCombo() const noexcept {
         return targets_.Get();
     }
@@ -112,6 +120,9 @@ private:
     Result<void> BuildParts(const Args& args) noexcept;
     Result<void> BuildInspector(const Args& args) noexcept;
     Result<void> BuildStack() noexcept;
+    Result<void> BuildToolModes() noexcept;
+    // 탭마다 도구 막대 하나다. 지금 탭의 것만 보인다.
+    Result<void> BuildTools() noexcept;
     void AddTool(ui::ToolBarBuilder& builder, TerrainToolKind kind) noexcept;
     // 관찰을 끝내고 설정 문서를 놓는다. 두 번 불러도 된다.
     void Release() noexcept;
@@ -119,8 +130,10 @@ private:
     void Schedule() noexcept;
     void Refresh() noexcept;
     Result<void> RefreshNotice() noexcept;
+    Result<void> RefreshToolModes() noexcept;
     Result<void> RefreshDescription() noexcept;
     Result<void> RefreshTargets() noexcept;
+    void ChooseToolMode(TerrainToolMode mode) noexcept;
     void ChooseTarget(int32 index) noexcept;
     void Browse() noexcept;
 
@@ -135,7 +148,8 @@ private:
 
     SharedPtr<ui::VerticalStack> stack_;
     SharedPtr<ui::NoticeBox> notice_;
-    SharedPtr<ui::ToolBar> tools_;
+    SharedPtr<ui::SegmentedControl> toolModes_;
+    SharedPtr<ui::ToolBar> tools_[TerrainToolModeCount];
     SharedPtr<ui::TextLabel> description_;
     SharedPtr<ui::TextComboBox> targets_;
     SharedPtr<editor::InspectorView> inspector_;
