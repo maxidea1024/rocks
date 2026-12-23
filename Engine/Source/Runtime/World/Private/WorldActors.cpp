@@ -591,7 +591,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         return outcome;
     };
 
-    // Spawn 인자의 Transform을 지금 있는 root에 쓴다(17.3절 ERD195). UE 기본(MultiplyWithRoot)처럼
+    // Spawn 인자의 Transform을 지금 있는 root에 쓴다(17.3절 ERD196). UE 기본(MultiplyWithRoot)처럼
     // root 상대 Transform × Spawn Transform을 root의 월드 Transform으로 둔다. 표현할 수 없는
     // 합성(shear)이면 Actor를 정리하고 Spawn이 실패한다.
     auto place = [this, actor]() noexcept {

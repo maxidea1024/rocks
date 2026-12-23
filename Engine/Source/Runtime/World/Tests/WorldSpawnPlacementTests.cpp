@@ -1,5 +1,5 @@
 // 이미 있는 root가 Spawn Transform을 Component 등록 전에 받는지 보는
-// 시험이다(Docs/Design/EngineRuntime 17.3절 ERD195): OnRegister와 Actor OnAwake가 옮긴 위치를 봄,
+// 시험이다(Docs/Design/EngineRuntime 17.3절 ERD196): OnRegister와 Actor OnAwake가 옮긴 위치를 봄,
 // 등록 뒤 이동 통지 없음, OnRegister가 만든 root는 등록 hook부터 옮긴 위치, OnAwake가 바꾼 root는
 // 받지 않음, 합성 실패와 이동 통지 안 파괴는 등록 없이 정리.
 #include <Base/InitializerList.h>

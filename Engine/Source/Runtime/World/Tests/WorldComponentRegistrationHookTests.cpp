@@ -273,7 +273,7 @@ TEST(WorldRegistrationHooks_GameWorldShutdownCallsUnregistering) {
     CHECK(RegistrationHookEventsAre(destroyed));
 }
 
-// 등록 hook은 이미 있던 root가 Spawn Transform을 받은 뒤라 옮긴 위치를 본다(17.3절 ERD195 — UE
+// 등록 hook은 이미 있던 root가 Spawn Transform을 받은 뒤라 옮긴 위치를 본다(17.3절 ERD196 — UE
 // PostSpawnInitialize).
 TEST(WorldRegistrationHooks_SpawnTransformOrder) {
     const Transform at(Quatd::Identity(), Vec3d(RegistrationHookSpawnX, 0.0, 0.0), Vec3d::One());
