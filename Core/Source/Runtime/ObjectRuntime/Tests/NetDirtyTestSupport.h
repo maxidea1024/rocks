@@ -1,8 +1,8 @@
 #pragma once
 
 #include <ReflectionTestFixtures/ReplicatedFixture.generated.h>
-#include <CoreTypeBindings/CoreTypeBindings.module.generated.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Object/ModuleRegistration.h>
 #include <Object/NetDirtySink.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
@@ -52,11 +52,14 @@ ErrorCode ErrorOf(const Result<T>& result) noexcept {
     return result ? ErrorCode::None : result.Error();
 }
 
+// 수학 타입을 등록한다(NetDirtyTests.cpp).
+void RegisterNetDirtyCoreTypes(ModuleRegistration& bindings) noexcept;
+
 struct Scene {
     explicit Scene(Allocator& allocator_) noexcept
         : allocator(allocator_), types(allocator_), bindings(types, allocator_),
           registry(allocator_, types, {0x4e444952, 1}) {
-        REQUIRE(generated::CoreTypeBindings::RegisterModuleTypes(bindings));
+        RegisterNetDirtyCoreTypes(bindings);
         REQUIRE(GeneratedType<ReplicatedHit>::Register(types));
         REQUIRE(GeneratedType<ReplicatedWriter>::Register(types));
         auto child = GeneratedType<ReplicatedWriterChild>::Register(types);

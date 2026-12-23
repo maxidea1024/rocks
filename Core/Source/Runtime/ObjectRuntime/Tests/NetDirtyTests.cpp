@@ -1,5 +1,6 @@
 #include "NetDirtyTestSupport.h"
 
+#include <CoreTypeBindings/CoreTypeBindings.module.generated.h>
 #include <Base/InitializerList.h>
 #include <Object/EditObjects.h>
 #include <Object/FieldNotifications.h>
@@ -9,6 +10,14 @@
 // 복제 필드만 표시가 서고, 같은 값·실패한 쓰기·끈 객체에는 서지 않는다.
 using namespace rocks;
 using namespace rocks::net_dirty_test;
+
+namespace rocks::net_dirty_test {
+
+void RegisterNetDirtyCoreTypes(ModuleRegistration& bindings) noexcept {
+    REQUIRE(generated::CoreTypeBindings::RegisterModuleTypes(bindings));
+}
+
+} // namespace rocks::net_dirty_test
 
 namespace net_dirty_tests_file {
 

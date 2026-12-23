@@ -23,6 +23,7 @@ struct Scene {
     Scene() noexcept
         : types(allocator), bindings(types, allocator),
           registry(allocator, types, {0x4e535441, 1}) {
+        REQUIRE(TryRegisterNetReplicationStats());
         REQUIRE(generated::CoreTypeBindings::RegisterModuleTypes(bindings));
         REQUIRE(GeneratedType<ReplicatedHit>::Register(types));
         REQUIRE(GeneratedType<ReplicatedWriter>::Register(types));
