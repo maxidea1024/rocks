@@ -48,8 +48,8 @@ Rocks:
 정적 메시의 고정 LOD(MXR17)는 셰이더와 렌더러 모듈을 바꾸지 않으므로 MX5a에서 따로 한다.
 
 - 메시 로드 사본(`StaticMeshLoadInfo`)이 렌더 LOD 수를 갖는다. `StaticMeshComponent::RenderLod()`는 고정 값이 있으면 그 번호를 LOD 수 안으로 자르고, 자동이면 0이다(UE `FStaticMeshSceneProxy::GetLOD`의 `ForcedLodModel` 갈래).
-- 렌더 장면은 이 번호로 메시를 요청한다. 번호가 바뀌면 새 LOD의 메시와 섹션 머티리얼이 모두 준비될 때까지 앞 LOD를 그리고, 준비된 프레임에 한 번에 바꾼다. 새 LOD가 실패하면 앞 LOD로 가리지 않는다. 메시를 기다리던 중에 바뀌면 새 번호로 다시 요청한다. skinned도 같은 길이다(38.5d절은 바뀌는 순간 옛 인스턴스를 뺐다).
-- 그래서 `SetForcedLodModel`은 렌더 상태를 다시 만들지 않는다. 렌더 장면이 프레임마다 `RenderLod()`를 본다.
+- 렌더 장면은 이 번호로 메시를 요청한다. 번호가 바뀌면 새 LOD의 메시와 섹션 머티리얼이 모두 준비될 때까지 앞 LOD를 그리고, 준비된 프레임에 한 번에 바꾼다. 새 LOD가 실패하면 앞 LOD로 가리지 않는다. 메시를 기다리던 중에 바뀌면 새 번호로 다시 요청한다. skinned도 같은 길이다(38.5d절은 바뀌는 순간 옛 인스턴스를 뺐다). skinned는 자세를 새 LOD로만 계산하므로, 새 LOD를 기다리는 동안 앞 LOD의 자세는 멈춘다. 두 LOD의 자세를 함께 계산하는 것은 후속이다.
+- 그래서 `SetForcedLodModel`은 렌더 상태를 다시 만들지 않고 렌더 장면에 알리기만 한다(`RenderSceneSubsystem::MarkLodDirty`). 렌더 장면은 알린 정적 메시만 다음 준비 때 `RenderLod()`로 다시 본다. 정적 메시는 수가 많고 LOD가 드물게 바뀌기 때문이다. 스킨 메시는 Tick이 LOD를 고르므로 프레임마다 본다.
 - 캐시는 그 번호의 LOD를 올린다. 번호가 범위를 벗어나면 `CorruptData`다. 다른 LOD로 조용히 바꾸지 않는다.
 - 화면 크기로 고르는 자동 선택, `minLod`, LOD 전환은 그대로 렌더러 후속이다. 그래서 정적 메시의 "LOD Auto"는 지금 LOD 0이다.
 
@@ -60,7 +60,7 @@ Rocks:
 ### 13.4 MX5a — 미리보기와 LOD 메뉴
 
 1. **장면.** 스킨 메시는 `SkeletalMeshActor` 하나를 놓는다. 자세는 기준 자세다. World는 `BeginPlay`하지 않으므로 LOD·skinning 갱신은 미리보기가 프레임마다 컴포넌트를 직접 진행한다(48장 STD304). `MeshPreview`가 `PreviewWorldFrameClient`로 등록해, 그리기 전에 다음을 한다.
-   - 창 상태의 LOD를 컴포넌트에 준다. 자동은 0, LOD n은 n + 1이다. 값이 같으면 아무 일도 없다.
+   - 창 상태의 LOD를 컴포넌트에 준다. 자동은 0, LOD n은 n + 1이다. 값이 같으면 아무 일도 없다. 스킨 메시의 자동은 렌더가 고른 LOD로 0을 준다(`SetDesiredLodFromRender`). 주지 않으면 컴포넌트가 앞 고정 LOD에 머문다.
    - 스킨 메시는 `UpdateLodStatus`를 부르고, skinning 결과가 없거나 그 LOD가 지금 LOD와 다르면 `RefreshSkinning`을 부른다.
 2. **안내 글.** 지금의 자리 글을 없앤다. 스켈레톤이나 메시를 읽지 못하면 정적 메시와 같은 실패 글이다.
 3. **LOD 메뉴.** 두 메시 창의 미리보기 툴바(`AssetEditor.PreviewToolbar`)에 묶음 "LOD"를 더한다.
@@ -87,10 +87,24 @@ Rocks:
 
 ### 13.7 MX5d — Preview Scene Settings 탭
 
-1. 두 메시 창에 탭 "Preview Scene Settings"를 둔다. 스킨 메시는 Asset Details와 같은 묶음, 정적 메시는 Details와 같은 묶음이다.
-2. 내용은 `AssetPreviewSettings`의 고른 프로필을 보이는 Inspector다. 고치면 곧바로 열린 모든 미리보기에 적용되고 사용자 설정에 저장된다.
-3. 위쪽에 프로필 콤보와 더하기·지우기 단추를 둔다. 마지막 프로필은 지울 수 없다.
-4. 탭은 `EditorViewport` 모듈에 둔다. 머티리얼 창 등 다른 미리보기도 쓴다.
+UE 근거는 `ED/AdvancedPreviewScene/Private/SAdvancedPreviewDetailsTab.cpp`다.
+
+1. **자리.** 두 메시 창에 탭 "Preview Scene Settings"를 둔다.
+   - 스킨 메시는 기본 배치에서 Asset Details와 같은 묶음의 뒤쪽 탭이다(1.2절). 배치 번호를 올린다.
+   - 정적 메시는 기본 배치에 없고 Window 메뉴로 연다. 자리는 Details와 같은 묶음이다(1.1절, MXD3).
+2. **위쪽 줄.** 프로필 콤보와 단추 "Add Profile"·"Clone Profile"·"Remove Profile"이다. 글과 도움말은 UE 그대로다.
+   - 새 프로필과 복제한 프로필의 이름은 "Profile_{번호}"다. 번호는 지금 프로필 수에서 시작하고 겹치면 하나씩 올린다. 만든 프로필을 고른다.
+   - Remove는 프로필이 둘 이상일 때만 켜진다. 예·아니요를 묻고, 지운 뒤 앞 프로필을 고른다. 묻는 사이 프로필 목록이 바뀌었으면 지우지 않고 Warning이다.
+   - 이름이 빈 프로필은 콤보에 "Profile {번호}"로 보인다.
+3. **아래쪽.** 고른 프로필의 Inspector다. 이름 영역은 없다. 행은 프로필 필드마다 하나이고 범주는 필드의 범주다.
+4. **기본 프로필.** `AssetPreviewSettings::profiles`의 코드 기본값은 프로필 "Default" 하나다. 그래서 처음 여는 사람도 고칠 프로필이 있다. 사용자가 Editor Preferences에서 목록을 비우면 미리보기는 `AssetPreviewProfile` 기본값을 쓰고, 탭은 Add만 켠다.
+5. **편집과 저장.** 설정 화면의 세션을 함께 쓴다(RocksStrata 31장 세부 17 `EditSection`).
+   - 고친 값은 사용자 층에 저장된다. 열린 Editor Preferences도 같은 값을 보인다.
+   - 실행 취소는 설정 화면의 기록이다. 초점이 탭 안에 있으면 Ctrl+Z·Ctrl+Y가 이 기록으로 간다(설정 화면과 같음). 더하기·복제·지우기·고르기는 저마다 실행 취소 하나다.
+   - 쓸 수 있는 사용자 층이 없으면 콤보·단추와 행이 꺼진다.
+6. **적용.** 고른 프로필은 열린 모든 미리보기에 적용된다. `EditorPreviewScene::FollowSettings`가 설정 문맥의 `OnSynced`를 듣고, 값이 확정될 때마다 고른 프로필을 다시 적용한다. 값을 끄는 동안에는 그 탭의 창만 따라가고, 놓으면 나머지도 바뀐다.
+7. **모듈.** 탭 요소는 `EditorViewport`의 `PreviewSceneSettings`다. 창은 `EditorViewportModuleApi::MakePreviewSceneSettings`로 만든다. 머티리얼 창 등 다른 미리보기도 같은 함수를 쓴다. 설정 화면 모듈이 없으면 탭은 안내 글을 보인다.
+8. **프로필 행.** 대리 객체의 `value.profiles[n].{필드}` 경로 행이다. `value`가 `InstancedStruct`라 경로 행이 그 안을 지날 수 있게 넓힌다(MXR18 — RocksStrata 29장 ST6d9).
 
 ### 13.8 단계
 
@@ -108,7 +122,7 @@ Rocks:
 - **MX5r:** 섹션 여럿인 정적·skinned 메시에서 칸마다 섹션 번호, 마스크 섹션의 구멍 너머 섹션, 편집 요소 칸, 숨긴 섹션이 어느 pass에도 없음, 외곽선이 고른 섹션만, 프리미티브를 다시 만들어도 이어짐, 옛 형식 거부.
 - **MX5b:** 13.1절 1의 묶임을 갈래마다, 늦게 온 답 버리기, 다른 LOD 섹션 체크, 섹션 수가 준 뒤 비우기.
 - **MX5c:** 켜짐 조건마다, 메뉴가 열린 동안 문서가 바뀔 때, 만들기·LOD 만들기의 값과 실행 취소 하나, 실패하면 메시 그대로, 대상 천을 바꾸면 대상 LOD를 비움.
-- **MX5d:** 고친 값이 열린 미리보기 둘에 적용됨, 저장과 다시 읽기, 마지막 프로필 지우기 거부.
+- **MX5d:** 고친 값이 열린 미리보기 둘에 적용됨, 끄는 동안에는 자기 창만, 사용자 층에 저장되고 새 세션이 다시 읽음, 더하기·복제·지우기·고르기의 값·이름·실행 취소 하나씩, 묻는 사이 목록이 바뀌면 지우지 않음, 프로필 하나면 Remove가 꺼짐, 목록이 비었을 때 Add만 켜짐, 쓸 층이 없으면 꺼짐, 바깥에서 설정을 바꾸면 콤보와 행이 따라감. self-test는 스킨 메시 창에서 탭을 열어 캡처한다(`PreviewSceneSettings.ppm`).
 
 ### 13.10 UE와 다른 점
 
@@ -116,3 +130,5 @@ Rocks:
 2. 실패한 만들기는 섹션을 끈 채 남기지 않는다(3.2절 9).
 3. 클릭 결과가 다음 프레임에 온다(Renderer 49장).
 4. 다른 LOD의 섹션을 강조하면 미리보기 LOD가 따라간다(13.5절 2).
+5. 고른 프로필은 열린 모든 미리보기가 함께 쓴다(13.7절 6). UE는 장면마다 번호를 따로 두고, 다른 창은 다시 열거나 프로필 이름이 바뀔 때 따라온다.
+6. 엔진 기본 프로필 표시(" (Engine Default)")와 "Reset Profile", 팀과 나누는 프로필(" (Shared)")은 없다. 기본값으로 되돌리기는 Editor Preferences의 Asset Preview 절에 있다.

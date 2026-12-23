@@ -1,6 +1,6 @@
 ## 31. 설정 화면(ST5g 상세 설계)
 
-ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 23(2026-12-19 — 아래 층 값으로 돌아온 필드는 층에서 지움, STD132·세부 3·31.6, Strata STD238). 개정 22(2026-12-17 — 세부 16 공개 프로젝트 설정 쓰기, 41.6절 3). 개정 21(2026-12-16 — 절 이름·설명은 타입 메타데이터 Text, 섹션 이름 낱말 나눔 없앰, 세부 1 — Localization LZ5a3c). 개정 20(2026-12-14 — 노출 필드 없는 설정 struct는 절을 만들지 않음, 세부 1). 개정 19(2026-12-12 — ST5g 교차 검증 반영: 파일 없는 프로젝트 Reset, 버린 편집의 대리 값, 쓰기 비교 실패·자기 쓰기 Sync의 바깥 변경, 주석 있는 섹션 접기, 재시작 알림 모듈 수명, 기본 범주 Loc, Inspector 사용자 층 없음 — 세부 3·4·7·10·14 c3, 31.6절). 개정 18(2026-12-11 — ST5g1–ST5g4 구현).
+ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 24(2026-12-23 — 세부 17 다른 화면의 절 편집 `EditSection`). 개정 23(2026-12-19 — 아래 층 값으로 돌아온 필드는 층에서 지움, STD132·세부 3·31.6, Strata STD238). 개정 22(2026-12-17 — 세부 16 공개 프로젝트 설정 쓰기, 41.6절 3). 개정 21(2026-12-16 — 절 이름·설명은 타입 메타데이터 Text, 섹션 이름 낱말 나눔 없앰, 세부 1 — Localization LZ5a3c). 개정 20(2026-12-14 — 노출 필드 없는 설정 struct는 절을 만들지 않음, 세부 1). 개정 19(2026-12-12 — ST5g 교차 검증 반영: 파일 없는 프로젝트 Reset, 버린 편집의 대리 값, 쓰기 비교 실패·자기 쓰기 Sync의 바깥 변경, 주석 있는 섹션 접기, 재시작 알림 모듈 수명, 기본 범주 Loc, Inspector 사용자 층 없음 — 세부 3·4·7·10·14 c3, 31.6절). 개정 18(2026-12-11 — ST5g1–ST5g4 구현).
 
 ### 31.1 확인한 사실
 
@@ -222,7 +222,16 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
     - 오류: 등록되지 않은 type NotFound, Editor branch(사용자 층 — 설정 화면 길) InvalidArgument, 빈 field·jsonValue InvalidArgument, 프로젝트 층 없음 PermissionDenied, 층 입력 거부 InvalidArgument, 파일 읽기·쓰기 오류. 실패면 config 값은 그대로다. 파일·층 오류와 가려진 멤버는 SettingsEditor가 남긴다(`SettingsTarget` — LogSettingsEditor Error·Warning, 설정 화면 쓰기와 같다). 부르는 쪽은 자기 동작의 결과(쓰지 못함·가려짐)만 남긴다.
     - 공개 헤더 `SettingsEditor/ProjectSettingWrite.h`(결과 struct). 구현은 모듈이 부를 때마다 `SettingsTarget`을 만들어 `Prepare` 뒤 쓴다(층 폴더는 config 문맥의 지금 값).
 
+17. **절 하나를 다른 화면에서 고치기(MeshEditor 13.7절 — UE `SAdvancedPreviewDetailsTab`이 설정 객체를 직접 고치는 자리).** 다른 편집기 모듈이 자기 화면에서 설정 struct 하나를 고친다. 저장·실행 취소·바깥 변경 처리를 다시 만들지 않고 이 장의 세션을 빌린다.
+    - `SettingsEditorModuleApi::EditSection(config::ConfigContext&, ModuleLoader&, TypeId type)` → `Result<UniquePtr<SettingsSectionEditing>>`. 세션을 하나 쥐고(`SettingsSessionHost::Acquire`) 그 절의 대리 객체를 연다. 객체가 부서지면 세션을 놓는다. 열린 설정 화면과 같은 세션이라 값과 기록이 하나다.
+    - `SettingsSectionEditing`은 문서, 편집 명령, 대리 객체 handle, 행 편집 hook(`InspectorEditGate`), 쓸 수 있는지, 지금 값(`const void*` — 요청한 type의 struct), `Flush`, Undo·Redo 명령 목록 만들기를 준다. 쓰는 쪽은 프레임마다 `Flush`를 부른다(세부 10).
+    - 대리 객체의 필드 경로는 `value.{멤버}`다. 값을 고치는 길은 편집 명령뿐이다.
+    - 오류: 세션을 시작하지 못함은 `Acquire`의 오류, 카탈로그에 없는 type은 NotFound다. 원인은 이 모듈이 로그로 남긴다.
+    - 공개 헤더 `SettingsEditor/SettingsSectionEditing.h`. 설정 화면의 Undo·Redo 범위 명령도 같은 함수로 만든다.
+
 ### 31.5 시험
+
+- EditorTests `SettingsSectionEditing_*`(세부 17): 편집이 config 값·사용자 층에 가고 새 세션이 다시 읽음, 설정 화면과 같은 대리 객체, 마지막 것을 놓으면 세션이 내려감, 없는 절 NotFound, 명령 목록의 Undo·Redo.
 
 - EditorTests `SettingsProjectWrite_*`(세부 16): 프로젝트 층 필드 쓰기(파일·config 값·다른 멤버 그대로, 파일이 없으면 만든다), 더 강한 층에 가려지면 shadowed(같은 값을 다시 써도, 가리지 않은 멤버는 아님), 미등록 NotFound·Editor branch InvalidArgument·층 없음 PermissionDenied, 빈 인자·모르는 필드 InvalidArgument.
 - Core(FoundationTests·CoreFoundationTests):
@@ -301,3 +310,4 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | 21 | 2026-12-16 | 세부 1: 절 이름·설명은 타입 메타데이터 Text(`TypeDisplayName`·`TypeHelp`), `SettingsSectionDesc` 이름·설명은 Text, 섹션 이름 낱말 나눔 없앰(표시 이름 없던 엔진 설정 struct 8개에 `DisplayName`) — Localization 6.2절 LZ5a3c |
 | 22 | 2026-12-17 | 세부 16: 공개 프로젝트 설정 쓰기 `CanWriteProjectSettings`·`WriteProjectSetting`(UE SetGlobalDefaultGameMode + Section Save — 41.6절 3 WSP1d3), 31.5 `SettingsProjectWrite_*` |
 | 23 | 2026-12-19 | 세부 3·31.6: 확정 값이 대상 층 아래 값과 같아진 필드는 쓰지 않고 층에서 지움(Config `ExportBelowLayer` 더함) — 되돌리기 화살표가 값을 되돌리면 사라짐(Strata STD238 — 사용자 보고), 시험 `SettingsSession_UserFieldWritesAndUndoRestores` 늘림 |
+| 24 | 2026-12-23 | 세부 17: 다른 편집기 화면이 설정 절 하나를 고치는 `EditSection`·`SettingsSectionEditing`(MeshEditor 13.7절 — 물리 세션 개정) |

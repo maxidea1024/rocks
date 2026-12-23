@@ -48,7 +48,7 @@
 - **STD306 빛 값.** 48.1절 기본 프로필 값을 그대로 쓴다. 하늘 그림이 다르므로 sky light 세기만 화면으로 맞춰 AP1에서 확정한다. 회색 18% 구의 밝기가 레벨 viewport 기본 조명과 비슷한 것을 기준으로 삼는다.
 - **STD307 저장 전 변경도 보인다.** UE처럼 고친 값이 저장 전에 미리보기와 레벨 viewport에 함께 보인다. 에셋마다 미리보기용 객체를 따로 만들지 않고, 에셋 원천이 저장된 파일 대신 편집본을 쿠킹하게 한다(48.5절). 메시·텍스처·머티리얼·스킨 메시가 한 길을 쓴다. MeshEditor MXR3의 답이다.
 - **STD308 그리는 때.** 창이 보일 때만 그린다. 탭이 가려졌거나 창이 최소화됐으면 view를 내지 않는다(레벨 viewport와 같은 판정). Realtime은 기본 켬이고, 원격 접속이면 끈다(레벨 viewport와 같은 규칙).
-- **STD309 프로필.** `AssetPreviewSettings`(사용자 설정)가 프로필 배열과 고른 번호를 갖는다. 프로필 칸은 directional 세기·색·회전, sky light 세기, 하늘 회전, 하늘 보임, 바닥 보임, 노출 보정이다. 하늘을 숨기면 배경은 검정이다. 배경색 칸은 그것을 그릴 길이 생길 때 더한다. 값을 고치는 화면(Preview Scene Settings 탭)은 MeshEditor MX5가 만든다. 이 장은 값과 적용까지다.
+- **STD309 프로필.** `AssetPreviewSettings`(사용자 설정)가 프로필 배열과 고른 번호를 갖는다. 배열의 코드 기본값은 "Default" 하나다. 프로필 칸은 directional 세기·색·회전, sky light 세기, 하늘 회전, 하늘 보임, 바닥 보임, 노출 보정이다. 하늘을 숨기면 배경은 검정이다. 배경색 칸은 그것을 그릴 길이 생길 때 더한다. 값을 고치는 화면(Preview Scene Settings 탭)은 [MeshEditor 13.7절](../MeshEditor/13-MX5SkeletalPreview.ko.md)이다. 열린 미리보기는 설정이 바뀌면 따라간다(`EditorPreviewScene::FollowSettings`).
 
 ### 48.4 장면과 viewport
 
