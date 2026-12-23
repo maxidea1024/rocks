@@ -30,6 +30,7 @@
 | `Gameplay`(있음) | 프레임워크 컴포넌트 다섯(2장) | 그대로 |
 | `ModularGameplay` | `ActorExtensionSubsystem`, 초기화 상태, 참여 interface, 스크립트 함수(3·4장) | Gameplay, World, Tags, ScriptRuntime |
 | `GameFeatures` | 기능 데이터, 상태 기계, action(5장) | ModularGameplay, Gameplay, AssetRuntime, EngineAssets, InputActions, Projects, Config |
+| `GameFeaturesCook`(`Engine/Source/Developer/`) | 기능 데이터의 쿠킹 처리기(6.3절) | GameFeatures, AssetCooker |
 
 프레임워크 컴포넌트를 `Gameplay`에 두는 까닭은 MGD2다. `ModularGameplay`는 Game Feature를 모른다. 기능 없이 게임 코드가 요청을 직접 넣어도 된다.
 
@@ -88,6 +89,7 @@ MG5를 앞에 두는 까닭은 기능의 데이터 에셋과 콘텐츠가 플러
 
 ### 1.7 개정 이력
 
+- 개정 12(2026-12-24): MG6b 구현. 6.2절 — action의 데이터 검사 `Validate`, 쿠킹에서 빠지는 클래스의 action, 태그를 모으는 객체의 범위. 6.3절 — 쿠킹 처리기 `GameFeaturesCook`, 데이터 에셋이 없을 때의 규칙(전체 쿠킹만), `Content` 폴더가 없는 기능.
 - 개정 11(2026-12-24): MG6a 구현. 6.1절 — 정확한 프로젝트 폴더, 타깃 규칙으로만 켠 플러그인의 빌드 검사, 셸의 목록 하나, Sparks 사전의 소스 폴더.
 - 개정 10(2026-12-24): MG6 세부 설계(6장). 목록의 정본, 첫 GameInstance의 순서, 실행 객체 `GameFeatureActionRun`, 하위 객체의 bundle, 쿠킹의 저절로 뿌리, CVar와 콘솔 명령 이름. 5장을 여기에 맞췄다.
 - 개정 9(2026-12-24): MG5 구현. 세부는 에셋 4.8절에 있다. 5.1절의 기술자 예를 실제 형식으로 고쳤다.

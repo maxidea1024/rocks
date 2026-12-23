@@ -143,6 +143,20 @@ Result<void> ProjectCookPluginMounts::CollectDisabled(const ProjectLayout& layou
             return FailWithPath(error_, ErrorCode::InvalidArgument, plugin.FilePath(),
                                 reason.View());
         }
+
+        if (plugin.IsGameFeature()) {
+            StringBuilder<ReasonBytes> reason(*allocator_);
+            if (auto made = reason.TryAppendFormat(
+                    "the plugin is a game feature but has no Content folder, so its data asset "
+                    "/{}/{} is missing",
+                    plugin.Name(), plugin.Name());
+                !made) {
+                return made;
+            }
+
+            return FailWithPath(error_, ErrorCode::InvalidArgument, plugin.FilePath(),
+                                reason.View());
+        }
     }
 
     return Result<void>::Success();

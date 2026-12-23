@@ -405,7 +405,11 @@ enum class AssetDiagnosticCode : uint16 {
     // 부르는 Patch가 쓰는 에셋이 빠져 컴파일하지 못했다(related = 빠진 에셋, detail = 컴파일 진단
     // 코드). Patch를 고친 뒤 그래프를 다시
     // 저장하지 않은 경우다. 그래프를 열어 다시 저장하면 된다.
-    SoundGraphReferencesOutOfSync
+    SoundGraphReferencesOutOfSync,
+    // GameFeatureData 쿠킹 검증(Docs/Design/ModularGameplay 6.3절 — 오류): 빈 action, 쿠킹이 빼는
+    // 클래스의 action, action 자신의 데이터 검사 실패다(이유는 로그). 게임에서 그 기능을 켤 수
+    // 없다.
+    InvalidGameFeatureData
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

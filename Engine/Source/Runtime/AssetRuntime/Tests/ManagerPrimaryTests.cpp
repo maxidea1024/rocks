@@ -153,6 +153,17 @@ TEST(AssetManager_LoadPrimaryAssetErrors) {
             .Error() == ErrorCode::NotFound);
     CHECK(failure.asset == FixedId(1));
     CHECK(rig.manager->LoadPrimaryAsset(FixedId(99), {}).Error() == ErrorCode::NotFound);
+
+    // HasBundle은 있는 이름(caseless — 구성원 없는 Empty도)을 참, 없는 이름을 거짓으로 답하고,
+    // 항목의 오류는 LoadPrimaryAsset과 같다. 로드하지 않는다.
+    auto hasVisual = rig.manager->HasBundle(FixedId(1), "vISUAL");
+    auto hasEmpty = rig.manager->HasBundle(FixedId(1), "Empty");
+    auto hasAudio = rig.manager->HasBundle(FixedId(1), "Audio");
+    CHECK(hasVisual && hasVisual.Value() && hasEmpty && hasEmpty.Value());
+    CHECK(hasAudio && !hasAudio.Value());
+    CHECK(rig.manager->HasBundle(FixedId(3), "Visual").Error() == ErrorCode::InvalidArgument);
+    CHECK(rig.manager->HasBundle(FixedId(99), "Visual").Error() == ErrorCode::NotFound);
+    CHECK(!rig.IsLoaded(1));
     PrimaryRecord record(env.allocator);
     PrimaryRecord spare(env.allocator);
     auto ticket = rig.manager->LoadPrimaryAsset(FixedId(1), {});

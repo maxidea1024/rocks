@@ -7,6 +7,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <CurveAssetTools/CurveTableCook.h>
+#include <GameFeaturesCook/GameFeatureDataCook.h>
 #include <LevelAssetsEditor/LevelCook.h>
 #include <MaterialCook/MaterialCookProcessor.h>
 #include <MaterialCook/MaterialEditorShaderSetRebuilder.h>
@@ -73,6 +74,8 @@ struct ProductCookProcessors {
     // 레벨 조명 자료(Docs/Design/Ignis 14.6.9절 IG1c2 — 프로파일이 쓰지 않는 라이트맵 텍스처를
     // 뺀다).
     LevelLightingDataCookProcessor levelLightingData;
+    // 게임 기능 데이터(Docs/Design/ModularGameplay 6.3절 — 켤 수 없는 기능이면 쿠킹 오류).
+    GameFeatureDataCookProcessor gameFeatureData;
     MaterialCookProcessor material;
     // 실행 안 표·너겟에 Record가 없는 재사용 머티리얼의 묶음을 에디터 패키지로 다시 만든다(MS3d4b).
     MaterialEditorShaderSetRebuilder rebuilder{material};

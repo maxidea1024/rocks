@@ -43,6 +43,9 @@ class ROCKS_GAMEFEATURES_API GameFeatureAction : public Object {
 public:
     virtual Result<UniquePtr<GameFeatureActionRun>>
     CreateRun(const GameFeatureActionInit& init) const noexcept = 0;
+
+    // 편집 데이터가 맞는지 본다. 틀리면 problem에 이유를 쓰고 InvalidArgument다.
+    virtual Result<void> Validate(StringBuilderBase& problem) const noexcept;
 };
 
 class ROCKS_GAMEFEATURES_API GameFeatureActionRun {
@@ -63,16 +66,21 @@ public:
 - 5.5절의 `GameFeatureActionState`는 `GameFeatureActionRun`으로 부른다. "상태"가 기능의 상태와 헷갈리기 때문이다.
 - 들어가는 hook은 모두 `Result`를 돌려준다. UE는 `void`라 실패한 action이 있어도 기능이 켜진다.
 - `actions`의 null 항목은 쿠킹과 등록에서 오류다. 플러그인이 꺼져 클래스를 찾지 못한 action이 조용히 빠지는 것을 막는다.
+- 검사 함수는 `ValidateGameFeatureData` 하나다. null 항목, 쿠킹이 빼는 클래스(EditorOnly·Transient·Deprecated)의 action, action마다의 `Validate`를 차례로 본다. 첫 문제에서 멈추고 `action 2 (GameFeatureActionAddComponents): …`처럼 순번과 타입을 적는다. 등록(6.4절)과 쿠킹(6.3절)이 같은 함수를 부른다.
+- 필드 지정자 `Required`는 쓰지 않는다. 편집하는 중간 상태의 저장까지 막기 때문이다. UE도 저장은 두고 데이터 검사에서 알린다.
 
-**하위 객체의 bundle.** `CollectAssetBundleTags`는 지금 대표 에셋만 본다. 저장이 패키지의 모든 객체를 하나씩 보도록 넓힌다. 그러면 action은 필드에 `AssetBundles = "Client"`만 적으면 되고, 5.5절의 `CollectBundleAssets` hook은 필요 없다. 객체마다 목록의 교집합을 새로 시작한다. 하위 객체를 담은 필드의 목록은 안쪽을 제한하지 않는다.
+**하위 객체의 bundle.** `CollectAssetBundleTags`는 대표 에셋만 봤다. 저장이 패키지의 모든 객체를 하나씩 보도록 넓힌다(`CollectPackageBundleTags`). 보는 객체는 쿠킹 패키지에 남는 것이다. Transient·Deprecated·EditorOnly 클래스와 실행 중에 만든 객체는 그 아래까지 뺀다. 그러면 action은 필드에 `AssetBundles = "Client"`만 적으면 되고, 5.5절의 `CollectBundleAssets` hook은 필요 없다. 객체마다 목록의 교집합을 새로 시작한다. 하위 객체를 담은 필드의 목록은 안쪽을 제한하지 않는다.
 
 Sparks 클래스는 에셋이 아니라 프로그램에 들어 있으므로 컴포넌트 클래스는 bundle에 넣지 않는다(5.6절을 이것으로 고친다).
 
 ## 6.3 쿠킹(MG6b)
 
 - 게임 기능 마운트마다 `/<기능>/<기능>` 에셋이 뿌리이고 PrimaryAsset이다. 쿠킹 설정에 적지 않아도 된다.
-- 그 에셋이 없으면 쿠킹 오류다. 문장은 `Game feature Fishing has no data asset /Fishing/Fishing`이다. 대상에서 꺼진 플러그인은 보지 않는다.
-- 규칙은 `AssetCooker`에 있고 타입은 보지 않는다. 엔진 모듈의 클래스를 쿠커가 알 필요가 없게 하려는 것이다. 타입이 다르면 등록할 때 `InvalidArgument`다.
+- 전체 쿠킹에서 그 에셋이 없으면 `MissingDependency` 오류다. 문장은 `Game feature mount /Fishing has no data asset /Fishing/Fishing`이다. `neverCook`이나 EditorOnly 클래스로 빠지면 `NeverCookReferenced` 오류다. 대상에서 꺼진 플러그인은 보지 않는다.
+- 부분 쿠킹과 에디터의 에셋 준비는 PrimaryAsset 표시만 한다. 데이터 에셋을 뿌리로 넣거나 없다고 멈추지 않는다. 레벨 하나를 쿠킹하는 데 모든 기능의 콘텐츠를 끌어오지 않게 하려는 것이다.
+- `Content` 폴더가 없는 기능은 마운트도 없어서 대상 계산이 알 수 없다. 쿠킹이 대상의 플러그인을 해석할 때(`ProjectCookPluginMounts`) 오류로 알린다.
+- 이 규칙은 `AssetCooker`에 있고 타입은 보지 않는다. 엔진 모듈의 클래스를 쿠커가 알 필요가 없게 하려는 것이다. 타입이 다르면 등록할 때 `InvalidArgument`다.
+- `GameFeatureData`의 쿠킹 처리기는 Developer 모듈 `GameFeaturesCook`에 있다. `ValidateGameFeatureData`가 문제를 찾으면 이유를 Error로 남기고 진단 `InvalidGameFeatureData`로 실패한다. 문제가 없으면 기본 쓰기다. 언어별 판은 받지 않는다. 기능은 원본 경로로 데이터를 찾기 때문이다.
 - `AssetManager::HasBundle(asset, name)`을 더한다. 빈 bundle은 매니페스트에 없고 `LoadPrimaryAsset`은 없는 이름을 거부하므로, 있는 것만 골라 부른다.
 
 ## 6.4 상태 기계(MG6c)
@@ -137,7 +145,7 @@ Sparks 클래스는 에셋이 아니라 프로그램에 들어 있으므로 컴�
 시험은 5.9절 목록에 다음을 더한다.
 
 - 목록: 기능·의존·소유자·폴더, 프로젝트 없음, 깨진 기술자, 게임 타깃에서만 꺼진 플러그인, 서버가 플러그인의 태그와 액션 이름을 읽음.
-- bundle: 하위 객체의 필드가 태그가 됨, 하위 객체의 하위 객체, `EditorOnly` 필드는 빠짐.
-- 쿠킹: 데이터 에셋이 저절로 뿌리가 됨, 없으면 오류, 대상에서 꺼지면 보지 않음.
+- bundle: 하위 객체의 필드가 태그가 됨, 하위 객체의 하위 객체, `EditorOnly` 필드와 `EditorOnly` 클래스의 부분 트리는 빠짐, 저장한 파일의 태그, `HasBundle`의 있음·없음·PrimaryAsset 아님.
+- 쿠킹: 데이터 에셋이 저절로 뿌리가 됨, 없거나 빠지면 오류, 부분 쿠킹은 표시만, 대상에서 꺼지면 보지 않음, `Content` 없는 기능, 처리기가 null 항목·빠지는 클래스·action의 문제를 알림.
 - 걸음: 한 프레임 상한, hook 안의 목표 바꾸기, 목표를 서로 뒤집는 hook, 이미 그 상태인 요청의 답, 종료 때 붙잡힌 기능.
 - 시작: 첫 맵의 Actor가 컴포넌트를 처음부터 가짐, 하나가 실패해도 나머지가 켜짐.

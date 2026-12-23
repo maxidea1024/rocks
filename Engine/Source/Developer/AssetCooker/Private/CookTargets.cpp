@@ -65,6 +65,22 @@ bool CookPathKeyMatches(CookPathKind kind, StringView key, StringView entryKey) 
            entryKey.Data()[key.ByteCount()] == '/';
 }
 
+// 게임 기능 mount의 데이터 에셋 비교 키("fishing/fishing")를 out에 쓴다
+// (Docs/Design/ModularGameplay 6.3절).
+Result<void> MakeFeatureDataKey(const ProjectLayout& layout, AssetMount mount,
+                                String& out) noexcept {
+    const StringView key = layout.MountKey(mount);
+    if (auto assigned = out.TryAssign(key); !assigned) {
+        return assigned;
+    }
+
+    if (auto appended = out.TryAppend("/"); !appended) {
+        return appended;
+    }
+
+    return out.TryAppend(key);
+}
+
 // 규칙 타입 조회다(미등록은 InvalidArgument — 설정 위반).
 Result<TypeId> AcquireRuleType(TypeRegistry& types, StringView name) noexcept {
     auto wanted = types.AcquireByToolName(Span<const char>(name.Data(), name.ByteCount()));
@@ -565,7 +581,76 @@ private:
         }
     }
 
-    // PrimaryAsset 규칙에 맞는 항목을 모은다(전체·부분 모두 — PrimaryAsset 표시에 쓴다).
+    // entry를 PrimaryAsset으로 표시한다(두 번 표시해도 한 번이다).
+    Result<void> MarkPrimary(const AssetIndexEntry& entry) noexcept {
+        auto added = primary_.Add(entry.id);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        return added.Value() == InsertOutcome::Inserted ? primaryList_.TryPushBack(&entry)
+                                                        : Result<void>::Success();
+    }
+
+    // 게임 기능 마운트의 데이터 에셋 `/<기능>/<기능>`을 PrimaryAsset으로 표시한다
+    // (Docs/Design/ModularGameplay 6.3절). 전체 쿠킹에서 없거나(같은 경로 파일이 둘이어도)
+    // 제외 대상이면 오류 진단과 Log Error 한 줄이다. 부분 쿠킹과 에디터 원천은 표시만 한다.
+    // 대상에서 꺼지는 플러그인은 보지 않는다.
+    Result<void> MarkGameFeatureData() noexcept {
+        const bool full = !source_ && request_.paths.IsEmpty();
+        for (usize index = 0; index < layout_.MountCount(); ++index) {
+            const AssetMount mount = AssetMountAt(index);
+            if (!layout_.IsGameFeature(mount) || IsDisabledMount(mount)) {
+                continue;
+            }
+
+            const StringView name = layout_.MountName(mount);
+            String text(allocator_);
+            if (!text.TryAssign(name) || !text.TryAppend(name)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            auto path = layout_.ParsePath(text.View());
+            if (!path) {
+                return Result<void>::Failure(path.Error());
+            }
+
+            // FindByPath의 오류는 NotFound·AlreadyExists뿐이다.
+            auto found = request_.index->FindByPath(path.Value());
+            if (!found) {
+                if (full) {
+                    Diagnose(AssetDiagnosticCode::MissingDependency, false, {}, {},
+                             static_cast<uint32>(index));
+                    Log::Error(LogCookTargets, "Game feature mount {Mount} {Reason} {Path}", name,
+                               found.Error() == ErrorCode::AlreadyExists
+                                   ? StringView("has several package files for its data asset")
+                                   : StringView("has no data asset"),
+                               text.View());
+                }
+
+                continue;
+            }
+
+            const AssetIndexEntry& entry = *found.Value();
+            if (full && !entry.duplicateId && IsNever(entry)) {
+                Diagnose(AssetDiagnosticCode::NeverCookReferenced, false, entry.id, {},
+                         static_cast<uint32>(index));
+                Log::Error(LogCookTargets,
+                           "The data asset {Path} of game feature mount {Mount} is excluded by "
+                           "neverCook or an editor-only class",
+                           entry.path.View(), name);
+            }
+
+            if (auto marked = MarkPrimary(entry); !marked) {
+                return marked;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // PrimaryAsset 규칙에 맞는 항목과 게임 기능의 데이터 에셋을 모은다(전체·부분 모두 —
+    // PrimaryAsset 표시에 쓴다).
     Result<void> MarkPrimaryAssets() noexcept {
         for (const PrimaryAssetRule& rule : request_.settings->primaryAssets) {
             const StringView name = rule.type.View();
@@ -597,17 +682,14 @@ private:
                     continue;
                 }
 
-                auto added = primary_.Add(entry->id);
-                if (!added) {
-                    return Result<void>::Failure(added.Error());
-                }
-
-                if (added.Value() == InsertOutcome::Inserted) {
-                    if (auto pushed = primaryList_.TryPushBack(entry); !pushed) {
-                        return pushed;
-                    }
+                if (auto marked = MarkPrimary(*entry); !marked) {
+                    return marked;
                 }
             }
+        }
+
+        if (auto marked = MarkGameFeatureData(); !marked) {
+            return marked;
         }
 
         algo::Sort(primaryList_.View(),
@@ -1146,7 +1228,7 @@ Result<bool> IsCookEditorOnlyType(TypeRegistry& types, TypeId type) noexcept {
 
 CookPrimaryAssetJudge::CookPrimaryAssetJudge(Allocator& allocator) noexcept
     : allocator_(&allocator), ruleTypes_(allocator), ruleEnds_(allocator), keys_(allocator),
-      kinds_(allocator) {
+      kinds_(allocator), featureKeys_(allocator) {
 }
 
 Result<void> CookPrimaryAssetJudge::Initialize(const ProjectLayout& layout, TypeRegistry& types,
@@ -1185,11 +1267,25 @@ Result<void> CookPrimaryAssetJudge::Initialize(const ProjectLayout& layout, Type
         }
     }
 
+    for (usize index = 0; built && index < layout.MountCount(); ++index) {
+        const AssetMount mount = AssetMountAt(index);
+        if (!layout.IsGameFeature(mount)) {
+            continue;
+        }
+
+        String key(*allocator_);
+        built = MakeFeatureDataKey(layout, mount, key);
+        if (built) {
+            built = featureKeys_.TryPushBack(Move(key));
+        }
+    }
+
     if (!built) {
         ruleTypes_.Clear();
         ruleEnds_.Clear();
         keys_.Clear();
         kinds_.Clear();
+        featureKeys_.Clear();
         return built;
     }
 
@@ -1201,6 +1297,12 @@ Result<void> CookPrimaryAssetJudge::Initialize(const ProjectLayout& layout, Type
 Result<bool> CookPrimaryAssetJudge::Judge(const AssetIndexEntry& entry) const noexcept {
     if (!ready_) {
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const String& key : featureKeys_) {
+        if (entry.key.View() == key.View()) {
+            return Result<bool>::Success(true);
+        }
     }
 
     usize begin = 0;

@@ -364,6 +364,11 @@ AssetMountOwner ProjectLayout::MountOwner(AssetMount mount) const noexcept {
     return plugin != nullptr ? plugin->owner : AssetMountOwner::Project;
 }
 
+bool ProjectLayout::IsGameFeature(AssetMount mount) const noexcept {
+    const PluginMount* plugin = FindPlugin(mount);
+    return plugin != nullptr && plugin->gameFeature;
+}
+
 bool ProjectLayout::CanReference(AssetMount from, AssetMount to) const noexcept {
     if (!HasMount(from) || !HasMount(to)) {
         return false;

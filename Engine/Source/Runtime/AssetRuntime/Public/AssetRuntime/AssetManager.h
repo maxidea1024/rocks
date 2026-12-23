@@ -497,6 +497,18 @@ public:
     Result<DeferredCommand> RunWhenReady(AssetId asset, NotReadyPolicy policy, AssetScope* scope,
                                          DeferredRun&& run, DeferredFail&& fail) noexcept;
 
+    // PrimaryAsset asset에 name bundle이 있는지다(이름은 caseless). 구성원이 없는 bundle은 쿠킹
+    // 매니페스트에 남지 않으므로, 어느 이름이 있을지 모르면 LoadPrimaryAsset 전에 이것으로 고른다.
+    // 이미 메모리에 있는지는 보지 않는다.
+    //
+    // 예:
+    //   auto client = manager.HasBundle(feature, "Client");
+    //   if (client && client.Value()) { /* bundles에 "Client"를 넣는다 */ }
+    //
+    // 오류: PrimaryAsset이 아닌 항목 InvalidArgument, 매니페스트(준비자가 있으면 색인)에 없는 id
+    // NotFound, 시작 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown, 할당 실패.
+    Result<bool> HasBundle(AssetId asset, StringView name) const noexcept;
+
     // PrimaryAsset과 지정 bundle 구성원을 요청한다(11.7절 10, UE UAssetManager::LoadPrimaryAsset).
     // bundle 이름은 caseless로 찾고 bundle 사이 구성원 중복은 한 번만 요청한다. 오류:
     // PrimaryAsset이 아닌 항목 InvalidArgument, 없는 bundle 이름 NotFound(진단 asset = 대표),

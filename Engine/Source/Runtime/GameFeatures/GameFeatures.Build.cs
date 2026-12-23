@@ -1,0 +1,17 @@
+using Rocks.Build;
+using Rocks.Build.Rules;
+
+// Game feature module (Docs/Design/ModularGameplay chapters 5 and 6, stage MG6): the counterpart of the UE GameFeatures plugin. A game feature is a
+// plugin whose descriptor has a gameFeature entry. Its data asset GameFeatureData lists the GameFeatureAction objects that run while the
+// feature is on and the assets to load first. The generated headers are <GameFeatures/*.generated.h>, the module registration is
+// RegisterGameFeaturesTypes and the identity spec is GameFeatures.rocksids.json.
+public sealed class GameFeatures : EngineModuleRules
+{
+    protected override string ModuleName => "GameFeatures";
+
+    // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
+    protected override UnityMode Unity => UnityMode.On;
+
+    // AssetRuntime: the asset base of the data asset.
+    protected override string[] PublicDependencies => ["ObjectRuntime", "AssetRuntime"];
+}

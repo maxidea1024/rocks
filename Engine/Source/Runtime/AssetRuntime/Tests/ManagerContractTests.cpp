@@ -131,6 +131,7 @@ TEST(AssetManager_UninitializedAndBadConfig) {
     CHECK(ErrorOf(idle.OnReady(primary, TaskLane::Game, PrimaryReadyCallback())) ==
           ErrorCode::InvalidArgument);
     CHECK(ErrorOf(idle.EstimatePrimaryAsset(FixedId(1), {})) == ErrorCode::InvalidArgument);
+    CHECK(ErrorOf(idle.HasBundle(FixedId(1), "Visual")) == ErrorCode::InvalidArgument);
     CHECK(ErrorOf(idle.Describe(snapshot)) == ErrorCode::InvalidArgument);
     CHECK(idle.Shutdown());
 
@@ -389,6 +390,7 @@ TEST(AssetManager_AfterShutdown) {
                                             NoRun(env.allocator), NoFail(env.allocator))) ==
           ErrorCode::ShuttingDown);
     CHECK(ErrorOf(rig.manager->LoadPrimaryAsset(FixedId(1), {})) == ErrorCode::ShuttingDown);
+    CHECK(ErrorOf(rig.manager->HasBundle(FixedId(1), "Visual")) == ErrorCode::ShuttingDown);
     CHECK(ErrorOf(rig.manager->Pump()) == ErrorCode::ShuttingDown);
     CHECK(ErrorOf(scope.Value().Revoke()) == ErrorCode::None);
 }

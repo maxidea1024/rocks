@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureData::actions",
+      "id": "aaa4056392384d18b76429962c102a71",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureData::clientPreload",
+      "id": "4fb6761403b84d0293d324a43c6ce879",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureData::preload",
+      "id": "fac330c139cd46f082bca6df40ca006b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureData::serverPreload",
+      "id": "00cc29b7ff7b41038825af0be19ef789",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GameFeatureAction",
+      "id": "3b139d3eaea545f0a6ef7bd47851dd50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GameFeatureData",
+      "id": "8113429d43384cb3b25b7de982c422bf",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

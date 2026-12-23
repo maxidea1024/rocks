@@ -278,6 +278,35 @@ uint32 AssetManager::Impl::DeliverPrimary() noexcept {
     return delivered;
 }
 
+Result<bool> AssetManager::HasBundle(AssetId asset, StringView name) const noexcept {
+    if (impl_ == nullptr) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Result<bool>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.shutDown) {
+        return Result<bool>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    // 항목의 오류를 먼저 가른다. 그 뒤의 NotFound는 bundle이 없다는 뜻뿐이다.
+    Array<AssetId> members(impl.allocator);
+    if (auto primary = impl.ResolvePrimary(asset, {}, members, nullptr); !primary) {
+        return Result<bool>::Failure(primary.Error());
+    }
+
+    const StringView names[] = {name};
+    auto found = impl.ResolvePrimary(asset, names, members, nullptr);
+    if (!found && found.Error() != ErrorCode::NotFound) {
+        return Result<bool>::Failure(found.Error());
+    }
+
+    return Result<bool>::Success(static_cast<bool>(found));
+}
+
 Result<PrimaryAssetTicket> AssetManager::LoadPrimaryAsset(AssetId asset,
                                                           Span<const StringView> bundles,
                                                           LoadPriority priority, AssetScope* scope,

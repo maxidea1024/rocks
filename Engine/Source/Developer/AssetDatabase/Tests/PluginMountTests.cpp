@@ -425,12 +425,19 @@ TEST(ProjectCookPluginMounts_Disabled) {
     CHECK(!gameOnly && gameOnly.Error() == ErrorCode::InvalidArgument);
     CHECK(cook.ErrorText().Contains("Rain.rocksplugin") &&
           cook.ErrorText().Contains("enable it for the Editor target"));
-    // Content가 없으면 쿠킹할 것이 없으니 된다.
+    // Content가 없으면 쿠킹할 것이 없으니 된다. 게임 기능은 데이터 에셋이 있어야 하므로 오류다.
     REQUIRE(disk.WritePlugin("Project", "Mist", false));
     REQUIRE(
         disk.WriteProject("{ \"name\": \"Mist\", \"enabled\": true, \"targets\": [\"Game\"] }"));
     REQUIRE(MountProjectPlugins(disk.layout, error));
     CHECK(cook.Collect(disk.layout, "Windows") && cook.Disabled().IsEmpty());
+    REQUIRE(disk.WritePlugin("Project", "Mist", false,
+                             ", \"gameFeature\": { \"initialState\": \"Registered\" }"));
+    REQUIRE(disk.WriteProject("{ \"name\": \"Mist\", \"enabled\": true }"));
+    REQUIRE(MountProjectPlugins(disk.layout, error));
+    auto feature = cook.Collect(disk.layout, "Windows");
+    CHECK(!feature && feature.Error() == ErrorCode::InvalidArgument &&
+          cook.ErrorText().Contains("/Mist/Mist"));
 }
 
 // 색인(4.8절 6): 모든 플러그인 마운트를 훑고 조회·목록·한 파일 갱신이 그 마운트만 본다. 마운트를

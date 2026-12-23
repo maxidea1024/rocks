@@ -2486,10 +2486,9 @@ Result<void> EditorPackageSet::PlanHookOutputs(const EditorPackageInfo& info, As
         Result<void> step = config_.hooks->CollectTags(*registry_, access, representative.Value(),
                                                        typeId, asset, tags);
         // bundle 태그는 모든 에셋에 쓴다(필드 지정자 AssetBundles — PrimaryAsset 여부는 쿠킹
-        // 설정이 정하므로 저장 때 알 수 없다, AS 10.2절 A4e2b).
+        // 설정이 정하므로 저장 때 알 수 없다, AS 10.2절 A4e2b). 하위 객체의 필드도 본다.
         if (step) {
-            step =
-                CollectAssetBundleTags(*registry_, access, representative.Value(), allocator, tags);
+            step = CollectPackageBundleTags(*registry_, access, info.package, allocator, tags);
         }
 
         // 임포터 태그(A2f3a UXR8): 이번에 쓸 기록이 소유 기록이면 그 태그를 그대로 낸다(소스가
