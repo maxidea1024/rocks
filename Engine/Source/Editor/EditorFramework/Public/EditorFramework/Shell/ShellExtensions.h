@@ -12,6 +12,7 @@
 #include <EditorFramework/Shell/ReferenceViewerExtension.h>
 #include <EditorFramework/Shell/ShellExtensionToken.h>
 #include <EditorFramework/Thumbnails/AssetThumbnailExtension.h>
+#include <EditorFramework/Thumbnails/AssetThumbnailStage.h>
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -358,7 +359,17 @@ public:
     // type에 정확히 등록한 썸네일이다(없으면 null — 등록을 놓을 때까지 산다).
     const AssetThumbnailExtension* FindAssetThumbnail(TypeId type) const noexcept;
 
-    // 썸네일 등록이 바뀔 때마다 오른다(썸네일 서비스가 그림을 다시 고른다).
+    // 장면으로 그리는 썸네일의 무대를 만드는 법을 등록한다(52.4절 3 — 하나). 토큰을 놓으면 등록을
+    // 놓는다. 오류: 함수 없음 InvalidArgument, 이미 있음 AlreadyExists.
+    Result<ShellExtensionToken>
+    RegisterAssetThumbnailStage(AssetThumbnailStageExtension&& extension) noexcept;
+
+    // 등록한 무대다(없으면 null — 등록을 놓을 때까지 산다).
+    const AssetThumbnailStageExtension* FindAssetThumbnailStage() const noexcept {
+        return stageHandle_ != 0 ? &thumbnailStage_ : nullptr;
+    }
+
+    // 썸네일이나 무대 등록이 바뀔 때마다 오른다(썸네일 서비스가 그림을 다시 고른다).
     uint64 AssetThumbnailRevision() const noexcept {
         return thumbnailRevision_;
     }
@@ -476,6 +487,9 @@ private:
     Array<PreSaveEntry> preSaves_;
     // 썸네일 등록과 그 변경 수다.
     Array<UniquePtr<ThumbnailEntry>> thumbnails_;
+    AssetThumbnailStageExtension thumbnailStage_{};
+    // 무대 등록의 handle이다(0이면 등록이 없다).
+    uint64 stageHandle_ = 0;
     uint64 thumbnailRevision_ = 0;
     uint64 nextHandle_ = 1;
 };

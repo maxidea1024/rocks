@@ -23,7 +23,9 @@
 #include <EditorFramework/Shell/AssetPreSaveExtension.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMaterial/MaterialEditorIds.h>
+#include <EditorViewport/EditorPreviewAssets.h>
 #include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/MeshThumbnail.h>
 
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/EditorPackageSet.h>
@@ -37,6 +39,8 @@
 #include <Localization/Loc.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialInstance.generated.h>
+#include <Material/MaterialInstance.h>
 #include <MaterialCook/MaterialCookCatalog.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialReferenceSync.h>
@@ -66,6 +70,11 @@ constexpr TextLiteral MaterialEditorDisplayText = Loc("MaterialEditor.Name", "Ma
 constexpr uint32 MaterialEditorWindowWidth = 1000;
 constexpr uint32 MaterialEditorWindowHeight = 600;
 constexpr uint32 MaterialEditorLayoutVersion = 1;
+// 머티리얼 썸네일(구)의 카메라 방향(도 — UE 궤도 −35·−180)과 그리는 법의 판이다(그림이 달라지게
+// 고치면 올린다).
+constexpr double MaterialThumbnailPitch = -35.0;
+constexpr double MaterialThumbnailYaw = -90.0;
+constexpr uint32 MaterialThumbnailVersion = 1;
 
 // 명령 문구다(5.8절 ME1c2 세부 2 — UE FMaterialEditorCommands CameraHome, 범주는 UE 문맥 표시
 // 이름).
@@ -208,7 +217,27 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
         return Result<void>::Failure(preSave.Error());
     }
 
+    // 머티리얼과 인스턴스는 같은 구에 입혀 찍는다(Docs/Design/RocksStrata 52.4절 3).
+    const TypeId thumbnailTypes[] = {material, ObjectTypeIdOf<MaterialInstance>()};
+    auto thumbnail = shell.extensions.RegisterAssetThumbnail(
+        Span<const TypeId>(thumbnailTypes),
+        {.make = AssetThumbnailMaker::CreateLambda([](const AssetThumbnailArgs& args) noexcept {
+             return MakeMeshThumbnail(args, {.mesh = PreviewSphereMeshId,
+                                             .material = args.asset,
+                                             .pitch = MaterialThumbnailPitch,
+                                             .yaw = MaterialThumbnailYaw});
+         }),
+         .version = MaterialThumbnailVersion,
+         .lease = lease});
+    if (!thumbnail) {
+        Log::Error(LogEditorMaterial, "The material thumbnails could not be registered ({Error})",
+                   ErrorCodeName(thumbnail.Error()));
+        unwind();
+        return Result<void>::Failure(thumbnail.Error());
+    }
+
     kind_ = Move(kind.Value());
+    thumbnail_ = Move(thumbnail.Value());
     editor_ = Move(editor.Value());
     preSave_ = Move(preSave.Value());
     extensions_ = &shell.extensions;
@@ -218,6 +247,7 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
 }
 
 void MaterialEditorRegistration::Release() noexcept {
+    thumbnail_.Reset();
     // 편집기 등록을 먼저 놓는다(host가 그 창 내용을 놓는다 — 내용은 catalog 등록부를 가리킨다).
     editor_.Reset();
     preSave_.Reset();

@@ -17,14 +17,14 @@ ShellExtensions::~ShellExtensions() noexcept {
                              (pathPickerHandle_ != 0 ? 1u : 0u) +
                              (referenceViewerHandle_ != 0 ? 1u : 0u);
     if (!entries_.IsEmpty() || !pages_.IsEmpty() || factories != 0 || !preSaves_.IsEmpty() ||
-        !editors_.IsEmpty() || !thumbnails_.IsEmpty()) {
+        !editors_.IsEmpty() || !thumbnails_.IsEmpty() || stageHandle_ != 0) {
         Log::Error(LogEditorFramework,
                    "The shell extension registry is destroyed with {Count} panel extension(s), "
                    "{Pages} gallery page(s), {Factories} asset details, picker, path picker or "
                    "reference viewer factories, {Editors} asset editor(s), {PreSaves} pre-save "
                    "hook(s) and {Thumbnails} asset thumbnail(s) still registered",
                    entries_.Size(), pages_.Size(), factories, editors_.Size(), preSaves_.Size(),
-                   thumbnails_.Size());
+                   thumbnails_.Size() + (stageHandle_ != 0 ? 1 : 0));
     }
 
     // 남은 hook 등록을 표보다 먼저 놓는다(표 소멸자는 남은 등록을 Fatal로 막는다). 원소마다

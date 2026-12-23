@@ -10,6 +10,7 @@
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/MeshEditorIds.h>
+#include <EditorViewport/MeshThumbnail.h>
 
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/Log.h>
@@ -43,6 +44,11 @@ constexpr TextLiteral SkeletalMeshEditorDisplayText =
 constexpr uint32 MeshEditorWindowWidth = 1000;
 constexpr uint32 MeshEditorWindowHeight = 600;
 constexpr uint32 MeshEditorLayoutVersion = 1;
+// 정적 메시 썸네일의 카메라 방향(도 — UE 궤도 −11.25·−157.5)과 그리는 법의 판이다(그림이 달라지게
+// 고치면 올린다).
+constexpr double MeshThumbnailPitch = -11.25;
+constexpr double MeshThumbnailYaw = -112.5;
+constexpr uint32 MeshThumbnailVersion = 1;
 
 // 종류별 등록 값이다.
 struct MeshEditorKindRow {
@@ -82,8 +88,8 @@ Result<void> MeshEditorRegistration::Register(const Shell& shell, ModuleLease le
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    // 명령 셋 → 종류·편집기(정적) → 종류·편집기(스킨) 순서다. 하나라도 실패하면 올린 것을 모두
-    // 놓는다(6.5절 3).
+    // 명령 셋 → 종류·편집기(정적) → 종류·편집기(스킨) → 썸네일 순서다. 하나라도 실패하면 올린 것을
+    // 모두 놓는다(6.5절 3).
     Result<void> ready = RegisterCommands(shell, lease);
     if (ready) {
         ready = RegisterKind(shell, MeshEditorKind::Static, lease, staticKind_, staticEditor_);
@@ -92,6 +98,10 @@ Result<void> MeshEditorRegistration::Register(const Shell& shell, ModuleLease le
     if (ready) {
         ready =
             RegisterKind(shell, MeshEditorKind::Skeletal, lease, skeletalKind_, skeletalEditor_);
+    }
+
+    if (ready) {
+        ready = RegisterThumbnail(shell, lease);
     }
 
     if (!ready) {
@@ -109,6 +119,7 @@ void MeshEditorRegistration::Release() noexcept {
 }
 
 void MeshEditorRegistration::ReleaseTokens() noexcept {
+    thumbnail_.Reset();
     // 편집기 등록을 먼저 놓는다(host가 그 창 내용을 놓는다).
     staticEditor_.Reset();
     skeletalEditor_.Reset();
@@ -200,6 +211,27 @@ Result<void> MeshEditorRegistration::RegisterKind(const Shell& shell, MeshEditor
     }
 
     editorToken = Move(editor.Value());
+    return Result<void>::Success();
+}
+
+Result<void> MeshEditorRegistration::RegisterThumbnail(const Shell& shell,
+                                                       const ModuleLease& lease) noexcept {
+    const TypeId types[] = {ObjectTypeIdOf<StaticMesh>()};
+    auto thumbnail = shell.extensions.RegisterAssetThumbnail(
+        Span<const TypeId>(types),
+        {.make = AssetThumbnailMaker::CreateLambda([](const AssetThumbnailArgs& args) noexcept {
+             return MakeMeshThumbnail(
+                 args, {.mesh = args.asset, .pitch = MeshThumbnailPitch, .yaw = MeshThumbnailYaw});
+         }),
+         .version = MeshThumbnailVersion,
+         .lease = lease});
+    if (!thumbnail) {
+        Log::Error(LogEditorMesh, "The static mesh thumbnails could not be registered ({Error})",
+                   ErrorCodeName(thumbnail.Error()));
+        return Result<void>::Failure(thumbnail.Error());
+    }
+
+    thumbnail_ = Move(thumbnail.Value());
     return Result<void>::Success();
 }
 

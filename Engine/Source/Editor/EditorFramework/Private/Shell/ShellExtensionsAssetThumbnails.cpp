@@ -65,7 +65,30 @@ const AssetThumbnailExtension* ShellExtensions::FindAssetThumbnail(TypeId type) 
     return nullptr;
 }
 
+Result<ShellExtensionToken>
+ShellExtensions::RegisterAssetThumbnailStage(AssetThumbnailStageExtension&& extension) noexcept {
+    if (!extension.make.IsBound()) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (stageHandle_ != 0) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    stageHandle_ = nextHandle_++;
+    thumbnailStage_ = Move(extension);
+    ++thumbnailRevision_;
+    return Result<ShellExtensionToken>::Success(ShellExtensionToken(*this, stageHandle_));
+}
+
 bool ShellExtensions::ReleaseThumbnail(uint64 handle) noexcept {
+    if (handle != 0 && handle == stageHandle_) {
+        stageHandle_ = 0;
+        thumbnailStage_ = {};
+        ++thumbnailRevision_;
+        return true;
+    }
+
     for (usize at = 0; at < thumbnails_.Size(); ++at) {
         if (thumbnails_[at]->handle == handle) {
             (void)thumbnails_.TryRemoveAt(at);

@@ -9,16 +9,23 @@
 #include <Platform/Clock.h>
 #include <UiFramework/Lists/ListView.h>
 
-// Asset Browser 본체의 썸네일 검사다(Docs/Design/RocksStrata 52.6절): 텍스처만 있는 엔진 폴더를
-// 타일로 열고, 보이는 타일의 그림이 모두 다 나타나면 찍는다.
+// Asset Browser 본체의 썸네일 검사다(Docs/Design/RocksStrata 52.6절): 텍스처·정적 메시·머티리얼이
+// 있는 엔진 폴더를 차례로 타일로 열고, 보이는 타일의 그림이 모두 다 나타나면 찍는다.
 namespace rocks::editor {
 
 namespace {
 
-constexpr StringView ThumbnailsCaptureFileName = "AssetThumbnails.ppm";
-// 텍스처만 있는 폴더의 에셋 하나다(비교 키).
-constexpr StringView ThumbnailCheckAsset = "engine/editor/sprites/s_pointlight";
-// 처음 만들 때 텍스처 쿠킹을 기다리는 상한(초)이다(실패 판정만 — 준비 신호로 끝난다).
+// 여는 폴더의 에셋 하나(비교 키)와 찍는 파일이다. 폴더의 에셋은 모두 썸네일이 있는 종류다.
+struct ThumbnailCheckFolder {
+    StringView asset;
+    StringView capture;
+};
+
+constexpr ThumbnailCheckFolder ThumbnailCheckFolders[] = {
+    {"engine/editor/sprites/s_pointlight", "AssetThumbnails.ppm"},
+    {"engine/basicshapes/sphere", "AssetThumbnailMeshes.ppm"},
+    {"engine/editor/preview/m_previewfloor", "AssetThumbnailMaterials.ppm"}};
+// 처음 만들 때 쿠킹과 셰이더를 기다리는 상한(초)이다(실패 판정만 — 준비 신호로 끝난다).
 constexpr double ThumbnailReadySeconds = 300.0;
 
 // 화면에 놓인 타일 수와 그 가운데 그림이 다 나타난 수다.
@@ -50,12 +57,22 @@ bool AssetBrowserView::CheckThumbnails(const PanelSelfCheckContext& context) noe
         return true;
     }
 
-    const uint32 found = model_.FindItemByKey(ThumbnailCheckAsset);
+    bool passed = true;
+    for (const ThumbnailCheckFolder& folder : ThumbnailCheckFolders) {
+        passed = CheckThumbnailFolder(context, folder.asset, folder.capture) && passed;
+    }
+
+    return passed;
+}
+
+bool AssetBrowserView::CheckThumbnailFolder(const PanelSelfCheckContext& context, StringView asset,
+                                            StringView capture) noexcept {
+    const uint32 found = model_.FindItemByKey(asset);
     if (found == AssetBrowserNoItem) {
         Log::Error(LogAssetBrowser,
                    "Shell self-test check failed: the asset {Asset} for the thumbnail check is "
                    "not indexed",
-                   ThumbnailCheckAsset);
+                   asset);
         return false;
     }
 
@@ -69,8 +86,8 @@ bool AssetBrowserView::CheckThumbnails(const PanelSelfCheckContext& context) noe
         if (elapsed > ThumbnailReadySeconds || !context.drawFrames.Execute()) {
             Log::Error(LogAssetBrowser,
                        "Shell self-test check failed: only {Shown} of {Tiles} asset thumbnails "
-                       "were shown",
-                       count.shown, count.tiles);
+                       "were shown next to {Asset}",
+                       count.shown, count.tiles, asset);
             return false;
         }
 
@@ -78,9 +95,10 @@ bool AssetBrowserView::CheckThumbnails(const PanelSelfCheckContext& context) noe
         CountThumbnails(*AssetView(), count);
     } while (count.tiles == 0 || count.shown < count.tiles);
 
-    if (!context.capture.Execute(ThumbnailsCaptureFileName)) {
+    if (!context.capture.Execute(capture)) {
         Log::Error(LogAssetBrowser,
-                   "Shell self-test check failed: the asset thumbnails were not captured");
+                   "Shell self-test check failed: the asset thumbnails were not captured to {File}",
+                   capture);
         return false;
     }
 

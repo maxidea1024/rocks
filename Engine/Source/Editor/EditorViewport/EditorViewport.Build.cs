@@ -29,6 +29,9 @@ public sealed class EditorViewport : EngineModuleRules
     // EditorShellApi and ModuleLoader: the module start context that finds the shell (section 37.12 item 3). Config: the preview user settings
     // (section 48.3 STD309). ToolElements and PlatformWindow: the viewport tool bar, its number boxes (clipboard) and the remote session check.
     // WorldIntegration: the static mesh components of the preview sky and floor (section 48.4 item 3).
+    // Mesh, Material and MaterialSchema: the mesh and material thumbnails (section 52.4 items 3 and 7).
     protected override string[] PrivateDependencies =>
-        ["EditorShellApi", "ModuleLoader", "Config", "ToolElements", "PlatformWindow", "WorldIntegration"];
+    [
+        "EditorShellApi", "ModuleLoader", "Config", "ToolElements", "PlatformWindow", "WorldIntegration", "Mesh", "Material", "MaterialSchema"
+    ];
 }

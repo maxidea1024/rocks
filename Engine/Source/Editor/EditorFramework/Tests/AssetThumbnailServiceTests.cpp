@@ -91,7 +91,7 @@ TEST(AssetThumbnailService_PaintsInRequestOrder) {
     AssetThumbnailToken axle = rig.Request(AxleId);
     AssetThumbnailToken cart = rig.Request(CartId);
     for (uint32 step = 0; step < 8; ++step) {
-        rig.service->Tick();
+        rig.service->Tick(rig.now);
     }
 
     CHECK(rig.jobs.live == 1);
@@ -129,7 +129,7 @@ TEST(AssetThumbnailService_WaitsForGateAndSavedContent) {
     // 만드는 도중에 고치면 결과를 쓰지 않는다.
     rig.edited = AssetId{};
     rig.jobs.isReady = false;
-    rig.service->Tick();
+    rig.service->Tick(rig.now);
     REQUIRE(rig.jobs.live == 1);
     rig.edited = FixedId(AxleId);
     rig.Settle();
@@ -181,7 +181,7 @@ TEST(AssetThumbnailService_KeepsOldImageUntilReplaced) {
     rig.jobs.isReady = false;
     REQUIRE(rig.Save(AxleId, 7));
     for (uint32 step = 0; step < 8; ++step) {
-        rig.service->Tick();
+        rig.service->Tick(rig.now);
     }
 
     REQUIRE(rig.jobs.live == 1);
@@ -207,10 +207,10 @@ TEST(AssetThumbnailService_DropsStaleRead) {
     REQUIRE(rig.store.saved.TryPushBack(rig.KeyOf(AxleId)));
     rig.store.finishReads = false;
     AssetThumbnailToken axle = rig.Request(AxleId);
-    rig.service->Tick();
+    rig.service->Tick(rig.now);
     CHECK(rig.store.reads == 1);
     REQUIRE(rig.Save(AxleId, 4));
-    rig.service->Tick();
+    rig.service->Tick(rig.now);
     CHECK(rig.StateOf(AxleId) == AssetThumbnailState::Pending);
 
     rig.store.finishReads = true;
@@ -236,12 +236,12 @@ TEST(AssetThumbnailService_FollowsRegistrations) {
     rig.jobs.isReady = false;
     REQUIRE(rig.Save(WheelId, 2));
     for (uint32 step = 0; step < 8; ++step) {
-        rig.service->Tick();
+        rig.service->Tick(rig.now);
     }
 
     REQUIRE(rig.jobs.live == 1);
     rig.token.Reset();
-    rig.service->Tick();
+    rig.service->Tick(rig.now);
     CHECK(rig.jobs.live == 0);
     CHECK(rig.StateOf(AxleId) == AssetThumbnailState::Unavailable);
     CHECK(rig.StateOf(WheelId) == AssetThumbnailState::Unavailable);
@@ -280,7 +280,7 @@ TEST(AssetThumbnailService_TrimsUnusedImages) {
         rig.Settle();
     }
 
-    rig.service->Tick();
+    rig.service->Tick(rig.now);
     CHECK(rig.renderer.LiveTextures() == editor::AssetThumbnailCacheCount);
     CHECK(rig.StateOf(AxleId) == AssetThumbnailState::Ready);
     CHECK(rig.StateOf(WheelId) == AssetThumbnailState::Unavailable);
@@ -295,7 +295,7 @@ TEST(AssetThumbnailService_TokenOutlivesService) {
     AssetThumbnailToken axle = rig.Request(AxleId);
     rig.jobs.isReady = false;
     for (uint32 step = 0; step < 8; ++step) {
-        rig.service->Tick();
+        rig.service->Tick(rig.now);
     }
 
     REQUIRE(rig.jobs.live == 1);

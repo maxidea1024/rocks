@@ -1,6 +1,6 @@
 # Rocks Strata — 52. 에셋 썸네일(ST8b 상세 설계)
 
-개정 3(2026-12-23 — 요소와 타일을 ST8b1로). [22장](22-AssetBrowser.ko.md) Asset Browser의 타일, 에셋 선택기, Inspector 에셋 칸이 함께 쓰는 썸네일의 기준이다. 선행 요청 SP-RN4(썸네일 렌더와 캐시)를 이 장이 대신한다. 새 렌더 요청은 없다. 장면은 [48장](48-AssetPreview.ko.md) 미리보기 바탕을, 텍스처는 [텍스처 편집기](../TextureEditor.ko.md)의 그리기 길을 쓴다.
+개정 4(2026-12-23 — ST8b2 구현 세부). [22장](22-AssetBrowser.ko.md) Asset Browser의 타일, 에셋 선택기, Inspector 에셋 칸이 함께 쓰는 썸네일의 기준이다. 선행 요청 SP-RN4(썸네일 렌더와 캐시)를 이 장이 대신한다. 새 렌더 요청은 없다. 장면은 [48장](48-AssetPreview.ko.md) 미리보기 바탕을, 텍스처는 [텍스처 편집기](../TextureEditor.ko.md)의 그리기 길을 쓴다.
 
 ## 52. 에셋 썸네일
 
@@ -17,7 +17,7 @@ UE 5.8(`Engine/Source/Editor/` 아래):
 | 보이는 타일이 먼저이고, 위아래로 모두 64칸을 미리 준비한다 | `SAssetView.cpp` 1295행, 5580–5654행 |
 | 그림이 준비되면 0.25초 QuadOut으로 나타난다. 그전에는 종류 그림이다. 아래쪽 2픽셀 띠가 종류 색이다 | `AssetThumbnail.cpp` `SAssetThumbnail::Construct` |
 | 장면은 빛 셋, 하늘 구, 하늘 cube, 바닥이다. 화각은 30도, 거리는 경계 구 반지름 × 1.15가 화면에 차는 거리이고 48 cm보다 가깝지 않다 | `ThumbnailHelpers.cpp` `FThumbnailPreviewScene` |
-| 메시는 Pitch −11.25·Yaw −157.5, 머티리얼은 구에 Pitch −35·Yaw −180이다. UI 머티리얼처럼 평면이어야 하는 것은 정면 평면이다. 메시는 LOD 0으로 고정한다 | `SceneThumbnailInfo.cpp`, `SceneThumbnailInfoWithPrimitive.cpp`, `ThumbnailHelpers.cpp` |
+| 궤도 각은 메시가 Pitch −11.25·Yaw −157.5, 머티리얼은 구에 Pitch −35·Yaw −180이다. 이 yaw는 물체를 돌리는 각이라 카메라 yaw는 `90 − 궤도 yaw`다(메시 −112.5, 머티리얼 −90). UI 머티리얼처럼 평면이어야 하는 것은 정면 평면이다. 메시는 LOD 0으로 고정한다 | `SceneThumbnailInfo.cpp`, `SceneThumbnailInfoWithPrimitive.cpp`, `ThumbnailHelpers.cpp` |
 | 텍스처는 화면에 그대로 그린다. cube는 2:1로 펼친다. 알파는 UI 묶음 텍스처에서만 바둑판 위에 섞는다 | `TextureThumbnailRenderer.cpp` |
 | 타일 크기는 Tiny부터 Huge까지 여섯이고 Ctrl+휠로 바꾼다 | `SAssetView.cpp` 253행, 2956행 |
 
@@ -38,7 +38,7 @@ Rocks 코드:
 | STD343 | **편집을 방해하지 않는다.** Tryout이 돌거나, 끌기·메뉴가 진행 중이거나, 열린 화면의 콘텐츠를 로드하는 동안에는 새로 만들기를 시작하지 않는다. 저장된 그림 읽기는 멈추지 않는다 | 바로 만들기. 머티리얼 폴더를 열면 셰이더 컴파일이 화면을 밀어낸다 |
 | STD344 | **그리는 법은 편집기 모듈이 등록한다.** `ShellExtensions::RegisterAssetThumbnail(타입들, {만드는 함수, 판 번호})`다. 타입에 등록이 없으면 그 타입의 종류(`AssetKindRegistry::Find`)로 찾고, 그래도 없으면 종류 그림이다 | 셸이 타입을 하나씩 가리기. 종류를 더할 때마다 셸을 고친다. `AssetKindDesc`에 넣기 — 메시·머티리얼 종류는 셸이 등록하고 그리는 코드는 편집기 모듈에 있다 |
 | STD345 | **저장하지 않은 변경도 보인다.** 편집본([50장](50-UnsavedEdits.ko.md))이 있으면 편집본으로 만들고 메모리에만 둔다. 저장하면 파일에 쓴다 | 저장할 때만 — 편집기에서 바꾼 색이 타일에 늦게 보인다 |
-| STD346 | **만들기에 실패하면 종류 그림으로 두고 까닭을 Warning으로 남긴다.** 같은 열쇠로는 다시 만들지 않는다. 내용이 바뀌면 열쇠가 바뀌므로 다시 해 본다 | 프레임마다 다시 시도 |
+| STD346 | **만들기에 실패하면 종류 그림으로 두고 까닭을 Warning으로 남긴다.** 같은 열쇠로는 다시 만들지 않는다. 내용이 바뀌면 열쇠가 바뀌므로 다시 해 본다. 썸네일이나 무대의 등록이 바뀌어도 다시 해 본다 | 프레임마다 다시 시도 |
 | STD347 | **저장하지 않은 변경이 걸린 에셋은 파일에 쓰지 않는다.** 대상이나 의존 가운데 하나라도 편집본이 있으면 만들기를 미룬다(ST8b3부터는 메모리에만 만든다). 화면이 옛 판을 새 판으로 바꾸는 중일 때(`AssetManager::PendingRefreshes`)도 시작하지 않는다 | 그대로 만들기 — 편집본이나 옛 판의 그림이 저장된 내용의 열쇠로 남는다 |
 
 ### 52.3 구조
@@ -53,7 +53,7 @@ AssetThumbnailService (EditorFramework, 셸이 하나 가짐)
   ├ 파일: Intermediate/Thumbnails/<앞 두 글자>/<열쇠>.png — 읽기·쓰기는 워커
   └ 만들기: 한 번에 하나(편집기 모듈이 등록한 일감)
         ├ 텍스처: 텍스처 미리보기 그리기 길
-        └ 장면: 썸네일 World 하나(EditorPreviewScene)
+        └ 장면: 무대 하나(EditorViewport가 등록 — EditorPreviewScene)
 ```
 
 ### 52.4 세부
@@ -65,12 +65,15 @@ AssetThumbnailService (EditorFramework, 셸이 하나 가짐)
 
 **2. 열쇠.** 색인의 패키지 지문을 쓴다. 색인을 만들 때 이미 읽은 값이라 파일을 다시 읽지 않는다(`contentHash`는 파일 전체를 읽어야 한다). 의존은 id 순으로 모아 순서가 결과를 바꾸지 않게 한다. 색인에 없는 의존은 "없음"으로 넣는다. 그 에셋이 생기면 열쇠가 바뀐다.
 
-**3. 장면 그리기.**
-- World는 처음 쓸 때 만들고, 만들 것이 없는 채 30초가 지나면 놓는다.
+**3. 장면 그리기.** 정적 메시와 머티리얼은 무대(`AssetThumbnailStage`) 하나를 돌려 쓴다. 무대는 World 하나와 빛·하늘·바닥·카메라다.
+- 무대를 만드는 법은 `EditorViewport`가 `ShellExtensions::RegisterAssetThumbnailStage`로 등록한다. 서비스는 일감이 처음 달라고 할 때 만들고, 무대를 쓰는 일감 없이 30초가 지나면 놓는다. 에셋마다 World를 새로 만들지 않는다.
+- 일감은 무대에 대상 Actor를 놓고, 경계를 알면 `Frame(자세)`으로 바닥과 카메라를 맞추고, `Draw(타깃)`으로 그리게 한다. 끝나면 Actor를 거둔다.
 - 화각·거리·방향은 52.1의 UE 값이다. 빛·하늘·바닥은 미리보기 창과 같은 기본 프로필이다. 타일과 편집기에서 같은 에셋이 다르게 보이지 않는다. 사용자가 바꾼 프로필은 따르지 않는다. 그림이 사람마다 달라지기 때문이다.
-- 노출은 고정이다. 시간에 따라 쌓이는 효과(TAA·자동 노출·모션 블러)는 끈다.
-- 대상과 그 의존의 로드, 업로드, 셰이더가 모두 끝난 첫 프레임을 읽는다. 시간으로 기다리지 않는다. 로드 중인지는 썸네일 World만 본다.
-- 머티리얼은 구이고, UI 머티리얼은 정면 평면이다. 머티리얼 함수는 그림이 없다.
+- 노출은 고정이고 시간은 0이다. TAA 대신 FXAA를 쓴다(여러 프레임을 쌓지 않는다).
+- 로드·업로드·셰이더가 모두 끝난 뒤에 채운 프레임이 둘 이어지면 읽는다. 시간으로 기다리지 않는다. 로드 상태는 장면 전체의 것을 본다(`IsContentLoading`). 렌더 캐시는 World를 나누지 않는다. 다른 장면의 로드가 있으면 조금 늦을 뿐 그림은 같다.
+- 머티리얼은 구의 첫 슬롯에 넣는다. Surface 도메인만 그림을 만든다. 나머지 도메인은 메시에 입힐 수 없으므로 종류 그림이다. 머티리얼 함수도 그림이 없다.
+- 머티리얼을 풀지 못했거나 셰이더를 만들지 못했으면 실패다(STD346). 렌더러가 대신 그리는 기본 머티리얼을 그 머티리얼의 그림으로 남기지 않는다.
+- 만드는 함수나 일감이 `Unsupported`를 돌려주면 그림이 없는 에셋이다. Warning 대신 Info로 남긴다.
 
 **4. 텍스처 그리기.** 긴 변이 256인 그림이다. 비율을 지킨다(정사각형으로 채우지 않는다 — 남는 자리는 타일이 비운다). 짧은 변은 1보다 작아지지 않는다. cube는 텍스처 편집기와 같은 십자 펼침(4:3)이다. 배열·volume은 첫 장이다. 알파는 UI 묶음(`TextureGroup::UI`)일 때만 바둑판 위에 섞는다. 묶음은 `TextureRenderInfo::group`이 준다. HDR은 노출 0이다.
 
@@ -107,7 +110,7 @@ AssetThumbnailService (EditorFramework, 셸이 하나 가짐)
 - 줄: 보이는 것 먼저, 한 번에 하나, 사라진 요청 빼기, Tryout·끌기 중 시작하지 않음, 실패한 열쇠를 다시 만들지 않음.
 - 메모리·파일: 토큰이 쥔 그림은 남음, 상한을 넘으면 오래된 것부터 버림, 깨진 PNG를 지우고 다시 만듦, 쓰다 끊긴 임시 파일을 읽지 않음.
 - 서비스 시험은 만들기와 읽기를 가짜로 바꿔 순서를 직접 진행한다. 시간을 기다리지 않는다.
-- self-test: 텍스처·정적 메시·머티리얼이 있는 폴더를 열고 그림이 모두 준비된 뒤 타일을 `AssetThumbnails.ppm`으로 찍는다.
+- self-test: 텍스처(`/Engine/Editor/Sprites`)·정적 메시(`/Engine/BasicShapes`)·머티리얼(`/Engine/Editor/Preview`) 폴더를 차례로 열고, 그림이 모두 준비되면 타일을 `AssetThumbnails.ppm`·`AssetThumbnailMeshes.ppm`·`AssetThumbnailMaterials.ppm`으로 찍는다.
 
 ### 52.7 개정 이력
 
@@ -116,3 +119,4 @@ AssetThumbnailService (EditorFramework, 셸이 하나 가짐)
 | 1 | 2026-12-23 | 초안: UE 확인 사실, 결정 STD340–STD346, 단계 ST8b1–ST8b5 |
 | 2 | 2026-12-23 | ST8b1 구현 세부: 등록 자리를 `ShellExtensions::RegisterAssetThumbnail`로(STD344), 저장하지 않은 변경과 새 판 준비 중에는 만들지 않음(STD347), 긴 변 256·cube 십자 펼침·UI 묶음 알파(4), 만들기 일감(7)과 저장소(8) |
 | 3 | 2026-12-23 | 요소와 Asset Browser 타일을 ST8b3에서 ST8b1로 앞당김(폴더를 열어 확인하려면 필요하다). 요소 규칙(6): 변경 통지, 비율, 폴더 카드 |
+| 4 | 2026-12-23 | ST8b2 구현 세부(3): 무대 하나를 돌려 쓰기, 카메라 yaw 바로잡기(궤도 각은 카메라 각이 아니다 — 48장 미리보기도 같이), Surface 밖 도메인, 셰이더 실패 |

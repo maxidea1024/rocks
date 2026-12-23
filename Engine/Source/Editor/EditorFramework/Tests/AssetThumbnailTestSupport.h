@@ -278,7 +278,7 @@ struct ThumbnailRig {
         constexpr uint32 MaxSteps = 4096;
         uint32 steps = 0;
         do {
-            service->Tick();
+            service->Tick(now);
             ++steps;
         } while (service->HasPendingWork() && steps < MaxSteps);
 
@@ -294,6 +294,8 @@ struct ThumbnailRig {
     JobControl jobs;
     AssetId edited;
     bool isGateOpen = true;
+    // 서비스에 주는 시각(초)이다. 시험이 올린다.
+    double now = 0.0;
     ShellExtensionToken token;
     UniquePtr<AssetThumbnailService> service;
 };

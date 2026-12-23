@@ -38,6 +38,7 @@ AssetThumbnailService::~AssetThumbnailService() noexcept {
     }
 
     DropPainting();
+    DropStage();
     for (Entry& entry : entries_) {
         Hide(entry);
     }
@@ -166,8 +167,10 @@ void AssetThumbnailService::NoteChanges() noexcept {
     }
 
     // 등록이 빠졌으면 그 모듈의 일감을 바로 놓는다. 그림은 등록이 돌아오면 다시 만든다.
-    if (extensions != extensionRevision_) {
+    const bool hasExtensionChange = extensions != extensionRevision_;
+    if (hasExtensionChange) {
         DropPainting();
+        DropStage();
     }
 
     indexRevision_ = index;
@@ -175,6 +178,11 @@ void AssetThumbnailService::NoteChanges() noexcept {
     extensionRevision_ = extensions;
     for (Entry& entry : entries_) {
         entry.isKeyStale = true;
+        if (hasExtensionChange && entry.hasFailed) {
+            // 무대·그리는 법이 새로 왔으면 못 만들던 까닭이 사라졌을 수 있다(STD346).
+            entry.hasFailed = false;
+            entry.hasKey = false;
+        }
     }
 }
 
@@ -474,6 +482,11 @@ Result<void> AssetThumbnailService::BeginPainting(const Entry& entry) noexcept {
                            .asset = entry.asset,
                            .type = type,
                            .preview = sources_.preview,
+                           .stage = AssetThumbnailStageLender::CreateLambda(
+                               [this, using_ = &painting.Value()->usesStage]() noexcept {
+                                   *using_ = true;
+                                   return LendStage();
+                               }),
                            .maxSize = static_cast<int32>(AssetThumbnailMaxSize)});
     if (!job) {
         return Result<void>::Failure(job.Error());
@@ -502,11 +515,58 @@ void AssetThumbnailService::DropPainting() noexcept {
     painting_.Reset();
 }
 
+Result<AssetThumbnailStage*> AssetThumbnailService::LendStage() noexcept {
+    using Lent = Result<AssetThumbnailStage*>;
+    if (!stage_) {
+        const AssetThumbnailStageExtension* extension =
+            sources_.extensions.FindAssetThumbnailStage();
+        if (extension == nullptr) {
+            return Lent::Failure(ErrorCode::NotReady);
+        }
+
+        auto made = extension->make.Execute(allocator_, sources_.preview);
+        if (!made) {
+            return Lent::Failure(made.Error());
+        }
+
+        if (!made.Value()) {
+            return Lent::Failure(ErrorCode::InvalidArgument);
+        }
+
+        stageLease_ = extension->lease;
+        stage_ = Move(made.Value());
+    }
+
+    stageUsed_ = now_;
+    return Lent::Success(stage_.Get());
+}
+
+void AssetThumbnailService::DropIdleStage() noexcept {
+    if (painting_ && painting_->usesStage) {
+        stageUsed_ = now_;
+    }
+
+    if (stage_ && now_ - stageUsed_ >= AssetThumbnailStageIdleSeconds) {
+        DropStage();
+    }
+}
+
+void AssetThumbnailService::DropStage() noexcept {
+    stage_.Reset();
+    stageLease_ = {};
+}
+
 void AssetThumbnailService::Fail(Entry& entry, const ContentHash& key, ErrorCode error) noexcept {
-    Log::Warning(LogEditorFramework,
-                 "The thumbnail of asset {Asset} could not be made ({Error}); its type icon is "
-                 "shown until the asset changes",
-                 entry.asset, ErrorCodeName(error));
+    if (error == ErrorCode::Unsupported) {
+        Log::Info(LogEditorFramework, "Asset {Asset} has no thumbnail; its type icon is shown",
+                  entry.asset);
+    } else {
+        Log::Warning(LogEditorFramework,
+                     "The thumbnail of asset {Asset} could not be made ({Error}); its type icon "
+                     "is shown until the asset changes",
+                     entry.asset, ErrorCodeName(error));
+    }
+
     entry.hasFailed = true;
     entry.failedKey = key;
     entry.stage = Stage::Settled;
@@ -579,7 +639,8 @@ void AssetThumbnailService::Trim() noexcept {
     }
 }
 
-void AssetThumbnailService::Tick() noexcept {
+void AssetThumbnailService::Tick(double now) noexcept {
+    now_ = now;
     sources_.store.Tick();
     NoteChanges();
     for (Entry& entry : entries_) {
@@ -592,6 +653,7 @@ void AssetThumbnailService::Tick() noexcept {
     StartReads();
     AdvancePainting();
     StartPainting();
+    DropIdleStage();
     Trim();
     NotePendingWork();
     NotifyChanged();

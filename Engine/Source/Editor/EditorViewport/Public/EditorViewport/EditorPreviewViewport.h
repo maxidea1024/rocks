@@ -98,9 +98,10 @@ class ROCKS_EDITORVIEWPORT_API EditorPreviewViewport final : public ui::Element,
 public:
     // 대상의 World 경계다. 아직 모르면 빈 값이다.
     using TargetBounds = Delegate<Optional<Box<double>>()>;
-    // 처음 카메라 방향(도)이다(UE USceneThumbnailInfo 기본 — 48.4절 4).
+    // 처음 카메라 방향(도)이다(UE USceneThumbnailInfo 기본 궤도 −11.25·−157.5 — 48.4절 4). 궤도
+    // yaw는 물체를 돌리는 각이라 카메라 yaw는 90 − 궤도 yaw다.
     static constexpr double InitialPitch = -11.25;
-    static constexpr double InitialYaw = -157.5;
+    static constexpr double InitialYaw = -112.5;
     // K·L 끌기의 회전 속도(도/물리 픽셀)다(UE ViewportSkyRotationInteraction 0.22).
     static constexpr double RigDegreesPerPixel = 0.22;
 

@@ -29,7 +29,7 @@ class ShellUnsavedEdits;
 // 사용 예(RunWindows):
 //   ShellThumbnails thumbnails(allocator, {...});
 //   thumbnails.Start(layout.IntermediateDirectory());
-//   ... 창 집합을 만든 뒤 thumbnails.SetWindows(&windows), 프레임마다 thumbnails.Tick() ...
+//   ... 창 집합을 만든 뒤 thumbnails.SetWindows(&windows), 프레임마다 thumbnails.Tick(now) ...
 //
 // 수명: Sources가 가리키는 것은 이 객체보다 오래 산다. 창 집합은 부수기 전에 SetWindows(nullptr)로
 // 뗀다. UI 스레드 전용이다.
@@ -62,9 +62,9 @@ public:
         windows_ = windows;
     }
 
-    // 프레임마다 한 번, viewport 에셋을 거둔 뒤에 부른다.
-    void Tick() noexcept {
-        service_.Tick();
+    // 프레임마다 한 번, viewport 에셋을 거둔 뒤에 부른다. now는 단조 시각(초)이다.
+    void Tick(double now) noexcept {
+        service_.Tick(now);
     }
 
     // 읽거나 만들 것이 남았는가다(셸이 유휴 대기를 줄인다).

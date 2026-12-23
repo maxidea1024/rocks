@@ -7,6 +7,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <EditorFramework/Thumbnails/AssetThumbnailStage.h>
 #include <Meta/TypeSchema.h>
 #include <Object/AssetId.h>
 #include <UiCore/Rendering/UiTexture.h>
@@ -16,7 +17,8 @@ namespace rocks::editor {
 // 썸네일 하나를 만드는 일감이다(Docs/Design/RocksStrata 52.4절 7). 편집기 모듈이 자기 에셋 타입의
 // 그리는 법을 구현하고, 썸네일 서비스가 프레임마다 Prepare → Draw(한 번) → IsDrawn 순으로 부른다.
 // 어느 함수도 기다리지 않는다. 오류를 돌려주면 그 내용의 썸네일은 만들지 못한 것이다(내용이 바뀌면
-// 다시 해 본다). 부서질 때 쥔 것(텍스처 사용·미리보기 World)을 모두 놓는다 — 언제든 부서질 수 있다.
+// 다시 해 본다). Unsupported는 그림이 없는 에셋이라는 뜻이다(경고하지 않는다). 부서질 때 쥔
+// 것(텍스처 사용·미리보기 World)을 모두 놓는다 — 언제든 부서질 수 있다.
 class ROCKS_EDITORFRAMEWORK_API AssetThumbnailJob {
 public:
     virtual ~AssetThumbnailJob() noexcept = default;
@@ -30,6 +32,10 @@ public:
     virtual Result<bool> IsDrawn() noexcept = 0;
 };
 
+// 무대를 빌리는 함수다. 처음이면 만든다. 무대는 일감보다 오래 산다. 오류: 무대를 등록한 모듈이
+// 없거나 장면 재료가 서지 않음 NotReady, 만들기의 오류.
+using AssetThumbnailStageLender = Delegate<Result<AssetThumbnailStage*>()>;
+
 // 일감의 재료다. preview의 서비스들은 일감보다 오래 산다.
 struct AssetThumbnailArgs {
     Allocator& allocator;
@@ -37,6 +43,8 @@ struct AssetThumbnailArgs {
     // 색인이 아는 에셋 타입이다(등록한 타입의 파생일 수 있다).
     TypeId type;
     AssetEditorPreviewArgs preview{};
+    // 장면으로 그리는 일감이 쓰는 무대다(만드는 함수 안에서 부른다).
+    AssetThumbnailStageLender stage{};
     // 그림 긴 변의 최대 픽셀 수다.
     int32 maxSize = 0;
 };

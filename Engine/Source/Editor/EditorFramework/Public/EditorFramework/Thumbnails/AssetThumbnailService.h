@@ -2,6 +2,7 @@
 
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <EditorFramework/Thumbnails/AssetThumbnailExtension.h>
+#include <EditorFramework/Thumbnails/AssetThumbnailStage.h>
 #include <EditorFramework/Thumbnails/AssetThumbnailToken.h>
 
 #include <Core/Containers/Array.h>
@@ -40,6 +41,9 @@ class ShellExtensions;
 
 // 메모리에 두는 그림 수다(쓰는 그림이 더 많으면 넘는다 — 약 64 MB).
 inline constexpr usize AssetThumbnailCacheCount = 256;
+
+// 무대를 쓰는 일감 없이 이만큼(초) 지나면 무대를 놓는다(52.4절 3).
+inline constexpr double AssetThumbnailStageIdleSeconds = 30.0;
 
 // 썸네일의 상태다.
 enum class AssetThumbnailState : uint8 {
@@ -113,12 +117,17 @@ public:
     // 지금 보일 그림이다. 요청한 적이 없는 에셋은 Unavailable이다.
     AssetThumbnailView Find(AssetId asset) const noexcept;
 
-    // 프레임마다 한 번, 색인 변경을 받은 뒤에 부른다.
-    void Tick() noexcept;
+    // 프레임마다 한 번, 색인 변경을 받은 뒤에 부른다. now는 단조 시각(초)이다(쉬는 무대를 놓는다).
+    void Tick(double now) noexcept;
     // 읽거나 만들 것이 남았는가다(셸이 유휴 대기를 줄인다). 만들기가 막혀 있으면(PaintGate) 만들
     // 것은 세지 않는다.
     bool HasPendingWork() const noexcept {
         return hasPendingWork_;
+    }
+
+    // 무대를 쥐고 있는가다(시험·진단).
+    bool HasStage() const noexcept {
+        return static_cast<bool>(stage_);
     }
 
     // 지금까지 그려서 만든 그림 수다(시험·진단).
@@ -181,6 +190,7 @@ private:
         uint32 width = 0;
         uint32 height = 0;
         uint64 capture = 0;
+        bool usesStage = false;
         bool isDrawing = false;
         bool isCapturing = false;
     };
@@ -203,6 +213,11 @@ private:
     Result<void> BeginPainting(const Entry& entry) noexcept;
     // 만들던 것을 놓는다(렌더 타깃 포함).
     void DropPainting() noexcept;
+    // 일감에 무대를 빌려준다(없으면 만든다).
+    Result<AssetThumbnailStage*> LendStage() noexcept;
+    // 만들던 일감이 무대를 쓰지 않고 쉰 지 오래면 놓는다.
+    void DropIdleStage() noexcept;
+    void DropStage() noexcept;
     void Fail(Entry& entry, const ContentHash& key, ErrorCode error) noexcept;
     // 그림을 UI 텍스처로 올려 entry의 그림을 바꾼다.
     Result<void> Show(Entry& entry, const raster::RasterImage& image) noexcept;
@@ -222,6 +237,12 @@ private:
     SharedPtr<AssetThumbnailToken::Link> link_;
     Array<Entry> entries_;
     Array<Holder> holders_;
+    // 무대는 lease보다 먼저, 만들던 일감은 무대보다 먼저 부순다.
+    ModuleLease stageLease_;
+    UniquePtr<AssetThumbnailStage> stage_;
+    // 무대를 마지막으로 쓴 시각이다.
+    double stageUsed_ = 0.0;
+    double now_ = 0.0;
     UniquePtr<Painting> painting_;
     // 열쇠를 셈할 때 닿은 에셋이다(재사용하는 버퍼).
     Array<AssetId> closure_;

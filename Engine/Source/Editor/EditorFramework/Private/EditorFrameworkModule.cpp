@@ -926,14 +926,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         // viewport 에셋을 거둔다(37.13절 4 — 편집 World 컴포넌트의 로드 통지가 World 서비스·Tryout
         // 앞에서 돈다).
         frame->sceneConnection->PumpAssets();
+        const double seconds = static_cast<double>(platform::MonotonicTicks()) /
+                               static_cast<double>(platform::MonotonicTickFrequency());
         // 썸네일은 이 프레임의 색인과 로드 상태로 읽고 만든다(52.4절).
-        frame->thumbnails->Tick();
+        frame->thumbnails->Tick(seconds);
         // 원천 감시와 지연 뒤 다시 쓰기다(34장 STD173 — 단조 초). 저장 compile은 Tryout보다 먼저
         // 돈다(끝난 compile의 반영·Play 대기 판정을 같은 프레임에 한다 — ScriptRuntime 35장
         // 32.98절 c-D2). 다시 빌드 창보다도 먼저다(창이 취소한 compile의 끝을 같은 프레임에 본다 —
         // b-D7).
-        const double seconds = static_cast<double>(platform::MonotonicTicks()) /
-                               static_cast<double>(platform::MonotonicTickFrequency());
         frame->sparks->Tick(seconds);
         frame->sparksSave->Tick(seconds);
         // 끝난 저장 compile의 편집 World reload와 적용 구간이다(32.128절 b-D5·b-D6 — 저장 compile

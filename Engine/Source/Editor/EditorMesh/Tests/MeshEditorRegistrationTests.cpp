@@ -109,6 +109,10 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     CHECK(staticSet->Parent() == nullptr);
     CHECK(skeletalSet->Parent() == nullptr);
 
+    // 썸네일은 정적 메시만 있다(Docs/Design/RocksStrata 52장).
+    CHECK(shell.extensions.FindAssetThumbnail(staticMesh) != nullptr);
+    CHECK(shell.extensions.FindAssetThumbnail(skeletalMesh) == nullptr);
+
     // 두 번이면 AlreadyExists, 다른 등록도 같은 셋 이름·종류를 올리지 못한다.
     CHECK(registration.Register(shell.Shell(), {}).Error() == ErrorCode::AlreadyExists);
     MeshEditorRegistration other(allocator);
@@ -120,6 +124,7 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
 
     registration.Release();
     CHECK(!registration.IsRegistered());
+    CHECK(shell.extensions.FindAssetThumbnail(staticMesh) == nullptr);
     CHECK(shell.kinds.FindExact(staticMesh) == nullptr);
     CHECK(shell.kinds.FindExact(skeletalMesh) == nullptr);
     CHECK(shell.extensions.AssetEditorName(staticMesh).IsEmpty());

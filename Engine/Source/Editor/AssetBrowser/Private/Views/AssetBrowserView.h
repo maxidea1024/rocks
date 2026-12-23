@@ -538,6 +538,9 @@ private:
     bool CheckKinds(const PanelSelfCheckContext& context) noexcept;
     // 타일 썸네일 검사다(52.6절 — 텍스처 폴더의 그림이 모두 나타남, 캡처).
     bool CheckThumbnails(const PanelSelfCheckContext& context) noexcept;
+    // asset이 있는 폴더 하나를 열고 그림이 모두 나타나면 capture에 찍는다.
+    bool CheckThumbnailFolder(const PanelSelfCheckContext& context, StringView asset,
+                              StringView capture) noexcept;
 
     Result<void> BuildToolbar() noexcept;
     Result<SharedPtr<ui::Button>> MakeImportButton() noexcept;
