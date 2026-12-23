@@ -3,6 +3,55 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::smart_object_fixture::TestIntrudingUser::slotHandle",
+      "id": "b278a8d6ab4b437dac6e1a65e98e3423",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestIntrudingUser::smartObjectActor",
+      "id": "224e6046f38d43128454cc9b8fd1b0a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestIntrudingUser::smartObjectHandle",
+      "id": "335dc5aa5d534376b5d6204a9191137a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestIntrudingUser::userActor",
+      "id": "c83df46dda5e4746a4edfa344adc3b71",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestMoodUser::mood",
+      "id": "7d03922200804fa399df25e4c9b7424e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestMoodUser::otherMood",
+      "id": "b589166152784410ba458ebe81960967",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestMoodUser::slotHandle",
+      "id": "9207c7ddc2af4a20b16ff344d06a68f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::smart_object_fixture::TestMoveOnlyData::price",
       "id": "cc99a13cfd664a079e6cfba3f9bd6fff",
       "aliases": [],
@@ -40,6 +89,27 @@
       "kind": "field",
       "name": "rocks::smart_object_fixture::TestSlotData::price",
       "id": "f15c9b4bb96e4edea19ba8741471545f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestIntrudingUser",
+      "id": "518e447574784e22b6b91de9dfc96b70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestMoodSchema",
+      "id": "549c05b3122f44e9908261378bfa1901",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestMoodUser",
+      "id": "e92c2c6131b54801a48e62304bf8a5d3",
       "aliases": [],
       "retired": false
     },

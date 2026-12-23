@@ -21,6 +21,8 @@ inline constexpr uint32 ComponentBlackboardAssetSlot = 4;
 inline constexpr uint32 ComponentBehaviorTreeAssetSlot = 5;
 // StateTree 에셋 slot이다(StateTreeComponent — StateTree 12.7절 SR6c).
 inline constexpr uint32 ComponentStateTreeAssetSlot = 6;
+// Smart Object 정의 에셋 slot이다(SmartObjectComponent — SmartObject 4.9절 SMO3).
+inline constexpr uint32 ComponentSmartObjectAssetSlot = 7;
 // MeshComponent override 머티리얼 slot 범위다(override 슬롯 i → 시작 + i). 준비 통지 하나에
 // 시스템별 몫이 붙는다(물리 PH7b1b, 렌더 RS0b3). override 수가 크기를 넘으면 등록을 거부한다.
 inline constexpr uint32 ComponentMaterialSlotFirst = 16;
@@ -39,7 +41,7 @@ inline constexpr uint32 ComponentStateTreeOverrideSlotFirst =
     ComponentBodyOverrideSlotFirst + ComponentBodyOverrideSlotCount;
 inline constexpr uint32 ComponentStateTreeOverrideSlotCount = 64;
 
-static_assert(ComponentMaterialSlotFirst > ComponentStateTreeAssetSlot,
+static_assert(ComponentMaterialSlotFirst > ComponentSmartObjectAssetSlot,
               "material slots must not overlap the fixed component asset slots");
 
 } // namespace rocks

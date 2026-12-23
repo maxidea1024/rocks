@@ -24,6 +24,8 @@
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::World)
+
 namespace rocks {
 
 namespace {

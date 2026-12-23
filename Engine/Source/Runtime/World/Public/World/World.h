@@ -12,6 +12,7 @@
 #include <Core/Text/String.h>
 #include <Core/Time/GameClock.h>
 #include <Core/Traits.h>
+#include <Core/TypeKey.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ClassRef.h>
 #include <Object/NativeClass.h>
@@ -3585,3 +3586,5 @@ private:
 };
 
 } // namespace rocks
+
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::World, ROCKS_WORLD_API)

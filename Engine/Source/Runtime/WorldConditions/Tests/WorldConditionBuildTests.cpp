@@ -132,7 +132,7 @@ TEST(WorldConditionBuild_ReportsUnreadableCondition) {
     REQUIRE(scene.Ready());
     REQUIRE(scene.Add() != nullptr && scene.Add() != nullptr && scene.Add() != nullptr);
     const ObjectHandle condition = scene.Owner()->query.conditions.View()[1];
-    REQUIRE(scene.registry.RequestDestroy(scene.access, condition).IsOk());
+    REQUIRE(scene.registry.Discard(scene.access, condition).IsOk());
     WorldCondition* const last = asset_test::Pointer<WorldCondition>(
         scene.registry, scene.Owner()->query.conditions.View()[2]);
     REQUIRE(last != nullptr);

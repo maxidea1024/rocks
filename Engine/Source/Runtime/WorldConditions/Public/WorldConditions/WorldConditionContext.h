@@ -30,7 +30,7 @@ class WorldConditionStateMemory;
 //   if (state.IsTrue(context)) { ... }
 class ROCKS_WORLDCONDITIONS_API WorldConditionContext {
 public:
-    // objects는 문맥 객체가 사는 Registry다. 셋 다 이 문맥보다 오래 살아야 한다.
+    // objects는 문맥 객체가 사는 Registry다. objects와 layout은 이 문맥보다 오래 살아야 한다.
     WorldConditionContext(ObjectRegistry& objects, const ObjectAccessContext& access,
                           const WorldConditionContextLayout& layout) noexcept
         : objects_(objects), access_(access), layout_(layout) {
@@ -116,7 +116,8 @@ private:
     void* FindServiceByKey(const void* key) const noexcept;
 
     ObjectRegistry& objects_;
-    const ObjectAccessContext& access_;
+    // World::Access()처럼 값으로 주는 것도 받으므로 복사해 둔다.
+    ObjectAccessContext access_;
     const WorldConditionContextLayout& layout_;
     Value values_[WorldConditionMaxContextData];
     Service services_[WorldConditionMaxServices];

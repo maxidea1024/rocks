@@ -1,8 +1,13 @@
 #include "SmartObjectsSettingsRegistration.h"
 
 #include <Core/Module/ModuleEntry.h>
+#include <ModuleLoader/HostServices.h>
+#include <ModuleLoader/ModuleStartContext.h>
+#include <SmartObjects/SmartObjectSubsystem.h>
 #include <SmartObjects/SmartObjects.module.generated.h>
 #include <SmartObjects/SmartObjectsModule.h>
+#include <World/SubsystemCatalogOffer.h>
+#include <World/WorldSubsystemCatalog.h>
 
 namespace rocks {
 
@@ -10,11 +15,25 @@ namespace {
 
 // SmartObjects 모듈의 수명 객체다(Docs/Design/ModuleLoader 3.1절). 설정은 HostSettings가 설정
 // 파일을 읽기 전에 모든 모듈의 RegisterSettings를 부를 때 등록한다.
-class SmartObjectsModule final : public DefaultModuleImplementation {
+class SmartObjectsModule final : public ModuleImplementation {
 public:
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
         return RegisterSmartObjectSettings(context);
     }
+
+    // SmartObjectSubsystem을 World catalog에 올린다.
+    Result<void> Startup(ModuleStartContext& context) noexcept override {
+        static const WorldSubsystemType types[] = {SmartObjectSubsystem::Type()};
+        return offer_.Offer(context.Services().Find<WorldSubsystemCatalog>(), "SmartObjects",
+                            Span<const WorldSubsystemType>(types));
+    }
+
+    void Shutdown() noexcept override {
+        offer_.Withdraw();
+    }
+
+private:
+    SubsystemCatalogOffer<WorldSubsystemCatalog> offer_;
 };
 
 } // namespace

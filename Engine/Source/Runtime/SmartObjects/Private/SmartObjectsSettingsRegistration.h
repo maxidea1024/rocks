@@ -13,4 +13,7 @@ class ConfigContext;
 ROCKS_SMARTOBJECTS_API Result<void>
 RegisterSmartObjectSettings(config::ConfigContext& context) noexcept;
 
+// 시작하는 World가 Smart Object를 쓰는지다(CVar smart_object.enabled — 4.2절).
+bool AreSmartObjectsEnabled() noexcept;
+
 } // namespace rocks

@@ -3,6 +3,62 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::MatchActorTagsCondition::query",
+      "id": "bf7862723bea490b9acdc7a1ea5a45f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MatchObjectTagsCondition::query",
+      "id": "88fac4b0be064b6d87cd1e7aa2d01b21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MatchSlotTagsCondition::query",
+      "id": "15b35806bfc6472b9e300dcac94fe164",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectActorUser::userActor",
+      "id": "14a3021bd039488ba55fa52d1972e22e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectClaimHandle::slot",
+      "id": "702bb66c976745629dcd7f07a666e3c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectClaimHandle::user",
+      "id": "a2318dc6772440329bdeb8c1eab92213",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectComponent::definitionAsset_",
+      "id": "24cfabde753146f184b7a52585c8de30",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectComponent::onSmartObjectEvent",
+      "id": "b5b35fa529584af1b08017811fbfb7c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SmartObjectDefinition::activityTags",
       "id": "5170abbe8c0446eebbd05ba1cfe7ce6b",
       "aliases": [],
@@ -66,6 +122,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SmartObjectEvent::object",
+      "id": "643bc60d8712443e85449fbaa51ba427",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectEvent::reason",
+      "id": "40476b88c2c749e5b937d0437b529d30",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectEvent::slot",
+      "id": "fcfb9a76531e49519fbf267191ccdc5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectEvent::tag",
+      "id": "38309402e42c4d8eab1e2b976d0f1de8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SmartObjectHandle::generation",
       "id": "a46fbb72dcc348c9bc3cd7049de4d06c",
       "aliases": [],
@@ -75,6 +159,55 @@
       "kind": "field",
       "name": "rocks::SmartObjectHandle::index",
       "id": "44343de0ddc64937951b36fa821296db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectRequestFilter::activityRequirements",
+      "id": "14307cf570304e1d8b9668e30f4dcd14",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectRequestFilter::behaviorClasses",
+      "id": "7db002a4a66548eca0177201ee6ca57e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectRequestFilter::claimPriority",
+      "id": "d66afce1df044f9887631230ed98d7e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectRequestFilter::evaluateConditions",
+      "id": "98880a193bb945db9d9b0935e13583f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectRequestFilter::includeClaimedSlots",
+      "id": "b77cd46dfc0947f7a8898a8eecee114b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectRequestFilter::includeDisabledSlots",
+      "id": "e3b3851146674b3c8a015ff9357e42d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectRequestFilter::userTags",
+      "id": "cbc36052a1af49ee9d64097ab595e104",
       "aliases": [],
       "retired": false
     },
@@ -184,9 +317,93 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::SmartObjectUserHandle::value",
+      "id": "54d8f010f48244faabe2badac9db9ea8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectComponent::IsSmartObjectEnabled",
+      "id": "9168771f057c4476bca4df0ccade1f56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectComponent::SetSmartObjectEnabled",
+      "id": "a2ef301e71644e1aa0a23b36ba862d44",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectComponent::SetSmartObjectEnabledForReason",
+      "id": "6d0ab64a6cb0419fa9bec3d45464676e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MatchActorTagsCondition",
+      "id": "b64672ae52af46da914b9e255d13d3de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MatchObjectTagsCondition",
+      "id": "0e057dd88cf74a9480717f432cf16166",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MatchSlotTagsCondition",
+      "id": "fe6340278f894e7f9fa934d475107bd1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SmartObjectActorUser",
+      "id": "ab8ab4cae5f44132aa2f6b154bb3275f",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::SmartObjectBehaviorDefinition",
       "id": "612eff6c98e34907b4e44528cd8b23dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SmartObjectChangeReason",
+      "id": "4ede3c37f9254e148d4b36e299b01f5f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SmartObjectClaimHandle",
+      "id": "a38a20b2839c479c83fb98a8c970dcd9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SmartObjectClaimPriority",
+      "id": "4c68c7d75ed34810864a052d318e6e50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SmartObjectComponent",
+      "id": "cce6a83da43e4b9a8ce9ee11a61d029c",
       "aliases": [],
       "retired": false
     },
@@ -206,8 +423,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::SmartObjectEvent",
+      "id": "d42cea010cae4cecb4d0106316cf2d2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::SmartObjectHandle",
       "id": "f4acfa9be72c4f1aae787ebe5f4eba65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SmartObjectRequestFilter",
+      "id": "fdb33bd3420b4a07b01b33962d6cd2d8",
       "aliases": [],
       "retired": false
     },
@@ -234,6 +465,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::SmartObjectSlotState",
+      "id": "e377b8014578435280ae0a56bab66f7d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::SmartObjectTagFilteringPolicy",
       "id": "21336b807e1146ab813c57d7ee8662dc",
       "aliases": [],
@@ -243,6 +481,13 @@
       "kind": "type",
       "name": "rocks::SmartObjectTagMergingPolicy",
       "id": "775e88ab23c74625b329fc92b35bdb8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SmartObjectUserHandle",
+      "id": "ea616d519a6b479fa1f69f826b53c0af",
       "aliases": [],
       "retired": false
     }

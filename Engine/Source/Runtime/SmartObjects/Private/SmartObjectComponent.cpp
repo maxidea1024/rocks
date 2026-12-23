@@ -1,0 +1,384 @@
+#include "SmartObjectsLog.h"
+
+#include <Base/Compiler.h>
+#include <AssetRuntime/AssetManager.h>
+#include <Core/Move.h>
+#include <EngineAssets/ComponentAssetLoader.h>
+#include <EngineAssets/ComponentAssetSlots.h>
+#include <Meta/GeneratedType.h>
+#include <Object/ObjectRegistry.h>
+#include <Platform/Atomics.h>
+#include <SmartObjects/SmartObjectActorUser.generated.h>
+#include <SmartObjects/SmartObjectActorUser.h>
+#include <SmartObjects/SmartObjectComponent.generated.h>
+#include <SmartObjects/SmartObjectComponent.h>
+#include <SmartObjects/SmartObjectDefinition.generated.h>
+#include <SmartObjects/SmartObjectDefinition.h>
+#include <SmartObjects/SmartObjectSubsystem.h>
+#include <World/Actor.generated.h>
+#include <World/World.h>
+
+// Actor를 Smart Object로 만드는 컴포넌트다(Docs/Design/SmartObject 4.9절).
+namespace rocks {
+
+namespace {
+
+// 같은 정의 에셋을 로드한 컴포넌트들이 나누는 실행 사본이다(EngineRuntime 33.5절).
+struct SmartObjectTemplateShared final : ComponentAssetShared {
+    SharedPtr<const SmartObjectTemplate> definition;
+};
+
+// 로드한 에셋의 실행 사본을 찾거나 만든다. 오류: 사본 만들기의 오류(까닭은 이미 로그에 있다),
+// 에셋 열기 오류.
+Result<SharedPtr<const SmartObjectTemplate>>
+ReadSharedTemplate(const ComponentAssetReady& ready,
+                   const tags::TagDictionary& dictionary) noexcept {
+    using Output = Result<SharedPtr<const SmartObjectTemplate>>;
+    if (const auto found = ready.loader->FindShared<SmartObjectTemplateShared>(ready)) {
+        return Output::Success(found->definition);
+    }
+
+    ErrorCode failure = ErrorCode::None;
+    SharedPtr<const SmartObjectTemplate> definition;
+    auto opened = ready.manager->With(*ready.lease, [&](ObjectHandle object) noexcept {
+        ObjectRegistry& registry = ready.manager->Registry();
+        auto built = BuildSmartObjectTemplate(registry, registry.OwnerAccess(), object, dictionary,
+                                              *ready.allocator);
+        if (built) {
+            definition = Move(built.Value());
+        } else {
+            failure = built.Error();
+        }
+    });
+    if (!opened) {
+        failure = opened.Error();
+    }
+
+    if (failure != ErrorCode::None) {
+        return Output::Failure(failure);
+    }
+
+    auto shared = SharedPtr<SmartObjectTemplateShared>::TryMake(*ready.allocator);
+    ErrorCode shareError = shared ? ErrorCode::None : shared.Error();
+    if (shared) {
+        shared.Value()->definition = definition;
+        if (auto added = ready.loader->AddShared(ready, Move(shared.Value())); !added) {
+            shareError = added.Error();
+        }
+    }
+
+    if (shareError != ErrorCode::None) {
+        Log::Warning(LogSmartObjects, "Smart object definition {Asset} is not shared: {Error}",
+                     ready.asset, ErrorCodeName(shareError));
+    }
+
+    return Output::Success(Move(definition));
+}
+
+} // namespace
+
+SmartObjectComponent::SmartObjectComponent(Allocator& allocator) noexcept
+    : SceneComponent(allocator), onSmartObjectEvent(allocator), definitionAsset_(allocator) {
+}
+
+SmartObjectComponent::~SmartObjectComponent() noexcept = default;
+
+SmartObjectSubsystem* SmartObjectComponent::Subsystem() const noexcept {
+    return HasWorld() ? GetWorld().GetSubsystem<SmartObjectSubsystem>() : nullptr;
+}
+
+// --- 정의 ---
+
+bool SmartObjectComponent::CanChangeDefinition() const noexcept {
+    if (!object_.IsSet()) {
+        return true;
+    }
+
+    Log::Warning(LogSmartObjects,
+                 "The smart object definition of actor {Owner} can't change while it is registered",
+                 GetWorld().GetEntityId(GetOwner()));
+    return false;
+}
+
+Result<void> SmartObjectComponent::SetDefinitionAsset(
+    const SoftObjectRef<SmartObjectDefinition>& asset) noexcept {
+    if (!CanChangeDefinition()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    // Apply가 definitionEdited_를 켰으면 값은 바뀌었다. 다시 로드는 미루지 않고 여기서 한다.
+    const bool pending = definitionEdited_;
+    definitionEdited_ = false;
+    const bool held = HoldEditEffect(EditEffect::Rebuild);
+    auto assigned = AssignDefinitionAsset(asset);
+    if (!held) {
+        ReleaseEditEffect(EditEffect::Rebuild);
+    }
+
+    if (!assigned) {
+        if (!definitionEdited_) {
+            definitionEdited_ = pending;
+            return assigned;
+        }
+
+        WarnFieldNotify(assigned.Error());
+    }
+
+    ReloadDefinition();
+    return Result<void>::Success();
+}
+
+Result<void>
+SmartObjectComponent::SetDefinition(SharedPtr<const SmartObjectTemplate> definition) noexcept {
+    if (auto cleared = SetDefinitionAsset(
+            SoftObjectRef<SmartObjectDefinition>(definitionAsset_.objectPath.GetAllocator()));
+        !cleared) {
+        return cleared;
+    }
+
+    definition_ = Move(definition);
+    if (active_) {
+        RegisterSmartObject();
+    }
+
+    return Result<void>::Success();
+}
+
+void SmartObjectComponent::OnDefinitionAssigned() noexcept {
+    definitionEdited_ = true;
+    DeferEditEffect(EditEffect::Rebuild);
+}
+
+void SmartObjectComponent::ReloadDefinition() noexcept {
+    definitionEdited_ = false;
+    // 시작을 기다리는 등록도 푼다.
+    if (SmartObjectSubsystem* const objects = Subsystem()) {
+        (void)objects->Unregister(*this);
+    }
+
+    ReleaseDefinition();
+    definition_ = SharedPtr<const SmartObjectTemplate>();
+    if (active_) {
+        RequestDefinition();
+    }
+}
+
+void SmartObjectComponent::ApplyEditEffects(uint8 effects) noexcept {
+    SceneComponent::ApplyEditEffects(effects);
+    // 등록한 동안 undo로 바뀐 값은 다음 등록부터 쓴다.
+    if ((effects & EditEffectBit(EditEffect::Rebuild)) != 0 && definitionEdited_ &&
+        CanChangeDefinition()) {
+        ReloadDefinition();
+    }
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+bool SmartObjectComponent::CanEditField(const EditQuery& query) const noexcept {
+    using Type = GeneratedType<SmartObjectComponent>;
+    if (query.memberField == Type::NotifyId<&SmartObjectComponent::definitionAsset_>() &&
+        object_.IsSet()) {
+        return false;
+    }
+
+    return SceneComponent::CanEditField(query);
+}
+#endif
+
+// --- 로드 ---
+
+bool SmartObjectComponent::IsLoadPending() const noexcept {
+    if (!HasWorld() || !active_) {
+        return false;
+    }
+
+    const auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>();
+    return loader != nullptr && loader->IsPending(Handle(), ComponentSmartObjectAssetSlot);
+}
+
+void SmartObjectComponent::RequestDefinition() noexcept {
+    // 편집 World에서는 정의를 쓰지 않는다.
+    if (definitionAsset_.IsNull() || Subsystem() == nullptr) {
+        return;
+    }
+
+    auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>();
+    if (loader == nullptr || loader->Manager() == nullptr) {
+        // 호스트 구성 문제라 프로세스에서 처음 한 번만 남긴다(EngineRuntime 33.4절).
+        static uint32 reported = 0;
+        if (platform::AtomicExchange(&reported, 1u) == 0) {
+            Log::Warning(LogSmartObjects,
+                         "Smart object definition {Asset} is not loaded: the world has no "
+                         "ComponentAssetLoader bound to an AssetManager",
+                         definitionAsset_.asset);
+        }
+
+        return;
+    }
+
+    if (definitionAsset_.objectPath.ByteCount() != 0) {
+        Log::Warning(LogSmartObjects,
+                     "Smart object definition {Asset} is not loaded: sub-object paths are not "
+                     "supported",
+                     definitionAsset_.asset);
+        return;
+    }
+
+    auto requested =
+        loader->Request(Handle(), ComponentSmartObjectAssetSlot, definitionAsset_.asset,
+                        GeneratedType<SmartObjectDefinition>::Id(), &OnDefinitionReady);
+    if (!requested) {
+        Log::Warning(LogSmartObjects,
+                     "Smart object definition {Asset} could not be requested: {Error}",
+                     definitionAsset_.asset, ErrorCodeName(requested.Error()));
+    }
+}
+
+void SmartObjectComponent::ReleaseDefinition() noexcept {
+    // OnUnregister에서는 World가 이미 등록 표지를 내렸으므로 World 연결로 판단한다.
+    if (!HasWorld()) {
+        return;
+    }
+
+    if (auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>()) {
+        loader->Release(Handle(), ComponentSmartObjectAssetSlot);
+    }
+}
+
+void SmartObjectComponent::OnDefinitionReady(const ComponentAssetReady& ready) noexcept {
+    ErrorCode error = ready.error;
+    SharedPtr<const SmartObjectTemplate> definition;
+    const auto* objects = ready.world->GetSubsystem<SmartObjectSubsystem>();
+    if (error == ErrorCode::None && objects != nullptr) {
+        auto read = ReadSharedTemplate(ready, objects->Dictionary());
+        if (read) {
+            definition = Move(read.Value());
+        } else {
+            error = read.Error();
+        }
+    }
+
+    if (error != ErrorCode::None) {
+        Log::Warning(LogSmartObjects, "Smart object definition {Asset} failed to load: {Error}",
+                     ready.asset, ErrorCodeName(error));
+    }
+
+    // 에셋 범위를 나와 World 범위에서 넣는다. 컴포넌트가 이미 없으면 With가 실패한다.
+    (void)ready.world->With<SmartObjectComponent>(
+        ready.component, [&](SmartObjectComponent& component) noexcept {
+            component.ApplyLoadedDefinition(ready.asset, Move(definition));
+        });
+}
+
+void SmartObjectComponent::ApplyLoadedDefinition(
+    const AssetId& asset, SharedPtr<const SmartObjectTemplate> definition) noexcept {
+    // 늦게 끝난 옛 요청이 바뀐 에셋 자리에 들어가지 않게 대조한다(ERD64).
+    if (definitionAsset_.asset != asset || object_.IsSet()) {
+        return;
+    }
+
+    definition_ = Move(definition);
+    RegisterSmartObject();
+}
+
+// --- 등록 ---
+
+void SmartObjectComponent::RegisterSmartObject() noexcept {
+    SmartObjectSubsystem* const objects = Subsystem();
+    if (!definition_ || objects == nullptr) {
+        return;
+    }
+
+    const auto registered = objects->Register(*this);
+    // CVar로 끈 World와 끝나는 World에서는 등록하지 않는 것이 맞다.
+    if (!registered && registered.Error() != ErrorCode::NotReady &&
+        registered.Error() != ErrorCode::ShuttingDown) {
+        Log::Warning(LogSmartObjects,
+                     "The smart object of actor {Owner} is not registered: {Error}",
+                     GetWorld().GetEntityId(GetOwner()), ErrorCodeName(registered.Error()));
+    }
+}
+
+Result<void> SmartObjectComponent::OnRegister() noexcept {
+    if (auto registered = SceneComponent::OnRegister(); !registered) {
+        return registered;
+    }
+
+    active_ = true;
+    if (definitionEdited_) {
+        // 앞서 등록한 동안 undo로 바뀐 에셋이다. 지금 것을 바로 로드한다.
+        definitionEdited_ = false;
+        definition_ = SharedPtr<const SmartObjectTemplate>();
+    }
+
+    RequestDefinition();
+    RegisterSmartObject();
+    return Result<void>::Success();
+}
+
+void SmartObjectComponent::OnUnregister() noexcept {
+    // 아래 event를 받은 쪽이 다시 등록하지 못하게 먼저 내린다.
+    active_ = false;
+    if (SmartObjectSubsystem* const objects = Subsystem()) {
+        (void)objects->Unregister(*this);
+    }
+
+    ReleaseDefinition();
+    if (!definitionAsset_.IsNull()) {
+        // 다시 등록하면 다시 로드한다.
+        definition_ = SharedPtr<const SmartObjectTemplate>();
+    }
+
+    SceneComponent::OnUnregister();
+}
+
+void SmartObjectComponent::OnDestroy(EndPlayReason reason) noexcept {
+    // 레벨을 내리는 것은 OnUnregister가 푼다. 파괴한 것은 모음에 든 객체라도 없앤다(4.9절).
+    if (reason == EndPlayReason::Destroyed) {
+        // OnUnregister보다 먼저 온다. 아래 event를 받은 쪽이 다시 등록하지 못하게 한다.
+        active_ = false;
+        if (SmartObjectSubsystem* const objects = Subsystem();
+            objects != nullptr && object_.IsSet()) {
+            (void)objects->Destroy(object_);
+        }
+    }
+
+    SceneComponent::OnDestroy(reason);
+}
+
+void SmartObjectComponent::OnTransformUpdated() noexcept {
+    SceneComponent::OnTransformUpdated();
+    if (object_.IsSet()) {
+        Subsystem()->MarkMoved(*this);
+    }
+}
+
+// --- 켜기와 event ---
+
+bool SmartObjectComponent::SetSmartObjectEnabled(bool enabled) noexcept {
+    SmartObjectSubsystem* const objects = Subsystem();
+    return objects != nullptr && objects->SetEnabled(object_, enabled).IsOk();
+}
+
+bool SmartObjectComponent::SetSmartObjectEnabledForReason(tags::Tag reason, bool enabled) noexcept {
+    SmartObjectSubsystem* const objects = Subsystem();
+    return objects != nullptr && objects->SetEnabledForReason(object_, reason, enabled).IsOk();
+}
+
+bool SmartObjectComponent::IsSmartObjectEnabled() const noexcept {
+    const SmartObjectSubsystem* const objects = Subsystem();
+    return objects != nullptr && objects->IsEnabled(object_);
+}
+
+void SmartObjectComponent::DeliverEvent(const SmartObjectEvent& event) noexcept {
+    WeakObjectRef<Actor> interactor;
+    if (event.payload != nullptr) {
+        if (const auto* const user = event.payload->GetAs<SmartObjectActorUser>()) {
+            interactor = user->userActor;
+        }
+    }
+
+    World& world = GetWorld();
+    onSmartObjectEvent.Broadcast({world.Objects(), world.Access(), Handle()}, event, interactor);
+}
+
+} // namespace rocks

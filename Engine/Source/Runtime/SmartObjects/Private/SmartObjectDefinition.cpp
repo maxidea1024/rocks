@@ -1,5 +1,6 @@
 #include "SmartObjectsSettingsRegistration.h"
 
+#include <Config/CVar.h>
 #include <Config/ConfigContext.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
@@ -55,8 +56,30 @@ Result<void> InitializeNewSmartObjectDefinition(ObjectRegistry& assets,
     return assets.SetReference(access, definition, target.conditionSchema, schema.Value().Handle());
 }
 
+namespace {
+
+constinit CVar<bool> SmartObjectsEnabledVar =
+    cvar::Var("smart_object.enabled", true)
+        .Help("Let worlds find and use smart objects. Read when a world starts.");
+
+} // namespace
+
 Result<void> RegisterSmartObjectSettings(config::ConfigContext& context) noexcept {
-    return context.RegisterSettings<SmartObjectSettings>();
+    if (auto registered = context.RegisterSettings<SmartObjectSettings>(); !registered) {
+        return registered;
+    }
+
+    // 기본 표에 없는 콘솔 영역이다. 이미 있으면 그대로 쓴다.
+    if (auto region = context.RegisterConsoleRegion("smart_object");
+        !region && region.Error() != ErrorCode::AlreadyExists) {
+        return region;
+    }
+
+    return context.Register(SmartObjectsEnabledVar);
+}
+
+bool AreSmartObjectsEnabled() noexcept {
+    return SmartObjectsEnabledVar.GetOrDefault();
 }
 
 const SmartObjectSettings* SmartObjectSettings::Find(const World& world) noexcept {

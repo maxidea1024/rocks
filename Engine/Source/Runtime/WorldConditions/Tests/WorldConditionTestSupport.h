@@ -97,6 +97,7 @@ struct ConditionLogs {
     SystemAllocator allocator;
     ConditionLogCapture capture;
     LogSystem logs;
+    LogInstallScope installed{logs};
 };
 
 // 살아 있는 블록 수를 세고 정한 번째 할당부터 실패하는 allocator다.

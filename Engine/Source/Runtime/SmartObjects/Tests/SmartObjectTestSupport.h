@@ -44,14 +44,22 @@ using world_condition_fixture::TestWorldCondition;
 using world_condition_test::ConditionAllocator;
 using world_condition_test::ConditionLogs;
 
-// 서로 관계없는 Sit·Sleep·Guard·Player와, 부모가 있는 Sit.Bench다.
+// C++ 태그와, 서로 관계없는 Sit·Sleep·Guard·Player, 부모가 있는 Sit.Bench, 끄는 까닭으로 쓸
+// Why.A부터 Why.P까지 16개다.
 struct SmartObjectTags {
     SmartObjectTags() noexcept : dictionary(allocator) {
         tags::TagDictionaryBuilder builder(allocator);
         StringBuilder<256> report(allocator);
-        built = builder
+        built = builder.TryAddRegisteredNatives().IsOk() &&
+                builder
                     .TryAddText(R"({ tags: [ { name: "Sit" }, { name: "Sit.Bench" },
-                                    { name: "Sleep" }, { name: "Guard" }, { name: "Player" } ] })",
+                                    { name: "Sleep" }, { name: "Guard" }, { name: "Player" },
+                                    { name: "Why.A" }, { name: "Why.B" }, { name: "Why.C" },
+                                    { name: "Why.D" }, { name: "Why.E" }, { name: "Why.F" },
+                                    { name: "Why.G" }, { name: "Why.H" }, { name: "Why.I" },
+                                    { name: "Why.J" }, { name: "Why.K" }, { name: "Why.L" },
+                                    { name: "Why.M" }, { name: "Why.N" }, { name: "Why.O" },
+                                    { name: "Why.P" } ] })",
                                 "Test.json5")
                     .IsOk() &&
                 builder.TryBuild(dictionary, report).IsOk();
@@ -170,7 +178,7 @@ struct DefinitionScene {
 
     // 파괴해서 읽지 못하게 한다. 참조는 남는다.
     bool Destroy(ObjectHandle handle) noexcept {
-        return registry.RequestDestroy(access, handle).IsOk();
+        return registry.Discard(access, handle).IsOk();
     }
 
     Result<SharedPtr<const SmartObjectTemplate>> Build() noexcept {

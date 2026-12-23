@@ -1,8 +1,9 @@
 using Rocks.Build;
 using Rocks.Build.Rules;
 
-// Smart object module (Docs/Design/SmartObject chapters 3 to 5, CR47): the UE SmartObjectsModule counterpart. SMO2 holds the definition asset
-// (slots, tag policies, behavior definitions, selection conditions) and the immutable SmartObjectTemplate built from it. Generated headers are
+// Smart object module (Docs/Design/SmartObject chapters 3 to 5, CR47): the UE SmartObjectsModule counterpart. It holds the definition asset
+// (slots, tag policies, behavior definitions, selection conditions), the immutable SmartObjectTemplate built from it, the world subsystem that
+// finds, claims and releases slots, and the component that makes an actor a smart object. Generated headers are
 // <SmartObjects/*.generated.h>, module registration is rocks::generated::SmartObjects::RegisterModuleTypes (called by RegisterSmartObjectsTypes),
 // and the identity spec is SmartObjects.rocksids.json.
 public sealed class SmartObjects : EngineModuleRules
@@ -16,6 +17,7 @@ public sealed class SmartObjects : EngineModuleRules
     // queries. World: the Actor context data of the selection conditions. WorldConditions: the condition expressions.
     protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "AssetRuntime", "Tags", "World", "WorldConditions"];
 
-    // Config: the default policies of new definitions.
-    protected override string[] PrivateDependencies => ["Config"];
+    // Config: the default policies of new definitions and the CVars. EngineAssets: the loader of component definition assets. SpatialIndex: the
+    // index of smart object bounds.
+    protected override string[] PrivateDependencies => ["Config", "EngineAssets", "SpatialIndex"];
 }
