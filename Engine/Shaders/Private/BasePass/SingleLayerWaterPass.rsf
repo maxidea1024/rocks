@@ -26,7 +26,8 @@
 
 VertexInputVaryings SingleLayerWaterVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
     VertexInputVaryings varyings = MeshPassMaterialVertex(input, instanceId);
-    varyings.tangentToWorld0.w = SampleCloudShadowVertex(CloudShadowVertexWaterBit, varyings.translatedWorldPosition.xyz);
+    varyings.tangentToWorld0.w =
+        SampleCloudShadowVertex(CloudShadowVertexWaterBit, varyings.translatedWorldPosition.xyz);
     return varyings;
 }
 

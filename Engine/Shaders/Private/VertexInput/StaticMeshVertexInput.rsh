@@ -201,7 +201,8 @@ VertexInputIntermediates VertexInputGetIntermediates(VertexInputAttributes input
     intermediates.translatedWorldPosition =
         GpuSceneTranslatedWorldPosition(StaticMeshTransform(intermediates), intermediates.localPosition);
     intermediates.previousTranslatedWorldPosition =
-        GpuScenePreviousTranslatedWorldPosition(StaticMeshTransform(intermediates), intermediates.previousLocalPosition);
+        GpuScenePreviousTranslatedWorldPosition(StaticMeshTransform(intermediates),
+                                                intermediates.previousLocalPosition);
 #if STATIC_MESH_PARTICLE
     // 입자 배율이 0인 축이 있어도 법선이 남게 배율을 뺀 축을 쓴다(UE LocalToWorldNoScale).
     const float3x3 basisAxes = MaterialPassParticle.axesToWorld;
