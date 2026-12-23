@@ -66,7 +66,7 @@
 - [34. RS10 설계(screen-space 반사·contact shadow·간접광 합성)](34-RS10Design.ko.md)
 - [35. RS11 설계(GI·반사 방식 선택, 간접광 배율, PathTracing 골격)](35-RS11Design.ko.md)
 - [36. VoxelConeTracing 설계(SVOTI 형태 동적 GI)](36-VoxelConeTracingDesign.ko.md)
-- [37. Radia 설계(UE Lumen 대응 동적 GI·반사)](37-RadiaDesign.ko.md)
+- [37. Radia 설계(UE Lumen 대응 동적 GI·반사)](37-RadiaDesign/README.ko.md)
 - [38. RS12 설계(skinned 메시·천 정점 입력 RS12e)](38-RS12Design.ko.md)
 - [39. RS13 설계(디버그·편집 표시)](39-RS13Design.ko.md)
 - [40. A25 볼륨 렌더링 설계(볼륨 안개·지역 안개 볼륨·광선 축)](40-A25VolumeDesign.ko.md)
