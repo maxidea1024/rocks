@@ -1,3 +1,4 @@
+#include "CurveCommandBinding.h"
 #include "CurveHandleDrag.h"
 #include "CurveKeyDrag.h"
 #include "CurveKeyInsertion.h"

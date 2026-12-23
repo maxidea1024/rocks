@@ -10,6 +10,8 @@
 #include <ToolElements/Curves/CurveHit.h>
 #include <ToolElements/Curves/CurveSelectMode.h>
 #include <ToolElements/Curves/CurveSelection.h>
+#include <ToolElements/Curves/CurveSelectionInfo.h>
+#include <ToolElements/Curves/CurveSide.h>
 #include <ToolElements/Curves/CurveSnap.h>
 #include <ToolElements/Curves/CurveSource.h>
 #include <ToolElements/Curves/CurveSpace.h>
@@ -19,9 +21,15 @@
 
 namespace rocks::ui {
 
+class BindingManager;
+class CommandList;
+class CommandSet;
+class CurveCommandBinding;
 class CurveHandleDrag;
 class CurveKeyDrag;
 class CurveKeyInsertion;
+class MenuAnchor;
+class MenuBuilder;
 class TextLabel;
 class TextShaper;
 class UiTimer;
@@ -44,7 +52,8 @@ inline constexpr float CurveLaneGap = 10;
 // 시간에 키 넣기다.
 //
 // 고른 키에는 접선 손잡이가 보인다. 손잡이를 끌면 기울기가 바뀌고, 가중 접선이면 길이도 바뀐다
-// (Shift는 길이만, Ctrl+Shift는 기울기만).
+// (Shift는 길이만, Ctrl+Shift는 기울기만). 접선 방식은 1–6, 가중 접선은 Ctrl+W, 오른쪽 클릭은
+// 메뉴다.
 //
 // 곡선은 CurveSource로 빌린다. 소스를 부수기 전에 RemoveCurve를 부른다. 밖에서 소스를
 // 바꾸면(되돌리기 등) 다음 프레임에 스스로 다시 읽는다. 끌기 한 번은 CurveEditListener의 편집 묶음
@@ -66,6 +75,11 @@ public:
         float fontSize = 0;
         // 편집 묶음을 듣는 곳이다. 화면보다 오래 살아야 한다. null이면 알리지 않는다.
         CurveEditListener* listener = nullptr;
+        // 앱이 가진 명령 정의(DefineCurveViewCommands로 채운 것)와 단축키다. 사용자가 바꾼
+        // 단축키를 쓸 때 준다. 둘 다 주거나 둘 다 비우고, 화면보다 오래 살아야 한다. 비우면
+        // 기본 단축키를 쓴다.
+        const CommandSet* commandSet = nullptr;
+        const BindingManager* bindings = nullptr;
     };
 
     using ChangedHandler = Delegate<void()>;
@@ -73,8 +87,8 @@ public:
     CurveView(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept;
     ~CurveView() noexcept override;
 
-    // 한 번만 부른다(AlreadyExists). 셰이퍼가 없거나 글꼴 크기가 음수·비유한이면
-    // InvalidArgument다.
+    // 한 번만 부른다(AlreadyExists). 셰이퍼가 없거나, 글꼴 크기가 음수·비유한이거나, 명령 정의와
+    // 단축키 가운데 하나만 주면 InvalidArgument다.
     Result<void> Initialize(const Args& args) noexcept;
 
     // 곡선을 맨 위에 더하고 번호를 돌려준다. 첫 곡선이면 다음 배치에서 전체에 맞춘다(SetView를
@@ -106,6 +120,9 @@ public:
     // 맞춘다.
     void FitAll() noexcept;
     void FitSelection() noexcept;
+    // 고른 키(없으면 모든 곡선)에 시간 축이나 값 축만 맞춘다.
+    void FitTime() noexcept;
+    void FitValue() noexcept;
     // 보이는 범위가 바뀔 때마다(SetView 포함) 불린다.
     void SetOnViewChanged(ChangedHandler&& handler) noexcept;
 
@@ -127,8 +144,14 @@ public:
     Result<void> SelectAll() noexcept;
     void ClearSelection() noexcept;
     void SetOnSelectionChanged(ChangedHandler&& handler) noexcept;
+    // 고른 키들의 공통 값이다. 선택이나 키가 바뀔 때만 다시 계산하므로 프레임마다 읽어도 된다.
+    const CurveSelectionInfo& SelectionInfo() const noexcept;
+    // 선택, 키, 곡선 목록이 바뀔 때마다 부른다(끄는 동안에도). 처리기는 화면을 읽기만 한다. 오류는
+    // MulticastDelegate::TryAdd와 같다.
+    Result<DelegateHandle> AddOnKeysChanged(ChangedHandler&& handler) noexcept;
+    void RemoveOnKeysChanged(DelegateHandle handle) noexcept;
 
-    // 아래 셋은 편집 묶음 하나다. 바꿀 것이 없으면(읽기 전용 곡선뿐이거나 선택이 비었으면) 묶음을
+    // 아래는 모두 편집 묶음 하나다. 바꿀 것이 없으면(읽기 전용 곡선뿐이거나 선택이 비었으면) 묶음을
     // 열지 않고 성공한다. 끌고 있으면 Busy다. 실패하면 바뀐 것을 되돌린 뒤 그 오류를 돌려준다.
     Result<void> DeleteSelected() noexcept;
     // 고른 키를 시간 스냅 steps칸(스냅이 없으면 보이는 폭의 1%씩) 옮긴다.
@@ -136,6 +159,36 @@ public:
     // 현재 시간에 모든 곡선의 키를 지금 값으로 넣고 그 키들을 고른다. 이미 키가 있는 곡선은
     // 건너뛴다.
     Result<void> AddKeysAtCurrentTime() noexcept;
+    // 한 곡선의 time에 지금 값으로 키를 넣고 고른다. 오류: 없는 곡선 NotFound, 읽기 전용
+    // Unsupported, 비유한 InvalidArgument.
+    Result<void> AddKey(CurveId curve, double time) noexcept;
+    // 고른 키를 모두 이 시간이나 값으로 옮긴다(스냅은 쓰지 않는다). 한 곡선에서 키를 둘 이상
+    // 골랐으면 시간은 Unsupported다(SelectionInfo().timeEditable).
+    Result<void> SetSelectedTime(double time) noexcept;
+    Result<void> SetSelectedValue(double value) noexcept;
+    // 고른 키의 보간과 접선 방식을 바꾼다. mode는 Cubic에서만 뜻이 있다.
+    Result<void> SetSelectedInterp(CurveInterp interp,
+                                   CurveTangentMode mode = CurveTangentMode::Auto) noexcept;
+    // 고른 곡선 보간 키의 가중 접선을 켠다. 모두 켜져 있으면 끈다.
+    Result<void> ToggleSelectedWeights() noexcept;
+    // 고른 곡선 보간 키의 접선을 평평하게 하거나(Flatten), 양쪽을 평균으로 맞춘다(Straighten).
+    Result<void> FlattenSelected() noexcept;
+    Result<void> StraightenSelected() noexcept;
+    // 키 범위 밖의 방식을 바꾼다. curve가 None이면 고른 키가 있는 곡선들이고, 고른 키가 없고
+    // 곡선이 하나면 그 곡선이다. 오류: 없는 곡선 NotFound.
+    Result<void> SetExtrapolation(CurveSide side, CurveExtrapolation value,
+                                  CurveId curve = CurveId::None) noexcept;
+    // 그 곡선들이 모두 value인지, 그 가운데 고칠 수 있는 것이 있는지다.
+    bool IsExtrapolation(CurveSide side, CurveExtrapolation value,
+                         CurveId curve = CurveId::None) const noexcept;
+    bool CanSetExtrapolation(CurveId curve = CurveId::None) const noexcept;
+
+    // 이 화면의 명령 목록이다(CurveViewCommandIds.h). 도구 막대와 메뉴가 같은 것을 쓴다.
+    // Initialize 뒤에만 부른다. 화면이 도구 막대보다 오래 살아야 한다.
+    //   toolBar.AddCommand(CurveInterpAutoCommand, view->Commands());
+    const CommandList& Commands() const noexcept;
+    // 열린 오른쪽 클릭 메뉴의 내용이다. 닫혀 있으면 null이다.
+    Element* ContextMenuContent() const noexcept;
 
     // 소스가 바뀌었는지 지금 확인한다(보통은 프레임마다 스스로 한다).
     void Refresh() noexcept;
@@ -223,6 +276,9 @@ private:
                                  Vec2 pivot) noexcept;
     void ViewChanged() noexcept;
     void SelectionChanged() noexcept;
+    // 선택이나 키가 바뀌었다. 공통 값을 버리고 듣는 쪽에 알린다.
+    void KeysChanged() noexcept;
+    void Fit(bool selected, bool fitTime, bool fitValue) noexcept;
     void FitTo(const Interval<double>& time, const Interval<double>& value) noexcept;
     void ApplyPendingFit() noexcept;
 
@@ -258,6 +314,20 @@ private:
     void UpdateHandleDrag(uint32 user) noexcept;
     void EndHandleDrag(bool apply) noexcept;
     void FinishMarquee(uint32 user) noexcept;
+    Result<void> AddKeys(CurveId only, double at) noexcept;
+    Result<void> SetSelectedPlace(Optional<double> time, Optional<double> value) noexcept;
+    // 연 끌기(drag_)의 곡선마다 moveCurve(번호)를 부르고 겹친 키를 정리한다. 실패하면 처음 값이다.
+    template <typename MoveCurve>
+    Result<void> MoveSelected(const Text& label, MoveCurve&& moveCurve) noexcept;
+    // 고른 키마다 make(지금 모양, 첫 바꾸기, 이어서 할 바꾸기)를 부르고 한 묶음으로 쓴다. make가
+    // 거짓이면 그 키는 그대로다. 둘째는 tangentWeight를 채웠을 때만 쓴다.
+    template <typename Make>
+    Result<void> EditSelectedShapes(const Text& label, Make&& make) noexcept;
+    bool IsExtrapolationTarget(const Track& track, CurveId curve) const noexcept;
+
+    void OpenContextMenu(Vec2 local, uint32 user) noexcept;
+    Result<SharedPtr<Element>> MakeContextMenu() noexcept;
+    void BuildExtrapolationMenu(MenuBuilder& menu, CurveSide side, CurveId curve) noexcept;
     // 진행하던 누름을 버린다. 옮기던 키는 처음 값으로 돌아간다.
     void CancelGesture() noexcept;
     void SetHovered(const CurveHit& hit) noexcept;
@@ -285,6 +355,14 @@ private:
     CurveTangentVisibility tangentVisibility_ = CurveTangentVisibility::Selected;
     ChangedHandler onViewChanged_;
     ChangedHandler onSelectionChanged_;
+    MulticastDelegate<void()> onKeysChanged_;
+    mutable CurveSelectionInfo info_;
+    mutable bool infoKnown_ = false;
+    UniquePtr<CurveCommandBinding> commands_;
+    SharedPtr<MenuAnchor> menu_;
+    // 메뉴를 연 자리의 곡선·키와 시간이다.
+    CurveHit menuHit_;
+    double menuTime_ = 0;
     SharedPtr<UiTimer> poll_;
 
     // 화면에 그릴 것이다. viewDirty_면 다음 배치에서 다시 만든다.

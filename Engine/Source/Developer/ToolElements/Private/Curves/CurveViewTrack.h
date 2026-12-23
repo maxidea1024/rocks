@@ -8,6 +8,9 @@
 
 namespace rocks::ui {
 
+// 값 범위가 이보다 좁으면 평평한 곡선으로 보고 0–1의 가운데에 둔다(UE KINDA_SMALL_NUMBER).
+inline constexpr double CurveFlatRange = 1.0e-4;
+
 // 화면에 더한 곡선 하나다(CurveView만 쓴다).
 struct CurveView::Track {
     explicit Track(Allocator& allocator) noexcept : keys(allocator), points(allocator) {

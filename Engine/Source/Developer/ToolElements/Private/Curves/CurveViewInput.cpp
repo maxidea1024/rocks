@@ -1,3 +1,4 @@
+#include "CurveCommandBinding.h"
 #include "CurveHandleDrag.h"
 #include "CurveKeyDrag.h"
 #include "CurveKeyInsertion.h"
@@ -689,6 +690,11 @@ PointerReply CurveView::OnRelease(const PointerEvent& event, Vec2 local) noexcep
         insertion_->Clear();
         EndEdit(true);
         break;
+    case Gesture::PressPan:
+        gesture_ = Gesture::None;
+        // 끌지 않은 오른쪽 클릭은 메뉴다.
+        OpenContextMenu(local, event.userId);
+        break;
     default:
         gesture_ = Gesture::None;
         break;
@@ -754,62 +760,9 @@ KeyReply CurveView::OnKeyEvent(const KeyEvent& key) noexcept {
         return KeyReply::Handled();
     }
 
-    const bool plain = !key.chord.control && !key.chord.alt && !key.chord.shift;
-    const bool command = key.chord.control && !key.chord.alt && !key.chord.shift;
-    Result<void> done = Result<void>::Success();
-    switch (pressed) {
-    case input::Key::F:
-        if (!plain) {
-            return Element::OnKeyEvent(key);
-        }
-
-        FitSelection();
-        break;
-    case input::Key::Delete:
-        if (!plain || selection_.IsEmpty()) {
-            return Element::OnKeyEvent(key);
-        }
-
-        done = DeleteSelected();
-        break;
-    case input::Key::Enter:
-        if (!plain) {
-            return Element::OnKeyEvent(key);
-        }
-
-        done = AddKeysAtCurrentTime();
-        break;
-    case input::Key::A:
-        if (!command) {
-            return Element::OnKeyEvent(key);
-        }
-
-        done = SelectAll();
-        break;
-    case input::Key::D:
-        if (!command) {
-            return Element::OnKeyEvent(key);
-        }
-
-        ClearSelection();
-        break;
-    case input::Key::Left:
-    case input::Key::Right:
-        if (!command || selection_.IsEmpty()) {
-            return Element::OnKeyEvent(key);
-        }
-
-        done = NudgeSelected(pressed == input::Key::Left ? -1 : 1);
-        break;
-    default:
-        return Element::OnKeyEvent(key);
-    }
-
-    if (!done) {
-        Log::Warning(LogCurveInput, "A curve command failed: {Error}", ErrorCodeName(done.Error()));
-    }
-
-    return KeyReply::Handled();
+    // 할 수 없는 명령(예: 고른 키가 없는 Delete)은 밖으로 보낸다.
+    return commands_->list.Process(key.chord, key.input.repeat) ? KeyReply::Handled()
+                                                                : Element::OnKeyEvent(key);
 }
 
 } // namespace rocks::ui

@@ -414,6 +414,10 @@ inline constexpr float VectorInputAxisBarTextGapValue = 5.0f;
 inline constexpr MetricKey<float> VectorInputAxisBarTextGapMetric{
     "VectorInputBox.AxisBarTextGap", 57, MetricOwner::CoreStyle,
     [](const StyleMetrics&) noexcept { return VectorInputAxisBarTextGapValue; }};
+// 곡선 화면의 키 시간 칸과 값 칸 사이다(Docs/Design/UiToolkit 53.12.5절).
+inline constexpr MetricKey<float> CurveKeyFieldsSpacingMetric{
+    "CurveKeyFields.Spacing", 58, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.small; }};
 inline constexpr MetricKey<Vec4> PropertyGridValuePaddingMetric{
     "PropertyGrid.ValuePadding", 26, MetricOwner::EditorStyle, [](const StyleMetrics& m) noexcept {
         return Vec4{m.spacing.large, 0.0f, m.spacing.xxSmall, 0.0f};
@@ -505,6 +509,8 @@ inline constexpr const MetricKey<float>* FloatMetricKeyTable[] = {
     &PropertyGridElementMenuGapMetric,
     // PS2 벡터 입력 칸.
     &VectorInputAxisBarTextGapMetric,
+    // UH7c 곡선 키 칸.
+    &CurveKeyFieldsSpacingMetric,
 };
 inline constexpr const MetricKey<Vec4>* MarginMetricKeyTable[] = {
     &MenuLabelPaddingMetric,

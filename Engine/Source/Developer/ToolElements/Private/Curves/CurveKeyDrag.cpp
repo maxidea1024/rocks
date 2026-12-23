@@ -59,6 +59,17 @@ Result<void> CurveKeyDrag::Move(usize index, double time, double value, const Cu
     return group.source->MoveKeys(group.last.View(), change);
 }
 
+Result<void> CurveKeyDrag::MoveTo(usize index, Optional<double> time, Optional<double> value,
+                                  CurveChange change) noexcept {
+    Group& group = groups_[index];
+    for (usize i = 0; i < group.start.Size(); ++i) {
+        group.last[i].time = time ? *time : group.start[i].time;
+        group.last[i].value = value ? *value : group.start[i].value;
+    }
+
+    return group.source->MoveKeys(group.last.View(), change);
+}
+
 Result<void> CurveKeyDrag::Finish() noexcept {
     for (const Group& group : groups_) {
         if (auto moved = group.source->MoveKeys(group.last.View(), CurveChange::Final); !moved) {

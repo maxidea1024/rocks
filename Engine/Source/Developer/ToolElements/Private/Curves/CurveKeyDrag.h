@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Optional.h>
 #include <ToolElements/Curves/CurveKeyRef.h>
 #include <ToolElements/Curves/CurveSnap.h>
 #include <ToolElements/Curves/CurveSource.h>
@@ -34,6 +35,10 @@ public:
     // 오류: CurveSource::MoveKeys와 같다(그 곡선은 바뀌지 않는다).
     Result<void> Move(usize index, double time, double value, const CurveSnap& snap,
                       CurveChange change) noexcept;
+    // 한 곡선의 모든 키를 time·value로 옮긴다(빈 축은 처음 값 그대로). 스냅에 맞추지 않는다. 오류는
+    // Move와 같다.
+    Result<void> MoveTo(usize index, Optional<double> time, Optional<double> value,
+                        CurveChange change) noexcept;
     // 마지막 자리를 Final로 쓴다.
     Result<void> Finish() noexcept;
     // 시간이 바뀐 키와 겹친 다른 키를 지운다. 옮긴 키끼리 겹치면 시간 순서로 뒤의 것이 남는다.

@@ -1,3 +1,4 @@
+#include "CurveCommandBinding.h"
 #include "CurveHandleDrag.h"
 #include "CurveKeyDrag.h"
 #include "CurveKeyInsertion.h"
@@ -7,12 +8,11 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Localization/Loc.h>
-#include <ToolElements/Charts/ChartTicks.h>
-#include <ToolElements/Curves/CurveGridLines.h>
 #include <ToolElements/Curves/CurveSampling.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/UiTimer.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -21,29 +21,12 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogCurveView{"ToolElements.Curves"};
-// 값 격자는 높이의 1/5마다(UE), 시간 격자는 글자가 겹치지 않는 간격이다.
-constexpr double CurveValueGridDivisions = 5;
-constexpr double CurveTimeGridSpacing = 100;
-// 축 글자와 선·가장자리 사이다.
-constexpr float CurveLabelGap = 3;
 // 맞춤 여백은 높이의 절반을 넘지 않고, 이 길이보다 짧지 않다(UE).
 constexpr double CurveFitMaximumPadding = 0.5;
 constexpr double CurveFitMinimumPadding = 1.0e-5;
-// 값 범위가 이보다 좁으면 평평한 곡선으로 보고 0–1의 가운데에 둔다(UE KINDA_SMALL_NUMBER).
-constexpr double CurveFlatRange = 1.0e-4;
 // Normalized의 처음 값 범위다(UE).
 constexpr Interval<double> CurveNormalizedView{-0.1, 1.1};
-// 칸의 값 글자 자릿수를 정하는 간격(값 범위의 비율)이다.
-constexpr double CurveLaneValueStep = 0.1;
-// 시간 스냅이 없을 때 화살표 한 칸이 옮기는 보이는 폭의 비율이다.
-constexpr double CurveNudgeFraction = 0.01;
 
-constexpr TextLiteral CurveDeleteKeysText = Loc("ToolElements.CurveView.DeleteKeys", "Delete Keys",
-                                                {.note = "Undo entry of the curve editor."});
-constexpr TextLiteral CurveNudgeKeysText = Loc("ToolElements.CurveView.NudgeKeys", "Nudge Keys",
-                                               {.note = "Undo entry of the curve editor."});
-constexpr TextLiteral CurveAddKeysText =
-    Loc("ToolElements.CurveView.AddKeys", "Add Keys", {.note = "Undo entry of the curve editor."});
 constexpr TextLiteral CurveSummaryText =
     Loc("ToolElements.CurveView.Summary",
         "{Curves, plural, one {# curve} other {# curves}}, "
@@ -72,8 +55,8 @@ void Include(Optional<Interval<double>>& range, double value) noexcept {
 
 CurveView::CurveView(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), tracks_(allocator),
-      selection_(allocator), valueLines_(allocator), timeLines_(allocator), labels_(allocator),
-      scratch_(allocator) {
+      selection_(allocator), onKeysChanged_(allocator), valueLines_(allocator),
+      timeLines_(allocator), labels_(allocator), scratch_(allocator) {
     SetClipToBounds(true);
 }
 
@@ -84,7 +67,8 @@ Result<void> CurveView::Initialize(const Args& args) noexcept {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (!shaper_ || !math::IsFinite(args.fontSize) || args.fontSize < 0) {
+    if (!shaper_ || !math::IsFinite(args.fontSize) || args.fontSize < 0 ||
+        (args.commandSet == nullptr) != (args.bindings == nullptr)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -101,6 +85,21 @@ Result<void> CurveView::Initialize(const Args& args) noexcept {
         return tip;
     }
 
+    // 단축키와 메뉴·도구 막대가 같은 명령을 쓴다.
+    auto commands = CurveCommandBinding::Make(allocator_, *this, args.commandSet, args.bindings);
+    auto menu = MenuAnchor::MakeContextAnchor(allocator_);
+    if (!commands || !menu) {
+        return Result<void>::Failure(!commands ? commands.Error() : menu.Error());
+    }
+
+    menu.Value()->SetMenuFactory(
+        MenuAnchor::MenuFactory::CreateRaw(this, &CurveView::MakeContextMenu));
+    if (auto added = TryAddChild(menu.Value()); !added) {
+        return added;
+    }
+
+    commands_ = Move(commands.Value());
+    menu_ = menu.Value();
     drag_ = Move(drag.Value());
     handleDrag_ = Move(handleDrag.Value());
     insertion_ = Move(insertion.Value());
@@ -166,6 +165,8 @@ void CurveView::RemoveCurve(CurveId curve) noexcept {
     TracksChanged();
     if (selection_.Size() != selected) {
         SelectionChanged();
+    } else {
+        KeysChanged();
     }
 }
 
@@ -327,9 +328,39 @@ Result<void> CurveView::SetView(const Interval<double>& time,
 }
 
 void CurveView::FitAll() noexcept {
+    Fit(false, true, true);
+}
+
+void CurveView::FitSelection() noexcept {
+    Fit(true, true, true);
+}
+
+void CurveView::FitTime() noexcept {
+    Fit(true, true, false);
+}
+
+void CurveView::FitValue() noexcept {
+    Fit(true, false, true);
+}
+
+void CurveView::Fit(bool selected, bool fitTime, bool fitValue) noexcept {
+    selected = selected && !selection_.IsEmpty();
     Optional<Interval<double>> time;
     Optional<Interval<double>> value;
     for (const auto& track : tracks_) {
+        if (selected) {
+            for (const CurveKeyView& key : track->keys) {
+                if (selection_.ContainsKey(track->id, key.handle)) {
+                    Include(time, key.time);
+                    Include(value, mode_ == CurveViewMode::Normalized
+                                       ? (key.value - track->range.min) / track->range.Size()
+                                       : key.value);
+                }
+            }
+
+            continue;
+        }
+
         if (!track->keys.IsEmpty()) {
             Include(time, track->keys[0].time);
             Include(time, track->keys[track->keys.Size() - 1].time);
@@ -344,45 +375,26 @@ void CurveView::FitAll() noexcept {
         }
     }
 
-    // 키가 하나도 없으면 시간 범위는 그대로다.
-    const Interval<double> nextTime = time ? *time : space_.Time();
-    if (mode_ == CurveViewMode::Absolute) {
-        FitTo(nextTime, value ? *value : space_.Value());
-        return;
-    }
-
-    if (space_.IsValid() && value) {
-        // Absolute로 돌아갔을 때도 전체가 보이게 한다.
-        absoluteValue_ = PaddedView(*value, absoluteValue_, static_cast<double>(space_.Size().y));
-    }
-
-    if (mode_ == CurveViewMode::Normalized) {
-        (void)space_.SetView(space_.Time(), CurveNormalizedView);
-    }
-
-    FitTo(nextTime, space_.Value());
-}
-
-void CurveView::FitSelection() noexcept {
-    Optional<Interval<double>> time;
-    Optional<Interval<double>> value;
-    for (const auto& track : tracks_) {
-        for (const CurveKeyView& key : track->keys) {
-            if (selection_.ContainsKey(track->id, key.handle)) {
-                Include(time, key.time);
-                Include(value, mode_ == CurveViewMode::Normalized
-                                   ? (key.value - track->range.min) / track->range.Size()
-                                   : key.value);
-            }
+    if (!selected && fitValue && mode_ != CurveViewMode::Absolute) {
+        if (space_.IsValid() && value) {
+            // Absolute로 돌아갔을 때도 전체가 보이게 한다.
+            absoluteValue_ =
+                PaddedView(*value, absoluteValue_, static_cast<double>(space_.Size().y));
         }
+
+        if (mode_ == CurveViewMode::Normalized) {
+            (void)space_.SetView(space_.Time(), CurveNormalizedView);
+        }
+
+        value = {};
     }
 
-    if (!time) {
-        FitAll();
-        return;
+    if (mode_ == CurveViewMode::Stacked) {
+        value = {};
     }
 
-    FitTo(*time, mode_ == CurveViewMode::Stacked ? space_.Value() : *value);
+    // 맞추지 않는 축과 키가 없어 잴 수 없는 축은 그대로다.
+    FitTo(fitTime && time ? *time : space_.Time(), fitValue && value ? *value : space_.Value());
 }
 
 void CurveView::FitTo(const Interval<double>& time, const Interval<double>& value) noexcept {
@@ -511,6 +523,20 @@ void CurveView::SetOnSelectionChanged(ChangedHandler&& handler) noexcept {
 void CurveView::SelectionChanged() noexcept {
     InvalidatePaint();
     onSelectionChanged_.ExecuteIfBound();
+    KeysChanged();
+}
+
+void CurveView::KeysChanged() noexcept {
+    infoKnown_ = false;
+    onKeysChanged_.Broadcast();
+}
+
+Result<DelegateHandle> CurveView::AddOnKeysChanged(ChangedHandler&& handler) noexcept {
+    return onKeysChanged_.TryAdd(Move(handler));
+}
+
+void CurveView::RemoveOnKeysChanged(DelegateHandle handle) noexcept {
+    (void)onKeysChanged_.Remove(handle);
 }
 
 Result<void> CurveView::ReadTrack(Track& track) noexcept {
@@ -594,6 +620,8 @@ bool CurveView::SyncTrack(Track& track) noexcept {
     InvalidatePaint();
     if (changed) {
         SelectionChanged();
+    } else {
+        KeysChanged();
     }
 
     return true;
@@ -638,116 +666,6 @@ void CurveView::ApplyTextContext(const UiHostServices& host) noexcept {
     viewDirty_ = true;
     InvalidateArrangement();
     InvalidatePaint();
-}
-
-Result<void> CurveView::ShapeLabel(usize index, StringView text, ColorRef color, Vec2 at,
-                                   Vec2 pivot) noexcept {
-    if (index == labels_.Size()) {
-        auto made = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
-        if (!made) {
-            return Result<void>::Failure(made.Error());
-        }
-
-        if (auto added = labels_.TryPushBack({made.Value()}); !added) {
-            return added;
-        }
-    }
-
-    AxisLabel& label = labels_[index];
-    label.at = at;
-    label.pivot = pivot;
-    label.label->SetColor(color);
-    return label.label->ShapeValue(*shaper_, text, fontSize_);
-}
-
-Result<void> CurveView::ShapeValueLabel(usize index, double value, double step, Vec2 at,
-                                        Vec2 pivot) noexcept {
-    scratch_.Clear();
-    if (auto formatted = FormatChartValue(value, step, false, scratch_); !formatted) {
-        return formatted;
-    }
-
-    return ShapeLabel(index, scratch_.View(), ColorRef::FromTheme(ThemeSlot::Foreground), at,
-                      pivot);
-}
-
-Result<void> CurveView::BuildLaneLabels(usize& used) noexcept {
-    // 칸마다 이름(왼쪽 위)과 값 범위(오른쪽 위·아래)다. 평평한 곡선은 가운데 값 하나다.
-    const float right = space_.Size().x - CurveLabelGap;
-    for (const auto& track : tracks_) {
-        const Box2<float> lane = LaneOf(*track);
-        scratch_.Clear();
-        if (auto named = ResolveDisplayText(track->source->Name(), scratch_);
-            !named && named.Error() == ErrorCode::OutOfMemory) {
-            return named;
-        }
-
-        auto shaped =
-            ShapeLabel(used++, scratch_.View(), ColorRef::Specified(track->source->Color()),
-                       {CurveLabelGap, lane.min.y + CurveLabelGap}, {0, 0});
-        const Optional<Interval<double>> values = track->source->ValueRange();
-        const double step = track->range.Size() * CurveLaneValueStep;
-        if (shaped && values && values->Size() > CurveFlatRange) {
-            shaped = ShapeValueLabel(used++, track->range.max, step,
-                                     {right, lane.min.y + CurveLabelGap}, {1, 0});
-            if (shaped) {
-                shaped = ShapeValueLabel(used++, track->range.min, step,
-                                         {right, lane.max.y - CurveLabelGap}, {1, 1});
-            }
-        } else if (shaped) {
-            const float middle = (lane.min.y + lane.max.y) * 0.5f;
-            shaped = ShapeValueLabel(used++, track->range.min + track->range.Size() * 0.5, step,
-                                     {right, middle - CurveLabelGap}, {1, 1});
-        }
-
-        if (!shaped) {
-            return shaped;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
-Result<void> CurveView::RebuildLabels() noexcept {
-    const Vec2 size = space_.Size();
-    usize used = 0;
-    Result<void> shaped = Result<void>::Success();
-    if (mode_ == CurveViewMode::Stacked) {
-        valueLines_.Clear();
-        shaped = BuildLaneLabels(used);
-    } else {
-        auto step = BuildCurveGridLines(space_.Value(), static_cast<double>(size.y),
-                                        size.y / CurveValueGridDivisions, valueLines_);
-        shaped = step ? Result<void>::Success() : Result<void>::Failure(step.Error());
-        for (const CurveGridLine& line : valueLines_) {
-            if (shaped && line.major) {
-                const auto y = static_cast<float>(space_.ValueToPixel(line.value));
-                shaped =
-                    ShapeValueLabel(used++, line.value, step.Value(), {CurveLabelGap, y}, {0, 1});
-            }
-        }
-    }
-
-    if (!shaped) {
-        return shaped;
-    }
-
-    auto step = BuildCurveGridLines(space_.Time(), static_cast<double>(size.x),
-                                    CurveTimeGridSpacing, timeLines_);
-    shaped = step ? Result<void>::Success() : Result<void>::Failure(step.Error());
-    for (const CurveGridLine& line : timeLines_) {
-        if (shaped && line.major) {
-            const auto x = static_cast<float>(space_.TimeToPixel(line.value));
-            shaped = ShapeValueLabel(used++, line.value, step.Value(),
-                                     {x + CurveLabelGap, size.y - CurveLabelGap}, {0, 1});
-        }
-    }
-
-    while (labels_.Size() > used) {
-        (void)labels_.TryRemoveAt(labels_.Size() - 1);
-    }
-
-    return shaped;
 }
 
 Result<void> CurveView::Rebuild() noexcept {
@@ -829,171 +747,12 @@ Result<void> CurveView::Arrange(const Geometry& geometry) noexcept {
         }
     }
 
-    return Result<void>::Success();
+    // 문맥 메뉴 자리는 원점에 크기 0이다(지점은 OpenAt이 준다).
+    return menu_->ArrangeIfNeeded(geometry.MakeChild({}, {}, {}, {}));
 }
 
-void CurveView::BeginEdit(const Text& label) noexcept {
-    editing_ = true;
-    if (listener_ != nullptr) {
-        listener_->BeginEdit(label);
-    }
-}
-
-void CurveView::EndEdit(bool applied) noexcept {
-    if (!editing_) {
-        return;
-    }
-
-    editing_ = false;
-    if (listener_ != nullptr) {
-        listener_->EndEdit(applied);
-    }
-}
-
-Result<void> CurveView::DeleteSelected() noexcept {
-    if (editing_) {
-        return Result<void>::Failure(ErrorCode::Busy);
-    }
-
-    SyncAll();
-    struct Removal {
-        CurveSource* source = nullptr;
-        Array<CurveKeyHandle> keys;
-    };
-    Array<Removal> removals(allocator_);
-    for (const auto& track : tracks_) {
-        if (track->source->IsReadOnly()) {
-            continue;
-        }
-
-        Removal removal{track->source, Array<CurveKeyHandle>(allocator_)};
-        for (const CurveKeyView& key : track->keys) {
-            if (!selection_.ContainsKey(track->id, key.handle)) {
-                continue;
-            }
-
-            if (auto added = removal.keys.TryPushBack(key.handle); !added) {
-                return added;
-            }
-        }
-
-        if (removal.keys.IsEmpty()) {
-            continue;
-        }
-
-        if (auto added = removals.TryPushBack(Move(removal)); !added) {
-            return added;
-        }
-    }
-
-    if (removals.IsEmpty()) {
-        return Result<void>::Success();
-    }
-
-    BeginEdit(CurveDeleteKeysText);
-    Result<void> removed = Result<void>::Success();
-    usize applied = 0;
-    for (; removed && applied < removals.Size(); ++applied) {
-        removed = removals[applied].source->RemoveKeys(removals[applied].keys.View());
-    }
-
-    // 지운 키는 되살릴 수 없다. 하나라도 지웠으면 그 묶음을 기록에 남겨 되돌릴 수 있게 한다.
-    EndEdit(removed || applied > 1);
-    SyncAll();
-    return removed;
-}
-
-Result<void> CurveView::NudgeSelected(int32 steps) noexcept {
-    if (editing_) {
-        return Result<void>::Failure(ErrorCode::Busy);
-    }
-
-    if (steps == 0 || !BeginKeyDrag()) {
-        return Result<void>::Success();
-    }
-
-    const double step = snap_.time > 0 ? snap_.time : space_.Time().Size() * CurveNudgeFraction;
-    BeginEdit(CurveNudgeKeysText);
-    Result<void> moved = Result<void>::Success();
-    for (usize i = 0; moved && i < drag_->CurveCount(); ++i) {
-        moved = drag_->Move(i, step * steps, 0, snap_, CurveChange::Final);
-    }
-
-    if (moved) {
-        moved = drag_->RemoveOverlapped();
-        EndEdit(true);
-    } else {
-        (void)drag_->Cancel();
-        EndEdit(false);
-    }
-
-    drag_->Clear();
-    SyncAll();
-    return moved;
-}
-
-Result<void> CurveView::AddKeysAtCurrentTime() noexcept {
-    if (editing_) {
-        return Result<void>::Failure(ErrorCode::Busy);
-    }
-
-    SyncAll();
-    struct Added {
-        CurveSource* source = nullptr;
-        CurveKeyRef ref;
-    };
-    Array<Added> added(allocator_);
-    const double time = CurveSnap::Apply(currentTime_, snap_.time);
-    Result<void> result = Result<void>::Success();
-    for (const auto& track : tracks_) {
-        if (track->source->IsReadOnly() || track->HasKeyAt(time)) {
-            continue;
-        }
-
-        if (result = added.TryReserve(added.Size() + 1); !result) {
-            break;
-        }
-
-        if (!editing_) {
-            BeginEdit(CurveAddKeysText);
-        }
-
-        auto key = insertion_->Insert(*track->source, track->keys.View(), time,
-                                      track->source->Evaluate(time), false);
-        insertion_->Clear();
-        if (!key) {
-            result = Result<void>::Failure(key.Error());
-            break;
-        }
-
-        (void)added.TryPushBack({track->source, {track->id, key.Value()}});
-    }
-
-    if (!result) {
-        for (const Added& entry : added) {
-            (void)entry.source->RemoveKeys({&entry.ref.key, 1});
-        }
-
-        EndEdit(false);
-        SyncAll();
-        return result;
-    }
-
-    EndEdit(true);
-    SyncAll();
-    if (added.IsEmpty()) {
-        return result;
-    }
-
-    selection_.Clear();
-    for (const Added& entry : added) {
-        if (auto selected = selection_.Add(entry.ref); !selected) {
-            result = Move(selected);
-        }
-    }
-
-    SelectionChanged();
-    return result;
+const CommandList& CurveView::Commands() const noexcept {
+    return commands_->list;
 }
 
 bool CurveView::IsDraggingKeys() const noexcept {
