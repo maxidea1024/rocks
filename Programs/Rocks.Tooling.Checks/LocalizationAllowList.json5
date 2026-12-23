@@ -168,6 +168,8 @@
     {symbol: "Hyperlink::GetText", name: "return", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "Hyperlink::SetUrl", name: "url", reason: "path or URL, not translated"},
     {symbol: "Hyperlink::Url", name: "return", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
+    {symbol: "ImportFileDialog::LastDirectory", name: "return", reason: "path or URL, not translated"},
+    {symbol: "ImportFileDialogRequest", name: "directory", reason: "path or URL, not translated"},
     {symbol: "ImportProgress::EnterItem", name: "name", reason: "source file name shown as entered, not translated"},
     {symbol: "InlineEditableText::Args", name: "text", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "InlineEditableText::GetText", name: "return", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},

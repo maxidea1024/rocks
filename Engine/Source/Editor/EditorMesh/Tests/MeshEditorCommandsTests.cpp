@@ -20,6 +20,7 @@
 #include <MeshTools/Import/MeshFileReaderRegistry.h>
 
 #include <AssetDatabase/AssetSourceRoots.h>
+#include <Base/InitializerList.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Menus/MenuBuilder.h>

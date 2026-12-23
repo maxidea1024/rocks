@@ -33,6 +33,8 @@ namespace {
 constexpr TextLiteral ReimportTitleText = Loc("AssetWindow.Reimport.Title", "Reimport ''{Name}''");
 constexpr TextLiteral ReimportMissingTitleText =
     Loc("AssetWindow.Reimport.MissingTitle", "Reimport ''{Name}'': ''{File}'' was not found");
+// 타입을 알 수 없는 에셋의 종류 이름이다.
+constexpr TextLiteral ReimportUnknownTypeText = Loc("AssetWindow.Reimport.UnknownType", "Asset");
 constexpr TextLiteral ReimportFailedTitleText = Loc("AssetWindow.Reimport.FailedTitle", "Reimport");
 constexpr TextLiteral ReimportFailedText =
     Loc("AssetWindow.Reimport.Failed", "''{Name}'' could not be reimported: {Reason}.");
@@ -386,7 +388,7 @@ void ShellAssetReimport::NotifySuccess(usize warnings) noexcept {
         type = Text::FromValue(schema.toolName.Size() != 0 ? SchemaText(schema.toolName)
                                                            : SchemaText(schema.name));
     } else {
-        type = Text::FromValue(StringView("Asset"));
+        type = Text(ReimportUnknownTypeText);
     }
 
     const Text name = Text::FromValue(AssetName());

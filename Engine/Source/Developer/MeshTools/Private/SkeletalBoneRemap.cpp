@@ -1,5 +1,7 @@
 #include "SkeletalBoneRemap.h"
 
+#include <Base/Compiler.h>
+
 #include <Animation/BoneHierarchy.h>
 #include <Core/Move.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>

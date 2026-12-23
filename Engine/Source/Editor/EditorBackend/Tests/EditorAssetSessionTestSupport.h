@@ -7,6 +7,7 @@
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetTestFixtures/EditableAssets.generated.h>
 #include <AssetTestFixtures/EditableAssets.h>
+#include <Base/Compiler.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <Platform/File.h>
 
