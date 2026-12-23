@@ -86,7 +86,7 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 2. 셀 본문 bulk는 주 본문과 같은 배치(sidecar가 있으면 sidecar)·같은 codec을 쓴다. 셀마다 범위 읽기 한 번이다(LevelLoader 본문 읽기와 같은 길).
 3. 셀 표는 entity가 셀 하나에만 든다(셀 사이 중복 없음). 주 본문 entity와도 겹치지 않는다. 본문 인코딩은 강한 참조로 닿는 객체를 모두 담으므로, 인코딩 뒤 본문 노드의 Actor 집합이 그 셀(또는 주 본문)의 소속과 정확히 같은지 검사한다. 다르면 `CorruptData`(`StreamingDescriptorsStale`)다. 셀 Actor가 자기 `Level` 객체를 강한 참조로 가리켜도 같다(셀마다 `Level`이 다르다). weak로 가리키면 본문에서 null이 되므로 Warning이다.
 4. `entityLevels`(SoftEntityId가 가리키는 레벨 — Prefab 14.8절)는 주 Level 것 그대로다(셀은 같은 레벨 에셋의 일부다 — 4.8절).
-5. navigation 자료·`lightingData`는 이번 개정에서 주 Level에 그대로 둔다(셀별 나누기는 Navigation·Ignis 요청 — 5.4절 WS8).
+5. navigation 자료는 셀에 나눠 싣는다(3.11절). 그때까지, 그리고 `lightingData`는 주 Level에 그대로 둔다(조명을 셀별로 나누는 일은 Ignis 몫이다 — 5.4절 WS8).
 6. 쿠킹 키: 본문·기술자 표·WorldSettings 값은 이미 패키지 콘텐츠 해시에 든다. 처리기 버전 Guid를 올린다(출력 모양이 바뀜). 층 에셋은 Soft 의존이라 콘텐츠 해시에 들지 않는데 셀 나누기는 층의 종류(`layerType`)를 읽는다. 그래서 레벨 처리기의 유도 키에 저장한 의존 가운데 지금 색인에 있는 `WorldLayerAsset`의 수와 층마다 (id, 색인의 패키지 지문)을 쓴다. 층을 고치면 지문이, 지우면 수가 바뀌어 레벨을 다시 쿠킹한다. 저장할 때 없던 층은 의존 표에 없으므로, 나중에 만들면 레벨을 다시 저장해야 한다.
 7. 상한: `streamingDescriptors`·`streamingCells`·`componentData`(레벨과 셀)는 원소 1,048,576개까지다(`Level::actors`·`MaxLevelObjects`와 같다). 배열 필드의 기본 상한 65,536이면 그보다 Actor가 많은 레벨을 저장하지 못한다.
 
@@ -185,3 +185,14 @@ UE Partitioned(1.2.7절)에 해당한다. 바깥 레벨이 스트리밍 레벨�
 - `LevelStandalone_MissingRowsAreReported`: 6번의 두 갈래와 구운 레벨 안.
 - `TryoutLevelEmbed_WidensStandaloneInstances`: 따로 읽는 인스턴스만 있을 때와 굽는 인스턴스가 함께 있을 때.
 - `LevelEmbedded_KeyFollowsEmbeddedLevels`: 따로 읽는 레벨만 다시 저장해도 바깥 쿠킹 키가 바뀐다. `LevelEmbedded_KeyFollowsStandaloneClosure`: 중첩과 사라진 레벨.
+
+## 3.11 공간 자료(WS8)
+
+Actor는 아니지만 자리가 있어 셀에 나눠 실을 자료다. 첫 사용자는 navigation tile 묶음이다([내비게이션](../Navigation/08-StreamingCells.ko.md) 8장). 다른 기능도 같은 자리를 쓸 수 있다.
+
+1. `StreamingPartitionInput`에 `regions`(`Span<const StreamingRegion>`)를 더한다. `StreamingRegion`은 상자 둘이다: 셀을 고르는 `placement`와 스트리밍 판정에 쓰는 `content`.
+2. 공간 자료는 행과 묶지 않는다. 하나씩 주 격자에 3.3절 규칙으로 놓는다. 층이 없고 공간 로드다.
+3. 같은 열쇠의 셀이 있으면 그 셀에 들어가고 없으면 새 셀을 만든다. 셀 내용 상자에 `content`를 합친다. `StreamingCellPlan::regions`가 든 자료의 입력 번호를 오름차순으로 가진다.
+4. 공간 자료만 든 셀은 Actor가 없다. 본문은 빈 `Level`이고 편입·내림은 보통 셀과 같다. "빈 셀은 없다"는 규칙은 행도 공간 자료도 없는 셀이 없다는 뜻이 된다.
+5. 상자가 유효하지 않거나 격자에 놓을 수 없으면 issue(`InvalidRegion`·`RegionOutOfRange`)를 남기고 `InvalidArgument`다.
+6. 자료의 byte는 공간 자료를 넣은 기능이 셀마다 만들어 `StreamingCellRecord`의 자기 칸에 둔다. 셀 나누기는 내용을 모른다.

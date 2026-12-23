@@ -16,6 +16,7 @@
 | NV6 | off-mesh link(UE `ANavLinkProxy`·`FNavigationLink` 데이터), 비동기 질의, 경로 무효화 통지, `RandomPointInNavigableRadius`(6장 — NV6a1·a2·b·c·d) | NV4 |
 | NV7 | crowd(DetourCrowd — UE `UCrowdManager`), sliced 경로 질의(crowd 경로 대기열 — ND32)(7장 — NV7a1·a2·a3·a4·b1·b2) | NV6 |
 | NV8 | 디버그 표시(UE `UNavMeshRenderingComponent` 몫) | NV2, CR23(렌더 RS13) |
+| NV9 | 월드 스트리밍 셀의 navigation 데이터(8장 — NV9a·b·c·d) | NV5, 월드 스트리밍 WS7 |
 
 CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM16 순이다. 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push.
 
@@ -485,3 +486,4 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 개정 91(2026-12-15): CM16b `NavPathQuery::skipStringPulling`(3.2절).
 - 개정 90(2026-12-15): CM16a2b 세부 — 수집 Warning 종류 `OwnerElement`·`Source`(2.7.1절), spline 통지 자리 `FinishEdit(false)`(2.7.3절).
 - 개정 89(2026-12-15): CM16a2a 구현 리뷰 반영 — 전체 빌드 뒤 구독 맞추기, component 안 주인 Primitive·원소 실패 격리와 Warning(문맥 `warnings`), 수집 거부는 OutOfMemory 아닌 모든 오류, 차이 28(agent 높이 넓힘 순서).
+- 개정 95(2026-12-23): NV9 상세(8장 08-StreamingCells.ko.md) — 월드 스트리밍 셀의 navigation 데이터. tile 묶음을 쿠킹이 셀에 나눠 실음(ND61–ND63), 주 데이터는 좌표 목록만(ND64), 셀 오르내림 통지(ND68), 층에 든 Actor(ND69), Tryout(ND70), 차이 60–63.
