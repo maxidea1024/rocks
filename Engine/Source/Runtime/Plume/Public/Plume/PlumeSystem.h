@@ -66,6 +66,9 @@ public:
     // 있으면 고정 틱 간격(초)으로 돈다(값을 켤 때 UE 기본 0.01667).
     ROCKS_PROPERTY() Optional<float> fixedTick;
     ROCKS_PROPERTY() bool supportLargeWorld = true;
+    // 첫 프레임(나이 0) 소유자 속도를 이전 위치 차·actor 속도로 낸다(거짓이면 0 — UE
+    // bInitialOwnerVelocityFromActor, 08.19.2절).
+    ROCKS_PROPERTY() bool initialOwnerVelocityFromActor = true;
     // 비면 프로젝트 설정 값이다(11.9절).
     ROCKS_PROPERTY() Optional<PlumeLwcTileUpdateMode> lwcTileUpdateMode;
     ROCKS_PROPERTY() PlumeRenderOverrides renderOverrides;

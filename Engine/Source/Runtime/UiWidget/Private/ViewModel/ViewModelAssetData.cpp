@@ -1,5 +1,6 @@
 #include "../Core/ObjectArrayField.h"
 #include "ViewModelInstanceSetup.h"
+#include "ViewModelVectorBinding.h"
 #include <UiWidget/ViewModel/ViewModelAssetData.h>
 #include <UiWidget/ViewModel/ViewModelAssetData.generated.h>
 #include <UiWidget/Core/Widget.generated.h>
@@ -973,6 +974,23 @@ ViewModelCompileResult ViewModelAssetData::Compile(const WidgetExtensionCompileC
         }
 
         WidgetCompileDiagnosticCode reason = WidgetCompileDiagnosticCode::None;
+        // 색·여백은 칸 넷짜리 struct 결합이다(53.7.5절 6항 c).
+        if (IsViewModelVectorBinding(sourceLease.Value(), binding.sourceField, targetLease.Value(),
+                                     binding.targetField)) {
+            auto resolved = ResolveViewModelVectorBinding(sourceLease.Value(), targetLease.Value(),
+                                                          binding, compiled.vector, reason);
+            if (!resolved) {
+                return ViewModelCompileFail(context.diagnostic, reason, resolved.Error(),
+                                            binding.widget, binding.targetField);
+            }
+
+            if (auto stored = view.bindings.TryPushBack(compiled); !stored) {
+                return ViewModelCompileResult::Failure(stored.Error());
+            }
+
+            continue;
+        }
+
         auto accessor = ValidateWidgetPropertyBinding(sourceLease.Value(), targetLease.Value(),
                                                       binding.sourceField, binding.targetField,
                                                       binding.mode, reason);

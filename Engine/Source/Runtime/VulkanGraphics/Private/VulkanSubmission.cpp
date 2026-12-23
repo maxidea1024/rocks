@@ -363,6 +363,10 @@ void VulkanDevice::DestroyRetired(Retired& entry) noexcept {
         functions_.vkDestroyFramebuffer(device_, entry.framebuffer, nullptr);
     }
 
+    if (entry.rawFramebuffer != VK_NULL_HANDLE) {
+        functions_.vkDestroyFramebuffer(device_, entry.rawFramebuffer, nullptr);
+    }
+
     if (entry.bufferView != VK_NULL_HANDLE) {
         functions_.vkDestroyBufferView(device_, entry.bufferView, nullptr);
     }

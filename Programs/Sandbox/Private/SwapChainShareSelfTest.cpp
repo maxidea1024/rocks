@@ -224,6 +224,85 @@ bool ReadCapture(Bench& bench, Array<uint8>& pixels) noexcept {
            bench.device->ReadPixels(bench.capture, pixels.View()).IsOk();
 }
 
+// 백버퍼 byte의 허용 오차다(encoding 확인 — 반올림 차이만).
+constexpr int EncodingTolerance = 1;
+// 선형 0.5의 sRGB byte와 부호화하지 않은 byte다.
+constexpr uint8 HalfEncoded = 188;
+constexpr uint8 HalfRaw = 128;
+
+// target을 채운 색의 가운데 픽셀이 회색 expected인지 본다.
+bool CaptureIsGray(Device& device, TextureHandle target, uint8 expected, Array<uint8>& pixels,
+                   const char* what) noexcept {
+    if (!pixels.TryResize(ImageBytes).IsOk() || !device.ReadPixels(target, pixels.View()).IsOk()) {
+        printf("    %s: capture could not be read\n", what);
+        return false;
+    }
+
+    const usize offset = (static_cast<usize>(CenterSample) * Size + CenterSample) * 4;
+    for (usize channel = 0; channel < 3; ++channel) {
+        const int difference =
+            static_cast<int>(pixels[offset + channel]) - static_cast<int>(expected);
+        if (difference > EncodingTolerance || difference < -EncodingTolerance) {
+            printf("    %s: center is (%u, %u, %u), expected %u\n", what, pixels[offset],
+                   pixels[offset + 1], pixels[offset + 2], expected);
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 백버퍼 encoding이다(Docs/Design/UiToolkit 53.8절 2항). Srgb clear는 부호화하고 Raw clear는 그대로
+// 쓰며, encoding이 달라도 앞 기록의 byte를 그대로 이어 받는다. CopyPassTarget 대상은 패스 형식과
+// 같아야 한다.
+void CheckEncodings(Device& device, SwapChainHandle swapChain, TextureHandle srgbCapture,
+                    TextureHandle rawCapture, Allocator& allocator) noexcept {
+    Array<uint8> pixels(allocator);
+    const ClearColor half{0.5f, 0.5f, 0.5f, 1.0f};
+    const auto open = [&](SwapChainEncoding encoding, LoadAction load,
+                          bool present) noexcept -> CommandContext* {
+        SwapChainPassDesc desc;
+        desc.swapChain = swapChain;
+        desc.load = load;
+        desc.clear = half;
+        desc.present = present;
+        desc.encoding = encoding;
+        auto begun = device.BeginFrame(desc);
+        return begun ? begun.Value() : nullptr;
+    };
+
+    // Srgb로 지운 뒤 Raw로 이어 받는다.
+    CommandContext* first = open(SwapChainEncoding::Srgb, LoadAction::Clear, false);
+    const bool firstCopied = first != nullptr && first->CopyPassTarget(srgbCapture).IsOk();
+    const bool firstEnded = first != nullptr && device.EndFrame().IsOk();
+    Check(firstCopied && firstEnded &&
+              CaptureIsGray(device, srgbCapture, HalfEncoded, pixels, "srgb clear"),
+          "an Srgb pass encodes its clear color");
+    CommandContext* second = open(SwapChainEncoding::Raw, LoadAction::Load, true);
+    const bool secondCopied = second != nullptr && second->CopyPassTarget(rawCapture).IsOk();
+    const bool mismatch = second != nullptr &&
+                          second->CopyPassTarget(srgbCapture).Error() == ErrorCode::InvalidArgument;
+    const bool secondEnded = second != nullptr && device.EndFrame().IsOk();
+    Check(secondCopied && secondEnded &&
+              CaptureIsGray(device, rawCapture, HalfEncoded, pixels, "raw load"),
+          "a Raw pass loads the bytes of the Srgb pass before it");
+    Check(mismatch, "a Raw pass rejects copying into an sRGB texture");
+
+    // Raw로 지운 뒤 Srgb로 이어 받는다.
+    CommandContext* third = open(SwapChainEncoding::Raw, LoadAction::Clear, false);
+    const bool thirdCopied = third != nullptr && third->CopyPassTarget(rawCapture).IsOk();
+    const bool thirdEnded = third != nullptr && device.EndFrame().IsOk();
+    Check(thirdCopied && thirdEnded &&
+              CaptureIsGray(device, rawCapture, HalfRaw, pixels, "raw clear"),
+          "a Raw pass writes its clear color unchanged");
+    CommandContext* fourth = open(SwapChainEncoding::Srgb, LoadAction::Load, true);
+    const bool fourthCopied = fourth != nullptr && fourth->CopyPassTarget(srgbCapture).IsOk();
+    const bool fourthEnded = fourth != nullptr && device.EndFrame().IsOk();
+    Check(fourthCopied && fourthEnded &&
+              CaptureIsGray(device, srgbCapture, HalfRaw, pixels, "srgb load"),
+          "an Srgb pass loads the bytes of the Raw pass before it");
+}
+
 } // namespace
 
 uint32 RunSwapChainShareChecks(const char* name, Device& device, Allocator& allocator) noexcept {
@@ -273,6 +352,8 @@ uint32 RunSwapChainShareChecks(const char* name, Device& device, Allocator& allo
     captureDesc.format = PixelFormat::RGBA8UnormSrgb;
     captureDesc.usage = TextureUsage::RenderTarget;
     auto capture = device.CreateTexture(captureDesc, {});
+    captureDesc.format = PixelFormat::RGBA8Unorm;
+    auto rawCapture = device.CreateTexture(captureDesc, {});
     sample::Renderer renderers[PassRendererCount];
     bool renderersReady = true;
     for (sample::Renderer& renderer : renderers) {
@@ -280,9 +361,9 @@ uint32 RunSwapChainShareChecks(const char* name, Device& device, Allocator& allo
             renderersReady && renderer.Initialize(device, PixelFormat::RGBA8UnormSrgb).IsOk();
     }
 
-    Check(swapChain.IsOk() && red.IsOk() && capture.IsOk() && renderersReady,
+    Check(swapChain.IsOk() && red.IsOk() && capture.IsOk() && rawCapture.IsOk() && renderersReady,
           "swap chain, texture and renderer creation");
-    if (!swapChain || !red || !capture || !renderersReady) {
+    if (!swapChain || !red || !capture || !rawCapture || !renderersReady) {
         return failures;
     }
 
@@ -351,6 +432,8 @@ uint32 RunSwapChainShareChecks(const char* name, Device& device, Allocator& allo
               "immediate and deferred modes give the same pixels");
     }
 
+    CheckEncodings(device, bench.swapChain, bench.capture, rawCapture.Value(), allocator);
+
     // 장치 규칙: present 뒤의 백버퍼는 load할 수 없다.
     SwapChainPassDesc load;
     load.swapChain = bench.swapChain;
@@ -374,6 +457,7 @@ uint32 RunSwapChainShareChecks(const char* name, Device& device, Allocator& allo
     device.Retire(bench.swapChain);
     device.Retire(bench.red);
     device.Retire(bench.capture);
+    device.Retire(rawCapture.Value());
     pool.Clear();
     Check(device.WaitIdle().IsOk(), "wait idle");
     return failures;

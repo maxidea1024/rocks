@@ -72,7 +72,7 @@ struct AssetTextGatherResult {
 
 // input.package와 그 안 객체의 Text 값을 모아 out에 쓴다(out의 앞 내용은 지운다). Transient
 // 경로(값 순회의 Report 용도)와 EditorOnly 경로(쿠킹된 게임에 없는 값)는 모으지 않는다. 빈 Text·
-// Invariant·저장할 수 없는 값도 모으지 않는다.
+// Invariant·조합 문구(Format·숫자 이력)·메타데이터 문구도 모으지 않는다.
 //
 // 자리 글자(field)는 `<객체 경로>:<속성 경로>`다. 객체 경로는 ObjectRegistry::GetObjectPath이고
 // 비면(outermost·대표 자식) `<속성 경로>`만이다. 속성 경로는 FormatPropertyPath의 정규 글자(예:
