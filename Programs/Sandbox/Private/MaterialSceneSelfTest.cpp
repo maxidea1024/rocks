@@ -19958,6 +19958,8 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
     render::DistortionView distortionView;
     distortionView.renderWidth = SceneSize;
     distortionView.renderHeight = SceneSize;
+    distortionView.outputWidth = SceneSize;
+    distortionView.outputHeight = SceneSize;
     distortionView.bufferWidth = SceneSize;
     distortionView.bufferHeight = SceneSize;
     distortionView.viewToClip00 = view.viewToClip.m[0];
