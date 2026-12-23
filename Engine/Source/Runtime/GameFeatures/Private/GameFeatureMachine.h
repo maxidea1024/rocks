@@ -170,6 +170,8 @@ private:
     bool blocking_ = false;
     bool entered_ = false;
     bool closed_ = false;
+    // 정책에 묻는 중이다.
+    bool asking_ = false;
 };
 
 } // namespace detail

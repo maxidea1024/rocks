@@ -127,7 +127,6 @@ TEST(GameFeatureHold_WarnsOnce) {
     constexpr uint32 LongFrames = 20;
     for (const bool warns : {true, false}) {
         GameFeatureLogs logs;
-        LogInstallScope installed(logs.system);
         FeatureGame game("warning");
         REQUIRE(game.Add("Fish") != nullptr);
         FeatureGameOptions options;
@@ -167,7 +166,6 @@ TEST(GameFeatureHold_WarnsOnce) {
 // 엔진이 끝날 때는 기다리지 않고 이유를 남긴다. token은 엔진보다 오래 살아도 된다.
 TEST(GameFeatureHold_ShutdownDoesNotWait) {
     GameFeatureLogs logs;
-    LogInstallScope installed(logs.system);
     FeatureGame game("holdstop");
     REQUIRE(game.Add("Fish") != nullptr);
     REQUIRE(game.Start());

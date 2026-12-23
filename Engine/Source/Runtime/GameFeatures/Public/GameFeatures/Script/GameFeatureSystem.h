@@ -51,7 +51,9 @@ public:
     ROCKS_FUNCTION(ScriptCallable)
     bool SetTargetState(StringView feature, GameFeatureState state) const noexcept;
 
-    // 어느 기능이든 상태가 한 단계 바뀌었다. 이 객체를 처음 얻은 뒤의 변화만 온다.
+    // 어느 기능이든 상태가 한 단계 바뀌었다. 이 객체를 처음 얻은 뒤의 변화만 온다. 스크립트는
+    // 그 프레임의 다음 스크립트 차례에 순서대로 받는다. 기능은 그 사이 더 갔을 수 있으므로 state가
+    // StateOf의 답과 다를 수 있다.
     ROCKS_PROPERTY(ScriptAssignable, Params = "feature,state")
     Event<const String&, GameFeatureState> stateChanged;
     // 어느 기능이 state로 가지 못했다. 이유는 로그에 있다.
@@ -69,6 +71,8 @@ private:
                  GameFeatureState state) noexcept;
 
     ROCKS_NATIVE() Allocator* allocator_;
+    // 알림을 건 곳이다. OnReleased까지 유효하다.
+    ROCKS_NATIVE() GameFeatureSubsystem* features_ = nullptr;
     ROCKS_NATIVE() DelegateHandle changedHandle_;
     ROCKS_NATIVE() DelegateHandle failedHandle_;
     ROCKS_NATIVE() mutable bool warnedMissing_ = false;

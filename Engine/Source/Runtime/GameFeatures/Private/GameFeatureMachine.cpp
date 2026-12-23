@@ -197,7 +197,10 @@ bool GameFeatureMachine::IsAllowed(usize index) noexcept {
         }
 
         StringBuilder<> reason(allocator_);
-        if (!policy_->IsAllowed(Record(at).name.View(), reason)) {
+        asking_ = true;
+        const bool allowed = policy_->IsAllowed(Record(at).name.View(), reason);
+        asking_ = false;
+        if (!allowed) {
             Log::Warning(LogGameFeatures,
                          "{Feature} cannot be used: the game policy refuses {Refused} ({Reason})",
                          Record(index).name.View(), Record(at).name.View(),
@@ -212,6 +215,7 @@ bool GameFeatureMachine::IsAllowed(usize index) noexcept {
 void GameFeatureMachine::UpdateGoals() noexcept {
     for (const UniquePtr<GameFeatureRecord>& record : records_) {
         record->goal = record->wanted;
+        record->settled = record->wanted;
     }
 
     for (usize index = records_.Size(); index-- > 0;) {
@@ -220,6 +224,7 @@ void GameFeatureMachine::UpdateGoals() noexcept {
         const GameFeatureState needed = HigherState(dependent.goal, dependent.state);
         for (const uint32 dependency : dependent.dependencies) {
             Record(dependency).goal = HigherState(Record(dependency).goal, needed);
+            Record(dependency).settled = HigherState(Record(dependency).settled, dependent.settled);
         }
     }
 }
@@ -230,6 +235,10 @@ Result<void> GameFeatureMachine::SetTargetState(StringView feature, GameFeatureS
                                                 GameFeatureCallback&& done) noexcept {
     if (closed_) {
         return Result<void>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (asking_) {
+        return Result<void>::Failure(ErrorCode::Busy);
     }
 
     const usize index = IndexOf(feature);
@@ -255,7 +264,16 @@ Result<void> GameFeatureMachine::SetTargetState(StringView feature, GameFeatureS
     StringBuilder<> lowered(allocator_);
     for (usize at = index + 1; at < records_.Size(); ++at) {
         GameFeatureRecord& dependent = Record(at);
-        if (!dependent.marked || dependent.wanted <= target) {
+        if (!dependent.marked) {
+            continue;
+        }
+
+        // 시작 전이면 시작 상태도 낮춘다. 그러지 않으면 시작할 때 이 요청을 도로 끌어 올린다.
+        if (!entered_ && dependent.initial > target) {
+            dependent.initial = target;
+        }
+
+        if (dependent.wanted <= target) {
             continue;
         }
 
@@ -504,7 +522,8 @@ void GameFeatureMachine::WarnLongHolds(double seconds) noexcept {
 // --- 답과 실패 ---
 
 bool GameFeatureMachine::IsSatisfied(const GameFeatureRecord& record) const noexcept {
-    return record.state >= record.wanted && record.goal >= record.state &&
+    // settled보다 위면 내려가다 기대는 쪽에 막혀 있는 것이다. 아직 끝나지 않았다.
+    return record.state >= record.wanted && record.state <= record.settled &&
            record.step != GameFeatureStep::WaitingForHolds;
 }
 

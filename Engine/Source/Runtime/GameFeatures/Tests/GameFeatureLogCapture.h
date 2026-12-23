@@ -62,10 +62,8 @@ private:
 // 로그를 손으로 내보내는 LogSystem이다. 만든 동안 설치된다. Pump 뒤에 text를 본다. 엔진보다 먼저
 // 만든다.
 struct GameFeatureLogs {
-    GameFeatureLogs() noexcept : text(allocator), system(allocator, MakeConfig()) {
-        if (!system.Start() || !system.AddSink(text)) {
-            platform::Fatal("The game feature test log did not start");
-        }
+    GameFeatureLogs() noexcept
+        : text(allocator), system(allocator, MakeConfig()), started(Begin()), installed(system) {
     }
 
     static LogSystemConfig MakeConfig() noexcept {
@@ -75,6 +73,14 @@ struct GameFeatureLogs {
         return config;
     }
 
+    bool Begin() noexcept {
+        if (!system.Start() || !system.AddSink(text)) {
+            platform::Fatal("The game feature test log did not start");
+        }
+
+        return true;
+    }
+
     void Pump() noexcept {
         (void)system.Pump();
     }
@@ -82,6 +88,9 @@ struct GameFeatureLogs {
     SystemAllocator allocator;
     GameFeatureLogText text;
     LogSystem system;
+    // 설치하면 앞에서 버린 기록 수를 바로 알리므로 먼저 시작한다.
+    bool started;
+    LogInstallScope installed;
 };
 
 } // namespace rocks::game_feature_test

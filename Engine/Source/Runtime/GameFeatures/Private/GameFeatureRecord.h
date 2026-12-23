@@ -31,6 +31,8 @@ struct GameFeatureRecord {
     GameFeatureState wanted = GameFeatureState::Installed;
     // 기대는 쪽까지 본 목표다(UpdateGoals).
     GameFeatureState goal = GameFeatureState::Installed;
+    // 기대는 쪽이 모두 제 자리로 간 뒤의 목표다. goal과 달리 기대는 쪽의 지금 상태는 보지 않는다.
+    GameFeatureState settled = GameFeatureState::Installed;
     // 기술자·CVar·정책이 정한 시작 상태다.
     GameFeatureState initial = GameFeatureState::Installed;
     // SetTargetState를 받았거나 기대는 기능이 낮췄다. 그러면 시작 상태를 쓰지 않는다.

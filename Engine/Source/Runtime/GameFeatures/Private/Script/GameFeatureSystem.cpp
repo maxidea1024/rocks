@@ -23,6 +23,7 @@ Result<void> GameFeatureSystem::OnBound() noexcept {
         return Result<void>::Success();
     }
 
+    features_ = features;
     // 이 객체는 OnReleased에서 둘을 놓은 뒤에만 사라진다.
     auto changed = features->stateChanged.TryAddLambda(
         [this](StringView feature, GameFeatureState, GameFeatureState state) noexcept {
@@ -46,13 +47,13 @@ Result<void> GameFeatureSystem::OnBound() noexcept {
 }
 
 void GameFeatureSystem::OnReleased() noexcept {
-    // 하나라도 걸었으면 기능이 있는 엔진이다.
-    if (changedHandle_.IsValid()) {
-        GameFeatureSubsystem* const features = Features();
-        (void)features->stateChanged.Remove(changedHandle_);
-        (void)features->failed.Remove(failedHandle_);
+    // World가 끝날 때면 바깥 Subsystem을 다시 찾을 수 없다. 엔진의 것은 World보다 오래 산다.
+    if (features_ != nullptr) {
+        (void)features_->stateChanged.Remove(changedHandle_);
+        (void)features_->failed.Remove(failedHandle_);
         changedHandle_.Reset();
         failedHandle_.Reset();
+        features_ = nullptr;
     }
 }
 

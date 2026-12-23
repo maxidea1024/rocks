@@ -60,6 +60,19 @@ public:
     uint32 asked = 0;
 };
 
+// 물을 때마다 다른 기능을 켜려고 하는 정책이다.
+class MeddlingPolicy final : public GameFeaturePolicy {
+public:
+    bool IsAllowed(StringView, StringBuilderBase&) noexcept override {
+        auto asked = features->SetTargetState("Dock", State::Active);
+        busy += !asked && asked.Error() == ErrorCode::Busy ? 1 : 0;
+        return true;
+    }
+
+    GameFeatureSubsystem* features = nullptr;
+    uint32 busy = 0;
+};
+
 struct Transcript final : config::ConsoleSink {
     explicit Transcript(Allocator& allocator) noexcept : text(allocator) {
     }
@@ -104,6 +117,21 @@ TEST(GameFeatureStart_BringsDependencies) {
     CHECK(game.features->IsActive("Fish") && game.features->IsActive("Dock"));
 }
 
+// 시작 전에 낮춘 기능은 거기 기대는 기능의 시작 상태도 낮춘다. 시작 뒤에 낮춘 것과 같다.
+TEST(GameFeatureStart_EarlyRequestHoldsBackDependents) {
+    FeatureGame game("initearly");
+    REQUIRE(game.Add("Race", "Fish", "a", "Active") != nullptr);
+    REQUIRE(game.Add("Fish", "Dock", "a", "Loaded") != nullptr);
+    REQUIRE(game.Add("Dock") != nullptr);
+    REQUIRE(game.Start());
+    REQUIRE(game.Go("Fish", State::Registered, "early") == ErrorCode::None);
+    game.features->EnterInitialStates();
+    CHECK(game.IsAt("Fish", State::Registered) && game.IsAt("Race", State::Registered) &&
+          game.IsAt("Dock", State::Registered));
+    REQUIRE(game.Frame());
+    CHECK(game.log.Text().EndsWith("early:ok"));
+}
+
 // game.features가 기술자의 값을 바꾼다. 앞뒤 빈칸과 대소문자와 빈 항목은 봐준다.
 TEST(GameFeatureStart_OverridesReplaceTheDescriptor) {
     FeatureGame game("overrides");
@@ -130,7 +158,6 @@ TEST(GameFeatureStart_BadOverridesStopTheEngine) {
     };
     for (const auto& one : cases) {
         GameFeatureLogs logs;
-        LogInstallScope installed(logs.system);
         FeatureGame game("badoverride");
         REQUIRE(game.Add("Fish") != nullptr);
         CHECK(!game.Start({.overrides = one.text}));
@@ -212,7 +239,6 @@ TEST(GameFeatureStart_DamagedFilesAreReported) {
 // action 안에서 부르면 무시하고, 그 뒤의 제대로 된 호출은 된다.
 TEST(GameFeatureStart_NotFromAnAction) {
     GameFeatureLogs logs;
-    LogInstallScope installed(logs.system);
     FeatureGame game("nested");
     REQUIRE(game.Add("Boat", "", "a", "Active") != nullptr);
     REQUIRE(game.Add("Fish") != nullptr);
@@ -237,7 +263,6 @@ TEST(GameFeatureStart_NotFromAnAction) {
 // 정책이 거절한 기능과 거기 기대는 기능은 올리지 못한다. 내리는 것은 묻지 않는다.
 TEST(GameFeatureStart_PolicyRefuses) {
     GameFeatureLogs logs;
-    LogInstallScope installed(logs.system);
     TestPolicy policy;
     policy.refused = "Dock";
     policy.changed = "Raft";
@@ -253,15 +278,31 @@ TEST(GameFeatureStart_PolicyRefuses) {
     logs.Pump();
     CHECK(logs.text.Count("Warning: Fish cannot be used: the game policy refuses Dock (the season "
                           "pass is not owned)") == 1);
+    // 시작 상태도 묻는다.
+    game.features->EnterInitialStates();
+    CHECK(game.IsAt("Fish", State::Installed) && game.IsAt("Raft", State::Loaded));
+    logs.Pump();
+    CHECK(logs.text.Count("Warning: Fish cannot be used: the game policy refuses Dock") == 2);
     policy.asked = 0;
     CHECK(game.Go("Fish", State::Installed) == ErrorCode::None);
     CHECK(policy.asked == 0);
-    game.features->EnterInitialStates();
-    CHECK(game.IsAt("Fish", State::Installed) && game.IsAt("Raft", State::Loaded));
 
     // 마음이 바뀌면 다음 요청부터 된다.
     policy.refused = StringView();
     CHECK(game.Reach("Fish", State::Active));
+}
+
+// 정책의 답을 셈하는 가운데에는 상태를 바꿀 수 없다. 묻던 요청은 그대로 이루어진다.
+TEST(GameFeatureStart_PolicyCannotChangeStates) {
+    MeddlingPolicy policy;
+    FeatureGame game("policymeddles");
+    REQUIRE(game.Add("Fish", "Boat") != nullptr);
+    REQUIRE(game.Add("Boat") != nullptr);
+    REQUIRE(game.Add("Dock") != nullptr);
+    REQUIRE(game.Start({.policy = &policy}));
+    policy.features = game.features;
+    CHECK(game.Reach("Fish", State::Active));
+    CHECK(policy.busy == 2 && game.IsAt("Dock", State::Installed));
 }
 
 // 정책이 더한 에셋은 Loaded에서 메모리에 있고 내려가면 놓는다. 목록을 못 만들면 로드가 실패한다.

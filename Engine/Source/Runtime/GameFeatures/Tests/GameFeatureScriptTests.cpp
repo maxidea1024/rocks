@@ -83,7 +83,7 @@ class Watcher : Actor {
     var Others: int32 = 0;
     // 가지 못한 상태를 같은 방법으로 적는다.
     var Lost: int32 = 0;
-    // 알림 안에서 물은 답이 알림과 다르면 센다.
+    // 알림 안에서 물은 답이 알림과 다르면 센다. 한 프레임에 한 단계만 갈 때 0이다.
     var Wrong: int32 = 0;
 
     fn Digit(state: GameFeatureState): int32 {
@@ -248,7 +248,8 @@ TEST(GameFeatureScript_RefusedRequestsWarn) {
     CHECK(script.game.IsAt("Fish", State::Installed));
 }
 
-// 상태가 한 단계 바뀔 때마다 알림이 온다. 알림 안에서 물으면 새 상태다.
+// 상태가 한 단계 바뀔 때마다 알림이 순서대로 온다. 스크립트가 받을 때 기능은 더 가 있을 수 있어
+// StateOf와는 견주지 않는다.
 TEST(GameFeatureScript_EventsFollowEveryStep) {
     FeatureScripts script("scriptevents");
     FeatureGame& game = script.game;
@@ -263,12 +264,10 @@ TEST(GameFeatureScript_EventsFollowEveryStep) {
     CHECK(script.IntIs(watcher, "Watcher.Fish", 34321));
     CHECK(script.IntIs(watcher, "Watcher.Others", 23));
     CHECK(script.IntIs(watcher, "Watcher.Lost", 0));
-    CHECK(script.IntIs(watcher, "Watcher.Wrong", 0));
 }
 
 // 가지 못한 상태도 오고, 그 안에서 다시 정한 목표로 간다.
 TEST(GameFeatureScript_FailureReachesTheHandler) {
-    GameFeatureLogs logs;
     FeatureScripts script("scriptfail");
     FeatureGame& game = script.game;
     REQUIRE(game.Add("Fish") != nullptr);
@@ -306,8 +305,11 @@ TEST(GameFeatureScript_SystemsFollowTheirWorld) {
 // 기능이 없는 엔진과 편집 World에서는 처음 한 번 알리고 빈 답을 준다.
 TEST(GameFeatureScript_WarnsOnceWithoutFeatures) {
     static const WorldSubsystemType worldTypes[] = {ScriptWorldSubsystem::Type()};
+    static const EngineSubsystemType engineTypes[] = {
+        MakeSubsystemType<EngineSubsystem, InteractionScriptSession>("FeatureScripts")};
     GameFeatureLogs logs;
     actor_extension::ExtensionGame game;
+    game.config.subsystems = engineTypes;
     game.game.worldSubsystems = worldTypes;
     REQUIRE(game.Start());
     CHECK(AnswersNothing(

@@ -63,8 +63,10 @@ public:
 
     // feature가 갈 상태를 정한다. 다음 프레임부터 한 단계씩 간다. done은 프레임 시작에 꼭 한 번
     // 온다(이미 그 상태여도 다음 프레임이다). 낮추면 이 기능에 기대는 기능도 같은 상태로 낮춘다.
+    // 그것이 끄기를 붙잡으면 답도 그때까지 기다린다.
     // 오류(아무것도 바뀌지 않고 done은 호출자에게 남는다): 없는 기능 NotFound, 정책이 이 기능이나
-    // 기대는 기능을 거절하면 Unsupported, 엔진이 끝나는 중 ShuttingDown, 할당 실패.
+    // 기대는 기능을 거절하면 Unsupported, 정책의 함수 안이면 Busy, 엔진이 끝나는 중 ShuttingDown,
+    // 할당 실패.
     Result<void> SetTargetState(StringView feature, GameFeatureState target,
                                 GameFeatureCallback&& done = {}) noexcept;
 

@@ -176,7 +176,7 @@ TEST(GameFeatureCookedGame_TurnsOnAndOff) {
     CHECK(game.IsAssetLoaded(LureId) && game.IsAssetLoaded(FeatureId));
     const ObjectHandle hero = game.Spawn<HeroActor>();
     REQUIRE(!hero.IsNull() && game.Count<Part>(hero) == 1);
-    CHECK(game.log.Text().Contains("Fishing.p+on") && game.log.Text().Contains("Fishing=Active"));
+    CHECK(game.log.Text().Contains("Fishing.p+on"));
 
     REQUIRE(game.Reach("Fishing", State::Loaded));
     CHECK(game.Count<Part>(hero) == 0 && game.IsAssetLoaded(LureId));

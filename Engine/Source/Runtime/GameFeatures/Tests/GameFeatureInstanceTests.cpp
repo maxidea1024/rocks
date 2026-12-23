@@ -100,7 +100,6 @@ TEST(GameFeatureInstance_JoinsTheRunningGame) {
 
 // 들어가기가 실패하면 켜기가 되돌아간다. 먼저 들어간 게임에서도 나온다.
 TEST(GameFeatureInstance_FailureUndoesTheActivation) {
-    GameFeatureLogs logs;
     FeatureGame game("instancefail");
     REQUIRE(game.Add("Fish", "", "ab") != nullptr);
     REQUIRE(game.Start({.play = true}));
@@ -224,6 +223,21 @@ TEST(GameFeatureInstance_OnlyWithGameFeatures) {
     }
 
     CHECK(found == 1);
+}
+
+// 프로젝트가 기능을 켰는데 호스트가 GameFeatureSubsystem을 넣지 않았으면 알린다.
+TEST(GameFeatureInstance_WarnsWhenTheHostLeavesItOut) {
+    GameFeatureLogs logs;
+    {
+        FeatureGame game("instancehost");
+        REQUIRE(game.AddPlugin("Tools") && game.Add("Fish") != nullptr);
+        REQUIRE(game.Start({.play = true, .omitFeatures = true}));
+        CHECK(GetGameInstanceSubsystem<GameFeatureInstance>(game.Current()) == nullptr);
+    }
+
+    logs.Pump();
+    CHECK(logs.text.Count("Warning: The project enables game features such as Fish, but the host "
+                          "does not list GameFeatureSubsystem") == 1);
 }
 
 // 게임이 들어가는 길의 할당을 하나씩 실패시킨다. 맵이 열리지 않거나, 기능이 그 게임에서만 빠진다.

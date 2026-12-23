@@ -92,6 +92,8 @@ struct FeatureGameOptions {
     // 참이면 FeatureGame::game 설정의 게임을 함께 띄우고 기본 맵을 연다. 거짓이면 기능만 있는
     // 엔진이다.
     bool play = false;
+    // 참이면 엔진에 GameFeatureSubsystem을 넣지 않는다. 그러면 FeatureGame::features는 null이다.
+    bool omitFeatures = false;
     // EngineAssets와 GameFeatures 뒤에 넣는 엔진 Subsystem이다.
     Span<const EngineSubsystemType> subsystems{};
     // 비지 않으면 장면의 에셋을 쓰지 않고 이 쿠킹 루트를 읽는다.

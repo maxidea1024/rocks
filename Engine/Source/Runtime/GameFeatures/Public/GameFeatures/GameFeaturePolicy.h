@@ -27,6 +27,8 @@ class StringBuilderBase;
 //       return context.Services().Register<GameFeaturePolicy>(policy_);
 //   }
 //
+// 이 함수들 안에서는 기능의 상태를 바꿀 수 없다(SetTargetState가 Busy다).
+//
 // 스레드: 게임 스레드에서 부른다. 엔진보다 오래 살아야 한다.
 class ROCKS_GAMEFEATURES_API GameFeaturePolicy {
 public:

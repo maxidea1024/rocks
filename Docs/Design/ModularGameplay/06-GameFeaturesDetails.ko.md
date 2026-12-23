@@ -79,7 +79,7 @@ Sparks 클래스는 에셋이 아니라 프로그램에 들어 있으므로 컴�
 - 전체 쿠킹에서 그 에셋이 없으면 `MissingDependency` 오류다. 문장은 `Game feature mount /Fishing has no data asset /Fishing/Fishing`이다. `neverCook`이나 EditorOnly 클래스로 빠지면 `NeverCookReferenced` 오류다. 대상에서 꺼진 플러그인은 보지 않는다.
 - 부분 쿠킹과 에디터의 에셋 준비는 PrimaryAsset 표시만 한다. 데이터 에셋을 뿌리로 넣거나 없다고 멈추지 않는다. 레벨 하나를 쿠킹하는 데 모든 기능의 콘텐츠를 끌어오지 않게 하려는 것이다.
 - `Content` 폴더가 없는 기능은 마운트도 없어서 대상 계산이 알 수 없다. 쿠킹이 대상의 플러그인을 해석할 때(`ProjectCookPluginMounts`) 오류로 알린다.
-- 이 규칙은 `AssetCooker`에 있고 타입은 보지 않는다. 엔진 모듈의 클래스를 쿠커가 알 필요가 없게 하려는 것이다. 타입이 다르면 등록할 때 `InvalidArgument`다.
+- 이 규칙은 `AssetCooker`에 있고 타입은 보지 않는다. 엔진 모듈의 클래스를 쿠커가 알 필요가 없게 하려는 것이다. 타입이 다르면 등록할 때 `TypeMismatch`다.
 - `GameFeatureData`의 쿠킹 처리기는 Developer 모듈 `GameFeaturesCook`에 있다. `ValidateGameFeatureData`가 문제를 찾으면 이유를 Error로 남기고 진단 `InvalidGameFeatureData`로 실패한다. 문제가 없으면 기본 쓰기다. 언어별 판은 받지 않는다. 기능은 원본 경로로 데이터를 찾기 때문이다.
 - `AssetManager::HasBundle(asset, name)`을 더한다. 빈 bundle은 매니페스트에 없고 `LoadPrimaryAsset`은 없는 이름을 거부하므로, 있는 것만 골라 부른다.
 
@@ -104,9 +104,9 @@ Sparks 클래스는 에셋이 아니라 프로그램에 들어 있으므로 컴�
 
 **사용자가 낮출 때(MGD9).** F의 `wanted`를 낮추면 F에 기대는 기능(건너 기대는 것 포함) 가운데 `wanted`가 더 높은 것을 같은 상태로 낮춘다. 이름 목록을 Info로 남긴다.
 
-**답.** `done`은 상태가 바뀌는 자리(`OnFrameBegin`)에서만 부른다. 부른 함수 안에서 바로 오지 않는다. 이미 그 상태여도 다음 프레임에 온다. 새 요청이 오거나 MGD9로 `wanted`가 낮아지면 앞의 답은 `Cancelled`다. 엔진이 끝나면 `ShuttingDown`이다. 의존 때문에 F가 `wanted`보다 위에 남아 있어도 답은 성공이다. 요청한 상태를 만족하기 때문이다. 요청이 오류를 돌려주면 `done`은 부르지 않고 호출자에게 남는다.
+**답.** `done`은 상태가 바뀌는 자리(`OnFrameBegin`)에서만 부른다. 부른 함수 안에서 바로 오지 않는다. 이미 그 상태여도 다음 프레임에 온다. 새 요청이 오거나 MGD9로 `wanted`가 낮아지면 앞의 답은 `Cancelled`다. 엔진이 끝나면 `ShuttingDown`이다. F에 기대는 기능이 F를 필요로 해서 `wanted`보다 위에 남으면 답은 성공이다. 요청한 상태를 만족하기 때문이다. 기대는 기능이 내려가는 중(끄기를 붙잡힘)이라 남아 있을 뿐이면 함께 내려간 뒤에 답한다. 요청이 오류를 돌려주면 `done`은 부르지 않고 호출자에게 남는다.
 
-**시작.** `EnterInitialStates()`가 모든 기능의 시작 상태까지 가고 나서 돌아온다. 첫 게임 World를 열기 직전에 한 번 부른다(6.7절). 그때는 `PostEngineInit` 단계 모듈까지 시작해 action 클래스가 모두 등록되어 있다. 그 전에 `SetTargetState`를 받은 기능은 그 값을 따른다. 에셋은 기다려 읽는다. 프레임 안이면 읽는 동안만 `EngineBlockingSection`을 연다. hook은 그 밖에서 부른다. 그래서 첫 맵의 Actor는 시작 때 켜는 기능을 처음부터 받는다. UE는 순서를 보장하지 않아 게임마다 따로 기다려야 한다(MGD13). 시작 상태에 이르지 못한 기능은 Error를 남기고 게임은 계속 시작한다.
+**시작.** `EnterInitialStates()`가 모든 기능의 시작 상태까지 가고 나서 돌아온다. 첫 게임 World를 열기 직전에 한 번 부른다(6.7절). 그때는 `PostEngineInit` 단계 모듈까지 시작해 action 클래스가 모두 등록되어 있다. 그 전에 `SetTargetState`를 받은 기능은 그 값을 따른다. 거기 기대는 기능의 시작 상태도 그 값까지로 낮춘다(MGD9와 같다). 에셋은 기다려 읽는다. 프레임 안이면 읽는 동안만 `EngineBlockingSection`을 연다. hook은 그 밖에서 부른다. 그래서 첫 맵의 Actor는 시작 때 켜는 기능을 처음부터 받는다. UE는 순서를 보장하지 않아 게임마다 따로 기다려야 한다(MGD13). 시작 상태에 이르지 못한 기능은 Error를 남기고 게임은 계속 시작한다.
 
 **종료.** `BeginShutdown`에서 모든 기능을 `Installed`로 내린다. 로드 중인 요청은 취소하고, 끄기를 붙잡은 token은 기다리지 않고 이유를 Info로 남긴다. 그 뒤의 `SetTargetState`는 `ShuttingDown`이다. World와 `AssetManager`가 아직 살아 있는 때라 lease와 컴포넌트 요청을 정상으로 놓는다.
 
@@ -126,14 +126,14 @@ Sparks 클래스는 에셋이 아니라 프로그램에 들어 있으므로 컴�
 
 ## 6.6 정책·설정·진단(MG6c)
 
-- 정책은 `HostServices`에 올리는 `GameFeaturePolicy` 객체 하나다. 없으면 모두 허락하고 기술자의 시작 상태를 쓴다. `IsAllowed`는 `Installed`보다 위로 올리려 할 때 묻는다. 의존 때문에 올라가는 기능도 묻는다. 하나라도 거절하면 `SetTargetState`가 `Unsupported`를 바로 돌려주고 아무것도 바꾸지 않는다. 거절한 기능과 이유는 Warning으로 남긴다.
+- 정책은 `HostServices`에 올리는 `GameFeaturePolicy` 객체 하나다. 없으면 모두 허락하고 기술자의 시작 상태를 쓴다. `IsAllowed`는 `Installed`보다 위로 올리려 할 때 묻는다. 의존 때문에 올라가는 기능도 묻는다. 하나라도 거절하면 `SetTargetState`가 `Unsupported`를 바로 돌려주고 아무것도 바꾸지 않는다. 거절한 기능과 이유는 Warning으로 남긴다. 정책의 함수 안에서 부른 `SetTargetState`는 `Busy`다.
 - 시작 상태를 바꾸는 값은 CVar `game.features`(문자열, 시작 때 한 번 읽음)다. `--set=game.features=Fishing:Active,Racing:Installed`처럼 준다. 5.7절의 전용 명령줄 인자는 두지 않는다. 같은 일을 하는 길이 둘이 되기 때문이다. 모르는 기능이나 상태 이름, 같은 기능을 두 번 적은 값은 시작 오류다. 정책이 이것보다 세다.
 - 콘솔 명령은 `game.listfeatures`(이름, 지금·목표 상태, 기대는 기능, 붙잡은 이유, 마지막 오류)와 `game.setfeature <이름> <상태>`(치트)다. 명령 이름의 첫 마디는 정해진 목록에 있어야 하므로 5.7절의 이름을 이것으로 고친다.
 - 알림 `stateChanged`·`failed`는 걸음이 끝난 뒤 보낸다. 받는 쪽은 그 안에서 `SetTargetState`를 불러도 된다. 구독을 끊는 것도 된다.
 
 ## 6.7 GameInstance 연결(MG6d)
 
-- `GameFeatureInstance`는 `GameInstanceSubsystem`이고 모듈이 목록에 올린다. `ActorExtensionSubsystem`에 기댄다. 엔진에 `GameFeatureSubsystem`이 없으면 만들지 않는다.
+- `GameFeatureInstance`는 `GameInstanceSubsystem`이고 모듈이 목록에 올린다. `ActorExtensionSubsystem`에 기댄다. 엔진에 `GameFeatureSubsystem`이 없으면 만들지 않는다. 그런데 켜진 플러그인에 기능이 있으면 Warning을 남긴다. 호스트가 엔진 목록에서 빠뜨린 것이다.
 - 게임 World를 처음 열 때(`OnWorldOpening`) 먼저 `EnterInitialStates()`를 부른다. 그다음 켜진 기능의 실행 객체마다 `OnInstanceAdded`를 부른다. 이때는 다른 GameInstance Subsystem이 모두 있고 Actor는 아직 없다. 그 뒤에 켜진 기능은 켤 때 이미 있는 instance마다 부른다.
 - 켤 때 부른 `OnInstanceAdded`가 실패하면 켜기가 실패한다. 나중에 온 instance에서 실패하면 Error를 남기고 그 기능에서 그 instance만 뺀다. 돌고 있는 기능을 다른 게임 때문에 끄지 않는다.
 - 나갈 때는 거꾸로다. 끄기는 instance마다 `OnInstanceRemoved`를 action의 역순으로 부르고 나서 `OnDeactivating`을 부른다. 그래서 컴포넌트가 먼저 떨어진다. 게임이 끝나면 그 instance에서만 나온다. 들어가지 못한 action에는 나가는 hook을 부르지 않는다.
@@ -155,6 +155,7 @@ Sparks 클래스는 에셋이 아니라 프로그램에 들어 있으므로 컴�
 `World.System<GameFeatureSystem>()`: `IsActive(name) -> bool`, `StateOf(name) -> GameFeatureState?`, `SetTargetState(name, state) -> bool`(받아들였는지), event `StateChanged(feature, state)`, `Failed(feature, state)`.
 
 - 객체는 World마다 하나이고, 처음 얻은 뒤의 변화만 알린다. 기능의 상태는 엔진의 것이라 맵을 바꿔도 남는다.
+- event는 스크립트의 다음 차례에 순서대로 간다. 엔진은 그 사이 여러 단계를 갈 수 있으므로 처리기가 묻는 `StateOf`는 event의 `state`보다 앞서 있을 수 있다.
 - `SetTargetState`가 거짓이면 이유가 Warning에 있다. 정책의 거절은 정책 검사가 남긴 것 하나뿐이다.
 - 편집 World이거나 엔진에 기능이 없으면 처음 한 번 Warning을 남기고 거짓과 빈 값을 준다.
 

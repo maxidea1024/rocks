@@ -426,7 +426,7 @@ bool FeatureGame::Start(const FeatureGameOptions& options) noexcept {
     engine = Move(made.Value());
     Array<EngineSubsystemType> subsystems(disk.env.allocator);
     if (!subsystems.TryPushBack(EngineAssetsSubsystemType()) ||
-        !subsystems.TryPushBack(GameFeatureSubsystem::Type()) ||
+        (!options.omitFeatures && !subsystems.TryPushBack(GameFeatureSubsystem::Type())) ||
         !subsystems.TryAppend(options.subsystems)) {
         return false;
     }
@@ -446,6 +446,10 @@ bool FeatureGame::Start(const FeatureGameOptions& options) noexcept {
     config.registerTypes = &test::actor_extension::RegisterExtensionTypes;
     if (!engine->Initialize(config)) {
         return false;
+    }
+
+    if (options.omitFeatures) {
+        return true;
     }
 
     features = engine->GetSubsystem<GameFeatureSubsystem>();
