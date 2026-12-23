@@ -1,0 +1,348 @@
+#include <MeshTools/Import/SkeletalMeshLodImport.h>
+
+#include <MeshTools/Clothing/ClothingEditing.h>
+#include <MeshTools/MeshSectionEditing.h>
+
+#include <Animation/BoneHierarchy.h>
+#include <Base/NumericLimits.h>
+#include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <MeshSource/MeshSource.h>
+
+#include "../SkeletalBoneRemap.h"
+#include "MeshLodImportSections.h"
+
+// 스킨 메시 LOD 임포트의 데이터 단계다(Docs/Design/MeshEditor 10.14절 3).
+namespace rocks {
+
+namespace {
+
+// 새 LOD는 앞 LOD 화면 크기의 절반에서 바뀐다(UE USkeletalMesh::AddLODInfo).
+constexpr float AddedLodScreenSizeScale = 0.5f;
+// 프로필 속성 이름("SkinWeights-<프로필>")의 처음 용량이다(StringBuilder가 늘린다).
+constexpr usize ProfileAttributeBytes = 128;
+
+// 파일에서 넣은 LOD는 줄이지 않는다(UE SetCustomLOD). 기본값은 절반으로 줄이는 설정이라
+// 되돌리기로는 되지 않는다. 나머지 값(중요도 등)은 그대로 둔다.
+void DisableReduction(SkeletalMeshReductionSettings& settings, uint32 lod) noexcept {
+    settings.percentTriangles = 1.0f;
+    settings.percentVertices = 1.0f;
+    settings.maxTriangles = NumericLimits<uint32>::Max();
+    settings.maxVertices = NumericLimits<uint32>::Max();
+    settings.maxTrianglesFromPercent = NumericLimits<uint32>::Max();
+    settings.maxVerticesFromPercent = NumericLimits<uint32>::Max();
+    settings.maxDeviationPercent = 0.0f;
+    settings.baseLod = static_cast<int32>(lod);
+}
+
+Result<void> FailBones(SkeletalLodDiagnostic* problem,
+                       const SkeletalLodDiagnostic& reason) noexcept {
+    if (problem != nullptr) {
+        *problem = reason;
+    }
+
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+// 파일 본 번호 → 메시 본 번호 표를 만들며 검사한다(UE와 같은 차례).
+Result<void> MatchBones(const SkeletalMesh& mesh, Span<const SkeletonImportBone> bones,
+                        NamePool& names, Array<int32>& map,
+                        SkeletalLodDiagnostic* problem) noexcept {
+    const BoneHierarchy& target = mesh.bones;
+    if (bones.IsEmpty() || target.bones.IsEmpty()) {
+        return FailBones(problem, {.issue = SkeletalLodIssue::NoBones});
+    }
+
+    Array<Name> fileNames(map.GetAllocator());
+    for (const SkeletonImportBone& bone : bones) {
+        auto name = names.TryIntern(bone.name);
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        if (auto pushed = fileNames.TryPushBack(name.Value()); !pushed) {
+            return pushed;
+        }
+    }
+
+    if (fileNames[0] != target.bones[0].name) {
+        return FailBones(problem, {.issue = SkeletalLodIssue::RootBone,
+                                   .bone = fileNames[0],
+                                   .expected = target.bones[0].name});
+    }
+
+    for (usize index = 0; index < bones.Size(); ++index) {
+        const int32 found = FindBoneIndex(target, fileNames[index]);
+        if (found == NoParentBone) {
+            return FailBones(problem,
+                             {.issue = SkeletalLodIssue::MissingBone, .bone = fileNames[index]});
+        }
+
+        // 뿌리 하나만 부모가 없다. 리더가 부모 번호의 범위를 검증했다.
+        const int32 fileParent = bones[index].parentIndex;
+        const int32 targetParent = target.bones[static_cast<usize>(found)].parentIndex;
+        const Name fileParentName =
+            fileParent == NoParentBone ? Name{} : fileNames[static_cast<usize>(fileParent)];
+        const Name targetParentName = targetParent == NoParentBone
+                                          ? Name{}
+                                          : target.bones[static_cast<usize>(targetParent)].name;
+        if (index > 0 && fileParentName != targetParentName) {
+            return FailBones(problem, {.issue = SkeletalLodIssue::BoneParent,
+                                       .bone = fileNames[index],
+                                       .found = fileParentName,
+                                       .expected = targetParentName});
+        }
+
+        if (auto pushed = map.TryPushBack(found); !pushed) {
+            return pushed;
+        }
+    }
+
+    for (const BoneSocket& socket : mesh.sockets) {
+        bool present = false;
+        for (const Name& name : fileNames) {
+            present = present || name == socket.boneName;
+        }
+
+        if (!present) {
+            return FailBones(problem, {.issue = SkeletalLodIssue::SocketBone,
+                                       .bone = socket.boneName,
+                                       .found = socket.name});
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// from의 fromKey 영향을 to의 같은 정점에 옮긴다(두 원본의 정점 수가 같다).
+Result<void> CopyInfluences(const MeshSource& from, uint32 fromKey, MeshSource& to,
+                            uint32 toKey) noexcept {
+    const uint32 vertices = from.Count(MeshElement::Vertex);
+    for (uint32 vertex = 0; vertex < vertices; ++vertex) {
+        if (auto set = to.SetInfluences(toKey, vertex, from.Influences(fromKey, vertex)); !set) {
+            return set;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 메시가 아는 가중치 프로필을 옛 원본에서 새 원본으로 옮긴다.
+Result<void> CarryProfiles(const SkeletalMesh& mesh, const MeshSource& previous, NamePool& names,
+                           MeshSource& source, Array<Name>& dropped) noexcept {
+    const bool sameVertices =
+        previous.Count(MeshElement::Vertex) == source.Count(MeshElement::Vertex);
+    for (const SkinWeightProfileInfo& profile : mesh.skinWeightProfiles) {
+        auto text = names.Acquire(profile.name);
+        if (!text) {
+            return Result<void>::Failure(text.Error());
+        }
+
+        StringBuilder<ProfileAttributeBytes> attribute(source.GetAllocator());
+        if (auto written = attribute.TryAppendFormat("{}-{}", MeshAttributeName::SkinWeights,
+                                                     text.Value().View());
+            !written) {
+            return written;
+        }
+
+        const uint32 old = previous.FindAttribute(MeshElement::Vertex, attribute.View());
+        if (old == MeshNoAttribute) {
+            continue;
+        }
+
+        uint32 key = source.FindAttribute(MeshElement::Vertex, attribute.View());
+        if (!sameVertices) {
+            // 파일에 같은 이름의 프로필이 있으면 그것이 남으므로 빠진 것이 아니다.
+            if (key != MeshNoAttribute) {
+                continue;
+            }
+
+            if (auto added = dropped.TryPushBack(profile.name); !added) {
+                return added;
+            }
+
+            continue;
+        }
+
+        if (key == MeshNoAttribute) {
+            auto added = source.AddAttribute(MeshElement::Vertex, attribute.View(),
+                                             MeshValueType::BoneInfluences, 1);
+            if (!added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            key = added.Value();
+        }
+
+        if (auto copied = CopyInfluences(previous, old, source, key); !copied) {
+            return copied;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 있던 바인딩을 모두 떼어 out에 둔다.
+Result<void> DetachCloth(SkeletalMesh& mesh, const ClothEditContext& context, uint32 lod,
+                         Array<SkeletalMeshClothBinding>& out) noexcept {
+    if (auto copied = out.TryAppend(mesh.sourceLods[lod].clothBindings.View()); !copied) {
+        return copied;
+    }
+
+    for (const SkeletalMeshClothBinding& binding : out) {
+        if (auto unbound = UnbindCloth(mesh, context, lod, binding.section); !unbound) {
+            return Result<void>::Failure(unbound.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 떼었던 바인딩을 이름이 같은 새 묶음에 붙인다. 붙이지 못한 천은 unbound에 더한다.
+Result<void> AttachCloth(SkeletalMesh& mesh, const ClothEditContext& context, uint32 lod,
+                         Span<const SkeletalMeshClothBinding> bindings,
+                         Span<const uint32> previousOf, Array<uint32>& unbound) noexcept {
+    for (const SkeletalMeshClothBinding& binding : bindings) {
+        usize section = 0;
+        while (section < previousOf.Size() && previousOf[section] != binding.section) {
+            ++section;
+        }
+
+        Result<void> bound = Result<void>::Failure(ErrorCode::NotFound);
+        if (section < previousOf.Size()) {
+            bound = BindCloth(mesh, context, lod, static_cast<uint32>(section), binding.dataIndex,
+                              binding.clothLod);
+        }
+
+        if (bound) {
+            continue;
+        }
+
+        if (bound.Error() == ErrorCode::OutOfMemory) {
+            return bound;
+        }
+
+        if (auto added = unbound.TryPushBack(binding.dataIndex); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> PrepareSkeletalLodSource(const SkeletalMesh& mesh,
+                                      Span<const SkeletonImportBone> bones,
+                                      const MeshSource* previous, NamePool& names,
+                                      MeshSource& source, Array<Name>& dropped,
+                                      SkeletalLodDiagnostic* problem) noexcept {
+    if (problem != nullptr) {
+        *problem = SkeletalLodDiagnostic{};
+    }
+
+    Array<int32> map(source.GetAllocator());
+    if (auto matched = MatchBones(mesh, bones, names, map, problem); !matched) {
+        return matched;
+    }
+
+    auto remapped = skeletal_mesh_import::RemapInfluences(source, map.View());
+    if (!remapped) {
+        return Result<void>::Failure(remapped.Error());
+    }
+
+    // 파일의 모든 본을 맞췄으므로, 거짓이면 원본의 본 번호가 파일의 본 수를 넘는다.
+    if (!remapped.Value()) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    return previous != nullptr ? CarryProfiles(mesh, *previous, names, source, dropped)
+                               : Result<void>::Success();
+}
+
+Result<void> ImportSkeletalMeshLod(SkeletalMesh& mesh, const MeshLodImportContext& context,
+                                   uint32 lod, MeshLodImportInput&& input,
+                                   Array<uint32>& unbound) noexcept {
+    const usize count = mesh.sourceLods.Size();
+    if (lod == 0 || lod > count) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (lod == count && count >= SkeletalMeshMaxLods) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    Allocator& allocator = context.registry.ObjectAllocator();
+    Array<int32> slots(allocator);
+    if (auto matched = mesh_import::EnsureGroupSlots(context, mesh.materialSlots, input.groups,
+                                                     SkeletalMeshMaxMaterialSlots, slots);
+        !matched) {
+        return matched;
+    }
+
+    Array<uint32> previousOf(allocator);
+    if (auto paired =
+            mesh_import::MatchPreviousGroups(input.previousGroups, input.groups, previousOf);
+        !paired) {
+        return paired;
+    }
+
+    Array<MeshSectionInfoEntry> sections(allocator);
+    if (auto built = mesh_import::RebuildLodSections(mesh.sectionInfo.View(), lod,
+                                                     previousOf.View(), slots.View(), sections);
+        !built) {
+        return built;
+    }
+
+    const bool added = lod == count;
+    if (added) {
+        SkeletalMeshSourceLod made(allocator);
+        made.build.recomputeNormals = input.recomputeNormals;
+        made.build.recomputeTangents = input.recomputeTangents;
+        made.screenSize.defaultValue =
+            mesh.sourceLods[lod - 1].screenSize.defaultValue * AddedLodScreenSizeScale;
+        if (auto pushed = mesh.sourceLods.TryPushBack(Move(made)); !pushed) {
+            return pushed;
+        }
+
+        for (usize index = 0; index < mesh.clothing.Size(); ++index) {
+            if (auto grown = mesh.clothing[index].lodMap.TryPushBack(ClothNoLod); !grown) {
+                return grown;
+            }
+        }
+    }
+
+    const ClothEditContext clothContext{.registry = &context.registry,
+                                        .access = &context.access,
+                                        .mesh = context.mesh,
+                                        .names = &context.names};
+    Array<SkeletalMeshClothBinding> bindings(allocator);
+    if (auto detached = DetachCloth(mesh, clothContext, lod, bindings); !detached) {
+        return detached;
+    }
+
+    SkeletalMeshSourceLod& target = mesh.sourceLods[lod];
+    Array<int32> materialMap(allocator);
+    for (const uint32 old : previousOf) {
+        const int32 slot = old < target.lodMaterialMap.Size() ? target.lodMaterialMap[old]
+                                                              : SkeletalMeshNoMaterialRemap;
+        if (auto pushed = materialMap.TryPushBack(slot); !pushed) {
+            return pushed;
+        }
+    }
+
+    DisableReduction(target.reduction, lod);
+    target.hasSource = true;
+    target.source = Move(input.source);
+    target.hasBakedSource = false;
+    target.bakedSource = MeshSourceData(allocator);
+    target.importedWithBase = false;
+    target.importFile = Move(input.file);
+    target.lodMaterialMap = Move(materialMap);
+    mesh.sectionInfo = Move(sections);
+    return AttachCloth(mesh, clothContext, lod, bindings.View(), previousOf.View(), unbound);
+}
+
+} // namespace rocks

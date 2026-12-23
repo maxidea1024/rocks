@@ -1,0 +1,525 @@
+#include "SkinnedMeshTestSupport.h"
+
+#include <AssetRuntime/MemoryBulkSource.h>
+#include <Base/InitializerList.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Text/NamePool.h>
+#include <Material/Material.generated.h>
+#include <Mesh/SkeletalMesh/Clothing/ClothingData.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <MeshSource/Tests/MeshSourceTestSupport.h>
+#include <MeshTools/Clothing/ClothingEditing.h>
+#include <MeshTools/Import/MeshFileReaderRegistry.h>
+#include <MeshTools/Import/MeshLodImport.h>
+#include <MeshTools/Import/SkeletalMeshLodImport.h>
+#include <MeshTools/MeshSectionEditing.h>
+#include <Object/ModuleRegistration.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/ObjectRegistryOptions.h>
+#include <TestSupport/Test.h>
+
+// LOD 하나를 파일에서 읽은 원본으로 만들거나 바꾸는 규칙의 시험이다(Docs/Design/MeshEditor
+// 10.14절 8): 새 LOD·있는 LOD·생성 LOD, 슬롯 이름 맞추기와 섹션 정보 옮기기, 상한, 스킨 메시의 본
+// 검사와 본 번호 바꾸기, 가중치 프로필 옮기기, 천 바인딩 다시 붙이기, 읽기 등록부.
+using namespace rocks;
+namespace mesh_lod_import_tests_file {
+namespace {
+
+using namespace rocks::skinned_mesh_test;
+
+// 메시 본은 사슬 ba → bb → bc이고, 파일의 본은 그 부분집합이 다른 번호로 온다.
+constexpr uint32 SceneBones = 3;
+
+template <class T>
+struct LodScene {
+    LodScene() noexcept
+        : types(allocator), registration(types, allocator), names(allocator), bulk(allocator) {
+        ready = RegisterMeshTypes(registration).IsOk() && names.Initialize().IsOk();
+        RegistryOptions options;
+        options.names = &names;
+        auto made = UniquePtr<ObjectRegistry>::TryMake(allocator, allocator, types,
+                                                       ContextId{0x4c4f4449ull, 1}, options);
+        if (made) {
+            registry = Move(made.Value());
+        }
+
+        if (!ready || registry.Get() == nullptr) {
+            ready = false;
+            return;
+        }
+
+        access = registry->OwnerAccess();
+        auto object = registry->template NewObject<T>(access, TypeIdOf<T>());
+        ready = object.IsOk();
+        if (ready) {
+            mesh = object.Value().Handle();
+            root = Move(object.Value());
+        }
+    }
+
+    ~LodScene() noexcept {
+        root.Reset();
+        registry.Reset();
+        CHECK(registration.Unregister());
+    }
+
+    // 메시의 쓰기 Borrow를 쥔 채 edit(mesh, context)를 부른다(편집 명령과 같다).
+    template <class Fn>
+    bool Edit(Fn&& edit) noexcept {
+        auto borrowed = registry->template ResolveForWrite<T>(access, mesh);
+        if (!borrowed) {
+            return false;
+        }
+
+        auto value = borrowed.Value().Get();
+        if (!value) {
+            return false;
+        }
+
+        const MeshLodImportContext context{*registry, access, mesh, names};
+        edit(*value.Value(), context);
+        return true;
+    }
+
+    bool AddSlot(T& value, StringView name) noexcept {
+        auto added = registry->AddElement(access, mesh, value.materialSlots);
+        if (!added) {
+            return false;
+        }
+
+        value.materialSlots[added.Value()].slotName = Intern(name);
+        value.materialSlots[added.Value()].importedSlotName = Intern(name);
+        return true;
+    }
+
+    Name Intern(StringView text) noexcept {
+        auto name = names.TryIntern(text);
+        return name ? name.Value() : Name{};
+    }
+
+    // quad 원본을 담은 입력이다.
+    MeshLodImportInput Input(const MeshSource& source, Span<const StringView> groups,
+                             Span<const StringView> previous) noexcept {
+        MeshLodImportInput input{.source = MeshSourceData(allocator),
+                                 .groups = groups,
+                                 .previousGroups = previous,
+                                 .file = MeshLodImportFile(allocator)};
+        CHECK(source.Store(bulk, names, input.source));
+        CHECK(input.file.root.TryAssign("Project") && input.file.path.TryAssign("Art/Lod.glb"));
+        return input;
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration registration;
+    NamePool names;
+    MemoryBulkSource bulk;
+    UniquePtr<ObjectRegistry> registry;
+    ObjectAccessContext access{};
+    ObjectHandle mesh{};
+    RootRef<T> root;
+    bool ready = false;
+};
+
+MeshSectionInfoEntry Section(int32 lod, int32 section, int32 slot, bool shadow) noexcept {
+    MeshSectionInfoEntry entry;
+    entry.lod = lod;
+    entry.section = section;
+    entry.info.materialIndex = slot;
+    entry.info.castShadow = shadow;
+    return entry;
+}
+
+} // namespace
+
+// 끝 번호면 새 LOD가 생긴다: 재계산 플래그, 자기 번호의 축소 기준, 파일 기록, 없는 이름의 슬롯.
+TEST(MeshLodImport_AddsStaticLod) {
+    LodScene<StaticMesh> scene;
+    REQUIRE(scene.ready);
+    MeshSource quad(scene.allocator);
+    REQUIRE(mesh_source_test::BuildQuad(quad));
+    REQUIRE(scene.Edit([&](StaticMesh& mesh, const MeshLodImportContext& context) noexcept {
+        StaticMeshSourceLod base(scene.allocator);
+        base.hasSource = true;
+        base.importedWithBase = true;
+        REQUIRE(mesh.sourceLods.TryPushBack(Move(base)) && scene.AddSlot(mesh, "Body") &&
+                mesh.sectionInfo.TryPushBack(Section(0, 0, 0, false)));
+        mesh.lightMapCoordinateIndex = 2;
+        const StringView groups[] = {"Trim", "Body", "Trim"};
+        MeshLodImportInput input = scene.Input(quad, groups, {});
+        input.recomputeTangents = true;
+        REQUIRE(ImportStaticMeshLod(mesh, context, 1, Move(input)));
+        REQUIRE(mesh.sourceLods.Size() == 2);
+        const StaticMeshSourceLod& lod = mesh.sourceLods[1];
+        CHECK(lod.hasSource && lod.source.vertexCount == 4 && !lod.importedWithBase &&
+              !lod.hasBakedSource && lod.build.recomputeTangents && !lod.build.recomputeNormals &&
+              lod.build.dstLightmapIndex == 2 && lod.reduction.baseLod == 1 &&
+              !IsStaticMeshLodGenerated(lod) && lod.importFile.path.View() == "Art/Lod.glb" &&
+              lod.importFile.root.View() == "Project");
+        CHECK(mesh.sourceLods[0].importedWithBase);
+        REQUIRE(mesh.materialSlots.Size() == 2);
+        CHECK(mesh.materialSlots[1].slotName == scene.Intern("Trim") &&
+              mesh.materialSlots[1].importedSlotName == scene.Intern("Trim") &&
+              mesh.materialSlots[1].material.Handle() == ObjectHandle{});
+        const MeshSectionInfo first = SectionInfoForEdit(mesh.sectionInfo.View(), 1, 0);
+        const MeshSectionInfo second = SectionInfoForEdit(mesh.sectionInfo.View(), 1, 1);
+        const MeshSectionInfo third = SectionInfoForEdit(mesh.sectionInfo.View(), 1, 2);
+        CHECK(first.materialIndex == 1 && second.materialIndex == 0 && third.materialIndex == 1 &&
+              first.castShadow && second.castShadow);
+        // LOD 0의 항목은 그대로다.
+        CHECK(!SectionInfoForEdit(mesh.sectionInfo.View(), 0, 0).castShadow);
+    }));
+}
+
+// 있는 LOD: 빌드·축소 설정을 지키고, 이름이 같은 묶음의 섹션 정보가 새 번호로 따라간다.
+TEST(MeshLodImport_ReplacesStaticLod) {
+    LodScene<StaticMesh> scene;
+    REQUIRE(scene.ready);
+    MeshSource quad(scene.allocator);
+    REQUIRE(mesh_source_test::BuildQuad(quad));
+    REQUIRE(scene.Edit([&](StaticMesh& mesh, const MeshLodImportContext& context) noexcept {
+        for (uint32 index = 0; index < 3; ++index) {
+            StaticMeshSourceLod lod(scene.allocator);
+            lod.hasSource = true;
+            lod.importedWithBase = index < 2;
+            lod.build.useFullPrecisionUVs = true;
+            lod.reduction.percentTriangles = 0.5f;
+            REQUIRE(mesh.sourceLods.TryPushBack(Move(lod)));
+        }
+
+        REQUIRE(scene.AddSlot(mesh, "A") && scene.AddSlot(mesh, "B"));
+        for (const MeshSectionInfoEntry& entry :
+             {Section(1, 0, 1, false), Section(1, 1, 0, true), Section(2, 0, 1, false)}) {
+            REQUIRE(mesh.sectionInfo.TryPushBack(entry));
+        }
+
+        const StringView previous[] = {"A", "B"};
+        const StringView groups[] = {"B", "A", "C"};
+        MeshLodImportInput input = scene.Input(quad, groups, previous);
+        input.recomputeNormals = true;
+        REQUIRE(ImportStaticMeshLod(mesh, context, 1, Move(input)));
+        REQUIRE(mesh.sourceLods.Size() == 3 && mesh.materialSlots.Size() == 3);
+        const StaticMeshSourceLod& lod = mesh.sourceLods[1];
+        CHECK(lod.build.useFullPrecisionUVs && !lod.build.recomputeNormals &&
+              lod.reduction.percentTriangles == 0.5f && !lod.importedWithBase &&
+              lod.source.vertexCount == 4);
+        const Span<const MeshSectionInfoEntry> table = mesh.sectionInfo.View();
+        const MeshSectionInfo b = SectionInfoForEdit(table, 1, 0);
+        const MeshSectionInfo a = SectionInfoForEdit(table, 1, 1);
+        CHECK(b.materialIndex == 0 && b.castShadow && a.materialIndex == 1 && !a.castShadow);
+        CHECK(SectionInfoForEdit(table, 1, 2).materialIndex == 2);
+        CHECK(!SectionInfoForEdit(table, 2, 0).castShadow &&
+              mesh.sourceLods[2].reduction.percentTriangles == 0.5f);
+    }));
+}
+
+// 원본 없이 만들던 LOD에 원본을 넣으면 축소 설정이 기본값이다(임포트한 원본이 다시 줄지 않는다).
+TEST(MeshLodImport_GeneratedLodStopsReducing) {
+    LodScene<StaticMesh> scene;
+    REQUIRE(scene.ready);
+    MeshSource quad(scene.allocator);
+    REQUIRE(mesh_source_test::BuildQuad(quad));
+    REQUIRE(scene.Edit([&](StaticMesh& mesh, const MeshLodImportContext& context) noexcept {
+        StaticMeshSourceLod base(scene.allocator);
+        base.hasSource = true;
+        StaticMeshSourceLod generated(scene.allocator);
+        generated.reduction.percentTriangles = 0.25f;
+        generated.build.useFullPrecisionUVs = true;
+        REQUIRE(mesh.sourceLods.TryPushBack(Move(base)) &&
+                mesh.sourceLods.TryPushBack(Move(generated)));
+        const StringView groups[] = {"A"};
+        REQUIRE(ImportStaticMeshLod(mesh, context, 1, scene.Input(quad, groups, {})));
+        const StaticMeshSourceLod& lod = mesh.sourceLods[1];
+        CHECK(lod.hasSource && lod.reduction.percentTriangles == 1.0f &&
+              lod.reduction.baseLod == 1 && lod.build.useFullPrecisionUVs);
+    }));
+}
+
+// 화면 크기를 손으로 정하는 메시면 새 LOD는 앞 LOD의 절반이다(0이면 골라지지 않는다).
+TEST(MeshLodImport_ManualScreenSize) {
+    LodScene<StaticMesh> scene;
+    REQUIRE(scene.ready);
+    MeshSource quad(scene.allocator);
+    REQUIRE(mesh_source_test::BuildQuad(quad));
+    REQUIRE(scene.Edit([&](StaticMesh& mesh, const MeshLodImportContext& context) noexcept {
+        StaticMeshSourceLod base(scene.allocator);
+        base.hasSource = true;
+        base.screenSize.defaultValue = 1.0f;
+        REQUIRE(mesh.sourceLods.TryPushBack(Move(base)));
+        mesh.autoComputeLodScreenSize = false;
+        const StringView groups[] = {"A"};
+        REQUIRE(ImportStaticMeshLod(mesh, context, 1, scene.Input(quad, groups, {})) &&
+                ImportStaticMeshLod(mesh, context, 2, scene.Input(quad, groups, {})));
+        CHECK(mesh.sourceLods[0].screenSize.defaultValue == 1.0f &&
+              mesh.sourceLods[1].screenSize.defaultValue == 0.5f &&
+              mesh.sourceLods[2].screenSize.defaultValue == 0.25f);
+    }));
+}
+
+// 스킨 LOD는 새것·생성·줄이던 것 모두 "줄이지 않음"이 된다. 빌드 설정과 뺄 본 목록은 남는다.
+TEST(MeshLodImport_SkeletalLodStopsReducing) {
+    LodScene<SkeletalMesh> scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Edit([&](SkeletalMesh& mesh, const MeshLodImportContext& context) noexcept {
+        REQUIRE(ChainBones(scene.names, SceneBones, mesh.bones));
+        MeshSource quad(scene.allocator);
+        REQUIRE(mesh_source_test::BuildQuad(quad) && RigidWeights(quad, 1) != MeshNoAttribute);
+        for (uint32 index = 0; index < 3; ++index) {
+            SkeletalMeshSourceLod lod(scene.allocator);
+            lod.hasSource = index != 1;
+            lod.screenSize.defaultValue = 1.0f;
+            lod.build.useFullPrecisionUVs = true;
+            REQUIRE(mesh.sourceLods.TryPushBack(Move(lod)));
+        }
+
+        const StringView groups[] = {"A"};
+        Array<uint32> unbound(scene.allocator);
+        for (uint32 lod = 1; lod <= 3; ++lod) {
+            REQUIRE(
+                ImportSkeletalMeshLod(mesh, context, lod, scene.Input(quad, groups, {}), unbound));
+            CHECK(!IsSkeletalMeshLodGenerated(mesh.sourceLods[lod], static_cast<int32>(lod)) &&
+                  mesh.sourceLods[lod].reduction.baseLod == static_cast<int32>(lod) &&
+                  mesh.sourceLods[lod].build.useFullPrecisionUVs == (lod < 3));
+        }
+
+        while (mesh.sourceLods.Size() < SkeletalMeshMaxLods) {
+            SkeletalMeshSourceLod lod(scene.allocator);
+            REQUIRE(mesh.sourceLods.TryPushBack(Move(lod)));
+        }
+
+        const StringView other[] = {"New"};
+        CHECK(ImportSkeletalMeshLod(mesh, context, SkeletalMeshMaxLods,
+                                    scene.Input(quad, other, {}), unbound)
+                      .Error() == ErrorCode::CapacityExceeded &&
+              mesh.sourceLods.Size() == SkeletalMeshMaxLods && mesh.materialSlots.Size() == 1);
+    }));
+}
+
+// 거부: LOD 0·끝을 넘는 번호·LOD 수 상한. 메시는 그대로다.
+TEST(MeshLodImport_RejectsLodNumbers) {
+    LodScene<StaticMesh> scene;
+    REQUIRE(scene.ready);
+    MeshSource quad(scene.allocator);
+    REQUIRE(mesh_source_test::BuildQuad(quad));
+    REQUIRE(scene.Edit([&](StaticMesh& mesh, const MeshLodImportContext& context) noexcept {
+        for (uint32 index = 0; index < StaticMeshMaxLods; ++index) {
+            StaticMeshSourceLod lod(scene.allocator);
+            REQUIRE(mesh.sourceLods.TryPushBack(Move(lod)));
+        }
+
+        const StringView groups[] = {"A"};
+        const auto importAt = [&](uint32 lod) noexcept {
+            return ImportStaticMeshLod(mesh, context, lod, scene.Input(quad, groups, {})).Error();
+        };
+        CHECK(importAt(0) == ErrorCode::InvalidArgument &&
+              importAt(StaticMeshMaxLods + 1) == ErrorCode::InvalidArgument &&
+              importAt(StaticMeshMaxLods) == ErrorCode::CapacityExceeded);
+        CHECK(mesh.materialSlots.IsEmpty() && mesh.sourceLods.Size() == StaticMeshMaxLods &&
+              !mesh.sourceLods[1].hasSource);
+    }));
+}
+
+namespace {
+
+SkeletonImportBone FileBone(StringView name, int32 parent) noexcept {
+    SkeletonImportBone bone;
+    bone.name = name;
+    bone.parentIndex = parent;
+    return bone;
+}
+
+} // namespace
+
+// 본 검사 넷과 본 번호 바꾸기다. 맞지 않으면 까닭과 본 이름을 주고 원본은 그대로다.
+TEST(MeshLodImport_ChecksAndRemapsBones) {
+    LodScene<SkeletalMesh> scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Edit([&](SkeletalMesh& mesh, const MeshLodImportContext&) noexcept {
+        REQUIRE(ChainBones(scene.names, SceneBones, mesh.bones));
+        MeshSource quad(scene.allocator);
+        REQUIRE(mesh_source_test::BuildQuad(quad));
+        const uint32 weights = RigidWeights(quad, 1);
+        REQUIRE(weights != MeshNoAttribute);
+        Array<Name> dropped(scene.allocator);
+        SkeletalLodDiagnostic problem;
+        const auto prepare = [&](Span<const SkeletonImportBone> bones) noexcept {
+            return PrepareSkeletalLodSource(mesh, bones, nullptr, scene.names, quad, dropped,
+                                            &problem);
+        };
+        CHECK(prepare({}).Error() == ErrorCode::InvalidArgument &&
+              problem.issue == SkeletalLodIssue::NoBones);
+        const SkeletonImportBone root[] = {FileBone("bb", NoParentBone)};
+        CHECK(!prepare(root) && problem.issue == SkeletalLodIssue::RootBone &&
+              problem.bone == scene.Intern("bb") && problem.expected == scene.Intern("ba"));
+        const SkeletonImportBone missing[] = {FileBone("ba", NoParentBone), FileBone("tail", 0)};
+        CHECK(!prepare(missing) && problem.issue == SkeletalLodIssue::MissingBone &&
+              problem.bone == scene.Intern("tail"));
+        const SkeletonImportBone parent[] = {FileBone("ba", NoParentBone), FileBone("bc", 0)};
+        CHECK(!prepare(parent) && problem.issue == SkeletalLodIssue::BoneParent &&
+              problem.bone == scene.Intern("bc") && problem.found == scene.Intern("ba") &&
+              problem.expected == scene.Intern("bb"));
+        BoneSocket socket;
+        socket.name = scene.Intern("Grip");
+        socket.boneName = scene.Intern("bc");
+        REQUIRE(mesh.sockets.TryPushBack(Move(socket)));
+        const SkeletonImportBone partial[] = {FileBone("ba", NoParentBone), FileBone("bb", 0)};
+        CHECK(!prepare(partial) && problem.issue == SkeletalLodIssue::SocketBone &&
+              problem.bone == scene.Intern("bc") && problem.found == scene.Intern("Grip"));
+        CHECK(quad.Influences(weights, 0)[0].boneIndex == 1);
+        mesh.sockets.Clear();
+
+        // 이름 비교는 대소문자를 가리지 않는다. 파일 1번 본이 메시 1번이 되게 뿌리만 앞에 둔다.
+        const SkeletonImportBone full[] = {FileBone("BA", NoParentBone), FileBone("BB", 0),
+                                           FileBone("BC", 1)};
+        REQUIRE(prepare(full));
+        CHECK(problem.issue == SkeletalLodIssue::None &&
+              quad.Influences(weights, 3)[0].boneIndex == 1 && dropped.IsEmpty());
+
+        // 형제가 있는 계층에서 번호가 바뀐다.
+        BoneInfo sibling(scene.allocator);
+        sibling.name = scene.Intern("bd");
+        sibling.parentIndex = 0;
+        REQUIRE(mesh.bones.bones.TryPushBack(Move(sibling)) &&
+                mesh.bones.referencePose.TryPushBack(Transform{}));
+        const SkeletonImportBone moved[] = {FileBone("ba", NoParentBone), FileBone("bd", 0)};
+        REQUIRE(prepare(moved));
+        CHECK(quad.Influences(weights, 0)[0].boneIndex == 3);
+    }));
+}
+
+// 가중치 프로필은 정점 수가 같을 때만 옮기고, 다르면 이름을 알린다.
+TEST(MeshLodImport_CarriesWeightProfiles) {
+    LodScene<SkeletalMesh> scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Edit([&](SkeletalMesh& mesh, const MeshLodImportContext&) noexcept {
+        REQUIRE(ChainBones(scene.names, SceneBones, mesh.bones));
+        SkinWeightProfileInfo profile(scene.allocator);
+        profile.name = scene.Intern("Bulky");
+        REQUIRE(mesh.skinWeightProfiles.TryPushBack(Move(profile)));
+        MeshSource previous(scene.allocator);
+        REQUIRE(mesh_source_test::BuildQuad(previous) &&
+                RigidWeights(previous, 0) != MeshNoAttribute);
+        const uint32 bulky = AddWeights(previous, "SkinWeights-Bulky");
+        const BoneInfluence heavy{2, BoneWeightTotal};
+        REQUIRE(bulky != MeshNoAttribute &&
+                SetWeights(previous, bulky, 2, Span<const BoneInfluence>(&heavy, 1)));
+        const SkeletonImportBone bones[] = {FileBone("ba", NoParentBone), FileBone("bb", 0),
+                                            FileBone("bc", 1)};
+        MeshSource same(scene.allocator);
+        MeshSource larger(scene.allocator);
+        REQUIRE(mesh_source_test::BuildQuad(same) && RigidWeights(same, 1) != MeshNoAttribute &&
+                mesh_source_test::BuildSharedMesh(larger) &&
+                RigidWeights(larger, 1) != MeshNoAttribute);
+        Array<Name> dropped(scene.allocator);
+        REQUIRE(PrepareSkeletalLodSource(mesh, bones, &previous, scene.names, same, dropped));
+        const uint32 carried = same.FindAttribute(MeshElement::Vertex, "SkinWeights-Bulky");
+        REQUIRE(carried != MeshNoAttribute);
+        REQUIRE(same.Influences(carried, 2).Size() == 1);
+        CHECK(same.Influences(carried, 2)[0].boneIndex == 2 && dropped.IsEmpty());
+        REQUIRE(PrepareSkeletalLodSource(mesh, bones, &previous, scene.names, larger, dropped));
+        CHECK(larger.FindAttribute(MeshElement::Vertex, "SkinWeights-Bulky") == MeshNoAttribute);
+        REQUIRE(dropped.Size() == 1);
+        CHECK(dropped[0] == scene.Intern("Bulky"));
+
+        // 정점 수가 달라도 파일에 같은 이름이 있으면 그것이 남고, 빠졌다고 알리지 않는다.
+        MeshSource owning(scene.allocator);
+        REQUIRE(mesh_source_test::BuildSharedMesh(owning) &&
+                RigidWeights(owning, 1) != MeshNoAttribute &&
+                AddWeights(owning, "SkinWeights-Bulky") != MeshNoAttribute);
+        dropped.Clear();
+        REQUIRE(PrepareSkeletalLodSource(mesh, bones, &previous, scene.names, owning, dropped));
+        CHECK(owning.FindAttribute(MeshElement::Vertex, "SkinWeights-Bulky") != MeshNoAttribute &&
+              dropped.IsEmpty());
+    }));
+}
+
+// 새 스킨 LOD는 앞 LOD 화면 크기의 절반이고 천 표가 한 칸 늘어난다. 있는 LOD를 바꾸면 천이 이름이
+// 같은 섹션을 따라가고, 이름이 사라지면 떨어진다. 머티리얼 덮어쓰기도 이름을 따라간다.
+TEST(MeshLodImport_SkeletalKeepsClothByName) {
+    LodScene<SkeletalMesh> scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Edit([&](SkeletalMesh& mesh, const MeshLodImportContext& context) noexcept {
+        REQUIRE(ChainBones(scene.names, SceneBones, mesh.bones));
+        MeshSource shared(scene.allocator);
+        REQUIRE(mesh_source_test::BuildSharedMesh(shared) &&
+                RigidWeights(shared, 1) != MeshNoAttribute);
+        SkeletalMeshSourceLod base(scene.allocator);
+        base.hasSource = true;
+        base.screenSize.defaultValue = 0.8f;
+        REQUIRE(mesh.sourceLods.TryPushBack(Move(base)));
+        auto cloth = scene.registry->AddElement(scene.access, scene.mesh, mesh.clothing);
+        REQUIRE(cloth);
+        ClothingLod clothLod(scene.allocator);
+        REQUIRE(mesh.clothing[0].lods.TryPushBack(Move(clothLod)) &&
+                mesh.clothing[0].lodMap.TryPushBack(ClothNoLod));
+
+        Array<uint32> unbound(scene.allocator);
+        const StringView first[] = {"Body", "Skirt"};
+        REQUIRE(ImportSkeletalMeshLod(mesh, context, 1, scene.Input(shared, first, {}), unbound));
+        REQUIRE(mesh.sourceLods.Size() == 2 && mesh.clothing[0].lodMap.Size() == 2);
+        CHECK(mesh.sourceLods[1].screenSize.defaultValue == 0.4f &&
+              mesh.sourceLods[1].lodMaterialMap.Size() == 2 &&
+              mesh.sourceLods[1].lodMaterialMap[0] == SkeletalMeshNoMaterialRemap &&
+              mesh.clothing[0].lodMap[1] == ClothNoLod && unbound.IsEmpty());
+
+        ClothEditContext clothContext;
+        clothContext.registry = scene.registry.Get();
+        clothContext.access = &scene.access;
+        clothContext.mesh = scene.mesh;
+        clothContext.names = &scene.names;
+        REQUIRE(BindCloth(mesh, clothContext, 1, 1, 0, 0));
+        mesh.sourceLods[1].lodMaterialMap[1] = 0;
+        mesh.sourceLods[1].screenSize.defaultValue = 0.3f;
+        const StringView swapped[] = {"Skirt", "Body"};
+        REQUIRE(
+            ImportSkeletalMeshLod(mesh, context, 1, scene.Input(shared, swapped, first), unbound));
+        const SkeletalMeshSourceLod& lod = mesh.sourceLods[1];
+        REQUIRE(lod.clothBindings.Size() == 1 && lod.lodMaterialMap.Size() == 2);
+        CHECK(lod.clothBindings[0].section == 0 && lod.clothBindings[0].dataIndex == 0 &&
+              mesh.clothing[0].lodMap[1] == 0 && lod.lodMaterialMap[0] == 0 &&
+              lod.lodMaterialMap[1] == SkeletalMeshNoMaterialRemap &&
+              lod.screenSize.defaultValue == 0.3f && unbound.IsEmpty());
+
+        const StringView bare[] = {"Body", "Hat"};
+        REQUIRE(
+            ImportSkeletalMeshLod(mesh, context, 1, scene.Input(shared, bare, swapped), unbound));
+        REQUIRE(unbound.Size() == 1);
+        CHECK(unbound[0] == 0 && mesh.sourceLods[1].clothBindings.IsEmpty() &&
+              mesh.clothing[0].lodMap[1] == ClothNoLod && mesh.clothing.Size() == 1);
+    }));
+}
+
+namespace {
+
+Result<void> ReadNothing(Span<const AssetImportSource>, mesh_import::InterchangeMesh&) noexcept {
+    return Result<void>::Success();
+}
+
+} // namespace
+
+// 읽기 등록부: 확장자 대소문자, 폴더 이름의 점, 겹치는 이름과 확장자, 빼기.
+TEST(MeshLodImport_ReaderRegistry) {
+    SystemAllocator allocator;
+    MeshFileReaderRegistry readers(allocator);
+    constexpr StringView gltf[] = {"gltf", "glb"};
+    constexpr StringView usd[] = {"usda"};
+    constexpr StringView taken[] = {"obj", "GLB"};
+    constexpr StringView empty[] = {""};
+    REQUIRE(readers.Add({.name = "glTF", .extensions = gltf, .read = &ReadNothing}) &&
+            readers.Add({.name = "USD", .extensions = usd, .read = &ReadNothing}));
+    CHECK(readers.Add({.name = "glTF", .extensions = empty, .read = &ReadNothing}).Error() ==
+              ErrorCode::InvalidArgument &&
+          readers.Add({.name = "Other", .extensions = usd}).Error() == ErrorCode::InvalidArgument &&
+          readers.Add({.name = "Other", .extensions = taken, .read = &ReadNothing}).Error() ==
+              ErrorCode::AlreadyExists);
+    const MeshFileReader* found = readers.Find("D:/Art.v2/Rock_LOD1.GLB");
+    REQUIRE(found != nullptr);
+    CHECK(found->name == "glTF" && readers.Find("D:/Art.glb/Rock") == nullptr &&
+          readers.Find("Rock.fbx") == nullptr);
+    CHECK(readers.Remove("glTF") && !readers.Remove("glTF") && readers.Readers().Size() == 1 &&
+          readers.Find("Rock.glb") == nullptr && readers.Find("Rock.usda") != nullptr);
+}
+
+} // namespace mesh_lod_import_tests_file

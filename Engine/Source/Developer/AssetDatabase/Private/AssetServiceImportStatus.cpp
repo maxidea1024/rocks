@@ -257,6 +257,8 @@ Result<void> AssetService::FillImportStatus(AssetId id, Span<const uint8> bytes,
                                ? AssetDiagnosticCode::MissingSource
                                : AssetDiagnosticCode::InvalidSource;
             status.error = resolved.Error();
+        } else if (auto kept = status.path.TryAssign(path.View()); !kept) {
+            return FailStatus<void>(failure, AssetDiagnosticCode::None, kept.Error(), id);
         } else if (check == AssetImportSourceCheck::Presence) {
             bool exists = false;
             if (const platform::FileStatus checked =
