@@ -1,0 +1,112 @@
+// Renderer FU13 self-test material (Docs/Design/Renderer 53.13, scene PT): Unlit masked, emissive = particle color, opacity mask = 1 where UV 0 x >= 0.5.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.blendMode": "Masked",
+    "usage.vertexInputs": "PlumeSprite"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-06e2-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-06e2-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-06e2-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06e2-0001-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06e2-0001-000000000003",
+            "type": "Material.ParticleColor",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06e2-0001-000000000004",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06e2-0001-000000000005",
+            "type": "Material.CustomHlsl",
+            "typeVersion": 1,
+            "properties": {
+              "type": "CustomHlslProperties",
+              "value": {
+                "code": "return UV.x < 0.5 ? 0.0 : 1.0;",
+                "outputType": "Float1",
+                "description": "Keeps the right half of the sprite",
+                "inputs": [
+                  {
+                    "inputName": "UV"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-06e2-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e2-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e2-0001-000000000003",
+              "RGB"
+            ],
+            "to": [
+              "00000000-0000-06e2-0001-000000000002",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e2-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e2-0001-000000000005",
+              "UV"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e2-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e2-0001-000000000001",
+              "OpacityMask"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}
