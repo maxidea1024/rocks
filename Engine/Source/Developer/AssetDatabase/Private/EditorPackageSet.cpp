@@ -3291,7 +3291,7 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
             plan.tags.Clear();
             plan.extra.Clear();
             if (auto planned = PlanHookOutputs(info, duplicate->id, {}, duplicate->importRecord,
-                                               plan, diagnostic);
+                                               duplicate->remap, plan, diagnostic);
                 !planned) {
                 discard();
                 return planned;
