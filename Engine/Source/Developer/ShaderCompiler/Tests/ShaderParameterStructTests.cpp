@@ -91,25 +91,26 @@ TEST(ShaderParameterStructs_GeneratedTablesMatchCpp) {
     CHECK(FindMember(SceneLayout, "light")->structLayout == &LightLayout);
 
     // 명시 padding: 3성분 다음(같은 기본 타입).
-    const ShaderParameterMember* tintPadding = FindMember(SceneLayout, "rocksPadding0");
+    const ShaderParameterMember* tintPadding =
+        FindMember(SceneLayout, "rocksPadding0_FixtureScene");
     REQUIRE(tintPadding != nullptr);
     CHECK(tintPadding->offset == 76);
     CHECK(tintPadding->type == ShaderParameterType::Float);
     // D3D 배치가 당길 수 있는 2성분 앞(84)과 정수 슬롯 끝(116–124)도 채운다.
-    const ShaderParameterMember* twoPadding = FindMember(SceneLayout, "rocksPadding1");
+    const ShaderParameterMember* twoPadding = FindMember(SceneLayout, "rocksPadding1_FixtureScene");
     REQUIRE(twoPadding != nullptr);
     CHECK(twoPadding->offset == 84);
     CHECK(twoPadding->type == ShaderParameterType::Float);
-    const ShaderParameterMember* intPadding = FindMember(SceneLayout, "rocksPadding2");
+    const ShaderParameterMember* intPadding = FindMember(SceneLayout, "rocksPadding2_FixtureScene");
     REQUIRE(intPadding != nullptr);
     CHECK(intPadding->offset == 108);
     CHECK(intPadding->type == ShaderParameterType::Int);
-    CHECK(FindMember(SceneLayout, "rocksPadding5")->offset == 124);
-    CHECK(FindMember(SceneLayout, "rocksPadding5")->type == ShaderParameterType::Int);
-    CHECK(FindMember(LightLayout, "rocksPadding0")->offset == 12);
-    CHECK(FindMember(LightLayout, "rocksPadding3")->offset == 28);
-    CHECK(FindMember(DrawLayout, "rocksPadding0")->offset == 76);
-    CHECK(FindMember(DrawLayout, "rocksPadding3")->offset == 92);
+    CHECK(FindMember(SceneLayout, "rocksPadding5_FixtureScene")->offset == 124);
+    CHECK(FindMember(SceneLayout, "rocksPadding5_FixtureScene")->type == ShaderParameterType::Int);
+    CHECK(FindMember(LightLayout, "rocksPadding0_FixtureLight")->offset == 12);
+    CHECK(FindMember(LightLayout, "rocksPadding3_FixtureLight")->offset == 28);
+    CHECK(FindMember(DrawLayout, "rocksPadding0_FixtureDraw")->offset == 76);
+    CHECK(FindMember(DrawLayout, "rocksPadding3_FixtureDraw")->offset == 92);
     CHECK(SceneLayout.members.Size() == 16);
     CHECK(LightLayout.members.Size() == 7);
 
