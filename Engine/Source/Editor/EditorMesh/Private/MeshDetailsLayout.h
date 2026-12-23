@@ -2,6 +2,7 @@
 
 #include "MeshEditTarget.h"
 #include "MeshEditorWindow.h"
+#include "Preview/MeshPreviewState.h"
 
 #include <EditorBackend/Documents/DocumentListener.h>
 #include <Inspector/InspectorAssetContext.h>
@@ -117,6 +118,8 @@ public:
         MeshLodImport* lodImport = nullptr;
         // 알림을 띄울 창이다(Release까지 산다). null이면 로그만 남는다.
         AssetEditorWindow* window = nullptr;
+        // 창의 미리보기 값이다(고른 LOD를 여기에 둔다 — Release까지 산다).
+        MeshPreviewState* preview = nullptr;
     };
 
     explicit MeshDetailsLayout(Allocator& allocator) noexcept;
@@ -125,7 +128,7 @@ public:
     MeshDetailsLayout(const MeshDetailsLayout&) = delete;
     MeshDetailsLayout& operator=(const MeshDetailsLayout&) = delete;
 
-    // 문서 구독을 건다. 오류: 문서·편집 명령·메시가 없음 InvalidArgument, 이미 시작함
+    // 문서 구독을 건다. 오류: 문서·편집 명령·메시·미리보기 값이 없음 InvalidArgument, 이미 시작함
     // AlreadyExists, 구독 오류.
     Result<void> Start(const StartArgs& args) noexcept;
     // 문서 구독을 풀고 열린 물음을 답 없이 닫는다(두 번째는 아무것도 하지 않는다).
@@ -204,7 +207,7 @@ public:
     // 바뀌면 보기를 다시 짓는다.
 
     // "Auto (LOD 0)"의 번호다.
-    static constexpr int32 AutoLod = -1;
+    static constexpr int32 AutoLod = MeshPreviewState::AutoLod;
 
     // 보일 LOD를 고른다(AutoLod 또는 LOD 번호). Custom이 켜져 있거나 없는 LOD면 Warning이다.
     void SelectLod(int32 lod) noexcept;
@@ -214,7 +217,7 @@ public:
     void SetLodChecked(uint32 lod, bool checked) noexcept;
 
     int32 SelectedLod() const noexcept {
-        return selectedLod_;
+        return preview_ != nullptr ? preview_->Lod() : AutoLod;
     }
 
     bool IsCustomLods() const noexcept {
@@ -659,6 +662,8 @@ private:
 
     // 고른 LOD가 없어졌으면 AutoLod로 돌린다(shape_를 바꾼 뒤 부른다).
     void DropMissingLod() noexcept;
+    // 미리보기 값이 바뀌었다(이 배치·viewport 툴바·다른 쓰는 쪽) — 보이는 LOD를 다시 짓는다.
+    void OnPreviewChanged() noexcept;
 
     // 섹션의 살아 있는 요소 자리다(없으면 null).
     SectionWidgets* FindSectionWidgets(uint32 lod, uint32 section) noexcept;
@@ -758,7 +763,11 @@ private:
     WeakPtr<ui::NumericEntryBox> lodCountBox_;
     // 모은 빌드 설정이다(LOD마다 많아야 하나, 순서 없음).
     Array<StagedBuild> stagedBuilds_;
-    int32 selectedLod_ = AutoLod;
+    // 고른 LOD를 가진 창의 미리보기 값이다.
+    MeshPreviewState* preview_ = nullptr;
+    DelegateHandle previewChanged_{};
+    // DropMissingLod가 값을 되돌리는 동안이다(모양을 이미 바꿨으므로 다시 짓기를 청하지 않는다).
+    bool droppingLod_ = false;
     bool customLods_ = false;
     // Custom에서 끈 LOD다(번호 차례 — 크기 밖은 켜짐).
     Array<bool> lodUnchecked_;

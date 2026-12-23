@@ -122,7 +122,8 @@ MeshDetailsLayout::~MeshDetailsLayout() noexcept {
 }
 
 Result<void> MeshDetailsLayout::Start(const StartArgs& args) noexcept {
-    if (args.document == nullptr || args.commands == nullptr || args.mesh.IsNull()) {
+    if (args.document == nullptr || args.commands == nullptr || args.mesh.IsNull() ||
+        args.preview == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -130,9 +131,18 @@ Result<void> MeshDetailsLayout::Start(const StartArgs& args) noexcept {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
+    auto heard = args.preview->OnChanged().TryAddRaw(this, &MeshDetailsLayout::OnPreviewChanged);
+    if (!heard) {
+        return Result<void>::Failure(heard.Error());
+    }
+
     if (auto added = args.document->AddListener(*this); !added) {
+        (void)args.preview->OnChanged().Remove(heard.Value());
         return added;
     }
+
+    preview_ = args.preview;
+    previewChanged_ = heard.Value();
 
     kind_ = args.kind;
     document_ = args.document;
@@ -153,6 +163,8 @@ void MeshDetailsLayout::Release() noexcept {
     started_ = false;
     document_->RemoveListener(*this);
     document_ = nullptr;
+    (void)preview_->OnChanged().Remove(previewChanged_);
+    preview_ = nullptr;
     lodImport_ = nullptr;
     window_ = nullptr;
     target_.Reset();

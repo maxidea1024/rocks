@@ -552,7 +552,7 @@ struct Details {
     Details(Scene& scene, MeshEditorKind kind, AssetDocument* document, ObjectHandle mesh,
             bool reduction = true, MeshLodImport* lodImport = nullptr,
             editor::AssetEditorWindow* window = nullptr) noexcept
-        : editors(scene.allocator) {
+        : editors(scene.allocator), preview(scene.allocator) {
         auto state = SharedPtr<MeshDetailsLayout>::TryMake(scene.allocator, scene.allocator);
         if (!state) {
             return;
@@ -566,7 +566,8 @@ struct Details {
                              .mesh = mesh,
                              .reductionAvailable = reduction,
                              .lodImport = lodImport,
-                             .window = window})
+                             .window = window,
+                             .preview = &preview})
                     .IsOk() &&
                 editor::RegisterDefaultValueEditors(editors).IsOk();
         if (!ready) {
@@ -694,6 +695,8 @@ struct Details {
 
     SharedPtr<MeshDetailsLayout> layout;
     InspectorValueEditors editors;
+    // 창의 미리보기 값 자리다(배치보다 오래 산다).
+    editor::MeshPreviewState preview;
     InspectorInstanceLayout instances[1];
     ObjectHandle targets[1];
     editor::InspectorTargets args{};

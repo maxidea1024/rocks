@@ -27,6 +27,7 @@
 #include "ShellExitPrompts.h"
 #include "ShellSaveContent.h"
 #include "ShellSelfTestProject.h"
+#include "ShellSelfTestSkeletalMesh.h"
 #include "ShellSparksCommands.h"
 #include "ShellSparksDictionary.h"
 #include "ShellStatusBarToolBar.h"
@@ -268,6 +269,10 @@ constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
 };
 // 정적 메시 미리보기 검사가 여는 엔진 메시다(48장 AP4).
 constexpr StringView StaticMeshPreviewSelfTestPath = "/Engine/BasicShapes/Cube";
+// 스킨 메시 미리보기 검사가 self-test 프로젝트에 쓰고 임포트하는 원본과 그 에셋이다(MeshEditor
+// 13.9절 — 엔진 콘텐츠에는 스킨 메시가 없다).
+constexpr StringView SkeletalMeshPreviewSelfTestFile = "SelfTestPillar.gltf";
+constexpr StringView SkeletalMeshPreviewSelfTestPath = "/Game/SelfTest/SK_SelfTestPillar";
 // 머티리얼 창 그래프 편집 검사가 초점을 주려고 누르는 빈 캔버스 자리다(창 내용 칸 비율 — 오른쪽
 // 위, 기본 배치에서 Graph 탭이고 엔진 머티리얼 노드가 없는 곳).
 constexpr float MaterialWindowCanvasClickX = 0.92f;
@@ -3311,37 +3316,20 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
     }
 }
 
-// 정적 메시 미리보기 검사다(48장 48.7절 AP4 — 에셋 원천과 장면 연결이 준비된 뒤): 엔진 큐브를 정적
-// 메시 편집기로 열고, 메시와 배경이 모두 로드되면 창을 찍는다(StaticMeshPreview.ppm — 편집기 모듈의
-// 창 내용 검사가 기다리고 찍는다). 창을 닫으면 미리보기 World가 렌더 장면 연결에서 빠진다.
-void CheckStaticMeshPreview(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
-                            AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
-                            const ShellExtensions& extensions, ShellSceneRendering& scenes,
-                            const auto& expect) noexcept {
-    if (assetEditors == nullptr || scenes.SceneConnection() == nullptr) {
-        expect(false, "the static mesh preview has its editor host and scene connection");
-        return;
-    }
-
-    auto path = ParseLogicalPath(allocator, StaticMeshPreviewSelfTestPath);
-    auto found = path ? assets.Session().Service().Index().FindByPath(path.Value())
-                      : Result<const AssetIndexEntry*>::Failure(path.Error());
-    if (!found) {
-        expect(false, "the engine cube is in the /Engine index");
-        return;
-    }
-
-    const TypeId type = found.Value()->type;
-    const AssetId id = found.Value()->id;
-    const usize worlds = scenes.SceneConnection()->WorldCount();
+// 메시 미리보기 검사 하나다: 에셋을 그 메시 편집기로 열고, 메시와 배경이 모두 로드되면 창을 찍는다
+// (편집기 모듈의 창 내용 검사가 기다리고 찍는다). 창을 닫으면 미리보기 World가 렌더 장면 연결에서
+// 빠진다.
+void CheckMeshPreview(Allocator& allocator, ui::UiWindowSet& windows, AssetKindRegistry& kinds,
+                      ShellAssetEditors& assetEditors, const ShellExtensions& extensions,
+                      RenderSceneConnection& connection, TypeId type, AssetId id,
+                      const auto& expect) noexcept {
+    const usize worlds = connection.WorldCount();
     const bool opened = kinds.Open(type, id).IsOk() && DrawShellFrames(windows);
-    ui::UiWindow* window = assetEditors->FindWindow(id);
-    ui::Element* content = assetEditors->FindContent(id);
-    expect(opened && window != nullptr && content != nullptr,
-           "the engine cube opens in the static mesh editor");
+    ui::UiWindow* window = assetEditors.FindWindow(id);
+    ui::Element* content = assetEditors.FindContent(id);
+    expect(opened && window != nullptr && content != nullptr, "the mesh opens in its mesh editor");
     if (window != nullptr && content != nullptr) {
-        expect(scenes.SceneConnection()->WorldCount() == worlds + 1,
-               "the static mesh editor adds one preview World");
+        expect(connection.WorldCount() == worlds + 1, "the mesh editor adds one preview World");
         const auto capture = [&allocator, &windows, window](StringView fileName) noexcept {
             ShellImage image(allocator);
             return DrawShellFrames(windows) && CaptureShellWindow(windows, *window, image) &&
@@ -3352,14 +3340,62 @@ void CheckStaticMeshPreview(Allocator& allocator, ui::UiWindowSet& windows, Shel
             .drawFrames = PanelSelfCheckDrawFrames::CreateLambda(
                 [&windows]() noexcept { return DrawShellFrames(windows); })};
         expect(extensions.RunAssetEditorSelfCheck(type, *content, context),
-               "the static mesh preview shows the engine cube");
-        expect(assetEditors->Close(id).IsOk() && DrawShellFrames(windows) &&
-                   assetEditors->FindWindow(id) == nullptr,
-               "the static mesh editor window closes");
+               "the mesh preview shows the mesh");
+        expect(assetEditors.Close(id).IsOk() && DrawShellFrames(windows) &&
+                   assetEditors.FindWindow(id) == nullptr,
+               "the mesh editor window closes");
     }
 
-    expect(scenes.SceneConnection()->WorldCount() == worlds,
-           "closing the static mesh editor removes its preview World");
+    expect(connection.WorldCount() == worlds, "closing the mesh editor removes its preview World");
+}
+
+// 메시 미리보기 검사다(48장 48.7절 AP4, MeshEditor 13.9절 — 에셋 원천과 장면 연결이 준비된 뒤):
+// 엔진 큐브를 정적 메시 편집기로 열고(StaticMeshPreview.ppm), 프로젝트에 임포트한 스킨 메시를 스킨
+// 메시 편집기로 연다(SkeletalMeshPreview.ppm). /Game에 쓰므로 self-test 프로젝트에서만 부른다.
+void CheckMeshPreviews(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
+                       AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
+                       const ShellExtensions& extensions, ShellSceneRendering& scenes,
+                       const auto& expect) noexcept {
+    RenderSceneConnection* connection = scenes.SceneConnection();
+    if (assetEditors == nullptr || connection == nullptr) {
+        expect(false, "the mesh previews have their editor host and scene connection");
+        return;
+    }
+
+    const auto check = [&](StringView path) noexcept {
+        auto logical = ParseLogicalPath(allocator, path);
+        auto found = logical ? assets.Session().Service().Index().FindByPath(logical.Value())
+                             : Result<const AssetIndexEntry*>::Failure(logical.Error());
+        if (!found) {
+            expect(false, "the preview mesh is in the asset index");
+            return;
+        }
+
+        CheckMeshPreview(allocator, windows, kinds, *assetEditors, extensions, *connection,
+                         found.Value()->type, found.Value()->id, expect);
+    };
+    check(StaticMeshPreviewSelfTestPath);
+
+    StringBuilder<> source(allocator);
+    AssetOperationReport report(allocator);
+    const bool written =
+        source
+            .TryAppendFormat("{}/{}", assets.Session().Layout().Root(),
+                             SkeletalMeshPreviewSelfTestFile)
+            .IsOk() &&
+        WriteFileAtomically(
+            platform::PhysicalFileSystem(), allocator, assets.Session().Layout().Root(),
+            SkeletalMeshPreviewSelfTestFile,
+            Span<const uint8>(reinterpret_cast<const uint8*>(ShellSelfTestSkeletalMesh.Data()),
+                              ShellSelfTestSkeletalMesh.ByteCount()))
+            .IsOk();
+    const bool imported =
+        written &&
+        assets.Session().Import(source.View(), SkeletalMeshPreviewSelfTestPath, report).IsOk();
+    expect(imported, "the skinned mesh is imported into the self-test project");
+    if (imported) {
+        check(SkeletalMeshPreviewSelfTestPath);
+    }
 }
 
 // Save Content 물음 검사다(33.10절 10 ST8d2c). 머티리얼 창 검사가 열어 둔 엔진 머티리얼 패키지를
@@ -4111,8 +4147,8 @@ int32 RunShellSelfTest(
             "the Tryout checks pass");
         CheckNewLevelCreate(allocator, windows, primary, levels, panels, extensions, scenes,
                             settings, assets.Names(), expect);
-        CheckStaticMeshPreview(allocator, windows, assets, kinds, assetEditors, extensions, scenes,
-                               expect);
+        CheckMeshPreviews(allocator, windows, assets, kinds, assetEditors, extensions, scenes,
+                          expect);
     } else {
         Log::Info(LogEditorFramework,
                   "The Open Project window checks are skipped on a user project");

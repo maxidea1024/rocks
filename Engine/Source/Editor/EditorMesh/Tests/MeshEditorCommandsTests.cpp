@@ -7,6 +7,7 @@
 #include "../Private/MeshReimportMenu.h"
 #include "../Private/SkeletalContentImport.h"
 #include "MeshDetailsTestSupport.h"
+#include "MeshEditorWindowTestSupport.h"
 #include "MeshImportFlowTestSupport.h"
 
 #include <EditorFramework/Menus/MenuFillContext.h>
@@ -40,6 +41,7 @@ using namespace mesh_details_test;
 using editor::AssetReimportMode;
 using editor::MeshEditorKind;
 using editor::MeshEditorWindow;
+using mesh_editor_window_test::EmptyDetails;
 
 namespace {
 
@@ -106,24 +108,6 @@ public:
     uint32 errors = 0;
     uint32 notices = 0;
 };
-
-// 세부 내용 대신 빈 요소를 주는 세부 공장이다.
-editor::AssetDetailsExtension EmptyDetails(Allocator& allocator) noexcept {
-    Allocator* memory = &allocator;
-    return {.make = editor::AssetDetailsFactory::CreateLambda(
-                [memory](const editor::AssetDetailsArgs& args) noexcept {
-                    (void)args;
-                    auto element = SharedPtr<ui::Overlay>::TryMake(*memory, *memory);
-                    if (!element) {
-                        return Result<editor::AssetDetailsContent>::Failure(element.Error());
-                    }
-
-                    editor::AssetDetailsContent content;
-                    content.element = SharedPtr<ui::Element>(element.Value());
-                    return Result<editor::AssetDetailsContent>::Success(Move(content));
-                }),
-            .lease = {}};
-}
 
 // 창 하나와 그 명령 목록이다.
 struct CommandBench {

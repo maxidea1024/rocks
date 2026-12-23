@@ -7,6 +7,7 @@
 #include "EditorMeshLog.h"
 #include "MeshEditorRegistration.h"
 #include "MeshReimportMenu.h"
+#include "Preview/MeshPreviewToolBar.h"
 
 #include <EditorFramework/Menus/MenuEntryDesc.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
@@ -208,6 +209,10 @@ Result<MenuOwnerToken> RegisterMeshEditorToolBars(MenuRegistry& menus, const Mod
               : Result<void>::Failure(owner.Error());
     if (added) {
         added = RegisterToolBar(menus, owner.Value(), MeshEditorKind::Skeletal, windows);
+    }
+
+    if (added) {
+        added = RegisterMeshPreviewToolBar(menus, owner.Value(), windows);
     }
 
     if (!added) {

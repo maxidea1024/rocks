@@ -90,6 +90,32 @@ public:
     }
 
 private:
+    using AppendCombos = Result<void> (*)(ui::ToolBarBuilder&, Allocator&,
+                                          const EditorViewportToolbarTarget&) noexcept;
+
+    // 문맥의 viewport로 콤보를 채우는 묶음 하나를 더한다. separator는 앞 묶음과의 구분선이다.
+    Result<void> AddToolBarSection(MenuRegistry& registry, const MenuOwnerToken& owner,
+                                   StringView name, AppendCombos append, bool separator) noexcept {
+        Allocator* memory = &allocator_;
+        return registry.AddDynamicSection(
+            owner, EditorPreviewToolbarMenuName, {.name = name},
+            {.toolBar = ToolBarDynamicFill::CreateLambda(
+                 [memory, append, name,
+                  separator](ui::ToolBarBuilder& bar,
+                             const MenuFillContext& fill) noexcept -> Result<void> {
+                     const auto* context = fill.Find<EditorPreviewViewportContext>();
+                     if (context == nullptr || context->viewport == nullptr) {
+                         Log::Warning(LogEditorViewport,
+                                      "The preview tool bar section has no viewport context; it "
+                                      "stays empty");
+                         return Result<void>::Success();
+                     }
+
+                     bar.BeginSection(name, separator);
+                     return append(bar, *memory, context->viewport->ToolbarTarget());
+                 })});
+    }
+
     // 미리보기 툴바 메뉴와 공용 콤보 묶음을 등록한다.
     Result<MenuOwnerToken> RegisterMenus(MenuRegistry& registry,
                                          ModuleStartContext& context) noexcept {
@@ -100,26 +126,15 @@ private:
 
         Result<void> added = registry.RegisterMenu(owner.Value(), EditorPreviewToolbarMenuName,
                                                    {.kind = MenuKind::ToolBar});
-        Allocator* memory = &allocator_;
+        // 묶음이 둘인 까닭은 편집기 묶음이 그 사이에 서기 때문이다(LOD — UE 툴바 순서).
         if (added) {
-            added = registry.AddDynamicSection(
-                owner.Value(), EditorPreviewToolbarMenuName,
-                {.name = EditorPreviewToolbarViewSection},
-                {.toolBar = ToolBarDynamicFill::CreateLambda(
-                     [memory](ui::ToolBarBuilder& bar,
-                              const MenuFillContext& fill) noexcept -> Result<void> {
-                         const auto* context = fill.Find<EditorPreviewViewportContext>();
-                         if (context == nullptr || context->viewport == nullptr) {
-                             Log::Warning(LogEditorViewport,
-                                          "The preview tool bar section has no viewport context; "
-                                          "it stays empty");
-                             return Result<void>::Success();
-                         }
+            added = AddToolBarSection(registry, owner.Value(), EditorPreviewToolbarViewSection,
+                                      &AppendEditorViewportViewCombos, true);
+        }
 
-                         bar.BeginSection(EditorPreviewToolbarViewSection);
-                         return AppendEditorViewportToolbar(bar, *memory,
-                                                            context->viewport->ToolbarTarget());
-                     })});
+        if (added) {
+            added = AddToolBarSection(registry, owner.Value(), EditorPreviewToolbarSettingsSection,
+                                      &AppendEditorViewportSettingsCombos, false);
         }
 
         if (!added) {

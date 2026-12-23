@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Preview/MeshPreviewState.h"
+
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 
@@ -27,9 +29,9 @@ class EditDocument;
 class EditorCommands;
 class MeshDetailsLayout;
 class MeshLodImport;
+class MeshPreview;
 class SkeletalContentImport;
 class ShellExtensions;
-class StaticMeshPreview;
 struct PanelSelfCheckContext;
 
 // 메시 편집기 창의 종류다(Docs/Design/MeshEditor 6.7절 — 탭 id·글·기본 배치가 갈린다).
@@ -51,8 +53,8 @@ struct MeshEditorWindowArgs {
 };
 
 // 메시 편집기 창 내용이다(Docs/Design/MeshEditor 6.7절 MX1 — UE FStaticMeshEditor·
-// FSkeletalMeshEditor의 탭 셋 가운데 이 단계 몫). 독 영역 하나에 Viewport(정적은 미리보기
-// StaticMeshPreview, 스킨은 자리 글)와 세부 탭(정적 Details·스킨 Asset Details — Inspector 세부
+// FSkeletalMeshEditor의 탭 셋 가운데 이 단계 몫). 독 영역 하나에 Viewport(미리보기
+// MeshPreview)와 세부 탭(정적 Details·스킨 Asset Details — Inspector 세부
 // 공장, 메시 객체)을 등록하고 UE 기본 배치로 연다(정적: 오른쪽 기둥 0.25 / 0.95, 스킨: 오른쪽 0.2,
 // Viewport 탭 줄 숨김). Release는 세부 내용과 미리보기 장면을 놓는다(그 뒤 문서·명령·객체를 쓰지
 // 않는다 — AssetEditorContent 계약). 세부에는 Details 상태 MeshDetailsLayout을 인스턴스 배치로
@@ -128,7 +130,17 @@ public:
         return details_.element;
     }
 
-    // Viewport 탭 내용이다(정적은 미리보기 viewport, 스킨은 자리 글 Frame — 시험·self-test).
+    // 미리보기 값이다(고른 LOD — Details·viewport 툴바·미리보기 장면이 함께 본다). 창과 함께 산다.
+    MeshPreviewState& PreviewState() noexcept {
+        return previewState_;
+    }
+
+    // 미리보기다(Build 전에는 null — 시험·self-test).
+    const MeshPreview* Preview() const noexcept {
+        return preview_.Get();
+    }
+
+    // Viewport 탭 내용이다(미리보기 viewport — 툴바 문맥에서 창을 찾을 때와 시험·self-test).
     const SharedPtr<ui::Element>& Viewport() const noexcept {
         return viewport_;
     }
@@ -138,17 +150,17 @@ public:
     // 빌드 설정을 하나 모은 채로 두고(빌드 묶음 캡처와 셸의 닫기 물음 검사가 쓴다), 스킨 메시는
     // Clothing 탭을 본 뒤(CheckClothingTab — 천 둘이 남는다) 형상을 따로 읽은 것으로 적는다(원본
     // 셋을 보이는 재임포트 펼침 캡처). 아니고 context가
-    // 프레임·캡처 함수를 주면 정적 메시의 미리보기 그림을 본다. 실패는 항목마다 Error 로그와
+    // 프레임·캡처 함수를 주면 미리보기 그림과 LOD 메뉴를 본다. 실패는 항목마다 Error 로그와
     // 거짓이다.
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
 private:
-    // Viewport 탭 내용을 만든다(정적: 미리보기, 스킨: 자리 글).
+    // Viewport 탭 내용인 미리보기를 만든다.
     Result<void> BuildViewport(const MeshEditorWindowArgs& args) noexcept;
-    Result<SharedPtr<ui::Element>>
-    MakeViewportHint(const SharedPtr<ui::TextShaper>& shaper) noexcept;
     // 펼친 LOD Import 콤보와, 만든 glTF를 LOD 1로 임포트한 창을 캡처한다(10.14절 8 — LOD 0 뒤).
     bool SelfCheckLodImport(const PanelSelfCheckContext& context) noexcept;
+    // 미리보기 그림과, 펼친 LOD 메뉴를 캡처한다(엔진 메시나 임포트한 메시 창).
+    bool SelfCheckPreview(const PanelSelfCheckContext& context) noexcept;
     // 원본 LOD를 하나 넣고 LOD를 하나 더 임포트한 뒤, LOD 0의 빌드 묶음을 펼쳐 캡처한 뒤 설정
     // 하나를 모은다.
     bool SelfCheckBuildSettings(const PanelSelfCheckContext& context) noexcept;
@@ -166,7 +178,8 @@ private:
     EditorAssetSession* assets_ = nullptr;
     EditDocument* document_ = nullptr;
     ObjectHandle mesh_{};
-    // Details 상태가 빌리므로 그보다 오래 산다.
+    // Details 상태와 미리보기가 빌리므로 그보다 오래 산다.
+    MeshPreviewState previewState_;
     SharedPtr<MeshLodImport> lodImport_;
     SharedPtr<SkeletalContentImport> contentImport_;
     // 탭 생성기도 쥔다. 내용은 탭을 처음 열 때 만든다.
@@ -177,7 +190,7 @@ private:
     SharedPtr<MeshDetailsLayout> layout_;
     InspectorInstanceLayout instanceLayouts_[1]{};
     SharedPtr<ui::Element> viewport_;
-    UniquePtr<StaticMeshPreview> preview_;
+    UniquePtr<MeshPreview> preview_;
     SharedPtr<ui::DockManager> docks_;
     bool released_ = false;
 };

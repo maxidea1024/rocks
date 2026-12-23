@@ -16,7 +16,7 @@
 #include "MeshDetailsLayout.h"
 #include "MeshLodImport.h"
 #include "SkeletalContentImport.h"
-#include "Preview/StaticMeshPreview.h"
+#include "Preview/MeshPreview.h"
 
 #include <AssetDatabase/AssetSourceRoots.h>
 #include <Core/Delegate.h>
@@ -38,17 +38,11 @@
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/File.h>
-#include <TextLayout/TextLayoutModel.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
-#include <UiCore/Brush.h>
-#include <UiCore/ColorRef.h>
 #include <UiCore/Styles/FontStyle.h>
-#include <UiCore/Styles/StyleMetrics.h>
-#include <UiCore/ThemeColors.h>
 #include <UiFramework/Controls/ComboButton.h>
-#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -60,13 +54,14 @@ namespace {
 // 몫, 스킨 메시는 UE v5의 오른쪽 0.2다(Toolbox·위 묶음 전 — MXD4).
 constexpr float StaticMeshEditorDetailsShare = 0.25f / (0.7f + 0.25f);
 constexpr float SkeletalMeshEditorDetailsShare = 0.2f;
-// Viewport 안내 글의 줄바꿈 폭이다(0 = 칸이 준 폭에서 나눈다 — TextLabel SetLayoutOptions).
-constexpr float MeshEditorHintWrapWidth = 0.0f;
 // 펼친 빌드 묶음의 self-test 캡처다.
 constexpr StringView BuildSettingsCaptureName = "StaticMeshBuildSettings.ppm";
 // 펼친 LOD Import 콤보와 LOD를 임포트한 뒤의 self-test 캡처다.
 constexpr StringView LodImportMenuCaptureName = "StaticMeshLodImportMenu.ppm";
 constexpr StringView LodImportedCaptureName = "StaticMeshLodImported.ppm";
+// 미리보기 툴바의 펼친 LOD 메뉴다.
+constexpr StringView StaticPreviewLodMenuCaptureName = "StaticMeshPreviewLodMenu.ppm";
+constexpr StringView SkeletalPreviewLodMenuCaptureName = "SkeletalMeshPreviewLodMenu.ppm";
 // self-test가 따로 읽은 형상의 파일로 적는 이름이다(파일은 없다).
 constexpr StringView GeometrySourceName = "SourceArt/SelfTestGeometry.gltf";
 // self-test가 프로젝트 폴더에 만들어 임포트하는 삼각형 하나다(버퍼는 파일 안에 있다).
@@ -89,8 +84,6 @@ constexpr TextLiteral SkeletalMeshEditorAssetDetailsText =
     Loc("SkeletalMeshEditor.Tab.AssetDetails", "Asset Details");
 constexpr TextLiteral SkeletalMeshEditorClothingText =
     Loc("SkeletalMeshEditor.Tab.Clothing", "Clothing");
-constexpr TextLiteral MeshEditorViewportHintText =
-    Loc("MeshEditor.Viewport.Hint", "The preview viewport will appear here.");
 
 // 종류별 탭 id·글·배치다.
 struct MeshEditorTabs {
@@ -133,18 +126,40 @@ bool MeshEditorSelfExpect(bool condition, StringView what, bool& passed) noexcep
     return condition;
 }
 
-// root 아래에서 처음 만나는 콤보다(없으면 null).
-ui::ComboButton* FindSelfCheckCombo(ui::Element* root) noexcept {
+// root 아래(자기 포함)에 글이 text인 라벨이 있는지다.
+bool ShowsSelfCheckText(const ui::Element* root, StringView text) noexcept {
+    if (root == nullptr) {
+        return false;
+    }
+
+    if (const auto* label = ui::ElementCast<ui::TextLabel>(root);
+        label != nullptr && label->GetText() == text) {
+        return true;
+    }
+
+    for (usize index = 0; index < root->ChildCount(); ++index) {
+        if (ShowsSelfCheckText(root->ChildAt(index), text)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// root 아래에서 처음 만나는 콤보다(text를 주면 그 글을 보이는 첫 콤보, 없으면 null).
+ui::ComboButton* FindSelfCheckCombo(ui::Element* root, StringView text = {}) noexcept {
     if (root == nullptr) {
         return nullptr;
     }
 
-    if (auto* combo = ui::ElementCast<ui::ComboButton>(root); combo != nullptr) {
+    if (auto* combo = ui::ElementCast<ui::ComboButton>(root);
+        combo != nullptr && (text.IsEmpty() || ShowsSelfCheckText(combo, text))) {
         return combo;
     }
 
     for (usize index = 0; index < root->ChildCount(); ++index) {
-        if (ui::ComboButton* found = FindSelfCheckCombo(root->ChildAt(index)); found != nullptr) {
+        if (ui::ComboButton* found = FindSelfCheckCombo(root->ChildAt(index), text);
+            found != nullptr) {
             return found;
         }
     }
@@ -166,7 +181,8 @@ bool WriteSelfCheckFile(StringView path, StringView text) noexcept {
 
 } // namespace
 
-MeshEditorWindow::MeshEditorWindow(Allocator& allocator) noexcept : allocator_(allocator) {
+MeshEditorWindow::MeshEditorWindow(Allocator& allocator) noexcept
+    : allocator_(allocator), previewState_(allocator) {
 }
 
 MeshEditorWindow::~MeshEditorWindow() noexcept {
@@ -215,7 +231,8 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
                                               .mesh = editor.details.object,
                                               .reductionAvailable = IsMeshReductionAvailable(),
                                               .lodImport = lodImport.Value().Get(),
-                                              .window = editor.window});
+                                              .window = editor.window,
+                                              .preview = &previewState_});
         !started) {
         return started;
     }
@@ -279,60 +296,18 @@ Result<void> MeshEditorWindow::StartContentImport(const MeshEditorWindowArgs& ar
 }
 
 Result<void> MeshEditorWindow::BuildViewport(const MeshEditorWindowArgs& args) noexcept {
-    if (args.kind != MeshEditorKind::Static) {
-        auto hint = MakeViewportHint(args.editor->details.shaper);
-        if (!hint) {
-            return Result<void>::Failure(hint.Error());
-        }
-
-        viewport_ = Move(hint.Value());
-        return Result<void>::Success();
-    }
-
-    auto preview = UniquePtr<StaticMeshPreview>::TryMake(allocator_, allocator_);
+    auto preview = UniquePtr<MeshPreview>::TryMake(allocator_, allocator_);
     if (!preview) {
         return Result<void>::Failure(preview.Error());
     }
 
-    if (auto built = preview.Value()->Build(*args.editor); !built) {
+    if (auto built = preview.Value()->Build(*args.editor, args.kind, previewState_); !built) {
         return built;
     }
 
     preview_ = Move(preview.Value());
     viewport_ = SharedPtr<ui::Element>(preview_->Viewport());
     return Result<void>::Success();
-}
-
-Result<SharedPtr<ui::Element>>
-MeshEditorWindow::MakeViewportHint(const SharedPtr<ui::TextShaper>& shaper) noexcept {
-    auto hint =
-        ui::MakeStyledLabel(allocator_, shaper, Text(MeshEditorViewportHintText), ui::FontStyle{});
-    auto frame = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
-    if (!hint || !frame) {
-        return Result<SharedPtr<ui::Element>>::Failure(!hint ? hint.Error() : frame.Error());
-    }
-
-    // 스킨 메시 Viewport 자리 글이다(미리보기는 MX5): 머티리얼 편집기 자리 글과 같은 모양(흐린 색,
-    // 가운데 정렬·칸 폭 줄바꿈, 테마 간격 단계만큼 띄움, 투명 brush).
-    hint.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
-    if (auto wrapped = hint.Value()->SetLayoutOptions(MeshEditorHintWrapWidth,
-                                                      text::TextAlignment::Center, true);
-        !wrapped) {
-        return Result<SharedPtr<ui::Element>>::Failure(wrapped.Error());
-    }
-
-    const float inset = ui::DefaultStyleMetrics().spacing.xLarge;
-    ui::Brush none;
-    none.mode = ui::BrushMode::None;
-    if (auto built = frame.Value()->Construct({.content = SharedPtr<ui::Element>(hint.Value()),
-                                               .brush = none,
-                                               .padding = Vec4(inset, inset, inset, inset)});
-        !built) {
-        return Result<SharedPtr<ui::Element>>::Failure(built.Error());
-    }
-
-    frame.Value()->SetContentAlignment(ui::StackAlignment::Center, ui::StackAlignment::Center);
-    return Result<SharedPtr<ui::Element>>::Success(SharedPtr<ui::Element>(frame.Value()));
 }
 
 Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noexcept {
@@ -455,9 +430,10 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
                          "the details tab shows the asset details", passed);
     MeshEditorSelfExpect(MeshEditorIsInside(*viewport_, area), "the viewport tab shows its content",
                          passed);
-    // 버려도 되는 프로젝트의 메시는 비어 있다 — 미리보기 그림은 엔진 메시 창이 본다.
+    // 버려도 되는 프로젝트에 새로 만든 메시는 비어 있다 — 미리보기 그림은 엔진 메시와 임포트한 메시
+    // 창이 본다.
     if (preview_ && !context.scratchProject) {
-        MeshEditorSelfExpect(preview_->SelfCheck(context), "the preview shows the mesh", passed);
+        passed = SelfCheckPreview(context) && passed;
     }
 
     if (context.scratchProject && kind_ == MeshEditorKind::Static) {
@@ -476,6 +452,40 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
                              "the mesh records a separate geometry source", passed);
     }
 
+    return passed;
+}
+
+bool MeshEditorWindow::SelfCheckPreview(const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    if (!MeshEditorSelfExpect(preview_->SelfCheck(context), "the preview shows the mesh", passed) ||
+        !context.drawFrames.IsBound() || !context.capture.IsBound()) {
+        return passed;
+    }
+
+    ui::ComboButton* combo = FindSelfCheckCombo(viewport_.Get(), "LOD Auto");
+    MeshEditorSelfExpect(combo != nullptr && combo->Open().IsOk() && context.drawFrames.Execute() &&
+                             combo->IsOpen(),
+                         "the preview LOD menu opens", passed);
+    MeshEditorSelfExpect(context.capture.Execute(kind_ == MeshEditorKind::Skeletal
+                                                     ? SkeletalPreviewLodMenuCaptureName
+                                                     : StaticPreviewLodMenuCaptureName),
+                         "the preview LOD menu capture is written", passed);
+    // 그리는 동안 툴바가 다시 지어질 수 있어 콤보를 다시 찾는다.
+    combo = FindSelfCheckCombo(viewport_.Get(), "LOD Auto");
+    if (combo != nullptr) {
+        combo->Close();
+    }
+
+    previewState_.SetLod(0);
+    const Optional<int32> shown =
+        context.drawFrames.Execute() ? preview_->ShownLod() : Optional<int32>();
+    MeshEditorSelfExpect(shown.HasValue() && shown.Value() == 0 &&
+                             FindSelfCheckCombo(viewport_.Get(), "LOD 0") != nullptr,
+                         "the preview tool bar names the chosen LOD", passed);
+    previewState_.SetLod(MeshPreviewState::AutoLod);
+    MeshEditorSelfExpect(context.drawFrames.Execute() &&
+                             FindSelfCheckCombo(viewport_.Get(), "LOD Auto") != nullptr,
+                         "the preview returns to the automatic LOD", passed);
     return passed;
 }
 

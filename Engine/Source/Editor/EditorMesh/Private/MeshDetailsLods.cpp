@@ -99,7 +99,8 @@ bool MeshDetailsLayout::IsLodShown(uint32 lod) const noexcept {
         return IsLodChecked(lod);
     }
 
-    return lod == (selectedLod_ == AutoLod ? 0u : static_cast<uint32>(selectedLod_));
+    const int32 selected = SelectedLod();
+    return lod == (selected == AutoLod ? 0u : static_cast<uint32>(selected));
 }
 
 void MeshDetailsLayout::SelectLod(int32 lod) noexcept {
@@ -113,10 +114,7 @@ void MeshDetailsLayout::SelectLod(int32 lod) noexcept {
         return;
     }
 
-    if (selectedLod_ != lod) {
-        selectedLod_ = lod;
-        refresh_.Request();
-    }
+    preview_->SetLod(lod);
 }
 
 void MeshDetailsLayout::SetCustomLods(bool on) noexcept {
@@ -127,7 +125,7 @@ void MeshDetailsLayout::SetCustomLods(bool on) noexcept {
     customLods_ = on;
     if (on) {
         // UE SetLODCustomModeCheck — 켜면 고른 LOD가 Auto로 돌아간다(끄면 그대로).
-        selectedLod_ = AutoLod;
+        preview_->SetLod(AutoLod);
     }
 
     refresh_.Request();
@@ -160,8 +158,14 @@ void MeshDetailsLayout::SetLodChecked(uint32 lod, bool checked) noexcept {
 }
 
 void MeshDetailsLayout::DropMissingLod() noexcept {
-    if (selectedLod_ >= static_cast<int32>(LodCount())) {
-        selectedLod_ = AutoLod;
+    droppingLod_ = true;
+    preview_->KeepLodBelow(LodCount());
+    droppingLod_ = false;
+}
+
+void MeshDetailsLayout::OnPreviewChanged() noexcept {
+    if (started_ && !droppingLod_) {
+        refresh_.Request();
     }
 }
 
@@ -270,10 +274,11 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeLodCombo(Allocator& alloca
         return ElementResult::Failure(ErrorCode::NotReady);
     }
 
-    const bool automatic = selectedLod_ == AutoLod;
+    const int32 selected = SelectedLod();
+    const bool automatic = selected == AutoLod;
     auto label = ui::MakePlainLabel(allocator, rowUi_.shaper,
                                     automatic ? Text(LodPickerAutoText)
-                                              : LodPickerLodText.Format({{"Lod", selectedLod_}}),
+                                              : LodPickerLodText.Format({{"Lod", selected}}),
                                     rowUi_.fontSize);
     auto made = SharedPtr<ui::ComboButton>::TryMake(allocator, allocator);
     if (!label || !made) {

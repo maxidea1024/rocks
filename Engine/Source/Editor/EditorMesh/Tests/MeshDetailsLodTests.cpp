@@ -237,6 +237,39 @@ TEST(MeshDetailsLods_SelectedLodRemoved) {
     CHECK(details.Shows(true, false, false));
 }
 
+// 고른 LOD는 창의 미리보기 값이다: viewport 툴바가 바꾸면 Details가 따라가고, 거꾸로도 같다. Custom
+// 이면 보이는 범주는 체크가 정하고 미리보기만 바뀐다. Release 뒤에는 듣지 않는다.
+TEST(MeshDetailsLods_SharesPreviewState) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Lods details(scene, MeshEditorKind::Skeletal);
+    REQUIRE(details.ready);
+    details.preview.SetLod(2);
+    CHECK(details.layout->SelectedLod() == 2);
+    CHECK(details.Shows(false, false, true));
+    CHECK(details.ComboShows("LOD 2"));
+    details.layout->SelectLod(1);
+    CHECK(details.preview.Lod() == 1);
+
+    // 고른 LOD가 사라지면 미리보기도 자동으로 돌아간다.
+    details.preview.SetLod(2);
+    REQUIRE(scene.EditBody(
+        LodFields, [](SkeletalMesh& mesh) noexcept { CHECK(mesh.sourceLods.TryPopBack()); }));
+    CHECK(details.preview.Lod() == editor::MeshPreviewState::AutoLod);
+    REQUIRE(scene.commands.Undo(scene.Header(scene.bodyDoc)).IsSuccess());
+
+    details.preview.SetLod(1);
+    details.layout->SetCustomLods(true);
+    CHECK(details.preview.Lod() == editor::MeshPreviewState::AutoLod);
+    details.preview.SetLod(1);
+    CHECK(details.Shows(true, true, true));
+
+    details.view.Reset();
+    details.layout->Release();
+    CHECK(details.layout->SelectedLod() == MeshDetailsLayout::AutoLod);
+    details.preview.SetLod(0);
+}
+
 // 행 상한은 보이는 LOD만 센다: 섹션 600개인 LOD 둘은 하나씩 볼 때 모두 보이고, 함께 보면 뒤 LOD가
 // 알림 행이다.
 TEST(MeshDetailsLods_RowLimitCountsShownLods) {

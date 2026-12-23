@@ -79,7 +79,7 @@
    - 재료: `EditorPreviewViewportArgs`(scenes·views·commands·menus)다. `SetScene(scene)`이 view 등록 토큰을 걸고 `SetScene(nullptr)`이 놓는다. 장면은 viewport보다 오래 산다.
    - 처음 방향은 UE 썸네일 궤도 기본값(Pitch −11.25°, Yaw −157.5°)이다. 에셋마다 저장하는 궤도 값은 ST8b가 더한다.
    - 키: 레벨 viewport와 같은 카메라 조작, F(대상 맞추기), K·L 끌기(하늘·빛 회전, 0.22°/픽셀).
-   - 툴바: 메뉴 `AssetEditor.PreviewToolbar`의 묶음 `View`다. 편집기는 같은 메뉴에 자기 묶음을 더한다(LOD 메뉴 등).
+   - 툴바: 메뉴 `AssetEditor.PreviewToolbar`의 묶음 `View`(Camera·View Modes·Show)와 `Settings`(Performance and Scalability·Settings)다. 편집기는 같은 메뉴에 자기 묶음을 더한다. LOD 메뉴는 `View` 뒤에 더해 UE처럼 Show와 Performance 사이에 선다([MeshEditor 13.4절](../MeshEditor/13-MX5SkeletalPreview.ko.md)). 자기 묶음의 글이 바뀌면 `EditorPreviewViewport::RefreshToolBar`를 부른다.
      - 레벨 viewport와 같은 항목을 `AppendEditorViewportToolbar`가 짓고, 같은 명령을 `MapEditorViewportViewCommands`가 묶는다. 두 viewport는 `EditorViewportToolbarTarget`으로 자기 view를 알린다.
      - 편집 view로 그린다(`editorView`). 그래야 격자를 받는다. 처음에는 격자를 끈다(바닥이 격자다).
      - K·L 눌림은 viewport가 초점을 잃으면 푼다(`EditorViewportInteraction::OnViewFocusLost`). 뗌이 오지 않기 때문이다.
@@ -112,7 +112,7 @@
 - AP1: 엔진 콘텐츠 검사, 하늘 cube의 여섯 면·mip, 스크립트를 다시 돌린 결과의 byte 일치.
 - AP2(EditorTests): 재료가 없을 때 `NotReady`, 장면 구성(컴포넌트 다섯·값), 만들기 단계마다 할당 실패 뒤 World가 남지 않음, 바닥 높이, 프로필 적용, K·L 회전, 가린 탭은 view를 내지 않음, 준비 통지에 맞추기 한 번, World가 렌더 재료보다 먼저 부서짐.
 - AP3: 두 판 공존과 교체 순서, Hard로 가리키는 쪽의 함께 바꾸기, 새 판 실패 때 옛 판 유지, 편집본 우선·지우기·지문, 쿠킹 도중 바뀜, 시작 때 폴더 비우기.
-- AP4 self-test(`CheckStaticMeshPreview`): `/Engine/BasicShapes/Cube`를 정적 메시 편집기로 연다. 안내 글이 없고 장면 그림이 있고 콘텐츠 로드가 끝난 뒤(`ShellSceneRendering::IsContentLoading`) 창을 `StaticMeshPreview.ppm`으로 찍고, 위에서 본 직교 보기와 격자를 `StaticMeshPreviewTop.ppm`으로 찍는다. 렌더 장면 연결의 World 수가 열 때 하나 늘고 닫은 뒤 되돌아오는지 본다. 바닥·하늘·음영은 이 그림으로 본다.
+- AP4 self-test(`CheckMeshPreviews` — 스킨 메시도 같은 검사다): `/Engine/BasicShapes/Cube`를 정적 메시 편집기로 연다. 안내 글이 없고 장면 그림이 있고 콘텐츠 로드가 끝난 뒤(`ShellSceneRendering::IsContentLoading`) 창을 `StaticMeshPreview.ppm`으로 찍고, 위에서 본 직교 보기와 격자를 `StaticMeshPreviewTop.ppm`으로 찍는다. 렌더 장면 연결의 World 수가 열 때 하나 늘고 닫은 뒤 되돌아오는지 본다. 바닥·하늘·음영은 이 그림으로 본다.
 - 머티리얼 창 캡처는 AP5가 더한다.
 
 ### 48.8 단계

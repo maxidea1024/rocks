@@ -21,9 +21,9 @@ class MeshEditorRegistration;
 // kind의 명령을 set에 더한다(이미 있는 것은 건너뛴다 — 모듈 재시작). 오류: 명령 셋의 오류.
 Result<void> DefineMeshEditorCommands(MeshEditorKind kind, ui::CommandSet& set) noexcept;
 
-// 두 편집기의 툴바 묶음과 펼침 메뉴를 등록한다. 스킨 메시의 펼침은 열 때마다 windows에서 그 창을
-// 찾아 채운다(windows는 돌려준 토큰보다 오래 산다). 오류: 메뉴 등록부의 오류(더한 것은 토큰과 함께
-// 빠진다).
+// 두 편집기의 툴바 묶음과 펼침 메뉴, 미리보기 툴바의 LOD 묶음(MeshPreviewToolBar)을 등록한다. 스킨
+// 메시의 펼침은 열 때마다 windows에서 그 창을 찾아 채운다(windows는 돌려준 토큰보다 오래 산다).
+// 오류: 메뉴 등록부의 오류(더한 것은 토큰과 함께 빠진다).
 Result<MenuOwnerToken> RegisterMeshEditorToolBars(MenuRegistry& menus, const ModuleLease& lease,
                                                   const MeshEditorRegistration& windows) noexcept;
 

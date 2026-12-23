@@ -17,6 +17,7 @@
 namespace rocks::editor {
 
 class AssetKindRegistry;
+class EditorPreviewViewport;
 class MenuRegistry;
 class ShellExtensions;
 
@@ -64,6 +65,10 @@ public:
     // docks를 내용으로 둔 살아 있는 창이다(메뉴 문맥에서 창을 찾는다). 없거나 docks가 null이면 빈
     // 값이다.
     SharedPtr<MeshEditorWindow> FindWindow(const ui::DockManager* docks) const noexcept;
+
+    // viewport를 Viewport 탭에 둔 살아 있는 창이다(미리보기 툴바 문맥에서 창을 찾는다). 다른
+    // 편집기의 viewport이거나 null이면 빈 값이다.
+    SharedPtr<MeshEditorWindow> FindWindow(const EditorPreviewViewport* viewport) const noexcept;
 
     // 명령 셋이다(첫 Register 전이면 null — 시험).
     const ui::CommandSet* StaticCommandSet() const noexcept {

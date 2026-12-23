@@ -11,6 +11,7 @@
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/MeshEditorIds.h>
+#include <EditorViewport/EditorPreviewViewport.h>
 
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/Log.h>
@@ -309,6 +310,18 @@ MeshEditorRegistration::FindWindow(const ui::DockManager* docks) const noexcept 
     for (const WeakPtr<MeshEditorWindow>& weak : windows_) {
         SharedPtr<MeshEditorWindow> window = weak.Lock();
         if (docks != nullptr && window && window->Docks().Get() == docks) {
+            return window;
+        }
+    }
+
+    return {};
+}
+
+SharedPtr<MeshEditorWindow>
+MeshEditorRegistration::FindWindow(const EditorPreviewViewport* viewport) const noexcept {
+    for (const WeakPtr<MeshEditorWindow>& weak : windows_) {
+        SharedPtr<MeshEditorWindow> window = weak.Lock();
+        if (viewport != nullptr && window && window->Viewport().Get() == viewport) {
             return window;
         }
     }

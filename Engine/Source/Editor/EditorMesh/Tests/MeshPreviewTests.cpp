@@ -1,0 +1,484 @@
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "../Private/MeshEditorRegistration.h"
+#include "../Private/MeshEditorWindow.h"
+#include "../Private/Preview/MeshPreview.h"
+#include "../Private/Preview/MeshPreviewState.h"
+#include "MeshDetailsTestSupport.h"
+#include "MeshEditorWindowTestSupport.h"
+
+#include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Menus/MenuFillContext.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Rendering/PreviewWorldHost.h>
+#include <EditorFramework/Shell/AssetKindRegistry.h>
+#include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorViewport/EditorPreviewViewport.h>
+
+#include <Core/Containers/Array.h>
+#include <Localization/Loc.h>
+#include <Object/ModuleRegistration.h>
+#include <ToolElements/ToolBars/ToolBar.h>
+#include <ToolElements/ToolBars/ToolBarBlock.h>
+#include <ToolElements/ToolBars/ToolBarBuilder.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Menus/MenuPanel.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <World/World.h>
+#include <WorldIntegration/Actors/SkeletalMeshActor.generated.h>
+#include <WorldIntegration/Actors/SkeletalMeshActor.h>
+#include <WorldIntegration/Actors/StaticMeshActor.generated.h>
+#include <WorldIntegration/Actors/StaticMeshActor.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.h>
+#include <WorldIntegration/Components/StaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/StaticMeshComponent.h>
+#include <WorldIntegration/WorldIntegrationTypes.h>
+
+// 메시 편집기 미리보기 시험이다(Docs/Design/MeshEditor 13.9절 MX5a — 셸 렌더 없이): 창 상태 규칙,
+// 재료가 없을 때 안내 글, 종류마다 장면과 메시 컴포넌트, 창 상태의 LOD가 컴포넌트에 감, 창을
+// 놓으면 World와 프레임 갱신이 남지 않음, 툴바 LOD 묶음의 자리·글·메뉴와 다른 편집기의 viewport.
+namespace mesh_preview_tests_file {
+
+using namespace rocks;
+using namespace mesh_details_test;
+using editor::EditorPreviewViewport;
+using editor::MeshEditorRegistration;
+using editor::MeshEditorWindow;
+using editor::MeshPreviewState;
+using mesh_editor_window_test::EmptyDetails;
+
+namespace {
+
+// 타입을 등록하고 미리보기 World를 만드는 가짜 셸 서비스다. 갱신은 더한 차례로 부른다.
+struct PreviewWorlds final : editor::PreviewWorldHost {
+    PreviewWorlds() noexcept : types(allocator), modules(types, allocator), clients(allocator) {
+        registered =
+            RegisterWorldTypes(modules).IsOk() && RegisterWorldIntegrationTypes(modules).IsOk();
+    }
+
+    ~PreviewWorlds() {
+        CHECK(clients.IsEmpty());
+        CHECK(modules.Unregister().IsOk());
+    }
+
+    bool IsReady() const noexcept override {
+        return ready;
+    }
+
+    Result<UniquePtr<World>> MakeWorld(StringView name) noexcept override {
+        WorldDesc desc;
+        desc.name = name;
+        desc.kind = WorldKind::Preview;
+        desc.context = {0x4D45534850524556ull, ++made};
+        auto world = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        if (world) {
+            if (auto initialized = world.Value()->Initialize(); !initialized) {
+                return Result<UniquePtr<World>>::Failure(initialized.Error());
+            }
+
+            last = world.Value().Get();
+        }
+
+        return world;
+    }
+
+    Result<void> AddFrameClient(editor::PreviewWorldFrameClient& added) noexcept override {
+        return clients.Size() == clientLimit ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                                             : clients.TryPushBack(&added);
+    }
+
+    void RemoveFrameClient(editor::PreviewWorldFrameClient& removed) noexcept override {
+        for (usize index = 0; index < clients.Size(); ++index) {
+            if (clients[index] == &removed) {
+                CHECK(clients.TryRemoveAt(index));
+                return;
+            }
+        }
+    }
+
+    void Frame() noexcept {
+        for (editor::PreviewWorldFrameClient* client : clients) {
+            client->UpdateFrame(0.1);
+        }
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    Array<editor::PreviewWorldFrameClient*> clients;
+    // 마지막으로 만든 World다(장면이 쥔다).
+    World* last = nullptr;
+    uint64 made = 0;
+    usize clientLimit = 8;
+    bool registered = false;
+    bool ready = true;
+};
+
+// 창 하나다(세부는 빈 요소).
+struct PreviewWindow {
+    PreviewWindow(Scene& scene, MeshEditorKind kind, editor::PreviewWorldHost* worlds) noexcept
+        : extensions(scene.allocator) {
+        auto details = extensions.RegisterAssetDetails(EmptyDetails(scene.allocator));
+        auto made = SharedPtr<MeshEditorWindow>::TryMake(scene.allocator, scene.allocator);
+        if (!details || !made) {
+            return;
+        }
+
+        token = Move(details.Value());
+        const bool skeletal = kind == MeshEditorKind::Skeletal;
+        editor::AssetEditorArgs args;
+        args.details.allocator = &scene.allocator;
+        args.details.document = skeletal ? scene.bodyDoc : scene.boxDoc;
+        args.details.commands = &scene.commands;
+        args.details.object = skeletal ? scene.body : scene.box;
+        args.details.shaper = scene.shaper;
+        args.details.assets = &scene.assets.session;
+        args.preview.worlds = worlds;
+        if (made.Value()->Build({.kind = kind, .editor = &args, .extensions = &extensions})) {
+            window = Move(made.Value());
+        }
+    }
+
+    ~PreviewWindow() noexcept {
+        if (window) {
+            window->Release();
+        }
+    }
+
+    EditorPreviewViewport* Viewport() noexcept {
+        return ui::ElementCast<EditorPreviewViewport>(window->Viewport().Get());
+    }
+
+    editor::ShellExtensions extensions;
+    editor::ShellExtensionToken token;
+    SharedPtr<MeshEditorWindow> window;
+};
+
+// 미리보기 메시 컴포넌트가 가리키는 메시와 고정 LOD다.
+struct ShownMesh {
+    AssetId mesh{};
+    int32 forcedLod = -1;
+    uint32 actors = 0;
+};
+
+ShownMesh ReadShownMesh(World& world, MeshEditorKind kind) noexcept {
+    ShownMesh shown;
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        if (kind == MeshEditorKind::Skeletal) {
+            auto component =
+                world.With<SkeletalMeshActor>(actor, [](SkeletalMeshActor& value) noexcept {
+                    return value.SkeletalMeshComponentHandle();
+                });
+            if (component) {
+                ++shown.actors;
+                CHECK(world.With<SkeletalMeshComponent>(
+                    component.Value(), [&shown](SkeletalMeshComponent& value) noexcept {
+                        shown.mesh = value.GetSkinnedAsset().asset;
+                        shown.forcedLod = value.ForcedLodModel();
+                    }));
+            }
+
+            return;
+        }
+
+        auto component = world.With<StaticMeshActor>(actor, [](StaticMeshActor& value) noexcept {
+            return value.StaticMeshComponentHandle();
+        });
+        if (component) {
+            ++shown.actors;
+            CHECK(world.With<StaticMeshComponent>(component.Value(),
+                                                  [&shown](StaticMeshComponent& value) noexcept {
+                                                      shown.mesh = value.GetStaticMesh().asset;
+                                                      shown.forcedLod = value.ForcedLodModel();
+                                                  }));
+        }
+    });
+    return shown;
+}
+
+// 툴바의 LOD 콤보다. Show 단추 바로 뒤, Options 단추 앞에 있을 때만 준다(구분선은 건너뛴다).
+const ui::ToolBarBlock* LodCombo(const ui::ToolBar& bar) noexcept {
+    const ui::ToolBarBlock* shown[3] = {};
+    usize count = 0;
+    for (usize index = 0; index < bar.BlockCount(); ++index) {
+        const ui::ToolBarBlock* block = bar.BlockAt(index);
+        if (block != nullptr && block->kind != ui::ToolBarBlockKind::Separator) {
+            if (count == 3) {
+                return nullptr;
+            }
+
+            shown[count++] = block;
+        }
+    }
+
+    const bool placed = count == 3 && ShowsAs(shown[0]->label, "Show") &&
+                        shown[1]->kind == ui::ToolBarBlockKind::ComboButton &&
+                        ShowsAs(shown[2]->label, "Options");
+    return placed ? shown[1] : nullptr;
+}
+
+// 콤보 없이 단추 둘만 있는지다.
+bool HasNoCombo(const ui::ToolBar& bar) noexcept {
+    usize buttons = 0;
+    for (usize index = 0; index < bar.BlockCount(); ++index) {
+        const ui::ToolBarBlock* block = bar.BlockAt(index);
+        if (block == nullptr || block->kind == ui::ToolBarBlockKind::ComboButton) {
+            return false;
+        }
+
+        buttons += block->kind != ui::ToolBarBlockKind::Separator ? 1 : 0;
+    }
+
+    return buttons == 2;
+}
+
+constexpr MeshEditorKind PreviewKinds[] = {MeshEditorKind::Static, MeshEditorKind::Skeletal};
+
+} // namespace
+
+// 자동에서 시작하고, 바뀔 때만 알린다. 자동보다 작은 값은 자동이다. 사라진 LOD를 고르고 있었으면
+// 자동으로 돌아간다.
+TEST(MeshPreviewState_Lod) {
+    SystemAllocator allocator;
+    MeshPreviewState state(allocator);
+    uint32 changes = 0;
+    auto handle = state.OnChanged().TryAddLambda([&changes]() noexcept { ++changes; });
+    REQUIRE(handle);
+    CHECK(state.Lod() == MeshPreviewState::AutoLod);
+    state.SetLod(MeshPreviewState::AutoLod);
+    state.SetLod(-5);
+    CHECK(state.Lod() == MeshPreviewState::AutoLod && changes == 0u);
+    state.SetLod(2);
+    state.SetLod(2);
+    CHECK(state.Lod() == 2 && changes == 1u);
+    state.KeepLodBelow(3);
+    CHECK(state.Lod() == 2 && changes == 1u);
+    state.KeepLodBelow(2);
+    CHECK(state.Lod() == MeshPreviewState::AutoLod && changes == 2u);
+    state.KeepLodBelow(0);
+    CHECK(changes == 2u);
+    state.OnChanged().Remove(handle.Value());
+    state.SetLod(0);
+    CHECK(state.Lod() == 0 && changes == 2u);
+}
+
+// 셸 렌더가 없으면 두 종류 모두 안내 글만 있는 viewport다. LOD를 바꾸고 놓아도 된다.
+TEST(MeshPreview_HintWithoutWorlds) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    for (const MeshEditorKind kind : PreviewKinds) {
+        PreviewWindow bench(scene, kind, nullptr);
+        REQUIRE(bench.window);
+        REQUIRE(bench.Viewport() != nullptr);
+        CHECK(bench.Viewport()->Hint() == editor::EditorPreviewHint::Unavailable);
+        CHECK(!bench.window->Preview()->HasScene());
+        CHECK(!bench.window->Preview()->ShownLod().HasValue());
+        bench.window->PreviewState().SetLod(0);
+        bench.window->Release();
+        bench.window->PreviewState().SetLod(1);
+    }
+}
+
+// 종류마다 장면 하나에 그 메시의 Actor 하나가 있고, 창 상태의 LOD는 다음 프레임에 컴포넌트의 고정
+// LOD가 된다(자동 0, LOD n은 n + 1). 창을 놓으면 갱신과 World가 남지 않는다.
+TEST(MeshPreview_ShowsMeshAndFollowsLod) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    PreviewWorlds worlds;
+    REQUIRE(worlds.registered);
+    for (const MeshEditorKind kind : PreviewKinds) {
+        PreviewWindow bench(scene, kind, &worlds);
+        REQUIRE(bench.window && bench.window->Preview()->HasScene());
+        // 장면이 먼저, 미리보기가 뒤다(World 갱신 뒤에 LOD를 준다).
+        CHECK(worlds.clients.Size() == 2u);
+        World& world = *worlds.last;
+        worlds.Frame();
+        ShownMesh shown = ReadShownMesh(world, kind);
+        CHECK(shown.actors == 1u);
+        CHECK(shown.mesh == FixedId(kind == MeshEditorKind::Skeletal ? BodyId : BoxId));
+        CHECK(shown.forcedLod == 0);
+
+        bench.window->PreviewState().SetLod(1);
+        worlds.Frame();
+        CHECK(ReadShownMesh(world, kind).forcedLod == 2);
+        // 메시가 로드되지 않았으므로 그리는 LOD는 아직 0이다.
+        const Optional<int32> drawn = bench.window->Preview()->ShownLod();
+        CHECK(drawn.HasValue() && drawn.Value() == 0);
+        bench.window->PreviewState().SetLod(MeshPreviewState::AutoLod);
+        worlds.Frame();
+        CHECK(ReadShownMesh(world, kind).forcedLod == 0);
+
+        bench.window->Release();
+        CHECK(worlds.clients.IsEmpty());
+        CHECK(!bench.window->Preview()->HasScene());
+        bench.window->PreviewState().SetLod(1);
+    }
+
+    CHECK(worlds.made == 2u);
+}
+
+// 미리보기가 프레임 갱신을 받지 못하면 장면을 놓고 실패 글을 보인다. 창은 열린다.
+TEST(MeshPreview_SceneFailureShowsProblem) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    PreviewWorlds worlds;
+    REQUIRE(worlds.registered);
+    // 장면은 등록하고 미리보기는 등록하지 못한다.
+    worlds.clientLimit = 1;
+    for (const MeshEditorKind kind : PreviewKinds) {
+        PreviewWindow bench(scene, kind, &worlds);
+        REQUIRE(bench.window && bench.Viewport() != nullptr);
+        CHECK(!bench.window->Preview()->HasScene());
+        CHECK(worlds.clients.IsEmpty());
+        CHECK(bench.Viewport()->Hint() == editor::EditorPreviewHint::Problem);
+    }
+}
+
+// 툴바 LOD 묶음: View와 Settings 사이에 서고, 글은 고른 LOD다. 메뉴는 자동과 메시의 LOD마다
+// 하나이고 고르면 창 상태(Details의 LOD Picker와 같은 값)가 바뀐다. 다른 편집기의 viewport에는
+// 없다.
+TEST(MeshPreview_ToolBarLodMenu) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Allocator& allocator = scene.allocator;
+    editor::ShellExtensions extensions(allocator);
+    editor::AssetKindRegistry kinds(allocator, nullptr);
+    editor::EditorCommands commands(allocator);
+    editor::MenuRegistry menus(allocator);
+    auto details = extensions.RegisterAssetDetails(EmptyDetails(allocator));
+    MeshEditorRegistration registration(allocator);
+    // 메시 편집기가 EditorViewport의 메뉴보다 먼저 등록돼도 자리는 같다.
+    REQUIRE(
+        details &&
+        registration.Register(
+            {.extensions = extensions, .kinds = kinds, .commands = commands, .menus = menus}, {}));
+    auto host = menus.CreateOwner("Host");
+    REQUIRE(host);
+    REQUIRE(menus.RegisterMenu(host.Value(), editor::EditorPreviewToolbarMenuName,
+                               {.kind = editor::MenuKind::ToolBar}));
+    for (const StringView section : {StringView(editor::EditorPreviewToolbarViewSection),
+                                     StringView(editor::EditorPreviewToolbarSettingsSection)}) {
+        REQUIRE(menus.AddEntry(
+            host.Value(), editor::EditorPreviewToolbarMenuName, section,
+            {.kind = editor::MenuEntryKind::Action,
+             .name = section,
+             .label = section == editor::EditorPreviewToolbarViewSection
+                          ? Text(Invariant("Show"))
+                          : Text(Invariant("Options")),
+             .action = {.execute = Delegate<void()>::CreateLambda([]() noexcept {})}}));
+    }
+
+    editor::AssetEditorArgs args;
+    args.details.allocator = &allocator;
+    args.details.document = scene.bodyDoc;
+    args.details.commands = &scene.commands;
+    args.details.object = scene.body;
+    args.details.shaper = scene.shaper;
+    args.details.assets = &scene.assets.session;
+    auto content = extensions.MakeAssetEditor(ObjectTypeIdOf<SkeletalMesh>(), args);
+    REQUIRE(content);
+    const SharedPtr<MeshEditorWindow> window = registration.FindWindow(content.Value().docks);
+    REQUIRE(window);
+    auto* viewport = ui::ElementCast<EditorPreviewViewport>(window->Viewport().Get());
+    REQUIRE(viewport != nullptr);
+    CHECK(registration.FindWindow(viewport) == window);
+    // 세부 보기가 없으므로 편집 한 번으로 배치가 메시를 읽게 한다.
+    const StringView lodFields[] = {"sourceLods"};
+    REQUIRE(scene.EditBody(
+        lodFields, [](SkeletalMesh& mesh) noexcept { mesh.sourceLods[1].lodHysteresis = 0.25f; }));
+    REQUIRE(window->DetailsLayout()->LodCount() == 3u);
+
+    const auto build = [&](EditorPreviewViewport* shown) noexcept -> SharedPtr<ui::ToolBar> {
+        editor::EditorPreviewViewportContext context{.viewport = shown};
+        editor::MenuFillContext fill;
+        ui::ToolBarBuilder builder(allocator, scene.shaper, {}, ui::ToolBarKind::Slim);
+        if (!fill.Add(context) ||
+            !menus.FillToolBar(editor::EditorPreviewToolbarMenuName, builder, fill)) {
+            return {};
+        }
+
+        auto made = builder.MakeToolBar();
+        return made ? made.Value() : SharedPtr<ui::ToolBar>{};
+    };
+    SharedPtr<ui::ToolBar> bar = build(viewport);
+    REQUIRE(bar);
+    const ui::ToolBarBlock* combo = LodCombo(*bar);
+    REQUIRE(combo != nullptr);
+    CHECK(ShowsAs(combo->label, "LOD Auto"));
+    CHECK(ShowsAs(combo->toolTip, "Set the Level of Detail of the viewport."));
+    REQUIRE(combo->fill && combo->fill->IsBound());
+
+    ui::Application app(allocator);
+    auto overlay = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+    REQUIRE(overlay);
+    app.SetRoot(overlay.Value());
+    app.BeginFrame();
+    {
+        Allocator* labels = &allocator;
+        auto menu = SharedPtr<ui::MenuContext>::TryMake(
+            allocator, allocator, app,
+            ui::MenuLabelFactory::CreateLambda(
+                [labels, shaper = scene.shaper](const Text& text,
+                                                const ui::FontStyle& style) noexcept {
+                    return ui::MakeStyledLabel(*labels, shaper, text, style);
+                }));
+        REQUIRE(menu);
+        window->PreviewState().SetLod(1);
+        ui::MenuBuilder builder(menu.Value(), nullptr);
+        REQUIRE(combo->fill->Execute(builder));
+        auto panel = builder.MakePanel();
+        REQUIRE(panel);
+        const auto row = [&](StringView label) noexcept {
+            return FindPart<ui::MenuRow>(
+                panel.Value().Get(),
+                [label](const ui::MenuRow& value) noexcept { return value.LabelText() == label; });
+        };
+        ui::MenuRow* automatic = row("LOD Auto");
+        ui::MenuRow* first = row("LOD 1");
+        ui::MenuRow* second = row("LOD 2");
+        REQUIRE(automatic != nullptr && first != nullptr && second != nullptr);
+        CHECK(row("LOD 0") != nullptr && row("LOD 3") == nullptr);
+        CHECK(first->CheckKind() == ui::MenuCheckKind::Radio && first->IsChecked());
+        CHECK(!automatic->IsChecked() && !second->IsChecked());
+        second->Invoke();
+        CHECK(window->PreviewState().Lod() == 2);
+        CHECK(window->DetailsLayout()->SelectedLod() == 2);
+        CHECK(second->IsChecked() && !first->IsChecked());
+
+        // 메뉴가 열린 동안 사라진 LOD는 고르지 않는다.
+        REQUIRE(scene.EditBody(
+            lodFields, [](SkeletalMesh& mesh) noexcept { CHECK(mesh.sourceLods.TryPopBack()); }));
+        CHECK(window->PreviewState().Lod() == MeshPreviewState::AutoLod);
+        second->Invoke();
+        CHECK(window->PreviewState().Lod() == MeshPreviewState::AutoLod);
+    }
+
+    app.SetRoot({});
+    app.Shutdown();
+
+    window->DetailsLayout()->SelectLod(1);
+    bar = build(viewport);
+    REQUIRE(bar);
+    combo = LodCombo(*bar);
+    CHECK(combo != nullptr && ShowsAs(combo->label, "LOD 1"));
+
+    // 다른 편집기의 viewport와 내용을 놓은 창에는 이 묶음이 없다.
+    auto other = SharedPtr<EditorPreviewViewport>::TryMake(allocator, allocator, scene.shaper,
+                                                           editor::EditorPreviewViewportArgs{});
+    REQUIRE(other);
+    bar = build(other.Value().Get());
+    CHECK(bar && HasNoCombo(*bar));
+    CHECK(!registration.FindWindow(static_cast<const EditorPreviewViewport*>(nullptr)));
+    content.Value().release.Execute();
+    bar = build(viewport);
+    CHECK(bar && HasNoCombo(*bar));
+    registration.Release();
+}
+
+} // namespace mesh_preview_tests_file
+
+#endif // ROCKS_WITH_EDITOR_DATA
