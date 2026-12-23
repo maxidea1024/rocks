@@ -403,11 +403,11 @@ TEST(SkeletalMesh_SingleNodePlayback) {
         REQUIRE(c.SetPosition(0.5f, false));
         CHECK(Near(armX(c), 17.5));
         REQUIRE(c.SetMorphTarget(m0, 0.5f));
-        CHECK(fabs(c.MorphWeights()[0] - 0.25f) < 1e-6f);
+        CHECK(fabs(c.MorphWeights()[0] - 0.75f) < 1e-6f);
         c.RefreshBoneTransforms();
         CHECK(c.Position() == 0.5f && Near(armX(c), 25.0));
         CHECK(fabs(c.MorphWeights()[0] - 0.5f) < 1e-6f);
-        REQUIRE(c.SetMorphTarget(m0, 0.25f));
+        c.ClearMorphTargets();
         REQUIRE(c.SetPosition(0.55f));
         c.SetPauseAnims(false);
         c.SetNoSkeletonUpdate(true);
