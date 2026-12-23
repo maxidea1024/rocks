@@ -390,7 +390,8 @@ void AssetThumbnailService::AdvanceReads() noexcept {
 
         // 새로 만드는 동안에도 앞의 그림을 보인다.
         entry.stage = entry.isRefreshing ? Stage::Unpainted : Stage::Settled;
-        if (auto shown = Show(entry, image); !shown) {
+        auto shown = Show(entry, image);
+        if (!shown && !entry.isRefreshing) {
             Fail(entry, entry.key, shown.Error());
         }
     }
@@ -871,10 +872,19 @@ void AssetThumbnailService::DropStage() noexcept {
 
 void AssetThumbnailService::Fail(Entry& entry, const ContentHash& key, ErrorCode error) noexcept {
     if (entry.isRefreshing) {
-        Log::Info(LogEditorFramework,
-                  "The thumbnail of asset {Asset} could not be taken again ({Error}); the last one "
-                  "stays",
-                  entry.asset, ErrorCodeName(error));
+        if (error == ErrorCode::Unsupported) {
+            // 찍을 화면이 없다(그 사이 닫혔다).
+            Log::Info(LogEditorFramework,
+                      "The thumbnail of asset {Asset} was not taken because the asset is not open; "
+                      "an earlier picture is kept",
+                      entry.asset);
+        } else {
+            Log::Warning(LogEditorFramework,
+                         "The thumbnail of asset {Asset} could not be taken ({Error}); an earlier "
+                         "picture is kept",
+                         entry.asset, ErrorCodeName(error));
+        }
+
         entry.isRefreshing = false;
         // 앞의 그림은 파일에 남아 있을 수 있다.
         entry.stage = entry.texture != ui::NoUiTexture ? Stage::Settled : Stage::Wanted;

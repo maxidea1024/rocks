@@ -753,6 +753,8 @@ TEST(AssetThumbnailService_RefreshNeedsNoHolder) {
     rig.Settle();
     CHECK(rig.store.saved.Size() == 2);
 
+    // 다시 띄운 뒤라 메모리에 그림이 없어도 파일의 앞 그림은 남는다.
+    REQUIRE(rig.StartService());
     rig.jobs.prepareError = ErrorCode::Unsupported;
     REQUIRE(rig.service->Refresh(FixedId(WheelId)));
     rig.Settle();
@@ -760,6 +762,23 @@ TEST(AssetThumbnailService_RefreshNeedsNoHolder) {
     rig.Settle();
     CHECK(rig.StateOf(WheelId) == AssetThumbnailState::Ready);
     CHECK(rig.store.saved.Size() == 2);
+
+    // 보는 쪽이 있으면 새로 찍는 동안 파일의 앞 그림을 보인다.
+    wheel.Reset();
+    REQUIRE(rig.StartService());
+    rig.jobs.prepareError = ErrorCode::None;
+    rig.jobs.isReady = false;
+    wheel = rig.Request(WheelId);
+    REQUIRE(rig.service->Refresh(FixedId(WheelId)));
+    for (uint32 step = 0; step < 8; ++step) {
+        rig.service->Tick(rig.now);
+    }
+
+    CHECK(rig.jobs.live == 1);
+    CHECK(rig.StateOf(WheelId) == AssetThumbnailState::Ready);
+    rig.jobs.isReady = true;
+    rig.Settle();
+    CHECK(rig.store.saved.Size() == 3);
 
     // 그리는 법이 없는 에셋은 바로 끝난다.
     registered.Value().Reset();

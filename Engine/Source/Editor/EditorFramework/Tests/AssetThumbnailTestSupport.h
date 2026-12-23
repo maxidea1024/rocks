@@ -206,6 +206,12 @@ struct ThumbnailRig {
         }
 
         token = Move(registered.Value());
+        return StartService();
+    }
+
+    // 서비스를 새로 만든다. 저장소는 그대로다(에디터를 다시 띄운 것과 같다).
+    bool StartService() noexcept {
+        service.Reset();
         auto made = UniquePtr<AssetThumbnailService>::TryMake(
             env.allocator, env.allocator,
             AssetThumbnailService::Sources{
