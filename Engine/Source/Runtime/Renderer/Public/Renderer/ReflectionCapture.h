@@ -18,7 +18,7 @@ inline constexpr uint32 DefaultMaxReflectionCaptures = 341;
 inline constexpr uint32 DefaultReflectionCaptureResolution = 128;
 // grid 셀당 capture 목록 기본 용량(30.3절)이다.
 inline constexpr uint32 DefaultMaxReflectionCapturesPerCell = 8;
-// 프레임마다 찍는 capture 수 기본(30.3절 — face view 6개)이다.
+// 첫 적재가 끝난 뒤 프레임마다 찍는 capture 수 기본(30.3절 — face view 6개)이다.
 inline constexpr uint32 DefaultReflectionCapturesPerFrame = 1;
 // capture view near(cm — UE GReflectionCaptureNearPlane)다.
 inline constexpr double ReflectionCaptureNearPlane = 5.0;

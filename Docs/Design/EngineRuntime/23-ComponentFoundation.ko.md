@@ -153,8 +153,10 @@ Result<void> Detach(AttachmentRule rule = AttachmentRule::KeepWorld) noexcept;  
 | `orthoWidth` | 512(cm) | `OrthoWidth` |
 | `aspectRatio`·`constrainAspectRatio` | 16/9·거짓 | `AspectRatio`·`bConstrainAspectRatio` |
 | `usePawnControlRotation` | 거짓 | `bUsePawnControlRotation` |
+| `postProcessSettings`·`postProcessAssets` | 덮기 없음 | `PostProcessSettings`(숫자 값과 텍스처·커브 참조를 나눔 — 28절) |
+| `postProcessBlendWeight` | 1 | `PostProcessBlendWeight` |
 
-- `GetCameraView(double dt, CameraViewInfo& out)`는 위치·회전을 Component 월드 Transform으로, 시야를 필드로 채운다(UE `GetCameraView` — `E/Private/Camera/CameraComponent.cpp:418`). `CameraViewInfo`는 위치·회전·fov·투영·orthoWidth·aspect·constrain을 담는 World 쪽 값이고, CameraDirector의 `CameraView`가 이를 받는다.
+- `GetCameraView(double dt, CameraViewInfo& out)`는 위치·회전을 Component 월드 Transform으로, 시야를 필드로 채운다(UE `GetCameraView` — `E/Private/Camera/CameraComponent.cpp:418`). `CameraViewInfo`는 위치·회전·fov·투영·orthoWidth·aspect·constrain을 담는 World 쪽 값이고, CameraDirector의 `CameraView`가 이를 받는다. 후처리 가중치가 0보다 크면 숫자 설정·가중치·자기 handle(에셋 참조의 소스)도 싣는다(Renderer 51.9.4절).
 - `usePawnControlRotation`이면 회전을 소유 Pawn의 controlRotation으로 바꾼다. World 모듈은 Pawn을 모른다. 그래서 이 판정은 CameraDirector(Gameplay)가 한다. `GetCameraView`는 표시만 넘긴다.
 - **CameraDirector 연결.** view target Actor에 켜진(enabled) CameraComponent가 있으면 첫 번째 것의 `GetCameraView`를 쓴다. 첫 번째는 Actor Component 순서다(UE `CalcCamera`의 `bFindCameraComponentWhenViewTarget` — `E/Private/Actor.cpp:3688–3700`). 없으면 지금 규칙(root 위치·controlRotation)이다. `CameraView`에 투영·orthoWidth·aspect를 더한다.
 - `ViewDesc` 생성은 RS0(`WorldIntegration`)이다(23.1절).
@@ -194,6 +196,5 @@ Result<void> Detach(AttachmentRule rule = AttachmentRule::KeepWorld) noexcept;  
 | `PhysicsVolume`·`bShouldUpdatePhysicsVolume` | 물리 모듈(CR16) |
 | `DetailMode`·`bComputeFastLocalBounds`·`bComputedBoundsOnceForGame` | 렌더 품질·최적화 — RS 단계 측정 뒤 |
 | `bUseAttachParentBound` | bounds 사용자(렌더·culling)가 생길 때(RS0) |
-| CameraComponent `PostProcessSettings`·`PostProcessBlendWeight` | 후처리(RS6·CM15) |
 | CameraComponent `bLockToHmd`·XR | XR 범위 밖 |
 | CameraComponent `OrthoNearClipPlane`·`OrthoFarClipPlane`·`bAutoCalculateOrthoPlanes` | 직교 투영 렌더 경로가 생길 때(RS0 이후) |

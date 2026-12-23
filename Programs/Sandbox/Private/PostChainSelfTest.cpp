@@ -13,12 +13,15 @@
 #include <RenderBase/RenderLane.h>
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/ExposureIlluminance.h>
+#include <Renderer/ExposureIlluminanceGpu.h>
 #include <Renderer/MiniFont.h>
 #include <Renderer/PostBloom.h>
 #include <Renderer/PostChainGpu.h>
 #include <Renderer/PostExposure.h>
 #include <Renderer/PostExposureReadback.h>
 #include <Renderer/PostLocalExposure.h>
+#include <Renderer/PostVisualizeDepthOfField.h>
 #include <Renderer/PostVisualizeHdr.h>
 #include <Renderer/PostVisualizeLocalExposure.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -819,8 +822,11 @@ double LinToLog(double value) noexcept {
     return math::Clamp(encoded, 0.0, 1.0);
 }
 
+// 기본 view 설정의 LUT 한 변이다.
+constexpr uint32 LutSize = 32;
+
 bool BuildReferenceLut(ReferenceLut& lut) noexcept {
-    const uint32 size = render::CombineLutSize;
+    const uint32 size = LutSize;
     if (!lut.values.TryResize(static_cast<usize>(size) * size * size * 3)) {
         return false;
     }
@@ -848,13 +854,13 @@ bool BuildReferenceLut(ReferenceLut& lut) noexcept {
 }
 
 double LutValue(const ReferenceLut& lut, int32 x, int32 y, int32 z, uint32 channel) noexcept {
-    const int32 size = static_cast<int32>(render::CombineLutSize);
+    const int32 size = static_cast<int32>(LutSize);
     const usize base = ((static_cast<usize>(z) * size + y) * size + x) * 3;
     return lut.values[base + channel];
 }
 
 void SampleLut(const ReferenceLut& lut, const double (&uvw)[3], double (&out)[3]) noexcept {
-    const int32 size = static_cast<int32>(render::CombineLutSize);
+    const int32 size = static_cast<int32>(LutSize);
     int32 p0[3];
     int32 p1[3];
     double fraction[3];
@@ -912,7 +918,7 @@ void ExpectedDisplay(const ReferenceLut& lut, const SceneDesc& scene, int32 x, i
     const double vy = (v * 2.0 - 1.0) * aspect * vignetteScale * settings.vignetteIntensity;
     const double cosine = 1.0 / (vx * vx + vy * vy + 1.0);
     const double vignette = settings.vignetteIntensity > 0.0f ? cosine * cosine : 1.0;
-    const double size = static_cast<double>(render::CombineLutSize);
+    const double size = static_cast<double>(LutSize);
     // sharpen은 [0, 10]으로 자른다(UE GetSharpenSetting), 음수는 bloom을 더한 합에서 0이다.
     const double sharpen = settings.sharpen > 0.0f
                                ? math::Min(static_cast<double>(settings.sharpen),
@@ -954,7 +960,8 @@ struct FrameResult {
           visualizeTiles{Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
                          Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator)},
           visualizeOverview(allocator), hdrInput(allocator), hdrPixels(allocator),
-          hdrLdr(allocator), lowRes{Image(allocator), Image(allocator), Image(allocator)} {
+          hdrLdr(allocator), dofInput(allocator), dofPixels(allocator),
+          lowRes{Image(allocator), Image(allocator), Image(allocator)}, histogramDebug(allocator) {
     }
 
     bool ok = false;
@@ -999,10 +1006,17 @@ struct FrameResult {
     Array<uint8> hdrLdr;
     float hdrHistogram[render::PostHistogramBucketCount] = {};
     bool hdrHistogramRead = false;
+    // DOF 가시화(51.5.11절 PP2f — Rig::depthOfField일 때만): PS 입력 LDR과 PS 출력 중간이다.
+    // 가시화를 하지 않은 사슬이면 PS 출력이 빈다.
+    Array<uint8> dofInput;
+    Array<uint8> dofPixels;
     // 처리 해상도·축소 품질(RunFrame이 Rig 값을 옮긴다)과 GPU half·quarter·eighth 장면 색(있으면 —
     // 51.4.6절 PP1f3)이다. sceneChain[0]은 처리 해상도 장면 색이다.
     Processing processing;
     Image lowRes[3];
+    // histogram이 센 휘도(51.4.6절 PP1f4 — 진단 출력을 켠 프레임만, 아니면 비고 크기 0)다.
+    Array<float> histogramDebug;
+    IntVec2 histogramDebugSize;
 };
 
 struct Rig {
@@ -1039,6 +1053,14 @@ struct Rig {
     bool gammaOnly = false;
     // 처리 해상도·축소 품질(51.4.6절 PP1f3 — 렌더러 CVar 자리)이다.
     Processing processing;
+    // illuminance 텍스처(IlluminanceValue 무늬 — 51.4.6절 PP1f4, 렌더러 illuminance pass 자리)를
+    // 주는가다.
+    bool illuminanceTexture = false;
+    // DOF 가시화 값(51.5.11절 PP2f — null이면 끔)이다. 켜면 장면 깊이로 DofSceneDepth 무늬를 준다.
+    const render::DepthOfFieldVisualization* depthOfField = nullptr;
+    // 장면 깊이를 빼 사슬이 오류를 돌려주는가 보고, 장면 색 알파를 왼쪽 반에서 0으로 한다.
+    bool omitSceneDepth = false;
+    bool sceneAlphaMask = false;
 
     void Retire(render::RenderHandle handle) noexcept {
         if (handle.IsNull()) {
@@ -1195,6 +1217,138 @@ bool ReadBloom(Rig& rig, render::RenderHandle handle, IntVec2 size, Image& out,
 
 bool ReadRgba8(Rig& rig, render::RenderHandle handle, IntVec2 size, Array<uint8>& out) noexcept;
 
+// illuminance 노출(51.4.6절 PP1f4) 시험 무늬다: illuminance 사각형 안 texel의 휘도(÷
+// preExposure)로, 장면 색과 다른 여섯 단계(2배씩)이고 x·y에 비대칭이다.
+double IlluminanceValue(int32 x, int32 y) noexcept {
+    const int32 step = (x / 5 + 2 * (y / 3)) % 6;
+    return 0.03125 * static_cast<double>(1u << static_cast<uint32>(step));
+}
+
+// 무늬를 담은 R32Float 텍스처(× preExposure, 사각형 밖은 큰 값)를 그래프에 올린다.
+Result<render::GraphTexture> UploadIlluminance(render::RenderGraph& graph, Allocator& allocator,
+                                               const SceneDesc& scene, int32 factor) noexcept {
+    const IntVec2 extent = render::ExposureIlluminanceExtent(
+        IntVec2(static_cast<int32>(scene.width), static_cast<int32>(scene.height)), factor);
+    const render::ExposureIlluminanceRect rect =
+        render::ExposureIlluminanceViewRect(IntVec2(scene.viewMinX, scene.viewMinY),
+                                            IntVec2(scene.viewWidth, scene.viewHeight), factor);
+    Array<float> texels(allocator);
+    if (!texels.TryResize(static_cast<usize>(extent.x) * static_cast<usize>(extent.y))) {
+        return Result<render::GraphTexture>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (float& texel : texels) {
+        texel = 4096.0f;
+    }
+
+    for (int32 y = 0; y < rect.size.y; ++y) {
+        for (int32 x = 0; x < rect.size.x; ++x) {
+            texels[static_cast<usize>(rect.min.y + y) * static_cast<usize>(extent.x) +
+                   static_cast<usize>(rect.min.x + x)] =
+                static_cast<float>(IlluminanceValue(x, y) * PreExposure);
+        }
+    }
+
+    graphics::TextureDesc desc;
+    desc.width = static_cast<uint32>(extent.x);
+    desc.height = static_cast<uint32>(extent.y);
+    desc.format = render::ExposureIlluminanceFormat;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto texture = graph.CreateTexture(desc, "PostTestIlluminance");
+    if (!texture) {
+        return texture;
+    }
+
+    if (auto uploaded =
+            graph.UploadTexture(texture.Value(), 0,
+                                Span<const uint8>(reinterpret_cast<const uint8*>(texels.Data()),
+                                                  texels.Size() * sizeof(float)));
+        !uploaded) {
+        return Result<render::GraphTexture>::Failure(uploaded.Error());
+    }
+
+    return texture;
+}
+
+// DOF 가시화(51.5.11절 PP2f) 시험 장면의 view 깊이(cm)다. 왼쪽에서 오른쪽으로 초점 앞, 초점 구간,
+// 뒤 전이 구간과 그 너머를 지나고, 아래 띠는 하늘(device Z 0)이다.
+constexpr int32 DofSkyRow = 300;
+
+double DofSceneDepth(int32 x, int32 y) noexcept {
+    return 20.0 + 2.5 * x + 0.35 * y;
+}
+
+// 장면 색과 같은 extent·view 사각형의 device Z다. view 밖은 가장 가까운 깊이라 잘못 읽으면 앞쪽
+// 색이 된다.
+Result<render::GraphTexture>
+UploadDofDepth(render::RenderGraph& graph, Allocator& allocator, const SceneDesc& scene,
+               const render::DepthOfFieldVisualization& visualization) noexcept {
+    Array<float> texels(allocator);
+    if (!texels.TryResize(static_cast<usize>(scene.width) * scene.height)) {
+        return Result<render::GraphTexture>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (float& texel : texels) {
+        texel = 1.0f;
+    }
+
+    for (int32 y = 0; y < scene.viewHeight; ++y) {
+        for (int32 x = 0; x < scene.viewWidth; ++x) {
+            const double deviceZ = (1.0 / DofSceneDepth(x, y) - visualization.inverseDepth.y) /
+                                   visualization.inverseDepth.x;
+            texels[static_cast<usize>(scene.viewMinY + y) * scene.width +
+                   static_cast<usize>(scene.viewMinX + x)] =
+                y >= DofSkyRow ? 0.0f : static_cast<float>(deviceZ);
+        }
+    }
+
+    graphics::TextureDesc desc;
+    desc.width = scene.width;
+    desc.height = scene.height;
+    desc.format = graphics::PixelFormat::R32Float;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto texture = graph.CreateTexture(desc, "PostTestSceneDepth");
+    if (!texture) {
+        return texture;
+    }
+
+    if (auto uploaded =
+            graph.UploadTexture(texture.Value(), 0,
+                                Span<const uint8>(reinterpret_cast<const uint8*>(texels.Data()),
+                                                  texels.Size() * sizeof(float)));
+        !uploaded) {
+        return Result<render::GraphTexture>::Failure(uploaded.Error());
+    }
+
+    return texture;
+}
+
+// illuminance 노출 프레임의 histogram 입력(× preExposure)이다: 텍스처가 있으면 그 사각형의 무늬,
+// 없으면 view 사각형의 전체 해상도 장면 색(UE UsePrecalculated 0)이다.
+bool BuildIlluminanceImage(const SceneDesc& scene, double scale, int32 factor, bool texture,
+                           Image& out) noexcept {
+    const render::ExposureIlluminanceRect rect =
+        render::ExposureIlluminanceViewRect(IntVec2(scene.viewMinX, scene.viewMinY),
+                                            IntVec2(scene.viewWidth, scene.viewHeight), factor);
+    if (!(texture ? out.Reset(rect.size.x, rect.size.y)
+                  : out.Reset(scene.viewWidth, scene.viewHeight))) {
+        return false;
+    }
+
+    for (int32 y = 0; y < out.height; ++y) {
+        for (int32 x = 0; x < out.width; ++x) {
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                out.At(x, y, channel) = texture
+                                            ? IlluminanceValue(x, y) * PreExposure
+                                            : SceneChannelTexel(scene, scene.viewMinX + x,
+                                                                scene.viewMinY + y, scale, channel);
+            }
+        }
+    }
+
+    return true;
+}
+
 // 사슬 한 프레임: 노출·histogram·bloom·표시 색을 readback한다. 새 노출은 다음 프레임 이력이다.
 // lastAverageSceneLuminance는 지역 노출 대비 커브의 평균 장면 휘도, exposureReadback이면 readback
 // 판도 만들어 읽는다(51.4.3절 PP1c1).
@@ -1203,7 +1357,7 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
               float lastAverageSceneLuminance = 0.0f, bool exposureReadback = false,
               bool applyLocalBloom = true) noexcept {
     result.ok = false;
-    const render::RenderHandle sceneHandle = CreateScene(rig, scene, scale);
+    const render::RenderHandle sceneHandle = CreateScene(rig, scene, scale, rig.sceneAlphaMask);
     if (sceneHandle.IsNull()) {
         Check(false, "the synthetic scene color is created");
         return;
@@ -1236,6 +1390,9 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
     render::RenderHandle visualizeTileHandles[render::LocalExposureOverviewMaxTiles] = {};
     // HDR 가시화 입력 LDR, PS 출력, 단 출력 LDR, 축소 histogram이다.
     render::RenderHandle hdrHandles[4] = {};
+    // DOF 가시화 PS 입력 LDR과 PS 출력이다.
+    render::RenderHandle dofHandles[2] = {};
+    render::RenderHandle histogramDebugHandle;
     IntVec2 chainSizes[render::PostSceneChainStageCount] = {};
     uint32 rows = 0;
     IntVec2 bloomSize;
@@ -1298,8 +1455,27 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
             inputs.meterMask = mask ? mask.Value() : render::GraphTexture{};
         }
 
+        if (rig.illuminanceTexture) {
+            auto illuminance = UploadIlluminance(graph, rig.allocator, scene,
+                                                 rig.eyeAdaptation.illuminance.downscaleFactor);
+            Check(illuminance.IsOk(), "the illuminance texture uploads");
+            inputs.exposureIlluminance = illuminance ? illuminance.Value() : render::GraphTexture{};
+        }
+
+        if (rig.depthOfField != nullptr && rig.omitSceneDepth) {
+            inputs.depthOfFieldVisualization = rig.depthOfField;
+        } else if (rig.depthOfField != nullptr) {
+            auto depth = UploadDofDepth(graph, rig.allocator, scene, *rig.depthOfField);
+            Check(depth.IsOk(), "the depth of field visualization depth uploads");
+            inputs.depthOfFieldVisualization = rig.depthOfField;
+            inputs.sceneDepth = depth ? depth.Value() : render::GraphTexture{};
+        }
+
         auto chain = render::AddPostChainPasses(graph, rig.cache, rig.post, inputs);
-        Check(chain.IsOk(), "the post chain passes are added");
+        Check(chain.IsOk() != rig.omitSceneDepth,
+              rig.omitSceneDepth
+                  ? "the depth of field visualization without a scene depth is an error"
+                  : "the post chain passes are added");
         if (!chain) {
             rig.Retire(sceneHandle);
             rig.Retire(maskHandle);
@@ -1317,6 +1493,18 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
             graph.ExportTexture(chain.Value().histogram, graphics::ResourceAccess::SrvCompute);
         auto shown = graph.ExportTexture(inputs.outputTexture);
         bool exported = exposure && histogram && shown;
+        result.histogramDebugSize = IntVec2();
+        if (!chain.Value().histogramDebug.IsNull()) {
+            auto debug = graph.ExportTexture(chain.Value().histogramDebug,
+                                             graphics::ResourceAccess::SrvCompute);
+            exported = exported && debug;
+            histogramDebugHandle = debug ? debug.Value() : render::RenderHandle{};
+            const render::ExposureIlluminanceRect rect =
+                render::ExposureIlluminanceViewRect(inputs.viewRectMin, inputs.renderSize,
+                                                    rig.eyeAdaptation.illuminance.downscaleFactor);
+            result.histogramDebugSize = rig.illuminanceTexture ? rect.size : inputs.renderSize;
+        }
+
         if (!chain.Value().bloom.IsNull()) {
             auto bloom =
                 graph.ExportTexture(chain.Value().bloom, graphics::ResourceAccess::SrvCompute);
@@ -1388,10 +1576,26 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
             }
         }
 
+        // DOF 가시화(51.5.11절 PP2f): FXAA가 꺼지므로 입력은 늘 tone map 중간이다.
+        if (rig.depthOfField != nullptr && !chain.Value().visualizeDepthOfFieldPixels.IsNull()) {
+            const render::GraphTexture dofTextures[] = {chain.Value().tonemapLdr,
+                                                        chain.Value().visualizeDepthOfFieldPixels};
+            Check(chain.Value().fxaaLdr.IsNull(),
+                  "the depth of field visualization turns FXAA off");
+            for (usize index = 0; index < 2; ++index) {
+                auto handle = graph.ExportTexture(dofTextures[index]);
+                exported = exported && handle;
+                dofHandles[index] = handle ? handle.Value() : render::RenderHandle{};
+            }
+        }
+
         // HDR 가시화(51.4.5절 PP1e3): PS 입력 LDR·PS 출력·단 출력 LDR·축소 histogram이다.
         if (rig.visualizeHdr) {
             const render::GraphTexture hdrTextures[] = {
-                chain.Value().fxaaLdr.IsNull() ? chain.Value().tonemapLdr : chain.Value().fxaaLdr,
+                !chain.Value().visualizeDepthOfFieldLdr.IsNull()
+                    ? chain.Value().visualizeDepthOfFieldLdr
+                : chain.Value().fxaaLdr.IsNull() ? chain.Value().tonemapLdr
+                                                 : chain.Value().fxaaLdr,
                 chain.Value().visualizeHdrPixels, chain.Value().visualizeHdrLdr,
                 chain.Value().visualizeHdrHistogram};
             for (usize index = 0; index < 4; ++index) {
@@ -1630,6 +1834,17 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
         }
     }
 
+    Array<uint8>* dofImages[] = {&result.dofInput, &result.dofPixels};
+    for (usize index = 0; index < 2; ++index) {
+        (void)dofImages[index]->TryResize(0);
+        if (result.ok && !dofHandles[index].IsNull()) {
+            result.ok = ReadRgba8(rig, dofHandles[index], visualizeRender, *dofImages[index]);
+            Check(result.ok, "the depth of field visualization LDR images read back");
+        }
+
+        rig.Retire(dofHandles[index]);
+    }
+
     result.hdrHistogramRead = false;
     if (result.ok && !hdrHandles[3].IsNull()) {
         auto texture = rig.handles.Texture(hdrHandles[3]);
@@ -1642,6 +1857,23 @@ void RunFrame(Rig& rig, const SceneDesc& scene, double scale, const render::Post
         result.ok = result.hdrHistogramRead;
         Check(result.ok, "the reduced histogram reads back");
     }
+
+    (void)result.histogramDebug.TryResize(0);
+    if (result.ok && !histogramDebugHandle.IsNull()) {
+        auto texture = rig.handles.Texture(histogramDebugHandle);
+        const usize texels = static_cast<usize>(result.histogramDebugSize.x) *
+                             static_cast<usize>(result.histogramDebugSize.y);
+        result.ok =
+            texture && result.histogramDebug.TryResize(texels) &&
+            rig.device
+                .ReadTexture(texture.Value(), 0, 0,
+                             Span<uint8>(reinterpret_cast<uint8*>(result.histogramDebug.Data()),
+                                         texels * sizeof(float)))
+                .IsOk();
+        Check(result.ok, "the histogram debug output reads back");
+    }
+
+    rig.Retire(histogramDebugHandle);
 
     for (const render::RenderHandle handle : hdrHandles) {
         rig.Retire(handle);
@@ -4185,6 +4417,9 @@ struct HdrReference {
     render::TonemapConstants film;
     int32 debugType = 0;
     double luminanceScale = 1.0;
+    // illuminance 노출(51.4.6절 PP1f4)을 쓰는가와 그 텍스처(null이면 방식 2가 0)다.
+    bool illuminanceExposure = false;
+    const Image* illuminanceImage = nullptr;
     bool illuminance = false;
     double histogramMax = 0.0;
     double meterHdr[3] = {};
@@ -4609,8 +4844,17 @@ bool ExpectedHdrPixel(const HdrReference& ref, int32 x, int32 y, double (&out)[4
                 color[2] = 0.5;
             }
         } else {
-            const double luminance =
+            double luminance =
                 math::Max(ExposureLuminanceOf(hdr, eye), eye.luminanceMin) * ref.luminanceScale;
+            if (ref.illuminanceExposure) {
+                luminance = 0.0;
+                if (const Image* image = ref.illuminanceImage; image != nullptr) {
+                    luminance = image->At(static_cast<int32>(u * image->width),
+                                          static_cast<int32>(v * image->height), 0) /
+                                PreExposure * ref.luminanceScale;
+                }
+            }
+
             color[0] = color[1] = color[2] = luminance;
         }
     } else if (ref.debugType != 0) {
@@ -4852,6 +5096,199 @@ void CheckHdrHistogram(const FrameResult& frame, const char* what) noexcept {
     Check(bad == 0 && frame.histogramRows > 0 && total > 0.0, what);
 }
 
+// DOF 가시화(51.5.11절 PP2f) 값이다: 초점 400, 초점 구간 100, 앞 전이 300, 뒤 전이 500(cm)이고
+// device Z는 near 10·far 100000의 투영이다.
+render::DepthOfFieldVisualization DofVisualization() noexcept {
+    render::DepthOfFieldVisualization values;
+    values.inverseDepth = Vec2(0.1f, 1.0e-5f);
+    values.focalDistance = 400.0f;
+    values.focalRegion = 100.0f;
+    values.nearTransition = 300.0f;
+    values.farTransition = 500.0f;
+    values.fstop = 2.8f;
+    values.fieldOfView = Vec2(90.0f, 64.0f);
+    values.focalLength = 12.3f;
+    values.sensorSize = Vec2(24.6f, 15.4f);
+    return values;
+}
+
+// 읽은 RGBA8 이미지의 표시 사각형 픽셀이다.
+const uint8* DisplayPixel(const FrameResult& frame, const SceneDesc& scene, int32 x,
+                          int32 y) noexcept {
+    return frame.display.Data() +
+           (static_cast<usize>(y + scene.viewMinY) * scene.width + x + scene.viewMinX) * 4;
+}
+
+// PS 출력 = 전이 거리로 정한 색 × 0.9 + 입력 LDR 휘도 × 0.1, 알파 = 입력 알파다(8 bit 반올림 하나).
+void CheckDofPixels(const FrameResult& frame, const SceneDesc& scene,
+                    const render::DepthOfFieldVisualization& values, const char* what) noexcept {
+    uint32 bad = 0;
+    uint32 nearPixels = 0;
+    uint32 focusPixels = 0;
+    uint32 farPixels = 0;
+    for (int32 y = 0; y < scene.viewHeight; ++y) {
+        for (int32 x = 0; x < scene.viewWidth; ++x) {
+            const usize texel = (static_cast<usize>(y) * scene.viewWidth + x) * 4;
+            const uint8* input = frame.dofInput.Data() + texel;
+            const uint8* got = frame.dofPixels.Data() + texel;
+            const double depth = y >= DofSkyRow ? 1.0e5 : DofSceneDepth(x, y);
+            double unfocused[3] = {};
+            if (depth < values.focalDistance) {
+                unfocused[1] = Saturate((values.focalDistance - depth) / values.nearTransition);
+                ++nearPixels;
+            } else {
+                const double beyond = depth - values.focalDistance - values.focalRegion;
+                unfocused[2] = Saturate(beyond / values.farTransition);
+                focusPixels += beyond <= 0.0 ? 1u : 0u;
+                farPixels += beyond >= values.farTransition ? 1u : 0u;
+            }
+
+            double luminance = 0.0;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                luminance += input[channel] / 255.0 * HdrRec709[channel];
+            }
+
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                const int expected =
+                    channel == 3 ? input[3]
+                                 : VisualizeByte(unfocused[channel] * 0.8 * 0.9 + luminance * 0.1);
+                const int difference = static_cast<int>(got[channel]) - expected;
+                const int tolerance = channel == 3 ? 0 : 1;
+                if (difference > tolerance || -difference > tolerance) {
+                    if (bad < VisualizeReportedMismatches) {
+                        printf("    %s pixel (%d, %d) channel %u: GPU %d CPU %d\n", what, x, y,
+                               channel, got[channel], expected);
+                    }
+
+                    ++bad;
+                }
+            }
+        }
+    }
+
+    printf("    %s: %u near, %u in focus, %u fully far pixels, %u mismatches\n", what, nearPixels,
+           focusPixels, farPixels, bad);
+    Check(bad == 0 && nearPixels > 0 && focusPixels > 0 && farPixels > 0, what);
+}
+
+// 이미지(폭 view, 시작 texel) = PS 출력 + 글자 줄이다. invertAlpha면 알파는 뒤집힌다.
+void CheckDofLabels(const FrameResult& frame, const SceneDesc& scene,
+                    const render::DepthOfFieldVisualization& values, bool display, bool invertAlpha,
+                    const char* what) noexcept {
+    render::PostCanvasText labels;
+    Check(render::AddVisualizeDepthOfFieldLabels(labels, values) > 0,
+          "the depth of field visualization has canvas labels");
+    uint32 bad = 0;
+    uint32 labelled = 0;
+    for (int32 y = 0; y < scene.viewHeight; ++y) {
+        for (int32 x = 0; x < scene.viewWidth; ++x) {
+            const usize texel = (static_cast<usize>(y) * scene.viewWidth + x) * 4;
+            const uint8* pixels = frame.dofPixels.Data() + texel;
+            const uint8* got =
+                display ? DisplayPixel(frame, scene, x, y) : frame.hdrInput.Data() + texel;
+            int expected[3];
+            bool exact = true;
+            ExpectedCanvasPixel(labels, x, y, expected, exact, frame.dofPixels.Data(),
+                                scene.viewWidth);
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                const int difference = static_cast<int>(got[channel]) - expected[channel];
+                labelled += expected[channel] != pixels[channel] ? 1u : 0u;
+                if (difference > HdrTolerance || -difference > HdrTolerance) {
+                    if (bad == 0) {
+                        printf("    %s pixel (%d, %d) channel %u: GPU %d CPU %d\n", what, x, y,
+                               channel, got[channel], expected[channel]);
+                    }
+
+                    ++bad;
+                }
+            }
+
+            if (invertAlpha && got[3] != 255 - pixels[3]) {
+                ++bad;
+            }
+        }
+    }
+
+    Check(bad == 0 && labelled > 0, what);
+}
+
+// DOF 가시화 프레임들이다: 기본, FXAA 요청(꺼진다), 알파 전파·반전, HDR 가시화 앞, gamma만 사슬
+// (가시화하지 않는다), 깊이 없음(오류).
+void RunDofVisualization(Rig& rig, FrameResult& current) noexcept {
+    const render::DepthOfFieldVisualization values = DofVisualization();
+    const SceneDesc& scene = HdrScene;
+    const usize imageBytes = static_cast<usize>(scene.viewWidth) * scene.viewHeight * 4;
+    const render::PostSettings plain = PlainSettings();
+    render::PostSettings fxaa = plain;
+    fxaa.antiAliasing = render::AntiAliasingMethod::Fxaa;
+    render::PostSettings alpha = plain;
+    alpha.propagateAlpha = true;
+    struct DofCase {
+        const render::PostSettings* settings;
+        bool alphaInvert;
+        bool hdr;
+        const char* pixels;
+        const char* labels;
+    };
+    const DofCase cases[] = {
+        {&plain, false, false, "the depth of field visualization equals the CPU reference",
+         "the depth of field visualization display draws the labels over the PS output"},
+        {&fxaa, false, false, "the depth of field visualization ignores a requested FXAA",
+         "the display of a requested FXAA draws the labels over the PS output"},
+        {&alpha, true, false, "the depth of field visualization passes the scene alpha",
+         "the last depth of field visualization stage inverts the propagated alpha"},
+        {&plain, false, true, "the depth of field visualization before the HDR visualization",
+         "the HDR visualization reads the depth of field visualization with its labels"}};
+    rig.depthOfField = &values;
+    for (const DofCase& dofCase : cases) {
+        rig.alphaInvert = dofCase.alphaInvert;
+        rig.sceneAlphaMask = dofCase.alphaInvert;
+        rig.visualizeHdr = dofCase.hdr;
+        RunFrame(rig, scene, 1.0, *dofCase.settings, ShortFrame, true, current);
+        const bool drawn = current.ok && current.dofInput.Size() == imageBytes &&
+                           current.dofPixels.Size() == imageBytes &&
+                           (!dofCase.hdr || current.hdrInput.Size() == imageBytes);
+        Check(drawn, "the depth of field visualization writes its LDR intermediates");
+        if (!drawn) {
+            continue;
+        }
+
+        CheckDofPixels(current, scene, values, dofCase.pixels);
+        CheckDofLabels(current, scene, values, !dofCase.hdr, dofCase.alphaInvert, dofCase.labels);
+        if (dofCase.alphaInvert) {
+            const int32 row = scene.viewHeight / 2;
+            Check(DisplayPixel(current, scene, 0, row)[3] !=
+                      DisplayPixel(current, scene, scene.viewWidth - 1, row)[3],
+                  "the depth of field visualization alpha case has two scene alphas");
+        }
+
+        if (dofCase.hdr) {
+            HdrReference reference(rig.allocator);
+            const bool built = BuildHdrReference(current, scene, plain, rig, reference);
+            Check(built, "the HDR visualization reference is built");
+            if (built) {
+                CheckHdrFrame(reference, plain,
+                              "the HDR visualization over the depth of field visualization equals "
+                              "the CPU reference");
+            }
+        }
+    }
+
+    rig.alphaInvert = false;
+    rig.sceneAlphaMask = false;
+    rig.visualizeHdr = false;
+    rig.gammaOnly = true;
+    RunFrame(rig, scene, 1.0, plain, ShortFrame, true, current);
+    Check(current.ok && current.dofPixels.IsEmpty(),
+          "a gamma only chain does not draw the depth of field visualization");
+    rig.gammaOnly = false;
+    rig.omitSceneDepth = true;
+    RunFrame(rig, scene, 1.0, plain, ShortFrame, true, current);
+    Check(!current.ok, "the frame without a scene depth is not drawn");
+    rig.omitSceneDepth = false;
+    rig.depthOfField = nullptr;
+}
+
 } // namespace
 
 uint32 RunPostChainChecks(const char* name, graphics::Device& device,
@@ -4869,7 +5306,7 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
     Check(BuildReferenceLut(lut), "the CPU LUT is built");
     {
         Rig rig(device, allocator);
-        Check(render::OpenPostChain(*set, rig.cache, rig.post).IsOk(),
+        Check(render::OpenPostChain(allocator, *set, rig.cache, rig.post).IsOk(),
               "the post chain opens with the engine shader set");
         const render::PostSettings settings = PlainSettings();
         const render::EyeAdaptationParameters parameters =
@@ -5558,6 +5995,105 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             rig.processing = Processing{};
         }
 
+        // 프레임 14i(51.4.6절 PP1f4): illuminance 노출. histogram이 illuminance 텍스처(축소 1·2·3,
+        // 가중 (1, 0, 0))를 세고, 텍스처가 없으면 전체 해상도 장면 색(NTSC 가중)을 센다. 진단
+        // 출력은 센 휘도다. Basic 노출은 텍스처를 읽지 않는다.
+        {
+            struct IlluminanceCase {
+                const char* name;
+                bool texture;
+                bool debug;
+                int32 factor;
+            };
+            const IlluminanceCase illuminanceCases[] = {
+                {"half resolution illuminance", true, false, 2},
+                {"full resolution illuminance with the debug output", true, true, 1},
+                {"third resolution illuminance", true, false, 3},
+                {"full resolution scene color with the debug output", false, true, 2}};
+            for (const IlluminanceCase& entry : illuminanceCases) {
+                render::EyeAdaptationOptions options;
+                options.luminanceMethod = render::ExposureLuminanceMethodNtsc;
+                options.illuminance.ignoreMaterials = true;
+                options.illuminance.downscaleFactor = entry.factor;
+                options.illuminance.debugOutput = entry.debug;
+                options.illuminance.usePrecalculatedIlluminance = entry.texture;
+                rig.eyeAdaptation = options;
+                rig.illuminanceTexture = entry.texture;
+                RunFrame(rig, TintedBandsScene, 1.0, settings, ShortFrame, true, current);
+                Image image(allocator);
+                const bool built = BuildIlluminanceImage(TintedBandsScene, 1.0, entry.factor,
+                                                         entry.texture, image);
+                Check(built, "the illuminance reference is built");
+                if (!current.ok || !built) {
+                    continue;
+                }
+
+                render::EyeAdaptationParameters weights =
+                    render::ComputeEyeAdaptationParameters(settings, options);
+                if (entry.texture) {
+                    weights.luminanceWeights[0] = 1.0;
+                    weights.luminanceWeights[1] = 0.0;
+                    weights.luminanceWeights[2] = 0.0;
+                }
+
+                double reference[render::PostHistogramBucketCount] = {};
+                ReferenceHistogramFromImage(image, weights, {}, reference);
+                char what[160];
+                (void)snprintf(what, sizeof(what),
+                               "the histogram exposure of the %s equals the CPU", entry.name);
+                CheckExposure(
+                    current,
+                    HistogramStep(current, reference, weights, 0.0, ShortFrame, true, nullptr),
+                    what);
+                Check(current.histogramDebug.IsEmpty() != entry.debug &&
+                          (!entry.debug ||
+                           current.histogramDebugSize == IntVec2(image.width, image.height)),
+                      "the histogram debug output exists only when it is enabled");
+                uint32 badDebug = 0;
+                // 네 texel 묶음이 안 되는 끝 행·열은 세지 않는다.
+                for (int32 y = 0; entry.debug && y < image.height / 2 * 2; ++y) {
+                    for (int32 x = 0; x < image.width / 2 * 2; ++x) {
+                        double weighted = 0.0;
+                        for (uint32 channel = 0; channel < 3; ++channel) {
+                            weighted += image.At(x, y, channel) / PreExposure *
+                                        weights.luminanceWeights[channel];
+                        }
+
+                        const double counted =
+                            current.histogramDebug[static_cast<usize>(y) *
+                                                       static_cast<usize>(image.width) +
+                                                   static_cast<usize>(x)];
+                        badDebug += NearRelative(counted, math::Max(weighted, weights.luminanceMin),
+                                                 ExposureTolerance)
+                                        ? 0u
+                                        : 1u;
+                    }
+                }
+
+                Check(badDebug == 0, "the histogram debug output is the counted luminance");
+            }
+
+            // Basic 노출은 illuminance를 쓰지 않는다(UE IsAutoExposureUsingIlluminanceEnabled).
+            render::PostSettings basicIlluminance = PlainSettings();
+            basicIlluminance.exposureMethod = render::AutoExposureMethod::Basic;
+            basicIlluminance.bloomIntensity = 0.0f;
+            rig.eyeAdaptation = render::EyeAdaptationOptions{};
+            rig.eyeAdaptation.illuminance.ignoreMaterials = true;
+            rig.illuminanceTexture = true;
+            RunFrame(rig, SpotsScene, 1.0, basicIlluminance, ShortFrame, true, current);
+            if (current.ok) {
+                CheckExposure(
+                    current,
+                    ExpectedBasicStep(current, SpotsScene, 1.0,
+                                      render::ComputeEyeAdaptationParameters(basicIlluminance), 0.0,
+                                      ShortFrame, true, allocator),
+                    "basic exposure ignores the illuminance texture");
+            }
+
+            rig.eyeAdaptation = render::EyeAdaptationOptions{};
+            rig.illuminanceTexture = false;
+        }
+
         // 프레임 14b: sharpen — HDR 가장자리 배율에 LE를 곱한다(UE :475). 노출 보정 −4로 창이
         // 포화하지 않게 하고(batch533 d3d12: 기본 노출에서 창 표시가 포화해 sharpen이 byte를 바꾸지
         // 않았다), 창 계단(20 → 30)은 LE 없이는 mask 0, LE를 곱하면 mask > 0이 되게 둔다(detail
@@ -5798,6 +6334,7 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                       "the Fusion sharpen frame separates the local exposure edge factor from the "
                       "plain edge factor beyond the display tolerance");
             }
+
             // 창 안 한 픽셀의 LE가 1이 아니다(Fusion이 실제로 압축한다).
             const int32 probeX = WindowMinX + (WindowStepX - WindowMinX) / 2;
             const int32 probeY = (WindowMinY + WindowMaxY) / 2;
@@ -6120,6 +6657,41 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 }
             }
 
+            // illuminance 노출(51.4.6절 PP1f4)의 방식 2: illuminance 텍스처(÷ preExposure)를
+            // 보이고, 텍스처가 없으면 0이다.
+            const bool illuminanceTextures[] = {true, false};
+            for (const bool textured : illuminanceTextures) {
+                rig.eyeAdaptation = render::EyeAdaptationOptions{};
+                rig.eyeAdaptation.illuminance.ignoreMaterials = true;
+                rig.eyeAdaptation.illuminance.usePrecalculatedIlluminance = textured;
+                rig.illuminanceTexture = textured;
+                rig.hdrDebugType = 2;
+                rig.hdrLuminanceScale = 1.0f;
+                rig.illuminanceMeter = false;
+                rig.alphaInvert = false;
+                rig.gammaOnly = false;
+                RunFrame(rig, HdrScene, 1.0, hdrPlain, ShortFrame, true, current);
+                HdrReference reference(allocator);
+                Image image(allocator);
+                const bool built =
+                    current.ok && BuildHdrReference(current, HdrScene, hdrPlain, rig, reference) &&
+                    BuildIlluminanceImage(
+                        HdrScene, 1.0, rig.eyeAdaptation.illuminance.downscaleFactor, true, image);
+                Check(built, "the illuminance visualization reference is built");
+                if (built) {
+                    reference.illuminanceExposure = true;
+                    reference.illuminanceImage = textured ? &image : nullptr;
+                    uint32 red = 0;
+                    uint32 blue = 0;
+                    CheckHdrFrame(reference, hdrPlain,
+                                  textured ? "the HDR visualization shows the illuminance texture"
+                                           : "the HDR visualization shows black without the "
+                                             "illuminance texture",
+                                  &red, &blue);
+                }
+            }
+
+            rig.illuminanceTexture = false;
             // HDR 가시화 + 지역 노출 가시화(방식 5): 지역 노출 가시화의 LDR 입력 = HDR 단 출력 LDR
             // = PS 출력 + 글자 줄.
             rig.eyeAdaptation = render::EyeAdaptationOptions{};
@@ -6188,6 +6760,8 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
             rig.visualizeMode = 0;
             rig.visualizeHdr = false;
         }
+
+        RunDofVisualization(rig, current);
 
         // 프레임 19: 지역 노출 끔은 grid·fusion 없음·평균 지역 노출 1.
         const render::PostSettings windowOff = PlainSettings();

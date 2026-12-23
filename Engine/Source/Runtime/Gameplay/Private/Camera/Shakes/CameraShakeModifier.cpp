@@ -1,6 +1,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
+#include <Gameplay/Camera/CameraDirector.generated.h>
 #include <Gameplay/Camera/CameraDirector.h>
 #include <Gameplay/Camera/CameraShakeSourceComponent.generated.h>
 #include <Gameplay/Camera/CameraShakeSourceComponent.h>
@@ -304,7 +305,15 @@ bool CameraShakeModifier::OnModifyCamera(double deltaSeconds, CameraView& view) 
             }
         }
 
-        shake.UpdateAndApply(deltaSeconds, alpha, view);
+        // 후처리 결과는 Director의 Override 층이다. Director를 빌리지 못하는 일은 갱신 중에는 없다.
+        auto applied =
+            GetWorld()->With<CameraDirector>(Director(), [&](CameraDirector& director) noexcept {
+                shake.UpdateAndApply(deltaSeconds, alpha, view, &director);
+            });
+        if (!applied) {
+            Log::Error(LogGameplay, "Camera shakes could not reach their camera director: {Error}",
+                       ErrorCodeName(applied.Error()));
+        }
     }
 
     Leave();

@@ -23,6 +23,9 @@
 #include <Renderer/AmbientCubemapGpu.h>
 #include <Renderer/AmbientOcclusionGpu.h>
 #include <Renderer/ClothRecords.h>
+#include <Renderer/CustomDepth.h>
+#include <Renderer/CustomDepthGpu.h>
+#include <Renderer/DebugPrintGpu.h>
 #include <Renderer/DecalRendering.h>
 #include <Renderer/DeferredLightingGpu.h>
 #include <Renderer/ScreenSpaceReflectionsGpu.h>
@@ -35,6 +38,7 @@
 #include <Renderer/SubsurfaceTilesGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/EditorPickGpu.h>
+#include <Renderer/ExposureIlluminanceGpu.h>
 #include <Renderer/HeightFogGpu.h>
 #include <Renderer/VolumetricCloudGpu.h>
 #include <Renderer/VolumetricCloudShadow.h>
@@ -54,17 +58,23 @@
 #include <Renderer/TemporalUpscalerAdapter.h>
 #include <Renderer/TemporalUpscalerSelection.h>
 #include <Renderer/TemporalUpscalerViewStates.h>
+#include <Renderer/TextureReportSet.h>
 #include <Renderer/TranslucencyComposeGpu.h>
 #include <Renderer/TranslucentHoldoutGpu.h>
 #include <Renderer/TranslucencyLightingVolumeGpu.h>
+#include <Renderer/TranslucencyLightingVolumeDebugGpu.h>
+#include <Renderer/TranslucencyLightingVolumeVisualizeGpu.h>
 #include <Renderer/VoxelConeTracingGpu.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/InstanceCullingGpu.h>
+#include <Renderer/LensDistortionGpu.h>
 #include <Renderer/LightGridGpu.h>
 #include <Renderer/MsaaResolveGpu.h>
 #include <Renderer/PostChainGpu.h>
+#include <Renderer/PostDepthOfFieldGpu.h>
 #include <Renderer/PostExposureReadback.h>
+#include <Renderer/PostMotionBlurGpu.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
 #include <ShaderCore/ShaderType.h>
@@ -152,6 +162,10 @@ inline constexpr graphics::ClearColor RendererSceneColorClear{0.0f, 0.0f, 0.0f, 
 // 굴절 누적 텍스처 형식이다(28.4절 RS5c — UE PF_FloatRGBA, offset 양수부·음수부).
 inline constexpr graphics::PixelFormat RendererDistortionFormat =
     graphics::PixelFormat::RGBA16Float;
+// 물체별 반투명 그림자 atlas 형식이다(52.12절 TLV6c2 — UE PF_FloatRGBA 두 장, Fourier 계수는 음수도
+// 된다 — Rocks는 두 면을 한 2D 배열의 층 2·atlas + 면에 담는다).
+inline constexpr graphics::PixelFormat TranslucentShadowAtlasFormat =
+    graphics::PixelFormat::RGBA16Float;
 // GBuffer A·B·C 형식이다(25.3절 — UE r.GBufferFormat 1, Renderer/GBufferEncoding.h 배치). 모두
 // 0으로 지운다(A = 0·B.a = Unlit — 조명 pass가 건너뛴다).
 inline constexpr graphics::PixelFormat RendererGBufferAFormat = graphics::PixelFormat::RGB10A2Unorm;
@@ -224,6 +238,18 @@ inline constexpr graphics::PixelFormat RendererShadowAtlasFormat = graphics::Pix
 constexpr graphics::SamplerDesc RendererShadowAtlasSampler() noexcept {
     graphics::SamplerDesc sampler;
     sampler.filter = graphics::Filter::Point;
+    sampler.addressU = graphics::AddressMode::Clamp;
+    sampler.addressV = graphics::AddressMode::Clamp;
+    sampler.addressW = graphics::AddressMode::Clamp;
+    return sampler;
+}
+
+// 물체별 반투명 그림자 atlas의 짝 샘플러다(52.12절 TLV6c3 — bilinear, 세 축 clamp, UE
+// Transmission0Sampler). 예: parameters->translucentShadow.atlas.sampler =
+// SamplerOverride::Of(TranslucentShadowAtlasSampler()).
+constexpr graphics::SamplerDesc TranslucentShadowAtlasSampler() noexcept {
+    graphics::SamplerDesc sampler;
+    sampler.filter = graphics::Filter::Bilinear;
     sampler.addressU = graphics::AddressMode::Clamp;
     sampler.addressV = graphics::AddressMode::Clamp;
     sampler.addressW = graphics::AddressMode::Clamp;
@@ -313,12 +339,21 @@ struct RendererSceneOutput {
     // slot TranslucencyLightingVolume 값(모든 view — 시험·진단)이다.
     TranslucencyLightingVolumeTextures translucencyLightingVolume{};
     TranslucencyLightingVolumeConstants translucencyLightingVolumeConstants{};
+    // illuminance 노출(51.4.6절 PP1f4 — 쓰는 view만, 아니면 null): base pass 뒤 emissive
+    // 휘도(Deferred만)와 histogram이 세는 휘도다.
+    GraphTexture exposureIlluminanceEmissive{};
+    GraphTexture exposureIlluminance{};
     // 반투명 조명 볼륨 voxel 표지(52.11절 TLV5b2 — 표지를 그린 Deferred view만, 아니면 null —
     // cascade마다 Dim³ R32Uint, 0 또는 255)다.
     GraphTexture translucencyVolumeMark[TranslucencyLightingVolumeCascadeCount] = {};
     // 소비 표지(52.11절 TLV5b3 — 표지 목록을 만든 view만, blur 켬이면 dilate 결과, 아니면 표지와
     // 같다 — 시험·진단)다.
     GraphTexture translucencyVolumeMarkUsed[TranslucencyLightingVolumeCascadeCount] = {};
+    // 보이는 voxel 수(52.12절 TLV7b2 — debug 출력을 그린 view만, 아니면 null — uint 둘
+    // inner·outer)다.
+    GraphBuffer translucencyVolumeVisibleVoxels{};
+    // 셰이더 print 버퍼(52.12절 TLV7b1 — 요청이 있는 view만, 아니면 IsNull — 시험·진단)다.
+    DebugPrintBuffers debugPrint{};
     // screen-space 반사(34.2절 RS10b — Deferred view에서 SSR을 그렸을 때만, 장면 extent
     // RGBA16Float)와 그 추적 색(이전 TAA history 또는 현재 장면 색 — 시험·진단)이다.
     GraphTexture screenSpaceReflections{};
@@ -368,6 +403,9 @@ struct RendererSceneOutput {
     // SceneColorCopyFormat 장면 extent)이다. 복사 pass가 있는 view(픽셀 문맥 Scene 투명
     // 머티리얼을 그리는 view)만 있고 나머지는 비어 있다.
     GraphTexture sceneColorCopy{};
+    // custom depth·stencil(51.9.5절 PP6b — 시험·진단이 export해 읽는다, 장면 깊이 형식·장면 크기·
+    // 1표본)이다. 켠 물체를 그린 view만 있고 나머지는 비어 있다.
+    GraphTexture customDepth{};
     // 외부 업스케일러의 반투명 앞 장면 색(50.6절 UP2d — 시험·진단이 export해 읽는다,
     // SceneColorCopyFormat 장면 extent)이다. 고른 어댑터가 읽고(caps needsPreTranslucencyColor)
     // 반투명을 그린 view만 있다. scene 공급 복사본이 있으면 같은 텍스처다.
@@ -381,7 +419,7 @@ struct RendererSceneOutput {
     GraphTexture translucencyAfterMotionBlurColor{};
     GraphTexture sceneColorBeforeAfterMotionBlur{};
     // 후처리 사슬 결과(29장 RS6a — 장면 색이 없는 view는 비어 있다): 표시 대상에 썼는가(displayed),
-    // 표시 대상이 없을 때의 표시 색(RendererDisplayFormat, view bufferSize — 사각형 밖은 clear),
+    // 표시 대상이 없을 때의 표시 색(DisplayOutputFormat, view bufferSize — 사각형 밖은 clear),
     // 시험·진단용 histogram(행 수)·노출(1×1)·LUT다.
     bool displayed = false;
     GraphTexture displayColor{};
@@ -392,7 +430,10 @@ struct RendererSceneOutput {
     GraphTexture postBloom{};
     // TAA 출력(새 history — 29.9절, TAA가 아니면 null)이다.
     GraphTexture postTemporalHistory{};
-    // TAA 뒤 AfterMotionBlur 합성 결과(28.4.2절 RS5c3 — 1표본 TAA view에 그 묶음이 있을 때만)다.
+    // motion blur 결과(51.6.7절 PP3c — 그린 view만)다.
+    GraphTexture postMotionBlurred{};
+    // TAA·motion blur 뒤 AfterMotionBlur 합성 결과(28.4.2절 RS5c3 — 후처리에서 합성한 1표본
+    // view만)다.
     GraphTexture postTranslucencyComposed{};
     // view MSAA 표본 수와 MSAA 원본(31.9절 RS8b2 — 2 이상인 view만, 시험·진단은 AddMsaaUnpackPass로
     // 읽는다)이다. depth·velocity·sceneColor는 늘 1표본(MSAA view는 resolve 결과)이다. MSAA view의
@@ -405,13 +446,15 @@ struct RendererSceneOutput {
 };
 
 // 호스트 표시 대상이다(29.2절 RS6a). 장면 색이 있는 view마다 후처리 사슬의 마지막 pass가 이
-// 스왑체인의 view 사각형에 쓴다(형식 RendererDisplayFormat). 이번 그래프에서 처음 쓰는 view가 clear
-// 색으로 지우고 written을 세운다(뒤 view·호스트 UI는 Load).
+// 스왑체인의 view 사각형에 쓴다(형식 DisplayOutputFormat(view의 displayOutput)). 이번 그래프에서
+// 처음 쓰는 view가 clear 색으로 지우고 written을 세운다(뒤 view·호스트 UI는 Load).
 struct RendererDisplayTarget {
     graphics::SwapChainHandle swapChain;
     graphics::PixelFormat format = RendererDisplayFormat;
     graphics::ClearColor clear;
     bool written = false;
+    // 스왑체인 대신 쓸 그래프 텍스처다(창의 장면 층 — 51.8.17절). swapChain과 하나만 준다.
+    GraphTexture texture{};
 };
 
 // RendererGpu 설정이다(23.5절 개정 33).
@@ -866,6 +909,12 @@ public:
         return lastFrameDebugComposites_;
     }
 
+    // 마지막 AddScenePasses가 사슬에 그린 후처리 머티리얼 수다(51.9.6절 PP6c — 사용자 장면
+    // 텍스처에만 쓴 것은 세지 않는다, 시험·진단).
+    uint32 LastFramePostMaterials() const noexcept {
+        return lastFramePostMaterials_;
+    }
+
     // 마지막 AddScenePasses의 선택 외곽선 pass 수다(49.5절 SP-RN2b — 선택이 있는 에디터 view마다
     // 하나, 시험·진단).
     uint32 LastFrameSelectionOutlinePasses() const noexcept {
@@ -1111,6 +1160,38 @@ private:
         float preExposure = 1.0f;
     };
 
+    // view 하나의 export한 DOF 입력 TAA 결과다(51.5.9절 PP2d — SSR 시간 필터 출력과 같은 수명).
+    // coc는 알파 view만 있다(아니면 null).
+    struct DepthOfFieldHistoryEntry {
+        ViewId view;
+        RenderHandle color;
+        RenderHandle coc;
+        IntVec2 viewSize;
+        int32 divisor = 0;
+        float preExposure = 1.0f;
+    };
+
+    // view 하나의 export한 재투영 가시화 색이다(51.6.8절 PP3e — 다음 프레임의 이전 색, SSR 시간
+    // 필터 출력과 같은 수명).
+    struct ReprojectionColorEntry {
+        ViewId view;
+        RenderHandle handle;
+        IntVec2 size;
+    };
+
+    // 준비해 둔 convolution bloom 커널 하나다(51.8.11절 PP5c). 같은 key의 view들이 함께 쓴다.
+    // textures는 이번 프레임 그래프의 핸들이고(아직 import하지 않았으면 null), used는 마지막
+    // AddScenePasses가 썼는가다.
+    static constexpr uint32 BloomKernelTextureCount = 3;
+    struct BloomKernelEntry {
+        BloomKernelKey key;
+        RenderHandle spectrum;
+        RenderHandle centerEnergy;
+        RenderHandle scatterEnergy;
+        BloomKernelTextures textures;
+        bool used = false;
+    };
+
     // view 하나의 export한 볼륨 안개 history다(40.5c절 VF3 — 산란 볼륨·보수 깊이(없으면 null)와 그
     // 프레임 격자·Z 분포·노출 전 배율. historyReset이면 버리고, 격자·Z가 바뀌면 쓰지 않는다).
     // view 하나의 export한 광선 축 TAA 결과다(40.5h절 LS1c — 가림은 광원 id가 null, bloom은 광원
@@ -1198,8 +1279,11 @@ private:
 
     struct SceneBuffers {
         explicit SceneBuffers(Allocator& allocator) noexcept
-            : viewConstants(allocator), editorViewConstants(allocator), shadowConstants(allocator),
-              shadowCache(allocator), voxelMaterialConstants(allocator), fogConstants(allocator),
+            : viewConstants(allocator), editorViewConstants(allocator),
+              customDepthViewConstants(allocator), shadowConstants(allocator),
+              translucentShadowConstants(allocator), shadowCache(allocator),
+              voxelMaterialConstants(allocator), postMaterialConstants(allocator),
+              postMaterialOverrides(allocator), fogConstants(allocator),
               skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
               volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
               latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
@@ -1213,14 +1297,18 @@ private:
               previousHzb(allocator), latestExposure(allocator), previousExposure(allocator),
               temporalExposure(allocator), latestExposureReadback(allocator),
               exposureReadbacks(allocator), latestTemporal(allocator), previousTemporal(allocator),
+              latestSsrInput(allocator), previousSsrInput(allocator),
               temporalUpscalerViews(allocator), latestGtaoHistory(allocator),
               previousGtaoHistory(allocator), latestSsrHistory(allocator),
-              previousSsrHistory(allocator), latestSubsurfaceHistory(allocator),
-              previousSubsurfaceHistory(allocator), latestVolumetricFog(allocator),
-              previousVolumetricFog(allocator), latestLightShaft(allocator),
-              previousLightShaft(allocator), latestVolumetricCloud(allocator),
-              previousVolumetricCloud(allocator), rectLightAtlasLayout(allocator),
-              lightProfileAtlasLayout(allocator), voxelViews(allocator) {
+              previousSsrHistory(allocator), latestDepthOfFieldHistory(allocator),
+              previousDepthOfFieldHistory(allocator), latestReprojectionColor(allocator),
+              previousReprojectionColor(allocator), bloomKernels(allocator),
+              latestSubsurfaceHistory(allocator), previousSubsurfaceHistory(allocator),
+              latestVolumetricFog(allocator), previousVolumetricFog(allocator),
+              latestLightShaft(allocator), previousLightShaft(allocator),
+              latestVolumetricCloud(allocator), previousVolumetricCloud(allocator),
+              rectLightAtlasLayout(allocator), lightProfileAtlasLayout(allocator),
+              voxelViews(allocator) {
         }
 
         RenderSceneId scene;
@@ -1234,12 +1322,21 @@ private:
         Array<UniquePtr<ConstantBlock>> viewConstants;
         // view 순번마다 편집 pass(hit proxy·선택 깊이 — 49.4·49.5절 SP-RN2)의 View 상수 블록이다.
         Array<UniquePtr<ConstantBlock>> editorViewConstants;
+        // view 순번마다 custom depth pass(51.9.5절 PP6b)의 View 상수 블록이다.
+        Array<UniquePtr<ConstantBlock>> customDepthViewConstants;
         // 그림자 view 순번마다 ShadowDepth 상수 블록이다(26.6절).
         Array<UniquePtr<ConstantBlock>> shadowConstants;
+        // 반투명 그림자 순번마다 TranslucentShadowDepth 상수 블록이다(52.12절 TLV6c2).
+        Array<UniquePtr<ConstantBlock>> translucentShadowConstants;
         // whole-scene 그림자 캐시 항목이다(43.5c절 BW3a).
         Array<UniquePtr<ShadowCacheEntry>> shadowCache;
         // 재질 voxel화 slice마다 VoxelMaterial 상수 블록이다(36.4b절 VC4a).
         Array<UniquePtr<ConstantBlock>> voxelMaterialConstants;
+        // 후처리 머티리얼 pass마다 PostMaterial 상수 블록이다(51.9.6절 PP6c).
+        Array<UniquePtr<ConstantBlock>> postMaterialConstants;
+        // 같은 번호의 pass가 머티리얼 상수 대신 쓰는 상수 버퍼다(51.9.7절 PP6d — view만의 값이
+        // 없는 pass는 null). 다음에 그 번호를 쓸 때 놓는다.
+        Array<graphics::ConstantBufferHandle> postMaterialOverrides;
         // view 순번마다 Fog 상수 블록이다(28.2절 — 안개가 있는 view만 채운다).
         Array<UniquePtr<ConstantBlock>> fogConstants;
         // view 순번마다 SkyAtmosphere 상수 블록이다(28.5절 — 대기가 있는 view만 채운다).
@@ -1284,6 +1381,10 @@ private:
         // 마지막 AddScenePasses가 export한 TAA history와 이어 쓸 직전 history다.
         Array<TemporalHistoryEntry> latestTemporal;
         Array<TemporalHistoryEntry> previousTemporal;
+        // view의 SSR 입력 자리 머티리얼이 만든 색이다(51.9.6절 PP6c — 있으면 SSR이 TAA history
+        // 대신 추적한다). temporalAA·method는 쓰지 않는다.
+        Array<TemporalHistoryEntry> latestSsrInput;
+        Array<TemporalHistoryEntry> previousSsrInput;
         // view마다 지난 프레임 TemporalAA 자리 방식과 알린 Warning이다(50.5절 UP1 3·6).
         TemporalUpscalerViewStates temporalUpscalerViews;
         // 마지막 AddScenePasses가 export한 GTAO 이력과 이어 쓸 직전 이력이다(30.4절 RS7c3b).
@@ -1293,6 +1394,14 @@ private:
         // RS10c).
         Array<ScreenSpaceReflectionHistoryEntry> latestSsrHistory;
         Array<ScreenSpaceReflectionHistoryEntry> previousSsrHistory;
+        // 마지막 AddScenePasses가 export한 DOF 입력 TAA 결과와 이어 쓸 직전 결과다(51.5.9절 PP2d).
+        Array<DepthOfFieldHistoryEntry> latestDepthOfFieldHistory;
+        Array<DepthOfFieldHistoryEntry> previousDepthOfFieldHistory;
+        // 마지막 AddScenePasses가 export한 재투영 가시화 색과 이어 쓸 직전 색이다(51.6.8절 PP3e).
+        Array<ReprojectionColorEntry> latestReprojectionColor;
+        Array<ReprojectionColorEntry> previousReprojectionColor;
+        // 준비해 둔 convolution bloom 커널이다(51.8.11절 PP5c). 한 프레임 쓰지 않으면 회수한다.
+        Array<BloomKernelEntry> bloomKernels;
         // 마지막 AddScenePasses가 export한 Burley 품질 history와 이어 쓸 직전 history다(32.9.5절).
         Array<SubsurfaceHistoryEntry> latestSubsurfaceHistory;
         Array<SubsurfaceHistoryEntry> previousSubsurfaceHistory;
@@ -1599,6 +1708,76 @@ private:
                                           const SkyCaptureCloudShadowSource& source,
                                           const SkyLightCaptureInputs& inputs, GraphTexture capture,
                                           uint32 firstFace, uint32 faceCount) noexcept;
+    // 이 view에 DOF를 넣는가다(51.5.9절 PP2d). 켜진 view인데 셰이더가 없으면 Error 한 번이고
+    // 거짓이다.
+    bool DrawsDepthOfField(const RenderViewResult& view) noexcept;
+    // 이 view에 motion blur를 그리는가다(51.6.7절 PP3c). 이력이 끊긴 프레임·capture view·velocity가
+    // 없는 view는 거짓이다. 켜진 view인데 셰이더가 없으면 Error 한 번이고 거짓이다.
+    bool DrawsMotionBlur(const RenderViewResult& view, const RendererSceneOutput& output) noexcept;
+    // 후처리 사슬의 렌즈 입력(51.7.3절 PP4)을 채운다. view.post.lens가 가리키는 텍스처 가운데 Ready
+    // 2D인 것만 import하고, 아니면 그 텍스처 없이 그리며 자리마다 Warning을 한 번 남긴다. inputs는
+    // 사슬을 넣을 때까지 살아 있어야 한다.
+    Result<void> PrepareLens(graphics::Device& device, const RenderHandleTable& handles,
+                             RenderGraph& graph, Array<ImportedTexture>& imported,
+                             const RenderViewResult& view, PostLensInputs& inputs,
+                             PostChainInputs& post) noexcept;
+
+    // convolution bloom을 켠 view의 입력(51.8.11절 PP5c)을 채운다. 커널 텍스처가 Ready 2D가 아니면
+    // 내장 커널로 그리고 Warning을, 셰이더가 없으면 Standard로 그리고 Error를 한 번 남긴다.
+    // inputs는 사슬을 넣을 때까지 살아 있어야 한다. key는 KeepBloomKernel에 그대로 준다.
+    Result<void> PrepareBloom(graphics::Device& device, const RenderHandleTable& handles,
+                              RenderGraph& graph, Array<ImportedTexture>& imported,
+                              SceneBuffers& buffers, const RenderViewResult& view,
+                              PostConvolutionBloomInputs& inputs, BloomKernelKey& key,
+                              PostChainInputs& post) noexcept;
+    // 사슬이 새로 준비한 커널을 export해 다음 프레임에 남긴다(ViewBloomSettings::cacheKernel).
+    Result<void> KeepBloomKernel(RenderGraph& graph, SceneBuffers& buffers,
+                                 Array<RenderHandle>& retired, const RenderViewResult& view,
+                                 const PostConvolutionBloomInputs& inputs,
+                                 const BloomKernelKey& key,
+                                 const PostChainOutputs& outputs) noexcept;
+    // 직전 프레임에 쓰지 않았거나 Ready가 아닌 커널을 retired로 넘긴다. retired에는 자리가 있어야
+    // 한다.
+    static void BeginBloomKernelFrame(const RenderHandleTable& handles, SceneBuffers& buffers,
+                                      Array<RenderHandle>& retired) noexcept;
+
+    // 후처리 사슬의 톤 매핑 LUT 입력(51.8절 PP5a)을 채운다. 섞을 LUT 텍스처 가운데 Ready이고 폭이
+    // 높이²인 2D만 import한다. 아니면 그 가중을 원래 색에 더하고 자리마다 Warning을 한 번 남긴다.
+    // inputs는 사슬을 넣을 때까지 살아 있어야 한다.
+    Result<void> PrepareColor(graphics::Device& device, const RenderHandleTable& handles,
+                              RenderGraph& graph, Array<ImportedTexture>& imported,
+                              const RenderViewResult& view, PostColorInputs& inputs,
+                              PostChainInputs& post) noexcept;
+
+    // view 하나의 렌즈 왜곡(51.7.5절 PP4c)이다. lut가 null이면 왜곡하지 않는다.
+    struct ViewLensDistortion {
+        LensDistortionPlan plan;
+        GraphTexture lut;
+    };
+
+    // view를 왜곡하면 LUT pass를 넣는다. 할 수 없는 설정과 셰이더가 없는 집합은 한 번 알린다.
+    Result<ViewLensDistortion> PrepareLensDistortion(RenderGraph& graph, PipelineCache& cache,
+                                                     const RenderViewResult& view) noexcept;
+    // 움직임 가시화(51.6.8절 PP3d·PP3e)를 하는 view면 post에 입력을 잇고 직전 재투영 색을
+    // import한다. motionBlur와 inputs는 사슬을 넣을 때까지 살아 있어야 한다. capture view는 하지
+    // 않는다.
+    Result<void> PrepareMotionVisualization(RenderGraph& graph, const SceneBuffers& buffers,
+                                            const RenderViewResult& view,
+                                            const RendererSceneOutput& output,
+                                            MotionBlurVisualization& motionBlur,
+                                            PostMotionVisualizationInputs& inputs,
+                                            PostChainInputs& post) noexcept;
+    // 사슬이 준 재투영 색을 export해 다음 프레임에 남긴다. 색이 없으면 아무것도 하지 않는다.
+    Result<void> KeepReprojectionColor(RenderGraph& graph, SceneBuffers& buffers,
+                                       Array<RenderHandle>& retired, ViewId view,
+                                       const PostChainOutputs& outputs) noexcept;
+    // view의 장면 색(1표본)에 DOF를 얹고 결과로 바꾼다. 이력을 import·export한다. exposure와
+    // exposureHandle은 그 view가 이미 import한 직전 노출이다(없으면 import하고 채운다).
+    Result<void> AddViewDepthOfField(const graphics::Device& device, RenderGraph& graph,
+                                     PipelineCache& cache, SceneBuffers& buffers,
+                                     Array<RenderHandle>& retired, const RenderViewResult& view,
+                                     RendererSceneOutput& output, IntVec2 bufferSize,
+                                     GraphTexture& exposure, RenderHandle& exposureHandle) noexcept;
     // 장면 capture sky의 face view 장면 색을 sky capture cube로 옮기고, 마지막 face 뒤 필터·SH
     // 결과를 export해 sky의 셰이딩 자원으로 바꾼다(30.3절 RS7b5c2 — 뒤에 기록하는 view가 읽는다).
     Result<void> AddSkyLightCaptureFace(RenderGraph& graph, PipelineCache& cache,
@@ -1635,6 +1814,8 @@ private:
         uint32 stride = 0;
         // view MSAA 표본 수다(31.9절 RS8b2 — 그림자 depth는 늘 1).
         uint32 sampleCount = 1;
+        // custom depth pass의 스텐실 갈래다(51.9.5절 PP6b — 다른 pass는 기본값).
+        CustomDepthStencil customStencil;
         graphics::PipelineHandle pipeline;
     };
 
@@ -1711,9 +1892,10 @@ private:
             : base(allocator), gbuffer(allocator), depth(allocator), shadow(allocator),
               wireframe(allocator), hitProxy(allocator), editorSelection(allocator),
               voxel(allocator), translucent(allocator), translucentVolume(allocator),
-              translucencyVolumeMark(allocator), distortion(allocator), water(allocator),
-              waterGBuffer(allocator), decalGBuffer(allocator), decalDBuffer(allocator),
-              decalEmissive(allocator), decalAmbientOcclusion(allocator), lightFunction(allocator),
+              translucencyVolumeMark(allocator), translucentShadowDepth(allocator),
+              distortion(allocator), water(allocator), waterGBuffer(allocator),
+              decalGBuffer(allocator), decalDBuffer(allocator), decalEmissive(allocator),
+              decalAmbientOcclusion(allocator), lightFunction(allocator), postMaterial(allocator),
               volumetricFogVoxelize(allocator), volumetricCloud(allocator),
               volumetricCloudCompute(allocator), volumetricCloudMinMaxCompute(allocator),
               volumetricCloudComputeLocalLights(allocator),
@@ -1768,6 +1950,13 @@ private:
         // 필수 pass 아님, 쿠킹 형식·장치에 pixelStorage가 있을 때만)다.
         MaterialPassShaders translucencyVolumeMark;
         bool hasTranslucencyVolumeMark = false;
+        // 물체별 반투명 그림자 깊이(52.12절 TLV6c2 — 투명 블렌드 머티리얼, 두 경로, 묶음 필수 pass
+        // 아님 — 없으면 그 그림자에서 뺀다)다.
+        MaterialPassShaders translucentShadowDepth;
+        bool hasTranslucentShadowDepth = false;
+        // 마스크처럼 그림자를 드리우는 반투명(UE CastDynamicShadowAsMasked)이라 깊이 pass에서
+        // 뺀다(경고 없음)다.
+        bool translucentShadowAsMasked = false;
         // 굴절 누적 pass(28.4절 — 굴절 머티리얼)다.
         MaterialPassShaders distortion;
         bool hasDistortion = false;
@@ -1790,6 +1979,9 @@ private:
         MaterialPassShaders lightFunction;
         bool hasLightFunction = false;
         bool lightFunctionFailureReported = false;
+        // 후처리 머티리얼 PS(51.9.6절 PP6c — PostProcess 영역만)다.
+        MaterialPassShaders postMaterial;
+        bool hasPostMaterial = false;
         // 볼륨 머티리얼 voxel화(40.5i절 VF5 — Volume 영역만)와 없다고 알렸는가(revision마다 한
         // 번)다.
         MaterialPassShaders volumetricFogVoxelize;
@@ -1903,6 +2095,11 @@ private:
     static constexpr uint8 DecalDrawFailureNoBlendState = 1u << 1;
     static constexpr uint8 DecalDrawFailureNoIndependentBlend = 1u << 2;
 
+    // view 하나의 후처리 머티리얼을 그리는 구현과 그 문맥이다(51.9.6절 PP6c —
+    // Private/RendererPostMaterials.h).
+    struct PostMaterialContext;
+    class PostMaterialPasses;
+
     // 놓을 머티리얼 GPU 자원이다(revision이 바뀌었거나 테이블에서 빠졌다). 같은 lane 프레임의
     // 그래프에 그 자원을 가리키는 그리기가 기록됐을 수 있으므로(장면 여럿이 한 그래프 — 앞 장면
     // 기록 뒤 다음 장면 packet이 머티리얼을 바꿈) Renderer 프레임 번호가 넘어간 뒤에 놓는다(그
@@ -1929,7 +2126,8 @@ private:
     Result<graphics::PipelineHandle>
     SkinnedPositionPipelineFor(PipelineCache& cache, MeshPass pass, graphics::CullMode cull,
                                const MaterialVertexLayout& layout, uint32 sampleCount,
-                               const PassShaders& shaders, const char* input = "skinned") noexcept;
+                               const PassShaders& shaders, const char* input = "skinned",
+                               const CustomDepthStencil& customStencil = {}) noexcept;
     // morph gather pass(38.5c절 RS12c — 작업마다 CS dispatch 하나)를 더하고 더한 pass 수를 준다.
     // 자료가 준비되지 않은 메시·파이프라인 없음이면 그 행의 skinRecords를 NoSkinRecord로
     // 바꾼다(그리지 않음). 오류: 그래프 실패.
@@ -1961,7 +2159,8 @@ private:
     void ApplyMaxAnisotropy(graphics::Device& device) noexcept;
     Result<graphics::PipelineHandle> PipelineFor(PipelineCache& cache, MeshPass pass,
                                                  graphics::CullMode cull, uint32 stride,
-                                                 uint32 sampleCount) noexcept;
+                                                 uint32 sampleCount,
+                                                 const CustomDepthStencil& customStencil) noexcept;
     Result<void> OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSet& pixelSet,
                                   uint32 pixelEntry, uint32 textureCount,
                                   MaterialPassShaders& out) noexcept;
@@ -1981,6 +2180,10 @@ private:
     // RendererLightFunctionAtlas.cpp, 호환 아닌 머티리얼은 열지 않는다). 실패면 영어 이유다.
     const char* PrepareLightFunctionPass(const RenderMaterial& material, uint32 textureCount,
                                          MaterialGpu& entry) noexcept;
+    // PostProcess 머티리얼의 전체 화면 PS를 연다(51.9.6절 PP6c — RendererPostMaterials.cpp).
+    // 실패면 영어 이유다.
+    const char* PreparePostMaterialPass(const RenderMaterial& material, uint32 textureCount,
+                                        MaterialGpu& entry) noexcept;
     // Volume 머티리얼의 voxel화 PS를 연다(40.5i절 VF5 — RendererVolumetricFogVoxelize.cpp). 실패면
     // 영어 이유다.
     const char* PrepareVolumetricFogVoxelizePass(const RenderMaterial& material,
@@ -2244,6 +2447,7 @@ private:
     MeshState* MeshStateOf(RenderMeshId mesh) noexcept;
     Result<ConstantBlock*> ViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> EditorViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    Result<ConstantBlock*> CustomDepthViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
     // 편집 pass(HitProxy·HitProxyTranslucent·EditorSelection)의 정점 입력 input 엔진 셰이더와
     // 열렸는가다.
     const PassShaders& EditorPassShaders(MeshPass pass, uint32 input) const noexcept {
@@ -2259,7 +2463,10 @@ private:
     // 장면의 SkyLight 상수 블록(30.2절 RS7a2 — 없으면 만든다)이다. 값은 PrepareSkyLight가 채운다.
     Result<ConstantBlock*> SkyLightConstantBlock(SceneBuffers& scene) noexcept;
     Result<ConstantBlock*> ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    Result<ConstantBlock*> TranslucentShadowConstantBlock(SceneBuffers& scene,
+                                                          usize index) noexcept;
     Result<ConstantBlock*> VoxelMaterialConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    Result<ConstantBlock*> PostMaterialConstantBlock(SceneBuffers& scene, usize index) noexcept;
     // view 상태의 이번 프레임 갱신 brick마다 겹친 행의 BasePass 묶음을 만든다(36.4b절 VC4a).
     // ranges는 갱신마다 batches 안 [시작, 끝)이다. indices는 그 묶음의 인스턴스 목록(그래프 버퍼로
     // 올린다)이다.
@@ -2374,6 +2581,8 @@ private:
     uint32 lastFrameDebugComposites_ = 0;
     // 마지막 장면 기록의 선택 외곽선 pass 수다(49.5절 SP-RN2b — 시험용).
     uint32 lastFrameSelectionOutlines_ = 0;
+    // 마지막 장면 기록에서 사슬에 그린 후처리 머티리얼 수다(51.9.6절 PP6c).
+    uint32 lastFramePostMaterials_ = 0;
     // 마지막 AddScenePasses의 노출 readback 요청·회수 수다(51.4.1절 PP1a — 시험·진단).
     uint32 lastFrameExposureReadbackRequests_ = 0;
     uint32 lastFrameExposureReadbacksCollected_ = 0;
@@ -2419,7 +2628,7 @@ private:
     // 표지다.
     AmbientCubemapCompositeShaders ambientCubemapComposite_;
     bool ambientCubemapCompositeMissingReported_ = false;
-    RenderTextureRef ambientCubemapReported_[PostSettings::MaxAmbientCubemaps];
+    TextureReportSet ambientCubemapReported_[PostSettings::MaxAmbientCubemaps];
     // rect light source texture atlas 채우기·필터(32.14.5절 RS9e2c)와 알림 마커다.
     RectLightAtlasShaders rectAtlas_;
     bool rectAtlasOpen_ = false;
@@ -2534,10 +2743,47 @@ private:
     TranslucencyLightingVolumeShaders translucencyLightingVolume_;
     bool translucencyLightingVolumeMissingReported_ = false;
     bool translucencyLightingVolumeUnsupportedReported_ = false;
+    // voxel 구 시각화 VS·PS(52.12절 TLV7a — 옛 쿠킹이면 열리지 않고, 켠 view에서 Error 한 번)다.
+    TranslucencyLightingVolumeVisualizeShaders translucencyLightingVolumeVisualize_;
+    bool translucencyLightingVolumeVisualizeMissingReported_ = false;
+    // debug 출력 CS 둘(52.12절 TLV7b2)과 셰이더 print 셰이더 일곱(TLV7b1)이다. 옛 쿠킹이면 열리지
+    // 않고, 쓰려는 view에서 Error 한 번이다.
+    TranslucencyLightingVolumeDebugShaders translucencyLightingVolumeDebug_;
+    DebugPrintShaders debugPrint_;
+    bool translucencyLightingVolumeDebugMissingReported_ = false;
+    // illuminance 노출 CS 둘(51.4.6절 PP1f4 — 옛 쿠킹이면 열리지 않고, 쓰려는 view에서 Error 한
+    // 번)이다.
+    ExposureIlluminanceShaders exposureIlluminance_;
+    bool exposureIlluminanceMissingReported_ = false;
+    // DOF 셰이더(51.5.9절 PP2d — 옛 쿠킹이면 열리지 않고, 쓰려는 view에서 Error 한 번)다.
+    DepthOfFieldShaders depthOfField_;
+    bool depthOfFieldMissingReported_ = false;
+    // motion blur 셰이더(51.6.7절 PP3c — 옛 쿠킹이면 열리지 않고, 쓰려는 view에서 Error 한 번)다.
+    MotionBlurShaders motionBlur_;
+    bool motionBlurMissingReported_ = false;
+    // 렌즈·필름 셰이더(51.7절 PP4)와, 쓸 수 없어 알린 텍스처(먼지 mask·vignette·grain 자리 순서)다.
+    PostLensShaders lens_;
+    bool lensMissingReported_ = false;
+    static constexpr uint32 LensTextureReportCount = 4;
+    TextureReportSet lensTexturesReported_[LensTextureReportCount];
+    // convolution bloom 셰이더(51.8.11절 PP5c)와, 쓸 수 없어 알린 커널 텍스처다.
+    ConvolutionBloomShaders convolutionBloom_;
+    bool convolutionBloomMissingReported_ = false;
+    TextureReportSet bloomKernelReported_;
+    // ACES 2.0 표(51.8.4절 PP5a)와, 쓸 수 없어 알린 색 보정 LUT 텍스처다.
+    AcesTransformTables acesTables_;
+    TextureReportSet colorLutsReported_[GradingLutSelection::MaxLuts];
+    // 렌즈 왜곡 셰이더(51.7.5절 PP4c)와, 왜곡할 수 없는 view를 이미 알렸는가다.
+    LensDistortionShaders lensDistortion_;
+    bool lensDistortionMissingReported_ = false;
+    bool lensDistortionProblemReported_ = false;
+    bool debugPrintMissingReported_ = false;
     // voxel 표지(52.11절 TLV5b2)를 장치가 그릴 수 없다고 알렸는가(한 번)다.
     bool translucencyVolumeMarkUnsupportedReported_ = false;
     // 표지 셰이더 없는 반투명 머티리얼을 알렸는가(한 번 — 52.11절 TLV5b3)다.
     bool translucencyVolumeMarkMaterialReported_ = false;
+    // 반투명 그림자 깊이 셰이더 없는 반투명 머티리얼을 알렸는가(한 번 — 52.12절 TLV6c2)다.
+    bool translucentShadowDepthMaterialReported_ = false;
     // 볼륨 구름 엔진 PS 둘(44.5b절 VC2 — 옛 쿠킹이면 열리지 않고, 쓰려는 view에서 Error 한 번)과
     // MSAA view에서 그리지 않음을 알렸는가(한 번)다.
     VolumetricCloudShaders volumetricCloud_;
@@ -2640,9 +2886,9 @@ private:
     // import가 거부한 cube(다른 cube가 올 때까지 sky light 없음 — 30.3절 RS7b5b)다.
     RenderTextureRef skyCubemapReported_;
     RenderTextureRef skyCubemapRejected_;
-    // 쓸 수 없다고 알린 마지막 노출 미터링 mask다(51.4.2절 PP1b3 — 같은 mask에는 Warning 한 번, 쓸
+    // 쓸 수 없다고 알린 노출 미터링 mask다(51.4.2절 PP1b3 — 같은 mask에는 Warning 한 번, 쓸
     // 수 있게 되면 비운다).
-    RenderTextureRef meterMaskReported_;
+    TextureReportSet meterMaskReported_;
     // 반사 capture의 같은 규칙이다(Ready 아님 Warning을 낸 cube, import가 거부한 cube — 거부한
     // cube의 capture는 다시 찍지 않는다, 30.3절 RS7b5c).
     RenderTextureRef captureCubemapReported_;
@@ -2662,6 +2908,13 @@ private:
     DistortionShaders distortion_;
     // 반투명 scene 공급의 장면 색 복사(28.7절 RS5f)다.
     SceneColorCopyShaders sceneColorCopy_;
+    // texture view가 없는 장치의 custom stencil 복사(51.9.5절 PP6b)와 셰이더 없음을 알렸는가다.
+    CustomStencilCopyShaders customStencilCopy_;
+    bool customStencilCopyMissingReported_ = false;
+    // 후처리 머티리얼(51.9.6절 PP6c)의 복사 셰이더 없음과, custom stencil 없는 스텐실 시험을
+    // 알렸는가다.
+    bool postMaterialCopyMissingReported_ = false;
+    bool postMaterialStencilReported_ = false;
     // 분리 반투명 합성(28.4.2절 RS5c3)이다.
     TranslucencyComposeShaders translucencyCompose_;
     // 반투명 holdout 초기화·합성(46.7절 HO4)이다.

@@ -34,8 +34,8 @@ struct TranslucentHoldoutRecord {
 
 // 초기화와 합성의 공통 몸체다. compose면 장면 색 alpha만 쓰고 대상을 읽어 들인다(Load), 아니면
 // 대상을 지운다.
-Result<void> AddTranslucentHoldoutPass(RenderGraph& graph, PipelineCache& cache,
-                                       ShaderSet& shaders, const TranslucentHoldoutShaders& opened,
+Result<void> AddTranslucentHoldoutPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                       const TranslucentHoldoutShaders& opened,
                                        const TranslucentHoldoutPassInputs& inputs,
                                        bool compose) noexcept {
     const char* what = compose ? "translucent holdout composition" : "translucent holdout init";
@@ -170,23 +170,23 @@ Result<void> OpenTranslucentHoldout(Allocator& allocator, ShaderSet& shaders,
 
     TranslucentHoldoutShaders opened;
     opened.vertexEntry = vertex.Value();
-    const shader::ShaderParameterLayout single =
+    const shader::ShaderParameterLayout& single =
         shader::ShaderParameterLayoutOf<TranslucentHoldoutInputParameters>();
-    const shader::ShaderParameterLayout msaa =
+    const shader::ShaderParameterLayout& msaa =
         shader::ShaderParameterLayoutOf<TranslucentHoldoutInputMsaaParameters>();
     if (auto pixels = OpenSampledFullscreenPixelShaders(
             allocator, shaders, slots, opened.vertexEntry,
-            {TranslucentHoldoutInitPixelType, single},
-            {TranslucentHoldoutInitMsaaPixelType, msaa}, "translucent holdout init", opened.init);
+            {TranslucentHoldoutInitPixelType, single}, {TranslucentHoldoutInitMsaaPixelType, msaa},
+            "translucent holdout init", opened.init);
         !pixels) {
         return pixels;
     }
 
-    if (auto pixels = OpenSampledFullscreenPixelShaders(
-            allocator, shaders, slots, opened.vertexEntry,
-            {TranslucentHoldoutComposePixelType, single},
-            {TranslucentHoldoutComposeMsaaPixelType, msaa}, "translucent holdout composition",
-            opened.compose);
+    if (auto pixels =
+            OpenSampledFullscreenPixelShaders(allocator, shaders, slots, opened.vertexEntry,
+                                              {TranslucentHoldoutComposePixelType, single},
+                                              {TranslucentHoldoutComposeMsaaPixelType, msaa},
+                                              "translucent holdout composition", opened.compose);
         !pixels) {
         return pixels;
     }

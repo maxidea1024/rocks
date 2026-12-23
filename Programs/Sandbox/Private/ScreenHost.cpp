@@ -22,11 +22,15 @@
 #include <Renderer/RendererSettings.h>
 #include <Renderer/TemporalUpscalerSelection.h>
 #include <Renderer/ViewResolution.h>
+#include <UiRender/UiHdrSettings.h>
 #include <UiWorld/GameViewportDpiScale.h>
 #include <UiWorld/GameViewportUi.h>
 #include <VulkanGraphics/VulkanDevice.h>
-#include <World/PostProcess/PostProcessVolumeBlending.h>
+#include <WorldIntegration/Materials/MaterialRenderCache.h>
+#include <WorldIntegration/Meshes/MeshRenderCache.h>
 #include <WorldIntegration/Rendering/PostProcessView.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
+#include <WorldIntegration/Rendering/SceneLoadsInFlight.h>
 #if SANDBOX_OPENGL
 #include <OpenGLGraphics/OpenGLDevice.h>
 #endif
@@ -403,8 +407,14 @@ Result<ScreenView> MakeScreenView(const CameraView& camera, uint32 width, uint32
     return Result<ScreenView>::Success(view);
 }
 
-bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera) noexcept {
-    auto found = client.WithInstance([&camera](GameInstance& instance) noexcept -> bool {
+bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera, render::ViewFade* fade,
+                      Array<PostProcessLayer>* postLayers) noexcept {
+    if (postLayers != nullptr) {
+        postLayers->Clear();
+    }
+
+    auto found = client.WithInstance([&camera, fade,
+                                      postLayers](GameInstance& instance) noexcept -> bool {
         World* world = instance.CurrentWorld();
         if (world == nullptr || instance.LocalPlayerCount() == 0) {
             return false;
@@ -424,7 +434,28 @@ bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera) noexcept {
         }
 
         auto view = world->With<CameraDirector>(
-            director.Value(), [](CameraDirector& value) noexcept { return value.View(); });
+            director.Value(), [fade, postLayers](CameraDirector& value) noexcept {
+                // UE ULocalPlayer::CalcSceneViewInitOptions와 같다.
+                if (fade != nullptr && value.FadeEnabled()) {
+                    const LinearColor& color = value.FadeColor();
+                    fade->overlayColor[0] = color.r;
+                    fade->overlayColor[1] = color.g;
+                    fade->overlayColor[2] = color.b;
+                    fade->overlayColor[3] =
+                        static_cast<float>(math::Clamp(value.FadeAmount(), 0.0, 1.0));
+                }
+
+                if (postLayers != nullptr) {
+                    if (auto collected = value.CollectPostProcessLayers(*postLayers); !collected) {
+                        Log::Error(LogSandboxScreen,
+                                   "Camera post process layers could not be collected ({Error}); "
+                                   "the scene draws without them",
+                                   ErrorCodeName(collected.Error()));
+                    }
+                }
+
+                return value.View();
+            });
         if (!view) {
             return false;
         }
@@ -490,8 +521,8 @@ ScreenHost::ScreenHost(Allocator& allocator, graphics::Device& device,
                        const render::EngineShaderHost& host,
                        const render::TemporalUpscalerRegistry* upscalers) noexcept
     : device_(device), renderer_(allocator, host, upscalers), lane_(allocator, device),
-      ui_(allocator, lane_, renderer_.Ui()), allocator_(allocator), inspectors_(allocator),
-      notices_(allocator) {
+      ui_(allocator, lane_, renderer_.Ui()), allocator_(allocator), scenePostLayers_(allocator),
+      inspectors_(allocator), notices_(allocator) {
     for (uint32& entry : engineEntries_) {
         entry = NoInspectorEntry;
     }
@@ -584,12 +615,17 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
     }
 
     CameraView camera;
+    sceneFade_ = render::ViewFade{};
+    scenePostLayers_.Clear();
     if (client != nullptr) {
-        (void)FindPlayerCamera(*client, camera);
+        (void)FindPlayerCamera(*client, camera, &sceneFade_, &scenePostLayers_);
     }
 
     auto view = MakeScreenView(camera, width_, height_);
-    const Span<const SceneObject> scene = hudOnly_ ? Span<const SceneObject>() : SandboxScene();
+    // 내장 큐브 장면은 게임 월드가 없는 화면 시험만 그린다. 월드가 있으면 Renderer 장면이 준비될
+    // 때까지 검은 화면이다(RenderBase 18.5절 1항).
+    const bool builtinScene = !hudOnly_ && scenes_ == nullptr;
+    const Span<const SceneObject> scene = builtinScene ? SandboxScene() : Span<const SceneObject>();
     FrameArena& arena = lane_.Arena(ticket.Value());
     auto items = arena.TryNewArray<ScreenItem>(scene.Size());
     if (!view || !items) {
@@ -641,9 +677,9 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
     }
 
     packet.items = items.Value();
-    packet.clear = hudOnly_ ? graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f}
-                            : graphics::ClearColor{SceneClearColor[0], SceneClearColor[1],
-                                                   SceneClearColor[2], 1.0f};
+    packet.clear = builtinScene ? graphics::ClearColor{SceneClearColor[0], SceneClearColor[1],
+                                                       SceneClearColor[2], 1.0f}
+                                : graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
     packet.tonemap = tonemap_;
     packet.capture = capture_;
     packet.captureSlot = captureSlot_;
@@ -679,6 +715,8 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         packet.terrain = render::TerrainRenderSettingsFromCVars();
         // 후처리 사슬 설정(Renderer 41.6c절 개정 606)도 같이 싣는다.
         packet.postChain = render::PostChainSettingsFromCVars();
+        UpdateHdrOutput();
+        contentReadyThisFrame_ = false;
         RenderSceneFrame frame;
         if (auto built = scenes_->BuildFrame(arena, &SceneViewOf, this, frame); built) {
             packet.scenes = frame.packets;
@@ -698,6 +736,12 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         lane_.SubmitFrame(Move(ticket.Value()), Move(packet), &RenderScreen).IsOk();
     if (scenesBuilt) {
         scenes_->Commit(submitted);
+    }
+
+    if (contentReadyThisFrame_ && !(scenesBuilt && submitted)) {
+        // 그리지 못한 프레임이다. 다음 프레임을 다시 첫 프레임으로 본다.
+        contentReady_ = false;
+        contentDrawn_ = false;
     }
 
     if (!submitted) {
@@ -784,6 +828,14 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
         host.upscalerQualityWarned_ = NumericLimits<uint32>::Max();
     }
 
+    // 렌즈 왜곡이 화면 가운데를 확대하는 만큼 더 촘촘하게 그린다(51.7.5절 PP4c — 설정
+    // render.lens_distortion.affect_screen_percentage).
+    render::FillViewLensSettings(out.lensSettings);
+    render::FillViewBloomSettings(out.bloomSettings);
+    const double tanHalfFov = math::Tan(math::DegreesToRadians(host.sceneCamera_.fov) * 0.5);
+    fraction *= render::LensDistortionResolutionScale(out.lensSettings, tanHalfFov,
+                                                      tanHalfFov * output.y / output.x, output);
+
     render::ScaledViewRect rect;
     if (!render::ScaleViewRect(IntVec2(0, 0), output, fraction, rect)) {
         if (host.screenPercentageWarned_ != percentage) {
@@ -802,6 +854,15 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     }
 
     out.id = render::ViewId{SlotHandle{0, 1}};
+    // 톤 매핑 LUT 설정과 카메라 fade(Docs/Design/Renderer 51.8.2절 PP5a)다.
+    render::FillViewColorSettings(out.colorSettings);
+    // 창이 HDR로 나오면 view도 그 화면에 맞춘다(51.8.17절). 갈무리는 SDR 그림이라 view도 SDR로
+    // 그린다.
+    const ui::UiWindowOutput window = host.capture_.IsNull()
+                                          ? host.ui_.LaneRenderer().WindowOutput(host.surface_)
+                                          : ui::UiWindowOutput{};
+    render::FillViewDisplayOutput(out.displayOutput, window.IsHdr() ? &window.display : nullptr);
+    out.fade = host.sceneFade_;
     out.cameraLocation = host.sceneCamera_.location;
     out.cameraRotation = host.sceneCamera_.rotation;
     out.horizontalFov = math::DegreesToRadians(host.sceneCamera_.fov);
@@ -843,6 +904,12 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     out.preExposureOverride = render::PreExposureOverrideSetting();
     // 노출 설정(51.4.6절 PP1f1·PP1f2 — render.eye_adaptation.*·render.auto_exposure.*)이다.
     render::FillViewExposureSettings(out.exposureSettings);
+    render::FillViewDepthOfFieldSettings(out.depthOfFieldSettings);
+    // 게임 화면은 매 프레임 이어서 갱신되므로 motion blur를 그린다(51.6.2절 PP3).
+    render::FillViewMotionBlurSettings(out.motionBlurSettings);
+    render::FillViewCustomDepthSettings(out.customDepthSettings);
+    render::FillViewPostMaterialSettings(out.postMaterialSettings);
+    out.realtimeUpdate = true;
     // 산란 해상도·passthrough 문턱은 설정
     // render.subsurface.half_res·subpixel_threshold다(32.8.3절).
     out.subsurfaceHalfRes = render::SubsurfaceHalfResSetting();
@@ -861,17 +928,61 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     out.translucencyStandardSeparated = render::TranslucencyStandardSeparatedSetting();
     // AfterDOF·AfterMotionBlur 분리 반투명은 설정 render.translucency.separate다(28.4.2절 RS5c3).
     out.translucencySeparate = render::TranslucencySeparateSetting();
-    host.ApplyPostProcessVolumes(world, out);
+    out.translucencyAutoBeforeDepthOfField = render::TranslucencyAutoBeforeDepthOfFieldSetting();
+    host.ApplyPostProcess(world, out);
+    if (host.SceneContentStarting(world)) {
+        // 빈 화면에 맞춘 노출을 이어받지 않는다(Docs/Design/Renderer 51.4.1절). Fixed인 동안에는
+        // 노출 readback이 없어 내용이 준비된 다음 프레임도 새 view처럼 배율 1에서 시작한다.
+        out.cut = true;
+        out.preExposureMode = render::PreExposureMode::Fixed;
+        out.preExposure = 1.0f;
+    }
+
     return 1;
 }
 
-void ScreenHost::ApplyPostProcessVolumes(World& world, render::ViewDesc& out) noexcept {
-    // 카메라 위치의 후처리 볼륨을 엔진 기본값 위에 섞어 view 후처리에 싣는다(Docs/Design/
-    // EngineRuntime 28.4.1절 — UE FSceneView::StartFinalPostprocessSettings). 실패하면 이번
-    // 프레임은 볼륨 없이 그리고 원인을 알린다.
-    PostProcessSettings blended;
+bool ScreenHost::SceneContentStarting(World& world) noexcept {
+    const auto* scene = world.GetSubsystem<RenderSceneSubsystem>();
+    if (scene == nullptr || sceneCaches_ == nullptr) {
+        return false;
+    }
+
+    if (scene->SceneId() != contentScene_) {
+        contentScene_ = scene->SceneId();
+        contentReady_ = false;
+        contentDrawn_ = false;
+        contentLoadSeen_ = false;
+    }
+
+    const bool loading = cache_ != nullptr && SceneLoadsInFlight(*sceneCaches_, *cache_);
+    contentLoadSeen_ = contentLoadSeen_ || loading;
+    if (loading && !contentDrawn_) {
+        contentReady_ = false;
+    }
+
+    if (contentReady_) {
+        return false;
+    }
+
+    if (!loading) {
+        contentReady_ = true;
+        contentReadyThisFrame_ = true;
+        // 메시가 없는 장면(지형·하늘만)은 광원이나 지형이 들어온 뒤 끝난 로드가 첫 내용이다.
+        const bool meshes = sceneCaches_->Meshes().CountIn(MeshRenderState::Ready) != 0;
+        const bool anyPrimitives = scene->LivePrimitives() != 0 || scene->PendingPrimitives() != 0;
+        const bool otherContent = scene->LiveLights() != 0 || scene->LiveTerrainComponents() != 0;
+        contentDrawn_ = meshes || (contentLoadSeen_ && !anyPrimitives && otherContent);
+    }
+
+    return true;
+}
+
+void ScreenHost::ApplyPostProcess(World& world, render::ViewDesc& out) noexcept {
+    // 프로젝트 기본값 → 카메라 위치의 볼륨 → 카메라 층(숫자 설정과 텍스처·커브)을 view 후처리에
+    // 싣는다(Docs/Design/Renderer 51.9.4절 — UE FSceneView::StartFinalPostprocessSettings와
+    // ULocalPlayer::CalcSceneView). 실패하면 이번 프레임은 볼륨 없이 그리고 원인을 알린다.
     const Result<uint32> applied =
-        BlendPostProcessVolumes(world, allocator_, out.cameraLocation, blended);
+        ApplyWorldPostProcessToView(world, allocator_, scenePostLayers_.View(), out);
     const ErrorCode error = applied ? ErrorCode::None : applied.Error();
     if (error != postVolumeError_) {
         postVolumeError_ = error;
@@ -893,18 +1004,16 @@ void ScreenHost::ApplyPostProcessVolumes(World& world, render::ViewDesc& out) no
         Log::Info(LogSandboxScreen, "Post process volumes at the camera: {Count}",
                   postVolumeCount_);
     }
+}
 
-    const PostProcessViewApply result = ApplyPostProcessToView(blended, out.post);
-    if (result.unsupported != postVolumeUnsupported_ ||
-        result.firstUnsupported != postVolumeUnsupportedName_) {
-        postVolumeUnsupported_ = result.unsupported;
-        postVolumeUnsupportedName_ = result.firstUnsupported;
-        if (result.unsupported != 0) {
-            Log::Warning(LogSandboxScreen,
-                         "{Count} post process volume overrides have no renderer support yet "
-                         "and are ignored (first: {Name})",
-                         result.unsupported, result.firstUnsupported);
-        }
+void ScreenHost::UpdateHdrOutput() noexcept {
+    const ui::UiHdrOutputSettings settings = ui::ReadUiHdrOutput(
+        render::HdrOutputSetting(), render::HdrPaperWhiteSetting(), ui::UiHdrEncoding::Hdr10);
+    if (auto applied = ui_.SetHdrOutput(settings); !applied && !hdrOutputWarned_) {
+        hdrOutputWarned_ = true;
+        Log::Warning(LogSandboxScreen,
+                     "The high dynamic range settings of the window could not be applied: {Error}",
+                     ErrorCodeName(applied.Error()));
     }
 }
 
@@ -1368,6 +1477,15 @@ void ScreenHost::BlockFrames() noexcept {
     if (started_) {
         lane_.BlockFrames();
     }
+}
+
+Result<void> ScreenHost::FinishFrames() noexcept {
+    if (!started_) {
+        return Result<void>::Success();
+    }
+
+    lane_.BlockFrames();
+    return lane_.WaitFramesIdle();
 }
 
 Result<void> ScreenHost::WaitFramesIdle() noexcept {
