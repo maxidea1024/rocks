@@ -263,6 +263,38 @@ Guid TypeLease::NotifyTarget(uint32 index) const noexcept {
     return record->notifyIds[index];
 }
 
+uint32 TypeLease::NetFieldCount() const noexcept {
+    const auto* record = static_cast<TypeRegistry::Record*>(record_);
+    if (!record) {
+        platform::Fatal("TypeLease::NetFieldCount called on an empty lease");
+    }
+
+    return record->netFieldCount;
+}
+
+uint32 TypeLease::NetFieldIndex(Guid fieldId) const noexcept {
+    const auto* record = static_cast<TypeRegistry::Record*>(record_);
+    if (!record) {
+        platform::Fatal("TypeLease::NetFieldIndex called on an empty lease");
+    }
+
+    if (record->netFieldCount == 0) {
+        return NetFieldIndexNone;
+    }
+
+    const usize index = SortedFieldIndex(*record, fieldId);
+    return index != NoField ? record->netNumbers[index] : NetFieldIndexNone;
+}
+
+usize TypeLease::NetFieldAt(uint32 number) const noexcept {
+    const auto* record = static_cast<TypeRegistry::Record*>(record_);
+    if (!record || number >= record->netFieldCount) {
+        platform::Fatal("TypeLease::NetFieldAt called on an empty lease or out of range");
+    }
+
+    return record->netFields[number];
+}
+
 const RuntimeEventOps* TypeLease::EventOps(usize schemaIndex) const& noexcept {
     const auto* record = static_cast<TypeRegistry::Record*>(record_);
     if (!record || record->kind != TypeKind::Class || schemaIndex >= record->schema.fields.Size()) {

@@ -44,6 +44,9 @@ struct NetValueShape {
     const RuntimeContainerOps* container = nullptr;
     // StaticArray의 원소 수다.
     uint32 elementCount = 0;
+    // 리플렉션이 정한 컨테이너의 원소 수 상한(MaxElements)이다. 0이면 없다. NetMaxCount가 이보다 클
+    // 수 없고, 기본 상한보다 작으면 이것이 상한이다.
+    uint32 maxElements = 0;
     // struct 멤버의 주소를 구한다. struct의 children에만 필요하다.
     void* (*address)(void* structValue) noexcept = nullptr;
     Span<const NetValueShape> children{};

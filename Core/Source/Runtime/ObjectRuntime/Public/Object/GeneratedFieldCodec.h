@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/TypeTraits.h>
+#include <Object/ContainerValueOps.h>
 #include <Object/StaticArrayFieldCodec.h>
 #include <Object/ValueCopy.h>
 
@@ -255,6 +256,7 @@ RuntimeStructFieldOps StructFieldOps(Guid fieldId,
     ops.path = path;
     ops.address = &StructMemberAddress<Owner, MemberPointer>;
     ops.value = CopyableValueOps<Member>();
+    ops.container = ContainerOpsOf<Member>();
     if constexpr (InstancedStructField<Member>::Supported) {
         ops.instancedContent = &InstancedContentAddress<Member>;
     }

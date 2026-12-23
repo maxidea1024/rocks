@@ -768,6 +768,7 @@ internal static partial class CppEmitter
         EmitSetterOf(type, native, Line);
         EmitGetterOf(type, native, Line);
         EmitApplyOf(type, native, Line);
+        EmitOnReplicatedOf(type, native, Line);
         EmitEditHooks(native, Line);
         EmitCookedLevelDataHook(native, Line);
         // Sparks 재정의 대리 클래스(ScriptRuntime 40장 a-D5)는 Ops()가 그 연산을 싣기 전에 정의한다.
@@ -824,7 +825,9 @@ internal static partial class CppEmitter
                 string member = $"&::{field.Owner}::{field.Name}";
                 // Notify 필드는 멤버 저장소 thunk를 끝 칸에 싣는다(readStaged·keyNativeType 뒤 — Docs/Design/ChangeNotification.ko.md
                 // CN-D10). Registry 참조·컨테이너 API가 받은 멤버 주소로 통지할 필드를 찾는다.
-                string storage = field.Spec.Notify ? $", detail::FieldStorage<{native}, {member}>" : "";
+                // 복제 필드도 싣는다(값을 이 주소에서 읽는다 — Docs/Design/GameNetworking 6.16절).
+                bool replicated = field.Spec.Net.Replicated;
+                string storage = field.Spec.Notify || replicated ? $", detail::FieldStorage<{native}, {member}>" : "";
                 // 생성 setter thunk(Docs/Design/ChangeNotification.ko.md CN-D14)는 storage 뒤 끝 칸이다. 이 클래스가 선언한 ROCKS_SETTER
                 // 필드만 채운다 — 상속 필드는 등록이 기반 레코드의 함수표에서 물려받는다(기반의 생성 헤더가 이 소스에 보이지 않을 수 있다).
                 string setter = HasGeneratedSetter(type, field) ? $", GeneratedType<{native}>::template SetterOf<{member}>()" : "";
@@ -840,6 +843,18 @@ internal static partial class CppEmitter
                     bool hasGetter = field.Owner == type.Name && field.Spec.Getter.Length != 0;
                     setter = (setter.Length == 0 ? ", nullptr" : setter) + (hasGetter ? "" : ", nullptr") +
                         $", GeneratedType<{native}>::template ApplyOf<{member}>()";
+                }
+
+                // 복제 필드의 컨테이너 연산과 OnReplicated thunk(GameNetworking 6.16절)는 apply 뒤 끝 칸이다. thunk는 이 클래스가 선언한 필드만
+                // 채운다(상속 필드는 등록이 물려받는다).
+                bool notified = field.Owner == type.Name && field.Spec.Net.OnReplicated.Length != 0;
+                if (replicated && (field.HasElement || notified))
+                {
+                    // 지금까지 채운 setter·getter·apply 칸 수다(상속 필드는 셋 다 비어 있다).
+                    int filled = setter.Length == 0 ? 0 : field.Spec.Apply.Length != 0 ? 3 : field.Spec.Getter.Length != 0 ? 2 : 1;
+                    setter += string.Concat(Enumerable.Repeat(", nullptr", 3 - filled)) +
+                        (field.HasElement ? $", detail::ContainerOpsOf<decltype(::{field.Owner}::{field.Name})>()" : ", nullptr") +
+                        (notified ? $", GeneratedType<{native}>::template OnReplicatedOf<{member}>()" : "");
                 }
 
                 Body($"{{{GuidValue(field.Id)},");
@@ -1865,6 +1880,59 @@ internal static partial class CppEmitter
         Line("}");
     }
 
+    // 멤버 → OnReplicated 함수 표다(Docs/Design/GameNetworking 6.9·6.16절 — RuntimeFieldOps::onReplicated, 클라이언트가 받은 값을 넣은 뒤 부른다).
+    // 이 클래스가 선언한 필드만이고 함수 모양은 셋 가운데 하나여야 한다(RMC3504 — 없는 이름·오버로드가 겹치는 것도 잡는다). 그 밖의 멤버는 nullptr다.
+    private static void EmitOnReplicatedOf(ClassModel type, string native, Action<string> Line)
+    {
+        FieldModel[] notified = [.. type.OwnFields.Where(own => own.Spec.Net.OnReplicated.Length != 0)];
+        if (notified.Length == 0)
+        {
+            return;
+        }
+
+        Line("template <auto Member>");
+        Line("static const RuntimeReplicatedHandler* OnReplicatedOf() noexcept {");
+        foreach (FieldModel field in notified)
+        {
+            string function = field.Spec.Net.OnReplicated;
+            string plain = $"static_cast<void (Self::*)() noexcept>(&Self::{function})";
+            string reference = $"static_cast<void (Self::*)(const Value&) noexcept>(&Self::{function})";
+            string copy = $"static_cast<void (Self::*)(Value) noexcept>(&Self::{function})";
+            string message = $"RMC3504: {native[2..]}::{field.Name} OnReplicated {function} must be exactly one of void {function}() noexcept, " +
+                $"void {function}(const T& previous) noexcept or void {function}(T previous) noexcept";
+            List<string> lines =
+            [
+                $"if constexpr (::rocks::detail::SameMemberV<Member, &{native}::{field.Name}>) {{",
+                $"return []<class Self = {native}>() noexcept -> const RuntimeReplicatedHandler* {{",
+                $"using Value = decltype({native}::{field.Name});",
+                $"constexpr bool TakesNothing = requires {{ {plain}; }};",
+                $"constexpr bool TakesReference = requires {{ {reference}; }};",
+                $"constexpr bool TakesCopy = requires {{ {copy}; }};",
+                $"static_assert(int{{TakesNothing}} + int{{TakesReference}} + int{{TakesCopy}} == 1, \"{message}\");",
+                "static constexpr RuntimeReplicatedHandler Handler{",
+                "+[](Object& object, const void* previous) noexcept {",
+                "(void)previous;",
+                "auto& self = static_cast<Self&>(object);",
+                $"if constexpr (requires {{ {plain}; }}) {{",
+                $"(self.*{plain})();",
+                $"}} else if constexpr (requires {{ {reference}; }}) {{",
+                $"(self.*{reference})(*static_cast<const Value*>(previous));",
+                $"}} else if constexpr (requires {{ {copy}; }}) {{",
+                $"(self.*{copy})(*static_cast<const Value*>(previous));",
+                "}",
+                "},",
+                "!TakesNothing};",
+                "return &Handler;",
+                "}();",
+                "}"
+            ];
+            Line(Guard(field, string.Join("\n", lines)));
+        }
+
+        Line("return nullptr;");
+        Line("}");
+    }
+
     // 편집 hook 감지다(Docs/Design/ChangeNotification.ko.md CN-D17·CN-D27·CN-D30·CN-D31 — 에디터 데이터 빌드만). 이름 찾기가 기반 체인의 가장 가까운 선언을 고르고
     // GeneratedType<C>(C의 friend) 안이라 C의 private hook도 부른다. 편집 형식(EditChange·EditQuery·UndoEvent·EditCompanions·NativeEditDataWriter·NativeEditDataReader)을 const 참조·참조·rvalue 참조로 받는
     // 호출이 (const 없는 객체로) 되면 hook이고, 멤버 함수 포인터를 계약 형식(반환·매개변수·const·noexcept 그대로)으로 바꿀 수 있어야 한다 — 아니면 RMC2906
@@ -2114,6 +2182,15 @@ internal static partial class CppEmitter
             Line(Guard(field, $"#if {EditorDataCondition}\n{block}\n#endif"));
         }
 
+        // 복제 지정자 블록이다(Docs/Design/GameNetworking 6.16절 — 모든 조합에 있다).
+        for (int fieldIndex = 0; fieldIndex < type.Fields.Count; ++fieldIndex)
+        {
+            if (!type.Fields[fieldIndex].Spec.Net.IsEmpty)
+            {
+                Line(Guard(type.Fields[fieldIndex], $"static const FieldNetMeta rocksFieldNet{fieldIndex}{NetSpecifiers.Initializer(type.Fields[fieldIndex], View)};"));
+            }
+        }
+
         OpenFieldTable(type.Fields, Line);
         Line("static const FieldSchema fields[] = {");
         for (int fieldIndex = 0; fieldIndex < type.Fields.Count; ++fieldIndex)
@@ -2136,9 +2213,12 @@ internal static partial class CppEmitter
             string labels = $"{FieldEditorPointer(field, fieldIndex)}, {View(field.Spec.DisplayName)}, {View(field.Spec.ToolName)}";
             string? keyId = field.KeyHasTargetType ? field.KeyReferenceId : null;
             string key = field.IsMap ? $", {{ValueKind::{field.KeyKind}, {GuidValue(keyId)}}}" : "";
+            // net은 key·eventParameters 뒤 끝 칸이다.
+            string net = field.Spec.Net.IsEmpty ? "" : $"{(field.IsMap ? "" : $", {NoType}")}, {{}}, &rocksFieldNet{fieldIndex}";
+            string noElement = net.Length == 0 ? "" : $", {NoType}, 0u";
             Line(Guard(field, field.HasElement
-                ? $"{head}{{ValueKind::{field.Kind}, Guid{{}}}}, {labels}, {{ValueKind::{field.ElementKind}, {GuidValue(targetId)}}}, {field.MaxElements}u{key}}},"
-                : $"{head}{{ValueKind::{field.Kind}, {GuidValue(targetId)}}}, {labels}}},"));
+                ? $"{head}{{ValueKind::{field.Kind}, Guid{{}}}}, {labels}, {{ValueKind::{field.ElementKind}, {GuidValue(targetId)}}}, {field.MaxElements}u{key}{net}}},"
+                : $"{head}{{ValueKind::{field.Kind}, {GuidValue(targetId)}}}, {labels}{noElement}{net}}},"));
         }
 
         Line("};");

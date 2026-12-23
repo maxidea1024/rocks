@@ -13,6 +13,6 @@ public sealed class NetReplication : EngineModuleRules
     // ObjectRuntime: value kinds, object handles and container value operations.
     protected override string[] PublicDependencies => ["NetBase", "ObjectRuntime"];
 
-    // Schema hashes are BLAKE3.
-    protected override string[] PrivateDependencies => ["ContentHashing"];
+    // Schema hashes are BLAKE3. CoreTypeBindings: the type ids of the math types that have their own encodings.
+    protected override string[] PrivateDependencies => ["ContentHashing", "CoreTypeBindings"];
 }

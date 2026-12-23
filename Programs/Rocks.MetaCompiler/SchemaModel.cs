@@ -41,6 +41,10 @@ internal sealed class FieldModel
 
     public required PropertySpec Spec { get; init; }
 
+    // 선언한 클래스의 Replicated 필드 가운데 선언 순서다(Docs/Design/GameNetworking 6.16절 — FieldNetMeta::order). 이 모듈 필드는
+    // NetSpecifiers.Validate가, import 필드는 descriptor가 채운다.
+    public uint NetOrder { get; set; }
+
     // 값 종류(ValueKind 이름)다. 배열 필드는 "Array", Optional 필드는 "Optional", Map·Set 필드는 "Map"·"Set"이고 원소·내부·값 종류는
     // ElementKind, Map 키 종류는 KeyKind다.
     public string Kind { get; set; } = "Opaque";

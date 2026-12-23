@@ -39,6 +39,8 @@ struct FieldNetMeta {
     bool split = false;
     // NetRange가 있다. 정수는 integer…, 실수는 real… 칸을 쓴다.
     bool hasRange = false;
+    // 선언한 클래스의 복제 필드 가운데 선언 순서다. 필드 번호를 정한다(기반 클래스의 필드가 앞).
+    uint32 order = 0;
     // NetGroup 이름이다. 비어 있으면 그룹이 없다.
     Span<const char> group{};
     // 정수 범위의 가장 작은 값(부호 있는 타입이면 2의 보수 bit 그대로)과 폭(최대 − 최소)이다.

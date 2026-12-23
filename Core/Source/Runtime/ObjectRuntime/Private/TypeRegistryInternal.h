@@ -79,6 +79,12 @@ struct TypeRegistry::Record {
     Guid* notifyIds = nullptr;
     uint32* notifyOrder = nullptr;
     uint32 notifyCount = 0;
+    // 복제 필드 표다(Docs/Design/GameNetworking 6.16절 — 클래스만): netFields는 복제 번호 → schema
+    // 위치, netNumbers는 schema 위치 → 복제 번호(아니면 NetFieldIndexNone)다. 같은 블록이고 복제
+    // 필드가 없으면 둘 다 null이다.
+    uint32* netFields = nullptr;
+    uint32* netNumbers = nullptr;
+    uint32 netFieldCount = 0;
     // 클래스 기본값 슬롯이다(null = 아직 없음). acquire로 읽고 생성 잠금(defaultsGate_) 안에서
     // release로 한 번만 게시한다(TypeLease::ResolveClassDefaults).
     ClassDefaultsState* defaults = nullptr;

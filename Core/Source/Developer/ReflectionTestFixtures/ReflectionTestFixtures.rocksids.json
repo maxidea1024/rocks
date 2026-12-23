@@ -5172,6 +5172,230 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedBits::open",
+      "id": "51c8c89a4704440db90d120e0ae84249",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedHit::bones",
+      "id": "fb8f499ce0194db9984356c156c2776a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedHit::damage",
+      "id": "5a208538bda74d3cad454e91096e88a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedHit::note",
+      "id": "d7af0ec5251e4772b065a33e53619d72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedHit::point",
+      "id": "d2f6954136a74337b0f64fd99cab4e58",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModel::aim",
+      "id": "5ed136963f034630a2b64291edb57d47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModel::alertness",
+      "id": "e9175bc176134fb19cab031141541c24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModel::ammo",
+      "id": "4aa6b88969ac455c8b244c159ff76b3a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModel::caption",
+      "id": "193b47bef3b64bd29cd7955c609e7dba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModel::facing",
+      "id": "57cba89684c1426389784297446d5ed8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModel::health",
+      "id": "8745cc0ccd3d4828a39a92205c8f6b29",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModel::hits",
+      "id": "75e9405452774e65bf467a84a761a794",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModel::lastHit",
+      "id": "aaece380e5aa44e7b69dde46fae0dc4f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModel::local",
+      "id": "682dc06fa47a4e8797faec1d9aa65184",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModel::look",
+      "id": "9d2b87bc11424ec5a0bbc4167e5fb16d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModel::marker",
+      "id": "b8e17a3f851c4c32ae53b6b5da7cc49d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModel::names",
+      "id": "6fc4e480048249f6b071cf08fc158b5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModel::partner",
+      "id": "113ce37a044842cc9dc4e4315285fd35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModel::placement",
+      "id": "e82048b321a448d1886b82e6bcfb7365",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModel::scores",
+      "id": "c5d3344fbbdb40c3afbbf3c7a43d1ed0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModel::slots",
+      "id": "08453dda7c694cc084223555babf8260",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModel::splitHit",
+      "id": "c530b0af8d004bfb9608e90a707eb164",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModel::stance",
+      "id": "bf1162d113a649358cc57d89cb8e4616",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModel::tags",
+      "id": "905a8aafd3c84116997e036235fed99d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModel::team",
+      "id": "26fd2dbb092e47f6953ab8dd6a3ce7db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModel::title",
+      "id": "74ecce87a8bf4151a5d4f6af81e05393",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModel::velocity",
+      "id": "52a67e9218e74e0dbf8d3f4475d91ebb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModelChild::armored",
+      "id": "1a541a83d9de40c1903d427003a894f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedModelChild::shield",
+      "id": "13baee6fea9b4826b10c21b726c0b0ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedOwner::count",
+      "id": "a31e0554e45e4752931362e9044ebb46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedOwner::model",
+      "id": "0bb5c64931174fa090938a1a0e0f262b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedSwitch::bits",
+      "id": "e6fa935b5d454f6097aa2868e8d5e4ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ResultTarget::hits",
       "id": "58c53750e5ab40ed9bab3d0e90a199c2",
       "aliases": [],
@@ -8970,6 +9194,55 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::RefMapTarget",
       "id": "6220af7fde0f48ee9383a9dfc79c240c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedBits",
+      "id": "d605124782a74173896cdb1d34b53792",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedHit",
+      "id": "457767019eae4f6fbb7e3a134ac3cb28",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedModel",
+      "id": "ee9d068cb62c4f9385ff8e6561e3f4eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedModelChild",
+      "id": "db8ee8149e4d4c8185c0276bb29f8e5f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedOwner",
+      "id": "1941a8a6313f4afcaa676750565fbfc7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedStance",
+      "id": "554879a546b0463b8ac23a333d5569bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedSwitch",
+      "id": "47c49b62c1f24eea8b905c44b86c10e3",
       "aliases": [],
       "retired": false
     },

@@ -1,0 +1,177 @@
+using System.Text.Json;
+using Rocks.Tooling.Common;
+
+namespace Rocks.ToolTests;
+
+// meta 시험 중 복제 지정자다(ROCKS_PROPERTY(Replicated, Net…) — Docs/Design/GameNetworking 6.2·6.16절): 생성 schema의 FieldNetMeta와 함수표 칸,
+// descriptor의 net 칸, 생성 코드 컴파일, 거부 사례(RMC3500–3505).
+internal static partial class MetaTests
+{
+    private const string NetPreamble = "#include <Meta/Annotations.h>\n#include <Object/ObjectRefs.h>\n#include <Object/Object.h>\n#include <Object/Event.h>\n" +
+        "#include <Object/InstancedStruct.h>\n#include <Core/Containers/Array.h>\n#include <Core/Text/String.h>\n#include <Core/Math/Vector3.h>\nnamespace probe {\n";
+
+    // 복제 멤버를 둔 클래스 Value의 원본이다.
+    private static string NetValue(string members, string extra = "") =>
+        NetPreamble + extra + "ROCKS_CLASS()\nclass Value : public rocks::Object {\nROCKS_GENERATED_BODY()\npublic:\n" + members + "\n};\n}\n";
+
+    private static string NetStruct(string members) =>
+        NetPreamble + "ROCKS_STRUCT()\nstruct Leaf {\nROCKS_GENERATED_BODY()\n" + members + "\n};\n}\n";
+
+    private static string NetNumber(string specifiers, string type = "rocks::int32") =>
+        NetValue($"ROCKS_PROPERTY({specifiers}) {type} value = 0;");
+
+    private static void RegisterNetSpecifiers(MetaContext context)
+    {
+        var (suite, options, actualEnvironment, generator, compiler) = context;
+        suite.Add("Meta.NetSpecifiers", async () =>
+        {
+            using Probe probe = new(options, actualEnvironment, generator, compiler);
+            await probe.GenerateAsync(NetPreamble +
+                "ROCKS_STRUCT()\nstruct Leaf {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY(NetRange = \"-5..5\") rocks::int8 low = 0;\nROCKS_PROPERTY() rocks::int32 plain = 0;\n};\n" +
+                "ROCKS_CLASS()\nclass Value : public rocks::Object {\nROCKS_GENERATED_BODY()\npublic:\n" +
+                "explicit Value(rocks::Allocator& allocator) noexcept : items(allocator) {}\n" +
+                "ROCKS_PROPERTY(Replicated, OnReplicated = \"OnZeta\", NetRange = \"-9223372036854775808..9223372036854775807\") rocks::int64 zeta = 0;\n" +
+                "ROCKS_PROPERTY() rocks::int32 local = 0;\n" +
+                "ROCKS_PROPERTY(Replicated, NetCondition = \"OwnerOnly\", NetGroup = \"Team\", NetRange = \"0..1\", NetPrecision = 0.25) float alpha = 0;\n" +
+                "ROCKS_PROPERTY(Replicated, OnReplicated = \"OnItems\", NetMaxCount = 5) rocks::Array<rocks::int32> items;\n" +
+                "ROCKS_PROPERTY(Replicated, NetSplit) Leaf leaf;\n" +
+                "ROCKS_PROPERTY(Replicated, Predicted, Transient) bool jump = false;\n" +
+                "private:\nvoid OnZeta(rocks::int64) noexcept {}\nvoid OnItems(const rocks::Array<rocks::int32>&) noexcept {}\n};\n" +
+                "ROCKS_CLASS()\nclass Child : public Value {\nROCKS_GENERATED_BODY()\npublic:\n" +
+                "explicit Child(rocks::Allocator& allocator) noexcept : Value(allocator) {}\n" +
+                "ROCKS_PROPERTY(Replicated, OnReplicated = \"OnExtra\") rocks::int32 extra = 0;\nvoid OnExtra() noexcept {}\n};\n}\n");
+            using (JsonDocument descriptor = JsonDocument.Parse(File.ReadAllBytes(probe.Descriptor)))
+            {
+                JsonElement Net(string type, string name) => DescriptorType(descriptor, type).GetProperty("fields").EnumerateArray()
+                    .Single(field => field.GetProperty("name").GetString() == name).GetProperty("net");
+                Verify.Equal(JsonValueKind.Null, Net("probe::Value", "local").ValueKind, "plain field has no net block");
+                Verify.Equal(JsonValueKind.Null, Net("probe::Leaf", "plain").ValueKind, "plain member has no net block");
+                Verify.That(!Net("probe::Leaf", "low").GetProperty("replicated").GetBoolean(), "a member is not replicated on its own");
+                // 순서는 복제 필드만 선언 순서로 센다.
+                Verify.Equal(0u, Net("probe::Value", "zeta").GetProperty("order").GetUInt32(), "zeta order");
+                Verify.Equal(1u, Net("probe::Value", "alpha").GetProperty("order").GetUInt32(), "alpha order");
+                Verify.Equal(4u, Net("probe::Value", "jump").GetProperty("order").GetUInt32(), "jump order");
+                Verify.Equal(4u, Net("probe::Child", "jump").GetProperty("order").GetUInt32(), "inherited order");
+                Verify.Equal(0u, Net("probe::Child", "extra").GetProperty("order").GetUInt32(), "own order starts at zero");
+                Verify.Equal("0.25", Net("probe::Value", "alpha").GetProperty("precision").GetString(), "precision token");
+            }
+
+            string generated = Compact(probe.GeneratedText());
+            foreach (string expected in new[]
+            {
+                "{.hasRange=true,.integerMinimum=0x8000000000000000ull,.integerSpan=18446744073709551615ull}",
+                ".condition=NetFieldCondition::OwnerOnly,.hasRange=true,.order=1u,.group=Span<constchar>(\"Team\",4),.realMinimum=0.0,.realMaximum=1.0,.precision=0.25}",
+                ".order=2u,.maxCount=5u}",
+                ".split=true,.order=3u}",
+                ".predicted=true,.order=4u}",
+                "detail::ContainerOpsOf<decltype(::probe::Value::items)>()",
+                "OnReplicatedOf<&::probe::Value::zeta>()"
+            })
+            {
+                Verify.That(generated.Contains(expected, StringComparison.Ordinal), "generated code missing " + expected + "\n" + generated);
+            }
+
+            ProcessResult compiled = await probe.CompileGeneratedAsync();
+            Verify.Equal(0, compiled.ExitCode, "generated code compiles: " + compiled.StdOut + compiled.StdErr);
+        });
+
+        // 자기 방식이 있는 수학 타입의 지정자다. 미러와 필드를 한 모듈에 둔다.
+        const string Vec3Field = " rocks::Vec3 aim;\n};\n}\n";
+        const string Vec3Class = "ROCKS_CLASS()\nclass Value : public rocks::Object {\nROCKS_GENERATED_BODY()\npublic:\n";
+        suite.Add("Meta.NetMathSpecifiers", async () =>
+        {
+            using Probe probe = new(options, actualEnvironment, generator, compiler, BindsModule);
+            foreach (string accepted in new[]
+            {
+                "Replicated", "Replicated, NetPrecision = 0.01", "Replicated, NetQuantize = \"Full\"",
+                "Replicated, NetQuantize = \"Direction\"", "Replicated, NetQuantize = \"Direction\", NetBits = 4"
+            })
+            {
+                await probe.GenerateAsync(BindsPreamble + BindsVec3 + Vec3Class + "ROCKS_PROPERTY(" + accepted + ")" + Vec3Field);
+            }
+
+            foreach (string rejected in new[]
+            {
+                "Replicated, NetRange = \"0..1\", NetPrecision = 0.1", "Replicated, NetBits = 8", "Replicated, NetQuantize = \"Full\", NetBits = 8",
+                "Replicated, NetQuantize = \"Direction\", NetPrecision = 0.1", "Replicated, NetMaxCount = 3"
+            })
+            {
+                await probe.RejectAsync(BindsPreamble + BindsVec3 + Vec3Class + "ROCKS_PROPERTY(" + rejected + ")" + Vec3Field, "RMC3502", "Net");
+            }
+        });
+
+        // 값(RMC3500).
+        AddRejectGroup(context, "Meta.NetSpecifierValues", [
+            NetNumber("Replicated, NetCondition = \"Owner\""),
+            NetNumber("Replicated, NetCondition = \"\""),
+            NetNumber("Replicated, NetQuantize = \"Half\""),
+            NetNumber("Replicated, NetRange = \"0-10\""),
+            NetNumber("Replicated, NetRange = \"0..\""),
+            NetNumber("Replicated, NetRange = \"10..0\""),
+            NetNumber("Replicated, NetRange = \"3..3\""),
+            NetNumber("Replicated, NetRange = \"1..0\", NetPrecision = 0.1", "float"),
+            NetNumber("Replicated, NetPrecision = 0", "float"),
+            NetNumber("Replicated, NetPrecision = -0.5", "float"),
+            NetNumber("Replicated, NetBits = 3"),
+            NetNumber("Replicated, NetBits = 21"),
+            NetNumber("Replicated, NetMaxCount = 0"),
+            NetNumber("Replicated, NetMaxCount = 65536"),
+            NetNumber("Replicated, NetGroup = \"red team\"")],
+            "RMC3500", "Net");
+        AddRejectGroup(context, "Meta.NetOnReplicatedName", [NetNumber("Replicated, OnReplicated = \"On Value\"")], "RMC3500", "OnReplicated");
+
+        // 자리(RMC3501).
+        AddRejectGroup(context, "Meta.NetSpecifierPlacement", [
+            NetNumber("NetRange = \"0..10\""),
+            NetNumber("Predicted"),
+            NetStruct("ROCKS_PROPERTY(Replicated) rocks::int32 count = 0;"),
+            NetStruct("ROCKS_PROPERTY(NetCondition = \"OwnerOnly\") rocks::int32 count = 0;"),
+            NetValue("ROCKS_PROPERTY(Replicated) rocks::uint8 open : 1 = 0;"),
+            NetValue("explicit Value(rocks::Allocator& allocator) noexcept : changed(allocator) {}\nROCKS_PROPERTY(Replicated) rocks::Event<> changed;"),
+            NetValue(EditorDataOpen + "ROCKS_PROPERTY(EditorOnly, Replicated) rocks::int32 count = 0;\n#endif")],
+            "RMC3501", "replicated");
+
+        // 종류와 폭(RMC3502).
+        const string Leaf = "ROCKS_STRUCT()\nstruct Leaf {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY() float x = 0;\n};\n";
+        const string Counted = "explicit Value(rocks::Allocator& allocator) noexcept : items(allocator) {}\n";
+        AddRejectGroup(context, "Meta.NetSpecifierKinds", [
+            NetNumber("Replicated, NetRange = \"0..300\"", "rocks::uint8"),
+            NetNumber("Replicated, NetRange = \"-1..3\"", "rocks::uint32"),
+            NetNumber("Replicated, NetRange = \"0..1.5\""),
+            NetNumber("Replicated, NetRange = \"0..1\"", "float"),
+            NetNumber("Replicated, NetRange = \"0..1e39\", NetPrecision = 1e31", "float"),
+            NetNumber("Replicated, NetRange = \"0..10000000000\", NetPrecision = 1", "double"),
+            NetNumber("Replicated, NetPrecision = 0.5"),
+            NetNumber("Replicated, NetQuantize = \"Direction\"", "float"),
+            NetNumber("Replicated, NetBits = 8"),
+            NetNumber("Replicated, NetMaxCount = 8"),
+            NetValue("ROCKS_PROPERTY(Replicated, NetRange = \"0..1\") bool value = false;"),
+            NetValue("ROCKS_PROPERTY(Replicated, NetPrecision = 0.1) Leaf value;", Leaf),
+            NetValue(Counted + "ROCKS_PROPERTY(Replicated, MaxElements = 4, NetMaxCount = 5) rocks::Array<rocks::int32> items;"),
+            NetValue("ROCKS_PROPERTY(Replicated) rocks::InstancedStruct<> value;")],
+            "RMC3502", "");
+
+        // 함께 쓸 수 없는 지정자(RMC3503).
+        AddRejectGroup(context, "Meta.NetSpecifierCombinations", [
+            NetNumber("Replicated, Predicted, NetCondition = \"SkipOwner\""),
+            NetNumber("Replicated, Predicted, NetCondition = \"InitialOnly\""),
+            NetNumber("Replicated, Predicted, NetGroup = \"Team\""),
+            NetNumber("Replicated, NetSplit")],
+            "RMC3503", "");
+
+        // 수(RMC3505).
+        string Many(int count, string specifiers) => string.Concat(Enumerable.Range(0, count)
+            .Select(index => $"ROCKS_PROPERTY({specifiers.Replace("#", index.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal)}) bool f{index} = false;\n"));
+        AddRejectGroup(context, "Meta.NetSpecifierCounts", [
+            NetValue(Many(257, "Replicated")),
+            NetValue(Many(9, "Replicated, NetGroup = \"G#\""))],
+            "RMC3505", "at most");
+
+        // OnReplicated의 모양(RMC3504)은 생성 코드의 검증 컴파일이 본다.
+        string[] wrongFunctions = ["", "void OnValue(rocks::int64) noexcept {}", "void OnValue() {}", "rocks::int32 OnValue() noexcept { return 0; }",
+            "void OnValue() noexcept {}\nvoid OnValue(rocks::int32) noexcept {}"];
+        AddRejectGroup(context, "Meta.NetOnReplicatedShape",
+            wrongFunctions.Select(function => NetValue("ROCKS_PROPERTY(Replicated, OnReplicated = \"OnValue\") rocks::int32 value = 0;\n" + function)),
+            "RMC3504", "must be exactly one of");
+    }
+}

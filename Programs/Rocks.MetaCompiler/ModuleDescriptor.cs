@@ -47,7 +47,9 @@ internal static class ModuleDescriptor
     // 파생 모듈의 상속 함수가 flag를 잃지 않고, reader가 치트 조합을 다시 본다.
     // 23: 필드 flags BindInput·BindOutput·BindContext·BindOptional(binding 용도 — Docs/Design/StateTree/07-PropertyBinding.ko.md 7.3절). 파생 모듈이
     // 상속 필드를 schema에 다시 실을 때 flag를 잃지 않는다.
-    internal const int DescriptorSchema = 23;
+    // 24: 필드 net(복제 지정자와 선언 순서 — Docs/Design/GameNetworking 6.16절). 파생 모듈이 상속 필드의 복제 블록을 같은 값으로 낸다(등록이
+    // 대조한다). OnReplicated는 싣지 않는다(기반의 함수표에서 물려받는다).
+    internal const int DescriptorSchema = 24;
 
     private static readonly string[] FieldEditorKeys =
         ["exposure", "scope", "help", "flags", "min", "max", "sliderMin", "sliderMax", "step", "sliderExponent", "units", "elementTitle", "displayAfter",
@@ -450,7 +452,7 @@ internal static class ModuleDescriptor
 
     private static readonly string[] FieldKeys =
         ["owner", "name", "id", "fieldKind", "value", "element", "key", "flags", "toolName", "category", "displayName", "maxElements", "bitfield", "assetBundles",
-            "scriptName", "editor"];
+            "scriptName", "editor", "net"];
 
     // 이벤트 필드 항목이다(값 형식 칸 대신 인자 params — 칸마다 함수 매개변수 칸과 flags(ObjectHandle)). flags는 Transient →
     // EditorOnly → DuplicateTransient → NonTryoutDuplicateTransient → SaveGame → ScriptAssignable 순서다. scriptName은 노출 이벤트의 최종
@@ -724,6 +726,7 @@ internal static class ModuleDescriptor
             // Sparks 스크립트 이름 지정(ScriptName — 없으면 "")이다. 파생 모듈이 상속 필드의 Sparks 이름 겹침을 본다(SparksBinding B5).
             json.WriteString("scriptName", field.Spec.ScriptName);
             WriteFieldEditor(json, field.Spec.Editor);
+            NetSpecifiers.Write(json, field);
             json.WriteEndObject();
         }
 
@@ -1252,10 +1255,12 @@ internal static class ModuleDescriptor
                     throw Invalid($"owner of struct field {name}::{fieldName}");
                 }
 
+                NetFieldSpec net = NetSpecifiers.Read(field, isStruct, Invalid, out uint netOrder);
                 fields.Add(new FieldModel
                 {
                     Id = Hex(field.GetProperty("id"), Invalid),
                     Site = new(descriptorPath, 1),
+                    NetOrder = netOrder,
                     Name = fieldName,
                     Owner = owner,
                     NativeSpelling = "",
@@ -1284,7 +1289,8 @@ internal static class ModuleDescriptor
                         BindOutput = fieldFlags.Contains("BindOutput"),
                         BindContext = fieldFlags.Contains("BindContext"),
                         BindOptional = fieldFlags.Contains("BindOptional"),
-                        Editor = ReadFieldEditor(field, Invalid)
+                        Editor = ReadFieldEditor(field, Invalid),
+                        Net = net
                     },
                     Kind = kind,
                     ElementKind = elementKind,

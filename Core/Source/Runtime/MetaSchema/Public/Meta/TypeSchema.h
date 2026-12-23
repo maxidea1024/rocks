@@ -4,6 +4,7 @@
 #include <Core/Assert.h>
 #include <Core/Containers/Span.h>
 #include <Meta/EditorMetadata.h>
+#include <Meta/FieldNetMeta.h>
 
 namespace rocks {
 
@@ -651,6 +652,10 @@ struct FieldSchema {
     // BindingFrame<Args...>와 같은 배치). 이벤트가 아닌 필드는 비어 있어야 한다. 등록이 깊게
     // 복사한다.
     Span<const ParameterSchema> eventParameters{};
+    // 복제 지정자다(Docs/Design/GameNetworking 6.2·6.16절). 클래스 필드는 `Replicated`일 때만,
+    // struct 멤버는 값 지정자(NetRange·NetPrecision·NetQuantize·NetBits·NetMaxCount)가 있을 때만
+    // null이 아니다. 등록이 깊게 복사하고, 상속 필드는 기반과 같아야 한다.
+    const FieldNetMeta* net = nullptr;
 };
 
 // field의 편집 블록 범주 경로다(Docs/Design/EditorMetadata 1.1절 — 블록이 없거나 편집 데이터가
@@ -838,6 +843,9 @@ inline constexpr uint32 MaxNotifyTargets = 4096;
 
 // 통지 번호가 없음을 나타낸다(TypeLease::NotifyIndex — 그 타입의 통지 대상이 아니다).
 inline constexpr uint32 NotifyIndexNone = NumericLimits<uint32>::Max();
+
+// 복제 번호가 없음을 나타낸다(TypeLease::NetFieldIndex — 복제 필드가 아니다).
+inline constexpr uint32 NetFieldIndexNone = NumericLimits<uint32>::Max();
 
 // 한 함수의 매개변수 수 상한이다(UE UFunction::NumParms와 같이 작은 정수 — 등록 검사·생성 검사).
 inline constexpr usize MaxFunctionParameters = 16;

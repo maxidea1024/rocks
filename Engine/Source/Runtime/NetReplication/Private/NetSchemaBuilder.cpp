@@ -712,7 +712,14 @@ Result<void> NetSchemaBuilder::BuildContainer(uint32 index, const NetValueShape&
 
         SetCell(node, static_cast<uint32>(total), alignment, entryBits * node.maxCount);
     } else {
-        node.maxCount = meta.maxCount != 0 ? meta.maxCount : NetDefaultElementCount;
+        if (shape.maxElements != 0 && meta.maxCount > shape.maxElements) {
+            return Fail(ErrorCode::InvalidArgument, "NetMaxCount is larger than MaxElements");
+        }
+
+        const uint32 fallback = shape.maxElements != 0 && shape.maxElements < NetDefaultElementCount
+                                    ? shape.maxElements
+                                    : NetDefaultElementCount;
+        node.maxCount = meta.maxCount != 0 ? meta.maxCount : fallback;
         node.hasBlocks = true;
         SetCell<NetStateBlock*>(node, NetBitsForRange(node.maxCount) + entryBits * node.maxCount);
     }
