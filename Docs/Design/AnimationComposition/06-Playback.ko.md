@@ -8,7 +8,7 @@
 struct AnimationCompositionBlendOverride {
     float time = 0.25f;              // 초
     BlendEasing easing = BlendEasing::Hermite;
-    SoftObjectRef<FloatCurveAsset> customCurve;   // Custom이면 이미 로드돼 있어야 한다
+    AssetId customCurve;             // Custom이면 이미 로드된 FloatCurveAsset이어야 한다
 };
 
 enum class AnimationCompositionBlendPhase : uint8 { In, AutoOut, Stopped };
@@ -32,9 +32,15 @@ struct AnimationCompositionPlayOptions {
     Optional<AnimationCompositionResume> resume;           // 있으면 blendIn은 비워야 한다
 };
 
+// 재생기의 상태(6.8절 AnimationCompositionPlayStatus)에 로드 대기를 더한 값이다.
+struct AnimationCompositionStatus : AnimationCompositionPlayStatus {
+    bool loading = false;                         // 참이면 asset, playRate, paused만 뜻이 있다
+};
+
 Result<AnimationCompositionHandle> PlayAnimationComposition(
     const SoftObjectRef<AnimationComposition>& composition,
     const AnimationCompositionPlayOptions& options = {});
+Result<void> PreloadAnimationComposition(const SoftObjectRef<AnimationComposition>& composition);
 Result<AnimationCompositionHandle> PlayClipInSlot(
     const SoftObjectRef<AnimationClip>& clip, Name slot, const ClipInSlotOptions& options = {});
 
@@ -61,7 +67,8 @@ AnimationCompositionHandle ActiveAnimationComposition(Name slotGroup) const;
 ```
 
 - 시작 섹션과 시작 위치를 함께 주면 위치가 그 섹션 안에 있어야 한다. 아니면 오류다.
-- 블렌드 곡선을 `Custom`으로 바꿔 넘겼는데 커브가 로드돼 있지 않으면 오류다. 다른 곡선으로 바꿔 쓰지 않는다.
+- 블렌드 곡선을 `Custom`으로 바꿔 넘겼는데 커브가 로드돼 있지 않으면 `NotReady` 오류다. 다른 곡선으로 바꿔 쓰지 않는다. 커브는 부른 순간에 사본을 만들므로 그 뒤에는 놓아도 된다. `SoftObjectRef` 대신 `AssetId`로 받는 까닭은 설정 값이 할당기 없이 만들어지고 복사돼야 하기 때문이다.
+- `resume`의 블렌드가 `Custom`인데 커브가 비어 있으면 에셋의 같은 방향 블렌드에 있는 커브를 쓴다. 다른 블렌드에서 커브가 비어 있으면 오류다.
 - `resume`으로 이어받은 재생은 `Started`를 내지만, 이미 지나간 `BlendedIn`과 `BlendingOut`은 내지 않는다. 블렌드 아웃 중인 재생을 이어받으면 활성이 아니므로 다른 재생을 끊지 않는다.
 - 재생 배율에 에셋의 `rateScale`을 곱한 값은 유한해야 한다. 둘이 각각 유한해도 곱이 넘칠 수 있으므로 재생할 때와 배율을 바꿀 때 곱한 값을 검사하고, 넘치면 오류다.
 - 핸들은 프로세스 전체에서 겹치지 않는 64비트 번호를 담는다. 다른 컴포넌트의 핸들을 넣으면 오류가 나고, 옛 재생의 통지가 새 재생과 섞이지 않는다.
@@ -181,7 +188,7 @@ while (player.NextNotice(notice)) { /* 처리기 */ }             // 6
 
 - 컴포넌트는 에셋마다 항목 하나를 갖는다. 항목에는 lease, 재생 자료(여러 컴포넌트가 나눠 읽는다), 이 메시와의 연결이 있다. 같은 에셋을 여러 번 재생해도 항목은 하나다.
 - 재생이 끝나도 항목을 놓지 않는다. 연속 공격처럼 같은 컴포지션을 되풀이할 때 다시 읽지 않고 바로 시작하기 위해서다.
-- 항목은 32개까지다(`ComponentAnimationCompositionSlotCount`). 가득 차면 재생이나 대기에 쓰이지 않는 것 가운데 가장 오래전에 쓴 것을 놓는다. 모두 쓰이는 중이면 재생은 오류다.
+- 항목은 32개까지다(`ComponentAnimationCompositionSlotCount`). 가득 차면 기다리는 재생이 없는 것 가운데 가장 오래전에 쓴 것을 놓는다. 진행 중인 재생은 재생 자료를 스스로 쥐고 있으므로 항목을 놓아도 이어진다. 모두 기다리는 중이면 재생은 `CapacityExceeded` 오류다.
 - 항목이 없어도 에셋이 이미 상주해 있으면(다른 컴포넌트나 게임이 lease를 쥐고 있으면) 그 호출 안에서 시작한다. `ComponentAssetLoader`에 상주 에셋을 바로 얻는 함수 `AcquireResident`를 더한다.
 - `PreloadAnimationComposition(composition)`은 재생하지 않고 항목만 만든다.
 
@@ -190,18 +197,22 @@ while (player.NextNotice(notice)) { /* 처리기 */ }             // 6
 - 컴포지션과 메시가 모두 로드돼야 시작한다. 메시를 기다리는 동안도 `Loading`이다.
 - 컴포지션의 스켈레톤이 메시와 다르면 시작하지 않는다. 바로 알 수 있으면 오류를 돌려주고, 기다린 뒤면 `NotStarted`다. 섹션이나 위치가 잘못된 경우도 같다.
 - `enableAnimation`이 꺼져 있거나 등록되지 않았거나 다른 컴포넌트의 pose를 따르는 중이면 재생은 `Unsupported` 오류다. 이런 컴포넌트는 애니메이션 시간을 진행하지 않으므로, 받아들이면 재생이 조용히 멈춰 있게 된다.
+- 메시 참조가 비어 있거나 메시를 로드하지 못한 컴포넌트에서 재생하면 `NotReady` 오류다. 기다리는 동안 메시 로드가 실패하면 `NotStarted`(`LoadFailed`)다. 오지 않을 메시를 끝없이 기다리지 않는다.
 - `animationMode`와는 상관없다. 단일 클립이 있으면 그 위에, 없으면 참조 pose 위에 재생한다.
 
 | `NotStarted`의 이유 | 뜻 |
 |---|---|
 | `Stopped` | 기다리는 동안 정지했다 |
 | `Replaced` | 같은 그룹의 새 재생이 대신했다 |
-| `LoadFailed` | 에셋을 로드하거나 읽지 못했다 |
+| `LoadFailed` | 컴포지션이나 메시를 로드하거나 읽지 못했다. 시작할 때 메모리가 모자란 것도 포함한다 |
 | `SkeletonMismatch` | 메시와 스켈레톤이 다르다 |
 | `InvalidOptions` | 로드하고 보니 섹션, 위치, 블렌드가 잘못됐다 |
 | `ComponentReset` | 메시를 바꿨거나 컴포넌트를 해제했다 |
 
-슬롯 그룹은 로드해야 알 수 있다. 그래서 "같은 그룹"은 두 재생의 그룹을 모두 알 때 판단한다. 기다리던 재생이 시작할 수 있게 됐을 때 같은 그룹에 더 나중에 요청한 재생이 있으면 `Replaced`로 끝낸다. 나중 요청이 `stopOthersInGroup`을 끈 것이면 세지 않는다.
+슬롯 그룹은 로드해야 알 수 있다. 그래서 "같은 그룹"은 두 재생의 그룹을 모두 알 때 판단한다. 기다리던 재생이 시작할 수 있게 됐을 때 같은 그룹에 더 나중에 요청한 재생이 있으면 `Replaced`로 끝낸다. 나중 요청이 `stopOthersInGroup`을 끈 것이면 세지 않는다. 나중 요청이 먼저 시작했으면 그 재생이 이미 끝났어도 센다.
+
+- `StopAnimationCompositionsInGroup`은 기다리는 재생에도 걸린다. 그룹을 이미 알면 바로 취소하고, 모르면 적어 두었다가 그룹이 같다고 밝혀지면 시작하지 않고 `Stopped`로 끝낸다.
+- 메시가 준비돼 여러 재생이 한꺼번에 시작할 수 있게 되면 요청한 순서로 시작한다.
 
 **진행**
 
@@ -212,12 +223,16 @@ while (player.NextNotice(notice)) { /* 처리기 */ }             // 6
 **처리기를 부르는 규칙**
 
 - 이벤트는 `clipEvent`로 낸다. `SkeletalMeshClipEvent`에 재생 핸들을 더한다. 단일 클립이면 빈 핸들이다.
+- 한 프레임의 처리는 시간을 진행할 때 시작해 통지를 모두 낼 때 끝난다. 그 사이에 단일 클립의 처리기가 조작 함수를 불러도 결과는 컴포지션의 차례에 나온다.
 - 꺼내 가는 반복문은 한 번에 하나만 돈다. 처리기 안에서 부른 조작 함수가 만든 것은 바깥 반복문이 이어서 낸다. 처리기 밖에서 부른 조작 함수는 그 안에서 모두 낸다.
-- `Started`와 `NotStarted`는 재생기를 거치지 않고 컴포넌트가 바로 낸다. 처리기 안에서도 그렇다.
+- `Started`와 `NotStarted`는 재생기를 거치지 않고 컴포넌트가 바로 낸다. 처리기 안에서도 그렇다. `Started`는 그 재생의 첫 통지이고, 새 재생에 끊긴 재생의 `BlendingOut`보다 먼저다.
+- 한 번에 내는 통지는 1024개까지다. `SectionChanged` 처리기가 늘 섹션을 옮기면 끝나지 않기 때문이다. 넘으면 Error를 내고 나머지는 다음 프레임에 낸다. 버리지 않는다.
+- `allAnimationCompositionsEnded`는 마지막 재생의 `Ended`를 낸 뒤, 진행 중인 재생이 하나도 없으면 낸다. 기다리는 재생은 시작하지 않았으므로 세지 않는다. UE와 같다.
 - 처리기가 컴포넌트를 파괴했으면 구간 이벤트의 끝과 `Ended`, `NotStarted`만 낸다.
 
 **끝내기**
 
 - 다른 메시로 바꾸거나 등록을 해제하면 모든 재생을 바로 끝내고 기다리던 것을 취소한다. UE도 메시를 바꾸면 애니메이션 인스턴스를 새로 만들면서 montage를 끝낸다.
 - World가 철거되는 중이면 처리기를 부르지 않는다. 단일 클립의 이벤트와 같다.
+- 같은 메시의 사본만 새로 온 경우(다시 로드)에도 연결이 옛 사본의 것이므로 진행 중인 재생을 끝낸다. 기다리던 재생은 새 사본으로 이어서 기다린다.
 - `enableAnimation`을 끄면 멈춘 채로 있다가 다시 켜면 이어진다.
