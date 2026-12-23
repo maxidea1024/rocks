@@ -148,7 +148,7 @@ LightBakeSession::Run::~Run() {
     cancelSource.Cancel();
     thread.Stop();
     publisher.Discard();
-    progress.Finish(ProgressOutcome::Cancelled);
+    (void)progress.Finish(ProgressOutcome::Cancelled);
 }
 
 Result<void> LightBakeSession::Run::Start(World& world, const LightBakeRequest& request) noexcept {
@@ -160,9 +160,8 @@ Result<void> LightBakeSession::Run::Start(World& world, const LightBakeRequest& 
     }
 
     // 저장할 때 쓰는 잠금을 몇 시간 뒤가 아니라 지금 본다.
-    if (request.outputDirectory.IsEmpty() &&
-        (request.lock == nullptr ||
-         !request.lock->IsHeldFor(request.assets->Packages().Index()->Layout()))) {
+    if (request.lock != nullptr &&
+        !request.lock->IsHeldFor(request.assets->Packages().Index()->Layout())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -406,7 +405,8 @@ Result<void> LightBakeSession::Run::StartDisabled() noexcept {
         return Finish(LightBakeResult::Succeeded);
     }
 
-    return BeginPublisher();
+    auto opened = OpenPublisher();
+    return opened ? Result<void>::Success() : Result<void>::Failure(opened.Error());
 }
 
 Result<void> LightBakeSession::Run::StartBaking(const LightBakeRequest& request) noexcept {
@@ -479,15 +479,41 @@ Result<void> LightBakeSession::Run::UpdateBaking() noexcept {
     progress.FinishStage(bake_session::BakeSessionStage::Bake);
     state = LightBakeState::Assembling;
     outcome.atlases = static_cast<uint32>(thread.Atlases().Size());
-    if (auto begun = IsWritingOnly() ? writer.Open(outputDirectory.View()) : BeginPublisher();
-        !begun) {
-        return begun;
+    if (IsWritingOnly()) {
+        if (auto opened = writer.Open(outputDirectory.View()); !opened) {
+            return opened;
+        }
     }
 
     return UpdateAssembling();
 }
 
-Result<void> LightBakeSession::Run::BeginPublisher() noexcept {
+bool LightBakeSession::Run::NeedsLock() const noexcept {
+    const bool isSaving =
+        state == LightBakeState::Assembling || state == LightBakeState::Publishing;
+    return isSaving && lock == nullptr && !IsWritingOnly();
+}
+
+Result<void> LightBakeSession::Run::SetLock(const AssetDatabaseLock& held) noexcept {
+    if (!NeedsLock() || !held.IsHeldFor(assets->Packages().Index()->Layout())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    lock = &held;
+    // 잠금을 기다린 시간은 저장한 시간이 아니다.
+    (void)TakeStageTime();
+    return Result<void>::Success();
+}
+
+Result<bool> LightBakeSession::Run::OpenPublisher() noexcept {
+    if (isPublisherOpen) {
+        return Result<bool>::Success(true);
+    }
+
+    if (lock == nullptr) {
+        return Result<bool>::Success(false);
+    }
+
     BakePublishDesc desc;
     desc.assets = assets;
     desc.lock = lock;
@@ -496,12 +522,31 @@ Result<void> LightBakeSession::Run::BeginPublisher() noexcept {
     desc.atlases = thread.Atlases();
     desc.entries = thread.Entries();
     desc.depthMaps = thread.DepthMaps();
-    return publisher.Begin(desc);
+    if (auto begun = publisher.Begin(desc); !begun) {
+        return Result<bool>::Failure(begun.Error());
+    }
+
+    isPublisherOpen = true;
+    return Result<bool>::Success(true);
 }
 
 Result<void> LightBakeSession::Run::UpdateAssembling() noexcept {
     if (cancel.IsCancellationRequested()) {
         return Finish(LightBakeResult::Cancelled);
+    }
+
+    if (!IsWritingOnly()) {
+        auto opened = OpenPublisher();
+        if (!opened) {
+            return Result<void>::Failure(opened.Error());
+        }
+
+        if (!opened.Value()) {
+            // 스레드가 실패했으면 저장할 것이 없으므로 잠금을 기다리지 않는다.
+            const bool hasFailed = thread.Phase() == bake_session::BakeThreadPhase::Done &&
+                                   thread.Outcome().status != BakeWorkerRunStatus::Ok;
+            return hasFailed ? EndWithThread() : Result<void>::Success();
+        }
     }
 
     if (images.IsEmpty()) {
@@ -554,6 +599,17 @@ Result<void> LightBakeSession::Run::StartPublishing() noexcept {
 }
 
 Result<void> LightBakeSession::Run::UpdatePublishing(World* world) noexcept {
+    // 구운 조명을 끈 레벨은 여기서 처음 잠금을 기다린다.
+    auto opened = OpenPublisher();
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
+    }
+
+    if (!opened.Value()) {
+        return cancel.IsCancellationRequested() ? Finish(LightBakeResult::Cancelled)
+                                                : Result<void>::Success();
+    }
+
     const usize levelCount = publisher.Levels().Size();
     if (!isApplyPending) {
         if (cancel.IsCancellationRequested()) {
@@ -648,7 +704,9 @@ Result<void> LightBakeSession::Run::Finish(LightBakeResult result, ErrorCode err
         folder.Delete();
     }
 
-    progress.Finish(ProgressOutcomeOf(result));
+    const ProgressOutcome ended = ProgressOutcomeOf(result);
+    const ProgressTaskId task = progress.Finish(ended);
+    outcome.failedTask = ended == ProgressOutcome::Failed ? task : NoProgressTask;
     return collected;
 }
 

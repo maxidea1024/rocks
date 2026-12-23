@@ -48,10 +48,31 @@ Result<void> LightBakeSession::Update(World* world) noexcept {
     return updated;
 }
 
+bool LightBakeSession::NeedsLock() const noexcept {
+    return run_.Get() != nullptr && run_->NeedsLock();
+}
+
+Result<void> LightBakeSession::SetLock(const AssetDatabaseLock& lock) noexcept {
+    return run_.Get() != nullptr ? run_->SetLock(lock)
+                                 : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+void LightBakeSession::Fail(ErrorCode error) noexcept {
+    if (run_.Get() != nullptr) {
+        // 오류는 보고에 있다.
+        (void)run_->Fail(error);
+        CloseIfFinished();
+    }
+}
+
 void LightBakeSession::Cancel() noexcept {
     if (run_.Get() != nullptr) {
         run_->cancelSource.Cancel();
     }
+}
+
+bool LightBakeSession::IsCancelRequested() const noexcept {
+    return run_.Get() != nullptr && run_->IsCancelRequested();
 }
 
 LightBakeState LightBakeSession::State() const noexcept {

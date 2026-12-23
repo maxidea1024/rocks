@@ -231,8 +231,10 @@ public abstract class TestsModule : ModuleRules
         // EditorBackend level session test support, compile Sparks sources (test only, SR-D1) and write program folders with the script game
         // test support.
         // The shell WorldSettings class tests (Docs/Design/RocksStrata section 41.3) resolve the project class from a Config test fixture context.
-        ["EditorFramework"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "ScriptGame", "ScriptRuntime", "ScriptWorld",
-            "SparksCompiler", "WorldTestFixtures"],
+        // The shell lighting build tests (Docs/Design/Ignis section 14.16.10) register the types a lighting build reads, copy the host target
+        // profile and make a lighting data asset.
+        ["EditorFramework"] = ["AssetCooker", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Material", "ScriptGame", "ScriptRuntime",
+            "ScriptWorld", "SparksCompiler", "StaticLighting", "Terrain", "WorldTestFixtures"],
         ["Engine"] = ["ConfigTestFixtures", "WorldTestFixtures"],
         // The renderer settings tests register the renderer CVars in a Config test fixture context (Docs/Design/Renderer section 22.9.2).
         // The OS file drop target round trip (Docs/Design/UiToolkit section 36.9).
@@ -381,7 +383,7 @@ public abstract class TestsModule : ModuleRules
             "LevelAssetsEditor", "Material", "MaterialSchema", "Mesh", "MeshSource", "MeshTools", "NodeGraph", "Prefab", "PrefabEditor", "ProductAssetHooks",
             "StaticLighting", "StaticLightingTypes", "Texture", "World", "WorldIntegration"],
         ["Ignis"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "D3D12Graphics", "Graphics", "GraphicsTypes",
-            "IgnisRunner", "LevelAssets", "LevelAssetsEditor", "Material", "MaterialRuntime", "Mesh", "MeshSource", "MeshTools", "RenderData", "RendererShaders", "ShaderCompiler", "StaticLightingWorld", "Terrain", "Texture", "World",
+            "IgnisRunner", "ObjectSerialization", "LevelAssets", "LevelAssetsEditor", "Material", "MaterialRuntime", "Mesh", "MeshSource", "MeshTools", "RenderData", "RendererShaders", "ShaderCompiler", "StaticLightingWorld", "Terrain", "Texture", "World",
             "WorldIntegration"],
         // The terrain editor drag merge tests (Docs/Design/Terrain section 5.7, TN2d4c2) turn the project setting
         // TerrainSettings::updateEditLayersDuringInteractiveChanges on through a config fixture (ConfigTestSupportSource). The world

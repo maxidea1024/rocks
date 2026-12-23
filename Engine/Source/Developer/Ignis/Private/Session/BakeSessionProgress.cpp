@@ -91,7 +91,8 @@ void BakeSessionProgress::FinishStage(BakeSessionStage stage) noexcept {
     }
 }
 
-void BakeSessionProgress::Finish(ProgressOutcome outcome) noexcept {
+ProgressTaskId BakeSessionProgress::Finish(ProgressOutcome outcome) noexcept {
+    const ProgressTaskId top = task_.IsValid() ? task_.Id() : Task(BakeSessionStage::Extract);
     for (ProgressTaskHandle& stage : stages_) {
         if (stage.IsValid()) {
             (void)stage.Finish(outcome);
@@ -103,6 +104,8 @@ void BakeSessionProgress::Finish(ProgressOutcome outcome) noexcept {
         (void)task_.Finish(outcome);
         task_ = ProgressTaskHandle();
     }
+
+    return top;
 }
 
 } // namespace rocks::bake_session

@@ -3,6 +3,7 @@
 #include "BakeLevels.h"
 #include "ExtractMeshUse.h"
 #include "ExtractState.h"
+#include "IsComponent.h"
 #include "LightValues.h"
 
 #include <Core/Math/MathUtility.h>
@@ -75,12 +76,6 @@ bool InBuildSet(Span<const ObjectHandle> buildLevels, ObjectHandle level) noexce
     }
 
     return false;
-}
-
-// handle이 T(또는 파생)인지다. 파생 먼저 가르는 순서는 부르는 쪽이 정한다.
-template <class T>
-bool IsA(World& world, ObjectHandle handle) noexcept {
-    return world.Resolve<T>(handle).IsOk();
 }
 
 // 3 × 3 부분의 행을 수정 Gram-Schmidt로 직교화해 shear를 없앤다(행 길이·X 방향은 둔다 — UE

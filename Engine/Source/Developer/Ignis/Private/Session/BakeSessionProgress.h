@@ -32,8 +32,8 @@ public:
     void Report(BakeSessionStage stage, uint64 done, uint64 total) noexcept;
     void FinishStage(BakeSessionStage stage) noexcept;
 
-    // 남은 작업을 모두 끝낸다.
-    void Finish(ProgressOutcome outcome) noexcept;
+    // 남은 작업을 모두 끝낸다. 끝낸 최상위 작업을 돌려준다. 없으면 NoProgressTask다.
+    ProgressTaskId Finish(ProgressOutcome outcome) noexcept;
 
 private:
     // 하위 작업이 먼저 사라지게 뒤에 둔다.

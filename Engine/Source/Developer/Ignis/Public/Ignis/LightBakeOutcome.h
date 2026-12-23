@@ -6,6 +6,7 @@
 #include <Ignis/BakePublishLevelResult.h>
 #include <Ignis/LightBakeLevelStatistics.h>
 #include <Ignis/LightBakeResult.h>
+#include <Progress/ProgressTypes.h>
 
 namespace rocks {
 
@@ -28,6 +29,9 @@ struct ROCKS_IGNIS_API LightBakeOutcome {
     Array<AssetId> staleLevels;
     // 진단으로 나타낼 수 없는 실패다: 메모리 부족, 폴더를 만들 수 없음 등. 없으면 None이다.
     ErrorCode error = ErrorCode::None;
+    // 실패로 끝낸 진행 작업이다(ProgressHub). 진행을 보이는 쪽이 이 실패를 이미 알리므로, 결과를
+    // 따로 알리는 쪽은 같은 실패를 다시 알리지 않는다. 진행 작업이 없었으면 NoProgressTask다.
+    ProgressTaskId failedTask = NoProgressTask;
     // 라이트맵을 구운 물체(컴포넌트)와 만든 atlas의 수다.
     uint32 bakedObjects = 0;
     uint32 atlases = 0;

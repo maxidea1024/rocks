@@ -1,0 +1,295 @@
+// 다시 구워야 하는 물체 세기 시험이다(Docs/Design/Ignis 14.16.7절 "다시 구워야 함" — IG7f1): 굽지
+// 않은 레벨, 올린 자료, 라이트맵을 받지 않는 물체, 월드 설정, 나눠 세기, 자료를 기다리는 동안.
+#include "../../../Runtime/StaticLightingWorld/Tests/LevelLightingRegistryFixture.h"
+#include "IgnisExtractFixture.h"
+
+#include <Ignis/IgnisValidityProvider.h>
+#include <Ignis/UnbuiltLighting.h>
+#include <Ignis/UnbuiltLightingCounter.h>
+#include <StaticLightingWorld/LightingValidityProvider.h>
+
+using namespace rocks;
+namespace unbuilt_lighting_tests_file {
+
+using namespace rocks::ignis_test;
+using namespace rocks::ignis_extract_test;
+using namespace rocks::lighting_registry_test;
+
+namespace {
+
+// 칸막이 없는 Cornell box의 물체 수다.
+constexpr usize PartCount = CornellPartCount - 1;
+constexpr uint32 MaxWaitFrames = 100;
+
+// hook을 거는 구간이다.
+struct InstalledProvider {
+    explicit InstalledProvider(IgnisValidityProvider& provider) noexcept
+        : previous(SetLightingValidityProvider(&provider)) {
+    }
+
+    ~InstalledProvider() {
+        (void)SetLightingValidityProvider(previous);
+    }
+
+    InstalledProvider(const InstalledProvider&) = delete;
+    InstalledProvider& operator=(const InstalledProvider&) = delete;
+
+    LightingValidityProvider* previous;
+};
+
+// 등록부를 가진 World에 편입한 Cornell box다. 자료 LitAId는 바닥과 천장 광원만 굽었다.
+struct UnbuiltScene {
+    UnbuiltScene() noexcept : lit(fixture.env), provider(fixture.set), installed(provider) {
+        ready = fixture.ready && fixture.Build() && Cook() && MakeWorld();
+    }
+
+    bool Cook() noexcept {
+        floorKey = fixture.PartKey(CornellPart::Floor);
+        LitSpec spec;
+        spec.id = LitAId;
+        spec.instanceKey = floorKey;
+        spec.lightKey = fixture.KeyOf(fixture.box.light);
+        return lit.Cook(Span<const LitSpec>(&spec, 1));
+    }
+
+    // 자료 없이 편입한다.
+    bool MakeWorld() noexcept {
+        if (!lit.MakeAuthor() || !lit.MakeWorld(true)) {
+            return false;
+        }
+
+        auto authored = lit.author->CreateLevel("CornellBox");
+        if (!authored) {
+            return false;
+        }
+
+        SpawnParams params;
+        params.level = authored.Value();
+        if (!lit.author->SpawnActor<WorldSettings>(params) ||
+            !BuildCornellBox(*lit.author, authored.Value(), fixture.mesh, Materials,
+                             CornellBoxOptions{})) {
+            return false;
+        }
+
+        level = lit.Adopt(AuthoredLevel{authored.Value(), {}}, 0, {}, true);
+        return !level.IsNull();
+    }
+
+    World& GetWorld() noexcept {
+        return *lit.world;
+    }
+
+    // 셸의 한 프레임이다.
+    void Frame(uint32 actors = UnbuiltLightingCounter::DefaultActors) noexcept {
+        provider.Update();
+        CHECK(lit.registry->UpdateValidity());
+        counter.Update(GetWorld(), provider, actors);
+    }
+
+    // 에셋을 다 읽고 셀 때까지 프레임을 돌린다.
+    bool Count() noexcept {
+        for (uint32 frame = 0; frame < MaxWaitFrames; ++frame) {
+            Frame();
+            if (provider.PendingCount() == 0 && !counter.IsCounting()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    bool LoadLighting(uint64 id) noexcept {
+        return GetWorld().SetLevelLightingData(level, FixedId(id)) && lit.rig.Settle();
+    }
+
+    template <class Fn>
+    bool EditPart(CornellPart part, Fn&& edit) noexcept {
+        const ObjectHandle component = lit.FindComponent(fixture.PartKey(part));
+        counter.Request();
+        return static_cast<bool>(GetWorld().With<StaticMeshComponent>(component, edit));
+    }
+
+    template <class Fn>
+    bool EditSettings(Fn&& edit) noexcept {
+        return static_cast<bool>(GetWorld().WithWorldSettings<WorldSettings>(edit));
+    }
+
+    bool HasCount(usize primitives, usize lights) noexcept {
+        const UnbuiltLighting& count = counter.Count();
+        const bool same = count.primitives == primitives && count.lights == lights;
+        if (!same) {
+            printf("  unbuilt %llu + %llu, expected %llu + %llu\n",
+                   static_cast<unsigned long long>(count.primitives),
+                   static_cast<unsigned long long>(count.lights),
+                   static_cast<unsigned long long>(primitives),
+                   static_cast<unsigned long long>(lights));
+        }
+
+        return same;
+    }
+
+    Fixture fixture;
+    RegistryScene lit;
+    IgnisValidityProvider provider;
+    InstalledProvider installed;
+    UnbuiltLightingCounter counter;
+    LightBakeKey floorKey;
+    ObjectHandle level;
+    bool ready = false;
+};
+
+} // namespace
+
+// 굽지 않은 레벨은 모두 센다. 메시를 읽기 전에는 앞선 수(0)를 둔다. 달라진 것이 없으면 다시 세지
+// 않는다.
+TEST(UnbuiltLighting_CountsNeverBakedLevel) {
+    UnbuiltScene scene;
+    REQUIRE(scene.ready);
+    UnbuiltLightingCounter& counter = scene.counter;
+    CHECK(counter.IsCounting());
+    scene.Frame();
+    CHECK(scene.provider.PendingCount() > 0u);
+    CHECK(counter.SweepCount() == 0u && !counter.IsCounting() && scene.HasCount(0, 0));
+    scene.Frame();
+    CHECK(counter.SweepCount() == 1u && !counter.IsCounting() && scene.HasCount(PartCount, 1));
+    CHECK(counter.Count().Total() == PartCount + 1);
+    scene.Frame();
+    CHECK(counter.SweepCount() == 1u);
+
+    counter.Clear();
+    CHECK(scene.HasCount(0, 0) && counter.IsCounting());
+    scene.Frame();
+    CHECK(scene.HasCount(PartCount, 1));
+}
+
+// 올린 자료에 있는 바닥과 광원은 빠진다. 자료를 기다리는 동안에는 앞선 수가 그대로다. 자료를
+// 내리면 다시 는다.
+TEST(UnbuiltLighting_FollowsLightingData) {
+    UnbuiltScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Count());
+    CHECK(scene.HasCount(PartCount, 1));
+
+    REQUIRE(scene.GetWorld().SetLevelLightingData(scene.level, FixedId(LitAId)));
+    REQUIRE(scene.lit.registry->Stats().pending == 1u);
+    const uint64 sweeps = scene.counter.SweepCount();
+    scene.Frame();
+    CHECK(scene.counter.SweepCount() == sweeps && !scene.counter.IsCounting());
+    CHECK(scene.HasCount(PartCount, 1));
+
+    REQUIRE(scene.lit.rig.Settle());
+    REQUIRE(scene.lit.registry->IsRegistered(scene.level));
+    REQUIRE(scene.Count());
+    CHECK(scene.HasCount(PartCount - 1, 0));
+
+    UnbuiltLightingObjects affected;
+    REQUIRE(FindUnbuiltLighting(scene.GetWorld(), scene.provider,
+                                Span<const ObjectHandle>(&scene.level, 1), affected));
+    CHECK(affected.primitives.Size() == PartCount - 1 && affected.lights.IsEmpty());
+    CHECK(!affected.primitives.Contains(scene.lit.FindComponent(scene.floorKey)));
+
+    // 영구 Level의 물체는 굽지 않는다.
+    const ObjectHandle persistent = scene.GetWorld().PersistentLevel();
+    REQUIRE(FindUnbuiltLighting(scene.GetWorld(), scene.provider,
+                                Span<const ObjectHandle>(&persistent, 1), affected));
+    CHECK(affected.primitives.IsEmpty() && affected.lights.IsEmpty());
+
+    REQUIRE(scene.GetWorld().SetLevelLightingData(scene.level, AssetId{}));
+    REQUIRE(scene.Count());
+    CHECK(scene.HasCount(PartCount, 1));
+}
+
+// 라이트맵을 받지 않는 물체는 세지 않는다. 추출의 규칙과 같다.
+TEST(UnbuiltLighting_SkipsPrimitivesWithoutLightmaps) {
+    UnbuiltScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.EditPart(CornellPart::Floor, [](StaticMeshComponent& mesh) noexcept {
+        mesh.SetLightmapType(LightmapType::ForceVolumetric);
+    }));
+    REQUIRE(scene.Count());
+    CHECK(scene.HasCount(PartCount - 1, 1));
+
+    REQUIRE(scene.EditPart(CornellPart::Ceiling, [](StaticMeshComponent& mesh) noexcept {
+        mesh.SetMobility(ComponentMobility::Movable);
+    }));
+    REQUIRE(scene.Count());
+    CHECK(scene.HasCount(PartCount - 2, 1));
+
+    REQUIRE(scene.EditPart(CornellPart::Ceiling, [](StaticMeshComponent& mesh) noexcept {
+        mesh.SetLightmapType(LightmapType::ForceSurface);
+    }));
+    REQUIRE(scene.Count());
+    CHECK(scene.HasCount(PartCount - 1, 1));
+
+    REQUIRE(scene.EditPart(CornellPart::Back,
+                           [](StaticMeshComponent& mesh) noexcept { mesh.SetVisibility(false); }));
+    REQUIRE(scene.Count());
+    CHECK(scene.HasCount(PartCount - 2, 1));
+
+    // 메시가 없거나 읽을 수 없으면 그릴 것도 구울 것도 없다.
+    SoftObjectRef<StaticMesh> missing(scene.fixture.env.allocator);
+    REQUIRE(missing.TryAssign(MissingMesh, ""));
+    REQUIRE(scene.EditPart(CornellPart::Left, [&](StaticMeshComponent& mesh) noexcept {
+        return mesh.SetStaticMesh(missing);
+    }));
+    REQUIRE(scene.Count());
+    CHECK(scene.HasCount(PartCount - 3, 1));
+
+    // Movable 광원은 굽지 않는다.
+    const ObjectHandle light =
+        scene.lit.FindComponent(scene.fixture.KeyOf(scene.fixture.box.light));
+    REQUIRE(scene.GetWorld().With<LightComponent>(light, [](LightComponent& value) noexcept {
+        value.SetMobility(ComponentMobility::Movable);
+    }));
+    scene.counter.Request();
+    REQUIRE(scene.Count());
+    CHECK(scene.HasCount(PartCount - 3, 0));
+}
+
+// 월드 설정: 볼륨 강제는 메시만 빼고, 굽지 않는 World는 0이다.
+TEST(UnbuiltLighting_FollowsWorldSettings) {
+    UnbuiltScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.EditSettings(
+        [](WorldSettings& settings) noexcept { settings.forceVolumeLightmapsOnly = true; }));
+    REQUIRE(scene.Count());
+    CHECK(scene.HasCount(0, 1));
+
+    REQUIRE(scene.EditSettings(
+        [](WorldSettings& settings) noexcept { settings.forceNoPrecomputedLighting = true; }));
+    scene.Frame();
+    CHECK(scene.HasCount(0, 0) && !scene.counter.IsCounting());
+    UnbuiltLightingObjects affected;
+    REQUIRE(FindUnbuiltLighting(scene.GetWorld(), scene.provider, {}, affected));
+    CHECK(affected.primitives.IsEmpty() && affected.lights.IsEmpty());
+
+    REQUIRE(scene.EditSettings([](WorldSettings& settings) noexcept {
+        settings.forceNoPrecomputedLighting = false;
+        settings.forceVolumeLightmapsOnly = false;
+    }));
+    REQUIRE(scene.Count());
+    CHECK(scene.HasCount(PartCount, 1));
+}
+
+// 정한 수씩 나눠 세고, 다 셀 때까지 앞선 수를 둔다. 세는 동안 온 요청은 끝난 뒤 한 번 더 센다. 세는
+// 동안 지운 Actor는 건너뛴다.
+TEST(UnbuiltLighting_CountsWithinBudget) {
+    UnbuiltScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Count());
+    UnbuiltLightingCounter& counter = scene.counter;
+    const uint64 sweeps = counter.SweepCount();
+    const ObjectHandle block =
+        scene.lit.FindComponent(scene.fixture.PartKey(CornellPart::ShortBlock));
+    counter.Request();
+    scene.Frame(1);
+    CHECK(counter.IsCounting() && counter.SweepCount() == sweeps);
+    REQUIRE(scene.GetWorld().DestroyActor(scene.GetWorld().GetOwningActor(block)));
+    counter.Request();
+    CHECK(scene.HasCount(PartCount, 1));
+    REQUIRE(scene.Count());
+    CHECK(counter.SweepCount() == sweeps + 2);
+    CHECK(scene.HasCount(PartCount - 1, 1));
+}
+
+} // namespace unbuilt_lighting_tests_file

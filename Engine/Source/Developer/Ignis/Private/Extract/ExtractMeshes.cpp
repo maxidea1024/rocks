@@ -1,5 +1,6 @@
 #include "ExtractParallel.h"
 #include "ExtractState.h"
+#include "LightmapReceiver.h"
 #include "SkyTargets.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
@@ -24,9 +25,7 @@ namespace extract_meshes {
 
 namespace {
 
-// 라이트맵 해상도 상한(UE StaticMesh lightMapResolution Max)과 너무 작은 해상도의 상한(1–3 —
-// IGN015)이다.
-constexpr int32 MaxLightmapResolution = 4096;
+// 너무 작은 해상도의 상한이다(1–3 — IGN015).
 constexpr int32 SmallLightmapResolution = 3;
 
 // 진단이 아니라 실패로 돌려줄 오류다(할당 실패). 나머지 열기·빌드 오류는 IGN032로 바꾼다.
@@ -156,14 +155,9 @@ int32 ResolutionOf(const ExtractState& state, const MeshComponent& component) no
 
 // 컴포넌트가 라이트맵을 받을 수 있는지다(ISM 아님, 굽기 집합, 볼륨 강제 아님, 해상도 1–4096).
 bool MayReceiveLightmap(const ExtractState& state, const MeshComponent& component) noexcept {
-    if (component.skyOnly || component.instanced || !component.inBuildSet ||
-        component.lightmapType == LightmapType::ForceVolumetric ||
-        state.settings.forceVolumeLightmapsOnly) {
-        return false;
-    }
-
-    const int32 resolution = ResolutionOf(state, component);
-    return resolution > 0 && resolution <= MaxLightmapResolution;
+    return !component.skyOnly && !component.instanced && component.inBuildSet &&
+           CanReceiveLightmap(component.lightmapType, state.settings.forceVolumeLightmapsOnly,
+                              ResolutionOf(state, component));
 }
 
 // 나눠 돌릴 일 하나다: 메시의 LOD 검사(compare 거짓) 또는 LOD 0과의 대조(compare 참).

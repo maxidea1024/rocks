@@ -27,6 +27,7 @@ constexpr TextLiteral MenuEditText = Loc("Shell.Menu.Edit", "Edit");
 constexpr TextLiteral EditConfigurationText = Loc("Shell.Menu.Edit.Configuration", "Configuration");
 constexpr TextLiteral MenuWindowText = Loc("Shell.Menu.Window", "Window");
 constexpr TextLiteral MenuToolsText = Loc("Shell.Menu.Tools", "Tools");
+constexpr TextLiteral MenuBuildText = Loc("Shell.Menu.Build", "Build");
 constexpr TextLiteral ToolsProgrammingText = Loc("Shell.Menu.Tools.Programming", "Programming");
 constexpr TextLiteral MenuHelpText = Loc("Shell.Menu.Help", "Help");
 constexpr TextLiteral FileExitText = Loc("Shell.Menu.File.Exit", "Exit");
@@ -70,8 +71,8 @@ Result<void> ShellMenus::Register() noexcept {
     owner_ = Move(owner.Value());
     auto registered =
         registry_.RegisterMenu(owner_, ShellMainMenuName, {.kind = MenuKind::MenuBar});
-    // 막대 메뉴 다섯이다(UE MainFrame.MainMenu — 막대 항목은 하위 메뉴, Tools는 Window 뒤, Help는
-    // 맨 끝).
+    // 막대 메뉴다(UE MainFrame.MainMenu — 막대 항목은 하위 메뉴, Tools는 Window 뒤, Build는 Tools
+    // 뒤, Help는 맨 끝).
     const struct {
         StringView name;
         StringView menu;
@@ -82,6 +83,7 @@ Result<void> ShellMenus::Register() noexcept {
         {"Edit", ShellEditMenuName, MenuEditText, MenuInsertPosition::Default},
         {"Window", ShellWindowMenuName, MenuWindowText, MenuInsertPosition::Default},
         {"Tools", ShellToolsMenuName, MenuToolsText, MenuInsertPosition::Default},
+        {"Build", ShellBuildMenuName, MenuBuildText, MenuInsertPosition::Default},
         {ShellHelpBarEntry, ShellHelpMenuName, MenuHelpText, MenuInsertPosition::Last},
     };
     for (const auto& item : bar) {

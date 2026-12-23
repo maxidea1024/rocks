@@ -26,8 +26,10 @@ struct ShaderFormatFacts;
 struct LightBakeRequest {
     // 라이트맵을 굽는 Level이다. 비면 World의 모든 Level이다(BakeExtractOptions::buildLevels).
     Span<const ObjectHandle> buildLevels;
-    // 편집 중인 프로젝트의 에셋 서비스와, 이미 잡은 그 프로젝트의 쓰기 잠금이다. outputDirectory가
-    // 있으면 프로젝트에 쓰지 않으므로 잠금은 null이어도 된다.
+    // 편집 중인 프로젝트의 에셋 서비스와, 이미 잡은 그 프로젝트의 쓰기 잠금이다. 잠금이 null이면
+    // 저장할 차례에 LightBakeSession::NeedsLock이 참이 되고 SetLock으로 받는다. 계산이 몇 시간
+    // 걸리는 동안 다른 프로세스(쿠킹)를 막지 않으려는 에디터가 쓴다. outputDirectory가 있으면
+    // 프로젝트에 쓰지 않으므로 잠금이 필요 없다.
     AssetService* assets = nullptr;
     const AssetDatabaseLock* lock = nullptr;
     // 장면 파일과 worker의 결과를 두는 폴더의 부모다. 대개 ProjectLayout::IntermediateDirectory다.

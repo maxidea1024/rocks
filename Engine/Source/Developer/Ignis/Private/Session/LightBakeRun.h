@@ -28,6 +28,12 @@ struct LightBakeSession::Run {
 
     Result<void> Start(World& world, const LightBakeRequest& request) noexcept;
     Result<void> Update(World* world) noexcept;
+    bool NeedsLock() const noexcept;
+    Result<void> SetLock(const AssetDatabaseLock& held) noexcept;
+    bool IsCancelRequested() const noexcept {
+        return cancel.IsCancellationRequested();
+    }
+
     // 오류로 끝낸다. Cancelled면 취소로 끝나고 성공을 돌려준다. 아니면 error를 돌려준다.
     Result<void> Fail(ErrorCode error) noexcept;
 
@@ -53,7 +59,8 @@ private:
     Result<void> SaveNextAtlas() noexcept;
     Result<void> StartPublishing() noexcept;
     Result<void> UpdatePublishing(World* world) noexcept;
-    Result<void> BeginPublisher() noexcept;
+    // 처음 저장하기 전에 게시를 연다. 잠금을 기다려야 하면 거짓이다.
+    Result<bool> OpenPublisher() noexcept;
 
     // worker나 atlas 만들기가 실패로 끝났다.
     Result<void> EndWithThread() noexcept;
@@ -68,7 +75,9 @@ private:
 
     LightBakeOutcome& outcome;
     AssetService* assets = nullptr;
+    // 요청에 없으면 저장할 때 SetLock으로 받는다.
     const AssetDatabaseLock* lock = nullptr;
+    bool isPublisherOpen = false;
     bool isKeepingIntermediate = false;
     String outputDirectory;
     String workerPath;

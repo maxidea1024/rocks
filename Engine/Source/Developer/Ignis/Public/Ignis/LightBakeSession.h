@@ -59,8 +59,35 @@ public:
     // Outcome().error가 같은 오류다. worker와 게시의 실패는 오류가 아니라 Outcome()에 있다.
     Result<void> Update(World* world) noexcept;
 
+    // 요청에 잠금이 없었고 이제 저장할 차례면 참이다. SetLock을 부르기 전의 Update는 아무것도
+    // 저장하지 않고 기다린다. 그동안에도 취소할 수 있다.
+    bool NeedsLock() const noexcept;
+
+    // 저장에 쓸 프로젝트의 쓰기 잠금을 준다. 세션이 끝날 때까지 쥐고 있어야 한다.
+    //
+    // 실패: InvalidArgument(NeedsLock이 거짓이거나, 이 프로젝트의 잠금이 아님). 세션은 그대로다.
+    //
+    // 예:
+    //   if (session.NeedsLock()) {
+    //       if (auto begun = assets.BeginWrite()) {
+    //           scope = Move(begun.Value());
+    //           (void)session.SetLock(scope.Lock());
+    //       } else if (begun.Error() != ErrorCode::Busy) {
+    //           session.Fail(begun.Error());
+    //       }                                  // Busy면 다음 프레임에 다시 한다
+    //   }
+    Result<void> SetLock(const AssetDatabaseLock& lock) noexcept;
+
+    // 부르는 쪽의 오류로 굽기를 끝낸다. 저장할 잠금을 얻을 수 없을 때 부른다. 바로 Finished가 되고
+    // Outcome().error가 error다. 결과는 저장할 차례면 PublishFailed다. 돌고 있지 않으면 아무것도
+    // 하지 않는다.
+    void Fail(ErrorCode error) noexcept;
+
     // 취소를 요청한다. Update를 계속 부르면 Finished가 된다. 돌고 있지 않으면 아무것도 하지 않는다.
     void Cancel() noexcept;
+
+    // 돌고 있는 굽기의 취소를 요청했는지다. Cancel, 진행 표시의 취소, 요청의 token을 모두 본다.
+    bool IsCancelRequested() const noexcept;
 
     LightBakeState State() const noexcept;
 

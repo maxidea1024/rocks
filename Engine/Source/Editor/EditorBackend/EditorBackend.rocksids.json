@@ -10,6 +10,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::LightingBuildUserSettings::quality",
+      "id": "c7410bddb22843809d0462d56bed025e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::LightingBuildUserSettings::showUnbuiltMessage",
+      "id": "df9f9649cc0d4e5d979473708e76d502",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::LoadingSavingSettings::assets",
       "id": "05f4010e3d5040c389017256958429e7",
       "aliases": [
@@ -122,6 +136,13 @@
       "kind": "type",
       "name": "rocks::editor::LevelLoadAtStartup",
       "id": "08c9e59913e64b559099e2e49154bfcb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::LightingBuildUserSettings",
+      "id": "5b10271ea0d44f7a9fc0b235a3f6b123",
       "aliases": [],
       "retired": false
     },

@@ -18,6 +18,8 @@ using bake_session::BakeRefusal;
 
 // 취소하기 전에 다 굽지 않도록 첫 묶음 뒤에 취소를 기다린다.
 constexpr StringView WaitForCancel[] = {"--test-hooks", "--test-wait-cancel-after=1"};
+// 잠금을 기다리는 동안 Update를 부르는 횟수다.
+constexpr uint32 WaitingFrames = 4;
 constexpr StringView ExitEarly[] = {"--test-hooks", "--test-exit-after=1"};
 
 bool HasDiagnostic(const LightBakeOutcome& outcome, IgnisDiagnosticCode code,
@@ -335,6 +337,71 @@ TEST(LightBakeSession_RefusesToStart) {
     CHECK(session.Outcome().bakedObjects == 0);
 }
 
+// 잠금 없이 시작하면 저장할 차례에 기다린다. 기다리는 동안 저장하지 않고, 취소할 수 있다.
+TEST(LightBakeSession_WaitsForLock) {
+    SessionScene scene("LightBakeSessionLock");
+    REQUIRE(scene.ready);
+    const ContentSnapshot before(scene.env.allocator, scene.project.files);
+    LightBakeRequest request = scene.Request();
+    request.lock = nullptr;
+    LightBakeSession session;
+    CHECK(!session.NeedsLock());
+    CHECK(!session.SetLock(scene.project.lock));
+    REQUIRE(session.Start(scene.GetWorld(), request));
+    CHECK(!session.NeedsLock());
+    auto early = session.SetLock(scene.project.lock);
+    CHECK((!early && early.Error() == ErrorCode::InvalidArgument));
+    REQUIRE(scene.PumpUntil(session, LightBakeState::Assembling));
+    CHECK(session.NeedsLock());
+    for (uint32 frame = 0; frame < WaitingFrames; ++frame) {
+        REQUIRE(session.Update(&scene.GetWorld()));
+    }
+
+    CHECK(session.State() == LightBakeState::Assembling);
+    CHECK(before.Matches(scene.project.files));
+    const AssetDatabaseLock released;
+    CHECK(!session.SetLock(released));
+    CHECK(session.NeedsLock());
+    REQUIRE(session.SetLock(scene.project.lock));
+    CHECK(!session.NeedsLock());
+    CHECK(scene.Finish(session) == LightBakeResult::Succeeded);
+    CHECK(!scene.LightingOf(scene.mainLevel).IsNull());
+
+    REQUIRE(session.Start(scene.GetWorld(), request));
+    REQUIRE(scene.PumpUntil(session, LightBakeState::Assembling));
+    CHECK(!session.IsCancelRequested());
+    session.Cancel();
+    CHECK(session.IsCancelRequested());
+    CHECK(scene.Finish(session) == LightBakeResult::Cancelled);
+    CHECK(!session.IsCancelRequested());
+
+    // 잠금을 얻을 수 없으면 부르는 쪽이 그 오류로 끝낸다.
+    session.Fail(ErrorCode::IoError);
+    CHECK(session.Outcome().result == LightBakeResult::Cancelled);
+    REQUIRE(session.Start(scene.GetWorld(), request));
+    REQUIRE(scene.PumpUntil(session, LightBakeState::Assembling));
+    const ContentSnapshot unsaved(scene.env.allocator, scene.project.files);
+    session.Fail(ErrorCode::IoError);
+    CHECK(session.State() == LightBakeState::Finished);
+    CHECK(session.Outcome().result == LightBakeResult::PublishFailed);
+    CHECK(session.Outcome().error == ErrorCode::IoError);
+    CHECK(session.Outcome().failedTask == NoProgressTask);
+    CHECK(unsaved.Matches(scene.project.files));
+
+    // 구운 조명을 끈 레벨은 계산 없이 바로 기다린다.
+    REQUIRE(scene.EditSettings(
+        [](WorldSettings& settings) noexcept { settings.forceNoPrecomputedLighting = true; }));
+    REQUIRE(session.Start(scene.GetWorld(), request));
+    CHECK(session.NeedsLock());
+    REQUIRE(session.Update(&scene.GetWorld()));
+    CHECK(session.State() == LightBakeState::Publishing);
+    session.Cancel();
+    CHECK(scene.Finish(session) == LightBakeResult::Cancelled);
+    REQUIRE(session.Start(scene.GetWorld(), request));
+    REQUIRE(session.SetLock(scene.project.lock));
+    CHECK(scene.Finish(session) == LightBakeResult::Succeeded);
+}
+
 // 굽는 동안 레벨을 닫으면 파일만 저장한다. 세션을 없애면 worker까지 멈춘다.
 TEST(LightBakeSession_OutlivesClosedLevel) {
     SessionScene scene("LightBakeSessionClosed");
@@ -456,9 +523,25 @@ TEST(LightBakeSession_ReportsProgress) {
 
         REQUIRE(top != NoProgressTask);
         REQUIRE(hub.RequestCancel(top));
+        CHECK(session.IsCancelRequested());
         CHECK(scene.Finish(session) == LightBakeResult::Cancelled);
+        CHECK(session.Outcome().failedTask == NoProgressTask);
         CHECK(hub.Snapshot(snapshot, cursor));
         CHECK(snapshot.tasks.IsEmpty());
+
+        // 실패는 진행 작업의 실패로도 보인다.
+        request.extraWorkerArguments = Span<const StringView>(ExitEarly);
+        REQUIRE(session.Start(scene.GetWorld(), request));
+        REQUIRE(hub.Snapshot(snapshot, cursor));
+        top = NoProgressTask;
+        for (const ProgressTaskView& task : snapshot.tasks) {
+            top = task.parent == NoProgressTask ? task.id : top;
+        }
+
+        REQUIRE(top != NoProgressTask);
+        CHECK(scene.PumpUntil(session, LightBakeState::Finished));
+        CHECK(session.Outcome().result == LightBakeResult::ComputeFailed);
+        CHECK(session.Outcome().failedTask == top);
 
         // 추출하는 동안은 진행 창을 띄우는 최상위 작업 하나다. 하위 작업은 창에 보이지 않는다.
         bake_session::BakeSessionProgress progress;
@@ -471,7 +554,7 @@ TEST(LightBakeSession_ReportsProgress) {
         CHECK(!token.IsCancellationRequested());
         REQUIRE(hub.RequestCancel(snapshot.tasks[0].id));
         CHECK(token.IsCancellationRequested());
-        progress.Finish(ProgressOutcome::Cancelled);
+        CHECK(progress.Finish(ProgressOutcome::Cancelled) == snapshot.tasks[0].id);
     }
 
     hub.Shutdown();
