@@ -1,3 +1,5 @@
+#include "PowerOfTen.h"
+
 #include <Core/Math/MathUtility.h>
 #include <ToolElements/Charts/ChartTicks.h>
 
@@ -28,21 +30,6 @@ struct TimeUnit {
 // UE TimeUtils 단위 순서다.
 constexpr TimeUnit TimeUnits[] = {
     {1.0, " s"}, {1.0e-3, " ms"}, {1.0e-6, " \xC2\xB5s"}, {1.0e-9, " ns"}};
-
-double PowerOfTenAtMost(double value) noexcept {
-    // 10ⁿ ≤ value < 10ⁿ⁺¹인 10ⁿ이다(로그 오차를 곱셈으로 바로잡는다).
-    double power = platform::PlatformMath::Pow(
-        Ten, math::Floor(platform::PlatformMath::Log(value) / platform::PlatformMath::Log(Ten)));
-    while (power * Ten <= value) {
-        power *= Ten;
-    }
-
-    while (power > value) {
-        power /= Ten;
-    }
-
-    return power;
-}
 
 Result<void> AppendChar(String& out, char c) noexcept {
     return out.TryAppend(StringView(&c, 1));
