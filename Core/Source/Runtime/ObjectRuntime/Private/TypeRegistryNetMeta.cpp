@@ -177,7 +177,8 @@ bool SameFieldNetMeta(const FieldNetMeta* left, const FieldNetMeta* right) noexc
            left->integerMinimum == right->integerMinimum &&
            left->integerSpan == right->integerSpan && left->realMinimum == right->realMinimum &&
            left->realMaximum == right->realMaximum && left->precision == right->precision &&
-           left->componentBits == right->componentBits && left->maxCount == right->maxCount;
+           left->componentBits == right->componentBits && left->maxCount == right->maxCount &&
+           left->maxElementBytes == right->maxElementBytes;
 }
 
 } // namespace rocks::detail

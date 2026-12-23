@@ -1,6 +1,8 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
 #include <Object/ContainerValueOps.h>
+#include <Object/Object.h>
+#include <Object/ObjectRefs.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
@@ -8,6 +10,11 @@ namespace rocks::test {
 namespace container_value_ops_tests_file {
 
 constexpr usize NoFailure = ~usize{0};
+
+struct Pinned {
+    int32 number = 0;
+    ObjectRef<Object> target;
+};
 
 // failAt번째 원소에서 오류를 돌려준다. 값은 base + index다.
 struct NumberSource {
@@ -134,6 +141,9 @@ TEST(ContainerValueOps_OptionalAndStaticArray) {
 
     CHECK(detail::ContainerOpsOf<int32>() == nullptr);
     CHECK(detail::ContainerOpsOf<String>() == nullptr);
+    // 옮길 수 없는 원소의 정적 배열이다.
+    CHECK(detail::ContainerOpsOf<ObjectRef<Object>[2]>() == nullptr);
+    CHECK(detail::ContainerOpsOf<Pinned[2]>() == nullptr);
 }
 
 TEST(ContainerValueOps_AllocationFailureKeepsTheContent) {

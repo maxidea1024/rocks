@@ -74,8 +74,8 @@ private:
 // 옛 것은 쓰는 쪽이 놓을 때까지 산다. 한 스레드에서만 쓴다(받은 schema는 여러 스레드가 읽어도
 // 된다).
 //
-// 캐시가 타입 lease를 쥐므로 모듈을 내리기 전에 Clear나 Trim을 부른다. 안 부르면 등록 풀기가
-// Busy다.
+// 캐시는 물어본 타입의 lease를 쥔다(만들지 못한 것도). 모듈을 내리기 전에 Clear를 부른다. 안
+// 부르면 등록 풀기가 Busy다.
 //
 // 사용 예:
 //   NetSchemaCache schemas;
@@ -92,7 +92,7 @@ public:
     ROCKS_NETREPLICATION_API Result<SharedPtr<const NetTypeSchema>>
     Find(const TypeLease& type) noexcept;
 
-    // 새 등록으로 바뀌었거나 등록이 풀릴 타입의 것을 놓는다. 놓은 수를 돌려준다.
+    // 새 revision으로 바뀐 타입의 것을 놓는다. 놓은 수를 돌려준다. 지금 등록된 타입의 것은 남는다.
     ROCKS_NETREPLICATION_API usize Trim() noexcept;
 
     ROCKS_NETREPLICATION_API void Clear() noexcept;
@@ -103,7 +103,9 @@ public:
 
 private:
     struct Entry {
-        uint32 revision = 0;
+        // 실패한 타입도 쥔다. 등록을 풀었다 다시 하면 revision이 다시 1이라 번호만으로는 옛 오류와
+        // 구별할 수 없다.
+        TypeLease type;
         ErrorCode error = ErrorCode::None;
         // error가 있으면 null이다.
         SharedPtr<const NetTypeSchema> schema;

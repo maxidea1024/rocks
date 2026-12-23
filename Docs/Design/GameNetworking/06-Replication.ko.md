@@ -48,7 +48,8 @@ struct ActorReplication {                  // Actor::replication. 편집 가능�
 | `NetQuantize = "Full" \| "Direction"` | 타입별 방식 선택(6.3절) | 타입별 NetSerializer |
 | `NetBits = N` | 회전 성분(4–20)과 방향 성분(4–20)의 bit 수 | 없음 |
 | `Predicted` | 예측 대상 필드(9.4절). 예측 정밀도로 저장한다(6.3절) | NetworkPrediction sync state |
-| `NetMaxCount = N` | 컨테이너·문자열의 원소 상한 | 없음 |
+| `NetMaxCount = N` | 컨테이너의 원소 수, 문자열의 byte 수 상한 | 없음 |
+| `NetMaxElementBytes = N` | 컨테이너에 든 문자열 하나(`Map`의 키 포함)의 byte 상한 | 없음 |
 | `NetSplit` | struct 필드의 멤버마다 변경 bit를 준다 | 없음(UE는 멤버 단위 비교) |
 
 ```cpp
@@ -125,7 +126,7 @@ schema 내용:
 - setter를 둘 수 없는 필드(Registry 참조 필드 — `ObjectRef`·`ObjectRefArray`·`ObjectRefMap`·`StructRefArray`)와 setter를 달지 않은 `Replicated` 필드는 변경 통지의 중앙 쓰기 지점(CN-D10 — Registry 참조 API, 리플렉션·경로 쓰기)이 복제 dirty를 세운다. setter 끝과 이 지점 양쪽에 hook을 요청한다(11.5절).
 - 위 경로를 거치지 않고 클래스 안에서 직접 대입한 경우와 컨테이너를 제자리에서 고친 경우는 `MarkNetDirty(필드)`를 부른다(생성 매크로 `ROCKS_NET_DIRTY(field)`). 컨테이너 표준 타입(6.12절)은 연산이 스스로 표시한다.
 - Sparks는 `@net` 필드에 쓰는 자리마다 컴파일러가 표시를 넣는다.
-- dirty 표시의 빠른 경로: 객체 hot 레코드의 "복제 등록됨" bit 검사(꺼져 있으면 끝) → 등록부의 handle → slot 배열 → 객체 dirty bitmap의 bit와 그 객체의 필드 dirty mask에 OR. 잠금이 없고 게임 스레드에서만 부른다.
+- dirty 표시의 빠른 경로: 객체 hot 레코드의 `netWatched` bit 검사(꺼져 있으면 끝) → handle → 저장소 칸 배열 → chunk의 dirty 객체 bit와 그 객체의 필드 dirty mask에 OR. 잠금이 없고 게임 스레드에서만 부른다.
 - worker에서 많은 객체를 고치는 시스템(군중·대량 이동)은 `NetDirtyBatch`(worker별 목록)에 모았다가 `NetSend` 단계 첫머리에 합친다.
 - 권한이 없는 쪽의 쓰기는 dirty를 세우지 않는다. `Predicted`가 아닌 복제 필드를 클라이언트가 쓰면 개발 빌드에서 경고한다(다음 복제로 덮인다).
 - 위치: Actor의 월드 transform이 바뀌면 씬의 transform 변경 전파가 복제 dirty와 공간 dirty를 함께 세운다. 권한 측 이동 코드는 따로 할 일이 없다.
@@ -272,6 +273,7 @@ enum class NetRole : uint8 {
 | 루트당 subobject | 255 | 고정 |
 | 복제 그룹 | 4,096 | `net.repl.max_groups` |
 | 문자열 필드 | 1,024 byte | 필드별 `NetMaxCount` |
+| 컨테이너에 든 문자열 하나 | 1,024 byte | 필드별 `NetMaxElementBytes` |
 | 컨테이너 원소 | 보통 컨테이너 64, 원소 단위 delta 타입(6.12절) 1,024 | 필드별 `NetMaxCount` |
 | 동적 토큰 | 65,536 | `net.repl.max_tokens` |
 
@@ -315,31 +317,46 @@ NW5는 네 단계로 나눈다. 단계마다 시험과 진단을 함께 끝낸�
 - 컨테이너 연산은 `RuntimeFieldOps::container`·`RuntimeStructFieldOps::container`로 싣는다. 생성 코드가 `Replicated` 필드와 모든 struct 컨테이너 멤버에 채운다. Registry 컨테이너(`ObjectRefArray`·`ObjectRefMap`·`StructRefArray`)와 강한 참조는 Registry를 거쳐 써야 하므로 NW6에서 더한다. 그전까지는 schema 만들기가 Unsupported다.
 - 수학 타입은 `CoreTypeBindings`의 안정 타입 ID로 알아본다. native 형식 키는 모듈을 DLL로 나누는 빌드에서 모듈마다 다르므로 쓰지 않는다. struct의 `EditorOnly` 멤버는 에디터 데이터가 없는 빌드와 배치가 같도록 싣지 않는다.
 - 리플렉션 `MaxElements`가 기본 상한보다 작으면 그것이 상한이다. `NetMaxCount`가 `MaxElements`보다 크면 오류다.
+- 문자열(`String`·`Text`)을 담은 컨테이너는 원소마다 기본 1,024 byte로 세므로 `NetMaxElementBytes`가 없으면 원소 둘에서 16,384 bit 상한을 넘는다. 그래서 문자열 컨테이너는 사실상 `NetMaxCount`와 `NetMaxElementBytes`를 함께 적는다. schema 만들기의 오류 문구가 이 지정자를 알려 준다. 키와 값이 모두 문자열인 `Map`은 둘에 같은 상한을 쓴다. struct 원소 안의 문자열은 그 struct 멤버의 `NetMaxCount`를 따른다.
 - 자기 자신을 담는 struct(`Array<Self>`)와 bit 멤버가 있는 struct는 Unsupported다.
-- `NetTypeSchema`가 `TypeLease`, `NetSchema`, 필드마다의 `storage`·`onReplicated` 함수를 함께 갖는다. `NetSchemaCache`는 타입 등록 revision마다 하나를 만들어 둔다. 옛 revision의 것은 쓰는 쪽이 놓을 때까지 산다.
+- `NetTypeSchema`가 `TypeLease`, `NetSchema`, 필드마다의 `storage`·`onReplicated` 함수를 함께 갖는다. `NetSchemaCache`는 타입 등록 revision마다 하나를 만들어 둔다. 옛 revision의 것은 쓰는 쪽이 놓을 때까지 산다. 캐시는 만들지 못한 타입도 lease와 함께 기억한다. 등록이 풀렸다 다시 되면 revision 번호가 다시 1이라, lease 없이는 옛 오류를 새 타입의 것으로 착각하기 때문이다. 그래서 모듈을 내리기 전에는 `Clear`를 부른다. `Trim`은 새 revision으로 바뀐 타입의 것만 놓는다.
 
 **지정자 규칙**(메타 컴파일러 오류). 메타 컴파일러는 헤더 하나만 보고 정할 수 있는 것을 막고, 다른 타입의 내용까지 봐야 하는 것(struct 멤버의 종류, 크기 상한)은 schema 만들기가 막는다.
 
 | 번호 | 내용 |
 | --- | --- |
-| RMC3500 | 지정자의 값이 틀림: 모르는 `NetCondition`·`NetQuantize`, `NetRange`의 문법·빈 범위, 0 이하의 `NetPrecision`, 범위 밖 `NetBits`·`NetMaxCount`, 식별자가 아닌 `NetGroup`·`OnReplicated` |
+| RMC3500 | 지정자의 값이 틀림: 모르는 `NetCondition`·`NetQuantize`, `NetRange`의 문법·빈 범위, 0 이하의 `NetPrecision`, 범위 밖 `NetBits`·`NetMaxCount`·`NetMaxElementBytes`, 식별자가 아닌 `NetGroup`·`OnReplicated` |
 | RMC3501 | 자리가 틀림: `Replicated` 없는 `Net…` 지정자, struct 멤버의 `Replicated` 등 필드 단위 지정자, `EditorOnly`·이벤트·bitfield·`Subobject` 필드 |
-| RMC3502 | 지원하지 않는 종류이거나 타입에 맞지 않는 지정자, 타입 폭을 벗어난 `NetRange`, 칸 수 2^32 초과, `MaxElements`보다 큰 `NetMaxCount` |
-| RMC3503 | 함께 쓸 수 없는 지정자(`Predicted`와 `SkipOwner` 등, `NetSplit`과 값 지정자) |
-| RMC3504 | `OnReplicated` 함수의 모양 |
+| RMC3502 | 지원하지 않는 종류이거나 타입에 맞지 않는 지정자, 타입 폭을 벗어난 `NetRange`, 칸 수 2^32 초과, `MaxElements`보다 큰 `NetMaxCount`, 문자열을 담지 않은 필드의 `NetMaxElementBytes` |
+| RMC3503 | 함께 쓸 수 없는 지정자(`Predicted`와 `SkipOwner` 등, `NetSplit`과 값 지정자), `Vec3`·`Transform` 같은 수학 타입의 `NetSplit`(값 하나로 줄이므로 멤버로 나누지 않는다) |
+| RMC3504 | `OnReplicated` 함수의 모양. 이전 값을 값으로 받는 모양은 복사할 수 있는 타입에만 쓴다(`String`·컨테이너는 `const T&`) |
 | RMC3505 | 클래스의 복제 필드 수(기반 포함)가 256을 넘음, 그룹이 8개를 넘음 |
 
-- 나머지 지정자는 `Replicated`와 함께만 쓴다. `Replicated`는 클래스 필드에만 쓴다. struct 멤버에는 `NetRange`·`NetPrecision`·`NetQuantize`·`NetBits`·`NetMaxCount`만 쓸 수 있고, 그 struct를 복제할 때 적용된다.
+- 나머지 지정자는 `Replicated`와 함께만 쓴다. `Replicated`는 클래스 필드에만 쓴다. struct 멤버에는 `NetRange`·`NetPrecision`·`NetQuantize`·`NetBits`·`NetMaxCount`·`NetMaxElementBytes`만 쓸 수 있고, 그 struct를 복제할 때 적용된다.
 - `EditorOnly`·이벤트·bitfield·`Digest256`·`InstancedStruct`·`PropertyBag` 필드에는 쓸 수 없다. `Transient`와는 함께 쓸 수 있다(저장하지 않지만 복제하는 값).
 - `NetRange`는 정수·실수 필드와 그 원소에, `NetPrecision`은 실수·벡터에 쓴다. 정수의 `NetRange`는 타입 폭 안이어야 하고, 실수의 `NetRange`는 `NetPrecision`과 함께 쓴다. 실수의 칸 수가 2^32를 넘으면 오류다.
 - `NetCondition`은 하나만 쓴다. `NetGroup`과는 함께 쓸 수 있다(둘 다 맞아야 보낸다). `Predicted`는 조종 연결이 받아야 하므로 `SkipOwner`·`InitialOnly`·`NetGroup`과 함께 쓸 수 없다.
 
-**변경 표시.** hot 레코드의 남은 bit 하나를 `netRegistered`로 쓴다. 이 bit는 복제 등록부가 켜고 끈다.
+**변경 표시.** hot 레코드의 남은 bit 하나를 `netWatched`로 쓴다. 이 bit는 복제 등록부가 켜고 끈다.
 
-- Registry는 `NetReplication`을 모른다. `ObjectRegistry::SetNetDirtySink(sink)`로 (handle, 필드 번호)를 받는 함수 하나를 건다. bit가 꺼진 객체의 비용은 bit 검사 하나다.
-- 표시를 세우는 자리: 생성 setter 끝(대입이 일어났을 때만), 리플렉션·경로 쓰기, Registry 참조·컨테이너 API, `ROCKS_NET_DIRTY(field)`. 앞의 셋은 `Notify` 통지와 같은 지점이고 통지 구독자 유무와 무관하게 돈다.
+- Registry는 `NetReplication`을 모른다. `NetDirtySink`(ObjectRuntime, `<Object/NetDirtySink.h>`) 하나를 `ObjectRegistry::SetNetDirtySink`로 걸고, 객체마다 `WatchNetDirty`·`UnwatchNetDirty`로 bit를 켜고 끈다. 거는 규칙은 회수 관찰자와 같다(켠 객체가 남아 있으면 바꾸기·떼기는 Busy). bit가 꺼진 객체의 비용은 bit 검사 하나다.
+- sink가 받는 것은 셋이다: 필드 변경(handle, 복제 번호), 회수(handle — 회수 직전, bit를 끈 뒤), 타입 revision 교체(handle — 복제 번호가 달라졌을 수 있다).
+- 표시를 세우는 자리: 생성 setter(대입이 일어났을 때만), `SetAndNotify`·`NotifyChanged`, 리플렉션·경로 쓰기, Registry 참조·컨테이너 API, `ROCKS_NET_DIRTY(field)`(`Object::MarkNetDirty<&C::field>()`). 쓰기 지점은 `Notify` 통지와 같고 통지 구독자 유무와 무관하게 돈다. 통지가 Busy로 실패해도(처리 표시 안) 값은 이미 바뀌었으므로 표시는 세운다.
 - 필드 번호는 `TypeLease::NetFieldIndex(id)`가 준다. setter는 상수 ID를 넘기고 번호 조회는 bit가 켜진 객체에서만 한다.
+- 켜진 객체의 필드를 소유 스레드가 아닌 곳에서 쓰면 Fatal이다. 목록이 깨지는 것보다 낫다. worker에서 고치는 시스템은 `NetDirtyBatch`(NW9)를 쓴다.
 - 등록된 뒤 복제를 멈추거나 객체가 회수되면 bit를 먼저 끈다.
+
+**상태 저장소와 양자화 패스**(NW5c). 두 부분으로 나눈다.
+
+- `NetStateStore`는 값만 안다: schema마다 pool, pool마다 객체 64개짜리 chunk. 칸은 `NetStateRef`(pool 번호, 칸 번호)로 가리킨다. chunk는 쓰는 칸 bit, dirty 객체 bit, 상태, 필드 변경 순번, 객체별 필드 dirty mask·상태 변경 순번·생성 순번을 갖는다. 클라이언트는 이 부분만 쓴다.
+- `NetStateCapture`는 권한 쪽이다: `NetDirtySink`를 구현해 표시를 저장소의 dirty로 옮기고, `Capture(순번)`이 dirty 객체의 필드를 양자화한다. 객체를 등록하면 모든 필드가 dirty이고, 첫 패스에서는 값이 schema의 처음 상태와 같아도 바뀐 것으로 친다(받는 쪽 객체의 기본값은 그 상태와 다를 수 있다). 레벨에 배치된 객체는 `Baseline`으로 등록한다: 그 자리에서 양자화해 순번 0(쿠킹된 값 그대로)으로 둔다.
+- dirty를 mask로 두는 단위는 schema 필드다. `NetSplit` 필드 하나를 표시하면 그 멤버 전부가 dirty다.
+- 패스의 순번은 부를 때마다 커야 한다. 0은 쓰지 않는다. 결과는 바뀐 객체 목록(chunk 순서)과 계수다.
+- 한 필드의 양자화가 실패하면 이전 상태가 남는다. 할당 실패면 dirty를 남겨 다음 패스에 다시 하고(새 객체는 모든 필드를 담은 패스에서 생긴 것으로 친다), 그 밖(상한 초과 등)은 값이 다시 바뀔 때까지 두고 센다(`net.quantize.rejected`).
+- 파괴 요청됐지만 아직 해제하지 않은 객체는 양자화하지 않는다(마지막 상태가 남는다).
+- 빈 pool은 `ReleaseEmptyPools`가 놓는다. pool이 schema를, schema가 타입 lease를 쥐므로 모듈을 내리기 전에 부른다.
+- 타입 revision이 바뀐 객체는 새 schema의 칸으로 옮기고 새로 생긴 객체처럼 다룬다(모든 필드가 다음 패스에서 바뀐 것이 된다). 새 schema를 만들 수 없으면 등록을 풀고 오류를 남긴다.
+- 계수: `net.repl.objects`(gauge), `net.repl.dirty_objects`, `net.repl.quantized`(양자화한 필드), `net.repl.unchanged_after_quantize`.
 
 **놓친 표시 찾기**는 6.4절대로다. 양자화한 결과를 비교하므로 정밀도보다 작은 차이는 알리지 않는다.
 

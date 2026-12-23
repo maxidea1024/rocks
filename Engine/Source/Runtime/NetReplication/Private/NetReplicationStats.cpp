@@ -11,8 +11,26 @@ constinit NetStat StatQuantizeRejected{
     "net.quantize.rejected", NetStatKind::Counter, NetStatScope::Host,
     NetStatAlways,           NetStatUnit::Count,   "Replicated values not sent, over their limit"};
 
+constinit NetStat StatReplObjects{"net.repl.objects", NetStatKind::Gauge,
+                                  NetStatScope::Host, NetStatAlways,
+                                  NetStatUnit::Count, "Objects in the replication state store"};
+constinit NetStat StatReplDirtyObjects{
+    "net.repl.dirty_objects", NetStatKind::Counter,
+    NetStatScope::Host,       NetStatAlways,
+    NetStatUnit::Count,       "Objects with written fields, per send pass"};
+constinit NetStat StatReplQuantized{"net.repl.quantized", NetStatKind::Counter,
+                                    NetStatScope::Host,   NetStatAlways,
+                                    NetStatUnit::Count,   "Written fields quantized"};
+constinit NetStat StatReplUnchanged{"net.repl.unchanged_after_quantize",
+                                    NetStatKind::Counter,
+                                    NetStatScope::Host,
+                                    NetStatAlways,
+                                    NetStatUnit::Count,
+                                    "Written fields whose quantized value did not change"};
+
 Result<void> TryRegisterNetReplicationStats() noexcept {
-    NetStat* const stats[] = {&StatQuantizeClamped, &StatQuantizeRejected};
+    NetStat* const stats[] = {&StatQuantizeClamped,  &StatQuantizeRejected, &StatReplObjects,
+                              &StatReplDirtyObjects, &StatReplQuantized,    &StatReplUnchanged};
     return NetStatRegistry::TryRegister(stats);
 }
 

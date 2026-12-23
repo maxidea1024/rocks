@@ -223,6 +223,20 @@ TEST(NetSchema_RejectsBadStructsAndContainers) {
     const NetValueShape text{.kind = ValueKind::Utf8String};
     list.children = Span<const NetValueShape>(&text, 1);
     CHECK(FailureOf(list) == ErrorCode::CapacityExceeded);
+    // 문자열마다 상한을 주면 된다. 원소마다 길이 5 bit와 24 byte, 개수 7 bit다.
+    const FieldNetMeta shortText{.maxElementBytes = 24};
+    list.net = &shortText;
+    const auto bounded = Make(Span<const NetValueShape>(&list, 1));
+    CHECK(bounded->FieldNode(0).maxBits == 7 + 64 * (5 + 24 * 8));
+
+    // 문자열이 없는 컨테이너와 컨테이너가 아닌 문자열에는 쓸 수 없다.
+    list.children = Span<const NetValueShape>(&number, 1);
+    CHECK(FailureOf(list) == ErrorCode::InvalidArgument);
+    NetValueShape single = text;
+    single.id = {1, 0};
+    single.name = "bad";
+    single.net = &shortText;
+    CHECK(FailureOf(single) == ErrorCode::InvalidArgument);
 
     // 스스로를 가리키는 모양에서 멈춘다.
     NetValueShape loop{.id = {1, 0},

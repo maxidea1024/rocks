@@ -28,6 +28,9 @@ internal sealed record NetFieldSpec
 
     public uint MaxCount { get; init; }
 
+    // 컨테이너에 든 문자열 하나(Map의 키 포함)의 byte 상한이다.
+    public uint MaxElementBytes { get; init; }
+
     public bool Predicted { get; init; }
 
     public bool Split { get; init; }
@@ -38,7 +41,8 @@ internal sealed record NetFieldSpec
     public bool IsEmpty => this == None;
 
     // 값을 줄이는 지정자가 하나라도 있는지다.
-    public bool HasValueSpecifier => RangeMinimum.Length != 0 || Precision.Length != 0 || Quantize.Length != 0 || Bits != 0 || MaxCount != 0;
+    public bool HasValueSpecifier => RangeMinimum.Length != 0 || Precision.Length != 0 || Quantize.Length != 0 || Bits != 0 || MaxCount != 0 ||
+        MaxElementBytes != 0;
 
     // 클래스 필드에만 쓰는 지정자가 하나라도 있는지다.
     public bool HasFieldSpecifier => Replicated || Condition.Length != 0 || Group.Length != 0 || Predicted || Split || OnReplicated.Length != 0;
@@ -56,7 +60,7 @@ internal static partial class NetSpecifiers
 
     private static readonly string[] FlagKeys = ["Replicated", "Predicted", "NetSplit"];
     private static readonly string[] TextKeys = ["OnReplicated", "NetCondition", "NetGroup", "NetRange", "NetQuantize"];
-    private static readonly string[] NumberKeys = ["NetPrecision", "NetBits", "NetMaxCount"];
+    private static readonly string[] NumberKeys = ["NetPrecision", "NetBits", "NetMaxCount", "NetMaxElementBytes"];
     private static readonly string[] Conditions = ["OwnerOnly", "SkipOwner", "InitialOnly"];
     private static readonly string[] QuantizeModes = ["Full", "Direction"];
     private static readonly string[] IntegerKinds = ["Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64"];
@@ -65,7 +69,8 @@ internal static partial class NetSpecifiers
     private static readonly string[] UnsupportedKinds = ["Opaque", "Digest256", "InstancedStruct", "PropertyBag"];
 
     private static readonly string[] DescriptorKeys =
-        ["replicated", "order", "condition", "group", "rangeMinimum", "rangeMaximum", "precision", "quantize", "bits", "maxCount", "predicted", "split"];
+        ["replicated", "order", "condition", "group", "rangeMinimum", "rangeMaximum", "precision", "quantize", "bits", "maxCount", "maxElementBytes",
+            "predicted", "split"];
 
     // struct 값 가운데 스스로 줄이는 방법을 아는 수학 타입이다(6.3절 표).
     private enum MathShape
@@ -149,7 +154,8 @@ internal static partial class NetSpecifiers
             RangeMaximum = rangeMaximum,
             Precision = precision,
             Bits = Count("NetBits", MinComponentBits, MaxComponentBits),
-            MaxCount = Count("NetMaxCount", 1, MaxElementCount)
+            MaxCount = Count("NetMaxCount", 1, MaxElementCount),
+            MaxElementBytes = Count("NetMaxElementBytes", 1, MaxElementCount)
         };
     }
 
@@ -164,7 +170,7 @@ internal static partial class NetSpecifiers
                 field.NetOrder = field.Spec.Net.Replicated ? order++ : 0;
                 CheckPlace(model, field);
                 CheckKind(field, find);
-                CheckCombination(field);
+                CheckCombination(field, find);
             }
 
             CheckCounts(model);
@@ -182,7 +188,7 @@ internal static partial class NetSpecifiers
             if (net.HasFieldSpecifier)
             {
                 throw Rejected(field, "a struct member cannot be replicated on its own", "RMC3501",
-                    "Mark the class field that holds the struct as Replicated; members take only NetRange, NetPrecision, NetQuantize, NetBits and NetMaxCount.");
+                    "Mark the class field that holds the struct as Replicated; members take only NetRange, NetPrecision, NetQuantize, NetBits, NetMaxCount and NetMaxElementBytes.");
             }
         }
         else if (!net.Replicated)
@@ -235,7 +241,7 @@ internal static partial class NetSpecifiers
         if (field.StructTarget && shape == MathShape.None && !field.HasElement && net.HasValueSpecifier)
         {
             throw Rejected(field, "a struct takes its network value specifiers from its members", "RMC3502",
-                "Put NetRange, NetPrecision, NetQuantize, NetBits and NetMaxCount on the ROCKS_PROPERTY members of the struct.");
+                "Put NetRange, NetPrecision, NetQuantize, NetBits, NetMaxCount and NetMaxElementBytes on the ROCKS_PROPERTY members of the struct.");
         }
 
         if (net.RangeMinimum.Length != 0)
@@ -280,6 +286,13 @@ internal static partial class NetSpecifiers
                 throw Rejected(field, $"NetMaxCount = {net.MaxCount} is larger than MaxElements = {field.MaxElements}", "RMC3502",
                     "The container can never hold that many elements; lower NetMaxCount.");
             }
+        }
+
+        bool holdsText = field.HasElement && (kind is "Utf8String" or "Text" || field.KeyKind is "Utf8String" or "Text");
+        if (net.MaxElementBytes != 0 && !holdsText)
+        {
+            throw Rejected(field, "NetMaxElementBytes needs a container that holds String or Text", "RMC3502",
+                "It limits each string in the container. For a String or Text field use NetMaxCount.");
         }
     }
 
@@ -338,7 +351,7 @@ internal static partial class NetSpecifiers
             decimal.TryParse(token, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out value) && SchemaValidator.FitsEditInteger(value, kind);
     }
 
-    private static void CheckCombination(FieldModel field)
+    private static void CheckCombination(FieldModel field, Func<string, ClassModel> find)
     {
         NetFieldSpec net = field.Spec.Net;
         if (net.Predicted && (net.Condition is "SkipOwner" or "InitialOnly" || net.Group.Length != 0))
@@ -351,6 +364,12 @@ internal static partial class NetSpecifiers
         {
             throw Rejected(field, "NetSplit needs a struct field without value specifiers", "RMC3503",
                 "NetSplit gives every member of a struct its own change bit; put the value specifiers on the members.");
+        }
+
+        if (net.Split && ShapeOf(field, find) != MathShape.None)
+        {
+            throw Rejected(field, "NetSplit does not apply to vectors, rotations and transforms", "RMC3503",
+                "They are sent as one reduced value; remove NetSplit.");
         }
     }
 
@@ -412,6 +431,7 @@ internal static partial class NetSpecifiers
         Cell(net.Precision.Length != 0, "precision", Real(net.Precision));
         Cell(net.Bits != 0, "componentBits", $"{net.Bits}u");
         Cell(net.MaxCount != 0, "maxCount", $"{net.MaxCount}u");
+        Cell(net.MaxElementBytes != 0, "maxElementBytes", $"{net.MaxElementBytes}u");
         return $"{{{string.Join(", ", cells)}}}";
     }
 
@@ -448,6 +468,7 @@ internal static partial class NetSpecifiers
         json.WriteString("quantize", net.Quantize);
         json.WriteNumber("bits", net.Bits);
         json.WriteNumber("maxCount", net.MaxCount);
+        json.WriteNumber("maxElementBytes", net.MaxElementBytes);
         json.WriteBoolean("predicted", net.Predicted);
         json.WriteBoolean("split", net.Split);
         json.WriteEndObject();
@@ -484,6 +505,12 @@ internal static partial class NetSpecifiers
             }
         }
 
+        void AddCount(string key, string property)
+        {
+            uint count = Number(property);
+            Add(numbers, key, count != 0 ? count.ToString(CultureInfo.InvariantCulture) : "");
+        }
+
         void Flag(string key, string property)
         {
             if (value.GetProperty(property).GetBoolean())
@@ -500,8 +527,9 @@ internal static partial class NetSpecifiers
         Add(texts, "NetQuantize", Text("quantize"));
         Add(texts, "NetRange", minimum.Length + maximum.Length == 0 ? "" : $"{minimum}..{maximum}");
         Add(numbers, "NetPrecision", Text("precision"));
-        Add(numbers, "NetBits", Number("bits") is var bits and not 0 ? bits.ToString(CultureInfo.InvariantCulture) : "");
-        Add(numbers, "NetMaxCount", Number("maxCount") is var count and not 0 ? count.ToString(CultureInfo.InvariantCulture) : "");
+        AddCount("NetBits", "bits");
+        AddCount("NetMaxCount", "maxCount");
+        AddCount("NetMaxElementBytes", "maxElementBytes");
         NetFieldSpec net;
         try
         {

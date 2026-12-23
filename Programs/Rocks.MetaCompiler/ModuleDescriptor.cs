@@ -49,7 +49,7 @@ internal static class ModuleDescriptor
     // 상속 필드를 schema에 다시 실을 때 flag를 잃지 않는다.
     // 24: 필드 net(복제 지정자와 선언 순서 — Docs/Design/GameNetworking 6.16절). 파생 모듈이 상속 필드의 복제 블록을 같은 값으로 낸다(등록이
     // 대조한다). OnReplicated는 싣지 않는다(기반의 함수표에서 물려받는다).
-    internal const int DescriptorSchema = 24;
+    internal const int DescriptorSchema = 25;
 
     private static readonly string[] FieldEditorKeys =
         ["exposure", "scope", "help", "flags", "min", "max", "sliderMin", "sliderMax", "step", "sliderExponent", "units", "elementTitle", "displayAfter",

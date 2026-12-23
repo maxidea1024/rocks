@@ -6,6 +6,8 @@
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 
+#include <stdio.h>
+
 // 복제 지정자의 생성 코드와 등록 시험이다(Docs/Design/GameNetworking 6.2·6.16절).
 using namespace rocks;
 using reflection_fixture::ReplicatedHit;
@@ -138,7 +140,9 @@ TEST(ReplicatedField_OpsCarryStorageContainersAndHandlers) {
         auto created = registry.NewObject<ReplicatedModelChild>(
             access, TypeIdOf<ReplicatedModelChild>(), {}, {});
         REQUIRE(created);
-        auto object = registry.Get(access, created.Value());
+        auto borrow = registry.Resolve<ReplicatedModelChild>(access, created.Value().Handle());
+        REQUIRE(borrow);
+        auto object = borrow.Value().Get();
         REQUIRE(object);
         ReplicatedModelChild& model = *object.Value();
         auto lease = fixture.types.Acquire(TypeIdOf<ReplicatedModelChild>());
@@ -273,7 +277,7 @@ TEST(ReplicatedField_InheritedBlocksMustMatch) {
         if (StringView(field.name.Data(), field.name.Size()) == StringView("team")) {
             changed = *field.net;
             changed.condition = NetFieldCondition::None;
-            fields.Back().net = &changed;
+            fields[fields.Size() - 1].net = &changed;
         }
     }
 

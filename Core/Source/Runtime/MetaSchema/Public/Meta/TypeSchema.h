@@ -653,7 +653,7 @@ struct FieldSchema {
     // 복사한다.
     Span<const ParameterSchema> eventParameters{};
     // 복제 지정자다(Docs/Design/GameNetworking 6.2·6.16절). 클래스 필드는 `Replicated`일 때만,
-    // struct 멤버는 값 지정자(NetRange·NetPrecision·NetQuantize·NetBits·NetMaxCount)가 있을 때만
+    // struct 멤버는 값 지정자(NetRange·NetPrecision·NetQuantize·NetBits·NetMax…)가 있을 때만
     // null이 아니다. 등록이 깊게 복사하고, 상속 필드는 기반과 같아야 한다.
     const FieldNetMeta* net = nullptr;
 };

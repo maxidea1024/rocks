@@ -95,7 +95,7 @@ Result<SharedPtr<const NetTypeSchema>> NetSchemaCache::Find(const TypeLease& typ
     }
 
     Entry* known = entries_.Find(type.Id());
-    if (known != nullptr && known->revision == type.Revision()) {
+    if (known != nullptr && known->type.Revision() == type.Revision()) {
         return known->error == ErrorCode::None ? Found::Success(known->schema)
                                                : Found::Failure(known->error);
     }
@@ -112,8 +112,13 @@ Result<SharedPtr<const NetTypeSchema>> NetSchemaCache::Find(const TypeLease& typ
                    failure.reason);
     }
 
+    auto lease = type.Clone();
+    if (!lease) {
+        return Found::Failure(lease.Error());
+    }
+
     Entry entry;
-    entry.revision = type.Revision();
+    entry.type = Move(lease.Value());
     entry.error = made ? ErrorCode::None : made.Error();
     if (made) {
         entry.schema = made.Value();
@@ -127,9 +132,8 @@ Result<SharedPtr<const NetTypeSchema>> NetSchemaCache::Find(const TypeLease& typ
 }
 
 usize NetSchemaCache::Trim() noexcept {
-    const auto erased = entries_.EraseIf([](const TypeId&, const Entry& entry) noexcept {
-        return entry.schema && !entry.schema->Type().IsCurrent();
-    });
+    const auto erased = entries_.EraseIf(
+        [](const TypeId&, const Entry& entry) noexcept { return !entry.type.IsCurrent(); });
     return erased ? erased.Value() : 0;
 }
 

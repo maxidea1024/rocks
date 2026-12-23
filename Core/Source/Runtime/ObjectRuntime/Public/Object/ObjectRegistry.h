@@ -9,6 +9,7 @@
 #include <Object/ObjectRefMap.h>
 #include <Object/ObjectRefs.h>
 #include <Object/FieldNotifications.h>
+#include <Object/NetDirtySink.h>
 #include <Object/ObjectDiagnostics.h>
 #include <Object/ObjectIdentity.h>
 #include <Object/ObjectOrigin.h>
@@ -915,6 +916,33 @@ public:
     // 잠금 없이 bit를 읽는다. 죽은 handle은 false).
     bool IsReclaimWatched(ObjectHandle object) const noexcept;
 
+    // --- 복제 필드의 변경 표시(Docs/Design/GameNetworking 6.4·6.16절) ---
+
+    // 복제 필드의 변경을 받을 sink를 건다(nullptr이면 뗀다). sink는 걸린 동안 살아야 한다. 오류:
+    // 접근(WrongThread·WrongContext), 켠 객체가 남아 있는데 바꾸거나 떼면 Busy, 다른 Registry에
+    // 걸린 sink면 InvalidArgument. 같은 sink를 다시 걸면 성공이다.
+    Result<void> SetNetDirtySink(const ObjectAccessContext& access, NetDirtySink* sink) noexcept;
+
+    // 이 객체의 복제 필드가 쓰일 때마다 sink에 알리게 한다. 끄기 전까지, 또는 회수될 때까지다.
+    // 이미 켰으면 성공이다. 오류: 접근, 종료 뒤 ShuttingDown, 처리 표시·묶음 게시 구간 Busy, 살아
+    // 있지 않은 객체(StaleHandle·Destroyed), sink가 없으면 InvalidArgument.
+    Result<void> WatchNetDirty(const ObjectAccessContext& access, ObjectHandle object) noexcept;
+
+    // 알리기를 끈다. 파괴 요청됐거나 회수를 기다리는 객체도 되고, 종료 중에도 된다. 오류: 접근,
+    // 회수된 handle은 StaleHandle.
+    Result<void> UnwatchNetDirty(const ObjectAccessContext& access, ObjectHandle object) noexcept;
+
+    // 소유 스레드에서만 부른다. 죽은 handle은 거짓이다.
+    bool IsNetDirtyWatched(ObjectHandle object) const noexcept;
+
+    // 필드를 Registry와 setter를 거치지 않고 바꿨음을 알린다. 클래스 안에서는 ROCKS_NET_DIRTY가
+    // 간단하다. 켜지 않은 객체와 복제하지 않는 필드는 아무것도 하지 않는다. 오류: 접근.
+    //
+    // 사용 예:
+    //   (void)registry.MarkNetDirty(access, actor, healthId);
+    Result<void> MarkNetDirty(const ObjectAccessContext& access, ObjectHandle object,
+                              Guid field) noexcept;
+
     // 편집 진입점(EditObjects·InteractiveEdit — CN-D27)이 들어갈 수 있는지다: 접근(WrongThread·
     // WrongContext), 종료 뒤 ShuttingDown, 처리 표시·묶음 게시 구간 안 Busy, 진행 중인 Interactive
     // 편집이 있으면 Busy(allowInteractive면 그 검사를 뺀다 — Interactive 편집 자신의 갱신).
@@ -1339,9 +1367,17 @@ private:
                              bool requireAlive) noexcept;
     Result<void> NotifyChecked(const ObjectAccessContext& access, ObjectHandle object,
                                Guid targetId, uint32 index) noexcept;
+    // 복제 표시를 세우지 않는 NotifyChecked다(이미 세운 호출자용).
+    Result<void> NotifyUnmarked(const ObjectAccessContext& access, ObjectHandle object,
+                                Guid targetId, uint32 index) noexcept;
+    // 복제 필드의 변경 표시다(ObjectRegistryNetDirty.cpp). 켠 객체를 다른 스레드가 쓰면 Fatal이다.
+    void MarkNetWritten(ObjectHandle object, Guid field) noexcept;
+    void SetNetWatched(Slot& slot, bool on) noexcept;
+    void NetReclaimed(ReclaimWork& work) noexcept;
     // 쓰기 경로의 통지(CN1b — CN-D10). NotifyWatched는 객체에 통지 상태가 있는지(구독자 있음 — 소유
     // 스레드, 접근 검사를 마친 쓰기 경로만)다. NotifyMember는 Registry 참조·컨테이너 API가 성공한
-    // 뒤 받은 멤버 주소를 담은 Notify 필드를 알린다(owner가 살아 있지 않으면 알리지 않는다).
+    // 뒤 받은 멤버 주소를 담은 Notify 필드를 알리고 복제 필드면 표시를 세운다(owner가 살아 있지
+    // 않으면 아무것도 하지 않는다).
     bool NotifyWatched(ObjectHandle object) const noexcept;
     void NotifyMember(const ObjectAccessContext& access, ObjectHandle owner,
                       const void* member) noexcept;
@@ -1830,6 +1866,9 @@ private:
     uint32 reclaimWatched_ = 0;
     // 회수 관찰자다(RO-D1 — 소유 스레드에서만 바꾸고 읽는다).
     ReclaimObserver* reclaimObserver_ = nullptr;
+    // 복제 변경을 받는 sink(소유 스레드만)와 켠 객체 수(Stats가 읽으므로 잠금 안에서 바꾼다)다.
+    NetDirtySink* netDirtySink_ = nullptr;
+    uint32 netWatched_ = 0;
     // 살아 있는 슬롯 묶음(ObjectSlotHold) 수다. 소멸 때 0이 아니면 Fatal이다(소유 스레드에서만
     // 바꾼다).
     uint32 liveHolds_ = 0;

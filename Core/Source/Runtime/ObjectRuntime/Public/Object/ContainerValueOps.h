@@ -222,7 +222,9 @@ struct ContainerValueAccess<Optional<E>> {
 
 template <class E, usize N>
 struct ContainerValueAccess<E[N]> {
-    static constexpr bool Supported = true;
+    // 바꾸기는 새 원소를 옮겨 넣는다. 옮길 수 없는 원소(ObjectRef를 담은 것)는 Registry를 거쳐 써야
+    // 하므로 표를 주지 않는다.
+    static constexpr bool Supported = IsNothrowMoveConstructibleV<E> && IsNothrowMoveAssignableV<E>;
 
     static usize Count(const E (&)[N]) noexcept {
         return N;

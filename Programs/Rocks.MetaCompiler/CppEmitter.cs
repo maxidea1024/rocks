@@ -769,6 +769,7 @@ internal static partial class CppEmitter
         EmitGetterOf(type, native, Line);
         EmitApplyOf(type, native, Line);
         EmitOnReplicatedOf(type, native, Line);
+        EmitNetIds(type, native, Line);
         EmitEditHooks(native, Line);
         EmitCookedLevelDataHook(native, Line);
         // Sparks 재정의 대리 클래스(ScriptRuntime 40장 a-D5)는 Ops()가 그 연산을 싣기 전에 정의한다.
@@ -1880,6 +1881,29 @@ internal static partial class CppEmitter
         Line("}");
     }
 
+    // 복제 필드의 멤버 → ID 표다(Docs/Design/GameNetworking 6.4절 — Object::MarkNetDirty, 생성 setter). 이 클래스가 선언한 복제 필드가 없으면 내지
+    // 않는다(쓰는 쪽이 requires로 본다). 그 밖의 멤버는 빈 ID다.
+    private static void EmitNetIds(ClassModel type, string native, Action<string> Line)
+    {
+        FieldModel[] replicated = [.. type.OwnFields.Where(own => own.Spec.Net.Replicated)];
+        if (replicated.Length == 0)
+        {
+            return;
+        }
+
+        Line("template <auto Member>");
+        Line("static consteval Guid NetId() noexcept {");
+        foreach (FieldModel field in replicated)
+        {
+            Line($"if constexpr (::rocks::detail::SameMemberV<Member, &{native}::{field.Name}>) {{");
+            Line($"return {GuidValue(field.Id)};");
+            Line("}");
+        }
+
+        Line("return Guid{};");
+        Line("}");
+    }
+
     // 멤버 → OnReplicated 함수 표다(Docs/Design/GameNetworking 6.9·6.16절 — RuntimeFieldOps::onReplicated, 클라이언트가 받은 값을 넣은 뒤 부른다).
     // 이 클래스가 선언한 필드만이고 함수 모양은 셋 가운데 하나여야 한다(RMC3504 — 없는 이름·오버로드가 겹치는 것도 잡는다). 그 밖의 멤버는 nullptr다.
     private static void EmitOnReplicatedOf(ClassModel type, string native, Action<string> Line)
@@ -1899,7 +1923,7 @@ internal static partial class CppEmitter
             string reference = $"static_cast<void (Self::*)(const Value&) noexcept>(&Self::{function})";
             string copy = $"static_cast<void (Self::*)(Value) noexcept>(&Self::{function})";
             string message = $"RMC3504: {native[2..]}::{field.Name} OnReplicated {function} must be exactly one of void {function}() noexcept, " +
-                $"void {function}(const T& previous) noexcept or void {function}(T previous) noexcept";
+                $"void {function}(const T& previous) noexcept or, if T can be copied, void {function}(T previous) noexcept";
             List<string> lines =
             [
                 $"if constexpr (::rocks::detail::SameMemberV<Member, &{native}::{field.Name}>) {{",
@@ -1907,7 +1931,7 @@ internal static partial class CppEmitter
                 $"using Value = decltype({native}::{field.Name});",
                 $"constexpr bool TakesNothing = requires {{ {plain}; }};",
                 $"constexpr bool TakesReference = requires {{ {reference}; }};",
-                $"constexpr bool TakesCopy = requires {{ {copy}; }};",
+                $"constexpr bool TakesCopy = IsCopyConstructibleV<Value> && requires {{ {copy}; }};",
                 $"static_assert(int{{TakesNothing}} + int{{TakesReference}} + int{{TakesCopy}} == 1, \"{message}\");",
                 "static constexpr RuntimeReplicatedHandler Handler{",
                 "+[](Object& object, const void* previous) noexcept {",
@@ -1917,7 +1941,7 @@ internal static partial class CppEmitter
                 $"(self.*{plain})();",
                 $"}} else if constexpr (requires {{ {reference}; }}) {{",
                 $"(self.*{reference})(*static_cast<const Value*>(previous));",
-                $"}} else if constexpr (requires {{ {copy}; }}) {{",
+                $"}} else if constexpr (IsCopyConstructibleV<Value> && requires {{ {copy}; }}) {{",
                 $"(self.*{copy})(*static_cast<const Value*>(previous));",
                 "}",
                 "},",
@@ -2061,6 +2085,12 @@ internal static partial class CppEmitter
         }
 
         lines.Add("}");
+        // Notify 필드는 통지가 복제 표시도 세운다. 표시는 Apply가 무엇을 하든 남게 먼저 세운다.
+        if (field.Spec.Net.Replicated && !field.Spec.Notify)
+        {
+            lines.Add($"Access::template MarkNet<{member}>(object);");
+        }
+
         if (field.Spec.Apply.Length != 0)
         {
             string shape = $"requires {{ static_cast<void (Self::*)() noexcept>(&Self::{field.Spec.Apply}); }}";

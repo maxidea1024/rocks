@@ -5207,6 +5207,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedLinks::hidden",
+      "id": "c59ff05e99e84057ae2284cf9aee030d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedLinks::members",
+      "id": "d4a9e7ab4361460aa31f4d4f6a693fdb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedLinks::target",
+      "id": "c04bca3ba98441478c1f0f3b729d1073",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedModel::aim",
       "id": "5ed136963f034630a2b64291edb57d47",
       "aliases": [],
@@ -5391,6 +5412,76 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedSwitch::bits",
       "id": "e6fa935b5d454f6097aa2868e8d5e4ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedWriter::gold",
+      "id": "d9f40de879114b629c9626cebac4d937",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedWriter::height",
+      "id": "2b539bcf0d864596bca6a36a867ef462",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedWriter::hit",
+      "id": "3aa4fbc086f94d3f8645a63fe9aecc3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedWriter::local",
+      "id": "c2bbb6283a614dec9e0adfeba41995a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedWriter::marks",
+      "id": "32e5e078fc794ae5990b2a8656293764",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedWriter::rank",
+      "id": "836f24cd8a1744659a2de6afab0f91b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedWriter::speed",
+      "id": "516d6c8e7c5c4c1db56a0a9d4c1a0f05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedWriter::title",
+      "id": "c116428f7bc14de6962ae737e49954a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedWriter::watched",
+      "id": "bcc1871259f641709b316a5270e98743",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedWriterChild::bonus",
+      "id": "56018e376c314faabfce1785239a79b0",
       "aliases": [],
       "retired": false
     },
@@ -9213,6 +9304,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedLinks",
+      "id": "8f64fcbf756f452f9d7469c923d1347b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::ReplicatedModel",
       "id": "ee9d068cb62c4f9385ff8e6561e3f4eb",
       "aliases": [],
@@ -9243,6 +9341,20 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ReplicatedSwitch",
       "id": "47c49b62c1f24eea8b905c44b86c10e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedWriter",
+      "id": "0e504ba784374a0c86e63596bd83cfdd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedWriterChild",
+      "id": "dd2f1fa9e1d6443b93117b49080f87dd",
       "aliases": [],
       "retired": false
     },

@@ -13,12 +13,14 @@
 #include <Localization/Text.h>
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
+#include <Object/ObjectRefArray.h>
 #include <Object/ObjectRefs.h>
 #include <Object/SoftObjectRef.h>
 
 // 복제 지정자의 시험 대상이다(Docs/Design/GameNetworking 6.2·6.16절): 지정자마다 필드 하나, 값
 // 지정자가 있는 struct, 필드를 더하는 파생, 복제할 수 없는 필드가 있는 클래스를 둔다.
-// 등록(ReplicatedFieldTests)과 복제 schema(NetTypeSchemaTests)가 쓴다.
+// 등록(ReplicatedFieldTests)과 복제 schema(NetTypeSchemaTests)가 쓴다. ReplicatedWriter와
+// ReplicatedLinks는 쓰기 경로마다 변경 표시가 서는지 본다(NetDirtyTests·NetStateCaptureTests).
 namespace rocks::reflection_fixture {
 
 ROCKS_ENUM()
@@ -72,7 +74,8 @@ public:
     ROCKS_PROPERTY(Replicated, NetPrecision = 0.01, NetBits = 12) Transform placement;
     ROCKS_PROPERTY(Replicated, NetMaxCount = 8, NetRange = "-10..10") Array<int32> scores;
     ROCKS_PROPERTY(Replicated, MaxElements = 16) OrderedSet<int32> tags;
-    ROCKS_PROPERTY(Replicated, NetMaxCount = 4) OrderedMap<ReplicatedStance, String> names;
+    ROCKS_PROPERTY(Replicated, NetMaxCount = 4, NetMaxElementBytes = 24)
+    OrderedMap<ReplicatedStance, String> names;
     ROCKS_PROPERTY(Replicated) Optional<Vec3> marker;
     ROCKS_PROPERTY(Replicated) uint8 slots[3] = {};
     ROCKS_PROPERTY(Replicated) ReplicatedHit lastHit;
@@ -141,6 +144,72 @@ class ReplicatedSwitch : public Object {
 
 public:
     ROCKS_PROPERTY(Replicated) ReplicatedBits bits;
+};
+
+ROCKS_CLASS()
+class ROCKS_REFLECTIONTESTFIXTURES_API ReplicatedWriter : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedWriter(Allocator& allocator) noexcept
+        : title(allocator), marks(allocator), hit(allocator) {
+    }
+
+    ROCKS_PROPERTY(Replicated) int32 speed = 0;
+    ROCKS_PROPERTY(Replicated, Notify) int32 gold = 0;
+    ROCKS_PROPERTY(Replicated, Notify) int32 rank = 0;
+    ROCKS_PROPERTY(Replicated, Apply = "Settle") int32 height = 0;
+    ROCKS_PROPERTY(Replicated, NetMaxCount = 8) String title;
+    ROCKS_PROPERTY(Replicated) Array<int32> marks;
+    ROCKS_PROPERTY(Replicated, NetSplit) ReplicatedHit hit;
+    ROCKS_PROPERTY() int32 local = 0;
+    ROCKS_PROPERTY(Notify) int32 watched = 0;
+
+    ROCKS_SETTER(SetSpeed, speed)
+    ROCKS_SETTER(SetGold, gold)
+    ROCKS_SETTER(SetHeight, height)
+    ROCKS_SETTER(SetLocal, local)
+
+    ROCKS_NATIVE() bool destroyOnSettle = false;
+
+    // 생성 헤더가 필요한 함수라 ReplicatedFixture.cpp에 있다.
+    Result<bool> PutRank(int32 next) noexcept;
+    Result<void> TouchRank() noexcept;
+    Result<void> AddMark(int32 mark) noexcept;
+
+private:
+    void Settle() noexcept {
+        if (destroyOnSettle) {
+            (void)Destroy();
+        }
+    }
+};
+
+ROCKS_CLASS()
+class ROCKS_REFLECTIONTESTFIXTURES_API ReplicatedWriterChild : public ReplicatedWriter {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedWriterChild(Allocator& allocator) noexcept : ReplicatedWriter(allocator) {
+    }
+
+    ROCKS_PROPERTY(Replicated) int32 bonus = 0;
+
+    void AddBonus(int32 amount) noexcept;
+    void AddSpeed(int32 amount) noexcept;
+};
+
+ROCKS_CLASS()
+class ReplicatedLinks : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedLinks(Allocator& allocator) noexcept : members(allocator) {
+    }
+
+    ROCKS_PROPERTY(Replicated) ObjectRef<ReplicatedWriter> target;
+    ROCKS_PROPERTY(Replicated, Notify) ObjectRefArray<ReplicatedWriter> members;
+    ROCKS_PROPERTY() ObjectRef<ReplicatedWriter> hidden;
 };
 
 } // namespace rocks::reflection_fixture

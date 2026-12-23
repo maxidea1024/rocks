@@ -8,7 +8,7 @@ namespace Rocks.ToolTests;
 internal static partial class MetaTests
 {
     private const string NetPreamble = "#include <Meta/Annotations.h>\n#include <Object/ObjectRefs.h>\n#include <Object/Object.h>\n#include <Object/Event.h>\n" +
-        "#include <Object/InstancedStruct.h>\n#include <Core/Containers/Array.h>\n#include <Core/Text/String.h>\n#include <Core/Math/Vector3.h>\nnamespace probe {\n";
+        "#include <Object/InstancedStruct.h>\n#include <Core/Containers/Array.h>\n#include <Core/Containers/OrderedMap.h>\n#include <Core/Text/String.h>\n#include <Core/Math/Vector3.h>\nnamespace probe {\n";
 
     // 복제 멤버를 둔 클래스 Value의 원본이다.
     private static string NetValue(string members, string extra = "") =>
@@ -29,13 +29,15 @@ internal static partial class MetaTests
             await probe.GenerateAsync(NetPreamble +
                 "ROCKS_STRUCT()\nstruct Leaf {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY(NetRange = \"-5..5\") rocks::int8 low = 0;\nROCKS_PROPERTY() rocks::int32 plain = 0;\n};\n" +
                 "ROCKS_CLASS()\nclass Value : public rocks::Object {\nROCKS_GENERATED_BODY()\npublic:\n" +
-                "explicit Value(rocks::Allocator& allocator) noexcept : items(allocator) {}\n" +
+                "explicit Value(rocks::Allocator& allocator) noexcept : items(allocator), names(allocator) {}\n" +
                 "ROCKS_PROPERTY(Replicated, OnReplicated = \"OnZeta\", NetRange = \"-9223372036854775808..9223372036854775807\") rocks::int64 zeta = 0;\n" +
                 "ROCKS_PROPERTY() rocks::int32 local = 0;\n" +
                 "ROCKS_PROPERTY(Replicated, NetCondition = \"OwnerOnly\", NetGroup = \"Team\", NetRange = \"0..1\", NetPrecision = 0.25) float alpha = 0;\n" +
                 "ROCKS_PROPERTY(Replicated, OnReplicated = \"OnItems\", NetMaxCount = 5) rocks::Array<rocks::int32> items;\n" +
                 "ROCKS_PROPERTY(Replicated, NetSplit) Leaf leaf;\n" +
                 "ROCKS_PROPERTY(Replicated, Predicted, Transient) bool jump = false;\n" +
+                "ROCKS_PROPERTY(Replicated, NetMaxCount = 6, NetMaxElementBytes = 32) rocks::OrderedMap<rocks::String, rocks::int32> names;\n" +
+                "ROCKS_SETTER(SetZeta, zeta)\nROCKS_SETTER(SetLocal, local)\nROCKS_PROPERTY(Replicated, Notify) rocks::int32 gold = 0;\nROCKS_SETTER(SetGold, gold)\n" +
                 "private:\nvoid OnZeta(rocks::int64) noexcept {}\nvoid OnItems(const rocks::Array<rocks::int32>&) noexcept {}\n};\n" +
                 "ROCKS_CLASS()\nclass Child : public Value {\nROCKS_GENERATED_BODY()\npublic:\n" +
                 "explicit Child(rocks::Allocator& allocator) noexcept : Value(allocator) {}\n" +
@@ -65,11 +67,18 @@ internal static partial class MetaTests
                 ".split=true,.order=3u}",
                 ".predicted=true,.order=4u}",
                 "detail::ContainerOpsOf<decltype(::probe::Value::items)>()",
-                "OnReplicatedOf<&::probe::Value::zeta>()"
+                "OnReplicatedOf<&::probe::Value::zeta>()",
+                ".order=5u,.maxCount=6u,.maxElementBytes=32u}",
+                "staticconstevalGuidNetId()noexcept{ifconstexpr(::rocks::detail::SameMemberV<Member,&::probe::Value::zeta>)",
+                "Access::templateMarkNet<&::probe::Value::zeta>(object);"
             })
             {
                 Verify.That(generated.Contains(expected, StringComparison.Ordinal), "generated code missing " + expected + "\n" + generated);
             }
+
+            // 복제하지 않는 필드의 setter는 표시하지 않고, Notify 필드는 통지가 표시한다.
+            Verify.That(!generated.Contains("MarkNet<&::probe::Value::local>", StringComparison.Ordinal), "a plain setter does not mark");
+            Verify.That(!generated.Contains("MarkNet<&::probe::Value::gold>", StringComparison.Ordinal), "a notifying setter marks through the notification");
 
             ProcessResult compiled = await probe.CompileGeneratedAsync();
             Verify.Equal(0, compiled.ExitCode, "generated code compiles: " + compiled.StdOut + compiled.StdErr);
@@ -98,6 +107,8 @@ internal static partial class MetaTests
             {
                 await probe.RejectAsync(BindsPreamble + BindsVec3 + Vec3Class + "ROCKS_PROPERTY(" + rejected + ")" + Vec3Field, "RMC3502", "Net");
             }
+
+            await probe.RejectAsync(BindsPreamble + BindsVec3 + Vec3Class + "ROCKS_PROPERTY(Replicated, NetSplit)" + Vec3Field, "RMC3503", "NetSplit");
         });
 
         // 값(RMC3500).
@@ -116,6 +127,8 @@ internal static partial class MetaTests
             NetNumber("Replicated, NetBits = 21"),
             NetNumber("Replicated, NetMaxCount = 0"),
             NetNumber("Replicated, NetMaxCount = 65536"),
+            NetNumber("Replicated, NetMaxElementBytes = 0"),
+            NetNumber("Replicated, NetMaxElementBytes = 65536"),
             NetNumber("Replicated, NetGroup = \"red team\"")],
             "RMC3500", "Net");
         AddRejectGroup(context, "Meta.NetOnReplicatedName", [NetNumber("Replicated, OnReplicated = \"On Value\"")], "RMC3500", "OnReplicated");
@@ -148,6 +161,9 @@ internal static partial class MetaTests
             NetValue("ROCKS_PROPERTY(Replicated, NetRange = \"0..1\") bool value = false;"),
             NetValue("ROCKS_PROPERTY(Replicated, NetPrecision = 0.1) Leaf value;", Leaf),
             NetValue(Counted + "ROCKS_PROPERTY(Replicated, MaxElements = 4, NetMaxCount = 5) rocks::Array<rocks::int32> items;"),
+            NetNumber("Replicated, NetMaxElementBytes = 8"),
+            NetValue(Counted + "ROCKS_PROPERTY(Replicated, NetMaxElementBytes = 8) rocks::Array<rocks::int32> items;"),
+            NetValue(Counted + "ROCKS_PROPERTY(Replicated, NetMaxElementBytes = 8) rocks::String items;"),
             NetValue("ROCKS_PROPERTY(Replicated) rocks::InstancedStruct<> value;")],
             "RMC3502", "");
 
@@ -172,6 +188,10 @@ internal static partial class MetaTests
             "void OnValue() noexcept {}\nvoid OnValue(rocks::int32) noexcept {}"];
         AddRejectGroup(context, "Meta.NetOnReplicatedShape",
             wrongFunctions.Select(function => NetValue("ROCKS_PROPERTY(Replicated, OnReplicated = \"OnValue\") rocks::int32 value = 0;\n" + function)),
+            "RMC3504", "must be exactly one of");
+        // 복사할 수 없는 타입의 이전 값은 참조로만 받는다.
+        AddRejectGroup(context, "Meta.NetOnReplicatedNeedsAReference", [
+            NetValue(Counted + "ROCKS_PROPERTY(Replicated, OnReplicated = \"OnItems\") rocks::String items;\nvoid OnItems(rocks::String) noexcept {}")],
             "RMC3504", "must be exactly one of");
     }
 }

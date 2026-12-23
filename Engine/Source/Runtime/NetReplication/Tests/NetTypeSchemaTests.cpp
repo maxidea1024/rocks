@@ -8,6 +8,8 @@
 #include <Object/TypeRegistry.h>
 #include <TestSupport/NFailAllocator.h>
 
+#include <stdio.h>
+
 namespace rocks::net::test {
 namespace net_type_schema_tests_file {
 
@@ -27,7 +29,9 @@ struct Scene {
         auto registered = GeneratedType<ReplicatedModel>::Register(types);
         REQUIRE(registered);
         model = registered.Value();
-        REQUIRE(GeneratedType<ReplicatedOwner>::Register(types));
+        auto refused = GeneratedType<ReplicatedOwner>::Register(types);
+        REQUIRE(refused);
+        owner = refused.Value();
         REQUIRE(GeneratedType<ReplicatedBits>::Register(types));
         REQUIRE(GeneratedType<ReplicatedSwitch>::Register(types));
     }
@@ -43,6 +47,7 @@ struct Scene {
     TypeRegistry types;
     ModuleRegistration bindings;
     TypeRegistrationToken model{};
+    TypeRegistrationToken owner{};
 };
 
 usize FieldNamed(const NetSchema& schema, StringView name) noexcept {
@@ -118,8 +123,11 @@ TEST(NetTypeSchema_ObjectsRoundTripThroughState) {
         auto second = registry.NewObject<ReplicatedModelChild>(
             access, TypeIdOf<ReplicatedModelChild>(), {}, {});
         REQUIRE(first && second);
-        auto firstObject = registry.Get(access, first.Value());
-        auto secondObject = registry.Get(access, second.Value());
+        auto firstBorrow = registry.Resolve<ReplicatedModelChild>(access, first.Value().Handle());
+        auto secondBorrow = registry.Resolve<ReplicatedModelChild>(access, second.Value().Handle());
+        REQUIRE(firstBorrow && secondBorrow);
+        auto firstObject = firstBorrow.Value().Get();
+        auto secondObject = secondBorrow.Value().Get();
         REQUIRE(firstObject && secondObject);
         ReplicatedModelChild& source = *firstObject.Value();
         ReplicatedModelChild& target = *secondObject.Value();
@@ -248,10 +256,12 @@ TEST(NetTypeSchema_CacheFollowsRegistrations) {
     }
 
     old = {};
-    // 캐시가 lease를 쥐므로 놓아야 등록을 풀 수 있다.
+    // 캐시가 lease를 쥐므로 놓아야 등록을 풀 수 있다. 만들지 못한 타입도 같다.
+    CHECK(scene.types.Unregister(scene.owner).Error() == ErrorCode::Busy);
     CHECK(scene.types.Unregister(next.Value()).Error() == ErrorCode::Busy);
     cache.Clear();
     CHECK(cache.Count() == 0);
+    CHECK(scene.types.Unregister(scene.owner));
     CHECK(scene.types.Unregister(next.Value()));
 }
 

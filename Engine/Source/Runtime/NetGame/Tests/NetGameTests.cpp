@@ -1097,7 +1097,7 @@ TEST(NetGame_CommandsAndConnectSetting) {
         CHECK(run("net.schema").Contains("usage"));
         CHECK(run("net.schema NoSuchType").Contains("no type is named NoSuchType"));
         CHECK(run("net.schema NetPlayer").Contains(": 0 fields"));
-        CHECK(run("net.schema Vec3").Contains("only a class can be replicated"));
+        CHECK(run("net.schema Vec3Binding").Contains("only a class can be replicated"));
         CHECK(run("net.kick").Contains("usage"));
         CHECK(run("net.kick 99").Contains("no such player"));
         StringBuilder<64> kick(NetAllocator());

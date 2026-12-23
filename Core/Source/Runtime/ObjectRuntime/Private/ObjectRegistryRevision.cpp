@@ -129,6 +129,10 @@ Result<uint32> ObjectRegistry::ReplaceRevision(const ObjectAccessContext& access
     // 바꾼 뒤 잠금 밖이다.
     removed.Clear();
     previous.Reset();
+    if (slot->netWatched) {
+        netDirtySink_->OnNetTypeReplaced(handle);
+    }
+
     return Result<uint32>::Success(dropped.Value());
 }
 

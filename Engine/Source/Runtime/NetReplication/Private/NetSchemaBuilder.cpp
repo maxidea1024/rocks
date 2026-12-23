@@ -17,7 +17,7 @@ constexpr usize TransformMemberCount = 3;
 // 값을 줄이는 지정자가 하나라도 있는지다.
 bool HasValueSpecifier(const FieldNetMeta& meta) noexcept {
     return meta.quantize != NetQuantizeMode::Default || meta.hasRange || meta.precision != 0.0 ||
-           meta.componentBits != 0 || meta.maxCount != 0;
+           meta.componentBits != 0 || meta.maxCount != 0 || meta.maxElementBytes != 0;
 }
 
 bool HasFieldSpecifier(const FieldNetMeta& meta) noexcept {
@@ -359,6 +359,12 @@ Result<void> NetSchemaBuilder::BuildNode(uint32 index, const NetValueShape& shap
                     "NetMaxCount needs a string or a container and at most 65535");
     }
 
+    if (meta.maxElementBytes != 0 &&
+        (!IsContainerForm(node.form) || meta.maxElementBytes > NetMaxElementCount)) {
+        return Fail(ErrorCode::InvalidArgument,
+                    "NetMaxElementBytes needs a container of strings and at most 65535");
+    }
+
     // 컨테이너는 원소가, struct는 멤버가 나머지 지정자를 본다.
     const bool real = node.form == NetValueForm::Real || node.form == NetValueForm::Vector ||
                       node.form == NetValueForm::Rotation || node.form == NetValueForm::Angles;
@@ -661,6 +667,7 @@ Result<void> NetSchemaBuilder::BuildContainer(uint32 index, const NetValueShape&
     elementMeta.predicted = false;
     elementMeta.split = false;
     elementMeta.maxCount = 0;
+    elementMeta.maxElementBytes = 0;
 
     const uint32 first = schema_.nodes_[index].firstChild;
     // Optional의 첫 byte는 값이 있는지다.
@@ -668,12 +675,19 @@ Result<void> NetSchemaBuilder::BuildContainer(uint32 index, const NetValueShape&
     uint64 entryBits = 0;
     uint32 alignment = 1;
     bool hasBlocks = false;
+    bool holdsText = false;
     for (usize child = 0; child < partCount; ++child) {
-        // Map의 키는 지정자를 받지 않는다.
+        // Map의 키는 문자열 상한만 받는다.
         const bool key = form == NetValueForm::Map && child == 0;
+        FieldNetMeta childMeta = key ? DefaultMeta : elementMeta;
+        const NetValueForm childForm = FormOf(shape.children[child]);
+        if (childForm == NetValueForm::String || childForm == NetValueForm::Text) {
+            childMeta.maxCount = meta.maxElementBytes;
+            holdsText = true;
+        }
+
         const auto node = static_cast<uint32>(first + child);
-        if (auto built = BuildNode(node, shape.children[child], key ? DefaultMeta : elementMeta,
-                                   predicted, depth + 1);
+        if (auto built = BuildNode(node, shape.children[child], childMeta, predicted, depth + 1);
             !built) {
             return built;
         }
@@ -692,6 +706,10 @@ Result<void> NetSchemaBuilder::BuildContainer(uint32 index, const NetValueShape&
         entryBits += built.maxBits;
         alignment = built.stateAlignment > alignment ? built.stateAlignment : alignment;
         hasBlocks = hasBlocks || built.hasBlocks;
+    }
+
+    if (meta.maxElementBytes != 0 && !holdsText) {
+        return Fail(ErrorCode::InvalidArgument, "NetMaxElementBytes needs a container of strings");
     }
 
     NetValueNode& node = schema_.nodes_[index];
@@ -726,8 +744,10 @@ Result<void> NetSchemaBuilder::BuildContainer(uint32 index, const NetValueShape&
 
     if (node.maxBits > NetMaxContainerBits) {
         return Fail(ErrorCode::CapacityExceeded,
-                    "the container can need more than 16384 bits; lower NetMaxCount or reduce the "
-                    "element");
+                    holdsText ? "the container can need more than 16384 bits; lower NetMaxCount or "
+                                "NetMaxElementBytes (a string counts as 1024 bytes without it)"
+                              : "the container can need more than 16384 bits; lower NetMaxCount or "
+                                "reduce the element");
     }
 
     return Result<void>::Success();

@@ -55,6 +55,8 @@ struct FieldNetMeta {
     uint32 componentBits = 0;
     // NetMaxCount다. 컨테이너의 원소 수, String·Text의 byte 수 상한이다.
     uint32 maxCount = 0;
+    // NetMaxElementBytes다. 컨테이너에 든 String·Text 하나(Map의 키 포함)의 byte 상한이다.
+    uint32 maxElementBytes = 0;
 };
 
 } // namespace rocks

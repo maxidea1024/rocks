@@ -17,6 +17,9 @@
 // 쓰기 경로의 통지(CN1b — CN-D10): Registry 참조·컨테이너 API가 성공한 뒤 받은 멤버 주소를 담은
 // Notify 필드를 찾아 알리고(NotifyMember — 구독자가 있는 owner만 storage thunk로 잰다), 통지 묶음
 // (NotifyGroup)이 열려 있으면 (객체, 번호)마다 한 번으로 모았다가 가장 바깥 묶음을 닫을 때 낸다.
+//
+// 복제 필드의 변경 표시(ObjectRegistryNetDirty.cpp)도 같은 지점에서 세운다. 표시는 모으지 않고 바로
+// 세운다.
 namespace rocks {
 
 using namespace registry_detail;
@@ -461,6 +464,20 @@ Result<void> ObjectRegistry::NotifyIndex(const ObjectAccessContext& access, Obje
 
 Result<void> ObjectRegistry::NotifyChecked(const ObjectAccessContext& access, ObjectHandle object,
                                            Guid targetId, uint32 index) noexcept {
+    // 복제 표시는 통지의 성패와 무관하다. 처리 표시 안이라 통지가 Busy여도 값은 이미 바뀌었다.
+    if (const Slot* slot = FindSlot(object); slot && slot->netWatched && CheckAccess(access)) {
+        if (index == NotifyIndexNone) {
+            MarkNetWritten(object, targetId);
+        } else if (slot->type.IsValid() && index < slot->type.NotifyCount()) {
+            MarkNetWritten(object, slot->type.NotifyTarget(index));
+        }
+    }
+
+    return NotifyUnmarked(access, object, targetId, index);
+}
+
+Result<void> ObjectRegistry::NotifyUnmarked(const ObjectAccessContext& access, ObjectHandle object,
+                                            Guid targetId, uint32 index) noexcept {
     auto found = NotifySlot(access, object, false);
     if (!found) {
         return Result<void>::Failure(found.Error());
@@ -538,6 +555,10 @@ Result<void> ObjectRegistry::NotifyChecked(const ObjectAccessContext& access, Ob
 
 Result<void> ObjectRegistry::NotifyIfTarget(const ObjectAccessContext& access, ObjectHandle object,
                                             Guid id) noexcept {
+    if (auto marked = MarkNetDirty(access, object, id); !marked) {
+        return marked;
+    }
+
     auto found = NotifySlot(access, object, false);
     if (!found) {
         return Result<void>::Failure(found.Error());
@@ -553,11 +574,12 @@ Result<void> ObjectRegistry::NotifyIfTarget(const ObjectAccessContext& access, O
         return Result<void>::Success();
     }
 
-    return NotifyChecked(access, object, Guid{}, index);
+    return NotifyUnmarked(access, object, Guid{}, index);
 }
 
 Result<void> ObjectRegistry::NotifySelf(ObjectHandle handle, const Object* object,
                                         Guid id) noexcept {
+    MarkNetWritten(handle, id);
     auto access = ScopedAccess();
     if (!access) {
         return Result<void>::Failure(access.Error());
@@ -575,7 +597,7 @@ Result<void> ObjectRegistry::NotifySelf(ObjectHandle handle, const Object* objec
         return Result<void>::Success();
     }
 
-    return NotifyChecked(access.Value(), handle, id, NotifyIndexNone);
+    return NotifyUnmarked(access.Value(), handle, id, NotifyIndexNone);
 }
 
 Result<void> ObjectRegistry::CheckSelfAccess() const noexcept {
@@ -598,9 +620,10 @@ bool ObjectRegistry::NotifyWatched(ObjectHandle object) const noexcept {
 
 void ObjectRegistry::NotifyMember(const ObjectAccessContext& access, ObjectHandle owner,
                                   const void* member) noexcept {
-    // 빠른 경로: 구독자가 없는 owner는 bit 하나로 끝난다(CN-D12). 호출한 API가 접근 검사를 마쳤다.
+    // 빠른 경로: 구독자도 복제도 없는 owner는 bit 검사로 끝난다(CN-D12). 호출한 API가 접근 검사를
+    // 마쳤다.
     Slot* slot = FindSlot(owner);
-    if (!slot || !slot->notified) {
+    if (!slot || (!slot->notified && !slot->netWatched)) {
         return;
     }
 
@@ -620,7 +643,8 @@ void ObjectRegistry::NotifyMember(const ObjectAccessContext& access, ObjectHandl
     // 서로 다른 객체의 포인터를 관계 비교하지 않도록 주소 값으로 비교한다.
     const uptr at = reinterpret_cast<uptr>(member);
     for (usize index = 0; index < fields.Size(); ++index) {
-        if (!HasFlag(fields[index].flags, FieldFlags::Notify)) {
+        const bool notify = HasFlag(fields[index].flags, FieldFlags::Notify);
+        if (!notify && fields[index].net == nullptr) {
             continue;
         }
 
@@ -632,9 +656,13 @@ void ObjectRegistry::NotifyMember(const ObjectAccessContext& access, ObjectHandl
         const Span<const uint8> range = ops->storage(*object.Value());
         const uptr begin = reinterpret_cast<uptr>(range.Data());
         if (at >= begin && at - begin < range.Size()) {
+            MarkNetWritten(owner, fields[index].id);
             // 쓰기는 이미 성공했다 — 통지의 실패(접근·종료는 호출한 API가 먼저 본다)는 쓰기 결과를
             // 바꾸지 않는다.
-            (void)NotifyChecked(access, owner, Guid{}, type.NotifyIndex(fields[index].id));
+            if (notify) {
+                (void)NotifyUnmarked(access, owner, Guid{}, type.NotifyIndex(fields[index].id));
+            }
+
             return;
         }
     }
@@ -705,7 +733,7 @@ void ObjectRegistry::EndNotifyGroup(const ObjectAccessContext& access) noexcept 
     Array<PendingNotify> pending(Move(notifyPending_));
     for (const PendingNotify& item : pending) {
         // 모은 뒤 파괴 요청·회수된 객체는 부르지 않는다(Destroyed는 Success, 회수는 StaleHandle).
-        (void)NotifyChecked(access, item.object, Guid{}, item.index);
+        (void)NotifyUnmarked(access, item.object, Guid{}, item.index);
     }
 
     pending.Clear();
