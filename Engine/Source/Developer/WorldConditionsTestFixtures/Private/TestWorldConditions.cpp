@@ -177,12 +177,16 @@ TestWorldCondition::CreateRuntimeCondition(WorldConditionBuildContext& context) 
         return Made::Failure(ErrorCode::Unsupported);
     }
 
-    if (returnNull || probe == nullptr) {
+    if (returnNull) {
         return Made::Success(UniquePtr<WorldRuntimeCondition>());
     }
 
     if (hasSmallState) {
         return context.MakeCondition<SmallTestRuntime>();
+    }
+
+    if (probe == nullptr) {
+        return Made::Success(UniquePtr<WorldRuntimeCondition>());
     }
 
     return hasState ? context.MakeCondition<StatefulTestRuntime>(*probe)

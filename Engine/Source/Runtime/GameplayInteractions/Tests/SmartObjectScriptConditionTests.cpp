@@ -130,12 +130,18 @@ struct ConditionScene : Scripted<InteractionScene> {
 
     // 조건 식 query의 끝에 scriptClass로 답하는 조건을 더한다. owner는 query를 가진 객체다.
     // 실패하면 Fatal이다.
-    Node& Add(ObjectHandle owner, WorldConditionQuery& query, TypeId scriptClass) noexcept {
+    template <class Owner>
+    Node& Add(ObjectHandle owner, WorldConditionQuery Owner::* query, TypeId scriptClass) noexcept {
         state_tree_test::TreeScene& assets = tree.scene;
         const ObjectHandle made = assets.Sub<Node>(definition.asset);
         Node* const node = tree.Get<Node>(made);
-        if (node == nullptr ||
-            !assets.registry.AddReference(assets.access, owner, query.conditions, made)) {
+        const bool added =
+            asset_test::WithBorrow<Owner>(assets.registry, owner, [&](Owner& data) noexcept {
+                return assets.registry
+                    .AddReference(assets.access, owner, (data.*query).conditions, made)
+                    .IsOk();
+            });
+        if (node == nullptr || !added) {
             platform::Fatal("Test script condition could not be added");
         }
 
@@ -145,8 +151,7 @@ struct ConditionScene : Scripted<InteractionScene> {
 
     Node& ForSlot(TypeId scriptClass) noexcept {
         const ObjectHandle slot = definition.Data().slots[0];
-        return Add(slot, tree.Get<SmartObjectSlotDefinition>(slot)->selectionConditions,
-                   scriptClass);
+        return Add(slot, &SmartObjectSlotDefinition::selectionConditions, scriptClass);
     }
 
     Node& ForSlot(StringView className) noexcept {
@@ -154,7 +159,8 @@ struct ConditionScene : Scripted<InteractionScene> {
     }
 
     Node& ForObject(StringView className) noexcept {
-        return Add(definition.asset, definition.Data().preconditions, program.ClassId(className));
+        return Add(definition.asset, &SmartObjectDefinition::preconditions,
+                   program.ClassId(className));
     }
 
     // node에 int32 입력 name을 준다.

@@ -22,9 +22,7 @@ using namespace smart_object_test;
 using IssueKind = SmartObjectDefinitionIssue::Kind;
 using Kind = PropertyBagPropertyType;
 
-constexpr const char* SkippedWarning =
-    "Smart Object ({Asset}) parameter {Id} does not match the given values. The default value is "
-    "used";
+constexpr const char* SkippedWarning = "does not match the given values. The default value is used";
 constexpr int32 FieldMarker = 1;
 constexpr int64 GivenMarker = 5;
 constexpr int64 OtherMarker = 6;
@@ -302,13 +300,13 @@ TEST(SmartObjectParameter_ReportsBadBindings) {
     const BadBinding cases[] = {
         {IssueKind::UnknownParameter,
          [](ParameterScene& scene) noexcept {
-             return Bind(scene.scene, 9, scene.behavior,
-                         {{TypeIdOf<TestSlotBehavior>(), "marker"}});
+             return Bind(scene.scene, 9, scene.slot,
+                         {{TypeIdOf<SmartObjectSlotDefinition>(), "enabled"}});
          }},
         {IssueKind::UnknownParameter,
          [](ParameterScene& scene) noexcept {
-             return BindPath(scene.scene, {}, scene.behavior,
-                             {{TypeIdOf<TestSlotBehavior>(), "marker"}});
+             return BindPath(scene.scene, {}, scene.slot,
+                             {{TypeIdOf<SmartObjectSlotDefinition>(), "enabled"}});
          }},
         {IssueKind::InvalidBindingTarget,
          [](ParameterScene& scene) noexcept {

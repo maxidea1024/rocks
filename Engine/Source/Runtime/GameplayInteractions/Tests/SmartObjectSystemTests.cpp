@@ -3,6 +3,7 @@
 #include "InteractionScriptTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <SmartObjectsTestFixtures/SmartObjectsTestFixtures.module.generated.h>
 #include <SmartObjectsTestFixtures/TestOtherBehavior.generated.h>
 #include <SmartObjectsTestFixtures/TestOtherBehavior.h>
 
@@ -15,7 +16,17 @@ namespace smart_object_system_tests_file {
 namespace {
 
 using namespace interaction_test;
-using SystemScene = Scripted<InteractionScene>;
+
+// World에 시험 행동의 형식을 더한다. 스크립트가 클래스로 가리킨다.
+Result<void> RegisterTestBehaviors(ModuleRegistration& modules) noexcept {
+    return generated::SmartObjectsTestFixtures::RegisterModuleTypes(modules);
+}
+
+struct SystemScene : Scripted<InteractionScene> {
+    explicit SystemScene(const NamedProgram& used) noexcept : Scripted(used) {
+        world.config.registerModuleTypes = &RegisterTestBehaviors;
+    }
+};
 
 // 가까운 자리와 먼 자리의 X다.
 constexpr double NearPlace = 100.0;
