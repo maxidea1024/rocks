@@ -20,6 +20,33 @@
     "MeshEditor.Cloth.LodMissing": {
       "source": "Failed to bind clothing asset {Name} LOD{ClothLod} as LOD{ClothLod} does not exist."
     },
+    "MeshEditor.ClothPaint.Category": {
+      "source": "Cloth Painting"
+    },
+    "MeshEditor.ClothPaint.SmoothMesh": {
+      "source": "Smooth Mesh"
+    },
+    "MeshEditor.ClothPaint.SmoothMeshToolTip": {
+      "source": "Applies the smooth operation to the whole mesh at once."
+    },
+    "MeshEditor.ClothPaint.Tool": {
+      "source": "Tool"
+    },
+    "MeshEditor.ClothPaint.Tool.Brush": {
+      "source": "Brush"
+    },
+    "MeshEditor.ClothPaint.Tool.Fill": {
+      "source": "Fill"
+    },
+    "MeshEditor.ClothPaint.Tool.Gradient": {
+      "source": "Gradient"
+    },
+    "MeshEditor.ClothPaint.Tool.Smooth": {
+      "source": "Smooth"
+    },
+    "MeshEditor.ClothPaint.Unavailable": {
+      "source": "Cloth paint settings are not available in this run"
+    },
     "MeshEditor.Clothing.Data": {
       "source": "Clothing Data"
     },
@@ -620,8 +647,26 @@
     "MeshEditor.ToolBar.ReimportOptions": {
       "source": "Reimport Options"
     },
+    "SkeletalMeshEditor.ClothPaint.Activate": {
+      "source": "Activate Cloth Paint"
+    },
+    "SkeletalMeshEditor.ClothPaint.ActivateToolTip": {
+      "source": "Activate the cloth paint tool, and open the Clothing window to allow selection of the clothing assets and of their paint targets."
+    },
+    "SkeletalMeshEditor.ClothPaint.Deactivate": {
+      "source": "Deactivate Cloth Paint"
+    },
+    "SkeletalMeshEditor.ClothPaint.DeactivateToolTip": {
+      "source": "Deactivate the cloth paint tool, and go back to the current selection mode."
+    },
     "SkeletalMeshEditor.Commands.Category": {
       "source": "Skeletal Mesh Editor"
+    },
+    "SkeletalMeshEditor.Commands.ClothPaint": {
+      "source": "Enable Cloth Paint"
+    },
+    "SkeletalMeshEditor.Commands.ClothPaintToolTip": {
+      "source": "Toggles between selection and clothing paint modes."
     },
     "SkeletalMeshEditor.Commands.ReimportLodsNewFileToolTip": {
       "source": "Reimport the base mesh using a new source file and all the custom LODs (No new source file for LODs)."
