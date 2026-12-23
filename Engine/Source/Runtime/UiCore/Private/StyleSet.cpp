@@ -16,10 +16,10 @@ StyleSet::StyleSet(Allocator& allocator) noexcept
       menuBars_(allocator), menus_(allocator), progressBars_(allocator), scrollBars_(allocator),
       hyperlinks_(allocator), expandableAreas_(allocator), noticeBoxes_(allocator),
       dropTargets_(allocator), outputLogs_(allocator), sliders_(allocator), spinBoxes_(allocator),
-      colorPickers_(allocator), charts_(allocator), glasses_(allocator), headerRows_(allocator),
-      splitters_(allocator), tableRows_(allocator), texts_(allocator), markdowns_(allocator),
-      toolTips_(allocator), windows_(allocator), brushes_(allocator), colors_(allocator),
-      floats_(allocator), margins_(allocator) {
+      colorPickers_(allocator), charts_(allocator), codeEditors_(allocator), glasses_(allocator),
+      headerRows_(allocator), splitters_(allocator), tableRows_(allocator), texts_(allocator),
+      markdowns_(allocator), toolTips_(allocator), windows_(allocator), brushes_(allocator),
+      colors_(allocator), floats_(allocator), margins_(allocator) {
 }
 
 template <typename T>
@@ -157,6 +157,15 @@ Result<void> StyleSet::SetValue(StringView name, const ChartStyle& value) noexce
 
 const ChartStyle* StyleSet::FindValue(StringView name, const ChartStyle*) const noexcept {
     return Lookup(charts_, name);
+}
+
+Result<void> StyleSet::SetValue(StringView name, const CodeEditorStyle& value) noexcept {
+    return IsValidCodeEditorStyle(value) ? Store(codeEditors_, name, value)
+                                         : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+const CodeEditorStyle* StyleSet::FindValue(StringView name, const CodeEditorStyle*) const noexcept {
+    return Lookup(codeEditors_, name);
 }
 
 Result<void> StyleSet::SetValue(StringView name, const GlassStyle& value) noexcept {
@@ -560,6 +569,12 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     // 차트 여백은 Rocks 이름이다(42.7절 UWS4c).
     if (added) {
         added = styles.Set<ChartStyle>(ChartStyleName, detail::MakeChartStyle(metrics));
+    }
+
+    // 코드 편집기의 색과 여백이다(53.13.7절).
+    if (added) {
+        added =
+            styles.Set<CodeEditorStyle>(CodeEditorStyleName, detail::MakeCodeEditorStyle(metrics));
     }
 
     // Liquid glass 기본값이다(Docs/Design/UiToolkit 43.6절 — 여백 단계와 무관한 광학 값).

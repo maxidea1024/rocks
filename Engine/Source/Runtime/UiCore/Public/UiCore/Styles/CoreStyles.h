@@ -4,6 +4,7 @@
 #include <UiCore/Styles/CheckBoxStyle.h>
 #include <UiCore/Styles/ComboBoxStyle.h>
 #include <UiCore/Styles/ChartStyle.h>
+#include <UiCore/Styles/CodeEditorStyle.h>
 #include <UiCore/Styles/ColorPickerStyle.h>
 #include <UiCore/Styles/SpinBoxStyle.h>
 #include <UiCore/Styles/DockTabStyle.h>
@@ -247,6 +248,9 @@ inline constexpr LinearColor ColorPreviewOverlay{0.0f, 0.0f, 0.0f, 0.4f};
 ROCKS_UICORE_API const ColorPickerStyle& DefaultColorPickerStyle() noexcept;
 // 차트 여백 기본값이다(42.7절 UWS4c — 앱 스타일 "Chart", 멤버 기본값과 같다).
 ROCKS_UICORE_API const ChartStyle& DefaultChartStyle() noexcept;
+// 코드 편집기의 색과 여백이다(53.13.7절 — 앱 스타일 "CodeEditor"). 구문 색은 UE
+// SyntaxHighlight.SourceCode.* 값이다.
+ROCKS_UICORE_API const CodeEditorStyle& DefaultCodeEditorStyle() noexcept;
 
 // 편집 글자 상자의 반경·여백이다(UE "NormalEditableTextBox" — StarshipCoreStyle.cpp 1364–1378행:
 // RB(…, InputFocusRadius 4, …), Padding (8, 3, 8, 4)).

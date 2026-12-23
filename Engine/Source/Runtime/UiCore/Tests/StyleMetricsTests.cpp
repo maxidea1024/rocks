@@ -199,6 +199,8 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(*core.Find<DropTargetStyle>("DropTarget") == DefaultDropTargetStyle());
     CHECK(*core.Find<OutputLogStyle>("OutputLog") == DefaultOutputLogStyle());
     CHECK(*core.Find<ChartStyle>(ChartStyleName) == DefaultChartStyle());
+    CHECK(*core.Find<CodeEditorStyle>(CodeEditorStyleName) == DefaultCodeEditorStyle());
+    CHECK(DefaultCodeEditorStyle().gutterGap == 8.0f && DefaultCodeEditorStyle().textGap == 4.0f);
     CHECK(*core.Find<MarkdownStyle>("Markdown") == DefaultMarkdownStyle());
     CHECK(*core.Find<ToolTipStyle>("ToolTip") == DefaultToolTipStyle());
     CHECK(*core.Find<MenuStyle>("Menu") == DefaultMenuStyle());
@@ -329,6 +331,15 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     CHECK(chart->axisLabelGap == 5.0f && chart->legendSwatchGap == 5.0f);
     CHECK(chart->readoutPadding == Vec4(ChartReadoutPaddingX, 5, ChartReadoutPaddingX, 5));
     CHECK(chart->readoutGap == 10.0f && chart->flameTextIndent == 3.0f);
+    const CodeEditorStyle* code = core.Find<CodeEditorStyle>(CodeEditorStyleName);
+    REQUIRE(code);
+    CHECK(code->gutterGap == 10.0f && code->textGap == 5.0f);
+    CodeEditorStyle badCode = *code;
+    badCode.currentLineOpacity = 2.0f;
+    CHECK(core.Set<CodeEditorStyle>(CodeEditorStyleName, badCode).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(core.Find<CodeEditorStyle>(CodeEditorStyleName)->currentLineOpacity ==
+          DefaultCodeEditorStyle().currentLineOpacity);
     CHECK(core.Find<MarkdownStyle>("Markdown")->blockSpacing == 10.0f);
     CHECK(core.Find<MarkdownStyle>("Markdown")->cellPadding == Vec4(6, 5, 6, 5));
 
