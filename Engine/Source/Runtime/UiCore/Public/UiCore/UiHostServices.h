@@ -137,13 +137,14 @@ public:
     // 미룬 해체 통지다(Docs/Design/UiToolkit 21.4절). Element·Widget 소멸자는 사용자
     // 코드(OnDestruct· OnDeactivated 등)를 부르지 않고 여기에 넣는다. Application이 프레임 시작과
     // Shutdown에서 돌린다. 항목은 대상 Object를 RootRef로 붙잡아 통지 전에 GC되지 않게 한다. 할당
-    // 실패면 OutOfMemory이고 항목은 버려진다(호출자가 경고를 남긴다).
+    // 실패면 OutOfMemory, 대기열이 닫혔으면 Destroyed이고 항목은 버려진다(호출자가 경고를 남긴다).
     Result<void> DeferTeardown(Delegate<void()>&& teardown) noexcept;
     // 대기열을 넣은 순서대로 돌린다. 도는 중 더해진 항목도 같은 호출에서 돈다(상한
     // MaxTeardownRounds 바퀴 — 넘는 항목은 다음 호출로 남는다). 다시 들어오면 0이다. 돈 항목 수다.
     usize RunDeferredTeardown() noexcept;
     usize PendingTeardownCount() const noexcept;
-    // 돌리지 않고 버린다(호스트 소멸 — 소멸자에서 사용자 코드를 부르지 않는다). 버린 수다.
+    // 돌리지 않고 버리고 대기열을 닫는다(호스트 소멸 — 소멸자에서 사용자 코드를 부르지 않는다). 그
+    // 뒤 DeferTeardown은 Destroyed다. 버린 수다.
     usize DiscardDeferredTeardown() noexcept;
 
     // 한 번의 RunDeferredTeardown이 도는 바퀴(통지 안에서 다시 넣은 통지) 상한이다.
@@ -253,6 +254,8 @@ private:
     const void* ownerKind_ = nullptr;
     void* owner_ = nullptr;
     bool runningTeardown_ = false;
+    // 호스트가 부서졌다. Element가 묶음을 더 오래 쥘 수 있어 남는 상태다.
+    bool teardownClosed_ = false;
     bool runningFrameActions_ = false;
     uint64 frameActionEpoch_ = 0;
     bool runningLayoutActions_ = false;

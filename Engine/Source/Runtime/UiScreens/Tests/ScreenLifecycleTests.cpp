@@ -52,6 +52,56 @@ public:
     }
 };
 
+// 루트가 화면 스택인 HUD를 만들어 hud에 두고 스택 Widget의 handle을 돌려준다.
+Result<ObjectHandle> MakeLifecycleHud(ObjectRegistry& objects, const SharedPtr<TextShaper>& shaper,
+                                      RootRef<UserWidget>& hud) noexcept {
+    using Made = Result<ObjectHandle>;
+    const auto access = objects.OwnerAccess();
+    auto made = objects.NewObject<UserWidget>(access, GeneratedType<UserWidget>::Id());
+    if (!made) {
+        return Made::Failure(made.Error());
+    }
+
+    hud = Move(made.Value());
+    auto widget = objects.ResolveForWrite<UserWidget>(access, hud.Handle());
+    if (!widget) {
+        return Made::Failure(widget.Error());
+    }
+
+    if (auto ready = widget.Value().Get().Value()->Initialize(objects); !ready) {
+        return Made::Failure(ready.Error());
+    }
+
+    auto tree = objects.ResolveForWrite<WidgetTree>(access, widget.Value().Get().Value()->Tree());
+    if (!tree) {
+        return Made::Failure(tree.Error());
+    }
+
+    WidgetTree& widgets = *tree.Value().Get().Value();
+    widgets.SetTextShaper(shaper);
+    auto screens =
+        widgets.ConstructWidget(objects, GeneratedType<ScreenStackWidget>::Id(), "Screens");
+    if (!screens) {
+        return Made::Failure(screens.Error());
+    }
+
+    const ObjectHandle handle = screens.Value().Handle();
+    if (auto rooted = widgets.SetRoot(objects, handle); !rooted) {
+        return Made::Failure(rooted.Error());
+    }
+
+    auto stack = objects.ResolveForWrite<ScreenStackWidget>(access, handle);
+    if (!stack) {
+        return Made::Failure(stack.Error());
+    }
+
+    if (auto bound = stack.Value().Get().Value()->BindPlayer(0); !bound) {
+        return Made::Failure(bound.Error());
+    }
+
+    return Made::Success(handle);
+}
+
 } // namespace
 
 TEST(UiScreens_DroppedContainerDefersDeactivationAndDestruct) {
@@ -157,28 +207,17 @@ TEST(UiScreens_ClassScreensFindOuterServicesAndReleaseTheirHud) {
         return screen ? screen.Value().Get().Value() : nullptr;
     };
     {
-        auto made = objects.NewObject<UserWidget>(access, GeneratedType<UserWidget>::Id());
-        REQUIRE(made);
-        hud = made.Value().Handle();
-        auto borrowed = objects.ResolveForWrite<UserWidget>(access, hud);
-        REQUIRE(borrowed);
-        UserWidget& widget = *borrowed.Value().Get().Value();
-        REQUIRE(widget.Initialize(objects));
-        auto treeRef = objects.ResolveForWrite<WidgetTree>(access, widget.Tree());
-        REQUIRE(treeRef);
-        WidgetTree& tree = *treeRef.Value().Get().Value();
         auto shaper = SharedPtr<LifecycleTextShaper>::TryMake(allocator);
         REQUIRE(shaper);
-        tree.SetTextShaper(shaper.Value());
-        auto screens =
-            tree.ConstructWidget(objects, GeneratedType<ScreenStackWidget>::Id(), "Screens");
+        RootRef<UserWidget> made;
+        auto screens = MakeLifecycleHud(objects, shaper.Value(), made);
         REQUIRE(screens);
-        REQUIRE(tree.SetRoot(objects, screens.Value().Handle()));
-        auto stackRef =
-            objects.ResolveForWrite<ScreenStackWidget>(access, screens.Value().Handle());
-        REQUIRE(stackRef);
+        hud = made.Handle();
+        auto borrowed = objects.ResolveForWrite<UserWidget>(access, hud);
+        auto stackRef = objects.ResolveForWrite<ScreenStackWidget>(access, screens.Value());
+        REQUIRE(borrowed && stackRef);
+        UserWidget& widget = *borrowed.Value().Get().Value();
         ScreenStackWidget& stack = *stackRef.Value().Get().Value();
-        REQUIRE(stack.BindPlayer(0));
         auto root = widget.TakeElement(objects);
         REQUIRE(root);
         app.SetRoot(root.Value());
@@ -220,6 +259,112 @@ TEST(UiScreens_ClassScreensFindOuterServicesAndReleaseTheirHud) {
     REQUIRE(objects.Collect(access));
     CHECK(!find(first) && !find(second));
     CHECK(!objects.Resolve<UserWidget>(access, hud));
+}
+
+// 화면 스택 Widget을 명시로 놓으면 열린 화면과 닫아서 풀에 남은 화면이 모두 그 자리에서 해체된다.
+// 프레임을 더 돌리지 않아도 대기열에 남는 참조가 없어 저장소가 닫힌다(21.4절 — 53장 개정 42).
+TEST(UiScreens_ReleasingAContainerWidgetDestructsItsPooledScreensAtOnce) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterScreenTypes(modules));
+    auto token = RegisterNativeClass<LifecycleScreen>(types);
+    REQUIRE(token);
+    ObjectRegistry objects(allocator, types, {0x534352, 6});
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    Application app(allocator);
+    {
+        auto shaper = SharedPtr<LifecycleTextShaper>::TryMake(allocator);
+        REQUIRE(shaper);
+        RootRef<UserWidget> hud;
+        auto screens = MakeLifecycleHud(objects, shaper.Value(), hud);
+        REQUIRE(screens);
+        auto widget = objects.ResolveForWrite<UserWidget>(access, hud.Handle());
+        auto stackRef = objects.ResolveForWrite<ScreenStackWidget>(access, screens.Value());
+        REQUIRE(widget && stackRef);
+        ScreenStackWidget& stack = *stackRef.Value().Get().Value();
+        auto root = widget.Value().Get().Value()->TakeElement(objects);
+        REQUIRE(root);
+        app.SetRoot(root.Value());
+        const ClassRef<Screen> type(ObjectTypeIdOf<LifecycleScreen>());
+        auto open = stack.PushScreen(type);
+        auto closed = stack.PushScreen(type);
+        REQUIRE(open && closed);
+        REQUIRE(app.PrepareLayout(Geometry::Root({100, 60}, {}), 1));
+        REQUIRE(stack.RemoveScreen(closed.Value()));
+        const auto find = [&](ObjectHandle handle) noexcept -> const LifecycleScreen* {
+            auto screen = objects.Resolve<LifecycleScreen>(access, handle);
+            return screen ? screen.Value().Get().Value() : nullptr;
+        };
+        REQUIRE(find(open.Value()) && find(closed.Value()));
+        // 닫기만 한 화면은 풀이 다시 쓰려고 남긴다.
+        CHECK(find(closed.Value())->destructs == 0);
+
+        stack.ReleaseElements();
+        REQUIRE(find(open.Value()) && find(closed.Value()));
+        CHECK(find(open.Value())->destructs == 1 && find(closed.Value())->destructs == 1);
+        CHECK(find(open.Value())->deactivatedBeforeDestruct);
+        CHECK(app.PendingTeardownCount() == 0);
+
+        widget.Value().Get().Value()->ReleaseElements();
+        app.SetRoot({});
+        CHECK(app.PendingTeardownCount() == 0);
+    }
+
+    CHECK(objects.Shutdown(access));
+}
+
+// HUD를 명시로 놓아도 안쪽 화면 스택이 같은 길을 탄다: 통지는 그 자리에서 한 번이고 HUD Element가
+// 뒤에 부서져도 다시 돌지 않는다.
+TEST(UiScreens_ReleasingAHudDestructsItsPooledScreensAtOnce) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterScreenTypes(modules));
+    auto token = RegisterNativeClass<LifecycleScreen>(types);
+    REQUIRE(token);
+    ObjectRegistry objects(allocator, types, {0x534352, 7});
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    Application app(allocator);
+    {
+        auto shaper = SharedPtr<LifecycleTextShaper>::TryMake(allocator);
+        REQUIRE(shaper);
+        RootRef<UserWidget> hud;
+        auto screens = MakeLifecycleHud(objects, shaper.Value(), hud);
+        REQUIRE(screens);
+        auto widget = objects.ResolveForWrite<UserWidget>(access, hud.Handle());
+        auto stackRef = objects.ResolveForWrite<ScreenStackWidget>(access, screens.Value());
+        REQUIRE(widget && stackRef);
+        ScreenStackWidget& stack = *stackRef.Value().Get().Value();
+        auto root = widget.Value().Get().Value()->TakeElement(objects);
+        REQUIRE(root);
+        app.SetRoot(root.Value());
+        const ClassRef<Screen> type(ObjectTypeIdOf<LifecycleScreen>());
+        auto open = stack.PushScreen(type);
+        auto closed = stack.PushScreen(type);
+        REQUIRE(open && closed);
+        REQUIRE(app.PrepareLayout(Geometry::Root({100, 60}, {}), 1));
+        REQUIRE(stack.RemoveScreen(closed.Value()));
+        const auto find = [&](ObjectHandle handle) noexcept -> const LifecycleScreen* {
+            auto screen = objects.Resolve<LifecycleScreen>(access, handle);
+            return screen ? screen.Value().Get().Value() : nullptr;
+        };
+
+        widget.Value().Get().Value()->ReleaseElements();
+        REQUIRE(find(open.Value()) && find(closed.Value()));
+        CHECK(find(open.Value())->destructs == 1 && find(closed.Value())->destructs == 1);
+        CHECK(find(open.Value())->deactivatedBeforeDestruct);
+        CHECK(app.PendingTeardownCount() == 0);
+
+        app.SetRoot({});
+        root.Value() = {};
+        CHECK(app.PendingTeardownCount() == 0);
+        CHECK(find(open.Value())->destructs == 1 && find(closed.Value())->destructs == 1);
+    }
+
+    CHECK(objects.Shutdown(access));
 }
 
 } // namespace rocks::ui

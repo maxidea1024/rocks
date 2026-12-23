@@ -38,6 +38,11 @@ Result<void> UiHostServices::DeferTeardown(Delegate<void()>&& teardown) noexcept
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 부서진 호스트의 대기열은 다시 돌지 않는다. 받으면 통지를 조용히 잃는다.
+    if (teardownClosed_) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
     return teardown_.TryPushBack(Move(teardown));
 }
 
@@ -69,6 +74,7 @@ usize UiHostServices::PendingTeardownCount() const noexcept {
 usize UiHostServices::DiscardDeferredTeardown() noexcept {
     const usize count = teardown_.Size();
     teardown_.Clear();
+    teardownClosed_ = true;
     return count;
 }
 

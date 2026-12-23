@@ -23,7 +23,12 @@ public:
     Result<bool> Back() noexcept;
     usize ScreenCount() const noexcept;
     ObjectHandle ScreenAt(usize index) const noexcept;
+    // 화면을 모두 닫는다. 클래스로 연 화면은 풀이 남겨 다시 쓰므로 OnDestruct는 돌지 않는다.
     Result<void> ClearScreens() noexcept;
+    // 화면을 모두 닫고 풀에 남은 화면까지 그 자리에서 해체한다(OnDeactivated → OnDestruct —
+    // Docs/Design/UiToolkit 21.4절). 컨테이너를 버리기 전에 부르면 미룬 해체가 남지 않는다. 그 뒤
+    // 다시 화면을 열 수 있다. 오류: 화면 전환·해체 통지 안에서 부름 Busy(남은 화면은 그대로다).
+    Result<void> ReleaseScreens() noexcept;
     ObjectHandle ActiveScreen() const noexcept;
     uint32 UserId() const noexcept;
     ScreenInputConfig InputConfig() const noexcept;

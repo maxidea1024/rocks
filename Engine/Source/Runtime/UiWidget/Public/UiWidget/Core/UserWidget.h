@@ -136,7 +136,7 @@ public:
     Result<void> SetOwningPlayer(ObjectRegistry& objects, ObjectHandle localPlayer) noexcept;
     ObjectHandle OwningPlayer() const noexcept;
     // widget(UserWidget이면 그 값)에서 outer 사슬을 올라가 처음 만나는 UserWidget의 소유 플레이어를
-    // 돌려준다. 없으면 빈 handle이다. 목록 엔트리 풀처럼 outer가 없는 엔트리에 값을 줄 때 쓴다.
+    // 돌려준다. 없으면 빈 handle이다. WidgetPool이 대여하는 엔트리에 값을 줄 때 쓴다.
     // 패널 자식은 모두 같은 WidgetTree가 outer라(PanelWidget::AddChild가 강제) slot 부모 사슬을
     // 따로 보지 않는다.
     static ObjectHandle NearestOwningPlayer(ObjectRegistry& objects, ObjectHandle widget) noexcept;
