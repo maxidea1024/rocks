@@ -501,7 +501,9 @@ Result<void> World::Initialize() noexcept {
     }
 
     if (!initialized) {
-        // 그동안 Spawn된 Actor와 Level을 정리하고 Created로 되돌린다.
+        // 그동안 Spawn된 Actor와 Level을 정리하고 Created로 되돌린다. Subsystem Tick 함수는
+        // 초기화 중 등록할 수 없지만 표를 함께 비운다(16.8절 ERD195).
+        UnregisterSubsystemTickFunctions();
         DestroyAllActors(EndPlayReason::Quit);
         mainLevel_ = {};
         reservedLevel_ = {};

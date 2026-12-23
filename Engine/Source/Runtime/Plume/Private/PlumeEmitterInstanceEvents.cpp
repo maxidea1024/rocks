@@ -346,10 +346,14 @@ Result<void> PlumeEmitterInstance::RunSpawnedHandlers(int32 eventSpawnStart,
     const bool persistentIds = scripts_->IdColumn() >= 0;
     if (persistentIds) {
         // 처리기가 지나지 않는 앞 행([0, 이벤트 생성 시작))의 ID를 새 표에 옮긴다(PUD157).
-        auto carried =
-            particles_.CarryIds(static_cast<uint32>(scripts_->IdColumn()), eventSpawnStart);
-        auto opened = carried ? particles_.BeginIdUpdate(0) : carried;
-        if (!opened) {
+        if (auto carried =
+                particles_.CarryIds(static_cast<uint32>(scripts_->IdColumn()), eventSpawnStart);
+            !carried) {
+            particles_.EndSimulate(false);
+            return carried;
+        }
+
+        if (auto opened = particles_.BeginIdUpdate(0); !opened) {
             particles_.EndSimulate(false);
             return opened;
         }

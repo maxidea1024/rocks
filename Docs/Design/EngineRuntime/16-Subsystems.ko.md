@@ -86,7 +86,7 @@
   - 설정 검사는 `RegisterTickFunction`과 같다(`Physics` phase 불가).
   - 결과는 `Result<void>`다. Actor·Component와의 선행 의존은 걸지 않는다. UE World 관리자에도 컴포넌트 선행이 없고, 의존 API `TickPoint`는 객체 대상뿐이다.
   - 오류:
-    - 이 World의 초기화된 subsystem이 아님(`Initialize` 안 포함 — 아직 목록에 없다), 함수 번호 ≥ 4: `InvalidArgument`.
+    - 이 World의 초기화된 subsystem이 아님, 어느 subsystem의 `Initialize` 안(앞서 초기화한 subsystem도 — 뒤 subsystem이 실패하면 되돌림이 지운다), 함수 번호 ≥ 4: `InvalidArgument`.
     - 같은 번호가 이미 등록됨: `AlreadyExists`.
     - World가 Initialized·Playing이 아님: `NotReady`. `PostInitialize`·`OnWorldBeginPlay`·게임 진행 중에 부를 수 있다.
 - `UnregisterSubsystemTickFunction(WorldSubsystem&, uint8)`, `SetSubsystemTickFunctionEnabled(WorldSubsystem&, uint8, bool)`.
@@ -97,7 +97,8 @@
   - World가 Playing일 때만 돈다.
   - pause 정책은 `tickWhenPaused`를 따른다.
   - 함수 번호는 subsystem마다 0–3이다(`SubsystemTickFunctionCount` — 컴포넌트 보조 Tick과 같다).
-  - Playing이 아닌 World(Initialized의 Tick, EndPlay 뒤)에서는 등록이 남아도 건너뛴다.
+  - Playing이 아닌 World(Initialized의 Tick, EndPlay 뒤)에서는 등록이 남아도 건너뛴다(`skippedTicks`에 세지 않는다). tickable subsystem의 `OnTick`(16.5절)은 Initialized World의 Tick에서도 돈다는 점이 다르다.
+  - 해제·끄기는 실행 중인 단계의 남은 실행에서 바로 빠지고, 등록은 다음 단계 경계부터다.
 
 | ERD195 | WorldSubsystem tick 함수(`RegisterSubsystemTickFunction`·`OnTickFunction`). Actor·Component 대상 항목과 같은 스케줄러·pause 정책을 쓴다(`TickTarget.slot`, 선행 의존 없음) | UE World 관리자 `FTickFunction`(Actor 없음)과 같다. 숨은 Actor 우회를 쓰지 않는다 |
 
@@ -108,3 +109,7 @@
 - Deinitialize 앞 자동 해제.
 - Actor·Component 항목과 섞인 phase에서 차례.
 - 오류마다.
+
+구현 기록(Plume PU5h1a, 2026-12-23):
+- 파일: `World/Private/WorldSubsystemTicks.cpp`(등록·해제·켜짐·실행), `WorldTicks.cpp`(`ExecuteTick` kind 갈래), `World.cpp`(Shutdown·초기화 되돌림 해제), `WorldTickDependencies.cpp`(`DumpTickGraph` 이름 "Subsystem 이름"), `WorldTypes.h`(`SubsystemTickFunctionCount`·`TickKindSubsystem`), `TickScheduler.h`(`TickTarget.slot`).
+- 시험(`World/Tests/WorldSubsystemTickFunctionTests.cpp`): `World_SubsystemTickFunctionPhasesAndPriority`, `…PauseAndEnabled`, `…UnregisterDuringRunAndShutdown`, `…Errors`, `…BeginPlayRegistrationAndDisableDuringRun`, `…RejectedDuringInitializeRollback`.

@@ -1,3 +1,4 @@
+#include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <World/World.h>
 
@@ -33,8 +34,11 @@ Result<void> World::RegisterSubsystemTickFunction(WorldSubsystem& subsystem, uin
     // 고정 스텝 항목은 없다(Component 보조 항목과 같다). 그 밖의 단계는 받는다.
     const bool phaseValid = static_cast<uint32>(settings.phase) < TickPhaseCount &&
                             settings.phase != TickPhase::Physics;
-    if (!found || function >= SubsystemTickFunctionCount || !phaseValid ||
-        !math::IsFinite(settings.intervalSeconds) || settings.intervalSeconds < 0.0) {
+    // 어느 Subsystem의 Initialize 안이든 거절한다: 앞서 초기화한 Subsystem은 이미 목록에 있지만,
+    // 뒤 Subsystem이 실패하면 되돌림이 그것을 지운다.
+    if (!found || subsystemInitHookDepth_ != 0 || function >= SubsystemTickFunctionCount ||
+        !phaseValid || !math::IsFinite(settings.intervalSeconds) ||
+        settings.intervalSeconds < 0.0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -130,9 +134,9 @@ void World::UnregisterSubsystemTickFunctions() noexcept {
 }
 
 void World::ExecuteSubsystemTick(const TickTarget& target, const TickContext& context) noexcept {
-    // 게임 진행 중에만 돈다(Initialized World의 Tick·EndPlay 뒤에는 Actor처럼 건너뛴다).
+    // 게임 진행 중에만 돈다(Initialized World의 Tick·EndPlay 뒤). 대상이 파괴된 것이 아니므로
+    // skippedTicks에 세지 않는다.
     if (state_ != WorldState::Playing) {
-        ++skippedTicks_;
         return;
     }
 

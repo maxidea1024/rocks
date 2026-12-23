@@ -900,7 +900,8 @@ Result<void> PlumeLinkInterpolatedSpawn(PlumeCompiledScript& spawn,
 
     // 갱신 쪽 이벤트를 다시 매긴 번호로 붙인다(생성 쪽은 그대로 — 08.21.3절).
     Array<PlumeCompiledScriptEvent> events(allocator);
-    for (const PlumeCompiledScript* side : {&spawn, &update}) {
+    const PlumeCompiledScript* const sides[] = {&spawn, &update};
+    for (const PlumeCompiledScript* side : sides) {
         for (const PlumeCompiledScriptEvent& event : side->eventsWritten) {
             PlumeCompiledScriptEvent copy(allocator);
             copy.name = event.name;

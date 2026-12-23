@@ -1,6 +1,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -57,6 +58,10 @@ constexpr int32 EarlyPriority = -1;
 constexpr int32 LatePriority = 1;
 // 잘못된 interval이다.
 constexpr double NegativeInterval = -1.0;
+// OnWorldBeginPlay에서 등록하는 함수 번호다.
+constexpr uint8 BeginPlayFunction = 2;
+// OnWorldEndPlay에서 등록을 시도하는 함수 번호다.
+constexpr uint8 EndPlayFunction = 3;
 
 // 함수 하나의 등록 계획이다.
 struct FunctionPlan {
@@ -82,8 +87,16 @@ public:
         }
     }
 
+    void OnWorldBeginPlay(World& world) noexcept override {
+        if (beginPlayPlan.wanted) {
+            beginPlayResult = world.RegisterSubsystemTickFunction(*this, BeginPlayFunction,
+                                                                  beginPlayPlan.settings);
+        }
+    }
+
     void OnWorldEndPlay(World& world) noexcept override {
-        endPlayResult = world.RegisterSubsystemTickFunction(*this, 3, TickFunctionSettings{});
+        endPlayResult =
+            world.RegisterSubsystemTickFunction(*this, EndPlayFunction, TickFunctionSettings{});
     }
 
     void PreDeinitialize(World& world) noexcept override {
@@ -102,6 +115,11 @@ public:
             unregisterFrom = NoFunction;
             unregisterResult = world.UnregisterSubsystemTickFunction(*this, unregisterTarget);
         }
+
+        if (disableFrom == function) {
+            disableFrom = NoFunction;
+            disableResult = world.SetSubsystemTickFunctionEnabled(*this, disableTarget, false);
+        }
     }
 
     static inline FunctionPlan plans[SubsystemTickFunctionCount] = {};
@@ -116,6 +134,11 @@ public:
     static inline uint8 unregisterFrom = NoFunction;
     static inline uint8 unregisterTarget = 0;
     static inline Result<void> unregisterResult = Result<void>::Success();
+    static inline uint8 disableFrom = NoFunction;
+    static inline uint8 disableTarget = 0;
+    static inline Result<void> disableResult = Result<void>::Success();
+    static inline FunctionPlan beginPlayPlan = {};
+    static inline Result<void> beginPlayResult = Result<void>::Success();
 
     static void Reset() noexcept {
         for (uint8 function = 0; function < SubsystemTickFunctionCount; ++function) {
@@ -131,11 +154,35 @@ public:
         unregisterFrom = NoFunction;
         unregisterTarget = 0;
         unregisterResult = Result<void>::Success();
+        disableFrom = NoFunction;
+        disableTarget = 0;
+        disableResult = Result<void>::Success();
+        beginPlayPlan = FunctionPlan{};
+        beginPlayResult = Result<void>::Success();
     }
 };
 
 // 아무것도 하지 않는 다른 Subsystem이다(남의 Subsystem 오류 시험).
 class Bystander final : public WorldSubsystem {};
+
+// Initialize에서 앞서 초기화한 Ticker의 함수를 등록해 보고 실패하는 Subsystem이다(초기화 되돌림
+// 시험 — Ticker는 이미 목록에 있지만 되돌림이 지운다).
+class FailingAfterTicker final : public WorldSubsystem {
+public:
+    Result<void> Initialize(World& world) noexcept override {
+        Ticker* ticker = world.GetSubsystem<Ticker>();
+        sawTicker = ticker != nullptr;
+        if (ticker != nullptr) {
+            registerResult =
+                world.RegisterSubsystemTickFunction(*ticker, 0, TickFunctionSettings{});
+        }
+
+        return Result<void>::Failure(ErrorCode::DependencyFailed);
+    }
+
+    static inline bool sawTicker = false;
+    static inline Result<void> registerResult = Result<void>::Success();
+};
 
 // 한 단계에서 OnTick하는 Actor다(Subsystem 함수와 섞인 순서 시험).
 class PhaseActor final : public Actor {
@@ -334,6 +381,10 @@ TEST(World_SubsystemTickFunctionErrors) {
     negative.intervalSeconds = NegativeInterval;
     CHECK(world.RegisterSubsystemTickFunction(ticker, 0, negative).Error() ==
           ErrorCode::InvalidArgument);
+    TickFunctionSettings notANumber = At(TickPhase::PrePhysics);
+    notANumber.intervalSeconds = platform::PlatformMath::QuietNaN<double>();
+    CHECK(world.RegisterSubsystemTickFunction(ticker, 0, notANumber).Error() ==
+          ErrorCode::InvalidArgument);
     CHECK(!world.IsSubsystemTickFunctionRegistered(ticker, 0));
     CHECK(!world.IsSubsystemTickFunctionRegistered(ticker, OutOfRangeFunction));
     CHECK(world.UnregisterSubsystemTickFunction(ticker, 0).Error() == ErrorCode::NotFound);
@@ -361,6 +412,57 @@ TEST(World_SubsystemTickFunctionErrors) {
     REQUIRE(world.Tick(FrameSeconds));
     CHECK(LogIs(""));
     REQUIRE(world.Shutdown());
+}
+
+// OnWorldBeginPlay에서 등록할 수 있다. 실행 중 끈 함수는 같은 단계의 남은 실행에서 바로 빠진다.
+TEST(World_SubsystemTickFunctionBeginPlayRegistrationAndDisableDuringRun) {
+    Ticker::Reset();
+    Ticker::plans[0] = {true, At(TickPhase::PostPhysics, EarlyPriority)};
+    Ticker::plans[1] = {true, At(TickPhase::PostPhysics, LatePriority)};
+    Ticker::beginPlayPlan = {true, At(TickPhase::PreRender)};
+    Ticker::disableFrom = 0;
+    Ticker::disableTarget = 1;
+    Fixture fixture(TickerTypes);
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    CHECK(Ticker::beginPlayResult.IsOk());
+    Ticker& ticker = *world.GetSubsystem<Ticker>();
+    ResetLog();
+    REQUIRE(world.Tick(FrameSeconds));
+    CHECK(LogIs("S0S2"));
+    CHECK(Ticker::disableResult.IsOk());
+    CHECK(world.IsSubsystemTickFunctionRegistered(ticker, 1));
+    REQUIRE(world.SetSubsystemTickFunctionEnabled(ticker, 1, true));
+    ResetLog();
+    REQUIRE(world.Tick(FrameSeconds));
+    CHECK(LogIs("S0S1S2"));
+    REQUIRE(world.Shutdown());
+}
+
+namespace {
+
+const WorldSubsystemType RollbackTypes[] = {
+    MakeSubsystemType<WorldSubsystem, Ticker>("Ticker"),
+    MakeSubsystemType<WorldSubsystem, FailingAfterTicker>("FailingAfterTicker"),
+};
+
+} // namespace
+
+// 다른 Subsystem의 Initialize 안에서는 이미 목록에 든 Subsystem의 함수도 등록할 수 없다(뒤
+// Subsystem이 실패하면 되돌림이 지우므로). World는 Created로 돌아간다.
+TEST(World_SubsystemTickFunctionRejectedDuringInitializeRollback) {
+    Ticker::Reset();
+    FailingAfterTicker::sawTicker = false;
+    FailingAfterTicker::registerResult = Result<void>::Success();
+    Fixture fixture(RollbackTypes);
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    CHECK(world.Initialize().Error() == ErrorCode::DependencyFailed);
+    CHECK(FailingAfterTicker::sawTicker);
+    CHECK(FailingAfterTicker::registerResult.Error() == ErrorCode::InvalidArgument);
+    CHECK(world.State() == WorldState::Created);
 }
 
 } // namespace world_subsystem_tick_function_tests_file

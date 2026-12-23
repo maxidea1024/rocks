@@ -138,7 +138,7 @@ Result<void> EventDependencies(const PlumeSystemCompileRequest& request, usize s
             return true;
         }
 
-        return out.TryPushBack(dependency);
+        return out.TryPushBack(dependency).IsOk();
     };
     for (const Guid id : emitter.emitterDependencies) {
         if (!(id == Guid()) && !add(EventFindEmitter(request, id))) {
