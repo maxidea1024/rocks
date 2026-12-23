@@ -131,9 +131,12 @@ void TerrainEditMode::StepBrushStrength(int32 step) noexcept {
 
 void TerrainEditMode::SetSculptValues(const TerrainToolPreferences::Values& now,
                                       const TerrainSculptValues& next, StringView title) noexcept {
-    if (!(next == now.sculpt)) {
-        (void)document_->SetSculpt(next, title);
+    if (next == now.sculpt || !document_->SetSculpt(next, title)) {
+        return;
     }
+
+    // 누르는 동안에는 다음 Tick이 없을 수 있다(멈춘 채 적용을 끈 때).
+    RefreshBrush();
 }
 
 bool TerrainEditMode::PressSizing(const editor::EditorViewportView& view,

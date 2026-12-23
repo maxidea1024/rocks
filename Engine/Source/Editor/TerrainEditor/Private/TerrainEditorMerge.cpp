@@ -1011,7 +1011,9 @@ void TerrainEditorMerge::OnTransactionEvent(const editor::TransactionEvent& even
         ReserveRevived(event.revived);
     }
 
-    if (componentWatch_.Check()) {
+    // 값 사각형의 단계(TerrainRectChangeStep)는 관찰자를 지나지 않고 예약한다. 값을 바꾸지 않은
+    // 빈 닫기에서는 실패해 남은 예약을 다시 하지 않는다.
+    if (componentWatch_.Check() || (event.contentChanged && AnyRequests())) {
         newRequests_ = true;
     }
 

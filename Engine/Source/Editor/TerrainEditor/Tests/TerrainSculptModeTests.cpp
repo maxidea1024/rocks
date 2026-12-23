@@ -201,8 +201,12 @@ TEST(TerrainSculptMode_ModesRememberTools) {
     CHECK(mode.Tool() == TerrainToolKind::Add);
     REQUIRE(mode.SetToolMode(TerrainToolMode::Sculpt));
     CHECK(mode.Tool() == TerrainToolKind::Smooth);
+}
 
-    // 지형이 없어지면 New이고, Sculpt 탭으로 갈 수 없다.
+// 지형이 없으면 New이고, Sculpt 탭으로 갈 수 없다.
+TEST(TerrainSculptMode_NeedsTerrain) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
     ModeScene empty(env);
     REQUIRE(empty.Start(env, false));
     CHECK(empty.Mode()->Tool() == TerrainToolKind::New);
@@ -296,6 +300,14 @@ TEST(TerrainSculptMode_AppliesWithoutMoving) {
     }
 
     CHECK(scene.Height() == height);
+
+    // 프레임을 요구하지 않는 동안에도 바꾼 크기가 붓에 바로 보인다.
+    REQUIRE(scene.Shown().circle);
+    const float radius = scene.Shown().circle->radius;
+    scene.Mode()->StepBrushSize(1);
+    CHECK(!scene.Mode()->NeedsTick());
+    REQUIRE(scene.Shown().circle);
+    CHECK(scene.Shown().circle->radius > radius);
     scene.Release(scene.At(IntVec2(0, 0)));
     CHECK(scene.HasNoLogs());
 }
@@ -413,12 +425,38 @@ TEST(TerrainSculptMode_BlockedLayerPrompts) {
     CHECK(scene.blocks[0] == TerrainEditBlock::LayerLocked);
     CHECK(scene.Height() == before);
 
+    // 지형 밖의 누름은 알리지 않는다.
+    REQUIRE(scene.Press(scene.At(IntVec2(0, 5))));
+    scene.Release(scene.At(IntVec2(0, 5)));
+    CHECK(scene.blocks.Size() == 1);
+
     // 숨김이 잠김보다 앞선다. component 도구는 layer를 보지 않는다.
     REQUIRE(SetTerrainEditLayerLocked(world, scene.Owner(), layer, false));
     REQUIRE(SetTerrainEditLayerVisible(world, scene.Owner(), layer, false));
     CHECK(mode.Block() == TerrainEditBlock::LayerHidden);
     REQUIRE(mode.SetTool(TerrainToolKind::Add));
     CHECK(mode.Block() == TerrainEditBlock::None);
+}
+
+// 누르는 동안 layer가 잠기면 그때까지 적용한 것이 남고, 아직 적용하지 않은 자리는 버린다.
+TEST(TerrainSculptMode_BlockEndsPress) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SculptModeScene scene(env);
+    REQUIRE(scene.StartSculpt(env));
+    World& world = scene.tools.setup.GetWorld();
+    const Guid layer = scene.tools.target->EditLayer();
+    const int32 before = scene.Height();
+    const int32 far = scene.Height(IntVec2(17, 3));
+    REQUIRE(scene.Press(scene.At(IntVec2(0, 0))));
+    const int32 pressed = scene.Height();
+    CHECK(pressed > before);
+    scene.Drag(scene.At(IntVec2(2, 0)));
+    REQUIRE(SetTerrainEditLayerLocked(world, scene.Owner(), layer, true));
+    scene.Release(scene.At(IntVec2(2, 0)));
+    CHECK(!scene.Level().IsOpen());
+    CHECK(scene.Height() == pressed && scene.Height(IntVec2(17, 3)) == far);
+    CHECK(scene.HasNoLogs());
 }
 
 // 고른 layer를 쓰고, 그 layer가 없는 동안은 맨 아래 layer를 쓴다.

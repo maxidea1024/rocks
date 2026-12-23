@@ -116,12 +116,15 @@ bool TerrainBrushStroke::FinishAbandoned() noexcept {
     return true;
 }
 
-void TerrainBrushStroke::End() noexcept {
+void TerrainBrushStroke::End(bool appliesPending) noexcept {
     if (!IsActive() || FinishAbandoned()) {
         return;
     }
 
-    Apply(PressSeconds);
+    if (appliesPending) {
+        Apply(PressSeconds);
+    }
+
     if (IsActive()) {
         transaction_->Close();
         Clear();

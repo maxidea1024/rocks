@@ -72,15 +72,19 @@ bool TerrainEditMode::OnPress(editor::EditorViewportView& view,
         return true;
     }
 
-    if (block != TerrainEditBlock::None) {
-        press_ = Press::Blocked;
-        blocked_ = block;
-        return true;
-    }
-
     // 자리가 없어도 누름을 먹는다. 넘기면 선택까지 가서 고른 Actor가 바뀐다.
     press_ = Press::Ignored;
     const Ray<double> ray = projection->PixelToRay(pointer.pixel);
+    if (block != TerrainEditBlock::None) {
+        // Sculpt 도구는 지형을 누른 때만 까닭을 알린다(UE).
+        if (!IsSculpting() || target_->HitSurface(ray)) {
+            press_ = Press::Blocked;
+            blocked_ = block;
+        }
+
+        return true;
+    }
+
     if (TerrainTool* tool = ActiveTool(); tool == nullptr) {
         BeginBrush(ray, pointer.modifiers.shift);
     } else if (const Optional<TerrainToolHit> hit = tool->Locate(*target_, ray);
@@ -181,6 +185,7 @@ void TerrainEditMode::FinishPress() noexcept {
 
     // 확정하는 동안 오는 알림이 이 누름을 다시 끝내지 않게 먼저 바꾼다.
     const Press ending = press_;
+    const bool isStopped = IsPressStopped();
     press_ = Press::Ignored;
     if (ending == Press::Stroke) {
         stroke_->End();
@@ -190,7 +195,7 @@ void TerrainEditMode::FinishPress() noexcept {
         }
     } else if (ending == Press::Brush) {
         UpdateBrushValues();
-        brush_->End();
+        brush_->End(!isStopped);
     } else if (ending == Press::Sizing) {
         sizing_.Reset();
     } else if (ending == Press::Border) {

@@ -84,8 +84,9 @@ public:
     // 다른 기록부의 것을 주면 안 된다.
     void OnTransactionEnded(uint64 id) noexcept;
 
-    // 남은 자리를 적용하고 확정한다.
-    void End() noexcept;
+    // 남은 자리를 적용하고 확정한다. appliesPending이 거짓이면 남은 자리를 버리고 이미 적용한
+    // 것만 확정한다(누르는 동안 고칠 수 없게 된 때).
+    void End(bool appliesPending = true) noexcept;
     // 이 누름이 바꾼 것을 모두 되돌린다.
     void Cancel() noexcept;
 

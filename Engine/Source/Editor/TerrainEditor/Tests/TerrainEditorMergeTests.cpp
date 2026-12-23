@@ -8,6 +8,10 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
+#include <EditorBackend/Transactions/StructuralStep.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <Meta/TypeSchema.h>
 #include <Object/EditObjects.h>
@@ -65,6 +69,50 @@ public:
     ErrorCode reentry = ErrorCode::None;
     uint32 calls = 0;
     bool fail = false;
+};
+
+// 적용하면 병합만 예약하는 단계다. 값 사각형의 단계처럼 관찰자를 지나지 않는다.
+class MergeRequestStep final : public editor::StructuralStep {
+public:
+    explicit MergeRequestStep(TerrainWorldSubsystem& subsystem) noexcept : subsystem_(subsystem) {
+    }
+
+    Result<void> CheckApply() const noexcept override {
+        return Result<void>::Success();
+    }
+
+    Result<void> Apply(bool toRedoSide) noexcept override {
+        (void)toRedoSide;
+        return subsystem_.RequestFullMerge(OpsTerrainGuid(), MergeAllKinds);
+    }
+
+    usize AppendChanged(Array<ObjectHandle>& revived,
+                        Array<ObjectHandle>& removed) const noexcept override {
+        (void)revived;
+        (void)removed;
+        return 1;
+    }
+
+    bool Covers(ObjectHandle handle) const noexcept override {
+        (void)handle;
+        return false;
+    }
+
+    bool TouchesObjects() const noexcept override {
+        return false;
+    }
+
+    Result<bool> RemapObjects(const editor::ObjectRemapTable& table) noexcept override {
+        (void)table;
+        return Result<bool>::Success(false);
+    }
+
+    usize BoxCount() const noexcept override {
+        return 1;
+    }
+
+private:
+    TerrainWorldSubsystem& subsystem_;
 };
 
 // 편집 layer 없는 둘째 지형을 놓는다(component 하나, 만들기 예약은 비운다).
@@ -474,6 +522,36 @@ TEST(TerrainEditor_MergeUndoRecorded) {
     CHECK(!scene.HasMerge());
     CHECK(editor.History().UndoCount() == 0);
     CHECK(editor.BackendWarnings() == warningsBefore);
+    CHECK(editor.EditorWarnings() == 0);
+    CHECK(editor.EditorErrors() == 0);
+}
+
+// 단계만 예약하고 되돌린 필드가 없는 undo와 redo도 바로 병합한다.
+TEST(TerrainEditor_MergeUndoStepRequests) {
+    EditorScene editor(OpsLayerCount, true);
+    REQUIRE(editor.ready);
+    OpsScene& scene = editor.scene;
+    World& world = editor.GetWorld();
+    MergeCountingPaint paint;
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+    REQUIRE(merge.Attach());
+    {
+        TransactionScope scope(editor.History(), "Request Only");
+        auto made = UniquePtr<MergeRequestStep>::TryMake(TerrainAllocator(), scene.Subsystem());
+        REQUIRE(made);
+        UniquePtr<editor::StructuralStep> step = Move(made.Value());
+        REQUIRE(editor.History().ReserveStructural());
+        REQUIRE(editor.History().RecordStructural(step));
+    }
+
+    uint32 calls = paint.calls;
+    REQUIRE(editor.History().Undo());
+    CHECK(paint.calls > calls);
+    CHECK(!scene.HasMerge());
+    calls = paint.calls;
+    REQUIRE(editor.History().Redo());
+    CHECK(paint.calls > calls);
+    CHECK(!scene.HasMerge());
     CHECK(editor.EditorWarnings() == 0);
     CHECK(editor.EditorErrors() == 0);
 }
