@@ -22,6 +22,9 @@
 namespace rocks {
 
 struct ObjectAccessContext;
+class EnvQueryRuntimeGenerator;
+class EnvQueryScriptGeneratorRuntime;
+class EnvQueryScriptInstance;
 class ObjectRegistry;
 
 // World 하나의 EQS 질의 관리자다(UE UEnvQueryManager — Docs/Design/AiRuntime 11.9절). 질의를 받아
@@ -42,6 +45,7 @@ class ObjectRegistry;
 class ROCKS_AI_API EnvQueryManager final : public WorldSubsystem {
 public:
     explicit EnvQueryManager(Allocator& allocator) noexcept;
+    ~EnvQueryManager() noexcept override;
 
     // World Subsystem 목록에 넣을 생성 정보다(이름 "EnvQueryManager", Game·Tryout·Preview World).
     static WorldSubsystemType Type() noexcept;
@@ -118,12 +122,12 @@ public:
         return allocator_;
     }
 
-    // template 캐시를 비운다(편집기가 에셋을 고칠 때).
-    void ClearTemplateCache() noexcept {
-        templates_.Clear();
-    }
+    // template 캐시를 비운다(편집기가 에셋을 고칠 때). 스크립트 생성기 객체도 끝낸다 — 다음 질의가
+    // 새로 만든다(14.15절).
+    void ClearTemplateCache() noexcept;
 
-    // context 형식의 실행 객체다(처음이면 전역 표의 공장으로 만든다 — UE PrepareLocalContext).
+    // context 형식의 실행 객체다(처음이면 전역 표의 공장으로 만든다 — UE PrepareLocalContext). 표에
+    // 없으면 World 타입에서 EnvQueryScriptContext 파생 Sparks 클래스를 찾아 만든다(14.15절).
     // Item 표지는 대상이 아니다(질의가 먼저 거른다). 오류: 표에 없음 NotFound, 공장 오류, 정리 중
     // ShuttingDown.
     Result<const EnvQueryRuntimeContext*> LocalContext(const Guid& context) noexcept;
@@ -154,6 +158,8 @@ public:
     }
 
 private:
+    friend class EnvQueryScriptGeneratorRuntime;
+
     struct RunningQuery {
         SharedPtr<EnvQueryInstance> instance;
         EnvQueryFinishedDelegate finished;
@@ -169,6 +175,23 @@ private:
         Guid type;
         UniquePtr<EnvQueryRuntimeContext> context;
     };
+
+    // 스크립트 생성기 하나의 객체다. template이 사라지면 주소가 다시 쓰일 수 있어 owner로 가린다
+    // (AID117).
+    struct ScriptGeneratorEntry {
+        WeakPtr<const EnvQueryTemplate> owner;
+        const EnvQueryRuntimeGenerator* generator = nullptr;
+        UniquePtr<EnvQueryScriptInstance> instance;
+    };
+
+    // template이 사라진 스크립트 생성기 객체를 없앤다.
+    void RemoveExpiredScriptGenerators() noexcept;
+
+    // query의 template이 가진 generator의 스크립트 객체다. 처음이면 만들고, 그때 template이 사라진
+    // 객체를 끝낸다. 오류: 정리 중 ShuttingDown, 객체 만들기 오류, 할당 실패.
+    Result<EnvQueryScriptInstance*>
+    ScriptGenerator(const EnvQueryInstance& query,
+                    const EnvQueryScriptGeneratorRuntime& generator) noexcept;
 
     void CheckQueryCount() noexcept;
     void LogQueryInfo(bool thresholdWarning) const noexcept;
@@ -188,6 +211,7 @@ private:
     Array<SharedPtr<EnvQueryInstance>> external_;
     Array<CachedTemplate> templates_;
     Array<LocalContextEntry> contexts_;
+    Array<ScriptGeneratorEntry> scriptGenerators_;
 };
 
 } // namespace rocks

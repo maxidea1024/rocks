@@ -76,8 +76,9 @@ UE 5.8 `StateTreeModule`과 `GameplayStateTreeModule`의 런타임 몫이다. �
 
 | 모듈 | 위치 | 공개 의존 | 내용 |
 |---|---|---|---|
-| `StateTree` | `Engine/Source/Runtime/StateTree/` | `ObjectRuntime`·`CoreTypeBindings`·`AssetRuntime`·`CurveAssets`(consideration 응답 곡선)·`Tags`(태그 사전 `tags::TagDictionary` — Core·ObjectRuntime만 의존). private: `EngineAssets`·`ObjectSerialization` | 에셋, 노드 기반, 컴파일(template), instance data, 실행기, binding·매개변수, event·delegate, 표준 노드(Gameplay가 필요 없는 것) |
+| `StateTree` | `Engine/Source/Runtime/StateTree/` | `ObjectRuntime`·`CoreTypeBindings`·`AssetRuntime`·`CurveAssets`(consideration 응답 곡선)·`PropertyBinding`(복사 규칙·값 복사 — 7.7절)·`Tags`(태그 사전 `tags::TagDictionary` — Core·ObjectRuntime만 의존). private: `EngineAssets`·`ObjectSerialization` | 에셋, 노드 기반, 컴파일(template), instance data, 실행기, binding·매개변수, event·delegate, 표준 노드(Gameplay가 필요 없는 것) |
 | `GameplayStateTree` | `Engine/Source/Runtime/GameplayStateTree/` | `StateTree`·`World`·`Gameplay`·`Ai`·`GameplayTasks`. `Navigation`은 의존하지 않는다 — MoveTo task는 `AiTaskMoveTo`(Ai)를 만들고 navmesh 질의는 그 뒤에 있다(UE는 `NavigationSystem` public이지만 쓰는 곳이 `AITask_MoveTo` 경유다) | `StateTreeComponent`·스키마 둘·`StateTreeAiComponent`, AI task·condition, behavior tree task 둘, World 객체를 쓰는 표준 노드(Actor property function, World 객체 handle을 보는 Object condition, DebugText — 나눔은 SR5 세부) |
+| `PropertyBinding` | `Engine/Source/Runtime/PropertyBinding/` | `ObjectRuntime`. 리플렉션 타입은 없다 | 복사 판정 `PropertyCopyRules`, 값 복사 `PropertyCopyValues`, 끝·종류 `PropertyCopy`·`PropertyCopyEnd`·`PropertyCopyKind`, 묶음 멤버와 객체 필드를 잇는 `PropertyBagObjectLink`(13.4절). behavior tree 스크립트 노드도 쓴다(UE `PropertyBindingUtils`가 따로인 것과 같다) |
 
 - 나눔은 Rocks 몫이다. UE `StateTreeModule`은 Engine·AIModule을 public 의존하고 DebugText task와 Object condition을 담지만, Rocks `StateTree`는 World를 모르고 World 객체를 쓰는 노드를 `GameplayStateTree`로 옮긴다. 시간은 Tick 인자로 받고, 문맥 객체와 태그 사전(`const tags::TagDictionary*` — 컴포넌트가 `World::Tags()`를 넘긴다)은 실행기 밖(스키마·컴포넌트)이 넣는다.
 - 이름공간은 `rocks`이고 로그 범주는 `LogStateTree`(UE 이름)다. 모듈 할당기는 두지 않는다. instance data는 그것을 가진 쪽(컴포넌트)의 allocator를 쓴다.
@@ -186,6 +187,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 65(2026-12-23): 값 복사 코드를 공용 모듈 `PropertyBinding`으로 뗌(1.2절 — [AiRuntime 14.9절](../AiRuntime/14-ScriptNodes.ko.md) AI7c1이 함께 쓴다). 이름은 `StateTreeCopy*` → `PropertyCopy*`, `StateTreeObjectValueLink` → `PropertyBagObjectLink`. `StateTreePropertyCopy`는 `PropertyCopy`에서 파생하고, property ref 형식 판정은 `StateTreePropertyRefType::Of`가 됐다. 동작은 같다.
 - 개정 64(2026-12-23): SR8c — 14.7절(`StateTreeDebugSubsystem`, 바로 기록하는 `StateTreeRecorder`와 중단점, 시간 이동 `StateTreeDebugger`, 사건·글·실행 수의 상한, SRD146–SRD149). SR8b 리뷰 반영 — `StateTree.Instance`를 활성 경로와 함께 되풀이, 도는 중에 켠 채널의 활성 경로, 어긋난 World 시각, `MissingDefinitions`, 깨진 글과 겹친 형 id, 값의 글을 `StateTreeDebugText`로 모음.
 - 개정 63(2026-12-23): SR8b — 14.5·14.6절(trace 기록기 `StateTreeTraceRecorder`, 채널 `state_tree`·`state_tree.data`, 새 모듈 `StateTreeDebug`, SRD144·SRD145), `StateTreeTemplate::Number`. SR8a 리뷰 반영 — 소비한 event의 사본, host를 먼저 알림. SR7 시험 정정으로 13장의 `$init` 시점 문구를 고침.
 - 개정 62(2026-12-23): SR8 설계 — 14장(실행 사건과 관찰자, trace 채널 둘, `StateTreeDebug` 모듈, 디버거, SRD138–SRD143). SR8a 구현 — `StateTreeDebugObserver`, 주인 검사. 13.11절 리뷰 반영(`references`로 가는 binding은 `ref` 통째만).

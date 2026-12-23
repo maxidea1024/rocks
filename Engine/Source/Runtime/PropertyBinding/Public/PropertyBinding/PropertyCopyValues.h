@@ -4,7 +4,7 @@
 #include <Core/Result.h>
 #include <Meta/TypeSchema.h>
 #include <Object/ObjectHandle.h>
-#include <StateTree/StateTreePropertyCopy.h>
+#include <PropertyBinding/PropertyCopy.h>
 
 namespace rocks {
 
@@ -13,9 +13,9 @@ namespace rocks {
 // 찾기(소스 view·단계 풀기)는 실행기 몫이다(StateTreeExecutionBindings.cpp).
 //
 // 사용 예:
-//   if (auto written = StateTreeCopyValues::Copy(copy, from, fromValue, to, toValue, allocator);
+//   if (auto written = PropertyCopyValues::Copy(copy, from, fromValue, to, toValue, allocator);
 //       !written) { /* Error 뒤 requestedStop = Failed */ }
-class ROCKS_STATETREE_API StateTreeCopyValues {
+class ROCKS_PROPERTYBINDING_API PropertyCopyValues {
 public:
     // 묶음 칸 값을 거치는 지역 값의 최대 크기·정렬이다(가장 큰 것은 SoftObjectRef — 8.2절).
     static constexpr usize SlotValueBytes = 64;
@@ -26,8 +26,8 @@ public:
     // 이다(WriteWeakHandle). 끝에 slotAccess가 있으면 그 값 주소는 칸이고 지역 값을 거친다. 오류:
     // 값 연산 copy·배열 길이 함수의 오류(할당 실패 — 대상 값은 copy 계약대로 그대로, 배열 승격은
     // 길이를 바꾼 뒤의 원소 실패면 앞 원소만 바뀐 채).
-    static Result<void> Copy(const StateTreePropertyCopy& copy, const StateTreeCopyEnd& from,
-                             void* fromValue, const StateTreeCopyEnd& to, void* toValue,
+    static Result<void> Copy(const PropertyCopy& copy, const PropertyCopyEnd& from, void* fromValue,
+                             const PropertyCopyEnd& to, void* toValue,
                              Allocator& allocator) noexcept;
 
     // ObjectRef<T> 값의 handle이다(모든 T의 배치가 같다).
@@ -35,7 +35,7 @@ public:
 
     // 객체 handle을 to의 WeakObjectRef<T> 값에 쓴다(ObjectHandle 종류 — 모든 T의 배치가 같다).
     // to.slotAccess가 있으면 weakValue는 묶음 칸이다.
-    static void WriteWeakHandle(const StateTreeCopyEnd& to, void* weakValue,
+    static void WriteWeakHandle(const PropertyCopyEnd& to, void* weakValue,
                                 ObjectHandle handle) noexcept;
 
     // 수 하나를 from 종류에서 to 종류로 바꿔 쓴다(7.7절 승격 표 — 정수 넓히기는 그대로, 실수 →

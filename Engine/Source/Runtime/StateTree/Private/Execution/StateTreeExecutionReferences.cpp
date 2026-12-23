@@ -1,9 +1,9 @@
 #include "StateTreeExecutionCore.h"
-#include "../StateTreeCopyValues.h"
 #include "../StateTreeLog.h"
 
 #include <Object/ValueLocation.h>
 #include <Platform/Fatal.h>
+#include <PropertyBinding/PropertyCopyValues.h>
 #include <StateTree/StateTreeParameterRef.h>
 #include <StateTree/StateTreePropertyReference.h>
 
@@ -21,14 +21,14 @@ bool IsEventReference(const StateTreePropertyReference& reference) noexcept {
 }
 
 // value가 묶음의 형식 지움 배열이면 원소마다 옮긴다(소스 자리가 C++ 배열이어도).
-StateTreeCopyKind KindFor(const StateTreePropertyReference& reference,
-                          const StateTreeCopyEnd& value) noexcept {
-    return value.erasedCopy != nullptr ? StateTreeCopyKind::PromoteArray : reference.kind;
+PropertyCopyKind KindFor(const StateTreePropertyReference& reference,
+                         const PropertyCopyEnd& value) noexcept {
+    return value.erasedCopy != nullptr ? PropertyCopyKind::PromoteArray : reference.kind;
 }
 
-bool CanMove(StateTreeCopyKind kind, const StateTreeCopyEnd& from,
-             const StateTreeCopyEnd& to) noexcept {
-    return kind != StateTreeCopyKind::PromoteArray ||
+bool CanMove(PropertyCopyKind kind, const PropertyCopyEnd& from,
+             const PropertyCopyEnd& to) noexcept {
+    return kind != PropertyCopyKind::PromoteArray ||
            (from.elementAddress != nullptr && to.elementAddress != nullptr &&
             to.arrayResize != nullptr &&
             (from.elementSlotAccess != nullptr || to.elementSlotAccess != nullptr ||
@@ -110,7 +110,7 @@ void* StateTreeExecutionCore::ReferenceValue(const StateTreePropertyReference& r
 
 Result<void> StateTreeExecutionCore::ReadReference(StateTreeIndex16 index,
                                                    const StateTreePropertyRefType& type,
-                                                   const StateTreeCopyEnd& end,
+                                                   const PropertyCopyEnd& end,
                                                    void* value) noexcept {
     auto followed = FollowReference(index);
     if (!followed) {
@@ -131,13 +131,13 @@ Result<void> StateTreeExecutionCore::ReadReference(StateTreeIndex16 index,
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    return StateTreeCopyValues::Copy(copy, reference.source, source.Value(), end, value,
-                                     data_.allocator_);
+    return PropertyCopyValues::Copy(copy, reference.source, source.Value(), end, value,
+                                    data_.allocator_);
 }
 
 Result<void> StateTreeExecutionCore::WriteReference(StateTreeIndex16 index,
                                                     const StateTreePropertyRefType& type,
-                                                    const StateTreeCopyEnd& end,
+                                                    const PropertyCopyEnd& end,
                                                     const void* value) noexcept {
     auto followed = FollowReference(index);
     if (!followed) {
@@ -163,8 +163,8 @@ Result<void> StateTreeExecutionCore::WriteReference(StateTreeIndex16 index,
     }
 
     // 복사 방향의 소스는 읽기만 한다(원소 주소 함수가 쓰기 가능한 주소를 받는다).
-    return StateTreeCopyValues::Copy(copy, end, const_cast<void*>(value), reference.source,
-                                     target.Value(), data_.allocator_);
+    return PropertyCopyValues::Copy(copy, end, const_cast<void*>(value), reference.source,
+                                    target.Value(), data_.allocator_);
 }
 
 bool StateTreeExecutionCore::HasReferenceValue(StateTreeIndex16 index,
@@ -189,7 +189,7 @@ void* StateTreeExecutionCore::ReferenceAddress(StateTreeIndex16 index,
     index = followed.Value().index;
     const StateTreePropertyReference& reference = ReferenceAt(index);
     if (IsEventReference(reference) || reference.source.slotAccess != nullptr ||
-        reference.source.readBit != nullptr || reference.kind == StateTreeCopyKind::PromoteArray) {
+        reference.source.readBit != nullptr || reference.kind == PropertyCopyKind::PromoteArray) {
         return nullptr;
     }
 

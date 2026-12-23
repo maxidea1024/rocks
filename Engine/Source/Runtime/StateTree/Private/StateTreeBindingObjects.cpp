@@ -134,7 +134,7 @@ Result<bool> StateTreeBindingCompiler::OpenReferencedClass(TypeId target, TypeId
     using Opened = Result<bool>;
     const TypeId wanted = instanced != TypeId{} ? instanced : target;
     ErrorCode code = ErrorCode::TypeMismatch;
-    if (wanted != TypeId{} && StateTreeCopyRules::ReferenceDerives(types_, wanted, target)) {
+    if (wanted != TypeId{} && PropertyCopyRules::ReferenceDerives(types_, wanted, target)) {
         auto acquired = types_.Acquire(wanted);
         if (acquired && acquired.Value().Kind() == TypeKind::Class) {
             type = Move(acquired.Value());
@@ -175,7 +175,7 @@ Result<bool> StateTreeBindingCompiler::AppendObjectHop(Side& side,
 }
 
 bool StateTreeBindingCompiler::DecideObject(const Side& source, const Side& target,
-                                            StateTreeCopyRules::Decision& decision) noexcept {
+                                            PropertyCopyRules::Decision& decision) noexcept {
     if (!source.object &&
         (source.location.IsWholeValue() || source.location.Kind() != ValueKind::ObjectReference)) {
         return false;
@@ -185,9 +185,9 @@ bool StateTreeBindingCompiler::DecideObject(const Side& source, const Side& targ
     const ValueKind kind = target.location.Kind();
     const bool soft = kind == ValueKind::SoftObjectReference;
     if ((soft || kind == ValueKind::WeakObjectReference) &&
-        StateTreeCopyRules::ReferenceDerives(types_, type, target.location.TargetType())) {
+        PropertyCopyRules::ReferenceDerives(types_, type, target.location.TargetType())) {
         decision.compatible = true;
-        decision.kind = soft ? StateTreeCopyKind::ObjectSoft : StateTreeCopyKind::ObjectHandle;
+        decision.kind = soft ? PropertyCopyKind::ObjectSoft : PropertyCopyKind::ObjectHandle;
         // Soft 참조는 객체의 경로를 물어 만든다.
         template_.needsObjectAccess_ |= soft;
     }

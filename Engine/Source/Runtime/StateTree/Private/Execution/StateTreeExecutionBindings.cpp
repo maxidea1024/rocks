@@ -1,11 +1,11 @@
 #include "StateTreeExecutionCore.h"
-#include "../StateTreeCopyValues.h"
 #include "../StateTreeLog.h"
 
 #include <Object/PropertyBag.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/ValueLocation.h>
 #include <Platform/Fatal.h>
+#include <PropertyBinding/PropertyCopyValues.h>
 #include <StateTree/Runtime/StateTreeRuntimeEvaluator.h>
 #include <StateTree/Runtime/StateTreeRuntimeTask.h>
 
@@ -193,12 +193,12 @@ StateTreeCopyBatchResult StateTreeExecutionCore::CopyValue(uint32 index, void* s
     const StateTreePropertyCopy& copy = templ_->Copies()[index];
     const Span<const ValueLocationStep> steps = templ_->CopySteps();
     // 복사 방향의 끝이다(출력 binding은 대상 노드 instance → 소스 자리).
-    const StateTreeCopyEnd& from = copy.output ? copy.target : copy.source;
-    const StateTreeCopyEnd& to = copy.output ? copy.source : copy.target;
+    const PropertyCopyEnd& from = copy.output ? copy.target : copy.source;
+    const PropertyCopyEnd& to = copy.output ? copy.source : copy.target;
     void* const fromRoot = copy.output ? target : sourceRoot;
     void* const toRoot = copy.output ? sourceRoot : target;
     const bool ofObject =
-        copy.kind == StateTreeCopyKind::ObjectHandle || copy.kind == StateTreeCopyKind::ObjectSoft;
+        copy.kind == PropertyCopyKind::ObjectHandle || copy.kind == PropertyCopyKind::ObjectSoft;
     if (fromRoot == nullptr && !ofObject) {
         platform::Fatal("StateTree binding object source is not an object copy");
     }
@@ -219,23 +219,23 @@ StateTreeCopyBatchResult StateTreeExecutionCore::CopyValue(uint32 index, void* s
     }
 
     if (ofObject && fromValue != nullptr) {
-        object = StateTreeCopyValues::ReadStrongHandle(fromValue);
+        object = PropertyCopyValues::ReadStrongHandle(fromValue);
     }
 
-    if (copy.kind == StateTreeCopyKind::ObjectHandle) {
-        StateTreeCopyValues::WriteWeakHandle(to, toValue, object);
+    if (copy.kind == PropertyCopyKind::ObjectHandle) {
+        PropertyCopyValues::WriteWeakHandle(to, toValue, object);
         return StateTreeCopyBatchResult::Copied;
     }
 
     const Result<void> written =
-        copy.kind == StateTreeCopyKind::ObjectSoft
+        copy.kind == PropertyCopyKind::ObjectSoft
             ? WriteSoftReference(to, toValue, object)
-            : StateTreeCopyValues::Copy(copy, from, fromValue, to, toValue, data_.allocator_);
+            : PropertyCopyValues::Copy(copy, from, fromValue, to, toValue, data_.allocator_);
     if (written) {
         return StateTreeCopyBatchResult::Copied;
     }
 
-    if (copy.kind == StateTreeCopyKind::ObjectSoft && written.Error() != ErrorCode::OutOfMemory) {
+    if (copy.kind == PropertyCopyKind::ObjectSoft && written.Error() != ErrorCode::OutOfMemory) {
         // 패키지 밖 객체이거나 그 사이 사라진 객체다.
         Log::Debug(LogStateTree, "State Tree ({Asset}) copy {Index} skipped: {Reason}",
                    templ_->AssetName(), index, ErrorCodeName(written.Error()));

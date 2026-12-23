@@ -79,7 +79,7 @@ Sparks 객체는 World 안에만 있고, 에셋을 컴파일할 때는 Sparks �
 | `outputs`(`BindOutput`) | 다른 노드가 읽는 값 | 부른 뒤와, 호출 밖에서 `FinishTask`를 부를 때 객체에서 읽어 온다 |
 
 - 멤버 이름과 같은 이름의 Sparks 필드를 찾는다. 대소문자를 가린다. 종류와 형식이 같아야 하고 수를 승격하지 않는다. 참조는 받는 쪽 클래스의 파생이면 된다. 묶음의 Set 가운데 옮길 수 있는 것은 Name 원소뿐이다(13.2절).
-- 옮기는 길은 `StateTreeObjectValueLink`(StateTree 모듈)가 한 번 풀어 둔다. 객체에 쓰는 것은 Core의 `ObjectFieldEdit`이고, 필드 값의 사본을 열어 고친 뒤 통째로 넣는다. setter와 통지를 거치고, 연 사이에 객체가 바뀌었으면 `Busy`다. 읽는 것은 `ObjectFieldView`다.
+- 옮기는 길은 `PropertyBagObjectLink`(`PropertyBinding` 모듈)가 한 번 풀어 둔다. 객체에 쓰는 것은 Core의 `ObjectFieldEdit`이고, 필드 값의 사본을 열어 고친 뒤 통째로 넣는다. setter와 통지를 거치고, 연 사이에 객체가 바뀌었으면 `Busy`다. 읽는 것은 `ObjectFieldView`다.
 - 스크립트를 다시 적용해 객체의 클래스가 새 revision이 되면 다음에 옮길 때 다시 잇는다. 필드가 없어졌거나 형식이 바뀌어 잇지 못한 멤버는 옮기지 않고 Warning을 한 번 남긴다. 나머지는 옮긴다.
 - binding이 없는 `inputs` 멤버를 다시 쓰지 않는 것은 스크립트가 바꾼 값을 지우지 않기 위해서다. UE에서도 binding이 없는 변수는 스크립트의 것이다.
 - 클래스가 등록돼 있으면 컴파일이 이름과 형식을 확인하고 틀리면 Error다. 등록되지 않았으면 객체를 만들 때 같은 확인을 하고, 틀리면 만들기가 실패한다.

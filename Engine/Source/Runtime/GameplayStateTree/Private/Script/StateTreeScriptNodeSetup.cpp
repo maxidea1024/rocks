@@ -1,5 +1,4 @@
 #include "StateTreeScriptNodeSetup.h"
-
 #include "../GameplayStateTreeLog.h"
 
 #include <Base/InitializerList.h>
@@ -11,7 +10,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyBag.h>
 #include <Object/TypeRegistry.h>
-#include <StateTree/Execution/StateTreeObjectValueLink.h>
+#include <PropertyBinding/PropertyBagObjectLink.h>
 #include <StateTree/StateTreeBuildContext.h>
 
 // 스크립트 노드의 컴파일이다(Docs/Design/StateTree 13.7절).
@@ -214,10 +213,10 @@ Result<void> CheckMembers(StateTreeBuildContext& context, const TypeLease& type,
                           const PropertyBag& bag, bool toObject) noexcept {
     Result<void> checked = Result<void>::Success();
     for (const PropertyBagPropertyDesc& desc : bag.Descs()) {
-        auto link = toObject ? StateTreeObjectValueLink::ToObject(context.Assets(),
-                                                                  context.Access(), type, bag, desc)
-                             : StateTreeObjectValueLink::FromObject(
-                                   context.Assets(), context.Access(), type, bag, desc);
+        auto link = toObject ? PropertyBagObjectLink::ToObject(context.Assets(), context.Access(),
+                                                               type, bag, desc)
+                             : PropertyBagObjectLink::FromObject(context.Assets(), context.Access(),
+                                                                 type, bag, desc);
         if (!link) {
             Log::Error(LogGameplayStateTree,
                        "State Tree ({Asset}) node ({Node}) can't connect {Member} to the field of "

@@ -153,6 +153,8 @@ UE 함수를 그대로 옮긴다. 노드는 실행 노드 포인터로, 실행 �
 
 UE `SuspendBranchActions`·`ResumeBranchActions`·`FBTSuspendBranchActionsScoped` 그대로다. suspend는 다시 들어갈 수 없다(계약 위반 — 디버그 검사). suspend 중 미룰 수 있는 요청은 대기열(`pendingBranchActions_` — 노드·결과·action)에 넣고, resume이 빌 때까지 꺼내 처리한다(처리 중 새로 쌓인 것도). 처리 규칙은 UE와 같다(decorator action은 그 decorator가 아직 활성일 때만 — AI2c, `ActiveNodeEvaluate`는 활성 노드가 같을 때만, `SubTreeEvaluate`는 활성 instance 뿌리가 같을 때만). 대기열 넣기의 할당 실패는 Error 로그 `Behavior tree ({Asset}) can't queue branch action {Action}: {Error}` 뒤 그 요청을 버린다(4.11절).
 
+- **탐색 콜백(AID111 — 14.13절)**: 탐색 중 decorator의 조건·통지와 service의 탐색 시작을 부르는 동안은 `ChangingTopologyActions`도 미룬다. suspend 범위와 달리 범위가 끝날 때 처리하지 않는다. `ProcessExecutionRequest`와 `ProcessPendingInitialize`가 끝난 뒤, 그 밖이면 다음 Tick에 처리한다.
+
 ### 4.10 AI 메시지(Gameplay)
 
 UE `FAIMessage`·`FAIMessageObserver`는 `UBrainComponent`(AIModule)에 있다. Rocks `BrainComponent`는 Gameplay(CR39)에 있으므로 메시지도 Gameplay에 둔다(AID18). 경로 추종 컴포넌트(Gameplay)가 이동 끝 메시지를 보내기 때문이기도 하다.

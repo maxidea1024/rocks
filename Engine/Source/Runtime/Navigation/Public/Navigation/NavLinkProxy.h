@@ -13,7 +13,8 @@ namespace rocks {
 // NavLinkComponent(UE PointLinks)이고, smart link 컴포넌트 smartLinkComp(Docs/Design/AiRuntime
 // 10.5절)가 root에 붙는다. smart link는 smartLinkIsRelevant가 참일 때만 navmesh에 든다(UE
 // bSmartLinkIsRelevant). 경로 추종이 smart link에 닿으면 onSmartLinkReached가 오고, 처리기가 이동을
-// 마치면 ResumePathFollowing을 부른다.
+// 마치면 ResumePathFollowing을 부른다. Sparks 클래스는 ReceiveSmartLinkReached를 재정의한다
+// (Docs/Design/AiRuntime 14.15절).
 //
 // 사용 예:
 //   auto proxy = world.SpawnActor<NavLinkProxy>(SpawnParams::At(transform));
@@ -23,7 +24,7 @@ namespace rocks {
 //   proxy.Value()->ResumePathFollowing(agent);   // 착지 뒤 경로 추종을 잇는다
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptExtensible)
 class ROCKS_NAVIGATION_API NavLinkProxy : public Actor {
     ROCKS_GENERATED_BODY()
 
@@ -50,13 +51,22 @@ public:
 
     // smart link가 켜졌는지·켜기·사용자 이동 중 agent가 있는지다(컴포넌트에 넘긴다 — UE 같은 이름).
     // 컴포넌트가 없으면 거짓·무동작이다.
-    bool IsSmartLinkEnabled() const noexcept;
-    void SetSmartLinkEnabled(bool enabled) noexcept;
-    bool HasMovingAgents() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable) bool IsSmartLinkEnabled() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable) void SetSmartLinkEnabled(bool enabled) noexcept;
+    ROCKS_FUNCTION(ScriptCallable) bool HasMovingAgents() const noexcept;
+
+    // ResumePathFollowing의 스크립트 판이다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ResumePathFollowing")
+    void ScriptResumePathFollowing(WeakObjectRef<Actor> agent) noexcept;
+
+    // 경로 추종이 smart link에 닿았다(UE ReceiveSmartLinkReached). onSmartLinkReached보다 먼저
+    // 불린다. C++ 본문은 비어 있다.
+    ROCKS_FUNCTION(ScriptOverridable)
+    virtual void ReceiveSmartLinkReached(WeakObjectRef<Actor> agent, Vec3d destination) noexcept;
 
     // 경로 추종이 smart link에 닿았다(UE OnSmartLinkReached). agent는 움직이는 Actor, destination은
     // link 끝 점(cm)이다.
-    ROCKS_PROPERTY(Category = "Smart Link", Params = "agent,destination")
+    ROCKS_PROPERTY(ScriptAssignable, Category = "Smart Link", Params = "agent,destination")
     Event<WeakObjectRef<Actor>, Vec3d> onSmartLinkReached;
 
 protected:

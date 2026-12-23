@@ -20,7 +20,7 @@
 // StateTree property binding 컴파일이다(Docs/Design/StateTree 7.4–7.7절). 소스 찾기·접근 규칙·경로
 // 풀기·호환은 이 파일, delegate는
 // StateTreeBindingDelegates.cpp, 객체를 지나는 소스는 StateTreeBindingObjects.cpp, 아무 enum 값은
-// StateTreeBindingAnyEnum.cpp, 호환 표는 StateTreeCopyRules.cpp다.
+// StateTreeBindingAnyEnum.cpp, 호환 표는 PropertyCopyRules.cpp다.
 namespace rocks {
 
 namespace {
@@ -29,7 +29,7 @@ namespace {
 constexpr usize StateTreeMaxCopies = StateTreeIndex16::InvalidValue;
 constexpr usize StateTreeMaxCopyBatches = StateTreeIndex16::InvalidValue;
 
-// 공용 단계 pool 상한이다(StateTreeCopyEnd::stepsBegin이 uint16).
+// 공용 단계 pool 상한이다(PropertyCopyEnd::stepsBegin이 uint16).
 constexpr usize StateTreeMaxCopySteps = NumericLimits<uint16>::Max();
 
 // 정렬 키의 멤버 순번 자리다(아래 32 bit는 원소 index + 1).
@@ -530,7 +530,7 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
     }
 
     // 4. 호환과 복사 종류(7.7절 — 출력은 뒤집은 쌍).
-    StateTreeCopyRules::Decision decision;
+    PropertyCopyRules::Decision decision;
     if (!output && DecideObject(source, target, decision)) {
         // ObjectRef의 값은 handle만 읽는다. 출력으로 ObjectRef에 쓰는 것은 아래에서 맞지 않는
         // 형식이다.
@@ -545,12 +545,12 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
             return Result<void>::Success();
         }
     } else {
-        const StateTreeCopyRules::EndType sourceEnd =
-            StateTreeCopyRules::EndTypeOf(types_, source.location);
-        const StateTreeCopyRules::EndType targetEnd =
-            StateTreeCopyRules::EndTypeOf(types_, target.location);
-        decision = output ? StateTreeCopyRules::Decide(types_, targetEnd, sourceEnd)
-                          : StateTreeCopyRules::Decide(types_, sourceEnd, targetEnd);
+        const PropertyCopyRules::EndType sourceEnd =
+            PropertyCopyRules::EndTypeOf(types_, source.location);
+        const PropertyCopyRules::EndType targetEnd =
+            PropertyCopyRules::EndTypeOf(types_, target.location);
+        decision = output ? PropertyCopyRules::Decide(types_, targetEnd, sourceEnd)
+                          : PropertyCopyRules::Decide(types_, sourceEnd, targetEnd);
     }
 
     if (!decision.compatible) {
@@ -568,7 +568,7 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
     const Side& to = output ? source : target;
     const Side& from = output ? target : source;
     const bool needsCopy =
-        decision.kind == StateTreeCopyKind::Struct || decision.kind == StateTreeCopyKind::Complex;
+        decision.kind == PropertyCopyKind::Struct || decision.kind == PropertyCopyKind::Complex;
     const Side* uncopyable = nullptr;
     if (needsCopy) {
         if (!source.location.CanCopy()) {
@@ -576,7 +576,7 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
         } else if (!target.location.CanCopy()) {
             uncopyable = &target;
         }
-    } else if (decision.kind == StateTreeCopyKind::PromoteArray) {
+    } else if (decision.kind == PropertyCopyKind::PromoteArray) {
         // 길이를 맞추고 원소를 읽고 쓴다 — 참조 원소는 원소 값 연산 copy를 쓴다.
         const bool referenceElements = decision.promoteFrom == ValueKind::Opaque;
         if (from.location.ElementAddress() == nullptr) {
@@ -635,9 +635,9 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
         return Result<void>::Success();
     }
 
-    StateTreeCopyRules::KeepUsedColumns(decision.kind,
-                                        output ? pending.copy.target : pending.copy.source,
-                                        output ? pending.copy.source : pending.copy.target);
+    PropertyCopyRules::KeepUsedColumns(decision.kind,
+                                       output ? pending.copy.target : pending.copy.source,
+                                       output ? pending.copy.source : pending.copy.target);
     return (output ? outputs : inputs).TryPushBack(pending);
 }
 
@@ -1044,7 +1044,7 @@ Result<void> StateTreeBindingCompiler::BindContext(const FieldSchema& field,
 
             matches = type && type.Value().IsA(field.value.type);
         } else if (kind == ValueKind::WeakObjectReference && desc.kind == TypeKind::Class) {
-            matches = StateTreeCopyRules::ReferenceDerives(types_, desc.type, field.value.type);
+            matches = PropertyCopyRules::ReferenceDerives(types_, desc.type, field.value.type);
         }
 
         if (!matches) {
@@ -1148,14 +1148,14 @@ Result<void> StateTreeBindingCompiler::AppendBatch(Array<PendingCopy>& copies,
     return Result<void>::Success();
 }
 
-Result<bool> StateTreeBindingCompiler::AppendEnd(Side& side, StateTreeCopyEnd& end) noexcept {
+Result<bool> StateTreeBindingCompiler::AppendEnd(Side& side, PropertyCopyEnd& end) noexcept {
     const ValueLocation& location = side.location;
     auto appended = AppendSteps(location.Steps(), end.stepsBegin, end.stepsCount);
     if (!appended || !appended.Value()) {
         return appended;
     }
 
-    StateTreeCopyRules::DescribeEnd(location, end);
+    PropertyCopyRules::DescribeEnd(location, end);
     end.whole = end.whole || side.object;
 
     auto held = HoldTypes(side);

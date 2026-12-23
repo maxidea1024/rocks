@@ -338,7 +338,7 @@ binding 소스 경로가 객체 안으로 들어간다. 예: 문맥 Actor의 `ro
 | `EPropertyBindingPropertyAccessType::Object`·`WeakObject`·`SoftObject` | `StateTreeObjectHop::reference`(`ObjectReference`·`WeakObjectReference`·`SoftObjectReference`) |
 | `ObjectInstance`(그 자리의 객체가 적힌 클래스인지 보고 들어간다) | `StateTreeObjectHop::classType` 검사. 소스 자신이 객체면 `reference`가 `Opaque`다 |
 | `FPropertyBindingPathSegment::InstanceStruct`(파생 클래스) | `StateTreeBindingSegment::instancedType` |
-| `EPropertyCopyType::CopyObject`의 객체 → Soft | `StateTreeCopyKind::ObjectSoft` |
+| `EPropertyCopyType::CopyObject`의 객체 → Soft | `PropertyCopyKind::ObjectSoft` |
 | `FSoftObjectPtr::Get` | `StateTreeObjectAccess::FindLoaded`. 로드하지 않는다 |
 
 **소스가 될 수 있는 것**

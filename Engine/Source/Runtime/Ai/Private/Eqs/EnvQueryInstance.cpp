@@ -38,14 +38,22 @@ constexpr double EqsMillisecondsPerSecond = 1000.0;
 
 // context 형식 이름을 out에 붙인다(로그 — 등록 안 된 형식은 "unknown").
 void AppendEqsContextName(World& world, const Guid& context, String& out) noexcept {
-    auto lease = world.Objects().Types().AcquireValueType(context, TypeKind::Struct);
+    TypeRegistry& types = world.Objects().Types();
+    auto lease = types.AcquireValueType(context, TypeKind::Struct);
+    const bool isStruct = lease.IsOk();
+    if (!isStruct) {
+        lease = types.Acquire(context);
+    }
+
     if (!lease) {
         (void)out.TryAppend("unknown");
         return;
     }
 
+    // 스크립트 클래스는 스크립트 로그와 같은 클래스 이름이다(도구 이름은 모듈 경로까지 있다).
     const TypeSchema& schema = lease.Value().Schema();
-    const Span<const char> name = schema.toolName.Size() != 0 ? schema.toolName : schema.name;
+    const Span<const char> name =
+        isStruct && schema.toolName.Size() != 0 ? schema.toolName : schema.name;
     (void)out.TryAppend(StringView(name.Data(), name.Size()));
 }
 

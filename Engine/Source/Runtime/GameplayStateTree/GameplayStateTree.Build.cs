@@ -18,5 +18,5 @@ public sealed class GameplayStateTree : EngineModuleRules
     // Ai: the move and query nodes hold AI move defaults and environment query parameters.
     protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "World", "Gameplay", "GameplayTasks", "Ai", "StateTree"];
 
-    protected override string[] PrivateDependencies => ["AssetRuntime", "EngineAssets"];
+    protected override string[] PrivateDependencies => ["AssetRuntime", "EngineAssets", "PropertyBinding"];
 }

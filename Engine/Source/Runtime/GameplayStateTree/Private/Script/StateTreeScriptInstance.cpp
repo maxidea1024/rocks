@@ -200,14 +200,14 @@ Result<void> StateTreeScriptInstance::Link(Side& side, const TypeLease& type,
     return Unlinked(side, bag, failed);
 }
 
-Result<StateTreeObjectValueLink>
-StateTreeScriptInstance::MakeLink(const TypeLease& type, const PropertyBag& bag,
-                                  const PropertyBagPropertyDesc& desc,
-                                  bool toObject) const noexcept {
+Result<PropertyBagObjectLink> StateTreeScriptInstance::MakeLink(const TypeLease& type,
+                                                                const PropertyBag& bag,
+                                                                const PropertyBagPropertyDesc& desc,
+                                                                bool toObject) const noexcept {
     ObjectRegistry& registry = world_.Objects();
     const ObjectAccessContext access = world_.Access();
-    return toObject ? StateTreeObjectValueLink::ToObject(registry, access, type, bag, desc)
-                    : StateTreeObjectValueLink::FromObject(registry, access, type, bag, desc);
+    return toObject ? PropertyBagObjectLink::ToObject(registry, access, type, bag, desc)
+                    : PropertyBagObjectLink::FromObject(registry, access, type, bag, desc);
 }
 
 Result<void> StateTreeScriptInstance::Unlinked(const Side& side, const PropertyBag& bag,
@@ -243,7 +243,7 @@ Result<void> StateTreeScriptInstance::WriteAll(ObjectHandle object, const Proper
     const ObjectAccessContext access = world_.Access();
     Result<void> first = Result<void>::Success();
     // 하나를 쓰지 못해도 나머지는 쓴다.
-    for (const StateTreeObjectValueLink& link : inputs_.links) {
+    for (const PropertyBagObjectLink& link : inputs_.links) {
         if (setup != nullptr && !setup->IsBound(link.Property())) {
             continue;
         }
@@ -284,7 +284,7 @@ void StateTreeScriptInstance::ReadOutputs(const StateTreeExecutionContext& conte
     StringView failed;
     Result<void> read = Relink(outputs_, outputs, false, failed);
     // 하나를 읽지 못해도 나머지는 읽는다.
-    for (const StateTreeObjectValueLink& link : outputs_.links) {
+    for (const PropertyBagObjectLink& link : outputs_.links) {
         const Result<void> one = link.Read(world_.Objects(), world_.Access(), Handle(), outputs,
                                            context.InstanceAllocator());
         if (!one && read) {
@@ -341,7 +341,7 @@ Result<void> StateTreeScriptInstance::MoveReference(const StateTreeExecutionCont
                                                     bool toObject) noexcept {
     StringView failed;
     Result<void> linked = Relink(side, references_, toObject, failed);
-    for (const StateTreeObjectValueLink& link : side.links) {
+    for (const PropertyBagObjectLink& link : side.links) {
         if (link.Property() == desc.id) {
             return toObject ? link.Write(world_.Objects(), world_.Access(), Handle(), references_)
                             : link.Read(world_.Objects(), world_.Access(), Handle(), references_,

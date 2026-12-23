@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Ai/BehaviorTree/BehaviorTreeComponent.h>
 #include <Ai/BehaviorTree/Runtime/BtRuntimeDecorator.h>
 #include <Ai/BehaviorTree/Runtime/BtSearchData.h>
 #include <Ai/Blackboard/BlackboardTypes.h>
@@ -61,7 +62,6 @@ public:
 
     bool CalculateRawConditionValue(BehaviorTreeComponent& owner,
                                     uint8* memory) const noexcept override {
-        (void)owner;
         if (memory_.HasCounter()) {
             WriteTestCounter(memory, ReadTestCounter(memory) + 1);
         }
@@ -69,6 +69,14 @@ public:
         const TestNodeControl* control = hooks_.Find(NodeName());
         const bool value = control != nullptr ? control->condition : true;
         hooks_.Record(NodeName(), TestEventKind::Condition, value ? 1 : 0);
+        if (control != nullptr && control->stopInSearch) {
+            owner.StopTree(BtStopMode::Safe);
+        }
+
+        if (control != nullptr && control->cleanupInSearch) {
+            owner.Cleanup();
+        }
+
         return value;
     }
 

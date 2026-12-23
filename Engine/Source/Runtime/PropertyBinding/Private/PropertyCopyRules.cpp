@@ -1,11 +1,10 @@
-#include "StateTreeCopyRules.h"
-
 #include <Base/Guid.h>
 #include <Object/ClassRef.h>
 #include <Object/Object.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
 #include <Object/ValueLocation.h>
+#include <PropertyBinding/PropertyCopyRules.h>
 
 // property binding 호환 판정이다(Docs/Design/StateTree 7.7절).
 namespace rocks {
@@ -47,8 +46,8 @@ bool IsReferenceKind(ValueKind kind) noexcept {
 }
 
 // 값 종류·대상 형식·내부 형식·키·N이 모두 같다.
-bool SameType(const StateTreeCopyRules::EndType& from,
-              const StateTreeCopyRules::EndType& to) noexcept {
+bool SameType(const PropertyCopyRules::EndType& from,
+              const PropertyCopyRules::EndType& to) noexcept {
     return from.kind == to.kind && from.target == to.target && from.elementKind == to.elementKind &&
            from.elementTarget == to.elementTarget && from.keyKind == to.keyKind &&
            from.keyTarget == to.keyTarget && from.elementCount == to.elementCount;
@@ -59,9 +58,9 @@ ValueKind NumericKind(ValueKind kind, ValueKind underlying) noexcept {
     return kind == ValueKind::Enum ? underlying : kind;
 }
 
-StateTreeCopyRules::Decision Make(StateTreeCopyKind kind, ValueKind from = ValueKind::Opaque,
-                                  ValueKind to = ValueKind::Opaque) noexcept {
-    StateTreeCopyRules::Decision decision;
+PropertyCopyRules::Decision Make(PropertyCopyKind kind, ValueKind from = ValueKind::Opaque,
+                                 ValueKind to = ValueKind::Opaque) noexcept {
+    PropertyCopyRules::Decision decision;
     decision.compatible = true;
     decision.kind = kind;
     decision.promoteFrom = from;
@@ -69,7 +68,7 @@ StateTreeCopyRules::Decision Make(StateTreeCopyKind kind, ValueKind from = Value
     return decision;
 }
 
-void ClearArrayPromotion(StateTreeCopyEnd& end) noexcept {
+void ClearArrayPromotion(PropertyCopyEnd& end) noexcept {
     end.elementAddress = nullptr;
     end.elementOps = nullptr;
     end.elementSlotAccess = nullptr;
@@ -83,8 +82,8 @@ ValueKind EnumUnderlying(TypeRegistry& types, TypeId type) noexcept {
 
 } // namespace
 
-StateTreeCopyRules::EndType StateTreeCopyRules::EndTypeOf(TypeRegistry& types,
-                                                          const ValueLocation& location) noexcept {
+PropertyCopyRules::EndType PropertyCopyRules::EndTypeOf(TypeRegistry& types,
+                                                        const ValueLocation& location) noexcept {
     EndType type;
     type.kind = location.Kind();
     type.target = location.TargetType();
@@ -107,23 +106,7 @@ StateTreeCopyRules::EndType StateTreeCopyRules::EndTypeOf(TypeRegistry& types,
     return type;
 }
 
-StateTreePropertyRefType
-StateTreeCopyRules::ReferenceTypeOf(const ValueLocation& location) noexcept {
-    if (location.IsWholeValue()) {
-        return StateTreePropertyRefType{};
-    }
-
-    if (location.Kind() == ValueKind::Array) {
-        return StateTreePropertyRefType{ValueKind::Array, TypeId{}, location.ElementKind(),
-                                        location.ElementTargetType()};
-    }
-
-    return StateTreePropertyRefType{location.Kind(), location.TargetType(), ValueKind::Opaque,
-                                    TypeId{}};
-}
-
-void StateTreeCopyRules::DescribeEnd(const ValueLocation& location,
-                                     StateTreeCopyEnd& end) noexcept {
+void PropertyCopyRules::DescribeEnd(const ValueLocation& location, PropertyCopyEnd& end) noexcept {
     end.whole = location.IsWholeValue();
     end.ops = location.Ops();
     end.readBit = location.ReadBit();
@@ -136,10 +119,10 @@ void StateTreeCopyRules::DescribeEnd(const ValueLocation& location,
     end.arrayResize = location.ArrayResize();
 }
 
-void StateTreeCopyRules::KeepUsedColumns(StateTreeCopyKind kind, StateTreeCopyEnd& from,
-                                         StateTreeCopyEnd& to) noexcept {
+void PropertyCopyRules::KeepUsedColumns(PropertyCopyKind kind, PropertyCopyEnd& from,
+                                        PropertyCopyEnd& to) noexcept {
     // 배열 승격 칸은 PromoteArray만 쓴다. 길이 함수는 대상 배열 것만 쓴다.
-    if (kind != StateTreeCopyKind::PromoteArray) {
+    if (kind != PropertyCopyKind::PromoteArray) {
         ClearArrayPromotion(from);
         ClearArrayPromotion(to);
     }
@@ -147,12 +130,12 @@ void StateTreeCopyRules::KeepUsedColumns(StateTreeCopyKind kind, StateTreeCopyEn
     from.arrayResize = nullptr;
     // 상자 복사 함수는 BagContainer의 대상 것만 쓴다.
     from.erasedCopy = nullptr;
-    if (kind != StateTreeCopyKind::BagContainer) {
+    if (kind != PropertyCopyKind::BagContainer) {
         to.erasedCopy = nullptr;
     }
 }
 
-bool StateTreeCopyRules::CanPromote(ValueKind from, ValueKind to) noexcept {
+bool PropertyCopyRules::CanPromote(ValueKind from, ValueKind to) noexcept {
     switch (from) {
     case ValueKind::Bool:
         return to == ValueKind::UInt8 || to == ValueKind::Int32 || to == ValueKind::UInt32 ||
@@ -172,8 +155,8 @@ bool StateTreeCopyRules::CanPromote(ValueKind from, ValueKind to) noexcept {
     }
 }
 
-bool StateTreeCopyRules::ReferenceDerives(TypeRegistry& types, TypeId source,
-                                          TypeId target) noexcept {
+bool PropertyCopyRules::ReferenceDerives(TypeRegistry& types, TypeId source,
+                                         TypeId target) noexcept {
     if (target == TypeId{} || source == target) {
         return true;
     }
@@ -187,15 +170,15 @@ bool StateTreeCopyRules::ReferenceDerives(TypeRegistry& types, TypeId source,
     return sourceType && targetType && sourceType.Value().SatisfiesReference(targetType.Value());
 }
 
-StateTreeCopyRules::Decision StateTreeCopyRules::Decide(TypeRegistry& types, const EndType& from,
-                                                        const EndType& to) noexcept {
+PropertyCopyRules::Decision PropertyCopyRules::Decide(TypeRegistry& types, const EndType& from,
+                                                      const EndType& to) noexcept {
     // struct 통째 ↔ 같은 struct 형식 멤버다(UE CopyStruct).
     if (from.whole || to.whole) {
         const EndType& member = from.whole ? to : from;
         const EndType& whole = from.whole ? from : to;
         if (!member.whole && !member.bit && member.kind == ValueKind::Struct &&
             member.target == whole.target) {
-            return Make(StateTreeCopyKind::Struct);
+            return Make(PropertyCopyKind::Struct);
         }
 
         return Decision{};
@@ -204,12 +187,12 @@ StateTreeCopyRules::Decision StateTreeCopyRules::Decide(TypeRegistry& types, con
     // bit 끝 값: Bool ↔ Bool은 Bit, bit Bool 소스는 수로 승격한다(UE CopyBool·PromoteBoolTo*).
     if (from.bit || to.bit) {
         if (from.kind == ValueKind::Bool && to.kind == ValueKind::Bool) {
-            return Make(StateTreeCopyKind::Bit);
+            return Make(PropertyCopyKind::Bit);
         }
 
         if (from.bit && CanPromote(ValueKind::Bool, NumericKind(to.kind, to.underlying)) &&
             to.kind != ValueKind::Enum) {
-            return Make(StateTreeCopyKind::Promote, ValueKind::Bool, to.kind);
+            return Make(PropertyCopyKind::Promote, ValueKind::Bool, to.kind);
         }
 
         return Decision{};
@@ -219,50 +202,50 @@ StateTreeCopyRules::Decision StateTreeCopyRules::Decide(TypeRegistry& types, con
         // 묶음의 형식 지움 컨테이너는 상자끼리만 통째로 옮긴다. 한쪽만 형식 지움이면 Array는
         // 원소마다 옮기고, Map·Set은 C++ 쪽에 형식 없이 넣는 길이 없어 호환되지 않는다(SRD57).
         if (from.erased && to.erased) {
-            return Make(StateTreeCopyKind::BagContainer);
+            return Make(PropertyCopyKind::BagContainer);
         }
 
         if (from.erased || to.erased) {
-            return from.kind == ValueKind::Array ? Make(StateTreeCopyKind::PromoteArray)
+            return from.kind == ValueKind::Array ? Make(PropertyCopyKind::PromoteArray)
                                                  : Decision{};
         }
 
-        return Make(IsPlainKind(from.kind) ? StateTreeCopyKind::Plain : StateTreeCopyKind::Complex);
+        return Make(IsPlainKind(from.kind) ? PropertyCopyKind::Plain : PropertyCopyKind::Complex);
     }
 
     // Enum 소스 → underlying과 같은 정수 대상이다(UE enum underlying SameType).
     if (from.kind == ValueKind::Enum && to.kind == from.underlying) {
-        return Make(StateTreeCopyKind::Plain);
+        return Make(PropertyCopyKind::Plain);
     }
 
     // 클래스 id를 Guid로 받는다(11.11절 — 두 형식의 배치가 같다).
     if (from.kind == ValueKind::ClassReference && to.kind == ValueKind::Guid) {
-        return Make(StateTreeCopyKind::Plain);
+        return Make(PropertyCopyKind::Plain);
     }
 
     // Weak·Soft 참조 파생이다(S가 T의 파생 — 두 형식의 배치가 같다).
     if (IsReferenceKind(from.kind) && from.kind == to.kind &&
         ReferenceDerives(types, from.target, to.target)) {
-        return Make(StateTreeCopyKind::Complex);
+        return Make(PropertyCopyKind::Complex);
     }
 
     // 수 승격·강등이다(Enum 대상은 같은 enum 소스만 — 수 → enum 없음).
     const ValueKind numericFrom = NumericKind(from.kind, from.underlying);
     if (to.kind != ValueKind::Enum && CanPromote(numericFrom, to.kind)) {
-        return Make(StateTreeCopyKind::Promote, numericFrom, to.kind);
+        return Make(PropertyCopyKind::Promote, numericFrom, to.kind);
     }
 
     // Array<A> → Array<B>다(원소 승격 또는 Weak 파생 — UE bPromoteArrayCopy).
     if (from.kind == ValueKind::Array && to.kind == ValueKind::Array) {
         const ValueKind elementFrom = NumericKind(from.elementKind, from.elementUnderlying);
         if (to.elementKind != ValueKind::Enum && CanPromote(elementFrom, to.elementKind)) {
-            return Make(StateTreeCopyKind::PromoteArray, elementFrom, to.elementKind);
+            return Make(PropertyCopyKind::PromoteArray, elementFrom, to.elementKind);
         }
 
         if (from.elementKind == ValueKind::WeakObjectReference &&
             to.elementKind == ValueKind::WeakObjectReference &&
             ReferenceDerives(types, from.elementTarget, to.elementTarget)) {
-            return Make(StateTreeCopyKind::PromoteArray);
+            return Make(PropertyCopyKind::PromoteArray);
         }
     }
 

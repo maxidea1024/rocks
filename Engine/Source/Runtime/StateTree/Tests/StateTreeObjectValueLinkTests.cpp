@@ -4,7 +4,7 @@
 #include <Base/InitializerList.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
-#include <StateTree/Execution/StateTreeObjectValueLink.h>
+#include <PropertyBinding/PropertyBagObjectLink.h>
 #include <StateTreeTestFixtures/TestContextObject.generated.h>
 #include <StateTreeTestFixtures/TestContextObject.h>
 #include <StateTreeTestFixtures/TestContextValue.generated.h>
@@ -16,7 +16,7 @@
 #include <StateTreeTestFixtures/TestOtherValue.generated.h>
 #include <StateTreeTestFixtures/TestOtherValue.h>
 
-// 묶음 멤버와 객체 필드를 잇는 길의 시험이다(StateTree/Execution/StateTreeObjectValueLink.h —
+// 묶음 멤버와 객체 필드를 잇는 길의 시험이다(PropertyBinding/PropertyBagObjectLink.h —
 // Docs/Design/StateTree 13.4절): 값의 종류마다 쓰기와 읽기, 형식 규칙, 다른 묶음의 거부.
 namespace rocks::test {
 
@@ -31,7 +31,7 @@ using state_tree_fixture::TestLinkedObject;
 using state_tree_fixture::TestOtherValue;
 using state_tree_parameter_test::BagMember;
 using state_tree_parameter_test::MakeBag;
-using Link = StateTreeObjectValueLink;
+using Link = PropertyBagObjectLink;
 using Type = PropertyBagPropertyType;
 using Container = PropertyBagContainerType;
 

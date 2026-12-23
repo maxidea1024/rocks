@@ -112,9 +112,9 @@ public:
     // 참조 index가 가리키는 값을 value(end가 말하는 C++ 형식 값이나 묶음 멤버)에 복사하거나
     // value에서 쓴다. 오류는 StateTreePropertyRef의 것이다.
     Result<void> ReadReference(StateTreeIndex16 index, const StateTreePropertyRefType& type,
-                               const StateTreeCopyEnd& end, void* value) noexcept;
+                               const PropertyCopyEnd& end, void* value) noexcept;
     Result<void> WriteReference(StateTreeIndex16 index, const StateTreePropertyRefType& type,
-                                const StateTreeCopyEnd& end, const void* value) noexcept;
+                                const PropertyCopyEnd& end, const void* value) noexcept;
     // 참조가 가리키는 자리가 지금 있는지다.
     bool HasReferenceValue(StateTreeIndex16 index, const StateTreePropertyRefType& type) noexcept;
     // 참조 값의 주소다(C++ 형식 값의 주소가 없거나 자리가 없으면 nullptr).
@@ -755,7 +755,7 @@ private:
     // hop의 참조가 가리키는 객체를 찾는다. value는 앞 값이다.
     Result<ObjectHandle> FindHopObject(const StateTreeObjectHop& hop, void* value) noexcept;
     // object의 Soft 참조를 to 끝 값에 쓴다.
-    Result<void> WriteSoftReference(const StateTreeCopyEnd& to, void* softValue,
+    Result<void> WriteSoftReference(const PropertyCopyEnd& to, void* softValue,
                                     ObjectHandle object) noexcept;
     // 고르는 중인 새 frame의 상태인지다(아직 고르지 않은 상태도 본다). 그 상태의 활성 자리는 아직
     // 없다(10.9절). 뿌리가 바뀐 frame도 새 frame이다(10.10절).

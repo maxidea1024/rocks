@@ -629,6 +629,8 @@ private:
     void ReceivedTaskMessage(const BtRuntimeTask& task, const AiMessage& message) noexcept;
     void SuspendBranchActions(BtBranchAction actions) noexcept;
     void ResumeBranchActions() noexcept;
+    // 미뤄 둔 branch action을 처리한다. 아직 미루는 중이면 그대로 둔다.
+    void RunPendingBranchActions() noexcept;
     bool IsSuspended(BtBranchAction action) const noexcept;
     void QueueBranchAction(const BtRuntimeNode* node, BtNodeResult result,
                            BtBranchAction action) noexcept;
@@ -652,6 +654,25 @@ private:
 
         ~SuspendScope() noexcept {
             owner_.ResumeBranchActions();
+        }
+
+    private:
+        BehaviorTreeComponent& owner_;
+    };
+
+    // 탐색 중 decorator와 service를 부르는 범위다(AID111). 그 안에서 부른 StopTree·Cleanup·다시
+    // 시작은 탐색이 쓰는 instance를 없애므로, 탐색이 끝난 뒤(또는 다음 Tick)로 미룬다.
+    class SearchCallbackScope {
+    public:
+        explicit SearchCallbackScope(BehaviorTreeComponent& owner) noexcept : owner_(owner) {
+            ++owner_.searchCallbackDepth_;
+        }
+
+        SearchCallbackScope(const SearchCallbackScope&) = delete;
+        SearchCallbackScope& operator=(const SearchCallbackScope&) = delete;
+
+        ~SearchCallbackScope() noexcept {
+            --owner_.searchCallbackDepth_;
         }
 
     private:
@@ -694,6 +715,7 @@ private:
     ROCKS_NATIVE() RandomStream random_;
     ROCKS_NATIVE() ObjectHandle blackboard_;
     ROCKS_NATIVE() BtBranchAction suspendedBranchActions_ = BtBranchAction::None;
+    ROCKS_NATIVE() uint16 searchCallbackDepth_ = 0;
     ROCKS_NATIVE() uint16 activeInstanceIndex_ = 0;
     ROCKS_NATIVE() float nextTickDeltaTime_ = 0.0f;
     ROCKS_NATIVE() float accumulatedTickDeltaTime_ = 0.0f;

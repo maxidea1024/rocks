@@ -1,7 +1,6 @@
 #pragma once
 
 #include "StateTreeCompilerInternal.h"
-#include "StateTreeCopyRules.h"
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
@@ -13,6 +12,7 @@
 #include <Object/PropertyPath.h>
 #include <Object/TypeLease.h>
 #include <Object/ValueLocation.h>
+#include <PropertyBinding/PropertyCopyRules.h>
 #include <StateTree/StateTreeBindingSegment.h>
 #include <StateTree/StateTreePropertyCopy.h>
 #include <StateTree/StateTreePropertyRefType.h>
@@ -217,7 +217,7 @@ private:
     Result<void> AppendBatch(Array<PendingCopy>& copies, const StateTreeCopyBatch& functions,
                              StateTreeIndex16& batch) noexcept;
     // 값 자리 단계를 template pool에 붙이고 끝 값을 채운다. 데이터 오류(pool 상한)는 거짓이다.
-    Result<bool> AppendEnd(Side& side, StateTreeCopyEnd& end) noexcept;
+    Result<bool> AppendEnd(Side& side, PropertyCopyEnd& end) noexcept;
     Result<bool> AppendSteps(Span<const ValueLocationStep> steps, uint16& begin,
                              uint8& count) noexcept;
     // side의 root와 담긴 형식 lease를 template에 옮긴다.
@@ -242,7 +242,7 @@ private:
     Result<bool> AppendObjectHop(Side& side, const StateTreeObjectHop& hop) noexcept;
     // 객체와 그 ObjectRef 멤버를 참조 대상에 넣는 복사를 정한다. 다른 소스면 거짓이다.
     bool DecideObject(const Side& source, const Side& target,
-                      StateTreeCopyRules::Decision& decision) noexcept;
+                      PropertyCopyRules::Decision& decision) noexcept;
 
     // ---- StateTreeBindingReferences.cpp (8.7절)
     // 끝 값이 property ref나 매개변수 ref 하나인지다.
@@ -265,7 +265,7 @@ private:
     // 소스 자리의 참조 번호다(같은 자리가 이미 있으면 그 번호). 무효 값은 로그·Fail 뒤다.
     Result<StateTreeIndex16> AppendReference(Side& source, const Source& info,
                                              const StateTreePropertyRefType& type,
-                                             StateTreeCopyKind kind, bool indirect) noexcept;
+                                             PropertyCopyKind kind, bool indirect) noexcept;
     StateTreeIndex16 FindReference(const Side& source, const Source& info) const noexcept;
     // 경로의 어느 멤버가 BindOutput인지다(UE IsPropertyAccessibleForPropertyRef).
     Result<bool> PassesOutput(Side& side) noexcept;
@@ -332,7 +332,7 @@ private:
     // enum 소스를 StateTreeAnyEnum 대상에 넣는 복사로 만든다: 대상의 enum이 소스와 같은지 보고,
     // 대상 경로를 value까지 늘리고, decision을 채운다. 데이터 오류는 로그·Fail 뒤 거짓이다.
     Result<bool> OpenAnyEnum(const BindingInput& binding, const Side& source, StringView sourceText,
-                             Side& target, StateTreeCopyRules::Decision& decision) noexcept;
+                             Side& target, PropertyCopyRules::Decision& decision) noexcept;
 
     // ---- StateTreeBindingCompiler.cpp
     void ReportNotVisible(StringView target, StringView source) noexcept;

@@ -1,8 +1,8 @@
 #pragma once
 
 #include <Meta/TypeSchema.h>
-#include <StateTree/StateTreePropertyCopy.h>
-#include <StateTree/StateTreePropertyRefType.h>
+#include <PropertyBinding/PropertyCopyEnd.h>
+#include <PropertyBinding/PropertyCopyKind.h>
 
 namespace rocks {
 
@@ -14,9 +14,9 @@ class TypeRegistry;
 // 부르는 쪽이 따로 본다.
 //
 // 사용 예:
-//   const StateTreeCopyRules::Decision decision = StateTreeCopyRules::Decide(types, from, to);
+//   const PropertyCopyRules::Decision decision = PropertyCopyRules::Decide(types, from, to);
 //   if (!decision.compatible) { /* Error: properties are incompatible */ }
-class ROCKS_STATETREE_API StateTreeCopyRules {
+class ROCKS_PROPERTYBINDING_API PropertyCopyRules {
 public:
     // 끝 값 하나의 형식 정보다(EndTypeOf가 ValueLocation에서 옮긴다).
     struct EndType {
@@ -39,7 +39,7 @@ public:
 
     struct Decision {
         bool compatible = false;
-        StateTreeCopyKind kind = StateTreeCopyKind::Plain;
+        PropertyCopyKind kind = PropertyCopyKind::Plain;
         ValueKind promoteFrom = ValueKind::Opaque;
         ValueKind promoteTo = ValueKind::Opaque;
     };
@@ -47,17 +47,13 @@ public:
     // location 끝 값의 형식 정보다(enum의 underlying은 types에서 연다 — 열지 못하면 Opaque).
     static EndType EndTypeOf(TypeRegistry& types, const ValueLocation& location) noexcept;
 
-    // 끝 값을 가리키는 property ref의 형식이다(8.7절). struct 통째는 어느 ref도 받지 않는다(빈
-    // 형식).
-    static StateTreePropertyRefType ReferenceTypeOf(const ValueLocation& location) noexcept;
-
     // location의 끝 값을 읽고 쓰는 함수들을 end에 채운다. 단계(stepsBegin·stepsCount)는 부르는 쪽이
     // 둔다.
-    static void DescribeEnd(const ValueLocation& location, StateTreeCopyEnd& end) noexcept;
+    static void DescribeEnd(const ValueLocation& location, PropertyCopyEnd& end) noexcept;
 
     // kind 복사가 쓰지 않는 칸을 비운다. from·to는 복사 방향의 끝이다(7.7절).
-    static void KeepUsedColumns(StateTreeCopyKind kind, StateTreeCopyEnd& from,
-                                StateTreeCopyEnd& to) noexcept;
+    static void KeepUsedColumns(PropertyCopyKind kind, PropertyCopyEnd& from,
+                                PropertyCopyEnd& to) noexcept;
 
     // from → to 복사를 판정한다. 참조 파생(Weak·Soft)은 types에서 형식을 열어 본다(열지 못하면
     // 호환되지 않는다).

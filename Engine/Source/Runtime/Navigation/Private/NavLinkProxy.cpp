@@ -47,6 +47,7 @@ void NavLinkProxy::NotifySmartLinkReached(NavLinkCustomComponent& link, ObjectHa
         return;
     }
 
+    ReceiveSmartLinkReached(WeakObjectRef<Actor>(agent.Value()), destination);
     const EventContext context{world.Objects(), world.Access(), Handle()};
     onSmartLinkReached.Broadcast(context, WeakObjectRef<Actor>(agent.Value()), destination);
 }
@@ -69,6 +70,15 @@ void NavLinkProxy::ResumePathFollowing(ObjectHandle agent) noexcept {
     (void)world.With<PathFollowingAgentComponent>(
         follower.Value(),
         [link](PathFollowingAgentComponent& path) noexcept { path.FinishUsingCustomLink(link); });
+}
+
+void NavLinkProxy::ScriptResumePathFollowing(WeakObjectRef<Actor> agent) noexcept {
+    ResumePathFollowing(agent.Handle());
+}
+
+void NavLinkProxy::ReceiveSmartLinkReached(WeakObjectRef<Actor> agent, Vec3d destination) noexcept {
+    static_cast<void>(agent);
+    static_cast<void>(destination);
 }
 
 bool NavLinkProxy::IsSmartLinkEnabled() const noexcept {

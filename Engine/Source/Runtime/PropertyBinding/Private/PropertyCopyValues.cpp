@@ -1,5 +1,3 @@
-#include "StateTreeCopyValues.h"
-
 #include <Base/NumericLimits.h>
 #include <Object/Object.h>
 #include <Object/ObjectRefs.h>
@@ -7,6 +5,7 @@
 #include <Object/SoftObjectRef.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
+#include <PropertyBinding/PropertyCopyValues.h>
 
 // property binding 복사 하나의 값 쓰기다(Docs/Design/StateTree 7.7·7.9절).
 namespace rocks {
@@ -17,30 +16,30 @@ static_assert(sizeof(WeakObjectRef<>) == sizeof(ObjectHandle) &&
                   alignof(WeakObjectRef<>) == alignof(ObjectHandle),
               "WeakObjectRef<T> holds only an ObjectHandle for every T");
 
-static_assert(sizeof(SoftObjectRef<>) <= StateTreeCopyValues::SlotValueBytes &&
-                  alignof(SoftObjectRef<>) <= StateTreeCopyValues::SlotValueAlignment,
+static_assert(sizeof(SoftObjectRef<>) <= PropertyCopyValues::SlotValueBytes &&
+                  alignof(SoftObjectRef<>) <= PropertyCopyValues::SlotValueAlignment,
               "The local slot value must hold the largest slot native type");
 
 // 묶음 칸 값을 거치는 지역 값이다(칸 → 지역 값 → 복사 → 칸 — 8.2절). 할당하지 않는다(Soft 경로
 // 문자열만 allocator를 쓴다).
-class StateTreeSlotValue {
+class PropertySlotValue {
 public:
-    StateTreeSlotValue(const ValueSlotAccess& access, Allocator& allocator) noexcept
+    PropertySlotValue(const ValueSlotAccess& access, Allocator& allocator) noexcept
         : access_(access) {
         if (access.native->size > sizeof(storage_) ||
-            access.native->alignment > StateTreeCopyValues::SlotValueAlignment) {
-            platform::Fatal("StateTree slot value does not fit the local buffer");
+            access.native->alignment > PropertyCopyValues::SlotValueAlignment) {
+            platform::Fatal("Property binding slot value does not fit the local buffer");
         }
 
         access.native->construct(storage_, allocator);
     }
 
-    ~StateTreeSlotValue() {
+    ~PropertySlotValue() {
         access_.native->destroy(storage_);
     }
 
-    StateTreeSlotValue(const StateTreeSlotValue&) = delete;
-    StateTreeSlotValue& operator=(const StateTreeSlotValue&) = delete;
+    PropertySlotValue(const PropertySlotValue&) = delete;
+    PropertySlotValue& operator=(const PropertySlotValue&) = delete;
 
     Result<void> Load(const void* slot) noexcept {
         return access_.load(slot, storage_);
@@ -56,19 +55,19 @@ public:
 
 private:
     const ValueSlotAccess& access_;
-    alignas(StateTreeCopyValues::SlotValueAlignment)
-        uint8 storage_[StateTreeCopyValues::SlotValueBytes];
+    alignas(
+        PropertyCopyValues::SlotValueAlignment) uint8 storage_[PropertyCopyValues::SlotValueBytes];
 };
 
 // 승격 중간 값이다. 정수 소스는 integer(넓히기만 있어 정확하다), 실수 소스는 floating이다.
-struct StateTreeNumber {
+struct PropertyNumber {
     bool real = false;
     int64 integer = 0;
     double floating = 0.0;
 };
 
-StateTreeNumber StateTreeReadNumber(ValueKind kind, const void* value) noexcept {
-    StateTreeNumber number;
+PropertyNumber PropertyReadNumber(ValueKind kind, const void* value) noexcept {
+    PropertyNumber number;
     switch (kind) {
     case ValueKind::Bool:
         number.integer = *static_cast<const bool*>(value) ? 1 : 0;
@@ -107,7 +106,7 @@ StateTreeNumber StateTreeReadNumber(ValueKind kind, const void* value) noexcept 
         number.floating = *static_cast<const double*>(value);
         break;
     default:
-        platform::Fatal("StateTree promotion source kind is not a number");
+        platform::Fatal("Property binding promotion source kind is not a number");
     }
 
     return number;
@@ -116,7 +115,7 @@ StateTreeNumber StateTreeReadNumber(ValueKind kind, const void* value) noexcept 
 // 정수 대상 값이다. 실수는 0 쪽으로 자르고 범위로 포화하며 NaN은 0이다(SRD52). 실수 비교 경계는
 // 정수 상한을 double로 올린 값이라(int64 상한은 2^63) 경계 안쪽 값만 변환한다.
 template <class T>
-T StateTreeIntegerOf(const StateTreeNumber& number) noexcept {
+T PropertyIntegerOf(const PropertyNumber& number) noexcept {
     if (!number.real) {
         return static_cast<T>(number.integer);
     }
@@ -137,19 +136,19 @@ T StateTreeIntegerOf(const StateTreeNumber& number) noexcept {
     return static_cast<T>(value);
 }
 
-void StateTreeWriteNumber(ValueKind kind, const StateTreeNumber& number, void* target) noexcept {
+void PropertyWriteNumber(ValueKind kind, const PropertyNumber& number, void* target) noexcept {
     switch (kind) {
     case ValueKind::UInt8:
-        *static_cast<uint8*>(target) = StateTreeIntegerOf<uint8>(number);
+        *static_cast<uint8*>(target) = PropertyIntegerOf<uint8>(number);
         break;
     case ValueKind::Int32:
-        *static_cast<int32*>(target) = StateTreeIntegerOf<int32>(number);
+        *static_cast<int32*>(target) = PropertyIntegerOf<int32>(number);
         break;
     case ValueKind::UInt32:
-        *static_cast<uint32*>(target) = StateTreeIntegerOf<uint32>(number);
+        *static_cast<uint32*>(target) = PropertyIntegerOf<uint32>(number);
         break;
     case ValueKind::Int64:
-        *static_cast<int64*>(target) = StateTreeIntegerOf<int64>(number);
+        *static_cast<int64*>(target) = PropertyIntegerOf<int64>(number);
         break;
     case ValueKind::Float32:
         *static_cast<float*>(target) =
@@ -160,17 +159,17 @@ void StateTreeWriteNumber(ValueKind kind, const StateTreeNumber& number, void* t
             number.real ? number.floating : static_cast<double>(number.integer);
         break;
     default:
-        platform::Fatal("StateTree promotion target kind is not a number");
+        platform::Fatal("Property binding promotion target kind is not a number");
     }
 }
 
-bool StateTreeReadBool(const StateTreeCopyEnd& end, const void* value) noexcept {
+bool PropertyReadBool(const PropertyCopyEnd& end, const void* value) noexcept {
     return end.readBit != nullptr ? end.readBit(value) : *static_cast<const bool*>(value);
 }
 
-const RuntimeValueOps& StateTreeOpsOf(const RuntimeValueOps* ops) noexcept {
+const RuntimeValueOps& PropertyOpsOf(const RuntimeValueOps* ops) noexcept {
     if (ops == nullptr || ops->copy == nullptr) {
-        platform::Fatal("StateTree binding copy has no value copy");
+        platform::Fatal("Property binding copy has no value copy");
     }
 
     return *ops;
@@ -179,11 +178,11 @@ const RuntimeValueOps& StateTreeOpsOf(const RuntimeValueOps* ops) noexcept {
 // 배열 원소 하나를 옮긴다(두 주소 모두 C++ 형식 값). promoteFrom이 Opaque면 같은 형식(또는 참조
 // 파생) 원소의 복사다 — 형식 지움 enum 원소가 낀 복사는 원소 연산이 없는 쪽이 있어 underlying
 // 크기만큼 byte로 옮긴다.
-Result<void> StateTreeCopyElement(const StateTreePropertyCopy& copy, const StateTreeCopyEnd& from,
-                                  const void* source, const StateTreeCopyEnd& to, void* target,
-                                  Allocator& allocator) noexcept {
+Result<void> PropertyCopyElement(const PropertyCopy& copy, const PropertyCopyEnd& from,
+                                 const void* source, const PropertyCopyEnd& to, void* target,
+                                 Allocator& allocator) noexcept {
     if (copy.promoteFrom != ValueKind::Opaque) {
-        StateTreeCopyValues::Promote(copy.promoteFrom, source, copy.promoteTo, target);
+        PropertyCopyValues::Promote(copy.promoteFrom, source, copy.promoteTo, target);
         return Result<void>::Success();
     }
 
@@ -195,14 +194,13 @@ Result<void> StateTreeCopyElement(const StateTreePropertyCopy& copy, const State
     }
 
     // 참조 파생 원소(WeakObjectRef<S> → WeakObjectRef<T>)는 대상 원소 연산으로 복사한다.
-    return StateTreeOpsOf(to.elementOps).copy(target, source, allocator);
+    return PropertyOpsOf(to.elementOps).copy(target, source, allocator);
 }
 
 // 원소 하나를 옮긴다. 형식 지움 enum 원소(int64 칸)는 지역 값을 거친다.
-Result<void> StateTreeCopyElementCells(const StateTreePropertyCopy& copy,
-                                       const StateTreeCopyEnd& from, const void* sourceCell,
-                                       const StateTreeCopyEnd& to, void* targetCell,
-                                       Allocator& allocator) noexcept {
+Result<void> PropertyCopyElementCells(const PropertyCopy& copy, const PropertyCopyEnd& from,
+                                      const void* sourceCell, const PropertyCopyEnd& to,
+                                      void* targetCell, Allocator& allocator) noexcept {
     // enum 원소의 underlying 정수는 할당도 실패도 없다.
     alignas(int64) uint8 loaded[sizeof(int64)];
     alignas(int64) uint8 stored[sizeof(int64)];
@@ -216,22 +214,22 @@ Result<void> StateTreeCopyElementCells(const StateTreePropertyCopy& copy,
     }
 
     if (to.elementSlotAccess == nullptr) {
-        return StateTreeCopyElement(copy, from, source, to, targetCell, allocator);
+        return PropertyCopyElement(copy, from, source, to, targetCell, allocator);
     }
 
-    if (auto copied = StateTreeCopyElement(copy, from, source, to, stored, allocator); !copied) {
+    if (auto copied = PropertyCopyElement(copy, from, source, to, stored, allocator); !copied) {
         return copied;
     }
 
     return to.elementSlotAccess->store(targetCell, stored);
 }
 
-Result<void> StateTreeCopyArray(const StateTreePropertyCopy& copy, const StateTreeCopyEnd& from,
-                                void* fromValue, const StateTreeCopyEnd& to, void* toValue,
-                                Allocator& allocator) noexcept {
+Result<void> PropertyCopyArray(const PropertyCopy& copy, const PropertyCopyEnd& from,
+                               void* fromValue, const PropertyCopyEnd& to, void* toValue,
+                               Allocator& allocator) noexcept {
     if (from.elementAddress == nullptr || to.elementAddress == nullptr ||
         to.arrayResize == nullptr) {
-        platform::Fatal("StateTree array promotion has no element functions");
+        platform::Fatal("Property binding array promotion has no element functions");
     }
 
     // 소스 길이는 원소 주소가 null이 될 때까지 센다(범위 밖 원소는 null — 7.9절 구현 결정).
@@ -248,10 +246,10 @@ Result<void> StateTreeCopyArray(const StateTreePropertyCopy& copy, const StateTr
         void* source = from.elementAddress(fromValue, index);
         void* target = to.elementAddress(toValue, index);
         if (target == nullptr) {
-            platform::Fatal("StateTree array promotion target element is missing");
+            platform::Fatal("Property binding array promotion target element is missing");
         }
 
-        if (auto copied = StateTreeCopyElementCells(copy, from, source, to, target, allocator);
+        if (auto copied = PropertyCopyElementCells(copy, from, source, to, target, allocator);
             !copied) {
             return copied;
         }
@@ -261,25 +259,25 @@ Result<void> StateTreeCopyArray(const StateTreePropertyCopy& copy, const StateTr
 }
 
 // 두 끝 값 주소가 모두 C++ 형식 값(또는 형식 지움 상자)일 때의 복사다.
-Result<void> StateTreeCopyAddressed(const StateTreePropertyCopy& copy, const StateTreeCopyEnd& from,
-                                    void* fromValue, const StateTreeCopyEnd& to, void* toValue,
-                                    Allocator& allocator) noexcept {
+Result<void> PropertyCopyAddressed(const PropertyCopy& copy, const PropertyCopyEnd& from,
+                                   void* fromValue, const PropertyCopyEnd& to, void* toValue,
+                                   Allocator& allocator) noexcept {
     switch (copy.kind) {
-    case StateTreeCopyKind::Struct:
+    case PropertyCopyKind::Struct:
         // 통째 쪽은 ops가 없다 — 멤버 쪽 연산이 같은 형식의 copy다(7.7절).
-        return StateTreeOpsOf(to.ops != nullptr ? to.ops : from.ops)
+        return PropertyOpsOf(to.ops != nullptr ? to.ops : from.ops)
             .copy(toValue, fromValue, allocator);
-    case StateTreeCopyKind::Complex:
-        return StateTreeOpsOf(to.ops).copy(toValue, fromValue, allocator);
-    case StateTreeCopyKind::Plain:
+    case PropertyCopyKind::Complex:
+        return PropertyOpsOf(to.ops).copy(toValue, fromValue, allocator);
+    case PropertyCopyKind::Plain:
         if (to.ops == nullptr) {
-            platform::Fatal("StateTree plain copy has no value size");
+            platform::Fatal("Property binding plain copy has no value size");
         }
 
         platform::MemoryCopy(toValue, fromValue, to.ops->size);
         return Result<void>::Success();
-    case StateTreeCopyKind::Bit: {
-        const bool bit = StateTreeReadBool(from, fromValue);
+    case PropertyCopyKind::Bit: {
+        const bool bit = PropertyReadBool(from, fromValue);
         if (to.writeBit != nullptr) {
             to.writeBit(toValue, bit);
         } else {
@@ -288,45 +286,45 @@ Result<void> StateTreeCopyAddressed(const StateTreePropertyCopy& copy, const Sta
 
         return Result<void>::Success();
     }
-    case StateTreeCopyKind::Promote:
+    case PropertyCopyKind::Promote:
         if (to.writeBit != nullptr) {
-            platform::Fatal("StateTree promotion target is a bit");
+            platform::Fatal("Property binding promotion target is a bit");
         }
 
         if (from.readBit != nullptr) {
             const bool bit = from.readBit(fromValue);
-            StateTreeCopyValues::Promote(ValueKind::Bool, &bit, copy.promoteTo, toValue);
+            PropertyCopyValues::Promote(ValueKind::Bool, &bit, copy.promoteTo, toValue);
         } else {
-            StateTreeCopyValues::Promote(copy.promoteFrom, fromValue, copy.promoteTo, toValue);
+            PropertyCopyValues::Promote(copy.promoteFrom, fromValue, copy.promoteTo, toValue);
         }
 
         return Result<void>::Success();
-    case StateTreeCopyKind::PromoteArray:
-        return StateTreeCopyArray(copy, from, fromValue, to, toValue, allocator);
-    case StateTreeCopyKind::BagContainer:
+    case PropertyCopyKind::PromoteArray:
+        return PropertyCopyArray(copy, from, fromValue, to, toValue, allocator);
+    case PropertyCopyKind::BagContainer:
         if (to.erasedCopy == nullptr) {
-            platform::Fatal("StateTree bag container copy has no copy function");
+            platform::Fatal("Property binding bag container copy has no copy function");
         }
 
         return to.erasedCopy(toValue, fromValue);
-    case StateTreeCopyKind::ObjectHandle:
-    case StateTreeCopyKind::ObjectSoft:
+    case PropertyCopyKind::ObjectHandle:
+    case PropertyCopyKind::ObjectSoft:
         break;
     }
 
-    platform::Fatal("StateTree binding copy kind is not a value copy");
+    platform::Fatal("Property binding copy kind is not a value copy");
 }
 
 // 대상이 칸이면 지역 값에 쓴 뒤 칸에 넣는다(실패하면 칸은 그대로다).
-Result<void> StateTreeCopyToEnd(const StateTreePropertyCopy& copy, const StateTreeCopyEnd& from,
-                                void* fromValue, const StateTreeCopyEnd& to, void* toValue,
-                                Allocator& allocator) noexcept {
+Result<void> PropertyCopyToEnd(const PropertyCopy& copy, const PropertyCopyEnd& from,
+                               void* fromValue, const PropertyCopyEnd& to, void* toValue,
+                               Allocator& allocator) noexcept {
     if (to.slotAccess == nullptr) {
-        return StateTreeCopyAddressed(copy, from, fromValue, to, toValue, allocator);
+        return PropertyCopyAddressed(copy, from, fromValue, to, toValue, allocator);
     }
 
-    StateTreeSlotValue staged(*to.slotAccess, allocator);
-    if (auto copied = StateTreeCopyAddressed(copy, from, fromValue, to, staged.Data(), allocator);
+    PropertySlotValue staged(*to.slotAccess, allocator);
+    if (auto copied = PropertyCopyAddressed(copy, from, fromValue, to, staged.Data(), allocator);
         !copied) {
         return copied;
     }
@@ -336,35 +334,34 @@ Result<void> StateTreeCopyToEnd(const StateTreePropertyCopy& copy, const StateTr
 
 } // namespace
 
-Result<void> StateTreeCopyValues::Copy(const StateTreePropertyCopy& copy,
-                                       const StateTreeCopyEnd& from, void* fromValue,
-                                       const StateTreeCopyEnd& to, void* toValue,
-                                       Allocator& allocator) noexcept {
+Result<void> PropertyCopyValues::Copy(const PropertyCopy& copy, const PropertyCopyEnd& from,
+                                      void* fromValue, const PropertyCopyEnd& to, void* toValue,
+                                      Allocator& allocator) noexcept {
     if (from.slotAccess == nullptr) {
-        return StateTreeCopyToEnd(copy, from, fromValue, to, toValue, allocator);
+        return PropertyCopyToEnd(copy, from, fromValue, to, toValue, allocator);
     }
 
-    StateTreeSlotValue loaded(*from.slotAccess, allocator);
+    PropertySlotValue loaded(*from.slotAccess, allocator);
     if (auto read = loaded.Load(fromValue); !read) {
         return read;
     }
 
-    return StateTreeCopyToEnd(copy, from, loaded.Data(), to, toValue, allocator);
+    return PropertyCopyToEnd(copy, from, loaded.Data(), to, toValue, allocator);
 }
 
-ObjectHandle StateTreeCopyValues::ReadStrongHandle(const void* strongValue) noexcept {
+ObjectHandle PropertyCopyValues::ReadStrongHandle(const void* strongValue) noexcept {
     static_assert(sizeof(ObjectRef<>) == sizeof(ObjectHandle));
     ObjectHandle handle;
     platform::MemoryCopy(&handle, strongValue, sizeof(handle));
     return handle;
 }
 
-void StateTreeCopyValues::WriteWeakHandle(const StateTreeCopyEnd& to, void* weakValue,
-                                          ObjectHandle handle) noexcept {
+void PropertyCopyValues::WriteWeakHandle(const PropertyCopyEnd& to, void* weakValue,
+                                         ObjectHandle handle) noexcept {
     const WeakObjectRef<> weak(handle);
     if (to.slotAccess != nullptr) {
         if (!to.slotAccess->store(weakValue, &weak)) {
-            platform::Fatal("StateTree weak slot store can't fail");
+            platform::Fatal("Property binding weak slot store can't fail");
         }
 
         return;
@@ -373,9 +370,9 @@ void StateTreeCopyValues::WriteWeakHandle(const StateTreeCopyEnd& to, void* weak
     platform::MemoryCopy(weakValue, &weak, sizeof(weak));
 }
 
-void StateTreeCopyValues::Promote(ValueKind from, const void* source, ValueKind to,
-                                  void* target) noexcept {
-    StateTreeWriteNumber(to, StateTreeReadNumber(from, source), target);
+void PropertyCopyValues::Promote(ValueKind from, const void* source, ValueKind to,
+                                 void* target) noexcept {
+    PropertyWriteNumber(to, PropertyReadNumber(from, source), target);
 }
 
 } // namespace rocks

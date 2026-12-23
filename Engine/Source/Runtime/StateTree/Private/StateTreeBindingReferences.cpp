@@ -39,12 +39,12 @@ bool Accepts(Span<const StateTreePropertyRefType> types,
 }
 
 // C++ 값과 주고받는 복사 종류다(소스 형식이 기대 형식과 같음을 본 뒤에 부른다).
-StateTreeCopyKind ReferenceCopyKind(TypeRegistry& types, const ValueLocation& location) noexcept {
-    const StateTreeCopyRules::EndType source = StateTreeCopyRules::EndTypeOf(types, location);
-    StateTreeCopyRules::EndType native = source;
+PropertyCopyKind ReferenceCopyKind(TypeRegistry& types, const ValueLocation& location) noexcept {
+    const PropertyCopyRules::EndType source = PropertyCopyRules::EndTypeOf(types, location);
+    PropertyCopyRules::EndType native = source;
     native.bit = false;
     native.erased = false;
-    const StateTreeCopyRules::Decision decision = StateTreeCopyRules::Decide(types, source, native);
+    const PropertyCopyRules::Decision decision = PropertyCopyRules::Decide(types, source, native);
     if (!decision.compatible) {
         platform::Fatal("StateTree property reference type has no copy");
     }
@@ -53,8 +53,8 @@ StateTreeCopyKind ReferenceCopyKind(TypeRegistry& types, const ValueLocation& lo
 }
 
 // C++ 값으로 읽고 쓸 수 있는지다(값 연산 copy 또는 형식 지움 배열의 원소 함수).
-bool CanReadAndWrite(const ValueLocation& location, StateTreeCopyKind kind) noexcept {
-    if (kind != StateTreeCopyKind::PromoteArray) {
+bool CanReadAndWrite(const ValueLocation& location, PropertyCopyKind kind) noexcept {
+    if (kind != PropertyCopyKind::PromoteArray) {
         return location.CanCopy();
     }
 
@@ -212,7 +212,7 @@ Result<void> StateTreeBindingCompiler::CompileReference(Side& target, Side& sour
         }
 
         auto indirect =
-            AppendReference(source, info, from.parameterType, StateTreeCopyKind::Plain, true);
+            AppendReference(source, info, from.parameterType, PropertyCopyKind::Plain, true);
         if (!indirect) {
             return Done::Failure(indirect.Error());
         }
@@ -247,13 +247,13 @@ Result<void> StateTreeBindingCompiler::CompileReference(Side& target, Side& sour
         return Done::Success();
     }
 
-    const StateTreePropertyRefType type = StateTreeCopyRules::ReferenceTypeOf(source.location);
+    const StateTreePropertyRefType type = StateTreePropertyRefType::Of(source.location);
     if (!Accepts(reference.Types(), type)) {
         ReportIncompatibleReference(target, source, info);
         return Done::Success();
     }
 
-    const StateTreeCopyKind kind = ReferenceCopyKind(types_, source.location);
+    const PropertyCopyKind kind = ReferenceCopyKind(types_, source.location);
     if (!CanReadAndWrite(source.location, kind)) {
         Log::Error(LogStateTree,
                    "State Tree ({Asset}) {Owner}: property {Path} can't be "
@@ -307,7 +307,7 @@ void StateTreeBindingCompiler::ChainReference(const ReferenceValue& reference, c
 Result<StateTreeIndex16>
 StateTreeBindingCompiler::AppendReference(Side& source, const Source& info,
                                           const StateTreePropertyRefType& type,
-                                          StateTreeCopyKind kind, bool indirect) noexcept {
+                                          PropertyCopyKind kind, bool indirect) noexcept {
     using Appended = Result<StateTreeIndex16>;
     const StateTreeIndex16 same = FindReference(source, info);
     if (same.IsValid()) {

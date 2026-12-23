@@ -1,8 +1,8 @@
 #include "StateTreeExecutionCore.h"
-#include "../StateTreeCopyRules.h"
 
 #include <Object/PropertyBag.h>
 #include <Object/ValueLocation.h>
+#include <PropertyBinding/PropertyCopyRules.h>
 #include <StateTree/Execution/StateTreeExecutionContext.h>
 #include <StateTree/StateTreeParameterRef.h>
 
@@ -14,7 +14,7 @@ namespace {
 
 // 묶음 멤버 하나의 끝과 주소다.
 struct BagMember {
-    StateTreeCopyEnd end;
+    PropertyCopyEnd end;
     void* value = nullptr;
 };
 
@@ -34,12 +34,12 @@ Result<BagMember> OpenMember(TypeRegistry& types, const StateTreePropertyRefType
         return Opened::Failure(resolved.Error());
     }
 
-    if (StateTreeCopyRules::ReferenceTypeOf(location) != type) {
+    if (StateTreePropertyRefType::Of(location) != type) {
         return Opened::Failure(ErrorCode::TypeMismatch);
     }
 
     BagMember member;
-    StateTreeCopyRules::DescribeEnd(location, member.end);
+    PropertyCopyRules::DescribeEnd(location, member.end);
     member.value = ResolveValueSteps(location.Steps(), const_cast<void*>(bag.Data()));
     return Opened::Success(member);
 }

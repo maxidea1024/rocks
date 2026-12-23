@@ -8,14 +8,14 @@ namespace rocks {
 struct RuntimeValueOps;
 
 // property binding 복사 한쪽 끝 값이다(binding의 소스 또는 대상 — Docs/Design/StateTree 7.7절).
-// 값 자리는 template 공용 단계 pool(StateTreeTemplate::CopySteps)의 {stepsBegin, stepsCount}이고
+// 값 자리는 쓰는 쪽이 쥔 단계 배열의 {stepsBegin, stepsCount}이고(StateTree는 template 공용 pool)
 // 끝 값의 연산은 생성 thunk·값 연산 표(정적 수명)다. 매개변수 묶음 struct 멤버의 연산만 묶음 배치가
 // 소유하며, template이 쥔 root lease(BindingTypes)가 배치를 붙잡는다(8.2절).
 //
-// 사용 예(실행 — SR2b3):
-//   Span<const ValueLocationStep> steps = templ.CopySteps().Slice(end.stepsBegin, end.stepsCount);
+// 사용 예(실행 — allSteps는 쓰는 쪽의 단계 배열):
+//   Span<const ValueLocationStep> steps = allSteps.Slice(end.stepsBegin, end.stepsCount);
 //   void* value = ResolveValueSteps(steps, instanceMemory, &miss);
-struct StateTreeCopyEnd {
+struct PropertyCopyEnd {
     uint16 stepsBegin = 0;
     uint8 stepsCount = 0;
     // 빈 경로(struct 통째)다 — ops는 null이고 복사는 다른 끝의 ops로 한다.

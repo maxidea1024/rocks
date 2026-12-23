@@ -35,7 +35,7 @@ using state_tree_fixture::TestContextObject;
 using state_tree_fixture::TestContextValue;
 using state_tree_fixture::TestDerivedContextValue;
 using Requirement = StateTreeExternalDataRequirement;
-using Kind = StateTreeCopyKind;
+using Kind = PropertyCopyKind;
 
 // 등록되지 않은 노드 id다.
 constexpr Guid MissingId{0x5352324200000000ull, 0x1ull};

@@ -98,7 +98,7 @@ struct ValueSlotAccess {
 - `String`·Soft 원소 `Array`(생성 상자)는 길이 함수가 없다. 원소가 allocator 없이 만들어지지 않아서이며 C++ 멤버의 `resize`와 같은 규칙이다. 같은 형식끼리는 상자 복사(`Complex`)라 필요 없고, 파생 대상 Soft 배열 복사는 7.7절에도 없다.
 - 묶음 멤버를 고르는 단계는 root가 묶음일 때의 첫 단계와 `Bag` 단계 다음이다. 13.2절부터는 모든 런타임 struct의 멤버를 같은 규칙으로 푼다(`DescribeRuntimeMember`). 그 뒤 struct 안 경로는 보통 길을 탄다. 묶음 필드에는 용도 플래그가 없어 root가 묶음이면 `Flags()`의 시작 값은 0이다.
 - 객체 소스 → 묶음 weak 멤버(`ObjectHandle`)도 칸 접근 표로 쓴다.
-- 끝 값의 형식 정보를 만드는 함수는 `StateTreeCopyRules::EndTypeOf`로 옮겼다(컴파일과 시험이 같은 것을 쓴다).
+- 끝 값의 형식 정보를 만드는 함수는 `PropertyCopyRules::EndTypeOf`로 옮겼다(컴파일과 시험이 같은 것을 쓴다).
 
 **수명**
 
@@ -246,7 +246,7 @@ binding 컴파일이 대상 경로의 끝 값 형식이 `StateTreePropertyRef`�
 | 대상 경로가 기본값에 없는 자리를 지난다(빈 InstancedStruct·짧은 배열) | Error `... property reference {Path} is not in the default value` |
 | 소스 값에 값 복사 연산이 없다(노드 instance와 묶음이 될 수 있는 형식은 모두 copy가 있어 지금은 닿지 않는다 — 7.10절) | 7.7절 `can't be copied` Error(Unsupported) |
 
-- 참조 하나는 template 표 `PropertyReferences()`의 칸 {소스 handle, 소스 root 형식, 끝 값 정보(`StateTreeCopyEnd`), 형식 칸, 복사 종류}이다. 단계는 공용 단계 pool을 쓴다. 같은 소스 자리를 가리키는 ref는 번호를 같이 쓴다(handle·단계·bit 읽기 함수가 같은지로 판정 — 이웃한 bit 멤버는 단계가 같다). 표 상한은 uint16 번호 범위이고 넘으면 복사 표와 같은 Error다. 복사 종류는 소스 값과 같은 형식의 C++ 값 사이의 종류다(7.7절 규칙 — 묶음의 형식 지움 배열이면 `PromoteArray`).
+- 참조 하나는 template 표 `PropertyReferences()`의 칸 {소스 handle, 소스 root 형식, 끝 값 정보(`PropertyCopyEnd`), 형식 칸, 복사 종류}이다. 단계는 공용 단계 pool을 쓴다. 같은 소스 자리를 가리키는 ref는 번호를 같이 쓴다(handle·단계·bit 읽기 함수가 같은지로 판정 — 이웃한 bit 멤버는 단계가 같다). 표 상한은 uint16 번호 범위이고 넘으면 복사 표와 같은 Error다. 복사 종류는 소스 값과 같은 형식의 C++ 값 사이의 종류다(7.7절 규칙 — 묶음의 형식 지움 배열이면 `PromoteArray`).
 - 컴파일은 번호를 instance 기본값(template 자리)의 ref 값에 써 넣는다. instance 자리는 기본값의 사본이라 실행 중 따로 할 일이 없다. 묶이지 않은 Optional ref는 번호가 무효다. 첫 단계 ref와 묶는 ref는 번호를 먼저 지우므로, 실행 중 값을 에셋 기본값에 대입해 옛 번호가 남아 있어도 된다. 묶지 않은 안쪽 ref는 지우지 않으므로 그런 값을 기본값으로 쓰지 않는다.
 - **연쇄**: 소스가 ref면 새 칸을 만들지 않고 소스 ref가 받은 번호를 쓴다. 참조는 노드 번호 순으로 푼다. 노드 번호는 evaluator → 전역 task → 상태 task(깊이 우선) → condition 순(3.7절)이고 소스는 evaluator·task뿐이므로, 볼 수 있는 소스 ref는 늘 먼저 풀려 있다. 아니면 Fatal(내부 오류)이다. 소스 ref가 묶이지 않았으면 대상이 Optional일 때 대상도 무효로 두고, 아니면 Error `... referenced {Source} is not bound`다. 소스 ref의 binding이 오류로 풀리지 않은 때도 같은 Error가 이어서 나온다(UE는 첫 오류에서 멈춘다).
 - 연쇄의 형식 비교는 UE와 다르다. UE `ArePropertyRefsCompatible`은 pin 형식 하나로 비교해 여러 형식을 받는 ref끼리는 늘 맞다고 본다. Rocks는 소스 ref가 받는 형식을 대상이 모두 받아야 하므로 실행 중 형식이 어긋나지 않는다.

@@ -2,6 +2,7 @@
 
 #include "StateTreeScriptNodeSetup.h"
 
+#include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
@@ -10,8 +11,8 @@
 #include <Object/PropertyBag.h>
 #include <Object/ScriptProxy.h>
 #include <Object/TypeLease.h>
+#include <PropertyBinding/PropertyBagObjectLink.h>
 #include <StateTree/Execution/StateTreeExecutionContext.h>
-#include <StateTree/Execution/StateTreeObjectValueLink.h>
 #include <StateTree/Runtime/StateTreeRuntimeNode.h>
 #include <World/World.h>
 
@@ -73,7 +74,7 @@ public:
                      PropertyBag& outputs) noexcept;
 
     // 노드 references에서 name의 번호다. 없으면 NoReference다. 컴파일한 이름으로 찾는다.
-    static constexpr usize NoReference = ~usize{0};
+    static constexpr usize NoReference = IndexNone;
     usize FindReference(StringView name) const noexcept;
 
     // index번 reference가 가리키는 자리와 같은 이름의 필드 사이를 옮긴다(13.11절). 옮겼으면 참이다.
@@ -134,7 +135,7 @@ private:
 
         TypeLease type;
         TypeLease layout;
-        Array<StateTreeObjectValueLink> links;
+        Array<PropertyBagObjectLink> links;
         // type의 필드에 잇지 못한 첫 멤버와 그 까닭이다. 없으면 None이다.
         Guid unlinked;
         ErrorCode unlinkedError = ErrorCode::None;
@@ -162,9 +163,9 @@ private:
     Result<void> MoveReference(const StateTreeExecutionContext& context, Side& side,
                                const PropertyBagPropertyDesc& desc, bool toObject) noexcept;
     // type의 필드와 bag의 멤버 하나를 잇는 길이다.
-    Result<StateTreeObjectValueLink> MakeLink(const TypeLease& type, const PropertyBag& bag,
-                                              const PropertyBagPropertyDesc& desc,
-                                              bool toObject) const noexcept;
+    Result<PropertyBagObjectLink> MakeLink(const TypeLease& type, const PropertyBag& bag,
+                                           const PropertyBagPropertyDesc& desc,
+                                           bool toObject) const noexcept;
     void BindCall(const StateTreeExecutionContext& context, StateTreeExecutionContext* evaluation,
                   const StateTreeRuntimeNode& node, const StateTreeScriptHost& host) noexcept;
     // 값을 옮긴 결과다. 처음 실패한 때만 Warning을 남긴다.

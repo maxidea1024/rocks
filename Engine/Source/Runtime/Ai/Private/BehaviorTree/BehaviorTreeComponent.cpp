@@ -179,6 +179,8 @@ Result<void> BehaviorTreeComponent::ProcessPendingInitialize() noexcept {
         return pushed;
     }
 
+    // 뿌리 service가 탐색 시작에서 트리를 멈췄으면 여기서 한다.
+    RunPendingBranchActions();
     return Result<void>::Success();
 }
 
@@ -626,7 +628,11 @@ BehaviorTreeComponent::TryPushInstance(const SharedPtr<const BehaviorTreeTemplat
     BtSearchData search = SearchView();
     for (BtExecutionIndex index : pushed.rootNode->Services()) {
         const BtRuntimeService& service = BehaviorTreeServiceAt(tree, index);
-        service.NotifyParentActivation(search);
+        {
+            SearchCallbackScope callback(*this);
+            service.NotifyParentActivation(search);
+        }
+
         BtInstance& active = instanceStack_[activeInstanceIndex_];
         active.AddToActiveAuxNodes(service);
         service.WrappedOnBecomeRelevant(*this, active.NodeMemory(service));
@@ -1090,6 +1096,7 @@ void BehaviorTreeComponent::OnTick(const TickContext& context) noexcept {
     bool auxiliaryTimeDirty = false;
     if (requestedFlowUpdate_) {
         ProcessExecutionRequest();
+        RunPendingBranchActions();
 
         // 활성 보조 노드가 바뀌었을 수 있어 다시 모은다.
         auxiliaryTimeDirty = true;
@@ -1199,6 +1206,13 @@ void BehaviorTreeComponent::SuspendBranchActions(BtBranchAction actions) noexcep
 void BehaviorTreeComponent::ResumeBranchActions() noexcept {
     ROCKS_ASSERT(suspendedBranchActions_ != BtBranchAction::None);
     suspendedBranchActions_ = BtBranchAction::None;
+    RunPendingBranchActions();
+}
+
+void BehaviorTreeComponent::RunPendingBranchActions() noexcept {
+    if (suspendedBranchActions_ != BtBranchAction::None || searchCallbackDepth_ != 0) {
+        return;
+    }
 
     // 처리 중 새로 쌓인 것도 처리한다.
     while (!pendingBranchActions_.IsEmpty()) {
@@ -1258,7 +1272,12 @@ void BehaviorTreeComponent::ResumeBranchActions() noexcept {
 }
 
 bool BehaviorTreeComponent::IsSuspended(BtBranchAction action) const noexcept {
-    return (suspendedBranchActions_ & action) != BtBranchAction::None;
+    BtBranchAction suspended = suspendedBranchActions_;
+    if (searchCallbackDepth_ != 0) {
+        suspended = suspended | BtBranchAction::ChangingTopologyActions;
+    }
+
+    return (suspended & action) != BtBranchAction::None;
 }
 
 void BehaviorTreeComponent::QueueBranchAction(const BtRuntimeNode* node, BtNodeResult result,
@@ -1271,6 +1290,11 @@ void BehaviorTreeComponent::QueueBranchAction(const BtRuntimeNode* node, BtNodeR
         Log::Error(LogBehaviorTree,
                    "Behavior tree ({Asset}) can't queue branch action {Action}: {Error}",
                    CurrentAssetName(), static_cast<uint32>(action), ErrorCodeName(pushed.Error()));
+    }
+
+    // Tick 밖의 탐색 콜백이면 다음 Tick이 처리한다.
+    if (suspendedBranchActions_ == BtBranchAction::None) {
+        ScheduleNextTick(0.0f);
     }
 }
 

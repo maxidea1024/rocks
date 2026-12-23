@@ -262,6 +262,7 @@ void BtRuntimeComposite::OnNodeActivation(BtSearchData& search) const noexcept {
         const BtRuntimeService& service = *BtCompositeServiceAt(OwnerTemplate(), index);
         search.AddUniqueUpdate(
             BtCompositeAuxUpdate(service, activeInstance, BtNodeUpdateMode::Add));
+        const BehaviorTreeComponent::SearchCallbackScope callback(search.Owner());
         service.NotifyParentActivation(search);
     }
 }
@@ -338,6 +339,7 @@ bool BtRuntimeComposite::DoDecoratorsAllowExecution(BehaviorTreeComponent& owner
         return true;
     }
 
+    const BehaviorTreeComponent::SearchCallbackScope callback(owner);
     const BehaviorTreeTemplate& tree = OwnerTemplate();
     const Span<const BtDecoratorLogic> operations =
         ChildDecoratorOps(static_cast<usize>(childIndex));
@@ -397,6 +399,7 @@ BtCompositeMemory& BtRuntimeComposite::CompositeMemory(BtSearchData& search) con
 
 void BtRuntimeComposite::NotifyDecoratorsOnActivation(BtSearchData& search,
                                                       int32 childIndex) const noexcept {
+    const BehaviorTreeComponent::SearchCallbackScope callback(search.Owner());
     const BehaviorTreeTemplate& tree = OwnerTemplate();
     const uint16 activeInstance = search.Owner().ActiveInstanceIndex();
     for (BtExecutionIndex index : ChildDecorators(static_cast<usize>(childIndex))) {
@@ -422,6 +425,7 @@ void BtRuntimeComposite::NotifyDecoratorsOnActivation(BtSearchData& search,
 void BtRuntimeComposite::NotifyDecoratorsOnDeactivation(
     BtSearchData& search, int32 childIndex, BtNodeResult& result,
     bool requestedFromValidInstance) const noexcept {
+    const BehaviorTreeComponent::SearchCallbackScope callback(search.Owner());
     const BehaviorTreeTemplate& tree = OwnerTemplate();
     const uint16 activeInstance = search.Owner().ActiveInstanceIndex();
     const Span<const BtExecutionIndex> decorators = ChildDecorators(static_cast<usize>(childIndex));
@@ -469,6 +473,7 @@ void BtRuntimeComposite::NotifyDecoratorsOnDeactivationOutsideSearch(
 
 void BtRuntimeComposite::NotifyDecoratorsOnFailedActivation(BtSearchData& search, int32 childIndex,
                                                             BtNodeResult& result) const noexcept {
+    const BehaviorTreeComponent::SearchCallbackScope callback(search.Owner());
     const BehaviorTreeTemplate& tree = OwnerTemplate();
     const uint16 activeInstance = search.Owner().ActiveInstanceIndex();
     for (BtExecutionIndex index : ChildDecorators(static_cast<usize>(childIndex))) {

@@ -1,8 +1,12 @@
 #include "../AiLog.h"
+#include "Script/EnvQueryScriptContextRuntime.h"
+#include "Script/EnvQueryScriptGeneratorRuntime.h"
+#include "Script/EnvQueryScriptInstance.h"
 
 #include <Ai/AiSettings.h>
 #include <Ai/Eqs/Contexts/EnvQueryContextRegistry.h>
 #include <Ai/Eqs/EnvQueryManager.h>
+#include <Ai/Eqs/Script/EnvQueryScriptGenerator.generated.h>
 #include <Core/Move.h>
 #include <Object/ObjectRegistry.h>
 #include <World/World.h>
@@ -29,8 +33,11 @@ constexpr double EqsLogMillisecondsPerSecond = 1000.0;
 
 EnvQueryManager::EnvQueryManager(Allocator& allocator) noexcept
     : allocator_(allocator), timeSource_(&EnvQueryMonotonicSeconds), running_(allocator),
-      external_(allocator), templates_(allocator), contexts_(allocator) {
+      external_(allocator), templates_(allocator), contexts_(allocator),
+      scriptGenerators_(allocator) {
 }
+
+EnvQueryManager::~EnvQueryManager() noexcept = default;
 
 WorldSubsystemType EnvQueryManager::Type() noexcept {
     WorldSubsystemType type;
@@ -81,7 +88,8 @@ void EnvQueryManager::Deinitialize(World& world) noexcept {
     }
 
     external_.Clear();
-    templates_.Clear();
+    ClearTemplateCache();
+    const auto contexts = Move(contexts_);
     contexts_.Clear();
 }
 
@@ -309,12 +317,14 @@ Result<const EnvQueryRuntimeContext*> EnvQueryManager::LocalContext(const Guid& 
         }
     }
 
-    const EnvQueryContextFactory factory = FindEnvQueryContext(context);
-    if (factory == nullptr) {
-        return Found::Failure(ErrorCode::NotFound);
+    if (world_ == nullptr) {
+        return Found::Failure(ErrorCode::NotReady);
     }
 
-    auto made = factory(allocator_);
+    const EnvQueryContextFactory factory = FindEnvQueryContext(context);
+    auto made = factory != nullptr
+                    ? factory(allocator_)
+                    : EnvQueryScriptContextRuntime::Make(*world_, allocator_, context);
     if (!made) {
         return Found::Failure(made.Error());
     }
@@ -327,6 +337,60 @@ Result<const EnvQueryRuntimeContext*> EnvQueryManager::LocalContext(const Guid& 
     if (auto pushed = contexts_.TryPushBack(LocalContextEntry{context, Move(made.Value())});
         !pushed) {
         return Found::Failure(pushed.Error());
+    }
+
+    return Found::Success(created);
+}
+
+void EnvQueryManager::ClearTemplateCache() noexcept {
+    // 스크립트 객체의 끝내기는 스크립트를 부를 수 있다 — 목록에서 뺀 뒤에 없앤다.
+    const Array<ScriptGeneratorEntry> removed = Move(scriptGenerators_);
+    scriptGenerators_.Clear();
+    templates_.Clear();
+}
+
+void EnvQueryManager::RemoveExpiredScriptGenerators() noexcept {
+    usize index = 0;
+    while (index < scriptGenerators_.Size()) {
+        if (!scriptGenerators_[index].owner.IsExpired()) {
+            ++index;
+            continue;
+        }
+
+        // 없애는 동안 목록이 바뀔 수 있으므로 처음부터 다시 본다.
+        const ScriptGeneratorEntry removed = Move(scriptGenerators_[index]);
+        static_cast<void>(scriptGenerators_.TryRemoveAt(index));
+        index = 0;
+    }
+}
+
+Result<EnvQueryScriptInstance*>
+EnvQueryManager::ScriptGenerator(const EnvQueryInstance& query,
+                                 const EnvQueryScriptGeneratorRuntime& generator) noexcept {
+    using Found = Result<EnvQueryScriptInstance*>;
+    if (shuttingDown_ || world_ == nullptr) {
+        return Found::Failure(ErrorCode::ShuttingDown);
+    }
+
+    for (const ScriptGeneratorEntry& entry : scriptGenerators_) {
+        if (entry.generator == &generator && !entry.owner.IsExpired()) {
+            return Found::Success(entry.instance.Get());
+        }
+    }
+
+    RemoveExpiredScriptGenerators();
+    auto made = EnvQueryScriptInstance::Make(*world_, allocator_, generator.ScriptClass(),
+                                             TypeIdOf<EnvQueryScriptGenerator>(),
+                                             &generator.ScriptValues(), generator.NodeName());
+    if (!made) {
+        return Found::Failure(made.Error());
+    }
+
+    EnvQueryScriptInstance* const created = made.Value().Get();
+    if (auto added = scriptGenerators_.TryPushBack(
+            ScriptGeneratorEntry{query.template_, &generator, Move(made.Value())});
+        !added) {
+        return Found::Failure(added.Error());
     }
 
     return Found::Success(created);

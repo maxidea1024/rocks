@@ -153,7 +153,7 @@ binding마다(대상 노드별, 노드 만들기 순서 — 결정적):
 
 UE `GetPropertyCompatibility`·`ResolveCopyInfoBetweenIndirections`를 Rocks 값 종류로 옮긴다(SRD52). 판정은 (복사 소스 끝 값, 복사 대상 끝 값)이다 — 출력 binding은 뒤집은 쌍이다.
 
-| 소스 → 대상 | 복사 종류(`StateTreeCopyKind`) | UE |
+| 소스 → 대상 | 복사 종류(`PropertyCopyKind`) | UE |
 |---|---|---|
 | 소스 경로가 빈 struct 통째 → 같은 struct 형식 멤버 | `Struct`(값 연산 copy) | `CopyStruct` |
 | 객체 소스 통째 → `WeakObjectRef<T>` 멤버(소스 서술 클래스가 T의 파생) | `ObjectHandle`(handle을 weak로) | `CopyObject` |
@@ -176,9 +176,9 @@ UE `GetPropertyCompatibility`·`ResolveCopyInfoBetweenIndirections`를 Rocks 값
 - String·Name·Text 사이 변환은 없다(UE도 없다).
 
 **복사 묶음**(UE `FPropertyBindingCopyInfoBatch`): 대상 노드마다 입력 묶음 하나와 출력 묶음 하나(출력 binding이 있을 때). template 칸 `Copies()`(`StateTreePropertyCopy` 배열)·`CopyBatches()`(`StateTreeCopyBatch {uint16 begin, end}`)·`CopySteps()`(공용 단계 pool), 실행 노드 칸 `BindingsBatch()`·`OutputBindingsBatch()`(`StateTreeIndex16` — 없으면 무효). template은 binding이 쓰는 형식 lease(소스·대상 root와 InstancedStruct 단계 형식)를 `BindingTypes()`에 쥔다(7.2절 수명).
-- `StateTreePropertyCopy`(struct당 파일): `sourceHandle`(Context는 문맥 번호, 노드는 그 노드 instance handle), `sourceType`(소스 root 형식 id — 실행 중 view 검사용, 7.9절), `source`·`target`(`StateTreeCopyEnd` — binding의 소스·대상 끝 값), `kind`(`StateTreeCopyKind`), `promoteFrom`·`promoteTo`(`Promote`·`PromoteArray`의 복사 방향 수 종류 — enum은 underlying 종류, 그 밖은 Opaque), `output`(참이면 복사 방향이 대상 → 소스).
-- `StateTreeCopyEnd`(struct당 파일): `stepsBegin`(uint16 — `CopySteps()` 안)·`stepsCount`(uint8), `ops`(끝 값의 값 연산 표 — 통째 값·bit는 null), `elementAddress`·`elementOps`(`PromoteArray` 배열의 원소 주소 함수·원소 값 연산 표), `readBit`·`writeBit`(bit 끝 값), `arrayResize`(`PromoteArray` 대상 배열 길이 함수), `whole`(빈 경로 — struct 통째). 복사에 쓰는 크기·연산은 복사 방향의 대상 끝 값 것이다(`Struct`·`Complex`·`Plain` — 소스·대상이 같은 형식이라 같다. `Struct`는 통째 쪽 ops가 null이므로 멤버 쪽 ops를 쓴다).
-- `StateTreeCopyKind`: `Struct`·`ObjectHandle`·`Plain`·`Complex`·`Bit`·`Promote`·`PromoteArray`(위 표)와 `BagContainer`(묶음의 형식 지움 컨테이너끼리 — 8.2절). 묶음 끝 값은 `StateTreeCopyEnd`의 칸 접근 표로 읽고 쓴다(8.2절).
+- `StateTreePropertyCopy`(struct당 파일 — 두 끝·종류·승격 칸은 기반 `PropertyCopy`의 것이다): `sourceHandle`(Context는 문맥 번호, 노드는 그 노드 instance handle), `sourceType`(소스 root 형식 id — 실행 중 view 검사용, 7.9절), `source`·`target`(`PropertyCopyEnd` — binding의 소스·대상 끝 값), `kind`(`PropertyCopyKind`), `promoteFrom`·`promoteTo`(`Promote`·`PromoteArray`의 복사 방향 수 종류 — enum은 underlying 종류, 그 밖은 Opaque), `output`(참이면 복사 방향이 대상 → 소스).
+- `PropertyCopyEnd`(struct당 파일): `stepsBegin`(uint16 — `CopySteps()` 안)·`stepsCount`(uint8), `ops`(끝 값의 값 연산 표 — 통째 값·bit는 null), `elementAddress`·`elementOps`(`PromoteArray` 배열의 원소 주소 함수·원소 값 연산 표), `readBit`·`writeBit`(bit 끝 값), `arrayResize`(`PromoteArray` 대상 배열 길이 함수), `whole`(빈 경로 — struct 통째). 복사에 쓰는 크기·연산은 복사 방향의 대상 끝 값 것이다(`Struct`·`Complex`·`Plain` — 소스·대상이 같은 형식이라 같다. `Struct`는 통째 쪽 ops가 null이므로 멤버 쪽 ops를 쓴다).
+- `PropertyCopyKind`: `Struct`·`ObjectHandle`·`Plain`·`Complex`·`Bit`·`Promote`·`PromoteArray`(위 표)와 `BagContainer`(묶음의 형식 지움 컨테이너끼리 — 8.2절). 묶음 끝 값은 `PropertyCopyEnd`의 칸 접근 표로 읽고 쓴다(8.2절).
 - 묶음 안 순서(UE `CompileBatch` 정렬 — SRD54): 대상 경로를 단계마다 [멤버의 스키마 순번 → 원소 index(원소 아님이 먼저)]로 비교하고 공통 앞부분이 같으면 짧은 경로가 먼저다. 안정 정렬이다. 그래서 struct 통째 복사 뒤에 그 안 멤버 복사가 덮는다(앞부분 관계 — 통째 → 멤버, 배열 통째 → 원소 — 는 UE offset 순과 같다. 형제 멤버 사이는 스키마 순번이고 스키마는 필드 id 순이라 선언 순서·offset 순과 다를 수 있다 — 결정적이고 형제끼리는 겹치지 않아 결과가 같다).
 - 묶음 수·복사 수가 `uint16`을 넘으면 Error `... too many property copies`(UE `IsValidIndex16`)다.
 
@@ -226,7 +226,7 @@ UE `GetPropertyCompatibility`·`ResolveCopyInfoBetweenIndirections`를 Rocks 값
 - 형식 검사: 문맥 소스는 view 형식이 컴파일 때 형식의 파생이면 된다(SRD43 — UE `== || IsChildOf`, 수집 검사가 이미 확인했다). 파생 struct view는 `RuntimeStructOps::reflectedBase`로 컴파일 형식 하위 객체 주소를 얻는다(SR2b1 — offset이 0이 아닐 수 있다. 함수가 없거나 사슬에 없으면 소스 자리가 무효다). 노드 instance 소스는 template이 만든 자리라 형식이 다르면 Fatal `StateTree binding source type changed`(내부 오류)다.
 
 **SR2b3 구현 결정**(개정 21·22):
-- 실행 몫은 `StateTreeExecutionCore`의 새 파일 `StateTreeExecutionBindings.cpp`(묶음 복사·나가기 전체 복사·소스·대상 자리)와 값 변환 `StateTreeCopyValues`(복사 종류별 한 끝 값 복사 — 승격·bit·배열 승격)다.
+- 실행 몫은 `StateTreeExecutionCore`의 새 파일 `StateTreeExecutionBindings.cpp`(묶음 복사·나가기 전체 복사·소스·대상 자리)와 값 변환 `PropertyCopyValues`(복사 종류별 한 끝 값 복사 — 승격·bit·배열 승격)다.
 - UE 두 길(`CopyBatchOnActiveInstances`·`CopyBatchWithValidation`)을 하나로 합쳐 늘 소스 자리를 검사하고, 무효면 그 복사만 뺀다(활성 경로와 같다). UE `WithValidation` 길은 첫 무효 소스에서 묶음을 멈추는데(`:3388-3396`), 그 차이가 드러나는 곳은 Start의 전역 노드 시작, 선택 앞 evaluator tick, 선택 때의 상태 매개변수 복사(SR2c2)뿐이다(condition은 어느 쪽이든 목록이 거짓이다). Rocks는 거기서도 계속한다 — 멈추면 정렬 순서에 따라 어느 입력이 빠질지 달라지고, 같은 묶음이 시작 때와 그 뒤 Tick에서 다르게 동작한다.
 - 객체 소스 → weak: 대상 `WeakObjectRef<T>`에 handle을 쓴다(모든 T의 배치가 `ObjectHandle` 하나 — `static_assert`).
 - 배열 승격의 소스 길이는 원소 주소 함수가 null을 줄 때까지 센다(정적 배열·`Array` 모두 범위 밖은 null).

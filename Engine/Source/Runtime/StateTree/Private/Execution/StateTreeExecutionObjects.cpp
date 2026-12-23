@@ -1,5 +1,4 @@
 #include "StateTreeExecutionCore.h"
-#include "../StateTreeCopyValues.h"
 #include "../StateTreeLog.h"
 
 #include <Object/ObjectFieldView.h>
@@ -7,6 +6,7 @@
 #include <Object/ValueLocation.h>
 #include <Object/ValueSlotAccess.h>
 #include <Platform/Fatal.h>
+#include <PropertyBinding/PropertyCopyValues.h>
 #include <StateTree/Execution/StateTreeObjectAccess.h>
 
 // 객체의 멤버를 읽는 binding 복사다(Docs/Design/StateTree 12.10절).
@@ -97,7 +97,7 @@ Result<ObjectHandle> StateTreeExecutionCore::FindHopObject(const StateTreeObject
     }
 
     if (hop.reference == ValueKind::ObjectReference) {
-        return Found::Success(StateTreeCopyValues::ReadStrongHandle(reference));
+        return Found::Success(PropertyCopyValues::ReadStrongHandle(reference));
     }
 
     if (hop.reference == ValueKind::WeakObjectReference) {
@@ -120,7 +120,7 @@ Result<ObjectHandle> StateTreeExecutionCore::FindHopObject(const StateTreeObject
     return loaded ? context_.objects_->FindLoaded(soft) : Found::Failure(loaded.Error());
 }
 
-Result<void> StateTreeExecutionCore::WriteSoftReference(const StateTreeCopyEnd& to, void* softValue,
+Result<void> StateTreeExecutionCore::WriteSoftReference(const PropertyCopyEnd& to, void* softValue,
                                                         ObjectHandle object) noexcept {
     SoftObjectRef<> soft(data_.allocator_);
     auto made = context_.objects_->MakeSoftReference(object, soft);
