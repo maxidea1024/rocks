@@ -55,36 +55,6 @@ public:
     bool isKnown = true;
 };
 
-// layer의 모든 정점을 바위로 칠하고 병합한다.
-bool StrokePaintRock(SculptScene& scene, const Guid& layer, int32 lastVertex) noexcept {
-    World& world = scene.GetWorld();
-    Array<uint8> weights(TerrainAllocator());
-    const usize width = static_cast<usize>(lastVertex) + 1;
-    if (!weights.TryResize(width * width)) {
-        return false;
-    }
-
-    for (uint8& weight : weights) {
-        weight = 255;
-    }
-
-    {
-        TerrainDiscardChangeSink discard;
-        auto edit = TerrainWorldEdit::Open(world, scene.guid, discard);
-        if (!edit ||
-            !edit.Value().Data().WriteWeights(
-                layer, OpsRock, {IntVec2(0, 0), IntVec2(lastVertex, lastVertex)}, weights.View())) {
-            return false;
-        }
-    }
-
-    OpsPaintTable paint;
-    return scene.Subsystem().RequestFullMerge(scene.guid, TerrainMergeKind::Weightmap).IsOk() &&
-           TerrainWorldMerge::Process(world, scene.guid, paint, TerrainTestCollision(),
-                                      world.Access())
-               .IsOk();
-}
-
 } // namespace
 
 // 경계 정점 (7, 7) 위의 붓이 네 component를 함께 올린다. 바뀐 component만 높이 병합을 예약한다.
@@ -283,7 +253,7 @@ TEST(Terrain_SculptStrokeLayerHardness) {
     REQUIRE(scene.ready);
     const Guid upper = scene.AddLayer(1.0f);
     REQUIRE(upper != Guid{});
-    REQUIRE(StrokePaintRock(scene, upper, 2 * PartsQuads));
+    REQUIRE(scene.PaintRock(upper, 2 * PartsQuads));
     TerrainSculptValues values = StrokeValues();
     values.usesLayerHardness = true;
     // 문턱이 0이면 뒤에 더하는 잡음도 0이다.
@@ -332,7 +302,7 @@ TEST(Terrain_SculptStrokeLayerHardness) {
 TEST(Terrain_SculptStrokeSkipsFarLayers) {
     SculptScene scene(2, 2, true);
     REQUIRE(scene.ready);
-    REQUIRE(StrokePaintRock(scene, scene.base, 3));
+    REQUIRE(scene.PaintRock(scene.base, 3));
     TerrainSculptValues values = StrokeValues();
     values.usesLayerHardness = true;
     values.erosionThreshold = 0;

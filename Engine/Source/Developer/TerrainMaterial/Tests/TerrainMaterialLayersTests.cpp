@@ -11,11 +11,14 @@
 #include <TerrainMaterial/Nodes/TerrainLayerSampleProperties.generated.h>
 #include <TerrainMaterial/Nodes/TerrainLayerSwitchProperties.generated.h>
 #include <TerrainMaterial/Nodes/TerrainLayerWeightProperties.generated.h>
+#include <TerrainMaterial/TerrainMaterialHoles.h>
 #include <TerrainMaterial/TerrainMaterialLayers.h>
 #include <TerrainMaterial/TerrainMaterialModule.h>
+#include <TerrainMaterial/TerrainMaterialNodes.h>
 
-// 머티리얼의 칠 layer 이름 모으기의 시험이다(Docs/Design/Terrain 7.9.6절): 네 노드, 연결하지 않은
-// 노드, 겹치는 이름과 빈 이름, 읽지 못하는 노드, 함수와 instance가 덮은 머티리얼 layer, 틀린 객체.
+// 머티리얼이 쓰는 그래프를 보는 두 물음의 시험이다. 칠 layer 이름 모으기(Docs/Design/Terrain
+// 7.9.6절): 네 노드, 연결하지 않은 노드, 겹치는 이름과 빈 이름, 읽지 못하는 노드, 함수와 instance가
+// 덮은 머티리얼 layer, 틀린 객체. 구멍 노드 찾기(8.9.6절): 루트 그래프, 함수, instance, 덮은 layer.
 namespace rocks::material_cook_test {
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -26,7 +29,8 @@ constexpr uint64 LayerNodeSpace = 0x7e44a1;
 constexpr Guid BrokenNodeId{LayerNodeSpace, 100};
 constexpr Guid LayerStackEntryId{LayerNodeSpace, 200};
 
-// 원본 머티리얼을 열어 그 그래프를 바꾸는 장면이다. 함수 "FunctionLayer"는 칠 layer "Snow"를 쓴다.
+// 원본 머티리얼을 열어 그 그래프를 바꾸는 장면이다. 함수 "FunctionLayer"는 칠 layer "Snow"와 구멍
+// 노드를 쓴다.
 struct LayerNameScene : CombinationScene {
     LayerNameScene() noexcept {
         ready = ready && RegisterTerrainMaterialTypes(Env().modules) && WriteFunction() &&
@@ -57,7 +61,8 @@ struct LayerNameScene : CombinationScene {
                 main.id = FunctionGraphId;
                 return value.graph.graphs.TryPushBack(Move(main)) &&
                        AddParameter<TerrainLayerWeightProperties>(
-                           value.graph, TerrainLayerWeightNodeType, "Snow");
+                           value.graph, TerrainLayerWeightNodeType, "Snow") &&
+                       AddMask(value.graph);
             });
         if (!isBuilt) {
             return false;
@@ -75,6 +80,53 @@ struct LayerNameScene : CombinationScene {
         Properties properties;
         properties.parameterName = Intern(name);
         return Scene().AddNode(graph, Guid{LayerNodeSpace, ++nodes}, type, &properties);
+    }
+
+    // 연결하지 않은 구멍 노드를 더한다. 속성이 없는 노드다.
+    bool AddMask(nodegraph::GraphDocument& graph) noexcept {
+        const TerrainLayerWeightProperties* none = nullptr;
+        return Scene().AddNode(graph, Guid{LayerNodeSpace, ++nodes}, TerrainVisibilityMaskNodeType,
+                               none);
+    }
+
+    bool HasMask(ObjectHandle material) noexcept {
+        const auto masked = HasTerrainVisibilityMask(set, material);
+        CHECK(masked);
+        return masked && masked.Value();
+    }
+
+    // parent의 머티리얼 layer 하나를 함수 "FunctionLayer"로 덮는다.
+    bool OverrideLayers() noexcept {
+        ObjectRegistry& registry = set.Registry();
+        if (!set.Open(asset_test::FixedId(FunctionIdValue))) {
+            return false;
+        }
+
+        const ObjectHandle function = editor_set_test::RepresentativeOf(set, FunctionIdValue);
+        return !function.IsNull() &&
+               asset_test::WithBorrow<MaterialInstance>(
+                   registry, parent, [&](MaterialInstance& value) noexcept {
+                       const ObjectAccessContext access = set.Access();
+                       auto at = registry.AddElement(access, parent, value.layerStack.layers);
+                       if (!at) {
+                           return false;
+                       }
+
+                       MaterialLayerEntry& layer = value.layerStack.layers[at.Value()];
+                       layer.layerId = LayerStackEntryId;
+                       value.overridesLayerStack = true;
+                       return registry
+                           .SetElementReference(access, parent, value.layerStack.layers, at.Value(),
+                                                layer.layer, function)
+                           .IsOk();
+                   });
+    }
+
+    // 루트 그래프가 함수 "FunctionLayer"를 부른다.
+    bool CallFunction(nodegraph::GraphDocument& graph) noexcept {
+        material::FunctionCallProperties call(set.Registry().ObjectAllocator());
+        call.materialFunction.assetId = asset_test::FixedId(FunctionIdValue);
+        return Scene().AddNode(graph, CallNodeId, "Material.FunctionCall", &call);
     }
 
     bool AddBlend(nodegraph::GraphDocument& graph, Span<const StringView> names) noexcept {
@@ -161,11 +213,9 @@ TEST(TerrainMaterialLayers_FollowsFunctions) {
     REQUIRE(scene.ready);
     REQUIRE(scene.set.Find(asset_test::FixedId(FunctionIdValue)) == nullptr);
     REQUIRE(scene.EditRoot([&](nodegraph::GraphDocument& graph) noexcept {
-        material::FunctionCallProperties call(scene.set.Registry().ObjectAllocator());
-        call.materialFunction.assetId = asset_test::FixedId(FunctionIdValue);
         return scene.AddParameter<TerrainLayerWeightProperties>(graph, TerrainLayerWeightNodeType,
                                                                 "Grass") &&
-               scene.Scene().AddNode(graph, CallNodeId, "Material.FunctionCall", &call);
+               scene.CallFunction(graph);
     }));
     const StringView expected[] = {"Grass", "Snow"};
     CHECK(scene.Collects(scene.root, expected));
@@ -176,26 +226,7 @@ TEST(TerrainMaterialLayers_FollowsFunctions) {
 TEST(TerrainMaterialLayers_FollowsInstanceLayers) {
     LayerNameScene scene;
     REQUIRE(scene.ready);
-    ObjectRegistry& registry = scene.set.Registry();
-    REQUIRE(scene.set.Open(asset_test::FixedId(FunctionIdValue)));
-    const ObjectHandle function = editor_set_test::RepresentativeOf(scene.set, FunctionIdValue);
-    REQUIRE(!function.IsNull());
-    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
-        registry, scene.parent, [&](MaterialInstance& value) noexcept {
-            const ObjectAccessContext access = scene.set.Access();
-            auto at = registry.AddElement(access, scene.parent, value.layerStack.layers);
-            if (!at) {
-                return false;
-            }
-
-            MaterialLayerEntry& layer = value.layerStack.layers[at.Value()];
-            layer.layerId = LayerStackEntryId;
-            value.overridesLayerStack = true;
-            return registry
-                .SetElementReference(access, scene.parent, value.layerStack.layers, at.Value(),
-                                     layer.layer, function)
-                .IsOk();
-        }));
+    REQUIRE(scene.OverrideLayers());
     const StringView expected[] = {"Snow"};
     CHECK(scene.Collects(scene.parent, expected));
     CHECK(scene.Collects(scene.root, {}));
@@ -215,6 +246,38 @@ TEST(TerrainMaterialLayers_RejectsOtherObjects) {
     CHECK(found.IsEmpty());
     CHECK(CollectTerrainMaterialLayers(scene.set, {}, names, found).Error() ==
           ErrorCode::InvalidArgument);
+    CHECK(HasTerrainVisibilityMask(scene.set, brick).Error() == ErrorCode::TypeMismatch);
+    CHECK(HasTerrainVisibilityMask(scene.set, {}).Error() == ErrorCode::InvalidArgument);
+}
+
+TEST(TerrainMaterialHoles_FindsMaskInRoot) {
+    LayerNameScene scene;
+    REQUIRE(scene.ready);
+    CHECK(!scene.HasMask(scene.root));
+    REQUIRE(scene.EditRoot([&](nodegraph::GraphDocument& graph) noexcept {
+        return scene.AddParameter<TerrainLayerWeightProperties>(graph, TerrainLayerWeightNodeType,
+                                                                "Grass");
+    }));
+    CHECK(!scene.HasMask(scene.root) && !scene.HasMask(scene.parent));
+    REQUIRE(scene.EditRoot(
+        [&](nodegraph::GraphDocument& graph) noexcept { return scene.AddMask(graph); }));
+    CHECK(scene.HasMask(scene.root) && scene.HasMask(scene.parent));
+}
+
+TEST(TerrainMaterialHoles_FindsMaskInFunction) {
+    LayerNameScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.EditRoot(
+        [&](nodegraph::GraphDocument& graph) noexcept { return scene.CallFunction(graph); }));
+    CHECK(scene.HasMask(scene.root) && scene.HasMask(scene.parent));
+}
+
+TEST(TerrainMaterialHoles_FindsMaskInInstanceLayers) {
+    LayerNameScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.OverrideLayers());
+    CHECK(scene.HasMask(scene.parent));
+    CHECK(!scene.HasMask(scene.root));
 }
 #endif
 

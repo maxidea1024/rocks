@@ -1,8 +1,9 @@
 #pragma once
 
-// World의 지형에 높이를 고치는 시험의 공용 틀이다(Docs/Design/Terrain 8.9.2절 — 에디터 데이터
-// 빌드): 작은 지형 장면, 더한 edit layer, 되돌릴 수 있는 기록 sink. TerrainLayerHeightsTests와
-// TerrainSculptStrokeTests가 쓴다.
+// World의 지형을 붓으로 고치는 시험의 공용 틀이다(Docs/Design/Terrain 8.9.2절 — 에디터 데이터
+// 빌드): 작은 지형 장면, 더한 edit layer, 칠한 바위, 되돌릴 수 있는 기록 sink.
+// TerrainLayerHeightsTests, TerrainSculptStrokeTests, TerrainRampTests, TerrainHoleStrokeTests,
+// TerrainRegionBrushTests가 쓴다.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -22,6 +23,7 @@ public:
     struct Held {
         TerrainChangeRecord where;
         Array<uint16> heights{TerrainAllocator()};
+        Array<uint8> weights{TerrainAllocator()};
         bool exists = true;
     };
 
@@ -32,6 +34,10 @@ public:
         held.where.before8 = {};
         held.exists = change.planeExisted;
         if (auto appended = held.heights.TryAppend(change.before16); !appended) {
+            return appended;
+        }
+
+        if (auto appended = held.weights.TryAppend(change.before8); !appended) {
             return appended;
         }
 
@@ -51,7 +57,8 @@ public:
                 held.where.component, [&](TerrainComponent& component) noexcept {
                     return component.EditData() != nullptr &&
                            TerrainSwapChangeRect(*component.EditData(), held.where,
-                                                 held.heights.View(), {}, held.exists)
+                                                 held.heights.View(), held.weights.View(),
+                                                 held.exists)
                                .IsOk();
                 });
             CHECK(undone);
@@ -112,6 +119,39 @@ struct SculptScene {
         return PartsMerge(GetWorld(), guid) ? made.Value() : Guid{};
     }
 
+    // layer의 정점 (0, 0)–(lastVertex, lastVertex)를 바위로 칠하고 병합한다.
+    bool PaintRock(const Guid& layer, int32 lastVertex) noexcept {
+        Array<uint8> weights(TerrainAllocator());
+        const usize width = static_cast<usize>(lastVertex) + 1;
+        if (!weights.TryResize(width * width)) {
+            return false;
+        }
+
+        for (uint8& weight : weights) {
+            weight = 255;
+        }
+
+        {
+            const TerrainVertexRect rect{IntVec2(0, 0), IntVec2(lastVertex, lastVertex)};
+            TerrainDiscardChangeSink discard;
+            auto edit = TerrainWorldEdit::Open(GetWorld(), guid, discard);
+            if (!edit || !edit.Value().Data().WriteWeights(layer, OpsRock, rect, weights.View())) {
+                return false;
+            }
+        }
+
+        return Subsystem().RequestFullMerge(guid, TerrainMergeKind::Weightmap).IsOk() &&
+               MergeWeights();
+    }
+
+    // 예약된 병합을 칠 layer까지 처리한다.
+    bool MergeWeights() noexcept {
+        OpsPaintTable paint;
+        return TerrainWorldMerge::Process(GetWorld(), guid, paint, TerrainTestCollision(),
+                                          GetWorld().Access())
+            .IsOk();
+    }
+
     bool RemoveComponent(IntVec2 key) noexcept {
         const ObjectHandle removed[] = {PartsComponent(GetWorld(), guid, key)};
         TerrainDiscardChangeSink discard;
@@ -121,13 +161,26 @@ struct SculptScene {
 
     // layer의 정점 하나다. 정점을 가진 component가 없으면 0이다.
     uint16 LayerHeight(const Guid& layer, int32 x, int32 y) noexcept {
-        return ReadOne(x, y, [&](const TerrainEditData& data, Span<uint16> out) noexcept {
+        return ReadOne<uint16>(x, y, [&](const TerrainEditData& data, Span<uint16> out) noexcept {
             return data.ReadHeights(layer, {IntVec2(x, y), IntVec2(x, y)}, out);
         });
     }
 
+    // layer의 정점 하나에 칠한 weight다. 정점을 가진 component가 없으면 0이다.
+    uint8 LayerWeight(const Guid& layer, const AssetId& layerInfo, int32 x, int32 y) noexcept {
+        return ReadOne<uint8>(x, y, [&](const TerrainEditData& data, Span<uint8> out) noexcept {
+            return data.ReadWeights(layer, layerInfo, {IntVec2(x, y), IntVec2(x, y)}, out);
+        });
+    }
+
+    uint8 MergedWeight(const AssetId& layerInfo, int32 x, int32 y) noexcept {
+        return ReadOne<uint8>(x, y, [&](const TerrainEditData& data, Span<uint8> out) noexcept {
+            return data.ReadMergedWeights(layerInfo, {IntVec2(x, y), IntVec2(x, y)}, out);
+        });
+    }
+
     uint16 MergedHeight(int32 x, int32 y) noexcept {
-        return ReadOne(x, y, [&](const TerrainEditData& data, Span<uint16> out) noexcept {
+        return ReadOne<uint16>(x, y, [&](const TerrainEditData& data, Span<uint16> out) noexcept {
             return data.ReadMergedHeights({IntVec2(x, y), IntVec2(x, y)}, out);
         });
     }
@@ -142,8 +195,8 @@ struct SculptScene {
     bool ready = false;
 
 private:
-    template <class Read>
-    uint16 ReadOne(int32 x, int32 y, Read&& read) noexcept {
+    template <class Value, class Read>
+    Value ReadOne(int32 x, int32 y, Read&& read) noexcept {
         TerrainDiscardChangeSink discard;
         auto edit =
             TerrainWorldEdit::Open(GetWorld(), guid, {IntVec2(x, y), IntVec2(x, y)}, discard);
@@ -152,10 +205,10 @@ private:
             return 0;
         }
 
-        uint16 value = 0;
-        auto done = read(edit.Value().Data(), Span<uint16>(&value, 1));
+        Value value = 0;
+        auto done = read(edit.Value().Data(), Span<Value>(&value, 1));
         CHECK(done);
-        return done && done.Value().skippedVertices == 0 ? value : uint16{0};
+        return done && done.Value().skippedVertices == 0 ? value : Value{0};
     }
 };
 

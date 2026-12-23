@@ -1,9 +1,11 @@
 // 지형 편집 선택 시험이다(Docs/Design/Terrain 7.8.6절): component 집합, 타일을 걸친 mask 읽기·쓰기,
-// 음수 정점, 이웃과 겹치는 줄, 번호, 할당 실패, 색인에서 빠진 component.
+// 음수 정점, 이웃과 겹치는 줄, 번호, 할당 실패, 색인에서 빠진 component. 칸을 통째로 맞바꾸기는
+// 8.9.6절이다.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Error.h>
@@ -36,6 +38,29 @@ Result<void> WriteOne(TerrainSelection& selection, int32 x, int32 y, float value
     const float values[] = {value};
     const IntVec2 vertex{x, y};
     return selection.WriteRegion(vertex, vertex, values);
+}
+
+constexpr usize TileValues = static_cast<usize>(Quads) * static_cast<usize>(Quads);
+
+// 칸 하나를 채울 값이다. 첫 정점은 0이다.
+bool MakeTile(float scale, Array<float>& out) noexcept {
+    out.Clear();
+    for (usize index = 0; index < TileValues; ++index) {
+        if (!out.TryPushBack(scale * static_cast<float>(index) / static_cast<float>(TileValues))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool IsSameTile(const Array<float>& left, const Array<float>& right) noexcept {
+    bool same = left.Size() == right.Size();
+    for (usize index = 0; same && index < left.Size(); ++index) {
+        same = left[index] == right[index];
+    }
+
+    return same;
 }
 
 } // namespace
@@ -170,6 +195,143 @@ TEST(TerrainSelection_RejectsBadRegions) {
     constexpr int32 Last = NumericLimits<int32>::Max();
     REQUIRE(WriteOne(selection, Last, -Last, 1.0f));
     CHECK(ValueAt(selection, Last, -Last) == 1.0f);
+}
+
+TEST(TerrainSelection_Tiles) {
+    SystemAllocator allocator;
+    TerrainSelection selection(allocator);
+    CHECK(selection.ComponentSizeQuads() == 0);
+    selection.Reset(Quads);
+    CHECK(selection.ComponentSizeQuads() == Quads);
+    Array<IntVec2> tiles(allocator);
+    REQUIRE(tiles.TryPushBack(IntVec2(9, 9)));
+    REQUIRE(selection.RegionTiles(tiles));
+    CHECK(tiles.IsEmpty());
+
+    REQUIRE(WriteOne(selection, Quads, 0, 0.5f));
+    REQUIRE(WriteOne(selection, -1, 0, 0.5f));
+    REQUIRE(WriteOne(selection, 0, -1, 0.5f));
+    REQUIRE(WriteOne(selection, 3, 2, 0.25f));
+    // 다시 0이 된 칸은 없는 것과 같다.
+    REQUIRE(WriteOne(selection, 0, 3 * Quads, 1.0f));
+    REQUIRE(WriteOne(selection, 0, 3 * Quads, 0.0f));
+    REQUIRE(selection.RegionTiles(tiles));
+    REQUIRE(tiles.Size() == 4);
+    CHECK(tiles[0] == IntVec2(0, -1) && tiles[1] == IntVec2(-1, 0));
+    CHECK(tiles[2] == IntVec2(0, 0) && tiles[3] == IntVec2(1, 0));
+
+    Array<float> values(allocator);
+    REQUIRE(selection.CopyTile(IntVec2(0, 0), values));
+    REQUIRE(values.Size() == TileValues);
+    for (usize index = 0; index < TileValues; ++index) {
+        CHECK(values[index] == (index == 2 * Quads + 3 ? 0.25f : 0.0f));
+    }
+
+    REQUIRE(selection.CopyTile(IntVec2(0, 3), values));
+    CHECK(values.IsEmpty());
+    REQUIRE(selection.CopyTile(IntVec2(5, 5), values));
+    CHECK(values.IsEmpty());
+}
+
+TEST(TerrainSelection_SwapTile) {
+    SystemAllocator allocator;
+    TerrainSelection selection(allocator);
+    Array<float> held(allocator);
+    CHECK(selection.SwapTile(IntVec2(0, 0), held).Error() == ErrorCode::NotReady);
+    selection.Reset(Quads);
+    Array<float> first(allocator);
+    Array<float> second(allocator);
+    REQUIRE(MakeTile(1.0f, first) && MakeTile(0.5f, second));
+    const IntVec2 key(-1, 2);
+    REQUIRE(held.TryAppend(first.View()));
+
+    // 0인 칸에 넣으면 쥔 쪽이 빈다.
+    const uint64 start = selection.Revision();
+    REQUIRE(selection.SwapTile(key, held));
+    CHECK(held.IsEmpty());
+    CHECK(selection.Revision() > start && selection.HasAnyRegion());
+    CHECK(ValueAt(selection, -Quads + 1, 2 * Quads) == first[1]);
+    CHECK(ValueAt(selection, -1, 3 * Quads - 1) == first[TileValues - 1]);
+    CHECK(ValueAt(selection, 0, 2 * Quads) == 0.0f);
+
+    // 두 번 바꾸면 처음과 같다.
+    REQUIRE(held.TryAppend(second.View()));
+    REQUIRE(selection.SwapTile(key, held));
+    CHECK(IsSameTile(held, first));
+    REQUIRE(selection.SwapTile(key, held));
+    CHECK(IsSameTile(held, second));
+    Array<float> now(allocator);
+    REQUIRE(selection.CopyTile(key, now));
+    CHECK(IsSameTile(now, first));
+
+    // 빈 배열은 모두 0이다. 모두 0인 값도 같다.
+    held.Clear();
+    REQUIRE(selection.SwapTile(key, held));
+    CHECK(IsSameTile(held, first) && !selection.HasAnyRegion());
+    held.Clear();
+    REQUIRE(held.TryResize(TileValues));
+    REQUIRE(selection.SwapTile(key, held));
+    CHECK(held.IsEmpty() && !selection.HasAnyRegion());
+    const uint64 idle = selection.Revision();
+    REQUIRE(selection.SwapTile(IntVec2(7, 7), held));
+    CHECK(held.IsEmpty() && selection.Revision() == idle);
+
+    // 틀린 값은 둘 다 그대로 둔다.
+    REQUIRE(MakeTile(1.0f, held));
+    REQUIRE(selection.SwapTile(key, held));
+    const uint64 kept = selection.Revision();
+    REQUIRE(held.TryPushBack(0.5f));
+    CHECK(selection.SwapTile(key, held).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(MakeTile(1.0f, held));
+    for (const float bad : {1.5f, -0.5f, platform::PlatformMath::QuietNaN<float>()}) {
+        held[3] = bad;
+        CHECK(selection.SwapTile(key, held).Error() == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(held.Size() == TileValues && selection.Revision() == kept);
+    REQUIRE(selection.CopyTile(key, now));
+    CHECK(IsSameTile(now, first));
+}
+
+// 실패하면 선택도 쥔 값도 그대로다.
+TEST(TerrainSelection_SwapTileAllocationFailures) {
+    SystemAllocator allocator;
+    NFailAllocator failing(allocator);
+    Array<float> first(allocator);
+    Array<float> second(allocator);
+    REQUIRE(MakeTile(1.0f, first) && MakeTile(0.5f, second));
+    for (const bool isFilled : {false, true}) {
+        bool swapped = false;
+        for (uint64 attempt = 1; attempt < MaxAttempts && !swapped; ++attempt) {
+            TerrainSelection selection(failing);
+            selection.Reset(Quads);
+            Array<float> held(failing);
+            if (isFilled) {
+                REQUIRE(held.TryAppend(first.View()));
+                REQUIRE(selection.SwapTile(IntVec2(0, 0), held));
+            }
+
+            REQUIRE(held.TryAppend(second.View()));
+            const uint64 start = selection.Revision();
+            failing.FailOnAttempt(attempt);
+            const Result<void> result = selection.SwapTile(IntVec2(0, 0), held);
+            failing.DisableFailure();
+            swapped = result.IsOk();
+            Array<float> now(allocator);
+            REQUIRE(selection.CopyTile(IntVec2(0, 0), now));
+            if (swapped) {
+                CHECK(IsSameTile(now, second));
+                CHECK(isFilled ? IsSameTile(held, first) : held.IsEmpty());
+                continue;
+            }
+
+            CHECK(result.Error() == ErrorCode::OutOfMemory);
+            CHECK(isFilled ? IsSameTile(now, first) : now.IsEmpty());
+            CHECK(IsSameTile(held, second) && selection.Revision() == start);
+        }
+
+        CHECK(swapped);
+    }
 }
 
 TEST(TerrainSelection_AllocationFailures) {

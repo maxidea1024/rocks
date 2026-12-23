@@ -6,6 +6,7 @@
 #include "../TerrainToolsLog.h"
 #include "TerrainLayerSoftness.h"
 #include "TerrainSculptAccess.h"
+#include "TerrainStrokeValues.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Containers/Array.h>
@@ -16,10 +17,8 @@
 #include <Core/Move.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainHeightCodec.h>
-#include <Terrain/World/TerrainInfo.h>
-#include <Terrain/World/TerrainWorldSubsystem.h>
+#include <Terrain/World/TerrainMergeKind.h>
 #include <TerrainTools/Brush/TerrainBrushValues.h>
-#include <TerrainTools/Brush/TerrainCircleBrush.h>
 #include <TerrainTools/Edit/TerrainEditData.h>
 #include <TerrainTools/Sculpt/TerrainLayerHeights.h>
 #include <TerrainTools/Sculpt/TerrainSculpt.h>
@@ -63,44 +62,23 @@ Result<IntRect> TerrainSculptStroke::Apply(World& world, const TerrainSculptValu
         return ApplyResult::Failure(checked.Error());
     }
 
-    // 위 검사가 subsystem과 지형이 있음을 확인했다.
-    const Optional<TerrainBrushSpace> space =
-        TerrainBrushSpace::Of(*world.GetSubsystem<TerrainWorldSubsystem>(), terrainGuid_);
-    if (!space) {
-        return ApplyResult::Failure(ErrorCode::NotFound);
+    TerrainStrokeValues stroke;
+    if (auto made = stroke.Evaluate(world, terrainGuid_, values, brush, positions, true); !made) {
+        return ApplyResult::Failure(made.Error());
     }
 
-    const double spacing = space->VertexSpacing();
-    if (!(spacing > 0.0)) {
-        return ApplyResult::Failure(ErrorCode::InvalidArgument);
-    }
-
-    TerrainCircleBrush circle;
-    circle.radius = static_cast<float>(static_cast<double>(values.brushRadius) / spacing);
-    circle.falloff = values.brushFalloff;
-    circle.shape = values.brushShape;
-    TerrainBrushValues amounts;
-    if (auto evaluated = brush.Evaluate(circle, positions, *space, amounts); !evaluated) {
-        return ApplyResult::Failure(evaluated.Error());
-    }
-
-    if (values.usesRegion) {
-        if (auto masked = amounts.ApplyMask(space->info->Selection(), values.invertsRegion);
-            !masked) {
-            return ApplyResult::Failure(masked.Error());
-        }
-    }
-
-    if (amounts.IsEmpty()) {
+    if (stroke.amounts.IsEmpty()) {
         return ApplyResult::Success(IntRect{});
     }
 
-    auto changed = ApplyBrush(world, values, *space, amounts, positions, seconds, sink);
+    auto changed =
+        ApplyBrush(world, values, *stroke.space, stroke.amounts, positions, seconds, sink);
     if (!changed || changed.Value().IsEmpty()) {
         return changed;
     }
 
-    if (auto requested = TerrainSculptAccess::RequestMerges(world, terrainGuid_, changed.Value());
+    if (auto requested = TerrainSculptAccess::RequestMerges(world, terrainGuid_, changed.Value(),
+                                                            TerrainMergeKind::Heightmap);
         !requested) {
         return SculptFailed(terrainGuid_, "request the merge of a changed component",
                             requested.Error());

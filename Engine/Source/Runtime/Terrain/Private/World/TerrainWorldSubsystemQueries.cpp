@@ -343,7 +343,8 @@ Optional<double> TerrainWorldSubsystem::HeightAtLocation(const Guid& terrainGuid
 Optional<TerrainWorldRayHit> TerrainWorldSubsystem::RayCast(const Guid& terrainGuid,
                                                             const Vec3d& worldOrigin,
                                                             const Vec3d& worldDirection,
-                                                            double maxDistance) noexcept {
+                                                            double maxDistance,
+                                                            TerrainRayHoles holes) noexcept {
     TerrainInfo* info = FindMutableInfo(terrainGuid);
     if (info == nullptr) {
         return NullOpt;
@@ -367,7 +368,7 @@ Optional<TerrainWorldRayHit> TerrainWorldSubsystem::RayCast(const Guid& terrainG
 
     // 아핀 변환은 ray 매개변수 t를 바꾸지 않는다(world 점 = frame(로컬 원점 + t · 로컬 방향)).
     const Optional<TerrainRayHit> hit =
-        query->RayCast(origin.Value(), direction.Value(), maxDistance, frame->scale);
+        query->RayCast(origin.Value(), direction.Value(), maxDistance, frame->scale, holes);
     if (!hit) {
         return NullOpt;
     }

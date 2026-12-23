@@ -33,7 +33,8 @@ Result<void> TerrainSculptAccess::Check(World& world, const Guid& terrainGuid,
 }
 
 Result<void> TerrainSculptAccess::RequestMerges(World& world, const Guid& terrainGuid,
-                                                const IntRect& changed) noexcept {
+                                                const IntRect& changed,
+                                                TerrainMergeKind kind) noexcept {
     auto* subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
     ROCKS_ASSERT(subsystem != nullptr);
     const TerrainInfo* info = subsystem->FindInfo(terrainGuid);
@@ -49,8 +50,7 @@ Result<void> TerrainSculptAccess::RequestMerges(World& world, const Guid& terrai
                 continue;
             }
 
-            if (auto requested =
-                    subsystem->RequestMerge(terrainGuid, component, TerrainMergeKind::Heightmap);
+            if (auto requested = subsystem->RequestMerge(terrainGuid, component, kind);
                 !requested) {
                 return Result<void>::Failure(requested.Error());
             }

@@ -10,6 +10,7 @@
 #include <Core/Error.h>
 #include <Core/Guid.h>
 #include <Core/Move.h>
+#include <Terrain/World/TerrainMergeKind.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainTools/Sculpt/TerrainLayerHeights.h>
 #include <TerrainTools/World/TerrainBrushSpace.h>
@@ -76,7 +77,8 @@ Result<IntRect> AddTerrainRamp(World& world, const Guid& terrainGuid, const Guid
     }
 
     if (!changed.IsEmpty()) {
-        if (auto requested = TerrainSculptAccess::RequestMerges(world, terrainGuid, changed);
+        if (auto requested = TerrainSculptAccess::RequestMerges(world, terrainGuid, changed,
+                                                                TerrainMergeKind::Heightmap);
             !requested) {
             return RampFailed(terrainGuid, "request the merge of a changed component",
                               requested.Error());

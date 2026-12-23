@@ -101,7 +101,7 @@ public:
     // EditLayer()를 도구로 고칠 수 있는지다(CheckTerrainToolLayer). layer가 없으면 NotFound다.
     Result<TerrainEditLayerRefusal> CheckEditLayer() const noexcept;
 
-    // ray가 처음 만나는 지형 표면의 자리다. 구멍은 지나간다.
+    // ray가 처음 만나는 지형 표면의 자리다. 구멍도 표면이다.
     Optional<TerrainToolHit> HitSurface(const Ray<double>& ray) noexcept;
     // 지형 표면과 더할 수 있는 칸 가운데 가까운 쪽의 자리다. 앞에 있는 지형에 가린 칸은 맞지
     // 않는다.

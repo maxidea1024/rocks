@@ -367,6 +367,8 @@ TEST(Terrain_WorldQueryHolesFollowTheHoleLayer) {
     const Vec3d down(0.0, 0.0, -1.0);
     auto above = [](double x, double y) noexcept { return Vec3d(x, y, TerrainQueryRayHeight); };
     CHECK(!subsystem->RayCast(guid, above(1.5, 1.25), down, TerrainQueryFarDistance));
+    CHECK(subsystem->RayCast(guid, above(1.5, 1.25), down, TerrainQueryFarDistance,
+                             TerrainRayHoles::Solid));
     CHECK(subsystem->RayCast(guid, above(3.5, 1.25), down, TerrainQueryFarDistance));
     CHECK(subsystem->RayCast(guid, above(4.5, 1.75), down, TerrainQueryFarDistance));
     const Optional<double> inHole = subsystem->SampleHeightAt(guid, 1.5, 1.25);

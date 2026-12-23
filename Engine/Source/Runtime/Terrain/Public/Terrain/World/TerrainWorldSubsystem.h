@@ -14,6 +14,7 @@
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <Terrain/Query/TerrainHeightfieldSource.h>
+#include <Terrain/Query/TerrainRayHoles.h>
 #include <Terrain/Render/TerrainLodConsoleValues.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/World/TerrainInfo.h>
@@ -250,10 +251,11 @@ public:
     Optional<double> HeightAtLocation(const Guid& terrainGuid, const Vec3d& worldLocation) noexcept;
 
     // world ray worldOrigin + t · worldDirection(t ∈ [0, maxDistance])과 가장 가까운 지형
-    // 삼각형의 교차다. 양면이고 구멍 칸은 지나간다. maxDistance는 +Inf일 수 있다. frame 역변환이
-    // 안 되면 Warning과 비움.
-    Optional<TerrainWorldRayHit> RayCast(const Guid& terrainGuid, const Vec3d& worldOrigin,
-                                         const Vec3d& worldDirection, double maxDistance) noexcept;
+    // 삼각형의 교차다. 양면이고 구멍 칸은 holes대로 지나가거나 막힌다. maxDistance는 +Inf일 수
+    // 있다. frame 역변환이 안 되면 Warning과 비움.
+    Optional<TerrainWorldRayHit>
+    RayCast(const Guid& terrainGuid, const Vec3d& worldOrigin, const Vec3d& worldDirection,
+            double maxDistance, TerrainRayHoles holes = TerrainRayHoles::PassThrough) noexcept;
 
     // 점(지형 정점 공간)의 칠 weight(0–1)다: 칸 네 정점 weight의 쌍선형 보간(UE
     // GetLayerWeightAtLocation). 그 component에 그 layer가 없으면 0, 점을 가진 component가 없으면

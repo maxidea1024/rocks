@@ -15,6 +15,7 @@
 #include <Terrain/Actors/Terrain.h>
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
 #include <Terrain/EditLayers/TerrainEditLayer.h>
+#include <Terrain/Query/TerrainRayHoles.h>
 #include <Terrain/TerrainHeightCodec.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainWorldRayHit.h>
@@ -155,8 +156,10 @@ Optional<TerrainToolHit> TerrainToolTarget::HitSurface(const Ray<double>& ray) n
         return {};
     }
 
-    const auto hit = subsystem->RayCast(terrainGuid_, ray.origin, ray.direction,
-                                        platform::PlatformMath::Infinity<double>());
+    // 구멍을 지나가면 구멍 위에서 붓이 사라져 다시 메울 수 없다.
+    const auto hit =
+        subsystem->RayCast(terrainGuid_, ray.origin, ray.direction,
+                           platform::PlatformMath::Infinity<double>(), TerrainRayHoles::Solid);
     if (!hit) {
         return {};
     }
