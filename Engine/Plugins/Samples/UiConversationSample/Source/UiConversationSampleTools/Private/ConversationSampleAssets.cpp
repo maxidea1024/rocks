@@ -11,6 +11,7 @@
 #include <UiConversationSample/DialogueScreen.generated.h>
 #include <UiSampleContent/WidgetAssetBuilder.h>
 #include <UiWidget/Controls/ButtonWidget.generated.h>
+#include <UiWidget/Core/UserWidget.generated.h>
 #include <UiWidget/Layout/BorderWidget.generated.h>
 #include <UiWidget/Layout/HorizontalBoxWidget.generated.h>
 #include <UiWidget/Layout/SizeBoxWidget.generated.h>

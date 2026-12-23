@@ -10,7 +10,6 @@
 
 namespace rocks::ui {
 
-class RichTextBlockWidget;
 class UiTimer;
 
 } // namespace rocks::ui
@@ -25,6 +24,8 @@ namespace rocks::conversation_sample {
 //   앱 프레임 타이머를 걸고, 화면이 활성이 아니면 멈춘다.
 // - 확인(ConversationContinueActionId)은 드러내는 중이면 끝까지 드러내고, 선택지가 있으면 고른
 //   선택지를 따르고, 없으면 다음 대사로 간다. 끝이면 화면을 닫는다.
+// - 화면이 초점을 받을 수 있고(생성자가 focusable·Visible로 정한다) 선택지가 없는 대사에서는
+//   화면이 초점을 가진다. 뒤에 있는 것은 마우스를 받지 않는다.
 // - 선택지는 본문이 다 드러난 뒤 보이고 첫 항목을 골라 초점을 준다. 마우스 누름도 확인과 같다.
 // 화면은 활성인 동안 입력 context ConversationInputContextId를 플레이어에 넣는다(올리는 쪽이 그
 // 에셋을 상주시킨다 — Screen::SetInputMapping). 대사 시작·끝까지 드러냄·선택·끝마다

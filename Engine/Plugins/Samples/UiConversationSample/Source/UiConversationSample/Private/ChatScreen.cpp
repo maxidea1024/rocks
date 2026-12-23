@@ -191,6 +191,7 @@ bool ChatScreen::Send() noexcept {
 
         const StringView message = TrimMessage(value.GetText());
         if (message.IsEmpty()) {
+            Log::Info(LogChat, "Nothing to send, the message is empty");
             return false;
         }
 

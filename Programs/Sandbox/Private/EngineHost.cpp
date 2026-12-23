@@ -374,6 +374,11 @@ public:
         return hudReadyExitRequested_;
     }
 
+    // 준비된 프레임에 대화 견본을 열지 못했는가다(실행 실패).
+    bool ConversationFailed() const noexcept {
+        return conversationFailed_;
+    }
+
     uint64 HudReadyFrame() const noexcept {
         return hudReadyFrame_;
     }
@@ -708,9 +713,12 @@ private:
                     "The HUD action bar is ready at frame {Frame}: {Entries} entries, {Icons} "
                     "icons shown",
                     pumped_, state.Value().entries, state.Value().iconsShown);
-                if (options_.conversationWhenReady) {
-                    // 원인은 OpenConversation이 Error로 남긴다.
-                    (void)hud_->OpenConversation();
+                if (options_.conversationWhenReady && !hud_->OpenConversation()) {
+                    // 원인은 OpenConversation이 Error로 남긴다. 견본 없는 화면을 찍지 않고 끝낸다.
+                    conversationFailed_ = true;
+                    hudReadyExitRequested_ = true;
+                    engine.RequestExit();
+                    return;
                 }
             } else if (pumped_ == options_.hudReadyDeadline && !hudReadyWarned_) {
                 hudReadyWarned_ = true;
@@ -822,6 +830,7 @@ private:
     uint64 hudReadyFrame_ = 0;
     uint64 hudReadyExitFrame_ = 0;
     bool hudReadyExitRequested_ = false;
+    bool conversationFailed_ = false;
     bool hudReadyWarned_ = false;
     input::InputState input_;
     // 게임 HUD(선택)와 게임 입력 거르기, 그 결과 버퍼다.
@@ -1688,6 +1697,10 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 
     if (capturing && !WriteScreenCapture(allocator, screenHost.Get(), options.capturePath)) {
+        exitCode = 1;
+    }
+
+    if (bridge.ConversationFailed()) {
         exitCode = 1;
     }
 
@@ -4064,9 +4077,11 @@ constexpr const char* const DialogueShotInjections[] = {"4:South", "10:South", "
 // 채팅: 쓰다 만 글자를 보내기 버튼으로 보내고, 빈 입력란에서 한 번 더 눌러도 보내지 않으며, 닫는다.
 constexpr const char* const ChatFlowInjections[] = {"4:DPadRight", "10:South", "16:DPadRight",
                                                     "22:South", "30:East"};
-constexpr StringView ChatFlowLines[] = {"[Info][ConversationSample] Chat opened with 3 messages",
-                                        "[Info][ConversationSample] Message sent, 4 messages",
-                                        "[Info][ConversationSample] Chat closed with 4 messages"};
+constexpr StringView ChatFlowLines[] = {
+    "[Info][ConversationSample] Chat opened with 3 messages",
+    "[Info][ConversationSample] Message sent, 4 messages",
+    "[Info][ConversationSample] Nothing to send, the message is empty",
+    "[Info][ConversationSample] Chat closed with 4 messages"};
 constexpr const char* const ChatShotInjections[] = {"4:DPadRight", "10:South"};
 // 자막: 이어지는 두 줄, 밀리는 낮은 우선순위(2 → 3), 함께 보이는 다른 종류(4), 뜨지 않는 5번이다.
 constexpr StringView SubtitleFlowLines[] = {

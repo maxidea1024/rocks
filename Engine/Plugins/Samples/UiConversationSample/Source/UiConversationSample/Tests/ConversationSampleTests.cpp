@@ -1,5 +1,4 @@
-#include "../../../../../../../Core/Source/Runtime/Config/Tests/ConfigTestSupport.h"
-
+#include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Engine/Engine.h>
 #include <EngineAudio/AudioEngineSettings.h>

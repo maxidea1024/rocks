@@ -26,9 +26,11 @@
 #include <UiCore/TextInputContext.h>
 #include <UiCore/TextInputService.h>
 #include <UiFramework/Application/Application.h>
+#include <UiScreens/Screen.generated.h>
 #include <UiScreens/ScreenContainer.h>
 #include <UiWidget/Controls/ButtonWidget.generated.h>
 #include <UiWidget/Core/UserWidget.generated.h>
+#include <UiWidget/Core/Widget.generated.h>
 #include <UiWidget/Core/WidgetCompileDiagnostic.h>
 #include <UiWidget/Core/WidgetTemplate.h>
 #include <UiWidget/Core/WidgetTemplateLibrary.h>
@@ -437,7 +439,10 @@ TEST(UiConversationContent_DialogueRevealsAndBranches) {
     CHECK(dialogue.CurrentLine() == 4);
     CHECK(list.GetVisibility() == ui::Visibility::Collapsed);
     REQUIRE(bench.Frame());
+    // 선택지가 없는 대사에서는 화면이 초점을 가진다.
     CHECK(!bench.HasFocus(DialogueChoicesName));
+    CHECK(dialogue.CachedElement());
+    CHECK(bench.app->GetFocus(ScreenUser) == dialogue.CachedElement());
 
     // 끝에서 확인하면 화면이 닫힌다.
     CHECK(dialogue.Continue());
@@ -461,7 +466,9 @@ TEST(UiConversationContent_DialogueInstantAndBadScript) {
     DialogueScreen& dialogue = *screen.Value().Get().Value();
     ConversationScript& source = *lines.Value().Get().Value();
     REQUIRE(dialogue.SetRevealMilliseconds(0));
+    // 프레임을 기다리지 않는다.
     REQUIRE(dialogue.Start(source));
+    CHECK(!dialogue.IsRevealing());
     REQUIRE(bench.Push());
     REQUIRE(bench.Frame(0.001));
     CHECK(!dialogue.IsRevealing());

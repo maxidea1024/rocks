@@ -284,7 +284,7 @@ public abstract class TestsModule : ModuleRules
             "UiInventorySample", "UiScreens", "InputActions"],
         // The conversation sample tests drive the reel through a real World subtitle list (Docs/Design/UiToolkit/53-Ut6Completion/
         // 53.09-Uh4Design.ko.md section 53.9.6, UH4d), and the command tests open the written screens with a stand-in text shaper.
-        ["UiConversationSample"] = ["WorldTestFixtures", "World", "EngineAudio", "ToolElements", "UiWidget", "UiScreens"],
+        ["UiConversationSample"] = ["ConfigTestFixtures", "World", "EngineAudio"],
         ["UiConversationSampleTools"] = ["AssetCommandlets", "AssetTestFixtures", "CoreTypeBindings", "Curves", "ToolElements", "UiAssetTools", "UiWidget",
             "UiConversationSample", "UiScreens", "InputActions"],
         // The validate command and cook processor tests run the command and the cooker in process (AssetCommandlets/Tests).

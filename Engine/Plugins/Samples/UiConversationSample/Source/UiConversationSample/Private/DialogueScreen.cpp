@@ -43,6 +43,9 @@ Result<ConversationLine> CloneLine(const ConversationLine& line, Allocator& allo
 
 DialogueScreen::DialogueScreen(Allocator& allocator) noexcept
     : ui::Screen(allocator), lines_(allocator) {
+    // 선택지가 없는 대사에서 화면이 초점을 가진다(보이는 focusable만 초점 후보다).
+    SetFocusable(true);
+    InitDefaultVisibility(ui::WidgetVisibility::Visible);
 }
 
 DialogueScreen::~DialogueScreen() = default;
@@ -314,6 +317,11 @@ Result<void> DialogueScreen::ShowLine(int32 line) noexcept {
     elapsed_ = 0;
     revealing_ = true;
     Log::Info(LogDialogue, "Line {Line} started", line);
+    if (revealMilliseconds_ <= 0) {
+        FinishReveal(false);
+        return Result<void>::Success();
+    }
+
     StartRevealTimer();
     return Result<void>::Success();
 }
