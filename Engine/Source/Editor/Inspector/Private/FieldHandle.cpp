@@ -20,6 +20,12 @@ const FieldSchema* FieldHandle::Field() const noexcept {
     return source_ != nullptr ? source_->FieldOf(key_) : nullptr;
 }
 
+Result<void> FieldHandle::PathMetas(Array<const FieldEditorMeta*>& out) const noexcept {
+    out.Clear();
+    return source_ != nullptr ? source_->PathMetasOf(key_, out)
+                              : Result<void>::Failure(ErrorCode::NotFound);
+}
+
 ValueType FieldHandle::Type() const noexcept {
     return source_ != nullptr ? source_->TypeOf(key_) : ValueType{};
 }
@@ -50,6 +56,31 @@ Result<CommandResult> FieldHandle::SetOptional(bool set) const noexcept {
 
 Result<CommandResult> FieldHandle::SetInstancedType(TypeId type) const noexcept {
     return source_ != nullptr ? source_->SetInstancedType(key_, type) : NoSource();
+}
+
+Result<void> FieldHandle::PlatformChoices(Array<String>& out) const noexcept {
+    if (source_ == nullptr) {
+        out.Clear();
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->PlatformChoices(key_, out);
+}
+
+bool FieldHandle::CanAddPlatform() const noexcept {
+    return source_ != nullptr && source_->CanAddPlatform(key_);
+}
+
+bool FieldHandle::CanRemovePlatform() const noexcept {
+    return source_ != nullptr && source_->CanRemovePlatform(key_);
+}
+
+Result<CommandResult> FieldHandle::AddPlatform(StringView platform) const noexcept {
+    return source_ != nullptr ? source_->AddPlatform(key_, platform) : NoSource();
+}
+
+Result<CommandResult> FieldHandle::RemovePlatform() const noexcept {
+    return source_ != nullptr ? source_->RemovePlatform(key_) : NoSource();
 }
 
 Result<void> FieldHandle::StructChoices(Array<InspectorTypeChoice>& out) const noexcept {

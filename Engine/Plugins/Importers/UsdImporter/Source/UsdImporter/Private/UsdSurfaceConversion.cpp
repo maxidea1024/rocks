@@ -88,29 +88,7 @@ struct Reader {
     Array<StringView> images;
     Array<TextureUse> textures;
 
-    Result<void> Images() noexcept {
-        for (const auto& mat : layer.surface.materials) {
-            for (const auto& shader : mat.shaders) {
-                auto file = Text(shader.attributes, "inputs:file");
-                if (Text(shader.attributes, "info:id") != "UsdUVTexture" || file.IsEmpty()) {
-                    continue;
-                }
-                bool found = false;
-                for (auto existing : images) {
-                    found |= existing == file;
-                }
-
-                if (!found) {
-                    if (auto added = images.TryPushBack(file); !added) {
-                        return added;
-                    }
-                }
-            }
-        }
-
-        return Result<void>::Success();
-    }
-
+    // 그림 원본이 없으면(없어도 되는 외부 파일 — MeshEditor 10.12절 6) 성공이고 null이다.
     Result<ObjectHandle> Texture(const Shader& shader, bool srgb) noexcept {
         using Out = Result<ObjectHandle>;
         const auto file = Text(shader.attributes, "inputs:file");
@@ -166,7 +144,7 @@ struct Reader {
             }
         }
 
-        return Out::Failure(ErrorCode::NotFound);
+        return Out::Success(ObjectHandle{});
     }
 
     Result<void> Sample(const BoundMaterial& mat, const Connection& connection,
@@ -237,6 +215,27 @@ struct Reader {
             return UnsupportedUsd();
         }
 
+        auto output = Texture(*connection.shader, srgb);
+        if (!output) {
+            return Result<void>::Failure(output.Error());
+        }
+
+        if (output.Value().IsNull()) {
+            // 그림이 없으면 셰이더의 fallback 출력이고, 그것도 없으면 연결하지 않은 입력과 같다.
+            const auto* fallback = Find(attrs, "inputs:fallback");
+            if (fallback != nullptr && fallback->components != 4) {
+                return InvalidUsd();
+            }
+
+            if (fallback != nullptr) {
+                input.factor = {fallback->numbers[first],
+                                fallback->numbers[input.vector ? 1 : first],
+                                fallback->numbers[input.vector ? 2 : first]};
+            }
+
+            return Result<void>::Success();
+        }
+
         const auto* scale = Find(attrs, "inputs:scale");
         const auto* bias = Find(attrs, "inputs:bias");
         if ((scale && scale->components != 4) || (bias && bias->components != 4)) {
@@ -249,11 +248,6 @@ struct Reader {
         if (bias) {
             input.bias = {bias->numbers[first], bias->numbers[input.vector ? 1 : first],
                           bias->numbers[input.vector ? 2 : first]};
-        }
-
-        auto output = Texture(*connection.shader, srgb);
-        if (!output) {
-            return Result<void>::Failure(output.Error());
         }
 
         input.texture = output.Value();
@@ -352,11 +346,35 @@ struct Reader {
 
 } // namespace
 
+Result<void> CollectImages(const SurfaceLayer& surface, Array<StringView>& images) noexcept {
+    for (const auto& mat : surface.materials) {
+        for (const auto& shader : mat.shaders) {
+            auto file = Text(shader.attributes, "inputs:file");
+            if (Text(shader.attributes, "info:id") != "UsdUVTexture" || file.IsEmpty()) {
+                continue;
+            }
+
+            bool found = false;
+            for (auto existing : images) {
+                found |= existing == file;
+            }
+
+            if (!found) {
+                if (auto added = images.TryPushBack(file); !added) {
+                    return added;
+                }
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> CreateFaceMaterials(Layer& layer, Span<const AssetImportSource> sources,
                                  InterchangeMesh& mesh) noexcept {
     auto& allocator = mesh.source.GetAllocator();
     Reader reader{mesh, layer, sources, Array<StringView>(allocator), Array<TextureUse>(allocator)};
-    if (auto read = reader.Images(); !read) {
+    if (auto read = CollectImages(layer.surface, reader.images); !read) {
         return read;
     }
 

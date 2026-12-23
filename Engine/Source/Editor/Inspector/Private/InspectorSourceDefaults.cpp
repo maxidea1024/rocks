@@ -57,13 +57,15 @@ void InspectorSource::MarkResettable() noexcept {
             node.kind == InspectorNodeKind::Value || node.kind == InspectorNodeKind::Struct ||
             node.kind == InspectorNodeKind::Container || node.kind == InspectorNodeKind::Optional ||
             node.kind == InspectorNodeKind::Instanced;
-        if (!kindOk || node.field == nullptr || node.element != InspectorNoElement) {
+        // 플랫폼 덮어쓰기 행은 되돌리기가 없다(머리 행이 덮어쓰기까지 되돌린다 — 29장 ST6d8).
+        if (!kindOk || node.field == nullptr || node.element != InspectorNoElement ||
+            node.platformOverride) {
             continue;
         }
 
         // 저장 차이 단위다: 선택자 없는 필드 단계이고 조상 필드가 모두 비Atomic 단일 struct다.
-        const PropertyPath path = table_.PathOf(node);
-        bool unit = true;
+        const PropertyPath path = table_.FieldPathOf(node);
+        bool unit = !node.insideAtomic;
         for (const PathStep& step : path.steps) {
             unit = unit && step.selector == PathSelector::None;
         }
@@ -73,6 +75,11 @@ void InspectorSource::MarkResettable() noexcept {
             const InspectorNode& owner = table_.nodes[parent];
             if (owner.field == nullptr) {
                 continue;
+            }
+
+            if (owner.insideAtomic) {
+                unit = false;
+                break;
             }
 
             if (owner.kind != InspectorNodeKind::Struct || owner.element != InspectorNoElement) {
@@ -106,7 +113,7 @@ void InspectorSource::ReadEditGate() noexcept {
                     continue;
                 }
 
-                InspectorEditState state = editGate_->EditState(target, table_.PathOf(node));
+                InspectorEditState state = editGate_->EditState(target, table_.FieldPathOf(node));
                 node.gateReadOnly = node.gateReadOnly || state.readOnly;
                 if (node.gateNote.IsEmpty() && !state.note.IsEmpty()) {
                     node.gateNote = Move(state.note);
@@ -133,7 +140,7 @@ void InspectorSource::ReadDefaults() noexcept {
             for (const ObjectHandle target : TargetsOf(group)) {
                 for (InspectorNode& node : table_.nodes) {
                     if (node.group == group && node.resettable && !node.differs) {
-                        node.differs = defaults_->Differs(target, table_.PathOf(node));
+                        node.differs = defaults_->Differs(target, table_.FieldPathOf(node));
                     }
                 }
             }
@@ -174,7 +181,7 @@ void InspectorSource::ReadDefaults() noexcept {
 
             for (InspectorNode& node : table_.nodes) {
                 if (node.group == group && node.resettable && !node.differs) {
-                    node.differs = ChangedFieldsTouch(changed.View(), table_.PathOf(node));
+                    node.differs = ChangedFieldsTouch(changed.View(), table_.FieldPathOf(node));
                 }
             }
         }
@@ -201,13 +208,13 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
         return;
     }
 
-    if (defaults_ != nullptr && !IsReadOnlyNode(*node) && !node->unreadable && dragKey_ == 0) {
+    if (defaults_ != nullptr && !RefusesWrite(*node) && !node->unreadable && dragKey_ == 0) {
         if (!node->differs) {
             return;
         }
 
         // hook이 값을 되돌리고(편집 기록 밖일 수 있다) 원본은 값을 다시 읽는다.
-        if (auto reset = defaults_->Reset(TargetsOf(*node), table_.PathOf(*node)); !reset) {
+        if (auto reset = defaults_->Reset(TargetsOf(*node), table_.FieldPathOf(*node)); !reset) {
             Log::Warning(LogInspector, "The Inspector could not reset {Field} ({Error})",
                          node->persistId.View(), ErrorCodeName(reset.Error()));
         }
@@ -216,7 +223,7 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
         return;
     }
 
-    if (!CanEdit() || IsReadOnlyNode(*node) || node->unreadable || dragKey_ != 0) {
+    if (!CanEdit() || RefusesWrite(*node) || node->unreadable || dragKey_ != 0) {
         Log::Warning(LogInspector, "The Inspector could not reset {Field} ({Error})",
                      node->persistId.View(),
                      ErrorCodeName(dragKey_ != 0 ? ErrorCode::Busy : ErrorCode::PermissionDenied));
@@ -237,7 +244,7 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
     }
 
     const CommandResult result = commands_->ResetToDefault(
-        Header(readRevision_, 0), TargetsOf(*node), table_.PathOf(*node), title.View());
+        Header(readRevision_, 0), TargetsOf(*node), table_.FieldPathOf(*node), title.View());
     // 다시 읽기(AfterCommand)는 표를 다시 짓지 않아 node가 유효하다 — 원소 수·모양이 바뀌었으면
     // 그 뒤에 짓는다(격자가 hook 뒤 Refresh한다).
     AfterCommand(*node, result, "reset");
@@ -292,6 +299,7 @@ void InspectorSource::WarnPasteText(const InspectorNode& node, StringView text,
 }
 
 bool InspectorSource::CanCopy(uint64 key) const noexcept {
+    const CustomCall call(*this);
     // 사용자 정의 행은 배치의 복사 동작이다(29장 ST6d4 — 클립보드도 배치 몫).
     if (const InspectorLayoutBuilder::Custom* custom = CustomOf(key); custom != nullptr) {
         if (!custom->row.copy.IsBound()) {
@@ -303,7 +311,6 @@ bool InspectorSource::CanCopy(uint64 key) const noexcept {
             return true;
         }
 
-        const CustomCall call(*this);
         return custom->row.canCopy.Execute();
     }
 
@@ -322,6 +329,7 @@ bool InspectorSource::CanCopy(uint64 key) const noexcept {
 }
 
 bool InspectorSource::CanPaste(uint64 key) const noexcept {
+    const CustomCall call(*this);
     if (const InspectorLayoutBuilder::Custom* custom = CustomOf(key); custom != nullptr) {
         if (!custom->row.paste.IsBound()) {
             return false;
@@ -331,7 +339,6 @@ bool InspectorSource::CanPaste(uint64 key) const noexcept {
             return true;
         }
 
-        const CustomCall call(*this);
         return custom->row.canPaste.Execute();
     }
 
@@ -388,6 +395,7 @@ Result<void> InspectorSource::CopyText(uint64 key, String& out) const noexcept {
 }
 
 void InspectorSource::OnCopy(uint64 key) noexcept {
+    const CustomCall call(*this);
     if (const InspectorLayoutBuilder::Custom* custom = CustomOf(key); custom != nullptr) {
         if (!CanCopy(key)) {
             Log::Warning(LogInspector, "The Inspector row {Tag} cannot be copied",
@@ -395,7 +403,6 @@ void InspectorSource::OnCopy(uint64 key) noexcept {
             return;
         }
 
-        const CustomCall call(*this);
         custom->row.copy.Execute();
         return;
     }
@@ -420,11 +427,14 @@ void InspectorSource::OnCopy(uint64 key) noexcept {
 }
 
 void InspectorSource::OnPaste(uint64 key) noexcept {
-    if (const InspectorLayoutBuilder::Custom* custom = CustomOf(key);
-        custom != nullptr && CanPaste(key)) {
+    {
+        // 필드 붙여넣기는 이 구간 밖이다(그 알림의 다시 짓기를 미루지 않는다).
         const CustomCall call(*this);
-        custom->row.paste.Execute();
-        return;
+        if (const InspectorLayoutBuilder::Custom* custom = CustomOf(key);
+            custom != nullptr && CanPaste(key)) {
+            custom->row.paste.Execute();
+            return;
+        }
     }
 
     if (!CanPaste(key)) {

@@ -1,12 +1,12 @@
 # 메시 편집기(MeshEditor) 설계
 
-기준일: 2026-12-19, 개정 11. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
+기준일: 2026-12-23, 개정 27. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
 
 기준은 UE 5.8 `ED/StaticMeshEditor`·`ED/SkeletalMeshEditor`(Persona 위)·`ED/ClothPainter`다. 목표는 UE와 같은 수준으로 메시를 살펴보고 고칠 수 있는 편집기다. 축소하지 않고 단계로 나눈다. 천 패널(천 시뮬레이션 CX9d — 요청 CXR4)이 이 문서의 첫 구현 목표다. 맡을 세션이 없어 물리 세션이 쓴다(2026-12-18 사용자).
 
-UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어는 [MaterialEditor](../MaterialEditor/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
+UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어는 [MaterialEditor](../MaterialEditor/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **설계(개정 11)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7 끝, 다음은 MXR8(Strata 29장 ST6d5 공개 에셋 칸 — 확인 뒤 구현) → MX2b1이다.
+상태: **구현 중(개정 27)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1–MX2b4(Details — 슬롯·LOD 섹션 행·LOD Picker·LOD 설정 행·텍스처 메뉴)와 MXR12(플랫폼별 값 칸), MX2c1–MX2c3(LOD Settings·Apply Changes·닫기 물음·Remove LOD, MXR13·MXR14), MX2d1·MX2d2(에디터 메시 임포터 등록·원본 미리 보기, 제자리 재임포트)는 구현했다. MX2c4는 메시 축소기를 기다린다.
 
 ## 장
 
@@ -20,6 +20,8 @@ UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어
 | [06-MX1Frame](06-MX1Frame.ko.md) | MX1 세부: `EditorMesh` 모듈·공개 이름·종류 옮기기·편집기 등록·명령 셋 뼈대·창 내용(Details·Viewport 자리 글·UE 배치)·self-check·셸 self-test·시험 |
 | [07-MX2Details](07-MX2Details.ko.md) | MX2 세부: 단계 MX2a–MX2d, MX2a(Inspector 사용자 정의 행 — Strata 29장 ST6d4)와 EditorMesh 쪽 사용, MX2b·MX2c·MX2d 방향 |
 | [08-MX2bDetails](08-MX2bDetails.ko.md) | MX2b 세부: 단계 MX2b1–MX2b4, Details 상태 객체, Material Slots(UE 행·글·Transaction 제목), 범주 순서, MeshTools 공개 섹션 함수, LOD 섹션 행 방향, 요청 MXR8(공개 에셋 칸)·MXR9(필드 경로 행), 시험 |
+| [09-MX2cApplyChanges](09-MX2cApplyChanges.ko.md) | MX2c 세부: 정적 메시 LOD Settings 범주, 빌드 설정을 모아 Apply Changes로 적용, 닫기 전 물음, Remove LOD, 축소기 뒤에 할 일 |
+| [10-MX2dReimport](10-MX2dReimport.ko.md) | MX2d 세부(MX2d1·MX2d2 구현): 제자리 재임포트(메모리에서 고치고 실행 취소), 툴바 Reimport 명령, LOD Import, 에디터에 메시 임포터 등록, 단계 MX2d1–MX2d5 |
 
 ## 요약
 
@@ -41,6 +43,22 @@ UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 27 | 2026-12-23 | MX2d3 세부(10.13절): 에셋 창 재임포트 통로 `AssetWindowReimport`(host가 창마다 하나), 차례(기록된 원본 → 없으면 파일 물음 → 진행 창 → 알림·실패 창), 파일 고르기 창·진행 작업·실패 글을 Asset Browser에서 `EditorFramework`로 옮김, 정적·스킨 메시 툴바 `Mesh` 묶음과 펼침, 고른 LOD가 없어지면 LOD Auto |
+| 26 | 2026-12-23 | MX2d1 리뷰 반영(10.12절): 고정 역할의 확장자로 임포터 고르기, 재임포트의 새 역할과 `--source=`, 확인할 수 없는 파일은 없는 파일, `RecordedSourceUsed` 경고, 없는 그림의 원본·출력을 기록에 유지, 문서가 가리키지 않는 역할은 서비스가 거부, 에디터 사전 확인은 고정 역할만 |
+| 25 | 2026-12-23 | MX2d1 세부(10.12절): 플러그인 모듈이 `AssetImporterSetRegistry`에 임포터를 스스로 올림(에디터는 플러그인을 링크하지 않는다), 서비스의 원본 미리 보기(스킨 판정·외부 파일 찾기), 그림 없는 임포트. MX2d2d의 알려진 한계(10.11절) |
+| 24 | 2026-12-23 | MX2d2a 세부(10.3절 MXD19·10.4절 4·10.8절): 남는 LOD를 당기는 순서와 기준 LOD, 슬롯·섹션 정보 번호, 사용자가 넣은 머티리얼 우선, 스킨 LOD의 본 번호 맞추기, 재임포트에서 처음 생긴 출력은 새 임포트로 다룸(`IsExistingOutput`·`OutputBulk`). Strata 확인 반영: 자동 저장 제외, 저장 물음 창의 묶음 선택, 함께 저장한 것 알림(MXD20). MX2d2b 세부(10.9절) |
+| 23 | 2026-12-22 | MX2d 리뷰 반영(10장): 재임포트가 지키는 것의 테이블(MXD19 — 따로 넣은 LOD·단순 충돌·머티리얼 그래프), 일부만 저장했을 때(MXD20), 판정은 열린 패키지로, 새 출력은 실행 취소해도 남음, 진입점은 세션, 메시 읽기 인터페이스, 단계를 여덟로 나눔, UE 사실 고침 |
+| 22 | 2026-12-22 | MX2d 세부 초안(10장 — 리뷰 전): 열린 메시를 닫지 않고 재임포트하고 실행 취소하게 함, LOD 원본 기록과 LOD Import, 에디터에 glTF·USD 임포터가 등록되지 않은 것을 단계에 넣음 |
+| 21 | 2026-12-22 | MX2c3·MXR14 구현 맞춤(9.5·9.10·9.11절), 쓰는 텍스처 모으기의 소유 에셋은 패키지 id(8.7.1절 — 방금 만든 머티리얼) |
+| 20 | 2026-12-22 | MX2b4·MXR12·MX2c1·MX2c2 구현 맞춤: 물음을 열지 못하면 닫지 않음, 이름은 물을 때 읽음, self-test가 원본 LOD를 넣어 펼친 빌드 묶음과 닫기 물음을 캡처(9.7·9.11절) |
+| 19 | 2026-12-22 | MX2c 리뷰 반영: 적용이 낸 알림은 모은 값을 조용히 지움, 살아 있는 칸만 확정, 읽기 전용·원본 없어짐 규칙, 끝내기 물음의 조건과 No의 뜻, `baseLod`는 바로 앞의 직접 만든 LOD, MXR14가 정할 것 여섯 |
+| 18 | 2026-12-22 | MX2c 세부(9장): 정적 메시 빌드 설정을 모아 `EditFields` 한 번으로 적용, LOD Settings 범주 순서, 메시 축소기가 없는 동안은 UE의 "없음" 모양(LOD 수 꺼짐·축소 묶음 숨김 — 스킨 메시도), 단계 MX2c1–MX2c4. 요청 MXR13(닫기 전 물음)·MXR14(저장 뒤 실행 취소의 bulk) |
+| 17 | 2026-12-22 | MX2b4 세부(8.7.1절): 머티리얼 슬롯의 텍스처 메뉴 — UE 자리·문구, `CollectMaterialUsedTextures`(MaterialCook — 그래프를 번역해 쓰는 텍스처만), UE와 다른 점 11 |
+| 16 | 2026-12-22 | MX2b3 구현 맞춤: LOD가 하나면 LOD 고르기 행 전체를 끔, 행 상한은 LOD Picker·설정 행 자리를 먼저 뗌(8.7절 1·2), UE와 다른 점에 Screen Size 값 칸·LOD 설정 행 되돌리기(8.8절 9·10), 요청 MXR12(플랫폼별 값 행 — 29장 ST6d8) |
+| 15 | 2026-12-22 | MX2b3 세부(8.7절): LOD Picker 범주와 보이는 LOD 범주, 스킨 메시 LOD Info·축소·빌드 묶음, 정적 메시 Screen Size. 정적 메시 축소·빌드 묶음은 UE처럼 모아 쓰므로 MX2c로 옮김. 요청 MXR9는 Strata 29장 ST6d7(개정 51)로 적음 |
+| 14 | 2026-12-22 | MX2b2b 구현 맞춤(8.6절 8): `sectionInfo` 필드 행 숨김, 읽지 못한 원본의 모르는 슬롯 "Unknown"·콤보 툴팁·복사에서 뺌, 원본 자료 없는 LOD는 Triangles 없음, 범위 밖 `generateUpToLodIndex`·맞는 섹션 없는 목록 붙여넣기는 Warning |
+| 13 | 2026-12-22 | MX2b2 세부(8.6절): MX2b2a(섹션 값 `generateUpToLodIndex`·`recomputeTangent`·채널 — MeshAnimationAssets 개정 36, Inspector 보강 MXR10 — 29장 ST6d6)와 MX2b2b(LOD 범주 머리 글, 섹션 행의 UE 글·툴팁·제목·쓰기, 복사·붙여넣기, UE와 다른 점, 시험)로 나눔. 요청 MXR10·MXR11 |
+| 12 | 2026-12-20 | MX2b1 구현 세부(8.2절 7·8.3절 9): 복사 JSON은 `JsonWriter`·`AssetTextResolver`로 같은 표기(참조 struct는 `ExportJson` Value 대상 불가), 지우기 경고 hook, CVar 등록 자리, 시험은 `InspectorView` + `instanceLayouts`. MXR8 끝(ST6d5 push ee552f912) |
 | 11 | 2026-12-19 | 8장 리뷰 반영: `SetSectionInfo`가 넣는 항목 `materialIndex = -1`(LOD 0 항목 없을 때), 되돌리기는 두 종류 모두(UE `GetResetToBaseVisibility` — null 쓰기, 사용자 정의 행 `reset` — 29장 개정 48), 슬롯 지우기 번호 고침에 묶음 번호 대체 섹션 포함(UE P 5400행과 같은 결과 — `ResolveSectionSlots` 출처), `SectionSourceOf`, 원본 묶음 슬롯 이름 기억, 쓰기 순서(`SetElementReference`), 더하기 단추 아이콘만·정적 메시 글 차이·목록 복사 조건(`canCopy`), 범주 순서 Mirroring·Import Settings |
 | 10 | 2026-12-19 | MX2b 세부(8장): MX2b1(Details 상태 객체·범주 순서·Material Slots — UE `FPersonaMeshDetails`·`FMeshMaterialsLayout`·`FMaterialList`·`SMaterialSlotWidget`의 행·글·제목, 지우기 경고·번호 고침, 머티리얼 바꾸기 이름 채우기, JSON 복사), MX2b2(섹션 행 — Generate Up To·Recompute Tangents 데이터 먼저), MX2b3(LOD Picker·LOD Info — 요청 MXR9 필드 경로 행), MX2b4(텍스처 메뉴). MeshTools 공개 섹션 함수(쿠킹 섹션 고르기·슬롯 대응 이동). 요청 MXR8(Strata 29장 ST6d5 `InspectorObjectEntryBox` — UE `SObjectPropertyEntryBox`). MXR7 끝(18장 개정 24, push 3aa33914f) |
 | 9 | 2026-12-19 | MX2a 끝(Strata 29장 ST6d4 push 507b024c9). 요청 MXR7(Strata 18장 개정 24 함수 편집 명령 `EditFields` — 물리 세션이 구현): 섹션 정보 테이블 항목 넣기·천 묶기·LOD 적용·칠하기가 undo 하나로 고치는 길. 7.3절에 섹션 쓰기 경로 |

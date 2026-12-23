@@ -14,7 +14,9 @@ class Element;
 
 namespace rocks::editor {
 
+class MeshDetailsLayout;
 class ShellExtensions;
+struct PanelSelfCheckContext;
 
 // 메시 편집기 창의 종류다(Docs/Design/MeshEditor 6.7절 — 탭 id·글·기본 배치가 갈린다).
 enum class MeshEditorKind : uint8 {
@@ -34,7 +36,8 @@ struct MeshEditorWindowArgs {
 // FSkeletalMeshEditor의 탭 셋 가운데 이 단계 몫). 독 영역 하나에 Viewport(자리 글)와 세부 탭(정적
 // Details·스킨 Asset Details — Inspector 세부 공장, 메시 객체)을 등록하고 UE 기본 배치로 연다(정적:
 // 오른쪽 기둥 0.25 / 0.95, 스킨: 오른쪽 0.2, Viewport 탭 줄 숨김). Release는 세부 내용을 놓는다(그
-// 뒤 문서·명령·객체를 쓰지 않는다 — AssetEditorContent 계약). 소유 스레드 전용이다.
+// 뒤 문서·명령·객체를 쓰지 않는다 — AssetEditorContent 계약). 세부에는 Details 상태
+// MeshDetailsLayout을 인스턴스 배치로 건다(8.2절 — 메시 타입). 소유 스레드 전용이다.
 //
 // 수명: 독 영역·탭 내용은 창이 쥔다(탭 생성기가 내용 SharedPtr과 세부 내용의 lease를 쥔다 — 창이
 // 부서질 때까지 Inspector 코드를 보존한다). 이 객체는 host가 쥔 release가 쥐고 release 뒤 부서진다.
@@ -58,12 +61,23 @@ public:
     // 세부 내용을 놓는다(한 번 — 두 번째는 아무것도 하지 않는다).
     void Release() noexcept;
 
+    // 닫기 전에 물을 적용하지 않은 값이 있는지다(Release 뒤에는 거짓 — RocksStrata 33.15절).
+    bool HasUnapplied() const noexcept;
+    // 적용하지 않은 값을 이 창 위에 묻는다(MeshDetailsLayout::AskBeforeClose — Release 뒤에는
+    // NotReady).
+    Result<void> AskBeforeClose(AssetEditorCloseReply&& reply) noexcept;
+
     MeshEditorKind Kind() const noexcept {
         return kind_;
     }
 
     const SharedPtr<ui::DockManager>& Docks() const noexcept {
         return docks_;
+    }
+
+    // Details 상태다(Build 전·Release 뒤에는 null — 시험·self-test).
+    MeshDetailsLayout* DetailsLayout() const noexcept {
+        return layout_.Get();
     }
 
     // 세부 탭 내용이다(Inspector 세부 — 시험·self-test).
@@ -77,15 +91,23 @@ public:
     }
 
     // 셸 self-test 내용 검사다(6.8절): 탭 둘이 열려 있고, Viewport 탭 줄이 숨겨져 있고, 탭 내용이
-    // 세부 요소·자리 글인지 본다. 실패는 항목마다 Error 로그와 거짓이다.
-    bool SelfCheck() const noexcept;
+    // 세부 요소·자리 글인지 본다. 버려도 되는 프로젝트면(context.scratchProject) 정적 메시에
+    // 빌드 설정을 하나 모은 채로 둔다(빌드 묶음 캡처와 셸의 닫기 물음 검사가 쓴다). 실패는 항목마다
+    // Error 로그와 거짓이다.
+    bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
 private:
+    // 원본 LOD를 하나 넣고 LOD 0의 빌드 묶음을 펼쳐 캡처한 뒤 설정 하나를 모은다.
+    bool SelfCheckBuildSettings(const PanelSelfCheckContext& context) noexcept;
     Result<void> BuildDocks(const MeshEditorWindowArgs& args) noexcept;
 
     Allocator& allocator_;
     MeshEditorKind kind_ = MeshEditorKind::Static;
     AssetDetailsContent details_{};
+    // Details 상태와 그 인스턴스 배치다(세부 내용이 빌린다 — release까지 산다). 행 요소는 상태를
+    // 약하게 잡는다.
+    SharedPtr<MeshDetailsLayout> layout_;
+    InspectorInstanceLayout instanceLayouts_[1]{};
     SharedPtr<ui::Element> viewport_;
     SharedPtr<ui::DockManager> docks_;
     bool released_ = false;

@@ -344,6 +344,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 부순다). 시작하지 못하면 에셋 문서를 열지 못한 채 계속한다(원인은 Error).
     ShellAssetEditing assetEditing(allocator, assets.Session(), levels.Session(),
                                    &extensions.AssetPreSave());
+    assetEditing.SetNotifications(&notifications);
     if (auto started = assetEditing.Start(); !started) {
         Log::Error(LogEditorFramework,
                    "Asset editing could not start ({Error}); asset windows cannot open",
@@ -922,7 +923,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         progress.DetachWindows();
     };
-    // 주 창 닫기는 저장 물음 사슬(레벨 → Save Content)을 거친다(UE
+    // 주 창 닫기는 물음 사슬(에셋 창 → 레벨 → Save Content)을 거친다(UE
     // FMainFrameHandler::CanCloseEditor).
     ShellExitPrompts* shellExits = &exits;
     windows.SetCloseGuard(Delegate<bool()>::CreateLambda(
@@ -1124,10 +1125,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                        "The asset windows could not be attached ({Error}); assets without an "
                        "editor cannot open",
                        ErrorCodeName(attached.Error()));
+        } else {
+            exits.SetAssetEditors(&assetEditors);
         }
     }
 
     ROCKS_ON_SCOPE_EXIT {
+        exits.SetAssetEditors(nullptr);
         assetEditors.Detach();
     };
     // 주 창 입력은 자동 저장의 조작이다(32장 세부 4 — 소비하지 않는다). 다른 전처리기가 소비하기

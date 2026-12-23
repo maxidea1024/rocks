@@ -968,6 +968,53 @@ TEST(TransactionStep_CutStrongReferences) {
     CHECK(GroupIs(fixture, targets[0], targets[1]));
 }
 
+// struct 필드(mixed) 안의 참조 끊기: 나머지 멤버(정수·문자열)는 그대로이고 undo·redo가 오간다. 첫
+// undo 뒤에도 문자열 버퍼의 소유가 맞는다(Collect와 소멸이 본다).
+TEST(TransactionStep_CutStructMember) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    const ObjectHandle* targets = fixture.targets;
+    const StringView note("a note that is longer than any inline buffer of a string");
+    REQUIRE(fixture.With([&](AssignHolder& holder) noexcept {
+        holder.mixed.weight = 3;
+        if (auto written = holder.mixed.note.TryAssign(note); !written) {
+            return written;
+        }
+
+        return fixture.registry.SetReference(fixture.access, fixture.holder, holder.mixed.link,
+                                             targets[0]);
+    }) == ErrorCode::None);
+    auto is = [&](ObjectHandle link) noexcept {
+        bool same = false;
+        (void)fixture.With([&](AssignHolder& holder) noexcept {
+            same = holder.mixed.weight == 3 && holder.mixed.note.View() == note &&
+                   holder.mixed.link.Handle() == link;
+            return Result<void>::Success();
+        });
+        return same;
+    };
+    const ObjectHandle doomed[] = {targets[0]};
+    {
+        TransactionScope scope(history, "Cut");
+        auto cut = history.CutStrongReferences(doomed, nullptr, nullptr, nullptr);
+        REQUIRE(cut);
+        CHECK(cut.Value() == 1);
+    }
+
+    CHECK(is(ObjectHandle{}));
+    fixture.targetRoots[0] = RootRef<AssignTarget>();
+    REQUIRE(fixture.registry.Collect(fixture.access));
+    for (uint32 round = 0; round < 2; ++round) {
+        REQUIRE(history.Undo());
+        CHECK(is(targets[0]));
+        REQUIRE(history.Redo());
+        CHECK(is(ObjectHandle{}));
+        REQUIRE(fixture.registry.Collect(fixture.access));
+    }
+}
+
 // 구조 단계 뒤(새 값 단계)의 끊기: ReadOnly 단일 참조(anchorLink)와 Map 값(named a — 키는 그대로)을
 // 끊고, undo가 둘을 되살린 뒤 구조 단계를 되돌리며 redo가 다시 끊는다. 끊지 않은 next는 그대로다.
 TEST(TransactionStep_CutReadOnlyAndMapAfterStep) {
@@ -1214,6 +1261,74 @@ TEST(TransactionStep_RevertCut) {
     }
 
     CHECK(ErrorOf(history.RevertCut(receipt)) == ErrorCode::InvalidArgument);
+}
+
+// 원소 struct 배열 안 참조의 끊기(17.11절 ST4c3a2): undo·redo가 원소의 값과 참조를 함께 되돌리고,
+// 끊은 뒤 값 멤버가 바뀌어도 RevertCut은 끊기 전 내용으로 되쓴다.
+TEST(TransactionStep_CutStructElements) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    const ObjectHandle* targets = fixture.targets;
+    REQUIRE(fixture.With([&](AssignHolder& holder) noexcept -> Result<void> {
+        for (usize at = 0; at < 2; ++at) {
+            auto index = fixture.registry.AddElement(fixture.access, fixture.holder, holder.items);
+            if (!index) {
+                return Result<void>::Failure(index.Error());
+            }
+
+            holder.items[at].weight = static_cast<int32>(at) + 1;
+            if (auto linked = fixture.registry.SetElementReference(
+                    fixture.access, fixture.holder, holder.items, at, holder.items[at].link,
+                    targets[at]);
+                !linked) {
+                return linked;
+            }
+        }
+
+        return Result<void>::Success();
+    }) == ErrorCode::None);
+    const auto itemsAre = [&](int32 weight, ObjectHandle first) noexcept {
+        bool same = false;
+        (void)fixture.With([&](AssignHolder& holder) noexcept {
+            same = holder.items.Size() == 2 && holder.items[0].weight == weight &&
+                   holder.items[1].weight == 2 && holder.items[0].link.Handle() == first &&
+                   holder.items[1].link.Handle() == targets[1];
+            return Result<void>::Success();
+        });
+        return same;
+    };
+
+    const ObjectHandle doomed[] = {targets[0]};
+    {
+        TransactionScope scope(history, "Cut");
+        auto cut = history.CutStrongReferences(doomed, nullptr, nullptr, nullptr);
+        REQUIRE(cut);
+        CHECK(cut.Value() == 1);
+    }
+
+    CHECK(itemsAre(1, ObjectHandle{}));
+    fixture.targetRoots[0] = RootRef<AssignTarget>();
+    REQUIRE(fixture.registry.Collect(fixture.access));
+    REQUIRE(history.Undo());
+    CHECK(itemsAre(1, targets[0]));
+    REQUIRE(history.Redo());
+    CHECK(itemsAre(1, ObjectHandle{}));
+    REQUIRE(history.Undo());
+
+    CutReceipt receipt(allocator);
+    {
+        TransactionScope scope(history, "Revert");
+        REQUIRE(history.CutStrongReferences(doomed, nullptr, nullptr, nullptr, &receipt));
+        REQUIRE(fixture.With([](AssignHolder& holder) noexcept {
+            holder.items[0].weight = 9;
+            return Result<void>::Success();
+        }) == ErrorCode::None);
+        REQUIRE(history.RevertCut(receipt));
+    }
+
+    CHECK(itemsAre(1, targets[0]));
 }
 
 // 확보 칸 돌려놓기(17.11절 c2 재검토 하 2): CancelReservation 뒤에는 기록이 다시 진입 검사를
