@@ -33,10 +33,6 @@ SwapChainDisplay HdrDisplay() noexcept {
     return display;
 }
 
-} // namespace swap_chain_color_space_tests_file
-
-using namespace swap_chain_color_space_tests_file;
-
 TEST(SwapChainColorSpace_FormatsPerColorSpace) {
     static_assert(SwapChainDesc{}.colorSpace == SwapChainColorSpace::Srgb);
     CHECK(SwapChainFormat(SwapChainColorSpace::Srgb) == PixelFormat::RGBA8UnormSrgb);
@@ -128,3 +124,5 @@ TEST(SwapChainColorSpace_CallRules) {
           ErrorCode::StaleHandle);
     CHECK(device.QuerySwapChainDisplay(swapChain).Error() == ErrorCode::StaleHandle);
 }
+
+} // namespace swap_chain_color_space_tests_file
