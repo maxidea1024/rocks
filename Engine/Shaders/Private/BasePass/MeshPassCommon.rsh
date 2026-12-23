@@ -28,6 +28,7 @@
 #if MATERIAL_SUPPLY_SCENE
 #include "/Engine/Private/BasePass/MaterialPassSceneSupply.rsh"
 #endif
+#include "/Engine/Private/BasePass/MaterialPassSphericalOpacity.rsh"
 #if MATERIAL_SUPPLY_PARTICLE
 #include "/Engine/Private/BasePass/MaterialPassParticleSupply.rsh"
 #endif

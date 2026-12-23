@@ -17,6 +17,8 @@
 #error "the particle supply needs exactly one particle shape"
 #endif
 
+#include "/Engine/Private/BasePass/MaterialPassSphericalOpacity.rsh"
+
 #if MATERIAL_SUPPLY_PARTICLE_SPRITE
 #include "/Engine/Private/BasePass/MaterialPassSpriteSupply.rsh"
 #elif MATERIAL_SUPPLY_PARTICLE_RIBBON
@@ -137,29 +139,11 @@ float4 MaterialPassDynamicParameterOf(float4 fallback, uint index) {
 
 #define MaterialPassDynamicParameter(c, a0, a1) MaterialPassDynamicParameterOf((a0), (uint)(a1))
 
-// 입자 구로 본 불투명도다(UE GetSphericalParticleOpacity). 장면 깊이를 읽는 pass는 구 안에 들어온 불투명
-// 표면에서 자르고, 그림자 깊이 pass는 구 전체의 거리를 쓰며 near 평면 fade를 하지 않는다.
-float MaterialPassSphericalParticleOpacityOf(float3 translatedPosition, float2 svPosition, float viewDepth,
-                                             float density) {
-    const float radius = max(MaterialPassParticleRadiusValue(), 0.000001);
-    const float centerDistance = length(translatedPosition - MaterialPassParticleCenter());
-    const float hemisphere = sqrt(max(radius * radius - centerDistance * centerDistance, 0.0));
-    float through = hemisphere * 2.0;
-#if MATERIAL_SUPPLY_SCENE
-    const float sceneDepth = MaterialPassSceneDepthAtUv(svPosition * invBufferSize);
-    through = min(sceneDepth, viewDepth + hemisphere) - (viewDepth - hemisphere);
-#endif
-    const float relative = centerDistance / radius;
-    float opacity = saturate(1.0 - exp2(-(density / radius) * (1.0 - relative) * through));
-#if !MATERIAL_PASS_SHADOW_DEPTH
-    opacity *= saturate((viewDepth - radius - nearPlane) / radius);
-#endif
-    return relative < 1.0 ? opacity : 0.0;
-}
-
+// 입자 구로 본 불투명도다(UE GetSphericalParticleOpacity).
 float MaterialPassSphericalParticleOpacityAt(MaterialInputs inputs, float density) {
-    return MaterialPassSphericalParticleOpacityOf(inputs.translatedWorldPositionNoShaderOffsets, inputs.svPosition.xy,
-                                                  inputs.screenPosition.w, density);
+    return MaterialPassSphericalOpacityOf(inputs.translatedWorldPositionNoShaderOffsets, MaterialPassParticleCenter(),
+                                          MaterialPassParticleRadiusValue(), inputs.svPosition.xy,
+                                          inputs.screenPosition.w, density);
 }
 
 #define MaterialPassSphericalParticleOpacity(c, a0) MaterialPassSphericalParticleOpacityAt((c), (a0))
