@@ -176,9 +176,10 @@ Result<void> RegisterSandboxEngineHostTypes(TypeRegistry& types) noexcept {
     return RegisterSandboxMenuScreens(types);
 }
 
-// 자체 시험이 띄우는 자식의 프레임 수와 대기 상한이다(상한은 멈춘 자식을 끊는 장치일 뿐이다).
+// 자체 시험이 띄우는 자식의 프레임 수와 대기 상한이다. 상한은 멈춘 자식을 끊는 장치일 뿐이라 바쁜
+// 컴퓨터의 정상 실행(쇼케이스 620프레임 — 한가할 때 27초, 빌드가 겹치면 60초 넘음)보다 훨씬 길다.
 constexpr uint64 SelfTestFrames = 3;
-constexpr uint32 SelfTestTimeoutMilliseconds = 60000;
+constexpr uint32 SelfTestTimeoutMilliseconds = 300000;
 
 // 자식 stderr를 모으는 버퍼 크기다.
 constexpr usize SelfTestOutputBytes = 64 * 1024;
@@ -1866,6 +1867,11 @@ ChildRun RunChild(Span<const platform::ProcessArgument> arguments, char* errorTe
         result.status && !result.timedOut && result.exit.kind == platform::ProcessExitKind::Exited;
     child.code = result.exit.code;
     child.stderrText = StringView(errorText, result.errorBytes);
+    if (result.timedOut) {
+        printf("  [INFO] engine host: a child run was stopped after %u ms (it did not finish)\n",
+               SelfTestTimeoutMilliseconds);
+    }
+
     return child;
 }
 
