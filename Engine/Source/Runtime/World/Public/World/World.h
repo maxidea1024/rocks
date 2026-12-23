@@ -218,8 +218,10 @@ struct SpawnParams {
     // 소속 Level이다. null이면 영구 Level이다. 파괴 대기 중인 Level이면 Spawn이 Destroyed로
     // 실패한다.
     ObjectHandle level;
-    // hasTransform이면 FinishSpawning이 root SceneComponent의 상대 Transform으로 쓴다(root에 부모가
-    // 없으면 월드 Transform — UE SpawnTransform, 17.3절). root가 없으면 무시한다.
+    // hasTransform이면 FinishSpawning이 root SceneComponent에 쓴다(root 상대 Transform ×
+    // transform이 root의 월드 Transform이다 — UE SpawnTransform, 17.3절). root가 이미 있으면
+    // Component OnRegister 전에 쓰므로 OnRegister와 OnAwake가 옮긴 위치를 본다. Actor OnAwake가
+    // 만든 root는 그 뒤에 쓴다. root가 없으면 무시한다.
     Transform transform;
     bool hasTransform = false;
     // 소유 Actor·원인(Actor::SetOwner·SetInstigator와 같은 검사 — 실패하면 Spawn이 실패한다).
@@ -3203,9 +3205,10 @@ private:
                                      Span<uint8> groupFailed = {}) noexcept;
     // 구간 하나의 수명이다(12.2.2절). 실패면 구간 Actor를 모두 파괴 요청하고 거짓이다.
     bool FinishActorGroup(detail::ActorBatch& batch, usize first, usize count) noexcept;
-    // FinishSpawning의 깨우기 단계다(등록 → PreAwake → OnAwake → Component → Spawn Transform →
-    // PostAwake). 성공하면 켜기가 남았는지다(참이면 finishing을 켠 채 돌아오고 ActivateActor가
-    // 끈다 — 편집 World·파괴 대기는 거짓). 실패면 Actor를 정리했고 그 오류다.
+    // FinishSpawning의 깨우기 단계다(Spawn Transform → 등록 → PreAwake → OnAwake → Component →
+    // PostAwake. OnAwake가 만든 root는 Component 단계 전에 Spawn Transform을 받는다). 성공하면
+    // 켜기가 남았는지다(참이면 finishing을 켠 채 돌아오고 ActivateActor가 끈다 — 편집 World·파괴
+    // 대기는 거짓). 실패면 Actor를 정리했고 그 오류다.
     Result<bool> AwakenActor(ObjectHandle actor) noexcept;
     // FinishSpawning의 켜기 단계다(Initialized → 활성이면 OnEnable → 시작 큐). AwakenActor가 참을
     // 돌려준 Actor에만 부른다. 생성 중 Enable이 외부 통로에서 Faulted면 Actor를 정리하고 그
