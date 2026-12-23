@@ -1,5 +1,5 @@
-// 지형 패널의 Sculpt 탭 줄(Docs/Design/Terrain 8.9.3–8.9.5절): 도구와 붓마다 보이는 설정, 붓
-// 종류와 감쇠 모양 단추, 붓 크기 칸.
+// 지형 패널의 Sculpt 탭 줄(Docs/Design/Terrain 8.9.3–8.9.6절): 도구와 붓마다 보이는 설정, 붓
+// 종류와 감쇠 모양 단추, 붓 크기 칸, 선택 영역을 비우는 단추.
 #include "TerrainPanelLayout.h"
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -15,6 +15,7 @@
 #include <TerrainTools/Brush/TerrainBrushKind.h>
 #include <TerrainTools/Display/TerrainBrushShape.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
+#include <ToolElements/Controls/NoticeBox.h>
 #include <UiCore/VectorImageKey.h>
 #include <UiFramework/Controls/SegmentOption.h>
 #include <UiFramework/Controls/SegmentedControl.h>
@@ -69,6 +70,18 @@ constexpr TextLiteral SculptSphericalTip =
 constexpr TextLiteral SculptTipTip = Loc("TerrainEditor.Panel.BrushShape.Tip",
                                          "Tip falloff, sharp at the center and smooth at the edge");
 
+constexpr TextLiteral SculptHolelessName =
+    Loc("TerrainEditor.Panel.Holeless.Name", "Terrain Visibility Mask");
+constexpr TextLiteral SculptHolelessText =
+    Loc("TerrainEditor.Panel.Holeless",
+        "Some areas cannot show holes because their component or terrain material has no Terrain "
+        "Visibility Mask node.");
+constexpr TextLiteral SculptClearRegionText =
+    Loc("TerrainEditor.Panel.ClearRegion", "Clear Region Selection");
+constexpr TextLiteral SculptClearRegionTip =
+    Loc("TerrainEditor.Panel.ClearRegion.ToolTip",
+        "Removes all painted regions from the current selection");
+
 constexpr StringView SculptShapeTitle("Change Brush Falloff Type");
 constexpr StringView SculptRadiusTitle("Change Brush Size");
 
@@ -84,6 +97,9 @@ constexpr uint32 SculptToolBit(TerrainToolKind tool) noexcept {
 
 constexpr uint32 SculptRampOnly = SculptToolBit(TerrainToolKind::Ramp);
 constexpr uint32 SculptEveryBrushTool = ~SculptRampOnly;
+// 구멍은 있거나 없으므로 정도와 되풀이를 정하는 줄이 없다.
+constexpr uint32 SculptRepeatingTool =
+    SculptEveryBrushTool & ~SculptToolBit(TerrainToolKind::Visibility);
 constexpr uint32 SculptFlattenOnly = SculptToolBit(TerrainToolKind::Flatten);
 constexpr uint32 SculptSmoothOnly = SculptToolBit(TerrainToolKind::Smooth);
 constexpr uint32 SculptErosionOnly = SculptToolBit(TerrainToolKind::Erosion);
@@ -147,7 +163,7 @@ struct SculptFieldRow {
 
 // 차례는 UE ULandscapeEditorObject의 선언 순서다.
 constexpr SculptFieldRow SculptToolFields[] = {
-    {.tag = "strength", .field = "sculpt.strength"},
+    {.tag = "strength", .field = "sculpt.strength", .tools = SculptRepeatingTool},
     {.tag = "combinesLayers",
      .field = "sculpt.combinesLayers",
      .tools = SculptSmoothOnly | SculptFlattenOnly | SculptErosionOnly | SculptHydroOnly |
@@ -200,7 +216,9 @@ constexpr SculptFieldRow SculptBrushFields[] = {
      .field = "sculpt.usesClay",
      .tools = SculptToolBit(TerrainToolKind::Sculpt),
      .brushes = SculptRound},
-    {.tag = "applyWithoutMoving", .field = "applyWithoutMovingSculpt"},
+    {.tag = "applyWithoutMoving",
+     .field = "applyWithoutMovingSculpt",
+     .tools = SculptRepeatingTool},
     // 그림 설정의 차례는 UE FLandscapeEditorDetailCustomization_AlphaBrush와 같다.
     {.tag = "brushTexture", .field = "brushTexture", .brushes = SculptAlpha | SculptPattern},
     {.tag = "channel", .field = "brushImage.channel", .brushes = SculptAlpha | SculptPattern},
@@ -273,7 +291,7 @@ Result<void> TerrainPanelLayout::AddSculptRows(editor::InspectorLayoutBuilder& l
     }
 
     const TerrainToolKind tool = shape_.tool;
-    const bool hasBrush = TerrainSculptToolOf(tool).HasValue();
+    const bool hasBrush = !TerrainBrushesOf(tool).IsEmpty();
     const uint32 brush = SculptBrushBit(shape_.brush, shape_.isWorldPattern);
     if (added && hasBrush && brush == SculptCircle) {
         added = AddRow(layout, SculptEditorCategory,
@@ -285,6 +303,15 @@ Result<void> TerrainPanelLayout::AddSculptRows(editor::InspectorLayoutBuilder& l
 
     if (added && tool == TerrainToolKind::Ramp) {
         added = AddRampRows(layout, SculptToolCategory);
+    }
+
+    if (added && shape_.hasHoleless) {
+        added = AddRow(layout, SculptToolCategory,
+                       {.tag = "HoleNotice",
+                        .name = Text(SculptHolelessName),
+                        .toolTip = {},
+                        .make = &TerrainPanelLayout::MakeHoleNotice,
+                        .isWhole = true});
     }
 
     const auto makeCell = [this](SculptCell cell) noexcept {
@@ -321,7 +348,16 @@ Result<void> TerrainPanelLayout::AddSculptRows(editor::InspectorLayoutBuilder& l
             AddSculptFields(layout, SculptBrushCategory, tool, brush, SculptBrushFields, makeCell);
     }
 
-    if (added && shape_.hasRegion) {
+    if (added && shape_.showsMask) {
+        added = AddRow(layout, SculptMaskCategory,
+                       {.tag = "ClearRegion",
+                        .name = Text(SculptClearRegionText),
+                        .toolTip = {},
+                        .make = &TerrainPanelLayout::MakeClearRegion,
+                        .isWhole = true});
+    }
+
+    if (added && shape_.showsMask) {
         added =
             AddSculptFields(layout, SculptMaskCategory, tool, brush, SculptMaskFields, makeCell);
     }
@@ -330,6 +366,31 @@ Result<void> TerrainPanelLayout::AddSculptRows(editor::InspectorLayoutBuilder& l
 }
 
 // --- 칸
+
+TerrainPanelLayout::ElementResult
+TerrainPanelLayout::MakeHoleNotice(Allocator& allocator) noexcept {
+    auto box = SharedPtr<ui::NoticeBox>::TryMake(allocator, allocator, rowUi_.shaper);
+    if (!box) {
+        return ElementResult::Failure(box.Error());
+    }
+
+    auto made = box.Value()->Initialize({.kind = ui::NoticeKind::Warning,
+                                         .message = Text(SculptHolelessText),
+                                         .fontSize = rowUi_.fontSize});
+    return made ? ElementResult::Success(box.Value()) : ElementResult::Failure(made.Error());
+}
+
+TerrainPanelLayout::ElementResult
+TerrainPanelLayout::MakeClearRegion(Allocator& allocator) noexcept {
+    return MakeWideButton(
+        allocator, Text(SculptClearRegionText), Text(SculptClearRegionTip),
+        &TerrainPanelLayout::PressClearRegion,
+        [](const TerrainEditMode& mode) noexcept { return mode.HasSelectedRegion(); });
+}
+
+void TerrainPanelLayout::PressClearRegion() noexcept {
+    mode_->ClearSelectedRegion();
+}
 
 TerrainPanelLayout::ElementResult
 TerrainPanelLayout::MakeBrushKindCell(Allocator& allocator) noexcept {

@@ -40,7 +40,7 @@ struct ToolScene {
     // 레벨을 연다. withTerrain이면 지형을 기록 없이 만든다. settings는 World의 설정 문맥이다.
     bool Start(AssetEnv& env, bool withTerrain = true,
                config::ConfigContext* settings = nullptr) noexcept {
-        if (!setup.Start(env, false, settings) || !setup.Register() || !setup.OpenLevel()) {
+        if (!setup.Start(env, withHoleLayer, settings) || !setup.Register() || !setup.OpenLevel()) {
             return false;
         }
 
@@ -95,6 +95,8 @@ struct ToolScene {
     }
 
     ServiceTerrainScene setup;
+    // 구멍 layer의 엔진 패키지를 함께 둔다. Start 전에 정한다.
+    bool withHoleLayer = false;
     Guid guid{};
     UniquePtr<TerrainToolTarget> target;
 };

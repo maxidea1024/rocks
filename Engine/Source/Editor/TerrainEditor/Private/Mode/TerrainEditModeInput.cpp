@@ -1,4 +1,4 @@
-// 지형 편집 모드의 입력과 그리기(Docs/Design/Terrain 7.9.4절, 8.9.3절, 8.9.5절).
+// 지형 편집 모드의 입력과 그리기(Docs/Design/Terrain 7.9.4절, 8.9.3–8.9.6절).
 #include "TerrainEditMode.h"
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -419,7 +419,7 @@ Result<void> TerrainEditMode::AppendElements(const editor::EditorViewportView& v
         return AppendRamp(elements);
     }
 
-    // 높이를 고치는 도구의 붓은 지형 표시가 그린다.
+    // 붓 도구의 붓은 지형 표시가 그린다.
     TerrainTool* tool = ActiveTool();
     return tool == nullptr || brushKeys_.IsEmpty()
                ? Result<void>::Success()

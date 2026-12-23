@@ -5,7 +5,6 @@
 
 #include "../TerrainEditorLog.h"
 #include "TerrainBrushStroke.h"
-#include "TerrainToolTable.h"
 #include "TerrainToolTarget.h"
 #include "TerrainToolTransaction.h"
 
@@ -15,9 +14,7 @@
 
 namespace rocks {
 
-TerrainBrushStroke::TerrainBrushStroke(TerrainToolTarget& target,
-                                       TerrainLayerHardnessSource& hardness) noexcept
-    : target_(target), hardness_(hardness) {
+TerrainBrushStroke::TerrainBrushStroke(TerrainToolTarget& target) noexcept : target_(target) {
 }
 
 TerrainBrushStroke::~TerrainBrushStroke() {
@@ -26,22 +23,20 @@ TerrainBrushStroke::~TerrainBrushStroke() {
     }
 }
 
-bool TerrainBrushStroke::Begin(TerrainSculptTool tool, const TerrainToolHit& hit, bool isShift,
-                               const TerrainSculptValues& values,
+bool TerrainBrushStroke::Begin(UniquePtr<TerrainBrushEffect> effect, const TerrainToolHit& hit,
+                               bool isShift, const TerrainSculptValues& values,
                                const TerrainStrokeBrush& brush) noexcept {
-    ROCKS_ASSERT(!IsActive());
-    auto transaction = UniquePtr<TerrainToolTransaction>::TryMake(TerrainAllocator(), target_,
-                                                                  TerrainSculptTitle(tool));
+    ROCKS_ASSERT(!IsActive() && effect != nullptr);
+    auto transaction =
+        UniquePtr<TerrainToolTransaction>::TryMake(TerrainAllocator(), target_, effect->Title());
     if (!transaction) {
-        Log::Error(LogTerrainEditor, "\"{Title}\" could not start: {Error}",
-                   TerrainSculptTitle(tool), ErrorCodeName(transaction.Error()));
+        Log::Error(LogTerrainEditor, "\"{Title}\" could not start: {Error}", effect->Title(),
+                   ErrorCodeName(transaction.Error()));
         return false;
     }
 
     transaction_ = Move(transaction.Value());
-    tool_ = tool;
-    sculpt_ = TerrainSculptStroke(tool, target_.TerrainGuid(), target_.EditLayer());
-    sculpt_->SetHardnessSource(&hardness_);
+    effect_ = Move(effect);
     SetValues(values, brush);
     stillSeconds_ = 0.0;
     Add(hit.position, isShift);
@@ -81,9 +76,11 @@ void TerrainBrushStroke::Apply(double seconds) noexcept {
     }
 
     const auto edit = [this, seconds](TerrainChangeSink& sink) noexcept -> Result<void> {
-        auto changed = sculpt_->Apply(target_.GetWorld(), values_, strokeBrush_, positions_.View(),
-                                      seconds, sink);
-        return changed ? Result<void>::Success() : Result<void>::Failure(changed.Error());
+        return effect_->Apply({.values = values_,
+                               .brush = strokeBrush_,
+                               .positions = positions_.View(),
+                               .seconds = seconds},
+                              sink);
     };
     const Result<void> applied =
         transaction_->Run(TerrainToolTransaction::Edit::CreateLambda(edit));
@@ -145,14 +142,18 @@ void TerrainBrushStroke::Cancel() noexcept {
 }
 
 void TerrainBrushStroke::Fail(ErrorCode error) noexcept {
-    Log::Error(LogTerrainEditor, "\"{Title}\" failed and was undone: {Error}",
-               TerrainSculptTitle(tool_), ErrorCodeName(error));
+    // 다른 편집이 진행 중이라 열지 못한 것은 Transaction이 이미 알렸다.
+    if (transaction_->IsOpen() || error != ErrorCode::Busy) {
+        Log::Error(LogTerrainEditor, "\"{Title}\" failed and was undone: {Error}", effect_->Title(),
+                   ErrorCodeName(error));
+    }
+
     Cancel();
 }
 
 void TerrainBrushStroke::Clear() noexcept {
     transaction_.Reset();
-    sculpt_.Reset();
+    effect_.Reset();
     positions_.Clear();
     // 큰 그림을 다음 누름까지 쥐고 있지 않는다.
     strokeBrush_ = {};

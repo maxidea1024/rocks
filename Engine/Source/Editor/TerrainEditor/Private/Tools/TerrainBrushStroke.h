@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "TerrainBrushEffect.h"
 #include "TerrainToolHit.h"
 
 #include <Base/Types.h>
@@ -12,35 +13,31 @@
 #include <Core/Math/Shapes.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Memory/UniquePtr.h>
-#include <Core/Optional.h>
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainTools/Brush/TerrainBrushPosition.h>
-#include <TerrainTools/World/TerrainSculptStroke.h>
-#include <TerrainTools/World/TerrainSculptTool.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
 #include <TerrainTools/World/TerrainStrokeBrush.h>
 
 namespace rocks {
 
-class TerrainLayerHardnessSource;
 class TerrainToolTarget;
 class TerrainToolTransaction;
 
 // 붓 도구의 누름 하나다(Docs/Design/Terrain 8.9.3절 — UE FLandscapeToolBase). 포인터 ray가
-// 맞힌 자리를 모아 두었다가 프레임마다 한 번에 적용한다. 지형을 벗어난 ray는 버린다. 누름 하나가
-// 레벨의 undo 하나다.
+// 맞힌 자리를 모아 두었다가 프레임마다 한 번에 적용한다. 무엇을 고치는지는 TerrainBrushEffect가
+// 정한다. 지형을 벗어난 ray는 버린다. 누름 하나가 레벨의 undo 하나다.
 //
 // 적용이 실패하면 이 누름이 바꾼 것을 모두 되돌리고 Error를 한 번 남긴다. 그 뒤의 자리는 버린다.
 //
 // 사용 예:
-//   TerrainBrushStroke stroke(target, service.LayerHardness());
-//   if (stroke.Begin(TerrainSculptTool::Sculpt, *hit, isShift, values, brush)) {
+//   TerrainBrushStroke stroke(target);
+//   if (stroke.Begin(Move(effect), *hit, isShift, values, brush)) {
 //       stroke.AddRay(ray, isShift);          // 포인터가 움직일 때마다
 //       stroke.Tick(seconds, true, isShift);  // 프레임마다
 //       stroke.End();                         // 놓을 때 — 남은 자리도 적용한다
 //   }
 //
-// 수명: target과 hardness를 빌린다. 게임 스레드 전용이다.
+// 수명: target을 빌린다. 게임 스레드 전용이다.
 class TerrainBrushStroke final {
 public:
     // 포인터가 이만큼(초) 멈춰 있으면 그 자리에 이어서 적용한다.
@@ -48,20 +45,19 @@ public:
     // 누를 때와 놓을 때의 적용이 지난 것으로 보는 시간(초)이다. 잰 시간이 없다.
     static constexpr double PressSeconds = 1.0 / 60.0;
 
-    // hardness는 Erosion 도구가 칠 layer의 단단함을 묻는 소스다.
-    TerrainBrushStroke(TerrainToolTarget& target, TerrainLayerHardnessSource& hardness) noexcept;
+    explicit TerrainBrushStroke(TerrainToolTarget& target) noexcept;
     ~TerrainBrushStroke();
 
     TerrainBrushStroke(const TerrainBrushStroke&) = delete;
     TerrainBrushStroke& operator=(const TerrainBrushStroke&) = delete;
 
-    // hit에서 시작하고 그 자리에 바로 적용한다. 대상의 지금 edit layer를 끝까지 쓴다. 진행 중이
-    // 아닐 때만 부른다(계약). 거짓이면 시작하지 못했다(Error 로그).
-    bool Begin(TerrainSculptTool tool, const TerrainToolHit& hit, bool isShift,
+    // hit에서 시작하고 그 자리에 effect를 바로 적용한다. effect는 null이 아니다. 진행 중이 아닐
+    // 때만 부른다(계약). 거짓이면 시작하지 못했다(Error 로그).
+    bool Begin(UniquePtr<TerrainBrushEffect> effect, const TerrainToolHit& hit, bool isShift,
                const TerrainSculptValues& values, const TerrainStrokeBrush& brush) noexcept;
 
     bool IsActive() const noexcept {
-        return sculpt_.HasValue();
+        return effect_ != nullptr;
     }
 
     // 다음 적용부터 쓸 설정과 붓이다.
@@ -103,10 +99,8 @@ private:
     void Clear() noexcept;
 
     TerrainToolTarget& target_;
-    TerrainLayerHardnessSource& hardness_;
-    // 진행 중일 때만 있다.
-    Optional<TerrainSculptStroke> sculpt_;
-    TerrainSculptTool tool_ = TerrainSculptTool::Sculpt;
+    // 둘은 진행 중일 때만 있다.
+    UniquePtr<TerrainBrushEffect> effect_;
     UniquePtr<TerrainToolTransaction> transaction_;
     TerrainSculptValues values_;
     TerrainStrokeBrush strokeBrush_;

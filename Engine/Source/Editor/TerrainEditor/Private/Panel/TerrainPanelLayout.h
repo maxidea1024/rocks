@@ -104,8 +104,10 @@ private:
         TerrainToolKind tool = TerrainToolKind::Select;
         bool isImporting = false;
         bool isTiled = false;
-        // 선택 영역이 있다. mask 줄이 보인다.
-        bool hasRegion = false;
+        // 선택 영역의 줄이 보인다.
+        bool showsMask = false;
+        // Visibility 도구인데 구멍을 보일 수 없는 component가 있다. 주의 상자가 보인다.
+        bool hasHoleless = false;
         TerrainBrushKind brush = TerrainBrushKind::Circle;
         // Pattern 붓의 그림이 World 자리에 있다.
         bool isWorldPattern = false;
@@ -211,6 +213,12 @@ private:
     ElementResult MakeNotice(Allocator& allocator) noexcept;
     ElementResult MakeSelectedCountCell(Allocator& allocator) noexcept;
     ElementResult MakeClearSelection(Allocator& allocator) noexcept;
+    // 줄 너비만큼 늘어나는 단추 하나다. isEnabled는 부를 때마다 지금 켜졌는지를 준다.
+    ElementResult MakeWideButton(Allocator& allocator, const Text& text, const Text& toolTip,
+                                 void (TerrainPanelLayout::*press)() noexcept,
+                                 bool (*isEnabled)(const TerrainEditMode&) noexcept) noexcept;
+    ElementResult MakeClearRegion(Allocator& allocator) noexcept;
+    ElementResult MakeHoleNotice(Allocator& allocator) noexcept;
     ElementResult MakeBrushKindCell(Allocator& allocator) noexcept;
     ElementResult MakeBrushShapeCell(Allocator& allocator) noexcept;
     ElementResult MakeBrushRadiusCell(Allocator& allocator) noexcept;
@@ -276,6 +284,7 @@ private:
     void PressFit() noexcept;
     void PressCreate() noexcept;
     void PressClearSelection() noexcept;
+    void PressClearRegion() noexcept;
     void PressBrowse() noexcept;
     void PressResetRamp() noexcept;
     void PressAddRamp() noexcept;

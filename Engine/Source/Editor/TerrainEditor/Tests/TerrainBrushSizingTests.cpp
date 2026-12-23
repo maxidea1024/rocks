@@ -82,7 +82,13 @@ TEST(TerrainBrushSizing_ToolTable) {
             CHECK(TerrainToolModeOf(kind) == mode);
             // 경사로는 점 둘로 만들어 붓이 없다.
             const bool hasBrush = mode == TerrainToolMode::Sculpt && kind != TerrainToolKind::Ramp;
-            CHECK(TerrainSculptToolOf(kind).HasValue() == hasBrush);
+            const bool isHeight =
+                hasBrush && kind != TerrainToolKind::Visibility && kind != TerrainToolKind::Mask;
+            CHECK(TerrainSculptToolOf(kind).HasValue() == isHeight);
+            // 구멍은 있거나 없으므로 세기가 없다.
+            const bool hasStrength = hasBrush && kind != TerrainToolKind::Visibility;
+            CHECK(UsesTerrainBrushStrength(kind) == hasStrength);
+            CHECK(ShowsTerrainRegionMask(kind) == hasStrength);
             // 처음 붓은 Circle이라 붓을 쓰는 도구는 모두 그것을 쓸 수 있다.
             const Span<const TerrainBrushKind> brushes = TerrainBrushesOf(kind);
             CHECK(brushes.IsEmpty() == !hasBrush);
@@ -95,7 +101,8 @@ TEST(TerrainBrushSizing_ToolTable) {
     CHECK(TerrainBrushesOf(TerrainToolKind::Erase).Size() == 1);
     for (const TerrainToolKind kind :
          {TerrainToolKind::Smooth, TerrainToolKind::Flatten, TerrainToolKind::Erosion,
-          TerrainToolKind::HydroErosion, TerrainToolKind::Noise}) {
+          TerrainToolKind::HydroErosion, TerrainToolKind::Noise, TerrainToolKind::Visibility,
+          TerrainToolKind::Mask}) {
         CHECK(TerrainBrushesOf(kind).Size() == 3);
         for (const TerrainBrushKind brush : TerrainBrushesOf(kind)) {
             CHECK(brush != TerrainBrushKind::Component);

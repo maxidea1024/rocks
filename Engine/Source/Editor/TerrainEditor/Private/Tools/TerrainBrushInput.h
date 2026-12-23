@@ -1,0 +1,27 @@
+#pragma once
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include <Core/Containers/Span.h>
+#include <TerrainTools/Brush/TerrainBrushPosition.h>
+
+namespace rocks {
+
+struct TerrainSculptValues;
+struct TerrainStrokeBrush;
+
+// 붓 한 번의 적용이 쓰는 것이다. 부르는 동안만 산다.
+struct TerrainBrushInput {
+    const TerrainSculptValues& values;
+    const TerrainStrokeBrush& brush;
+    // 앞 적용 뒤에 모은 자리다. 비어 있지 않다.
+    Span<const TerrainBrushPosition> positions;
+    // 앞 적용에서 지난 시간(초)이다.
+    double seconds;
+};
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

@@ -2,7 +2,7 @@
 
 [목차](README.ko.md) · [8장 편집 도구](08-EditorTools.ko.md)
 
-## 8.9 Sculpt 도구 세부(TN7, 2026-12-23, 개정 175)
+## 8.9 Sculpt 도구 세부(TN7, 2026-12-23, 개정 176)
 
 Sculpt 도구 모드의 도구 12개와 붓을 만든다. 식의 근거는 8.1–8.3절 테이블이고, 여기서는 그 식을 어디에 어떤 모양으로 두는지와 테이블에 없는 규칙을 정한다. `PT`는 UE `LE/Private/LandscapeEdModePaintTools.cpp`, `TL`은 `LE/Private/LandscapeEdModeTools.h`, `BR`은 `LE/Private/LandscapeEdModeBrushes.cpp`, `EM`은 `LE/Private/LandscapeEdMode.cpp`다.
 
@@ -373,6 +373,7 @@ UE 식은 `LandscapeEdModeComponentTools.cpp:164–388`(CT), 칠할 수 있는�
 **영역의 undo(TN7e2).** UE는 `LandscapeInfo->Modify()`로 영역 전체를 누름마다 복사한다. Rocks는 누름이 처음 건드리는 칸의 앞 값만 갖는다.
 
 - `TerrainRegionRecord`가 칸마다 "반대쪽" 값을 갖는다. 누르는 동안은 앞 값이고, undo하면 맞바꾸어 뒤 값이 된다. 오래 끌어도 건드린 칸마다 한 벌이다.
+- 정점이 든 칸은 `TerrainSelection::TileAt(정점)`이 답한다.
 - `TerrainRegionStep`(`StructuralStep`)이 record를 함께 쥔다. 첫 적용이 단계를 기록하고, 그 뒤 적용은 쓰기 전에 새로 건드리는 칸을 같은 record에 더한다. 누름이 끝나면 도구는 record를 놓는다.
 - `ChangesContent()`는 거짓이다. 레벨을 고친 것이 아니다(component 선택과 같다). 칸마다 지금 어느 쪽인지 적어, 도중에 실패한 적용을 다시 하면 남은 칸만 옮긴다.
 - 지형이 없거나 component 크기가 달라졌으면 아무것도 하지 않는다.

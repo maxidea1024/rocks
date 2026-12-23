@@ -37,6 +37,10 @@ constexpr TextLiteral EditBlockNoBrushImage = Loc(
 constexpr TextLiteral EditBlockNoRampPoints =
     Loc("TerrainEditor.Blocked.NoRampPoints",
         "Cannot apply ramp, make sure 2 control points are used.");
+constexpr TextLiteral EditBlockNoHoleMaterial =
+    Loc("TerrainEditor.Blocked.NoHoleMaterial",
+        "Holes cannot be painted here because the component or terrain material under the brush "
+        "has no Terrain Visibility Mask node.");
 
 constexpr TextLiteral NewNoticeFileSize =
     Loc("TerrainEditor.New.FileSizeChanged",
@@ -91,13 +95,24 @@ constexpr TextLiteral NoiseToolNameText = Loc("TerrainEditor.Tool.Noise", "Noise
 constexpr TextLiteral NoiseToolTipText =
     Loc("TerrainEditor.Tool.Noise.Description", "Add noise to the height data.");
 
+constexpr TextLiteral VisibilityToolNameText = Loc("TerrainEditor.Tool.Visibility", "Visibility");
+constexpr TextLiteral VisibilityToolTipText =
+    Loc("TerrainEditor.Tool.Visibility.Description",
+        "Mask out the visibility and collision of areas of the terrain. Click to cut holes, "
+        "Shift+Click to fill them. The material needs a Terrain Visibility Mask node.");
+constexpr TextLiteral MaskToolNameText = Loc("TerrainEditor.Tool.Mask", "Region Selection");
+constexpr TextLiteral MaskToolTipText =
+    Loc("TerrainEditor.Tool.Mask.Description",
+        "Select a region of the terrain to use as a mask for other tools. Shift+Click to remove "
+        "from the region.");
+
 constexpr TextLiteral ManageModeNameText = Loc("TerrainEditor.ToolMode.Manage", "Manage");
 constexpr TextLiteral ManageModeTipText =
     Loc("TerrainEditor.ToolMode.Manage.Description",
         "Create terrain, and select, add or delete its components.");
 constexpr TextLiteral SculptModeNameText = Loc("TerrainEditor.ToolMode.Sculpt", "Sculpt");
 constexpr TextLiteral SculptModeTipText =
-    Loc("TerrainEditor.ToolMode.Sculpt.Description", "Change the height of the terrain.");
+    Loc("TerrainEditor.ToolMode.Sculpt.Description", "Change the shape of the terrain.");
 
 } // namespace
 
@@ -125,6 +140,8 @@ Text TerrainEditBlockText(TerrainEditBlock block) noexcept {
         return Text(EditBlockNoBrushImage);
     case TerrainEditBlock::NoRampPoints:
         return Text(EditBlockNoRampPoints);
+    case TerrainEditBlock::NoHoleMaterial:
+        return Text(EditBlockNoHoleMaterial);
     case TerrainEditBlock::None:
         break;
     }
@@ -179,6 +196,10 @@ Text TerrainToolName(TerrainToolKind kind) noexcept {
         return Text(HydroToolNameText);
     case TerrainToolKind::Noise:
         return Text(NoiseToolNameText);
+    case TerrainToolKind::Visibility:
+        return Text(VisibilityToolNameText);
+    case TerrainToolKind::Mask:
+        return Text(MaskToolNameText);
     }
 
     return Text();
@@ -210,6 +231,10 @@ Text TerrainToolDescription(TerrainToolKind kind) noexcept {
         return Text(HydroToolTipText);
     case TerrainToolKind::Noise:
         return Text(NoiseToolTipText);
+    case TerrainToolKind::Visibility:
+        return Text(VisibilityToolTipText);
+    case TerrainToolKind::Mask:
+        return Text(MaskToolTipText);
     }
 
     return Text();

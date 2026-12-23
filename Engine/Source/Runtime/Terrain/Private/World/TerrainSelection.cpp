@@ -5,6 +5,7 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
+#include <Core/Assert.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -249,10 +250,8 @@ Result<void> TerrainSelection::WriteRegion(IntVec2 min, IntVec2 max,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const IntVec2 firstTile{TerrainSelectionFloorDivide(min.x, quads_),
-                            TerrainSelectionFloorDivide(min.y, quads_)};
-    const IntVec2 lastTile{TerrainSelectionFloorDivide(max.x, quads_),
-                           TerrainSelectionFloorDivide(max.y, quads_)};
+    const IntVec2 firstTile = TileAt(min);
+    const IntVec2 lastTile = TileAt(max);
 
     // 값을 쓰기 전에 필요한 타일을 모두 만든다. 0만 쓰는 새 타일은 만들지 않는다.
     const usize tileValues = static_cast<usize>(quads_) * static_cast<usize>(quads_);
@@ -371,6 +370,12 @@ bool TerrainSelection::HasAnyRegion() const noexcept {
     tiles_.ForEach(
         [&](const uint64&, const Tile& tile) noexcept { any = any || tile.nonZero != 0; });
     return any;
+}
+
+IntVec2 TerrainSelection::TileAt(IntVec2 vertex) const noexcept {
+    ROCKS_ASSERT(quads_ > 0);
+    return IntVec2(TerrainSelectionFloorDivide(vertex.x, quads_),
+                   TerrainSelectionFloorDivide(vertex.y, quads_));
 }
 
 Result<void> TerrainSelection::RegionTiles(Array<IntVec2>& out) const noexcept {

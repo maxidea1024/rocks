@@ -7,6 +7,7 @@
 
 #include "../TerrainEditorLog.h"
 #include "../Panel/TerrainEditorPanel.h"
+#include "../Tools/TerrainRegionStep.h"
 #include "TerrainEditCommands.h"
 #include "TerrainEditDialogPrompter.h"
 
@@ -146,8 +147,7 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
     }
 
     stroke_ = Move(stroke.Value());
-    auto brush =
-        UniquePtr<TerrainBrushStroke>::TryMake(allocator_, *target_, service_.LayerHardness());
+    auto brush = UniquePtr<TerrainBrushStroke>::TryMake(allocator_, *target_);
     if (!brush) {
         return Result<void>::Failure(brush.Error());
     }
@@ -209,6 +209,8 @@ Result<void> TerrainEditMode::Listen() noexcept {
     isListeningRevision_ = true;
     service_.BrushImages().SetOnDropped(
         Delegate<void()>::CreateLambda([this]() noexcept { MarkStale(); }));
+    service_.HoleMasks().SetOnDropped(
+        Delegate<void()>::CreateLambda([this]() noexcept { MarkStale(); }));
     return Result<void>::Success();
 }
 
@@ -238,6 +240,7 @@ void TerrainEditMode::Exit() noexcept {
 void TerrainEditMode::Stop() noexcept {
     service_.BrushImages().SetOnDropped({});
     service_.BrushImages().Clear();
+    service_.HoleMasks().SetOnDropped({});
     if (target_) {
         ClearBrush();
         if (TerrainWorldDisplay* display = target_->Display(); display != nullptr) {
@@ -324,15 +327,18 @@ void TerrainEditMode::BuildCommands(const editor::PanelServices& services) noexc
     const auto map = [&](const Guid& id, const auto& run, bool repeat) noexcept {
         mapWhen(id, run, [this]() noexcept { return modes_.CanEdit(); }, repeat);
     };
-    const auto mapSculpt = [&](const Guid& id, const auto& run) noexcept {
-        mapWhen(id, run, [this]() noexcept { return modes_.CanEdit() && IsSculpting(); }, true);
+    const auto mapStrength = [&](const Guid& id, const auto& run) noexcept {
+        const auto canRun = [this]() noexcept {
+            return modes_.CanEdit() && UsesTerrainBrushStrength(kind_);
+        };
+        mapWhen(id, run, canRun, true);
     };
     map(TerrainPreviousToolCommand, [this]() noexcept { StepTool(-1); }, false);
     map(TerrainNextToolCommand, [this]() noexcept { StepTool(1); }, false);
     map(TerrainDecreaseBrushSizeCommand, [this]() noexcept { StepBrushSize(-1); }, true);
     map(TerrainIncreaseBrushSizeCommand, [this]() noexcept { StepBrushSize(1); }, true);
-    mapSculpt(TerrainDecreaseBrushStrengthCommand, [this]() noexcept { StepBrushStrength(-1); });
-    mapSculpt(TerrainIncreaseBrushStrengthCommand, [this]() noexcept { StepBrushStrength(1); });
+    mapStrength(TerrainDecreaseBrushStrengthCommand, [this]() noexcept { StepBrushStrength(-1); });
+    mapStrength(TerrainIncreaseBrushStrengthCommand, [this]() noexcept { StepBrushStrength(1); });
     const auto canFade = [this]() noexcept { return modes_.CanEdit() && UsesBrushFalloff(); };
     const auto fade = [this]() noexcept { StepBrushFalloff(-1); };
     const auto widen = [this]() noexcept { StepBrushFalloff(1); };
@@ -373,6 +379,8 @@ TerrainTool* TerrainEditMode::ActiveTool() noexcept {
     case TerrainToolKind::Erosion:
     case TerrainToolKind::HydroErosion:
     case TerrainToolKind::Noise:
+    case TerrainToolKind::Visibility:
+    case TerrainToolKind::Mask:
         break;
     }
 
@@ -419,7 +427,7 @@ void TerrainEditMode::ChangeTool(TerrainToolKind kind) noexcept {
     isCreatingAfterRead_ = false;
     newNotice_ = TerrainNewNotice::None;
     const Optional<TerrainToolPreferences::Values> values =
-        IsSculpting() ? ReadValues() : Optional<TerrainToolPreferences::Values>();
+        UsesBrush() ? ReadValues() : Optional<TerrainToolPreferences::Values>();
     ShowToolDisplay(values ? &*values : nullptr);
     RefreshBrush();
 }
@@ -472,17 +480,26 @@ TerrainEditBlock TerrainEditMode::Block() const noexcept {
         return TerrainEditBlock::None;
     }
 
+    // 선택 영역은 지형 자료가 아니다. 주인이 없거나 layer가 잠겨도 칠한다.
+    if (kind_ == TerrainToolKind::Mask) {
+        return ImageBlock();
+    }
+
     if (!target_->HasOwner()) {
         return TerrainEditBlock::NoOwner;
     }
 
-    if (!IsSculpting()) {
+    if (!UsesBrush()) {
         return TerrainEditBlock::None;
     }
 
     const TerrainEditBlock layer = LayerBlock();
-    if (layer != TerrainEditBlock::None || !TerrainStrokeBrush::UsesImage(BrushKind())) {
-        return layer;
+    return layer != TerrainEditBlock::None ? layer : ImageBlock();
+}
+
+TerrainEditBlock TerrainEditMode::ImageBlock() const noexcept {
+    if (!TerrainStrokeBrush::UsesImage(BrushKind())) {
+        return TerrainEditBlock::None;
     }
 
     const Optional<TerrainToolPreferences::Values> values = ReadValues();
@@ -571,6 +588,38 @@ usize TerrainEditMode::SelectedComponentCount() const noexcept {
 bool TerrainEditMode::HasSelectedRegion() const noexcept {
     const TerrainSelection* selection = target_->Selection();
     return selection != nullptr && selection->HasAnyRegion();
+}
+
+void TerrainEditMode::ClearSelectedRegion() noexcept {
+    if (!modes_.CanEdit()) {
+        return;
+    }
+
+    FinishPress();
+    if (auto cleared = TerrainRegionStep::Clear(*target_); !cleared) {
+        Log::Warning(LogTerrainEditor, "The region selection could not be cleared: {Error}",
+                     ErrorCodeName(cleared.Error()));
+    }
+
+    RefreshBrush();
+    modes_.RequestUpdate();
+}
+
+bool TerrainEditMode::HasHolelessComponents() const noexcept {
+    const TerrainInfo* info = target_->Info();
+    if (info == nullptr) {
+        return false;
+    }
+
+    // 에셋을 여는 동안 색인을 빌리지 않도록 먼저 모은다.
+    Array<ObjectHandle> components(TerrainAllocator());
+    if (auto listed = info->ComponentsInRowMajorOrder(components); !listed) {
+        Log::Warning(LogTerrainEditor, "The terrain components could not be listed: {Error}",
+                     ErrorCodeName(listed.Error()));
+        return false;
+    }
+
+    return !service_.HoleMasks().CanShowHoles(target_->GetWorld(), components.View());
 }
 
 void TerrainEditMode::ClearComponentSelection() noexcept {

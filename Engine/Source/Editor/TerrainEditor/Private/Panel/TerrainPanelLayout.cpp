@@ -375,7 +375,10 @@ TerrainSizing TerrainPanelLayout::Sizing() const noexcept {
 TerrainPanelLayout::Shape TerrainPanelLayout::CurrentShape() const noexcept {
     Shape shape{.tool = mode_->Tool()};
     if (shape.tool != TerrainToolKind::New) {
-        shape.hasRegion = TerrainSculptToolOf(shape.tool).HasValue() && mode_->HasSelectedRegion();
+        shape.showsMask = shape.tool == TerrainToolKind::Mask ||
+                          (ShowsTerrainRegionMask(shape.tool) && mode_->HasSelectedRegion());
+        shape.hasHoleless =
+            shape.tool == TerrainToolKind::Visibility && mode_->HasHolelessComponents();
         shape.brush = mode_->BrushKind();
         if (shape.brush == TerrainBrushKind::Pattern) {
             Read([&](const TerrainToolSettings& settings) noexcept {
@@ -545,9 +548,18 @@ TerrainPanelLayout::MakeSelectedCountCell(Allocator& allocator) noexcept {
 
 TerrainPanelLayout::ElementResult
 TerrainPanelLayout::MakeClearSelection(Allocator& allocator) noexcept {
+    return MakeWideButton(
+        allocator, Text(PanelClearText), Text(PanelClearTip),
+        &TerrainPanelLayout::PressClearSelection,
+        [](const TerrainEditMode& mode) noexcept { return mode.SelectedComponentCount() > 0; });
+}
+
+TerrainPanelLayout::ElementResult
+TerrainPanelLayout::MakeWideButton(Allocator& allocator, const Text& text, const Text& toolTip,
+                                   void (TerrainPanelLayout::*press)() noexcept,
+                                   bool (*isEnabled)(const TerrainEditMode&) noexcept) noexcept {
     auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator, allocator);
-    auto button = MakeButton(allocator, Text(PanelClearText), Text(PanelClearTip), false,
-                             &TerrainPanelLayout::PressClearSelection);
+    auto button = MakeButton(allocator, text, toolTip, false, press);
     if (!row || !button) {
         return ElementResult::Failure(!row ? row.Error() : button.Error());
     }
@@ -556,11 +568,11 @@ TerrainPanelLayout::MakeClearSelection(Allocator& allocator) noexcept {
         return ElementResult::Failure(added.Error());
     }
 
-    return Keep(row.Value(),
-                Delegate<void(const TerrainToolSettings&)>::CreateLambda(
-                    [this, target = button.Value().Get()](const TerrainToolSettings&) noexcept {
-                        target->SetEnabled(mode_->SelectedComponentCount() > 0);
-                    }));
+    return Keep(row.Value(), Delegate<void(const TerrainToolSettings&)>::CreateLambda(
+                                 [this, isEnabled, target = button.Value().Get()](
+                                     const TerrainToolSettings&) noexcept {
+                                     target->SetEnabled(isEnabled(*mode_));
+                                 }));
 }
 
 void TerrainPanelLayout::PressClearSelection() noexcept {

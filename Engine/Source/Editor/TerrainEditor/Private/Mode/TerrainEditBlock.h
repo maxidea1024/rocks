@@ -17,7 +17,7 @@ enum class TerrainEditBlock : uint8 {
     // 지형의 주인 Terrain Actor가 열려 있지 않다. Select 말고는 쓸 수 없다.
     NoOwner,
 
-    // 아래는 높이를 고치는 도구만의 까닭이다(8.9.3절 — UE FEdModeLandscape::CanEditLayer).
+    // 아래는 Sculpt 탭의 도구만의 까닭이다(8.9.3절 — UE FEdModeLandscape::CanEditLayer).
     // 경사로는 점을 놓을 때가 아니라 적용할 때 본다.
 
     // 고칠 edit layer가 없다.
@@ -31,7 +31,9 @@ enum class TerrainEditBlock : uint8 {
     // Alpha나 Pattern 붓의 텍스처가 없거나 읽지 못했다(8.9.4절).
     NoBrushImage,
     // 경사로의 점이 둘이 아니거나 같은 자리다(8.9.5절).
-    NoRampPoints
+    NoRampPoints,
+    // 붓 아래에 구멍을 보일 수 없는 component가 있다. 자리에 달린 까닭이라 누를 때만 본다(8.9.6절).
+    NoHoleMaterial
 };
 
 // 지형은 있지만 지금 도구가 쓸 수 없는 까닭인지다. 이때 모드는 누름을 받아 두었다가 놓을 때 까닭을

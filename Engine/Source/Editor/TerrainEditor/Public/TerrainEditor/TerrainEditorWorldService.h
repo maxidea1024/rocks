@@ -17,6 +17,7 @@
 #include <Object/AssetId.h>
 #include <TerrainEditor/TerrainEditorBrushImages.h>
 #include <TerrainEditor/TerrainEditorCollisionSource.h>
+#include <TerrainEditor/TerrainEditorHoleMasks.h>
 #include <TerrainEditor/TerrainEditorHoleMaterials.h>
 #include <TerrainEditor/TerrainEditorLayerColors.h>
 #include <TerrainEditor/TerrainEditorLayerHardness.h>
@@ -138,6 +139,11 @@ public:
         return brushImages_;
     }
 
+    // Visibility 도구가 구멍을 낼 수 있는 component인지 묻는 곳이다(8.9.6절). 편집 모드가 쓴다.
+    TerrainEditorHoleMasks& HoleMasks() noexcept {
+        return holeMasks_;
+    }
+
     // Erosion 도구가 묻는 칠 layer의 단단함이다(8.9.5절). 편집 모드가 쓴다.
     TerrainEditorLayerHardness& LayerHardness() noexcept {
         return layerHardness_;
@@ -174,6 +180,7 @@ private:
     TerrainEditorLayerColors layerColors_;
     TerrainEditorLayerHardness layerHardness_;
     TerrainEditorBrushImages brushImages_;
+    TerrainEditorHoleMasks holeMasks_;
     TerrainFileFormatRegistry fileFormats_;
     Array<Entry> entries_;
     Delegate<void()> onInvisibleHoles_;

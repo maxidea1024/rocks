@@ -1,4 +1,4 @@
-// 지형 편집 도구의 테이블(Docs/Design/Terrain 8.9.3–8.9.5절).
+// 지형 편집 도구의 테이블(Docs/Design/Terrain 8.9.3–8.9.6절).
 #include "TerrainToolTable.h"
 
 namespace rocks {
@@ -10,7 +10,8 @@ constexpr TerrainToolKind ToolTableManage[] = {TerrainToolKind::New, TerrainTool
 constexpr TerrainToolKind ToolTableSculpt[] = {
     TerrainToolKind::Sculpt,       TerrainToolKind::Erase, TerrainToolKind::Smooth,
     TerrainToolKind::Flatten,      TerrainToolKind::Ramp,  TerrainToolKind::Erosion,
-    TerrainToolKind::HydroErosion, TerrainToolKind::Noise};
+    TerrainToolKind::HydroErosion, TerrainToolKind::Noise, TerrainToolKind::Visibility,
+    TerrainToolKind::Mask};
 // Component는 Sculpt만 쓰고 끝에 있다. 다른 도구는 앞의 셋이나 하나를 쓴다.
 constexpr TerrainBrushKind ToolTableBrushes[] = {TerrainBrushKind::Circle, TerrainBrushKind::Alpha,
                                                  TerrainBrushKind::Pattern,
@@ -44,6 +45,8 @@ Optional<TerrainSculptTool> TerrainSculptToolOf(TerrainToolKind kind) noexcept {
         return TerrainSculptTool::HydroErosion;
     case TerrainToolKind::Noise:
         return TerrainSculptTool::Noise;
+    case TerrainToolKind::Visibility:
+    case TerrainToolKind::Mask:
     case TerrainToolKind::Ramp:
     case TerrainToolKind::New:
     case TerrainToolKind::Select:
@@ -65,6 +68,8 @@ Span<const TerrainBrushKind> TerrainBrushesOf(TerrainToolKind kind) noexcept {
     case TerrainToolKind::Erosion:
     case TerrainToolKind::HydroErosion:
     case TerrainToolKind::Noise:
+    case TerrainToolKind::Visibility:
+    case TerrainToolKind::Mask:
         return every.Left(ToolTableRoundBrushCount);
     case TerrainToolKind::Erase:
         return every.Left(1);
@@ -77,6 +82,14 @@ Span<const TerrainBrushKind> TerrainBrushesOf(TerrainToolKind kind) noexcept {
     }
 
     return {};
+}
+
+bool UsesTerrainBrushStrength(TerrainToolKind kind) noexcept {
+    return !TerrainBrushesOf(kind).IsEmpty() && kind != TerrainToolKind::Visibility;
+}
+
+bool ShowsTerrainRegionMask(TerrainToolKind kind) noexcept {
+    return !TerrainBrushesOf(kind).IsEmpty() && kind != TerrainToolKind::Visibility;
 }
 
 StringView TerrainSculptTitle(TerrainSculptTool tool) noexcept {

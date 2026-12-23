@@ -7,6 +7,7 @@
 #include "../Import/TerrainHeightReader.h"
 #include "../Import/TerrainHeightReading.h"
 #include "../Tools/TerrainAddTool.h"
+#include "../Tools/TerrainBrushEffect.h"
 #include "../Tools/TerrainBrushStroke.h"
 #include "../Tools/TerrainDeleteTool.h"
 #include "../Tools/TerrainHeightRange.h"
@@ -32,6 +33,7 @@
 #include <Core/Math/Shapes.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
+#include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/Documents/DocumentListener.h>
@@ -116,7 +118,7 @@ public:
     void StepBrushSize(int32 step) noexcept;
     // 붓의 감쇠를 한 걸음 바꾼다. 감쇠를 쓰는 붓(Circle, Pattern)이 아니면 아무 일도 없다.
     void StepBrushFalloff(int32 step) noexcept;
-    // 도구의 세기를 한 걸음 바꾼다. 높이를 고치는 도구가 아니면 아무 일도 없다.
+    // 도구의 세기를 한 걸음 바꾼다. 세기를 쓰지 않는 도구면 아무 일도 없다.
     void StepBrushStrength(int32 step) noexcept;
     // 붓 그림의 각도를 한 걸음 바꾼다. 지금 붓이 그 값을 쓰지 않으면 아무 일도 없다.
     void StepBrushRotation(int32 step) noexcept;
@@ -139,6 +141,12 @@ public:
 
     // 대상 지형에 선택 영역(0이 아닌 mask)이 있는지다.
     bool HasSelectedRegion() const noexcept;
+    // 선택 영역을 모두 비운다(레벨의 undo 하나). 영역이 없거나 편집할 수 없으면 아무 일도 없다.
+    void ClearSelectedRegion() noexcept;
+
+    // 대상 지형에 구멍을 보일 수 없는 component가 있는지다(8.9.6절). 머티리얼을 처음 볼 때 패키지를
+    // 연다.
+    bool HasHolelessComponents() const noexcept;
 
     // --- Flatten 목표 높이(8.9.3절)
 
@@ -264,7 +272,7 @@ private:
         None,
         // component 도구가 적용하는 중이다.
         Stroke,
-        // 높이를 고치는 도구가 적용하는 중이다.
+        // 붓 도구가 적용하는 중이다.
         Brush,
         // Ctrl+Alt+오른쪽으로 끌어 붓의 크기와 감쇠를 바꾼다.
         Sizing,
@@ -309,14 +317,16 @@ private:
     // 명령 목록을 만든다. 셸 명령이 없으면 키 없이 간다(Warning).
     void BuildCommands(const editor::PanelServices& services) noexcept;
 
-    // 지금 component 도구다. New, 경사로, 붓으로 높이를 고치는 도구면 null이다.
+    // 지금 component 도구다. New, 경사로, 붓 도구면 null이다.
     TerrainTool* ActiveTool() noexcept;
-    // 붓으로 높이를 고치는 도구인지다.
-    bool IsSculpting() const noexcept {
-        return TerrainSculptToolOf(kind_).HasValue();
+    // 붓을 고르는 도구인지다: 높이를 고치는 도구, Visibility, Mask.
+    bool UsesBrush() const noexcept {
+        return !TerrainBrushesOf(kind_).IsEmpty();
     }
     // 대상의 edit layer를 고칠 수 없는 까닭이다.
     TerrainEditBlock LayerBlock() const noexcept;
+    // 지금 붓의 그림이 없으면 NoBrushImage다.
+    TerrainEditBlock ImageBlock() const noexcept;
     // 사용자 층에 저장하는 도구 값의 지금 값이다. 읽지 못하면 Error 로그와 빈 값이다.
     Optional<TerrainToolPreferences::Values> ReadValues() const noexcept;
     int32 BrushSize() const noexcept;
@@ -327,6 +337,16 @@ private:
     BrushImage(const TerrainToolPreferences::Values& values) const noexcept;
     // 지금 도구가 적용할 붓이다.
     TerrainStrokeBrush MakeBrush(const TerrainToolPreferences::Values& values) const noexcept;
+    // 지금 도구의 누름 하나가 고칠 것이다. 붓 도구일 때만 부른다. 오류: 할당 실패.
+    Result<UniquePtr<TerrainBrushEffect>> MakeBrushEffect() noexcept;
+    // hit에 붓을 댈 수 없는 까닭이다: Visibility가 구멍을 보일 수 없는 component를 덮으면
+    // NoHoleMaterial이다. 다른 도구는 늘 None이다. 오류는 TerrainHoleEffect::CanApply의 것이다.
+    Result<TerrainEditBlock> PlaceBlock(const TerrainToolHit& hit,
+                                        const TerrainToolPreferences::Values& values) noexcept;
+    // 포인터가 멈춰 있어도 이어서 적용하는지다. 구멍은 같은 자리에 또 내도 같다.
+    bool AppliesWithoutMoving(const TerrainToolPreferences::Values& values) const noexcept {
+        return values.applyWithoutMovingSculpt && kind_ != TerrainToolKind::Visibility;
+    }
     // 포인터가 움직인 방향을 Alpha 붓의 각도로 적는다.
     void TrackDirection(const editor::EditorViewportView& view) noexcept;
     // Ctrl 규칙(TerrainEditorControlType)이 이 누름을 받는지다.
@@ -379,7 +399,8 @@ private:
     // Sculpt 도구의 값을 바꾼다. now와 같으면 아무 일도 없다.
     void SetSculptValues(const TerrainToolPreferences::Values& now, const TerrainSculptValues& next,
                          StringView title) noexcept;
-    // 높이를 고치는 도구의 누름을 시작한다. 지형을 맞히지 않았으면 누름은 버려진다.
+    // 붓 도구의 누름을 시작한다. 지형을 맞히지 않았으면 누름은 버려진다. 댈 수 없는 자리면 놓을 때
+    // 까닭을 보인다.
     void BeginBrush(const Ray<double>& ray, bool isShift) noexcept;
     // 경사로의 점을 놓거나 고른다. 점도 지형도 맞히지 않았으면 누름은 버려진다.
     void BeginRamp(const editor::EditorViewportProjection& projection, const Vec2d& pixel) noexcept;
@@ -417,7 +438,9 @@ private:
     void RefreshHover(const editor::EditorViewportView& view) noexcept;
     // 붓 아래를 다시 찾아 표시를 바꾼다.
     void RefreshBrush() noexcept;
-    void RefreshSculptBrush() noexcept;
+    void RefreshToolBrush() noexcept;
+    Result<void> ShowToolBrush(const TerrainToolHit& hit,
+                               const TerrainToolPreferences::Values& values) noexcept;
     Result<void> ShowBrush(const TerrainTool& tool, const TerrainToolHit& hit) noexcept;
     // Circle, Alpha, Pattern 붓을 보인다.
     Result<void> ShowRoundBrush(const TerrainToolHit& hit,

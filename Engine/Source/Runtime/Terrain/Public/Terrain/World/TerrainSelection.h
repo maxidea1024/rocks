@@ -73,12 +73,15 @@ public:
     bool HasRegion(IntVec2 key) const noexcept;
 
     // mask는 한 변이 ComponentSizeQuads()인 칸으로 나뉘고, 칸 key는 정점
-    // [key · 크기, key · 크기 + 크기 − 1]을 갖는다. 아래 셋은 칸을 통째로 다룬다(undo가 쓴다).
+    // [key · 크기, key · 크기 + 크기 − 1]을 갖는다. 아래는 칸을 통째로 다룬다(undo가 쓴다).
 
     // Reset이 정한 크기다. 그 전에는 0이다.
     int32 ComponentSizeQuads() const noexcept {
         return quads_;
     }
+
+    // 정점 vertex를 가진 칸의 key다. Reset 뒤에 부른다(계약).
+    IntVec2 TileAt(IntVec2 vertex) const noexcept;
 
     // 0이 아닌 정점이 있는 칸의 key를 행 우선 순서로 out에 담는다(먼저 비운다). 오류: 할당
     // 실패(out은 빈다).

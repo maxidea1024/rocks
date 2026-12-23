@@ -813,6 +813,12 @@ TEST(TerrainEditMode_NoOwnerPrompts) {
     CHECK(mode.Block() == TerrainEditBlock::None);
     REQUIRE(mode.SetTool(TerrainToolKind::Delete));
     CHECK(mode.Block() == TerrainEditBlock::NoOwner);
+    // 선택 영역은 지형 자료가 아니라 주인이 없어도 칠한다.
+    REQUIRE(mode.SetTool(TerrainToolKind::Mask));
+    CHECK(mode.Block() == TerrainEditBlock::None);
+    REQUIRE(mode.SetTool(TerrainToolKind::Visibility));
+    CHECK(mode.Block() == TerrainEditBlock::NoOwner);
+    REQUIRE(mode.SetTool(TerrainToolKind::Delete));
 
     // 누름을 먹고, 놓을 때 한 번 알린다. 취소한 누름은 알리지 않는다.
     REQUIRE(scene.Press(scene.At(IntVec2(0, 0))));

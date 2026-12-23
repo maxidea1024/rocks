@@ -203,6 +203,10 @@ TEST(TerrainSelection_Tiles) {
     CHECK(selection.ComponentSizeQuads() == 0);
     selection.Reset(Quads);
     CHECK(selection.ComponentSizeQuads() == Quads);
+    CHECK(selection.TileAt(IntVec2(0, Quads - 1)) == IntVec2(0, 0));
+    CHECK(selection.TileAt(IntVec2(Quads, 2 * Quads)) == IntVec2(1, 2));
+    CHECK(selection.TileAt(IntVec2(-1, -Quads)) == IntVec2(-1, -1));
+    CHECK(selection.TileAt(IntVec2(-Quads - 1, 0)) == IntVec2(-2, 0));
     Array<IntVec2> tiles(allocator);
     REQUIRE(tiles.TryPushBack(IntVec2(9, 9)));
     REQUIRE(selection.RegionTiles(tiles));

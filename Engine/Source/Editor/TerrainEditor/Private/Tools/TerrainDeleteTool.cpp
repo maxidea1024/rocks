@@ -4,11 +4,13 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "TerrainDeleteTool.h"
+#include "TerrainRegionStep.h"
 #include "TerrainSelectionStep.h"
 #include "TerrainToolTarget.h"
 #include "TerrainToolTransaction.h"
 
 #include <Core/Error.h>
+#include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainSelection.h>
 #include <TerrainTools/World/TerrainComponentOps.h>
 
@@ -56,8 +58,7 @@ Result<void> TerrainDeleteTool::DeleteSelected(TerrainToolTarget& target,
             }
 
             selection->ClearComponents();
-            return RemoveTerrainComponents(target.GetWorld(), target.TerrainGuid(),
-                                           components_.View(), sink);
+            return RemoveFound(target, sink);
         }));
 }
 
@@ -82,10 +83,32 @@ Result<void> TerrainDeleteTool::Apply(TerrainToolTarget& target,
     }
 
     return transaction.Run(TerrainToolTransaction::Edit::CreateLambda(
-        [&](TerrainChangeSink& sink) noexcept -> Result<void> {
-            return RemoveTerrainComponents(target.GetWorld(), target.TerrainGuid(),
-                                           components_.View(), sink);
-        }));
+        [&](TerrainChangeSink& sink) noexcept { return RemoveFound(target, sink); }));
+}
+
+Result<void> TerrainDeleteTool::RemoveFound(TerrainToolTarget& target,
+                                            TerrainChangeSink& sink) noexcept {
+    const TerrainInfo* info = target.Info();
+    keys_.Clear();
+    for (const ObjectHandle component : components_) {
+        const Optional<IntVec2> key =
+            info != nullptr ? info->ComponentKey(component) : Optional<IntVec2>();
+        if (!key) {
+            continue;
+        }
+
+        if (auto added = keys_.TryPushBack(*key); !added) {
+            return added;
+        }
+    }
+
+    // 지우기 전에 기록한다. undo가 component를 먼저 되살리고 영역을 돌려놓는다.
+    if (auto cleared = TerrainRegionStep::ClearTiles(target, keys_.View()); !cleared) {
+        return cleared;
+    }
+
+    return RemoveTerrainComponents(target.GetWorld(), target.TerrainGuid(), components_.View(),
+                                   sink);
 }
 
 Result<void> TerrainDeleteTool::End(TerrainToolTarget& target,

@@ -1,6 +1,6 @@
 // 지형 패널의 Sculpt 탭 시험이다(Docs/Design/Terrain 8.9.3절, 8.9.4절 — 에디터 데이터 빌드): 탭과
 // 도구 막대, 도구와 붓마다 보이는 줄, 붓 종류와 감쇠 모양 단추, 붓 크기 칸의 범위와 undo, 선택
-// 영역의 줄.
+// 영역의 줄과 단추, 구멍을 낼 수 없는 지형의 주의 상자.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -11,12 +11,14 @@
 #include <TerrainTools/World/TerrainEditLayerOps.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
 #include <TestSupport/Test.h>
+#include <ToolElements/Controls/NoticeBox.h>
 #include <ToolElements/ToolBars/ToolBar.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/SegmentedControl.h>
 #include <UiFramework/Text/TextLabel.h>
 
+#include "TerrainHoleMaterialTestSupport.h"
 #include "TerrainPanelTestSupport.h"
 
 namespace rocks::test::terrain_editor::sculpt_panel_tests_file {
@@ -316,11 +318,75 @@ TEST(TerrainSculptPanel_MaskRowsNeedRegion) {
     scene.modes.RequestUpdate();
     REQUIRE(scene.Update());
     REQUIRE(scene.Rows().RootCount() == 4);
-    CHECK(scene.HasCategory(3, "Select Mask", {{"usesRegion", "invertsRegion"}}));
+    CHECK(scene.HasCategory(3, "Select Mask", {{"ClearRegion", "usesRegion", "invertsRegion"}}));
+    // 구멍은 영역을 따르지만 설정은 보이지 않는다(UE).
+    REQUIRE(scene.Mode()->SetTool(TerrainToolKind::Visibility) && scene.Update());
+    CHECK(scene.RowKey("usesRegion") == 0 && scene.RowKey("ClearRegion") == 0);
+    REQUIRE(scene.Mode()->SetTool(TerrainToolKind::Sculpt));
     scene.tools.Selection().ClearRegion();
     scene.modes.RequestUpdate();
     REQUIRE(scene.Update());
     CHECK(scene.Rows().RootCount() == 3);
+}
+
+// Mask 도구의 영역 줄은 늘 보이고, 단추는 영역이 있어야 켜진다.
+TEST(TerrainSculptPanel_RegionToolRows) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SculptPanelScene scene(env);
+    REQUIRE(scene.StartSculpt(env));
+    REQUIRE(scene.Mode()->SetTool(TerrainToolKind::Mask) && scene.Update());
+    REQUIRE(scene.Rows().RootCount() == 4);
+    CHECK(scene.HasCategory(0, "Terrain Editor", {{"BrushKind", "BrushShape"}}));
+    CHECK(scene.HasCategory(1, "Tool Settings", {{"strength"}}));
+    CHECK(scene.HasCategory(2, "Brush Settings",
+                            {{"BrushRadius", "brushFalloff", "applyWithoutMoving"}}));
+    CHECK(scene.HasCategory(3, "Select Mask", {{"ClearRegion", "usesRegion", "invertsRegion"}}));
+
+    const SharedPtr<ui::Element> cell = scene.MakeCell("ClearRegion");
+    auto* clear = Part<ui::Button>(cell);
+    REQUIRE(clear != nullptr);
+    REQUIRE(scene.Update());
+    CHECK(!clear->IsEnabled());
+    const float chosen[] = {1.0f};
+    REQUIRE(scene.tools.Selection().WriteRegion(IntVec2(3, 3), IntVec2(3, 3), chosen));
+    scene.modes.RequestUpdate();
+    REQUIRE(scene.Update());
+    CHECK(clear->IsEnabled());
+    TransactionHistory& level = scene.tools.setup.History();
+    const usize undo = level.UndoCount();
+    PressElement(*clear);
+    REQUIRE(scene.Update());
+    CHECK(!clear->IsEnabled() && !scene.Mode()->HasSelectedRegion());
+    CHECK(level.UndoCount() == undo + 1);
+    REQUIRE(level.Undo() && scene.Settle() && scene.Update());
+    CHECK(clear->IsEnabled());
+}
+
+// 구멍을 보일 수 없는 component가 있으면 주의 상자가 보인다.
+TEST(TerrainSculptPanel_HoleRows) {
+    using namespace hole_material_support;
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SculptPanelScene scene(env);
+    scene.tools.setup.level.extraTypes = &RegisterHoleTypes;
+    REQUIRE(scene.StartSculpt(env));
+    ServiceTerrainScene& setup = scene.tools.setup;
+    REQUIRE(MakeHoleMaterial(setup, HoleMaskedPath, HoleMaskedId, true));
+    REQUIRE(scene.Mode()->SetTool(TerrainToolKind::Visibility) && scene.Update());
+    REQUIRE(scene.Rows().RootCount() == 3);
+    CHECK(scene.HasCategory(0, "Terrain Editor", {{"BrushKind", "BrushShape"}}));
+    CHECK(scene.HasCategory(1, "Tool Settings", {{"HoleNotice"}}));
+    CHECK(scene.HasCategory(2, "Brush Settings", {{"BrushRadius", "brushFalloff"}}));
+    CHECK(Part<ui::NoticeBox>(scene.MakeCell("HoleNotice")) != nullptr);
+
+    const ObjectHandle owner = PartsInfo(setup.GetWorld(), scene.tools.guid)->Owner();
+    REQUIRE(SetGroundMaterial(setup, owner, HoleMaskedId));
+    scene.modes.RequestUpdate();
+    REQUIRE(scene.Update());
+    CHECK(scene.RowKey("HoleNotice") == 0);
+    // 주의 상자가 없으면 도구 설정이 비어 묶음도 없다.
+    CHECK(scene.Rows().RootCount() == 2);
 }
 
 TEST(TerrainSculptPanel_BrushShapeButtons) {

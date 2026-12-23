@@ -20,10 +20,13 @@ enum class TerrainToolKind : uint8 {
     Ramp,
     Erosion,
     HydroErosion,
-    Noise
+    Noise,
+    Visibility,
+    // 화면 이름은 Region Selection이다.
+    Mask
 };
 
 // 도구의 수다.
-inline constexpr usize TerrainToolKindCount = 12;
+inline constexpr usize TerrainToolKindCount = 14;
 
 } // namespace rocks

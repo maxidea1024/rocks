@@ -1,12 +1,16 @@
-// 지형 편집 모드의 붓: 종류, 표시, 높이를 고치는 도구의 누름, 붓 값 바꾸기(Docs/Design/Terrain
-// 7.9.4절, 8.9.3절, 8.9.4절).
+// 지형 편집 모드의 붓: 종류, 표시, 붓 도구의 누름, 붓 값 바꾸기(Docs/Design/Terrain 7.9.4절,
+// 8.9.3절, 8.9.4절, 8.9.6절).
 #include "TerrainEditMode.h"
 
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainEditorLog.h"
 #include "../Tools/TerrainBrushSizing.h"
+#include "../Tools/TerrainHoleEffect.h"
+#include "../Tools/TerrainRegionEffect.h"
+#include "../Tools/TerrainSculptEffect.h"
 
+#include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
@@ -61,8 +65,7 @@ bool TerrainEditMode::SetBrushKind(TerrainBrushKind kind) noexcept {
 
 bool TerrainEditMode::UsesBrushFalloff() const noexcept {
     const TerrainBrushKind brush = BrushKind();
-    return IsSculpting() &&
-           (brush == TerrainBrushKind::Circle || brush == TerrainBrushKind::Pattern);
+    return UsesBrush() && (brush == TerrainBrushKind::Circle || brush == TerrainBrushKind::Pattern);
 }
 
 bool TerrainEditMode::CanRotateBrush() const noexcept {
@@ -106,19 +109,84 @@ void TerrainEditMode::TrackDirection(const editor::EditorViewportView& view) noe
     }
 }
 
-// --- 높이를 고치는 도구의 누름
+// --- 붓 도구의 누름
+
+Result<UniquePtr<TerrainBrushEffect>> TerrainEditMode::MakeBrushEffect() noexcept {
+    using Made = Result<UniquePtr<TerrainBrushEffect>>;
+    const auto keep = [](auto&& made) noexcept -> Made {
+        if (!made) {
+            return Made::Failure(made.Error());
+        }
+
+        return Made::Success(UniquePtr<TerrainBrushEffect>(Move(made.Value())));
+    };
+    if (kind_ == TerrainToolKind::Visibility) {
+        return keep(
+            UniquePtr<TerrainHoleEffect>::TryMake(allocator_, *target_, service_.HoleMasks()));
+    }
+
+    if (kind_ == TerrainToolKind::Mask) {
+        return keep(UniquePtr<TerrainRegionEffect>::TryMake(allocator_, *target_));
+    }
+
+    const Optional<TerrainSculptTool> tool = TerrainSculptToolOf(kind_);
+    ROCKS_ASSERT(tool.HasValue());
+    return keep(UniquePtr<TerrainSculptEffect>::TryMake(allocator_, *target_, *tool,
+                                                        service_.LayerHardness()));
+}
+
+Result<TerrainEditBlock>
+TerrainEditMode::PlaceBlock(const TerrainToolHit& hit,
+                            const TerrainToolPreferences::Values& values) noexcept {
+    using Checked = Result<TerrainEditBlock>;
+    if (kind_ != TerrainToolKind::Visibility) {
+        return Checked::Success(TerrainEditBlock::None);
+    }
+
+    const TerrainBrushPosition position{.position = hit.position};
+    const TerrainStrokeBrush brush = MakeBrush(values);
+    TerrainHoleEffect effect(*target_, service_.HoleMasks());
+    const Result<bool> allowed =
+        effect.CanApply({.values = values.sculpt,
+                         .brush = brush,
+                         .positions = Span<const TerrainBrushPosition>(&position, 1),
+                         .seconds = 0.0});
+    if (!allowed) {
+        return Checked::Failure(allowed.Error());
+    }
+
+    return Checked::Success(allowed.Value() ? TerrainEditBlock::None
+                                            : TerrainEditBlock::NoHoleMaterial);
+}
 
 void TerrainEditMode::BeginBrush(const Ray<double>& ray, bool isShift) noexcept {
-    const Optional<TerrainSculptTool> tool = TerrainSculptToolOf(kind_);
     const Optional<TerrainToolHit> hit = target_->HitSurface(ray);
     const Optional<TerrainToolPreferences::Values> values =
         hit ? ReadValues() : Optional<TerrainToolPreferences::Values>();
-    if (!tool || !values ||
-        !brush_->Begin(*tool, *hit, isShift, values->sculpt, MakeBrush(*values))) {
+    if (!values) {
         return;
     }
 
-    appliesWithoutMoving_ = values->applyWithoutMovingSculpt;
+    const Result<TerrainEditBlock> place = PlaceBlock(*hit, *values);
+    if (place && place.Value() != TerrainEditBlock::None) {
+        press_ = Press::Blocked;
+        blocked_ = place.Value();
+        return;
+    }
+
+    auto effect =
+        place ? MakeBrushEffect() : Result<UniquePtr<TerrainBrushEffect>>::Failure(place.Error());
+    if (!effect) {
+        Log::Error(LogTerrainEditor, "The terrain brush could not start: {Error}",
+                   ErrorCodeName(effect.Error()));
+        return;
+    }
+
+    if (!brush_->Begin(Move(effect.Value()), *hit, isShift, values->sculpt, MakeBrush(*values))) {
+        return;
+    }
+
+    appliesWithoutMoving_ = AppliesWithoutMoving(*values);
     press_ = Press::Brush;
 }
 
@@ -126,7 +194,7 @@ void TerrainEditMode::UpdateBrushValues() noexcept {
     // 읽지 못하면(Error 로그) 앞 값으로 이어 간다.
     if (const Optional<TerrainToolPreferences::Values> values = ReadValues()) {
         brush_->SetValues(values->sculpt, MakeBrush(*values));
-        appliesWithoutMoving_ = values->applyWithoutMovingSculpt;
+        appliesWithoutMoving_ = AppliesWithoutMoving(*values);
     }
 }
 
@@ -169,7 +237,7 @@ void TerrainEditMode::StepBrushSize(int32 step) noexcept {
         return;
     }
 
-    if (!IsSculpting() || BrushKind() == TerrainBrushKind::Component) {
+    if (!UsesBrush() || BrushKind() == TerrainBrushKind::Component) {
         const int32 next = math::Clamp(values->brushComponentSize + step,
                                        TerrainToolSettings::MinBrushComponentSize,
                                        TerrainToolSettings::MaxBrushComponentSize);
@@ -199,7 +267,7 @@ void TerrainEditMode::StepBrushFalloff(int32 step) noexcept {
 
 void TerrainEditMode::StepBrushStrength(int32 step) noexcept {
     const Optional<TerrainToolPreferences::Values> values = ReadValues();
-    if (!values || step == 0 || !IsSculpting()) {
+    if (!values || step == 0 || !UsesTerrainBrushStrength(kind_)) {
         return;
     }
 
@@ -295,7 +363,8 @@ void TerrainEditMode::ShowToolDisplay(const TerrainToolPreferences::Values* valu
     TerrainToolDisplay shown;
     if (const TerrainTool* tool = ActiveTool()) {
         shown = tool->Display();
-    } else if (values != nullptr) {
+    } else if (values != nullptr && kind_ != TerrainToolKind::Visibility) {
+        // 구멍을 내는 동안에는 영역을 보이지 않는다(UE).
         shown = {.showRegion = true,
                  .useMask = values->sculpt.usesRegion,
                  .invertMask = values->sculpt.invertsRegion};
@@ -314,8 +383,8 @@ void TerrainEditMode::ClearBrush() noexcept {
 }
 
 void TerrainEditMode::RefreshBrush() noexcept {
-    if (IsSculpting()) {
-        RefreshSculptBrush();
+    if (UsesBrush()) {
+        RefreshToolBrush();
         return;
     }
 
@@ -338,7 +407,7 @@ void TerrainEditMode::RefreshBrush() noexcept {
     }
 }
 
-void TerrainEditMode::RefreshSculptBrush() noexcept {
+void TerrainEditMode::RefreshToolBrush() noexcept {
     const Optional<TerrainToolPreferences::Values> values = ReadValues();
     if (!values) {
         ClearBrush();
@@ -357,22 +426,31 @@ void TerrainEditMode::RefreshSculptBrush() noexcept {
     }
 
     NoteFlattenHover(*hit);
-    const bool canPaint = Block() == TerrainEditBlock::None;
-    auto shown = Result<void>::Success();
-    if (BrushKind() == TerrainBrushKind::Component) {
-        shown = FindBrushKeys(*hit, values->brushComponentSize);
-        if (shown) {
-            shown = ShowBrushKeys(canPaint);
-        }
-    } else {
-        shown = ShowRoundBrush(*hit, *values, canPaint);
-    }
-
-    if (!shown) {
+    if (auto shown = ShowToolBrush(*hit, *values); !shown) {
         Log::Error(LogTerrainEditor, "The terrain brush could not be shown: {Error}",
                    ErrorCodeName(shown.Error()));
         ClearBrush();
     }
+}
+
+Result<void> TerrainEditMode::ShowToolBrush(const TerrainToolHit& hit,
+                                            const TerrainToolPreferences::Values& values) noexcept {
+    bool canPaint = Block() == TerrainEditBlock::None;
+    if (canPaint) {
+        const Result<TerrainEditBlock> place = PlaceBlock(hit, values);
+        if (!place) {
+            return Result<void>::Failure(place.Error());
+        }
+
+        canPaint = place.Value() == TerrainEditBlock::None;
+    }
+
+    if (BrushKind() != TerrainBrushKind::Component) {
+        return ShowRoundBrush(hit, values, canPaint);
+    }
+
+    auto found = FindBrushKeys(hit, values.brushComponentSize);
+    return found ? ShowBrushKeys(canPaint) : Move(found);
 }
 
 Result<void> TerrainEditMode::ShowRoundBrush(const TerrainToolHit& hit,
