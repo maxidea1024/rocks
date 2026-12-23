@@ -1,8 +1,16 @@
+#include <Object/SubobjectDefaultsContext.h>
 #include <Serialization/Record.h>
 #include <WorldTestFixtures/WorldSaveFixture.generated.h>
 #include <WorldTestFixtures/WorldSaveFixture.h>
 
 namespace rocks::world_fixture {
+
+namespace {
+
+WorldSaveDrop::AwakeHook dropHook = nullptr;
+void* dropHookUser = nullptr;
+
+} // namespace
 
 Result<void> WorldSaveCrate::OnAwake() noexcept {
     coinsAtAwake = coins;
@@ -46,6 +54,24 @@ Result<Array<uint8>> WorldSaveVersionedActor::Migrate(Allocator& allocator, Type
     }
 
     return builder.Build();
+}
+
+void WorldSaveDrop::SetAwakeHook(AwakeHook hook, void* user) noexcept {
+    dropHook = hook;
+    dropHookUser = user;
+}
+
+Result<void> WorldSaveDrop::InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept {
+    return context.With(&WorldSaveDrop::battery, [](WorldSaveBattery& value) noexcept {
+        value.charge = DefaultCharge;
+        return value.SetRelativeTransform(
+            Transform(Quatd::Identity(), Vec3d(DefaultRootX, 0.0, 0.0), Vec3d::One()));
+    });
+}
+
+Result<void> WorldSaveDrop::OnAwake() noexcept {
+    coinsAtAwake = coins;
+    return dropHook != nullptr ? dropHook(*this, dropHookUser) : Result<void>::Success();
 }
 
 } // namespace rocks::world_fixture

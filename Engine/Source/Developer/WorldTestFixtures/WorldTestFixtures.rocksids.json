@@ -2000,6 +2000,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveDrop::coins",
+      "id": "daeb421cd66346faa02883705ff51a6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::WorldSaveDrop::coinsAtAwake",
+      "id": "dcdf100b5dc34b2c905fcf1f71ed650a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::WorldSaveLinkActor::count",
       "id": "77de5495081e425d8ce4a993a2eecb9b",
       "aliases": [],
@@ -2268,6 +2282,13 @@
       "kind": "subobject",
       "name": "rocks::world_fixture::TunableActor::logic",
       "id": "3e653827219845dcb11bc80f857c6cb8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::WorldSaveDrop::battery",
+      "id": "ae11bfcec5d6493fb211a226936c417f",
       "aliases": [],
       "retired": false
     },
@@ -3157,6 +3178,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::WorldSaveCrate",
       "id": "563da1e15bf742dd9f66ad347444cb37",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::WorldSaveDrop",
+      "id": "2ee5caa1c6684de897b60700243f2337",
       "aliases": [],
       "retired": false
     },

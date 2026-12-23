@@ -334,7 +334,7 @@ TEST(WorldSave_DroppedPreparedLevelChangesNothing) {
     CHECK(scene.Coins(FirstEntity) == ChangedCoins);
 }
 
-// 게임 중에 만든 Actor는 아직 담지 않는다. 파괴해도 기록이 없다.
+// savesWithWorld를 켜지 않은 게임 중 생성 Actor는 담지 않는다. 파괴해도 기록이 없다.
 TEST(WorldSave_SpawnedActorsAreNotSaved) {
     SaveScene scene(11);
     REQUIRE(scene.ready && scene.save != nullptr);
@@ -346,6 +346,7 @@ TEST(WorldSave_SpawnedActorsAreNotSaved) {
     REQUIRE(!spawned.IsNull() && scene.SetCoins(SecondEntity, ChangedCoins));
     REQUIRE(scene.Unload(level));
     CHECK(scene.save->SavedActorCount() == 0 && !scene.save->IsActorRemoved(SecondEntity));
+    CHECK(scene.save->SavedSpawnCount() == 0);
 
     const ObjectHandle again = scene.Load(body);
     REQUIRE(!again.IsNull());

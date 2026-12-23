@@ -11,6 +11,12 @@
 #include <World/SoftEntityId.h>
 
 // World 상태 저장 시험 대상이다(Docs/Design/SaveGame.ko.md 7절 — WorldSave 모듈).
+namespace rocks {
+
+class SubobjectDefaultsContext;
+
+} // namespace rocks
+
 namespace rocks::world_fixture {
 
 // 표시 없는 멤버를 가진 저장 struct다. 필드에 표시가 있으면 멤버 표시와 관계없이 통째로 저장한다.
@@ -104,6 +110,34 @@ public:
     using Actor::Actor;
 
     ROCKS_PROPERTY(SaveGame) int32 coins = 0;
+};
+
+// 게임이 만드는 물건이다. 기본 자리가 원점이 아닌 전지를 루트로 선언한다.
+ROCKS_CLASS()
+class WorldSaveDrop final : public Actor {
+    ROCKS_GENERATED_BODY()
+
+public:
+    using Actor::Actor;
+
+    // 루트의 기본 상대 위치(x, cm)와 충전량이다.
+    static constexpr double DefaultRootX = 10.0;
+    static constexpr int32 DefaultCharge = 40;
+
+    // OnAwake가 부른다. 시험이 hook 안에서 일을 벌일 때 쓰고, 끝나면 null로 돌려놓는다.
+    using AwakeHook = Result<void> (*)(WorldSaveDrop& drop, void* user) noexcept;
+    ROCKS_WORLDTESTFIXTURES_API static void SetAwakeHook(AwakeHook hook, void* user) noexcept;
+
+    ROCKS_WORLDTESTFIXTURES_API static Result<void>
+    InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept;
+    ROCKS_WORLDTESTFIXTURES_API Result<void> OnAwake() noexcept override;
+
+    ROCKS_PROPERTY(SaveGame) int32 coins = 0;
+    // OnAwake가 본 coins다.
+    ROCKS_PROPERTY(Transient) int32 coinsAtAwake = -1;
+
+private:
+    ROCKS_PROPERTY(Subobject, Root) ObjectRef<WorldSaveBattery> battery;
 };
 
 } // namespace rocks::world_fixture
