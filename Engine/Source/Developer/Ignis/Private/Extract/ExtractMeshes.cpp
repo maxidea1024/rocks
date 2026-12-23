@@ -1,5 +1,6 @@
 #include "ExtractParallel.h"
 #include "ExtractState.h"
+#include "LightmapReceiver.h"
 #include "SkyTargets.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
@@ -24,23 +25,8 @@ namespace extract_meshes {
 
 namespace {
 
-// 라이트맵 해상도 상한(UE StaticMesh lightMapResolution Max)과 너무 작은 해상도의 상한(1–3 —
-// IGN015)이다.
-constexpr int32 MaxLightmapResolution = 4096;
+// 너무 작은 해상도의 상한이다(1–3 — IGN015).
 constexpr int32 SmallLightmapResolution = 3;
-// IGN032 detail이다: 1 패키지를 열 수 없음·StaticMesh 아님, 2 원본 LOD 빌드 실패.
-constexpr uint64 MeshOpenFailed = 1;
-constexpr uint64 MeshBuildFailed = 2;
-// IGN031 detail bit다: 1 좌표 번호, 2 해상도.
-constexpr uint64 AdjustedCoordinateIndex = 1;
-constexpr uint64 AdjustedResolution = 2;
-// IGN002 detail이다: 1 해상도 0, 2 좌표 번호 채널 없음.
-constexpr uint64 MissingResolution = 1;
-constexpr uint64 MissingChannel = 2;
-// IGN010 detail이다: 1 ISM(IG3e1).
-constexpr uint64 InstancedTarget = 1;
-// IGN036 detail이다: 2 하늘 전용 메시를 열거나 빌드할 수 없음.
-constexpr uint64 SkyMeshUnavailable = 2;
 
 // 진단이 아니라 실패로 돌려줄 오류다(할당 실패). 나머지 열기·빌드 오류는 IGN032로 바꾼다.
 bool IsHardFailure(ErrorCode error) noexcept {
@@ -169,14 +155,9 @@ int32 ResolutionOf(const ExtractState& state, const MeshComponent& component) no
 
 // 컴포넌트가 라이트맵을 받을 수 있는지다(ISM 아님, 굽기 집합, 볼륨 강제 아님, 해상도 1–4096).
 bool MayReceiveLightmap(const ExtractState& state, const MeshComponent& component) noexcept {
-    if (component.skyOnly || component.instanced || !component.inBuildSet ||
-        component.lightmapType == LightmapType::ForceVolumetric ||
-        state.settings.forceVolumeLightmapsOnly) {
-        return false;
-    }
-
-    const int32 resolution = ResolutionOf(state, component);
-    return resolution > 0 && resolution <= MaxLightmapResolution;
+    return !component.skyOnly && !component.instanced && component.inBuildSet &&
+           CanReceiveLightmap(component.lightmapType, state.settings.forceVolumeLightmapsOnly,
+                              ResolutionOf(state, component));
 }
 
 // 나눠 돌릴 일 하나다: 메시의 LOD 검사(compare 거짓) 또는 LOD 0과의 대조(compare 참).
@@ -450,8 +431,9 @@ Result<void> DecideComponent(ExtractState& state, uint32 componentNumber, Array<
                 uint8& reported = reportedBad[badBase[component.mesh] + lod];
                 if (check.status == LightmapUvCheckStatus::Bad && reported == 0) {
                     reported = 1;
-                    const uint64 detail = (static_cast<uint64>(check.overlapCount) << 32) |
-                                          static_cast<uint64>(check.outOfBoundsCount);
+                    const uint64 detail =
+                        (static_cast<uint64>(check.overlapCount) << DiagnosticCauseShift) |
+                        static_cast<uint64>(check.outOfBoundsCount);
                     if (auto added =
                             AddDiagnostic(state, IgnisDiagnosticCode::LightmapUvOverlap,
                                           IgnisDiagnosticSeverity::Warning, mesh.firstLightmapUser,

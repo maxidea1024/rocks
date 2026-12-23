@@ -55,9 +55,12 @@ public:
     const PlumeDataSetLayout* Layout() const noexcept;
 
     // 쓰기 버퍼를 잡는다: 현재가 아니고 읽기 참조가 없는 버퍼, 없으면 새 버퍼. resetDestination이면
-    // 인스턴스 수를 0으로 둔다. 생성 ID 목록은 프레임마다 비운다.
+    // 인스턴스 수를 0으로 둔다. clearSpawnedIds면 생성 ID 목록을 비운다(프레임 처음). 같은 프레임의
+    // 이벤트 처리기 버퍼는 거짓으로 연다(이번 프레임 생성 ID를 그대로 둔다 — UE BeginSimulate,
+    // 08.21.5절).
     // 오류: WrongContext(Init 전이거나 이미 쓰는 중), CapacityExceeded(MaxBuffers), OutOfMemory.
-    Result<ParticleBuffer*> BeginSimulate(bool resetDestination = true) noexcept;
+    Result<ParticleBuffer*> BeginSimulate(bool resetDestination = true,
+                                          bool clearSpawnedIds = true) noexcept;
 
     // 쓰기를 끝낸다. setCurrent면 쓰기 버퍼가 현재가 된다. 쓰는 중이 아니면 아무것도 하지 않는다.
     void EndSimulate(bool setCurrent = true) noexcept;
@@ -124,6 +127,17 @@ public:
     // 오류: WrongContext(쓰는 중이 아님·영속 ID를 안 씀·이미 열림·음수), OutOfMemory.
     Result<void> BeginIdUpdate(int32 spawnRows) noexcept;
     void EndIdUpdate() noexcept;
+
+    // 영속 ID 표에 쓰기 버퍼 앞 rows행(Allocate(.., true)가 복사한 행 — 실행이 지나지 않는다)의
+    // ID를 다시 넣는다: 행 r의 ID 열(int32 열 idColumn — Particles.ID의 index 성분) 값 id에
+    // idToIndex[id] = r, maxUsedId = max(maxUsedId, id)다(08.21.5절 — 처리기 버퍼가 처리하지 않는
+    // 행). 표 밖 ID는 CorruptData다.
+    // 전제: 영속 ID layout, 쓰는 중, Allocate 뒤·BeginIdUpdate 전, rows ≤ 쓰기 버퍼 인스턴스 수.
+    // 오류: WrongContext(전제 위반), CorruptData.
+    //   set.Allocate(count, true);
+    //   set.CarryIds(idColumn, untouchedRows);
+    //   set.BeginIdUpdate(0);
+    Result<void> CarryIds(uint32 idColumn, int32 rows) noexcept;
 
     // 실행 뒤 쓰기 버퍼의 유효 행 수를 적는다. 전제: 0 ≤ count ≤ 할당 수.
     void SetDestinationCount(int32 count) noexcept;

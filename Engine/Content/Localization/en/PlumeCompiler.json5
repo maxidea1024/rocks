@@ -129,6 +129,14 @@
       "source": "Emitter {Name} is placed more than once in the same system stage",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
     },
+    "Plume.Compile.DuplicateEventRead": {
+      "source": "Only one Event Read node per event handler ({Name})",
+      "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
+    "Plume.Compile.DuplicateEventWrite": {
+      "source": "Multiple writes to the same event {Name} in one script",
+      "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
     "Plume.Compile.DuplicateOutputNode": {
       "source": "More than one output node has the role {Name}; only the first is compiled",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
@@ -141,6 +149,10 @@
       "source": "Emitter node refers to an emitter that isn't in the system ({Name})",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
     },
+    "Plume.Compile.EmitterOrderCycle": {
+      "source": "Emitter {Name} is part of a dependency cycle; dependencies inside the cycle are ignored for execution order",
+      "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
     "Plume.Compile.EmitterRefMissing": {
       "source": "Emitter {Name} has no emitter node in the system stage; the system graph needs to be rebuilt",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
@@ -151,6 +163,18 @@
     },
     "Plume.Compile.EngineManagedWrite": {
       "source": "Variable {Name} is managed by the engine and can't be written",
+      "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
+    "Plume.Compile.EventLayoutMismatch": {
+      "source": "Event {Name} has different payload variables where it is written and read",
+      "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
+    "Plume.Compile.EventNotFound": {
+      "source": "Event {Name} isn't written by the source emitter",
+      "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
+    "Plume.Compile.EventSourceDisabled": {
+      "source": "Event handler {Name} reads from a disabled emitter and will receive no events",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
     },
     "Plume.Compile.ExternalConstantWrite": {
@@ -190,6 +214,10 @@
     },
     "Plume.Compile.InvalidEmitterName": {
       "source": "Emitter name {Name} isn't valid",
+      "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
+    "Plume.Compile.InvalidEventUse": {
+      "source": "Event node {Name} can't be used in this script",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
     },
     "Plume.Compile.InvalidNodeProperties": {

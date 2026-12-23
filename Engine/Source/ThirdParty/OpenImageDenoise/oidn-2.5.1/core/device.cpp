@@ -9,7 +9,12 @@
 
 OIDN_NAMESPACE_BEGIN
 
-  thread_local Device::ErrorState Device::globalError;
+  // Rocks: created on the first use, so that threads that never use OIDN construct nothing
+  Device::ErrorState& Device::getGlobalError()
+  {
+    static thread_local ErrorState globalError;
+    return globalError;
+  }
 
   int PhysicalDevice::getInt(const std::string& name) const
   {
@@ -125,6 +130,7 @@ OIDN_NAMESPACE_BEGIN
     }
     else
     {
+      ErrorState& globalError = getGlobalError();
       if (globalError.code == Error::None)
       {
         globalError.code = code;
@@ -151,6 +157,7 @@ OIDN_NAMESPACE_BEGIN
     }
     else
     {
+      ErrorState& globalError = getGlobalError();
       const Error code = globalError.code;
       if (outMessage)
         *outMessage = (code == Error::None) ? nullptr : globalError.message.c_str();

@@ -6,7 +6,8 @@ namespace rocks {
 
 PlumeCompiledSystem::PlumeCompiledSystem() noexcept
     : messages(detail::PlumeCompilerAllocator()), emitters(detail::PlumeCompilerAllocator()),
-      liveConstants(detail::PlumeCompilerAllocator()) {
+      liveConstants(detail::PlumeCompilerAllocator()),
+      emitterOrder(detail::PlumeCompilerAllocator()) {
 }
 
 } // namespace rocks

@@ -32,6 +32,13 @@ constexpr uint64 PlaceMissingNode = 99;
 // 즉시 상수 값 입히기 손상 로그다.
 constexpr StringView PlaceLiveValuesCorrupt =
     "Plume live constant values were not applied: {Cause}";
+// 처리기만 읽는 즉시 상수 시험의 처리기 id·호출 이름·즉시 상수·자기 이벤트 값이다.
+constexpr uint64 PlaceHandlerHigh = 0xE5E5;
+constexpr uint64 PlaceHandlerLow = 1;
+constexpr StringView PlaceKickCall = "Kick";
+constexpr StringView PlaceKickConstant = "Constants.A.Kick.Accel";
+constexpr float PlaceEventMass = 1.0f;
+constexpr float PlaceEventPayload = 2.0f;
 // 틀을 찾지 못한 컴파일러 결함 로그다.
 constexpr StringView PlaceFrameMissing =
     "Plume compile message node is not in the frames searched; the message is placed in the "
@@ -471,6 +478,56 @@ TEST(PlumeCompiler_MessagePlaceLiveValues) {
     for (const PlumeCachedCompile* run : {&first, &hit}) {
         CHECK(PlaceCount(run->messages, mismatch, PlumeScriptRole::ParticleSpawn, idA, {}) == 1);
         CHECK(PlaceCount(run->messages, mismatch, PlumeScriptRole::ParticleUpdate, idA, {}) == 1);
+        CHECK(CacheSameMessages(run->messages, fresh.messages));
+    }
+}
+
+TEST(PlumeCompiler_MessagePlaceLiveValuesHandler) {
+    // 처리기 스크립트만 읽는 즉시 상수의 값 메시지는 처리기 자리(role ParticleEvent, 이미터 A)다
+    // (ParameterLayouts 순서의 처리기 스크립트 — 08.21.4절). 이미터 A는 입자 갱신이 Hit를 쓰고
+    // 자기 Hit 처리기가 Kick 호출(즉시 상수 Constants.A.Kick.Accel)을 부른다. 새 컴파일(결합)·캐시
+    // 새 컴파일·적중(입히기) 모두 같다.
+    ScriptEnv env;
+    ScriptDoc accel(env);
+    ScriptLibrary scripts;
+    SystemAccelModule(accel, "float", "Particles.Age");
+    scripts.Add(CallScriptId(1), accel);
+    SystemEmitterDoc emitterA(env);
+    emitterA.Pass(emitterA.emitterSpawn);
+    emitterA.Pass(emitterA.emitterUpdate);
+    emitterA.Pass(emitterA.particleSpawn);
+    emitterA.WriteEventChain(emitterA.particleUpdate, "Particles.Mass", PlaceEventMass, "Hit",
+                             PlaceEventPayload);
+    const Guid handlerId{PlaceHandlerHigh, PlaceHandlerLow};
+    const Guid output = emitterA.doc.Output(PlumeScriptRole::ParticleEvent, handlerId);
+    const Guid kick = ModuleCall(emitterA.doc, PlaceKickCall, CallScriptId(1));
+    emitterA.doc.Connect(emitterA.map, "Output", kick, "Source");
+    emitterA.doc.Connect(kick, "Dest", output, "Source");
+    PlumeSystemCompileEventHandler handlers[1];
+    handlers[0].id = handlerId;
+    handlers[0].output = output;
+    handlers[0].sourceEventName = env.Intern("Hit");
+    PlumeSystemCompileEmitter emitters[] = {emitterA.Entry(0, SystemEmitterA)};
+    emitters[0].eventHandlers = handlers;
+
+    SystemDoc system(env);
+    system.scripts = &scripts;
+    const Array<uint8> intValue = IntBytes({1});
+    const PlumeCompileConstant values[] = {{PlaceKickConstant, PlumeTypes::Int, intValue.View()}};
+    system.rapidIterationValues = values;
+    const Guid idA = StageEmitterId(0);
+    const PlumeCompileMessageCode mismatch = PlumeCompileMessageCode::LiveConstantTypeMismatch;
+    const PlumeCompiledSystem fresh = system.Compile(env, emitters);
+    REQUIRE(fresh.succeeded);
+    CHECK(PlaceCodeCount(fresh.messages, mismatch) == 1);
+    CHECK(PlaceCount(fresh.messages, mismatch, PlumeScriptRole::ParticleEvent, idA, {}) == 1);
+    const PlumeSystemCompileRequest request = system.Request(env, emitters);
+    PlumeMemoryCompileCache cache(CacheBudget);
+    const PlumeCachedCompile first = CacheRun(request, cache);
+    const PlumeCachedCompile hit = CacheRun(request, cache);
+    CHECK(hit.hit);
+    for (const PlumeCachedCompile* run : {&first, &hit}) {
+        CHECK(PlaceCount(run->messages, mismatch, PlumeScriptRole::ParticleEvent, idA, {}) == 1);
         CHECK(CacheSameMessages(run->messages, fresh.messages));
     }
 }

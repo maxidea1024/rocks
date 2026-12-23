@@ -22,7 +22,8 @@ struct BakePublishDesc {
     // 편집 중인 프로젝트의 에셋 서비스와, 이미 잡은 그 프로젝트의 쓰기 잠금이다.
     AssetService* assets = nullptr;
     const AssetDatabaseLock* lock = nullptr;
-    // 굽기에 쓴 추출 결과와 worker가 쓴 result.rigr이다(BakeWorkerRunResult::file).
+    // 굽기에 쓴 추출 결과와 worker가 쓴 result.rigr이다(BakeWorkerRunResult::file). 추출이
+    // Disabled면 빈 자료를 게시한다. 그때 result는 기본값이면 된다.
     const BakeExtractResult* extracted = nullptr;
     const ignis::BakeResultFile* result = nullptr;
     // BakedLightmapBuilder의 Atlases()와 Entries()다. 항목의 값은 PublishLevel을 부르기 전에 모두

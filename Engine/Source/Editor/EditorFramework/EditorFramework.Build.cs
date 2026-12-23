@@ -47,11 +47,14 @@ public sealed class EditorFramework : EngineModuleRules
     // registry binder in the shell asset hook table (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md section 32.129 c-D3).
     // Ignis and StaticLightingWorld: the shell installs the baked lighting validity check over the asset session's packages and updates the lighting
     // registry of the editing World and the Tryout Worlds (Docs/Design/Ignis section 14.9.10, IG4b3).
+    // AssetNugget, TargetProfiles, MaterialCook and ShaderCore: the shell gives the lighting build the derived data cache, the target profile and
+    // the shader formats (Docs/Design/Ignis section 14.16.7, IG7f).
     protected override string[] PrivateDependencies =>
         [
             "EditorAssetSourceHost", "EngineAssets", "ToolFontSet", "UiWindowHost", "TextLayoutBackend", "RenderBase", "Graphics", "ModuleLoader", "AssetDatabase", "HostConfig",
             "ProductAssetHooks", "ProductAssetImporters", "TextureTools", "AssetRuntime", "LevelAssets",
             "Projects", "SparksDictionaryExport", "Tags", "InputActions", "TextCatalog", "Gameplay", "ScriptGame", "ScriptWorld", "ScriptLevelHooks", "SaveGame",
             "SourceCodeAccess", "WorldIntegration", "Task", "Ignis", "StaticLightingWorld",
+            "AssetNugget", "TargetProfiles", "MaterialCook", "ShaderCore",
         ];
 }
