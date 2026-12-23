@@ -35,7 +35,9 @@ struct GraphNodeWrite;
 //     한다(여러 노드를 한 번에 고쳐도 undo 하나 — MED21).
 //   - 대리 값을 끄는 동안(EditCommands 끌기)에는 Flush가 지금 값을 그래프 bracket으로 쓴다. 노드가
 //     바로 따라 바뀌고, 놓으면 undo 하나가 남고, 취소하면 문서도 끌기 전 값이다(MED22). bracket
-//     동안 에셋의 다른 명령·저장은 Busy다. bracket을 열 수 없으면 놓을 때 한 번에 쓴다.
+//     동안 에셋의 다른 명령·저장은 Busy다. bracket을 열 수 없으면 놓을 때 한 번에 쓴다. 끌기
+//     명령(BeginInteractive)만 따라 바뀐다. Transaction으로 묶는 끌기(Inspector의 회전·비율
+//     유지)는 끝날 때 한 번 쓴다.
 //   - 그래프가 다른 길로 바뀌면(undo·redo·붙여넣기·캔버스) 다시 읽기를 미뤄 두고 SetOnPending으로
 //     알린다. 부른 쪽이 다음 프레임에 Flush를 부른다.
 //   - 문서가 명령을 거절하면(읽기 전용·끌기 중·한도) Error 로그와 SetOnRejected 통지를 내고 대리
@@ -141,7 +143,8 @@ private:
     // 하나).
     void WriteChanged(StringView title) noexcept;
     // 문서와 다른 대리 값을 writes에 모으고 그 명령을 list에 넣는다. 만들지 못한 노드는 로그를
-    // 남기고 다시 읽기에 맡긴다. live(끌기 중)면 로그 없이 거짓을 돌려준다 — 놓을 때 다시 한다.
+    // 남기고 다시 읽기에 맡기며 결과는 거짓이다. live(끌기 중)면 로그 없이 바로 거짓이다 — 놓을 때
+    // 다시 한다.
     bool CollectWrites(StringView title, bool live, Array<detail::GraphNodeWrite>& writes,
                        nodegraph::GraphCommandList& list) noexcept;
     // 문서에 쓴 값을 노드의 맞춘 값으로 둔다.

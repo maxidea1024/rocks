@@ -110,7 +110,9 @@ void MaterialEditorWindow::FlushDetails() noexcept {
     if (selectionPending_) {
         auto shown = ShowSelection();
         if (!shown && shown.Error() == ErrorCode::Busy) {
-            // 대리 값을 끄는 중이거나 문서를 다른 쪽이 잡고 있다. 다음 프레임에 다시 한다.
+            // 대리 값을 끄는 중이거나 문서를 다른 쪽이 잡고 있다. 다음 프레임에 다시 한다. 끄는
+            // 값은 그동안에도 반영한다.
+            nodes_->Flush();
             return;
         }
 

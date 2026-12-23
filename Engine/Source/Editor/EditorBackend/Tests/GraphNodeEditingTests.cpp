@@ -742,9 +742,13 @@ TEST(GraphNodeEditing_DragCancelRestores) {
 
     const CommandResult second = scene.BeginDrag();
     REQUIRE(second.IsSuccess() && scene.Drag(second, OutsideLevel));
-    REQUIRE(scene.Drop(second, EditedLevel));
-    CHECK(scene.Stored(EditNodeA).level == EditedLevel);
+    // 마지막으로 반영한 값 그대로 놓아도 undo 하나가 남는다.
+    REQUIRE(scene.Drop(second, OutsideLevel));
+    CHECK(!scene.scene.graphCommands->InteractionOpen());
+    CHECK(scene.Stored(EditNodeA).level == OutsideLevel);
     CHECK(scene.scene.History().UndoCount() == 1);
+    REQUIRE(scene.scene.commands.Undo(scene.scene.Header(*scene.document)).IsSuccess());
+    CHECK(SameBytes(scene.StoredBytes(EditNodeA), before));
 }
 
 // 다른 쪽이 문서를 끄는 중이면 끄는 동안에는 쓰지 않고 알리지도 않는다. 놓을 때 그쪽이 끝났으면 한

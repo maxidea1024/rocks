@@ -487,8 +487,8 @@ void GraphNodeEditing::OnTransactionEvent(const TransactionEvent& event) noexcep
     case TransactionEventKind::RedoApplied:
         break;
     case TransactionEventKind::Canceled:
-        if (!event.contentChanged) {
-            // 취소한 끌기는 대리 값만 되돌렸다. 문서도 되돌린다.
+        if (!event.contentChanged || live_ != 0) {
+            // 취소한 끌기는 대리 값을 되돌렸다. 문서도 되돌린다.
             CancelLive();
             return;
         }
@@ -513,11 +513,13 @@ bool GraphNodeEditing::CollectWrites(StringView title, bool live,
                                      nodegraph::GraphCommandList& list) noexcept {
     // 명령이 문서 객체를 잡으므로 읽기 잡기는 실행 전에(이 함수가 끝날 때) 놓는다.
     auto read = session_->Read();
+    bool complete = true;
     const Span<detail::GraphNodeDocument::Entry> entries = document_->Entries();
     for (usize index = 0; index < entries.Size(); ++index) {
         const detail::GraphNodeDocument::Entry& entry = entries[index];
         // 명령을 만들지 못한 노드는 다시 읽어 되돌린다. 원인은 노드마다 남긴다.
         const auto abandon = [&](ErrorCode error) noexcept {
+            complete = false;
             if (!live) {
                 Abandon(title, index, error);
             }
@@ -604,7 +606,7 @@ bool GraphNodeEditing::CollectWrites(StringView title, bool live,
         (void)writes.TryPushBack(Move(write));
     }
 
-    return true;
+    return complete;
 }
 
 void GraphNodeEditing::AcceptWrites(StringView title,
@@ -641,8 +643,18 @@ void GraphNodeEditing::WriteChanged(StringView title) noexcept {
 
     Array<detail::GraphNodeWrite> writes(allocator_);
     nodegraph::GraphCommandList list(allocator_);
-    (void)CollectWrites(title, false, writes, list);
+    const bool complete = CollectWrites(title, false, writes, list);
     const bool live = live_ != 0 && !cancelRetry_;
+    if (live && !complete) {
+        // 문서에는 끌던 중간 값이 있다. 마지막 값을 쓰지 못하는데 그 값을 남기지 않는다(MED25).
+        CancelLive();
+        CommandResult failed;
+        failed.status = CommandStatus::Failed;
+        failed.error = ErrorCode::NotReady;
+        Reject(title, failed);
+        return;
+    }
+
     if (writes.IsEmpty() && !live) {
         return;
     }
@@ -743,19 +755,16 @@ void GraphNodeEditing::CancelLive() noexcept {
     }
 
     if (LiveOpen()) {
-        CommandHeader header;
-        header.document = owner_;
-        header.expectedRevision = AnyRevision;
-        header.transactionId = live_;
+        // 열린 bracket은 우리 것뿐이다. 끄는 사이 읽기 전용이 된 문서도 되돌린다.
         writing_ = true;
-        const CommandResult result = commands_.CancelInteraction(header);
+        const auto canceled = commands_.CancelDocumentInteractions(owner_);
         writing_ = false;
-        if (!result.IsSuccess() && LiveOpen()) {
+        if (!canceled && LiveOpen()) {
             if (!cancelRetry_) {
                 Log::Error(LogEditorBackend,
                            "A graph node drag could not be canceled and will be tried again "
                            "({Error})",
-                           ErrorCodeName(result.error));
+                           ErrorCodeName(canceled.Error()));
             }
 
             cancelRetry_ = true;
@@ -816,13 +825,15 @@ bool GraphNodeEditing::Concerns(const nodegraph::GraphChangeBatch& batch) const 
 void GraphNodeEditing::OnGraphEdited(const GraphEditSession& session,
                                      const nodegraph::GraphChangeBatch& batch) noexcept {
     (void)session;
-    if (!writing_ && Concerns(batch)) {
+    // 우리가 쓴 것은 이미 안다. 끄는 동안 미뤄진 노드 종류 다시 읽기는 우리 명령 안에서 온다.
+    const bool isOwnEdit = writing_ && batch.cause != nodegraph::GraphChangeCause::Reload;
+    if (!isOwnEdit && Concerns(batch)) {
         MarkPending();
     }
 }
 
 bool GraphNodeEditing::HasPending() const noexcept {
-    return pending_ || (IsOpen() && document_->OpenDrags() != 0);
+    return pending_ || cancelRetry_ || (IsOpen() && document_->OpenDrags() != 0);
 }
 
 void GraphNodeEditing::Flush() noexcept {
