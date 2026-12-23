@@ -65,12 +65,21 @@ Result<void> ResolveControlParameter(const ObjectRef<ControlParameter>& ref,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    out = resolved.Value().Get().Value()->Values();
-    key = AudioObjectKey(ref.Handle());
+    const ControlParameter& parameter = *resolved.Value().Get().Value();
+    out = parameter.Values();
+    key = parameter.Key();
     return audio::ValidateControlParameter(out);
 }
 
 } // namespace
+
+uint64 ControlModulator::Key() const noexcept {
+    return AudioObjectKey(*this);
+}
+
+uint64 ControlParameter::Key() const noexcept {
+    return AudioObjectKey(*this);
+}
 
 Result<ControlModulatorRef>
 ControlModulator::MakeRef(Allocator& allocator, ObjectRegistry& registry,
@@ -82,7 +91,7 @@ ControlModulator::MakeRef(Allocator& allocator, ObjectRegistry& registry,
     }
 
     ControlModulatorData& data = *made.Value().Get();
-    data.key = AudioObjectKey(Handle());
+    data.key = Key();
     data.serial = NextControlModulationSerial();
     CopyModulationName(registry, access, Handle(), allocator, data.name, MaxControlNameBytes,
                        data.nameBytes);

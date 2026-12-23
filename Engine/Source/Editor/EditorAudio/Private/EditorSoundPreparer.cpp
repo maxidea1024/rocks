@@ -4,6 +4,7 @@
 
 #include "EditorSoundPreparer.h"
 
+#include "EditorAssetRead.h"
 #include "EditorAudioLog.h"
 
 #include <AssetCooker/EditorDependencyOpener.h>
@@ -63,22 +64,6 @@ bool Holds(Span<const AssetId> ids, AssetId id) noexcept {
 
 Result<void> AddUnique(Array<AssetId>& ids, AssetId id) noexcept {
     return Holds(ids.View(), id) ? Result<void>::Success() : ids.TryPushBack(id);
-}
-
-// 대표 에셋을 T로 읽는다. 다른 형식이면 null이다. 부르는 쪽이 패키지를 열어 둔 동안만 쓴다.
-template <class T>
-Result<const T*> ReadAs(ObjectRegistry& registry, const ObjectAccessContext& access,
-                        ObjectHandle asset) noexcept {
-    auto borrowed = registry.Resolve<T>(access, asset);
-    if (!borrowed) {
-        return borrowed.Error() == ErrorCode::TypeMismatch
-                   ? Result<const T*>::Success(nullptr)
-                   : Result<const T*>::Failure(borrowed.Error());
-    }
-
-    auto value = borrowed.Value().Get();
-    return value ? Result<const T*>::Success(value.Value())
-                 : Result<const T*>::Failure(value.Error());
 }
 
 // asset이 T면 run(T&)을 부른다. 다른 형식이면 handled가 거짓인 채다.

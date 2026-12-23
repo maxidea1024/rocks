@@ -20,6 +20,10 @@ inline constexpr LogCategory LogControlMixAssets{"ControlMixAssets"};
 
 } // namespace
 
+uint64 ControlMix::Key() const noexcept {
+    return AudioObjectKey(*this);
+}
+
 Result<ControlMixRef> ControlMix::MakeRef(Allocator& allocator, ObjectRegistry& registry,
                                           const ObjectAccessContext& access) const noexcept {
     using Made = Result<ControlMixRef>;
@@ -33,7 +37,7 @@ Result<ControlMixRef> ControlMix::MakeRef(Allocator& allocator, ObjectRegistry& 
     }
 
     ControlMixData& data = *made.Value().Get();
-    data.key = AudioObjectKey(Handle());
+    data.key = Key();
     data.serial = NextControlModulationSerial();
     data.durationSeconds = duration;
     data.retriggerOnActivation = retriggerOnActivation;

@@ -77,6 +77,10 @@ void TryoutAudio::OnStarted(Engine& engine) noexcept {
         (void)audio_->SetTransientMasterVolume(0.0f);
         Log::Info(LogEditorAudio, "Tryout runs without game sound (Enable Game Sound is off)");
     }
+
+    if (started_.IsBound()) {
+        started_.Execute(*audio_);
+    }
 }
 
 void TryoutAudio::OnEnding(Engine&) noexcept {

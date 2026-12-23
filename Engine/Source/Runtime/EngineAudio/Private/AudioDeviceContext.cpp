@@ -698,6 +698,7 @@ AudioControlStats AudioDeviceContext::Stats() const noexcept {
     stats.beatClocks = beats_.ClockCount();
     stats.controlModulators = modulation_.LiveModulators();
     stats.controlMixes = modulation_.LiveMixes();
+    stats.movingControlMixes = modulation_.MovingMixes();
     stats.modulationDropped = modulation_.Dropped() + modulationRoutingDropped_;
     stats.graphTransmitRejected = graphTransmit_ ? graphTransmit_->Rejected() : 0u;
     FillGraphPatchStats(stats);

@@ -72,6 +72,9 @@ public:
 
     uint32 LiveModulators() const noexcept;
     uint32 LiveMixes() const noexcept;
+    // 앞으로 Update가 값이나 수명을 바꿀 믹스 수다: 목표로 옮기는 중, 꺼지는 중, 끝날 시간이 정해진
+    // 것. 모듈레이션을 껐으면(값이 멈춘다) 0이다.
+    uint32 MovingMixes() const noexcept;
 
     uint64 Dropped() const noexcept {
         return dropped_;

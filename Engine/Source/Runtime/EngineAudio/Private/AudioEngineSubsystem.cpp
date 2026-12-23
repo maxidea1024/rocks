@@ -163,6 +163,8 @@ Result<void> AudioEngineSubsystem::Initialize(Engine& engine) noexcept {
     }
 
     drained_ = false;
+    // 앞 실행의 테이블은 새 제어 쪽과 맞지 않는다.
+    modulation_.Reset();
     if (traits_.audioOutput) {
         if (auto opened = OpenDevice(engine); !opened) {
             Drain();

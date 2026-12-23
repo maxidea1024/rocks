@@ -976,4 +976,27 @@ uint32 ModulationSystem::LiveMixes() const noexcept {
     return live;
 }
 
+uint32 ModulationSystem::MovingMixes() const noexcept {
+    if (!settings_.enabled) {
+        return 0;
+    }
+
+    uint32 moving = 0;
+    for (const Mix& mix : mixes_) {
+        if (!mix.live) {
+            continue;
+        }
+
+        bool moves = mix.status == MixStatus::Stopping || mix.durationSeconds >= 0.0f;
+        for (uint32 index = 0; index < mix.stageCount && !moves; ++index) {
+            const audio::ControlMixValue& value = mix.stages[index].value;
+            moves = math::Abs(value.Current() - value.target) > ModulationStageEpsilon;
+        }
+
+        moving += moves ? 1u : 0u;
+    }
+
+    return moving;
+}
+
 } // namespace rocks::engine_audio_detail

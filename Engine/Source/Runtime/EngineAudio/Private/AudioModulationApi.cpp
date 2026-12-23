@@ -66,7 +66,12 @@ Result<void> AudioEngineSubsystem::PushModulationCommand(
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    return current_->modulationCommands.TryPushBack(command);
+    if (auto pushed = current_->modulationCommands.TryPushBack(command); !pushed) {
+        return pushed;
+    }
+
+    ++modulation_->pushedCommands;
+    return Result<void>::Success();
 }
 
 Result<void> AudioEngineSubsystem::ActivateControlMix(const ControlMixRef& mix) noexcept {
@@ -369,6 +374,16 @@ bool AudioEngineSubsystem::IsControlMixActive(uint64 mixKey) const noexcept {
     return false;
 }
 
+bool AudioEngineSubsystem::AreControlMixesSettled() const noexcept {
+    // 끝난 엔진의 묶음은 돌아오지 않는다.
+    if (modulation_ == nullptr || control_ == nullptr || drained_) {
+        return true;
+    }
+
+    return modulation_->appliedCommands == modulation_->pushedCommands &&
+           lastControlStats_.movingControlMixes == 0;
+}
+
 Optional<float> AudioEngineSubsystem::ControlValue(uint64 modulatorKey) const noexcept {
     if (modulation_ == nullptr) {
         return {};
@@ -610,6 +625,7 @@ void AudioEngineSubsystem::CollectModulation(ControlBatch& batch) noexcept {
         return;
     }
 
+    modulation_->appliedCommands += batch.modulationCommands.Size();
     // 조회 값은 최신 묶음으로 바꾼다(묶음이 채운 것만 — 채우지 않은 묶음은 없다).
     modulation_->values.Clear();
     for (const engine_audio_detail::ModulationValueRecord& record : batch.modulationValues) {

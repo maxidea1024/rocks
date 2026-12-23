@@ -75,6 +75,9 @@ struct AudioControlStats {
     // 수·유한하지 않은 patch 입력 수(누계).
     uint32 controlModulators = 0;
     uint32 controlMixes = 0;
+    // 그 믹스 가운데 값을 옮기는 중이거나 꺼지는 중이거나 끝날 시간이 정해진 수다(현재값 —
+    // 전역 버스 값 포함).
+    uint32 movingControlMixes = 0;
     uint64 modulationDropped = 0;
     uint64 modulationNonFinite = 0;
     // 신호 버스(3.54.4절): 칸·원본 재생·follower 수(현재값), 칸이 없어 뺀 send·원본 수와 채널이

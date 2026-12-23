@@ -12,8 +12,39 @@
 #include <AudioAssets/DialogueLine.h>
 #include <AudioAssets/DialogueVoice.generated.h>
 #include <AudioAssets/DialogueVoice.h>
+#include <AudioAssets/Modulation/ControlAdEnvelope.generated.h>
+#include <AudioAssets/Modulation/ControlAdEnvelope.h>
+#include <AudioAssets/Modulation/ControlAdditiveParameter.generated.h>
+#include <AudioAssets/Modulation/ControlAdditiveParameter.h>
+#include <AudioAssets/Modulation/ControlBipolarParameter.generated.h>
+#include <AudioAssets/Modulation/ControlBipolarParameter.h>
+#include <AudioAssets/Modulation/ControlBus.generated.h>
+#include <AudioAssets/Modulation/ControlBus.h>
+#include <AudioAssets/Modulation/ControlEnvelopeFollower.generated.h>
+#include <AudioAssets/Modulation/ControlEnvelopeFollower.h>
+#include <AudioAssets/Modulation/ControlFilterFrequencyParameter.generated.h>
+#include <AudioAssets/Modulation/ControlFilterFrequencyParameter.h>
+#include <AudioAssets/Modulation/ControlFrequencyParameter.generated.h>
+#include <AudioAssets/Modulation/ControlFrequencyParameter.h>
+#include <AudioAssets/Modulation/ControlHighPassParameter.generated.h>
+#include <AudioAssets/Modulation/ControlHighPassParameter.h>
+#include <AudioAssets/Modulation/ControlLfo.generated.h>
+#include <AudioAssets/Modulation/ControlLfo.h>
+#include <AudioAssets/Modulation/ControlLowPassParameter.generated.h>
+#include <AudioAssets/Modulation/ControlLowPassParameter.h>
+#include <AudioAssets/Modulation/ControlMix.generated.h>
+#include <AudioAssets/Modulation/ControlMix.h>
+#include <AudioAssets/Modulation/ControlParameter.generated.h>
+#include <AudioAssets/Modulation/ControlParameter.h>
+#include <AudioAssets/Modulation/ControlPatch.generated.h>
+#include <AudioAssets/Modulation/ControlPatch.h>
+#include <AudioAssets/Modulation/ControlScaledParameter.generated.h>
+#include <AudioAssets/Modulation/ControlScaledParameter.h>
+#include <AudioAssets/Modulation/ControlVolumeParameter.generated.h>
+#include <AudioAssets/Modulation/ControlVolumeParameter.h>
 #include <AudioAssets/SoundClip.generated.h>
 #include <AudioAssets/SoundClip.h>
+#include <EditorAudio/ControlMixEditorIds.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
@@ -28,7 +59,7 @@
 #include <SoundGraph/SoundGraphPatch.h>
 #include <TestSupport/Test.h>
 
-// 오디오 에디터 등록 시험이다(Docs/Design/AudioSystem 3.60.5절): 종류 여섯과 프레임 확장을 올리고,
+// 오디오 에디터 등록 시험이다(Docs/Design/AudioSystem 3.60.5절): 종류와 프레임 확장을 올리고,
 // 들을 수 있는 종류에만 미리듣기와 Playback 메뉴 묶음이 있다. 두 번이면 AlreadyExists, 종류가 이미
 // 있으면 올린 것을 모두 되감는다.
 namespace audio_editor_registration_tests_file {
@@ -39,6 +70,9 @@ using editor::AssetKindRegistry;
 using editor::AudioEditorRegistration;
 using editor::EditorNotifications;
 using editor::ShellExtensions;
+
+// 오디오 종류 수다.
+constexpr usize KindCount = 21;
 
 struct AudioEditorTestShell {
     AudioEditorTestShell() noexcept
@@ -102,6 +136,7 @@ TEST(EditorAudio_RegistersKindsWithPreview) {
         StringView name;
         bool preview;
         bool create;
+        bool modulation = false;
     };
     const Expected expected[] = {
         {ObjectTypeIdOf<SoundClip>(), "Sound Clip", true, false},
@@ -109,18 +144,43 @@ TEST(EditorAudio_RegistersKindsWithPreview) {
         {ObjectTypeIdOf<SoundGraphPatch>(), "Sound Graph Patch", false, true},
         {ObjectTypeIdOf<AttenuationSettings>(), "Sound Attenuation", false, false},
         {ObjectTypeIdOf<DialogueLine>(), "Dialogue Line", true, false},
-        {ObjectTypeIdOf<DialogueVoice>(), "Dialogue Voice", false, false}};
+        {ObjectTypeIdOf<DialogueVoice>(), "Dialogue Voice", false, false},
+        {ObjectTypeIdOf<ControlBus>(), "Control Bus", false, true, true},
+        {ObjectTypeIdOf<ControlMix>(), "Control Mix", false, true, true},
+        {ObjectTypeIdOf<ControlPatch>(), "Control Patch", false, true, true},
+        {ObjectTypeIdOf<ControlLfo>(), "Control LFO", false, true, true},
+        {ObjectTypeIdOf<ControlAdEnvelope>(), "Control AD Envelope", false, true, true},
+        {ObjectTypeIdOf<ControlEnvelopeFollower>(), "Control Envelope Follower", false, true, true},
+        {ObjectTypeIdOf<ControlParameter>(), "Control Parameter", false, true, true},
+        {ObjectTypeIdOf<ControlVolumeParameter>(), "Control Volume Parameter", false, true, true},
+        {ObjectTypeIdOf<ControlFrequencyParameter>(), "Control Frequency Parameter", false, true,
+         true},
+        {ObjectTypeIdOf<ControlFilterFrequencyParameter>(), "Control Filter Frequency Parameter",
+         false, true, true},
+        {ObjectTypeIdOf<ControlLowPassParameter>(), "Control Low Pass Parameter", false, true,
+         true},
+        {ObjectTypeIdOf<ControlHighPassParameter>(), "Control High Pass Parameter", false, true,
+         true},
+        {ObjectTypeIdOf<ControlBipolarParameter>(), "Control Bipolar Parameter", false, true, true},
+        {ObjectTypeIdOf<ControlAdditiveParameter>(), "Control Additive Parameter", false, true,
+         true},
+        {ObjectTypeIdOf<ControlScaledParameter>(), "Control Scaled Parameter", false, true, true}};
 
     AudioEditorRegistration registration(allocator);
     REQUIRE(registration.Register(shell.Shell(), {}));
     CHECK(registration.IsRegistered());
+    CHECK(shell.extensions.AssetEditorName(ObjectTypeIdOf<ControlMix>()) ==
+          editor::ControlMixEditorName);
     shell.Run();
+    CHECK(shell.kinds.Count() == KindCount);
     for (const Expected& each : expected) {
         const editor::AssetKindDesc* kind = shell.kinds.FindExact(each.type);
         REQUIRE(kind != nullptr);
         CHECK(kind->displayName.SourcePattern() == each.name);
         CHECK(kind->categories == editor::AssetCategoryBit(editor::AssetCategory::Audio));
         CHECK(!kind->open.IsBound() && kind->create.IsBound() == each.create);
+        CHECK(kind->createMenu.SourcePattern() ==
+              (each.modulation ? StringView("Modulation") : StringView()));
         CHECK((shell.kinds.Preview(each.type) != nullptr) == each.preview);
         CHECK(shell.HasPlaybackMenu(each.type) == each.preview);
     }
@@ -161,10 +221,11 @@ TEST(EditorAudio_RegisterRollsBackOnKindClash) {
     CHECK(shell.kinds.Count() == 1);
     // 먼저 올린 편집기도 남지 않는다.
     CHECK(shell.extensions.AssetEditorName(ObjectTypeIdOf<SoundGraph>()).IsEmpty());
+    CHECK(shell.extensions.AssetEditorName(ObjectTypeIdOf<ControlMix>()).IsEmpty());
 
     clash.Value().Reset();
     REQUIRE(registration.Register(shell.Shell(), {}));
-    CHECK(shell.kinds.Count() == 6);
+    CHECK(shell.kinds.Count() == KindCount);
     registration.Release();
 }
 

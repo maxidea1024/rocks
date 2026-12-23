@@ -25,7 +25,6 @@ class SoundGraphPatchSources;
 
 namespace rocks::editor {
 
-class EditorAssetSession;
 class EditorNotifications;
 class ShellExtensions;
 
@@ -133,7 +132,11 @@ public:
     // 에디터가 앞 앱인지다. 뒤로 가면 소리를 audio.unfocused.volume만큼 줄인다. 처음은 참이다.
     void SetForeground(bool foreground) noexcept;
 
-    // 재생 중이거나 사라지는 소리가 남았으면 엔진 프레임 하나를 돈다.
+    // 소리 없이 미리듣기 엔진만 만든다(컨트롤 믹스 켜기). 이미 있으면 할 일이 없다. 오류: 열린
+    // 에셋 세션이 없음 NotReady, 엔진 시작의 오류.
+    Result<void> StartEngine() noexcept;
+
+    // 재생 중이거나 사라지는 소리, 움직이는 컨트롤 믹스가 남았으면 엔진 프레임 하나를 돈다.
     void Tick() noexcept;
     bool NeedsFrames() const noexcept;
 
@@ -145,7 +148,6 @@ public:
     AudioEngineSubsystem* Audio() const noexcept;
 
 private:
-    Result<void> StartEngine(EditorAssetSession& session) noexcept;
     void HandleEnded() noexcept;
     // 보낸 교체가 오디오 쪽에서 실패했으면 한 번 알리고 재료를 놓는다. 다음 편집은 전체 준비부터
     // 한다.

@@ -614,4 +614,52 @@ TEST(EngineAudio_ModulationOverrideModulator) {
     CHECK(fixture.audio->ClearControlModulatorOverride(0).IsOk());
 }
 
+// 소리 없이 믹스만 돌리는 쪽(에디터 미리듣기)이 언제 쉬어도 되는지다. 보낸 명령이 모두 적용되고
+// 옮기는 중이거나 끝날 시간이 정해진 믹스가 없어야 한다.
+TEST(EngineAudio_ModulationMixesSettle) {
+    SystemAllocator allocator;
+    ModulationRig rig(allocator);
+    REQUIRE(rig.registered);
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    const ObjectHandle buses[] = {rig.Make<ControlBus>()};
+    const ObjectHandle handle = rig.Make<ControlMix>();
+    const ControlMixRef held = rig.Mix(allocator, handle, buses, 0.5f, 0.05f, 0.05f);
+    REQUIRE(held);
+    const auto settle = [&fixture]() noexcept {
+        uint32 frames = 0;
+        for (; frames < MaxTestFrames && !fixture.audio->AreControlMixesSettled(); ++frames) {
+            REQUIRE(fixture.Frame());
+        }
+
+        CHECK(fixture.audio->AreControlMixesSettled());
+        CHECK(fixture.audio->ControlStats().movingControlMixes == 0);
+        return frames;
+    };
+    CHECK(fixture.audio->AreControlMixesSettled());
+
+    // attack이 끝나면 켜진 채로 쉰다.
+    REQUIRE(fixture.audio->ActivateControlMix(held));
+    CHECK(!fixture.audio->AreControlMixesSettled());
+    CHECK(settle() > 1);
+    CHECK(math::Abs(ValueOr(fixture, buses[0]) - 0.5f) < Tolerance);
+    CHECK(fixture.audio->IsControlMixActive(held->key));
+
+    // 움직이지 않는 명령도 적용된 뒤에 쉰다.
+    REQUIRE(fixture.audio->UpdateControlMix(held, -1.0f));
+    CHECK(!fixture.audio->AreControlMixesSettled());
+    CHECK(settle() >= 1);
+
+    REQUIRE(fixture.audio->DeactivateControlMix(held->key));
+    CHECK(settle() > 1);
+    CHECK(fixture.audio->ControlStats().controlMixes == 0);
+
+    // 끝날 시간이 정해진 믹스는 스스로 꺼질 때까지 쉬지 않는다.
+    const ControlMixRef timed = rig.Mix(allocator, handle, buses, 0.5f, 0.0f, 0.0f, 0.1f);
+    REQUIRE(timed);
+    REQUIRE(fixture.audio->ActivateControlMix(timed));
+    CHECK(settle() > 1);
+    CHECK(!fixture.audio->IsControlMixActive(timed->key));
+}
+
 } // namespace audio_modulation_engine_tests_file

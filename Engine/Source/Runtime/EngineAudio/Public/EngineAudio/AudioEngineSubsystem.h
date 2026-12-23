@@ -659,6 +659,15 @@ public:
     // 켜져 있는지다: Activate에 참, Deactivate에 바로 거짓, duration으로 스스로 꺼지면 제어 쪽
     // 통지로 거짓(UE는 참으로 남는다 — 07장).
     bool IsControlMixActive(uint64 mixKey) const noexcept;
+    // 더 진행하지 않아도 모듈레이션 명령과 믹스가 끝난 상태인지다: 실은 명령이 모두 적용됐고, 값을
+    // 옮기거나 꺼지는 중이거나 끝날 시간이 정해진 믹스가 없다. 필요할 때만 프레임을 도는
+    // host(에디터 미리듣기)가 언제 멈춰도 되는지 정할 때 쓴다. 소리가 안 나도 거짓일 수 있다.
+    // LFO처럼 끝없이 바뀌는 생성기는 보지 않는다.
+    //
+    // 사용 예:
+    //   (void)audio.ActivateControlMix(mix);
+    //   while (!audio.AreControlMixesSettled()) { (void)engine.RunFrame(); }
+    bool AreControlMixesSettled() const noexcept;
     // 지난 묶음의 값이다(버스(bypass 포함)·생성기·bypass 아닌 patch — 참조되지 않으면 비어 있다).
     Optional<float> ControlValue(uint64 modulatorKey) const noexcept;
     // 대상 없이 참조를 하나 더한다(UE ActivateBus·ActivateGenerator·UAudioModulationDestination —

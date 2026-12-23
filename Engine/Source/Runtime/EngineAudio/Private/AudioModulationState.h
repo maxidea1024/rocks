@@ -40,6 +40,9 @@ struct AudioEngineSubsystem::ModulationState {
     // 진단 이름·종류용 스냅숏(키마다 최신 — 조회 값에 없는 키는 묶음마다 뺀다)이다.
     Array<ControlModulatorRef> names;
     uint64 nextActivation = 1;
+    // 실은 명령 수와 제어 쪽이 적용해 돌려준 명령 수다(같으면 밀린 것이 없다).
+    uint64 pushedCommands = 0;
+    uint64 appliedCommands = 0;
 };
 
 } // namespace rocks

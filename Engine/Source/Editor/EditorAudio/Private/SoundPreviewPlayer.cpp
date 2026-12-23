@@ -89,9 +89,14 @@ AudioEngineSubsystem* SoundPreviewPlayer::Audio() const noexcept {
     return engine_ ? engine_->GetSubsystem<AudioEngineSubsystem>() : nullptr;
 }
 
-Result<void> SoundPreviewPlayer::StartEngine(EditorAssetSession& session) noexcept {
+Result<void> SoundPreviewPlayer::StartEngine() noexcept {
     if (engine_) {
         return Result<void>::Success();
+    }
+
+    EditorAssetSession* session = extensions_ != nullptr ? extensions_->AssetSession() : nullptr;
+    if (session == nullptr || !session->IsOpen()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
     }
 
     auto made = UniquePtr<Engine>::TryMake(allocator_, allocator_);
@@ -106,7 +111,7 @@ Result<void> SoundPreviewPlayer::StartEngine(EditorAssetSession& session) noexce
     config.subsystems = Span<const EngineSubsystemType>(subsystems_, 1);
     config.modules = modules_;
     config.settings = shell.settings;
-    config.sharedNames = session.Packages().Registry().Names();
+    config.sharedNames = session->Packages().Registry().Names();
     config.sharedTags = shell.tags;
     config.gcWorkers = 0;
     // 로그 프레임 번호와 크래시 기록 단계는 셸이 알린다.
@@ -146,7 +151,7 @@ void SoundPreviewPlayer::Play(AssetId asset) noexcept {
         return;
     }
 
-    if (auto started = StartEngine(*session); !started) {
+    if (auto started = StartEngine(); !started) {
         NotifyFailed(asset, EngineFailedText, ErrorCodeName(started.Error()));
         return;
     }
@@ -374,7 +379,9 @@ void SoundPreviewPlayer::ForgetPlayback() noexcept {
 
 bool SoundPreviewPlayer::NeedsFrames() const noexcept {
     const AudioEngineSubsystem* audio = Audio();
-    return audio != nullptr && audio->Stats().livePlaybacks != 0;
+    // 믹스가 옮기는 중에 멈추면 다음 소리에서 뒤늦게 이어진다.
+    return audio != nullptr &&
+           (audio->Stats().livePlaybacks != 0 || !audio->AreControlMixesSettled());
 }
 
 void SoundPreviewPlayer::SetForeground(bool foreground) noexcept {

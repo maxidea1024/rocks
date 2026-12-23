@@ -1,6 +1,8 @@
 #pragma once
 
+#include <Core/Delegate.h>
 #include <Core/Lifetime/ModuleLease.h>
+#include <Core/Move.h>
 #include <Core/Result.h>
 #include <EditorFramework/Shell/ShellExtensionToken.h>
 
@@ -39,6 +41,12 @@ public:
     // 도는 세션을 끝내고 등록을 놓는다. 등록하지 않았으면 할 일이 없다.
     void Release() noexcept;
 
+    // 세션이 시작해 오디오 엔진이 준비되면 한 번 부른다. 세션 문맥 안이라 명령을 바로 내도 된다. 빈
+    // 값이면 부르지 않는다.
+    void SetStartHandler(Delegate<void(AudioEngineSubsystem&)>&& handler) noexcept {
+        started_ = Move(handler);
+    }
+
     // 에디터가 앞 앱인지다. 뒤로 가면 게임 소리를 audio.unfocused.volume만큼 줄인다.
     void SetForeground(bool foreground) noexcept;
 
@@ -54,6 +62,7 @@ private:
     ShellExtensions* extensions_ = nullptr;
     AudioEngineSubsystem* audio_ = nullptr;
     bool foreground_ = true;
+    Delegate<void(AudioEngineSubsystem&)> started_;
     ShellExtensionToken token_;
 };
 

@@ -431,9 +431,10 @@ Result<void> AudioEngineSubsystem::DescribeStats(StringBuilderBase& out) const n
         "audio beat clocks={} pending={} pendingPlays={} reschedules={} deferred={} dropped={}\n",
         stats.beatClocks, stats.beatCommandsPending, stats.beatPendingPlays, stats.beatReschedules,
         stats.beatEventsDeferred, stats.beatEventsDropped);
-    (void)out.TryAppendFormat("audio modulation modulators={} mixes={} dropped={} nonFinite={}\n",
-                              stats.controlModulators, stats.controlMixes, stats.modulationDropped,
-                              stats.modulationNonFinite);
+    (void)out.TryAppendFormat(
+        "audio modulation modulators={} mixes={} moving={} dropped={} nonFinite={}\n",
+        stats.controlModulators, stats.controlMixes, stats.movingControlMixes,
+        stats.modulationDropped, stats.modulationNonFinite);
     (void)out.TryAppendFormat(
         "audio signalbus buses={} voices={} followers={} dropped={} channelMismatches={}\n",
         stats.signalBuses, stats.signalBusVoices, stats.signalBusFollowers, stats.signalBusDropped,
