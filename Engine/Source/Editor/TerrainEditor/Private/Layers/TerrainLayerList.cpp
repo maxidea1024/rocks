@@ -151,6 +151,10 @@ Result<void> TerrainLayerList::ReadBlend(TerrainLayerEntry& entry) noexcept {
         }
     }
 
+    if (auto color = service_.LayerColors().Find(entry.layerInfo)) {
+        entry.usageColor = color.Value();
+    }
+
     // edit layer가 없으면 빼기도 없다.
     (void)target_.GetWorld().With<TerrainEditLayer>(
         target_.EditLayerObject(), [&](TerrainEditLayer& layer) noexcept {

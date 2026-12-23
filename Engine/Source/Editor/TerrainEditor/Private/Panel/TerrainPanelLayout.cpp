@@ -10,6 +10,7 @@
 #include "../Mode/TerrainEditText.h"
 #include "../TerrainEditorLog.h"
 #include "../Tools/TerrainToolTable.h"
+#include "Layers/TerrainLayerSection.h"
 #include "TerrainHeightDropperButton.h"
 
 #include <Base/InitializerList.h>
@@ -138,8 +139,15 @@ TerrainPanelLayout::TerrainPanelLayout(Allocator& allocator) noexcept : allocato
 
 TerrainPanelLayout::~TerrainPanelLayout() = default;
 
-void TerrainPanelLayout::Attach(TerrainEditMode& mode) noexcept {
-    mode_ = &mode;
+Result<void> TerrainPanelLayout::Attach(TerrainEditMode& mode) noexcept {
+    auto layers = SharedPtr<TerrainLayerSection>::TryMake(allocator_, allocator_);
+    auto made = layers ? layers.Value()->Attach(mode) : Result<void>::Failure(layers.Error());
+    if (made) {
+        layers_ = Move(layers.Value());
+        mode_ = &mode;
+    }
+
+    return made;
 }
 
 void TerrainPanelLayout::Detach() noexcept {
@@ -151,6 +159,11 @@ void TerrainPanelLayout::Detach() noexcept {
     }
 
     dropper_ = {};
+    if (layers_) {
+        layers_->Detach();
+        layers_.Reset();
+    }
+
     mode_ = nullptr;
     cells_.Clear();
 }
@@ -510,6 +523,7 @@ void TerrainPanelLayout::Refresh() noexcept {
     }
 
     SyncCells();
+    layers_->Refresh();
 }
 
 void TerrainPanelLayout::SyncCells() noexcept {

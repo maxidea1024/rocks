@@ -4,6 +4,7 @@
 #include <Core/Text/String.h>
 #include <Localization/Text.h>
 #include <UiCore/Element.h>
+#include <UiCore/Styles/Typeface.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Controls/TextCommitReason.h>
 
@@ -63,6 +64,8 @@ public:
         // 비었을 때 보일 힌트다(표시 문구 — 빈 Text면 힌트 없음, Docs/Design/Localization 9.2c절).
         Text hint{};
         float fontSize = 0;
+        // 편집하지 않을 때 보이는 글의 typeface다. 편집 상자는 늘 Regular다.
+        Typeface typeface = Typeface::Regular;
         bool readOnly = false;
         // 코드 포인트 수 상한이다(0이면 없음 — UE MaximumLength).
         usize maximumLength = 0;
@@ -127,6 +130,7 @@ private:
     SharedPtr<TextShaper> shaper_;
     Platform platform_;
     float fontSize_ = 0;
+    Typeface typeface_ = Typeface::Regular;
     bool initialized_ = false;
     bool readOnly_ = false;
     bool editing_ = false;

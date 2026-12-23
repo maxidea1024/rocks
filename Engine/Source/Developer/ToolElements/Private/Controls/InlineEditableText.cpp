@@ -2,6 +2,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Localization/Loc.h>
 #include <UiCore/InputMetrics.h>
+#include <UiCore/Styles/FontStyle.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Controls/EditableText.h>
@@ -50,6 +51,7 @@ Result<void> InlineEditableText::Initialize(Args&& args) noexcept {
     }
 
     fontSize_ = args.fontSize;
+    typeface_ = args.typeface;
     auto ready = box.Value()->Initialize(args.text, fontSize_);
     if (ready && !args.hint.IsEmpty()) {
         ready = box.Value()->Editor().SetHintText(args.hint);
@@ -116,8 +118,8 @@ Result<void> InlineEditableText::SetText(StringView text) noexcept {
 
 Result<void> InlineEditableText::ShapeLabel() noexcept {
     // 모델 글자는 실행 중 값이라 FromValue로 묶는다(같은 글자면 다시 셰이핑하지 않는다).
-    auto shaped =
-        BindPlainLabel(*label_, shaper_, BlankIfEmpty(Text::FromValue(text_.View())), fontSize_);
+    auto shaped = label_->BindText(BlankIfEmpty(Text::FromValue(text_.View())), shaper_,
+                                   FontStyle{.typeface = typeface_, .size = fontSize_});
     InvalidateLayout();
     return shaped;
 }

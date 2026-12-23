@@ -53,6 +53,7 @@ struct SegmentOption;
 } // namespace ui
 
 class TerrainHeightDropperButton;
+class TerrainLayerSection;
 
 // 지형 패널의 설정 줄이다(Docs/Design/Terrain 7.9.6절과 8.9.3절 — UE FLandscapeEditorDetails와
 // FLandscapeEditorDetailCustomization_NewLandscape). TerrainToolSettings의 Inspector 배치로 걸려서
@@ -61,7 +62,7 @@ class TerrainHeightDropperButton;
 //
 // 사용 예:
 //   auto layout = SharedPtr<TerrainPanelLayout>::TryMake(allocator, allocator);
-//   layout.Value()->Attach(mode);
+//   if (auto attached = layout.Value()->Attach(mode); !attached) { ... }
 //   layouts[0] = {.type = TypeIdOf<TerrainToolSettings>(),
 //                 .customize = CreateRaw(layout.Value().Get(), &TerrainPanelLayout::Customize)};
 //   ...
@@ -80,8 +81,8 @@ public:
     TerrainPanelLayout(const TerrainPanelLayout&) = delete;
     TerrainPanelLayout& operator=(const TerrainPanelLayout&) = delete;
 
-    // mode는 Detach까지 켜져 있다.
-    void Attach(TerrainEditMode& mode) noexcept;
+    // mode는 Detach까지 켜져 있다. 오류: 할당 실패.
+    Result<void> Attach(TerrainEditMode& mode) noexcept;
     // 하던 끌기를 확정하고 모드를 놓는다. 그 뒤 칸을 눌러도 아무 일도 없다.
     void Detach() noexcept;
 
@@ -255,6 +256,8 @@ private:
                                  StringView category) noexcept;
     // Sculpt 탭의 도구들이다. 경사로와 Mirror에는 붓과 영역의 줄이 없다.
     Result<void> AddSculptRows(editor::InspectorLayoutBuilder& layout) noexcept;
+    // Target Layers 묶음이다.
+    Result<void> AddLayerRows(editor::InspectorLayoutBuilder& layout, StringView category) noexcept;
     Result<void> AddRampRows(editor::InspectorLayoutBuilder& layout, StringView category) noexcept;
     Result<void> AddMirrorRows(editor::InspectorLayoutBuilder& layout,
                                StringView category) noexcept;
@@ -431,6 +434,8 @@ private:
     Delegate<void()> saveRegion_;
     editor::InspectorRowUi rowUi_;
     editor::InspectorRefreshRequest refresh_;
+    // Target Layers 묶음의 목록이다. 모드를 놓으면 null이다.
+    SharedPtr<TerrainLayerSection> layers_;
     // 마지막으로 지은 줄의 것이다.
     Shape shape_;
     Array<Cell> cells_{TerrainAllocator()};

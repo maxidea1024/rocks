@@ -61,7 +61,9 @@ TEST(TerrainPaintPanel_RowsFollowTool) {
     CHECK(scene.HasCategory(1, "Tool Settings", {{"paintStrength", "targetValue"}}));
     CHECK(scene.HasCategory(2, "Brush Settings",
                             {{"BrushRadius", "paintFalloff", "paintWithoutMoving"}}));
-    CHECK(scene.HasCategory(3, "Target Layers", {{"restriction", "exclusiveMode"}}));
+    CHECK(scene.HasCategory(
+        3, "Target Layers",
+        {{"restriction", "exclusiveMode", "layerInfoFolder", "Layers", "LayerList"}}));
     // 켜는 체크 상자는 그 줄 앞에 있다.
     ui::PropertyGridItem item;
     REQUIRE(scene.Rows().Describe(scene.RowKey("targetValue"), item));
@@ -70,7 +72,8 @@ TEST(TerrainPaintPanel_RowsFollowTool) {
     REQUIRE(mode.SetTool(TerrainToolKind::PaintSmooth) && scene.Update());
     CHECK(
         scene.HasCategory(1, "Tool Settings", {{"paintStrength", "smoothRadius", "detailScale"}}));
-    CHECK(scene.HasCategory(3, "Target Layers", {{"restriction"}}));
+    CHECK(scene.HasCategory(3, "Target Layers",
+                            {{"restriction", "layerInfoFolder", "Layers", "LayerList"}}));
     REQUIRE(mode.SetTool(TerrainToolKind::PaintFlatten) && scene.Update());
     CHECK(scene.HasCategory(1, "Tool Settings", {{"paintStrength", "paintFlattenMode"}}));
     REQUIRE(mode.SetTool(TerrainToolKind::PaintNoise) && scene.Update());
@@ -140,8 +143,9 @@ TEST(TerrainPaintPanel_NoLimitNotice) {
     TerrainPaintValues values = scene.Paint();
     values.restriction = TerrainPaintingRestriction::LayerCount;
     REQUIRE(scene.Document().SetPaint(values, "Test") && scene.Update());
-    CHECK(
-        scene.HasCategory(3, "Target Layers", {{"restriction", "exclusiveMode", "NoLimitNotice"}}));
+    CHECK(scene.HasCategory(3, "Target Layers",
+                            {{"restriction", "exclusiveMode", "NoLimitNotice", "layerInfoFolder",
+                              "Layers", "LayerList"}}));
     CHECK(Part<ui::NoticeBox>(scene.MakeCell("NoLimitNotice")) != nullptr);
 
     World& world = scene.tools.setup.GetWorld();

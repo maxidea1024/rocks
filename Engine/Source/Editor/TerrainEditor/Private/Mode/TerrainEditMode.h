@@ -8,6 +8,7 @@
 #include "../Import/TerrainHeightReading.h"
 #include "../Import/TerrainHeightWriter.h"
 #include "../Import/TerrainRegionFile.h"
+#include "../Layers/TerrainLayerAction.h"
 #include "../Tools/TerrainAddTool.h"
 #include "../Tools/TerrainBrushEffect.h"
 #include "../Tools/TerrainBrushModifiers.h"
@@ -52,6 +53,7 @@
 #include <EditorBackend/Documents/DocumentListener.h>
 #include <EditorBackend/Selection/SelectionListener.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
+#include <EditorViewport/EditorViewportNavigation.h>
 #include <EditorViewport/Modes/EditorMode.h>
 #include <EditorViewport/Modes/EditorModeToken.h>
 #include <Terrain/TerrainSizing.h>
@@ -71,6 +73,7 @@ class TerrainEditorWorldService;
 class TerrainLayerList;
 class TerrainPaintLayerEditing;
 class TerrainPasteEffect;
+class TerrainWorldDisplay;
 struct TerrainRegionClip;
 
 namespace editor {
@@ -161,6 +164,15 @@ public:
     TerrainLayerList& LayerList() noexcept {
         return *layerList_;
     }
+    // 지금 도구로 누르면 layer에 하는 일이다(8.10.5절). held는 누르고 있는 수식키다. 높이와 구멍의
+    // 줄은 빈 이름으로 묻는다. 섞기 묶음은 LayerList에서 읽는다.
+    TerrainLayerAction LayerAction(Name layer,
+                                   const editor::EditorViewportModifiers& held) const noexcept;
+    // 열린 레벨의 지형 편집 표시다. 없으면 null이다.
+    TerrainWorldDisplay* Display() const noexcept;
+    // Layer Debug 보기에서 layer를 보일 색을 정한다(8.10.5절). channel은 TerrainWorldDisplay의
+    // bit이고 0이면 보이지 않는다. 같은 색을 쓰던 layer는 그 색을 잃는다. 실패는 로그로 남긴다.
+    void SetLayerDebugChannel(Name layer, uint8 channel) noexcept;
     // 대상 지형이 component마다의 칠 layer 수를 제한하는지다(TerrainProxy의
     // maxPaintedLayersPerComponent). 주인이 없어 알 수 없으면 참이다.
     bool HasPaintLayerLimit() const noexcept;
@@ -281,6 +293,11 @@ public:
     // 사용자 층과 프로젝트 설정이다(붓 크기의 최대값).
     const TerrainToolPreferences& Preferences() const noexcept {
         return *preferences_;
+    }
+
+    // 묻는 창을 여는 쪽이다. 패널이 쓴다.
+    TerrainEditPrompter& Prompter() noexcept {
+        return *prompter_;
     }
 
     // 가져올 높이 파일을 고른다(7.9.5절). 작업 스레드에서 읽고, 읽기가 끝나면 도구 설정의 경로가

@@ -58,11 +58,20 @@ struct ImportSizeQuestion {
     Delegate<void()> accept;
 };
 
+// Target Layers의 마지막 물음이다. accept를 부르면 사용자가 그렇게 답한 것이다.
+struct LayerQuestion {
+    int32 removeCount = 0;
+    int32 fillCount = 0;
+    Delegate<void()> remove;
+    Delegate<void(const TerrainAutoFillOptions&)> fill;
+};
+
 // 창 대신 부른 까닭과 물음을 적는다.
 class CountingPrompter final : public TerrainEditPrompter {
 public:
-    CountingPrompter(Array<TerrainEditBlock>& blocks, ImportSizeQuestion& question) noexcept
-        : blocks_(blocks), question_(question) {
+    CountingPrompter(Array<TerrainEditBlock>& blocks, ImportSizeQuestion& question,
+                     LayerQuestion& layers) noexcept
+        : blocks_(blocks), question_(question), layers_(layers) {
     }
 
     void ShowBlocked(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
@@ -81,9 +90,28 @@ public:
             .count = question_.count + 1, .file = file, .terrain = terrain, .accept = Move(accept)};
     }
 
+    void AskRemoveLayer(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                        Delegate<void()>&& accept) noexcept override {
+        (void)from;
+        (void)shaper;
+        ++layers_.removeCount;
+        layers_.remove = Move(accept);
+    }
+
+    void AskAutoFill(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                     StringView folder,
+                     Delegate<void(const TerrainAutoFillOptions&)>&& accept) noexcept override {
+        (void)from;
+        (void)shaper;
+        CHECK(!folder.IsEmpty());
+        ++layers_.fillCount;
+        layers_.fill = Move(accept);
+    }
+
 private:
     Array<TerrainEditBlock>& blocks_;
     ImportSizeQuestion& question_;
+    LayerQuestion& layers_;
 };
 
 // 시험이 쓰는 클립보드다. 진짜 클립보드는 건드리지 않는다. 비어 있으면 글자가 없는 것이다.
@@ -192,7 +220,8 @@ struct ModeScene {
         const auto make =
             [this](Allocator& allocator) noexcept -> Result<UniquePtr<editor::EditorMode>> {
             using Made = Result<UniquePtr<editor::EditorMode>>;
-            auto prompter = UniquePtr<CountingPrompter>::TryMake(allocator, blocks, question);
+            auto prompter =
+                UniquePtr<CountingPrompter>::TryMake(allocator, blocks, question, layerQuestion);
             if (!prompter) {
                 return Made::Failure(prompter.Error());
             }
@@ -303,6 +332,7 @@ struct ModeScene {
     EditorModeBlock block = EditorModeBlock::None;
     Array<TerrainEditBlock> blocks;
     ImportSizeQuestion question;
+    LayerQuestion layerQuestion;
     EditorModeToken modeToken;
 };
 

@@ -22,6 +22,7 @@
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainInfoLayer.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
+#include <TerrainTools/Display/TerrainWorldDisplay.h>
 #include <TerrainTools/World/TerrainHoleStroke.h>
 #include <TerrainTools/World/TerrainPaintRestriction.h>
 #include <TerrainTools/World/TerrainPaintRules.h>
@@ -91,6 +92,85 @@ Result<void> TerrainEditMode::MakePaintLayers(const editor::PanelServices& servi
     layers_ = Move(layers.Value());
     layerList_ = Move(list.Value());
     return Result<void>::Success();
+}
+
+TerrainLayerAction
+TerrainEditMode::LayerAction(Name layer,
+                             const editor::EditorViewportModifiers& held) const noexcept {
+    using Action = TerrainLayerAction;
+    if (!AcceptsControl(held.control)) {
+        return Action::None;
+    }
+
+    const Action shifted = held.shift ? Action::Inverse : Action::Regular;
+    const Optional<TerrainPaintTool> paint = TerrainPaintToolOf(kind_);
+    if (!paint) {
+        if (!layer.IsNone() || ToolMode() != TerrainToolMode::Sculpt || IsTerrainMaskTool(kind_)) {
+            return Action::None;
+        }
+
+        // 나머지 도구는 Shift가 방향을 바꾸지 않는다.
+        return kind_ == TerrainToolKind::Sculpt || kind_ == TerrainToolKind::Visibility
+                   ? shifted
+                   : Action::Regular;
+    }
+
+    if (layer.IsNone()) {
+        return Action::None;
+    }
+
+    if (layer == PaintLayer()) {
+        return *paint == TerrainPaintTool::Paint ? shifted : Action::Regular;
+    }
+
+    // 하나만 칠하는 방식이면 같은 섞기 묶음의 나머지가 줄어든다.
+    const TerrainLayerEntry* painted = layerList_->Find(PaintLayer());
+    const TerrainLayerEntry* peer = layerList_->Find(layer);
+    const Optional<TerrainToolPreferences::Values> values =
+        *paint == TerrainPaintTool::Paint && !held.shift && painted != nullptr && peer != nullptr &&
+                peer->BlendsWith(*painted)
+            ? ReadValues()
+            : Optional<TerrainToolPreferences::Values>();
+    return values && values->paint.IsExclusive(held.control) ? Action::Inverse : Action::None;
+}
+
+TerrainWorldDisplay* TerrainEditMode::Display() const noexcept {
+    return target_->Display();
+}
+
+void TerrainEditMode::SetLayerDebugChannel(Name layer, uint8 channel) noexcept {
+    TerrainWorldDisplay* display = Display();
+    if (display == nullptr) {
+        return;
+    }
+
+    // 표시가 목록을 고치므로 먼저 옮긴다. 지금 목록에 없는 layer도 색을 놓는다: undo로 돌아오면
+    // 한 색에 둘이 된다.
+    using Channels = TerrainWorldDisplay::LayerChannels;
+    Array<Channels> changes(allocator_);
+    auto set =
+        changes.TryPushBack({.terrain = TerrainGuid(), .layerName = layer, .channels = channel});
+    for (const Channels& shown : display->CurrentInputs().debugChannels) {
+        const bool isPeer = shown.terrain == TerrainGuid() && shown.layerName != layer;
+        if (set && isPeer && (shown.channels & channel) != 0) {
+            set = changes.TryPushBack({.terrain = shown.terrain,
+                                       .layerName = shown.layerName,
+                                       .channels = static_cast<uint8>(shown.channels & ~channel)});
+        }
+    }
+
+    for (const Channels& change : changes) {
+        if (set) {
+            set = display->SetLayerDebugChannels(change.terrain, change.layerName, change.channels);
+        }
+    }
+
+    if (!set) {
+        Log::Error(LogTerrainEditor, "The debug color of a terrain layer could not be set: {Error}",
+                   ErrorCodeName(set.Error()));
+    }
+
+    modes_.RequestUpdate();
 }
 
 bool TerrainEditMode::HasPaintLayerLimit() const noexcept {

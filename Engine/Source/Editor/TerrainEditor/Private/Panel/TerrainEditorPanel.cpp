@@ -166,8 +166,11 @@ Result<void> TerrainEditorPanel::BuildParts(const Args& args) noexcept {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    if (auto attached = layout.Value()->Attach(*mode_); !attached) {
+        return attached;
+    }
+
     layout_ = layout.Value();
-    layout_->Attach(*mode_);
     layout_->SetOnBrowse(Delegate<void()>::CreateRaw(this, &TerrainEditorPanel::Browse));
     dialog_ = dialog.Value();
     dialog_->SetOnPicked(TerrainHeightFileDialog::PickedCallback::CreateWeak(

@@ -140,6 +140,11 @@ public:
         return packagesRevision_;
     }
 
+    // 칠 layer의 표시 색이다. Layer Usage 보기와 Target Layers 목록이 쓴다.
+    TerrainEditorLayerColors& LayerColors() noexcept {
+        return layerColors_;
+    }
+
     // Alpha와 Pattern 붓의 그림이다(8.9.4절). 편집 모드가 쓴다.
     TerrainEditorBrushImages& BrushImages() noexcept {
         return brushImages_;

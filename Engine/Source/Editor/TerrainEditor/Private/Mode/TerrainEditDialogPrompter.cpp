@@ -3,7 +3,9 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Layers/TerrainAutoFillOptions.h"
 #include "../TerrainEditorLog.h"
+#include "TerrainAutoFillDialog.h"
 #include "TerrainEditDialogPrompter.h"
 #include "TerrainEditText.h"
 
@@ -19,6 +21,10 @@ namespace rocks {
 namespace {
 
 constexpr TextLiteral EditBlockedTitle = Loc("TerrainEditor.Blocked.Title", "Terrain");
+constexpr TextLiteral RemoveLayerTitle =
+    Loc("TerrainEditor.Layers.Remove.Title", "Delete Target Layer");
+constexpr TextLiteral RemoveLayerMessage =
+    Loc("TerrainEditor.Layers.Remove.Message", "Are you sure you want to delete this layer?");
 
 } // namespace
 
@@ -53,33 +59,70 @@ void TerrainEditDialogPrompter::AskImportSize(const ui::Element& from,
                                               const TerrainFileSize& file,
                                               const TerrainFileSize& terrain,
                                               Delegate<void()>&& accept) noexcept {
-    const ui::Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
-                                 .writeClipboardText = &platform::WriteClipboardText};
-    auto dialog = SharedPtr<ui::MessageDialog>::TryMake(allocator_, allocator_, shaper, clipboard);
-    Result<void> shown =
-        dialog ? dialog.Value()->Initialize({.type = ui::AppMessageType::OkCancel,
-                                             .message = TerrainImportSizeQuestion(file, terrain),
-                                             .title = Text(EditBlockedTitle)})
-               : Result<void>::Failure(dialog.Error());
-    // 창은 이 객체보다 오래 남을 수 있다.
-    auto kept = SharedPtr<Delegate<void()>>::TryMake(allocator_, Move(accept));
-    if (shown && !kept) {
-        shown = Result<void>::Failure(kept.Error());
-    }
-
-    if (shown) {
-        const auto answered = [call = Move(kept.Value())](ui::AppReturnType answer) noexcept {
-            if (answer == ui::AppReturnType::Ok) {
-                call->ExecuteIfBound();
-            }
-        };
-        shown =
-            dialog.Value()->Show(from, ui::MessageDialog::ResultCallback::CreateLambda(answered));
-    }
-
+    const Result<void> shown =
+        Ask(from, shaper, ui::AppMessageType::OkCancel, TerrainImportSizeQuestion(file, terrain),
+            Text(EditBlockedTitle), ui::AppReturnType::Ok, Move(accept));
     if (!shown) {
         Log::Warning(LogTerrainEditor,
                      "The question about the size of the heightmap could not be shown: {Error}",
+                     ErrorCodeName(shown.Error()));
+    }
+}
+
+void TerrainEditDialogPrompter::AskRemoveLayer(const ui::Element& from,
+                                               const SharedPtr<ui::TextShaper>& shaper,
+                                               Delegate<void()>&& accept) noexcept {
+    const Result<void> shown =
+        Ask(from, shaper, ui::AppMessageType::YesNo, Text(RemoveLayerMessage),
+            Text(RemoveLayerTitle), ui::AppReturnType::Yes, Move(accept));
+    if (!shown) {
+        Log::Warning(LogTerrainEditor,
+                     "The question about deleting a target layer could not be shown: {Error}",
+                     ErrorCodeName(shown.Error()));
+    }
+}
+
+Result<void> TerrainEditDialogPrompter::Ask(const ui::Element& from,
+                                            const SharedPtr<ui::TextShaper>& shaper,
+                                            ui::AppMessageType type, Text&& message, Text&& title,
+                                            ui::AppReturnType answer,
+                                            Delegate<void()>&& accept) noexcept {
+    const ui::Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
+                                 .writeClipboardText = &platform::WriteClipboardText};
+    auto dialog = SharedPtr<ui::MessageDialog>::TryMake(allocator_, allocator_, shaper, clipboard);
+    if (!dialog) {
+        return Result<void>::Failure(dialog.Error());
+    }
+
+    // 창은 이 객체보다 오래 남을 수 있다.
+    auto kept = SharedPtr<Delegate<void()>>::TryMake(allocator_, Move(accept));
+    if (!kept) {
+        return Result<void>::Failure(kept.Error());
+    }
+
+    auto made =
+        dialog.Value()->Initialize({.type = type, .message = Move(message), .title = Move(title)});
+    if (!made) {
+        return made;
+    }
+
+    const auto answered = [call = Move(kept.Value()), answer](ui::AppReturnType pressed) noexcept {
+        if (pressed == answer) {
+            call->ExecuteIfBound();
+        }
+    };
+    return dialog.Value()->Show(from, ui::MessageDialog::ResultCallback::CreateLambda(answered));
+}
+
+void TerrainEditDialogPrompter::AskAutoFill(
+    const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper, StringView folder,
+    Delegate<void(const TerrainAutoFillOptions&)>&& accept) noexcept {
+    auto dialog = SharedPtr<TerrainAutoFillDialog>::TryMake(allocator_, allocator_, shaper);
+    Result<void> shown = dialog ? dialog.Value()->Open(from, folder, Move(accept))
+                                : Result<void>::Failure(dialog.Error());
+    if (!shown) {
+        Log::Warning(LogTerrainEditor,
+                     "The question about filling the layer info assets could not be shown: {Error}",
                      ErrorCodeName(shown.Error()));
     }
 }

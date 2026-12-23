@@ -237,7 +237,7 @@ UE의 자리와 흐름을 그대로 따른다(TL). 세 단계다.
 3. 구멍을 보일 수 없다는 주의.
 4. "Layers" 헤더 줄. 칠 도구면 수("3 Target Layers")와 단추 셋이 있다.
 5. 목록 줄. 칠 도구면 위에 차례 메뉴, 쓰지 않는 layer 메뉴, 거르기 칸이 있다.
-6. 안내. 해당하는 것 하나만 보인다.
+6. 안내. 해당하는 것만 보인다.
 7. 마지막 명령을 하지 못한 까닭(`TerrainPaintLayerEditing::Notice`).
 
 | 안내 | 때 |
@@ -262,7 +262,9 @@ UE의 자리와 흐름을 그대로 따른다(TL). 세 단계다.
 | None, R, G, B | Layer Debug 보기에서만 보인다. 한 채널은 한 layer만 갖는다 |
 
 - 누르면 칠할 layer가 된다. 단추나 칸을 누른 것은 줄을 고르지 않는다.
-- 그림의 툴팁은 이름, Blend Method, Blend Group(색과 이름)이다. layer info가 없으면 없다.
+- 그림의 툴팁은 이름, Blend Method, Blend Group의 이름이다. layer info가 없으면 없다. UE는 묶음의 색도 툴팁에 그리지만, 그 색은 그림의 띠가 늘 보이므로 글만 둔다.
+- F2와 Delete 같은 키는 없다(UE도 없다). 이름은 메뉴나 이름을 다시 누르기로 고친다.
+- 줄을 끄는 동안의 선은 layer가 정말 들어갈 쪽에 있다. 아래로 끌면 놓을 줄의 아래, 위로 끌면 위다.
 - 만들기는 에셋 경로 창("Create New Terrain Layer Info")을 정한 폴더와 `<layer>_LayerInfo`로 연다. 만든 에셋은 Asset Browser에 보인다.
 - 지우기는 "Are you sure you want to delete this layer?"를 묻는다.
 
@@ -300,13 +302,29 @@ UE의 Rebuild Materials는 두지 않는다. 조합 머티리얼은 내용으로
 | `TerrainMaterialLayers`(`Private/Layers`) | 대상 지형의 머티리얼이 쓰는 layer 이름의 캐시. 목록과 "Create Layers From Assigned Materials"가 함께 쓴다 |
 | `TerrainLayerOrdering`(`Private/Layers`) | 차례와 거르기의 규칙. World도 에셋도 모른다 |
 | `TerrainLayerList`(`Private/Layers`) | 대상 지형에서 줄의 값(`TerrainLayerEntry`)을 모은다. 머티리얼의 layer 이름은 머티리얼 목록이나 에셋 패키지가 바뀔 때만 다시 읽는다 |
-| `TerrainPaintLayerEditing` | 더하는 명령: `SetOrder`, `Move`, `SetSubtractive`, `CreateLayerInfoAt`, `ClearHeights`, `ClearHoles` |
-| `TerrainEditMode` | `LayerAction(layer)`: 지금 도구와 누른 수식키로 정한 올림, 내림, 없음 |
-| `Private/Panel/Layers/` | 목록과 줄의 요소, 메뉴, 끌기, 대화상자 |
+| `TerrainPaintLayerEditing` | 더하는 명령: `SetOrder`, `MoveLayer`, `SetSubtractive`, `CreateLayerInfoAt`, `ClearHeights`, `ClearHoles` |
+| `TerrainEditMode` | `LayerAction(layer, held)`: 지금 도구와 누른 수식키로 정한 올림, 내림, 없음. `SetLayerDebugChannel(layer, channel)`: Layer Debug의 색 하나를 layer 하나에만 둔다 |
+| `TerrainEditPrompter` | 묻는 창 둘을 더한다: `AskRemoveLayer`, `AskAutoFill`(창은 `TerrainAutoFillDialog`) |
+| `TerrainToolDocument` | `SetLayerInfoFolder(isUsed, folder)`, `SetShowsUnusedLayers(shows)` |
+
+화면은 `Private/Panel/Layers/`에 있다.
+
+| 클래스 | 하는 일 |
+| --- | --- |
+| `TerrainLayerSection` | 폴더 줄, 헤더와 단추, 차례와 거르기, 목록, 안내. 패널의 줄(`TerrainPanelLayout`)이 갖는다 |
+| `TerrainLayerCommands` | 화면이 부르는 명령. 모드가 끝나면(`Detach`) 남은 줄을 눌러도 아무 일도 없다 |
+| `TerrainLayerListView` | 줄 맞추기, 줄의 메뉴, 이름 고치기의 시작 |
+| `TerrainLayerRow` | 줄 하나: 칸, 고르기, 끌기 |
+| `TerrainLayerThumbnail` | 그림, 묶음 색의 띠, 올림과 내림의 표시 |
+| `TerrainLayerDragOperation` | 끄는 layer와 그 지형. 다른 지형의 목록은 받지 않는다 |
+
+| 고친 곳 | 내용 |
+| --- | --- |
 | Inspector | `InspectorAssetEntryArgs::filter`: 고를 수 있는 에셋을 더 거른다. 고르기, 붙여넣기, Use Selected에 모두 듣는다 |
 
 - 줄의 요소는 이름이 같으면 다시 쓴다. 값만 바뀐 때 요소를 새로 만들면 고치던 이름이 사라진다.
-- 수식키가 바뀌면 모드가 패널에 알린다. viewport가 키를 받는 동안만 안다. UE는 창 어디에 초점이 있어도 안다.
+- 그림은 누른 수식키를 프레임마다 창에서 읽는다. 초점이 viewport에 없어도 된다(UE와 같다). 보기 모드도 프레임마다 읽는다.
+- 새 layer의 이름 고치기는 줄이 배치된 다음 프레임에 시작한다. 그 줄이 걸러져 있으면 시작하지 않는다.
 
 **썸네일(TN8d3).** 그 layer의 weight만 1인 조합 머티리얼이다(14.2절). Strata 썸네일 World에 그린다. layer info에 직접 정한 썸네일이 있으면 그것이다.
 

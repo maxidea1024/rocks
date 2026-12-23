@@ -4,6 +4,7 @@
 
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Text/StringView.h>
 #include <TerrainTools/Files/TerrainFileSize.h>
 
 namespace rocks {
@@ -14,6 +15,8 @@ class Element;
 class TextShaper;
 
 } // namespace ui
+
+struct TerrainAutoFillOptions;
 
 // 도구를 쓰지 못한 까닭을 창으로 알리고, 하기 전에 묻는다(Docs/Design/Terrain 7.9.4절). 편집기는
 // TerrainEditDialogPrompter를, 시험은 부른 수를 세는 것을 쓴다.
@@ -30,6 +33,17 @@ public:
     virtual void AskImportSize(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
                                const TerrainFileSize& file, const TerrainFileSize& terrain,
                                Delegate<void()>&& accept) noexcept = 0;
+
+    // 칠 layer를 지워도 되는지 묻는다(8.10.5절). 예라고 답할 때만 accept를 부른다. 묻지 못하면
+    // 부르지 않는다.
+    virtual void AskRemoveLayer(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                                Delegate<void()>&& accept) noexcept = 0;
+
+    // folder의 layer info를 어느 layer에 넣을지 묻는다(8.10.5절). 고른 방식으로 accept를 부른다.
+    // 취소하거나 묻지 못하면 부르지 않는다.
+    virtual void AskAutoFill(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                             StringView folder,
+                             Delegate<void(const TerrainAutoFillOptions&)>&& accept) noexcept = 0;
 };
 
 } // namespace rocks

@@ -7,6 +7,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringView.h>
+#include <Inspector/InspectorAssetContext.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
 #include <Localization/Text.h>
@@ -144,10 +145,15 @@ inline bool TypeNumber(ui::NumericEntryBox& box, StringView text) noexcept {
     return typed;
 }
 
-// 지형 모드의 패널을 만든 편집기 장면이다.
-struct PanelScene : ModeScene {
-    explicit PanelScene(AssetEnv& env) noexcept
-        : ModeScene(env), allocator(env.allocator), editors(env.allocator) {
+// 지형 모드의 패널을 만든 편집기 장면이다. Base는 지형 모드의 장면(ModeScene이나 그것을 넓힌
+// 것)이다.
+template <typename Base>
+struct PanelSceneOf : Base {
+    using Base::Mode;
+    using Base::Settle;
+
+    explicit PanelSceneOf(AssetEnv& env) noexcept
+        : Base(env), allocator(env.allocator), editors(env.allocator) {
     }
 
     bool MakePanel() noexcept {
@@ -160,9 +166,10 @@ struct PanelScene : ModeScene {
         shaper = madeShaper.Value();
         auto made = SharedPtr<TerrainEditorPanel>::TryMake(allocator, allocator, shaper);
         if (!made || !made.Value()->Initialize({.mode = Mode(),
-                                                .modes = &modes,
-                                                .formats = &tools.setup.service.FileFormats(),
-                                                .editors = &editors})) {
+                                                .modes = &this->modes,
+                                                .formats = &this->tools.setup.service.FileFormats(),
+                                                .editors = &editors,
+                                                .assets = assets})) {
             return false;
         }
 
@@ -306,10 +313,14 @@ struct PanelScene : ModeScene {
 
     Allocator& allocator;
     editor::InspectorValueEditors editors;
+    // 패널을 만들기 전에 채운다.
+    editor::InspectorAssetContext assets;
     bool hasEditors = false;
     SharedPtr<ui::TextShaper> shaper;
     SharedPtr<TerrainEditorPanel> panel;
 };
+
+using PanelScene = PanelSceneOf<ModeScene>;
 
 } // namespace rocks::test::terrain_editor::panel_support
 

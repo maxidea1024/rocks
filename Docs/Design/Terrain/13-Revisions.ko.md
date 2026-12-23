@@ -214,7 +214,11 @@
   - 새 layer info를 두는 폴더를 도구 설정과 사용자 층에 더했다(`usesLayerInfoFolder`, `layerInfoFolder`).
   - TN8c1 리뷰 반영: 빼기 표시가 옮긴 칠을 따른다. 진행 중 편집과 목록 바꾸기를 막는 타입을 칠을 건드리기 전에 본다.
 - 개정 194(2026-12-24): TN8d 세부 스펙과 TN8d1 구현(8.10.5절).
-  - TN8d를 TN8d1(값과 명령), TN8d2(화면), TN8d3(섬네일)으로 나눴다. 줄의 구성, 안내 문구, 메뉴, 자동 채우기 창, 차례 열거형, 거르기의 뜻을 정했다.
+  - TN8d를 TN8d1(값과 명령), TN8d2(화면), TN8d3(썸네일)으로 나눴다. 줄의 구성, 안내 문구, 메뉴, 자동 채우기 창, 차례 열거형, 거르기의 뜻을 정했다.
   - 차례(`targetLayerOrder`, `isTargetLayerOrderDescending`, `targetLayerCustomOrder`)는 `Terrain`의 편집 전용 필드에, 안 쓰는 layer 보이기(`showsUnusedLayers`)는 사용자 설정에 저장한다.
   - layer info 칸은 이름이 맞는 에셋만 보인다. Inspector의 `InspectorAssetEntryBox`에 `filter`를 더했다(RocksStrata 29장 개정 58).
   - TN8c2 리뷰 반영: `layerName` 태그가 없는 layer info는 열어서 이름을 확인한다. 지워진 layer info는 빈칸으로 본다. 경로는 별칭까지 따라가 찾는다(`AssetService::FindEntry`). 편집이 막힌 까닭을 알림으로 보인다.
+- 개정 195(2026-12-24): TN8d2를 구현하고 TN8d1 리뷰를 반영했다(8.10.5절).
+  - Target Layers 묶음의 화면이다: 헤더와 단추 셋, 차례와 쓰지 않는 layer의 메뉴, 거르기 칸, 칠 layer 줄, 오른쪽 메뉴, 끌어 옮기기, Auto-Fill 창, 지우기를 묻는 창, 안내. 높이와 구멍 도구에는 줄 하나가 있다.
+  - 스펙과 달라진 것: 수식키는 viewport가 아니라 창에서 읽는다. 끄는 동안의 선은 layer가 정말 들어갈 쪽에 있다. 그림의 툴팁은 글만이다.
+  - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.

@@ -159,6 +159,12 @@ public:
     Result<void> SetExportFile(StringView file) noexcept;
     // 영역 상자로 읽어들일 높이 파일을 바꾼다. 규칙과 오류는 SetExportFile과 같다.
     Result<void> SetRegionFile(StringView file) noexcept;
+    // 새 layer info를 두는 폴더(8.10.4절)와 그것을 쓸지를 한 번에 바꾼다(undo 하나). 같으면 기록이
+    // 없다. 오류: 편집 명령의 거부와 실패(Warning), 할당 실패 OutOfMemory.
+    Result<void> SetLayerInfoFolder(bool isUsed, StringView folder) noexcept;
+    // 칠하지 않은 layer도 목록에 보일지를 바꾼다(undo 하나). 같으면 기록이 없다. 오류: 편집 명령의
+    // 거부와 실패(Warning).
+    Result<void> SetShowsUnusedLayers(bool shows) noexcept;
 
 private:
     class SettingsDocument;

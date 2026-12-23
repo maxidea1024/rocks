@@ -30,6 +30,8 @@ constexpr StringView TerrainToolPlacementTitle("Change New Terrain Placement");
 constexpr StringView TerrainToolImportTitle("Change Heightmap File");
 constexpr StringView TerrainToolExportTitle("Change Heightmap Export File");
 constexpr StringView TerrainToolRegionFileTitle("Change Gizmo Heightmap File");
+constexpr StringView TerrainToolFolderTitle("Set Target Layer Asset File Path");
+constexpr StringView TerrainToolUnusedTitle("Change Layer Visibility");
 constexpr StringView TerrainToolScaleTitle("Change Terrain Scale");
 constexpr StringView TerrainToolFillTitle("Terrain Fill World");
 constexpr usize TerrainToolMaxFields = 5;
@@ -604,6 +606,36 @@ Result<void> TerrainToolDocument::SetExportFile(StringView file) noexcept {
 Result<void> TerrainToolDocument::SetRegionFile(StringView file) noexcept {
     return SetPath(file, &TerrainToolSettings::regionHeightmapFile, "regionHeightmapFile",
                    TerrainToolRegionFileTitle);
+}
+
+Result<void> TerrainToolDocument::SetLayerInfoFolder(bool isUsed, StringView folder) noexcept {
+    // folder는 바뀔 필드의 것일 수 있다.
+    String path(allocator_);
+    if (auto copied = path.TryAssign(folder); !copied) {
+        return copied;
+    }
+
+    const StringView names[] = {"usesLayerInfoFolder", "layerInfoFolder"};
+    return Change(names, TerrainToolFolderTitle,
+                  Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+                      [&path, isUsed](TerrainToolSettings& settings) noexcept {
+                          const bool isChanged = settings.usesLayerInfoFolder != isUsed ||
+                                                 !(settings.layerInfoFolder.View() == path.View());
+                          settings.usesLayerInfoFolder = isUsed;
+                          settings.layerInfoFolder = Move(path);
+                          return isChanged;
+                      }));
+}
+
+Result<void> TerrainToolDocument::SetShowsUnusedLayers(bool shows) noexcept {
+    const StringView names[] = {"showsUnusedLayers"};
+    return Change(names, TerrainToolUnusedTitle,
+                  Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+                      [shows](TerrainToolSettings& settings) noexcept {
+                          const bool isChanged = settings.showsUnusedLayers != shows;
+                          settings.showsUnusedLayers = shows;
+                          return isChanged;
+                      }));
 }
 
 Result<void> TerrainToolDocument::SetPath(StringView file, String TerrainToolSettings::* field,

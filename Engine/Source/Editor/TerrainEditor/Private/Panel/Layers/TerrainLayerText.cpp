@@ -1,0 +1,98 @@
+// Target Layers의 줄이 보이는 글과 색(Docs/Design/Terrain 8.10.5절).
+#include "TerrainLayerText.h"
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "../../Layers/TerrainLayerEntry.h"
+
+#include <Core/Text/StringBuilder.h>
+#include <Core/Text/StringView.h>
+#include <Localization/Loc.h>
+#include <Terrain/Layers/TerrainLayerInfo.h>
+#include <Terrain/TerrainAllocator.h>
+
+namespace rocks {
+
+namespace {
+
+constexpr TextLiteral LayerBlendNone = Loc("TerrainEditor.Layers.Blend.None", "None");
+constexpr TextLiteral LayerBlendFinal =
+    Loc("TerrainEditor.Layers.Blend.FinalWeight", "Final Weight Blending");
+constexpr TextLiteral LayerBlendPremultiplied =
+    Loc("TerrainEditor.Layers.Blend.PremultipliedAlpha", "Premultiplied Alpha Blending");
+constexpr TextLiteral LayerBlendGrouped =
+    Loc("TerrainEditor.Layers.Blend.Grouped", "{Method} ({Group})");
+constexpr TextLiteral LayerGroupUnnamed =
+    Loc("TerrainEditor.Layers.Blend.UnnamedGroup", "(unnamed)");
+constexpr TextLiteral LayerTipText =
+    Loc("TerrainEditor.Layers.Thumbnail.ToolTip", "{Name}\nBlend Method: {Method}");
+constexpr TextLiteral LayerTipGroupText =
+    Loc("TerrainEditor.Layers.Thumbnail.GroupToolTip",
+        "{Name}\nBlend Method: {Method}\nBlend Group: {Group}");
+
+// 섞기 묶음의 열쇠를 짓는 자리다.
+constexpr usize LayerGroupKeyCapacity = 128;
+
+} // namespace
+
+Text TerrainBlendMethodText(TerrainLayerBlendMethod method) noexcept {
+    switch (method) {
+    case TerrainLayerBlendMethod::FinalWeightBlending:
+        return Text(LayerBlendFinal);
+    case TerrainLayerBlendMethod::PremultipliedAlphaBlending:
+        return Text(LayerBlendPremultiplied);
+    case TerrainLayerBlendMethod::None:
+        break;
+    }
+
+    return Text(LayerBlendNone);
+}
+
+Text TerrainLayerBlendText(const TerrainLayerEntry& entry) noexcept {
+    if (!entry.hasLayerInfo) {
+        return {};
+    }
+
+    Text method = TerrainBlendMethodText(entry.blendMethod);
+    return entry.blendGroup.IsEmpty()
+               ? Move(method)
+               : LayerBlendGrouped.Format(
+                     {{"Method", method}, {"Group", Text::FromValue(entry.blendGroup.View())}});
+}
+
+Text TerrainLayerToolTip(const TerrainLayerEntry& entry) noexcept {
+    if (!entry.hasLayerInfo) {
+        return {};
+    }
+
+    const Text name = Text::FromValue(entry.name.View());
+    const Text method = TerrainBlendMethodText(entry.blendMethod);
+    if (entry.blendMethod == TerrainLayerBlendMethod::None) {
+        return LayerTipText.Format({{"Name", name}, {"Method", method}});
+    }
+
+    const Text group = entry.blendGroup.IsEmpty() ? Text(LayerGroupUnnamed)
+                                                  : Text::FromValue(entry.blendGroup.View());
+    return LayerTipGroupText.Format({{"Name", name}, {"Method", method}, {"Group", group}});
+}
+
+Optional<LinearColor> TerrainLayerGroupColor(const TerrainLayerEntry& entry) noexcept {
+    if (!entry.hasLayerInfo || entry.blendMethod == TerrainLayerBlendMethod::None) {
+        return {};
+    }
+
+    // 묶음 이름은 대소문자를 가리지 않는다. 같은 묶음이면 같은 색이어야 한다.
+    StringBuilder<LayerGroupKeyCapacity> key(TerrainAllocator());
+    (void)key.TryAppendFormat("{}:", static_cast<uint32>(entry.blendMethod));
+    for (const char letter : entry.blendGroup.View()) {
+        const char lower =
+            letter >= 'A' && letter <= 'Z' ? static_cast<char>(letter - 'A' + 'a') : letter;
+        (void)key.TryAppend(StringView(&lower, 1));
+    }
+
+    return TerrainLayerInfo::MakeUsageDebugColor(key.View());
+}
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

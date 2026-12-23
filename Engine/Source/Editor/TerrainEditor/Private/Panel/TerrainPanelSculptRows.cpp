@@ -6,6 +6,8 @@
 
 #include "../Mode/TerrainEditMode.h"
 #include "../Tools/TerrainToolTable.h"
+#include "Layers/TerrainLayerSection.h"
+#include "Layers/TerrainLayerTarget.h"
 
 #include <Core/Assert.h>
 #include <Core/Error.h>
@@ -435,22 +437,19 @@ Result<void> TerrainPanelLayout::AddSculptRows(editor::InspectorLayoutBuilder& l
             AddSculptFields(layout, SculptMaskCategory, tool, brush, SculptMaskFields, makeCell);
     }
 
-    if (added && shape_.hasHoleless) {
-        added = AddRow(layout, SculptLayerCategory,
-                       {.tag = "HoleNotice",
-                        .name = Text(SculptHolelessName),
-                        .toolTip = {},
-                        .make = &TerrainPanelLayout::MakeHoleNotice,
-                        .isWhole = true});
-    }
-
     if (added) {
         added =
             AddSculptFields(layout, SculptLayerCategory, tool, brush, SculptLayerFields, makeCell);
     }
 
-    if (added && shape_.lacksLayerLimit) {
-        added = AddRow(layout, SculptLayerCategory,
+    return added ? AddLayerRows(layout, SculptLayerCategory) : Move(added);
+}
+
+Result<void> TerrainPanelLayout::AddLayerRows(editor::InspectorLayoutBuilder& layout,
+                                              StringView category) noexcept {
+    auto added = Result<void>::Success();
+    if (shape_.lacksLayerLimit) {
+        added = AddRow(layout, category,
                        {.tag = "NoLimitNotice",
                         .name = Text(SculptNoLimitName),
                         .toolTip = {},
@@ -458,7 +457,21 @@ Result<void> TerrainPanelLayout::AddSculptRows(editor::InspectorLayoutBuilder& l
                         .isWhole = true});
     }
 
-    return added;
+    const Optional<TerrainLayerTarget> target = TerrainLayerSection::TargetOf(shape_.tool);
+    if (added && target == TerrainLayerTarget::Weight) {
+        added = layers_->AddFolderRow(layout, category);
+    }
+
+    if (added && shape_.hasHoleless) {
+        added = AddRow(layout, category,
+                       {.tag = "HoleNotice",
+                        .name = Text(SculptHolelessName),
+                        .toolTip = {},
+                        .make = &TerrainPanelLayout::MakeHoleNotice,
+                        .isWhole = true});
+    }
+
+    return added && target ? layers_->AddListRows(layout, category, *target) : Move(added);
 }
 
 // --- 칸

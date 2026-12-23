@@ -3,6 +3,10 @@
 #include "TerrainEditPrompter.h"
 
 #include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <Localization/Text.h>
+#include <ToolElements/Dialogs/AppMessageType.h>
+#include <ToolElements/Dialogs/AppReturnType.h>
 
 namespace rocks {
 
@@ -17,8 +21,18 @@ public:
     void AskImportSize(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
                        const TerrainFileSize& file, const TerrainFileSize& terrain,
                        Delegate<void()>&& accept) noexcept override;
+    void AskRemoveLayer(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                        Delegate<void()>&& accept) noexcept override;
+    void AskAutoFill(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                     StringView folder,
+                     Delegate<void(const TerrainAutoFillOptions&)>&& accept) noexcept override;
 
 private:
+    // 단추 둘의 창을 열고, answer를 누르면 accept를 부른다.
+    Result<void> Ask(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                     ui::AppMessageType type, Text&& message, Text&& title,
+                     ui::AppReturnType answer, Delegate<void()>&& accept) noexcept;
+
     Allocator& allocator_;
 };
 
