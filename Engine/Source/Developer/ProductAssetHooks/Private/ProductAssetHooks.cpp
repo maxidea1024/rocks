@@ -14,6 +14,7 @@
 #include <PrefabEditor/PrefabPlacementTypes.h>
 #include <SoundGraph/SoundGraphAssetHooks.h>
 #include <StaticLightingCook/LightingDataTags.h>
+#include <TerrainTools/World/TerrainLayerInfoTags.h>
 #include <TerrainTools/World/TerrainLevelTags.h>
 #include <TextureTools/TextureImport.h>
 
@@ -117,6 +118,11 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
 
     if (auto pushed = tokens.TryPushBack(Move(types.Value())); !pushed) {
         return pushed;
+    }
+
+    // layer info의 칠 layer 이름 태그(Docs/Design/Terrain 8.10.4절).
+    if (auto layers = RegisterTerrainLayerInfoTags(table, tokens); !layers) {
+        return layers;
     }
 
     // 레벨 저장의 지형 머티리얼 태그(머티리얼 쿠킹의 지형 정점 입력 —

@@ -96,6 +96,8 @@ public:
     // 붓 도구가 고칠 edit layer의 GUID다. 고른 것이 지금 지형에 없으면 맨 아래 layer고, layer나
     // 주인이 없으면 null GUID다.
     Guid EditLayer() const noexcept;
+    // EditLayer()의 객체(TerrainEditLayer)다. 없으면 null이다.
+    ObjectHandle EditLayerObject() const noexcept;
     // 붓 도구가 고칠 edit layer를 고른다. 지금 없는 GUID도 기억한다: 지운 layer가 undo로 돌아오면
     // 다시 그 layer를 쓴다.
     void SetEditLayer(const Guid& layerGuid) noexcept {

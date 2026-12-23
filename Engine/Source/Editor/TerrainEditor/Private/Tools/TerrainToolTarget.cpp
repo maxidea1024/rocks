@@ -117,12 +117,23 @@ double TerrainToolTarget::VertexSpacing() const noexcept {
 }
 
 Guid TerrainToolTarget::EditLayer() const noexcept {
-    const TerrainInfo* info = Info();
-    if (info == nullptr || info->Owner().IsNull()) {
+    const ObjectHandle layer = EditLayerObject();
+    if (layer.IsNull()) {
         return Guid{};
     }
 
-    Guid bottom{};
+    const auto guid = world_.With<TerrainEditLayer>(
+        layer, [](TerrainEditLayer& value) noexcept { return value.guid; });
+    return guid ? guid.Value() : Guid{};
+}
+
+ObjectHandle TerrainToolTarget::EditLayerObject() const noexcept {
+    const TerrainInfo* info = Info();
+    if (info == nullptr || info->Owner().IsNull()) {
+        return ObjectHandle{};
+    }
+
+    ObjectHandle bottom{};
     for (usize index = 0;; ++index) {
         // 목록의 끝이거나 읽지 못하는 주인이면 null이다.
         const auto layer = world_.With<Terrain>(info->Owner(), [index](Terrain& owner) noexcept {
@@ -139,10 +150,10 @@ Guid TerrainToolTarget::EditLayer() const noexcept {
         }
 
         if (guid.Value() == layerGuid_) {
-            return layerGuid_;
+            return layer.Value();
         }
 
-        bottom = index == 0 ? guid.Value() : bottom;
+        bottom = index == 0 ? layer.Value() : bottom;
     }
 }
 

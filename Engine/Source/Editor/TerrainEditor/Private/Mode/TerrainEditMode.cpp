@@ -6,6 +6,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Layers/TerrainPaintLayerEditing.h"
 #include "../TerrainEditorLog.h"
 #include "../Panel/TerrainEditorPanel.h"
 #include "../Tools/TerrainRegionStep.h"
@@ -109,7 +110,9 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
 
     preferences_ = Move(preferences.Value());
     const TerrainToolPreferences::Values stored = preferences_->Load();
-    const auto fill = [&stored, kept = &keptRegion_](TerrainToolSettings& settings) noexcept {
+    const TerrainLayerInfoFolder& folder = preferences_->LayerInfoFolder();
+    const auto fill = [&stored, &folder,
+                       kept = &keptRegion_](TerrainToolSettings& settings) noexcept {
         settings.material.asset = stored.material;
         settings.brushComponentSize = stored.brushComponentSize;
         settings.brushComponentIncludesBorder = stored.brushComponentIncludesBorder;
@@ -132,6 +135,9 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
 
         settings.applyWithoutMovingSculpt = stored.applyWithoutMovingSculpt;
         settings.applyWithoutMovingPaint = stored.applyWithoutMovingPaint;
+        settings.usesLayerInfoFolder = folder.isUsed;
+        // 실패(할당)하면 빈 경로라 레벨 옆의 폴더를 쓴다.
+        (void)settings.layerInfoFolder.TryAssign(folder.path.View());
     };
     if (auto started = document.Value()->Start(*levels->Types(), world.Objects().Names(),
                                                TerrainToolDocument::Fill::CreateLambda(fill));
@@ -180,6 +186,10 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
     }
 
     importGizmo_ = Move(importGizmo.Value());
+    if (auto made = MakePaintLayers(services); !made) {
+        return made;
+    }
+
     auto stroke = UniquePtr<TerrainToolStroke>::TryMake(allocator_, *target_);
     if (!stroke) {
         return Result<void>::Failure(stroke.Error());
@@ -260,7 +270,9 @@ void TerrainEditMode::Exit() noexcept {
     FinishPress();
     if (const Optional<TerrainToolPreferences::Values> values = ReadValues(); values) {
         // 실패는 Save가 로그로 남긴다. 모드는 그대로 끝난다.
-        (void)preferences_->Save(*values);
+        const Result<TerrainLayerInfoFolder> folder =
+            TerrainLayerInfoFolder::Read(*document_, allocator_);
+        (void)(folder ? preferences_->Save(*values, folder.Value()) : preferences_->Save(*values));
     }
 
     if (TerrainEditorWorldService::FollowsViewMode(target_->GetWorld())) {
@@ -336,6 +348,7 @@ void TerrainEditMode::Stop() noexcept {
     sizing_.Reset();
     brush_.Reset();
     stroke_.Reset();
+    layers_.Reset();
     importGizmo_.Reset();
     region_.Reset();
     mirror_.Reset();

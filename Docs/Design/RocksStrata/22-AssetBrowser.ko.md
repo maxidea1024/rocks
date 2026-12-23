@@ -220,6 +220,7 @@ ST8a5c — 끌어 옮기기(AssetBrowser 비공개):
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 33 | 2026-12-24 | 지형 TN8c2: `EditorAssetSession::CreateAssetFrom(source, path, init, report)`. `CreateAsset`과 같지만 새 에셋이 `source`의 사본에서 시작한다. 복제, 채우기, 저장이 한 쓰기 구간이고 기록은 `Create` 단계 하나다. 채우기나 저장이 실패하면 사본을 휴지통으로 보낸다. 복제의 안쪽(`CopyLocked`)을 `Duplicate`, `Copy`와 함께 쓴다 |
 | 32 | 2026-12-23 | ST8a5c 1: 비공개 `AssetBrowserDragOperation`을 EditorFramework `DragDrop/AssetDragOperation.h`의 공용 `AssetDragOperation`으로 옮기고 항목에 에셋 id·타입을 더했다(그래프 편집기가 에셋을 받는다 — AudioSystem 3.60a.8절) |
 | 31 | 2026-12-20 | STD43: 프로젝트 없는 사람 실행은 홈 창이다(43장) |
 | 30 | 2026-12-17 | 22.4절 4: `Attach` 게시 순서는 배치 기준 순(relativeTo가 아직 올리지 않은 확장이면 그 뒤, 순환은 하나씩 끊음) — LevelEditor가 SettingsEditor에 의존해 Inspector가 먼저 시작해도 Outliner 옆 배치가 같다(41장 41.6절 3 WSP1d3) |

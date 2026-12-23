@@ -4,6 +4,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "TerrainLayerInfoFolder.h"
+
 #include <Base/Types.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
@@ -81,11 +83,20 @@ public:
     // 묶음을 모두 기본값으로 한다.
     Values Load() noexcept;
 
-    // values가 Load가 돌려준 값과 다르면 사용자 층에 쓰고 저장한다. 사용자 층 폴더가
+    // Load가 읽은 layer info 폴더 설정이다. Save가 바꾼 값을 따른다.
+    const TerrainLayerInfoFolder& LayerInfoFolder() const noexcept {
+        return folder_;
+    }
+
+    // values와 folder가 Load가 읽은 값과 다르면 사용자 층에 쓰고 저장한다. 사용자 층 폴더가
     // 없으면(프로젝트 없음) 메모리에만 두고 Info를 한 번 남긴다. 머티리얼이나 붓 텍스처가 그 사이
     // 지워졌으면 Warning을 남기고 그 경로만 비운다. 오류(Error 로그): 층 입력 거부,
     // Sync 실패, 저장 실패, 할당 실패.
-    Result<void> Save(const Values& values) noexcept;
+    Result<void> Save(const Values& values, const TerrainLayerInfoFolder& folder) noexcept;
+    // 폴더 설정은 그대로 두고 저장한다.
+    Result<void> Save(const Values& values) noexcept {
+        return Save(values, folder_);
+    }
 
     // 지금 Ctrl 규칙이다(설정 화면에서 바꾸면 바로 따른다).
     TerrainEditorControlType ControlType() const noexcept;
@@ -101,9 +112,10 @@ public:
     // 칠하기의 프로젝트 설정이다. 누르기 시작할 때 읽는다.
     TerrainPaintRules PaintRules() const noexcept;
 
-private:
-    // 프로젝트 설정이다. 설정 문맥이 없으면(시험) null이다.
+    // 프로젝트 설정이다. 설정 문맥이 없으면(시험) null이다. 설정이 바뀌면 다시 읽는다(쥐지 않는다).
     const TerrainSettings* ProjectSettings() const noexcept;
+
+private:
     // path의 에셋이다. what은 못 찾았을 때 로그에 적을 이름이다.
     AssetId FindAsset(StringView path, StringView what) const noexcept;
     // asset의 패키지 경로다. null이면 비어 있다. 색인에 없으면 Warning을 남기고 비운다. what은
@@ -111,13 +123,14 @@ private:
     Result<StringView> PathOf(const AssetId& asset, StringView what) const noexcept;
     // values를 사용자 층 입력 글로 쓴다.
     Result<void> Write(StringBuilderBase& out, StringView material, StringView texture,
-                       const Values& values) const noexcept;
+                       const Values& values, const TerrainLayerInfoFolder& folder) const noexcept;
 
     config::ConfigContext* config_;
     platform::FileSystem& files_;
     const AssetIndex* index_;
     ObjectRegistry& objects_;
     Values loaded_;
+    TerrainLayerInfoFolder folder_;
     bool unsavedNoted_ = false;
 };
 

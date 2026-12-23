@@ -25,7 +25,7 @@ struct TerrainEditorUserSettings {
     ROCKS_GENERATED_BODY()
 
     explicit TerrainEditorUserSettings(Allocator& allocator) noexcept
-        : material(allocator), brushTexture(allocator) {
+        : material(allocator), brushTexture(allocator), layerInfoFolder(allocator) {
     }
 
     // 지형 도구를 쓸 때 Ctrl을 어떻게 보는가다.
@@ -76,6 +76,12 @@ struct TerrainEditorUserSettings {
 
     // Paint 탭의 것이다.
     ROCKS_PROPERTY(UserConfig) bool applyWithoutMovingPaint = true;
+
+    // 새 layer info를 layerInfoFolder에 둔다. 끄면 레벨 옆의 공유 에셋 폴더다.
+    ROCKS_PROPERTY(UserConfig) bool usesLayerInfoFolder = false;
+
+    // 새 layer info를 두는 폴더의 논리 경로다.
+    ROCKS_PROPERTY(UserConfig) String layerInfoFolder;
 };
 
 } // namespace rocks

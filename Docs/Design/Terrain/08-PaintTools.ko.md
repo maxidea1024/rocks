@@ -178,14 +178,37 @@ TN8c1은 조작, TN8c2는 layer info 만들기다.
 - undo 기록은 평면을 옮기면 두 주인만(`TerrainWeightPlaneRecord`), 빼면 평면의 사본을 쥔다. 큰 지형에서 layer info를 바꿔도 기록이 작다.
 - 이름은 글자를 칠 때마다 `CheckTerrainTargetLayerName`으로 본다. 이름 pool에 넣지 않는다.
 
-**layer info 만들기.**
+**layer info 만들기.** 에셋을 다루는 일은 편집기 쪽(`TerrainEditor`의 `Private/Layers/`)에 있다.
 
-- 이름은 `<layer>_LayerInfo`, 있으면 `_<n>`을 붙인다. 폴더는 사용자 설정의 Default Layer Asset Path(켰을 때), 아니면 레벨 옆의 `<레벨 이름>_sharedassets/`다.
-- `TerrainSettings::defaultLayerInfoObject`가 있으면 그 사본이고 아니면 새 에셋이다. 이름과 기본값은 `ApplyNewLayerInfoDefaults`, `ApplyCopiedLayerInfoDefaults`가 채운다(2.6절).
-- 에셋 만들기는 Strata의 새 에셋 길로 한다. 일반 메뉴로 만든 `TerrainLayerInfo`도 같은 기본값을 받게 만들기 hook을 등록한다.
-- 에셋 찾기 태그 `layerName`을 낸다. layer info를 고르는 칸은 이 태그로 같은 이름의 에셋만 보인다.
-- 자동으로 채우기(UE Auto-Fill): 같은 이름의 에셋을 정한 폴더 아래에서 찾고, 여럿이면 폴더 이름이 가장 비슷한 것, 없으면 새로 만든다. 빈 layer만 또는 모든 layer를 고르게 묻는다.
-- 머티리얼에서 만들기: 지형의 머티리얼이 쓰는 칠 layer 이름(7.9.6절) 가운데 목록에 없는 것을 더한다.
+| 곳 | 하는 일 |
+| --- | --- |
+| `TerrainLayerInfoNames` | 폴더와 파일 이름의 규칙이다. 에셋을 열지 않는다 |
+| `TerrainLayerInfoAssets` | layer info를 만들고, 이름으로 찾고, 에셋의 layer 이름을 읽는다 |
+| `TerrainPaintLayerEditing` | 목록을 바꾸는 명령이다. 명령마다 Transaction 하나이고, 실패한 까닭을 알림으로 남긴다. Target Layers 패널(TN8d)과 메뉴가 쓴다 |
+
+- 폴더는 사용자 설정 "Target Layer Asset File Path"를 켰고 비어 있지 않으면 그 폴더, 아니면 레벨 옆의 `<레벨 경로>_sharedassets`다. 우리 레벨은 늘 경로가 있으므로 UE가 저장하지 않은 레벨에 쓰는 마지막 폴더 규칙은 없다. 설정은 `TerrainToolSettings`의 `usesLayerInfoFolder`와 `layerInfoFolder`이고, 다른 도구 값처럼 사용자 층에 저장한다.
+- 파일 이름은 `<layer>_LayerInfo`, 있으면 `_LayerInfo_1`부터 붙인다. 에셋 이름에 쓸 수 없는 문자는 `_`로 바꾸고, 이름 구성 요소의 상한(64 byte)을 넘는 layer 이름은 글자 경계에서 자른다.
+- `TerrainSettings::defaultLayerInfoObject`가 있으면 그 에셋의 사본이고 아니면 새 에셋이다. 설정한 에셋이 없거나 layer info가 아니면 Warning을 남기고 새 에셋을 만든다. 이름과 기본값은 `ApplyNewLayerInfoDefaults`, `ApplyCopiedLayerInfoDefaults`가 채운다(2.6절).
+- 사본으로 만드는 길은 Strata의 `EditorAssetSession::CreateAssetFrom`이다. 복제하고, 채우고, 저장하는 일이 한 쓰기 구간이고 기록은 만들기 하나다. 필드를 하나씩 옮기지 않으므로 layer info에 필드가 늘어도 빠지지 않는다.
+- 에셋 만들기는 에셋 기록에 남고 레벨 Transaction에는 들지 않는다. 레벨의 undo는 layer info를 고른 것만 되돌리고 에셋은 남긴다(UE).
+- 에셋 태그 `layerName`을 낸다(`RegisterTerrainLayerInfoTags`). layer info를 고르는 칸은 이 태그로 같은 이름의 에셋만 보인다. 이름 비교는 이름 토큰처럼 ASCII 대소문자를 가리지 않는다. 구멍 layer의 layer info는 이름이 있어도 찾기에서 뺀다.
+- UE에는 layer info를 일반 메뉴로 만드는 길이 없다. 우리도 `TerrainLayerInfo` 에셋 종류에 만들기를 두지 않는다.
+- 찾기는 정한 폴더와 그 아래 폴더에서 같은 이름의 에셋을 찾는다. 여럿이면 정한 폴더에 가장 가까운(경로가 가장 짧은) 것이다. UE는 폴더 경로의 편집 거리로 고르는데, 아래 폴더끼리는 결과가 같다.
+
+| 명령 | 하는 일 | undo 이름 |
+| --- | --- | --- |
+| 더하기 | `Layer_<수>`를 더하고 고른다 | Create a Target Layer |
+| 머티리얼에서 만들기 | 지형과 component가 쓰는 모든 머티리얼의 칠 layer 이름(7.9.6절) 가운데 목록에 없는 것을 더한다. 구멍 layer는 뺀다 | Create Target Layers from Assigned Materials |
+| 자동으로 채우기 | 빈 layer만 또는 모든 layer에, 찾은 에셋을 넣는다. 고르면 없는 것을 새로 만든다 | Auto-Fill Target Layer Assets |
+| 이름 바꾸기 | 위 조작과 같다 | Rename Target Layer |
+| 채우기 | 고른 edit layer에서 채운다 | Filling Terrain Layer |
+| 비우기 | 고른 edit layer에서 비운다 | Clear Edit Layer <이름> Data |
+| layer info 고르기 | 에셋의 이름이 layer 이름과 다르면 거부한다("Can't use this layer info because the layer name does not match") | Assigning Asset to Target Layer |
+| layer info 만들기 | 빈 layer에 새 에셋을 만들어 넣는다 | Creating New Terrain Layer |
+| 지우기 | 위 조작과 같다. 묻는 일은 패널이 한다 | Delete Layer |
+
+- 명령은 진행 중인 붓을 끝내고 시작한다. 편집을 막은 동안(Tryout 등)에는 하지 않는다.
+- 자동으로 채우기는 에셋을 모두 찾고 만든 뒤에 Transaction을 연다. 한 layer가 거부되어도(다른 layer가 쓰는 layer info) 나머지는 채운다.
 
 #### 8.10.5 TN8d — Target Layers 묶음
 

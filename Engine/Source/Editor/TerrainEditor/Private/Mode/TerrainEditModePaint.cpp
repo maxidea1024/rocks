@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Layers/TerrainPaintLayerEditing.h"
 #include "../TerrainEditorLog.h"
 #include "../Tools/TerrainAllowListEffect.h"
 #include "../Tools/TerrainPaintEffect.h"
@@ -12,6 +13,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
+#include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorViewport/EditorViewportKey.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
@@ -58,6 +60,30 @@ void TerrainEditMode::SetPaintLayer(Name layerName) noexcept {
     target_->SetPaintLayer(layerName);
     RefreshBrush();
     modes_.RequestUpdate();
+}
+
+Result<void> TerrainEditMode::MakePaintLayers(const editor::PanelServices& services) noexcept {
+    TerrainPaintLayerEditing::Calls calls{.begin =
+                                              Delegate<bool()>::CreateLambda([this]() noexcept {
+                                                  FinishPress();
+                                                  // undo가 남긴 병합을 먼저 한다. 대상이 바뀔 수
+                                                  // 있다.
+                                                  RefreshStale();
+                                                  return modes_.CanEdit();
+                                              }),
+                                          .end = Delegate<void()>::CreateLambda([this]() noexcept {
+                                              RefreshBrush();
+                                              modes_.RequestUpdate();
+                                          })};
+    auto layers = UniquePtr<TerrainPaintLayerEditing>::TryMake(
+        allocator_, *target_, *document_, *preferences_, service_, services.assets, services.levels,
+        Move(calls));
+    if (!layers) {
+        return Result<void>::Failure(layers.Error());
+    }
+
+    layers_ = Move(layers.Value());
+    return Result<void>::Success();
 }
 
 bool TerrainEditMode::HasPaintLayerLimit() const noexcept {

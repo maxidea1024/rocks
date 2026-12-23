@@ -86,6 +86,35 @@ constexpr TextLiteral NewNoticeFailed =
     Loc("TerrainEditor.New.CreateFailed",
         "The terrain could not be created. The Output Log has the details.");
 
+constexpr TextLiteral LayerNameEmpty =
+    Loc("TerrainEditor.Layers.NameEmpty", "Target layer name cannot be empty");
+constexpr TextLiteral LayerNameReserved = Loc(
+    "TerrainEditor.Layers.NameReserved", "This target layer name is reserved for internal usage");
+constexpr TextLiteral LayerNameExists =
+    Loc("TerrainEditor.Layers.NameExists", "This target layer name already exists");
+constexpr TextLiteral LayerInfoReserved =
+    Loc("TerrainEditor.Layers.InfoReserved", "This layer info is reserved for internal usage");
+constexpr TextLiteral LayerInfoInUse =
+    Loc("TerrainEditor.Layers.InfoInUse", "Another target layer already uses this layer info");
+constexpr TextLiteral LayerInfoMismatch =
+    Loc("TerrainEditor.Layers.InfoMismatch",
+        "Can't use this layer info because the layer name does not match");
+constexpr TextLiteral LayerInfoFailed =
+    Loc("TerrainEditor.Layers.InfoFailed",
+        "The layer info could not be created. The Output Log has the details.");
+constexpr TextLiteral LayerFailed =
+    Loc("TerrainEditor.Layers.Failed",
+        "The target layers could not be changed. The Output Log has the details.");
+constexpr TextLiteral LayerNoMaterials =
+    Loc("TerrainEditor.Layers.NoMaterialLayers",
+        "The materials of this terrain have no layers that are missing from the list.");
+constexpr TextLiteral LayerAutoFillNothing =
+    Loc("TerrainEditor.Layers.AutoFillNothing",
+        "{Folder} has no other layer info assets for these target layers.");
+constexpr TextLiteral LayerAutoFillPartial =
+    Loc("TerrainEditor.Layers.AutoFillPartial",
+        "Some target layers could not be filled. The Output Log has the details.");
+
 constexpr TextLiteral ExportNoticeWriting =
     Loc("TerrainEditor.Transfer.Exporting", "Exporting {File}\u2026");
 constexpr TextLiteral ExportNoticeDone =
@@ -379,6 +408,49 @@ Text TerrainToolModeDescription(TerrainToolMode mode) noexcept {
     }
 
     return Text(PaintModeTipText);
+}
+
+Text TerrainTargetLayerRefusalText(TerrainTargetLayerRefusal refusal) noexcept {
+    switch (refusal) {
+    case TerrainTargetLayerRefusal::None:
+        break;
+    case TerrainTargetLayerRefusal::EmptyName:
+        return Text(LayerNameEmpty);
+    case TerrainTargetLayerRefusal::ReservedName:
+        return Text(LayerNameReserved);
+    case TerrainTargetLayerRefusal::NameExists:
+        return Text(LayerNameExists);
+    case TerrainTargetLayerRefusal::ReservedLayerInfo:
+        return Text(LayerInfoReserved);
+    case TerrainTargetLayerRefusal::LayerInfoInUse:
+        return Text(LayerInfoInUse);
+    }
+
+    return Text();
+}
+
+Text TerrainLayerFailedText() noexcept {
+    return Text(LayerFailed);
+}
+
+Text TerrainLayerInfoFailedText() noexcept {
+    return Text(LayerInfoFailed);
+}
+
+Text TerrainLayerInfoMismatchText() noexcept {
+    return Text(LayerInfoMismatch);
+}
+
+Text TerrainNoMaterialLayersText() noexcept {
+    return Text(LayerNoMaterials);
+}
+
+Text TerrainAutoFillNothingText(StringView folder) noexcept {
+    return LayerAutoFillNothing.Format({{"Folder", Text::FromValue(folder)}});
+}
+
+Text TerrainAutoFillPartialText() noexcept {
+    return Text(LayerAutoFillPartial);
 }
 
 Text TerrainToolName(TerrainToolKind kind) noexcept {

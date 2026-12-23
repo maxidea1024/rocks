@@ -45,7 +45,7 @@ public:
 
     explicit TerrainToolSettings(Allocator& allocator) noexcept
         : material(allocator), heightmapFile(allocator), heightmapExportFile(allocator),
-          brushTexture(allocator), regionHeightmapFile(allocator) {
+          brushTexture(allocator), regionHeightmapFile(allocator), layerInfoFolder(allocator) {
         brushTexture.asset = DefaultBrushTexture;
     }
 
@@ -245,6 +245,19 @@ public:
                    Help = "Apply the brush continuously while it is held stationary, after a small "
                           "delay.")
     bool applyWithoutMovingPaint = true;
+
+    // 새 layer info를 아래 폴더에 둔다. 끄면 레벨 옆의 공유 에셋 폴더다(8.10.4절).
+    ROCKS_PROPERTY(Edit, Category = "Target Layers", InlineToggle,
+                   DisplayName = "Target Layer Asset File Path",
+                   Help = "Enable to create layer info assets in a folder of your choice.")
+    bool usesLayerInfoFolder = false;
+
+    // 새 layer info를 두고, 자동으로 채울 때 찾는 폴더다(논리 경로 "/Game/Terrain/Layers").
+    ROCKS_PROPERTY(Edit, Category = "Target Layers", DisplayName = "Target Layer Asset File Path",
+                   EnableIf = "usesLayerInfoFolder",
+                   Help = "The folder where new layer info assets are created and looked up. When "
+                          "off, the shared assets folder next to the level is used.")
+    String layerInfoFolder;
 };
 
 } // namespace rocks

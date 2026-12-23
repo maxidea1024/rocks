@@ -53,6 +53,8 @@ constexpr StringView ToolPreferencesResizeMode = "resizeMode";
 constexpr StringView ToolPreferencesImportTransform = "importTransform";
 constexpr StringView ToolPreferencesWithoutMoving = "applyWithoutMovingSculpt";
 constexpr StringView ToolPreferencesPaintWithoutMoving = "applyWithoutMovingPaint";
+constexpr StringView ToolPreferencesUsesFolder = "usesLayerInfoFolder";
+constexpr StringView ToolPreferencesFolder = "layerInfoFolder";
 // TerrainResizeMode의 값 차례로 적은 이름이다.
 constexpr StringView ToolPreferencesResizeModes[] = {"Expand", "Clip", "Resample"};
 // TerrainImportTransform의 값 차례로 적은 이름이다.
@@ -108,13 +110,14 @@ Struct ToolPreferencesCheck(const Struct& value, StringView what) noexcept {
 TerrainToolPreferences::TerrainToolPreferences(config::ConfigContext* config,
                                                platform::FileSystem& files, const AssetIndex* index,
                                                ObjectRegistry& objects) noexcept
-    : config_(config), files_(files), index_(index), objects_(objects) {
+    : config_(config), files_(files), index_(index), objects_(objects),
+      folder_(TerrainAllocator()) {
 }
 
 // `{"TerrainEditor":{"material":"/Game/...","brushComponentSize":1,"sculpt":{...},...}}`을 쓴다.
 Result<void> TerrainToolPreferences::Write(StringBuilderBase& out, StringView material,
-                                           StringView texture,
-                                           const Values& values) const noexcept {
+                                           StringView texture, const Values& values,
+                                           const TerrainLayerInfoFolder& folder) const noexcept {
     JsonWriter writer(out);
     Result<void> written = writer.BeginObject();
     const auto next = [&written](Result<void>&& result) noexcept {
@@ -151,6 +154,10 @@ Result<void> TerrainToolPreferences::Write(StringBuilderBase& out, StringView ma
     next(writer.Bool(values.applyWithoutMovingSculpt));
     next(writer.Key(ToolPreferencesPaintWithoutMoving));
     next(writer.Bool(values.applyWithoutMovingPaint));
+    next(writer.Key(ToolPreferencesUsesFolder));
+    next(writer.Bool(folder.isUsed));
+    next(writer.Key(ToolPreferencesFolder));
+    next(writer.String(folder.path.View()));
     next(writer.EndObject());
     next(writer.EndObject());
     next(writer.Finish());
@@ -159,6 +166,8 @@ Result<void> TerrainToolPreferences::Write(StringBuilderBase& out, StringView ma
 
 TerrainToolPreferences::Values TerrainToolPreferences::Load() noexcept {
     loaded_ = Values{};
+    folder_.isUsed = false;
+    folder_.path.Clear();
     if (config_ == nullptr) {
         return loaded_;
     }
@@ -174,6 +183,12 @@ TerrainToolPreferences::Values TerrainToolPreferences::Load() noexcept {
                         TerrainToolSettings::MaxBrushComponentSize);
         loaded_.applyWithoutMovingSculpt = user->applyWithoutMovingSculpt;
         loaded_.applyWithoutMovingPaint = user->applyWithoutMovingPaint;
+        folder_.isUsed = user->usesLayerInfoFolder;
+        if (auto copied = folder_.path.TryAssign(user->layerInfoFolder.View()); !copied) {
+            Log::Warning(LogTerrainEditor, "The saved layer info folder could not be read: {Error}",
+                         ErrorCodeName(copied.Error()));
+        }
+
         loaded_.brushComponentIncludesBorder = user->brushComponentIncludesBorder;
         loaded_.brushImage = ToolPreferencesCheck(user->brushImage, "brush texture");
         loaded_.sculpt = ToolPreferencesCheck(user->sculpt, "sculpt");
@@ -201,8 +216,11 @@ TerrainToolPreferences::Values TerrainToolPreferences::Load() noexcept {
     return loaded_;
 }
 
-Result<void> TerrainToolPreferences::Save(const Values& values) noexcept {
-    if (config_ == nullptr || values == loaded_) {
+Result<void> TerrainToolPreferences::Save(const Values& values,
+                                          const TerrainLayerInfoFolder& folder) noexcept {
+    const bool isSameFolder =
+        folder.isUsed == folder_.isUsed && folder.path.View() == folder_.path.View();
+    if (config_ == nullptr || (values == loaded_ && isSameFolder)) {
         return Result<void>::Success();
     }
 
@@ -216,7 +234,7 @@ Result<void> TerrainToolPreferences::Save(const Values& values) noexcept {
     }
 
     StringBuilder<ToolPreferencesTextBytes> text(TerrainAllocator());
-    if (auto written = Write(text, material.Value(), texture.Value(), values); !written) {
+    if (auto written = Write(text, material.Value(), texture.Value(), values, folder); !written) {
         return ToolPreferencesFailed("written", written.Error());
     }
 
@@ -233,6 +251,13 @@ Result<void> TerrainToolPreferences::Save(const Values& values) noexcept {
     }
 
     loaded_ = values;
+    if (!isSameFolder) {
+        folder_.isUsed = folder.isUsed;
+        if (auto copied = folder_.path.TryAssign(folder.path.View()); !copied) {
+            return ToolPreferencesFailed("kept", copied.Error());
+        }
+    }
+
     if (auto saved = config::SaveUserConfig(*config_, files_); !saved) {
         if (saved.Error() != ErrorCode::Unsupported) {
             return ToolPreferencesFailed("saved", saved.Error());

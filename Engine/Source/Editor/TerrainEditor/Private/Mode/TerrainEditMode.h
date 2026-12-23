@@ -68,6 +68,7 @@
 namespace rocks {
 
 class TerrainEditorWorldService;
+class TerrainPaintLayerEditing;
 class TerrainPasteEffect;
 struct TerrainRegionClip;
 
@@ -151,6 +152,10 @@ public:
     Name PaintLayer() const noexcept;
     // 칠할 layer를 고른다. 하던 누름은 먼저 끝낸다. 지형에 없는 이름이면 목록의 첫 layer를 쓴다.
     void SetPaintLayer(Name layerName) noexcept;
+    // 칠 layer 목록을 바꾸는 명령이다(8.10.4절).
+    TerrainPaintLayerEditing& PaintLayers() noexcept {
+        return *layers_;
+    }
     // 대상 지형이 component마다의 칠 layer 수를 제한하는지다(TerrainProxy의
     // maxPaintedLayersPerComponent). 주인이 없어 알 수 없으면 참이다.
     bool HasPaintLayerLimit() const noexcept;
@@ -443,6 +448,8 @@ private:
 
     Result<void> Start(const editor::PanelServices& services) noexcept;
     Result<void> Listen() noexcept;
+    // 칠 layer 목록의 명령을 만든다.
+    Result<void> MakePaintLayers(const editor::PanelServices& services) noexcept;
     void Stop() noexcept;
     // 명령 목록을 만든다. 셸 명령이 없으면 키 없이 간다(Warning).
     void BuildCommands(const editor::PanelServices& services) noexcept;
@@ -724,6 +731,7 @@ private:
     UniquePtr<TerrainMirrorTool> mirror_;
     UniquePtr<TerrainRegionGizmo> region_;
     UniquePtr<TerrainImportGizmo> importGizmo_;
+    UniquePtr<TerrainPaintLayerEditing> layers_;
     UniquePtr<TerrainToolStroke> stroke_;
     UniquePtr<TerrainBrushStroke> brush_;
     // 붓 크기를 끄는 동안의 도구 설정 Transaction이다.

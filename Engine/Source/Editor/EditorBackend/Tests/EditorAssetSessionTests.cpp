@@ -1342,6 +1342,88 @@ TEST(EditorAssetSession_CreateAsset) {
     CHECK(calls == 2);
 }
 
+// CreateAssetFrom(Docs/Design/Terrain 8.10.4절): 사본은 원본의 값에서 시작하고, init이 고치고,
+// 저장·닫힘이고, 기록은 Create 단계 하나다. 닫혀 있던 원본은 닫힌 채다. init이 실패하면 사본이 남지
+// 않는다.
+TEST(EditorAssetSession_CreateAssetFrom) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SessionScene scene(env, "session-create-from", "session-create-from-engine");
+    REQUIRE(scene.Prepare(env, nullptr));
+    REQUIRE(scene.Open(env));
+    EditorAssetSession& session = scene.session;
+    EditorPackageSet& set = session.Packages();
+    AssetOperationReport report(env.allocator);
+    const auto fill = editor::AssetCreateInitializer::CreateLambda(
+        [](const editor::AssetCreateInitArgs& args) noexcept {
+            return args.packages.WriteSaveFields(args.asset, &WriteCreatedAssetLevel, nullptr);
+        });
+    REQUIRE(session.CreateAsset("/Game/Created/Source", GeneratedType<EditableAsset>::Id(), fill,
+                                report));
+    const AssetId source = report.id;
+
+    // 원본의 값이 그대로 보인 뒤에 init이 고친다.
+    int32 copiedLevel = 0;
+    bool isDirty = false;
+    const auto raise = editor::AssetCreateInitializer::CreateLambda(
+        [&](const editor::AssetCreateInitArgs& args) noexcept -> Result<void> {
+            const EditorPackageInfo* info = args.packages.Find(args.asset);
+            isDirty = info != nullptr && info->dirty;
+            ObjectRegistry& registry = args.packages.Registry();
+            auto borrowed =
+                registry.ResolveForWrite<EditableAsset>(registry.OwnerAccess(), args.object);
+            auto value = borrowed ? borrowed.Value().Get()
+                                  : Result<EditableAsset*>::Failure(borrowed.Error());
+            if (!value) {
+                return Result<void>::Failure(value.Error());
+            }
+
+            copiedLevel = value.Value()->level;
+            value.Value()->level = copiedLevel + 1;
+            return Result<void>::Success();
+        });
+    const usize openCount = set.Count();
+    REQUIRE(session.CreateAssetFrom("/Game/Created/Source", "/Game/Other/Copy", raise, report));
+    CHECK(report.path.View() == "/Game/Other/Copy" && report.id != source);
+    CHECK(isDirty && copiedLevel == CreatedAssetLevel && report.recorded);
+    CHECK(set.Count() == openCount);
+    CHECK(ReadCreatedAssetLevel(set, report.id) == CreatedAssetLevel + 1);
+    CHECK(ReadCreatedAssetLevel(set, source) == CreatedAssetLevel);
+    const auto* top = session.History().PeekUndo();
+    REQUIRE(top != nullptr && top->steps.Size() == 1);
+    CHECK(top->steps[0].kind == editor::AssetOperationKind::Create &&
+          top->steps[0].after.View() == "/Game/Other/Copy");
+
+    // 이름이 있으면 복제 이름 규칙의 다음 이름이다. 빈 init은 사본 그대로다.
+    REQUIRE(session.CreateAssetFrom("/Game/Created/Source", "/Game/Other/Copy",
+                                    editor::AssetCreateInitializer{}, report));
+    CHECK(report.path.View() == "/Game/Other/Copy1");
+    CHECK(ReadCreatedAssetLevel(set, report.id) == CreatedAssetLevel);
+
+    // init 실패는 그 오류이고 사본과 기록이 남지 않는다.
+    top = session.History().PeekUndo();
+    const auto broken = editor::AssetCreateInitializer::CreateLambda(
+        [](const editor::AssetCreateInitArgs&) noexcept {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        });
+    CHECK(session.CreateAssetFrom("/Game/Created/Source", "/Game/Other/Broken", broken, report)
+              .Error() == ErrorCode::CorruptData);
+    CHECK(set.Count() == openCount && scene.Entry("/Game/Other/Broken") == nullptr);
+    CHECK(!FileExists(scene.ContentPath("Other/Broken.rasset").View()));
+    CHECK(session.History().PeekUndo() == top && report.id.IsNull());
+
+    CHECK(session.CreateAssetFrom("/Game/Created/Missing", "/Game/Other/A", fill, report).Error() ==
+          ErrorCode::NotFound);
+    CHECK(
+        session.CreateAssetFrom("/Game/Created/Source", "/Engine/Other/A", fill, report).Error() ==
+        ErrorCode::InvalidArgument);
+
+    // 되돌리기 한 번에 사본이 없어진다.
+    REQUIRE(session.Undo(report));
+    CHECK(scene.Entry("/Game/Other/Copy1") == nullptr &&
+          scene.Entry("/Game/Other/Copy") != nullptr);
+}
+
 } // namespace editor_asset_session_tests_file
 
 #endif

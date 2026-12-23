@@ -207,3 +207,9 @@
   - 칠 layer 조작(8.10.4절): `TerrainTargetLayerOps`(이름 확인, 더하기, 지우기, layer info 바꾸기, 이름 바꾸기)와 `FillTerrainEditLayerPaintLayer`. 이미 새 layer info의 평면이 있으면 거부하던 것을 UE처럼 더하기로 바꿨다.
   - undo 기록에 weight 평면 기록(`TerrainWeightPlaneRecord`)을 더했다. `TerrainChangeSink::RecordWeightPlane`, `TerrainApplyWeightPlane`, `TerrainRectChangeStep`이 다룬다.
   - TN8b 리뷰 반영: 허용 목록으로 제한한 붓이 보이지 않는 칠을 한 번에 다 지우면 그 component가 목록에 들지 않아 다시 칠할 수 없었다. 쓰기 전에 칠이 있던 component를 모아 목록에 더한다(칠과 구멍 붓). 섞기 묶음을 모을 때 에셋을 열기 전에 layer id를 옮긴다. 허용 목록 붓은 시작할 때의 지형과 edit layer를 쓴다. `=`과 `-`는 편집할 수 있을 때만 받는다.
+- 개정 193(2026-12-24): TN8c2를 구현하고 TN8c1 리뷰를 반영했다.
+  - layer info 만들기(8.10.4절): `TerrainLayerInfoNames`(폴더와 이름), `TerrainLayerInfoAssets`(만들기, 이름으로 찾기), `TerrainPaintLayerEditing`(목록의 명령). 편집 모드가 명령을 갖고 패널(TN8d)이 쓴다.
+  - 프로젝트의 기본 layer info로 만드는 사본은 Strata의 `EditorAssetSession::CreateAssetFrom`으로 만든다(RocksStrata 22장).
+  - 에셋 태그 `layerName`(`TerrainLayerInfoTags`)을 더했다. 이미 저장한 layer info는 다시 저장해야 태그가 생긴다.
+  - 새 layer info를 두는 폴더를 도구 설정과 사용자 층에 더했다(`usesLayerInfoFolder`, `layerInfoFolder`).
+  - TN8c1 리뷰 반영: 빼기 표시가 옮긴 칠을 따른다. 진행 중 편집과 목록 바꾸기를 막는 타입을 칠을 건드리기 전에 본다.

@@ -52,6 +52,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::layerInfoFolder",
+      "id": "e42062f64cf44b6880d8006f5d570dce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainEditorUserSettings::material",
       "id": "c17b495eaf0b470bb358ea5ade1483ec",
       "aliases": [],
@@ -96,6 +103,13 @@
       "kind": "field",
       "name": "rocks::TerrainEditorUserSettings::terrainEditorControlType",
       "id": "101ebfcc2a84466880ae8d86facd69ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::usesLayerInfoFolder",
+      "id": "2c3aec717d724ebfbadf87e8179a96c8",
       "aliases": [],
       "retired": false
     },
@@ -215,6 +229,13 @@
       "kind": "field",
       "name": "rocks::TerrainToolSettings::importTransform",
       "id": "008d6efc30884e80801bcc1cc11c1c7f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::layerInfoFolder",
+      "id": "b04169a48c4e4674961ace06c31ec50b",
       "aliases": [],
       "retired": false
     },
@@ -355,6 +376,13 @@
       "kind": "field",
       "name": "rocks::TerrainToolSettings::sectionsPerComponent",
       "id": "fb5de5747fa346a7b4ac6bd133ee6158",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::usesLayerInfoFolder",
+      "id": "b469fce8ec2b4339bfc614b92d33026e",
       "aliases": [],
       "retired": false
     },

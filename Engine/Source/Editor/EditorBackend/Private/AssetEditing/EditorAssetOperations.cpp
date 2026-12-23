@@ -652,10 +652,18 @@ Result<void> EditorAssetSession::CopyCore(StringView source, StringView targetDi
         return Result<void>::Failure(scope.Error());
     }
 
+    const StringView directory =
+        targetDirectory.IsEmpty() ? from.Value().Directory() : targetDirectory;
+    return CopyLocked(scope.Value().Lock(), from.Value(), directory, from.Value().Name(), report);
+}
+
+Result<void> EditorAssetSession::CopyLocked(const AssetDatabaseLock& lock, const LogicalPath& from,
+                                            StringView directory, StringView baseName,
+                                            AssetOperationReport& report) noexcept {
     // 원본 경로 키가 둘이면 어느 후보로도 같은 실패다 — 후보를 돌지 않는다(구간을 연 뒤 — Pump가
     // 반영한 색인으로 본다).
     const auto sourceDuplicated = [this, &from]() noexcept {
-        auto entry = service_->Index().FindByPath(from.Value());
+        auto entry = service_->Index().FindByPath(from);
         return !entry && entry.Error() == ErrorCode::AlreadyExists;
     };
     if (sourceDuplicated()) {
@@ -673,9 +681,7 @@ Result<void> EditorAssetSession::CopyCore(StringView source, StringView targetDi
         (void)before.TryPushBack(Packages().At(at).id);
     }
 
-    const StringView directory =
-        targetDirectory.IsEmpty() ? from.Value().Directory() : targetDirectory;
-    DuplicateNameSequence names(from.Value().Name());
+    DuplicateNameSequence names(baseName);
     String name(*allocator_);
     String text(*allocator_);
     AssetDuplicateResult result(*allocator_);
@@ -709,9 +715,8 @@ Result<void> EditorAssetSession::CopyCore(StringView source, StringView targetDi
 
         report.diagnostic = AssetDiagnostic{};
         report.warnings.Clear();
-        outcome =
-            service_->Duplicate(scope.Value().Lock(), from.Value().Text(), candidate.Value().Text(),
-                                result, &report.warnings, &report.diagnostic);
+        outcome = service_->Duplicate(lock, from.Text(), candidate.Value().Text(), result,
+                                      &report.warnings, &report.diagnostic);
         // 검사와 쓰기 사이에 생긴 점유(외부 변경)는 다음 후보로 다시 한다. 원본 쪽 중복(서비스가
         // 반영한 새 색인)이면 어느 후보도 같은 실패라 멈춘다.
         if (!outcome && outcome.Error() == ErrorCode::AlreadyExists &&
@@ -727,7 +732,7 @@ Result<void> EditorAssetSession::CopyCore(StringView source, StringView targetDi
         Log::Warning(LogEditorBackend,
                      "The duplicate source opened for '{Path}' could not be closed ({Error}); it "
                      "stays open",
-                     from.Value().Text(), ErrorCodeName(closed.Error()));
+                     from.Text(), ErrorCodeName(closed.Error()));
     }
 
     if (!outcome) {
@@ -859,6 +864,122 @@ Result<void> EditorAssetSession::CreateAsset(StringView path, TypeId type,
     }
 
     return Result<void>::Failure(ErrorCode::AlreadyExists);
+}
+
+Result<void> EditorAssetSession::CreateAssetFrom(StringView source, StringView path,
+                                                 const AssetCreateInitializer& init,
+                                                 AssetOperationReport& report) noexcept {
+    report.Clear();
+    if (!open_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto from = ParsePath(*allocator_, source, report);
+    if (!from) {
+        return Result<void>::Failure(from.Error());
+    }
+
+    auto target = ParsePath(*allocator_, path, report);
+    if (!target) {
+        return Result<void>::Failure(target.Error());
+    }
+
+    if (target.Value().GetMount() != AssetMount::Game) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto scope = BeginWrite();
+    if (!scope) {
+        return Result<void>::Failure(scope.Error());
+    }
+
+    if (auto copied = CopyLocked(scope.Value().Lock(), from.Value(), target.Value().Directory(),
+                                 target.Value().Name(), report);
+        !copied) {
+        return copied;
+    }
+
+    if (auto filled = FillCopy(scope.Value().Lock(), init, report); !filled) {
+        Log::Error(LogEditorBackend,
+                   "The new asset '{Path}' copied from '{Source}' could not be filled ({Error})",
+                   report.path.View(), from.Value().Text(), ErrorCodeName(filled.Error()));
+        AssetOperationReport removal(*allocator_);
+        if (auto removed = DeleteCore(report.path.View(), AssetDeleteMode::Normal, removal, {});
+            !removed) {
+            Log::Error(LogEditorBackend,
+                       "The unfinished copy '{Path}' could not be removed ({Error}, {Diagnostic}); "
+                       "it stays and is not in the undo history",
+                       report.path.View(), ErrorCodeName(removed.Error()),
+                       AssetDiagnosticName(removal.diagnostic.code));
+        } else {
+            report.path.Clear();
+            report.id = AssetId{};
+        }
+
+        return filled;
+    }
+
+    Record(AssetOperationKind::Create, report.path.View(), false, report);
+    return Result<void>::Success();
+}
+
+Result<void> EditorAssetSession::FillCopy(const AssetDatabaseLock& lock,
+                                          const AssetCreateInitializer& init,
+                                          AssetOperationReport& report) noexcept {
+    if (!init.IsBound()) {
+        return Result<void>::Success();
+    }
+
+    EditorPackageSet& set = Packages();
+    // 사본을 열면 의존 패키지도 열릴 수 있다. 끝에서 이 호출이 연 것만 닫는다.
+    Array<AssetId> before(*allocator_);
+    if (auto reserved = before.TryReserve(set.Count()); !reserved) {
+        return reserved;
+    }
+
+    for (usize at = 0; at < set.Count(); ++at) {
+        (void)before.TryPushBack(set.At(at).id);
+    }
+
+    const auto fill = [&]() noexcept -> Result<void> {
+        auto package = set.Open(report.id, &report.warnings, &report.diagnostic);
+        if (!package) {
+            return Result<void>::Failure(package.Error());
+        }
+
+        ObjectRegistry& registry = set.Registry();
+        auto representative =
+            registry.FindChild(registry.OwnerAccess(), package.Value(), StringView());
+        if (!representative) {
+            return Result<void>::Failure(representative.Error());
+        }
+
+        if (auto marked = set.MarkDirty(report.id); !marked) {
+            return marked;
+        }
+
+        if (auto filled =
+                init.Execute({report.id, representative.Value(), set, &report.diagnostic});
+            !filled) {
+            return filled;
+        }
+
+        return set.Save(report.id, lock, EditorSaveOptions{}, &report.warnings, &report.diagnostic);
+    };
+    Result<void> filled = fill();
+    // 채우지 못한 사본은 dirty다. 지우기가 막히지 않게 버리고 닫는다.
+    if (!filled && set.Find(report.id) != nullptr) {
+        (void)set.Close(report.id);
+    }
+
+    if (auto closed = set.CloseOpened(before.View()); !closed) {
+        Log::Warning(LogEditorBackend,
+                     "The packages opened to fill '{Path}' could not be closed ({Error}); they "
+                     "stay open",
+                     report.path.View(), ErrorCodeName(closed.Error()));
+    }
+
+    return filled;
 }
 
 Result<void> EditorAssetSession::CreateLevel(StringView path,

@@ -595,6 +595,41 @@ TEST(TerrainToolSettings_PreferencesKeepSculptValues) {
     CHECK(scene.Warnings() == 1 && scene.Errors() == 0);
 }
 
+// layer info 폴더는 값과 함께 저장하고 되살린다. 값만 저장하면 폴더는 그대로다.
+TEST(TerrainToolSettings_PreferencesKeepLayerInfoFolder) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ToolPreferencesScene scene(env);
+    REQUIRE(scene.ready);
+    TerrainToolPreferences preferences = scene.Preferences();
+    const TerrainToolPreferences::Values values = preferences.Load();
+    CHECK(!preferences.LayerInfoFolder().isUsed && preferences.LayerInfoFolder().path.IsEmpty());
+    TerrainLayerInfoFolder folder(env.allocator);
+    REQUIRE(folder.path.TryAssign("/Game/Terrain/Layers"));
+    folder.isUsed = true;
+    REQUIRE(preferences.Save(values, folder));
+    CHECK(preferences.LayerInfoFolder().path.View() == folder.path.View());
+    REQUIRE(preferences.Save({.brushComponentSize = 4}));
+    const String saved = scene.UserFile();
+
+    REQUIRE(scene.MakeConfig(env.allocator, true));
+    REQUIRE(config::AddUserFileText(*scene.config, config::UserChangeTag, "Editor", "<saved>",
+                                    saved.View()));
+    REQUIRE(scene.config->Sync());
+    TerrainToolPreferences reloaded = scene.Preferences();
+    CHECK(reloaded.Load().brushComponentSize == 4);
+    CHECK(reloaded.LayerInfoFolder().isUsed &&
+          reloaded.LayerInfoFolder().path.View() == "/Game/Terrain/Layers");
+    // 폴더만 바뀌어도 저장한다.
+    folder.isUsed = false;
+    REQUIRE(reloaded.Save(reloaded.Load(), folder));
+    TerrainToolPreferences again = scene.Preferences();
+    (void)again.Load();
+    CHECK(!again.LayerInfoFolder().isUsed &&
+          again.LayerInfoFolder().path.View() == "/Game/Terrain/Layers");
+    CHECK(scene.Warnings() == 0 && scene.Errors() == 0);
+}
+
 // Mirror의 방식과 폭은 저장하고, 지형마다 다른 선의 자리는 저장하지 않는다.
 TEST(TerrainToolSettings_PreferencesKeepMirror) {
     AssetEnv env;

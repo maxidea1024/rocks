@@ -9,6 +9,7 @@
 #include <Localization/Text.h>
 #include <TerrainTools/Files/TerrainFileSize.h>
 #include <TerrainTools/World/TerrainResizeRefusal.h>
+#include <TerrainTools/World/TerrainTargetLayerRefusal.h>
 
 namespace rocks {
 
@@ -50,6 +51,21 @@ Text TerrainImportSizeChangedText() noexcept;
 // 파일과 지형의 크기가 다른데 계속할지 묻는 글이다(UE).
 Text TerrainImportSizeQuestion(const TerrainFileSize& file,
                                const TerrainFileSize& terrain) noexcept;
+
+// 칠 layer의 이름이나 layer info를 거부한 까닭이다(8.10.4절). None이면 빈 글이다.
+Text TerrainTargetLayerRefusalText(TerrainTargetLayerRefusal refusal) noexcept;
+// 칠 layer 목록을 바꾸지 못했다.
+Text TerrainLayerFailedText() noexcept;
+// layer info를 만들지 못했다.
+Text TerrainLayerInfoFailedText() noexcept;
+// 고른 layer info의 이름이 layer의 이름과 다르다(UE).
+Text TerrainLayerInfoMismatchText() noexcept;
+// 머티리얼에 목록에 없는 칠 layer가 없다.
+Text TerrainNoMaterialLayersText() noexcept;
+// 자동으로 채울 layer info가 folder에 없다.
+Text TerrainAutoFillNothingText(StringView folder) noexcept;
+// 자동으로 채우다가 일부 layer를 채우지 못했다.
+Text TerrainAutoFillPartialText() noexcept;
 
 // 도구의 이름과 한 줄 설명이다(UE 도구 막대의 이름과 툴팁).
 Text TerrainToolName(TerrainToolKind kind) noexcept;
