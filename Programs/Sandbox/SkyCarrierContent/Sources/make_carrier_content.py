@@ -31,14 +31,22 @@ from make_showcase import Graph, asset_id, param_id, write_glb  # noqa: E402  (t
 
 ROOT = "/Game/SkyCarrier"
 TOOL = os.environ.get("ROCKS_COMMANDLET", str(REPO / "out/dotnet-windows-commandlet-debug/bin/RocksCommandlet.exe"))
-SETS = ("Hull", "Deck", "Mech", "Fighter", "Skin", "Drone", "Lifter")
-MESHES = ("SM_SkyCarrier", "SM_LiftFan_Upper", "SM_LiftFan_Lower", "SM_CarrierFighter", "SM_CarrierFighter_Flight",
+SETS = ("Hull", "Deck", "Mech", "Rim", "Fighter", "Skin", "Drone", "Lifter")
+MESHES = ("SM_SkyCarrier", "SM_LiftFan_Upper", "SM_LiftFan_Lower", "SM_CarrierTurret", "SM_CarrierTurret_Guns", "SM_CarrierFighter", "SM_CarrierFighter_Flight",
           "SM_ReconDrone", "SM_ReconDrone_Flight",
           "SM_ReconDrone_Propeller", "SM_StrikeDrone", "SM_StrikeDrone_Rotor", "SM_AssaultLifter", "SM_AssaultLifter_Flight")
 # Jet flames: one generated mesh, imported once per look. core and edge colour, brightness, shock diamonds per length.
 FLAMES = {"Ship": ((0.55, 0.85, 1.0), (0.05, 0.24, 1.0), 9.0, 5.0), "Fighter": ((1.0, 0.86, 0.66), (0.95, 0.26, 0.05), 11.0, 7.0)}
 # Heat haze behind each nozzle: how far (metres) the strongest eddies shift what is behind them.
 HAZE = {"Ship": 6.0, "Fighter": 1.2}
+# Turning lift fans: the blades are smeared into a disc. pitch hand of each rotor, as in stage_airframe.py rotor().
+SPINS = {"Upper": 1, "Lower": -1}
+ROTOR_RADIUS, ROTOR_HUB = 7.0, 7.0 * .28
+# Rings of the flight course: colour and brightness of each state.
+RINGS = {"Ahead": ((0.03, 0.42, 1.0), 5.0), "Next": ((1.0, 0.36, 0.02), 9.0), "Passed": ((0.05, 1.0, 0.22), 14.0)}
+# Paint lost at the edges and rust in the crevices, per texture set ("" is every one colour part); the rest is 0.
+WEAR = {"Hull": (1.0, 1.0), "Mech": (1.0, 1.0), "Deck": (0.6, 0.5), "Rim": (0.0, 0.5), "": (1.0, 1.0)}
+WEAR_TILE = 2.4                                         # metres (make_textures.py wear)
 SHAPE, EROSION, WEATHER = 128, 64, 512
 # The demo has no baked lighting, so the meshes carry no lightmap UV channel.
 MESH_SETTINGS = ("sourceLods[0].build.generateLightmapUVs=false",)
@@ -105,7 +113,7 @@ def cloud_textures():
                     ).save(HERE / "Textures/T_CloudWeather.png")
 
 
-# --- jet meshes -------------------------------------------------------------------------------------------------
+# --- generated meshes -------------------------------------------------------------------------------------------------
 
 def flame_mesh():
     """Two nested open shells, one metre wide, high and long, that trail towards the stern. U runs along the flame."""
@@ -156,6 +164,137 @@ def haze_mesh():
     write_glb(HERE / "Export/SM_JetHaze.glb", "SM_JetHaze", positions, normals, uvs, indices)
 
 
+def facing(positions, normals, triangle):
+    """The triangle in the order whose front looks along the vertex normals."""
+    a, b, c = (np.asarray(positions[i]) for i in triangle)
+    return triangle if np.dot(np.cross(b - a, c - a), sum(np.asarray(normals[i]) for i in triangle)) >= 0 else triangle[::-1]
+
+
+def spin_mesh(name, hand):
+    """A fast rotor as the eye sees it: hub and a smeared disc, origin on the shaft. The disc leans its normals the way
+    the blades are pitched, so the light it catches stays in place while the disc turns."""
+    positions, normals, uvs, indices = [], [], [], []
+    around = 96
+
+    def sheet(rows, tilt):
+        """rows of (radius, z, normal out, normal up, texture V)."""
+        first = len(positions)
+        for r, z, out, up, v in rows:
+            for j in range(around + 1):
+                a = math.tau * j / around
+                radial, tangent = np.array((math.cos(a), math.sin(a), 0)), np.array((-math.sin(a), math.cos(a), 0)) * hand
+                n = radial * out + np.array((0, 0, up)) - tangent * tilt(r) * up
+                n /= np.linalg.norm(n)
+                at = radial * r + np.array((0, 0, z))
+                for value, into in ((at, positions), (n, normals)):          # Blender axes to those of write_glb
+                    into.append((-value[1], value[2], -value[0]))
+                uvs.append((j / around, v))
+        for i in range(len(rows) - 1):
+            for j in range(around):
+                a = first + i * (around + 1) + j
+                indices.extend(facing(positions, normals, (a, a + 1, a + around + 1)))
+                indices.extend(facing(positions, normals, (a + 1, a + around + 2, a + around + 1)))
+
+    R, hub = ROTOR_RADIUS, ROTOR_HUB
+    lean = lambda r: .7 * math.tan(math.radians(46 - 26 * (r - hub) / (R - hub)))
+    radii = [hub * .97 + (R - hub * .97) * i / 12 for i in range(13)]
+    for side in (1, -1):
+        sheet([(r, side * (.30 - .20 * (r - hub) / (R - hub)), 0, side, .28 + .72 * (r - hub) / (R - hub)) for r in radii], lean)
+    sheet([(R, .10, 1, 0, 1), (R, -.10, 1, 0, 1)], lean)
+    cap = [(.02, .95), (hub * .45, .86), (hub * .80, .60), (hub, .20), (hub, -.55), (hub * .76, -1.05), (hub * .36, -1.45), (.02, -1.55)]
+    slopes = [math.atan2(b[0] - a[0], a[1] - b[1]) for a, b in zip(cap, cap[1:])]           # 0 looks out, pi / 2 up
+    for (a, b), slope in zip(zip(cap, cap[1:]), slopes):
+        sheet([(r, z, math.cos(slope), math.sin(slope), .27 * r / hub) for r, z in (a, b)], lambda r: 0)
+    write_glb(HERE / f"Export/SM_LiftFan_{name}_Spin.glb", f"SM_LiftFan_{name}_Spin", positions, normals, uvs, indices)
+
+
+def spin_textures():
+    """The smeared disc: U runs round, V from the shaft to the tip. Five uneven soft lobes tell that and how fast it turns."""
+    width, height = 1024, 512
+    rng = np.random.default_rng(41)
+    u, v = np.meshgrid((np.arange(width) + .5) / width, (np.arange(height) + .5) / height)
+    t = np.clip((v - .28) / .72, 0, 1)
+    swept = u * 5 + (.10 * np.sin(t * np.pi) - .20 * t * t) * 5 / math.tau * 2.2
+    strength, offset = np.array((1.0, .50, .80, .38, .66)), np.array((0, .10, -.06, .08, -.10))
+    lobe = np.floor(swept).astype(int) % 5
+    phase = np.abs((swept + offset[lobe]) % 1 - .5) * 2
+    blade = .05 + .95 * strength[lobe] * np.clip(1 - phase, 0, 1) ** 1.35
+    # what the blades carry past the eye smears into circles
+    circles = np.convolve(rng.standard_normal(height), np.ones(3) / 3, "same")[:, None]
+    blade = np.clip(blade * (1 + .10 * circles) * (.80 + .20 * t), 0, 1)
+    metal = np.array((.200, .210, .225)) * 2.3
+    rgb = .010 + metal * blade[..., None]
+    tip = np.clip((v - .952) * 160, 0, 1)[..., None]
+    rgb = rgb * (1 - tip) + np.array((.80, .33, .02)) * (.08 + .92 * blade[..., None]) * tip
+    root = np.clip((.305 - v) * 60, 0, 1)[..., None] * (v > .275)[..., None]                       # shade next to the hub
+    rgb *= 1 - .7 * root
+    hub = (v <= .275)[..., None]
+    hubs = np.array((.050, .055, .062)) * (1 + .25 * circles[..., None]) * (1 + .5 * (np.abs(v - .125) < .006) + .5 * (np.abs(v - .215) < .006))[..., None]
+    # The painted spiral of a jet engine spinner: the eye reads the turning from it.
+    along = np.clip((v - .045) / .19, 0, 1)
+    spiral = np.clip((.075 - np.abs((u - .80 * along) % 1 - .5)) * 60, 0, 1) * ((v > .045) & (v < .235))
+    hubs = hubs * (1 - spiral[..., None]) + .62 * spiral[..., None]
+    rgb = np.where(hub, hubs, rgb)
+    metallic = np.where(hub[..., 0], .6 * (1 - spiral), (.45 + .55 * blade) * (1 - tip[..., 0]))
+    rough = np.where(hub[..., 0], .48, .46 - .10 * blade + .15 * tip[..., 0])
+    write = lambda name, x: Image.fromarray((np.clip(x, 0, 1) * 255 + .5).astype(np.uint8)).save(HERE / "Textures" / f"{name}.png")
+    write("T_RotorSpin_BaseColor", rgb ** (1 / 2.2))
+    write("T_RotorSpin_ORM", np.dstack([1 - .5 * root[..., 0], rough, metallic]))
+
+
+def ring_mesh():
+    """A ring of the flight course, one metre in radius, that looks along X: a neon tube, a fine inner hoop and eight
+    pairs of brackets. V tells the parts apart: tube 0..1, hoop 2, brackets 3."""
+    positions, normals, uvs, indices = [], [], [], []
+
+    def tube(radius, thick, sides, start, end, count, v, flat=1.0):
+        first = len(positions)
+        for i in range(count + 1):
+            a = start + (end - start) * i / count
+            c, d = math.cos(a), math.sin(a)
+            for j in range(sides + 1):
+                b = math.tau * j / sides
+                e, f = math.cos(b), math.sin(b)
+                positions.append(((radius + thick * e) * c, (radius + thick * e) * d, thick * f * flat)); normals.append((e * c, e * d, f))
+                uvs.append((a / math.tau, v(j / sides)))
+        for i in range(count):
+            for j in range(sides):
+                a = first + i * (sides + 1) + j
+                indices.extend(facing(positions, normals, (a, a + 1, a + sides + 1)))
+                indices.extend(facing(positions, normals, (a + 1, a + sides + 2, a + sides + 1)))
+
+    tube(1.05, .034, 12, 0, math.tau, 128, lambda t: t)
+    tube(.985, .008, 6, 0, math.tau, 128, lambda t: 2)
+    for i in range(8):
+        for half in (-1, 1):
+            middle = math.tau * (i + .5) / 8 + half * .075
+            tube(1.15, .030, 4, middle - .055, middle + .055, 6, lambda t: 3, 2.2)
+    write_glb(HERE / "Export/SM_CourseRing.glb", "SM_CourseRing", positions, normals, uvs, indices)
+
+
+# Pictures of the course display: name, text, height of the letters. One atlas, white on clear, tinted where it is drawn.
+HUD_FONT = REPO / "Engine/Source/ThirdParty/TestFontRoboto/roboto-3-classic-v3.016/hinted/static"
+HUD_ATLAS = (1024, 512)
+
+
+def hud_texture():
+    """T_CourseHud: a row of digits in cells of 64 x 88, then the words. SkyCarrierCourseHud.cpp holds the same places."""
+    from PIL import ImageDraw, ImageFont
+    sheet = Image.new("L", HUD_ATLAS, 0)
+    draw = ImageDraw.Draw(sheet)
+    digits = ImageFont.truetype(str(HUD_FONT / "Roboto-BoldItalic.ttf"), 84)
+    small, large = (ImageFont.truetype(str(HUD_FONT / "Roboto-BoldItalic.ttf"), size) for size in (44, 116))
+    for i, letter in enumerate("0123456789:./+-"):
+        draw.text((i * 64 + 32, 44), letter, fill=255, font=digits, anchor="mm")
+    for (x, y), text in (((0, 96), "RING"), ((160, 96), "TIME"), ((320, 96), "SCORE"), ((512, 96), "KM/H"), ((672, 96), "SKY COURSE")):
+        draw.text((x + 4, y + 28), text, fill=255, font=small, anchor="lm")
+    draw.text((8, 160 + 64), "COURSE CLEAR", fill=255, font=large, anchor="lm")
+    draw.text((8, 296 + 64), "GO!", fill=255, font=large, anchor="lm")
+    draw.text((264, 296 + 64), "PERFECT", fill=255, font=large, anchor="lm")
+    white = Image.new("L", HUD_ATLAS, 255)
+    Image.merge("RGBA", (white, white, white, sheet)).save(HERE / "Textures/T_CourseHud.png")
+
+
 # --- materials ------------------------------------------------------------------------------------------------------
 
 def texture_param(g, name, default, coordinates, sampler):
@@ -172,6 +311,20 @@ def grime(g):
     return colour["Result"], g.mul(g.one_minus(colour["R"]), g.scalar_param("GrimeStrength", 1.0))
 
 
+def aged(g, base, metallic, rough, dirt, metres):
+    """Service life on top of a painted surface: bare metal where the vertices say the edge is exposed (alpha), rust where
+    dirt and water stay, oil that shines. metres is the texture coordinate in metres."""
+    wear = g.texture("T_Wear_ORM", g.mul(metres, 1 / WEAR_TILE), "Masks")
+    edge = g.one_minus(g.add("Material.VertexColor")["A"])
+    chip = g.mul(g.saturate(g.mul(g.sub(g.add_(wear["R"], g.mul(edge, 0.52)), 1.06), 10.0)), g.scalar_param("EdgeWear", 0.0))
+    rust = g.mul(g.saturate(g.mul(wear["G"], g.add_(g.mul(dirt, 0.75), g.mul(edge, 0.12)))), g.scalar_param("Rust", 0.0))
+    oil = g.mul(g.saturate(g.mul(g.sub(wear["B"], 0.45), g.mul(dirt, 4.0))), g.scalar_param("Rust", 0.0))
+    base = g.mul(g.lerp(base, (0.40, 0.39, 0.37), chip), g.one_minus(g.mul(oil, 0.35)))
+    base = g.lerp(base, (0.115, 0.042, 0.014), rust)
+    rough = g.lerp(g.sub(g.lerp(rough, 0.36, chip), g.mul(oil, 0.18)), 0.85, rust)
+    return base, g.mul(g.lerp(metallic, 1.0, chip), g.one_minus(rust)), rough
+
+
 def m_surface(g):
     uv = g.uv()
     orm = texture_param(g, "Orm", "T_Hull_ORM", uv, "Masks")
@@ -182,17 +335,20 @@ def m_surface(g):
     base = g.mul(texture_param(g, "BaseColor", "T_Hull_BaseColor", uv, "Color")["RGB"], g.vector_param("Tint", (0.4, 0.4, 0.4)))
     base = g.mul(g.mul(base, g.lerp((1.0, 1.0, 1.0), tint, g.scalar_param("GrimeColor", 1.0))), g.sub(1.0, age))
     rough = g.add_(g.mul(orm["G"], g.scalar_param("RoughnessScale", 1.0)), g.add_(g.mul(age, 0.5), g.mul(dirt, 0.25)))
-    g.surface("DefaultLit", BaseColor=base, Metallic=g.mul(orm["B"], g.one_minus(g.mul(g.saturate(dirt), 0.55))),
+    metallic = g.mul(orm["B"], g.one_minus(g.mul(g.saturate(dirt), 0.55)))
+    base, metallic, rough = aged(g, base, metallic, rough, dirt, g.mul(uv, g.scalar_param("TileMetres", 16.0)))
+    g.surface("DefaultLit", BaseColor=base, Metallic=metallic,
               Roughness=g.op("Material.Clamp", "ClampProperties", {}, Input=rough, Min=0.08, Max=1.0), Specular=0.5,
               Normal=texture_param(g, "Normal", "T_Hull_Normal", uv, "Normal")["RGB"])
     g.out(AmbientOcclusion=orm["R"])
-    return "textured armour, deck and skin: tinted base colour, ORM, normal map, painted grime and large scale ageing", {}
+    return "textured armour, deck and skin: tinted base colour, ORM, normal map, painted grime, large scale ageing, worn edges and rust", {}
 
 
 def m_plain(g):
     tint, dirt = grime(g)
-    g.surface("DefaultLit", BaseColor=g.mul(g.vector_param("Tint", (0.4, 0.4, 0.4)), tint), Metallic=g.scalar_param("Metallic", 0.0),
-              Roughness=g.saturate(g.add_(g.scalar_param("Roughness", 0.5), g.mul(dirt, 0.2))), Specular=0.5,
+    base, metallic, rough = aged(g, g.mul(g.vector_param("Tint", (0.4, 0.4, 0.4)), tint), g.scalar_param("Metallic", 0.0),
+                                 g.add_(g.scalar_param("Roughness", 0.5), g.mul(dirt, 0.2)), dirt, g.uv())
+    g.surface("DefaultLit", BaseColor=base, Metallic=metallic, Roughness=g.saturate(rough), Specular=0.5,
               EmissiveColor=g.mul(g.vector_param("Emissive", (0.0, 0.0, 0.0)), g.scalar_param("EmissiveStrength", 0.0)))
     return "one colour parts: paint, bare metal, rubber, lamps", {}
 
@@ -207,9 +363,9 @@ def m_canopy(g):
 
 def m_emblem(g):
     picture = g.texture("T_Emblem_BaseColor", g.uv(), "Color")
-    g.surface("DefaultLit", BaseColor=picture["RGB"], Metallic=0.0, Roughness=g.texture("T_Emblem_ORM", g.uv(), "Masks")["G"], Specular=0.4)
-    g.out(OpacityMask=picture["A"])
-    return "squadron emblem painted on the hull", {"traits.blendMode": "Masked"}
+    g.surface("DefaultLit", BaseColor=picture["RGB"], Metallic=0.0, Roughness=g.texture("T_Emblem_ORM", g.uv(), "Masks")["G"], Specular=0.4,
+              Opacity=picture["A"])
+    return "squadron emblem, a decal painted on the plates of the hull", {"traits.domain": "DeferredDecal", "traits.blendMode": "Translucent"}
 
 
 def m_display(g):
@@ -266,7 +422,7 @@ def m_clouds(g):
     for pin, value in (("PhaseG", 0.62), ("PhaseG2", -0.18), ("PhaseBlend", 0.35), ("MultiScatteringContribution", 0.7),
                        ("MultiScatteringOcclusion", 0.32), ("MultiScatteringEccentricity", 0.5), ("ConservativeDensity", coarse)):
         g.link(value, out, pin)
-    return "cloud deck of cumulus heads with towers in the distance, moved by wind", {"traits.domain": "Volume", "usage.vertexInputs": ""}
+    return "cloud deck of cumulus heads with towers in the distance, moved by wind", {"traits.domain": "Volume", "traits.blendMode": "Additive", "usage.vertexInputs": ""}
 
 
 def m_flame(g):
@@ -305,15 +461,39 @@ def m_haze(g):
     metres = g.mul(g.op("Material.PixelDepth"), 0.01)
     reach = g.div(g.mul(g.scalar_param("Shift", 0.9), 1.1), g.max_(metres, 1.0))
     g.surface("Unlit", EmissiveColor=(0.0, 0.0, 0.0), Opacity=0.0)
-    g.out(Refraction=g.append(g.mul(push, g.mul(amount, reach)), 0.0))
-    return "heat haze behind a jet nozzle", {"traits.blendMode": "Translucent", "traits.twoSided": True, "traits.usesDistortion": True, "traits.refractionMethod": "Offset2D"}
+    # Air bends what is far behind it, not the aircraft around the nozzle: nothing up to 30 m behind the plume, all of it 30 m later.
+    behind = g.saturate(g.mul(g.sub(g.sub(g.op("Material.SceneDepth", "SceneDepthProperties", {}), g.op("Material.PixelDepth")), 3000.0), 1.0 / 3000.0))
+    g.out(Refraction=g.append(g.mul(push, g.mul(g.mul(amount, behind), reach)), 0.0))
+    return "heat haze behind a jet nozzle", {"traits.blendMode": "Translucent", "traits.twoSided": True, "traits.usesDistortion": True, "traits.refractionMethod": "Offset2D",
+            "traits.refractionDepthBias": 80.0}  # a pixel is never pushed onto something nearer than 80 * 80 / 2 cm behind the air
 
 
-PARENTS = {"M_JetFlame": m_flame, "M_JetHaze": m_haze, "M_CarrierSurface": m_surface, "M_CarrierPlain": m_plain, "M_CarrierCanopy": m_canopy, "M_CarrierEmblem": m_emblem, "M_CarrierDisplay": m_display, "M_CarrierClouds": m_clouds}
+def m_rotor(g):
+    orm = g.texture("T_RotorSpin_ORM", g.uv(), "Masks")
+    g.surface("DefaultLit", BaseColor=g.texture("T_RotorSpin_BaseColor", g.uv(), "Color")["RGB"], Metallic=orm["B"], Roughness=orm["G"], Specular=0.5)
+    g.out(AmbientOcclusion=orm["R"])
+    return "lift fan at speed: blades smeared into a disc", {}
+
+
+def m_course_ring(g):
+    """Neon of the flight course: light runs round the tube, the brackets pulse towards the pilot's line."""
+    u, v = g.mask(g.uv(), "r"), g.mask(g.uv(), "g")
+    run = g.power(g.add_(g.mul(g.sin(g.sub(g.mul(u, 16.0), g.mul(g.time(), 1.6))), 0.5), 0.5), 2.0)
+    pulse = g.add_(g.mul(g.sin(g.mul(g.time(), 1.3)), 0.35), 0.65)
+    bracket = g.step(2.5, v)
+    light = g.lerp(g.add_(0.55, g.mul(run, 0.9)), pulse, bracket)
+    # looking into the tube shows its white core
+    core = g.mul(g.power(g.saturate(g.one_minus(g.fresnel(1.0, 0.0))), 3.0), g.one_minus(bracket))
+    colour = g.lerp(g.vector_param("Colour", (0.03, 0.42, 1.0)), (1.0, 1.0, 1.0), g.mul(core, 0.45))
+    g.surface("Unlit", EmissiveColor=g.mul(colour, g.mul(light, g.scalar_param("Strength", 5.0))))
+    return "ring of the flight course", {}
+
+
+PARENTS = {"M_CarrierRotor": m_rotor, "M_CourseRing": m_course_ring, "M_JetFlame": m_flame, "M_JetHaze": m_haze, "M_CarrierSurface": m_surface, "M_CarrierPlain": m_plain, "M_CarrierCanopy": m_canopy, "M_CarrierEmblem": m_emblem, "M_CarrierDisplay": m_display, "M_CarrierClouds": m_clouds}
 
 
 # slots that take a parent material as it is
-WHOLE = {"CanopyGlass": "M_CarrierCanopy", "HullEmblem": "M_CarrierEmblem", "CockpitDisplay": "M_CarrierDisplay"}
+WHOLE = {"CanopyGlass": "M_CarrierCanopy", "CockpitDisplay": "M_CarrierDisplay"}
 
 
 def material_sources():
@@ -344,6 +524,10 @@ def instance(name, parent, scalars, vectors, textures):
 
 # --- import ---------------------------------------------------------------------------------------------------------
 
+# "Unholy Surge" by vitalezzz, public domain (CC0): https://opengameart.org/content/unholy-surge
+MUSIC = "Music/UnholySurge.flac"
+
+
 def run(args):
     done = subprocess.run([TOOL, *args, f"--project={PROJECT}"], cwd=REPO, capture_output=True, text=True, encoding="utf-8")
     if done.returncode:
@@ -372,6 +556,8 @@ def imports(only):
     mask = ["--compressionSettings=Masks", "--srgb=false"]
     textures += [("T_CloudWeather", mask), ("TV_CloudShape", mask + [f"--volume-tile={SHAPE}x{SHAPE}"]),
                  ("TV_CloudErosion", mask + [f"--volume-tile={EROSION}x{EROSION}"])]
+    textures += [("T_Wear_ORM", mask), ("T_RotorSpin_BaseColor", []), ("T_RotorSpin_ORM", mask),
+                 ("T_CourseHud", ["--compressionSettings=EditorIcon", "--lodGroup=UI", "--mipGenSettings=NoMipmaps"])]
     textures += [("T_Emblem_BaseColor", []), ("T_Emblem_ORM", mask), ("T_CockpitDisplay", [])]
     for name, options in textures:
         path = f"{ROOT}/Textures/{name}"
@@ -386,7 +572,7 @@ def imports(only):
     table, used = surface_table(), {s: None for m in MESHES for s in slots(HERE / "Export" / f"{m}.glb")}
     instance_of = {}
     for slot in used:
-        texture_set, _, tint, metallic, roughness, emissive, strength = table[slot]
+        texture_set, tile, tint, metallic, roughness, emissive, strength = table[slot]
         name = instance_of[slot] = WHOLE.get(slot, f"MI_{slot}")
         if slot in WHOLE or not wanted(f"{ROOT}/Materials/{name}"):
             continue
@@ -394,13 +580,17 @@ def imports(only):
         if slot == "SmokedGlass":
             run(instance(name, "M_CarrierCanopy", {"Opacity": 0.28}, {"Tint": tint}, {}))
         elif texture_set:
-            broad = 0 if texture_set in ("Fighter", "Lifter") else 0.8          # one unwrapped sheet, not a tile
+            chips, rust = WEAR.get(texture_set, (0.0, 0.0))
+            broad = 0 if texture_set in ("Fighter", "Lifter", "Rim") else 0.8          # one unwrapped sheet, not a tile
             mean = float(np.asarray(Image.open(HERE / f"Textures/T_{texture_set}_ORM.png"))[..., 1].mean() / 255)
-            run(instance(name, "M_CarrierSurface", {"BroadStrength": broad, "BroadMean": round(mean, 4)}, {"Tint": tint},
+            run(instance(name, "M_CarrierSurface", {"BroadStrength": broad, "BroadMean": round(mean, 4), "TileMetres": tile or 6.4,
+                                                       "EdgeWear": chips, "Rust": rust}, {"Tint": tint},
                          {"BaseColor": f"T_{texture_set}_BaseColor", "Orm": f"T_{texture_set}_ORM", "OrmBroad": f"T_{texture_set}_ORM",
                           "Normal": f"T_{texture_set}_Normal"}))
         else:
-            run(instance(name, "M_CarrierPlain", {"Metallic": metallic, "Roughness": roughness, "EmissiveStrength": strength},
+            chips, rust = (0.0, 0.0) if emissive or slot in ("Glass", "Rubber") else WEAR[""]
+            run(instance(name, "M_CarrierPlain", {"Metallic": metallic, "Roughness": roughness, "EmissiveStrength": strength,
+                                                  "EdgeWear": chips, "Rust": rust},
                          {"Tint": tint, "Emissive": emissive or (0, 0, 0)}, {}))
     for name in MESHES:
         path = f"{ROOT}/Meshes/{name}"
@@ -417,6 +607,21 @@ def imports(only):
     jets = {f"JetFlame_{look}": ("M_JetFlame", {"Strength": strength, "Diamonds": diamonds}, {"Core": core, "Edge": edge})
             for look, (core, edge, strength, diamonds) in FLAMES.items()}
     jets |= {f"JetHaze_{look}": ("M_JetHaze", {"Shift": shift}, {}) for look, shift in HAZE.items()}
+    jets |= {f"CourseRing_{state}": ("M_CourseRing", {"Strength": strength}, {"Colour": colour}) for state, (colour, strength) in RINGS.items()}
+    path = f"{ROOT}/Sounds/S_CarrierTheme"
+    if wanted(path):
+        # Three minutes of music: the cook compresses it to Opus and the game reads it in chunks while it plays. Late
+        # chunks skip ahead, so the music keeps time with the tour.
+        fresh(path)
+        run(["asset-import", path, (HERE / MUSIC).relative_to(REPO).as_posix(), f"--asset-id={asset_id('S_CarrierTheme')}"])
+        run(["asset-set", path, "compression=Opus", "compressionQuality=80", "loadingBehavior=PrimeOnLoad", "starvationPolicy=Skip"])
+    for name in SPINS:
+        path = f"{ROOT}/Meshes/SM_LiftFan_{name}_Spin"
+        if wanted(path):
+            fresh(path)
+            run(["asset-import", path, (HERE / f"Export/SM_LiftFan_{name}_Spin.glb").relative_to(REPO).as_posix(), f"--asset-id={asset_id(f'SM_LiftFan_{name}_Spin')}"])
+            run(["asset-set", path, f"materialSlots[0].material={ROOT}/Materials/M_CarrierRotor", *MESH_SETTINGS])
+            run(["asset-delete", f"{path}_Material_0"])
     for name, (parent, scalars, vectors) in jets.items():
         path, material = f"{ROOT}/Meshes/SM_{name}", f"MI_{name}"
         if wanted(f"{ROOT}/Materials/{material}"):
@@ -436,13 +641,19 @@ def main():
         cloud_textures()
     flame_mesh()
     haze_mesh()
+    for name, hand in SPINS.items():
+        spin_mesh(name, hand)
+    spin_textures()
+    ring_mesh()
+    hud_texture()
     material_sources()
     if "--skip-import" in sys.argv:
         return
     if not only:                                                    # every input is there before the old content goes
         inputs = [HERE / "Export" / f"{m}.glb" for m in MESHES]
         inputs += [HERE / f"Textures/T_{s}_{kind}.png" for s in SETS for kind in ("BaseColor", "ORM", "Normal")]
-        inputs += [HERE / f"Textures/{t}.png" for t in ("T_Emblem_BaseColor", "T_Emblem_ORM", "T_CockpitDisplay")]
+        inputs += [HERE / MUSIC]
+        inputs += [HERE / f"Textures/{t}.png" for t in ("T_Wear_ORM", "T_Emblem_BaseColor", "T_Emblem_ORM", "T_CockpitDisplay")]
         if missing := [p.relative_to(HERE).as_posix() for p in inputs if not p.exists()]:
             sys.exit(f"make_carrier_content.py: run the Blender stages and texture scripts first, missing {', '.join(missing)}")
         shutil.rmtree(PROJECT / "Content/SkyCarrier", ignore_errors=True)

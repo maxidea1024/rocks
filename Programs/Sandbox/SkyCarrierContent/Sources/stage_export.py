@@ -87,7 +87,7 @@ def write(name, objects, gear_below=None):
 
 def steps():
     write("SM_SkyCarrier", list(bpy.data.collections["SkyCarrier"].objects)); yield
-    for name in ("SM_LiftFan_Upper", "SM_LiftFan_Lower"):
+    for name in ("SM_LiftFan_Upper", "SM_LiftFan_Lower", "SM_CarrierTurret", "SM_CarrierTurret_Guns"):
         write(name, [bpy.data.objects[name]]); yield
     write("SM_CarrierFighter", [bpy.data.objects["SM_CarrierFighter"]]); yield
     import stage_drones

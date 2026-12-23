@@ -373,6 +373,11 @@ public:
         return renderer_;
     }
 
+    // capture하는 프레임을 path에 이어 쓴다(ScreenRenderer::OpenVideo). RequestCapture 전에 부른다.
+    Result<void> OpenVideo(const char* path) noexcept {
+        return renderer_.OpenVideo(path);
+    }
+
     uint64 FramesSubmitted() const noexcept {
         return submitted_;
     }

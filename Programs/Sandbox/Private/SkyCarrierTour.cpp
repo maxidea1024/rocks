@@ -1,5 +1,6 @@
 #include "SkyCarrierTour.h"
 
+#include "SkyCarrierCourse.h"
 #include "SkyCarrierMotion.h"
 
 #include <Core/Math/MathUtility.h>
@@ -96,9 +97,10 @@ constexpr TourShot Shots[] = {
       {1500.0, -1000.0, -900.0}}},
 };
 
-// 곡선으로 적은 장면 뒤에 출격 장면이 온다.
+// 곡선으로 적은 장면 뒤에 출격 장면이 SkyCarrierSortieLeg의 순서로 온다.
 constexpr rocks::uint32 PathShotCount = sizeof(Shots) / sizeof(Shots[0]);
-constexpr double SortieSeconds[] = {SkyCarrierLaunchSeconds, SkyCarrierReturnSeconds};
+constexpr double SortieSeconds[] = {SkyCarrierLaunchSeconds, SkyCarrierReturnSeconds,
+                                    SkyCarrierCourseSeconds};
 constexpr rocks::uint32 ShotCount =
     PathShotCount + sizeof(SortieSeconds) / sizeof(SortieSeconds[0]);
 
@@ -159,7 +161,7 @@ bool SkyCarrierTourSortieAt(double seconds, SkyCarrierSortieLeg& leg, double& le
         return false;
     }
 
-    leg = index == PathShotCount ? SkyCarrierSortieLeg::Launch : SkyCarrierSortieLeg::Return;
+    leg = static_cast<SkyCarrierSortieLeg>(index - PathShotCount);
     legSeconds = seconds;
     return true;
 }

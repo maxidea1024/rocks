@@ -80,6 +80,15 @@ public:
     // 켜진 투어가 시각을 정하는 프레임에만 보인다. 오류: 목록 할당 실패 OutOfMemory.
     rocks::Result<void> AddSortie(rocks::ObjectHandle root) noexcept;
 
+    // 포탑의 몸통과 포신의 root를 더한다. 더한 순서가 SkyCarrierTurrets의 번호다. 몸통은 항모에,
+    // 포신은 몸통에 붙어 있어야 한다. 오류: 목록 할당 실패 OutOfMemory.
+    rocks::Result<void> AddTurret(rocks::ObjectHandle house, rocks::ObjectHandle guns) noexcept;
+
+    // 링 코스의 고리를 더한다. 처음 SkyCarrierCourseRings개가 기다리는 고리이고, 그 뒤 하나가
+    // 다음에 지날 고리, 마지막 하나가 방금 지나 퍼지는 고리다. 투어의 링 코스에서만 보인다. 오류:
+    // 목록 할당 실패 OutOfMemory.
+    rocks::Result<void> AddRing(rocks::ObjectHandle root) noexcept;
+
     // 오류: 목록 할당 실패 OutOfMemory.
     rocks::Result<void> AddAircraft(rocks::ObjectHandle root, const SkyCarrierPath& path) noexcept;
 
@@ -97,6 +106,18 @@ private:
         bool shown = true;
     };
 
+    struct Turret {
+        rocks::ObjectHandle house;
+        rocks::ObjectHandle guns;
+    };
+
+    // 고리를 놓는다. seconds는 링 코스의 시각이고 음수면 모두 숨긴다.
+    void UpdateRings(double seconds) noexcept;
+    void PlaceRing(rocks::usize index, bool shown, const SkyCarrierPose& pose,
+                   double radius) noexcept;
+    // visitor는 항모 가까이 나는 기체의 항모 기준 위치(cm)이고 없으면 null이다.
+    void AimTurrets(const rocks::Vec3d* visitor) noexcept;
+
     // root와 거기 붙은 것(화염)을 보이거나 숨긴다.
     void Show(Visitor& visitor, bool shown) noexcept;
 
@@ -112,6 +133,8 @@ private:
     rocks::Array<Aircraft> aircraft_;
     rocks::Array<Visitor> flybys_;
     rocks::Array<Visitor> sortie_;
+    rocks::Array<Visitor> rings_;
+    rocks::Array<Turret> turrets_;
     double seconds_ = 0.0;
     double lapSeconds_ = 0.0;
     double riseSeconds_ = SkyCarrierSettledSeconds;

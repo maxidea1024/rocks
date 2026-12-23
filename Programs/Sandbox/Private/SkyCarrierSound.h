@@ -86,6 +86,8 @@ private:
         bool cockpit = false;
         // 이함 장면이면 그 구간의 시각(초), 아니면 음수다.
         double launchSeconds = -1.0;
+        // 링 코스면 그 구간의 시각(초), 아니면 음수다.
+        double courseSeconds = -1.0;
     };
 
     void Start(const SkyCarrierSounds& sounds) noexcept;
@@ -104,6 +106,7 @@ private:
     rocks::Array<Emitter> emitters_;
     Voice wind_;
     Voice cockpit_;
+    Voice blast_;
     rocks::Vec3d origin_;
     rocks::ObjectHandle tour_;
     bool failed_ = false;

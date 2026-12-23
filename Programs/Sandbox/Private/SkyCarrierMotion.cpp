@@ -1,8 +1,10 @@
 #include "SkyCarrierMotion.h"
 
+#include "SkyCarrierCourse.h"
 #include "SkyCarrierFlyby.h"
 #include "SkyCarrierSortie.h"
 #include "SkyCarrierTour.h"
+#include "SkyCarrierTurrets.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -36,6 +38,10 @@ constexpr double RiseToCentimeters = -62000.0;
 // 중력 가속도(cm/s²)와 기울임 한계(도)다.
 constexpr double Gravity = 980.0;
 constexpr double MaxBankDegrees = 62.0;
+
+// 지난 고리가 퍼지며 사라지는 시간(초)과 끝의 배율이다.
+constexpr double BurstSeconds = 0.5;
+constexpr double BurstGrowth = 1.1;
 
 double Wave(double seconds, double period) noexcept {
     return rocks::math::Sin(seconds * Tau / period);
@@ -98,7 +104,8 @@ SkyCarrierPose SkyCarrierPoseAt(const SkyCarrierPath& path, double seconds) noex
 }
 
 SkyCarrierMotion::SkyCarrierMotion(rocks::Allocator& allocator) noexcept
-    : Actor(allocator), aircraft_(allocator), flybys_(allocator), sortie_(allocator) {
+    : Actor(allocator), aircraft_(allocator), flybys_(allocator), sortie_(allocator),
+      rings_(allocator), turrets_(allocator) {
     PrimaryTick().tick = true;
 }
 
@@ -117,6 +124,19 @@ rocks::Result<void> SkyCarrierMotion::AddFlyby(rocks::ObjectHandle root) noexcep
 
 rocks::Result<void> SkyCarrierMotion::AddSortie(rocks::ObjectHandle root) noexcept {
     return sortie_.TryEmplaceBack(Visitor{root, true})
+               ? rocks::Result<void>::Success()
+               : rocks::Result<void>::Failure(rocks::ErrorCode::OutOfMemory);
+}
+
+rocks::Result<void> SkyCarrierMotion::AddTurret(rocks::ObjectHandle house,
+                                                rocks::ObjectHandle guns) noexcept {
+    return turrets_.TryEmplaceBack(Turret{house, guns})
+               ? rocks::Result<void>::Success()
+               : rocks::Result<void>::Failure(rocks::ErrorCode::OutOfMemory);
+}
+
+rocks::Result<void> SkyCarrierMotion::AddRing(rocks::ObjectHandle root) noexcept {
+    return rings_.TryEmplaceBack(Visitor{root, true})
                ? rocks::Result<void>::Success()
                : rocks::Result<void>::Failure(rocks::ErrorCode::OutOfMemory);
 }
@@ -162,6 +182,8 @@ void SkyCarrierMotion::OnTick(const rocks::TickContext& context) noexcept {
     SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;
     double legSeconds = 0.0;
     const bool flying = touring && SkyCarrierTourSortieAt(lapSeconds_, leg, legSeconds);
+    rocks::Vec3d visitor;
+    bool visited = false;
     for (rocks::uint32 index = 0; index < sortie_.Size(); ++index) {
         if (sortie_[index].root.IsNull()) {
             continue;
@@ -174,7 +196,72 @@ void SkyCarrierMotion::OnTick(const rocks::TickContext& context) noexcept {
             Place(sortie_[index].root, pose.location, pose.rotation);
         }
 
+        // 포탑은 링 코스를 도는 전투기(1번)를 겨눈다.
+        if (shown && index == 1 && leg == SkyCarrierSortieLeg::Course) {
+            visitor = pose.location - shipLocation_;
+            visited = true;
+        }
+
         Show(sortie_[index], shown);
+    }
+
+    UpdateRings(flying && leg == SkyCarrierSortieLeg::Course ? legSeconds : -1.0);
+    AimTurrets(visited ? &visitor : nullptr);
+}
+
+void SkyCarrierMotion::UpdateRings(double seconds) noexcept {
+    if (rings_.Size() != SkyCarrierCourseRings + 2) {
+        return;
+    }
+
+    const bool racing = seconds >= 0.0;
+    const rocks::uint32 passed = racing ? SkyCarrierRingsPassed(seconds) : 0;
+    for (rocks::uint32 index = 0; index < SkyCarrierCourseRings; ++index) {
+        const SkyCarrierRing ring = SkyCarrierRingAt(shipLocation_, index);
+        PlaceRing(index, racing && index > passed, ring.pose, ring.radius);
+    }
+
+    const SkyCarrierRing next =
+        SkyCarrierRingAt(shipLocation_, rocks::math::Min(passed, SkyCarrierCourseRings - 1));
+    PlaceRing(SkyCarrierCourseRings, racing && passed < SkyCarrierCourseRings, next.pose,
+              next.radius);
+    const SkyCarrierRing last = SkyCarrierRingAt(shipLocation_, passed == 0 ? 0 : passed - 1);
+    const double spread = (seconds - last.seconds) / BurstSeconds;
+    PlaceRing(SkyCarrierCourseRings + 1, passed > 0 && spread < 1.0, last.pose,
+              last.radius * (1.0 + BurstGrowth * spread));
+}
+
+void SkyCarrierMotion::PlaceRing(rocks::usize index, bool shown, const SkyCarrierPose& pose,
+                                 double radius) noexcept {
+    Visitor& ring = rings_[index];
+    if (ring.root.IsNull()) {
+        return;
+    }
+
+    if (shown) {
+        // 고리 메시의 반지름은 1 m다.
+        Place(ring.root, pose.location, pose.rotation);
+        Check(GetWorld().With<rocks::SceneComponent>(
+            ring.root, [radius](rocks::SceneComponent& component) noexcept {
+                return component.SetRelativeScale(rocks::Vec3d(radius, radius, radius));
+            }));
+    }
+
+    Show(ring, shown);
+}
+
+void SkyCarrierMotion::AimTurrets(const rocks::Vec3d* visitor) noexcept {
+    for (rocks::uint32 index = 0; index < turrets_.Size(); ++index) {
+        const Turret& turret = turrets_[index];
+        const SkyCarrierAim aim = SkyCarrierAimAt(index, seconds_, visitor);
+        const auto turn = [this](rocks::ObjectHandle root, const rocks::Quatd& rotation) noexcept {
+            Check(GetWorld().With<rocks::SceneComponent>(
+                root, [&rotation](rocks::SceneComponent& component) noexcept {
+                    return component.SetRelativeRotation(rotation);
+                }));
+        };
+        turn(turret.house, aim.house);
+        turn(turret.guns, aim.guns);
     }
 }
 

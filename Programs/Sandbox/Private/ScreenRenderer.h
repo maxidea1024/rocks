@@ -11,6 +11,7 @@
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderLane.h>
 #include <Meta/LaneTransfer.h>
+#include <Platform/File.h>
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderGraph/RenderGraph.h>
@@ -254,6 +255,15 @@ public:
         return captureHeight_;
     }
 
+    // capture하는 프레임마다 픽셀을 path에 이어 쓴다(`--capture-video`). 첫 capture를 요청하기 전에
+    // 게임 lane이 부른다. 경로를 열지 못하면 InvalidArgument다.
+    Result<void> OpenVideo(const char* path) noexcept;
+
+    // 이어 쓴 프레임 수다. 하나라도 쓰지 못했으면 0이다(lane이 끝난 뒤 읽는다).
+    uint64 VideoFrames() const noexcept {
+        return videoFailed_ ? 0 : videoFrames_;
+    }
+
     // lane 시작이 엔진 렌더 자원을 열었는가(lane이 끝난 뒤 읽는다).
     bool OpenedResources() const noexcept {
         return opened_;
@@ -313,6 +323,9 @@ private:
                      graphics::TextureHandle capture, uint32 slot,
                      Span<const render::RendererFramePacket> scenes) noexcept;
 
+    // 읽은 capture를 영상 파일에 이어 쓴다. 실패하면 Error 로그 한 번 뒤 더 쓰지 않는다.
+    void WriteVideoFrame(const Array<uint8>& pixels) noexcept;
+
     Allocator& allocator_;
     const render::EngineShaderHost& host_;
     // 이번 프레임 크기(스왑체인 크기)다.
@@ -336,6 +349,11 @@ private:
     Array<Array<uint8>> captured_;
     uint32 captureWidth_ = 0;
     uint32 captureHeight_ = 0;
+    platform::File video_;
+    uint32 videoWidth_ = 0;
+    uint32 videoHeight_ = 0;
+    uint64 videoFrames_ = 0;
+    bool videoFailed_ = false;
     ScreenRendererStats stats_;
     // Renderer 장면 도우미(RS0b4d)다. 열지 못하면 장면 packet을 무시하고 내장 장면을 그린다.
     WorkerScheduler scheduler_;

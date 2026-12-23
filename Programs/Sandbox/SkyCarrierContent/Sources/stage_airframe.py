@@ -96,21 +96,183 @@ def duct_shape(x, y, r):
 
 
 def rotor_levels(x, y, r):
-    """Heights of the upper and lower rotor and the scale of both."""
+    """Heights and scales of the upper and the lower rotor. The lower one turns below the stators, in plain view."""
     k, top, _, exit_z = duct_shape(x, y, r)
-    return top - 1.9 * k, exit_z + 4.2 * k, r / ROTOR_RADIUS * .985
+    return top - 1.9 * k, exit_z + .80 * k, r / ROTOR_RADIUS * .985, r / ROTOR_RADIUS * .94
+
+
+# Rim of a duct, in metres of the largest one: distance out from the wall, height over the deck, texture V (3.2 m).
+RIM = [(0, -.60, 0), (.07, -.10, .20), (.20, .18, .38), (.38, .40, .54), (.47, .47, .605),
+       (.49, .545, .62), (.52, .565, .64), (.78, .575, .885), (.81, .555, .90),
+       (.82, .495, .905), (1.40, .475, 1.51),
+       (1.41, .545, 1.52), (1.44, .565, 1.545), (1.68, .545, 1.775), (1.71, .52, 1.80),
+       (1.72, .46, 1.81), (1.90, .06, 2.32), (1.92, 0, 2.36), (1.94, -1.5, 3.2)]
+
+
+def rim(p, x, y, r, k, top):
+    """Everything bolted to the rim: clamps, hydraulic lines, latches, junction boxes, handles, lamps, vent cowls."""
+    p.lathe((x, y, 0), [(r + a * k, top + z * k) for a, z, _ in RIM], "DuctRim", 144, across=[v / 3.2 for *_, v in RIM])
+    rng = random.Random(round(x * 31 + y * 7))
+
+    def frame(a):
+        """turn, and a place on the rim: out from the wall, along the rim, over the deck."""
+        turn = Matrix.Rotation(a, 3, "Z")
+        return turn, lambda out, along, z: Vector((x, y, top + z * k)) + turn @ Vector((r + out * k, along * k, 0))
+
+    def bolt(q, size, up=Vector((0, 0, 1))):
+        p.cylinder(q - up * size * .3, q + up * size * .22, size * 1.5, "BareMetal", size * 1.4, 12)
+        p.cylinder(q + up * size * .2, q + up * size * 1.05, size, "BareMetal", size * .93, 6)
+
+    beams = [math.tau * i / 3 + math.pi / 2 for i in range(3)]
+    clear = lambda a, w=.13: min(abs((a - b + math.pi) % math.tau - math.pi) for b in beams) > w
+    def pipe(out, z, radius, mat):
+        ring = [(r + out * k + radius * k * math.cos(t), top + z * k + radius * k * math.sin(t)) for t in (math.tau * -j / 8 for j in range(8))]
+        p.lathe((x, y, 0), ring, mat, 144, True)
+    pipe(1.33, .56, .034, "BareMetal"); pipe(1.245, .545, .022, "PaintRed"); pipe(1.185, .54, .016, "Rubber")
+    for i in range(48):                                  # pipe saddles
+        a = math.tau * (i + .5) / 48
+        if clear(a, .10):
+            turn, on = frame(a)
+            p.box(on(1.26, 0, .545), (.27 * k, .05 * k, .115 * k), "HullDark", .014 * k, turn)
+            bolt(on(1.115, 0, .50), .016 * k)
+    for i in range(24):                                  # C clamps that hold the armour ring down
+        a = math.tau * (i + .25) / 24
+        if not clear(a, .13):
+            continue
+        turn, on = frame(a)
+        p.box(on(1.60, 0, .625), (.40 * k, .20 * k, .12 * k), "HullLight" if i % 4 else "PaintAmber", .025 * k, turn)
+        p.box(on(1.83, 0, .36), (.11 * k, .20 * k, .60 * k), "HullLight" if i % 4 else "PaintAmber", .025 * k, turn @ Matrix.Rotation(-.40, 3, "Y"))
+        for e in (-.055, .055):
+            bolt(on(1.56, e, .69), .024 * k)
+        out = turn @ Vector((.92, 0, .39))
+        bolt(on(1.90, 0, .40), .030 * k, out)
+    for i in range(12):
+        a = math.tau * (i + .62) / 12
+        if not clear(a, .16):
+            continue
+        turn, on = frame(a)
+        kind = i % 4
+        if kind == 0:                                    # over-centre latch: base, hinge, lever, hook
+            p.box(on(1.02, 0, .515), (.26 * k, .46 * k, .05 * k), "HullDark", .012 * k, turn)
+            for e in (-.15, .15):
+                p.box(on(1.02, e, .575), (.14 * k, .03 * k, .11 * k), "BareMetal", .008 * k, turn)
+            p.cylinder(on(1.02, -.18, .60), on(1.02, .18, .60), .024 * k, "BareMetal", sides=10)
+            p.box(on(.90, 0, .615), (.30 * k, .07 * k, .035 * k), "PaintRed", .01 * k, turn)
+            p.box(on(.70, 0, .61), (.10 * k, .16 * k, .05 * k), "BareMetal", .012 * k, turn)
+            for e in (-.19, .19):
+                bolt(on(1.10, e, .54), .015 * k)
+        elif kind == 1:                                  # junction box with its conduits
+            p.box(on(1.00, 0, .60), (.30 * k, .52 * k, .22 * k), "HullLight", .03 * k, turn)
+            p.box(on(1.00, 0, .715), (.24 * k, .44 * k, .02 * k), "HullDark", .008 * k, turn)
+            for e in (-.19, .19):
+                for f in (-.09, .09):
+                    bolt(on(1.0 + f, e, .725), .011 * k)
+            for e in (-.12, 0, .12):
+                knee = on(.86, .30 + abs(e) * .3, .52 + .02)
+                p.cylinder(on(.95 + e * .5, .26, .56), on(.95 + e * .5, .62, .535), .018 * k, "Rubber", sides=8)
+                p.cylinder(on(.95 + e * .5, .26, .56), on(.95 + e * .5, .30, .56), .027 * k, "BareMetal", sides=8)
+            p.box(on(1.0, -.265, .62), (.05 * k, .015 * k, .05 * k), "LightGreen", 0, turn)
+        elif kind == 2:                                  # service hatch: raised cover, hinges, grab handle
+            p.box(on(1.0, 0, .515), (.34 * k, .74 * k, .045 * k), "HullLight", .015 * k, turn)
+            for e in (-.24, .24):
+                p.cylinder(on(.835, e - .05, .54), on(.835, e + .05, .54), .022 * k, "BareMetal", sides=10)
+            for e in (-.11, .11):
+                p.cylinder(on(1.08, e, .53), on(1.08, e, .63), .012 * k, "PaintAmber", sides=8)
+            p.cylinder(on(1.08, -.122, .63), on(1.08, .122, .63), .012 * k, "PaintAmber", sides=8)
+            for e in (-.33, .33):
+                for f in (-.13, .13):
+                    bolt(on(1.0 + f, e, .54), .012 * k)
+        else:                                            # hydraulic valve block with a hand wheel
+            p.box(on(1.02, 0, .56), (.22 * k, .34 * k, .14 * k), "BareMetal", .02 * k, turn)
+            p.cylinder(on(1.02, 0, .62), on(1.02, 0, .74), .020 * k, "BareMetal", sides=10)
+            wheel = [(.075 * k + .012 * k * math.cos(t), .012 * k * math.sin(t)) for t in (math.tau * -j / 6 for j in range(6))]
+            p.lathe(on(1.02, 0, .74), wheel, "PaintRed", 24, True)
+            for e in range(3):
+                q = Vector((math.cos(e * math.tau / 3), math.sin(e * math.tau / 3), 0)) * .075 * k
+                p.cylinder(on(1.02, 0, .74), on(1.02, 0, .74) + q, .008 * k, "PaintRed", sides=6)
+            for e in (-.10, .10):
+                p.cylinder(on(1.10, e, .56), on(1.32, e, .56), .018 * k, "BareMetal", sides=8)
+    for i in range(12):                                  # guide lamps, vent cowls and lifting eyes on the shoulder
+        a = math.tau * (i + .12) / 12
+        if not clear(a, .15):
+            continue
+        turn, on = frame(a)
+        p.box(on(.65, 0, .60), (.13 * k, .20 * k, .07 * k), "HullDark", .02 * k, turn)
+        p.box(on(.60, 0, .625), (.06 * k, .13 * k, .05 * k), "LightCool" if i % 3 else "LightWarm", .012 * k, turn)
+        turn, on = frame(a + math.tau / 24)
+        lean = turn @ Matrix.Rotation(1.15, 3, "Y")
+        if i % 2:
+            p.box(on(1.86, 0, .26), (.34 * k, .50 * k, .12 * k), "HullDark", .035 * k, lean)
+            for e in (-.15, -.05, .05, .15):
+                p.box(on(1.925, e, .285), (.24 * k, .035 * k, .03 * k), "Rubber", 0, lean)
+        else:
+            p.box(on(1.84, 0, .28), (.30 * k, .26 * k, .05 * k), "BareMetal", .015 * k, lean)
+            eye = [(.055 * k + .017 * k * math.cos(t), .017 * k * math.sin(t)) for t in (math.tau * -j / 6 for j in range(6))]
+            p.lathe(on(1.95, 0, .33), eye, "PaintAmber", 20, True)
+
+
+def guard(p, x, y, r, k, top, hub):
+    """Bearing housing over the rotor and the three armoured beams that carry it."""
+    at = (x, y, 0)
+    cap = [(.01, .66, 0), (.28, .655, .22), (.30, .60, .28), (.52, .575, .62), (.54, .62, .64), (.68, .605, .885), (.70, .56, .90), (.86, .42, 1.50),
+           (.87, .47, 1.52), (.955, .33, 1.76), (.965, .27, 1.80), (1.0, -.05, 2.32), (1.0, -.08, 2.36), (1.0, -.95, 3.2)]
+    p.lathe(at, [(hub * a, top + z * k) for a, z, _ in cap], "DuctRim", 72, across=[v / 3.2 for *_, v in cap], turns=2)
+    p.lathe(at, [(hub, top - .95 * k), (.02, top - .95 * k)], "HullDark", 48)
+    p.cylinder((x, y, top + .60 * k), (x, y, top + .78 * k), .20 * k, "BareMetal", .16 * k, 24)
+    p.cylinder((x, y, top + .78 * k), (x, y, top + .84 * k), .09 * k, "LightRed", .06 * k, 16)
+    for i in range(12):
+        a = math.tau * i / 12
+        q = Vector((x + hub * .44 * math.cos(a), y + hub * .44 * math.sin(a), top + .585 * k))
+        p.cylinder(q, q + Vector((0, 0, .035 * k)), .055 * k, "BareMetal", sides=12)
+        p.cylinder(q + Vector((0, 0, .03 * k)), q + Vector((0, 0, .09 * k)), .036 * k, "BareMetal", sides=6)
+    for i in range(3):
+        turn = Matrix.Rotation(math.tau * i / 3 + math.pi / 2, 3, "Z")
+        on = lambda out, along, z: Vector((x, y, top + z * k)) + turn @ Vector((out, along * k, 0))
+        end, length = r + .55 * k, r + .55 * k - hub
+        p.box(on((hub + end) / 2, 0, -.15), (length, .50 * k, .95 * k), "HullLight", .10 * k, turn)
+        for e in (-1, 1):                                # flanges, side plates with bolts, a hydraulic line and a cable tray
+            p.box(on((hub + end) / 2, e * .27, .24), (length, .07 * k, .10 * k), "HullDark", .015 * k, turn)
+            p.box(on((hub + end) / 2, e * .27, -.55), (length, .07 * k, .10 * k), "HullDark", .015 * k, turn)
+            n = 6
+            for j in range(n):
+                m = hub + length * (j + .5) / n
+                p.box(on(m, e * .262, -.155), (length / n * .84, .04 * k, .50 * k), "HullLight" if (i + j) % 3 else "HullDark", .015 * k, turn)
+                for a in (-.36, .36):
+                    for b in (-.34, .03):
+                        q = on(m + a * length / n, e * .28, b); out = turn @ Vector((0, e, 0))
+                        p.cylinder(q, q + out * .035 * k, .026 * k, "BareMetal", sides=6)
+            m = on(hub, e * .12, .37); q = on(end, e * .12, .37)
+            p.cylinder(m, q, (.036 if e > 0 else .024) * k, "BareMetal" if e > 0 else "Rubber", sides=10, caps=False)
+        for j in range(5):
+            m = hub + length * (j + .5) / 5
+            p.box(on(m, 0, .36), (.07 * k, .36 * k, .12 * k), "HullDark", .015 * k, turn)
+            p.box(on(m + length * .1, 0, .335), (length * .13, .14 * k, .02 * k), "PaintAmber" if j % 2 else "HullDark", 0, turn)
+        # shoe of the beam on the rim: block, cover plate, bolts, ribs and a tie rod to the deck
+        p.box(on(r + 1.02 * k, 0, .62), (1.62 * k, 1.05 * k, .58 * k), "HullLight", .11 * k, turn, taper=(.86, .84))
+        p.box(on(r + 1.02 * k, 0, .92), (1.10 * k, .66 * k, .06 * k), "HullDark", .02 * k, turn)
+        p.box(on(r + 1.02 * k, 0, .955), (.50 * k, .30 * k, .04 * k), "PaintAmber", .01 * k, turn)
+        for a in (-.46, -.15, .15, .46):
+            for b in (-.26, .26):
+                q = on(r + (1.02 + a) * k, b, .95)
+                p.cylinder(q, q + Vector((0, 0, .05 * k)), .038 * k, "BareMetal", sides=6)
+        for e in (-1, 1):
+            for a in (.55, 1.0, 1.45):
+                p.box(on(r + a * k, e * .56, .56), (.07 * k, .20 * k, .36 * k), "HullDark", .015 * k, turn)
+            p.cylinder(on(r + 1.72 * k, e * .34, .62), on(r + 2.45 * k, e * .34, .02), .055 * k, "BareMetal", sides=12)
+            p.box(on(r + 2.45 * k, e * .34, .03), (.34 * k, .26 * k, .10 * k), "HullDark", .025 * k, turn)
+        p.box(on(r + 1.86 * k, 0, .62), (.05 * k, .34 * k, .12 * k), "LightWarm", .01 * k, turn)
 
 
 def duct(p, x, y, r):
     """Fan duct: bell-mouth intake, armoured faceted shroud, guard beams above, swept stators below."""
     k, top, low, exit_z = duct_shape(x, y, r)
     at = (x, y, 0)
-    p.lathe(at, [(r * .97, exit_z), (r * .95, exit_z + 1.6 * k), (r, exit_z + 3.2 * k), (r, top - .6 * k), (r + .22 * k, top + .15 * k), (r + .75 * k, top + .62 * k),
-                 (r + 1.35 * k, top + .55 * k), (r + 1.75 * k, top + .10), (r + 1.8 * k, top - 1.5)], "BareMetal", 96)
+    p.lathe(at, [(r * .97, exit_z), (r * .95, exit_z + 1.6 * k), (r, exit_z + 3.2 * k), (r, top - .6 * k)], "BareMetal", 144)
+    rim(p, x, y, r, k, top)
     for h in (.25, .55, .80):                            # wear bands and guide lights inside the duct
         z = exit_z + (top - exit_z) * h
         p.lathe(at, [(r - .02, z), (r - .10 * k, z + .05), (r - .10 * k, z + .30 * k), (r - .02, z + .36 * k)], "HullDark", 96)
-    p.lathe(at, [(r * .955 - .02, exit_z + 1.25 * k), (r * .955 - .05, exit_z + 1.42 * k)], "LightCool", 96)
+    p.lathe(at, [(r * .966 - .02, exit_z + .06 * k), (r * .966 - .05, exit_z + .26 * k)], "LightCool", 96)
     sides = 16                                           # faceted armour ring below the wing
     p.lathe(at, [(r + 1.7 * k, top - .5), (r + 2.3 * k, low + 1.2), (r + 2.3 * k, low - 1.2 * k), (r + 1.5 * k, exit_z), (r + .75 * k, exit_z - .38 * k), (r * .97, exit_z)], "HullLight", sides * 6)
     for i in range(sides):
@@ -123,21 +285,14 @@ def duct(p, x, y, r):
             q = turn @ Vector((r + 2.42 * k, e * w, 0))
             p.cylinder((x + q.x, y + q.y, low - .75 * k), (x + q.x * 1.0, y + q.y, low - 1.05 * k), .13 * k, "BareMetal", sides=8)
     hub = r * .27
-    for i in range(3):                                   # armoured guard beams across the intake
-        turn = Matrix.Rotation(math.tau * i / 3 + math.pi / 2, 3, "Z")
-        for z, h, w in ((top - .15 * k, .95 * k, .62 * k),):
-            c = turn @ Vector(((hub + r + .5 * k) / 2, 0, 0))
-            p.box((x + c.x, y + c.y, z), (r + .5 * k - hub, w, h), "HullLight", .20 * k, turn)
-            c = turn @ Vector((r + .95 * k, 0, 0))
-            p.box((x + c.x, y + c.y, top + .55 * k), (1.7 * k, 1.5 * k, .8 * k), "HullDark", .18 * k, turn)
-    p.lathe(at, [(.02, top + .62 * k), (hub * .55, top + .55 * k), (hub * .92, top + .25 * k), (hub, top - .25 * k), (hub, top - .95 * k), (.02, top - .95 * k)], "HullLight", 48)
+    guard(p, x, y, r, k, top, hub)
     for i in range(11):                                  # stators carry the lower bearing
         a = math.tau * i / 11
         turn = Matrix.Rotation(a, 3, "Z")
         c = turn @ Vector(((hub + r) / 2, 0, 0))
         p.box((x + c.x, y + c.y, exit_z + 1.9 * k), (r - hub, .16 * k, 1.5 * k), "BareMetal", .05 * k, turn @ Matrix.Rotation(.22, 3, "X"))
-    p.lathe(at, [(hub * .9, exit_z + 2.9 * k), (hub, exit_z + 2.6 * k), (hub, exit_z + 1.1 * k), (hub * .7, exit_z + .2 * k), (.02, exit_z - .55 * k)], "HullDark", 48)
-    duct.levels[(x, y)] = rotor_levels(x, y, r)
+    p.lathe(at, [(hub * .9, exit_z + 2.9 * k), (hub, exit_z + 2.6 * k), (hub, exit_z + 1.25 * k), (.02, exit_z + 1.2 * k)], "HullDark", 48)
+    duct.levels[(x, y)] = rotor_levels(x, y, r)[:3]
 
 
 duct.levels = {}
@@ -261,7 +416,8 @@ def deck():
     def stripe(x0, x1, y, w, mat):
         p.box(((x0 + x1) / 2, y, .015), (x1 - x0, w, .03), mat)
     for x in lib.spaced(-82, 50, 12)[:-1]:
-        stripe(x, x + 7, 0, .5, "PaintWhite")
+        if abs(x + 3.5 - 40.5) > 9.5:                                   # the squadron emblem lies there (stage_emblem.py)
+            stripe(x, x + 7, 0, .5, "PaintWhite")
     for s in (1, -1):
         stripe(-86, 50, s * 5.4, .3, "PaintWhite")
         for x in lib.spaced(-50, 84, 5)[:-1]:
@@ -389,58 +545,87 @@ def armour():
     return p
 
 
-def turret(p, at, up, size, yaw, pitch=.10):
-    """Twin rail gun: ring, faceted low house, and split-rail barrels with a lit bore. up is 1 or -1."""
-    base = Matrix.Diagonal((1, 1, up)).to_4x4()
-    frame = Matrix.Translation(at) @ base @ Matrix.Rotation(yaw, 4, "Z") @ Matrix.Scale(size, 4)
-    first = len(p.bm.verts)
-    known = set(p.bm.verts)
-    faces0 = set(p.bm.faces)
-    p.cylinder((0, 0, -.6), (0, 0, .7), 4.5, "HullDark", 4.2, 48)
-    p.cylinder((0, 0, .7), (0, 0, 1.0), 3.9, "BareMetal", 3.9, 48)
+# Twin rail guns: x, y, height, 1 on the deck or -1 under the belly, size, heading at rest. Scenes place and aim them.
+TURRETS = [spot for s in (1, -1) for spot in (
+    (20, s * 29.4, upper(29.4), 1, .66, s * .10), (-70, s * 27.6, upper(27.6), 1, .50, math.pi - s * .30),
+    (68, s * 11.4, under(68, 11.4) - .5, -1, .80, s * .06), (-8, s * 21, under(-8, 21) - .6, -1, .78, s * .35),
+    (-68, s * 11.4, under(-68, 11.4) - .5, -1, .66, math.pi - s * .25),
+    *((x, s * y, under(x, y) - .60, -1, .26, s * .8) for x, y in ((40, 23.0), (-36, 22), (-62, 22))),              # point defence, belly
+    *((x, s * y, upper(y), 1, .28, s * .9) for x, y in ((40, 24.4), (-40, 24.4), (-70, 40.5))))]                   # point defence, deck edge
+TRUNNION = (3.4, 0, 2.15)                                # the barrels tilt about this point of the house
+
+
+def turret_ring(p, at, up, size):
+    """The part of a turret that stays with the hull: armoured collar, race and its bolts."""
+    x, y, z = at
+    on = lambda a, b, c: (x + a * size, y + b * size, z + c * size * up)
+    p.cylinder(on(0, 0, -.6), on(0, 0, .7), 4.5 * size, "HullDark", 4.2 * size, 48)
+    p.cylinder(on(0, 0, .7), on(0, 0, .98), 3.9 * size, "BareMetal", 3.9 * size, 48)
     for k in range(24):
         a = k * math.tau / 24
-        p.box((4.25 * math.cos(a), 4.25 * math.sin(a), .72), (.26, .26, .2), "BareMetal", .03, Matrix.Rotation(a, 3, "Z"))
+        p.box(on(4.25 * math.cos(a), 4.25 * math.sin(a), .72), (.26 * size, .26 * size, .2 * size), "BareMetal", .03 * size, Matrix.Rotation(a, 3, "Z"))
+
+
+def turret():
+    """Faceted low house that turns about its origin; barrels point along +X."""
+    p = lib.Part("SM_CarrierTurret")
     def house(z, k, nose):
         return [(5.0 * k + nose, 1.5 * k, z), (3.0 * k, 3.5 * k, z), (-2.6 * k, 3.7 * k, z), (-4.9 * k, 2.3 * k, z), (-4.9 * k, -2.3 * k, z), (-2.6 * k, -3.7 * k, z), (3.0 * k, -3.5 * k, z), (5.0 * k + nose, -1.5 * k, z)]
-    p.loft([house(1.0, .92, 0), house(1.7, 1.0, .1), house(2.7, .86, -.5), house(3.35, .60, -1.0)], lambda c, n, i: "HullLight")
-    for s in (1, -1):                                  # side applique, sight, vents
-        p.box((-.2, s * 3.55, 2.0), (4.4, .35, 1.0), "HullLight", .12, Matrix.Rotation(-s * -.42, 3, "X"))
+    p.loft([house(1.0, .88, 0), house(1.12, .94, 0), house(1.7, 1.0, .1), house(2.7, .86, -.5), house(3.22, .63, -.95), house(3.35, .57, -1.05)],
+           lambda c, n, i: "HullDark" if c.z < 1.1 else "HullLight")
+    p.box((-1.2, 0, 3.42), (2.6, 1.3, .16), "HullLight", .05); p.cylinder((-1.7, 0, 3.4), (-1.7, 0, 3.62), .48, "HullDark", .44, 28)   # hatch
+    p.cylinder((-1.7, 0, 3.62), (-1.7, 0, 3.68), .38, "HullLight", .35, 28)
+    p.box((-1.16, 0, 3.58), (.10, .42, .06), "PaintAmber", .02)
+    for s in (1, -1):                                  # side applique, sight, vents, lifting eyes, stowage
+        lean = Matrix.Rotation(-s * -.42, 3, "X")
+        p.box((-.2, s * 3.55, 2.0), (4.4, .35, 1.0), "HullLight", .12, lean)
+        for k in range(6):
+            q = Vector((-2.1 + k * .76, s * 3.74, 2.06)); out = lean @ Vector((0, s, 0))
+            for h in (-.34, .34):
+                b = q + lean @ Vector((0, 0, h))
+                p.cylinder(b - out * .05, b + out * .05, .055, "BareMetal", sides=6)
         p.box((.9, s * 1.5, 3.4), (1.2, .7, .5), "HullDark", .10); p.box((1.52, s * 1.5, 3.42), (.06, .45, .25), "Glass")
         for k in range(5):
             p.box((-3.0 + k * .34, s * 1.1, 3.38), (.14, 1.2, .14), "HullDark", .02)
-        aim = Matrix.Rotation(-pitch, 3, "Y")
-        def b(x, y, z, size, mat, bevel=.05):
-            c = Vector((3.4, s * 1.25, 2.15)) + aim @ Vector((x, y, z))
-            p.box(c, size, mat, bevel, aim)
-        b(1.2, 0, 0, (3.0, 1.5, 1.35), "HullDark", .20)
+        p.box((-4.35, s * 1.3, 2.2), (.7, 1.5, .8), "HullDark", .10)
+        for k in range(3):
+            p.cylinder((-2.6 + k * .5, s * 2.75, 2.70), (-2.6 + k * .5, s * 3.05, 3.20), .13, "HullDark", sides=12)
+        p.cylinder((-4.2, s * 2.0, 2.7), (-4.4, s * 2.0, 5.4), .035, "HullDark", .012, 8)
+        p.box((2.6, s * 1.25, 2.3), (1.1, 1.9, 1.7), "HullDark", .16)                                             # cheeks the barrels tilt between
+        p.box((3.35, s * 2.28, 2.15), (1.3, .22, 1.2), "HullLight", .06)
+    p.box((3.35, 0, 2.15), (1.3, .60, 1.2), "HullLight", .06)
+    p.box((-.3, 2.62, 2.92), (.9, .5, .05), "PaintAmber", .01, Matrix.Rotation(-.62, 3, "X"))
+    return p
+
+
+def turret_guns():
+    """Split-rail barrels with a lit bore, origin on the trunnion."""
+    p = lib.Part("SM_CarrierTurret_Guns")
+    p.cylinder((0, -2.35, 0), (0, 2.35, 0), .34, "BareMetal", sides=24)
+    for s in (1, -1):
+        b = lambda x, y, z, size, mat, bevel=.05: p.box((x, s * 1.25 + y, z), size, mat, bevel)
+        b(1.2, 0, 0, (3.0, 1.5, 1.25), "HullDark", .20)
         for q in (1, -1):
             b(7.6, 0, q * .30, (11.6, .62, .30), "HullLight", .06)
             b(7.6, q * .36, 0, (10.4, .10, .34), "BareMetal", .02)
+            p.cylinder((2.6, s * 1.25 + q * .52, .52), (7.0, s * 1.25 + q * .40, .46), .075, "BareMetal", sides=10)          # recoil cylinders
         b(7.6, 0, 0, (11.0, .16, .12), "LightCool", 0)
         for x in (3.4, 5.6, 7.8, 10.0, 12.2):
             b(x, 0, 0, (.42, .98, 1.02), "HullDark", .10)
+            for q in (1, -1):
+                p.cylinder((x, s * 1.25 + q * .30, .50), (x, s * 1.25 + q * .30, .56), .06, "BareMetal", sides=6)
+        b(12.75, 0, 0, (.18, 1.02, 1.06), "PaintAmber", .06)
         b(13.5, 0, 0, (.7, 1.0, 1.05), "BareMetal", .14)
-    verts = [v for v in p.bm.verts if v not in known]
-    for v in verts:
-        v.co = frame @ v.co
-    if up < 0:
-        import bmesh
-        bmesh.ops.reverse_faces(p.bm, faces=[f for f in p.bm.faces if f not in faces0])
+        for k in range(3):                                                                                                 # heat on the muzzle
+            b(13.32 + k * .18, 0, 0, (.07, 1.06, 1.12), "HotMetal", .03)
+    return p
 
 
 def weapons():
     p = lib.Part("SM_SkyCarrier_Weapons")
+    for x, y, z, up, size, _ in TURRETS:
+        turret_ring(p, (x, y, z), up, size)
     for s in (1, -1):
-        turret(p, (20, s * 29.4, upper(29.4)), 1, .66, s * .10)
-        turret(p, (-70, s * 27.6, upper(27.6)), 1, .50, math.pi - s * .30)
-        turret(p, (68, s * 11.4, under(68, 11.4) - .5), -1, .80, s * .06, .12)
-        turret(p, (-8, s * 21, under(-8, 21) - .6), -1, .78, s * .35, .12)
-        turret(p, (-68, s * 11.4, under(-68, 11.4) - .5), -1, .66, math.pi - s * .25, .10)
-        for x, y in ((40, 23.0), (-36, 22), (-62, 22)):        # point defence, belly
-            turret(p, (x, s * y, under(x, y) - .60), -1, .26, s * .8, .5)
-        for x, y in ((40, 24.4), (-40, 24.4), (-70, 40.5)):                           # point defence, deck edge
-            turret(p, (x, s * y, upper(y)), 1, .28, s * .9, .5)
         for i in range(13):                             # vertical launch cells in the outer wing
             for j in range(2):
                 x, y = -26 - i * 2.3, s * (45.0 + j * 1.75)
@@ -464,6 +649,9 @@ def steps():
     lower_stage = rotor("SM_LiftFan_Lower", 15, -1).build("LiftFans", smooth_deg=40)
     for o in (upper_stage, lower_stage):
         o.location = (0, 0, 400)
+    house, guns = turret().build("Turrets", smooth_deg=30), turret_guns().build("Turrets", smooth_deg=30)
+    for o in (house, guns):
+        o.location = (0, 0, 440)
     group = bpy.data.collections.get("PreviewFans") or bpy.data.collections.new("PreviewFans")
     if group.name not in bpy.context.scene.collection.children:
         bpy.context.scene.collection.children.link(group)
@@ -473,5 +661,11 @@ def steps():
         for z, stage in ((z0, upper_stage), (z1, lower_stage)):
             o = bpy.data.objects.new("PreviewFan", stage.data)
             o.location, o.scale, o.rotation_euler = (x, y, z), (size,) * 3, (0, 0, i * .37)
+            group.objects.link(o)
+    for x, y, z, up, size, heading in TURRETS:
+        frame = Matrix.Translation((x, y, z)) @ Matrix.Rotation(heading, 4, "Z") @ Matrix.Rotation(0 if up > 0 else math.pi, 4, "X") @ Matrix.Scale(size, 4)
+        for mesh, local in ((house.data, Matrix()), (guns.data, Matrix.Translation(TRUNNION) @ Matrix.Rotation(-.12, 4, "Y"))):
+            o = bpy.data.objects.new("PreviewTurret", mesh)
+            o.matrix_world = frame @ local
             group.objects.link(o)
     yield

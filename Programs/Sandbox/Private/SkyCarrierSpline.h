@@ -1,0 +1,54 @@
+#pragma once
+
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Vector3.h>
+
+namespace sandbox {
+
+// 비행 경로의 조절점(m)이다. 배열의 i번이 (i - 1) × SkyCarrierKnotSeconds 시각의 자리를
+// 끌어당긴다.
+struct SkyCarrierKnot {
+    double x;
+    double y;
+    double z;
+};
+
+inline constexpr double SkyCarrierKnotSeconds = 2.0;
+inline constexpr double SkyCarrierCentimeters = 100.0;
+inline constexpr double SkyCarrierGravity = 980.0;
+
+// 경로 한 점의 위치(cm)·속도(cm/s)·가속(cm/s²)이다.
+struct SkyCarrierSample {
+    rocks::Vec3d location;
+    rocks::Vec3d velocity;
+    rocks::Vec3d acceleration;
+};
+
+// 조절점의 3차 B-spline이다: 위치·속도·가속이 이어진다. 구간 밖의 시각은 끝으로 자른다.
+template <rocks::usize Count>
+SkyCarrierSample SkyCarrierAlong(const SkyCarrierKnot (&knots)[Count], double seconds) noexcept {
+    const double scaled =
+        rocks::math::Clamp(seconds / SkyCarrierKnotSeconds, 0.0, static_cast<double>(Count - 3));
+    const rocks::usize index =
+        rocks::math::Min(static_cast<rocks::usize>(scaled), Count - rocks::usize{4});
+    const double u = scaled - static_cast<double>(index);
+    const double v = 1.0 - u;
+    const double weight[4] = {v * v * v / 6.0, (3.0 * u * u * u - 6.0 * u * u + 4.0) / 6.0,
+                              (3.0 * v * v * v - 6.0 * v * v + 4.0) / 6.0, u * u * u / 6.0};
+    const double rate[4] = {-0.5 * v * v, 1.5 * u * u - 2.0 * u, 2.0 * v - 1.5 * v * v,
+                            0.5 * u * u};
+    const double bend[4] = {v, 3.0 * u - 2.0, 3.0 * v - 2.0, u};
+    SkyCarrierSample sample;
+    for (rocks::usize i = 0; i < 4; ++i) {
+        const SkyCarrierKnot& knot = knots[index + i];
+        const rocks::Vec3d at = rocks::Vec3d(knot.x, knot.y, knot.z) * SkyCarrierCentimeters;
+        sample.location = sample.location + at * weight[i];
+        sample.velocity = sample.velocity + at * (rate[i] / SkyCarrierKnotSeconds);
+        sample.acceleration =
+            sample.acceleration + at * (bend[i] / (SkyCarrierKnotSeconds * SkyCarrierKnotSeconds));
+    }
+
+    return sample;
+}
+
+} // namespace sandbox

@@ -6,13 +6,14 @@
 
 namespace sandbox {
 
-// One lift duct: both rotors share the axis and the uniform scale, and turn against each other.
+// One lift duct: both rotors share the axis and turn against each other. The scales are uniform.
 struct SkyCarrierFan {
     float x;
     float y;
     float upperZ;
     float lowerZ;
-    float scale;
+    float upperScale;
+    float lowerScale;
 };
 
 // Origin of an aircraft on the deck, its pitch and its heading in degrees.
@@ -24,6 +25,30 @@ struct SkyCarrierSpot {
     float yaw;
 };
 
+// Twin gun turret: where its house turns, its uniform scale and its heading at rest in degrees. A
+// hanging one is under the belly, upside down.
+struct SkyCarrierTurret {
+    float x;
+    float y;
+    float z;
+    float scale;
+    float yaw;
+    bool hangs;
+};
+
+// Squadron emblem: a decal on a plate of the hull, its direction in degrees, half its size and half
+// the depth of its box.
+struct SkyCarrierEmblem {
+    float x;
+    float y;
+    float z;
+    float pitch;
+    float yaw;
+    float roll;
+    float extent;
+    float depth;
+};
+
 struct SkyCarrierOffset {
     float x;
     float y;
@@ -31,16 +56,16 @@ struct SkyCarrierOffset {
 };
 
 inline constexpr SkyCarrierFan SkyCarrierFans[] = {
-    {500.0f, -3250.0f, -159.17f, -811.45f, 0.6754f},
-    {500.0f, 3250.0f, -159.17f, -811.45f, 0.6754f},
-    {-1550.0f, -3460.0f, -233.0f, -807.8f, 1.0131f},
-    {-1550.0f, 3460.0f, -233.0f, -807.8f, 1.0131f},
-    {-3950.0f, -3540.0f, -237.0f, -789.4f, 1.0131f},
-    {-3950.0f, 3540.0f, -237.0f, -789.4f, 1.0131f},
-    {-6050.0f, -3460.0f, -169.67f, -613.75f, 0.6754f},
-    {-6050.0f, 3460.0f, -169.67f, -613.75f, 0.6754f},
-    {8400.0f, -1100.0f, -71.25f, -996.41f, 0.3799f},
-    {8400.0f, 1100.0f, -71.25f, -996.41f, 0.3799f},
+    {500.0f, -3250.0f, -159.17f, -1038.12f, 0.6754f, 0.6446f},
+    {500.0f, 3250.0f, -159.17f, -1038.12f, 0.6754f, 0.6446f},
+    {-1550.0f, -3460.0f, -233.0f, -1147.8f, 1.0131f, 0.9669f},
+    {-1550.0f, 3460.0f, -233.0f, -1147.8f, 1.0131f, 0.9669f},
+    {-3950.0f, -3540.0f, -237.0f, -1129.4f, 1.0131f, 0.9669f},
+    {-3950.0f, 3540.0f, -237.0f, -1129.4f, 1.0131f, 0.9669f},
+    {-6050.0f, -3460.0f, -169.67f, -840.41f, 0.6754f, 0.6446f},
+    {-6050.0f, 3460.0f, -169.67f, -840.41f, 0.6754f, 0.6446f},
+    {8400.0f, -1100.0f, -71.25f, -1123.91f, 0.3799f, 0.3626f},
+    {8400.0f, 1100.0f, -71.25f, -1123.91f, 0.3799f, 0.3626f},
 };
 
 inline constexpr SkyCarrierSpot SkyCarrierParkedFighters[] = {
@@ -68,6 +93,44 @@ inline constexpr SkyCarrierSpot SkyCarrierParkedStrikeDrones[] = {
     {-3350.0f, -280.0f, 0.0f, 0.0f, 5.0f},
 };
 
+inline constexpr SkyCarrierTurret SkyCarrierTurrets[] = {
+    {2000.0f, -2940.0f, -17.0f, 0.66f, -5.73f, false},
+    {-7000.0f, -2760.0f, -8.0f, 0.5f, -162.81f, false},
+    {6800.0f, -1140.0f, -1291.62f, 0.8f, -3.44f, true},
+    {-800.0f, -2100.0f, -1210.0f, 0.78f, -20.05f, true},
+    {-6800.0f, -1140.0f, -1181.38f, 0.66f, -165.68f, true},
+    {4000.0f, -2300.0f, -877.19f, 0.26f, -45.84f, true},
+    {-3600.0f, -2200.0f, -1160.0f, 0.26f, -45.84f, true},
+    {-6200.0f, -2200.0f, -929.27f, 0.26f, -45.84f, true},
+    {4000.0f, -2440.0f, 0.0f, 0.28f, -51.57f, false},
+    {-4000.0f, -2440.0f, 0.0f, 0.28f, -51.57f, false},
+    {-7000.0f, -4050.0f, -86.0f, 0.28f, -51.57f, false},
+    {2000.0f, 2940.0f, -17.0f, 0.66f, 5.73f, false},
+    {-7000.0f, 2760.0f, -8.0f, 0.5f, -197.19f, false},
+    {6800.0f, 1140.0f, -1291.62f, 0.8f, 3.44f, true},
+    {-800.0f, 2100.0f, -1210.0f, 0.78f, 20.05f, true},
+    {-6800.0f, 1140.0f, -1181.38f, 0.66f, -194.32f, true},
+    {4000.0f, 2300.0f, -877.19f, 0.26f, 45.84f, true},
+    {-3600.0f, 2200.0f, -1160.0f, 0.26f, 45.84f, true},
+    {-6200.0f, 2200.0f, -929.27f, 0.26f, 45.84f, true},
+    {4000.0f, 2440.0f, 0.0f, 0.28f, 51.57f, false},
+    {-4000.0f, 2440.0f, 0.0f, 0.28f, 51.57f, false},
+    {-7000.0f, 4050.0f, -86.0f, 0.28f, 51.57f, false},
+};
+
+inline constexpr SkyCarrierEmblem SkyCarrierEmblems[] = {
+    {-7050.0f, -2661.4f, 1450.0f, 10.89f, 90.12f, 90.02f, 550.0f, 30.0f},
+    {-7050.0f, 2661.4f, 1450.0f, 10.89f, -90.12f, 89.98f, 550.0f, 30.0f},
+    {-6600.0f, -2333.1f, 780.0f, -14.12f, -90.12f, 90.03f, 425.0f, 30.0f},
+    {-6600.0f, 2333.1f, 780.0f, -14.12f, 90.12f, 89.97f, 425.0f, 30.0f},
+    {-4300.0f, -4862.1f, -690.0f, -9.15f, 90.0f, 90.0f, 280.0f, 30.0f},
+    {-4300.0f, 4862.1f, -690.0f, -9.15f, -90.0f, 90.0f, 280.0f, 30.0f},
+    {4050.0f, 0.0f, 0.0f, -90.0f, 0.0f, 90.0f, 540.0f, 30.0f},
+};
+
+// The barrels tilt about this point of the turret house, before its scale.
+inline constexpr SkyCarrierOffset SkyCarrierTurretTrunnion = {340.0f, 0.0f, 215.0f};
+
 // Main drive nozzles of the ship and of a fighter, where the flames start.
 inline constexpr SkyCarrierOffset SkyCarrierMainNozzles[] = {
     {-9652.73f, -420.0f, -500.0f}, {-9652.73f, 420.0f, -500.0f},  {-9975.71f, -1160.0f, -500.0f},
@@ -81,8 +144,8 @@ inline constexpr SkyCarrierOffset SkyCarrierFighterNozzles[] = {
 
 // Lift fans and nozzles of an assault lifter, and the eyes of its left pilot, in its own space.
 inline constexpr SkyCarrierFan SkyCarrierLifterFans[] = {
-    {-95.0f, -410.0f, 362.72f, 340.88f, 0.1998f},
-    {-95.0f, 410.0f, 362.72f, 340.88f, 0.1998f},
+    {-95.0f, -410.0f, 362.72f, 340.88f, 0.1998f, 0.1998f},
+    {-95.0f, 410.0f, 362.72f, 340.88f, 0.1998f, 0.1998f},
 };
 
 inline constexpr SkyCarrierOffset SkyCarrierLifterNozzles[] = {

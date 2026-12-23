@@ -450,6 +450,7 @@ bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::Re
             captureWidth_ = width_;
             captureHeight_ = height_;
             ++stats_.captures;
+            WriteVideoFrame(pixels);
         } else {
             // 앞 프레임의 화면이 남아 있으면 그것이 capture로 저장되므로 실패를 드러낸다.
             Log::Error(LogSandboxScreen, "The screen capture could not be read back: {Error}",
@@ -458,6 +459,35 @@ bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::Re
     }
 
     return true;
+}
+
+Result<void> ScreenRenderer::OpenVideo(const char* path) noexcept {
+    return video_.Open(path, platform::FileOpenMode::CreateAlways)
+               ? Result<void>::Success()
+               : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+void ScreenRenderer::WriteVideoFrame(const Array<uint8>& pixels) noexcept {
+    if (!video_.IsOpen() || videoFailed_) {
+        return;
+    }
+
+    if (videoFrames_ == 0) {
+        videoWidth_ = width_;
+        videoHeight_ = height_;
+    }
+
+    // 인코더는 프레임 크기 하나만 안다.
+    const bool sameSize = videoWidth_ == width_ && videoHeight_ == height_;
+    if (!sameSize || !video_.WriteAll(pixels.Data(), pixels.Size()).status) {
+        videoFailed_ = true;
+        Log::Error(LogSandboxScreen,
+                   "Video frame {Frame} could not be written ({Width}x{Height}, same size {Same})",
+                   videoFrames_, width_, height_, sameSize);
+        return;
+    }
+
+    ++videoFrames_;
 }
 
 // 텍스처 표시 view를 그린다(장면 대신 — 18.5절 6항).

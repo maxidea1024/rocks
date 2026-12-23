@@ -108,6 +108,16 @@ public:
         return Pin{node, 0};
     }
 
+    // 기타 앰프처럼 세게 밀어 일그러뜨린다.
+    Pin Distort(Pin in, float amount) noexcept {
+        constexpr int32 HyperbolicTangent = 2;
+        const uint32 node = Node("Sound.WaveShaper");
+        Connect(in, node, 0);
+        Set(node, 1, amount);
+        (void)builder_.SetDefault(node, 4, SoundValue::Int(HyperbolicTangent));
+        return Pin{node, 0};
+    }
+
     // 소리 × 소리다.
     Pin Shape(Pin a, Pin b) noexcept {
         return Pair("Sound.Multiply.Audio", a, b);
@@ -373,6 +383,41 @@ Result<SoundSourceRef> MakeCockpit(Allocator& allocator) noexcept {
     return graph.Finish("cockpit", Span<const Pin>(out), SoundPlayable{});
 }
 
+Result<SoundSourceRef> MakeBlast(Allocator& allocator) noexcept {
+    using audio::BiquadType;
+    // 화음의 으뜸음(Hz)이다: 배경음악과 같은 레(D) 음이다. 좌우가 조금 어긋나 넓게 들린다.
+    constexpr float Root = 146.83f;
+    constexpr float Spread[] = {1.0f, 1.006f};
+    GraphSketch graph(allocator);
+    const Pin hit = graph.Parameter(SkyCarrierBlastHit, 0.0f);
+    const Pin tail = graph.Parameter(SkyCarrierBlastTail, 0.0f);
+    const Pin root =
+        graph.Scale(graph.SemitoneRatio(graph.Parameter(SkyCarrierBlastStep, 0.0f)), Root);
+    // 큰북처럼 음이 뚝 떨어지는 충격이다.
+    const Pin boom =
+        graph.Gain(graph.Tone(SineShape, graph.Map(hit, 41.0f, 170.0f)), graph.Scale(tail, tail));
+    const Pin snap = graph.Scale(hit, hit);
+    Pin out[2];
+    for (usize side = 0; side < 2; ++side) {
+        const Pin crack = graph.Gain(
+            graph.Filter(graph.Noise(WhiteColor), BiquadType::Highpass, 1400.0f, 1.4f), snap);
+        const Pin tear = graph.Gain(graph.Filter(graph.Noise(WhiteColor), BiquadType::Bandpass,
+                                                 graph.Map(tail, 280.0f, 3600.0f), 1.8f),
+                                    tail);
+        const Pin low = graph.Scale(root, Spread[side]);
+        const Pin strings = graph.Mix({{graph.Tone(SawShape, low), 0.40f},
+                                       {graph.Tone(SawShape, graph.Scale(low, 1.0045f)), 0.30f},
+                                       {graph.Tone(SawShape, graph.Scale(low, 1.4983f)), 0.34f},
+                                       {graph.Tone(SawShape, graph.Scale(low, 2.0f)), 0.22f}});
+        const Pin chord = graph.Gain(graph.Filter(graph.Distort(strings, 5.0f), BiquadType::Lowpass,
+                                                  graph.Map(tail, 420.0f, 6500.0f), 1.3f),
+                                     tail);
+        out[side] = graph.Mix({{boom, 0.95f}, {crack, 0.45f}, {tear, 0.85f}, {chord, 0.40f}});
+    }
+
+    return graph.Finish("ring blast", Span<const Pin>(out), SoundPlayable{});
+}
+
 } // namespace
 
 Result<SkyCarrierSounds> MakeSkyCarrierSounds(Allocator& allocator) noexcept {
@@ -402,12 +447,18 @@ Result<SkyCarrierSounds> MakeSkyCarrierSounds(Allocator& allocator) noexcept {
         return Made::Failure(cockpit.Error());
     }
 
+    auto blast = MakeBlast(allocator);
+    if (!blast) {
+        return Made::Failure(blast.Error());
+    }
+
     SkyCarrierSounds sounds;
     sounds.fan = fan.Value();
     sounds.rotor = rotor.Value();
     sounds.jet = jet.Value();
     sounds.wind = wind.Value();
     sounds.cockpit = cockpit.Value();
+    sounds.blast = blast.Value();
     return Made::Success(sounds);
 }
 

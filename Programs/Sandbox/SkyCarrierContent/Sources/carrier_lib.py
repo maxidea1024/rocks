@@ -11,6 +11,7 @@ MATERIALS = {
     "HullDark":     ("Hull", 16, (0.150, 0.168, 0.188), 1, 1, None, 0),
     "HullAccent":   ("Hull", 16, (0.030, 0.170, 0.195), 1, 1, None, 0),
     "Deck":         ("Deck", 12, (0.50, 0.53, 0.55), 1, 1, None, 0),
+    "DuctRim":      ("Rim", None, (1.0, 1.0, 1.0), 1, 1, None, 0),            # unwrapped by Part.lathe
     "Mech":         ("Mech", 8, (0.30, 0.31, 0.33), 1, 1, None, 0),
     "PaintWhite":   (None, 1, (0.72, 0.73, 0.71), 0, 0.62, None, 0),
     "PaintAmber":   (None, 1, (0.80, 0.33, 0.02), 0, 0.58, None, 0),
@@ -38,7 +39,6 @@ MATERIALS = {
     "LifterSkin":   ("Lifter", None, (1.0, 1.0, 1.0), 1, 1, None, 0),
     "HudGreen":     (None, 1, (0.0, 0.0, 0.0), 0, 0.5, (0.16, 1.0, 0.36), 5),
     "CockpitDisplay": (None, 1, (0.01, 0.012, 0.014), 0, 0.18, (0.10, 0.55, 0.45), 1.2),
-    "HullEmblem":   (None, 1, (0.60, 0.585, 0.53), 0, 0.65, None, 0),         # picture and cut-out: make_emblem.py
     "DroneSkin":    ("Drone", 3, (0.225, 0.235, 0.235), 1, 1, None, 0),
     "DroneOlive":   ("Drone", 3, (0.150, 0.152, 0.120), 1, 1, None, 0),
     "DroneDark":    ("Drone", 3, (0.070, 0.074, 0.077), 1, 1, None, 0),
@@ -78,9 +78,6 @@ def material(name):
     if emissive:
         bsdf.inputs["Emission Color"].default_value = (*emissive, 1)
         bsdf.inputs["Emission Strength"].default_value = strength
-    if name == "HullEmblem":
-        node = nodes.new("ShaderNodeTexImage"); node.image = bpy.data.images.load(str(TEXTURES / "T_Emblem_BaseColor.png"), check_existing=True)
-        links.new(node.outputs["Color"], bsdf.inputs["Base Color"]); links.new(node.outputs["Alpha"], bsdf.inputs["Alpha"])
     if texture_set:
         def image(kind, colour):
             path = str(TEXTURES / f"T_{texture_set}_{kind}.png")
@@ -116,7 +113,7 @@ class Part:
     """A bmesh under construction. Faces carry material slots; UVs are box projected in metres."""
 
     def __init__(self, name):
-        self.name, self.bm, self.slots = name, bmesh.new(), []
+        self.name, self.bm, self.slots, self.unwrapped = name, bmesh.new(), [], {}
 
     def slot(self, mat):
         if mat not in self.slots:
@@ -186,14 +183,19 @@ class Part:
             f.material_index = self.slot(mat)
         return faces
 
-    def lathe(self, at, profile, mat, sides=64, closed=False):
-        """Revolves (radius, z) points about the vertical axis through at. Listed downwards, the wall faces outwards."""
+    def lathe(self, at, profile, mat, sides=64, closed=False, across=None, turns=8):
+        """Revolves (radius, z) points about the vertical axis through at. Listed downwards, the wall faces outwards.
+        across gives the texture V of every point (0 is the top of the image); U then repeats turns times round the ring."""
         rows = [[self.bm.verts.new((at[0] + r * math.cos(a), at[1] + r * math.sin(a), at[2] + z)) for a in (math.tau * i / sides for i in range(sides))] for r, z in profile]
         slot = self.slot(mat)
-        for a, b in zip(rows, rows[1:] + (rows[:1] if closed else [])):
+        for k, (a, b) in enumerate(zip(rows, rows[1:] + (rows[:1] if closed else []))):
             for i in range(sides):
                 j = (i + 1) % sides
-                self.bm.faces.new((a[i], b[i], b[j], a[j])).material_index = slot
+                f = self.bm.faces.new((a[i], b[i], b[j], a[j]))
+                f.material_index = slot
+                if across:
+                    u0, u1 = i * turns / sides, (i + 1) * turns / sides
+                    self.unwrapped[f] = {a[i]: (u0, 1 - across[k]), b[i]: (u0, 1 - across[k + 1]), b[j]: (u1, 1 - across[k + 1]), a[j]: (u1, 1 - across[k])}
 
     def loft(self, rings, pick, caps=True):
         """Skins closed rings of equal length. pick(centre, normal, segment) names the material."""
@@ -259,6 +261,21 @@ class Part:
                         f.normal_flip()
         return flipped
 
+    @staticmethod
+    def worn(face):
+        """True for the faces that lose their paint first: chamfers, much narrower than the faces on both sides."""
+        convex = [e.is_manifold and e.calc_face_angle_signed(0) > .26 for e in face.edges]
+        if len(convex) == 3:
+            return all(convex) and face.calc_area() < .01
+        if len(convex) != 4:
+            return False
+        for e, f in ((face.edges[i], face.edges[i + 2]) for i in (0, 1) if convex[i] and convex[i + 2]):
+            width = (e.verts[0].co + e.verts[1].co - f.verts[0].co - f.verts[1].co).length / 2
+            beside = [g.calc_area() / max(q.calc_length(), 1e-6) for q in (e, f) for g in q.link_faces if g is not face]
+            if width < .30 and width < .6 * min(beside):
+                return True
+        return False
+
     def build(self, collection="SkyCarrier", smooth_deg=None):
         bm = self.bm
         flipped = self.face_outwards()
@@ -270,7 +287,11 @@ class Part:
         for f in bm.faces:
             n, t = f.normal, tiles[f.material_index] or 1
             ax, ay, az = abs(n.x), abs(n.y), abs(n.z)
+            known = self.unwrapped.get(f)
             for loop in f.loops:
+                if known:
+                    loop[uv].uv = known[loop.vert]
+                    continue
                 p = loop.vert.co
                 if az >= ax and az >= ay:
                     w = (p.x, p.y if n.z > 0 else -p.y)
@@ -287,13 +308,22 @@ class Part:
         old = bpy.data.objects.get(self.name)
         if old:
             bpy.data.meshes.remove(old.data)
+        aged = collection in ("SkyCarrier", "Turrets")   # the ship keeps the edge wear of every corner in the grime's alpha
+        if aged:
+            layer = bm.loops.layers.float_color.new("Grime")
+            for f in bm.faces:
+                colour = (1, 1, 1, 0 if self.worn(f) else 1)
+                for loop in f.loops:
+                    loop[layer] = colour
         mesh = bpy.data.meshes.new(self.name)
         bm.to_mesh(mesh)
         bm.free()
         for m in self.slots:
             mesh.materials.append(material(m))
-        grime = mesh.color_attributes.new("Grime", "FLOAT_COLOR", "POINT")
-        grime.data.foreach_set("color", [1.0] * (4 * len(mesh.vertices)))
+        if not aged:
+            grime = mesh.color_attributes.new("Grime", "FLOAT_COLOR", "POINT")
+            grime.data.foreach_set("color", [1.0] * (4 * len(mesh.vertices)))
+        grime = mesh.color_attributes["Grime"]
         mesh.color_attributes.active_color = grime
         mesh.color_attributes.render_color_index = 0
         group = bpy.data.collections.get(collection)

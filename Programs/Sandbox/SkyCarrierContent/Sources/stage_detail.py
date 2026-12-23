@@ -4,6 +4,7 @@ Grime is computed from the finished shape, not painted by hand: rays find the cr
 rubber lies on the runways. It is stored as a vertex colour that multiplies the base colour.
 """
 import math, random
+import numpy as np
 import carrier_lib as lib
 import stage_airframe as ship
 from mathutils import Matrix, Vector
@@ -83,12 +84,7 @@ def duct_services():
             p.lathe(at, [(r * q - .05, top + .02), (r * q - .05, top + .16), (r * q + .05, top + .16), (r * q + .05, top + .02)], "HullDark", 72, True)
         for i in range(24):
             a = math.tau * (i + .5) / 24; c, sn = math.cos(a), math.sin(a)
-            p.cylinder((x + c * r * .28, y + sn * r * .28, top - .02), (x + c * r * 1.03, y + sn * r * 1.03, top + .10), .045 * max(k, .6), "BareMetal", sides=6)
-        for i in range(32):                                  # rim: warning plates and bolts
-            a = math.tau * i / 32; turn = Matrix.Rotation(a, 3, "Z"); c = turn @ Vector((r + 1.05 * k, 0, 0))
-            p.box((x + c.x, y + c.y, top + .62 * k), (.42 * k, .55 * k, .05), "PaintAmber" if i % 2 else "HullDark", .01, turn)
-            c = turn @ Vector((r + 1.55 * k, .3 * k, 0))
-            p.cylinder((x + c.x, y + c.y, top + .25 * k), (x + c.x, y + c.y, top + .42 * k), .09 * k, "BareMetal", sides=8)
+            p.cylinder((x + c * r * .28, y + sn * r * .28, top - .02), (x + c * (r + .45 * k), y + sn * (r + .45 * k), top + .42 * k), .045 * max(k, .6), "BareMetal", sides=6)
         for z, rr in ((low - .15 * k, .16 * k), (low + .28 * k, .10 * k)):   # ring mains round the shroud
             ring = [(r + 2.55 * k + rr * math.cos(t), z + rr * math.sin(t)) for t in (math.tau * -j / 8 for j in range(8))]
             p.lathe(at, ring, "BareMetal" if rr < .12 * k else "HullDark", 96, True)
@@ -176,8 +172,9 @@ def refine(ob):
     print("refined", ob.name, len(ob.data.polygons))
 
 
-def grime(objects):
-    """Generator: fills the Grime colour of every object in chunks, so the window stays responsive."""
+def grime(objects, place=Vector()):
+    """Generator: fills the Grime colour of every object in chunks, so the window stays responsive. place is where a part
+    modelled at the origin sits on the ship."""
     from mathutils import noise
     from mathutils.bvhtree import BVHTree
     verts, polys = [], []
@@ -199,7 +196,7 @@ def grime(objects):
                 d = tree.ray_cast(start, q @ f, reach)[3]
                 if d is not None:
                     hit += 1 - d / reach * .7
-            x, y, z = c; ay = abs(y)
+            x, y, z = c + place; ay = abs(y)
             d = .62 * (hit / len(fan)) ** 1.05
             d += .24 * max(0, noise.noise(Vector((x * .035, y * .9, z * .35)))) + .16 * max(0, noise.noise(Vector((x * .16, y * .16, z * .16 + 9))))
             d += .62 * min(1, max(0, (-80 - x) / 16)) * (.55 + .45 * noise.noise(Vector((x * .1, y * .7, z * .7))))
@@ -217,7 +214,12 @@ def grime(objects):
             n0 += 1
             if n0 % 25000 == 0:
                 yield
-        o.data.color_attributes["Grime"].data.foreach_set("color", colours)
+        layer = o.data.color_attributes["Grime"].data    # per corner: the alpha holds the edge wear of Part.build
+        corners, worn = np.empty(len(o.data.loops), np.int32), np.empty(4 * len(layer), np.float32)
+        o.data.loops.foreach_get("vertex_index", corners); layer.foreach_get("color", worn)
+        out = np.asarray(colours, np.float32).reshape(-1, 4)[corners]
+        out[:, 3] = worn[3::4]
+        layer.foreach_set("color", out.ravel())
         o.data.update()
     print("grime vertices", n0)
 
@@ -232,3 +234,5 @@ def steps():
         if o.name.rsplit("_", 1)[1] in ("Airframe", "Armour", "Bridge", "Edges"):
             refine(o); yield
     yield from grime(objects)
+    for o in bpy.data.collections["Turrets"].objects:
+        yield from grime([o], Vector((0, 30, -60)))

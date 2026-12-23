@@ -11,6 +11,7 @@
 #include "SandboxGame.h"
 #include "SandboxShaders.h"
 #include "SandboxGameHud.h"
+#include "SkyCarrierViewport.h"
 #include "SandboxInventory.h"
 #include "SandboxMenuScreens.h"
 #include "ScreenHost.h"
@@ -890,12 +891,12 @@ private:
 
 // 창 모드의 창을 만든다. 스플래시가 떠 있으면 숨긴 채 만든다(첫 프레임 뒤 보인다 — HostLoopBridge).
 // 실패는 Error를 남기고 그대로 돌려준다(호스트는 실패 코드로 끝난다).
-Result<UniquePtr<platform::Window>> CreateSandboxWindow(Allocator& allocator,
-                                                        bool visible) noexcept {
+Result<UniquePtr<platform::Window>>
+CreateSandboxWindow(Allocator& allocator, const EngineHostOptions& options, bool visible) noexcept {
     platform::WindowDesc desc;
     desc.title = "Rocks Sandbox";
-    desc.width = WindowWidth;
-    desc.height = WindowHeight;
+    desc.width = options.windowWidth;
+    desc.height = options.windowHeight;
     desc.visible = visible;
     platform::WindowCreateReport report;
     auto window = platform::Window::Create(allocator, desc, &report);
@@ -1261,12 +1262,21 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     UniquePtr<ui::UiAssetBrushes> uiBrushes;
     UniquePtr<RenderSceneConnection> sceneConnection;
     if (options.window) {
-        auto created = CreateSandboxWindow(allocator, splash == nullptr);
+        auto created = CreateSandboxWindow(allocator, options, splash == nullptr);
         if (!created) {
             return 1;
         }
 
         window = Move(created.Value());
+        if (options.fullscreen) {
+            if (auto covered = window->SetWindowMode(platform::WindowMode::WindowedFullscreen);
+                !covered) {
+                Log::Error(LogSandboxHost, "The window could not cover the screen: {Error}",
+                           ErrorCodeName(covered.Error()));
+                return 1;
+            }
+        }
+
         gamepads = CreateSandboxGamepads(allocator);
     }
 
@@ -1312,8 +1322,10 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     hookOptions.shaderStep = shaderStepDeclared ? &shaderStep : nullptr;
     hookOptions.captureAudioPath = options.captureAudioPath;
     hookOptions.captureAudioSeconds = options.captureAudioSeconds;
-    const bool capturing = options.capturePath != nullptr;
-    if (capturing) {
+    const bool capturing = options.capturePath != nullptr || options.captureVideoPath != nullptr;
+    if (options.captureVideoPath != nullptr) {
+        hookOptions.captureAtFrame = options.captureFrame != 0 ? options.captureFrame : 1;
+    } else if (capturing) {
         hookOptions.captureAtFrame =
             options.captureFrame != 0 ? options.captureFrame
                                       : (options.frames > 1 ? options.frames - 1 : options.frames);
@@ -1363,8 +1375,9 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     config.modules = &modules;
     config.maxFrames = options.frames;
     config.settings = &settings;
-    config.fixedFrameDeltaSeconds =
-        options.window && !options.fixedFrameDelta ? 0.0 : HeadlessFrameSeconds;
+    config.fixedFrameDeltaSeconds = options.window && !options.fixedFrameDelta ? 0.0
+                                    : options.fixedFrameDelta ? 1.0 / options.fixedFrameRate
+                                                              : HeadlessFrameSeconds;
     config.registerTypes = &RegisterSandboxEngineHostTypes;
     config.subsystems = engineCook || sourceMode ? Span<const EngineSubsystemType>(withAssets)
                                                  : Span<const EngineSubsystemType>(audioOnly);
@@ -1463,6 +1476,12 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                 host.Value()->Start(*window, render::RenderLaneMode::Thread, bridge.LanePump())) {
                 screenHost = Move(host.Value());
                 bridge.AttachScreen(screenHost.Get());
+                if (options.captureVideoPath != nullptr) {
+                    if (auto opened = screenHost->OpenVideo(options.captureVideoPath); !opened) {
+                        Log::Error(LogSandboxHost, "The video output could not be opened: {Path}",
+                                   StringView(options.captureVideoPath));
+                    }
+                }
             }
 
             // 쿠킹 텍스처를 요청한다(패키지 공개 뒤 프레임 끝에 올린다 — 6.5절 "업로드").
@@ -1604,12 +1623,16 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     // 글꼴은 HUD 뒤에 부수고 렌더 lane을 멈추기(엔진 Shutdown) 전에 부순다.
     UniquePtr<SandboxFonts> fonts;
     UniquePtr<SandboxGameHud> hud;
+    // HUD가 없는 공중 항모 데모의 게임 viewport다(SkyCarrierHud가 전체 화면 층에 붙는다).
+    UniquePtr<SkyCarrierViewport> carrierViewport;
     // HUD와 글꼴을 놓는다(HUD의 Element가 셰이퍼를 쓰므로 HUD가 먼저다).
     const auto releaseHud = [&]() noexcept {
         if (hud) {
             hud->Hide();
             hud.Reset();
         }
+
+        carrierViewport.Reset();
 
         if (screenHost) {
             screenHost->AttachFonts(nullptr);
@@ -1685,6 +1708,26 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         }
     }
 
+    // 데모 화면 글자는 덤이 아니라 데모의 일부다: capture에도 보이고, 못 만들면 실패다.
+    if (screenHost && !hud && options.showcase == SandboxShowcase::SkyCarrier) {
+        auto made = UniquePtr<SkyCarrierViewport>::TryMake(allocator, allocator, *window);
+        auto shown = made ? made.Value()->Show(engine, *screenHost, uiBrushes.Get())
+                          : Result<void>::Failure(made.Error());
+        if (!shown) {
+            Log::Error(LogSandboxHost, "The sky carrier viewport could not be made: {Error}",
+                       ErrorCodeName(shown.Error()));
+            if (made) {
+                made.Value().Reset();
+            }
+
+            releaseHud();
+            (void)engine.Shutdown();
+            return 1;
+        }
+
+        carrierViewport = Move(made.Value());
+    }
+
     // `--inventory`: 첫 프레임 전에 연다(원인은 OpenInventory가 남긴다).
     if (options.inventory && (!hud || !hud->OpenInventory())) {
         releaseHud();
@@ -1721,8 +1764,23 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         exitCode = 1;
     }
 
-    if (capturing && !WriteScreenCapture(allocator, screenHost.Get(), options.capturePath)) {
+    if (options.capturePath != nullptr &&
+        !WriteScreenCapture(allocator, screenHost.Get(), options.capturePath)) {
         exitCode = 1;
+    }
+
+    if (options.captureVideoPath != nullptr) {
+        const uint64 written = screenHost ? screenHost->Renderer().VideoFrames() : 0;
+        if (written == 0) {
+            Log::Error(LogSandboxHost, "The video was not written completely: {Path}",
+                       StringView(options.captureVideoPath));
+            exitCode = 1;
+        } else {
+            Log::Info(LogSandboxHost, "Video written: {Path} ({Frames} frames of {Width}x{Height})",
+                      StringView(options.captureVideoPath), written,
+                      screenHost->Renderer().CaptureWidth(),
+                      screenHost->Renderer().CaptureHeight());
+        }
     }
 
     if (options.captureAudioPath != nullptr && !bridge.AudioCaptured()) {

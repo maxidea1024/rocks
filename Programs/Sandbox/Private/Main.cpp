@@ -55,11 +55,16 @@
 //                                  않는다(capture가 사람 입력에 흔들리지 않게)
 //                                  --fixed-frame-delta는 시험용으로 창 모드도 고정 프레임
 //                                  시간(1/60초)으로 돈다(자동 노출·Time 머티리얼이 프레임 수로만
-//                                  정해진다)
+//                                  정해진다). --fixed-frame-rate N은 초당 N장으로 돈다
 //                                  --resize-at-frame N은 시험용으로 N번째 프레임에 창 client
 //                                  크기를 1000×600으로 바꾼다
 //                                  --capture-audio <wav> --capture-audio-seconds N은 엔진의 최종
 //                                  소리를 N초 녹음해 쓰고 끝낸다(--window 필요, 실제 시간)
+//                                  --capture-video <path>는 --capture-frame N(기본 1)부터
+//                                  --frames까지 화면을 RGBA8로 이어 쓴다(--fixed-frame-delta 필요 —
+//                                  초당 60장)
+//                                  --fullscreen은 테두리 없이 화면 전체를 쓰고, --window-size
+//                                  <W>x<H>는 창 안쪽의 크기다(기본 1280x720)
 //                                  --camera-path <rotate|fast|cut|cut-reference>는 시험용으로 장면
 //                                  카메라를 제출 프레임 번호로 움직인다(Docs/Design/Renderer 29.9절
 //                                  RS6d3 — TAA 시퀀스)
@@ -159,6 +164,7 @@ int Usage() noexcept {
             "--engine [--window] [--frames N] "
             "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] "
             "[--no-render] [--no-splash] [--ignore-input] [--fixed-frame-delta] [--hud] "
+            "[--fixed-frame-rate N] "
             "[--inventory] [--hud-only] "
             "[--hud-ui-only-until-frame N] [--inject-key-at-frame N]... "
             "[--inject-pad-after-hud-ready N:<South|East|DPadDown|Start|...>]... "
@@ -167,6 +173,7 @@ int Usage() noexcept {
             "[--capture <png> [--capture-frame N | --capture-after-supply K | "
             "--capture-after-hud-ready K]] "
             "[--capture-audio <wav> --capture-audio-seconds N] "
+            "[--capture-video <path> [--capture-frame N]] [--fullscreen] [--window-size <W>x<H>] "
             "[--export-sparks-dictionary <path>] "
             "[--camera-path rotate|fast|cut|cut-reference] "
             "[--showcase materials|sky-carrier [--showcase-tour "
@@ -197,6 +204,9 @@ constexpr DefaultSetting SkyCarrierSettings[] = {
     // 2로는 표본이 몇 개뿐이고 갑판에 얼룩이 진다.
     {"--set=render.volumetric_cloud.sample_min_count=",
      "--set=render.volumetric_cloud.sample_min_count=64"},
+    // 기본값(자동)은 1080p 화면을 73% 크기로 그려 늘린다. 이 데모는 가는 구조물이 많아 그대로
+    // 그린다.
+    {"--set=render.screen_percentage=", "--set=render.screen_percentage=100"},
 };
 // 에디터 에셋 소스 모드 인자의 앞부분이다(뒤가 프로젝트 디렉터리).
 constexpr StringView EditorSourcePrefix = "--editor-source=";
@@ -214,6 +224,9 @@ static_assert(sizeof(PadInjectionButtonNames) / sizeof(PadInjectionButtonNames[0
 bool Is(StringView argument, const char* text) noexcept {
     return argument == StringView(text);
 }
+
+// --fixed-frame-rate의 상한이다.
+constexpr rocks::uint64 MaxFixedFrameRate = 1000;
 
 // 1 이상 10진 정수만 받는다.
 bool ParseFrames(StringView text, rocks::uint64& frames) noexcept {
@@ -233,6 +246,22 @@ bool ParseFrames(StringView text, rocks::uint64& frames) noexcept {
 
     frames = value;
     return value != 0;
+}
+
+// `<너비>x<높이>`를 읽는다. 각각 1–16384다.
+bool ParseSize(StringView text, rocks::uint32& width, rocks::uint32& height) noexcept {
+    constexpr rocks::uint64 MaxSide = 16384;
+    const rocks::usize cross = text.Find("x", rocks::StringComparison::CaseSensitive);
+    rocks::uint64 sides[2] = {};
+    if (cross == StringView::NotFound || !ParseFrames(text.SliceBytes(0, cross), sides[0]) ||
+        !ParseFrames(text.SliceBytes(cross + 1, text.ByteCount() - cross - 1), sides[1]) ||
+        sides[0] > MaxSide || sides[1] > MaxSide) {
+        return false;
+    }
+
+    width = static_cast<rocks::uint32>(sides[0]);
+    height = static_cast<rocks::uint32>(sides[1]);
+    return true;
 }
 
 // `N:<단추>`를 읽는다(N은 ParseFrames 규칙, 단추는 PadInjectionButtonNames 중 하나).
@@ -322,6 +351,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     bool hudSelfTest = false;
     bool previewGiven = false;
     bool skyGiven = false;
+    rocks::uint64 frameRate = 0;
     rocks::uint64 toneSeconds = sandbox::DefaultAudioToneSeconds;
     for (rocks::usize index = 0; index < arguments.Size(); ++index) {
         const StringView argument = arguments[index];
@@ -372,6 +402,12 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             options.inventory = true;
         } else if (Is(argument, "--fixed-frame-delta")) {
             options.fixedFrameDelta = true;
+        } else if (Is(argument, "--fixed-frame-rate") && hasValue &&
+                   ParseFrames(arguments[index + 1], frameRate) && frameRate > 0 &&
+                   frameRate <= MaxFixedFrameRate) {
+            options.fixedFrameDelta = true;
+            options.fixedFrameRate = static_cast<rocks::uint32>(frameRate);
+            ++index;
         } else if (Is(argument, "--showcase-tour")) {
             options.showcaseTour = true;
         } else if (Is(argument, "--showcase-tour-start") && hasValue &&
@@ -469,6 +505,13 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             options.capturePath = arguments[++index].Data();
         } else if (Is(argument, "--capture-audio") && hasValue) {
             options.captureAudioPath = arguments[++index].Data();
+        } else if (Is(argument, "--capture-video") && hasValue) {
+            options.captureVideoPath = arguments[++index].Data();
+        } else if (Is(argument, "--fullscreen")) {
+            options.fullscreen = true;
+        } else if (Is(argument, "--window-size") && hasValue &&
+                   ParseSize(arguments[index + 1], options.windowWidth, options.windowHeight)) {
+            ++index;
         } else if (Is(argument, "--capture-audio-seconds") && hasValue &&
                    ParseFrames(arguments[index + 1], options.captureAudioSeconds)) {
             ++index;
@@ -558,6 +601,17 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     if ((options.captureAudioPath != nullptr) != (options.captureAudioSeconds != 0) ||
         (options.captureAudioPath != nullptr &&
          (!engine || !options.window || options.fixedFrameDelta))) {
+        return Usage();
+    }
+
+    // 영상은 고정 프레임 시간으로 끝이 있는 창 실행에서만 쓰고, 한 장 캡처와 같이 줄 수 없다.
+    if (options.captureVideoPath != nullptr &&
+        (!engine || !options.window || !options.render || !options.fixedFrameDelta ||
+         !framesGiven || options.capturePath != nullptr)) {
+        return Usage();
+    }
+
+    if (options.fullscreen && (!engine || !options.window)) {
         return Usage();
     }
 

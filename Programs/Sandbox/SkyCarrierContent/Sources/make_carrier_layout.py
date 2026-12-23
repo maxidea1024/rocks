@@ -15,6 +15,7 @@ sys.dont_write_bytecode = True
 
 import stage_airframe as ship
 import stage_drones as drones
+import stage_emblem as emblem
 import stage_fighter as fighter
 import stage_lifter as lifter
 
@@ -46,17 +47,32 @@ def parked_fighter(x, y, heading):
     return f"{point(x, y, -MAIN_WHEEL_X * math.tan(pitch) - SETTLE)}, {number(math.degrees(pitch))}, {number(-heading)}"
 
 
+def emblem_row(middle, size, depth, along, up):
+    """Decal space: X looks into the plate, Z is the right and Y the bottom of the picture. Pitch, yaw and roll as in the engine."""
+    engine = lambda v: (v[0], -v[1], v[2])
+    dot = lambda a, b: sum(p * q for p, q in zip(a, b))
+    x, y = engine(along), tuple(-c for c in engine(up))
+    z = (x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0])
+    upright = math.hypot(x[0], x[1])
+    yaw = math.atan2(x[1], x[0]) if upright > 1e-4 else 0.0
+    side = (-math.sin(yaw), math.cos(yaw), 0.0)
+    angles = math.atan2(x[2], upright), yaw, math.atan2(dot(z, side), dot(y, side))
+    return ", ".join([point(*middle)] + [number(math.degrees(a)) for a in angles] + [number(size * 50), number(depth * 100)])
+
+
 def main():
     fans = []
     for x, y, r in ship.FANS:
-        upper, lower, size = ship.rotor_levels(x, y, r)
+        upper, lower, size, lower_size = ship.rotor_levels(x, y, r)
         for side in (1, -1):
-            fans.append(f"{point(x, side * y, upper)}, {number(lower * 100)}, {size:.4f}f")
+            fans.append(f"{point(x, side * y, upper)}, {number(lower * 100)}, {size:.4f}f, {lower_size:.4f}f")
     parked = [parked_fighter(*spot) for spot in fighter.PARKED]
     recon = [f"{point(x, y, -SETTLE)}, 0.0f, {number(-a)}" for x, y, z, a in drones.RECON_AT if z == 0]
     strike = [f"{point(x, y, 0)}, 0.0f, {number(-a)}" for x, y, z, a in drones.STRIKE_AT if z == 0]
     lifters = [f"{point(x, y, -SETTLE)}, 0.0f, {number(-a)}" for x, y, a in lifter.PARKED]
-    lifter_fans = [f"{point(x, side * y, lifter.FAN_UPPER)}, {number(lifter.FAN_LOWER * 100)}, {r / 7 * .985:.4f}f" for x, y, r in lifter.FANS for side in (1, -1)]
+    lifter_fans = [f"{point(x, side * y, lifter.FAN_UPPER)}, {number(lifter.FAN_LOWER * 100)}, {r / 7 * .985:.4f}f, {r / 7 * .985:.4f}f" for x, y, r in lifter.FANS for side in (1, -1)]
+    turrets = [f"{point(x, y, z)}, {number(size)}, {number(-math.degrees(heading))}, {'true' if up < 0 else 'false'}" for x, y, z, up, size, heading in ship.TURRETS]
+    emblems = [emblem_row(*place) for place in emblem.PLACES]
     nozzles = [point(x, side * y, z) for x, y, z in ship.main_nozzles() for side in (1, -1)]
     text = f"""#pragma once
 
@@ -66,13 +82,14 @@ def main():
 
 namespace sandbox {{
 
-// One lift duct: both rotors share the axis and the uniform scale, and turn against each other.
+// One lift duct: both rotors share the axis and turn against each other. The scales are uniform.
 struct SkyCarrierFan {{
     float x;
     float y;
     float upperZ;
     float lowerZ;
-    float scale;
+    float upperScale;
+    float lowerScale;
 }};
 
 // Origin of an aircraft on the deck, its pitch and its heading in degrees.
@@ -82,6 +99,29 @@ struct SkyCarrierSpot {{
     float z;
     float pitch;
     float yaw;
+}};
+
+// Twin gun turret: where its house turns, its uniform scale and its heading at rest in degrees. A hanging one is under
+// the belly, upside down.
+struct SkyCarrierTurret {{
+    float x;
+    float y;
+    float z;
+    float scale;
+    float yaw;
+    bool hangs;
+}};
+
+// Squadron emblem: a decal on a plate of the hull, its direction in degrees, half its size and half the depth of its box.
+struct SkyCarrierEmblem {{
+    float x;
+    float y;
+    float z;
+    float pitch;
+    float yaw;
+    float roll;
+    float extent;
+    float depth;
 }};
 
 struct SkyCarrierOffset {{
@@ -95,6 +135,11 @@ struct SkyCarrierOffset {{
 {table("SkyCarrierSpot", "SkyCarrierParkedLifters", lifters)}
 {table("SkyCarrierSpot", "SkyCarrierParkedReconDrones", recon)}
 {table("SkyCarrierSpot", "SkyCarrierParkedStrikeDrones", strike)}
+{table("SkyCarrierTurret", "SkyCarrierTurrets", turrets)}
+{table("SkyCarrierEmblem", "SkyCarrierEmblems", emblems)}
+// The barrels tilt about this point of the turret house, before its scale.
+inline constexpr SkyCarrierOffset SkyCarrierTurretTrunnion = {{{point(*ship.TRUNNION)}}};
+
 // Main drive nozzles of the ship and of a fighter, where the flames start.
 {table("SkyCarrierOffset", "SkyCarrierMainNozzles", nozzles)}
 {table("SkyCarrierOffset", "SkyCarrierFighterNozzles", [point(-7.15, y, 1.955) for y in (-.74, .74)])}

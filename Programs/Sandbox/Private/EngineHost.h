@@ -67,6 +67,9 @@ struct EngineHostOptions {
     // 시험용: 창 모드도 실제 시간 대신 고정 프레임 시간(1/60초)으로 돈다(`--fixed-frame-delta` —
     // 자동 노출·Time 머티리얼이 프레임 수로만 정해져 capture가 기계 속도에 흔들리지 않게).
     bool fixedFrameDelta = false;
+    // 고정 프레임 시간의 초당 장수다(`--fixed-frame-rate <N>`). 느린 기계에서 보이는 결함을 그
+    // 속도로 되풀이해 볼 때 낮춘다.
+    rocks::uint32 fixedFrameRate = 60;
     // Engine branch 설정 파일(JSON)이다. 엔진 층 파일 다음 Project 층으로 읽는다(log.*는 "Settings"
     // 섹션). null이면 읽지 않는다.
     const char* configPath = nullptr;
@@ -108,6 +111,16 @@ struct EngineHostOptions {
     // --capture-audio-seconds N` — AudioEngineSubsystem::StartOutputCapture). 오디오 장치가
     // 준비되면 시작하고 파일을 쓴 뒤 엔진을 끝낸다. 시작하지 못했거나 그 전에 끝나면 실행 실패다.
     const char* captureAudioPath = nullptr;
+    // captureFrame 번째 프레임(기본 1)부터 마지막 프레임까지 창 화면을 이어 쓸 파일의
+    // 경로다(`--capture-video <path>`). 머리말 없는 RGBA8(위 행부터)이라 1080p 1초가 약 0.5 GB이고
+    // 인코더가 창 크기를 따로 받는다. fixedFrameDelta와 함께 쓰므로 그리는 속도와 상관없이 초당
+    // 60장이다.
+    const char* captureVideoPath = nullptr;
+    // 테두리 없이 화면 전체를 쓴다(`--fullscreen`).
+    bool fullscreen = false;
+    // 창 안쪽의 크기(픽셀)다(`--window-size <너비>x<높이>`).
+    rocks::uint32 windowWidth = 1280;
+    rocks::uint32 windowHeight = 720;
     rocks::uint64 captureAudioSeconds = 0;
     // 0이면 frames − 1번째 프레임이다(`--capture-frame N`).
     rocks::uint64 captureFrame = 0;

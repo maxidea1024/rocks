@@ -1,5 +1,6 @@
 #include "SkyCarrierSound.h"
 
+#include "SkyCarrierCourse.h"
 #include "SkyCarrierSortie.h"
 #include "SkyCarrierTour.h"
 
@@ -48,6 +49,15 @@ constexpr double CruisePower = 0.85;
 constexpr double WindVolume = 1.9;
 constexpr double WindInCockpit = 0.15;
 constexpr double CockpitVolume = 0.9;
+// 링 코스에서 카메라가 바짝 쫓는 기체는 이만큼 줄여 종소리와 바람을 남긴다(거리는 cm).
+constexpr double ChaseLevel = 0.42;
+constexpr double ChaseDistance = 6000.0;
+// 링을 뚫는 굉음이다: 음량, 충격과 여운이 사라지는 빠르기(초), 링마다 오르는 화음(반음, D 단조).
+constexpr double BlastVolume = 1.0;
+constexpr double BlastHitDecay = 0.10;
+constexpr double BlastTailDecay = 0.62;
+constexpr float BlastSteps[SkyCarrierCourseRings] = {0.0f, 3.0f,  5.0f,  7.0f, 0.0f,
+                                                     7.0f, 10.0f, 12.0f, 7.0f, 12.0f};
 // 이보다 작은 변화는 보내지 않는다.
 constexpr float SendTolerance = 0.002f;
 
@@ -122,16 +132,21 @@ void SkyCarrierSound::Start(const SkyCarrierSounds& sounds) noexcept {
     windOptions.volume = 0.0f;
     rocks::PlayOptions cockpitOptions;
     cockpitOptions.volume = 0.0f;
+    rocks::PlayOptions blastOptions;
+    blastOptions.volume = 0.0f;
     auto wind = audio.Play2D(sounds.wind, rocks::Move(windOptions));
     auto cockpit = audio.Play2D(sounds.cockpit, rocks::Move(cockpitOptions));
-    if (!wind || !cockpit) {
-        Report("play the wind", !wind ? wind.Error() : cockpit.Error());
+    auto blast = audio.Play2D(sounds.blast, rocks::Move(blastOptions));
+    if (!wind || !cockpit || !blast) {
+        Report("play the wind", !wind ? wind.Error() : !cockpit ? cockpit.Error() : blast.Error());
         return;
     }
 
     wind_.playback = wind.Value();
     cockpit_.playback = cockpit.Value();
-    rocks::Log::Info(LogSkyCarrierSound, "Sky carrier demo sound: {Count} sources and two beds",
+    blast_.playback = blast.Value();
+    rocks::Log::Info(LogSkyCarrierSound,
+                     "Sky carrier demo sound: {Count} sources, two beds and a ring blast",
                      emitters_.Size());
 }
 
@@ -150,6 +165,7 @@ void SkyCarrierSound::OnDestroy(rocks::EndPlayReason) noexcept {
         if (wind_.playback.IsValid()) {
             (void)audio->Stop(wind_.playback);
             (void)audio->Stop(cockpit_.playback);
+            (void)audio->Stop(blast_.playback);
         }
     }
 }
@@ -187,7 +203,8 @@ SkyCarrierSound::Hearing SkyCarrierSound::Listen() noexcept {
     double legSeconds = 0.0;
     if (seconds >= 0.0 && SkyCarrierTourSortieAt(seconds, leg, legSeconds)) {
         hearing.cockpit = leg == SkyCarrierSortieLeg::Return;
-        hearing.launchSeconds = hearing.cockpit ? -1.0 : legSeconds;
+        hearing.launchSeconds = leg == SkyCarrierSortieLeg::Launch ? legSeconds : -1.0;
+        hearing.courseSeconds = leg == SkyCarrierSortieLeg::Course ? legSeconds : -1.0;
     }
 
     return hearing;
@@ -238,6 +255,11 @@ void SkyCarrierSound::UpdateEmitter(const Hearing& hearing, double deltaSeconds,
         cutoff = rocks::math::Min(cutoff, source.ownAircraft ? HullCutoff : CockpitCutoff);
     }
 
+    if (hearing.courseSeconds >= 0.0) {
+        volume *= rocks::math::Lerp(
+            ChaseLevel, 1.0, rocks::math::SmoothStep(ChaseDistance, 3.0 * ChaseDistance, distance));
+    }
+
     Voice& voice = emitter.voice;
     Send(voice.playback, rocks::PlaybackParameter::Volume, voice.volume,
          static_cast<float>(volume));
@@ -275,6 +297,21 @@ void SkyCarrierSound::UpdateAmbience(const Hearing& hearing) noexcept {
     SendGraph(wind_.playback, SkyCarrierWindCloud, wind_.second, static_cast<float>(hearing.cloud));
     Send(cockpit_.playback, rocks::PlaybackParameter::Volume, cockpit_.volume,
          static_cast<float>(hearing.cockpit ? CockpitVolume : 0.0));
+    const double since =
+        hearing.courseSeconds >= 0.0 ? SkyCarrierSinceRing(hearing.courseSeconds) : -1.0;
+    double hit = 0.0;
+    double tail = 0.0;
+    if (since >= 0.0) {
+        hit = rocks::platform::PlatformMath::Exp(-since / BlastHitDecay);
+        tail = rocks::platform::PlatformMath::Exp(-since / BlastTailDecay);
+        SendGraph(blast_.playback, SkyCarrierBlastStep, blast_.pitch,
+                  BlastSteps[SkyCarrierRingsPassed(hearing.courseSeconds) - 1]);
+    }
+
+    Send(blast_.playback, rocks::PlaybackParameter::Volume, blast_.volume,
+         static_cast<float>(BlastVolume));
+    SendGraph(blast_.playback, SkyCarrierBlastHit, blast_.first, static_cast<float>(hit));
+    SendGraph(blast_.playback, SkyCarrierBlastTail, blast_.second, static_cast<float>(tail));
 }
 
 double SkyCarrierSound::CloudAt(double worldZ) const noexcept {

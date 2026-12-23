@@ -5,7 +5,9 @@
 #include "SandboxSounds.h"
 #include "SandboxSpawn.h"
 #include "SandboxView.h"
+#include "SkyCarrierHud.h"
 #include "SkyCarrierMotion.h"
+#include "SkyCarrierMusic.h"
 #include "SkyCarrierShowcase.h"
 #include "SkyCarrierSound.h"
 #include "SkyCarrierTour.h"
@@ -552,7 +554,8 @@ Result<void> RegisterSandboxTypes(TypeRegistry& types) noexcept {
         return Result<void>::Failure(tour.Error());
     }
 
-    // 공중 항모 데모(Docs/Design/SkyCarrierDemo.ko.md)의 움직임과 소리, 투어 카메라다.
+    // 공중 항모 데모(Docs/Design/SkyCarrierDemo.ko.md)의 움직임과 소리, 배경음악, 화면 글자, 투어
+    // 카메라다.
     auto motion = RegisterNativeClass<SkyCarrierMotion>(types);
     if (!motion) {
         return Result<void>::Failure(motion.Error());
@@ -561,6 +564,16 @@ Result<void> RegisterSandboxTypes(TypeRegistry& types) noexcept {
     auto carrierSound = RegisterNativeClass<SkyCarrierSound>(types);
     if (!carrierSound) {
         return Result<void>::Failure(carrierSound.Error());
+    }
+
+    auto carrierHud = RegisterNativeClass<SkyCarrierHud>(types);
+    if (!carrierHud) {
+        return Result<void>::Failure(carrierHud.Error());
+    }
+
+    auto carrierMusic = RegisterNativeClass<SkyCarrierMusic>(types);
+    if (!carrierMusic) {
+        return Result<void>::Failure(carrierMusic.Error());
     }
 
     auto carrierTour = RegisterNativeClass<SkyCarrierTourCamera>(types);
