@@ -23,9 +23,12 @@ inline constexpr uint8 PlumeUserWarned = 1;
 // - instances·instanceRow: 인스턴스 데이터셋(컴파일 결과 instanceLayout) 현재 버퍼와 그 인스턴스
 //   행(입자 스크립트의 InstanceAttribute 근원). 버퍼가 없거나 행이 범위 밖이면 0이다. 다른 layout의
 //   버퍼(열이 모자람)는 Fatal이다.
+// - previousFrame: 이전 프레임 엔진 값(보간 생성 스크립트의 previous Engine 근원 — 08.18.4절).
+//   그런 원소가 있는 계획을 채우는데 없으면 Fatal이다(보간 이미터를 돌리는 쪽이 늘 준다).
 // 수명: 채우기 호출 동안만 유효하면 된다.
 struct PlumeScriptInputSources {
     const PlumeEngineFrame* frame = nullptr;
+    const PlumeEngineFrame* previousFrame = nullptr;
     const PlumeParameterStore* users = nullptr;
     Span<const int32> userIndices;
     Span<uint8> userWarnings;
