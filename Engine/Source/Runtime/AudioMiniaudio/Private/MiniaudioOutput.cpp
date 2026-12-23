@@ -1,6 +1,7 @@
 #include "MiniaudioAudioFocus.h"
 #include "MiniaudioContext.h"
 #include "MiniaudioDeviceWatcher.h"
+#include "MiniaudioSession.h"
 #include "MiniaudioSupport.h"
 
 #include <AudioMiniaudio/MiniaudioOutput.h>
@@ -56,6 +57,15 @@ public:
             return Result<AudioOutputFormat>::Failure(context.Error());
         }
 
+        if (auto acquired = AcquireAudioSession(AudioSessionUse::Output); !acquired) {
+            CloseContext();
+            native_ = 0;
+            return Result<AudioOutputFormat>::Failure(acquired.Error());
+        }
+
+        sessionHeld_ = true;
+        sessionEpoch_ = AudioSessionEpoch();
+        routeChanges_ = AudioSessionRouteChanges();
         ma_device_id selected;
         const ma_device_id* deviceId = nullptr;
         if (!request.device.IsDefault()) {
@@ -153,6 +163,17 @@ public:
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
+        if (AudioSessionEpoch() != sessionEpoch_) {
+            // OS가 끊은 장치다. 새로 열어야 한다.
+            native_ = 0;
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        if (auto active = ActivateAudioSession(); !active) {
+            native_ = 0;
+            return active;
+        }
+
         accepting_.Store<MemoryOrder::SequentiallyConsistent>(1);
         intentionalStop_.Store<MemoryOrder::Release>(0);
         started_ = true;
@@ -180,7 +201,8 @@ public:
         intentionalStop_.Store<MemoryOrder::Release>(1);
         started_ = false;
         ma_result stopped = MA_SUCCESS;
-        if (ma_device_get_state(&device_) != ma_device_state_stopped) {
+        if (AudioSessionEpoch() == sessionEpoch_ &&
+            ma_device_get_state(&device_) != ma_device_state_stopped) {
             stopped = ma_device_stop(&device_);
         }
 
@@ -276,6 +298,15 @@ public:
             events |= AudioDeviceEventLost;
         }
 
+        if (deviceOpen_ && AudioSessionEpoch() != sessionEpoch_) {
+            events |= AudioDeviceEventLost;
+        }
+
+        if (const uint32 changes = AudioSessionRouteChanges(); changes != routeChanges_) {
+            routeChanges_ = changes;
+            events |= deviceOpen_ ? AudioDeviceEventRerouted : 0u;
+        }
+
         return events;
     }
 
@@ -341,10 +372,9 @@ private:
 
         ma_context_config config = ma_context_config_init();
         config.allocationCallbacks = callbacks_;
-        // iOS 오디오 세션 범주는 다른 앱 소리와 섞이고 무음 스위치를 따르는 Ambient다(재생만 한다 —
-        // Docs/Design/IosPlatform.ko.md 8절 U1). miniaudio 기본값은 PlayAndRecord라 마이크 권한을
-        // 묻는다. 다른 플랫폼은 이 값을 읽지 않는다.
-        config.coreaudio.sessionCategory = ma_ios_session_category_ambient;
+        // iOS 오디오 세션은 MiniaudioSession.h가 다룬다. miniaudio의 기본값은 PlayAndRecord라
+        // 마이크 권한을 묻는다. 다른 플랫폼은 이 값을 읽지 않는다.
+        LeaveAudioSessionAlone(config);
         // 장치 backend만 고른다(null backend로 조용히 가지 않는다 — 장치가 없으면 실패를 돌려준다).
         const ma_result initialized =
             InitMiniaudioContext(context_, config, MiniaudioBackendChoice::Device);
@@ -362,6 +392,11 @@ private:
             (void)ma_context_uninit(&context_);
             contextOpen_ = false;
         }
+
+        if (sessionHeld_) {
+            sessionHeld_ = false;
+            ReleaseAudioSession(AudioSessionUse::Output);
+        }
     }
 
     Allocator& allocator_;
@@ -376,6 +411,10 @@ private:
     int32 native_ = 0;
     bool contextOpen_ = false;
     bool deviceOpen_ = false;
+    // Open이 얻은 iOS 오디오 세션, 그때의 epoch, 마지막으로 본 경로 변경 수다.
+    bool sessionHeld_ = false;
+    uint32 sessionEpoch_ = 0;
+    uint32 routeChanges_ = 0;
     // 장치 교체 계기(3.50.8절): 알림 표지, 의도한 정지, Rocks가 시작한 상태, OS 감시자다.
     platform::Atomic<uint32> events_;
     platform::Atomic<uint32> intentionalStop_;

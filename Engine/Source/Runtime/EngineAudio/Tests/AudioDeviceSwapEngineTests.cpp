@@ -28,6 +28,8 @@ struct EngineFakeState {
     uint32 opens = 0;
     uint32 starts = 0;
     uint32 stops = 0;
+    // 참이면 Open이 Busy다(다른 앱이 소리를 쥠).
+    bool busy = false;
     audio::AudioDeviceId lastRequested;
 };
 
@@ -46,6 +48,10 @@ public:
         (void)callback;
         ++FakeState.opens;
         FakeState.lastRequested = request.device;
+        if (FakeState.busy) {
+            return Result<audio::AudioOutputFormat>::Failure(ErrorCode::Busy);
+        }
+
         audio::AudioOutputFormat format;
         format.sampleRate = request.sampleRate != 0 ? request.sampleRate : TestRate;
         format.layout = request.layout;
@@ -251,6 +257,68 @@ TEST(EngineAudio_AudioFocusSilencesAndReleases) {
     REQUIRE(fixture.engine.RunFrame());
     CHECK(fixture.engine.Shutdown());
     CHECK(calls.requests == 4 && calls.releases == 3);
+}
+
+// iOS는 뒤로 간 앱의 소리를 OS가 끄므로 놓지 않는다. 끝날 때는 놓는다.
+TEST(EngineAudio_AudioFocusStaysInBackground) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(RegisterEngineAudioSettings(context));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    FocusCalls calls;
+    AudioEngineHostOptions options = FakeOptions();
+    options.focus.user = &calls;
+    options.focus.request = [](void* user) noexcept { ++static_cast<FocusCalls*>(user)->requests; };
+    options.focus.release = [](void* user) noexcept { ++static_cast<FocusCalls*>(user)->releases; };
+    options.focus.keepInBackground = true;
+    AudioEngine fixture(options, &context);
+    REQUIRE(fixture.initialized);
+    auto made = SharedPtr<Transcript>::TryMake(fixture.allocator, fixture.allocator);
+    REQUIRE(made);
+    REQUIRE(context.ExecuteConsoleLine("audio.otherapps.interrupt 1", made.Value()));
+    REQUIRE(fixture.engine.RunFrame());
+    REQUIRE(fixture.engine.RunFrame());
+    CHECK(calls.requests == 1);
+    fixture.engine.DispatchAppLifecycleEvent(platform::AppLifecycleEvent::EnteredBackground);
+    fixture.engine.DispatchAppLifecycleEvent(platform::AppLifecycleEvent::EnteredForeground);
+    REQUIRE(fixture.engine.RunFrame());
+    CHECK(calls.requests == 1 && calls.releases == 0);
+    CHECK(fixture.engine.Shutdown());
+    CHECK(calls.releases == 1);
+}
+
+// 인터럽션(iOS 전화): 장치를 잃고 다시 열지 못하는 동안 Null로 시간이 흐른다. 끝 알림이 오면 재시도
+// 간격을 기다리지 않고 연다.
+TEST(EngineAudio_InterruptionReopensAtOnce) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(RegisterEngineAudioSettings(context));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    AudioEngine fixture(FakeOptions(), &context);
+    REQUIRE(fixture.initialized);
+    auto made = SharedPtr<Transcript>::TryMake(fixture.allocator, fixture.allocator);
+    REQUIRE(made);
+    // 시험이 도는 동안 재시도 간격이 차지 않게 한다.
+    REQUIRE(context.ExecuteConsoleLine("audio.device.retryms 60000", made.Value()));
+    REQUIRE(fixture.engine.RunFrame());
+    FakeState.busy = true;
+    FakeState.events = audio::AudioDeviceEventLost;
+    fixture.engine.DispatchAppLifecycleEvent(platform::AppLifecycleEvent::AudioFocusLostTransient);
+    REQUIRE(fixture.engine.RunFrame());
+    REQUIRE(fixture.engine.RunFrame());
+    REQUIRE(fixture.engine.RunFrame());
+    CHECK(fixture.audio->OutputDeviceInfo()->usingNull && FakeState.opens == 2);
+
+    FakeState.busy = false;
+    fixture.engine.DispatchAppLifecycleEvent(platform::AppLifecycleEvent::AudioFocusGained);
+    REQUIRE(fixture.engine.RunFrame());
+    REQUIRE(fixture.engine.RunFrame());
+    CHECK(!fixture.audio->OutputDeviceInfo()->usingNull && FakeState.opens == 3);
+    // 한 번만 한다.
+    REQUIRE(fixture.engine.RunFrame());
+    CHECK(FakeState.opens == 3);
 }
 
 // 뒤에 있는 채 끝나도 닫는다.

@@ -328,7 +328,7 @@ UE 5.8은 `FCoreDelegates`의 `ApplicationWillDeactivateDelegate`·`ApplicationH
 - iOS: [iOS 실행 기반](IosPlatform.ko.md) 6.2절의 테이블대로 넣는다. 오디오 세션 인터럽션은 `AudioFocusLostTransient`와 `AudioFocusGained`다(오디오 AU9e3).
 - `WillTerminate`는 정상 종료 요청과 같은 경로([크래시 처리·실행](CrashHandlingAndLaunch.ko.md) 20절)로 잇는다.
 - 뒤로 간 동안 게임 루프는 `AppLifecyclePump`(`<Engine/AppLifecyclePump.h>`)에서 기다린다. 창을 쓰는 호스트가 `PumpEvents`에서 부른다.
-- 단계: 오디오 AU9e1에서 구현했다. Android 오디오 포커스는 AU9e2에서 구현했고, iOS 인터럽션은 AU9e3이다.
+- 단계: 오디오 AU9e1에서 구현했다. Android 오디오 포커스는 AU9e2에서, iOS 인터럽션은 AU9e3에서 구현했다.
 
 ## UE 5.8 원본 기준 기반 기능 후속 목록
 

@@ -36542,7 +36542,7 @@ static ma_result ma_device_init__coreaudio(ma_device* pDevice, const ma_device_c
     differently on non-Desktop Apple platforms.
     */
 #if defined(MA_APPLE_MOBILE)
-    pDevice->coreaudio.pNotificationHandler = (MA_BRIDGE_RETAINED void*)[[ma_ios_notification_handler alloc] init:pDevice];
+    pDevice->coreaudio.pNotificationHandler = NULL; /* Rocks: AudioMiniaudio observes the audio session itself. */
 #endif
 
     return MA_SUCCESS;

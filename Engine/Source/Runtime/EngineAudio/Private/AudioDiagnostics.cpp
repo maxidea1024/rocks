@@ -960,8 +960,9 @@ void AudioEngineSubsystem::UpdateDeviceSwap(Engine& engine) noexcept {
             deviceRetryMs_ = static_cast<uint32>(retryMs);
         }
 
-        if (now - deviceRetryNanoseconds_ >=
-            static_cast<uint64>(deviceRetryMs_) * NanosecondsPerMillisecondSwap) {
+        if (retryDeviceNow_ ||
+            now - deviceRetryNanoseconds_ >=
+                static_cast<uint64>(deviceRetryMs_) * NanosecondsPerMillisecondSwap) {
             deviceRetryNanoseconds_ = now;
             reason = audio::AudioDeviceSwapReason::Retry;
         }
@@ -983,6 +984,7 @@ void AudioEngineSubsystem::UpdateDeviceSwap(Engine& engine) noexcept {
         }
     }
 
+    retryDeviceNow_ = false;
     if (reason == audio::AudioDeviceSwapReason::None) {
         return;
     }

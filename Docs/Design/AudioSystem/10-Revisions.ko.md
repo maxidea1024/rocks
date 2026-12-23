@@ -1,5 +1,6 @@
 ## 10. 개정 이력
 
+- 개정 210(2026-12-23): 3.62.7절 AU9e3 구현 — iOS 오디오 세션(범주, 인터럽션, 미디어 서버 재시작)과 iOS 마이크. 교체 사유 `SessionChanged`와 `Interrupted`는 두지 않고 있는 길(`Rerouted`, `DeviceLost`, `Retry`)을 쓴다. `AudioFocusGained`가 장치 재시도를 앞당긴다. OS 알림은 Rocks만 듣고 miniaudio의 iOS 알림 처리는 패치로 끈다(닫는 장치와의 경쟁).
 - 개정 209(2026-12-23): 3.62.6절 AU9e2 구현 — Android 오디오 포커스(`audio.otherapps.interrupt`, `AudioFocusApi`), 모듈의 Java 소스를 APK의 `classes.dex`로 묶는 `AndroidJavaDirectory`. 설정을 enum에서 CVar로 바꿈.
 - 개정 208(2026-12-23): 3.62절 AU9e 설계(e1 앱 수명, e2 Android 오디오 포커스, e3 iOS 오디오 세션)와 AU9e1 구현 — 앱 수명 큐(`<Platform/AppLifecycle.h>`, PR9), 뒤로 간 동안 게임 루프를 세우는 `AppLifecyclePump`, 프레임 시간에서 빼는 `Engine::ExcludeElapsedTime`, 출력 장치와 마이크의 멈춤과 재개, GameInstance와 그 Subsystem의 `OnAppLifecycleEvent`. 7장 차이 셋.
 - 개정 207(2026-12-23): 3.61.5절 AU8b4 — `AudioInspector`의 Buses, Modulation, Device, Output 탭. 최종 출력 듣기(`ListenOutput`), 신호 버스 meter(`SignalBusMeters`)와 에디터에서 켜는 버스 meter(`RequestBusMetering`), 모듈레이터와 켠 믹스 읽기(`ModulatorAt`, `ControlMixSnapshots`), 버스와 모듈레이터 스냅숏에 에셋 id를 더함. 7장 차이 하나.

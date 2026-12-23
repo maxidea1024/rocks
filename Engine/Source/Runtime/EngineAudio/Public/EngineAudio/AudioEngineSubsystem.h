@@ -1310,6 +1310,8 @@ private:
     uint64 deviceRetryNanoseconds_ = 0;
     // 재시도 간격(ms)이다. Null 재시도가 실패할 때마다 두 배(상한 MaxDeviceRetryMs)다.
     uint32 deviceRetryMs_ = 0;
+    // 다음 프레임에 간격을 기다리지 않고 다시 연다(AudioFocusGained — 3.62.7절).
+    bool retryDeviceNow_ = false;
     String capturePath_;
     uint32 captureChannels_ = 0;
     uint32 captureRate_ = 0;

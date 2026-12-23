@@ -218,7 +218,7 @@ iOS는 백그라운드 앱이 GPU 명령을 제출하면 그 command buffer를 �
 ## 8. 오디오·HTTP
 
 - **오디오:** miniaudio의 Core Audio backend가 iOS를 지원한다. iOS 경로는 `AVAudioSession`(Objective-C)을 쓰므로 miniaudio 구현을 넣는 번역 단위를 iOS에서 `.mm`으로 컴파일한다. 세션 범주 기본값은 다른 앱 소리와 섞이는 `Ambient`다(무음 스위치를 따른다 — UE 기본값 대조 U1).
-  - 오디오 세션 인터럽션(전화 등)은 `AudioFocusLostTransient`, 끝나면 `AudioFocusGained`로 앱 수명 큐에 넣는다(PlatformLayer 앱 수명 이벤트의 iOS 항목). 세션과 인터럽션, 마이크 입력은 [오디오 3.62.7절](AudioSystem/03-Design/03.62-Au9eAppLifecycle.ko.md)이 정한다(AU9e3).
+  - 오디오 세션 인터럽션(전화 등)은 `AudioFocusLostTransient`, 끝나면 `AudioFocusGained`로 앱 수명 큐에 넣는다(PlatformLayer 앱 수명 이벤트의 iOS 항목). 세션과 인터럽션, 마이크 입력은 [오디오 3.62.7절](AudioSystem/03-Design/03.62-Au9eAppLifecycle.ko.md)이 정한다(AU9e3에서 구현, Mac에서 빌드하고 확인할 것이 남음).
 - **HTTP:** macOS와 같이 libcurl + Mbed TLS(`Private/Posix`)다. 인증서 저장소 위치는 macOS 구현과 같은 방식을 확인하고, 다르면 번들에 CA 묶음을 넣는다(R2).
 
 ## 9. 앱 번들 (Rocks.Build.Cli)

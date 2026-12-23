@@ -13,7 +13,7 @@
 | PR6 | 모듈 유형 `ClientOnly`, Server 대상 오디오 제외 | 완료(BS2 0d9c3a8b) | BuildTargets 구현 | AU2(서버 빌드 확인은 AU3) |
 | PR7 | `RunTraits::audioOutput`·`audioMuted` | 설계(AppInfo 개정 4, 10.2절) | AppInfo AP1 구현 또는 AU3 임시 판정(개정 32: AU3이 `ResolveAudioRunTraits`로 임시 판정 — 3.35.2절) | AU3 |
 | PR8 | Engine 종료 재시도 게이트 | 설계(EngineRuntime 6절, CrashHandlingAndLaunch 개정 13 20절) | 개정 32: 오디오에는 불필요(backend `Stop` 장벽·시간 상한 있는 join — 3.35.9절). 일반 게이트는 쓰는 쪽이 생길 때 | — |
-| PR9 | 앱 수명 이벤트(활성·비활성·백그라운드·오디오 포커스) | 큐와 활성, 배경, 메모리, 종료 이벤트는 구현(AU9e1, 3.62.4절). Android 오디오 포커스도 구현(AU9e2) | iOS 인터럽션은 AU9e3 | AU9 |
+| PR9 | 앱 수명 이벤트(활성·비활성·백그라운드·오디오 포커스) | 큐와 활성, 배경, 메모리, 종료 이벤트는 구현(AU9e1, 3.62.4절). Android 오디오 포커스(AU9e2)와 iOS 인터럽션(AU9e3)도 구현 | iOS는 Mac에서 빌드하고 확인할 것이 남음 | AU9 |
 | PR10 | 에셋 A2f 임포트 프레임워크 | A2f1a 구현, A2f1b·A2f2 설계(7.1절 18) | 계획 순서대로 | AU4 |
 | PR11 | 에셋 A3 AssetNugget·A4 AssetCooker | 설계 | 계획 순서대로 | AU5, AU6 |
 | PR12 | sidecar 범위 읽기(AssetSystem 20절 — 형식 PR12a·쿠킹 PR12b·런타임 손잡이 PR12c, 설계 7c0dfb41d). 준비 티켓은 오디오(AU6b) 몫이다(에셋은 읽기 요청 하나의 상태만 준다 — 개정 44) | 없음(`ReadyMask`는 Cpu·Render) | AssetSystem 개정 | AU6b |

@@ -21,7 +21,10 @@ void AudioEngineSubsystem::OnAppLifecycleEvent(Engine& engine,
     case platform::AppLifecycleEvent::EnteredBackground:
         SetSuspended(true);
         // 뒤에 있는 게임이 다른 앱의 소리를 막지 않는다. 돌아온 첫 프레임이 다시 요청한다.
-        ReleaseAudioFocus();
+        if (!focus_.keepInBackground) {
+            ReleaseAudioFocus();
+        }
+
         break;
     case platform::AppLifecycleEvent::EnteredForeground:
         SetSuspended(false);
@@ -43,6 +46,8 @@ void AudioEngineSubsystem::OnAppLifecycleEvent(Engine& engine,
 
         break;
     case platform::AppLifecycleEvent::AudioFocusGained:
+        // iOS 인터럽션은 장치도 가져간다. 다음 재시도까지 기다리지 않고 연다.
+        retryDeviceNow_ = true;
         if (!focusHeld_) {
             focusHeld_ = true;
             Log::Info(LogEngineAudio, "Audio focus is back");

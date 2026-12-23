@@ -155,14 +155,17 @@ public:
 using AudioOutputBackendFactory =
     Result<UniquePtr<AudioOutputBackend>> (*)(Allocator& allocator) noexcept;
 
-// 다른 앱의 소리를 멈추게 하는 플랫폼 기능이다(3.62.6절 — Android 오디오 포커스). 게임 스레드에서
-// 부르고 곧 돌아온다. 결과와 그 뒤의 변경은 앱 수명 이벤트(AppLifecycleEvent::AudioFocus*)로 온다.
+// 다른 앱의 소리를 멈추게 하는 플랫폼 기능이다(3.62.6절 — Android 오디오 포커스, 3.62.7절 — iOS
+// 오디오 세션). 게임 스레드에서 부르고 곧 돌아온다. 결과와 그 뒤의 변경은 앱 수명
+// 이벤트(AppLifecycleEvent::AudioFocus*)로 온다.
 struct AudioFocusApi {
     void* user = nullptr;
     // 포커스를 요청한다. 받으면 AudioFocusGained가 온다. 이미 가졌을 때 다시 불러도 된다.
     void (*request)(void* user) noexcept = nullptr;
     // 포커스를 놓는다.
     void (*release)(void* user) noexcept = nullptr;
+    // 앱이 뒤로 가도 놓지 않는다. OS가 뒤로 간 앱의 소리를 스스로 끄는 플랫폼이다(iOS).
+    bool keepInBackground = false;
 
     explicit operator bool() const noexcept {
         return request != nullptr && release != nullptr;
