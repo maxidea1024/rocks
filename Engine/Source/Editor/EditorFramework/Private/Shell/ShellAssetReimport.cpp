@@ -233,6 +233,35 @@ Result<void> ShellAssetReimport::Request(AssetReimportMode mode, DoneCallback&& 
     return Result<void>::Success();
 }
 
+Result<void> ShellAssetReimport::SourceFile(String& out, bool& exists) const noexcept {
+    out.Clear();
+    exists = false;
+    if (released_ || !editing_.IsStarted()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    const EditorPackageInfo* info = editing_.Assets().Packages().Find(id_);
+    if (info == nullptr || !OwnsRecord(*info)) {
+        return Result<void>::Success();
+    }
+
+    AssetOperationReport report(allocator_);
+    AssetImportStatus status(allocator_);
+    if (auto shown = editing_.Assets().ReimportStatus(editing_.PathOf(id_), status, report);
+        !shown) {
+        return shown;
+    }
+
+    const AssetImportSourceStatus* source = MainSource(status);
+    if (source == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const bool located = !source->path.IsEmpty();
+    exists = located && source->state != AssetDiagnosticCode::MissingSource;
+    return out.TryAssign(located ? source->path.View() : source->relative.View());
+}
+
 bool ShellAssetReimport::AskFile(StringView directory, StringView fileName, bool missing) noexcept {
     const SharedPtr<ui::Element> element = element_.Lock();
     if (!element) {

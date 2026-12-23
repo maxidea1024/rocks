@@ -59,6 +59,7 @@ public:
 
     bool CanReimport() const noexcept override;
     Result<void> Request(AssetReimportMode mode, DoneCallback&& done = {}) noexcept override;
+    Result<void> SourceFile(String& out, bool& exists) const noexcept override;
 
 private:
     // 도는 중이거나 파일을 묻는 중이다.

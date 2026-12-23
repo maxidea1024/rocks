@@ -61,6 +61,10 @@ public:
         return extensions_ != nullptr;
     }
 
+    // docks를 내용으로 둔 살아 있는 창이다(메뉴 문맥에서 창을 찾는다). 없거나 docks가 null이면 빈
+    // 값이다.
+    SharedPtr<MeshEditorWindow> FindWindow(const ui::DockManager* docks) const noexcept;
+
     // 명령 셋이다(첫 Register 전이면 null — 시험).
     const ui::CommandSet* StaticCommandSet() const noexcept {
         return staticCommands_.Get();
@@ -91,7 +95,7 @@ private:
     // 명령 셋 정의다(첫 Register가 만든다 — 다시 시작하면 같은 정의를 올린다, 6.6절 3).
     SharedPtr<ui::CommandSet> staticCommands_;
     SharedPtr<ui::CommandSet> skeletalCommands_;
-    // 만든 창 내용이다(self-test 검사가 창 내용으로 찾는다 — 놓인 창은 다음 Make가 치운다).
+    // 만든 창 내용이다(메뉴와 self-test 검사가 창 내용으로 찾는다 — 놓인 창은 다음 Make가 치운다).
     Array<WeakPtr<MeshEditorWindow>> windows_;
     AssetKindToken staticKind_;
     AssetKindToken skeletalKind_;

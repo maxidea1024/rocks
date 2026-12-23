@@ -1,6 +1,6 @@
 ## 11. MX2d5 — 스킨 메시 Reimport Content
 
-상태: 설계(2026-12-23), MX2d5a 구현(개정 33). 10.5절 MX2d5의 세부다. 스킨 메시의 형상만, 또는 스킨 가중치만 다른 파일에서 다시 읽는다. UE 근거의 줄임말은 K = `SkeletalMeshEditor.cpp`, IF = `InterchangeSkeletalMeshFactory.cpp`, SO = `SkeletalMeshOperations.cpp`(모두 UE 5.8)다.
+상태: 설계(2026-12-23), MX2d5a 구현(개정 33), MX2d5b 구현(개정 34). 10.5절 MX2d5의 세부다. 스킨 메시의 형상만, 또는 스킨 가중치만 다른 파일에서 다시 읽는다. UE 근거의 줄임말은 K = `SkeletalMeshEditor.cpp`, IF = `InterchangeSkeletalMeshFactory.cpp`, SO = `SkeletalMeshOperations.cpp`(모두 UE 5.8)다.
 
 ### 11.1 UE 동작
 
@@ -49,6 +49,7 @@ MeshTools에 둔다. 화면과 파일은 모른다.
    - 규칙은 11.1절 7이다. 가까운 정점은 `SpatialIndex`의 `LooseOctree`로 찾는다. 후보의 거리 합이 같으면 번호가 작은 정점이다(결과가 늘 같게).
    - 삼각형이 쓰는 `rig` 정점만 후보다. UE는 쓰지 않는 정점도 찾은 것으로 세어, 그 상자에서 멈추고 본 0에 붙인다.
    - 옥트리에는 전체 상자의 중심을 원점, 반대각선을 1로 바꾼 자리를 넣는다. 메시 크기와 관계없이 설정이 하나다. 찾은 후보는 원래 자리로 다시 거른다.
+   - 후보가 많은 큰 메시를 위해, 정점마다 그 정점을 쓰는 삼각형들의 중심을 감싼 공을 미리 구한다. 그 공으로 얻은 거리 합의 아래 끝이 지금까지의 가장 작은 값보다 크면 삼각형을 보지 않는다. 결과는 모두 보았을 때와 같다.
    - 정점 수와 정점 자리가 모두 같으면 번호대로 옮긴다. 같은 자리에 겹친 정점도 자기 값을 지킨다.
    - 삼각형이 쓰지 않는 `geometry` 정점은 본 0에 가중치 1이다. 두 메시는 `ValidateMeshSource`를 통과한 것이라 비유한 자리는 없다.
    - 가까운 정점을 찾지 못해 본 0에 붙인 정점 수를 돌려준다. 삼각형이 쓰지 않는 정점은 세지 않는다. 0이 아니면 부르는 쪽이 Warning을 낸다. UE는 알리지 않는다.
@@ -57,30 +58,35 @@ MeshTools에 둔다. 화면과 파일은 모른다.
    - 축소 설정·빌드 설정·화면 크기를 지킨다.
    - `importedWithBase`는 참으로 두고 `importFile`은 비워 둔다. `contentSources.geometry`에 파일을, `last`에 `Geometry`를 적는다.
    - 본·소켓·스켈레톤·프로필 목록은 그대로다. 파일의 소켓은 읽지 않는다(리더가 소켓을 주지 않는다).
+   - 자기 원본이 있는 다른 LOD는 섹션 값을 지킨다. 섹션 정보가 없는 (LOD, 섹션)은 LOD 0의 값을 물려받는데, LOD 0의 섹션 차례가 바뀌면 물려받는 값도 바뀐다. 그래서 LOD 0의 원본을 바꿀 때 달라지는 값은 그 LOD의 항목으로 적어 둔다. 원본이 없는 LOD는 LOD 0에서 만들므로 새 값을 물려받는다. LOD 임포트의 기본 메시 바꾸기도 같다.
 3. **`PlanSkeletalSkin` → `StageSkeletalSkin` → `ApplySkeletalSkin`**(`Import/SkeletalSkinImport.h`): 본 계층을 파일의 것으로 바꾸고 LOD 0 원본의 가중치를 바꾼다. 첫 함수는 메시를 바꾸지 않고 검사와 새 값 만들기를 끝낸다. 둘째는 바뀐 원본을 열린 패키지에 두고, 셋째가 편집 안에서 쓴다. 편집이 실패하면 `UnstageSkeletalSkin`으로 뗀다.
    - 부르는 쪽이 원본이 있는 모든 LOD를 `SkeletalSkinPlan::lods`에 읽어 둔다. 함수는 바뀌지 않은 LOD를 뺀다. 구운 원본도 같은 규칙으로 고친다.
    - 다른 LOD의 영향·소켓·천이 쓰는 본·기준 본을 이름으로 새 번호에 맞춘다. 없으면 MXD25로 실패하고 `SkeletalSkinDiagnostic`에 까닭·본·주인(소켓이나 천)·LOD를 준다. 옛 메시에도 없던 본은 이번에 잃는 것이 아니므로 보지 않는다.
-   - 파일에 본이나 스킨 가중치가 없으면 실패한다.
-   - 스켈레톤에 모자란 본은 `MergeBonesIntoSkeleton`으로 더한다. 부모가 어긋나면 실패한다. 스켈레톤이 없는 메시는 이 일을 건너뛴다.
+   - `lods`가 메시에서 원본이 있는 LOD와 맞지 않으면(빠진 LOD, 다른 차례, 원본 여부가 다름) InvalidArgument다. 빠진 LOD의 본 번호가 조용히 어긋나는 것을 막는다.
+   - 파일에 본·스킨 가중치·삼각형이 없으면 실패한다.
+   - 스켈레톤에 모자란 본은 `MergeBonesIntoSkeleton`으로 더한다. 부모가 어긋나거나 더할 본의 이름이 스켈레톤의 가상 본과 같으면 실패한다. 스켈레톤이 없는 메시는 이 일을 건너뛴다.
    - 파일의 프로필 가운데 메시가 아는 것은 파일 것으로 바꾼다. 파일에 없는 프로필은 옛 것을 두고 본 번호만 맞춘다. 메시가 모르는 프로필은 지금의 임포트처럼 읽지 않는다.
    - 형상·모프·정점 색·UV는 그대로다. 메시의 기준 자세는 파일의 것이 된다(UE와 같다).
 
 ### 11.4 에디터 흐름
 
-1. **쓰기.** 본과 소켓은 편집 필드가 아니라서 `EditFields`로 쓸 수 없다. `AssetEditing::EditRecorded(title, objects, write)`를 더한다.
+1. **쓰기.** 본과 소켓은 편집 필드가 아니라서 `EditFields`로 쓸 수 없다. EditorBackend에 자유 함수 `EditRecorded(history, packages, title, objects, write, reverted)`를 더한다(`EditorBackend/AssetEditing/RecordedEdit.h`).
    - Transaction 하나를 열고, `objects`마다 `RecordObject`를 부르고, `write`가 필드를 직접 고친다. 끝에 구조 단계 하나로 고친 패키지를 알려 문서와 미리보기가 다시 읽게 한다. `ReimportOpen`이 쓰는 방식과 같다.
-   - `write`나 기록이 실패하면 취소해 값을 모두 되돌린다. 되돌리지 못하면 Error를 남긴다.
+   - `write`나 기록이 실패하면 취소해 값을 모두 되돌린다(`CancelFailedEdit` — `ReimportOpen`과 함께 쓴다). 되돌리지 못하면 Error를 남기고 `reverted`가 거짓이다. 그때는 메시가 새 원본을 가리킬 수 있으므로 넣어 둔 bulk를 떼지 않는다.
+   - 다른 편집이 열려 있으면 Busy다. 바깥 기록에 섞이거나 바깥 편집까지 취소하지 않게 한다.
    - 고칠 수 없는 패키지(읽기 전용 등)는 쓰기 전에 거부한다. 스켈레톤이 더해질 본이 있는데 고칠 수 없으면 전체가 실패한다.
    - 실행 취소 이름은 "Reimport Geometry"·"Reimport Skinning Weights"다.
 2. **흐름을 맡는 것.** `MeshLodImport`에서 "파일 읽기와 원본 두기·떼기"를 `MeshFileImport`로 뽑아 LOD와 내용이 함께 쓴다. 내용 임포트는 새 `SkeletalContentImport`다. 파일 물음·진행 창·실패 글은 LOD 임포트와 같은 부품이다.
    - 파일 물음의 제목은 "Choose a file to import geometry"·"Choose a file to import skinning weights"다.
    - 기록된 파일이 없으면 새 파일을 묻는다(MXD15). 고르지 않으면 아무 일도 없다.
+   - 기본 원본의 파일은 `AssetWindowReimport::SourceFile(out, exists)`로 안다(임포트 기록의 주 원본).
+   - 형상만 읽을 때는 스킨이 없는 파일도 받는다. 리더는 스킨이 있는 파일과 없는 파일을 다르게 읽으므로, `MeshFileReader::inspect`로 파일에 스킨이 있는지 먼저 묻는다.
    - 성공하면 5초 알린다: "Geometry imported successfully!"·"Skinning weights imported successfully!". 본 0에 붙은 정점이 있으면 경고 수를 함께 적는다.
    - 실패는 창으로 까닭을 알린다. 까닭이 본이면 본 이름을 적는다.
 3. **펼침 메뉴.** 스킨 메시의 `Reimport` 묶음을 동적 묶음으로 바꾼다. 열 때마다 메시의 `contentSources`를 본다.
    - 두 파일이 모두 비면 네 명령과 하위 메뉴 "Reimport Content"다(11.1절 1).
    - 하나라도 있으면 네 하위 메뉴와 원본 셋이다(11.1절 3). 빈 원본의 도움말에는 기본 원본의 경로를 적는다.
-   - 창을 찾도록 문맥 객체를 하나 더한다. 창 문서가 읽기 전용이거나 다른 임포트가 도는 동안은 항목이 꺼진다.
+   - 창은 문맥 객체 `AssetEditorMenuContext::docks`로 찾는다(`MeshEditorRegistration::FindWindow`). 창 문서가 읽기 전용이거나 다른 임포트가 도는 동안은 항목이 꺼진다.
 4. **어느 파일을 읽나.**
 
    | 고른 것 | 원본 "Geometry and Skinning Weights" | "Geometry"·"Skinning Weights" |
@@ -90,7 +96,7 @@ MeshTools에 둔다. 화면과 파일은 모른다.
    | + LODs 둘 | 위와 같고, 성공하면 따로 넣은 LOD | 위와 같고, 성공하면 따로 넣은 LOD |
 
    - 기록이 빈 내용을 기본 원본의 파일에서 읽으면 기록은 빈 채로 두고 `last`만 바꾼다.
-   - 툴바 단추와 "Reimport Mesh" 명령은 `last`의 내용을 읽는다(UE와 같다). 명령 도움말은 바꾸지 않는다.
+   - 툴바 단추와 네 명령은 모두 `last`의 내용을 읽는다(UE와 같다). 펼침이 하위 메뉴로 바뀐 뒤에도 단축키와 툴바는 명령을 부른다. 명령 도움말은 바꾸지 않는다.
    - Asset Browser의 재임포트는 늘 기본 원본 전체다(MXD16).
 5. **Details.** `contentSources`는 편집 행으로 보이지 않는다. 파일 경로는 메뉴 도움말에서 본다. UE의 Import Settings 범주는 에셋 공통 화면이 생길 때 함께 만든다(Strata 몫).
 
@@ -111,9 +117,8 @@ MeshTools에 둔다. 화면과 파일은 모른다.
 
 ### 11.7 시험
 
-- MeshTools: 같은 자리·가까운 자리·먼 자리, 겹친 정점을 삼각형으로 가르기, 거리 합이 같을 때, 쓰지 않는 정점, 모든 정점이 한 자리, 원점에서 먼 메시, 가중치 없는 `rig`, 프로필, 형상 쓰기의 슬롯·섹션·천·보존 값, 스킨 쓰기의 본 순서 바뀜·본 더하기·부모 어긋남, 남는 LOD·소켓·천의 없는 본, 할당 실패(계획 단계는 메시와 스켈레톤을 읽기만 한다).
+- MeshTools: 같은 자리·가까운 자리·먼 자리, 겹친 정점을 삼각형으로 가르기, 거리 합이 같을 때, 쓰지 않는 정점, 모든 정점이 한 자리, 원점에서 먼 메시, 가중치 없는 `rig`, 프로필, 형상 쓰기의 슬롯·섹션·천·보존 값, 스킨 쓰기의 본 순서 바뀜·본 더하기·부모 어긋남, 남는 LOD·소켓·천의 없는 본, 다른 LOD의 섹션 값, 맞지 않는 LOD 목록, 가상 본 이름, 모든 후보를 보는 느린 찾기와 같은 결과, 할당 실패(계획 단계는 메시와 스켈레톤을 읽기만 한다).
 - MeshTools 임포트: 재임포트가 두 파일의 기록을 지키고 `last`를 `All`로 되돌림.
-- EditorMesh(원본 두기): `StageSkeletalSkin`의 성공과 도중 실패(둔 bulk를 모두 뗌).
 - EditorBackend: `EditRecorded`의 성공·쓰기 실패·읽기 전용·실행 취소와 다시 하기, 문서 다시 읽기.
-- EditorMesh: 두 가지 펼침, 원본별 파일 고르기, 빈 기록, 새 파일, 취소, 마지막 내용, "+ LODs", 실패 글.
+- EditorMesh: 두 가지 펼침, 원본별 파일 고르기, 빈 기록, 새 파일, 취소, 마지막 내용, "+ LODs", 실패 글, 스켈레톤을 함께 고치기, 쓰기 실패·할당 실패 때 둔 bulk를 모두 뗌(`StageSkeletalSkin` 포함).
 - self-test: 원본이 하나일 때와 셋일 때의 펼침 캡처.

@@ -11,6 +11,13 @@
 
 namespace rocks {
 
+struct AssetImportInspection;
+
+// source의 메시에 스킨이 있는지 답하고, 파일 밖의 소스를 out에 더하는 함수다. 오류: 읽을 수 없는
+// 파일, 할당 실패.
+using MeshSkinInspector = Result<bool> (*)(const AssetImportSource& source,
+                                           AssetImportInspection& out) noexcept;
+
 // 메시 파일 형식 하나를 읽는 함수다.
 struct MeshFileReader {
     // 사람이 읽는 형식 이름이다(로그·파일 필터).
@@ -19,6 +26,9 @@ struct MeshFileReader {
     Span<const StringView> extensions;
     // context 없이 부르면 머티리얼·텍스처를 만들지 않고 메시만 읽는다.
     mesh_import::MeshReader read = nullptr;
+    // 파일의 메시에 스킨이 있는지 답하는 함수다(null이면 없는 것으로 본다). 스킨이 있든 없든 형상만
+    // 필요한 쪽이 InterchangeMesh::skinned를 정하는 데 쓴다. 파일 밖의 소스 목록도 채운다.
+    MeshSkinInspector inspect = nullptr;
 };
 
 // 적재된 플러그인이 읽을 수 있는 메시 파일 형식 목록이다(Docs/Design/MeshEditor 10.14절 1).

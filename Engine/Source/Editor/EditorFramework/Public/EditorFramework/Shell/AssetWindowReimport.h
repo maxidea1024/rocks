@@ -4,6 +4,12 @@
 #include <Core/Delegate.h>
 #include <Core/Result.h>
 
+namespace rocks {
+
+class String;
+
+} // namespace rocks
+
 namespace rocks::editor {
 
 // 재임포트할 원본을 어디서 얻는지다.
@@ -46,6 +52,16 @@ public:
     // done은 시작한 재임포트가 끝난 뒤(알림이나 실패 창 다음) 한 번 부른다. 그 안에서 다시 청해도
     // 된다. 오류를 돌려주었거나 끝나기 전에 창 내용을 놓았으면 부르지 않는다.
     virtual Result<void> Request(AssetReimportMode mode, DoneCallback&& done = {}) noexcept = 0;
+    // 임포트 기록의 주 원본 파일을 out에 쓰고 그 파일이 있는지를 exists에 쓴다. 지금 루트로 풀지
+    // 못하면 기록된 상대 경로이고, 이 에셋이 자기 임포트 기록을 갖지 않으면 빈 글이다(둘 다
+    // exists는 거짓). 디스크를 보므로 매 프레임 부르지 않는다. 오류: release 뒤 NotReady, 기록
+    // 읽기의 오류, 할당 실패.
+    //
+    // 사용 예(메뉴 도움말):
+    //   String file(allocator);
+    //   bool exists = false;
+    //   if (reimport->SourceFile(file, exists) && !file.IsEmpty()) { ... }
+    virtual Result<void> SourceFile(String& out, bool& exists) const noexcept = 0;
 
 protected:
     ~AssetWindowReimport() = default;

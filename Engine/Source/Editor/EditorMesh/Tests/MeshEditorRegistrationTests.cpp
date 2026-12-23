@@ -129,7 +129,8 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     CHECK(staticSet->Parent() == nullptr);
     CHECK(skeletalSet->Parent() == nullptr);
 
-    // 툴바마다 Mesh 묶음에 재임포트 단추와 펼침이 있고, 펼침에는 명령 넷이 있다(10.13절 7).
+    // 툴바마다 Mesh 묶음에 재임포트 단추와 펼침이 있다(10.13절 7). 정적 메시의 펼침에는 명령 넷이
+    // 있고, 스킨 메시의 펼침은 열 때 메시가 읽은 원본에 맞춰 채운다(11.4절 3).
     struct ToolBarRow {
         StringView toolBar;
         StringView menu;
@@ -148,6 +149,13 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
               outline[2].entry == editor::MenuEntryKind::SubMenu && outline[2].subMenu == row.menu);
         Array<editor::MenuOutlineItem> options(allocator);
         REQUIRE(shell.menus.Outline(row.menu, options));
+        if (row.toolBar == editor::SkeletalMeshEditorToolBarName) {
+            REQUIRE(options.Size() == 2);
+            CHECK(options[0].kind == editor::MenuOutlineKind::Section &&
+                  options[1].kind == editor::MenuOutlineKind::DynamicFill);
+            continue;
+        }
+
         REQUIRE(options.Size() == 5);
         const StringView names[] = {"ReimportMesh", "ReimportMeshWithNewFile", "ReimportAllMesh",
                                     "ReimportAllMeshWithNewFile"};

@@ -2,26 +2,18 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../../EditorFramework/Tests/ImportDialogTestSupport.h"
 #include "../Private/MeshLodImport.h"
-#include "MeshDetailsTestSupport.h"
+#include "MeshImportFlowTestSupport.h"
 
-#include <EditorFramework/Shell/AssetEditorWindow.h>
 #include <MeshTools/Import/InterchangeMesh.h>
 #include <MeshTools/Import/MeshFileReaderRegistry.h>
-
-#include <AssetDatabase/EditorPackageSet.h>
-#include <AssetRuntime/FilePackageBulkStore.h>
-#include <Platform/File.h>
-#include <UiFramework/Notifications/NotificationInfo.h>
 
 // LOD 임포트 흐름과 Details 행의 시험이다(Docs/Design/MeshEditor 10.14절 5·6·8): 기록된 파일은 묻지
 // 않음, 파일이 없으면 물음, 취소, 묻는 동안 LOD가 바뀜, 실패하면 메시·실행 취소 기록·bulk가 그대로,
 // 실행 취소와 다시 하기, 파일 이름 칸, 스킨 메시의 단추와 본 검사, 콤보 글.
 namespace mesh_lod_import_flow_tests_file {
 
-using namespace mesh_details_test;
-using namespace rocks::import_dialog_test;
+using namespace mesh_import_flow_test;
 using editor::MeshLodImportMode;
 
 namespace {
@@ -63,59 +55,13 @@ Result<void> ReadRock(Span<const AssetImportSource> sources,
                : Result<void>::Failure(ErrorCode::OutOfMemory);
 }
 
-// 알림과 오류 창을 적어 두는 창이다.
-class RecordingWindow final : public editor::AssetEditorWindow {
-public:
-    explicit RecordingWindow(Allocator& allocator) noexcept
-        : message(allocator), notice(allocator), detail(allocator) {
-    }
-
-    AssetId Asset() const noexcept override {
-        return {};
-    }
-
-    void RequestClose() noexcept override {
-    }
-
-    void ShowError(const Text& title, const Text& text) noexcept override {
-        ++errors;
-        CHECK(ShowsAs(title, "LOD Import"));
-        Keep(text, message);
-    }
-
-    void Notify(ui::NotificationInfo&& info, bool showLog) noexcept override {
-        ++notices;
-        logLink = showLog;
-        Keep(info.text, notice);
-        Keep(info.subText, detail);
-    }
-
-    static void Keep(const Text& text, String& out) noexcept {
-        SourceTextContextProvider source;
-        out.Clear();
-        if (text.IsEmpty()) {
-            return;
-        }
-
-        auto shown = ResolveText(text, source.Acquire());
-        CHECK(shown && out.TryAssign(shown.Value().value.View()).IsOk());
-    }
-
-    uint32 errors = 0;
-    uint32 notices = 0;
-    bool logLink = false;
-    String message;
-    String notice;
-    String detail;
-};
-
 // 메시 문서 하나의 LOD 임포트다: 읽기 등록부, 파일 물음의 대역, 창의 대역.
 struct Flow {
     // importAllocator는 임포트 흐름만 쓰는 할당기다(없으면 장면의 것 — 할당 실패 시험).
     Flow(Scene& scene, MeshEditorKind kind, bool withReaders = true,
          Allocator* importAllocator = nullptr) noexcept
         : scene(scene), kind(kind), readers(scene.allocator), app(scene.allocator),
-          script(scene.allocator), window(scene.allocator) {
+          script(scene.allocator), window(scene.allocator, "LOD Import"), files(scene) {
         auto root = SharedPtr<ui::Overlay>::TryMake(scene.allocator, scene.allocator);
         auto service = SharedPtr<QueuedSystemModal>::TryMake(scene.allocator, scene.allocator);
         auto made = SharedPtr<MeshLodImport>::TryMake(
@@ -161,37 +107,17 @@ struct Flow {
         return kind == MeshEditorKind::Skeletal ? scene.body : scene.box;
     }
 
-    // SourceArt 아래 name의 절대 경로다.
-    String PathOf(StringView name) noexcept {
-        String path(scene.allocator);
-        CHECK(path.TryAssign(scene.assets.session.Layout().Root()) &&
-              path.TryAppend("/SourceArt/") && path.TryAppend(name));
-        return path;
-    }
-
     bool Put(StringView name, StringView text) noexcept {
-        const String path = PathOf(name);
-        platform::File file;
-        if (!file.Open(platform::PhysicalFileSystem(), path.View().Data(), path.View().ByteCount(),
-                       platform::FileOpenMode::CreateAlways)) {
-            return false;
-        }
-
-        const bool written = static_cast<bool>(
-            file.WriteAll(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()).status);
-        return static_cast<bool>(file.Close()) && written;
+        return files.Put(name, text);
     }
 
     bool Remove(StringView name) noexcept {
-        const String path = PathOf(name);
-        return static_cast<bool>(
-            platform::PhysicalFileSystem().Delete(path.View().Data(), path.View().ByteCount()));
+        return files.Remove(name);
     }
 
     // 파일 물음에서 name을 고른다(빈 이름은 취소).
     bool Pick(StringView name) noexcept {
-        script.pick.Clear();
-        return name.IsEmpty() || script.pick.TryAssign(PathOf(name).View()).IsOk();
+        return files.Pick(script, name);
     }
 
     // 따로 넣은 LOD를 모두 다시 가져온다. 묻는 LOD마다 answers의 파일을 차례로 고른다(빈 이름은
@@ -251,9 +177,7 @@ struct Flow {
 
     // 메시 패키지가 쥔 bulk 수다.
     usize BulkCount() noexcept {
-        const auto* info = scene.assets.session.Packages().Find(
-            FixedId(kind == MeshEditorKind::Skeletal ? BodyId : BoxId));
-        return info != nullptr && info->store != nullptr ? info->store->Count() : 0;
+        return BulkCountOf(scene, kind == MeshEditorKind::Skeletal ? BodyId : BoxId);
     }
 
     editor::TransactionHistory& History() noexcept {
@@ -267,6 +191,7 @@ struct Flow {
     SharedPtr<QueuedSystemModal> modal;
     ScriptedFileDialog script;
     RecordingWindow window;
+    SourceArt files;
     SharedPtr<MeshLodImport> import;
     bool ready = false;
 };
@@ -717,7 +642,7 @@ TEST(MeshLodImportFlow_Refusals) {
     REQUIRE(flow.History().End(open.Value()));
 
     // 경로를 바로 주는 입구도 번호 규칙이 같다.
-    const String path = flow.PathOf(RockFile);
+    const String path = flow.files.PathOf(RockFile);
     CHECK(!flow.import->ImportFile(2, path.View()) && flow.Lods() == 1u);
     REQUIRE(flow.import->ImportFile(1, path.View()));
     CHECK(flow.Lods() == 2u && flow.script.shown == 1);
@@ -812,25 +737,25 @@ TEST(MeshLodImportFlow_SourceFileRow) {
     SharedPtr<ui::Element> cell = cellOf();
     ui::EditableTextBox* box = FindBox(cell.Get());
     REQUIRE(box != nullptr);
-    CHECK(box->Editor().GetText() == flow.PathOf(RockFile).View());
+    CHECK(box->Editor().GetText() == flow.files.PathOf(RockFile).View());
 
     // 고치지 않은 확정은 기록이 없다.
-    REQUIRE(TypeText(*box, flow.PathOf(RockFile).View()));
+    REQUIRE(TypeText(*box, flow.files.PathOf(RockFile).View()));
     CHECK(flow.History().UndoCount() == undos);
     WarningCapture logs;
     REQUIRE(TypeText(*box, "Relative/Rock.trock"));
     CHECK(logs.Take() == 1u && flow.History().UndoCount() == undos);
-    CHECK(box->Editor().GetText() == flow.PathOf(RockFile).View());
+    CHECK(box->Editor().GetText() == flow.files.PathOf(RockFile).View());
 
-    REQUIRE(TypeText(*box, flow.PathOf("Later.trock").View()));
+    REQUIRE(TypeText(*box, flow.files.PathOf("Later.trock").View()));
     CHECK(flow.History().UndoCount() == undos + 1);
     CHECK(flow.History().NextUndoTitle() == StringView("Set Source Import Filename"));
     String source(scene.allocator);
     REQUIRE(flow.import->SourceFile(1, source));
-    CHECK(source.View() == flow.PathOf("Later.trock").View());
+    CHECK(source.View() == flow.files.PathOf("Later.trock").View());
 
     // 다시 짓기 전의 칸은 쓰지 않는다.
-    REQUIRE(TypeText(*box, flow.PathOf("Stale.trock").View()));
+    REQUIRE(TypeText(*box, flow.files.PathOf("Stale.trock").View()));
     CHECK(flow.History().UndoCount() == undos + 1);
 
     rows.view->FlushPending();
@@ -843,7 +768,7 @@ TEST(MeshLodImportFlow_SourceFileRow) {
     CHECK(flow.script.title.View() == "Source import file picker...");
     CHECK(flow.History().UndoCount() == undos + 2);
     REQUIRE(flow.import->SourceFile(1, source));
-    CHECK(source.View() == flow.PathOf(RockFile).View());
+    CHECK(source.View() == flow.files.PathOf(RockFile).View());
 
     rows.view->FlushPending();
     cell = cellOf();

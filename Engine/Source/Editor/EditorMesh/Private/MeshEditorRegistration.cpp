@@ -88,7 +88,7 @@ Result<void> MeshEditorRegistration::Register(const Shell& shell, ModuleLease le
     Result<void> ready = RegisterCommands(shell, lease);
     if (ready) {
         // 툴바는 host가 창을 열 때 등록한다(등록 전 이름에도 더한다 — RocksStrata 25장 STD74).
-        auto owner = RegisterMeshEditorToolBars(shell.menus, lease);
+        auto owner = RegisterMeshEditorToolBars(shell.menus, lease, *this);
         if (owner) {
             menuOwner_ = Move(owner.Value());
         } else {
@@ -239,7 +239,7 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
         return Result<AssetEditorContent>::Failure(built.Error());
     }
 
-    // self-test 검사가 찾을 수 있게 약하게 쥔다(놓인 창은 여기서 치운다).
+    // 메뉴와 self-test 검사가 찾을 수 있게 약하게 쥔다(놓인 창은 여기서 치운다).
     for (usize index = windows_.Size(); index > 0; --index) {
         if (!windows_[index - 1].Lock()) {
             (void)windows_.TryRemoveAt(index - 1);
@@ -299,13 +299,24 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
     return Result<AssetEditorContent>::Success(Move(content));
 }
 
-bool MeshEditorRegistration::SelfCheck(MeshEditorKind kind, ui::Element& content,
-                                       const PanelSelfCheckContext& context) noexcept {
+SharedPtr<MeshEditorWindow>
+MeshEditorRegistration::FindWindow(const ui::DockManager* docks) const noexcept {
     for (const WeakPtr<MeshEditorWindow>& weak : windows_) {
         SharedPtr<MeshEditorWindow> window = weak.Lock();
-        if (window && window->Kind() == kind && window->Docks().Get() == &content) {
-            return window->SelfCheck(context);
+        if (docks != nullptr && window && window->Docks().Get() == docks) {
+            return window;
         }
+    }
+
+    return {};
+}
+
+bool MeshEditorRegistration::SelfCheck(MeshEditorKind kind, ui::Element& content,
+                                       const PanelSelfCheckContext& context) noexcept {
+    const SharedPtr<MeshEditorWindow> window =
+        FindWindow(ui::ElementCast<ui::DockManager>(&content));
+    if (window && window->Kind() == kind) {
+        return window->SelfCheck(context);
     }
 
     Log::Error(LogEditorMesh, "The mesh editor self check got content it did not make");

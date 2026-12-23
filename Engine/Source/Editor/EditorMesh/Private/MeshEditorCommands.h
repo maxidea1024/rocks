@@ -12,6 +12,7 @@
 namespace rocks::editor {
 
 class MenuRegistry;
+class MeshEditorRegistration;
 
 // 메시 편집기의 명령과 툴바다(Docs/Design/MeshEditor 10.13절 7 — UE FStaticMeshEditorCommands·
 // FSkeletalMeshEditorCommands와 두 편집기의 툴바 "Mesh" 묶음). 글과 도움말은 두 편집기가 같고 명령
@@ -20,10 +21,11 @@ class MenuRegistry;
 // kind의 명령을 set에 더한다(이미 있는 것은 건너뛴다 — 모듈 재시작). 오류: 명령 셋의 오류.
 Result<void> DefineMeshEditorCommands(MeshEditorKind kind, ui::CommandSet& set) noexcept;
 
-// 두 편집기의 툴바 묶음과 펼침 메뉴를 등록한다. 오류: 메뉴 등록부의 오류(더한 것은 토큰과 함께
+// 두 편집기의 툴바 묶음과 펼침 메뉴를 등록한다. 스킨 메시의 펼침은 열 때마다 windows에서 그 창을
+// 찾아 채운다(windows는 돌려준 토큰보다 오래 산다). 오류: 메뉴 등록부의 오류(더한 것은 토큰과 함께
 // 빠진다).
-Result<MenuOwnerToken> RegisterMeshEditorToolBars(MenuRegistry& menus,
-                                                  const ModuleLease& lease) noexcept;
+Result<MenuOwnerToken> RegisterMeshEditorToolBars(MenuRegistry& menus, const ModuleLease& lease,
+                                                  const MeshEditorRegistration& windows) noexcept;
 
 // 창 하나의 명령 목록이다. window는 약하게 잡는다 — 내용을 놓은 뒤에는 모두 꺼진다. set은 목록과
 // 함께 산다. 오류: 빈 set·window InvalidArgument, 할당 실패, 목록의 오류.

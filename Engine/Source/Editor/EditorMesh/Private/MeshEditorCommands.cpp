@@ -5,11 +5,14 @@
 #include "MeshEditorCommands.h"
 
 #include "EditorMeshLog.h"
-#include "MeshLodImport.h"
+#include "MeshEditorRegistration.h"
+#include "MeshReimportMenu.h"
 
 #include <EditorFramework/Menus/MenuEntryDesc.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Menus/MenuSectionDesc.h>
+#include <EditorFramework/Menus/MenuSectionFill.h>
+#include <EditorFramework/Shell/AssetEditorMenuContext.h>
 #include <EditorFramework/Shell/AssetWindowReimport.h>
 #include <EditorMesh/MeshEditorIds.h>
 
@@ -96,49 +99,23 @@ constexpr const MeshEditorCommandNames& NamesOf(MeshEditorKind kind) noexcept {
     return kind == MeshEditorKind::Skeletal ? SkeletalNames : StaticNames;
 }
 
-// 창이 살아 있고 내용을 놓지 않았으면 그 재임포트다.
-AssetWindowReimport* ReimportOf(const WeakPtr<MeshEditorWindow>& weak) noexcept {
-    const SharedPtr<MeshEditorWindow> window = weak.Lock();
-    return window ? window->Reimport() : nullptr;
+// 스킨 메시의 펼침은 열 때마다 메시의 내용 원본을 보고 채운다(11.4절 3).
+Result<void> AddSkeletalReimportOptions(MenuRegistry& menus, const MenuOwnerToken& owner,
+                                        const MeshEditorRegistration& windows) noexcept {
+    const MeshEditorRegistration* finder = &windows;
+    return menus.AddDynamicSection(
+        owner, SkeletalNames.reimportMenu, {.name = MeshEditorReimportSection},
+        {.menu = MenuDynamicFill::CreateLambda([finder](ui::MenuBuilder& menu,
+                                                        const MenuFillContext& context) noexcept {
+             const auto* editor = context.Find<AssetEditorMenuContext>();
+             return FillSkeletalReimportMenu(
+                 menu, context, finder->FindWindow(editor != nullptr ? editor->docks : nullptr));
+         })});
 }
 
-// 창이 살아 있고 내용을 놓지 않았으면 그 LOD 임포트다.
-MeshLodImport* LodImportOf(const WeakPtr<MeshEditorWindow>& weak) noexcept {
-    const SharedPtr<MeshEditorWindow> window = weak.Lock();
-    return window ? window->LodImport() : nullptr;
-}
-
-// 기본 메시를 재임포트한다. withLods면 성공한 뒤 따로 넣은 LOD를 모두 다시 임포트한다.
-void RequestReimport(const WeakPtr<MeshEditorWindow>& weak, AssetReimportMode mode,
-                     bool withLods) noexcept {
-    AssetWindowReimport* reimport = ReimportOf(weak);
-    if (reimport == nullptr) {
-        return;
-    }
-
-    // 시작한 뒤의 실패는 host가 창으로 알린다. 여기 오는 것은 시작하지 못한 까닭이다.
-    AssetWindowReimport::DoneCallback done;
-    if (withLods) {
-        done = AssetWindowReimport::DoneCallback::CreateLambda([weak](bool reimported) noexcept {
-            // 임포트가 끝날 때까지 창을 쥔다.
-            const SharedPtr<MeshEditorWindow> window = weak.Lock();
-            MeshLodImport* lods = reimported && window ? window->LodImport() : nullptr;
-            auto started = lods != nullptr ? lods->ImportCustomLods() : Result<void>::Success();
-            if (!started) {
-                Log::Warning(LogEditorMesh, "The custom LODs could not be reimported ({Error})",
-                             ErrorCodeName(started.Error()));
-            }
-        });
-    }
-
-    if (auto requested = reimport->Request(mode, Move(done)); !requested) {
-        Log::Warning(LogEditorMesh, "The mesh reimport could not start ({Error})",
-                     ErrorCodeName(requested.Error()));
-    }
-}
-
-Result<void> RegisterToolBar(MenuRegistry& menus, const MenuOwnerToken& owner,
-                             const MeshEditorCommandNames& names) noexcept {
+Result<void> RegisterToolBar(MenuRegistry& menus, const MenuOwnerToken& owner, MeshEditorKind kind,
+                             const MeshEditorRegistration& windows) noexcept {
+    const MeshEditorCommandNames& names = NamesOf(kind);
     const auto command = [](StringView name, Guid id, ui::VectorImageKey icon = {}) noexcept {
         return MenuEntryDesc{
             .kind = MenuEntryKind::Command, .name = name, .action = {.icon = icon}, .command = id};
@@ -163,6 +140,10 @@ Result<void> RegisterToolBar(MenuRegistry& menus, const MenuOwnerToken& owner,
                                 .label = Text(ReimportOptionsText),
                                 .subMenu = names.reimportMenu,
                                 .settingsCombo = true});
+    }
+
+    if (added && kind == MeshEditorKind::Skeletal) {
+        return AddSkeletalReimportOptions(menus, owner, windows);
     }
 
     // 펼침의 차례다(UE StaticMeshEditor.cpp 960–963행).
@@ -219,13 +200,14 @@ Result<void> DefineMeshEditorCommands(MeshEditorKind kind, ui::CommandSet& set) 
     return Result<void>::Success();
 }
 
-Result<MenuOwnerToken> RegisterMeshEditorToolBars(MenuRegistry& menus,
-                                                  const ModuleLease& lease) noexcept {
+Result<MenuOwnerToken> RegisterMeshEditorToolBars(MenuRegistry& menus, const ModuleLease& lease,
+                                                  const MeshEditorRegistration& windows) noexcept {
     auto owner = menus.CreateOwner(MeshEditorMenuOwnerName, lease);
-    Result<void> added = owner ? RegisterToolBar(menus, owner.Value(), StaticNames)
-                               : Result<void>::Failure(owner.Error());
+    Result<void> added =
+        owner ? RegisterToolBar(menus, owner.Value(), MeshEditorKind::Static, windows)
+              : Result<void>::Failure(owner.Error());
     if (added) {
-        added = RegisterToolBar(menus, owner.Value(), SkeletalNames);
+        added = RegisterToolBar(menus, owner.Value(), MeshEditorKind::Skeletal, windows);
     }
 
     if (!added) {
@@ -270,19 +252,20 @@ MakeMeshEditorCommandList(Allocator& allocator, MeshEditorKind kind, SharedPtr<u
             break;
         }
 
+        // 스킨 메시는 마지막으로 읽은 내용을 다시 읽는다(11.4절 4 — 정적 메시는 늘 전체다).
         // canExecute가 셋을 쥔다(목록은 셋을 참조로 쥔다 — 목록이 부서질 때 함께 놓는다).
         mapped = made.Value()->Map(
-            row.id, {.execute = Delegate<void()>::CreateLambda(
-                         [weak, mode = row.mode, withLods = row.withLods]() noexcept {
-                             RequestReimport(weak, mode, withLods);
-                         }),
-                     .canExecute = Delegate<bool()>::CreateLambda(
-                         [weak, set, withLods = row.withLods]() noexcept {
-                             const AssetWindowReimport* reimport = ReimportOf(weak);
-                             const MeshLodImport* lods = LodImportOf(weak);
-                             return reimport != nullptr && reimport->CanReimport() &&
-                                    (!withLods || (lods != nullptr && lods->CanImport()));
-                         })});
+            row.id,
+            {.execute = Delegate<void()>::CreateLambda([weak, mode = row.mode,
+                                                        withLods = row.withLods]() noexcept {
+                 ReimportMesh(
+                     weak, {.content = LastMeshContent(weak), .mode = mode, .withLods = withLods});
+             }),
+             .canExecute =
+                 Delegate<bool()>::CreateLambda([weak, set, withLods = row.withLods]() noexcept {
+                     return CanReimportMesh(
+                         weak, {.content = LastMeshContent(weak), .withLods = withLods});
+                 })});
     }
 
     return mapped ? Result<SharedPtr<ui::CommandList>>::Success(Move(made.Value()))

@@ -6,6 +6,7 @@
 #include <Base/Types.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <Object/ObjectHandle.h>
 
 namespace rocks {
 class MeshFileReaderRegistry;
@@ -19,8 +20,10 @@ class Element;
 namespace rocks::editor {
 
 class AssetWindowReimport;
+class EditDocument;
 class MeshDetailsLayout;
 class MeshLodImport;
+class SkeletalContentImport;
 class ShellExtensions;
 struct PanelSelfCheckContext;
 
@@ -85,6 +88,15 @@ public:
         return released_ ? nullptr : lodImport_.Get();
     }
 
+    // 형상이나 스킨 가중치만 읽는 임포트다(정적 메시이거나 Build 전·Release 뒤에는 null).
+    SkeletalContentImport* ContentImport() const noexcept {
+        return released_ ? nullptr : contentImport_.Get();
+    }
+
+    Allocator& GetAllocator() const noexcept {
+        return allocator_;
+    }
+
     MeshEditorKind Kind() const noexcept {
         return kind_;
     }
@@ -110,7 +122,8 @@ public:
 
     // 셸 self-test 내용 검사다(6.8절): 탭 둘이 열려 있고, Viewport 탭 줄이 숨겨져 있고, 탭 내용이
     // 세부 요소·자리 글인지 본다. 버려도 되는 프로젝트면(context.scratchProject) 정적 메시에
-    // 빌드 설정을 하나 모은 채로 둔다(빌드 묶음 캡처와 셸의 닫기 물음 검사가 쓴다). 실패는 항목마다
+    // 빌드 설정을 하나 모은 채로 두고(빌드 묶음 캡처와 셸의 닫기 물음 검사가 쓴다), 스킨 메시는
+    // 형상을 따로 읽은 것으로 적는다(원본 셋을 보이는 재임포트 펼침 캡처). 실패는 항목마다
     // Error 로그와 거짓이다.
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
@@ -120,14 +133,21 @@ private:
     // 원본 LOD를 하나 넣고 LOD를 하나 더 임포트한 뒤, LOD 0의 빌드 묶음을 펼쳐 캡처한 뒤 설정
     // 하나를 모은다.
     bool SelfCheckBuildSettings(const PanelSelfCheckContext& context) noexcept;
+    // 형상을 따로 읽은 것으로 적는다(그 뒤 재임포트 펼침은 원본 셋을 보인다 — 11.4절 3).
+    bool SelfCheckContentSources() noexcept;
+    // 스킨 메시의 내용 임포트를 만든다.
+    Result<void> StartContentImport(const MeshEditorWindowArgs& args) noexcept;
     Result<void> BuildDocks(const MeshEditorWindowArgs& args) noexcept;
 
     Allocator& allocator_;
     MeshEditorKind kind_ = MeshEditorKind::Static;
     AssetWindowReimport* reimport_ = nullptr;
     EditorAssetSession* assets_ = nullptr;
+    EditDocument* document_ = nullptr;
+    ObjectHandle mesh_{};
     // Details 상태가 빌리므로 그보다 오래 산다.
     SharedPtr<MeshLodImport> lodImport_;
+    SharedPtr<SkeletalContentImport> contentImport_;
     AssetDetailsContent details_{};
     // Details 상태와 그 인스턴스 배치다(세부 내용이 빌린다 — release까지 산다). 행 요소는 상태를
     // 약하게 잡는다.

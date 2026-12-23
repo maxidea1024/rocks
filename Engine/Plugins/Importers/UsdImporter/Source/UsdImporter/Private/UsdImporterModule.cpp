@@ -6,6 +6,7 @@
 #include <ModuleLoader/ModuleStartContext.h>
 
 #include "UsdMeshReader.h"
+#include "UsdSourceInspection.h"
 
 namespace rocks {
 
@@ -33,7 +34,8 @@ public:
 
         auto added = readers_->Add({.name = UsdImporterSetName,
                                     .extensions = mesh_import::UsdExtensions,
-                                    .read = &mesh_import::ReadUsd});
+                                    .read = &mesh_import::ReadUsd,
+                                    .inspect = &mesh_import::InspectUsd});
         if (!added) {
             (void)registry_->Remove(UsdImporterSetName);
         }

@@ -12,13 +12,18 @@
 #include "EditorMeshLog.h"
 #include "MeshDetailsLayout.h"
 #include "MeshLodImport.h"
+#include "SkeletalContentImport.h"
 
+#include <AssetDatabase/AssetSourceRoots.h>
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/AssetEditing/RecordedEdit.h>
+#include <EditorBackend/Documents/EditDocument.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Localization/Loc.h>
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
@@ -27,6 +32,7 @@
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <MeshTools/MeshLodEditing.h>
 #include <Object/NativeClass.h>
+#include <Object/ObjectRegistry.h>
 #include <Platform/File.h>
 #include <TextLayout/TextLayoutModel.h>
 #include <ToolElements/Docking/DockManager.h>
@@ -56,6 +62,8 @@ constexpr StringView BuildSettingsCaptureName = "StaticMeshBuildSettings.ppm";
 // 펼친 LOD Import 콤보와 LOD를 임포트한 뒤의 self-test 캡처다.
 constexpr StringView LodImportMenuCaptureName = "StaticMeshLodImportMenu.ppm";
 constexpr StringView LodImportedCaptureName = "StaticMeshLodImported.ppm";
+// self-test가 따로 읽은 형상의 파일로 적는 이름이다(파일은 없다).
+constexpr StringView GeometrySourceName = "SourceArt/SelfTestGeometry.gltf";
 // self-test가 프로젝트 폴더에 만들어 임포트하는 삼각형 하나다(버퍼는 파일 안에 있다).
 constexpr StringView LodImportSourceName = "/SelfTestLod.gltf";
 constexpr StringView LodImportSource =
@@ -195,6 +203,8 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
     }
 
     assets_ = editor.details.assets;
+    document_ = editor.details.document;
+    mesh_ = editor.details.object;
     if (auto started = lodImport.Value()->Start({.kind = args.kind,
                                                  .document = editor.details.document,
                                                  .commands = editor.details.commands,
@@ -243,7 +253,12 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
 
     kind_ = args.kind;
     details_ = Move(details.Value());
-    if (auto built = BuildDocks(args); !built) {
+    Result<void> built = BuildDocks(args);
+    if (built && args.kind == MeshEditorKind::Skeletal) {
+        built = StartContentImport(args);
+    }
+
+    if (!built) {
         Release();
         return built;
     }
@@ -251,6 +266,24 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
     // 파일 물음은 창 안의 요소에서 연다.
     lodImport_->SetElement(SharedPtr<ui::Element>(docks_));
     return Result<void>::Success();
+}
+
+Result<void> MeshEditorWindow::StartContentImport(const MeshEditorWindowArgs& args) noexcept {
+    auto made = SharedPtr<SkeletalContentImport>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    const AssetEditorArgs& editor = *args.editor;
+    contentImport_ = Move(made.Value());
+    contentImport_->SetElement(SharedPtr<ui::Element>(docks_));
+    return contentImport_->Start({.document = editor.details.document,
+                                  .commands = editor.details.commands,
+                                  .mesh = editor.details.object,
+                                  .assets = editor.details.assets,
+                                  .readers = args.readers,
+                                  .window = editor.window,
+                                  .reimport = editor.reimport});
 }
 
 Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noexcept {
@@ -356,9 +389,42 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
                          "the viewport tab shows the placeholder", passed);
     if (context.scratchProject && kind_ == MeshEditorKind::Static) {
         passed = SelfCheckBuildSettings(context) && passed;
+    } else if (context.scratchProject) {
+        MeshEditorSelfExpect(SelfCheckContentSources() && contentImport_->ReadSources() &&
+                                 contentImport_->ReadSources().Value().separate,
+                             "the mesh records a separate geometry source", passed);
     }
 
     return passed;
+}
+
+bool MeshEditorWindow::SelfCheckContentSources() noexcept {
+    if (document_ == nullptr || assets_ == nullptr) {
+        return false;
+    }
+
+    TransactionHistory& history = document_->History();
+    const auto record = [this, &history]() noexcept -> Result<void> {
+        auto borrowed = history.Registry().ResolveForWrite<SkeletalMesh>(history.Access(), mesh_);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        auto value = borrowed.Value().Get();
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        MeshLodImportFile& file = value.Value()->contentSources.geometry;
+        if (auto root = file.root.TryAssign(ProjectSourceRootName); !root) {
+            return root;
+        }
+
+        return file.path.TryAssign(GeometrySourceName);
+    };
+    return EditRecorded(history, assets_->Packages(), "Record Geometry Source",
+                        Span<const ObjectHandle>(&mesh_, 1), RecordedWrite::CreateLambda(record))
+        .IsOk();
 }
 
 bool MeshEditorWindow::SelfCheckLodImport(const PanelSelfCheckContext& context) noexcept {
@@ -471,7 +537,12 @@ void MeshEditorWindow::Release() noexcept {
         lodImport->Release();
     }
 
+    if (const SharedPtr<SkeletalContentImport> contentImport = Move(contentImport_)) {
+        contentImport->Release();
+    }
+
     assets_ = nullptr;
+    document_ = nullptr;
 }
 
 } // namespace rocks::editor

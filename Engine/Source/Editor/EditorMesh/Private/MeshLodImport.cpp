@@ -5,25 +5,24 @@
 #include "MeshLodImport.h"
 
 #include "EditorMeshLog.h"
+#include "MeshFileImport.h"
 
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/AssetEditing/RecordedEdit.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorFramework/Import/ImportProgress.h>
 #include <EditorFramework/Import/ImportReport.h>
 #include <EditorFramework/Shell/AssetEditorWindow.h>
-#include <MeshTools/Import/InterchangeMesh.h>
 #include <MeshTools/Import/MeshFileReaderRegistry.h>
 #include <MeshTools/Import/MeshLodImport.h>
 #include <MeshTools/Import/SkeletalMeshLodImport.h>
 #include <MeshTools/MeshSectionEditing.h>
 
-#include <AssetDatabase/AssetImportFile.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/AssetSourceRoots.h>
 #include <AssetDatabase/EditorPackageSet.h>
-#include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/ScopeExit.h>
@@ -38,7 +37,6 @@
 #include <MeshSource/MeshSource.h>
 #include <Object/ObjectRegistry.h>
 #include <UiCore/Element.h>
-#include <UiFramework/Notifications/NotificationInfo.h>
 
 namespace rocks::editor {
 
@@ -49,7 +47,6 @@ constexpr TextLiteral ChooseFileTitleText =
     Loc("MeshEditor.LodImport.ChooseFile", "Choose a file to import a custom LOD for LOD{Lod}");
 constexpr TextLiteral RecordFileTitleText =
     Loc("MeshEditor.LodImport.RecordFile", "Source import file picker...");
-constexpr TextLiteral FileFilterText = Loc("MeshEditor.LodImport.FileFilter", "All model files");
 // 결과 글이다(성공은 UE FbxMeshUtils.cpp LODImportSuccessful — UE 실패 까닭은 로그에만 있다).
 constexpr TextLiteral SucceededText =
     Loc("MeshEditor.LodImport.Succeeded", "Mesh for LOD {Lod} imported successfully!");
@@ -64,7 +61,6 @@ constexpr TextLiteral FailedText =
     Loc("MeshEditor.LodImport.Failed", "Failed to import LOD{Lod}: {Reason}.");
 constexpr TextLiteral LodsChangedText =
     Loc("MeshEditor.LodImport.LodsChanged", "the LODs of the mesh changed while choosing the file");
-constexpr TextLiteral NoMeshText = Loc("MeshEditor.LodImport.NoMesh", "the file has no triangles");
 constexpr TextLiteral NoBonesText = Loc("MeshEditor.LodImport.NoBones", "the file has no bones");
 constexpr TextLiteral RootBoneText =
     Loc("MeshEditor.LodImport.RootBone",
@@ -80,9 +76,6 @@ constexpr TextLiteral SocketBoneText =
         "the file has no bone ''{Bone}'', which the socket ''{Socket}'' uses");
 // 실패한 LOD마다 한 줄이다.
 constexpr TextLiteral NextLineText = Invariant("{Lines}\n{Line}");
-constexpr TextLiteral UnnamedText = Loc("MeshEditor.LodImport.NoName", "None");
-// 성공 알림이 머무는 시간이다(UE FbxMeshUtils.cpp ExpireDuration 5초).
-constexpr float ImportNoticeSeconds = 5.0f;
 constexpr StringView SetSourceFileTitle = "Set Source Import Filename";
 
 // 메시의 LOD lod 기록을 빌려 준다(정적·스킨 공용).
@@ -94,38 +87,6 @@ MeshLodImportFile& ImportFileOf(const MeshView& view, uint32 lod) noexcept {
 usize LodCountOf(const MeshView& view) noexcept {
     return view.staticMesh != nullptr ? view.staticMesh->sourceLods.Size()
                                       : view.skeletalMesh->sourceLods.Size();
-}
-
-const MeshSourceData* SectionDataOf(const MeshView& view, uint32 lod) noexcept {
-    return view.staticMesh != nullptr ? SectionSourceOf(*view.staticMesh, lod)
-                                      : SectionSourceOf(*view.skeletalMesh, lod);
-}
-
-// 원본이 있는 LOD의 원본이다(없으면 null).
-const MeshSourceData* SourceDataOf(const MeshView& view, uint32 lod) noexcept {
-    if (view.staticMesh != nullptr) {
-        const StaticMeshSourceLod& source = view.staticMesh->sourceLods[lod];
-        return source.hasSource ? &source.source : nullptr;
-    }
-
-    const SkeletalMeshSourceLod& source = view.skeletalMesh->sourceLods[lod];
-    return source.hasSource ? &source.source : nullptr;
-}
-
-// bulk 참조만 복사한다(쓰기가 원본 값을 옮긴 뒤 실패해도 뗄 수 있게).
-Result<void> CopyRefs(const MeshSourceData& from, MeshSourceData& to) noexcept {
-    to.topology = from.topology;
-    return to.attributes.TryAppend(from.attributes.View());
-}
-
-// 처음 보일 폴더로 쓸 수 있는 경로인지다. 상대 경로는 현재 폴더 기준의 엉뚱한 곳을 가리킨다.
-bool HasFixedRoot(StringView path) noexcept {
-    const auto root = Path::Root(path);
-    return root && root.Value() != PathRoot::Relative;
-}
-
-bool LacksAttribute(const MeshSource& source, StringView name) noexcept {
-    return source.FindAttribute(MeshElement::Corner, name) == MeshNoAttribute;
 }
 
 } // namespace
@@ -364,27 +325,11 @@ void MeshLodImport::AskFile(Question question, uint32 lod, uint32 lodCount,
     askedLod_ = lod;
     askedCount_ = lodCount;
 
-    const SharedPtr<ui::Element> element = element_.Lock();
-    Array<StringView> extensions(allocator_);
-    Result<void> opened =
-        element ? Result<void>::Success() : Result<void>::Failure(ErrorCode::NotReady);
-    for (const MeshFileReader& reader : readers_->Readers()) {
-        if (opened) {
-            opened = extensions.TryAppend(reader.extensions);
-        }
-    }
-
-    if (opened) {
-        const auto folder = Path::Parent(recorded);
-        ImportFileDialogRequest request;
-        request.title = question == Question::Import ? ChooseFileTitleText.Format({{"Lod", lod}})
-                                                     : Text(RecordFileTitleText);
-        request.directory = folder && HasFixedRoot(folder.Value()) ? folder.Value() : StringView();
-        request.extensions = extensions.View();
-        request.filterName = Text(FileFilterText);
-        opened = ImportFileDialog::Open(dialog_, *element, Move(request));
-    }
-
+    auto opened =
+        AskMeshFile(allocator_, dialog_, element_.Lock(), *readers_,
+                    question == Question::Import ? ChooseFileTitleText.Format({{"Lod", lod}})
+                                                 : Text(RecordFileTitleText),
+                    recorded);
     if (!opened) {
         Log::Warning(LogEditorMesh, "The file dialog for LOD {Lod} could not open ({Error})", lod,
                      ErrorCodeName(opened.Error()));
@@ -640,9 +585,11 @@ void MeshLodImport::FinishBatch() noexcept {
     const Batch done = Move(batch_);
     batch_ = Batch{};
     if (done.imported == 1) {
-        PostSuccess(SucceededText.Format({{"Lod", done.lastImported}}), done.warnings);
+        NotifyMeshImport(allocator_, window_, SucceededText.Format({{"Lod", done.lastImported}}),
+                         done.warnings);
     } else if (done.imported > 1) {
-        PostSuccess(ManySucceededText.Format({{"Count", done.imported}}), done.warnings);
+        NotifyMeshImport(allocator_, window_, ManySucceededText.Format({{"Count", done.imported}}),
+                         done.warnings);
     }
 
     if (!done.failures.IsEmpty() && window_ != nullptr) {
@@ -685,50 +632,34 @@ void MeshLodImport::Run(uint32 lod, StringView path) noexcept {
 }
 
 MeshLodImport::Outcome MeshLodImport::Perform(uint32 lod, StringView path) noexcept {
-    const auto failed = [lod, path](ErrorCode error,
-                                    AssetDiagnosticCode code = AssetDiagnosticCode::None) noexcept {
-        Log::Error(LogEditorMesh,
-                   "LOD {Lod} could not be imported from '{Path}' ({Error}, {Diagnostic})", lod,
-                   path, ErrorCodeName(error), StringView(AssetDiagnosticName(code)));
-        Outcome outcome;
-        outcome.reason = ImportFailureReasonText(error, code);
+    Outcome outcome;
+    StringBuilder<> subject(allocator_);
+    if (auto written = subject.TryAppendFormat("LOD {}", lod); !written) {
+        outcome.reason = MeshImportFailure("The LOD", path, written.Error());
         return outcome;
+    }
+
+    const auto failed = [&](ErrorCode error) noexcept {
+        Outcome made;
+        made.reason = MeshImportFailure(subject.View(), path, error);
+        return made;
     };
 
-    const MeshFileReader* reader = readers_->Find(path);
-    if (reader == nullptr) {
-        return failed(ErrorCode::Unsupported, AssetDiagnosticCode::UnsupportedSourceFormat);
-    }
-
-    AssetImportFile file(allocator_);
-    AssetDiagnostic diagnostic;
-    if (auto got = assets_->Service().ReadImportFile(path, file, &diagnostic); !got) {
-        return failed(got.Error(), diagnostic.code);
-    }
-
-    mesh_import::InterchangeMesh read(allocator_);
-    read.skinned = kind_ == MeshEditorKind::Skeletal;
-    if (auto parsed = reader->read(file.sources.View(), read); !parsed) {
-        return failed(parsed.Error(), parsed.Error() == ErrorCode::Unsupported
-                                          ? AssetDiagnosticCode::UnsupportedSourceFormat
-                                          : AssetDiagnosticCode::InvalidSource);
-    }
-
-    if (read.source.Count(MeshElement::Triangle) == 0) {
-        Log::Error(LogEditorMesh, "LOD {Lod} could not be imported: '{Path}' has no triangles", lod,
-                   path);
-        Outcome outcome;
-        outcome.reason = Text(NoMeshText);
+    MeshFile file(allocator_);
+    const MeshFileUse use =
+        kind_ == MeshEditorKind::Skeletal ? MeshFileUse::Skinned : MeshFileUse::Static;
+    if (!ReadMeshFile(*assets_, *readers_, use, subject.View(), path, file, outcome.reason)) {
         return outcome;
     }
 
     MeshSource previous(allocator_);
     bool hasPrevious = false;
     Array<String> previousNames(allocator_);
-    if (auto got = ReadPrevious(lod, previous, hasPrevious, previousNames); !got) {
+    if (auto got = ReadMeshLod(target_, lod, previous, hasPrevious, previousNames); !got) {
         return failed(got.Error());
     }
 
+    mesh_import::InterchangeMesh& read = file.mesh;
     ObjectRegistry& registry = document_->History().Registry();
     Array<Name> dropped(allocator_);
     if (read.skinned) {
@@ -742,7 +673,7 @@ MeshLodImport::Outcome MeshLodImport::Perform(uint32 lod, StringView path) noexc
                                 : Result<bool>::Failure(prepared.Error());
             }));
         if (!ready) {
-            Outcome outcome = failed(ready.Error());
+            outcome = failed(ready.Error());
             if (problem.issue != SkeletalLodIssue::None) {
                 outcome.reason = BoneReason(problem);
             }
@@ -757,108 +688,24 @@ MeshLodImport::Outcome MeshLodImport::Perform(uint32 lod, StringView path) noexc
         return failed(named.Error());
     }
 
-    for (const String& name : previousNames) {
-        if (auto added = previousGroups.TryPushBack(name.View()); !added) {
-            return failed(added.Error());
-        }
+    if (auto viewed = ViewNames(previousNames.View(), previousGroups); !viewed) {
+        return failed(viewed.Error());
     }
 
     Array<uint32> unbound(allocator_);
-    if (auto written = Write(lod, read, groups.View(), previousGroups.View(), file, unbound);
-        !written) {
+    if (auto written = Write(lod, file, groups.View(), previousGroups.View(), unbound); !written) {
         return failed(written.Error());
     }
 
-    if (file.location.absolute) {
-        Log::Info(LogEditorMesh,
-                  "'{Path}' is outside the project source folders; LOD {Lod} keeps the absolute "
-                  "path",
-                  path, lod);
-    }
-
-    if (read.discardedAttributes) {
-        Log::Warning(LogEditorMesh,
-                     "Some vertex attributes of '{Path}' are not supported and were left out",
-                     path);
-    }
-
-    WarnDropped(lod, dropped.View(), unbound.View());
-    Outcome outcome;
-    outcome.warnings = dropped.Size() + unbound.Size() + (read.discardedAttributes ? 1 : 0);
+    WarnDroppedProfiles(lod, dropped.View());
+    WarnUnboundCloths(allocator_, target_, *registry.Names(), lod, unbound.View());
+    outcome.warnings = dropped.Size() + unbound.Size() + ReportMeshFile(subject.View(), path, file);
     return outcome;
 }
 
-Result<void> MeshLodImport::ReadPrevious(uint32 lod, MeshSource& previous, bool& hasPrevious,
-                                         Array<String>& names) const noexcept {
-    // 원본 열기는 Borrow 밖이다(패키지 읽기가 같은 Registry를 쓴다).
-    const MeshSourceData* sections = nullptr;
-    const MeshSourceData* source = nullptr;
-    auto found = target_.Visit(false, MeshVisitor::CreateLambda([&](const MeshView& view) noexcept {
-                                   if (lod < LodCountOf(view)) {
-                                       sections = SectionDataOf(view, lod);
-                                       source = SourceDataOf(view, lod);
-                                   }
-
-                                   return Result<bool>::Success(false);
-                               }));
-    if (!found) {
-        return Result<void>::Failure(found.Error());
-    }
-
-    // 읽지 못하는 옛 원본은 없는 것으로 본다. 섹션 설정과 프로필을 옮기지 못할 뿐이다.
-    const auto load = [&](const MeshSourceData& data) noexcept -> Result<bool> {
-        auto loaded = target_.LoadSource(data, previous);
-        if (loaded || loaded.Error() == ErrorCode::OutOfMemory) {
-            return loaded ? Result<bool>::Success(true) : Result<bool>::Failure(loaded.Error());
-        }
-
-        Log::Warning(LogEditorMesh,
-                     "The previous source of LOD {Lod} could not be read ({Error}); its section "
-                     "settings and skin weight profiles are not kept",
-                     lod, ErrorCodeName(loaded.Error()));
-        return Result<bool>::Success(false);
-    };
-
-    if (sections != nullptr) {
-        auto loaded = load(*sections);
-        if (!loaded) {
-            return Result<void>::Failure(loaded.Error());
-        }
-
-        Array<StringView> views(allocator_);
-        if (loaded.Value()) {
-            if (auto read = ReadGroupSlotNames(previous, views); !read) {
-                return read;
-            }
-        }
-
-        for (const StringView view : views) {
-            String copy(allocator_);
-            if (!copy.TryAssign(view) || !names.TryPushBack(Move(copy))) {
-                return Result<void>::Failure(ErrorCode::OutOfMemory);
-            }
-        }
-
-        hasPrevious = loaded.Value() && source == sections;
-    }
-
-    // 줄여 구운 LOD의 섹션은 구운 원본의 것이고, 프로필은 임포트한 원본의 것이다.
-    if (source != nullptr && source != sections) {
-        auto loaded = load(*source);
-        if (!loaded) {
-            return Result<void>::Failure(loaded.Error());
-        }
-
-        hasPrevious = loaded.Value();
-    }
-
-    return Result<void>::Success();
-}
-
-Result<void> MeshLodImport::Write(uint32 lod, const mesh_import::InterchangeMesh& read,
-                                  Span<const StringView> groups,
+Result<void> MeshLodImport::Write(uint32 lod, const MeshFile& file, Span<const StringView> groups,
                                   Span<const StringView> previousGroups,
-                                  const AssetImportFile& file, Array<uint32>& unbound) noexcept {
+                                  Array<uint32>& unbound) noexcept {
     TransactionHistory& history = document_->History();
     ObjectRegistry& registry = history.Registry();
     NamePool& names = *registry.Names();
@@ -871,13 +718,8 @@ Result<void> MeshLodImport::Write(uint32 lod, const mesh_import::InterchangeMesh
                              .groups = groups,
                              .previousGroups = previousGroups,
                              .file = MeshLodImportFile(objects)};
-    input.recomputeNormals =
-        read.missingNormals || LacksAttribute(read.source, MeshAttributeName::Normal);
-    input.recomputeTangents = input.recomputeNormals || read.missingTangents ||
-                              LacksAttribute(read.source, MeshAttributeName::Tangent);
-    if (!input.file.root.TryAssign(file.location.root.View()) ||
-        !input.file.path.TryAssign(file.location.relative.View())) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    if (auto described = DescribeMeshInput(file, true, input); !described) {
+        return described;
     }
 
     StringBuilder<> title(allocator_);
@@ -885,12 +727,13 @@ Result<void> MeshLodImport::Write(uint32 lod, const mesh_import::InterchangeMesh
         return written;
     }
 
-    if (auto staged = StageMeshSource(packages, id, read.source, names, input.source); !staged) {
+    if (auto staged = StageMeshSource(packages, id, file.mesh.source, names, input.source);
+        !staged) {
         return staged;
     }
 
     MeshSourceData refs(allocator_);
-    auto done = CopyRefs(input.source, refs);
+    auto done = CopyMeshSourceRefs(input.source, refs);
     if (!done) {
         UnstageMeshSource(packages, id, input.source);
         return done;
@@ -924,17 +767,9 @@ Result<void> MeshLodImport::Write(uint32 lod, const mesh_import::InterchangeMesh
         return done;
     }
 
-    auto canceled = history.Cancel(begun.Value());
-    if (canceled && canceled.Value().objects.failed == 0 && !canceled.Value().incomplete) {
+    // 되돌리지 못했으면 메시가 새 원본을 가리킬 수 있으므로 bulk를 남긴다.
+    if (CancelFailedEdit(history, begun.Value(), title.View())) {
         UnstageMeshSource(packages, id, refs);
-        return done;
-    }
-
-    // 메시가 새 원본을 가리킬 수 있으므로 bulk를 남긴다. 열어 둔 Transaction은 닫는다.
-    Log::Error(LogEditorMesh, "The failed import of LOD {Lod} could not be reverted ({Error})", lod,
-               ErrorCodeName(canceled ? canceled.Value().objects.firstError : canceled.Error()));
-    if (!canceled) {
-        (void)history.End(begun.Value());
     }
 
     return done;
@@ -942,68 +777,39 @@ Result<void> MeshLodImport::Write(uint32 lod, const mesh_import::InterchangeMesh
 
 // ---- 알림 ----
 
-Text MeshLodImport::NameText(Name name) const noexcept {
-    if (name.IsNone()) {
-        return Text(UnnamedText);
-    }
-
-    auto lease = document_->History().Registry().Names()->Acquire(name);
-    return lease ? Text::FromValue(lease.Value().View()) : Text(UnnamedText);
-}
-
 Text MeshLodImport::BoneReason(const SkeletalLodDiagnostic& problem) const noexcept {
+    NamePool& names = *document_->History().Registry().Names();
     switch (problem.issue) {
     case SkeletalLodIssue::None:
     case SkeletalLodIssue::NoBones:
         return Text(NoBonesText);
     case SkeletalLodIssue::RootBone:
-        return RootBoneText.Format(
-            {{"Bone", NameText(problem.bone)}, {"Expected", NameText(problem.expected)}});
+        return RootBoneText.Format({{"Bone", MeshNameText(names, problem.bone)},
+                                    {"Expected", MeshNameText(names, problem.expected)}});
     case SkeletalLodIssue::MissingBone:
-        return MissingBoneText.Format({{"Bone", NameText(problem.bone)}});
+        return MissingBoneText.Format({{"Bone", MeshNameText(names, problem.bone)}});
     case SkeletalLodIssue::BoneParent:
-        return BoneParentText.Format({{"Bone", NameText(problem.bone)},
-                                      {"Found", NameText(problem.found)},
-                                      {"Expected", NameText(problem.expected)}});
+        return BoneParentText.Format({{"Bone", MeshNameText(names, problem.bone)},
+                                      {"Found", MeshNameText(names, problem.found)},
+                                      {"Expected", MeshNameText(names, problem.expected)}});
     case SkeletalLodIssue::SocketBone:
-        return SocketBoneText.Format(
-            {{"Bone", NameText(problem.bone)}, {"Socket", NameText(problem.found)}});
+        return SocketBoneText.Format({{"Bone", MeshNameText(names, problem.bone)},
+                                      {"Socket", MeshNameText(names, problem.found)}});
     }
 
     return Text(NoBonesText);
 }
 
-void MeshLodImport::WarnDropped(uint32 lod, Span<const Name> profiles,
-                                Span<const uint32> cloths) noexcept {
+void MeshLodImport::WarnDroppedProfiles(uint32 lod, Span<const Name> profiles) const noexcept {
     NamePool& names = *document_->History().Registry().Names();
-    const auto nameOf = [&names](Name name, String& out) noexcept {
-        auto lease = names.Acquire(name);
-        return lease && out.TryAssign(lease.Value().View()) ? out.View() : StringView("?");
-    };
     for (const Name profile : profiles) {
         String text(allocator_);
+        auto lease = names.Acquire(profile);
+        const bool named = lease && text.TryAssign(lease.Value().View());
         Log::Warning(LogEditorMesh,
                      "The skin weight profile '{Profile}' of LOD {Lod} was removed: the new source "
                      "has a different vertex count and no profile of that name",
-                     nameOf(profile, text), lod);
-    }
-
-    for (const uint32 cloth : cloths) {
-        Name name;
-        (void)target_.Visit(
-            false, MeshVisitor::CreateLambda([cloth, &name](const MeshView& view) noexcept {
-                if (view.skeletalMesh != nullptr && cloth < view.skeletalMesh->clothing.Size()) {
-                    name = view.skeletalMesh->clothing[cloth].name;
-                }
-
-                return Result<bool>::Success(false);
-            }));
-        String text(allocator_);
-        Log::Warning(
-            LogEditorMesh,
-            "The clothing '{Cloth}' is no longer bound to LOD {Lod}: the new source has no "
-            "section it can use",
-            nameOf(name, text), lod);
+                     named ? text.View() : StringView("?"), lod);
     }
 }
 
@@ -1015,23 +821,7 @@ void MeshLodImport::NotifySuccess(uint32 lod, usize warnings) noexcept {
         return;
     }
 
-    PostSuccess(SucceededText.Format({{"Lod", lod}}), warnings);
-}
-
-void MeshLodImport::PostSuccess(Text&& text, usize warnings) noexcept {
-    if (window_ == nullptr) {
-        return;
-    }
-
-    ui::NotificationInfo notice(allocator_);
-    notice.text = Move(text);
-    notice.expireDuration = ImportNoticeSeconds;
-    notice.defaultState = ui::NotificationCompletionState::Success;
-    if (warnings != 0) {
-        notice.subText = ImportWarningsText(warnings);
-    }
-
-    window_->Notify(Move(notice), warnings != 0);
+    NotifyMeshImport(allocator_, window_, SucceededText.Format({{"Lod", lod}}), warnings);
 }
 
 void MeshLodImport::ShowFailure(uint32 lod, const Text& reason) noexcept {

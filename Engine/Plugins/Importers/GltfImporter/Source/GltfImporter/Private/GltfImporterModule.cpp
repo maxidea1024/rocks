@@ -6,6 +6,7 @@
 #include <ModuleLoader/ModuleStartContext.h>
 
 #include "GltfMeshReader.h"
+#include "GltfSourceInspection.h"
 
 namespace rocks {
 
@@ -33,7 +34,8 @@ public:
 
         auto added = readers_->Add({.name = GltfImporterSetName,
                                     .extensions = mesh_import::GltfExtensions,
-                                    .read = &mesh_import::ReadGltf});
+                                    .read = &mesh_import::ReadGltf,
+                                    .inspect = &mesh_import::InspectGltf});
         if (!added) {
             (void)registry_->Remove(GltfImporterSetName);
         }

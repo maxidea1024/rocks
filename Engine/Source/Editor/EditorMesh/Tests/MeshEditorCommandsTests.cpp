@@ -4,8 +4,11 @@
 
 #include "../Private/MeshEditorCommands.h"
 #include "../Private/MeshEditorWindow.h"
+#include "../Private/MeshReimportMenu.h"
+#include "../Private/SkeletalContentImport.h"
 #include "MeshDetailsTestSupport.h"
 
+#include <EditorFramework/Menus/MenuFillContext.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <EditorFramework/Shell/AssetEditorWindow.h>
@@ -17,10 +20,16 @@
 
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Menus/MenuPanel.h>
+#include <UiFramework/Menus/MenuRow.h>
+#include <UiFramework/Text/PlainLabel.h>
 
 // 메시 편집기 명령 목록 시험이다(Docs/Design/MeshEditor 10.13절 7): 두 명령이 host가 준 재임포트를
 // 기록된 원본·새 파일로 부르고, 켜짐은 그 재임포트를 따른다. host가 재임포트를 주지 않았거나 내용을
-// 놓았거나 창이 사라지면 꺼진다.
+// 놓았거나 창이 사라지면 꺼진다. 스킨 메시의 명령은 마지막으로 읽은 내용을 다시 읽고, 펼침은 내용을
+// 따로 읽은 뒤 원본 셋을 고르는 하위 메뉴가 된다(11.4절 3·4).
 namespace mesh_editor_commands_tests_file {
 
 using namespace rocks;
@@ -47,6 +56,12 @@ public:
             (void)done.ExecuteIfBound(result);
         }
 
+        return Result<void>::Success();
+    }
+
+    Result<void> SourceFile(String& out, bool& exists) const noexcept override {
+        out.Clear();
+        exists = false;
         return Result<void>::Success();
     }
 
@@ -147,6 +162,117 @@ struct CommandBench {
     SharedPtr<ui::CommandList> list;
 };
 
+// 읽지 못하는 메시 파일 형식 하나다(LOD와 내용 임포트를 켠다).
+bool AddUnreadableFormat(MeshFileReaderRegistry& readers) noexcept {
+    static constexpr StringView extensions[] = {"tlod"};
+    return readers
+        .Add({.name = "Lod",
+              .extensions = extensions,
+              .read =
+                  [](Span<const AssetImportSource>, mesh_import::InterchangeMesh&) noexcept {
+                      return Result<void>::Failure(ErrorCode::Unsupported);
+                  }})
+        .IsOk();
+}
+
+// 스킨 메시 창의 재임포트 펼침을 연 것이다. 하위 메뉴를 열 수 있게 화면 요소에 붙인다.
+struct ReimportMenu {
+    ReimportMenu(Scene& scene, CommandBench& bench) noexcept
+        : allocator(scene.allocator), app(scene.allocator) {
+        auto overlay = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+        if (!overlay) {
+            return;
+        }
+
+        app.SetRoot(overlay.Value());
+        app.BeginFrame();
+        Allocator* labels = &allocator;
+        auto context = SharedPtr<ui::MenuContext>::TryMake(
+            allocator, allocator, app,
+            ui::MenuLabelFactory::CreateLambda(
+                [labels, shaper = scene.shaper](const Text& text,
+                                                const ui::FontStyle& style) noexcept {
+                    return ui::MakeStyledLabel(*labels, shaper, text, style);
+                }));
+        editor::MenuFillContext fill;
+        if (!context || !fill.AddCommands(*bench.list)) {
+            return;
+        }
+
+        ui::MenuBuilder builder(context.Value(), nullptr);
+        if (!editor::FillSkeletalReimportMenu(builder, fill, bench.window)) {
+            return;
+        }
+
+        auto made = builder.MakePanel();
+        if (!made || !overlay.Value()->TryAddSlot(made.Value(), 0)) {
+            return;
+        }
+
+        panel = made.Value();
+        ready = app.UpdatePaintCache(ui::Geometry::Root(Vec2(800, 600), {}), 1).IsOk();
+    }
+
+    ~ReimportMenu() noexcept {
+        app.SetRoot({});
+        app.Shutdown();
+    }
+
+    // menu의 index번째 항목이다(제목·구분선 제외, 없으면 null).
+    static ui::MenuRow* Row(ui::Element* menu, usize index) noexcept {
+        for (usize at = 0; menu != nullptr && at < menu->ChildCount(); ++at) {
+            auto* row = ui::ElementCast<ui::MenuRow>(menu->ChildAt(at));
+            if (row != nullptr && index-- == 0) {
+                return row;
+            }
+        }
+
+        return nullptr;
+    }
+
+    // menu의 항목 이름이 labels와 차례까지 같은지다.
+    static bool Shows(ui::Element* menu, Span<const StringView> labels) noexcept {
+        for (usize index = 0; index < labels.Size(); ++index) {
+            const ui::MenuRow* row = Row(menu, index);
+            if (row == nullptr || row->LabelText() != labels[index]) {
+                return false;
+            }
+        }
+
+        return Row(menu, labels.Size()) == nullptr;
+    }
+
+    // index번째 항목의 하위 메뉴를 열어 그 내용을 준다(없으면 null).
+    ui::Element* OpenSub(usize index) noexcept {
+        ui::MenuRow* row = Row(panel.Get(), index);
+        return row != nullptr && row->OpenSubMenuFocused(0) ? row->MenuContent() : nullptr;
+    }
+
+    Allocator& allocator;
+    ui::Application app;
+    SharedPtr<ui::MenuPanel> panel;
+    bool ready = false;
+};
+
+// 장면의 Body를 기록 없이 고쳐 content를 path에서 따로 읽은 것으로 만든다.
+bool RecordContent(Scene& scene, SkeletalMeshContent content, StringView path) noexcept {
+    auto borrowed = scene.Registry().ResolveForWrite<SkeletalMesh>(scene.Access(), scene.body);
+    if (!borrowed) {
+        return false;
+    }
+
+    auto value = borrowed.Value().Get();
+    if (!value) {
+        return false;
+    }
+
+    SkeletalMeshContentSources& sources = value.Value()->contentSources;
+    MeshLodImportFile& file =
+        content == SkeletalMeshContent::Geometry ? sources.geometry : sources.skinWeights;
+    sources.last = content;
+    return file.root.TryAssign("Project") && file.path.TryAssign(path);
+}
+
 } // namespace
 
 TEST(MeshEditorCommands_Reimport) {
@@ -198,13 +324,7 @@ TEST(MeshEditorCommands_ReimportLods) {
     Scene scene;
     REQUIRE(scene.ready);
     MeshFileReaderRegistry readers(scene.allocator);
-    constexpr StringView extensions[] = {"tlod"};
-    REQUIRE(readers.Add(
-        {.name = "Lod",
-         .extensions = extensions,
-         .read = [](Span<const AssetImportSource>, mesh_import::InterchangeMesh&) noexcept {
-             return Result<void>::Failure(ErrorCode::Unsupported);
-         }}));
+    REQUIRE(AddUnreadableFormat(readers));
     struct Row {
         MeshEditorKind kind;
         Guid reimport;
@@ -245,13 +365,7 @@ TEST(MeshEditorCommands_ReimportLodsContinues) {
     Scene scene;
     REQUIRE(scene.ready);
     MeshFileReaderRegistry readers(scene.allocator);
-    constexpr StringView extensions[] = {"tlod"};
-    REQUIRE(readers.Add(
-        {.name = "Lod",
-         .extensions = extensions,
-         .read = [](Span<const AssetImportSource>, mesh_import::InterchangeMesh&) noexcept {
-             return Result<void>::Failure(ErrorCode::Unsupported);
-         }}));
+    REQUIRE(AddUnreadableFormat(readers));
     const StringView fields[] = {"sourceLods"};
     REQUIRE(scene.EditBox(fields, [&](StaticMesh& mesh) noexcept {
         StaticMeshSourceLod lod(scene.allocator);
@@ -273,6 +387,81 @@ TEST(MeshEditorCommands_ReimportLodsContinues) {
     CHECK(bench.list->Execute(editor::StaticMeshReimportLodsNewFileCommand) && host.errors == 1u);
     bench.window->Release();
     CHECK(reimport.held.ExecuteIfBound(true) && host.errors == 1u);
+}
+
+// 내용을 따로 읽은 적이 없는 스킨 메시의 펼침은 명령 넷과 "Reimport Content"다. 하위 메뉴의 두
+// 항목은 늘 새 파일을 묻는다(이 창은 화면에 없어 묻지 못한 까닭이 오류 창으로 온다).
+TEST(MeshEditorCommands_SkeletalReimportMenu) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    MeshFileReaderRegistry readers(scene.allocator);
+    REQUIRE(AddUnreadableFormat(readers));
+    CountingReimport reimport;
+    CountingWindow host;
+    CommandBench bench(scene, MeshEditorKind::Skeletal, &reimport, &readers, &host);
+    REQUIRE(bench.list);
+    ReimportMenu menu(scene, bench);
+    REQUIRE(menu.ready);
+    const StringView rows[] = {"Reimport Mesh", "Reimport Mesh With New File",
+                               "Reimport Mesh + LODs", "Reimport Mesh + LODs With New File",
+                               "Reimport Content"};
+    CHECK(ReimportMenu::Shows(menu.panel.Get(), rows));
+    ui::Element* content = menu.OpenSub(4);
+    const StringView parts[] = {"Geometry", "Skinning And Weights"};
+    REQUIRE(ReimportMenu::Shows(content, parts));
+    ReimportMenu::Row(content, 0)->Invoke();
+    CHECK(host.errors == 1u && reimport.recorded == 0 && reimport.newFile == 0);
+
+    bench.window->Release();
+    ReimportMenu released(scene, bench);
+    CHECK(!released.ready);
+}
+
+// 내용을 따로 읽은 메시의 펼침은 명령마다 원본 셋을 고르는 하위 메뉴이고, 명령 자체는 마지막으로
+// 읽은 내용을 다시 읽는다.
+TEST(MeshEditorCommands_SkeletalReimportSources) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    MeshFileReaderRegistry readers(scene.allocator);
+    REQUIRE(AddUnreadableFormat(readers));
+    CountingReimport reimport;
+    CountingWindow host;
+    CommandBench bench(scene, MeshEditorKind::Skeletal, &reimport, &readers, &host);
+    REQUIRE(bench.list);
+    CHECK(editor::LastMeshContent(bench.window) == SkeletalMeshContent::All);
+    REQUIRE(RecordContent(scene, SkeletalMeshContent::Geometry, "Gone.tlod"));
+    CHECK(editor::LastMeshContent(bench.window) == SkeletalMeshContent::Geometry);
+    CHECK(bench.list->Execute(editor::SkeletalMeshReimportCommand) && host.errors == 1u &&
+          reimport.recorded == 0);
+
+    ReimportMenu menu(scene, bench);
+    REQUIRE(menu.ready);
+    const StringView rows[] = {"Reimport Mesh", "Reimport Mesh With New File",
+                               "Reimport Mesh + LODs", "Reimport Mesh + LODs With New File"};
+    CHECK(ReimportMenu::Shows(menu.panel.Get(), rows));
+    const StringView sources[] = {"Geometry and Skinning Weights", "Geometry", "Skinning Weights"};
+    const auto pick = [&](usize command, usize source) noexcept {
+        ui::Element* sub = menu.OpenSub(command);
+        ui::MenuRow* row =
+            ReimportMenu::Shows(sub, sources) ? ReimportMenu::Row(sub, source) : nullptr;
+        if (row != nullptr) {
+            row->Invoke();
+        }
+
+        return row != nullptr;
+    };
+    CHECK(pick(0, 0) && reimport.recorded == 1 && !reimport.waitsForDone);
+    CHECK(pick(1, 0) && reimport.newFile == 1 && !reimport.waitsForDone);
+    CHECK(pick(2, 0) && reimport.recorded == 2 && reimport.waitsForDone);
+    CHECK(pick(3, 0) && reimport.newFile == 2 && reimport.waitsForDone);
+    CHECK(host.errors == 1u);
+    CHECK(pick(0, 1) && host.errors == 2u && pick(3, 2) && host.errors == 3u &&
+          reimport.recorded == 2 && reimport.newFile == 2);
+
+    // 가장 최근에 전체를 읽었으면 명령은 다시 기본 재임포트다.
+    REQUIRE(RecordContent(scene, SkeletalMeshContent::All, {}));
+    CHECK(bench.list->Execute(editor::SkeletalMeshReimportNewFileCommand) &&
+          reimport.newFile == 3 && host.errors == 3u);
 }
 
 } // namespace mesh_editor_commands_tests_file

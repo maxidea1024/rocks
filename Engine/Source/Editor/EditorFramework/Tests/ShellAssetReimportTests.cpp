@@ -292,6 +292,36 @@ TEST(ShellAssetReimport_AsksForFile) {
           bench.errors.count == 0);
 }
 
+// 주 원본의 파일과 그 파일이 있는지다. 다시 임포트하면 새 파일이고, 자기 기록이 없는 에셋은 빈
+// 글이다. 놓은 뒤에는 NotReady다.
+TEST(ShellAssetReimport_SourceFile) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ReimportBench bench(env, "shell-reimport-file-project", "shell-reimport-file-engine");
+    REQUIRE(bench.ready);
+    String file(env.allocator);
+    bool exists = false;
+    REQUIRE(bench.reimport->SourceFile(file, exists));
+    CHECK(exists && file.View().EndsWith("/SourceArt/Rock.trock"));
+    REQUIRE(bench.scene.PutSource("Stone.trock", "value=8\noutputs=extra\n"));
+    REQUIRE(bench.reimport->Request(AssetReimportMode::NewFile));
+    REQUIRE(bench.Pick("Stone.trock"));
+    REQUIRE(bench.reimport->SourceFile(file, exists));
+    CHECK(exists && file.View().EndsWith("/SourceArt/Stone.trock"));
+    REQUIRE(bench.scene.RemoveSource("Stone.trock"));
+    REQUIRE(bench.reimport->SourceFile(file, exists));
+    CHECK(!exists && file.View().EndsWith("Stone.trock"));
+
+    auto extra = bench.MakeReimport(bench.extra);
+    REQUIRE(extra);
+    exists = true;
+    REQUIRE(extra.Value()->SourceFile(file, exists));
+    CHECK(!exists && file.IsEmpty());
+
+    bench.reimport->Release();
+    CHECK(ErrorOf(bench.reimport->SourceFile(file, exists)) == ErrorCode::NotReady);
+}
+
 // 열린 편집·임포트 오류·대화상자 오류는 까닭을 창으로 알리고 값은 그대로다.
 TEST(ShellAssetReimport_Failures) {
     AssetEnv env;

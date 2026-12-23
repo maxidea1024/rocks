@@ -16,15 +16,9 @@
 namespace rocks {
 
 class MeshFileReaderRegistry;
-struct AssetImportFile;
-struct MeshFileReader;
 struct SkeletalLodDiagnostic;
 
 } // namespace rocks
-
-namespace rocks::mesh_import {
-struct InterchangeMesh;
-} // namespace rocks::mesh_import
 
 namespace rocks::ui {
 class Element;
@@ -34,6 +28,7 @@ namespace rocks::editor {
 
 class AssetEditorWindow;
 class EditorAssetSession;
+struct MeshFile;
 
 // LOD 원본 파일을 어디서 얻는지다.
 enum class MeshLodImportMode : uint8 {
@@ -181,21 +176,14 @@ private:
     void Run(uint32 lod, StringView path) noexcept;
     // 파일을 읽고 검사해 메시에 쓴다.
     Outcome Perform(uint32 lod, StringView path) noexcept;
-    // 지금 LOD의 묶음 이름(names가 글을 쥔다)과 옛 원본을 읽는다. 옛 원본이 없거나 읽지 못하면
-    // hasPrevious가 거짓이다. 오류: 메시 읽기의 오류, 할당 실패.
-    Result<void> ReadPrevious(uint32 lod, MeshSource& previous, bool& hasPrevious,
-                              Array<String>& names) const noexcept;
     // 원본 bulk를 두고 편집 명령 하나로 쓴다. 실패하면 메시와 bulk를 되돌린다.
-    Result<void> Write(uint32 lod, const mesh_import::InterchangeMesh& read,
-                       Span<const StringView> groups, Span<const StringView> previousGroups,
-                       const AssetImportFile& file, Array<uint32>& unbound) noexcept;
+    Result<void> Write(uint32 lod, const MeshFile& file, Span<const StringView> groups,
+                       Span<const StringView> previousGroups, Array<uint32>& unbound) noexcept;
     Text BoneReason(const SkeletalLodDiagnostic& problem) const noexcept;
-    Text NameText(Name name) const noexcept;
-    // 빠진 프로필과 천을 Warning으로 남긴다.
-    void WarnDropped(uint32 lod, Span<const Name> profiles, Span<const uint32> cloths) noexcept;
+    // 빠진 프로필을 Warning으로 남긴다.
+    void WarnDroppedProfiles(uint32 lod, Span<const Name> profiles) const noexcept;
     // 성공을 알린다(묶음이면 수만 모은다).
     void NotifySuccess(uint32 lod, usize warnings) noexcept;
-    void PostSuccess(Text&& text, usize warnings) noexcept;
     // 오류 창을 띄운다(묶음이면 글만 모은다 — 로그는 부르는 쪽이 남긴다).
     void ShowFailure(uint32 lod, const Text& reason) noexcept;
     // 파일 물음의 실패다. 글이 물음의 쓰임(임포트·기록)을 따른다.

@@ -44,6 +44,7 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 34 | 2026-12-23 | MX2d5b 구현 맞춤(11장): `EditRecorded`는 EditorBackend 자유 함수, 창은 `AssetEditorMenuContext::docks`로 찾음, 네 명령 모두 마지막으로 읽은 내용, `AssetWindowReimport::SourceFile`, `MeshFileReader::inspect`. MX2d5a 리뷰 반영: LOD 0의 섹션 차례가 바뀌어도 다른 LOD의 섹션 값을 지킴, 계획의 LOD 목록 검사, 삼각형 없음과 가상 본 이름, 가까운 정점 찾기의 가지치기 |
 | 33 | 2026-12-23 | MX2d5a 구현 맞춤(11.3절): 함수 이름과 차례(`PlanSkeletalSkin`·`StageSkeletalSkin`·`ApplySkeletalSkin`, `PrepareSkeletalGeometry`), 원본 읽기는 부르는 쪽, 후보는 삼각형이 쓰는 정점만, `MeshSource::RemoveAttribute` |
 | 32 | 2026-12-23 | MX2d5 설계(11장): 스킨 메시 "Reimport Content" — LOD 임포트와 같은 길로 LOD 0의 형상이나 스킨만 바꿈(MXD21–MXD25), 원본 기록 `contentSources`, 가중치 옮기기, `EditRecorded`, 동적 펼침, 단계 MX2d5a·b |
 | 31 | 2026-12-23 | MX2d4c 구현 맞춤(10.14절 7): "Reimport Mesh + LODs" 두 항목, `AssetWindowReimport::Request`의 끝 알림, 여러 LOD의 알림을 하나로 모으는 글 |

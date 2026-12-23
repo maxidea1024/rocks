@@ -228,16 +228,25 @@ struct MeshWindowSelfTestRow {
     StringView path;
     StringView editorName;
     StringView fileName;
+    // 툴바의 재임포트 펼침 캡처다.
+    StringView reimportFileName;
+    // 내용 검사 뒤 펼침을 다시 여는 캡처다(비면 열지 않는다 — 내용을 따로 읽은 스킨 메시).
+    StringView sourcesFileName;
     // 내용 검사가 적용하지 않은 값을 남기는지다(닫기 물음 검사 — MeshEditor 9.7절).
     bool asksToClose;
 };
 constexpr StringView MeshCloseQuestionFileName = "MeshCloseQuestion.ppm";
-constexpr StringView MeshReimportFileName = "StaticMeshReimport.ppm";
 constexpr MeshWindowSelfTestRow MeshWindowSelfTestRows[] = {
-    {"StaticMesh", "/Game/SelfTest/SM_SelfTestMesh", "StaticMeshEditor", "StaticMeshWindow.ppm",
+    {"StaticMesh",
+     "/Game/SelfTest/SM_SelfTestMesh",
+     "StaticMeshEditor",
+     "StaticMeshWindow.ppm",
+     "StaticMeshReimport.ppm",
+     {},
      true},
     {"SkeletalMesh", "/Game/SelfTest/SK_SelfTestMesh", "SkeletalMeshEditor",
-     "SkeletalMeshWindow.ppm", false},
+     "SkeletalMeshWindow.ppm", "SkeletalMeshReimport.ppm", "SkeletalMeshReimportSources.ppm",
+     false},
 };
 // 머티리얼 창 그래프 편집 검사가 초점을 주려고 누르는 빈 캔버스 자리다(창 내용 칸 비율 — 오른쪽
 // 위, 기본 배치에서 Graph 탭이고 엔진 머티리얼 노드가 없는 곳).
@@ -2488,12 +2497,12 @@ void CheckMeshCloseQuestion(Allocator& allocator, ui::UiWindowSet& windows,
            "Yes applies the changes and closes the mesh window");
 }
 
-// 메시 창 툴바의 재임포트 펼침 검사다(MeshEditor 10.13절 7): 펼침을 열면 메뉴가 그려진다(캡처
-// StaticMeshReimport.ppm — 단추 아이콘과 펼침 말줄임, 네 줄을 눈으로 본다). self-test 메시에는
-// 임포트 기록이 없어 단추와 네 줄이 꺼진 색이어야 한다.
+// 메시 창 툴바의 재임포트 펼침 검사다(MeshEditor 10.13절 7·11.4절 3): 펼침을 열면 메뉴가 그려진다
+// (캡처 fileName — 단추 아이콘과 펼침 말줄임, 항목을 눈으로 본다). self-test 메시에는 임포트 기록이
+// 없어 단추와 네 줄이 꺼진 색이어야 한다. opensSource면 첫 항목의 하위 메뉴(원본 셋)도 연다.
 void CheckMeshReimportMenu(Allocator& allocator, ui::UiWindowSet& windows,
                            ShellAssetEditors& assetEditors, ui::UiWindow& window, AssetId id,
-                           const auto& expect) noexcept {
+                           StringView fileName, bool opensSource, const auto& expect) noexcept {
     const ShellMenuToolBar* toolBar = assetEditors.FindToolBar(id);
     const ui::ToolBar* row = toolBar != nullptr ? toolBar->Current() : nullptr;
     ui::ToolBarComboButton* combo = nullptr;
@@ -2505,13 +2514,22 @@ void CheckMeshReimportMenu(Allocator& allocator, ui::UiWindowSet& windows,
         combo != nullptr && combo->Open().IsOk() && DrawShellFrames(windows) && combo->IsOpen();
     ui::Element* menu = opened ? combo->MenuContent() : nullptr;
     expect(menu != nullptr, "the mesh tool bar opens its reimport options");
+    if (opensSource) {
+        auto* row = menu != nullptr && menu->ChildCount() != 0
+                        ? ui::ElementCast<ui::MenuRow>(menu->ChildAt(0))
+                        : nullptr;
+        expect(row != nullptr && row->OpenSubMenuFocused(0) && DrawShellFrames(windows) &&
+                   row->IsOpen() && combo->IsOpen(),
+               "the first reimport option lists its source files");
+    }
+
     ShellImage image(allocator);
     if (menu != nullptr && CaptureShellWindow(windows, window, image)) {
         auto bounds = menu->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect), "the reimport options are drawn");
-        expect(WriteShellCapture(allocator, image, MeshReimportFileName),
+        expect(WriteShellCapture(allocator, image, fileName),
                "the reimport options capture is written");
     } else {
         expect(false, "the reimport options are captured");
@@ -2581,9 +2599,8 @@ void CheckMeshWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAsset
             expect(false, "the mesh editor window is captured");
         }
 
-        if (row.asksToClose) {
-            CheckMeshReimportMenu(allocator, windows, *assetEditors, *window, id, expect);
-        }
+        CheckMeshReimportMenu(allocator, windows, *assetEditors, *window, id, row.reimportFileName,
+                              false, expect);
 
         const auto captureWindow = [&allocator, &windows, window](StringView fileName) noexcept {
             ShellImage shown(allocator);
@@ -2602,6 +2619,11 @@ void CheckMeshWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAsset
                    assetEditors->FindContent(id) == content,
                "opening the mesh again keeps its window");
         expect(DrawShellFrames(windows), "the mesh window draws after its content check");
+        if (!row.sourcesFileName.IsEmpty()) {
+            CheckMeshReimportMenu(allocator, windows, *assetEditors, *window, id,
+                                  row.sourcesFileName, true, expect);
+        }
+
         if (row.asksToClose && saveContent != nullptr) {
             CheckMeshCloseQuestion(allocator, windows, *assetEditors, exits, *saveContent, *window,
                                    id, expect);
