@@ -3,7 +3,7 @@ using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
 // Mesh editors (Docs/Design/MeshEditor section 6, MX1): registers the StaticMesh and SkeletalMesh asset kinds and the static and skeletal
-// mesh asset editors (windows with a dock area of a Viewport placeholder and a Details tab on the shell asset editor host). Loaded at run
+// mesh asset editors (windows with a dock area of a preview viewport and a Details tab on the shell asset editor host). Loaded at run
 // time by the RocksStrata host (StrataFeatureModules, DynamicModules) after EditorMaterial.
 public sealed class EditorMesh : EngineModuleRules
 {
@@ -20,17 +20,21 @@ public sealed class EditorMesh : EngineModuleRules
     // ModuleLoader: the module entry. EditorShellApi: finding the shell. EditorFramework: the shell extensions (asset kind, asset editor)
     // and the command sets. ObjectRuntime, Mesh: the mesh types. ToolElements, UiFramework, UiCore: the dock area, the tab labels and
     // the delete warning dialog. TextLayout: the wrapped viewport hint. Localization: the tab and kind names.
+    // EditorViewport, World, WorldIntegration: the static mesh preview (Docs/Design/RocksStrata section 48). PlatformBase: the self-test
+    // wait limit.
     // Details (section 8 MX2b1): Inspector (instanced layout, custom rows, asset entry box), EditorBackend (document listener, EditFields),
     // MeshTools and MeshSource (section slot rules and the source polygon group slot names), AssetRuntime (the package bulk),
     // AssetDatabase (asset names and the reference text resolver of the copy text), Material (the MaterialBase type), Config (the overlay
     // material CVars). Texture menu of a slot (section 8.7.1 MX2b4): MaterialCook (the used texture collection and the node catalog, with
     // MaterialSchema and NodeGraph for its types), AssetCooker (the dependency opener), Texture (the kind icon type). LOD import (section 10.14 MX2d4): MeshTools (the mesh file readers
     // and the LOD import), AssetDatabase (reading the source files), EditorFramework (the file dialog, progress and notifications).
+    // Content import (section 11.4 MX2d5): Animation (the skeleton that gets the new bones).
     // The later stages add their own dependencies (section 6.2 item 2).
     protected override string[] PrivateDependencies =>
     [
         "ObjectRuntime", "ModuleLoader", "EditorShellApi", "EditorFramework", "Mesh", "ToolElements", "UiFramework", "UiCore",
         "TextLayout", "Localization", "Inspector", "EditorBackend", "MeshTools", "MeshSource", "AssetRuntime", "AssetDatabase",
-        "Material", "Config", "ReflectionText", "MetaSchema", "AssetCooker", "MaterialCook", "MaterialSchema", "NodeGraph", "Texture"
+        "Material", "Config", "ReflectionText", "MetaSchema", "AssetCooker", "MaterialCook", "MaterialSchema", "NodeGraph", "Texture",
+        "EditorViewport", "World", "WorldIntegration", "PlatformBase", "Animation"
     ];
 }

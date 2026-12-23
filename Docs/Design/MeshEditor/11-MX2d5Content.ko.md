@@ -1,6 +1,6 @@
 ## 11. MX2d5 — 스킨 메시 Reimport Content
 
-상태: 설계(2026-12-23), MX2d5a 구현(개정 33), MX2d5b 구현(개정 34). 10.5절 MX2d5의 세부다. 스킨 메시의 형상만, 또는 스킨 가중치만 다른 파일에서 다시 읽는다. UE 근거의 줄임말은 K = `SkeletalMeshEditor.cpp`, IF = `InterchangeSkeletalMeshFactory.cpp`, SO = `SkeletalMeshOperations.cpp`(모두 UE 5.8)다.
+상태: 설계(2026-12-23), MX2d5a 구현(개정 34), MX2d5b 구현(개정 35). 10.5절 MX2d5의 세부다. 스킨 메시의 형상만, 또는 스킨 가중치만 다른 파일에서 다시 읽는다. UE 근거의 줄임말은 K = `SkeletalMeshEditor.cpp`, IF = `InterchangeSkeletalMeshFactory.cpp`, SO = `SkeletalMeshOperations.cpp`(모두 UE 5.8)다.
 
 ### 11.1 UE 동작
 

@@ -8,8 +8,8 @@
 
 - **명령**: Build 메뉴 → Build Lighting(품질 선택: Preview·Medium·High·Production, 7.7절), Build Lighting Only Selected Levels(Levels 패널에서 고른 Level). 툴바 Build 버튼의 하위 메뉴에도 둔다(UE 메뉴 자리 그대로 — `LevelEditorMenu`의 Build 메뉴). 단축키 없음(UE와 같다).
 - **고른 Level만 굽기**: UE와 같이 고른 Level의 primitive만 라이트맵을 받고, 고르지 않은 Level의 기하·광원은 가림·빛으로 그대로 참여한다. 고르지 않은 Level의 기존 결과는 바꾸지 않는다(UE `ED/StaticLightingSystem/StaticLightingSystem.cpp:635–648, 1299–1374`). 볼륨 라이트맵은 고른 Level 몫 벽돌만 다시 만들고 주 Level을 고르지 않았으면 색인을 바꾸지 않는다(9.5.2절).
-- **비동기**: 굽기는 에디터를 막지 않는다. Ignis는 `PendingWorkRegistry`에 source "Lighting"을 등록한다(진행 보고 8장). 진행 알림(우하단)에 단계·진행률·남은 시간 추정과 취소 단추가 보인다. UE도 굽기 중 편집을 막지 않고 알림에 Cancel을 둔다(2.1절).
-- **굽기 중 편집**: 에디터 굽기는 GPU Lightmass와 같이 편집을 따라간다. 입력이 바뀌면 새 revision으로 처음부터 다시 쌓는다(12.7절). 게시되는 것은 마지막 revision의 완전한 결과뿐이다.
+- **비동기**: 추출이 끝난 뒤의 굽기는 에디터를 막지 않는다. ProgressHub의 `Background` 작업으로 단계·진행률·남은 시간 추정과 취소 단추를 보인다(진행 보고 9.4절). `PendingWorkRegistry`에는 등록하지 않는다. 쿠킹과 종료가 굽기를 기다리면 안 되기 때문이다(14.16.7절). UE도 굽기 중 편집을 막지 않고 알림에 Cancel을 둔다(2.1절).
+- **굽기 중 편집**: IG-V 전에는 추출한 때의 장면을 끝까지 굽는다. 그 뒤에 바뀐 물체는 항목 지문이 달라 "다시 구워야 함"이 된다(14.16.4절). IG-V부터 에디터 굽기는 GPU Lightmass와 같이 편집을 따라간다. 입력이 바뀌면 새 revision으로 처음부터 다시 쌓는다(12.7절). 게시되는 것은 마지막 revision의 완전한 결과뿐이다.
 - **완료**: 게시 뒤 렌더러가 새 데이터를 다음 프레임에 쓴다. 메시지 로그에 진단(오류·경고·정보)을 객체 링크와 함께 남긴다(겹친 UV, 해상도 상한 초과, Stationary 채널 넘침, 미지원 머티리얼 등).
 - **진행 중 미리보기(IG-V)**: 결과가 tile 단위로 쌓이는 대로 viewport에 보이고, 보이는 것을 먼저 굽는다(12.7절).
 
@@ -18,26 +18,27 @@
 ```
 Commandlet bake-lighting --project=<.rproject> --level=<레벨 경로>[,<레벨 경로>...] [--only-levels=<레벨 경로>,...]
     [--quality=Preview|Medium|High|Production] [--backend=Auto|Cpu|Gpu]
-    [--resume] [--out-only=<폴더>] [--seed=<정수>] [--no-denoise]
+    [--out-only=<폴더>] [--seed=<정수>] [--no-denoise] [--if-stale] [--keep-intermediate]
+    [--threads=<수>] [--memory-budget-mib=<수>]
 ```
 
 - `--level`의 첫 레벨이 주 Level이고 나머지는 그 World에 단독 편입한다(에디터에서 연 상태와 같다). `--only-levels`는 Build Lighting Only Selected Levels와 같다.
 - 에디터와 같은 검사·추출·배치·머티리얼 굽기·worker·게시 코드를 쓴다(계획 14.10절 "같은 validator·scene snapshot·seed·작업 manifest" — manifest 몫은 단위 파일 헤더가 한다, 14.10.12절).
-- `--out-only`는 게시하지 않고 결과 파일만 쓴다(CI 대조용). 종료 코드: 0 성공, 1 검사 오류, 2 계산 실패·취소, 3 게시 실패.
+- `--out-only`는 게시하지 않고 결과 파일만 쓴다(CI 대조용). 종료 코드: 0 성공, 1 검사 오류, 2 계산 실패, 3 게시 실패, 130 취소. 옵션의 뜻은 14.16.5절이다.
 - 진행은 콘솔 줄과(`ConsoleProgressReporter`) `--progress-jsonl` 기계 판독 줄로 낸다.
 
 ### 12.3 중단·재개
 
 - 취소하면 worker가 진행 중인 작업 단위를 버리고, 끝난 단위는 파일로 남긴 채 끝난다(3.4절).
 - 같은 레벨을 다시 구우면, `BakeScene` revision·백엔드·판·목표 표본 수가 단위 파일과 같을 때 그 단위를 이어 쓴다. 다른 단위는 다시 계산한다(이유를 IGN025 Info로 남긴다).
-- 결과 폴더는 `<Project>/Intermediate/Ignis/<레벨 ID>/<revision>/`이다. 게시가 끝나면 지운다. 오래된 폴더는 `--purge`로 지운다.
+- 결과 폴더는 `<Project>/Intermediate/Ignis/<레벨 ID>/<revision>/`이다. 게시가 끝나면 지운다. 새 굽기는 같은 레벨의 다른 revision 폴더를 시작할 때 지운다. 재개는 늘 하므로 고르는 옵션이 없다. 두 프로세스가 같은 레벨을 함께 굽지 못하게 `<레벨 ID>` 폴더의 잠금을 쥔다(14.16.4절).
 
 ### 12.4 원자 게시
 
 1. worker 결과 파일의 checksum을 다시 계산해 worker가 적은 값과 대조한다(다르면 IGN018).
 2. 결과로 `LevelLightingData` 에셋 내용을 만든다(텍스처 원본·볼륨 데이터·인스턴스 표·광원 채널 표, 9장).
-3. 에셋 저장은 임시 파일에 쓰고 rename으로 바꾼다(에셋 시스템 저장 규칙). 실패하면 이전 에셋이 그대로다.
-4. 편집 World에 적용한다: 인스턴스·광원의 결과 연결을 바꾸고 렌더 상태를 갱신한다. 적용은 게임 스레드 `ApplyCompleted`에서 한 번에 한다.
+3. 에셋 저장은 임시 파일에 쓰고 rename으로 바꾼다(에셋 시스템 저장 규칙). 실패하면 이전 에셋이 그대로다. 텍스처는 새 이름으로 먼저 쓰고 `LevelLightingData` 파일을 바꾸는 순간을 확정으로 삼는다(14.16.2절). 게시는 저장까지다. UE는 바뀐 상태로 두고 사용자가 저장한다(IGD101).
+4. 편집 World에 적용한다: `World::SetLevelLightingData`가 등록부에 알리고, 등록부가 옛 자료를 내린 뒤 새 자료를 읽는다(14.16.3절). 게임 스레드에서 굽기 세션의 `Update`가 한 번에 한다.
 5. 계획 14.10절 "예산 부족·취소·worker crash 뒤 부분 결과를 성공 asset으로 게시하지 않는다"는 1–3의 순서로 지킨다. 부분 결과(일부 작업 단위만 끝남)는 미리보기 외에는 쓰지 않는다.
 
 ### 12.5 stale 표시

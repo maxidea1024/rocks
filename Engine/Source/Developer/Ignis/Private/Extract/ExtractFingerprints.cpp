@@ -20,7 +20,7 @@ constexpr uint32 InstanceItem = 1;
 constexpr uint32 LightItem = 2;
 constexpr uint32 SkyOnlyLightItem = 3;
 // 하늘 capture의 식이 바뀌면 올린다. 찍은 texel은 지문에 넣지 않는다(결정 IGD88).
-constexpr uint32 SkyCaptureVersion = 2;
+constexpr uint32 SkyCaptureVersion = 3;
 
 // Level 하나(또는 Level 인스턴스 하나) 몫의 해시다.
 struct LevelGroup {
@@ -229,8 +229,9 @@ public:
             WriteLight(state_.lights[number], out_.scene.lights[number], LightItem);
         }
 
-        // 하늘에 보이는 표면이 없으면 하늘 전용 광원은 비추는 것이 없다.
-        if (HasSkyTarget()) {
+        // 하늘에 비출 표면이 없으면 하늘 전용 광원은 하는 일이 없다. sky 재질이 읽는 광원은 하늘
+        // 항목에 든다.
+        if (HasLitSkyTarget()) {
             for (const LightRecord& record : state_.skyOnlyLights) {
                 WriteLight(record, record.light, SkyOnlyLightItem);
             }
@@ -329,10 +330,23 @@ private:
         return Result<void>::Success();
     }
 
-    bool HasSkyTarget() const noexcept {
-        for (const InstanceRecord& record : state_.instances) {
-            if ((record.flags & BakeInstanceFlagBit(BakeInstanceFlags::SkyCapture)) != 0) {
-                return true;
+    // 하늘에 찍는 인스턴스에 sky 재질이 아닌 구획이 있는지다.
+    bool HasLitSkyTarget() const noexcept {
+        const BakeScene& scene = out_.scene;
+        for (usize number = 0; number < state_.instanceOrder.Size(); ++number) {
+            const InstanceRecord& record = state_.instances[state_.instanceOrder[number]];
+            if ((record.flags & BakeInstanceFlagBit(BakeInstanceFlags::SkyCapture)) == 0) {
+                continue;
+            }
+
+            const MeshAsset& mesh = state_.meshes[state_.meshComponents[record.component].mesh];
+            const usize sections = mesh.lods[record.lod].sections.Size();
+            const uint32 first = scene.instances[number].firstMaterial;
+            for (usize section = 0; section < sections; ++section) {
+                const uint32 combo = scene.instanceMaterials[first + section];
+                if (state_.materials[combo].skyMaterial == NoSkyMaterial) {
+                    return true;
+                }
             }
         }
 
@@ -428,6 +442,10 @@ private:
         }
 
         WriteSun(writer, state_.fog.present ? state_.fogSun : nullptr);
+        if (auto written = WriteSkyMaterials(writer); !written) {
+            return written;
+        }
+
         writer.WriteBool(state_.cloud.present);
         if (!state_.cloud.present) {
             return Result<void>::Success();
@@ -445,6 +463,31 @@ private:
         }
 
         WriteCloudOcclusion(writer, sky.cloudOcclusion);
+        return Result<void>::Success();
+    }
+
+    // 하늘에 찍는 sky 재질과, 그 재질이 읽는 광원이다.
+    Result<void> WriteSkyMaterials(NuggetKeyWriter& writer) noexcept {
+        bake_material::BakeSkyReads reads;
+        writer.WriteList(state_.skyMaterials.Size());
+        for (uint32 number = 0; number < state_.skyMaterials.Size(); ++number) {
+            auto digest = keys_.SkyDigest(number);
+            if (!digest) {
+                return Result<void>::Failure(digest.Error());
+            }
+
+            writer.WriteDigest(digest.Value());
+            reads |= state_.translations[state_.skyMaterials[number].translation]->scan.skyReads;
+        }
+
+        writer.WriteBool(reads.lights);
+        if (reads.lights) {
+            WriteSun(writer, state_.mainDirectional);
+            for (const DirectionalRecord* sun : state_.atmosphereSuns) {
+                WriteSun(writer, sun);
+            }
+        }
+
         return Result<void>::Success();
     }
 

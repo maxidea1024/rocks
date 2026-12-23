@@ -1,0 +1,51 @@
+#pragma once
+
+#include <Base/Guid.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
+
+namespace rocks::ui {
+
+class CommandList;
+class TextShaper;
+class ToolBarBuilder;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class EditorViewportView;
+
+// 숫자 칸 범위다(UE CreateCameraSpeedMenu — 끌기 [MinUISpeed, MaxUISpeed], 지수 3).
+inline constexpr double EditorViewportCameraSpeedSliderMin = 0.33;
+inline constexpr double EditorViewportCameraSpeedSliderMax = 32.0;
+inline constexpr float EditorViewportCameraSpeedExponent = 3.0f;
+
+// 공용 툴바 묶음이 다루는 viewport다. viewport 패널이 멤버로 두고(콤보 메뉴가 포인터로 쥔다)
+// 툴바를 놓은 뒤 부순다. commands가 null이거나 명령을 넣지 않은 항목은 메뉴에서 빠진다.
+struct EditorViewportToolbarTarget {
+    EditorViewportView* view = nullptr;
+    const ui::CommandList* commands = nullptr;
+    // 숫자 칸 글자 셰이퍼다.
+    SharedPtr<ui::TextShaper> shaper{};
+    // Show 메뉴에서 Grid 뒤에 더 보일 토글 명령이다(예: 미리보기의 바닥·배경). 정적 배열이다.
+    Span<const Guid> showCommands{};
+};
+
+// viewport 툴바 오른쪽 콤보 다섯을 더한다(Docs/Design/RocksStrata 37.12절 6·48.4절 4 — UE
+// UnrealEdViewportToolbar): Camera · View Modes | Show · Performance and Scalability · Settings.
+// Camera와 View Modes 글은 지금 값이다(EditorViewportView::SetOnViewChanged에서 툴바를 다시
+// 짓는다). 레벨 viewport와 에셋 미리보기가 같은 모양을 쓴다.
+//
+// allocator와 target은 툴바보다 오래 산다. 오류: view가 null InvalidArgument, 할당 실패.
+//
+// 사용 예(툴바 동적 묶음):
+//   bar.BeginSection("Right");
+//   return AppendEditorViewportToolbar(bar, allocator, panel.ToolbarTarget());
+ROCKS_EDITORVIEWPORT_API Result<void>
+AppendEditorViewportToolbar(ui::ToolBarBuilder& bar, Allocator& allocator,
+                            const EditorViewportToolbarTarget& target) noexcept;
+
+} // namespace rocks::editor

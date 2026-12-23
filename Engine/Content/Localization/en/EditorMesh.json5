@@ -392,6 +392,9 @@
     "MeshEditor.LodImport.Succeeded": {
       "source": "Mesh for LOD {Lod} imported successfully!"
     },
+    "MeshEditor.Preview.LoadFailed": {
+      "source": "The mesh could not be shown. See the Output Log for details."
+    },
     "MeshEditor.ToolBar.ReimportOptions": {
       "source": "Reimport Options"
     },

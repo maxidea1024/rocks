@@ -12,6 +12,7 @@ struct KeyChord;
 
 namespace rocks::editor {
 
+class LevelViewportKeys;
 class LevelViewportPanel;
 
 // 살아 있는 레벨 viewport 패널과 지금 viewport를 아는 곳이다(Docs/Design/RocksStrata 37.12절 5 —
@@ -38,6 +39,10 @@ public:
 
     // 패널을 더한다. 이미 있으면 AlreadyExists, 할당 실패는 OutOfMemory다.
     Result<void> Add(LevelViewportPanel& panel) noexcept;
+    // 다른 모듈의 패널이 보낸 키(셸 keys)를 ProcessForwardedKey로 받는다(37.17절 STD276). 마지막
+    // 패널이 빠질 때 스스로 뗀다 — keys는 그때까지 산다. 패널을 더한 뒤 부른다(패널이 없으면
+    // 아무 일도 없다).
+    void ReceiveKeys(LevelViewportKeys& keys) noexcept;
     // 패널을 뺀다(없으면 아무 일도 없다). 지금 viewport였으면 지운다.
     void Remove(LevelViewportPanel& panel) noexcept;
     // 지금 viewport로 정한다(더하지 않은 패널이면 아무 일도 없다).
@@ -47,9 +52,6 @@ public:
     LevelViewportPanel* Current() const noexcept;
     // 지금 viewport의 카메라다(패널이 없으면 빈 Optional — 배치는 원점에 놓는다).
     Optional<EditorViewportCamera> CurrentCamera() const noexcept;
-    // 모든 패널이 선택을 맞춘다(37.15절 3 — UE MoveViewportCamerasToActor, bActiveViewportOnly
-    // 거짓). 패널이 없거나 맞출 것이 없으면 아무 일도 없다.
-    void FrameSelectionInAll() noexcept;
     // 다른 패널(Outliner)이 받지 않은 키를 지금 viewport에 보낸다(37.17절 STD276 —
     // `LevelViewportPanel::ProcessForwardedKey`). 패널이 없거나 받지 않았으면 거짓이다.
     bool ProcessForwardedKey(const ui::KeyChord& chord, bool repeat) const noexcept;
@@ -61,6 +63,8 @@ public:
 private:
     Array<LevelViewportPanel*> panels_;
     LevelViewportPanel* current_ = nullptr;
+    // 키를 받고 있는 셸 길이다(없으면 null).
+    LevelViewportKeys* keys_ = nullptr;
 };
 
 } // namespace rocks::editor

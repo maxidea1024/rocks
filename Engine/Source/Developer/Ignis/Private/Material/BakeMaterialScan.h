@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BakeScanTexture.h"
+#include "BakeSkyReads.h"
 
 #include <Base/Guid.h>
 #include <Base/NumericLimits.h>
@@ -21,8 +22,8 @@ struct MaterialTraitsDesc;
 // 번역 모듈 훑기다(Docs/Design/Ignis 14.9.1절 "연산 상태 검사"·"공간 판정"). 굽기가 쓰는 진입점
 // 결과(표면 용도는 Surface의 BaseColor·Emissive·Normal·ShadingModel, Opacity, OpacityMask,
 // Normal, Vertex의 CustomizedUv 칸. 구름 용도는 소멸·albedo·발광·AO와 고급 볼륨 출력 0–6 —
-// 14.13.3절)에서 닿는 값만 본다. 용도와 문맥 값 규칙은 테이블에서 온다. 평가 전에 조합(번역)마다 한
-// 번 한다.
+// 14.13.3절. 하늘 용도는 발광과 CustomizedUv, 읽히는 Normal — 14.14.6절)에서 닿는 값만 본다. 용도와
+// 문맥 값 규칙은 테이블에서 온다. 평가 전에 조합(번역)마다 한 번 한다.
 //
 // 사용 예:
 //   BakeMaterialScan scan(allocator);
@@ -71,12 +72,18 @@ struct BakeMaterialScan {
     // 처음 닿은 미분 값(Ddx·Ddy, gather가 아닌 Implicit·Bias mip 텍스처 표본)이다. 정점 평가를 쓰는
     // 조합이면 근사다(14.9.2절 — 부르는 쪽이 평가 방식을 보고 IGN021로 낸다).
     Optional<BakeScanSite> derivative;
+    // 그 가운데 처음 닿은 Ddx·Ddy다. 텍스처의 mip은 sky 재질에서 근사가 아니라 정한 규칙이다(결정
+    // IGD94).
+    Optional<BakeScanSite> explicitDerivative;
     // 처음 닿은 SubsurfaceProfile 연산이다. 굽기는 늘 기본 행을 쓰므로(결정 IGD53) 런타임 행이 다를
     // 수 있으면 근사다(ProfileApproximate).
     Optional<BakeScanSite> profile;
     // 번역에 null 아닌 SubsurfaceProfile 연산이 있다(닿지 않은 것도 본다 — null 연산은 단계 순 첫
     // profile을 쓰므로 연산 하나만 보고 정할 수 없다).
     bool assignsProfile = false;
+    // 하늘 용도가 읽는 하늘 자료다. 다른 용도는 비어 있다.
+    BakeSkyReads skyReads;
+
     // 닿은 텍스처 slot이다(읽는 값의 번호 순으로 처음 닿은 순, 겹치지 않음 — 14.9.4절 "훑기").
     Array<BakeScanTexture> textures;
     // 닿은 TextureSize가 크기를 읽는 텍스처 slot이다(처음 닿은 순, 겹치지 않음). 상수 블록 평가가
@@ -107,12 +114,31 @@ struct BakeMaterialScan {
 
         return vertexEvaluated && derivative.HasValue() ? &derivative.Value() : nullptr;
     }
+
+    // 하늘 용도(점마다 평가)의 근사 진단 위치다(14.14.3절). 근사가 없으면 null이다.
+    const BakeScanSite* SkyApproximateSite() const noexcept {
+        if (approximate.HasValue()) {
+            return &approximate.Value();
+        }
+
+        return explicitDerivative.HasValue() ? &explicitDerivative.Value() : nullptr;
+    }
+};
+
+// 훑을 뿌리다.
+enum class BakeScanRoots : uint8 {
+    // 용도가 쓰는 모든 결과다.
+    All = 0,
+    // 표면 용도의 clip(OpacityMask)뿐이다. 하늘에 찍는 sky 재질은 발광을 점마다 평가하므로 구운
+    // 값의 근사는 clip만 알린다(14.14.6절).
+    Clip = 1
 };
 
 // module을 훑어 out을 채운다(앞 값을 비운다). traits는 그 번역의 유효 traits다(world 노멀
 // 공간 판정). table은 쓰는 용도로 채운 규칙이다. 오류: table이 비었음(InvalidArgument), 할당 실패.
 Result<void> ScanBakeMaterial(const material::IrModule& module,
                               const material::MaterialTraitsDesc& traits,
-                              const BakeContextTable& table, BakeMaterialScan& out) noexcept;
+                              const BakeContextTable& table, BakeMaterialScan& out,
+                              BakeScanRoots roots = BakeScanRoots::All) noexcept;
 
 } // namespace rocks::bake_material

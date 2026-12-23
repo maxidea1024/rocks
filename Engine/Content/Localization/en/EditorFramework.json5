@@ -194,6 +194,27 @@
     "AssetWindow.Reimport.Title": {
       "source": "Reimport ''{Name}''"
     },
+    "BasicShapes.Cone": {
+      "source": "Cone"
+    },
+    "BasicShapes.Cube": {
+      "source": "Cube"
+    },
+    "BasicShapes.Cylinder": {
+      "source": "Cylinder"
+    },
+    "BasicShapes.Plane": {
+      "source": "Plane"
+    },
+    "BasicShapes.Sphere": {
+      "source": "Sphere"
+    },
+    "EditorFramework.Menu.RedoTitle": {
+      "source": "Redo {Title}"
+    },
+    "EditorFramework.Menu.UndoTitle": {
+      "source": "Undo {Title}"
+    },
     "ElementTree.Column.DesiredSize": {
       "source": "Desired Size"
     },
@@ -298,12 +319,6 @@
     },
     "Levels.Error.Title": {
       "source": "Level"
-    },
-    "Levels.Menu.RedoTitle": {
-      "source": "Redo {Title}"
-    },
-    "Levels.Menu.UndoTitle": {
-      "source": "Undo {Title}"
     },
     "Levels.Prompt.Discard": {
       "source": "Don''t Save"

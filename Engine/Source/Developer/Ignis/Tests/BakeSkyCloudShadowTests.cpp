@@ -1,7 +1,7 @@
 // 볼륨 구름의 그림자·하늘 AO와 먼 표면의 합성
 // 시험이다(Docs/Design/Ignis 14.13.5·14.13.6·14.13.10절): 그림자 맵이 하늘·구름·먼 벽을 어둡게 함,
 // 층의 앞·안·뒤에 있는 표면, sky 재질 돔, 반투명.
-#include "IgnisSkyCloudFixture.h"
+#include "IgnisSkyDomeFixture.h"
 
 #include <Base/InitializerList.h>
 
@@ -214,8 +214,7 @@ TEST(BakeSkyCloudShadow_SkyDome) {
     CloudFixture& fixture = scene.fixture;
     scene.parts.fog = fixture.AddFog(FogHeight, DenseFog);
     REQUIRE((!scene.parts.fog.IsNull() &&
-             MakeSkyMaterial(fixture, GlowId, "/Game/Ignis/M_SkyGlow", LinearColor::Black(), Glow,
-                             [](Material& material) noexcept { material.traits.isSky = true; })));
+             MakeConstantDome(fixture, GlowId, "/Game/Ignis/M_SkyGlow", Glow)));
     const ObjectHandle ceiling = AddCeiling(fixture, 20.0 * KmToCm, GlowId);
     REQUIRE(!ceiling.IsNull());
     const Vec3d far20 = ZenithValue(fixture);

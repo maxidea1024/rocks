@@ -48,7 +48,7 @@ struct TerrainSharedCollisionSettings;
 //   // sectionBase를 짝 TerrainComponent와 같게 정한다
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Terrain Collision", HiddenInPicker)
 class ROCKS_TERRAIN_API TerrainCollisionComponent : public PrimitiveComponent {
     ROCKS_GENERATED_BODY()
 

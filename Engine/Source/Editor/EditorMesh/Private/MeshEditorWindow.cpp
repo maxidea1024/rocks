@@ -7,12 +7,14 @@
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/MeshEditorIds.h>
+#include <EditorViewport/EditorPreviewViewport.h>
 #include <Inspector/InspectorView.h>
 
 #include "EditorMeshLog.h"
 #include "MeshDetailsLayout.h"
 #include "MeshLodImport.h"
 #include "SkeletalContentImport.h"
+#include "Preview/StaticMeshPreview.h"
 
 #include <AssetDatabase/AssetSourceRoots.h>
 #include <Core/Delegate.h>
@@ -253,7 +255,11 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
 
     kind_ = args.kind;
     details_ = Move(details.Value());
-    Result<void> built = BuildDocks(args);
+    Result<void> built = BuildViewport(args);
+    if (built) {
+        built = BuildDocks(args);
+    }
+
     if (built && args.kind == MeshEditorKind::Skeletal) {
         built = StartContentImport(args);
     }
@@ -286,24 +292,47 @@ Result<void> MeshEditorWindow::StartContentImport(const MeshEditorWindowArgs& ar
                                   .reimport = editor.reimport});
 }
 
-Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noexcept {
-    const SharedPtr<ui::TextShaper>& shaper = args.editor->details.shaper;
-    const MeshEditorTabs tabs = MeshEditorTabsOf(args.kind);
-    auto docks = SharedPtr<ui::DockManager>::TryMake(allocator_, allocator_);
+Result<void> MeshEditorWindow::BuildViewport(const MeshEditorWindowArgs& args) noexcept {
+    if (args.kind != MeshEditorKind::Static) {
+        auto hint = MakeViewportHint(args.editor->details.shaper);
+        if (!hint) {
+            return Result<void>::Failure(hint.Error());
+        }
+
+        viewport_ = Move(hint.Value());
+        return Result<void>::Success();
+    }
+
+    auto preview = UniquePtr<StaticMeshPreview>::TryMake(allocator_, allocator_);
+    if (!preview) {
+        return Result<void>::Failure(preview.Error());
+    }
+
+    if (auto built = preview.Value()->Build(*args.editor); !built) {
+        return built;
+    }
+
+    preview_ = Move(preview.Value());
+    viewport_ = SharedPtr<ui::Element>(preview_->Viewport());
+    return Result<void>::Success();
+}
+
+Result<SharedPtr<ui::Element>>
+MeshEditorWindow::MakeViewportHint(const SharedPtr<ui::TextShaper>& shaper) noexcept {
     auto hint =
         ui::MakeStyledLabel(allocator_, shaper, Text(MeshEditorViewportHintText), ui::FontStyle{});
     auto frame = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
-    if (!docks || !hint || !frame) {
-        return Result<void>::Failure(!docks ? docks.Error() : !hint ? hint.Error() : frame.Error());
+    if (!hint || !frame) {
+        return Result<SharedPtr<ui::Element>>::Failure(!hint ? hint.Error() : frame.Error());
     }
 
-    // Viewport 자리 글이다(미리보기는 MX5 — ST9b2): 머티리얼 편집기 자리 글과 같은 모양(흐린 색,
+    // 스킨 메시 Viewport 자리 글이다(미리보기는 MX5): 머티리얼 편집기 자리 글과 같은 모양(흐린 색,
     // 가운데 정렬·칸 폭 줄바꿈, 테마 간격 단계만큼 띄움, 투명 brush).
     hint.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
     if (auto wrapped = hint.Value()->SetLayoutOptions(MeshEditorHintWrapWidth,
                                                       text::TextAlignment::Center, true);
         !wrapped) {
-        return wrapped;
+        return Result<SharedPtr<ui::Element>>::Failure(wrapped.Error());
     }
 
     const float inset = ui::DefaultStyleMetrics().spacing.xLarge;
@@ -313,14 +342,24 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
                                                .brush = none,
                                                .padding = Vec4(inset, inset, inset, inset)});
         !built) {
-        return built;
+        return Result<SharedPtr<ui::Element>>::Failure(built.Error());
     }
 
     frame.Value()->SetContentAlignment(ui::StackAlignment::Center, ui::StackAlignment::Center);
+    return Result<SharedPtr<ui::Element>>::Success(SharedPtr<ui::Element>(frame.Value()));
+}
+
+Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noexcept {
+    const SharedPtr<ui::TextShaper>& shaper = args.editor->details.shaper;
+    const MeshEditorTabs tabs = MeshEditorTabsOf(args.kind);
+    auto docks = SharedPtr<ui::DockManager>::TryMake(allocator_, allocator_);
+    if (!docks) {
+        return Result<void>::Failure(docks.Error());
+    }
+
     ui::DockManager& area = *docks.Value();
     area.SetTextShaper(shaper);
-    auto viewportSpawner = MakeMeshTabSpawner(allocator_, shaper, tabs.viewportText,
-                                              SharedPtr<ui::Element>(frame.Value()));
+    auto viewportSpawner = MakeMeshTabSpawner(allocator_, shaper, tabs.viewportText, viewport_);
     auto detailsSpawner =
         MakeMeshTabSpawner(allocator_, shaper, tabs.detailsText, details_.element, details_.lease);
     if (!viewportSpawner || !detailsSpawner) {
@@ -353,7 +392,6 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
         return ready;
     }
 
-    viewport_ = SharedPtr<ui::Element>(frame.Value());
     docks_ = Move(docks.Value());
     return Result<void>::Success();
 }
@@ -385,8 +423,13 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
                          passed);
     MeshEditorSelfExpect(MeshEditorIsInside(*details_.element, area),
                          "the details tab shows the asset details", passed);
-    MeshEditorSelfExpect(MeshEditorIsInside(*viewport_, area),
-                         "the viewport tab shows the placeholder", passed);
+    MeshEditorSelfExpect(MeshEditorIsInside(*viewport_, area), "the viewport tab shows its content",
+                         passed);
+    // 버려도 되는 프로젝트의 메시는 비어 있다 — 미리보기 그림은 엔진 메시 창이 본다.
+    if (preview_ && !context.scratchProject) {
+        MeshEditorSelfExpect(preview_->SelfCheck(context), "the preview shows the mesh", passed);
+    }
+
     if (context.scratchProject && kind_ == MeshEditorKind::Static) {
         passed = SelfCheckBuildSettings(context) && passed;
     } else if (context.scratchProject) {
@@ -523,6 +566,10 @@ void MeshEditorWindow::Release() noexcept {
     }
 
     released_ = true;
+    if (preview_) {
+        preview_->Release();
+    }
+
     if (details_.release.IsBound()) {
         Delegate<void()> release = Move(details_.release);
         release.Execute();
