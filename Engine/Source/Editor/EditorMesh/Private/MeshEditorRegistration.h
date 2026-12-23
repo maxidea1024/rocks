@@ -18,6 +18,7 @@ namespace rocks::editor {
 
 class AssetKindRegistry;
 class EditorPreviewViewport;
+class EditorViewportModuleApi;
 class MenuRegistry;
 class ShellExtensions;
 
@@ -42,6 +43,8 @@ public:
         MenuRegistry& menus;
         // LOD로 읽을 수 있는 메시 파일 형식이다(없으면 LOD Import가 꺼진다).
         const MeshFileReaderRegistry* readers = nullptr;
+        // Preview Scene Settings 탭을 만든다(없으면 그 탭이 없다).
+        EditorViewportModuleApi* viewports = nullptr;
     };
 
     explicit MeshEditorRegistration(Allocator& allocator) noexcept;
@@ -98,6 +101,7 @@ private:
     ShellExtensions* extensions_ = nullptr;
     const MeshFileReaderRegistry* readers_ = nullptr;
     const EditorCommands* commands_ = nullptr;
+    EditorViewportModuleApi* viewports_ = nullptr;
     // 명령 셋 정의다(첫 Register가 만든다 — 다시 시작하면 같은 정의를 올린다, 6.6절 3).
     SharedPtr<ui::CommandSet> staticCommands_;
     SharedPtr<ui::CommandSet> skeletalCommands_;

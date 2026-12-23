@@ -112,18 +112,22 @@ Result<void> MeshPreview::Build(const AssetEditorArgs& editor, MeshEditorKind ki
 }
 
 Result<void> MeshPreview::BuildScene(const AssetEditorArgs& editor, AssetId mesh) noexcept {
-    const AssetPreviewProfile fallback(allocator_);
-    const AssetPreviewProfile* profile = ConfiguredPreviewProfile(editor.preview.settings);
     auto scene = EditorPreviewScene::Create(allocator_, *editor.preview.worlds,
                                             kind_ == MeshEditorKind::Skeletal
                                                 ? StringView("SkeletalMeshPreview")
                                                 : StringView("StaticMeshPreview"),
-                                            profile != nullptr ? *profile : fallback);
+                                            AssetPreviewProfile(allocator_));
     if (!scene) {
         return Result<void>::Failure(scene.Error());
     }
 
     scene_ = Move(scene.Value());
+    if (editor.preview.settings != nullptr) {
+        if (auto followed = scene_->FollowSettings(*editor.preview.settings); !followed) {
+            return followed;
+        }
+    }
+
     World& world = scene_->GetWorld();
     if (auto spawned = kind_ == MeshEditorKind::Skeletal ? SpawnSkeletal(world, mesh)
                                                          : SpawnStatic(world, mesh);

@@ -8,6 +8,7 @@
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/MeshEditorIds.h>
 #include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/PreviewSceneSettings.h>
 #include <Inspector/InspectorView.h>
 
 #include "Clothing/ClothingSelfCheck.h"
@@ -17,6 +18,7 @@
 #include "MeshLodImport.h"
 #include "SkeletalContentImport.h"
 #include "Preview/MeshPreview.h"
+#include "Preview/PreviewSceneTab.h"
 
 #include <AssetDatabase/AssetSourceRoots.h>
 #include <Core/Delegate.h>
@@ -62,6 +64,8 @@ constexpr StringView LodImportedCaptureName = "StaticMeshLodImported.ppm";
 // 미리보기 툴바의 펼친 LOD 메뉴다.
 constexpr StringView StaticPreviewLodMenuCaptureName = "StaticMeshPreviewLodMenu.ppm";
 constexpr StringView SkeletalPreviewLodMenuCaptureName = "SkeletalMeshPreviewLodMenu.ppm";
+// 앞으로 나온 Preview Scene Settings 탭이다.
+constexpr StringView PreviewSceneCaptureName = "PreviewSceneSettings.ppm";
 // self-test가 따로 읽은 형상의 파일로 적는 이름이다(파일은 없다).
 constexpr StringView GeometrySourceName = "SourceArt/SelfTestGeometry.gltf";
 // self-test가 프로젝트 폴더에 만들어 임포트하는 삼각형 하나다(버퍼는 파일 안에 있다).
@@ -84,11 +88,14 @@ constexpr TextLiteral SkeletalMeshEditorAssetDetailsText =
     Loc("SkeletalMeshEditor.Tab.AssetDetails", "Asset Details");
 constexpr TextLiteral SkeletalMeshEditorClothingText =
     Loc("SkeletalMeshEditor.Tab.Clothing", "Clothing");
+constexpr TextLiteral MeshEditorPreviewSceneText =
+    Loc("MeshEditor.Tab.PreviewScene", "Preview Scene Settings");
 
 // 종류별 탭 id·글·배치다.
 struct MeshEditorTabs {
     StringView viewport;
     StringView details;
+    StringView previewScene;
     TextLiteral viewportText;
     TextLiteral detailsText;
     float detailsShare;
@@ -96,13 +103,14 @@ struct MeshEditorTabs {
 
 MeshEditorTabs MeshEditorTabsOf(MeshEditorKind kind) noexcept {
     if (kind == MeshEditorKind::Skeletal) {
-        return {SkeletalMeshEditorViewportTab, SkeletalMeshEditorAssetDetailsTab,
-                SkeletalMeshEditorViewportText, SkeletalMeshEditorAssetDetailsText,
-                SkeletalMeshEditorDetailsShare};
+        return {SkeletalMeshEditorViewportTab,      SkeletalMeshEditorAssetDetailsTab,
+                SkeletalMeshEditorPreviewSceneTab,  SkeletalMeshEditorViewportText,
+                SkeletalMeshEditorAssetDetailsText, SkeletalMeshEditorDetailsShare};
     }
 
-    return {StaticMeshEditorViewportTab, StaticMeshEditorDetailsTab, StaticMeshEditorViewportText,
-            StaticMeshEditorDetailsText, StaticMeshEditorDetailsShare};
+    return {StaticMeshEditorViewportTab,     StaticMeshEditorDetailsTab,
+            StaticMeshEditorPreviewSceneTab, StaticMeshEditorViewportText,
+            StaticMeshEditorDetailsText,     StaticMeshEditorDetailsShare};
 }
 
 // element의 조상에 ancestor가 있는지 본다(탭 내용이 독 영역에 붙었는지).
@@ -340,6 +348,10 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
         ready = RegisterClothing(args, area);
     }
 
+    if (ready && args.viewports != nullptr) {
+        ready = RegisterPreviewScene(args, area);
+    }
+
     // 기본 배치: Viewport가 남은 자리, 세부가 오른쪽 기둥, Viewport 탭 줄 숨김(UE).
     if (ready) {
         ready = area.OpenTab(tabs.viewport);
@@ -351,6 +363,17 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
 
     if (ready) {
         ready = area.SetHideTabWell(tabs.viewport, true);
+    }
+
+    // 미리보기 설정은 세부와 같은 묶음이다. 스킨 메시는 그 뒤쪽 탭으로 열려 있고, 정적 메시는 닫혀
+    // 있다(13.7절 1).
+    if (ready && previewScene_ && args.kind == MeshEditorKind::Skeletal) {
+        ready = area.Dock(tabs.previewScene, tabs.details, ui::DockSide::Center);
+        if (ready) {
+            ready = area.ActivateTab(tabs.details);
+        }
+    } else if (ready && previewScene_) {
+        ready = area.SetClosedPlace(tabs.previewScene, tabs.details, ui::DockSide::Center);
     }
 
     if (!ready) {
@@ -401,6 +424,48 @@ Result<void> MeshEditorWindow::RegisterClothing(const MeshEditorWindowArgs& args
                                 {}, ui::DockRole::Panel, true, true, Move(spawner.Value()));
 }
 
+Result<void> MeshEditorWindow::RegisterPreviewScene(const MeshEditorWindowArgs& args,
+                                                    ui::DockManager& area) noexcept {
+    const AssetEditorArgs& editor = *args.editor;
+    auto made = SharedPtr<PreviewSceneTab>::TryMake(allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    if (auto started = made.Value()->Start({.viewports = args.viewports,
+                                            .settings = editor.preview.settings,
+                                            .commands = editor.preview.commands,
+                                            .preview = preview_.Get(),
+                                            .shaper = editor.details.shaper});
+        !started) {
+        return started;
+    }
+
+    auto spawner = ui::DockTabSpawner::TryCreateLambda(
+        allocator_,
+        [tab = made.Value(), shaper = editor.details.shaper](
+            Allocator& allocator) noexcept -> Result<ui::DockTabViews> {
+            auto header = ui::MakeStyledLabel(allocator, shaper, Text(MeshEditorPreviewSceneText),
+                                              ui::FontStyle{});
+            auto content = tab->Content();
+            if (!header || !content) {
+                return Result<ui::DockTabViews>::Failure(!header ? header.Error()
+                                                                 : content.Error());
+            }
+
+            return Result<ui::DockTabViews>::Success(
+                {.header = SharedPtr<ui::Element>(header.Value()), .content = content.Value()});
+        });
+    if (!spawner) {
+        return Result<void>::Failure(spawner.Error());
+    }
+
+    previewScene_ = Move(made.Value());
+    return area.RegisterSpawner(MeshEditorTabsOf(args.kind).previewScene,
+                                Text(MeshEditorPreviewSceneText), {}, ui::DockRole::Panel, true,
+                                true, Move(spawner.Value()));
+}
+
 bool MeshEditorWindow::HasUnapplied() const noexcept {
     return layout_ && layout_->HasUnapplied();
 }
@@ -434,6 +499,10 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     // 창이 본다.
     if (preview_ && !context.scratchProject) {
         passed = SelfCheckPreview(context) && passed;
+    }
+
+    if (kind_ == MeshEditorKind::Skeletal && !context.scratchProject) {
+        passed = SelfCheckPreviewScene(context) && passed;
     }
 
     if (context.scratchProject && kind_ == MeshEditorKind::Static) {
@@ -486,6 +555,31 @@ bool MeshEditorWindow::SelfCheckPreview(const PanelSelfCheckContext& context) no
     MeshEditorSelfExpect(context.drawFrames.Execute() &&
                              FindSelfCheckCombo(viewport_.Get(), "LOD Auto") != nullptr,
                          "the preview returns to the automatic LOD", passed);
+    return passed;
+}
+
+bool MeshEditorWindow::SelfCheckPreviewScene(const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    const MeshEditorTabs tabs = MeshEditorTabsOf(kind_);
+    if (!MeshEditorSelfExpect(previewScene_ && docks_->ActivateTab(tabs.previewScene).IsOk(),
+                              "the preview scene settings tab comes forward", passed)) {
+        return false;
+    }
+
+    const PreviewSceneSettings* settings = previewScene_->Settings();
+    MeshEditorSelfExpect(settings != nullptr && settings->HasSettings() &&
+                             MeshEditorIsInside(*settings, *docks_),
+                         "the preview scene settings can be edited", passed);
+    if (context.drawFrames.IsBound() && context.capture.IsBound()) {
+        MeshEditorSelfExpect(context.drawFrames.Execute() &&
+                                 ShowsSelfCheckText(settings, "Directional Light Intensity"),
+                             "the preview scene settings show the profile", passed);
+        MeshEditorSelfExpect(context.capture.Execute(PreviewSceneCaptureName),
+                             "the preview scene settings capture is written", passed);
+    }
+
+    MeshEditorSelfExpect(docks_->ActivateTab(tabs.details).IsOk(),
+                         "the details tab comes forward again", passed);
     return passed;
 }
 
@@ -614,6 +708,11 @@ void MeshEditorWindow::Release() noexcept {
     }
 
     released_ = true;
+    // 탭 내용은 미리보기 장면을 가리킨다.
+    if (const SharedPtr<PreviewSceneTab> previewScene = Move(previewScene_)) {
+        previewScene->Release();
+    }
+
     if (preview_) {
         preview_->Release();
     }

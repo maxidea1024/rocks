@@ -67,6 +67,11 @@ public:
         return static_cast<bool>(scene_);
     }
 
+    // 미리보기 장면이다(없으면 null).
+    EditorPreviewScene* Scene() const noexcept {
+        return scene_.Get();
+    }
+
     // 메시 컴포넌트가 지금 그리는 LOD다(장면이 없으면 빈 값 — 시험·self-test).
     Optional<int32> ShownLod() const noexcept;
 

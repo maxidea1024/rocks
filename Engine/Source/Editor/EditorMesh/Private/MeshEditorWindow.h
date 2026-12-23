@@ -29,7 +29,9 @@ class EditDocument;
 class EditorCommands;
 class MeshDetailsLayout;
 class MeshLodImport;
+class EditorViewportModuleApi;
 class MeshPreview;
+class PreviewSceneTab;
 class SkeletalContentImport;
 class ShellExtensions;
 struct PanelSelfCheckContext;
@@ -50,13 +52,16 @@ struct MeshEditorWindowArgs {
     const MeshFileReaderRegistry* readers = nullptr;
     // 셸 명령이다. null이면 Clothing 탭 목록의 F2·Delete 키가 없다.
     const EditorCommands* commands = nullptr;
+    // Preview Scene Settings 탭을 만든다. null이면 그 탭이 없다.
+    EditorViewportModuleApi* viewports = nullptr;
 };
 
 // 메시 편집기 창 내용이다(Docs/Design/MeshEditor 6.7절 MX1 — UE FStaticMeshEditor·
 // FSkeletalMeshEditor의 탭 셋 가운데 이 단계 몫). 독 영역 하나에 Viewport(미리보기
 // MeshPreview)와 세부 탭(정적 Details·스킨 Asset Details — Inspector 세부
 // 공장, 메시 객체)을 등록하고 UE 기본 배치로 연다(정적: 오른쪽 기둥 0.25 / 0.95, 스킨: 오른쪽 0.2,
-// Viewport 탭 줄 숨김). Release는 세부 내용과 미리보기 장면을 놓는다(그 뒤 문서·명령·객체를 쓰지
+// Viewport 탭 줄 숨김). 스킨 메시는 세부 탭 뒤에 Preview Scene Settings가 있고, 정적 메시는 Window
+// 메뉴로 연다(13.7절). Release는 세부 내용과 미리보기 장면을 놓는다(그 뒤 문서·명령·객체를 쓰지
 // 않는다 — AssetEditorContent 계약). 세부에는 Details 상태 MeshDetailsLayout을 인스턴스 배치로
 // 건다(8.2절 — 메시 타입). 소유 스레드 전용이다.
 //
@@ -120,6 +125,11 @@ public:
         return released_ ? nullptr : clothing_.Get();
     }
 
+    // Preview Scene Settings 탭이다(뷰포트 모듈이 없거나 Build 전·Release 뒤에는 null).
+    PreviewSceneTab* PreviewScene() const noexcept {
+        return released_ ? nullptr : previewScene_.Get();
+    }
+
     // Details 상태다(Build 전·Release 뒤에는 null — 시험·self-test).
     MeshDetailsLayout* DetailsLayout() const noexcept {
         return layout_.Get();
@@ -161,6 +171,8 @@ private:
     bool SelfCheckLodImport(const PanelSelfCheckContext& context) noexcept;
     // 미리보기 그림과, 펼친 LOD 메뉴를 캡처한다(엔진 메시나 임포트한 메시 창).
     bool SelfCheckPreview(const PanelSelfCheckContext& context) noexcept;
+    // Preview Scene Settings 탭을 앞에 두고 캡처한 뒤 세부 탭으로 돌아온다.
+    bool SelfCheckPreviewScene(const PanelSelfCheckContext& context) noexcept;
     // 원본 LOD를 하나 넣고 LOD를 하나 더 임포트한 뒤, LOD 0의 빌드 묶음을 펼쳐 캡처한 뒤 설정
     // 하나를 모은다.
     bool SelfCheckBuildSettings(const PanelSelfCheckContext& context) noexcept;
@@ -171,6 +183,9 @@ private:
     Result<void> BuildDocks(const MeshEditorWindowArgs& args) noexcept;
     // 스킨 메시의 Clothing 탭을 등록한다(열지는 않는다).
     Result<void> RegisterClothing(const MeshEditorWindowArgs& args, ui::DockManager& area) noexcept;
+    // Preview Scene Settings 탭을 등록한다(열지는 않는다).
+    Result<void> RegisterPreviewScene(const MeshEditorWindowArgs& args,
+                                      ui::DockManager& area) noexcept;
 
     Allocator& allocator_;
     MeshEditorKind kind_ = MeshEditorKind::Static;
@@ -184,6 +199,7 @@ private:
     SharedPtr<SkeletalContentImport> contentImport_;
     // 탭 생성기도 쥔다. 내용은 탭을 처음 열 때 만든다.
     SharedPtr<ClothingTab> clothing_;
+    SharedPtr<PreviewSceneTab> previewScene_;
     AssetDetailsContent details_{};
     // Details 상태와 그 인스턴스 배치다(세부 내용이 빌린다 — release까지 산다). 행 요소는 상태를
     // 약하게 잡는다.

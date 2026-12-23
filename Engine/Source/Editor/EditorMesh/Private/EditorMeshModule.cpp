@@ -10,6 +10,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <EditorShellApi/EditorShell.h>
+#include <EditorViewport/EditorViewportModuleApi.h>
 #include <MeshTools/Import/MeshFileReaderRegistry.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>
@@ -47,11 +48,20 @@ public:
                          "The mesh editors have no mesh file readers; LOD import stays off");
         }
 
+        auto* viewports =
+            context.Loader().Find<EditorViewportModuleApi>(EditorViewportModuleApi::ModuleName);
+        if (viewports == nullptr) {
+            Log::Warning(LogEditorMesh,
+                         "The mesh editors have no viewport module; the preview scene settings "
+                         "tab stays off");
+        }
+
         return registration_.Register({.extensions = shell->Extensions(),
                                        .kinds = shell->AssetKinds(),
                                        .commands = shell->Commands(),
                                        .menus = shell->Menus(),
-                                       .readers = readers},
+                                       .readers = readers,
+                                       .viewports = viewports},
                                       context.Lease());
     }
 

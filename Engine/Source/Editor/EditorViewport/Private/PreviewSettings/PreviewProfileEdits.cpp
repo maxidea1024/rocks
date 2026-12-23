@@ -1,0 +1,325 @@
+#include "PreviewProfileEdits.h"
+
+#include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
+#include <EditorBackend/Commands/CommandTypes.h>
+#include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/Documents/EditDocument.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorViewport/AssetPreviewSettings.generated.h>
+#include <EditorViewport/AssetPreviewSettings.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/PropertyPath.h>
+#include <Object/RuntimeTypeOps.h>
+#include <Object/TypeLease.h>
+#include <Object/TypeRegistry.h>
+#include <SettingsEditor/SettingsSectionEditing.h>
+#include <SettingsEditor/SettingsSectionObject.generated.h>
+#include <SettingsEditor/SettingsSectionObject.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// 고치는 필드의 도구 이름이다.
+constexpr StringView PreviewSectionValueField = "value";
+constexpr StringView PreviewProfilesField = "profiles";
+constexpr StringView PreviewSelectedField = "selectedProfile";
+constexpr StringView PreviewProfileNameField = "name";
+
+// Transaction 제목이다(UE와 같다).
+constexpr StringView AddProfileTitle = "Adding Preview Scene Profile";
+constexpr StringView CloneProfileTitle = "Cloning Preview Scene Profile";
+constexpr StringView SelectProfileTitle = "Select Preview Scene Profile";
+
+// schema에서 도구 이름이 tool인 필드의 ID다(생성 스키마라 늘 있다 — 없으면 빈 ID이고 명령이
+// UnknownField로 거절한다).
+Guid PreviewFieldId(const TypeSchema& schema, StringView tool) noexcept {
+    for (const FieldSchema& field : schema.fields) {
+        const Span<const char> name = EffectiveToolName(field);
+        if (StringView(name.Data(), name.Size()) == tool) {
+            return field.id;
+        }
+    }
+
+    return {};
+}
+
+} // namespace
+
+const AssetPreviewSettings* PreviewProfileEdits::Value() noexcept {
+    return static_cast<const AssetPreviewSettings*>(editing_.Value());
+}
+
+Result<const AssetPreviewSettings*> PreviewProfileEdits::Writable() noexcept {
+    using Read = Result<const AssetPreviewSettings*>;
+    if (!editing_.CanWrite()) {
+        return Read::Failure(ErrorCode::PermissionDenied);
+    }
+
+    const AssetPreviewSettings* value = Value();
+    return value != nullptr ? Read::Success(value) : Read::Failure(ErrorCode::NotReady);
+}
+
+Result<void> PreviewProfileEdits::Add() noexcept {
+    return Append(AddProfileTitle, nullptr);
+}
+
+Result<void> PreviewProfileEdits::Clone(usize source) noexcept {
+    return Append(CloneProfileTitle, &source);
+}
+
+Result<void> PreviewProfileEdits::Remove(usize index) noexcept {
+    auto settings = Writable();
+    if (!settings) {
+        return Result<void>::Failure(settings.Error());
+    }
+
+    const Array<AssetPreviewProfile>& profiles = settings.Value()->profiles;
+    if (index >= profiles.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto title =
+        TryFormat(allocator_, "Remove Preview Scene Profile ({})", profiles[index].name.View());
+    if (!title) {
+        return Result<void>::Failure(title.Error());
+    }
+
+    return Transact(title.Value().View(), [this, index](uint64 transaction) noexcept {
+        return RemoveInside(transaction, index);
+    });
+}
+
+Result<void> PreviewProfileEdits::Select(usize index) noexcept {
+    auto settings = Writable();
+    if (!settings) {
+        return Result<void>::Failure(settings.Error());
+    }
+
+    if (index >= settings.Value()->profiles.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (settings.Value()->selectedProfile == static_cast<int32>(index)) {
+        return Result<void>::Success();
+    }
+
+    return Transact(SelectProfileTitle, [this, index](uint64 transaction) noexcept {
+        return SetSelected(transaction, index);
+    });
+}
+
+Result<String>
+PreviewProfileEdits::UniqueName(const AssetPreviewSettings& settings) const noexcept {
+    // 프로필 수만큼 겹쳐도 그다음 번호는 빈다.
+    for (usize number = settings.profiles.Size();; ++number) {
+        auto name = TryFormat(allocator_, "Profile_{}", number);
+        if (!name) {
+            return name;
+        }
+
+        bool used = false;
+        for (const AssetPreviewProfile& profile : settings.profiles) {
+            used = used || profile.name.View() == name.Value().View();
+        }
+
+        if (!used) {
+            return name;
+        }
+    }
+}
+
+Result<void> PreviewProfileEdits::Append(StringView title, const usize* source) noexcept {
+    auto settings = Writable();
+    if (!settings) {
+        return Result<void>::Failure(settings.Error());
+    }
+
+    const usize added = settings.Value()->profiles.Size();
+    if (source != nullptr && *source >= added) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto name = UniqueName(*settings.Value());
+    if (!name) {
+        return Result<void>::Failure(name.Error());
+    }
+
+    const StringView view = name.Value().View();
+    return Transact(title, [this, added, view, source](uint64 transaction) noexcept {
+        return AppendInside(transaction, added, view, source);
+    });
+}
+
+Result<void> PreviewProfileEdits::AppendInside(uint64 transaction, usize added, StringView name,
+                                               const usize* source) noexcept {
+    const ObjectHandle targets[] = {editing_.Object()};
+    if (auto grown = Finish(editing_.Commands().EditContainer(
+            Header(transaction), targets, ProfilesPath().View(), ContainerOp::Add));
+        !grown) {
+        return grown;
+    }
+
+    if (source != nullptr) {
+        if (auto copied =
+                CopyFields(transaction, GeneratedType<AssetPreviewProfile>::Schema(),
+                           ProfilePath(*source), ProfilePath(added), PreviewProfileNameField);
+            !copied) {
+            return copied;
+        }
+    }
+
+    if (auto named = SetName(transaction, added, name); !named) {
+        return named;
+    }
+
+    return SetSelected(transaction, added);
+}
+
+Result<void> PreviewProfileEdits::RemoveInside(uint64 transaction, usize index) noexcept {
+    const ObjectHandle targets[] = {editing_.Object()};
+    if (auto removed = Finish(editing_.Commands().EditContainer(
+            Header(transaction), targets, ProfilePath(index).View(), ContainerOp::Delete));
+        !removed) {
+        return removed;
+    }
+
+    return SetSelected(transaction, index > 0 ? index - 1 : 0);
+}
+
+Result<void> PreviewProfileEdits::CopyFields(uint64 transaction, const TypeSchema& schema,
+                                             const Path& from, const Path& to,
+                                             StringView skip) noexcept {
+    if (from.count >= MaxPropertyPathSteps || to.count >= MaxPropertyPathSteps) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    TransactionHistory& history = editing_.Document().History();
+    const ObjectHandle targets[] = {editing_.Object()};
+    for (const FieldSchema& field : schema.fields) {
+        const Span<const char> tool = EffectiveToolName(field);
+        if (StringView(tool.Data(), tool.Size()) == skip) {
+            continue;
+        }
+
+        Path source = from;
+        Path target = to;
+        source.steps[source.count++].fieldId = field.id;
+        target.steps[target.count++].fieldId = field.id;
+        if (field.value.kind == ValueKind::Struct) {
+            auto lease =
+                history.Registry().Types().AcquireValueType(field.value.type, TypeKind::Struct);
+            if (!lease) {
+                return Result<void>::Failure(lease.Error());
+            }
+
+            if (auto copied =
+                    CopyFields(transaction, lease.Value().Schema(), source, target, StringView());
+                !copied) {
+                return copied;
+            }
+
+            continue;
+        }
+
+        FieldValue value(allocator_);
+        if (auto read =
+                PathRead(history.Registry(), history.Access(), targets[0], source.View(), value);
+            !read) {
+            return read;
+        }
+
+        if (auto written = Finish(editing_.Commands().SetProperty(Header(transaction), targets,
+                                                                  target.View(), value));
+            !written) {
+            return written;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PreviewProfileEdits::SetSelected(uint64 transaction, usize index) noexcept {
+    Path path;
+    path.steps[0].fieldId =
+        PreviewFieldId(GeneratedType<SettingsSectionObject>::Schema(), PreviewSectionValueField);
+    path.steps[1].fieldId =
+        PreviewFieldId(GeneratedType<AssetPreviewSettings>::Schema(), PreviewSelectedField);
+    path.count = 2;
+    FieldValue value(allocator_);
+    value.kind = ValueKind::Int32;
+    value.signedInteger = static_cast<int64>(index);
+    const ObjectHandle targets[] = {editing_.Object()};
+    return Finish(
+        editing_.Commands().SetProperty(Header(transaction), targets, path.View(), value));
+}
+
+Result<void> PreviewProfileEdits::SetName(uint64 transaction, usize index,
+                                          StringView name) noexcept {
+    Path path = ProfilePath(index);
+    path.steps[path.count++].fieldId =
+        PreviewFieldId(GeneratedType<AssetPreviewProfile>::Schema(), PreviewProfileNameField);
+    FieldValue value(allocator_);
+    value.kind = ValueKind::Utf8String;
+    if (auto assigned = value.string.TryAssign(name); !assigned) {
+        return assigned;
+    }
+
+    const ObjectHandle targets[] = {editing_.Object()};
+    return Finish(
+        editing_.Commands().SetProperty(Header(transaction), targets, path.View(), value));
+}
+
+template <class Edit>
+Result<void> PreviewProfileEdits::Transact(StringView title, Edit&& edit) noexcept {
+    EditCommands& commands = editing_.Commands();
+    const CommandResult begun = commands.BeginTransaction(Header(0), title);
+    if (!begun.IsSuccess()) {
+        return Finish(begun);
+    }
+
+    Result<void> edited = edit(begun.transactionId);
+    if (!edited) {
+        // 되돌리지 못한 까닭은 기록부가 남긴다. 돌려주는 것은 처음 실패다.
+        (void)commands.CancelTransaction(Header(begun.transactionId));
+        return edited;
+    }
+
+    return Finish(commands.EndTransaction(Header(begun.transactionId)));
+}
+
+CommandHeader PreviewProfileEdits::Header(uint64 transaction) noexcept {
+    return {.requestId = ++requests_,
+            .document = editing_.Document().Id(),
+            .transactionId = transaction};
+}
+
+Result<void> PreviewProfileEdits::Finish(const CommandResult& result) noexcept {
+    if (result.IsSuccess()) {
+        return Result<void>::Success();
+    }
+
+    // 거절에는 원인 오류가 없을 수 있다.
+    return Result<void>::Failure(result.error != ErrorCode::None ? result.error
+                                                                 : ErrorCode::PermissionDenied);
+}
+
+PreviewProfileEdits::Path PreviewProfileEdits::ProfilesPath() noexcept {
+    Path path;
+    path.steps[0].fieldId =
+        PreviewFieldId(GeneratedType<SettingsSectionObject>::Schema(), PreviewSectionValueField);
+    path.steps[1].fieldId =
+        PreviewFieldId(GeneratedType<AssetPreviewSettings>::Schema(), PreviewProfilesField);
+    path.count = 2;
+    return path;
+}
+
+PreviewProfileEdits::Path PreviewProfileEdits::ProfilePath(usize index) noexcept {
+    Path path = ProfilesPath();
+    path.steps[1].index = static_cast<uint32>(index);
+    path.steps[1].selector = PathSelector::Index;
+    return path;
+}
+
+} // namespace rocks::editor

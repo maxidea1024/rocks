@@ -1,11 +1,9 @@
 #include "SettingsEditorTestFixture.h"
+#include "SettingsSectionTestSupport.h"
 
-#include "../Private/SessionSectionEditing.h"
 #include "../Private/SettingsSession.h"
-#include "../Private/SettingsSessionHost.h"
 
 #include <Core/Module/ModuleEntry.h>
-#include <Core/Text/StringBuilder.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorFramework/Commands/EditorCommands.h>
@@ -13,11 +11,8 @@
 #include <Inspector/InspectorEditGate.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <Object/PropertyPath.h>
-#include <Platform/File.h>
-#include <Platform/Process.h>
 #include <SettingsEditor/SettingsSectionObject.generated.h>
 #include <UiFramework/Application/Commands.h>
-#include <stdio.h>
 
 // 다른 화면이 설정 절 하나를 고치는 창구 시험이다(Docs/Design/RocksStrata 31장 세부 17): 편집이
 // config 값에 가고 되돌아옴, 설정 화면과 같은 세션·대리 객체, 마지막 것을 놓으면 세션이 내려감,
@@ -27,6 +22,8 @@ namespace settings_section_editing_tests_file {
 using namespace rocks;
 using namespace rocks::editor;
 using namespace rocks::settings_editor_test;
+using settings_section_test::SectionSessions;
+using settings_section_test::UserFolder;
 using world_fixture::SettingsProbeEditor;
 
 namespace {
@@ -59,50 +56,15 @@ TypeId EditorSettingsType() noexcept {
     return GeneratedType<SettingsProbeEditor>::Id();
 }
 
-// 사용자 층 폴더다(현재 폴더 아래 — 끝나면 지운다).
-struct UserFolder {
-    explicit UserFolder(const char* tag) noexcept {
-        const int count = snprintf(path, sizeof(path), "rocks-settings-section-%s-%u", tag,
-                                   static_cast<unsigned>(platform::CurrentProcessId()));
-        bytes = count > 0 ? static_cast<usize>(count) : 0;
-        made = bytes != 0 && bytes < sizeof(path) &&
-               platform::MakeDirectoryTree(platform::PhysicalFileSystem(), path, bytes);
-        CHECK(made);
-    }
-
-    ~UserFolder() noexcept {
-        if (made) {
-            CHECK(platform::DeleteDirectoryTree(platform::PhysicalFileSystem(), path, bytes));
-        }
-    }
-
-    config::ConfigContextOptions Options() const noexcept {
-        config::ConfigContextOptions options;
-        options.mode = config::ConfigMode::Standard;
-        options.projectName = "Game";
-        options.userDataDir = StringView(path, bytes);
-        return options;
-    }
-
-    char path[96] = {};
-    usize bytes = 0;
-    bool made = false;
-};
-
 // 로더·세션 host와 config 문맥이다.
 struct SectionScene {
     explicit SectionScene(const config::ConfigContextOptions& options = {}) noexcept
-        : fixture(options), sections(fixture.allocator),
-          host(fixture.allocator, sections, platform::PhysicalFileSystem()) {
-        auto created = ModuleLoader::TryCreate(fixture.allocator, ModuleTable(SectionProbeRows));
-        if (created) {
-            loader = Move(created.Value());
-            ready = loader->Load("SettingsSectionProbe").IsOk();
-        }
+        : fixture(options),
+          sessions(fixture.allocator, ModuleTable(SectionProbeRows), "SettingsSectionProbe") {
     }
 
     Result<UniquePtr<SettingsSectionEditing>> Edit(TypeId type) noexcept {
-        return SessionSectionEditing::Make(fixture.allocator, host, *fixture.config, *loader, type);
+        return sessions.Edit(*fixture.config, type);
     }
 
     int32 GridSize() const noexcept {
@@ -139,11 +101,8 @@ struct SectionScene {
     }
 
     SettingsFixture fixture;
-    SettingsSections sections;
-    UniquePtr<ModuleLoader> loader;
-    SettingsSessionHost host;
+    SectionSessions sessions;
     uint64 requests = 0;
-    bool ready = false;
 };
 
 } // namespace
@@ -153,10 +112,11 @@ struct SectionScene {
 TEST(SettingsSectionEditing_WritesThroughSharedSession) {
     UserFolder folder("shared");
     SectionScene scene(folder.Options());
-    REQUIRE(scene.ready);
+    REQUIRE(scene.sessions.ready);
     auto first = scene.Edit(EditorSettingsType());
     REQUIRE(first);
-    auto screen = scene.host.Acquire(scene.fixture.config.Get(), scene.loader.Get());
+    auto screen =
+        scene.sessions.host.Acquire(scene.fixture.config.Get(), scene.sessions.loader.Get());
     REQUIRE(screen);
     auto shown = screen.Value()->Open(EditorSettingsType());
     REQUIRE(shown);
@@ -164,7 +124,7 @@ TEST(SettingsSectionEditing_WritesThroughSharedSession) {
     CHECK(&screen.Value()->Document() == &first.Value()->Document());
     auto second = scene.Edit(EditorSettingsType());
     REQUIRE(second);
-    CHECK(scene.host.Users() == 3);
+    CHECK(scene.sessions.host.Users() == 3);
 
     CHECK(first.Value()->CanWrite());
     REQUIRE(scene.SetGrid(*first.Value(), 24));
@@ -175,9 +135,9 @@ TEST(SettingsSectionEditing_WritesThroughSharedSession) {
 
     first.Value() = nullptr;
     second.Value() = nullptr;
-    CHECK(scene.host.Users() == 1);
-    scene.host.Release();
-    CHECK(scene.host.Session() == nullptr);
+    CHECK(scene.sessions.host.Users() == 1);
+    scene.sessions.host.Release();
+    CHECK(scene.sessions.host.Session() == nullptr);
 
     auto again = scene.Edit(EditorSettingsType());
     REQUIRE(again);
@@ -189,10 +149,10 @@ TEST(SettingsSectionEditing_WritesThroughSharedSession) {
 // 사용자 층이 없으면 열리지만 쓸 수 없다. 등록하지 않은 형식은 NotFound이고 세션을 쥐지 않는다.
 TEST(SettingsSectionEditing_ReadOnlyAndUnknownSection) {
     SectionScene scene;
-    REQUIRE(scene.ready);
+    REQUIRE(scene.sessions.ready);
     CHECK(scene.Edit(GeneratedType<SettingsSectionObject>::Id()).Error() == ErrorCode::NotFound);
-    CHECK(scene.host.Users() == 0);
-    CHECK(scene.host.Session() == nullptr);
+    CHECK(scene.sessions.host.Users() == 0);
+    CHECK(scene.sessions.host.Session() == nullptr);
 
     auto editing = scene.Edit(EditorSettingsType());
     REQUIRE(editing);
@@ -206,7 +166,7 @@ TEST(SettingsSectionEditing_ReadOnlyAndUnknownSection) {
 TEST(SettingsSectionEditing_UndoCommands) {
     UserFolder folder("undo");
     SectionScene scene(folder.Options());
-    REQUIRE(scene.ready);
+    REQUIRE(scene.sessions.ready);
     auto editing = scene.Edit(EditorSettingsType());
     REQUIRE(editing);
     EditorCommands commands(scene.fixture.allocator);

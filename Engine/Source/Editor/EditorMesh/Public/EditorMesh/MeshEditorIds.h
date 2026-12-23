@@ -22,6 +22,10 @@ inline constexpr StringView SkeletalMeshEditorViewportTab = "SkeletalMeshEditor.
 inline constexpr StringView SkeletalMeshEditorAssetDetailsTab = "SkeletalMeshEditor.AssetDetails";
 // 천을 고르고 고치는 탭이다(12.5절). 기본 배치에는 없고 Window 메뉴로 연다.
 inline constexpr StringView SkeletalMeshEditorClothingTab = "SkeletalMeshEditor.ClothPainting";
+// 미리보기 조명·배경 프로필을 고르고 고치는 탭이다(13.7절). 정적 메시는 기본 배치에 없고 Window
+// 메뉴로 연다.
+inline constexpr StringView StaticMeshEditorPreviewSceneTab = "StaticMeshEditor.PreviewScene";
+inline constexpr StringView SkeletalMeshEditorPreviewSceneTab = "SkeletalMeshEditor.PreviewScene";
 
 // 메시 편집기 명령 셋이다(6.6절 — UE FStaticMeshEditorCommands·FSkeletalMeshEditorCommands). 사용자
 // 단축키 파일이 id로 가리키므로 바꾸지 않는다.

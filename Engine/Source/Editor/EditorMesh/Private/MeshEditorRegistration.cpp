@@ -41,10 +41,11 @@ constexpr TextLiteral StaticMeshEditorDisplayText =
     Loc("StaticMeshEditor.Name", "StaticMesh Editor");
 constexpr TextLiteral SkeletalMeshEditorDisplayText =
     Loc("SkeletalMeshEditor.Name", "SkeletalMeshEditor");
-// 첫 창 크기와 배치 판이다(6.5절 — UE FallbackWindowSize 1000×600).
+// 첫 창 크기와 배치 판이다(6.5절 — UE FallbackWindowSize 1000×600). 판 2부터 스킨 메시 기본 배치에
+// Preview Scene Settings 탭이 있다.
 constexpr uint32 MeshEditorWindowWidth = 1000;
 constexpr uint32 MeshEditorWindowHeight = 600;
-constexpr uint32 MeshEditorLayoutVersion = 1;
+constexpr uint32 MeshEditorLayoutVersion = 2;
 
 // 종류별 등록 값이다.
 struct MeshEditorKindRow {
@@ -114,6 +115,7 @@ Result<void> MeshEditorRegistration::Register(const Shell& shell, ModuleLease le
     extensions_ = &shell.extensions;
     readers_ = shell.readers;
     commands_ = &shell.commands;
+    viewports_ = shell.viewports;
     return Result<void>::Success();
 }
 
@@ -122,6 +124,7 @@ void MeshEditorRegistration::Release() noexcept {
     extensions_ = nullptr;
     readers_ = nullptr;
     commands_ = nullptr;
+    viewports_ = nullptr;
 }
 
 void MeshEditorRegistration::ReleaseTokens() noexcept {
@@ -240,7 +243,8 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
                                             .editor = &args,
                                             .extensions = extensions_,
                                             .readers = readers_,
-                                            .commands = commands_});
+                                            .commands = commands_,
+                                            .viewports = viewports_});
         !built) {
         return Result<AssetEditorContent>::Failure(built.Error());
     }
