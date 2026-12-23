@@ -114,10 +114,11 @@ Result<Guid> AssetRequestOutputCorrupt(Guid node, ErrorCode error) noexcept {
 }
 
 // 문서 main graph에서 꺼지지 않은 Plume.Output 가운데 역할이 맞는 첫 노드다(UE FindOutputNode).
-// 없으면 빈 id다.
+// stageId가 null이 아니면 stageId 속성도 같아야 한다(처리기 — UE FindEquivalentOutputNode의
+// usageId 비교, 08.21.2절). 없으면 빈 id다.
 Result<Guid> AssetRequestOutput(const nodegraph::GraphDocument& document,
-                                const nodegraph::NodeTypeRegistry& registry,
-                                PlumeScriptRole role) noexcept {
+                                const nodegraph::NodeTypeRegistry& registry, PlumeScriptRole role,
+                                const Guid* stageId = nullptr) noexcept {
     auto outputType = registry.Names().TryFind(PlumeNodeTypeName(PlumeNodeKind::Output));
     const nodegraph::GraphReadView view(document, registry);
     const nodegraph::Graph* graph = view.FindGraph(document.mainGraph);
@@ -143,9 +144,22 @@ Result<Guid> AssetRequestOutput(const nodegraph::GraphDocument& document,
             return AssetRequestOutputCorrupt(node.id, read.Error());
         }
 
-        if (read.Value() == static_cast<int64>(role)) {
-            return Result<Guid>::Success(node.id);
+        if (read.Value() != static_cast<int64>(role)) {
+            continue;
         }
+
+        if (stageId != nullptr) {
+            auto stage = reader.Value().ReadGuid("stageId", Guid{});
+            if (!stage) {
+                return AssetRequestOutputCorrupt(node.id, stage.Error());
+            }
+
+            if (!(stage.Value() == *stageId)) {
+                continue;
+            }
+        }
+
+        return Result<Guid>::Success(node.id);
     }
 
     return Result<Guid>::Success(Guid{});
@@ -306,6 +320,37 @@ Result<PlumeEmitterVersion*> AssetRequestVersion(ObjectRegistry& objects,
     return Result<PlumeEmitterVersion*>::Failure(ErrorCode::NotFound);
 }
 
+// 이미터 버전의 처리기를 요청 꼴로 옮긴다. output은 stageId가 처리기 id인 ParticleEvent 출력
+// 노드다(없으면 빈 id — 합성 검사가 OutputNodeMissing을 낸다).
+Result<void> AssetRequestEventHandlers(const nodegraph::NodeTypeRegistry& registry,
+                                       const PlumeEmitterVersion& version,
+                                       Array<PlumeSystemCompileEventHandler>& out) noexcept {
+    for (const PlumeEventHandler& handler : version.eventHandlers) {
+        auto output = AssetRequestOutput(version.graph, registry, PlumeScriptRole::ParticleEvent,
+                                         &handler.id);
+        if (!output) {
+            return Result<void>::Failure(output.Error());
+        }
+
+        PlumeSystemCompileEventHandler request;
+        request.id = handler.id;
+        request.output = output.Value();
+        request.mode = handler.mode;
+        request.updateInitialValues = handler.updateInitialValues;
+        request.sourceEmitterId = handler.sourceEmitterId;
+        request.sourceEventName = handler.sourceEventName;
+        request.spawnNumber = handler.spawnNumber;
+        request.maxEventsPerFrame = handler.maxEventsPerFrame;
+        request.randomSpawnNumber = handler.randomSpawnNumber;
+        request.minSpawnNumber = handler.minSpawnNumber;
+        if (!out.TryPushBack(request)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 이미터 버전 하나의 요청 원소다(이름은 뒤에 이름 글로 채운다).
 Result<PlumeSystemCompileEmitter> AssetRequestEmitter(const nodegraph::NodeTypeRegistry& registry,
                                                       const PlumeEmitterSlot& slot,
@@ -335,6 +380,7 @@ Result<PlumeSystemCompileEmitter> AssetRequestEmitter(const nodegraph::NodeTypeR
     emitter.localSpace = version.localSpace;
     emitter.determinism = version.determinism;
     emitter.attributesToPreserve = version.attributesToPreserve.View();
+    emitter.emitterDependencies = version.emitterDependencies.View();
     return Out::Success(emitter);
 }
 
@@ -404,6 +450,15 @@ Result<void> AssetRequestBuild(ObjectRegistry& objects, ObjectHandle systemHandl
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
+        Array<PlumeSystemCompileEventHandler> handlers(detail::PlumeCompilerAllocator());
+        if (auto moved = AssetRequestEventHandlers(registry, data, handlers); !moved) {
+            return moved;
+        }
+
+        if (!out.eventHandlers.TryPushBack(Move(handlers))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
         if (auto text = AssetRequestNameText(names, slot.name, out.emitterNames); !text) {
             return text;
         }
@@ -427,6 +482,7 @@ Result<void> AssetRequestBuild(ObjectRegistry& objects, ObjectHandle systemHandl
     // 글을 다 모은 뒤에 가리킨다(배열이 자라는 동안 원소가 옮겨진다).
     for (usize index = 0; index < out.emitters.Size(); ++index) {
         out.emitters[index].name = out.emitterNames[index].View();
+        out.emitters[index].eventHandlers = out.eventHandlers[index].View();
     }
 
     for (usize index = 0; index < out.constantNames.Size(); ++index) {

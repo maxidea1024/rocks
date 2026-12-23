@@ -44,6 +44,14 @@ constexpr StringView AssetRequestNoVersionError =
 constexpr StringView AssetRequestOutputError =
     "Plume system compile request was not built: output node {Node} properties could not be "
     "read ({Error})";
+// 처리기 시험의 id 아래 값·의존 id 아래 값·수 필드다.
+constexpr uint64 AssetRequestFirstHandler = 0x71;
+constexpr uint64 AssetRequestSecondHandler = 0x72;
+constexpr uint64 AssetRequestThirdHandler = 0x73;
+constexpr uint64 AssetRequestDependency = 0x80;
+constexpr int32 AssetRequestSpawnNumber = 3;
+constexpr int32 AssetRequestMaxEvents = 5;
+constexpr int32 AssetRequestMinSpawn = 1;
 // 읽을 수 없는 property record byte다.
 constexpr uint8 AssetRequestCorruptByte = 0xFF;
 
@@ -455,6 +463,87 @@ TEST(PlumeCompiler_SystemAssetRequestSlotsAndOutputs) {
     CHECK(filled.emitters.Size() == 1);
     CHECK(filled.rapidIterationValues.Size() == 2);
     CHECK(filled.spawnOutput == systemSpawn);
+}
+
+TEST(PlumeCompiler_SystemAssetRequestEventHandlers) {
+    // 이미터 버전의 처리기는 차례대로 옮겨지고(모든 필드), output은 stageId가 처리기 id인 꺼지지
+    // 않은 ParticleEvent 출력이다(없거나 꺼졌으면 빈 id — 합성 검사가 OutputNodeMissing을 낸다).
+    // emitterDependencies는 버전 배열을 가리킨다(08.21.2절).
+    ScriptEnv env;
+    SystemEmitterDoc emitterDoc(env);
+    SystemDefaultChains(emitterDoc);
+    const Guid firstId = AssetRequestGuid(AssetRequestFirstHandler);
+    const Guid secondId = AssetRequestGuid(AssetRequestSecondHandler);
+    const Guid thirdId = AssetRequestGuid(AssetRequestThirdHandler);
+    const auto addOutput = [&](Guid stageId) noexcept {
+        PlumeOutputNodeProperties properties(env.allocator);
+        properties.role = PlumeScriptRole::ParticleEvent;
+        properties.stageId = stageId;
+        return emitterDoc.doc.Add(PlumeNodeKind::Output, properties);
+    };
+    // 다른 처리기 출력이 앞에 있어도 stageId로 고른다. 셋째 처리기의 출력은 꺼져 있다.
+    const Guid secondOutput = addOutput(secondId);
+    const Guid firstOutput = addOutput(firstId);
+    emitterDoc.doc.Disable(addOutput(thirdId));
+
+    SystemDoc systemDoc(env);
+    AssetRequestScene scene;
+    REQUIRE(scene.ready);
+    const AssetRequestHandles handles = AssetRequestBuildAsset(scene, env, emitterDoc, systemDoc);
+    PlumeEmitterVersion* version = scene.At<PlumeEmitterVersion>(handles.exposed);
+    PlumeEventHandler first;
+    first.id = firstId;
+    first.mode = PlumeScriptExecutionMode::SpawnedParticles;
+    first.spawnNumber = AssetRequestSpawnNumber;
+    first.maxEventsPerFrame = AssetRequestMaxEvents;
+    first.sourceEmitterId = StageEmitterId(0);
+    first.sourceEventName = env.Intern("LocationEvent");
+    first.randomSpawnNumber = true;
+    first.minSpawnNumber = AssetRequestMinSpawn;
+    first.updateInitialValues = false;
+    PlumeEventHandler second;
+    second.id = secondId;
+    PlumeEventHandler third;
+    third.id = thirdId;
+    REQUIRE(version->eventHandlers.TryPushBack(first).IsOk());
+    REQUIRE(version->eventHandlers.TryPushBack(second).IsOk());
+    REQUIRE(version->eventHandlers.TryPushBack(third).IsOk());
+    REQUIRE(
+        version->emitterDependencies.TryPushBack(AssetRequestGuid(AssetRequestDependency)).IsOk());
+
+    PlumeSystemCompileInputs inputs(env.registry);
+    REQUIRE(static_cast<bool>(
+        BuildPlumeSystemCompileRequest(scene.Objects(), handles.system, false, inputs)));
+    PlumeSystemCompileInputs moved = Move(inputs);
+    const PlumeSystemCompileRequest request = moved.Request();
+    REQUIRE(request.emitters.Size() == 1);
+    const PlumeSystemCompileEmitter& emitter = request.emitters[0];
+    REQUIRE(emitter.eventHandlers.Size() == 3);
+    const PlumeSystemCompileEventHandler& copied = emitter.eventHandlers[0];
+    CHECK(copied.id == firstId && copied.output == firstOutput);
+    CHECK(copied.mode == PlumeScriptExecutionMode::SpawnedParticles);
+    CHECK(copied.spawnNumber == AssetRequestSpawnNumber);
+    CHECK(copied.maxEventsPerFrame == AssetRequestMaxEvents);
+    CHECK(copied.minSpawnNumber == AssetRequestMinSpawn);
+    CHECK(copied.sourceEmitterId == StageEmitterId(0));
+    CHECK(copied.sourceEventName == env.Intern("LocationEvent"));
+    CHECK(copied.randomSpawnNumber && !copied.updateInitialValues);
+    CHECK(emitter.eventHandlers[1].id == secondId);
+    CHECK(emitter.eventHandlers[1].output == secondOutput);
+    CHECK(emitter.eventHandlers[1].mode == PlumeScriptExecutionMode::EveryParticle);
+    CHECK(emitter.eventHandlers[1].updateInitialValues);
+    CHECK(emitter.eventHandlers[2].id == thirdId);
+    CHECK(emitter.eventHandlers[2].output == Guid());
+    REQUIRE(emitter.emitterDependencies.Size() == 1);
+    CHECK(emitter.emitterDependencies[0] == AssetRequestGuid(AssetRequestDependency));
+    CHECK(emitter.emitterDependencies.Data() == version->emitterDependencies.View().Data());
+
+    // 만든 요청을 컴파일하면 꺼진 출력의 처리기만 OutputNodeMissing이다.
+    auto compiled = CompilePlumeSystem(request);
+    REQUIRE(static_cast<bool>(compiled));
+    CHECK(!compiled.Value().succeeded);
+    CHECK(SystemCount(compiled.Value(), PlumeCompileMessageCode::OutputNodeMissing) == 1);
+    CHECK(compiled.Value().messages.Size() == 1);
 }
 
 TEST(PlumeCompiler_SystemAssetRequestBadValues) {

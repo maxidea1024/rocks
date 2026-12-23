@@ -388,6 +388,43 @@ Optional<TextLiteral> CompileMessageLiteral(PlumeCompileMessageCode code) noexce
         return Loc("Plume.Compile.OutputTagNotConstant",
                    "Output Compile Tag must be connected to a constant or a uniform variable to "
                    "work! Ignoring the compile tag.");
+    case PlumeCompileMessageCode::EventSourceDisabled:
+        return Loc("Plume.Compile.EventSourceDisabled",
+                   "Event handler {Name} reads from a disabled emitter and will receive no events",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
+    case PlumeCompileMessageCode::EventNotFound:
+        return Loc("Plume.Compile.EventNotFound",
+                   "Event {Name} isn't written by the source emitter",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
+    case PlumeCompileMessageCode::DuplicateEventWrite:
+        return Loc("Plume.Compile.DuplicateEventWrite",
+                   "Multiple writes to the same event {Name} in one script",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
+    case PlumeCompileMessageCode::InvalidEventUse:
+        return Loc("Plume.Compile.InvalidEventUse",
+                   "Event node {Name} can't be used in this script",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
+    case PlumeCompileMessageCode::DuplicateEventRead:
+        return Loc("Plume.Compile.DuplicateEventRead",
+                   "Only one Event Read node per event handler ({Name})",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
+    case PlumeCompileMessageCode::EventLayoutMismatch:
+        return Loc("Plume.Compile.EventLayoutMismatch",
+                   "Event {Name} has different payload variables where it is written and read",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
+    case PlumeCompileMessageCode::EmitterOrderCycle:
+        return Loc(
+            "Plume.Compile.EmitterOrderCycle",
+            "Emitter {Name} is part of a dependency cycle; dependencies inside the cycle are "
+            "ignored for execution order",
+            {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                     "operation name."});
     }
 
     return Optional<TextLiteral>();
@@ -433,6 +470,8 @@ PlumeCompileSeverity PlumeCompileMessageSeverity(PlumeCompileMessageCode code) n
     case PlumeCompileMessageCode::SystemStateNotWritten:
     case PlumeCompileMessageCode::LiveConstantTypeMismatch:
     case PlumeCompileMessageCode::DefaultPinLinkIgnored:
+    case PlumeCompileMessageCode::EventSourceDisabled:
+    case PlumeCompileMessageCode::EmitterOrderCycle:
         return PlumeCompileSeverity::Warning;
     case PlumeCompileMessageCode::OutputTagNotConstant:
         return PlumeCompileSeverity::Display;

@@ -598,7 +598,9 @@ private:
     // 이미터 경계의 맵 쓰기 가리기다(closing이 거짓이면 틀 입구 — Module.만). 가린 사슬 머리다.
     uint32 MaskBoundary(uint32 head, bool closing, usize calledStart) noexcept;
     bool ReadOutputRole(const nodegraph::GraphNode& node, int64& role) noexcept;
-    // 단계 그래프의 같은 역할 다른 출력 노드마다 DuplicateOutputNode Warning이다(PUD91).
+    bool ReadOutputStageId(const nodegraph::GraphNode& node, Guid& stageId) noexcept;
+    // 단계 그래프의 같은 역할 다른 출력 노드마다 DuplicateOutputNode Warning이다(PUD91). 처리기·
+    // 시뮬레이션 단계 역할은 (역할, stageId)로 비교한다(08.21.2절).
     void CheckDuplicateOutputs(Guid output) noexcept;
     bool IsSystemStage() const noexcept;
     bool ReadEmitterRef(const nodegraph::GraphNode& node, Guid& emitterId, int64& role) noexcept;

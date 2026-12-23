@@ -4,6 +4,7 @@
 #include <Plume/PlumeEmitterNameRules.h>
 #include "PlumeInterpolatedSpawnLink.h"
 #include "PlumeSystemBindings.h"
+#include "PlumeSystemEventChecks.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
@@ -118,8 +119,8 @@ bool SystemCompileCopyMessages(const PlumeCompiledScript& compiled, PlumeCompile
     return true;
 }
 
-// 이미터 검사다(PU4e2 순서 1): 이름 꼴·겹침(PU4e1 — 비활성 포함), 활성 이미터의 문서 없음·Gpu.
-// 오류가 있으면 valid가 거짓이다. false는 할당 실패뿐이다.
+// 이미터 검사다(PU4e2 순서 1): 이름 꼴·겹침(PU4e1 — 비활성 포함), 활성 이미터의 문서 없음·Gpu·
+// 이벤트 처리기(08.21.2절). 오류가 있으면 valid가 거짓이다. false는 할당 실패뿐이다.
 bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
                                 PlumeCompiledSystem& result, bool& valid) noexcept {
     valid = true;
@@ -167,6 +168,10 @@ bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
                                          emitter.name, emitter.id)) {
                 return false;
             }
+        }
+
+        if (!detail::PlumeCheckEventHandlers(request, index, result, valid)) {
+            return false;
         }
     }
 
