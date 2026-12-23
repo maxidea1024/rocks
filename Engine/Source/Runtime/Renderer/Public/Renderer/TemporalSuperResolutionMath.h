@@ -26,6 +26,8 @@ inline constexpr float SuperResolutionMinBlend = 0.05f;
 inline constexpr float SuperResolutionThinPeriodScale = 3.0f;
 // 재투영 경계를 나누는 이동 차의 하한(render 화소)이다. 벡터 부호화 눈금보다 크다.
 inline constexpr float SuperResolutionMinFieldSpeed = 1.0f / 64.0f;
+// 넓은 범위(Varying)로 가는 물체를 찾을 때 깊이 문턱의 배수를 이만큼 줄인다(UE 0.05).
+inline constexpr float SuperResolutionVaryingErrorScale = 0.05f;
 // 시차 속도 문턱의 기준 화면 폭(화소)이다.
 inline constexpr float SuperResolutionReferenceWidth = 1920.0f;
 
@@ -70,6 +72,9 @@ struct SuperResolutionPlan {
     uint32 antiAliasingQuality = 0;
     // 재투영 경계를 나누는 이동 차(render 화소)의 제곱이다(54.4절 3항).
     float fieldThreshold = 0.0f;
+    // 가는 물체를 넓은 범위로 찾는가와 깊이 선 문턱의 배수(× 화소 지름)다(54.5절).
+    bool thinVarying = false;
+    float thinDepthScale = 1.0f;
 };
 
 // 계수를 만든다. 비율 200%의 이력이 장치 한도를 넘으면 100%로 만든다(UE와 같다). 오류: 크기가 1

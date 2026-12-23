@@ -24,6 +24,15 @@
 #define SUPER_RESOLUTION_FLAG_FIELD 512
 // 되살릴 오래된 이력이 있다(54.4절 4항).
 #define SUPER_RESOLUTION_FLAG_RESURRECTION 1024
+// 가는 물체 판정(54.5절)이 GBuffer의 shading model을 읽는다. 없으면(Forward+) 깊이만 본다.
+#define SUPER_RESOLUTION_FLAG_GBUFFER 2048
+// 가는 물체로 보는 머티리얼에 머리카락을 더한다, 조명을 받는 모두로 넓힌다.
+#define SUPER_RESOLUTION_FLAG_THIN_HAIR 4096
+#define SUPER_RESOLUTION_FLAG_THIN_ALL 8192
+// 보통 머티리얼도 찾되, 둘레로 번지지 않게 푼다.
+#define SUPER_RESOLUTION_FLAG_THIN_VARYING 16384
+// 반투명이 가린 자리는 푸는 정도를 줄인다.
+#define SUPER_RESOLUTION_FLAG_THIN_TRIM 32768
 
 // 줄이기 마스크 x의 bit다. 32(애니메이션 AA 끄기)는 TS5 자리다.
 #define SUPER_RESOLUTION_MASK_OFFSCREEN 1

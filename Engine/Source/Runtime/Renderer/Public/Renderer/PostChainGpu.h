@@ -221,6 +221,8 @@ struct PostTemporalInputs {
     // 행렬(UpscaleInputs 같은 이름 칸 — 엔진 super resolution만 읽는다)이다.
     Mat4d rotationalClipToPrevClip = Mat4d::Identity();
     Mat4d viewToClip = Mat4d::Identity();
+    // Deferred view의 GBuffer B다(가는 물체 판정이 shading model을 읽는다). Forward+는 null이다.
+    GraphTexture gbufferB{};
     Vec3d cameraLocation;
     Mat4d translatedWorldToClip = Mat4d::Identity();
     Mat4d clipToTranslatedWorld = Mat4d::Identity();

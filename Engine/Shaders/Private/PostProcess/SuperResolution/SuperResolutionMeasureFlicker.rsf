@@ -2,6 +2,7 @@
 // 5.8 TSRShadingAnalysis.ush ComputeMoireError): 멈춘 화면에서 jitter 때문에 밝기가 오르내리는 화소(가는 격자)를 찾아
 // 그 진폭을 오차로 준다. 음영 비교가 그만큼의 차이를 이력을 버릴 까닭으로 보지 않는다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionThinGeometry.rsh"
 #include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionTile.rsh"
 #include "/Engine/Generated/RendererShaders/SuperResolutionMeasureFlickerParameters.rsh"
 
@@ -12,11 +13,10 @@ static const float FlickerDecay = 1.0 - 0.05;
 static const float FlickerGradientStep = 1.0 / 127.0;
 static const float FlickerMaxCount = 20.0;
 static const float FlickerFilterWeight = 0.25;
-
-float FlickerLuma(float3 color) {
-    const float3 bounded = min(TemporalPositive(color), SuperResolutionMaxInput);
-    return dot(SuperResolutionToMeasure(bounded * tsrJitterScale.w), float3(1.0, 1.0, 1.0) / 3.0);
-}
+#if SUPER_RESOLUTION_THIN
+// 가는 물체 자리에서 기울기가 있다고 보는 가장 작은 값이다.
+static const float FlickerThinGradient = 0.00007;
+#endif
 
 [numthreads(SUPER_RESOLUTION_TILE_SIZE, SUPER_RESOLUTION_TILE_SIZE, 1)]
 void SuperResolutionMeasureFlickerCompute(uint3 id : SV_GroupThreadID, uint3 group : SV_GroupID) {
@@ -27,14 +27,15 @@ void SuperResolutionMeasureFlickerCompute(uint3 id : SV_GroupThreadID, uint3 gro
     const bool disoccluded =
         (maskBits & (SUPER_RESOLUTION_MASK_OFFSCREEN | SUPER_RESOLUTION_MASK_DISOCCLUDED)) != 0u;
     const float still = 1.0 - tsrDilateMask.Load(int3(inside, 0)).w;
-    const float luma = FlickerLuma(tsrOpaqueColor.Load(int3(tsrInputRect.xy + inside, 0)).rgb);
+    const float luma = SuperResolutionMeasureLuma(tsrOpaqueColor.Load(int3(tsrInputRect.xy + inside, 0)).rgb);
     const float4 opaque = sceneColor.Load(int3(tsrInputRect.xy + inside, 0));
-    const float sceneLuma = FlickerLuma(opaque.rgb);
+    const float sceneLuma = SuperResolutionMeasureLuma(opaque.rgb);
     // 휘도를 잰 뒤 반투명이 바꾼 만큼이다.
     float covered = max(abs(luma - sceneLuma) - 0.5 / 255.0, 0.0);
     if (SuperResolutionHas(SUPER_RESOLUTION_FLAG_TRANSLUCENCY)) {
         const float4 translucency = tsrTranslucency.Load(int3(tsrInputRect.xy + inside, 0));
-        const float composedLuma = FlickerLuma(SuperResolutionCompose(opaque, translucency).rgb);
+        const float composedLuma =
+            SuperResolutionMeasureLuma(SuperResolutionCompose(opaque, translucency).rgb);
         covered = max(covered, max(abs(composedLuma - sceneLuma), saturate(1.0 - translucency.a)));
     }
 
@@ -70,9 +71,22 @@ void SuperResolutionMeasureFlickerCompute(uint3 id : SV_GroupThreadID, uint3 gro
     const SuperResolutionRange clampedRange = SuperResolutionTileRange(2u, thread);
     const float clampedSize = clampedRange.maximum.x - clampedRange.minimum.x;
     const float4 variationParts = SuperResolutionTileVariation(2u, thread);
-    SuperResolutionTileStore(3u, thread, float4(filtered.x, min(variationParts.w, variationParts.x), 0.0, 0.0));
+    SuperResolutionTileStore(3u, thread, float4(filtered.x, min(variationParts.w, variationParts.x), filtered.y, 0.0));
     GroupMemoryBarrierWithGroupSync();
     const SuperResolutionRange box = SuperResolutionTileRange(3u, thread);
+    float boxMinimum = box.minimum.x;
+    float boxMaximum = box.maximum.x;
+#if SUPER_RESOLUTION_THIN
+    // 음영 비교(RejectMeasure)가 푸는 만큼 여기서도 푼다. 그래야 남은 깜박임을 잰다.
+    const float relaxation = SuperResolutionDecodeThin(tsrThinGeometry.Load(int3(inside, 0)));
+    boxMinimum = lerp(boxMinimum, box.minimum.z, relaxation);
+    boxMaximum = lerp(boxMaximum, box.maximum.z, relaxation);
+    SuperResolutionTileStore(1u, thread, float4(clamp(filtered.y, boxMinimum, boxMaximum), 0.0, 0.0, 0.0));
+    GroupMemoryBarrierWithGroupSync();
+    const SuperResolutionRange relaxedRange = SuperResolutionTileRange(1u, thread);
+    boxMinimum = relaxation > 0.0 ? relaxedRange.minimum.x : boxMinimum;
+    boxMaximum = relaxation > 0.0 ? relaxedRange.maximum.x : boxMaximum;
+#endif
     float clampError = SuperResolutionDisplayError;
     if (SuperResolutionHas(SUPER_RESOLUTION_FLAG_RESPONSIVE)) {
         clampError = max(clampError, SuperResolutionTileBlur(3u, thread).y);
@@ -80,7 +94,7 @@ void SuperResolutionMeasureFlickerCompute(uint3 id : SV_GroupThreadID, uint3 gro
 
     clampError = max(clampError, clampedSize * (FlickerFilterWeight * 0.25)) + SuperResolutionDisplayError;
     const float boxSize = clampedSize * FlickerFilterWeight + 2.0 * FlickerFilterWeight * SuperResolutionDisplayError;
-    const float stable = clamp(filtered.y, box.minimum.x - clampError, box.maximum.x + clampError);
+    const float stable = clamp(filtered.y, boxMinimum - clampError, boxMaximum + clampError);
     const float difference = max(abs(filtered.x - filtered.y), boxSize);
     const float removed = abs(stable - filtered.y);
     SuperResolutionTileStore(0u, thread, float4(removed, saturate(1.0 - removed / difference), 0.0, 0.0));
@@ -102,7 +116,14 @@ void SuperResolutionMeasureFlickerCompute(uint3 id : SV_GroupThreadID, uint3 gro
 
     // 기울기의 부호가 뒤집힐 때만 깜박임이다.
     const bool sameDirection = gradient * previousGradient > 0.0;
-    const bool tooSmall = abs(gradient) < FlickerGradientStep || abs(previousGradient) < FlickerGradientStep;
+    bool tooSmall = abs(gradient) < FlickerGradientStep || abs(previousGradient) < FlickerGradientStep;
+    float countThreshold = tsrFlicker.y;
+#if SUPER_RESOLUTION_THIN
+    const bool thinGradient = relaxation > 0.0 && tooSmall &&
+                              max(abs(gradient), abs(previousGradient)) > FlickerThinGradient;
+    tooSmall = tooSmall && !thinGradient;
+    countThreshold = thinGradient ? tsrFlicker.z : countThreshold;
+#endif
     const bool cut = SuperResolutionHas(SUPER_RESOLUTION_FLAG_CAMERA_CUT);
     const float flicker = sameDirection || tooSmall || cut ? 0.0 : 1.0;
     // 재투영이 가장 가까운 texel이라 어긋날 수 있다. 두 화소까지 넓힌다.
@@ -120,7 +141,7 @@ void SuperResolutionMeasureFlickerCompute(uint3 id : SV_GroupThreadID, uint3 gro
         const float storedCount = floor(count * (255.0 / FlickerMaxCount)) * (FlickerMaxCount / 255.0);
         const float variation =
             disoccluded ? 0.0 : (previousVariation + added.x) * storedCount * SuperResolutionSafeRcp(count);
-        const float fadeIn = saturate(count * tsrFlicker.y - 0.5);
+        const float fadeIn = saturate(count * countThreshold - 0.5);
         const float error =
             (abs(variation) * SuperResolutionSafeRcp(count) + count * FlickerGradientStep) * fadeIn;
         tsrFlickerErrorTarget[uint2(pixel)] = saturate(error * still - covered);

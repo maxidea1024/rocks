@@ -50,7 +50,18 @@ bool IsValidSuperResolutionSettings(const PostSuperResolutionSettings& settings)
            settings.resurrectionPersistentFrameCount >= SuperResolutionMinPersistentFrames &&
            settings.resurrectionPersistentFrameCount <= SuperResolutionMaxPersistentFrames &&
            settings.resurrectionPersistentFrameInterval >= SuperResolutionMinPersistentInterval &&
-           settings.resurrectionPersistentFrameInterval <= SuperResolutionMaxPersistentInterval;
+           settings.resurrectionPersistentFrameInterval <= SuperResolutionMaxPersistentInterval &&
+           static_cast<uint32>(settings.thinGeometryRange) <=
+               static_cast<uint32>(LastSuperResolutionThinRange) &&
+           SuperResolutionInRange(settings.thinGeometryMaxRelaxation, 0.0f, 1.0f) &&
+           SuperResolutionInRange(settings.thinGeometryMinLineContrast, 0.0f, 1.0f) &&
+           SuperResolutionInRange(settings.thinGeometryLineFadeRate, 0.0f, 1.0f) &&
+           SuperResolutionInRange(settings.thinGeometryLineFadeRateInside, 0.0f, 1.0f) &&
+           SuperResolutionInRange(settings.thinGeometryLineWeight, 0.0f, 1.0f) &&
+           SuperResolutionInRange(settings.thinGeometryErrorMultiplier,
+                                  SuperResolutionMinThinErrorScale,
+                                  SuperResolutionMaxThinErrorScale) &&
+           SuperResolutionInRange(settings.thinGeometryTranslucencyThreshold, 0.0f, 1.0f);
 }
 
 Result<SuperResolutionPlan> MakeSuperResolutionPlan(const PostSuperResolutionSettings& settings,
@@ -112,6 +123,15 @@ Result<SuperResolutionPlan> MakeSuperResolutionPlan(const PostSuperResolutionSet
     plan.fieldThreshold =
         math::Square(math::Max(settings.reprojectionFieldAntiAliasPixelSpeed / plan.outputToInput,
                                SuperResolutionMinFieldSpeed));
+    // 잎이 아닌 것은 깜박임 판정이나 밝기 선이 함께 지켜야 하므로, 둘 다 없으면 잎만 찾는다.
+    plan.thinVarying =
+        settings.thinGeometryRange == SuperResolutionThinRange::Varying &&
+        (plan.flickeringPeriod > 0.0f || settings.thinGeometryMinLineContrast > 0.0f);
+    plan.thinDepthScale =
+        plan.thinVarying
+            ? math::Max(settings.thinGeometryErrorMultiplier * SuperResolutionVaryingErrorScale,
+                        1.0f)
+            : settings.thinGeometryErrorMultiplier;
     return PlanResult::Success(plan);
 }
 

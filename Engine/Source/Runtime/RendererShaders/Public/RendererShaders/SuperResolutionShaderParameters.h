@@ -53,7 +53,12 @@ struct alignas(16) SuperResolutionConstants {
     shader::ShaderFloat4 tsrClamp;
     // 시차 속도 문턱의 역수, 변화 횟수 문턱(보통, 가는 물체), 0이다.
     shader::ShaderFloat4 tsrFlicker;
-    // SUPER_RESOLUTION_FLAG_* bit, 프레임 번호 mod 8, 공간 AA 탐색 화소 수, 0이다.
+    // 가는 물체 판정이다(54.5절): 깊이 문턱의 배수, 푸는 정도의 배수, 밝기 선의 대비 문턱(0이면
+    // 보지 않는다), 밝기 선을 푸는 정도.
+    shader::ShaderFloat4 tsrThin0;
+    // 밝기 선을 잊는 확률(가는 물체 밖·안), 반투명 몫의 문턱(0이면 이력에 남기지 않는다), 0이다.
+    shader::ShaderFloat4 tsrThin1;
+    // SUPER_RESOLUTION_FLAG_* bit, 프레임 번호 mod 8, 공간 AA 탐색 화소 수, 프레임 번호다.
     shader::ShaderUint4 tsrFlags;
 };
 
@@ -74,7 +79,7 @@ struct alignas(16) SuperResolutionDilateVelocityParameters {
     // 이전 자리에 흩뿌린 가림 표면(atomic)이다. 직교 투영은 폭이 두 배다.
     GraphTextureUavParameter<shader::ShaderRWTexture2D<uint32, shader::ShaderImageR32ui>>
         tsrOccluderTarget;
-    // FIELD 순열에서만 쓴다(54.4절 3항).
+    // FIELD 순열에서만 쓴다(54.4절 3항). 가는 물체 판정도 경계를 읽으므로 이 순열을 쓴다.
     GraphTextureUavParameter<shader::ShaderRWTexture2D<uint32, shader::ShaderImageR32ui>>
         tsrJacobianTarget;
     GraphTextureUavParameter<shader::ShaderRWTexture2D<uint32, shader::ShaderImageR32ui>>
@@ -116,6 +121,29 @@ struct alignas(16) SuperResolutionDecimateHistoryParameters {
         tsrMovedResurrectedUncertaintyTarget;
 };
 
+// 가는 물체 판정 CS의 자원이다(54.5절).
+ROCKS_SHADER_PARAMETERS(Name = "SuperResolutionDetectThinGeometryResources")
+struct alignas(16) SuperResolutionDetectThinGeometryParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    // Forward+에는 없다. 검정을 묶고 표지를 끈다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneColor;
+    // 합성하지 않은 반투명(rgb 색, a 투과)이다. 없으면 검정을 묶고 표지를 끈다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrTranslucency;
+    // 반투명을 그리기 전 장면 색이다. 반투명이 없으면 sceneColor와 같다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrOpaqueColor;
+    GraphTextureParameter<shader::ShaderTexture2D<uint32>> tsrReprojection;
+    // 가까운 표면이 있는 이웃만 읽는다.
+    GraphTextureParameter<shader::ShaderTexture2D<uint32>> tsrBoundary;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrDilateMask;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrDecimateMask;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> tsrPreviousCoverage;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR8>>
+        tsrThinGeometryTarget;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR8>>
+        tsrCoverageHistoryTarget;
+};
+
 // 깜박임 판정 CS의 자원이다.
 ROCKS_SHADER_PARAMETERS(Name = "SuperResolutionMeasureFlickerResources")
 struct alignas(16) SuperResolutionMeasureFlickerParameters {
@@ -127,6 +155,8 @@ struct alignas(16) SuperResolutionMeasureFlickerParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> tsrDilateMask;
     GraphTextureParameter<shader::ShaderTexture2D<>> tsrDecimateMask;
     GraphTextureParameter<shader::ShaderTexture2D<>> tsrReprojectedFlicker;
+    // THIN 순열에서만 쓴다.
+    GraphTextureParameter<shader::ShaderTexture2D<float>> tsrThinGeometry;
     GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR16f>>
         tsrFlickerErrorTarget;
     GraphTextureUavParameter<
@@ -147,6 +177,8 @@ struct alignas(16) SuperResolutionRejectShadingParameters {
     // RESURRECTION 순열에서만 쓴다(불확실도는 ALPHA도 켜졌을 때).
     GraphTextureParameter<shader::ShaderTexture2D<>> tsrMovedResurrectedGuide;
     GraphTextureParameter<shader::ShaderTexture2D<float>> tsrMovedResurrectedUncertainty;
+    // THIN 순열에서만 쓴다.
+    GraphTextureParameter<shader::ShaderTexture2D<float>> tsrThinGeometry;
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
         tsrRejectionTarget;

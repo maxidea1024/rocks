@@ -17,6 +17,8 @@ inline constexpr char DilateVelocitySource[] =
     "/Engine/Private/PostProcess/SuperResolution/SuperResolutionDilateVelocity.rsf";
 inline constexpr char DecimateHistorySource[] =
     "/Engine/Private/PostProcess/SuperResolution/SuperResolutionDecimateHistory.rsf";
+inline constexpr char DetectThinGeometrySource[] =
+    "/Engine/Private/PostProcess/SuperResolution/SuperResolutionDetectThinGeometry.rsf";
 inline constexpr char MeasureFlickerSource[] =
     "/Engine/Private/PostProcess/SuperResolution/SuperResolutionMeasureFlicker.rsf";
 inline constexpr char RejectShadingSource[] =
@@ -41,6 +43,9 @@ inline constexpr shader::ShaderParameterLayout DilateVelocityLayouts[] = {
 inline constexpr shader::ShaderParameterLayout DecimateHistoryLayouts[] = {
     shader::ShaderParameterLayoutOf<SuperResolutionConstants>(),
     shader::ShaderParameterLayoutOf<SuperResolutionDecimateHistoryParameters>()};
+inline constexpr shader::ShaderParameterLayout DetectThinGeometryLayouts[] = {
+    shader::ShaderParameterLayoutOf<SuperResolutionConstants>(),
+    shader::ShaderParameterLayoutOf<SuperResolutionDetectThinGeometryParameters>()};
 inline constexpr shader::ShaderParameterLayout MeasureFlickerLayouts[] = {
     shader::ShaderParameterLayoutOf<SuperResolutionConstants>(),
     shader::ShaderParameterLayoutOf<SuperResolutionMeasureFlickerParameters>()};
@@ -63,6 +68,13 @@ inline constexpr shader::ShaderPermutationDimension GuideDimensions[] = {
     shader::ShaderPermutationDimension::Bool(SuperResolutionAlphaDimension),
     shader::ShaderPermutationDimension::Bool(SuperResolutionFlickerDimension),
     shader::ShaderPermutationDimension::Bool(SuperResolutionResurrectionDimension)};
+inline constexpr shader::ShaderPermutationDimension MeasureFlickerDimensions[] = {
+    shader::ShaderPermutationDimension::Bool(SuperResolutionThinDimension)};
+inline constexpr shader::ShaderPermutationDimension RejectShadingDimensions[] = {
+    shader::ShaderPermutationDimension::Bool(SuperResolutionAlphaDimension),
+    shader::ShaderPermutationDimension::Bool(SuperResolutionFlickerDimension),
+    shader::ShaderPermutationDimension::Bool(SuperResolutionResurrectionDimension),
+    shader::ShaderPermutationDimension::Bool(SuperResolutionThinDimension)};
 inline constexpr shader::ShaderPermutationDimension UpdateHistoryDimensions[] = {
     shader::ShaderPermutationDimension::Bool(SuperResolutionAlphaDimension),
     shader::ShaderPermutationDimension::Bool(SuperResolutionWriteOutputDimension)};
@@ -86,11 +98,15 @@ inline constexpr shader::ShaderTypeDesc DilateVelocityComputeDesc =
 inline constexpr shader::ShaderTypeDesc DecimateHistoryComputeDesc =
     MakeCompute(SuperResolutionDecimateHistoryComputeType, DecimateHistorySource,
                 DecimateHistoryLayouts, GuideDimensions);
-inline constexpr shader::ShaderTypeDesc MeasureFlickerComputeDesc = MakeCompute(
-    SuperResolutionMeasureFlickerComputeType, MeasureFlickerSource, MeasureFlickerLayouts);
+inline constexpr shader::ShaderTypeDesc DetectThinGeometryComputeDesc =
+    MakeCompute(SuperResolutionDetectThinGeometryComputeType, DetectThinGeometrySource,
+                DetectThinGeometryLayouts);
+inline constexpr shader::ShaderTypeDesc MeasureFlickerComputeDesc =
+    MakeCompute(SuperResolutionMeasureFlickerComputeType, MeasureFlickerSource,
+                MeasureFlickerLayouts, MeasureFlickerDimensions);
 inline constexpr shader::ShaderTypeDesc RejectShadingComputeDesc =
     MakeCompute(SuperResolutionRejectShadingComputeType, RejectShadingSource, RejectShadingLayouts,
-                GuideDimensions);
+                RejectShadingDimensions);
 inline constexpr shader::ShaderTypeDesc SpatialAntiAliasingComputeDesc =
     MakeCompute(SuperResolutionSpatialAntiAliasingComputeType, SpatialAntiAliasingSource,
                 SpatialAntiAliasingLayouts);

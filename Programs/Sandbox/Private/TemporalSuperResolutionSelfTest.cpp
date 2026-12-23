@@ -46,6 +46,9 @@ constexpr float GarbageColor[4] = {40.0f, 0.0f, 40.0f, 1.0f};
 // 초표본 기준의 한 축 표본 수다.
 constexpr int32 ReferenceSamples = 8;
 constexpr float FrameSeconds = 1.0f / 60.0f;
+// 분산을 재는 화면의 프레임 수와 그 가운데 재는 마지막 프레임 수다.
+constexpr uint32 VarianceFrames = 72;
+constexpr uint32 MeasuredFrames = 24;
 // 투영이다. 깊이는 배경과 물체 둘뿐이다(cm).
 constexpr double NearPlane = 10.0;
 constexpr double FarPlane = 2000.0;
@@ -68,6 +71,18 @@ constexpr double MaxRatioChangeLoss = 2.0;
 constexpr double MaxRatioChangeAverage = 0.01;
 constexpr double MaxGhostDistance = 0.04;
 constexpr double MaxFlickerRatio = 0.9;
+// 가는 줄: 판정을 켠 깜박임이 끈 것의 이 비율을 넘지 않고, 잃어도 되는 PSNR, 줄이 사라진 뒤 남아도
+// 되는 평균 거리다.
+constexpr double MaxThinVarianceRatio = 1.0;
+constexpr double MaxThinLoss = 0.1;
+constexpr double MaxThinGhostDistance = 0.01;
+// 가는 줄의 폭과 간격(출력 화소)이다. 비율 50%에서 줄은 render 화소의 절반쯤이다.
+constexpr double WireWidth = 1.1;
+constexpr double WirePeriod = 9.0;
+constexpr double WireSlant = 0.12;
+// GBuffer B.a에 쓰는 shading model이다: DefaultLit, TwoSidedFoliage.
+constexpr float SurfaceModel = 1.0f / 255.0f;
+constexpr float FoliageModel = 6.0f / 255.0f;
 // 반투명을 미리 합성한 결과와 따로 준 결과의 평균 거리다.
 constexpr double MaxSeparateDistance = 0.01;
 // 반투명 판의 색(투과를 곱한 값)과 투과다.
@@ -89,6 +104,8 @@ struct Pattern {
     double previousZoom = 1.0;
     // render 화소와 거의 같은 주기의 세로줄(출력 화소)이다. 0이면 보통 무늬다.
     double gridPeriod = 0.0;
+    // 바탕 앞에 선 가는 줄(잎 머티리얼)이다. 어두운 것과 밝은 것이 번갈아 온다.
+    bool wires = false;
     // 반투명 판을 합성한 색이다.
     bool plate = false;
 };
@@ -96,6 +113,7 @@ struct Pattern {
 struct Sample {
     double color[4] = {};
     bool object = false;
+    bool foliage = false;
 };
 
 double Fraction(double value) noexcept {
@@ -115,6 +133,17 @@ Sample ShadeOpaque(const Pattern& pattern, double x, double y) noexcept {
         out.color[1] = 0.2;
         out.color[2] = 0.1;
         out.object = true;
+        return out;
+    }
+
+    const double wire = (x + WireSlant * y) / WirePeriod;
+    if (pattern.wires && Fraction(wire) * WirePeriod < WireWidth) {
+        const bool bright = Fraction(wire * 0.5) >= 0.5;
+        out.color[0] = bright ? 1.6 : 0.02;
+        out.color[1] = bright ? 1.5 : 0.05;
+        out.color[2] = bright ? 1.2 : 0.01;
+        out.object = true;
+        out.foliage = true;
         return out;
     }
 
@@ -227,7 +256,7 @@ public:
         : upscaler(allocator, device.Caps().limits.textureSize2D, &shaders), output(allocator),
           builtInOutput(allocator), device_(device), allocator_(allocator), shaders_(shaders),
           session_(device, allocator, &SuperResolutionCheck), color_(allocator), depth_(allocator),
-          velocity_(allocator), translucency_(allocator), retired_(allocator) {
+          velocity_(allocator), translucency_(allocator), gbuffer_(allocator), retired_(allocator) {
     }
 
     ~Harness() {
@@ -287,7 +316,8 @@ private:
     bool BuildInputs(const FrameDesc& desc) noexcept {
         const IntVec2 extent = ExtentOf(desc);
         if (!color_.Resize(extent, true) || !depth_.Resize(extent, false) ||
-            !velocity_.Resize(extent, true) || !translucency_.Resize(extent, true)) {
+            !velocity_.Resize(extent, true) || !translucency_.Resize(extent, true) ||
+            !gbuffer_.Resize(extent, true)) {
             return false;
         }
 
@@ -319,6 +349,7 @@ private:
                                inside ? static_cast<float>(sample.color[channel])
                                       : GarbageColor[channel]);
                     velocity_.Set(x, y, channel, 0.0f);
+                    gbuffer_.Set(x, y, channel, sample.foliage ? FoliageModel : SurfaceModel);
                     const double plate = channel < 3 ? PlateColor[channel] : PlateTransmittance;
                     const double nothing = channel < 3 ? 0.0 : 1.0;
                     translucency_.Set(x, y, channel,
@@ -354,6 +385,11 @@ private:
 
         if (desc.separatePlate && !Upload(graph, self.allocator_, self.translucency_,
                                           "TsrTestTranslucency", inputs.separateTranslucency)) {
+            return false;
+        }
+
+        if (desc.settings.thinGeometry &&
+            !Upload(graph, self.allocator_, self.gbuffer_, "TsrTestGBuffer", inputs.gbufferB)) {
             return false;
         }
 
@@ -429,6 +465,7 @@ private:
     Image depth_;
     Image velocity_;
     Image translucency_;
+    Image gbuffer_;
     Array<render::RenderHandle> retired_;
     render::RenderHandle builtInHistory_;
 };
@@ -836,10 +873,8 @@ void CheckMovingObject(Harness& harness, Allocator& allocator, bool orthographic
     SuperResolutionCheck(object, "the inside of the moving object keeps its color");
 }
 
-// render 화소와 주기가 거의 같은 줄무늬는 jitter마다 통째로 밝아졌다 어두워진다.
-double MeasureFlickering(Harness& harness, Allocator& allocator, bool flickering) noexcept {
-    constexpr uint32 Frames = 72;
-    constexpr uint32 MeasuredFrames = 24;
+// 멈춘 화면을 돌리고, 마지막 프레임들에서 화소마다 구한 분산의 평균을 돌려준다. 실패하면 음수다.
+double MeasureVariance(Harness& harness, Allocator& allocator, FrameDesc frame) noexcept {
     const usize count = static_cast<usize>(OutputSize.x) * static_cast<usize>(OutputSize.y);
     Array<double> sums(allocator);
     Array<double> squares(allocator);
@@ -852,18 +887,14 @@ double MeasureFlickering(Harness& harness, Allocator& allocator, bool flickering
         squares[index] = 0.0;
     }
 
-    FrameDesc frame;
-    frame.renderSize = HalfSize;
-    frame.pattern.gridPeriod = 2.08;
-    frame.settings.flickering = flickering;
-    for (uint32 frameIndex = 0; frameIndex < Frames; ++frameIndex) {
+    for (uint32 frameIndex = 0; frameIndex < VarianceFrames; ++frameIndex) {
         frame.index = frameIndex;
         frame.reset = frameIndex == 0;
         if (!harness.Run(frame)) {
             return -1.0;
         }
 
-        if (frameIndex < Frames - MeasuredFrames) {
+        if (frameIndex < VarianceFrames - MeasuredFrames) {
             continue;
         }
 
@@ -885,12 +916,77 @@ double MeasureFlickering(Harness& harness, Allocator& allocator, bool flickering
     return variance / static_cast<double>(count);
 }
 
+// render 화소와 주기가 거의 같은 줄무늬는 jitter마다 통째로 밝아졌다 어두워진다.
+double MeasureFlickering(Harness& harness, Allocator& allocator, bool flickering) noexcept {
+    FrameDesc frame;
+    frame.renderSize = HalfSize;
+    frame.pattern.gridPeriod = 2.08;
+    frame.settings.flickering = flickering;
+    return MeasureVariance(harness, allocator, frame);
+}
+
 void CheckFlickering(Harness& harness, Allocator& allocator) noexcept {
     const double off = MeasureFlickering(harness, allocator, false);
     const double on = MeasureFlickering(harness, allocator, true);
     printf("    super resolution flicker variance: %.6f, without the measurement %.6f\n", on, off);
     SuperResolutionCheck(on >= 0.0 && off > 0.0, "the flickering frames run");
     SuperResolutionCheck(on <= off * MaxFlickerRatio, "the flicker measurement calms a fine grid");
+}
+
+// render 화소보다 가는 줄은 프레임마다 나타났다 사라진다. 판정을 켜면 덜 깜박이고 모양을 지키며,
+// 줄이 없어지면 곧 바탕만 남는다.
+void CheckThinGeometry(Harness& harness, Allocator& allocator) noexcept {
+    constexpr uint32 FadeFrames = 24;
+    FrameDesc frame;
+    frame.renderSize = HalfSize;
+    frame.pattern.wires = true;
+    Image reference(allocator);
+    Image background(allocator);
+    if (!BuildReference(frame.pattern, reference) || !BuildReference(Pattern{}, background)) {
+        SuperResolutionCheck(false, "the thin geometry references are built");
+        return;
+    }
+
+    const double offVariance = MeasureVariance(harness, allocator, frame);
+    const double offPsnr = Psnr(harness.output, reference);
+    frame.settings.thinGeometry = true;
+    const double onVariance = MeasureVariance(harness, allocator, frame);
+    const double onPsnr = Psnr(harness.output, reference);
+    render::SuperResolutionHistoryState state;
+    SuperResolutionCheck(
+        harness.upscaler.HistoryState(render::RenderSceneId{}, frame.view, state) &&
+            state.thinGeometry,
+        "the stored history has a coverage texture");
+
+    frame.pattern.wires = false;
+    bool ok = onVariance >= 0.0 && offVariance > 0.0;
+    for (uint32 index = 0; ok && index < FadeFrames; ++index) {
+        // MeasureVariance가 쓴 번호 뒤로 잇는다.
+        frame.index = VarianceFrames + index;
+        ok = harness.Run(frame);
+    }
+
+    if (!ok) {
+        SuperResolutionCheck(false, "the thin geometry frames run");
+        return;
+    }
+
+    double ghost = 0.0;
+    for (int32 y = 0; y < OutputSize.y; ++y) {
+        for (int32 x = 0; x < OutputSize.x; ++x) {
+            ghost += PixelDistance(harness.output, background, x, y);
+        }
+    }
+
+    ghost /= static_cast<double>(OutputSize.x) * OutputSize.y;
+    printf("    super resolution thin geometry variance: %.6f, off %.6f; %.2f dB, off %.2f dB; "
+           "distance after it left %.4f\n",
+           onVariance, offVariance, onPsnr, offPsnr, ghost);
+    SuperResolutionCheck(onVariance <= offVariance * MaxThinVarianceRatio,
+                         "thin geometry detection calms wires thinner than a pixel");
+    SuperResolutionCheck(onPsnr >= offPsnr - MaxThinLoss,
+                         "thin geometry detection keeps the shape of wires");
+    SuperResolutionCheck(ghost <= MaxThinGhostDistance, "removed wires leave no trail");
 }
 
 // 동적 해상도로 render 크기가 바뀌어도 이력은 이어진다.
@@ -1042,6 +1138,7 @@ uint32 RunTemporalSuperResolutionChecks(const char* name, graphics::Device& devi
         CheckMovingObject(harness, allocator, true, true);
         CheckResurrection(harness, allocator);
         CheckFlickering(harness, allocator);
+        CheckThinGeometry(harness, allocator);
         CheckRatioChange(harness, allocator);
         CheckCut(harness, allocator);
         CheckAlpha(harness);

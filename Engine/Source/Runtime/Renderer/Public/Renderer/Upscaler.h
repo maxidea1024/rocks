@@ -145,6 +145,9 @@ struct UpscaleInputs {
     PostSuperResolutionSettings superResolution;
     Mat4d rotationalClipToPrevClip = Mat4d::Identity();
     Mat4d viewToClip = Mat4d::Identity();
+    // gbufferB는 shading model 칸(a)만 읽는다(가는 물체 판정 54.5절 — color와 같은 extent·view
+    // 사각형). Forward+ view는 null이다.
+    GraphTexture gbufferB{};
     Vec3d cameraLocation;
     Mat4d translatedWorldToClip = Mat4d::Identity();
     Mat4d clipToTranslatedWorld = Mat4d::Identity();

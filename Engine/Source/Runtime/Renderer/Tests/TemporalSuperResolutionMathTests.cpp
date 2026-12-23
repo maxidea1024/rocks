@@ -133,6 +133,34 @@ TEST(TemporalSuperResolutionMath_FieldThreshold) {
     CHECK(Near(slowest.Value().fieldThreshold, 1.0 / 4096.0));
 }
 
+// 넓은 범위로 찾을 때만 깊이 문턱을 1/20로 줄인다. 깜박임 판정도 밝기 선도 없으면 잎만 찾는다.
+TEST(TemporalSuperResolutionMath_ThinGeometryRange) {
+    render::PostSuperResolutionSettings settings;
+    auto varying = render::MakeSuperResolutionPlan(settings, NativeFrame());
+    REQUIRE(varying);
+    CHECK(varying.Value().thinVarying);
+    CHECK(Near(varying.Value().thinDepthScale, 10.0));
+    settings.thinGeometryErrorMultiplier = 8.0f;
+    auto lowest = render::MakeSuperResolutionPlan(settings, NativeFrame());
+    REQUIRE(lowest);
+    CHECK(lowest.Value().thinDepthScale == 1.0f);
+    settings.thinGeometryRange = render::SuperResolutionThinRange::All;
+    auto all = render::MakeSuperResolutionPlan(settings, NativeFrame());
+    REQUIRE(all);
+    CHECK(!all.Value().thinVarying);
+    CHECK(all.Value().thinDepthScale == 8.0f);
+    settings.thinGeometryRange = render::SuperResolutionThinRange::Varying;
+    settings.flickering = false;
+    auto lines = render::MakeSuperResolutionPlan(settings, NativeFrame());
+    REQUIRE(lines);
+    CHECK(lines.Value().thinVarying);
+    settings.thinGeometryMinLineContrast = 0.0f;
+    auto foliage = render::MakeSuperResolutionPlan(settings, NativeFrame());
+    REQUIRE(foliage);
+    CHECK(!foliage.Value().thinVarying);
+    CHECK(foliage.Value().thinDepthScale == 8.0f);
+}
+
 // 깜박임 주기: 느린 프레임은 줄고, 맞추기를 끄거나 시간이 0이면 그대로, 끄면 0이다.
 TEST(TemporalSuperResolutionMath_FlickeringPeriod) {
     render::PostSuperResolutionSettings settings;
@@ -222,6 +250,15 @@ TEST(TemporalSuperResolutionMath_RejectsInvalidInput) {
     settings = defaults;
     settings.resurrectionPersistentFrameInterval = 0;
     CHECK(fails(settings, NativeFrame()));
+    settings = defaults;
+    settings.thinGeometryRange = static_cast<render::SuperResolutionThinRange>(4);
+    CHECK(fails(settings, NativeFrame()));
+    settings = defaults;
+    settings.thinGeometryErrorMultiplier = 0.5f;
+    CHECK(fails(settings, NativeFrame()));
+    settings = defaults;
+    settings.thinGeometryLineWeight = nan;
+    CHECK(fails(settings, NativeFrame()));
 }
 
 // jitter 표본 수는 round(8 ÷ f²)를 11 이상의 소수로 올린 값이다. 표를 넘으면 그대로다.
@@ -276,6 +313,8 @@ TEST(RendererSettings_SuperResolutionDefaultsAndValues) {
         filled.superResolution.flickering = false;
         filled.superResolution.resurrection = true;
         filled.superResolution.reprojectionField = true;
+        filled.superResolution.thinGeometry = true;
+        filled.superResolution.thinGeometryMaxRelaxation = 1.0f;
         filled.superResolution.rejectionMode = render::SuperResolutionRejectionMode::Responsive;
         render::FillPostAntiAliasingSettings(filled);
         CHECK(filled.superResolution.historySampleCount == defaults.historySampleCount);
@@ -283,6 +322,7 @@ TEST(RendererSettings_SuperResolutionDefaultsAndValues) {
         CHECK(filled.superResolution.rejectionMode == defaults.rejectionMode);
         CHECK(filled.superResolution.resurrection == defaults.resurrection);
         CHECK(filled.superResolution.reprojectionField == defaults.reprojectionField);
+        CHECK(filled.superResolution == defaults);
         CHECK(render::IsValidSuperResolutionSettings(filled.superResolution));
     }
 
@@ -309,6 +349,17 @@ TEST(RendererSettings_SuperResolutionDefaultsAndValues) {
         {"render.tsr.resurrection.enabled", "true"},
         {"render.tsr.resurrection.persistent_frame_count", "6"},
         {"render.tsr.resurrection.persistent_frame_interval", "15"},
+        {"render.tsr.thin_geometry.enabled", "true"},
+        {"render.tsr.thin_geometry.shading_range", "1"},
+        {"render.tsr.thin_geometry.max_relaxation_weight", "0.25"},
+        {"render.tsr.thin_geometry.min_line_contrast", "0.5"},
+        {"render.tsr.thin_geometry.line_fade_rate", "0.125"},
+        {"render.tsr.thin_geometry.line_fade_rate_inside", "0.0625"},
+        {"render.tsr.thin_geometry.line_weight", "0.75"},
+        {"render.tsr.thin_geometry.trim_relaxation", "false"},
+        {"render.tsr.thin_geometry.error_multiplier", "100"},
+        {"render.tsr.thin_geometry.affect_flickering", "false"},
+        {"render.tsr.thin_geometry.reject_translucency", "0.375"},
         {"render.tsr.velocity.weight_clamping_sample_count", "8"},
         {"render.tsr.velocity.weight_clamping_pixel_speed", "2"}};
     for (const auto& assignment : assignments) {
@@ -332,6 +383,11 @@ TEST(RendererSettings_SuperResolutionDefaultsAndValues) {
         {"render.tsr.resurrection.persistent_frame_count", "17"},
         {"render.tsr.resurrection.persistent_frame_interval", "0"},
         {"render.tsr.resurrection.persistent_frame_interval", "1025"},
+        {"render.tsr.thin_geometry.shading_range", "4"},
+        {"render.tsr.thin_geometry.max_relaxation_weight", "1.1"},
+        {"render.tsr.thin_geometry.line_fade_rate", "-0.1"},
+        {"render.tsr.thin_geometry.error_multiplier", "0"},
+        {"render.tsr.thin_geometry.reject_translucency", "2"},
         {"render.tsr.velocity.weight_clamping_pixel_speed", "0"}};
     REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
                                   "render.tsr.force_separate_translucency", "false"));
@@ -360,6 +416,14 @@ TEST(RendererSettings_SuperResolutionDefaultsAndValues) {
     CHECK(read.resurrection && read.resurrectionPersistentFrameCount == 6u);
     CHECK(read.resurrectionPersistentFrameInterval == 15u);
     CHECK(!read.forceSeparateTranslucency);
+    CHECK(read.thinGeometry);
+    CHECK(read.thinGeometryRange == render::SuperResolutionThinRange::FoliageAndHair);
+    CHECK(read.thinGeometryMaxRelaxation == 0.25f && read.thinGeometryMinLineContrast == 0.5f);
+    CHECK(read.thinGeometryLineFadeRate == 0.125f &&
+          read.thinGeometryLineFadeRateInside == 0.0625f);
+    CHECK(read.thinGeometryLineWeight == 0.75f && !read.thinGeometryTrimRelaxation);
+    CHECK(read.thinGeometryErrorMultiplier == 100.0f && !read.thinGeometryAffectFlickering);
+    CHECK(read.thinGeometryTranslucencyThreshold == 0.375f);
 }
 
 // view 검사: 범위 밖 설정과, 업스케일러 방식으로 직접 고른 SuperResolution을 거부한다.

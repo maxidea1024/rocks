@@ -15832,6 +15832,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 post.temporal.clipToPrevClip = view.clipToPrevClip;
                 post.temporal.rotationalClipToPrevClip = view.rotationalClipToPrevClip;
                 post.temporal.viewToClip = view.view.viewToClip;
+                post.temporal.gbufferB = output.gbufferB;
                 post.temporal.cameraLocation = view.view.cameraLocation;
                 post.temporal.translatedWorldToClip = view.view.translatedWorldToClipNoJitter;
                 post.temporal.clipToTranslatedWorld = view.view.clipToTranslatedWorldNoJitter;

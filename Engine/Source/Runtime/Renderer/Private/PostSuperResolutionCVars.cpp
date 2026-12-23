@@ -144,20 +144,95 @@ constinit CVar<int32> ResurrectionIntervalVar =
         .Range(static_cast<int32>(SuperResolutionMinPersistentInterval),
                static_cast<int32>(SuperResolutionMaxPersistentInterval));
 
+constinit CVar<bool> ThinGeometryVar =
+    cvar::Var("render.tsr.thin_geometry.enabled", Defaults.thinGeometry)
+        .Help("Find leaves, wires and other geometry thinner than a pixel and keep more of their "
+              "history so that they do not flicker (UE r.TSR.ThinGeometryDetection).");
+
+constinit CVar<int32> ThinRangeVar =
+    cvar::Var("render.tsr.thin_geometry.shading_range",
+              static_cast<int32>(Defaults.thinGeometryRange))
+        .Help("Materials searched for thin geometry: 0 foliage, 1 foliage and hair, 2 all lit "
+              "materials, 3 all lit materials with a weaker effect outside foliage. Views without "
+              "a GBuffer find nothing with 0 and 1 (UE "
+              "r.TSR.ThinGeometryDetection.Coverage.ShadingRange).")
+        .Range(0, static_cast<int32>(LastSuperResolutionThinRange));
+
+constinit CVar<float> ThinMaxRelaxationVar =
+    cvar::Var("render.tsr.thin_geometry.max_relaxation_weight", Defaults.thinGeometryMaxRelaxation)
+        .Help("How much history is kept where thin geometry covers a part of the pixels. The value "
+              "scales a sum over the neighbors, so small values are strong (UE "
+              "r.TSR.ThinGeometryDetection.Coverage.MaxRelaxationWeight).")
+        .Range(0.0f, 1.0f);
+
+constinit CVar<float> ThinMinLineContrastVar =
+    cvar::Var("render.tsr.thin_geometry.min_line_contrast", Defaults.thinGeometryMinLineContrast)
+        .Help("Contrast to both sides above which a bright line is kept, 0 ignores bright lines "
+              "(UE r.TSR.ThinGeometryDetection.Coverage.MinKeepLineContrast).")
+        .Range(0.0f, 1.0f);
+
+constinit CVar<float> ThinLineFadeRateVar =
+    cvar::Var("render.tsr.thin_geometry.line_fade_rate", Defaults.thinGeometryLineFadeRate)
+        .Help("Chance per frame that a bright line that is no longer visible is forgotten (UE "
+              "r.TSR.ThinGeometryDetection.HighContrastLineFadeRate).")
+        .Range(0.0f, 1.0f);
+
+constinit CVar<float> ThinLineFadeRateInsideVar =
+    cvar::Var("render.tsr.thin_geometry.line_fade_rate_inside",
+              Defaults.thinGeometryLineFadeRateInside)
+        .Help("The same chance inside areas partly covered by thin geometry (UE "
+              "r.TSR.ThinGeometryDetection.HighContrastLineFadeRateInsideRegion).")
+        .Range(0.0f, 1.0f);
+
+constinit CVar<float> ThinLineWeightVar =
+    cvar::Var("render.tsr.thin_geometry.line_weight", Defaults.thinGeometryLineWeight)
+        .Help("How much history is kept around bright lines (UE "
+              "r.TSR.ThinGeometryDetection.HighContrastLineWeight).")
+        .Range(0.0f, 1.0f);
+
+constinit CVar<bool> ThinTrimRelaxationVar =
+    cvar::Var("render.tsr.thin_geometry.trim_relaxation", Defaults.thinGeometryTrimRelaxation)
+        .Help("Keep less history where separate translucency covers thin geometry (UE "
+              "r.TSR.ThinGeometryDetection.WeightRelaxation).");
+
+constinit CVar<float> ThinErrorMultiplierVar =
+    cvar::Var("render.tsr.thin_geometry.error_multiplier", Defaults.thinGeometryErrorMultiplier)
+        .Help("Depth difference to both sides, in pixel diameters, above which a surface counts as "
+              "a line. Shading range 3 uses a twentieth of it (UE "
+              "r.TSR.ThinGeometryDetection.ErrorMultiplier).")
+        .Range(SuperResolutionMinThinErrorScale, SuperResolutionMaxThinErrorScale);
+
+constinit CVar<bool> ThinAffectFlickeringVar =
+    cvar::Var("render.tsr.thin_geometry.affect_flickering", Defaults.thinGeometryAffectFlickering)
+        .Help("Let the flickering suppression see the history kept for thin geometry (UE "
+              "r.TSR.ThinGeometryDetection.AntiFlickering).");
+
+constinit CVar<float> ThinTranslucencyVar =
+    cvar::Var("render.tsr.thin_geometry.reject_translucency",
+              Defaults.thinGeometryTranslucencyThreshold)
+        .Help("Share of the brightness that comes from separate translucency above which the next "
+              "frame keeps no extra history, 0 off. Used only while "
+              "render.tsr.thin_geometry.trim_relaxation is on (UE "
+              "r.TSR.ThinGeometryDetection.RejectTranslucency).")
+        .Range(0.0f, 1.0f);
+
 } // namespace post_super_resolution_cvars_detail
 
 Result<void> RegisterSuperResolutionCVars(config::ConfigContext& context) noexcept {
     namespace cvars = post_super_resolution_cvars_detail;
-    return context.Register(cvars::SampleCountVar, cvars::ScreenPercentageVar, cvars::R11G11B10Var,
-                            cvars::UpdateQualityVar, cvars::RejectionModeVar,
-                            cvars::RejectionSampleCountVar, cvars::RejectionExposureOffsetVar,
-                            cvars::RejectionAntiAliasingQualityVar, cvars::FlickeringVar,
-                            cvars::FlickeringFrameRateCapVar, cvars::FlickeringAdjustVar,
-                            cvars::FlickeringPeriodVar, cvars::FlickeringMaxParallaxVar,
-                            cvars::WeightClampingSampleCountVar, cvars::WeightClampingPixelSpeedVar,
-                            cvars::ForceSeparateTranslucencyVar, cvars::ReprojectionFieldVar,
-                            cvars::ReprojectionFieldSpeedVar, cvars::ResurrectionVar,
-                            cvars::ResurrectionCountVar, cvars::ResurrectionIntervalVar);
+    return context.Register(
+        cvars::SampleCountVar, cvars::ScreenPercentageVar, cvars::R11G11B10Var,
+        cvars::UpdateQualityVar, cvars::RejectionModeVar, cvars::RejectionSampleCountVar,
+        cvars::RejectionExposureOffsetVar, cvars::RejectionAntiAliasingQualityVar,
+        cvars::FlickeringVar, cvars::FlickeringFrameRateCapVar, cvars::FlickeringAdjustVar,
+        cvars::FlickeringPeriodVar, cvars::FlickeringMaxParallaxVar,
+        cvars::WeightClampingSampleCountVar, cvars::WeightClampingPixelSpeedVar,
+        cvars::ForceSeparateTranslucencyVar, cvars::ReprojectionFieldVar,
+        cvars::ReprojectionFieldSpeedVar, cvars::ResurrectionVar, cvars::ResurrectionCountVar,
+        cvars::ResurrectionIntervalVar, cvars::ThinGeometryVar, cvars::ThinRangeVar,
+        cvars::ThinMaxRelaxationVar, cvars::ThinMinLineContrastVar, cvars::ThinLineFadeRateVar,
+        cvars::ThinLineFadeRateInsideVar, cvars::ThinLineWeightVar, cvars::ThinTrimRelaxationVar,
+        cvars::ThinErrorMultiplierVar, cvars::ThinAffectFlickeringVar, cvars::ThinTranslucencyVar);
 }
 
 void FillSuperResolutionSettings(PostSuperResolutionSettings& out) noexcept {
@@ -185,6 +260,17 @@ void FillSuperResolutionSettings(PostSuperResolutionSettings& out) noexcept {
     out.resurrectionPersistentFrameCount = static_cast<uint32>(cvars::ResurrectionCountVar.Get());
     out.resurrectionPersistentFrameInterval =
         static_cast<uint32>(cvars::ResurrectionIntervalVar.Get());
+    out.thinGeometry = cvars::ThinGeometryVar.Get();
+    out.thinGeometryRange = static_cast<SuperResolutionThinRange>(cvars::ThinRangeVar.Get());
+    out.thinGeometryMaxRelaxation = cvars::ThinMaxRelaxationVar.Get();
+    out.thinGeometryMinLineContrast = cvars::ThinMinLineContrastVar.Get();
+    out.thinGeometryLineFadeRate = cvars::ThinLineFadeRateVar.Get();
+    out.thinGeometryLineFadeRateInside = cvars::ThinLineFadeRateInsideVar.Get();
+    out.thinGeometryLineWeight = cvars::ThinLineWeightVar.Get();
+    out.thinGeometryTrimRelaxation = cvars::ThinTrimRelaxationVar.Get();
+    out.thinGeometryErrorMultiplier = cvars::ThinErrorMultiplierVar.Get();
+    out.thinGeometryAffectFlickering = cvars::ThinAffectFlickeringVar.Get();
+    out.thinGeometryTranslucencyThreshold = cvars::ThinTranslucencyVar.Get();
 }
 
 } // namespace rocks::render

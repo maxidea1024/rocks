@@ -17,8 +17,8 @@
 #include <RendererShaders/SuperResolutionShaderTypes.h>
 #include <Shared/SuperResolutionLayout.h>
 
-// temporal super resolution 어댑터다(Docs/Design/Renderer 54.2절 TS2·54.4절 TS4a — UE 5.8
-// AddTemporalSuperResolutionPasses).
+// temporal super resolution 어댑터다(Docs/Design/Renderer 54.2절 TS2·54.4절 TS4a·54.5절 TS4b —
+// UE 5.8 AddTemporalSuperResolutionPasses).
 namespace rocks::render {
 
 namespace {
@@ -26,6 +26,7 @@ namespace {
 TraceScopeName SuperResolutionClearName("Renderer.SuperResolutionClear");
 TraceScopeName SuperResolutionDilateName("Renderer.SuperResolutionDilateVelocity");
 TraceScopeName SuperResolutionDecimateName("Renderer.SuperResolutionDecimateHistory");
+TraceScopeName SuperResolutionThinName("Renderer.SuperResolutionDetectThinGeometry");
 TraceScopeName SuperResolutionFlickerName("Renderer.SuperResolutionMeasureFlicker");
 TraceScopeName SuperResolutionRejectName("Renderer.SuperResolutionRejectShading");
 TraceScopeName SuperResolutionSpatialName("Renderer.SuperResolutionSpatialAntiAliasing");
@@ -55,16 +56,17 @@ constexpr uint32 SuperResolutionFrameCount = 8;
 constexpr const char* SuperResolutionPreviousNames[SuperResolutionTextureCount] = {
     "SuperResolutionPreviousColor",   "SuperResolutionPreviousValidity",
     "SuperResolutionPreviousGuide",   "SuperResolutionPreviousUncertainty",
-    "SuperResolutionPreviousFlicker",
+    "SuperResolutionPreviousFlicker", "SuperResolutionPreviousCoverage",
 };
 constexpr const char* SuperResolutionWrittenNames[SuperResolutionTextureCount] = {
-    "SuperResolutionHistoryColor",     "SuperResolutionHistoryValidity", "SuperResolutionGuide",
-    "SuperResolutionGuideUncertainty", "SuperResolutionFlickerHistory",
+    "SuperResolutionHistoryColor",   "SuperResolutionHistoryValidity",
+    "SuperResolutionGuide",          "SuperResolutionGuideUncertainty",
+    "SuperResolutionFlickerHistory", "SuperResolutionCoverageHistory",
 };
 constexpr const char* SuperResolutionResurrectedNames[SuperResolutionTextureCount] = {
     "SuperResolutionResurrectedColor",   "SuperResolutionResurrectedValidity",
     "SuperResolutionResurrectedGuide",   "SuperResolutionResurrectedUncertainty",
-    "SuperResolutionResurrectedFlicker",
+    "SuperResolutionResurrectedFlicker", "SuperResolutionResurrectedCoverage",
 };
 
 struct SuperResolutionPassDesc {
@@ -87,7 +89,7 @@ UpscalerComputePassInfo SuperResolutionPassInfo(uint32 index) noexcept {
         info.what = what;
         info.permutation = permutation;
     };
-    // index는 순열이 있는 넷 가운데 하나면 첫 번호와의 차가 순열이다.
+    // index는 순열이 있는 다섯 가운데 하나면 첫 번호와의 차가 순열이다.
     const auto permutationOf = [index](SuperResolutionPass first, uint32 count,
                                        uint32& permutation) noexcept {
         const uint32 start = static_cast<uint32>(first);
@@ -130,14 +132,21 @@ UpscalerComputePassInfo SuperResolutionPassInfo(uint32 index) noexcept {
                 writes[6] = "tsrMovedResurrectedUncertaintyTarget";
             }
         }
-    } else if (index == static_cast<uint32>(SuperResolutionPass::MeasureFlicker)) {
+    } else if (index == static_cast<uint32>(SuperResolutionPass::DetectThinGeometry)) {
+        fill(SuperResolutionDetectThinGeometryComputeType,
+             shader::ShaderParameterLayoutOf<SuperResolutionDetectThinGeometryParameters>(),
+             SuperResolutionThinName, "super resolution detect thin geometry", 0);
+        writes[0] = "tsrThinGeometryTarget";
+        writes[1] = "tsrCoverageHistoryTarget";
+    } else if (permutationOf(SuperResolutionPass::MeasureFlickerFirst,
+                             SuperResolutionFlickerPermutationCount, permutation)) {
         fill(SuperResolutionMeasureFlickerComputeType,
              shader::ShaderParameterLayoutOf<SuperResolutionMeasureFlickerParameters>(),
-             SuperResolutionFlickerName, "super resolution measure flicker", 0);
+             SuperResolutionFlickerName, "super resolution measure flicker", permutation);
         writes[0] = "tsrFlickerErrorTarget";
         writes[1] = "tsrFlickerHistoryTarget";
     } else if (permutationOf(SuperResolutionPass::RejectShadingFirst,
-                             SuperResolutionGuidePermutationCount, permutation)) {
+                             SuperResolutionRejectPermutationCount, permutation)) {
         fill(SuperResolutionRejectShadingComputeType,
              shader::ShaderParameterLayoutOf<SuperResolutionRejectShadingParameters>(),
              SuperResolutionRejectName, "super resolution reject shading", permutation);
@@ -185,6 +194,8 @@ bool SuperResolutionNeeds(const SuperResolutionHistoryRequest& request, uint32 t
         return request.alpha;
     case SuperResolutionTexture::Flicker:
         return request.flicker;
+    case SuperResolutionTexture::Coverage:
+        return request.thinGeometry;
     case SuperResolutionTexture::Color:
     case SuperResolutionTexture::Validity:
     case SuperResolutionTexture::Guide:
@@ -205,6 +216,8 @@ bool SuperResolutionRecreates(const SuperResolutionHistoryPlan& plan, uint32 tex
         return plan.recreateUncertainty;
     case SuperResolutionTexture::Flicker:
         return plan.recreateFlicker;
+    case SuperResolutionTexture::Coverage:
+        return plan.recreateCoverage;
     }
 
     return true;
@@ -221,6 +234,7 @@ graphics::PixelFormat SuperResolutionFormat(const SuperResolutionHistoryRequest&
         return SuperResolutionMaskFormat;
     case SuperResolutionTexture::Validity:
     case SuperResolutionTexture::Uncertainty:
+    case SuperResolutionTexture::Coverage:
         return SuperResolutionScalarFormat;
     }
 
@@ -554,6 +568,11 @@ SuperResolutionConstants MakeSuperResolutionConstants(
                           plan.fieldThreshold};
     constants.tsrFlicker = {plan.inverseMaxParallax, plan.variationThreshold.x,
                             plan.variationThreshold.y, 0.0f};
+    constants.tsrThin0 = {plan.thinDepthScale, settings.thinGeometryMaxRelaxation,
+                          settings.thinGeometryMinLineContrast, settings.thinGeometryLineWeight};
+    constants.tsrThin1 = {settings.thinGeometryLineFadeRate,
+                          settings.thinGeometryLineFadeRateInside,
+                          settings.thinGeometryTranslucencyThreshold, 0.0f};
     uint32 flags = history.reset ? uint32{SUPER_RESOLUTION_FLAG_CAMERA_CUT} : 0u;
     flags |= inputs.motion.IsNull() ? 0u : uint32{SUPER_RESOLUTION_FLAG_VELOCITY};
     flags |= settings.rejectionMode == SuperResolutionRejectionMode::Responsive
@@ -570,8 +589,20 @@ SuperResolutionConstants MakeSuperResolutionConstants(
     // 이력이 없으면 깜박임 이력도 없다.
     flags |=
         history.reset || history.flickerReset ? uint32{SUPER_RESOLUTION_FLAG_FLICKER_RESET} : 0u;
+    if (request.thinGeometry) {
+        const SuperResolutionThinRange range = settings.thinGeometryRange;
+        flags |= inputs.gbufferB.IsNull() ? 0u : uint32{SUPER_RESOLUTION_FLAG_GBUFFER};
+        flags |= range == SuperResolutionThinRange::FoliageAndHair
+                     ? uint32{SUPER_RESOLUTION_FLAG_THIN_HAIR}
+                     : 0u;
+        flags |=
+            range == SuperResolutionThinRange::All ? uint32{SUPER_RESOLUTION_FLAG_THIN_ALL} : 0u;
+        flags |= plan.thinVarying ? uint32{SUPER_RESOLUTION_FLAG_THIN_VARYING} : 0u;
+        flags |= settings.thinGeometryTrimRelaxation ? uint32{SUPER_RESOLUTION_FLAG_THIN_TRIM} : 0u;
+    }
+
     constants.tsrFlags = {flags, inputs.frameIndex % SuperResolutionFrameCount,
-                          SuperResolutionEdgeSteps[plan.antiAliasingQuality], 0u};
+                          SuperResolutionEdgeSteps[plan.antiAliasingQuality], inputs.frameIndex};
     return constants;
 }
 
@@ -662,6 +693,7 @@ Result<GraphTexture> SuperResolutionUpscaler::AddPasses(RenderGraph& graph, Pipe
     frame.request.alpha = inputs.propagateAlpha;
     frame.request.fullPrecision = inputs.propagateAlpha || !inputs.superResolution.historyR11G11B10;
     frame.request.flicker = frame.plan.flickeringPeriod > 0.0f;
+    frame.request.thinGeometry = settings.thinGeometry;
     frame.request.reset = inputs.resetHistory;
     const Slot& write = context->slots[frame.slots.write];
     frame.history = PlanSuperResolutionHistory(read.state, write.state, frame.request);
@@ -760,7 +792,10 @@ Result<void> SuperResolutionUpscaler::AddShadingPasses(RenderGraph& graph, Pipel
     const uint32 occluderWidth = orthographic ? width * 2 : width;
     const bool alpha = frame.request.alpha;
     const bool flicker = frame.request.flicker;
+    const bool thin = frame.request.thinGeometry;
     const bool field = inputs.superResolution.reprojectionField;
+    // 가는 물체 판정은 가까운 표면이 있는 이웃을 경계 텍스처에서 읽는다.
+    const bool writesField = field || thin;
 
     struct Work {
         GraphTexture texture;
@@ -818,9 +853,14 @@ Result<void> SuperResolutionUpscaler::AddShadingPasses(RenderGraph& graph, Pipel
 
     Work jacobian;
     Work boundary;
-    if (field) {
+    if (writesField) {
         jacobian = create(width, SuperResolutionPackedFormat, "SuperResolutionJacobian");
         boundary = create(width, SuperResolutionPackedFormat, "SuperResolutionBoundary");
+    }
+
+    Work thinGeometry;
+    if (thin) {
+        thinGeometry = create(width, SuperResolutionScalarFormat, "SuperResolutionThinGeometry");
     }
 
     Work resurrectedGuide;
@@ -840,9 +880,11 @@ Result<void> SuperResolutionUpscaler::AddShadingPasses(RenderGraph& graph, Pipel
 
     auto* dilate = graph.AllocateParameters<SuperResolutionDilateVelocityParameters>();
     auto* decimate = graph.AllocateParameters<SuperResolutionDecimateHistoryParameters>();
+    auto* detect = graph.AllocateParameters<SuperResolutionDetectThinGeometryParameters>();
     auto* measure = graph.AllocateParameters<SuperResolutionMeasureFlickerParameters>();
     auto* reject = graph.AllocateParameters<SuperResolutionRejectShadingParameters>();
-    if (dilate == nullptr || decimate == nullptr || measure == nullptr || reject == nullptr) {
+    if (dilate == nullptr || decimate == nullptr || detect == nullptr || measure == nullptr ||
+        reject == nullptr) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -867,6 +909,8 @@ Result<void> SuperResolutionUpscaler::AddShadingPasses(RenderGraph& graph, Pipel
 
     const GraphTexture translucency =
         inputs.separateTranslucency.IsNull() ? frame.black : inputs.separateTranslucency;
+    const GraphTexture opaqueColor =
+        inputs.preTranslucencyColor.IsNull() ? inputs.color : inputs.preTranslucencyColor;
     UpscalerRead(dilate->sceneDepth, inputs.depth);
     UpscalerRead(dilate->sceneVelocity, inputs.motion.IsNull() ? frame.black : inputs.motion);
     dilate->tsrClosestDepthTarget.view = closestDepth.view;
@@ -876,7 +920,7 @@ Result<void> SuperResolutionUpscaler::AddShadingPasses(RenderGraph& graph, Pipel
     dilate->tsrJacobianTarget.view = jacobian.view;
     dilate->tsrBoundaryTarget.view = boundary.view;
     if (auto added = add(static_cast<uint32>(SuperResolutionPass::DilateVelocityFirst) +
-                             (field ? SuperResolutionFieldPermutation : 0u),
+                             (writesField ? SuperResolutionFieldPermutation : 0u),
                          dilate, groups);
         !added) {
         return added;
@@ -910,20 +954,43 @@ Result<void> SuperResolutionUpscaler::AddShadingPasses(RenderGraph& graph, Pipel
         return added;
     }
 
+    if (thin) {
+        UpscalerRead(detect->sceneDepth, inputs.depth);
+        UpscalerRead(detect->gbufferB, inputs.gbufferB.IsNull() ? frame.black : inputs.gbufferB);
+        UpscalerRead(detect->sceneColor, inputs.color);
+        UpscalerRead(detect->tsrTranslucency, translucency);
+        UpscalerRead(detect->tsrOpaqueColor, opaqueColor);
+        UpscalerRead(detect->tsrReprojection, motion.texture);
+        UpscalerRead(detect->tsrBoundary, boundary.texture);
+        UpscalerRead(detect->tsrDilateMask, dilateMask.texture);
+        UpscalerRead(detect->tsrDecimateMask, decimateMask.texture);
+        UpscalerRead(detect->tsrPreviousCoverage,
+                     frame.previous[SuperResolutionIndex(SuperResolutionTexture::Coverage)]);
+        detect->tsrThinGeometryTarget.view = thinGeometry.view;
+        detect->tsrCoverageHistoryTarget.view =
+            frame.writtenViews[SuperResolutionIndex(SuperResolutionTexture::Coverage)];
+        if (auto added =
+                add(static_cast<uint32>(SuperResolutionPass::DetectThinGeometry), detect, tiles);
+            !added) {
+            return added;
+        }
+    }
+
+    const bool thinFlicker = thin && inputs.superResolution.thinGeometryAffectFlickering;
     if (flicker) {
         UpscalerRead(measure->sceneColor, inputs.color);
         UpscalerRead(measure->tsrTranslucency, translucency);
-        UpscalerRead(measure->tsrOpaqueColor, inputs.preTranslucencyColor.IsNull()
-                                                  ? inputs.color
-                                                  : inputs.preTranslucencyColor);
+        UpscalerRead(measure->tsrOpaqueColor, opaqueColor);
         UpscalerRead(measure->tsrDilateMask, dilateMask.texture);
         UpscalerRead(measure->tsrDecimateMask, decimateMask.texture);
         UpscalerRead(measure->tsrReprojectedFlicker, movedFlicker.texture);
+        UpscalerRead(measure->tsrThinGeometry, thinFlicker ? thinGeometry.texture : GraphTexture{});
         measure->tsrFlickerErrorTarget.view = flickerError.view;
         measure->tsrFlickerHistoryTarget.view =
             frame.writtenViews[SuperResolutionIndex(SuperResolutionTexture::Flicker)];
-        if (auto added =
-                add(static_cast<uint32>(SuperResolutionPass::MeasureFlicker), measure, tiles);
+        if (auto added = add(static_cast<uint32>(SuperResolutionPass::MeasureFlickerFirst) +
+                                 (thinFlicker ? SuperResolutionThinFlickerPermutation : 0u),
+                             measure, tiles);
             !added) {
             return added;
         }
@@ -937,6 +1004,7 @@ Result<void> SuperResolutionUpscaler::AddShadingPasses(RenderGraph& graph, Pipel
     UpscalerRead(reject->tsrFlickerError, flickerError.texture);
     UpscalerRead(reject->tsrMovedResurrectedGuide, resurrectedGuide.texture);
     UpscalerRead(reject->tsrMovedResurrectedUncertainty, resurrectedUncertainty.texture);
+    UpscalerRead(reject->tsrThinGeometry, thinGeometry.texture);
     reject->tsrRejectionTarget.view = rejection.view;
     reject->tsrGuideHistoryTarget.view =
         frame.writtenViews[SuperResolutionIndex(SuperResolutionTexture::Guide)];
@@ -944,9 +1012,9 @@ Result<void> SuperResolutionUpscaler::AddShadingPasses(RenderGraph& graph, Pipel
         frame.writtenViews[SuperResolutionIndex(SuperResolutionTexture::Uncertainty)];
     reject->tsrEdgeLumaTarget.view = edgeLuma.view;
     reject->tsrEdgeMaskTarget.view = edgeMask.view;
-    if (auto added =
-            add(static_cast<uint32>(SuperResolutionPass::RejectShadingFirst) + guidePermutation,
-                reject, tiles);
+    if (auto added = add(static_cast<uint32>(SuperResolutionPass::RejectShadingFirst) +
+                             guidePermutation + (thin ? SuperResolutionThinRejectPermutation : 0u),
+                         reject, tiles);
         !added) {
         return added;
     }
@@ -1109,6 +1177,7 @@ Result<void> SuperResolutionUpscaler::StoreHistory(RenderGraph& graph, Context& 
     slot.state.fullPrecision = frame.request.fullPrecision;
     slot.state.alpha = frame.request.alpha;
     slot.state.flicker = frame.request.flicker;
+    slot.state.thinGeometry = frame.request.thinGeometry;
     slot.state.historySize = frame.request.historySize;
     slot.state.guideExtent = frame.history.guideExtent;
     slot.state.guideSize = frame.request.renderSize;

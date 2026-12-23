@@ -20,6 +20,25 @@ enum class SuperResolutionRejectionMode : uint8 {
     Stable = 1
 };
 
+// 가는 물체로 보는 머티리얼의 범위다(UE r.TSR.ThinGeometryDetection.Coverage.ShadingRange).
+// GBuffer가 없는 Forward+ view에서는 앞의 둘이 아무것도 찾지 않는다.
+enum class SuperResolutionThinRange : uint8 {
+    // 양면 잎(TwoSidedFoliage)이다.
+    Foliage = 0,
+    FoliageAndHair = 1,
+    // 조명을 받는 모든 머티리얼이다.
+    All = 2,
+    // 모두 찾되 잎이 아닌 것은 선 하나만 푼다. 밝기 선도 깜박임 판정도 껐으면 Foliage와 같다.
+    // 기본이다.
+    Varying = 3
+};
+
+inline constexpr SuperResolutionThinRange LastSuperResolutionThinRange =
+    SuperResolutionThinRange::Varying;
+// 깊이 문턱 배수의 범위다.
+inline constexpr float SuperResolutionMinThinErrorScale = 1.0f;
+inline constexpr float SuperResolutionMaxThinErrorScale = 10000.0f;
+
 inline constexpr SuperResolutionRejectionMode LastSuperResolutionRejectionMode =
     SuperResolutionRejectionMode::Stable;
 // 품질 값의 마지막 값이다.
@@ -79,6 +98,28 @@ struct PostSuperResolutionSettings {
     // 남기는 프레임 수([2, 16], 홀수는 다음 짝수)와 간격([1, 1024] 프레임, 짝수는 다음 홀수)이다.
     uint32 resurrectionPersistentFrameCount = 2;
     uint32 resurrectionPersistentFrameInterval = 31;
+    // 화소보다 가는 잎·철사를 찾아 이력을 덜 버린다. 멀리 있는 나무와 전선의 깜박임이 준다. GPU
+    // 시간이 늘고, 그 둘레에 잔상이 조금 남을 수 있다.
+    bool thinGeometry = false;
+    SuperResolutionThinRange thinGeometryRange = SuperResolutionThinRange::Varying;
+    // 덮임으로 이력을 푸는 정도의 배수([0, 1])다. 이웃 아홉의 합에 곱하므로 작은 값이다.
+    float thinGeometryMaxRelaxation = 0.037f;
+    // 양옆보다 이만큼 밝은(guide 공간 [0, 1]) 선을 지킨다. 0이면 밝기 선을 보지 않는다.
+    float thinGeometryMinLineContrast = 0.3f;
+    // 밝기 선을 못 본 프레임마다 잊는 확률([0, 1])이다: 가는 물체 자리 밖과 안.
+    float thinGeometryLineFadeRate = 0.1f;
+    float thinGeometryLineFadeRateInside = 0.03f;
+    // 밝기 선 둘레를 푸는 정도([0, 1])다.
+    float thinGeometryLineWeight = 0.6f;
+    // 별도 반투명이 앞을 가린 자리는 덜 푼다.
+    bool thinGeometryTrimRelaxation = true;
+    // 깊이 선으로 보는 차의 배수([1, 10000] × 화소 지름)다. Varying은 이 값의 1/20을 쓴다.
+    float thinGeometryErrorMultiplier = 200.0f;
+    // 깜박임 판정에도 푼 이력을 쓴다.
+    bool thinGeometryAffectFlickering = true;
+    // 별도 반투명이 밝기의 이 몫([0, 1])을 넘으면 다음 프레임까지 풀지 않는다. 0이면 다음 프레임에
+    // 남기지 않는다. thinGeometryTrimRelaxation을 끄면 쓰지 않는다.
+    float thinGeometryTranslucencyThreshold = 0.6f;
 
     bool operator==(const PostSuperResolutionSettings&) const noexcept = default;
 };

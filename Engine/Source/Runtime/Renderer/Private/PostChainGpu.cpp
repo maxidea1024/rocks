@@ -1775,6 +1775,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         temporal.superResolution = settings.superResolution;
         temporal.rotationalClipToPrevClip = inputs.temporal.rotationalClipToPrevClip;
         temporal.viewToClip = inputs.temporal.viewToClip;
+        temporal.gbufferB = inputs.temporal.gbufferB;
         temporal.cameraLocation = inputs.temporal.cameraLocation;
         temporal.translatedWorldToClip = inputs.temporal.translatedWorldToClip;
         temporal.clipToTranslatedWorld = inputs.temporal.clipToTranslatedWorld;

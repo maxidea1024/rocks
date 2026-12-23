@@ -2,7 +2,7 @@
 #include "SandboxShaders.h"
 
 // temporal super resolution 순수 함수 probe의 CPU 쪽이다(Docs/Design/Renderer 54.2절 11항 TS2·
-// 54.4절 TS4a).
+// 54.4절 TS4a·54.5절 TS4b).
 // 기준은 정의를 double로 따로 쓴 것이다: 부호화는 되돌린 값이 눈금 절반 안인가를, 색 공간은 왕복과
 // 정의를 본다.
 namespace sandbox::engine_shaders {
@@ -14,7 +14,7 @@ using namespace rocks::graphics;
 
 constexpr uint32 SuperCases = 4096;
 constexpr uint32 SuperGroupThreads = 64;
-constexpr uint32 SuperRecordsPerCase = 14;
+constexpr uint32 SuperRecordsPerCase = 17;
 constexpr uint32 SuperWordsPerRecord = 4;
 constexpr uint32 SuperWordsPerCase = SuperRecordsPerCase * SuperWordsPerRecord;
 constexpr uint32 SuperZeroCases = 4;
@@ -30,6 +30,8 @@ constexpr double OffsetSteps = 254.0;
 constexpr double JacobianSteps = 127.0;
 constexpr double BoundarySteps = 1023.0;
 constexpr double LongestEdge = 7.0;
+constexpr double ThinSteps = 127.0;
+constexpr double CoverageSteps = 63.0;
 constexpr uint32 HoleMask = (1u << 18) - 1u;
 
 double Record(const uint32* record, uint32 index, uint32 component) noexcept {
@@ -311,6 +313,75 @@ void CheckField(uint32 c, const uint32* record, SuperErrors& errors) noexcept {
     CheckEdgeBoundary(c, record, errors);
 }
 
+// 버림으로 부호화한 눈금이 값과 한 눈금 안인가다. 단정도 곱이 정수를 넘나드는 만큼은 봐준다.
+bool FloorsTo(uint32 steps, double value) noexcept {
+    const double found = static_cast<double>(steps);
+    return found <= value + 1.0e-4 && found >= value - 1.0 - 1.0e-4;
+}
+
+void CheckThinGeometry(uint32 c, const uint32* record, SuperErrors& errors) noexcept {
+    const uint32* const encoded = record + static_cast<usize>(14) * SuperWordsPerRecord;
+    const uint32 thinSteps = encoded[0] >> 1;
+    errors.Require(c, (encoded[0] & 1u) == (c & 1u));
+    errors.Require(c, FloorsTo(thinSteps, static_cast<double>(ProbeUnit(c, 34, 0)) * ThinSteps));
+    // 한 눈금은 0이다.
+    const double weight = thinSteps > 1 ? static_cast<double>(thinSteps) / ThinSteps : 0.0;
+    errors.Check(c, Record(record, 14, 1), weight, 2.0 * FloatUlp);
+
+    const uint32 coverageSteps = encoded[2] >> 2;
+    const double coverage = static_cast<double>(ProbeUnit(c, 35, 0)) * CoverageSteps +
+                            static_cast<double>(ProbeUnit(c, 36, 0));
+    errors.Require(c, coverageSteps <= 63u && FloorsTo(coverageSteps, coverage));
+    errors.Require(c, (encoded[2] & 1u) == ((c >> 1) & 1u));
+    errors.Require(c, ((encoded[2] >> 1) & 1u) == ((c >> 2) & 1u));
+    errors.Check(c, Record(record, 14, 3), static_cast<double>(coverageSteps) / CoverageSteps,
+                 2.0 * FloatUlp);
+    errors.Require(c, Record(record, 15, 0) == static_cast<double>((c >> 1) & 1u));
+    errors.Require(c, Record(record, 15, 1) == static_cast<double>((c >> 2) & 1u));
+
+    // 지수 이동 평균의 분산(λ ÷ (2 − λ))과 이웃 아홉의 합으로 쓴 t 값이다.
+    const double missing =
+        fmax(9.0 * static_cast<double>(ProbeUnit(c, 37, 0)) - static_cast<double>(c % 10u), 0.0);
+    const double variance = 2.25 * static_cast<double>(ProbeUnit(c, 38, 0));
+    const double distance = missing / sqrt((variance + 1.0e-6) * 72.0 * 0.1 / 1.9);
+    errors.Check(c, Record(record, 15, 2), distance, 1.0e-5 * (distance + 1.0));
+    const double away = fabs(static_cast<double>(ProbeUnit(c, 39, 0)) - 0.5) + 0.02;
+    errors.Check(c, Record(record, 15, 3), away * exp(-20.0 * away) * 10.0 / 0.184, 1.0e-5);
+
+    const float center = ProbeUnit(c, 43, 0);
+    const float threshold = 0.25f * ProbeUnit(c, 46, 0);
+    double sides = 0.0;
+    double nearest = 1.0;
+    for (uint32 side = 0; side < 2; ++side) {
+        const double over = static_cast<double>(center) -
+                            static_cast<double>(ProbeUnit(c, 44 + side, 0)) -
+                            static_cast<double>(threshold);
+        sides += over > 0.0 ? 1.0 : 0.0;
+        nearest = fmin(nearest, fabs(over));
+    }
+
+    // 문턱에 닿은 사례는 반올림이 가른다.
+    if (nearest > 1.0e-6) {
+        errors.Require(c, Record(record, 16, 0) == sides);
+    }
+
+    // 가운데가 양쪽 모두 넘고, 두 이웃의 합이 3이면 절반, 4면 전부다.
+    const uint32 along = (c / 3u) % 3u + (c / 9u) % 3u;
+    const double amount = c % 3u == 2u && along > 2u ? 0.5 * static_cast<double>(along - 2u) : 0.0;
+    errors.Require(c, Record(record, 16, 1) == amount);
+
+    const double translucent = static_cast<double>(ProbeUnit(c, 40, 0));
+    const double opaque =
+        static_cast<double>(ProbeUnit(c, 41, 0)) * static_cast<double>(ProbeUnit(c, 42, 0));
+    const double share = translucent / (translucent + opaque + 0.0005);
+    errors.Check(c, Record(record, 16, 2), share, 1.0e-6);
+    const double left = fmax(0.6 - share, 0.0);
+    const bool trims = (c & 1u) != 0u || share > 0.6;
+    if (fabs(share - 0.6) > 1.0e-6) {
+        errors.Check(c, Record(record, 16, 3), trims ? fmin(left * left * 3.33, 1.0) : 1.0, 1.0e-5);
+    }
+}
+
 } // namespace
 
 void RunSuperResolutionProbes(ProbeContext& context, Device& device) noexcept {
@@ -356,18 +427,21 @@ void RunSuperResolutionProbes(ProbeContext& context, Device& device) noexcept {
     SuperErrors colorSpaces;
     SuperErrors kernels;
     SuperErrors field;
+    SuperErrors thinGeometry;
     for (uint32 c = 0; c < SuperCases; ++c) {
         const uint32* const record = words.Data() + static_cast<usize>(c) * SuperWordsPerCase;
         CheckEncoding(c, record, encoding);
         CheckColorSpaces(c, record, colorSpaces);
         CheckKernels(c, record, kernels);
         CheckField(c, record, field);
+        CheckThinGeometry(c, record, thinGeometry);
     }
 
     encoding.Report(context, "SuperResolution.Encoding");
     colorSpaces.Report(context, "SuperResolution.ColorSpace");
     kernels.Report(context, "SuperResolution.Kernel");
     field.Report(context, "SuperResolution.Field");
+    thinGeometry.Report(context, "SuperResolution.ThinGeometry");
 }
 
 } // namespace sandbox::engine_shaders

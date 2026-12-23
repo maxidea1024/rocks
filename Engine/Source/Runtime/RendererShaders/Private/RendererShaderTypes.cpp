@@ -3295,6 +3295,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     // temporal super resolution(54.2절 TS2)이다.
     &super_resolution::DilateVelocityComputeDesc,
     &super_resolution::DecimateHistoryComputeDesc,
+    &super_resolution::DetectThinGeometryComputeDesc,
     &super_resolution::MeasureFlickerComputeDesc,
     &super_resolution::RejectShadingComputeDesc,
     &super_resolution::SpatialAntiAliasingComputeDesc,

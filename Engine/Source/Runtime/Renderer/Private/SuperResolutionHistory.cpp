@@ -53,6 +53,7 @@ PlanSuperResolutionHistory(const SuperResolutionHistoryState& read,
     plan.recreateGuide = !write.valid || write.guideExtent != plan.guideExtent;
     plan.recreateUncertainty = request.alpha && (plan.recreateGuide || !write.alpha);
     plan.recreateFlicker = request.flicker && (plan.recreateGuide || !write.flicker);
+    plan.recreateCoverage = request.thinGeometry && (plan.recreateGuide || !write.thinGeometry);
     return plan;
 }
 

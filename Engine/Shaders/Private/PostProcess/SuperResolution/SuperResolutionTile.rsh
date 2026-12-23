@@ -68,6 +68,18 @@ float4 SuperResolutionTileBlur(uint slot, int2 thread) {
     return sum;
 }
 
+// 가로·세로로 [side, 1, side]를 곱한 합이다. 나누지 않으므로 이웃이 모이면 가운데 값보다 커진다.
+float4 SuperResolutionTileWeighted(uint slot, int2 thread, float side) {
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    [unroll] for (uint index = 0u; index < 9u; ++index) {
+        const int2 offset = SuperResolutionTileOffset(index);
+        const float weight = (offset.x == 0 ? 1.0 : side) * (offset.y == 0 ? 1.0 : side);
+        sum += SuperResolutionTileLoad(slot, thread + offset) * weight;
+    }
+
+    return sum;
+}
+
 float4 SuperResolutionTileSum(uint slot, int2 thread) {
     float4 sum = float4(0.0, 0.0, 0.0, 0.0);
     [unroll] for (uint index = 0u; index < 9u; ++index) {

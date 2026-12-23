@@ -155,8 +155,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 일곱(51.7절 PP4), ACES 출력 변환 LUT CS 둘(51.8절 PP5a), custom stencil 복사 PS(51.9.5절
     // PP6b)와 후처리 머티리얼 PS·입력 복사 PS(51.9.6절 PP6c)가 더해졌다.
     // 거친 굴절 타입 다섯(53.10절 FU10)과 sprite 입자 voxel화 VS·PS(53.13d절 FU13d)가 더해졌다.
-    // temporal super resolution CS 일곱(54.2절 TS2)이 더해졌다.
-    REQUIRE(types.Size() == 318);
+    // temporal super resolution CS 여덟(54.2절 TS2·54.5절 TS4b)이 더해졌다.
+    REQUIRE(types.Size() == 319);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");

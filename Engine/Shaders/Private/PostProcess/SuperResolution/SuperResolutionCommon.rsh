@@ -29,6 +29,12 @@ float4 SuperResolutionCompose(float4 opaque, float4 translucency) {
     return float4(opaque.rgb * translucency.a + translucency.rgb, alpha);
 }
 
+// 비교 공간(SMCS)에서 채널 셋의 평균이다. 깜박임과 밝기 선을 이 값으로 본다.
+float SuperResolutionMeasureLuma(float3 color) {
+    const float3 bounded = min(TemporalPositive(color), SuperResolutionMaxInput);
+    return dot(SuperResolutionToMeasure(bounded * tsrJitterScale.w), float3(1.0, 1.0, 1.0) / 3.0);
+}
+
 // ---- 깊이 ----
 
 float SuperResolutionViewDepth(float deviceZ) {
@@ -93,6 +99,11 @@ float SuperResolutionBilinearWeight(SuperResolutionBilinear at, uint index) {
 // 이력 양자화에 쓰는 화소·프레임 난수([0, 1))다.
 float2 SuperResolutionRandom(int2 pixel) {
     return float2(TemporalRand3DPCG16(int3(pixel, int(tsrFlags.y))).xy) * TemporalRand16Scale;
+}
+
+// 프레임 번호를 줄이지 않은 난수다. 확률로 잊는 이력에 쓴다(여덟 값만 돌면 잊지 않는 화소가 남는다).
+float2 SuperResolutionFrameRandom(int2 pixel) {
+    return float2(TemporalRand3DPCG16(int3(pixel, int(tsrFlags.w))).xy) * TemporalRand16Scale;
 }
 
 // 형식의 상대 오차 안에서 흔든다(누적한 색이 한쪽으로 밀리지 않게). error는 채널마다의 상대 오차다.

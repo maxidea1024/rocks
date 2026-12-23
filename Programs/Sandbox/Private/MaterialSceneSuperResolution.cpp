@@ -143,6 +143,7 @@ render::ViewDesc MakeSuperResolutionSceneView(SuperResolutionSceneView kind) noe
         // 32프레임 안에 남긴 프레임을 한 바퀴 넘게 돈다.
         view.post.superResolution.reprojectionField = true;
         view.post.superResolution.resurrection = true;
+        view.post.superResolution.thinGeometry = true;
         view.post.superResolution.resurrectionPersistentFrameInterval = 7;
     }
 
@@ -201,7 +202,7 @@ void CheckSuperResolutionScene(const Array<uint8> (&images)[SuperResolutionScene
         printf("    scene TS %s: %.2f dB (built-in %.2f dB)\n",
                kind == SuperResolutionSceneView::Deferred      ? "Deferred"
                : kind == SuperResolutionSceneView::ForwardPlus ? "Forward+"
-                                                               : "with field and resurrection",
+                                                               : "with every option",
                psnr, builtInPsnr);
         check(psnr >= MinPsnr, "scene TS super resolution stays close to the reference");
         check(TrailIsClear(image), "scene TS the moving box leaves no trail");

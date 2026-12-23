@@ -143,6 +143,22 @@ TEST(SuperResolutionHistory_FlickerToggle) {
     CHECK(!off.reset && !off.flickerReset && !off.recreateFlicker);
 }
 
+// 가는 물체 판정을 켜면 덮임 이력만 새로 만들고 나머지는 잇는다. 그 크기는 guide를 따른다.
+TEST(SuperResolutionHistory_ThinGeometryToggle) {
+    auto request = SameRequest();
+    const auto off = render::PlanSuperResolutionHistory(WrittenState(), WrittenState(), request);
+    CHECK(!off.recreateCoverage);
+    request.thinGeometry = true;
+    const auto on = render::PlanSuperResolutionHistory(WrittenState(), WrittenState(), request);
+    CHECK(!on.reset && !on.flickerReset);
+    CHECK(on.recreateCoverage && !on.recreateGuide && !on.recreateFlicker);
+    auto state = WrittenState();
+    state.thinGeometry = true;
+    CHECK(!render::PlanSuperResolutionHistory(state, state, request).recreateCoverage);
+    request.renderSize = IntVec2(1152, 648);
+    CHECK(render::PlanSuperResolutionHistory(state, state, request).recreateCoverage);
+}
+
 // 끄면 벌 둘을 번갈아 쓰고 되살리지 않는다. 설정의 수는 짝수로, 간격은 홀수로 올린다.
 TEST(SuperResolutionHistory_SlotsWithoutResurrection) {
     const auto off = render::MakeSuperResolutionRetention(false, 4, 31);

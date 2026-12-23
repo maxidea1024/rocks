@@ -14,7 +14,7 @@
 #include <Renderer/UpscalerComputePass.h>
 
 // 엔진의 temporal super resolution이다(Docs/Design/Renderer 54.2절 TS2 — UE 5.8 TSR). 셰이더는
-// SuperResolution*Compute 일곱이고, 계수는 TemporalSuperResolutionMath, 이력 수명 판단은
+// SuperResolution*Compute 여덟이고, 계수는 TemporalSuperResolutionMath, 이력 수명 판단은
 // SuperResolutionHistory가 정한다. render 사각형의 HDR 장면 색·깊이·velocity를 받아 출력 크기
 // RGBA16Float 장면 색을 돌려준다.
 //
@@ -30,17 +30,20 @@
 // 놓은 handle은 TakeRetiredHandles로 넘긴다. 객체는 렌더러 스레드 하나에서 쓴다.
 namespace rocks::render {
 
-// 여는 CS와 순열이다. 순열이 있는 넷은 번호가 이어진다(…First + 순열 번호).
+// 여는 CS와 순열이다. 순열이 있는 다섯은 번호가 이어진다(…First + 순열 번호).
 inline constexpr uint32 SuperResolutionDilatePermutationCount = 2;
 inline constexpr uint32 SuperResolutionGuidePermutationCount = 8;
+inline constexpr uint32 SuperResolutionFlickerPermutationCount = 2;
+inline constexpr uint32 SuperResolutionRejectPermutationCount = 16;
 inline constexpr uint32 SuperResolutionUpdatePermutationCount = 4;
 
 enum class SuperResolutionPass : uint32 {
     DilateVelocityFirst = 0,
     DecimateHistoryFirst = DilateVelocityFirst + SuperResolutionDilatePermutationCount,
-    MeasureFlicker = DecimateHistoryFirst + SuperResolutionGuidePermutationCount,
-    RejectShadingFirst,
-    SpatialAntiAliasing = RejectShadingFirst + SuperResolutionGuidePermutationCount,
+    DetectThinGeometry = DecimateHistoryFirst + SuperResolutionGuidePermutationCount,
+    MeasureFlickerFirst,
+    RejectShadingFirst = MeasureFlickerFirst + SuperResolutionFlickerPermutationCount,
+    SpatialAntiAliasing = RejectShadingFirst + SuperResolutionRejectPermutationCount,
     UpdateHistoryFirst,
     ResolveHistory = UpdateHistoryFirst + SuperResolutionUpdatePermutationCount
 };
@@ -54,11 +57,12 @@ enum class SuperResolutionTexture : uint32 {
     Validity,
     Guide,
     Uncertainty,
-    Flicker
+    Flicker,
+    Coverage
 };
 
 inline constexpr uint32 SuperResolutionTextureCount =
-    static_cast<uint32>(SuperResolutionTexture::Flicker) + 1;
+    static_cast<uint32>(SuperResolutionTexture::Coverage) + 1;
 inline constexpr uint32 SuperResolutionMaxSlotCount = 2 + SuperResolutionMaxPersistentFrames;
 
 // 받는 화면 비율(render ÷ 출력, 축마다)이다.

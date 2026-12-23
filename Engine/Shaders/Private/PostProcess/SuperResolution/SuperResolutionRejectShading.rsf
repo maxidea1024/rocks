@@ -2,8 +2,10 @@
 // TSRRejectShading.usf·TSRShadingAnalysis.ush MeasureRejection): 현재 색과 옮겨 온 guide를 3 × 3 이웃과 함께 비교해,
 // 화소마다 이력을 얼마나 버릴지 정한다. 다음 프레임의 guide도 여기서 만든다.
 // 순열: SUPER_RESOLUTION_ALPHA(알파도 비교한다), SUPER_RESOLUTION_FLICKER(깜박임 오차만큼 덜 버린다),
-// SUPER_RESOLUTION_RESURRECTION(앞 이력보다 오래된 이력이 지금과 더 닮았으면 그 이력을 쓴다 — 54.4절 4항).
+// SUPER_RESOLUTION_RESURRECTION(앞 이력보다 오래된 이력이 지금과 더 닮았으면 그 이력을 쓴다 — 54.4절 4항),
+// SUPER_RESOLUTION_THIN(가는 물체 자리는 이력을 덜 자른다 — 54.5절).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionThinGeometry.rsh"
 #include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionTile.rsh"
 #include "/Engine/Generated/RendererShaders/SuperResolutionRejectShadingParameters.rsh"
 
@@ -42,8 +44,9 @@ struct RejectMeasurement {
     bool edgeVisible;
 };
 
-// 타일 자리 넷을 모두 쓴다. flickerError는 이만큼의 차이를 깜박임으로 보고 봐주는 양이다.
-RejectMeasurement RejectMeasure(int2 thread, float4 current, float4 history, float flickerError) {
+// 타일 자리 넷을 모두 쓴다. flickerError는 이만큼의 차이를 깜박임으로 보고 봐주는 양이다. relaxation([0, 1])은 자르는
+// 범위를 현재 색의 범위에서 이력의 범위로 넓히는 정도다.
+RejectMeasurement RejectMeasure(int2 thread, float4 current, float4 history, float flickerError, float relaxation) {
     // 앞 단계가 다 읽은 뒤에 덮어쓴다.
     GroupMemoryBarrierWithGroupSync();
     SuperResolutionTileStore(1u, thread, current);
@@ -75,13 +78,34 @@ RejectMeasurement RejectMeasure(int2 thread, float4 current, float4 history, flo
     SuperResolutionTileStore(0u, thread, filteredCurrent);
     GroupMemoryBarrierWithGroupSync();
     SuperResolutionTileStore(1u, thread, variation);
+#if SUPER_RESOLUTION_THIN
+    SuperResolutionTileStore(2u, thread, filteredHistory);
+#endif
     GroupMemoryBarrierWithGroupSync();
 
     float4 clampError = max(SuperResolutionDisplayError, SuperResolutionTileBlur(1u, thread));
     clampError = max(clampError, clampedSize * (RejectFilterWeight * 0.25)) + SuperResolutionDisplayError;
     const SuperResolutionRange filteredRange = SuperResolutionTileRange(0u, thread);
-    const float4 boxMinimum = filteredRange.minimum - clampError;
-    const float4 boxMaximum = filteredRange.maximum + clampError;
+    float4 boxMinimum = filteredRange.minimum;
+    float4 boxMaximum = filteredRange.maximum;
+#if SUPER_RESOLUTION_THIN
+    // 이력을 넓힌 범위로 자른 뒤, 그 결과의 3 × 3 범위를 새 범위로 삼는다. 이웃에 남은 이력까지 받아들인다.
+    const SuperResolutionRange kept = SuperResolutionTileRange(2u, thread);
+    boxMinimum = lerp(boxMinimum, kept.minimum, relaxation);
+    boxMaximum = lerp(boxMaximum, kept.maximum, relaxation);
+    SuperResolutionTileStore(3u, thread, clamp(filteredHistory, boxMinimum, boxMaximum));
+    GroupMemoryBarrierWithGroupSync();
+    const SuperResolutionRange relaxedRange = SuperResolutionTileRange(3u, thread);
+    if (relaxation > 0.0) {
+        boxMinimum = relaxedRange.minimum;
+        boxMaximum = relaxedRange.maximum;
+    }
+
+    // 자리 3을 다 읽은 뒤에 덮어쓴다.
+    GroupMemoryBarrierWithGroupSync();
+#endif
+    boxMinimum -= clampError;
+    boxMaximum += clampError;
     float4 boxSize = clampedSize * RejectFilterWeight + 2.0 * RejectFilterWeight * SuperResolutionDisplayError;
     const float4 stable = clamp(filteredHistory, min(boxMinimum, boxMaximum - flickerError),
                                 max(boxMaximum, boxMinimum + flickerError));
@@ -172,7 +196,12 @@ void SuperResolutionRejectShadingCompute(uint3 id : SV_GroupThreadID, uint3 grou
 #else
     const float flickerError = 0.0;
 #endif
-    RejectMeasurement measured = RejectMeasure(thread, current, history, flickerError);
+#if SUPER_RESOLUTION_THIN
+    const float relaxation = SuperResolutionDecodeThin(tsrThinGeometry.Load(int3(inside, 0)));
+#else
+    const float relaxation = 0.0;
+#endif
+    RejectMeasurement measured = RejectMeasure(thread, current, history, flickerError, relaxation);
     bool resurrects = false;
 #if SUPER_RESOLUTION_RESURRECTION
     float4 resurrectedGuide = tsrMovedResurrectedGuide.Load(int3(inside, 0));
@@ -185,7 +214,7 @@ void SuperResolutionRejectShadingCompute(uint3 id : SV_GroupThreadID, uint3 grou
     const float4 resurrected = float4(resurrectedGuide.rgb * resurrectedGuide.rgb, resurrectedGuide.a);
     const bool closer = RejectResurrectionCloser(thread, current, history, resurrected) &&
                         (maskBits & SUPER_RESOLUTION_MASK_RESURRECTION_OFFSCREEN) == 0u;
-    const RejectMeasurement resurrectedMeasured = RejectMeasure(thread, current, resurrected, 0.0);
+    const RejectMeasurement resurrectedMeasured = RejectMeasure(thread, current, resurrected, 0.0, 0.0);
     resurrects = closer && resurrectedMeasured.keep - measured.keep > RejectResurrectionGain;
     measured.keep = resurrects ? resurrectedMeasured.keep : measured.keep;
     measured.clampKeep = resurrects ? resurrectedMeasured.clampKeep : measured.clampKeep;
