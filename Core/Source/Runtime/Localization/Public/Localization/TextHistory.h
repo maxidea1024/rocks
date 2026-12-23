@@ -13,6 +13,7 @@
 // 잎 문구(빈 Text·Invariant·Localized·코드 문구)는 이 형식이 아니라 Text::TryGetPersistentForm의
 // 형태로 저장한다. 리플렉션 codec(wire Text)이 둘을 갈라 쓰므로, ROCKS_PROPERTY Text를 저장하는
 // 코드는 이 헤더를 직접 부르지 않아도 된다. 자기 형식을 쓰는 쪽(네트워크 복제 등)이 부른다.
+// 네트워크 상대가 보낸 이력은 ReadTextHistory가 아니라 Localization/ReceivedText.h로 읽는다.
 //
 // byte 문법(little-endian): 노드 = 표지 u8 + 내용. 1 Invariant(원문), 2 Localized(id high·low u64,
 // revision u64, 원문), 3 CodeLiteral(키 길이 u8 + 키, 저장 당시 원문), 4 Format(pattern 노드, 인자
@@ -56,8 +57,10 @@ ROCKS_LOCALIZATION_API Result<void> WriteTextHistory(const Text& text, Array<uin
 // CapacityExceeded다.
 ROCKS_LOCALIZATION_API Result<void> CheckTextHistory(Span<const uint8> bytes) noexcept;
 
-// bytes의 이력으로 Text를 만든다. bytes는 호출 동안만 빌린다. 믿을 수 없는 byte(세이브 파일·
-// 네트워크)를 넘겨도 된다 — 틀리면 오류이고 Fatal이 아니다.
+// bytes의 이력으로 Text를 만든다. bytes는 호출 동안만 빌린다. 믿을 수 없는 byte(손상된
+// 세이브 파일 등)를 넘겨도 된다 — 틀리면 오류이고 Fatal이 아니다. 네트워크에서 받은 byte는
+// ReadReceivedTextHistory(Localization/ReceivedText.h)로 읽는다: 이 함수는 없는 키를 알리므로
+// 상대가 지어낸 키가 로그와 알린 키 기록에 남는다.
 //
 // 코드 문구는 키로 지금 원문을 찾는다(Text::CodeLiteral과 같다). 그래서 저장한 뒤 코드에서
 // pattern의 인자를 바꿨으면 저장된 인자와 어긋날 수 있는데, 그대로 만든다: 값이 없는 자리는

@@ -12,7 +12,7 @@
 | LZ4 | 서식 규칙(하위 단계 LZ4a–LZ4d — 테이블 아래): CLDR 데이터 vendoring과 생성기, `CultureRules`(복수형·서수·숫자), `josa`, 번역문 범주 검사 | 10.1절 서식·CLDR·josa 행, 생성 테이블 크기 기록 |
 | LZ5 | 에셋·쿠킹: 메타데이터 Text(6.2절), 에셋 Text id 규칙(6.4절)과 인스펙터 Text 편집기, 이진 catalog와 쿠킹(7.6절), 언어별 에셋 판(6.5절), 에디터 미리보기 언어(8.4절) | 10.3절 메타데이터·에셋·쿠킹 행, 쿠킹 결정성, Tryout 미리보기 언어 확인 |
 | LZ6 | Sparks: `Loc` 꼴 변경과 컴파일 때 인자 대조(6.3절), 스크립트 수집 | Sparks 규칙별 양성·음성·golden |
-| LZ7 | 조합 이력(Format·Integer)의 저장·전송 형태(4.9절 "LZ7 구현 규칙"): LZ7a Localization `TextHistory.h`(쓰기·검사·읽기), LZ7b wire Text 형태 4 `Composed`와 리플렉션 codec(저장·세이브 게임·복제가 함께 씀) | 10장 조합 이력 두 행 |
+| LZ7 | 조합 이력(Format·Integer)의 저장·전송 형태(4.9절 "LZ7 구현 규칙"): LZ7a Localization `TextHistory.h`(쓰기·검사·읽기), LZ7b wire Text 형태 4 `Composed`와 리플렉션 codec(저장·세이브 게임이 씀 — 복제는 wire 형태만 함께 쓰고 받은 값은 LZ7c로 읽음), LZ7c 받은 문구 읽기 `ReceivedText.h`(빠진 키를 알리지 않음 — 네트워킹 NW5가 씀) | 10장 조합 이력 두 행 |
 
 LZ1b 측정(2026-12-04, Release, `Programs/TextBench`): intern한 리터럴 변환 약 10 ns·할당 0, 600개를 돌아가며 약 12 ns, 처음 보는 리터럴의 첫 변환 약 0.9 µs(리터럴마다 한 번), `Text::FromValue` 약 100 ns·할당 2, `Loc(...).Format({{"Count", n}})` 약 185 ns·할당 5, 그 해석까지 약 315 ns·할당 7, 보통 노드 `Clone` 약 35 ns. 컴파일 시간은 4.5절(`Loc` 1만 개 0.55초, 기준 0.14초).
 
@@ -211,6 +211,5 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 - 오른쪽에서 왼쪽 언어의 UI 배치 반전(UiToolkit)
 - 언어 태그의 여러 subtag 별칭·regular grandfathered(`zh-hakka` → `hak`)와 문자 체계·변이형 별칭(8.2절 — LZ3b는 한 subtag 언어 별칭과 지역 별칭만)
 - 앱 표시 이름·스토어 문구(플랫폼 패키징)
-- 네트워크에서 읽은 이력의 빠진 키 알림(4.9절 LZ7): 상대가 없는 키를 많이 담아 보내면 한 번만 알리는 기록(키 1024개)이 차서 진짜 빠진 키의 알림을 가린다. 네트워크 복제를 잇는 단계에서 기록하지 않는 읽기나 더 작은 노드 한도를 정한다
 - 조합 이력(4.9절 LZ7)의 JSON 표기(지금은 Unsupported — 사람이 고치는 조합 문구를 쓰는 곳이 생기면)
 - Rocks Strata 안 번역 패널(UE Localization Dashboard·Translation Editor 자리): 언어별 항목 테이블, 화면 미리보기 옆에서 번역, 문구가 보이는 화면 캡처를 번역자 문맥으로 첨부
