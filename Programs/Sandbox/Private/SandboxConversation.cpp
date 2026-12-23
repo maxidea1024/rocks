@@ -162,6 +162,17 @@ Result<void> SandboxConversation::Open(ObjectRegistry& objects, ObjectHandle sta
 
     screen_ = Move(made.Value());
     opened_ = true;
+    // 화면에 올리기 전에 내용을 채우므로 트리를 먼저 초기화한다(올릴 때 다시 하지 않는다).
+    {
+        auto screen =
+            objects.ResolveForWrite<ui::UserWidget>(objects.OwnerAccess(), screen_.Handle());
+        auto ready = screen ? screen.Value().Get().Value()->Initialize(objects)
+                            : Result<void>::Failure(screen.Error());
+        if (!ready) {
+            return ready;
+        }
+    }
+
     if (auto filled =
             kind_ == SandboxConversationKind::Dialogue ? StartDialogue(objects) : FillChat(objects);
         !filled) {

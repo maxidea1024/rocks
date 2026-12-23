@@ -32,6 +32,7 @@ namespace rocks::conversation_sample {
 // `[Info][ConversationSample]` 줄을 남긴다(Sandbox self-test가 읽는다).
 //
 // 사용 예(화면 스택에 올리기):
+//   (void)screen.Initialize(objects);    // 올리기 전에 채우려면 트리를 먼저 만든다
 //   (void)screen.Start(script);          // 대본 사본을 쥔다
 //   (void)stack.PushScreen(screen.Handle());
 //

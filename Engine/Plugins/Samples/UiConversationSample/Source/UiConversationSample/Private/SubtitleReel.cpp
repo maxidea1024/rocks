@@ -23,18 +23,19 @@ constexpr float HighPriority = 2.0f;
 
 // 0·1은 이어지는 두 줄, 2는 3에 밀려 일찍 사라지는 낮은 우선순위, 5는 3이 떠 있어 아예 뜨지 않는
 // 낮은 우선순위, 4는 2·3과 함께 보이는 다른 종류다.
-constexpr Cue ReelCues[] = {{Loc("ConversationSample.Reel.Dawn", "Mira: The gate opens at dawn."),
-                             0, 1500, SubtitleType::Subtitle, LowPriority},
-                            {Loc("ConversationSample.Reel.Bell", "Mira: Be there before the bell."),
-                             1500, 1500, SubtitleType::Subtitle, LowPriority},
-                            {Loc("ConversationSample.Reel.Crowd", "Crowd: Let us through!"), 3200,
-                             2600, SubtitleType::Subtitle, LowPriority},
-                            {Loc("ConversationSample.Reel.Halt", "Guard: Halt! Nobody passes."),
-                             4200, 1800, SubtitleType::Subtitle, HighPriority},
-                            {Loc("ConversationSample.Reel.Tolls", "[Bell tolls]"), 3700, 1500,
-                             SubtitleType::ClosedCaption, LowPriority},
-                            {Loc("ConversationSample.Reel.Please", "Crowd: Please!"), 4800, 600,
-                             SubtitleType::Subtitle, LowPriority}};
+constexpr Cue ReelCues[] = {
+    {Loc("UiConversationSample.Reel.Dawn", "Mira: The gate opens at dawn."), 0, 1500,
+     SubtitleType::Subtitle, LowPriority},
+    {Loc("UiConversationSample.Reel.Bell", "Mira: Be there before the bell."), 1500, 1500,
+     SubtitleType::Subtitle, LowPriority},
+    {Loc("UiConversationSample.Reel.Crowd", "Crowd: Let us through!"), 3200, 2600,
+     SubtitleType::Subtitle, LowPriority},
+    {Loc("UiConversationSample.Reel.Halt", "Guard: Halt! Nobody passes."), 4200, 1800,
+     SubtitleType::Subtitle, HighPriority},
+    {Loc("UiConversationSample.Reel.Tolls", "[Bell tolls]"), 3700, 1500,
+     SubtitleType::ClosedCaption, LowPriority},
+    {Loc("UiConversationSample.Reel.Please", "Crowd: Please!"), 4800, 600, SubtitleType::Subtitle,
+     LowPriority}};
 constexpr uint32 ReelCueCount = static_cast<uint32>(sizeof(ReelCues) / sizeof(ReelCues[0]));
 // 이 cue가 떴다가 사라지면 끝이다(가장 늦게 끝난다).
 constexpr uint32 LastCue = 3;

@@ -194,7 +194,8 @@ struct ScreenBench {
 
         tree.Value().Get().Value()->SetTextShaper(shaper.Value());
         app->SetRoot(stack);
-        return true;
+        // 시험은 화면을 올리기 전에 대화와 기록을 채운다.
+        return static_cast<bool>(widget.Value().Get().Value()->Initialize(*objects));
     }
 
     // 화면을 올리고 배치한다.

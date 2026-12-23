@@ -147,6 +147,47 @@ public:
     }
 };
 
+// 시험이 다루는 글자 위젯이다. 객체의 함수는 그 객체의 Borrow를 쥔 채 불러야 하므로(참조 배열을
+// 바꾸는 함수가 확인한다) `->`로 부르는 동안만 쥔다. 부름 사이에는 놓아 수집을 막지 않는다.
+class InlineText {
+public:
+    class Held {
+    public:
+        explicit Held(Borrow<RichTextBlockWidget>&& borrow) noexcept : borrow_(Move(borrow)) {
+        }
+
+        RichTextBlockWidget* operator->() noexcept {
+            return borrow_.Get().Value();
+        }
+
+    private:
+        Borrow<RichTextBlockWidget> borrow_;
+    };
+
+    InlineText() noexcept = default;
+
+    InlineText(ObjectRegistry& objects, ObjectHandle handle) noexcept
+        : objects_(&objects), handle_(handle) {
+    }
+
+    // 살아 있는 글자 위젯을 가리키는지다.
+    explicit operator bool() const noexcept {
+        return objects_ != nullptr &&
+               objects_->Resolve<RichTextBlockWidget>(objects_->OwnerAccess(), handle_);
+    }
+
+    // 살아 있을 때만 부른다.
+    Held operator->() const noexcept {
+        auto borrow =
+            objects_->ResolveForWrite<RichTextBlockWidget>(objects_->OwnerAccess(), handle_);
+        return Held(Move(borrow.Value()));
+    }
+
+private:
+    ObjectRegistry* objects_ = nullptr;
+    ObjectHandle handle_;
+};
+
 // 시험 화면과 시험 클래스 등록이다.
 struct InlineBench {
     bool Build(uint32 seed, StringView markup) noexcept {
@@ -164,15 +205,13 @@ struct InlineBench {
         return *rich.objects;
     }
 
-    RichTextBlockWidget* Text() noexcept {
-        auto widget =
-            Objects().ResolveForWrite<RichTextBlockWidget>(Objects().OwnerAccess(), rich.handle);
-        return widget ? widget.Value().Get().Value() : nullptr;
+    InlineText Text() noexcept {
+        return InlineText(Objects(), rich.handle);
     }
 
     ProbeDecorator* Decorator() noexcept {
-        const RichTextBlockWidget* text = Text();
-        if (text == nullptr) {
+        const InlineText text = Text();
+        if (!text) {
             return nullptr;
         }
 
@@ -206,7 +245,7 @@ TEST(UiWidget_RichTextInlineWidgetFollowsTheMarkup) {
     ObjectRegistry& objects = bench.Objects();
     const auto access = objects.OwnerAccess();
     ObjectAccessScope scope(access);
-    RichTextBlockWidget* text = bench.Text();
+    const InlineText text = bench.Text();
     REQUIRE(text);
     REQUIRE(text->SetDecoratorClasses(ProbeClasses));
     Application app(bench.rich.allocator);
@@ -276,7 +315,7 @@ TEST(UiWidget_RichTextInlineWidgetSurvivesAFailedRebuild) {
     ObjectRegistry& objects = bench.Objects();
     const auto access = objects.OwnerAccess();
     ObjectAccessScope scope(access);
-    RichTextBlockWidget* text = bench.Text();
+    const InlineText text = bench.Text();
     REQUIRE(text);
     REQUIRE(text->SetDecoratorClasses(ProbeClasses));
     Application app(bench.rich.allocator);
@@ -328,7 +367,7 @@ TEST(UiWidget_RichTextInlineWidgetToolTipCopyAndDroppedTree) {
     ObjectRegistry& objects = bench.Objects();
     const auto access = objects.OwnerAccess();
     ObjectAccessScope scope(access);
-    RichTextBlockWidget* text = bench.Text();
+    const InlineText text = bench.Text();
     REQUIRE(text);
     REQUIRE(text->SetDecoratorClasses(ProbeClasses));
     Application app(bench.rich.allocator);
@@ -381,7 +420,7 @@ TEST(UiWidget_RichTextInlineWidgetLetsPointersThrough) {
     REQUIRE(bench.Build(24, "ab<probe/>c"));
     ObjectRegistry& objects = bench.Objects();
     ObjectAccessScope scope(objects.OwnerAccess());
-    RichTextBlockWidget* text = bench.Text();
+    const InlineText text = bench.Text();
     REQUIRE(text);
     REQUIRE(text->SetDecoratorClasses(ProbeClasses));
     Allocator& allocator = bench.rich.allocator;
@@ -410,7 +449,7 @@ TEST(UiWidget_RichTextInlineWidgetTeardownMayRebuild) {
     REQUIRE(bench.Build(25, "a<probe/>b"));
     ObjectRegistry& objects = bench.Objects();
     ObjectAccessScope scope(objects.OwnerAccess());
-    RichTextBlockWidget* text = bench.Text();
+    const InlineText text = bench.Text();
     REQUIRE(text);
     const ClassRef<RichTextBlockDecorator> classes[] = {
         ClassRef<RichTextBlockDecorator>(ObjectTypeIdOf<ProbeDecorator>()),
@@ -452,7 +491,7 @@ TEST(UiWidget_RichTextInlineWidgetDroppedBeforeAttachIsReleased) {
     REQUIRE(bench.Build(26, "a<probe/>b"));
     ObjectRegistry& objects = bench.Objects();
     ObjectAccessScope scope(objects.OwnerAccess());
-    RichTextBlockWidget* text = bench.Text();
+    const InlineText text = bench.Text();
     REQUIRE(text);
     REQUIRE(text->SetDecoratorClasses(ProbeClasses));
     InlineProbe::totalDestructs = 0;
@@ -484,7 +523,7 @@ TEST(UiWidget_RichTextDecoratorClassOrderAndSkips) {
     REQUIRE(bench.Build(23, "<probe>a</>"));
     ObjectRegistry& objects = bench.Objects();
     ObjectAccessScope scope(objects.OwnerAccess());
-    RichTextBlockWidget* text = bench.Text();
+    const InlineText text = bench.Text();
     REQUIRE(text);
     using Decorator = ClassRef<RichTextBlockDecorator>;
     const Decorator redFirst[] = {

@@ -4,25 +4,25 @@
   "culture": "en",
   "domain": "UiConversationSample",
   "texts": {
-    "ConversationSample.Chat.You": {
+    "UiConversationSample.Chat.You": {
       "source": "You"
     },
-    "ConversationSample.Reel.Bell": {
+    "UiConversationSample.Reel.Bell": {
       "source": "Mira: Be there before the bell."
     },
-    "ConversationSample.Reel.Crowd": {
+    "UiConversationSample.Reel.Crowd": {
       "source": "Crowd: Let us through!"
     },
-    "ConversationSample.Reel.Dawn": {
+    "UiConversationSample.Reel.Dawn": {
       "source": "Mira: The gate opens at dawn."
     },
-    "ConversationSample.Reel.Halt": {
+    "UiConversationSample.Reel.Halt": {
       "source": "Guard: Halt! Nobody passes."
     },
-    "ConversationSample.Reel.Please": {
+    "UiConversationSample.Reel.Please": {
       "source": "Crowd: Please!"
     },
-    "ConversationSample.Reel.Tolls": {
+    "UiConversationSample.Reel.Tolls": {
       "source": "[Bell tolls]"
     }
   }

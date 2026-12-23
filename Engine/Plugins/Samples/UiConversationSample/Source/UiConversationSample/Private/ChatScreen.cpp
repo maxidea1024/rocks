@@ -196,7 +196,7 @@ bool ChatScreen::Send() noexcept {
         }
 
         // 줄이 글자의 사본을 가지므로 이 뒤에 입력란을 비운다.
-        if (auto added = AddMessage(Loc("ConversationSample.Chat.You", "You"), message); !added) {
+        if (auto added = AddMessage(Loc("UiConversationSample.Chat.You", "You"), message); !added) {
             Log::Error(LogChat, "The message could not be added ({Error})", added.Error());
             return false;
         }

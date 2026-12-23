@@ -18,7 +18,7 @@ namespace rocks::conversation_sample {
 // 여닫음과 보냄마다 `[Info][ConversationSample]` 줄을 남긴다(글자 내용은 남기지 않는다 — Sandbox
 // self-test가 읽는다).
 //
-// 사용 예(받은 줄 더하기):
+// 사용 예(받은 줄 더하기 — 화면에 올리기 전이면 Initialize를 먼저 부른다):
 //   (void)chat.AddMessage(Text::FromValue("Mira"), "Meet me at the gate.");
 //
 // 스레드: 게임 lane(창 스레드)이다.

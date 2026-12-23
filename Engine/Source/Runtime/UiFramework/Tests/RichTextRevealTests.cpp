@@ -17,6 +17,8 @@ namespace {
 constexpr Vec2 RevealTestViewport{200, 60};
 constexpr Vec2 RevealTestLinkSecondLetter{18, 5};
 constexpr usize RevealTestClusters = 7;
+// 글자 여섯 개의 폭이다(버튼 폭은 여백까지 버튼이 정한다).
+constexpr float RevealTestLetters = 30;
 
 // <box/>를 고정 크기 버튼으로 바꾼다(마지막 버튼을 기억한다).
 class RevealBoxDecorator final : public RichTextDecorator {
@@ -87,7 +89,7 @@ TEST(UiFramework_RichTextRevealHidesLinksAndObjects) {
     REQUIRE(rich.ClusterCount() == RevealTestClusters && !rich.RevealedClusters());
     // 첫 측정부터 인라인 Element 폭이 들어 있다.
     const Vec2 size = rich.GetDesiredSize();
-    CHECK(size.x == 40);
+    CHECK(size.x == RevealTestLetters + bench.boxes->button->GetDesiredSize().x);
     const usize lines = rich.Label()->Layout().Lines().Size();
     String full(bench.allocator);
     REQUIRE(full.TryAssign(rich.DefaultAccessibleText().SourcePattern()));
