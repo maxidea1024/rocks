@@ -113,7 +113,7 @@ TEST(ExtensionEvent_ActorHandlersHearEveryReceiver) {
     const ObjectHandle plain = game.Spawn<Actor>();
     REQUIRE(!plain.IsNull() && extensions.AddReceiver(world, plain));
     CHECK(trace.Took("eA"));
-    CHECK(game.Describes("  rocks::Actor: 1 handlers\n") && game.Describes(" rocks::Actor:\n"));
+    CHECK(game.Describes("  Actor: 1 handlers\n") && game.Describes(" Actor:\n"));
     CHECK(extensions.SendExtensionEvent(world, plain, ExtensionActorReady.Id()).IsOk());
     CHECK(trace.Took("e!"));
     CHECK(extensions.RemoveReceiver(world, plain).IsOk());
@@ -122,6 +122,8 @@ TEST(ExtensionEvent_ActorHandlersHearEveryReceiver) {
     const auto refused =
         extensions.AddComponentRequest(ObjectTypeIdOf<Actor>(), ObjectTypeIdOf<Part>());
     CHECK(!refused && refused.Error() == ErrorCode::InvalidArgument);
+    // 여기서 그만두게 하므로 OnDestroy는 그만두지 않는다.
+    HeroActor::forgetsToRemove = true;
     CHECK(extensions.RemoveReceiver(world, squire).IsOk());
     CHECK(trace.Took("hReR"));
     every.Reset();

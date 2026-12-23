@@ -33,10 +33,17 @@ struct Counts {
     uint32 checks = 0;
 };
 
-// 상태 넷의 줄이다. 참여자보다 오래 산다.
+// 상태 넷의 줄이다. 참여자보다 오래 살도록 게임보다 먼저 둔다.
 struct Chain {
-    tags::TagId states[4] = {InitTestOne.Id(), InitTestTwo.Id(), InitTestThree.Id(),
-                             InitTestFour.Id()};
+    // 태그 번호는 게임이 시작하며 정해지므로 그 뒤에 부른다.
+    void Read() noexcept {
+        states[0] = InitTestOne.Id();
+        states[1] = InitTestTwo.Id();
+        states[2] = InitTestThree.Id();
+        states[3] = InitTestFour.Id();
+    }
+
+    tags::TagId states[4];
 };
 
 // 아직 깨어나지 않은 actor에 참여자를 붙인다.
@@ -79,9 +86,10 @@ TEST(InitState_ParticipantsFinishInEveryOrder) {
                                      {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
     for (const auto& order : Orders) {
         ExtensionLogs logs;
-        const Chain chain;
+        Chain chain;
         InitGame game;
         REQUIRE(game.Begin());
+        chain.Read();
         const tags::TagId two = InitTestTwo.Id();
         const tags::TagId three = InitTestThree.Id();
         const tags::TagId four = InitTestFour.Id();
@@ -122,9 +130,10 @@ TEST(InitState_ParticipantsFinishInEveryOrder) {
 // 감시하지 않는 참여자는 다른 참여자가 밀어 줄 때 나아간다. 서로 밀어도 끝없이 돌지 않는다.
 TEST(InitState_ParticipantsPushEachOther) {
     ExtensionLogs logs;
-    const Chain chain;
+    Chain chain;
     InitGame game;
     REQUIRE(game.Begin());
+    chain.Read();
     const InitWait waits[] = {{InitTestThree.Id(), game.b, InitTestTwo.Id()}};
     Setup waiting;
     waiting.feature = game.a;
@@ -166,9 +175,10 @@ TEST(InitState_ParticipantsPushEachOther) {
 // 본다.
 TEST(InitState_PushesReachWaitingChains) {
     ExtensionLogs logs;
-    const Chain chain;
+    Chain chain;
     InitGame game;
     REQUIRE(game.Begin());
+    chain.Read();
     const InitWait waitsB[] = {{InitTestTwo.Id(), game.c, InitTestTwo.Id()}};
     const InitWait waitsC[] = {{InitTestTwo.Id(), game.a, InitTestTwo.Id()}};
     Setup setups[3];
@@ -195,9 +205,10 @@ TEST(InitState_PushesReachWaitingChains) {
 // 사라지기로 한 참여자는 기다리던 것이 와도 넘어가는 일을 하지 않는다.
 TEST(InitState_LeavingParticipantsStayStill) {
     ExtensionLogs logs;
-    const Chain chain;
+    Chain chain;
     InitGame game;
     REQUIRE(game.Begin());
+    chain.Read();
     const InitWait waits[] = {{InitTestThree.Id(), game.b, InitTestTwo.Id()}};
     Setup setup;
     setup.feature = game.a;
@@ -226,7 +237,7 @@ TEST(InitState_UnknownStatesStopBeforeTheWork) {
     ExtensionLogs logs;
     InitGame game;
     REQUIRE(game.Begin());
-    const Chain chain;
+    Chain chain;
     const tags::TagId states[] = {InitTestOne.Id(), InitTestStranger.Id(), InitTestTwo.Id()};
     World& world = game.Current();
     auto actor = world.SpawnActorDeferred(ObjectTypeIdOf<RockActor>());
@@ -258,6 +269,7 @@ TEST(InitState_WatchesChangeInsideTheirFirstCall) {
         ExtensionLogs logs;
         InitGame game;
         REQUIRE(game.Begin());
+        chain.Read();
         World& world = game.Current();
         const ObjectHandle rock = game.Spawn<RockActor>();
         REQUIRE(game.Change(rock, game.b, InitTestOne.Id()));
@@ -298,9 +310,10 @@ TEST(InitState_ParticipantsMayLeaveWhileChanging) {
     for (const Case& item : cases) {
         ExtensionLogs logs;
         StateTrace trace;
-        const Chain chain;
+        Chain chain;
         InitGame game;
         REQUIRE(game.Begin());
+        chain.Read();
         InitStateWatchHandle onClass =
             game.WatchClass(ObjectTypeIdOf<RockActor>(), {}, {}, game.Record('c', trace));
         Setup setup;
@@ -326,9 +339,10 @@ TEST(InitState_ParticipantsMayLeaveWhileChanging) {
 // 참여를 풀지 않고 사라진 컴포넌트는 상태를 남기지만 다시 불리지 않는다.
 TEST(InitState_ForgottenParticipantsAreNotCalled) {
     ExtensionLogs logs;
-    const Chain chain;
+    Chain chain;
     InitGame game;
     REQUIRE(game.Begin());
+    chain.Read();
     Setup setup;
     setup.feature = game.a;
     setup.forgetsToUnregister = true;
@@ -356,9 +370,10 @@ TEST(InitState_ForgottenParticipantsAreNotCalled) {
 TEST(InitState_ActorsParticipateThemselves) {
     ExtensionLogs logs;
     StateTrace trace;
-    const Chain chain;
+    Chain chain;
     InitGame game;
     REQUIRE(game.Begin());
+    chain.Read();
     World& world = game.Current();
     ActorExtensionSubsystem& extensions = game.Extensions();
     auto spawned = world.SpawnActorDeferred(ObjectTypeIdOf<TestInitActor>());
@@ -394,9 +409,10 @@ TEST(InitState_ActorsParticipateThemselves) {
 // 확장을 받지 않는 World의 참여자는 아무 일도 없이 지낸다.
 TEST(InitState_PreviewWorldsDoNotTrackStates) {
     ExtensionLogs logs;
-    const Chain chain;
+    Chain chain;
     InitGame game;
     REQUIRE(game.Begin());
+    chain.Read();
     REQUIRE(game.OpenAnotherWorld(WorldKind::Preview));
     World& preview = game.Current();
     ActorExtensionSubsystem& extensions = game.Extensions();

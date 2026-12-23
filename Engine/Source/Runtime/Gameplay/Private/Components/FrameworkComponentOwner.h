@@ -22,11 +22,13 @@ Result<void> CheckFrameworkOwner(const Component& component, StringView ownerNam
     }
 
     const TypeLease type = component.GetType();
+    const TypeSchema& schema = type.Schema();
+    const Span<const char> name = schema.toolName.Size() != 0 ? schema.toolName : schema.name;
     Log::Error(LogGameplay,
                "{Type} (object #{Slot}) belongs on a {Owner}, but actor #{Actor} is not one; the "
                "component was not registered",
-               StringView(type.Schema().toolName.Data(), type.Schema().toolName.Size()),
-               component.Handle().slot, ownerName, owner.slot);
+               StringView(name.Data(), name.Size()), component.Handle().slot, ownerName,
+               owner.slot);
     return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 

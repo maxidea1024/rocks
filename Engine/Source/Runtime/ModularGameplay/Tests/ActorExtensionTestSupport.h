@@ -153,6 +153,8 @@ struct ExtensionLogs {
     SystemAllocator allocator;
     ExtensionLogSink sink;
     LogSystem logs;
+    // 설치하면 앞에서 버린 기록 수를 바로 알리므로 먼저 시작한다.
+    bool started;
     LogInstallScope installed;
 };
 

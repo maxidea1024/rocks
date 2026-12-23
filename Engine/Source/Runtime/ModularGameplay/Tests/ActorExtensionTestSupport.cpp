@@ -95,10 +95,17 @@ Result<void> ExtensionLogSink::Write(const LogEvent& event) noexcept {
     return Result<void>::Success();
 }
 
-ExtensionLogs::ExtensionLogs() noexcept : logs(allocator, ExtensionLogConfig()), installed(logs) {
-    if (!logs.Start() || !logs.AddSink(sink)) {
+ExtensionLogs::ExtensionLogs() noexcept
+    : logs(allocator, ExtensionLogConfig()), started(logs.Start() && logs.AddSink(sink)),
+      installed(logs) {
+    if (!started) {
         platform::Fatal("Manual log system did not start");
     }
+
+    // 앞 시험에서 버린 기록의 알림은 세지 않는다.
+    (void)logs.Pump();
+    sink.errors = 0;
+    sink.warnings = 0;
 }
 
 bool ExtensionLogs::Took(uint32 errors, uint32 warnings) noexcept {

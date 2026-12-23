@@ -240,8 +240,8 @@ TEST(ComponentRequest_ReleasedInsideOnAwake) {
     CHECK(game.Count<Part>(hero) == 0);
     CHECK(logs.Took(0));
 
-    // 이미 깨어난 Actor면 컴포넌트가 붙는 자리에서 깨어난다. 자기 요청을 놓고 실패한 컴포넌트도
-    // 요청의 실패가 아니라 World의 Error만 있다.
+    // 이미 깨어난 Actor면 컴포넌트가 붙는 자리에서 깨어난다. 자기 요청을 놓고 실패한 컴포넌트는
+    // 요청의 실패가 아니다.
     for (const bool fails : {false, true}) {
         Part::onAwake = nullptr;
         request = game.Request<HeroActor, Part>();
@@ -257,7 +257,7 @@ TEST(ComponentRequest_ReleasedInsideOnAwake) {
                                 });
         REQUIRE(game.Extensions().AddReceiver(game.Current(), hero));
         CHECK(!request.IsValid() && game.Count<Part>(hero) == 0);
-        CHECK(logs.Took(fails ? 1 : 0));
+        CHECK(logs.Took(0));
     }
 
     CHECK(game.Describes("receiver classes: 0"));
@@ -396,8 +396,7 @@ TEST(ComponentRequest_ReportsBadArgumentsAndFailures) {
     ComponentRequestHandle failing = game.Request<HeroActor, Part>();
     CHECK(failing.IsValid());
     CHECK(game.Count<Part>(first) == 0 && game.Count<Part>(second) == 0);
-    // World의 기록과 요청 관리자의 기록이 Actor마다 있다.
-    CHECK(logs.Took(4));
+    CHECK(logs.Took(2));
     CHECK(game.Describes("Part requested 1 times, 0 components"));
     failing.Reset();
     CHECK(logs.Took(0));

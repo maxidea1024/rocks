@@ -255,7 +255,8 @@ Result<void> ActorExtensionState::AppendTypeName(StringBuilderBase& text,
         return text.TryAppendFormat("{} (not registered)", type);
     }
 
-    const auto& name = lease.Value().Schema().toolName;
+    const TypeSchema& schema = lease.Value().Schema();
+    const Span<const char> name = schema.toolName.Size() != 0 ? schema.toolName : schema.name;
     return text.TryAppend(StringView(name.Data(), name.Size()));
 }
 

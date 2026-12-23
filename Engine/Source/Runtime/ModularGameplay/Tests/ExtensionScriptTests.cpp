@@ -150,7 +150,7 @@ class Watcher : Actor {
     var Departures: int32 = 0;
     var Pings: int32 = 0;
 
-    on Source.InitStateChanged(actor: Actor?, feature: string, implementer: Object?, state: Tag?) {
+    on Source.InitStateChanged(actor: Actor?, feature: string, _: Object?, state: Tag?) {
         if (actor == Target && feature == "A" && state == Tag("Test.InitState.Two")) {
             Twos = Twos + 1;
         } else {
