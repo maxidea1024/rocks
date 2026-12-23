@@ -34,7 +34,7 @@ public:
         Delegate<void()> execute{};
         // 있으면 하위 메뉴 항목이다(그 메뉴를 만드는 factory).
         MenuFactory subMenu{};
-        // 아이콘 칸 그림(체크 표시가 없을 때)이다.
+        // 아이콘 칸 그림이다. 체크 표시가 있으면 그 옆에 칸을 하나 더 둔다.
         VectorImageKey icon{};
         // 아이콘 위 겹침 그림과 색이다(MenuAction::overlayIcon — 비면 없음).
         VectorImageKey overlayIcon{};
@@ -88,6 +88,8 @@ protected:
     void OnActivated() noexcept override;
 
 private:
+    // 체크 표시와 아이콘을 함께 보이는 항목인지다(칸이 둘이다).
+    bool HasBothColumns() const noexcept;
     float IconColumnWidth() const noexcept;
     float TrailingWidth() const noexcept;
     float ContentOffsetY() const noexcept;

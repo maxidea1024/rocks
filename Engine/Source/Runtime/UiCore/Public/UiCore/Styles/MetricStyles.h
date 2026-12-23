@@ -418,6 +418,18 @@ inline constexpr MetricKey<float> VectorInputAxisBarTextGapMetric{
 inline constexpr MetricKey<float> CurveKeyFieldsSpacingMetric{
     "CurveKeyFields.Spacing", 58, MetricOwner::EditorStyle,
     [](const StyleMetrics& m) noexcept { return m.spacing.small; }};
+// 분포 값 칸의 방식 단추와 값, 이름과 값 사이다(Docs/Design/UiToolkit 53.12.7절 — UE 5).
+inline constexpr MetricKey<float> DistributionLabelGapMetric{
+    "DistributionValueBox.LabelGap", 59, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.small; }};
+// 한 줄에 놓인 최소와 최대 사이다(UE 10).
+inline constexpr MetricKey<float> DistributionEndGapMetric{
+    "DistributionValueBox.EndGap", 60, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.medium; }};
+// 최소 줄과 최대 줄, 곡선 미리보기 사이다(UE 3).
+inline constexpr MetricKey<float> DistributionRowGapMetric{
+    "DistributionValueBox.RowGap", 61, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.xSmall; }};
 inline constexpr MetricKey<Vec4> PropertyGridValuePaddingMetric{
     "PropertyGrid.ValuePadding", 26, MetricOwner::EditorStyle, [](const StyleMetrics& m) noexcept {
         return Vec4{m.spacing.large, 0.0f, m.spacing.xxSmall, 0.0f};
@@ -511,6 +523,10 @@ inline constexpr const MetricKey<float>* FloatMetricKeyTable[] = {
     &VectorInputAxisBarTextGapMetric,
     // UH7c 곡선 키 칸.
     &CurveKeyFieldsSpacingMetric,
+    // UH7e 분포 값 칸.
+    &DistributionLabelGapMetric,
+    &DistributionEndGapMetric,
+    &DistributionRowGapMetric,
 };
 inline constexpr const MetricKey<Vec4>* MarginMetricKeyTable[] = {
     &MenuLabelPaddingMetric,
