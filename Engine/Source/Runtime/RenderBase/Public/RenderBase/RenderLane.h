@@ -442,9 +442,9 @@ public:
     // 2단계: 모든 프레임 slot의 lane 처리와 GPU 완료를 기다린다(펌프하며).
     Result<void> WaitFramesIdle() noexcept;
 
-    // 3단계(반복): 게시된 Retire를 모두 lane에서 처리하고 그 GPU 완료·회수를 기다린다. 이번
-    // 호출에서 끝난 Retire 수를 돌려준다. 호출자는 최종 GC와 이 함수를 반환값과 GC 회수가 모두 0이
-    // 될 때까지 반복한다(closure).
+    // 3단계(반복): 게시된 Retire를 모두 lane에서 처리하고 그 GPU 완료·회수를 기다린다. 지난
+    // 호출 뒤에 끝난 Retire 수를 돌려준다(이 호출 전에 lane이 먼저 끝낸 것도 센다). 호출자는 최종
+    // GC와 이 함수를 반환값과 GC 회수가 모두 0이 될 때까지 반복한다(closure).
     Result<uint64> DrainRetires() noexcept;
 
     // 4·5단계와 closure 확인: processor.OnLaneStop(내장 자원·스왑체인 Retire), 장치 WaitIdle·회수를
@@ -581,6 +581,8 @@ private:
     // 등록했지만 아직 끝나지 않은 장치 fence 통지 수다. Stop은 0이 될 때까지 기다린다.
     uint64 outstandingNotifies_ = 0;
     usize closeDevicePending_ = 0;
+    // 지난 DrainRetires가 돌려준 뒤의 retiresCompleted다.
+    uint64 retiresDrained_ = 0;
     RenderLaneStats stats_;
     ErrorCode failure_ = ErrorCode::None;
     ErrorCode startupError_ = ErrorCode::None;

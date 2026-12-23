@@ -996,6 +996,9 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     // 제출한다(Docs/Design/UiToolkit 41.18절).
     const uint64 textureContent = renderer_.TextureContentRevision();
     repaint = DrawsChangedTexture(host) || repaint;
+    // 창 전체 색을 바꾸는 설정(색각 보정)이 바뀌면 목록이 같아도 다시 제출한다.
+    const uint64 outputRevision = renderer_.OutputRevision();
+    repaint = repaint || outputRevision != host.outputRevisionSeen_;
     host.stats_.Mark(FrameStage::Batch);
     host.stats_.EndFrame(host.statsIndex_);
     if (frameSamples_) {
@@ -1030,6 +1033,7 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     host.presentedIconsRevision_ = icons_.Revision();
     host.fontSerialPainted_ = fontCommitSerial_;
     host.textureContentSeen_ = textureContent;
+    host.outputRevisionSeen_ = outputRevision;
     return Result<bool>::Success(true);
 }
 

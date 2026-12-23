@@ -1,0 +1,110 @@
+// 반투명 조명 볼륨 debug 출력 CS다(엔진 셰이더 타입 TranslucencyLightingVolumeDebugCompute — Docs/Design/Renderer 52.12절
+// TLV7b2, UE DebugTranslucencyLightingVolumeCS). 스레드 0이 두 볼륨 상자와 수를 셰이더 print로 쓰고, 표지된 voxel마다
+// 상자를 그린다. 표지가 없으면 C++이 group 하나만 돌린다.
+//
+// root 상수 TranslucencyLightingVolumeDebugRoot(C++ TranslucencyLightingVolumeDebugConstants):
+//   - debugMinInner·debugMinOuter: (cascade translated min, voxel 크기 cm),
+//   - debugControl: (Dim, 표지 있음 0·1, 0, 0).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucencyLightingVolumeDebugConstants.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucencyLightingVolumeDebugParameters.rsh"
+
+#define DEBUG_PRINT_ENTRIES debugPrintEntries
+#include "/Engine/Private/Debug/ShaderDebugPrint.rsh"
+
+// 글자를 쓰는 자리(출력 사각형 픽셀 — UE (50, 50))다.
+static const uint2 DebugTextPixel = uint2(50, 50);
+static const float4 DebugInnerColor = float4(0.0, 1.0, 0.0, 1.0);
+static const float4 DebugOuterColor = float4(1.0, 1.0, 0.0, 1.0);
+static const float4 DebugBackgroundColor = float4(0.0, 0.0, 0.0, 0.25);
+// 백분율의 폭·소수 자리다(UE 4, 1).
+static const uint DebugPercentDigits = 4u;
+static const uint DebugPercentDecimals = 1u;
+
+// 글자 표(작은 끝 ASCII 네 글자씩)다.
+// "Translucency Lighting Volume"
+static const uint DebugTitleText[7] = {0x6E617254u, 0x63756C73u, 0x79636E65u, 0x67694C20u,
+                                       0x6E697468u, 0x6F562067u, 0x656D756Cu};
+// "- Cascade 0:"
+static const uint DebugCascadeInnerText[3] = {0x6143202Du, 0x64616373u, 0x3A302065u};
+// "- Cascade 1:"
+static const uint DebugCascadeOuterText[3] = {0x6143202Du, 0x64616373u, 0x3A312065u};
+// "    - Size = "
+static const uint DebugSizeText[4] = {0x20202020u, 0x6953202Du, 0x3D20657Au, 0x00000020u};
+// "    - # Visible Voxels = "
+static const uint DebugVisibleText[7] = {0x20202020u, 0x2023202Du, 0x69736956u, 0x20656C62u,
+                                         0x65786F56u, 0x3D20736Cu, 0x00000020u};
+// "    - # Marked Voxels  = "
+static const uint DebugMarkedText[7] = {0x20202020u, 0x2023202Du, 0x6B72614Du, 0x56206465u,
+                                        0x6C65786Fu, 0x3D202073u, 0x00000020u};
+// " / ", " (", "%)"
+static const uint DebugSlashText[1] = {0x00202F20u};
+static const uint DebugOpenText[1] = {0x00002820u};
+static const uint DebugCloseText[1] = {0x00002925u};
+
+// "수 / 전체 (백분율%)"를 쓴다.
+void DebugPrintVoxelCount(inout DebugPrintContext print, uint count, uint total) {
+    DebugPrintUint(print, count, DebugPrintYellow);
+    DEBUG_PRINT_TEXT(print, DebugSlashText, 3u, DebugPrintYellow);
+    DebugPrintUint(print, total, DebugPrintYellow);
+    DEBUG_PRINT_TEXT(print, DebugOpenText, 2u, DebugPrintYellow);
+    DebugPrintFloat(print, float(count) * 100.0 / float(total), DebugPrintYellow, DebugPercentDigits,
+                    DebugPercentDecimals);
+    DEBUG_PRINT_TEXT(print, DebugCloseText, 2u, DebugPrintYellow);
+}
+
+// 한 cascade의 크기·보이는 voxel·표지된 voxel 줄이다.
+void DebugPrintCascade(inout DebugPrintContext print, float size, uint visible, uint marked, uint total) {
+    DEBUG_PRINT_TEXT(print, DebugSizeText, 13u, DebugPrintWhite);
+    DebugPrintFloat3(print, float3(size, size, size), DebugPrintYellow);
+    DebugPrintNewline(print);
+    DEBUG_PRINT_TEXT(print, DebugVisibleText, 25u, DebugPrintWhite);
+    DebugPrintVoxelCount(print, visible, total);
+    DebugPrintNewline(print);
+    DEBUG_PRINT_TEXT(print, DebugMarkedText, 25u, DebugPrintWhite);
+    DebugPrintVoxelCount(print, marked, total);
+}
+
+void DebugDrawVoxel(DebugPrintContext print, float4 volumeMin, uint3 coord, float4 color) {
+    const float3 voxelMin = volumeMin.xyz + float3(coord) * volumeMin.w;
+    DebugPrintBox(print, voxelMin, voxelMin + volumeMin.w, color);
+}
+
+[numthreads(4, 4, 4)]
+void TranslucencyLightingVolumeDebugCompute(uint3 coord : SV_DispatchThreadID) {
+    const float4 minInner = TranslucencyLightingVolumeDebugRoot.debugMinInner;
+    const float4 minOuter = TranslucencyLightingVolumeDebugRoot.debugMinOuter;
+    const uint dim = TranslucencyLightingVolumeDebugRoot.debugControl.x;
+    const bool marked = TranslucencyLightingVolumeDebugRoot.debugControl.y != 0u;
+    if (all(coord == 0u)) {
+        DebugPrintContext print = InitDebugPrint(true, DebugTextPixel);
+        const float sizeInner = float(dim) * minInner.w;
+        const float sizeOuter = float(dim) * minOuter.w;
+        DebugPrintBox(print, minInner.xyz, minInner.xyz + sizeInner, DebugInnerColor);
+        DebugPrintBox(print, minOuter.xyz, minOuter.xyz + sizeOuter, DebugOuterColor);
+
+        const uint total = dim * dim * dim;
+        DEBUG_PRINT_TEXT(print, DebugTitleText, 28u, DebugPrintWhite);
+        DebugPrintNewline(print);
+        DEBUG_PRINT_TEXT(print, DebugCascadeInnerText, 12u, DebugPrintWhite);
+        DebugPrintNewline(print);
+        DebugPrintCascade(print, sizeInner, debugVisibleCounts.Load(0u), debugVoxelsInner.Load(0u), total);
+        DebugPrintNewline(print);
+        DEBUG_PRINT_TEXT(print, DebugCascadeOuterText, 12u, DebugPrintWhite);
+        DebugPrintNewline(print);
+        DebugPrintCascade(print, sizeOuter, debugVisibleCounts.Load(4u), debugVoxelsOuter.Load(0u), total);
+        DebugPrintTextBackground(print, DebugBackgroundColor);
+    }
+
+    if (marked && all(coord < uint3(dim, dim, dim))) {
+        const DebugPrintContext print = InitDebugPrint(true, DebugTextPixel);
+        const int4 texel = int4(int3(coord), 0);
+        if (debugMarksInner.Load(texel) != 0u) {
+            DebugDrawVoxel(print, minInner, coord, DebugInnerColor);
+        }
+
+        if (debugMarksOuter.Load(texel) != 0u) {
+            DebugDrawVoxel(print, minOuter, coord, DebugOuterColor);
+        }
+    }
+}

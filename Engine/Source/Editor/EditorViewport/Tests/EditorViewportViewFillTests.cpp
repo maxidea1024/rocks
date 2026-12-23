@@ -61,6 +61,7 @@ TEST(EditorViewport_FillPerspective) {
     CHECK(view.frameIndex == 7u);
     CHECK(view.cut);
     CHECK(view.viewMode == render::RenderViewMode::Lit);
+    CHECK(!view.fixedExposure);
 
     // 화각을 바꾸면 라디안으로 옮긴다. 게임 view로도 채울 수 있다. 보기 모드를 싣는다.
     EditorViewportCamera narrow;
@@ -74,6 +75,27 @@ TEST(EditorViewport_FillPerspective) {
     CHECK(!view.editorView);
     CHECK(!view.cut);
     CHECK(view.viewMode == render::RenderViewMode::DetailLighting);
+}
+
+// 노출 덮어쓰기는 편집 view에만 실린다(렌더러 51.4.6절 PP1f5).
+TEST(EditorViewport_FillExposure) {
+    const EditorViewportCamera camera;
+    render::ViewDesc view;
+    EditorViewportViewInput input = SampleInput();
+    input.exposure = {.fixed = true, .ev100 = 8.5f};
+    REQUIRE(FillEditorViewportView(camera, input, view));
+    CHECK(view.fixedExposure);
+    CHECK(view.fixedExposureEv100 == 8.5f);
+
+    // 게임 view와 게임 설정은 고정하지 않는다(앞 값이 남지 않는다).
+    input.editorView = false;
+    REQUIRE(FillEditorViewportView(camera, input, view));
+    CHECK(!view.fixedExposure);
+    input.editorView = true;
+    input.exposure.fixed = false;
+    view.fixedExposure = true;
+    REQUIRE(FillEditorViewportView(camera, input, view));
+    CHECK(!view.fixedExposure);
 }
 
 TEST(EditorViewport_FillOrtho) {

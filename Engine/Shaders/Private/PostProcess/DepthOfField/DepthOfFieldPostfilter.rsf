@@ -1,0 +1,90 @@
+// gather 결과의 잡음을 3 × 3 이웃으로 지우는 CS다(엔진 셰이더 타입 DepthOfFieldPostfilterCompute — Docs/Design/Renderer
+// 51.5.7절 PP2b, UE DOFPostfiltering.usf). 채널마다 따로 고른다.
+// 퍼뮤테이션:
+//   DEPTH_OF_FIELD_POSTFILTER_MAX: 0이면 중앙값, 1이면 최댓값(모을 것이 없는 타일은 0으로 둔다)이다.
+//   DEPTH_OF_FIELD_ALPHA: 1이면 층 알파가 다른 텍스처다. 0이면 색의 알파다.
+// root 상수는 DepthOfFieldPostfilterRoot(C++ DepthOfFieldPostfilterConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldPostfilterParameters.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldPostfilterConstants.rsh"
+#include "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldTileGather.rsh"
+
+// 셋을 채널마다 작은 값, 가운데 값, 큰 값으로 놓는다.
+void DepthOfFieldSortThree(float4 a, float4 b, float4 c, out float4 low, out float4 middle, out float4 high) {
+    const float4 smaller = min(b, c);
+    const float4 larger = max(b, c);
+    low = min(a, smaller);
+    const float4 rest = max(a, smaller);
+    middle = min(rest, larger);
+    high = max(rest, larger);
+}
+
+float4 DepthOfFieldMedianOfThree(float4 a, float4 b, float4 c) {
+    return max(min(a, b), min(max(a, b), c));
+}
+
+// 아홉의 채널별 중앙값(Smith 1996) 또는 최댓값이다.
+float4 DepthOfFieldFilterNine(float4 values[9]) {
+#if DEPTH_OF_FIELD_POSTFILTER_MAX
+    float4 result = values[0];
+    [unroll] for (uint index = 1; index < 9; ++index) {
+        result = max(result, values[index]);
+    }
+
+    return result;
+#else
+    float4 low[3];
+    float4 middle[3];
+    float4 high[3];
+    [unroll] for (uint row = 0; row < 3; ++row) {
+        DepthOfFieldSortThree(values[row * 3], values[row * 3 + 1], values[row * 3 + 2], low[row], middle[row],
+                              high[row]);
+    }
+
+    return DepthOfFieldMedianOfThree(max(max(low[0], low[1]), low[2]),
+                                     DepthOfFieldMedianOfThree(middle[0], middle[1], middle[2]),
+                                     min(min(high[0], high[1]), high[2]));
+#endif
+}
+
+[numthreads(8, 8, 1)]
+void DepthOfFieldPostfilterCompute(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID) {
+    const int2 size = DepthOfFieldPostfilterRoot.postfilterOptions.xy;
+    const int2 pixel = int2(id.xy);
+    if (all(pixel < size)) {
+        bool gathers = true;
+#if DEPTH_OF_FIELD_POSTFILTER_MAX
+        const int3 tileTexel = int3(int2(group.xy), 0);
+        gathers = DepthOfFieldPlanTile(DepthOfFieldPostfilterRoot.postfilterOptions.z,
+                                       dofPostfilterTileForeground.Load(tileTexel),
+                                       dofPostfilterTileBackground.Load(tileTexel))
+                      .gathers;
+#endif
+        float4 color = 0.0;
+        float4 alpha = 0.0;
+        [branch] if (gathers) {
+            float4 colors[9];
+#if DEPTH_OF_FIELD_ALPHA
+            float4 alphas[9];
+#endif
+            [unroll] for (uint index = 0; index < 9; ++index) {
+                const int2 offset = int2(int(index % 3u) - 1, int(index / 3u) - 1);
+                const int3 texel = int3(clamp(pixel + offset, 0, size - 1), 0);
+                colors[index] = dofPostfilterColor.Load(texel);
+#if DEPTH_OF_FIELD_ALPHA
+                alphas[index] = dofPostfilterAlpha.Load(texel);
+#endif
+            }
+
+            color = DepthOfFieldFilterNine(colors);
+#if DEPTH_OF_FIELD_ALPHA
+            alpha = DepthOfFieldFilterNine(alphas);
+#endif
+        }
+
+        dofPostfilterTarget[pixel] = color;
+#if DEPTH_OF_FIELD_ALPHA
+        dofPostfilterAlphaTarget[pixel] = alpha;
+#endif
+    }
+}

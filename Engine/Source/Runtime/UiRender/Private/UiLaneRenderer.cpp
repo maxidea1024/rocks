@@ -55,12 +55,6 @@ graphics::ClearColor ToClear(LinearColor color, graphics::PixelFormat format) no
     return {encoded.r, encoded.g, encoded.b, encoded.a};
 }
 
-// 창 pass가 백버퍼를 보는 방식이다. 렌더러를 연 형식과 같은 view여야 파이프라인·복사 형식이 맞는다.
-graphics::SwapChainEncoding EncodingOf(graphics::PixelFormat format) noexcept {
-    return detail::IsGammaTargetFormat(format) ? graphics::SwapChainEncoding::Raw
-                                               : graphics::SwapChainEncoding::Srgb;
-}
-
 // 정점 레이아웃에는 float가 들어가므로 GPU에는 원래 비트 표현을 그대로 전달한다.
 Span<const uint8> VertexBytes(Span<const DrawVertex> vertices) noexcept {
     static_assert(IsTriviallyCopyableV<DrawVertex>);
@@ -113,11 +107,10 @@ struct BlurSplit {
     float downsample = 1.0f;
 };
 
-// 구간 pass가 합성하는 흐림·유리다(구간 첫 명령 — valid가 아니면 합성 없음). chain이 아니면 결과는
-// 원본 배경이다.
+// 구간 pass가 합성하는 흐림·유리다(구간 첫 명령 — valid가 아니면 합성 없음). result가 없으면 원본
+// 배경을 읽는다.
 struct BlurComposite {
     bool valid = false;
-    bool chain = true;
     render::GraphTexture result{};
     Vec4 resultRect{};
     Vec4 resultBounds{};
@@ -618,8 +611,8 @@ struct UiLaneRenderer::Pipelines {
 };
 
 UiLaneRenderer::UiLaneRenderer(Allocator& allocator) noexcept
-    : allocator_(allocator), windows_(allocator), results_(allocator), captures_(allocator),
-      materials_(allocator) {
+    : allocator_(allocator), windows_(allocator), results_(allocator), outputs_(allocator),
+      captures_(allocator), materials_(allocator) {
 }
 
 UiLaneRenderer::~UiLaneRenderer() noexcept = default;
@@ -700,6 +693,8 @@ Result<void> UiLaneRenderer::ReloadShaders(graphics::Device& device,
     gammaPipelines_->Adopt(device, *gamma);
     linearPipelines_->Adopt(device, *linear);
 
+    RetireColorVision(device);
+    RetireHdrComposite(device);
     // 머티리얼 파이프라인도 다시 만든다(41.11절 10항 — 실패로 기억한 키도 지운다).
     RetireMaterialPipelines(device);
     // 옛 파이프라인을 Retire한 뒤에 옛 집합의 lease를 놓는다(그 뒤 CollectRetired가 파괴한다).
@@ -998,6 +993,11 @@ void UiLaneRenderer::Close(graphics::Device& device) noexcept {
     }
 
     windows_.Clear();
+    {
+        platform::LockGuard lock(resultGate_);
+        outputs_.Clear();
+    }
+
     if (pool_) {
         pool_->Clear();
         pool_.Reset();
@@ -1010,6 +1010,8 @@ void UiLaneRenderer::Close(graphics::Device& device) noexcept {
         }
     }
 
+    RetireColorVision(device);
+    RetireHdrComposite(device);
     // 머티리얼 파이프라인이 Project 집합의 셰이더를 붙잡으므로 lease보다 먼저 놓는다.
     CloseMaterials(device);
     if (shaders_) {
@@ -1082,7 +1084,13 @@ Result<void> UiLaneRenderer::CreateWindowSurface(UiWindowSurfaceId id,
         return Result<void>::Failure(created.Error());
     }
 
-    return windows_.TryPushBack({id, created.Value(), desc.width, desc.height});
+    WindowSurface window;
+    window.id = id;
+    window.swapChain = created.Value();
+    window.width = desc.width;
+    window.height = desc.height;
+    window.colorSpace = desc.colorSpace;
+    return windows_.TryPushBack(window);
 }
 
 Result<void> UiLaneRenderer::ResizeWindowSurface(UiWindowSurfaceId id, uint32 width, uint32 height,
@@ -1102,6 +1110,8 @@ Result<void> UiLaneRenderer::ResizeWindowSurface(UiWindowSurfaceId id, uint32 wi
 
     window->width = width;
     window->height = height;
+    // 크기를 바꾸며 다른 화면으로 갔을 수 있다.
+    window->displayStale = true;
     return Result<void>::Success();
 }
 
@@ -1110,6 +1120,14 @@ void UiLaneRenderer::DestroyWindowSurface(UiWindowSurfaceId id, graphics::Device
         if (windows_[index].id == id) {
             device.Retire(windows_[index].swapChain);
             (void)windows_.TryRemoveAtSwap(index);
+            platform::LockGuard lock(resultGate_);
+            for (usize output = 0; output < outputs_.Size(); ++output) {
+                if (outputs_[output].id == id) {
+                    (void)outputs_.TryRemoveAtSwap(output);
+                    break;
+                }
+            }
+
             return;
         }
     }
@@ -1696,7 +1714,7 @@ Result<void> UiLaneRenderer::AddBatchPass(
             firstLoad = render::GraphLoadAction::DontCare;
             render::GraphPassAccesses accesses(graph);
             accesses.SwapChainTarget(target.swapChain, render::GraphLoadAction::Load, target.clear,
-                                     EncodingOf(format));
+                                     detail::SwapChainEncodingOf(format));
             if (accesses.Error() != ErrorCode::None) {
                 return Result<void>::Failure(accesses.Error());
             }
@@ -1737,7 +1755,8 @@ Result<void> UiLaneRenderer::AddBatchPass(
                                 bool restore) noexcept -> Result<void> {
         render::GraphPassAccesses accesses(graph);
         if (!target.swapChain.IsNull() && !transient) {
-            accesses.SwapChainTarget(target.swapChain, load, target.clear, EncodingOf(format));
+            accesses.SwapChainTarget(target.swapChain, load, target.clear,
+                                     detail::SwapChainEncodingOf(format));
         } else {
             accesses.RenderTarget(colorTarget, load, target.clear);
         }
@@ -1757,13 +1776,8 @@ Result<void> UiLaneRenderer::AddBatchPass(
         declareReads(accesses);
         BlurComposite blur{};
         if (split != nullptr) {
-            blur = {true,
-                    split->chain,
-                    split->result,
-                    split->resultRect,
-                    split->resultBounds,
-                    split->downsample};
-            if (split->chain) {
+            blur = {true, split->result, split->resultRect, split->resultBounds, split->downsample};
+            if (!split->result.IsNull()) {
                 accesses.Texture(split->result, graphics::ResourceAccess::SrvGraphics);
             }
         }
@@ -2018,8 +2032,8 @@ Result<void> UiLaneRenderer::AddBatchPass(
                         commands.SetTexture(graphics::ShaderStage::Pixel,
                                             pipelines.glassBackdropSlot, backdropTexture);
                         commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.glassResultSlot,
-                                            blur.chain ? pass.Texture(blur.result)
-                                                       : backdropTexture);
+                                            !blur.result.IsNull() ? pass.Texture(blur.result)
+                                                                  : backdropTexture);
                         // 거리장 페이지는 명령 resource로 풀었다(준비 안 된 페이지는 위에서
                         // 건너뛰었다 — 43.8절 5).
                         commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.glassFieldSlot,
@@ -2155,9 +2169,24 @@ Result<void> UiLaneRenderer::AddBatchPass(
             return added;
         }
 
+        BlurChainSource source{.external = backdropTexture};
+        if (!target.scene.IsNull()) {
+            // UI 층에는 뒤의 장면이 없다. 두 층을 합친 그림을
+            // 흐린다(Docs/Design/Renderer 51.8.17절).
+            auto composed =
+                AddBackdropComposite(graph, device, target.scene, backdropTexture, width, height);
+            if (!composed) {
+                return Result<void>::Failure(composed.Error());
+            }
+
+            source = {.graph = composed.Value()};
+            // 흐리지 않는 유리는 이 그림을 바로 읽는다.
+            split.result = composed.Value();
+        }
+
         if (split.chain) {
-            auto result = AddBlurChain(graph, chain, split.plan, split.region,
-                                       {.external = backdropTexture}, width, height, format);
+            auto result =
+                AddBlurChain(graph, chain, split.plan, split.region, source, width, height, format);
             if (!result) {
                 return Result<void>::Failure(result.Error());
             }
@@ -2186,7 +2215,7 @@ Result<void> UiLaneRenderer::AddBatchPass(
     render::GraphPassAccesses accesses(graph);
     accesses
         .SwapChainTarget(target.swapChain, render::GraphLoadAction::DontCare, target.clear,
-                         EncodingOf(format))
+                         detail::SwapChainEncodingOf(format))
         .Texture(colorTarget, graphics::ResourceAccess::SrvGraphics);
     if (accesses.Error() != ErrorCode::None) {
         return Result<void>::Failure(accesses.Error());
@@ -2272,7 +2301,8 @@ uint64 UiLaneRenderer::BackdropCopyFailures() const noexcept {
 
 Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
                                        render::RenderLaneContext& context, UiFrameTarget& target,
-                                       render::GraphLoadAction windowLoad) noexcept {
+                                       render::GraphLoadAction windowLoad,
+                                       UiWindowLayers* layers) noexcept {
     ++graphGeneration_;
     if (!IsOpen()) {
         return Result<void>::Failure(ErrorCode::NotReady);
@@ -2323,8 +2353,9 @@ Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
         switch (pass.kind) {
         case UiSurfacePassKind::Retained: {
             const graphics::PixelFormat format = detail::TargetFormatOf(pass.blendSpace);
-            const BatchTarget surface{
-                texture, {}, render::GraphLoadAction::Clear, ToClear(pass.clear, format)};
+            BatchTarget surface;
+            surface.texture = texture;
+            surface.clear = ToClear(pass.clear, format);
             if (auto added = AddBatchPass(graph, context, pass.content, pass.width, pass.height,
                                           UiMaterialTargetKind::Offscreen, format, surface, earlier,
                                           earlierTextures, UiSurfacePassName);
@@ -2334,7 +2365,6 @@ Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
 
             continue;
         }
-
         case UiSurfacePassKind::Blur: {
             if (auto added = AddSurfaceBlurPass(graph, pass, texture, earlier, earlierTextures);
                 !added) {
@@ -2343,7 +2373,6 @@ Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
 
             continue;
         }
-
         case UiSurfacePassKind::Scene:
             break;
         }
@@ -2396,7 +2425,7 @@ Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
         // Load(앞 pass가 그린 백버퍼에 이어 그림)면 앞 pass가 이미 옛 크기로 그렸으므로 여기서
         // 바꾸지 않고 거부한다 — 호출자가 장면 pass를 선언하기 전에 크기를 맞춘다.
         if (window->width != target.width || window->height != target.height) {
-            if (windowLoad == render::GraphLoadAction::Load) {
+            if (windowLoad == render::GraphLoadAction::Load || layers != nullptr) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
@@ -2405,6 +2434,28 @@ Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
                 !resized) {
                 return resized;
             }
+        }
+
+        // 앞 pass가 이 그래프에서 백버퍼에 그렸으면(Load·층) 색 공간을 바꿀 수 없다. 그때는
+        // 호출자가 장면 pass 전에 정했다.
+        graphics::SwapChainColorSpace colorSpace = window->colorSpace;
+        if (windowLoad != render::GraphLoadAction::Load && layers == nullptr) {
+            auto updated = UpdateWindowOutput(target.window, context.Device());
+            if (!updated) {
+                return Result<void>::Failure(updated.Error());
+            }
+
+            colorSpace = updated.Value();
+        }
+
+        if (layers != nullptr || colorSpace != graphics::SwapChainColorSpace::Srgb) {
+            if (layers == nullptr && windowLoad == render::GraphLoadAction::Load) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            return AddWindowLayerPass(graph, context, target, layers,
+                                      producedTargets.Value().Slice(0, producedCount),
+                                      producedTextures.Value().Slice(0, producedCount));
         }
 
         batchTarget.swapChain = window->swapChain;
@@ -2421,9 +2472,16 @@ Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
     // 창은 UE 블렌드 식, 오프스크린 대상(캡처·끌기 미리보기)은 premultiplied 합성 식이다(10항).
     const UiMaterialTargetKind targetKind =
         offscreen ? UiMaterialTargetKind::Offscreen : UiMaterialTargetKind::Window;
-    return AddBatchPass(graph, context, target.batch, target.width, target.height, targetKind,
-                        targetFormat, batchTarget, producedTargets.Value().Slice(0, producedCount),
-                        producedTextures.Value().Slice(0, producedCount), UiTargetPassName);
+    if (auto added =
+            AddBatchPass(graph, context, target.batch, target.width, target.height, targetKind,
+                         targetFormat, batchTarget, producedTargets.Value().Slice(0, producedCount),
+                         producedTextures.Value().Slice(0, producedCount), UiTargetPassName);
+        !added || offscreen) {
+        return added;
+    }
+
+    return AddColorVisionPass(graph, context.Device(), batchTarget.swapChain, target.width,
+                              target.height);
 }
 
 Result<void> UiLaneRenderer::AddBatchToScene(UiScenePassContext& scene,
@@ -2434,11 +2492,11 @@ Result<void> UiLaneRenderer::AddBatchToScene(UiScenePassContext& scene,
 
     // 장면 대상은 stencil 경로가 없다(회전 clip은 경계 상자로만 — Error 한 번, 45.7절 SH-F4b 7항).
     // 장면 대상은 늘 선형이다(53.8절 1항 — LaneUiRenderer가 감마 타깃을 거부한다).
-    const BatchTarget target{scene.Target(),
-                             {},
-                             scene.TargetLoad(),
-                             ToClear(scene.Clear(), detail::LinearTargetFormat),
-                             false};
+    BatchTarget target;
+    target.texture = scene.Target();
+    target.load = scene.TargetLoad();
+    target.clear = ToClear(scene.Clear(), detail::LinearTargetFormat);
+    target.stencil = false;
     // 장면 대상은 premultiplied 합성 표면이 아니라 창 식이다(41.11절 b3b 5항).
     auto added = AddBatchPass(scene.Graph(), scene.Lane(), batch, scene.Width(), scene.Height(),
                               UiMaterialTargetKind::Window, detail::LinearTargetFormat, target, {},

@@ -1,3 +1,5 @@
+#include <PlumeTestFixtures/PlumeHostTimeSupport.h>
+
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Math/RandomStream.h>
 #include <Plume/PlumeBatchTickArgs.h>
@@ -7,8 +9,6 @@
 #include <Plume/PlumeSystemBatch.h>
 #include <Plume/PlumeSystemInstance.h>
 #include <TestSupport/Test.h>
-
-#include "PlumeHostTimeSupport.h"
 
 // PU5f2 solo·전진 시험이다(Docs/Design/Plume/08-Simulation/08.20-Pu5fTimeAndDeterminism.ko.md
 // 8.20.3·8.20.5절). SetSolo 옮기기(상태 다섯), solo 묶음 규칙, ManualTick·MultiTick(가짜 시각

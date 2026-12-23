@@ -128,6 +128,8 @@ Result<void> BasicShapeImporter::Import(AssetImportContext& context) noexcept {
     spec.slots = Span<const StaticMeshImportSlot>(&slot, 1);
     spec.collision = &collision;
     spec.convexes = convexes.View();
+    // 빌드가 짓는 라이트맵 UV 채널을 쓴다. UV 0은 면이 겹쳐 라이트맵에 쓸 수 없다.
+    spec.lightMapCoordinateIndex = lod.build.dstLightmapIndex;
     auto output = context.Output({}, TypeIdOf<StaticMesh>());
     if (!output) {
         return Result<void>::Failure(output.Error());

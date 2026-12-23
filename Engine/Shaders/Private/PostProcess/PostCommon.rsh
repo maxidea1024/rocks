@@ -85,6 +85,45 @@ float4 PostSampleClamped(Texture2D<float4> source, float2 size, float2 uv) {
     return PostSampleRect(source, size, float2(0.0, 0.0), size, uv);
 }
 
+// Catmull-Rom 5표본(모서리 넷을 뺀 UE GetBicubic2DCatmullRomSamples)의 UV와 가중이다. 표본은 bilinear로 읽는다.
+struct PostCatmullRomTaps {
+    float2 left;
+    float2 right;
+    float2 center;
+    float2 top;
+    float2 bottom;
+    float leftWeight;
+    float rightWeight;
+    float centerWeight;
+    float topWeight;
+    float bottomWeight;
+};
+
+PostCatmullRomTaps PostMakeCatmullRomTaps(float2 size, float2 uv) {
+    const float2 rcpSize = 1.0 / size;
+    const float2 pixel = uv * size;
+    const float2 base = floor(pixel - 0.5) + 1.0;
+    const float2 f = pixel - base;
+    const float2 f2 = f * f;
+    const float2 t0 = (0.25 * f2 - 0.0625) * (1.125 - 0.5 * f2.yx);
+    const float2 w0 = t0 - 2.0 * f * t0;
+    const float2 w3 = t0 + 2.0 * f * t0;
+    const float2 center = (base - 0.5) * rcpSize;
+    const float2 shift = ((1.25 - f2) * f + 0.5) * rcpSize;
+    PostCatmullRomTaps taps;
+    taps.left = center + float2(-rcpSize.x, shift.y);
+    taps.right = center + float2(2.0 * rcpSize.x, shift.y);
+    taps.center = center + shift;
+    taps.top = center + float2(shift.x, -rcpSize.y);
+    taps.bottom = center + float2(shift.x, 2.0 * rcpSize.y);
+    taps.leftWeight = w0.x;
+    taps.rightWeight = w3.x;
+    taps.centerWeight = 1.0 - w0.x - w3.x - w0.y - w3.y;
+    taps.topWeight = w0.y;
+    taps.bottomWeight = w3.y;
+    return taps;
+}
+
 // 경계 밖으로 갈수록 0으로 줄어드는 표본이다(UE FilterPixelShader USE_MANUAL_UV_BORDER — 자른 표본 ×
 // 축마다 saturate(1 − 벗어난 texel 수)).
 float4 PostSampleBorder(Texture2D<float4> source, float2 size, float2 uv) {

@@ -24,6 +24,22 @@ constexpr int32 ValueNoEmitter = -1;
 constexpr uint64 ValueHostSeed = 7;
 constexpr int32 ValueSeedOffset = 11;
 constexpr int32 ValueSystemSeed = 1234;
+// 이벤트 생성 수 해시 시험 값이다(8.21.5절).
+constexpr int32 ValueEventInstanceSeed = 21;
+constexpr int32 ValueEventEmitterSeed = 34;
+constexpr uint32 ValueEventTick = 5;
+constexpr uint32 ValueEventHandler = 1;
+constexpr uint32 ValueEventRows = 256;
+constexpr int32 ValueEventMin = 2;
+constexpr int32 ValueEventMax = 5;
+// run 번호의 위 두 bit 마스크와 처리기 생성·처리기 실행 값이다.
+constexpr uint32 ValueRunKindMask = 0xC0000000u;
+constexpr uint32 ValueEventSpawnKind = 0x80000000u;
+constexpr uint32 ValueEventRunKind = 0xC0000000u;
+constexpr uint32 ValueRunHashMask = 0x3FFFFFFFu;
+// 생성 수 식의 64bit 곱 축소 이동 bit 수(h × span >> 32)와 바꿔 보는 입력 수다.
+constexpr uint32 ValueSpawnScaleShift = 32;
+constexpr usize ValueEventInputCount = 4;
 
 uint32 Bits(float value) noexcept {
     return platform::BitCast<uint32>(value);
@@ -410,6 +426,74 @@ TEST(Plume_SimSeeds) {
     CHECK(PlumeDrawInstanceSeeds(settings, inactive, Span<int32>(seeds, 2), false) ==
           ValueSystemSeed);
     CHECK(PlumeHostRandom(inactive) == instanceDraw);
+}
+
+TEST(Plume_SimSeedsEvents) {
+    // 이벤트 run 번호(8.21.5절): 위 두 bit가 처리기 생성 10·처리기 실행 11이고 아래는 Mix(handler,
+    // row) & 0x3FFFFFFF다(갱신·일반 생성 run은 bit31 0).
+    for (uint32 row = 0; row < ValueEventRows; ++row) {
+        const uint32 spawn = PlumeParticleEventSpawnRun(ValueEventHandler, row);
+        const uint32 run = PlumeParticleEventRun(ValueEventHandler, row);
+        CHECK((spawn & ValueRunKindMask) == ValueEventSpawnKind);
+        CHECK((run & ValueRunKindMask) == ValueEventRunKind);
+        CHECK((spawn & ValueRunHashMask) ==
+              (PlumeSeedMix(ValueEventHandler, row) & ValueRunHashMask));
+        CHECK((run & ValueRunHashMask) == (spawn & ValueRunHashMask));
+    }
+
+    // 생성 수(PUD158): 식 그대로, [min, max] 안, 같은 입력은 같은 값, 범위의 모든 값이 나온다,
+    // min == max면 그 값이다.
+    const uint32 h =
+        PlumeSeedMix(static_cast<uint32>(ValueEventInstanceSeed),
+                     PlumeSeedMix(static_cast<uint32>(ValueEventEmitterSeed),
+                                  PlumeSeedMix(ValueEventTick,
+                                               PlumeSeedMix(PlumeEventSpawnNumberTag,
+                                                            PlumeSeedMix(ValueEventHandler, 0)))));
+    const int32 span = ValueEventMax - ValueEventMin + 1;
+    const int32 expected =
+        ValueEventMin + static_cast<int32>((static_cast<uint64>(h) * static_cast<uint64>(span)) >>
+                                           ValueSpawnScaleShift);
+    CHECK(PlumeEventSpawnNumber(ValueEventInstanceSeed, ValueEventEmitterSeed, ValueEventTick,
+                                ValueEventHandler, 0, ValueEventMin, ValueEventMax) == expected);
+    bool seen[ValueEventMax + 1] = {};
+    for (uint32 row = 0; row < ValueEventRows; ++row) {
+        const int32 count =
+            PlumeEventSpawnNumber(ValueEventInstanceSeed, ValueEventEmitterSeed, ValueEventTick,
+                                  ValueEventHandler, row, ValueEventMin, ValueEventMax);
+        REQUIRE(count >= ValueEventMin);
+        REQUIRE(count <= ValueEventMax);
+        seen[count] = true;
+        CHECK(count == PlumeEventSpawnNumber(ValueEventInstanceSeed, ValueEventEmitterSeed,
+                                             ValueEventTick, ValueEventHandler, row, ValueEventMin,
+                                             ValueEventMax));
+        CHECK(PlumeEventSpawnNumber(ValueEventInstanceSeed, ValueEventEmitterSeed, ValueEventTick,
+                                    ValueEventHandler, row, ValueEventMax,
+                                    ValueEventMax) == ValueEventMax);
+    }
+
+    for (int32 count = ValueEventMin; count <= ValueEventMax; ++count) {
+        CHECK(seen[count]);
+    }
+
+    // 입력 하나만 달라도(인스턴스 시드·이미터 시드·tick·처리기) 행 열 전체가 같지는 않다.
+    const int32 base[] = {ValueEventInstanceSeed, ValueEventEmitterSeed,
+                          static_cast<int32>(ValueEventTick),
+                          static_cast<int32>(ValueEventHandler)};
+    for (usize changed = 0; changed < ValueEventInputCount; ++changed) {
+        int32 inputs[ValueEventInputCount] = {base[0], base[1], base[2], base[3]};
+        ++inputs[changed];
+        bool differs = false;
+        for (uint32 row = 0; row < ValueEventRows && !differs; ++row) {
+            differs = PlumeEventSpawnNumber(inputs[0], inputs[1], static_cast<uint32>(inputs[2]),
+                                            static_cast<uint32>(inputs[3]), row, ValueEventMin,
+                                            ValueEventMax) !=
+                      PlumeEventSpawnNumber(base[0], base[1], static_cast<uint32>(base[2]),
+                                            static_cast<uint32>(base[3]), row, ValueEventMin,
+                                            ValueEventMax);
+        }
+
+        CHECK(differs);
+    }
 }
 
 } // namespace plume_engine_value_tests_file

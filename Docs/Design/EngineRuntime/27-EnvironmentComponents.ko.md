@@ -74,7 +74,7 @@ UE `C/DecalComponent.cpp:233–512`. 필드: `sortOrder` 0, `fadeScreenSize` 0.0
 
 UE `C/PostProcessComponent.cpp:16–24`. 필드: `settings`(`PostProcessSettings`), `priority` 0, `blendRadius` 100 cm [0, ∞), `blendWeight` 1(UE `UIMin`뿐 — 혼합이 [0, 1]로 다룬다), `postProcessEnabled` 참(UE `bEnabled` — Component 활성 `enabled`와 이름이 겹쳐 바꿨다), `unbound` 참(UE 컴포넌트 기본 — 볼륨 Actor는 거짓).
 
-`PostProcessSettings`(UE `FPostProcessSettings` — `Engine/Classes/Engine/Scene.h:711`, 기본 `Scene.cpp:398`)의 다음 묶음을 넣는다. 각 값은 `override…` 플래그(UE `bOverride_X`, 기본 거짓)와 짝이다.
+`PostProcessSettings`(UE `FPostProcessSettings` — `Engine/Classes/Engine/Scene.h:711`, 기본 `Scene.cpp:398`)에서 Rocks에 대응 기능이 있는 숫자·색·방식 값을 모두 갖는다(2026-12-22 Renderer 51.9.2절 PP6a1 — 넣지 않는 것과 이유도 그 절). 아래는 처음 묶음이고, 나머지(구간별 색 보정, bloom 단·convolution, 지역 노출, vignette·grain·flare 모양, AO·DOF 나머지, SSR, 간접광·반사 방식, path tracing 표본 수·bounce)의 이름·기본값·범위는 UE와 같다. 필드 목록은 `World/Private/PostProcess/PostProcessFields.h` 표 하나이고 섞기·표지 합치기·범위 검사가 이 표를 쓴다. 각 값은 `override…` 플래그(UE `bOverride_X`, 기본 거짓)와 짝이다.
 - 흰색 균형: `temperatureType`(`TemperatureMethod { WhiteBalance, ColorTemperature }`), `whiteTemp` 6500, `whiteTint` 0.
 - 색 보정 전역: `colorSaturation`·`colorContrast`·`colorGamma`·`colorGain` (1, 1, 1, 1), `colorOffset` 0 (Vec4d, w = 휘도).
 - 톤 매핑: `tonemappingMethod`(`TonemappingMethod { Filmic, StandardAces }`), `filmSlope` 0.88, `filmToe` 0.55, `filmShoulder` 0.26, `filmBlackClip` 0, `filmWhiteClip` 0.04.
@@ -105,7 +105,7 @@ Actor: `SphereReflectionCapture`(root Sphere), `BoxReflectionCapture`(root 상�
 
 | UE | 사유 |
 |---|---|
-| Fog `InscatteringColorCubemap`, Decal `DecalMaterial`, 반사 `PostProcessMaterial`, 후처리 `ColorGradingLUT`·`BloomDirtMask`·`BloomConvolutionTexture`·`AutoExposureMeterMask`·`VignetteTexture`·커브·`WeightedBlendables` | 에셋 참조 — World 위 모듈(`WorldIntegration`)에서 |
+| Fog `InscatteringColorCubemap`, Decal `DecalMaterial`, 반사 `PostProcessMaterial`, 후처리 `WeightedBlendables`(후처리 텍스처·커브는 2026-12-22 `PostProcessAssets`로 들어왔다 — Renderer 51.9.3절) | 에셋 참조 — World 위 모듈(`WorldIntegration`)에서 |
 | 후처리의 나머지 묶음(색 보정 Shadows·Midtones·Highlights, Local exposure, Lumen·레이 트레이싱, Path tracing, Bloom convolution 세부, 렌즈·DOF 세부, Mobile 전용 등 — UE `bOverride_*` 206개 중 위 목록 밖) | 각 렌더 기능(RS6 후처리)과 함께. 들인 묶음은 Forward+·Deferred 1차 후처리 범위다 |
 | `r.DefaultFeature.*` cvar로 정하는 기준값(LensFlare 기본 0 등) | CVar 체계에 렌더 기본 기능 cvar가 생길 때(RS6) |
 | `APostProcessVolume`(brush 볼륨) | 볼륨 Actor(brush) 체계 |
