@@ -92,6 +92,38 @@ Result<void> TerrainSelectTool::End(TerrainToolTarget& target,
                                         before_.View(), found_.View());
 }
 
+Result<void> TerrainSelectTool::Clear(TerrainToolTarget& target) noexcept {
+    TerrainSelection* selection = target.Selection();
+    if (selection == nullptr || selection->ComponentCount() == 0) {
+        return Result<void>::Success();
+    }
+
+    Array<ObjectHandle> before(TerrainAllocator());
+    if (auto copied = selection->SelectedComponents(before); !copied) {
+        return copied;
+    }
+
+    TerrainToolTransaction transaction(target, "Clearing Selection");
+    if (auto opened = transaction.Open(); !opened) {
+        return opened;
+    }
+
+    // 기록한 뒤에 비운다. 기록하지 못하면 선택이 그대로다.
+    auto cleared = TerrainSelectionStep::Record(target.History(), target.GetWorld(),
+                                                target.TerrainGuid(), before.View(), {});
+    if (cleared) {
+        cleared = selection->SetComponents({});
+    }
+
+    if (!cleared) {
+        transaction.Cancel();
+        return cleared;
+    }
+
+    transaction.Close();
+    return Result<void>::Success();
+}
+
 void TerrainSelectTool::Cancel(TerrainToolTarget& target) noexcept {
     TerrainSelection* selection = target.Selection();
     if (selection == nullptr) {

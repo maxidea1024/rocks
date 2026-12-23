@@ -1,0 +1,259 @@
+#pragma once
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "../Mode/TerrainEditMode.h"
+#include "../Tools/TerrainToolKind.h"
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Delegate.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
+#include <Core/Optional.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
+#include <Inspector/InspectorLayoutBuilder.h>
+#include <Localization/Text.h>
+#include <Terrain/TerrainAllocator.h>
+#include <Terrain/TerrainSizing.h>
+#include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
+#include <TerrainEditor/Tools/TerrainToolSettings.h>
+#include <UiFramework/Controls/NoticeKind.h>
+
+namespace rocks {
+
+namespace editor {
+
+class TransactionScope;
+
+} // namespace editor
+
+namespace ui {
+
+class Button;
+class EditableTextBox;
+class NumericEntryBox;
+class TextComboBox;
+
+} // namespace ui
+
+// 지형 패널의 설정 줄이다(Docs/Design/Terrain 7.9.6절 — UE FLandscapeEditorDetails와
+// FLandscapeEditorDetailCustomization_NewLandscape). TerrainToolSettings의 Inspector 배치로 걸려서
+// 도구마다 보일 줄을 짓는다. 값은 도구 문서의 함수로 바꾸고, 문서나 모드가 바뀌면 보이는 칸을
+// 맞춘다.
+//
+// 사용 예:
+//   auto layout = SharedPtr<TerrainPanelLayout>::TryMake(allocator, allocator);
+//   layout.Value()->Attach(mode);
+//   layouts[0] = {.type = TypeIdOf<TerrainToolSettings>(),
+//                 .customize = CreateRaw(layout.Value().Get(), &TerrainPanelLayout::Customize)};
+//   ...
+//   layout->Refresh();   // 모드나 문서가 바뀐 뒤
+//   layout->Detach();    // 모드가 끝나기 전
+//
+// 수명: Inspector 보기보다 오래 산다. 칸의 동작은 이 객체를 약하게 잡으므로 칸이 남아도 된다. UI
+// 스레드 전용이다.
+class TerrainPanelLayout final : public EnableSharedFromThis<TerrainPanelLayout> {
+public:
+    using ElementResult = Result<SharedPtr<ui::Element>>;
+
+    explicit TerrainPanelLayout(Allocator& allocator) noexcept;
+    ~TerrainPanelLayout();
+
+    TerrainPanelLayout(const TerrainPanelLayout&) = delete;
+    TerrainPanelLayout& operator=(const TerrainPanelLayout&) = delete;
+
+    // mode는 Detach까지 켜져 있다.
+    void Attach(TerrainEditMode& mode) noexcept;
+    // 하던 끌기를 확정하고 모드를 놓는다. 그 뒤 칸을 눌러도 아무 일도 없다.
+    void Detach() noexcept;
+
+    // 파일 고르기 단추("...")가 부를 함수다.
+    void SetOnBrowse(Delegate<void()>&& browse) noexcept {
+        browse_ = Move(browse);
+    }
+
+    // 파일 창이 고른 path를 가져올 파일로 정한다. 모드를 놓았으면 아무 일도 없다.
+    void ChooseFile(StringView path) noexcept {
+        if (mode_ != nullptr) {
+            ApplyFile(path, true);
+        }
+    }
+
+    // Inspector 배치 함수다. 오류: 작성기의 것. 모드를 놓았으면 줄이 없다.
+    Result<void> Customize(editor::InspectorLayoutBuilder& layout) noexcept;
+
+    // 보일 줄이 바뀌었으면 다시 짓기를 부탁하고, 아니면 살아 있는 칸을 지금 값에 맞춘다.
+    void Refresh() noexcept;
+
+private:
+    // 보이는 줄을 정하는 값이다.
+    struct Shape {
+        TerrainToolKind tool = TerrainToolKind::Select;
+        bool isImporting = false;
+        bool isTiled = false;
+        bool hasNotice = false;
+
+        friend bool operator==(const Shape&, const Shape&) noexcept = default;
+    };
+
+    // 단추 아래의 알림이다.
+    struct Notice {
+        ui::NoticeKind kind = ui::NoticeKind::Warning;
+        Text message;
+    };
+
+    // 화면에 남아 있는 칸 하나다. sync는 element가 살아 있을 때만 불린다.
+    struct Cell {
+        WeakPtr<ui::Element> element;
+        Delegate<void(const TerrainToolSettings&)> sync;
+    };
+
+    // 한 줄의 재료다.
+    struct Row {
+        StringView tag;
+        Text name;
+        Text toolTip;
+        // 값 칸을 만든다. isWhole이면 이름 없이 줄 전체다.
+        ElementResult (TerrainPanelLayout::*make)(Allocator&) noexcept = nullptr;
+        bool isWhole = false;
+        // 기본값으로 되돌린다. null이면 화살표가 없다.
+        void (TerrainPanelLayout::*reset)() noexcept = nullptr;
+        bool (*isDefault)(const TerrainToolSettings&) noexcept = nullptr;
+    };
+
+    // 정해진 값 가운데 하나를 고르는 크기 설정이다.
+    struct SizingChoice {
+        Span<const int32> values;
+        // 값의 화면 글이다.
+        Text (*label)(int32) noexcept;
+        int32 TerrainSizing::* field;
+        StringView title;
+    };
+
+    // 수 칸 둘이 바꾸는 것이다.
+    enum class Pair : uint8 {
+        Count,
+        Resolution
+    };
+
+    Shape CurrentShape() const noexcept;
+    Optional<Notice> CurrentNotice() const noexcept;
+    // 설정을 읽는다. 읽지 못하면 Error 로그를 남기고 call을 부르지 않는다.
+    template <typename Call>
+    void Read(const Call& call) const noexcept {
+        auto borrow = mode_->Settings().Read();
+        auto settings =
+            borrow ? borrow.Value().Get() : Result<TerrainToolSettings*>::Failure(borrow.Error());
+        if (!settings) {
+            LogReadFailure(settings.Error());
+            return;
+        }
+
+        const TerrainToolSettings& values = *settings.Value();
+        call(values);
+    }
+
+    static void LogReadFailure(ErrorCode error) noexcept;
+    // 칸에 값을 넣지 못했으면 Warning 로그를 남긴다.
+    static void LogSync(const Result<void>& shown) noexcept;
+    TerrainSizing Sizing() const noexcept;
+
+    Result<void> HideFields(editor::InspectorLayoutBuilder& layout) noexcept;
+    Result<void> AddRow(editor::InspectorLayoutBuilder& layout, StringView category,
+                        Row&& row) noexcept;
+    // 설정 필드 하나의 보통 줄이다(값 편집기, 되돌리기, 복사가 그대로 붙는다).
+    static Result<void> AddField(editor::InspectorLayoutBuilder& layout, StringView category,
+                                 StringView field) noexcept;
+    Result<void> AddNewRows(editor::InspectorLayoutBuilder& layout) noexcept;
+    Result<void> AddImportRows(editor::InspectorLayoutBuilder& layout) noexcept;
+    Result<void> AddSizeRows(editor::InspectorLayoutBuilder& layout) noexcept;
+    Result<void> AddBrushRows(editor::InspectorLayoutBuilder& layout) noexcept;
+
+    // 만든 칸을 기억하고 지금 값을 넣는다.
+    ElementResult Keep(const SharedPtr<ui::Element>& element,
+                       Delegate<void(const TerrainToolSettings&)>&& sync) noexcept;
+    void SyncCells() noexcept;
+
+    ElementResult MakeSourceSwitch(Allocator& allocator) noexcept;
+    ElementResult MakeFileCell(Allocator& allocator) noexcept;
+    ElementResult MakeFileSizeCell(Allocator& allocator) noexcept;
+    ElementResult MakeScaleCell(Allocator& allocator) noexcept;
+    ElementResult MakeSectionSizeCell(Allocator& allocator) noexcept;
+    ElementResult MakeSectionCountCell(Allocator& allocator) noexcept;
+    ElementResult MakeCountCell(Allocator& allocator) noexcept;
+    ElementResult MakeResolutionCell(Allocator& allocator) noexcept;
+    ElementResult MakeTotalCell(Allocator& allocator) noexcept;
+    ElementResult MakeNewButtons(Allocator& allocator) noexcept;
+    ElementResult MakeNotice(Allocator& allocator) noexcept;
+    ElementResult MakeSelectedCountCell(Allocator& allocator) noexcept;
+    ElementResult MakeClearSelection(Allocator& allocator) noexcept;
+
+    ElementResult MakePairCell(Allocator& allocator, Pair pair) noexcept;
+    Result<SharedPtr<ui::NumericEntryBox>> MakePairEntry(Allocator& allocator, Pair pair,
+                                                         int32 axis) noexcept;
+    static void SyncPairEntry(Pair pair, int32 axis, const TerrainSizing& sizing,
+                              ui::NumericEntryBox& box) noexcept;
+    // choice는 프로그램이 끝날 때까지 산다.
+    ElementResult MakeSizingCombo(Allocator& allocator, const SizingChoice& choice) noexcept;
+    Result<SharedPtr<ui::Button>> MakeButton(Allocator& allocator, const Text& text,
+                                             const Text& toolTip, bool isPrimary,
+                                             void (TerrainPanelLayout::*press)() noexcept) noexcept;
+    // 값이 글 하나인 칸이다. text는 부를 때마다 지금 글을 준다.
+    ElementResult MakeTextCell(Allocator& allocator,
+                               Text (*text)(const TerrainPanelLayout&,
+                                            const TerrainToolSettings&) noexcept) noexcept;
+
+    // 수 칸을 끄는 동안의 undo 하나다. title은 이 객체보다 오래 산다.
+    void BeginDrag(const SharedPtr<ui::Element>& cell, StringView title) noexcept;
+    // 끌기를 확정한다. 끌던 칸도 정해진 값에 맞춘다.
+    void EndDrag() noexcept;
+    bool IsDragging() const noexcept {
+        return drag_ != nullptr;
+    }
+
+    void ApplyPair(Pair pair, int32 axis, double value) noexcept;
+    void ApplyScale(int32 axis, double value) noexcept;
+    // 파일 칸의 글을 가져올 파일로 정한다. isForced가 아니면 설정과 같은 경로는 다시 읽지 않는다.
+    void ApplyFile(StringView path, bool isForced) noexcept;
+    void ApplyFileSize(usize index) noexcept;
+    Result<void> SetFileToolTip(ui::EditableTextBox& box, Allocator& allocator) noexcept;
+    void SyncFile(const TerrainToolSettings& settings, ui::EditableTextBox& box) noexcept;
+    void SyncFileSizes(ui::TextComboBox& combo) noexcept;
+
+    void ResetScale() noexcept;
+    void ResetSectionSize() noexcept;
+    void ResetSectionCount() noexcept;
+    void ResetCount() noexcept;
+    void PressFillWorld() noexcept;
+    void PressFit() noexcept;
+    void PressCreate() noexcept;
+    void PressClearSelection() noexcept;
+    void PressBrowse() noexcept;
+
+    Allocator& allocator_;
+    TerrainEditMode* mode_ = nullptr;
+    Delegate<void()> browse_;
+    editor::InspectorRowUi rowUi_;
+    editor::InspectorRefreshRequest refresh_;
+    // 마지막으로 지은 줄의 것이다.
+    Shape shape_;
+    Array<Cell> cells_{TerrainAllocator()};
+
+    UniquePtr<editor::TransactionScope> drag_;
+    // 끄는 칸이다. 끄는 동안 값을 맞추지 않는다(포인터를 따르는 값이 튄다).
+    WeakPtr<ui::Element> dragCell_;
+    // 파일 칸에 마지막으로 넣은 경로다. 고치는 중인 글을 덮지 않는다.
+    String shownPath_{TerrainAllocator()};
+};
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

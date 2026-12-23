@@ -43,9 +43,11 @@ public:
     TerrainHeightReader& operator=(const TerrainHeightReader&) = delete;
 
     // path를 읽기 시작한다. 앞의 결과와 읽던 것은 버린다. path는 앞의 결과의 것이어도 된다.
-    // format은 다 읽으면 놓는다. format이 비어 있으면 모르는 형식이라는 결과가 나온다. 오류: 할당
+    // format은 다 읽으면 놓는다. format이 비어 있으면 모르는 형식이라는 결과가 나온다. 파일의 크기
+    // 후보가 여럿이면 size와 같은 것으로 읽고, 같은 것이 없으면 첫 후보로 읽는다. 오류: 할당
     // 실패 OutOfMemory, 작업 스레드를 만들지 못하면 그 오류. 실패하면 읽는 것도 결과도 없다.
-    Result<void> Start(StringView path, bool flipY, TerrainHeightFormatRef format) noexcept;
+    Result<void> Start(StringView path, bool flipY, TerrainHeightFormatRef format,
+                       const TerrainFileSize& size = {}) noexcept;
 
     // 읽던 것과 결과를 버린다.
     void Clear() noexcept;

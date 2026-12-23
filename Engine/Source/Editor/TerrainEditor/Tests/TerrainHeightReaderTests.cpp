@@ -18,6 +18,9 @@ using import_support::ImportTestFolder;
 namespace {
 
 constexpr usize GatedFileBytes = 4;
+// 이 형식의 파일은 두 크기로 읽을 수 있다.
+constexpr TerrainFileSize GatedWide{.width = 2, .height = 1};
+constexpr TerrainFileSize GatedTall{.width = 1, .height = 2};
 constexpr uint16 GatedHeight = 1234;
 
 // 이름이 "Slow"로 끝나는 파일은 proceed가 열릴 때까지 읽지 않는다.
@@ -44,7 +47,7 @@ public:
         }
 
         sizes.Clear();
-        CHECK(sizes.TryPushBack(TerrainFileSize{.width = 2, .height = 1}));
+        CHECK(sizes.TryPushBack(GatedWide) && sizes.TryPushBack(GatedTall));
         return {};
     }
 
@@ -125,7 +128,7 @@ TEST(TerrainHeightReader_ReadsInBackground) {
     const TerrainHeightReading* reading = reader.Reading();
     REQUIRE(reading != nullptr);
     CHECK(!reading->report.IsError() && reading->flipY);
-    CHECK((reading->size == TerrainFileSize{.width = 2, .height = 1}));
+    CHECK(reading->size == GatedWide);
     REQUIRE(reading->heights.Size() == 2);
     CHECK(reading->heights[0] == GatedHeight && reading->heights[1] == GatedHeight);
     CHECK(reader.IsFor(scene.folder.Path("Slow.gate"), true));
@@ -137,6 +140,24 @@ TEST(TerrainHeightReader_ReadsInBackground) {
     REQUIRE(reader.Reading() != nullptr);
     CHECK(reader.IsFor(scene.folder.Path("Slow.gate"), true));
     CHECK(!reader.Reading()->report.IsError());
+}
+
+// 크기 후보가 여럿인 파일은 바라는 크기로 읽는다. 후보에 없는 크기면 첫 후보다.
+TEST(TerrainHeightReader_ReadsWantedSize) {
+    ReaderScene scene;
+    REQUIRE(scene.ready);
+    TerrainHeightReader reader(ImportTestFolder::Files());
+    const StringView path = scene.folder.Path("Fast.gate");
+    REQUIRE(reader.Start(path, false, scene.format, GatedTall));
+    ReaderScene::Finish(reader);
+    REQUIRE(reader.Reading() != nullptr);
+    CHECK(reader.Reading()->size == GatedTall && reader.Reading()->heights.Size() == 2);
+    CHECK(reader.Reading()->file.Sizes().Size() == 2);
+    REQUIRE(reader.Start(scene.folder.Path("Fast.gate"), false, scene.format,
+                         TerrainFileSize{.width = 7, .height = 7}));
+    ReaderScene::Finish(reader);
+    REQUIRE(reader.Reading() != nullptr);
+    CHECK(reader.Reading()->size == GatedWide);
 }
 
 TEST(TerrainHeightReader_NewerReadWins) {

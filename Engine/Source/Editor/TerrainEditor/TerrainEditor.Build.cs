@@ -34,7 +34,8 @@ public sealed class TerrainEditor : EngineModuleRules
     // shell's world service list that holds its registration token. EditorFramework, UiFramework and Localization also show the notice about
     // holes that stay invisible (section 14.7.4). EditorViewport: the terrain edit mode, its viewport input and its preview lines (section
     // 7.9.4, stage TN6b2). ToolElements and PlatformWindow: the message box that tells why a tool cannot be used, and its clipboard.
-    // Input: the default keys of the mode commands. Task: the worker that reads height files (section 7.9.5, stage TN6b3).
-    protected override string[] PrivateDependencies => ["Config", "AssetDatabase", "PhysicsAssets", "ModuleLoader", "EditorShellApi", "EditorFramework",
-        "EditorViewport", "Input", "Localization", "PlatformWindow", "Task", "ToolElements", "UiFramework"];
+    // Input: the default keys of the mode commands. Task: the worker that reads height files (section 7.9.5, stage TN6b3). Inspector and
+    // UiCore: the settings part of the mode panel and its elements. DesktopDialogs: choosing a height file (section 7.9.6, stage TN6b4).
+    protected override string[] PrivateDependencies => ["Config", "AssetDatabase", "DesktopDialogs", "PhysicsAssets", "ModuleLoader", "EditorShellApi",
+        "EditorFramework", "EditorViewport", "Input", "Inspector", "Localization", "PlatformWindow", "Task", "ToolElements", "UiCore", "UiFramework"];
 }

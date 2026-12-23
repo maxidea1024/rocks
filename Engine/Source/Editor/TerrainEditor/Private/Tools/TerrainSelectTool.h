@@ -43,6 +43,10 @@ public:
                      TerrainToolTransaction& transaction) noexcept override;
     void Cancel(TerrainToolTarget& target) noexcept override;
 
+    // 고른 component를 모두 놓는다(대상 기록부의 undo 하나). 고른 것이 없으면 아무 일도 없다.
+    // 오류(선택은 그대로다): 다른 Transaction이 열려 있으면 Busy, 할당 실패 OutOfMemory.
+    static Result<void> Clear(TerrainToolTarget& target) noexcept;
+
 private:
     // 누르기 전에 고른 component다.
     Array<ObjectHandle> before_{TerrainAllocator()};

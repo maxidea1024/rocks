@@ -1,0 +1,444 @@
+// 지형 편집 모드의 패널(Docs/Design/Terrain 7.9.6절).
+#include "TerrainEditorPanel.h"
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "../Mode/TerrainEditMode.h"
+#include "../Mode/TerrainEditText.h"
+#include "../TerrainEditorLog.h"
+#include "TerrainHeightFileDialog.h"
+#include "TerrainPanelLayout.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Core/Text/StringBuilder.h>
+#include <EditorViewport/Modes/EditorModeManager.h>
+#include <Inspector/InspectorView.h>
+#include <Localization/Loc.h>
+#include <Meta/GeneratedType.h>
+#include <PlatformWindow/Clipboard.h>
+#include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
+#include <TerrainEditor/Tools/TerrainToolSettings.h>
+#include <ToolElements/Controls/NoticeBox.h>
+#include <ToolElements/ToolBars/ToolBar.h>
+#include <ToolElements/ToolBars/ToolBarBuilder.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/TextComboBox.h>
+#include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextLabel.h>
+
+namespace rocks {
+
+namespace {
+
+// 도구 막대와 설정 사이에 놓이는 것의 여백이다.
+constexpr float PanelGap = 4;
+
+constexpr StringView PanelInspectorId("TerrainEditMode");
+
+constexpr TextLiteral PanelTargetTip =
+    Loc("TerrainEditor.Panel.Target.ToolTip", "The terrain that the tools edit.");
+constexpr TextLiteral PanelUnnamedTerrain =
+    Loc("TerrainEditor.Panel.Target.Unnamed", "(unnamed terrain)");
+
+constexpr ui::VectorImageKey PanelToolIcon(TerrainToolKind kind) noexcept {
+    switch (kind) {
+    case TerrainToolKind::New:
+        return ui::VectorImageKey::FromPath("Terrain/New");
+    case TerrainToolKind::Select:
+        return ui::VectorImageKey::FromPath("Terrain/Select");
+    case TerrainToolKind::Add:
+        return ui::VectorImageKey::FromPath("Terrain/Add");
+    case TerrainToolKind::Delete:
+        return ui::VectorImageKey::FromPath("Terrain/Delete");
+    }
+
+    return {};
+}
+
+constexpr ui::StackSlot PanelPaddedSlot() noexcept {
+    return {.before = PanelGap, .after = PanelGap, .crossBefore = PanelGap, .crossAfter = PanelGap};
+}
+
+ui::Visibility PanelShown(bool isShown) noexcept {
+    return isShown ? ui::Visibility::Visible : ui::Visibility::Collapsed;
+}
+
+} // namespace
+
+TerrainEditorPanel::TerrainEditorPanel(Allocator& allocator,
+                                       SharedPtr<ui::TextShaper> shaper) noexcept
+    : ui::Element(allocator), allocator_(allocator), shaper_(Move(shaper)) {
+}
+
+TerrainEditorPanel::~TerrainEditorPanel() noexcept {
+    Release();
+}
+
+Result<void> TerrainEditorPanel::Initialize(const Args& args) noexcept {
+    if (args.mode == nullptr || args.modes == nullptr || args.formats == nullptr ||
+        args.editors == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (stack_) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    mode_ = args.mode;
+    auto made = BuildParts(args);
+    if (made) {
+        made = BuildInspector(args);
+    }
+
+    if (made) {
+        made = BuildStack();
+    }
+
+    if (made) {
+        made = args.modes->AddListener(*this);
+    }
+
+    if (!made) {
+        Release();
+        return made;
+    }
+
+    modes_ = args.modes;
+    Refresh();
+    return made;
+}
+
+Result<void> TerrainEditorPanel::BuildParts(const Args& args) noexcept {
+    auto layout = SharedPtr<TerrainPanelLayout>::TryMake(allocator_, allocator_);
+    auto dialog = SharedPtr<TerrainHeightFileDialog>::TryMake(allocator_, allocator_, *this,
+                                                              shaper_, *args.formats);
+    auto notice = SharedPtr<ui::NoticeBox>::TryMake(allocator_, allocator_, shaper_);
+    auto description = ui::MakePlainLabel(
+        allocator_, shaper_, TerrainToolDescription(mode_->Tool()), ui::NormalFontSize);
+    auto targets = SharedPtr<ui::TextComboBox>::TryMake(allocator_, allocator_, shaper_);
+    if (!layout || !dialog || !notice || !description || !targets) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    layout_ = layout.Value();
+    layout_->Attach(*mode_);
+    layout_->SetOnBrowse(Delegate<void()>::CreateRaw(this, &TerrainEditorPanel::Browse));
+    dialog_ = dialog.Value();
+    dialog_->SetOnPicked(TerrainHeightFileDialog::PickedCallback::CreateWeak(
+        layout_, &TerrainPanelLayout::ChooseFile));
+    notice_ = notice.Value();
+    description_ = description.Value();
+    targets_ = targets.Value();
+
+    auto built = notice_->Initialize({.kind = ui::NoticeKind::Info});
+    if (built) {
+        built = description_->SetLayoutOptions(0, text::TextAlignment::Left, true);
+    }
+
+    if (built) {
+        built = targets_->Initialize(
+            {.onSelectionChanged = ui::TextComboBox::SelectionHandler::CreateLambda(
+                 [this](int32 index, StringView, ui::SelectionCause cause) noexcept {
+                     if (cause != ui::SelectionCause::Direct) {
+                         ChooseTarget(index);
+                     }
+                 }),
+             .labelFor = ui::TextComboBox::LabelFactory::CreateLambda([this](usize index) noexcept {
+                 return index < choices_.Size() && !choices_[index].label.IsEmpty()
+                            ? Text::FromValue(choices_[index].label.View())
+                            : Text(PanelUnnamedTerrain);
+             })});
+    }
+
+    if (built) {
+        built = ui::SetTextToolTip(*targets_, allocator_, shaper_, Text(PanelTargetTip));
+    }
+
+    if (!built) {
+        return built;
+    }
+
+    ui::ToolBarBuilder builder(allocator_, shaper_, {}, ui::ToolBarKind::Normal);
+    for (const TerrainToolKind kind : {TerrainToolKind::New, TerrainToolKind::Select,
+                                       TerrainToolKind::Add, TerrainToolKind::Delete}) {
+        AddTool(builder, kind);
+    }
+
+    auto tools = builder.MakeToolBar();
+    if (!tools) {
+        return Result<void>::Failure(tools.Error());
+    }
+
+    tools_ = Move(tools.Value());
+    return built;
+}
+
+void TerrainEditorPanel::AddTool(ui::ToolBarBuilder& builder, TerrainToolKind kind) noexcept {
+    builder.AddButton(TerrainToolName(kind), PanelToolIcon(kind),
+                      {.execute = Delegate<void()>::CreateLambda([this, kind]() noexcept {
+                           if (mode_ != nullptr) {
+                               (void)mode_->SetTool(kind);
+                           }
+                       }),
+                       .canExecute = Delegate<bool()>::CreateLambda([this, kind]() noexcept {
+                           // New 말고는 대상 지형이 있어야 한다(UE).
+                           return mode_ != nullptr && modes_ != nullptr && modes_->CanEdit() &&
+                                  (kind == TerrainToolKind::New ||
+                                   !(mode_->TerrainGuid() == Guid{}));
+                       }),
+                       .isChecked = Delegate<bool()>::CreateLambda([this, kind]() noexcept {
+                           return mode_ != nullptr && mode_->Tool() == kind;
+                       }),
+                       .check = ui::MenuCheckKind::Radio},
+                      TerrainToolDescription(kind));
+}
+
+Result<void> TerrainEditorPanel::BuildInspector(const Args& args) noexcept {
+    const ui::Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
+                                 .writeClipboardText = &platform::WriteClipboardText};
+    auto view =
+        SharedPtr<editor::InspectorView>::TryMake(allocator_, allocator_, shaper_, clipboard);
+    if (!view) {
+        return Result<void>::Failure(view.Error());
+    }
+
+    inspector_ = view.Value();
+    layouts_[0] = {.type = TypeIdOf<TerrainToolSettings>(),
+                   .customize = Delegate<Result<void>(editor::InspectorLayoutBuilder&)>::CreateRaw(
+                       layout_.Get(), &TerrainPanelLayout::Customize)};
+    auto made = inspector_->Initialize(
+        {.editors = args.editors,
+         .viewId = PanelInspectorId,
+         .instanceLayouts = Span<const editor::InspectorInstanceLayout>(layouts_)});
+    if (!made) {
+        return made;
+    }
+
+    inspector_->SetAssetContext(args.assets);
+    TerrainToolDocument& settings = mode_->Settings();
+    const ObjectHandle object = settings.Settings();
+    return inspector_->SetTargets({.document = &settings.Document(),
+                                   .commands = &settings.Commands(),
+                                   .objects = Span<const ObjectHandle>(&object, 1)});
+}
+
+Result<void> TerrainEditorPanel::BuildStack() noexcept {
+    auto stack = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
+    if (!stack) {
+        return Result<void>::Failure(stack.Error());
+    }
+
+    auto built = stack.Value()->TryAddSlot(notice_, PanelPaddedSlot());
+    if (built) {
+        built = stack.Value()->TryAddSlot(tools_, {});
+    }
+
+    if (built) {
+        built = stack.Value()->TryAddSlot(description_, PanelPaddedSlot());
+    }
+
+    if (built) {
+        built = stack.Value()->TryAddSlot(targets_, PanelPaddedSlot());
+    }
+
+    if (built) {
+        built = stack.Value()->TryAddSlot(inspector_, ui::Fill(1));
+    }
+
+    if (built) {
+        built = TryAddChild(stack.Value());
+    }
+
+    if (built) {
+        stack_ = stack.Value();
+    }
+
+    return built;
+}
+
+void TerrainEditorPanel::Release() noexcept {
+    frameTimer_.Reset();
+    isPending_ = false;
+    if (modes_ != nullptr) {
+        modes_->RemoveListener(*this);
+        modes_ = nullptr;
+    }
+
+    if (layout_) {
+        // 하던 끌기를 확정한다. 문서가 아직 살아 있어야 한다.
+        layout_->Detach();
+    }
+
+    if (inspector_ && mode_ != nullptr) {
+        // 모드가 곧 문서를 부순다.
+        if (auto released = inspector_->SetTargets({}); !released) {
+            inspector_->ForgetDocument();
+        }
+    }
+
+    mode_ = nullptr;
+}
+
+// --- 맞추기
+
+void TerrainEditorPanel::OnUpdateRequested(editor::EditorModeManager& modes) noexcept {
+    (void)modes;
+    Schedule();
+}
+
+void TerrainEditorPanel::OnActiveModeLeaving(editor::EditorModeManager& modes,
+                                             editor::EditorMode& mode) noexcept {
+    (void)modes;
+    (void)mode;
+    Release();
+    SetEnabled(false);
+}
+
+void TerrainEditorPanel::Schedule() noexcept {
+    isPending_ = true;
+    ui::Application* app = ui::Application::Find(*this);
+    const SharedPtr<ui::Element> self =
+        Parent() != nullptr ? Parent()->FindChild(this) : SharedPtr<ui::Element>{};
+    if (frameTimer_ || app == nullptr || !self) {
+        // 화면에 붙지 않았으면 붙은 뒤의 배치나 FlushPending이 맞춘다.
+        return;
+    }
+
+    auto timer = app->StartFrameTimer(
+        self, Delegate<void(double)>::CreateLambda([this](double) noexcept { FlushPending(); }));
+    if (!timer) {
+        Log::Warning(LogTerrainEditor, "The terrain panel could not schedule its update: {Error}",
+                     ErrorCodeName(timer.Error()));
+        return;
+    }
+
+    frameTimer_ = Move(timer.Value());
+}
+
+void TerrainEditorPanel::FlushPending() noexcept {
+    // 타이머 콜백 안에서 토큰을 놓아도 된다.
+    frameTimer_.Reset();
+    if (!isPending_ || mode_ == nullptr) {
+        return;
+    }
+
+    isPending_ = false;
+    Refresh();
+}
+
+void TerrainEditorPanel::Refresh() noexcept {
+    const TerrainEditBlock block = mode_->Block();
+    inspector_->SetEnabled(block != TerrainEditBlock::NoLevel && block != TerrainEditBlock::Tryout);
+    auto shown = RefreshNotice();
+    if (shown) {
+        shown = RefreshDescription();
+    }
+
+    if (shown) {
+        shown = RefreshTargets();
+    }
+
+    if (!shown) {
+        Log::Warning(LogTerrainEditor, "The terrain panel could not show the current tool: {Error}",
+                     ErrorCodeName(shown.Error()));
+    }
+
+    layout_->Refresh();
+}
+
+Result<void> TerrainEditorPanel::RefreshNotice() noexcept {
+    const TerrainEditBlock block = mode_->Block();
+    notice_->SetVisibility(PanelShown(block != TerrainEditBlock::None));
+    return block != TerrainEditBlock::None ? notice_->SetMessage(TerrainEditBlockText(block))
+                                           : Result<void>::Success();
+}
+
+Result<void> TerrainEditorPanel::RefreshDescription() noexcept {
+    return ui::BindPlainLabel(*description_, shaper_, TerrainToolDescription(mode_->Tool()),
+                              ui::NormalFontSize);
+}
+
+Result<void> TerrainEditorPanel::RefreshTargets() noexcept {
+    if (auto collected = mode_->CollectTerrains(choices_); !collected) {
+        return collected;
+    }
+
+    const bool isShown = choices_.Size() > 1 && mode_->Tool() != TerrainToolKind::New;
+    targets_->SetVisibility(PanelShown(isShown));
+    if (!isShown) {
+        return Result<void>::Success();
+    }
+
+    // 항목의 글은 구분용이고(label은 겹칠 수 있다) 화면 글은 labelFor가 준다. label이 바뀌어도
+    // 다시 넣는다.
+    Array<String> keys(allocator_);
+    Array<StringView> options(allocator_);
+    int32 selected = -1;
+    bool isSame = targets_->OptionCount() == choices_.Size();
+    auto made = keys.TryReserve(choices_.Size());
+    for (usize index = 0; made && index < choices_.Size(); ++index) {
+        auto key = TryFormat(allocator_, "{}:{}", choices_[index].terrainGuid,
+                             choices_[index].label.View());
+        made = key ? keys.TryPushBack(Move(key.Value())) : Result<void>::Failure(key.Error());
+        if (made) {
+            made = options.TryPushBack(keys[index].View());
+            isSame = isSame && targets_->OptionAt(index) == keys[index].View();
+        }
+
+        if (choices_[index].terrainGuid == mode_->TerrainGuid()) {
+            selected = static_cast<int32>(index);
+        }
+    }
+
+    if (made && !isSame) {
+        made = targets_->SetOptions(options.View());
+    }
+
+    if (made && targets_->SelectedIndex() != selected) {
+        made = targets_->Select(selected);
+    }
+
+    return made;
+}
+
+void TerrainEditorPanel::ChooseTarget(int32 index) noexcept {
+    if (mode_ != nullptr && index >= 0 && static_cast<usize>(index) < choices_.Size() &&
+        !mode_->SetTerrain(choices_[static_cast<usize>(index)].terrainGuid)) {
+        // 그 사이 사라진 지형이다. 목록을 다시 맞춘다.
+        Schedule();
+    }
+}
+
+void TerrainEditorPanel::Browse() noexcept {
+    if (mode_ != nullptr) {
+        // 실패는 창이 로그로 남긴다.
+        (void)dialog_->Open(mode_->ImportFolder());
+    }
+}
+
+// --- 배치
+
+Vec2 TerrainEditorPanel::ComputeDesiredSize(float scale) const noexcept {
+    (void)scale;
+    return stack_ ? stack_->SlotDesiredSize() : Vec2{};
+}
+
+Result<void> TerrainEditorPanel::Arrange(const ui::Geometry& geometry) noexcept {
+    SetGeometry(geometry);
+    if (isPending_) {
+        // 숨은 동안 온 알림이다. 배치 안에서는 요소를 바꾸지 않고 다음 프레임에 맞춘다.
+        Schedule();
+    }
+
+    return stack_ ? stack_->ArrangeInSlot(GetGeometry().MakeChild(geometry.size, {}, {}, {}))
+                  : Result<void>::Success();
+}
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

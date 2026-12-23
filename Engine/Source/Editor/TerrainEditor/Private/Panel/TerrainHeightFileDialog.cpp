@@ -1,0 +1,199 @@
+// 높이 파일을 고르는 창(Docs/Design/Terrain 7.9.6절).
+#include "TerrainHeightFileDialog.h"
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "../TerrainEditorLog.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Core/Text/Path.h>
+#include <DesktopDialogs/OpenFileDialog.h>
+#include <Localization/Loc.h>
+#include <Platform/File.h>
+#include <PlatformWindow/Clipboard.h>
+#include <TerrainTools/Files/TerrainFileFormatRegistry.h>
+#include <TerrainTools/Files/TerrainFileTiles.h>
+#include <ToolElements/Dialogs/MessageDialog.h>
+#include <UiCore/Element.h>
+#include <UiCore/UiHostServices.h>
+
+namespace rocks {
+
+namespace {
+
+constexpr TextLiteral FileDialogTitle = Loc("TerrainEditor.FileDialog.Title", "Import Heightmap");
+constexpr TextLiteral FileDialogTiledTitle = Loc("TerrainEditor.FileDialog.Tiled.Title", "Terrain");
+constexpr TextLiteral FileDialogTiledMessage =
+    Loc("TerrainEditor.FileDialog.Tiled.Message", "Use ''{Name}'' Tiled Image?");
+
+} // namespace
+
+TerrainHeightFileDialog::TerrainHeightFileDialog(Allocator& allocator, const ui::Element& from,
+                                                 SharedPtr<ui::TextShaper> shaper,
+                                                 const TerrainFileFormatRegistry& formats) noexcept
+    : allocator_(allocator), from_(from), shaper_(Move(shaper)), formats_(formats) {
+}
+
+Result<void> TerrainHeightFileDialog::Open(StringView folder) noexcept {
+    const auto fail = [](ErrorCode error) noexcept {
+        Log::Warning(LogTerrainEditor, "The heightmap file dialog could not open: {Error}",
+                     ErrorCodeName(error));
+        return Result<void>::Failure(error);
+    };
+    if (isPending_) {
+        return fail(ErrorCode::Busy);
+    }
+
+    const ui::UiHostServices* host = from_.FindUiHostServices();
+    ui::SystemModalService* service = host != nullptr ? host->SystemModal().Get() : nullptr;
+    if (service == nullptr) {
+        return fail(ErrorCode::Unsupported);
+    }
+
+    if (auto copied = folder_.TryAssign(folder); !copied) {
+        return fail(copied.Error());
+    }
+
+    // 고른 파일은 모달 범위를 닫은 뒤 넘긴다. 물음 창이 그 밖에서 열린다.
+    const SharedPtr<TerrainHeightFileDialog> self = SharedFromThis();
+    auto posted =
+        service->Post(ui::SystemModalTask::CreateWeak(self, &TerrainHeightFileDialog::Run),
+                      ui::SystemModalDone::CreateWeak(self, &TerrainHeightFileDialog::Deliver));
+    if (!posted) {
+        return fail(posted.Error());
+    }
+
+    isPending_ = true;
+    return posted;
+}
+
+Result<void> TerrainHeightFileDialog::Resolve(const Text& text, String& out) const noexcept {
+    // 풀지 못하면 Error 로그를 남기고 원문을 담는다. 그대로 연다.
+    auto shown = from_.ResolveDisplayText(text, out);
+    return shown || (shown.Error() != ErrorCode::OutOfMemory &&
+                     shown.Error() != ErrorCode::InvalidArgument)
+               ? Result<void>::Success()
+               : Move(shown);
+}
+
+Result<void> TerrainHeightFileDialog::BuildFilters() noexcept {
+    filters_.Clear();
+    names_.Clear();
+    const Span<const TerrainHeightFormatRef> formats = formats_.HeightFormats();
+    // 이름 배열이 자리를 옮기지 않게 먼저 잡는다.
+    auto built = names_.TryReserve(formats.Size());
+    for (usize index = 0; built && index < formats.Size(); ++index) {
+        String name(allocator_);
+        built = Resolve(formats[index]->Description(), name);
+        if (built) {
+            built = names_.TryPushBack(Move(name));
+        }
+
+        if (built) {
+            built = filters_.TryPushBack({names_[index].View(), formats[index]->Extensions()});
+        }
+    }
+
+    return built;
+}
+
+Result<bool> TerrainHeightFileDialog::ShowDialog(const ui::SystemModalOwner& owner) noexcept {
+    String title(allocator_);
+    auto ready = BuildFilters();
+    if (ready) {
+        ready = Resolve(Text(FileDialogTitle), title);
+    }
+
+    if (!ready) {
+        return Result<bool>::Failure(ready.Error());
+    }
+
+    desktop_dialogs::OpenFileDialogArgs args;
+    args.parent = platform::NativeWindowHandle{owner.window, owner.instance};
+    args.title = title.View();
+    args.initialDirectory = folder_.View();
+    args.filters = filters_.View();
+    return desktop_dialogs::ShowOpenFileDialog(allocator_, args, files_);
+}
+
+void TerrainHeightFileDialog::Run(const ui::SystemModalOwner& owner) noexcept {
+    files_.Clear();
+    if (const auto chosen = ShowDialog(owner); !chosen) {
+        files_.Clear();
+        Log::Warning(LogTerrainEditor, "The heightmap file dialog failed: {Error}",
+                     ErrorCodeName(chosen.Error()));
+    }
+}
+
+void TerrainHeightFileDialog::Deliver() noexcept {
+    isPending_ = false;
+    if (files_.IsEmpty()) {
+        return;
+    }
+
+    const String file = Move(files_[0]);
+    files_.Clear();
+    TakeFile(file.View());
+}
+
+void TerrainHeightFileDialog::TakeFile(StringView path) noexcept {
+    String pattern(allocator_);
+    auto asked = TerrainFileTiles::MakePattern(platform::PhysicalFileSystem(), path, pattern);
+    if (asked && !pattern.IsEmpty()) {
+        asked = single_.TryAssign(path);
+        if (asked) {
+            asked = tiled_.TryAssign(pattern.View());
+        }
+
+        if (asked) {
+            const auto name = Path::FileName(tiled_.View());
+            asked = Ask(FileDialogTiledMessage.Format(
+                {{"Name", Text::FromValue(name ? name.Value() : tiled_.View())}}));
+        }
+
+        if (asked) {
+            return;
+        }
+    }
+
+    if (!asked) {
+        Log::Warning(LogTerrainEditor,
+                     "The heightmap tiles next to {File} could not be offered: {Error}", path,
+                     ErrorCodeName(asked.Error()));
+    }
+
+    picked_.ExecuteIfBound(path);
+}
+
+Result<void> TerrainHeightFileDialog::Ask(Text&& message) noexcept {
+    auto answer = AnswerCallback::CreateWeak(SharedFromThis(), &TerrainHeightFileDialog::Answer);
+    if (ask_.IsBound()) {
+        return ask_.Execute(Move(message), Move(answer));
+    }
+
+    const ui::Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
+                                 .writeClipboardText = &platform::WriteClipboardText};
+    auto dialog = SharedPtr<ui::MessageDialog>::TryMake(allocator_, allocator_, shaper_, clipboard);
+    auto shown = dialog ? dialog.Value()->Initialize({.category = ui::AppMessageCategory::Info,
+                                                      .type = ui::AppMessageType::YesNo,
+                                                      .message = Move(message),
+                                                      .title = Text(FileDialogTiledTitle)})
+                        : Result<void>::Failure(dialog.Error());
+    return shown ? dialog.Value()->Show(from_, Move(answer)) : Move(shown);
+}
+
+void TerrainHeightFileDialog::Answer(ui::AppReturnType answer) noexcept {
+    // 부르는 동안 다음 물음이 두 답을 바꿀 수 있다.
+    const String chosen = Move(answer == ui::AppReturnType::Yes ? tiled_ : single_);
+    tiled_ = String(TerrainAllocator());
+    single_ = String(TerrainAllocator());
+    if (answer == ui::AppReturnType::Yes || answer == ui::AppReturnType::No) {
+        picked_.ExecuteIfBound(chosen.View());
+    }
+}
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

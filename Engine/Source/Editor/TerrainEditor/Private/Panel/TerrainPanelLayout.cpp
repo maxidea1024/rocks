@@ -1,0 +1,569 @@
+// 지형 패널의 설정 줄(Docs/Design/Terrain 7.9.6절): 줄의 차례, 값 맞추기, 붓 묶음. 새 지형의 칸은
+// TerrainPanelNewCells.cpp다.
+#include "TerrainPanelLayout.h"
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "../Mode/TerrainEditMode.h"
+#include "../Mode/TerrainEditText.h"
+#include "../TerrainEditorLog.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <EditorBackend/Transactions/TransactionScope.h>
+#include <Localization/Loc.h>
+#include <TerrainEditor/Tools/TerrainToolSettings.h>
+#include <TerrainTools/Files/TerrainFileTiles.h>
+#include <UiCore/Element.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Controls/Button.h>
+#include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextLabel.h>
+
+namespace rocks {
+
+namespace {
+
+constexpr StringView PanelNewCategory("New Terrain");
+constexpr StringView PanelBrushCategory("Brush Settings");
+constexpr TextLiteral PanelNewCategoryText = Loc("TerrainEditor.Panel.Category.New", "New Terrain");
+constexpr TextLiteral PanelBrushCategoryText =
+    Loc("TerrainEditor.Panel.Category.Brush", "Brush Settings");
+
+// 도구 설정의 모든 필드다. 보통 줄은 숨기고 배치가 차례를 정한다.
+constexpr StringView PanelFields[] = {"quadsPerSection", "sectionsPerComponent",
+                                      "componentCount",  "location",
+                                      "rotation",        "scale",
+                                      "material",        "heightmapFile",
+                                      "flipYAxis",       "brushComponentSize"};
+
+constexpr TextLiteral PanelSourceText = Loc("TerrainEditor.Panel.Source", "Source");
+constexpr TextLiteral PanelFileText = Loc("TerrainEditor.Panel.File", "Heightmap File");
+constexpr TextLiteral PanelFileTip =
+    Loc("TerrainEditor.Panel.File.ToolTip", "The heightmap file to import.");
+constexpr TextLiteral PanelFileSizeText =
+    Loc("TerrainEditor.Panel.FileSize", "Heightmap Resolution");
+constexpr TextLiteral PanelFileSizeTip =
+    Loc("TerrainEditor.Panel.FileSize.ToolTip", "Possible resolutions for the selected file.");
+constexpr TextLiteral PanelScaleText = Loc("TerrainEditor.Panel.Scale", "Scale");
+constexpr TextLiteral PanelScaleTip =
+    Loc("TerrainEditor.Panel.Scale.ToolTip",
+        "The scale of the new terrain. This is the distance between each vertex on the terrain, "
+        "defaulting to 100 units. X and Y are always the same.");
+constexpr TextLiteral PanelSectionSizeText = Loc("TerrainEditor.Panel.SectionSize", "Section Size");
+constexpr TextLiteral PanelSectionSizeTip =
+    Loc("TerrainEditor.Panel.SectionSize.ToolTip",
+        "Number of quads per terrain section. A section is the unit of level of detail, so bigger "
+        "sections use less CPU time and smaller sections blend in smaller steps.");
+constexpr TextLiteral PanelSectionCountText =
+    Loc("TerrainEditor.Panel.SectionCount", "Sections Per Component");
+constexpr TextLiteral PanelSectionCountTip =
+    Loc("TerrainEditor.Panel.SectionCount.ToolTip",
+        "Number of sections per terrain component. A component is the unit of drawing and "
+        "culling.");
+constexpr TextLiteral PanelCountText = Loc("TerrainEditor.Panel.Count", "Number of Components");
+constexpr TextLiteral PanelCountTip =
+    Loc("TerrainEditor.Panel.Count.ToolTip",
+        "The number of components in the X and Y direction, determining the overall size of the "
+        "terrain.");
+constexpr TextLiteral PanelResolutionText =
+    Loc("TerrainEditor.Panel.Resolution", "Overall Resolution");
+constexpr TextLiteral PanelResolutionTip =
+    Loc("TerrainEditor.Panel.Resolution.ToolTip",
+        "Overall final resolution of the new terrain in vertices.");
+constexpr TextLiteral PanelResolutionImportTip =
+    Loc("TerrainEditor.Panel.Resolution.ImportToolTip",
+        "Overall final resolution of the imported terrain in vertices.");
+constexpr TextLiteral PanelTotalText = Loc("TerrainEditor.Panel.Total", "Total Components");
+constexpr TextLiteral PanelTotalTip =
+    Loc("TerrainEditor.Panel.Total.ToolTip",
+        "The total number of components that will be created for this terrain.");
+constexpr TextLiteral PanelActionsText = Loc("TerrainEditor.Panel.Actions", "Create or Import");
+constexpr TextLiteral PanelNoticeText = Loc("TerrainEditor.Panel.Notice", "Notice");
+constexpr TextLiteral PanelCroppedText =
+    Loc("TerrainEditor.Panel.Cropped",
+        "The heightmap file ({FileWidth}\u00D7{FileHeight}) is bigger than the terrain "
+        "({Width}\u00D7{Height}). Only the middle of the file is used.");
+constexpr TextLiteral PanelSelectedText =
+    Loc("TerrainEditor.Panel.Selected", "Selected Components");
+constexpr TextLiteral PanelSelectedTip =
+    Loc("TerrainEditor.Panel.Selected.ToolTip",
+        "The number of selected components in the edited terrain.");
+constexpr TextLiteral PanelClearText =
+    Loc("TerrainEditor.Panel.ClearSelection", "Clear Component Selection");
+constexpr TextLiteral PanelClearTip =
+    Loc("TerrainEditor.Panel.ClearSelection.ToolTip", "Deselect all terrain components.");
+
+} // namespace
+
+TerrainPanelLayout::TerrainPanelLayout(Allocator& allocator) noexcept : allocator_(allocator) {
+}
+
+TerrainPanelLayout::~TerrainPanelLayout() = default;
+
+void TerrainPanelLayout::Attach(TerrainEditMode& mode) noexcept {
+    mode_ = &mode;
+}
+
+void TerrainPanelLayout::Detach() noexcept {
+    drag_.Reset();
+    dragCell_ = {};
+    mode_ = nullptr;
+    cells_.Clear();
+}
+
+// --- 줄
+
+Result<void> TerrainPanelLayout::Customize(editor::InspectorLayoutBuilder& layout) noexcept {
+    rowUi_ = layout.RowUi();
+    refresh_ = layout.RefreshRequest();
+    cells_.Clear();
+    if (auto hidden = HideFields(layout); !hidden || mode_ == nullptr) {
+        return hidden;
+    }
+
+    shape_ = CurrentShape();
+    return shape_.tool == TerrainToolKind::New ? AddNewRows(layout) : AddBrushRows(layout);
+}
+
+Result<void> TerrainPanelLayout::HideFields(editor::InspectorLayoutBuilder& layout) noexcept {
+    for (const StringView field : PanelFields) {
+        if (auto hidden = layout.HideField(field); !hidden) {
+            return hidden;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TerrainPanelLayout::AddRow(editor::InspectorLayoutBuilder& layout, StringView category,
+                                        Row&& row) noexcept {
+    const WeakPtr<TerrainPanelLayout> weak = WeakFromThis();
+    auto make = editor::InspectorRowFactory::CreateLambda(
+        [weak, make = row.make](Allocator& allocator) noexcept -> ElementResult {
+            const SharedPtr<TerrainPanelLayout> self = weak.Lock();
+            return self && self->mode_ != nullptr ? (self.Get()->*make)(allocator)
+                                                  : ElementResult::Failure(ErrorCode::NotReady);
+        });
+    editor::InspectorCustomRow custom;
+    custom.tag = row.tag;
+    custom.name = Move(row.name);
+    custom.toolTip = Move(row.toolTip);
+    (row.isWhole ? custom.makeWholeRow : custom.makeValue) = Move(make);
+    if (row.reset != nullptr) {
+        custom.reset = Delegate<void()>::CreateLambda([weak, reset = row.reset]() noexcept {
+            if (const SharedPtr<TerrainPanelLayout> self = weak.Lock();
+                self && self->mode_ != nullptr) {
+                (self.Get()->*reset)();
+            }
+        });
+        custom.resetVisible =
+            Delegate<bool()>::CreateLambda([weak, isDefault = row.isDefault]() noexcept {
+                bool isChanged = false;
+                if (const SharedPtr<TerrainPanelLayout> self = weak.Lock();
+                    self && self->mode_ != nullptr) {
+                    self->Read([&](const TerrainToolSettings& settings) noexcept {
+                        isChanged = !isDefault(settings);
+                    });
+                }
+
+                return isChanged;
+            });
+    }
+
+    return layout.AddCustomRow(category, Move(custom));
+}
+
+Result<void> TerrainPanelLayout::AddField(editor::InspectorLayoutBuilder& layout,
+                                          StringView category, StringView field) noexcept {
+    editor::InspectorCustomRow row;
+    row.tag = field;
+    row.field = field;
+    return layout.AddCustomRow(category, Move(row));
+}
+
+Result<void> TerrainPanelLayout::AddNewRows(editor::InspectorLayoutBuilder& layout) noexcept {
+    auto added = layout.EditCategory(PanelNewCategory, editor::InspectorCategoryPriority::Default,
+                                     Text(PanelNewCategoryText));
+    if (added) {
+        added = AddRow(layout, PanelNewCategory,
+                       {.tag = "Source",
+                        .name = Text(PanelSourceText),
+                        .toolTip = {},
+                        .make = &TerrainPanelLayout::MakeSourceSwitch,
+                        .isWhole = true});
+    }
+
+    if (added && shape_.isImporting) {
+        added = AddImportRows(layout);
+    }
+
+    for (const StringView field :
+         {StringView("material"), StringView("location"), StringView("rotation")}) {
+        if (added) {
+            added = AddField(layout, PanelNewCategory, field);
+        }
+    }
+
+    if (added) {
+        added = AddSizeRows(layout);
+    }
+
+    if (added) {
+        added = AddRow(layout, PanelNewCategory,
+                       {.tag = "Actions",
+                        .name = Text(PanelActionsText),
+                        .toolTip = {},
+                        .make = &TerrainPanelLayout::MakeNewButtons,
+                        .isWhole = true});
+    }
+
+    if (added && shape_.hasNotice) {
+        added = AddRow(layout, PanelNewCategory,
+                       {.tag = "Notice",
+                        .name = Text(PanelNoticeText),
+                        .toolTip = {},
+                        .make = &TerrainPanelLayout::MakeNotice,
+                        .isWhole = true});
+    }
+
+    return added;
+}
+
+Result<void> TerrainPanelLayout::AddImportRows(editor::InspectorLayoutBuilder& layout) noexcept {
+    auto added = AddRow(layout, PanelNewCategory,
+                        {.tag = "HeightmapFile",
+                         .name = Text(PanelFileText),
+                         .toolTip = Text(PanelFileTip),
+                         .make = &TerrainPanelLayout::MakeFileCell});
+    if (added) {
+        added = AddRow(layout, PanelNewCategory,
+                       {.tag = "HeightmapResolution",
+                        .name = Text(PanelFileSizeText),
+                        .toolTip = Text(PanelFileSizeTip),
+                        .make = &TerrainPanelLayout::MakeFileSizeCell});
+    }
+
+    if (added && shape_.isTiled) {
+        added = AddField(layout, PanelNewCategory, "flipYAxis");
+    }
+
+    return added;
+}
+
+Result<void> TerrainPanelLayout::AddSizeRows(editor::InspectorLayoutBuilder& layout) noexcept {
+    using Settings = TerrainToolSettings;
+    Row rows[] = {
+        {.tag = "Scale",
+         .name = Text(PanelScaleText),
+         .toolTip = Text(PanelScaleTip),
+         .make = &TerrainPanelLayout::MakeScaleCell,
+         .reset = &TerrainPanelLayout::ResetScale,
+         .isDefault =
+             [](const Settings& settings) noexcept {
+                 constexpr double Default = Settings::DefaultScale;
+                 return settings.scale == Vec3d(Default, Default, Default);
+             }},
+        {.tag = "SectionSize",
+         .name = Text(PanelSectionSizeText),
+         .toolTip = Text(PanelSectionSizeTip),
+         .make = &TerrainPanelLayout::MakeSectionSizeCell,
+         .reset = &TerrainPanelLayout::ResetSectionSize,
+         .isDefault =
+             [](const Settings& settings) noexcept {
+                 return settings.quadsPerSection == TerrainSizing::DefaultSubsectionSizeQuads;
+             }},
+        {.tag = "SectionsPerComponent",
+         .name = Text(PanelSectionCountText),
+         .toolTip = Text(PanelSectionCountTip),
+         .make = &TerrainPanelLayout::MakeSectionCountCell,
+         .reset = &TerrainPanelLayout::ResetSectionCount,
+         .isDefault =
+             [](const Settings& settings) noexcept {
+                 return settings.sectionsPerComponent == TerrainSizing::DefaultNumSubsections;
+             }},
+        {.tag = "NumberOfComponents",
+         .name = Text(PanelCountText),
+         .toolTip = Text(PanelCountTip),
+         .make = &TerrainPanelLayout::MakeCountCell,
+         .reset = &TerrainPanelLayout::ResetCount,
+         .isDefault =
+             [](const Settings& settings) noexcept {
+                 constexpr int32 Default = TerrainSizing::DefaultComponentCount;
+                 return settings.componentCount == IntVec2(Default, Default);
+             }},
+        {.tag = "OverallResolution",
+         .name = Text(PanelResolutionText),
+         .toolTip = Text(shape_.isImporting ? PanelResolutionImportTip : PanelResolutionTip),
+         .make = &TerrainPanelLayout::MakeResolutionCell},
+        {.tag = "TotalComponents",
+         .name = Text(PanelTotalText),
+         .toolTip = Text(PanelTotalTip),
+         .make = &TerrainPanelLayout::MakeTotalCell},
+    };
+    for (Row& row : rows) {
+        if (auto added = AddRow(layout, PanelNewCategory, Move(row)); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TerrainPanelLayout::AddBrushRows(editor::InspectorLayoutBuilder& layout) noexcept {
+    auto added = layout.EditCategory(PanelBrushCategory, editor::InspectorCategoryPriority::Default,
+                                     Text(PanelBrushCategoryText));
+    if (added) {
+        added = AddField(layout, PanelBrushCategory, "brushComponentSize");
+    }
+
+    if (!added || shape_.tool == TerrainToolKind::Add) {
+        return added;
+    }
+
+    added = AddRow(layout, PanelBrushCategory,
+                   {.tag = "SelectedComponents",
+                    .name = Text(PanelSelectedText),
+                    .toolTip = Text(PanelSelectedTip),
+                    .make = &TerrainPanelLayout::MakeSelectedCountCell});
+    if (added) {
+        added = AddRow(layout, PanelBrushCategory,
+                       {.tag = "ClearSelection",
+                        .name = Text(PanelClearText),
+                        .toolTip = {},
+                        .make = &TerrainPanelLayout::MakeClearSelection,
+                        .isWhole = true});
+    }
+
+    return added;
+}
+
+// --- 지금 상태
+
+void TerrainPanelLayout::LogReadFailure(ErrorCode error) noexcept {
+    Log::Error(LogTerrainEditor, "The terrain panel could not read the tool settings: {Error}",
+               ErrorCodeName(error));
+}
+
+TerrainSizing TerrainPanelLayout::Sizing() const noexcept {
+    TerrainSizing sizing;
+    Read([&](const TerrainToolSettings& settings) noexcept { sizing = settings.Sizing(); });
+    return sizing;
+}
+
+TerrainPanelLayout::Shape TerrainPanelLayout::CurrentShape() const noexcept {
+    Shape shape{.tool = mode_->Tool()};
+    if (shape.tool != TerrainToolKind::New) {
+        return shape;
+    }
+
+    shape.isImporting = mode_->IsImporting();
+    shape.hasNotice = CurrentNotice().HasValue();
+    if (shape.isImporting) {
+        Read([&](const TerrainToolSettings& settings) noexcept {
+            shape.isTiled = TerrainFileTiles::IsPattern(settings.heightmapFile.View());
+        });
+    }
+
+    return shape;
+}
+
+Optional<TerrainPanelLayout::Notice> TerrainPanelLayout::CurrentNotice() const noexcept {
+    const TerrainNewNotice notice = mode_->NewNotice();
+    if (notice != TerrainNewNotice::None) {
+        return Notice{.kind = notice == TerrainNewNotice::CreateFailed ? ui::NoticeKind::Error
+                                                                       : ui::NoticeKind::Warning,
+                      .message = TerrainNewNoticeText(notice)};
+    }
+
+    const TerrainHeightReading* reading = mode_->ImportReading();
+    if (!mode_->IsImporting() || reading == nullptr || reading->report.IsError()) {
+        // 읽지 못한 까닭은 파일 칸이 보인다.
+        return {};
+    }
+
+    if (reading->report.outcome == TerrainFileOutcome::Warning) {
+        return Notice{.kind = ui::NoticeKind::Warning, .message = reading->report.message.Clone()};
+    }
+
+    const TerrainSizing sizing = Sizing();
+    if (reading->size.width <= sizing.VertexCountX() &&
+        reading->size.height <= sizing.VertexCountY()) {
+        return {};
+    }
+
+    return Notice{.kind = ui::NoticeKind::Info,
+                  .message = PanelCroppedText.Format({{"FileWidth", reading->size.width},
+                                                      {"FileHeight", reading->size.height},
+                                                      {"Width", sizing.VertexCountX()},
+                                                      {"Height", sizing.VertexCountY()}})};
+}
+
+// --- 칸
+
+void TerrainPanelLayout::Refresh() noexcept {
+    if (mode_ == nullptr) {
+        return;
+    }
+
+    if (IsDragging() && !dragCell_.Lock()) {
+        // 끌던 칸이 사라졌다. 놓는 알림은 오지 않는다.
+        EndDrag();
+    }
+
+    if (!(CurrentShape() == shape_)) {
+        refresh_.Request();
+        return;
+    }
+
+    SyncCells();
+}
+
+void TerrainPanelLayout::SyncCells() noexcept {
+    const SharedPtr<ui::Element> dragged = dragCell_.Lock();
+    Read([&](const TerrainToolSettings& settings) noexcept {
+        for (usize index = cells_.Size(); index > 0; --index) {
+            Cell& cell = cells_[index - 1];
+            const SharedPtr<ui::Element> element = cell.element.Lock();
+            if (!element) {
+                (void)cells_.TryRemoveAt(index - 1);
+            } else if (element.Get() != dragged.Get()) {
+                cell.sync.Execute(settings);
+            }
+        }
+    });
+}
+
+TerrainPanelLayout::ElementResult
+TerrainPanelLayout::Keep(const SharedPtr<ui::Element>& element,
+                         Delegate<void(const TerrainToolSettings&)>&& sync) noexcept {
+    Read([&](const TerrainToolSettings& settings) noexcept { sync.Execute(settings); });
+    if (auto kept = cells_.TryPushBack(Cell{.element = element, .sync = Move(sync)}); !kept) {
+        return ElementResult::Failure(kept.Error());
+    }
+
+    return ElementResult::Success(element);
+}
+
+void TerrainPanelLayout::LogSync(const Result<void>& shown) noexcept {
+    if (!shown) {
+        Log::Warning(LogTerrainEditor, "A terrain panel value could not be shown: {Error}",
+                     ErrorCodeName(shown.Error()));
+    }
+}
+
+TerrainPanelLayout::ElementResult TerrainPanelLayout::MakeTextCell(
+    Allocator& allocator,
+    Text (*text)(const TerrainPanelLayout&, const TerrainToolSettings&) noexcept) noexcept {
+    auto label = ui::MakePlainLabel(allocator, rowUi_.shaper, Text(), rowUi_.fontSize);
+    if (!label) {
+        return ElementResult::Failure(label.Error());
+    }
+
+    return Keep(label.Value(),
+                Delegate<void(const TerrainToolSettings&)>::CreateLambda(
+                    [this, text,
+                     target = label.Value().Get()](const TerrainToolSettings& settings) noexcept {
+                        LogSync(ui::BindPlainLabel(*target, rowUi_.shaper, text(*this, settings),
+                                                   rowUi_.fontSize));
+                    }));
+}
+
+Result<SharedPtr<ui::Button>>
+TerrainPanelLayout::MakeButton(Allocator& allocator, const Text& text, const Text& toolTip,
+                               bool isPrimary,
+                               void (TerrainPanelLayout::*press)() noexcept) noexcept {
+    using Made = Result<SharedPtr<ui::Button>>;
+    auto button = SharedPtr<ui::Button>::TryMake(allocator, allocator);
+    auto label = ui::MakePlainLabel(allocator, rowUi_.shaper, text, rowUi_.fontSize);
+    if (!button || !label) {
+        return Made::Failure(!button ? button.Error() : label.Error());
+    }
+
+    const WeakPtr<TerrainPanelLayout> weak = WeakFromThis();
+    auto made = button.Value()->Construct(
+        {.content = label.Value(),
+         .horizontalAlignment = ui::StackAlignment::Center,
+         .verticalAlignment = ui::StackAlignment::Center,
+         .onClicked = Delegate<void()>::CreateLambda([weak, press]() noexcept {
+             if (const SharedPtr<TerrainPanelLayout> self = weak.Lock();
+                 self && self->mode_ != nullptr) {
+                 (self.Get()->*press)();
+             }
+         })});
+    if (made && isPrimary) {
+        made = button.Value()->SetThemeStyle(ui::PrimaryButtonStyleName, &ui::PrimaryButtonStyle);
+    }
+
+    if (made) {
+        made = ui::SetTextToolTip(*button.Value(), allocator, rowUi_.shaper, toolTip);
+    }
+
+    return made ? Made::Success(button.Value()) : Made::Failure(made.Error());
+}
+
+TerrainPanelLayout::ElementResult
+TerrainPanelLayout::MakeSelectedCountCell(Allocator& allocator) noexcept {
+    return MakeTextCell(
+        allocator, [](const TerrainPanelLayout& self, const TerrainToolSettings&) noexcept {
+            return Text::Integer(static_cast<int64>(self.mode_->SelectedComponentCount()));
+        });
+}
+
+TerrainPanelLayout::ElementResult
+TerrainPanelLayout::MakeClearSelection(Allocator& allocator) noexcept {
+    auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator, allocator);
+    auto button = MakeButton(allocator, Text(PanelClearText), Text(PanelClearTip), false,
+                             &TerrainPanelLayout::PressClearSelection);
+    if (!row || !button) {
+        return ElementResult::Failure(!row ? row.Error() : button.Error());
+    }
+
+    if (auto added = row.Value()->TryAddSlot(button.Value(), ui::Fill(1)); !added) {
+        return ElementResult::Failure(added.Error());
+    }
+
+    return Keep(row.Value(),
+                Delegate<void(const TerrainToolSettings&)>::CreateLambda(
+                    [this, target = button.Value().Get()](const TerrainToolSettings&) noexcept {
+                        target->SetEnabled(mode_->SelectedComponentCount() > 0);
+                    }));
+}
+
+void TerrainPanelLayout::PressClearSelection() noexcept {
+    mode_->ClearComponentSelection();
+}
+
+// --- 끌기
+
+void TerrainPanelLayout::BeginDrag(const SharedPtr<ui::Element>& cell, StringView title) noexcept {
+    if (mode_ == nullptr || IsDragging()) {
+        return;
+    }
+
+    auto made = UniquePtr<editor::TransactionScope>::TryMake(allocator_,
+                                                             mode_->Settings().History(), title);
+    if (!made || !made.Value()->IsOpen()) {
+        // 끄는 동안 값이 바뀌지 않고, 놓을 때의 값만 들어간다.
+        Log::Warning(LogTerrainEditor, "\"{Title}\" could not start", title);
+        return;
+    }
+
+    drag_ = Move(made.Value());
+    dragCell_ = cell;
+}
+
+void TerrainPanelLayout::EndDrag() noexcept {
+    drag_.Reset();
+    dragCell_ = {};
+    if (mode_ != nullptr) {
+        SyncCells();
+    }
+}
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

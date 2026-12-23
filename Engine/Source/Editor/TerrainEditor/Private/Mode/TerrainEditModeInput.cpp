@@ -291,6 +291,8 @@ void TerrainEditMode::RefreshStale() noexcept {
     isStale_ = false;
     RefreshTarget();
     RefreshImport();
+    // 패널이 바뀐 대상과 고른 수를 다시 읽는다.
+    modes_.RequestUpdate();
 }
 
 bool TerrainEditMode::NeedsTick() const noexcept {

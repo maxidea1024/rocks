@@ -6,6 +6,7 @@
 
 #include "../TerrainEditorLog.h"
 #include "../Tools/TerrainNewCreate.h"
+#include "../Panel/TerrainEditorPanel.h"
 #include "TerrainEditCommands.h"
 #include "TerrainEditDialogPrompter.h"
 
@@ -15,6 +16,7 @@
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Core/Text/Path.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Documents/EditDocument.h>
@@ -23,15 +25,19 @@
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Panels/PanelContext.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorViewport/Modes/EditorModeDesc.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
+#include <Inspector/InspectorModuleApi.h>
 #include <Localization/Loc.h>
+#include <ModuleLoader/ModuleLoader.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/File.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainProxy.h>
 #include <Terrain/World/TerrainInfo.h>
+#include <Terrain/World/TerrainSelection.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
@@ -415,6 +421,55 @@ bool TerrainEditMode::SetTerrain(const Guid& terrainGuid) noexcept {
     return true;
 }
 
+Result<void> TerrainEditMode::CollectTerrains(Array<TerrainEditChoice>& out) const noexcept {
+    out.Clear();
+    const TerrainWorldSubsystem* subsystem = target_->Subsystem();
+    const usize count = subsystem != nullptr ? subsystem->InfoCount() : 0;
+    for (usize index = 0; index < count; ++index) {
+        const TerrainInfo& info = subsystem->InfoAt(index);
+        TerrainEditChoice choice;
+        choice.terrainGuid = info.TerrainGuid();
+        const ObjectHandle actor = !info.Owner().IsNull()   ? info.Owner()
+                                   : info.RegionCount() > 0 ? info.RegionAt(0)
+                                                            : ObjectHandle{};
+        // 사라지는 중인 Actor면 label이 비어 있다.
+        auto copied = Result<void>::Success();
+        (void)target_->GetWorld().With<TerrainProxy>(actor, [&](TerrainProxy& proxy) noexcept {
+            copied = choice.label.TryAssign(proxy.Label());
+            return true;
+        });
+        if (copied) {
+            copied = out.TryPushBack(Move(choice));
+        }
+
+        if (!copied) {
+            return copied;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+usize TerrainEditMode::SelectedComponentCount() const noexcept {
+    const TerrainSelection* selection = target_->Selection();
+    return selection != nullptr ? selection->ComponentCount() : 0;
+}
+
+void TerrainEditMode::ClearComponentSelection() noexcept {
+    if (!modes_.CanEdit()) {
+        return;
+    }
+
+    FinishPress();
+    if (auto cleared = TerrainSelectTool::Clear(*target_); !cleared) {
+        Log::Warning(LogTerrainEditor, "The component selection could not be cleared: {Error}",
+                     ErrorCodeName(cleared.Error()));
+    }
+
+    // 기록이 없던 실패에도 패널이 지금 수를 보인다.
+    modes_.RequestUpdate();
+}
+
 Guid TerrainEditMode::TerrainGuidOf(ObjectHandle actor) const noexcept {
     // 지형이 아니거나 사라진 Actor면 실패한다.
     const auto guid = target_->GetWorld().With<TerrainProxy>(
@@ -501,13 +556,14 @@ void TerrainEditMode::RefreshTarget() noexcept {
 
 // --- 가져오기
 
-void TerrainEditMode::StartReading(StringView path, bool flipY) noexcept {
+void TerrainEditMode::StartReading(StringView path, bool flipY,
+                                   const TerrainFileSize& size) noexcept {
     if (path.IsEmpty()) {
         reader_.Clear();
         return;
     }
 
-    if (auto started = reader_.Start(path, flipY, service_.FileFormats().FindHeight(path));
+    if (auto started = reader_.Start(path, flipY, service_.FileFormats().FindHeight(path), size);
         !started) {
         Log::Error(LogTerrainEditor, "Reading the heightmap file {File} could not start: {Error}",
                    path, ErrorCodeName(started.Error()));
@@ -523,6 +579,7 @@ void TerrainEditMode::ChooseImportFile(StringView file, bool flipY) noexcept {
         return;
     }
 
+    KeepImportFolder(path.View());
     newNotice_ = TerrainNewNotice::None;
     isCreatingAfterRead_ = false;
     StartReading(path.View(), flipY);
@@ -532,6 +589,41 @@ void TerrainEditMode::ChooseImportFile(StringView file, bool flipY) noexcept {
         (void)document_->SetImport(path.View(), flipY, nullptr);
     }
 
+    modes_.RequestUpdate();
+}
+
+void TerrainEditMode::KeepImportFolder(StringView path) noexcept {
+    const auto folder = Path::Directory(path);
+    if (!folder || folder.Value().IsEmpty()) {
+        return;
+    }
+
+    if (auto kept = importFolder_.TryAssign(folder.Value()); !kept) {
+        Log::Warning(LogTerrainEditor, "The last heightmap folder could not be kept: {Error}",
+                     ErrorCodeName(kept.Error()));
+    }
+}
+
+void TerrainEditMode::ChooseImportSize(const TerrainFileSize& size) noexcept {
+    const TerrainHeightReading* reading = reader_.Reading();
+    if (reading == nullptr || reading->report.IsError() || reading->size == size) {
+        return;
+    }
+
+    // 읽기를 시작하면 reading이 사라진다. size도 그 안의 것일 수 있다.
+    const TerrainFileSize wanted = size;
+    const bool flipY = reading->flipY;
+    String path(allocator_);
+    if (auto copied = path.TryAssign(reading->path.View()); !copied) {
+        Log::Error(LogTerrainEditor, "The heightmap resolution could not be chosen: {Error}",
+                   ErrorCodeName(copied.Error()));
+        return;
+    }
+
+    newNotice_ = TerrainNewNotice::None;
+    isCreatingAfterRead_ = false;
+    StartReading(path.View(), flipY, wanted);
+    isChoosingImport_ = reader_.IsReading();
     modes_.RequestUpdate();
 }
 
@@ -548,6 +640,8 @@ void TerrainEditMode::UpdateImport() noexcept {
         return;
     }
 
+    // 패널이 읽은 결과를 보인다.
+    modes_.RequestUpdate();
     const TerrainHeightReading* reading = reader_.Reading();
     const bool isChoosing = isChoosingImport_;
     isChoosingImport_ = false;
@@ -660,7 +754,7 @@ void TerrainEditMode::CreateNewTerrain() noexcept {
     }
 
     rereadSize_ = reading->size;
-    StartReading(path.View(), reading->flipY);
+    StartReading(path.View(), reading->flipY, rereadSize_);
     isCreatingAfterRead_ = reader_.IsReading();
     newNotice_ = isCreatingAfterRead_ ? TerrainNewNotice::None : TerrainNewNotice::CreateFailed;
     modes_.RequestUpdate();
@@ -700,6 +794,7 @@ void TerrainEditMode::CreateNow(const TerrainHeightReading* reading) noexcept {
     if (!params) {
         Log::Error(LogTerrainEditor, "The terrain tool settings could not be read");
         newNotice_ = TerrainNewNotice::CreateFailed;
+        modes_.RequestUpdate();
         return;
     }
 
@@ -780,6 +875,37 @@ void TerrainEditMode::OnSelectionChanged(const editor::SelectionSet& selection,
 void TerrainEditMode::MarkStale() noexcept {
     isStale_ = true;
     modes_.RequestUpdate();
+}
+
+// --- 패널
+
+Result<SharedPtr<ui::Element>>
+TerrainEditMode::MakePanel(const editor::PanelContext& context) noexcept {
+    using Made = Result<SharedPtr<ui::Element>>;
+    auto* inspector = context.modules != nullptr
+                          ? context.modules->Find<editor::InspectorModuleApi>(
+                                editor::InspectorModuleApi::ModuleName)
+                          : nullptr;
+    if (inspector == nullptr) {
+        Log::Error(LogTerrainEditor,
+                   "The terrain panel needs the Inspector module, which is not loaded");
+        return Made::Failure(ErrorCode::NotReady);
+    }
+
+    auto panel = SharedPtr<TerrainEditorPanel>::TryMake(context.allocator, context.allocator,
+                                                        context.shaper);
+    if (!panel) {
+        return Made::Failure(panel.Error());
+    }
+
+    auto built = panel.Value()->Initialize({.mode = this,
+                                            .modes = &modes_,
+                                            .formats = &service_.FileFormats(),
+                                            .editors = &inspector->ValueEditors(),
+                                            .assets = {.assets = context.assets,
+                                                       .browsing = context.assetBrowsing,
+                                                       .kinds = context.kinds}});
+    return built ? Made::Success(panel.Value()) : Made::Failure(built.Error());
 }
 
 // --- 등록

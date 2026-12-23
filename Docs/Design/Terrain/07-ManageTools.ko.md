@@ -177,7 +177,7 @@ UE의 New 미리보기는 quad 선을 모두 그린다. 255 quad × 32 칸이면
 | --- | --- |
 | 방식 | Create New / Import from File 전환. 모드의 상태이고 undo에 남지 않는다. 모드를 다시 켜도 남고 저장하지 않는다(UE `NewLandscapePreviewMode`) |
 | Heightmap File | 가져오기만. 오류 표시, 글 칸(빈 때의 글 "(Please specify a heightmap)", 툴팁은 전체 경로), "..." 단추 |
-| Heightmap Resolution | 가져오기만. 파일의 크기 후보 콤보 "너비×높이". 읽지 못했으면 "(invalid)" |
+| Heightmap Resolution | 가져오기만. 파일의 크기 후보 콤보 "너비×높이". 읽지 못했으면 "(invalid)". 다른 크기를 고르면 그 크기로 다시 읽고 배치를 다시 고른다(`ChooseImportSize`) |
 | Flip Y Axis | 가져오기이고 타일 파일일 때만 |
 | Material | 경로 줄 |
 | Location, Rotation, Scale | Rotation은 yaw 하나다 |
@@ -187,7 +187,7 @@ UE의 New 미리보기는 quad 선을 모두 그린다. 255 quad × 32 칸이면
 | Overall Resolution | 수 칸 둘(1–8192) |
 | Total Components | 읽기만 하는 글 |
 | 단추 | 오른쪽 맞춤. 새로 만들기: Fill World, Create. 가져오기: Fit To Data, Import |
-| 알림 | 만들지 못한 까닭(있을 때만) |
+| 알림 | 만들지 못한 까닭, 파일의 Warning(8 bit, 색), 파일이 배치보다 커서 가운데만 쓴다는 것. 있을 때만 보인다 |
 
 - **section 크기**가 바뀌면 component 수를 새 상한으로 자른다. undo 하나다.
 - **Overall Resolution**은 component 수를 바꾼다: 해상도 ÷ component의 quad 수(버림)를 1과 상한 사이로 자른 값이다. 수가 그대로면 기록하지 않는다. 끄는 동안은 undo 하나다.
@@ -214,9 +214,11 @@ UE의 New 미리보기는 quad 선을 모두 그린다. 255 quad × 32 칸이면
 
 **파일 고르기.** "..." 단추는 OS 파일 창을 연다. 형식 목록은 등록된 높이 형식이고, 마지막에 고른 폴더에서 시작한다. 이름이 타일 꼴이면 "Use '{이름}' Tiled Image?"를 묻는다(Yes는 타일 전체, No는 그 파일 하나).
 
-**Inspector 배치.** 설정 객체의 모든 필드를 숨기고 위의 줄을 차례로 더한다. Material, Location, Rotation, Flip Y Axis는 경로 줄이라 값 편집기, 되돌리기, 복사가 그대로 붙는다. 나머지는 자기 줄이고 설정 문서의 함수로 바꾼다.
+`NoticeBox`는 조합한 문구를 보일 수 있도록 `Text`를 받는다. 파일 창은 모달이고, 타일을 묻는 창을 닫으면 아무 파일도 고르지 않은 것이다.
 
-**패널의 수명.** 모드는 만든 패널을 약하게 쥔다. 모드가 끝날 때 패널의 Inspector에서 대상을 떼고 문서를 부순다. 도구 문서의 revision이 오르면 viewport를 다시 그린다. 패널에서 값을 끄는 동안 미리보기가 따라온다.
+**Inspector 배치.** 설정 객체의 모든 필드를 숨기고 위의 줄을 차례로 더한다. Material, Location, Rotation, Flip Y Axis는 경로 줄이라 값 편집기, 되돌리기, 복사가 그대로 붙는다. 나머지는 자기 줄이고 설정 문서의 함수로 바꾼다. Scale, Section Size, Sections Per Component, Number of Components의 줄에도 되돌리기 화살표가 있다. 기본값과 다를 때만 보인다.
+
+**패널의 수명.** 모드는 만든 패널을 쥐지 않는다. 패널이 모드 관리자를 듣다가 모드가 끝나기 직전(`OnActiveModeLeaving`)에 Inspector의 대상을 떼고 모드를 놓는다. 그 뒤에 모드가 문서를 부순다. 화면이 패널을 더 오래 쥐고 있어도 빈 채로 남을 뿐이다. 모드의 상태가 바뀌면 패널은 다음 프레임에 한 번 고친다. 도구 문서의 revision이 오르면 viewport를 다시 그린다. 패널에서 값을 끄는 동안 미리보기가 따라온다.
 
 **Select와 Delete의 묶음**: Brush Size, 고른 component 수, Clear Component Selection(고른 것이 있을 때만 켜진다). UE는 고른 component의 필드(`forcedLod`, 머티리얼 등)를 Details 탭에 보인다. Rocks도 레벨 문서의 객체로 Details에 넘긴다. 넘기는 길은 LevelEditor에 있으므로 TNR11b가 연결한다.
 

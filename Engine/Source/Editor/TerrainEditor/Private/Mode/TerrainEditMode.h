@@ -15,6 +15,7 @@
 #include "../Tools/TerrainToolStroke.h"
 #include "../Tools/TerrainToolTarget.h"
 #include "TerrainEditBlock.h"
+#include "TerrainEditChoice.h"
 #include "TerrainEditPrompter.h"
 #include "TerrainNewNotice.h"
 
@@ -24,6 +25,7 @@
 #include <Core/Math/Shapes.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/Documents/DocumentListener.h>
 #include <EditorBackend/Selection/SelectionListener.h>
@@ -89,6 +91,14 @@ public:
     const Guid& TerrainGuid() const noexcept;
     // 대상을 바꾼다. 색인에 없는 GUID면 거짓이고 그대로다.
     bool SetTerrain(const Guid& terrainGuid) noexcept;
+    // 레벨의 지형들을 색인 순서로 out에 담는다(앞 내용은 지운다). 오류: 할당 실패.
+    Result<void> CollectTerrains(Array<TerrainEditChoice>& out) const noexcept;
+
+    // 대상 지형에서 고른 component 수다.
+    usize SelectedComponentCount() const noexcept;
+    // 고른 component를 모두 놓는다(레벨의 undo 하나). 고른 것이 없거나 편집할 수 없으면 아무 일도
+    // 없다.
+    void ClearComponentSelection() noexcept;
 
     TerrainToolDocument& Settings() noexcept {
         return *document_;
@@ -98,6 +108,13 @@ public:
     // 파일에 맞는 새 지형 크기가 undo 하나로 바뀐다. 읽지 못한 파일은 경로만 바뀌고 까닭이
     // ImportReading에 남는다. 빈 path는 고른 것을 지운다. 끝나면 다시 그리라고 알린다.
     void ChooseImportFile(StringView path, bool flipY) noexcept;
+    // 읽은 파일을 다른 크기 후보로 다시 읽는다. 끝나면 그 크기에 맞는 새 지형 크기가 된다(undo
+    // 하나). 읽은 파일이 없거나 이미 그 크기면 아무 일도 없다.
+    void ChooseImportSize(const TerrainFileSize& size) noexcept;
+    // 마지막으로 고른 파일의 폴더다. 고른 적이 없으면 비어 있다. 모드를 껐다 켜도 남는다.
+    StringView ImportFolder() const noexcept {
+        return importFolder_.View();
+    }
     bool IsReadingImport() const noexcept {
         return reader_.IsReading();
     }
@@ -152,6 +169,10 @@ public:
     Result<void> AppendElements(const editor::EditorViewportView& view,
                                 editor::SceneViewElements& elements) noexcept override;
     SharedPtr<const ui::CommandList> Commands() const noexcept override;
+    bool HasPanel() const noexcept override {
+        return true;
+    }
+    Result<SharedPtr<ui::Element>> MakePanel(const editor::PanelContext& context) noexcept override;
 
 private:
     // 받은 왼쪽 누름이 하는 일이다.
@@ -210,7 +231,9 @@ private:
     void RefreshImport() noexcept;
     // 끝난 읽기를 받는다. 설정 문서에서 끌기가 열려 있으면 끝날 때까지 미룬다.
     void UpdateImport() noexcept;
-    void StartReading(StringView path, bool flipY) noexcept;
+    // size는 읽을 크기 후보다. 비어 있거나 파일에 없으면 첫 후보다.
+    void StartReading(StringView path, bool flipY, const TerrainFileSize& size = {}) noexcept;
+    void KeepImportFolder(StringView path) noexcept;
     // 읽은 파일에 맞는 크기다. 읽지 못했으면 비어 있다.
     Optional<TerrainSizing> ChooseImportSizing(const TerrainHeightReading& reading) const noexcept;
     // 바뀐 파일을 다시 읽었다. 크기가 그대로면 지형을 만든다.
@@ -296,6 +319,7 @@ private:
 
     // 모드를 껐다 켜도 남는다(저장하지 않는다).
     bool isImporting_ = false;
+    String importFolder_{TerrainAllocator()};
     TerrainNewNotice newNotice_ = TerrainNewNotice::None;
 };
 

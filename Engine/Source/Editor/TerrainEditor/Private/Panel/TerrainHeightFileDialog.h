@@ -1,0 +1,103 @@
+#pragma once
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
+#include <DesktopDialogs/FileDialogFilter.h>
+#include <Localization/Text.h>
+#include <Terrain/TerrainAllocator.h>
+#include <UiCore/SystemModalService.h>
+
+namespace rocks {
+
+class TerrainFileFormatRegistry;
+
+namespace ui {
+
+class Element;
+class TextShaper;
+enum class AppReturnType : uint8;
+
+} // namespace ui
+
+// 높이 파일을 고르는 창이다(Docs/Design/Terrain 7.9.6절 — UE OnHeightmapFilenameButtonClicked).
+// 등록된 높이 형식으로 OS 파일 창을 열고, 고른 파일이 타일 가운데 하나면 타일 전체를 쓸지 묻는다.
+//
+// 사용 예:
+//   auto dialog = SharedPtr<TerrainHeightFileDialog>::TryMake(allocator, allocator, panel, shaper,
+//                                                             service.FileFormats());
+//   dialog.Value()->SetOnPicked(onPicked);        // 고른 경로(타일이면 자리 표시가 든 경로)
+//   auto opened = dialog.Value()->Open(mode.ImportFolder());
+//
+// 수명: from(창을 띄울 자리와 문구의 언어를 정하는 요소), formats는 이 객체보다 오래 산다. 창이
+// 열린 동안 이 객체가 사라지면 결과를 버린다. UI 스레드 전용이다.
+class TerrainHeightFileDialog final : public EnableSharedFromThis<TerrainHeightFileDialog> {
+public:
+    using PickedCallback = Delegate<void(StringView)>;
+    using AnswerCallback = Delegate<void(ui::AppReturnType)>;
+    // 물음 창을 띄운다. 답은 answer로 온다. 오류: 띄우지 못함(answer는 불리지 않는다).
+    using AskCallback = Delegate<Result<void>(Text message, AnswerCallback answer)>;
+
+    TerrainHeightFileDialog(Allocator& allocator, const ui::Element& from,
+                            SharedPtr<ui::TextShaper> shaper,
+                            const TerrainFileFormatRegistry& formats) noexcept;
+
+    TerrainHeightFileDialog(const TerrainHeightFileDialog&) = delete;
+    TerrainHeightFileDialog& operator=(const TerrainHeightFileDialog&) = delete;
+
+    void SetOnPicked(PickedCallback&& picked) noexcept {
+        picked_ = Move(picked);
+    }
+
+    // 물음을 메시지 창 대신 받는다(시험).
+    void SetOnAsk(AskCallback&& ask) noexcept {
+        ask_ = Move(ask);
+    }
+
+    // 이번 프레임이 끝난 뒤 파일 창을 folder에서 연다. 비면 OS가 정한 폴더다. 오류(Warning):
+    // 이미 열기로 했으면 Busy, 창에 붙지 않았으면 Unsupported, 할당 실패 OutOfMemory.
+    Result<void> Open(StringView folder) noexcept;
+
+    // 고른 파일을 받는다. 타일 가운데 하나면 먼저 묻는다: Yes는 타일 전체, No는 그 파일이고,
+    // 답하지 않고 닫으면 고르지 않은 것이다. 폴더를 읽지 못하거나 물을 수 없으면 Warning을 남기고
+    // 그 파일을 쓴다.
+    void TakeFile(StringView path) noexcept;
+
+private:
+    void Run(const ui::SystemModalOwner& owner) noexcept;
+    void Deliver() noexcept;
+    Result<bool> ShowDialog(const ui::SystemModalOwner& owner) noexcept;
+    Result<void> BuildFilters() noexcept;
+    Result<void> Resolve(const Text& text, String& out) const noexcept;
+    Result<void> Ask(Text&& message) noexcept;
+    void Answer(ui::AppReturnType answer) noexcept;
+
+    Allocator& allocator_;
+    const ui::Element& from_;
+    SharedPtr<ui::TextShaper> shaper_;
+    const TerrainFileFormatRegistry& formats_;
+    PickedCallback picked_;
+    AskCallback ask_;
+
+    bool isPending_ = false;
+    String folder_{TerrainAllocator()};
+    // Run이 고른 파일이다. Deliver가 꺼낸다.
+    Array<String> files_{TerrainAllocator()};
+    // 묻는 동안의 두 답이다.
+    String single_{TerrainAllocator()};
+    String tiled_{TerrainAllocator()};
+    // 필터의 이름이다. 필터가 가리킨다.
+    Array<String> names_{TerrainAllocator()};
+    Array<desktop_dialogs::FileDialogFilter> filters_{TerrainAllocator()};
+};
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

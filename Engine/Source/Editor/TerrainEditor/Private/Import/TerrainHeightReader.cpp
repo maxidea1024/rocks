@@ -14,6 +14,21 @@
 
 namespace rocks {
 
+namespace {
+
+// sizes에서 wanted의 자리다. 없으면 첫째다.
+usize SizeIndex(Span<const TerrainFileSize> sizes, const TerrainFileSize& wanted) noexcept {
+    for (usize index = 0; index < sizes.Size(); ++index) {
+        if (sizes[index] == wanted) {
+            return index;
+        }
+    }
+
+    return 0;
+}
+
+} // namespace
+
 TerrainHeightReader::TerrainHeightReader(platform::FileSystem& files) noexcept
     : files_(files), scheduler_(TerrainAllocator()) {
 }
@@ -38,8 +53,8 @@ Result<void> TerrainHeightReader::StartScheduler() noexcept {
     return started;
 }
 
-Result<void> TerrainHeightReader::Start(StringView path, bool flipY,
-                                        TerrainHeightFormatRef format) noexcept {
+Result<void> TerrainHeightReader::Start(StringView path, bool flipY, TerrainHeightFormatRef format,
+                                        const TerrainFileSize& size) noexcept {
     // path가 지울 결과의 것일 수 있어 먼저 복사한다.
     auto made = SharedPtr<TerrainHeightReading>::TryMake(TerrainAllocator());
     Result<void> copied =
@@ -57,7 +72,7 @@ Result<void> TerrainHeightReader::Start(StringView path, bool flipY,
 
     reading->flipY = flipY;
     auto body = Function<void(WorkerTaskContext&)>::TryCreate(
-        TerrainAllocator(), [&files = files_, reading,
+        TerrainAllocator(), [&files = files_, reading, size,
                              format = Move(format)](WorkerTaskContext& context) mutable noexcept {
             if (context.IsCancellationRequested()) {
                 return;
@@ -66,9 +81,9 @@ Result<void> TerrainHeightReader::Start(StringView path, bool flipY,
             TerrainHeightReading& result = *reading;
             result.report = result.file.Open(files, result.path.View(), Move(format), result.flipY);
             if (!result.report.IsError() && !context.IsCancellationRequested()) {
-                // 형식이 크기를 여럿 내면 첫째다(지금 형식은 하나만 낸다).
-                result.size = result.file.Sizes()[0];
-                result.report.Merge(result.file.Read(files, 0, result.heights));
+                const usize index = SizeIndex(result.file.Sizes(), size);
+                result.size = result.file.Sizes()[index];
+                result.report.Merge(result.file.Read(files, index, result.heights));
             }
 
             // 결과는 오래 남는다. 형식의 모듈까지 붙들지 않는다.
