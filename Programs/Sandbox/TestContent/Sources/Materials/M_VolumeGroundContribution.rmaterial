@@ -3,7 +3,8 @@
   "format": "rocks.material-source",
   "formatVersion": 1,
   "properties": {
-    "traits.domain": "Volume"
+    "traits.domain": "Volume",
+    "traits.blendMode": "Additive"
   },
   "graph": {
     "format": "rocks.graph-document",

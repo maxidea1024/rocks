@@ -156,6 +156,13 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::StaticLightingSettings::supportLowQualityLightmaps",
+      "id": "f4ad9ef4af264e4dbe88310d909c6604",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::LightBakeBackend",
       "id": "4f2fb2d5dad64b6797c0329e80ccca68",
@@ -187,6 +194,13 @@
       "kind": "type",
       "name": "rocks::LightBakeWorldSettings",
       "id": "12d71128be9941ab94f57374df9d5e05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StaticLightingSettings",
+      "id": "b7770a01fea44c4ba206c9c1b2f4b6e8",
       "aliases": [],
       "retired": false
     }

@@ -212,6 +212,44 @@ TEST(StreamingCellSelection_OrdersBySpace) {
     CHECK(f.OrderIs({2, 1, 0, 3}) || f.OrderIs({2, 0, 1, 3}));
 }
 
+// 서버 방식은 소스 없이 모든 셀을 층 상태만큼 고른다. 순서는 높은 단계 → 셀 priority → 번호다.
+TEST(StreamingCellSelection_SelectsEveryCell) {
+    CellTable f;
+    REQUIRE(f.ready);
+    (void)f.AddAt(0.0);
+    f.AddAt(50000.0).priority = -1;
+    (void)f.AddAt(90000.0, 0.0, 0.0, 2);
+    (void)f.AddAt(100.0);
+    (void)f.AddNonSpatial();
+    (void)f.AddAt(200.0);
+    REQUIRE(f.Build());
+    f.layerTargets[3] = StreamingCellTarget::Unloaded;
+    f.layerTargets[0] = StreamingCellTarget::Loaded;
+    REQUIRE(f.selection.SelectAll(f.index, f.layerTargets.View()));
+    CHECK(f.OrderIs({4, 2, 1, 5, 0}));
+    CHECK(f.TargetOf(0) == StreamingCellTarget::Loaded);
+    CHECK(f.TargetOf(2) == StreamingCellTarget::Activated);
+    CHECK(f.TargetOf(3) == StreamingCellTarget::Unloaded);
+    CHECK(f.selection.Demands()[1].sourcePriority == StreamingSourcePriority::Normal);
+
+    CHECK(f.selection.SelectAll(f.index, f.layerTargets.View().Left(2)).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(f.selection.Order().IsEmpty() && f.selection.Demands().IsEmpty());
+
+    bool finished = false;
+    for (uint64 attempt = 1; attempt < MaxAllocationFailures && !finished; ++attempt) {
+        test::NFailAllocator failing(f.allocator);
+        StreamingCellSelection selection(failing);
+        failing.FailOnAttempt(attempt);
+        const auto selected = selection.SelectAll(f.index, f.layerTargets.View());
+        finished = selected.IsOk();
+        CHECK(finished || (selected.Error() == ErrorCode::OutOfMemory &&
+                           selection.Order().IsEmpty() && selection.Demands().IsEmpty()));
+    }
+
+    CHECK(finished);
+}
+
 // 층 표의 크기가 다르면 거절하고, 할당이 실패하면 OutOfMemory다. 둘 다 결과가 빈다.
 TEST(StreamingCellSelection_Failures) {
     CellTable f;

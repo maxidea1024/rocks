@@ -128,6 +128,50 @@ const EntityRemap Table[] = {{LevelActorOld, LevelActorNew}, {OtherDerivedOld, O
 
 } // namespace
 
+// embed(레벨 인스턴스 굽기 — Docs/Design/WorldStreaming 3.8절 9): 레벨 인스턴스 Guid와 옮긴
+// Transform을 적고 payload 값을 대응표로 고치며, instanceGuid와 파생 틀은 그대로다. 이미 구운
+// 배치는 InvalidArgument, 다른 원소는 TypeMismatch다.
+TEST(PrefabPlacementRemap_EmbedKeepsInstanceAndFrame) {
+    RemapScene scene;
+    REQUIRE(scene.registered);
+    Allocator& allocator = scene.allocator;
+    const EntityRemapPlacementHook& hook = PrefabPlacementRemapHook();
+    REQUIRE(hook.embed != nullptr && hook.embeddedIn != nullptr);
+    const Guid frame[] = {Guid{0xf4a3e00000000000ull, 1}, Guid{0xf4a3e00000000000ull, 2}};
+    InstancedStruct<> element;
+    REQUIRE(element.Emplace<PrefabPlacement>(scene.types, allocator));
+    PrefabPlacement& placement = *element.Get<PrefabPlacement>();
+    placement.instanceGuid = OldInstance;
+    placement.transform.translation = Vec3d(10.0, 0.0, 0.0);
+    REQUIRE(placement.entityFrame.TryAppend(Span<const Guid>(frame, 2)));
+    PrefabValueOverride value(allocator);
+    value.address = 1;
+    REQUIRE(value.path.TryPushBack(UnitField) && value.path.TryPushBack(EntityField()));
+    value.wireType = static_cast<uint32>(WireType::Guid);
+    value.payload = GuidBytes(allocator, LevelActorOld);
+    REQUIRE(placement.overrides.values.TryPushBack(Move(value)));
+
+    EntityRemapEmbed embed;
+    embed.levelInstance = Guid{0xe3bed00000000000ull, 1};
+    embed.levelTransform.translation = Vec3d(300.0, 5.0, 0.0);
+    embed.levelTransform.scale = Vec3d(2.0, 1.0, 1.0);
+    REQUIRE(hook.embed(allocator, element, embed, Table));
+    auto held = hook.embeddedIn(element);
+    CHECK(held && held.Value() == embed.levelInstance);
+    CHECK(placement.levelInstanceGuid == embed.levelInstance);
+    CHECK(placement.instanceGuid == OldInstance);
+    REQUIRE(placement.entityFrame.Size() == 2);
+    CHECK(placement.entityFrame[0] == frame[0] && placement.entityFrame[1] == frame[1]);
+    CHECK(placement.transform.translation == Vec3d(320.0, 5.0, 0.0));
+    CHECK(placement.transform.scale == Vec3d(2.0, 1.0, 1.0));
+    CHECK(ReadGuid(placement.overrides.values[0].payload.View()) == LevelActorNew);
+    CHECK(ErrorOf(hook.embed(allocator, element, embed, Table)) == ErrorCode::InvalidArgument);
+
+    InstancedStruct<> wrong;
+    REQUIRE(wrong.Emplace<PrefabTypeVersion>(scene.types, allocator));
+    CHECK(ErrorOf(hook.embed(allocator, wrong, embed, Table)) == ErrorCode::TypeMismatch);
+}
+
 // apply: instanceGuid = fresh. 값 항목 단위 끝 Guid(레벨 Actor → 새 값, 자기 NodeGuid는 그대로),
 // Record 목록 payload 안 SoftEntityId(다른 배치 파생 값 → 새 값), key 항목 값 Record, 추가 노드
 // record 안 SoftEntityId가 바뀌고 다른 struct의 같은 멤버는 그대로다. PrefabPlacement가 아닌

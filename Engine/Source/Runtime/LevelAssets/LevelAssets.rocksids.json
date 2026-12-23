@@ -66,6 +66,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelAsset::embeddedLevels",
+      "id": "e452e53bd037459ca578a7cd69e8d1ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelAsset::entityLevels",
       "id": "6eacae58851642ec86c75f7195e7354d",
       "aliases": [],
@@ -129,6 +136,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelAsset::standaloneLevels",
+      "id": "b5ea97bbb8154e4da6fb911159861f79",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelAsset::streaming",
       "id": "d39616ca911b41009e3f2e6b100a9643",
       "aliases": [],
@@ -145,6 +159,13 @@
       "kind": "field",
       "name": "rocks::LevelAsset::streamingDescriptors",
       "id": "8560c0ba10fe4410b975a6f10de0185a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelAsset::streamingLayerTypes",
+      "id": "2e1e64d871e44e628969e0ae9364aeff",
       "aliases": [],
       "retired": false
     },
@@ -215,6 +236,34 @@
       "kind": "field",
       "name": "rocks::LevelInstanceActor::level",
       "id": "eca7d08884df473f8836c73262695585",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelInstanceActor::runtimeBehavior",
+      "id": "2817a35221314a729c89a9d77b6b2aaa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelInstanceRow::entity",
+      "id": "64ca4dbd810b412e8e225c04142e348a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelInstanceRow::level",
+      "id": "369718fc184a43bf88a0d1e2fb032fa9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelInstanceRow::transform",
+      "id": "065d0327f6884776b27e75442143230d",
       "aliases": [],
       "retired": false
     },
@@ -572,6 +621,20 @@
       "kind": "type",
       "name": "rocks::LevelInstanceActor",
       "id": "782b831f46d9408f82588f5abc413f8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LevelInstanceRow",
+      "id": "9090bdcb40c340eaaa9428efd18652d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LevelInstanceRuntimeBehavior",
+      "id": "aa7b97a620a24a0d8eff82c2e1108a34",
       "aliases": [],
       "retired": false
     },

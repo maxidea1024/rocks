@@ -309,7 +309,7 @@ TEST(Plume_InstanceReInitKeepsOwnerValues) {
     SetInt(*instance, "User.SpawnCount", SpawnPerFrame);
     Transform moved;
     moved.translation = Vec3d(MovedX, 0.0, 0.0);
-    instance->SetTransform(moved);
+    REQUIRE(static_cast<bool>(instance->SetTransform(moved)));
     float time = 0.0f;
     Tick(*batch, FrameDelta, time);
     REQUIRE(static_cast<bool>(instance->Activate(PlumeResetMode::ReInit)));

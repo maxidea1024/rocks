@@ -10,6 +10,7 @@
 #include <Meta/TypeSchema.h>
 
 #include "LevelRecode.h"
+#include "TryoutLevelPrepare.h"
 
 // Tryout 레벨 복제다(Docs/Design/RocksStrata/35-Tryout.ko.md STD176 — ST10b1).
 namespace rocks {
@@ -18,10 +19,9 @@ namespace {
 
 constexpr LogCategory LogTryoutLevelCopy{"LevelAssets"};
 
-// 복제 로그와 본문 다시 쓰기에 쓰는 용도 이름이다.
-constexpr StringView TryoutLevelCopyUse = "tryout";
-// 편집 본문을 해석하는 Tryout 임시 Registry의 문맥 값이다("LEVLTRYO").
-constexpr ContextId TryoutLevelRegistryContext{0x4c45564c5452594full, 1};
+using level_detail::TryoutLevelCopyUse;
+using level_detail::TryoutLevelRegistryContext;
+
 // 편집 쪽 native 노드 확인 다시 쓰기의 임시 Registry 문맥 값이다("LEVLTRYN" — 40.8절 4).
 constexpr ContextId TryoutNativeCheckContext{0x4c45564c5452594eull, 1};
 // Tryout 복제가 쓰지 않는 필드다(ReflectionExtensions 9.1절 — Tryout 복제 = DuplicateTransient,
@@ -168,8 +168,23 @@ Result<void> EncodeTryoutNativeData(Allocator& allocator, World& edit, ObjectHan
         return Result<void>::Success();
     }
 
-    return AppendNativeEditData(edit.Objects(), edit.Access(), nodes.View(), out.nativeData,
-                                NativeEditDataPurpose::Tryout);
+    if (auto reserved = out.nativeData.TryReserve(nodes.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const ObjectHandle node : nodes) {
+        Array<uint8> block(out.nativeData.GetAllocator());
+        if (auto written = AppendNativeEditData(edit.Objects(), edit.Access(),
+                                                Span<const ObjectHandle>(&node, 1), block,
+                                                NativeEditDataPurpose::Tryout);
+            !written) {
+            return written;
+        }
+
+        (void)out.nativeData.TryPushBack(Move(block));
+    }
+
+    return Result<void>::Success();
 }
 
 // Tryout 편입 전 native 편집 데이터 읽기 문맥이다(LevelBodyLoaded user — 40.8절 6).
@@ -177,6 +192,8 @@ struct TryoutNativeRead {
     Allocator& allocator;
     World& tryout;
     const TryoutLevelBody& body;
+    // 읽을 body.nativeNodes 번호다.
+    Span<const uint32> nodes;
     ErrorCode error = ErrorCode::None;
 };
 
@@ -188,14 +205,9 @@ Result<void> ReadTryoutNativeData(void* user, ObjectHandle level) noexcept {
     const TryoutLevelBody& body = read.body;
     ObjectAccessScope scope(read.tryout.Access());
     Array<LevelEntityActor> table(read.allocator);
-    Array<ObjectHandle> nodes(read.allocator);
-    Result<void> built =
-        BuildLevelEntityTable(read.tryout.Objects(), read.tryout.Access(), level, table);
-    if (built) {
-        built = nodes.TryReserve(body.nativeNodes.Size());
-    }
-
-    if (!built) {
+    if (auto built =
+            BuildLevelEntityTable(read.tryout.Objects(), read.tryout.Access(), level, table);
+        !built) {
         Log::Error(LogTryoutLevelCopy,
                    "Level {Level} native edit data could not be read for tryout: {Error}",
                    body.level.value, ErrorCodeName(built.Error()));
@@ -203,7 +215,10 @@ Result<void> ReadTryoutNativeData(void* user, ObjectHandle level) noexcept {
         return Result<void>::Success();
     }
 
-    for (usize index = 0; index < body.nativeNodes.Size(); ++index) {
+    const auto note = [&read](ErrorCode error) noexcept {
+        read.error = read.error == ErrorCode::None ? error : read.error;
+    };
+    for (const uint32 index : read.nodes) {
         const EntityRef& ref = body.nativeNodes[index];
         const ObjectHandle node =
             FindLevelEntityNode(read.tryout.Objects(), read.tryout.Access(), table.View(), ref);
@@ -213,17 +228,16 @@ Result<void> ReadTryoutNativeData(void* user, ObjectHandle level) noexcept {
                        "not in the tryout level {Level}",
                        index, ref.entity.high, ref.entity.low, ref.subPath.View(),
                        body.level.value);
-            read.error = read.error == ErrorCode::None ? ErrorCode::NotFound : read.error;
+            note(ErrorCode::NotFound);
+            continue;
         }
 
-        (void)nodes.TryPushBack(node);
-    }
-
-    if (auto applied =
-            ApplyNativeEditData(read.tryout.Objects(), read.tryout.Access(), nodes.View(),
-                                body.nativeData.View(), NativeEditDataPurpose::Tryout);
-        !applied && read.error == ErrorCode::None) {
-        read.error = applied.Error();
+        if (auto applied = ApplyNativeEditData(
+                read.tryout.Objects(), read.tryout.Access(), Span<const ObjectHandle>(&node, 1),
+                body.nativeData[index].View(), NativeEditDataPurpose::Tryout);
+            !applied) {
+            note(applied.Error());
+        }
     }
 
     return Result<void>::Success();
@@ -247,6 +261,7 @@ Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandl
     out.main = false;
     out.nativeData.Clear();
     out.nativeNodes.Clear();
+    out.streaming.Clear();
     if (edit.Kind() != WorldKind::Editor) {
         Log::Error(LogTryoutLevelCopy,
                    "Tryout level copy needs an editor world; world kind {Kind} is not one",
@@ -353,6 +368,77 @@ Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandl
     return Result<void>::Success();
 }
 
+namespace level_detail {
+
+LevelAdoptOptions TryoutLevelAdoptOptions(const TryoutLevelBody& body) noexcept {
+    LevelAdoptOptions adopt;
+    adopt.levelAsset = body.level;
+    adopt.lightingData = body.lightingData;
+    adopt.levelTransform = body.levelTransform;
+    adopt.levelInstanceGuid = body.levelInstanceGuid;
+    adopt.main = body.main;
+    return adopt;
+}
+
+Result<PreparedLevel> PrepareTryoutCookedBody(Allocator& allocator, World& tryout,
+                                              const TryoutLevelBody& body,
+                                              const TryoutCookedBody& cooked,
+                                              LevelAdoptOptions&& adopt, ErrorCode& nativeError,
+                                              AssetDiagnosticCode* diagnostic) noexcept {
+    nativeError = ErrorCode::None;
+    // 1. Tryout World Registry로 해석·검증(LevelLoader와 같은 Cooked 구성 — 모르는 타입은 다시
+    // 쓰기에서 이미 걸렀다).
+    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    WorldBodyLoadOptions options;
+    options.configuration = ClassDefaultsConfiguration::Cooked;
+    options.diagnostic = &code;
+    options.skippedFlags = TryoutSkippedFieldFlags;
+    auto stage = BeginLevelBody(allocator, tryout.Objects(), tryout.Objects().Types(),
+                                tryout.Access(), cooked.bytes, cooked.tables, options);
+    Result<void> valid =
+        stage ? ValidateWorldBody(*stage.Value()) : Result<void>::Failure(stage.Error());
+    if (diagnostic != nullptr) {
+        *diagnostic = code;
+    }
+
+    if (!valid) {
+        Log::Error(LogTryoutLevelCopy,
+                   "Level {Level} tryout body could not be read: {Error} (diagnostic {Code})",
+                   body.level.value, ErrorCodeName(valid.Error()), AssetDiagnosticName(code));
+        return Result<PreparedLevel>::Failure(valid.Error());
+    }
+
+    // 2. 편입 전 준비(Commit·쿠킹 본문 검사). Entity Guid는 다시 매기지 않는다(WE-D4).
+    LevelBodyAdoptChecks checks;
+    checks.cookedLoad = true;
+    checks.cell = adopt.streamingCell != NoStreamingCell;
+    checks.level = body.level;
+    // 편입(등록) 전에 native 편집 데이터를 읽는다(40.8절 6).
+    LevelBodyLoaded loaded;
+#if ROCKS_WITH_EDITOR_DATA
+    TryoutNativeRead native{allocator, tryout, body, cooked.nativeNodes};
+    if (!cooked.nativeNodes.IsEmpty()) {
+        loaded.function = &ReadTryoutNativeData;
+        loaded.user = &native;
+    }
+#endif
+
+    auto prepared =
+        PrepareLevelBody(allocator, tryout, *stage.Value(), Move(adopt), checks, loaded);
+    if (!prepared) {
+        Log::Error(LogTryoutLevelCopy, "Level {Level} could not be adopted for tryout: {Error}",
+                   body.level.value, ErrorCodeName(prepared.Error()));
+        return prepared;
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    nativeError = native.error;
+#endif
+    return prepared;
+}
+
+} // namespace level_detail
+
 Result<PreparedLevel> PrepareTryoutLevel(Allocator& allocator, World& tryout,
                                          const TryoutLevelBody& body,
                                          const LevelScriptRegistryBinder* binder,
@@ -390,65 +476,34 @@ Result<PreparedLevel> PrepareTryoutLevel(Allocator& allocator, World& tryout,
         return Result<PreparedLevel>::Failure(recoded.Error());
     }
 
-    // 2. Tryout World Registry로 해석·검증(LevelLoader와 같은 Cooked 구성 — 모르는 타입은 다시
-    // 쓰기에서 이미 걸렀다).
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
-    WorldBodyLoadOptions options;
-    options.configuration = ClassDefaultsConfiguration::Cooked;
-    options.diagnostic = &code;
-    options.skippedFlags = TryoutSkippedFieldFlags;
-    auto stage = BeginLevelBody(
-        allocator, tryout.Objects(), tryout.Objects().Types(), tryout.Access(), cooked.bytes.View(),
-        WorldBodyTables{cooked.description.types.View(), cooked.description.subobjects.View()},
-        options);
-    Result<void> valid =
-        stage ? ValidateWorldBody(*stage.Value()) : Result<void>::Failure(stage.Error());
-    if (!valid) {
-        if (diagnostic != nullptr) {
-            *diagnostic = code;
-        }
-
-        Log::Error(LogTryoutLevelCopy,
-                   "Level {Level} tryout body could not be read: {Error} (diagnostic {Code})",
-                   body.level.value, ErrorCodeName(valid.Error()), AssetDiagnosticName(code));
-        return Result<PreparedLevel>::Failure(valid.Error());
+    // 2. 나누지 않으므로 native 노드가 모두 이 본문에 있다.
+    Array<uint32> nodes(allocator);
+    if (auto sized = nodes.TryResize(body.nativeNodes.Size()); !sized) {
+        return Result<PreparedLevel>::Failure(sized.Error());
     }
 
-    // 3. 편입 전 준비(Commit·쿠킹 본문 검사). Entity Guid는 다시 매기지 않는다(WE-D4).
-    LevelAdoptOptions adopt;
-    adopt.levelAsset = body.level;
-    adopt.lightingData = body.lightingData;
-    adopt.levelTransform = body.levelTransform;
-    adopt.levelInstanceGuid = body.levelInstanceGuid;
-    adopt.main = body.main;
-    LevelBodyAdoptChecks checks;
-    checks.cookedLoad = true;
-    checks.level = body.level;
-    // 편입(등록) 전에 native 편집 데이터를 읽는다(40.8절 6).
-    LevelBodyLoaded loaded;
-#if ROCKS_WITH_EDITOR_DATA
-    TryoutNativeRead native{allocator, tryout, body};
-    if (!body.nativeNodes.IsEmpty()) {
-        loaded.function = &ReadTryoutNativeData;
-        loaded.user = &native;
+    for (usize index = 0; index < nodes.Size(); ++index) {
+        nodes[index] = static_cast<uint32>(index);
     }
-#endif
 
-    auto prepared =
-        PrepareLevelBody(allocator, tryout, *stage.Value(), Move(adopt), checks, loaded);
+    level_detail::TryoutCookedBody ready;
+    ready.bytes = cooked.bytes.View();
+    ready.tables =
+        WorldBodyTables{cooked.description.types.View(), cooked.description.subobjects.View()};
+    ready.nativeNodes = nodes.View();
+    ErrorCode nativeError = ErrorCode::None;
+    auto prepared = level_detail::PrepareTryoutCookedBody(
+        allocator, tryout, body, ready, level_detail::TryoutLevelAdoptOptions(body), nativeError,
+        diagnostic);
     if (!prepared) {
-        Log::Error(LogTryoutLevelCopy, "Level {Level} could not be adopted for tryout: {Error}",
-                   body.level.value, ErrorCodeName(prepared.Error()));
-        return Result<PreparedLevel>::Failure(prepared.Error());
+        return prepared;
     }
 
     report.removedActors = recode.stripped.removedActors;
     report.removedComponents = recode.stripped.removedComponents;
-    report.nativeDataNodes = static_cast<uint32>(body.nativeNodes.Size());
-#if ROCKS_WITH_EDITOR_DATA
-    report.nativeDataError = native.error;
-#endif
-    return Result<PreparedLevel>::Success(Move(prepared.Value()));
+    report.nativeDataNodes = static_cast<uint32>(nodes.Size());
+    report.nativeDataError = nativeError;
+    return prepared;
 }
 
 Result<void> AdoptPreparedTryoutLevel(World& tryout, PreparedLevel&& prepared,

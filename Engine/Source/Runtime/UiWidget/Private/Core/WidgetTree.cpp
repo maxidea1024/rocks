@@ -5,6 +5,34 @@
 
 namespace rocks::ui {
 
+namespace {
+
+// tree부터 바깥 트리로 올라가며 found(tree)가 참인 첫 트리를 찾는다(Outer 사슬: 트리 → UserWidget →
+// 그 위젯을 든 트리나 목록 Widget → …). 끝까지 없거나 사슬을 읽지 못하면 거짓이다.
+template <class Found>
+bool VisitOuterTrees(ObjectRegistry& objects, ObjectHandle tree, Found&& found) noexcept {
+    const auto access = objects.OwnerAccess();
+    ObjectHandle current = tree;
+    for (;;) {
+        auto outer = objects.GetOuter(access, current);
+        if (!outer || outer.Value().IsNull()) {
+            return false;
+        }
+
+        current = outer.Value();
+        auto outerTree = objects.Resolve<WidgetTree>(access, current);
+        if (outerTree && found(*outerTree.Value().Get().Value())) {
+            return true;
+        }
+    }
+}
+
+bool HasClipboard(const Platform& platform) noexcept {
+    return platform.readClipboardText != nullptr || platform.writeClipboardText != nullptr;
+}
+
+} // namespace
+
 WidgetTree::WidgetTree(Allocator& allocator) noexcept : namedSlotBindings_(allocator) {
 }
 
@@ -44,12 +72,40 @@ const SharedPtr<TextShaper>& WidgetTree::GetTextShaper() const noexcept {
     return textShaper_;
 }
 
+SharedPtr<TextShaper> WidgetTree::FindTextShaper(ObjectRegistry& objects) const noexcept {
+    SharedPtr<TextShaper> shaper = textShaper_;
+    if (!shaper) {
+        VisitOuterTrees(objects, Handle(), [&shaper](const WidgetTree& outer) noexcept {
+            shaper = outer.textShaper_;
+            return static_cast<bool>(shaper);
+        });
+    }
+
+    return shaper;
+}
+
 void WidgetTree::SetPlatform(Platform platform) noexcept {
     platform_ = platform;
 }
 
 Platform WidgetTree::GetPlatform() const noexcept {
     return platform_;
+}
+
+Platform WidgetTree::FindPlatform(ObjectRegistry& objects) const noexcept {
+    Platform platform = platform_;
+    if (!HasClipboard(platform)) {
+        VisitOuterTrees(objects, Handle(), [&platform](const WidgetTree& outer) noexcept {
+            if (!HasClipboard(outer.platform_)) {
+                return false;
+            }
+
+            platform = outer.platform_;
+            return true;
+        });
+    }
+
+    return platform;
 }
 
 ObjectHandle WidgetTree::RootWidget() const noexcept {

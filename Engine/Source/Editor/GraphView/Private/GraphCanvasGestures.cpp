@@ -22,6 +22,9 @@ namespace rocks::editor {
 
 namespace {
 
+// 두 번 누르기 횟수다(PointerEvent::clickCount). 세 번째 누름은 다시 부르지 않는다.
+constexpr uint8 DoubleClickCount = 2;
+
 // from을 to에 복사한다(순서 그대로). 오류: 할당 실패.
 Result<void> CopyGestureSelection(const OrderedSet<Guid>& from, OrderedSet<Guid>& to) noexcept {
     to.Clear();
@@ -178,6 +181,10 @@ void GraphCanvas::SetOnSelectionChanged(SelectionChangedHandler&& handler) noexc
     onSelectionChanged_ = Move(handler);
 }
 
+void GraphCanvas::SetOnNodeDoubleClicked(NodeDoubleClickedHandler&& handler) noexcept {
+    onNodeDoubleClicked_ = Move(handler);
+}
+
 Optional<Box2<float>> GraphCanvas::MarqueeBox() const noexcept {
     if (leftGesture_ != LeftGesture::Marquee || leftTravel_ <= ui::PointerDragThreshold) {
         return {};
@@ -324,6 +331,16 @@ bool GraphCanvas::FitSelection() noexcept {
         return FitAll();
     }
 
+    const Optional<GraphViewTransform> fitted = ComputeSelectionFit(GetGeometry().size);
+    if (!fitted) {
+        return false;
+    }
+
+    SetView(*fitted);
+    return true;
+}
+
+Optional<GraphViewTransform> GraphCanvas::ComputeSelectionFit(Vec2 size) noexcept {
     Array<Box2<float>> boxes(allocator_);
     for (const Guid& node : selection_) {
         const Optional<Box2<float>> bounds = NodeBounds(node);
@@ -334,16 +351,38 @@ bool GraphCanvas::FitSelection() noexcept {
         if (auto pushed = boxes.TryPushBack(*bounds); !pushed) {
             Log::Warning(LogGraphView, "A graph canvas could not collect its selection ({Error})",
                          ErrorCodeName(pushed.Error()));
-            return false;
+            return {};
         }
     }
 
-    const Optional<GraphViewTransform> fitted = FitGraphBox(boxes.View(), GetGeometry().size);
-    if (!fitted) {
+    return FitGraphBox(boxes.View(), size);
+}
+
+bool GraphCanvas::ShowNodes(Guid graph, Span<const Guid> nodes) noexcept {
+    if (nodes.IsEmpty()) {
         return false;
     }
 
-    SetView(*fitted);
+    if (auto shown = SetGraph(graph); !shown) {
+        Log::Warning(LogGraphView, "A graph canvas could not show graph {Graph} ({Error})", graph,
+                     ErrorCodeName(shown.Error()));
+        return false;
+    }
+
+    if (nodes.Size() == 1) {
+        return JumpToNode(nodes[0]);
+    }
+
+    SetSelection(nodes);
+    if (FitSelection()) {
+        return true;
+    }
+
+    // 다른 그래프로 옮긴 직후라 아직 측정하지 않았다.
+    fitPending_ = false;
+    jumpPending_.Reset();
+    fitSelectionPending_ = true;
+    InvalidateArrangement();
     return true;
 }
 
@@ -498,6 +537,12 @@ ui::PointerReply GraphCanvas::BeginLeftGesture(const ui::PointerEvent& event, Ve
         }
 
         hit.kind = GraphHitKind::Node;
+    }
+
+    if (hit.kind == GraphHitKind::Node && event.clickCount == DoubleClickCount &&
+        onNodeDoubleClicked_.IsBound()) {
+        onNodeDoubleClicked_.Execute(hit.node);
+        return {.handled = true};
     }
 
     if (hit.kind == GraphHitKind::Pin) {

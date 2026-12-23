@@ -396,12 +396,15 @@ TEST(GameFramework_DirectorExistsOnlyForGameWorldsOutsideClients) {
     REQUIRE(fixture.Open(tryout));
     CHECK(!fixture.Gameplay()->Director().IsNull());
 
-    // Client는 Director 없이 바로 시작한다(21.4절).
+    // Client는 Director가 없고, 서버의 시작을 받은 다음 프레임에 시작한다(21.4절·44.6절).
     Fixture client;
     client.game.netMode = NetMode::Client;
     REQUIRE(client.Start());
     REQUIRE(client.Gameplay() != nullptr);
     CHECK(client.Gameplay()->Director().IsNull() && client.Gameplay()->GameStateHandle().IsNull());
+    CHECK(client.Current()->State() == WorldState::Initialized);
+    client.Gameplay()->RequestReplicatedBeginPlay();
+    REQUIRE(client.engine->RunFrame());
     CHECK(client.Current()->State() == WorldState::Playing);
 }
 
@@ -637,6 +640,8 @@ TEST(GameFramework_FailedDirectorRollsBackGameStateAndDeferredPlayerStateJoinsLa
     // GameState 생성 hook은 권한과 무관하다.
     fixture.game.netMode = NetMode::Client;
     REQUIRE(fixture.Start());
+    fixture.Gameplay()->RequestReplicatedBeginPlay();
+    REQUIRE(fixture.engine->RunFrame());
     World& world = *fixture.Current();
     CHECK(world.SpawnActor<FailingAwakeDirector>().Error() == ErrorCode::DependencyFailed);
     REQUIRE(fixture.engine->RunFrame());

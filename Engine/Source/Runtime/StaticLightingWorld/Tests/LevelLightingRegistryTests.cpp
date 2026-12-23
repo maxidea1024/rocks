@@ -315,6 +315,246 @@ TEST(StaticLightingWorld_RegistryBindsLate) {
     CHECK(registry.BindManager(*other.manager).Error() == ErrorCode::AlreadyExists);
 }
 
+// 엔진 AssetManager가 없는 편집 World는 바깥 조회 창의 AssetManager에 묶인다.
+TEST(StaticLightingWorld_RegistryBindsOuterManager) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryScene scene(env);
+    REQUIRE(scene.MakeAuthor());
+    const AuthoredLevel authored = scene.Author(false);
+    const LitSpec specs[] = {SpecOf(LitAId, 1)};
+    REQUIRE(scene.Cook(Span<const LitSpec>(specs)));
+    REQUIRE(scene.MakeWorld(false, true));
+    CHECK(scene.registry->Manager() == scene.rig.manager.Get());
+    const ObjectHandle level = scene.Adopt(authored, LitAId);
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.registry->IsRegistered(level));
+}
+
+// 다시 구운 자료: 옛 판을 쥔 곳이 있는 동안 미구움으로 기다리고, 모두 놓으면 새로 읽는다. 기다리는
+// 중 또 바뀌면 마지막 것을 읽는다.
+TEST(StaticLightingWorld_RegistryReloadsRebakedData) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryLogs logs;
+    REQUIRE(logs.started);
+    RegistryScene scene(env);
+    REQUIRE(scene.MakeAuthor());
+    const AuthoredLevel mainSource = scene.Author(true);
+    const AuthoredLevel body = scene.Author(false);
+    const LitSpec specs[] = {SpecOf(LitAId, 1, true), SpecOf(LitBId, 2, true)};
+    REQUIRE(scene.Cook(Span<const LitSpec>(specs)));
+    REQUIRE(scene.MakeWorld(true));
+    LevelLightingRegistry& registry = *scene.registry;
+    World& world = *scene.world;
+    const ObjectHandle level = scene.Adopt(mainSource, LitAId, {}, true);
+    const ObjectHandle instance = scene.Adopt(body, 0, LitInstanceGuid);
+    REQUIRE((!level.IsNull() && !instance.IsNull()));
+    REQUIRE(scene.rig.Settle());
+    REQUIRE(registry.IsRegistered(level));
+    ChangeRecord changes;
+    REQUIRE(registry.AddChangeListener(&ChangeRecord::Record, &changes));
+
+    // 같은 id를 다른 곳도 쥐고 있다.
+    AssetLease other;
+    REQUIRE(scene.MakeResident(LitAId, other));
+    REQUIRE(world.SetLevelLightingData(level, FixedId(LitAId)));
+    REQUIRE(changes.count == 2u);
+    CHECK(changes.Has(0, level, LevelLightingChange::Unregistering));
+    CHECK(changes.Has(1, instance, LevelLightingChange::Unregistering));
+    CHECK((registry.IsPending(level) && registry.Stats().draining == 1u));
+    CHECK((registry.Stats().pending == 1u && registry.Stats().registered == 0u));
+    CHECK(!registry.FindInstance(LitKey(1), 0).IsFound());
+    REQUIRE(scene.rig.Settle());
+    CHECK((registry.IsPending(level) && registry.Stats().draining == 1u));
+    other = AssetLease();
+    REQUIRE(scene.rig.Settle());
+    REQUIRE(scene.rig.Settle());
+    REQUIRE(registry.IsRegistered(level));
+    CHECK((registry.Stats().pending == 0u && registry.Stats().draining == 0u));
+    CHECK(registry.FindInstance(LitKey(1), 0).level == level);
+    REQUIRE(changes.count == 4u);
+    CHECK(changes.Has(2, level, LevelLightingChange::Registered));
+    CHECK(changes.Has(3, instance, LevelLightingChange::Registered));
+
+    // 기다리는 중에 다른 자료로 바뀐다. 앞의 기다림은 버려진다.
+    REQUIRE(scene.MakeResident(LitAId, other));
+    REQUIRE(world.SetLevelLightingData(level, FixedId(LitAId)));
+    REQUIRE(world.SetLevelLightingData(level, FixedId(LitBId)));
+    CHECK((registry.IsPending(level) && registry.Stats().draining == 0u));
+    const uint64 stale = registry.Stats().staleNotices;
+    REQUIRE(scene.rig.Settle());
+    REQUIRE(registry.IsRegistered(level));
+    CHECK(registry.FindInstance(LitKey(2), 0).IsFound());
+    other = AssetLease();
+    REQUIRE(scene.rig.Settle());
+    REQUIRE(scene.rig.Settle());
+    CHECK(registry.Stats().staleNotices == stale + 1);
+    CHECK((registry.IsRegistered(level) && !registry.FindInstance(LitKey(1), 0).IsFound()));
+
+    // 기다리는 중에 Level이 내려간다.
+    REQUIRE(scene.MakeResident(LitBId, other));
+    REQUIRE(world.SetLevelLightingData(level, FixedId(LitBId)));
+    REQUIRE(registry.Stats().draining == 1u);
+    REQUIRE(world.DestroyLevel(level));
+    const LevelLightingRegistryStats stats = registry.Stats();
+    CHECK((stats.pending == 0u && stats.draining == 0u && stats.registered == 0u));
+    other = AssetLease();
+    REQUIRE(scene.rig.Settle());
+    CHECK(!registry.FindInstance(LitKey(2), 0).IsFound());
+    CHECK((registry.Stats().failed == 0u && logs.Unloadable() == 0u));
+    REQUIRE(registry.RemoveChangeListener(&ChangeRecord::Record, &changes));
+}
+
+// 옛 판이 내려가기를 기다리는 자료를 새로 쓰는 Level은 상주한 옛 판을 올리지 않고 함께 기다린다.
+TEST(StaticLightingWorld_RegistryJoinsPendingReload) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryScene scene(env);
+    REQUIRE(scene.MakeAuthor());
+    const AuthoredLevel first = scene.Author(false);
+    const AuthoredLevel second = scene.Author(false);
+    const LitSpec specs[] = {SpecOf(LitAId, 1)};
+    REQUIRE(scene.Cook(Span<const LitSpec>(specs)));
+    REQUIRE(scene.MakeWorld(true));
+    LevelLightingRegistry& registry = *scene.registry;
+    const ObjectHandle level = scene.Adopt(first, LitAId);
+    REQUIRE(scene.rig.Settle());
+    REQUIRE(registry.IsRegistered(level));
+    AssetLease other;
+    REQUIRE(scene.MakeResident(LitAId, other));
+    REQUIRE(scene.world->SetLevelLightingData(level, FixedId(LitAId)));
+    REQUIRE(registry.Stats().draining == 1u);
+
+    // 기다리던 Level이 내려가도 옛 판은 남아 있다.
+    REQUIRE(scene.world->DestroyLevel(level));
+    const ObjectHandle again = scene.Adopt(second, LitAId);
+    REQUIRE(!again.IsNull());
+    CHECK((registry.IsPending(again) && registry.Stats().draining == 1u));
+    other = AssetLease();
+    REQUIRE((scene.rig.Settle() && scene.rig.Settle()));
+    CHECK((registry.IsRegistered(again) && registry.Stats().pending == 0u));
+}
+
+// 요청한 자료가 오기 전에 다시 구우면 그 요청은 버린다. 묶이기 전에 다시 구웠으면 묶일 때 상주한 옛
+// 판을 쓰지 않는다.
+TEST(StaticLightingWorld_RegistryReloadsBeforeReady) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryScene scene(env);
+    REQUIRE(scene.MakeAuthor());
+    const AuthoredLevel authored = scene.Author(false);
+    const LitSpec specs[] = {SpecOf(LitAId, 1)};
+    REQUIRE(scene.Cook(Span<const LitSpec>(specs)));
+    REQUIRE(scene.MakeWorld(false));
+    LevelLightingRegistry& registry = *scene.registry;
+    const ObjectHandle level = scene.Adopt(authored, LitAId);
+    REQUIRE(scene.world->SetLevelLightingData(level, FixedId(LitAId)));
+    CHECK((registry.IsPending(level) && registry.Stats().draining == 0u));
+    AssetLease other;
+    REQUIRE(scene.MakeResident(LitAId, other));
+    REQUIRE(registry.BindManager(*scene.rig.manager));
+    CHECK((registry.IsPending(level) && registry.Stats().draining == 1u));
+    other = AssetLease();
+    REQUIRE((scene.rig.Settle() && scene.rig.Settle()));
+    REQUIRE(registry.IsRegistered(level));
+
+    // 요청 중이다.
+    REQUIRE(scene.world->SetLevelLightingData(level, AssetId{}));
+    REQUIRE((scene.rig.Settle() && scene.rig.Settle()));
+    REQUIRE(scene.world->SetLevelLightingData(level, FixedId(LitAId)));
+    REQUIRE((registry.IsPending(level) && registry.Stats().draining == 0u));
+    REQUIRE(scene.world->SetLevelLightingData(level, FixedId(LitAId)));
+    CHECK((registry.IsPending(level) && registry.Stats().pending == 1u));
+    REQUIRE((scene.rig.Settle() && scene.rig.Settle()));
+    CHECK((registry.IsRegistered(level) && registry.Stats().registered == 1u));
+    CHECK((registry.Stats().pending == 0u && registry.Stats().draining == 0u));
+    CHECK(registry.Stats().failed == 0u);
+}
+
+// 자료를 비우면 구운 조명이 없어지고, 처음 구운 Level에는 새로 생긴다. 기다리는 중 World가 닫혀도
+// 늦은 callback은 등록부에 닿지 않는다.
+TEST(StaticLightingWorld_RegistryAddsAndRemovesData) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryScene scene(env);
+    REQUIRE(scene.MakeAuthor());
+    const AuthoredLevel authored = scene.Author(false);
+    const LitSpec specs[] = {SpecOf(LitAId, 1)};
+    REQUIRE(scene.Cook(Span<const LitSpec>(specs)));
+    REQUIRE(scene.MakeWorld(true));
+    LevelLightingRegistry& registry = *scene.registry;
+    const ObjectHandle level = scene.Adopt(authored, 0);
+    REQUIRE(!level.IsNull());
+    REQUIRE(scene.world->SetLevelLightingData(level, FixedId(LitAId)));
+    // 아무도 쥐지 않은 자료는 기다리지 않는다.
+    CHECK((registry.IsPending(level) && registry.Stats().draining == 0u));
+    REQUIRE(scene.rig.Settle());
+    REQUIRE(registry.IsRegistered(level));
+    REQUIRE(scene.world->SetLevelLightingData(level, AssetId{}));
+    CHECK((!registry.IsRegistered(level) && !registry.IsPending(level)));
+
+    AssetLease other;
+    REQUIRE(scene.MakeResident(LitAId, other));
+    REQUIRE(scene.world->SetLevelLightingData(level, FixedId(LitAId)));
+    REQUIRE(registry.Stats().draining == 1u);
+    REQUIRE(scene.world->Shutdown());
+    scene.world.Reset();
+    other = AssetLease();
+    REQUIRE(scene.rig.Settle());
+    AssetManagerSnapshot snapshot(env.allocator);
+    REQUIRE(scene.rig.manager->Describe(snapshot));
+    CHECK(snapshot.liveLeases == 0u);
+}
+
+// 스트리밍 셀은 주 Level의 자료를 쓴다(Docs/Design/WorldStreaming 4.10·5.4절).
+TEST(StaticLightingWorld_RegistryServesStreamingCells) {
+    constexpr AssetId MapAsset{Guid{0x4d4150, 1}};
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryScene scene(env);
+    REQUIRE(scene.MakeAuthor());
+    const AuthoredLevel mainSource = scene.Author(true);
+    const AuthoredLevel cellSource = scene.Author(false);
+    LitSpec specs[] = {SpecOf(LitAId, 1)};
+    specs[0].instanceKey = scene.AuthoredKey(cellSource);
+    REQUIRE(scene.Cook(Span<const LitSpec>(specs)));
+    REQUIRE(scene.MakeWorld(true));
+    LevelLightingRegistry& registry = *scene.registry;
+    ChangeRecord changes;
+    REQUIRE(registry.AddChangeListener(&ChangeRecord::Record, &changes));
+    const ObjectHandle mainLevel = scene.Adopt(mainSource, LitAId, {}, true, MapAsset);
+    const ObjectHandle cell = scene.Adopt(cellSource, 0, {}, false, MapAsset, 0);
+    REQUIRE((!mainLevel.IsNull() && !cell.IsNull()));
+    CHECK((changes.count == 0u && !registry.FindVolume(cell).IsFound()));
+    REQUIRE(scene.rig.Settle());
+    REQUIRE(changes.count == 2u);
+    CHECK(changes.Has(0, mainLevel, LevelLightingChange::Registered));
+    CHECK(changes.Has(1, cell, LevelLightingChange::Registered));
+    CHECK((!registry.IsRegistered(cell) && !registry.IsPending(cell)));
+
+    // 셀의 물체도 키로 찾아진다.
+    const ObjectHandle component = scene.ComponentOf(cell);
+    REQUIRE(!component.IsNull());
+    CHECK(registry.FindValidInstance(component, 0).level == mainLevel);
+    const VolumeLightmapFound volume = registry.FindVolume(cell);
+    REQUIRE(volume.IsFound());
+    CHECK((volume.level == cell && volume.dataLevel == mainLevel && !volume.isBase));
+    CHECK(volume.entry == registry.FindVolume(mainLevel).entry);
+    uint32 visited = 0;
+    registry.ForEachVolume([&](const VolumeLightmapFound& found) noexcept {
+        ++visited;
+        CHECK(found.level == mainLevel);
+    });
+    CHECK(visited == 1);
+
+    REQUIRE(scene.world->DestroyLevel(cell));
+    REQUIRE(changes.count == 3u);
+    CHECK(changes.Has(2, cell, LevelLightingChange::Unregistering));
+    CHECK(registry.IsRegistered(mainLevel));
+    REQUIRE(registry.RemoveChangeListener(&ChangeRecord::Record, &changes));
+}
+
 // 내린 뒤 온 Cancelled와 World 종료 뒤 온 callback은 버린다(Warning 없음).
 TEST(StaticLightingWorld_RegistryDropsStaleCallbacks) {
     AssetEnv env;

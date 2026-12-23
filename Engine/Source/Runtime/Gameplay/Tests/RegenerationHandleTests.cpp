@@ -263,7 +263,7 @@ TEST(RegenerationHandles_PlayerControllerRelinksLocalPlayer) {
     REQUIRE(!fresh.IsNull());
     CHECK(LocalPlayerController(fixture, player.Value()) == fresh);
     auto linked = world.With<PlayerController>(
-        fresh, [](PlayerController& value) noexcept { return value.LocalPlayerHandle(); });
+        fresh, [](PlayerController& value) noexcept { return value.PlayerHandle(); });
     REQUIRE(linked);
     CHECK(linked.Value() == player.Value());
 }

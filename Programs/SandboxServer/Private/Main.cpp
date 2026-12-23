@@ -9,7 +9,8 @@
 //
 //   SandboxServer [--frames N] [--config <Engine.json5>] [--set=<target>=<value>]...
 //
-// 물리와 내비게이션이 있는 World 하나를 열고 Ctrl-C나 --frames까지 tick을 돌린다.
+// 물리와 내비게이션이 있는 World 하나를 열고 Ctrl-C나 --frames까지 tick을 돌리며
+// 접속을 받는다. port는 net.server.port(기본 7777)다.
 namespace {
 
 using namespace rocks;

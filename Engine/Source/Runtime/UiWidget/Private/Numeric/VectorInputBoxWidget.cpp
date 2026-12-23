@@ -191,9 +191,9 @@ Result<SharedPtr<Element>> VectorInputBoxWidget::BuildElement(ObjectRegistry& ob
     }
 
     auto& allocator = objects.ObjectAllocator();
-    auto made = SharedPtr<VectorInputBox>::TryMake(allocator, allocator,
-                                                   tree.Value().Get().Value()->GetTextShaper(),
-                                                   tree.Value().Get().Value()->GetPlatform());
+    auto made = SharedPtr<VectorInputBox>::TryMake(
+        allocator, allocator, tree.Value().Get().Value()->FindTextShaper(objects),
+        tree.Value().Get().Value()->FindPlatform(objects));
     if (!made) {
         return Result<SharedPtr<Element>>::Failure(made.Error());
     }

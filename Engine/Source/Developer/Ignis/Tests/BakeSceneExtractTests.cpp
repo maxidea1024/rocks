@@ -45,6 +45,8 @@
 #include <World/Environment/SkyAtmosphereSettings.generated.h>
 #include <World/LightBake/LightBakeImportanceVolumeComponent.generated.h>
 #include <World/LightBake/LightBakeImportanceVolumeComponent.h>
+#include <World/Lights/PointLightComponent.generated.h>
+#include <World/Lights/PointLightComponent.h>
 #include <World/Lights/DirectionalLight.generated.h>
 #include <World/Lights/DirectionalLight.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
@@ -1791,6 +1793,73 @@ TEST(BakeSceneExtract_LightRuntimeValues) {
     constexpr float ConeGap = 0.1f;
     CHECK((light.outerConeAngle > WideInner && light.outerConeAngle < WideInner + ConeGap));
     CHECK(light.innerConeAngle <= light.outerConeAngle);
+}
+
+// 14.15.7절: 정적 그림자의 반그림자 폭은 UE GetUniformPenumbraSize다. 종류마다 크기에서 구하고,
+// 면적 그림자를 쓰면 1이다.
+TEST(BakeSceneExtract_LightPenumbraWidth) {
+    struct Case {
+        BakeLightType type = BakeLightType::Point;
+        // point의 반지름(cm), directional의 각(°), rect의 폭(cm — 높이는 Cornell 값)이다.
+        float size = 0.0f;
+        float expected = 0.0f;
+        bool hasAreaShadow = false;
+    };
+
+    const float rectSize = math::Sqrt(8.0f * CornellLightHeight) * 0.005f;
+    const Case cases[] = {
+        {BakeLightType::Point, 0.0f, 0.05f},         {BakeLightType::Point, 40.0f, 0.2f},
+        {BakeLightType::Spot, 1000.0f, 1.0f},        {BakeLightType::Directional, 2.0f, 0.1f},
+        {BakeLightType::Directional, 0.0f, 0.0001f}, {BakeLightType::Rect, 8.0f, rectSize},
+        {BakeLightType::Point, 40.0f, 1.0f, true}};
+    for (const Case& test : cases) {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        CornellBoxOptions options;
+        options.light = test.type;
+        options.lightMobility = ComponentMobility::Stationary;
+        REQUIRE(fixture.Build(options));
+        const ObjectHandle light = fixture.box.light;
+        if (test.type == BakeLightType::Directional) {
+            REQUIRE(fixture.Edit<DirectionalLightComponent>(
+                light, [&](DirectionalLightComponent& value) noexcept {
+                    return value.SetLightSourceAngle(test.size);
+                }));
+        } else if (test.type == BakeLightType::Rect) {
+            REQUIRE(
+                fixture.Edit<RectLightComponent>(light, [&](RectLightComponent& value) noexcept {
+                    return value.SetSourceWidth(test.size);
+                }));
+        } else {
+            REQUIRE(
+                fixture.Edit<PointLightComponent>(light, [&](PointLightComponent& value) noexcept {
+                    return value.SetSourceRadius(test.size);
+                }));
+        }
+
+        REQUIRE(fixture.Edit<LightComponent>(light, [&](LightComponent& value) noexcept {
+            LightBakeLightSettings settings = value.LightBakeSettings();
+            settings.useAreaShadowsForStationaryLight = test.hasAreaShadow;
+            return value.SetLightBakeSettings(settings);
+        }));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        REQUIRE(result.scene.lights.Size() == 1);
+        CHECK(Near(result.scene.lights[0].uniformPenumbraSize, test.expected));
+    }
+}
+
+// 14.15.3절: LQ 라이트맵을 만드는지는 부르는 쪽이 프로젝트 설정에서 읽어 넘긴다.
+TEST(BakeSceneExtract_LowQualityFollowsOption) {
+    Fixture fixture;
+    REQUIRE((fixture.ready && fixture.Build(CornellBoxOptions{})));
+    BakeExtractOptions options = fixture.Options();
+    for (const bool isSupported : {true, false}) {
+        options.supportLowQualityLightmaps = isSupported;
+        BakeExtractResult result;
+        REQUIRE(ExtractBakeScene(fixture.GetWorld(), options, result));
+        CHECK(result.scene.settings.supportLowQualityLightmaps == isSupported);
+    }
 }
 
 // 결정 IGD79: 대기 태양의 색에 지면 투과율을 곱한다. 같은 번호에 더 밝은 Movable 태양이 있으면

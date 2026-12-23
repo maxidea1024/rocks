@@ -41,6 +41,7 @@ constexpr uint32 SkyFaces = 6;
 constexpr uint64 IesTextureVariant = 7;
 constexpr AssetId MainLevelAsset{Guid{0x49474e4c564c0000ull, 1}};
 constexpr AssetId SubLevelAsset{Guid{0x49474e4c564c0000ull, 2}};
+constexpr AssetId EmptyLevelAsset{Guid{0x49474e4c564c0000ull, 3}};
 constexpr Guid FirstPlacement{0x504c414345ull, 1};
 constexpr Guid SecondPlacement{0x504c414345ull, 2};
 
@@ -793,6 +794,101 @@ TEST(BakeFingerprint_LevelInstances) {
     CHECK(FindLevel(two, SubLevelAsset)->fingerprint == subAlone->fingerprint);
     REQUIRE(two.bakedLevelInstances.Size() == 2);
     CHECK(GuidLess(two.bakedLevelInstances[0], two.bakedLevelInstances[1]));
+}
+
+// 게시할 Level은 굽기 집합의 Level이다. Level 인스턴스는 주 Level과 함께 굽는다.
+TEST(BakeFingerprint_PublishLevels) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    TestWorld mainAuthor(fixture.env, 2);
+    TestWorld subAuthor(fixture.env, 3);
+    TestWorld target(fixture.env, 4);
+    REQUIRE(mainAuthor.Ready() && subAuthor.Ready() && target.Ready());
+    REQUIRE(fixture.Build());
+    REQUIRE(fixture.BuildIn(mainAuthor, CornellBoxOptions{}));
+    CornellBoxOptions options;
+    options.guidSeed = OtherSeed;
+    options.importanceVolume = false;
+    REQUIRE(fixture.BuildIn(subAuthor, options));
+
+    World& world = *target.world;
+    const ObjectHandle mainLevel =
+        AdoptCopy(fixture.env, mainAuthor, world, MainLevelAsset, Guid{}, true);
+    const ObjectHandle subLevel =
+        AdoptCopy(fixture.env, subAuthor, world, SubLevelAsset, Guid{}, false);
+    const ObjectHandle placed =
+        AdoptCopy(fixture.env, subAuthor, world, SubLevelAsset, FirstPlacement, false);
+    REQUIRE((!mainLevel.IsNull() && !subLevel.IsNull() && !placed.IsNull()));
+    const auto extract = [&](Span<const ObjectHandle> levels, BakeExtractResult& out) noexcept {
+        BakeExtractOptions extractOptions = fixture.Options();
+        extractOptions.evaluateSurfaces = false;
+        extractOptions.buildLevels = levels;
+        const auto extracted = ExtractBakeScene(world, extractOptions, out);
+        return extracted ? ErrorCode::None : extracted.Error();
+    };
+    // 할당이 있는 인스턴스의 Level이 모두 고른 것인지다.
+    const auto hasOnly = [](const BakeExtractResult& result, bool isMain) noexcept {
+        for (const BakeAllocation& allocation : result.scene.allocations) {
+            const BakeTargetLevel& level = result.instanceLevels[allocation.instance];
+            const bool isInMain = level.level == MainLevelAsset || !(level.levelInstance == Guid{});
+            if (isInMain != isMain) {
+                return false;
+            }
+        }
+
+        return !result.scene.allocations.IsEmpty();
+    };
+
+    BakeExtractResult whole;
+    REQUIRE(extract({}, whole) == ErrorCode::None);
+    CHECK(whole.mainLevel == MainLevelAsset);
+    // 저장한 적 없는 Level은 빈 id다. 영구 Level은 넣지 않는다.
+    REQUIRE(whole.publishLevels.Size() == 3);
+    CHECK(whole.publishLevels[0].IsNull());
+    CHECK((whole.publishLevels[1] == MainLevelAsset && whole.publishLevels[2] == SubLevelAsset));
+
+    const ObjectHandle onlyMain[] = {mainLevel};
+    BakeExtractResult mainOnly;
+    REQUIRE(extract(onlyMain, mainOnly) == ErrorCode::None);
+    CHECK(mainOnly.mainLevel == MainLevelAsset);
+    REQUIRE(mainOnly.publishLevels.Size() == 1);
+    CHECK(mainOnly.publishLevels[0] == MainLevelAsset);
+    CHECK(hasOnly(mainOnly, true));
+    CHECK(SameArray(mainOnly.bakedLevels, whole.bakedLevels));
+
+    const ObjectHandle onlySub[] = {subLevel};
+    BakeExtractResult subOnly;
+    REQUIRE(extract(onlySub, subOnly) == ErrorCode::None);
+    CHECK(subOnly.mainLevel == MainLevelAsset);
+    REQUIRE(subOnly.publishLevels.Size() == 1);
+    CHECK(subOnly.publishLevels[0] == SubLevelAsset);
+    CHECK(hasOnly(subOnly, false));
+    CHECK(mainOnly.scene.allocations.Size() + subOnly.scene.allocations.Size() ==
+          whole.scene.allocations.Size());
+
+    const ObjectHandle onlyPlaced[] = {placed};
+    BakeExtractResult rejected;
+    CHECK(extract(onlyPlaced, rejected) == ErrorCode::InvalidArgument);
+    const ObjectHandle onlyPersistent[] = {world.PersistentLevel()};
+    CHECK(extract(onlyPersistent, rejected) == ErrorCode::InvalidArgument);
+
+    // 구울 메시가 없는 Level도 게시한다(옛 결과를 지운다). 저장하지 않은 Level은 빈 id로 앞에 온다.
+    TestWorld emptyAuthor(fixture.env, 5);
+    // World는 같은 EntityId를 두 번 받지 않는다(WorldSettings Actor). 저장본을 둘로 나눈다.
+    TestWorld unsavedAuthor(fixture.env, 6);
+    REQUIRE((emptyAuthor.Ready() && unsavedAuthor.Ready()));
+    const ObjectHandle unlit =
+        AdoptCopy(fixture.env, emptyAuthor, world, EmptyLevelAsset, Guid{}, false);
+    const ObjectHandle unsaved =
+        AdoptCopy(fixture.env, unsavedAuthor, world, AssetId{}, Guid{}, false);
+    REQUIRE((!unlit.IsNull() && !unsaved.IsNull()));
+    const ObjectHandle emptyLevels[] = {unlit, unsaved};
+    BakeExtractResult emptyResult;
+    REQUIRE(extract(emptyLevels, emptyResult) == ErrorCode::None);
+    CHECK(emptyResult.scene.allocations.IsEmpty());
+    REQUIRE(emptyResult.publishLevels.Size() == 2);
+    CHECK(
+        (emptyResult.publishLevels[0].IsNull() && emptyResult.publishLevels[1] == EmptyLevelAsset));
 }
 
 // 지문 함수 자체다: −0과 +0이 같고, override가 아니면 값을 보지 않으며, 굽기 대상이 아니면 0이다.

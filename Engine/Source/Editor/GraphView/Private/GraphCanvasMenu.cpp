@@ -3,6 +3,7 @@
 #include "GraphViewLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
 #include <GraphView/GraphActionMenu.h>
 #include <Localization/Loc.h>
 #include <NodeGraphTools/GraphActions.h>
@@ -34,6 +35,20 @@ Result<void> ToGraphMenuPins(Span<const GraphPinRef> pins,
 
 Result<void> GraphCanvas::OpenActionMenu(Vec2 graphPoint, Span<const GraphPinRef> fromPins,
                                          uint32 user) noexcept {
+    return OpenMenu(graphPoint, fromPins, {}, user);
+}
+
+Result<void> GraphCanvas::OpenNodeTypeMenu(Vec2 graphPoint, GraphNodeTypeMenu&& menu,
+                                           uint32 user) noexcept {
+    if (!menu.chosen.IsBound()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return OpenMenu(graphPoint, {}, Move(menu), user);
+}
+
+Result<void> GraphCanvas::OpenMenu(Vec2 graphPoint, Span<const GraphPinRef> fromPins,
+                                   GraphNodeTypeMenu&& host, uint32 user) noexcept {
     if (actionAnchor_.Get() == nullptr || model_.Get() == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -45,6 +60,7 @@ Result<void> GraphCanvas::OpenActionMenu(Vec2 graphPoint, Span<const GraphPinRef
 
     CloseActionMenu();
     CloseContextMenu();
+    hostMenu_ = Move(host);
     menuPins_.Clear();
     if (auto copied = menuPins_.TryAppend(fromPins); !copied) {
         Log::Warning(LogGraphView, "A graph canvas could not open its node menu ({Error})",
@@ -72,6 +88,10 @@ Result<void> GraphCanvas::OpenActionMenu(Vec2 graphPoint, Span<const GraphPinRef
         }
     }
 
+    if (collected) {
+        FilterMenuEntries();
+    }
+
     if (!collected) {
         menuEntries_.Clear();
         Log::Warning(LogGraphView, "A graph canvas could not collect its node menu ({Error})",
@@ -91,6 +111,36 @@ Result<void> GraphCanvas::OpenActionMenu(Vec2 graphPoint, Span<const GraphPinRef
     }
 
     return opened;
+}
+
+void GraphCanvas::FilterMenuEntries() noexcept {
+    const bool host = hostMenu_.chosen.IsBound();
+    if (!host && !menuTypeFilter_.IsBound()) {
+        return;
+    }
+
+    // 항목 차례는 그대로 둔다(정렬은 메뉴가 한다).
+    usize kept = 0;
+    for (usize at = 0; at < menuEntries_.Size(); ++at) {
+        const nodegraph::GraphActionEntry entry = menuEntries_[at];
+        const bool shown =
+            entry.kind == nodegraph::GraphActionKind::NodeType
+                ? (!menuTypeFilter_.IsBound() || menuTypeFilter_.Execute(entry.nodeType)) &&
+                      (!host || !hostMenu_.accepts.IsBound() ||
+                       hostMenu_.accepts.Execute(entry.nodeType))
+                : !host;
+        if (shown) {
+            menuEntries_[kept++] = entry;
+        }
+    }
+
+    while (menuEntries_.Size() > kept) {
+        (void)menuEntries_.TryPopBack();
+    }
+}
+
+void GraphCanvas::SetMenuTypeFilter(MenuTypeFilter&& filter) noexcept {
+    menuTypeFilter_ = Move(filter);
 }
 
 void GraphCanvas::CloseActionMenu() noexcept {
@@ -143,11 +193,20 @@ void GraphCanvas::ChooseAction(const nodegraph::GraphActionEntry& entry) noexcep
     // 끈 핀은 닫기 전에 옮겨 둔다.
     // 옮긴 원본은 같은 allocator로 빈 채다(다음 열기가 채운다).
     const Array<GraphPinRef> fromPins(Move(menuPins_));
+    const GraphNodeTypeMenu host = Move(hostMenu_);
+    hostMenu_ = {};
+    // 메뉴를 닫으면 항목이 없어질 수 있다.
+    const Name nodeType = entry.nodeType;
     CloseActionMenu();
     const SharedPtr<GraphViewModel> model = model_;
     if (model.Get() == nullptr || model->IsReadOnly()) {
         Log::Info(LogGraphView,
                   "A graph canvas node menu entry was not run; the graph is closed or read-only");
+        return;
+    }
+
+    if (host.chosen.IsBound()) {
+        host.chosen.Execute(nodeType, graph_, menuGraphPoint_);
         return;
     }
 

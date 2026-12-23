@@ -22,6 +22,9 @@ enum class OpenGLContextProfile : uint8 {
 // CreateOpenGLDevice 선택 사항이다.
 struct OpenGLDeviceOptions {
     OpenGLContextProfile contextProfile = OpenGLContextProfile::Automatic;
+    // sRGB 쓰기 스위치(GL_EXT_sRGB_write_control)가 있어도 없는 기기처럼 SwapChainEncoding::Raw
+    // 패스를 RGBA8 텍스처에 그리고 byte를 복사한다. 그 경로를 PC에서 확인하는 시험용이다.
+    bool copyRawSwapChain = false;
 };
 
 // OpenGL ES 3.2 장치를 만든다(ShaderSystem P11, 설계: Docs/Design/OpenGLESGraphics.ko.md). 모든

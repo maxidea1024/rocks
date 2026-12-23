@@ -12,6 +12,8 @@ namespace rocks::ui {
 struct UiFrameTexture {
     render::RenderHandle handle{};
     UiTextureSampling sampling = UiTextureSampling::Image;
+    // 부호화된 값을 담은 감마 렌더 타깃이다(53.8절 4항 — UI_SOURCE_GAMMA 셰이더로 읽는다).
+    bool gammaSource = false;
 };
 
 // 프레임 arena에 복사한 그리기 묶음 하나다(UiCore DrawBatch의 복사본). textures는 commands와 같은
@@ -33,6 +35,8 @@ struct UiFrameBatch {
 struct UiFramePass {
     UiSurfacePassKind kind = UiSurfacePassKind::Retained;
     render::RenderHandle target{};
+    // target의 혼합 공간이다(그 렌더 타깃의 형식 — 53.8절 1항).
+    UiTargetBlendSpace blendSpace = UiTargetBlendSpace::Gamma;
     uint32 width = 0;
     uint32 height = 0;
     LinearColor clear{0, 0, 0, 0};
@@ -47,6 +51,8 @@ struct UiFramePass {
 struct UiFrameTarget {
     UiWindowSurfaceId window{};
     render::RenderHandle renderTarget{};
+    // renderTarget의 혼합 공간이다(창은 렌더러를 연 형식이 정한다).
+    UiTargetBlendSpace blendSpace = UiTargetBlendSpace::Gamma;
     uint32 width = 0;
     uint32 height = 0;
     LinearColor clear{0, 0, 0, 1};

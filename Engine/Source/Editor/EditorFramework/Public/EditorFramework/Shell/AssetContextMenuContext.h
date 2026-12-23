@@ -1,0 +1,24 @@
+#pragma once
+
+#include <Core/Containers/Span.h>
+#include <Core/Text/StringView.h>
+#include <Object/AssetId.h>
+
+namespace rocks::editor {
+
+// 에셋 문맥 메뉴가 채우기 문맥에 싣는 고른 에셋이다(Docs/Design/AudioSystem 3.60.5절 — UE
+// UContentBrowserAssetContextMenuContext). 다른 모듈이 종류 메뉴(AssetKindRegistry::MenuName)에
+// 더한 동적 묶음이 무엇을 골랐는지 이것으로 안다. 폴더·빈 자리 메뉴에는 없다.
+//
+// 사용 예(동적 묶음 채우기):
+//   const AssetContextMenuContext* selected = context.Find<AssetContextMenuContext>();
+//   if (selected != nullptr && selected->assets.Size() == 1) { ... selected->assets[0] ... }
+struct AssetContextMenuContext {
+    static constexpr StringView MenuContextName = "AssetContextMenu";
+
+    // 보기 순서다. 메뉴를 연 브라우저가 쥐며 다음 메뉴를 열기 전까지 산다. 항목 동작은 id를
+    // 복사해 쥔다.
+    Span<const AssetId> assets{};
+};
+
+} // namespace rocks::editor

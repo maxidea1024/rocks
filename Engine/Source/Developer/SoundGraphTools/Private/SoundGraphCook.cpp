@@ -6,6 +6,8 @@
 #include <SoundGraph/SoundGraphAssetHooks.h>
 #include <SoundGraphTools/SoundGraphAssetTools.h>
 #include <SoundGraphTools/SoundGraphCook.h>
+#include <SoundGraphTools/SoundGraphDiagnosticCode.h>
+#include <SoundGraphTools/SoundGraphReferences.h>
 
 // SoundGraph 쿠킹 처리기다(Docs/Design/AudioSystem 3.57.18절).
 namespace rocks {
@@ -35,6 +37,15 @@ Result<void> GraphCookWarn(const CookContext& context, AssetDiagnosticCode code)
     warning.code = code;
     warning.asset = context.entry != nullptr ? context.entry->id : AssetId{};
     return context.warnings->TryPushBack(warning);
+}
+
+// 노드가 쓰는 에셋이 참조 배열에 없다는 컴파일 진단인지다.
+bool IsUnresolvedReference(uint64 code) noexcept {
+    using Code = soundgraph::SoundGraphDiagnosticCode;
+    return code == static_cast<uint64>(Code::UnresolvedClip) ||
+           code == static_cast<uint64>(Code::UnresolvedModulator) ||
+           code == static_cast<uint64>(Code::UnresolvedSignalBus) ||
+           code == static_cast<uint64>(Code::UnresolvedWaveTableBank);
 }
 
 // 쓰기 Borrow 안에서 program bulk를 교환한다.
@@ -141,7 +152,7 @@ Result<void> SoundGraphCookProcessor::Cook(CookContext& context) const noexcept 
         }
     }
 
-    // 문서를 clips 표로 다시 컴파일한다.
+    // 문서를 clips 테이블로 다시 컴파일한다.
     Array<uint8> bytes(allocator);
     bool oneShot = true;
     bool finishes = false;
@@ -163,6 +174,28 @@ Result<void> SoundGraphCookProcessor::Cook(CookContext& context) const noexcept 
                 if (detail == 0 &&
                     diagnostic.severity == nodegraph::GraphDiagnosticSeverity::Error) {
                     detail = diagnostic.code;
+                }
+            }
+
+            // 참조를 못 찾은 까닭이 낡은 배열이면 그렇게 알린다(3.60a.3절). 컴파일이 성공한
+            // 그래프는 보지 않는다 — 이어지지 않아 지워진 노드의 참조는 배열에 없어도 된다.
+            if (compiled.Error() == ErrorCode::InvalidArgument && IsUnresolvedReference(detail)) {
+                AssetId missing{};
+                auto inSync = soundgraph::SoundGraphReferencesInSync(
+                    registry, access, asset.Value(), patches, context.index, missing);
+                if (!inSync) {
+                    return GraphCookFail(context, AssetDiagnosticCode::None, inSync.Error());
+                }
+
+                if (!inSync.Value()) {
+                    auto failed =
+                        GraphCookFail(context, AssetDiagnosticCode::SoundGraphReferencesOutOfSync,
+                                      ErrorCode::InvalidArgument, detail);
+                    if (context.failure != nullptr) {
+                        context.failure->related = missing;
+                    }
+
+                    return failed;
                 }
             }
 

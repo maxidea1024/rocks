@@ -180,8 +180,57 @@ Result<void> RegisterGameplayTypes(ModuleRegistration& registration) noexcept {
     return generated::Gameplay::RegisterModuleTypes(registration);
 }
 
+Player::Player(Allocator& allocator) noexcept
+    : accountId_(allocator), displayName_(allocator), options_(allocator), address_(allocator) {
+}
+
+Player::~Player() noexcept = default;
+
+PlayerJoinInfo Player::JoinInfo() const noexcept {
+    PlayerJoinInfo info;
+    info.accountId = accountId_.View();
+    info.displayName = displayName_.View();
+    info.options = options_.View();
+    info.address = address_.View();
+    info.admin = admin_;
+    info.developer = developer_;
+    return info;
+}
+
+Result<void> Player::SetJoinInfo(const PlayerJoinInfo& info) noexcept {
+    // 모두 복사한 뒤에만 바꾼다(실패하면 값이 섞이지 않게).
+    Allocator& allocator = accountId_.GetAllocator();
+    String accountId(allocator);
+    String displayName(allocator);
+    String options(allocator);
+    String address(allocator);
+    if (auto copied = accountId.TryAssign(info.accountId); !copied) {
+        return copied;
+    }
+
+    if (auto copied = displayName.TryAssign(info.displayName); !copied) {
+        return copied;
+    }
+
+    if (auto copied = options.TryAssign(info.options); !copied) {
+        return copied;
+    }
+
+    if (auto copied = address.TryAssign(info.address); !copied) {
+        return copied;
+    }
+
+    accountId_ = Move(accountId);
+    displayName_ = Move(displayName);
+    options_ = Move(options);
+    address_ = Move(address);
+    admin_ = info.admin;
+    developer_ = info.developer;
+    return Result<void>::Success();
+}
+
 LocalPlayer::LocalPlayer(Allocator& allocator) noexcept
-    : subsystems_(allocator), inputSettings_(allocator) {
+    : Player(allocator), subsystems_(allocator), inputSettings_(allocator) {
 }
 
 LocalPlayer::~LocalPlayer() noexcept = default;

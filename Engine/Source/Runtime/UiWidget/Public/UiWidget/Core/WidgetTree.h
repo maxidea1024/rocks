@@ -26,9 +26,21 @@ public:
     // 서로 다른 로캘과 글리프 아틀라스를 연결할 수 있다. 이미 구성한 레이블은 기존 서비스를 쓴다.
     void SetTextShaper(const SharedPtr<TextShaper>& shaper) noexcept;
     const SharedPtr<TextShaper>& GetTextShaper() const noexcept;
+    // 이 트리의 Widget이 쓸 글꼴 서비스다: 이 트리의 SetTextShaper 값, 없으면 이 트리를 든
+    // UserWidget의 바깥 트리를 차례로 올라가 처음 있는 값이다(중첩 UserWidget·목록 엔트리 — UE는
+    // 글꼴 서비스가 앱에 하나라 안쪽 위젯도 같은 것을 쓴다). 어디에도 없으면 null이다. Widget이
+    // Element를 만들 때마다 부르므로 바깥 트리의 값은 안쪽을 만들기 전에만 넣으면 된다.
+    //
+    // 사용 예(Widget::BuildElement):
+    //   auto shaper = tree.FindTextShaper(objects);
+    //   if (!shaper) { return Result<SharedPtr<Element>>::Failure(ErrorCode::NotReady); }
+    SharedPtr<TextShaper> FindTextShaper(ObjectRegistry& objects) const noexcept;
     // 네이티브 요소를 만들기 전에 창 호스트의 OS 서비스를 지정한다.
     void SetPlatform(Platform platform) noexcept;
     Platform GetPlatform() const noexcept;
+    // 이 트리의 Widget이 쓸 OS 서비스다(FindTextShaper와 같은 순서 — 클립보드 함수가 하나라도 있는
+    // 첫 트리의 값, 없으면 빈 값).
+    Platform FindPlatform(ObjectRegistry& objects) const noexcept;
     ObjectHandle RootWidget() const noexcept;
 
     // 파생 WidgetAsset이 부모 트리의 이름 있는 slot에 넣을 내용이다(UE

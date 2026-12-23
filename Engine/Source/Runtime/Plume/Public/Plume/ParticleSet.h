@@ -101,6 +101,14 @@ public:
     //   set.RemoveRowSwap(1); // [A, B, C] → [A, C]
     Result<void> RemoveRowSwap(int32 row) noexcept;
 
+    // 현재 버퍼를 제자리에서 고칠 수 있게 한다(LWC tile rebase — 08.19-Pu5eSpaceAndBounds.ko.md
+    // 8.19.3절). 읽기 참조가 없으면 그대로, 있으면 새 쓰기 버퍼에 지금 행을 모두 복사해 현재로
+    // 바꾼다(읽는 쪽 버퍼는 그대로다). 현재 버퍼가 없으면 아무것도 하지 않는다.
+    // 오류: WrongContext(Init 전이거나 쓰는 중), BeginSimulate·Allocate 오류. 실패하면 현재 버퍼는
+    // 그대로다. 수명: 성공하면 현재 버퍼 포인터가 바뀔 수 있다 — CurrentData()를 다시 읽는다.
+    //   if (set.MakeCurrentWritable()) { set.CurrentData()->FloatComponent(0)[0] += 1.0f; }
+    Result<void> MakeCurrentWritable() noexcept;
+
     // source(이 셋과 같은 layout 객체로 만든 버퍼 — 다른 셋의 버퍼이거나 이 셋의 현재 버퍼)의
     // row행을 현재 버퍼 끝에 붙이고 그 행 번호를 돌려준다(UE TransferInstance — 시스템 인스턴스
     // 일시정지·풂). 늘 새 쓰기 버퍼에 지금 행을 복사하고 끝에 붙여 현재로 바꾼다(읽는 쪽 버퍼는

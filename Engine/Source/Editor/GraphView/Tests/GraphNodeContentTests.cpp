@@ -617,6 +617,18 @@ TEST(GraphView_NodeContentPins) {
     // 제목 표시 이름이 없으면 종류 Name 원문이다.
     CHECK(TextIs(toggle.title, "Test.Toggle"));
 
+    // schema가 제목을 정하면 종류 이름보다 먼저다. 실패는 내용 만들기의 실패다.
+    env.schema.nodeTitle = "Speed";
+    GraphNodeContent titled(env.allocator);
+    REQUIRE(bench.Build(SampleMain, SampleAdd, GraphPinVisibility::All, titled));
+    CHECK(TextIs(titled.title, "Speed"));
+    env.schema.titleError = ErrorCode::OutOfMemory;
+    GraphNodeContent failed(env.allocator);
+    auto untitled = bench.Build(SampleMain, SampleAdd, GraphPinVisibility::All, failed);
+    CHECK(!untitled && untitled.Error() == ErrorCode::OutOfMemory);
+    env.schema.titleError = ErrorCode::None;
+    env.schema.nodeTitle = StringView();
+
     GraphNodeContent sequence(env.allocator);
     REQUIRE(bench.Build(SampleMain, SampleSequence, GraphPinVisibility::All, sequence));
     REQUIRE(sequence.inputs.Size() == 1);

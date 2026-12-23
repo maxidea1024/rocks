@@ -81,6 +81,9 @@ struct BakeLight {
     // 거짓이고 이 값이 참이다.
     bool usesShadowChannel = true;
     bool useAreaShadowsForStationaryLight = false;
+    // 정적 그림자 거리장의 반그림자 폭이다((0, 1] — UE GetUniformPenumbraSize). 면적 그림자는
+    // 1이다.
+    float uniformPenumbraSize = 1.0f;
 
     // IES 방향 테이블이다(국소 광원만 — 없으면 빈다).
     Optional<BakeIesProfile> iesProfile;

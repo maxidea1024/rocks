@@ -62,7 +62,7 @@ Result<UiTextureId> NullUiRenderer::CreateTexture(const UiTextureDesc& desc,
         (!pixels.IsEmpty() && !PixelsMatch(desc, pixels)) ||
         (desc.trackInitialUpload && desc.usage != UiTextureUsage::Static) ||
         (desc.usage == UiTextureUsage::RenderTarget &&
-         (!pixels.IsEmpty() || desc.format != UiTextureFormat::Rgba8Srgb))) {
+         (!pixels.IsEmpty() || !IsUiRenderTargetFormat(desc.format)))) {
         return Result<UiTextureId>::Failure(ErrorCode::InvalidArgument);
     }
 

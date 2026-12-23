@@ -207,6 +207,17 @@ struct ManagerDiscardObserver {
     uint64 id = 0;
 };
 
+// NotifyWhenReplaceable로 기다리는 칸이다.
+struct ManagerReplaceableWait {
+    AssetId asset;
+    AssetReplaceableCallback callback;
+    uint32 pumps = 0;
+    // 이번 Pump에서 부른다(DeliverReplaceable 안에서만 쓴다).
+    bool ready = false;
+    // 오래 기다린다는 Warning을 냈다.
+    bool warned = false;
+};
+
 // AssetManager 로그 분류다.
 inline constexpr LogCategory LogAssetManager{"AssetManager"};
 
@@ -255,6 +266,9 @@ struct AssetManager::Impl final : public AssetEntrySink {
     // NotifyDiscards가 부른다 — 단위 표를 도는 중에 관찰자를 부르지 않는다). 용량은 Pump가 잡는다.
     Array<AssetId> discardedAssets;
     Array<uint32> discardedUnitEnds;
+
+    // 등록 순서다.
+    Array<ManagerReplaceableWait> replaceableWaits;
 
     // handle 슬롯(고정 블록)과 빈 칸 목록, 살아 있는 handle 객체 수(다른 스레드가 줄인다)다.
     ManagerSlotBlock* blocks[ManagerMaxSlotBlocks] = {};
@@ -374,6 +388,16 @@ struct AssetManager::Impl final : public AssetEntrySink {
     uint64 Now() const noexcept;
     // 준비자가 있고 asset이 로더 표에서 상주·Held가 아니면 준비한다.
     bool NeedsPrepare(AssetId asset) const noexcept;
+    // 상주(Closing 포함)하지도, 공개·진행 중 단위에 있지도 않은지다.
+    bool IsReplaceable(AssetId asset) const noexcept;
+    // 지금 요청하면 새로 준비하는지다. 준비 중인 같은 에셋 티켓이 있으면 그 준비에 붙으므로
+    // 거짓이다.
+    bool IsFreshOnRequest(AssetId asset) const noexcept;
+    // asset을 기다리는 NotifyWhenReplaceable이 남았는지다.
+    bool IsReplacementPending(AssetId asset) const noexcept;
+    // 오래 기다린 칸을 알린다(같은 에셋은 한 번만).
+    void WarnLongWait(ManagerReplaceableWait& wait) noexcept;
+    uint32 DeliverReplaceable() noexcept;
     // 티켓 index의 로더 요청을 낸다(준비 뒤 또는 준비 없이). 실패하면 그 오류이고 티켓은 그대로다.
     Result<void> RequestFromLoader(uint32 index, AssetDiagnostic* failure) noexcept;
     // 준비자 Pump를 콜백 표시 안에서 부른다.

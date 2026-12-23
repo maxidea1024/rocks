@@ -100,6 +100,10 @@ struct PaintBox {
     // premultiplied 보관 표면을 머티리얼로 합성할 때 정점 색도 premultiplied여야 효과 없는 합성과
     // 같은 값이다. 머티리얼 상자 전용이다(블러 상자의 인코딩 칸에 켜면 그 값도 곱한다).
     bool premultiplyVertexColor = false;
+    // 머티리얼 결과를 대상 값 그대로 쓴다(UE ESlateDrawEffect::NoGamma — Docs/Design/UiToolkit
+    // 53.8절 4항). 머티리얼이 보관 표면처럼 이미 대상 공간의 값을 읽어 내놓을 때 켠다. 끄면 감마
+    // 대상에서 결과를 sRGB로 부호화한다. 머티리얼 상자 전용이다.
+    bool noEncode = false;
     // 유리 기록(operation Glass)이 가리키는 PaintList 유리 풀 칸이다(43.5절 1).
     uint32 glassIndex = 0;
     // 거리장 글자 상자다(49.2절 UO1a — mode가 None이 아니면 resource는 거리장 페이지다).

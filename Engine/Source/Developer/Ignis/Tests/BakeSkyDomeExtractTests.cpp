@@ -70,7 +70,8 @@ TEST(BakeSkyDomeExtract_CameraIsExact) {
     CHECK(CountCode(result, IgnisDiagnosticCode::MaterialApproximated) == 1);
 }
 
-// sky 재질의 실패는 굽기를 막는 Error다: 번역 오류, 굽기에 없는 장면 값, 원본 없는 텍스처.
+// sky 재질의 실패는 굽기를 막는 Error다: 번역 오류(Lit이거나 반투명인 sky 재질도 —
+// MaterialSystem 6.8절), 굽기에 없는 장면 값, 원본 없는 텍스처.
 TEST(BakeSkyDomeExtract_MaterialErrors) {
     const auto failsWith = [](DomeFixture& fixture, IgnisDiagnosticCode code) noexcept {
         BakeExtractResult result;
@@ -91,6 +92,26 @@ TEST(BakeSkyDomeExtract_MaterialErrors) {
                                                    [](DomeGraph& dome, Material&) noexcept {
                                                        dome.Emit(dome.Node("Material.NoSuchNode"));
                                                    })));
+        CHECK(failsWith(fixture, IgnisDiagnosticCode::MaterialTranslationFailed));
+    }
+
+    {
+        DomeFixture fixture;
+        REQUIRE(
+            (fixture.ready &&
+             MakeSkyMaterial(fixture, DomeId, "/Game/Ignis/M_DomeLit", LinearColor::Black(), Dim,
+                             [](Material& material) noexcept { material.traits.isSky = true; })));
+        CHECK(failsWith(fixture, IgnisDiagnosticCode::MaterialTranslationFailed));
+    }
+
+    {
+        DomeFixture fixture;
+        REQUIRE(
+            (fixture.ready && MakeDomeMaterial(fixture, DomeId, "/Game/Ignis/M_DomeAdditive",
+                                               [](DomeGraph& dome, Material& material) noexcept {
+                                                   material.traits.blendMode = BlendMode::Additive;
+                                                   dome.Emit(dome.Color(Dim));
+                                               })));
         CHECK(failsWith(fixture, IgnisDiagnosticCode::MaterialTranslationFailed));
     }
 

@@ -1,0 +1,41 @@
+# 애니메이션 컴포지션
+
+기준일: 2026-12-23, 개정 1(첫 설계 확정). 구현은 아직 시작하지 않았다. 단계는 ACM1–ACM11([11장](11-StagesTests.ko.md)), 결정은 ACD1–ACD6([12장](12-Decisions.ko.md))이다.
+
+애니메이션 컴포지션(`AnimationComposition`)은 클립 여러 개를 이어 붙이고 이름 있는 섹션으로 나눈 에셋이다. 게임 코드가 이것을 재생하고, 섹션을 옮기고, 정지한다. UE 5.8의 Animation Montage에 대응하며 기능 범위도 같다.
+
+바탕이 되는 문서:
+
+- [메시·스켈레톤·애니메이션 에셋](../MeshAnimationAssets/README.ko.md): 스켈레톤, 클립, 슬롯 그룹
+- [애니메이션 런타임](../AnimationRuntime/README.ko.md): 클립 평가, 블렌드, 이벤트, root motion 함수
+- [엔진 런타임](../EngineRuntime/38-SkinnedMeshComponents.ko.md) 38장: `SkeletalMeshComponent`와 단일 클립 재생
+- [게임 네트워킹](../GameNetworking/09-Prediction.ko.md) 9.15절: 재생 동기화(NW20이 이 설계를 쓴다)
+
+UE 근거는 5.8.4 소스다. 경로는 `Engine/Source/Runtime/Engine/` 아래다.
+
+| 내용 | 위치 |
+|---|---|
+| 재생, 정지, 섹션 이동, 자동 블렌드 아웃 | `Private/Animation/AnimMontage.cpp`(`FAnimMontageInstance`, `FMontageSubStepper`) |
+| 그룹 규칙과 하나뿐인 root motion 재생 | `Private/Animation/AnimInstance.cpp`(`Montage_PlayInternal`, `ClearMontageInstanceReferences`) |
+| 슬롯 가중과 블렌드 | `Private/Animation/AnimInstanceProxy.cpp`(`GetSlotWeight`, `SlotEvaluatePose`) |
+| 세그먼트 평가 | `Private/Animation/AnimCompositeBase.cpp`(`FAnimTrack`) |
+| 트랙별 이벤트 거르기 | `Private/Animation/AnimNotifyQueue.cpp`(`ApplyMontageNotifies`) |
+
+## 목차
+
+- [1. 요약](01-Summary.ko.md)
+- [2. 용어](02-Terms.ko.md)
+- [3. 범위](03-Scope.ko.md)
+- [4. 에셋](04-Asset.ko.md)
+- [5. 타임라인 계산](05-Timeline.ko.md)
+- [6. 재생](06-Playback.ko.md)
+- [7. 슬롯 블렌드](07-SlotBlend.ko.md)
+- [8. 이벤트와 root motion](08-EventsRootMotion.ko.md)
+- [9. UE와 다른 점](09-UeDifferences.ko.md)
+- [10. 편집기](10-Editor.ko.md)
+- [11. 단계와 시험](11-StagesTests.ko.md)
+- [12. 결정](12-Decisions.ko.md)
+
+## 개정 기록
+
+- 개정 1(2026-12-23): 첫 설계. 리뷰를 거쳐 사용자가 이름과 결정 ACD1–ACD6을 확정했다.

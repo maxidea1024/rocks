@@ -854,7 +854,7 @@ Result<CommandContext*> RecordingDevice::BeginFrame(const SwapChainPassDesc& des
     recording_ = true;
     recordingQueue_ = QueueKind::Graphics;
     NotePassDepthTarget({true, graphics::PixelFormat::Unknown, LoadAction::DontCare, 0});
-    Record(Op::BeginFrame, SwapChainPassValue(desc.load, desc.present));
+    Record(Op::BeginFrame, SwapChainPassValue(desc.load, desc.present, desc.encoding));
     return Result<CommandContext*>::Success(this);
 }
 

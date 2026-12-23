@@ -1,4 +1,5 @@
 #include "PlumeAllocator.h"
+#include "PlumeEmitterBoundsInputs.h"
 #include "PlumeLog.h"
 
 #include <Platform/Fatal.h>
@@ -7,6 +8,7 @@
 #include <Plume/PlumeCompiledEmitterData.h>
 #include <Plume/PlumeEmitterInstance.h>
 #include <Plume/PlumeEmitterScripts.h>
+#include <Plume/PlumeEngineFrame.h>
 #include <Plume/PlumeLimits.h>
 #include <Plume/PlumeSimSeeds.h>
 
@@ -20,6 +22,13 @@ constexpr int64 SpawnTotalCap = static_cast<int64>(PlumeMaxCpuParticlesPerEmitte
 
 int32 Smaller(int32 left, int32 right) noexcept {
     return left < right ? left : right;
+}
+
+// 이미터 고정 경계가 비었을 때의 값이다(UE GetDefaultFixedBounds ±100).
+PlumeBounds DefaultEmitterFixedBounds() noexcept {
+    const Vec3d extent(PlumeDefaultEmitterFixedExtent, PlumeDefaultEmitterFixedExtent,
+                       PlumeDefaultEmitterFixedExtent);
+    return PlumeBounds::FromMinMax(-extent, extent);
 }
 
 int64 Capped(int64 value) noexcept {
@@ -157,6 +166,8 @@ void PlumeEmitterInstance::HandleCompletion() noexcept {
 }
 
 void PlumeEmitterInstance::ResetSimulation(bool killExisting, int32 instanceSeed) noexcept {
+    bounds_ = PlumeBounds();
+    boundsDynamic_ = false;
     frame_.age = 0.0f;
     tickCount_ = 0;
     frame_.instanceSeed = instanceSeed;
@@ -199,7 +210,8 @@ void PlumeEmitterInstance::PreTick() noexcept {
 
 void PlumeEmitterInstance::Tick(float deltaTime, const PlumeScriptInputSources& sources,
                                 PlumeEngineEmitterFrame& slot, const PlumeVmExecuteOptions& options,
-                                WorkerScheduler* scheduler) noexcept {
+                                WorkerScheduler* scheduler,
+                                const PlumeEmitterBoundsInputs& bounds) noexcept {
     // UE HandleCompletion(false): Complete면 버퍼를 비우고, Disabled면 그대로 둔다.
     if (IsComplete()) {
         if (state_ == PlumeExecutionState::Complete) {
@@ -386,6 +398,72 @@ void PlumeEmitterInstance::Tick(float deltaTime, const PlumeScriptInputSources& 
     if (previousCopies) {
         CopySpawnUniformsToPrevious();
     }
+
+    UpdateBounds(bounds, *sources.frame);
+}
+
+void PlumeEmitterInstance::UpdateBounds(const PlumeEmitterBoundsInputs& inputs,
+                                        const PlumeEngineFrame& frame) noexcept {
+    boundsDynamic_ = false;
+    bounds_ = PlumeBounds();
+    const PlumeEmitterSimSettings& settings = scripts_->Settings();
+    if (inputs.emitterFixed->valid) {
+        bounds_ = *inputs.emitterFixed;
+        return;
+    }
+
+    if (inputs.systemFixed->valid) {
+        bounds_ = *inputs.systemFixed;
+        return;
+    }
+
+    switch (settings.boundsMode) {
+    case PlumeBoundsMode::Fixed:
+        bounds_ = settings.fixedBounds.valid ? settings.fixedBounds : DefaultEmitterFixedBounds();
+        return;
+    case PlumeBoundsMode::Dynamic: {
+        // GPU 이미터는 기본 고정 경계다(UE — GPU 동적 경계 없음. GPU는 PU9까지 Disabled).
+        if (settings.simTarget != PlumeSimTarget::Cpu) {
+            bounds_ = DefaultEmitterFixedBounds();
+            return;
+        }
+
+        const ParticleBuffer* current = particles_.CurrentData();
+        if (current == nullptr) {
+            return;
+        }
+
+        const PlumeBounds dynamic = scripts_->BoundsCalculators().Calculate(
+            *current, NumParticles(), *inputs.relativeTransform, settings.localSpace);
+        if (!dynamic.valid) {
+            return;
+        }
+
+        boundsDynamic_ = true;
+        bounds_ =
+            settings.localSpace ? dynamic : dynamic.TransformedBy(Mat4d(frame.ownerWorldToLocal));
+        return;
+    }
+    case PlumeBoundsMode::Programmable:
+        // 8.12절 결정(UE와 다름): 경계를 쓰는 것이 없으면 한 번 알린다(데이터 포트는 PU7).
+        if (!programmableWarned_) {
+            programmableWarned_ = true;
+            Log::Warning(LogPlume,
+                         "Emitter {Name} in system {System} uses programmable bounds but nothing "
+                         "sets them; set fixed bounds on the system",
+                         scripts_->Compiled().name.View(), inputs.systemName);
+        }
+
+        return;
+    }
+}
+
+const PlumeBounds& PlumeEmitterInstance::Bounds() const noexcept {
+    return bounds_;
+}
+
+bool PlumeEmitterInstance::BoundsDynamic() const noexcept {
+    return boundsDynamic_;
 }
 
 void PlumeEmitterInstance::CopySpawnUniformsToPrevious() noexcept {

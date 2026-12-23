@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Gameplay/GameplayTypes.h>
+#include <Gameplay/Player.h>
 #include <InputActions/InputUserSettings.h>
 #include <Meta/Annotations.h>
 #include <Object/NativeClass.h>
@@ -63,13 +63,17 @@ using LocalPlayerSubsystems = SubsystemCollection<LocalPlayerSubsystem, LocalPla
 //
 // 스레드: 엔진 게임 스레드 전용이다.
 ROCKS_CLASS()
-class ROCKS_GAMEPLAY_API LocalPlayer : public Object {
+class ROCKS_GAMEPLAY_API LocalPlayer : public Player {
     ROCKS_GENERATED_BODY()
 
 public:
     // allocator는 Registry allocator다(Object 생성 시 주입). 파생 클래스 생성자도 받아서 넘긴다.
     explicit LocalPlayer(Allocator& allocator) noexcept;
     virtual ~LocalPlayer() noexcept;
+
+    bool IsLocal() const noexcept override {
+        return true;
+    }
 
     // GameInstance 목록의 위치다(0부터). 앞의 LocalPlayer가 제거되면 앞당겨진다(UE LocalPlayers
     // index).
@@ -98,12 +102,6 @@ public:
 
     const input::InputUserSettings& InputSettings() const noexcept {
         return inputSettings_;
-    }
-
-    // 현재 World의 PlayerController다(없으면 null — Login 전, Client·편집 World). 게임 코드가 그
-    // PlayerController를 직접 파괴하면 낡은 handle일 수 있다(World::HasActor로 확인한다).
-    ObjectHandle PlayerControllerHandle() const noexcept {
-        return playerController_;
     }
 
     // 소유 GameInstance의 handle이다(엔진 Registry).
@@ -140,7 +138,6 @@ private:
 
     ROCKS_NATIVE() ObjectHandle owner_;
     ROCKS_NATIVE() Engine* engine_ = nullptr;
-    ROCKS_NATIVE() ObjectHandle playerController_;
     ROCKS_NATIVE() const input::InputState* input_ = nullptr;
     ROCKS_NATIVE() LocalPlayerSubsystems subsystems_;
     ROCKS_NATIVE() input::InputUserSettings inputSettings_;

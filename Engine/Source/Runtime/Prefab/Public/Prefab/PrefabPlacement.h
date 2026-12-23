@@ -45,6 +45,9 @@ inline constexpr uint32 MaxPrefabPlacementsPerLevel = MaxLevelPlacements;
 //   한 층 풀기가 남긴 인스턴스만 채운다(바깥 인스턴스 Guid부터 — 풀기 전 Entity를 그대로 낸다).
 //   prefab 안 중첩 배치면 그 prefab 안 상대 사슬이다. 원소 0·MaxPrefabEntityPathDepth 초과·
 //   [instanceGuid] 한 원소(정규형은 빈 배열)는 CorruptData·CorruptPackage다.
+// - levelInstanceGuid: 바깥 레벨 셀에 구운 레벨 인스턴스의 Guid다(Docs/Design/WorldStreaming 3.8절
+//   9). 레벨 쿠커만 채운다(편집기 저장·prefab 안 중첩 배치는 비운다). 비지 않으면 펼친 Actor의
+//   Entity ID와 추적 열쇠를 그 레벨 인스턴스를 별도 Level로 읽었을 때와 같게 유도한다.
 //
 // 크기: 배치 기록 전체가 Level 레코드 하나라 레벨 값 한도(LevelBody MaxLevelValueBytes 64MB)를
 // 함께 쓴다 — override 없는 배치는 약 100byte라 한도는 override payload가 큰 레벨에서 먼저 닿는다.
@@ -64,6 +67,7 @@ struct PrefabPlacement {
     ROCKS_PROPERTY() Transform transform;
     ROCKS_PROPERTY() PrefabOverrideSet overrides;
     ROCKS_PROPERTY(MaxElements = 64) Array<Guid> entityFrame;
+    ROCKS_PROPERTY() Guid levelInstanceGuid;
 };
 
 // frame이 instanceGuid 배치의 정규 파생 틀인지다(빈 배열 또는 원소 0 없음·길이

@@ -1,0 +1,27 @@
+#pragma once
+
+#include "LightmapTextureHandles.h"
+
+#include <AssetRuntime/BulkData.h>
+#include <Ignis/BakePublishDesc.h>
+
+namespace rocks::bake_publish {
+
+struct LevelLightingValues;
+
+// Level 하나의 자료를 만드는 입력이다.
+struct LevelLightingInput {
+    const BakePublishDesc& desc;
+    // BakeExtractResult::publishLevels의 번호다.
+    uint32 level;
+    // 그 Level의 atlas 번호 순서다.
+    Span<const LightmapTextureHandles> textures;
+    // desc.depthMaps와 같은 순서·길이다. 다른 Level의 것은 비어 있다.
+    Span<const BulkDataRef> depthSamples;
+};
+
+// Docs/Design/Ignis 14.16.1절 표대로 out을 채운다. out은 갓 만든 값이다. 실패: OutOfMemory.
+Result<void> FillLevelLightingValues(const LevelLightingInput& input,
+                                     LevelLightingValues& out) noexcept;
+
+} // namespace rocks::bake_publish

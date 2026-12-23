@@ -6,6 +6,7 @@
 #include "AssetBrowserTexts.h"
 #include "AssetBrowserRowHost.h"
 #include "AssetBrowserView.h"
+#include "AssetPreviewOverlay.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <UiCore/DragEvent.h>
@@ -187,6 +188,20 @@ Result<void> AssetBrowserAssetRow::Initialize() noexcept {
         }
     }
 
+    if (ready && tile) {
+        auto preview = SharedPtr<AssetPreviewOverlay>::TryMake(allocator_, allocator_, view_);
+        if (!preview) {
+            return Result<void>::Failure(preview.Error());
+        }
+
+        ready = preview.Value()->Initialize();
+        if (ready) {
+            ready = TryAddChild(preview.Value());
+        }
+
+        preview_ = Move(preview.Value());
+    }
+
     if (!ready) {
         return ready;
     }
@@ -211,6 +226,10 @@ Result<void> AssetBrowserAssetRow::Bind(ui::TableItem item) noexcept {
 
     item_ = item;
     hint_.Reset(*this);
+    if (preview_) {
+        preview_->Bind(item.key);
+    }
+
     const bool tile = mode_ == AssetBrowserViewMode::Tiles;
     const Vec2 iconSize = tile ? TileIconSize : ListIconSize;
     const SharedPtr<ui::TextShaper>& shaper = view_.Shaper();
@@ -271,6 +290,10 @@ ui::TextLabel* AssetBrowserAssetRow::TypeLabel() const noexcept {
     return type_.Get();
 }
 
+AssetPreviewOverlay* AssetBrowserAssetRow::PreviewOverlay() const noexcept {
+    return preview_.Get();
+}
+
 Vec2 AssetBrowserAssetRow::ComputeDesiredSize(float) const noexcept {
     return {};
 }
@@ -290,6 +313,10 @@ Result<void> AssetBrowserAssetRow::ArrangeTile(const ui::Geometry& geometry) noe
     const float iconSide = math::Min(side, TileIconSize.x);
     const float inset = (side - iconSide) * 0.5f;
     auto arranged = PlaceAssetCell(*icon_, tile.thumbnail, {inset, inset}, {iconSide, iconSide});
+    if (arranged && preview_) {
+        arranged = PlaceAssetCell(*preview_, tile.thumbnail, {}, tile.thumbnail.size);
+    }
+
     const float nameTop = TileInnerPadding + side + TileCaptionGap;
     if (arranged) {
         arranged =

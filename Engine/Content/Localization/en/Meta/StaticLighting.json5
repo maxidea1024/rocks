@@ -185,7 +185,7 @@
       "context": "rocks::VolumeLightmapData::ambientVector DisplayName"
     },
     "93850d56-065c-d3b8-0436-b55fd7715d10": {
-      "source": "High quality directional lightmap coefficients (BGRA8, color on top, direction below).",
+      "source": "High quality directional lightmap coefficients (RGBA8, color on top, direction below).",
       "context": "rocks::LightmapAtlas::hqCoefficients Help"
     },
     "93e8afc5-b358-2e3e-dc7c-55bbf6c92bd7": {
@@ -221,7 +221,7 @@
       "context": "rocks::VolumeLightmapData::bounds DisplayName"
     },
     "a791c079-2fb5-59b4-3fb5-b46098f488e8": {
-      "source": "Stationary sky light bent normal and occlusion (BGRA8).",
+      "source": "Stationary sky light bent normal and occlusion (RGBA8).",
       "context": "rocks::LightmapAtlas::skyOcclusion Help"
     },
     "b1b3c264-2bc6-0690-a158-56e2004764e7": {
@@ -289,7 +289,7 @@
       "context": "rocks::LevelLightingData::fingerprintVersion DisplayName"
     },
     "e74282e7-af88-81d4-9f80-47957fac1e5b": {
-      "source": "Low quality directional lightmap coefficients (BGRA8, color on top, direction below).",
+      "source": "Low quality directional lightmap coefficients (RGBA8, color on top, direction below).",
       "context": "rocks::LightmapAtlas::lqCoefficients Help"
     },
     "e8a8547d-524a-677b-96e7-f03c1a182ba5": {
@@ -309,7 +309,7 @@
       "context": "Category Static Shadow"
     },
     "f5a3bb2c-2049-28b8-3e7b-7f8fdb183a1e": {
-      "source": "Stationary light signed distance field shadows (G8 or BGRA8).",
+      "source": "Stationary light signed distance field shadows (G8 or RGBA8).",
       "context": "rocks::LightmapAtlas::staticShadow Help"
     }
   }

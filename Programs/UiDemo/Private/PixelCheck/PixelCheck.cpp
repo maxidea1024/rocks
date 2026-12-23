@@ -5,7 +5,7 @@
 #include "../DistanceFieldFont.h"
 #include "PixelCompare.h"
 #include "PixelMask.h"
-#include "PixelSandboxHud.h"
+#include "PixelSandboxScenes.h"
 #include "PixelScenes.h"
 
 #include <Core/AtomicFileWrite.h>
@@ -35,13 +35,8 @@ constexpr double PixelCheckFrameSeconds = 1.0 / 60.0;
 constexpr uint64 PixelReferenceMaxBytes = 16ull * 1024 * 1024;
 // 렌더 타깃 배치 배율이다(캡처는 배율 1 — 19.2절).
 constexpr float PixelCheckLayoutScale = 1;
-// 장면 SandboxHud의 바탕이다(Sandbox --hud-only 화면 바탕과 같은 불투명 검정 — UG6b 1·2항).
-constexpr LinearColor SandboxHudPixelClear{0, 0, 0, 1};
-
-// 장면 SandboxHud의 테이블 칸이다(트리는 options.sandboxHud — build·mask 없음).
-constexpr PixelScene SandboxHudPixelScene{.name = SandboxHudPixelSceneName,
-                                          .width = SandboxHudPixelWidth,
-                                          .height = SandboxHudPixelHeight};
+// 쿠킹 장면의 바탕이다(Sandbox --hud-only 화면 바탕과 같은 불투명 검정 — UG6b 1·2항).
+constexpr LinearColor CookedPixelClear{0, 0, 0, 1};
 
 // root를 scene 크기·layoutScale로 배치해 clear 바탕에 그려 RGBA8을 읽는다.
 Result<void> RenderPixelRoot(Allocator& allocator, UiRenderer& renderer, VectorImageAtlas& icons,
@@ -65,19 +60,21 @@ Result<void> RenderPixelRoot(Allocator& allocator, UiRenderer& renderer, VectorI
     ROCKS_ON_SCOPE_EXIT {
         app.SetRoot({});
     };
-    clock.Advance(PixelCheckFrameSeconds);
-    app.BeginFrame();
-    if (auto synced = SyncCaptureCulture(app, font); !synced) {
-        return synced;
-    }
-
     // 배율은 게임 viewport처럼 루트 변환이다(GameViewportUi — 논리 크기 = 화소 크기 / 배율).
     const Vec2 size(static_cast<float>(scene.width) / layoutScale,
                     static_cast<float>(scene.height) / layoutScale);
     const AffineTransform2D rootScale{.m00 = layoutScale, .m11 = layoutScale};
-    if (auto arranged = app.PrepareLayout(Geometry::Root(size, rootScale), layoutScale);
-        !arranged) {
-        return arranged;
+    for (uint32 frame = 0; frame < scene.layoutFrames; ++frame) {
+        clock.Advance(PixelCheckFrameSeconds);
+        app.BeginFrame();
+        if (auto synced = SyncCaptureCulture(app, font); !synced) {
+            return synced;
+        }
+
+        if (auto arranged = app.PrepareLayout(Geometry::Root(size, rootScale), layoutScale);
+            !arranged) {
+            return arranged;
+        }
     }
 
     CaptureCounts counts;
@@ -347,8 +344,8 @@ uint8 PixelToleranceFor(const PixelCheckOptions& options) noexcept {
 }
 
 // 거리장 장면을 장면마다 새 견본 글꼴로 그린다(앞 장면이 만든 글리프 cache·spread 이력에 기대지
-// 않게 — 장면 결과가 테이블 순서와 무관하다). 글꼴은 장면 트리보다 오래 산다(트리는 RenderPixelScene
-// 안에서 놓인다).
+// 않게 — 장면 결과가 테이블 순서와 무관하다). 글꼴은 장면 트리보다 오래 산다(트리는
+// RenderPixelScene 안에서 놓인다).
 Result<void> RenderDistanceFieldScene(Allocator& allocator, UiRenderer& renderer,
                                       VectorImageAtlas& icons,
                                       const text::CompositeFontSpec& toolFonts,
@@ -396,41 +393,42 @@ int RunPixelCheck(Allocator& allocator, UiRenderer& renderer, VectorImageAtlas& 
     bool passed = true;
     Array<uint8> rgba(allocator);
     StringBuilder<> name(allocator);
-    // 테이블 장면 뒤에 SandboxHud(UG6b)를 본다. 쿠킹이 없으면 대조는 건너뛰고(기준 쓰기는 실패),
-    // 쿠킹이 있는데 읽지 못하면(낡은 쿠킹) 실패다.
+    // 테이블 장면 뒤에 쿠킹 장면(UG6b·UH3e4)을 본다. 쿠킹이 없으면 대조는 건너뛰고(기준 쓰기는
+    // 실패), 쿠킹이 있는데 읽지 못하면(낡은 쿠킹) 실패다.
     const usize tableScenes = PixelScenes().Size();
-    for (usize index = 0; index <= tableScenes; ++index) {
-        const bool sandboxHud = index == tableScenes;
-        const PixelScene& scene = sandboxHud ? SandboxHudPixelScene : PixelScenes()[index];
-        if (sandboxHud && options.sandboxHudFailed) {
+    for (usize index = 0; index < tableScenes + options.cookedScenes.Size(); ++index) {
+        const CookedPixelScene* cooked =
+            index < tableScenes ? nullptr : &options.cookedScenes[index - tableScenes];
+        const PixelScene& scene = cooked != nullptr ? cooked->scene : PixelScenes()[index];
+        if (cooked != nullptr && cooked->failed) {
             Log::Error(LogPixelCheck,
                        "{Scene} failed: the TestContent cook at {Root} could not be "
                        "loaded (stale cook? run ui-sample-content and asset-cook)",
-                       scene.name, options.sandboxHudCookRoot);
+                       scene.name, options.cookRoot);
             passed = false;
-            break;
+            continue;
         }
 
-        if (sandboxHud && !options.sandboxHud) {
+        if (cooked != nullptr && !cooked->root) {
             if (options.writeReference) {
                 Log::Error(LogPixelCheck,
                            "The {Scene} reference needs the TestContent cook at {Root} "
                            "(ui-sample-content and asset-cook)",
-                           scene.name, options.sandboxHudCookRoot);
+                           scene.name, options.cookRoot);
                 passed = false;
             } else {
                 Log::Warning(LogPixelCheck, "{Scene} is skipped: no TestContent cook at {Root}",
-                             scene.name, options.sandboxHudCookRoot);
+                             scene.name, options.cookRoot);
             }
 
-            break;
+            continue;
         }
 
         const Result<void> rendered =
-            sandboxHud
-                ? RenderPixelRoot(allocator, renderer, icons, font, scene, options.sandboxHud,
-                                  GameViewportDpiScale(scene.width, scene.height),
-                                  SandboxHudPixelClear, rgba)
+            cooked != nullptr
+                ? RenderPixelRoot(allocator, renderer, icons, font, scene, cooked->root,
+                                  GameViewportDpiScale(scene.width, scene.height), CookedPixelClear,
+                                  rgba)
             : scene.font == PixelSceneFont::DistanceField
                 ? RenderDistanceFieldScene(allocator, renderer, icons, toolFonts, scene, rgba)
                 : RenderPixelScene(allocator, renderer, icons, font, scene, rgba);

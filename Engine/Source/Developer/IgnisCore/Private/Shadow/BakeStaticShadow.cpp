@@ -5,9 +5,10 @@
 #include <IgnisCore/Estimate/BakeLightReach.h>
 #include <IgnisCore/Estimate/BakeSampleCounts.h>
 
-#include "../Scene/BakeLightBounds.h"
+#include "../Scene/BakeLightsNear.h"
 #include "BakeAreaShadow.h"
 #include "BakeDistanceField.h"
+#include "BakeShadowWidth.h"
 
 namespace rocks::ignis {
 
@@ -33,15 +34,11 @@ uint64 WorkPerTexel(const BakeScene& scene, const BakeLight& light) noexcept {
 // 채널이 있고 인스턴스의 상자를 비추는 광원마다 action(번호)을 부른다.
 template <class Action>
 void ForEachLight(const BakeScene& scene, uint32 allocation, const Action& action) noexcept {
-    const BakeInstance& instance = scene.instances[scene.allocations[allocation].instance];
-    const BakeBox box =
-        TransformBakeBox(instance.localToWorld, BakeMeshBox(scene.meshes[instance.mesh]));
-    for (usize light = 0; light < scene.lights.Size(); ++light) {
-        if (scene.shadowChannels[light] != NoShadowMapChannel &&
-            DoesBakeLightReachBox(scene.lights[light], box)) {
-            action(static_cast<uint32>(light));
+    ForEachBakeLightNear(scene, allocation, [&](uint32 light) noexcept {
+        if (scene.shadowChannels[light] != NoShadowMapChannel) {
+            action(light);
         }
-    }
+    });
 }
 
 // 단위 하나를 굽는 상태다.
@@ -131,7 +128,37 @@ private:
 
         light.state = state;
         Array<float>& channel = data_.channels[light.channel];
-        return PrepareChannel(channel) ? shadow.WriteTo(channel) : ErrorCode::OutOfMemory;
+        if (!PrepareChannel(channel)) {
+            return ErrorCode::OutOfMemory;
+        }
+
+        // 채널에는 폭이 하나뿐이다. 가장 넓은 폭에 맞춰 이미 쓴 값과 새 값의 기울기를 키운다
+        // (Docs/Design/Ignis 14.15.7절).
+        const float width = context_->Scene().lights[light.light].uniformPenumbraSize;
+        float& channelWidth = channelWidths_[light.channel];
+        if (channelWidth > 0.0f && width > channelWidth) {
+            if (const ErrorCode error = Steepen(channel, width / channelWidth);
+                error != ErrorCode::None) {
+                return error;
+            }
+        }
+
+        channelWidth = math::Max(channelWidth, width);
+        return shadow.WriteTo(channel, channelWidth / width);
+    }
+
+    ErrorCode Steepen(Array<float>& channel, float gain) const noexcept {
+        const uint32 resolution = context_->Resolution();
+        return context_->Splitter().ForEach(resolution, [&](usize row) noexcept {
+            for (uint32 x = 0; x < resolution; ++x) {
+                float& value = channel[context_->TexelAt(x, static_cast<uint32>(row))];
+                if (value != BakeShadowNotCovered) {
+                    value = SteepenBakeShadow(value, gain);
+                }
+            }
+
+            return ErrorCode::None;
+        });
     }
 
     // 표면을 비추지만 그림자가 없는 광원이다. 덮은 texel에 1을 쓴다(결정 IGD85).
@@ -191,6 +218,8 @@ private:
     const BakeShadowContext* context_;
     BakeShadowTexels texels_;
     BakeShadowUnitData data_;
+    // 채널에 값을 쓴 광원 가운데 가장 넓은 폭이다. 없으면 0이다.
+    float channelWidths_[StaticShadowChannelCount] = {};
     uint32 upsample_ = 1;
     bool needsArea_ = false;
     bool needsField_ = false;

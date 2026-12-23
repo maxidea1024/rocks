@@ -5,6 +5,7 @@
 #include <Core/Text/String.h>
 #include <TextLayout/CompositeFont.h>
 #include <TextLayout/GlyphCache.h>
+#include <TextLayout/LineBreaks.h>
 #include <TextLayout/TextShaping.h>
 #include <UiCore/GlyphResolver.h>
 #include <UiCore/Style.h>
@@ -60,8 +61,8 @@ public:
         return culture_.View();
     }
 
-    // 글꼴 언어나 래스터 정책이 바뀐 횟수다(TextShaper::ShapingGeneration — 묶인 레이블이 다시
-    // 셰이핑할지 본다).
+    // 글꼴 언어·래스터 정책·한글 줄바꿈 방식이 바뀐 횟수다(TextShaper::ShapingGeneration — 묶인
+    // 레이블이 다시 셰이핑할지 본다).
     uint64 ShapingGeneration() const noexcept {
         return generation_;
     }
@@ -76,6 +77,16 @@ public:
 
     const text::FontRasterPolicy& RasterPolicy() const noexcept {
         return policy_;
+    }
+
+    // 한글 줄바꿈 방식(ui.text.hangul_wrapping — UiWindowSet::SetHangulWrappingSource가 창마다
+    // 그리기 앞에서 넘긴다, Docs/Design/UiToolkit 20장)을 정한다. 줄 경계는 셰이핑할 때 찾으므로
+    // 바뀌면 ShapingGeneration이 올라 레이블이 다시 셰이핑하고, 같으면 아무것도 하지 않는다. 처음
+    // 값은 단어 단위(UE 기본)다. Initialize 전에도 부를 수 있다.
+    void SetHangulWrapping(text::HangulWrapping wrapping) noexcept;
+
+    text::HangulWrapping HangulWrappingMethod() const noexcept {
+        return hangulWrapping_;
     }
 
     // value를 픽셀 높이 pixelHeight(96 DPI 기준 em 크기)로 shaping해 label에 넣는다. 실패하면
@@ -177,6 +188,7 @@ private:
     String culture_;
     uint64 generation_ = 0;
     text::FontRasterPolicy policy_{};
+    text::HangulWrapping hangulWrapping_ = text::HangulWrapping::Word;
 };
 
 } // namespace rocks::ui

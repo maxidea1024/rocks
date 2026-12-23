@@ -1,5 +1,8 @@
+#include "PlayerLogin.h"
+
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Text/StringBuilder.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>
@@ -8,6 +11,7 @@
 #include <Gameplay/GameplayWorldSubsystem.h>
 #include <Gameplay/Pawn.generated.h>
 #include <Gameplay/Pawn.h>
+#include <Gameplay/Player.h>
 #include <Gameplay/Camera/CameraDirector.generated.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
@@ -154,7 +158,8 @@ Optional<Color> PlayerStart::RootEditorArrowColor() const noexcept {
 
 // --- GameDirector ---
 
-GameDirector::GameDirector(Allocator& allocator) noexcept : Actor(allocator), options_(allocator) {
+GameDirector::GameDirector(Allocator& allocator) noexcept
+    : Actor(allocator), options_(allocator), inactivePlayerStates_(allocator) {
 }
 
 GameDirector::~GameDirector() noexcept = default;
@@ -235,17 +240,56 @@ Result<Transform> StartTransform(World& world, ObjectHandle actor) noexcept {
 
 } // namespace
 
-Result<ObjectHandle> GameDirector::Login(ObjectHandle) noexcept {
+Result<void> GameDirector::ApproveJoin(const PlayerJoinInfo&, StringBuilderBase&) noexcept {
+    return Result<void>::Success();
+}
+
+Result<ObjectHandle> GameDirector::Login(ObjectHandle player) noexcept {
     // UE Login(SpawnPlayerController → InitNewPlayer).
+    auto spawned = SpawnPlayerController(player);
+    if (!spawned) {
+        return spawned;
+    }
+
+    if (auto initialized = InitNewPlayer(spawned.Value()); !initialized) {
+        auto destroyed = GetWorld().DestroyActor(spawned.Value());
+        (void)destroyed;
+        return Result<ObjectHandle>::Failure(initialized.Error());
+    }
+
+    return spawned;
+}
+
+Result<ObjectHandle> GameDirector::SpawnPlayerController(ObjectHandle player,
+                                                         TypeId type) noexcept {
     World& world = GetWorld();
-    const TypeId type = playerControllerType != TypeId{} ? playerControllerType
-                                                         : ObjectTypeIdOf<PlayerController>();
+    if (type == TypeId{}) {
+        type = playerControllerType != TypeId{} ? playerControllerType
+                                                : ObjectTypeIdOf<PlayerController>();
+    }
+
     auto spawned = world.SpawnActorDeferred(type);
     if (!spawned) {
         return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (!world.With<PlayerController>(spawned.Value(), [](PlayerController&) noexcept {})) {
+    // hook이 돌기 전에 정한다: 접속한 사람의 것인지와, 이을 PlayerState(44.5절).
+    detail::PlayerLogin* const login =
+        login_ != nullptr && login_->player == player && login_->controller.IsNull() ? login_
+                                                                                     : nullptr;
+    const ObjectHandle resumed =
+        login != nullptr ? TakeInactivePlayerState(login->accountId) : ObjectHandle{};
+    if (login != nullptr) {
+        login->controller = spawned.Value();
+        login->resumed = resumed;
+    }
+
+    auto prepared =
+        world.With<PlayerController>(spawned.Value(), [&](PlayerController& value) noexcept {
+            value.remote_ = login != nullptr && login->remote;
+            value.playerState_ = resumed;
+        });
+    if (!prepared) {
         auto destroyed = world.DestroyActor(spawned.Value());
         (void)destroyed;
         Log::Error(LogGameplay, "GameDirector playerControllerType is not a PlayerController");
@@ -256,13 +300,7 @@ Result<ObjectHandle> GameDirector::Login(ObjectHandle) noexcept {
         return Result<ObjectHandle>::Failure(finished.Error());
     }
 
-    if (auto initialized = InitNewPlayer(spawned.Value()); !initialized) {
-        auto destroyed = world.DestroyActor(spawned.Value());
-        (void)destroyed;
-        return Result<ObjectHandle>::Failure(initialized.Error());
-    }
-
-    return Result<ObjectHandle>::Success(spawned.Value());
+    return spawned;
 }
 
 Result<void> GameDirector::InitNewPlayer(ObjectHandle) noexcept {
@@ -371,6 +409,148 @@ void GameDirector::FinishRestartPlayer(ObjectHandle controller, ObjectHandle paw
 }
 
 void GameDirector::Logout(ObjectHandle) noexcept {
+}
+
+bool GameDirector::KeepInactivePlayerState(ObjectHandle) noexcept {
+    return true;
+}
+
+ObjectHandle GameDirector::TakeInactivePlayerState(StringView accountId) noexcept {
+    if (accountId.IsEmpty()) {
+        return {};
+    }
+
+    World& world = GetWorld();
+    for (usize index = 0; index < inactivePlayerStates_.Size(); ++index) {
+        const ObjectHandle kept = inactivePlayerStates_[index];
+        auto same = world.With<PlayerState>(kept, [accountId](PlayerState& state) noexcept {
+            return state.AccountId() == accountId;
+        });
+        if (same && same.Value() && IsLiveActor(world, kept)) {
+            auto removed = inactivePlayerStates_.TryRemoveAt(index);
+            (void)removed;
+            return kept;
+        }
+    }
+
+    return {};
+}
+
+void GameDirector::AbandonLogin(const detail::PlayerLogin& login) noexcept {
+    World& world = GetWorld();
+    // 떼어 두면 PlayerController의 EndPlay가 Logout을 부르지 않는다(PostLogin까지 가지 않았다).
+    ObjectHandle attached;
+    auto detached =
+        world.With<Controller>(login.controller, [&attached](Controller& value) noexcept {
+            attached = value.playerState_;
+            value.playerState_ = {};
+        });
+    (void)detached;
+    if (!attached.IsNull() && attached != login.resumed) {
+        auto destroyed = world.DestroyActor(attached);
+        (void)destroyed;
+    }
+
+    if (login.resumed.IsNull() || !IsLiveActor(world, login.resumed)) {
+        return;
+    }
+
+    if (auto stored = StoreInactivePlayerState(login.resumed); !stored) {
+        Log::Warning(LogGameplay, "A returning player's state could not be kept: {Error}",
+                     ErrorCodeName(stored.Error()));
+        auto destroyed = world.DestroyActor(login.resumed);
+        (void)destroyed;
+    }
+}
+
+bool GameDirector::TryKeepPlayerState(ObjectHandle controller, ObjectHandle playerState) noexcept {
+    World& world = GetWorld();
+    auto wanted = world.With<PlayerState>(playerState, [&](PlayerState& state) noexcept {
+        // 계정이 없으면(로컬 플레이어·봇·확인하지 않는 접속) 다시 찾을 열쇠가 없다.
+        const StringView accountId = state.AccountId();
+        if (accountId.IsEmpty() || gameState_.IsNull()) {
+            return !accountId.IsEmpty();
+        }
+
+        // 같은 계정이 이미 다시 들어와 있으면 이을 사람이 없다(파괴는 프레임 끝이라 새 로그인이
+        // 먼저일 수 있다).
+        auto rejoined = world.With<GameState>(gameState_, [&](GameState& game) noexcept {
+            for (const ObjectHandle other : game.PlayerStates()) {
+                auto same =
+                    world.With<PlayerState>(other, [accountId](PlayerState& value) noexcept {
+                        return value.AccountId() == accountId;
+                    });
+                if (other != playerState && same && same.Value()) {
+                    return true;
+                }
+            }
+
+            return false;
+        });
+        return !(rejoined && rejoined.Value());
+    });
+    if (!wanted || !wanted.Value() || !IsLiveActor(world, playerState) ||
+        !KeepInactivePlayerState(controller)) {
+        return false;
+    }
+
+    auto stored = StoreInactivePlayerState(playerState);
+    if (!stored) {
+        Log::Warning(LogGameplay, "A leaving player's state could not be kept: {Error}",
+                     ErrorCodeName(stored.Error()));
+    }
+
+    return static_cast<bool>(stored);
+}
+
+Result<void> GameDirector::StoreInactivePlayerState(ObjectHandle playerState) noexcept {
+    World& world = GetWorld();
+    // 실패할 수 있는 일을 먼저 한다(옛것을 파괴한 뒤에 실패하지 않게).
+    if (auto pushed = inactivePlayerStates_.TryPushBack(playerState); !pushed) {
+        return pushed;
+    }
+
+    auto deactivated = world.With<PlayerState>(playerState, [](PlayerState& state) noexcept {
+        return state.Deactivate(InactivePlayerStateLifeSpan);
+    });
+    if (!deactivated) {
+        RemoveInactivePlayerState(playerState);
+        return deactivated;
+    }
+
+    // 같은 계정의 옛것과, 상한을 넘은 가장 오래된 것을 파괴한다. 새것은 맨 끝이다.
+    usize index = 0;
+    while (index + 1 < inactivePlayerStates_.Size()) {
+        const ObjectHandle older = inactivePlayerStates_[index];
+        auto sameAccount = world.With<PlayerState>(older, [&](PlayerState& old) noexcept {
+            auto same = world.With<PlayerState>(playerState, [&old](PlayerState& state) noexcept {
+                return state.AccountId() == old.AccountId();
+            });
+            return same && same.Value();
+        });
+        const bool full = inactivePlayerStates_.Size() > MaxInactivePlayerStates;
+        if (sameAccount && !sameAccount.Value() && !full) {
+            ++index;
+            continue;
+        }
+
+        auto removed = inactivePlayerStates_.TryRemoveAt(index);
+        (void)removed;
+        auto destroyed = world.DestroyActor(older);
+        (void)destroyed;
+    }
+
+    return Result<void>::Success();
+}
+
+void GameDirector::RemoveInactivePlayerState(ObjectHandle playerState) noexcept {
+    for (usize index = 0; index < inactivePlayerStates_.Size(); ++index) {
+        if (inactivePlayerStates_[index] == playerState) {
+            auto removed = inactivePlayerStates_.TryRemoveAt(index);
+            (void)removed;
+            return;
+        }
+    }
 }
 
 Result<void> GameDirector::OnFrameworkPreAwake() noexcept {
@@ -500,8 +680,14 @@ Result<void> GameState::OnFrameworkPostAwake() noexcept {
     // 새 GameState라 목록은 비어 있다.
     Result<void> collected = Result<void>::Success();
     world.ForEachActor([&](ObjectHandle actor) noexcept {
-        if (!collected || !IsLiveActor(world, actor) ||
-            !world.With<PlayerState>(actor, [](PlayerState&) noexcept {})) {
+        if (!collected || !IsLiveActor(world, actor)) {
+            return;
+        }
+
+        // GameDirector가 간직한 것은 참여자가 아니다.
+        auto active = world.With<PlayerState>(
+            actor, [](PlayerState& state) noexcept { return !state.IsInactive(); });
+        if (!active || !active.Value()) {
             return;
         }
 
@@ -553,7 +739,8 @@ void GameState::OnFrameworkEndPlay(EndPlayReason) noexcept {
 
 // --- PlayerState ---
 
-PlayerState::PlayerState(Allocator& allocator) noexcept : Actor(allocator), playerName_(allocator) {
+PlayerState::PlayerState(Allocator& allocator) noexcept
+    : Actor(allocator), playerName_(allocator), accountId_(allocator) {
 }
 
 PlayerState::~PlayerState() noexcept = default;
@@ -565,8 +752,22 @@ Result<void> PlayerState::OnFrameworkPostAwake() noexcept {
         return Result<void>::Success();
     }
 
+    // 간직하던 것이 재생성됐다. 옛것의 EndPlay가 목록에서 뺐으므로 다시 넣는다(41.2절).
+    if (inactive_) {
+        if (gameplay->Director().IsNull()) {
+            return Result<void>::Success();
+        }
+
+        const ObjectHandle inactive = Handle();
+        return world.With<GameDirector>(gameplay->Director(),
+                                        [inactive](GameDirector& director) noexcept {
+                                            return director.StoreInactivePlayerState(inactive);
+                                        });
+    }
+
     // Director가 번호를 매기고(1부터) GameState 목록에 들어간다(UE PlayerState.cpp:139–150).
-    if (!gameplay->Director().IsNull()) {
+    // 재생성된 것은 번호를 물려받았다.
+    if (playerId_ == 0 && !gameplay->Director().IsNull()) {
         auto id =
             world.With<GameDirector>(gameplay->Director(), [](GameDirector& director) noexcept {
                 return director.AllocatePlayerId();
@@ -586,14 +787,109 @@ Result<void> PlayerState::OnFrameworkPostAwake() noexcept {
     });
 }
 
+Result<void> PlayerState::Deactivate(double lifeSpanSeconds) noexcept {
+    if (auto owned = SetOwner({}); !owned) {
+        return owned;
+    }
+
+    if (auto limited = SetLifeSpan(lifeSpanSeconds); !limited) {
+        return limited;
+    }
+
+    pawn_ = {};
+    inactive_ = true;
+    World& world = GetWorld();
+    auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
+    if (gameplay != nullptr && !gameplay->GameStateHandle().IsNull()) {
+        const ObjectHandle self = Handle();
+        auto removed =
+            world.With<GameState>(gameplay->GameStateHandle(), [self](GameState& state) noexcept {
+                state.RemovePlayerState(self);
+            });
+        (void)removed;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PlayerState::Reactivate(ObjectHandle controller) noexcept {
+    World& world = GetWorld();
+    auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
+    const ObjectHandle self = Handle();
+    if (auto owned = SetOwner(controller); !owned) {
+        return owned;
+    }
+
+    // 재생성된 PlayerController가 쓰던 것을 다시 이을 때는 LifeSpan을 건드리지 않는다.
+    if (inactive_) {
+        if (auto released = SetLifeSpan(0.0); !released) {
+            return released;
+        }
+    }
+
+    if (gameplay != nullptr && !gameplay->GameStateHandle().IsNull()) {
+        auto added =
+            world.With<GameState>(gameplay->GameStateHandle(), [self](GameState& state) noexcept {
+                return state.AddPlayerState(self);
+            });
+        if (!added) {
+            return added;
+        }
+    }
+
+    inactive_ = false;
+    return Result<void>::Success();
+}
+
+void PlayerState::SaveForRegeneration(GameplayWorldSubsystem& gameplay) noexcept {
+    detail::PlayerStateRecord record(gameplay.regeneratedStates_.GetAllocator());
+    record.object = Handle();
+    record.playerId = playerId_;
+    record.isSpectator = isSpectator_;
+    record.isBot = isBot_;
+    record.inactive = inactive_;
+    auto saved = record.playerName.TryAssign(playerName_.View());
+    if (saved) {
+        saved = record.accountId.TryAssign(accountId_.View());
+    }
+
+    if (saved) {
+        saved = gameplay.regeneratedStates_.TryPushBack(Move(record));
+    }
+
+    if (!saved) {
+        Log::Warning(LogGameplay,
+                     "A player state lost its name, account and id in regeneration ({Error})",
+                     ErrorCodeName(saved.Error()));
+    }
+}
+
 void PlayerState::OnFrameworkEndPlay(EndPlayReason) noexcept {
     World& world = GetWorld();
     auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
-    if (gameplay == nullptr || gameplay->GameStateHandle().IsNull()) {
+    if (gameplay == nullptr) {
         return;
     }
 
     const ObjectHandle self = Handle();
+    if (world.IsEndedForRegeneration(self)) {
+        // 새 객체가 RemapRegenerationHandles에서 가져간다.
+        SaveForRegeneration(*gameplay);
+    }
+
+    if (inactive_ && !gameplay->Director().IsNull()) {
+        // LifeSpan이 다했거나 게임이 직접 파괴했다.
+        auto dropped =
+            world.With<GameDirector>(gameplay->Director(), [self](GameDirector& director) noexcept {
+                director.RemoveInactivePlayerState(self);
+            });
+        (void)dropped;
+    }
+
+    if (gameplay->GameStateHandle().IsNull()) {
+        return;
+    }
+
     auto removed =
         world.With<GameState>(gameplay->GameStateHandle(),
                               [self](GameState& state) noexcept { state.RemovePlayerState(self); });

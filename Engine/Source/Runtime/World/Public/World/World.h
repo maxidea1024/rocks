@@ -19,6 +19,7 @@
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.h>
 #include <World/Component.h>
+#include <Core/Optional.h>
 #include <World/EntityRef.h>
 #include <World/Level.h>
 #include <World/ActorNoise.h>
@@ -26,6 +27,8 @@
 #include <World/ComponentAnchorFrame.h>
 #include <World/ActorPlayObserver.h>
 #include <World/Physics/ExternalPhysicsNotice.h>
+#include <World/Streaming/StreamingBlockScope.h>
+#include <World/Streaming/WorldStreamingMode.h>
 #include <World/Subsystem.h>
 #include <World/WorldSettingsValues.h>
 
@@ -486,6 +489,10 @@ inline constexpr bool IsSpanV<Span<R>> = true;
 // WorldSettings 2.7절). previous·current는 바뀌기 전·뒤의 handle이다(null일 수 있다).
 using WorldSettingsListener = void (*)(void* owner, World& world, ObjectHandle previous,
                                        ObjectHandle current) noexcept;
+
+// world가 바라는 스트리밍 셀 가운데 scope의 것이 들어올 때까지 기다리는 함수다
+// (World::SetStreamingBlocker). World Tick 밖에서 불린다.
+using StreamingBlocker = void (*)(void* owner, World& world, StreamingBlockScope scope) noexcept;
 
 // Level이 World에 들어오거나 나간다는 알림이다(World::AddLevelListener — Docs/Design/Ignis
 // 14.6.6절).
@@ -1595,7 +1602,8 @@ public:
     // Level이 편입될 때(LevelChange::Adopted — 확정 뒤·Actor 시작 앞)와 파괴 요청될 때
     // (Removing — 첫 요청에서 한 번, Actor 파괴를 큐에 넣기 전) 더한 순서로 부를 listener를
     // 더한다·지운다(Docs/Design/Ignis 14.6.6절). CreateLevel·persistent Level·EndPlay·Shutdown
-    // 정리는 알리지 않는다. Removing은 Adopted를 받은 Level만 받는다(CreateLevel로 만든 Level의
+    // 정리는 알리지 않는다. 조명을 다시 구우면 LightingDataChanged가 온다(SetLevelLightingData).
+    // Removing은 Adopted를 받은 Level만 받는다(CreateLevel로 만든 Level의
     // 파괴는 알리지 않는다). listener는 hook이다 — 그 안의 편입(AdoptLevel)·파괴(DestroyLevel)·
     // Shutdown은 Busy다. owner는 그동안 살아 있어야 한다.
     // 오류: listener가 null InvalidArgument, 같은 (listener, owner)가 있으면 AlreadyExists,
@@ -1629,6 +1637,42 @@ public:
     //   Array<StreamingSource> sources(allocator);
     //   if (auto collected = world.CollectStreamingSources(sources); !collected) { ... }
     Result<void> CollectStreamingSources(Array<StreamingSource>& out) noexcept;
+
+    // 바라는 스트리밍 셀이 들어올 때까지 이 World를 막고 기다리는 함수의 자리다(하나 —
+    // Docs/Design/WorldStreaming 4.7.3절). WorldStreamingSubsystem이 단다. null이면 뗀다. owner는
+    // 뗄 때까지 산다. 오류: 이미 있으면 AlreadyExists.
+    Result<void> SetStreamingBlocker(StreamingBlocker blocker, void* owner) noexcept;
+
+    // 이번 프레임의 World Tick이 끝나면 바라는 셀이 들어올 때까지 기다리게 한다(UE
+    // UWorld::bRequestedBlockOnAsyncLoading). 여러 번 부르면 가장 넓은 범위다. Tick이나 hook
+    // 안에서도 된다. 게임이 그동안 멈추므로 로딩 화면 뒤나 순간 이동 직후처럼 멈춰도 되는 때에
+    // 쓴다.
+    //
+    // 사용 예(순간 이동한 자리의 셀을 그 프레임에 넣기):
+    //   actor.SetActorLocation(destination);
+    //   GetWorld().RequestStreamingBlock(StreamingBlockScope::AllCells);
+    void RequestStreamingBlock(StreamingBlockScope scope) noexcept;
+
+    // 아직 처리하지 않은 요청의 범위다. 없으면 빈 값이다.
+    Optional<StreamingBlockScope> RequestedStreamingBlock() const noexcept {
+        return requestedStreamingBlock_;
+    }
+
+    // 바라는 셀이 들어올 때까지 지금 기다리고 요청을 지운다(UE BlockTillLevelStreamingCompleted).
+    // 스트리밍하는 맵이 없으면 바로 끝난다. 읽지 못한 셀은 기다리지 않는다. 엔진과 GameInstance가
+    // 부르고, 게임 코드는 RequestStreamingBlock을 쓴다. 오류: Tick이나 hook 안이면 Busy, World가
+    // 끝나는 중이면 ShuttingDown.
+    Result<void> BlockTillStreamed(StreamingBlockScope scope) noexcept;
+
+    // 스트리밍 셀을 고르는 방식이다(Docs/Design/WorldStreaming 4.9절). 기본은 BySources다.
+    // GameInstance가 NetMode에 맞춰 맵을 열 때 정한다. 바꾸면 다음 판정부터 듣는다.
+    void SetStreamingMode(WorldStreamingMode mode) noexcept {
+        streamingMode_ = mode;
+    }
+
+    WorldStreamingMode StreamingMode() const noexcept {
+        return streamingMode_;
+    }
 
     // 맡아 둔 유효 WorldSettings 값(중력·KillZ·시간 범위 — Docs/Design/WorldSettings 3.4.2절)이다.
     // 유효 WorldSettings가 바뀔 때(listener보다 먼저)·물리 장면 접점을 바꿀 때·Tick 시작·
@@ -2056,6 +2100,18 @@ public:
     //   auto data = world.GetLevelLightingData(level);
     //   if (data && !data.Value().IsNull()) { /* 자료 요청 */ }
     Result<AssetId> GetLevelLightingData(ObjectHandle level) const noexcept;
+
+    // level의 조명 자료를 바꾸고 레벨 listener에 LevelChange::LightingDataChanged를 알린다. 조명을
+    // 구워 저장한 뒤 부른다(Docs/Design/Ignis 14.16.3절). id가 전과 같아도 알린다. 내용이
+    // 바뀌었다는 뜻이다. 조명 등록부가 옛 판을 놓고 새 판을 읽는다. 빈 id면 구운 조명이 없어진다.
+    //
+    // 예:
+    //   (void)world.SetLevelLightingData(world.MainLevel(), published.data);
+    //
+    // 오류: 이 World의 Level이 아니면 StaleHandle, Level 인스턴스나 스트리밍 셀이거나(자료는 주
+    // Level의 것이다) Adopted를 알리지 않은 Level이면 InvalidArgument, 파괴를 요청한 Level이면
+    // Destroyed, 레벨 listener에 알리는 중이면 Busy.
+    Result<void> SetLevelLightingData(ObjectHandle level, AssetId lightingData) noexcept;
 
     // 이 World에 LightComponent가 새로 들어올 때마다 오르는 번호다(컴포넌트 더하기·Actor Spawn·
     // Level과 Actor 묶음 편입 — 묶음은 광원이 몇 개든 한 번). 광원을 찾는 테이블을 둔 쪽이 다시
@@ -3292,6 +3348,10 @@ private:
         IStreamingSourceProvider* provider = nullptr;
         ObjectHandle owner;
     };
+    WorldStreamingMode streamingMode_ = WorldStreamingMode::BySources;
+    StreamingBlocker streamingBlocker_ = nullptr;
+    void* streamingBlockerOwner_ = nullptr;
+    Optional<StreamingBlockScope> requestedStreamingBlock_;
     // 제공자의 주인 객체가 살아 있는지다(주인이 없으면 참).
     bool IsStreamingSourceProviderAlive(const StreamingProviderEntry& entry) noexcept;
     // World API 밖에서 파괴된 Actor를 World 파괴로 돌린다(Tick·GC 앞 복구). Level의 WorldSettings면

@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Plume/ParticleSet.h>
+#include <Plume/PlumeBounds.h>
 #include <Plume/PlumeEngineEmitterFrame.h>
 #include <Plume/PlumeExecutionState.h>
 #include <Plume/PlumeScriptInputSources.h>
@@ -16,6 +17,7 @@
 namespace rocks {
 
 class PlumeEmitterScripts;
+struct PlumeEmitterBoundsInputs;
 
 // 시스템 인스턴스 안 이미터 하나다(UE FNiagaraEmitterInstanceImpl — Docs/Design/Plume/
 // 08-Simulation/08.16-Pu5bSimulationCore.ko.md 8.16.6·8.16.7·8.16.8절). 실행 상태·생성 요청·엔진
@@ -64,6 +66,17 @@ public:
     // PreTick 수다(UE TickCount — 입자 VM seed·acquire tag. 첫 tick 뒤 1).
     uint32 TickCount() const noexcept;
 
+    // 이미터 경계다(UE CachedBounds — Docs/Design/Plume/08-Simulation/
+    // 08.19-Pu5eSpaceAndBounds.ko.md 8.19.4절). 끝까지 돈 Tick마다 우선순위(실행 중 이미터 고정
+    // 경계 → 시스템 고정 경계 → Fixed 모드 경계 → Dynamic 계산 → Programmable 무효)로 다시
+    // 정한다. 소유자 로컬 공간이다(세계 공간 Dynamic 결과는 소유자 WorldToLocal로 옮김). 조기
+    // return한 Tick(완료·입자 없음 등)은 지난 값을 두고, 재설정이 지운다(무효).
+    const PlumeBounds& Bounds() const noexcept;
+
+    // Bounds()가 Dynamic 계산 결과다(UE bCachedBoundsDynamic — 시스템 경계 합치기가 동적·고정을
+    // 나눈다).
+    bool BoundsDynamic() const noexcept;
+
 private:
     friend class PlumeSystemBatch;
     friend class PlumeSystemInstance;
@@ -106,9 +119,14 @@ private:
 
     // UE Tick(8.16.7절 3–8단계). sources.frame은 시스템 인스턴스 프레임 값이고 slot은 그 안 이
     // 이미터 원소다(실행마다 고쳐 쓴다). 실행 실패는 이 이미터 Disabled·버퍼 비움·경고 한 번이다.
+    // bounds는 끝까지 돈 Tick 끝의 경계 계산 값이다(UE PostTick).
     void Tick(float deltaTime, const PlumeScriptInputSources& sources,
               PlumeEngineEmitterFrame& slot, const PlumeVmExecuteOptions& options,
-              WorkerScheduler* scheduler) noexcept;
+              WorkerScheduler* scheduler, const PlumeEmitterBoundsInputs& bounds) noexcept;
+
+    // UE PostTick 경계 부분(8.19.4절 우선순위). frame은 이번 프레임 시스템 인스턴스 값이다.
+    void UpdateBounds(const PlumeEmitterBoundsInputs& inputs,
+                      const PlumeEngineFrame& frame) noexcept;
 
     Result<int32> Execute(const PlumeVmProgram& program, Span<const uint32> uniforms,
                           const PlumeVmDataSetBinding& binding, int32 rowCount, uint32 run,
@@ -132,6 +150,9 @@ private:
     uint32 tickCount_ = 0;
     int32 maxAllocation_ = 0;
     bool limitWarned_ = false;
+    PlumeBounds bounds_;
+    bool boundsDynamic_ = false;
+    bool programmableWarned_ = false; // Programmable 경계 경고를 냈다(이미터 객체마다 한 번)
 };
 
 } // namespace rocks

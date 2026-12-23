@@ -84,7 +84,7 @@ public:
     void Confirm() noexcept;
     // 보이는 폴더 트리 뿌리 수다(시험 — /Engine이 없음을 본다).
     uint32 VisibleRootCount() const noexcept;
-    // 이 코드를 담은 모듈의 수명 표다(셸 공장이 준다).
+    // 이 코드를 담은 모듈의 수명 테이블이다(셸 공장이 준다).
     void KeepModule(ModuleLease lease) noexcept {
         lease_ = Move(lease);
     }
@@ -103,6 +103,14 @@ public:
 
     Allocator& RowAllocator() const noexcept override {
         return allocator_;
+    }
+
+    const AssetKindRegistry* Kinds() const noexcept override {
+        return nullptr;
+    }
+
+    AssetId AssetIdOf(uint64) const noexcept override {
+        return AssetId{};
     }
 
     Span<const uint64> Shown() const noexcept override {

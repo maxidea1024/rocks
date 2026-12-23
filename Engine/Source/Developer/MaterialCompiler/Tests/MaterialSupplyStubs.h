@@ -14,7 +14,8 @@
 //
 // skipped는 현재 프레임 stub(MaterialPass<이름>)을 내지 않을 문맥 값 이름이다(pass가 그 pass 함수를
 // 직접 정의할 때 — 예: WARP 하네스의 TexCoord). 이전 프레임 판(MaterialPassPrevious<이름>)은 그대로
-// 낸다. 이름이 표에 없으면 아무것도 빼지 않는다.
+// 낸다. 이름이 표에 없으면 아무것도 빼지 않는다. skippedFeatures의 공급 기능은 두 판 모두 내지
+// 않는다 (pass가 그 기능의 공급 헤더를 include할 때 — 예: MaterialPassParticleSupply.rsh).
 //
 // 사용 예:
 //   StringBuilder<> stubs(allocator);
@@ -24,12 +25,22 @@
 // 오류: 할당 실패(out의 상태).
 namespace rocks::material_supply_stubs {
 
-inline Result<void> AppendMaterialSupplyStubs(StringBuilder<>& out,
-                                              Span<const StringView> skipped = {}) noexcept {
+inline Result<void> AppendMaterialSupplyStubs(
+    StringBuilder<>& out, Span<const StringView> skipped = {},
+    Span<const material::MaterialContextFeature> skippedFeatures = {}) noexcept {
     out << "// Test pass supply stubs (Docs/Design/MaterialSystem 7.8).\n";
     for (const material::MaterialContextValue& value : material::MaterialContextValues()) {
         const StringView type = material::MaterialContextTypeName(value.type);
         if (value.form != material::MaterialContextValueForm::Function || type.IsEmpty()) {
+            continue;
+        }
+
+        bool skipFeature = false;
+        for (const material::MaterialContextFeature feature : skippedFeatures) {
+            skipFeature = skipFeature || value.feature == feature;
+        }
+
+        if (skipFeature) {
             continue;
         }
 

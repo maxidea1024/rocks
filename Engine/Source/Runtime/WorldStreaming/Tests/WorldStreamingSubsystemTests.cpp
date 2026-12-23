@@ -29,27 +29,6 @@ struct StepClock {
     uint64 step = 0;
 };
 
-// 셀의 Actor가 깰 때 주 Level을 내린다.
-struct MapRemover {
-    explicit MapRemover(World& owner) noexcept : world(owner) {
-        world_fixture::PrefabHookActor::SetAwakeHook(&OnActorAwake, this);
-    }
-
-    ~MapRemover() {
-        world_fixture::PrefabHookActor::SetAwakeHook(nullptr, nullptr);
-    }
-
-    static void OnActorAwake(world_fixture::PrefabHookActor&, void* user) noexcept {
-        MapRemover& self = *static_cast<MapRemover*>(user);
-        ++self.awakes;
-        self.removed = self.world.DestroyLevel(self.world.MainLevel()).IsOk();
-    }
-
-    World& world;
-    uint32 awakes = 0;
-    bool removed = false;
-};
-
 } // namespace
 
 TEST(WorldStreaming_ActivatesCellsAroundSource) {
@@ -430,6 +409,18 @@ TEST(WorldStreaming_FailsOnBadCellTable) {
     CHECK(!scene.world->MainLevel().IsNull());
 }
 
+// 조명을 다시 구워도 맵은 그대로 있다(Docs/Design/Ignis 14.16.3절).
+TEST(WorldStreaming_KeepsCellsWhenLightingChanges) {
+    StreamingScene scene;
+    REQUIRE((scene.ready && scene.Frames(2)));
+    REQUIRE(scene.StateOf(0) == StreamingCellState::Activated);
+    REQUIRE(scene.world->SetLevelLightingData(scene.world->MainLevel(), AssetId{Guid{1, 2}}));
+    CHECK(scene.streaming->State() == WorldStreamingState::Running);
+    REQUIRE(scene.Frames(2));
+    CHECK(scene.streaming->State() == WorldStreamingState::Running);
+    CHECK((scene.StateOf(0) == StreamingCellState::Activated && scene.CellLevels() == 1));
+}
+
 TEST(WorldStreaming_StopsWithMainLevel) {
     StreamingScene scene;
     REQUIRE(scene.ready && scene.Frame());
@@ -497,6 +488,25 @@ TEST(WorldStreaming_ReleasesPreparedCellsForRegeneration) {
     CHECK(scene.StateOf(1) == StreamingCellState::Loaded);
     CHECK(scene.control.cells[1].starts == 2);
     CHECK(scene.control.cells[0].starts == 1);
+}
+
+// 실패한 셀은 다시 읽지 않지만, 스크립트를 다시 읽으면 클래스가 바뀌므로 다시 해 본다.
+TEST(WorldStreaming_RetriesFailedCellsAfterRegeneration) {
+    StreamingScene scene;
+    scene.control.cells[0].error = ErrorCode::CorruptData;
+    REQUIRE(scene.ready && scene.Frame());
+    CHECK(scene.StateOf(0) == StreamingCellState::Failed);
+    scene.control.cells[0].error = ErrorCode::None;
+    REQUIRE(scene.Frame());
+    CHECK(scene.StateOf(0) == StreamingCellState::Failed);
+    CHECK(scene.control.cells[0].starts == 1);
+
+    REQUIRE(scene.world->NotifyRegenerationPrepare());
+    CHECK(scene.StateOf(0) == StreamingCellState::Unloaded);
+    CHECK(scene.streaming->CellError(0) == ErrorCode::None);
+    REQUIRE(scene.Frame());
+    CHECK(scene.StateOf(0) == StreamingCellState::Activated);
+    CHECK(scene.control.cells[0].starts == 2);
 }
 
 TEST(WorldStreaming_ShutsDownInEveryState) {

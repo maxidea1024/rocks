@@ -1,6 +1,7 @@
 #include "ExchangeImporterCommon.h"
 #include "ExchangeJsonRead.h"
 #include "ExchangeMaterialGraphTables.h"
+#include "ExchangeMaterialResult.h"
 #include "ExchangeParameterOverrides.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -42,11 +43,6 @@ constexpr StringView PreviewMeshKey = "PreviewMesh";
 // 물리 재질 설정 키와 Rocks 필드다(19.3절 1번).
 constexpr StringView PhysMaterialKey = "PhysMaterial";
 constexpr StringView PhysicalMaterialField = "physicalMaterial";
-// 결과 태그와 값이다(8.9절 5번 — 결과 1·2·3번).
-constexpr StringView MaterialResultTag = "UnrealExchange.MaterialResult";
-constexpr StringView MaterialResultTranslated = "Translated";
-constexpr StringView MaterialResultBaked = "Baked";
-constexpr StringView MaterialResultDefault = "Default";
 // 머티리얼 data의 출력 칸 키다(8.1절).
 constexpr StringView OutputsKey = "outputs";
 constexpr StringView OutputNameKey = "name";
@@ -154,6 +150,24 @@ Result<void> WarnDroppedOutputs(AssetImportContext& context, const ExchangeAsset
     }
 
     return Result<void>::Success();
+}
+
+// 재임포트로 결과가 바뀌었으면 MaterialResultChanged다(8.9절 10번 UX6b3 1 — 옛 값은 옛 소유 기록
+// 태그).
+Result<void> WarnResultChanged(AssetImportContext& context, StringView objectPath,
+                               StringView result) noexcept {
+    const ImportTag* before =
+        exchange_detail::FindChangedMaterialResult(context.PreviousTags(), result);
+    if (before == nullptr) {
+        return Result<void>::Success();
+    }
+
+    Log::Warning(LogUnrealMaterialImport,
+                 "Unreal material {Path} changed its import result from {Old} to {New}; "
+                 "material instances that use it must be reimported",
+                 objectPath, before->value.View(), result);
+    return context.Warn(AssetDiagnosticCode::MaterialResultChanged,
+                        exchange_detail::MaterialResultChangedDetail(before->value.View(), result));
 }
 
 // 번역 못 한 노드의 도달 판정 대상이다(8.7절 14번 UX4b1b4b 2 — 엔진 형식 정의마다, 품질 None).
@@ -393,7 +407,7 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
     // 아니면 Surface 엔진 기본 머티리얼 그래프다.
     const bool bakedAvailable =
         exchange_detail::Member(asset.data, exchange_detail::ExchangeBakedKey).IsObject();
-    StringView result = MaterialResultTranslated;
+    StringView result = exchange_detail::MaterialResultTranslated;
     // 결과 2번이다(UX6b2 2–6 — 사유 경고는 부르는 쪽이 먼저 남겼다).
     const auto useBaked = [&](AssetDiagnosticCode code, uint64 detail) noexcept -> Result<void> {
         Log::Warning(LogUnrealMaterialImport,
@@ -459,7 +473,7 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
                                 ErrorCode::Unsupported, bakedError);
         }
 
-        result = MaterialResultBaked;
+        result = exchange_detail::MaterialResultBaked;
         return Result<void>::Success();
     };
 
@@ -515,7 +529,7 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
                                 ErrorCode::Unsupported, defaultError);
         }
 
-        result = MaterialResultDefault;
+        result = exchange_detail::MaterialResultDefault;
         return Result<void>::Success();
     };
 
@@ -555,7 +569,7 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
     // 검증 번역(UX4b1b3b2 1 — 쿠킹 오류가 날 머티리얼은 받지 않는다, 결과 2·3번 그래프는 대체
     // 안에서 했다).
     uint64 translationError = 0;
-    if (result == MaterialResultTranslated) {
+    if (result == exchange_detail::MaterialResultTranslated) {
         if (auto validated = ValidateTranslation(context, opener, catalog, *names, document, traits,
                                                  translationError);
             !validated) {
@@ -628,8 +642,12 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
         return context.Fail(AssetDiagnosticCode::MissingDependency, ErrorCode::NotFound, 0);
     }
 
-    // 결과 태그(8.9절 5번).
-    if (auto tagged = context.AddTag(MaterialResultTag, result); !tagged) {
+    // 결과 태그(8.9절 5번)와 재임포트 결과 변화(UX6b3).
+    if (auto warned = WarnResultChanged(context, options->objectPath.View(), result); !warned) {
+        return warned;
+    }
+
+    if (auto tagged = context.AddTag(exchange_detail::MaterialResultTag, result); !tagged) {
         return tagged;
     }
 

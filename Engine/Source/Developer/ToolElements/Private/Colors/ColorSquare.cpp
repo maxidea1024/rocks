@@ -1,3 +1,5 @@
+#include "ColorColumns.h"
+
 #include <Core/Math/MathUtility.h>
 #include <UiCore/PaintList.h>
 #include <UiFramework/Colors/ColorPickerMath.h>
@@ -138,16 +140,16 @@ Result<void> ColorSquare::PaintArea(PaintList& list, int32 layer) const noexcept
         return Result<void>::Success();
     }
 
-    // 사각형: 흰색 → 순색(H) 가로 위에 투명 → 검정 세로(선형 혼합이라 정확하다).
+    // 사각형: 열마다 위 = 그 채도의 색(V 1), 아래 = 검정이다. HSV → 선형 RGB는 V에 비례하므로 세로
+    // 두 스톱이 정확하다(25.4절).
     const Geometry squareGeometry =
         geometry.MakeChild(squareSize, {1, 0, 0, 1, square.min.x, square.min.y}, {}, {});
     const LinearColor pure = HsvToLinearColor({SelectedColor().r, 1, 1, 1});
-    const GradientStop across[] = {{0, {1, 1, 1, 1}}, {1, pure}};
-    auto painted = list.TryAddGradient(squareGeometry, across, GradientAxis::Horizontal, {}, layer);
-    if (painted) {
-        const GradientStop down[] = {{0, {0, 0, 0, 0}}, {1, {0, 0, 0, 1}}};
-        painted = list.TryAddGradient(squareGeometry, down, GradientAxis::Vertical, {}, layer);
-    }
+    auto painted = PaintColorColumns<2>(
+        list, squareGeometry, layer, [&pure](float across, GradientStop(&stops)[2]) noexcept {
+            stops[0] = {0, LinearColor::Lerp({1, 1, 1, 1}, pure, across)};
+            stops[1] = {1, {0, 0, 0, 1}};
+        });
 
     // 막대: 위 0° → 아래 360°(60°마다 일곱 스톱).
     const Box2<float> bar = BarBounds();

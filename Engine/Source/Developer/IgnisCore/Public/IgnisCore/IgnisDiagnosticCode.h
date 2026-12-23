@@ -48,10 +48,12 @@ enum class IgnisDiagnosticCode : uint16 {
     SkyCapturePrimitiveSkipped = 36,
     MultipleSkyMedia = 37,
     SkyCloudPartlyIgnored = 38,
+    BakeRefused = 39,
+    PublishFailed = 40,
 };
 
 // 가장 큰 진단 번호다(4.6절 테이블의 끝).
-inline constexpr uint16 IgnisDiagnosticCodeMax = 38;
+inline constexpr uint16 IgnisDiagnosticCodeMax = 40;
 
 // 비워 둔 번호다(하늘 capture가 구름을 넣기 전에 쓰던 진단). 다시 쓰지 않는다.
 inline constexpr uint16 IgnisRetiredDiagnosticCode = 8;

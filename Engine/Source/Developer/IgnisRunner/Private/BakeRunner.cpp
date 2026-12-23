@@ -18,6 +18,8 @@
 #include <Task/ParallelFor.h>
 #include <stdlib.h>
 
+#include "BakeFinisher.h"
+
 namespace rocks::ignis {
 
 namespace BakeRunner_cpp {
@@ -30,6 +32,10 @@ constexpr uint32 HangSleepMilliseconds = 1000;
 constexpr uint32 CancelPollMilliseconds = 1;
 // 장면 파일을 이만큼씩 읽는다. 느린 디스크에서 큰 파일을 읽는 동안에도 일을 센다.
 constexpr usize ReadChunkBytes = usize{64} << 20;
+// 무효 texel이 덮인 texel의 3 / 4보다 많으면 알린다(IGN013). 바닥에 놓은 상자나 서로 겹친 벽의
+// 묻힌 면은 알릴 일이 아니다.
+constexpr uint64 InvalidTexelShare = 3;
+constexpr uint64 CoveredTexelShare = 4;
 
 } // namespace BakeRunner_cpp
 
@@ -78,7 +84,7 @@ BakeWorkerExit BakeRunner::Run() noexcept {
         (void)scheduler_.Shutdown();
     }
 
-    if (error != ErrorCode::None && error != ErrorCode::Cancelled) {
+    if (error != ErrorCode::None && error != ErrorCode::Cancelled && !isFailureRecorded_) {
         RecordFailure(error);
     }
 
@@ -113,11 +119,23 @@ ErrorCode BakeRunner::Execute() noexcept {
         return error;
     }
 
+    if (const ErrorCode error = MakeDenoiser(); error != ErrorCode::None) {
+        return error;
+    }
+
     if (const ErrorCode error = FindFinishedUnits(); error != ErrorCode::None) {
         return error;
     }
 
+    if (const ErrorCode error = StartProgress(); error != ErrorCode::None) {
+        return error;
+    }
+
     if (const ErrorCode error = ComputePending(); error != ErrorCode::None) {
+        return error;
+    }
+
+    if (const ErrorCode error = FinishAllocations(); error != ErrorCode::None) {
         return error;
     }
 
@@ -199,8 +217,8 @@ ErrorCode BakeRunner::ReadScene() noexcept {
 BakeUnitFileHeader BakeRunner::HeaderOf(const BakeWorkUnit& unit) const noexcept {
     BakeUnitFileHeader out;
     out.sceneRevision = sceneRevision_;
-    out.backend = backend_->Kind();
-    out.backendVersion = backend_->Version();
+    out.backend = backendKind_;
+    out.backendVersion = backendVersion_;
     out.unit = unit;
     switch (unit.kind) {
     case BakeWorkUnitKind::Lightmap:
@@ -235,7 +253,11 @@ ErrorCode BakeRunner::FindFinishedUnits() noexcept {
     }
 
     backend_ = static_cast<UniquePtr<BakeBackend>&&>(backend.Value());
-    if (const ErrorCode error = store_.RemoveStale(static_cast<uint32>(units_.Size()), system_);
+    backendKind_ = backend_->Kind();
+    backendVersion_ = backend_->Version();
+    if (const ErrorCode error =
+            store_.RemoveStale(static_cast<uint32>(units_.Size()),
+                               static_cast<uint32>(scene_.allocations.Size()), system_);
         error != ErrorCode::None) {
         stage_ = BakeWorkerFailure::WriteFailed;
         return error;
@@ -320,6 +342,10 @@ ErrorCode BakeRunner::StartProgress() noexcept {
         work += WorkOf(units_[index]);
     }
 
+    for (const BakeAllocation& allocation : scene_.allocations) {
+        work += WholeBakeAllocation(allocation).TexelCount() * BakeFinishWorkPerTexel;
+    }
+
     auto counter = ProgressCounter::ForTask(*desc_.task, work);
     if (!counter) {
         return counter.Error();
@@ -336,10 +362,6 @@ ErrorCode BakeRunner::ComputePending() noexcept {
 
     if (auto prepared = backend_->Prepare(scene_, desc_.cancel); !prepared) {
         return prepared.Error();
-    }
-
-    if (const ErrorCode error = StartProgress(); error != ErrorCode::None) {
-        return error;
     }
 
     // 번호가 종류 순서라 라이트맵 단위가 앞에 모여 있다.
@@ -581,18 +603,76 @@ ErrorCode BakeRunner::StoreUnit(uint32 unit, const ContentHash& hash,
     return store_.WriteUnit(unit, bytes, system_);
 }
 
+ErrorCode BakeRunner::MakeDenoiser() noexcept {
+    auto made = MakeBakeDenoiser(scene_.settings, budget_, allocator_);
+    if (made) {
+        denoiser_ = static_cast<UniquePtr<BakeDenoiser>&&>(made.Value());
+        return ErrorCode::None;
+    }
+
+    if (made.Error() == ErrorCode::Unsupported) {
+        BakeRunDiagnostic out;
+        out.code = IgnisDiagnosticCode::DenoiserMissing;
+        out.severity = IgnisDiagnosticSeverity::Error;
+        isFailureRecorded_ = static_cast<bool>(diagnostics_.TryPushBack(out));
+    }
+
+    return made.Error();
+}
+
+ErrorCode BakeRunner::FinishAllocations() noexcept {
+    // 장면은 단위를 다 계산할 때까지만 백엔드가 쓴다. BVH의 메모리를 먼저 돌려준다.
+    backend_.Reset();
+    BakeFinisher finisher(BakeFinisher::Input{.scene = scene_,
+                                              .sceneRevision = sceneRevision_,
+                                              .units = units_.View(),
+                                              .stored = stored_.View(),
+                                              .denoiser = *denoiser_,
+                                              .store = store_,
+                                              .cancel = desc_.cancel,
+                                              .threads = threads_},
+                          *this, allocator_);
+    if (const ErrorCode error = finisher.Prepare(); error != ErrorCode::None) {
+        return error;
+    }
+
+    while (!finisher.IsDone()) {
+        const ErrorCode error = finisher.FinishBatch();
+        if (error == ErrorCode::CorruptData) {
+            // 계산한 뒤에 단위 파일이 바뀌었다. 다음 실행이 그 단위를 다시 계산한다.
+            BakeRunDiagnostic out;
+            out.code = IgnisDiagnosticCode::ResultChecksumMismatch;
+            out.severity = IgnisDiagnosticSeverity::Error;
+            isFailureRecorded_ = static_cast<bool>(diagnostics_.TryPushBack(out));
+        }
+
+        if (error != ErrorCode::None) {
+            stage_ = finisher.HasWriteFailed() ? BakeWorkerFailure::WriteFailed : stage_;
+            return error;
+        }
+
+        if (finisher.WrittenCount() >= desc_.hooks.cancelAfterAllocations) {
+            return ErrorCode::Cancelled;
+        }
+    }
+
+    return finished_.TryAppend(finisher.Allocations()) ? ErrorCode::None : ErrorCode::OutOfMemory;
+}
+
 ErrorCode BakeRunner::WriteResult() noexcept {
     BakeResultFile result(system_);
     Array<ContentHash> hashes(system_);
+    Array<ContentHash> allocationHashes(system_);
     if (!result.allocations.TryResize(scene_.allocations.Size()) ||
-        !hashes.TryReserve(stored_.Size())) {
+        !hashes.TryReserve(stored_.Size()) || !allocationHashes.TryReserve(finished_.Size()) ||
+        !result.denoiser.TryAssign(denoiser_->Identity())) {
         return ErrorCode::OutOfMemory;
     }
 
     for (usize unit = 0; unit < stored_.Size(); ++unit) {
         // 표본 수는 라이트맵 단위만 센다.
         if (units_[unit].kind == BakeWorkUnitKind::Lightmap) {
-            result.allocations[units_[unit].allocation].Add(stored_[unit].totals);
+            result.allocations[units_[unit].allocation].samples.Add(stored_[unit].totals);
         }
 
         if (!hashes.TryPushBack(stored_[unit].hash)) {
@@ -600,9 +680,19 @@ ErrorCode BakeRunner::WriteResult() noexcept {
         }
     }
 
+    for (usize index = 0; index < finished_.Size(); ++index) {
+        const FinishedAllocation& finished = finished_[index];
+        result.allocations[index].coveredTexels = finished.coveredTexels;
+        result.allocations[index].invalidTexels = finished.invalidTexels;
+        result.allocations[index].layers = finished.layers;
+        (void)allocationHashes.TryPushBack(finished.hash);
+    }
+
     result.sceneRevision = sceneRevision_;
     result.unitCount = static_cast<uint32>(units_.Size());
-    result.checksum = HashBakeUnits(hashes.View());
+    result.backend = backendKind_;
+    result.backendVersion = backendVersion_;
+    result.checksum = HashBakeResult(hashes.View(), allocationHashes.View());
     if (const ErrorCode error = RecordSamples(result.allocations.View());
         error != ErrorCode::None) {
         return error;
@@ -692,9 +782,15 @@ ErrorCode BakeRunner::RecordMismatches() noexcept {
     return ErrorCode::None;
 }
 
-ErrorCode BakeRunner::RecordSamples(Span<const BakeSampleTotals> allocations) noexcept {
+ErrorCode BakeRunner::RecordSamples(Span<const BakeAllocationResult> allocations) noexcept {
     for (usize index = 0; index < allocations.Size(); ++index) {
-        const BakeSampleTotals& totals = allocations[index];
+        if (const ErrorCode error =
+                RecordInvalidTexels(static_cast<uint32>(index), allocations[index]);
+            error != ErrorCode::None) {
+            return error;
+        }
+
+        const BakeSampleTotals& totals = allocations[index].samples;
         BakeRunDiagnostic out;
         out.allocation = static_cast<uint32>(index);
         if (totals.rejectedSamples > 0) {
@@ -722,6 +818,23 @@ ErrorCode BakeRunner::RecordSamples(Span<const BakeSampleTotals> allocations) no
     }
 
     return ErrorCode::None;
+}
+
+ErrorCode BakeRunner::RecordInvalidTexels(uint32 allocation,
+                                          const BakeAllocationResult& result) noexcept {
+    using namespace BakeRunner_cpp;
+    if (uint64{result.invalidTexels} * CoveredTexelShare <=
+        uint64{result.coveredTexels} * InvalidTexelShare) {
+        return ErrorCode::None;
+    }
+
+    BakeRunDiagnostic out;
+    out.code = IgnisDiagnosticCode::ManyInvalidTexels;
+    out.severity = IgnisDiagnosticSeverity::Warning;
+    out.allocation = allocation;
+    out.detail = result.invalidTexels;
+    out.values[0] = result.coveredTexels;
+    return diagnostics_.TryPushBack(out) ? ErrorCode::None : ErrorCode::OutOfMemory;
 }
 
 } // namespace rocks::ignis

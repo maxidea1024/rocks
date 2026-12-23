@@ -164,9 +164,9 @@ TEST(AssetImport_FixedId) {
     const AssetImportOutputId nullId[] = {{"extra", AssetId{}}};
     const AssetImportOutputId gemOutput[] = {{"extra", other}};
     const AssetImportOutputId aliasOutput[] = {{"old", other}};
-    // 추가 출력 상한은 MaxImportOutputs - 1(주 출력 포함)이다.
+    // 추가 출력 상한은 MaxImporterOutputs - 1(주 출력 포함)이다.
     Array<AssetImportOutputId> many(env.allocator);
-    REQUIRE(many.TryResize(MaxImportOutputs));
+    REQUIRE(many.TryResize(MaxImporterOutputs));
     constexpr auto Taken = AssetDiagnosticCode::DuplicateAssetId;
     constexpr auto Option = AssetDiagnosticCode::InvalidImportOption;
     CHECK(rejected("/Game/Other", AssetImportIds{hero, {}}, Taken, hero, 0));
@@ -178,8 +178,8 @@ TEST(AssetImport_FixedId) {
     CHECK(rejected("/Game/Other", AssetImportIds{{}, badKey}, Option, {}, 0));
     CHECK(rejected("/Game/Other", AssetImportIds{{}, caseOnly}, Option, {}, 1));
     CHECK(rejected("/Game/Other", AssetImportIds{{}, nullId}, Option, {}, 0));
-    CHECK(
-        rejected("/Game/Other", AssetImportIds{{}, many.View()}, Option, {}, MaxImportOutputs - 1));
+    CHECK(rejected("/Game/Other", AssetImportIds{{}, many.View()}, Option, {},
+                   MaxImporterOutputs - 1));
     // 다른 에셋의 별칭 경로(주·지정 출력).
     CHECK(rejected("/Game/OldHero", AssetImportIds{fresh, {}}, AssetDiagnosticCode::DuplicatePath,
                    hero, 0));

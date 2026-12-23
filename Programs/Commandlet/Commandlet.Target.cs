@@ -15,8 +15,9 @@ public sealed class CommandletTarget : TargetRules
     public override IReadOnlyList<string> Modules => ["RocksCommandlet"];
 
     // Engine plugins linked into the commandlet (Docs/Design/BuildTargets section 3.9): UnrealExchange (the asset-import-unreal command,
-    // Docs/Design/UnrealExchange section 10.5).
-    public override IReadOnlyList<PluginReference> Plugins => [new("UnrealExchange", true), new("GltfImporter", true), new("UsdImporter", true)];
+    // Docs/Design/UnrealExchange section 10.5) and UiInventorySample (asset commands start the Runtime modules of the plugins a project
+    // enables — Docs/Design/UiToolkit/53-Ut6Completion/53.07-Uh3Design.ko.md section 53.7.5 item 6 b).
+    public override IReadOnlyList<PluginReference> Plugins => [new("UnrealExchange", true), new("GltfImporter", true), new("UsdImporter", true), new("UiInventorySample", true)];
 
     public override bool CheckPublicHeaders => true;
 

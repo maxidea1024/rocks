@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
 #include <Plume/ParticleBindingInput.h>
+#include <Plume/PlumeEmitterBoundsCalculators.h>
 #include <Plume/PlumeEmitterSimSettings.h>
 #include <Plume/PlumeScriptInputPlan.h>
 #include <PlumeVm/PlumeVmProgram.h>
@@ -54,6 +55,9 @@ public:
     const PlumeScriptInputPlan& SpawnPlan() const noexcept;
     const PlumeScriptInputPlan& UpdatePlan() const noexcept;
 
+    // 설정 boundsCalculators를 입자 layout 열로 푼 경계 계산기다(8.19.4절).
+    const PlumeEmitterBoundsCalculators& BoundsCalculators() const noexcept;
+
 private:
     const PlumeCompiledEmitterData* compiled_ = nullptr;
     int32 emitterIndex_ = -1;
@@ -62,6 +66,7 @@ private:
     PlumeVmProgram updateProgram_;
     Array<PlumeScriptInputPlan> plans_; // 0 생성, 1 갱신
     ParticleBindingInput spawnInput_ = ParticleBindingInput::None;
+    PlumeEmitterBoundsCalculators boundsCalculators_;
 };
 
 } // namespace rocks

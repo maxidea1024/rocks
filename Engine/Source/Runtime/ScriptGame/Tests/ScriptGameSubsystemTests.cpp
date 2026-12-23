@@ -737,6 +737,38 @@ TEST(ScriptProgramHost_JoinedHoldsParent) {
     CHECK(logs.Errors() == 1);
 }
 
+// reload를 적용한 프레임에 Collect보다 먼저 합류해도 새 세대를 빌린다(Docs/Design/WorldStreaming
+// 4.12절 — 그 프레임에 셀을 읽는다). 적용하지 않은 요청은 옛 세대다.
+TEST(ScriptProgramHost_JoinsAppliedProgram) {
+    Logs logs;
+    ProgramFolder folder("join-applied");
+    REQUIRE(folder.Write(FirstProgram));
+    SystemAllocator allocator;
+    ScriptProgramHost parent(allocator);
+    const ScriptProgramBridges bridges;
+    REQUIRE(parent.Open(folder.listPath.View(), bridges, ScriptProgramMissing::Fail));
+    const ScriptProgram* first = parent.CurrentProgram();
+    REQUIRE(folder.Write(SecondProgram));
+    REQUIRE(parent.ReloadProgram());
+
+    ScriptProgramHost waiting(allocator);
+    REQUIRE(waiting.OpenJoined(parent));
+    CHECK(waiting.CurrentProgram() == first);
+    REQUIRE(waiting.Close());
+
+    REQUIRE(parent.Session().ApplyPendingReload());
+    ScriptProgramHost applied(allocator);
+    REQUIRE(applied.OpenJoined(parent));
+    CHECK(applied.CurrentProgram() != first);
+    CHECK(applied.CurrentProgram() == parent.CurrentProgram());
+    REQUIRE(applied.Close());
+
+    parent.Collect();
+    CHECK(parent.ProgramGenerationCount() == 1);
+    REQUIRE(parent.Close());
+    CHECK(logs.Errors() == 0);
+}
+
 // 목록 없음(f3-D2 — 편집기는 빈 프로그램으로 session을 언제나 내놓는다): Empty는 빈 프로그램과
 // Info, Fail은 NotFound와 Error다.
 TEST(ScriptProgramHost_MissingProgram) {

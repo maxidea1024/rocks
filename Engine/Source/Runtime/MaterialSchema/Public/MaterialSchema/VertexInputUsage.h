@@ -36,6 +36,12 @@ inline constexpr StringView MeshVertexInputNames[] = {
 // Docs/Design/MaterialSystem 8.4절 개정 143·Renderer 45장). 렌더러가 같은 이름으로 정점 입력 타입을
 // 등록한다(TNR1b).
 inline constexpr StringView TerrainVertexInputName = "Terrain";
+// Plume 입자 정점 입력 타입 이름이다(UE bUsedWithNiagaraSprites·Ribbons·MeshParticles —
+// Docs/Design/MaterialSystem 8.4절 개정 127·160). 머티리얼을 Hard로 참조하는 Plume 에셋이 렌더러
+// 종류마다 이 이름을 VertexInputType 태그로 낸다. 정점 입력 타입 등록은 Plume이 한다(PU6).
+inline constexpr StringView PlumeSpriteVertexInputName = "PlumeSprite";
+inline constexpr StringView PlumeRibbonVertexInputName = "PlumeRibbon";
+inline constexpr StringView PlumeMeshVertexInputName = "PlumeMesh";
 
 ROCKS_STRUCT()
 struct VertexInputUsage {

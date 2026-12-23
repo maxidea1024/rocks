@@ -6,6 +6,7 @@
 
 #include <AssetTestFixtures/AssetTestFixtures.module.generated.h>
 #include <AssetTestFixtures/EditableAssets.generated.h>
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
@@ -17,6 +18,7 @@
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Text/TextLabel.h>
 #include <WorldTestFixtures/CommandShapeFixture.generated.h>
 
 // Inspector 에셋 참조 시험이다(Docs/Design/RocksStrata 29장 ST6b3d 세부 5): 디스크 임시 프로젝트
@@ -307,6 +309,19 @@ TEST(InspectorAssetRef_ValueCell) {
     source.SyncCells(nullptr);
     CHECK(menu->Label().SourcePattern() == StringView("Anchor") && menu->HasValue());
     CHECK(ButtonOf(*line, BrowseChild)->IsEnabled());
+
+    // 칸보다 긴 이름은 가운데를 줄인다. 넓어지면 그대로 보인다.
+    auto* combo = ui::ElementCast<editor::InspectorAssetCombo>(line->ChildAt(ComboChild));
+    REQUIRE(combo != nullptr);
+    const auto* name = ui::ElementCast<ui::TextLabel>(combo->ChildAt(0));
+    REQUIRE(name != nullptr && name->GetText() == "Anchor");
+    REQUIRE(line->Prepass(1.0f));
+    const Vec2 desired = line->GetDesiredSize();
+    const float hidden = name->GetDesiredSize().x * 0.5f;
+    REQUIRE(line->Arrange(ui::Geometry::Root({desired.x - hidden, desired.y}, {})));
+    CHECK(name->IsElided() && name->IsTruncated());
+    REQUIRE(line->Arrange(ui::Geometry::Root(desired, {})));
+    CHECK(!name->IsElided());
     menu->Clear();
     CHECK(ReadValue(source, IconRow, allocator).guid == Guid{});
 

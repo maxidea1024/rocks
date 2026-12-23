@@ -18,19 +18,32 @@ Mat4 OwnerToFloat(const Mat4d& matrix) noexcept {
     return result;
 }
 
-// UE FMatrix::Inverse: 세 축이 모두 거의 0이거나 역행렬을 만들 수 없으면 항등이다.
-Mat4d OwnerInverse(const Mat4d& matrix) noexcept {
+// UE FMatrix::Inverse·FMatrix44f::Inverse: 세 축이 모두 거의 0이거나 역행렬을 만들 수 없으면
+// 항등이다.
+template <typename T>
+Matrix4<T> OwnerInverse(const Matrix4<T>& matrix) noexcept {
     bool allZero = true;
     for (int32 axis = 0; axis < OwnerAxisCount; ++axis) {
-        allZero = allZero && matrix.GetScaledAxis(axis).IsNearlyZero(OwnerSmallNumber);
+        allZero =
+            allZero && matrix.GetScaledAxis(axis).IsNearlyZero(static_cast<T>(OwnerSmallNumber));
     }
 
     if (allZero) {
-        return Mat4d::Identity();
+        return Matrix4<T>::Identity();
     }
 
-    Result<Mat4d> inverse = matrix.TryInverse();
-    return inverse ? inverse.Value() : Mat4d::Identity();
+    Result<Matrix4<T>> inverse = matrix.TryInverse();
+    return inverse ? inverse.Value() : Matrix4<T>::Identity();
+}
+
+// UE FMatrix44f::ConcatTranslation: 이동 행에 shift를 더한다(float).
+void OwnerConcatTranslation(Mat4& matrix, const Vec3& shift) noexcept {
+    constexpr int32 TranslationX = 12;
+    constexpr int32 TranslationY = 13;
+    constexpr int32 TranslationZ = 14;
+    matrix.m[TranslationX] += shift.x;
+    matrix.m[TranslationY] += shift.y;
+    matrix.m[TranslationZ] += shift.z;
 }
 
 } // namespace
@@ -52,6 +65,16 @@ void PlumeSetEngineOwnerTransform(PlumeEngineFrame& frame, const Transform& tran
     frame.ownerRotation =
         Quat(static_cast<float>(transform.rotation.x), static_cast<float>(transform.rotation.y),
              static_cast<float>(transform.rotation.z), static_cast<float>(transform.rotation.w));
+}
+
+void PlumeRebaseEngineOwnerFrame(PlumeEngineFrame& frame, const Vec3& shift,
+                                 const Vec3& newTile) noexcept {
+    OwnerConcatTranslation(frame.ownerLocalToWorld, shift);
+    frame.ownerWorldToLocal = OwnerInverse(frame.ownerLocalToWorld);
+    OwnerConcatTranslation(frame.ownerLocalToWorldNoScale, shift);
+    frame.ownerWorldToLocalNoScale = OwnerInverse(frame.ownerLocalToWorldNoScale);
+    frame.ownerPosition = frame.ownerPosition + shift;
+    frame.ownerLwcTile = Vec4(newTile.x, newTile.y, newTile.z, PlumeLwcTileSize);
 }
 
 } // namespace rocks

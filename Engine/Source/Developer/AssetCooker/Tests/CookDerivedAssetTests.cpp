@@ -539,11 +539,17 @@ TEST(CookDerived_ArtifactStageOpensDerived) {
     REQUIRE(env.Ready());
     DerivedProjectScene scene(env, "cook-derived-stage");
     REQUIRE(scene.ready);
-    // 산출물 단계는 그래픽 backend가 있는 프로필에서만 돈다.
+    // 산출물 단계는 그래픽 backend와 그 셰이더 형식이 있는 프로필에서만 돈다.
     TargetProfile& profile = scene.project.profile;
     String backend(env.allocator);
+    String key(env.allocator);
+    ShaderFormatList list(env.allocator);
     REQUIRE(backend.TryAssign("D3D12"));
+    REQUIRE(key.TryAssign("D3D12"));
+    REQUIRE(list.formats.TryEmplaceBack(env.allocator));
+    REQUIRE(list.formats[0].TryAssign("D3D12_SM6"));
     REQUIRE(profile.graphicsBackends.TryPushBack(Move(backend)));
+    REQUIRE(profile.shaderFormats.Insert(Move(key), Move(list)));
     DerivedOpeningStage stage;
     stage.asset = DerivedTestId(LeafId, "1");
     CookArtifactStageTable stages;

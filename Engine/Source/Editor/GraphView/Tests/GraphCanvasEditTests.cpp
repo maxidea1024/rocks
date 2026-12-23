@@ -1005,4 +1005,60 @@ TEST(GraphView_EditBracketOwner) {
     (void)other.SetModel(SharedPtr<editor::GraphViewModel>());
 }
 
+// 노드 하나를 복사하면 선택과 보기는 그대로다. 복제할 수 없는 노드는 클립보드를 바꾸지 않는다.
+TEST(GraphView_EditCopyNode) {
+    EditBench edit;
+    REQUIRE(edit.ok);
+    edit.Select({SampleAdd});
+    CHECK(edit.Canvas().CopyNode(SampleMain, SampleParamA));
+    CHECK(EditClipboardText() == edit.Canonical({SampleParamA}).View());
+    CHECK(edit.SelectionIs({SampleAdd}));
+    CHECK(!edit.Canvas().CopyNode(SampleMain, EditSingleNode));
+    CHECK(!edit.Canvas().CopyNode(SampleMain, Id(0xBAD)));
+    CHECK(EditClipboardText() == edit.Canonical({SampleParamA}).View());
+    // 보고 있지 않은 그래프의 노드도 된다.
+    CHECK(edit.Canvas().CopyNode(SampleCollapsed, SampleInner));
+    CHECK(edit.Canvas().Graph() == SampleMain);
+    CHECK(!(EditClipboardText() == edit.Canonical({SampleParamA}).View()));
+}
+
+// 붙이기와 복제는 넣기 직전의 조각을 처리기에 한 번 준다. 고친 속성으로 노드가 생긴다.
+TEST(GraphView_EditPreparePaste) {
+    EditBench edit;
+    REQUIRE(edit.ok);
+    uint32 calls = 0;
+    usize seen = 0;
+    // 끌 수 있는 종류는 Toggle뿐이다.
+    edit.Canvas().SetOnPreparePaste(GraphCanvas::PreparePasteHandler::CreateLambda(
+        [&calls, &seen, toggle = edit.bench.env.typeToggle](GraphFragment& fragment) noexcept {
+            ++calls;
+            seen = fragment.nodes.Size();
+            for (nodegraph::GraphFragmentNode& each : fragment.nodes) {
+                if (each.node.type == toggle) {
+                    each.node.enableState = NodeEnableState::Disabled;
+                }
+            }
+        }));
+    edit.Select({SampleParamA, SampleToggle});
+    REQUIRE(edit.Canvas().CopySelection());
+    CHECK(calls == 0);
+    const usize before = edit.NodeCount();
+    REQUIRE(edit.Canvas().PasteClipboard());
+    CHECK(calls == 1 && seen == 2 && edit.NodeCount() == before + 2);
+    usize disabled = 0;
+    for (const GraphNode& node : edit.Main()->nodes) {
+        disabled +=
+            edit.Canvas().IsSelected(node.id) && node.enableState == NodeEnableState::Disabled ? 1
+                                                                                               : 0;
+    }
+
+    CHECK(disabled == 1);
+    edit.Select({SampleToggle});
+    REQUIRE(edit.Canvas().DuplicateSelection());
+    CHECK(calls == 2 && seen == 1);
+    edit.Canvas().SetOnPreparePaste({});
+    REQUIRE(edit.Canvas().PasteClipboard());
+    CHECK(calls == 2);
+}
+
 } // namespace graph_canvas_edit_tests_file

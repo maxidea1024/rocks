@@ -51,8 +51,13 @@ public:
     // 번만 알린다).
     void UpdateWorld(World* editingWorld) noexcept;
 
-    // 읽을 에셋이 남았는지다(셸 background update가 유휴 대기를 줄인다).
+    // 읽을 에셋이 남았거나, 마지막 UpdateWorld 때 등록부가 조명 자료를 기다렸는지다(셸 background
+    // update가 유휴 대기를 줄인다). 옛 판을 쥔 곳이 놓지 않으면 끝없이 기다리므로
+    // MaxDrainingUpdates번을 넘긴 기다림은 세지 않는다.
     bool HasPendingWork() const noexcept;
+
+    // 다시 구운 자료의 옛 판이 내려가기를 기다리며 유휴를 미루는 최대 UpdateWorld 수다.
+    static constexpr uint32 MaxDrainingUpdates = 600;
 
     bool IsStarted() const noexcept {
         return static_cast<bool>(provider_);
@@ -64,6 +69,10 @@ private:
     LightingValidityProvider* previous_ = nullptr;
     // 앞선 프레임의 갱신이 실패했다(연속 실패는 첫 번째만 알린다).
     bool failing_ = false;
+    // 마지막 UpdateWorld 때 등록부에 읽는 중인 자료가 있었다.
+    bool isLoading_ = false;
+    // 등록부가 옛 판을 기다린 이어진 UpdateWorld 수다.
+    uint32 drainingUpdates_ = 0;
 };
 
 } // namespace rocks::editor

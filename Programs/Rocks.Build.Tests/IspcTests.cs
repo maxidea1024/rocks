@@ -72,6 +72,15 @@ internal static class IspcTests
         string[] mac = ["-O2", "--target=neon-i32x4", "--arch=aarch64", "--target-os=macos", "--opt=disable-fma", "--math-lib=default", "--pic"];
         Check(IspcTools.Arguments(NativePlatform.MacOS, NativeArchitecture.Arm64).SequenceEqual(mac),
             "macOS Arm64 ISPC arguments: " + string.Join(' ', IspcTools.Arguments(NativePlatform.MacOS, NativeArchitecture.Arm64)));
+        // 폭과 주소 폭은 원본이 요구하는 서드파티만 바꾸고 신원에 들어간다(BD47a).
+        var wide = new IspcOptions(8, 64);
+        string[] wideWindows = ["-O2", "--target=sse4-i32x8", "--arch=x86-64", "--target-os=windows", "--opt=disable-fma", "--math-lib=default",
+            "--addressing=64"];
+        Check(IspcTools.Arguments(NativePlatform.Windows, NativeArchitecture.X64, wide).SequenceEqual(wideWindows),
+            "width 8 ISPC arguments: " + string.Join(' ', IspcTools.Arguments(NativePlatform.Windows, NativeArchitecture.X64, wide)));
+        Check(IspcTools.TargetOf(NativeArchitecture.Arm64, wide).Target == "neon-i32x8", "width 8 Arm64 target");
+        Check(IspcTools.Identity(NativePlatform.Windows, NativeArchitecture.X64, wide) ==
+            "ispc " + ToolchainTable.IspcVersion + " " + string.Join(' ', wideWindows), "width 8 ISPC identity");
         foreach (NativePlatform platform in new[] { NativePlatform.Windows, NativePlatform.MacOS })
         {
             foreach (NativeArchitecture architecture in new[] { NativeArchitecture.X64, NativeArchitecture.Arm64 })
@@ -142,6 +151,12 @@ internal static class IspcTests
         Check(only.Actions.Any(action => action.Kind == "Archive" && action.Module == "Kernel"), "an ISPC-only module has an archive");
         NativeAction thirdParty = only.Actions.Single(action => action.Kind == "Ispc");
         Check(thirdParty.Arguments.Contains("--woff") && !thirdParty.Arguments.Contains("--werror"), "third-party ISPC warnings are off");
+        NativePlan wide = ActionGraph.Create(kernel with
+        {
+            Ispc = fake,
+            Modules = [kernel.Modules[0] with { ThirdParty = true, Ispc = new IspcOptions(8, 64) }, kernel.Modules[1]]
+        });
+        Check(wide.Actions.Single(action => action.Kind == "Ispc").Arguments.Contains("--addressing=64"), "a third-party library sets the ISPC addressing");
 
         // IDE 계획은 Ispc action 없이 include 디렉터리만 보인다(ISPC가 없어도 된다).
         NativePlan ide = ActionGraph.Create(kernel with { PlanMode = NativePlanMode.Ide, OutputDirectory = Path.Combine(fixture, "ide-out") });
@@ -176,6 +191,11 @@ internal static class IspcTests
         Rejected(kernel, "has ISPC sources, but the request has no ISPC compiler", "a plan without an ISPC compiler");
         Rejected(kernel with { Ispc = fake, Modules = [module with { Sources = [] }, kernel.Modules[1]] },
             "needs C++ sources too", "an engine module with ISPC sources only");
+        // 폭과 주소 폭은 ISPC 원본이 있는 서드파티만 바꾼다(BD47a).
+        Rejected(kernel with { Ispc = fake, Modules = [module with { Ispc = new IspcOptions(8, 64) }, kernel.Modules[1]] },
+            "only a third-party library", "an engine module with another ISPC width");
+        Rejected(kernel with { Ispc = fake, Modules = [module with { ThirdParty = true, Ispc = new IspcOptions(16, 64) }, kernel.Modules[1]] },
+            "not supported", "ISPC width 16");
         // Windows ISPC는 비 ASCII 경로를 열지 못한다. 시험 루트 위의 비 ASCII 조상(임시 폴더 이름)은 stage 상대 경로에 없으므로 받고,
         // 루트 아래의 비 ASCII 폴더는 계획 때 거부한다.
         if (kernel.Toolchain.Platform == NativePlatform.Windows)

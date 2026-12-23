@@ -603,10 +603,16 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
     frame.frameIndex = lastStep_.frameIndex;
     // 디버그 단일 스텝 프레임은 pause가 아닌 것처럼 실행한다(일반 게임플레이 Tick도 돈다).
     frame.paused = IsFramePaused();
+    // 네트워크 수신(44.2절 ERD171): 입력보다 앞이다.
+    if (auto received = RunEngineStage(EngineStage::NetReceive, TickPhase::PrePhysics, frame);
+        !received) {
+        outcome = Move(received);
+    }
+
     // 스크립트 입력 batch(15.4절 ERD102): 시작 처리 앞이라 여기서 Spawn한 Actor는 이번 시작
     // 처리에서 시작한다.
     if (auto input = RunEngineStage(EngineStage::ScriptInput, TickPhase::PrePhysics, frame);
-        !input) {
+        !input && outcome) {
         outcome = Move(input);
     }
 
@@ -760,6 +766,12 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
     levelStreamingHookDepth_ = NoEngineStageDepth;
     if (!streamed && outcome) {
         outcome = Move(streamed);
+    }
+
+    // 네트워크 송신(44.2절 ERD171): 이 프레임에 편입한 레벨의 객체도 보낸다.
+    auto sent = RunEngineStage(EngineStage::NetSend, TickPhase::PreRender, frame);
+    if (!sent && outcome) {
+        outcome = Move(sent);
     }
 
     StepGarbageCollection();

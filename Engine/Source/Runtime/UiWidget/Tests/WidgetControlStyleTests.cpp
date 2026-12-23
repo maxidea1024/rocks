@@ -1,6 +1,7 @@
 #include <ReflectionTestFixtures/FunctionFixture.generated.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include <UiCore/PaintList.h>
 #include <UiCore/Styles/GameWidgetStyles.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/Slider.h>
@@ -76,6 +77,38 @@ TEST(UiWidget_ButtonEventsAndBorderImageStyleSurviveRebuilds) {
     original.Value()->OnMouseEnter(0);
     CHECK(!button.IsHovered());
     CHECK(border.GetBrush().mirrorX && image.GetBrush().imageSize == Vec2(11, 13));
+}
+
+// 리소스 없는 ImageWidget은 imageSize 크기의 tint 단색이다(UE UImage 기본 brush — 색 칸, UiToolkit
+// 53장 개정 37). BrushMode::None을 넣으면 크기도 그림도 없다.
+TEST(UiWidget_ImageWithoutResourceIsATintedBox) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterWidgetTypes(modules));
+    ObjectRegistry objects(allocator, types, {0x554957, 96});
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto made = objects.NewObject<ImageWidget>(access, GeneratedType<ImageWidget>::Id());
+    REQUIRE(made);
+    auto borrow = objects.ResolveForWrite<ImageWidget>(access, made.Value().Handle());
+    REQUIRE(borrow);
+    ImageWidget& image = *borrow.Value().Get().Value();
+    CHECK(image.GetBrush().mode == BrushMode::Image);
+    REQUIRE(image.SetImageSize({20, 18}));
+    REQUIRE(image.SetTint({0.2f, 0.4f, 0.6f, 1}));
+    auto element = image.TakeElement(objects);
+    REQUIRE(element);
+    REQUIRE(element.Value()->Prepass(1));
+    CHECK(element.Value()->GetDesiredSize() == Vec2(20, 18));
+    REQUIRE(element.Value()->Arrange(Geometry::Root({20, 18}, {})));
+    PaintList list(allocator);
+    REQUIRE(element.Value()->Paint(list, 0));
+    CHECK(list.Boxes().Size() == 1);
+
+    REQUIRE(image.SetBrush(Brush{.mode = BrushMode::None, .imageSize = {20, 18}}));
+    REQUIRE(element.Value()->Prepass(1));
+    CHECK(element.Value()->GetDesiredSize() == Vec2());
 }
 
 TEST(UiWidget_SliderTakesTheGameWidgetSliderStyle) {

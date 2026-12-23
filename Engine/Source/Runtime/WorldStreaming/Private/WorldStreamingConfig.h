@@ -1,7 +1,10 @@
 #pragma once
 
+#include "StreamingDebugDraw.h"
+
 #include <Base/Types.h>
 #include <Core/Result.h>
+#include <WorldStreaming/StreamingPerformance.h>
 
 namespace rocks {
 
@@ -21,8 +24,14 @@ struct WorldStreamingLimits {
     uint32 maxLoadingCells = 0;
     // 프레임마다 준비와 편입에 쓰는 시간이다. 0이면 한도가 없다.
     uint64 frameNanoseconds = 0;
+    StreamingPerformanceLimits performance;
+    // 참이면 늦은 셀 때문에 기다릴 수 있다.
+    bool blockOnSlow = true;
 };
 
 WorldStreamingLimits ReadWorldStreamingLimits(World& world) noexcept;
+
+// CVar world_streaming.draw의 값이다. 설정 문맥이 없는 World는 Off다.
+detail::StreamingDebugDrawMode ReadStreamingDebugDrawMode(World& world) noexcept;
 
 } // namespace rocks

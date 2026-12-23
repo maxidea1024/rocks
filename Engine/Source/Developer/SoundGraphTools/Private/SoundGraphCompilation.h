@@ -39,7 +39,7 @@ struct CompileNode {
     uint32 graphInput = NoSoundSlot;
     // 변수 번호(Get·Set·Get Delayed — variables_ 안)다.
     uint32 variable = NoSoundSlot;
-    // 상수 노드의 값이다(빌더 표 번호 — literalReady일 때만).
+    // 상수 노드의 값이다(빌더 테이블 번호 — literalReady일 때만).
     SoundValue literal;
     bool literalReady = false;
     // 들어오는 간선 구간(incoming_ 안)이다.
@@ -108,7 +108,7 @@ struct CompileVariable {
 enum class ValueRead : uint8 {
     Read,
     Invalid,
-    // Clip·WaveTableBank가 표에 없어 진단을 남겼다.
+    // Clip·WaveTableBank가 테이블에 없어 진단을 남겼다.
     Reported
 };
 
@@ -201,7 +201,7 @@ inline bool SameVariableValue(const SoundValue& left, const SoundValue& right) n
     case SoundPinType::Time:
         return left.timeValue == right.timeValue;
     default:
-        // 배열은 빌더 표 번호(같은 값은 같은 번호 — 3.57.29절)다.
+        // 배열은 빌더 테이블 번호(같은 값은 같은 번호 — 3.57.29절)다.
         return !IsSoundArrayType(left.type) || left.intValue == right.intValue;
     }
 }
@@ -280,7 +280,7 @@ inline StringView BuildDiagnosticMessage(SoundGraphBuildCode code) noexcept {
     case SoundGraphBuildCode::ReservedInputName:
         return "The graph input name is reserved (OnPlay, OnFinished, StartTime)";
     case SoundGraphBuildCode::MissingOutput:
-        return "An output channel is not connected";
+        return "The sound graph has no output format";
     case SoundGraphBuildCode::TooManyNodes:
         return "The sound graph has too many nodes";
     case SoundGraphBuildCode::TooManyInputs:
@@ -382,6 +382,7 @@ private:
     Result<bool> ResolveVariable(uint32 variable) noexcept;
     Result<bool> ConvertSource(uint32 origin, Name pin, ValueSource& source,
                                SoundPinType to) noexcept;
+    Result<bool> PassThroughNode(uint32 origin, ValueSource& source) noexcept;
     Result<void> FeedSource(uint32 origin, const ValueSource& source, uint32 toNode,
                             uint32 toPin) noexcept;
     Result<void> ConnectResolved(uint32 origin, Name pin, const ValueSource& source, uint32 toNode,

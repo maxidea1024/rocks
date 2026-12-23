@@ -23,6 +23,7 @@
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 
+#include "LevelEmbeddedLevels.h"
 #include "LevelEntityOrder.h"
 
 // 레벨 저장의 스트리밍 기술자 만들기다(Docs/Design/WorldStreaming 2.5절).
@@ -475,11 +476,58 @@ private:
             return filled;
         }
 
+        // 쿠킹이 빼는 Actor는 여기 오지 않는다.
+        if (auto added = AddLevelInstance(actor, facts, facts.entity, false); !added) {
+            return added;
+        }
+
         if (auto inserted = actorRows_.Insert(actor, row.Value()); !inserted) {
             return Result<void>::Failure(inserted.Error());
         }
 
         return rowActors_.TryPushBack(RowActor{actor, row.Value()});
+    }
+
+    // actor가 레벨 인스턴스면 행을 더한다. entity는 그 스트리밍 행의 entity다. 배치가 펼친
+    // 인스턴스(expanded)는 굽지 않으므로 runtimeBehavior와 무관하게 따로 읽는 쪽이다. 자리는 실행
+    // 때 레벨을 놓는 값과 같은 성분별 월드 Transform이다(LevelInstanceSubsystem — 부모 사슬에
+    // shear가 있어도 정해진다).
+    Result<void> AddLevelInstance(ObjectHandle actor, const ActorFacts& facts, const Guid& entity,
+                                  bool expanded) noexcept {
+        auto instance = LevelInstanceOf(registry_, access_, actor);
+        if (!instance) {
+            return Result<void>::Failure(instance.Error());
+        }
+
+        if (instance.Value().level.IsNull()) {
+            return Result<void>::Success();
+        }
+
+        LevelInstanceRow row;
+        row.entity = entity;
+        row.level = instance.Value().level;
+        if (!facts.root.IsNull()) {
+            auto placed =
+                world_.With<SceneComponent>(facts.root, [&](SceneComponent& root) noexcept {
+                    row.transform.rotation = root.WorldQuaternion();
+                    row.transform.translation = root.WorldLocation();
+                    row.transform.scale = root.WorldScale3D();
+                    return Result<void>::Success();
+                });
+            if (!placed) {
+                return placed;
+            }
+
+            if (levelMoved_) {
+                row.transform = RemoveLevelTransformFrom(levelTransform_, row.transform,
+                                                         LevelTransformParts::All());
+            }
+        }
+
+        const bool embedded =
+            !expanded && instance.Value().behavior == LevelInstanceRuntimeBehavior::Embedded;
+        return embedded ? out_.embeddedLevels.TryPushBack(row)
+                        : out_.standaloneLevels.TryPushBack(row);
     }
 
     // 펼친 Actor의 값을 그 배치 행에 합친다. 배치가 아닌 실행 중 생성 Actor는 저장하지 않으므로
@@ -521,6 +569,10 @@ private:
         row.spatiallyLoaded = row.spatiallyLoaded && facts.spatial && placed.Value();
         if (facts.spatial && !placed.Value()) {
             NoteUnplaced(facts.entity);
+        }
+
+        if (auto added = AddLevelInstance(actor, facts, row.entity, true); !added) {
+            return added;
         }
 
         // 배치 하나는 한 셀에 들므로 격자·층은 첫 Actor의 값이다.
@@ -640,6 +692,9 @@ private:
             return sorted;
         }
 
+        algo::Sort(out_.embeddedLevels.View(), &LevelInstanceRowLess);
+        algo::Sort(out_.standaloneLevels.View(), &StandaloneLevelRowLess);
+
         ReportAlwaysLoaded(unexpanded);
         return Result<void>::Success();
     }
@@ -700,6 +755,8 @@ Result<void> DraftLevelStreaming(Allocator& allocator, World& world, ObjectHandl
     out.enabled = false;
     out.descriptors.Clear();
     out.layers.Clear();
+    out.embeddedLevels.Clear();
+    out.standaloneLevels.Clear();
     ObjectAccessScope scope(world.Access());
     level_streaming::DescriptorBuilder builder(allocator, world, level, asset, hooks, out);
     return builder.Build();

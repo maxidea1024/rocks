@@ -19,6 +19,7 @@ public sealed class SoundGraphTools : EngineModuleRules
     protected override string[] PublicDependencies => ["SoundGraph", "NodeGraph", "AssetCooker"];
 
     // ContentHashing: deterministic ids of expanded patch nodes (DeriveGuid, section 3.57.46). ObjectSerialization: node property
-    // records written by the editing helpers (RefreshSoundGraphPatchNodes, section 3.57.46 f9b3).
-    protected override string[] PrivateDependencies => ["ContentHashing", "ObjectSerialization"];
+    // records written by the editing helpers (RefreshSoundGraphPatchNodes, section 3.57.46 f9b3). NodeGraphTools: placing a member node
+    // with the node menu rules (section 3.60a.7).
+    protected override string[] PrivateDependencies => ["ContentHashing", "NodeGraphTools", "ObjectSerialization"];
 }

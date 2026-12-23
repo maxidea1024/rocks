@@ -129,6 +129,9 @@ GlesDevice::~GlesDevice() {
         for (const SwapChainRecord& record : swapChains_) {
             gl_.DeleteFramebuffers(1, &record.framebuffer);
             gl_.DeleteTextures(1, &record.texture);
+            // 0은 GL이 무시한다(Raw 패스를 쓰지 않은 스왑체인).
+            gl_.DeleteFramebuffers(1, &record.rawFramebuffer);
+            gl_.DeleteTextures(1, &record.rawTexture);
         }
     }
 
@@ -186,6 +189,15 @@ Result<void> GlesDevice::Initialize(const DeviceDesc& desc, const OpenGLDeviceOp
                             : MaxTextureExtent;
     features_ = DetectFeatures(gl_, context.desktopContext);
     rawSrgbBlit_ = context.rawSrgbBlit && features_.srgbWriteControl;
+    rawByCopy_ = !features_.srgbWriteControl || options.copyRawSwapChain;
+    if (rawByCopy_) {
+        Log::Info(LogGraphicsOpenGL,
+                  "OpenGL ES draws raw swap chain passes into an RGBA8 copy of the back buffer "
+                  "({Reason})",
+                  features_.srgbWriteControl ? StringView("requested by device options")
+                                             : StringView("no GL_EXT_sRGB_write_control"));
+    }
+
     for (uint32 number = 1; number <= MaxPixelFormatNumber; ++number) {
         const auto pixelFormat = static_cast<PixelFormat>(number);
         const GlesTextureFormat* entry =
@@ -390,6 +402,8 @@ Result<void> GlesDevice::ResizeSwapChain(SwapChainHandle handle, uint32 width,
     }
 
     Defer(entry);
+    // Raw 패스 텍스처는 옛 크기다. 다음 Raw 패스가 새로 만든다.
+    RetireRawBackBuffer(resized);
     record = swapChains_.Find(handle.slot);
     if (record != nullptr) {
         *record = resized;
@@ -1059,6 +1073,7 @@ void GlesDevice::Retire(SwapChainHandle handle) noexcept {
 
     // 이 창 표면에 context가 붙어 있으면 장치 표면으로 옮긴다. 표면·텍스처는 fence 뒤에 놓는다.
     platform_->DetachSurface(record->surface);
+    RetireRawBackBuffer(*record);
     RetiredObject entry;
     entry.kind = RetiredKind::SwapChain;
     entry.objects[0] = record->texture;
@@ -1379,6 +1394,49 @@ bool GlesDevice::CreateBackBuffer(SwapChainRecord& record, uint32 width, uint32 
     record.width = width;
     record.height = height;
     return true;
+}
+
+bool GlesDevice::CreateRawBackBuffer(SwapChainRecord& record) noexcept {
+    if (record.rawFramebuffer != 0) {
+        return true;
+    }
+
+    const GlesTextureFormat* format = FindTextureFormat(PixelFormat::RGBA8Unorm, features_);
+    GLuint texture = 0;
+    gl_.GenTextures(1, &texture);
+    BindUnitTexture(UploadTextureUnit, GL_TEXTURE_2D, texture);
+    gl_.TexStorage2D(GL_TEXTURE_2D, 1, format->internalFormat, static_cast<GLsizei>(record.width),
+                     static_cast<GLsizei>(record.height));
+    const GLuint framebuffer = CreateColorFramebuffer(texture);
+    if (framebuffer == 0) {
+        gl_.DeleteTextures(1, &texture);
+        return false;
+    }
+
+    record.rawTexture = texture;
+    record.rawFramebuffer = framebuffer;
+    return true;
+}
+
+void GlesDevice::RetireRawBackBuffer(SwapChainRecord& record) noexcept {
+    if (record.rawTexture == 0) {
+        return;
+    }
+
+    RetiredObject entry;
+    entry.kind = RetiredKind::Texture;
+    entry.objects[0] = record.rawTexture;
+    entry.objects[2] = record.rawFramebuffer;
+    Defer(entry);
+    record.rawTexture = 0;
+    record.rawFramebuffer = 0;
+}
+
+void GlesDevice::CopyBackBufferBytes(const SwapChainRecord& record, GLuint from,
+                                     GLuint to) noexcept {
+    gl_.CopyImageSubData(from, GL_TEXTURE_2D, 0, 0, 0, 0, to, GL_TEXTURE_2D, 0, 0, 0, 0,
+                         static_cast<GLsizei>(record.width), static_cast<GLsizei>(record.height),
+                         1);
 }
 
 GLuint GlesDevice::CreateColorFramebuffer(GLuint texture, GLenum target) noexcept {

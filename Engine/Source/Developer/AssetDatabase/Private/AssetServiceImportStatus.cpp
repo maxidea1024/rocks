@@ -207,6 +207,11 @@ Result<void> AssetService::FillImportStatus(AssetId id, Span<const uint8> bytes,
         return Result<void>::Success();
     }
 
+    // 도구가 만든 에셋에는 임포터도 원본도 없다. 볼 상태가 없다.
+    if (recorded.IsGenerated()) {
+        return Result<void>::Success();
+    }
+
     // 임포터 상태.
     const AssetImporter* importer =
         importers_ != nullptr ? importers_->FindById(recorded.importerId) : nullptr;

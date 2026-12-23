@@ -1,3 +1,5 @@
+#include "SoundPropertiesSchema.h"
+
 #include <Core/Assert.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
@@ -174,65 +176,6 @@ Result<void> PatchDynamicPins(const nodegraph::DynamicPinsInput& input,
     return Result<void>::Success();
 }
 
-Guid CatalogPropertiesStruct(const SoundDocumentNodeType& type) noexcept {
-    if (type.properties == SoundDocumentProperties::Delay) {
-        return GeneratedType<SoundDelayProperties>::Id();
-    }
-
-    if (type.properties == SoundDocumentProperties::ArrayRandom) {
-        return GeneratedType<SoundArrayRandomProperties>::Id();
-    }
-
-    if (type.properties == SoundDocumentProperties::SuperOscillator) {
-        return GeneratedType<SoundSuperOscillatorProperties>::Id();
-    }
-
-    if (type.properties == SoundDocumentProperties::StereoDelay) {
-        return GeneratedType<SoundStereoDelayProperties>::Id();
-    }
-
-    if (type.properties == SoundDocumentProperties::GrainDelay) {
-        return GeneratedType<SoundGrainDelayProperties>::Id();
-    }
-
-    if (type.properties == SoundDocumentProperties::Transmit) {
-        return GeneratedType<SoundTransmitProperties>::Id();
-    }
-
-    if (type.properties == SoundDocumentProperties::Modulator) {
-        return GeneratedType<SoundModulatorProperties>::Id();
-    }
-
-    if (type.properties == SoundDocumentProperties::MixModulators) {
-        return GeneratedType<SoundMixModulatorsProperties>::Id();
-    }
-
-    if (type.properties == SoundDocumentProperties::SignalBus) {
-        return GeneratedType<SoundSignalBusProperties>::Id();
-    }
-
-    if (type.properties == SoundDocumentProperties::BeatClock) {
-        return GeneratedType<SoundBeatClockProperties>::Id();
-    }
-
-    switch (type.role) {
-    case SoundDocumentRole::Patch:
-        return GeneratedType<SoundPatchProperties>::Id();
-    case SoundDocumentRole::Constant:
-        return GeneratedType<SoundConstantProperties>::Id();
-    case SoundDocumentRole::Input:
-        return GeneratedType<SoundGraphInputProperties>::Id();
-    case SoundDocumentRole::ValueOutput:
-        return GeneratedType<SoundGraphOutputProperties>::Id();
-    case SoundDocumentRole::VariableGet:
-    case SoundDocumentRole::VariableSet:
-    case SoundDocumentRole::VariableGetDelayed:
-        return GeneratedType<SoundVariableProperties>::Id();
-    default:
-        return Guid{};
-    }
-}
-
 } // namespace
 
 SoundGraphCatalog::SoundGraphCatalog(Allocator& allocator) noexcept
@@ -294,7 +237,8 @@ Result<void> SoundGraphCatalog::RegisterTypes(nodegraph::NodeTypeRegistry& regis
         nodegraph::NodeTypeDescriptor descriptor;
         descriptor.type = name.Value();
         descriptor.schemaVersion = SoundDocumentNodeVersion;
-        descriptor.propertiesStruct = CatalogPropertiesStruct(type);
+        const TypeSchema* properties = SoundPropertiesSchema(type);
+        descriptor.propertiesStruct = properties != nullptr ? properties->id : Guid{};
         descriptor.staticPins = pins.View();
         descriptor.menu.displayName = type.displayName;
         descriptor.menu.category = type.category;
@@ -379,6 +323,16 @@ const SoundDocumentNodeType* SoundGraphCatalog::Find(Name type) const noexcept {
     }
 
     return nullptr;
+}
+
+Result<Name> SoundGraphCatalog::FindName(const SoundDocumentNodeType& type) const noexcept {
+    for (const Entry& entry : entries_) {
+        if (entry.document == &type) {
+            return Result<Name>::Success(entry.type);
+        }
+    }
+
+    return Result<Name>::Failure(ErrorCode::NotFound);
 }
 
 Name SoundGraphCatalog::ConvertType(SoundPinType from, SoundPinType to) const noexcept {

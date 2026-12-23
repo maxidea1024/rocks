@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Delegate.h>
+#include <Localization/Text.h>
 
 namespace rocks::ui {
 
@@ -12,6 +13,8 @@ struct CommandDelegates {
     Delegate<bool()> canExecute{};
     Delegate<bool()> isChecked{};
     Delegate<bool()> isVisible{};
+    // 지금 툴팁 글이다(CommandList::Describe — 빈 Text면 명령 설명).
+    Delegate<Text()> describe{};
 };
 
 } // namespace rocks::ui

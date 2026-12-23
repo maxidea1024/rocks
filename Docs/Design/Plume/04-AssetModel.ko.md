@@ -67,7 +67,7 @@
 | `allocation`·`preAllocationCount` | `AllocationMode`·`PreAllocationCount` | `AutomaticEstimate`·`ManualEstimate`·`FixedCount` |
 | `maxGpuSpawnPerFrame` | `MaxGPUParticlesSpawnPerFrame` | GPU 생성 상한 |
 | `emitterSpawn`·`emitterUpdate`·`particleSpawn`·`particleUpdate` | 4개 script props | 단계 스크립트 |
-| `eventHandlers` | `EventHandlerScriptProps` | `{script, mode, spawnNumber, maxEventsPerFrame, sourceEmitterId, sourceEventName, randomSpawnNumber, minSpawnNumber, updateAttributeInitialValues}` |
+| `eventHandlers` | `PlumeEventHandler` | `{id, mode, spawnNumber, maxEventsPerFrame, sourceEmitterId, sourceEventName, randomSpawnNumber, minSpawnNumber, updateInitialValues}` — 처리기 스크립트는 이미터 그래프의 `ParticleEvent` 출력(`stageId` = `id`, 8.21.2절) |
 | `simStages`·`simStageLoops` | `SimulationStages`·`SimStageExecutionLoops` | 8.8절 |
 | `renderers` | `RendererProperties` | 10장 |
 | `rendererBindings` | `RendererBindings` | 렌더러가 읽는 매개변수 |

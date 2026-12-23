@@ -239,36 +239,17 @@ int CompareGraphActions(const GraphActionEntry& left, const GraphActionEntry& ri
     return 0;
 }
 
-// 끈 핀 노드의 배치 x다(배치가 없으면 빈 값).
-Optional<float> FromNodeX(const GraphMenuQuery& query, Guid node) noexcept {
-    if (query.layout == nullptr) {
-        return {};
-    }
-
-    for (const GraphLayout& graph : query.layout->graphs) {
-        if (graph.graph != query.graph) {
-            continue;
-        }
-
-        for (const NodeLayout& layout : graph.nodes) {
-            if (layout.node == node) {
-                return layout.position.x;
-            }
-        }
-    }
-
-    return {};
-}
-
 // 새 노드 자리다(UE FEdGraphSchemaAction_NewNode::CreateNode — 입력 핀에서 끌었으면 밀기, 격자
 // 맞춤).
 Vec2 NewNodePosition(const GraphMenuQuery& query) noexcept {
     Vec2 position = query.position;
     if (!query.fromPins.IsEmpty() && query.fromPins[0].direction == PinDirection::Input) {
-        if (const Optional<float> x = FromNodeX(query, query.fromPins[0].pin.node); x) {
-            if (math::Abs(*x - position.x) < GraphActionPushDistance) {
-                position.x = *x - GraphActionPushDistance;
-            }
+        const NodeLayout* from =
+            query.layout != nullptr
+                ? FindNodeLayout(*query.layout, query.graph, query.fromPins[0].pin.node)
+                : nullptr;
+        if (from != nullptr && math::Abs(from->position.x - position.x) < GraphActionPushDistance) {
+            position.x = from->position.x - GraphActionPushDistance;
         }
     }
 
@@ -398,6 +379,56 @@ Result<bool> AutowirePin(const GraphReadView& view, const Graph& graph, const Gr
     return Result<bool>::Success(false);
 }
 
+// 새 노드를 query의 자리에 더하고 끈 핀에 잇는다. displayName은 로그에 쓴다.
+Result<void> AddNewNode(const GraphMenuQuery& query, const Graph& graph, const GraphNode& node,
+                        StringView displayName, Allocator& scratch,
+                        GraphCommandList& out) noexcept {
+    const GraphReadView& view = *query.view;
+    NodeLayout layout(scratch);
+    layout.node = node.id;
+    layout.position = NewNodePosition(query);
+    if (auto added = out.AddNode(query.graph, node, layout); !added) {
+        return added;
+    }
+
+    if (query.fromPins.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    PinList pins(scratch);
+    if (auto collected = view.CollectPins(graph, node, pins); !collected) {
+        if (collected.Error() != ErrorCode::NotFound) {
+            return collected;
+        }
+
+        // 핀 목록을 모르는 종류는 잇지 않고 노드만 더한다(mutator가 같은 핀 규칙으로 다시 본다).
+        Log::Warning(LogNodeGraphTools,
+                     "The new node '{Name}' is added without wires because its pins could not be "
+                     "listed ({Error})",
+                     displayName, ErrorCodeName(collected.Error()));
+        return Result<void>::Success();
+    }
+
+    Array<Name> used(scratch);
+    for (usize index = 0; index < query.fromPins.Size(); ++index) {
+        auto wired =
+            AutowirePin(view, graph, query.fromPins[index], node, pins, scratch, used, out);
+        if (!wired) {
+            return Result<void>::Failure(wired.Error());
+        }
+
+        if (!wired.Value()) {
+            Log::Info(
+                LogNodeGraphTools,
+                "The new node '{Name}' is added without a wire to dragged pin {Index}: no pin "
+                "on it accepts the connection",
+                displayName, index);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 void SortGraphActions(Span<GraphActionEntry> entries) noexcept {
@@ -522,48 +553,52 @@ Result<void> BuildGraphActionCommands(const GraphMenuQuery& query, const GraphAc
         return filled;
     }
 
-    NodeLayout layout(scratch);
-    layout.node = node.id;
-    layout.position = NewNodePosition(query);
-    if (auto added = out.AddNode(query.graph, node, layout); !added) {
-        return added;
-    }
+    return AddNewNode(query, *graph, node, entry.displayName, scratch, out);
+}
 
-    if (query.fromPins.IsEmpty()) {
-        return Result<void>::Success();
-    }
-
-    PinList pins(scratch);
-    if (auto collected = view.CollectPins(*graph, node, pins); !collected) {
-        if (collected.Error() != ErrorCode::NotFound) {
-            return collected;
-        }
-
-        // 핀 목록을 모르는 종류는 잇지 않고 노드만 더한다(mutator가 같은 핀 규칙으로 다시 본다).
-        Log::Warning(LogNodeGraphTools,
-                     "The node menu adds '{Name}' without wires because its pins could not be "
-                     "listed ({Error})",
-                     entry.displayName, ErrorCodeName(collected.Error()));
-        return Result<void>::Success();
-    }
-
-    Array<Name> used(scratch);
-    for (usize index = 0; index < query.fromPins.Size(); ++index) {
-        auto wired =
-            AutowirePin(view, *graph, query.fromPins[index], node, pins, scratch, used, out);
-        if (!wired) {
-            return Result<void>::Failure(wired.Error());
-        }
-
-        if (!wired.Value()) {
-            Log::Info(LogNodeGraphTools,
-                      "The node menu adds '{Name}' without a wire to dragged pin {Index}: no pin "
-                      "on it accepts the connection",
-                      entry.displayName, index);
+const NodeLayout* FindNodeLayout(const GraphDocumentLayout& layout, Guid graph,
+                                 Guid node) noexcept {
+    for (const GraphLayout& each : layout.graphs) {
+        for (usize at = 0; each.graph == graph && at < each.nodes.Size(); ++at) {
+            if (each.nodes[at].node == node) {
+                return &each.nodes[at];
+            }
         }
     }
 
-    return Result<void>::Success();
+    return nullptr;
+}
+
+Result<Guid> BuildPlaceNodeCommands(const GraphMenuQuery& query, Name type,
+                                    Span<const uint8> properties, GraphIdSource& ids,
+                                    Allocator& scratch, GraphCommandList& out) noexcept {
+    const Graph* graph = query.view != nullptr ? query.view->FindGraph(query.graph) : nullptr;
+    if (graph == nullptr) {
+        return Result<Guid>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const RegisteredNodeType* registered =
+        query.view->Registry().FindNodeType(query.view->Document().domain, type);
+    if (registered == nullptr) {
+        return Result<Guid>::Failure(ErrorCode::NotFound);
+    }
+
+    auto id = ids.Next();
+    if (!id) {
+        return id;
+    }
+
+    GraphNode node(scratch);
+    node.id = id.Value();
+    node.type = registered->descriptor.type;
+    node.typeSchemaVersion = registered->descriptor.schemaVersion;
+    if (auto copied = node.properties.bytes.TryAppend(properties); !copied) {
+        return Result<Guid>::Failure(copied.Error());
+    }
+
+    auto added =
+        AddNewNode(query, *graph, node, registered->descriptor.menu.displayName, scratch, out);
+    return added ? Result<Guid>::Success(id.Value()) : Result<Guid>::Failure(added.Error());
 }
 
 } // namespace rocks::nodegraph

@@ -250,6 +250,10 @@ struct SwapChainRecord {
     // Y를 뒤집어 창에 blit한다.
     GLuint texture = 0;
     GLuint framebuffer = 0;
+    // SwapChainEncoding::Raw 패스를 그리는 같은 크기 RGBA8 텍스처와 framebuffer다(rawByCopy_인
+    // 장치에서 처음 쓸 때 만든다. 기록이 끝나면 byte를 texture로 옮긴다).
+    GLuint rawTexture = 0;
+    GLuint rawFramebuffer = 0;
     uint32 width = 0;
     uint32 height = 0;
     bool vsync = true;
@@ -531,6 +535,15 @@ private:
 
     // 스왑체인의 offscreen 색 텍스처를 width × height로 (다시) 만든다.
     bool CreateBackBuffer(SwapChainRecord& record, uint32 width, uint32 height) noexcept;
+    // Raw 패스용 RGBA8 텍스처를 만든다(이미 있으면 그대로).
+    bool CreateRawBackBuffer(SwapChainRecord& record) noexcept;
+    // Raw 패스용 텍스처를 회수 대기로 넘긴다(없으면 아무 일도 하지 않는다).
+    void RetireRawBackBuffer(SwapChainRecord& record) noexcept;
+    // 스왑체인 크기의 두 텍스처 사이에 byte를 그대로 옮긴다(RGBA8·SRGB8_ALPHA8은 같은 크기
+    // 부류다).
+    void CopyBackBufferBytes(const SwapChainRecord& record, GLuint from, GLuint to) noexcept;
+    // 스왑체인 Raw 기록을 닫는다: 쓰기 스위치를 되돌리거나 RGBA8 텍스처를 백버퍼로 옮긴다.
+    void EndRawSwapChainPass() noexcept;
 
     // 색 attachment 하나의 framebuffer를 만든다. 완전하지 않으면 0이다.
     GLuint CreateColorFramebuffer(GLuint texture, GLenum target = GL_TEXTURE_2D) noexcept;
@@ -673,6 +686,8 @@ private:
         PixelFormat format = PixelFormat::Unknown;
         TextureHandle texture;
         SwapChainHandle swapChain;
+        // 스왑체인 패스의 encoding이 Raw다.
+        bool raw = false;
         // BeginPass의 attachment들이다(GX4). 색 1개·깊이 없음이면 텍스처의 framebuffer, 아니면
         // 장치의 패스 framebuffer(passFramebuffer_)에 붙인다.
         uint32 colorCount = 0;
@@ -766,6 +781,9 @@ private:
     // present·패스 복사 blit에서 sRGB 쓰기 스위치를 끄고 byte를 그대로 옮기는지다(PlatformInfo::
     // rawSrgbBlit이고 스위치가 있을 때).
     bool rawSrgbBlit_ = false;
+    // Raw 스왑체인 패스를 RGBA8 텍스처와 byte 복사로 그리는지다(sRGB 쓰기 스위치가 없거나
+    // OpenGLDeviceOptions::copyRawSwapChain).
+    bool rawByCopy_ = false;
     // 이미 로그로 남긴 검증 메시지 ID다(ID마다 한 번).
     GLuint loggedValidationIds_[MaxLoggedValidationIds] = {};
     uint32 loggedValidationCount_ = 0;

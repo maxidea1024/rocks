@@ -166,9 +166,13 @@ TEST(BakeResultFile_RoundTripAndDamage) {
     result.unitCount = 12;
     ContentHash hashes[2];
     hashes[1].bytes[0] = 1;
-    result.checksum = HashBakeUnits(Span<const ContentHash>(hashes, 2));
-    const BakeSampleTotals totals{100, 3, 8};
-    REQUIRE(result.allocations.TryPushBack(totals));
+    const Span<const ContentHash> all(hashes, 2);
+    result.checksum = HashBakeResult(all.Slice(0, 1), all.Slice(1, 1));
+    result.backend = BakeBackendKind::Gpu;
+    result.backendVersion = 41;
+    REQUIRE(result.denoiser.TryAssign("firefly 1"));
+    const BakeAllocationResult allocation{BakeSampleTotals{100, 3, 8}, 25, 2};
+    REQUIRE(result.allocations.TryPushBack(allocation));
     Array<uint8> bytes(allocator);
     REQUIRE(WriteBakeResultFile(result, bytes));
 
@@ -178,7 +182,10 @@ TEST(BakeResultFile_RoundTripAndDamage) {
     CHECK(read.Value().unitCount == result.unitCount);
     CHECK(read.Value().checksum == result.checksum);
     REQUIRE(read.Value().allocations.Size() == 1);
-    CHECK(read.Value().allocations[0] == totals);
+    CHECK(read.Value().allocations[0] == allocation);
+    CHECK(read.Value().backend == BakeBackendKind::Gpu);
+    CHECK(read.Value().backendVersion == 41);
+    CHECK(read.Value().denoiser.View() == "firefly 1");
 
     for (usize index = 0; index < bytes.Size(); ++index) {
         bytes[index] ^= 0x01;
@@ -186,9 +193,19 @@ TEST(BakeResultFile_RoundTripAndDamage) {
         bytes[index] ^= 0x01;
     }
 
-    // 단위의 순서가 바뀌면 checksum이 다르다.
+    // 순서가 바뀌거나 단위와 할당의 경계가 다르면 checksum이 다르다.
     const ContentHash swapped[] = {hashes[1], hashes[0]};
-    CHECK(HashBakeUnits(Span<const ContentHash>(swapped, 2)) != result.checksum);
+    CHECK(HashBakeResult(Span<const ContentHash>(swapped, 1),
+                         Span<const ContentHash>(swapped + 1, 1)) != result.checksum);
+    CHECK(HashBakeResult(all, {}) != result.checksum);
+    CHECK(HashBakeResult({}, all) != result.checksum);
+    CHECK(HashBakeUnits(Span<const ContentHash>(swapped, 2)) != HashBakeUnits(all));
+
+    // 신원이 너무 길면 쓰지 않는다.
+    char longName[BakeMaxDenoiserIdentityBytes + 1];
+    platform::MemorySet(longName, 'x', sizeof(longName));
+    REQUIRE(result.denoiser.TryAssign(StringView(longName, sizeof(longName))));
+    CHECK(WriteBakeResultFile(result, bytes).Error() == ErrorCode::CapacityExceeded);
 }
 
 TEST(BakeDiagnosticFile_RoundTrip) {
@@ -242,18 +259,18 @@ TEST(BakeWorkerFiles_UnitNames) {
     auto name = BakeUnitFileName(0x12ab, allocator);
     REQUIRE(name);
     CHECK(name.Value().View() == "000012ab.rigu");
-    const BakeUnitFileMatch match = MatchBakeUnitFileName(name.Value().View());
-    CHECK(match.isUnitFile);
+    const BakeNumberedFileMatch match = MatchBakeUnitFileName(name.Value().View());
+    CHECK(match.isMatch);
     CHECK(!match.isTemporary);
-    CHECK(match.unit == 0x12ab);
+    CHECK(match.number == 0x12ab);
 
-    const BakeUnitFileMatch temporary = MatchBakeUnitFileName("ffffffff.rigu.1234.tmp");
-    CHECK(temporary.isUnitFile);
+    const BakeNumberedFileMatch temporary = MatchBakeUnitFileName("ffffffff.rigu.1234.tmp");
+    CHECK(temporary.isMatch);
     CHECK(temporary.isTemporary);
     const StringView others[] = {
         "", "notes.txt", "12ab.rigu", "000012AB.rigu", "000012ab.rigu2", "000012ab.rigu.bak"};
     for (const StringView other : others) {
-        CHECK(!MatchBakeUnitFileName(other).isUnitFile);
+        CHECK(!MatchBakeUnitFileName(other).isMatch);
     }
 
     CHECK(IsBakeOutputTemporary("result.rigr.1234.tmp"));

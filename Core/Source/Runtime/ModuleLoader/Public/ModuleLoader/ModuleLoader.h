@@ -39,7 +39,7 @@ enum class ModuleState : uint8 {
 
 // 동시에 붙일 수 있는 타입 등록기의 최대 수다(동시에 사는 Engine마다 하나 —
 // Docs/Design/ModuleLoader 3.11절).
-inline constexpr usize MaxTypeRegistrars = 4;
+inline constexpr usize MaxTypeRegistrars = 8;
 
 // 모듈의 종료 시점을 정하는 묶음이다(3.3절). 안쪽 묶음일수록 값이 크다.
 enum class ModuleGroup : uint8 {
@@ -61,8 +61,9 @@ enum class ModuleChange : uint8 {
 const char* ModuleStateName(ModuleState state) noexcept;
 const char* ModuleGroupName(ModuleGroup group) noexcept;
 
-// 단계가 속한 묶음이다(3.3절 표). EarliestPossible은 Process, PostConfigInit은 Host, PreDefault부터
-// PostEngineInit까지는 Engine이다. None은 묶음이 없으므로 쓰지 않는다(Process를 돌려준다).
+// 단계가 속한 묶음이다(3.3절 테이블). EarliestPossible은 Process, PostConfigInit은 Host,
+// PreDefault부터 PostEngineInit까지는 Engine이다. None은 묶음이 없으므로 쓰지 않는다(Process를
+// 돌려준다).
 constexpr ModuleGroup LoadingPhaseGroup(LoadingPhase phase) noexcept {
     switch (phase) {
     case LoadingPhase::EarliestPossible:
@@ -98,8 +99,8 @@ struct ModuleStartObserver {
     void* context = nullptr;
 };
 
-// 모듈 로더다(UE FModuleManager 대응, 3.4절). 빌드가 만든 모듈 표(Monolithic GeneratedModuleTable,
-// Modular 모듈 manifest — TryCreateFromManifest)로 모듈을
+// 모듈 로더다(UE FModuleManager 대응, 3.4절). 빌드가 만든 모듈 테이블(Monolithic
+// GeneratedModuleTable, Modular 모듈 manifest — TryCreateFromManifest)로 모듈을
 // 단계(StartPhase)나 이름(Load)으로 의존 순서대로 시작하고, 묶음마다 시작 역순으로 내린다.
 // 프로세스에 하나이고 Launch가 소유한다(MD4 — launch::ApplicationContext::Modules()). 전역 접근자는
 // 없다. 필요한 곳은 참조를 받는다.
@@ -147,11 +148,11 @@ class ROCKS_MODULELOADER_API ModuleLoader final {
 
 public:
     // table로 로더를 만든다. table의 행 배열과 진입 기술은 로더보다 오래 산다(생성 TU의 정적 상수).
-    // allocator는 모듈 기록·수명 객체·서비스 표·이벤트 구독 저장소에 쓰며 로더보다 오래 산다. 만든
-    // 스레드가 로더 스레드가 된다. 현재 묶음은 프로세스 묶음이다.
+    // allocator는 모듈 기록·수명 객체·서비스 테이블·이벤트 구독 저장소에 쓰며 로더보다 오래 산다.
+    // 만든 스레드가 로더 스레드가 된다. 현재 묶음은 프로세스 묶음이다.
     // 실패:
-    // - InvalidArgument: 표가 비었거나, 이름이 빈 값·식별자가 아니거나 겹치거나, 진입 함수가
-    //   null이거나, 의존이 표에 없거나 앞 행이 아니거나, 진입 기술의 entryVersion이
+    // - InvalidArgument: 테이블이 비었거나, 이름이 빈 값·식별자가 아니거나 겹치거나, 진입 함수가
+    //   null이거나, 의존이 테이블에 없거나 앞 행이 아니거나, 진입 기술의 entryVersion이
     //   ModuleEntryVersion이 아니거나 이름이 행 이름과 다르거나 create가 null이다.
     // - 할당 실패는 allocator의 오류다.
     static Result<UniquePtr<ModuleLoader>> TryCreate(Allocator& allocator,
@@ -160,10 +161,10 @@ public:
     // Modular 실행 파일의 로더를 모듈 manifest로 만든다(Docs/Design/ModuleLoader 3.5·3.13·
     // 3.14절). manifestPath(절대 경로, UTF-8)의 manifest를 엄격하게 해석하고, 모든 행(호스트 모듈
     // 포함)의 공유 라이브러리를 의존 순서로 적재해 export 진입점 RocksModuleEntry로 진입 기술을
-    // 얻은 뒤(Prepare) TryCreate와 같은 로더를 만든다. 로더가 manifest 표와 라이브러리를 소유하며,
-    // 로더 소멸이 모든 모듈을 내린 뒤 라이브러리를 적재 역순으로 닫는다. Launch의 Modular 진입이
-    // 부른다. 실패하면 report에 코드·실패 모듈·단계·문구를 채우고(호출자가 한 번 기록한다) 이미 연
-    // 라이브러리를 닫는다:
+    // 얻은 뒤(Prepare) TryCreate와 같은 로더를 만든다. 로더가 manifest 테이블과 라이브러리를
+    // 소유하며, 로더 소멸이 모든 모듈을 내린 뒤 라이브러리를 적재 역순으로 닫는다. Launch의 Modular
+    // 진입이 부른다. 실패하면 report에 코드·실패 모듈·단계·문구를 채우고(호출자가 한 번 기록한다)
+    // 이미 연 라이브러리를 닫는다:
     // - NotFound(manifest·모듈 파일이 없다) → ErrorCode::NotFound.
     // - Incompatible(manifest 경로가 절대 경로가 아님·읽기 실패·형식·키, 파일 크기, 진입 기술 대조)
     //   → InvalidArgument(할당 실패는 OutOfMemory).
@@ -182,26 +183,26 @@ public:
                                                                  ModuleLoadReport& report) noexcept;
 
     // 프로젝트 manifest(게임 Editor 빌드가 쓴 게임 모듈 행 — Docs/Design/RocksStrata 30.4절 2)를
-    // 이 로더 표 뒤에 붙인다. manifestPath(절대 경로, UTF-8)를 TryCreateFromManifest와 같은 규칙으로
-    // 해석하되 프로젝트 manifest 규칙을 더한다: 최상위 키 targetPlugins를 더한 일곱, 머리
+    // 이 로더 테이블 뒤에 붙인다. manifestPath(절대 경로, UTF-8)를 TryCreateFromManifest와 같은
+    // 규칙으로 해석하되 프로젝트 manifest 규칙을 더한다: 최상위 키 targetPlugins를 더한 일곱, 머리
     // 값(buildId·engineVersion·toolchainFingerprint)이 실행 파일 manifest와 같음, plugins 항목은
     // { name, manifest, root }(root "Engine"은 실행 파일 manifest가 같은 이름·경로로 이미 실은 엔진
     // 플러그인 — 읽지 않음, "Project"는 프로젝트 manifest 폴더의 부모 + "Plugins/…"의 플러그인
     // manifest — 그 행도 붙인다), 호스트 행 없음, 모든 order가 기존 최대 order보다 큼, 이름이 기존
     // 행과 겹치지 않음, 의존은 기존 행이나 앞선 붙인 행. 그다음 붙인 행만 Prepare(OS 적재·진입
-    // 기술)하고 표를 기존 행 + 붙인 행으로
+    // 기술)하고 테이블을 기존 행 + 붙인 행으로
     // 바꾼다. 이후 StartPhase·Load·Table·EntryAt이 붙인 행을 포함한다.
     //
     // check가 있으면 해석 뒤·라이브러리를 열기 전에 manifest의 plugins 이름과 targetPlugins를 넘겨
     // 대조한다(Docs/Design/RocksStrata 30.4절 5 ST7b2d — 로더는 플러그인 기술자를 모른다). check는
     // 이 호출 동안 살아 있어야 한다.
     //
-    // 전부 또는 아무것도: 실패하면 붙이며 연 라이브러리를 닫고 표는 붙이기 전 그대로다(호출자는
+    // 전부 또는 아무것도: 실패하면 붙이며 연 라이브러리를 닫고 테이블은 붙이기 전 그대로다(호출자는
     // 엔진 전용으로 계속할 수 있다). report 코드:
     // - WrongThread: 로더 스레드가 아니다.
-    // - NotSupported: manifest로 만든 로더가 아니다(정적 표 로더·Monolithic).
-    // - InvalidState: 이미 붙였거나, 시작했던 모듈·발급한 lease가 있거나, 단계를 돌았다(표를 바꾸면
-    //   기록 주소가 바뀐다 — Launch가 부트 단계 전에 부른다).
+    // - NotSupported: manifest로 만든 로더가 아니다(정적 테이블 로더·Monolithic).
+    // - InvalidState: 이미 붙였거나, 시작했던 모듈·발급한 lease가 있거나, 단계를 돌았다(테이블을
+    //   바꾸면 기록 주소가 바뀐다 — Launch가 부트 단계 전에 부른다).
     // - Incompatible·단계 "Plugins": check가 거부했다(문구는 check의 까닭).
     // - NotFound·Incompatible·OsLoadFailed·EntryMissing: TryCreateFromManifest와 같다.
     //
@@ -214,7 +215,7 @@ public:
     bool TryAttachManifest(StringView manifestPath, ModuleLoadReport& report,
                            ProjectManifestPluginCheck* check = nullptr) noexcept;
 
-    // 붙인 프로젝트 manifest의 행 수다(TryAttachManifest가 성공하기 전에는 0). 붙인 행은 표의
+    // 붙인 프로젝트 manifest의 행 수다(TryAttachManifest가 성공하기 전에는 0). 붙인 행은 테이블의
     // [ModuleCount() - AttachedModuleCount(), ModuleCount())다.
     usize AttachedModuleCount() const noexcept;
 
@@ -238,9 +239,9 @@ public:
     ModuleLoader(const ModuleLoader&) = delete;
     ModuleLoader& operator=(const ModuleLoader&) = delete;
 
-    // name 모듈을 시작한다. 표의 의존을 먼저 의존 순서로 시작하고(MD7), 이미 시작해 있으면 할 일
-    // 없이 성공이다. Failed·Stopped 모듈은 처음부터 다시 시도한다. 실패 report(3.4절 코드표):
-    // NotFound(표에 없음), StartupFailed(이 모듈의 생성·Startup 실패, error에 모듈 오류),
+    // name 모듈을 시작한다. 테이블의 의존을 먼저 의존 순서로 시작하고(MD7), 이미 시작해 있으면 할
+    // 일 없이 성공이다. Failed·Stopped 모듈은 처음부터 다시 시도한다. 실패 report(3.4절 코드표):
+    // NotFound(테이블에 없음), StartupFailed(이 모듈의 생성·Startup 실패, error에 모듈 오류),
     // DependencyFailed(의존 실패, failed에 처음 실패한 모듈), Cycle(시작 중인 모듈 재적재),
     // WrongThread, ShuttingDown. 실패해도 이미 시작한 의존 모듈은 내리지 않는다 — 호출자가 시작을
     // 중단하고 ShutdownGroup으로 정리한다(3.3절).
@@ -248,7 +249,7 @@ public:
     ModuleLoadReport Load(StringView name) noexcept;
 
     // 아직 돌지 않은 단계부터 phase까지 차례로 돈다(3.3·3.11절, MD6). 단계마다 현재 묶음을 그
-    // 단계의 묶음(LoadingPhaseGroup)으로 바꾸고, 표 순서(의존 순서)로 그 단계 값을 가진 행
+    // 단계의 묶음(LoadingPhaseGroup)으로 바꾸고, 테이블 순서(의존 순서)로 그 단계 값을 가진 행
     // 가운데 요청 시 적재 행(onRequest)이 아닌 행을 Load처럼 시작한다. 이미 시작한 모듈은 할 일이
     // 없다.
     // - 이미 돈 단계를 다시 부르면 할 일 없이 성공이다(UE와 같다).
@@ -316,15 +317,15 @@ public:
     // 사용자(StartEngineGroup)가 남아 있으면 Fatal이다.
     void ShutdownGroup(ModuleGroup group) noexcept;
 
-    // name 모듈이 Started인지다. 표에 없으면 false다.
+    // name 모듈이 Started인지다. 테이블에 없으면 false다.
     bool IsStarted(StringView name) const noexcept;
 
-    // name 모듈의 상태다. 표에 없으면 빈 값이다. 다른 스레드에서는 읽는 순간의 값이다.
+    // name 모듈의 상태다. 테이블에 없으면 빈 값이다. 다른 스레드에서는 읽는 순간의 값이다.
     Optional<ModuleState> State(StringView name) const noexcept;
 
     // name 모듈의 수명 객체다. Started 모듈만 돌려주고, 로더 스레드에서는 Startup 중(Starting)인
     // 모듈도 돌려준다(UE GetModule 규칙). 묶음 종료 중에는 자기 Shutdown이 시작된 모듈부터
-    // null이다. 그 밖과 표에 없는 이름은 null이다.
+    // null이다. 그 밖과 테이블에 없는 이름은 null이다.
     ModuleImplementation* Find(StringView name) const noexcept;
 
     // Find의 형식 있는 판이다. 검사 없이 static_cast한다(UE GetModuleChecked<T>). T는 그 모듈의
@@ -334,25 +335,25 @@ public:
         return static_cast<T*>(Find(name));
     }
 
-    // name 모듈에 발급한 lease 중 살아 있는 수다(3.6절 MD16, 진단용). 표에 없으면 0이다.
+    // name 모듈에 발급한 lease 중 살아 있는 수다(3.6절 MD16, 진단용). 테이블에 없으면 0이다.
     usize LeaseCount(StringView name) const noexcept;
 
-    // 표의 모듈 수다.
+    // 테이블의 모듈 수다.
     usize ModuleCount() const noexcept;
 
     // manifest 로더의 호스트 모듈(manifest 행 host — 실행 파일 모듈) 공유 라이브러리에서 C 기호
     // symbol을 찾는다(3.14절 — Launch가 앱 기술 RocksApplicationDescription을 찾는다). 찾으면
     // true와 주소를 돌려주고, 주소는 lease가 살아 있는 동안 유효하다. 호출자는 로더를 파괴하기 전에
-    // lease를 놓는다(남으면 라이브러리를 닫지 못한다). 정적 표 로더이거나 호스트 행이 없거나 기호가
-    // 없으면 false다.
+    // lease를 놓는다(남으면 라이브러리를 닫지 못한다). 정적 테이블 로더이거나 호스트 행이 없거나
+    // 기호가 없으면 false다.
     bool FindHostSymbol(const char* symbol, void*& address,
                         platform::DynamicLibraryLease& lease) const noexcept;
 
-    // 표 index번째 행의 진입 기술이다(정적 표는 행의 entry가 돌려준 것, manifest 로더는 Prepare가
-    // 얻은 것). index가 ModuleCount() 이상이면 Fatal이다.
+    // 테이블 index번째 행의 진입 기술이다(정적 테이블은 행의 entry가 돌려준 것, manifest 로더는
+    // Prepare가 얻은 것). index가 ModuleCount() 이상이면 Fatal이다.
     const ModuleEntry& EntryAt(usize index) const noexcept;
 
-    // 생성 때 받은 모듈 표다(의존 순서). 설정 등록(HostSettings, 3.10절)이 모든 모듈의
+    // 생성 때 받은 모듈 테이블이다(의존 순서). 설정 등록(HostSettings, 3.10절)이 모든 모듈의
     // registerSettings를 이 순서로 부른다. manifest로 만든 로더(TryCreateFromManifest)의 행은 entry
     // 칸이 null이다 — 진입 기술은 EntryAt으로 읽는다.
     ModuleTable Table() const noexcept {
@@ -360,13 +361,13 @@ public:
     }
 
     // name 모듈의 코드 수명 토큰을 하나 더 발급한다(3.6절 MD16). 모듈 코드·데이터를 가리키는 등록을
-    // 잡는 쪽(설정 문맥 등)이 쓴다. 어느 스레드에서든 부를 수 있다. 표에 없으면 NotFound다. 로더가
-    // 파괴되기 전에 놓아야 한다.
+    // 잡는 쪽(설정 문맥 등)이 쓴다. 어느 스레드에서든 부를 수 있다. 테이블에 없으면 NotFound다.
+    // 로더가 파괴되기 전에 놓아야 한다.
     Result<ModuleLease> AcquireLease(StringView name) noexcept;
 
     // lease가 남은 모듈의 이름을 names에 앞에서부터 담고(넘치면 버린다) 그런 모듈의 수를 돌려준다
     // (3.10절 남은 lease 진단). 종료 뒤 0이 아니면 모듈 코드를 가리키는 등록이 남았다는 뜻이다.
-    // 이름은 정적 수명이다(모듈 표).
+    // 이름은 정적 수명이다(모듈 테이블).
     usize ModulesWithLeases(Span<StringView> names) const noexcept;
 
     // 타입 등록기를 붙이고 이미 시작한 모듈의 타입을 시작 순서로 그 등록기에 몰아서
@@ -389,7 +390,7 @@ public:
     // 지금 붙어 있는 타입 등록기 수다.
     usize TypeRegistrarCount() const noexcept;
 
-    // 호스트 서비스 표다(3.1절). 로더 스레드에서만 쓴다.
+    // 호스트 서비스 테이블이다(3.1절). 로더 스레드에서만 쓴다.
     HostServices& Services() noexcept {
         return services_;
     }
@@ -429,7 +430,8 @@ private:
 
     bool OnLoaderThread() const noexcept;
     usize IndexOf(StringView name) const noexcept;
-    // resolved가 비어 있지 않으면 행의 entry 칸 대신 그 진입 기술을 쓴다(manifest 표 — 같은 색인).
+    // resolved가 비어 있지 않으면 행의 entry 칸 대신 그 진입 기술을 쓴다(manifest 테이블 — 같은
+    // 색인).
     Result<void> Initialize(ModuleTable table,
                             Span<const ModuleEntry* const> resolved = {}) noexcept;
     bool StartRecord(usize index, ModuleLoadReport& report) noexcept;
@@ -448,13 +450,13 @@ private:
     void CheckRegistrarCall() const noexcept;
 
     Allocator* allocator_;
-    // manifest로 만든 로더의 표·라이브러리 저장소다(TryCreateFromManifest). 정적 표 로더는
+    // manifest로 만든 로더의 테이블·라이브러리 저장소다(TryCreateFromManifest). 정적 테이블 로더는
     // null이다. 소멸자가 모듈을 모두 내린 뒤에 놓는다.
     UniquePtr<detail::ModuleManifestData> manifest_;
     // 붙인 프로젝트 manifest의 행·라이브러리 저장소다(TryAttachManifest). 행 이름·의존이
     // manifest_를 가리키므로 manifest_보다 먼저 놓는다(소멸자가 순서를 지킨다).
     UniquePtr<detail::ModuleManifestData> attached_;
-    // 붙인 뒤의 표(기존 행 + 붙인 행)와 그 진입 기술이다. table_·기록이 이것을 가리킨다.
+    // 붙인 뒤의 테이블(기존 행 + 붙인 행)과 그 진입 기술이다. table_·기록이 이것을 가리킨다.
     Array<ModuleTableRow> combinedRows_;
     Array<const ModuleEntry*> combinedEntries_;
     HostServices services_;

@@ -32,7 +32,7 @@
 
 // ui-sample-content 명령 시험이다(UiToolkit 51.5절 "Sandbox HUD" —
 // Docs/Design/UiToolkit/51-Ut5Completion/51.05-Ug1Design.ko.md, 51.07-Ug3Design.ko.md "UG3c 구현
-// 세부" 8항 UG3c4b): 새 프로젝트에 견본 에셋(아이콘 그림 넷·점프 액션·HUD context·아이콘 자료 둘·
+// 세부" 8항 UG3c4b): 새 프로젝트에 견본 에셋(아이콘 그림 열·액션 셋·HUD context·아이콘 자료 둘·
 // HUD)을 쓰고 에셋마다 `<경로> <AssetId>` 줄을 낸다. 다시 열면 HUD 트리(Widget 종류·이름· slot
 // 배치·틀 색·진행 값·채움 색·화면 스택·동작 표시줄)가 메모리에서 BuildSandboxHud로 지은 것과 같고,
 // 입력·아이콘 자료가 서로 잇는다. 같은 경로에 다시 부르면 DuplicatePath 1이고 파일 byte가 그대로다.
@@ -58,8 +58,8 @@ constexpr usize HudBarCount = sizeof(HudBarNames) / sizeof(HudBarNames[0]);
 // HUD Widget 수다(canvas 하나, 화면 스택, 틀 둘, 막대 둘, 조준선 둘, 동작 표시줄).
 constexpr usize HudWidgetCount = 9;
 // 아이콘 자료의 항목 수다(키보드 그림 둘, 패드 그림 셋).
-constexpr usize SampleKeyboardIcons = 2;
-constexpr usize SampleGamepadIcons = 3;
+constexpr usize SampleKeyboardIcons = 5;
+constexpr usize SampleGamepadIcons = 5;
 // BuildSandboxHud의 진행 값이다(SandboxHud.cpp 상수 — setter가 값을 버리는 회귀를 잡는다).
 constexpr float HudHealthValue = 0.72f;
 constexpr float HudEnergyValue = 0.45f;
@@ -119,7 +119,7 @@ struct SampleRun {
     Captured captured;
 };
 
-// 성공 출력이다(쓰는 순서 — 그림 다섯, 액션 둘, context, 키보드·패드 자료, HUD).
+// 성공 출력이다(쓰는 순서 — 그림 열, 액션 셋, context, 키보드·패드 자료, HUD).
 bool ExpectedSampleLines(FixedStringBuilder& out) noexcept {
     for (const SandboxIconImage& image : SandboxIconImages()) {
         if (!out.TryAppendFormat("{} {}\n", image.path, image.id)) {
@@ -128,12 +128,12 @@ bool ExpectedSampleLines(FixedStringBuilder& out) noexcept {
     }
 
     return out
-        .TryAppendFormat("{} {}\n{} {}\n{} {}\n{} {}\n{} {}\n{} {}\n", SandboxJumpActionPath,
-                         SandboxJumpActionAssetId, SandboxPauseActionPath,
-                         SandboxPauseActionAssetId, SandboxHudContextPath, SandboxHudContextAssetId,
-                         SandboxKeyboardIconsPath, SandboxKeyboardIconsAssetId,
-                         SandboxGamepadIconsPath, SandboxGamepadIconsAssetId, SandboxHudPath,
-                         SandboxHudAssetId)
+        .TryAppendFormat(
+            "{} {}\n{} {}\n{} {}\n{} {}\n{} {}\n{} {}\n{} {}\n", SandboxJumpActionPath,
+            SandboxJumpActionAssetId, SandboxPauseActionPath, SandboxPauseActionAssetId,
+            SandboxInventoryActionPath, SandboxInventoryActionAssetId, SandboxHudContextPath,
+            SandboxHudContextAssetId, SandboxKeyboardIconsPath, SandboxKeyboardIconsAssetId,
+            SandboxGamepadIconsPath, SandboxGamepadIconsAssetId, SandboxHudPath, SandboxHudAssetId)
         .IsOk();
 }
 
@@ -151,8 +151,9 @@ struct HudFacts {
     WidgetProgressBarStyle styles[HudBarCount]{};
     // 막대가 제 틀의 내용인지다.
     bool barInFrame[HudBarCount]{};
-    // 화면 스택이 캔버스 첫 자식이고 캔버스 전체 칸인지다.
-    bool screensFirst = false;
+    // 캔버스 끝의 두 자식이 화면 스택, 동작 표시줄 순서인지다(화면이 HUD를 덮고 표시줄은 위에
+    // 남는다).
+    bool screensCoverHud = false;
     CanvasSlot screensSlot{};
     // 동작 표시줄 칸·가로 배치·단추 클래스다.
     CanvasSlot actionBarSlot{};
@@ -241,9 +242,17 @@ bool ReadHudFacts(ObjectRegistry& objects, ObjectHandle asset, HudFacts& out) no
         return false;
     }
 
-    auto first = canvas.Value().Get().Value()->GetChildAt(objects, 0);
-    out.screensFirst =
-        first && first.Value() == FindHudWidget(objects, tree, SandboxHudScreensName);
+    const AnchorCanvasWidget& panel = *canvas.Value().Get().Value();
+    const usize children = panel.ChildCount();
+    if (children < 2) {
+        return false;
+    }
+
+    auto under = panel.GetChildAt(objects, children - 2);
+    auto top = panel.GetChildAt(objects, children - 1);
+    out.screensCoverHud =
+        under && under.Value() == FindHudWidget(objects, tree, SandboxHudScreensName) && top &&
+        top.Value() == FindHudWidget(objects, tree, SandboxHudActionBarName);
     auto screensSlot =
         objects.Resolve<AnchorCanvasWidgetSlot>(access, screens.Value().Get().Value()->Slot());
     auto barSlot =
@@ -418,8 +427,8 @@ void CheckSavedHud(Allocator& allocator, SampleRun& run, StringView project) noe
         CHECK(expected.styles[index].fillImage.drawAs == WidgetBrushDrawType::Image);
     }
 
-    // 화면 스택은 맨 앞(맨 뒤에 그려짐)의 캔버스 전체 칸, 표시줄은 오른쪽 아래 내용 크기다.
-    CHECK(expected.screensFirst);
+    // 화면 스택은 HUD 위의 캔버스 전체 칸, 표시줄은 그 위 오른쪽 아래 내용 크기다.
+    CHECK(expected.screensCoverHud);
     CHECK(expected.screensSlot.anchorMin == Vec2(0, 0));
     CHECK(expected.screensSlot.anchorMax == Vec2(1, 1));
     CHECK(expected.screensSlot.offset == Vec4(0, 0, 0, 0));
@@ -457,7 +466,7 @@ void CheckSavedHud(Allocator& allocator, SampleRun& run, StringView project) noe
         CHECK(actual.barInFrame[index]);
     }
 
-    CHECK(actual.screensFirst);
+    CHECK(actual.screensCoverHud);
     CHECK(actual.screensSlot == expected.screensSlot);
     CHECK(actual.actionBarSlot == expected.actionBarSlot);
     CHECK(actual.actionBarHorizontal);
@@ -497,6 +506,7 @@ void CheckSavedSampleInputs(Allocator& allocator, SampleRun& run, CommandScene& 
 
     const ObjectHandle action = open(SandboxJumpActionAssetId);
     const ObjectHandle pauseAction = open(SandboxPauseActionAssetId);
+    const ObjectHandle inventoryAction = open(SandboxInventoryActionAssetId);
     const ObjectHandle context = open(SandboxHudContextAssetId);
     const ObjectHandle keyboard = open(SandboxKeyboardIconsAssetId);
     const ObjectHandle gamepad = open(SandboxGamepadIconsAssetId);
@@ -513,16 +523,23 @@ void CheckSavedSampleInputs(Allocator& allocator, SampleRun& run, CommandScene& 
         CHECK(pause.Value().Get().Value()->settings.description.SourcePattern() ==
               SandboxPauseDisplayName);
         CHECK(pause.Value().Get().Value()->EffectiveId() == SandboxPauseActionAssetId.value);
+        auto inventory = objects.Resolve<input::InputAction>(access, inventoryAction);
+        REQUIRE(inventory);
+        CHECK(inventory.Value().Get().Value()->settings.description.SourcePattern() ==
+              SandboxInventoryDisplayName);
+        CHECK(inventory.Value().Get().Value()->EffectiveId() ==
+              SandboxInventoryActionAssetId.value);
     }
 
     {
         auto hud = objects.Resolve<input::InputContext>(access, context);
         REQUIRE(hud);
         const input::InputContext& value = *hud.Value().Get().Value();
-        REQUIRE(value.actions.Size() == 2);
+        REQUIRE(value.actions.Size() == 3);
         CHECK(value.actions[0] == action);
         CHECK(value.actions[1] == pauseAction);
-        REQUIRE(value.data.bindings.Size() == 3);
+        CHECK(value.actions[2] == inventoryAction);
+        REQUIRE(value.data.bindings.Size() == 5);
         for (usize index = 0; index < 2; ++index) {
             CHECK(value.data.bindings[index].action == SandboxJumpActionAssetId.value);
             CHECK(value.data.bindings[index].key.View() == SandboxJumpKeys[index]);
@@ -530,6 +547,10 @@ void CheckSavedSampleInputs(Allocator& allocator, SampleRun& run, CommandScene& 
 
         CHECK(value.data.bindings[2].action == SandboxPauseActionAssetId.value);
         CHECK(value.data.bindings[2].key.View() == SandboxPauseKey);
+        for (usize index = 0; index < 2; ++index) {
+            CHECK(value.data.bindings[3 + index].action == SandboxInventoryActionAssetId.value);
+            CHECK(value.data.bindings[3 + index].key.View() == SandboxInventoryKeys[index]);
+        }
     }
 
     const ObjectHandle sets[] = {keyboard, gamepad};
@@ -576,7 +597,7 @@ TEST(UiSampleContent_WritesSandboxHud) {
     char project[512] = {};
     FixedStringBuilder projectOption{Span<char>(project)};
     REQUIRE(projectOption.TryAppendFormat("--project={}", scene.root.Root()));
-    char expected[1024] = {};
+    char expected[2048] = {};
     FixedStringBuilder line{Span<char>(expected)};
     REQUIRE(ExpectedSampleLines(line));
 
@@ -827,7 +848,7 @@ TEST(UiSampleContent_ReplaceOnEmptyProjectWrites) {
 
     const StringView replace[] = {projectOption.View(), "--replace"};
     CHECK(run.Call(replace) == 0);
-    char expected[1024] = {};
+    char expected[2048] = {};
     FixedStringBuilder line{Span<char>(expected)};
     REQUIRE(ExpectedSampleLines(line));
     CHECK(StringView(run.captured.out.View()) == line.View());

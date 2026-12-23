@@ -43,6 +43,8 @@ struct DrawCommand {
     // 머티리얼 명령이다(41.4절 b2 — 같은 머티리얼끼리만 묶는다. 파라미터는 머티리얼 id의 갱신이라
     // 키에 없다).
     SlotHandle material{};
+    // 머티리얼 결과를 부호화하지 않는다(PaintBox::noEncode — 값이 같은 명령끼리만 묶는다).
+    bool noEncode = false;
     PaintOperation operation = PaintOperation::Draw;
     Vec4 cornerRadius{};
     // 둥근 상자 명령이다(UW3a — 크기·반경·두께·외곽선 색이 같은 상자만 한 명령에 묶는다).

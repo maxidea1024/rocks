@@ -16,8 +16,11 @@ inline constexpr LogCategory LogSandboxScreen{"Sandbox.Screen"};
 // 장면 색·깊이 형식이다(18.5절 1항).
 constexpr graphics::PixelFormat SceneColorFormat = graphics::PixelFormat::RGBA16Float;
 constexpr graphics::PixelFormat SceneDepthFormat = graphics::PixelFormat::D32Float;
-// 스왑체인·capture 그리기 view 형식이다(스왑체인 계약 — 그리기 view sRGB).
+// 장면이 스왑체인에 그리는 view 형식이다(선형 값 — 장치가 부호화한다).
 constexpr graphics::PixelFormat OutputFormat = graphics::PixelFormat::RGBA8UnormSrgb;
+// UI가 스왑체인에 그리는 형식이자 capture 텍스처 형식이다. UI는 부호화된 값끼리 섞으므로(UE Slate —
+// UiToolkit 53.8절) 백버퍼를 byte 그대로 본다.
+constexpr graphics::PixelFormat UiOutputFormat = graphics::PixelFormat::RGBA8Unorm;
 constexpr usize OutputBytesPerPixel = 4;
 
 // 메시 파이프라인 번호다.
@@ -268,7 +271,7 @@ Result<void> ScreenRenderer::OnLaneStart(render::RenderLaneContext& context) noe
 
     // 자기 그래프에 UI pass를 더하므로 집합 판으로 열고 교체는 프레임 처음에 스스로
     // 받는다(UiToolkit 18.4절).
-    if (auto opened = ui_.Open(device, *resources_.Shaders(), OutputFormat); !opened) {
+    if (auto opened = ui_.Open(device, *resources_.Shaders(), UiOutputFormat); !opened) {
         // 파이프라인 생성 실패(셰이더 컴파일·link 로그)는 장치의 마지막 오류에 남는다.
         Log::Error(LogSandboxScreen, "The UI renderer could not be opened: {Error} ({Device})",
                    ErrorCodeName(opened.Error()), device.LastError());
@@ -458,11 +461,17 @@ bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::Re
     if (!capture.IsNull() && slot < captured_.Size()) {
         Array<uint8>& pixels = captured_[slot];
         const usize bytes = static_cast<usize>(width_) * height_ * OutputBytesPerPixel;
-        if (pixels.TryResize(bytes) && device.ReadPixels(capture, pixels.View())) {
+        Result<void> read = pixels.TryResize(bytes) ? device.ReadPixels(capture, pixels.View())
+                                                    : Result<void>::Failure(ErrorCode::OutOfMemory);
+        if (read) {
             captureWidth_ = width_;
             captureHeight_ = height_;
             capturedTerrainShadows_[slot] = terrainShadows;
             ++stats_.captures;
+        } else {
+            // 앞 프레임의 화면이 남아 있으면 그것이 capture로 저장되므로 실패를 드러낸다.
+            Log::Error(LogSandboxScreen, "The screen capture could not be read back: {Error}",
+                       ErrorCodeName(read.Error()));
         }
     }
 
@@ -676,7 +685,8 @@ graphics::TextureHandle ScreenRenderer::AddCapturePass(render::RenderFrameContex
     // 그래프에 선언하지 않는다(UiToolkit 18.4절 캡처 규칙 1) — 그래프가 볼 수 없는 부작용이다.
     const graphics::TextureHandle capture = texture.Value();
     render::GraphPassAccesses accesses(graph);
-    accesses.SwapChainTarget(swapChain, render::GraphLoadAction::Load);
+    accesses.SwapChainTarget(swapChain, render::GraphLoadAction::Load, {},
+                             graphics::SwapChainEncoding::Raw);
     auto added = graph.AddPass(ScreenCaptureName, render::GraphPassKind::Raster,
                                render::GraphPassFlags::HasSideEffects, accesses,
                                [capture](render::GraphPassContext& pass) noexcept {
@@ -768,7 +778,7 @@ void CreateCapture(render::RenderLaneContext& context, CaptureCreate& value) noe
     graphics::TextureDesc desc;
     desc.width = value.width;
     desc.height = value.height;
-    desc.format = OutputFormat;
+    desc.format = UiOutputFormat;
     desc.usage = graphics::TextureUsage::RenderTarget;
     auto created = context.Device().CreateTexture(desc, {});
     render::RenderNotice notice;

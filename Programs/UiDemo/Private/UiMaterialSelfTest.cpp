@@ -96,7 +96,13 @@ constexpr uint32 LogFlushTimeoutMilliseconds = 10000;
 constexpr LinearColor FallbackTint{0.0f, 1.0f, 0.0f, 1.0f};
 constexpr uint8 TintMinGreen = 250;
 constexpr uint8 TintMaxRedBlue = 5;
-// 기본 머티리얼 그림 가운데 픽셀이 바탕·그라디언트와 달라야 하는 RGB 차이 합 하한이다.
+// 엔진 기본 머티리얼(M_DefaultSurface)은 DefaultLit이고 emissive가 없어 UI에서 불투명한
+// 검정이다(UE도 UI 영역 기본이 WorldGridMaterial이고 Slate pass는 emissive만 쓴다 — 41.4절 결정 3).
+// 검은 바탕에서는 그리지 않은 것과 가릴 수 없어 이 판정은 자홍 바탕에 그린다.
+constexpr LinearColor DefaultMaterialClear{1.0f, 0.0f, 1.0f, 1.0f};
+constexpr uint8 DefaultMaterialPixel[] = {0, 0, 0, 255};
+constexpr int DefaultMaterialTolerance = 1;
+// 자기 머티리얼(그라디언트) 픽셀이 기본 머티리얼과 달라야 하는 RGB 차이 합 하한이다.
 constexpr int DefaultMinimumChange = 30;
 // 모양별 파이프라인 판정의 둥근 상자 반경(px)이다.
 constexpr float RoundedShapeRadius = 4.0f;
@@ -226,7 +232,8 @@ struct LaneDelta {
 // 선택 증가분을 delta에 둔다(보관 표면 pass 포함 — GalleryCapture와 같은 길).
 Result<void> RenderCapture(Allocator& allocator, UiRenderer& renderer,
                            const SharedPtr<Element>& root, uint32 width, uint32 height, float time,
-                           Array<uint8>& rgba, LaneDelta& delta) noexcept {
+                           Array<uint8>& rgba, LaneDelta& delta,
+                           LinearColor clear = MaterialClear) noexcept {
     const UiLaneRenderer::Stats before =
         LaneStatistics != nullptr ? LaneStatistics->Statistics() : UiLaneRenderer::Stats{};
     ManualClock clock;
@@ -268,8 +275,7 @@ Result<void> RenderCapture(Allocator& allocator, UiRenderer& renderer,
         return Result<void>::Failure(updated.Error());
     }
 
-    auto read =
-        DrawAndCapture(renderer, buffer, target.Value(), width, height, MaterialClear, batch, rgba);
+    auto read = DrawAndCapture(renderer, buffer, target.Value(), width, height, clear, batch, rgba);
     if (read && rgba.Size() != static_cast<usize>(width) * height * MaterialRgbaBytes) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
@@ -312,9 +318,10 @@ Result<void> RenderElement(Allocator& allocator, UiRenderer& renderer,
 
 // 머티리얼 명령 하나를 그려 lane 선택이 정확히 draws·tints개이고 기다림·건너뜀이 없는지 본다.
 bool RenderExpect(Allocator& allocator, UiRenderer& renderer, const SharedPtr<Element>& root,
-                  uint64 draws, uint64 tints, Array<uint8>& rgba) noexcept {
+                  uint64 draws, uint64 tints, Array<uint8>& rgba,
+                  LinearColor clear = MaterialClear) noexcept {
     LaneDelta delta;
-    if (!RenderCapture(allocator, renderer, root, BarWidth, BarHeight, 0, rgba, delta)) {
+    if (!RenderCapture(allocator, renderer, root, BarWidth, BarHeight, 0, rgba, delta, clear)) {
         return false;
     }
 
@@ -710,35 +717,45 @@ int VerifyFallbackChoices(Allocator& allocator, LaneUiRenderer& renderer,
     }
 
     // 손상·텍스처 실패 머티리얼은 기본 머티리얼로 그린다 — id를 직접 그린 것과 같은 픽셀이다.
-    // 기본 머티리얼 그림은 바탕(그리지 않음)과도, 손상 전 그라디언트(자기 머티리얼)와도 다르다.
+    // 기본 머티리얼 그림은 바탕을 덮은 불투명 검정이고, 손상 전 그라디언트(자기 머티리얼)와 다르다.
     Array<uint8> reference(allocator);
     Array<uint8> drawn(allocator);
     Array<uint8> own(allocator);
     auto ownBrush = materials.MakeBrush(gallery::GalleryMaterial::TimeGradient);
     auto ownImage = ownBrush ? MakeMaterialImage(allocator, ownBrush.Value())
                              : Result<SharedPtr<Image>>::Failure(ownBrush.Error());
-    if (!ownImage || !RenderExpect(allocator, renderer, ownImage.Value(), 1, 0, own) ||
-        !RenderExpect(allocator, renderer, defaultImage.Value(), 1, 0, reference)) {
+    if (!ownImage ||
+        !RenderExpect(allocator, renderer, ownImage.Value(), 1, 0, own, DefaultMaterialClear) ||
+        !RenderExpect(allocator, renderer, defaultImage.Value(), 1, 0, reference,
+                      DefaultMaterialClear)) {
         return Fail("default material reference draw");
     }
 
     const uint8* middle = Pixel(reference, BarWidth, BarMiddleX, BarMiddleY);
-    const uint8 clear[MaterialRgbaBytes] = {0, 0, 0, 255};
-    if (RgbDistance(middle, clear) < DefaultMinimumChange ||
+    bool opaqueBlack = true;
+    for (usize channel = 0; channel < MaterialRgbaBytes; ++channel) {
+        opaqueBlack =
+            opaqueBlack && ByteDifference(middle[channel], DefaultMaterialPixel[channel]) <=
+                               DefaultMaterialTolerance;
+    }
+
+    if (!opaqueBlack ||
         RgbDistance(middle, Pixel(own, BarWidth, BarMiddleX, BarMiddleY)) < DefaultMinimumChange) {
         Log::Error(LogUiMaterialSelfTest,
-                   "Default material middle pixel ({R}, {G}, {B}) is too close to the clear color "
-                   "or to the gradient",
-                   middle[0], middle[1], middle[2]);
+                   "Default material middle pixel is ({R}, {G}, {B}, {A}), expected opaque black "
+                   "that differs from the gradient",
+                   middle[0], middle[1], middle[2], middle[3]);
         return Fail("default material reference is not distinguishable");
     }
 
-    if (!RenderExpect(allocator, renderer, brokenImage.Value(), 1, 0, drawn) ||
+    if (!RenderExpect(allocator, renderer, brokenImage.Value(), 1, 0, drawn,
+                      DefaultMaterialClear) ||
         !SamePixels(reference, drawn, "corrupt material")) {
         return Fail("corrupt material does not draw as the default material");
     }
 
-    if (!RenderExpect(allocator, renderer, missingImage.Value(), 1, 0, drawn) ||
+    if (!RenderExpect(allocator, renderer, missingImage.Value(), 1, 0, drawn,
+                      DefaultMaterialClear) ||
         !SamePixels(reference, drawn, "released texture material")) {
         return Fail("material with a released texture does not draw as the default material");
     }

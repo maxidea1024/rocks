@@ -5,6 +5,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <NodeGraph/GraphCommand.h>
+#include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/GraphIdSource.h>
 #include <NodeGraph/GraphSchema.h>
 
@@ -98,5 +99,20 @@ ROCKS_NODEGRAPHTOOLS_API void SortGraphActions(Span<GraphActionEntry> entries) n
 ROCKS_NODEGRAPHTOOLS_API Result<void>
 BuildGraphActionCommands(const GraphMenuQuery& query, const GraphActionEntry& entry,
                          GraphIdSource& ids, Allocator& scratch, GraphCommandList& out) noexcept;
+
+// graph의 node 배치다(없으면 null). layout을 빌린다.
+ROCKS_NODEGRAPHTOOLS_API const NodeLayout* FindNodeLayout(const GraphDocumentLayout& layout,
+                                                          Guid graph, Guid node) noexcept;
+
+// type 노드 하나를 properties(그 종류의 Record byte)로 만들어 out에 더한다. 자리와 끈 핀 잇기는
+// BuildGraphActionCommands의 NodeType 항목과 같다. 속성을 부르는 쪽이 정할 때 쓴다(멤버를 그래프에
+// 끌어 놓기 등). 돌려주는 값은 새 노드 id다.
+//
+// 오류: query.view null·그래프 없음 InvalidArgument, 종류가 등록되어 있지 않으면 NotFound, ids·out·
+// 할당 오류. 실패하면 out에 이미 더한 명령이 남을 수 있다.
+ROCKS_NODEGRAPHTOOLS_API Result<Guid> BuildPlaceNodeCommands(const GraphMenuQuery& query, Name type,
+                                                             Span<const uint8> properties,
+                                                             GraphIdSource& ids, Allocator& scratch,
+                                                             GraphCommandList& out) noexcept;
 
 } // namespace rocks::nodegraph

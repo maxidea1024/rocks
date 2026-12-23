@@ -41,8 +41,8 @@ struct GameplayStats {
     uint32 playerStates = 0;
 };
 
-// 실행 모드다(UE ENetMode, Docs/Design/EngineRuntime 18.3절). 네트워크가 없는 지금은
-// Standalone과 DedicatedServer(LocalPlayer 없음)만 실행 경로가 있다.
+// 실행 모드다(UE ENetMode, Docs/Design/EngineRuntime 18.3절). DedicatedServer에는
+// LocalPlayer가 없고 Client World는 서버의 시작을 기다린다(44.6절). ListenServer는 쓰지 않는다.
 enum class NetMode : uint8 {
     Standalone,
     DedicatedServer,

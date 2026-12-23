@@ -155,7 +155,7 @@ void ViewModelSourcePathWatch::Evaluate(usize hop) noexcept {
     auto setter = ViewModelDeferredBindings::NotifySetter(setup_.forward, setup_.deferred,
                                                           setup_.execution, setup_.key);
     auto subscribed =
-        setup_.collection
+        setup_.valueless
             ? bindings_.SubscribeChange(leaf, setup_.sourceField, setup_.target, Move(setter))
             : bindings_.SubscribeField(leaf, setup_.sourceField, setup_.target, Move(setter));
     if (!subscribed) {
@@ -211,9 +211,13 @@ void ViewModelSourcePathWatch::OnHopChanged(usize hop) noexcept {
     }
 
     FieldValue value(objects_.ObjectAllocator());
-    const PathStep step{setup_.sourceField};
-    auto read = PathRead(objects_, objects_.OwnerAccess(), PathTarget(leaf),
-                         PropertyPath{{&step, 1}}, value);
+    Result<void> read = Result<void>::Success();
+    if (!setup_.valueless) {
+        const PathStep step{setup_.sourceField};
+        read = PathRead(objects_, objects_.OwnerAccess(), PathTarget(leaf),
+                        PropertyPath{{&step, 1}}, value);
+    }
+
     Result<void> applied = read ? setup_.forward->Run(objects_, setup_.target, value)
                                 : Result<void>::Failure(read.Error());
     if (!applied) {

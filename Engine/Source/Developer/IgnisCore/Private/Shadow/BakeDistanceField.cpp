@@ -8,6 +8,7 @@
 
 #include "BakeOccluderBatch.h"
 #include "BakeShadowDistance.h"
+#include "BakeShadowWidth.h"
 
 namespace rocks::ignis {
 
@@ -458,7 +459,7 @@ ErrorCode BakeDistanceField::CollectEdges() noexcept {
     });
 }
 
-ErrorCode BakeDistanceField::SpreadRow(uint32 y, Array<float>& channel) const noexcept {
+ErrorCode BakeDistanceField::SpreadRow(uint32 y, Array<float>& channel, float gain) const noexcept {
     using namespace BakeDistanceField_cpp;
     constexpr float Untouched = NumericLimits<float>::Max();
     const uint32 resolution = context_->Resolution();
@@ -513,13 +514,14 @@ ErrorCode BakeDistanceField::SpreadRow(uint32 y, Array<float>& channel) const no
 
         const float distance =
             math::Min(math::Sqrt(nearest[x]) / BakeShadowTransitionDistance, 1.0f);
-        channel[texel] = isVisible[x] != 0 ? 0.5f + 0.5f * distance : 0.5f - 0.5f * distance;
+        const float value = isVisible[x] != 0 ? 0.5f + 0.5f * distance : 0.5f - 0.5f * distance;
+        channel[texel] = SteepenBakeShadow(value, gain);
     }
 
     return ErrorCode::None;
 }
 
-ErrorCode BakeDistanceField::WriteTo(Array<float>& channel) noexcept {
+ErrorCode BakeDistanceField::WriteTo(Array<float>& channel, float gain) noexcept {
     if (const ErrorCode error = CollectBorders(); error != ErrorCode::None) {
         return error;
     }
@@ -540,7 +542,7 @@ ErrorCode BakeDistanceField::WriteTo(Array<float>& channel) noexcept {
     }
 
     return context_->Splitter().ForEach(context_->Resolution(), [&](usize row) noexcept {
-        const ErrorCode error = SpreadRow(static_cast<uint32>(row), channel);
+        const ErrorCode error = SpreadRow(static_cast<uint32>(row), channel, gain);
         context_->Splitter().AddProgress(context_->Resolution() * BakeShadowSpreadWork);
         return error;
     });

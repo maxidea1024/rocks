@@ -5,6 +5,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringView.h>
 #include <Localization/Text.h>
+#include <Object/AssetId.h>
 #include <UiCore/DragOverReply.h>
 #include <UiFramework/Controls/TextCommitReason.h>
 
@@ -20,6 +21,7 @@ class TextShaper;
 namespace rocks::editor {
 
 class AssetBrowserModel;
+class AssetKindRegistry;
 struct AssetBrowserType;
 
 // 자산 행(AssetBrowserAssetRow)이 보는 본체다(Docs/Design/RocksStrata 33.13절 3 — Asset Browser
@@ -33,6 +35,10 @@ public:
     virtual const SharedPtr<ui::TextShaper>& Shaper() const noexcept = 0;
     // 행이 임시 레이블(열 폭 재기)에 쓰는 allocator다.
     virtual Allocator& RowAllocator() const noexcept = 0;
+    // 종류 등록부다(타일 재생 단추가 종류 미리듣기를 찾는다 — 없으면 null이고 단추도 없다).
+    virtual const AssetKindRegistry* Kinds() const noexcept = 0;
+    // 목록 부품 키의 에셋이다(폴더 카드·임시 항목·모르는 키는 null id).
+    virtual AssetId AssetIdOf(uint64 key) const noexcept = 0;
     // 지금 보이는 목록 부품 키다(보기 순서).
     virtual Span<const uint64> Shown() const noexcept = 0;
     // 폴더 카드 이름·형식 글자다(폴더 카드가 없는 본체는 빈 글).

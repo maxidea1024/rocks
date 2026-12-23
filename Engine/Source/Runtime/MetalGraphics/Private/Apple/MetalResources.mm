@@ -238,6 +238,7 @@ Result<void> MetalDevice::ResizeSwapChain(SwapChainHandle handle, uint32 width,
     }
 
     // 쥔 drawable은 옛 크기다. 그리는 중인 프레임도 버린다(크기 조절 뒤 내용은 정의되지 않는다).
+    record->rawView.Reset();
     record->drawable.Reset();
     record->frameOpen = false;
     record->width = width;
@@ -783,8 +784,13 @@ Result<PipelineHandle> MetalDevice::CreatePipeline(const PipelineDesc& desc) noe
     record.depthClamp = desc.raster.depthClamp;
     record.writesDepthStencil = PipelineWritesDepthStencil(desc);
     record.sampleCount = desc.sampleCount;
-    record.swapVariant =
-        desc.colorTargetCount != 0 && desc.colorFormats[0] == PixelFormat::RGBA8UnormSrgb;
+    if (desc.colorTargetCount != 0) {
+        record.swapFormat =
+            desc.colorFormats[0] == PixelFormat::RGBA8UnormSrgb ? MTLPixelFormatBGRA8Unorm_sRGB
+            : desc.colorFormats[0] == PixelFormat::RGBA8Unorm   ? MTLPixelFormatBGRA8Unorm
+                                                                : MTLPixelFormatInvalid;
+    }
+
     for (usize index = 0; index < desc.layout.streams.Size(); ++index) {
         record.strides[index] = desc.layout.streams[index].stride;
         record.streamMask |= 1u << index;
@@ -981,7 +987,7 @@ MetalDevice::CreateComputePipeline(const ComputePipelineDesc& desc) noexcept {
 }
 
 id<MTLRenderPipelineState> MetalDevice::PipelineStateFor(PipelineRecord& pipeline) noexcept {
-    if (!target_.swapChain || !pipeline.swapVariant) {
+    if (!target_.swapChain || pipeline.swapFormat == MTLPixelFormatInvalid) {
         return pipeline.state.Get();
     }
 
@@ -989,7 +995,7 @@ id<MTLRenderPipelineState> MetalDevice::PipelineStateFor(PipelineRecord& pipelin
         @autoreleasepool {
             MTLRenderPipelineDescriptor* variant = [[pipeline.descriptor.Get() copy] autorelease];
             [[[variant colorAttachments] objectAtIndexedSubscript:0]
-                setPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB];
+                setPixelFormat:pipeline.swapFormat];
             NSError* failure = nil;
             pipeline.swapState = ObjRef<id<MTLRenderPipelineState>>::Adopt(
                 [device_.Get() newRenderPipelineStateWithDescriptor:variant error:&failure]);
@@ -1145,7 +1151,7 @@ void MetalDevice::Retire(SwapChainHandle handle) noexcept {
         platform::RunOnMainThread(&ReleaseViewOnMainThread, view);
     }
 
-    Defer(Move(record->drawable), Move(record->layer));
+    Defer(Move(record->rawView), Move(record->drawable), Move(record->layer));
     auto removed = swapChains_.TryRemove(handle.slot);
     (void)removed;
 }

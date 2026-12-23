@@ -34,6 +34,12 @@ public:
         return registry_;
     }
 
+    // 바꿀 수 있는 등록표다. 그래프 편집 세션의 결합(GraphBinding)이 요구한다. 종류를 더하거나 빼지
+    // 않는다.
+    nodegraph::NodeTypeRegistry& MutableRegistry() noexcept {
+        return registry_;
+    }
+
     const SoundGraphCatalog& Catalog() const noexcept {
         return catalog_;
     }

@@ -676,6 +676,8 @@ private:
     void WarnLongDeferredDestroy(WorldContext& context) noexcept;
     // World Tick 결과를 반영한다. 연속 실패는 첫 번째만 Error로 남긴다.
     void NoteWorldTick(WorldContext& context, const Result<void>& ticked) noexcept;
+    // World Tick 동안 요청한 스트리밍 기다리기를 처리한다(Docs/Design/WorldStreaming 4.7.3절).
+    void BlockRequestedStreaming() noexcept;
     // 연속 Tick 실패를 끝낸다. 첫 실패 뒤 더 실패한 것이 있으면 한 번 요약한다.
     void EndTickFailureStreak(WorldContext& context) noexcept;
     // GC scheduler를 끝내고 놓는다(없으면 성공).

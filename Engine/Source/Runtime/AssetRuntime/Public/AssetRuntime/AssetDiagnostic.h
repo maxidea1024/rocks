@@ -234,6 +234,10 @@ enum class AssetDiagnosticCode : uint16 {
     // 머티리얼을 구운 표면으로 바꿨다. detail은 위 32비트가 종류(0 결과 2번이 됨, 1 shading model을
     // 바꿈, 2 이어진 출력 칸을 버림, 3 인스턴스가 굽지 않음), 아래 32비트가 그 값이다.
     MaterialBakedFallback,
+    // Unreal 교환 머티리얼 재임포트(UnrealExchange 8.9절 10번 UX6b3, 경고): 결과(1 번역·2 구운
+    // 표면·3 엔진 기본 머티리얼)가 바뀌었다. detail은 위 32비트가 옛 결과 번호(모르면 0), 아래
+    // 32비트가 새 결과 번호다. 이 머티리얼을 부모로 쓰는 인스턴스는 다시 임포트해야 한다.
+    MaterialResultChanged,
     // 레벨 복제(Docs/Design/LevelPackage/04-CookDuplicateReferences.ko.md 4.2절 LP7, 경고): 사본
     // 본문의 SoftEntityId 값이 사본의 Actor도 아니고 entityLevels 행도 없다(지워진 같은 Level
     // Actor 또는 대상 레벨을 모르는 다른 Level 값 — detail = 값 수). 원본 레벨이 함께 상주하면 옛
@@ -396,7 +400,12 @@ enum class AssetDiagnosticCode : uint16 {
     MissingSourceIgnored,
     // 임포트 문서가 가리키는 파일이 없어, 이름이 다른 옛 기록의 파일을 썼다(Docs/Design/MeshEditor
     // 10.12절 5 — detail = 문서가 가리킨 순서의 번호, 두 경로는 로그).
-    RecordedSourceUsed
+    RecordedSourceUsed,
+    // SoundGraph 쿠킹(Docs/Design/AudioSystem 3.60a.3절 — 오류): 에셋의 참조 배열에 문서나 그것이
+    // 부르는 Patch가 쓰는 에셋이 빠져 컴파일하지 못했다(related = 빠진 에셋, detail = 컴파일 진단
+    // 코드). Patch를 고친 뒤 그래프를 다시
+    // 저장하지 않은 경우다. 그래프를 열어 다시 저장하면 된다.
+    SoundGraphReferencesOutOfSync
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

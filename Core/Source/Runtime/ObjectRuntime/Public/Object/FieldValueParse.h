@@ -37,11 +37,18 @@ struct ParsedValue {
     // DeprecatedType 진단을 낸다).
     bool deprecatedClass = false;
     // Text 값(리플렉션 B9l)의 형태와 Localized sourceRevision, CodeLiteral 키다(원문은 text,
-    // textId는 guid).
+    // textId는 guid). 조합 문구면 이력 byte다(reader 원본을 빌린다).
     TextWireForm textForm = TextWireForm::Empty;
     uint64 textRevision = 0;
     StringView textKey;
+    Span<const uint8> textHistory;
 };
+
+// 2단계가 읽거나 복사할 글자·이력 byte 수다(ReserveApply 몫). 조합 문구의 이력은 text가 아니라
+// textHistory에 있다(둘 가운데 하나만 찬다).
+inline usize ParsedTextBytes(const ParsedValue& parsed) noexcept {
+    return parsed.text.ByteCount() + parsed.textHistory.Size();
+}
 
 // 해석한 Text 값(ReadValueWire의 Text 칸)으로 Text를 만든다(리플렉션 B9l — 단일 값 필드·배열·정적
 // 배열 원소·Map 값 공용). 형태·원문 규칙은 1단계가 이미 검사했다. 노드는 문구 allocator에 있다
@@ -61,6 +68,8 @@ inline Result<Text> MakeParsedText(const ParsedValue& parsed) noexcept {
     case TextWireForm::CodeLiteral:
         // 키 문법은 1단계가 보았다. 지금 원문은 키로 찾는다(Docs/Design/Localization 4.9절).
         return Text::CodeLiteral(parsed.textKey, parsed.text);
+    case TextWireForm::Composed:
+        return ReadTextHistory(parsed.textHistory);
     }
 
     return Result<Text>::Failure(ErrorCode::CorruptData);
@@ -370,11 +379,19 @@ inline Result<void> ReadValueWire(ArchiveReader& reader, FieldDecodeContext& con
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
 
+        // 조합 이력의 안(wire는 길이만 본다)도 여기서 본다(2단계가 실패하지 않게).
+        if (decoded.Value().form == TextWireForm::Composed) {
+            if (auto valid = CheckTextHistory(decoded.Value().history); !valid) {
+                return valid;
+            }
+        }
+
         out.textForm = decoded.Value().form;
         out.text = decoded.Value().source;
         out.guid = decoded.Value().textId;
         out.textRevision = decoded.Value().sourceRevision;
         out.textKey = decoded.Value().key;
+        out.textHistory = decoded.Value().history;
         return Result<void>::Success();
     }
     case ValueKind::Struct:
@@ -523,7 +540,7 @@ inline Result<void> ParseValuePayload(ArchiveReader& reader, FieldDecodeContext&
 
     // 2단계 몫: staged 쓰기 1 + 문자열(값 복사와 staged 교체본) 2배 + 참조(강한·weak) 연결 1.
     // Name은 문자열을 복사하지 않는다(토큰을 쓴다 — intern 몫은 CollectName이 청구했다).
-    const usize copiedText = kind == ValueKind::Name ? 0 : parsed.text.ByteCount();
+    const usize copiedText = kind == ValueKind::Name ? 0 : ParsedTextBytes(parsed);
     const bool reference =
         kind == ValueKind::ObjectReference || kind == ValueKind::WeakObjectReference;
     usize applyWork = 0;

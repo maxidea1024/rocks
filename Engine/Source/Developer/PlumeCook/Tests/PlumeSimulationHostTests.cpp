@@ -330,6 +330,7 @@ TEST(PlumeCook_SimulationHostGolden) {
 
     PlumeSimulationHostSettings hostSettings;
     hostSettings.seed = HostSeed;
+    hostSettings.limitDeltaTime = false; // BenchDeltaTime 0.25를 그대로 쓴다(clamp 없음)
     PlumeSimulationHost host(hostSettings);
     PlumeEmitterSimSettings emitters[1];
     PlumeSystemSimSettings settings;
@@ -385,6 +386,7 @@ TEST(PlumeCook_SimulationHostNaturalDeactivate) {
     const PlumeCompiledSystemData& data = compiled.data;
     PlumeSimulationHostSettings hostSettings;
     hostSettings.seed = HostSeed;
+    hostSettings.limitDeltaTime = false; // BenchDeltaTime 0.25를 그대로 쓴다(clamp 없음)
     PlumeSimulationHost host(hostSettings);
     PlumeEmitterSimSettings emitters[1];
     PlumeSystemSimSettings settings;
@@ -485,6 +487,7 @@ TEST(PlumeCook_SimulationHostInterpolatedModules) {
     CHECK(live > 0);
     PlumeSimulationHostSettings hostSettings;
     hostSettings.seed = HostSeed;
+    hostSettings.limitDeltaTime = false; // BenchDeltaTime 0.25를 그대로 쓴다(clamp 없음)
     PlumeSimulationHost host(hostSettings);
     PlumeEmitterSimSettings emitters[1];
     emitters[0].interpolatedSpawn = PlumeInterpolatedSpawnMode::Interpolation;

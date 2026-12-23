@@ -294,7 +294,7 @@ bool SoundGraphBuilder::ValidTableValue(const SoundValue& value) const noexcept 
         return inTable(strings_.Size());
     }
 
-    // WaveTable 리터럴은 유한한 Float 배열 상수다(3.57.47절 f10d1 — 표는 늘 유한하다).
+    // WaveTable 리터럴은 유한한 Float 배열 상수다(3.57.47절 f10d1 — 테이블은 늘 유한하다).
     if (value.type == SoundPinType::WaveTable) {
         if (value.intValue == NoSoundArray) {
             return true;
@@ -610,7 +610,7 @@ Result<void> SoundGraphBuilder::ConnectValueOutput(uint32 output, uint32 fromNod
 }
 
 // 노드를 위상 정렬한다(깊이 단위, 같은 깊이는 노드 번호 순 — 결정적). 지연 연결은 거꾸로(받는 노드
-// → 원천 노드) 센다 — 받는 노드가 먼저 돌아 직전 블록 값을 읽는다. order는 실행 순서, position은
+// → 소스 노드) 센다 — 받는 노드가 먼저 돌아 직전 블록 값을 읽는다. order는 실행 순서, position은
 // 노드의 실행 위치다. 오류: 순환(error에 위치) InvalidArgument, 할당 실패.
 Result<void> SoundGraphBuilder::SortNodes(Array<uint32>& order, Array<uint32>& position,
                                           SoundGraphBuildError& error) const noexcept {
@@ -670,8 +670,8 @@ Result<void> SoundGraphBuilder::SortNodes(Array<uint32>& order, Array<uint32>& p
             (void)order.TryPushBack(node);
         }
 
-        // 이 깊이 노드에서 나가는 순서 간선의 차수를 내린다(일반은 원천 → 받는 노드, 지연은 받는
-        // 노드 → 원천).
+        // 이 깊이 노드에서 나가는 순서 간선의 차수를 내린다(일반은 소스 → 받는 노드, 지연은 받는
+        // 노드 → 소스).
         const usize levelStart = order.Size() - level.Size();
         const auto inLevel = [&](uint32 node) noexcept {
             return placed[node] != 0 && position[node] >= levelStart;
@@ -771,13 +771,6 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
     }
 
     const uint32 outputChannels = formatSet_ ? audio::ChannelCount(outputFormat_) : 0u;
-    for (uint32 channel = 0; channel < outputChannels; ++channel) {
-        if (!outputConnected_[channel]) {
-            error = SoundGraphBuildError{SoundGraphBuildCode::MissingOutput, NoSoundSlot, channel};
-            return Built::Failure(ErrorCode::InvalidArgument);
-        }
-    }
-
     for (usize index = 0; index < valueOutputs_.Size(); ++index) {
         if (valueOutputNodes_[index] == NoSoundSlot) {
             error = SoundGraphBuildError{SoundGraphBuildCode::MissingValueOutput, NoSoundSlot,
@@ -834,7 +827,7 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
             if (source.fromNode != NoSoundSlot) {
                 uint32& use = lastUse[nodes_[source.fromNode].firstOutput + source.fromPin];
                 if (source.delayed) {
-                    // 지연 원천은 블록 사이에 값을 쥔다(지속 칸).
+                    // 지연 소스는 블록 사이에 값을 쥔다(지속 칸).
                     use = SlotLivesForever;
                 } else if (use != SlotLivesForever && use < position[node]) {
                     use = position[node];
@@ -844,15 +837,17 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
     }
 
     for (uint32 channel = 0; channel < outputChannels; ++channel) {
-        lastUse[nodes_[outputNodes_[channel]].firstOutput + outputPins_[channel]] =
-            SlotLivesForever;
+        if (outputConnected_[channel]) {
+            lastUse[nodes_[outputNodes_[channel]].firstOutput + outputPins_[channel]] =
+                SlotLivesForever;
+        }
     }
 
     if (finishedNode_ != NoSoundSlot) {
         lastUse[nodes_[finishedNode_].firstOutput + finishedPin_] = SlotLivesForever;
     }
 
-    // 3. 칸 배정. 칸 표·offset을 만든다.
+    // 3. 칸 배정. 칸 테이블·offset을 만든다.
     uint32 offset = 0;
     const auto addSlot = [&](SoundPinType type) noexcept -> uint32 {
         const uint32 alignment =
@@ -876,7 +871,7 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
         program.clips_[index] = clips_[index];
     }
 
-    // String·배열 상수 표다(칸 값은 원소 주소라 이후 크기를 바꾸지 않는다).
+    // String·배열 상수 테이블이다(칸 값은 원소 주소라 이후 크기를 바꾸지 않는다).
     if (!program.strings_.TryReserve(strings_.Size()) ||
         !program.arrays_.TryReserve(arrays_.Size())) {
         return Built::Failure(ErrorCode::OutOfMemory);
@@ -936,7 +931,7 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
             value.arrayValue = tableEntry(value.intValue, program.arrays_);
         }
 
-        // WaveTableBank는 intValue(칸 번호)를 그대로 둔다(인스턴스가 bank 표로 푼다).
+        // WaveTableBank는 intValue(칸 번호)를 그대로 둔다(인스턴스가 bank 테이블로 푼다).
         return value;
     };
 
@@ -951,7 +946,7 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
         }
     }
 
-    // 공유 무음 Audio 칸·빈 Trigger 칸(연결 안 된 입력).
+    // 공유 무음 Audio 칸(연결 안 된 입력과 출력 채널)과 빈 Trigger 칸(연결 안 된 입력)이다.
     uint32 silentSlot = NoSoundSlot;
     uint32 emptyTriggerSlot = NoSoundSlot;
     Array<uint32> outputSlot(allocator_);
@@ -993,7 +988,7 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
             uint32 slot = NoSoundSlot;
             if (source.fromNode != NoSoundSlot) {
                 uint32& from = outputSlot[nodes_[source.fromNode].firstOutput + source.fromPin];
-                // 지연 원천은 아직 돌지 않았을 수 있다 — 칸을 지금 정한다(재사용 없는 새 칸).
+                // 지연 소스는 아직 돌지 않았을 수 있다 — 칸을 지금 정한다(재사용 없는 새 칸).
                 from = from == NoSoundSlot
                            ? addSlot(
                                  outputTypes_[nodes_[source.fromNode].firstOutput + source.fromPin])
@@ -1048,8 +1043,18 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
 
     program.outputFormat_ = outputFormat_;
     for (uint32 channel = 0; channel < outputChannels; ++channel) {
-        program.outputSlots_[channel] =
-            outputSlot[nodes_[outputNodes_[channel]].firstOutput + outputPins_[channel]];
+        if (outputConnected_[channel]) {
+            program.outputSlots_[channel] =
+                outputSlot[nodes_[outputNodes_[channel]].firstOutput + outputPins_[channel]];
+            continue;
+        }
+
+        silentSlot = silentSlot == NoSoundSlot ? addSlot(SoundPinType::Audio) : silentSlot;
+        if (silentSlot == NoSoundSlot) {
+            return Built::Failure(ErrorCode::OutOfMemory);
+        }
+
+        program.outputSlots_[channel] = silentSlot;
     }
 
     program.finishedSlot_ = finishedNode_ != NoSoundSlot

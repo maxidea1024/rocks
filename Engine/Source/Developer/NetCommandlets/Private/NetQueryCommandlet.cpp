@@ -123,27 +123,6 @@ bool ParseQueryArguments(Span<const StringView> args, QueryOptions& options) noe
                        : !options.host.IsEmpty() && !rangeGiven;
 }
 
-// 글이 IP 주소면 그대로 읽고, 아니면 이름을 푼다. 주소 수를 돌려준다.
-Result<uint32> ResolveQueryTargets(StringView text, Span<NetAddress> addresses) noexcept {
-    if (auto parsed = NetAddress::TryParse(text, NetDefaultGamePort)) {
-        addresses[0] = parsed.Value();
-        return Result<uint32>::Success(1);
-    }
-
-    StringView host = text;
-    uint16 port = NetDefaultGamePort;
-    StringView left;
-    StringView right;
-    if (text.Split(":", left, right)) {
-        host = left;
-        if (!ParseQueryNumber(right, QueryMaxPort, port)) {
-            return Result<uint32>::Failure(ErrorCode::InvalidArgument);
-        }
-    }
-
-    return TryResolveNetHost(host, port, addresses);
-}
-
 void WriteServerJson(JsonWriter& json, const NetFoundServer& server) noexcept {
     const NetServerStatus& status = server.status;
     const AddressText address(server.address);
@@ -261,7 +240,8 @@ Result<void> RunQuery(const QueryOptions& options, QueryCollector& collector) no
         }
     } else {
         NetAddress addresses[QueryMaxAddresses];
-        auto count = ResolveQueryTargets(options.host, Span<NetAddress>(addresses));
+        auto count =
+            TryResolveNetTarget(options.host, NetDefaultGamePort, Span<NetAddress>(addresses));
         if (!count) {
             return Result<void>::Failure(count.Error());
         }

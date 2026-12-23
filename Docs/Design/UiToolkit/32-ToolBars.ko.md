@@ -1,6 +1,6 @@
 ## 32. 메뉴·툴바 빌더(UW4d1 — 9.1절)
 
-- 상태: 개정 3(2026-12-17 — 32.6절 `MenuBuilder::AddCommand` labelOverride, Rocks Strata ME1b2a). 설계 개정 2(2026-12-02 — 개정 1 초안, 개정 2 교차 검증 반영: 넘침은 visibility가 아닌 "잘림" 상태와 MenuBar와 공용 부품, 선택 색 상수, UE 초점·키보드 사실, 명령 상태 묶음 기반(BindEnabled·BindState), 명령 API 공용화·수명, 블록 여백 사실, 아이콘 여백 필드, 넘침 버튼 사실, 넘침 메뉴 위젯 factory, 툴팁 첫 유효 chord, 접근성, 파일·상수·행 번호). 이 장이 UW4d1의 기준이다.
+- 상태: 개정 4(2026-12-23 — 상태를 말하는 툴팁 `CommandAction::describe`, AudioSystem AU10h3c). 개정 3(2026-12-17 — 32.6절 `MenuBuilder::AddCommand` labelOverride, Rocks Strata ME1b2a). 설계 개정 2(2026-12-02 — 개정 1 초안, 개정 2 교차 검증 반영: 넘침은 visibility가 아닌 "잘림" 상태와 MenuBar와 공용 부품, 선택 색 상수, UE 초점·키보드 사실, 명령 상태 묶음 기반(BindEnabled·BindState), 명령 API 공용화·수명, 블록 여백 사실, 아이콘 여백 필드, 넘침 버튼 사실, 넘침 메뉴 위젯 factory, 툴팁 첫 유효 chord, 접근성, 파일·상수·행 번호). 이 장이 UW4d1의 기준이다.
 - 목표: 에디터 화면의 툴바를 명령 목록으로 짓는다(UE `FToolBarBuilder`·`SToolBarButtonBlock`·`FToolBarStyle`). 메뉴 쪽(`MenuBuilder`·`MenuBar`·`MenuAnchor` 하위 메뉴 스택·문맥 메뉴 `OpenAt`)은 UW7c·UW4w8이 채웠다 — 이 단계는 툴바와, 메뉴·툴바가 공유할 기반(명령 → 동작 변환, 넘침 줄, 속성 묶음)을 더한다.
 - 위치: 툴바 클래스는 도구 부품이라 Developer `ToolElements` 모듈에 둔다(Rocks Strata ST2 — 이동이 끝난 뒤 만든다). 스타일 형식 `ToolBarStyle`·`ToolBarWrapButtonStyle`은 UiCore(StyleSet이 닫힌 구조), 공용 기반(넘침 줄·속성 묶음·명령 동작 변환)은 UiFramework(MenuBar도 쓴다).
 
@@ -74,3 +74,11 @@
 13. `MenuRow`·`MenuBarButton`의 접근 역할은 MenuItem이고, 체크 항목은 checked 상태를 알린다.
 14. 수명 계약: 툴바는 명령 목록을 공유 소유하지만 CommandList가 정의·바인딩을 빌리므로 그 둘은 툴바보다 오래 살아야 한다(빌더 주석·견본 페이지에 적음).
 15. self-test 주석 자리를 바로잡고 VerifyEditorParts 설명을 달았다.
+
+**개정 4 — 상태를 말하는 툴팁(2026-12-23, AudioSystem AU10h3c)**
+
+- `CommandAction`에 선택 동작 `describe`(`Delegate<Text()>`)를 더한다. 툴팁을 열 때 불러, 글이 비지 않으면 명령 설명 대신 보인다. 꺼진 단추가 왜 꺼졌는지 말하는 자리다(예: 오류가 있는 사운드 그래프의 Play).
+- `CommandList::Describe(id)`는 그 글이다. 명령이 없거나 `describe`가 없으면 빈 Text다.
+- 툴바 단추, 넘침 메뉴 항목, `MenuBuilder::AddCommand`로 만든 메뉴 항목이 같은 글을 쓴다. 단축키 표시는 그대로 붙는다.
+- UE는 툴바 단추의 `TAttribute<FText>` 툴팁으로 같은 일을 한다. Rocks는 명령 목록이 상태를 알므로 단추마다 따로 적지 않는다.
+- 시험: `UiFramework_CommandListDescribesState`, `ToolElements_ToolBarToolTipFollowsDescribe`, `ToolElements_MenuToolTipFollowsDescribe`.

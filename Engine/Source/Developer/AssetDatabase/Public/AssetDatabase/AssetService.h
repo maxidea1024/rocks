@@ -207,7 +207,7 @@ struct AssetImportStatus {
     String importerName;
     uint32 importerVersion = 0;
     AssetDiagnosticCode importer = AssetDiagnosticCode::None;
-    // 기록 원본마다다(기록 순서).
+    // 기록 원본마다다(기록 순서). 도구가 만든 에셋이면 비고 importer는 None이다.
     Array<AssetImportSourceStatus> sources;
 
     // 소유 기록인지다.
@@ -509,8 +509,8 @@ public:
     // PermissionDenied(진단 None — 원본을 읽기 전), OpenAsset 대상·전파 대상이 쓰기 보호
     // PermissionDenied(진단 None, asset = 그 대상), 별칭·점유(색인 밖 디스크 파일 포함 — 원본을
     // 읽기 전) DuplicatePath / AlreadyExists, 지정 출력 항목 규칙(키·0 id·같은 키·상한
-    // MaxImportOutputs - 1) InvalidImportOption / InvalidArgument(detail = 항목 번호), 지정 id 점유
-    // DuplicateAssetId / AlreadyExists(related = 그 id), 지정 출력 키를 임포터가 만들지 않음
+    // MaxImporterOutputs - 1) InvalidImportOption / InvalidArgument(detail = 항목 번호), 지정 id
+    // 점유 DuplicateAssetId / AlreadyExists(related = 그 id), 지정 출력 키를 임포터가 만들지 않음
     // InvalidImportOption / InvalidArgument(detail = 항목 번호), 임포터 없음(이름·확장자·표
     // 없음)·원본 확장자의 기본이 다름(미리 보는 임포터는 고정 역할 원본의 확장자만 본다)
     // UnsupportedSourceFormat / NotFound·Unsupported, 역할이 임포터 roles와 다름·미리 보는 임포터의
@@ -608,8 +608,8 @@ public:
     // results는 구성원마다 하나(members와 같은 수 — 호출자가 만든다)이고 실패하면 비운다. 단 기존
     // 파일을 교체한 뒤의 실패는 주 출력까지 저장한 구성원의 결과를 남긴다 — 새 구성원이 그렇게
     // 남았으면 다음 실행에서 그 구성원을 재임포트로 넘긴다(새 임포트로 다시 하면 DuplicatePath).
-    // 재임포트의 고아 출력 입양(AssetIndex::FindByOwner)은 기록 출력과 합쳐 MaxImportOutputs까지다
-    // (넘으면 CapacityExceeded).
+    // 재임포트의 고아 출력 입양(AssetIndex::FindByOwner)은 기록 출력과 합쳐
+    // MaxImporterOutputs까지다 (넘으면 CapacityExceeded).
     //
     // 오류(failure 진단 — detail = 실패한 구성원 번호, asset이 비면 그 구성원의 주 출력):
     // Initialize 전·잠금 아님·구성원 0개 또는 MaxImportGroupMembers 초과·results 수가 다름·구성원

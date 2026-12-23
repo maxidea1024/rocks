@@ -224,6 +224,30 @@ PlumeVmDataSetBinding ParticleSet::MakeVmBinding(int32 inputOffset, int32 output
     return binding;
 }
 
+Result<void> ParticleSet::MakeCurrentWritable() noexcept {
+    if (layout_ == nullptr || destination_ != nullptr) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (current_ == nullptr || !current_->IsBeingRead()) {
+        return Result<void>::Success();
+    }
+
+    const int32 rows = current_->InstanceCount();
+    if (auto begun = BeginSimulate(); !begun) {
+        return Result<void>::Failure(begun.Error());
+    }
+
+    if (auto allocated = Allocate(rows, true); !allocated) {
+        EndSimulate(false);
+        return allocated;
+    }
+
+    SetDestinationCount(rows);
+    EndSimulate();
+    return Result<void>::Success();
+}
+
 Result<void> ParticleSet::RemoveRowSwap(int32 row) noexcept {
     if (layout_ == nullptr || destination_ != nullptr) {
         return Result<void>::Failure(ErrorCode::WrongContext);

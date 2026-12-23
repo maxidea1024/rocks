@@ -213,6 +213,11 @@ public:
         return assets_.Hooks();
     }
 
+    // 레벨과 에셋을 여는 셸 패키지 집합이다.
+    EditorPackageSet& Packages() noexcept {
+        return assets_.Session().Packages();
+    }
+
     // 열린 레벨의 짧은 이름(경로 마지막 칸)이다. 없으면 빈 문자열이다(창 제목·Tryout 맵 이름).
     Result<void> LevelName(String& out) const noexcept;
 

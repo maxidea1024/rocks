@@ -11,10 +11,13 @@ public sealed class SandboxTarget : TargetRules
 
     public override bool CheckPublicHeaders => true;
 
-    // NVIDIA DLSS and Intel XeSS temporal upscaler plugins (Docs/Design/Renderer sections 50.7 UP3d and 50.8 UP4d — disabled by default,
-    // Windows only). Their SDKs come from ThirdPartyBootstrap; without them only builds that reach the plugins fail, with the bootstrap hint.
+    // Engine plugins linked into the sample (Docs/Design/BuildTargets section 3.9): UiInventorySample, the inventory screen types the test
+    // content project enables (Docs/Design/UiToolkit/53-Ut6Completion/53.07-Uh3Design.ko.md section 53.7.5 item 6 b), and the NVIDIA DLSS and
+    // Intel XeSS temporal upscaler plugins (Docs/Design/Renderer sections 50.7 UP3d and 50.8 UP4d — disabled by default, Windows only). The
+    // SDKs of the upscalers come from ThirdPartyBootstrap; without them only builds that reach the plugins fail, with the bootstrap hint.
     public override IReadOnlyList<PluginReference> Plugins =>
     [
+        new("UiInventorySample", true),
         new("NvidiaDlss", true) { Platforms = [NativePlatform.Windows] },
         new("IntelXeSS", true) { Platforms = [NativePlatform.Windows] }
     ];

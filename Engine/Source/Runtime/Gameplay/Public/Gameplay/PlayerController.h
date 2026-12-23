@@ -78,9 +78,15 @@ public:
         return Handle();
     }
 
-    // 연결된 LocalPlayer다(엔진 Registry handle, 없으면 null — 접속 끊김).
-    ObjectHandle LocalPlayerHandle() const noexcept {
-        return localPlayer_;
+    // 연결된 Player다(엔진 Registry handle, 없으면 null — 접속 끊김).
+    ObjectHandle PlayerHandle() const noexcept {
+        return player_;
+    }
+
+    // 서버에서 접속한 사람의 것이면 거짓이다. 연결이 끊긴 뒤에도 거짓이다. 클라이언트 World의 것은
+    // Player와 잇기 전에도 참이다(자기 것만 복제된다 — Docs/Design/EngineRuntime 44.6절).
+    bool IsLocalController() const noexcept override {
+        return !remote_;
     }
 
     // 이번 프레임 입력 스냅숏이다(TickPlayerInput이 입력 원천에서 복사한다 — 원천이 없으면 빈
@@ -127,6 +133,10 @@ public:
     // ClearPlayer 전까지 살아 있어야 한다). 스냅숏을 비운다.
     void SetPlayer(ObjectHandle localPlayer, const input::InputState* source, uint32 gamepad,
                    input::InputUserSettings* userSettings = nullptr) noexcept;
+
+    // 접속한 사람과 잇는다(서버 — GameInstance::LoginPlayer가 부른다). 이 프로세스의 입력은
+    // 쓰지 않는다.
+    void SetRemotePlayer(ObjectHandle player) noexcept;
 
     // 이 플레이어의 입력 액션 평가기다(컨텍스트 추가·주입 — Docs/Design/InputActions 4절). OnTick이
     // 평가한다.
@@ -304,10 +314,10 @@ public:
         return gestures_.Gesture(gesture);
     }
 
-    // LocalPlayer 연결을 끊는다(LocalPlayer 제거). 끊긴 PlayerController는 파괴될 때 Pawn도
-    // 지운다(UE PawnLeavingGame).
+    // Player 연결을 끊는다(LocalPlayer 제거, 접속한 사람의 퇴장). 끊긴 PlayerController는 파괴될 때
+    // Pawn도 지운다(UE PawnLeavingGame).
     void ClearPlayer() noexcept {
-        localPlayer_ = {};
+        player_ = {};
         inputSource_ = nullptr;
         gamepad_ = 0;
         actionInput_.SetUserSettings(nullptr);
@@ -330,7 +340,13 @@ protected:
     Result<void> OnPossess(ObjectHandle pawn) noexcept override;
     void OnUnPossess() noexcept override;
 
+    bool HasPlayer() const noexcept override {
+        return !player_.IsNull();
+    }
+
 private:
+    friend class GameDirector;
+
     // 스트리밍 소스의 자리와 방향이다. 볼 것이 없으면 거짓이다.
     bool StreamingSourceViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept;
 
@@ -420,7 +436,10 @@ private:
     ROCKS_NATIVE() uint32 gamepad_ = 0;
     // 입력 액션 평가가 실패하고 있다(경고를 실패가 이어지는 동안 한 번만 남긴다).
     ROCKS_NATIVE() bool inputEvaluationFailing_ = false;
-    ROCKS_NATIVE() ObjectHandle localPlayer_;
+    ROCKS_NATIVE() ObjectHandle player_;
+    // 접속한 사람의 PlayerController다(SpawnPlayerController가 켜고 연결이 끊겨도
+    // 그대로다).
+    ROCKS_NATIVE() bool remote_ = false;
     ROCKS_NATIVE() ObjectHandle cameraDirector_;
     // 이번 Tick에 모은 시점 입력이다(UE RotationInput).
     ROCKS_NATIVE() Rotator<double> rotationInput_;

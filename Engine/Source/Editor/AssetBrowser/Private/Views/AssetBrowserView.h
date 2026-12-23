@@ -10,6 +10,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
+#include <EditorFramework/Shell/AssetContextMenuContext.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <UiCore/Element.h>
 #include <UiCore/KeyChord.h>
@@ -56,6 +57,7 @@ class AssetBrowserFolderSource;
 class AssetBrowserImportDialog;
 class AssetBrowserScrollPanel;
 class AssetKindRegistry;
+struct AssetPreview;
 class EditorAssetSession;
 class EditorCommands;
 class EditorNotifications;
@@ -101,7 +103,7 @@ class AssetBrowserView final : public ui::Element,
     ROCKS_UI_ELEMENT(AssetBrowserView, ui::Element)
 
 public:
-    // 메뉴 채우기 문맥 객체 형식 표지다(MenuFillContext::Find<AssetBrowserView>).
+    // 메뉴 채우기 문맥 객체 형식 마커다(MenuFillContext::Find<AssetBrowserView>).
     static constexpr StringView MenuContextName = "AssetBrowserView";
 
     // 경로 막대처럼 글자를 받는 부품용 문구는 이 보기가 붙은 창의 언어로 푼다(창 언어가 바뀌면
@@ -217,6 +219,12 @@ public:
         return allocator_;
     }
 
+    const AssetKindRegistry* Kinds() const noexcept override {
+        return kinds_;
+    }
+
+    AssetId AssetIdOf(uint64 key) const noexcept override;
+
     // 폴더 카드 형식 글자를 지금 문맥으로 푼 것이다(열 폭 재기).
     StringView FolderTypeName() const noexcept override {
         return folderTypeName_.View();
@@ -329,6 +337,10 @@ private:
     bool CanShowSelectionReferences() noexcept;
     // 고른 에셋 전부를 뿌리로 Reference Viewer를 연다(실패는 Warning).
     void ShowSelectionReferences() noexcept;
+    // 고른 에셋 가운데 보기 순서로 첫 미리듣기 있는 에셋이다(Space — UE LoadFirstValid, 없으면
+    // null). asset은 그 에셋이다. 포인터는 종류 등록부가 바뀌기 전까지만 쓴다.
+    const AssetPreview* SelectedPreview(AssetId& asset) const noexcept;
+    void PreviewSelection() noexcept;
     // 명령을 부른 사용자다(Application::LastInputUser — 화면 트리 밖이면 0).
     uint32 CommandUser() const noexcept;
     // 범위 목록 바인딩의 표시 단축키다(목록이 없으면 빈 chord — STD89).
@@ -424,7 +436,7 @@ private:
     // OS 끌기 판정·놓기, undo·redo·reimport.
     bool CheckImport() noexcept;
     // self-test New Level 검사다(24.5절 세부 9 — self-test 프로젝트의 /Game을 바꾼다): 켜짐,
-    // 만들기· 이름 편집 표지, 레벨 형식 여는 쪽, undo.
+    // 만들기· 이름 편집 마커, 레벨 형식 여는 쪽, undo.
     // self-test 새 에셋 검사다(33.12절 6 — self-test 프로젝트의 /Game을 바꾼다): 켜짐, 임시
     // 항목·이름 편집, Esc 버림, Enter 만듦·고름, undo.
     bool CheckNewAsset() noexcept;
@@ -524,6 +536,10 @@ private:
     // Add 단추 툴팁을 지금 폴더로 맞춘다(쓸 수 있으면 "Create new content in …", 아니면 "Cannot
     // write to path …" — UE GetAddNewToolTipText).
     void UpdateAddToolTip() noexcept;
+    // 미리듣기 검사다(Docs/Design/AudioSystem 3.60.5절): 명령과 기본 키, 미리듣기 없는 선택은
+    // 꺼짐, 미리듣기 있는 에셋이 있으면 Space 재생·정지, 타일 단추 부품과 메뉴 문맥이다. 시험
+    // 에셋이 있는 검사(sampleAssets)면 재생 단추와 메뉴를 캡처하고, 그런 에셋이 없으면 실패다.
+    bool CheckPreview(const PanelSelfCheckContext& context) noexcept;
     // 종류 등록부 검사다(33장 33.5절 — 형식 칸·Filters 범주 메뉴, 캡처).
     bool CheckKinds(const PanelSelfCheckContext& context) noexcept;
 
@@ -633,6 +649,9 @@ private:
     // 문맥 메뉴를 연 항목 키(빈 자리 0)와 사용자다.
     uint64 menuKey_ = 0;
     uint32 menuUser_ = 0;
+    // 에셋 문맥 메뉴에 싣는 고른 에셋이다(메뉴가 가리키므로 여기서 쥔다 — 다음 메뉴에서 바뀐다).
+    Array<AssetId> menuAssets_;
+    AssetContextMenuContext menuSelection_;
     // 끌어 놓기 메뉴다(36장 STD189): 메뉴가 그것인지, 끈 경로들·대상 폴더 경로, 고른 동작이
     // 복사인지(결과 알림 문구).
     bool dropMenu_ = false;

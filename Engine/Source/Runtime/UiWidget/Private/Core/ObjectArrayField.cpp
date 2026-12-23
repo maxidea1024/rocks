@@ -46,31 +46,7 @@ Result<void> ReadObjectArrayField(ObjectRegistry& objects, ObjectHandle object, 
     }
 
     const PathStep whole{field};
-    auto count = PathCount(objects, access, PathTarget(object), PropertyPath{{&whole, 1}});
-    if (!count) {
-        return Result<void>::Failure(count.Error());
-    }
-
-    Array<ObjectHandle> read(out.GetAllocator());
-    if (auto reserved = read.TryEnsureCapacity(count.Value()); !reserved) {
-        return reserved;
-    }
-
-    FieldValue value(out.GetAllocator());
-    for (usize index = 0; index < count.Value(); ++index) {
-        const PathStep element{field, static_cast<uint32>(index), PathSelector::Index};
-        if (auto got =
-                PathRead(objects, access, PathTarget(object), PropertyPath{{&element, 1}}, value);
-            !got) {
-            return got;
-        }
-
-        // 용량을 먼저 잡았으므로 실패하지 않는다.
-        (void)read.TryPushBack(value.reference);
-    }
-
-    out = Move(read);
-    return Result<void>::Success();
+    return PathReadReferences(objects, access, PathTarget(object), PropertyPath{{&whole, 1}}, out);
 }
 
 } // namespace rocks::ui

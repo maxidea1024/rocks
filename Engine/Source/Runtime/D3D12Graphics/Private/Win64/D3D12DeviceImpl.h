@@ -91,7 +91,7 @@ constexpr uint32 UavTableKind = 1;
 constexpr uint32 SamplerTableKind = 2;
 constexpr uint32 TableKindCount = 3;
 // 스왑체인 하나가 파괴될 때 retire 목록에 넣는 항목 수(스왑체인 + 버퍼마다 하나)다.
-constexpr usize SwapChainRetireEntries = 1 + SwapChainBufferCount;
+constexpr usize SwapChainRetireEntries = 1 + 2 * SwapChainBufferCount;
 // 소멸 때까지 놓지 않을 retire 항목의 fence 값이다. 정상 동작 중의 완료 값은 이 값에 닿지
 // 않는다.
 constexpr uint64 RetainUntilDestructionFence = NumericLimits<uint64>::Max();
@@ -377,7 +377,9 @@ struct TransientRings {
 struct SwapChainRecord {
     ComRef<IDXGISwapChain3> swapChain;
     ComRef<ID3D12Resource> buffers[SwapChainBufferCount];
+    // 버퍼마다 UNORM_SRGB view와 UNORM view다(SwapChainEncoding — Srgb·Raw).
     uint32 rtv[SwapChainBufferCount] = {};
+    uint32 rawRtv[SwapChainBufferCount] = {};
     uint32 width = 0;
     uint32 height = 0;
     bool vsync = true;
@@ -911,7 +913,7 @@ private:
         D3D12_CPU_DESCRIPTOR_HANDLE rtv = {};
         uint32 width = 0;
         uint32 height = 0;
-        // 패스 대상의 형식이다(스왑체인은 RGBA8UnormSrgb view).
+        // 패스 대상의 형식이다(스왑체인은 SwapChainPassFormat).
         PixelFormat format = PixelFormat::Unknown;
         // offscreen 패스의 대상 텍스처다(스왑체인 패스는 null).
         TextureHandle texture;

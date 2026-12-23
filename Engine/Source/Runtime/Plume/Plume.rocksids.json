@@ -1032,6 +1032,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeSystem::initialOwnerVelocityFromActor",
+      "id": "14cc5301de004aceb3bd6320b6bbccee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeSystem::initialStreamingBounds",
       "id": "7aa0d446d4674b9ab12dc02e49c35d40",
       "aliases": [],
@@ -1181,6 +1188,13 @@
       "kind": "type",
       "name": "rocks::ParticleAllocationMode",
       "id": "ffc2d36983cc4db9aacc208652589788",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeAgeUpdateMode",
+      "id": "c87666168b5b478f91ac5dded6009a9f",
       "aliases": [],
       "retired": false
     },

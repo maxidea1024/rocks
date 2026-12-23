@@ -2,6 +2,8 @@
 
 #include "../AssetBrowserCommands.h"
 #include "../AssetBrowserLog.h"
+#include "AssetBrowserAssetRow.h"
+#include "AssetPreviewOverlay.h"
 
 #include <AssetBrowser/AssetBrowserIds.h>
 #include <Core/Diagnostics/Log.h>
@@ -9,6 +11,7 @@
 #include <EditorFramework/Shell/AssetReferenceText.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
+#include <UiCore/KeyEvent.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Popups/MenuAnchor.h>
@@ -27,6 +30,9 @@ constexpr StringView FiltersCaptureFileName = "AssetBrowserFilters.ppm";
 // 종류 에셋 항목 메뉴 캡처 파일과 메뉴를 여는 보기 안 자리다(33.14절 5).
 constexpr StringView ItemMenuCaptureFileName = "AssetBrowserItemMenu.ppm";
 constexpr Vec2 ItemMenuCaptureOffset{120.0f, 80.0f};
+// 미리듣기 재생 단추가 보이는 타일과 Playback 묶음이 있는 메뉴의 캡처 파일이다.
+constexpr StringView PreviewCaptureFileName = "AssetBrowserPreview.ppm";
+constexpr StringView PreviewMenuCaptureFileName = "AssetBrowserPreviewMenu.ppm";
 
 // root 아래에서 글자가 label인 메뉴 줄이다(없으면 null).
 const ui::MenuRow* FindKindsMenuRow(const ui::Element& root, StringView label) noexcept {
@@ -44,6 +50,126 @@ const ui::MenuRow* FindKindsMenuRow(const ui::Element& root, StringView label) n
 }
 
 } // namespace
+
+bool AssetBrowserView::CheckPreview(const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    const auto expect = [&passed](bool condition, StringView check) noexcept {
+        if (!condition) {
+            Log::Error(LogAssetBrowser, "Shell self-test check failed: {Check}", check);
+            passed = false;
+        }
+
+        return condition;
+    };
+
+    expect(ShortcutOf(AssetBrowserPreviewAssetsCommand) == AssetBrowserPreviewAssetsChord,
+           "Preview Assets is bound to Space");
+    ui::ListView* view = AssetView();
+    if (kinds_ == nullptr || view == nullptr) {
+        return passed;
+    }
+
+    AssetId asset{};
+    view->ClearSelection();
+    expect(SelectedPreview(asset) == nullptr, "nothing is previewed without a selection");
+    const AssetBrowserItem* sound = nullptr;
+    for (usize at = 0; sound == nullptr && at < model_.ItemCount(); ++at) {
+        const AssetBrowserItem& item = model_.ItemAt(at);
+        sound = kinds_->Preview(model_.Type(item.type).id) != nullptr ? &item : nullptr;
+    }
+
+    if (sound == nullptr && context.sampleAssets) {
+        expect(false, "a made sound asset can be previewed");
+        return passed;
+    }
+
+    if (sound == nullptr) {
+        Log::Info(LogAssetBrowser,
+                  "The Asset Browser preview checks are skipped without a previewable asset");
+        return passed;
+    }
+
+    const uint64 key = sound->viewKey;
+    const AssetBrowserViewMode previousMode = mode_;
+    const uint32 previousFolder = CurrentFolder();
+    Navigate(sound->folder, true);
+    SetViewMode(AssetBrowserViewMode::Tiles);
+    view = AssetView();
+    const auto press = [this](ui::KeyChord chord) noexcept {
+        return OnKeyEvent(
+                   ui::KeyEvent{.input = input::InputEvent::KeyDown(chord.key), .chord = chord})
+            .IsHandled();
+    };
+    view->ClearSelection();
+    expect(!press(AssetBrowserPreviewAssetsChord), "Space passes through without a selection");
+    expect(view->SetItemSelection(key, true).IsOk() && SelectedPreview(asset) != nullptr &&
+               asset == AssetIdOf(key),
+           "a selected sound can be previewed");
+    // 실제로 재생하고 바로 멈춘다(엔진 만들기 → 재생 → 멈춤).
+    const AssetPreview* preview = SelectedPreview(asset);
+    if (preview != nullptr) {
+        expect(!press({.key = input::Key::Space, .control = true}) &&
+                   !preview->isPlaying.Execute(asset),
+               "Ctrl+Space does not preview the selection");
+        expect(press(AssetBrowserPreviewAssetsChord) && preview->isPlaying.Execute(asset),
+               "Space plays the selected sound");
+        expect(press(AssetBrowserPreviewAssetsChord) && !preview->isPlaying.Execute(asset),
+               "Space again stops the sound");
+    }
+
+    menuKey_ = key;
+    auto menu = MakeContextMenu();
+    menuKey_ = 0;
+    expect(menu.IsOk() && menuSelection_.assets.Size() == 1 && menuSelection_.assets[0] == asset,
+           "the asset context menu carries the selected asset");
+    RequestReveal(key, false, 0);
+    ArrangePendingForSelfTest();
+    const AssetBrowserAssetRow* row = AssetRowFor(key);
+    expect(row != nullptr && row->PreviewOverlay() != nullptr &&
+               row->PreviewOverlay()->GetVisibility() == ui::Visibility::Visible,
+           "a sound tile has the play button");
+    if (context.sampleAssets && context.capture.IsBound() && row != nullptr &&
+        row->PreviewOverlay() != nullptr) {
+        // 마우스가 썸네일 위에 있을 때의 모습이다.
+        row->PreviewOverlay()->OnMouseEnter(0);
+        expect(context.capture.Execute(PreviewCaptureFileName),
+               "the play button of a sound tile is captured");
+        row = AssetRowFor(key);
+        if (row != nullptr && row->PreviewOverlay() != nullptr) {
+            expect(row->PreviewOverlay()->PlayButton()->GetVisibility() == ui::Visibility::Visible,
+                   "a hovered sound tile shows the play button");
+            row->PreviewOverlay()->OnMouseLeave(0);
+        }
+
+        expect(OpenContextMenu(ItemMenuCaptureOffset, key, 0).IsOk() &&
+                   context.capture.Execute(PreviewMenuCaptureFileName),
+               "the context menu of a sound is captured");
+        contextMenu_->Close();
+        menuKey_ = 0;
+        view = AssetView();
+    }
+
+    // 여럿을 고르면 보이는 차례로 처음 미리듣기가 있는 에셋이다.
+    AssetId first{};
+    for (const uint64 shown : shown_) {
+        expect(view->SetItemSelection(shown, true).IsOk(), "every shown item can be selected");
+        const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(shown);
+        if (first.IsNull() && entry.IsValid() && !entry.folder &&
+            kinds_->Preview(model_.Type(model_.ItemAt(entry.index).type).id) != nullptr) {
+            first = AssetIdOf(shown);
+        }
+    }
+
+    expect(SelectedPreview(asset) != nullptr && asset == first,
+           "the first previewable asset of a selection is previewed");
+    view->ClearSelection();
+    SetViewMode(previousMode);
+    if (context.sampleAssets) {
+        Navigate(previousFolder, false);
+    }
+
+    return passed;
+}
 
 bool AssetBrowserView::CheckKinds(const PanelSelfCheckContext& context) noexcept {
     bool passed = true;

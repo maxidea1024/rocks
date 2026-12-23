@@ -196,7 +196,7 @@ TEST(SoundGraphWaveTable_BuilderChecks) {
     CHECK(
         small.AddInput("Empty", SoundPinType::WaveTable, SoundValue::Of(SoundPinType::WaveTable)));
     // 변수 노드는 WaveTable을 받지 않는다(bank는 받는다).
-    CHECK(!small.AddNode("Sound.VariableStore", VariableOf(SoundPinType::WaveTable)));
+    CHECK(!small.AddNode("Sound.VariableDelayed", VariableOf(SoundPinType::WaveTable)));
     CHECK(small.AddNode("Sound.VariableStore", VariableOf(SoundPinType::WaveTableBank)));
 }
 

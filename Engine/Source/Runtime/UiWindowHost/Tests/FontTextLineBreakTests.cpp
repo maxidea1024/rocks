@@ -124,10 +124,10 @@ bool LineStartsAre(const TextLabel& label, Span<const usize> expected) noexcept 
     return true;
 }
 
-// 한국어: 공백 뒤에서 나누고(세 음절 폭이면 단어마다 한 줄), 공백이 없으면 음절 사이에서 나눈다
-// (한글 음절 H2·H3 사이는 UAX #14 LB31 — 빈 culture·ko 모두). "한국어 " 10 byte, "줄바꿈 " 10 byte,
-// "한국어 줄바" 16 byte다.
-TEST(UiWindowHost_LineBreakKoreanBreaksAfterSpacesAndBetweenSyllables) {
+// 한국어: 기본은 단어 단위라 공백 뒤에서만 나누고(UE 기본), 음절 단위로 바꾸면 음절 사이에서도
+// 나눈다(UAX #14 LB31). 방식을 바꾸면 셰이핑 세대가 오르고 같은 값은 그대로다. "한국어 " 10 byte,
+// "줄바꿈 " 10 byte, "한국어 줄바" 16 byte다.
+TEST(UiWindowHost_LineBreakKoreanFollowsTheHangulWrapping) {
     Fixture fixture;
     REQUIRE(fixture.Initialize());
     constexpr StringView Text = "한국어 줄바꿈 시험";
@@ -140,9 +140,37 @@ TEST(UiWindowHost_LineBreakKoreanBreaksAfterSpacesAndBetweenSyllables) {
     constexpr usize ByWord[] = {0, 10, 20};
     CHECK(LineStartsAre(label, ByWord));
 
-    REQUIRE(fixture.Wrap(label, Text, prefix + WidthSlack));
+    constexpr StringView TwoWords = "한국어 줄바꿈";
+    REQUIRE(fixture.Wrap(label, TwoWords, prefix + WidthSlack));
+    constexpr usize SecondWord[] = {0, 10};
+    CHECK(LineStartsAre(label, SecondWord));
+
+    const uint64 generation = fixture.font.ShapingGeneration();
+    fixture.font.SetHangulWrapping(text::HangulWrapping::Word);
+    CHECK(fixture.font.ShapingGeneration() == generation);
+    fixture.font.SetHangulWrapping(text::HangulWrapping::Syllable);
+    CHECK(fixture.font.ShapingGeneration() == generation + 1);
+    REQUIRE(fixture.Wrap(label, TwoWords, prefix + WidthSlack));
     constexpr usize BySyllable[] = {0, 16};
     CHECK(LineStartsAre(label, BySyllable));
+}
+
+// 폭보다 긴 한글 단어: Word 정책은 한 줄로 넘치고, WordOrCluster는 자소 단위로 나눈다(세 음절씩).
+TEST(UiWindowHost_LineBreakLongHangulWordFollowsTheWrapPolicy) {
+    Fixture fixture;
+    REQUIRE(fixture.Initialize());
+    constexpr StringView Text = "가나다라마바사";
+    const float prefix = fixture.Measure("가나다");
+    REQUIRE(prefix > 0);
+
+    TextLabel label(fixture.allocator);
+    REQUIRE(fixture.Wrap(label, Text, prefix + WidthSlack, text::TextWrapPolicy::Word));
+    constexpr usize Overflow[] = {0};
+    CHECK(LineStartsAre(label, Overflow));
+
+    REQUIRE(fixture.Wrap(label, Text, prefix + WidthSlack));
+    constexpr usize ByCluster[] = {0, 9, 18};
+    CHECK(LineStartsAre(label, ByCluster));
 }
 
 // 영문: 공백 뒤에서만 나눈다("The quick " 10 byte).
@@ -158,8 +186,8 @@ TEST(UiWindowHost_LineBreakEnglishBreaksAfterSpaces) {
     CHECK(LineStartsAre(label, Expected));
 }
 
-// 한국어·영문 혼합: 한글은 음절 사이에서 나누고("Rocks 엔진" 12 byte), 영문 단어는 가운데서 나누지
-// 않고 앞 공백 뒤로 넘긴다("엔진 " 7 byte).
+// 한국어·영문 혼합: 한글 단어와 영문 단어 모두 가운데서 나누지 않고 앞 공백 뒤로 넘긴다("Rocks "
+// 6 byte, "엔진 " 7 byte). 음절 단위면 한글은 음절 사이에서 나눈다("Rocks 엔진" 12 byte).
 TEST(UiWindowHost_LineBreakMixedKoreanEnglish) {
     Fixture fixture;
     REQUIRE(fixture.Initialize());
@@ -168,13 +196,18 @@ TEST(UiWindowHost_LineBreakMixedKoreanEnglish) {
     REQUIRE(hangulPrefix > 0 && latinPrefix > 0);
 
     TextLabel label(fixture.allocator);
-    REQUIRE(fixture.Wrap(label, "Rocks 엔진입니다", hangulPrefix + WidthSlack));
-    constexpr usize InsideHangul[] = {0, 12};
-    CHECK(LineStartsAre(label, InsideHangul));
+    REQUIRE(fixture.Wrap(label, "Rocks 엔진은", hangulPrefix + WidthSlack));
+    constexpr usize BeforeHangul[] = {0, 6};
+    CHECK(LineStartsAre(label, BeforeHangul));
 
     REQUIRE(fixture.Wrap(label, "엔진 Rocks", latinPrefix + WidthSlack));
     constexpr usize BeforeLatin[] = {0, 7};
     CHECK(LineStartsAre(label, BeforeLatin));
+
+    fixture.font.SetHangulWrapping(text::HangulWrapping::Syllable);
+    REQUIRE(fixture.Wrap(label, "Rocks 엔진은", hangulPrefix + WidthSlack));
+    constexpr usize InsideHangul[] = {0, 12};
+    CHECK(LineStartsAre(label, InsideHangul));
 }
 
 // 영문·아랍어 혼합: 줄 시작은 논리 순서("hello مرحبا " 17 byte)이고, 첫 줄의 아랍 클러스터 다섯은

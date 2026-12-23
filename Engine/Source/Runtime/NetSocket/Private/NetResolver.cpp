@@ -1,5 +1,8 @@
 #include <NetSocket/NetResolver.h>
 
+#include <Base/NumericLimits.h>
+#include <Core/Text/NumberText.h>
+
 #include "NetSockaddr.h"
 #include "NetSocketLog.h"
 
@@ -67,6 +70,40 @@ Result<uint32> TryResolveNetHost(StringView host, uint16 port,
     freeaddrinfo(found);
     return count != 0 ? Result<uint32>::Success(count)
                       : Result<uint32>::Failure(ErrorCode::NotFound);
+}
+
+Result<NetTarget> TrySplitNetTarget(StringView text, uint16 defaultPort) noexcept {
+    NetTarget target{text, defaultPort};
+    StringView left;
+    StringView right;
+    if (text.Split(":", left, right)) {
+        auto number = TryParseUInt32(right);
+        if (!number || number.Value() > NumericLimits<uint16>::Max()) {
+            return Result<NetTarget>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        target = {left, static_cast<uint16>(number.Value())};
+    }
+
+    return target.port != 0 && IsAsciiHostName(target.host)
+               ? Result<NetTarget>::Success(target)
+               : Result<NetTarget>::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<uint32> TryResolveNetTarget(StringView text, uint16 defaultPort,
+                                   Span<NetAddress> addresses) noexcept {
+    if (addresses.IsEmpty()) {
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto parsed = NetAddress::TryParse(text, defaultPort)) {
+        addresses[0] = parsed.Value();
+        return Result<uint32>::Success(1);
+    }
+
+    auto target = TrySplitNetTarget(text, defaultPort);
+    return target ? TryResolveNetHost(target.Value().host, target.Value().port, addresses)
+                  : Result<uint32>::Failure(target.Error());
 }
 
 } // namespace rocks::net

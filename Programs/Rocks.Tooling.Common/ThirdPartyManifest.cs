@@ -145,6 +145,14 @@ public sealed partial record ThirdPartyManifest(
     /// </summary>
     public IReadOnlyList<string> IspcUnits { get; init; } = [];
 
+    /// <summary>
+    /// 원본이 요구하는 ISPC 벡터 폭(4·8)이다(manifest <c>ispc.width</c> — Docs/Design/BuildTargets 3.12절 BD47a). <c>ispc</c> 칸을 생략하면 4다.
+    /// </summary>
+    public int IspcWidth { get; init; } = 4;
+
+    /// <summary>원본이 요구하는 ISPC 주소 폭(bit 32·64)이다(manifest <c>ispc.addressing</c>). <c>ispc</c> 칸을 생략하면 32다.</summary>
+    public int IspcAddressing { get; init; } = 32;
+
     /// <summary>원본 디렉터리에 적용한 추적 가능한 수정 목록이다(manifest <c>modifications</c>). 비어 있으면 원본 그대로다.</summary>
     public IReadOnlyList<ThirdPartyModification> Modifications { get; init; } = [];
 
@@ -293,7 +301,7 @@ public sealed partial record ThirdPartyManifest(
     // 생략할 수 있는 최상위 필드다(기존 code manifest는 쓰지 않는다).
     private static readonly string[] OptionalTopLevel =
         ["kind", "embeddedIn", "compileArguments", "linkTimeOptimization", "sanitizerInstrumentation", "modifications", "patch", "globalState", "rtti", "exceptions",
-            "ispcUnits"];
+            "ispcUnits", "ispc"];
 
     // licenses 항목의 필수·선택 필드다.
     private static readonly string[] LicenseFields = ["spdx", "upstreamExpression", "file", "binaryNoticeRequired"];
@@ -652,6 +660,30 @@ public sealed partial record ThirdPartyManifest(
             }
         }
 
+        // ISPC 폭과 주소 폭(BuildTargets BD47a)은 ISPC 원본이 있는 라이브러리만 둘을 함께 적는다. 기본값과 같으면 칸을 두지 않는다.
+        int ispcWidth = 4;
+        int ispcAddressing = 32;
+        if (fields.TryGetValue("ispc", out JsonElement ispcOptions))
+        {
+            if (ispcUnits.Count == 0)
+            {
+                throw new FormatException("ispc: only a library with ispcUnits declares it");
+            }
+
+            Dictionary<string, JsonElement> options = Object(ispcOptions, "ispc", ["width", "addressing"]);
+            ispcWidth = Integer(options["width"], "ispc.width");
+            ispcAddressing = Integer(options["addressing"], "ispc.addressing");
+            if (ispcWidth is not (4 or 8) || ispcAddressing is not (32 or 64))
+            {
+                throw new FormatException("ispc: width must be 4 or 8 and addressing must be 32 or 64");
+            }
+
+            if (ispcWidth == 4 && ispcAddressing == 32)
+            {
+                throw new FormatException("ispc: omit the field instead of listing the default width and addressing");
+            }
+        }
+
         // code 라이브러리는 전역 상태 여부를 반드시 밝힌다(BuildTargets BD29 — 기본값으로 넘어가지 않게).
         bool globalState = false;
         if (fields.TryGetValue("globalState", out JsonElement globalStateElement))
@@ -778,6 +810,8 @@ public sealed partial record ThirdPartyManifest(
             RuntimeTypeInformation = runtimeTypeInformation,
             Exceptions = exceptions,
             IspcUnits = ispcUnits,
+            IspcWidth = ispcWidth,
+            IspcAddressing = ispcAddressing,
             Modifications = modifications,
             Patch = patch
         };

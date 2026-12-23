@@ -7,7 +7,12 @@
 #include <Core/Result.h>
 #include <Core/TypeKey.h>
 #include <LevelAssets/LevelStreamingDriver.h>
+#include <Object/AssetId.h>
+#include <World/Streaming/StreamingBlockScope.h>
 #include <World/Streaming/StreamingSource.h>
+#include <World/Streaming/WorldLayerOperator.h>
+#include <World/Streaming/WorldLayerState.h>
+#include <World/Streaming/WorldStreamingMode.h>
 #include <World/World.h>
 #include <WorldStreaming/StreamingCellIndex.h>
 #include <WorldStreaming/StreamingCellInfo.h>
@@ -15,13 +20,16 @@
 #include <WorldStreaming/StreamingCellSource.h>
 #include <WorldStreaming/StreamingCellState.h>
 #include <WorldStreaming/StreamingCellTarget.h>
+#include <WorldStreaming/StreamingPerformance.h>
+#include <WorldStreaming/WorldLayerChange.h>
+#include <WorldStreaming/WorldLayerStates.h>
 #include <WorldStreaming/WorldStreamingState.h>
 #include <WorldStreaming/WorldStreamingStats.h>
 
 namespace rocks {
 
 class LevelLoader;
-struct WorldLayerEntry;
+class StringBuilderBase;
 
 namespace detail {
 class StreamingCellTable;
@@ -97,6 +105,65 @@ public:
     // cell이 Activated면 편입한 Level, 아니면 null이다.
     ObjectHandle CellLevel(uint32 cell) const noexcept;
 
+    // layer의 실행 상태를 정한다(UE UDataLayerManager::SetDataLayerRuntimeState). recursive면 자손
+    // 층도 모두 바꾼다. 셀은 다음 판정부터 따른다. 층의 실효 상태(자기와 조상 가운데 가장 낮은
+    // 상태)가 바뀌면 listener에 알린다. 오류: 스트리밍하는 맵이 없으면 Unsupported, 맵을 편입했지만
+    // 첫 판정 전이면 NotReady(State가 Starting), 맵에 없는 층 NotFound, Editor 종류의 층이나 범위
+    // 밖 상태 InvalidArgument, 할당 실패. 실패하면 상태는 그대로다.
+    //
+    // 사용 예(밤 층 켜기):
+    //   auto* streaming = world.GetSubsystem<WorldStreamingSubsystem>();
+    //   (void)streaming->SetLayerState(nightLayer, WorldLayerState::Activated, false);
+    Result<void> SetLayerState(AssetId layer, WorldLayerState state, bool recursive) noexcept;
+    // layer에 정한 상태와 실효 상태다. 오류는 SetLayerState와 같다.
+    Result<WorldLayerState> GetLayerState(AssetId layer) const noexcept;
+    Result<WorldLayerState> GetEffectiveLayerState(AssetId layer) const noexcept;
+
+    // 층의 실효 상태가 바뀔 때 더한 순서로 부를 listener를 더한다·지운다(UE
+    // OnDataLayerInstanceRuntimeStateChanged). listener 안의 SetLayerState는 되고, 그 알림은 지금
+    // 알림이 끝난 뒤 나간다. 맵을 시작할 때의 상태는 알리지 않는다. owner는 뺄 때까지 산다. 오류:
+    // null listener InvalidArgument, 이미 있음 AlreadyExists, 없음 NotFound, listener 안 Busy, 할당
+    // 실패.
+    //
+    // 사용 예:
+    //   static void OnLayer(void* owner, WorldStreamingSubsystem&,
+    //                       const WorldLayerChange& change) noexcept {
+    //       static_cast<Weather*>(owner)->LayerChanged(change.layer, change.current);
+    //   }
+    //   (void)streaming->AddLayerListener(&OnLayer, &weather);
+    Result<void> AddLayerListener(WorldLayerListener listener, void* owner) noexcept;
+    Result<void> RemoveLayerListener(WorldLayerListener listener, void* owner) noexcept;
+
+    // sources가 고르는 셀이 모두 바라는 상태에 이르렀는지다(UE IsStreamingCompleted). Loaded를
+    // 바라면 Activated인 셀도 이른 것이다. 위치와 무관한 셀은 층 상태만큼 늘 본다. 등록된 제공자의
+    // 소스는 보지 않고, 셀을 읽기 시작하지도 않는다. Failed인 셀이 있으면 거짓이다(CellError로
+    // 원인을 본다). 스트리밍하는 맵이 없으면 참, 첫 판정 전이거나 맵이 Failed면 거짓이다. 오류:
+    // 위치·회전·속도가 잘못된 소스 InvalidArgument, 할당 실패.
+    //
+    // 사용 예(순간 이동 전 목적지 확인. 목적지를 읽게 하는 것은 등록한 제공자다):
+    //   StreamingSource target(allocator);
+    //   target.location = destination;
+    //   auto ready = streaming->IsStreamingCompleted(Span<const StreamingSource>(&target, 1));
+    //   if (ready && ready.Value()) { ... }
+    Result<bool> IsStreamingCompleted(Span<const StreamingSource> sources) const noexcept;
+    // 지금 스트리밍 방식(World::StreamingMode)과 등록된 제공자의 소스로 같은 것을 본다(UE
+    // IsAllStreamingCompleted). 잘못된 소스는 판정과 같이 뺀다. 방식을 바꾼 뒤
+    // 다음 판정까지는 거짓이다. 소스를 보지 않는 방식에서는 제공자를 부르지 않는다. 오류: 소스를
+    // 모으는 중이면 Busy, 제공자의 오류, 할당 실패.
+    Result<bool> IsAllStreamingCompleted() const noexcept;
+
+    // 마지막 판정에서 셀이 소스를 얼마나 따라갔는지다. 바뀔 때마다 로그도 남긴다. 기다릴 수 있는
+    // 소스와 격자(blockOnSlowStreaming)의 셀이 Critical 이상이면 그 프레임 끝에 셀을 기다린다(CVar
+    // world_streaming.block_on_slow로 끈다).
+    StreamingPerformance Performance() const noexcept {
+        return performance_;
+    }
+
+    // 지금 상태를 사람이 읽을 여러 줄로 out 뒤에 붙인다: 상태별 셀 수, 소스, 층, 바라거나 읽은 셀.
+    // 콘솔 명령 world_streaming.dump가 가장 나중에 만든 스트리밍 World의 것을 쓴다. 오류: World에
+    // 달리기 전 NotReady, 할당 실패.
+    Result<void> Describe(StringBuilderBase& out) const noexcept;
+
     const WorldStreamingStats& Stats() const noexcept {
         return stats_;
     }
@@ -109,22 +176,52 @@ private:
     // 스크립트 재생성은 World 밖 객체를 다루지 못한다. 준비한 셀을 놓고 다음 판정에서 다시 읽는다.
     static bool OnRegenerationPrepare(void* owner, World& world) noexcept;
 
+    // 주 Level이 셀로 나눠 스트리밍하는 레벨인지다. 오류: 설정을 읽지 못함.
+    Result<bool> StreamsMainLevel(World& world) const noexcept;
+    // World::BlockTillStreamed의 처리다.
+    static void OnBlock(void* owner, World& world, StreamingBlockScope scope) noexcept;
+    void Block(World& world, StreamingBlockScope scope) noexcept;
+    // 미뤄 둔 멈춤과 시작을 처리한다.
+    void UpdateState(World& world) noexcept;
+    void RatePerformance(World& world) noexcept;
+    // 설정 문맥이 없는 World면 아무것도 하지 않는다.
+    Result<void> AddDumpCommand(World& world) noexcept;
+    void RemoveDumpCommand(World& world) noexcept;
+    Result<void> DescribeLayers(StringBuilderBase& out) const noexcept;
+    Result<void> DescribeCell(uint32 cell, StringBuilderBase& out) const noexcept;
+    // CVar world_streaming.draw가 켜졌으면 이번 프레임의 셀과 소스를 그린다.
+    void DrawDebug(World& world) const noexcept;
+    // Initialize가 단 것을 모두 뗀다.
+    void Detach(World& world) noexcept;
+
     // 주 Level의 설정과 셀 표로 판정을 시작한다. 스트리밍 레벨이 아니면 Idle로 남는다.
     void Start(World& world) noexcept;
     Result<void> Begin(World& world, ObjectHandle settings) noexcept;
-    Result<void> ReadLayers(Span<const WorldLayerEntry> layers,
-                            WorldLayerOperator layerOperator) noexcept;
+    // 셀마다 층 상태와 스트리밍 방식이 허락하는 상태를 다시 정한다.
+    void RefreshLayerTargets() noexcept;
+    // 층 상태를 보고 바꿀 수 있는지다.
+    Result<void> CheckLayers() const noexcept;
+    void NotifyLayerChanges() noexcept;
+    // selection이 바라는 셀이 모두 그 상태인지다.
+    bool HasReached(const StreamingCellSelection& selection) const noexcept;
+    Result<void> Choose(StreamingCellSelection& selection,
+                        Span<const StreamingSource> sources) const noexcept;
     // 셀과 판정 결과를 비운다. 편입한 셀은 table_이 먼저 내린다.
     void Clear() noexcept;
-    void SelectCells(World& world) noexcept;
+    // 지금 고른 셀 가운데 바라는 상태에 이르지 못한 것이 있는지다(Failed는 끝난 것이다).
+    bool HasUnfinishedCells() const noexcept;
+    // mayReuse면 바뀐 것과 덜 끝난 셀이 없을 때 앞 판정을 그대로 쓴다.
+    void SelectCells(World& world, bool mayReuse) noexcept;
     Result<void> CollectSources(World& world) noexcept;
     // 준비와 편입이 나눠 쓰는 프레임 시간에서 준비 몫을 공급자에 준다.
     void SplitFrameTime(World& world) noexcept;
 
     Allocator* allocator_ = nullptr;
     LevelLoader* loader_ = nullptr;
+    World* world_ = nullptr;
     WorldStreamingState state_ = WorldStreamingState::Idle;
-    bool listening_ = false;
+    bool blocking_ = false;
+    StreamingPerformance performance_ = StreamingPerformance::Good;
     // 주 Level이 사라져 셀을 내려야 한다. 레벨 알림 안에서는 World를 바꿀 수 없어 미룬다.
     bool stopping_ = false;
     // 셀을 한 번이라도 골랐다(selection_과 usedSources_가 뜻이 있다).
@@ -140,8 +237,21 @@ private:
     UniquePtr<StreamingCellSource> nextSource_;
     UniquePtr<StreamingCellSource> source_;
     StreamingCellIndex index_;
-    // 셀마다 층 상태가 허락하는 상태다.
+    WorldLayerStates layers_;
+    WorldLayerOperator layerOperator_ = WorldLayerOperator::Or;
+    struct LayerListenerEntry {
+        WorldLayerListener listener = nullptr;
+        void* owner = nullptr;
+    };
+    Array<LayerListenerEntry> layerListeners_;
+    // listener를 부르는 중이다.
+    bool notifyingLayers_ = false;
+    // 셀마다 층 상태와 스트리밍 방식이 허락하는 상태다.
     Array<StreamingCellTarget> layerTargets_;
+    // layerTargets_가 앞 판정 뒤에 바뀌었다.
+    bool layerTargetsChanged_ = false;
+    // 앞 판정의 스트리밍 방식이다.
+    WorldStreamingMode mode_ = WorldStreamingMode::BySources;
     StreamingCellSelection selection_;
     StreamingCellSelection nextSelection_;
     Array<StreamingSource> usedSources_;

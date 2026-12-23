@@ -20,6 +20,15 @@
 // LevelComponentDataNoRow)과 그 오류이고, 할당 실패 말고는 Error 로그가 있다.
 namespace rocks::level_detail {
 
+// 에디터 행이 온 곳이다. 쿠킹하는 레벨의 셀에 구운 안쪽 레벨의 행이면 그 레벨이다(Docs/Design/
+// WorldStreaming 3.8절).
+struct LevelComponentRowOwner {
+    // 행이 든 레벨의 쿠킹 문맥이다(쿠커의 색인 항목·bulk와 진단의 레벨).
+    CookContext* context = nullptr;
+    // 그 레벨 에디터 표의 행 색인이다(진단 detail).
+    usize rowIndex = 0;
+};
+
 // 쿠킹한 행 하나다(배치 전 — row의 data·codec·rawBytes는 배치가 채운다). bytes·packed는 쿠킹
 // 패키지 쓰기 끝까지 산다(bulk가 빌린다 — PlaceLevelComponentRows 뒤에는 state.cooked에 행을
 // 더하거나 빼지 않는다).
@@ -31,8 +40,7 @@ struct LevelComponentCooked {
     LevelComponentData row;
     Array<uint8> bytes;
     Array<uint8> packed;
-    // 에디터 표의 행 색인이다(진단 detail).
-    usize rowIndex = 0;
+    LevelComponentRowOwner owner;
 };
 
 // 쿠킹 행이 없는(쿠커가 빈 byte를 낸) 행 너겟의 cooked 색인 표지다.
@@ -40,13 +48,13 @@ inline constexpr usize LevelComponentNoCooked = NumericLimits<usize>::Max();
 
 // 미적중으로 쿠킹해 넣을 행 너겟 하나다(쿠킹 패키지를 다 쓴 뒤 StoreLevelComponentNuggets가
 // 넣는다).
-//   key      — 행 너겟 키
-//   cooked   — state.cooked 색인(빈 byte면 LevelComponentNoCooked — 빈 값을 넣는다)
-//   rowIndex — 에디터 표의 행 색인(진단 detail)
+//   key    — 행 너겟 키
+//   cooked — state.cooked 색인(빈 byte면 LevelComponentNoCooked — 빈 값을 넣는다)
+//   owner  — 에디터 행이 온 곳(진단)
 struct LevelComponentNuggetPut {
     ContentHash key{};
     usize cooked = LevelComponentNoCooked;
-    usize rowIndex = 0;
+    LevelComponentRowOwner owner;
 };
 
 // 레벨 하나의 componentData 쿠킹 상태다(Cook 동안 산다).
@@ -54,18 +62,22 @@ struct LevelComponentCookState {
     LevelComponentCookState(Allocator& allocator, CookContext& cookContext,
                             Span<const LevelComponentDataCookerRow> cookerRows) noexcept
         : context(&cookContext), cookers(cookerRows), pending(allocator), rows(allocator),
-          nodes(allocator), cooked(allocator), puts(allocator) {
+          nodes(allocator), owners(allocator), cooked(allocator), puts(allocator) {
     }
 
     CookContext* context = nullptr;
     // 노드 형별 쿠커다(TypeId 순).
     Span<const LevelComponentDataCookerRow> cookers;
+    // 참이면 읽지 못한 행과 고아 행을 Error 로그만 남기고 뺀다(Tryout). 거짓이면 그 행에서 멈춘다.
+    bool skipsBadRows = false;
     // 읽어 푼 에디터 행이다(키 순 — rows가 이 byte·경로를 빌린다).
     Array<LevelComponentPending> pending;
-    // 쿠커 입력의 행 표다(pending과 같은 순서).
+    // 쿠커 입력의 행 표다(키 순 — 처음은 pending과 같은 순서이고, 구운 안쪽 레벨의 행을 더한다).
     Array<LevelComponentCookRow> rows;
     // 행마다 Strip 전에 찾은 임시 Registry 노드다(rows와 같은 순서 — LocateLevelComponentRows).
     Array<ObjectHandle> nodes;
+    // 행마다 온 곳이다(rows와 같은 순서).
+    Array<LevelComponentRowOwner> owners;
     // 쿠킹한 행이다(키 순).
     Array<LevelComponentCooked> cooked;
     // 미적중 행 너겟이다(행 순).
@@ -88,6 +100,9 @@ Result<void> ReadLevelComponentCookRows(LevelComponentCookState& state,
 // LevelComponentDataNoRow) — 둘 다 Error 로그, 할당 실패.
 Result<void> LocateLevelComponentRows(ObjectRegistry& registry, const ObjectAccessContext& access,
                                       ObjectHandle level, void* user) noexcept;
+
+// state의 rows·nodes·owners를 키 순으로 맞춘다(구운 안쪽 레벨의 행을 더한 뒤). 오류: 할당 실패.
+Result<void> SortLevelComponentRows(LevelComponentCookState& state) noexcept;
 
 // LevelRecodeComponentData::cook이다(user = LevelComponentCookState*). Cooked 본문(nodes)에 실린
 // 노드의 행을 그 형의 쿠커로 쿠킹해 state.cooked에 둔다(실리지 않은 노드의 행은 형이 달라도

@@ -574,6 +574,17 @@ internal static class ThirdPartyPolicyTests
                 }
             }
         });
+        suite.Add("Policy.ThirdPartyPatchKeepsDistantFinalNewline", () =>
+        {
+            // 파일 끝에 닿지 않는 patch다. 원본이 줄바꿈으로 끝나든 아니든 그대로 되돌린다.
+            string patch = "diff --git a/x.h b/x.h\nindex 1..2 100644\n--- a/x.h\n+++ b/x.h\n@@ -1,2 +1,2 @@\n-a\n+z\n b\n";
+            ThirdPartyPatch.FilePatch file = ThirdPartyPatch.Parse(patch).Single();
+            foreach (string end in new[] { "", "\n" })
+            {
+                byte[]? original = ThirdPartyPatch.Reverse(file, Encoding.UTF8.GetBytes("z\nb\nc" + end));
+                Verify.That(original is not null && Encoding.UTF8.GetString(original) == "a\nb\nc" + end, "final newline outside the patch kept");
+            }
+        });
         suite.Add("Policy.ThirdPartyPatchCrlf", () =>
         {
             // CRLF로 배포한 원본(ISPC Texture Compressor): LF patch가 CR을 뗀 줄과 맞고, 복원한 원본은 CRLF다.
@@ -682,6 +693,29 @@ internal static class ThirdPartyPolicyTests
                 WriteManifest(fixture, manifest => Replace(manifest, "\"notes\":", "\"ispcUnits\": [\"fake-1.0/kernel.ispc\"], \"notes\":"));
                 NoFailures(PolicyChecks.ThirdParty(fixture.Root));
                 Verify.That(ThirdPartyManifest.Read(fixture.FilePath(Library)).IspcUnits.SequenceEqual(["fake-1.0/kernel.ispc"]), "ispcUnits parsed");
+            }
+
+            // 폭과 주소 폭(ispc — BD47a)은 기본값과 다를 때만 둘을 함께 적는다.
+            using (TemporaryDirectory fixture = new())
+            {
+                WriteIspcFixture(fixture, "{ \"width\": 8, \"addressing\": 64 }");
+                NoFailures(PolicyChecks.ThirdParty(fixture.Root));
+                ThirdPartyManifest wide = ThirdPartyManifest.Read(fixture.FilePath(Library));
+                Verify.That(wide.IspcWidth == 8 && wide.IspcAddressing == 64, "ispc width and addressing parsed");
+            }
+
+            ExpectFailure("ispc with the default values", fixture => WriteIspcFixture(fixture, "{ \"width\": 4, \"addressing\": 32 }"));
+            ExpectFailure("ispc with an unknown width", fixture => WriteIspcFixture(fixture, "{ \"width\": 16, \"addressing\": 64 }"));
+            ExpectFailure("ispc without addressing", fixture => WriteIspcFixture(fixture, "{ \"width\": 8 }"));
+            ExpectFailure("ispc without ispcUnits", fixture =>
+                WriteManifest(fixture, manifest => Replace(manifest, "\"notes\":", "\"ispc\": { \"width\": 8, \"addressing\": 64 }, \"notes\":")));
+
+            static void WriteIspcFixture(TemporaryDirectory fixture, string options)
+            {
+                WriteFixture(fixture);
+                fixture.Write(Upstream + "/kernel.ispc", "export void Fake() {}\n");
+                WriteManifest(fixture, manifest => Replace(manifest, "\"notes\":",
+                    "\"ispcUnits\": [\"fake-1.0/kernel.ispc\"], \"ispc\": " + options + ", \"notes\":"));
             }
 
             ExpectFailure("ispcUnits with a non-.ispc file", fixture =>

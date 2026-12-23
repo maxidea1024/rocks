@@ -598,6 +598,10 @@ struct ScriptCellMap final : public IStreamingSourceProvider {
             return Result<Array<StreamingCellInfo>>::Success(Move(cells));
         }
 
+        Result<Array<WorldLayerType>> MakeLayerTypes(Allocator& allocator) noexcept override {
+            return Result<Array<WorldLayerType>>::Success(Array<WorldLayerType>(allocator));
+        }
+
         Result<void> StartPrepare(uint32, LoadPriority) noexcept override {
             ++map_.starts;
             pending_ = true;
@@ -622,6 +626,11 @@ struct ScriptCellMap final : public IStreamingSourceProvider {
             adopt.streamingCell = static_cast<int32>(cell);
             out = map_.fixture.PrepareBody(map_.cellBody, Move(adopt));
             return true;
+        }
+
+        // 본문은 TakePrepared가 읽으므로 걸린 준비는 늘 끝난 것과 같다.
+        Result<void> FinishPrepare(uint32) noexcept override {
+            return pending_ ? Result<void>::Success() : Result<void>::Failure(ErrorCode::NotFound);
         }
 
         void SetPrepareBudget(uint64) noexcept override {

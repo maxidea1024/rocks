@@ -266,8 +266,8 @@ Result<SharedPtr<Element>> SpinBoxWidget::BuildElement(ObjectRegistry& objects) 
     // 숫자 글자는 편집기 자식이 셰이핑한다(24.5절 — 트리의 셰이퍼).
     auto& allocator = objects.ObjectAllocator();
     auto made = SharedPtr<SpinBox>::TryMake(allocator, allocator,
-                                            tree.Value().Get().Value()->GetTextShaper(),
-                                            tree.Value().Get().Value()->GetPlatform());
+                                            tree.Value().Get().Value()->FindTextShaper(objects),
+                                            tree.Value().Get().Value()->FindPlatform(objects));
     if (!made) {
         return Result<SharedPtr<Element>>::Failure(made.Error());
     }

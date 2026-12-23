@@ -111,8 +111,8 @@ enum class EditorWarningKind : uint8 {
     // 따로 Unresolved로 실패한다).
     AliasTableUnreadable,
     // 이동: OS 이동이 실패해 먼저 쓴 별칭 테이블을 되돌리려 했지만 되돌리지 못했다(진단 None과 그
-    // 오류 — 별칭 테이블에 옮기지 못한 옛 경로가 남는다, 해석은 색인을 먼저 보므로 해롭지 않다
-    // — 7.1절 17 A2e2).
+    // 오류 — 별칭 테이블에 옮기지 못한 옛 경로가 남는다, 해석은 색인을 먼저 보므로 해롭지 않다 —
+    // 7.1절 17 A2e2).
     AliasNotRestored,
     // 삭제: 지운 에셋을 가리키던 별칭을 지웠다(진단 None, asset = 지운 에셋, text = 별칭 경로 —
     // 7.1절 17 A2e3).
@@ -723,7 +723,7 @@ public:
     // object(열린 패키지 asset의 대표 에셋)의 원본을 묶음 필드에서 다시 만든다(타입 hook 테이블의
     // 원본 재구성 hook — 12.14절 A5j2, UE UpdateSourceFromSourceTextures). 묶음 원소의 bulk는 그
     // 원소가 속한 열린 패키지에서 읽고 새 원본은 asset 패키지의 저장 전 bulk로 더한다. 정규화보다
-    // 먼저 부른다. hook 테이블가 없거나 hook이 없으면 아무것도 하지 않는다. 경고는
+    // 먼저 부른다. hook 테이블이 없거나 hook이 없으면 아무것도 하지 않는다. 경고는
     // warnings(있으면)에 SourceRebuildWarning으로 붙는다. cause·changed는 sink의
     // Cause·ChangedSource다(changed는 Propagate일 때 재임포트한 원소). rebuilt가 있으면 hook이
     // 원본을 실제로 다시 썼는지를 둔다 (sink MarkRebuilt). observer가 있으면 hook이 object를 쓰기
@@ -798,6 +798,17 @@ public:
     //   if (auto listed = set.Referencers(heroId, referencers); !listed) { return listed; }
     Result<void> Referencers(AssetId id, Array<AssetId>& out) noexcept;
 
+    // id 패키지의 객체가 강한 참조로 가리키는 다른 열린 패키지를 out에 둔다(Referencers의 반대
+    // 방향 — 직접 참조만, id 순, 중복 없음, 저장하지 않은 편집 포함). 열리지 않은 id는 빈
+    // 목록이다. 오류: Referencers와 같다.
+    //
+    // 사용 예(닿는 패키지를 모두 모은다):
+    //   for (usize next = 0; next < reached.Size(); ++next) {
+    //       (void)set.References(reached[next], direct);
+    //       // direct에서 처음 보는 id를 reached에 더한다
+    //   }
+    Result<void> References(AssetId id, Array<AssetId>& out) noexcept;
+
     // 열린 패키지를 닫는다(7.1절 17 A2e3 — 삭제): 그 패키지를 Discard하고(되돌릴 수 없다 —
     // 저장하지 않은 편집도 버린다) 파일 캐시 핸들을 닫고 테이블에서 뺀다. 오류(failure 진단):
     // Initialize 전 InvalidArgument, Create의 초기화 안 Busy, 열리지 않음 NotFound(진단 None), 다른
@@ -817,11 +828,11 @@ public:
 
     // CloseOpened와 같지만 닫기 guard에 묻지도 알리지도 않는다. 읽기만 하려고 잠깐 연 패키지를 연
     // 바로 그 호출이 되돌려 닫을 때 쓴다: guard의 알림은 에셋 undo 기록을 지우고, 끌기 중에는
-    // 닫기를 거부한다(Docs/Design/Ignis 14.9.10절). 호출 사이에 열려 있던 패키지, 곧 사용자나 다른
-    // 코드가 볼 수 있었던 패키지에는 쓰지 않는다. 오류: 닫을 패키지 가운데 연 뒤에 바뀌어 dirty인
-    // 것이 있으면 Busy(아무것도 닫지 않는다 — 그 편집은 저장하거나 CloseOpened로 버린다. 여는
-    // 동안의 원본 재구성만으로 dirty인 패키지와, 늘 dirty인 아직 파일이 없는 새 패키지는 막지
-    // 않는다), 그 밖은 CloseOpened와 같다(guard 오류는 없다).
+    // 닫기를 거부한다(Docs/Design/Ignis 14.9.10절, AudioSystem 3.60.5절). 호출 사이에 열려 있던
+    // 패키지, 곧 사용자나 다른 코드가 볼 수 있었던 패키지에는 쓰지 않는다. 오류: 닫을 패키지 가운데
+    // 연 뒤에 바뀌어 dirty인 것이 있으면 Busy(아무것도 닫지 않는다 — 그 편집은 저장하거나
+    // CloseOpened로 버린다. 여는 동안의 원본 재구성만으로 dirty인 패키지와, 늘 dirty인 아직 파일이
+    // 없는 새 패키지는 막지 않는다), 그 밖은 CloseOpened와 같다(guard 오류는 없다).
     //
     // 사용 예:
     //   Array<AssetId> before(allocator);   // 열기 전에 set.At(i).id를 차례로
@@ -832,7 +843,8 @@ public:
     // 공개 닫기(Close·CloseOpened)가 닫기 전에 묻고 닫은 뒤 알릴 guard를 건다(null이면 뗀다 —
     // Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.5절, AssetEditing이 건다). guard가 실패를
     // 돌려주면 그 닫기는 아무것도 닫지 않고 그 오류다(진단 None). 한 호출 안에서 연 패키지의
-    // 되돌리기 닫기는 묻지 않는다. 하나만 건다(덮어쓴다 — 거는 쪽이 지금 값을 확인한다).
+    // 되돌리기 닫기와 CloseTemporary는 묻지 않는다. 하나만 건다(덮어쓴다 — 거는 쪽이 지금 값을
+    // 확인한다).
     //
     // 사용 예:
     //   if (set.CloseGuard() != nullptr) { return Result<void>::Failure(ErrorCode::Busy); }
@@ -926,8 +938,8 @@ public:
         return config_.index;
     }
 
-    // 설정의 타입 hook 테이블이다(없으면 null — 쿠킹 실행기가 쓰기 검사를 만든다,
-    // LevelPackage 4.3절).
+    // 설정의 타입 hook 테이블이다(없으면 null — 쿠킹 실행기가 쓰기 검사를 만든다, LevelPackage
+    // 4.3절).
     const AssetTypeHookTable* Hooks() const noexcept {
         return config_.hooks;
     }
@@ -959,7 +971,7 @@ public:
 private:
     struct Pending;
 
-    // 사본으로 열기(OpenFromCopy)의 루트 소스이다: 읽을 사본 경로와 정보에 둘 원래 파일
+    // 사본으로 열기(OpenFromCopy)의 루트 소스다: 읽을 사본 경로와 정보에 둘 원래 파일
     // 이름·마운트· 지문(새 패키지는 unsaved와 논리 경로).
     struct CopySource {
         StringView path;

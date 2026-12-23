@@ -14,6 +14,8 @@ inline constexpr uint32 NoBakeAllocation = NumericLimits<uint32>::Max();
 // 번호를 담고, 부모가 객체로 바꾼다.
 //
 //   코드     detail                      values
+//   IGN013   무효 texel 수               덮인 texel 수
+//   IGN014   0                           -
 //   IGN017   BakeWorkerFailure           사유마다 다르다
 //   IGN018   0                           -
 //   IGN019   거절한 때의 사용량(byte)    더 달라고 한 양, 상한(byte)

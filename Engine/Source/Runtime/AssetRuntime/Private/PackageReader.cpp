@@ -1261,6 +1261,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "MissingSourceIgnored";
     case AssetDiagnosticCode::RecordedSourceUsed:
         return "RecordedSourceUsed";
+    case AssetDiagnosticCode::SoundGraphReferencesOutOfSync:
+        return "SoundGraphReferencesOutOfSync";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -1313,6 +1315,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "UnmatchedParameterOverride";
     case AssetDiagnosticCode::MaterialBakedFallback:
         return "MaterialBakedFallback";
+    case AssetDiagnosticCode::MaterialResultChanged:
+        return "MaterialResultChanged";
     case AssetDiagnosticCode::UnresolvedEntityReference:
         return "UnresolvedEntityReference";
     case AssetDiagnosticCode::CrossLevelReference:
@@ -1423,6 +1427,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::SourcePrimingUnknown:
     case AssetDiagnosticCode::UnmatchedParameterOverride:
     case AssetDiagnosticCode::MaterialBakedFallback:
+    case AssetDiagnosticCode::MaterialResultChanged:
     case AssetDiagnosticCode::UnresolvedEntityReference:
     case AssetDiagnosticCode::SoundGraphNoFinish:
     case AssetDiagnosticCode::PrefabReferenceToRemovedNode:

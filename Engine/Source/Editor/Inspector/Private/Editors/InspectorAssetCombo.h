@@ -14,9 +14,10 @@ class TextShaper;
 namespace rocks::editor {
 
 // 에셋 칸의 메뉴 콤보다(Docs/Design/RocksStrata 33.13절 5 — UE SPropertyEditorAsset의
-// SComboButton + SPropertyMenuAssetPicker). 글은 지금 에셋 이름이고, 누르면 Current Asset 묶음
-// (Edit·Copy·Paste·Clear)과 Browse 묶음(셸 에셋 선택기) 메뉴를 연다. 선택기에서 고르면 값을
-// 쓰고 메뉴를 닫는다. 선택기를 만들 수 없으면 Browse 묶음이 비고 Warning 한 번이다.
+// SComboButton + SPropertyMenuAssetPicker). 글은 지금 에셋 이름이고(칸보다 길면 가운데를 줄인다),
+// 누르면 Current Asset 묶음 (Edit·Copy·Paste·Clear)과 Browse 묶음(셸 에셋 선택기) 메뉴를 연다.
+// 선택기에서 고르면 값을 쓰고 메뉴를 닫는다. 선택기를 만들 수 없으면 Browse 묶음이 비고 Warning 한
+// 번이다.
 //
 // 사용 예(값 칸 공장):
 //   auto combo = SharedPtr<InspectorAssetCombo>::TryMake(allocator, allocator, menu, shaper,

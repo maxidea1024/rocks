@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Core/Containers/Array.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Text/String.h>
 #include <Gameplay/GameplayTypes.h>
@@ -9,6 +10,13 @@
 #include <World/SceneComponent.h>
 
 namespace rocks {
+
+namespace detail {
+struct PlayerLogin;
+} // namespace detail
+
+class StringBuilderBase;
+struct PlayerJoinInfo;
 
 // 플레이어 시작 위치 표지다(UE APlayerStart, Docs/Design/EngineRuntime 19.2절). 맵에 배치하고 root
 // SceneComponent의 Transform만 가진다(선언 subobject sceneRoot — SpawnActor가 만들고 Spawn
@@ -80,6 +88,11 @@ class ROCKS_GAMEPLAY_API GameDirector : public Actor {
     ROCKS_GENERATED_BODY()
 
 public:
+    // 나간 플레이어의 PlayerState를 간직하는 시간(초)과 수다(UE InactivePlayerStateLifeSpan·
+    // MaxInactivePlayers).
+    static constexpr double InactivePlayerStateLifeSpan = 300.0;
+    static constexpr uint32 MaxInactivePlayerStates = 16;
+
     explicit GameDirector(Allocator& allocator) noexcept;
     ~GameDirector() noexcept override;
 
@@ -127,10 +140,25 @@ public:
     // 각 단계는 virtual이고 기본 흐름은 GameDirector::이름으로 부른다. 대상은
     // handle이다(World::With로 빌린다).
 
+    // 접속을 게임 규칙으로 허락할지다(UE PreLogin — Docs/Design/EngineRuntime 44.5절). 서버가
+    // 정원과 신원을 확인한 뒤 부른다. 실패하면 접속을 거절하고 reason에 쓴 글을 그 사람에게 보낸다.
+    // 기본은 허락이다. info의 글은 호출 동안만 유효하다.
+    //
+    // 사용 예:
+    //   Result<void> ApproveJoin(const PlayerJoinInfo& info,
+    //                            StringBuilderBase& reason) noexcept override {
+    //       if (!IsBanned(info.accountId)) { return Result<void>::Success(); }
+    //       (void)reason.TryAppend("You are banned from this server");
+    //       return Result<void>::Failure(ErrorCode::PermissionDenied);
+    //   }
+    virtual Result<void> ApproveJoin(const PlayerJoinInfo& info,
+                                     StringBuilderBase& reason) noexcept;
+
     // PlayerController를 만든다(UE Login): playerControllerType(비면 PlayerController) 지연 Spawn →
     // FinishSpawning(PlayerState·CameraDirector, Spectating) → InitNewPlayer. 실패하면 만든 것을
-    // 파괴하고 그 오류다.
-    virtual Result<ObjectHandle> Login(ObjectHandle localPlayer) noexcept;
+    // 파괴하고 그 오류다. player는 엔진 Registry의 Player다(LocalPlayer 또는 접속한 사람).
+    // 재정의가 PlayerController를 스스로 만들려면 SpawnPlayerController를 쓴다.
+    virtual Result<ObjectHandle> Login(ObjectHandle player) noexcept;
 
     // 새 플레이어 초기화다(UE InitNewPlayer). 기본은 아무것도 하지 않는다. 실패하면 Login이
     // 실패한다.
@@ -160,6 +188,16 @@ public:
     // Controller가 파괴될 때 그 EndPlay 전에 불린다(UE Logout). 기본은 아무것도 하지 않는다.
     virtual void Logout(ObjectHandle controller) noexcept;
 
+    // 접속했던 플레이어가 나간 뒤 그 PlayerState를 간직할지다(Logout 다음에 묻는다). 간직하면 같은
+    // 계정이 InactivePlayerStateLifeSpan 안에 다시 들어올 때 그 PlayerState(점수 등)를 잇는다.
+    // 계정을 모르는 플레이어와 World가 끝날 때는 묻지 않는다.
+    virtual bool KeepInactivePlayerState(ObjectHandle controller) noexcept;
+
+    // 간직하고 있는 PlayerState다(나간 순서). 다음 로그인·로그아웃까지 유효하다.
+    Span<const ObjectHandle> InactivePlayerStates() const noexcept {
+        return Span<const ObjectHandle>(inactivePlayerStates_.Data(), inactivePlayerStates_.Size());
+    }
+
     TypeId PlayerControllerType() const noexcept {
         return playerControllerType;
     }
@@ -173,6 +211,17 @@ public:
     }
 
 protected:
+    // Login하는 player의 PlayerController를 만든다(UE SpawnPlayerController). type이 비면
+    // playerControllerType이고 그것도 비면 PlayerController다. 접속한 사람의 것이면 hook이 돌기
+    // 전부터 IsLocalController가 거짓이고, 같은 계정이 간직해 둔 PlayerState가 있으면 새로 만들지
+    // 않고 잇는다. 오류: PlayerController가 아닌 타입이면 InvalidArgument, 그 밖은 Spawn의 오류.
+    //
+    // 사용 예:
+    //   Result<ObjectHandle> Login(ObjectHandle player) noexcept override {
+    //       return SpawnPlayerController(player, ObjectTypeIdOf<SpectatorController>());
+    //   }
+    Result<ObjectHandle> SpawnPlayerController(ObjectHandle player, TypeId type = {}) noexcept;
+
     // 재생성 뒤 반사 밖 native handle을 새 객체로 옮긴다(Docs/Design/EngineRuntime 41장).
     uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
 
@@ -189,10 +238,26 @@ protected:
     ROCKS_NATIVE() TypeId aiControllerType;
 
 private:
+    friend class Controller;
     friend class GameInstance;
     friend class GameState;
+    friend class PlayerState;
+
+    // accountId의 비활성 PlayerState를 목록에서 꺼낸다(없으면 null).
+    ObjectHandle TakeInactivePlayerState(StringView accountId) noexcept;
+    // 끝나지 못한 로그인을 되돌린다: 이은 PlayerState는 묻지 않고 목록으로 돌려보내고, 새로 만든
+    // 것은 파괴한다. Logout은 부르지 않는다.
+    void AbandonLogin(const detail::PlayerLogin& login) noexcept;
+    // 나가는 controller의 PlayerState를 간직할지 묻고 목록에 넣는다. 거짓이면 부른 쪽이 파괴한다.
+    bool TryKeepPlayerState(ObjectHandle controller, ObjectHandle playerState) noexcept;
+    // 비활성 목록에 넣는다(같은 계정의 옛것과 상한을 넘은 것은 파괴한다).
+    Result<void> StoreInactivePlayerState(ObjectHandle playerState) noexcept;
+    void RemoveInactivePlayerState(ObjectHandle playerState) noexcept;
 
     ROCKS_NATIVE() String options_;
+    ROCKS_NATIVE() Array<ObjectHandle> inactivePlayerStates_;
+    // 지금 부르고 있는 Login의 값이다(없으면 null).
+    ROCKS_NATIVE() detail::PlayerLogin* login_ = nullptr;
     ROCKS_NATIVE() ObjectHandle gameState_;
     ROCKS_NATIVE() int32 nextPlayerId_ = 1;
     // PostAwake까지 마쳤다(아니면 EndPlay가 PreAwake의 GameState를 되돌린다).

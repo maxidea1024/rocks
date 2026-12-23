@@ -55,8 +55,9 @@ void VulkanDevice::ReturnAcquireSemaphore(VkSemaphore semaphore, uint64 fenceVal
 }
 
 Result<void> VulkanDevice::CreateSwapChainTarget(SwapChainRecord& record) noexcept {
-    // 중간 이미지는 UNORM으로 두고 그리기 view만 SRGB다(MUTABLE_FORMAT). blit은 UNORM끼리라 값을
-    // 바꾸지 않고, CopyPassTarget은 같은 크기 부류(SRGB RenderTarget)로 byte를 그대로 옮긴다.
+    // 중간 이미지는 UNORM으로 두고 그리기 view를 SRGB와 UNORM 둘 만든다(MUTABLE_FORMAT —
+    // SwapChainEncoding). blit은 UNORM끼리라 값을 바꾸지 않고, CopyPassTarget은 같은 크기
+    // 부류(SRGB·UNORM RenderTarget)로 byte를 그대로 옮긴다.
     VkImageCreateInfo info = {};
     info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     info.flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
@@ -75,39 +76,14 @@ Result<void> VulkanDevice::CreateSwapChainTarget(SwapChainRecord& record) noexce
         return image;
     }
 
-    VkImageViewCreateInfo view = {};
-    view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-    view.image = record.target;
-    view.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    view.format = VK_FORMAT_R8G8B8A8_SRGB;
-    view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    VkResult result = functions_.vkCreateImageView(device_, &view, nullptr, &record.targetView);
-    if (result != VK_SUCCESS) {
-        record.targetView = VK_NULL_HANDLE;
+    auto srgb = CreateSwapChainTargetView(record, VK_FORMAT_R8G8B8A8_SRGB, record.targetView,
+                                          record.framebuffer);
+    auto raw = srgb ? CreateSwapChainTargetView(record, VK_FORMAT_R8G8B8A8_UNORM, record.rawView,
+                                                record.rawFramebuffer)
+                    : Move(srgb);
+    if (!raw) {
         DestroySwapChainTarget(record);
-        return Fail("vkCreateImageView", result);
-    }
-
-    auto renderPass = RenderPassFor(VK_FORMAT_R8G8B8A8_SRGB, false);
-    auto loadPass = renderPass ? RenderPassFor(VK_FORMAT_R8G8B8A8_SRGB, true) : Move(renderPass);
-    if (!renderPass || !loadPass) {
-        DestroySwapChainTarget(record);
-        return Result<void>::Failure(!renderPass ? renderPass.Error() : loadPass.Error());
-    }
-
-    VkFramebufferCreateInfo framebuffer = {};
-    framebuffer.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-    framebuffer.renderPass = renderPass.Value();
-    framebuffer.attachmentCount = 1;
-    framebuffer.pAttachments = &record.targetView;
-    framebuffer.width = record.width;
-    framebuffer.height = record.height;
-    framebuffer.layers = 1;
-    result = functions_.vkCreateFramebuffer(device_, &framebuffer, nullptr, &record.framebuffer);
-    if (result != VK_SUCCESS) {
-        record.framebuffer = VK_NULL_HANDLE;
-        DestroySwapChainTarget(record);
-        return Fail("vkCreateFramebuffer", result);
+        return raw;
     }
 
     record.targetLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -115,9 +91,59 @@ Result<void> VulkanDevice::CreateSwapChainTarget(SwapChainRecord& record) noexce
     return Result<void>::Success();
 }
 
+Result<void> VulkanDevice::CreateSwapChainTargetView(const SwapChainRecord& record, VkFormat format,
+                                                     VkImageView& view,
+                                                     VkFramebuffer& framebuffer) noexcept {
+    VkImageViewCreateInfo info = {};
+    info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    info.image = record.target;
+    info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    info.format = format;
+    info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkResult result = functions_.vkCreateImageView(device_, &info, nullptr, &view);
+    if (result != VK_SUCCESS) {
+        view = VK_NULL_HANDLE;
+        return Fail("vkCreateImageView", result);
+    }
+
+    auto renderPass = RenderPassFor(format, false);
+    if (!renderPass) {
+        return Result<void>::Failure(renderPass.Error());
+    }
+
+    // 이어 그리기(Load) render pass도 지금 만들어 둔다(기록 중 실패를 없앤다).
+    if (auto loadPass = RenderPassFor(format, true); !loadPass) {
+        return Result<void>::Failure(loadPass.Error());
+    }
+
+    VkFramebufferCreateInfo target = {};
+    target.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+    target.renderPass = renderPass.Value();
+    target.attachmentCount = 1;
+    target.pAttachments = &view;
+    target.width = record.width;
+    target.height = record.height;
+    target.layers = 1;
+    result = functions_.vkCreateFramebuffer(device_, &target, nullptr, &framebuffer);
+    if (result != VK_SUCCESS) {
+        framebuffer = VK_NULL_HANDLE;
+        return Fail("vkCreateFramebuffer", result);
+    }
+
+    return Result<void>::Success();
+}
+
 void VulkanDevice::DestroySwapChainTarget(SwapChainRecord& record) noexcept {
     if (record.framebuffer != VK_NULL_HANDLE) {
         functions_.vkDestroyFramebuffer(device_, record.framebuffer, nullptr);
+    }
+
+    if (record.rawFramebuffer != VK_NULL_HANDLE) {
+        functions_.vkDestroyFramebuffer(device_, record.rawFramebuffer, nullptr);
+    }
+
+    if (record.rawView != VK_NULL_HANDLE) {
+        functions_.vkDestroyImageView(device_, record.rawView, nullptr);
     }
 
     if (record.targetView != VK_NULL_HANDLE) {
@@ -130,6 +156,8 @@ void VulkanDevice::DestroySwapChainTarget(SwapChainRecord& record) noexcept {
 
     FreeMemoryLocked(record.targetMemory);
     record.framebuffer = VK_NULL_HANDLE;
+    record.rawFramebuffer = VK_NULL_HANDLE;
+    record.rawView = VK_NULL_HANDLE;
     record.targetView = VK_NULL_HANDLE;
     record.target = VK_NULL_HANDLE;
     record.targetMemory = MemoryAllocation();
@@ -460,6 +488,8 @@ void VulkanDevice::Retire(SwapChainHandle handle) noexcept {
     entry.image = record->target;
     entry.view = record->targetView;
     entry.framebuffer = record->framebuffer;
+    entry.attachmentView = record->rawView;
+    entry.rawFramebuffer = record->rawFramebuffer;
     entry.memory = record->targetMemory;
     entry.swapchain = record->swapchain;
     entry.surface = record->surface;

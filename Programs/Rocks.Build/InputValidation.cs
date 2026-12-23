@@ -634,9 +634,22 @@ internal static class InputValidation
 
     // ISPC 원본(NativeModuleInput.IspcSources — Docs/Design/BuildTargets 3.12절 BD46)은 .ispc 경로여야 한다. 같은 basename 둘은 생성 헤더
     // (<원본 이름>_ispc.h)가 겹치므로 거부한다(대소문자를 무시한다 — Windows·macOS 파일 시스템). Android 대상은 지원하지 않는다(쿠커는
-    // 데스크톱 호스트에서만 돈다). ISPC 고정 인자는 모듈 인자로 바꿀 수 없다 — 모듈 인자는 C++ compile에만 간다.
+    // 데스크톱 호스트에서만 돈다). ISPC 고정 인자는 모듈 인자로 바꿀 수 없다 — 모듈 인자는 C++ compile에만 간다. 폭과 주소 폭
+    // (NativeModuleInput.Ispc — BD47a)은 원본이 요구하는 서드파티만 바꾼다.
     private static void ValidateIspcSources(NativeModuleInput module, NativePlatform platform)
     {
+        if (!module.Ispc.IsValid)
+        {
+            throw new ArgumentException($"Module {module.Name}, Ispc: width {module.Ispc.Width} and addressing {module.Ispc.Addressing} are not " +
+                "supported (width 4 or 8, addressing 32 or 64).");
+        }
+
+        if (module.Ispc != IspcOptions.Default && (!module.ThirdParty || module.IspcSources.Count == 0))
+        {
+            throw new ArgumentException($"Module {module.Name}, Ispc: only a third-party library with ISPC sources changes the width or addressing " +
+                "(ThirdParty.json ispc — Docs/Design/BuildTargets section 3.12, BD47a).");
+        }
+
         if (module.IspcSources.Count == 0)
         {
             return;
