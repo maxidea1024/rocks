@@ -1,0 +1,123 @@
+#pragma once
+
+#include <Core/Containers/HashMap.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Text/StringBuilder.h>
+#include <NetReplication/NetSchema.h>
+#include <Object/RuntimeTypeOps.h>
+#include <Object/TypeLease.h>
+
+namespace rocks {
+class Object;
+class TypeRegistry;
+} // namespace rocks
+
+namespace rocks::net {
+
+// 등록된 클래스 하나의 복제 schema다(Docs/Design/GameNetworking 6.16절). NetSchema에 객체에서
+// 필드를 찾는 방법과 OnReplicated 함수를 더한다. 타입의 lease를 쥐므로 이것이 있는 동안 그 타입은
+// 등록을 풀 수 없다. 만든 뒤에는 바뀌지 않아 여러 스레드가 함께 읽을 수 있다.
+//
+// 필드 번호가 두 가지다. 복제 번호(TypeLease::NetFieldIndex)는 선언한 필드마다 하나이고, schema
+// 번호는 NetSplit 필드가 멤버 수만큼 차지한다. NetSchemaField::source가 복제 번호다.
+//
+// 사용 예:
+//   auto schema = NetTypeSchema::TryMake(lease);
+//   if (!schema) { return Result<void>::Failure(schema.Error()); }
+//   for (usize field = 0; field < schema.Value()->Schema().Fields().Size(); ++field) {
+//       schema.Value()->Schema().Quantize(field, schema.Value()->Value(object, field), state, ctx);
+//   }
+class NetTypeSchema {
+public:
+    // failure에는 실패한 필드와 이유가 남는다. 그 이름은 type이 사는 동안 유효하다. 복제 필드가
+    // 없는 클래스도 만든다(필드가 0개다). 오류: 클래스가 아니면 InvalidArgument, 복제할 수 없는
+    // 필드면 Unsupported, NetSchema::TryMake의 오류, OutOfMemory.
+    ROCKS_NETREPLICATION_API static Result<SharedPtr<const NetTypeSchema>>
+    TryMake(const TypeLease& type, NetSchemaFailure* failure = nullptr) noexcept;
+
+    // TryMake가 쓴다.
+    NetTypeSchema(TypeLease type, UniquePtr<NetSchema> schema) noexcept;
+    NetTypeSchema(const NetTypeSchema&) = delete;
+    NetTypeSchema& operator=(const NetTypeSchema&) = delete;
+
+    const TypeLease& Type() const noexcept {
+        return type_;
+    }
+
+    const NetSchema& Schema() const noexcept {
+        return *schema_;
+    }
+
+    // schema 번호 field의 원본 필드 주소다. NetSchema::Quantize와 Dequantize에 넘긴다. object는 이
+    // 타입이나 그 파생이어야 한다.
+    ROCKS_NETREPLICATION_API const void* Value(const Object& object, usize field) const noexcept;
+    ROCKS_NETREPLICATION_API void* Value(Object& object, usize field) const noexcept;
+
+    // 복제 번호 number가 차지하는 첫 schema 번호와 개수다.
+    struct FieldRange {
+        uint32 first = 0;
+        uint32 count = 0;
+    };
+
+    ROCKS_NETREPLICATION_API FieldRange SchemaFields(uint32 number) const noexcept;
+
+    // 복제 번호 number의 OnReplicated 함수다. 없으면 null이다.
+    ROCKS_NETREPLICATION_API const RuntimeReplicatedHandler*
+    OnReplicated(uint32 number) const noexcept;
+
+private:
+    TypeLease type_;
+    UniquePtr<NetSchema> schema_;
+};
+
+// 타입마다 NetTypeSchema 하나를 만들어 나눠 준다. 타입을 다시 등록하면(핫 리로드) 새 것을 만들고,
+// 옛 것은 쓰는 쪽이 놓을 때까지 산다. 한 스레드에서만 쓴다(받은 schema는 여러 스레드가 읽어도
+// 된다).
+//
+// 캐시는 물어본 타입의 lease를 쥔다(만들지 못한 것도). 모듈을 내리기 전에 Clear를 부른다. 안
+// 부르면 등록 풀기가 Busy다.
+//
+// 사용 예:
+//   NetSchemaCache schemas;
+//   auto schema = schemas.Find(lease);
+//   if (!schema) { continue; } // 이유는 로그에 한 번 남는다
+class NetSchemaCache {
+public:
+    ROCKS_NETREPLICATION_API NetSchemaCache() noexcept;
+    NetSchemaCache(const NetSchemaCache&) = delete;
+    NetSchemaCache& operator=(const NetSchemaCache&) = delete;
+
+    // 만들지 못한 타입은 같은 등록에 대해 다시 시도하지 않고 같은 오류를 준다(OutOfMemory는 다시
+    // 시도한다). 오류는 NetTypeSchema::TryMake와 같다.
+    ROCKS_NETREPLICATION_API Result<SharedPtr<const NetTypeSchema>>
+    Find(const TypeLease& type) noexcept;
+
+    // 새 revision으로 바뀐 타입의 것을 놓는다. 놓은 수를 돌려준다. 지금 등록된 타입의 것은 남는다.
+    ROCKS_NETREPLICATION_API usize Trim() noexcept;
+
+    ROCKS_NETREPLICATION_API void Clear() noexcept;
+
+    usize Count() const noexcept {
+        return entries_.Count();
+    }
+
+private:
+    struct Entry {
+        // 실패한 타입도 쥔다. 등록을 풀었다 다시 하면 revision이 다시 1이라 번호만으로는 옛 오류와
+        // 구별할 수 없다.
+        TypeLease type;
+        ErrorCode error = ErrorCode::None;
+        // error가 있으면 null이다.
+        SharedPtr<const NetTypeSchema> schema;
+    };
+
+    HashMap<TypeId, Entry> entries_;
+};
+
+// schema를 여러 줄로 적는다(net.schema). 첫 줄은 이름·필드 수·상태 크기·해시이고, 다음은 필드마다
+// 번호·이름·종류·최대 bit·방식·조건이다. 필드에 지정자가 없는 벡터는 "not reduced"로 표시한다.
+// 오류: OutOfMemory.
+ROCKS_NETREPLICATION_API Result<void> DescribeSchema(const NetSchema& schema,
+                                                     StringBuilderBase& out) noexcept;
+
+} // namespace rocks::net

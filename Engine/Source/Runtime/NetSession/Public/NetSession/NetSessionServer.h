@@ -171,8 +171,8 @@ public:
     // 아래는 Ready와 Playing인 접속자의 것이고 뜻은 NetConnectionClient와 같다. OnMessage의 첫
     // byte는 NetFirstClientMessageKind 이상이다. 그 아래 종류는 세션이 쓰므로 보내지 않는다.
     // OnMessageDelivered는 세션이 보낸 메시지의 순번으로도 불린다.
-    virtual bool OnFrame(NetSessionPlayer&, NetFrameKind, NetBitReader&) noexcept {
-        return false;
+    virtual NetFrameOutcome OnFrame(NetSessionPlayer&, NetFrameKind, NetBitReader&) noexcept {
+        return NetFrameOutcome::Rejected;
     }
 
     virtual bool WriteFrames(NetSessionPlayer&, NetPacketWriter&) noexcept {
@@ -279,8 +279,8 @@ public:
     }
 
 private:
-    bool OnFrame(NetConnection& connection, NetFrameKind kind,
-                 NetBitReader& reader) noexcept override;
+    NetFrameOutcome OnFrame(NetConnection& connection, NetFrameKind kind,
+                            NetBitReader& reader) noexcept override;
     bool WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept override;
     bool OnMessage(NetConnection& connection, Span<const uint8> message) noexcept override;
     void OnMessageDelivered(NetConnection& connection, uint32 sequence) noexcept override;
