@@ -21,7 +21,9 @@ class PlumeParameterStore;
 // 근원별 값: InstanceAttribute는 인스턴스 데이터셋 행의 성분, Engine은 PlumeEngineValueBits,
 // User는 저장소 값 byte를 타입 layout offset으로(half는 float32로 넓힘), LiveConstant는 결과 형식
 // 값 byte(FillConstants — 한 번), Unbound는 0이다. 성분 차례는 float → int32 → half다(컴파일러
-// 성분 차례와 같다).
+// 성분 차례와 같다). 보간 생성 스크립트의 이전 값 uniform(previous — 08.18.4절)은 Engine이면
+// sources.previousFrame에서, User·InstanceAttribute면 이미터의 이전 uniform 사본에서
+// (FillPreviousCopies) 채운다.
 //
 // 사용 예:
 //   auto plan = PlumeScriptInputPlan::Build(data.emitters[0].particleUpdate, data, 0);
@@ -30,10 +32,11 @@ class PlumeParameterStore;
 //   plan.Value().RefillRunUniforms(uniforms, frame);        // 생성 실행마다
 //
 // 오류(Build): 근원 번호·slot 범위·즉시 상수 크기·인스턴스 속성 크기·매개변수 근원 종류가 결과
-// 형식과 어긋나면 CorruptData, 엔진 상수 이름에 공급 종류가 없으면 Unsupported, User·매개변수
-// 타입 layout이 slot 수와 다르면 TypeMismatch다.
-// 수명: script는 가리키지 않는다(필요한 값을 복사한다). data(즉시 상수·인스턴스 layout·User 이름)는
-// 가리키므로 계획보다 오래 살아야 한다(설정의 compiled와 같은 수명 규칙).
+// 형식과 어긋나면(이전 값 근원이 보간 생성 스크립트 밖·Engine·User·InstanceAttribute 밖이거나
+// 짝 uniform이 없음 포함) CorruptData, 엔진 상수 이름에 공급 종류가 없으면 Unsupported,
+// User·매개변수 타입 layout이 slot 수와 다르면 TypeMismatch다. 수명: script는 가리키지
+// 않는다(필요한 값을 복사한다). data(즉시 상수·인스턴스 layout·User 이름)는 가리키므로 계획보다
+// 오래 살아야 한다(설정의 compiled와 같은 수명 규칙).
 class ROCKS_PLUME_API PlumeScriptInputPlan {
 public:
     PlumeScriptInputPlan(PlumeScriptInputPlan&&) noexcept = default;
@@ -49,11 +52,21 @@ public:
     // LiveConstant uniform을 쓴다(초기화 때 한 번). uniforms 크기는 UniformCount() 이상이다.
     void FillConstants(Span<uint32> uniforms) const noexcept;
 
-    // LiveConstant 밖의 모든 uniform을 sources로 쓴다(갱신 전 한 번).
+    // LiveConstant와 엔진이 아닌 이전 값 밖의 모든 uniform을 sources로 쓴다(갱신 전 한 번). 엔진
+    // 이전 값 원소가 있는데 sources.previousFrame이 없으면 Fatal이다.
     void FillUniforms(Span<uint32> uniforms, const PlumeScriptInputSources& sources) const noexcept;
 
+    // 엔진이 아닌 이전 값 uniform을 이전 uniform 사본 previous(이 계획 slot 차례 — 지난 실행의
+    // uniforms)의 짝 slot으로 쓴다(UE CopyCurrToPrev 값). previous가 UniformCount()보다 작으면
+    // (그런 원소가 있을 때) Fatal이다.
+    void FillPreviousCopies(Span<uint32> uniforms, Span<const uint32> previous) const noexcept;
+
+    // 엔진이 아닌 이전 값 uniform이 있는가(이미터가 이전 uniform 사본을 둘지 정한다).
+    bool HasPreviousCopies() const noexcept;
+
     // 실행마다 바뀌는 엔진 값(Engine.ExecutionCount·Engine.Emitter.TotalSpawnedParticles·
-    // Emitter.SpawnGroup)만 다시 쓴다.
+    // Emitter.SpawnGroup·Emitter.SpawnInterval·Emitter.InterpSpawnStartDt)만 다시 쓴다(이전 값
+    // 원소는 쓰지 않는다).
     void RefillRunUniforms(Span<uint32> uniforms, const PlumeEngineFrame& frame) const noexcept;
 
     // 매개변수 열의 row행을 sources로 쓴다(시스템 단계 — 행 = 인스턴스). 열은 parameterLayout의
@@ -80,6 +93,7 @@ private:
     const PlumeCompiledSystemData* data_ = nullptr;
     uint32 uniformCount_ = 0;
     bool systemStage_ = false;
+    bool previousCopies_ = false;
 };
 
 // userNames 원소마다 저장소 번호를 찾아 out에 쓴다(없으면 −1). out 크기는 data.userNames 수와
