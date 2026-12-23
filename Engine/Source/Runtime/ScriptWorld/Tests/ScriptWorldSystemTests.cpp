@@ -80,7 +80,7 @@ class Listener : Actor {
 // 만들 수 없는 추상 기반을 얻으려 하면 그 줄에서 멈춘다.
 class Baser : Actor {
     fn Take(_: ScriptWorldSystem) {
-        World.System<ScriptSystemFirst>().Bump();
+        _ = World.System<ScriptSystemFirst>().Bump();
     }
 
     on Start() {
@@ -98,7 +98,7 @@ class Echo : ScriptSystemAsker {
 
     on Start() {
         let first = World.System<ScriptSystemFirst>();
-        first.Bump();
+        _ = first.Bump();
         Answer = first.Ask(this);
     }
 }

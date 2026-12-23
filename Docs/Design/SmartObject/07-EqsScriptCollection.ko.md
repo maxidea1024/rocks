@@ -51,7 +51,7 @@ class SeatFinder : AiController {
 | 함수 | 결과 | C++ |
 |---|---|---|
 | `Find(search, center, extent, user)` | 자리 배열 | `FindSmartObjects` |
-| `FindInActors(search, actors, user)` | 자리 배열 | `FindSmartObjectsInActors` |
+| `FindInActor(search, actor, user)` | `actor`의 자리 배열. Actor 목록을 받는 함수는 두지 않는다: 스크립트가 부르는 엔진 함수는 배열 인자를 아직 받지 않는다(ScriptRuntime EI2f6c) | `FindSmartObjectsInActors` |
 | `Slots(object)` | 객체의 모든 자리 | `SlotCount` |
 | `IsSameObject(a, b)`·`IsSameSlot(a, b)` | 참이면 같다. Sparks는 struct를 `==`로 비교하지 못한다 | `==` |
 | `IsObjectValid(object)`·`IsSlotValid(slot)` | 참이면 등록된 객체와 그 자리다 | `IsValid` |

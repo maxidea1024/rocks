@@ -780,7 +780,7 @@
     },
     {
       "kind": "function",
-      "name": "rocks::SmartObjectSystem::FindInActors",
+      "name": "rocks::SmartObjectSystem::FindInActor",
       "id": "d8191c9471324cee8f0c33611b64fa21",
       "aliases": [],
       "retired": false

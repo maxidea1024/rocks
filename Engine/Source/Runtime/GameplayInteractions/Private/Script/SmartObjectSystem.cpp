@@ -181,21 +181,15 @@ Array<SmartObjectSlotHandle> SmartObjectSystem::Find(const SmartObjectSearch& se
 }
 
 Array<SmartObjectSlotHandle>
-SmartObjectSystem::FindInActors(const SmartObjectSearch& search,
-                                const Array<WeakObjectRef<Actor>>& actors,
-                                WeakObjectRef<Actor> user) const noexcept {
-    Array<ObjectHandle> handles(*allocator_);
-    for (const WeakObjectRef<Actor>& actor : actors) {
-        if (!Check("FindInActors", handles.TryPushBack(actor.Handle()))) {
-            return Array<SmartObjectSlotHandle>(*allocator_);
-        }
-    }
-
+SmartObjectSystem::FindInActor(const SmartObjectSearch& search, WeakObjectRef<Actor> actor,
+                               WeakObjectRef<Actor> user) const noexcept {
+    const ObjectHandle searched = actor.Handle();
     return FindWith(
-        "FindInActors", search, user.Handle(),
-        [&handles](SmartObjectSubsystem& objects, const SmartObjectRequestFilter& filter,
-                   const InstancedStruct<>& owner, Array<SmartObjectSlotHandle>& out) noexcept {
-            return objects.FindSmartObjectsInActors(handles.View(), filter, owner, out);
+        "FindInActor", search, user.Handle(),
+        [&searched](SmartObjectSubsystem& objects, const SmartObjectRequestFilter& filter,
+                    const InstancedStruct<>& owner, Array<SmartObjectSlotHandle>& out) noexcept {
+            return objects.FindSmartObjectsInActors(Span<const ObjectHandle>(&searched, 1), filter,
+                                                    owner, out);
         });
 }
 

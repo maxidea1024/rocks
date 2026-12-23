@@ -62,7 +62,7 @@ constexpr StringView InteractionScriptSchema =
   { "name": "IncludeDisabledSlots", "id": @{SmartObjectSearch.includeDisabledSlots}, "type": "bool", "access": "readWrite" } ] },
 { "name": "SmartObjectSystem", "id": @{SmartObjectSystem}, "kind": "object", "base": "ScriptWorldSystem", "functions": [
   { "name": "Find", "id": @{SmartObjectSystem:Find}, "parameters": [ { "name": "search", "type": "SmartObjectSearch" }, { "name": "center", "type": "vec3" }, { "name": "extent", "type": "vec3" }, { "name": "user", "type": "Actor?" } ], "returns": "Array<SmartObjectSlotHandle>" },
-  { "name": "FindInActors", "id": @{SmartObjectSystem:FindInActors}, "parameters": [ { "name": "search", "type": "SmartObjectSearch" }, { "name": "actors", "type": "Array<Actor>" }, { "name": "user", "type": "Actor?" } ], "returns": "Array<SmartObjectSlotHandle>" },
+  { "name": "FindInActor", "id": @{SmartObjectSystem:FindInActor}, "parameters": [ { "name": "search", "type": "SmartObjectSearch" }, { "name": "actor", "type": "Actor?" }, { "name": "user", "type": "Actor?" } ], "returns": "Array<SmartObjectSlotHandle>" },
   { "name": "IsSameObject", "id": @{SmartObjectSystem:IsSameObject}, "parameters": [ { "name": "a", "type": "SmartObjectHandle" }, { "name": "b", "type": "SmartObjectHandle" } ], "returns": "bool", "pure": true },
   { "name": "IsSameSlot", "id": @{SmartObjectSystem:IsSameSlot}, "parameters": [ { "name": "a", "type": "SmartObjectSlotHandle" }, { "name": "b", "type": "SmartObjectSlotHandle" } ], "returns": "bool", "pure": true },
   { "name": "IsObjectValid", "id": @{SmartObjectSystem:IsObjectValid}, "parameters": [ { "name": "object", "type": "SmartObjectHandle" } ], "returns": "bool", "pure": true },

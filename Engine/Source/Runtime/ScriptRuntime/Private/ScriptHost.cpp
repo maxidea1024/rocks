@@ -648,12 +648,12 @@ Result<usize> ScriptHost::EngineDescriptor(const FunctionSchema& schema,
     if (schema.result.value.kind == ValueKind::Opaque) {
         expected.Append("void");
     } else if (schema.result.value.kind == ValueKind::Optional) {
-        // 엔진 struct 내부는 버퍼(없으면 null)로 읽기만 한다(27장 31.1절 i-D5).
-        if (!IsOptionalInner(schema.result.element) ||
-            script_math::FindMathMirror(schema.result.element.type) != nullptr) {
+        // 엔진 struct 내부는 버퍼(없으면 null)로, 수학 값은 [있음, 성분…]으로 읽기만 한다(27장
+        // 31.1절 i-D5·31.5절).
+        if (!IsOptionalInner(schema.result.element)) {
             return refuse(ErrorCode::Unsupported,
-                          "an Optional result must hold a number, enum, string or engine "
-                          "struct");
+                          "an Optional result must hold a number, enum, string, math value or "
+                          "engine struct");
         }
 
         if (IsEngineStruct(schema.result.element) &&
@@ -3123,6 +3123,10 @@ sparks::VmFaultKind ScriptHost::WriteFunctionResult(sparks::VmHostCall& call,
     if (schema.result.value.kind == ValueKind::Optional) {
         if (IsEngineStruct(schema.result.element)) {
             return WriteOptionalStructResult(call, binding, invocation);
+        }
+
+        if (MirrorOf(schema.result.element) != nullptr) {
+            return WriteOptionalMathResult(call, binding, invocation);
         }
 
         FieldValue result(*allocator_);

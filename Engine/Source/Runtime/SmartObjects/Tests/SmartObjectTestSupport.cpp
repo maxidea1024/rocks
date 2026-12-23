@@ -1,5 +1,6 @@
 #include "SmartObjectTestSupport.h"
 
+#include <Navigation/NavigationModule.h>
 #include <SmartObjects/SmartObjectsModule.h>
 #include <SmartObjectsTestFixtures/SmartObjectsTestFixtures.module.generated.h>
 #include <WorldConditionsTestFixtures/WorldConditionsTestFixtures.module.generated.h>
@@ -11,6 +12,7 @@ namespace rocks::smart_object_test {
 DefinitionScene::DefinitionScene(PackageKind kind) noexcept
     : registry(*env.source), access(registry.OwnerAccess()), counting(env.allocator) {
     if (!env.Ready() || !RegisterSmartObjectsTypes(env.modules) ||
+        !RegisterNavigationTypes(env.modules) ||
         !generated::WorldConditionsTestFixtures::RegisterModuleTypes(env.modules) ||
         !generated::SmartObjectsTestFixtures::RegisterModuleTypes(env.modules)) {
         return;

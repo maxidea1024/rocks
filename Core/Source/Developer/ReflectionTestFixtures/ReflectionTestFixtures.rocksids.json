@@ -6824,6 +6824,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::OptionalTarget::MakePoint",
+      "id": "67d825ebbb014a9da2ba7d4e5eeb9fdd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::OptionalTarget::Twice",
       "id": "48d511158f0d4d1992489706448dcf7c",
       "aliases": [],

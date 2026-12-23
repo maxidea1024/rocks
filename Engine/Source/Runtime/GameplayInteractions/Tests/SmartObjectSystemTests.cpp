@@ -75,11 +75,8 @@ class Searcher : Checker {
         search = SmartObjectSearch();
         let far = objects.Find(search, vec3(9000.0, 0.0, 0.0), vec3(500.0, 500.0, 500.0), null);
         Expect(far.Count == 0);
-        if (let source = Seat) {
-            Expect(objects.FindInActors(search, [source], null).Count == 3);
-        }
-
-        Expect(objects.FindInActors(search, [this], null).Count == 0);
+        Expect(objects.FindInActor(search, Seat, null).Count == 3);
+        Expect(objects.FindInActor(search, this, null).Count == 0);
     }
 }
 

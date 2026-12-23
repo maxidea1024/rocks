@@ -374,10 +374,12 @@ TEST(SmartObjectLifetime_DefinitionChangesInsideTheRegister) {
                            return;
                        }
 
-                       changed = scene.On(seat, [&](SmartObjectComponent& self) noexcept {
+                       // 정의를 두면 그 안에서 다시 등록하고 같은 event가 온다.
+                       changed = true;
+                       CHECK(scene.On(seat, [&](SmartObjectComponent& self) noexcept {
                            return scene.Objects().Unregister(self).IsOk() &&
                                   self.SetDefinition(second).IsOk();
-                       });
+                       }));
                    })
                    .IsOk();
     }));

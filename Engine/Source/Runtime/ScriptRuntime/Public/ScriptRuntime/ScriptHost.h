@@ -1414,6 +1414,10 @@ private:
     // 있으면 StructResultBuffer와 같은 그림 경로다. 형식 불일치는 원인 로그 뒤 계약 위반이다.
     sparks::VmFaultKind WriteOptionalStructResult(sparks::VmHostCall& call, const Binding& binding,
                                                   const FunctionCall& invocation) noexcept;
+    // 엔진 Optional<수학 값> 반환을 Scalar 칸 [있음, 성분…]에 쓴다(27장 31.5절). 형식 불일치와
+    // 유한하지 않은 성분은 원인 로그 뒤 계약 위반이다.
+    sparks::VmFaultKind WriteOptionalMathResult(sparks::VmHostCall& call, const Binding& binding,
+                                                const FunctionCall& invocation) noexcept;
     // 엔진 Array 반환을 VM 배열로 결과 버퍼 칸에 쓴다(27장 31.4절 i3-D3). 변환 실패는 원인 로그
     // 뒤 계약 위반, 할당 실패는 call.Fail이다.
     sparks::VmFaultKind WriteArrayResult(sparks::VmHostCall& call, const Binding& binding,

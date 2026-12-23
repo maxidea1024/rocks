@@ -37,8 +37,8 @@ class SmartObjectSubsystem;
 // Docs/Design/SmartObject 7.2절). C++는 SmartObjectSubsystem을 바로 쓴다.
 //
 // 없는 자리나 이미 풀린 예약은 보통 일이라 빈 값이나 거짓이고 로그가 없다. 잘못된 인자와 할당
-// 실패는 같은 결과에 Warning을 더한다. user 인자가 Controller면 그 Pawn이 사용자다. actor와 actors
-// 인자는 준 Actor 그대로다.
+// 실패는 같은 결과에 Warning을 더한다. user 인자가 Controller면 그 Pawn이 사용자다. actor 인자는 준
+// Actor 그대로다.
 //
 // Smart Object의 조건 안에서는 찾기와 읽기만 할 수 있다.
 //
@@ -61,11 +61,11 @@ public:
     ROCKS_FUNCTION(ScriptCallable)
     Array<SmartObjectSlotHandle> Find(const SmartObjectSearch& search, Vec3d center, Vec3d extent,
                                       WeakObjectRef<Actor> user) const noexcept;
-    // actors의 SmartObjectComponent만 본다.
+    // actor의 SmartObjectComponent만 본다.
     ROCKS_FUNCTION(ScriptCallable)
-    Array<SmartObjectSlotHandle> FindInActors(const SmartObjectSearch& search,
-                                              const Array<WeakObjectRef<Actor>>& actors,
-                                              WeakObjectRef<Actor> user) const noexcept;
+    Array<SmartObjectSlotHandle> FindInActor(const SmartObjectSearch& search,
+                                             WeakObjectRef<Actor> actor,
+                                             WeakObjectRef<Actor> user) const noexcept;
     // Sparks는 struct를 ==로 비교하지 못한다.
     ROCKS_FUNCTION(ScriptCallable, Pure)
     bool IsSameObject(const SmartObjectHandle& a, const SmartObjectHandle& b) const noexcept;
