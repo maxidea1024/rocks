@@ -2003,7 +2003,8 @@ private:
               translucentShadowDepth(allocator), distortion(allocator), water(allocator),
               waterGBuffer(allocator), decalGBuffer(allocator), decalDBuffer(allocator),
               decalEmissive(allocator), decalAmbientOcclusion(allocator), lightFunction(allocator),
-              postMaterial(allocator), volumetricFogVoxelize(allocator), volumetricCloud(allocator),
+              postMaterial(allocator), volumetricFogVoxelize(allocator),
+              volumetricFogVoxelizeSprite(allocator), volumetricCloud(allocator),
               volumetricCloudCompute(allocator), volumetricCloudMinMaxCompute(allocator),
               volumetricCloudComputeLocalLights(allocator),
               volumetricCloudMinMaxComputeLocalLights(allocator),
@@ -2105,6 +2106,11 @@ private:
         MaterialPassShaders volumetricFogVoxelize;
         bool hasVolumetricFogVoxelize = false;
         bool volumetricFogVoxelizeFailureReported = false;
+        // 입자 sprite의 voxel화(53.13d절 FU13d — 사용 대상에 PlumeSprite가 있는 Volume만)와 없다고
+        // 알렸는가다.
+        MaterialPassShaders volumetricFogVoxelizeSprite;
+        bool hasVolumetricFogVoxelizeSprite = false;
+        bool volumetricFogVoxelizeSpriteFailureReported = false;
         // 볼륨 구름 추적 PS(44.5b절 VC2 — Volume 영역만)와 없다고 알렸는가(revision마다 한 번)다.
         MaterialPassShaders volumetricCloud;
         bool hasVolumetricCloud = false;
@@ -2489,13 +2495,15 @@ private:
     // view의 반투명 조명 볼륨 history 칸이다(없으면 0으로 더한다 — UE view state, 실패면 null).
     TranslucencyLightingVolumeHistory* TranslucencyLightingVolumeHistoryOf(SceneBuffers& scene,
                                                                            ViewId view) noexcept;
-    // view의 볼륨 머티리얼 묶음을 atlas 둘에 그린다(40.5i절 VF5 — bindings는 View·Scene·Fog).
-    // 그린 묶음이 없으면 null atlas다.
+    // view의 볼륨 머티리얼 묶음을 atlas 둘에 그린다(40.5i절 VF5·53.13d절 FU13d — bindings는
+    // View·Scene·Fog). 그린 묶음이 없으면 null atlas다.
     Result<VolumetricFogVoxelTargets> AddVolumetricFogVoxelizePasses(
-        graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
+        graphics::Device& device, RenderHandleTable& handles, RenderGraph& graph,
         PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+        Array<ImportedBuffer>& importedBuffers, const SceneBuffers& buffers,
+        const RenderScene& scene, const GpuScene& gpuScene,
         const MeshPassParameters* sceneParameters, const SharedConstantBindings& bindings,
-        Span<const InstanceBatch> batches, IntVec3 grid) noexcept;
+        const RenderViewResult& view) noexcept;
     // 렌더러 광원 함수 slot마다 광원 profile atlas slice의 왼쪽 위 slot을 그린다(32.14.7절 RS9e4 —
     // view 0 상수, 장면 메시 pass 파라미터). PS가 없거나 기록하지 못한 slot은 1(광원 함수
     // 없음)이다. renderTarget이 거짓(CPU로 올린 배열)이면 그리지 않는다.

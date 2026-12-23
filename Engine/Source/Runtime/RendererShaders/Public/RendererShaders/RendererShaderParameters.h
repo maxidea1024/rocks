@@ -752,6 +752,9 @@ inline constexpr uint32 MeshDrawFlagSelfShadowOnly = 1u << 4;
 // 입자 그리기에 색인 목록이 없다(입자 번호 = 인스턴스 번호 — 53.13절 FU13, 셰이더
 // MESH_DRAW_FLAG_PARTICLE_IDENTITY).
 inline constexpr uint32 MeshDrawFlagParticleIdentity = 1u << 5;
+// 볼륨 안개 voxel화의 instanceListOffset이 목록 자리가 아니라 GPU Scene 행 번호다(ribbon·mesh 입자
+// — 53.13d절 FU13d, 셰이더 MESH_DRAW_FLAG_OBJECT_ROW).
+inline constexpr uint32 MeshDrawFlagObjectRow = 1u << 6;
 // View 상수 viewFlags bit: 이 view가 primitive alpha holdout을 한다(Renderer 46.5절 HO2 — UE
 // View.bPrimitiveAlphaHoldoutEnabled, HLSL VIEW_FLAG_PRIMITIVE_ALPHA_HOLDOUT). bit 1·2는
 // SubsurfaceView*다.

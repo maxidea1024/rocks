@@ -187,6 +187,10 @@ float MaterialPassDepthOfFieldFunctionOf(float depth, uint mode) {
 
 // pass 정체다. 반사 capture는 View 상수의 capture 표지(반사·sky light capture face view — Renderer
 // 53.2절 RS-T28)이고, 그림자는 그림자 깊이 셰이더 타입이 include 앞에서 정의한다(UE SHADOW_DEPTH_SHADER).
+// 볼륨 안개 voxel화 pass(53.13d절)인가다. 입자 정점 입력이 읽는다.
+#if !defined(MATERIAL_PASS_FOG_VOXELIZE)
+#define MATERIAL_PASS_FOG_VOXELIZE 0
+#endif
 #if !defined(MATERIAL_PASS_SHADOW_DEPTH)
 #define MATERIAL_PASS_SHADOW_DEPTH 0
 #endif

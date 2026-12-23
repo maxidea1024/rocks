@@ -1,6 +1,7 @@
 #include <Renderer/RendererGpu.h>
 
 #include "RendererMaterialDraw.h"
+#include "RendererParticleGeometry.h"
 #include "RendererPostMaterials.h"
 #include "RendererSimpleElements.h"
 
@@ -250,24 +251,6 @@ graphics::RasterState RasterFor(graphics::CullMode cull) noexcept {
     return raster;
 }
 
-// 입자 sprite의 정점 번호다(53.13절 FU13 — UE GParticleIndexBuffer와 8정점 cutout의 부채꼴). 정점
-// 넷은 (0,0)·(0,1)·(1,1)·(1,0) 순서다(ParticleSprite.rsh).
-constexpr uint16 SpriteIndices[] = {0, 2, 3, 0, 1, 2, 0, 1, 2, 0, 2, 3,
-                                    0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 7};
-constexpr RenderMeshSection SpriteQuadSection{0, 6};
-constexpr RenderMeshSection SpriteCutoutSection{6, 18};
-constexpr uint32 SpriteCutoutVertexCount = 8;
-// sprite 머티리얼의 UV 채널 수다(프레임 A·B와 크기 부호를 뺀 A·B).
-constexpr uint32 SpriteTexCoordCount = 4;
-// ribbon 단면 사각형 하나의 정점 번호다(53.13b절 FU13b). 정점은 (구간 시작, 첫 단면 정점)·(시작,
-// 둘째)·(끝, 첫)·(끝, 둘째)다(ParticleRibbonMath.rsh). 버퍼는 사각형 MaxRenderRibbonSlicePairs개다.
-constexpr uint16 RibbonPairIndices[] = {0, 1, 2, 1, 3, 2};
-constexpr uint32 RibbonIndicesPerPair = 6;
-constexpr uint32 RibbonVerticesPerPair = 4;
-static_assert(MaxRenderRibbonSlicePairs * RibbonVerticesPerPair <= 0x1'0000u);
-// ribbon 머티리얼의 UV 채널 수(UV0·UV1)다.
-constexpr uint32 RibbonTexCoordCount = 2;
-
 // 모양의 정점 입력 타입이다(이름은 머티리얼 사용 대상 이름과 같다).
 const shader::ShaderTypeName& ParticleVertexInputOf(RenderParticleShape shape) noexcept {
     switch (shape) {
@@ -280,16 +263,6 @@ const shader::ShaderTypeName& ParticleVertexInputOf(RenderParticleShape shape) n
     }
 
     return PlumeSpriteVertexInputName;
-}
-
-// 메시가 없는 입자 그리기(sprite·ribbon)의 index 구간이다.
-RenderMeshSection ParticleSection(const ParticleDraw& particle) noexcept {
-    if (particle.shape == RenderParticleShape::Ribbon) {
-        return RenderMeshSection{0, particle.slicePairs * RibbonIndicesPerPair};
-    }
-
-    return particle.vertexCount == SpriteCutoutVertexCount ? SpriteCutoutSection
-                                                           : SpriteQuadSection;
 }
 
 // pass 실행 때 그리기 하나다. 메시 값은 그래프 arena에 복사한다(실행은 기록 뒤 — 메시 테이블이 그
@@ -12954,8 +12927,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             volumeInputs.cloudShadowSampling = fogSampling.Value();
             // 볼륨 머티리얼 voxel화(40.5i절 VF5 — MaterialSetup 앞)다.
             auto voxels = AddVolumetricFogVoxelizePasses(
-                device, handles, graph, cache, importedTextures, parameters, *fogBindings,
-                view.volumetricFogVoxelizeBatches.View(), view.volumetricFog.grid);
+                device, handles, graph, cache, importedTextures, imported, buffers, *renderScene,
+                *gpuScene, parameters, *fogBindings, view);
             if (!voxels) {
                 return Result<void>::Failure(voxels.Error());
             }

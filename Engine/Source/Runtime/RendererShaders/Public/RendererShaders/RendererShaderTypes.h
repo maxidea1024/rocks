@@ -257,6 +257,11 @@ ROCKS_SHADER_TYPE_NAME(PostMaterialCopyPixelType, "PostMaterialCopyPixel");
 // 둘(RGBA16Float — (산란, 소멸)·발광, One·One)이다.
 ROCKS_SHADER_TYPE_NAME(VolumetricFogVoxelizeVertexType, "VolumetricFogVoxelizeVertex");
 ROCKS_SHADER_TYPE_NAME(VolumetricFogVoxelizePixelType, "VolumetricFogVoxelizePixel");
+// 입자 sprite의 볼륨 머티리얼 voxel화(53.13d절 FU13d, 원문
+// /Engine/Private/Fog/VolumetricFogVoxelizeSprite.rsf): Volume 영역 전용 머티리얼 VS·PS이고 정점
+// 입력 PlumeSprite만 컴파일한다. 파라미터와 출력은 위 PS와 같다.
+ROCKS_SHADER_TYPE_NAME(VolumetricFogVoxelizeSpriteVertexType, "VolumetricFogVoxelizeSpriteVertex");
+ROCKS_SHADER_TYPE_NAME(VolumetricFogVoxelizeSpritePixelType, "VolumetricFogVoxelizeSpritePixel");
 // 볼륨 구름(44.5b절 VC2, 원문 /Engine/Private/Fog/VolumetricCloud*.rsf): Volume 영역 전용 머티리얼
 // 추적 PS(정점 입력 축 없음, ShaderTypeDomainSpecific, 경로 무관 — 파라미터는 메시 pass 넷·
 // SkyLight·VolumetricCloud, 출력 RGBA16Float (휘도, 투과율)·RG16Float (앞 깊이 km, 추적 깊이 km)),

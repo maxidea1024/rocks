@@ -78,6 +78,8 @@ constexpr char VolumetricFogVoxelizeVertexSource[] =
     "/Engine/Private/Fog/VolumetricFogVoxelizeVertex.rsf";
 constexpr char VolumetricFogVoxelizePixelSource[] =
     "/Engine/Private/Fog/VolumetricFogVoxelizePixel.rsf";
+constexpr char VolumetricFogVoxelizeSpriteSource[] =
+    "/Engine/Private/Fog/VolumetricFogVoxelizeSprite.rsf";
 constexpr char VolumetricCloudTraceSource[] = "/Engine/Private/Fog/VolumetricCloudTrace.rsf";
 constexpr char VolumetricCloudComposeSource[] = "/Engine/Private/Fog/VolumetricCloudCompose.rsf";
 constexpr char HeterogeneousVolumeSingleScatteringSource[] =
@@ -1592,6 +1594,30 @@ constexpr shader::ShaderTypeDesc MakeVolumetricFogVoxelizePixel() noexcept {
     return desc;
 }
 
+bool VolumetricFogVoxelizeSpriteShouldCompile(Span<const uint8> traitsBytes,
+                                              shader::VertexInputTypeId vertexInputType,
+                                              uint32 permutationId,
+                                              const shader::ShaderFormatFacts& format) noexcept {
+    return vertexInputType == PlumeSpriteVertexInputName.hash &&
+           VolumetricFogVoxelizeShouldCompile(traitsBytes, vertexInputType, permutationId, format);
+}
+
+constexpr shader::ShaderTypeDesc MakeVolumetricFogVoxelizeSprite(shader::ShaderTypeName name,
+                                                                 uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        name, VolumetricFogVoxelizeSpriteSource, name.name, stage, shader::ShaderTypeOwner::Engine);
+    desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeVertexInputAxis |
+                 shader::ShaderTypeDomainSpecific;
+    desc.materialShouldCompile = &VolumetricFogVoxelizeSpriteShouldCompile;
+    desc.parameterLayouts = VolumetricFogVoxelizeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VolumetricFogVoxelizeSpriteVertexDesc =
+    MakeVolumetricFogVoxelizeSprite(VolumetricFogVoxelizeSpriteVertexType,
+                                    shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc VolumetricFogVoxelizeSpritePixelDesc =
+    MakeVolumetricFogVoxelizeSprite(VolumetricFogVoxelizeSpritePixelType, shader::ShaderStagePixel);
 constexpr shader::ShaderTypeDesc VolumetricFogVoxelizeVertexDesc =
     MakeVolumetricFogVoxelizeVertex();
 constexpr shader::ShaderTypeDesc VolumetricFogVoxelizePixelDesc = MakeVolumetricFogVoxelizePixel();
@@ -3048,6 +3074,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &PostMaterialCopyPixelDesc,
     &VolumetricFogVoxelizeVertexDesc,
     &VolumetricFogVoxelizePixelDesc,
+    &VolumetricFogVoxelizeSpriteVertexDesc,
+    &VolumetricFogVoxelizeSpritePixelDesc,
     &VolumetricCloudTracePixelDesc,
     &VolumetricCloudTraceComputeDesc,
     &VolumetricCloudTraceMinMaxComputeDesc,

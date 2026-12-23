@@ -154,8 +154,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // (PP2f), motion blur 타입 여섯(51.6절 PP3b)과 움직임 가시화 PS 둘(PP3d·PP3e), 렌즈·필름 타입
     // 일곱(51.7절 PP4), ACES 출력 변환 LUT CS 둘(51.8절 PP5a), custom stencil 복사 PS(51.9.5절
     // PP6b)와 후처리 머티리얼 PS·입력 복사 PS(51.9.6절 PP6c)가 더해졌다.
-    // 거친 굴절 타입 다섯(53.10절 FU10)이 더해졌다.
-    REQUIRE(types.Size() == 309);
+    // 거친 굴절 타입 다섯(53.10절 FU10)과 sprite 입자 voxel화 VS·PS(53.13d절 FU13d)가 더해졌다.
+    REQUIRE(types.Size() == 311);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -1726,6 +1726,9 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
     const StringView vertexInputSource = render::RendererVertexInputTypes()[0].sourcePath;
     const shader::ShaderVertexInputType& terrainInput = render::RendererVertexInputTypes()[4];
     REQUIRE(terrainInput.id == render::TerrainVertexInputName.hash);
+    // sprite 입자 voxel화 타입(53.13d절 FU13d)은 PlumeSprite만 받는다.
+    const shader::ShaderVertexInputType& spriteInput = render::RendererVertexInputTypes()[5];
+    REQUIRE(spriteInput.id == render::PlumeSpriteVertexInputName.hash);
     Array<shader::ShaderCompileJob> jobs(allocator);
     Array<JobInfo> infos(allocator);
     Array<usize> formatBegins(allocator);
@@ -1846,7 +1849,10 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
                 job.options = shader::DefaultShaderCompileOptions(snapshot->definition);
                 job.parameterLayouts = type->parameterLayouts;
                 job.requiredFeatures = type->requiredFeatures;
-                job.vertexInputSource = vertexInputSource;
+                const bool spriteOnly =
+                    type->name == render::VolumetricFogVoxelizeSpriteVertexType.name ||
+                    type->name == render::VolumetricFogVoxelizeSpritePixelType.name;
+                job.vertexInputSource = spriteOnly ? spriteInput.sourcePath : vertexInputSource;
                 if (materialType) {
                     job.materialSource = sources[index]->View();
                     // 머티리얼 job 정책(SSD79): 경고는 진단이다. 아래에서 진단이 없음을 단언한다.
@@ -1992,6 +1998,39 @@ TEST(RendererShaders_LightFunctionAtlasType) {
     CHECK(!compiles(MaterialDomain::LightFunction, false));
     CHECK(!compiles(MaterialDomain::Surface, true));
     CHECK(!compiles(MaterialDomain::DeferredDecal, true));
+}
+
+// sprite 입자의 Volume 머티리얼 타입(53.13d절 FU13d): Volume 영역 전용이고 정점 입력 PlumeSprite만
+// 컴파일한다. 파라미터는 상자용 PS와 같다.
+TEST(RendererShaders_VolumetricFogVoxelizeSpriteTypes) {
+    const shader::ShaderTypeDesc* const box = FindType("VolumetricFogVoxelizePixel");
+    REQUIRE(box != nullptr);
+    const shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
+    MaterialShaderTraits volume(manager_test::TestAllocator());
+    volume.domain = MaterialDomain::Volume;
+    volume.blendMode = BlendMode::Additive;
+    const Array<uint8> volumeBytes = TraitsBytes(volume);
+    const Array<uint8> surfaceBytes =
+        TraitsBytes(MaterialShaderTraits(manager_test::TestAllocator()));
+    const struct {
+        const char* name;
+        uint32 stage;
+    } expected[] = {{"VolumetricFogVoxelizeSpriteVertex", shader::ShaderStageVertex},
+                    {"VolumetricFogVoxelizeSpritePixel", shader::ShaderStagePixel}};
+    for (const auto& item : expected) {
+        const shader::ShaderTypeDesc* const type = FindType(item.name);
+        REQUIRE(type != nullptr);
+        CHECK(type->stage == item.stage && type->renderPaths == 0);
+        CHECK(type->flags == (shader::ShaderTypeMaterialShader | shader::ShaderTypeVertexInputAxis |
+                              shader::ShaderTypeDomainSpecific));
+        CHECK(type->parameterLayouts.Data() == box->parameterLayouts.Data());
+        CHECK(type->parameterLayouts.Size() == box->parameterLayouts.Size());
+        for (const shader::ShaderVertexInputType& input : render::RendererVertexInputTypes()) {
+            const bool sprite = input.id == render::PlumeSpriteVertexInputName.hash;
+            CHECK(type->materialShouldCompile(volumeBytes.View(), input.id, 0, facts) == sprite);
+            CHECK(!type->materialShouldCompile(surfaceBytes.View(), input.id, 0, facts));
+        }
+    }
 }
 
 // 후처리 머티리얼 타입(51.9.6절 PP6c): PostProcess 영역 전용 머티리얼 PS(정점 입력 축 없음, 경로

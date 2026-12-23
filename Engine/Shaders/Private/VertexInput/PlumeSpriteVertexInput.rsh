@@ -24,9 +24,10 @@ struct VertexInputAttributes {
 };
 
 // 래스터할 카메라 상대 위치다(UE VertexFactoryGetRasterizedWorldPosition). 구 불투명도 머티리얼은 sprite를 구의
-// 앞면으로 당긴다 — 입자와 겹친 불투명 표면이 깊이 검사로 sprite를 자르지 않게 한다. 그림자 깊이 pass는 그대로다.
+// 앞면으로 당긴다 — 입자와 겹친 불투명 표면이 깊이 검사로 sprite를 자르지 않게 한다. 그림자 깊이 pass와 볼륨 안개
+// voxel화(53.13d절)는 그대로다.
 float3 PlumeParticleRasterPosition(float3 translatedPosition) {
-#if MATERIAL_USES_SPHERICAL_PARTICLE_OPACITY && !MATERIAL_PASS_SHADOW_DEPTH
+#if MATERIAL_USES_SPHERICAL_PARTICLE_OPACITY && !MATERIAL_PASS_SHADOW_DEPTH && !MATERIAL_PASS_FOG_VOXELIZE
     const float3 viewForward = ParticleMatrixColumn(translatedWorldToView, 2u);
     const float radius = MaterialPassParticleRadiusValue();
     const float depth = dot(translatedPosition, viewForward);

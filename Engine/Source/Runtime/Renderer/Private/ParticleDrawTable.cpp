@@ -218,10 +218,10 @@ bool ParticleDrawTable::ValuesUploaded(const RenderParticleBatch& batch) const n
 RenderMaterialId ParticleDrawTable::ChooseMaterial(usize batch, RenderMaterialId own,
                                                    const RenderMaterialTable& materials) noexcept {
     const RenderMaterial* material = own.IsNull() ? nullptr : materials.Find(own);
-    // 표면이 아닌 머티리얼은 입자가 그릴 수 없다(메시 section과 같은 규칙 — 30.5절).
-    const bool surface = material == nullptr || material->traits.domain == MaterialDomain::Surface;
-    if (!surface) {
-        ReportViolation(batch, "the material is not in the surface domain");
+    // 표면도 볼륨도 아닌 머티리얼은 입자가 그릴 수 없다(메시 section과 같은 규칙 — 30.5절).
+    const bool volume = material != nullptr && material->traits.domain == MaterialDomain::Volume;
+    if (material != nullptr && !volume && material->traits.domain != MaterialDomain::Surface) {
+        ReportViolation(batch, "the material is not in the surface or volume domain");
         return {};
     }
 
@@ -231,7 +231,8 @@ RenderMaterialId ParticleDrawTable::ChooseMaterial(usize batch, RenderMaterialId
         return own;
     }
 
-    if (choice != SectionMaterialChoice::EngineDefault) {
+    // 볼륨 머티리얼은 엔진 기본 머티리얼(표면)로 바꾸지 않는다(53.13d절).
+    if (choice != SectionMaterialChoice::EngineDefault || volume) {
         return {};
     }
 
@@ -271,6 +272,16 @@ void ParticleDrawTable::AppendItems(uint32 draw, const RenderMaterialTable& mate
     const auto add = [&](MeshPass pass) noexcept {
         (void)items.TryPushBack(DrawItemKey{pass, {}, cull, particle.material, draw});
     };
+    // 볼륨 머티리얼은 볼륨 안개에만 더한다(53.13d절 FU13d).
+    if (VolumetricFogVoxelizePassNeeded(traits)) {
+        (void)items.TryPushBack(DrawItemKey{MeshPass::VolumetricFogVoxelize,
+                                            {},
+                                            graphics::CullMode::None,
+                                            particle.material,
+                                            draw});
+        return;
+    }
+
     const bool hitProxy = particle.batch->hitProxy;
     if (scene.CustomDepth(particle.sceneRow).enabled && CustomDepthPassNeeded(traits)) {
         add(MeshPass::CustomDepth);
