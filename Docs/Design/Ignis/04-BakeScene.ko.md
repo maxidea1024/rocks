@@ -82,6 +82,7 @@
   1. **대기·안개**(IG6d1): 렌더러의 CPU 참조 함수(`Renderer/SkyAtmosphere.h`·`Renderer/HeightFog.h`)로 cube texel마다 계산한다.
   2. **먼 기하**(IG6d2): sky light에서 `skyDistanceThreshold`보다 먼 표면을 경로 추적한다(발광 + 직접광 + 간접광, diffuse). Static sky light면 정적 장면만, Stationary면 Mobility와 관계없이 넣는다. 하늘에만 보이는 물체는 라이트맵을 받지 않고, cube를 만든 뒤 장면에서 떼므로 굽기의 가림에도 들지 않는다(IGD87).
   3. **볼륨 구름**(IG6d3): 구름 머티리얼(볼륨 도메인)을 `BakeMaterialEvaluator`로 3D 점에서 평가하고(6.4절) 렌더러 CPU 참조식(`Renderer/VolumetricCloud.h`)으로 ray march한다. 세부는 14.13절이다.
+     sky 재질의 표면은 광선이 닿은 점마다 재질을 평가하고 안개와 구름을 덮는다(IG6d4 — 14.14절).
   4. 먼 표면의 specular는 넣지 않는다(굽기는 diffuse만 계산 — 6.2절, 15.2절).
 - 하늘 cube에서 중요도 표본용 등면적 맵과 밉 사슬을 만든다(14.10.7절). 하반구를 섞은 cube로 만든다. 두 백엔드가 같은 표를 쓴다.
 
@@ -121,7 +122,7 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN010` 아직 굽지 않는 대상 | Info | Terrain·인스턴스 메시·Polyte(IG10 전) |
 | `IGN011` 광원 함수 무시 | Warning | 7.4.1절 |
 | `IGN012` 장면이 GPU 예산 초과 | Info(`Auto`)·Error(`Gpu`) | 8.4절 |
-| `IGN013` 무효 texel 많음 | Warning | 할당의 10% 넘는 texel이 벽 안(10.1절) |
+| `IGN013` 무효 texel 많음 | Warning | 덮인 texel의 3/4 넘게 벽 안(10.1절) |
 | `IGN014` denoiser 없음 | Error | `denoise`가 켜졌는데 이 빌드에 OIDN이 없음(10.3절) |
 | `IGN015` 해상도가 너무 작음 | Warning | 해상도 1–3: 여백 뒤 안쪽이 1 texel 이하라 결과가 거의 상수(5.4절). 굽기는 한다(UE와 같다) |
 | `IGN016` GPU 백엔드 조건 미달 | Info(`Auto`)·Error(`Gpu`) | 8.4절 조건 1·3(장치·`rayQuery`·시작 자기 시험) |
@@ -147,3 +148,5 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN036` 하늘 capture에서 뺀 대상 | Warning | detail 1 문턱 밖에 보이는 다른 종류(스키닝 메시 등), 2 하늘 전용 메시를 열거나 빌드할 수 없음(14.12.5절). 컴포넌트마다 |
 | `IGN037` 하늘 환경 여럿 | Warning | detail 1 대기, 2 안개, 3 구름. 굽기 키가 가장 작은 것만 씀. 쓰지 않은 쪽마다(14.12.4절) |
 | `IGN038` 하늘의 구름 일부를 뺌 | Warning | detail 1 구름 머티리얼의 도메인이 Volume이 아님(구름 없음), 2 불투명 장면이 구름에 만드는 그림자를 넣지 않음(14.13.8절) |
+| `IGN039` 굽기를 시작하지 않음 | Error | 저장하지 않은 Level, 읽기 전용 Level(detail로 구분 — 14.16.1절). IG7e가 낸다 |
+| `IGN040` 게시 실패 | Error·Warning | Error: Level 하나를 저장하지 못함(asset = Level, detail = 오류 코드). Warning: 저장했지만 옛 텍스처를 지우지 못함(asset = 자료, values 0 = 남은 수 — 14.16.2절) |

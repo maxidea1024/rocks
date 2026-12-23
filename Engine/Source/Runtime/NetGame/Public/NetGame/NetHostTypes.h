@@ -1,0 +1,126 @@
+#pragma once
+
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
+#include <Crypto/Channel.h>
+#include <NetBase/NetAddress.h>
+#include <NetBase/NetMemory.h>
+#include <NetSession/NetAuthProvider.h>
+#include <NetSession/NetServerStatus.h>
+#include <NetSession/NetSessionMessages.h>
+#include <NetTransport/NetProtocol.h>
+
+namespace rocks::net {
+
+class NetHost;
+class NetMemoryNetwork;
+
+// 이 게임의 네트워크 상태다(Docs/Design/GameNetworking 5.11절).
+enum class NetHostState : uint8 {
+    Offline,
+    Listening, // 서버다. 접속을 받는다
+    // 아래는 클라이언트의 순서다.
+    Preparing,  // 이름을 풀거나, 서버의 공개키를 묻거나, 비밀번호로 키를 만든다
+    Connecting, // 서버의 응답을 기다린다
+    Joining,    // 접속 요청의 답을 기다린다
+    Loading,    // 받아들여졌다. 서버의 월드를 연다
+    Syncing,    // 처음 상태를 받는다
+    Playing,
+    Closing, // 나가는 중이다. 서버에 알리고 있다
+};
+
+ROCKS_NETGAME_API const char* NetHostStateName(NetHostState state) noexcept;
+
+// 접속이 끝난 까닭이다. NetHost::LastEnd가 돌려준다.
+struct NetHostEnd {
+    // 세션을 열기 전에 이 기기에서 난 실패다: 이름이 없으면 NotFound, 이름 서버나 서버의 답이
+    // 없으면 IoError. 세션 중에 소켓을 쓸 수 없게 됐으면 그 오류다. 그 밖에는 None이다.
+    ErrorCode error = ErrorCode::None;
+    NetCloseReason reason = NetCloseReason::None;
+    // 플레이어에게 보일 수 있는 글이다(서버가 적은 거절 문구, 월드를 열지 못한 까닭).
+    String text{NetAllocator()};
+    // 개발 빌드의 서버가 적은 설명이다.
+    String detail{NetAllocator()};
+    // 응답이 없어 끝났을 때 서버가 평문으로 알린 것이다. 인증되지 않았으므로 표시에만 쓴다.
+    NetRejectReason handshakeReject = NetRejectReason::None;
+    bool byServer = false;
+    // 참가하기 전에 끝났는지다.
+    bool beforeJoin = false;
+};
+
+// 서버 루프가 잰 값이다(전용 서버의 ServerLoopStats). 횟수는 루프가 시작한 뒤의 합이다.
+struct NetTickStats {
+    uint64 droppedTicks = 0;
+    // 작업이 tick 간격보다 길었던 tick 수다.
+    uint64 overrunTicks = 0;
+    // 마지막으로 끝난 tick의 작업 시간이다(기다린 시간은 뺀다).
+    uint64 lastTickNs = 0;
+    // 최근 1초에 실제로 돈 초당 tick 수다. 아직 재지 않았으면 0이다.
+    double measuredHz = 0.0;
+};
+
+using NetTickStatsSource = NetTickStats (*)(void* context) noexcept;
+
+// 게임이 구현하는 알림이다(선택). 게임 스레드에서 불린다.
+class NetHostHandler {
+public:
+    // 상태가 바뀌었다. World Tick 밖(OnInstanceTick의 끝)이라 World를 열거나 TryConnect를 다시
+    // 불러도 된다. 한 frame 안에 지나간 상태는 알리지 않는다. 접속이 끝난 것은
+    // 언제나 알린다.
+    virtual void OnHostStateChanged(NetHost&, NetHostState) noexcept {
+    }
+
+    // 상태 질의에 답하려 한다. NetSessionServerHandler::DescribeServer와 같다.
+    virtual void DescribeServer(NetServerStatus&) noexcept {
+    }
+
+protected:
+    ~NetHostHandler() = default;
+};
+
+// 게임이 정하는 값이다. 비워 두면 개발에 맞는 기본값으로 돈다.
+struct NetHostDesc {
+    // 서버의 키다. 비었으면 듣기 시작할 때 새로 만든다. 그러면 클라이언트는 공개키를 미리 알 수
+    // 없다.
+    crypto::ChannelServerKey serverKey;
+    // 접속하는 사람을 확인한다. NetHost보다 오래 산다. 없으면 NetAuthNone이고
+    // net.server.allow_unverified_players가 참이어야 서버가 열린다.
+    NetAuthProvider* auth = nullptr;
+    // 양쪽이 같아야 붙는다.
+    NetSessionHash schemaHash;
+    NetSessionHash contentHash;
+    // 서버 목록에 보이는 이름(비었으면 net.server.name)과, 양쪽의 로그에 남는 빌드다.
+    // TryConfigure가 복사한다.
+    StringView serverName;
+    StringView buildId;
+    // 음수면 net.server.port다.
+    int32 port = -1;
+    // NetHost보다 오래 산다.
+    NetHostHandler* handler = nullptr;
+    // 있으면 OS 소켓 대신 이 망을 쓴다(시험, 프로세스 안 서버). NetHost보다 오래 산다.
+    NetMemoryNetwork* memoryNetwork = nullptr;
+};
+
+// 접속할 서버와 접속하는 사람이다. 글과 범위는 TryConnect 동안만 유효하면 된다.
+struct NetConnectDesc {
+    // "play.example.com:7777"이나 "203.0.113.7"이다. 포트가 없으면 7777이다.
+    StringView host;
+    // 유효하면 host 대신 쓴다(서버 목록에서 고른 서버).
+    NetAddress address;
+    // 믿을 수 있는 길로 받은 서버의 공개키다. 비었으면 net.dev.trust_any_key가 참일 때만 서버에
+    // 묻는다.
+    crypto::ChannelPublicKey serverKey;
+    StringView playerName;
+    // 게임이 정한 값이다. 서버의 GameDirector가 PlayerJoinInfo::options로 받는다. key에 '?'와
+    // '=', value에 '?'를 쓸 수 없다.
+    NetSessionOptions options;
+    // 온라인 서비스가 준 승인 토큰이다. password와 함께 쓰지 않는다.
+    Span<const uint8> token;
+    // NetAuthSharedSecret을 쓰는 서버의 비밀번호다.
+    StringView password;
+    // 받고 싶은 속도(byte/s)다. 0이면 서버가 정한다.
+    uint32 rate = 0;
+};
+
+} // namespace rocks::net

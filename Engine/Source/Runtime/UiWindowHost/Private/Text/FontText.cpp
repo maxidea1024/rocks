@@ -6,6 +6,7 @@
 #include <Platform/Fatal.h>
 #include <PlatformWindow/Window.h>
 #include <Task/WorkerScheduler.h>
+#include <TextLayout/LineBreaks.h>
 #include <TextLayout/TextParagraphShaper.h>
 #include <TextLayout/TextShaper.h>
 #include <TextLayout/Whitespace.h>
@@ -266,6 +267,13 @@ void FontText::SetRasterPolicy(const text::FontRasterPolicy& policy) noexcept {
     ++generation_;
 }
 
+void FontText::SetHangulWrapping(text::HangulWrapping wrapping) noexcept {
+    if (wrapping != hangulWrapping_) {
+        hangulWrapping_ = wrapping;
+        ++generation_;
+    }
+}
+
 text::GlyphKey FontText::MakeKey(text::BackendFace* face, uint32 glyphIndex, float size, float skew,
                                  float scale, const text::GlyphOutline& outline) const noexcept {
     // 거리장 키는 skew를 보지 않는다(기울이지 않은 거리장을 정점이 기울인다). 비트맵과 거리장을
@@ -343,8 +351,8 @@ Result<void> FontText::Shape(TextLabel& label, StringView value, float size, Str
         return found;
     }
 
-    if (auto found = backend_->FindBoundaries(text::TextBoundaryKind::Line, value, culture_.View(),
-                                              lineBreaks);
+    if (auto found =
+            text::FindLineBreaks(*backend_, value, culture_.View(), hangulWrapping_, lineBreaks);
         !found) {
         return found;
     }
@@ -800,7 +808,8 @@ Result<void> FontText::ShapeRuns(TextLabel& label, StringView plain, Span<const 
                                      {.culture = options.culture,
                                       .direction = options.direction,
                                       .defaultTypeface = TypefaceName(options.defaultFont.typeface),
-                                      .defaultSize = options.defaultFont.size},
+                                      .defaultSize = options.defaultFont.size,
+                                      .hangulWrapping = hangulWrapping_},
                                      shaped);
         !made) {
         return made;

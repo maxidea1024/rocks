@@ -312,7 +312,7 @@ World가 요청 표시와 처리 함수 자리를 가진다(Engine은 `WorldStre
 1. Engine `RunFrame`의 World Tick(4단계) 바로 뒤, World 파괴 미루기(`deferWorldDestroy_`)를 풀기 전. 표시가 선 World마다 부른다. 동기 구간은 처리 함수가 안에서 연다(4.7.2절).
 2. `GameInstance::OpenWorldNow`의 Login 뒤·`BeginPlay` 앞. 처음 보이는 셀이 모두 편입된 채 시작한다(UE `GameMode.cpp:218` — RestartPlayer 뒤, 시작 알림 앞). `prepare`처럼 `ObjectAccessScope access(world->Access())` 안에서 부른다(바깥 Engine Registry 접근 문맥이 남지 않게). 이때 카메라 갱신 전이라 소스 위치는 view target의 눈 위치로 정한다(2.6.3절).
 
-맵 열기(2)는 `AllCells`로 기다린다.
+맵 열기(2)는 `AllCells`로 기다린다. 서버의 시작을 기다리는 클라이언트 World는 맵을 열 때가 아니라 `GameInstance`가 미룬 시작을 처리할 때 `BeginPlay` 바로 앞에서 기다린다([엔진 런타임](../EngineRuntime/44-NetworkWorld.ko.md) 44.12절). 맵을 열 때는 소스인 PlayerController가 아직 복제되지 않았다.
 
 처리는 다음을 되풀이한다: 판정(예산 없음) → 원하는 셀을 정렬 순서대로 `StartPrepare`·`FinishPrepare`(동기 구간 안) → 편입할 셀 가운데 옛 Level이 아직 있는 것이 있으면 `World::Settle` → 시간 한도 없이 편입. `Settle`이 실패하면 그 셀만 다음 프레임으로 넘기고 Error 한 줄을 남긴다. 새로 편입한 셀이 소스나 층을 바꿀 수 있어, 처리할 셀이 없을 때까지 돈다. 상한은 `MaxStreamingBlockPasses`(16)이고 넘으면 Error 한 줄 뒤 끝낸다(나머지는 다음 프레임 판정 몫). `Failed` 셀은 기다리지 않는다.
 
@@ -354,7 +354,8 @@ UE `GetStreamingPerformanceForCell`(`WorldPartitionRuntimeHash.cpp:246-290`)과 
 ## 4.10 다른 기능이 보는 셀 Level
 
 - `Loaded` 셀은 World에 편입하지 않으므로 `ForEachLevel`, Actor 찾기, 태그 찾기(엔진 런타임 31.5절)에 나오지 않는다. 그래서 31.5절이 미뤄 둔 "보이지 않는 Level 거르기"는 따로 더할 것이 없다. 파괴 대기 Actor는 이미 뺀다.
-- 레벨 listener는 셀마다 `Adopted`·`Removing`을 받는다. 셀은 `lightingData`·navigation 자료가 비어 있다. 조명 등록부와 내비게이션은 `GetLevelStreamingCell(level) >= 0`인 Level의 구운 자료를 주 Level에서 찾아야 한다. 구움 lookup의 키는 Actor `entityGuid`라 그대로 맞는다. 바꿀 자리는 5.4절에 요청으로 적는다.
+- 레벨 listener는 셀마다 `Adopted`·`Removing`을 받는다. 셀은 `lightingData`·navigation 자료가 비어 있다. 조명 등록부와 내비게이션은 `GetLevelStreamingCell(level) >= 0`인 Level의 구운 자료를 주 Level에서 찾아야 한다. 구움 lookup의 키는 Actor `entityGuid`라 그대로 맞는다. 조명 등록부는 그렇게 한다(Ignis IG7d1 — 14.16.3절). 내비게이션은 5.4절의 요청이다.
+- 조명을 다시 구우면 주 Level이 `LevelChange::LightingDataChanged`를 받는다. 스트리밍은 이것에 반응하지 않는다. 멈추는 것은 `Removing`에서만이다.
 
 ## 4.11 끝
 

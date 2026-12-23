@@ -108,8 +108,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui_widget_fixture::ViewModelFixtureStats::margin",
+      "id": "14fb3b101fdb4364a2712b28dbc5a9a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui_widget_fixture::ViewModelFixtureStats::quiet",
       "id": "3e44d42f5e434d2e9dd58299ac996e82",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui_widget_fixture::ViewModelFixtureStats::tone",
+      "id": "4615108157d04c50ad6e72637673ce93",
       "aliases": [],
       "retired": false
     },

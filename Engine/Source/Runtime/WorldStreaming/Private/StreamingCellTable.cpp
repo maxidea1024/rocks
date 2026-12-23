@@ -464,7 +464,7 @@ void StreamingCellTable::OnLevelChanged(World& world, ObjectHandle level,
             cell.level = level;
             cell.state = StreamingCellState::Activated;
         }
-    } else if (cell.level == level) {
+    } else if (change == LevelChange::Removing && cell.level == level) {
         // 게임 코드가 셀 Level을 직접 내렸다. 아직 바라면 다시 읽는다.
         cell.level = {};
         cell.leaving = level;

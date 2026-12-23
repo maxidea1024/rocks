@@ -218,6 +218,20 @@ Result<ContentHash> SurfaceKeys::CloudDigest() noexcept {
     return RecordDigest(state_.cloudMaterial);
 }
 
+Result<ContentHash> SurfaceKeys::SkyDigest(uint32 number) noexcept {
+    const MaterialRecord& record = state_.skyMaterials[number];
+    auto digest = RecordDigest(record);
+    if (!digest) {
+        return digest;
+    }
+
+    // TwoSidedSign이 읽는다. 표면에서는 MaterialDigest가 쓴다.
+    NuggetKeyWriter writer;
+    writer.WriteDigest(digest.Value());
+    writer.WriteBool(record.traits.twoSided);
+    return writer.Finish();
+}
+
 Result<ContentHash> SurfaceKeys::RecordDigest(const MaterialRecord& record) noexcept {
     using namespace extract_surface_keys;
     const material::IrModule& module = state_.translations[record.translation]->translation.module;
@@ -266,8 +280,8 @@ SurfaceKeys::MaterialDigest(uint32 combo, const bake_surface::BakeSurfacePlan& p
     writer.WriteF32(plan.opacityClip);
     writer.WriteF32(plan.diffuseBoost);
     writer.WriteF32(plan.emissiveBoost);
-    // 하늘 capture가 sky 재질에는 대기를 덮지 않는다(14.12.5절).
-    writer.WriteBool(state_.materials[combo].traits.isSky);
+    // 하늘 capture가 sky 재질을 하늘로 다룬다(14.14.2절).
+    writer.WriteBool(state_.materials[combo].isSky);
     writer.WriteBool(plan.constant);
     return writer.Finish();
 }

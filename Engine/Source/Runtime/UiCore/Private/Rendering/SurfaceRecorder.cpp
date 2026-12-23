@@ -104,8 +104,10 @@ bool SurfacePixelSize(const Element& element, const WidgetSurface& surface, uint
 
 } // namespace
 
-SurfaceRecorder::SurfaceRecorder(Allocator& allocator, UiRenderer& renderer) noexcept
-    : allocator_(allocator), renderer_(renderer), entries_(allocator), order_(allocator) {
+SurfaceRecorder::SurfaceRecorder(Allocator& allocator, UiRenderer& renderer,
+                                 UiTargetBlendSpace blendSpace) noexcept
+    : allocator_(allocator), renderer_(renderer), blendSpace_(blendSpace), entries_(allocator),
+      order_(allocator) {
 }
 
 SurfaceRecorder::~SurfaceRecorder() noexcept {
@@ -212,10 +214,10 @@ Result<void> SurfaceRecorder::Discover(const SharedPtr<Element>& node,
 
 Result<UiTextureId> SurfaceRecorder::PrepareTarget(UiTextureId current, uint32 currentWidth,
                                                    uint32 currentHeight, uint32 width,
-                                                   uint32 height,
-                                                   UiTextureSampling sampling) noexcept {
+                                                   uint32 height, UiTextureSampling sampling,
+                                                   UiTargetBlendSpace blendSpace) noexcept {
     if (current.IsNull()) {
-        return renderer_.CreateRenderTarget(width, height, sampling);
+        return renderer_.CreateRenderTarget(width, height, sampling, blendSpace);
     }
 
     if (currentWidth != width || currentHeight != height) {
@@ -353,7 +355,7 @@ Result<bool> SurfaceRecorder::Update(Entry& entry, uint64 frame, uint32 width, u
             if ((channelMask & (1u << i)) != 0) {
                 auto prepared =
                     PrepareTarget(group->targets[i], group->widths[i], group->heights[i], width,
-                                  height, UiTextureSampling::Image);
+                                  height, UiTextureSampling::Image, blendSpace_);
                 if (!prepared) {
                     return Result<bool>::Failure(prepared.Error());
                 }
@@ -407,8 +409,8 @@ Result<bool> SurfaceRecorder::Update(Entry& entry, uint64 frame, uint32 width, u
         }
 
         const UiTextureSampling sampling = source.SurfaceSampling();
-        auto target =
-            PrepareTarget(entry.target, entry.width, entry.height, width, height, sampling);
+        auto target = PrepareTarget(entry.target, entry.width, entry.height, width, height,
+                                    sampling, blendSpace_);
         if (!target) {
             return Result<bool>::Failure(target.Error());
         }
@@ -428,8 +430,8 @@ Result<bool> SurfaceRecorder::Update(Entry& entry, uint64 frame, uint32 width, u
         }
 
         if (sigma > MinUiBlurSigma) {
-            auto blurred =
-                PrepareTarget(entry.blurred, entry.width, entry.height, width, height, sampling);
+            auto blurred = PrepareTarget(entry.blurred, entry.width, entry.height, width, height,
+                                         sampling, blendSpace_);
             if (!blurred) {
                 return Result<bool>::Failure(blurred.Error());
             }
@@ -448,8 +450,10 @@ Result<bool> SurfaceRecorder::Update(Entry& entry, uint64 frame, uint32 width, u
 
         entry.forceCapture = false;
     } else {
-        auto target = PrepareTarget(entry.target, entry.width, entry.height, width, height,
-                                    UiTextureSampling::Image);
+        // 장면은 선형 값을 내고 장치가 부호화한다. 보관 표면이 아닌 나머지는 대상을 따른다.
+        auto target = PrepareTarget(
+            entry.target, entry.width, entry.height, width, height, UiTextureSampling::Image,
+            kind == WidgetSurfaceKind::Scene ? UiTargetBlendSpace::Linear : blendSpace_);
         if (!target) {
             return Result<bool>::Failure(target.Error());
         }

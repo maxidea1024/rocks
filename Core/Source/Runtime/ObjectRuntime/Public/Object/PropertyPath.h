@@ -621,6 +621,28 @@ ROCKS_OBJECTRUNTIME_API Result<void> PathReadKeys(ObjectRegistry& registry,
                                                   Array<FieldValue>& out,
                                                   PropertyPathFailure* failure = nullptr) noexcept;
 
+// path(마지막 단계는 index·key 없는 ObjectRefArray 필드·멤버)의 원소를 순서대로 모두 읽어 out을 그
+// 목록으로 바꾼다. 원소마다 PathRead를 부르면 그때마다 경로를 풀고 객체를 고정하므로, 긴 배열을 다
+// 볼 때(목록 위젯의 항목 등) 이것을 쓴다. null 원소도 ObjectHandle{}로 담는다. 준비 사본
+// (PathTarget::WithReferences)이 걸려 있으면 사본의 원소다. out에 담긴 handle은 대상을 살려 두지
+// 않는다.
+//
+// 읽기는 Resolve + encode 고정 아래 새 목록에 복사하고 owner를 다시 확인한 뒤 out과 바꾼다 —
+// 실패하면 out은 바뀌지 않는다. ReadOnly는 막지 않는다. 오류: 마지막 단계에 index·key가 있으면
+// InvalidArgument(IndexNotAllowed), ObjectRefArray가 아니면 TypeMismatch(NotArray), 할당
+// OutOfMemory, 그 밖은 PathRead와 같다.
+//
+// 사용 예:
+//   Array<ObjectHandle> items(allocator);
+//   if (auto read = PathReadReferences(registry, access, model, PropertyPath{itemsPath}, items);
+//       !read) {
+//       return read;
+//   }
+ROCKS_OBJECTRUNTIME_API Result<void>
+PathReadReferences(ObjectRegistry& registry, const ObjectAccessContext& access,
+                   const PathTarget& target, PropertyPath path, Array<ObjectHandle>& out,
+                   PropertyPathFailure* failure = nullptr) noexcept;
+
 // path 마지막 단계(index가 있어야 한다 — 없으면 InvalidArgument(IndexRequired))의 배열에서 index
 // 위치에 원소를 넣는다(index == 길이면 끝, 넘으면 InvalidArgument(IndexOutOfRange)). 단일 값 원소는
 // value가 필수이고(없으면 InvalidArgument(InvalidValue)) struct 원소(Array<S>·StructRefArray)는 값

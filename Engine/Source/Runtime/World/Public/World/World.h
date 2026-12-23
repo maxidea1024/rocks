@@ -153,6 +153,9 @@ using WorldSubsystemType = SubsystemType<WorldSubsystem>;
 ROCKS_WORLD_API bool WorldSubsystemGameOnly(const void* owner) noexcept;
 // Editor World에서만 참이다 — 편집 World 전용 형.
 ROCKS_WORLD_API bool WorldSubsystemEditorOnly(const void* owner) noexcept;
+// Game·Editor·Tryout·Preview World에서 참이다 — 에셋 미리보기 World에도 서야 하는 형(렌더 장면,
+// 에셋 로드 — Docs/Design/RocksStrata 48.4절 2). 게임 규칙·저장 형은 넣지 않는다.
+ROCKS_WORLD_API bool WorldSubsystemWithPreview(const void* owner) noexcept;
 
 // World 모듈의 리플렉션 타입(Level·Actor·Component·SceneComponent — WorldOnly)을 registration에
 // 등록한다(rocks::generated::World::RegisterModuleTypes — 의존 모듈 CoreTypeBindings의 struct를
@@ -1588,7 +1591,8 @@ public:
     // Level이 편입될 때(LevelChange::Adopted — 확정 뒤·Actor 시작 앞)와 파괴 요청될 때
     // (Removing — 첫 요청에서 한 번, Actor 파괴를 큐에 넣기 전) 더한 순서로 부를 listener를
     // 더한다·지운다(Docs/Design/Ignis 14.6.6절). CreateLevel·persistent Level·EndPlay·Shutdown
-    // 정리는 알리지 않는다. Removing은 Adopted를 받은 Level만 받는다(CreateLevel로 만든 Level의
+    // 정리는 알리지 않는다. 조명을 다시 구우면 LightingDataChanged가 온다(SetLevelLightingData).
+    // Removing은 Adopted를 받은 Level만 받는다(CreateLevel로 만든 Level의
     // 파괴는 알리지 않는다). listener는 hook이다 — 그 안의 편입(AdoptLevel)·파괴(DestroyLevel)·
     // Shutdown은 Busy다. owner는 그동안 살아 있어야 한다.
     // 오류: listener가 null InvalidArgument, 같은 (listener, owner)가 있으면 AlreadyExists,
@@ -2085,6 +2089,18 @@ public:
     //   auto data = world.GetLevelLightingData(level);
     //   if (data && !data.Value().IsNull()) { /* 자료 요청 */ }
     Result<AssetId> GetLevelLightingData(ObjectHandle level) const noexcept;
+
+    // level의 조명 자료를 바꾸고 레벨 listener에 LevelChange::LightingDataChanged를 알린다. 조명을
+    // 구워 저장한 뒤 부른다(Docs/Design/Ignis 14.16.3절). id가 전과 같아도 알린다. 내용이
+    // 바뀌었다는 뜻이다. 조명 등록부가 옛 판을 놓고 새 판을 읽는다. 빈 id면 구운 조명이 없어진다.
+    //
+    // 예:
+    //   (void)world.SetLevelLightingData(world.MainLevel(), published.data);
+    //
+    // 오류: 이 World의 Level이 아니면 StaleHandle, Level 인스턴스나 스트리밍 셀이거나(자료는 주
+    // Level의 것이다) Adopted를 알리지 않은 Level이면 InvalidArgument, 파괴를 요청한 Level이면
+    // Destroyed, 레벨 listener에 알리는 중이면 Busy.
+    Result<void> SetLevelLightingData(ObjectHandle level, AssetId lightingData) noexcept;
 
     // 이 World에 LightComponent가 새로 들어올 때마다 오르는 번호다(컴포넌트 더하기·Actor Spawn·
     // Level과 Actor 묶음 편입 — 묶음은 광원이 몇 개든 한 번). 광원을 찾는 테이블을 둔 쪽이 다시

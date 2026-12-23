@@ -340,6 +340,10 @@ public sealed record NativeModuleInput
     // IspcSources = [context.PathInRoot("Engine/Source/ThirdParty/IspcTextureCompressor/kernel.ispc")]
     public IReadOnlyList<string> IspcSources { get; init; } = [];
 
+    // ISPC 원본의 벡터 폭과 주소 폭이다(Docs/Design/BuildTargets 3.12절 BD47a). 기본이 아닌 값은 서드파티 모듈만 쓴다(ThirdParty.json
+    // ispc가 채운다). 엔진 원본은 늘 기본값이다.
+    public IspcOptions Ispc { get; init; } = IspcOptions.Default;
+
     public IReadOnlyList<string> PublicIncludeDirectories { get; init; } = [];
 
     public IReadOnlyList<string> PrivateIncludeDirectories { get; init; } = [];

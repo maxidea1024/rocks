@@ -2,11 +2,13 @@
 
 #include <Core/Move.h>
 #include <Core/Text/String.h>
+#include <EditorBackend/WorldEditing/ComponentActions.h>
 #include <Localization/Loc.h>
 #include <Object/EditorDisplayText.h>
 #include <Object/ObjectOrigin.h>
 #include <Object/TypeRegistry.h>
 #include <World/Actor.generated.h>
+#include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
@@ -104,8 +106,9 @@ bool ComponentTreeModel::IsSame(const ComponentTreeModel& other) const noexcept 
         const ComponentTreeItem& left = items_[index];
         const ComponentTreeItem& right = other.items_[index];
         if (left.key != right.key || left.object != right.object || left.type != right.type ||
-            left.parent != right.parent || left.children.Size() != right.children.Size() ||
-            !left.name.IsIdentical(right.name) || !left.toolTip.IsIdentical(right.toolTip)) {
+            left.parent != right.parent || left.renamable != right.renamable ||
+            left.children.Size() != right.children.Size() || !left.name.IsIdentical(right.name) ||
+            !left.toolTip.IsIdentical(right.toolTip)) {
             return false;
         }
 
@@ -290,7 +293,14 @@ Result<void> ComponentTreeModel::Describe(World& world, ComponentTreeItem& item)
             Text::Format(ComponentTreeDeclaredName, {{"Type", typeName.Value().Clone()},
                                                      {"Field", Text::FromValue(field.View())}});
     } else {
-        item.name = typeName.Value().Clone();
+        // 이름 겹침을 보는 이름과 같은 것을 보인다(47.6.1절 3).
+        String name(*allocator_);
+        if (auto named = ComponentActions::NameOf(world, item.object, name); !named) {
+            return named;
+        }
+
+        item.name = Text::FromValue(name.View());
+        item.renamable = true;
     }
 
     const Text source = ComponentTreeSourceText(origin.Value());

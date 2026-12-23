@@ -135,6 +135,8 @@ struct AdoptionFixture {
 // 편입 전 그래프의 handle이다: Actor A(root S1 · 자식 S2), Actor B(root S3).
 struct LoadedGraph {
     RootRef<Object> root;
+    // 저장한 원본 Level이다(World에 남아 있다).
+    ObjectHandle source;
     ObjectHandle level;
     ObjectHandle actorA;
     ObjectHandle actorB;
@@ -188,6 +190,7 @@ bool BuildLoadedGraph(AdoptionFixture& fixture, LoadedGraph& graph) noexcept {
         return false;
     }
 
+    graph.source = source.Value();
     graph.root = Move(reloaded.Value());
     graph.level = graph.root.Handle();
     // 저장 순서는 BFS(Level → actors → components)라 원본과 같은 배열 순서다.
@@ -720,8 +723,12 @@ struct LevelEvents {
         auto* events = static_cast<LevelEvents*>(owner);
         if (change == LevelChange::Adopted) {
             ++events->adopted;
-        } else {
+        } else if (change == LevelChange::Removing) {
             ++events->removing;
+        } else {
+            ++events->lightingChanged;
+            const auto nested = world.SetLevelLightingData(level, AssetId{});
+            events->setBusy = !nested && nested.Error() == ErrorCode::Busy;
         }
 
         events->level = level;
@@ -741,6 +748,8 @@ struct LevelEvents {
 
     uint32 adopted = 0;
     uint32 removing = 0;
+    uint32 lightingChanged = 0;
+    bool setBusy = false;
     ObjectHandle level;
     ObjectHandle watched;
     ActorState watchedState = ActorState::PendingDestroy;
@@ -834,6 +843,55 @@ TEST(LevelAdoption_LevelListenerAndLightingData) {
     CHECK(events.removing == 1);
     REQUIRE(world.RemoveLevelListener(&LevelEvents::Record, &events));
     CHECK(world.RemoveLevelListener(&LevelEvents::Record, &events).Error() == ErrorCode::NotFound);
+}
+
+// 조명 자료를 바꾸면 Level은 그대로인 채 LightingDataChanged만 온다(Docs/Design/Ignis 14.16.3절).
+// 같은 id도 알린다. 자기 자료를 가질 수 없는 Level은 거부한다.
+TEST(LevelAdoption_SetLevelLightingData) {
+    constexpr AssetId Rebaked{Guid{LightingDataIdHigh, 2}};
+    AdoptionFixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    LevelEvents events;
+    REQUIRE(world.AddLevelListener(&LevelEvents::Record, &events));
+    LoadedGraph graph;
+    LoadedGraph instance;
+    LoadedGraph cell;
+    REQUIRE(BuildLoadedGraph(fixture, graph));
+    REQUIRE(BuildLoadedGraph(fixture, instance));
+    REQUIRE(BuildLoadedGraph(fixture, cell));
+    // 단독·셀 편입은 Entity ID가 원본과 같으므로 원본을 먼저 지운다.
+    REQUIRE((world.DestroyLevel(graph.source) && world.DestroyLevel(cell.source)));
+    events.removing = 0;
+    REQUIRE(world.AdoptLevel(Move(graph.root), LevelAdoptOptions{}));
+    REQUIRE(world.AdoptLevel(Move(instance.root), InstanceOptions(fixture.Instance())));
+    LevelAdoptOptions cellOptions;
+    cellOptions.levelAsset = LevelLightingId;
+    cellOptions.streamingCell = 0;
+    REQUIRE(world.AdoptLevel(Move(cell.root), Move(cellOptions)));
+    REQUIRE(events.adopted == 3);
+
+    REQUIRE(world.SetLevelLightingData(graph.level, Rebaked));
+    CHECK((events.lightingChanged == 1 && events.level == graph.level));
+    CHECK((events.lighting == Rebaked && !events.pendingDestroy && events.setBusy));
+    REQUIRE(world.SetLevelLightingData(graph.level, Rebaked));
+    CHECK(events.lightingChanged == 2);
+    REQUIRE(world.SetLevelLightingData(graph.level, AssetId{}));
+    CHECK((events.lightingChanged == 3 && events.lighting.IsNull()));
+
+    auto plain = world.CreateLevel("Plain");
+    REQUIRE(plain);
+    for (const ObjectHandle level : {instance.level, cell.level, plain.Value()}) {
+        CHECK(world.SetLevelLightingData(level, Rebaked).Error() == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(world.SetLevelLightingData(ObjectHandle{}, Rebaked).Error() == ErrorCode::StaleHandle);
+    REQUIRE(world.DestroyLevel(graph.level));
+    CHECK(world.SetLevelLightingData(graph.level, Rebaked).Error() == ErrorCode::Destroyed);
+    CHECK((events.lightingChanged == 3 && events.removing == 1));
+    REQUIRE(world.Shutdown());
+    REQUIRE(world.RemoveLevelListener(&LevelEvents::Record, &events));
 }
 
 // 영속 Entity ID(Docs/Design/WorldEditing.ko.md 2.2·2.3절): Spawn 발급·이어받기, 살아 있는 값과

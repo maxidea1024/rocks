@@ -84,6 +84,8 @@ struct EntrySpec {
     StringView tagValues[2] = {"v", "w"};
     uint8 present = 0;
     StringView importerName = "Imp";
+    // 도구가 만든 에셋 표시다(0·1).
+    uint8 generated = 0;
     // 출력 id 수다(상한 MaxImportOutputs를 넘기면 거부 — 7.1절 17 A2e4).
     uint32 outputCount = 1;
     // 이름 길이를 부풀려 경계를 넘긴다.
@@ -153,6 +155,7 @@ void WriteEntry(ByteWriter& writer, const EntrySpec& spec) noexcept {
         writer.WriteZeros(32);
         WriteSpecText(writer, spec.importerName);
         writer.WriteU32LE(1);
+        writer.WriteU8(spec.generated);
         writer.WriteU32LE(spec.outputCount);
         for (uint32 index = 0; index < spec.outputCount && index < 2; ++index) {
             writer.WriteU64LE(7);
@@ -240,6 +243,7 @@ TEST(AssetIndexCache_RoundTripsAndReuses) {
               cached->dependencies.Size() == entry.dependencies.Size() &&
               cached->tags.Size() == entry.tags.Size() &&
               cached->importRecord.present == entry.importRecord.present &&
+              cached->importRecord.generated == entry.importRecord.generated &&
               cached->importRecord.importerName.View() == entry.importRecord.importerName.View());
         // export 타입 목록(A5c): 대표 타입을 담고 엄격 오름차순이며 캐시와 같다.
         REQUIRE(!entry.exportTypes.IsEmpty());
@@ -387,6 +391,7 @@ TEST(AssetIndexCache_RejectsUntrustedInput) {
     full.required = 1;
     full.tagCount = 2;
     full.present = 1;
+    full.generated = 1;
     EntrySpec second;
     second.name = "B.rasset";
     const EntrySpec valid[] = {full, second};
@@ -404,7 +409,7 @@ TEST(AssetIndexCache_RejectsUntrustedInput) {
           cache.At(0).dependencies[0].required && cache.At(0).tags.Size() == 2 &&
           cache.At(0).importRecord.present &&
           cache.At(0).importRecord.importerName.View() == "Imp" &&
-          cache.At(0).importRecord.importerVersion == 1 &&
+          cache.At(0).importRecord.importerVersion == 1 && cache.At(0).importRecord.generated &&
           cache.At(0).importRecord.outputs.Size() == 1);
 
     // 헤더.
@@ -471,7 +476,8 @@ TEST(AssetIndexCache_RejectsUntrustedInput) {
                     {EntrySpec{}, "tag value too long"},
                     {EntrySpec{}, "output count"},
                     {EntrySpec{}, "hasContentHash 2"},
-                    {EntrySpec{}, "mount 2"}};
+                    {EntrySpec{}, "mount 2"},
+                    {EntrySpec{}, "generated 2"}};
     cases[0].spec.rawName = true;
     cases[0].spec.rawNameByte = 0xff;
     cases[1].spec.name = "";
@@ -509,6 +515,8 @@ TEST(AssetIndexCache_RejectsUntrustedInput) {
     cases[19].spec.outputCount = static_cast<uint32>(MaxImportOutputs + 1);
     cases[20].spec.hasContentHash = 2;
     cases[21].spec.mount = static_cast<uint8>(AssetMountCount);
+    cases[22].spec.present = 1;
+    cases[22].spec.generated = 2;
     for (const Case& item : cases) {
         const Array<uint8> bytes =
             MakeCache(env.allocator, key, Span<const EntrySpec>(&item.spec, 1));

@@ -45,13 +45,25 @@ void ShellLightingValidity::Tick() noexcept {
 }
 
 void ShellLightingValidity::UpdateWorld(World* editingWorld) noexcept {
+    isLoading_ = false;
     if (!provider_ || editingWorld == nullptr) {
+        drainingUpdates_ = 0;
         return;
     }
 
     auto* registry = editingWorld->GetSubsystem<LevelLightingRegistry>();
     if (registry == nullptr) {
+        drainingUpdates_ = 0;
         return;
+    }
+
+    const LevelLightingRegistryStats stats = registry->Stats();
+    // 묶이지 않은 등록부의 자료는 프레임이 돌아도 오지 않는다.
+    isLoading_ = registry->Manager() != nullptr && stats.pending > stats.draining;
+    if (stats.draining == 0) {
+        drainingUpdates_ = 0;
+    } else if (drainingUpdates_ <= MaxDrainingUpdates) {
+        ++drainingUpdates_;
     }
 
     // 실패한 등록부는 다음 프레임에 다시 본다.
@@ -66,7 +78,8 @@ void ShellLightingValidity::UpdateWorld(World* editingWorld) noexcept {
 }
 
 bool ShellLightingValidity::HasPendingWork() const noexcept {
-    return provider_ && provider_->PendingCount() > 0;
+    const bool isDraining = drainingUpdates_ > 0 && drainingUpdates_ <= MaxDrainingUpdates;
+    return provider_ && (provider_->PendingCount() > 0 || isLoading_ || isDraining);
 }
 
 } // namespace rocks::editor

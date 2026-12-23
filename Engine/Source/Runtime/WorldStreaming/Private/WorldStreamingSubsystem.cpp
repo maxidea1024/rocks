@@ -187,6 +187,10 @@ void WorldStreamingSubsystem::OnLevelChanged(void* owner, World& world, ObjectHa
         return;
     }
 
+    if (change != LevelChange::Removing) {
+        return;
+    }
+
     // 시작하기 전에 사라졌으면 내릴 셀이 없다. stopping_이 이미 섰으면 앞 맵의 셀이 남아 있다.
     self.stopping_ = self.stopping_ || self.state_ == WorldStreamingState::Running;
     self.state_ = WorldStreamingState::Idle;

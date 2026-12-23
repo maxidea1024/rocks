@@ -465,6 +465,22 @@ void EditorLevelSession::ForgetAutosaved(AssetId id) noexcept {
     }
 }
 
+void EditorLevelSession::RequestFrame(Span<const ObjectHandle> objects) noexcept {
+    if (!IsOpen()) {
+        return;
+    }
+
+    for (usize at = 0; at < listeners_.Size(); ++at) {
+        listeners_[at]->OnFrameRequested(*this, objects);
+    }
+}
+
+void EditorLevelSession::RequestFrameSelection() noexcept {
+    if (const WorldDocument* document = Document(); document != nullptr) {
+        RequestFrame(document->Selection().Elements());
+    }
+}
+
 void EditorLevelSession::Notify() noexcept {
     for (usize at = 0; at < listeners_.Size(); ++at) {
         listeners_[at]->OnLevelChanged(*this);

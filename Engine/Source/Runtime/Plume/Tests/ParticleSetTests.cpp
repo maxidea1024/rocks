@@ -257,6 +257,52 @@ TEST(Plume_ParticleSetMaintainExisting) {
     set.EndSimulate();
 }
 
+// 현재 버퍼를 쓸 수 있게 하기: 읽기 참조가 없으면 같은 버퍼, 있으면 행을 모두 복사한 새 버퍼가
+// 현재가 되고 읽는 쪽 버퍼는 그대로다(Init 뒤 빈 현재 버퍼도 같은 규칙). Init 전·쓰는 중은
+// WrongContext다.
+TEST(Plume_ParticleSetMakeCurrentWritable) {
+    PlumeDataSetLayout layout;
+    REQUIRE(static_cast<bool>(layout.AddVariable("Particles.Age", PlumeTypes::Float)));
+    REQUIRE(static_cast<bool>(layout.AddVariable("Particles.Seed", PlumeTypes::Int)));
+    REQUIRE(static_cast<bool>(layout.AddVariable("Particles.Size", PlumeTypes::Half)));
+    ParticleSet set;
+    CHECK(set.MakeCurrentWritable().Error() == ErrorCode::WrongContext);
+    REQUIRE(static_cast<bool>(set.Init(layout)));
+    ParticleBuffer* empty = set.CurrentData(); // Init이 빈 현재 버퍼를 둔다
+    REQUIRE(empty != nullptr);
+    CHECK(empty->InstanceCount() == 0);
+    REQUIRE(static_cast<bool>(set.MakeCurrentWritable())); // 읽는 쪽 없음 — 그대로
+    CHECK(set.CurrentData() == empty);
+    REQUIRE(static_cast<bool>(set.BeginSimulate()));
+    CHECK(set.MakeCurrentWritable().Error() == ErrorCode::WrongContext);
+    REQUIRE(static_cast<bool>(set.Allocate(3)));
+    ParticleBuffer* first = set.DestinationData();
+    for (int32 row = 0; row < 3; ++row) {
+        first->FloatComponent(0)[row] = static_cast<float>(row) + 0.25f;
+        first->Int32Component(0)[row] = row * 7;
+        first->HalfComponent(0)[row] = static_cast<uint16>(row + 200);
+    }
+
+    set.SetDestinationCount(3);
+    set.EndSimulate();
+    REQUIRE(static_cast<bool>(set.MakeCurrentWritable()));
+    CHECK(set.CurrentData() == first);
+    first->AddReadRef();
+    REQUIRE(static_cast<bool>(set.MakeCurrentWritable()));
+    ParticleBuffer* second = set.CurrentData();
+    CHECK(second != first);
+    CHECK(second->InstanceCount() == 3);
+    for (int32 row = 0; row < 3; ++row) {
+        CHECK(second->FloatComponent(0)[row] == static_cast<float>(row) + 0.25f);
+        CHECK(second->Int32Component(0)[row] == row * 7);
+        CHECK(second->HalfComponent(0)[row] == static_cast<uint16>(row + 200));
+    }
+
+    second->FloatComponent(0)[0] = 9.0f;
+    CHECK(first->FloatComponent(0)[0] == 0.25f);
+    first->ReleaseReadRef();
+}
+
 TEST(Plume_ParticleSetBufferRotationAndContextErrors) {
     PlumeDataSetLayout layout;
     REQUIRE(static_cast<bool>(layout.AddVariable("Particles.Age", PlumeTypes::Float)));

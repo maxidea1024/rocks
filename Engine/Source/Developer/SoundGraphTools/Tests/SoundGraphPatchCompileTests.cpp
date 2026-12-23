@@ -457,6 +457,49 @@ TEST(SoundGraphPatch_DoubleConversion) {
     CHECK(FirstSample(compiled.Value(), env.allocator) == 2.0f);
 }
 
+// 같은 입력을 노드 둘로 둔 Patch의 호출은 노드 하나로 둔 Patch와 같은 프로그램이다. 이은 값이 두
+// 곳에 모두 간다.
+TEST(SoundGraphPatch_SharedInputNodes) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    Array<uint8> programs[2] = {Array<uint8>(env.allocator), Array<uint8>(env.allocator)};
+    constexpr PinSpec Inputs[] = {{"X", SoundPinType::Float}};
+    constexpr float Source = 3.0f;
+    for (uint32 shared = 0; shared < 2; ++shared) {
+        SoundGraphPatchSources patches(env.allocator);
+        SoundDocument patch(env);
+        // 두 문서의 노드 id가 같도록 두 번째 입력은 끝에 더한다.
+        const Guid add = patch.Add("Sound.Add.Float");
+        const Guid y = patch.Add("Sound.ValueOutput.Float", OutputRecord(env, "Y"));
+        const Guid first = patch.AddInput("Sound.Input.Float", "X", 1.0f);
+        const Guid second = shared != 0 ? patch.AddInput("Sound.Input.Float", "X", 1.0f) : first;
+        patch.Connect(first, "Value", add, "A");
+        patch.Connect(second, "Value", add, "B");
+        patch.Connect(add, "Out", y, "Value");
+        AddPatch(patches, PatchId(30), "Shared", patch);
+
+        SoundDocument document(env);
+        const Guid call =
+            document.Add("Sound.Patch", CallRecord(env, PatchId(30), Span<const PinSpec>(Inputs),
+                                                   Span<const PinSpec>(PassOutputs)));
+        const Guid source = document.AddInput("Sound.Input.Float", "F", Source);
+        document.Connect(source, "Value", call, "X");
+        OutputValue(document, call, "Y");
+        REQUIRE(document.ready);
+        nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+        auto compiled = CompileWith(document, &patches, diagnostics);
+        REQUIRE(compiled);
+        CHECK(diagnostics.items.IsEmpty());
+        CHECK(FirstSample(compiled.Value(), env.allocator) == Source + Source);
+        REQUIRE(WriteSoundGraphProgram(*compiled.Value(), programs[shared]));
+    }
+
+    REQUIRE(programs[0].Size() == programs[1].Size());
+    for (usize at = 0; at < programs[0].Size(); ++at) {
+        CHECK(programs[0][at] == programs[1][at]);
+    }
+}
+
 // 같은 Patch 두 번 호출: 변수는 호출 사본마다 따로다(Set 둘 오류 없음, 계수기 둘이 따로 센다).
 // 사본 id가 겹치지 않고 같은 문서는 같은 byte다.
 TEST(SoundGraphPatch_TwoCallsKeepScopes) {
@@ -1096,6 +1139,40 @@ TEST(SoundGraphPatch_CollectInterface) {
         CHECK(pins[index].named == (index % 3 != 0));
         CHECK(pins[index].name == expected[index].name);
     }
+}
+
+// 접힌 하위 그래프가 있는 Patch도 이름이 문서 노드의 글을 가리킨다(평탄화 사본은 모은 뒤 사라진다).
+TEST(SoundGraphPatch_CollectInterfaceNamesOutliveFlattening) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    SoundDocument patch(env);
+    BuildPassPatch(patch);
+    const Guid collapsed = patch.Add(nodegraph::CollapsedNodeTypeName);
+    nodegraph::Graph sub(env.allocator);
+    sub.id = Guid{0x534750ull, 1};
+    sub.role = nodegraph::GraphRole::Collapsed;
+    sub.ownerNode = collapsed;
+    REQUIRE(patch.document.graphs.TryPushBack(Move(sub)) && patch.ready);
+    Array<SoundPatchInterfacePin> pins(env.allocator);
+    Array<SoundPatchInterfaceProblem> problems(env.allocator);
+    REQUIRE(CollectSoundGraphPatchInterface(patch.document, env.catalog, env.names, env.allocator,
+                                            pins, problems));
+    REQUIRE(problems.IsEmpty() && !pins.IsEmpty());
+    usize borrowed = 0;
+    for (const SoundPatchInterfacePin& pin : pins) {
+        for (const nodegraph::Graph& graph : patch.document.graphs) {
+            for (const nodegraph::GraphNode& node : graph.nodes) {
+                const Span<const uint8> bytes = node.properties.bytes.View();
+                const auto* text = reinterpret_cast<const uint8*>(pin.name.Data());
+                borrowed += pin.named && node.id == pin.node && text >= bytes.Data() &&
+                                    text + pin.name.ByteCount() <= bytes.Data() + bytes.Size()
+                                ? 1
+                                : 0;
+            }
+        }
+    }
+
+    CHECK(borrowed == pins.Size());
 }
 
 // 동적 핀: 호출 노드 핀은 사본에서 만든다(입력 다음 출력, 사본 순서, Audio·Trigger 입력은 값

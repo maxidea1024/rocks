@@ -13,7 +13,7 @@ namespace rocks {
 // 수명(fade 뒤 파괴)은 끝까지 동작한다.
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Decal", Category = "Rendering")
 class ROCKS_WORLD_API DecalComponent : public SceneComponent {
     ROCKS_GENERATED_BODY()
 

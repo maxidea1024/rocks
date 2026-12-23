@@ -87,6 +87,7 @@ Result<void> D3D11Device::ResizeSwapChain(SwapChainHandle handle, uint32 width,
     }
 
     record->rtv.Reset();
+    record->rawRtv.Reset();
     record->buffer.Reset();
     // ResizeBuffers는 버퍼 참조가 모두 풀려야 한다. immediate context에 남은 묶음도 푼다.
     immediate_->ClearState();
@@ -125,6 +126,15 @@ Result<void> D3D11Device::CreateSwapChainView(SwapChainRecord& record) noexcept 
     if (FAILED(result)) {
         record.buffer.Reset();
         return Fail("CreateRenderTargetView (swap chain)", result);
+    }
+
+    // 이미 부호화된 값을 그대로 쓰는 view다(SwapChainEncoding::Raw).
+    view.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    result = device_->CreateRenderTargetView(record.buffer.Get(), &view, record.rawRtv.Out());
+    if (FAILED(result)) {
+        record.rtv.Reset();
+        record.buffer.Reset();
+        return Fail("CreateRenderTargetView (raw swap chain)", result);
     }
 
     return Result<void>::Success();
@@ -1005,7 +1015,7 @@ void D3D11Device::Retire(SwapChainHandle handle) noexcept {
 
     // 버퍼·RTV는 마지막으로 쓴 프레임이 끝난 뒤 놓는다. 기록 중인 프레임이 이 스왑체인에 그리고
     // 있어도 회수 항목이 참조를 쥐므로 그 프레임 실행까지 유효하다(present는 생략된다).
-    Defer(Move(record->rtv), Move(record->buffer), Move(record->swapChain));
+    Defer(Move(record->rtv), Move(record->rawRtv), Move(record->buffer), Move(record->swapChain));
     auto removed = swapChains_.TryRemove(handle.slot);
     (void)removed;
 }

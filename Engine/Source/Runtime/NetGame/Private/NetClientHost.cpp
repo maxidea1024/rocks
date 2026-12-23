@@ -1,0 +1,558 @@
+#include "NetClientHost.h"
+
+#include "NetGameLog.h"
+#include "NetHostShared.h"
+#include "NetJoinOptions.h"
+
+#include <Core/Move.h>
+#include <Gameplay/GameInstance.h>
+#include <Gameplay/GameplayWorldSubsystem.h>
+#include <NetSession/NetSessionSettings.h>
+#include <NetTransport/NetTransportSettings.h>
+#include <World/World.h>
+
+namespace rocks::net {
+
+NetClientHost::NetClientHost(NetHostShared& shared) noexcept : shared_(shared) {
+}
+
+NetClientHost::~NetClientHost() noexcept {
+    ReleaseSession();
+}
+
+Result<void> NetClientHost::TryStart(const NetConnectDesc& desc) noexcept {
+    using Started = Result<void>;
+    if ((desc.host.IsEmpty() && !desc.address.IsValid()) ||
+        (!desc.token.IsEmpty() && !desc.password.IsEmpty())) {
+        return Started::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const NetSessionOption& option : desc.options.View()) {
+        if (!IsNetJoinOption(option)) {
+            return Started::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    if (desc.serverKey.id.IsNil() && !shared_.TrustsAnyKey()) {
+        Log::Error(LogNetGame, "Connecting without the public key of the server needs "
+                               "net.dev.trust_any_key");
+        return Started::Failure(ErrorCode::PermissionDenied);
+    }
+
+    NetJoinRequest request;
+    request.buildId = shared_.desc.buildId;
+    request.playerName = desc.playerName;
+    request.schemaHash = shared_.desc.schemaHash;
+    request.contentHash = shared_.desc.contentHash;
+    request.token = desc.token;
+    request.options = desc.options;
+    request.rate = desc.rate;
+    request.platform = NetLocalPlatform();
+    uint8 buffer[NetMaxSessionMessageBytes];
+    auto written = TryWriteJoinRequest(request, Span<uint8>(buffer));
+    if (!written) {
+        return Started::Failure(written.Error());
+    }
+
+    auto stored = request_.TryAppend(Span<const uint8>(buffer, written.Value()));
+    if (stored && !desc.password.IsEmpty()) {
+        stored = password_.TryAssign(desc.password);
+    }
+
+    if (!stored) {
+        return stored;
+    }
+
+    serverKey_ = desc.serverKey;
+    auto parsed = desc.address.IsValid() ? Result<NetAddress>::Success(desc.address)
+                                         : NetAddress::TryParse(desc.host, NetDefaultGamePort);
+    if (parsed) {
+        addresses_[0] = parsed.Value();
+        addressCount_ = 1;
+        StartAskingKey();
+        // 바로 드러난 실패는 알림이 아니라 여기서 준다.
+        return IsDone() ? Started::Failure(end_.error) : Started::Success();
+    }
+
+    auto target = TrySplitNetTarget(desc.host, NetDefaultGamePort);
+    if (!target) {
+        return Started::Failure(target.Error());
+    }
+
+    auto job = NetClientJob::TryResolve(target.Value());
+    if (!job) {
+        return Started::Failure(job.Error());
+    }
+
+    job_ = Move(job.Value());
+    return Started::Success();
+}
+
+void NetClientHost::Tick(GameInstance& game) noexcept {
+    switch (phase_) {
+    case Phase::Resolving:
+        UpdateResolving();
+        break;
+    case Phase::AskingKey:
+        UpdateAskingKey();
+        break;
+    case Phase::DerivingSecret:
+        UpdateDerivingSecret();
+        break;
+    case Phase::InSession:
+        UpdateSession(game);
+        break;
+    case Phase::Done:
+        break;
+    }
+}
+
+void NetClientHost::UpdateResolving() noexcept {
+    if (!job_->IsDone()) {
+        return;
+    }
+
+    auto addresses = job_->Addresses();
+    if (addresses) {
+        for (const NetAddress& address : addresses.Value()) {
+            addresses_[addressCount_++] = address;
+        }
+    }
+
+    job_.Reset();
+    if (addressCount_ == 0) {
+        Fail(addresses ? ErrorCode::NotFound : addresses.Error(),
+             "The address of the server could not be found");
+        return;
+    }
+
+    StartAskingKey();
+}
+
+void NetClientHost::StartAskingKey() noexcept {
+    if (!serverKey_.id.IsNil()) {
+        StartAttempt();
+        return;
+    }
+
+    NetServerBrowserDesc desc;
+    if (shared_.settings != nullptr) {
+        ApplyNetServerBrowserSettings(desc);
+    }
+
+    desc.memoryNetwork = shared_.desc.memoryNetwork;
+    auto browser = UniquePtr<NetServerBrowser>::TryMake(NetAllocator());
+    auto ready = browser ? browser.Value()->TryInitialize(desc, *this)
+                         : Result<void>::Failure(browser.Error());
+    if (!ready) {
+        Fail(ready.Error(), "The server could not be asked for its public key");
+        return;
+    }
+
+    browser_ = Move(browser.Value());
+    phase_ = Phase::AskingKey;
+    ErrorCode error = ErrorCode::IoError;
+    for (uint32 index = 0; index < addressCount_; ++index) {
+        // 이 기기에 없는 주소 체계는 건너뛴다.
+        if (auto query = browser_->TryQuery(addresses_[index]); query) {
+            ++pendingQueries_;
+        } else {
+            error = query.Error();
+        }
+    }
+
+    if (pendingQueries_ == 0) {
+        Fail(error, "The server could not be asked for its public key");
+    }
+}
+
+void NetClientHost::OnServerFound(uint32, const NetFoundServer& server) noexcept {
+    if (serverKey_.id.IsNil()) {
+        serverKey_ = server.status.publicKey;
+        // 답한 곳으로 붙는다.
+        addresses_[0] = server.address;
+        addressCount_ = 1;
+    }
+}
+
+void NetClientHost::OnQueryFinished(uint32, uint32) noexcept {
+    --pendingQueries_;
+}
+
+void NetClientHost::UpdateAskingKey() noexcept {
+    auto updated = browser_->Update();
+    if (!serverKey_.id.IsNil()) {
+        browser_.Reset();
+        StartAttempt();
+    } else if (!updated || pendingQueries_ == 0) {
+        Fail(updated ? ErrorCode::IoError : updated.Error(), "The server did not answer");
+    }
+}
+
+void NetClientHost::StartAttempt() noexcept {
+    if (password_.IsEmpty()) {
+        StartSession({});
+        return;
+    }
+
+    // 세션이 키를 가져가므로 시도할 때마다 만든다.
+    auto job = NetClientJob::TryDerive(password_.View(), serverKey_.id);
+    if (!job) {
+        Fail(job.Error(), "The password could not be prepared");
+        return;
+    }
+
+    job_ = Move(job.Value());
+    phase_ = Phase::DerivingSecret;
+}
+
+void NetClientHost::UpdateDerivingSecret() noexcept {
+    if (!job_->IsDone()) {
+        return;
+    }
+
+    auto secret = job_->TakeSecret();
+    job_.Reset();
+    if (!secret) {
+        Fail(secret.Error(), "The password could not be prepared");
+        return;
+    }
+
+    StartSession(Move(secret.Value()));
+}
+
+void NetClientHost::StartSession(NetSharedSecret secret) noexcept {
+    phase_ = Phase::InSession;
+    auto started = TryStartSession(Move(secret));
+    if (started) {
+        Log::Info(LogNetGame, "Connecting to {Address}", addresses_[address_]);
+        return;
+    }
+
+    Log::Warning(LogNetGame, "Cannot connect to {Address}: {Error}", addresses_[address_],
+                 ErrorCodeName(started.Error()));
+    ReleaseSession();
+    if (address_ + 1 < addressCount_) {
+        // 다음 Tick이 다음 주소로 넘어간다.
+        sessionClosed_ = true;
+        retries_ = true;
+        return;
+    }
+
+    Fail(started.Error(), "The connection could not be started");
+}
+
+Result<void> NetClientHost::TryStartSession(NetSharedSecret secret) noexcept {
+    NetSessionClientDesc desc;
+    if (shared_.settings != nullptr) {
+        ApplyNetTransportSettings(desc.endpoint);
+    }
+
+    desc.endpoint.stats.role = NetStatRole::Client;
+    desc.endpoint.socket.memoryNetwork = shared_.desc.memoryNetwork;
+    desc.address = addresses_[address_];
+    desc.serverPublicKey = serverKey_;
+    desc.secret = Move(secret);
+    if (!ReadJoinRequest(request_.View(), desc.request)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto session = UniquePtr<NetSessionClient>::TryMake(NetAllocator());
+    if (!session) {
+        return Result<void>::Failure(session.Error());
+    }
+
+    session_ = Move(session.Value());
+    auto started = session_->TryConnect(Move(desc), *this);
+    if (!started) {
+        return started;
+    }
+
+    return shared_.diagnostics.TryAdd("client", session_->Endpoint());
+}
+
+void NetClientHost::ReleaseSession() noexcept {
+    if (session_) {
+        shared_.diagnostics.Remove(session_->Endpoint());
+        session_.Reset();
+    }
+}
+
+void NetClientHost::UpdateSession(GameInstance& game) noexcept {
+    if (sessionClosed_) {
+        // 세션은 제 콜백 안에서 없앨 수 없어 여기서 정리한다.
+        ReleaseSession();
+        if (!retries_) {
+            phase_ = Phase::Done;
+            return;
+        }
+
+        ++address_;
+        sessionClosed_ = false;
+        retries_ = false;
+        StartAttempt();
+        return;
+    }
+
+    if (world_ != nullptr) {
+        auto* gameplay = world_->GetSubsystem<GameplayWorldSubsystem>();
+        if (!closing_ && gameplay != nullptr &&
+            gameplay->ReplicatedBeginPlay() == ReplicatedBeginPlayState::Failed) {
+            CloseSession(NetCloseReason::InternalError, "The world could not start");
+        }
+
+        return;
+    }
+
+    Receive();
+    if (accepted_ && !triedWorld_ && !closing_ && !sessionClosed_) {
+        OpenSessionWorld(game);
+    }
+
+    // World에 붙었으면 그 World의 NetSend가 보낸다.
+    if (world_ == nullptr) {
+        Send();
+    }
+}
+
+void NetClientHost::Receive() noexcept {
+    if (session_ && !sessionClosed_) {
+        ++tick_;
+        auto received = session_->Receive(tick_);
+        handshakeDone_ = handshakeDone_ || session_->State() == NetSessionClientState::Joining;
+        if (!received) {
+            HandleSocketFailure(received.Error());
+        }
+    }
+}
+
+void NetClientHost::Send() noexcept {
+    if (session_ && !sessionClosed_) {
+        if (auto sent = session_->Send(tick_); !sent) {
+            HandleSocketFailure(sent.Error());
+        }
+    }
+}
+
+void NetClientHost::HandleSocketFailure(ErrorCode error) noexcept {
+    if (!sessionClosed_) {
+        Log::Error(LogNetGame, "The client socket failed: {Error}", ErrorCodeName(error));
+        // 이미 나가는 중이었으면 그 까닭이 맞다. 알림이 서버에 닿지 못했을 뿐이다.
+        end_.error = closing_ ? ErrorCode::None : error;
+        end_.reason = closing_ ? closeReason_ : NetCloseReason::InternalError;
+        end_.beforeJoin = !accepted_;
+        (void)end_.text.TryAssign(closing_ ? closeText_.View()
+                                           : StringView("The network connection failed"));
+        sessionClosed_ = true;
+    }
+}
+
+void NetClientHost::OnJoinAccepted(const NetJoinAccepted&) noexcept {
+    // World는 Receive 밖에서 연다.
+    accepted_ = true;
+}
+
+void NetClientHost::OnPlayerStart() noexcept {
+    auto* gameplay = world_ != nullptr ? world_->GetSubsystem<GameplayWorldSubsystem>() : nullptr;
+    if (gameplay != nullptr) {
+        gameplay->RequestReplicatedBeginPlay();
+    }
+}
+
+void NetClientHost::OnSessionClosed(const NetSessionEnd& end) noexcept {
+    sessionClosed_ = true;
+    // 응답이 없던 주소면 다음 주소로 간다. 답이 있었으면 다른 주소도 같은 서버다.
+    retries_ = end.beforeJoin && end.reason == NetCloseReason::Timeout && !handshakeDone_ &&
+               end.handshakeReject == NetRejectReason::None && !closing_ &&
+               address_ + 1 < addressCount_;
+    end_.reason = end.reason;
+    end_.handshakeReject = end.handshakeReject;
+    end_.byServer = end.byServer;
+    end_.beforeJoin = end.beforeJoin;
+    // 글을 담지 못해도 까닭은 남는다.
+    const bool local = !end.byServer && end.text.IsEmpty();
+    (void)end_.text.TryAssign(local ? closeText_.View() : end.text);
+    (void)end_.detail.TryAssign(end.detail);
+}
+
+void NetClientHost::OpenSessionWorld(GameInstance& game) noexcept {
+    const char* failure = "The world of the server could not be opened";
+    auto opened = TryOpenSessionWorld(game, failure);
+    if (world_ == nullptr) {
+        // 닫는 동안 게임이 여는 World가 서버를 기다리지 않게 한다.
+        ReturnToStandalone(game);
+    }
+
+    // 여는 동안 게임이 나갔으면 실패가 아니다.
+    if (!opened && !closing_) {
+        Log::Error(LogNetGame, "Cannot enter world '{World}' of the server: {Error}",
+                   session_->Accepted()->worldName, ErrorCodeName(opened.Error()));
+        CloseSession(NetCloseReason::InternalError, failure);
+    }
+}
+
+Result<void> NetClientHost::TryOpenSessionWorld(GameInstance& game, const char*& failure) noexcept {
+    triedWorld_ = true;
+    const NetJoinAccepted& accepted = *session_->Accepted();
+    // 서버가 준 글을 파일 경로로 쓰지 않는다. 아는 이름만 연다.
+    auto map = game.FindMap(accepted.worldName);
+    if (!map) {
+        failure = "This game does not have the world of the server";
+        return Result<void>::Failure(map.Error());
+    }
+
+    if (map.Value().kind != WorldKind::Game && map.Value().kind != WorldKind::Tryout) {
+        failure = "This game cannot play the world of the server";
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (game.HasPendingOpen()) {
+        Log::Warning(LogNetGame, "The world of the server replaces the world the game asked for");
+    }
+
+    if (auto switched = game.SetNetMode(NetMode::Client); !switched) {
+        return switched;
+    }
+
+    shared_.SetRole(config::NetworkRole::Client);
+    map.Value().options = accepted.worldOptions;
+    openingWorld_ = true;
+    auto opened = game.OpenWorld(map.Value());
+    openingWorld_ = false;
+    if (!opened) {
+        return opened;
+    }
+
+    if (world_ == nullptr) {
+        // 여는 동안 hook이 World를 없앴다.
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return closing_ ? Result<void>::Success() : session_->TryReportWorldReady();
+}
+
+void NetClientHost::ReturnToStandalone(GameInstance& game) noexcept {
+    auto switched = game.SetNetMode(NetMode::Standalone);
+    (void)switched;
+    shared_.SetRole(config::NetworkRole::Standalone);
+}
+
+Result<void> NetClientHost::AttachWorld(World& world) noexcept {
+    TimeStepPolicy policy = world.Clock().Policy();
+    policy.fixedStepSeconds = 1.0 / session_->Accepted()->tickRate;
+    auto set = world.Clock().SetPolicy(policy);
+    if (set) {
+        shared_.diagnostics.SetTickRate(session_->Accepted()->tickRate);
+        world_ = &world;
+    }
+
+    return set;
+}
+
+void NetClientHost::DetachWorld(GameInstance& game, World& world) noexcept {
+    if (world_ != &world) {
+        return;
+    }
+
+    world_ = nullptr;
+    if (openingWorld_ || leftByGame_) {
+        return;
+    }
+
+    // 게임이 다른 World로 떠났다. 새 World는 혼자 도는 게임이다.
+    leftByGame_ = true;
+    CloseSession(NetCloseReason::Quit, {});
+    FlushClose();
+    ReturnToStandalone(game);
+}
+
+bool NetClientHost::NeedsDefaultMap(const GameInstance& game) const noexcept {
+    return !leftByGame_ && (world_ != nullptr || (triedWorld_ && game.CurrentWorld() == nullptr));
+}
+
+void NetClientHost::Disconnect() noexcept {
+    if (phase_ == Phase::Done || closing_) {
+        return;
+    }
+
+    if (session_ && !sessionClosed_) {
+        CloseSession(NetCloseReason::Quit, {});
+        return;
+    }
+
+    // 준비하는 중이거나 다음 주소로 넘어가려는 참이다.
+    closing_ = true;
+    if (!sessionClosed_ || retries_) {
+        browser_.Reset();
+        end_ = {};
+        end_.reason = NetCloseReason::Quit;
+        end_.beforeJoin = true;
+        phase_ = Phase::Done;
+    }
+}
+
+void NetClientHost::CloseSession(NetCloseReason reason, StringView text) noexcept {
+    if (session_ && !sessionClosed_ && !closing_) {
+        closing_ = true;
+        closeReason_ = reason;
+        (void)closeText_.TryAssign(text);
+        session_->Disconnect(reason, text);
+    }
+}
+
+void NetClientHost::FlushClose() noexcept {
+    for (uint32 index = 0; index < CloseSendCount; ++index) {
+        Send();
+    }
+}
+
+void NetClientHost::Fail(ErrorCode error, StringView text) noexcept {
+    Log::Warning(LogNetGame, "Connecting failed: {Text} ({Error})", text, ErrorCodeName(error));
+    end_ = {};
+    end_.error = error;
+    end_.beforeJoin = true;
+    (void)end_.text.TryAssign(text);
+    phase_ = Phase::Done;
+}
+
+NetHostState NetClientHost::State() const noexcept {
+    if (closing_ || phase_ == Phase::Done) {
+        return NetHostState::Closing;
+    }
+
+    if (phase_ != Phase::InSession) {
+        return NetHostState::Preparing;
+    }
+
+    if (sessionClosed_) {
+        return retries_ ? NetHostState::Connecting : NetHostState::Closing;
+    }
+
+    switch (session_->State()) {
+    case NetSessionClientState::Idle:
+    case NetSessionClientState::Connecting:
+        return NetHostState::Connecting;
+    case NetSessionClientState::Joining:
+        return NetHostState::Joining;
+    case NetSessionClientState::Loading:
+        return NetHostState::Loading;
+    case NetSessionClientState::Syncing:
+        return NetHostState::Syncing;
+    case NetSessionClientState::Playing:
+        return NetHostState::Playing;
+    case NetSessionClientState::Closed:
+        break;
+    }
+
+    return NetHostState::Closing;
+}
+
+NetHostEnd NetClientHost::TakeEnd() noexcept {
+    return Move(end_);
+}
+
+UniquePtr<NetClientJob> NetClientHost::TakeJob() noexcept {
+    return Move(job_);
+}
+
+} // namespace rocks::net

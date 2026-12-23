@@ -57,11 +57,12 @@ Result<void> InspectorNameArea::Initialize() noexcept {
     auto lock = SharedPtr<ui::Button>::TryMake(allocator_, allocator_);
     auto icon = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
     auto classIcon = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+    auto custom = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
     if (!name) {
         return Result<void>::Failure(name.Error());
     }
 
-    if (!stack || !lock || !icon || !classIcon) {
+    if (!stack || !lock || !icon || !classIcon || !custom) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -107,6 +108,11 @@ Result<void> InspectorNameArea::Initialize() noexcept {
     }
 
     if (built) {
+        built = stack.Value()->TryAddSlot(custom.Value(),
+                                          ui::StackSlot{.alignment = ui::StackAlignment::Center});
+    }
+
+    if (built) {
         built = stack.Value()->TryAddSlot(lock.Value(),
                                           ui::StackSlot{.before = InspectorLockSlotPadding,
                                                         .after = InspectorLockSlotPadding,
@@ -125,6 +131,7 @@ Result<void> InspectorNameArea::Initialize() noexcept {
     stack_ = stack.Value();
     classIcon_ = classIcon.Value();
     name_ = name.Value();
+    custom_ = custom.Value();
     lock_ = lock.Value();
     lockIcon_ = icon.Value();
     return Result<void>::Success();
@@ -178,6 +185,19 @@ void InspectorNameArea::SetLocked(bool locked) noexcept {
 
 void InspectorNameArea::SetOnLockClicked(Delegate<void()>&& callback) noexcept {
     lockClicked_ = Move(callback);
+}
+
+Result<void> InspectorNameArea::SetCustomContent(const SharedPtr<ui::Element>& content) noexcept {
+    if (!custom_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (custom_->ChildCount() != 0) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    return custom_->TryAddSlot(content, ui::StackSlot{.before = InspectorLockSlotPadding,
+                                                      .alignment = ui::StackAlignment::Center});
 }
 
 ui::TextLabel* InspectorNameArea::NameLabel() const noexcept {
