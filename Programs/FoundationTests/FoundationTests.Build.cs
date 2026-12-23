@@ -164,6 +164,8 @@ public abstract class TestsModule : ModuleRules
         ["Ai"] = ["AiTestFixtures", "AssetTestFixtures", "AudioTools", "ConfigTestFixtures", "ContentHashing", "EngineAssets", "ObjectSerialization", "Navigation", "Physics",
             "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "ReflectionTestFixtures"],
         ["Animation"] = ["AssetTestFixtures", "ContentHashing"],
+        // The composition data tests (Docs/Design/AnimationComposition) cook their clips with the asset test scene support of Animation/Tests.
+        ["AnimationRuntime"] = ["AssetTestFixtures", "ContentHashing"],
         // The StateTree compile tests (Docs/Design/StateTree section 3.10) build trees from the fixture nodes and round trip the asset package.
         ["StateTree"] = ["StateTreeTestFixtures", "AssetTestFixtures", "ContentHashing"],
         // The save game tests (Docs/Design/SaveGame.ko.md, SV1 to SV3) store the fixture save classes, rewrite file headers with their own hash and
