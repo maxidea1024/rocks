@@ -207,26 +207,27 @@ Result<void> Overlap(NetViewTime time, const Sphere& sphere, const NetRewindFilt
 | 종류 | 동기화하는 것 | 재생하는 쪽 |
 | --- | --- | --- |
 | 이동(대기·걷기·달리기·점프·웅크림) | 따로 없다. 이미 복제되는 속도·이동 모드·조준 방향 | 각자 그 값으로 애니메이션을 고른다. 상태 기계의 상태나 섞기 가중은 보내지 않는다 |
-| 한 번 재생하는 동작(공격·재장전·피격·감정 표현. `AnimationAction` — UE montage) | `NetAnimation`의 재생 기록 | 각자. 소유 클라이언트는 예측으로 먼저 시작한다 |
+| 한 번 재생하는 동작(공격·재장전·피격·감정 표현. `AnimationComposition` — UE montage) | `NetAnimation`의 재생 기록 | 각자. 소유 클라이언트는 예측으로 먼저 시작한다 |
 | 클립 이벤트(UE notify — 발소리·이펙트) | 보내지 않는다 | 각자의 재생에서 나온다 |
 | 상태에 가까운 자세(무기 종류, 앉기, 조준) | 게임의 `Replicated` 필드 | 각자 그 값으로 고른다 |
 | ragdoll | 시작했다는 상태, 시작 tick, 충격(위치·방향·크기) | 각자 시뮬레이션한다. 몸이 놓인 위치가 판정에 쓰이면 root body 하나만 `NetTransform`으로 맞춘다 |
 
-**재생 기록.** `NetAnimation`은 `SkeletalMeshComponent`를 가진 Actor에 붙는 복제 컴포넌트다. 슬롯마다 기록 하나를 두고 슬롯은 4개까지다.
+**재생 기록.** `NetAnimation`은 `SkeletalMeshComponent`를 가진 Actor에 붙는 복제 컴포넌트다. 활성 재생마다 기록 하나를 두고 4개까지다. 컴포지션 하나가 슬롯을 여러 개 쓸 수 있고 같은 슬롯 그룹에서 활성인 재생은 하나이므로 슬롯이 아니라 재생으로 센다. 넘으면 `Play`가 `CapacityExceeded`다.
 
 | 필드 | 뜻 |
 | --- | --- |
-| `animation` | 클립이나 AnimationAction 에셋 참조. 토큰으로 보낸다(6.9절) |
-| `playId` (8 bit) | 재생마다 1 오른다. 같은 동작을 연달아 재생해도 새 재생으로 안다 |
-| `anchorTick`·`anchorPosition` | 이 tick에 이 위치였다. 시작, 구간 이동, 배율 변경, 멈춤 때마다 새로 적는다 |
+| `animation` | 클립이나 AnimationComposition 에셋 참조. 토큰으로 보낸다(6.9절) |
+| `playId` (8 bit) | 재생마다 1 오른다. 같은 동작을 연달아 재생해도 새 재생으로 안다. 각자의 64 bit 재생 핸들에 대응시킨다 |
+| `anchorTick`·`anchorPosition` | 이 tick에 이 위치였다. 시작, 섹션 이동, 섹션 연결 변경, 배율 변경, 멈춤 때마다 새로 적는다 |
 | `rate` | 재생 배율(멈춤은 0) |
-| `section`·`nextSection` | AnimationAction의 구간과 다음 구간 |
+| `section` | 기준 tick에 있던 AnimationComposition 섹션(이름 토큰 — 6.9절) |
+| `sectionLinks` | 재생 중에 바꾼 섹션 연결만 담은 (섹션, 다음 섹션) 목록. 없으면 에셋의 연결이다. 8개까지이고 넘으면 연결을 바꾸는 호출이 `CapacityExceeded`다 |
 | `blendIn`·`blendOut` | 섞는 시간 |
 | `stopTick` | 끝낸 tick. 없으면 끝까지 재생한다 |
 
-- 재생 위치 = `anchorPosition + (보는 tick − anchorTick) × tick 길이 × rate`를 반복·구간 규칙으로 접은 값이다. 관찰 객체의 보는 tick은 보간 tick(9.9절)이라 동작이 위치·회전과 같은 시점으로 보인다.
+- 재생 위치 = `anchorPosition + (보는 tick − anchorTick) × tick 길이 × rate`를 반복과 섹션 연결로 접은 값이다. 연결을 바꾸면 기준을 새로 적으므로 바꾸기 전의 연결은 알 필요가 없다. 관찰 객체의 보는 tick은 보간 tick(9.9절)이라 동작이 위치·회전과 같은 시점으로 보인다.
 - RPC가 아니라 상태다. 늦게 접속하거나 범위에 새로 들어온 클라이언트도 지금 재생 위치에서 이어 보고, 이미 끝난 동작은 재생하지 않는다. 중간부터 볼 때 지나간 일반 이벤트는 내지 않고, 걸쳐 있는 구간 이벤트는 시작부터 낸다.
-- 한 송신 사이에 같은 슬롯에서 두 번 시작하면 관찰자는 마지막 것만 본다. 빠짐없이 보여야 하는 짧은 효과는 `Once`나 RPC로 낸다.
+- 한 송신 사이에 같은 슬롯 그룹에서 두 번 시작하면 관찰자는 마지막 것만 본다. 빠짐없이 보여야 하는 짧은 효과는 `Once`나 RPC로 낸다.
 - 재생 위치의 보정: 받은 기록으로 계산한 위치와 100 ms 넘게 다르면 바로 맞추고, 그보다 작으면 배율을 최대 10% 바꿔 따라잡는다.
 
 **예측.** 소유 클라이언트가 입력으로 시작한 동작은 `NetStep` 안에서 `Play`를 불러 바로 재생한다.
@@ -235,17 +236,17 @@ Result<void> Overlap(NetViewTime time, const Sphere& sphere, const NetRewindFilt
 - 서버가 거절하면(기록이 다르면) 보정이 서버의 기록으로 바꾸고, 잘못 시작한 동작은 `blendOut`으로 끝낸다. 재실행 중에는 애니메이션을 다시 시작하지 않고 재실행이 끝난 뒤의 기록만 화면에 반영한다.
 - 서버가 시작한 동작(피격 등)은 예측하지 않고 받은 때 재생한다.
 
-**root motion.** 이동을 만드는 동작은 `NetStep`이 재생 기록의 위치로 `[이전 tick, 지금 tick]` 구간의 root motion을 뽑아 이동에 쓴다. 화면의 pose나 섞기 가중에 기대지 않으므로 서버와 클라이언트, 재실행이 같은 값을 얻는다. 가중은 기록에서 계산한 것만 쓴다. 관찰 클라이언트는 root motion을 이동에 쓰지 않고 보간한 위치를 따른다.
+**root motion.** 이동을 만드는 동작은 `NetStep`이 재생 기록의 위치로 `[이전 tick, 지금 tick]` 구간의 root motion을 뽑아 이동에 쓴다. 화면의 pose나 섞기 가중에 기대지 않으므로 서버와 클라이언트, 재실행이 같은 값을 얻는다. 가중은 기록에서 계산한 것만 쓴다. 가중으로 섞은 root motion은 시간을 어떻게 나누느냐에 따라 값이 조금 달라지므로 늘 한 tick 단위로 뽑는다. 재실행도 tick마다 따로 뽑고 여러 tick을 한 번에 뽑지 않는다. 관찰 클라이언트는 root motion을 이동에 쓰지 않고 보간한 위치를 따른다.
 
 **서버.**
 
 - 전용 서버도 재생 기록의 시간은 늘 진행한다. 판정 시점(공격이 닿는 구간)은 **tick과 재생 기록으로** 정하고 화면용 이벤트에 걸지 않는다. 판정에 쓸 클립 이벤트는 서버가 `NetStep`에서 구간으로 뽑는다(애니메이션 런타임 8.1절 `ExtractClipEvents`). `triggerOnDedicatedServer`가 꺼진 이벤트는 서버에서 내지 않는다.
 - pose 계산은 필요한 객체만 한다. 뼈대에 붙은 판정 도형(9.10절 `NetHitTarget`)이 있으면 그 도형이 쓰는 뼈만 계산한다. 없으면 pose를 계산하지 않는다.
 
-**진단.** `net.anim.started`·`corrected`(보정으로 바뀐 재생)·`snapped`(위치를 바로 맞춘 수)·`missing_asset`, 명령 `net.anim <객체>`(슬롯별 기록, 서버·클라이언트의 재생 위치 차이). overlay 3에 재생 위치 차이를 더한다.
+**진단.** `net.anim.started`·`corrected`(보정으로 바뀐 재생)·`snapped`(위치를 바로 맞춘 수)·`missing_asset`, 명령 `net.anim <객체>`(재생별 기록, 서버·클라이언트의 재생 위치 차이). overlay 3에 재생 위치 차이를 더한다.
 
 **UE와 다른 점.** UE 엔진의 montage 재생은 자동으로 복제되지 않는다. GameplayAbilities 플러그인이 `FGameplayAbilityRepAnimMontage`(에셋, 배율, 위치, 구간, `PlayInstanceId`, 예측 키)를 복제하고 위치 차이가 0.1 s를 넘으면 맞춘다. 여기서는 능력 시스템 없이도 쓰도록 엔진의 표준 컴포넌트로 두고, 위치 대신 기준 tick을 보내 재생 중 갱신을 없앤다.
 
-**단계.** 이동 애니메이션과 클립 하나의 `NetAnimation`은 NW12, `AnimationAction`의 슬롯·구간·root motion은 NW20이다. `AnimationAction`은 다른 세션이 설계 중이고(2026-12-23) 아직 엔진에 없다.
+**단계.** 이동 애니메이션과 클립 하나의 `NetAnimation`은 NW12, `AnimationComposition`의 슬롯·섹션·root motion은 NW20이다. `AnimationComposition`은 다른 세션이 설계 중이고(2026-12-23) 아직 엔진에 없다.
 
-**시험.** 늦은 접속과 범위 재진입에서 재생 위치, 이미 끝난 동작을 재생하지 않음, 손실·순서 바뀜 뒤 수렴, 같은 동작 연속 재생, 예측 성공·거절·재실행 중 중복 재생 없음, root motion 이동의 서버·클라이언트 일치, 이벤트가 한 번만 남, 판정 구간이 frame rate와 무관함, 에셋을 찾지 못함.
+**시험.** 늦은 접속과 범위 재진입에서 재생 위치, 이미 끝난 동작을 재생하지 않음, 손실·순서 바뀜 뒤 수렴, 섹션 연결을 여러 개 바꾼 뒤의 늦은 접속, 같은 동작 연속 재생, 예측 성공·거절·재실행 중 중복 재생 없음, root motion 이동의 서버·클라이언트 일치, 이벤트가 한 번만 남, 판정 구간이 frame rate와 무관함, 에셋을 찾지 못함.
