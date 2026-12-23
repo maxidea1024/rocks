@@ -205,10 +205,11 @@ void TerrainEditMode::Exit() noexcept {
     }
 
     // UE FEdModeLandscape::Exit와 같다. 지형의 이동 gizmo가 갑자기 나타나지 않는다.
+    const uint64 selectionSerial = levelDocument_->Selection().Serial();
     SelectOnly({});
     // 레벨 선택이 앞에도 비어 있었으면 위에서 알림이 없다. 고른 component가 Inspector에 남지 않게
     // 한다.
-    if (!shown_.IsEmpty()) {
+    if (isInspecting_ && levelDocument_->Selection().Serial() == selectionSerial) {
         services_->levels->RequestInspect({});
     }
 
@@ -262,8 +263,9 @@ void TerrainEditMode::Stop() noexcept {
     isCreatingAfterRead_ = false;
     newNotice_ = TerrainNewNotice::None;
     known_.Clear();
-    shown_.Clear();
-    shownTerrain_ = Guid{};
+    noted_.Clear();
+    notedTerrain_ = Guid{};
+    isInspecting_ = false;
     brushKeys_.Clear();
     brushComponents_.Clear();
     isStale_ = false;
@@ -434,6 +436,7 @@ bool TerrainEditMode::SetTerrain(const Guid& terrainGuid) noexcept {
     FinishPress();
     ClearBrush();
     target_->SetTerrain(terrainGuid);
+    ShowSelectedComponents(false);
     RefreshBrush();
     modes_.RequestUpdate();
     return true;
@@ -490,6 +493,7 @@ void TerrainEditMode::ClearComponentSelection() noexcept {
 }
 
 bool TerrainEditMode::ReadSelectedComponents(Array<ObjectHandle>& out) const noexcept {
+    out.Clear();
     const TerrainSelection* selection = target_->Selection();
     if (selection == nullptr) {
         return true;
@@ -507,14 +511,19 @@ bool TerrainEditMode::ReadSelectedComponents(Array<ObjectHandle>& out) const noe
 
 void TerrainEditMode::NoteSelectedComponents() noexcept {
     // 읽지 못하면 빈 목록이다. 다음에 바뀐 것으로 보고 보낸다.
-    (void)ReadSelectedComponents(shown_);
-    shownTerrain_ = target_->TerrainGuid();
+    (void)ReadSelectedComponents(noted_);
+    notedTerrain_ = target_->TerrainGuid();
 }
 
 void TerrainEditMode::ShowSelectedComponents(bool isPicked) noexcept {
-    // 다른 지형으로 옮긴 것은 고른 것이 아니다. Inspector는 보던 것을 그대로 보인다.
-    if (!isPicked && !(shownTerrain_ == target_->TerrainGuid())) {
+    // 다른 지형으로 옮긴 것은 고른 것이 아니다. 앞 지형의 것을 거두기만 한다.
+    if (!isPicked && !(notedTerrain_ == target_->TerrainGuid())) {
         NoteSelectedComponents();
+        if (isInspecting_) {
+            isInspecting_ = false;
+            services_->levels->RequestInspect({});
+        }
+
         return;
     }
 
@@ -523,18 +532,23 @@ void TerrainEditMode::ShowSelectedComponents(bool isPicked) noexcept {
         return;
     }
 
-    bool isSame = selected.Size() == shown_.Size();
+    bool isSame = selected.Size() == noted_.Size();
     for (usize index = 0; isSame && index < selected.Size(); ++index) {
-        isSame = selected[index] == shown_[index];
+        isSame = selected[index] == noted_[index];
     }
 
-    if (isSame && (!isPicked || selected.IsEmpty())) {
+    if (isSame && !isPicked) {
         return;
     }
 
-    shown_ = Move(selected);
-    shownTerrain_ = target_->TerrainGuid();
-    services_->levels->RequestInspect(shown_.View());
+    noted_ = Move(selected);
+    notedTerrain_ = target_->TerrainGuid();
+    if (noted_.IsEmpty() && !isInspecting_) {
+        return;
+    }
+
+    isInspecting_ = !noted_.IsEmpty();
+    services_->levels->RequestInspect(noted_.View());
 }
 
 Guid TerrainEditMode::TerrainGuidOf(ObjectHandle actor) const noexcept {

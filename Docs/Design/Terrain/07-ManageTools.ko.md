@@ -224,6 +224,7 @@ UE의 New 미리보기는 quad 선을 모두 그린다. 255 quad × 32 칸이면
 
 - Select의 누름이 끝날 때 한 번 보낸다. 끄는 동안은 보내지 않는다. 그 사이 사용자가 다른 Actor를 골라 Inspector가 바뀌었을 수 있으므로 앞과 같은 목록이어도 보낸다.
 - undo, redo, Clear, Delete로 고른 것이 달라지면 다시 보낸다. 다 풀리면 Inspector는 레벨 선택으로 돌아간다. UE는 undo를 따르지 않아 사라진 component의 속성이 남을 수 있다.
+- 대상 지형을 바꾸면 앞 지형의 것을 거둔다. 옮긴 지형에 이미 고른 것은 보내지 않는다.
 - 모드를 켤 때는 보내지 않는다. 끝낼 때 보인 것이 있으면 거둔다.
 
 **아이콘.** `Engine/Content/Editor/Icons/Terrain/`에 SVG로 둔다: `Mode`, `New`, `Select`, `Add`, `Delete`. 한 색 16 × 16이고 테마 색을 받는다.

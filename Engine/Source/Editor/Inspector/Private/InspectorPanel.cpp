@@ -398,6 +398,7 @@ void InspectorPanel::OnComponentsPicked(Span<const ObjectHandle> components) noe
     CommandHeader header;
     header.document = document->Id();
     header.expectedRevision = AnyRevision;
+    const uint64 selectionSerial = document->Selection().Serial();
     const CommandResult result = session_.Commands().Select(
         header, SelectionEdit{.mode = SelectionMode::Replace, .handles = handles.View()},
         InspectorTreePickTitle);
@@ -406,6 +407,13 @@ void InspectorPanel::OnComponentsPicked(Span<const ObjectHandle> components) noe
                      "The picked components could not be selected ({Status}, {Issue})",
                      CommandStatusName(result.status), CommandIssueName(result.issue));
         // 트리를 편집기 선택으로 되돌린다.
+        Follow();
+        return;
+    }
+
+    // 편집 모드가 보여 달라고 한 객체를 보이는 동안(RequestInspect) 레벨 선택과 같은 줄을 고르면
+    // 선택이 바뀌지 않아 알림이 없다.
+    if (document->Selection().Serial() == selectionSerial) {
         Follow();
     }
 }

@@ -96,8 +96,8 @@ private:
     LevelEditCommands edits_;
     SharedPtr<ui::CommandList> editCommands_;
     SharedPtr<ui::UiTimer> frameTimer_;
-    // frameTimer_를 건 창이다. 같은지 볼 때만 쓴다(탭이 다른 창으로 옮겨질 수 있다).
-    const ui::Application* frameTimerApp_ = nullptr;
+    // frameTimer_를 건 창이다(탭이 다른 창으로 옮겨지거나 창이 먼저 사라질 수 있다).
+    WeakPtr<ui::Application*> frameTimerApp_;
     bool isPending_ = false;
     bool isListening_ = false;
 };

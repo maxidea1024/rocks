@@ -304,7 +304,8 @@ void TerrainEditorPanel::Schedule() noexcept {
     ui::Application* app = ui::Application::Find(*this);
     const SharedPtr<ui::Element> self =
         Parent() != nullptr ? Parent()->FindChild(this) : SharedPtr<ui::Element>{};
-    if ((frameTimer_ && frameTimerApp_ == app) || app == nullptr || !self) {
+    const SharedPtr<ui::Application*> timerApp = frameTimerApp_.Lock();
+    if ((frameTimer_ && timerApp && *timerApp == app) || app == nullptr || !self) {
         // 화면에 붙지 않았으면 붙은 뒤의 배치나 FlushPending이 맞춘다.
         return;
     }
@@ -318,7 +319,9 @@ void TerrainEditorPanel::Schedule() noexcept {
     }
 
     frameTimer_ = Move(timer.Value());
-    frameTimerApp_ = app;
+    // 실패하면 다음 Schedule이 타이머를 새로 건다.
+    auto context = app->WeakContext();
+    frameTimerApp_ = context ? Move(context.Value()) : WeakPtr<ui::Application*>();
 }
 
 void TerrainEditorPanel::FlushPending() noexcept {

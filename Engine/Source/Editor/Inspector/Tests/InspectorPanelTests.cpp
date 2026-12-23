@@ -121,6 +121,7 @@ TEST(InspectorPanel_LockedTreeKeepsEditorSelection) {
 // 편집 모드가 보여 달라고 한 객체를 다음 선택 변경까지 보인다(51.7절). 레벨 선택은 그대로다.
 TEST(InspectorPanel_InspectRequest) {
     constexpr StringView ChildField = "SceneComponent/Transform/relativeTransform.translation";
+    constexpr StringView ActorField = "Actor/Activation/enabled";
     AssetEnv env;
     REQUIRE(env.Ready());
     InspectorPanelScene setup(env);
@@ -162,6 +163,17 @@ TEST(InspectorPanel_InspectRequest) {
     REQUIRE(setup.Select(one));
     CHECK(setup.panel->Components()->Model().Actor() == setup.first);
     CHECK(setup.panel->Components()->Picked().IsEmpty());
+
+    // 레벨 선택과 같은 줄을 트리에서 골라도 그 객체로 돌아간다. 기록은 없다.
+    REQUIRE(setup.panel->View()->FindField(ActorField).IsValid());
+    setup.scene.levels->RequestInspect(asked);
+    CHECK(!setup.panel->View()->FindField(ActorField).IsValid());
+    const usize records = setup.Document().History().UndoCount();
+    setup.PickRow(setup.first);
+    CHECK(setup.SelectionIs(one));
+    CHECK(setup.Document().History().UndoCount() == records);
+    CHECK(setup.panel->Components()->Picked().IsEmpty());
+    CHECK(setup.panel->View()->FindField(ActorField).IsValid());
 
     // 잠긴 Inspector는 그대로다.
     REQUIRE(setup.panel->View()->SetLocked(true));

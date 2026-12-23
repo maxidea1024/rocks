@@ -165,37 +165,81 @@ TEST(TerrainEditMode_InspectsSelectedComponents) {
     CHECK(requests.count == 3);
     CHECK(requests.Has(both));
 
-    // 지우면 남은 것을 보인다.
+    // Delete는 고른 것을 모두 지운다. 보일 것이 없다.
     REQUIRE(scene.Mode()->SetTool(TerrainToolKind::Delete));
     REQUIRE(scene.Press(scene.At(IntVec2(0, 0))));
     scene.Release(scene.At(IntVec2(0, 0)));
     REQUIRE(scene.Settle());
     CHECK(requests.count == 4);
-    const ObjectHandle rest[] = {right};
-    CHECK(requests.Has(rest));
-
-    scene.Mode()->ClearComponentSelection();
-    CHECK(requests.count == 5);
     CHECK(requests.Has({}));
-    REQUIRE(scene.Settle());
-    CHECK(requests.count == 5);
 
-    // 모드를 끝내면 거둔다. 고른 채로 다시 켜도 보내지 않는다.
     REQUIRE(scene.Mode()->SetTool(TerrainToolKind::Select));
     REQUIRE(scene.Press(scene.At(IntVec2(1, 1))));
     scene.Release(scene.At(IntVec2(1, 1)));
+    CHECK(requests.count == 5);
+    scene.Mode()->ClearComponentSelection();
     CHECK(requests.count == 6);
-    REQUIRE(scene.modes.Activate(editor::SelectionModeId));
+    CHECK(requests.Has({}));
+    REQUIRE(scene.Settle());
+    CHECK(requests.count == 6);
+
+    // 모드를 끝내면 거둔다. 고른 채로 다시 켜도 보내지 않는다.
+    REQUIRE(scene.Press(scene.At(IntVec2(1, 1))));
+    scene.Release(scene.At(IntVec2(1, 1)));
     CHECK(requests.count == 7);
+    REQUIRE(scene.modes.Activate(editor::SelectionModeId));
+    CHECK(requests.count == 8);
     CHECK(requests.Has({}));
     REQUIRE(scene.modes.Activate(TerrainEditMode::Id));
     REQUIRE(scene.Settle());
-    CHECK(requests.count == 7);
+    CHECK(requests.count == 8);
 
     // 지형 밖을 누른 것은 고른 것이 아니다.
     REQUIRE(scene.Press(scene.At(IntVec2(0, 5))));
     scene.Release(scene.At(IntVec2(0, 5)));
-    CHECK(requests.count == 7);
+    CHECK(requests.count == 8);
+    levels.RemoveListener(requests);
+}
+
+// 대상 지형을 바꾸면 앞 지형의 component를 거둔다. 옮긴 지형에 이미 고른 것은 보내지 않는다.
+TEST(TerrainEditMode_InspectFollowsTerrain) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.Settle());
+    TerrainEditMode& mode = *scene.Mode();
+    const Guid first = mode.TerrainGuid();
+    const Guid second = scene.tools.AddTerrain();
+    REQUIRE(!(second == Guid{}));
+    REQUIRE(scene.Settle());
+    editor::EditorLevelSession& levels = *scene.tools.setup.level.levels;
+    InspectRequests requests(env.allocator);
+    REQUIRE(levels.AddListener(requests));
+
+    REQUIRE(scene.Press(scene.At(IntVec2(0, 0))));
+    scene.Release(scene.At(IntVec2(0, 0)));
+    CHECK(requests.count == 1);
+    REQUIRE(mode.SetTerrain(second));
+    CHECK(requests.count == 2);
+    CHECK(requests.Has({}));
+    REQUIRE(mode.SetTerrain(first));
+    REQUIRE(scene.Settle());
+    CHECK(mode.SelectedComponentCount() == 1);
+    CHECK(requests.count == 2);
+    // 보이지 않는 것을 풀 때는 거둘 것이 없다.
+    mode.ClearComponentSelection();
+    CHECK(requests.count == 2);
+
+    // 옮기고 나서 끝내면 이미 거두었다.
+    REQUIRE(scene.Press(scene.At(IntVec2(0, 0))));
+    scene.Release(scene.At(IntVec2(0, 0)));
+    CHECK(requests.count == 3);
+    REQUIRE(mode.SetTerrain(second));
+    CHECK(requests.count == 4);
+    REQUIRE(scene.modes.Activate(editor::SelectionModeId));
+    CHECK(requests.count == 4);
+    CHECK(requests.Has({}));
     levels.RemoveListener(requests);
 }
 

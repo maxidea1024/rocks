@@ -261,9 +261,9 @@ private:
     // isPicked는 사용자가 방금 고른 때다. 그때는 같아도 보낸다(그 사이 Inspector가 레벨 선택으로
     // 돌아갔을 수 있다).
     void ShowSelectedComponents(bool isPicked) noexcept;
-    // 지금 고른 component를 보낸 것으로 적기만 한다.
+    // 지금 고른 component를 적기만 한다.
     void NoteSelectedComponents() noexcept;
-    // 대상 지형에서 고른 component를 out에 담는다. 실패하면 Warning을 남기고 거짓이다.
+    // 대상 지형에서 고른 component를 out에 담는다(먼저 비운다). 실패하면 Warning을 남기고 거짓이다.
     bool ReadSelectedComponents(Array<ObjectHandle>& out) const noexcept;
 
     // 하던 누름을 마지막으로 받은 값으로 끝낸다. 뗄 때까지의 입력은 버린다.
@@ -311,9 +311,11 @@ private:
     // 마지막으로 본 지형들이다(New에서 새 지형을 알아본다).
     Array<Guid> known_{TerrainAllocator()};
 
-    // 마지막으로 Inspector에 보낸 component와 그 지형이다.
-    Array<ObjectHandle> shown_{TerrainAllocator()};
-    Guid shownTerrain_{};
+    // 마지막으로 본 대상 지형의 고른 component와 그 지형이다. 이것과 달라지면 Inspector에 보낸다.
+    Array<ObjectHandle> noted_{TerrainAllocator()};
+    Guid notedTerrain_{};
+    // 마지막으로 Inspector에 보낸 목록이 비어 있지 않다. 그 목록은 늘 지금 대상의 것이다.
+    bool isInspecting_ = false;
 
     // 포인터가 있는 픽셀과 그 ray다. viewport 밖이거나 카메라를 끄는 동안은 비어 있다.
     Optional<Vec2d> hoverPixel_;
