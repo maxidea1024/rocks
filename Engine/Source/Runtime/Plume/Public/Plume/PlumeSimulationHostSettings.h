@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Plume/PlumeBounds.h>
 #include <Plume/PlumeEngineFrame.h>
+#include <Plume/PlumeLwcTile.h>
 #include <PlumeVm/PlumeVmExecution.h>
 
 namespace rocks {
@@ -13,6 +15,8 @@ namespace rocks {
 // - qualityLevel: Engine.QualityLevel.
 // - vmOptions·scheduler: 묶음 Tick에 넘기는 VM 실행 옵션과 행 병렬 scheduler(없으면 직렬). 결과는
 //   옵션과 상관없이 bit로 같다.
+// - lwcTileRecache·lwcMaxTilesBeforeReset·boundsDynamicSnap·boundsDynamicExpand·boundsFixedExpand:
+//   묶음 Tick 인자의 같은 이름 값(PlumeBatchTickArgs — 조건을 어기면 Tick이 InvalidArgument).
 //
 // 사용 예:
 //   PlumeSimulationHostSettings settings;
@@ -25,6 +29,11 @@ struct PlumeSimulationHostSettings {
     int32 qualityLevel = PlumeDefaultQualityLevel;
     PlumeVmExecuteOptions vmOptions;
     WorkerScheduler* scheduler = nullptr;
+    float lwcTileRecache = PlumeDefaultLwcTileRecache;
+    int32 lwcMaxTilesBeforeReset = PlumeDefaultLwcMaxTilesBeforeReset;
+    float boundsDynamicSnap = PlumeDefaultBoundsDynamicSnap;
+    float boundsDynamicExpand = PlumeDefaultBoundsDynamicExpand;
+    float boundsFixedExpand = PlumeDefaultBoundsFixedExpand;
 };
 
 } // namespace rocks
