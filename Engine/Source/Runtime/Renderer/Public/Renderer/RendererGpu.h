@@ -9,7 +9,6 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Graphics/DeviceTypes.h>
-#include <MaterialRuntime/MaterialTextureExtent.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/ShaderParameters.h>
@@ -71,6 +70,7 @@
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/LensDistortionGpu.h>
+#include <Renderer/LightGridFeedback.h>
 #include <Renderer/LightGridGpu.h>
 #include <Renderer/MsaaResolveGpu.h>
 #include <Renderer/PostChainGpu.h>
@@ -535,12 +535,9 @@ struct RendererGpuDesc {
     const TemporalUpscalerRegistry* temporalUpscalers = nullptr;
 };
 
-// 판정 문맥의 텍스처 크기 hook이다(MaterialTextureExtent — 머티리얼 상수 TextureSize 입력). handle
-// 테이블은 텍스처 desc를 갖지 않으므로 텍스처를 올린 쪽이 준다. 없으면 {0, 0, 0}이다(23.4절).
+// 머티리얼 판정이 렌더러 밖에 묻는 것이다(23.4절). 텍스처 크기는 머티리얼 기술에 들어 있다
+// (RenderMaterialDesc::textureExtents — 53.4절).
 struct RendererGpuMaterialHooks {
-    void* user = nullptr;
-    material::MaterialTextureExtent (*textureExtent)(void* user,
-                                                     RenderTextureRef texture) noexcept = nullptr;
     // 머티리얼 묶음 공급 상태를 물을 공급자다(MaterialSystem 11.6절 MDS-3 세부 — 개발 실행의
     // EngineShaderHost::Provider, null이면 모든 묶음이 Unknown). 렌더러보다 오래 산다.
     const ShaderProvider* provider = nullptr;
@@ -968,14 +965,18 @@ public:
     ViewExposureFeedback ExposureFeedbackOf(RenderSceneId scene,
                                             ViewId view) const noexcept override;
 
-    // scene의 노출 readback ring을 회수해 view feedback을 갱신한다(51.4.1절 PP1a — UE
-    // UpdateLastExposureFromBuffer). Renderer::ApplyFrame(BuildViews가 feedback을 읽는다)보다 먼저
-    // 불러야 프레임 f 노출이 f+2 view의 노출 전 배율이 된다(UE와 같은 지연).
-    // RendererLaneScenes::Record가 packet마다 부르고, ApplyFrame을 직접 부르는 호출자도 같은 순서로
-    // 부른다. scene이 없으면 아무 일도 하지 않는다.
-    void CollectSceneExposureReadbacks(graphics::Device& device, RenderSceneId scene) noexcept;
+    // scene의 readback을 회수한다: light grid 진단(53.4절)과 노출이다. 노출은 ring을 회수해 view
+    // feedback을 갱신한다(51.4.1절 PP1a — UE UpdateLastExposureFromBuffer).
+    // Renderer::ApplyFrame(BuildViews가 feedback을 읽는다)보다 먼저 불러야 프레임 f 노출이 f+2
+    // view의 노출 전 배율이 된다(UE와 같은 지연). RendererLaneScenes::Record가 packet마다 부르고,
+    // ApplyFrame을 직접 부르는 호출자도 같은 순서로 부른다. scene이 없으면 아무 일도 하지 않는다.
+    void CollectSceneReadbacks(graphics::Device& device, RenderSceneId scene) noexcept;
 
-    // 마지막으로 처리한 scene의 CollectSceneExposureReadbacks가 회수한 판 수와 AddScenePasses가
+    // scene의 light grid 목록에 필요한 항목 수와 용량이다(53.4절 FU4 — 몇 프레임 앞 값, 아직
+    // 읽지 못했으면 0).
+    LightGridFeedback LightGridFeedbackOf(RenderSceneId scene) const noexcept;
+
+    // 마지막으로 처리한 scene의 CollectSceneReadbacks가 회수한 판 수와 AddScenePasses가
     // 요청한 노출 readback 수다(51.4.1절 — 진단·시험, scene마다 다시 센다).
     uint32 LastFrameExposureReadbackRequests() const noexcept {
         return lastFrameExposureReadbackRequests_;
@@ -1151,7 +1152,7 @@ private:
     // view 하나의 노출 readback 상태다(51.4.1절 PP1a — ring·직전 값·알림).
     struct ExposureReadbackState {
         ViewId view;
-        ExposureReadbackRing ring;
+        ReadbackRing ring;
         ViewExposureFeedback feedback;
         bool badValueReported = false;
         // 회수 실패·요청 실패·판 상태 오류를 따로 한 번씩 알린다.
@@ -1421,6 +1422,10 @@ private:
         // view마다 readback 상태다(51.4.1절 PP1a).
         Array<ExposureEntry> latestExposureReadback;
         Array<ExposureReadbackState> exposureReadbacks;
+        // light grid 넘침 진단 상태와 마지막 AddScenePasses가 export한 판이다(53.4절 FU4 — 판은
+        // 다음 AddScenePasses 시작에 요청한다. null이면 없음).
+        LightGridFeedbackState lightGridFeedback;
+        RenderHandle latestLightGridFeedback;
         // 마지막 AddScenePasses가 export한 TAA history와 이어 쓸 직전 history다.
         Array<TemporalHistoryEntry> latestTemporal;
         Array<TemporalHistoryEntry> previousTemporal;
@@ -2552,12 +2557,20 @@ private:
 
     Result<void> PrepareHzb(graphics::Device& device, PipelineCache& cache) noexcept;
     // 노출 readback을 요청한다(51.4.1절 PP1a — 그래프 기록 전, UE EnqueueExposureBufferReadback —
-    // 회수는 ApplyFrame 앞의 CollectSceneExposureReadbacks): 이번 프레임에 없는 view의 상태와
+    // 회수는 ApplyFrame 앞의 CollectSceneReadbacks): 이번 프레임에 없는 view의 상태와
     // readback을 끈 view의 ring을 놓고, readback view마다 직전 프레임 판을 요청한다. 담겨 있던 판
     // handle은 모두 retired로 넘긴다.
     void UpdateExposureReadbacks(graphics::Device& device, RenderHandleTable& handles,
                                  SceneBuffers& buffers, Span<const RenderViewResult> frameViews,
                                  Array<RenderHandle>& retired) noexcept;
+    // light grid 넘침 진단이다(53.4절 FU4, RendererLightGridFeedback.cpp): 끝난 readback을 읽어
+    // 넘쳤으면 Warning을 남긴다 / 앞 프레임의 판을 요청하고 handle을 retired로 넘긴다 / 고리의
+    // 요청을 모두 놓는다.
+    void CollectLightGridFeedback(graphics::Device& device, SceneBuffers& buffers) noexcept;
+    void RequestLightGridFeedback(graphics::Device& device, RenderHandleTable& handles,
+                                  SceneBuffers& buffers, Array<RenderHandle>& retired) noexcept;
+    void ReleaseLightGridFeedback(graphics::Device& device, SceneBuffers& buffers,
+                                  Array<RenderHandle>& retired) noexcept;
     // 엔진 집합의 pass 셰이더·지도를 열고 그 집합 lease를 잡는다(지금 집합이 있으면 그 lease를
     // 놓는다 — 23.10절 RS0b6). 늦게 만드는 파이프라인을 비운다. Open과 ReplaceEngineShaders가
     // 부른다. 실패하면 멤버를 바꾸지 않는다.

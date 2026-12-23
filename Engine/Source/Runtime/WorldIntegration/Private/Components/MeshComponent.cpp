@@ -285,6 +285,15 @@ void MeshComponent::MarkRenderPrimitiveTransformDirty() noexcept {
     }
 }
 
+void MeshComponent::ResetSceneVelocity() noexcept {
+    if (renderPrimitiveGeneration_ != 0 && HasWorld()) {
+        if (auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>()) {
+            scene->ResetSceneVelocity(
+                RenderPrimitiveId{SlotHandle{renderPrimitiveIndex_, renderPrimitiveGeneration_}});
+        }
+    }
+}
+
 Result<void> MeshComponent::SizeMaterialSlots(usize count) noexcept {
     while (overrideSlotStates_.Size() < count) {
         if (!overrideSlotStates_.TryPushBack(StateValue(MaterialSlotState::Unset)) ||

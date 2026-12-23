@@ -5,6 +5,7 @@
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RendererFramePacket.h>
 #include <Renderer/LightGrid.h>
+#include <Renderer/LightGridFeedback.h>
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/RenderLightTable.h>
 #include <Renderer/RenderView.h>
@@ -328,6 +329,51 @@ struct LightScene {
 
 RenderLightId Light(uint32 index) noexcept {
     return RenderLightId{SlotHandle{index, 1}};
+}
+
+// 거리 fade(53.4절 FU4)는 local 광원 데이터의 색에 곱해진다. 반경과 판정은 그대로다.
+TEST(LightGrid_LocalLightFadeScalesColor) {
+    SystemAllocator allocator;
+    const RenderView view = MakeView(Vec3d(0.0, 0.0, 0.0));
+    RenderLightDesc plain = PointLight(Vec3d(1000.0, 0.0, 0.0), 1000.0);
+    RenderLightDesc faded = plain;
+    faded.maxDrawDistance = 1200.0f;
+    faded.maxDistanceFadeRange = 400.0f;
+    LightScene scene(allocator);
+    const RenderLightAdd adds[] = {{Light(0), plain}, {Light(1), faded}};
+    REQUIRE(scene.Add(adds, view));
+    ViewLightGrid grid(allocator);
+    REQUIRE(render::BuildViewLightGrid(view, scene.visible, scene.table, LightGridSettings{},
+                                       1u << 20, grid));
+    REQUIRE(grid.localCount == 2);
+    shader::ShaderFloat4 expected[render::ForwardLightFloat4Count];
+    faded.color = faded.color * 0.5;
+    render::PackForwardLightData(faded, view.cameraLocation, expected);
+    for (uint32 index = 0; index < render::ForwardLightFloat4Count; ++index) {
+        const shader::ShaderFloat4& packed =
+            grid.forwardLightData[render::ForwardLightFloat4Count + index];
+        CHECK(Near(packed.x, expected[index].x, 1e-5) && Near(packed.y, expected[index].y, 1e-5) &&
+              Near(packed.z, expected[index].z, 1e-5) && Near(packed.w, expected[index].w, 1e-5));
+    }
+
+    CHECK(grid.localLights[1].radius == grid.localLights[0].radius);
+}
+
+// 넘침 진단 값(53.4절 FU4): 작은 끝 byte 넷씩 (필요 수, 용량)이고, 넘친 용량마다 한 번만 알린다.
+TEST(LightGrid_FeedbackReportsEachCapacityOnce) {
+    const uint8 bytes[render::LightGridFeedbackBytes] = {0x01, 0x02, 0x03, 0x84, 0x10, 0, 0, 0};
+    const render::LightGridFeedback decoded =
+        render::DecodeLightGridFeedback(Span<const uint8>(bytes));
+    CHECK(decoded.demand == 0x84030201u && decoded.capacity == 16u);
+
+    render::LightGridFeedbackState state;
+    CHECK(!render::AcceptLightGridFeedback(state, {100, 100}));
+    CHECK(state.latest.demand == 100 && state.reportedCapacity == 0);
+    CHECK(render::AcceptLightGridFeedback(state, {101, 100}));
+    CHECK(!render::AcceptLightGridFeedback(state, {500, 100}));
+    CHECK(!render::AcceptLightGridFeedback(state, {500, 50}));
+    CHECK(render::AcceptLightGridFeedback(state, {500, 200}));
+    CHECK(state.reportedCapacity == 200);
 }
 
 // 시험 5: view light grid 입력 — directional 먼저, local의 view 공간 판정 데이터, 가장 먼 광원(하한

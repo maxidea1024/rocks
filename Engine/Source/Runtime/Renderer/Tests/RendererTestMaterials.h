@@ -63,13 +63,15 @@ struct TestMaterialOptions {
     // toon profile 칸 수다. 같은 배치로 벡터 1에 칸마다의 행과 기본 표지를 담는다(subsurface
     // profile 옵션과 함께 쓰지 않는다).
     uint32 toonProfiles = 0;
+    // 상수 첫 벡터가 텍스처 0의 크기(xyz)다(usesTexture와 함께 쓴다).
+    bool textureSizeConstant = false;
 };
 
 // 쿠킹 머티리얼 하나(Material의 parameters·artifacts·formatArtifacts)다.
 struct TestMaterial {
     TestMaterial(Allocator& allocator, const TestMaterialOptions& options) noexcept
         : parameters(allocator), artifacts(allocator), formatArtifacts(allocator),
-          textures(allocator) {
+          textures(allocator), textureExtents(allocator) {
         material::MaterialShaderTraits traits(allocator);
         traits.domain = options.domain;
         traits.decalWrites = options.decalWrites;
@@ -112,6 +114,20 @@ struct TestMaterial {
         slot.vector = 0;
         slot.components = 4;
         slot.instruction = 0;
+        if (options.textureSizeConstant) {
+            // 텍스처 번호 0을 읽는 명령 뒤에 크기 명령이 온다.
+            constant = material::MaterialConstantInstruction{};
+            constant.op = material::MaterialConstantOp::Texture;
+            constant.components = 0;
+            ready = ready && artifact.program.TryPushBack(constant).IsOk();
+            constant = material::MaterialConstantInstruction{};
+            constant.op = material::MaterialConstantOp::TextureSize;
+            constant.components = 3;
+            constant.operands[0] = 0;
+            slot.components = 3;
+            slot.instruction = 1;
+        }
+
         artifact.floatVectors = 1;
         ready = ready && artifact.program.TryPushBack(constant).IsOk() &&
                 artifact.constants.TryPushBack(slot).IsOk();
@@ -150,8 +166,9 @@ struct TestMaterial {
             texture.texture = 0;
             ready = ready && artifact.textures.TryPushBack(texture).IsOk();
             referencedTextureCount = 1;
-            ready =
-                ready && textures.TryPushBack(render::RenderTextureRef{SlotHandle{7, 1}}).IsOk();
+            ready = ready &&
+                    textures.TryPushBack(render::RenderTextureRef{SlotHandle{7, 1}}).IsOk() &&
+                    textureExtents.TryPushBack(render::RenderTextureExtent{256, 128, 1}).IsOk();
         }
 
         ready = ready && formatArtifacts.TryEmplaceBack(allocator).IsOk() &&
@@ -169,6 +186,7 @@ struct TestMaterial {
         desc.referencedTextureCount = referencedTextureCount;
         desc.parameterCollectionCount = collectionCount;
         desc.textures = textures.View();
+        desc.textureExtents = textureExtents.View();
         desc.subsurfaceProfileCount = subsurfaceProfileCount;
         desc.toonProfileCount = toonProfileCount;
         return desc;
@@ -178,6 +196,7 @@ struct TestMaterial {
     Array<material::MaterialArtifact> artifacts;
     Array<material::MaterialFormatArtifact> formatArtifacts;
     Array<render::RenderTextureRef> textures;
+    Array<render::RenderTextureExtent> textureExtents;
     uint32 referencedTextureCount = 0;
     uint32 collectionCount = 0;
     uint32 subsurfaceProfileCount = 0;
@@ -203,9 +222,6 @@ struct TestMaterialContext {
         context.textureState = [](void* user, render::RenderTextureRef) noexcept {
             return static_cast<TestMaterialContext*>(user)->texture;
         };
-        context.textureExtent = [](void* user, render::RenderTextureRef) noexcept {
-            return static_cast<TestMaterialContext*>(user)->extent;
-        };
     }
 
     TestMaterialContext(const TestMaterialContext&) = delete;
@@ -218,7 +234,6 @@ struct TestMaterialContext {
     // 묶음 불완전일 때 공급자 상태다(MaterialSystem 11.6절 MDS-3 세부 — 기본 Unknown).
     render::MaterialBundleProvision provision = render::MaterialBundleProvision::Unknown;
     render::RenderResourceState texture = render::RenderResourceState::Ready;
-    material::MaterialTextureExtent extent;
 };
 
 // 시험이 쓰는 Draw 머티리얼 id와 section 한 개짜리 목록이다(ReadyMaterials가 넣는다).

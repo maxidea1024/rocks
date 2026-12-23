@@ -542,6 +542,7 @@ TEST(SparseVolumeTexturePool_MaterialReferences) {
     update.id = first;
     update.parameters = svtMaterial.parameters.View();
     update.textures = svtMaterial.textures.View();
+    update.textureExtents = svtMaterial.textureExtents.View();
     update.sparseVolumeTextures = live;
     REQUIRE(materials.Update(update));
     CHECK(material->revision == revision);

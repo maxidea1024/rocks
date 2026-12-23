@@ -153,7 +153,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // (PP2f), motion blur 타입 여섯(51.6절 PP3b)과 움직임 가시화 PS 둘(PP3d·PP3e), 렌즈·필름 타입
     // 일곱(51.7절 PP4), ACES 출력 변환 LUT CS 둘(51.8절 PP5a), custom stencil 복사 PS(51.9.5절
     // PP6b)와 후처리 머티리얼 PS·입력 복사 PS(51.9.6절 PP6c)가 더해졌다.
-    REQUIRE(types.Size() == 290);
+    REQUIRE(types.Size() == 291);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -561,12 +561,12 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     REQUIRE(registry.RegisterVertexInputTypes(inputs));
     REQUIRE(registry.Freeze());
 
-    // light grid CS 넷(24.4절 RS1c2)과 인스턴스 culling CS 넷(27.6절 RS4b)은 퍼뮤테이션 없는 엔진
-    // compute 타입이다.
+    // light grid CS 다섯(24.4절 RS1c2, 53.4절)과 인스턴스 culling CS 넷(27.6절 RS4b)은 퍼뮤테이션
+    // 없는 엔진 compute 타입이다.
     const StringView lightGridTypes[] = {
-        "LightGridCountCompute",    "LightGridScanGroupCompute",    "LightGridScanAddCompute",
-        "LightGridWriteCompute",    "InstanceOcclusionCullCompute", "InstanceListSelectCompute",
-        "InstanceListWriteCompute", "IndirectArgsBuildCompute"};
+        "LightGridFeedbackCompute",  "LightGridCountCompute",    "LightGridScanGroupCompute",
+        "LightGridScanAddCompute",   "LightGridWriteCompute",    "InstanceOcclusionCullCompute",
+        "InstanceListSelectCompute", "InstanceListWriteCompute", "IndirectArgsBuildCompute"};
     for (const StringView name : lightGridTypes) {
         const shader::ShaderTypeDesc* type = FindType(name);
         REQUIRE(type != nullptr);

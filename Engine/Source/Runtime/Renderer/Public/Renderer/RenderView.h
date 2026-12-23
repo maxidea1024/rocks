@@ -47,6 +47,8 @@ struct RenderView {
     bool editorAllowSelectTranslucent = true;
     ViewProjection projection = ViewProjection::Perspective;
     Vec3d cameraLocation;
+    // 거리로 고르는 것의 배율(ViewDesc::lodDistanceFactor — 53.4절)이다.
+    double lodDistanceFactor = 1.0;
     Mat4d translatedWorldToView;
     Mat4d viewToTranslatedWorld;
     Mat4d viewToClip;

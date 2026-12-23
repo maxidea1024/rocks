@@ -299,6 +299,10 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "path tracing samples per pixel is zero";
     }
 
+    if (!math::IsFinite(desc.lodDistanceFactor) || desc.lodDistanceFactor < 0.0) {
+        return "LOD distance factor is not finite or is negative";
+    }
+
     if (desc.projection == ViewProjection::Perspective) {
         if (!(desc.horizontalFov > 0.0) || !(desc.horizontalFov < math::Pi<double>) ||
             !(desc.nearPlane > 0.0) || !math::IsFinite(desc.nearPlane)) {
@@ -462,6 +466,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.translucencyAutoBeforeDepthOfField = desc.translucencyAutoBeforeDepthOfField;
     view.alphaInvert = desc.alphaInvert;
     view.allowPrimitiveAlphaHoldout = desc.allowPrimitiveAlphaHoldout;
+    view.lodDistanceFactor = desc.lodDistanceFactor;
     view.cameraLocation = desc.cameraLocation;
     view.translatedWorldToView = translatedWorldToView;
     const double width = static_cast<double>(desc.renderSize.x);
@@ -697,8 +702,8 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
     const CircleDepthOfField circle = MakeCircleDepthOfField(current);
     out.depthOfFieldFocalDistance = lens.focalDistance;
     out.depthOfFieldFocalRegionBits = platform::BitCast<uint32>(lens.focalRegion);
-    out.depthOfFieldNearTransitionBits = platform::BitCast<uint32>(
-        math::Max(lens.nearTransitionRegion, MinDepthOfFieldTransition));
+    out.depthOfFieldNearTransitionBits =
+        platform::BitCast<uint32>(math::Max(lens.nearTransitionRegion, MinDepthOfFieldTransition));
     out.lightGridZParams.w = circle.blurRadius;
     out.indirectLightingColorScale = {
         scales.indirect.x, scales.indirect.y, scales.indirect.z,

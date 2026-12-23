@@ -873,6 +873,7 @@ TEST(RenderMaterial_TextureSwapBumpsRevision) {
     same.id = Material(0);
     same.parameters = material.parameters.View();
     same.textures = material.textures.View();
+    same.textureExtents = material.textureExtents.View();
     REQUIRE(bench.materials.Update(same));
     CHECK(row->revision == added);
 
@@ -883,6 +884,41 @@ TEST(RenderMaterial_TextureSwapBumpsRevision) {
     CHECK(row->revision > added);
     CHECK(row->textures[0] == swapped[0]);
     CHECK(row->verdict == RenderMaterialVerdict::Draw);
+}
+
+// 텍스처 크기는 머티리얼 기술이 싣는다(53.4절 FU4): 상수가 그 값이고, 크기만 바꾼 갱신도 상수를
+// 다시 평가한다. 텍스처와 수가 다르면 거부한다.
+TEST(RenderMaterial_TextureExtentsFeedConstants) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions sized;
+    sized.usesTexture = true;
+    sized.textureSizeConstant = true;
+    renderer_test::TestMaterial material(bench.allocator, sized);
+    REQUIRE(bench.AddMaterial(Material(0), material));
+    const render::RenderMaterial* row = bench.materials.Find(Material(0));
+    REQUIRE(row != nullptr && row->verdict == RenderMaterialVerdict::Draw);
+    REQUIRE(row->constants.Size() >= 3);
+    CHECK(row->constants[0] == 256.0f && row->constants[1] == 128.0f && row->constants[2] == 1.0f);
+
+    const render::RenderTextureExtent larger[] = {{512, 64, 6}};
+    render::RenderMaterialUpdate update;
+    update.id = Material(0);
+    update.parameters = material.parameters.View();
+    update.textures = material.textures.View();
+    update.textureExtents = larger;
+    REQUIRE(bench.materials.Update(update));
+    CHECK(row->constants[0] == 512.0f && row->constants[1] == 64.0f && row->constants[2] == 6.0f);
+
+    update.textureExtents = {};
+    const auto rejected = bench.materials.Update(update);
+    REQUIRE(!rejected);
+    CHECK(rejected.Error() == ErrorCode::InvalidArgument);
+    CHECK(row->constants[0] == 512.0f);
+
+    render::RenderMaterialDesc missing = material.Desc();
+    missing.textureExtents = {};
+    CHECK(bench.materials.Add(Material(1), missing).Error() == ErrorCode::InvalidArgument);
 }
 
 // 시험 13: 판정 문맥을 붙이면 머티리얼 없는 section이 Wait에서 MissingDefault로 바뀌고(리뷰 —

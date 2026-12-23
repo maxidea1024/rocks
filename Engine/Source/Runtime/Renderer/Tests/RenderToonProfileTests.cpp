@@ -168,6 +168,7 @@ TEST(RenderToonProfile_MaterialRowsAndOverride) {
     update.id = Material(0);
     update.parameters = toon.parameters.View();
     update.textures = toon.textures.View();
+    update.textureExtents = toon.textureExtents.View();
     update.toonProfiles = ids;
     update.toonProfileOverride = Profile(2);
     REQUIRE(materials.Update(update));

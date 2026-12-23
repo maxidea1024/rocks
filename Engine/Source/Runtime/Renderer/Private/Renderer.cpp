@@ -120,6 +120,7 @@ void Renderer::SetSystemSettings(const RendererSystemSettings& settings) noexcep
     reflectionCapturesPerFrame_ = settings.reflectionCapturesPerFrame;
     skyLightTimeSlice_ = settings.skyLightTimeSlice;
     lightAtlases_ = settings.lightAtlases;
+    lightDistance_ = settings.lightDistance;
 
     // CVar에서 온 값은 이미 범위 안이다. 코드가 만든 값만 여기서 잘린다.
     const bool printClamped = ClampDebugPrintSettings(debugPrint_);
@@ -1442,7 +1443,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         environment.VolumetricCloud().present && environment.VolumetricCloud().holdout,
         environment.HeightFog().present && environment.HeightFog().holdout,
         result.view.allowPrimitiveAlphaHoldout, reflectionCapture);
-    if (auto gathered = scene.Lights().GatherViewLights(result.view, result.lights); !gathered) {
+    if (auto gathered = scene.Lights().GatherViewLights(result.view, result.lights, lightDistance_);
+        !gathered) {
         return gathered;
     }
 

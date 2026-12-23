@@ -67,6 +67,10 @@ struct RenderLightDesc {
     Vec3d color;
     // local 광원 감쇠 반경(cm, > 0)이다.
     double attenuationRadius = 1000.0;
+    // local 광원을 그리는 최대 카메라 거리와 그 앞의 fade 구간(cm — UE MaxDrawDistance·
+    // MaxDistanceFadeRange, Renderer 53.4절)이다. 최대 거리가 0 이하면 제한이 없다.
+    float maxDrawDistance = 0.0f;
+    float maxDistanceFadeRange = 0.0f;
     // 역제곱이면 0, 아니면 지수 falloff다.
     float falloffExponent = 0.0f;
     // spot 원뿔(UE CosOuterCone·1/(cosInner − cosOuter)) — point는 (−2, 1)이어야 한다.

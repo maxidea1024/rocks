@@ -1001,6 +1001,10 @@ ROCKS_SHADER_TYPE_NAME(LightGridCountComputeType, "LightGridCountCompute");
 ROCKS_SHADER_TYPE_NAME(LightGridScanGroupComputeType, "LightGridScanGroupCompute");
 ROCKS_SHADER_TYPE_NAME(LightGridScanAddComputeType, "LightGridScanAddCompute");
 ROCKS_SHADER_TYPE_NAME(LightGridWriteComputeType, "LightGridWriteCompute");
+// 목록 넘침 진단 CS다(53.4절 FU4 — LightGridConstants, grid 버퍼 → RGBA8 2×1 판).
+ROCKS_SHADER_TYPE_NAME(LightGridFeedbackComputeType, "LightGridFeedbackCompute");
+inline constexpr char LightGridFeedbackSourceName[] = "LightGridFeedbackSource";
+inline constexpr char LightGridFeedbackTargetName[] = "LightGridFeedbackTarget";
 
 // light grid 자원 이름이다(읽기 Buffer·쓰기 RWBuffer, 모두 typed).
 inline constexpr char LightGridCullingName[] = "LightGridCulling";

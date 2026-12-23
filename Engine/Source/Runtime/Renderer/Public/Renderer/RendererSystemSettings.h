@@ -11,6 +11,7 @@
 #include <Renderer/LocalFogVolume.h>
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/ReflectionCapture.h>
+#include <Renderer/RenderLightTable.h>
 #include <Renderer/ScreenSpaceReflections.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyLightTimeSlice.h>
@@ -74,6 +75,8 @@ struct RendererSystemSettings {
     bool screenSpaceReflectionTemporal = false;
     float forwardScreenSpaceReflectionIntensity = -1.0f;
     LocalLightAtlasSettings lightAtlases;
+    // render.light.min_screen_radius·max_draw_distance_scale이다(53.4절).
+    LightDistanceSettings lightDistance;
 };
 
 // 지금 스레드에 묶인 CVar snapshot에서 읽는다. 설정이 묶이지 않은 스레드에서 부르면 Fatal이다.

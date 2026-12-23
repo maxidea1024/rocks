@@ -85,6 +85,8 @@ TEST(RendererSystemSettings_DefaultsMatchTheDescs) {
     CHECK(system.lightAtlases.maxProfiles == desc.lightAtlases.maxProfiles);
     CHECK(system.lightAtlases.lightFunctions && desc.lightAtlases.lightFunctions);
     CHECK(system.lightAtlases.maxLightFunctionLights == -1);
+    CHECK(system.lightDistance.minScreenRadius == render::LightDistanceSettings{}.minScreenRadius);
+    CHECK(system.lightDistance.maxDrawDistanceScale == 1.0f);
 
     render::RendererDesc applied;
     render::RendererGpuDesc appliedGpu;
@@ -131,6 +133,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.ies_atlas.resolution", "512"));
     REQUIRE(Assign(context, "render.ies_atlas.max_profile_count", "4"));
     REQUIRE(Assign(context, "render.rect_light_atlas.max_resolution", "1024"));
+    REQUIRE(Assign(context, "render.light.min_screen_radius", "0.5"));
+    REQUIRE(Assign(context, "render.light.max_draw_distance_scale", "0.25"));
     REQUIRE(Assign(context, "render.light_function_atlas", "0"));
     REQUIRE(Assign(context, "render.light_function_atlas.max_light_count", "2"));
     REQUIRE(Assign(context, "render.contact_shadows", "0"));
@@ -149,6 +153,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.reflectionCapturesPerFrame == 0);
     CHECK(system.lightAtlases.profileResolution == 512 && system.lightAtlases.maxProfiles == 4);
     CHECK(system.lightAtlases.rectLightMaxResolution == 1024);
+    CHECK(system.lightDistance.minScreenRadius == 0.5f);
+    CHECK(system.lightDistance.maxDrawDistanceScale == 0.25f);
     CHECK(!system.lightAtlases.lightFunctions && system.lightAtlases.maxLightFunctionLights == 2);
 
     render::RendererStartupSettings startup = render::RendererStartupSettingsFromCVars();

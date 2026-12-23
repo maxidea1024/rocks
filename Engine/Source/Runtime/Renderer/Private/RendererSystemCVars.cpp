@@ -21,6 +21,18 @@ constinit CVar<int32> OcclusionVar =
               "r.HZBOcclusion).")
         .Range(0, 1);
 
+constinit CVar<float> LightMinScreenRadiusVar =
+    cvar::Var("render.light.min_screen_radius", 0.03f)
+        .Help("Local lights smaller than this on screen fade out and are skipped (UE "
+              "r.MinScreenRadiusForLights).")
+        .Range(0.0f, 1.0f);
+
+constinit CVar<float> LightMaxDrawDistanceScaleVar =
+    cvar::Var("render.light.max_draw_distance_scale", 1.0f)
+        .Help("Scale of the maximum draw distance and fade range of local lights (UE "
+              "r.LightMaxDrawDistanceScale).")
+        .Range(0.0f, 1000.0f);
+
 constinit CVar<int32> ShadowQualityVar =
     cvar::Var("render.shadow.quality", 5)
         .Help("Shadow filter quality: 0 no dynamic shadows, 1 nearest texel, 2 bilinear, 3 3x3 "
@@ -342,7 +354,8 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::SsrQualityVar, cvars::SsrTemporalVar, cvars::SsrForwardIntensityVar,
         cvars::RectLightAtlasMaxResolutionVar, cvars::IesAtlasResolutionVar,
         cvars::IesAtlasMaxProfileCountVar, cvars::LightFunctionAtlasVar,
-        cvars::LightFunctionMaxLightCountVar);
+        cvars::LightFunctionMaxLightCountVar, cvars::LightMinScreenRadiusVar,
+        cvars::LightMaxDrawDistanceScaleVar);
 }
 
 RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
@@ -365,6 +378,8 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.screenSpaceReflectionTemporal = cvars::SsrTemporalVar.Get() != 0;
     settings.forwardScreenSpaceReflectionIntensity = cvars::SsrForwardIntensityVar.Get();
     settings.lightAtlases = LocalLightAtlasSettingsFromCVars();
+    settings.lightDistance.minScreenRadius = cvars::LightMinScreenRadiusVar.Get();
+    settings.lightDistance.maxDrawDistanceScale = cvars::LightMaxDrawDistanceScaleVar.Get();
     return settings;
 }
 

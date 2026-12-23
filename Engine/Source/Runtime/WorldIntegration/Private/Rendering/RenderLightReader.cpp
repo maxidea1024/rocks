@@ -125,6 +125,9 @@ void FillPoint(const PointLightComponent& light, render::RenderLightDesc& desc,
                const LightProfileBrightness& profile) noexcept {
     FillCommon(light, desc, profile);
     desc.attenuationRadius = light.AttenuationRadius();
+    // 거리 fade(Renderer 53.4절)는 local 광원만 쓴다.
+    desc.maxDrawDistance = light.MaxDrawDistance();
+    desc.maxDistanceFadeRange = light.MaxDistanceFadeRange();
     desc.falloffExponent = light.UsesInverseSquaredFalloff() ? 0.0f : light.LightFalloffExponent();
     desc.sourceRadius = light.SourceRadius();
     desc.softSourceRadius = light.SoftSourceRadius();
@@ -397,6 +400,8 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
             const double area = 0.5 * rect.SourceWidth() * rect.SourceHeight();
             read.light.color = read.light.color * (1.0 / area);
             read.light.attenuationRadius = rect.AttenuationRadius();
+            read.light.maxDrawDistance = rect.MaxDrawDistance();
+            read.light.maxDistanceFadeRange = rect.MaxDistanceFadeRange();
             read.light.falloffExponent = 0.0f;
             read.light.sourceRadius = 0.5f * rect.SourceWidth();
             read.light.sourceLength = 0.5f * rect.SourceHeight();

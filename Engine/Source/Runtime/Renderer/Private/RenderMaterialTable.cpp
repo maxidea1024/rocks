@@ -260,6 +260,7 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
                                       const RenderMaterialDesc& desc) noexcept {
     if (id.IsNull() || id.slot.index >= RenderIdIndexLimit ||
         desc.textures.Size() != desc.referencedTextureCount ||
+        desc.textureExtents.Size() != desc.textures.Size() ||
         desc.subsurfaceProfiles.Size() != desc.subsurfaceProfileCount ||
         desc.toonProfiles.Size() != desc.toonProfileCount ||
         desc.sparseVolumeTextures.Size() != desc.referencedSparseVolumeTextureCount) {
@@ -313,7 +314,7 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
         return reserved;
     }
 
-    if (auto copied = CopyTextures(material, desc.textures); !copied) {
+    if (auto copied = CopyTextures(material, desc.textures, desc.textureExtents); !copied) {
         return copied;
     }
 
@@ -380,6 +381,7 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
 
     RenderMaterial& material = materials_[update.id.slot.index];
     if (update.textures.Size() != material.referencedTextureCount ||
+        update.textureExtents.Size() != update.textures.Size() ||
         update.subsurfaceProfiles.Size() != material.subsurfaceProfileCount ||
         update.toonProfiles.Size() != material.toonProfileCount ||
         update.sparseVolumeTextures.Size() != material.referencedSparseVolumeTextureCount) {
@@ -421,7 +423,7 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
         texturesChanged || !(material.sceneColorTextureName == update.sceneColorTextureName);
     material.sceneColorTextureName = update.sceneColorTextureName;
 
-    if (auto copied = CopyTextures(material, update.textures); !copied) {
+    if (auto copied = CopyTextures(material, update.textures, update.textureExtents); !copied) {
         return copied;
     }
 
@@ -463,6 +465,7 @@ Result<void> RenderMaterialTable::Remove(RenderMaterialId id) noexcept {
     material.formatArtifacts = {};
     material.artifact = nullptr;
     material.textures.Clear();
+    material.textureExtents.Clear();
     material.sparseVolumeTextures.Clear();
     material.referencedSparseVolumeTextureCount = 0;
     material.hasPostProcess = false;
@@ -551,13 +554,20 @@ bool RenderMaterialTable::IsLive(RenderMaterialId id) const noexcept {
 }
 
 Result<void> RenderMaterialTable::CopyTextures(RenderMaterial& material,
-                                               Span<const RenderTextureRef> textures) noexcept {
+                                               Span<const RenderTextureRef> textures,
+                                               Span<const RenderTextureExtent> extents) noexcept {
     if (auto reserved = material.textures.TryEnsureCapacity(textures.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = material.textureExtents.TryEnsureCapacity(extents.Size()); !reserved) {
         return reserved;
     }
 
     material.textures.Clear();
     (void)material.textures.TryAppend(textures);
+    material.textureExtents.Clear();
+    (void)material.textureExtents.TryAppend(extents);
     return Result<void>::Success();
 }
 
@@ -626,11 +636,12 @@ RenderMaterialTable::TextureExtentOf(const RenderMaterial& material,
     }
 
     if (reference == material::NoMaterialReference || reference >= material.textures.Size() ||
-        material.textures[reference].IsNull() || context_.textureExtent == nullptr) {
+        material.textures[reference].IsNull()) {
         return material::MaterialTextureExtent{};
     }
 
-    return context_.textureExtent(context_.user, material.textures[reference]);
+    const RenderTextureExtent& extent = material.textureExtents[reference];
+    return material::MaterialTextureExtent{extent.x, extent.y, extent.z};
 }
 
 Result<uint32> RenderMaterialTable::FillProfileRows(const RenderMaterial& material) noexcept {

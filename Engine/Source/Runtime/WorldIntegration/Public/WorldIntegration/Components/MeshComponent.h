@@ -58,6 +58,15 @@ public:
         canEverAffectNavigation_ = true;
     }
 
+    // 이 컴포넌트의 화면 속도를 한 프레임 지운다(UE UPrimitiveComponent::ResetSceneVelocity).
+    // 순간 이동한 뒤 부르면 motion blur와 시간 누적이 긴 잔상을 남기지 않는다. 이동만으로는
+    // 지워지지 않는다(TeleportMode는 물리에만 쓴다). Render 상태가 없으면 무동작이다.
+    //
+    // 사용 예:
+    //   (void)mesh.SetWorldLocation(target, TeleportMode::TeleportPhysics);
+    //   mesh.ResetSceneVelocity();
+    void ResetSceneVelocity() noexcept;
+
     // --- 머티리얼 override ---
 
     usize NumOverrideMaterials() const noexcept {

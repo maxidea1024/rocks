@@ -122,18 +122,15 @@ struct RendererMaterialContext {
     MaterialBundleProvision (*bundleProvision)(void* user, uint64 bundleId) = nullptr;
     // 텍스처 자원 상태다. null이면 Ready다.
     RenderResourceState (*textureState)(void* user, RenderTextureRef texture) = nullptr;
-    // 텍스처 크기다(상수 평가 입력 — MaterialTextureExtent). null이면 {0, 0, 0}이다.
-    material::MaterialTextureExtent (*textureExtent)(void* user,
-                                                     RenderTextureRef texture) = nullptr;
 };
 
 // 표 안의 머티리얼 하나다. 빌린 칸(parameters·artifacts·formatArtifacts)은 게임 lane lease가
 // 살린다(RenderMaterialDesc 수명 규칙).
 struct RenderMaterial {
     explicit RenderMaterial(Allocator& allocator) noexcept
-        : textures(allocator), subsurfaceProfiles(allocator), toonProfiles(allocator),
-          sparseVolumeTextures(allocator), userSceneTextureOverrides(allocator),
-          constants(allocator) {
+        : textures(allocator), textureExtents(allocator), subsurfaceProfiles(allocator),
+          toonProfiles(allocator), sparseVolumeTextures(allocator),
+          userSceneTextureOverrides(allocator), constants(allocator) {
     }
 
     Span<const material::MaterialParameterInfo> parameters;
@@ -143,6 +140,8 @@ struct RenderMaterial {
     uint32 parameterCollectionCount = 0;
     // Material::referencedTextures 순(복사본)이다.
     Array<RenderTextureRef> textures;
+    // textures와 같은 순서의 크기(쿠킹 mip 0 — 복사본)다. 상수 평가가 읽는다.
+    Array<RenderTextureExtent> textureExtents;
     // artifact 주인 번호 공간 순 subsurface profile(복사본 — 살아 있는 profile마다 사용자 하나를
     // 잡는다)과 검증 표 크기, override(null이면 없음 — 있으면 사용자 하나)다(32.6.5절).
     Array<RenderSubsurfaceProfileId> subsurfaceProfiles;
@@ -311,8 +310,8 @@ private:
     Result<uint32> FillProfileRows(const RenderMaterial& material) noexcept;
     void SetVerdict(uint32 row, RenderMaterialVerdict verdict,
                     RenderMaterialReason reason) noexcept;
-    Result<void> CopyTextures(RenderMaterial& material,
-                              Span<const RenderTextureRef> textures) noexcept;
+    Result<void> CopyTextures(RenderMaterial& material, Span<const RenderTextureRef> textures,
+                              Span<const RenderTextureExtent> extents) noexcept;
     // null이 아닌 SVT가 모두 살아 있는가다(SVT 표가 없으면 모두 null일 때만 참).
     bool SparseVolumeTexturesLive(Span<const RenderSparseVolumeTextureId> ids) const noexcept;
     // material의 후처리 속성과 이름 바꾸기를 바꾼다. changed는 값이 달라졌는가다. 오류: 할당

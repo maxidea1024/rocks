@@ -220,6 +220,7 @@ TEST(Renderer_PostMaterialSettingsCopiedAndRevised) {
     update.id = Material(5);
     update.parameters = desc.parameters;
     update.textures = desc.textures;
+    update.textureExtents = desc.textureExtents;
     update.postProcess = &traits;
     REQUIRE(ready.table.Update(update));
     CHECK(added->revision == revision);

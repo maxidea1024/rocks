@@ -29,7 +29,7 @@
 - **변경 목록.** `SceneChangeList::lightAdds`·`lightUpdates`(값 교체 — id 유지: 색·세기·온도·반경·원뿔 등, UE `UpdateColorAndBrightness`·`UpdateLightTransform`은 proxy를 다시 만들지 않는다)·`lightTransforms`(위치·방향만)·`lightRemoves`. 렌더러 적용 순서(23.4절)의 인스턴스 다음이다. `RenderLightId`는 장면 안 id다(slot + generation).
 - **장면 광원 표**(`RenderLightTable`, 장면마다 하나 — `RenderScene`이 소유). 행 = `RenderLightId.slot.index`. 적용은 제거 → 추가 → 값 교체 → 변환 → sky light다. 용량 확보는 장면 `Reserve` 안에서 세 열을 모두 `TryEnsureCapacity`한 뒤 크기를 바꾼다(부분 실패로 열 크기가 어긋나지 않는다). 원자성 범위는 인스턴스와 같다 — 할당 실패면 packet 전체를 다시 보낸다. 계약 위반(죽은 id, 살아 있는 index 추가, 옛 generation, 상한 index, 기술 검사 실패)은 그 명령만 무시하고 Log Error·계수한다(인스턴스 규칙과 같다).
 - **기술 검사**(`RenderLightTable::ValidateDesc`): 종류(Rect 거부), 모든 값 유한, `direction`·`tangent` 단위이고 서로 수직, 색·크기·falloff 음수 금지, local 반경 > 0, spot 원뿔 `cosOuterCone ∈ [−1, 1]`·역차 > 0, point 원뿔 (−2, 1), directional `sourceRadius`·`softSourceRadius` ≤ 1(sin 값), `lightingChannels` 비트 0–2. sky light는 색이 유한·음수 아님이어야 한다(아니면 무시·계수).
-- **view 가시 광원**(`GatherViewLights` → `RenderViewResult::lights`): directional은 전부 모아 우선순위 높은 순·같으면 행 순으로 정렬하고 `RendererMaxDirectionalLights`를 넘으면 뒤를 빼며 렌더러마다 Warning 한 번이다. 행 순서는 게임 쪽 id 할당 순서(컴포넌트 등록 순)를 따른다. local은 감쇠 구(translated world)를 view frustum과 `ClassifyContainment`로 보아 Outside만 뺀다 — 원근 frustum은 카메라에서 만나는 옆 평면 넷이라 뒤쪽 구는 걸러지고 카메라를 감싼 구는 남는다. 직교 frustum은 옆 평면 넷과 far 평면이라(near 없음 — 메시 컬링과 같은 frustum) 카메라 뒤 광원은 보수적으로 남고 far 너머 광원은 빠진다. UE local 광원 거리 컬링(`MaxDrawDistance`·`MaxDistanceFadeRange`)은 RS-T4(후속 — 컴포넌트 값 송신과 fade 곱)다.
+- **view 가시 광원**(`GatherViewLights` → `RenderViewResult::lights`): directional은 전부 모아 우선순위 높은 순·같으면 행 순으로 정렬하고 `RendererMaxDirectionalLights`를 넘으면 뒤를 빼며 렌더러마다 Warning 한 번이다. 행 순서는 게임 쪽 id 할당 순서(컴포넌트 등록 순)를 따른다. local은 감쇠 구(translated world)를 view frustum과 `ClassifyContainment`로 보아 Outside만 뺀다 — 원근 frustum은 카메라에서 만나는 옆 평면 넷이라 뒤쪽 구는 걸러지고 카메라를 감싼 구는 남는다. 직교 frustum은 옆 평면 넷과 far 평면이라(near 없음 — 메시 컬링과 같은 frustum) 카메라 뒤 광원은 보수적으로 남고 far 너머 광원은 빠진다. UE local 광원 거리 컬링과 fade(`MaxDrawDistance`·`MaxDistanceFadeRange`)는 53.4절(FU4)이다.
 - **sky light.** `SceneChangeList::skyLightChanged`·`skyLight`(있음·없음, `color` = 색 × 세기, lower hemisphere 표지·색 — 바뀐 packet만 덮는다). UE는 capture가 없으면 SH가 0이라 기여가 없다(`S/Runtime/Renderer/Private/ReflectionEnvironment.cpp:797–805` — 상수 색 대체 없음). RS1은 값만 받아 Scene 상수에 두고 SH 버퍼는 0이다. capture와 SH 계산은 RS7이다.
 - **단위 변환**(`Renderer/LightUnits` 순수 함수, UE 표 그대로):
   | 광원 | 단위 | 셰이더 색 배율 |
@@ -91,7 +91,7 @@
   - **머리 개수**는 쓰기 CS가 실제로 쓴 수다(개수 CS와 쓰기 CS의 판정이 컴파일 차이로 하나라도 어긋나도 목록 끝 쓰레기 index를 읽지 않는다 — 리뷰 반영). 시작은 개수 CS의 prefix 그대로라 어긋나면 셀 사이에 빈 칸이 남을 뿐이다(self-test는 시작 = 앞 셀 시작 + 머리 개수로 어긋남을 잡는다).
   - **local 광원 수 상한**: 광원 데이터(×6)·판정 데이터(×2) typed buffer가 장치 상한 안이고 셀 × local 합이 2³² 미만이 되게 local 목록 뒤를 자른다(`ViewLightGrid::droppedLocal`, 렌더러마다 Warning 한 번 — UE NumIndexableLights 경고와 같은 성격).
   - **RS1d 계약**: local 수 0이면 셰이딩은 grid를 읽지 않는다(빈 grid는 원소 둘). 셀 좌표는 pixel size 나눗셈(shift 아님)이다. base pass 버퍼 view 이름 slot은 넷을 다 쓴다(장면 자원 둘 + 광원 데이터 + grid) — RS3 그림자·RS7 반사 자원은 slot 상한 확장(`MaxPipelineNamedSlots`) 또는 자원 묶음과 함께 들인다.
-  - **넘침 진단**: 실행 중 Info는 버퍼 비동기 readback이 생길 때(RS-T5 후속 — 지금 장치 readback은 텍스처만)다. self-test는 grid를 readback해 넘침 bit를 센다.
+  - **넘침 진단**: 실행 중 Warning은 53.4절(FU4)이다. self-test는 grid를 readback해 넘침 bit를 센다.
   - **광원 0개 view**: CS를 건너뛰고 grid는 1×1×1(머리 0, 0)로 올린다.
   - **장치 상한**: `RendererLaneScenes::Record`가 장치 `texelBufferElements`를 렌더러에 넘긴다(그 전·시험은 `RendererDesc::maxLightGridEntries`, 최소 보장 65,536).
   - **출력**: `RendererSceneOutput::lightData`·`lightGrid`(그래프 버퍼) — RS1d base pass가 묶고 self-test가 export해 읽는다.

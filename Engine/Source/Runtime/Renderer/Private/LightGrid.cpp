@@ -338,7 +338,9 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
     // 판정 데이터와 가장 먼 광원(UE FurthestLight — 하한 1000, view z + 반경의 최대)이다.
     double furthest = LightGridFurthestLightMinimum;
     for (usize index = 0; index < kept; ++index) {
-        const RenderLightDesc& desc = table.Desc(lights.local[index]);
+        // 거리 fade(53.4절)를 곱한 색이다.
+        RenderLightDesc desc = table.Desc(lights.local[index]);
+        desc.color = desc.color * static_cast<double>(lights.localFade[index]);
         PackForwardLightData(desc, view.cameraLocation,
                              &out.forwardLightData[slot++ * ForwardLightFloat4Count],
                              settings.contactShadows);

@@ -1141,6 +1141,8 @@ private:
     // 마지막으로 받은 장치 상한이다(0이면 아직 없음).
     uint32 shadowAtlasDeviceLimit_ = 0;
     LocalLightAtlasSettings lightAtlases_;
+    // local 광원 거리 fade 설정(53.4절)이다.
+    LightDistanceSettings lightDistance_;
     // SetSystemSettings가 범위 밖 값을 잘랐음을 알렸는가(Warning 한 번)다.
     bool systemSettingsClampReported_ = false;
     ShadowFrame shadows_;

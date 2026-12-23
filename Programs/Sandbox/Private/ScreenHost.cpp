@@ -407,13 +407,13 @@ Result<ScreenView> MakeScreenView(const CameraView& camera, uint32 width, uint32
 }
 
 bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera, render::ViewFade* fade,
-                      Array<PostProcessLayer>* postLayers) noexcept {
+                      Array<PostProcessLayer>* postLayers, double* lodDistanceFactor) noexcept {
     if (postLayers != nullptr) {
         postLayers->Clear();
     }
 
-    auto found = client.WithInstance([&camera, fade,
-                                      postLayers](GameInstance& instance) noexcept -> bool {
+    auto found = client.WithInstance([&camera, fade, postLayers,
+                                      lodDistanceFactor](GameInstance& instance) noexcept -> bool {
         World* world = instance.CurrentWorld();
         if (world == nullptr || instance.LocalPlayerCount() == 0) {
             return false;
@@ -433,7 +433,12 @@ bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera, render::Vi
         }
 
         auto view = world->With<CameraDirector>(
-            director.Value(), [fade, postLayers](CameraDirector& value) noexcept {
+            director.Value(),
+            [fade, postLayers, lodDistanceFactor](CameraDirector& value) noexcept {
+                if (lodDistanceFactor != nullptr) {
+                    *lodDistanceFactor = value.LodDistanceFactor();
+                }
+
                 // UE ULocalPlayer::CalcSceneViewInitOptions와 같다.
                 if (fade != nullptr && value.FadeEnabled()) {
                     const LinearColor& color = value.FadeColor();
@@ -616,9 +621,11 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
 
     CameraView camera;
     sceneFade_ = render::ViewFade{};
+    sceneLodDistanceFactor_ = 1.0;
     scenePostLayers_.Clear();
     if (client != nullptr) {
-        (void)FindPlayerCamera(*client, camera, &sceneFade_, &scenePostLayers_);
+        (void)FindPlayerCamera(*client, camera, &sceneFade_, &scenePostLayers_,
+                               &sceneLodDistanceFactor_);
     }
 
     auto view = MakeScreenView(camera, width_, height_);
@@ -868,6 +875,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     out.cameraLocation = host.sceneCamera_.location;
     out.cameraRotation = host.sceneCamera_.rotation;
     out.horizontalFov = math::DegreesToRadians(host.sceneCamera_.fov);
+    out.lodDistanceFactor = host.sceneLodDistanceFactor_;
     out.nearPlane = ScreenNearPlane;
     out.viewRectMin = rect.min;
     out.renderSize = rect.size;

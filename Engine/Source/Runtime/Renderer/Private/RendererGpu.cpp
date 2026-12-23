@@ -637,14 +637,39 @@ ViewExposureFeedback RendererGpu::ExposureFeedbackOf(RenderSceneId scene,
     return ViewExposureFeedback{};
 }
 
-void RendererGpu::CollectSceneExposureReadbacks(graphics::Device& device,
-                                                RenderSceneId scene) noexcept {
+namespace {
+
+// light grid 넘침을 볼 view 번호다(53.4절 FU4): 목록을 만드는 view를 turn마다 돌아가며 고른다.
+// 없으면 view 수다.
+usize SelectLightGridFeedbackView(Span<const RenderViewResult> views, uint32 turn) noexcept {
+    const auto hasLists = [](const RenderViewResult& view) noexcept {
+        return view.lightGrid.localCount > 0 || view.lightGrid.captureCount > 0;
+    };
+    usize count = 0;
+    for (const RenderViewResult& view : views) {
+        count += hasLists(view) ? 1u : 0u;
+    }
+
+    usize skip = count > 0 ? turn % count : 0;
+    for (usize index = 0; index < views.Size(); ++index) {
+        if (hasLists(views[index]) && skip-- == 0) {
+            return index;
+        }
+    }
+
+    return views.Size();
+}
+
+} // namespace
+
+void RendererGpu::CollectSceneReadbacks(graphics::Device& device, RenderSceneId scene) noexcept {
     lastFrameExposureReadbacksCollected_ = 0;
     SceneBuffers* buffers = FindScene(scene);
     if (buffers == nullptr) {
         return;
     }
 
+    CollectLightGridFeedback(device, *buffers);
     for (ExposureReadbackState& state : buffers->exposureReadbacks) {
         const ExposureReadbackCollect collected = CollectExposureReadbacks(
             state.ring,
@@ -752,7 +777,7 @@ void RendererGpu::UpdateExposureReadbacks(graphics::Device& device, RenderHandle
                     state->stallReported = true;
                     Log::Warning(LogRenderer,
                                  "Exposure readback ring of view {Index} stayed full for {Frames} "
-                                 "frames; is CollectSceneExposureReadbacks called before "
+                                 "frames; is CollectSceneReadbacks called before "
                                  "ApplyFrame? The last exposure value stays",
                                  view.view.id.slot.index, state->fullSkips);
                 }
@@ -1898,13 +1923,6 @@ Result<void> RendererGpu::InstallMaterialContext(RenderHandleTable& handles,
         auto state = self->contextHandles_->State(RenderHandle{texture.slot});
         return state ? state.Value() : RenderResourceState::Failed;
     };
-    if (hooks_.textureExtent != nullptr) {
-        context_.textureExtent = [](void* user, RenderTextureRef texture) noexcept {
-            const RendererGpu* self = static_cast<const RendererGpu*>(user);
-            return self->hooks_.textureExtent(self->hooks_.user, texture);
-        };
-    }
-
     renderer_->SetMaterialContext(&context_);
     contextInstalled_ = true;
     return Result<void>::Success();
@@ -2090,6 +2108,7 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     }
 
     scene.exposureReadbacks.Clear();
+    ReleaseLightGridFeedback(device, scene, retired);
     for (const TemporalHistoryEntry& entry : scene.latestTemporal) {
         if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
             Log::Error(LogRenderer,
@@ -5707,7 +5726,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             2 * buffers.latestVolumetricCloudShadow.Size() +
             3 * TranslucencyLightingVolumeCascadeCount *
                 buffers.latestTranslucencyLightingVolume.Size() +
-            5);
+            6);
         !reserved) {
         return reserved;
     }
@@ -5745,6 +5764,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 노출 readback 회수·요청은 그래프 기록 전이다(51.4.1절 PP1a — 장치 BeginFrame은 그래프 실행
     // 안이라 지금은 기록 중이 아니다).
     UpdateExposureReadbacks(device, handles, buffers, frameViews, retired);
+    RequestLightGridFeedback(device, handles, buffers, retired);
     // 반투명 조명 볼륨 history(52.5절 TLV1)는 이번 프레임에 없는 view의 것을 놓는다(다른 view
     // 이력과 같은 규칙).
     for (usize index = buffers.translucencyLightingVolumeViews.Size(); index > 0; --index) {
@@ -8449,6 +8469,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 반투명 조명 볼륨 설정(52.5절 TLV1 — RendererDesc 값, 렌더 lane은 CVar를 읽지 않는다)이다.
     const TranslucencyLightingVolumeSettings& translucencyVolumeSettings =
         renderer_->GetTranslucencyLightingVolumeSettings();
+    const usize lightGridFeedbackView =
+        SelectLightGridFeedbackView(views, buffers.lightGridFeedback.turn++);
     const GraphTexture screenShadowAtlas = shadowAtlas;
     const GraphTexture screenSampledAtlas = sampledAtlas;
     for (usize order = 0; order < views.Size(); ++order) {
@@ -9420,6 +9442,22 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         output.lightData = lightGridOutput.lightData;
         output.lightGrid = lightGridOutput.grid;
+        // 넘침 진단 판은 다음 AddScenePasses 시작에 요청한다(53.4절 FU4).
+        if (viewIndex == lightGridFeedbackView) {
+            auto board = AddLightGridFeedbackPass(graph, lightGrid_, view.lightGrid,
+                                                  lightGridOutput.gridView);
+            if (!board) {
+                return Result<void>::Failure(board.Error());
+            }
+
+            auto handle = graph.ExportTexture(board.Value());
+            if (!handle) {
+                return Result<void>::Failure(handle.Error());
+            }
+
+            buffers.latestLightGridFeedback = handle.Value();
+        }
+
         // 최종 HZB와 화면 AO 입력이다(아래 addFinalHzb·addScreenAo — 30.4절 RS7c1·RS7c2).
         const bool captureFaceView = view.skyLightCapture || view.reflectionCapture;
         HzbPyramid finalHzb{};

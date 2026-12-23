@@ -352,6 +352,13 @@ void RenderSceneSubsystem::MarkTransformDirty(RenderPrimitiveId id) noexcept {
     }
 }
 
+void RenderSceneSubsystem::ResetSceneVelocity(RenderPrimitiveId id) noexcept {
+    if (Primitive* primitive = Find(id); primitive != nullptr) {
+        primitive->transformDirty = true;
+        primitive->velocityReset = true;
+    }
+}
+
 void RenderSceneSubsystem::ReleaseUses(Primitive& primitive) noexcept {
     if (connection_ == nullptr) {
         return;
@@ -385,6 +392,7 @@ void RenderSceneSubsystem::RestartPrimitive(Primitive& primitive) noexcept {
     primitive.instance = render::RenderInstanceId{};
     primitive.addSent = false;
     primitive.transformDirty = false;
+    primitive.velocityReset = false;
     primitive.poseSent = false;
     primitive.clothSourceSeen = ObjectHandle{};
     primitive.clothRevisionSeen = 0;
@@ -610,6 +618,7 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
     primitive.state = PrimitiveState::Live;
     primitive.addSent = false;
     primitive.transformDirty = false;
+    primitive.velocityReset = false;
 }
 
 Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
@@ -831,7 +840,9 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 entry.id = primitive.instance;
                 entry.localToWorld = matrix;
                 entry.actorWorldPosition = location;
+                entry.teleport = primitive.velocityReset;
                 primitive.transformInFlight = true;
+                primitive.velocityResetInFlight = primitive.velocityReset;
             }
 
             if (needsFlags) {
@@ -994,10 +1005,13 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
         if (accepted && primitive.addInFlight) {
             primitive.addSent = true;
             primitive.transformDirty = false;
+            // 새 인스턴스는 이전 변환이 없다.
+            primitive.velocityReset = false;
         }
 
         if (accepted && primitive.transformInFlight) {
             primitive.transformDirty = false;
+            primitive.velocityReset = primitive.velocityReset && !primitive.velocityResetInFlight;
         }
 
         if (accepted && primitive.poseInFlight) {
@@ -1016,6 +1030,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
         primitive.markUpdateInFlight = false;
         primitive.addInFlight = false;
         primitive.transformInFlight = false;
+        primitive.velocityResetInFlight = false;
         primitive.poseInFlight = false;
         primitive.clothInFlight = false;
     }

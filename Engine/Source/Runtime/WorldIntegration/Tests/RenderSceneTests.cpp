@@ -1,5 +1,6 @@
 #include "RenderSceneTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/FrameArena.h>
@@ -114,6 +115,7 @@ TEST(WorldIntegration_RenderSceneSendsWhenReadyAndRetiresAfterMarker) {
     REQUIRE(moved.transforms.Size() == 1);
     CHECK(moved.transforms[0].id == instance);
     CHECK(moved.transforms[0].localToWorld.GetTranslation().x == 20.0);
+    CHECK(!moved.transforms[0].teleport);
     // 받아들여지지 않으면 다음 packet에 다시 실린다.
     rig.connection->Commit(false);
     REQUIRE(rig.Frame(frame));
@@ -121,6 +123,24 @@ TEST(WorldIntegration_RenderSceneSendsWhenReadyAndRetiresAfterMarker) {
     rig.connection->Commit(true);
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].changes.transforms.IsEmpty());
+    rig.connection->Commit(true);
+
+    // 텔레포트(Renderer 53.4절 FU4): velocity 지우기는 변환 항목에 실리고, 거부되면 다시,
+    // 받아들여지면 한 번뿐이다. 이동만으로는 서지 않는다.
+    REQUIRE(move(5000.0));
+    REQUIRE(rig.world->With<StaticMeshComponent>(
+        component, [](StaticMeshComponent& value) noexcept { value.ResetSceneVelocity(); }));
+    for (const bool accepted : {false, true}) {
+        REQUIRE(rig.Frame(frame));
+        REQUIRE(frame.packets[0].changes.transforms.Size() == 1);
+        CHECK(frame.packets[0].changes.transforms[0].teleport);
+        rig.connection->Commit(accepted);
+    }
+
+    REQUIRE(move(5010.0));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.transforms.Size() == 1);
+    CHECK(!frame.packets[0].changes.transforms[0].teleport);
     rig.connection->Commit(true);
 
     // 지우면 인스턴스·메시·머티리얼 제거가 한 packet에 실리고 자원은 표지 뒤에 놓인다.
@@ -606,6 +626,7 @@ TEST(WorldIntegration_RenderSceneSendsPointLight) {
     CHECK(desc.falloffExponent == 0.0f);
     CHECK(desc.cosOuterCone == render::RenderPointLightCosOuterCone);
     CHECK(desc.attenuationRadius == LocalLightComponent::DefaultAttenuationRadius);
+    CHECK(desc.maxDrawDistance == 0.0f && desc.maxDistanceFadeRange == 0.0f);
     CHECK(desc.lightingChannels == 1u);
     CHECK(desc.direction.x == -1.0);
     CHECK(desc.tangent.z == 1.0);
@@ -634,6 +655,18 @@ TEST(WorldIntegration_RenderSceneSendsPointLight) {
     REQUIRE(brighter.lightUpdates.Size() == 1);
     CHECK(brighter.lightUpdates[0].id == id);
     CHECK(Near(brighter.lightUpdates[0].desc.color.y, 10.0 * LegacyUnitlessScale));
+    rig.connection->Commit(true);
+
+    // 최대 거리와 fade 구간(Renderer 53.4절 FU4)도 값 교체다.
+    REQUIRE(
+        IsTrue(rig.world->With<PointLightComponent>(light, [](PointLightComponent& value) noexcept {
+            return value.SetMaxDrawDistance(3000.0f).IsOk() &&
+                   value.SetMaxDistanceFadeRange(500.0f).IsOk();
+        })));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightUpdates.Size() == 1);
+    CHECK(frame.packets[0].changes.lightUpdates[0].desc.maxDrawDistance == 3000.0f);
+    CHECK(frame.packets[0].changes.lightUpdates[0].desc.maxDistanceFadeRange == 500.0f);
     rig.connection->Commit(true);
 
     // 두 번 이동 → 변환 하나(마지막 위치). 거부되면 다시 실린다.

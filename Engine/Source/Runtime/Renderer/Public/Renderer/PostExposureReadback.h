@@ -5,6 +5,7 @@
 #include <Core/Result.h>
 #include <Graphics/DeviceTypes.h>
 #include <RenderData/ViewDesc.h>
+#include <Renderer/ReadbackRing.h>
 
 // 노출 readback과 자동 노출 전 배율이다(Docs/Design/Renderer 51.4.1절 PP1a — UE
 // FSceneViewState::FEyeAdaptationManager 읽기 ring·FViewInfo::UpdatePreExposure). 노출 pass 뒤
@@ -21,10 +22,8 @@
 //   view.exposureReadback = decided.readback;
 namespace rocks::render {
 
-// view마다 readback ring 칸 수다(UE MAX_READBACK_BUFFERS).
-inline constexpr uint32 ExposureReadbackRingSize = 4;
 // ring이 가득 차 요청을 건너뛴 프레임이 이만큼 이어지면 Warning을 한 번 남긴다(51.4.1절 PP1a — 회수
-// CollectSceneExposureReadbacks를 빠뜨린 호출자나 GPU 정체).
+// CollectSceneReadbacks를 빠뜨린 호출자나 GPU 정체).
 inline constexpr uint32 ExposureReadbackStallFrames = 16;
 // readback 판 texel 수(RGBA8 — float 하나가 texel 하나)와 쓰는 float 수(노출 texel 넷 + 평균 지역
 // 노출)·byte 수다.
@@ -103,34 +102,6 @@ ROCKS_RENDERER_API bool ExposureReadbackUsable(const ExposureReadbackValues& val
 ROCKS_RENDERER_API ViewExposureFeedback
 ExposureFeedbackFrom(const ExposureReadbackValues& values) noexcept;
 
-// view 하나의 readback ring이다(UE ExposureReadbackBuffers·WriteIndex·NumPending).
-struct ExposureReadbackRing {
-    graphics::ReadbackHandle slots[ExposureReadbackRingSize]{};
-    uint32 writeIndex = 0;
-    uint32 pending = 0;
-
-    bool Full() const noexcept {
-        return pending >= ExposureReadbackRingSize;
-    }
-
-    // 가장 오래된 대기 칸이다(pending > 0일 때).
-    graphics::ReadbackHandle Oldest() const noexcept {
-        return slots[(writeIndex + ExposureReadbackRingSize - pending) % ExposureReadbackRingSize];
-    }
-
-    void PopOldest() noexcept {
-        slots[(writeIndex + ExposureReadbackRingSize - pending) % ExposureReadbackRingSize] = {};
-        --pending;
-    }
-
-    // 새 요청을 넣는다(Full이 아닐 때).
-    void Push(graphics::ReadbackHandle handle) noexcept {
-        slots[writeIndex] = handle;
-        writeIndex = (writeIndex + 1) % ExposureReadbackRingSize;
-        ++pending;
-    }
-};
-
 // ring 회수 결과다.
 struct ExposureReadbackCollect {
     // 준비된 칸이 있었는가와 그 가운데 가장 새 칸 값이다(UE GetLatestReadbackBuffer).
@@ -144,7 +115,7 @@ struct ExposureReadbackCollect {
 // bytes)는 Result<bool>(준비되면 참 — Device::TryReadback), release(handle)는 칸을 놓는다(회수·오류
 // 칸 모두).
 template <class TryRead, class Release>
-ExposureReadbackCollect CollectExposureReadbacks(ExposureReadbackRing& ring, TryRead&& tryRead,
+ExposureReadbackCollect CollectExposureReadbacks(ReadbackRing& ring, TryRead&& tryRead,
                                                  Release&& release) noexcept {
     ExposureReadbackCollect out;
     uint8 bytes[ExposureReadbackBytes] = {};

@@ -1391,7 +1391,7 @@ render::RenderMeshDesc MeshDescOf(const MaterialMesh& mesh, bool plane) noexcept
 struct UploadedTexture {
     ObjectHandle object;
     render::RenderHandle handle;
-    material::MaterialTextureExtent extent;
+    render::RenderTextureExtent extent;
     // GPU mip 수와 쿠킹 swizzle(rect source texture — 32.14.5절 RS9e2c)이다.
     uint32 mips = 0;
     graphics::ChannelSwizzle swizzle;
@@ -1465,6 +1465,8 @@ void RetireHandle(graphics::Device& device, render::RenderHandleTable& handles,
 // 시험 머티리얼 하나의 profile 칸을 담는 고정 배열 크기다(지금 시험 머티리얼은 칸이 많아야 하나 —
 // 이 크기를 넘는 머티리얼은 로드 실패로 알린다).
 constexpr uint32 MaxTestMaterialProfiles = 4;
+// 시험 머티리얼 하나가 참조하는 텍스처 수 상한이다.
+constexpr usize MaxTestMaterialTextures = 16;
 
 // 쿠킹 콘텐츠에서 읽은 subsurface profile 하나다(에셋 id와 설정 값 복사).
 struct LoadedProfile {
@@ -1589,8 +1591,11 @@ struct LoadedContent {
     const Material* engineDefault = nullptr;
     Array<UploadedTexture> textures;
     Array<render::RenderTextureRef> textureRefs[TestMaterialCount];
+    // textureRefs와 같은 순서의 크기다(머티리얼 텍스처 크기 상수의 입력 — 53.4절 FU4).
+    render::RenderTextureExtent textureExtents[TestMaterialCount][MaxTestMaterialTextures] = {};
     // 교체 텍스처(T_MaterialCheckerAlt)다 — 둘째 장면 packet이 M_UnlitTexture에 넣는다.
     render::RenderTextureRef swapTexture;
+    render::RenderTextureExtent swapTextureExtent;
     // 체커(T_MaterialChecker)다 — 장면 O 텍스처 판의 rect source texture(32.14.5절 RS9e2c)다.
     UploadedTexture checkerTexture;
     // 장면 P IES profile 셋(32.14.6절 RS9e3 — /Game/Ies, IesSceneProfileCount 순)과 그 쿠킹
@@ -1625,18 +1630,6 @@ struct LoadedContent {
     // Renderer 21.13절)이다.
     const render::BuiltinResources* builtins = nullptr;
 };
-
-material::MaterialTextureExtent TextureExtentOf(void* user,
-                                                render::RenderTextureRef texture) noexcept {
-    const LoadedContent& content = *static_cast<const LoadedContent*>(user);
-    for (const UploadedTexture& uploaded : content.textures) {
-        if (uploaded.handle.slot == texture.slot) {
-            return uploaded.extent;
-        }
-    }
-
-    return material::MaterialTextureExtent{};
-}
 
 // 시험 머티리얼의 렌더 id다(Count — 머티리얼 없음 — 는 null).
 render::RenderMaterialId MaterialIdOf(TestMaterial material) noexcept {
@@ -2430,6 +2423,8 @@ uint32 FillMaterialAdds(const LoadedContent& content,
             static_cast<uint32>(material.parameterCollections.Size());
         materialDesc.textures = engineDefault ? Span<const render::RenderTextureRef>{}
                                               : content.textureRefs[index].View();
+        materialDesc.textureExtents = Span<const render::RenderTextureExtent>(
+            engineDefault ? nullptr : content.textureExtents[index], materialDesc.textures.Size());
         const uint32 profileCount = engineDefault ? 0u : content.profileCounts[index];
         materialDesc.subsurfaceProfileCount = profileCount;
         materialDesc.subsurfaceProfiles =
@@ -2507,7 +2502,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     gpuDesc.dbufferDecals = out.dbufferDecals;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the renderer opens with the project shader set and its material context");
     // 끝(실패 포함)에 렌더러 GPU 자원을 닫아 handle을 회수 목록에 넣는다.
     const auto close = [&]() noexcept {
@@ -2641,6 +2636,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     update.id = MaterialIdOf(TestMaterial::UnlitTexture);
     update.parameters = updated.parameters.View();
     update.textures = Span<const render::RenderTextureRef>(&content.swapTexture, 1);
+    update.textureExtents = Span<const render::RenderTextureExtent>(&content.swapTextureExtent, 1);
     render::RenderHandle exportedDepth;
     render::RenderHandle exportedColor;
     render::RenderHandle exportedSwapped;
@@ -3876,7 +3872,7 @@ void RunMsaaScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.msaaSampleCount = samples;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the MSAA scene renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -4150,7 +4146,7 @@ void RunCoverageScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.msaaSampleCount = samples;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the coverage scene renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -4650,7 +4646,7 @@ void RunSceneSupplyFrames(graphics::Device& device, Allocator& allocator,
     gpuDesc.msaaSampleCount = samples;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene supply renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -5416,7 +5412,7 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene W renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -5729,7 +5725,7 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene X renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -6277,7 +6273,7 @@ RunEditorPickScene(graphics::Device& device, Allocator& allocator, render::Rende
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene PK renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -7194,7 +7190,7 @@ void RunVolumetricFogScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene Y renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -7482,7 +7478,7 @@ void RunLocalFogVolumeScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene LF renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -7646,7 +7642,7 @@ void RunEnvironmentHoldoutScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene EH renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -7808,7 +7804,7 @@ void RunTranslucentHoldoutScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene TH renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -7976,7 +7972,7 @@ void RunLightShaftScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene LS renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -8144,7 +8140,7 @@ void RunVolumeMaterialScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene VV renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -8339,7 +8335,7 @@ void RunHeterogeneousVolumeScene(
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene HV renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -8640,7 +8636,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
 
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene CL renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -9358,7 +9354,7 @@ void RunViewportTargetScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene Z renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -9629,7 +9625,7 @@ void RunExposureReadbackScene(graphics::Device& device, Allocator& allocator,
         {
             render::RenderGraph graph(graphDesc);
             Array<render::RendererSceneOutput> outputs(allocator);
-            gpu.CollectSceneExposureReadbacks(device, ExposureReadbackSceneId);
+            gpu.CollectSceneReadbacks(device, ExposureReadbackSceneId);
             ok = renderer.ApplyFrame(packet, frame).IsOk() &&
                  gpu.UploadScene(device, handles, ExposureReadbackSceneId).IsOk() &&
                  gpu.AddScenePasses(device, handles, graph, cache, ExposureReadbackSceneId, outputs,
@@ -9841,7 +9837,7 @@ void RunViewModeScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene VM renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -10013,7 +10009,7 @@ void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = prepass;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene IM renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -10403,7 +10399,7 @@ void RunIlluminanceExposureScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.msaaSampleCount = samples;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene IL renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -10717,7 +10713,7 @@ void RunDepthOfFieldScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.msaaSampleCount = samples;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene DF renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -10880,7 +10876,7 @@ void RunMotionBlurScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.msaaSampleCount = samples;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene MB renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -11049,7 +11045,7 @@ void RunCustomDepthScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.msaaSampleCount = samples;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene CD renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -11219,7 +11215,7 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene LS renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -11452,7 +11448,7 @@ bool RunToonScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene TN renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -11734,7 +11730,7 @@ void RunSkyScene(graphics::Device& device, Allocator& allocator, render::RenderH
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene SK renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -11900,7 +11896,7 @@ void RunShadowQualityScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene OS renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -12054,7 +12050,7 @@ void RunPostMaterialScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.msaaSampleCount = samples;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene PM renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -12374,7 +12370,7 @@ void RunTranslucencyVolumeTemporalScene(graphics::Device& device, Allocator& all
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene TL renderer opens with its material context");
     render::RenderHandle cubeHandle;
     const auto close = [&]() noexcept {
@@ -12790,7 +12786,7 @@ void RunTranslucencyVolumeMarkScene(
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene TM renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -13184,7 +13180,7 @@ void RenderTranslucencyVolumeConsumeScene(
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene TM consume renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -13468,7 +13464,7 @@ void RenderTranslucentVolumeScene(
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene TV renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -14653,7 +14649,7 @@ void RenderTranslucentShadowScene(
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene TW renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -15273,7 +15269,7 @@ void RunViewOverrideScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene VO renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -15503,7 +15499,7 @@ void RunWireframeScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene VW renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -15761,11 +15757,10 @@ void RunProjectSwapScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
-    const render::RendererGpuMaterialHooks hooks{&content, &TextureExtentOf};
     const uint32 leasesBefore = projectShaders.LeaseCount();
     const bool opened =
         gpu.Open(engineShaders, &projectShaders, host.SharedConstantSlots()).IsOk() &&
-        gpu.InstallMaterialContext(handles, hooks).IsOk();
+        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened && projectShaders.LeaseCount() == leasesBefore + 1,
           "the scene PR renderer opens and holds a project shader set lease");
     const auto close = [&]() noexcept {
@@ -15827,7 +15822,7 @@ void RunProjectSwapScene(graphics::Device& device, Allocator& allocator,
             Check(ok, "scene PR replaces the project set with null and drops the material context");
         } else if (index == 2) {
             ok = gpu.ReplaceProjectShaders(cache, &second).IsOk() &&
-                 gpu.InstallMaterialContext(handles, hooks).IsOk() && second.LeaseCount() >= 1;
+                 gpu.InstallMaterialContext(handles).IsOk() && second.LeaseCount() >= 1;
             Check(ok, "scene PR replaces the project set with a new one and installs the context");
         }
 
@@ -16006,9 +16001,8 @@ void RunEngineSwapScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
-    const render::RendererGpuMaterialHooks hooks{&content, &TextureExtentOf};
     const bool opened = gpu.Open(first, &projectShaders, host.SharedConstantSlots()).IsOk() &&
-                        gpu.InstallMaterialContext(handles, hooks).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened && first.LeaseCount() == 1,
           "the scene ES renderer opens and holds an engine shader set lease");
     const auto close = [&]() noexcept {
@@ -16255,7 +16249,7 @@ void RunShadowCacheScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene SC renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -16499,7 +16493,7 @@ void RunSkyTimeSliceScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.skyLightTimeSlice.enabled = sliced;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene SK renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -16689,7 +16683,7 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.voxelConeTracing = settings;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene VR renderer opens with its material context");
     // 호스트가 장치의 GI 능력을 렌더러에 알린다(장면 V와 같다 — 없으면 VoxelConeTracing 요청이
     // None으로 낮아진다).
@@ -16933,7 +16927,7 @@ void RunNoiseScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the noise LUT scene renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -18056,7 +18050,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
 
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene G renderer opens with its material context");
     // 동적 GI 방식 능력은 이 장치의 것이다(36.4a절 — lane 없는 시험이 넣는다).
     if (opened) {
@@ -19556,7 +19550,7 @@ void RunShadingModelOverlap(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = false;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene G overlap renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
@@ -24967,8 +24961,8 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                         const Texture& value = *textureValue.Value();
                         (void)content.textures.TryPushBack(UploadedTexture{
                             object, uploaded.Value(),
-                            material::MaterialTextureExtent{value.platformData.sizeX,
-                                                            value.platformData.sizeY, 1},
+                            render::RenderTextureExtent{value.platformData.sizeX,
+                                                        value.platformData.sizeY, 1},
                             mips, swizzle});
                     }
                 });
@@ -25049,8 +25043,8 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
                     content.iesTextures[profile] =
                         UploadedTexture{object, uploaded.Value(),
-                                        material::MaterialTextureExtent{
-                                            value.platformData.sizeX, value.platformData.sizeY, 1},
+                                        render::RenderTextureExtent{value.platformData.sizeX,
+                                                                    value.platformData.sizeY, 1},
                                         mips, swizzle};
                     content.iesValues[profile] = &values;
                 });
@@ -25105,9 +25099,17 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 for (usize slot = 0;
                      material != nullptr && slot < material->referencedTextures.Size(); ++slot) {
                     render::RenderTextureRef ref;
+                    if (slot >= MaxTestMaterialTextures) {
+                        printf("    material %s references too many textures\n",
+                               MaterialPaths[index]);
+                        loaded = false;
+                        break;
+                    }
+
                     for (const UploadedTexture& texture : content.textures) {
                         if (texture.object == material->referencedTextures[slot]) {
                             ref = render::RenderTextureRef{texture.handle.slot};
+                            content.textureExtents[index][slot] = texture.extent;
                         }
                     }
 
@@ -25146,6 +25148,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             if (loaded && testContent) {
                 content.swapTexture =
                     render::RenderTextureRef{content.textures[SwapTextureIndex].handle.slot};
+                content.swapTextureExtent = content.textures[SwapTextureIndex].extent;
                 content.checkerTexture = content.textures[CheckerTextureIndex];
             }
 

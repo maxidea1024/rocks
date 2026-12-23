@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/IntersectionContainment.h>
 #include <Core/Math/MathUtility.h>
+#include <Renderer/HeterogeneousVolume.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SkyAtmosphere.h>
 
@@ -48,7 +49,8 @@ const char* RenderLightTable::ValidateDesc(const RenderLightDesc& desc) noexcept
         !math::IsFinite(desc.falloffExponent) || !math::IsFinite(desc.cosOuterCone) ||
         !math::IsFinite(desc.invCosConeDifference) || !math::IsFinite(desc.sourceRadius) ||
         !math::IsFinite(desc.softSourceRadius) || !math::IsFinite(desc.sourceLength) ||
-        !math::IsFinite(desc.specularScale) || !math::IsFinite(desc.diffuseScale)) {
+        !math::IsFinite(desc.specularScale) || !math::IsFinite(desc.diffuseScale) ||
+        !math::IsFinite(desc.maxDrawDistance) || !math::IsFinite(desc.maxDistanceFadeRange)) {
         return "light values are not finite";
     }
 
@@ -499,10 +501,44 @@ void RenderLightTable::RefreshAtmosphereLights() noexcept {
     }
 }
 
-Result<void> RenderLightTable::GatherViewLights(const RenderView& view,
-                                                ViewLights& out) const noexcept {
+LocalLightFade ComputeLocalLightFade(const RenderView& view, const RenderLightDesc& light,
+                                     const LightDistanceSettings& settings) noexcept {
+    // UE LightRendering.cpp GetLightFadeFactor와 SceneVisibility.cpp의 광원 판정이다.
+    constexpr double MaxScreenRadiusPerCentimeter = 0.0002;
+    constexpr double SizeFadeSlope = 6.0;
+    constexpr double MinFadeRange = 0.001;
+    LocalLightFade fade;
+    if (light.kind == RenderLightKind::Directional) {
+        return fade;
+    }
+
+    const HeterogeneousVolumeLightSphere bounds = HeterogeneousVolumeLightBoundingSphere(light);
+    const double distanceSquared = (bounds.center - view.cameraLocation).LengthSquared();
+    const double sizeScale =
+        math::Min(MaxScreenRadiusPerCentimeter,
+                  static_cast<double>(settings.minScreenRadius) / bounds.radius) *
+        view.lodDistanceFactor;
+    const double size = sizeScale * sizeScale * distanceSquared;
+    const double sizeFade = math::Clamp(SizeFadeSlope - SizeFadeSlope * size, 0.0, 1.0);
+    const bool limited = light.maxDrawDistance > 0.0f;
+    const double maxDistance =
+        static_cast<double>(light.maxDrawDistance) * settings.maxDrawDistanceScale;
+    const double range = math::Max(MinFadeRange, static_cast<double>(light.maxDistanceFadeRange) *
+                                                     settings.maxDrawDistanceScale);
+    const double distanceFade =
+        limited ? math::Clamp((maxDistance - math::Sqrt(distanceSquared)) / range, 0.0, 1.0) : 1.0;
+    fade.factor = static_cast<float>(sizeFade * distanceFade);
+    fade.culled = view.projection == ViewProjection::Perspective &&
+                  (size >= 1.0 || (limited && distanceSquared >= maxDistance * maxDistance));
+    return fade;
+}
+
+Result<void>
+RenderLightTable::GatherViewLights(const RenderView& view, ViewLights& out,
+                                   const LightDistanceSettings& distance) const noexcept {
     out.directional.Clear();
     out.local.Clear();
+    out.localFade.Clear();
     out.droppedDirectional = 0;
     for (uint32 row = 0; row < alive_.Size(); ++row) {
         if (!alive_[row]) {
@@ -520,14 +556,23 @@ Result<void> RenderLightTable::GatherViewLights(const RenderView& view,
 
         // 감쇠 구가 frustum(translated world — 카메라 상대)과 겹치면 가시다. 원근은 카메라에서
         // 만나는 옆 평면 넷이라 뒤쪽 구는 빠지고 카메라를 감싼 구는 남는다. 직교는 옆 넷과 far라
-        // 카메라 뒤는 보수적으로 남고 far 너머가 빠진다. 거리 컬링(UE MaxDrawDistance)은 RS-T4다.
+        // 카메라 뒤는 보수적으로 남고 far 너머가 빠진다.
         const Sphere<double> sphere(desc.position - view.cameraLocation, desc.attenuationRadius);
         const Containment containment = ClassifyContainment(view.frustum, sphere);
         if (containment != Containment::Inside && containment != Containment::Intersecting) {
             continue;
         }
 
+        const LocalLightFade fade = ComputeLocalLightFade(view, desc, distance);
+        if (fade.culled) {
+            continue;
+        }
+
         if (auto pushed = out.local.TryPushBack(row); !pushed) {
+            return pushed;
+        }
+
+        if (auto pushed = out.localFade.TryPushBack(fade.factor); !pushed) {
             return pushed;
         }
     }

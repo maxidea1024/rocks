@@ -510,13 +510,15 @@ bool MaterialRenderCache::ToonPatternsSettled(AssetId material, Storage& storage
 
 bool MaterialRenderCache::TexturesSettled(AssetId material, Entry& entry) noexcept {
     Storage& storage = *entry.storage;
-    if (!storage.textures.TryResize(storage.textureAssets.Size())) {
+    if (!storage.textures.TryResize(storage.textureAssets.Size()) ||
+        !storage.textureExtents.TryResize(storage.textureAssets.Size())) {
         return false;
     }
 
     for (usize index = 0; index < storage.textureAssets.Size(); ++index) {
         const AssetId texture = storage.textureAssets[index];
         storage.textures[index] = render::RenderTextureRef{};
+        storage.textureExtents[index] = render::RenderTextureExtent{};
         if (texture.IsNull()) {
             continue;
         }
@@ -533,9 +535,18 @@ bool MaterialRenderCache::TexturesSettled(AssetId material, Entry& entry) noexce
         // Uploading·Ready·Failed(장치 생성 실패)는 handle이 있다. CpuPlaceholder·로드 실패는
         // null이다.
         storage.textures[index] = render::RenderTextureRef{info.handle.slot};
+        if (!info.handle.IsNull()) {
+            const bool volume = info.dimension == graphics::TextureDimension::Texture3D;
+            const bool array = info.dimension == graphics::TextureDimension::Texture2DArray;
+            storage.textureExtents[index] = {info.width, info.height,
+                                             volume  ? info.depth
+                                             : array ? info.slices
+                                                     : 1u};
+        }
     }
 
     storage.desc.textures = storage.textures.View();
+    storage.desc.textureExtents = storage.textureExtents.View();
     return ToonPatternsSettled(material, storage);
 }
 

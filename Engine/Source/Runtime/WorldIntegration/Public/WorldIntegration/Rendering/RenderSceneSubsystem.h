@@ -112,6 +112,9 @@ public:
     void RemovePrimitive(RenderPrimitiveId primitive) noexcept;
     // 변환 마커를 세운다(아직 추가 전이면 무동작 — 추가 때 최종 변환을 읽는다).
     void MarkTransformDirty(RenderPrimitiveId primitive) noexcept;
+    // 다음 변환 갱신에서 이전 변환을 현재 변환으로 둔다(velocity 0 — Docs/Design/Renderer 53.4절).
+    // 변환 마커도 함께 세운다. 렌더러가 받아들일 때까지 남는다.
+    void ResetSceneVelocity(RenderPrimitiveId primitive) noexcept;
 
     // --- 편집 선택(Docs/Design/Renderer 49장 SP-RN2 — 에디터가 부른다) ---
     // component의 선택 표시를 정한다(선택 깊이·외곽선). 표시는 컴포넌트 handle 표에 남아
@@ -289,6 +292,9 @@ private:
         bool addInFlight = false;
         bool transformDirty = false;
         bool transformInFlight = false;
+        // 이전 변환 지우기 요청(ResetSceneVelocity)과 이번 packet에 실은 것이다.
+        bool velocityReset = false;
+        bool velocityResetInFlight = false;
         uint32 waitFrames = 0;
         bool waitReported = false;
         // skinned pose 전송(38.5d절 RS12d2): 받아들여진 마지막 skinning frame과 이번 packet에 실은

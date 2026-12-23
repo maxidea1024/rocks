@@ -128,10 +128,12 @@ Result<ScreenView> MakeScreenView(const CameraView& camera, uint32 width, uint32
 // 첫 LocalPlayer의 CameraDirector 결과를 읽는다. 없으면 false다. fade가 null이 아니면 켜져 있는
 // 카메라 fade를 화면 fade로 담는다(꺼져 있으면 그대로 둔다). postLayers가 null이 아니면 카메라 쪽
 // 후처리 층을 순서대로 담는다(앞의 내용은 지운다 — 층은 World가 다음에 진행할 때까지만 유효하다).
-// 층을 담을 메모리가 없으면 비운 채로 두고 Error를 남긴다.
+// 층을 담을 메모리가 없으면 비운 채로 두고 Error를 남긴다. lodDistanceFactor가 null이 아니면
+// 거리 배율(CameraDirector::LodDistanceFactor)을 담는다.
 bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera,
                       render::ViewFade* fade = nullptr,
-                      Array<PostProcessLayer>* postLayers = nullptr) noexcept;
+                      Array<PostProcessLayer>* postLayers = nullptr,
+                      double* lodDistanceFactor = nullptr) noexcept;
 
 // Sandbox 장면 항목 하나다(월드 cm, 회전 없음).
 struct SceneObject {
@@ -415,6 +417,8 @@ private:
     RenderSceneCaches* sceneCaches_ = nullptr;
     CameraView sceneCamera_;
     render::ViewFade sceneFade_;
+    // 카메라의 거리 배율(ViewDesc::lodDistanceFactor)이다.
+    double sceneLodDistanceFactor_ = 1.0;
     // 내용 준비를 보고 있는 장면이다(장면이 바뀌면 처음부터 다시 본다).
     render::RenderSceneId contentScene_{};
     // 그 장면의 내용이 처음 다 준비됐다.

@@ -103,8 +103,9 @@ private:
     struct Storage {
         explicit Storage(Allocator& allocator) noexcept
             : parameters(allocator), textureAssets(allocator), textureErrors(allocator),
-              textures(allocator), profiles(allocator), userSceneTextures(allocator),
-              baseValues(allocator), sparseVolumeTextureAssets(allocator) {
+              textures(allocator), textureExtents(allocator), profiles(allocator),
+              userSceneTextures(allocator), baseValues(allocator),
+              sparseVolumeTextureAssets(allocator) {
         }
 
         Array<material::MaterialParameterInfo> parameters;
@@ -114,6 +115,8 @@ private:
         // 칸마다 텍스처 요청 오류다(MaterialRenderInfo::textureErrors).
         Array<ErrorCode> textureErrors;
         Array<render::RenderTextureRef> textures;
+        // textures와 같은 순서의 쿠킹 mip 0 크기다(Renderer 53.4절).
+        Array<render::RenderTextureExtent> textureExtents;
         // subsurface·toon profile 칸과 override다(MaterialRenderInfo::subsurfaceProfileAssets).
         MaterialProfileTable profiles;
         // PostProcess 영역의 속성, 이름 바꾸기, 기반 값이다(그 밖의 영역은 hasPostProcess가 거짓).
