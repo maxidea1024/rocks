@@ -85,6 +85,18 @@ Result<void> PlumeSystemInstance::SetOwnerVelocity(const Vec3d& velocity) noexce
     return Result<void>::Success();
 }
 
+PlumeSystemBatch* PlumeSystemInstance::Batch() const noexcept {
+    return batch_;
+}
+
+bool PlumeSystemInstance::IsSolo() const noexcept {
+    return batch_ != nullptr && batch_->IsSolo();
+}
+
+bool PlumeSystemInstance::IsForcedSolo() const noexcept {
+    return forcedSolo_;
+}
+
 Vec3 PlumeSystemInstance::LwcTile() const noexcept {
     return lwcTile_;
 }
