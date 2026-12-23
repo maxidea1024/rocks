@@ -65,6 +65,41 @@ void Application::ClearHover(uint32 user) noexcept {
     }
 }
 
+void Application::ReleaseHoverForSubtree(const Element& subtree) noexcept {
+    // 알림이 경로를 바꿀 수 있어 하나를 뺄 때마다 처음부터 다시 찾는다.
+    for (;;) {
+        SharedPtr<Element> found;
+        uint32 user = 0;
+        for (Hover& entry : hover_) {
+            for (usize i = 0; i < entry.path.Size() && !found; ++i) {
+                SharedPtr<Element> node = entry.path[i].Lock();
+                if (node && node->IsWithin(subtree)) {
+                    (void)entry.path.TryRemoveAt(i);
+                    found = Move(node);
+                    user = entry.user;
+                }
+            }
+
+            if (found) {
+                break;
+            }
+        }
+
+        if (!found) {
+            return;
+        }
+
+        ++hoverVersion_;
+        for (PointerMemory& memory : pointerMemory_) {
+            if (memory.user == user) {
+                memory.stale = true;
+            }
+        }
+
+        NotifyHoverChanged(*found, user, false);
+    }
+}
+
 Result<void> Application::UpdateHover(uint32 user, Element* hit,
                                       const SharedPtr<Element>& scope) noexcept {
     usize index = 0;

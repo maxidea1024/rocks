@@ -73,7 +73,7 @@ Result<void> OutlinerActorPickerRow::Bind(ui::TableItem item) noexcept {
 
     item_ = item;
     auto bound = icon_->SetStyleBrush(
-        ui::StyleBrush::Svg(picker_.IconAt(index), PickerRowIconSize, ui::ThemeSlot::Foreground));
+        ui::StyleBrush::SvgForeground(picker_.IconAt(index), PickerRowIconSize));
     if (bound) {
         bound =
             ui::BindPlainLabel(*label_, picker_.Shaper(),

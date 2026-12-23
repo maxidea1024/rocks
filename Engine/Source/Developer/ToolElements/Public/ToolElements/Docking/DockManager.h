@@ -161,6 +161,9 @@ public:
     void SetOnExternalDrop(Delegate<void(StringView, Vec2)>&& callback) noexcept;
     void SetWindowHitTest(DockWindowHitTest&& callback) noexcept;
     bool GetFloatingPreview(FloatingTabPreview& preview) const noexcept;
+    // 끄는 탭(머리와 내용)을 list에 그린다. 테마·전경색·벡터 해석기는 list의 것을 쓰므로 창과 같은
+    // 모습이 되려면 먼저 Application::PreparePaintList로 준비한다. 오류: 창 밖으로 끄는 중이 아니면
+    // NotReady, 기록 오류.
     Result<void> PaintFloatingPreview(PaintList& list) const noexcept;
     bool IsOpen(StringView id) const noexcept;
     bool IsActive(StringView id) const noexcept;

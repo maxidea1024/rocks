@@ -31,6 +31,11 @@ public:
         return true;
     }
 
+    // 지연 그리기로 바꾼다(물려받은 색이 지연 경로로도 오는지 본다).
+    void Defer() noexcept {
+        SetPaintDeferral(PaintDeferral::Content);
+    }
+
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override {
         return list.TryAddBox(
             {GetGeometry().MakeChild(InkSize, {}, {}, {}), list.ForegroundColor(), layer});
@@ -57,7 +62,13 @@ public:
         return Result<void>::Success();
     }
 
+    bool IsItemSelectable(TableItem item) const noexcept override {
+        return item.key != heading;
+    }
+
     uint32 roots = 4;
+    // 고를 수 없는 항목의 키다(0이면 없음).
+    uint64 heading = 0;
 };
 
 // 목록 하나를 띄우고 y에 놓인 행의 바탕과 표식 색을 읽는 시험대다.
@@ -165,6 +176,50 @@ TEST(UiFramework_ListPaintsRowsWithTheTableRowStyle) {
     bench.view->SetSelectionMode(ListSelectionMode::None);
     REQUIRE(bench.Move({50, 50}));
     CHECK(bench.Row(40, ThemeSlot::Recessed));
+
+    // 포인터를 움직이지 않고 방식만 바꿔도 다시 그린다.
+    bench.view->SetSelectionMode(ListSelectionMode::Single);
+    REQUIRE(bench.Frame());
+    CHECK(bench.Row(40, ThemeSlot::SelectHover));
+    bench.view->SetSelectionMode(ListSelectionMode::None);
+    REQUIRE(bench.Frame());
+    CHECK(bench.Row(40, ThemeSlot::Recessed));
+}
+
+// 고를 수 없는 항목(묶음 제목)은 올려도 그대로다.
+TEST(UiFramework_ListDoesNotLiftUnselectableItems) {
+    LookBench bench;
+    bench.source.heading = 2;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Move({50, 30}));
+    CHECK(bench.Row(20, ThemeSlot::Recessed));
+    REQUIRE(bench.Move({50, 50}));
+    CHECK(bench.Row(40, ThemeSlot::SelectHover));
+}
+
+// 올린 행이 밀려나 다른 항목에 다시 쓰이면 올림을 가져가지 않는다. 포인터 밑의 새 행은 합성
+// 이동이 찾는다.
+TEST(UiFramework_ListRowHoverDoesNotTravelWithARecycledRow) {
+    LookBench bench;
+    REQUIRE(bench.Make(100));
+    REQUIRE(bench.Move({50, 10}));
+    CHECK(bench.Row(0, ThemeSlot::SelectHover));
+    for (uint32 step = 1; step <= 8; ++step) {
+        REQUIRE(bench.view->SetScrollOffset(step * LookRowHeight));
+        REQUIRE(bench.Frame());
+        for (uint32 row = 1; row < 4; ++row) {
+            CHECK(bench.Row(row * LookRowHeight, ThemeSlot::Recessed));
+        }
+
+        REQUIRE(bench.app.SynthesizePointerMoves());
+        REQUIRE(bench.Frame());
+        CHECK(bench.Row(0, ThemeSlot::SelectHover));
+    }
+
+    // 같은 항목을 다시 묶는 새로 고침은 올림을 지킨다(깜박이지 않는다).
+    bench.view->Refresh();
+    REQUIRE(bench.Frame());
+    CHECK(bench.Row(0, ThemeSlot::SelectHover));
 }
 
 TEST(UiFramework_ListRowLookFollowsRecycledRows) {
@@ -293,6 +348,26 @@ TEST(UiFramework_InheritedForegroundYieldsToTheElementsOwnColor) {
     CHECK(bench.Ink(0, ThemeSlot::AccentRed));
 }
 
+// 비활성 행과 지연해서 그리는 행도 목록이 준 색으로 그린다.
+TEST(UiFramework_InheritedForegroundReachesDisabledAndDeferredRows) {
+    LookBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.view->SetItemSelection(1, true));
+    REQUIRE(bench.view->SetItemSelection(2, false));
+    bench.view->ChildAt(0)->SetEnabled(false);
+    StaticElementCast<InkRow>(*bench.view->ChildAt(1)).Defer();
+    REQUIRE(bench.Frame());
+
+    LinearColor faded = bench.app.Theme().Get(ThemeSlot::ForegroundHover);
+    faded.a *= DisabledEffectOpacity;
+    const Optional<LinearColor> disabled = bench.Find(0, true);
+    CHECK(disabled && *disabled == faded);
+    CHECK(bench.Ink(20, ThemeSlot::Foreground));
+    REQUIRE(bench.view->SetItemSelection(2, true));
+    REQUIRE(bench.Frame());
+    CHECK(bench.Ink(20, ThemeSlot::ForegroundHover));
+}
+
 TEST(UiFramework_ApplicationForegroundReachesTheRootContent) {
     LookBench bench;
     REQUIRE(bench.Make(1));
@@ -382,6 +457,43 @@ TEST(UiFramework_FocusWithinSkipsMovesInsideThePath) {
     REQUIRE(app.SetFocus(3, *first.Value()));
     app.ResetInput();
     CHECK(left.Value()->left == 2 && root.Value()->left == 2);
+
+    // 초점을 쥔 요소를 떼면 다음 배치에서 남은 조상이 나감을 받는다.
+    const auto frame = [&]() noexcept {
+        app.BeginFrame();
+        return static_cast<bool>(app.UpdatePaintCache(Geometry::Root(LookViewport, {}), 1));
+    };
+    REQUIRE(app.SetFocus(3, *second.Value()));
+    REQUIRE(left.Value()->RemoveChild(*second.Value()));
+    REQUIRE(frame());
+    CHECK(!app.GetFocus(3) && left.Value()->left == 3 && root.Value()->left == 3);
+
+    // 요소가 이미 없어졌어도 같다.
+    REQUIRE(left.Value()->TryAddChild(second.Value()));
+    REQUIRE(frame());
+    REQUIRE(app.SetFocus(3, *second.Value()));
+    REQUIRE(left.Value()->RemoveChild(*second.Value()));
+    second.Value().Reset();
+    REQUIRE(frame());
+    CHECK(!app.GetFocus(3) && left.Value()->left == 4 && root.Value()->left == 4);
+
+    // 초점을 쥔 채 옆 상자로 옮기면 두 상자만 알림을 받는다.
+    right.Value()->SetVisibility(Visibility::Visible);
+    REQUIRE(frame());
+    REQUIRE(app.SetFocus(3, *first.Value()));
+    const uint32 rightEntered = right.Value()->entered;
+    const uint32 rootEntered = root.Value()->entered;
+    REQUIRE(left.Value()->RemoveChild(*first.Value()));
+    REQUIRE(right.Value()->TryAddChild(first.Value()));
+    REQUIRE(frame());
+    CHECK(app.GetFocus(3).Get() == first.Value().Get());
+    CHECK(left.Value()->left == 5 && right.Value()->entered == rightEntered + 1);
+    CHECK(root.Value()->left == 4 && root.Value()->entered == rootEntered);
+    app.ResetInput();
+    REQUIRE(right.Value()->RemoveChild(*first.Value()));
+    REQUIRE(left.Value()->TryAddChild(first.Value()));
+    right.Value()->SetVisibility(Visibility::Collapsed);
+    REQUIRE(frame());
 
     // 자식 올림도 부모에 온다(들어옴과 나감).
     REQUIRE(app.RoutePointer({PointerEventType::Move, {10, 10}}));

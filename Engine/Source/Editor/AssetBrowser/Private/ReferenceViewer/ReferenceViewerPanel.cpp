@@ -363,13 +363,13 @@ ReferenceViewerRowLook ReferenceViewerPanel::LookOf(const ReferenceViewerRow& ro
     if (row.kind == ReferenceViewerNodeKind::More) {
         return {.icon = ui::icons::Ellipsis,
                 .tint = ui::ThemeSlot::White25,
-                .nameColor = ui::ThemeSlot::White25};
+                .nameColor = ui::ColorRef::FromTheme(ui::ThemeSlot::White25)};
     }
 
     if (row.entry == nullptr) {
         return {.icon = ui::icons::Warning,
                 .tint = ui::ThemeSlot::Warning,
-                .nameColor = ui::ThemeSlot::Warning};
+                .nameColor = ui::ColorRef::FromTheme(ui::ThemeSlot::Warning)};
     }
 
     const AssetKindDesc* kind = kinds_ != nullptr ? kinds_->Find(row.entry->type) : nullptr;

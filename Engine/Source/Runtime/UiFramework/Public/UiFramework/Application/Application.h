@@ -200,6 +200,15 @@ public:
     Result<void> SetAssetResolver(UiAssetResolver* resolver) noexcept;
     UiAssetResolver* GetAssetResolver() const noexcept;
 
+    // list를 비우고 이 창의 그리기 값(테마·전경색·벡터 해석기·프레임 시각)을 넣는다. 창 밖에
+    // 요소를 따로 그릴 때(탭 끌기 그림) 부르면 창 안에서 그린 것과 색이 같다. list는 테마와
+    // 해석기를 빌리므로 이 Application보다 오래 쓰지 않는다.
+    //
+    // 사용 예:
+    //   PaintList list(allocator);
+    //   app.PreparePaintList(list);
+    //   auto painted = element.Paint(list, 0);
+    void PreparePaintList(PaintList& list) const noexcept;
     // 변경된 배치를 반영하고 목록을 새로 기록한다. 지역 CachePanel의 기록은 재사용한다.
     Result<void> BuildPaintList(const Geometry& geometry, float layoutScale,
                                 PaintList& list) noexcept;
@@ -561,6 +570,10 @@ public:
     // 함수가 돌아간 뒤(호출자가 행을 떼거나 다른 항목으로 다시 묶은 뒤)에 오므로, 놓기 콜백에서
     // 값을 확정하는 요소는 묶인 항목을 포인터가 아닌 키로 다시 찾아야 한다(PropertyGrid 값 칸처럼).
     void ReleaseInputForSubtree(const Element& subtree) noexcept;
+    // subtree를 모든 사용자의 올림 경로에서 빼고 OnMouseLeave를 잎부터 보낸다. 목록이 반납한 행을
+    // 다른 항목에 다시 쓰기 전에 부른다 — 부르지 않으면 포인터가 없는 자리의 행이 다음 합성
+    // 이동까지 올린 모습으로 남는다. 포인터 밑의 새 요소는 다음 SynthesizePointerMoves가 찾는다.
+    void ReleaseHoverForSubtree(const Element& subtree) noexcept;
 
     // hit된 Element에서 루트 방향으로 전달한다. 경로 할당에 실패하면 이벤트를 전달하지 않는다.
     Result<bool> RoutePointer(const PointerEvent& event) noexcept;
@@ -857,9 +870,21 @@ private:
         Array<WeakPtr<Element>> path;
     };
     Result<void> UpdateHover(uint32 user, Element* hit, const SharedPtr<Element>& scope) noexcept;
-    // 초점이 previous에서 next로 옮긴 것을 두 경로에 알린다(Element::OnFocusWithinChanged — 공통
-    // 조상은 빼고, 나감 먼저). focusChanging_ 안에서 부른다.
-    static void NotifyFocusWithin(uint32 user, Element* previous, Element* next) noexcept;
+    // 초점이 든 경로다(잎부터 루트까지). 보유자를 떼거나 없앤 뒤에도 남은 조상에게 나감을 알리려고
+    // 초점과 따로 적어 둔다.
+    struct FocusPath {
+        uint32 user;
+        Array<WeakPtr<Element>> path;
+    };
+    // holder의 경로를 path에 만들고 user의 기록 자리를 잡는다. 이것이 성공하면 SwitchFocusPath는
+    // 실패하지 않는다. 오류: 루트 밖 NotFound, 할당 실패.
+    Result<void> BuildFocusPath(uint32 user, Element& holder,
+                                Array<WeakPtr<Element>>& path) noexcept;
+    // user의 초점 경로를 next로 바꾸고 두 경로에 알린다(Element::OnFocusWithinChanged — 공통 조상은
+    // 빼고, 나감 먼저). 빈 next는 초점을 비운 것이다. focusChanging_ 안에서 부른다.
+    void SwitchFocusPath(uint32 user, Array<WeakPtr<Element>>&& next) noexcept;
+    // 초점을 쥔 채 트리에서 옮겨진 holder의 경로를 다시 맞춘다. focusChanging_ 안에서 부른다.
+    void SyncFocusPath(uint32 user, Element& holder) noexcept;
     // capture를 잡은 순간 그 사용자의 hover 경로를 captor 경로로 줄인다 — captor의 자손 등 captor
     // 조상이 아닌 요소가 나감을 받는다(UE ProcessReply의 capture 설정, SlateApplication.cpp
     // 3497–3535행).
@@ -998,6 +1023,7 @@ private:
     void TrackPointerButtons(const PointerEvent& event) noexcept;
     Array<PointerButtons> pointerButtons_;
     Array<Focus> focus_;
+    Array<FocusPath> focusPaths_;
     // 창 초점을 가진 사용자다(HasWindowFocus — focus_에 항목이 없는 사용자만).
     Array<uint32> windowFocus_;
     struct UserModifiers {

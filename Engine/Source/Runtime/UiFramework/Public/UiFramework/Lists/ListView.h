@@ -290,8 +290,9 @@ protected:
     Allocator& allocator_;
 
 private:
-    // 붙은 행 row에 지금 선택에 맞는 글자색을 물려준다.
-    void SyncRowForeground(usize row) noexcept;
+    // 붙은 행 row의 선택 여부를 적고 그에 맞는 글자색을 물려준다. 그릴 때는 적어 둔 값을 읽는다
+    // (올림이 바뀔 때마다 고른 키 전체를 훑지 않게).
+    void SyncRowSelection(usize row) noexcept;
     // 행 모양이 바뀌었다: 모든 행의 글자색을 맞추고 다시 그린다.
     void RowLookChanged() noexcept;
     // 붙은 행 row의 바탕이다(UE STableRow::GetBorder). focused는 목록에 초점이 있는지다.
@@ -382,14 +383,24 @@ private:
     // 붙은 행과 같은 종류의 반납 행을 찾는다(없으면 spare_.Size()).
     usize FindSpare(uint32 kind) const noexcept;
     void RecycleRow(usize row) noexcept;
-    // 떼어 낸 행을 반납 보관에 넣는다(보관에 실패하면 원본에 버림을 알린다).
-    void ReturnRow(SharedPtr<Element> row, uint32 kind) noexcept;
+    // 떼어 낸 행을 반납 보관에 넣는다(보관에 실패하면 원본에 버림을 알린다). key는 마지막으로 보인
+    // 항목이다.
+    void ReturnRow(SharedPtr<Element> row, uint32 kind, uint64 key) noexcept;
     SharedPtr<TableRowSource> retainedSource_;
     Array<TableItem> items_;
-    // 붙은 행마다의 종류(items_와 같은 순서)와 반납 행·그 종류다.
-    Array<uint32> rowKinds_;
+    // 붙은 행마다의 종류와 선택 여부다(items_와 같은 순서).
+    struct RowRecord {
+        uint32 kind = 0;
+        bool selected = false;
+    };
+    // 반납 행의 마지막 항목 키와 종류다(spare_와 같은 순서).
+    struct SpareRecord {
+        uint64 key = 0;
+        uint32 kind = 0;
+    };
+    Array<RowRecord> rows_;
     Array<SharedPtr<Element>> spare_;
-    Array<uint32> spareKinds_;
+    Array<SpareRecord> spareRecords_;
     ListRowHeightMode heightMode_ = ListRowHeightMode::Fixed;
     // Measured: 항목 키별 잰 높이와 그 합·수(추정 높이), 항목 위치 누적이다.
     HashMap<uint64, float> measured_;

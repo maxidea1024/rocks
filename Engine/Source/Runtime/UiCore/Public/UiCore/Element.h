@@ -471,7 +471,9 @@ public:
     // user의 초점이 이 요소나 그 자손으로 들어왔거나(within 참) 그 밖으로 나갔다(거짓 —
     // Docs/Design/UiToolkit 53.16.4절, UE SWidget::OnFocusChanging이 경로에 알리는 것과 같은
     // 쓰임). 자손 사이에서 옮긴 초점은 알리지 않는다. OnFocusLost·OnFocusReceived 뒤에 오고, 알림
-    // 안의 SetFocus는 Busy로 거절된다. 트리는 바꾸지 않는다. 기본은 아무것도 하지 않는다.
+    // 안의 SetFocus는 Busy로 거절된다. 트리는 바꾸지 않는다. 기본은 아무것도 하지 않는다. 초점을
+    // 쥔 요소를 떼거나 옮기거나 없애면 다음 배치가 초점을 정리할 때 온다(그때까지 살아 있는 앞
+    // 경로의 조상 모두에게).
     //
     // 사용 예(목록 — 초점이 없으면 선택 바탕이 옅어진다):
     //   void OnFocusWithinChanged(uint32, bool) noexcept override { InvalidatePaint(); }

@@ -29,10 +29,11 @@ const TableRowStyle& ListView::GetRowStyle() const noexcept {
     return rowStyle_;
 }
 
-void ListView::SyncRowForeground(usize row) noexcept {
+void ListView::SyncRowSelection(usize row) noexcept {
+    rows_[row].selected = IsSelected(items_[row].key);
     ColorRef color{ColorSource::Foreground};
     if (rowPainting_ != ListRowPainting::None) {
-        color = IsSelected(items_[row].key) ? rowStyle_.selectedText : rowStyle_.text;
+        color = rows_[row].selected ? rowStyle_.selectedText : rowStyle_.text;
     }
 
     // 스타일이 잘못된 색을 담았으면 행은 앞 색을 지킨다(그릴 때 풀 수 없는 색을 넘기지 않는다).
@@ -41,7 +42,7 @@ void ListView::SyncRowForeground(usize row) noexcept {
 
 void ListView::RowLookChanged() noexcept {
     for (usize i = 0; i < items_.Size(); ++i) {
-        SyncRowForeground(i);
+        SyncRowSelection(i);
     }
 
     InvalidatePaint();
@@ -64,7 +65,7 @@ void ListView::OnFocusWithinChanged(uint32 user, bool within) noexcept {
 
 const StyleBrush& ListView::RowBrush(usize row, bool hovered, bool focused) const noexcept {
     const TableItem& item = items_[row];
-    if (IsSelected(item.key)) {
+    if (rows_[row].selected) {
         if (focused) {
             return hovered ? rowStyle_.activeHovered : rowStyle_.active;
         }
@@ -72,8 +73,10 @@ const StyleBrush& ListView::RowBrush(usize row, bool hovered, bool focused) cons
         return hovered ? rowStyle_.inactiveHovered : rowStyle_.inactive;
     }
 
-    // 고를 수 없는 목록의 행은 올려도 그대로다(UE bAllowSelection).
-    const bool lifted = hovered && selectionMode_ != ListSelectionMode::None;
+    // 고를 수 없는 목록의 행은 올려도 그대로다(UE bAllowSelection). 고를 수 없는 항목(묶음 제목)도
+    // 같다(UE는 그런 행에 올림 없는 스타일을 준다).
+    const bool lifted =
+        hovered && selectionMode_ != ListSelectionMode::None && source_.IsItemSelectable(item);
     if (item.listIndex % 2 == 0) {
         return lifted ? rowStyle_.evenRowHovered : rowStyle_.evenRow;
     }
