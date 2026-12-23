@@ -191,7 +191,7 @@ TEST(StateTreeRecorder_SameAsTrace) {
     run.data.SetDebugWorldTime(1.0);
     REQUIRE(run.Starts());
     run.data.SetDebugWorldTime(2.0);
-    REQUIRE(run.context.SendEvent(tags::Tag{}, {}, tree.scene.N("Horn")));
+    REQUIRE(run.context.SendEvent(TagOf(tree.other), {}, tree.scene.N("Horn")));
     CHECK(run.Ticks("Root.B"));
     CHECK(run.Stops());
 
@@ -372,6 +372,7 @@ TEST(StateTreeRecorder_AllocationFailure) {
         run.data.SetDebugObserver(&fork);
         failing.FailOnAttempt(attempt);
         REQUIRE(run.context.Start() == Status::Running);
+        const uint64 id = run.data.DebugId();
         for (uint32 tick = 1; tick <= SmallRuns; ++tick) {
             run.data.SetDebugWorldTime(tick);
             REQUIRE(run.context.Tick(Step) == Status::Running);
@@ -380,7 +381,6 @@ TEST(StateTreeRecorder_AllocationFailure) {
         REQUIRE(run.context.Stop() == Status::Stopped);
         const bool failed = failing.Attempts() >= attempt;
         failing.DisableFailure();
-        const uint64 id = run.data.DebugId();
         const StateTreeTimeline& all = *whole.Recording().FindInstance(id);
         const StateTreeTimeline* const kept = recorder.Recording().FindInstance(id);
         REQUIRE(kept != nullptr);

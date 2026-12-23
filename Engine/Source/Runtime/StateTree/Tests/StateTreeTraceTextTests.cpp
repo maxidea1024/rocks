@@ -100,10 +100,8 @@ TEST(StateTreeTrace_Data) {
     SystemAllocator allocator;
     ObjectRegistry& registry = exec.scene.registry;
     const ObjectAccessContext& access = exec.scene.access;
-    auto package = registry.GetOuter(access, exec.tree);
-    REQUIRE(package);
     const ObjectHandle object = asset_test::Make<TestContextObject>(
-        registry, GeneratedType<TestContextObject>::Id(), package.Value(), "Peer");
+        registry, GeneratedType<TestContextObject>::Id(), exec.tree, "Peer");
     REQUIRE(!object.IsNull());
     BindingValues values(allocator);
     values.owner = WeakObjectRef<TestContextObject>(object);

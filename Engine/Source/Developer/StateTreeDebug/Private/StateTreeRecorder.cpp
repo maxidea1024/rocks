@@ -218,11 +218,6 @@ Result<StateTreeTimeline*> StateTreeRecorder::Introduce(const StateTreeDebugEven
         DropFinishedRuns();
     }
 
-    // 실행이 늘면 몫이 준다.
-    for (StateTreeTimeline& other : recording_.instances_) {
-        TrimEvents(other);
-    }
-
     StateTreeTimeline timeline(event.instance, *allocator_);
     timeline.host_ = event.host;
     timeline.owner_ = event.owner;
@@ -248,8 +243,14 @@ Result<StateTreeTimeline*> StateTreeRecorder::Introduce(const StateTreeDebugEven
     }
 
     auto added = recording_.TimelineOf(event.instance);
-    if (added) {
-        *added.Value() = Move(timeline);
+    if (!added) {
+        return added;
+    }
+
+    *added.Value() = Move(timeline);
+    // 실행이 늘어 몫이 줄었다. 새 실행까지 센 몫으로 앞의 실행을 줄인다.
+    for (StateTreeTimeline& other : recording_.instances_) {
+        TrimEvents(other);
     }
 
     return added;
