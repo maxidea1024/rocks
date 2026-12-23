@@ -48,6 +48,10 @@ public:
         : context_(context), dependencies_(*context.allocator), missing_(*context.allocator) {
     }
 
+    // 본문에 합친 다른 레벨의 저장 의존도 받는다(Docs/Design/WorldStreaming 3.8절 7 — 허용 집합 =
+    // 바깥 레벨 ∪ 구운 레벨). 첫 Read 앞에 부른다. 오류(진단은 context): 할당 실패.
+    Result<void> AddLevel(const AssetIndexEntry& entry) noexcept;
+
     // uses의 의존을 out에 채운다. 색인에 없는 대상은 Warning이고 빠진다. 오류(진단은 context):
     // 저장한 의존 표에 없는 대상·Required 대상 없음 MissingDependency, 의존 열기 오류, 할당 실패.
     Result<void> Read(Span<const WorldBodySoftUse> uses, LevelCookReferences& out) noexcept;
@@ -59,7 +63,7 @@ private:
     Result<void> AddHard(const SoftObjectRef<>& value, LevelCookReferences& out) noexcept;
 
     CookContext& context_;
-    // 레벨이 저장한 Hard·Soft 의존이고 값은 Hard가 있는지다. 첫 Read가 채운다.
+    // 레벨과 구운 레벨이 저장한 Hard·Soft 의존이고 값은 Hard가 있는지다. 첫 Read가 채운다.
     HashMap<Guid, bool> dependencies_;
     bool dependenciesRead_ = false;
     // 경고한 없는 대상이다.
