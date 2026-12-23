@@ -75,6 +75,11 @@ public:
     // 번호다(SkyCarrierFlybyWings까지). 오류: 목록 할당 실패 OutOfMemory.
     rocks::Result<void> AddFlyby(rocks::ObjectHandle root) noexcept;
 
+    // 출격하는 기체의 root를 더한다. 더한 순서가 SkyCarrierSortieAt의
+    // 번호다(SkyCarrierSortieAircraft까지). 메시가 없는 자리는 빈 핸들을 더해 번호를 지킨다.
+    // 켜진 투어가 시각을 정하는 프레임에만 보인다. 오류: 목록 할당 실패 OutOfMemory.
+    rocks::Result<void> AddSortie(rocks::ObjectHandle root) noexcept;
+
     // 오류: 목록 할당 실패 OutOfMemory.
     rocks::Result<void> AddAircraft(rocks::ObjectHandle root, const SkyCarrierPath& path) noexcept;
 
@@ -86,13 +91,14 @@ private:
         SkyCarrierPath path;
     };
 
-    struct Flyby {
+    // 정해진 시각에만 보이는 기체다.
+    struct Visitor {
         rocks::ObjectHandle root;
         bool shown = true;
     };
 
     // root와 거기 붙은 것(화염)을 보이거나 숨긴다.
-    void Show(Flyby& flyby, bool shown) noexcept;
+    void Show(Visitor& visitor, bool shown) noexcept;
 
     // 실패는 이어지는 동안 한 번만 Error 로그로 남긴다.
     void Check(const rocks::Result<void>& moved) noexcept;
@@ -104,7 +110,8 @@ private:
     rocks::ObjectHandle ship_;
     rocks::Vec3d shipLocation_;
     rocks::Array<Aircraft> aircraft_;
-    rocks::Array<Flyby> flybys_;
+    rocks::Array<Visitor> flybys_;
+    rocks::Array<Visitor> sortie_;
     double seconds_ = 0.0;
     double lapSeconds_ = 0.0;
     double riseSeconds_ = SkyCarrierSettledSeconds;

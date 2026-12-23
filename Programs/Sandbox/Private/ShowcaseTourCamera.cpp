@@ -169,7 +169,9 @@ void ShowcaseTourCamera::Deactivate(rocks::ObjectHandle controller) noexcept {
         return;
     }
 
-    const ShowcaseTourPose pose = current.Value();
+    // 자유 이동은 yaw와 pitch만 바꾼다. 기울어진 채 넘기면 수평선이 계속 기울어 있다.
+    ShowcaseTourPose pose = current.Value();
+    pose.rotation.roll = 0.0;
     rocks::World& world = GetWorld();
     auto pawn = world.With<rocks::PlayerController>(
         controller, [&pose](rocks::PlayerController& player) noexcept {

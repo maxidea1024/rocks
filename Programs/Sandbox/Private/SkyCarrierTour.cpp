@@ -96,7 +96,15 @@ constexpr TourShot Shots[] = {
       {1500.0, -1000.0, -900.0}}},
 };
 
-constexpr rocks::uint32 ShotCount = sizeof(Shots) / sizeof(Shots[0]);
+// 곡선으로 적은 장면 뒤에 출격 장면이 온다.
+constexpr rocks::uint32 PathShotCount = sizeof(Shots) / sizeof(Shots[0]);
+constexpr double SortieSeconds[] = {SkyCarrierLaunchSeconds, SkyCarrierReturnSeconds};
+constexpr rocks::uint32 ShotCount =
+    PathShotCount + sizeof(SortieSeconds) / sizeof(SortieSeconds[0]);
+
+double SecondsOf(rocks::uint32 shot) noexcept {
+    return shot < PathShotCount ? Shots[shot].seconds : SortieSeconds[shot - PathShotCount];
+}
 
 rocks::Vec3d At(const TourKey& key) noexcept {
     return rocks::Vec3d(key.x, key.y, key.z);
@@ -120,11 +128,11 @@ rocks::Vec3d Along(const TourKey (&keys)[KeyCount], double t) noexcept {
 rocks::uint32 ShotOf(double& seconds) noexcept {
     seconds = rocks::math::Fmod(rocks::math::Max(seconds, 0.0), SkyCarrierTourLapSeconds());
     for (rocks::uint32 index = 0; index + 1 < ShotCount; ++index) {
-        if (seconds < Shots[index].seconds) {
+        if (seconds < SecondsOf(index)) {
             return index;
         }
 
-        seconds -= Shots[index].seconds;
+        seconds -= SecondsOf(index);
     }
 
     return ShotCount - 1;
@@ -134,8 +142,8 @@ rocks::uint32 ShotOf(double& seconds) noexcept {
 
 double SkyCarrierTourLapSeconds() noexcept {
     double total = 0.0;
-    for (const TourShot& shot : Shots) {
-        total += shot.seconds;
+    for (rocks::uint32 index = 0; index < ShotCount; ++index) {
+        total += SecondsOf(index);
     }
 
     return total;
@@ -145,7 +153,24 @@ rocks::uint32 SkyCarrierTourShotAt(double seconds) noexcept {
     return ShotOf(seconds);
 }
 
+bool SkyCarrierTourSortieAt(double seconds, SkyCarrierSortieLeg& leg, double& legSeconds) noexcept {
+    const rocks::uint32 index = ShotOf(seconds);
+    if (index < PathShotCount) {
+        return false;
+    }
+
+    leg = index == PathShotCount ? SkyCarrierSortieLeg::Launch : SkyCarrierSortieLeg::Return;
+    legSeconds = seconds;
+    return true;
+}
+
 ShowcaseTourPose SkyCarrierTourPoseAt(const rocks::Vec3d& origin, double seconds) noexcept {
+    SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;
+    double legSeconds = 0.0;
+    if (SkyCarrierTourSortieAt(seconds, leg, legSeconds)) {
+        return SkyCarrierSortieCameraAt(origin, leg, legSeconds);
+    }
+
     const TourShot& shot = Shots[ShotOf(seconds)];
     // 등속에 양 끝만 살짝 늦춘다(장면이 움직이는 채로 바뀌어 멈칫하지 않는다).
     const double t = rocks::math::Min(seconds / shot.seconds, 1.0);
@@ -184,7 +209,9 @@ bool SkyCarrierTourCamera::CutsBetween(double from, double to) const noexcept {
 }
 
 bool SkyCarrierTourCamera::CutsOnStart(double seconds) const noexcept {
-    return SkyCarrierTourShotAt(seconds) == 0;
+    // 부상과 출격은 기체가 그 장면의 자리로 옮겨 가므로 화면을 섞지 않는다.
+    const rocks::uint32 shot = SkyCarrierTourShotAt(seconds);
+    return shot == 0 || shot >= PathShotCount;
 }
 
 } // namespace sandbox

@@ -5,6 +5,7 @@ VIEWS table for its UVs, so a line painted at x = 2.9 m lies on the frame at x =
 """
 import sys
 import numpy as np
+import make_emblem
 import make_textures as base
 
 SIZE = int(sys.argv[1]) if len(sys.argv) > 1 and __name__ == "__main__" else 4096
@@ -14,7 +15,7 @@ VIEWS = {"top": (0.3, 0.3), "bottom": (12.9, 0.3), "right": (0.3, 17.6), "left":
 NOSE, HALF_SPAN, ROOF = 8.7, 6.1, 4.8                    # x of row 0, y of column 0, z of row 0 in the side views
 GLYPHS = {"A": "0E11111F111111", "C": "0E11101010110E", "D": "1E11111111111E", "E": "1F10101E10101F", "G": "0E11101711110F", "I": "0E04040404040E",
           "K": "11121418141211", "N": "11191513111111", "O": "0E11111111110E", "P": "1E11111E101010", "R": "1E11111E141211", "S": "0F10100E01011E",
-          "T": "1F040404040404", "U": "1111111111110E", "0": "0E11131519110E", "7": "1F010204040404", "-": "0000001F000000", " ": "00000000000000"}
+          "T": "1F040404040404", "U": "1111111111110E", "Y": "11110A04040404", "0": "0E11131519110E", "1": "040C040404040E", "5": "1F101E0101110E", "7": "1F010204040404", "-": "0000001F000000", " ": "00000000000000"}
 
 
 def uv(view, x, y, z):
@@ -261,12 +262,17 @@ def paint():
     for view in ("left", "right"):
         mark(view, "RESCUE", 4.6, 0, .020, 2.42); mark(view, "INTAKE", 2.6, 0, .024, 1.72); mark(view, "DANGER", 2.6, 0, .024, 1.50)
         mark(view, "07", 6.3, 0, .050, 2.12); mark(view, "R-07", -5.6, 0, .062, 3.70)
-        c, r = s.px(view, -5.35, 0, 3.18)                                                  # squadron mark: three stacked chevrons
-        for k in range(3):
-            q = .16 * k
-            s.stroke(ink, (c - .30 * ppm, r + (q + .16) * ppm), (c, r + q * ppm), .055); s.stroke(ink, (c, r + q * ppm), (c + .30 * ppm, r + (q + .16) * ppm), .055)
+    skull = np.zeros_like(tone)                                                          # squadron emblem on the fins and the wings
+    def emblem(view, size, x, y, z=0.0, quarter=0):
+        c, r = s.px(view, x, y, z); local = np.rot90(make_emblem.worn(make_emblem.mask(int(size * ppm)), rng, .9), quarter)
+        r0, c0 = int(r) - local.shape[0] // 2, int(c) - local.shape[1] // 2
+        part = skull[r0:r0 + local.shape[0], c0:c0 + local.shape[1]]; np.maximum(part, local, out=part)
+    for view in ("left", "right"):
+        emblem(view, 1.15, -5.55, 0, 3.12)
+    emblem("top", 1.7, -2.2, 3.4, quarter=0); emblem("top", 1.7, -2.2, -3.4, quarter=0)
     ink *= np.clip(1.15 - .75 * (fine > .70) - .5 * dirt, 0, 1)
     rgb = rgb * (1 - .80 * ink[..., None]) + np.array([.055, .058, .062]) * .80 * ink[..., None]
+    rgb = rgb * (1 - .80 * skull[..., None]) + np.array([.36, .355, .33]) * .80 * skull[..., None]
     gap = np.clip(s.line + s.hinge, 0, 1)
     lip = np.clip(np.roll(gap, 3, 0) + np.roll(gap, 3, 1) - gap - np.roll(gap, -2, 0), 0, 1)  # worn, light-catching plate edges
     rgb = rgb * (1 + .28 * lip * (.4 + fine))[..., None]

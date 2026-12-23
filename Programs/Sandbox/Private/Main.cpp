@@ -71,7 +71,8 @@
 //                                  --showcase sky-carrier는 공중 항모 데모 맵이다(Docs/Design/
 //                                  SkyCarrierDemo.ko.md): 쿠킹은 Programs/Sandbox/
 //                                  SkyCarrierContent, --sky는 같이 줄 수 없고, --showcase-focus는
-//                                  시점 이름(wide·front·side·stern·belly·fan·deck·sun)이다.
+//                                  시점 이름(wide·front·side·stern·belly·fan·deck·lifter·sun)
+//                                  이다.
 //                                  --sky hdri는 대기 하늘 대신 HDRI 돔·지정 cube sky light·HDRI 해
 //                                  directional을 둔다(Docs/Design/Renderer 28.10.2절 — 기본
 //                                  atmosphere, 쇼케이스는 기본 hdri — MaterialSystem 20.20절,

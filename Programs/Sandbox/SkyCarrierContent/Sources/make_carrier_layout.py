@@ -16,6 +16,7 @@ sys.dont_write_bytecode = True
 import stage_airframe as ship
 import stage_drones as drones
 import stage_fighter as fighter
+import stage_lifter as lifter
 
 # Wheels carry weight: the tyres sink this far into the deck, which hides the line of light under a round tyre.
 SETTLE = .015
@@ -54,6 +55,8 @@ def main():
     parked = [parked_fighter(*spot) for spot in fighter.PARKED]
     recon = [f"{point(x, y, -SETTLE)}, 0.0f, {number(-a)}" for x, y, z, a in drones.RECON_AT if z == 0]
     strike = [f"{point(x, y, 0)}, 0.0f, {number(-a)}" for x, y, z, a in drones.STRIKE_AT if z == 0]
+    lifters = [f"{point(x, y, -SETTLE)}, 0.0f, {number(-a)}" for x, y, a in lifter.PARKED]
+    lifter_fans = [f"{point(x, side * y, lifter.FAN_UPPER)}, {number(lifter.FAN_LOWER * 100)}, {r / 7 * .985:.4f}f" for x, y, r in lifter.FANS for side in (1, -1)]
     nozzles = [point(x, side * y, z) for x, y, z in ship.main_nozzles() for side in (1, -1)]
     text = f"""#pragma once
 
@@ -89,11 +92,17 @@ struct SkyCarrierOffset {{
 
 {table("SkyCarrierFan", "SkyCarrierFans", fans)}
 {table("SkyCarrierSpot", "SkyCarrierParkedFighters", parked)}
+{table("SkyCarrierSpot", "SkyCarrierParkedLifters", lifters)}
 {table("SkyCarrierSpot", "SkyCarrierParkedReconDrones", recon)}
 {table("SkyCarrierSpot", "SkyCarrierParkedStrikeDrones", strike)}
 // Main drive nozzles of the ship and of a fighter, where the flames start.
 {table("SkyCarrierOffset", "SkyCarrierMainNozzles", nozzles)}
 {table("SkyCarrierOffset", "SkyCarrierFighterNozzles", [point(-7.15, y, 1.955) for y in (-.74, .74)])}
+// Lift fans and nozzles of an assault lifter, and the eyes of its left pilot, in its own space.
+{table("SkyCarrierFan", "SkyCarrierLifterFans", lifter_fans)}
+{table("SkyCarrierOffset", "SkyCarrierLifterNozzles", [point(lifter.NOZZLE_X, side * lifter.NACELLE_Y, lifter.NACELLE_Z) for side in (1, -1)])}
+inline constexpr SkyCarrierOffset SkyCarrierLifterEye = {{{point(*lifter.EYE)}}};
+
 // Shaft of the pusher propeller (turns about X) in reconnaissance drone space.
 inline constexpr SkyCarrierOffset SkyCarrierReconPropeller = {{{point(*drones.RECON_PROPELLER)}}};
 

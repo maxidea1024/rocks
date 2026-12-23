@@ -216,7 +216,7 @@ def fighter():
 
 
 # preview only: x, y, heading in degrees. Two on the launch rails, herringbone rows inboard of the lift fans, one below the bridge
-PARKED = [(6, 11, 0), (6, -11, 0), (-20, 19.5, -60), (-6, 19, -60), (12, 19.5, -60), (-22, -19.5, 60), (-6, -19.5, 60), (12, -19.5, 60), (-52, 0, 0)]
+PARKED = [(6, 11, 0), (6, -11, 0), (-6, 19, -60), (12, 19.5, -60), (-6, -19.5, 60), (12, -19.5, 60), (-52, 0, 0)]
 
 
 def project(ob):

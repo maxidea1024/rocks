@@ -72,17 +72,20 @@ constexpr float SunShadowDistance = 60000.0f;
 constexpr rocks::int32 SunShadowCascades = 4;
 constexpr float SunShaftScale = 0.12f;
 
-// 회전수(도/초)다. 60 fps에서 날개가 멈춰 보이지 않는 값으로 화면에서 정했다. 위아래 팬은 반대로
-// 돈다.
+// 회전수(도/초, 팬은 배율 1일 때)다. 60 fps에서 날개가 멈춰 보이지 않는 값으로 화면에서 정했다.
+// 위아래 팬은 반대로 돈다.
 constexpr double LiftFanRate = 760.0;
+constexpr double LifterFanRate = 402.0;
 constexpr double DroneRotorRate = 1430.0;
 constexpr double PropellerRate = 1290.0;
 // 1 m짜리 화염 메시를 늘리는 배율(길이, 너비, 높이 — m)이다.
 constexpr rocks::Vec3d ShipFlameScale(30.0, 5.0, 4.2);
 constexpr rocks::Vec3d FighterFlameScale(4.2, 1.0, 0.46);
-// 화염을 감싸 뒤쪽 화면을 일그러뜨리는 아지랑이의 배율이다. 화염보다 길고 굵다.
-constexpr rocks::Vec3d ShipHazeScale(52.0, 7.5, 6.4);
-constexpr rocks::Vec3d FighterHazeScale(8.5, 1.7, 1.1);
+constexpr rocks::Vec3d LifterFlameScale(3.6, 0.92, 0.92);
+// 노즐에서 퍼져 나가며 뒤쪽 화면을 일그러뜨리는 아지랑이의 배율이다. 화염보다 훨씬 길다.
+constexpr rocks::Vec3d ShipHazeScale(80.0, 6.0, 5.2);
+constexpr rocks::Vec3d FighterHazeScale(17.0, 1.35, 0.95);
+constexpr rocks::Vec3d LifterHazeScale(16.0, 1.5, 1.5);
 constexpr rocks::StringView NoCollisionProfile = "NoCollision";
 
 constexpr const char* ShipPath = "/Game/SkyCarrier/Meshes/SM_SkyCarrier";
@@ -93,6 +96,8 @@ constexpr const char* ReconPath = "/Game/SkyCarrier/Meshes/SM_ReconDrone";
 // 비행 중인 기체는 착륙 장치를 접은 메시다.
 constexpr const char* FighterFlightPath = "/Game/SkyCarrier/Meshes/SM_CarrierFighter_Flight";
 constexpr const char* ReconFlightPath = "/Game/SkyCarrier/Meshes/SM_ReconDrone_Flight";
+constexpr const char* LifterPath = "/Game/SkyCarrier/Meshes/SM_AssaultLifter";
+constexpr const char* LifterFlightPath = "/Game/SkyCarrier/Meshes/SM_AssaultLifter_Flight";
 constexpr const char* PropellerPath = "/Game/SkyCarrier/Meshes/SM_ReconDrone_Propeller";
 constexpr const char* StrikePath = "/Game/SkyCarrier/Meshes/SM_StrikeDrone";
 constexpr const char* RotorPath = "/Game/SkyCarrier/Meshes/SM_StrikeDrone_Rotor";
@@ -117,6 +122,7 @@ constexpr FocusView FocusViews[] = {
     {"belly", {9500.0, 8500.0, -8500.0}, {-600.0, 1800.0, -700.0}},
     {"fan", {-300.0, 4900.0, 900.0}, {-1700.0, 3480.0, -300.0}},
     {"deck", {-900.0, 260.0, 190.0}, {600.0, 1100.0, 200.0}},
+    {"lifter", {-700.0, 250.0, 230.0}, {-2250.0, 1500.0, 260.0}},
     // 해를 마주 보고 선체가 그 앞에 걸린다: 태양 원반, 햇살 줄기, 렌즈 효과를 확인한다.
     {"sun", {-13000.0, -20500.0, -1500.0}, {0.0, -3000.0, 2500.0}},
 };
@@ -125,7 +131,8 @@ constexpr FocusView FocusViews[] = {
 enum class AircraftKind : rocks::uint8 {
     Fighter,
     Recon,
-    Strike
+    Strike,
+    Lifter
 };
 
 struct FlyingAircraft {
@@ -291,6 +298,10 @@ struct Fleet {
     rocks::AssetId propeller;
     rocks::AssetId strike;
     rocks::AssetId rotor;
+    rocks::AssetId lifter;
+    rocks::AssetId lifterFlight;
+    rocks::AssetId upperFan;
+    rocks::AssetId lowerFan;
 };
 
 // 노즐마다 화염이나 아지랑이 메시를 둔다. 그림자는 만들지 않는 반투명 재질이다.
@@ -310,29 +321,76 @@ rocks::Result<void> SpawnFlames(rocks::World& world, rocks::AssetId mesh,
     return rocks::Result<void>::Success();
 }
 
-// 기체 하나와 그 프로펠러·로터를 둔다. flying이면 로터가 돈다. 돌려주는 값은 기체 root다.
+// 덕트마다 서로 반대로 도는 팬 한 쌍을 둔다. 작은 팬일수록 빨리 돈다. turnRate가 0이면 멈춰 있다.
+template <rocks::usize Count>
+rocks::Result<void> SpawnFans(rocks::World& world, rocks::AssetId upper, rocks::AssetId lower,
+                              const SkyCarrierFan (&fans)[Count], rocks::ObjectHandle parent,
+                              double turnRate) noexcept {
+    for (const SkyCarrierFan& fan : fans) {
+        const rocks::Rotator<double> rate(0.0, turnRate / rocks::math::Sqrt(double{fan.scale}),
+                                          0.0);
+        const rocks::Rotator<double> counter(0.0, -rate.yaw, 0.0);
+        auto top = SpawnPart(
+            world, upper,
+            Placed(rocks::Vec3d(fan.x, fan.y, fan.upperZ), rocks::Rotator<double>(), fan.scale),
+            parent, rate);
+        auto bottom = SpawnPart(
+            world, lower,
+            Placed(rocks::Vec3d(fan.x, fan.y, fan.lowerZ), rocks::Rotator<double>(), fan.scale),
+            parent, counter);
+        if (!top || !bottom) {
+            return Fail(!top ? top.Error() : bottom.Error());
+        }
+    }
+
+    return rocks::Result<void>::Success();
+}
+
+// 노즐마다 화염과 아지랑이를 둔다.
+template <rocks::usize Count>
+rocks::Result<void> SpawnExhaust(rocks::World& world, const Fleet& fleet,
+                                 const SkyCarrierOffset (&nozzles)[Count],
+                                 const rocks::Vec3d& flameScale, const rocks::Vec3d& hazeScale,
+                                 rocks::ObjectHandle parent) noexcept {
+    if (auto burning = SpawnFlames(world, fleet.flame, nozzles, flameScale, parent); !burning) {
+        return burning;
+    }
+
+    return SpawnFlames(world, fleet.haze, nozzles, hazeScale, parent);
+}
+
+// 기체 하나와 그 프로펠러·로터·리프트 팬을 둔다. flying이면 로터가 돈다. 돌려주는 값은 기체 root다.
 rocks::Result<rocks::ObjectHandle> SpawnAircraft(rocks::World& world, const Fleet& fleet,
                                                  AircraftKind kind, const rocks::Transform& at,
                                                  rocks::ObjectHandle parent, bool flying) noexcept {
     const rocks::AssetId body =
-        kind == AircraftKind::Fighter ? (flying ? fleet.fighterFlight : fleet.fighter)
-        : kind == AircraftKind::Recon ? (flying ? fleet.reconFlight : fleet.recon)
-                                      : fleet.strike;
+        kind == AircraftKind::Fighter  ? (flying ? fleet.fighterFlight : fleet.fighter)
+        : kind == AircraftKind::Recon  ? (flying ? fleet.reconFlight : fleet.recon)
+        : kind == AircraftKind::Strike ? fleet.strike
+                                       : (flying ? fleet.lifterFlight : fleet.lifter);
     auto root = SpawnPart(world, body, at, parent);
     if (!root || root.Value().IsNull()) {
         return root;
     }
 
     if (kind == AircraftKind::Fighter && flying) {
-        auto burning = SpawnFlames(world, fleet.flame, SkyCarrierFighterNozzles, FighterFlameScale,
-                                   root.Value());
-        if (burning) {
-            burning = SpawnFlames(world, fleet.haze, SkyCarrierFighterNozzles, FighterHazeScale,
-                                  root.Value());
+        if (auto burning = SpawnExhaust(world, fleet, SkyCarrierFighterNozzles, FighterFlameScale,
+                                        FighterHazeScale, root.Value());
+            !burning) {
+            return rocks::Result<rocks::ObjectHandle>::Failure(burning.Error());
+        }
+    }
+
+    if (kind == AircraftKind::Lifter) {
+        auto fitted = SpawnFans(world, fleet.upperFan, fleet.lowerFan, SkyCarrierLifterFans,
+                                root.Value(), flying ? LifterFanRate : 0.0);
+        if (fitted && flying) {
+            fitted = SpawnExhaust(world, fleet, SkyCarrierLifterNozzles, LifterFlameScale,
+                                  LifterHazeScale, root.Value());
         }
 
-        if (!burning) {
-            return rocks::Result<rocks::ObjectHandle>::Failure(burning.Error());
+        if (!fitted) {
+            return rocks::Result<rocks::ObjectHandle>::Failure(fitted.Error());
         }
     }
 
@@ -399,21 +457,9 @@ SpawnShipAndAircraft(rocks::World& world, const rocks::AssetManager& manager) no
 
     const rocks::AssetId upper = FindAsset(manager, UpperFanPath);
     const rocks::AssetId lower = FindAsset(manager, LowerFanPath);
-    for (const SkyCarrierFan& fan : SkyCarrierFans) {
-        const rocks::Rotator<double> rate(0.0, LiftFanRate / rocks::math::Sqrt(double{fan.scale}),
-                                          0.0);
-        const rocks::Rotator<double> counter(0.0, -rate.yaw, 0.0);
-        auto top = SpawnPart(
-            world, upper,
-            Placed(rocks::Vec3d(fan.x, fan.y, fan.upperZ), rocks::Rotator<double>(), fan.scale),
-            ship.Value(), rate);
-        auto bottom = SpawnPart(
-            world, lower,
-            Placed(rocks::Vec3d(fan.x, fan.y, fan.lowerZ), rocks::Rotator<double>(), fan.scale),
-            ship.Value(), counter);
-        if (!top || !bottom) {
-            return Made::Failure(!top ? top.Error() : bottom.Error());
-        }
+    if (auto lifting = SpawnFans(world, upper, lower, SkyCarrierFans, ship.Value(), LiftFanRate);
+        !lifting) {
+        return Made::Failure(lifting.Error());
     }
 
     if (auto burning = SpawnFlames(world, FindAsset(manager, ShipFlamePath), SkyCarrierMainNozzles,
@@ -428,13 +474,27 @@ SpawnShipAndAircraft(rocks::World& world, const rocks::AssetManager& manager) no
         return Made::Failure(shimmering.Error());
     }
 
-    const Fleet fleet{FindAsset(manager, FighterFlamePath), FindAsset(manager, FighterHazePath),
-                      FindAsset(manager, FighterPath),      FindAsset(manager, FighterFlightPath),
-                      FindAsset(manager, ReconPath),        FindAsset(manager, ReconFlightPath),
-                      FindAsset(manager, PropellerPath),    FindAsset(manager, StrikePath),
-                      FindAsset(manager, RotorPath)};
+    const Fleet fleet{FindAsset(manager, FighterFlamePath),
+                      FindAsset(manager, FighterHazePath),
+                      FindAsset(manager, FighterPath),
+                      FindAsset(manager, FighterFlightPath),
+                      FindAsset(manager, ReconPath),
+                      FindAsset(manager, ReconFlightPath),
+                      FindAsset(manager, PropellerPath),
+                      FindAsset(manager, StrikePath),
+                      FindAsset(manager, RotorPath),
+                      FindAsset(manager, LifterPath),
+                      FindAsset(manager, LifterFlightPath),
+                      upper,
+                      lower};
     if (auto parked = SpawnParked(world, fleet, AircraftKind::Fighter, SkyCarrierParkedFighters,
                                   ship.Value());
+        !parked) {
+        return Made::Failure(parked.Error());
+    }
+
+    if (auto parked =
+            SpawnParked(world, fleet, AircraftKind::Lifter, SkyCarrierParkedLifters, ship.Value());
         !parked) {
         return Made::Failure(parked.Error());
     }
@@ -507,6 +567,24 @@ SpawnShipAndAircraft(rocks::World& world, const rocks::AssetManager& manager) no
         rocks::Result<void> added =
             world.With<SkyCarrierMotion>(motion.Value(), [&root](SkyCarrierMotion& value) noexcept {
                 return value.AddFlyby(root.Value());
+            });
+        if (!added) {
+            return Made::Failure(added.Error());
+        }
+    }
+
+    // 출격 장면의 기체다: 강습기와 앞서 나는 전투기들(SkyCarrierSortieAt의 번호 순서).
+    for (rocks::uint32 index = 0; index < SkyCarrierSortieAircraft; ++index) {
+        auto root =
+            SpawnAircraft(world, fleet, index == 0 ? AircraftKind::Lifter : AircraftKind::Fighter,
+                          Placed(ShipOrigin), rocks::ObjectHandle{}, true);
+        if (!root) {
+            return Made::Failure(root.Error());
+        }
+
+        rocks::Result<void> added =
+            world.With<SkyCarrierMotion>(motion.Value(), [&root](SkyCarrierMotion& value) noexcept {
+                return value.AddSortie(root.Value());
             });
         if (!added) {
             return Made::Failure(added.Error());
@@ -709,7 +787,7 @@ rocks::Result<rocks::Transform> CameraStart(const char* focus) noexcept {
 
     rocks::Log::Error(LogSkyCarrier,
                       "--showcase-focus {Name} is not a sky carrier view; use wide, front, side, "
-                      "stern, belly, fan, deck or sun",
+                      "stern, belly, fan, deck, lifter or sun",
                       wanted);
     return rocks::Result<rocks::Transform>::Failure(rocks::ErrorCode::NotFound);
 }

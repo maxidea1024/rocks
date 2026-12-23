@@ -1,17 +1,22 @@
 #pragma once
 
 #include "ShowcaseTourCamera.h"
+#include "SkyCarrierSortie.h"
 
 namespace sandbox {
 
-// 공중 항모 데모의 카메라 투어 경로다(Docs/Design/SkyCarrierDemo.ko.md "카메라 투어"). 장면 다섯을
-// 차례로 돌고 장면이 바뀔 때 화면을 자른다. 좌표는 항모 원점 기준 cm다(+X 함수, +Y 우현).
+// 공중 항모 데모의 카메라 투어 경로다(Docs/Design/SkyCarrierDemo.ko.md "카메라 투어"). 장면 일곱을
+// 차례로 돌고 장면이 바뀔 때 화면을 자른다. 마지막 둘은 출격이다(SkyCarrierSortie.h). 좌표는 항모
+// 원점 기준 cm다(+X 함수, +Y 우현).
 
 // 한 바퀴의 길이(초)다.
 double SkyCarrierTourLapSeconds() noexcept;
 
 // 투어 시작에서 seconds 뒤가 몇 번째 장면인지다(한 바퀴마다 되풀이한다).
 rocks::uint32 SkyCarrierTourShotAt(double seconds) noexcept;
+
+// 투어 시작에서 seconds 뒤가 출격 장면이면 그 구간과 구간 안의 시각(초)을 채우고 참이다.
+bool SkyCarrierTourSortieAt(double seconds, SkyCarrierSortieLeg& leg, double& legSeconds) noexcept;
 
 // 투어 시작에서 seconds 뒤의 자세다. origin은 항모 원점의 월드 위치(cm)다.
 ShowcaseTourPose SkyCarrierTourPoseAt(const rocks::Vec3d& origin, double seconds) noexcept;

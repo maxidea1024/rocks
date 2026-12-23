@@ -44,11 +44,17 @@ inline constexpr SkyCarrierFan SkyCarrierFans[] = {
 };
 
 inline constexpr SkyCarrierSpot SkyCarrierParkedFighters[] = {
-    {600.0f, -1100.0f, 0.35f, 0.56f, 0.0f},   {600.0f, 1100.0f, 0.35f, 0.56f, 0.0f},
-    {-2000.0f, -1950.0f, -1.5f, 0.0f, 60.0f}, {-600.0f, -1900.0f, -1.5f, 0.0f, 60.0f},
-    {1200.0f, -1950.0f, -1.5f, 0.0f, 60.0f},  {-2200.0f, 1950.0f, -1.5f, 0.0f, -60.0f},
-    {-600.0f, 1950.0f, -1.5f, 0.0f, -60.0f},  {1200.0f, 1950.0f, -1.5f, 0.0f, -60.0f},
+    {600.0f, -1100.0f, 0.35f, 0.56f, 0.0f},  {600.0f, 1100.0f, 0.35f, 0.56f, 0.0f},
+    {-600.0f, -1900.0f, -1.5f, 0.0f, 60.0f}, {1200.0f, -1950.0f, -1.5f, 0.0f, 60.0f},
+    {-600.0f, 1950.0f, -1.5f, 0.0f, -60.0f}, {1200.0f, 1950.0f, -1.5f, 0.0f, -60.0f},
     {-5200.0f, 0.0f, -1.5f, 0.0f, 0.0f},
+};
+
+inline constexpr SkyCarrierSpot SkyCarrierParkedLifters[] = {
+    {-2250.0f, -1680.0f, -1.5f, 0.0f, 38.0f},
+    {-3950.0f, -1620.0f, -1.5f, 0.0f, 38.0f},
+    {-2250.0f, 1680.0f, -1.5f, 0.0f, -38.0f},
+    {-3950.0f, 1620.0f, -1.5f, 0.0f, -38.0f},
 };
 
 inline constexpr SkyCarrierSpot SkyCarrierParkedReconDrones[] = {
@@ -57,9 +63,9 @@ inline constexpr SkyCarrierSpot SkyCarrierParkedReconDrones[] = {
 };
 
 inline constexpr SkyCarrierSpot SkyCarrierParkedStrikeDrones[] = {
-    {-3400.0f, -960.0f, 0.0f, 0.0f, 20.0f},
-    {-3900.0f, -1180.0f, 0.0f, 0.0f, -15.0f},
-    {-3450.0f, -1440.0f, 0.0f, 0.0f, 5.0f},
+    {-3300.0f, 220.0f, 0.0f, 0.0f, 20.0f},
+    {-3800.0f, -20.0f, 0.0f, 0.0f, -15.0f},
+    {-3350.0f, -280.0f, 0.0f, 0.0f, 5.0f},
 };
 
 // Main drive nozzles of the ship and of a fighter, where the flames start.
@@ -72,6 +78,19 @@ inline constexpr SkyCarrierOffset SkyCarrierFighterNozzles[] = {
     {-715.0f, 74.0f, 195.5f},
     {-715.0f, -74.0f, 195.5f},
 };
+
+// Lift fans and nozzles of an assault lifter, and the eyes of its left pilot, in its own space.
+inline constexpr SkyCarrierFan SkyCarrierLifterFans[] = {
+    {-95.0f, -410.0f, 362.72f, 340.88f, 0.1998f},
+    {-95.0f, 410.0f, 362.72f, 340.88f, 0.1998f},
+};
+
+inline constexpr SkyCarrierOffset SkyCarrierLifterNozzles[] = {
+    {-705.0f, -212.0f, 478.0f},
+    {-705.0f, 212.0f, 478.0f},
+};
+
+inline constexpr SkyCarrierOffset SkyCarrierLifterEye = {486.0f, -46.0f, 323.0f};
 
 // Shaft of the pusher propeller (turns about X) in reconnaissance drone space.
 inline constexpr SkyCarrierOffset SkyCarrierReconPropeller = {-422.0f, 0.0f, 134.0f};

@@ -210,7 +210,7 @@ def weather(ob, reach, soot_x=None):
 ASSETS = ("SM_ReconDrone", "SM_ReconDrone_Propeller", "SM_StrikeDrone", "SM_StrikeDrone_Rotor")
 # preview only: x, y, z, heading in degrees
 RECON_AT = [(34, -18.5, 0, 82), (30, 18.8, 0, -98), (58, -52, 20, 6)]
-STRIKE_AT = [(-34, 9.6, 0, -20), (-39, 11.8, 0, 15), (-34.5, 14.4, 0, -5), (26, -40, 7, 12), (33, -46, 10, 8), (20, -47, 9, 16)]
+STRIKE_AT = [(-33, -2.2, 0, -20), (-38, .2, 0, 15), (-33.5, 2.8, 0, -5), (26, -40, 7, 12), (33, -46, 10, 8), (20, -47, 9, 16)]
 
 
 def steps():

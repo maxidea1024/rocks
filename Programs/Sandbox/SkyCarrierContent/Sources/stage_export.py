@@ -91,7 +91,8 @@ def steps():
         write(name, [bpy.data.objects[name]]); yield
     write("SM_CarrierFighter", [bpy.data.objects["SM_CarrierFighter"]]); yield
     import stage_drones
-    for name in stage_drones.ASSETS:
+    import stage_lifter
+    for name in stage_drones.ASSETS + stage_lifter.ASSETS:
         write(name, [bpy.data.objects[name]]); yield
     yield from flight_steps()
 

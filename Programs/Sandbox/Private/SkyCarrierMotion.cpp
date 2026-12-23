@@ -1,6 +1,8 @@
 #include "SkyCarrierMotion.h"
 
 #include "SkyCarrierFlyby.h"
+#include "SkyCarrierSortie.h"
+#include "SkyCarrierTour.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -96,7 +98,7 @@ SkyCarrierPose SkyCarrierPoseAt(const SkyCarrierPath& path, double seconds) noex
 }
 
 SkyCarrierMotion::SkyCarrierMotion(rocks::Allocator& allocator) noexcept
-    : Actor(allocator), aircraft_(allocator), flybys_(allocator) {
+    : Actor(allocator), aircraft_(allocator), flybys_(allocator), sortie_(allocator) {
     PrimaryTick().tick = true;
 }
 
@@ -108,7 +110,13 @@ rocks::Result<void> SkyCarrierMotion::AddAircraft(rocks::ObjectHandle root,
 }
 
 rocks::Result<void> SkyCarrierMotion::AddFlyby(rocks::ObjectHandle root) noexcept {
-    return flybys_.TryEmplaceBack(Flyby{root, true})
+    return flybys_.TryEmplaceBack(Visitor{root, true})
+               ? rocks::Result<void>::Success()
+               : rocks::Result<void>::Failure(rocks::ErrorCode::OutOfMemory);
+}
+
+rocks::Result<void> SkyCarrierMotion::AddSortie(rocks::ObjectHandle root) noexcept {
+    return sortie_.TryEmplaceBack(Visitor{root, true})
                ? rocks::Result<void>::Success()
                : rocks::Result<void>::Failure(rocks::ErrorCode::OutOfMemory);
 }
@@ -121,6 +129,7 @@ void SkyCarrierMotion::OnTick(const rocks::TickContext& context) noexcept {
             rocks::math::Min(riseSeconds_ + context.deltaSeconds, SkyCarrierSettledSeconds);
     }
 
+    const bool touring = tourDriven_;
     tourDriven_ = false;
     const double rise = SkyCarrierRiseAt(riseSeconds_);
     if (!ship_.IsNull()) {
@@ -149,16 +158,34 @@ void SkyCarrierMotion::OnTick(const rocks::TickContext& context) noexcept {
 
         Show(flybys_[wing], shown);
     }
+
+    SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;
+    double legSeconds = 0.0;
+    const bool flying = touring && SkyCarrierTourSortieAt(lapSeconds_, leg, legSeconds);
+    for (rocks::uint32 index = 0; index < sortie_.Size(); ++index) {
+        if (sortie_[index].root.IsNull()) {
+            continue;
+        }
+
+        SkyCarrierPose pose;
+        const bool shown =
+            flying && SkyCarrierSortieAt(shipLocation_, index, leg, legSeconds, pose);
+        if (shown) {
+            Place(sortie_[index].root, pose.location, pose.rotation);
+        }
+
+        Show(sortie_[index], shown);
+    }
 }
 
-void SkyCarrierMotion::Show(Flyby& flyby, bool shown) noexcept {
-    if (flyby.shown == shown) {
+void SkyCarrierMotion::Show(Visitor& visitor, bool shown) noexcept {
+    if (visitor.shown == shown) {
         return;
     }
 
-    flyby.shown = shown;
+    visitor.shown = shown;
     Check(GetWorld().With<rocks::SceneComponent>(
-        flyby.root, [shown](rocks::SceneComponent& component) noexcept {
+        visitor.root, [shown](rocks::SceneComponent& component) noexcept {
             component.SetVisibility(shown, true);
         }));
 }

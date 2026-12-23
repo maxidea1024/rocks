@@ -1,0 +1,35 @@
+#pragma once
+
+#include "ShowcaseTourCamera.h"
+#include "SkyCarrierMotion.h"
+
+#include <Base/Types.h>
+
+namespace sandbox {
+
+// 강습기의 출격이다(Docs/Design/SkyCarrierDemo.ko.md "출격"). 투어 마지막의 두 구간을 난다.
+// 경로는 2초 간격 조절점의 3차 B-spline이라 위치·속도·가속이 이어진다. 상태가 없어 같은 시각이면
+// 같은 자세다.
+enum class SkyCarrierSortieLeg : rocks::uint8 {
+    // 갑판에서 떠올라 함수 사이로 나가 구름으로 뛰어든다. 카메라는 밖에서 따라간다.
+    Launch,
+    // 구름을 뚫고 나와 항모 위를 지난다. 카메라는 왼쪽 조종사의 눈이다.
+    Return
+};
+
+inline constexpr double SkyCarrierLaunchSeconds = 20.0;
+inline constexpr double SkyCarrierReturnSeconds = 22.0;
+
+// 0번이 강습기, 1·2번이 돌아오는 구간에서 앞서 나는 전투기다.
+inline constexpr rocks::uint32 SkyCarrierSortieAircraft = 3;
+
+// leg의 시작에서 seconds 뒤에 index번 기체가 날고 있으면 pose(origin 기준 월드 cm)를 채우고
+// 참이다. 거짓이면 숨겨야 한다.
+bool SkyCarrierSortieAt(const rocks::Vec3d& origin, rocks::uint32 index, SkyCarrierSortieLeg leg,
+                        double seconds, SkyCarrierPose& pose) noexcept;
+
+// leg의 시작에서 seconds 뒤의 카메라 자세다.
+ShowcaseTourPose SkyCarrierSortieCameraAt(const rocks::Vec3d& origin, SkyCarrierSortieLeg leg,
+                                          double seconds) noexcept;
+
+} // namespace sandbox

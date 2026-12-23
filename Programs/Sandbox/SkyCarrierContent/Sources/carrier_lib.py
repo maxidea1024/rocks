@@ -16,13 +16,14 @@ MATERIALS = {
     "PaintAmber":   (None, 1, (0.80, 0.33, 0.02), 0, 0.58, None, 0),
     "Glass":        (None, 1, (0.020, 0.020, 0.014), 0, 0.04, None, 0),
     "PaintRed":     (None, 1, (0.42, 0.030, 0.020), 0, 0.50, None, 0),
-    "Cockpit":      (None, 1, (0.035, 0.038, 0.042), 0, 0.62, None, 0),
+    "Cockpit":      (None, 1, (0.120, 0.125, 0.130), 0, 0.62, None, 0),
     "Helmet":       (None, 1, (0.105, 0.110, 0.105), 0, 0.42, None, 0),
     "StoreGrey":    (None, 1, (0.300, 0.310, 0.315), 0, 0.50, None, 0),
     "WheelHub":     (None, 1, (0.36, 0.36, 0.35), 1, 0.42, None, 0),
     "ScreenGreen":  (None, 1, (0.01, 0.03, 0.01), 0, 0.2, (0.10, 1.0, 0.32), 1.5),
     "FlightSuit":   (None, 1, (0.085, 0.100, 0.070), 0, 0.85, None, 0),
     "CanopyGlass":  (None, 1, (0.74, 0.40, 0.11), 1, 0.05, None, 0),
+    "SmokedGlass":  (None, 1, (0.045, 0.060, 0.072), 1, 0.05, None, 0),
     "BareMetal":    (None, 1, (0.46, 0.45, 0.43), 1, 0.30, None, 0),
     "HotMetal":     (None, 1, (0.27, 0.185, 0.150), 1, 0.36, None, 0),
     "BladeMetal":   (None, 1, (0.20, 0.21, 0.225), 1, 0.27, None, 0),
@@ -34,6 +35,10 @@ MATERIALS = {
     "ThrusterGlow": (None, 1, (0.02, 0.05, 0.08), 0, 0.4, (0.05, 0.32, 1.0), 14),
     "JetBurner":    (None, 1, (0.03, 0.025, 0.022), 1, 0.5, None, 0),
     "JetSkin":      ("Fighter", None, (1.0, 1.0, 1.0), 1, 1, None, 0),
+    "LifterSkin":   ("Lifter", None, (1.0, 1.0, 1.0), 1, 1, None, 0),
+    "HudGreen":     (None, 1, (0.0, 0.0, 0.0), 0, 0.5, (0.16, 1.0, 0.36), 5),
+    "CockpitDisplay": (None, 1, (0.01, 0.012, 0.014), 0, 0.18, (0.10, 0.55, 0.45), 1.2),
+    "HullEmblem":   (None, 1, (0.60, 0.585, 0.53), 0, 0.65, None, 0),         # picture and cut-out: make_emblem.py
     "DroneSkin":    ("Drone", 3, (0.225, 0.235, 0.235), 1, 1, None, 0),
     "DroneOlive":   ("Drone", 3, (0.150, 0.152, 0.120), 1, 1, None, 0),
     "DroneDark":    ("Drone", 3, (0.070, 0.074, 0.077), 1, 1, None, 0),
@@ -67,12 +72,15 @@ def material(name):
     bsdf.inputs["Metallic"].default_value = metallic
     bsdf.inputs["Roughness"].default_value = roughness
     m.diffuse_color = (*tint, 1)
-    if name == "CanopyGlass":                            # tinted, see-through; exported as alpha BLEND
+    if name in ("CanopyGlass", "SmokedGlass"):                           # tinted, see-through; exported as alpha BLEND
         bsdf.inputs["Alpha"].default_value = 0.56
         m.surface_render_method = "BLENDED"
     if emissive:
         bsdf.inputs["Emission Color"].default_value = (*emissive, 1)
         bsdf.inputs["Emission Strength"].default_value = strength
+    if name == "HullEmblem":
+        node = nodes.new("ShaderNodeTexImage"); node.image = bpy.data.images.load(str(TEXTURES / "T_Emblem_BaseColor.png"), check_existing=True)
+        links.new(node.outputs["Color"], bsdf.inputs["Base Color"]); links.new(node.outputs["Alpha"], bsdf.inputs["Alpha"])
     if texture_set:
         def image(kind, colour):
             path = str(TEXTURES / f"T_{texture_set}_{kind}.png")
