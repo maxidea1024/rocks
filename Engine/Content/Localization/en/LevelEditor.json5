@@ -242,6 +242,9 @@
     "LevelEditor.Viewport.NoScene": {
       "source": "Scene rendering needs the editor asset source"
     },
+    "LevelEditor.Viewport.RebuildLighting": {
+      "source": "LIGHTING NEEDS TO BE REBUILT ({N} unbuilt objects)"
+    },
     "LevelEditor.ViewportToolbar.CoordinateSystem": {
       "source": "Coordinate System"
     },

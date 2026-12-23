@@ -46,11 +46,14 @@ public sealed class EditorFramework : EngineModuleRules
     // RenderGraph: the texture preview draws one full screen pass for each preview (Docs/Design/TextureEditor.ko.md section 7.2).
     // Ignis and StaticLightingWorld: the shell installs the baked lighting validity check over the asset session's packages and updates the lighting
     // registry of the editing World and the Tryout Worlds (Docs/Design/Ignis section 14.9.10, IG4b3).
+    // AssetNugget, TargetProfiles, MaterialCook and ShaderCore: the shell gives the lighting build the derived data cache, the target profile and
+    // the shader formats (Docs/Design/Ignis section 14.16.7, IG7f).
     protected override string[] PrivateDependencies =>
         [
             "EditorAssetSourceHost", "EngineAssets", "ToolFontSet", "UiWindowHost", "TextLayoutBackend", "RenderBase", "Graphics", "ModuleLoader", "AssetDatabase", "HostConfig",
             "ProductAssetHooks", "ProductAssetImporters", "TextureTools", "AssetRuntime", "LevelAssets", "Progress",
             "Projects", "DesktopDialogs", "SparksDictionaryExport", "Tags", "InputActions", "TextCatalog", "Gameplay", "ScriptGame", "ScriptWorld", "ScriptLevelHooks", "SaveGame",
             "SourceCodeAccess", "WorldIntegration", "Task", "Ignis", "StaticLightingWorld", "RenderGraph",
+            "AssetNugget", "TargetProfiles", "MaterialCook", "ShaderCore",
         ];
 }

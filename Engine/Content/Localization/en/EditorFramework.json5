@@ -554,6 +554,99 @@
     "Shell.Home.UnknownEngine": {
       "source": "Unknown"
     },
+    "Shell.Lighting.Busy": {
+      "source": "Lighting is being built. Cancel the build to continue."
+    },
+    "Shell.Lighting.Cancelled": {
+      "source": "Lighting build cancelled"
+    },
+    "Shell.Lighting.Completed": {
+      "source": "Lighting build completed"
+    },
+    "Shell.Lighting.Failed": {
+      "source": "Lighting build failed"
+    },
+    "Shell.Lighting.LockWait": {
+      "source": "The built lighting is saved when the other process finishes using the project."
+    },
+    "Shell.Lighting.SettingMessage": {
+      "source": "Build lighting once to apply this change. It removes the existing baked lighting."
+    },
+    "Shell.Lighting.SettingTitle": {
+      "source": "Baked Lighting"
+    },
+    "Shell.Lighting.StaleLevel": {
+      "source": "The baked lighting of this level does not match the current scene. Build it again."
+    },
+    "Shell.Lighting.Stopped": {
+      "source": "The lighting build stopped ({Error}). See the Output Log."
+    },
+    "Shell.Lighting.Time": {
+      "source": "Build time: {Time}"
+    },
+    "Shell.Menu.Build": {
+      "source": "Build"
+    },
+    "Shell.Menu.Build.BuildLighting": {
+      "source": "Build Lighting"
+    },
+    "Shell.Menu.Build.BuildLightingTip": {
+      "source": "Builds the static lighting of the open level."
+    },
+    "Shell.Menu.Build.BuildingTip": {
+      "source": "Lighting is already being built."
+    },
+    "Shell.Menu.Build.CancelLighting": {
+      "source": "Cancel Lighting Build"
+    },
+    "Shell.Menu.Build.CancelLightingTip": {
+      "source": "Stops the lighting build that is running."
+    },
+    "Shell.Menu.Build.High": {
+      "source": "High"
+    },
+    "Shell.Menu.Build.HighTip": {
+      "source": "Close to the final result."
+    },
+    "Shell.Menu.Build.Lighting": {
+      "source": "Lighting"
+    },
+    "Shell.Menu.Build.Medium": {
+      "source": "Medium"
+    },
+    "Shell.Menu.Build.MediumTip": {
+      "source": "Less noise than Preview."
+    },
+    "Shell.Menu.Build.NoLevelTip": {
+      "source": "Open a level to build its lighting."
+    },
+    "Shell.Menu.Build.Preview": {
+      "source": "Preview"
+    },
+    "Shell.Menu.Build.PreviewTip": {
+      "source": "Fastest. Use it while you work on the level."
+    },
+    "Shell.Menu.Build.Production": {
+      "source": "Production"
+    },
+    "Shell.Menu.Build.ProductionTip": {
+      "source": "Slowest. Use it for the final lighting."
+    },
+    "Shell.Menu.Build.Quality": {
+      "source": "Lighting Quality"
+    },
+    "Shell.Menu.Build.QualityLevel": {
+      "source": "Quality Level"
+    },
+    "Shell.Menu.Build.QualityTip": {
+      "source": "The quality that Build Lighting uses."
+    },
+    "Shell.Menu.Build.ReadOnlyTip": {
+      "source": "The open level is read-only, so its lighting cannot be saved."
+    },
+    "Shell.Menu.Build.TryoutTip": {
+      "source": "Stop the Tryout to build lighting."
+    },
     "Shell.Menu.Edit": {
       "source": "Edit"
     },
@@ -623,6 +716,15 @@
     },
     "Shell.MessageLog.Info": {
       "source": "Info"
+    },
+    "Shell.MessageLog.Lighting": {
+      "source": "Lighting Results"
+    },
+    "Shell.MessageLog.LightingBuilding": {
+      "source": "Building lighting..."
+    },
+    "Shell.MessageLog.LightingShow": {
+      "source": "Go to Object or Asset"
     },
     "Shell.MessageLog.OpenSource": {
       "source": "Open Source"

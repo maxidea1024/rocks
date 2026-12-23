@@ -41,6 +41,7 @@ class ShellSparksDictionary;
 class ShellStatusBarToolBar;
 class ShellToolBar;
 class ShellTryout;
+struct ShellLightingParts;
 class ShellAutosave;
 class ShellProgress;
 class ShellProjectSwitch;
@@ -69,7 +70,8 @@ class ShellSceneRendering;
 // Sparks 사전 검사(34장)는 sparksDictionary가 파일을 쓰지 않았고 메모리 글자에 절이 있는지 본다.
 // Tryout 검사(35.13절 6·35.14절 5)는 self-test 프로젝트에서 tryout으로 Play·Pause·Skip·Resume·
 // Stop·레벨 닫기를 본다. 장면 렌더 검사(37장 ST9b1)는 scenes의 시험 입구로 프레임마다 안개 색을
-// 바꿔 같은 Step 뒤 렌더 타깃 캡처를 본다(RunSceneRenderingSelfTest).
+// 바꿔 같은 Step 뒤 렌더 타깃 캡처를 본다(RunSceneRenderingSelfTest). 조명 굽기 검사(Docs/Design/
+// Ignis 14.16.10절)는 self-test 프로젝트의 작은 레벨을 굽는다(RunLightingSelfTest).
 int32 RunShellSelfTest(
     Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
     const ShellContent& content, PanelRegistry& panels, ShellLayout& layout,
@@ -83,8 +85,8 @@ int32 RunShellSelfTest(
     ShellAssetEditors* assetEditors, ShellDrawers& drawers, ShellToolBar& toolBar,
     const ShellStatusBarToolBar& statusToolBar, ShellExitPrompts& exits,
     ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary, ShellTryout& tryout,
-    const ShellAssetSource& assetSource, ModuleLoader& modules,
-    ShellSceneRendering& scenes) noexcept;
+    const ShellAssetSource& assetSource, ModuleLoader& modules, ShellSceneRendering& scenes,
+    const ShellLightingParts& lighting) noexcept;
 
 // 셸 스냅샷이다(16.14절): 몇 프레임을 그린 뒤 주 창을 캡처해 Saved/RocksStrata/Shell.ppm에 쓴다.
 // 사람 확인 자료다. 실패는 Error 로그와 SnapshotFailed다.

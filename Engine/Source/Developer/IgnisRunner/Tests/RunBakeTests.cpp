@@ -549,6 +549,13 @@ TEST(BakeWorkerArguments_Parse) {
         CHECK(!ParseBakeWorkerArguments(Span<const StringView>(arguments), out));
     }
 
+    const StringView version[] = {"--print-version", "--denoiser=FireflyRemover"};
+    BakeWorkerArguments printed;
+    REQUIRE(ParseBakeWorkerArguments(Span<const StringView>(version), printed));
+    CHECK((printed.printsVersion && printed.denoiser == LightBakeDenoiser::FireflyRemover));
+    const StringView badDenoiser[] = {"--print-version", "--denoiser=Best"};
+    CHECK(!ParseBakeWorkerArguments(Span<const StringView>(badDenoiser), printed));
+
     const StringView missing[] = {"--scene=a"};
     BakeWorkerArguments out;
     CHECK(!ParseBakeWorkerArguments(Span<const StringView>(missing), out));

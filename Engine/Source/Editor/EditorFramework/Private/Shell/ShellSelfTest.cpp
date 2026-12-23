@@ -33,6 +33,7 @@
 #include "ShellStatusBarToolBar.h"
 #include "ShellSelfTestAssetRefresh.h"
 #include "ShellSelfTestTryout.h"
+#include "ShellSelfTestLighting.h"
 #include "ShellSelfTestUnsavedEdits.h"
 #include "ShellSelfTestScenes.h"
 #include "ShellSelfTestSidebar.h"
@@ -696,8 +697,8 @@ void CheckModuleBarMenus(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
 // 돌아온다.
 void CheckMenuRegistry(ui::UiWindowSet& windows, ui::UiWindow& primary, ShellMenuBar& menuBar,
                        MenuRegistry& menus, Allocator& allocator, const auto& expect) noexcept {
-    const StringView shellBar[] = {ShellFileMenuName, ShellEditMenuName, ShellWindowMenuName,
-                                   ShellToolsMenuName, ShellHelpMenuName};
+    const StringView shellBar[] = {ShellFileMenuName,  ShellEditMenuName,  ShellWindowMenuName,
+                                   ShellToolsMenuName, ShellBuildMenuName, ShellHelpMenuName};
     constexpr usize shellCount = sizeof(shellBar) / sizeof(shellBar[0]);
     Array<MenuBarItem> items(allocator);
     const bool collected = static_cast<bool>(menus.CollectBarMenus(ShellMainMenuName, items));
@@ -710,7 +711,7 @@ void CheckMenuRegistry(ui::UiWindowSet& windows, ui::UiWindow& primary, ShellMen
 
     expect(collected && matched == shellCount && !items.IsEmpty() &&
                items[items.Size() - 1].menu == ShellHelpMenuName,
-           "the registry main menu has File, Edit, Window, Tools and Help in order, Help last");
+           "the registry main menu has File, Edit, Window, Tools, Build and Help in order");
     const usize barCount = items.Size();
     ui::MenuBar* bar = menuBar.Current();
     expect(bar != nullptr && bar->MenuCount() == barCount,
@@ -4148,8 +4149,8 @@ int32 RunShellSelfTest(
     ShellAssetEditors* assetEditors, ShellDrawers& drawers, ShellToolBar& toolBar,
     const ShellStatusBarToolBar& statusToolBar, ShellExitPrompts& exits,
     ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary, ShellTryout& tryout,
-    const ShellAssetSource& assetSource, ModuleLoader& modules,
-    ShellSceneRendering& scenes) noexcept {
+    const ShellAssetSource& assetSource, ModuleLoader& modules, ShellSceneRendering& scenes,
+    const ShellLightingParts& lighting) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -4267,6 +4268,9 @@ int32 RunShellSelfTest(
             assetEditors != nullptr && scenes.SceneConnection() != nullptr &&
                 RunUnsavedEditsSelfTest(allocator, windows, assets, kinds, *assetEditors, scenes),
             "unsaved changes show in the open viewports");
+        // 레벨 viewport 검사 뒤라 장면 연결이 에셋을 읽을 준비가 되어 있다.
+        expect(RunLightingSelfTest(allocator, windows, assets, levels, exits, lighting),
+               "the lighting build checks pass");
         CheckStaticMeshPreview(allocator, windows, assets, kinds, assetEditors, extensions, scenes,
                                expect);
         for (const PreviewWindowSelfTest& test : PreviewWindowSelfTests) {

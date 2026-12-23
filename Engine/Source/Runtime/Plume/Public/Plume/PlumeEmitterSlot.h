@@ -30,4 +30,15 @@ struct PlumeEmitterSlot {
 #endif
 };
 
+// slot이 쓰는 이미터 판 id다: emitterVersion이 빈 Guid면 이미터의 노출 버전(exposedVersion)이다
+// (Docs/Design/Plume/04-AssetModel.ko.md 4.3절 — 컴파일 요청과 실행 변환이 같은 규칙을 쓴다).
+//
+// 사용 예:
+//   const Guid wanted = PlumeSlotEmitterVersionId(slot, emitter);
+//   // emitter.versions에서 version.id == wanted인 판을 찾는다
+inline Guid PlumeSlotEmitterVersionId(const PlumeEmitterSlot& slot,
+                                      const PlumeEmitter& emitter) noexcept {
+    return slot.emitterVersion == Guid{} ? emitter.exposedVersion : slot.emitterVersion;
+}
+
 } // namespace rocks

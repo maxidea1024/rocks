@@ -591,6 +591,42 @@ private:
         return true;
     }
 
+    // 처리기(요청 차례 — 차례가 처리기 스크립트 차례다)와 emitterDependencies(요청 차례 — 의존 순회
+    // 차례가 순환 처리 결과를 바꾼다)다(08.21.2절). 생성 수 필드도 결과 형식에 실리므로 넣는다.
+    bool WriteEventHandlers(CompileKeyWriter& writer,
+                            const PlumeSystemCompileEmitter& emitter) noexcept {
+        if (!writer.U32(static_cast<uint32>(emitter.eventHandlers.Size()))) {
+            return false;
+        }
+
+        for (const PlumeSystemCompileEventHandler& handler : emitter.eventHandlers) {
+            NameLease lease;
+            StringView eventName;
+            const bool named = !handler.sourceEventName.IsNone();
+            if ((named && !NameText(handler.sourceEventName, lease, eventName)) ||
+                !writer.Id(handler.id) || !writer.Id(handler.output) ||
+                !writer.U32(static_cast<uint32>(handler.mode)) ||
+                !writer.Bool(handler.updateInitialValues) || !writer.Id(handler.sourceEmitterId) ||
+                !writer.Bool(named) || !writer.Text(eventName) ||
+                !writer.I32(handler.spawnNumber) || !writer.I32(handler.maxEventsPerFrame) ||
+                !writer.Bool(handler.randomSpawnNumber) || !writer.I32(handler.minSpawnNumber)) {
+                return false;
+            }
+        }
+
+        if (!writer.U32(static_cast<uint32>(emitter.emitterDependencies.Size()))) {
+            return false;
+        }
+
+        for (const Guid& dependency : emitter.emitterDependencies) {
+            if (!writer.Id(dependency)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     bool WriteEmitters(CompileKeyWriter& writer) noexcept {
         if (!writer.U32(static_cast<uint32>(request_.emitters.Size()))) {
             return false;
@@ -625,7 +661,8 @@ private:
                 !writer.U32(static_cast<uint32>(emitter.simTarget)) ||
                 !writer.Bool(emitter.persistentIds) ||
                 !writer.U32(static_cast<uint32>(emitter.interpolatedSpawn)) ||
-                !writer.Bool(emitter.localSpace) || !writer.Bool(emitter.determinism)) {
+                !writer.Bool(emitter.localSpace) || !writer.Bool(emitter.determinism) ||
+                !WriteEventHandlers(writer, emitter)) {
                 return false;
             }
 

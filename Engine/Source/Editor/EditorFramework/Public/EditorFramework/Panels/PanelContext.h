@@ -38,6 +38,7 @@ class PanelHost;
 class ShellAssetBrowsing;
 class ShellAssetEvents;
 class ShellContentSaving;
+class ShellLightingState;
 class ShellTryoutState;
 class SourceCodeAccess;
 class StartupProject;
@@ -78,6 +79,9 @@ struct PanelContext {
     // 셸 Tryout 상태다(36장 36.3절 16 — Tryout 중 배치 꺼짐, 셸 수명). 패널보다 오래 산다. 없을 수
     // 있다(셸 밖 시험 패널 — 그때 Tryout이 없는 것으로 본다).
     const ShellTryoutState* tryout = nullptr;
+    // 열린 레벨의 구운 조명 상태다(Docs/Design/Ignis 14.16.7절 — viewport의 다시 구우라는 알림, 셸
+    // 수명). 패널보다 오래 산다. 없을 수 있다(셸 밖 시험 패널 — 그때 알림이 없다).
+    ShellLightingState* lighting = nullptr;
     // 셸 알림 서비스다(27장 STD93 — 셸 모듈 수명). 패널보다 오래 산다. 없을 수 있다(셸 밖 시험
     // 패널).
     EditorNotifications* notifications = nullptr;
