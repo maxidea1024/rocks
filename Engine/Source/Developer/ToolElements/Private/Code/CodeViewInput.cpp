@@ -114,7 +114,8 @@ KeyReply CodeView::OnKeyEvent(const KeyEvent& key) noexcept {
 
     if (event.type == input::InputEventType::Text) {
         StringBuilder<> typed(allocator_);
-        if (IsTypedCodePoint(event.codePoint) && typed.TryAppendCodePoint(event.codePoint)) {
+        if (IsTypedCodePoint(event.codePoint) && !TypeBracket(event.codePoint) &&
+            typed.TryAppendCodePoint(event.codePoint)) {
             ReplaceSelection(typed.View(), CodeEditKind::Typing);
         }
 
@@ -142,6 +143,13 @@ KeyReply CodeView::OnKeyEvent(const KeyEvent& key) noexcept {
     case Key::Z:
     case Key::Y:
         return command ? OnCommandKey(event.key, chord.shift) : Element::OnKeyEvent(key);
+    case Key::Slash:
+        if (!command || !CanToggleComment()) {
+            return Element::OnKeyEvent(key);
+        }
+
+        ToggleComment();
+        break;
     case Key::F10:
         // Shift+F10은 caret 자리에 문맥 메뉴를 연다(22.7a절).
         if (!chord.shift || command || chord.alt) {
@@ -196,7 +204,10 @@ KeyReply CodeView::OnKeyEvent(const KeyEvent& key) noexcept {
         break;
     }
     case Key::Backspace:
-        DeleteBackward(command);
+        if (command || readOnly_ || !EraseBracketPair()) {
+            DeleteBackward(command);
+        }
+
         break;
     case Key::Delete:
         DeleteForward(command);
@@ -219,7 +230,7 @@ KeyReply CodeView::OnKeyEvent(const KeyEvent& key) noexcept {
             return Element::OnKeyEvent(key);
         }
 
-        ReplaceSelection("\n", CodeEditKind::Separate);
+        InsertNewLine();
         break;
     case Key::Tab:
         // Tab은 편집기가 쓰므로 키보드로 나가는 길은 Ctrl+Tab이다. 읽기 전용이면 Tab이 초점을
@@ -232,6 +243,7 @@ KeyReply CodeView::OnKeyEvent(const KeyEvent& key) noexcept {
             return Element::OnKeyEvent(key);
         }
 
+        PressTab(extend);
         break;
     default:
         return Element::OnKeyEvent(key);

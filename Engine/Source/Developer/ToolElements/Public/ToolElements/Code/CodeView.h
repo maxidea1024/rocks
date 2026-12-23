@@ -7,6 +7,7 @@
 #include <Core/Text/String.h>
 #include <ToolElements/Code/CodeDocument.h>
 #include <ToolElements/Code/CodeHighlighter.h>
+#include <ToolElements/Code/CodeIndentStyle.h>
 #include <ToolElements/Editing/PointerGrip.h>
 #include <UiCore/Element.h>
 #include <UiCore/Styles/CodeEditorStyle.h>
@@ -26,14 +27,13 @@ class TextInputService;
 class TextLabel;
 class TextShaper;
 class UiTimer;
+struct CodeEditPlan;
 struct CodeLineLabel;
 
 // 코드 글꼴 크기의 기본값과 Ctrl+휠의 범위다(UE CodeEditorFontSize).
 inline constexpr float CodeDefaultFontSize = 9.0f;
 inline constexpr float CodeMinFontSize = 6.0f;
 inline constexpr float CodeMaxFontSize = 32.0f;
-inline constexpr uint32 CodeDefaultTabWidth = 4;
-inline constexpr uint32 CodeMaxTabWidth = 16;
 // 부모가 크기를 정하지 않을 때 원하는 크기다.
 inline constexpr Vec2 CodeViewDefaultSize{480, 240};
 
@@ -65,7 +65,7 @@ public:
         float fontSize = 0;
         // 비우면 강조하지 않는다.
         SharedPtr<const CodeTokenizer> tokenizer{};
-        uint32 tabWidth = CodeDefaultTabWidth;
+        CodeIndentStyle indent{};
         bool showLineNumbers = true;
         bool readOnly = false;
     };
@@ -89,6 +89,10 @@ public:
     // 할 것이 없으면 거짓이다. 읽기 전용이면 하지 않는다.
     bool Undo() noexcept;
     bool Redo() noexcept;
+    // 고른 줄의 한 줄 주석을 켜고 끈다(Ctrl+/). 토큰기가 주석 글자를 모르거나 읽기 전용이면 하지
+    // 않는다.
+    bool CanToggleComment() const noexcept;
+    void ToggleComment() noexcept;
     // 지금을 저장한 상태로 본다(Document().IsModified()).
     void MarkSaved() noexcept;
 
@@ -229,6 +233,17 @@ private:
     CodePosition HomeStop() const noexcept;
     bool UnitAt(CodePosition position, DragUnit unit, CodeRange& range) const noexcept;
 
+    // 들여쓰기·괄호(CodeViewTyping.cpp)
+    void ApplyPlan(const Result<void>& planned, const CodeEditPlan& plan) noexcept;
+    void InsertNewLine() noexcept;
+    void PressTab(bool shift) noexcept;
+    // 친 괄호를 처리했으면 참이다. 거짓이면 보통 글자처럼 넣는다.
+    bool TypeBracket(char32_t point) noexcept;
+    // range 자리에 open을 치면 close도 함께 넣어야 하는지다.
+    bool NeedsClosing(const CodeRange& range, char open, char close) const noexcept;
+    // caret이 빈 괄호 쌍 사이면 둘 다 지운다.
+    bool EraseBracketPair() noexcept;
+
     // 입력(CodeViewInput.cpp)
     void HandleFocusLost(uint32 user) noexcept;
     // Ctrl(macOS Cmd)을 누른 글자 키다.
@@ -281,7 +296,7 @@ private:
     SharedPtr<TextLabel> digits_;
 
     float fontSize_ = CodeDefaultFontSize;
-    uint32 tabWidth_ = CodeDefaultTabWidth;
+    CodeIndentStyle indent_{};
     bool showLineNumbers_ = true;
     bool readOnly_ = false;
     // 마지막으로 잰 글꼴 크기와 셰이퍼 세대다.

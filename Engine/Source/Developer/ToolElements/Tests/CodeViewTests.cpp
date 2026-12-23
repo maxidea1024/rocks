@@ -31,8 +31,8 @@ TEST(ToolElements_CodeViewRejectsBadArguments) {
 
     CodeView other(allocator, bench.shaper, {});
     CHECK(other.Initialize({.fontSize = -1}).Error() == ErrorCode::InvalidArgument);
-    CHECK(other.Initialize({.tabWidth = 0}).Error() == ErrorCode::InvalidArgument);
-    CHECK(other.Initialize({.tabWidth = CodeMaxTabWidth + 1}).Error() ==
+    CHECK(other.Initialize({.indent = {.width = 0}}).Error() == ErrorCode::InvalidArgument);
+    CHECK(other.Initialize({.indent = {.width = CodeMaxTabWidth + 1}}).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(other.Initialize({}));
 }

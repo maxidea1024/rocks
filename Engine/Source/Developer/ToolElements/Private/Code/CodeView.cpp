@@ -61,8 +61,8 @@ Result<void> CodeView::Initialize(const Args& args) noexcept {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (!shaper_ || !math::IsFinite(args.fontSize) || args.fontSize < 0 || args.tabWidth == 0 ||
-        args.tabWidth > CodeMaxTabWidth) {
+    if (!shaper_ || !math::IsFinite(args.fontSize) || args.fontSize < 0 || args.indent.width == 0 ||
+        args.indent.width > CodeMaxTabWidth) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -78,9 +78,9 @@ Result<void> CodeView::Initialize(const Args& args) noexcept {
         return set;
     }
 
-    widths.Value()->SetTabWidth(args.tabWidth);
+    widths.Value()->SetTabWidth(args.indent.width);
     fontSize_ = args.fontSize > 0 ? args.fontSize : CodeDefaultFontSize;
-    tabWidth_ = args.tabWidth;
+    indent_ = args.indent;
     showLineNumbers_ = args.showLineNumbers;
     readOnly_ = args.readOnly;
     labels_ = Move(labels.Value());
@@ -393,7 +393,7 @@ Result<void> CodeView::UpdateMetrics() noexcept {
     measuredGeneration_ = generation;
     lineHeight_ = digits_->LineHeight();
     cellWidth_ = clusters[0].advance;
-    labels_->SetFont(fontSize_, lineHeight_, tabWidth_);
+    labels_->SetFont(fontSize_, lineHeight_, indent_.width);
     return Result<void>::Success();
 }
 
