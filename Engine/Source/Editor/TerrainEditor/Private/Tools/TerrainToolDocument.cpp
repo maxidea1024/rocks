@@ -1,0 +1,291 @@
+// 지형 편집 모드의 설정 문서(Docs/Design/Terrain 7.9.4절).
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "../TerrainEditorLog.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+#include <EditorBackend/RegistryEditing.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <Object/PropertyPath.h>
+#include <Platform/PlatformMath.h>
+#include <TerrainEditor/Tools/TerrainToolDocument.h>
+#include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
+
+namespace rocks {
+
+namespace {
+
+// 도구 Registry의 문맥 ID다(다른 Registry와 겹치지 않는 고정 값 — "TERRTOOL").
+constexpr ContextId TerrainToolContext{0x54455252544f4f4c, 1};
+
+constexpr StringView TerrainToolBrushTitle("Change Brush Size");
+constexpr StringView TerrainToolPlacementTitle("Change New Terrain Placement");
+constexpr usize TerrainToolMaxFields = 4;
+
+bool IsFiniteVector(const Vec3d& value) noexcept {
+    return platform::PlatformMath::IsFinite(value.x) && platform::PlatformMath::IsFinite(value.y) &&
+           platform::PlatformMath::IsFinite(value.z);
+}
+
+} // namespace
+
+// Registry 하나와 설정 객체 하나를 다루는 편집 문서다.
+class TerrainToolDocument::SettingsDocument final : public editor::EditDocument {
+public:
+    SettingsDocument(Allocator& allocator, ObjectRegistry& objects, ObjectHandle settings) noexcept
+        : EditDocument(allocator, editing_), editing_(allocator, objects, objects.OwnerAccess()),
+          settings_(settings) {
+    }
+
+    ~SettingsDocument() override {
+        Stop();
+    }
+
+    Result<void> Start() noexcept override {
+        if (!editing_.IsStarted()) {
+            if (auto started = editing_.Start(); !started) {
+                return started;
+            }
+        }
+
+        return EditDocument::Start();
+    }
+
+    bool Contains(ObjectHandle object) const noexcept override {
+        return object == settings_;
+    }
+
+    EditScope TargetScope(ObjectHandle object) const noexcept override {
+        (void)object;
+        return EditScope::Archetype;
+    }
+
+private:
+    editor::RegistryEditing editing_;
+    ObjectHandle settings_;
+};
+
+TerrainToolDocument::TerrainToolDocument(Allocator& allocator) noexcept : allocator_(allocator) {
+}
+
+TerrainToolDocument::~TerrainToolDocument() {
+    Stop();
+}
+
+Result<void> TerrainToolDocument::Start(TypeRegistry& types, NamePool* names,
+                                        const Fill& fill) noexcept {
+    if (objects_ != nullptr) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    auto made = Make(types, names, fill);
+    if (!made) {
+        Log::Error(LogTerrainEditor, "The terrain tool settings could not be made: {Error}",
+                   ErrorCodeName(made.Error()));
+        Stop();
+    }
+
+    return made;
+}
+
+Result<void> TerrainToolDocument::Make(TypeRegistry& types, NamePool* names,
+                                       const Fill& fill) noexcept {
+    RegistryOptions options;
+    options.names = names;
+    auto objects = UniquePtr<ObjectRegistry>::TryMake(allocator_, allocator_, types,
+                                                      TerrainToolContext, options);
+    if (!objects) {
+        return Result<void>::Failure(objects.Error());
+    }
+
+    objects_ = Move(objects.Value());
+    const ObjectAccessContext access = objects_->OwnerAccess();
+    auto settings =
+        objects_->NewObject<TerrainToolSettings>(access, TypeIdOf<TerrainToolSettings>());
+    if (!settings) {
+        return Result<void>::Failure(settings.Error());
+    }
+
+    settings_ = Move(settings.Value());
+    if (fill.IsBound()) {
+        auto borrow = objects_->ResolveForWrite<TerrainToolSettings>(access, settings_.Handle());
+        if (!borrow) {
+            return Result<void>::Failure(borrow.Error());
+        }
+
+        auto target = borrow.Value().Get();
+        if (!target) {
+            return Result<void>::Failure(target.Error());
+        }
+
+        fill.Execute(*target.Value());
+    }
+
+    auto document =
+        UniquePtr<SettingsDocument>::TryMake(allocator_, allocator_, *objects_, settings_.Handle());
+    if (!document) {
+        return Result<void>::Failure(document.Error());
+    }
+
+    document_ = Move(document.Value());
+    if (auto started = document_->Start(); !started) {
+        return started;
+    }
+
+    auto documents = UniquePtr<editor::EditDocuments>::TryMake(allocator_, allocator_);
+    if (!documents) {
+        return Result<void>::Failure(documents.Error());
+    }
+
+    documents_ = Move(documents.Value());
+    if (auto registered = documents_->Register(*document_); !registered) {
+        return Result<void>::Failure(registered.Error());
+    }
+
+    auto commands = UniquePtr<editor::EditCommands>::TryMake(allocator_, allocator_, *documents_);
+    if (!commands) {
+        return Result<void>::Failure(commands.Error());
+    }
+
+    commands_ = Move(commands.Value());
+    return Result<void>::Success();
+}
+
+void TerrainToolDocument::Stop() noexcept {
+    // 명령(열린 끌기를 되돌린다), 문서 등록, 문서, 설정 객체, Registry 순이다.
+    commands_.Reset();
+    if (documents_ != nullptr && document_ != nullptr) {
+        documents_->Unregister(*document_);
+    }
+
+    documents_.Reset();
+    document_.Reset();
+    settings_.Reset();
+    if (objects_ == nullptr) {
+        return;
+    }
+
+    if (auto shut = objects_->Shutdown(objects_->OwnerAccess()); !shut) {
+        Log::Error(LogTerrainEditor, "The terrain tool settings did not shut down: {Error}",
+                   ErrorCodeName(shut.Error()));
+    }
+
+    objects_.Reset();
+}
+
+editor::EditDocument& TerrainToolDocument::Document() const noexcept {
+    return *document_;
+}
+
+editor::TransactionHistory& TerrainToolDocument::History() const noexcept {
+    return document_->History();
+}
+
+Result<Borrow<TerrainToolSettings>> TerrainToolDocument::Read() const noexcept {
+    return objects_->Resolve<TerrainToolSettings>(objects_->OwnerAccess(), settings_.Handle());
+}
+
+Result<void> TerrainToolDocument::SetBrushComponentSize(int32 size) noexcept {
+    const int32 clamped = math::Clamp(size, TerrainToolSettings::MinBrushComponentSize,
+                                      TerrainToolSettings::MaxBrushComponentSize);
+    const StringView names[] = {"brushComponentSize"};
+    return Change(names, TerrainToolBrushTitle,
+                  Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+                      [clamped](TerrainToolSettings& settings) noexcept {
+                          const bool isChanged = settings.brushComponentSize != clamped;
+                          settings.brushComponentSize = clamped;
+                          return isChanged;
+                      }));
+}
+
+Result<void> TerrainToolDocument::SetPlacement(const TerrainNewPlacement& placement) noexcept {
+    const Vec3d& scale = placement.scale;
+    if (!IsFiniteVector(placement.location) || !IsFiniteVector(scale) ||
+        !platform::PlatformMath::IsFinite(placement.rotation) || scale.x == 0.0 || scale.y == 0.0 ||
+        scale.z == 0.0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const StringView names[] = {"componentCount", "location", "rotation", "scale"};
+    return Change(names, TerrainToolPlacementTitle,
+                  Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+                      [&placement](TerrainToolSettings& settings) noexcept {
+                          const int32 quads = settings.Sizing().ComponentSizeQuads();
+                          const int32 most =
+                              TerrainSizing::MaxComponentCount(quads < 1 ? 1 : quads);
+                          const IntVec2 count(math::Clamp(placement.componentCount.x, 1, most),
+                                              math::Clamp(placement.componentCount.y, 1, most));
+                          const bool isChanged = !(settings.componentCount == count) ||
+                                                 !(settings.location == placement.location) ||
+                                                 settings.rotation != placement.rotation ||
+                                                 !(settings.scale == placement.scale);
+                          settings.componentCount = count;
+                          settings.location = placement.location;
+                          settings.rotation = placement.rotation;
+                          settings.scale = placement.scale;
+                          return isChanged;
+                      }));
+}
+
+Result<void>
+TerrainToolDocument::Change(Span<const StringView> names, StringView title,
+                            const Delegate<bool(TerrainToolSettings&)>& apply) noexcept {
+    const ObjectAccessContext access = objects_->OwnerAccess();
+    const ObjectHandle target = settings_.Handle();
+    Guid fields[TerrainToolMaxFields];
+    ROCKS_ASSERT(names.Size() <= TerrainToolMaxFields);
+    for (usize index = 0; index < names.Size(); ++index) {
+        PropertyPathBuffer path;
+        if (auto parsed = ParsePropertyPath(*objects_, access, target, names[index], path);
+            !parsed) {
+            Log::Error(LogTerrainEditor, "The terrain tool setting {Field} was not found: {Error}",
+                       names[index], ErrorCodeName(parsed.Error()));
+            return Result<void>::Failure(parsed.Error());
+        }
+
+        fields[index] = path.View().steps[0].fieldId;
+    }
+
+    const auto write = Delegate<Result<bool>(ObjectHandle, uint32)>::CreateLambda(
+        [this, &access, &apply](ObjectHandle object, uint32) noexcept -> Result<bool> {
+            auto borrow = objects_->ResolveForWrite<TerrainToolSettings>(access, object);
+            if (!borrow) {
+                return Result<bool>::Failure(borrow.Error());
+            }
+
+            auto settings = borrow.Value().Get();
+            if (!settings) {
+                return Result<bool>::Failure(settings.Error());
+            }
+
+            return Result<bool>::Success(apply.Execute(*settings.Value()));
+        });
+    editor::CommandHeader header;
+    header.requestId = ++requests_;
+    header.document = document_->Id();
+    const editor::CommandResult result =
+        commands_->EditFields(header, Span<const ObjectHandle>(&target, 1),
+                              Span<const Guid>(fields, names.Size()), write, title);
+    if (result.IsSuccess()) {
+        return Result<void>::Success();
+    }
+
+    const ErrorCode error =
+        result.error == ErrorCode::None ? ErrorCode::InvalidArgument : result.error;
+    Log::Warning(LogTerrainEditor,
+                 "The terrain tool settings change \"{Title}\" did not apply: {Status} ({Issue}, "
+                 "{Error})",
+                 title, editor::CommandStatusName(result.status),
+                 editor::CommandIssueName(result.issue), ErrorCodeName(error));
+    return Result<void>::Failure(error);
+}
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

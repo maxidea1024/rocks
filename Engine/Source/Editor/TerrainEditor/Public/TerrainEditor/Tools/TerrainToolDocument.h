@@ -1,0 +1,100 @@
+#pragma once
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Core/Delegate.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Core/Text/StringView.h>
+#include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/Documents/EditDocument.h>
+#include <EditorBackend/Documents/EditDocuments.h>
+#include <Object/ObjectHandle.h>
+#include <Object/ObjectRegistry.h>
+#include <TerrainEditor/Tools/TerrainNewPlacement.h>
+#include <TerrainEditor/Tools/TerrainToolSettings.h>
+
+namespace rocks {
+
+class NamePool;
+class TypeRegistry;
+
+// 지형 편집 모드의 설정 문서다(Docs/Design/Terrain 7.9.4절). 자기 Registry에 TerrainToolSettings
+// 하나를 두고 편집 명령과 undo를 준다. 패널의 Inspector는 Document()·Commands()·Settings()를 받고,
+// 도구는 Read로 읽고 Set 함수로 바꾼다. 어느 길로 바꾸든 이 문서의 undo에 남고 문서의 revision이
+// 오른다. 레벨 문서와 따로라 레벨은 고쳐지지 않는다.
+//
+// 사용 예:
+//   TerrainToolDocument document(allocator);
+//   auto started = document.Start(types, names, TerrainToolDocument::Fill::CreateLambda(
+//       [](TerrainToolSettings& settings) noexcept { settings.brushComponentSize = 2; }));
+//   if (started) {
+//       editor::TransactionScope drag(document.History(), "Change Terrain Tool Settings");
+//       (void)document.SetPlacement(placement);   // 끌기 동안 여러 번
+//   }
+//
+// 수명: types와 names는 이 문서보다 오래 산다. 소유 스레드(편집기 UI 스레드) 전용이다.
+class ROCKS_TERRAINEDITOR_API TerrainToolDocument final {
+public:
+    // 처음 값을 넣는 함수다. 기록이 시작되기 전에 한 번 불린다.
+    using Fill = Delegate<void(TerrainToolSettings&)>;
+
+    explicit TerrainToolDocument(Allocator& allocator) noexcept;
+    ~TerrainToolDocument();
+
+    TerrainToolDocument(const TerrainToolDocument&) = delete;
+    TerrainToolDocument& operator=(const TerrainToolDocument&) = delete;
+
+    // 설정 객체와 문서를 만들고 기록을 시작한다. 한 번만 부르고, 아래 함수는 모두 성공한 뒤에
+    // 부른다. fill이 묶여 있지 않으면 기본값이다. 오류: 이미 시작했으면 AlreadyExists,
+    // TerrainToolSettings가 types에 없거나 객체와 문서를 만들지 못하면 그 오류다. 시작하지 않은
+    // 상태로 돌아가고 Error 로그를 남긴다.
+    Result<void> Start(TypeRegistry& types, NamePool* names, const Fill& fill) noexcept;
+
+    editor::EditDocument& Document() const noexcept;
+    editor::EditCommands& Commands() noexcept {
+        return *commands_;
+    }
+    editor::TransactionHistory& History() const noexcept;
+    // TerrainToolSettings의 handle이다(문서와 함께 산다).
+    ObjectHandle Settings() const noexcept {
+        return settings_.Handle();
+    }
+
+    // 지금 값이다. 돌려준 Borrow를 쥔 채 값을 바꾸지 않는다.
+    Result<Borrow<TerrainToolSettings>> Read() const noexcept;
+
+    // 붓 한 변의 칸 수를 바꾼다. 허용 범위로 자른다. 같으면 기록이 없다. 오류: 편집 명령의 거부와
+    // 실패(Warning).
+    Result<void> SetBrushComponentSize(int32 size) noexcept;
+    // 새 지형의 자리와 component 수를 한 번에 바꾼다(undo 하나). component 수는 지금 section 크기의
+    // 상한으로 자른다. 오류: 유한하지 않은 값이나 0 scale은 InvalidArgument(바꾸지 않는다), 편집
+    // 명령의 거부와 실패(Warning).
+    Result<void> SetPlacement(const TerrainNewPlacement& placement) noexcept;
+
+private:
+    class SettingsDocument;
+
+    Result<void> Make(TypeRegistry& types, NamePool* names, const Fill& fill) noexcept;
+    void Stop() noexcept;
+    // names 필드들을 apply로 한 번에 바꾼다. apply는 바뀌었는지를 돌려준다.
+    Result<void> Change(Span<const StringView> names, StringView title,
+                        const Delegate<bool(TerrainToolSettings&)>& apply) noexcept;
+
+    Allocator& allocator_;
+    // 아래 순서로 만들고 거꾸로 부순다.
+    UniquePtr<ObjectRegistry> objects_;
+    RootRef<TerrainToolSettings> settings_;
+    UniquePtr<SettingsDocument> document_;
+    UniquePtr<editor::EditDocuments> documents_;
+    UniquePtr<editor::EditCommands> commands_;
+    uint64 requests_ = 0;
+};
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

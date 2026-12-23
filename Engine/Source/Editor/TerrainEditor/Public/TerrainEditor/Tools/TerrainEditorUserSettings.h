@@ -1,0 +1,37 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Text/String.h>
+#include <Meta/Annotations.h>
+#include <TerrainEditor/Tools/TerrainEditorControlType.h>
+
+namespace rocks {
+
+// 사용자 층에 저장하는 지형 편집 설정이다(Docs/Design/Terrain 7.9.4절 — UE ULandscapeEditorObject의
+// Load·Save, ULevelEditorViewportSettings의 LandscapeEditorControlType). Editor branch의 설정
+// struct라 값은 `<UserData>/<Project>/Config/Editor.json`에 저장된다. 모드를 켤 때 읽어
+// TerrainToolSettings에 넣고, 끝낼 때 바뀐 값을 저장한다. 도구 값의 저장 자리인 필드는 Edit가
+// 아니라 설정 화면에 보이지 않는다. TerrainEditor 모듈이 등록한다.
+ROCKS_STRUCT(Settings(Branch = "Editor", Section = "TerrainEditor"), DisplayName = "Terrain Editor",
+             Help = "How the terrain editing mode uses the mouse.")
+struct TerrainEditorUserSettings {
+    ROCKS_GENERATED_BODY()
+
+    explicit TerrainEditorUserSettings(Allocator& allocator) noexcept : material(allocator) {
+    }
+
+    // 지형 도구를 쓸 때 Ctrl을 어떻게 보는가다.
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Controls",
+                   DisplayName = "Terrain Editor Control Type",
+                   Help = "Whether the terrain tools need the Ctrl key.")
+    TerrainEditorControlType terrainEditorControlType = TerrainEditorControlType::IgnoreCtrl;
+
+    // 새 지형에 마지막으로 쓴 머티리얼의 패키지 경로다. 비면 프로젝트 설정
+    // TerrainSettings::defaultTerrainMaterial을 쓴다.
+    ROCKS_PROPERTY(UserConfig) String material;
+
+    // component 붓의 한 변 칸 수다(범위 밖 값은 읽을 때 자른다).
+    ROCKS_PROPERTY(UserConfig) int32 brushComponentSize = 1;
+};
+
+} // namespace rocks

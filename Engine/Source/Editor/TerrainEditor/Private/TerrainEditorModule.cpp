@@ -6,6 +6,7 @@
 #include "TerrainEditorHoleNotice.h"
 #include "TerrainEditorLog.h"
 
+#include <Config/ConfigContext.h>
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
@@ -18,6 +19,7 @@
 #include <ModuleLoader/ModuleStartContext.h>
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
+#include <TerrainEditor/Tools/TerrainEditorUserSettings.generated.h>
 
 // TerrainEditor 모듈의 수명 객체다(Docs/Design/Terrain 5.7절 TN2d4c3): Startup이 셸의 편집 World
 // 서비스 목록에 지형 병합 서비스(TerrainEditorWorldService)를 등록하고, Shutdown이 등록 토큰을
@@ -29,6 +31,11 @@ namespace {
 
 class TerrainEditorModule final : public ModuleImplementation {
 public:
+    // 사용자 설정을 등록한다(설정 화면의 Terrain Editor 절과 도구 값의 저장 자리 — 7.9.4절).
+    static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
+        return context.RegisterSettings<TerrainEditorUserSettings>();
+    }
+
     Result<void> Startup(ModuleStartContext& context) noexcept override {
         auto* shell = context.Loader().Find<editor::EditorShell>(editor::EditorShell::ModuleName);
         if (shell == nullptr) {

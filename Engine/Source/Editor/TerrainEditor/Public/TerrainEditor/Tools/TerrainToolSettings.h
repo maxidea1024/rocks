@@ -1,0 +1,96 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Text/String.h>
+#include <Material/MaterialBase.h>
+#include <Meta/Annotations.h>
+#include <Object/Object.h>
+#include <Object/SoftObjectRef.h>
+#include <Terrain/TerrainSizing.h>
+
+namespace rocks {
+
+// 지형 편집 모드의 도구가 읽고 패널이 보이는 값이다(Docs/Design/Terrain 7.9.4절 — UE
+// ULandscapeEditorObject). 모드가 켜져 있는 동안 도구 문서(TerrainToolDocument)의 Registry에 하나만
+// 있다. World나 패키지에 들지 않는다. 바꾸는 길은 그 문서의 편집 명령이고, 저장하는 값은
+// TerrainEditorUserSettings에 옮겨 적는다.
+ROCKS_CLASS(HiddenInPicker)
+class ROCKS_TERRAINEDITOR_API TerrainToolSettings final : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    // component 붓 한 변의 칸 수 범위다(UE BrushComponentSize).
+    static constexpr int32 MinBrushComponentSize = 1;
+    static constexpr int32 MaxBrushComponentSize = 64;
+    static constexpr double DefaultScale = 100.0;
+
+    explicit TerrainToolSettings(Allocator& allocator) noexcept
+        : material(allocator), heightmapFile(allocator) {
+    }
+
+    // 새 지형의 크기 값이다(지금 필드 그대로 — 자르지 않는다).
+    TerrainSizing Sizing() const noexcept {
+        return TerrainSizing{.subsectionSizeQuads = quadsPerSection,
+                             .numSubsections = sectionsPerComponent,
+                             .componentCountX = componentCount.x,
+                             .componentCountY = componentCount.y};
+    }
+
+    // 새 지형의 section 한 변 quad 수다(TerrainSizing의 허용 값).
+    ROCKS_PROPERTY(Edit, Category = "New Terrain", DisplayName = "Section Size", Min = 7, Max = 255,
+                   Help = "Number of quads per terrain section.")
+    int32 quadsPerSection = TerrainSizing::DefaultSubsectionSizeQuads;
+
+    // 새 지형의 component 한 변 section 수다(1이나 2).
+    ROCKS_PROPERTY(Edit, Category = "New Terrain", DisplayName = "Sections Per Component", Min = 1,
+                   Max = 2, Help = "Number of sections per terrain component.")
+    int32 sectionsPerComponent = TerrainSizing::DefaultNumSubsections;
+
+    // 새 지형의 component 수다.
+    ROCKS_PROPERTY(Edit, Category = "New Terrain", DisplayName = "Number of Components", Min = 1,
+                   Max = 256,
+                   Help = "The number of components in the X and Y direction, determining the "
+                          "overall size of the terrain.")
+    IntVec2 componentCount =
+        IntVec2(TerrainSizing::DefaultComponentCount, TerrainSizing::DefaultComponentCount);
+
+    // 새 지형 가운데의 월드 위치다.
+    ROCKS_PROPERTY(Edit, Category = "New Terrain", DisplayName = "Location", Units = "Centimeters",
+                   Help = "The location of the center of the new terrain.")
+    Vec3d location;
+
+    // 새 지형의 yaw다. 지형은 기울이지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "New Terrain", DisplayName = "Rotation", Units = "Degrees",
+                   Help = "The rotation of the new terrain around the Z axis.")
+    double rotation = 0.0;
+
+    // 새 지형의 scale이다. X와 Y는 quad 한 칸의 cm이고 서로 같다.
+    ROCKS_PROPERTY(Edit, Category = "New Terrain", DisplayName = "Scale",
+                   Help = "The scale of the new terrain. This is the distance between each vertex "
+                          "on the terrain, defaulting to 100 units.")
+    Vec3d scale = Vec3d(DefaultScale, DefaultScale, DefaultScale);
+
+    // 새 지형의 머티리얼이다.
+    ROCKS_PROPERTY(Edit, Category = "New Terrain", DisplayName = "Material",
+                   Help = "Material initially applied to the terrain.")
+    SoftObjectRef<MaterialBase> material;
+
+    // 가져올 높이 파일이다.
+    ROCKS_PROPERTY(Edit, Category = "Import", DisplayName = "Heightmap File",
+                   Help = "The heightmap file to import.")
+    String heightmapFile;
+
+    // 가져올 때 세로로 뒤집는지다.
+    ROCKS_PROPERTY(Edit, Category = "Import", DisplayName = "Flip Y Axis",
+                   Help = "Whether to flip the Y coordinate of the imported file.")
+    bool flipYAxis = false;
+
+    // component 붓의 한 변 칸 수다.
+    ROCKS_PROPERTY(Edit, Category = "Brush Settings", DisplayName = "Brush Size", Min = 1, Max = 64,
+                   Help = "Number of components X/Y to affect. 1 means 1x1, 2 means 2x2, etc.")
+    int32 brushComponentSize = MinBrushComponentSize;
+};
+
+} // namespace rocks

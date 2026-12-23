@@ -1,0 +1,447 @@
+// 지형 편집 모드의 도구 설정 시험이다(Docs/Design/Terrain 7.9.4절 TN6b2 — 에디터 데이터 빌드):
+// 설정 문서(처음 값·두 번 시작·붓 크기 자르기와 undo·redo·같은 값은 기록 없음·새 지형 자리의 상한과
+// 거부·끌기 하나가 undo 하나·취소), 사용자 층 저장(왕복·쓰지 않은 값·범위 밖 붓·프로젝트 기본
+// 머티리얼·없는 경로 Warning·사용자 폴더 없음·문맥 없음), Ctrl 규칙.
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+#include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
+#include "../Private/Tools/TerrainToolPreferences.h"
+#include "TerrainEditorTestSupport.h"
+
+#include <AssetDatabase/EditorPackageSet.h>
+#include <AssetDatabase/LogicalPath.h>
+#include <Config/ConfigContext.h>
+#include <Config/UserConfig.h>
+#include <Core/Containers/Array.h>
+#include <Core/FileRead.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorBackend/Transactions/TransactionScope.h>
+#include <Material/Material.generated.h>
+#include <Material/Material.h>
+#include <Material/MaterialModule.h>
+#include <Object/ObjectRegistry.h>
+#include <PhysicsAssets/PhysicsAssetsTypes.h>
+#include <Platform/File.h>
+#include <Platform/PlatformMath.h>
+#include <Terrain/TerrainModule.h>
+#include <Terrain/TerrainSettings.generated.h>
+#include <TerrainEditor/TerrainEditor.module.generated.h>
+#include <TerrainEditor/Tools/TerrainEditorUserSettings.generated.h>
+#include <TerrainEditor/Tools/TerrainNewPlacement.h>
+#include <TerrainEditor/Tools/TerrainToolDocument.h>
+#include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
+#include <TerrainEditor/Tools/TerrainToolSettings.h>
+#include <TestSupport/Test.h>
+#include <World/World.h>
+
+namespace rocks::test::terrain_editor::tool_settings_tests_file {
+
+using asset_test::AssetEnv;
+using editor::TransactionScope;
+using editor_session_test::SessionScene;
+
+namespace {
+
+// 시험 프로젝트 이름이다(사용자 층 폴더 `<User>/<이름>/Config`).
+constexpr StringView ToolTestProjectName = "Game";
+// 시험 파일 읽기 상한이다.
+constexpr uint64 ToolTestFileBytes = uint64{1} << 20;
+// 설정 문맥 Registry의 식별자다.
+constexpr ContextId ToolTestContext{0x544f4f4c54455354, 1};
+constexpr StringView ToolTestGroundPath = "/Game/Materials/Ground";
+constexpr AssetId ToolTestGroundId{Guid{0x746f6f6c67726f75ull, 1}};
+constexpr StringView ToolTestCliffPath = "/Game/Materials/Cliff";
+constexpr AssetId ToolTestCliffId{Guid{0x746f6f6c636c6966ull, 1}};
+
+bool RegisterToolTestTypes(ModuleRegistration& modules) noexcept {
+    return RegisterWorldTypes(modules).IsOk() && RegisterPhysicsAssetsTypes(modules).IsOk() &&
+           RegisterMaterialTypes(modules).IsOk() && RegisterTerrainTypes(modules).IsOk() &&
+           generated::TerrainEditor::RegisterModuleTypes(modules).IsOk();
+}
+
+RegistryOptions ToolTestRegistryOptions(NamePool& names) noexcept {
+    RegistryOptions options;
+    options.names = &names;
+    return options;
+}
+
+// 지금 자리 값이다(문서의 Borrow를 쥐지 않고 비교하려고 옮겨 적는다).
+TerrainNewPlacement PlacementOf(const TerrainToolDocument& document) noexcept {
+    TerrainNewPlacement placement;
+    auto borrow = document.Read();
+    CHECK(borrow);
+    if (borrow) {
+        if (auto settings = borrow.Value().Get()) {
+            const TerrainToolSettings& value = *settings.Value();
+            placement = TerrainNewPlacement{.componentCount = value.componentCount,
+                                            .location = value.location,
+                                            .rotation = value.rotation,
+                                            .scale = value.scale};
+        }
+    }
+
+    return placement;
+}
+
+int32 BrushOf(const TerrainToolDocument& document) noexcept {
+    auto borrow = document.Read();
+    CHECK(borrow);
+    if (borrow) {
+        if (auto settings = borrow.Value().Get()) {
+            return settings.Value()->brushComponentSize;
+        }
+    }
+
+    return 0;
+}
+
+// 머티리얼 둘이 든 에셋 세션과 설정 문맥이다. 소멸: 설정 문맥 → Registry → 세션 → 로그 체계 →
+// 로그 수.
+struct ToolPreferencesScene {
+    explicit ToolPreferencesScene(AssetEnv& env, bool withUser = true) noexcept
+        : assets(env, "tool-settings-project", "tool-settings-engine"),
+          objects(env.allocator, env.types, ToolTestContext, ToolTestRegistryOptions(env.names)),
+          user(env.allocator) {
+        ready = logs.logs.AddSink(counter).IsOk() && RegisterToolTestTypes(env.modules) &&
+                assets.Prepare(env, nullptr) && assets.Open(env) &&
+                MakeMaterial(ToolTestGroundPath, ToolTestGroundId) &&
+                MakeMaterial(ToolTestCliffPath, ToolTestCliffId) &&
+                user.TryAppendFormat("{}/User", assets.project.Root()).IsOk() &&
+                MakeConfig(env.allocator, withUser);
+    }
+
+    ~ToolPreferencesScene() {
+        config = nullptr;
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+    }
+
+    bool MakeMaterial(StringView text, const AssetId& id) noexcept {
+        auto path = ParseLogicalPath(assets.allocator, text);
+        auto scope = assets.session.BeginWrite();
+        return path && scope &&
+               assets.session.Packages().Create(path.Value(), GeneratedType<Material>::Id(), id) &&
+               assets.session.Packages().Save(id, scope.Value().Lock(), EditorSaveOptions{});
+    }
+
+    // 설정 문맥을 새로 만든다. 사용자 층은 아직 읽지 않았다(ReadUserFile).
+    bool MakeConfig(Allocator& allocator, bool withUser) noexcept {
+        config = nullptr;
+        config::ConfigContextOptions options;
+        options.mode = config::ConfigMode::Standard;
+        options.engineDir = assets.engine.Root();
+        options.projectDir = assets.project.Root();
+        options.projectName = ToolTestProjectName;
+        options.userDataDir = withUser ? user.View() : StringView();
+        auto context =
+            UniquePtr<config::ConfigContext>::TryMake(allocator, allocator, objects, options);
+        if (!context) {
+            return false;
+        }
+
+        config = Move(context.Value());
+        return config->Initialize().IsOk() && config->RegisterSettings<TerrainSettings>().IsOk() &&
+               config->RegisterSettings<TerrainEditorUserSettings>().IsOk() &&
+               config->Sync().IsOk();
+    }
+
+    TerrainToolPreferences Preferences() noexcept {
+        return TerrainToolPreferences(config.Get(), platform::PhysicalFileSystem(),
+                                      &assets.session.Service().Index());
+    }
+
+    // 사용자 층의 설정 값 하나를 바꾼다(설정 화면의 변경과 같은 길).
+    bool Assign(StringView path, StringView value) noexcept {
+        return config->AddAssignment(config::ConfigLayer::User, config::UserChangeTag, path, value)
+                   .IsOk() &&
+               config->Sync().IsOk();
+    }
+
+    // 저장된 사용자 층 Editor 파일 글자다(없으면 빈 글자).
+    String UserFile() noexcept {
+        StringBuilder<> path(assets.allocator);
+        String text(assets.allocator);
+        Array<uint8> bytes(assets.allocator);
+        bool existed = false;
+        if (path.TryAppendFormat("{}/{}/Config/Editor.json", user.View(), ToolTestProjectName) &&
+            ReadWholeFile(platform::PhysicalFileSystem(), path.View(), ToolTestFileBytes, bytes,
+                          existed) &&
+            existed) {
+            CHECK(text.TryAssign(
+                StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size())));
+        }
+
+        return text;
+    }
+
+    uint32 Warnings() noexcept {
+        (void)logs.logs.Pump();
+        return counter.editorWarnings;
+    }
+
+    uint32 Errors() noexcept {
+        (void)logs.logs.Pump();
+        return counter.editorErrors;
+    }
+
+    EditorLogCounter counter;
+    TerrainTestLogs logs;
+    SessionScene assets;
+    ObjectRegistry objects;
+    StringBuilder<> user;
+    UniquePtr<config::ConfigContext> config;
+    bool ready = false;
+};
+
+} // namespace
+
+TEST(TerrainToolSettings_StartFillsBeforeRecording) {
+    AssetEnv env;
+    REQUIRE(env.Ready() && RegisterToolTestTypes(env.modules));
+    TerrainToolDocument document(env.allocator);
+    REQUIRE(document.Start(
+        env.types, &env.names,
+        TerrainToolDocument::Fill::CreateLambda([](TerrainToolSettings& settings) noexcept {
+            settings.brushComponentSize = 3;
+            settings.material.asset = ToolTestGroundId;
+        })));
+    CHECK(BrushOf(document) == 3);
+    CHECK(document.History().UndoCount() == 0);
+    CHECK(document.Document().Contains(document.Settings()));
+    {
+        auto borrow = document.Read();
+        REQUIRE(borrow);
+        auto settings = borrow.Value().Get();
+        REQUIRE(settings);
+        CHECK(settings.Value()->material.asset == ToolTestGroundId);
+        // 채우지 않은 값은 기본값이고, 기본 크기는 만들 수 있는 크기다.
+        CHECK(settings.Value()->Sizing().Validate().IsOk());
+        CHECK(settings.Value()->scale.x == TerrainToolSettings::DefaultScale);
+    }
+
+    // 두 번 시작하지 않는다. 앞 값은 그대로다.
+    CHECK(document.Start(env.types, &env.names, {}).Error() == ErrorCode::AlreadyExists);
+    CHECK(BrushOf(document) == 3);
+}
+
+TEST(TerrainToolSettings_BrushSizeClampsAndUndoes) {
+    AssetEnv env;
+    REQUIRE(env.Ready() && RegisterToolTestTypes(env.modules));
+    TerrainToolDocument document(env.allocator);
+    REQUIRE(document.Start(env.types, &env.names, {}));
+    REQUIRE(BrushOf(document) == TerrainToolSettings::MinBrushComponentSize);
+
+    // 범위 아래 값은 지금 값과 같아져 기록이 없다.
+    REQUIRE(document.SetBrushComponentSize(-5));
+    CHECK(BrushOf(document) == TerrainToolSettings::MinBrushComponentSize);
+    CHECK(document.History().UndoCount() == 0);
+
+    REQUIRE(document.SetBrushComponentSize(4));
+    REQUIRE(document.SetBrushComponentSize(1000));
+    CHECK(BrushOf(document) == TerrainToolSettings::MaxBrushComponentSize);
+    CHECK(document.History().UndoCount() == 2);
+    REQUIRE(document.SetBrushComponentSize(TerrainToolSettings::MaxBrushComponentSize));
+    CHECK(document.History().UndoCount() == 2);
+
+    REQUIRE(document.History().Undo());
+    CHECK(BrushOf(document) == 4);
+    REQUIRE(document.History().Undo());
+    CHECK(BrushOf(document) == TerrainToolSettings::MinBrushComponentSize);
+    REQUIRE(document.History().Redo());
+    CHECK(BrushOf(document) == 4);
+}
+
+TEST(TerrainToolSettings_PlacementLimitsAndRefusals) {
+    AssetEnv env;
+    REQUIRE(env.Ready() && RegisterToolTestTypes(env.modules));
+    TerrainToolDocument document(env.allocator);
+    REQUIRE(document.Start(env.types, &env.names, {}));
+    const TerrainSizing sizing;
+    const int32 most = TerrainSizing::MaxComponentCount(sizing.ComponentSizeQuads());
+
+    // 네 값이 undo 하나로 바뀌고, component 수는 지금 section 크기의 상한으로 잘린다.
+    TerrainNewPlacement placement{.componentCount = IntVec2(most + 10, 0),
+                                  .location = Vec3d(100.0, -200.0, 300.0),
+                                  .rotation = 45.0,
+                                  .scale = Vec3d(200.0, 200.0, 50.0)};
+    REQUIRE(document.SetPlacement(placement));
+    CHECK(document.History().UndoCount() == 1);
+    const TerrainNewPlacement written = PlacementOf(document);
+    CHECK((written.componentCount == IntVec2(most, 1)));
+    CHECK(written.location == placement.location);
+    CHECK(written.rotation == placement.rotation);
+    CHECK(written.scale == placement.scale);
+
+    // 쓸 수 없는 값은 아무것도 바꾸지 않는다.
+    TerrainNewPlacement refused = written;
+    refused.scale.y = 0.0;
+    CHECK(document.SetPlacement(refused).Error() == ErrorCode::InvalidArgument);
+    refused = written;
+    refused.location.x = platform::PlatformMath::QuietNaN<double>();
+    CHECK(document.SetPlacement(refused).Error() == ErrorCode::InvalidArgument);
+    refused = written;
+    refused.rotation = platform::PlatformMath::QuietNaN<double>();
+    CHECK(document.SetPlacement(refused).Error() == ErrorCode::InvalidArgument);
+    CHECK(document.History().UndoCount() == 1);
+    CHECK(PlacementOf(document).location == placement.location);
+
+    REQUIRE(document.History().Undo());
+    const TerrainNewPlacement restored = PlacementOf(document);
+    CHECK((restored.componentCount ==
+           IntVec2(TerrainSizing::DefaultComponentCount, TerrainSizing::DefaultComponentCount)));
+    CHECK(restored.location == Vec3d());
+    CHECK(restored.scale.z == TerrainToolSettings::DefaultScale);
+}
+
+TEST(TerrainToolSettings_DragIsOneTransaction) {
+    AssetEnv env;
+    REQUIRE(env.Ready() && RegisterToolTestTypes(env.modules));
+    TerrainToolDocument document(env.allocator);
+    REQUIRE(document.Start(env.types, &env.names, {}));
+    const TerrainNewPlacement start = PlacementOf(document);
+    const uint64 revision = document.Document().Revision();
+    {
+        TransactionScope drag(document.History(), "Move New Terrain");
+        REQUIRE(drag.IsOpen());
+        for (int32 step = 1; step <= 5; ++step) {
+            TerrainNewPlacement moved = start;
+            moved.location.x += 100.0 * step;
+            REQUIRE(document.SetPlacement(moved));
+        }
+    }
+
+    CHECK(PlacementOf(document).location.x == start.location.x + 500.0);
+    CHECK(document.History().UndoCount() == 1);
+    CHECK(document.History().NextUndoTitle() == StringView("Move New Terrain"));
+    CHECK(document.Document().Revision() != revision);
+    REQUIRE(document.History().Undo());
+    CHECK(PlacementOf(document).location == start.location);
+
+    // 취소한 끌기는 처음 값으로 돌아가고 기록이 없다.
+    {
+        TransactionScope drag(document.History(), "Move New Terrain");
+        REQUIRE(drag.IsOpen());
+        TerrainNewPlacement moved = start;
+        moved.location.y = 900.0;
+        REQUIRE(document.SetPlacement(moved));
+        CHECK(PlacementOf(document).location.y == 900.0);
+        REQUIRE(drag.Cancel());
+    }
+
+    CHECK(PlacementOf(document).location == start.location);
+    CHECK(document.History().UndoCount() == 0);
+}
+
+TEST(TerrainToolSettings_PreferencesRoundTrip) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ToolPreferencesScene scene(env);
+    REQUIRE(scene.ready);
+    TerrainToolPreferences preferences = scene.Preferences();
+    const TerrainToolPreferences::Values initial = preferences.Load();
+    CHECK(initial.material.IsNull());
+    CHECK(initial.brushComponentSize == 1);
+
+    // 읽은 값 그대로면 파일을 만들지 않는다.
+    REQUIRE(preferences.Save(initial));
+    CHECK(scene.UserFile().View().IsEmpty());
+
+    REQUIRE(preferences.Save({.material = ToolTestGroundId, .brushComponentSize = 7}));
+    const String saved = scene.UserFile();
+    CHECK(saved.View().Contains("\"TerrainEditor\""));
+    CHECK(saved.View().Contains(ToolTestGroundPath));
+
+    // 저장한 파일을 새 문맥이 읽으면 값이 되살아난다.
+    REQUIRE(scene.MakeConfig(env.allocator, true));
+    REQUIRE(config::AddUserFileText(*scene.config, config::UserChangeTag, "Editor", "<saved>",
+                                    saved.View()));
+    REQUIRE(scene.config->Sync());
+    TerrainToolPreferences reloaded = scene.Preferences();
+    const TerrainToolPreferences::Values values = reloaded.Load();
+    CHECK(values.material == ToolTestGroundId);
+    CHECK(values.brushComponentSize == 7);
+
+    // 다시 저장하면 앞 값을 바꾼다(입력이 쌓이지 않는다).
+    REQUIRE(reloaded.Save({.material = ToolTestCliffId, .brushComponentSize = 2}));
+    CHECK(!scene.UserFile().View().Contains(ToolTestGroundPath));
+    TerrainToolPreferences again = scene.Preferences();
+    CHECK(again.Load().material == ToolTestCliffId);
+    CHECK(scene.Warnings() == 0 && scene.Errors() == 0);
+}
+
+TEST(TerrainToolSettings_PreferencesCheckStoredValues) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ToolPreferencesScene scene(env);
+    REQUIRE(scene.ready);
+
+    // 사용자 값이 비면 프로젝트 설정의 머티리얼이고, 범위 밖 붓은 잘린다.
+    REQUIRE(scene.config->AddAssignment(config::ConfigLayer::User, config::UserChangeTag,
+                                        "Engine.Terrain.defaultTerrainMaterial",
+                                        ToolTestCliffPath));
+    REQUIRE(scene.Assign("Editor.TerrainEditor.brushComponentSize", "500"));
+    TerrainToolPreferences preferences = scene.Preferences();
+    TerrainToolPreferences::Values values = preferences.Load();
+    CHECK(values.material == ToolTestCliffId);
+    CHECK(values.brushComponentSize == TerrainToolSettings::MaxBrushComponentSize);
+    CHECK(scene.Warnings() == 0);
+
+    // 사용자 값이 프로젝트 설정보다 앞선다.
+    REQUIRE(scene.Assign("Editor.TerrainEditor.material", ToolTestGroundPath));
+    CHECK(preferences.Load().material == ToolTestGroundId);
+
+    // 색인에 없는 경로는 알리고 비운다.
+    REQUIRE(scene.Assign("Editor.TerrainEditor.material", "/Game/Materials/Missing"));
+    CHECK(preferences.Load().material.IsNull());
+    CHECK(scene.Warnings() == 1);
+
+    // 색인에 없는 머티리얼은 저장하지 않는다.
+    CHECK(preferences.Save({.material = AssetId{Guid{1, 2}}, .brushComponentSize = 1}).Error() ==
+          ErrorCode::NotFound);
+    CHECK(scene.UserFile().View().IsEmpty());
+    CHECK(scene.Errors() == 1);
+}
+
+TEST(TerrainToolSettings_PreferencesWithoutPlaceToSave) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ToolPreferencesScene scene(env, false);
+    REQUIRE(scene.ready);
+    // 사용자 폴더가 없으면 값은 메모리에 남고 성공이다.
+    TerrainToolPreferences preferences = scene.Preferences();
+    (void)preferences.Load();
+    REQUIRE(preferences.Save({.material = ToolTestGroundId, .brushComponentSize = 5}));
+    CHECK(preferences.Load().material == ToolTestGroundId);
+    CHECK(preferences.Load().brushComponentSize == 5);
+
+    // 설정 문맥이 없으면 기본값이고 저장은 할 일이 없다.
+    TerrainToolPreferences detached(nullptr, platform::PhysicalFileSystem(), nullptr);
+    CHECK((detached.Load() == TerrainToolPreferences::Values{}));
+    CHECK(detached.Save({.material = ToolTestGroundId, .brushComponentSize = 5}));
+    CHECK(detached.ControlType() == TerrainEditorControlType::IgnoreCtrl);
+    CHECK(scene.Warnings() == 0 && scene.Errors() == 0);
+}
+
+TEST(TerrainToolSettings_ControlTypeFollowsSettings) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ToolPreferencesScene scene(env);
+    REQUIRE(scene.ready);
+    TerrainToolPreferences preferences = scene.Preferences();
+    CHECK(preferences.ControlType() == TerrainEditorControlType::IgnoreCtrl);
+    REQUIRE(scene.Assign("Editor.TerrainEditor.terrainEditorControlType", "RequireCtrl"));
+    CHECK(preferences.ControlType() == TerrainEditorControlType::RequireCtrl);
+
+    // 도구 값을 저장해도 Ctrl 규칙은 그대로다.
+    (void)preferences.Load();
+    REQUIRE(preferences.Save({.material = AssetId{}, .brushComponentSize = 9}));
+    CHECK(preferences.ControlType() == TerrainEditorControlType::RequireCtrl);
+}
+
+} // namespace rocks::test::terrain_editor::tool_settings_tests_file
+
+#endif // ROCKS_WITH_EDITOR_DATA

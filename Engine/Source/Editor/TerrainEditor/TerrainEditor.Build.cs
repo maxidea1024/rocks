@@ -23,10 +23,12 @@ public sealed class TerrainEditor : EngineModuleRules
     // EditorBackend: the Transaction history, the structural step interface and the recorded subobject entry points. TerrainTools: the change
     // sink interface, the change records and the swap functions. Terrain: the component edit source and the merge requests. World: the
     // edit World whose components the records name. TerrainMaterial: whether a terrain material can show painted holes (stage TN5f2).
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "EditorBackend", "TerrainMaterial", "TerrainTools", "Terrain", "World"];
+    // MetaSchema: the reflected tool settings (stage TN6b2). Material: the new terrain material reference of those settings.
+    protected override string[] PublicDependencies => ["Core", "MetaSchema", "ObjectRuntime", "EditorBackend", "Material", "TerrainMaterial", "TerrainTools", "Terrain", "World"];
 
     // Config: the merge processor reads the project setting TerrainSettings::updateEditLayersDuringInteractiveChanges from the World
-    // settings context. AssetDatabase: the paint layer and collision sources read the layer info assets from the editor package set.
+    // settings context, and the tool preferences read and write the user layer. AssetDatabase: the paint layer and collision sources read
+    // the layer info assets from the editor package set, and the tool preferences turn a material path into its asset id.
     // PhysicsAssets: the collision source reads physical material assets (ReadPhysicalBodyMaterial). ModuleLoader:
     // the module entry. EditorShellApi: finding the shell. EditorFramework: the shell module, so the module shuts down before the
     // shell's world service list that holds its registration token. EditorFramework, UiFramework and Localization also show the notice about
