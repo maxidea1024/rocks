@@ -2,7 +2,7 @@
 
 [목차](README.ko.md) · [8장 편집 도구](08-EditorTools.ko.md) · [8.9 Sculpt 도구](08-SculptTools.ko.md)
 
-## 8.9.7 TN7f — Mirror, 영역 gizmo, Copy/Paste(2026-12-23, 개정 180)
+## 8.9.7 TN7f — Mirror, 영역 gizmo, Copy/Paste(2026-12-23, 개정 182)
 
 `CT`는 UE `LE/Private/LandscapeEdModeComponentTools.cpp`, `MT`는 `LE/Private/LandscapeEdModeMirrorTool.cpp`, `GA`는 `L/Private/LandscapeGizmoActor.cpp`, `BR`은 `LE/Private/LandscapeEdModeBrushes.cpp`, `EM`은 `LE/Private/LandscapeEdMode.cpp`다. 구조와 설정, 붓의 공통 규칙은 8.9.2–8.9.6절이다.
 
@@ -87,7 +87,7 @@ UE의 상자는 레벨에 놓이는 임시 Actor(`ALandscapeGizmoActiveActor`)�
 
 **Region 붓의 값**(BR:838–937). `TerrainStrokeBrush`의 종류 하나(`TerrainBrushKind::Region`)이고 자리는 보지 않는다. 상자 안의 정점이 1이다. 변에 딱 닿은 정점은 들지 않는다(UE). `smoothsRegionEdge`면 `brushFalloff`로 가장자리를 줄인다. `T = (|gx|, |gy| · W / H)`, `F = W/2 · falloff`, `S = W/2 − F`일 때 `|T| > S`인 곳은 축마다 `1 − clamp((|Tᵢ| − S · |Tᵢ| / |T|) / F)`를 곱한 `r`의 `r²(3 − 2r)`이다. 끝으로 선택 영역의 mask를 곱한다. UE의 식은 상자의 가운데가 반 칸 어긋난다(BR:888). Rocks는 가운데를 맞춘다.
 
-**클립보드.** 복사하면 한 줄 헤더와 압축한 자료(Zstd, Base64)를 글자로 클립보드에 넣는다(`TerrainRegionText`). 헤더에는 형식 이름, 판, id가 있고 크기와 layer id는 압축한 자료에 있다. 자료의 checksum이 손상을 찾는다. 압축하기 전 256 MiB까지다. 다른 편집기 창에 붙일 수 있다(UE `ExportToClipboard`). 편집 모드를 켤 때, Paste 전, Copy/Paste 도구의 붓을 누르기 전에 헤더의 id만 보고, 가진 것과 다르면 읽어들인다. 읽어들이면 상자의 크기를 복사한 상자의 크기로 하고(자리와 회전은 그대로) 높이 맞춤을 0과 1로 되돌린다. 이 맞추기는 undo에 남지 않는다. UE는 상자 Actor를 만들 때만 읽어서, 켜 둔 편집기는 다른 창의 복사를 받지 못한다. 손상된 글자는 `CorruptData`이고 Warning을 남기며 가진 복사본은 그대로다. 클립보드에 쓰지 못해도 복사본은 남고 Warning을 남긴다.
+**클립보드.** 복사하면 한 줄 헤더와 압축한 자료(Zstd, Base64)를 글자로 클립보드에 넣는다(`TerrainRegionText`). 헤더에는 형식 이름, 판, id가 있고 크기와 layer id는 압축한 자료에 있다. 자료의 checksum이 손상을 찾는다. 압축하기 전 256 MiB까지, 칠 layer는 1024개까지다. 다른 편집기 창에 붙일 수 있다(UE `ExportToClipboard`). 편집 모드를 켤 때, Paste 전, Copy/Paste 도구의 붓을 누르기 전에 헤더의 id만 보고, 가진 것과 다르면 읽어들인다. 읽어들이면 상자의 크기를 복사한 상자의 크기로 하고(자리와 회전은 그대로) 높이 맞춤을 0과 1로 되돌린다. 이 맞추기는 undo에 남지 않는다. 상자를 고칠 수 없는 동안(패널의 값을 끄는 중)에는 받지 않고 Warning을 남기며, 다음 때에 다시 받는다. UE는 상자 Actor를 만들 때만 읽어서, 켜 둔 편집기는 다른 창의 복사를 받지 못한다. 손상된 글자는 `CorruptData`이고 Warning을 남기며 가진 복사본은 그대로다. 클립보드에 쓰지 못해도 복사본은 남고 Warning을 남긴다. 그때 클립보드에 남은 옛 복사본은 새 것으로 보지 않는다. 그러지 않으면 바로 뒤의 Paste가 방금 복사한 것 대신 옛 것을 붙인다. 비우지 못했을 때도 같다.
 
 ### 편집기(TN7f3)
 
@@ -109,7 +109,7 @@ UE의 상자는 레벨에 놓이는 임시 Actor(`ALandscapeGizmoActiveActor`)�
 
 다른 도구에서는 두 명령을 레벨에 넘긴다(UE). Cut은 지금처럼 막는다.
 
-창은 명령을 낸 화면 위에 떠야 하므로 `EditorMode::RunEditCommand`가 그 요소를 함께 받는다(RocksStrata 51장). 복사할 것이 상자 안에 없으면 Warning을 남기고 가진 복사본을 지키며 도구도 그대로다.
+창은 명령을 낸 화면 위에 떠야 하므로 `EditorMode::RunEditCommand`가 그 요소를 함께 받는다(RocksStrata 51장). 복사할 것이 상자 안에 없으면 Warning을 남기고 가진 복사본을 지키며 도구도 그대로다. 상자를 놓을 수 없을 때(edit layer가 없을 때 등)도 같다.
 
 **단추**(Tool Settings, UE 차례와 문구): "Copy Data to Gizmo"(상자를 그대로 두고 복사), "Fit Gizmo to Selected Regions", "Fit Height Values to Gizmo Size", "Clear Gizmo Data". 셋째는 복사본 높이의 최소와 최대가 상자의 바닥과 천장이 되게 하는 값(`regionHeightBase`, `regionHeightScale`)을 도구 문서에 쓴다. 새로 복사하면 0과 1로 돌아간다. UE는 앞 값이 남아 새 복사본이 어긋난다. 넷째는 복사본을 버리고, 클립보드에 있는 것이 지형 영역이면 함께 비운다. 복사본이 없으면 셋째와 넷째 단추는 꺼지고, 고른 영역과 component가 없으면 둘째 단추가 꺼진다.
 

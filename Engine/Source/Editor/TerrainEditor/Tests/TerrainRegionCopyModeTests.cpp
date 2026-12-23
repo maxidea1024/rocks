@@ -441,6 +441,73 @@ TEST(TerrainRegionCopyMode_ImportsOnEnter) {
     CHECK(scene.HasNoLogs());
 }
 
+// 클립보드에 쓰지 못하면 거기 남은 옛 복사본이 새 복사본을 밀어내지 않는다.
+TEST(TerrainRegionCopyMode_BusyClipboard) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CopyScene scene(env);
+    REQUIRE(scene.StartCopy(env));
+    TerrainEditMode& mode = *scene.Mode();
+    const Vec3d size = scene.Box().size;
+    const Vec3d old(600.0, 400.0, 200.0);
+    REQUIRE(scene.PutClip(Guid{1, 2}, old, 0.25f, 0.75f));
+    IsModeTestClipboardBusy() = true;
+    mode.CopyRegion(false);
+    CHECK(scene.tools.setup.EditorWarnings() == 1);
+    REQUIRE(scene.Run(EditorModeEdit::Paste));
+    CHECK(mode.HasCopiedRegion() && IsCopyNear(scene.Box().size, size));
+
+    // 비우지 못한 것도 되살아나지 않는다.
+    mode.ClearCopiedRegion();
+    CHECK(scene.tools.setup.EditorWarnings() == 2);
+    REQUIRE(scene.Run(EditorModeEdit::Paste));
+    CHECK(!mode.HasCopiedRegion() && scene.blocks.Size() == 1);
+
+    // 다른 창이 새로 복사한 것은 받는다.
+    IsModeTestClipboardBusy() = false;
+    REQUIRE(scene.PutClip(Guid{1, 3}, old, 0.25f, 0.75f));
+    REQUIRE(scene.Run(EditorModeEdit::Paste));
+    CHECK(mode.HasCopiedRegion() && IsCopyNear(scene.Box().size, old));
+}
+
+// 상자를 고칠 수 없는 동안에는 받지 않고, 고칠 수 있게 되면 받는다.
+TEST(TerrainRegionCopyMode_ImportWaitsForDrag) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CopyScene scene(env);
+    REQUIRE(scene.StartCopy(env));
+    const Vec3d before = scene.Box().size;
+    const Vec3d size(600.0, 400.0, 200.0);
+    REQUIRE(scene.PutClip(Guid{1, 2}, size, 0.25f, 0.75f));
+    {
+        editor::TransactionScope drag(scene.Settings(), "Drag");
+        REQUIRE(drag.IsOpen());
+        REQUIRE(scene.Run(EditorModeEdit::Paste));
+        CHECK(!scene.Mode()->HasCopiedRegion() && scene.Box().size == before);
+        CHECK(scene.tools.setup.EditorWarnings() == 1);
+        CHECK(drag.Cancel());
+    }
+
+    REQUIRE(scene.Run(EditorModeEdit::Paste));
+    CHECK(scene.Mode()->HasCopiedRegion() && IsCopyNear(scene.Box().size, size));
+}
+
+// 상자를 놓을 수 없어 복사하지 못한 것도 알린다.
+TEST(TerrainRegionCopyMode_CopyNeedsPlace) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CopyScene scene(env);
+    REQUIRE(scene.StartSculpt(env));
+    REQUIRE(scene.Mode()->SetTool(TerrainToolKind::Mask) && scene.Settle());
+    REQUIRE(!scene.State().isPlaced && scene.HasNoLogs());
+    editor::TransactionScope drag(scene.Settings(), "Drag");
+    REQUIRE(drag.IsOpen());
+    REQUIRE(scene.Run(EditorModeEdit::Copy));
+    CHECK(scene.tools.setup.EditorWarnings() > 0 && !scene.Mode()->HasCopiedRegion());
+    CHECK(scene.Mode()->Tool() == TerrainToolKind::Mask && ModeTestClipboard().IsEmpty());
+    CHECK(drag.Cancel());
+}
+
 // 읽지 못하는 복사본은 한 번만 알린다.
 TEST(TerrainRegionCopyMode_DamagedClipboard) {
     AssetEnv env;

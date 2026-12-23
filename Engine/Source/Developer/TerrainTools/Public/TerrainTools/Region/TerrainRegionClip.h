@@ -25,6 +25,8 @@ struct ROCKS_TERRAINTOOLS_API TerrainRegionClip {
     // 한 변의 샘플 수와 모든 샘플 수의 상한이다.
     static constexpr int32 MaxSide = 16384;
     static constexpr int64 MaxSamples = int64{1} << 26;
+    // 칠 layer 수의 상한이다.
+    static constexpr usize MaxLayers = 1024;
 
     // 복사할 때마다 다르다. 클립보드의 글자가 이미 가진 복사본인지 이 값으로 안다.
     Guid id;
@@ -52,7 +54,8 @@ struct ROCKS_TERRAINTOOLS_API TerrainRegionClip {
         return ratios.IsEmpty() ? 1.0f : ratios[index];
     }
 
-    // 샘플 수가 상한 안이고, 배열의 길이가 맞고, 높이와 비율이 0–1인지다. 밖에서 읽은 자료를 본다.
+    // 샘플과 칠 layer의 수가 상한 안이고, 배열의 길이가 맞고, 높이와 비율이 0–1인지다. 밖에서 읽은
+    // 자료를 본다.
     bool IsValid() const noexcept;
 
     // 복사한 높이의 최소와 최대가 상자의 바닥과 천장이 되게 하는 값이다(UE FitMinMaxHeight). 비율이

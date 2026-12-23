@@ -537,6 +537,7 @@ TEST(Terrain_RegionPasteAmounts) {
                 .FindSelection(scene.guid)
                 ->WriteRegion(IntVec2(3, 3), IntVec2(4, 3), mask));
     scene.values.strength = 0.1f;
+    scene.values.invertsRegion = false;
     auto masked = scene.Paste(half, PasteScene::In(box));
     REQUIRE(masked);
     CHECK(masked.Value() == IntRect(IntVec2(3, 3), IntVec2(5, 4)));
@@ -739,6 +740,20 @@ TEST(Terrain_RegionClipValidity) {
         // 같은 layer가 두 번 들 수 없다.
         CHECK(clip.IsValid() == (index == 0));
     }
+
+    // layer 수의 상한이다.
+    clip.layers.Clear();
+    for (usize index = 0; index < TerrainRegionClip::MaxLayers; ++index) {
+        TerrainRegionClipLayer layer;
+        layer.layerInfo = AssetId{Guid{2, index + 1}};
+        REQUIRE(clip.layers.TryPushBack(Move(layer)));
+    }
+
+    CHECK(clip.IsValid() && TerrainRegionText::Write(clip));
+    TerrainRegionClipLayer last;
+    last.layerInfo = AssetId{Guid{3, 1}};
+    REQUIRE(clip.layers.TryPushBack(Move(last)));
+    CHECK(!clip.IsValid());
 }
 
 } // namespace rocks::test::terrain_sculpt_world::region_paste_tests_file

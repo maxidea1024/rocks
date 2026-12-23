@@ -44,13 +44,18 @@ SharedPtr<const TerrainRegionClip>
 TerrainRegionClipboard::TakeNew(const TerrainRegionClip* held) noexcept {
     const String text = RegionClipboardText(platform_);
     const Optional<Guid> id = TerrainRegionText::FindId(text.View());
-    if (!id || *id == failed_ || (held != nullptr && *id == held->id)) {
+    if (!id) {
+        return {};
+    }
+
+    seen_ = *id;
+    if (*id == ignored_ || (held != nullptr && *id == held->id)) {
         return {};
     }
 
     auto read = TerrainRegionText::Read(text.View());
     if (!read) {
-        failed_ = *id;
+        ignored_ = *id;
         Log::Warning(LogTerrainEditor,
                      "The terrain region on the clipboard could not be read: {Error}",
                      ErrorCodeName(read.Error()));
@@ -60,7 +65,12 @@ TerrainRegionClipboard::TakeNew(const TerrainRegionClip* held) noexcept {
     return Move(read.Value());
 }
 
-void TerrainRegionClipboard::Write(const TerrainRegionClip& clip) const noexcept {
+void TerrainRegionClipboard::IgnorePresent() noexcept {
+    const Optional<Guid> id = TerrainRegionText::FindId(RegionClipboardText(platform_).View());
+    ignored_ = id ? *id : seen_;
+}
+
+void TerrainRegionClipboard::Write(const TerrainRegionClip& clip) noexcept {
     if (platform_.writeClipboardText == nullptr) {
         return;
     }
@@ -69,20 +79,25 @@ void TerrainRegionClipboard::Write(const TerrainRegionClip& clip) const noexcept
     const Result<void> written = text ? platform_.writeClipboardText(text.Value().View())
                                       : Result<void>::Failure(text.Error());
     if (!written) {
+        IgnorePresent();
         Log::Warning(LogTerrainEditor,
                      "The copied terrain region could not be put on the clipboard, so other "
                      "editors cannot paste it: {Error}",
                      ErrorCodeName(written.Error()));
+        return;
     }
+
+    seen_ = clip.id;
 }
 
-void TerrainRegionClipboard::Clear() const noexcept {
+void TerrainRegionClipboard::Clear() noexcept {
     if (platform_.writeClipboardText == nullptr ||
         !TerrainRegionText::FindId(RegionClipboardText(platform_).View())) {
         return;
     }
 
     if (auto written = platform_.writeClipboardText(StringView()); !written) {
+        IgnorePresent();
         Log::Warning(LogTerrainEditor,
                      "The terrain region could not be removed from the clipboard: {Error}",
                      ErrorCodeName(written.Error()));

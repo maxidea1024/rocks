@@ -79,8 +79,15 @@ inline Result<void> ReadModeTestClipboard(String& output) noexcept {
                                          : output.TryAssign(ModeTestClipboard().View());
 }
 
+// 참이면 다른 앱이 클립보드를 쥔 것처럼 쓰기가 실패한다.
+inline bool& IsModeTestClipboardBusy() noexcept {
+    static bool isBusy = false;
+    return isBusy;
+}
+
 inline Result<void> WriteModeTestClipboard(StringView text) noexcept {
-    return ModeTestClipboard().TryAssign(text);
+    return IsModeTestClipboardBusy() ? Result<void>::Failure(ErrorCode::Busy)
+                                     : ModeTestClipboard().TryAssign(text);
 }
 
 // 모드 관리자가 다시 그리라고 알린 수다.
@@ -100,6 +107,7 @@ struct ModeScene {
         : tools(env), app(env.allocator), commandSet(env.allocator), commands(env.allocator),
           modes(env.allocator), blocks(env.allocator) {
         ModeTestClipboard().Clear();
+        IsModeTestClipboardBusy() = false;
     }
 
     ~ModeScene() {

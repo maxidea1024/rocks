@@ -113,7 +113,7 @@ Result<void> RegionTextDecode(RegionTextReader& reader, TerrainRegionClip& clip)
         !reader.Take(clip.size.x) || !reader.Take(clip.size.y) || !reader.Take(clip.size.z) ||
         !reader.Take(hasRatios) || !reader.Take(layerCount) || clip.samples.x < 1 ||
         clip.samples.y < 1 || clip.samples.x > TerrainRegionClip::MaxSide ||
-        clip.samples.y > TerrainRegionClip::MaxSide) {
+        clip.samples.y > TerrainRegionClip::MaxSide || layerCount > TerrainRegionClip::MaxLayers) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 

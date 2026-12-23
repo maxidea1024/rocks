@@ -314,11 +314,14 @@ TEST(TerrainMirrorMode_ApplyIsOneUndo) {
     // 고른 방식과 자리를 쓴다. 선 6의 +Y 쪽을 -Y로 옮기면 (4, 2)가 (4, 10)을 받는다.
     REQUIRE(scene.SetOperation(TerrainMirrorOperation::PlusYToMinusY));
     REQUIRE(scene.SetPoint(Vec2d(0.0, 6.0)));
+    const IntVec2 far(18, 9);
     const int32 other = scene.Height(IntVec2(4, 10));
+    const int32 kept = scene.Height(far);
     REQUIRE(scene.Height(IntVec2(4, 2)) != other);
     CHECK(scene.Key(MirrorTestEnter));
     REQUIRE(scene.Settle());
-    CHECK(scene.Height(IntVec2(4, 2)) == other && scene.Height(target) == before);
+    CHECK(scene.Height(IntVec2(4, 2)) == other && scene.Height(target) == kept);
+    CHECK(scene.Height(far) == kept);
     CHECK(scene.blocks.IsEmpty());
     CHECK(scene.HasNoLogs());
 }

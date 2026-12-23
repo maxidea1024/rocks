@@ -36,7 +36,8 @@ bool TerrainRegionClip::IsValid() const noexcept {
     }
 
     const usize count = static_cast<usize>(samples.x) * static_cast<usize>(samples.y);
-    if (heights.Size() != count || (!ratios.IsEmpty() && ratios.Size() != count)) {
+    if (heights.Size() != count || (!ratios.IsEmpty() && ratios.Size() != count) ||
+        layers.Size() > MaxLayers) {
         return false;
     }
 

@@ -484,8 +484,11 @@ private:
     void ResetRegion() noexcept;
     // 상자가 대상 지형에 닿지 않으면 ResetRegion이다.
     void ResetDistantRegion() noexcept;
-    // clip을 가진 복사본으로 하고 높이 맞춤을 되돌린다. null이면 버린다.
-    void KeepRegionClip(SharedPtr<const TerrainRegionClip>&& clip) noexcept;
+    // clip을 가진 복사본으로 하고 높이 맞춤을 되돌린다. null이면 버린다. size가 있으면 놓은 상자를
+    // 그 크기로 바꾼다. 상자를 고칠 수 없으면(패널의 값을 끄는 중 등) Warning을 남기고 거짓이며
+    // 아무것도 바뀌지 않는다.
+    bool KeepRegionClip(SharedPtr<const TerrainRegionClip>&& clip,
+                        const Vec3d* size = nullptr) noexcept;
     // 클립보드에 새 복사본이 있으면 받고 상자를 그 크기로 바꾼다.
     void ImportRegion() noexcept;
     // 상자 전체를 붙일 수 없는 까닭이다.

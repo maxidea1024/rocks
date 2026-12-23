@@ -268,10 +268,13 @@ void TerrainEditMode::Exit() noexcept {
 }
 
 void TerrainEditMode::Stop() noexcept {
-    keptRegion_ = document_ && clip_ ? TerrainRegionToolState::Read(*document_)
-                                     : Optional<TerrainRegionToolState>();
-    if (keptRegion_ && !keptRegion_->isPlaced) {
-        keptRegion_ = {};
+    // 켜다가 실패했으면 앞에 둔 상자를 그대로 둔다.
+    if (document_) {
+        keptRegion_ =
+            clip_ ? TerrainRegionToolState::Read(*document_) : Optional<TerrainRegionToolState>();
+        if (keptRegion_ && !keptRegion_->isPlaced) {
+            keptRegion_ = {};
+        }
     }
 
     service_.BrushImages().SetOnDropped({});

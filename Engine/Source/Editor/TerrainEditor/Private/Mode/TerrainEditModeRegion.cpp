@@ -201,18 +201,28 @@ bool TerrainEditMode::UsesRegionCommands() const noexcept {
     return isUsed && target_->Info() != nullptr;
 }
 
-void TerrainEditMode::KeepRegionClip(SharedPtr<const TerrainRegionClip>&& clip) noexcept {
-    clip_ = Move(clip);
-    // 앞 복사본에 맞춘 높이 값이 남으면 새 복사본이 어긋난다.
+bool TerrainEditMode::KeepRegionClip(SharedPtr<const TerrainRegionClip>&& clip,
+                                     const Vec3d* size) noexcept {
     const Optional<TerrainRegionToolState> state = TerrainRegionToolState::Read(*document_);
-    const auto reset = !state            ? Result<void>::Success()
-                       : state->isPlaced ? document_->PlaceRegion(state->box, {})
-                                         : document_->PlaceRegion({}, {});
-    if (!reset) {
-        WarnRegion("reset", reset.Error());
+    if (!state) {
+        return false;
     }
 
+    TerrainRegionBox box = state->isPlaced ? state->box : TerrainRegionBox{};
+    if (state->isPlaced && size != nullptr) {
+        box.size = *size;
+    }
+
+    // 앞 복사본에 맞춘 높이 값이 남으면 새 복사본이 어긋난다. 상자를 고치지 못했는데 복사본만
+    // 바꾸어도 마찬가지라 상자를 먼저 고친다.
+    if (auto placed = document_->PlaceRegion(box, {}); !placed) {
+        WarnRegion("matched to the copied region", placed.Error());
+        return false;
+    }
+
+    clip_ = Move(clip);
     modes_.RequestUpdate();
+    return true;
 }
 
 void TerrainEditMode::ImportRegion() noexcept {
@@ -221,25 +231,22 @@ void TerrainEditMode::ImportRegion() noexcept {
         return;
     }
 
-    KeepRegionClip(Move(clip));
-    const Optional<TerrainRegionToolState> state = TerrainRegionToolState::Read(*document_);
-    if (!state || !state->isPlaced) {
-        return; // 놓을 때 복사본의 크기로 놓는다
-    }
-
-    TerrainRegionBox box = state->box;
-    box.size = clip_->size;
-    if (auto placed = document_->PlaceRegion(box, {}); !placed) {
-        WarnRegion("resized", placed.Error());
-    }
+    // 아직 놓지 않은 상자는 놓을 때 복사본의 크기로 놓는다. 받지 못한 것은 다음에 다시 받는다.
+    const Vec3d size = clip->size;
+    (void)KeepRegionClip(Move(clip), &size);
 }
 
 void TerrainEditMode::CopyRegion(bool fitsSelection) noexcept {
     FinishPress();
     // 남은 병합을 먼저 한다. 대상이 사라졌으면 도구가 바뀐다.
     RefreshStale();
-    if (!UsesRegionCommands() || !modes_.CanEdit() || region_->IsDragging() ||
-        !EnsureRegionPlaced()) {
+    if (!UsesRegionCommands() || !modes_.CanEdit() || region_->IsDragging()) {
+        return;
+    }
+
+    if (!EnsureRegionPlaced()) {
+        Log::Warning(LogTerrainEditor, "Nothing was copied because the region gizmo could not be "
+                                       "placed on an edit layer of the terrain");
         return;
     }
 
@@ -269,7 +276,10 @@ void TerrainEditMode::CopyRegion(bool fitsSelection) noexcept {
         return;
     }
 
-    KeepRegionClip(Move(copied.Value()));
+    if (!KeepRegionClip(Move(copied.Value()))) {
+        return;
+    }
+
     if (fitted) {
         (void)document_->SetRegionBox(*fitted, RegionFitTitle);
     }
@@ -303,7 +313,10 @@ void TerrainEditMode::ClearCopiedRegion() noexcept {
     }
 
     FinishPress();
-    KeepRegionClip({});
+    if (!KeepRegionClip({})) {
+        return;
+    }
+
     clipboard_.Clear();
     RefreshBrush();
 }
