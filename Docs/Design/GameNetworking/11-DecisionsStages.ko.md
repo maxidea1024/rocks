@@ -190,6 +190,7 @@
 | CVar 13.2절·24장 | `Authority` 치트의 전달 경로(8.7절). `ConfigContext::SetNetworkRole`을 `NetHost`가 부른다. 문맥의 네트워크 역할을 GameInstance 단위로(한 프로세스에 서버와 클라이언트가 함께 있을 때) |
 | Strata | Tryout 네트워크 설정과 네트워크 패널(10.16절). 패널의 매치 탭과 Tryout의 프로세스 안 매치메이킹 서버(13.5절) |
 | 오디오 | 음성용 `Datagram` frame 예약(3.5절) |
+| Localization 4.9절 | 네트워크 수신용으로 "빠진 키"를 기록하지 않는 `Text` 읽기(잎 코드 문구와 `ReadTextHistory` 모두). NW5의 속성 codec이 쓴다(6.3절) |
 
 ## 11.6 확인 필요
 
