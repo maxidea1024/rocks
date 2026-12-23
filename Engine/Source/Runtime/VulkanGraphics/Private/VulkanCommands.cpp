@@ -189,18 +189,20 @@ Result<CommandContext*> VulkanDevice::BeginFrame(const SwapChainPassDesc& desc) 
         return Result<CommandContext*>::Failure(begun.Error());
     }
 
-    // 패스는 swapchain마다 하나인 중간 이미지(SRGB view)에 그린다.
+    // 패스는 swapchain마다 하나인 중간 이미지에 그린다(encoding에 맞는 view).
+    const bool raw = desc.encoding == SwapChainEncoding::Raw;
+    const VkFormat viewFormat = raw ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8G8B8A8_SRGB;
     target_ = {};
     target_.image = record->target;
-    target_.framebuffer = record->framebuffer;
-    target_.viewFormat = VK_FORMAT_R8G8B8A8_SRGB;
+    target_.framebuffer = raw ? record->rawFramebuffer : record->framebuffer;
+    target_.viewFormat = viewFormat;
     target_.restLayout = record->targetLayout;
     target_.width = record->width;
     target_.height = record->height;
-    target_.format = PixelFormat::RGBA8UnormSrgb;
+    target_.format = SwapChainPassFormat(desc.encoding);
     target_.colorCount = 1;
     target_.key.colorCount = 1;
-    target_.key.colors[0] = VK_FORMAT_R8G8B8A8_SRGB;
+    target_.key.colors[0] = viewFormat;
     target_.key.colorLoad[0] = desc.load == LoadAction::Load       ? VK_ATTACHMENT_LOAD_OP_LOAD
                                : desc.load == LoadAction::DontCare ? VK_ATTACHMENT_LOAD_OP_DONT_CARE
                                                                    : VK_ATTACHMENT_LOAD_OP_CLEAR;
@@ -692,7 +694,7 @@ Result<void> VulkanDevice::CopyPassTarget(TextureHandle destination) noexcept {
                         false);
     (void)AccessBarrier(frame_, record->image, 0, 1, resting, ResourceAccess::CopyDestination,
                         false);
-    // 중간 이미지(UNORM)와 RenderTarget(SRGB)은 같은 크기 부류라 byte를 그대로 옮긴다.
+    // 중간 이미지(UNORM)와 RenderTarget(UNORM·SRGB)은 같은 크기 부류라 byte를 그대로 옮긴다.
     VkImageCopy region = {};
     region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};

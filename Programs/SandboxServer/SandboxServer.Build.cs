@@ -3,8 +3,8 @@ using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
 // Dedicated server sample of the engine (Docs/Design/BuildTargets section 3.7, BS7c): boots without a window, a graphics device or audio output and
-// ticks one World with physics and navigation. The first executable that links the engine runtime with ROCKS_WITH_CLIENT_CODE=0.
-// Players cannot join yet; NW4c of Docs/Design/GameNetworking connects the session.
+// ticks one World with physics and navigation. Players join through NetGame, which DedicatedServer links (Docs/Design/GameNetworking section 5.11).
+// The first executable that links the engine runtime with ROCKS_WITH_CLIENT_CODE=0.
 public sealed class SandboxServerProgram : ModuleRules
 {
     public override NativeModuleInput Configure(BuildContext context) => new()

@@ -3,15 +3,18 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/RandomStream.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Plume/ParticleSet.h>
 #include <Plume/PlumeBatchTickArgs.h>
+#include <Plume/PlumeBounds.h>
 #include <Plume/PlumeEmitterScripts.h>
 #include <Plume/PlumeEmitterSimSettings.h>
 #include <Plume/PlumeExecutionState.h>
 #include <Plume/PlumeInstanceSimSettings.h>
+#include <Plume/PlumeLwcTileUpdateMode.h>
 #include <Plume/PlumeParameterColumns.h>
 #include <Plume/PlumeResetMode.h>
 #include <Plume/PlumeScriptInputPlan.h>
@@ -129,6 +132,8 @@ private:
     Result<void> InitializeUsers(PlumeSystemInstance& instance) noexcept;
     Result<void> BuildEmitters(PlumeSystemInstance& instance) noexcept;
     Result<void> ActivateInstance(PlumeSystemInstance& instance, PlumeResetMode mode) noexcept;
+    // ActivateInstance의 상태 부분이다(알림을 돌리지 않는다 — tick 안 tile 재설정이 쓴다).
+    Result<void> ResetInstance(PlumeSystemInstance& instance, PlumeResetMode mode) noexcept;
     void DeactivateInstance(PlumeSystemInstance& instance, bool immediate) noexcept;
     void RequestInstanceState(PlumeSystemInstance& instance, PlumeExecutionState state) noexcept;
     Result<void> PauseInstance(PlumeSystemInstance& instance, bool paused) noexcept;
@@ -151,8 +156,24 @@ private:
     // 묶음 목록에서 뺀다(None으로). 행 지우기가 실패하면 묶음 Disabled로 두고 거짓이다.
     bool LeaveLists(PlumeSystemInstance& instance) noexcept;
     void TickFrame(const PlumeBatchTickArgs& args) noexcept;
-    void GatherFrame(PlumeSystemInstance& instance, const PlumeBatchTickArgs& args,
-                     int32 runningBefore) noexcept;
+    Result<void> GatherFrame(PlumeSystemInstance& instance, const PlumeBatchTickArgs& args,
+                             int32 runningBefore) noexcept;
+    // 공간 값(PlumeSystemBatchSpace.cpp — Docs/Design/Plume/08-Simulation/
+    // 08.19-Pu5eSpaceAndBounds.ko.md). 모으기의 소유자 부분(첫 모으기 tile 포함, 8.19.2절).
+    // 오류는 ShiftTile 오류다(묶음 Disabled로 둔다).
+    Result<void> GatherOwner(PlumeSystemInstance& instance, float deltaTime) noexcept;
+    // 지금 tile로 상대 변환과 frame_ 소유자 변환·tile 값을 다시 쓴다(속도·이전 위치는 그대로).
+    void WriteOwnerTransform(PlumeSystemInstance& instance) noexcept;
+    // tile 옮기기 루틴(8.19.2절 — 이전 위치·이전 프레임 사본·User 원점·인스턴스 행·세계 공간
+    // 입자 position 열, tile ← newTile). 읽기 참조가 있는 버퍼는 먼저 새 버퍼로 바꾼다.
+    // 오류: ParticleSet::MakeCurrentWritable 오류(이때는 아무것도 옮기지 않는다).
+    Result<void> ShiftTile(PlumeSystemInstance& instance, const Vec3& newTile) noexcept;
+    // Running 인스턴스의 tile 판정 패스와 그 뒤 재설정(8.19.3절).
+    void RecacheTiles(const PlumeBatchTickArgs& args) noexcept;
+    // 인스턴스 tick 끝 시스템 경계(8.19.4절).
+    void UpdateSystemBounds(PlumeSystemInstance& instance, const PlumeBatchTickArgs& args) noexcept;
+    // ReInit 활성화 경계(UE InitEmitters).
+    PlumeBounds InitialBounds() const noexcept;
     Result<void> FillParameters() noexcept;
     Result<void> RunSpawn(int32 existing, int32 spawnCount) noexcept;
     Result<void> RunUpdate(int32 existing, int32 spawnCount) noexcept;
@@ -178,6 +199,12 @@ private:
     const PlumeCompiledSystemData* compiled_ = nullptr;
     bool determinism_ = false;
     int32 randomSeed_ = 0;
+    String name_;
+    bool supportLargeWorld_ = true;
+    PlumeLwcTileUpdateMode lwcTileUpdateMode_ = PlumeLwcTileUpdateMode::Rebase;
+    bool initialOwnerVelocityFromActor_ = true;
+    PlumeBounds systemFixedBounds_;
+    Array<PlumeSystemInstance*> tileResets_; // tile 판정이 재설정할 인스턴스(RecacheTiles 안에서만)
     Array<String> userNames_;
     Array<PlumeTypeId> userTypes_;
     Array<Array<uint8>> userValues_;

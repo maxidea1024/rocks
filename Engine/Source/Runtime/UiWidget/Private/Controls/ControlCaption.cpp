@@ -22,7 +22,7 @@ AttachControlCaption(ObjectRegistry& objects, ObjectHandle owner, Element& contr
         return Result<Caption>::Failure(tree.Error());
     }
 
-    auto shaper = tree.Value().Get().Value()->GetTextShaper();
+    auto shaper = tree.Value().Get().Value()->FindTextShaper(objects);
     if (!shaper) {
         return Result<Caption>::Failure(ErrorCode::NotReady);
     }

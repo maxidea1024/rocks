@@ -649,6 +649,17 @@ bool IsCorpusExcluded(StringView type) noexcept {
     return false;
 }
 
+// 노드 모음의 traits다. AbsorptionMedium 출력은 IOR 굴절 방식을 요구한다(6.8절 "머티리얼 설정
+// 규칙").
+MaterialTraitsDesc CorpusNodeTraits(StringView type) noexcept {
+    MaterialTraitsDesc traits = Traits();
+    if (type == StringView("Material.AbsorptionMediumOutput")) {
+        traits.refractionMethod = RefractionMethod::IndexOfRefraction;
+    }
+
+    return traits;
+}
+
 // 함수 하나로 만드는 손 모음 그래프다.
 class HandRecipe final : public CorpusRecipe {
 public:
@@ -1117,8 +1128,8 @@ TEST(MaterialShaders_CompileCorpus) {
                     name << definition.type << (allInputs ? " all" : " required")
                          << (vertex ? " vertex" : "");
                     const NodeRecipe recipe(definition, allInputs, vertex);
-                    const CorpusOutcome outcome =
-                        corpus.Add(recipe, name.View(), Traits(), vertex, first);
+                    const CorpusOutcome outcome = corpus.Add(
+                        recipe, name.View(), CorpusNodeTraits(definition.type), vertex, first);
                     if (outcome == CorpusOutcome::Added) {
                         first = corpus.materials[corpus.materials.Size() - 1].Get();
                     } else if (reason.IsEmpty()) {

@@ -404,7 +404,17 @@ Result<int32> RunAssetLoadCookedCommand(void* context, Span<const StringView> ar
     }
 
     // 타입은 로드에만 쓴다(sidecar 검증은 타입 축을 보지 않는다).
+    ProjectPluginModules plugins(allocator);
     AssetTypeSession types(allocator, *command.modules, command.typeModule);
+    if (!parsed.target.IsEmpty() && !parsed.engine) {
+        if (!CollectPluginModules(output, allocator, LoadCookedName, layout, *command.modules,
+                                  plugins, failure)) {
+            return failure;
+        }
+
+        types.SetExtraModules(plugins.Linked());
+    }
+
     if (auto started = parsed.target.IsEmpty() ? Result<void>::Success() : types.Start();
         !started) {
         return started.Error() == ErrorCode::OutOfMemory

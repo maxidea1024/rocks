@@ -571,6 +571,8 @@ void RunKnownCaps(Device& device) noexcept {
     constexpr uint32 Texture2D = 16384;
     constexpr uint32 UavSlotsLevel11_0 = 8;
     constexpr uint32 UavSlotsLevel11_1 = 64;
+    // D3D11 PS UAV는 OM slot 8개에서 늘 render target인 slot 0을 뺀 수다(렌더러 TLV5b1).
+    constexpr uint32 D3D11PixelUavSlots = 7;
     constexpr uint32 HeapDescriptors = 1000000;
     constexpr uint32 HeapSamplers = 2048;
     constexpr uint32 Viewports = 16;
@@ -599,8 +601,10 @@ void RunKnownCaps(Device& device) noexcept {
         limits.rootConstantBytes == RootConstantContractBytes;
     Check(common, "D3D limits match the feature level 11 specification");
     if (backend == Backend::D3D11) {
-        const uint32 uavs = limits.pixel.storageImages;
-        Check(limits.pixel.sampledTextures == SrvSlots && limits.pixel.samplers == SamplerSlots &&
+        const uint32 uavs = limits.compute.storageImages;
+        Check(limits.pixel.storageImages == D3D11PixelUavSlots &&
+                  limits.pixel.sampledTextures == SrvSlots &&
+                  limits.pixel.samplers == SamplerSlots &&
                   limits.pixel.constantBuffers == ConstantBufferSlots - 1 &&
                   (uavs == UavSlotsLevel11_0 || uavs == UavSlotsLevel11_1) &&
                   limits.vertex.storageImages == (uavs == UavSlotsLevel11_1 ? uavs : 0u) &&

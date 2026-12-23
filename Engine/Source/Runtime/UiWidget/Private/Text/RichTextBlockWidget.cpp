@@ -52,7 +52,7 @@ Result<SharedPtr<Element>> RichTextBlockWidget::BuildElement(ObjectRegistry& obj
         return Result<SharedPtr<Element>>::Failure(tree.Error());
     }
 
-    shaper_ = tree.Value().Get().Value()->GetTextShaper();
+    shaper_ = tree.Value().Get().Value()->FindTextShaper(objects);
     auto rich = SharedPtr<RichText>::TryMake(allocator_, allocator_, shaper_);
     if (!rich) {
         shaper_.Reset();
@@ -71,7 +71,7 @@ Result<SharedPtr<Element>> RichTextBlockWidget::BuildElement(ObjectRegistry& obj
     }
 
     // 선택·복사는 WidgetTree의 클립보드를 쓴다(27.8절).
-    element.SetPlatform(tree.Value().Get().Value()->GetPlatform());
+    element.SetPlatform(tree.Value().Get().Value()->FindPlatform(objects));
     element.SetSelectable(selectable_);
 
     if (ready && ellipsis_) {
