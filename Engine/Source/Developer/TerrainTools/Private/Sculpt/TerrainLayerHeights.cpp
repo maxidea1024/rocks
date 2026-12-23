@@ -3,6 +3,9 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Edit/TerrainEditHeightReader.h"
+#include "../Edit/TerrainGridReading.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
@@ -10,131 +13,12 @@
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainHeightCodec.h>
 #include <TerrainTools/Edit/TerrainEditData.h>
-#include <TerrainTools/Edit/TerrainMissingHeights.h>
 #include <TerrainTools/Sculpt/TerrainLayerHeights.h>
 #include <TerrainTools/World/TerrainWorldEdit.h>
 
 namespace rocks {
 
 namespace {
-
-// 이 layer까지 섞은 높이나 layer의 값을 읽는다.
-Result<TerrainEditAccess> LayerHeightsRead(const TerrainWorldEdit& edit, const Guid& layerGuid,
-                                           bool isCombined, const TerrainVertexRect& rect,
-                                           Span<uint16> out) noexcept {
-    return isCombined ? edit.Data().ReadCombinedHeights(layerGuid, rect, out)
-                      : edit.Data().ReadHeights(layerGuid, rect, out);
-}
-
-// component가 없는 칸 하나를 이웃에서 채운다.
-class LayerHeightsFill {
-public:
-    LayerHeightsFill(const TerrainWorldEdit& edit, const Guid& layerGuid, bool isCombined) noexcept
-        : edit_(edit), layerGuid_(layerGuid), isCombined_(isCombined),
-          quads_(edit.ComponentSizeQuads()) {
-    }
-
-    // 이웃이 하나도 없으면 grid를 그대로 둔다.
-    Result<void> Run(IntVec2 key, TerrainHeightGrid& grid) noexcept {
-        const usize verts = static_cast<usize>(quads_) + 1;
-        const IntVec2 low(key.x * quads_, key.y * quads_);
-        const IntVec2 high(low.x + quads_, low.y + quads_);
-        TerrainMissingHeights missing;
-        const Side sides[] = {
-            {IntVec2(-1, 0), {low, IntVec2(low.x, high.y)}, &missing.left},
-            {IntVec2(1, 0), {IntVec2(high.x, low.y), high}, &missing.right},
-            {IntVec2(0, -1), {low, IntVec2(high.x, low.y)}, &missing.top},
-            {IntVec2(0, 1), {IntVec2(low.x, high.y), high}, &missing.bottom},
-        };
-        bool hasNeighbor = false;
-        for (usize index = 0; index < SideCount; ++index) {
-            const Side& side = sides[index];
-            if (!edit_.HasComponent(key + side.offset)) {
-                continue;
-            }
-
-            Array<uint16>& line = lines_[index];
-            if (auto resized = line.TryResize(verts); !resized) {
-                return resized;
-            }
-
-            if (auto read =
-                    LayerHeightsRead(edit_, layerGuid_, isCombined_, side.vertices, line.View());
-                !read) {
-                return Result<void>::Failure(read.Error());
-            }
-
-            *side.target = line.View();
-            hasNeighbor = true;
-        }
-
-        const IntVec2 offsets[] = {IntVec2(-1, -1), IntVec2(1, -1), IntVec2(-1, 1), IntVec2(1, 1)};
-        for (usize index = 0; index < TerrainMissingHeights::CornerCount; ++index) {
-            const IntVec2 offset = offsets[index];
-            if (!edit_.HasComponent(key + offset)) {
-                continue;
-            }
-
-            const IntVec2 vertex(offset.x < 0 ? low.x : high.x, offset.y < 0 ? low.y : high.y);
-            uint16 value = 0;
-            if (auto read = LayerHeightsRead(edit_, layerGuid_, isCombined_, {vertex, vertex},
-                                             Span<uint16>(&value, 1));
-                !read) {
-                return Result<void>::Failure(read.Error());
-            }
-
-            missing.corners[index] = value;
-            hasNeighbor = true;
-        }
-
-        return hasNeighbor ? Copy(missing, low, grid) : Result<void>::Success();
-    }
-
-private:
-    static constexpr usize SideCount = 4;
-
-    struct Side {
-        IntVec2 offset;
-        TerrainVertexRect vertices;
-        Span<const uint16>* target;
-    };
-
-    Result<void> Copy(const TerrainMissingHeights& missing, IntVec2 low,
-                      TerrainHeightGrid& grid) noexcept {
-        const int32 verts = quads_ + 1;
-        if (auto resized = tile_.TryResize(static_cast<usize>(verts) * static_cast<usize>(verts));
-            !resized) {
-            return resized;
-        }
-
-        if (auto filled = missing.Fill(quads_, tile_.View()); !filled) {
-            return filled;
-        }
-
-        const int32 minX = math::Max(low.x, grid.bounds.min.x);
-        const int32 minY = math::Max(low.y, grid.bounds.min.y);
-        const int32 maxX = math::Min(low.x + verts, grid.bounds.max.x);
-        const int32 maxY = math::Min(low.y + verts, grid.bounds.max.y);
-        for (int32 y = minY; y < maxY; ++y) {
-            for (int32 x = minX; x < maxX; ++x) {
-                const usize index = static_cast<usize>(y - low.y) * static_cast<usize>(verts) +
-                                    static_cast<usize>(x - low.x);
-                grid.At(x, y) = tile_[index];
-            }
-        }
-
-        return Result<void>::Success();
-    }
-
-    const TerrainWorldEdit& edit_;
-    const Guid& layerGuid_;
-    bool isCombined_ = false;
-    int32 quads_ = 0;
-    Array<uint16> lines_[SideCount] = {
-        Array<uint16>(TerrainAllocator()), Array<uint16>(TerrainAllocator()),
-        Array<uint16>(TerrainAllocator()), Array<uint16>(TerrainAllocator())};
-    Array<uint16> tile_{TerrainAllocator()};
-};
 
 // 정점을 가진 component가 있는지다. 칸 경계의 정점은 이웃 칸도 갖는다.
 bool LayerHeightsIsOwned(const TerrainWorldEdit& edit, IntVec2 vertex) noexcept {
@@ -171,41 +55,15 @@ Result<TerrainLayerHeights> TerrainLayerHeights::Read(const TerrainWorldEdit& ed
         return ReadResult::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (auto reset = out.grid_.Reset(rect); !reset) {
-        return ReadResult::Failure(reset.Error());
-    }
-
-    const TerrainVertexRect vertices = LayerHeightsInclusive(rect);
-    auto read = LayerHeightsRead(edit, layerGuid, isCombined, vertices, out.grid_.heights.View());
+    const TerrainEditHeightReader reader(edit, layerGuid,
+                                         isCombined ? TerrainHeightReadKind::Combined
+                                                    : TerrainHeightReadKind::Layer);
+    auto read = ReadTerrainGrid(edit, reader, rect, out.grid_);
     if (!read) {
         return ReadResult::Failure(read.Error());
     }
 
-    out.hasGaps_ = read.Value().skippedVertices > 0;
-    if (out.hasGaps_) {
-        // 빈 칸을 먼저 채우고, 이웃과 겹치는 줄이 이웃의 값이 되게 한 번 더 읽는다.
-        const int32 quads = edit.ComponentSizeQuads();
-        const IntVec2 first = TerrainWorldEdit::FirstKey(vertices, quads);
-        const IntVec2 last = TerrainWorldEdit::LastKey(vertices, quads);
-        LayerHeightsFill fill(edit, layerGuid, isCombined);
-        for (int32 y = first.y; y <= last.y; ++y) {
-            for (int32 x = first.x; x <= last.x; ++x) {
-                if (edit.HasComponent(IntVec2(x, y))) {
-                    continue;
-                }
-
-                if (auto filled = fill.Run(IntVec2(x, y), out.grid_); !filled) {
-                    return ReadResult::Failure(filled.Error());
-                }
-            }
-        }
-
-        read = LayerHeightsRead(edit, layerGuid, isCombined, vertices, out.grid_.heights.View());
-        if (!read) {
-            return ReadResult::Failure(read.Error());
-        }
-    }
-
+    out.hasGaps_ = read.Value();
     if (auto kept = out.original_.TryAppend(out.grid_.heights.View()); !kept) {
         return ReadResult::Failure(kept.Error());
     }

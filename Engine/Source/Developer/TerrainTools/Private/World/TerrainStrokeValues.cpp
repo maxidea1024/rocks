@@ -3,6 +3,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "TerrainSculptAccess.h"
 #include "TerrainStrokeValues.h"
 
 #include <Core/Error.h>
@@ -18,6 +19,28 @@
 
 namespace rocks {
 
+namespace {
+
+// component가 가진 정점(양 끝 줄 포함) 가운데 붓이 듣는 것이 있는지다.
+bool StrokeTouchesComponent(const TerrainBrushValues& amounts, IntVec2 key, int32 quads) noexcept {
+    const IntVec2 low(key.x * quads, key.y * quads);
+    const int32 minX = math::Max(low.x, amounts.bounds.min.x);
+    const int32 minY = math::Max(low.y, amounts.bounds.min.y);
+    const int32 maxX = math::Min(low.x + quads + 1, amounts.bounds.max.x);
+    const int32 maxY = math::Min(low.y + quads + 1, amounts.bounds.max.y);
+    for (int32 y = minY; y < maxY; ++y) {
+        for (int32 x = minX; x < maxX; ++x) {
+            if (amounts.At(x, y) > 0.0f) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+} // namespace
+
 Result<void> TerrainStrokeValues::Evaluate(World& world, const Guid& terrainGuid,
                                            const TerrainSculptValues& values,
                                            const TerrainStrokeBrush& brush,
@@ -25,6 +48,12 @@ Result<void> TerrainStrokeValues::Evaluate(World& world, const Guid& terrainGuid
                                            bool appliesRegion) noexcept {
     if (!values.IsValid()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const TerrainBrushPosition& entry : positions) {
+        if (!(entry.pressure >= 0.0f && entry.pressure <= 1.0f)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
     }
 
     auto* subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
@@ -50,6 +79,33 @@ Result<void> TerrainStrokeValues::Evaluate(World& world, const Guid& terrainGuid
     return appliesRegion && values.usesRegion
                ? amounts.ApplyMask(space->info->Selection(), values.invertsRegion)
                : Result<void>::Success();
+}
+
+Result<void> TerrainStrokeValues::FindComponents(Array<ObjectHandle>& out) const noexcept {
+    out.Clear();
+    if (amounts.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const int32 quads = space->quads;
+    const TerrainVertexRect vertices = TerrainSculptAccess::Inclusive(amounts.bounds);
+    const IntVec2 first = TerrainWorldEdit::FirstKey(vertices, quads);
+    const IntVec2 last = TerrainWorldEdit::LastKey(vertices, quads);
+    for (int32 y = first.y; y <= last.y; ++y) {
+        for (int32 x = first.x; x <= last.x; ++x) {
+            const ObjectHandle component = space->info->FindComponent(IntVec2(x, y));
+            if (component.IsNull() || !StrokeTouchesComponent(amounts, IntVec2(x, y), quads)) {
+                continue;
+            }
+
+            if (auto added = out.TryPushBack(component); !added) {
+                out.Clear();
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 bool TerrainStrokeValues::HasVertex(const TerrainInfo& info, IntVec2 vertex) noexcept {

@@ -38,8 +38,8 @@ Result<void> TerrainHoleEffect::Apply(const TerrainBrushInput& input,
         return Result<void>::Success();
     }
 
-    auto changed =
-        stroke_.Apply(target_.GetWorld(), input.values, input.brush, input.positions, sink);
+    auto changed = stroke_.Apply(target_.GetWorld(), input.values, TerrainPaintingRestriction::None,
+                                 input.brush, input.positions, sink);
     return changed ? Result<void>::Success() : Result<void>::Failure(changed.Error());
 }
 

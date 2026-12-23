@@ -2,7 +2,7 @@
 
 [지형 README](README.ko.md)의 일부다. 붓과 편집 모드의 바탕은 [8.9절](08-SculptTools.ko.md), 파일은 [8.9.8절](08-ImportExport.ko.md), 칠 layer의 데이터는 [2.6절](02-DataModel.ko.md)과 [5절](05-EditLayers.ko.md)이다.
 
-### 8.10 TN8 — 칠하기(2026-12-24, 개정 189)
+### 8.10 TN8 — 칠하기(2026-12-24, 개정 189–190)
 
 줄임말: PT = `LE/Private/LandscapeEdModePaintTools.cpp`, EO = `LE/Public/LandscapeEditorObject.h`, EI = `L/Private/LandscapeEditInterface.cpp`, TL = `LE/Private/LandscapeEditorDetailCustomization_TargetLayers.cpp`, IL = `LE/Private/LandscapeEditorDetailCustomization_ImportLayers.cpp`.
 
@@ -35,7 +35,7 @@ TN8c와 TN8d의 세부는 각 단계를 시작할 때 이 절에서 확정한다
 
 `BrushValues(shared)`는 `shared`의 세기, 반경, 감쇠를 칠하기의 것으로 바꾼 `TerrainSculptValues`다. 붓 값을 만드는 함수(`TerrainStrokeValues`)와 붓의 화면 표시가 이것을 받으므로 두 탭이 같은 길을 쓴다.
 
-**세기.** `paintStrength = pow(strength, paintStrengthGamma)`이고 펜 압력을 곱한다(PT:102–104). 지수는 프로젝트 설정 `TerrainSettings::paintStrengthGamma`(2.2)다. dt는 곱하지 않는다(UE).
+**세기.** `paintStrength = pow(strength, paintStrengthGamma)`이고 펜 압력을 곱한다(PT:102–104). 압력은 `TerrainBrushPosition::pressure`(0–1, 마우스는 1)이고 적용마다 마지막 자리의 것을 쓴다. Sculpt의 붓도 같은 값을 도구 세기에 곱한다. 지수는 프로젝트 설정 `TerrainSettings::paintStrengthGamma`(2.2)다. dt는 곱하지 않는다(UE).
 
 **Paint**(PT:250–460). 고른 칠 layer 하나를 올리고, 배타 칠이면 같은 섞기 묶음의 다른 layer를 내린다.
 
@@ -67,32 +67,33 @@ TN8c와 TN8d의 세부는 각 단계를 시작할 때 이 절에서 확정한다
 - Smooth: 8.9절의 두 식(상자 평균, 저역 통과)을 weight에 쓴다. 세기는 `clamp(paintStrength, 0, 1)`이다.
 - Flatten: 기준은 누를 때 읽은 weight(쌍선형, 버림) 하나다. Both, Raise, Lower만 있다. 높이의 Interval과 Terrace가 골라져 있으면 Both로 본다. UE는 그때 아무것도 하지 않는데, 화면에 보이는 도구가 듣지 않는 까닭을 알 수 없다. 기울기, 목표 높이, 적용마다 읽기는 weight에 없다.
 - Noise(PT:1605–1660): `Use Target Value`가 아니면 `clamp(버림(현재 + 잡음(붓 값 · paintStrength · 255)), 0, 255)`이다. 붓이 작을 때 줄이는 규칙(`MaximumValueRadius`)은 높이만의 것이다. 목표 값이면 크기 127.5의 잡음을 0–255로 옮겨 `targetValue`를 곱한 값이 목적지 d이고, 방식 Add는 현재 ≥ d인 정점, Sub는 d에 `(1 − targetValue) · 127.5`를 더한 뒤 현재 ≤ d인 정점을 건너뛴다. 값은 `clamp(round(lerp(현재, d, 붓 값 · strength)), 0, 255)`이다. 이때만 세기에 지수를 쓰지 않는다(UE).
+- 붓이나 Smooth의 둘레가 component 없는 칸에 닿으면 이웃 칸의 weight를 이어 받아 계산한다. 이웃도 없으면 0이다. 높이와 같은 코드(`ReadTerrainGrid`)이고 기본값만 다르다. 저역 통과 필터는 붓 사각형보다 한 정점 넓게 읽는다. UE의 weight용 필터는 붓 안쪽만 읽어 붓 가장자리의 이웃을 보지 못한다.
 
 높이와 같은 식은 `TerrainSculpt`의 함수를 그대로 쓴다. weight를 `TerrainHeightGrid`의 16 bit 자리에 담아 넘기고 0–255로 되돌린다. 식이 하나이므로 두 대상이 갈라지지 않는다. Paint와 weight 잡음의 식은 `TerrainPaint`(`TerrainTools/Paint`)에 둔다.
 
-**칠 제한**(`TerrainPaintingRestriction`, EI:2106–2376). component마다 정한다. 막힌 component에는 쓰지 않는다. Paint와 weight용 Smooth, Flatten, Noise, 그리고 Visibility에 듣는다. 배타 칠이 내리는 layer에도 듣는다.
+**칠 제한**(`TerrainPaintingRestriction`, EI:2106–2376). component마다 정한다. 막힌 component의 정점은 그대로 둔다. Paint와 weight용 Smooth, Flatten, Noise, 그리고 Visibility에 듣는다. 배타 칠이 내리는 layer에도 듣는다.
 
 | 값 | 화면 이름 | 막히는 component |
 | --- | --- | --- |
 | `None` | None | 없음 |
 | `LayerCount` | Limit Layer Count | 그 edit layer에 이 칠 layer의 평면이 없고, 이미 가진 평면이 `TerrainProxy::maxPaintedLayersPerComponent` 이상(0이면 제한 없음) |
 | `ExistingOnly` | Existing Layers Only | 그 edit layer에 이 칠 layer의 평면이 없음 |
-| `AllowList` | Component Allow List | 허용되지 않음 |
+| `AllowList` | Component Allow List | 그 edit layer에 이 칠 layer의 평면이 없고, 허용되지도 않음 |
 
 - 허용: component의 `layerAllowList`에 있거나, 병합 결과에 그 칠 layer가 이미 있다. UE는 도구를 켜거나 설정을 바꿀 때 지형의 모든 component를 돌며 칠해진 layer를 목록에 적는다(`UpdateComponentLayerAllowList`, undo할 수 없다). Rocks는 도구를 켜는 것만으로 레벨을 고치지 않는다. 대신 칠할 때, 고치는 component가 그 layer를 이미 보이고 있는데 목록에 없으면 같은 Transaction에서 목록에 더한다. 그래서 다 지운 뒤에도 다시 칠할 수 있다.
-- AllowList에서는 칸 경계의 정점을 가진 component가 모두 허용이어야 그 정점에 0이 아닌 값을 쓴다. 하나라도 아니면 0이다(UE `IsLayerAllowed`). 경계에서 값이 끊어지지 않는다. 다른 두 제한은 경계에서 끊어질 수 있다(UE와 같다).
+- 경계: 막힌 component가 하나라도 가진 정점은 읽은 값으로 되돌린다. 막힌 component에는 평면이 없으므로 그 값은 0이다. 그래서 세 제한 모두 경계에서 값이 갈라지지 않는다. UE는 허용 목록에서만 이렇게 하고(`IsLayerAllowed`), 다른 둘은 경계 정점의 값이 두 component에서 달라진다. Rocks에서 그런 상태는 레벨을 열 때 고칠 오류다(5.5절).
 - 처음 칠한 layer의 평면을 만드는 것과 모두 0이 된 평면을 없애는 것은 `WriteWeights`가 이미 한다(5.5절).
-- 쓰기: `TerrainEditData::WriteWeights`에 막힌 component의 목록(입력 순서마다 참, 거짓)을 더한다. 기본은 비어 있고 모두 쓴다. 기록과 평면 만들기도 막힌 component는 건너뛴다. 막힌 component는 `TerrainPaintBlock`(`TerrainTools` 안쪽)이 정한다.
+- 쓰기: `TerrainPaintBlock`(`TerrainTools` 안쪽)이 막힌 component를 찾고, 계산이 끝난 `TerrainLayerWeights`에서 그 정점들을 되돌린 뒤 쓴다. 0만 받는 component에는 `WriteWeights`가 평면을 만들지 않으므로 쓰기는 바꾸지 않는다. 배타 칠이 내리는 layer는 막힌 component에 평면이 없어 이미 0이다. 따로 보지 않는다.
 
 **허용 목록.** `TerrainComponent::layerAllowList`(`Array<SoftObjectRef<TerrainLayerInfo>>`, EditorOnly, 세부 창의 고급)다. UE 같은 이름의 배열이다.
 
-- `ChangeTerrainLayerAllowList(world, components, layerInfo, isAllowed, layerGuid, sink)`: 목록에 더하거나 뺀다. 뺄 때는 고른 edit layer에서 그 칠 layer의 평면도 없앤다(UE `DeleteLayer`는 지금 편집하는 edit layer만 본다). 이미 그대로인 component는 건드리지 않는다. 결과는 바뀐 component의 수다.
+- `ChangeTerrainLayerAllowList(world, terrainGuid, components, layerInfo, isAllowed, layerGuid, sink)`: 목록에 더하거나 뺀다. 뺄 때는 고른 edit layer에서 그 칠 layer의 평면도 없앤다(UE `DeleteLayer`는 지금 편집하는 edit layer만 본다). 이웃이 함께 가진 경계의 정점도 0이 된다. 이미 그대로인 component는 건드리지 않는다. 결과는 바뀐 component의 수다.
 - 다른 edit layer가 그 칠 layer를 보이고 있으면 뺀 뒤에도 허용이다(위 규칙).
 - 필드는 `EditObjects`(출처 Tool)로 바꾸므로 열린 Transaction에 기록된다.
 
 **`TerrainPaintStroke`**(`TerrainTools/World`). 누름 하나를 갖는다.
 
-- `TerrainPaintStroke(tool, 지형, edit layer, 칠 layer)`. 도구는 `TerrainPaintTool { Paint, Smooth, Flatten, Noise }`다.
+- `TerrainPaintStroke(tool, terrainGuid, layerGuid, layerInfo)`. 도구는 `TerrainPaintTool { Paint, Smooth, Flatten, Noise }`다.
 - `SetRules(TerrainPaintRules{strengthGamma, slowsStart})`: 프로젝트 설정의 두 값이다. 기본은 2.2와 거짓이다.
 - `SetPeers(layers)`: 같은 섞기 묶음의 다른 칠 layer다. `CollectTerrainBlendPeers(info, source, 칠 layer, out)`가 지형의 칠 layer 테이블과 `TerrainPaintLayerSource`로 모은다. 읽지 못한 layer info는 Warning을 남기고 뺀다. 구멍 layer와 섞기 방식 None인 layer는 들지 않고, 고른 layer가 그러면 비어 있다.
 - `Apply(world, shared, paint, brush, positions, isExclusive, sink)`: 결과와 오류는 `TerrainSculptStroke::Apply`와 같은 약속이다. 바뀐 정점의 component에 weight 병합을 예약한다. 모든 값을 계산한 뒤 layer마다 쓴다.
@@ -191,10 +192,10 @@ UE의 자리와 흐름을 그대로 따른다(TL). 줄마다 끌 손잡이, 사�
 
 | 항목 | 단언 |
 | --- | --- |
-| Paint 식 | 올림과 내림의 참조 계산, 255와 0에서 자름, 세기 0은 그대로, 작은 세기의 최소 1, 지수, 느린 시작의 두 번째 적용, 목표 값(위와 아래에서 모두 닿음, 1보다 큰 목표) |
+| Paint 식 | 올림과 내림의 참조 계산, 펜 압력, 255와 0에서 자름, 세기 0은 그대로, 작은 세기의 최소 1, 지수, 느린 시작의 두 번째 적용, 목표 값(위와 아래에서 모두 닿음, 1보다 큰 목표) |
 | 배타 | 네 방식과 Ctrl, Shift의 조합, 다른 묶음과 None은 그대로, 합 맞춤은 병합만 함 |
-| Smooth, Flatten, Noise | 높이와 같은 식의 참조 계산, 합쳐 읽지 않음, Interval이 골라져 있을 때, 목표 값 잡음의 건너뛰기 |
-| 칠 제한 | 네 값마다 새 평면, 있는 평면, 이웃한 두 component의 경계, 0만 쓰는 layer, 구멍 붓, 기록에 막힌 component가 없음 |
+| Smooth, Flatten, Noise | 높이와 같은 식의 참조 계산, 합쳐 읽지 않음, Interval이 골라져 있을 때, 빈 칸 곁, 목표 값 잡음의 건너뛰기 |
+| 칠 제한 | 네 값마다 새 평면, 있는 평면, 이웃한 두 component의 경계(두 쪽 값이 같음), 0만 쓰는 layer, 구멍 붓, 막힌 component에 평면이 생기지 않음 |
 | 허용 목록 | 더하기와 빼기, 이미 그대로, undo와 redo, 보이는 layer는 칠하면 목록에 들어감, 다른 edit layer가 보이는 layer |
 | 섞기 묶음 | 방식과 이름으로 나눔, 읽지 못한 layer info, 구멍 layer |
 | 편집 모드 | 탭마다의 도구 기억, 누를 수 없는 까닭, `=`과 `-`, Ctrl과 Shift를 누른 채 시작, 세기와 크기의 키가 지금 탭의 값을 고침, 끄는 동안 새 layer의 배치가 바뀜, undo 한 번 |

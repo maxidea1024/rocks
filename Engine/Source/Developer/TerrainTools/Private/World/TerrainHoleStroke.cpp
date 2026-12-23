@@ -4,16 +4,16 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainToolsLog.h"
+#include "TerrainLayerAllowListKeep.h"
 #include "TerrainLayerWeights.h"
+#include "TerrainPaintBlock.h"
 #include "TerrainSculptAccess.h"
 #include "TerrainStrokeValues.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Guid.h>
-#include <Core/Math/MathUtility.h>
 #include <Terrain/TerrainEngineAssetIds.h>
-#include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainMergeKind.h>
 #include <TerrainTools/World/TerrainHoleStroke.h>
 #include <TerrainTools/World/TerrainStrokeBrush.h>
@@ -32,27 +32,10 @@ Result<IntRect> HoleFailed(const Guid& terrain, StringView what, ErrorCode error
     return Result<IntRect>::Failure(error);
 }
 
-// component가 가진 정점(양 끝 줄 포함) 가운데 붓이 듣는 것이 있는지다.
-bool HoleBrushTouches(const TerrainBrushValues& amounts, IntVec2 key, int32 quads) noexcept {
-    const IntVec2 low(key.x * quads, key.y * quads);
-    const int32 minX = math::Max(low.x, amounts.bounds.min.x);
-    const int32 minY = math::Max(low.y, amounts.bounds.min.y);
-    const int32 maxX = math::Min(low.x + quads + 1, amounts.bounds.max.x);
-    const int32 maxY = math::Min(low.y + quads + 1, amounts.bounds.max.y);
-    for (int32 y = minY; y < maxY; ++y) {
-        for (int32 x = minX; x < maxX; ++x) {
-            if (amounts.At(x, y) > 0.0f) {
-                return true;
-            }
-        }
-    }
-
-    return false;
-}
-
 } // namespace
 
 Result<IntRect> TerrainHoleStroke::Apply(World& world, const TerrainSculptValues& values,
+                                         TerrainPaintingRestriction restriction,
                                          const TerrainStrokeBrush& brush,
                                          Span<const TerrainBrushPosition> positions,
                                          TerrainChangeSink& sink) const noexcept {
@@ -94,6 +77,14 @@ Result<IntRect> TerrainHoleStroke::Apply(World& world, const TerrainSculptValues
             }
         }
 
+        if (auto blocked = TerrainPaintBlock::Find(world, opened.Value(), layerGuid_,
+                                                   EngineTerrainHoleLayerId, restriction);
+            blocked) {
+            blocked.Value().Restore(opened.Value(), weights.Value());
+        } else {
+            return HoleFailed(terrainGuid_, "read the painting restriction", blocked.Error());
+        }
+
         auto written = weights.Value().Write(opened.Value());
         if (!written) {
             return HoleFailed(terrainGuid_, "write the holes", written.Error());
@@ -104,6 +95,14 @@ Result<IntRect> TerrainHoleStroke::Apply(World& world, const TerrainSculptValues
 
     if (changed.IsEmpty()) {
         return ApplyResult::Success(changed);
+    }
+
+    if (restriction == TerrainPaintingRestriction::AllowList) {
+        if (auto kept =
+                KeepTerrainLayerAllowed(world, terrainGuid_, changed, EngineTerrainHoleLayerId);
+            !kept) {
+            return HoleFailed(terrainGuid_, "add the holes to the layer allow lists", kept.Error());
+        }
     }
 
     if (auto requested = TerrainSculptAccess::RequestMerges(world, terrainGuid_, changed,
@@ -126,29 +125,7 @@ Result<void> TerrainHoleStroke::FindComponents(World& world, const TerrainSculpt
         return made;
     }
 
-    if (stroke.amounts.IsEmpty()) {
-        return Result<void>::Success();
-    }
-
-    const int32 quads = stroke.space->quads;
-    const TerrainVertexRect vertices = TerrainSculptAccess::Inclusive(stroke.amounts.bounds);
-    const IntVec2 first = TerrainWorldEdit::FirstKey(vertices, quads);
-    const IntVec2 last = TerrainWorldEdit::LastKey(vertices, quads);
-    for (int32 y = first.y; y <= last.y; ++y) {
-        for (int32 x = first.x; x <= last.x; ++x) {
-            const ObjectHandle component = stroke.space->info->FindComponent(IntVec2(x, y));
-            if (component.IsNull() || !HoleBrushTouches(stroke.amounts, IntVec2(x, y), quads)) {
-                continue;
-            }
-
-            if (auto added = out.TryPushBack(component); !added) {
-                out.Clear();
-                return added;
-            }
-        }
-    }
-
-    return Result<void>::Success();
+    return stroke.FindComponents(out);
 }
 
 } // namespace rocks

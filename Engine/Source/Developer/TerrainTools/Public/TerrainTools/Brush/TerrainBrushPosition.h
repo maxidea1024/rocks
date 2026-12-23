@@ -15,6 +15,8 @@ struct TerrainBrushPosition {
     Vec2d position{};
     // 그때 Shift를 누르고 있었다(Sculpt는 내린다).
     bool isInverted = false;
+    // 그때의 펜 압력(0–1)이다. 마우스는 1이다. 도구 세기에 곱한다.
+    float pressure = 1.0f;
 };
 
 } // namespace rocks

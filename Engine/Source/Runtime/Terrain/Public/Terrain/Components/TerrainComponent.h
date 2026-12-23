@@ -14,6 +14,7 @@
 #include <Object/SoftObjectRef.h>
 #include <Terrain/Components/TerrainWeightmapAllocation.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
+#include <Terrain/Layers/TerrainLayerInfo.h>
 #include <Terrain/Render/TerrainEditorDisplayState.h>
 #include <Terrain/Render/TerrainHeightmapSlot.h>
 #include <Terrain/Render/TerrainPerLodMaterial.h>
@@ -141,6 +142,17 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Terrain Component", Units = "Centimeters",
                    Help = "Extends this component's bounds upward.")
     float positiveZBoundsExtension = 0.0f;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 칠 제한이 Component Allow List일 때 이 component에 칠할 수 있는 칠 layer다(UE LayerAllowList
+    // — Docs/Design/Terrain 8.10.2절). 비어 있어도 병합 결과에 이미 보이는 칠 layer는 칠할 수 있다.
+    // 편집 도구만 읽고 화면에는 듣지 않는다. 코드에서는 ChangeTerrainLayerAllowList로 바꾼다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Terrain Component", Advanced,
+                   DisplayName = "Layer Allow List",
+                   Help = "Paint layers that may be painted on this component when the paint "
+                          "tool's Painting Restriction is Component Allow List.")
+    Array<SoftObjectRef<TerrainLayerInfo>> layerAllowList;
+#endif
 
     // 주인 proxy 원점에서 이 component의 상대 위치(quad 단위 — 주인 scale 전)다: (sectionBase −
     // proxySectionBase, 0).

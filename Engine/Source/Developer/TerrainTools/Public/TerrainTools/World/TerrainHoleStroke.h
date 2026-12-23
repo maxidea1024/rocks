@@ -11,6 +11,7 @@
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
 #include <TerrainTools/Brush/TerrainBrushPosition.h>
+#include <TerrainTools/Paint/TerrainPaintingRestriction.h>
 
 namespace rocks {
 
@@ -28,7 +29,8 @@ struct TerrainStrokeBrush;
 // 사용 예:
 //   const TerrainHoleStroke stroke(terrainGuid, layerGuid);
 //   const TerrainBrushPosition pressed[] = {{Vec2d(120.5, 64.0)}};          // 구멍
-//   auto changed = stroke.Apply(world, values, TerrainStrokeBrush{}, pressed, sink);
+//   auto changed = stroke.Apply(world, values, TerrainPaintingRestriction::None,
+//                               TerrainStrokeBrush{}, pressed, sink);
 //
 // 게임 스레드 전용이다.
 class ROCKS_TERRAINTOOLS_API TerrainHoleStroke final {
@@ -38,9 +40,10 @@ public:
     }
 
     // positions에 한 번 적용한다. 마지막 자리의 isInverted가 참이면 메운다. values에서 붓의 크기와
-    // 감쇠, 선택 영역을 쓴다. 결과와 오류는 TerrainSculptStroke::Apply와 같다.
+    // 감쇠, 선택 영역을 쓴다. restriction이 막은 component에는 뚫지도 메우지도 않는다. 결과와
+    // 오류는 TerrainSculptStroke::Apply와 같다.
     Result<IntRect> Apply(World& world, const TerrainSculptValues& values,
-                          const TerrainStrokeBrush& brush,
+                          TerrainPaintingRestriction restriction, const TerrainStrokeBrush& brush,
                           Span<const TerrainBrushPosition> positions,
                           TerrainChangeSink& sink) const noexcept;
 

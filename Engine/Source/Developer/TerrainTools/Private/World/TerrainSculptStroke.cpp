@@ -3,6 +3,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Edit/TerrainEditHeightReader.h"
+#include "../Edit/TerrainGridReading.h"
 #include "../TerrainToolsLog.h"
 #include "TerrainLayerSoftness.h"
 #include "TerrainSculptAccess.h"
@@ -71,8 +73,11 @@ Result<IntRect> TerrainSculptStroke::Apply(World& world, const TerrainSculptValu
         return ApplyResult::Success(IntRect{});
     }
 
+    // 펜으로 누르면 압력만큼 약해진다.
+    TerrainSculptValues applied = values;
+    applied.strength *= positions[positions.Size() - 1].pressure;
     auto changed =
-        ApplyBrush(world, values, *stroke.space, stroke.amounts, positions, seconds, sink);
+        ApplyBrush(world, applied, *stroke.space, stroke.amounts, positions, seconds, sink);
     if (!changed || changed.Value().IsEmpty()) {
         return changed;
     }
@@ -239,48 +244,17 @@ Result<bool> TerrainSculptStroke::PrepareFlatten(const TerrainWorldEdit& edit,
         return FlattenResult::Success(true);
     }
 
-    // 지형 밖의 자리에는 읽을 높이가 없다. 정수로 바꾸기 전에 거른다.
-    const IntRect& extent = space.extent;
-    const bool isOnTerrain = position.x >= static_cast<double>(extent.min.x) &&
-                             position.y >= static_cast<double>(extent.min.y) &&
-                             position.x <= static_cast<double>(extent.max.x - 1) &&
-                             position.y <= static_cast<double>(extent.max.y - 1);
-    if (!isOnTerrain) {
-        return FlattenResult::Success(false);
+    // 합쳐 계산할 때의 기준은 모든 layer를 합친 최종 높이다.
+    const TerrainEditHeightReader reader(edit, layerGuid_,
+                                         values.combinesLayers ? TerrainHeightReadKind::Merged
+                                                               : TerrainHeightReadKind::Layer);
+    TerrainHeightGrid corners;
+    auto read = ReadTerrainGridCorners(reader, space.extent, position, corners);
+    if (read && read.Value()) {
+        flatten_ = TerrainFlattenTarget::FromVertices(corners, position, values.followsSlope);
     }
 
-    // 자리를 둘러싼 칸을 읽는다. 자리가 빈 칸과의 경계 위면 component가 있는 쪽 칸을 쓴다.
-    const IntVec2 cell(math::FloorToInt32(position.x), math::FloorToInt32(position.y));
-    const IntVec2 cells[] = {cell, IntVec2(cell.x - 1, cell.y), IntVec2(cell.x, cell.y - 1),
-                             IntVec2(cell.x - 1, cell.y - 1)};
-    for (const IntVec2& low : cells) {
-        const bool holdsPosition = position.x <= static_cast<double>(low.x) + 1.0 &&
-                                   position.y <= static_cast<double>(low.y) + 1.0;
-        if (!holdsPosition) {
-            continue;
-        }
-
-        TerrainHeightGrid corners;
-        if (auto reset = corners.Reset(IntRect(low, IntVec2(low.x + 2, low.y + 2))); !reset) {
-            return FlattenResult::Failure(reset.Error());
-        }
-
-        // 합쳐 계산할 때의 기준은 모든 layer를 합친 최종 높이다.
-        const TerrainVertexRect vertices = TerrainSculptAccess::Inclusive(corners.bounds);
-        auto read = values.combinesLayers
-                        ? edit.Data().ReadMergedHeights(vertices, corners.heights.View())
-                        : edit.Data().ReadHeights(layerGuid_, vertices, corners.heights.View());
-        if (!read) {
-            return FlattenResult::Failure(read.Error());
-        }
-
-        if (read.Value().skippedVertices == 0) {
-            flatten_ = TerrainFlattenTarget::FromVertices(corners, position, values.followsSlope);
-            return FlattenResult::Success(true);
-        }
-    }
-
-    return FlattenResult::Success(false);
+    return read;
 }
 
 } // namespace rocks

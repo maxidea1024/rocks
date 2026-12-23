@@ -50,9 +50,10 @@ public:
         hardness_ = source;
     }
 
-    // positions에 한 번 적용한다. values와 brush는 부를 때마다 달라도 된다. 원의 크기와 감쇠는
-    // values의 것이다. seconds는 앞 적용에서 지난 시간이고 Sculpt만 쓴다. 결과는 달라진 정점의
-    // 사각형(max는 들지 않는다)이고, 달라진 것이 없으면 비어 있으며 기록과 예약도 없다. 오류:
+    // positions에 한 번 적용한다. 세기에는 마지막 자리의 펜 압력을 곱한다. values와 brush는 부를
+    // 때마다 달라도 된다. 원의 크기와 감쇠는 values의 것이다. seconds는 앞 적용에서 지난 시간이고
+    // Sculpt만 쓴다. 결과는 달라진 정점의 사각형(max는 들지 않는다)이고, 달라진 것이 없으면 비어
+    // 있으며 기록과 예약도 없다. 오류:
     // - 유한하지 않은 자리, 유효하지 않은 설정(TerrainSculptValues::IsValid)이나 붓
     //   (TerrainStrokeBrush::Evaluate), 단단함을 쓰는데 소스가 없음 InvalidArgument
     // - 소스가 단단함을 답하지 못하면 그 오류(Error 로그)

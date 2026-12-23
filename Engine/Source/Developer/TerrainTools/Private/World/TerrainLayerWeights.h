@@ -43,6 +43,11 @@ public:
         return original_[IndexOf(x, y)];
     }
 
+    // 읽은 사각형이다(max는 들지 않는다).
+    const IntRect& Bounds() const noexcept {
+        return bounds_;
+    }
+
     // component가 없는 정점이 있는지다.
     bool HasGaps() const noexcept {
         return hasGaps_;

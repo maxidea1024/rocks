@@ -41,7 +41,8 @@ struct HoleScene : SculptScene {
     Result<IntRect> Dig(const TerrainSculptValues& values, Vec2d position, bool isInverted,
                         TerrainChangeSink& sink) noexcept {
         const TerrainBrushPosition positions[] = {{position, isInverted}};
-        return stroke.Apply(GetWorld(), values, TerrainStrokeBrush{}, positions, sink);
+        return stroke.Apply(GetWorld(), values, TerrainPaintingRestriction::None,
+                            TerrainStrokeBrush{}, positions, sink);
     }
 
     uint8 Hole(int32 x, int32 y) noexcept {
@@ -134,7 +135,8 @@ TEST(Terrain_HoleStrokeDigs) {
 
     // Shift는 메운다. 마지막 자리의 것이 정한다.
     const TerrainBrushPosition mixed[] = {{Vec2d(1.0, 1.0), false}, {center, true}};
-    auto filled = scene.stroke.Apply(world, HoleValues(), TerrainStrokeBrush{}, mixed, sink);
+    auto filled = scene.stroke.Apply(world, HoleValues(), TerrainPaintingRestriction::None,
+                                     TerrainStrokeBrush{}, mixed, sink);
     REQUIRE(filled);
     CHECK(!filled.Value().IsEmpty());
     CHECK(scene.Hole(7, 7) == 0 && scene.Hole(1, 1) == 0);
@@ -231,7 +233,8 @@ TEST(Terrain_HoleStrokeRefuses) {
     const auto failed = [&](const Guid& terrain, const Guid& layer,
                             const TerrainSculptValues& values, ErrorCode expected) noexcept {
         auto dug = TerrainHoleStroke(terrain, layer)
-                       .Apply(world, values, TerrainStrokeBrush{}, positions, sink);
+                       .Apply(world, values, TerrainPaintingRestriction::None, TerrainStrokeBrush{},
+                              positions, sink);
         return !dug && dug.Error() == expected && sink.records.IsEmpty() &&
                !scene.Subsystem().HasMergeRequests(scene.guid) && scene.Hole(3, 3) == 0;
     };

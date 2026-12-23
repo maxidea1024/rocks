@@ -94,6 +94,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainPaintValues::brushFalloff",
+      "id": "01d3db0a043140a4815c1d6b665fb0ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPaintValues::brushRadius",
+      "id": "16d391576f154dea817cab4127d2b28b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPaintValues::exclusiveMode",
+      "id": "19951aa82e274354af30e79e2a3210de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPaintValues::restriction",
+      "id": "eeab82e97cd6456780de5d3448611330",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPaintValues::strength",
+      "id": "3fb3a8f4e46b4a06a88dca3d1928c0c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPaintValues::targetValue",
+      "id": "18fac1a6e47448408f9f95d2f3ba1a0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPaintValues::usesTargetValue",
+      "id": "53bbdebc56694d2b8e03ea9edae96ea9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainSculptValues::brushFalloff",
       "id": "19d3833c2ad94988aaf06466ead619f2",
       "aliases": [],
@@ -353,6 +402,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::TerrainExclusivePaintMode",
+      "id": "67e861fcc2a04ca098054cb9e916627d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::TerrainFlattenMode",
       "id": "b90a2e0660b54781a5cab26d31200793",
       "aliases": [],
@@ -390,6 +446,20 @@
       "kind": "type",
       "name": "rocks::TerrainNoiseMode",
       "id": "d54bcdb82ef44cafa044208e5d0b6b90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainPaintValues",
+      "id": "071fa44c04fb4e368707832070b6275b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainPaintingRestriction",
+      "id": "ac97401f1c75477aa2d4daa452629453",
       "aliases": [],
       "retired": false
     },
