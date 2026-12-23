@@ -62,8 +62,8 @@ bool SameFieldValue(const FieldValue& left, const FieldValue& right) noexcept {
         return left.name == right.name;
     case ValueKind::Text: {
         // 같음은 저장 형태 byte다(리플렉션 B9l — 13절). 조합 문구는 이력 구조로
-        // 견준다(Docs/Design/Localization 4.9절 "LZ7 구현 규칙"). 저장할 수 없는 메타데이터 문구는
-        // 같다고 보지 않는다.
+        // 견준다(Docs/Design/Localization 4.9절 "LZ7 구현 규칙"). 단독 메타데이터 문구는
+        // 저장할 수 없어 같다고 보지 않는다.
         if (IsComposedText(left.text)) {
             return left.text.IsIdentical(right.text);
         }

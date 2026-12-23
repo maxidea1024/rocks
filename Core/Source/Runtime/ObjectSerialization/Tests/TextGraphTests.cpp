@@ -652,7 +652,10 @@ TEST(TextGraph_ComposedHistoryIsCheckedBeforeApplying) {
             TextWireValue wire;
             wire.form = TextWireForm::Composed;
             wire.history = history;
-            REQUIRE(WriteTextWire(content, wire));
+            if (!WriteTextWire(content, wire)) {
+                platform::Fatal("test text wire write failed");
+            }
+
             return TitleGraph(allocator, content.View());
         };
         for (const Span<const uint8> history : damaged) {
@@ -703,6 +706,9 @@ TEST(TextGraph_SameFieldValueComparesComposedHistories) {
     const FieldValue leaf = TextValue(allocator, MakeInvariant(allocator, "{N}"));
     CHECK(SameFieldValue(one, oneAgain));
     CHECK(!SameFieldValue(one, two));
+    // 저장 byte가 다른 숫자 종류는 보이는 글자가 같아도 다른 값이다.
+    const FieldValue unsignedOne = TextValue(allocator, Text::Format(pattern, {{"N", uint32{1}}}));
+    CHECK(!SameFieldValue(one, unsignedOne));
     CHECK(!SameFieldValue(one, leaf) && !SameFieldValue(leaf, one));
 }
 

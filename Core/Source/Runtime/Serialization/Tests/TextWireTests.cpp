@@ -7,9 +7,9 @@
 using namespace rocks;
 namespace text_wire_tests_file {
 
-// Text 값(WireType::Text = 18)의 세 형태 형식, 손상 입력 거부와 cursor 불변, writer의 칸 검사·실패
-// 시 byte 불변·자기 View 원문 시험이다(Docs/Design/ReflectionExtensions.ko.md 1.2·13절 — 리플렉션
-// B9a3).
+// Text 값(WireType::Text = 18)의 다섯 형태 형식, 손상 입력 거부와 cursor 불변, writer의 칸
+// 검사·실패 시 byte 불변·자기 View 원문 시험이다(Docs/Design/ReflectionExtensions.ko.md 1.2·13절 —
+// 리플렉션 B9a3).
 namespace {
 
 void AppendU64(Array<uint8>& out, uint64 value) noexcept {

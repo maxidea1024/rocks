@@ -288,9 +288,10 @@ public:
     // other와 이력 구조가 같은지 본다(값 같음 — Docs/Design/ChangeNotification.ko.md CN-D15, UE
     // FText::IdenticalTo의 깊은 비교와 같은 자리). 같은 노드를 공유하면 바로 같다. 아니면
     // 형태·원문 byte·ID·source revision을 비교하고, Format은 패턴과 인자(이름 byte·값)를 순서대로
-    // 재귀 비교한다. 둘 다 비어 있으면 같고 하나만 비어 있으면 다르다. 같은 원문을 가진 Invariant와
-    // Localized는 다르다(저장 형태가 다르다). 패턴 표지도 비교한다(같은 id·원문의 메타데이터와 에셋
-    // Localized는 다르다). limits.maxDepth(root = 1)나 limits.maxWork(노드 방문
+    // 재귀 비교한다. 숫자 인자는 종류(정수·부호 없는 정수·실수)와 값(실수는 비트)도 같아야 한다
+    // (저장 이력과 같은 기준). 둘 다 비어 있으면 같고 하나만 비어 있으면 다르다. 같은 원문을 가진
+    // Invariant와 Localized는 다르다(저장 형태가 다르다). 패턴 표지도 비교한다(같은 id·원문의
+    // 메타데이터와 에셋 Localized는 다르다). limits.maxDepth(root = 1)나 limits.maxWork(노드 방문
     // + 비교 byte)를 넘으면, 그리고 maxDepth가 64를 넘으면 다르다로 본다(보수적 — 같은데 다르다고
     // 하면 한 번 더 알릴 뿐이다). 할당하지 않는다.
     //

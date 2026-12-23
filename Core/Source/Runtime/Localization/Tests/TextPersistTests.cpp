@@ -2,6 +2,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/Text.h>
 #include <Localization/TextAllocatorOverride.h>
+#include <Platform/Memory.h>
 #include "TextContextTestSupport.h"
 
 // 리플렉션 B9l Text 영속 API 시험이다(Docs/Design/ReflectionExtensions.ko.md 13절):
@@ -14,6 +15,8 @@ namespace text_persist_tests_file {
 namespace {
 
 constexpr TextId GreetingId{0x51, 0x52};
+// 조용한 NaN의 비트다(끝자리가 payload).
+constexpr uint64 QuietNanBits = 0x7FF8000000000000ull;
 
 void CheckResolves(const Text& text, StringView expected) noexcept {
     auto resolved = ResolveText(text, TextContextSnapshot::Source());
@@ -159,6 +162,19 @@ TEST(TextPersist_IsIdenticalComparesHistory) {
         CHECK(formatted.IsIdentical(formattedAgain));
         CHECK(!formatted.IsIdentical(formattedNumber));
         CHECK(formattedNumber.IsIdentical(formattedNumberAgain));
+        // 표기가 같은 "7"이라도 숫자 종류가 다르면 다르고, 실수는 비트로 견준다(NaN도 자기와 같다).
+        const Text unsignedNumber = Text::Format(pattern, {{"N", uint32{7}}});
+        const Text realNumber = Text::Format(pattern, {{"N", 7.0}});
+        const Text nan = Text::Format(pattern, {{"N", platform::BitCast<double>(QuietNanBits)}});
+        const Text nanAgain =
+            Text::Format(pattern, {{"N", platform::BitCast<double>(QuietNanBits)}});
+        const Text nanPayload =
+            Text::Format(pattern, {{"N", platform::BitCast<double>(QuietNanBits + 1)}});
+        CHECK(!formattedNumber.IsIdentical(unsignedNumber));
+        CHECK(!formattedNumber.IsIdentical(realNumber));
+        CHECK(!unsignedNumber.IsIdentical(realNumber));
+        CHECK(nan.IsIdentical(nanAgain));
+        CHECK(!nan.IsIdentical(nanPayload));
         CHECK(!formatted.IsIdentical(formattedEight));
         CHECK(!formatted.IsIdentical(formattedRenamed));
 

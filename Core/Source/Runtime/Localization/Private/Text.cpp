@@ -4,6 +4,7 @@
 #include <Localization/CodeTextId.h>
 #include <Localization/Loc.h>
 #include <Localization/LocalizationLog.h>
+#include <Platform/Memory.h>
 
 namespace rocks::detail {
 
@@ -568,6 +569,26 @@ struct CompareBudget {
     }
 };
 
+// 두 숫자 인자의 종류와 값이 같은지 본다(저장 byte와 같은 기준 — 실수는 비트). 종류가 다르면
+// 표기가 같아도 다르다.
+bool SameNumber(const detail::TextNode& left, const detail::TextNode& right) noexcept {
+    if (left.numberKind != right.numberKind) {
+        return false;
+    }
+
+    switch (left.numberKind) {
+    case detail::TextNumberKind::Signed:
+        return left.signedValue == right.signedValue;
+    case detail::TextNumberKind::Unsigned:
+        return left.unsignedValue == right.unsignedValue;
+    case detail::TextNumberKind::Real:
+        return platform::BitCast<uint64>(left.realValue) ==
+               platform::BitCast<uint64>(right.realValue);
+    }
+
+    return false;
+}
+
 // 두 노드의 이력 구조가 같은지 본다(Text::IsIdentical). 예산을 넘으면 다르다로 답한다. 깊이는
 // maxDepth(64 이하)로 막히므로 재귀 깊이도 그만큼이다.
 bool SameNode(const detail::TextNode& left, const detail::TextNode& right, uint32 depth,
@@ -585,6 +606,10 @@ bool SameNode(const detail::TextNode& left, const detail::TextNode& right, uint3
         left.sourceRevision != right.sourceRevision ||
         left.arguments.Size() != right.arguments.Size() ||
         (left.pattern == nullptr) != (right.pattern == nullptr)) {
+        return false;
+    }
+
+    if (left.kind == detail::TextKind::Number && !SameNumber(left, right)) {
         return false;
     }
 

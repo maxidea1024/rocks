@@ -41,7 +41,7 @@ ROCKS_LOCALIZATION_API bool IsComposedText(const Text& text) noexcept;
 // 조합 문구 text의 이력을 out 끝에 붙인다. 인자로 넘긴 Text와 숫자의 종류(정수·실수), 코드 문구의
 // 키가 그대로 남는다. text는 바꾸지 않고, 코드 문구는 지금 원문을 함께 적는다(읽는 쪽에 키가 없을
 // 때 보인다). 오류: 조합 문구가 아니거나 이력 안에 메타데이터 문구(Text::Metadata)가 있으면
-// Unsupported, 깊이· 노드 수·byte 한도를 넘으면 CapacityExceeded, 할당 실패는 그 오류다. 실패하면
+// Unsupported, 깊이·노드 수·byte 한도를 넘으면 CapacityExceeded, 할당 실패는 그 오류다. 실패하면
 // out은 호출 전 그대로다.
 //
 // 사용 예:

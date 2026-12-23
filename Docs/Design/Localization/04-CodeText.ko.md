@@ -219,7 +219,7 @@ allocator를 받는 Text API는 Localization 밖 여러 모듈이 쓴다. LZ1을
   - **한도**: 깊이 64(뿌리 1 — ResolveText의 최대 깊이와 같다), 노드 1024개(공유 노드는 쓰는 자리마다 센다 — DAG가 나무로 펴지며 커지는 것을 막는다), 전체 1 MiB. 쓰기·읽기 모두 넘으면 CapacityExceeded다.
   - **거부**: 문법 밖 표지·자리, 잘림, 남는 byte, 잘못된 UTF-8, id·revision 0, 키 문법, 인자 이름 규칙·중복, 인자 수 `MaxTextArguments` 초과는 CorruptData다(믿을 수 없는 byte — 세이브 파일·네트워크). 메타데이터 문구(6.2절)가 이력 안에 있으면 쓰기가 Unsupported다(단독일 때와 같다).
   - **읽은 Format은 pattern과 인자를 대조하지 않는다.** 코드 문구 pattern의 원문은 읽을 때 키로 찾으므로(위 읽기 순서) 저장 뒤 코드에서 인자를 바꿨거나 상대 빌드가 다르면 인자 집합이 어긋날 수 있다. 데이터 때문에 `Text::Format`의 계약 Fatal이 나면 안 된다. 해석(5.6절)은 없는 인자를 `{Name}` 그대로 보이고 `missingArguments`로 세며, 종류가 다른 인자도 처리한다. 남는 인자는 보이지 않는다.
-  - **wire·codec**: wire Text(18)에 형태 4 `Composed`(길이 u64 + 이력 byte, 비면 CorruptData)를 더한다. Serialization은 이력 안을 보지 않는다. ObjectRuntime codec은 encode에서 `WriteTextHistory`, 복원 1단계에서 `CheckTextHistory`, 2단계에서 `ReadTextHistory`를 부른다. 앞 형태의 byte는 그대로다. `FieldValueSame`은 조합 이력을 `Text::IsIdentical`로 견준다(지금까지는 늘 다르다였다).
+  - **wire·codec**: wire Text(18)에 형태 4 `Composed`(길이 u64 + 이력 byte, 비면 CorruptData)를 더한다. Serialization은 이력 안을 보지 않는다. ObjectRuntime codec은 encode에서 `WriteTextHistory`, 복원 1단계에서 `CheckTextHistory`, 2단계에서 `ReadTextHistory`를 부른다. 앞 형태의 byte는 그대로다. 2단계 작업량(`ReserveApply`)에는 이력 byte도 원문 글자처럼 청구한다. `FieldValueSame`은 조합 이력을 `Text::IsIdentical`로 견준다(지금까지는 늘 다르다였다). `IsIdentical`은 숫자 인자의 종류와 값(실수는 비트)도 견주므로 저장 byte가 다른 두 이력은 다르다.
   - **에셋 문구 규칙과의 관계**: 이력 안 Localized의 id는 다른 자리의 문구를 가리키는 참조로 본다. 패키지 복제의 재발급(6.4절)·에셋 문구 수집(7.3절)·빌드의 CodeLiteral 키 검사(7.4절)는 이력 안을 보지 않는다(UE 수집도 조합 이력은 모으지 않는다). 이력 안 코드 문구의 번역은 그 코드의 문구 파일에 있다.
   - **JSON·명령행 표기**는 조합 이력에 여전히 Unsupported다(사람이 고치는 조합 문구를 쓰는 곳이 생기면 더한다 — 11.3절).
 - **스크립트 쪽 API(Sparks 세션 — ScriptRuntime 23.2절 b-D7·b-D8, EI5b3a)**:

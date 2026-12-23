@@ -256,6 +256,13 @@ TEST(TextHistory_CodePatternUsesTheCurrentSource) {
     auto counted = ReadTextHistory(bytes.View());
     REQUIRE(counted);
     CHECK(Shown(counted.Value(), TextContextSnapshot::Source()).View() == StringView("many"));
+
+    // 문법이 틀린 원문은 글자 그대로 보인다.
+    const CodeTextSource broken[] = {{"HistTest.Moved", "Hey {Name"}};
+    REQUIRE(SetCodeTextRegistry(broken));
+    auto raw = ReadTextHistory(bytes.View());
+    REQUIRE(raw);
+    CHECK(Shown(raw.Value(), TextContextSnapshot::Source()).View() == StringView("Hey {Name"));
 }
 
 // 잎 문구는 이 형식이 아니고, 메타데이터 문구는 이력 안에서도 저장하지 않는다. 실패하면 out은
@@ -351,6 +358,8 @@ TEST(TextHistory_NestedFormatsMayReuseNames) {
 
 // 어디서 잘려도, 어느 byte가 바뀌어도 검사와 읽기의 판정이 같고 죽지 않는다.
 TEST(TextHistory_DamagedBytesGetTheSameVerdictTwice) {
+    // 키 byte가 바뀐 이력은 없는 키를 알린다. 그 기록을 다른 시험에 남기지 않는다.
+    const RegistryScope registry;
     SystemAllocator allocator;
     const Text pattern = Loc("HistTest.Damage", "{Who} did {What} {Count, number}");
     const Text who = Text::FromValue("Bob");

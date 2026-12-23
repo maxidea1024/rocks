@@ -13,8 +13,8 @@ enum class TextKind : uint8 {
     Invariant,
     Localized,
     Format,
-    // Text::Integer의 locale 독립 ASCII 10진 표기다(해석은 Invariant와 같고, 저장할 수 있는 형태가
-    // 아닌 것만 다르다 — 리플렉션 B9l TryGetPersistentForm).
+    // Text::Integer의 locale 독립 ASCII 10진 표기다(해석은 Invariant와 같고, 저장은 잎 형태가
+    // 아니라 이력으로 한다 — TextHistory.h).
     Integer,
     // Format에 넘긴 숫자 인자다(정수·실수). 해석이 언어 규칙으로 표기하고 복수형을 고른다. source는
     // locale 독립 10진 표기다(비교·진단용).
