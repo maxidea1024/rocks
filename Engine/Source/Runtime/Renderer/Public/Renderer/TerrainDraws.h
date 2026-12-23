@@ -64,6 +64,18 @@ AppendTerrainOverlayDraws(const RenderTerrainTable& table, const RenderMaterialT
                           Span<const uint32> visibleRows, Span<const float> lodBlock,
                           bool wireframeFill, Array<TerrainDrawItem>& batched) noexcept;
 
+// 보이는 행의 편집 표시(바탕과 덧그리기) 가운데 머티리얼을 기다려 아직 그리지 못하는 수다. 화면을
+// 남기는 쪽이 표시가 다 보이는지 알 때 쓴다. visibleRows와 lodBlock은 AppendTerrainViewDraws와
+// 같다. 할당하지 않는다.
+//
+// 사용 예:
+//   const uint32 waiting = CountWaitingTerrainDisplays(scene.Terrains(), materials,
+//                                                      visible.View(), block.View());
+ROCKS_RENDERER_API uint32 CountWaitingTerrainDisplays(const RenderTerrainTable& table,
+                                                      const RenderMaterialTable& materials,
+                                                      Span<const uint32> visibleRows,
+                                                      Span<const float> lodBlock) noexcept;
+
 // Volume 영역 지형의 볼륨 안개 voxel화 묶음을 붙인다(45.2.12절 TNR1d2). 항목마다 묶음 하나이고
 // indices의 값은 GPU Scene 행이다 — voxel화 셰이더는 그 행의 local bounds 상자를 slice마다
 // 사각형으로 그리므로 정점 입력이 필요 없다(UE VoxelizeVolumePrimitive도 원래 정점 팩토리를 쓰지

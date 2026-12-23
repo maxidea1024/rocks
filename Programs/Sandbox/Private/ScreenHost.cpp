@@ -646,6 +646,7 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
     packet.tonemap = tonemap_;
     packet.capture = capture_;
     packet.captureSlot = captureSlot_;
+    packet.number = submitted_ + 1;
     packet.inspecting = selected_ < inspectors_.Size();
     if (packet.inspecting) {
         packet.inspector = inspectors_[selected_].texture;

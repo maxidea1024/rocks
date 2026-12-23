@@ -378,6 +378,15 @@ bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
     for (const render::RendererSceneOutput& output : sceneOutputs_) {
         if (output.displayed) {
             ++stats_.rendererSceneFrames;
+            uint32 waiting = 0;
+            for (const render::RenderViewResult& view : scenes_.GetRenderer().Views()) {
+                waiting += view.terrainWaiting + view.terrainDisplaysWaiting;
+            }
+
+            if (waiting == 0) {
+                lastCompleteTerrainFrame_.Store<platform::MemoryOrder::Relaxed>(packet.number);
+            }
+
             return true;
         }
     }

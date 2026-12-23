@@ -57,8 +57,9 @@ constexpr double DisplaySunPitch = -60.0;
 constexpr double DisplaySunYaw = 40.0;
 constexpr float DisplayExposureEv100 = 4.0f;
 
-// 고정하지 않은 component가 이 카메라에서 LOD 0으로 남는 값이다(기본 0.5면 LOD가 내려간다).
-constexpr float DisplayLod0ScreenSize = 0.05f;
+// 고정하지 않은 component가 이 카메라에서 LOD 0으로 남는 값이다. component의 화면 크기는
+// 0.17쯤이고(기본 0.5면 LOD가 내려간다) 0.1이 엔진이 받는 가장 작은 값이다.
+constexpr float DisplayLod0ScreenSize = 0.1f;
 
 // 이 수만큼의 앞 component가 LOD를 0, 1, 2, …로 고정한다.
 constexpr usize DisplayForcedLods = 4;
@@ -84,8 +85,9 @@ constexpr float DisplayBrushCenter = 22.5f;
 constexpr float DisplayBrushRadius = 12.0f;
 constexpr float DisplayBrushFalloff = 0.5f;
 
-// 셰이더 공급이 가라앉고 표시를 바꾼 뒤 화면을 남길 때까지 더 그리는 프레임 수다. 시간 누적 AA가 앞
-// 화면을 잊기에 넉넉하다.
+// 셰이더 공급이 가라앉고 표시를 바꾼 뒤 화면을 남길 때까지 더 그리는 프레임 수다. 바꾼 표시가 렌더
+// 장면에 닿고, Lit 화면의 시간 누적 AA가 앞 화면을 잊는다(Unlit 화면에는 누적이 없다). 표시가 다
+// 그려졌는지는 이 수가 아니라 TerrainPictureWait가 본다.
 constexpr uint64 DisplaySettleFrames = 64;
 
 // 단계 사이에 capture를 받는 자리다(판정에 쓰지 않는다).
@@ -445,6 +447,7 @@ Result<void> TerrainDisplayShowcase::Enter(const SourceShowcaseFrame& frame,
                                            TerrainDisplayStage stage) noexcept {
     stage_ = stage;
     enteredFrame_ = frame.number;
+    wait_.Restart();
     display_->SetViewMode(DisplayViewModeOf(stage));
     display_->SetToolsActive(stage != TerrainDisplayStage::Plain);
     display_->SetToolDisplay(DisplayToolsOf(stage));
@@ -537,6 +540,20 @@ bool TerrainDisplayShowcase::CanDraw(const SourceShowcaseFrame& frame,
            frame.screen.Device().Caps().features.wireframeFill;
 }
 
+bool TerrainDisplayShowcase::HasDisplay(World& world) const noexcept {
+    for (const TerrainDisplayComponentFacts& facts : facts_.components) {
+        auto shown =
+            world.With<TerrainComponent>(facts.component, [](TerrainComponent& value) noexcept {
+                return !value.EditorDisplay().IsEmpty();
+            });
+        if (shown && shown.Value()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool TerrainDisplayShowcase::Fail(const char* what, ErrorCode error) noexcept {
     Log::Error(LogTerrainDisplayShow, "The terrain display showcase could not {What}: {Error}",
                StringView(what), ErrorCodeName(error));
@@ -598,7 +615,7 @@ bool TerrainDisplayShowcase::Update(const SourceShowcaseFrame& frame) noexcept {
     display_->Update();
     (void)supply_.Update(frame.connection, frame.shaders, frame.sourceBusy, frame.number);
     if (!supply_.IsSettled() || frame.number < supply_.SettledFrame() + DisplaySettleFrames ||
-        frame.number < enteredFrame_ + DisplaySettleFrames) {
+        frame.number < enteredFrame_ + DisplaySettleFrames || !wait_.IsReady(frame.screen)) {
         return false;
     }
 
@@ -611,6 +628,11 @@ bool TerrainDisplayShowcase::Update(const SourceShowcaseFrame& frame) noexcept {
         if (auto gathered = GatherProbes(frame); !gathered) {
             return Fail("look at its terrain", gathered.Error());
         }
+    }
+
+    // 표시가 없으면 게임 view가 Plain과 같은 것이 당연하다. 있는 표시를 감춘 화면이어야 한다.
+    if (stage_ == TerrainDisplayStage::GameView && !HasDisplay(frame.world)) {
+        return Fail("keep a display for the game view to hide", ErrorCode::NotFound);
     }
 
     frame.screen.SetCaptureSlot(static_cast<uint32>(stage_));

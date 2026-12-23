@@ -63,6 +63,8 @@ private:
     const TerrainDisplayFacts& facts_;
     const TerrainMergedGrid& merged_;
     rocks::Array<TerrainDisplayProbe> probes_;
+    // 화면에서 quad 하나의 너비(픽셀)다.
+    double pixelsPerQuad_ = 0.0;
 };
 
 } // namespace sandbox

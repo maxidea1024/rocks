@@ -447,6 +447,8 @@ struct RenderViewResult {
     // 넣는다(45.2.12절 TNR1d2).
     Array<TerrainDrawItem> terrainBatchDraws;
     uint32 terrainWaiting = 0;
+    // 머티리얼을 기다려 그리지 못한 지형 편집 표시의 수다(45.2.14절 — 편집 view가 아니면 0).
+    uint32 terrainDisplaysWaiting = 0;
 };
 
 // 렌더러에 적용하지 못한 packet(lane이 열리지 않음·장면 기록 전 실패 — ApplyFrame을 부르지 않은

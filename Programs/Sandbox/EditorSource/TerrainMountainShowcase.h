@@ -6,6 +6,7 @@
 #include "MountainViewSamples.h"
 #include "SourceShowcase.h"
 #include "TerrainMergedGrid.h"
+#include "TerrainPictureWait.h"
 
 #include <Base/Guid.h>
 #include <Core/Memory/Allocator.h>
@@ -72,6 +73,7 @@ private:
     rocks::EditorPackageSet& packages_;
     const char* capturePath_ = nullptr;
     MaterialShowcaseSupply supply_;
+    TerrainPictureWait wait_;
     mountain::MountainTerrain mountain_;
     mountain::MountainShots shots_;
     TerrainMergedGrid merged_;

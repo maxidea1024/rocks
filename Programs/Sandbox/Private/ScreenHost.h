@@ -390,6 +390,12 @@ public:
         return submitted_;
     }
 
+    // 머티리얼을 기다리는 지형이나 지형 편집 표시가 없이 그린 마지막 프레임이 몇 번째로 넘긴
+    // 것인지다(없으면 0). 렌더 lane이 뒤따라오므로 FramesSubmitted보다 작을 수 있다.
+    uint64 LastCompleteTerrainFrame() const noexcept {
+        return renderer_.LastCompleteTerrainFrame();
+    }
+
 private:
     graphics::Device& device_;
     ScreenRenderer renderer_;

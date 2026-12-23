@@ -493,11 +493,13 @@ bool TerrainMountainShowcase::Update(const SourceShowcaseFrame& frame) noexcept 
         }
 
         viewFrame_ = frame.number;
+        wait_.Restart();
         return false;
     }
 
     if (!supply_.IsSettled() ||
-        frame.number < math::Max(supply_.SettledFrame(), viewFrame_) + MountainSettleFrames) {
+        frame.number < math::Max(supply_.SettledFrame(), viewFrame_) + MountainSettleFrames ||
+        !wait_.IsReady(frame.screen)) {
         return false;
     }
 

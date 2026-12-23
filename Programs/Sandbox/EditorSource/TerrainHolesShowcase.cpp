@@ -255,7 +255,8 @@ bool TerrainHolesShowcase::Update(const SourceShowcaseFrame& frame) noexcept {
 
     frame.screen.SetCaptureSlot(HolesScratchSlot);
     (void)supply_.Update(frame.connection, frame.shaders, frame.sourceBusy, frame.number);
-    if (!supply_.IsSettled() || frame.number < supply_.SettledFrame() + HolesSettleFrames) {
+    if (!supply_.IsSettled() || frame.number < supply_.SettledFrame() + HolesSettleFrames ||
+        !wait_.IsReady(frame.screen)) {
         return false;
     }
 
@@ -263,8 +264,9 @@ bool TerrainHolesShowcase::Update(const SourceShowcaseFrame& frame) noexcept {
         return fail("draw its materials", ErrorCode::NotFound);
     }
 
-    if (frame.number == supply_.SettledFrame() + HolesSettleFrames) {
+    if (!captured_) {
         // 이 프레임을 남긴다. 다음 프레임에 다음 단계로 간다.
+        captured_ = true;
         frame.screen.SetCaptureSlot(CaptureSlotOf(stage_));
         if (judge_ && stage_ == Stage::Holes) {
             if (auto collected = CollectProbes(frame); !collected) {
@@ -290,6 +292,8 @@ bool TerrainHolesShowcase::Update(const SourceShowcaseFrame& frame) noexcept {
 
 Result<void> TerrainHolesShowcase::Enter(World& world, Stage stage) noexcept {
     stage_ = stage;
+    captured_ = false;
+    wait_.Restart();
     if (stage == Stage::Holes) {
         if (auto painted = PaintHoles(world); !painted) {
             return painted;

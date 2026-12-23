@@ -6,6 +6,7 @@
 #include "TerrainDisplayJudge.h"
 #include "TerrainDisplayStage.h"
 #include "TerrainMergedGrid.h"
+#include "TerrainPictureWait.h"
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
@@ -55,6 +56,8 @@ private:
     rocks::Result<void> Enter(const SourceShowcaseFrame& frame, TerrainDisplayStage stage) noexcept;
     rocks::Result<void> WatchMaterials(rocks::World& world, TerrainDisplayStage stage) noexcept;
     rocks::Result<void> GatherProbes(const SourceShowcaseFrame& frame) noexcept;
+    // 편집 표시를 가진 component가 있는지다.
+    bool HasDisplay(rocks::World& world) const noexcept;
     // 장치가 stage를 그릴 수 있는지다.
     bool CanDraw(const SourceShowcaseFrame& frame, TerrainDisplayStage stage) const noexcept;
     // 오류를 남기고 장면을 끝낸다. 늘 참이다.
@@ -65,6 +68,7 @@ private:
     rocks::EditorPackageSet& packages_;
     const char* capturePath_ = nullptr;
     MaterialShowcaseSupply supply_;
+    TerrainPictureWait wait_;
     TerrainDisplayFacts facts_;
     TerrainMergedGrid merged_;
     TerrainDisplayJudge judge_;

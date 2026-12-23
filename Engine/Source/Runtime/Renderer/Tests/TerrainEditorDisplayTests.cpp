@@ -130,7 +130,17 @@ TEST(Renderer_TerrainEditorDisplayBase) {
 
     bench.materials.context.texture = render::RenderResourceState::Pending;
     bench.materials.table.SetContext(&bench.materials.context.context);
+    CHECK(render::CountWaitingTerrainDisplays(bench.table, bench.materials.table, rows,
+                                              block.View()) == 0);
     const RenderMaterialId waiting[] = {TextureMaterialId};
+    const TerrainEditorOverlay waitingOverlays[] = {{TextureMaterialId}, {TranslucentMaterialId}};
+    REQUIRE(ApplyDisplay(bench, {Terrain(0), waiting, waitingOverlays}));
+    REQUIRE(FillBlock(bench, 0.0f, block));
+    // 바탕 하나와 덧그리기 하나가 기다린다. 보이지 않는 행은 세지 않는다.
+    CHECK(render::CountWaitingTerrainDisplays(bench.table, bench.materials.table, rows,
+                                              block.View()) == 2);
+    CHECK(render::CountWaitingTerrainDisplays(bench.table, bench.materials.table,
+                                              Span<const uint32>(&rows[1], 1), block.View()) == 0);
     REQUIRE(ApplyDisplay(bench, {Terrain(0), waiting, {}}));
     REQUIRE(baseOf(0.0f, true, first, second));
     CHECK(first == renderer_test::DrawMaterialId);

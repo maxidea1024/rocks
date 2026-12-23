@@ -13,6 +13,7 @@
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderLane.h>
 #include <Meta/LaneTransfer.h>
+#include <Platform/Atomics.h>
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderGraph/RenderGraph.h>
@@ -155,6 +156,8 @@ struct ScreenPacket {
     // 스왑체인과 같은 크기)에 복사하고 lane이 captureSlot 자리에 읽어 둔다(self-test).
     render::RenderHandle capture;
     uint32 captureSlot = 0;
+    // 이 프레임의 번호다(ScreenHost::FramesSubmitted — 1부터).
+    uint64 number = 0;
     // 참이면 장면 대신 텍스처 표시를 그린다(SM6·SM7). 층·mip은 게임 lane이 범위 안으로 맞춘다.
     bool inspecting = false;
     InspectorTexture inspector;
@@ -236,6 +239,12 @@ public:
     // lane이 끝난 뒤 게임 lane이 읽는다.
     const ScreenRendererStats& Stats() const noexcept {
         return stats_;
+    }
+
+    // 머티리얼을 기다리는 지형이나 지형 편집 표시가 없이 장면을 그린 마지막 프레임의 번호다(없으면
+    // 0). lane이 도는 동안에도 게임 lane에서 읽을 수 있다.
+    uint64 LastCompleteTerrainFrame() const noexcept {
+        return lastCompleteTerrainFrame_.Load<platform::MemoryOrder::Relaxed>();
     }
 
     // capture 자리의 마지막 픽셀(RGBA8, 첫 행이 위)이다(비었으면 그 자리에 capture가 없었다).
@@ -347,6 +356,7 @@ private:
     render::RendererLaneScenes scenes_;
     Array<render::RenderHandle> sceneRetired_;
     Array<render::RendererSceneOutput> sceneOutputs_;
+    platform::Atomic<uint64> lastCompleteTerrainFrame_{0};
     bool scenesWarned_ = false;
     bool opened_ = false;
     // UI를 뺀 프레임의 Warning을 이미 남겼다.

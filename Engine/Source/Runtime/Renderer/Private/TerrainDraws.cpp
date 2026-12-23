@@ -178,6 +178,39 @@ Result<uint32> AppendTerrainOverlayDraws(const RenderTerrainTable& table,
     return Result<uint32>::Success(skipped);
 }
 
+uint32 CountWaitingTerrainDisplays(const RenderTerrainTable& table,
+                                   const RenderMaterialTable& materials,
+                                   Span<const uint32> visibleRows,
+                                   Span<const float> lodBlock) noexcept {
+    const RenderTerrainEditorDisplays& displays = table.EditorDisplays();
+    if (displays.Count() == 0) {
+        return 0;
+    }
+
+    uint32 waiting = 0;
+    for (const uint32 row : visibleRows) {
+        const uint32 cell = table.LodCell(row);
+        if (cell == NoTerrainLodCell || cell >= lodBlock.Size()) {
+            continue;
+        }
+
+        const uint32 lod = TerrainDrawLod(table.Desc(row), lodBlock[cell]);
+        if (displays.ChooseBase(row, lod, materials).outcome == TerrainMaterialOutcome::Wait) {
+            ++waiting;
+        }
+
+        const uint32 overlayCount = displays.OverlayCount(row);
+        for (uint32 index = 0; index < overlayCount; ++index) {
+            if (displays.ChooseOverlay(row, index, materials).outcome ==
+                TerrainMaterialOutcome::Wait) {
+                ++waiting;
+            }
+        }
+    }
+
+    return waiting;
+}
+
 Result<uint32> AppendTerrainVolumeBatches(const TerrainBatchSource& terrain, usize maxIndices,
                                           Array<uint32>& indices, Array<InstanceBatch>& batches,
                                           Array<uint32>& candidates) noexcept {

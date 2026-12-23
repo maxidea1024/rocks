@@ -3,6 +3,7 @@
 #include "MaterialShowcaseSupply.h"
 #include "SourceShowcase.h"
 #include "TerrainHolesProbe.h"
+#include "TerrainPictureWait.h"
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
@@ -64,6 +65,7 @@ private:
     rocks::Allocator& allocator_;
     rocks::EditorPackageSet& packages_;
     MaterialShowcaseSupply supply_;
+    TerrainPictureWait wait_;
     rocks::Array<TerrainHolesProbe> probes_;
     rocks::ObjectHandle terrain_;
     rocks::Guid terrainGuid_;
@@ -71,6 +73,8 @@ private:
     bool judge_ = false;
     // 화면 capture를 요청했는지다(judge_일 때 첫 프레임에 한 번).
     bool captureRequested_ = false;
+    // 앞 프레임에 지금 단계의 화면을 남겼는지다.
+    bool captured_ = false;
     // 칠한 weight와 충돌이 어긋난 칸 수다.
     rocks::uint32 collisionMismatches_ = 0;
 };

@@ -33,8 +33,11 @@ constexpr uint32 DisplayMinimumTelling = 500;
 constexpr double DisplayColorTolerance = 8.0;
 constexpr double DisplayGameTolerance = 3.0;
 
-// 표시 없는 지형은 고른 초록이다(M_TerrainHoles). 표시가 새면 고르지 않다.
-constexpr double DisplayPlainMinimumGreen = 60.0;
+// 표시 없는 지형(M_TerrainHoles)이 Unlit 보기에서 내는 값이다: 바탕 색 (0.08, 0.4, 0.12)에 반사
+// 0.45 · F0(specular 0.5)과 발광 0.01을 더한다.
+constexpr float DisplayPlainExtra = 0.45f * 0.08f * 0.5f + 0.01f;
+constexpr LinearColor DisplayPlainColor(0.08f + DisplayPlainExtra, 0.4f + DisplayPlainExtra,
+                                        0.12f + DisplayPlainExtra, 1.0f);
 
 // 줄무늬와 붓 테두리의 경계에서 빼는 너비(quad)다. 1280 × 720 화면에서 2 픽셀쯤이다.
 constexpr double DisplayStripeMargin = 0.2;
@@ -62,9 +65,12 @@ constexpr float DisplayMaskOpacity = 0.6f;
 constexpr float DisplayContributionOpacity = 0.6f;
 constexpr float DisplayBrushOpacity = 0.45f;
 
-// wireframe 화면에서 모서리로 바뀐 픽셀의 비율이다. LOD 0은 이 사이이고, LOD 3으로 고정한
-// component는 삼각형이 커서 LOD 0의 절반보다 적다.
-constexpr double DisplayWireMinimum = 0.05;
+// wireframe 화면에서 모서리로 바뀐 픽셀의 비율이다. 모서리는 한 픽셀이라, quad 하나가 p 픽셀이면
+// 가로와 세로와 대각선이 (2 + √2) / p만큼 덮는다. 모서리의 깊이가 면과 같아 일부는 가려지므로
+// LOD 0에서 그 값의 1/3부터 받는다. LOD 3으로 고정한 component는 삼각형이 커서 LOD 0의 절반보다
+// 적다.
+constexpr double DisplayWireEdgesPerQuad = 3.41421356;
+constexpr double DisplayWireMinimumShare = 1.0 / 3.0;
 constexpr double DisplayWireMaximum = 0.7;
 constexpr double DisplayWireCoarseRatio = 0.5;
 constexpr int32 DisplayWireCoarseLod = 3;
@@ -81,8 +87,8 @@ double DisplayToByte(float value) noexcept {
     return platform::PlatformMath::Pow(clamped, 1.0 / DisplayGamma) * 255.0;
 }
 
-LinearColor DisplayPixel(const ShowcasePicture& picture,
-                         const TerrainDisplayProbe& probe) noexcept {
+LinearColor DisplayColorAt(const ShowcasePicture& picture,
+                           const TerrainDisplayProbe& probe) noexcept {
     const uint8* const pixel = picture.At(probe.pixelX, probe.pixelY);
     return LinearColor(DisplayToLinear(pixel[0]), DisplayToLinear(pixel[1]),
                        DisplayToLinear(pixel[2]), 1.0f);
@@ -154,6 +160,7 @@ StringView TerrainDisplayJudge::NameOf(TerrainDisplayStage stage) noexcept {
 Result<void> TerrainDisplayJudge::Gather(const CameraView& camera, const Transform& terrainToWorld,
                                          int32 width, int32 height) noexcept {
     probes_.Clear();
+    pixelsPerQuad_ = 0.0;
     const Quatd rotation = camera.rotation.ToQuaternion();
     const Vec3d forward = rotation.GetAxisX();
     const Vec3d right = rotation.GetAxisY();
@@ -206,6 +213,13 @@ Result<void> TerrainDisplayJudge::Gather(const CameraView& camera, const Transfo
             probe.component =
                 static_cast<usize>(row * TerrainDisplayFacts::ComponentsPerSide + column);
             ++counts[probe.component];
+            if (pixelsPerQuad_ == 0.0 && !probes_.IsEmpty() && probes_.Last().pixelY == y &&
+                probes_.Last().pixelX == x - DisplayProbeStep) {
+                const double across = probe.vertexX - probes_.Last().vertexX;
+                const double down = probe.vertexY - probes_.Last().vertexY;
+                pixelsPerQuad_ = DisplayProbeStep / math::Sqrt(across * across + down * down);
+            }
+
             if (auto pushed = probes_.TryPushBack(probe); !pushed) {
                 return pushed;
             }
@@ -341,36 +355,31 @@ bool TerrainDisplayJudge::Expect(TerrainDisplayStage stage, const TerrainDisplay
 
 bool TerrainDisplayJudge::AcceptPlain(const ShowcasePicture& plain) const noexcept {
     double sums[3] = {};
+    uint32 wrong = 0;
     for (const TerrainDisplayProbe& probe : probes_) {
         const uint8* const pixel = plain.At(probe.pixelX, probe.pixelY);
         for (usize channel = 0; channel < 3; ++channel) {
             sums[channel] += pixel[channel];
         }
+
+        const LinearColor seen = DisplayColorAt(plain, probe);
+        wrong += DisplayDistance(seen, DisplayPlainColor) > DisplayColorTolerance ? 1 : 0;
     }
 
     const double count = static_cast<double>(probes_.Size());
-    uint32 uneven = 0;
-    for (const TerrainDisplayProbe& probe : probes_) {
-        const uint8* const pixel = plain.At(probe.pixelX, probe.pixelY);
-        double largest = 0.0;
-        for (usize channel = 0; channel < 3; ++channel) {
-            largest = math::Max(largest, math::Abs(pixel[channel] - sums[channel] / count));
-        }
-
-        uneven += largest > DisplayColorTolerance ? 1 : 0;
+    if (wrong != 0) {
+        Log::Error(LogTerrainDisplayJudge,
+                   "The terrain without an editor display should be ({WantedRed}, {WantedGreen}, "
+                   "{WantedBlue}): {Wrong} of {Count} pixels are not, and the mean is ({Red}, "
+                   "{Green}, {Blue})",
+                   DisplayToByte(DisplayPlainColor.r), DisplayToByte(DisplayPlainColor.g),
+                   DisplayToByte(DisplayPlainColor.b), wrong, probes_.Size(), sums[0] / count,
+                   sums[1] / count, sums[2] / count);
+        return false;
     }
 
-    const bool green =
-        sums[1] / count >= DisplayPlainMinimumGreen && sums[1] > sums[0] && sums[1] > sums[2];
-    if (green && uneven == 0) {
-        return true;
-    }
-
-    Log::Error(LogTerrainDisplayJudge,
-               "The terrain without an editor display should be one shade of green: the mean is "
-               "({Red}, {Green}, {Blue}) and {Uneven} of {Count} pixels differ from it",
-               sums[0] / count, sums[1] / count, sums[2] / count, uneven, probes_.Size());
-    return false;
+    Log::Info(LogTerrainDisplayJudge, "Plain: {Compared} pixels match", probes_.Size());
+    return true;
 }
 
 bool TerrainDisplayJudge::AcceptWireframe(const ShowcasePicture& picture,
@@ -381,8 +390,8 @@ bool TerrainDisplayJudge::AcceptWireframe(const ShowcasePicture& picture,
     uint32 coarseEdges = 0;
     uint32 wrongColor = 0;
     for (const TerrainDisplayProbe& probe : probes_) {
-        const LinearColor before = DisplayPixel(plain, probe);
-        const LinearColor after = DisplayPixel(picture, probe);
+        const LinearColor before = DisplayColorAt(plain, probe);
+        const LinearColor after = DisplayColorAt(picture, probe);
         const bool edge = DisplayDistance(before, after) >= DisplayTellingDifference;
         // 모서리는 파랑이라 파랑이 늘고 초록이 준다.
         wrongColor += edge && (after.b <= before.b || after.g >= before.g) ? 1 : 0;
@@ -398,15 +407,22 @@ bool TerrainDisplayJudge::AcceptWireframe(const ShowcasePicture& picture,
 
     const double fine = fineCount != 0 ? static_cast<double>(fineEdges) / fineCount : 0.0;
     const double coarse = coarseCount != 0 ? static_cast<double>(coarseEdges) / coarseCount : 1.0;
-    if (fine >= DisplayWireMinimum && fine <= DisplayWireMaximum &&
-        coarse <= fine * DisplayWireCoarseRatio && wrongColor == 0) {
+    const double expected =
+        pixelsPerQuad_ > 0.0 ? DisplayWireEdgesPerQuad / pixelsPerQuad_ : DisplayWireMaximum;
+    const double minimum = expected * DisplayWireMinimumShare;
+    if (fine >= minimum && fine <= DisplayWireMaximum && coarse <= fine * DisplayWireCoarseRatio &&
+        wrongColor == 0) {
+        Log::Info(LogTerrainDisplayJudge,
+                  "Wireframe: edges cover {Fine} of the finest triangles (about {Expected} "
+                  "expected) and {Coarse} of the coarsest",
+                  fine, expected, coarse);
         return true;
     }
 
     Log::Error(LogTerrainDisplayJudge,
-               "The wireframe is wrong: edges cover {Fine} of the finest triangles and {Coarse} "
-               "of the coarsest, {Wrong} edge pixels are not blue",
-               fine, coarse, wrongColor);
+               "The wireframe is wrong: edges cover {Fine} of the finest triangles (at least "
+               "{Minimum}) and {Coarse} of the coarsest, {Wrong} edge pixels are not blue",
+               fine, minimum, coarse, wrongColor);
     return false;
 }
 
@@ -421,6 +437,7 @@ bool TerrainDisplayJudge::Accept(TerrainDisplayStage stage, const ShowcasePictur
     }
 
     if (stage == TerrainDisplayStage::Lit) {
+        Log::Info(LogTerrainDisplayJudge, "Lit: saved for a person to look at, not judged");
         return true;
     }
 
@@ -432,13 +449,13 @@ bool TerrainDisplayJudge::Accept(TerrainDisplayStage stage, const ShowcasePictur
     uint32 mismatches = 0;
     double largest = 0.0;
     for (const TerrainDisplayProbe& probe : probes_) {
-        const LinearColor base = DisplayPixel(plain, probe);
+        const LinearColor base = DisplayColorAt(plain, probe);
         LinearColor expected;
         if (!Expect(stage, probe, base, expected)) {
             continue;
         }
 
-        const LinearColor seen = DisplayPixel(picture, probe);
+        const LinearColor seen = DisplayColorAt(picture, probe);
         const double difference = DisplayDistance(seen, expected);
         ++compared;
         telling += DisplayDistance(expected, base) >= DisplayTellingDifference ? 1 : 0;

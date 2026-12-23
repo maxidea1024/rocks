@@ -20,6 +20,7 @@ Result<void> Renderer::AddViewTerrain(const RenderScene& scene, RenderViewResult
     result.terrainBatchDraws.Clear();
     result.terrainCullRows.Clear();
     result.terrainWaiting = 0;
+    result.terrainDisplaysWaiting = 0;
     const RenderTerrainTable& table = scene.Terrains();
     if (table.LiveCount() == 0) {
         return Result<void>::Success();
@@ -64,6 +65,8 @@ Result<void> Renderer::AddViewTerrain(const RenderScene& scene, RenderViewResult
         return Result<void>::Success();
     }
 
+    result.terrainDisplaysWaiting = CountWaitingTerrainDisplays(
+        table, materials_, result.visibleTerrain.View(), result.terrainLods.View());
     auto skipped = AppendTerrainOverlayDraws(table, materials_, result.visibleTerrain.View(),
                                              result.terrainLods.View(), wireframeFill_,
                                              result.terrainBatchDraws);

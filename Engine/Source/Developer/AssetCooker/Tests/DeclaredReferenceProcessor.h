@@ -24,9 +24,8 @@ public:
 
         ObjectRegistry& registry = *context.registry;
         auto level = registry.FindChild(context.access, context.package, "");
-        TestAsset* asset = level ? Pointer<TestAsset>(registry, level.Value()) : nullptr;
-        if (asset == nullptr) {
-            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        if (!level) {
+            return Result<void>::Failure(level.Error());
         }
 
         for (AssetId derived : context.derivedAssets) {
@@ -40,16 +39,27 @@ public:
                 return Result<void>::Failure(target.Error());
             }
 
-            if (auto added = registry.AddReference(context.access, level.Value(), asset->hardList,
-                                                   target.Value());
-                !added) {
-                return added;
+            // 참조 목록은 소유 객체를 빌린 동안에만 바꿀 수 있다.
+            if (!WithBorrow<TestAsset>(registry, level.Value(), [&](TestAsset& asset) noexcept {
+                    return registry
+                        .AddReference(context.access, level.Value(), asset.hardList, target.Value())
+                        .IsOk();
+                })) {
+                return Result<void>::Failure(ErrorCode::TypeMismatch);
             }
         }
 
         Result<void> cooked = CookProcessor::Cook(context);
-        auto cleared = registry.ClearReferences(context.access, level.Value(), asset->hardList);
-        return cooked ? Move(cleared) : Move(cooked);
+        const bool cleared =
+            WithBorrow<TestAsset>(registry, level.Value(), [&](TestAsset& asset) noexcept {
+                return registry.ClearReferences(context.access, level.Value(), asset.hardList)
+                    .IsOk();
+            });
+        if (cooked && !cleared) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        return cooked;
     }
 
     // 참이면 선언한 파생 에셋을 참조하지 않는다(계약 위반).

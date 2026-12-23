@@ -530,6 +530,7 @@
   - 표시는 렌더러 `RenderTerrainEditorDisplays`가 행마다 갖고, 게임 쪽에서는 `TerrainEditorDisplaySender`가 준비된 표시만 보낸다. 준비를 기다리는 표시는 `RenderSceneSubsystem`의 로드 대기 수에 들어간다.
   - 머티리얼 pass의 채우기 방식은 `MaterialPassStateDesc::wireframe`이 정한다. Wireframe view와 wireframe 덧그리기가 같은 값을 쓴다.
   - 장면 TE는 view 넷(편집 Forward+, 편집 Deferred, 게임, Wireframe 보기의 편집 view)으로 판 열 개를 그린다. 그림자가 그대로인지는 벽에 드리운 그림자 픽셀로 보고, 그림자를 끈 판으로 그 픽셀이 실제 그림자인지 확인한다. 이 장면을 위해 `M_UnlitConstant`와 `M_AlphaComposite`에 `Terrain` 사용을 더했다. 지형을 카메라 앞에 세우는 배치는 장면 TB와 함께 쓰도록 `PlaceTerrainSceneUpright`로 옮겼다.
+  - 기다리는 표시(2026-12-23, 개정 656): `RenderViewResult::terrainDisplaysWaiting`은 보이는 행의 편집 표시 가운데 머티리얼을 기다려 그리지 못한 수다(`CountWaitingTerrainDisplays`). 화면을 남기는 쪽이 표시가 다 보이는지 안다. capture view를 다시 찍는 판정에는 쓰지 않는다.
   - 리뷰 반영(2026-12-23, 개정 655): 볼륨 반투명 그림자의 시전 지형을 그리기 항목이 아니라 원래 머티리얼로 고른다(투명 덧그리기가 불투명 지형을 시전자로 만들던 것). LOD별 바탕 가운데 하나가 실패하면 목록을 모두 비운다. 컴파일을 기다리는 머티리얼은 알리지 않는다. 렌더러가 표시를 할당하지 못하면 앞 표시도 없앤다. 장면 TE의 wireframe 판은 모서리가 겹친 픽셀과 가장자리 밖으로 나간 선을 받아들인다.
   - 남은 것: 지형 기록이 heightmap 접근을 한 번만 선언하려고 앞의 목록을 처음부터 찾는다(`RecordTerrainDraw`의 `declared`). heightmap이 다른 component 1,000개에 덧그리기가 둘씩 있으면 비교가 프레임마다 약 300만 번이다. TN6a에서 전체 mask 표시로 재고, 0.5 ms를 넘으면 표시 배열로 바꾼다.
 - **TNR1e(2026-12-23, 개정 652).** 45.2.13절대로 구현했다(문법 검사만 함, 빌드 전).
