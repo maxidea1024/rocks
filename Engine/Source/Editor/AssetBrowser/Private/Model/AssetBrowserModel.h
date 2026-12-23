@@ -154,8 +154,9 @@ private:
     // key 폴더를 찾거나 만든다(parent의 자식으로).
     Result<uint32> FindOrAddFolder(StringView path, StringView key, uint32 parent,
                                    AssetMount mount) noexcept;
+    // id가 null이면 이름 짓기 중인 임시 항목이다(색인에 없다).
     Result<void> AddItem(StringView path, StringView key, uint32 folder, uint32 type,
-                         bool pending = false) noexcept;
+                         AssetId id) noexcept;
     // 타입 id의 형식 칸 번호다(처음이면 types로 풀고 kinds에서 종류를 찾아 만든다 — 못 풀면
     // Unknown과 Warning 한 번).
     Result<uint32> FindOrAddType(const TypeId& id, TypeRegistry* types,

@@ -39,11 +39,12 @@ private:
         AssetThumbnailService* service = nullptr;
     };
 
-    AssetThumbnailToken(SharedPtr<Link> link, AssetId asset) noexcept
-        : link_(Move(link)), asset_(asset) {
+    AssetThumbnailToken(SharedPtr<Link> link, uint64 handle, AssetId asset) noexcept
+        : link_(Move(link)), handle_(handle), asset_(asset) {
     }
 
     SharedPtr<Link> link_;
+    uint64 handle_ = 0;
     AssetId asset_;
 };
 

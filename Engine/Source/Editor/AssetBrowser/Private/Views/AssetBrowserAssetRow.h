@@ -18,12 +18,13 @@ class TextLabel;
 namespace rocks::editor {
 
 class AssetBrowserRowHost;
+class AssetThumbnail;
 
 // 자산 보기 항목이다(Docs/Design/RocksStrata 22.5절 ST8a4 1 — 견본 BrowserAssetRow, UE
-// SAssetTileItem·SAssetListItem). 타일은 [썸네일 자리 아이콘 / 이름 / 형식], 목록은 열 머리 열
-// 배치를 따라 [아이콘 + 이름 | 형식 | 경로]다. 폴더 카드는 폴더 아이콘·"Folder"·폴더 경로다. 이름은
-// InlineEditableText다(평소 읽기 전용 — 이름 바꾸기 때만 그 행을 편집 상태로, 22.5절 ST8a5b 2).
-// 폴더 카드는 끌어 옮기기의 놓을 곳이다(22.5절 ST8a5c 2 — 에셋 위는 처리하지 않는다).
+// SAssetTileItem·SAssetListItem). 타일은 [썸네일(52장 — 준비 전은 종류 그림) / 이름 / 형식], 목록은
+// 열 머리 열 배치를 따라 [아이콘 + 이름 | 형식 | 경로]다. 폴더 카드는 폴더 아이콘·"Folder"·폴더
+// 경로다. 이름은 InlineEditableText다(평소 읽기 전용 — 이름 바꾸기 때만 그 행을 편집 상태로, 22.5절
+// ST8a5b 2). 폴더 카드는 끌어 옮기기의 놓을 곳이다(22.5절 ST8a5c 2 — 에셋 위는 처리하지 않는다).
 class AssetBrowserAssetRow final : public ui::Element {
     ROCKS_UI_ELEMENT(AssetBrowserAssetRow, ui::Element)
 
@@ -46,6 +47,11 @@ public:
     ui::InlineEditableText* NameEditor() const noexcept;
     // 지금 보이는 형식 글자 레이블이다(self-test).
     ui::TextLabel* TypeLabel() const noexcept;
+    // 타일 썸네일이다(목록 보기면 null — self-test).
+    AssetThumbnail* Thumbnail() const noexcept {
+        return thumbnail_.Get();
+    }
+
     // 지금 목록 전체에서 column 열에 필요한 폭을 잰다(화면 밖 항목도 행 없이 잰다). 오류: 모르는
     // 열 InvalidArgument, 모르는 키 NotFound, 셰이핑 오류.
     static Result<float> MeasureListColumn(AssetBrowserRowHost& view, usize column) noexcept;
@@ -64,6 +70,8 @@ protected:
     void ApplyStyles(const ui::UiHostServices& host) noexcept override;
 
 private:
+    // 그림 부품(목록 아이콘 또는 타일 썸네일)을 만들어 넣는다.
+    Result<void> MakePicture() noexcept;
     Result<void> ArrangeTile(const ui::Geometry& geometry) noexcept;
     Result<void> ArrangeListRow(const ui::Geometry& geometry) noexcept;
     Result<void> ArrangeBareRow(const ui::Geometry& geometry) noexcept;
@@ -72,7 +80,9 @@ private:
     AssetBrowserRowHost& view_;
     AssetBrowserViewMode mode_;
     EditorDropHint hint_;
+    // 보기 방식에 따라 하나만 있다: 목록은 종류 그림, 타일은 썸네일이다.
     SharedPtr<ui::Frame> icon_;
+    SharedPtr<AssetThumbnail> thumbnail_;
     SharedPtr<ui::InlineEditableText> label_;
     SharedPtr<ui::TextLabel> type_;
     SharedPtr<ui::TextLabel> path_;

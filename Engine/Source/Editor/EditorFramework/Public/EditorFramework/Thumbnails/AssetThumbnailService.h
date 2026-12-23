@@ -64,12 +64,13 @@ struct AssetThumbnailView {
 // 스스로 바뀐다. 먼저 요청한 것부터 만든다.
 //
 // 사용 예(타일):
-//   auto token = thumbnails.Request(asset);          // 타일이 사는 동안 쥔다
+//   auto token = thumbnails.Request(asset, AssetThumbnailService::ChangeHandler::CreateLambda(
+//       [this]() noexcept { InvalidatePaint(); }));   // 타일이 사는 동안 쥔다
 //   ... 그릴 때 ...
 //   const AssetThumbnailView view = thumbnails.Find(asset);
 //   if (view.state == AssetThumbnailState::Ready) { /* view.texture를 그린다 */ }
 //
-// 바뀌었는지는 Revision()으로 안다. 수명: 만들던 일감이 미리보기 서비스를 쓰므로 Sources가 가리키는
+// 수명: 만들던 일감이 미리보기 서비스를 쓰므로 Sources가 가리키는
 // 것은 이 객체보다 오래 산다. 토큰은 먼저 놓지 않아도 된다. UI 스레드 전용이다.
 class ROCKS_EDITORFRAMEWORK_API AssetThumbnailService {
 public:
@@ -77,6 +78,8 @@ public:
     using PaintGate = Delegate<bool()>;
     // 에셋에 저장하지 않은 변경이 있는가다(52장 STD347).
     using EditQuery = Delegate<bool(AssetId)>;
+    // 요청한 그림이 바뀌었다는 알림이다.
+    using ChangeHandler = Delegate<void()>;
 
     struct Sources {
         const AssetIndex& index;
@@ -95,15 +98,12 @@ public:
     AssetThumbnailService(const AssetThumbnailService&) = delete;
     AssetThumbnailService& operator=(const AssetThumbnailService&) = delete;
 
-    // asset의 그림을 쓴다. 그림은 뒤의 Tick들이 준비한다. 오류: 빈 id InvalidArgument, 할당 실패.
-    Result<AssetThumbnailToken> Request(AssetId asset) noexcept;
+    // asset의 그림을 쓴다. 그림은 뒤의 Tick들이 준비한다. onChanged는 토큰이 사는 동안 Find의 답이
+    // 바뀐 Tick의 끝에 한 번 부른다(그 안에서 요청하거나 토큰을 놓지 않는다). 오류: 빈 id
+    // InvalidArgument, 할당 실패.
+    Result<AssetThumbnailToken> Request(AssetId asset, ChangeHandler&& onChanged = {}) noexcept;
     // 지금 보일 그림이다. 요청한 적이 없는 에셋은 Unavailable이다.
     AssetThumbnailView Find(AssetId asset) const noexcept;
-
-    // 어느 그림이든 바뀔 때마다 오른다.
-    uint64 Revision() const noexcept {
-        return revision_;
-    }
 
     // 프레임마다 한 번, 색인 변경을 받은 뒤에 부른다.
     void Tick() noexcept;
@@ -152,6 +152,15 @@ private:
         ui::UiTextureId texture{};
         uint32 width = 0;
         uint32 height = 0;
+        // 이번 Tick에 Find의 답이 바뀌었는가다.
+        bool hasChanged = false;
+    };
+
+    // 요청 하나다(토큰 하나).
+    struct Holder {
+        uint64 handle = 0;
+        AssetId asset{};
+        ChangeHandler onChanged{};
     };
 
     // 만드는 중인 그림 하나다. 부서지면 일감 → lease 순으로 놓는다.
@@ -168,7 +177,7 @@ private:
         bool isCapturing = false;
     };
 
-    void Release(AssetId asset) noexcept;
+    void Release(uint64 handle) noexcept;
     // 토큰을 다 놓은 에셋도 메모리에 그림이 남아 있으면 항목이 있다.
     Entry* FindEntry(AssetId asset) noexcept;
     const Entry* FindEntry(AssetId asset) const noexcept;
@@ -191,6 +200,8 @@ private:
     Result<void> Show(Entry& entry, const raster::RasterImage& image) noexcept;
     void Hide(Entry& entry) noexcept;
     void Trim() noexcept;
+    // 그림이 바뀐 요청에 알린다.
+    void NotifyChanged() noexcept;
     // 대상과 의존 가운데 저장하지 않은 변경이 있는가다. 알 수 없으면(할당 실패) 참이다.
     bool HasUnsavedEdit(AssetId asset) noexcept;
     // 쥔 쪽이 있고 만들 차례인 항목 가운데 가장 먼저 요청한 것이다(없으면 null).
@@ -202,6 +213,7 @@ private:
     Sources sources_;
     SharedPtr<AssetThumbnailToken::Link> link_;
     Array<Entry> entries_;
+    Array<Holder> holders_;
     UniquePtr<Painting> painting_;
     // 열쇠를 셈할 때 닿은 에셋이다(재사용하는 버퍼).
     Array<AssetId> closure_;
@@ -209,7 +221,7 @@ private:
     uint64 kindRevision_ = 0;
     uint64 extensionRevision_ = 0;
     uint64 nextOrder_ = 1;
-    uint64 revision_ = 0;
+    uint64 nextHandle_ = 1;
     uint64 painted_ = 0;
     // 저장소에 쓰지 못한 마지막 오류다(같은 오류가 이어지면 처음 한 번만 남긴다).
     ErrorCode reportedWrite_ = ErrorCode::None;

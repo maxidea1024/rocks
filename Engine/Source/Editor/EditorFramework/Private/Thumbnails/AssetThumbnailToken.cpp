@@ -5,7 +5,8 @@
 namespace rocks::editor {
 
 AssetThumbnailToken::AssetThumbnailToken(AssetThumbnailToken&& other) noexcept
-    : link_(Move(other.link_)), asset_(other.asset_) {
+    : link_(Move(other.link_)), handle_(other.handle_), asset_(other.asset_) {
+    other.handle_ = 0;
     other.asset_ = AssetId{};
 }
 
@@ -13,7 +14,9 @@ AssetThumbnailToken& AssetThumbnailToken::operator=(AssetThumbnailToken&& other)
     if (this != &other) {
         Reset();
         link_ = Move(other.link_);
+        handle_ = other.handle_;
         asset_ = other.asset_;
+        other.handle_ = 0;
         other.asset_ = AssetId{};
     }
 
@@ -26,10 +29,11 @@ AssetThumbnailToken::~AssetThumbnailToken() noexcept {
 
 void AssetThumbnailToken::Reset() noexcept {
     if (link_ && link_->service != nullptr) {
-        link_->service->Release(asset_);
+        link_->service->Release(handle_);
     }
 
     link_.Reset();
+    handle_ = 0;
     asset_ = AssetId{};
 }
 

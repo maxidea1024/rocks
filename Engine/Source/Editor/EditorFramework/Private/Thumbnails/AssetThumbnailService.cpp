@@ -26,8 +26,9 @@ constexpr usize ThumbnailBytesPerPixel = 4;
 } // namespace
 
 AssetThumbnailService::AssetThumbnailService(Allocator& allocator, Sources&& sources) noexcept
-    : allocator_(allocator), sources_(Move(sources)), entries_(allocator), closure_(allocator),
-      indexRevision_(sources_.index.Revision()), kindRevision_(sources_.kinds.Revision()),
+    : allocator_(allocator), sources_(Move(sources)), entries_(allocator), holders_(allocator),
+      closure_(allocator), indexRevision_(sources_.index.Revision()),
+      kindRevision_(sources_.kinds.Revision()),
       extensionRevision_(sources_.extensions.AssetThumbnailRevision()) {
 }
 
@@ -42,7 +43,8 @@ AssetThumbnailService::~AssetThumbnailService() noexcept {
     }
 }
 
-Result<AssetThumbnailToken> AssetThumbnailService::Request(AssetId asset) noexcept {
+Result<AssetThumbnailToken> AssetThumbnailService::Request(AssetId asset,
+                                                           ChangeHandler&& onChanged) noexcept {
     if (asset == AssetId{}) {
         return Result<AssetThumbnailToken>::Failure(ErrorCode::InvalidArgument);
     }
@@ -55,6 +57,10 @@ Result<AssetThumbnailToken> AssetThumbnailService::Request(AssetId asset) noexce
 
         link_ = Move(link.Value());
         link_->service = this;
+    }
+
+    if (auto reserved = holders_.TryEnsureCapacity(holders_.Size() + 1); !reserved) {
+        return Result<AssetThumbnailToken>::Failure(reserved.Error());
     }
 
     Entry* entry = FindEntry(asset);
@@ -72,14 +78,25 @@ Result<AssetThumbnailToken> AssetThumbnailService::Request(AssetId asset) noexce
 
     ++entry->holders;
     hasPendingWork_ = true;
-    return Result<AssetThumbnailToken>::Success(AssetThumbnailToken(link_, asset));
+    const uint64 handle = nextHandle_++;
+    // 위에서 확보했으므로 실패하지 않는다.
+    (void)holders_.TryPushBack(
+        Holder{.handle = handle, .asset = asset, .onChanged = Move(onChanged)});
+    return Result<AssetThumbnailToken>::Success(AssetThumbnailToken(link_, handle, asset));
 }
 
-void AssetThumbnailService::Release(AssetId asset) noexcept {
-    Entry* entry = FindEntry(asset);
-    if (entry == nullptr || entry->holders == 0) {
+void AssetThumbnailService::Release(uint64 handle) noexcept {
+    usize at = 0;
+    while (at < holders_.Size() && holders_[at].handle != handle) {
+        ++at;
+    }
+
+    Entry* entry = at < holders_.Size() ? FindEntry(holders_[at].asset) : nullptr;
+    if (entry == nullptr) {
         return;
     }
+
+    (void)holders_.TryRemoveAt(at);
 
     --entry->holders;
     if (entry->holders == 0) {
@@ -204,7 +221,7 @@ void AssetThumbnailService::UpdateKey(Entry& entry) noexcept {
 
     Hide(entry);
     // 그림이 없던 항목도 Pending에서 Unavailable로 바뀐다.
-    ++revision_;
+    entry.hasChanged = true;
 }
 
 void AssetThumbnailService::AdvanceReads() noexcept {
@@ -495,7 +512,7 @@ void AssetThumbnailService::Fail(Entry& entry, const ContentHash& key, ErrorCode
     entry.failedKey = key;
     entry.stage = Stage::Settled;
     Hide(entry);
-    ++revision_;
+    entry.hasChanged = true;
 }
 
 Result<void> AssetThumbnailService::Show(Entry& entry, const raster::RasterImage& image) noexcept {
@@ -512,7 +529,7 @@ Result<void> AssetThumbnailService::Show(Entry& entry, const raster::RasterImage
     entry.width = image.width;
     entry.height = image.height;
     entry.hasFailed = false;
-    ++revision_;
+    entry.hasChanged = true;
     return Result<void>::Success();
 }
 
@@ -525,7 +542,7 @@ void AssetThumbnailService::Hide(Entry& entry) noexcept {
     entry.texture = ui::NoUiTexture;
     entry.width = 0;
     entry.height = 0;
-    ++revision_;
+    entry.hasChanged = true;
 }
 
 void AssetThumbnailService::Trim() noexcept {
@@ -578,6 +595,22 @@ void AssetThumbnailService::Tick() noexcept {
     StartPainting();
     Trim();
     NotePendingWork();
+    NotifyChanged();
+}
+
+void AssetThumbnailService::NotifyChanged() noexcept {
+    for (Entry& entry : entries_) {
+        if (!entry.hasChanged) {
+            continue;
+        }
+
+        entry.hasChanged = false;
+        for (const Holder& holder : holders_) {
+            if (holder.asset == entry.asset) {
+                holder.onChanged.ExecuteIfBound();
+            }
+        }
+    }
 }
 
 void AssetThumbnailService::NotePendingWork() noexcept {

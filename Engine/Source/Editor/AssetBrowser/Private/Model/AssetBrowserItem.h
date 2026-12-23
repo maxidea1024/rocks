@@ -3,6 +3,7 @@
 #include "AssetBrowserFolder.h"
 
 #include <Core/Text/String.h>
+#include <Object/AssetId.h>
 
 namespace rocks::editor {
 
@@ -16,6 +17,8 @@ struct AssetBrowserItem {
     explicit AssetBrowserItem(Allocator& allocator) noexcept : path(allocator), key(allocator) {
     }
 
+    // 색인의 에셋 id다(이름 짓기 중인 임시 항목은 null).
+    AssetId id{};
     // 논리 경로("/Engine/Materials/M_DefaultSurface")와 비교
     // 키("engine/materials/m_defaultsurface")다.
     String path;

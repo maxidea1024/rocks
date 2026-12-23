@@ -77,6 +77,8 @@ Result<SharedPtr<ui::Element>> MakeAssetBrowserPanel(const PanelContext& context
     panel.Value()->SetSaving(context.saving);
     // 끌어 놓기 결과·실패 알림은 셸 알림 목록이다(36장 36.3절 21).
     panel.Value()->SetNotifications(context.notifications);
+    // 타일 그림은 셸 썸네일 서비스가 만든다(52장).
+    panel.Value()->SetThumbnails(context.thumbnails);
 
     if (auto ready = panel.Value()->Initialize(); !ready) {
         Log::Error(LogAssetBrowser, "The Asset Browser panel could not be built ({Error})",
@@ -104,6 +106,7 @@ Result<SharedPtr<ui::Element>> MakeAssetPicker(const AssetPickerArgs& args,
     }
 
     picker.Value()->KeepModule(args.lease);
+    picker.Value()->SetThumbnails(args.thumbnails);
     if (auto ready = picker.Value()->Initialize(Move(config)); !ready) {
         Log::Error(LogAssetBrowser, "The asset picker could not be built ({Error})",
                    ErrorCodeName(ready.Error()));

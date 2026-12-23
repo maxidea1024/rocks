@@ -7,6 +7,8 @@
 #include "AssetBrowserRowHost.h"
 #include "AssetBrowserView.h"
 
+#include <EditorFramework/Thumbnails/AssetThumbnail.h>
+
 #include <Core/Diagnostics/Log.h>
 #include <UiCore/DragEvent.h>
 #include <Core/Math/MathUtility.h>
@@ -70,6 +72,8 @@ Result<void> PlaceAssetCell(ui::Element& child, const ui::Geometry& row, Vec2 at
 
 // 항목 하나의 표시 값이다(폴더 카드 또는 에셋).
 struct RowValues {
+    // 에셋 id다(폴더 카드는 비었다).
+    AssetId asset;
     StringView name;
     // 에셋 행의 형식 칸이다(폴더 카드는 null).
     const AssetBrowserType* type = nullptr;
@@ -88,7 +92,8 @@ bool FindRowValues(const AssetBrowserRowHost& view, uint64 key, RowValues& out) 
 
     if (entry.folder) {
         const AssetBrowserFolder& folder = *model.Folder(entry.index);
-        out = {.name = view.FolderLabel(entry.index),
+        out = {.asset = {},
+               .name = view.FolderLabel(entry.index),
                .type = nullptr,
                .path = folder.path.View(),
                .icon = AssetFolderIcon,
@@ -99,7 +104,8 @@ bool FindRowValues(const AssetBrowserRowHost& view, uint64 key, RowValues& out) 
 
     const AssetBrowserItem& item = model.ItemAt(entry.index);
     const AssetBrowserType& type = model.Type(item.type);
-    out = {.name = item.Name(),
+    out = {.asset = item.id,
+           .name = item.Name(),
            .type = &type,
            .path = model.Folder(item.folder)->path.View(),
            .icon = type.icon,
@@ -125,17 +131,15 @@ Result<void> AssetBrowserAssetRow::Initialize() noexcept {
     }
 
     const SharedPtr<ui::TextShaper>& shaper = view_.Shaper();
-    auto icon = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
     auto label = SharedPtr<ui::InlineEditableText>::TryMake(allocator_, allocator_, shaper,
                                                             AssetBrowserClipboard());
     auto type = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
     auto path = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
-    if (!icon || !label || !type || !path) {
+    if (!label || !type || !path) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     const bool tile = mode_ == AssetBrowserViewMode::Tiles;
-    icon.Value()->SetDesiredSize(tile ? TileIconSize : ListIconSize);
     AssetBrowserAssetRow* self = this;
     // 이름은 F2·문맥 메뉴가 BeginEditing으로 그 행만 편집 상태로 둔다(그 밖은 읽기 전용 — 22.5절
     // ST8a5b 2). 끝나면 다시 읽기 전용이다.
@@ -180,7 +184,11 @@ Result<void> AssetBrowserAssetRow::Initialize() noexcept {
     type.Value()->SetColor(
         ui::ColorRef::FromTheme(tile ? ui::ThemeSlot::Foreground : ui::ThemeSlot::White25));
     path.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
-    SharedPtr<ui::Element> parts[] = {icon.Value(), label.Value(), type.Value(), path.Value()};
+    if (ready) {
+        ready = MakePicture();
+    }
+
+    SharedPtr<ui::Element> parts[] = {label.Value(), type.Value(), path.Value()};
     for (const SharedPtr<ui::Element>& part : parts) {
         if (ready) {
             ready = TryAddChild(part);
@@ -191,16 +199,37 @@ Result<void> AssetBrowserAssetRow::Initialize() noexcept {
         return ready;
     }
 
-    icon_ = icon.Value();
     label_ = label.Value();
     type_ = type.Value();
     path_ = path.Value();
-    icon_->SetVisibility(ui::Visibility::HitTestInvisible);
     type_->SetVisibility(ui::Visibility::HitTestInvisible);
     path_->SetVisibility(mode_ == AssetBrowserViewMode::List ? ui::Visibility::HitTestInvisible
                                                              : ui::Visibility::Collapsed);
     initialized_ = true;
     return Result<void>::Success();
+}
+
+Result<void> AssetBrowserAssetRow::MakePicture() noexcept {
+    if (mode_ == AssetBrowserViewMode::Tiles) {
+        auto thumbnail =
+            SharedPtr<AssetThumbnail>::TryMake(allocator_, allocator_, view_.Thumbnails());
+        if (!thumbnail) {
+            return Result<void>::Failure(thumbnail.Error());
+        }
+
+        thumbnail_ = Move(thumbnail.Value());
+        return TryAddChild(thumbnail_);
+    }
+
+    auto icon = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+    if (!icon) {
+        return Result<void>::Failure(icon.Error());
+    }
+
+    icon_ = Move(icon.Value());
+    icon_->SetDesiredSize(ListIconSize);
+    icon_->SetVisibility(ui::Visibility::HitTestInvisible);
+    return TryAddChild(icon_);
 }
 
 Result<void> AssetBrowserAssetRow::Bind(ui::TableItem item) noexcept {
@@ -214,7 +243,12 @@ Result<void> AssetBrowserAssetRow::Bind(ui::TableItem item) noexcept {
     const bool tile = mode_ == AssetBrowserViewMode::Tiles;
     const Vec2 iconSize = tile ? TileIconSize : ListIconSize;
     const SharedPtr<ui::TextShaper>& shaper = view_.Shaper();
-    auto bound = icon_->SetStyleBrush(ui::StyleBrush::Svg(values.icon, iconSize, values.tint));
+    const ui::StyleBrush icon = ui::StyleBrush::Svg(values.icon, iconSize, values.tint);
+    auto bound = tile ? thumbnail_->Show({.asset = values.asset,
+                                          .icon = icon,
+                                          .tint = values.tint,
+                                          .hasStrip = !values.folder})
+                      : icon_->SetStyleBrush(icon);
     if (bound) {
         bound = label_->SetText(values.name);
     }
@@ -287,9 +321,10 @@ Result<void> AssetBrowserAssetRow::Arrange(const ui::Geometry& geometry) noexcep
 Result<void> AssetBrowserAssetRow::ArrangeTile(const ui::Geometry& geometry) noexcept {
     const auto tile = GetAssetTileGeometry(geometry);
     const float side = tile.thumbnail.size.x;
-    const float iconSide = math::Min(side, TileIconSize.x);
-    const float inset = (side - iconSide) * 0.5f;
-    auto arranged = PlaceAssetCell(*icon_, tile.thumbnail, {inset, inset}, {iconSide, iconSide});
+    // 테두리를 가리지 않는다.
+    const float inner = math::Max(0.0f, side - 2 * TileBorderWidth);
+    auto arranged = PlaceAssetCell(*thumbnail_, tile.thumbnail, {TileBorderWidth, TileBorderWidth},
+                                   {inner, inner});
     const float nameTop = TileInnerPadding + side + TileCaptionGap;
     if (arranged) {
         arranged =

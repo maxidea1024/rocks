@@ -56,6 +56,7 @@ class AssetBrowserFolderSource;
 class AssetBrowserImportDialog;
 class AssetBrowserScrollPanel;
 class AssetKindRegistry;
+class AssetThumbnailService;
 class EditorAssetSession;
 class EditorCommands;
 class EditorNotifications;
@@ -148,6 +149,11 @@ public:
         notifications_ = notifications;
     }
 
+    // 타일이 쓰는 썸네일 서비스다(52장 — Initialize 전에 준다, null이면 종류 그림만 보인다).
+    void SetThumbnails(AssetThumbnailService* thumbnails) noexcept {
+        thumbnails_ = thumbnails;
+    }
+
     // 검색 칸이다(Content Drawer가 열릴 때 초점을 준다 — Initialize 전이면 null).
     SharedPtr<ui::Element> SearchField() const noexcept;
 
@@ -220,6 +226,10 @@ public:
     // 폴더 카드 형식 글자를 지금 문맥으로 푼 것이다(열 폭 재기).
     StringView FolderTypeName() const noexcept override {
         return folderTypeName_.View();
+    }
+
+    AssetThumbnailService* Thumbnails() const noexcept override {
+        return thumbnails_;
     }
 
     // folder의 표시 문구다(AssetBrowserNoFolder는 All, 마운트 뿌리는 Content·Engine 현지화 문구, 그
@@ -592,6 +602,7 @@ private:
     ShellAssetBrowsing* browsing_ = nullptr;
     ShellContentSaving* saving_ = nullptr;
     EditorNotifications* notifications_ = nullptr;
+    AssetThumbnailService* thumbnails_ = nullptr;
     SharedPtr<ui::TextShaper> shaper_;
     // 글자를 받는 부품(경로 막대)과 열 폭 재기에 쓰는 푼 문구다(ResolveLabels — 붙은 창의 언어).
     String allLabel_;

@@ -467,6 +467,27 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                                     : SharedPtr<ui::TextShaper>(),
                              .view = {},
                              .console = &console};
+    // 저장하지 않은 에셋 변경을 viewport와 Tryout에 보인다(50장). 원천과 장면 연결이 선 뒤 켠다.
+    ShellUnsavedEditsView unsavedEditsView(assetEditing.Editing(), assetSource, sceneConnection);
+    ShellUnsavedEdits unsavedEdits(allocator, assets.Session().Packages(),
+                                   platform::PhysicalFileSystem(),
+                                   assets.Session().Layout().SavedDirectory(), unsavedEditsView);
+    // 에셋 썸네일이다(52장). 만드는 일감이 미리보기 서비스를 쓰므로 그 뒤에 만들어 먼저 부순다.
+    // 패널과 선택기의 재료라 등록부보다 먼저 만든다.
+    ShellThumbnails thumbnails(allocator, {.index = assets.Session().Service().Index(),
+                                           .kinds = kinds,
+                                           .extensions = extensions,
+                                           .renderer = renderer,
+                                           .preview = {.worlds = &previewWorlds,
+                                                       .scenes = &scenes,
+                                                       .textures = &textures,
+                                                       .commands = &commands,
+                                                       .menus = &menus,
+                                                       .settings = args.settings},
+                                           .tryout = tryout,
+                                           .sceneConnection = sceneConnection,
+                                           .unsavedEdits = unsavedEdits});
+    thumbnails.Start(assets.Session().Layout().IntermediateDirectory());
     // 에셋 브라우저 연결이다(29장 ST6b3d 세부 5, 20.10절 STD162). 패널 내용(Asset Browser 보기)이
     // 걸고 떼며 앞에 내기는 그 보기의 PanelContext::host(등록부)가 하므로 등록부보다 먼저 만들어
     // 나중에 부순다.
@@ -476,6 +497,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                                 .assets = &assets.Session(),
                                                 .types = &assets.Types(),
                                                 .kinds = &kinds,
+                                                .thumbnails = &thumbnails.Service(),
                                                 .shaper = shaper.Value(),
                                                 .lease = {}});
     levels.SetAssetBrowsing(&assetBrowsing);
@@ -518,7 +540,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .messageLogs = &messageLogs,
                                        .scenes = &scenes,
                                        .startupProject = &startup,
-                                       .levelKeys = &levelKeys});
+                                       .levelKeys = &levelKeys,
+                                       .thumbnails = &thumbnails.Service()});
     // 에셋 편집기 host다(33장 STD150·MaterialEditor 5.7절 — 여는 함수가 없는 종류의 대체 여는 쪽,
     // 등록 편집기 또는 기본 공장). 에셋 편집 세션 뒤에 만들어 먼저 부순다. 창 집합에는 주 창을 만든
     // 뒤 붙고 집합보다 먼저 뗀다.
@@ -756,26 +779,6 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         const ShellUnsavedEdits* unsavedEdits;
         const ShellThumbnails* thumbnails;
     };
-    // 저장하지 않은 에셋 변경을 viewport와 Tryout에 보인다(50장). 원천과 장면 연결이 선 뒤 켠다.
-    ShellUnsavedEditsView unsavedEditsView(assetEditing.Editing(), assetSource, sceneConnection);
-    ShellUnsavedEdits unsavedEdits(allocator, assets.Session().Packages(),
-                                   platform::PhysicalFileSystem(),
-                                   assets.Session().Layout().SavedDirectory(), unsavedEditsView);
-    // 에셋 썸네일이다(52장). 만드는 일감이 미리보기 서비스를 쓰므로 그 뒤에 만들어 먼저 부순다.
-    ShellThumbnails thumbnails(allocator, {.index = assets.Session().Service().Index(),
-                                           .kinds = kinds,
-                                           .extensions = extensions,
-                                           .renderer = renderer,
-                                           .preview = {.worlds = &previewWorlds,
-                                                       .scenes = &scenes,
-                                                       .textures = &textures,
-                                                       .commands = &commands,
-                                                       .menus = &menus,
-                                                       .settings = args.settings},
-                                           .tryout = tryout,
-                                           .sceneConnection = sceneConnection,
-                                           .unsavedEdits = unsavedEdits});
-    thumbnails.Start(assets.Session().Layout().IntermediateDirectory());
     BackgroundTargets backgroundTargets{.settings = &settingsSync,
                                         .assets = &assets,
                                         .levels = &levels,

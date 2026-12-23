@@ -20,6 +20,7 @@ class TextShaper;
 namespace rocks::editor {
 
 class AssetBrowserModel;
+class AssetThumbnailService;
 struct AssetBrowserType;
 
 // 자산 행(AssetBrowserAssetRow)이 보는 본체다(Docs/Design/RocksStrata 33.13절 3 — Asset Browser
@@ -35,6 +36,11 @@ public:
     virtual Allocator& RowAllocator() const noexcept = 0;
     // 지금 보이는 목록 부품 키다(보기 순서).
     virtual Span<const uint64> Shown() const noexcept = 0;
+    // 타일 그림을 만드는 썸네일 서비스다(없으면 null — 종류 그림만 보인다, 52장).
+    virtual AssetThumbnailService* Thumbnails() const noexcept {
+        return nullptr;
+    }
+
     // 폴더 카드 이름·형식 글자다(폴더 카드가 없는 본체는 빈 글).
     virtual StringView FolderLabel(uint32 folder) const noexcept = 0;
     virtual StringView FolderTypeName() const noexcept = 0;

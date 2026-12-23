@@ -1,288 +1,18 @@
-#include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
-#include "../Private/Thumbnails/AssetThumbnailKey.h"
-#include "../Private/Thumbnails/AssetThumbnailStore.h"
+#include "AssetThumbnailTestSupport.h"
 
 #include <Base/Compiler.h>
-#include <EditorFramework/Shell/AssetKindRegistry.h>
-#include <EditorFramework/Shell/ShellExtensions.h>
-#include <EditorFramework/Thumbnails/AssetThumbnailService.h>
 #include <TestSupport/Test.h>
-#include <UiCore/Rendering/NullUiRenderer.h>
 
 // 에셋 썸네일 열쇠와 서비스의 시험이다(Docs/Design/RocksStrata 52.6절): 열쇠는 의존이 바뀌어도
 // 바뀜, 파일에 있으면 만들지 않음, 먼저 요청한 것부터 하나씩, 놓은 요청은 만들지 않음, 막는 동안
 // 시작하지 않음, 저장하지 않은 변경, 실패는 내용이 바뀔 때까지, 새 그림이 올 때까지 앞 그림,
-// 메모리 상한. 저장소와 일감은 시험이 한 걸음씩 진행하는 가짜다.
+// 메모리 상한.
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace asset_thumbnail_service_tests_file {
 
 using namespace rocks;
-using namespace rocks::editor_session_test;
-using asset_fixture::EditableLinkAsset;
-using editor::AssetKindRegistry;
-using editor::AssetThumbnailArgs;
-using editor::AssetThumbnailJob;
-using editor::AssetThumbnailMaker;
-using editor::AssetThumbnailRead;
-using editor::AssetThumbnailService;
-using editor::AssetThumbnailState;
-using editor::AssetThumbnailStore;
-using editor::AssetThumbnailToken;
-using editor::MakeAssetThumbnailKey;
-using editor::ShellExtensions;
-using editor::ShellExtensionToken;
-
-constexpr uint64 AxleId = 3300;
-constexpr uint64 WheelId = 3301;
-constexpr uint64 CartId = 3302;
-constexpr uint64 FirstExtraId = 3400;
-constexpr int32 JobWidth = 8;
-constexpr int32 JobHeight = 4;
-
-// 열쇠와 그림을 메모리에 두는 저장소다. 읽기는 finishReads를 켜야 끝난다.
-class FakeStore final : public AssetThumbnailStore {
-public:
-    explicit FakeStore(Allocator& allocator) noexcept : saved(allocator), reading(allocator) {
-    }
-
-    Result<void> BeginRead(const ContentHash& key) noexcept override {
-        ++reads;
-        return reading.TryPushBack(key);
-    }
-
-    AssetThumbnailRead PollRead(const ContentHash& key,
-                                raster::RasterImage& out) noexcept override {
-        if (!finishReads) {
-            return AssetThumbnailRead::Pending;
-        }
-
-        for (usize at = 0; at < reading.Size(); ++at) {
-            if (reading[at] == key) {
-                (void)reading.TryRemoveAt(at);
-                break;
-            }
-        }
-
-        if (!Has(key)) {
-            return AssetThumbnailRead::Missing;
-        }
-
-        out.format = raster::PixelFormat::RGBA8;
-        out.width = JobWidth;
-        out.height = JobHeight;
-        CHECK(out.pixels.TryResize(static_cast<usize>(JobWidth * JobHeight) * 4));
-        return AssetThumbnailRead::Found;
-    }
-
-    Result<void> Write(const ContentHash& key, raster::RasterImage&& image) noexcept override {
-        CHECK(image.width == static_cast<uint32>(JobWidth));
-        CHECK(image.height == static_cast<uint32>(JobHeight));
-        return saved.TryPushBack(key);
-    }
-
-    void Tick() noexcept override {
-    }
-
-    bool HasPendingWork() const noexcept override {
-        return !reading.IsEmpty();
-    }
-
-    bool Has(const ContentHash& key) const noexcept {
-        for (const ContentHash& one : saved) {
-            if (one == key) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    Array<ContentHash> saved;
-    Array<ContentHash> reading;
-    uint32 reads = 0;
-    bool finishReads = true;
-};
-
-// 일감이 따르는 값과 남기는 기록이다.
-struct JobControl {
-    explicit JobControl(Allocator& allocator) noexcept : made(allocator) {
-    }
-
-    Array<AssetId> made;
-    uint32 live = 0;
-    uint32 drawn = 0;
-    bool isReady = true;
-    ErrorCode prepareError = ErrorCode::None;
-};
-
-class FakeJob final : public AssetThumbnailJob {
-public:
-    explicit FakeJob(JobControl& control) noexcept : control_(control) {
-        ++control_.live;
-    }
-
-    ~FakeJob() noexcept override {
-        --control_.live;
-    }
-
-    Result<bool> Prepare(IntVec2& size) noexcept override {
-        if (control_.prepareError != ErrorCode::None) {
-            return Result<bool>::Failure(control_.prepareError);
-        }
-
-        size = IntVec2(JobWidth, JobHeight);
-        return Result<bool>::Success(control_.isReady);
-    }
-
-    Result<void> Draw(ui::UiTextureId target) noexcept override {
-        CHECK(target != ui::NoUiTexture);
-        ++control_.drawn;
-        return Result<void>::Success();
-    }
-
-    Result<bool> IsDrawn() noexcept override {
-        return Result<bool>::Success(true);
-    }
-
-private:
-    JobControl& control_;
-};
-
-// EditableAsset 둘(Axle·Wheel)과 Axle을 쓰는 EditableLinkAsset(Cart)이 있는 세션, 가짜 저장소·
-// 일감·렌더러를 쓰는 서비스다. EditableAsset과 EditableLinkAsset에 같은 그리는 법을 등록한다.
-struct ThumbnailRig {
-    ThumbnailRig() noexcept
-        : scene(env, "asset-thumbnail-project", "asset-thumbnail-engine"),
-          kinds(env.allocator, &env.types), extensions(env.allocator), renderer(env.allocator),
-          store(env.allocator), jobs(env.allocator) {
-    }
-
-    bool Prepare() noexcept {
-        if (!env.Ready() || !scene.Prepare(env, nullptr) || !scene.Open(env) ||
-            !scene.CreateSaved("/Game/Kit/Axle", AxleId) ||
-            !scene.CreateSaved("/Game/Kit/Wheel", WheelId) || !CreateCart()) {
-            return false;
-        }
-
-        const TypeId types[] = {GeneratedType<EditableAsset>::Id(),
-                                GeneratedType<EditableLinkAsset>::Id()};
-        auto registered = extensions.RegisterAssetThumbnail(types, Extension());
-        if (!registered) {
-            return false;
-        }
-
-        token = Move(registered.Value());
-        auto made = UniquePtr<AssetThumbnailService>::TryMake(
-            env.allocator, env.allocator,
-            AssetThumbnailService::Sources{
-                .index = Index(),
-                .kinds = kinds,
-                .extensions = extensions,
-                .renderer = renderer,
-                .store = store,
-                .canPaint = AssetThumbnailService::PaintGate::CreateLambda(
-                    [this]() noexcept { return isGateOpen; }),
-                .hasUnsavedEdit = AssetThumbnailService::EditQuery::CreateLambda(
-                    [this](AssetId asset) noexcept { return asset == edited; })});
-        if (!made) {
-            return false;
-        }
-
-        service = Move(made.Value());
-        return true;
-    }
-
-    editor::AssetThumbnailExtension Extension(uint32 version = 1) noexcept {
-        return {.make = AssetThumbnailMaker::CreateLambda(
-                    [this](const AssetThumbnailArgs& args) noexcept {
-                        using Made = Result<UniquePtr<AssetThumbnailJob>>;
-                        CHECK(jobs.made.TryPushBack(args.asset));
-                        auto job = UniquePtr<FakeJob>::TryMake(args.allocator, jobs);
-                        return job ? Made::Success(UniquePtr<AssetThumbnailJob>(Move(job.Value())))
-                                   : Made::Failure(job.Error());
-                    }),
-                .version = version};
-    }
-
-    bool CreateCart() noexcept {
-        auto path = ParseLogicalPath(env.allocator, "/Game/Kit/Cart");
-        auto scope = scene.session.BeginWrite();
-        EditorPackageSet& set = scene.session.Packages();
-        if (!path || !scope ||
-            !set.Create(path.Value(), GeneratedType<EditableLinkAsset>::Id(), FixedId(CartId))) {
-            return false;
-        }
-
-        ObjectRegistry& registry = set.Registry();
-        const ObjectHandle cart = RepresentativeOf(set, CartId);
-        auto* link = Pointer<EditableLinkAsset>(registry, cart);
-        return link != nullptr &&
-               registry.SetReference(set.Access(), cart, link->target,
-                                     RepresentativeOf(set, AxleId)) &&
-               set.MarkDirty(FixedId(CartId)) &&
-               set.Save(FixedId(CartId), scope.Value().Lock(), EditorSaveOptions{});
-    }
-
-    // EditableAsset 하나의 값을 바꾸어 저장한다.
-    bool Save(uint64 id, int32 level) noexcept {
-        EditorPackageSet& set = scene.session.Packages();
-        auto* asset = Pointer<EditableAsset>(set.Registry(), RepresentativeOf(set, id));
-        auto scope = scene.session.BeginWrite();
-        if (asset == nullptr || !scope) {
-            return false;
-        }
-
-        asset->level = level;
-        return set.MarkDirty(FixedId(id)) &&
-               set.Save(FixedId(id), scope.Value().Lock(), EditorSaveOptions{});
-    }
-
-    const AssetIndex& Index() noexcept {
-        return scene.session.Service().Index();
-    }
-
-    ContentHash KeyOf(uint64 id, uint32 version = 1) noexcept {
-        Array<AssetId> closure(env.allocator);
-        auto key = MakeAssetThumbnailKey(Index(), FixedId(id), version, closure);
-        CHECK(key);
-        return key ? key.Value() : ContentHash{};
-    }
-
-    AssetThumbnailToken Request(uint64 id) noexcept {
-        auto requested = service->Request(FixedId(id));
-        CHECK(requested);
-        return requested ? Move(requested.Value()) : AssetThumbnailToken{};
-    }
-
-    AssetThumbnailState StateOf(uint64 id) const noexcept {
-        return service->Find(FixedId(id)).state;
-    }
-
-    // 할 일이 없을 때까지 Tick한다(가짜는 몇 걸음이면 끝난다).
-    void Settle() noexcept {
-        constexpr uint32 MaxSteps = 4096;
-        uint32 steps = 0;
-        do {
-            service->Tick();
-            ++steps;
-        } while (service->HasPendingWork() && steps < MaxSteps);
-
-        CHECK(steps < MaxSteps);
-    }
-
-    AssetEnv env;
-    SessionScene scene;
-    AssetKindRegistry kinds;
-    ShellExtensions extensions;
-    ui::NullUiRenderer renderer;
-    FakeStore store;
-    JobControl jobs;
-    AssetId edited;
-    bool isGateOpen = true;
-    ShellExtensionToken token;
-    UniquePtr<AssetThumbnailService> service;
-};
+using namespace asset_thumbnail_test;
 
 TEST(AssetThumbnailKey_FollowsContentAndDependencies) {
     ThumbnailRig rig;
@@ -437,10 +167,14 @@ TEST(AssetThumbnailService_FailureWaitsForChange) {
 TEST(AssetThumbnailService_KeepsOldImageUntilReplaced) {
     ThumbnailRig rig;
     REQUIRE(rig.Prepare());
-    AssetThumbnailToken cart = rig.Request(CartId);
+    uint32 changes = 0;
+    auto requested = rig.service->Request(
+        FixedId(CartId),
+        AssetThumbnailService::ChangeHandler::CreateLambda([&changes]() noexcept { ++changes; }));
+    REQUIRE(requested);
     rig.Settle();
+    CHECK(changes == 1);
     const ui::UiTextureId first = rig.service->Find(FixedId(CartId)).texture;
-    const uint64 revision = rig.service->Revision();
 
     rig.jobs.isReady = false;
     REQUIRE(rig.Save(AxleId, 7));
@@ -451,14 +185,14 @@ TEST(AssetThumbnailService_KeepsOldImageUntilReplaced) {
     REQUIRE(rig.jobs.live == 1);
     CHECK(rig.StateOf(CartId) == AssetThumbnailState::Ready);
     CHECK(rig.service->Find(FixedId(CartId)).texture == first);
-    CHECK(rig.service->Revision() == revision);
+    CHECK(changes == 1);
 
     const ContentHash middle = rig.KeyOf(CartId);
     REQUIRE(rig.Save(AxleId, 8));
     rig.jobs.isReady = true;
     rig.Settle();
     CHECK(rig.service->Find(FixedId(CartId)).texture != first);
-    CHECK(rig.service->Revision() > revision);
+    CHECK(changes == 2);
     CHECK(!rig.store.Has(middle));
     CHECK(rig.store.Has(rig.KeyOf(CartId)));
     CHECK(rig.renderer.LiveTextures() == 1);

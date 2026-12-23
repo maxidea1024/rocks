@@ -9,7 +9,6 @@
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
-#include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
@@ -300,17 +299,7 @@ void AssetPicker::Refresh() noexcept {
 
 AssetId AssetPicker::IdOfKey(uint64 key) const noexcept {
     const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(key);
-    if (!entry.IsValid() || entry.folder || model_.ItemAt(entry.index).pending) {
-        return AssetId{};
-    }
-
-    auto path = ParseLogicalPath(allocator_, model_.ItemAt(entry.index).path.View());
-    if (!path) {
-        return AssetId{};
-    }
-
-    auto found = session_.Service().Index().FindByPath(path.Value());
-    return found ? found.Value()->id : AssetId{};
+    return entry.IsValid() && !entry.folder ? model_.ItemAt(entry.index).id : AssetId{};
 }
 
 void AssetPicker::UpdateFooter() noexcept {
