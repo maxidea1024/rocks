@@ -62,3 +62,4 @@
 - 개정 60(2026-12-07): UX6b2 착수 세부(8.9절 10번) — 결과 2번 보조 텍스처·구운 표면 그래프(고정 `BakedParameterId`, V10 samplerType)·traits·`MaterialBakedFallback` detail·검증 번역 opener, 인스턴스는 고정 id로 부모 결과를 안다, 계획의 보조 경로 검사.
 - 개정 61(2026-12-07): UX6b2 리뷰 반영 — 대체 전 열지 못한 참조 지움, 결과 2번 shading model은 Substrate 되돌림 전 값, MaterialAttributes·FrontMaterial은 버림이 아님, 보조 텍스처 VT·lodGroup 고정, 다시 임포트하는 주인의 보조 경로 예외, 굽지 않은 인스턴스 Log.
 - 개정 62(2026-12-18): 천 데이터(20장 — 천 시뮬레이션 CXR5·CX9c, 물리 세션). UX10a 추출(섹션 바인딩 새 키 `clothBindings`, golden 도우미), UX10b 임포트(`MeshClothingAssets` 행을 코드가 봄, 2.8절 정규화 — 구현에서 정한 점: `assetGuid` 모양, 시뮬레이션 `WeightMaps`는 버림(쿠킹이 칠한 map에서 만든다), Rocks에 없는 map 대상 경고, 천 본문 detail = 천 번호·바인딩 detail = LOD, golden 전 합성 덤프 시험, 리뷰 반영 — GUID 칸은 UE `FGuid`대로 int32라 공용 `ReadUnrealGuid`로 읽음). PhysicsAsset 교환은 범위 밖으로 남김(20.3절).
+- 개정 63(2026-12-22): 8.7절 6번에 후속 UX11을 적었다(MaterialSystem MS11c 알림 — 옛 루트를 `Material.Output` 고전 핀에 바로 잇고 `UseConstant` 값은 `inputDefaults`에 쓴다). 구현은 뒤에 한다.

@@ -49,7 +49,10 @@ public:
     // 값의 형이다(NoIrValue면 Float1).
     material::IrType TypeOf(material::IrValueId value) const noexcept;
 
-    // 문맥 값이다(형은 문맥 값 테이블, 빈도는 lowering 규칙 — LoweringContext.cpp:599–609).
+    // 이름의 문맥 값이다(형은 문맥 값 테이블, 빈도는 lowering 규칙 —
+    // LoweringContext.cpp:599–609).
+    material::IrValueId ContextValue(StringView name,
+                                     Span<const material::IrValueId> arguments) noexcept;
     material::IrValueId TexCoord(uint32 channel) noexcept;
     material::IrValueId VertexColor() noexcept;
     material::IrValueId WorldPosition() noexcept;
@@ -89,8 +92,6 @@ public:
 private:
     static constexpr uint32 MaxExtras = 10;
 
-    material::IrValueId Context(StringView name,
-                                Span<const material::IrValueId> arguments) noexcept;
     material::IrValueId Fail(ErrorCode error) noexcept;
     // 성분 넷까지의 값 둘을 (a.x, b.x, a.y, b.y)로 엮는다(성분 하나면 (a, b, 0, 0)).
     material::IrValueId Interleave(material::IrValueId first, material::IrValueId second,

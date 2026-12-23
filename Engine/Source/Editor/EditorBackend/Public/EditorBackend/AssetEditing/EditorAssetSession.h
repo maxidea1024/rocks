@@ -39,6 +39,8 @@
 // 바뀔 수 있다(프레임 너머로 쥐지 않는다 — Revision으로 다시 모은다).
 namespace rocks::editor {
 
+class AssetEditing;
+
 // 복제 새 이름의 시도 상한이다(넘으면 AlreadyExists — 22.3절).
 inline constexpr uint32 MaxDuplicateNameAttempts = 1000;
 
@@ -363,6 +365,39 @@ public:
     // Busy(dirty·closer 거부), BeginWrite·서비스의 오류(기록 없음·참조 기록 InvalidArgument 등).
     Result<void> Reimport(StringView path, StringView newSource, bool discardChanges,
                           AssetOperationReport& report) noexcept;
+    // ReimportOpen: path를 닫지 않고 열린 객체에 다시 임포트한다(Docs/Design/MeshEditor 10.11절 —
+    // 에셋 편집기의 Reimport 단추). 저장하지 않은 편집을 버리지 않고, 저장하지 않는다. 고친
+    // 패키지는 열린 채 dirty로 남고, 전체가 실행 취소 기록 하나("Reimport <이름>")다. editing은 이
+    // 세션 집합(Packages)의 편집 기반이다. newSource가 비지 않으면 그 파일이 새 원본이다(Reimport와
+    // 같다). report는 Reimport와 같은 칸을 채운다(닫은 패키지·버린 편집은 늘 거짓이다). 에셋 조작
+    // 기록(History)에는 넣지 않는다 — 파일을 바꾸지 않는다.
+    //
+    // 실패하면 값을 되돌리고 이번에 연·만든 패키지를 닫는다. 되돌리거나 닫지 못한 것은 Error 로그를
+    // 남기고 열린 채 둔다. 돌려주는 오류는 처음 실패다. 오류: 열리지 않음·표 없음·다른 집합의
+    // editing InvalidArgument, 경로 규칙 InvalidPath, editing.CheckIdle의 오류, BeginWrite·
+    // AssetService::ReimportOpen의 오류(진단은 report.diagnostic), 기록할 수 없는 객체 Unsupported.
+    //
+    // 사용 예:
+    //   AssetOperationReport report(allocator);
+    //   if (auto done = session.ReimportOpen("/Game/Rock", {}, editing, report); !done) { ... }
+    //   ... 사용자가 Ctrl+Z를 누르면 editing.History().Undo() ...
+    Result<void> ReimportOpen(StringView path, StringView newSource, AssetEditing& editing,
+                              AssetOperationReport& report) noexcept;
+    // ReimportStatus: path를 다시 임포트할 원본이 있는지 본다(내용은 견주지 않는다 — 원본마다 상태
+    // None·MissingSource·InvalidSource). 열려 있으면 메모리의 기록을, 아니면 파일의 기록을 본다.
+    // 화면이 재임포트 앞에 불러 원본이 없으면 파일을 묻는다. path는 지금 경로다(옛 경로의 별칭을
+    // 주면 열려 있어도 파일의 기록으로 답한다). 오류: 열리지 않음 InvalidArgument,
+    // 경로 규칙 InvalidPath, AssetService::OpenImportStatus·ImportStatus의 오류.
+    //
+    // 사용 예:
+    //   AssetImportStatus status(allocator);
+    //   if (session.ReimportStatus("/Game/Rock", status, report)) {
+    //       for (const AssetImportSourceStatus& source : status.sources) {
+    //           if (source.state != AssetDiagnosticCode::None) { /* 파일을 묻는다 */ }
+    //       }
+    //   }
+    Result<void> ReimportStatus(StringView path, AssetImportStatus& out,
+                                AssetOperationReport& report) noexcept;
     // ImportStatus: path의 임포트 기록 상태다(AssetService::ImportStatus 통과 — 잠금 없음,
     // 패키지를 열지 않는다). 오류: 열리지 않음 InvalidArgument, 서비스의 오류(진단은
     // report.diagnostic — 기록 없음은 InvalidArgument·진단 None).

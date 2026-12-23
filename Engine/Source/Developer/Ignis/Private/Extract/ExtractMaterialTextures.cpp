@@ -223,7 +223,8 @@ Result<void> ResolveMaterialTextures(ExtractState& state) noexcept {
         }
     }
 
-    return Result<void>::Success();
+    // 구름이 없으면 값도 없어 아무 일도 하지 않는다.
+    return extract_material_textures::ResolveRecord(pass, state.cloudMaterial);
 }
 
 } // namespace rocks::bake_extract

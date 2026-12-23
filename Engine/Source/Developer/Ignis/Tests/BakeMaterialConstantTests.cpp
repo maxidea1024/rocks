@@ -307,7 +307,7 @@ TEST(BakeMaterialConstants_TextureSizes) {
 
     // 훑기: BaseColor가 멤버를 거쳐 읽는 slot 하나다(한 slot을 두 번 읽어도 한 번).
     BakeMaterialScan scan(f.allocator);
-    REQUIRE(ScanBakeMaterial(f.module, MaterialTraitsDesc{}, scan).IsOk());
+    REQUIRE(ScanBakeMaterial(f.module, MaterialTraitsDesc{}, f.table, scan).IsOk());
     REQUIRE(scan.sizedTextures.Size() == 1);
     CHECK(scan.sizedTextures[0] == 0u);
 
@@ -379,7 +379,7 @@ TEST(BakeMaterialConstants_InputContracts) {
     CHECK(f.Run(BakeMaterialLanes).Error() == ErrorCode::InvalidArgument);
     CHECK(f.evaluator.FailedValue() == f.outputs[0]);
     const IrValueId roots[] = {f.outputs[1]};
-    REQUIRE(f.evaluator.Prepare(f.module, roots, f.options).IsOk());
+    REQUIRE(f.evaluator.Prepare(f.module, roots, f.table, f.options).IsOk());
     f.inputs.constants = {};
     CHECK(f.Run(BakeMaterialLanes).IsOk());
 }

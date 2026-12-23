@@ -52,4 +52,14 @@ private:
     Array<Entry> entries_;
 };
 
+// 조합이 표본하는 텍스처 번호를 out에 오름차순으로, 겹치지 않게 담는다. 오류: 할당 실패.
+Result<void> ListMaterialTextures(const ExtractState& state, const MaterialRecord& record,
+                                  Array<uint32>& out) noexcept;
+
+// 조합의 번역 slot마다 올린 자료를 out(slot 수만큼)에 잇는다. 읽거나 빌드할 수 없는 텍스처마다
+// IGN034를 낸다. 참이면 평가할 수 있다. 오류: 할당 실패.
+Result<bool> BindMaterialTextures(ExtractState& state, const MaterialRecord& record,
+                                  const SurfaceTextures& textures,
+                                  Span<const bake_texture::BakeTexture*> out) noexcept;
+
 } // namespace rocks::bake_extract

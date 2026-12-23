@@ -178,4 +178,11 @@ ROCKS_MESHTOOLS_API Result<void> BuildStaticMeshLod(const StaticMeshBuildInput& 
                                                     StaticMeshBuildResult& out,
                                                     MeshDiagnostic* failure = nullptr) noexcept;
 
+// MeshBuildSettings::buildScale의 한 축 값을 빌드가 받는지다(float 범위 안의 0이 아닌 유한값이고
+// 역수도 유한). 거짓이면 BuildStaticMeshLod가 InvalidBuildScale로 실패한다.
+//
+// 사용 예:
+//   if (!IsMeshBuildScaleAxisValid(typed)) { /* 입력을 되돌린다 */ }
+ROCKS_MESHTOOLS_API bool IsMeshBuildScaleAxisValid(double value) noexcept;
+
 } // namespace rocks

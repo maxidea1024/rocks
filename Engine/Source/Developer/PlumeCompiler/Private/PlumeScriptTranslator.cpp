@@ -68,16 +68,16 @@ PlumeScriptTranslator::PlumeScriptTranslator(const PlumeScriptCompileRequest& re
       codeUnknownNames_(allocator), spawn_(TranslatorIsSpawnRole(request.role)),
       instance_(TranslatorStageContext(request.role) != PlumeScriptContext::Particle),
       calledNames_(allocator), loweredEmitters_(allocator), messages_(allocator),
-      uniforms_(allocator), uniformValues_(allocator), parameters_(allocator),
-      parameterValues_(allocator), written_(allocator), read_(allocator), missing_(allocator),
-      storedBytes_(allocator), chainWritten_(allocator), compileTags_(allocator),
-      compileTagsEditorOnly_(allocator), spawnTouched_(allocator), spawnDeferred_(allocator),
-      attributes_(allocator), frames_(allocator), nodes_(allocator), outputs_(allocator),
-      values_(allocator), components_(allocator), entries_(allocator), implicit_(allocator),
-      moduleAliased_(allocator), defaultSites_(allocator), ignoredDefaults_(allocator),
-      stack_(allocator), codeVariables_(allocator), codeMapWrites_(allocator), codeWork_(allocator),
-      codeValues_(allocator), codePinNames_(allocator), history_(allocator), walked_(allocator),
-      walkTouches_(allocator) {
+      uniforms_(allocator), uniformValues_(allocator), linkSlots_(allocator),
+      parameters_(allocator), parameterValues_(allocator), written_(allocator), read_(allocator),
+      missing_(allocator), storedBytes_(allocator), chainWritten_(allocator),
+      compileTags_(allocator), compileTagsEditorOnly_(allocator), spawnTouched_(allocator),
+      spawnDeferred_(allocator), attributes_(allocator), frames_(allocator), nodes_(allocator),
+      outputs_(allocator), values_(allocator), components_(allocator), entries_(allocator),
+      implicit_(allocator), moduleAliased_(allocator), defaultSites_(allocator),
+      ignoredDefaults_(allocator), stack_(allocator), codeVariables_(allocator),
+      codeMapWrites_(allocator), codeWork_(allocator), codeValues_(allocator),
+      codePinNames_(allocator), history_(allocator), walked_(allocator), walkTouches_(allocator) {
     NamePool& names = request.registry.Names();
     sourcePin_ = TranslatorFindName(names, PlumeSourcePinName);
     destPin_ = TranslatorFindName(names, PlumeDestPinName);

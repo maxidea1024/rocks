@@ -61,6 +61,7 @@ constexpr LanguageName Names[] = {
     {"Race", K::PreludeValue, 0, ""},
     {"Launch", K::PreludeValue, 0, ""},
     {"Assets", K::PreludeValue, 0, ""},
+    {"Saves", K::PreludeValue, 0, ""},
     {"CVars", K::PreludeValue, 0, ""},
     {"Settings", K::PreludeValue, 0, ""},
     {"Action", K::Literal, 0, ""},

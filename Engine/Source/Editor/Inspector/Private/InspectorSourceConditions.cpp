@@ -30,9 +30,11 @@ StringView ToolNameOf(const FieldSchema& field) noexcept {
     return StringView(name.Data(), name.Size());
 }
 
-// 필드 마디인지다(편집 조건을 가진 자리 — 원소 행·범주·남은 수·Set 키 행이 아님).
+// 필드 마디인지다(편집 조건을 가진 자리 — 원소 행·범주·남은 수·Set 키 행·플랫폼 덮어쓰기 행이
+// 아님).
 bool IsFieldNode(const InspectorNode& node) noexcept {
-    if (node.field == nullptr || node.element != InspectorNoElement || node.pathCount == 0) {
+    if (node.field == nullptr || node.element != InspectorNoElement || node.pathCount == 0 ||
+        node.platformOverride) {
         return false;
     }
 
@@ -138,7 +140,7 @@ PropertyPath InspectorSource::ShowOwnerPath(const ShowCheck& check) const noexce
 }
 
 PropertyPath InspectorSource::OwnerPathOf(const InspectorNode& node) const noexcept {
-    const PropertyPath path = table_.PathOf(node);
+    const PropertyPath path = table_.FieldPathOf(node);
     const usize steps = path.steps.Size() - 1;
     // 끝 단계가 Key 선택자면 그 키는 주인 경로에 들지 않는다(필드 마디는 선택자가 없다).
     const usize keys = path.steps[steps].selector == PathSelector::Key && !path.keys.IsEmpty()
@@ -153,8 +155,13 @@ void InspectorSource::ReadConditions() noexcept {
         return;
     }
 
-    // ShowIf 결과가 지을 때와 다르면 행이 생기거나 사라진다 — 다시 짓는다(STD113).
+    // ShowIf 결과가 지을 때와 다르면 행이 생기거나 사라진다 — 다시 짓는다(STD113). 이미 다시 지어야
+    // 하면 보지 않는다(사라진 원소의 조건을 평가하지 않는다).
     for (const ShowCheck& check : showChecks_) {
+        if (structureChanged_) {
+            break;
+        }
+
         auto shown = EvaluateCondition(check.group, *check.field, check.field->editor->showIf,
                                        ShowOwnerPath(check), ToolNameOf(*check.field));
         const bool hidden = shown && shown.Value() == EditConditionResult::False;
@@ -166,7 +173,7 @@ void InspectorSource::ReadConditions() noexcept {
     // 부모가 앞 번호라(마디는 부모 다음에 만든다) 한 번 훑기로 꺼짐이 아래로 이어진다.
     for (InspectorNode& node : table_.nodes) {
         node.condition = EditConditionResult::True;
-        if (IsFieldNode(node) && node.field->editor != nullptr &&
+        if (!node.pathStale && IsFieldNode(node) && node.field->editor != nullptr &&
             !node.field->editor->enableIf.ops.IsEmpty()) {
             // 평가 실패는 켜짐이다(EditorMetadata 3.4절 — 로그는 평가 함수가 낸다).
             auto evaluated =
@@ -179,7 +186,8 @@ void InspectorSource::ReadConditions() noexcept {
 
         const bool parentOff =
             node.parent != InspectorNoNode && table_.nodes[node.parent].conditionOff;
-        node.conditionOff = parentOff || node.condition == EditConditionResult::False;
+        node.conditionOff =
+            parentOff || node.rowOff || node.condition == EditConditionResult::False;
     }
 }
 
@@ -246,7 +254,7 @@ void InspectorSource::OnEditConditionChanged(uint64 key, bool enabled) noexcept 
         return;
     }
 
-    if (!CanEdit() || IsReadOnlyNode(*node)) {
+    if (!CanEdit() || RefusesWrite(*node)) {
         Log::Warning(LogInspector,
                      "The Inspector could not toggle the edit condition of {Field} (read-only)",
                      node->persistId.View());
@@ -329,7 +337,8 @@ Result<void> InspectorSource::ExpansionKey(const ui::PropertyGridItem& item, boo
 
 void InspectorSource::OnExpansionChanged(const ui::PropertyGridItem& item, bool advanced,
                                          bool expanded) noexcept {
-    if (state_ == nullptr || item.persistId.IsEmpty()) {
+    // 배치가 정한 고급 펼침은 사용자의 선택이 아니다(ApplyShowAdvanced).
+    if (applyingAdvanced_ || state_ == nullptr || item.persistId.IsEmpty()) {
         return;
     }
 
@@ -355,9 +364,14 @@ bool InspectorSource::InitialExpansion(const ui::PropertyGridItem& item, bool ad
         defaultExpanded = !custom->initiallyCollapsed;
     }
 
+    const InspectorNode* node = table_.Find(item.key);
+    // 배치가 정한 고급 펼침은 펼침 기억보다 먼저다(29장 ST6d7).
+    if (advanced && node != nullptr && node->showAdvanced) {
+        return node->showAdvanced.Value();
+    }
+
     // 컴포넌트 묶음 행도 처음 펼친다(UE FDetailCategoryGroupNode::ShouldBeExpanded — 47.5.1절 5).
-    if (const InspectorNode* node = table_.Find(item.key);
-        node != nullptr && node->instanceGroup && !advanced) {
+    if (!advanced && node != nullptr && node->instanceGroup) {
         defaultExpanded = true;
     }
 

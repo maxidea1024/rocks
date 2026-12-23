@@ -35,6 +35,7 @@ TEST(NetSessionSettings_DefaultsMatchTheStructures) {
     CHECK(desc.limits.loadTimeoutMs == limits.loadTimeoutMs);
     CHECK(desc.describeMismatch == (ROCKS_BUILD_RELEASE == 0));
     CHECK(desc.answersStatusQueries);
+    CHECK(desc.tickRate == NetSessionServerDesc().tickRate);
     NetServerBrowserDesc browser;
     browser.lanPort = 1;
     browser.lanPortCount = 1;
@@ -54,6 +55,7 @@ TEST(NetSessionSettings_ValuesReachTheDescription) {
     REQUIRE(SetSessionValue(settings, "net.session.auth_timeout", "8"));
     REQUIRE(SetSessionValue(settings, "net.conn.load_timeout", "120"));
     REQUIRE(SetSessionValue(settings, "net.server.status_query", "false"));
+    REQUIRE(SetSessionValue(settings, "net.tick.rate", "1000"));
     REQUIRE(SetSessionValue(settings, "net.lan.port", "65530"));
     REQUIRE(SetSessionValue(settings, "net.lan.port_count", "20"));
     REQUIRE(settings.Sync());
@@ -66,6 +68,7 @@ TEST(NetSessionSettings_ValuesReachTheDescription) {
     CHECK(desc.limits.authTimeoutMs == 8'000);
     CHECK(desc.limits.loadTimeoutMs == 120'000);
     CHECK(!desc.answersStatusQueries);
+    CHECK(desc.tickRate == NetMaxTickRate);
     NetServerBrowserDesc browser;
     ApplyNetServerBrowserSettings(browser);
     // 마지막 포트에서 멈춘다.

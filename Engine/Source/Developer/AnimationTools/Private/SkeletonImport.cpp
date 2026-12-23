@@ -332,7 +332,7 @@ Result<void> ImportSkeleton(AssetImportContext& context, ObjectHandle output,
 
     Skeleton& skeleton = *value.Value();
     SkeletonDiagnostic diagnostic;
-    if (!context.IsReimport()) {
+    if (!context.IsExistingOutput(output)) {
         // 새 임포트: 명세 값으로 쓰고 보존 필드를 비운다(6.6절 3).
         Array<BoneTranslationRetarget> modes(allocator);
         if (auto reserved = modes.TryReserve(spec.bones.Size()); !reserved) {

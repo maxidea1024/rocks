@@ -2485,7 +2485,9 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
 
                     if (verb == "load") {
                         // `load #요청 #객체` | `load #요청 [#객체 …]`(배열 결과 — `LoadAll`,
-                        // 25장 29.11절 a3a-D1) | `load #요청 error <코드>`(SparksRuntime 2.6절 —
+                        // 25장 29.11절 a3a-D1) | `load #요청 done`(값 없음) | `load #요청 value
+                        // <수>`(Scalar 결과 — SaveGame SV-D15) |
+                        // `load #요청 error <코드>`(SparksRuntime 2.6절 —
                         // LC6d5): host가 로드 요청을 끝낸다.
                         VmLoadOutcome outcome;
                         uint64 value = 0;
@@ -2538,13 +2540,25 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                             }
 
                             code = parsed.Value();
+                        } else if (rest == "done") {
+                            outcome.kind = VmLoadValue::None;
+                        } else if (rest.StartsWith("value ")) {
+                            auto parsed =
+                                TryParseUInt32(StringView(rest.Data() + 6, rest.ByteCount() - 6));
+                            if (!parsed) {
+                                return bad("'load' needs a number after 'value'");
+                            }
+
+                            value = parsed.Value();
+                            outcome.kind = VmLoadValue::Scalar;
                         } else {
                             auto object = rest.StartsWith("#")
                                               ? TryParseUInt32(StringView(rest.Data() + 1,
                                                                           rest.ByteCount() - 1))
                                               : Result<uint32>::Failure(ErrorCode::InvalidArgument);
                             if (!object || object.Value() == 0) {
-                                return bad("'load' needs '#<object>' or 'error <code>'");
+                                return bad("'load' needs '#<object>', 'done', 'value <number>' or "
+                                           "'error <code>'");
                             }
 
                             value = host.ObjectArgument(object.Value(), "DataAsset");

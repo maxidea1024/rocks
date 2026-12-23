@@ -43,10 +43,14 @@ public sealed record SdkEditorVariant(string Target, string Executable, string M
 // Editor 변형 실행 파일 manifest의 플러그인 항목 하나다. Manifest는 실행 파일 manifest 폴더 기준 상대 경로(../Plugins/…)다.
 public sealed record SdkEditorPlugin(string Name, string Manifest);
 
+// 설치 SDK 구성 하나의 Server 변형이다(Docs/Design/BuildTargets 3.7절 BS7b). Target은 만든 엔진 타깃 이름, Modules는 클라이언트 코드를 뺀 정적
+// 라이브러리의 모듈 선언이다(라이브러리·descriptor는 <c>Configurations/&lt;구성&gt;/Server/</c> 아래, include는 Game 변형과 같은 한 벌 Headers/).
+public sealed record SdkServerVariant(string Target, SdkModule[] Modules);
+
 // 설치 SDK의 구성 하나다(Docs/Design/ProjectFiles.ko.md 10.3절). Modules는 그 구성의 모듈 선언(라이브러리·descriptor는 그 구성 디렉터리 아래,
-// include는 한 벌 Headers/), Files는 그 구성에만 있는 파일(Configurations/<구성>/ 아래 — Editor 변형 파일 포함)의 SDK 상대 경로다. Editor는 그
-// 구성의 Editor 변형이다(없으면 null — sdk --variants에 Editor가 없었다).
-public sealed record SdkConfiguration(SdkModule[] Modules, string[] Files, SdkEditorVariant? Editor);
+// include는 한 벌 Headers/), Files는 그 구성에만 있는 파일(Configurations/<구성>/ 아래 — 변형 파일 포함)의 SDK 상대 경로다. Editor·Server는 그
+// 구성의 변형이다(없으면 null — sdk --variants에 그 이름이 없었다).
+public sealed record SdkConfiguration(SdkModule[] Modules, string[] Files, SdkEditorVariant? Editor, SdkServerVariant? Server);
 
 // Configurations는 구성 이름 → 구성이다. Files는 manifest를 뺀 SDK 전체 파일의 내용 해시다.
 public sealed record SdkManifest(int Version, SdkEngineVersion? EngineVersion, Dictionary<string, SdkConfiguration> Configurations, string Platform,
@@ -86,7 +90,9 @@ public static class InstalledSdk
     // 버전 불일치로 알린다).
     // 17: SdkEditorVariant에 Plugins 추가(Editor 타깃이 켠 엔진 플러그인 — Docs/Design/RocksStrata 30.4절 1·4, 게임 Editor 빌드가 프로젝트 manifest의
     // 엔진 항목을 쓴다. 이전 SDK는 목록이 없어 엔진 항목을 쓸 수 없으므로 버전 불일치로 알린다).
-    internal const int ManifestVersion = 17;
+    // 18: SdkConfiguration에 Server 변형 추가(Docs/Design/BuildTargets 3.7절 BS7b — 이전 SDK는 구성 칸 모양이 달라 엄격한 읽기가 실패하므로 버전
+    // 불일치로 알린다).
+    internal const int ManifestVersion = 18;
 
     /// <summary>
     /// SDK 타깃에서 도달하는 모듈만 고른다. 규칙 로더는 모든 모듈 규칙을 읽으므로 타깃이 쓰지 않는(빌드되지 않은)
@@ -119,68 +125,7 @@ public static class InstalledSdk
     internal static SdkModule[] StageConfiguration(string root, string stage, IReadOnlyList<NativeModuleInput> modules,
         IReadOnlyList<MetadataModule> metadata, NativeBuildResult build)
     {
-        var packaged = new List<SdkModule>();
-        foreach (var module in modules.Where(module => module.Kind == NativeModuleKind.StaticLibrary))
-        {
-            RequirePackageable(module);
-            var includes = new List<string>();
-            foreach (var directory in module.PublicIncludeDirectories)
-            {
-                var relative = $"Headers/{module.Name}/{includes.Count}";
-                // 소스에서 빌드하는 서드파티는 소스 폴더가 공개 include 루트라(Docs/Design/BuildTargets 3.5절 BS3a) 번역 단위가 섞여 있다.
-                // SDK는 라이브러리를 object로 싣고 헤더만 내보낸다.
-                CopyTree(directory, Path.Combine(stage, relative), entry => File.Exists(entry) && SourceExtensions.Contains(Path.GetExtension(entry)));
-                includes.Add(relative);
-            }
-
-            var libraries = new List<string>();
-            if (build.ModuleOutputs.TryGetValue(module.Name, out var library))
-            {
-                var relative = "Libraries/" + Path.GetFileName(library);
-                Directory.CreateDirectory(Path.Combine(stage, "Libraries"));
-                File.Copy(library, Path.Combine(stage, relative));
-                libraries.Add(relative);
-            }
-            else if (module.Sources.Count != 0 || module.ReflectionSources.Count != 0)
-            {
-                throw new InvalidOperationException($"Module {module.Name} was not built for this SDK target.");
-            }
-
-            // 생성 public 헤더는 모듈의 public include 디렉터리라 위에서 Headers/<M>/로 복사되었다.
-            // descriptor와 명세는 Metadata/<M>/로 내보낸다.
-            string? descriptor = null;
-            string? identityManifest = null;
-            if (metadata.FirstOrDefault(item => item.Name == module.Name) is MetadataModule reflected)
-            {
-                if (!File.Exists(reflected.Descriptor))
-                {
-                    throw new InvalidOperationException($"Module {module.Name} has no generated metadata descriptor: {reflected.Descriptor}");
-                }
-
-                descriptor = $"Metadata/{module.Name}/{module.Name}.rocksmeta.json";
-                identityManifest = $"Metadata/{module.Name}/{module.Name}.rocksids.json";
-                Directory.CreateDirectory(Path.Combine(stage, "Metadata", module.Name));
-                File.Copy(reflected.Descriptor, Path.Combine(stage, descriptor));
-                File.Copy(reflected.Manifest, Path.Combine(stage, identityManifest));
-                StageBindingSchema(stage, SparksDirectory, module.Name, reflected);
-            }
-
-            // BuildInfo 표지 모듈은 생성 TU가 include하는 선언 헤더를 public include로 담아야 한다.
-            if (module.ProvidesBuildInfo &&
-                !includes.Any(relative => File.Exists(Path.Combine(stage, relative, "Core", "Build", "BuildInfo.h"))))
-            {
-                throw new InvalidOperationException($"SDK module '{module.Name}' provides BuildInfo but exports no Core/Build/BuildInfo.h.");
-            }
-
-            // 서드파티 소비자 정의(ConsumerDefines)는 라이브러리 자신의 compile에는 빠지지만, SDK에서는 라이브러리가 이미 빌드되어 있어
-            // 소비자에게 공개 정의와 같다(BS3a).
-            packaged.Add(new(module.Name, includes.ToArray(), [.. module.PublicDefines, .. module.ConsumerDefines],
-                module.PublicDependencies.ToArray(), module.PrivateDependencies.ToArray(), libraries.ToArray(),
-                module.SystemLibraries.ToArray(),
-                module.Frameworks.ToArray(), descriptor, identityManifest, module.ProvidesBuildInfo, module.ProvidesModuleTable,
-                module.ThirdParty, module.SharedPchHeader, module.DynamicModules.ToArray(), module.LoadingPhase.ToString(),
-                module.ProvidesLaunch, module.HasGlobalState, module.Type.ToString()));
-        }
+        SdkModule[] packaged = StageStaticModules(stage, "", modules, metadata, build);
         // 고정 버전 외부 라이브러리의 라이선스 원문을 모두 함께 배포한다(BSD 계열은 바이너리 배포 시 고지 의무가 있다).
         // code 라이브러리는 모듈을 담을 때, 데이터 전용 라이브러리(예: Unicode UCD)는 파생물이 들어간 모듈(embeddedIn)을
         // 담을 때 복사하고, 시험 전용 데이터(embeddedIn 없음)는 배포하지 않는다. 경로는 Licenses/<Lib>/<원본 디렉터리 기준
@@ -205,6 +150,93 @@ public static class InstalledSdk
         // 프로젝트 템플릿을 싣는다(new-project가 SDK의 Templates/Game/<이름>에서 찾는다, Docs/Design/ProjectFiles.ko.md 11.5절).
         // 템플릿 디렉터리(Template.json이 있는 곳)의 빌드·IDE 산출물(out/·Saved/·점 디렉터리·최상위 *.slnx)은 싣지 않는다(11.6절).
         CopyTree(Path.Combine(root, "Templates"), Path.Combine(stage, "Templates"), TemplateOutput);
+        return packaged;
+    }
+
+    /// <summary>Server 변형의 구성 디렉터리 이름이다(<c>Configurations/&lt;구성&gt;/Server/</c>).</summary>
+    internal const string ServerDirectory = "Server";
+
+    /// <summary>
+    /// Server 타깃(Monolithic, 클라이언트 코드 없음)의 빌드 하나를 Server 변형 배치로 stage에 만든다(Docs/Design/BuildTargets 3.7절 BS7b).
+    /// 라이브러리·메타데이터·Sparks schema는 <c>Server/</c> 아래, 공개 헤더와 라이선스 원문은 Game 변형과 같은 경로다(<see cref="SdkAssembly"/>가
+    /// 내용이 같은지 본다). 도구·템플릿·스크립트는 Game 변형이 싣는다. 돌려주는 변형의 경로는 stage 기준이다.
+    /// </summary>
+    internal static SdkServerVariant StageServerVariant(string root, string stage, string target, IReadOnlyList<NativeModuleInput> modules,
+        IReadOnlyList<MetadataModule> metadata, NativeBuildResult build)
+    {
+        SdkModule[] packaged = StageStaticModules(stage, ServerDirectory + "/", modules, metadata, build);
+        ThirdPartyManifest.CopySdkLicenses(root, stage, packaged.Select(module => module.Name).ToArray());
+        return new SdkServerVariant(target, packaged);
+    }
+
+    // Monolithic 빌드의 정적 라이브러리 모듈을 stage에 싣고 모듈 선언을 돌려준다. 공개 헤더는 Headers/<M>/<n>/, 라이브러리·메타데이터·Sparks
+    // schema는 variantPrefix(Game은 빈 값, 그 밖은 "<변형>/") 아래다.
+    private static SdkModule[] StageStaticModules(string stage, string variantPrefix, IReadOnlyList<NativeModuleInput> modules,
+        IReadOnlyList<MetadataModule> metadata, NativeBuildResult build)
+    {
+        var packaged = new List<SdkModule>();
+        foreach (var module in modules.Where(module => module.Kind == NativeModuleKind.StaticLibrary))
+        {
+            RequirePackageable(module);
+            var includes = new List<string>();
+            foreach (var directory in module.PublicIncludeDirectories)
+            {
+                var relative = $"Headers/{module.Name}/{includes.Count}";
+                // 소스에서 빌드하는 서드파티는 소스 폴더가 공개 include 루트라(Docs/Design/BuildTargets 3.5절 BS3a) 번역 단위가 섞여 있다.
+                // SDK는 라이브러리를 object로 싣고 헤더만 내보낸다.
+                CopyTree(directory, Path.Combine(stage, relative), entry => File.Exists(entry) && SourceExtensions.Contains(Path.GetExtension(entry)));
+                includes.Add(relative);
+            }
+
+            var libraries = new List<string>();
+            if (build.ModuleOutputs.TryGetValue(module.Name, out var library))
+            {
+                var relative = $"{variantPrefix}Libraries/{Path.GetFileName(library)}";
+                Directory.CreateDirectory(Path.Combine(stage, variantPrefix + "Libraries"));
+                File.Copy(library, Path.Combine(stage, relative));
+                libraries.Add(relative);
+            }
+            else if (module.Sources.Count != 0 || module.ReflectionSources.Count != 0)
+            {
+                throw new InvalidOperationException($"Module {module.Name} was not built for this SDK target.");
+            }
+
+            // 생성 public 헤더는 모듈의 public include 디렉터리라 위에서 Headers/<M>/로 복사되었다.
+            // descriptor와 명세는 변형의 Metadata/<M>/로 내보낸다.
+            string? descriptor = null;
+            string? identityManifest = null;
+            if (metadata.FirstOrDefault(item => item.Name == module.Name) is MetadataModule reflected)
+            {
+                if (!File.Exists(reflected.Descriptor))
+                {
+                    throw new InvalidOperationException($"Module {module.Name} has no generated metadata descriptor: {reflected.Descriptor}");
+                }
+
+                descriptor = $"{variantPrefix}Metadata/{module.Name}/{module.Name}.rocksmeta.json";
+                identityManifest = $"{variantPrefix}Metadata/{module.Name}/{module.Name}.rocksids.json";
+                Directory.CreateDirectory(Path.Combine(stage, variantPrefix + "Metadata", module.Name));
+                File.Copy(reflected.Descriptor, Path.Combine(stage, descriptor));
+                File.Copy(reflected.Manifest, Path.Combine(stage, identityManifest));
+                StageBindingSchema(stage, variantPrefix + SparksDirectory, module.Name, reflected);
+            }
+
+            // BuildInfo 표지 모듈은 생성 TU가 include하는 선언 헤더를 public include로 담아야 한다.
+            if (module.ProvidesBuildInfo &&
+                !includes.Any(relative => File.Exists(Path.Combine(stage, relative, "Core", "Build", "BuildInfo.h"))))
+            {
+                throw new InvalidOperationException($"SDK module '{module.Name}' provides BuildInfo but exports no Core/Build/BuildInfo.h.");
+            }
+
+            // 서드파티 소비자 정의(ConsumerDefines)는 라이브러리 자신의 compile에는 빠지지만, SDK에서는 라이브러리가 이미 빌드되어 있어
+            // 소비자에게 공개 정의와 같다(BS3a).
+            packaged.Add(new(module.Name, includes.ToArray(), [.. module.PublicDefines, .. module.ConsumerDefines],
+                module.PublicDependencies.ToArray(), module.PrivateDependencies.ToArray(), libraries.ToArray(),
+                module.SystemLibraries.ToArray(),
+                module.Frameworks.ToArray(), descriptor, identityManifest, module.ProvidesBuildInfo, module.ProvidesModuleTable,
+                module.ThirdParty, module.SharedPchHeader, module.DynamicModules.ToArray(), module.LoadingPhase.ToString(),
+                module.ProvidesLaunch, module.HasGlobalState, module.Type.ToString()));
+        }
+
         return [.. packaged];
     }
 
@@ -793,9 +825,9 @@ public static class InstalledSdk
         }
 
         // Sparks compile action은 게시 뒤다: 입력 대조 창 밖이라 ID 발급이 manifest를 써도 빌드가 실패하지 않는다(Docs/Design/ScriptRuntime/
-        // 33-EI6d.ko.md 32.83절 d-D1, 32.86절 e2-D8). 엔진 schema는 빌드한 변형(게임 Editor 타깃이면 Editor)이다.
+        // 33-EI6d.ko.md 32.83절 d-D1, 32.86절 e2-D8). 엔진 schema는 타깃이 링크한 SDK 변형의 것이다.
         return await SparksCompileRunner.RunAsync(new(project, output, sdk, SparksCompileRunner.SdkTool(sdk),
-            SparksCompileRunner.SdkSchemaFolder(sdk, configuration, layout.Editor is not null), EditorSave: false,
+            SparksCompileRunner.SdkSchemaFolder(sdk, configuration, layout.Variant), EditorSave: false,
             SparksCompileRunner.IssuesIds(configuration), Kind: rules.Target.Kind.Type), cancellationToken);
     }
 
@@ -925,11 +957,7 @@ public static class InstalledSdk
             throw new InvalidDataException("SDK file inventory changed. Re-export instead of adding/removing installed headers or tools.");
         }
 
-        if (modules.Select(module => module.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != modules.Length)
-        {
-            throw new InvalidDataException("SDK contains duplicate module names.");
-        }
-
+        RequireDistinctModules(modules, "SDK contains duplicate module names.");
         // 내용 해시는 한 벌 파일과 요청 구성의 파일만 본다(다른 구성의 라이브러리는 이 빌드가 읽지 않는다). 파일 목록은 위에서 전체를 봤다.
         // 크기·수정 시각을 해시 전에 기록해, 해시 뒤의 변경도 빌드 끝 검사가 잡는다.
         var stamp = new Dictionary<string, (long Length, DateTime Written)>(StringComparer.Ordinal);
@@ -961,11 +989,7 @@ public static class InstalledSdk
                 throw new InvalidDataException($"SDK {configuration} Editor variant has incomplete or unverified declarations.");
             }
 
-            if (editor.Modules.Select(module => module.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != editor.Modules.Length)
-            {
-                throw new InvalidDataException($"SDK {configuration} Editor variant contains duplicate module names.");
-            }
-
+            RequireDistinctModules(editor.Modules, $"SDK {configuration} Editor variant contains duplicate module names.");
             VerifyModules(sdk, editor.Modules, configurationFiles);
             // 엔진 플러그인 목록: 이름은 겹치지 않고, manifest(실행 파일 manifest 폴더 기준 ../Plugins/…)는 그 구성의 검증된 파일이다.
             string bin = editor.ModuleManifest[..(editor.ModuleManifest.LastIndexOf('/') + 1)];
@@ -978,7 +1002,27 @@ public static class InstalledSdk
             }
         }
 
+        // Server 변형(Docs/Design/BuildTargets 3.7절 BS7b): Game 변형과 같은 모양의 모듈 선언이다.
+        if (selected.Server is SdkServerVariant server)
+        {
+            if (string.IsNullOrEmpty(server.Target) || server.Modules is null || server.Modules.Length == 0)
+            {
+                throw new InvalidDataException($"SDK {configuration} Server variant has incomplete declarations.");
+            }
+
+            RequireDistinctModules(server.Modules, $"SDK {configuration} Server variant contains duplicate module names.");
+            VerifyModules(sdk, server.Modules, configurationFiles);
+        }
+
         return new VerifiedSdk(manifest, stamp);
+    }
+
+    private static void RequireDistinctModules(SdkModule[] modules, string message)
+    {
+        if (modules.Select(module => module.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != modules.Length)
+        {
+            throw new InvalidDataException(message);
+        }
     }
 
     // 모듈 선언 하나 묶음을 검사한다(선언 칸, 단계·type 이름, include 디렉터리, 같은 묶음 안의 의존, 라이브러리·메타데이터가 구성의 검증된 파일).

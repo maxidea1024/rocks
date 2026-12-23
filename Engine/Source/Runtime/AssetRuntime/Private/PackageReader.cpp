@@ -1253,6 +1253,14 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "StreamingUnknownGrid";
     case AssetDiagnosticCode::StreamingUnknownLayer:
         return "StreamingUnknownLayer";
+    case AssetDiagnosticCode::ImportedLodReplaced:
+        return "ImportedLodReplaced";
+    case AssetDiagnosticCode::KeptLodDropped:
+        return "KeptLodDropped";
+    case AssetDiagnosticCode::MissingSourceIgnored:
+        return "MissingSourceIgnored";
+    case AssetDiagnosticCode::RecordedSourceUsed:
+        return "RecordedSourceUsed";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -1469,6 +1477,10 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::StreamingPlacementStale:
     case AssetDiagnosticCode::StreamingUnknownGrid:
     case AssetDiagnosticCode::StreamingUnknownLayer:
+    case AssetDiagnosticCode::ImportedLodReplaced:
+    case AssetDiagnosticCode::KeptLodDropped:
+    case AssetDiagnosticCode::MissingSourceIgnored:
+    case AssetDiagnosticCode::RecordedSourceUsed:
         return true;
     default:
         return false;
