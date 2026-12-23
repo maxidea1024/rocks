@@ -11,6 +11,18 @@
     "AssetKind.StaticMesh": {
       "source": "Static Mesh"
     },
+    "MeshEditor.Commands.ReimportMesh": {
+      "source": "Reimport Mesh"
+    },
+    "MeshEditor.Commands.ReimportMeshNewFile": {
+      "source": "Reimport Mesh With New File"
+    },
+    "MeshEditor.Commands.ReimportMeshNewFileToolTip": {
+      "source": "Reimport the base mesh using a new source file."
+    },
+    "MeshEditor.Commands.ReimportMeshToolTip": {
+      "source": "Reimport the base mesh."
+    },
     "MeshEditor.Details.ApplyBeforeClose": {
       "source": "Would you like to apply level of detail changes to {Name}?\n\n(No will lose all changes!)"
     },
@@ -34,6 +46,48 @@
     },
     "MeshEditor.Details.Lod.Triangles": {
       "source": "Triangles: {Count}"
+    },
+    "MeshEditor.Details.LodImport.Browse": {
+      "source": "..."
+    },
+    "MeshEditor.Details.LodImport.BrowseToolTip": {
+      "source": "Choose a source import file"
+    },
+    "MeshEditor.Details.LodImport.Buttons": {
+      "source": "Reimport LOD"
+    },
+    "MeshEditor.Details.LodImport.Import": {
+      "source": "Import LOD Level {Lod}"
+    },
+    "MeshEditor.Details.LodImport.Name": {
+      "source": "LOD Import"
+    },
+    "MeshEditor.Details.LodImport.NoSourceFile": {
+      "source": "No source file available for reimport"
+    },
+    "MeshEditor.Details.LodImport.Reimport": {
+      "source": "Reimport LOD Level {Lod}"
+    },
+    "MeshEditor.Details.LodImport.ReimportButton": {
+      "source": "Reimport"
+    },
+    "MeshEditor.Details.LodImport.ReimportNewButton": {
+      "source": "Reimport (New File)"
+    },
+    "MeshEditor.Details.LodImport.ReimportNewToolTip": {
+      "source": "Choose a new file to reimport over LOD {Lod}"
+    },
+    "MeshEditor.Details.LodImport.ReimportToolTip": {
+      "source": "Re-import LOD {Lod} using the current source file ({File})"
+    },
+    "MeshEditor.Details.LodImport.SkeletalBase": {
+      "source": "Base LOD"
+    },
+    "MeshEditor.Details.LodImport.SourceFile": {
+      "source": "Source Import Filename"
+    },
+    "MeshEditor.Details.LodImport.StaticBase": {
+      "source": "LOD 0"
     },
     "MeshEditor.Details.LodPicker.Auto": {
       "source": "Auto (LOD 0)"
@@ -278,8 +332,59 @@
     "MeshEditor.Details.Sections.TooMany": {
       "source": "Too many sections to show ({Count})"
     },
+    "MeshEditor.LodImport.BoneParent": {
+      "source": "the parent of the bone ''{Bone}'' is ''{Found}'' in the file but ''{Expected}'' in the mesh"
+    },
+    "MeshEditor.LodImport.ChooseFile": {
+      "source": "Choose a file to import a custom LOD for LOD{Lod}"
+    },
+    "MeshEditor.LodImport.Failed": {
+      "source": "Failed to import LOD{Lod}: {Reason}."
+    },
+    "MeshEditor.LodImport.FailedTitle": {
+      "source": "LOD Import"
+    },
+    "MeshEditor.LodImport.FileFilter": {
+      "source": "All model files"
+    },
+    "MeshEditor.LodImport.LodsChanged": {
+      "source": "the LODs of the mesh changed while choosing the file"
+    },
+    "MeshEditor.LodImport.MissingBone": {
+      "source": "the mesh has no bone named ''{Bone}''"
+    },
+    "MeshEditor.LodImport.NoBones": {
+      "source": "the file has no bones"
+    },
+    "MeshEditor.LodImport.NoMesh": {
+      "source": "the file has no triangles"
+    },
+    "MeshEditor.LodImport.NoName": {
+      "source": "None"
+    },
+    "MeshEditor.LodImport.RecordFailed": {
+      "source": "Failed to set the source file of LOD{Lod}: {Reason}."
+    },
+    "MeshEditor.LodImport.RecordFile": {
+      "source": "Source import file picker..."
+    },
+    "MeshEditor.LodImport.RootBone": {
+      "source": "the root bone is ''{Bone}'' in the file but ''{Expected}'' in the mesh"
+    },
+    "MeshEditor.LodImport.SocketBone": {
+      "source": "the file has no bone ''{Bone}'', which the socket ''{Socket}'' uses"
+    },
+    "MeshEditor.LodImport.Succeeded": {
+      "source": "Mesh for LOD {Lod} imported successfully!"
+    },
+    "MeshEditor.ToolBar.ReimportOptions": {
+      "source": "Reimport Options"
+    },
     "MeshEditor.Viewport.Hint": {
       "source": "The preview viewport will appear here."
+    },
+    "SkeletalMeshEditor.Commands.Category": {
+      "source": "Skeletal Mesh Editor"
     },
     "SkeletalMeshEditor.Name": {
       "source": "SkeletalMeshEditor"
@@ -289,6 +394,9 @@
     },
     "SkeletalMeshEditor.Tab.Viewport": {
       "source": "Viewport 1"
+    },
+    "StaticMeshEditor.Commands.Category": {
+      "source": "StaticMesh Editor"
     },
     "StaticMeshEditor.Name": {
       "source": "StaticMesh Editor"

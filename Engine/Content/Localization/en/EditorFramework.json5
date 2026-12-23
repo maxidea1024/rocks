@@ -173,6 +173,27 @@
     "AssetWindow.Error.Title": {
       "source": "Asset"
     },
+    "AssetWindow.Reimport.Failed": {
+      "source": "''{Name}'' could not be reimported: {Reason}."
+    },
+    "AssetWindow.Reimport.FailedTitle": {
+      "source": "Reimport"
+    },
+    "AssetWindow.Reimport.MissingTitle": {
+      "source": "Reimport ''{Name}'': ''{File}'' was not found"
+    },
+    "AssetWindow.Reimport.Succeeded": {
+      "source": "Successfully Reimported: {Name} ({Type})"
+    },
+    "AssetWindow.Reimport.SucceededFrom": {
+      "source": "Successfully Reimported: {Name} ({Type}) from file ({File})"
+    },
+    "AssetWindow.Reimport.SucceededMultiple": {
+      "source": "Successfully Reimported: {Name} ({Type}) from file ({File}) and {Count} more"
+    },
+    "AssetWindow.Reimport.Title": {
+      "source": "Reimport ''{Name}''"
+    },
     "ElementTree.Column.DesiredSize": {
       "source": "Desired Size"
     },
@@ -217,6 +238,39 @@
     },
     "ElementTree.UntitledWindow": {
       "source": "(untitled window)"
+    },
+    "Import.Failure.EditOpen": {
+      "source": "another edit is still in progress"
+    },
+    "Import.Failure.Failed": {
+      "source": "{Error}"
+    },
+    "Import.Failure.FailedDiagnostic": {
+      "source": "{Error}: {Diagnostic}"
+    },
+    "Import.Failure.Locked": {
+      "source": "another process has locked the project"
+    },
+    "Import.FileDialog.AllFiles": {
+      "source": "All Import Files"
+    },
+    "Import.Progress.ImportFile": {
+      "source": "Importing \"{File}\"..."
+    },
+    "Import.Progress.ImportTitle": {
+      "source": "Importing"
+    },
+    "Import.Progress.ReimportFile": {
+      "source": "Reimporting \"{Name}\"..."
+    },
+    "Import.Progress.ReimportTitle": {
+      "source": "Reimporting..."
+    },
+    "Import.Succeeded.Warnings": {
+      "source": "{Count, plural, one {# warning. See the log.} other {# warnings. See the log.}}",
+      "args": {
+        "Count": "number"
+      }
     },
     "Levels.Dialog.NewLevelTitle": {
       "source": "New Level"

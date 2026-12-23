@@ -275,12 +275,6 @@
     "AssetBrowser.Import": {
       "source": "Import"
     },
-    "AssetBrowser.Import.ProgressFile": {
-      "source": "Importing \"{File}\"..."
-    },
-    "AssetBrowser.Import.ProgressTitle": {
-      "source": "Importing"
-    },
     "AssetBrowser.Import.ToolTip": {
       "source": "Import files into the current folder"
     },
@@ -314,17 +308,8 @@
     "AssetBrowser.ImportConflict.Title": {
       "source": "Asset Already Exists"
     },
-    "AssetBrowser.ImportDialog.AllFiles": {
-      "source": "All Import Files"
-    },
     "AssetBrowser.ImportDialog.Title": {
       "source": "Import to ''{Folder}''"
-    },
-    "AssetBrowser.ImportFailures.Failed": {
-      "source": "{Error}"
-    },
-    "AssetBrowser.ImportFailures.FailedDiagnostic": {
-      "source": "{Error}: {Diagnostic}"
     },
     "AssetBrowser.ImportFailures.Import": {
       "source": "{Count, plural, one {# file could not be imported:} other {# files could not be imported:}}",
@@ -343,9 +328,6 @@
     },
     "AssetBrowser.ImportFailures.Line": {
       "source": "{File}: {Reason}"
-    },
-    "AssetBrowser.ImportFailures.Locked": {
-      "source": "another process has locked the project"
     },
     "AssetBrowser.ImportFailures.NoImporter": {
       "source": "no importer accepts this file type"
@@ -469,12 +451,6 @@
     },
     "AssetBrowser.Redo.One": {
       "source": "Redo {Operation} ''{Name}''"
-    },
-    "AssetBrowser.Reimport.ProgressFile": {
-      "source": "Reimporting \"{Name}\"..."
-    },
-    "AssetBrowser.Reimport.ProgressTitle": {
-      "source": "Reimporting..."
     },
     "AssetBrowser.ReimportDialog.Title": {
       "source": "Reimport ''{Name}''"
