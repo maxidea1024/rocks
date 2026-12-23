@@ -450,6 +450,9 @@ TEST(Renderer_TerrainEditorBatches) {
     }
 
     REQUIRE(bench.Add(adds));
+    // 행 5의 텍스처가 아직 없다.
+    bench.materials.context.texture = render::RenderResourceState::Pending;
+    bench.materials.table.SetContext(&bench.materials.context.context);
     REQUIRE(bench.Pick(5).outcome == TerrainMaterialOutcome::Wait);
     Array<float> block(bench.allocator);
     REQUIRE(block.TryResize(bench.table.LodCellCount()));
