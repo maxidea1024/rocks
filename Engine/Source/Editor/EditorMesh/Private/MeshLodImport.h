@@ -108,7 +108,7 @@ public:
     // 파일이 없는 LOD는 하나씩 묻고, 취소한 LOD만 건너뛴다. 실행 취소 기록은 LOD마다 하나, 성공
     // 알림과 실패 창은 끝에 하나씩이다. 대상이 없으면 아무 일도 없다. 오류: Release 뒤 NotReady,
     // 앞 임포트가 안 끝남 Busy, 그 밖에 CanImport가 거짓 InvalidArgument, 메시 읽기의 오류, 할당
-    // 실패.
+    // 실패. NotReady가 아니면 창으로도 알린다(기본 메시만 바뀐 채 끝났음을 사용자가 알게).
     Result<void> ImportCustomLods() noexcept;
 
     // LOD lod의 기록만 path(절대 OS 경로)로 바꾼다. 다시 읽지 않는다. 비면 기록을 지운다. 실행
@@ -153,8 +153,14 @@ private:
     bool CanWrite() const noexcept;
     // LOD lod가 따로 넣은 원본 LOD인지다.
     Result<bool> IsCustomLod(uint32 lod) const noexcept;
+    // ImportCustomLods의 앞검사와 batch_ 채우기다(오류는 같다).
+    Result<void> StartBatch() noexcept;
     // 다음 대상부터 이어 간다. 파일을 물으면 돌아오고, 답이 오면 다시 부른다.
     void ContinueBatch() noexcept;
+    // LOD 수가 바뀌었거나 쓸 수 없게 되었으면 까닭을 한 번 적고 남은 LOD를 그만둔다(남은 번호가
+    // 다른 LOD를 가리킬 수 있다).
+    void CheckBatch() noexcept;
+    void StopBatch() noexcept;
     void FinishBatch() noexcept;
     // 시작할 수 있는지 보고 못 하는 까닭을 준다(Import·BrowseSourceFile의 오류).
     Result<void> CheckStart(uint32 lod, uint32 lodLimit) const noexcept;

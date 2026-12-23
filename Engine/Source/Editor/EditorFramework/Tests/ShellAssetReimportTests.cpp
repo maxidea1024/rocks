@@ -7,6 +7,7 @@
 
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
@@ -414,6 +415,41 @@ TEST(ShellAssetReimport_Done) {
     reimport->Release();
     REQUIRE(bench.Pick("Rock.trock"));
     CHECK(succeeded == 3 && failed == 4);
+}
+
+// 끝 알림 안에서 놓거나 부수어도 된다(바로 끝나는 것과 파일을 물은 뒤 모두).
+TEST(ShellAssetReimport_DoneReleases) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ReimportBench bench(env, "shell-reimport-free-project", "shell-reimport-free-engine");
+    REQUIRE(bench.ready);
+    REQUIRE(bench.scene.PutSource("Rock.trock", "value=5\noutputs=extra\n"));
+    int calls = 0;
+    for (const AssetReimportMode mode : {AssetReimportMode::Recorded, AssetReimportMode::NewFile}) {
+        for (const bool destroy : {false, true}) {
+            auto made = bench.MakeReimport(bench.rock);
+            REQUIRE(made);
+            UniquePtr<ShellAssetReimport> reimport = Move(made.Value());
+            reimport->SetElement(SharedPtr<ui::Element>(bench.root));
+            reimport->SetPresenter(bench.script.Presenter());
+            REQUIRE(reimport->Request(mode, ShellAssetReimport::DoneCallback::CreateLambda(
+                                                [&reimport, &calls, destroy](bool done) noexcept {
+                                                    calls += done ? 1 : 0;
+                                                    if (destroy) {
+                                                        reimport.Reset();
+                                                    } else {
+                                                        reimport->Release();
+                                                    }
+                                                })));
+            if (mode == AssetReimportMode::NewFile) {
+                REQUIRE(bench.Pick("Rock.trock"));
+            }
+
+            CHECK(destroy ? !reimport : !reimport->CanReimport());
+        }
+    }
+
+    CHECK(calls == 4 && bench.errors.count == 0 && bench.Value() == 5);
 }
 
 TEST(ShellAssetReimport_Release) {

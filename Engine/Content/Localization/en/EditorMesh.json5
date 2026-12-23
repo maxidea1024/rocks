@@ -11,6 +11,15 @@
     "AssetKind.StaticMesh": {
       "source": "Static Mesh"
     },
+    "MeshEditor.Commands.ReimportLods": {
+      "source": "Reimport Mesh + LODs"
+    },
+    "MeshEditor.Commands.ReimportLodsNewFile": {
+      "source": "Reimport Mesh + LODs With New File"
+    },
+    "MeshEditor.Commands.ReimportLodsToolTip": {
+      "source": "Reimport the base mesh and all the custom LODs."
+    },
     "MeshEditor.Commands.ReimportMesh": {
       "source": "Reimport Mesh"
     },
@@ -350,6 +359,12 @@
     "MeshEditor.LodImport.LodsChanged": {
       "source": "the LODs of the mesh changed while choosing the file"
     },
+    "MeshEditor.LodImport.ManyFailed": {
+      "source": "Failed to reimport the custom LODs: {Reason}."
+    },
+    "MeshEditor.LodImport.ManySucceeded": {
+      "source": "Meshes for {Count} LODs imported successfully!"
+    },
     "MeshEditor.LodImport.MissingBone": {
       "source": "the mesh has no bone named ''{Bone}''"
     },
@@ -386,6 +401,9 @@
     "SkeletalMeshEditor.Commands.Category": {
       "source": "Skeletal Mesh Editor"
     },
+    "SkeletalMeshEditor.Commands.ReimportLodsNewFileToolTip": {
+      "source": "Reimport the base mesh using a new source file and all the custom LODs (No new source file for LODs)."
+    },
     "SkeletalMeshEditor.Name": {
       "source": "SkeletalMeshEditor"
     },
@@ -397,6 +415,9 @@
     },
     "StaticMeshEditor.Commands.Category": {
       "source": "StaticMesh Editor"
+    },
+    "StaticMeshEditor.Commands.ReimportLodsNewFileToolTip": {
+      "source": "Reimport the base mesh using a new source file and all the custom LODs (No new source file for the custom LODs)."
     },
     "StaticMeshEditor.Name": {
       "source": "StaticMesh Editor"

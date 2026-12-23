@@ -120,7 +120,9 @@ void RequestReimport(const WeakPtr<MeshEditorWindow>& weak, AssetReimportMode mo
     AssetWindowReimport::DoneCallback done;
     if (withLods) {
         done = AssetWindowReimport::DoneCallback::CreateLambda([weak](bool reimported) noexcept {
-            MeshLodImport* lods = reimported ? LodImportOf(weak) : nullptr;
+            // 임포트가 끝날 때까지 창을 쥔다.
+            const SharedPtr<MeshEditorWindow> window = weak.Lock();
+            MeshLodImport* lods = reimported && window ? window->LodImport() : nullptr;
             auto started = lods != nullptr ? lods->ImportCustomLods() : Result<void>::Success();
             if (!started) {
                 Log::Warning(LogEditorMesh, "The custom LODs could not be reimported ({Error})",

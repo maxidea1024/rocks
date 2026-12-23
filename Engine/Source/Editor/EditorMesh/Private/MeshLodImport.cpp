@@ -56,6 +56,8 @@ constexpr TextLiteral SucceededText =
 constexpr TextLiteral ManySucceededText =
     Loc("MeshEditor.LodImport.ManySucceeded", "Meshes for {Count} LODs imported successfully!");
 constexpr TextLiteral FailedTitleText = Loc("MeshEditor.LodImport.FailedTitle", "LOD Import");
+constexpr TextLiteral ManyFailedText =
+    Loc("MeshEditor.LodImport.ManyFailed", "Failed to reimport the custom LODs: {Reason}.");
 constexpr TextLiteral RecordFailedText = Loc(
     "MeshEditor.LodImport.RecordFailed", "Failed to set the source file of LOD{Lod}: {Reason}.");
 constexpr TextLiteral FailedText =
@@ -424,6 +426,7 @@ void MeshLodImport::UsePicked(const Result<bool>& chosen, Span<const String> fil
         const ErrorCode error = count ? ErrorCode::InvalidArgument : count.Error();
         Log::Warning(LogEditorMesh, "LOD {Lod} can no longer be changed ({Error})", lod,
                      ErrorCodeName(error));
+        StopBatch();
         ShowQuestionFailure(lod, ImportFailureReasonText(error, AssetDiagnosticCode::None));
         return;
     }
@@ -434,8 +437,7 @@ void MeshLodImport::UsePicked(const Result<bool>& chosen, Span<const String> fil
                      "changed while it was being chosen",
                      lod);
         ShowQuestionFailure(lod, Text(LodsChangedText));
-        // 남은 번호도 다른 LOD를 가리킬 수 있다.
-        batch_.next = batch_.count;
+        StopBatch();
         return;
     }
 
@@ -520,6 +522,24 @@ Result<bool> MeshLodImport::IsCustomLod(uint32 lod) const noexcept {
 }
 
 Result<void> MeshLodImport::ImportCustomLods() noexcept {
+    auto started = StartBatch();
+    if (started) {
+        ContinueBatch();
+        return started;
+    }
+
+    // 기본 메시는 이미 바뀐 뒤라, LOD가 옛 것으로 남았음을 창으로 알린다.
+    if (started.Error() != ErrorCode::NotReady && window_ != nullptr) {
+        window_->ShowError(
+            Text(FailedTitleText),
+            ManyFailedText.Format(
+                {{"Reason", ImportFailureReasonText(started.Error(), AssetDiagnosticCode::None)}}));
+    }
+
+    return started;
+}
+
+Result<void> MeshLodImport::StartBatch() noexcept {
     if (!target_.IsSet()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -544,11 +564,44 @@ Result<void> MeshLodImport::ImportCustomLods() noexcept {
     batch_ = Batch{};
     batch_.active = true;
     batch_.count = count.Value();
-    ContinueBatch();
     return Result<void>::Success();
 }
 
+void MeshLodImport::StopBatch() noexcept {
+    batch_.next = batch_.count;
+}
+
+void MeshLodImport::CheckBatch() noexcept {
+    if (batch_.next >= batch_.count) {
+        return;
+    }
+
+    auto count = LodCount();
+    if (count && count.Value() == batch_.count && CanWrite()) {
+        return;
+    }
+
+    const uint32 lod = batch_.next;
+    if (count && count.Value() != batch_.count) {
+        Log::Warning(LogEditorMesh,
+                     "The remaining custom LODs from LOD {Lod} were not reimported because the "
+                     "LODs of the mesh changed",
+                     lod);
+        ShowFailure(lod, Text(LodsChangedText));
+    } else {
+        const ErrorCode error = count ? ErrorCode::InvalidArgument : count.Error();
+        Log::Warning(LogEditorMesh,
+                     "The remaining custom LODs from LOD {Lod} can no longer be changed ({Error})",
+                     lod, ErrorCodeName(error));
+        ShowFailure(lod, ImportFailureReasonText(error, AssetDiagnosticCode::None));
+    }
+
+    StopBatch();
+}
+
 void MeshLodImport::ContinueBatch() noexcept {
+    // 파일을 묻는 동안(취소했어도) LOD가 바뀌거나 쓸 수 없게 되었을 수 있다.
+    CheckBatch();
     while (batch_.next < batch_.count) {
         const uint32 lod = batch_.next++;
         String recorded(allocator_);

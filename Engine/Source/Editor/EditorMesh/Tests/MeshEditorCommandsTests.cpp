@@ -8,6 +8,7 @@
 
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <EditorFramework/Shell/AssetEditorWindow.h>
 #include <EditorFramework/Shell/AssetWindowReimport.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/MeshEditorIds.h>
@@ -40,15 +41,45 @@ public:
     Result<void> Request(AssetReimportMode mode, DoneCallback&& done = {}) noexcept override {
         ++(mode == AssetReimportMode::Recorded ? recorded : newFile);
         waitsForDone = done.IsBound();
-        (void)done.ExecuteIfBound(true);
+        if (holdDone) {
+            held = Move(done);
+        } else {
+            (void)done.ExecuteIfBound(result);
+        }
+
         return Result<void>::Success();
     }
 
     bool enabled = true;
+    // 끝 알림에 줄 결과다.
+    bool result = true;
+    // 참이면 알림을 바로 부르지 않고 held에 둔다(파일을 묻는 동안).
+    bool holdDone = false;
+    DoneCallback held;
     int recorded = 0;
     int newFile = 0;
     // 마지막 요청이 끝 알림을 주었는지다.
     bool waitsForDone = false;
+};
+
+// 오류 창을 세는 창이다.
+class CountingWindow final : public editor::AssetEditorWindow {
+public:
+    AssetId Asset() const noexcept override {
+        return {};
+    }
+
+    void RequestClose() noexcept override {
+    }
+
+    void ShowError(const Text&, const Text&) noexcept override {
+        ++errors;
+    }
+
+    void Notify(ui::NotificationInfo&&, bool) noexcept override {
+    }
+
+    uint32 errors = 0;
 };
 
 // 세부 내용 대신 빈 요소를 주는 세부 공장이다.
@@ -73,7 +104,8 @@ editor::AssetDetailsExtension EmptyDetails(Allocator& allocator) noexcept {
 struct CommandBench {
     // readers를 주면 LOD도 임포트할 수 있다.
     CommandBench(Scene& scene, MeshEditorKind kind, editor::AssetWindowReimport* reimport,
-                 const MeshFileReaderRegistry* readers = nullptr) noexcept
+                 const MeshFileReaderRegistry* readers = nullptr,
+                 editor::AssetEditorWindow* host = nullptr) noexcept
         : extensions(scene.allocator), bindings(scene.allocator) {
         auto details = extensions.RegisterAssetDetails(EmptyDetails(scene.allocator));
         auto madeSet = SharedPtr<ui::CommandSet>::TryMake(scene.allocator, scene.allocator);
@@ -94,6 +126,7 @@ struct CommandBench {
         args.details.assets = &scene.assets.session;
         args.bindings = &bindings;
         args.reimport = reimport;
+        args.window = host;
         if (!madeWindow.Value()->Build(
                 {.kind = kind, .editor = &args, .extensions = &extensions, .readers = readers})) {
             return;
@@ -204,6 +237,42 @@ TEST(MeshEditorCommands_ReimportLods) {
         CHECK(unread.list->IsEnabled(row.reimport) && !unread.list->IsEnabled(row.lods) &&
               !unread.list->IsEnabled(row.lodsNewFile));
     }
+}
+
+// 기본 메시가 끝나면 LOD로 이어 간다: 참이면 따로 넣은 LOD의 파일을 물으려 하고(이 창은 화면에 없어
+// 묻지 못한 까닭이 오류 창 하나로 온다), 거짓이거나 그사이 내용을 놓았으면 아무 일도 없다.
+TEST(MeshEditorCommands_ReimportLodsContinues) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    MeshFileReaderRegistry readers(scene.allocator);
+    constexpr StringView extensions[] = {"tlod"};
+    REQUIRE(readers.Add(
+        {.name = "Lod",
+         .extensions = extensions,
+         .read = [](Span<const AssetImportSource>, mesh_import::InterchangeMesh&) noexcept {
+             return Result<void>::Failure(ErrorCode::Unsupported);
+         }}));
+    const StringView fields[] = {"sourceLods"};
+    REQUIRE(scene.EditBox(fields, [&](StaticMesh& mesh) noexcept {
+        StaticMeshSourceLod lod(scene.allocator);
+        lod.hasSource = true;
+        CHECK(mesh.sourceLods.TryPushBack(Move(lod)));
+    }));
+
+    CountingReimport reimport;
+    CountingWindow host;
+    CommandBench bench(scene, MeshEditorKind::Static, &reimport, &readers, &host);
+    REQUIRE(bench.list);
+    reimport.result = false;
+    CHECK(bench.list->Execute(editor::StaticMeshReimportLodsCommand) && host.errors == 0u);
+    reimport.result = true;
+    CHECK(bench.list->Execute(editor::StaticMeshReimportCommand) && host.errors == 0u);
+    CHECK(bench.list->Execute(editor::StaticMeshReimportLodsCommand) && host.errors == 1u);
+
+    reimport.holdDone = true;
+    CHECK(bench.list->Execute(editor::StaticMeshReimportLodsNewFileCommand) && host.errors == 1u);
+    bench.window->Release();
+    CHECK(reimport.held.ExecuteIfBound(true) && host.errors == 1u);
 }
 
 } // namespace mesh_editor_commands_tests_file

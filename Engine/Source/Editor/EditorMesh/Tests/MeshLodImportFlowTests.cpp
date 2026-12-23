@@ -624,25 +624,75 @@ TEST(MeshLodImportFlow_CustomLodsAskAndFail) {
     shown = flow.script.shown;
     REQUIRE(flow.import->ImportCustomLods());
     auto second = flow.import->ImportCustomLods();
-    CHECK(!second && second.Error() == ErrorCode::Busy);
-    REQUIRE(scene.EditBox(LodFields, [&](StaticMesh& mesh) noexcept {
-        CHECK(mesh.sourceLods.TryPushBack(StaticMeshSourceLod(scene.allocator)));
-    }));
-    REQUIRE(flow.Pick("Other.trock"));
+    CHECK(!second && second.Error() == ErrorCode::Busy && flow.window.errors == 3u &&
+          flow.window.message.View() == "Failed to reimport the custom LODs: Busy.");
+    const auto addLod = [&]() noexcept {
+        return scene.EditBox(LodFields, [&](StaticMesh& mesh) noexcept {
+            CHECK(mesh.sourceLods.TryPushBack(StaticMeshSourceLod(scene.allocator)));
+        });
+    };
+    REQUIRE(addLod() && flow.Pick("Other.trock"));
     flow.modal->RunAll();
-    CHECK(flow.script.shown == shown + 1 && flow.modal->Count() == 0 && flow.window.errors == 3u &&
+    CHECK(flow.script.shown == shown + 1 && flow.modal->Count() == 0 && flow.window.errors == 4u &&
           flow.import->CanImport());
     CHECK(flow.window.message.View() ==
           "Failed to import LOD2: the LODs of the mesh changed while choosing the file.");
+
+    // 취소했어도 마찬가지로 멈춘다(다음 LOD부터 하지 않은 까닭을 적는다).
+    shown = flow.script.shown;
+    REQUIRE(flow.import->ImportCustomLods() && addLod() && flow.Pick(""));
+    flow.modal->RunAll();
+    CHECK(flow.script.shown == shown + 1 && flow.modal->Count() == 0 && flow.window.errors == 5u &&
+          flow.window.message.View() ==
+              "Failed to import LOD3: the LODs of the mesh changed while choosing the file.");
+
+    // 쓸 수 없게 되면 한 번만 알리고 더 묻지 않는다.
+    shown = flow.script.shown;
+    REQUIRE(flow.import->ImportCustomLods() && flow.Pick("Other.trock"));
+    scene.boxDoc->SetReadOnly(true);
+    flow.modal->RunAll();
+    CHECK(flow.script.shown == shown + 1 && flow.modal->Count() == 0 && flow.window.errors == 6u &&
+          flow.window.message.View() == "Failed to import LOD2: InvalidArgument.");
+    CHECK(flow.ImportAll() == ErrorCode::InvalidArgument && flow.window.errors == 7u);
+    scene.boxDoc->SetReadOnly(false);
 
     // 묻는 동안 창 내용을 놓으면 끝이다.
     notices = flow.window.notices;
     REQUIRE(flow.import->ImportCustomLods());
     flow.import->Release();
     flow.modal->RunAll();
-    CHECK(flow.modal->Count() == 0 && flow.window.notices == notices && flow.window.errors == 3u);
+    CHECK(flow.modal->Count() == 0 && flow.window.notices == notices && flow.window.errors == 7u);
     auto released = flow.import->ImportCustomLods();
     CHECK(!released && released.Error() == ErrorCode::NotReady);
+}
+
+// 스킨 메시: 따로 넣은 LOD만 다시 가져온다. 기본 메시와 함께 온 LOD와 다른 LOD를 줄여 만드는 LOD는
+// 원본이 있어도 건너뛴다.
+TEST(MeshLodImportFlow_SkeletalCustomLods) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Flow flow(scene, MeshEditorKind::Skeletal);
+    REQUIRE(flow.ready && flow.Put(RockFile, "rock") && flow.Pick(RockFile));
+    // 장면의 LOD 1·2는 기본 메시와 함께 온 것으로 두고 셋을 더한다.
+    REQUIRE(scene.EditBody(LodFields, [](SkeletalMesh& mesh) noexcept {
+        mesh.sourceLods[1].importedWithBase = true;
+        mesh.sourceLods[2].importedWithBase = true;
+    }));
+    REQUIRE(flow.Import(3) == ErrorCode::None && flow.Import(4) == ErrorCode::None &&
+            flow.Import(5) == ErrorCode::None && flow.Lods() == 6u);
+    REQUIRE(scene.EditBody(LodFields, [](SkeletalMesh& mesh) noexcept {
+        mesh.sourceLods[4].reduction.percentTriangles = 0.5f;
+        mesh.sourceLods[4].reduction.baseLod = 0;
+        mesh.sourceLods[5].importedWithBase = true;
+    }));
+    const int shown = flow.script.shown;
+    const uint32 notices = flow.window.notices;
+    const usize undos = flow.History().UndoCount();
+    CHECK(flow.ImportAll() == ErrorCode::None);
+    CHECK(flow.script.shown == shown && flow.History().UndoCount() == undos + 1 &&
+          flow.History().NextUndoTitle() == StringView("Import LOD 3"));
+    CHECK(flow.window.errors == 0u && flow.window.notices == notices + 1 &&
+          flow.window.notice.View() == "Mesh for LOD 3 imported successfully!");
 }
 
 // 시작할 수 없는 것: LOD 0, 끝을 넘는 번호, 읽는 형식이 없음, 읽기 전용 문서, 열린 편집.
