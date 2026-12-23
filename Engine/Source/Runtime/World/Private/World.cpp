@@ -780,6 +780,21 @@ bool World::IsPendingDestroy(ObjectHandle object) const noexcept {
     return IsPendingDestroyRecord(object);
 }
 
+bool World::IsDestroyRequested(ObjectHandle object) const noexcept {
+    if (IsPendingDestroy(object)) {
+        return true;
+    }
+
+    constexpr uint8 destroyBit = ChangeQueuedBit(DeferredChangeKind::Destroy);
+    if (const ActorRecord* record = FindActorRecord(object)) {
+        return (record->changeQueued & destroyBit) != 0;
+    }
+
+    const ComponentRecord* entry = componentRecords_.Find(object.slot);
+    return entry != nullptr && entry->component == object &&
+           (entry->changeQueued & destroyBit) != 0;
+}
+
 bool World::IsPendingDestroyRecord(ObjectHandle object) const noexcept {
     if (const ActorRecord* record = FindActorRecord(object)) {
         return record->state == ActorState::PendingDestroy;

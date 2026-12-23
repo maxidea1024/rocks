@@ -61,6 +61,14 @@ void ActorExtensionSubsystem::OnWorldClosing(GameInstance&, World& world) noexce
     state_->CloseWorld(world);
 }
 
+void ActorExtensionSubsystem::OnInstanceTick(GameInstance&) noexcept {
+    state_->Settle();
+}
+
+bool ActorExtensionSubsystem::IsAttachedTo(const World& world) const noexcept {
+    return state_->IsAttachedTo(world);
+}
+
 Result<void> ActorExtensionSubsystem::AddReceiver(World& world, ObjectHandle actor) noexcept {
     return state_->AddReceiver(world, actor);
 }
@@ -113,16 +121,26 @@ Result<void> ActorExtensionSubsystem::Describe(StringBuilderBase& text) const no
 
 // --- Actor 쪽 도우미 ---
 
+namespace {
+
+// actor의 World가 확장을 받는 게임 World면 그 관리자다. 아니면(미리보기 등) null이다.
+ActorExtensionSubsystem* FindExtensions(World& world) noexcept {
+    auto* extensions = GetGameInstanceSubsystem<ActorExtensionSubsystem>(world);
+    return extensions != nullptr && extensions->IsAttachedTo(world) ? extensions : nullptr;
+}
+
+} // namespace
+
 Result<void> AddExtensionReceiver(Actor& actor) noexcept {
     World& world = actor.GetWorld();
-    auto* extensions = GetGameInstanceSubsystem<ActorExtensionSubsystem>(world);
+    auto* extensions = FindExtensions(world);
     return extensions != nullptr ? extensions->AddReceiver(world, actor.Handle())
                                  : Result<void>::Success();
 }
 
 Result<void> RemoveExtensionReceiver(Actor& actor) noexcept {
     World& world = actor.GetWorld();
-    auto* extensions = GetGameInstanceSubsystem<ActorExtensionSubsystem>(world);
+    auto* extensions = FindExtensions(world);
     return extensions != nullptr ? extensions->RemoveReceiver(world, actor.Handle())
                                  : Result<void>::Success();
 }

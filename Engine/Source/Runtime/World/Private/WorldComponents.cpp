@@ -25,7 +25,8 @@ struct RuleCandidate {
     TypeLease type;
     ComponentTypeRules rules;
     bool editorOnly = false;
-    bool pendingDestroy = false;
+    // 파괴를 요청했다(스크립트 진입 안에서 미뤄진 것 포함). 없는 것으로 본다.
+    bool leaving = false;
 };
 
 bool HasTypeRules(const ComponentTypeRules& rules) noexcept {
@@ -33,12 +34,13 @@ bool HasTypeRules(const ComponentTypeRules& rules) noexcept {
 }
 
 Result<RuleCandidate> ReadRuleCandidate(World& world, ObjectHandle component) noexcept {
-    return world.With<Component>(component, [](Component& value) noexcept {
+    const bool leaving = world.IsDestroyRequested(component);
+    return world.With<Component>(component, [leaving](Component& value) noexcept {
         RuleCandidate candidate;
         candidate.type = value.GetType();
         candidate.rules = value.TypeRules();
         candidate.editorOnly = HasFlag(candidate.type.Schema().flags, TypeFlags::EditorOnly);
-        candidate.pendingDestroy = value.GetState() == ComponentState::PendingDestroy;
+        candidate.leaving = leaving;
         return candidate;
     });
 }
@@ -1426,7 +1428,7 @@ Result<void> World::CheckComponentRules(ObjectHandle actor, ObjectHandle compone
             return Result<void>::Failure(other.Error());
         }
 
-        if (other.Value().pendingDestroy) {
+        if (other.Value().leaving) {
             continue;
         }
 
@@ -1466,7 +1468,7 @@ Result<void> World::CheckActorComponentRules(ObjectHandle actor) noexcept {
             return counted;
         }
 
-        if (HasTypeRules(read.Value().rules) &&
+        if (!read.Value().leaving && HasTypeRules(read.Value().rules) &&
             !ruled.TryPushBack(static_cast<uint32>(candidates.Size()))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
@@ -1485,7 +1487,7 @@ Result<void> World::CheckActorComponentRules(ObjectHandle actor) noexcept {
         }
 
         for (usize other = 0; other < candidates.Size(); ++other) {
-            if (other == index || candidates[other].pendingDestroy) {
+            if (other == index || candidates[other].leaving) {
                 continue;
             }
 

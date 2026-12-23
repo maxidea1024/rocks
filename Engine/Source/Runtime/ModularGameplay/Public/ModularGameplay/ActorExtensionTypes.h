@@ -33,6 +33,9 @@ constexpr bool HasFlag(ComponentRequestFlags flags, ComponentRequestFlags flag) 
 
 // 확장 event를 받는 함수다(UE FExtensionHandlerDelegate). 함수 하나가 모든 event를 받고 태그로
 // 가른다. World와 actor는 그 호출 동안 유효하다. 안에서 요청·처리기·수신 Actor를 바꿔도 된다.
+// 스크립트 타입을 다시 읽으면(개발 중) Actor가 새 객체가 되고 event는 다시 오지 않는다. actor를
+// 보관하는 처리기는 World::AddRegenerationHandleListener로 옮긴다. 새 객체를 만들지 못한 Actor의
+// 수신 끝은 이미 사라진 handle로 온다.
 using ExtensionHandler = Function<void(World& world, ObjectHandle actor, tags::TagId event)>;
 
 // 처리기가 처리기를 부르는 깊이 상한이다. 넘으면 그 갈래의 event를 모두 멈춘다.

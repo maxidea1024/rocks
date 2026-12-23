@@ -1,5 +1,6 @@
 #include "ActorExtensionTestSupport.h"
 
+#include <Core/Text/StringBuilder.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <ModularGameplay/ActorExtensionReceiver.h>
 #include <ModularGameplay/ActorExtensionTags.h>
@@ -34,7 +35,7 @@ Result<void> RegisterExtensionTypes(TypeRegistry& types) noexcept {
         &RegisterExtensionType<CartActor>,   &RegisterExtensionType<RockActor>,
         &RegisterExtensionType<BasePart>,    &RegisterExtensionType<Part>,
         &RegisterExtensionType<SpecialPart>, &RegisterExtensionType<ExtraPart>,
-        &RegisterExtensionType<ScenePart>,
+        &RegisterExtensionType<ScenePart>,   &RegisterExtensionType<SinglePart>,
     };
     for (const Register registerType : all) {
         if (auto registered = registerType(types); !registered) {
@@ -112,6 +113,19 @@ bool ExtensionLogs::Took(uint32 errors, uint32 warnings) noexcept {
     return matched;
 }
 
+Result<void*> FailingAllocator::Allocate(usize bytes, usize alignment, uint32 tag) noexcept {
+    if (remaining != 0 && --remaining == 0) {
+        failed = true;
+        return Result<void*>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return inner.Allocate(bytes, alignment, tag);
+}
+
+Result<void> FailingAllocator::Deallocate(void* address) noexcept {
+    return inner.Deallocate(address);
+}
+
 void EventTrace::Add(char handler, tags::TagId event) noexcept {
     const char kind = event == ExtensionReceiverAdded.Id()     ? 'A'
                       : event == ExtensionReceiverRemoved.Id() ? 'R'
@@ -180,9 +194,10 @@ Result<void> ExtensionGame::Start() noexcept {
     return engine->RunFrame();
 }
 
-Result<void> ExtensionGame::OpenAnotherWorld() noexcept {
+Result<void> ExtensionGame::OpenAnotherWorld(WorldKind kind) noexcept {
     MapDesc map;
     map.name = "Forest";
+    map.kind = kind;
     return client->WithInstance(
         [&map](GameInstance& instance) noexcept { return instance.OpenWorld(map); });
 }
@@ -212,12 +227,23 @@ uint32 ExtensionGame::CountType(ObjectHandle actor, TypeId type) noexcept {
     ObjectAccessScope scope(world.Access());
     uint32 found = 0;
     for (uint32 index = 0; index < count.Value() && index < MaxComponents; ++index) {
-        auto state = world.GetComponentState(components[index]);
         auto lease = world.Objects().AcquireType(world.Access(), components[index]);
-        if (state && state.Value() != ComponentState::PendingDestroy && lease &&
-            lease.Value().IsA(type)) {
+        if (!world.IsDestroyRequested(components[index]) && lease && lease.Value().IsA(type)) {
             ++found;
         }
+    }
+
+    return found;
+}
+
+bool ExtensionGame::Describes(const char* text) noexcept {
+    StringBuilder<> described(allocator);
+    CHECK(Extensions().Describe(described).IsOk());
+    const StringView shown = described.View();
+    const bool found = shown.Contains(text);
+    if (!found) {
+        printf("  missing '%s' in\n%.*s\n", text, static_cast<int>(shown.ByteCount()),
+               shown.Data());
     }
 
     return found;

@@ -110,6 +110,21 @@ public:
     }
 };
 
+// Actor마다 하나만 두는 컴포넌트다.
+class SinglePart final : public Component {
+    ROCKS_NATIVE_TYPE(SinglePart, Component, 0xb3f5a437ed6128fcull, 0x417bb6f82c9ea3d5ull)
+
+public:
+    explicit SinglePart(Allocator& allocator) noexcept : Component(allocator) {
+    }
+
+    ComponentTypeRules TypeRules() const noexcept override {
+        ComponentTypeRules rules;
+        rules.unique = true;
+        return rules;
+    }
+};
+
 // 등록하지 않는 컴포넌트다.
 class UnregisteredPart final : public Component {
     ROCKS_NATIVE_TYPE(UnregisteredPart, Component, 0xa2f49326dc5017ebull, 0x306aa5e71b8d92c4ull)
@@ -119,7 +134,7 @@ public:
     }
 };
 
-// ModularGameplay 로그를 센다.
+// 모든 범주의 Error와 Warning을 센다.
 class ExtensionLogSink final : public RuntimeLogSink {
 public:
     Result<void> Write(const LogEvent& event) noexcept override;
@@ -141,6 +156,23 @@ struct ExtensionLogs {
     LogInstallScope installed;
 };
 
+// 정한 순번의 할당 하나를 실패시킨다.
+class FailingAllocator final : public Allocator {
+public:
+    Result<void*> Allocate(usize bytes, usize alignment, uint32 tag = 0) noexcept override;
+    Result<void> Deallocate(void* address) noexcept override;
+
+    // 지금부터 number번째(1부터) 할당이 실패한다. 0이면 실패하지 않는다.
+    void FailAt(uint32 number) noexcept {
+        remaining = number;
+        failed = false;
+    }
+
+    SystemAllocator inner;
+    uint32 remaining = 0;
+    bool failed = false;
+};
+
 // 처리기가 받은 event를 "<처리기><event>"로 쓴다. event는 A(수신 시작), R(수신 끝), +(처리기 등록),
 // -(처리기 해제), !(ActorReady)다.
 struct EventTrace {
@@ -159,7 +191,7 @@ struct ExtensionGame {
 
     Result<void> Start() noexcept;
     // 맵을 바꾼다.
-    Result<void> OpenAnotherWorld() noexcept;
+    Result<void> OpenAnotherWorld(WorldKind kind = WorldKind::Game) noexcept;
     World& Current() noexcept;
 
     ActorExtensionSubsystem& Extensions() noexcept {
@@ -173,7 +205,7 @@ struct ExtensionGame {
 
     ObjectHandle SpawnType(TypeId type) noexcept;
 
-    // actor에 있는 type(파생 포함)의 컴포넌트 수다(파괴 대기 제외).
+    // actor에 있는 type(파생 포함)의 컴포넌트 수다(파괴를 요청한 것 제외).
     uint32 CountType(ObjectHandle actor, TypeId type) noexcept;
 
     template <class T>
@@ -203,7 +235,10 @@ struct ExtensionGame {
         return added ? Move(added.Value()) : ExtensionHandlerHandle{};
     }
 
-    SystemAllocator allocator;
+    // 진단 글에 text가 있는지다. 없으면 글을 보인다.
+    bool Describes(const char* text) noexcept;
+
+    FailingAllocator allocator;
     GameInstanceConfig game;
     EngineConfig config;
     UniquePtr<GameInstanceClient> client;

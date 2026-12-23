@@ -35,6 +35,10 @@ public:
 
     static GameInstanceSubsystemType Type() noexcept;
 
+    // world가 지금 확장을 받는 게임 World인지다. GameInstance가 연 미리보기·편집 World는 이
+    // Subsystem을 찾을 수 있지만 받지 않는다. 거짓이면 아래 World를 받는 함수가 InvalidArgument다.
+    bool IsAttachedTo(const World& world) const noexcept;
+
     // actor를 수신 Actor로 넣는다. Actor의 클래스부터 Actor 바로 아래까지 부모를 올라가며, 단계마다
     // 그 클래스의 요청을 등록 순서로 붙이고 그 클래스의 처리기에 ExtensionReceiverAdded를 보낸다.
     // 컴포넌트 하나를 붙이지 못하면 Error 로그를 남기고 나머지를 계속한다. 오류: 게임 World가
@@ -44,7 +48,8 @@ public:
 
     // 수신을 그만둔다: 단계마다 이 관리자가 만든 컴포넌트를 파괴 요청하고
     // ExtensionReceiverRemoved를 보낸다. 재생성(타입 다시 읽기)으로 끝나는 Actor면 새 Actor가
-    // 이어받도록 기록을 남기고 아무것도 보내지 않는다. 오류: 게임 World가 아니면 InvalidArgument,
+    // 이어받도록 기록을 남기고 아무것도 보내지 않는다. 수신을 시작한 뒤 OnAwake가 실패를 돌려주는
+    // Actor는 OnDestroy를 받지 않으므로 그 전에 부른다. 오류: 게임 World가 아니면 InvalidArgument,
     // 수신 중이 아니면 NotFound.
     Result<void> RemoveReceiver(World& world, ObjectHandle actor) noexcept;
 
@@ -90,6 +95,7 @@ public:
     Result<void> OnWorldOpening(GameInstance& game, World& world,
                                 const MapDesc& map) noexcept override;
     void OnWorldClosing(GameInstance& game, World& world) noexcept override;
+    void OnInstanceTick(GameInstance& game) noexcept override;
 
 private:
     SharedPtr<detail::ActorExtensionState> state_;

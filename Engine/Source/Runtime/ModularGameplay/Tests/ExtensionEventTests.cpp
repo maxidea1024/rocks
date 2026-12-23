@@ -138,6 +138,105 @@ TEST(ExtensionEvent_HandlersMayChangeTheList) {
     REQUIRE(extensions.AddReceiver(world, hero));
 }
 
+// 수신을 시작하는 도중에 생긴 처리기는 등록 알림만, 자기 차례 전에 풀린 처리기는 아무것도 듣지
+// 않는다.
+TEST(ExtensionEvent_HandlersChangedWhileArriving) {
+    struct Shared {
+        ExtensionGame& game;
+        EventTrace& trace;
+        ExtensionHandlerHandle hero;
+        ExtensionHandlerHandle added;
+    };
+
+    EventTrace trace;
+    ExtensionGame game;
+    REQUIRE(game.Start());
+    Shared shared{game, trace, {}, {}};
+    shared.hero = game.Listen(ObjectTypeIdOf<HeroActor>(), 'h', trace);
+    ExtensionHandlerHandle squire = game.ListenWith(
+        ObjectTypeIdOf<SquireActor>(), [&shared](World&, ObjectHandle, tags::TagId event) noexcept {
+            shared.trace.Add('s', event);
+            if (event == ExtensionReceiverAdded.Id()) {
+                shared.hero.Reset();
+                shared.added = shared.game.Listen(ObjectTypeIdOf<HeroActor>(), 'n', shared.trace);
+            }
+        });
+    const ObjectHandle first = game.Spawn<SquireActor>();
+    REQUIRE(!first.IsNull());
+    CHECK(trace.Took("sAn+"));
+    REQUIRE(game.Current().DestroyActor(first));
+    REQUIRE(game.engine->RunFrame());
+    CHECK(trace.Took("sRnR"));
+}
+
+// 수신을 그만두는 도중에 풀린 처리기는 해제 알림을 듣고, 생긴 처리기는 아무것도 듣지 않는다.
+TEST(ExtensionEvent_HandlersChangedWhileLeaving) {
+    struct Shared {
+        ExtensionGame& game;
+        EventTrace& trace;
+        ExtensionHandlerHandle hero;
+        ExtensionHandlerHandle added;
+    };
+
+    EventTrace trace;
+    ExtensionGame game;
+    REQUIRE(game.Start());
+    Shared shared{game, trace, {}, {}};
+    shared.hero = game.Listen(ObjectTypeIdOf<HeroActor>(), 'h', trace);
+    ExtensionHandlerHandle squire = game.ListenWith(
+        ObjectTypeIdOf<SquireActor>(), [&shared](World&, ObjectHandle, tags::TagId event) noexcept {
+            shared.trace.Add('s', event);
+            if (event == ExtensionReceiverRemoved.Id()) {
+                shared.hero.Reset();
+                shared.added = shared.game.Listen(ObjectTypeIdOf<HeroActor>(), 'n', shared.trace);
+            }
+        });
+    const ObjectHandle first = game.Spawn<SquireActor>();
+    REQUIRE(!first.IsNull());
+    CHECK(trace.Took("sAhA"));
+    REQUIRE(game.Current().DestroyActor(first));
+    REQUIRE(game.engine->RunFrame());
+    CHECK(trace.Took("sRh-"));
+}
+
+// 끝 알림 안에서 다시 수신할 수 있다. 새 컴포넌트가 붙고 새 수신이다.
+TEST(ExtensionEvent_ReceiverComesBackInsideAHandler) {
+    EventTrace trace;
+    ExtensionGame game;
+    REQUIRE(game.Start());
+    const ObjectHandle hero = game.Spawn<HeroActor>();
+    ComponentRequestHandle request = game.Request<HeroActor, Part>();
+    bool returns = true;
+    ExtensionHandlerHandle handler = game.ListenWith(
+        ObjectTypeIdOf<HeroActor>(),
+        [&trace, &returns](World& world, ObjectHandle actor, tags::TagId event) noexcept {
+            trace.Add('h', event);
+            if (event == ExtensionReceiverRemoved.Id() && returns) {
+                returns = false;
+                auto* found = GetGameInstanceSubsystem<ActorExtensionSubsystem>(world);
+                CHECK(found->AddReceiver(world, actor).IsOk());
+            }
+        });
+    CHECK(trace.Took("h+"));
+    REQUIRE(game.Extensions().RemoveReceiver(game.Current(), hero));
+    CHECK(trace.Took("hRhA"));
+    CHECK(game.Extensions().IsReceiver(hero) && game.Count<Part>(hero) == 1);
+}
+
+// 시작하지 않은 World가 닫히면 아직 살아 있는 Actor의 끝을 알린다.
+TEST(ExtensionEvent_WorldsThatNeverStartedSayGoodbye) {
+    EventTrace trace;
+    ExtensionGame game;
+    game.game.netMode = NetMode::Client;
+    REQUIRE(game.Start());
+    CHECK(game.Current().State() == WorldState::Initialized);
+    ExtensionHandlerHandle handler = game.Listen(ObjectTypeIdOf<HeroActor>(), 'h', trace);
+    REQUIRE(!game.Spawn<HeroActor>().IsNull());
+    CHECK(trace.Took("hA"));
+    REQUIRE(game.OpenAnotherWorld());
+    CHECK(trace.Took("hR"));
+}
+
 // 서로를 끝없이 부르는 처리기는 상한에서 모두 멈추고 Error는 하나다. 그 뒤 event는 다시 간다.
 TEST(ExtensionEvent_StopsEndlessHandlers) {
     ExtensionLogs logs;

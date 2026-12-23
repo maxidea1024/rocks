@@ -1231,6 +1231,17 @@ public:
     // 거짓이다 (Registry가 죽음으로 알린다). 할당하지 않고 객체를 빌리지 않는다(레코드만 본다).
     // 스크립트 관찰마다 불리므로 파괴 대기 객체가 없으면(정리 목록이 비면) 레코드를 보지 않는다.
     bool IsPendingDestroy(ObjectHandle object) const noexcept;
+
+    // IsPendingDestroy와 같지만 스크립트 진입 안에서 미뤄져 아직 적용되지 않은 파괴 요청도 참이다
+    // (Component면 자기 요청만이다 — 소유 Actor의 미뤄진 요청은 Actor로 묻는다). 같은 자리를 새
+    // Component로 채우려는 쪽이 "곧 사라질 것"을 없는 것으로 볼 때 쓴다 — Component 타입
+    // 규칙(unique 등)도 이 함수로 본다. 할당하지 않고 객체를 빌리지 않는다.
+    //
+    // 사용 예:
+    //   (void)world.DestroyComponent(old);
+    //   if (world.IsDestroyRequested(old)) { auto added = world.AddComponent<Shield>(actor); }
+    bool IsDestroyRequested(ObjectHandle object) const noexcept;
+
     // object의 소유 Actor다(수명 묶음 — ScriptRuntime 12장 15절 b2-D7): Actor면 자기, Component면
     // 그 레코드의 소유 Actor, 이 World의 레코드가 없으면 null이다. 할당하지 않고 객체를 빌리지
     // 않는다.

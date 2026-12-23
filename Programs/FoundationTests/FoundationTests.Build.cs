@@ -363,8 +363,9 @@ public abstract class TestsModule : ModuleRules
         // The session tests join servers over the in-process network and read net.session values from a settings context.
         ["NetSession"] = ["Config", "ConfigTestFixtures", "NetTestFixtures"],
         ["NetGame"] = ["Config", "ConfigTestFixtures", "Engine", "Gameplay", "Input"],
-        // The component request tests (Docs/Design/ModularGameplay section 3.8, MG2) run a game with the engine.
-        ["ModularGameplay"] = ["Engine"],
+        // The component request tests (Docs/Design/ModularGameplay section 3.8, MG2) run a game with the engine and the dump command in a
+        // settings context.
+        ["ModularGameplay"] = ["Config", "ConfigTestFixtures", "Engine"],
         // The diagnostics tests watch the endpoints of the connection bed and run the net.* console commands in a settings context.
         ["NetDiagnostics"] = ["Config", "ConfigTestFixtures", "NetTestFixtures"],
         // The world navigation system tests (Docs/Design/Navigation 4.6 NV2e) read supported agents from a sealed settings context.
