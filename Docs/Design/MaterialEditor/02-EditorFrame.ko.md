@@ -42,7 +42,7 @@
   - Help: 주 창 Help 메뉴와 같은 항목이다. UE의 "{Editor} Documentation" 항목은 문서 체계가 생길 때 더한다.
   - ME1의 일이다.
 - **MED3 탭 배치.** 창 내용은 툴바 한 줄 아래 독 영역(`ui::DockManager`) 하나다. 기본 배치는 UE v17(1.1절)과 같은 비율·같은 탭 순서다.
-  - 왼쪽 기둥(0.2): 위 Viewport(탭 줄 숨김), 아래 Details(앞)·Parameters·Overview.
+  - 왼쪽 기둥(0.25): 위 Viewport(탭 줄 숨김), 아래 Details(앞)·Parameters·Overview.
   - 가운데(0.8): 위 Graph(0.8, 탭 줄 숨김), 아래(0.2) Platform Stats·Stats·Find Results. 아래 자리는 첫 탭이 생기는 ME5부터 있다(그 전에는 Graph가 가운데를 다 쓴다).
   - 오른쪽: Palette 옆줄 탭.
   - UE의 Preview Scene Settings·Custom Primitive Data·Layer Parameters·Substrate·Named Reroutes 탭은 그 기능 단계에서 더한다(4장).

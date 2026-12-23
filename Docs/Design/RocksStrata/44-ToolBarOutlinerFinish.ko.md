@@ -337,7 +337,7 @@ UE 확인(개정 11):
 9. **그 밖**: 아이콘이 없던 탭(Element Tree·Keyboard Shortcuts·Members·Parts·Reference Viewer)에 아이콘, 흐린 글자는 `SubduedForeground`, Rebuild 창 안쪽 여백, Projects 창 바탕 Panel, Keyboard Shortcuts 둘레 여백 4, SoundGraph 왼쪽 열 몫 0.25, 메시 슬롯 이름 칸 최소 폭 40(72는 좁은 Details에서 오른쪽이 잘렸다).
 10. **확인**: 단위 시험(`UiFramework_TextComboBoxShowsEmptyTextWithoutASelection`, `UiFramework_EnableEllipsisSetsUpTheLabel`, `ToolElements_SearchableComboBoxShowsEmptyTextWithoutASelection`, `ToolElements_OutputLogPutsTheBarEndInItsTopBar`)과 self-test 캡처 전부를 확대해 직접 본다.
 
-11. **좁은 상태 표시줄(`ShellStatusRow`).** 남는 폭은 상태 글이 받는다. 폭이 모자라면 상태 글을 말줄임하고, 80보다 좁게 남으면 숨긴다(`BarSection::InitArgs::minVisibleContentWidth` — "Ready"가 한 글자 조각으로 남지 않게). 그래도 모자라면 도구 막대를 통째로 뺀다(일부만 남기면 넘침 단추가 왼쪽 콘솔 입력을 덮고 누름을 가로챈다). 마지막으로 진행 영역을 줄인다(이름은 말줄임, 막대는 비율대로). 콘솔 입력이 든 서랍 단추 줄은 줄지 않는다. 일반 에셋 창의 기본 폭은 720이다: 도는 작업이 없으면 다 들어가고, 작업이 돌면 진행 영역이 남은 폭에 맞춰 준다.
+11. **좁은 상태 표시줄(`ShellStatusRow`).** 남는 폭은 상태 글이 받는다. 폭이 모자라면 상태 글을 말줄임하고, 80보다 좁게 남으면 숨긴다(`BarSection::InitArgs::minVisibleContentWidth` — "Ready"가 한 글자 조각으로 남지 않게). 그래도 모자라면 도구 막대를 통째로 뺀다(일부만 남기면 넘침 단추가 왼쪽 콘솔 입력을 덮고 누름을 가로챈다). 마지막으로 진행 영역을 줄인다(이름은 말줄임, 막대는 비율대로). 콘솔 입력이 든 서랍 단추 줄은 줄지 않는다. 일반 에셋 창의 기본 폭은 760이다: 도는 작업이 없으면 다 들어가고, 작업이 돌면 진행 영역이 남은 폭에 맞춰 준다.
 12. **정렬·잘림·여백.** 개정 15 뒤의 캡처 107장을 확대해 보고 고쳤다.
     - 정렬: Inspector 고급 행의 화살표는 범주 행과 같은 크기다(이름 왼쪽이 맞는다). 메뉴 위젯의 이름은 묶음 제목과 왼쪽을 맞춘다. Restore Assets의 경로·시각·표시는 세로 가운데다.
     - 잘림: 읽기 전용 값(Guid 등)과 탭 이름은 "…"로 줄인다(UE `SDockTab`도 Ellipsis). 스킨 메시 Details의 기본 몫은 정적 메시와 같다(UE v5 0.2는 기본 창 폭에서 줄이 잘린다).

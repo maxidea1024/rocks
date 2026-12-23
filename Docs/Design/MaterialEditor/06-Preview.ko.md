@@ -37,7 +37,7 @@
   | 머티리얼 로드·해석 실패, 셰이더 컴파일 실패 | "The material could not be shown. See the Output Log for details." |
   | 메시 로드 실패 | "The preview mesh could not be shown. See the Output Log for details." |
 
-- **MED18 도형은 콤보 하나다.** 왼쪽 기둥이 좁아(창의 0.2) 단추 다섯을 펼치면 카메라·View Mode 콤보가 넘침 메뉴로 밀린다. 툴바 맨 앞에 지금 도형의 아이콘을 보이는 콤보 하나를 둔다. 메뉴 구역 이름은 UE의 "Preview Mesh Options"다.
+- **MED18 도형은 콤보 하나다.** 왼쪽 기둥이 좁아(창의 0.25) 단추 다섯을 펼치면 카메라·View Mode 콤보가 넘침 메뉴로 밀린다. 툴바 맨 앞에 지금 도형의 아이콘을 보이는 콤보 하나를 둔다. 메뉴 구역 이름은 UE의 "Preview Mesh Options"다.
 
 ### 6.3 구조
 

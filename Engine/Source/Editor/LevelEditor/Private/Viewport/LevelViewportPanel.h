@@ -193,6 +193,10 @@ private:
     bool CheckPicking(const PanelSelfCheckContext& context) noexcept;
     // gizmo를 끄는 도중의 가이드를 본다(42.8절 8 — CheckPicking과 같은 조건, 기록은 되돌린다).
     bool CheckGizmoGuides(const PanelSelfCheckContext& context) noexcept;
+    // pixel을 거듭 눌러 wanted 하나만 골라질 때까지 셸 프레임을 돌린다(메시가 올라와 그려진 뒤에야
+    // 골라진다). 상한 시간 안에 안 되거나 셸이 그리지 못하면 false다. self-check에서만 쓴다.
+    bool ClickUntilPicked(const PanelSelfCheckContext& context, IntVec2 pixel,
+                          ObjectHandle wanted) noexcept;
 
     void OnLevelChanged(EditorLevelSession& session) noexcept override;
     void OnFrameRequested(EditorLevelSession& session,
