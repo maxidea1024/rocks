@@ -5,7 +5,9 @@
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Tests/TextContextTestSupport.h>
 #include <UiWidget/Text/TextLabelWidget.generated.h>
+#include <UiWidget/Core/UserWidget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
+#include <UiWidget/Lists/ListViewWidget.generated.h>
 
 namespace rocks::ui {
 
@@ -95,6 +97,64 @@ TEST(UiWidget_TextShaperFailurePreservesPublishedText) {
     CHECK(native.DefaultAccessibleText().SourcePattern() == "A");
     REQUIRE(label->SetText({}));
     CHECK(native.GetText().IsEmpty());
+}
+
+// 중첩 UserWidget(목록 엔트리 — outer가 목록 Widget)의 트리는 바깥 트리의 글꼴·OS 서비스를 쓴다
+// (UE는 앱에 하나다). 서비스가 어디에도 없으면 NotReady이고, 안쪽 트리에 넣은 값이 먼저다.
+TEST(UiWidget_NestedTreeUsesOuterTextServices) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterWidgetTypes(modules));
+    ObjectRegistry objects(allocator, types, {0x554957, 4123});
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto root = objects.NewObject<WidgetTree>(access, GeneratedType<WidgetTree>::Id());
+    REQUIRE(root);
+    auto outerTree = objects.ResolveForWrite<WidgetTree>(access, root.Value().Handle());
+    REQUIRE(outerTree);
+    WidgetTree& outer = *outerTree.Value().Get().Value();
+    auto list = outer.ConstructWidget(objects, GeneratedType<ListViewWidget>::Id(), "Items");
+    REQUIRE(list);
+    auto entry = objects.NewObject<UserWidget>(access, GeneratedType<UserWidget>::Id(),
+                                               list.Value().Handle(), "Entry0");
+    REQUIRE(entry);
+    auto entryWidget = objects.ResolveForWrite<UserWidget>(access, entry.Value().Handle());
+    REQUIRE(entryWidget);
+    REQUIRE(entryWidget.Value().Get().Value()->Initialize(objects));
+    auto innerTree =
+        objects.ResolveForWrite<WidgetTree>(access, entryWidget.Value().Get().Value()->Tree());
+    REQUIRE(innerTree);
+    WidgetTree& inner = *innerTree.Value().Get().Value();
+    auto made = inner.ConstructWidget(objects, GeneratedType<TextLabelWidget>::Id(), "Name");
+    REQUIRE(made);
+    auto label = objects.ResolveForWrite<TextLabelWidget>(access, made.Value().Handle());
+    REQUIRE(label);
+    REQUIRE(label.Value().Get().Value()->SetText(Text::FromValue("A")));
+
+    CHECK(!inner.FindTextShaper(objects));
+    CHECK(inner.FindPlatform(objects).writeClipboardText == nullptr);
+    auto unconfigured = label.Value().Get().Value()->TakeElement(objects);
+    CHECK(!unconfigured && unconfigured.Error() == ErrorCode::NotReady);
+
+    auto shaper = SharedPtr<TestTextShaper>::TryMake(allocator);
+    REQUIRE(shaper);
+    outer.SetTextShaper(shaper.Value());
+    const Platform services{
+        .writeClipboardText = [](StringView) noexcept { return Result<void>::Success(); }};
+    outer.SetPlatform(services);
+    CHECK(inner.FindTextShaper(objects).Get() == shaper.Value().Get());
+    CHECK(inner.FindPlatform(objects).writeClipboardText == services.writeClipboardText);
+    // 안쪽 트리 자신의 값은 그대로 비어 있다(찾기만 한다).
+    CHECK(!inner.GetTextShaper());
+    auto element = label.Value().Get().Value()->TakeElement(objects);
+    REQUIRE(element);
+    CHECK(StaticElementCast<TextLabel>(*element.Value()).GetText() == "A");
+
+    auto own = SharedPtr<TestTextShaper>::TryMake(allocator);
+    REQUIRE(own);
+    inner.SetTextShaper(own.Value());
+    CHECK(inner.FindTextShaper(objects).Get() == own.Value().Get());
 }
 
 // 위젯 외곽선은 지정 색만 받는다(테마 색은 속성으로 저장할 수 없다). 살아 있는 요소에는 바로

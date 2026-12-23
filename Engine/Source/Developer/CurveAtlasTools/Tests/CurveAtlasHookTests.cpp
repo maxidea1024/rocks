@@ -71,9 +71,20 @@ public:
         return Result<void>::Success();
     }
 
+    Result<void> BeforeWrite() noexcept override {
+        ++beforeWrites;
+        return beforeWriteError == ErrorCode::None ? Result<void>::Success()
+                                                   : Result<void>::Failure(beforeWriteError);
+    }
+
     void MarkRebuilt() noexcept override {
+        // 쓰기 전에 알렸어야 한다(열린 채 재임포트가 옛 값을 기록한다).
+        CHECK(beforeWrites != 0);
         rebuilt = true;
     }
+
+    usize beforeWrites = 0;
+    ErrorCode beforeWriteError = ErrorCode::None;
 
     Array<uint8> added;
     uint32 adds = 0;
@@ -249,6 +260,14 @@ TEST(CurveAtlasHooks_RebuildBakesOnlyWhenChanged) {
         return true;
     }));
     const ObjectHandle rows[] = {scene.curveA, ObjectHandle{}};
+    {
+        // 쓰기를 거부하면 그 오류 그대로이고 atlas를 쓰지 않는다.
+        FakeRebuildSink sink(scene.env.allocator, AssetSourceRebuildCause::Edit);
+        sink.beforeWriteError = ErrorCode::PermissionDenied;
+        CHECK(scene.Rebuild(sink).Error() == ErrorCode::PermissionDenied);
+        CHECK(!sink.rebuilt && sink.beforeWrites == 1 && scene.Source().bulk.IsEmpty());
+    }
+
     {
         FakeRebuildSink sink(scene.env.allocator, AssetSourceRebuildCause::Edit);
         REQUIRE(scene.Rebuild(sink));

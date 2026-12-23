@@ -10,6 +10,7 @@
 #include <Localization/Loc.h>
 #include <Localization/TextContext.h>
 #include <Platform/Fatal.h>
+#include <Tags/TagDictionary.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/ManualClock.h>
@@ -327,6 +328,22 @@ TEST(ShellExtensions_AttachAssetSession) {
 
     extensions.Detach();
     CHECK(extensions.AssetSession() == nullptr);
+}
+
+// 엔진 재료 걸기다(Docs/Design/AudioSystem 3.60.5절): 걸기 전과 Detach 뒤에는 비어 있다.
+TEST(ShellExtensions_AttachEngineContext) {
+    SystemAllocator allocator;
+    ShellExtensions extensions(allocator);
+    CHECK(extensions.EngineContext().settings == nullptr);
+    CHECK(extensions.EngineContext().tags == nullptr);
+
+    tags::TagDictionary dictionary(allocator);
+    extensions.AttachEngineContext({.tags = &dictionary});
+    CHECK(extensions.EngineContext().settings == nullptr);
+    CHECK(extensions.EngineContext().tags == &dictionary);
+
+    extensions.Detach();
+    CHECK(extensions.EngineContext().tags == nullptr);
 }
 
 TEST(ShellExtensions_AttachFailures) {
@@ -1245,7 +1262,7 @@ TEST(ShellExtensions_PanelOpenFollowsTheUnrealOrder) {
     extensions.Detach();
 }
 
-// 저장 전 hook 확장(Docs/Design/MaterialEditor 5.4절): 등록하면 AssetPreSave() 표에 들고, 빈
+// 저장 전 hook 확장(Docs/Design/MaterialEditor 5.4절): 등록하면 AssetPreSave() 테이블에 들고, 빈
 // 타입·hook 없음 InvalidArgument, 같은 타입 AlreadyExists다. 토큰을 놓으면 표에서 빠진다.
 TEST(ShellExtensions_AssetPreSaveHooks) {
     SystemAllocator allocator;
@@ -1271,6 +1288,81 @@ TEST(ShellExtensions_AssetPreSaveHooks) {
           extensions.AssetPreSave().Find(type) == nullptr);
     auto again = extensions.RegisterAssetPreSave({.type = type, .hook = hook(), .lease = {}});
     CHECK(again && extensions.AssetPreSave().Count() == 1);
+}
+
+namespace {
+
+// 프레임 확장 하나의 부름을 순서대로 적는다.
+struct FrameLog {
+    explicit FrameLog(Allocator& allocator) noexcept : calls(allocator) {
+    }
+
+    String calls;
+    bool needs = false;
+};
+
+editor::ShellFrameExtension MakeFrameExtension(FrameLog& log, StringView name) noexcept {
+    FrameLog* out = &log;
+    return {.owner = name,
+            .update = Delegate<void()>::CreateLambda([out, name]() noexcept {
+                REQUIRE(out->calls.TryAppend(name));
+                REQUIRE(out->calls.TryAppend("u "));
+            }),
+            .needsFrames = Delegate<bool()>::CreateLambda([out]() noexcept { return out->needs; }),
+            .detach = Delegate<void()>::CreateLambda([out, name]() noexcept {
+                REQUIRE(out->calls.TryAppend(name));
+                REQUIRE(out->calls.TryAppend("d "));
+            }),
+            .lease = {}};
+}
+
+} // namespace
+
+// 프레임 확장(Docs/Design/AudioSystem 3.60.5절): 붙어 있는 동안만 등록 순서로 부르고, 떨어질 때
+// detach를 등록 역순으로 한 번 부른다. 붙은 채 토큰을 놓으면 그 확장의 detach가 먼저 온다. 떨어진
+// 뒤에 놓으면 다시 부르지 않는다.
+TEST(ShellExtensions_FrameExtensions) {
+    SystemAllocator allocator;
+    ShellExtensions extensions(allocator);
+    FrameLog log(allocator);
+    auto unnamed = extensions.RegisterFrameExtension(MakeFrameExtension(log, {}));
+    CHECK(!unnamed && unnamed.Error() == ErrorCode::InvalidArgument);
+    auto idle = extensions.RegisterFrameExtension({.owner = "Idle"});
+    CHECK(!idle && idle.Error() == ErrorCode::InvalidArgument);
+
+    auto first = extensions.RegisterFrameExtension(MakeFrameExtension(log, "A"));
+    auto second = extensions.RegisterFrameExtension(MakeFrameExtension(log, "B"));
+    REQUIRE(first && second);
+    log.needs = true;
+    extensions.TickFrameExtensions();
+    CHECK(log.calls.IsEmpty() && !extensions.FrameExtensionsNeedFrames());
+
+    auto area = SharedPtr<ui::DockManager>::TryMake(allocator, allocator);
+    const SharedPtr<ui::TextShaper> shaper = MakePanelShaper(allocator);
+    REQUIRE(area && shaper);
+    PanelRegistry panels(allocator, *area.Value(), MakeLabels(allocator, shaper));
+    extensions.Attach(panels);
+    extensions.TickFrameExtensions();
+    CHECK(log.calls.View() == "Au Bu " && extensions.FrameExtensionsNeedFrames());
+    log.needs = false;
+    CHECK(!extensions.FrameExtensionsNeedFrames());
+
+    log.calls.Clear();
+    extensions.Detach();
+    extensions.Detach();
+    extensions.TickFrameExtensions();
+    CHECK(log.calls.View() == "Bd Ad ");
+
+    // 다시 붙으면 다시 돈다. 붙은 채 놓으면 detach가 온다.
+    log.calls.Clear();
+    extensions.Attach(panels);
+    first.Value().Reset();
+    extensions.TickFrameExtensions();
+    CHECK(log.calls.View() == "Ad Bu ");
+    extensions.Detach();
+    log.calls.Clear();
+    second.Value().Reset();
+    CHECK(log.calls.IsEmpty());
 }
 
 } // namespace shell_extensions_tests_file

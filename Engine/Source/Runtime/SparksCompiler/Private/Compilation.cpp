@@ -232,6 +232,15 @@ Result<void> Compilation::SetLastStage(CompilationStage stage) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> Compilation::SetCodeStrip(CodeStrip strip) noexcept {
+    if (checked_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    codeStrip_ = strip;
+    return Result<void>::Success();
+}
+
 Result<void> Compilation::Check(DiagnosticList& diagnostics) noexcept {
     if (checked_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

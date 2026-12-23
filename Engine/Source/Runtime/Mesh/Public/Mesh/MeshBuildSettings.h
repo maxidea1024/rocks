@@ -161,6 +161,15 @@ ROCKS_MESH_API bool IsMeshBuildSettingChanged(const MeshBuildSettings& settings,
 ROCKS_MESH_API bool IsMeshBuildSettingChanged(const SkinnedMeshBuildSettings& settings,
                                               MeshBuildSettingField field) noexcept;
 
+// 두 설정의 모든 필드가 같은지다(UE FMeshBuildSettings::operator==). 실수 필드는 비트 단위로
+// 비교한다(IsMeshBuildSettingChanged와 같은 규칙). SkinnedMeshBuildSettings를 주면 공통 필드만
+// 본다.
+//
+// 사용 예:
+//   if (!AreMeshBuildSettingsEqual(staged, mesh.sourceLods[lod].build)) { /* 적용할 것이 있다 */ }
+ROCKS_MESH_API bool AreMeshBuildSettingsEqual(const MeshBuildSettings& left,
+                                              const MeshBuildSettings& right) noexcept;
+
 // Mesh 리플렉션 타입(MeshBuildSettings·SkinnedMeshBuildSettings)을 등록한다(생성 집계 함수
 // generated::Mesh::RegisterModuleTypes를 부른다 — 의존 모듈 타입도 함께). 도구·시험은 직접, 엔진은
 // 메시 에셋 모듈이 부른다.

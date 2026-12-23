@@ -130,6 +130,7 @@ TEST(PlumeCompiler_StageSystemSpawnDefaults) {
     REQUIRE(compiled.succeeded);
     CHECK(compiled.messages.IsEmpty());
     CHECK(compiled.uniforms.IsEmpty());
+    CHECK(compiled.parameters.IsEmpty());
     ScriptRun run(compiled, StageRows);
     run.Execute();
     for (usize row = 0; row < StageRows; ++row) {

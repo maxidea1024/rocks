@@ -46,3 +46,9 @@ class Keeper : ScriptableComponent {
         }
     }
 }
+
+class Racer : ScriptableComponent {
+    @net(OwnerOnly) var Lap = 0;
+    @net(Predicted) var Speed = 0.0;
+    @net(OwnerOnly, Predicted) var Charge = 0.0;
+}

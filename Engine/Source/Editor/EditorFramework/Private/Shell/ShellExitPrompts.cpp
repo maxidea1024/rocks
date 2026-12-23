@@ -1,5 +1,6 @@
 #include "ShellExitPrompts.h"
 
+#include "ShellAssetEditors.h"
 #include "ShellLevels.h"
 #include "ShellSaveContent.h"
 
@@ -20,10 +21,12 @@ bool ShellExitPrompts::RequestExit() noexcept {
         return true;
     }
 
+    // 치던 칸의 확정이 문서를 dirty로 만들 수 있어 저장할 것보다 먼저 본다.
+    const bool unapplied = assetEditors_ != nullptr && assetEditors_->HasUnapplied();
     const EditorLevelSession& session = levels_.Session();
     const bool levelDirty = session.IsOpen() && session.IsDirty();
     const bool contentDirty = content_ != nullptr && content_->HasDirty();
-    if (!levelDirty && !contentDirty) {
+    if (!unapplied && !levelDirty && !contentDirty) {
         return true;
     }
 
@@ -40,16 +43,38 @@ bool ShellExitPrompts::RequestExit() noexcept {
     return false;
 }
 
+bool ShellExitPrompts::IsPrompting() const noexcept {
+    return levels_.IsPrompting() || (content_ != nullptr && content_->IsPrompting()) ||
+           (assetEditors_ != nullptr && assetEditors_->IsPrompting());
+}
+
 void ShellExitPrompts::ConfirmDiscard(Continuation&& next) noexcept {
-    if (content_ == nullptr) {
-        levels_.ConfirmDiscard(Move(next));
+    if (assetEditors_ == nullptr) {
+        ConfirmSave(Move(next));
         return;
     }
 
     // 물음이 이미 열려 있으면 그 답을 기다리는 사슬을 덮어쓰지 않는다(ShellLevels::ConfirmDiscard와
     // 같은 규칙 — 프로젝트 바꾸기 물음 중 창 닫기가 바꾸기를 나가기로 바꾸지 않게).
-    if (levels_.IsPrompting() || content_->IsPrompting()) {
+    if (IsPrompting()) {
         Log::Info(LogEditorFramework, "A save prompt is already open; the request is ignored");
+        return;
+    }
+
+    pendingDiscard_ = Move(next);
+    ShellExitPrompts* self = this;
+    assetEditors_->ConfirmClose(Continuation::CreateLambda(
+        [self]() noexcept { self->ConfirmSave(Move(self->pendingDiscard_)); }));
+}
+
+void ShellExitPrompts::ConfirmSave(Continuation&& next) noexcept {
+    if (IsPrompting()) {
+        Log::Info(LogEditorFramework, "A save prompt is already open; the request is ignored");
+        return;
+    }
+
+    if (content_ == nullptr) {
+        levels_.ConfirmDiscard(Move(next));
         return;
     }
 

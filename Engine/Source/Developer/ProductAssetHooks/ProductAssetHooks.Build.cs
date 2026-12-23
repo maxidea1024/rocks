@@ -19,8 +19,9 @@ public sealed class ProductAssetHooks : EngineModuleRules
     // the terrain asset types and the Plume graph record and asset types (Docs/Design/Plume/06-ScriptGraphAndCompile/
     // 06.12.13-BasicModules.ko.md PU4f1a). InputActions, UiScreens and UiWorld are asset type modules too (input action and context
     // assets, input icon sets, screen and game screen widgets — Docs/Design/UiToolkit/51-Ut5Completion/51.07-Ug3Design.ko.md UG3c4a): linked
-    // here for the same reason.
+    // here for the same reason. SubtitleUi: the subtitle widget class that subtitle WidgetAssets name as their controller
+    // (Docs/Design/AudioSystem section 3.59.4).
     protected override string[] PrivateDependencies =>
         ["AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshTools", "PrefabEditor", "SoundGraph", "StaticLightingCook", "Terrain", "PlumeSchema", "TextureTools",
-            "InputActions", "UiScreens", "UiWorld"];
+            "InputActions", "UiScreens", "UiWorld", "SubtitleUi"];
 }

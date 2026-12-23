@@ -53,6 +53,10 @@ public:
     // 문서 노드 종류다. 없으면 nullptr이다.
     const SoundDocumentNodeType* Find(Name type) const noexcept;
 
+    // 문서 노드 종류의 이름 토큰이다(type은 SoundDocumentNodeTypes의 원소). 등록하지 않았으면
+    // NotFound다.
+    Result<Name> FindName(const SoundDocumentNodeType& type) const noexcept;
+
     // 도메인 이름 토큰이다(등록 뒤).
     Name Domain() const noexcept {
         return domain_;

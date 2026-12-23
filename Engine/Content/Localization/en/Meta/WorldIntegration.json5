@@ -265,7 +265,7 @@
       "context": "rocks::SkinnedMeshComponent::useBoundsFromLeaderPoseComponent_ DisplayName"
     },
     "350afb0a-6a15-62fe-f0cd-aa8741cb4bb0": {
-      "source": "Instanced Static Mesh Component",
+      "source": "Instanced Static Mesh",
       "context": "rocks::InstancedStaticMeshComponent DisplayName"
     },
     "35aaca1a-0d42-3de9-2da3-65f51b8891b5": {
@@ -285,7 +285,7 @@
       "context": "rocks::TimelineLengthMode::TimelineLength DisplayName"
     },
     "398a5800-b6b1-b48b-17e0-3fc200d4129b": {
-      "source": "Draw Frustum Component",
+      "source": "Draw Frustum",
       "context": "rocks::DrawFrustumComponent DisplayName"
     },
     "3a5e2e61-8434-aa0c-01d2-9efae8f2cd9f": {
@@ -445,7 +445,7 @@
       "context": "rocks::ClipEventPhase DisplayName"
     },
     "5cc35eec-1089-055a-2c34-fcecdd6b8aa3": {
-      "source": "Physical Animation Component",
+      "source": "Physical Animation",
       "context": "rocks::PhysicalAnimationComponent DisplayName"
     },
     "5de8a19e-9b1a-3139-4143-110ca41e976f": {
@@ -553,7 +553,7 @@
       "context": "rocks::MeshComponent::overlayMaterial_ DisplayName"
     },
     "70ad0065-5257-f61a-1cc7-6419086806b7": {
-      "source": "Poseable Mesh Component",
+      "source": "Poseable Mesh",
       "context": "rocks::PoseableMeshComponent DisplayName"
     },
     "71f8fdde-f88c-1daa-c41e-587385bf4452": {
@@ -617,7 +617,7 @@
       "context": "rocks::InstancedStaticMeshComponent::instanceMinDrawDistance_ DisplayName"
     },
     "7a0e6c98-0ac8-da73-b6cb-2f6f9f45fb90": {
-      "source": "Static Mesh Component",
+      "source": "Static Mesh",
       "context": "rocks::StaticMeshComponent DisplayName"
     },
     "7a93a463-3727-86fa-6ee3-3da1a9d96c8a": {
@@ -681,7 +681,7 @@
       "context": "Category Skeletal Mesh"
     },
     "8a9b298c-c46d-3177-df34-0c51afbc5619": {
-      "source": "Lod Sync Component",
+      "source": "LOD Sync",
       "context": "rocks::LodSyncComponent DisplayName"
     },
     "8bf2b07d-01b0-14b5-8ffe-c74552a48731": {
@@ -705,7 +705,7 @@
       "context": "rocks::SkinnedMeshComponent::capsuleIndirectShadowMinVisibility_ DisplayName"
     },
     "91080106-610f-b9b9-d0d7-2818941cfd53": {
-      "source": "Arrow Component",
+      "source": "Arrow",
       "context": "rocks::ArrowComponent DisplayName"
     },
     "9157b10b-9fa3-850e-ee42-9298d2d1a28b": {
@@ -897,7 +897,7 @@
       "context": "rocks::TimelineEventKey DisplayName"
     },
     "ba854987-e389-a628-2a6a-30c1f927b51f": {
-      "source": "Billboard Component",
+      "source": "Billboard",
       "context": "rocks::BillboardComponent DisplayName"
     },
     "bb2912b8-04f8-4acb-8eee-cdee2c523c4d": {
@@ -1053,7 +1053,7 @@
       "context": "rocks::StaticMeshComponent::overrideMinLod_ DisplayName"
     },
     "d678b001-20b4-b2c9-0a25-43d5add08151": {
-      "source": "Timeline Component",
+      "source": "Timeline",
       "context": "rocks::TimelineComponent DisplayName"
     },
     "d8de2b78-fbe2-f984-a1d5-1e51ac530e91": {
@@ -1133,7 +1133,7 @@
       "context": "rocks::SkinnedMeshComponent::displayBones_ DisplayName"
     },
     "e9c9a9cf-cef6-e9ab-535c-0fd738cc69c2": {
-      "source": "Skeletal Mesh Component",
+      "source": "Skeletal Mesh",
       "context": "rocks::SkeletalMeshComponent DisplayName"
     },
     "ea8183f4-2bc2-bc07-f741-34edd29446b0": {

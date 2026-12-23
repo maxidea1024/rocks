@@ -1,3 +1,4 @@
+#include "AudioChunkCache.h"
 #include "AudioDeviceContext.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -180,6 +181,44 @@ SharedPtr<const soundgraph::SoundGraphParameterValue> AudioDeviceContext::HoldGr
     return holder;
 }
 
+Result<UniquePtr<audio::AudioChunkSource>>
+AudioDeviceContext::OpenClipChunks(Allocator& allocator,
+                                   const SharedPtr<const SoundStreamData>& data) noexcept {
+    using Opened = Result<UniquePtr<audio::AudioChunkSource>>;
+    if (chunkCache_ == nullptr) {
+        return Opened::Failure(ErrorCode::Unsupported);
+    }
+
+    auto made = UniquePtr<CachedAudioChunkSource>::TryMake(allocator, chunkCache_, data);
+    if (!made) {
+        return Opened::Failure(made.Error());
+    }
+
+    return Opened::Success(UniquePtr<audio::AudioChunkSource>(Move(made.Value())));
+}
+
+audio::AudioStreamService* AudioDeviceContext::ClipStreamService() noexcept {
+    return streams_;
+}
+
+soundgraph::SoundGraphClipStreamCounters& AudioDeviceContext::ClipStreamCounters() noexcept {
+    return graphStreamCounters_;
+}
+
+void AudioDeviceContext::ReportGraphStreamFailures() noexcept {
+    const uint64 failures =
+        platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&graphStreamCounters_.failures);
+    if (failures == reportedGraphStreamFailures_) {
+        return;
+    }
+
+    Log::Warning(LogAudioSoundGraph,
+                 "{Count} sound graph clip playback(s) ended because their stream could not be "
+                 "read or decoded",
+                 failures - reportedGraphStreamFailures_);
+    reportedGraphStreamFailures_ = failures;
+}
+
 void AudioDeviceContext::PrepareGraphClips(soundgraph::SoundGraphInstance& instance,
                                            const soundgraph::SoundValue& value) noexcept {
     const auto prepare = [&](const soundgraph::SoundGraphClip* clip) noexcept {
@@ -187,7 +226,7 @@ void AudioDeviceContext::PrepareGraphClips(soundgraph::SoundGraphInstance& insta
             return;
         }
 
-        if (auto prepared = instance.PrepareClipStream(*clip, *decoders_); !prepared) {
+        if (auto prepared = instance.PrepareClipStream(*clip, *decoders_, this); !prepared) {
             ++stats_.graphClipUnsupported;
             Log::Warning(LogAudioSoundGraph,
                          "Sound graph clip decoder could not be prepared ({Error}); the clip "
@@ -345,7 +384,7 @@ void AudioDeviceContext::ApplyReplaceGraph(const ControlCommand& command, uint64
             ReleaseGraphModulators(freshEntries, freshCount);
         };
 
-        // 교체 재생 스냅숏의 WaveTable bank 표로 만든다(3.57.47절 f10d3).
+        // 교체 재생 스냅숏의 WaveTable bank 테이블로 만든다(3.57.47절 f10d3).
         auto made = graph->CreateInstance(allocator_, entry.graph->Environment(), this,
                                           command.sound.Get()->generatorWaveTableBanks);
         if (!made) {
@@ -428,7 +467,8 @@ AudioDeviceContext::AcquireGraphModulation(const SoundPlayable& playable,
         return Acquired::Failure(made.Error());
     }
 
-    // 못 잡은 모듈레이터(표 가득 — ModulationSystem이 Dropped·Warning)는 값 1·기본 매개변수다(UE).
+    // 못 잡은 모듈레이터(테이블 가득 — ModulationSystem이 Dropped·Warning)는 값 1·기본
+    // 매개변수다(UE).
     soundgraph::SoundGraphModulation& modulation = *made.Value();
     for (uint32 index = 0; index < source->modulatorCount; ++index) {
         const ControlModulatorRef& modulator = source->modulators[index];

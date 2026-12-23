@@ -4,6 +4,8 @@
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <EditorFramework/Style/ClassIconCache.h>
+#include <EditorFramework/Style/ClassIcons.h>
 #include <Gameplay/Ai/AiController.generated.h>
 #include <Gameplay/Camera/CameraDirector.generated.h>
 #include <Gameplay/Controller.generated.h>
@@ -24,7 +26,10 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Lights/PointLight.generated.h>
+#include <World/Lights/PointLightComponent.generated.h>
+#include <World/Lights/SpotLight.generated.h>
 #include <World/Physics/PhysicsVolume.generated.h>
+#include <World/SceneComponent.generated.h>
 #include <World/Volume.generated.h>
 #include <World/World.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
@@ -45,6 +50,7 @@ using namespace rocks;
 
 namespace placement_catalog_tests_file {
 
+using editor::ClassIcons;
 using editor::PlacementCatalog;
 using editor::PlacementCategory;
 using editor::PlacementItem;
@@ -426,13 +432,13 @@ TEST(PlacementCatalog_IconFollowsParentChain) {
     REQUIRE(fixture.registered);
     PlacementCatalog catalog(fixture.allocator, fixture.types);
 
-    auto own = catalog.ClassIconName(ObjectTypeIdOf<PointLight>());
+    auto own = ClassIcons::NameOf(fixture.types, ObjectTypeIdOf<PointLight>());
     REQUIRE(own);
     CHECK(own.Value() == "PointLight");
     // 아이콘이 없는 볼륨 파생은 Volume, 아이콘이 없는 Actor 파생은 Actor다.
-    auto physics = catalog.ClassIconName(ObjectTypeIdOf<PhysicsVolume>());
-    auto bounds = catalog.ClassIconName(ObjectTypeIdOf<NavMeshBoundsVolume>());
-    auto plain = catalog.ClassIconName(ObjectTypeIdOf<PlacementFixturePlainActor>());
+    auto physics = ClassIcons::NameOf(fixture.types, ObjectTypeIdOf<PhysicsVolume>());
+    auto bounds = ClassIcons::NameOf(fixture.types, ObjectTypeIdOf<NavMeshBoundsVolume>());
+    auto plain = ClassIcons::NameOf(fixture.types, ObjectTypeIdOf<PlacementFixturePlainActor>());
     REQUIRE(physics && bounds && plain);
     CHECK(physics.Value() == "Volume" && bounds.Value() == "Volume" && plain.Value() == "Actor");
 
@@ -446,7 +452,25 @@ TEST(PlacementCatalog_IconFollowsParentChain) {
           zone->icon == ui::VectorImageKey::FromPath("ClassIcons/Volume"));
 
     // 등록되지 않은 타입은 등록부 오류다.
-    CHECK(catalog.ClassIconName(TypeId{0x1234u, 0x5678u}).Error() == ErrorCode::NotFound);
+    CHECK(ClassIcons::NameOf(fixture.types, TypeId{0x1234u, 0x5678u}).Error() ==
+          ErrorCode::NotFound);
+
+    // 컴포넌트는 같은 일을 하는 Actor의 그림을 쓰고, 표에 없으면 부모의 것이다(47.4.1절 2).
+    auto light = ClassIcons::NameOf(fixture.types, ObjectTypeIdOf<PointLightComponent>());
+    auto scene = ClassIcons::NameOf(fixture.types, ObjectTypeIdOf<SceneComponent>());
+    REQUIRE(light && scene);
+    CHECK(ClassIcons::KeyOf(light.Value()) ==
+          ui::VectorImageKey::FromPath("ClassIcons/PointLight"));
+    CHECK(scene.Value() == "SceneComponent");
+
+    // 기억하는 찾기는 같은 답이고, 찾지 못하면 Actor다.
+    editor::ClassIconCache cache(fixture.allocator);
+    CHECK(cache.Find(&fixture.types, ObjectTypeIdOf<PointLight>()) ==
+          ClassIcons::KeyOf("PointLight"));
+    CHECK(cache.Find(&fixture.types, ObjectTypeIdOf<PointLight>()) ==
+          ClassIcons::KeyOf("PointLight"));
+    CHECK(cache.Find(&fixture.types, TypeId{0x1234u, 0x5678u}) == ClassIcons::Fallback());
+    CHECK(cache.Find(nullptr, ObjectTypeIdOf<SpotLight>()) == ClassIcons::Fallback());
 }
 
 } // namespace placement_catalog_tests_file

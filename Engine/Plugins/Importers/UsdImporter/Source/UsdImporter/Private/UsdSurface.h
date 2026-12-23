@@ -65,6 +65,9 @@ Result<void> ReadMaterialBody(Tokens& tokens, BoundMaterial& material) noexcept;
 Result<void> ReadFaceSubset(Tokens& tokens, SurfaceLayer& surface) noexcept;
 Result<void> ReadUv(Tokens& tokens, SurfaceLayer& surface, StringView type,
                     StringView name) noexcept;
+// 재질의 UsdUVTexture가 가리키는 그림 경로를 처음 나온 순서로 한 번씩 모은다(`image:<번호>` 역할의
+// 번호다).
+Result<void> CollectImages(const SurfaceLayer& surface, Array<StringView>& images) noexcept;
 Result<void> CreateFaceMaterials(Layer& layer, Span<const AssetImportSource> sources,
                                  InterchangeMesh& mesh) noexcept;
 Result<void> ReadInterpolation(Tokens& tokens, StringView& mode) noexcept;

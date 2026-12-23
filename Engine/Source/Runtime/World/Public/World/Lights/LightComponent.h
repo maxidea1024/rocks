@@ -45,6 +45,12 @@ public:
     //   const float brightness = light.ComputeLightBrightness(); // IES 없음
     float ComputeLightBrightness(const LightProfileBrightness& profile = {}) const noexcept;
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 뷰포트 아이콘은 라이트 색을 띤다(UE FSpriteSceneProxy — ALight면 LightColor). UE는 8비트 값을
+    // 선형 값으로 읽어 곱하므로 그 선형 값을 sRGB로 옮긴다. Sky Light는 이 class가 아니라 흰색이다.
+    Color EditorSpriteTint() const noexcept override;
+#endif
+
     // 빛이 나가는 방향(월드 +X 축 단위 벡터 — UE GetDirection)이다. 월드 행렬 축이 0이면 +X다.
     Vec3d Direction() const noexcept;
 

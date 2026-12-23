@@ -1,6 +1,6 @@
 # 게임 네트워킹
 
-기준일: 2026-12-22 · 개정 5 · 상태: **설계(NW1 착수 전)**
+기준일: 2026-12-23 · 개정 18 · 상태: **구현 중(NW1–NW4 끝, 다음 NW5)**
 
 서버 권한 멀티플레이를 위한 전송·복제·RPC·예측·매치메이킹과 그 진단 도구의 구현 스펙이다. 모델은 UE 5.8의 네트워킹(서버 권한, 역할, 복제 필드, RPC, 휴면, 관련성)을 따르고, 내부 구조는 UE Iris 방식 하나만 만든다. 전체 계획 17장의 구체안이며 17장과 다른 곳은 11장 결정 표에 적었다. HTTP 문서 묶음인 [Networking](../Networking/HttpRequest.ko.md)과는 다른 기능이다.
 
@@ -14,9 +14,9 @@
 | [6. 복제](06-Replication.ko.md) | 복제 객체와 ID, schema, 양자화, 변경 통지, 상태 저장소, 생성·파괴, subobject, 참조, 조건, 휴면, 표준 타입, 역할 |
 | [7. 관심·우선순위·압축](07-InterestPriority.ko.md) | 필터 단계, 관심 격자, 월드 스트리밍 연동, 우선순위와 예산, 송신 주기 단계, delta, 패킷 쓰기, 손실 처리 |
 | [8. RPC](08-Rpc.ko.md) | 선언, 방향, 전달 종류, 순서, 검증·빈도 제한, Sparks 개정 |
-| [9. 예측](09-Prediction.ko.md) | tick 시계, 입력 stream, 보정·재실행, 실행 문맥, 화면 보간, lag compensation, 캐릭터 이동, 결정성 |
+| [9. 예측](09-Prediction.ko.md) | tick 시계, 입력 stream, 보정·재실행, 실행 문맥, 화면 보간, lag compensation, 캐릭터 이동, 결정성, 애니메이션 동기화 |
 | [10. 진단·통계](10-Diagnostics.ko.md) | 통계 체계와 카운터 표, Trace·로그, 콘솔, overlay, 조건 시뮬레이터, 패킷 캡처, 질의 도구, 예측 디버거, 운영 지표, 봇, Strata |
-| [11. 결정·단계](11-DecisionsStages.ko.md) | 결정 NWD1–NWD59, UE와 다른 점, 단계 NW1–NW19, 시험·완료 기준, 다른 문서 개정 요청, 확인 필요 항목 |
+| [11. 결정·단계](11-DecisionsStages.ko.md) | 결정 NWD1–NWD62, UE와 다른 점, 단계 NW1–NW20, 시험·완료 기준, 다른 문서 개정 요청, 확인 필요 항목 |
 | [12. 매치메이킹](12-Matchmaking.ko.md) | 매치메이킹 서버 `NetMatch`: 신원, 대기열 정의, 파티와 매치 요청, 매치 구성, 수락 확인, 게임 서버 배정과 플레이어 호스팅, 승인 토큰·ticket 발급, 보충과 재참가, 평점과 저장소, 세션 목록 |
 | [13. 매치메이킹 운영](13-MatchmakingOperations.ko.md) | 지역과 ping, 방어와 한도, 장애와 재시작, 실행 구조와 규모, 진단, 게임 쪽 API, UE 대조, 시험 |
 
@@ -83,3 +83,16 @@ UE 이름은 위 표와 1장 대조에만 쓴다. 다른 장과 코드는 Rocks 
 | 3 | 2026-12-22 | Sparks 14.10절의 질문 Q1–Q11 반영(8.8절의 표). 빈도 제한을 `NetRateLimit`·`NetBurst` 둘로, RPC 문맥의 `caller`를 `Player`로(소유 플레이어 없는 자기 호출은 null)·`NetRpcTime`, RPC 객체 인자의 범위 검사, 초기 통지 순서(BeginPlay 앞, `OnReplicated`만)와 적용 종류, 보통 컨테이너 필드의 직렬화, schema 해시를 안정 ID로, 정적 토큰 표를 쿠킹 대상과 무관하게, 보정 뒤 묶음 통지, 예측 묶음의 입력 조각과 배치 번호 |
 | 4 | 2026-12-22 | 매치메이킹 서버 추가(사용자 지시): 12장, 모듈 `NetMatchClient`·`NetMatchService`와 프로그램 `NetMatch`, 4장 ticket과 5.4절 승인 토큰의 내장 발급자, 가벼운 연결 설정(3.4절), 결정 NWD45–NWD52, 단계 NW18·NW19, 확인 항목 Q4·Q5 |
 | 5 | 2026-12-22 | 설계 리뷰 반영과 엔진 런타임 44장 맞춤. 매치메이킹: 12장을 12·13장으로 나눔, host 인증서와 배정 증서, 결과의 원자적·멱등 반영과 확인 응답, host 상태(`Suspect`·`Lost`)와 배정 취소, 재접속 때 상태 다시 보내기와 메시지의 ID, 재개 토큰, HMAC 대기 증명·파티 증서(직전 부팅·한 번), 복구 유예, 신원 확인 전 한도, `NetMatch` 시각 기준 만료, 자리 예약(보충·재참가), matcher의 집합 상태·결핍 채우기·되돌림·끌림 한계·대기 상한·작업 단위 예산·조각 실행, 분할 순서, 가벼운 연결 설정의 내역, 세션 토큰과 `NetSessionProvider` 개정, 모듈 의존 정리, 플레이어 호스팅의 판별 ticket·가명 명단, 진단 보강, UE 대조 정정(EOS·Steam은 매치메이킹 미지원). 그 밖: 입력 조각을 자리 번호로(배치 번호 삭제), 클라이언트의 복제 클래스 instance는 권한 없음, 큰 갱신 레코드의 길과 보통 컨테이너 상한, 통지 순서 보완, 정적 토큰 표의 경로 해시, 빌드 ID 미검증·빈도 제한을 해시에서 뺌, `fromNetwork`와 `caller` 수명, 제어 흐름 메시지의 가림. Sparks 답신 반영(`Caller`의 Sparks 타입 `SessionPlayer?`, `FromNetwork`, `HasAuthority`의 판정 단위를 루트 Actor 묶음으로). 엔진 런타임 44장이 다르게 정한 여덟 가지(누적 배율의 자리, `Player`·`PlayerJoinInfo`, 월드 전환 이어받기, `WorldReady` 범위와 초기 집합, BeginPlay 한 frame 뒤, 이동 스텝 연결, `NetHost` 소유, 비활성 PlayerState). 결정 NWD53–NWD59 |
+| 6 | 2026-12-22 | NW1 구현에서 정한 것: 소켓 API(받는 칸과 보내는 datagram의 형을 나눔, 통계 블록을 호출마다 받음, 처리한 개수, `Wake`·`TryRebind`), 네트워크 모듈의 할당기, `NetStat` 등록과 `NetStatPublisher`, 소켓 통계 세 개 추가, 조건 시뮬레이터의 손실·흔들림·순서 규칙과 난수 stream |
+| 7 | 2026-12-22 | NW2를 구현하기 전에 정한 것: ACK를 부르는 패킷의 구분, ACK frame 배치, 손실 시한의 여유, 난수 0인 `Ping`, 끝점과 연결 상태, Reject 처리, 쿠키 계산, `NetConnectionClient`, 수신 lane을 NW9로 나눔, `NetDiagnostics`와 `net-report`의 NW2 범위 |
+| 8 | 2026-12-22 | NW2 구현을 반영: 종류 6 이상은 모두 길이를 실음, prefix 한도와 handshake CVar, 정원 초과는 봉인한 `Close`, 수신 한도는 받아들인 연결에만, 진단 목록은 소유자가 두는 객체, 연결 지정 글, 캡처 ring·dump·연속 캡처의 한도, NW3·NW14로 미룬 것의 자리. 리뷰 반영: 키 합의만 세는 handshake 예산(위조로 막히지 않게), 손실 시한이 상대의 tick을 따름, 배포 클라이언트에서 캡처를 뺌 |
+| 9 | 2026-12-22 | NW3을 구현하기 전에 정한 것: 연결이 `Message`를 직접 처리, `Message` 배치와 1,024 byte 고정 조각, 512 KiB 크기 창과 위반 조건, 빚을 허용하는 예산, 손실률을 믿는 최소 표본, 경로 후보의 조건과 `Ping` 횟수, `net.sim.rebind`·`fail_path`, overlay 1의 범위. 8.6절을 Sparks SD89에 맞춤(타깃 종류로 본문 제거, `StrippedCode`). 구현 리뷰 반영: 옮기기 전 패킷은 새 경로의 손실·RTT에서 뺌, 경로 확인 1 s 시한, 빚의 한도, 참가 전 수신 제한, `CloseAfterMessages` |
+| 10 | 2026-12-22 | NW4를 구현하기 전에 정한 것: 엔진을 모르는 `NetSession` 모듈(NWD60), NW4를 a–d로 나눔, 접속 메시지의 종류 번호와 길이 상한, 겹친 것 제거(`JoinRequest`의 프로토콜 번호, `JoinAccepted`의 토큰 테이블 해시, `Goodbye`), `JoinTimeout`, 승인을 기다리는 연결도 정원에 셈, 서버 비밀번호의 증명 방식, 상태 질의 하나로 LAN 찾기와 개발용 키까지(NWD61) |
+| 11 | 2026-12-23 | NW4b를 구현하기 전에 정한 것: 상태 응답의 칸과 상한, 질의를 다시 보내는 때, LAN 찾기가 보내는 주소(망마다 directed broadcast·multicast·이 기계)와 instance 번호로 합치기, `NetServerBrowser`, 끝점의 `NetRawDatagramHandler`, `net-query`. 리뷰 반영: link-local의 한도 단위, 휴대 기기의 LAN 찾기 제약, 이름이 푼 주소를 모두 묻기 |
+| 12 | 2026-12-23 | 설정 구조체의 시간을 ms로(사용자 결정, 2.9절). 재는 값은 ns 그대로 |
+| 13 | 2026-12-23 | NW4d: 전용 서버 루프와 부트를 `DedicatedServer` 모듈로(2.1·2.5절, BuildTargets 3.7절 BS7). NW4c는 엔진 런타임의 World 변경을 기다려 NW4d를 먼저 한다 |
+| 14 | 2026-12-23 | NW4c2·c3을 구현하기 전에 정한 것(5.11절): `NetInstanceSubsystem`·`NetHost`·`NetPlayer`의 몫, 서버가 듣기 시작하고 끝내는 때, 나간 접속자의 정리 시점, 클라이언트 상태와 월드 열기, 끝난 뒤 돌아가는 곳, 확인하지 않는 승인과 모르는 키의 허용 설정, 명령과 CVar |
+| 15 | 2026-12-23 | NW4c 구현: `--connect=` 대신 설정 `net.connect`(실행 파일마다 인자를 읽지 않게), `DedicatedServer`가 `NetGame`을 링크해 `net.tick.*`를 채움, 세션 World를 열지 못했을 때 바로 `Standalone`으로 돌아가기, 한 frame 안에 끝난 접속도 알리기, 로그인 hook의 추방은 `Kicked` |
+| 16 | 2026-12-23 | `Text` 필드는 푼 글자 대신 이력째 보냄(6.3절, Localization LZ7). 네트워크에서 온 키는 "빠진 키" 기록에 남기지 않음 |
+| 17 | 2026-12-23 | 용량 산정표(11.7절, 사용자 요구): 서비스 때 서버 대수·회선·메모리를 산출할 근거를 NW9·NW12·NW14·NW17·NW18에서 잼. 숫자마다 측정 번호와 원본 기록, 식의 검증, 권장 구성의 실제 확인. `NetBot --sweep`·`--plan`, 운영 지표에 프로세스 CPU·머리를 더한 byte |
+| 18 | 2026-12-23 | 애니메이션 동기화(9.15절, NWD62): 재생 기록을 상태로 복제하는 `NetAnimation`, 예측 재생, root motion, 서버의 판정 시점, 단계 NW12·NW20 |

@@ -4,7 +4,7 @@
 #include <Localization/Loc.h>
 #include <Localization/TextKey.h>
 #include <Localization/TextMemory.h>
-#include <Localization/TextPattern.h>
+#include "CodeTextRules.h"
 
 namespace rocks {
 
@@ -42,6 +42,9 @@ constexpr uint32 ScanHexLetterBase = 10;
 // 오류 메시지 조립 버퍼와 리터럴 값 버퍼의 처음 크기다.
 constexpr usize ScanMessageBytes = 192;
 constexpr usize ScanCodePointBytes = 8;
+
+// 값 오류 메시지에 쓰는 이름이다(CheckCodeTextValues).
+constexpr CodeTextPartNames ScanPartNames{"LocInfo note", "maxChars"};
 
 // 호출로 보는 앞 식별자다(나머지 식별자 뒤의 `Loc(`는 선언이다).
 constexpr StringView ScanCallKeywords[] = {"return", "co_return", "co_yield", "throw",
@@ -603,10 +606,7 @@ private:
     bool FailValue(ScanValue value, const ScanToken& at) noexcept {
         switch (value) {
         case ScanValue::Key:
-            return Fail(at,
-                        "the key is not a valid text key (segments of A-Z, a-z, 0-9 and _ "
-                        "joined by '.', at most {} bytes)",
-                        MaxTextKeyBytes);
+            return Fail(at, CodeTextKeyFormat, MaxTextKeyBytes);
         case ScanValue::Source:
             return Fail(at, "the source text is not valid UTF-8");
         case ScanValue::Note:
@@ -945,8 +945,6 @@ private:
                 if (!ReadLiteral("LocInfo note", ScanValue::Note, text.note, noteAt_)) {
                     return false;
                 }
-
-                hasNote_ = true;
             } else {
                 sawMaxChars = true;
                 maxCharsAt_ = current_;
@@ -968,68 +966,38 @@ private:
         return Step();
     }
 
-    static bool ContainsNul(StringView value) noexcept {
-        for (usize index = 0; index < value.ByteCount(); ++index) {
-            if (value.Data()[index] == '\0') {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    // 원문 검사(컴파일 때와 같은 규칙 — 4.5절). 서식 문법은 Loc만 본다.
-    bool CheckSource(const ScannedCodeText& text) noexcept {
-        const StringView source = text.source.View();
-        if (source.IsEmpty()) {
-            return Fail(sourceAt_, "the source text is empty");
-        }
-
-        if (ContainsNul(source)) {
-            return Fail(sourceAt_, "the source text contains NUL");
-        }
-
-        if (source.ByteCount() > MaxTextLiteralBytes) {
-            return Fail(sourceAt_, "the source text is longer than {} bytes", MaxTextLiteralBytes);
-        }
-
-        if (text.kind == ScannedCodeTextKind::Invariant) {
-            return true;
-        }
-
-        usize literalChars = 0;
-        const TextPatternFailure failure = ValidateTextPattern(source, &literalChars);
-        if (failure.Failed()) {
-            return Fail(sourceAt_, "the source text has a format error: {} at byte {}",
-                        TextPatternErrorName(failure.error), failure.offset);
-        }
-
-        if (text.maxChars != 0 && literalChars > text.maxChars) {
-            return Fail(maxCharsAt_, "the source text has {} characters, more than maxChars {}",
-                        literalChars, text.maxChars);
-        }
-
-        return true;
-    }
-
-    // 값 검사다. UTF-8은 ReadLiteral이 이미 보았다.
+    // 값 검사다(컴파일 때와 같은 규칙 — 4.5절, Sparks 수집과 한 구현). UTF-8은 ReadLiteral이 이미
+    // 보았다. 서식 문법은 Loc만 본다.
     bool CheckValues(const ScannedCodeText& text) noexcept {
-        if (text.kind == ScannedCodeTextKind::Loc && !IsValidTextKey(text.key.View())) {
-            return FailValue(ScanValue::Key, keyAt_);
+        StringBuilder<ScanMessageBytes> message(allocator_);
+        CodeTextPart part = CodeTextPart::Source;
+        auto checked = text.kind == ScannedCodeTextKind::Invariant
+                           ? CheckCodeTextSource(text.source.View(), message)
+                           : CheckCodeTextValues(CodeTextValues{text.key.View(), text.source.View(),
+                                                                text.note.View(), text.maxChars},
+                                                 ScanPartNames, part, message);
+        if (!checked) {
+            allocationStatus_ = Result<void>::Failure(checked.Error());
+            return false;
         }
 
-        if (hasNote_) {
-            const StringView note = text.note.View();
-            if (ContainsNul(note)) {
-                return Fail(noteAt_, "the LocInfo note contains NUL");
-            }
+        return checked.Value() || Fail(PartToken(part), "{}", message.View());
+    }
 
-            if (note.ByteCount() > MaxTextNoteBytes) {
-                return Fail(noteAt_, "the LocInfo note is longer than {} bytes", MaxTextNoteBytes);
-            }
+    // 값의 자리다(오류 위치).
+    const ScanToken& PartToken(CodeTextPart part) const noexcept {
+        switch (part) {
+        case CodeTextPart::Key:
+            return keyAt_;
+        case CodeTextPart::Note:
+            return noteAt_;
+        case CodeTextPart::Source:
+            return sourceAt_;
+        case CodeTextPart::MaxChars:
+            return maxCharsAt_;
         }
 
-        return CheckSource(text);
+        return callName_;
     }
 
     // 호출 하나를 읽는다. current_는 `(`다. 끝나면 current_는 `)` 다음 토큰이다.
@@ -1038,7 +1006,6 @@ private:
         failure_ = CallFailure{};
         allocationStatus_ = Result<void>::Success();
         failureStatus_ = Result<void>::Success();
-        hasNote_ = false;
         const usize callDepth = depth_;
         bool closed = false;
         maxCharsAt_ = ScanToken{};
@@ -1121,7 +1088,6 @@ private:
     ScanToken sourceAt_;
     ScanToken noteAt_;
     ScanToken maxCharsAt_;
-    bool hasNote_ = false;
     // 호출 안(그 `(`의 괄호 깊이 이상)인지다 — 전처리 줄 오류.
     bool inCall_ = false;
     usize callDepth_ = 0;

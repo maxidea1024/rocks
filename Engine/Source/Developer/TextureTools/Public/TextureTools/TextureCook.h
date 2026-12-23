@@ -124,6 +124,23 @@ ROCKS_TEXTURETOOLS_API uint32 TextureOptionalMipCount(uint32 numMips, uint32 str
 ROCKS_TEXTURETOOLS_API TextureSamplerFilter
 TextureCookSamplerFilter(TextureFilter filter, const TextureLodGroup& group) noexcept;
 
+// 쿠킹 샘플러다(platformData.sampler와 같은 값 — 주소·Border 색, TextureCookSamplerFilter, 그룹
+// maxAniso). texture는 dimension의 클래스여야 한다(PrepareTextureBuild가 준 차원). 주소를 갖지 않는
+// Cube·CubeArray는 Clamp다. 굽기 머티리얼 평가가 원본 있는 텍스처의 샘플러를 이 함수로 정한다.
+ROCKS_TEXTURETOOLS_API TextureSamplerSettings TextureCookSampler(
+    const Texture& texture, TextureDimension dimension, const TextureLodGroup& group) noexcept;
+
+// 유효 mip 읽기 옵션이다(텍스처 값 option이 Default면 그룹 값).
+ROCKS_TEXTURETOOLS_API TextureMipLoadOptions
+TextureEffectiveMipLoad(TextureMipLoadOptions option, const TextureLodGroup& group) noexcept;
+
+// 쿠킹이 mip 하나만 남기는지다(12.5.1절 7 SC2). effective는 유효 옵션, topX·topY·numMips는 쿠킹
+// 사슬의 첫 mip 크기와 mip 수(TextureLinearInfo의 cooked 칸)다. OnlyFirstMip이고, Texture2D이고,
+// mip이 둘 이상이고, 가로·세로가 2의 거듭제곱일 때만 참이다(그 밖에는 사슬을 그대로 둔다).
+ROCKS_TEXTURETOOLS_API bool TextureKeepsOnlyFirstMip(TextureMipLoadOptions effective,
+                                                     TextureDimension dimension, uint32 topX,
+                                                     uint32 topY, uint32 numMips) noexcept;
+
 // 텍스처 쿠킹 처리기다(TypeIdOf<Texture>()에 등록 — 파생 다섯 클래스에 쓰인다). 한 스레드에서
 // 쓴다(쿠킹 실행기와 같다). Cook 오류: 설정 판정 이슈 → 첫 이슈의 코드(UnsupportedSetting은
 // Unsupported, InvalidSetting은 InvalidArgument — detail = 이슈 수), 유효 설정·빌드의 오류(진단은

@@ -99,8 +99,9 @@ struct StaticMeshImportSpec {
     int32 numStreamedLods = StaticMeshGroupStreamedLods;
     Span<const StaticMeshImportInt> numStreamedLodsPerPlatform{};
     VirtualGeometrySettings virtualGeometry;
-    // 재임포트에서도 설정(LOD 빌드·축소·화면 크기, 에셋 설정·참조 둘)을 명세 값으로 바꾼다(교환
-    // 경로처럼 원본 쪽이 설정의 정본일 때). 거짓이면 재임포트가 옛 설정을 보존한다(UE와 같다).
+    // 재임포트에서도 설정(LOD 빌드·축소·화면 크기, 에셋 설정·참조 둘)과 LOD 목록·슬롯 머티리얼·
+    // 단순 충돌을 명세 값으로 바꾼다(교환 경로처럼 원본 쪽이 설정의 정본일 때). 거짓이면
+    // 재임포트가 옛 값을 보존한다(UE와 같다).
     bool replaceSettingsOnReimport = false;
     // 끝에 라이트맵 설정 제약(EnforceStaticMeshLightmapRestrictionsFromSource — Docs/Design/Ignis
     // 14.7.3절)을 에셋 값에 적용하고 바뀐 필드마다 LightmapSettingAdjusted 경고를 남긴다. 교환
@@ -112,10 +113,12 @@ struct StaticMeshImportSpec {
 // 1–StaticMeshMaxLods → LOD마다 원본이나 baked → 원본마다 ValidateMeshSource → 섹션 정보 순서·LOD
 // 범위 → 슬롯 수 → 이름·프로파일 키 → 단순 충돌·볼록 형상 → 참조 타입) 그다음에 원본·볼록 형상
 // bulk를 context.AddBulk로 넘기고 필드를 쓴다. 새 임포트는 임포트가 정하는 필드를 모두 쓴다.
-// 재임포트(context.IsReimport())는 사용자 편집을 보존한다(5.5.3절 6 — importedSlotName이 같은 옛
-// 슬롯의 slotName·머티리얼·UV 밀도, 편집기에서 만든 소켓, LOD·에셋 설정;
-// replaceSettingsOnReimport면 설정은 명세 값). renderData는 비운다. 값 정리는 하지 않는다(빌드 몫
-// — 3.3절).
+// 재임포트(context.IsExistingOutput(output))는 사용자 편집을 보존한다(5.5.3절 6 —
+// importedSlotName이 같은 옛 슬롯의 slotName·머티리얼·UV 밀도, 편집기에서 만든 소켓, LOD·에셋 설정,
+// 명세에 충돌이 없을 때의 단순 충돌, 명세 LOD 뒤에 있던 따로 넣은 LOD·생성 LOD와 그것이 쓰는
+// 슬롯·섹션 정보 — Docs/Design/MeshEditor 10장 MXD19). replaceSettingsOnReimport면 이것들도 명세
+// 값이다. 따로 넣은 LOD가 명세 LOD와 번호가 겹치면 바꾸고 ImportedLodReplaced를 남긴다.
+// renderData는 비운다. 값 정리는 하지 않는다(빌드 몫 — 3.3절).
 //
 // 오류(진단은 context.Fail): LOD 수·원본 없음·섹션 정보·슬롯 수·이름(intern의 원래 오류)·프로파일
 // 키 (비었거나 겹침) InvalidSetting(detail = 위치), 원본 검증 실패는 ValidateMeshSource의

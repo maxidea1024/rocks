@@ -372,6 +372,10 @@
       "source": "Rotation",
       "context": "rocks::core_type_bindings::TransformBinding::rotation DisplayName"
     },
+    "943a691f-e5dd-b52f-af22-dafd34391408": {
+      "source": "Interval",
+      "context": "Category Interval"
+    },
     "98846b4e-8e61-ff0a-990c-8f69d7a7c4a3": {
       "source": "Constant",
       "context": "rocks::core_type_bindings::InterpCurveModeBinding::Constant DisplayName"
@@ -459,6 +463,10 @@
     "bba167d7-8f68-2809-1ab8-66733c087360": {
       "source": "Matrix",
       "context": "Category Matrix"
+    },
+    "c0f81fa9-df7c-08f7-2656-da4b4434395f": {
+      "source": "Float Interval Binding",
+      "context": "rocks::core_type_bindings::FloatIntervalBinding DisplayName"
     },
     "c1e63678-d450-f92a-5f37-7836f4f9e312": {
       "source": "Curve Auto",
@@ -560,6 +568,10 @@
       "source": "Arrive Tangent",
       "context": "rocks::core_type_bindings::InterpCurvePointFloatBinding::arriveTangent DisplayName"
     },
+    "e4601bcf-d310-85ee-24c4-e0b4126bcfed": {
+      "source": "Min",
+      "context": "rocks::core_type_bindings::FloatIntervalBinding::min DisplayName"
+    },
     "e4c6b375-47bb-b468-0acb-2fdfacf47d0d": {
       "source": "Rotator",
       "context": "Category Rotator"
@@ -575,6 +587,10 @@
     "e6e6c94d-3934-58d1-c6a6-80a26a521d6e": {
       "source": "Z",
       "context": "rocks::core_type_bindings::QuatdBinding::z DisplayName"
+    },
+    "e95a2993-fa43-ec7f-1d0c-064484054d81": {
+      "source": "Max",
+      "context": "rocks::core_type_bindings::FloatIntervalBinding::max DisplayName"
     },
     "e99de04a-7816-f0af-a127-5232258a5355": {
       "source": "Mode",

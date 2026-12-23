@@ -219,7 +219,8 @@ Result<AudioMixer> AudioMixer::TryCreate(const AudioMixerConfig& config,
 }
 
 Result<void> AudioMixer::CreateBuses(Allocator& allocator) noexcept {
-    // 버스 표·plan 버퍼·scratch를 미리 잡는다(3.45.3절 — 블록 처리와 제어 쪽은 할당하지 않는다).
+    // 버스 테이블·plan 버퍼·scratch를 미리 잡는다(3.45.3절 — 블록 처리와 제어 쪽은 할당하지
+    // 않는다).
     const uint32 buses = config_.maxBuses;
     const uint32 outputs = OutputChannelCount();
     const uint32 frames = config_.blockFrames;
@@ -328,7 +329,7 @@ Result<void> AudioMixer::CreateBuses(Allocator& allocator) noexcept {
     return Result<void>::Success();
 }
 
-// --- 제어 쪽: clip 표 ---
+// --- 제어 쪽: clip 테이블 ---
 
 Result<AudioClipId> AudioMixer::RegisterClip(const AudioClipDesc& desc) noexcept {
     if (!IsSupportedClipChannelCount(desc.channelCount) || desc.frameCount == 0 ||
@@ -504,6 +505,21 @@ Result<UniquePtr<AudioGenerator>> AudioMixer::UnregisterGenerator(AudioClipId cl
     slot = ClipSlot{};
     slot.generation = generation;
     return Released::Success(Move(owned));
+}
+
+void AudioMixer::ReleaseGenerators() noexcept {
+    for (usize index = 0; index < clips_.Size(); ++index) {
+        ClipSlot& slot = clips_[index];
+        if (slot.generator == nullptr) {
+            continue;
+        }
+
+        generatorOwners_[index].Reset();
+        generatorFifos_[index] = PlanarBuffer{};
+        const uint32 generation = NextGeneration(slot.generation);
+        slot = ClipSlot{};
+        slot.generation = generation;
+    }
 }
 
 // --- 제어 쪽: voice ---
@@ -1222,7 +1238,7 @@ void AudioMixer::ApplyParams(VoiceSlot& slot, const AudioVoiceParams& requested,
         params.panMode = AudioPanMode::Direct;
     }
 
-    // external send plugin voice의 출력·send 원천은 2D 채널 맵이다(UE Is3D 거짓 — 3.55.2절).
+    // external send plugin voice의 출력·send 소스는 2D 채널 맵이다(UE Is3D 거짓 — 3.55.2절).
     const AudioPanMode panMode =
         slot.spatialized && spatializerExternal_ ? AudioPanMode::Direct : params.panMode;
 
@@ -1256,7 +1272,7 @@ void AudioMixer::ApplyParams(VoiceSlot& slot, const AudioVoiceParams& requested,
     float targets[MaxClipChannels][MaxOutputChannels] = {};
     const uint32 outputs = OutputChannelCount();
     if (panMode == AudioPanMode::Soundfield) {
-        // FOA 원천의 가상 decode(3.55.3절). 회전은 위에서 정규화했다.
+        // FOA 소스의 가상 decode(3.55.3절). 회전은 위에서 정규화했다.
         FoaDecodeMatrix decode;
         const bool decoded =
             ComputeFoaDecodeGains(params.soundfieldRotation, config_.layout, decode).IsOk();
@@ -2064,8 +2080,8 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
                 slot.lowPass.Process(voice);
                 slot.highPass.Process(voice);
                 slot.attenuation.Apply(voice);
-                // plugin voice(3.55.2절): 필터·감쇠 뒤 원천을 plugin에 넘긴다. external이면 출력을
-                // 쓰지 않는다(send 원천은 2D 맵 — ApplyParams).
+                // plugin voice(3.55.2절): 필터·감쇠 뒤 소스를 plugin에 넘긴다. external이면 출력을
+                // 쓰지 않는다(send 소스는 2D 맵 — ApplyParams).
                 const bool pluginOutput = slot.spatialized && !spatializerExternal_;
                 const PlanarView pluginOut =
                     WithChannels(spatializerOut_.View(rendered), SpatializerOutputChannels);
@@ -2076,7 +2092,7 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
 
                 MixSignalSends(slot, pluginOutput ? pluginOut : voice,
                                AudioSignalStage::PostAttenuation, offset + produced, rendered);
-                // 앰비소닉 버스 인코드(3.55.3절): 패닝 전 원천(plugin voice의 post는 plugin
+                // 앰비소닉 버스 인코드(3.55.3절): 패닝 전 소스(plugin voice의 post는 plugin
                 // stereo의 FL·FR 위치)을 FOA로 바꾼다. 이득 ramp는 두 지점 모두 사본으로 쓰고 한
                 // 번 진행한다.
                 const bool foaPostWanted = HasAmbisonicSend(slot, AudioSendStage::PostAttenuation);

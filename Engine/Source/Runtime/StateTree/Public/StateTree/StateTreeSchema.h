@@ -70,6 +70,19 @@ public:
         return true;
     }
 
+    // 할 일이 없는 tree를 재울 수 있는지다(UE IsScheduledTickAllowed —
+    // Docs/Design/StateTree 9.13절). 거짓이면 StateTreeExecutionContext::NextScheduledTick이 늘
+    // EveryFrame이다. 참이면 가진 쪽이 NextScheduledTick과 StateTreeTickScheduler를 따라야 한다.
+    virtual bool IsScheduledTickAllowed() const noexcept {
+        return false;
+    }
+
+    // 이 스키마를 쓰는 tree가 상태를 고르는 규칙이다(UE GetStateSelectionRules —
+    // Docs/Design/StateTree 10.12절). 컴파일 때 한 번 읽는다.
+    virtual StateTreeStateSelectionRules StateSelectionRules() const noexcept {
+        return StateTreeStateSelectionRules::Default;
+    }
+
     // 실행 때 실행 문맥이 받아야 하는 문맥 data다(UE GetContextDataDescs). 배열은 이 스키마
     // 객체가 사는 동안 유효해야 한다(컴파일이 template으로 옮긴다).
     virtual Span<const StateTreeExternalDataDesc> ContextDataDescs() const noexcept {

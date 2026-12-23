@@ -1,6 +1,7 @@
 #include <TargetProfiles/TargetProfile.generated.h>
 
 #include <AssetRuntime/CookedManifest.h>
+#include <Core/FileError.h>
 #include <Core/FileRead.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/Json.h>
@@ -53,6 +54,36 @@ bool IsValidProfileId(StringView id) noexcept {
     }
 
     return true;
+}
+
+// 프로파일 폴더 훑기의 상태다.
+struct ProfileIds {
+    Array<String>* ids = nullptr;
+    Result<void> kept = Result<void>::Success();
+};
+
+bool CollectProfileId(const platform::DirectoryEntry& entry, void* context) noexcept {
+    auto& collected = *static_cast<ProfileIds*>(context);
+    const StringView name(entry.name, entry.nameBytes);
+    const usize extension = ProfileJsonExtension.ByteCount();
+    if (entry.info.type != platform::FileType::File || name.ByteCount() <= extension) {
+        return true;
+    }
+
+    const usize idBytes = name.ByteCount() - extension;
+    const StringView id(name.Data(), idBytes);
+    if (StringView(name.Data() + idBytes, extension) != ProfileJsonExtension ||
+        !IsValidProfileId(id)) {
+        return true;
+    }
+
+    String copy(collected.ids->GetAllocator());
+    collected.kept = copy.TryAssign(id);
+    if (collected.kept) {
+        collected.kept = collected.ids->TryPushBack(Move(copy));
+    }
+
+    return static_cast<bool>(collected.kept);
 }
 
 bool IsValidProfileBulkAlignment(uint32 alignment) noexcept {
@@ -451,6 +482,49 @@ Result<void> ReadTargetProfile(const TargetProfileContext& context, StringView i
     }
 
     return CheckShaderFields(out, failure);
+}
+
+Result<void> ListTargetProfileIds(platform::FileSystem& files, StringView engineConfigDirectory,
+                                  Array<String>& out) noexcept {
+    out.Clear();
+    String directory(out.GetAllocator());
+    auto joined = directory.TryAssign(engineConfigDirectory);
+    if (joined) {
+        joined = directory.TryAppend("/");
+    }
+
+    if (joined) {
+        joined = directory.TryAppend(TargetProfileDirectory);
+    }
+
+    if (!joined) {
+        return joined;
+    }
+
+    ProfileIds collected{.ids = &out};
+    const platform::FileStatus listed = files.EnumerateDirectory(
+        directory.View().Data(), directory.View().ByteCount(), &CollectProfileId, &collected);
+    if (!collected.kept) {
+        out.Clear();
+        return Result<void>::Failure(collected.kept.Error());
+    }
+
+    if (!listed) {
+        out.Clear();
+        return Result<void>::Failure(FileErrorCode(listed));
+    }
+
+    // byte 순서다(프로파일은 몇 개뿐이라 삽입 정렬).
+    for (usize index = 1; index < out.Size(); ++index) {
+        for (usize at = index;
+             at > 0 && StringView::CompareBytes(out[at].View(), out[at - 1].View()) < 0; --at) {
+            String moved = Move(out[at]);
+            out[at] = Move(out[at - 1]);
+            out[at - 1] = Move(moved);
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> ReadHostTargetProfile(const TargetProfileContext& context, StringView platform,

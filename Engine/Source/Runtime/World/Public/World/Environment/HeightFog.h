@@ -17,6 +17,12 @@ class ROCKS_WORLD_API HeightFog : public Actor {
 
 public:
     explicit HeightFog(Allocator& allocator) noexcept : Actor(allocator) {
+        SetDefaultSpatiallyLoaded(false);
+    }
+
+    // 맵 전체에 작용하므로 늘 읽는다(Docs/Design/WorldStreaming 2.3절 표).
+    bool CanBeSpatiallyLoaded() const noexcept override {
+        return false;
     }
 
     // 안개를 켜고 끈다: root 컴포넌트의 visible이다(UE OnRep_bEnabled). 오류: root가 없으면

@@ -195,6 +195,7 @@ TEST(PlumeCompiler_ScriptCallKnownNameParameter) {
         REQUIRE(compiled.succeeded);
         CHECK(compiled.messages.IsEmpty());
         CHECK(compiled.uniforms.IsEmpty());
+        CHECK(compiled.parameters.IsEmpty());
         ScriptRun run(compiled, CallConstantRows);
         run.Execute();
         CHECK(run.OutFloat("Particles.Probe", 0, 0) == CallSharedStored);
@@ -206,6 +207,7 @@ TEST(PlumeCompiler_ScriptCallKnownNameParameter) {
         REQUIRE(compiled.succeeded);
         CHECK(compiled.messages.IsEmpty());
         CHECK(compiled.uniforms.IsEmpty());
+        CHECK(compiled.parameters.IsEmpty());
         ScriptRun run(compiled, CallConstantRows);
         for (usize row = 0; row < CallConstantRows; ++row) {
             run.SetFloat("Particles.Lifetime", 0, row, lifetime);

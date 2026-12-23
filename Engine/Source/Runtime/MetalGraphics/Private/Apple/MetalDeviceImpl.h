@@ -121,8 +121,8 @@ struct PipelineRecord {
     // compute가 쓰는 버퍼 view slot과 쓰기 텍스처 slot 마스크다.
     DrawBufferSlots writeSlots;
     uint32 writeTextures = 0;
-    // 스왑체인 패스용 변형이다(색 0이 RGBA8UnormSrgb인 파이프라인을 BGRA8Unorm_sRGB로, 처음 쓸 때
-    // 만든다). descriptor는 그 변형을 만들 원본이다.
+    // 스왑체인 패스용 변형이다(색 0이 RGBA8UnormSrgb·RGBA8Unorm인 파이프라인을 BGRA8Unorm_sRGB·
+    // BGRA8Unorm으로, 처음 쓸 때 만든다). descriptor는 그 변형을 만들 원본이다.
     ObjRef<id<MTLRenderPipelineState>> swapState;
     ObjRef<MTLRenderPipelineDescriptor*> descriptor;
     ObjRef<id<MTLDepthStencilState>> depthStencil;
@@ -145,8 +145,8 @@ struct PipelineRecord {
     // 표본 수(PipelineDesc::sampleCount)다. draw는 pass attachment 표본 수와 같아야 한다(다르면
     // 무시 — IgnoredDraws).
     uint32 sampleCount = 1;
-    // 색 0이 RGBA8UnormSrgb다(스왑체인 패스에서 변형을 쓴다).
-    bool swapVariant = false;
+    // 스왑체인 패스 변형의 색 0 형식이다(Invalid면 변형이 없다).
+    MTLPixelFormat swapFormat = MTLPixelFormatInvalid;
 };
 
 // 창 view의 CAMetalLayer다. drawable은 BeginFrame이 처음 얻어 present할 때까지 쥔다.
@@ -155,6 +155,8 @@ struct SwapChainRecord {
     // 창 view(NSView*·UIView*)다. 메인 스레드에서 놓는다.
     ObjRef<NSObject*> view;
     ObjRef<id<CAMetalDrawable>> drawable;
+    // drawable 텍스처의 BGRA8Unorm view다(SwapChainEncoding::Raw 패스가 처음 쓸 때 만든다).
+    ObjRef<id<MTLTexture>> rawView;
     uint32 width = 0;
     uint32 height = 0;
     bool vsync = true;
@@ -359,9 +361,9 @@ private:
         uint32 height = 0;
         uint32 colorCount = 0;
         uint32 sampleCount = 1;
-        // 색 0의 형식이다(스왑체인은 RGBA8UnormSrgb로 공개한다 — CopyPassTarget 대조).
+        // 색 0의 형식이다(스왑체인은 SwapChainPassFormat으로 공개한다 — CopyPassTarget 대조).
         PixelFormat format = PixelFormat::Unknown;
-        // 스왑체인 drawable 패스다(색 0이 BGRA8Unorm_sRGB).
+        // 스왑체인 drawable 패스다(색 0이 BGRA8Unorm_sRGB, Raw면 BGRA8Unorm).
         bool swapChain = false;
         // offscreen 패스의 색 0 텍스처다(스왑체인 패스는 null).
         TextureHandle texture;

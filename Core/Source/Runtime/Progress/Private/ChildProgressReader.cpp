@@ -330,8 +330,26 @@ Result<void> ChildProgressReader::HandleEnd(const void* raw) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> ChildProgressReader::HandleAlive(const void* raw) noexcept {
+    const JsonValue& object = *static_cast<const JsonValue*>(raw);
+    uint64 work = 0;
+    if (!ChildUnsigned(object, "work", work)) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    // 수가 그대로면 줄을 내는 스레드만 살아 있는 것이다.
+    if (!hasWork_ || work != lastWork_) {
+        stallNanoseconds_ = 0;
+    }
+
+    hasWork_ = true;
+    lastWork_ = work;
+    return Result<void>::Success();
+}
+
 Result<void> ChildProgressReader::FeedLine(StringView line) noexcept {
     if (unsupported_) {
+        stallNanoseconds_ = 0;
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
@@ -354,6 +372,7 @@ Result<void> ChildProgressReader::FeedLine(StringView line) noexcept {
     if (!ChildUnsigned(root, "v", version) || version != ProgressJsonlVersion) {
         // 다른 판의 줄은 뜻을 모른다 — 이 자식의 진행을 끊는다(자식 프로세스는 계속).
         unsupported_ = true;
+        stallNanoseconds_ = 0;
         WarnOnce(ChildWarnVersion,
                  "Child progress uses an unsupported line version; its progress is not shown");
         Finish(true);
@@ -361,6 +380,10 @@ Result<void> ChildProgressReader::FeedLine(StringView line) noexcept {
     }
 
     const StringView event = ChildString(root, "e");
+    if (event == StringView("alive")) {
+        return HandleAlive(&root);
+    }
+
     Result<void> handled = Result<void>::Success();
     if (event == StringView("begin")) {
         handled = HandleBegin(&root);
@@ -376,7 +399,11 @@ Result<void> ChildProgressReader::FeedLine(StringView line) noexcept {
 
     if (!handled && handled.Error() == ErrorCode::CorruptData) {
         WarnOnce(ChildWarnBroken, "A child progress line could not be read; it is ignored");
+        return handled;
     }
+
+    // 부모 쪽에 만들지 못한 작업(상한)의 줄도 자식이 나아간다는 소식이다.
+    stallNanoseconds_ = 0;
 
     return handled;
 }
@@ -398,6 +425,28 @@ void ChildProgressReader::CheckCancel(platform::Process& child) noexcept {
         platform::MonotonicNanoseconds() - cancelSentNanoseconds_ >=
             uint64{desc_.cancelGraceMilliseconds} * ChildNanosecondsPerMillisecond) {
         terminated_ = static_cast<bool>(child.Terminate());
+    }
+}
+
+bool ChildProgressReader::AddStallTime(uint64 nanoseconds) noexcept {
+    if (desc_.stallLimitMilliseconds == 0 || sentCancel_) {
+        return false;
+    }
+
+    stallNanoseconds_ +=
+        nanoseconds < MaxChildStallStepNanoseconds ? nanoseconds : MaxChildStallStepNanoseconds;
+    return stallNanoseconds_ >=
+           uint64{desc_.stallLimitMilliseconds} * ChildNanosecondsPerMillisecond;
+}
+
+void ChildProgressReader::CheckStall(platform::Process& child) noexcept {
+    const uint64 now = platform::MonotonicNanoseconds();
+    const uint64 elapsed = stallCheckedNanoseconds_ == 0 ? 0 : now - stallCheckedNanoseconds_;
+    stallCheckedNanoseconds_ = now;
+    // 강제 종료에 실패하면 다음 반복에서 다시 한다.
+    if (AddStallTime(elapsed) && !terminated_) {
+        terminated_ = static_cast<bool>(child.Terminate());
+        stalled_ = terminated_;
     }
 }
 
@@ -449,6 +498,7 @@ Result<platform::ProcessExit> ChildProgressReader::Run(platform::Process& child)
             }
 
             CheckCancel(child);
+            CheckStall(child);
             continue;
         }
 
@@ -465,6 +515,7 @@ Result<platform::ProcessExit> ChildProgressReader::Run(platform::Process& child)
 
         FeedBytes(chunk, read.bytes);
         CheckCancel(child);
+        CheckStall(child);
     }
 
     if (!discarding_ && !pending_.IsEmpty()) {
@@ -476,6 +527,7 @@ Result<platform::ProcessExit> ChildProgressReader::Run(platform::Process& child)
     platform::WaitResult waited = child.Wait(ChildControlPollMilliseconds);
     while (waited == platform::WaitResult::TimedOut) {
         CheckCancel(child);
+        CheckStall(child);
         waited = child.Wait(ChildControlPollMilliseconds);
     }
 

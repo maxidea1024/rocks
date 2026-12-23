@@ -1,0 +1,5 @@
+# An RPC cannot implement an interface function (S0621, 3.15): the call through the interface has no RPC prefix.
+error S0621 7:21
+error S0621 13:25
+error S0621 20:26
+error S0621 33:17

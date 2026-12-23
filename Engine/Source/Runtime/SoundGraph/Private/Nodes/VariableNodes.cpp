@@ -7,18 +7,23 @@
 // 복사·TVariableDeferredAccessorNode). 컴파일러가 Get Delayed가 있는 변수마다 하나씩 만든다.
 // VariableStore는 이 블록 값을 자기 출력 칸에 옮기고, VariableDelayed는 그 칸을 지연 연결로 받아
 // store보다 먼저 돈다 — 칸에 남은 직전 블록 값을 낸다(첫 블록·Reset 뒤는 Initial). 설정 ints[0]은
-// 값 타입(WaveTable을 뺀 모든 핀 타입)이다.
+// 값 타입이다. VariableStore는 그래프 입력이나 고정 값을 그래프 출력에 이을 때도 쓴다(값을 그대로
+// 낸다).
 namespace rocks::soundgraph::nodes {
 
 namespace {
 
-// WaveTable은 변수가 없다(3.57.47절 f10d1 — view가 원천 버퍼를 가리켜 지연 복사가 깊은 복사가
-// 아니다).
-bool IsVariableNodeType(SoundPinType type) noexcept {
-    return static_cast<uint32>(type) < SoundPinTypeCount && type != SoundPinType::WaveTable;
+bool IsPinType(SoundPinType type) noexcept {
+    return static_cast<uint32>(type) < SoundPinTypeCount;
 }
 
-// 배열 변수의 원소 버퍼다(원천 노드 버퍼는 블록 안에서 바뀌어 깊은 복사가 필요하다).
+// WaveTable은 늦춰 읽을 수 없다(3.57.47절 f10d1). view가 소스 버퍼를 가리켜 다음 블록에는 다른
+// 값이다.
+bool IsDelayedType(SoundPinType type) noexcept {
+    return IsPinType(type) && type != SoundPinType::WaveTable;
+}
+
+// 배열 변수의 원소 버퍼다(소스 노드 버퍼는 블록 안에서 바뀌어 깊은 복사가 필요하다).
 struct VariableArrayBuffer {
     uint64 storage[MaxSoundGraphArray] = {};
 };
@@ -63,7 +68,7 @@ void InitVariableStore(void* state, const SoundNodeSettings& settings,
 Result<void> DescribeVariableStore(const SoundNodeSettings& settings,
                                    SoundNodeLayout& layout) noexcept {
     const auto type = static_cast<SoundPinType>(settings.ints[0]);
-    if (!IsVariableNodeType(type)) {
+    if (!IsPinType(type)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -90,7 +95,7 @@ static_assert(sizeof(VariableDelayedState) <= VariableDelayedBufferOffset,
 Result<void> DescribeVariableDelayed(const SoundNodeSettings& settings,
                                      SoundNodeLayout& layout) noexcept {
     const auto type = static_cast<SoundPinType>(settings.ints[0]);
-    if (!IsVariableNodeType(type)) {
+    if (!IsDelayedType(type)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

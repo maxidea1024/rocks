@@ -27,7 +27,6 @@ namespace rocks::editor {
 
 class EditorLevelSession;
 class OutlinerActorPickerSource;
-class PlacementCatalog;
 
 // Attach To 하위 메뉴의 Actor 선택기다(Docs/Design/RocksStrata 36.3절 19
 // — UE SceneOutlinerModule::CreateActorPicker, LevelEditorContextMenu.cpp FillActorMenu): [검색
@@ -117,7 +116,7 @@ private:
     void Refresh() noexcept;
     // candidates_ 차례로 아이콘을 icons_에 더한다(catalog가 null이면 Actor 아이콘). 할당 실패면
     // 거짓.
-    bool CollectIcons(PlacementCatalog* catalog) noexcept;
+    bool CollectIcons() noexcept;
     // 초점 주기를 다음 프레임 타이머로 건다(붙지 않았으면 다음 배치에서 다시 한다).
     void StartFocusTimer() noexcept;
     void Pick(usize index) noexcept;

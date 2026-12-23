@@ -1,0 +1,17 @@
+# Network rules of 14.3 and 14.4: a '@net' field of an object type is 'T?' (S1002; containers, structs, 'InputAction' and
+# 'Soft' are not concerned), RPCs are not called in 'on Disable' and 'on Destroy' (S0602, also through calls), and a function
+# that implements an engine interface, also one inherited from a base class, is an entry body (S1003).
+error S1002 6:26
+error S1002 7:28
+error S1002 8:26
+error S0602 42:9
+error S0602 43:9
+error S0602 47:9
+error S0602 48:9
+error S1003 56:9
+error S1003 64:9
+error S1003 77:9
+error S1003 87:9
+error S0428 104:22
+error S0621 105:5
+error S0413 109:26

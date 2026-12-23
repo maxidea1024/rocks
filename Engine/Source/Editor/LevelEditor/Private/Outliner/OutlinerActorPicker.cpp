@@ -1,7 +1,6 @@
 #include "OutlinerActorPicker.h"
 
 #include "../LevelEditorLog.h"
-#include "../Placement/PlacementCatalog.h"
 #include "OutlinerActions.h"
 #include "OutlinerActorPickerSource.h"
 #include "OutlinerRow.h"
@@ -10,6 +9,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorFramework/Style/ClassIconCache.h>
 #include <Localization/Loc.h>
 #include <UiCore/KeyEvent.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -25,8 +25,6 @@ namespace {
 
 // 검색 줄 여백이다(Asset Browser 선택기 막대와 같은 값).
 constexpr float ActorPickerBarPadding = 4.0f;
-// 타입 등록부가 없거나 아이콘을 찾지 못할 때의 아이콘 이름이다(클래스 아이콘 표의 첫 이름).
-constexpr StringView ActorPickerFallbackIcon = "Actor";
 
 ui::StackSlot ActorPickerPaddedSlot() noexcept {
     return {.before = ActorPickerBarPadding,
@@ -146,15 +144,7 @@ void OutlinerActorPicker::Refresh() noexcept {
         }
     }
 
-    bool listed = true;
-    if (types_ != nullptr) {
-        PlacementCatalog catalog(allocator_, *types_);
-        listed = CollectIcons(&catalog);
-    } else {
-        listed = CollectIcons(nullptr);
-    }
-
-    if (!listed) {
+    if (!CollectIcons()) {
         Log::Warning(LogLevelEditor, "The Attach To candidate icons could not be listed");
         candidates_.Clear();
         icons_.Clear();
@@ -168,22 +158,10 @@ void OutlinerActorPicker::Refresh() noexcept {
     InvalidateLayout();
 }
 
-bool OutlinerActorPicker::CollectIcons(PlacementCatalog* catalog) noexcept {
+bool OutlinerActorPicker::CollectIcons() noexcept {
+    ClassIconCache cache(allocator_);
     for (const OutlinerAttachCandidate& candidate : candidates_) {
-        StringView iconName = ActorPickerFallbackIcon;
-        if (catalog != nullptr) {
-            auto named = catalog->ClassIconName(candidate.type);
-            if (named) {
-                iconName = named.Value();
-            } else {
-                Log::Warning(
-                    LogLevelEditor,
-                    "The class icon of an Attach To candidate could not be found ({Error})",
-                    ErrorCodeName(named.Error()));
-            }
-        }
-
-        if (!icons_.TryPushBack(PlacementCatalog::ClassIconKey(iconName))) {
+        if (!icons_.TryPushBack(cache.Find(types_, candidate.type))) {
             return false;
         }
     }

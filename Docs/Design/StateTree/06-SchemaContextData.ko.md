@@ -21,7 +21,7 @@ UE 원본:
 | SR2b | property binding: 편집 데이터(대상 노드의 binding 목록 — 소스 id + 경로, 대상 경로), 경로 풀기·호환 판정(UE `GetPropertyCompatibility`)·복사 종류와 승격, 복사 묶음(노드·전환 condition), 실행 복사 시점(들어가기·tick·나가기·condition 평가 — task 마커 `bShouldCopyBoundProperties*`), 출력 binding. Core 경로 쪽 보강(값 자리 찾기)이 선행이다 | 7장 |
 | SR2c | 전역 매개변수(에셋 묶음·Start 초기 매개변수·스키마 `GetGlobalParameterDataType`), 상태 매개변수(자리 기본값·binding·`copyParameterBindingsOnTick`), property ref | 8장 |
 
-- 소스 struct 종류 중 event(`TransitionEvent`·`StateEvent`)는 SR3, 연결 frame의 매개변수(`SubtreeParameterData`)와 property function은 SR4다.
+- 소스 struct 종류 중 event(`TransitionEvent`·`StateEvent`)는 SR3a(9.4절), property function은 SR4b1(10.7절), 연결 frame의 매개변수(`SubtreeParameterData`)는 SR4c2a(10.9절)다.
 
 ### 6.2 스키마
 
@@ -36,14 +36,14 @@ UE 원본:
 | `bool IsNodeTypeAllowed(const TypeLease& nodeType)` | `IsStructAllowed`·`IsClassAllowed` | 거짓 | 컴파일: 노드 만들기(3.7절 7) 전에 노드 객체의 클래스로 묻는다. 거짓이면 Error `State Tree ({Asset}) node ({Node}) type {Type} is not allowed by the schema`와 `InvalidArgument`(그 노드는 만들지 않는다) |
 | `bool IsExternalItemAllowed(const TypeLease& type)` | 같음 | 거짓 | linker(6.4절) |
 | `bool IsStateTypeAllowed(StateTreeStateType type)` | 같음 | 참 | 컴파일 상태 만들기: 거짓이면 Error `State Tree ({Asset}) state ({State}): The State '{StateName}' has a restricted type for the schema.`와 `InvalidArgument` |
-| `bool IsStateSelectionAllowed(StateTreeStateSelectionBehavior behavior)` | 같음 | 참 | 위와 같은 자리: Error `... The State '{StateName}' has a restricted selection behavior for the schema.`. Linked·LinkedAsset 상태는 선택 방식이 TryEnterState로 고정이라 묻지 않는다(SR4) |
+| `bool IsStateSelectionAllowed(StateTreeStateSelectionBehavior behavior)` | 같음 | 참 | 위와 같은 자리: Error `... The State '{StateName}' has a restricted selection behavior for the schema.`. Linked·LinkedAsset 상태는 선택 방식이 TryEnterState로 고정이라 묻지 않는다(10.9절) |
 | `bool AllowTasksCompletion()` | 같음(UE `WITH_EDITOR`지만 컴파일이 쓴다) | 참 | 컴파일: 거짓이면 전역 task·상태의 완료 방식을 Any로 둔다(UE `:1100`·`:1383`) |
 | `Span<const StateTreeExternalDataDesc> ContextDataDescs()` | `GetContextDataDescs` | 빈 값 | 컴파일(6.3절). 돌려준 배열은 스키마 객체가 사는 동안 유효해야 한다 |
 | `Result<void> Link(StateTreeLinker& linker)` | `Link` | 성공 | 컴파일: 모든 노드 다음(6.4절) |
 
 - UE는 노드 형식 허용을 편집기 선택기만 막고 상태 종류·선택 방식 제한은 Warning 뒤 컴파일을 실패시킨다. Rocks는 데이터가 다른 길(도구·import)로도 들어오므로 셋 다 컴파일 Error다(SRD42 — SRD20과 같은 까닭).
 - 검사 순서: 상태 종류 제한은 SR1의 `Unsupported` 검사(3.5절) 뒤, 선택 방식 제한은 종류 제한 뒤다. 한 상태가 둘 다 어기면 둘 다 알린다(단계 안 Error 모으기 — 3.7절).
-- 뒤 단계 함수: `IsScheduledTickAllowed`(SR3), `GetGlobalParameterDataType`(SR2c), `GetStateSelectionRules`(SR4 — 그 전에는 SRD23 고정). UE 편집기 전용 `AllowEnterConditions`·`AllowUtilityConsiderations`·`AllowEvaluators`·`AllowMultipleTasks`·`AllowGlobalParameters`·`AllowQueuedCompilation`은 컴파일이 쓰지 않으므로 Strata StateTree 편집 단계에서 스키마에 더한다.
+- 뒤 단계 함수: `IsScheduledTickAllowed`(SR3), `GetGlobalParameterDataType`(SR2c), `GetStateSelectionRules`(SR4e — 10.12절). UE 편집기 전용 `AllowEnterConditions`·`AllowUtilityConsiderations`·`AllowEvaluators`·`AllowMultipleTasks`·`AllowGlobalParameters`·`AllowQueuedCompilation`은 컴파일이 쓰지 않으므로 Strata StateTree 편집 단계에서 스키마에 더한다.
 - 스키마는 template이 쥐지 않는다(template은 에셋 객체를 가리키지 않는다 — 1.3절). 실행에 필요한 것(문맥 data 서술)은 컴파일이 template에 옮긴다.
 
 ### 6.3 문맥 data 서술과 번호
@@ -154,7 +154,7 @@ public:
 };
 ```
 
-**view 저장**: 문맥이 고정 칸 `InlineArray<StateTreeDataView, StateTreeMaxDataViews>`(64)를 가진다 — 앞은 문맥 data(template 수), 뒤는 수집한 외부 data다(UE `ContextAndExternalDataViews`). 외부 data view 자리는 `문맥 data 수 + 외부 번호`다. 처음 쓸 때(설정·수집) 그 template의 수로 연다. 문맥마다 저장하므로 부모 문맥 없이 콜백 안에서 새로 만든 문맥(5.6절)은 문맥 data가 비어 있다 — 그 문맥은 부모 문맥 생성자로 만들거나 다시 설정한다. 실행 중 할당이 없다(SRD44).
+**view 저장**: 문맥이 고정 칸 `InlineArray<StateTreeDataView, StateTreeMaxDataViews>`를 가진다 — 앞은 문맥 data(template 수), 뒤는 수집한 외부 data다(UE `ContextAndExternalDataViews`). SR4d1b부터 칸은 `StateTreeMaxContextDataViews`(128)개이고 template마다의 외부 data가 이어 쌓인다. 외부 data view 자리는 `그 template 묶음의 시작 + 외부 번호`다(10.10절). 처음 쓸 때(설정·수집) 그 template의 수로 연다. 문맥마다 저장하므로 부모 문맥 없이 콜백 안에서 새로 만든 문맥(5.6절)은 문맥 data가 비어 있다 — 그 문맥은 부모 문맥 생성자로 만들거나 다시 설정한다. 실행 중 할당이 없다(SRD44).
 
 ### 6.6 수집과 검사 시점
 
@@ -202,6 +202,6 @@ public:
 | SRD41 | SR2를 SR2a(스키마·문맥·외부 data)·SR2b(property binding)·SR2c(매개변수·property ref)로 나눈다 | binding은 Core 경로 보강이 선행이고 크다. 매개변수는 binding 위에 선다 |
 | SRD42 | 스키마는 에셋 하위 객체이고 없으면 컴파일 Error다. 노드 형식 허용·상태 종류·선택 방식 제한은 컴파일 Error다 | UE도 스키마 없음은 컴파일 실패다. UE는 노드 형식을 편집기에서만 막는다 — Rocks는 데이터가 다른 길로도 들어온다(SRD20) |
 | SRD43 | data view는 TypeLease와 값(struct는 주소, 객체는 handle)을 빌린다. 호환은 lease `IsA`·interface 구현이다 | 실행기가 Registry 없이 형식을 확인한다. 문맥이 객체 주소를 쥐지 않는다(Borrow 밖 보관 금지) |
-| SRD44 | 문맥·외부 data view는 문맥 안 고정 칸 64개다. 넘으면 컴파일 Error다. SR4(연결 에셋 frame마다 외부 data — 여러 template 합계)에서 상한 판정을 다시 본다 | 문맥은 호출마다 만든다 — 실행 중 할당이 없다. UE는 상한 없이 문맥마다 heap 배열을 만든다 |
+| SRD44 | 문맥·외부 data view는 문맥 안 고정 칸 64개다. 넘으면 컴파일 Error다. 여러 template을 함께 도는 문맥의 상한은 SRD88(10.10절)이 정한다 | 문맥은 호출마다 만든다 — 실행 중 할당이 없다. UE는 상한 없이 문맥마다 heap 배열을 만든다 |
 | SRD45 | 실행기가 수집 때마다 필수 문맥 data를 검사한다(Start·Stop·Tick이 Failed, Error 로그). 외부 data 수집 결과는 UE처럼 문맥마다 한 번 기억한다(실패 포함) | UE는 쓰는 쪽(컴포넌트)이 `AreContextDataViewsValid`를 부르고, 빠지면 노드가 빈 view를 역참조한다. Rocks는 잘못된 view로 노드에 닿지 않게 막는다. 문맥 data 검사는 싸므로 기억하지 않아 수집 뒤 바꾼 값도 잡는다 |
 | SRD46 | 중첩 실행은 부모 문맥 생성자로 문맥 data·수집기·태그 사전을 넘긴다(같은 스키마일 때). 수집 중 같은 instance data 재진입은 Error다 | UE 복사 생성자와 같다. 부모 없이 만든 문맥은 문맥 data가 없어 Stop도 수집 검사에서 실패한다(UE 순서 — 수집이 미루기보다 먼저) |

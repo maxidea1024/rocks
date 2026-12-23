@@ -136,6 +136,11 @@ struct Fixture {
         return LevelSelection::Collect(*world, {}, kind, selected, out).IsOk();
     }
 
+    // 파괴 요청이 없는 살아 있는 Actor·컴포넌트인지다.
+    bool IsAlive(ObjectHandle object) const noexcept {
+        return !world->GetOwningActor(object).IsNull() && !world->IsPendingDestroy(object);
+    }
+
     SystemAllocator allocator;
     TypeRegistry types;
     ModuleRegistration modules;
@@ -285,6 +290,56 @@ TEST(LevelSelection_ApplyRecordsOnce) {
     auto unknown = LevelSelection::Apply(OutlinerEditTarget{}, LevelSelectionKind::All);
     CHECK(unknown.status == CommandStatus::Rejected);
     CHECK(unknown.issue == CommandIssue::UnknownDocument);
+}
+
+// viewport·메뉴의 지우기다(47.6.1절 9): 컴포넌트를 골랐으면 그것만, 아니면 Actor다.
+TEST(LevelSelection_DeletesComponentsBeforeActors) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    CHECK(!LevelSelection::CanDelete(fixture.Target()));
+    CHECK(LevelSelection::Delete({}).issue == CommandIssue::UnknownDocument);
+
+    // 광원 Actor의 루트는 클래스가 선언했고 added는 더한 것이다.
+    SpawnParams params;
+    auto spawned = fixture.world->SpawnActor<PointLight>(params);
+    REQUIRE(spawned);
+    const ObjectHandle light = spawned.Value();
+    auto root = fixture.world->With<Actor>(
+        light, [](Actor& value) noexcept { return value.RootComponent(); });
+    auto added = fixture.world->AddComponent<SceneComponent>(light);
+    REQUIRE(root && added);
+    REQUIRE(
+        fixture.world->With<SceneComponent>(added.Value(), [&root](SceneComponent& value) noexcept {
+            return value.AttachTo(root.Value());
+        }));
+
+    // 클래스가 선언한 컴포넌트만 고르면 지울 것이 없다. Actor까지 지우지 않는다.
+    const ObjectHandle declared[] = {light, root.Value()};
+    REQUIRE(fixture.commands
+                .Select({.document = fixture.document->Id()},
+                        {.mode = editor::SelectionMode::Replace, .handles = declared})
+                .IsSuccess());
+    CHECK(!LevelSelection::CanDelete(fixture.Target()));
+    CHECK(!LevelSelection::Delete(fixture.Target()).IsSuccess());
+    CHECK(fixture.IsAlive(light));
+
+    const ObjectHandle component[] = {light, added.Value()};
+    REQUIRE(fixture.commands
+                .Select({.document = fixture.document->Id()},
+                        {.mode = editor::SelectionMode::Replace, .handles = component})
+                .IsSuccess());
+    CHECK(LevelSelection::CanDelete(fixture.Target()));
+    REQUIRE(LevelSelection::Delete(fixture.Target()).IsSuccess());
+    CHECK(!fixture.IsAlive(added.Value()));
+    CHECK(fixture.IsAlive(light));
+
+    const ObjectHandle one[] = {light};
+    REQUIRE(fixture.Select(one));
+    CHECK(LevelSelection::CanDelete(fixture.Target()));
+    REQUIRE(LevelSelection::Delete(fixture.Target()).IsSuccess());
+    CHECK(!fixture.IsAlive(light));
+    REQUIRE(fixture.document->History().Undo());
+    CHECK(fixture.document->History().CanRedo().allowed);
 }
 
 TEST(LevelSelection_CanApplyAndNoTargets) {

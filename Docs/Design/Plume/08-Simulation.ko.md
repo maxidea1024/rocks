@@ -60,7 +60,7 @@ UE는 월드 관리자가 tick 그룹마다 tick 함수를 걸고, 컴포넌트 
 - 생성 수는 이미터 갱신 단계의 모듈(Spawn Rate·Spawn Burst Instantaneous·Spawn Per Unit 등)이 `SpawnInfo`{count, interpStartDt, intervalDt, spawnGroup}(UE `FNiagaraSpawnInfo`)를 이미터 속성으로 써서 정한다. 이미터 인스턴스가 이 값을 모아 그 프레임 생성 수를 정한다.
 - 생성 단계: 새 행에 대해 입자 생성 스크립트 실행. `interpolatedSpawn`:
   - `NoInterpolation`: 새 입자는 그 프레임 갱신 스크립트를 건너뛴다.
-  - `RunUpdateScript`: 생성 뒤 갱신도 실행(보간 없음).
+  - `RunUpdateScript`: 생성 뒤 갱신도 실행. 모든 새 입자의 생성 시각이 같다(`dt − interpStartDt`). UE 주석은 "값 보간 없음"이지만 코드는 매개변수 보간도 한다(PUD142 — 8.18.1절).
   - `Interpolation`: 생성 시점이 프레임 안에 고르게 퍼졌다고 보고(`interpStartDt + i × intervalDt`), 남은 시간만큼 갱신을 돈다. 빠르게 움직이는 이미터에서 끊김이 없다.
 - 생성 index: `Engine.ExecIndex`, 생성 묶음 안 index, spawn group(UE와 같다).
 - 상한: `FixedCount`는 넘는 생성을 버린다. GPU는 `maxGpuSpawnPerFrame` 상한(8.11절).
@@ -98,7 +98,7 @@ UE는 월드 관리자가 tick 그룹마다 tick 함수를 걸고, 컴포넌트 
 - warmup: 시작 때 `warmup.tickCount`번 `tickDelta`로 미리 돌린다. 그동안 렌더하지 않는다.
 - 고정 틱: `fixedTick`이 있으면 프레임 시간을 고정 간격으로 나눠 여러 번(상한 있음) 돈다.
 - 시간 배율: 컴포넌트 custom time dilation.
-- **결정성**: 시스템·이미터 `determinism`이 켜지면 (1) 무작위는 시드 난수만(시드 = 시스템 시드 ⊕ 이미터 시드 ⊕ 컴포넌트 시드 offset ⊕ 인스턴스 시드), (2) 같은 입력·같은 프레임 간격이면 같은 바이트 결과. VM 쪽(행 번호 기반 난수, 행 순서 출력 압축, 행 번호 순 영속 ID — 7.6·7.13·7.14절)은 결정성 flag와 무관하게 항상 분할·폭·아키텍처와 무관하므로(PUD42·PUD46·PUD48), flag가 바꾸는 것은 무작위 원천과 시간 처리다. CPU는 x64·Arm64 사이도 bitwise 동일을 시험한다. GPU는 허용 오차다(PUO3).
+- **결정성**: 시스템·이미터 `determinism`이 켜지면 (1) 무작위는 시드 난수만(시드 값은 UE처럼 따로 둔다 — `Engine.System.RandomSeed` = 인스턴스 시드 + 컴포넌트 시드 offset, `Emitter.RandomSeed` = 이미터 시드 + offset, 8.16.4절), (2) 같은 입력·같은 프레임 간격이면 같은 바이트 결과. VM 쪽(행 번호 기반 난수, 행 순서 출력 압축, 행 번호 순 영속 ID — 7.6·7.13·7.14절)은 결정성 flag와 무관하게 항상 분할·폭·아키텍처와 무관하므로(PUD42·PUD46·PUD48), flag가 바꾸는 것은 무작위 원천과 시간 처리다. CPU는 x64·Arm64 사이도 bitwise 동일을 시험한다. GPU는 허용 오차다(PUO3).
 
 ## 8.11 GPU 시뮬레이션
 
@@ -134,3 +134,7 @@ GPU 경로는 Renderer의 compute·간접 dispatch·async compute 규칙을 따�
 
 - [8.14 PU5 세부 단계](08-Simulation/08.14-Pu5Plan.ko.md)
 - [8.15 시스템 단계 인스턴스 매개변수 데이터셋(PU5a)](08-Simulation/08.15-Pu5aInstanceParameters.ko.md)
+- [8.16 시뮬레이션 핵심(PU5b)](08-Simulation/08.16-Pu5bSimulationCore.ko.md)
+- [8.17 인스턴스 상태 기계(PU5c)](08-Simulation/08.17-Pu5cInstanceStateMachine.ko.md)
+- [8.18 생성 세부 — 보간 생성·영속 ID(PU5d)](08-Simulation/08.18-Pu5dSpawnDetails.ko.md)
+- [8.19 공간·경계 — 소유자 값·LWC tile·경계(PU5e)](08-Simulation/08.19-Pu5eSpaceAndBounds.ko.md)

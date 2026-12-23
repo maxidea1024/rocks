@@ -2,6 +2,7 @@
 
 #include <Core/Math/Color.h>
 #include <Core/Math/IntVector.h>
+#include <Core/Math/Interval.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/InterpCurve.h>
 #include <Core/Math/Quaternion.h>
@@ -57,6 +58,7 @@ ROCKS_BOUND_CORE_VALUE(rocks::FrameRate)
 ROCKS_BOUND_CORE_VALUE(rocks::Mat4)
 ROCKS_BOUND_CORE_VALUE(rocks::Mat4d)
 ROCKS_BOUND_CORE_VALUE(rocks::Box<double>)
+ROCKS_BOUND_CORE_VALUE(rocks::Interval<float>)
 ROCKS_BOUND_CORE_VALUE(rocks::InterpCurvePoint<float>)
 ROCKS_BOUND_CORE_VALUE(rocks::InterpCurve<float>)
 ROCKS_BOUND_CORE_VALUE(rocks::InterpCurvePoint<rocks::Vec2d>)

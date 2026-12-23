@@ -3,6 +3,7 @@ using System.Text.Json;
 using Rocks.Build;
 using Rocks.Build.Cli;
 using Rocks.Build.IntegrationTests;
+using Rocks.Build.Rules;
 using Rocks.Tooling.Common;
 
 if (args.Length != 0 && args[0] == "--output-lock-child")
@@ -202,7 +203,10 @@ try
         options.GetValueOrDefault("--compiler"));
     Pass("output-invocation-lock-and-platform-header-incremental", timer.Elapsed);
     timer.Restart();
-    var exported = await Cli("sdk", "--root", root, "--target", "Engine", "--configurations", "Debug", "--destination", sdk);
+    // Server 변형(Docs/Design/BuildTargets 3.7절 BS7b)은 Server 타깃을 빌드하는 호스트에서만 싣는다.
+    bool serverVariant = RuleLoader.SupportsPlatform(TargetType.Server, toolchain.Platform);
+    var exported = await Cli("sdk", "--root", root, "--target", "Engine", "--configurations", "Debug", "--variants", serverVariant ? "Game+Server" : "Game",
+        "--destination", sdk);
     Require(exported.ExitCode == 0, "SDK export failed: " + exported.StdErr);
     Require(File.Exists(Path.Combine(sdk, "rocks-sdk.json")), "SDK manifest missing");
     // Engine SDK는 Core 값 타입 결합 모듈(CoreTypeBindings — Metadata 모듈)을 descriptor·identity 명세·생성 헤더와 함께 담는다.
@@ -240,10 +244,10 @@ try
             !sdkModules.Single(module => module.GetProperty("Name").GetString() == "Core").GetProperty("ProvidesLaunch").GetBoolean(),
             "Engine SDK manifest does not carry the loading phases and the boot marker");
         var sdkEngine = engineManifest.RootElement.GetProperty("EngineVersion");
-        Require(engineManifest.RootElement.GetProperty("Version").GetInt32() == 17 &&
+        Require(engineManifest.RootElement.GetProperty("Version").GetInt32() == 18 &&
             sdkEngine.GetProperty("Major").GetInt32() == engineVersion.Major && sdkEngine.GetProperty("Minor").GetInt32() == engineVersion.Minor &&
             sdkEngine.GetProperty("Patch").GetInt32() == engineVersion.Patch && sdkEngine.EnumerateObject().Count() == 3,
-            "Engine SDK manifest version 17 does not carry the Build/Build.version engine version: " + sdkEngine.GetRawText());
+            "Engine SDK manifest version 18 does not carry the Build/Build.version engine version: " + sdkEngine.GetRawText());
         // 모듈 type(Docs/Design/BuildTargets 3.3절 BS2b)을 싣는다. 게임 빌드가 SDK 모듈도 타깃·구성의 type 검사를 받는다.
         Require(sdkModules.All(module => module.GetProperty("Type").GetString() is "Runtime" or "Developer" or "Editor" or "ServerOnly" or "ClientOnly") &&
             sdkModules.Single(module => module.GetProperty("Name").GetString() == "Core").GetProperty("Type").GetString() == "Runtime",
@@ -311,6 +315,8 @@ try
 
     Require(!File.Exists(Path.Combine(game, "Template.json")) && !File.Exists(Path.Combine(game, "README.ko.md")) &&
         File.Exists(Path.Combine(game, "SampleGame.Target.cs")) && File.Exists(Path.Combine(game, "SampleGameEditor.Target.cs")) &&
+        File.Exists(Path.Combine(game, "SampleGameServer.Target.cs")) &&
+        File.Exists(Path.Combine(game, "Source", "SampleGameServerLaunch", "SampleGameServerLaunchModule.cpp")) &&
         File.Exists(Path.Combine(game, "Source", "SampleGame", "SampleGameModule.cpp")) &&
         File.Exists(Path.Combine(game, "Source", "SampleGameLaunch", "SampleGameLaunchModule.cpp")),
         "new-project copied the wrong files");
@@ -386,6 +392,26 @@ try
         string.Join(", ", initial.Actions.Where(action => action.Kind == "Pch").Select(action => action.Module + " " + action.OutputPath)));
     var run = await ProcessRunner.RunAsync(new(initial.ModuleOutputs["SampleGameLaunch"], [], game, toolchain.Environment));
     Require(run.ExitCode == 0, "External game's generated CLASS/PROPERTY runtime failed");
+    // 전용 서버(Docs/Design/BuildTargets 3.7절 BS7b): 같은 게임 모듈을 클라이언트 코드 없이 컴파일하고 Server 변형 라이브러리로 링크해 실행한다.
+    if (serverVariant)
+    {
+        var serverBuilt = await Cli("game", "--sdk", sdk, "--project", game, "--target", "SampleGameServer", "--configuration", "Debug");
+        Require(serverBuilt.ExitCode == 0, "Dedicated server build failed: " + serverBuilt.StdOut + serverBuilt.StdErr);
+        string serverOutput = GameProjectLayout.DefaultOutput(game, "SampleGameServer", NativeConfiguration.Debug);
+        var serverReport = JsonSerializer.Deserialize<NativeBuildResult>(File.ReadAllText(Path.Combine(serverOutput, "action-report.json")))!;
+        string serverExecutable = serverReport.ModuleOutputs["SampleGameServerLaunch"];
+        Require(Path.GetFileNameWithoutExtension(serverExecutable) == "SampleGameServer", "The server executable must be named like the target: " + serverExecutable);
+        Require(serverReport.Actions.All(action => action.Module is "SampleGame" or "SampleGameServerLaunch" || action.Kind == "Pch"),
+            "The server build compiled an engine module or the Game executable module");
+        Require(File.ReadAllText(Path.Combine(serverOutput, "BuildInfo/SampleGameServerLaunch.BuildInfo.cpp")).Contains("return TargetType::Server;", StringComparison.Ordinal),
+            "The server BuildInfo does not carry the Server target type");
+        var serverRun = await ProcessRunner.RunAsync(new(serverExecutable, [], game, toolchain.Environment));
+        Require(serverRun.ExitCode == 0, $"The dedicated server failed at runtime with {serverRun.ExitCode}");
+        string serverLibraries = Path.Combine(sdk, "Configurations", "Debug", "Server", "Libraries");
+        Require(Directory.GetFiles(serverLibraries).Length != 0 && Directory.GetFiles(serverLibraries).All(file => !File.Exists(Path.Combine(sdk, "Libraries",
+            Path.GetFileName(file)))), "The Server variant libraries must stay under Configurations/Debug/Server");
+    }
+
     // 모듈 표(Docs/Design/ModuleLoader 3.2절): SDK Core(ProvidesModuleTable)에 닿는 게임 실행 파일은 모듈 표 TU를 가진다. 표는 SDK 모듈의
     // 진입점과 게임 모듈 자신(템플릿의 SampleGameModule.cpp)을 참조하고 서드파티 모듈은 싣지 않는다. 링크가 성공했으므로 모든 진입점이 있다.
     // 리플렉션 생성 소스만으로 된 SDK 라이브러리(CoreTypeBindings)는 진입점이 없으므로 표에 들지 않는다.
@@ -1176,7 +1202,7 @@ try
     // Sparks compile action(Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.89절): SDK는 SparksCli와 변형별 엔진 schema를 싣는다. 패키지 없는 게임은
     // Info 줄 하나만 더하고, 발급 대기가 있는 패키지는 game이 게시 뒤에 발급해 PASS한다(리뷰 M2). sparks 명령은 native 빌드 없이 같은 출력을 쓴다.
     Require(File.Exists(SparksCompileRunner.SdkTool(sdk)), "SDK does not carry the Sparks compiler at " + SparksCompileRunner.SdkTool(sdk));
-    Require(File.Exists(Path.Combine(SparksCompileRunner.SdkSchemaFolder(sdk, NativeConfiguration.Debug, false), "CoreTypeBindings.sparkbind.json")),
+    Require(File.Exists(Path.Combine(SparksCompileRunner.SdkSchemaFolder(sdk, NativeConfiguration.Debug, SdkVariant.Game), "CoreTypeBindings.sparkbind.json")),
         "SDK does not carry the Debug Sparks binding schema of CoreTypeBindings");
     var withoutPackages = await Game();
     Require(withoutPackages.ExitCode == 0 && withoutPackages.StdOut.Contains($"Sparks: no packages in {game}", StringComparison.Ordinal),
@@ -1272,7 +1298,7 @@ try
     var sdkManifestPath = Path.Combine(sdk, "rocks-sdk.json");
     var sdkManifestBytes = File.ReadAllBytes(sdkManifestPath);
     var sdkManifestText = File.ReadAllText(sdkManifestPath);
-    Require(sdkManifestText.Contains("\"Version\": 17,", StringComparison.Ordinal), "SDK manifest is not version 17:\n" + sdkManifestText);
+    Require(sdkManifestText.Contains("\"Version\": 18,", StringComparison.Ordinal), "SDK manifest is not version 18:\n" + sdkManifestText);
     SetReadOnly(sdkManifestPath, false);
     try
     {
@@ -1586,6 +1612,15 @@ try
         "SDK export to a trailing-separator destination failed: " + trailingExport.StdOut + trailingExport.StdErr);
     Require(new JsonSdkRegistry(registryFile).List().Any(entry => string.Equals(Path.GetFullPath(entry.Path), Path.GetFullPath(trailingSdk),
         StringComparison.OrdinalIgnoreCase)), "sdk --register on did not register the SDK");
+    // Server 변형이 없는 SDK로 Server 타깃을 빌드하면 다시 내보내는 방법과 함께 멈춘다(Docs/Design/BuildTargets 3.7절 BS7b).
+    if (serverVariant)
+    {
+        var withoutServer = await Cli("game", "--sdk", trailingSdk, "--project", game, "--target", "SampleGameServer", "--configuration", "Debug");
+        Require(withoutServer.ExitCode != 0 && withoutServer.StdErr.Contains("has no Server variant for the Debug configuration; export it with " +
+            "'sdk --variants Game+Server'", StringComparison.Ordinal), "A Server target without the SDK Server variant was not rejected: " +
+            withoutServer.StdOut + withoutServer.StdErr);
+    }
+
     Pass("trailing-separator-directory-arguments", timer.Elapsed);
 
     // 다중 구성 내보내기의 입력 거부와 실패 원자성(10.3절): sdk는 --configuration을 받지 않고, 구성이 둘 이상이면 --output을 받지 않는다. 앞
@@ -1616,12 +1651,12 @@ try
     var releaseSdk = Path.Combine(fixture, "installed-release");
     // 두 구성 SDK(Docs/Design/ProjectFiles.ko.md 10.3절, V10): Debug와 Release를 한 SDK로 조립한다(Debug 엔진은 앞에서 빌드해 0 action이다).
     // 문서의 명령 그대로 pwsh에서 Rocks.proj /t:InstalledSdk와 -p:SdkConfigurations=Debug+Release로 부른다(MSBuild -p:는 쉼표·세미콜론을
-    // 속성 구분자로 읽는다).
+    // 속성 구분자로 읽는다). 기본 변형(Windows는 Game+Editor+Server, Editor는 Debug만)을 모두 빌드하므로 다른 단계보다 제한이 길다.
     static string Quoted(string value) => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
     var releaseExport = await ProcessRunner.RunAsync(new("pwsh", ["-NoLogo", "-NoProfile", "-Command",
         $"& dotnet msbuild {Quoted(Path.Combine(root, "Rocks.proj"))} -t:InstalledSdk -p:SdkConfigurations=Debug+Release -p:SdkTarget=Engine " +
         $"{Quoted("-p:SdkDestination=" + releaseSdk)} {Quoted("-p:Compiler=" + toolchain.CompilerPath)} -nologo; exit $LASTEXITCODE"], root, cliEnvironment,
-        Timeout: TimeSpan.FromMinutes(30)));
+        Timeout: TimeSpan.FromMinutes(90)));
     File.AppendAllText(Path.Combine(reports, "sdk-integration.log"), "msbuild InstalledSdk Debug+Release\n" + releaseExport.StdOut + releaseExport.StdErr + "\n");
     Require(releaseExport.ExitCode == 0, "Release SDK export through Rocks.proj failed: " + releaseExport.StdOut + releaseExport.StdErr);
     static bool ContainsBitcode(string path)

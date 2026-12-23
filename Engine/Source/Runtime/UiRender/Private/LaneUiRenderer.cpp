@@ -1,4 +1,5 @@
 #include <Core/Containers/Array.h>
+#include <Core/Diagnostics/Log.h>
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
 #include <UiRender/LaneUiRenderer.h>
@@ -80,6 +81,8 @@ namespace rocks::ui {
 
 namespace {
 
+constexpr LogCategory LogLaneUi{"UiRender"};
+
 // 시계 값(ns)을 ms로 바꾼다.
 constexpr double LaneMillisecondsPerNanosecond = 1.0e-6;
 
@@ -111,6 +114,13 @@ graphics::PixelFormat ToPixelFormat(UiTextureFormat format) noexcept {
     }
 
     return graphics::PixelFormat::Unknown;
+}
+
+// 렌더 타깃의 혼합 공간이다(형식이 정한다).
+UiTargetBlendSpace SpaceOf(const UiTextureDesc& desc) noexcept {
+    return desc.format == UiRenderTargetFormat(UiTargetBlendSpace::Gamma)
+               ? UiTargetBlendSpace::Gamma
+               : UiTargetBlendSpace::Linear;
 }
 
 usize PixelBytes(const UiTextureDesc& desc) noexcept {
@@ -388,7 +398,7 @@ Result<UiTextureId> LaneUiRenderer::CreateTexture(const UiTextureDesc& desc,
         (desc.trackInitialUpload && desc.usage != UiTextureUsage::Static) ||
         (!pixels.IsEmpty() && pixels.Size() != PixelBytes(desc)) ||
         (desc.usage == UiTextureUsage::RenderTarget &&
-         (!pixels.IsEmpty() || desc.format != UiTextureFormat::Rgba8Srgb))) {
+         (!pixels.IsEmpty() || !IsUiRenderTargetFormat(desc.format)))) {
         return Result<UiTextureId>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -645,7 +655,9 @@ Result<UiFrameBatch> LaneUiRenderer::CopyBatch(FrameArena& arena, const DrawBatc
     for (usize index = 0; index < batch.Commands().Size(); ++index) {
         const UiTextureId resource = batch.Commands()[index].resource;
         if (const TextureEntry* entry = textures_.Find(resource)) {
-            textures.Value()[index] = {entry->handle, entry->desc.sampling};
+            const bool gammaSource = entry->desc.usage == UiTextureUsage::RenderTarget &&
+                                     SpaceOf(entry->desc) == UiTargetBlendSpace::Gamma;
+            textures.Value()[index] = {entry->handle, entry->desc.sampling, gammaSource};
         }
     }
 
@@ -695,6 +707,7 @@ Result<UiFramePacket> LaneUiRenderer::RecordWindows(FrameArena& arena,
             }
 
             target.renderTarget = entry->handle;
+            target.blendSpace = SpaceOf(entry->desc);
         }
 
         target.width = source.width;
@@ -715,6 +728,19 @@ Result<UiFramePacket> LaneUiRenderer::RecordWindows(FrameArena& arena,
             to.kind = from.kind;
             // 모르는 타깃은 빈 handle로 남긴다(lane이 그 표면을 건너뛴다).
             to.target = HandleOf(from.target);
+            if (const TextureEntry* entry = textures_.Find(from.target)) {
+                to.blendSpace = SpaceOf(entry->desc);
+                // 장면은 선형 값을 내므로 장치가 부호화하는 타깃에만 그린다(53.8절 1항).
+                if (from.kind == UiSurfacePassKind::Scene &&
+                    to.blendSpace != UiTargetBlendSpace::Linear) {
+                    Log::Error(LogLaneUi,
+                               "A UI scene pass targets a gamma render target ({Width}x{Height}); "
+                               "create it with UiTargetBlendSpace::Linear",
+                               from.width, from.height);
+                    return ResultType::Failure(ErrorCode::InvalidArgument);
+                }
+            }
+
             to.width = from.width;
             to.height = from.height;
             to.clear = from.clear;

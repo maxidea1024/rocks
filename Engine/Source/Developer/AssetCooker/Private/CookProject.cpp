@@ -612,6 +612,7 @@ void ResetCookResult(CookProjectResult& result) noexcept {
     result.stageFailure.stage = Guid{};
     result.stageFailure.formatId.Clear();
     result.stageFailure.error = ErrorCode::None;
+    result.failedText.Clear();
 }
 
 // 기존 매니페스트를 읽는다(없거나 깨졌으면 hasExisting 거짓 — 깨진 것은 경고 진단).
@@ -887,6 +888,16 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
 
     // 오류 진단이 하나라도 있으면 게시하지 않는다(10절).
     if (!result.HasErrors()) {
+        for (const CookTextFile& text : request.texts) {
+            if (auto put = publisher.PutText(text.culture, text.bytes); !put) {
+                if (auto named = result.failedText.TryAssign(text.culture); !named) {
+                    return named;
+                }
+
+                return put;
+            }
+        }
+
         if (auto finished =
                 publisher.Finish(result.partial ? previous : nullptr, targets.removed.View());
             !finished) {

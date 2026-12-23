@@ -445,7 +445,7 @@ Result<void> DecodeValueArray(Array<Element>* target, const FieldView& field,
             if (auto resolved = ResolveParsedName(context, parsed); !resolved) {
                 return resolved;
             }
-        } else if (!TryAdd(textBytes, parsed.text.ByteCount(), textBytes)) {
+        } else if (!TryAdd(textBytes, ParsedTextBytes(parsed), textBytes)) {
             return Result<void>::Failure(ErrorCode::Overflow);
         }
 

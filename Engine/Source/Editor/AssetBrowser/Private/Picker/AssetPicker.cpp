@@ -1,5 +1,6 @@
 #include "AssetPicker.h"
 
+#include "../Model/AssetBrowserAssetLookup.h"
 #include "../AssetBrowserLog.h"
 #include "../Views/AssetBrowserAssetSource.h"
 #include "../Views/AssetBrowserClipboard.h"
@@ -266,7 +267,7 @@ void AssetPicker::Refresh() noexcept {
 
         for (const uint64 key : collected) {
             // 임시 항목(색인에 없음)과 더 거르기가 뺀 에셋은 보이지 않는다.
-            const AssetId id = IdOfKey(key);
+            const AssetId id = AssetIdOf(key);
             if (id.IsNull() || (config_.filter.IsBound() && !config_.filter.Execute(id))) {
                 continue;
             }
@@ -298,19 +299,8 @@ void AssetPicker::Refresh() noexcept {
     }
 }
 
-AssetId AssetPicker::IdOfKey(uint64 key) const noexcept {
-    const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(key);
-    if (!entry.IsValid() || entry.folder || model_.ItemAt(entry.index).pending) {
-        return AssetId{};
-    }
-
-    auto path = ParseLogicalPath(allocator_, model_.ItemAt(entry.index).path.View());
-    if (!path) {
-        return AssetId{};
-    }
-
-    auto found = session_.Service().Index().FindByPath(path.Value());
-    return found ? found.Value()->id : AssetId{};
+AssetId AssetPicker::AssetIdOf(uint64 key) const noexcept {
+    return FindAssetOfViewKey(allocator_, session_.Service().Index(), model_, key);
 }
 
 void AssetPicker::UpdateFooter() noexcept {

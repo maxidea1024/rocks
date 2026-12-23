@@ -56,6 +56,15 @@ public:
     // UnknownDocument, NeedsSelection인데 고른 것이 없거나 남은 것이 없으면(지금 선택이 모두 다른
     // 레벨·파괴 대기) Rejected·NoTargets(선택·기록 그대로), Collect 실패는 Failed와 그 오류다.
     static CommandResult Apply(const OutlinerEditTarget& target, LevelSelectionKind kind) noexcept;
+
+    // 고른 것을 지울 수 있는지다(47.6.1절 9 — Outliner와 viewport의 Delete가 같이 쓴다): 컴포넌트를
+    // 골랐으면 그 가운데 지울 수 있는 것이 있어야 하고, 아니면 Actor를 골랐으면 된다. 대상이
+    // 유효하지 않거나 선택을 읽지 못하면 거짓이다.
+    static bool CanDelete(const OutlinerEditTarget& target) noexcept;
+    // 고른 컴포넌트를(ComponentActions::Delete), 컴포넌트를 고르지 않았으면 고른 Actor를
+    // 지운다(UE — 정규화한 대상). 지울 수 없는 컴포넌트뿐이면 Rejected·NoTargets이고 Actor는
+    // 그대로다. 대상이 유효하지 않으면 Rejected·UnknownDocument, 선택을 읽지 못하면 Failed다.
+    static CommandResult Delete(const OutlinerEditTarget& target) noexcept;
 };
 
 } // namespace rocks::editor

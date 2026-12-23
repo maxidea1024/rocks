@@ -11,8 +11,10 @@ namespace rocks::ui {
 class Button;
 class NotificationList;
 class Overlay;
+class TextComboBox;
 class TextLabel;
 class TextShaper;
+class VerticalStack;
 
 } // namespace rocks::ui
 
@@ -22,20 +24,23 @@ class EditorNotifications;
 class HomeTiles;
 class RecentProjects;
 class ShellProjectSwitch;
+class StartupProject;
 
 // 홈 창 본체다(Docs/Design/RocksStrata 43.4.1절 3 — UE SHomeScreen에서 웹 구획을 뺀 것). 왼쪽 열은
-// 로고·New Project(ST7f3까지 꺼짐)·My Projects, 오른쪽은 "Recent Projects" 머리 줄(See all
-// projects)과 타일 판(HomeTiles)이다. 맨 위 층은 홈 창 알림 목록이다.
+// 로고·New Project(ST7f3까지 꺼짐)·My Projects와 맨 아래 "Load on Startup" 콤보, 오른쪽은 "Recent
+// Projects" 머리 줄(See all projects)과 타일 판(HomeTiles)이다. 맨 위 층은 홈 창 알림 목록이다.
 //
 // My Projects·See all projects는 onBrowse를 부른다(셸이 Project Browser 창을 연다).
 //
-// 수명: recent·projects·notifications는 본체보다 오래 산다(RunHome 수명). UI 스레드 전용이다.
+// 수명: recent·projects·notifications·startup은 본체보다 오래 산다(RunHome 수명). UI 스레드
+// 전용이다.
 class HomeView final : public ui::Element {
     ROCKS_UI_ELEMENT(HomeView, ui::Element)
 
 public:
     HomeView(Allocator& allocator, SharedPtr<ui::TextShaper> shaper, RecentProjects& recent,
-             ShellProjectSwitch& projects, EditorNotifications& notifications) noexcept;
+             ShellProjectSwitch& projects, EditorNotifications& notifications,
+             StartupProject& startup) noexcept;
     ~HomeView() noexcept override;
 
     // 화면을 짓는다. 오류: 두 번 부르면 AlreadyExists, 빈 shaper InvalidArgument, 할당·셰이핑 오류.
@@ -62,6 +67,11 @@ public:
         return seeAll_.Get();
     }
 
+    // "Load on Startup" 콤보다.
+    ui::TextComboBox* StartupCombo() const noexcept {
+        return startupCombo_.Get();
+    }
+
     const SharedPtr<ui::NotificationList>& Notifications() const noexcept {
         return notifications_;
     }
@@ -71,6 +81,8 @@ public:
 
 private:
     Result<SharedPtr<ui::Element>> BuildLeftColumn() noexcept;
+    // 왼쪽 열 맨 아래의 "Load on Startup" 글과 콤보를 stack에 더한다(남는 높이의 바닥).
+    Result<void> AddStartupSection(ui::VerticalStack& stack) noexcept;
     Result<SharedPtr<ui::Element>> BuildRecentSection() noexcept;
     // 아이콘 + 글 단추 내용이다(가운데 정렬 — 아이콘은 단추 전경색을 따른다).
     Result<SharedPtr<ui::Element>> MakeIconLabel(const ui::VectorImageKey& icon,
@@ -81,12 +93,14 @@ private:
     RecentProjects& recent_;
     ShellProjectSwitch& projects_;
     EditorNotifications& editorNotifications_;
+    StartupProject& startup_;
     Delegate<void()> onBrowse_;
     SharedPtr<ui::Overlay> root_;
     SharedPtr<HomeTiles> tiles_;
     SharedPtr<ui::Button> newProject_;
     SharedPtr<ui::Button> myProjects_;
     SharedPtr<ui::Button> seeAll_;
+    SharedPtr<ui::TextComboBox> startupCombo_;
     SharedPtr<ui::NotificationList> notifications_;
     bool initialized_ = false;
 };

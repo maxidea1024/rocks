@@ -92,6 +92,12 @@
     "AssetBrowser.Commands.Category": {
       "source": "Asset Browser"
     },
+    "AssetBrowser.Commands.PreviewAssets": {
+      "source": "Preview Assets"
+    },
+    "AssetBrowser.Commands.PreviewAssetsToolTip": {
+      "source": "Loads the selected assets and previews them if possible"
+    },
     "AssetBrowser.Commands.ReferenceViewer": {
       "source": "Reference Viewer..."
     },
@@ -460,6 +466,12 @@
     },
     "AssetBrowser.PathPicker.Name": {
       "source": "Name"
+    },
+    "AssetBrowser.Preview.Play": {
+      "source": "Play selected sound"
+    },
+    "AssetBrowser.Preview.Stop": {
+      "source": "Stop selected sound"
     },
     "AssetBrowser.Redo.Many": {
       "source": "Redo {Operation} {Count, plural, one {# Item} other {# Items}}",

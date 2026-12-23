@@ -17,4 +17,7 @@ public sealed class MaterialSchema : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     protected override string[] PublicDependencies => ["NodeGraph", "RenderData", "CoreTypeBindings"];
+
+    // SplitMaterialDouble floors with DeterministicMath so runtime constants, generated source and the light baker agree.
+    protected override string[] PrivateDependencies => ["DeterministicMath"];
 }

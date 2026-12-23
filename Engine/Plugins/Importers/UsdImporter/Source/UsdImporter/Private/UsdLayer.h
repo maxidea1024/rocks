@@ -156,6 +156,9 @@ struct Layer {
     bool leftHanded = false;
 };
 
+// USDA 원본 전체를 layer에 읽는다. skinned면 Skeleton prim도 받는다. 문자열 view는 bytes를
+// 가리킨다.
+Result<void> ReadLayer(Span<const uint8> bytes, Layer& layer, bool skinned) noexcept;
 Result<void> SkeletonBinding(Tokens& tokens, StringView& binding) noexcept;
 Result<void> SkeletonBody(Tokens& tokens, Layer& layer) noexcept;
 Result<void> SkinProperty(Tokens& tokens, Layer& layer, StringView type, StringView name,

@@ -2,8 +2,15 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include "UsdMeshReader.h"
+#include "UsdSourceInspection.h"
 
 namespace rocks {
+
+namespace {
+
+constexpr StringView UsdSkeletalImporterName = "usd_skeletal_mesh";
+
+} // namespace
 
 UsdMeshImporter::UsdMeshImporter(bool skinned) noexcept {
     static constexpr StringView extensions[] = {"usda", "usd"};
@@ -15,10 +22,12 @@ UsdMeshImporter::UsdMeshImporter(bool skinned) noexcept {
     info_.rolePrefixes = prefixes;
     info_.outputType = TypeIdOf<StaticMesh>();
 
-    // 확장자 기본값은 정적 메시이며 스킨 임포터는 이름으로 선택한다.
+    info_.inspectsSource = true;
+
+    // 확장자 기본값은 정적 메시이며, 스킨이 있는 파일은 Inspect가 스킨 임포터로 돌린다.
     if (skinned) {
         info_.extensions = {};
-        info_.name = "usd_skeletal_mesh";
+        info_.name = UsdSkeletalImporterName;
         info_.id = {0x691e0b0618c24d69ULL, 0x9f89918e14ee3bb7ULL};
         info_.outputType = TypeIdOf<SkeletalMesh>();
     }
@@ -26,6 +35,20 @@ UsdMeshImporter::UsdMeshImporter(bool skinned) noexcept {
 
 Result<void> UsdMeshImporter::Import(AssetImportContext& context) noexcept {
     return mesh_import::ImportInterchange(context, info_.outputType, mesh_import::ReadUsd);
+}
+
+Result<void> UsdMeshImporter::Inspect(const AssetImportSource& source,
+                                      AssetImportInspection& out) noexcept {
+    auto skinned = mesh_import::InspectUsd(source, out);
+    if (!skinned) {
+        return Result<void>::Failure(skinned.Error());
+    }
+
+    if (skinned.Value()) {
+        out.importer = UsdSkeletalImporterName;
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

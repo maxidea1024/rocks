@@ -16,5 +16,6 @@ public sealed class WorldTestFixtures : EngineModuleRules
     protected override LoadingPhase LoadingPhase => LoadingPhase.None;
 
     // Tags: TagFixture.h holds persisted Tag/TagSet fields (Docs/Design/TagDictionary.ko.md TD2b graph round trip).
-    protected override string[] PublicDependencies => ["World", "Tags"];
+    // AssetRuntime: InspectorPlatformFixture.h and SettingsEditorFixture.h hold per-platform values (Docs/Design/RocksStrata section 29, ST6d8).
+    protected override string[] PublicDependencies => ["World", "Tags", "AssetRuntime"];
 }

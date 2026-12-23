@@ -4,6 +4,7 @@
 #include "TranslationMissLog.h"
 #include <Base/Compiler.h>
 #include <Config/ConfigContext.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Algorithms.h>
 #include <Core/FileError.h>
 #include <Core/FileRead.h>
@@ -198,8 +199,11 @@ Result<UniquePtr<TextService>> TextService::Create(const TextServiceDesc& desc) 
         }
     }
 
-    // 두 원천(JSON5 루트·쿠킹한 catalog)을 섞지 않는다.
-    if (!desc.cookedFolder.IsEmpty() && !desc.roots.IsEmpty()) {
+    // 소스(JSON5 루트, 쿠킹한 폴더, 매니페스트가 묶은 파일)를 섞지 않는다.
+    const uint32 sources = (desc.roots.IsEmpty() ? 0u : 1u) +
+                           (desc.cookedFolder.IsEmpty() ? 0u : 1u) +
+                           (desc.cookedTexts.IsEmpty() ? 0u : 1u);
+    if (sources > 1) {
         return Result<UniquePtr<TextService>>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -217,6 +221,10 @@ Result<UniquePtr<TextService>> TextService::Create(const TextServiceDesc& desc) 
     service.culture_ = source.Value();
     if (auto assigned = service.cookedFolder_.TryAssign(desc.cookedFolder); !assigned) {
         return Result<UniquePtr<TextService>>::Failure(assigned.Error());
+    }
+
+    if (auto copied = service.CopyCookedTexts(desc.cookedTexts); !copied) {
+        return Result<UniquePtr<TextService>>::Failure(copied.Error());
     }
 
     if (auto reserved = service.roots_.TryReserve(desc.roots.Size()); !reserved) {
@@ -251,7 +259,7 @@ Result<UniquePtr<TextService>> TextService::Create(const TextServiceDesc& desc) 
 TextService::TextService(ConstructionKey, const TextServiceDesc& desc) noexcept
     : files_(desc.files != nullptr ? *desc.files : platform::PhysicalFileSystem()),
       mode_(desc.mode), roots_(TextAllocator()), rootViews_(TextAllocator()),
-      cookedFolder_(TextAllocator()), changed_(TextAllocator()),
+      cookedFolder_(TextAllocator()), cookedTexts_(TextAllocator()), changed_(TextAllocator()),
       current_(TextContextSnapshot::Source()), missLogs_(TextAllocator()),
       rootNumberCultures_(TextAllocator()), languages_(TextAllocator()),
       rejections_(TextAllocator()), rejected_(TextAllocator()), watchers_(TextAllocator()),
@@ -297,7 +305,7 @@ Result<void> TextService::FillCodeTextRegistry() noexcept {
     }
 
     codeTextsPending_ = false;
-    if (!cookedFolder_.IsEmpty()) {
+    if (ReadsCooked()) {
         return FillCookedCodeTexts();
     }
 
@@ -406,7 +414,7 @@ Result<void> TextService::SetCulture(StringView culture) noexcept {
     Array<TextCatalogDiagnostic> diagnostics(TextAllocator());
     for (usize step = 0; step < order.count; ++step) {
         const CultureTag& folder = folders[order.folders[step]];
-        if (!cookedFolder_.IsEmpty()) {
+        if (ReadsCooked()) {
             auto cooked = ReadCookedCatalog(folder);
             if (!cooked) {
                 return Result<void>::Failure(cooked.Error());
@@ -578,7 +586,7 @@ MulticastDelegate<void(uint64)>& TextService::OnTextRevisionChanged() noexcept {
 Result<void> TextService::StartWatching() noexcept {
     // 출시 빌드는 이진 catalog만 읽으므로 감시할 파일이 없다.
     // 쿠킹 결과는 바뀌지 않으므로 감시하지 않는다.
-    if (IsReleaseBuild || !cookedFolder_.IsEmpty()) {
+    if (IsReleaseBuild || ReadsCooked()) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
@@ -620,7 +628,7 @@ Result<void> TextService::StartWatching() noexcept {
 }
 
 void TextService::NoteFileChange(const platform::DirectoryChange& change) noexcept {
-    if (!cookedFolder_.IsEmpty()) {
+    if (ReadsCooked()) {
         return;
     }
 
@@ -873,6 +881,17 @@ Result<void> TextService::FindCultureFolders(Array<CultureTag>& folders) const n
         if (auto found = FindCookedCultures(folders); !found) {
             return found;
         }
+    } else if (!cookedTexts_.IsEmpty()) {
+        for (const CookedText& text : cookedTexts_) {
+            // 원문 언어 파일은 코드 문구 등록부 전용이라 사슬에 넣지 않는다.
+            if (text.culture.View() == SourceCultureFolder) {
+                continue;
+            }
+
+            if (auto pushed = folders.TryPushBack(text.culture); !pushed) {
+                return pushed;
+            }
+        }
     } else {
         for (const StringView root : rootViews_) {
             if (auto found = FindRootFolders(root, folders); !found) {
@@ -1072,22 +1091,119 @@ Result<String> TextService::CookedCatalogPath(StringView culture) const noexcept
     return Result<String>::Success(Move(path));
 }
 
-Result<CatalogSnapshot> TextService::ReadCookedCatalog(const CultureTag& culture) const noexcept {
-    auto path = CookedCatalogPath(culture.View());
-    if (!path) {
-        return Result<CatalogSnapshot>::Failure(path.Error());
+bool TextService::ReadsCooked() const noexcept {
+    return !cookedFolder_.IsEmpty() || !cookedTexts_.IsEmpty();
+}
+
+Result<void> TextService::CopyCookedTexts(Span<const CookedTextFile> texts) noexcept {
+    if (auto reserved = cookedTexts_.TryReserve(texts.Size()); !reserved) {
+        return reserved;
     }
 
+    for (const CookedTextFile& text : texts) {
+        // 폴더 방식과 같은 이름 규칙이다. 묶인 목록은 건너뛸 행이 없다 — 틀린 행은 거부한다.
+        CookedText copy{CultureTag(), String(TextAllocator()), text.bytes, text.hash};
+        const CultureNameCheck check = CheckCultureName(text.culture);
+        if (check.verdict == CultureNameVerdict::Source) {
+            auto source = CultureTag::Parse(SourceCultureFolder);
+            if (!source) {
+                return Result<void>::Failure(source.Error());
+            }
+
+            copy.culture = source.Value();
+        } else if (check.verdict == CultureNameVerdict::Culture) {
+            copy.culture = check.tag;
+        } else {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (text.path.IsEmpty() || text.bytes == 0 || text.bytes > MaxCatalogBinaryBytes) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        for (const CookedText& known : cookedTexts_) {
+            if (known.culture == copy.culture) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+
+        if (auto assigned = copy.path.TryAssign(text.path); !assigned) {
+            return assigned;
+        }
+
+        if (auto pushed = cookedTexts_.TryPushBack(Move(copy)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<bool> TextService::ReadCookedFile(StringView culture, String& path,
+                                         Array<uint8>& bytes) const noexcept {
+    bool existed = false;
+    if (cookedTexts_.IsEmpty()) {
+        auto made = CookedCatalogPath(culture);
+        if (!made) {
+            return Result<bool>::Failure(made.Error());
+        }
+
+        path = Move(made.Value());
+        if (auto read = ReadWholeFile(files_, path.View(), MaxCatalogBinaryBytes, bytes, existed);
+            !read) {
+            return Result<bool>::Failure(read.Error());
+        }
+
+        return Result<bool>::Success(existed);
+    }
+
+    const CookedText* row = nullptr;
+    for (const CookedText& text : cookedTexts_) {
+        if (text.culture.View() == culture) {
+            row = &text;
+            break;
+        }
+    }
+
+    if (row == nullptr) {
+        return Result<bool>::Success(false);
+    }
+
+    if (auto assigned = path.TryAssign(row->path.View()); !assigned) {
+        return Result<bool>::Failure(assigned.Error());
+    }
+
+    // 크기를 넘는 파일은 읽지 않는다(ReadWholeFile의 상한). 대조한 버퍼를 그대로 돌려준다 — 다시
+    // 읽지 않는다.
+    auto read = ReadWholeFile(files_, path.View(), row->bytes, bytes, existed);
+    if (!read && read.Error() != ErrorCode::CapacityExceeded) {
+        return Result<bool>::Failure(read.Error());
+    }
+
+    if (read && !existed) {
+        return Result<bool>::Failure(ErrorCode::IoError);
+    }
+
+    if (!read || bytes.Size() != row->bytes || !(ContentHasher::Hash(bytes.View()) == row->hash)) {
+        Log::Error(textcatalog::LogTextCatalog,
+                   "Cooked text file '{File}' does not match the cooked manifest; it was changed "
+                   "after the cook",
+                   path.View());
+        return Result<bool>::Failure(ErrorCode::CorruptData);
+    }
+
+    return Result<bool>::Success(true);
+}
+
+Result<CatalogSnapshot> TextService::ReadCookedCatalog(const CultureTag& culture) const noexcept {
     // 손상·사라진 파일을 이전 내용이나 원문으로 대신하지 않는다(쿠킹 결과 문제 — 7.6절).
     ErrorCode failure = ErrorCode::None;
     CatalogSnapshot catalog;
     Array<uint8> bytes(TextAllocator());
-    bool existed = false;
-    if (auto read =
-            ReadWholeFile(files_, path.Value().View(), MaxCatalogBinaryBytes, bytes, existed);
-        !read) {
+    String path(TextAllocator());
+    if (auto read = ReadCookedFile(culture.View(), path, bytes); !read) {
         failure = read.Error();
-    } else if (!existed) {
+    } else if (!read.Value()) {
         // 목록에 있던 파일이 읽을 때 없다(목록과 읽기 사이 경쟁). NotFound("없는 언어")로 올리면
         // 처음 언어 고르기가 다음 후보로 조용히 넘어가므로 IO 실패로 올린다.
         failure = ErrorCode::IoError;
@@ -1105,7 +1221,7 @@ Result<CatalogSnapshot> TextService::ReadCookedCatalog(const CultureTag& culture
 
     if (failure != ErrorCode::None) {
         Log::Error(textcatalog::LogTextCatalog,
-                   "Cooked catalog '{File}' could not be read ({Error})", path.Value().View(),
+                   "Cooked catalog '{File}' could not be read ({Error})", path.View(),
                    ErrorCodeName(failure));
         return Result<CatalogSnapshot>::Failure(failure);
     }
@@ -1115,27 +1231,20 @@ Result<CatalogSnapshot> TextService::ReadCookedCatalog(const CultureTag& culture
 
 Result<void> TextService::FillCookedCodeTexts() noexcept {
     ErrorCode failure = ErrorCode::None;
-    auto path = CookedCatalogPath(SourceCultureFolder);
-    if (!path) {
-        failure = path.Error();
-    } else {
-        Array<uint8> bytes(TextAllocator());
-        bool existed = false;
-        if (auto read =
-                ReadWholeFile(files_, path.Value().View(), MaxCatalogBinaryBytes, bytes, existed);
-            !read) {
-            failure = read.Error();
-        } else if (!existed) {
-            // 원문 언어 catalog가 없다. 채운 등록부로 두면 저장된 CodeLiteral이 모두 "코드에서
-            // 지운 문구" Error가 되므로 채우지 않은 상태로 둔다(JSON5 방식과 같다).
-            ClearCodeTextRegistry();
-            Log::Info(textcatalog::LogTextCatalog,
-                      "No cooked source catalog was found; the code text registry stays empty");
-            return Result<void>::Success();
-        } else if (auto filled = SetCodeTextRegistryFromCatalog(bytes.View(), SourceCultureFolder);
-                   !filled) {
-            failure = filled.Error();
-        }
+    Array<uint8> bytes(TextAllocator());
+    String path(TextAllocator());
+    if (auto read = ReadCookedFile(SourceCultureFolder, path, bytes); !read) {
+        failure = read.Error();
+    } else if (!read.Value()) {
+        // 원문 언어 catalog가 없다. 채운 등록부로 두면 저장된 CodeLiteral이 모두 "코드에서 지운
+        // 문구" Error가 되므로 채우지 않은 상태로 둔다(JSON5 방식과 같다).
+        ClearCodeTextRegistry();
+        Log::Info(textcatalog::LogTextCatalog,
+                  "No cooked source catalog was found; the code text registry stays empty");
+        return Result<void>::Success();
+    } else if (auto filled = SetCodeTextRegistryFromCatalog(bytes.View(), SourceCultureFolder);
+               !filled) {
+        failure = filled.Error();
     }
 
     if (failure != ErrorCode::None) {

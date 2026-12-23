@@ -9,6 +9,7 @@
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <Platform/Fatal.h>
+#include <SaveGame/SaveGameSubsystem.h>
 #include "ScriptGameLog.h"
 #include "ScriptGameSettings.h"
 
@@ -26,7 +27,8 @@ constexpr StringView DefaultProgramFromExecutable = "../Sparks/Program.sparkprog
 
 EngineSubsystemType ScriptGameSubsystem::Type() noexcept {
     static const SubsystemKey optional[] = {SubsystemKeyOf<EngineAssetsSubsystem>(),
-                                            SubsystemKeyOf<AudioEngineSubsystem>()};
+                                            SubsystemKeyOf<AudioEngineSubsystem>(),
+                                            SubsystemKeyOf<SaveGameSubsystem>()};
     EngineSubsystemType type;
     type.key = SubsystemKeyOf<ScriptGameSubsystem>();
     type.name = "ScriptGame";
@@ -96,11 +98,30 @@ Result<void> ScriptGameSubsystem::Initialize(Engine& engine) noexcept {
         bridges.assets = &assets->Manager();
     }
 
+    // 없으면 저장 함수는 실패하는 요청을 준다(SaveGame SV-D22).
+    bridges.saves = engine.GetSubsystem<SaveGameSubsystem>();
     bridges.windowActions = true;
     // 프로그램(e-D6): 기본 경로에 목록이 없으면 빈 프로그램이고, 설정한 경로에 없으면 실패다.
-    return host_.Open(resolved.Value().View(), bridges,
-                      configured.IsEmpty() ? ScriptProgramMissing::Empty
-                                           : ScriptProgramMissing::Fail);
+    if (auto opened = host_.Open(resolved.Value().View(), bridges,
+                                 configured.IsEmpty() ? ScriptProgramMissing::Empty
+                                                      : ScriptProgramMissing::Fail);
+        !opened) {
+        return opened;
+    }
+
+    // 이 실행 파일이 돌릴 코드를 뺀 프로그램은 시작하지 않는다(SparksLanguage 14.7절).
+    const sparks::CodeStrip strip = host_.CurrentProgram()->Strip();
+    if (!sparks::CodeStripRuns(strip, ROCKS_WITH_SERVER_CODE != 0, ROCKS_WITH_CLIENT_CODE != 0)) {
+        Log::Error(LogScriptGame,
+                   "Sparks program {Path} was built without {Side} code, which this executable "
+                   "runs; build the game target of this executable again",
+                   resolved.Value().View(), sparks::CodeStripName(strip));
+        // 묶인 World가 없으므로 닫기는 등록을 되돌릴 뿐이다.
+        static_cast<void>(host_.Close());
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    return Result<void>::Success();
 }
 
 void ScriptGameSubsystem::OnFrameEnd(Engine&) noexcept {

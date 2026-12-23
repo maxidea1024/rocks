@@ -1,5 +1,6 @@
 #include "TextToolCommand.h"
 
+#include "CodeTextRules.h"
 #include "StableIdTypes.h"
 
 #include <Core/Algorithms.h>
@@ -44,9 +45,6 @@ constexpr StringView ToolSkippedFolders[] = {"Tests", "Extras", "ThirdParty"};
 constexpr StringView ToolProgramsFolder = "Programs";
 constexpr StringView ToolSkippedModuleSuffixes[] = {"Tests", "TestFixtures"};
 constexpr StringView ToolSkippedProgramSuffixes[] = {"Bench"};
-
-// 폴더를 내려가는 깊이 상한이다(폴더 link 순환을 끝없이 따라가지 않는다).
-constexpr usize ToolMaxFolderDepth = 32;
 
 // 오늘 날짜를 `YYYY-MM-DD`로 쓸 때 월·일의 십의 자리와 조립 버퍼 크기다.
 constexpr int32 ToolDecimalRadix = 10;
@@ -441,6 +439,12 @@ Result<void> TextToolCommand::Gather() noexcept {
         if (auto plugins = CollectPlugins(ToolPluginsFolder); !plugins) {
             return plugins;
         }
+
+        if (walkCode_) {
+            if (auto scripts = CollectScripts(); !scripts) {
+                return scripts;
+            }
+        }
     }
 
     // 문구가 없는 모듈은 넘기지 않는다(파일이 생기지 않으므로 이름 검사도 필요 없다).
@@ -638,14 +642,14 @@ Result<void> TextToolCommand::TooDeep(StringView relative) noexcept {
     return Print(CommandletStream::Error,
                  "{}: error: folders are nested deeper than {}; is there a folder link "
                  "cycle?\n",
-                 Shown(full.View()), ToolMaxFolderDepth);
+                 Shown(full.View()), MaxFolderDepth);
 }
 
 // relative(base_ 기준) 아래 플러그인(`<폴더 이름>.rocksplugin`이 있는 폴더 — 런타임 PluginCatalog와
 // 같은 판정)을 찾는다. 플러그인 폴더 안은 더 찾지 않는다.
 Result<void> TextToolCommand::FindPlugins(StringView relative, Array<String>& plugins,
                                           usize depth) noexcept {
-    if (depth > ToolMaxFolderDepth) {
+    if (depth > MaxFolderDepth) {
         return TooDeep(relative);
     }
 
@@ -707,7 +711,7 @@ Result<void> TextToolCommand::FindPlugins(StringView relative, Array<String>& pl
 // 모듈 안의 소스 파일을 읽는다. domain은 바깥 모듈의 색인이다(없으면 IndexNone).
 Result<void> TextToolCommand::Walk(StringView relative, bool programs, usize domain,
                                    usize depth) noexcept {
-    if (depth > ToolMaxFolderDepth) {
+    if (depth > MaxFolderDepth) {
         return TooDeep(relative);
     }
 
@@ -922,44 +926,59 @@ Result<void> TextToolCommand::ScanFile(StringView path, StringView shown, usize 
             continue;
         }
 
-        TextSyncText text;
-        text.maxChars = found.maxChars;
-        text.line = found.line;
-        text.column = found.column;
-        if (auto assigned = text.key.TryAssign(found.key.View()); !assigned) {
-            return assigned;
+        const CodeTextValues values{found.key.View(), found.source.View(), found.note.View(),
+                                    found.maxChars};
+        if (auto added = AddText(target, values, shown, found.line, found.column); !added) {
+            return added;
         }
-
-        if (auto assigned = text.source.TryAssign(found.source.View()); !assigned) {
-            return assigned;
-        }
-
-        if (auto assigned = text.note.TryAssign(found.note.View()); !assigned) {
-            return assigned;
-        }
-
-        if (auto assigned = text.file.TryAssign(shown); !assigned) {
-            return assigned;
-        }
-
-        if (auto pushed = target.texts.TryPushBack(Move(text)); !pushed) {
-            return pushed;
-        }
-
-        ++texts_;
     }
 
     return Result<void>::Success();
 }
 
-Result<void> TextToolCommand::PrintDiagnostic(bool error, StringView file, uint32 line,
-                                              uint32 column, StringView message) noexcept {
-    const StringView severity = error ? StringView("error") : StringView("warning");
-    if (line == 0) {
-        return Print(CommandletStream::Error, "{}: {}: {}\n", Shown(file), severity, message);
+Result<void> TextToolCommand::AddText(TextSyncDomain& domain, const CodeTextValues& values,
+                                      StringView shown, uint32 line, uint32 column) noexcept {
+    TextSyncText text;
+    text.maxChars = values.maxChars;
+    text.line = line;
+    text.column = column;
+    if (auto assigned = text.key.TryAssign(values.key); !assigned) {
+        return assigned;
     }
 
-    return Print(CommandletStream::Error, "{}:{}:{}: {}: {}\n", Shown(file), line, column, severity,
+    if (auto assigned = text.source.TryAssign(values.source); !assigned) {
+        return assigned;
+    }
+
+    if (auto assigned = text.note.TryAssign(values.note); !assigned) {
+        return assigned;
+    }
+
+    if (auto assigned = text.file.TryAssign(shown); !assigned) {
+        return assigned;
+    }
+
+    if (auto pushed = domain.texts.TryPushBack(Move(text)); !pushed) {
+        return pushed;
+    }
+
+    ++texts_;
+    return Result<void>::Success();
+}
+
+Result<void> TextToolCommand::PrintDiagnostic(bool error, StringView file, uint32 line,
+                                              uint32 column, StringView message) noexcept {
+    return PrintShownDiagnostic(error, Shown(file), line, column, message);
+}
+
+Result<void> TextToolCommand::PrintShownDiagnostic(bool error, StringView shown, uint32 line,
+                                                   uint32 column, StringView message) noexcept {
+    const StringView severity = error ? StringView("error") : StringView("warning");
+    if (line == 0) {
+        return Print(CommandletStream::Error, "{}: {}: {}\n", shown, severity, message);
+    }
+
+    return Print(CommandletStream::Error, "{}:{}:{}: {}: {}\n", shown, line, column, severity,
                  message);
 }
 

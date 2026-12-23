@@ -45,6 +45,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::core_type_bindings::FloatIntervalBinding::max",
+      "id": "21823d14c2a34c30918176e9ccae6189",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::core_type_bindings::FloatIntervalBinding::min",
+      "id": "a295d08a49734be3aff5fc4234352c67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::core_type_bindings::FrameRateBinding::denominator_",
       "id": "1bf362a0621b4bb1a6f3925664af3ff5",
       "aliases": [],
@@ -712,6 +726,13 @@
       "kind": "type",
       "name": "rocks::core_type_bindings::ColorBinding",
       "id": "e535f8241b9d46c1ab64d11bc975daef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::core_type_bindings::FloatIntervalBinding",
+      "id": "d6d989d5f05c4470bfe6a81ea6c028f1",
       "aliases": [],
       "retired": false
     },

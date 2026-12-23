@@ -441,6 +441,83 @@ TEST(WorldScriptStage_RunInDocumentedOrder) {
     REQUIRE(world.Shutdown());
 }
 
+// 네트워크 자리 둘(44.2절 ERD171): 수신은 입력보다도 앞, 송신은 레벨 편입 뒤 맨 끝이다. 고정 스텝
+// 수와 무관하게 프레임에 한 번이고 pause 중과 BeginPlay 전에도 돈다. 수신이 실패해도 뒤 자리는
+// 돌고 프레임 결과는 그 실패다. 수신에서 Spawn한 Actor는 같은 프레임에 시작한다.
+TEST(WorldScriptStage_NetworkStagesFrameTheTick) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    control = {};
+    control.fixture = &fixture;
+    REQUIRE(world.Initialize());
+    REQUIRE(RegisterScriptStages(world));
+    const auto record = [](World&, const TickContext& context, void* user) noexcept {
+        Record(*static_cast<const char*>(user), Mark(context));
+        return Result<void>::Success();
+    };
+    char streaming = 'L';
+    char send = 'O';
+    REQUIRE(world.SetEngineStage(EngineStage::LevelStreaming, record, &streaming));
+    REQUIRE(world.SetEngineStage(EngineStage::NetSend, record, &send));
+    TickPhase receivePhase = TickPhase::Physics;
+    REQUIRE(world.SetEngineStage(
+        EngineStage::NetReceive,
+        [](World&, const TickContext& context, void* user) noexcept {
+            *static_cast<TickPhase*>(user) = context.phase;
+            if (control.failInput) {
+                Record('T', 'x');
+                return Result<void>::Failure(ErrorCode::NotReady);
+            }
+
+            Record('T', Mark(context));
+            if (control.spawnOnInput != '\0') {
+                CHECK(!control.fixture->Spawn(control.spawnOnInput).IsNull());
+                control.spawnOnInput = '\0';
+            }
+
+            return Result<void>::Success();
+        },
+        &receivePhase));
+
+    // BeginPlay 전.
+    ResetLog();
+    REQUIRE(world.Tick(Frame));
+    CHECK(LogIs("T!I!X!P!R!E!L!O!"));
+    CHECK(receivePhase == TickPhase::PrePhysics);
+
+    REQUIRE(world.BeginPlay());
+    control.spawnOnInput = 'A';
+    ResetLog();
+    REQUIRE(world.Tick(Frame));
+    CHECK(LogIs("T!I!AsAuX!P!R!AlE!L!O!"));
+    ResetLog();
+    REQUIRE(world.Tick(3.0 * Frame));
+    CHECK(LogIs("T!I!AuX!X!X!P!R!AlE!L!O!"));
+    ResetLog();
+    REQUIRE(world.Tick(Frame * 0.25));
+    CHECK(LogIs("T!I!AuP!R!AlE!L!O!"));
+
+    world.SetPaused(true);
+    ResetLog();
+    REQUIRE(world.Tick(Frame));
+    CHECK(LogIs("TpIpPpRpEpLpOp"));
+    world.SetPaused(false);
+
+    // 먼저 난 실패가 결과다(입력의 실패가 덮지 않는다).
+    control.failInput = true;
+    ResetLog();
+    CHECK(world.Tick(Frame).Error() == ErrorCode::NotReady);
+    CHECK(LogIs("TxIxAuX!P!R!AlE!L!O!"));
+    control.failInput = false;
+
+    String text(fixture.allocator);
+    REQUIRE(world.DumpTickGraph(text));
+    CHECK(Has(text, "[engine stage NetReceive before script input registered]"));
+    CHECK(Has(text, "[engine stage NetSend after level streaming registered]"));
+    REQUIRE(world.Shutdown());
+}
+
 // pause 중 입력·재개·프레임 끝은 paused 문맥으로 돌고 고정 재개는 없다. 단일 스텝 프레임은 pause가
 // 아닌 것으로 한 번 돈다. 돌지 않은 자리의 진단 시간은 0이다. BeginPlay 전(Initialized) 프레임에도
 // 네 자리를 부른다.

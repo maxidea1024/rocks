@@ -18,7 +18,7 @@ namespace rocks {
 //   (void)source.RegisterWithPerceptionSystem();
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS(WorldOnly)
+ROCKS_CLASS(WorldOnly, DisplayName = "AI Perception Stimuli Source", Category = "AI")
 class ROCKS_AI_API AiPerceptionStimuliSourceComponent : public Component {
     ROCKS_GENERATED_BODY()
 

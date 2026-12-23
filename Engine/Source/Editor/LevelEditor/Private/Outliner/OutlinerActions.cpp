@@ -4,6 +4,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
+#include <EditorBackend/Commands/CommandScope.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Selection/SelectionTypes.h>
@@ -43,39 +44,10 @@ ObjectHandle OutlinerRootOf(World& world, ObjectHandle actor) noexcept {
     return root ? root.Value() : ObjectHandle{};
 }
 
-// 범위를 닫는다(실패면 취소). 닫기가 실패하면 그 결과, 아니면 last에 닫은 revision을 싣는다.
 CommandResult OutlinerFinishScope(const OutlinerEditTarget& target, uint64 transactionId,
                                   CommandResult last) noexcept {
-    CommandHeader header = OutlinerHeader(target, AnyRevision, transactionId);
-    if (!last.IsSuccess()) {
-        const CommandResult cancelled = target.commands->CancelTransaction(header);
-        if (!cancelled.IsSuccess()) {
-            // 취소가 안 되면(진행 중 끌기·적용 중 — Busy) 앞 대상의 바뀜은 남는다. 범위가 열린
-            // 채 남으면 뒤 명령이 모두 그 안에 들어가므로 닫는다(UE도 Transaction 안 바뀜은 되돌릴
-            // 수 없으면 기록으로 남는다).
-            Log::Error(LogLevelEditor,
-                       "The Outliner could not cancel a failed edit ({Status}, {Issue}); the "
-                       "changes made so far are kept",
-                       CommandStatusName(cancelled.status), CommandIssueName(cancelled.issue));
-            const CommandResult ended = target.commands->EndTransaction(header);
-            if (!ended.IsSuccess()) {
-                Log::Error(LogLevelEditor,
-                           "The Outliner could not close the failed edit either ({Status}, "
-                           "{Issue})",
-                           CommandStatusName(ended.status), CommandIssueName(ended.issue));
-            }
-        }
-
-        return last;
-    }
-
-    CommandResult ended = target.commands->EndTransaction(header);
-    if (!ended.IsSuccess()) {
-        return ended;
-    }
-
-    last.revision = ended.revision;
-    return last;
+    return FinishCommandScope(*target.commands, target.document->Id(), transactionId, last,
+                              "edit actors in the Outliner");
 }
 
 // label 끝의 숫자 자리 수다(앞부분은 label에서 그만큼 뺀 것).

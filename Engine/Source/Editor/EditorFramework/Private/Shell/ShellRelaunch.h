@@ -30,4 +30,12 @@ Result<uint32> RelaunchStrata(Allocator& allocator, StringView executablePath,
 Result<void> BuildProjectSwitchArguments(Span<const StringView> original, StringView descriptorPath,
                                          Array<StringView>& out) noexcept;
 
+// 같은 프로젝트로 다시 띄울 인자를 짓는다(43장 ST7f2). original에 위치 인자(프로젝트)가 있으면
+// 그대로 옮기고, 없으면(자동 로드로 연 프로젝트) descriptorPath를 끝에 더한다 — 그 사이 "Load on
+// Startup"이 Home Panel로 바뀌어도 다시 띄운 에디터가 같은 프로젝트를 연다. descriptorPath가 비면
+// (프로젝트 없음) original 그대로다. out은 먼저 비우고 original·descriptorPath를 빌린다. 오류: 할당
+// 실패.
+Result<void> BuildRestartArguments(Span<const StringView> original, StringView descriptorPath,
+                                   Array<StringView>& out) noexcept;
+
 } // namespace rocks::editor

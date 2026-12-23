@@ -28,7 +28,7 @@ constexpr usize TablesExecutionStateCount = 5;
 TEST(Plume_EngineConstantTable) {
     const Span<const PlumeEngineConstant> constants = PlumeEngineConstants();
     REQUIRE(constants.Size() == PlumeEngineConstantCount);
-    CHECK(PlumeEngineConstantCount == 51);
+    CHECK(PlumeEngineConstantCount == 53);
     // UE FNiagaraConstants::Init SystemParameters 순서 전부.
     const StringView expected[] = {"Engine.WorldDeltaTime",
                                    "Engine.DeltaTime",
@@ -80,7 +80,9 @@ TEST(Plume_EngineConstantTable) {
                                    "Emitter.OverrideGlobalSpawnCountScale",
                                    "Emitter.RandomSeed",
                                    "Engine.Emitter.InstanceSeed",
-                                   "Emitter.SpawnGroup"};
+                                   "Emitter.SpawnGroup",
+                                   "Emitter.SpawnInterval",
+                                   "Emitter.InterpSpawnStartDt"};
     REQUIRE(sizeof(expected) / sizeof(expected[0]) == constants.Size());
     for (usize entry = 0; entry < constants.Size(); ++entry) {
         CHECK(constants[entry].name == expected[entry]);

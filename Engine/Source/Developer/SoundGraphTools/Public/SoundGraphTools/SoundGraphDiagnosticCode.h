@@ -49,8 +49,7 @@ enum class SoundGraphDiagnosticCode : uint32 {
     TooManyInputs = 1019,
     // 런타임 노드 설정이 잘못됐다(빌드 결함 — 종류 표).
     InvalidSettings = 1020,
-    // 출력 노드에 이 출처를 이을 수 없다(그래프 입력 → 출력 등).
-    UnsupportedSource = 1021,
+    // 1021은 쓰지 않는다(옛 UnsupportedSource — 이제 모든 출처를 출력에 이을 수 있다).
     // 변수 이름이 비었다.
     VariableEmptyName = 1022,
     // 같은 이름 변수 노드의 타입이나 처음 값이 다르다.

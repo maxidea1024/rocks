@@ -1,0 +1,105 @@
+module "Main"
+compiler "sparks 0.4.0"
+profile full
+content 57efa38a2a8dd16e06fce30ab9321633fbb92c84006682d54bc3d35d5ea539e3
+interface 2de9d6894378784a5f1729f1091c36728a2f30718dae6ca30d2368a5d9dc6f64
+t0 = "GoneSound"
+t1 = "KeptRate"
+t2 = "Chest.on Enable"
+t3 = ">x"
+t4 = "Component.Owner"
+t5 = ">b"
+t6 = "Actor.HasAuthority"
+t7 = ">i64"
+t8 = "Chest.Local"
+t9 = "Chest.KeptRequest"
+t10 = "Chest.Open"
+t11 = "Chest.KeptCheck"
+t12 = "Chest.GoneAnnounce"
+t13 = "Chest.GoneTell"
+t14 = "Chest.on Tick"
+t15 = "Chest.$init"
+t16 = "Chest"
+t17 = "ScriptableComponent"
+t18 = "Open"
+t19 = "bool"
+t20 = "Local"
+t21 = "int"
+t22 = "sparks 0.4.0"
+t23 = "Main"
+ref0 = field Component.Owner args ">x" id 5a7e0000000000000000000000000131 owner 5a7e0000000000000000000000000005
+ref1 = field Actor.HasAuthority args ">b" id 5a7e0000000000000000000000000102 owner 5a7e0000000000000000000000000001
+ref2 = function KeptRate #1
+ref3 = field Chest.Local args ">i64"
+ref4 = field Chest.Open args ">b"
+ref5 = rpc Chest.GoneAnnounce
+ref6 = rpc Chest.GoneTell
+class0 = Chest : ScriptableComponent s2 r0 b0 init Chest.$init base 5a7e0000000000000000000000000007
+  field Open s0 x1 bool net
+  field Local s1 x1 int
+  hook Enable Chest.on Enable
+  hook Tick Chest.on Tick
+
+function GoneSound  scalar=0/1 ref=0/0 buf=0/0 params=0/0/0 returns sx1
+  body ff52fab003c11fd6b1d5ee3b0f2670402d473caa6ac10fd3e42dceb7225b2ef5
+  0000  FAULT  5    ; 2:21
+
+function KeptRate  scalar=1/1 ref=0/0 buf=0/0 params=0/0/0 returns sx1
+  body afabf5535448f932a2e089ec1f0267a6ed5fa108f092d47b164f0d84c0023d39
+  0000  LOADI  s0, 5    ; 7:12
+  0001  RET  s0 x1    ; 7:5
+
+function Chest.on Enable  scalar=1/2 ref=2/2 buf=0/0 params=0/1/0 returns sx0
+  body 373d933c3b011e28cf053ebccaf19399f1a24c959a226785dcdf2c9e0ba3b164
+  0000  GETF.R  r1, r0, ref0    ; 15:13
+  0002  GETF.S  s0, r1, ref1    ; 15:13
+  0004  BRF  s0, 0010    ; 15:13
+  0005  CALL  ref2    ; 16:21
+  0006  MOV.S  s0, s1    ; 16:21
+  0007  SETF.S  r0, s0, ref3    ; 16:13
+  0009  JMP  0013    ; 15:9
+  0010  LOADI  s0, 1    ; 18:21
+  0011  SETF.S  r0, s0, ref3    ; 18:13
+  0013  RET  -    ; 20:5
+
+function Chest.KeptRequest  scalar=2/3 ref=1/1 buf=0/0 params=1/1/0 returns sx0
+  body 345eb110ea9d91d5260b71a83d2592411f2c0e405ad028dbf2f9c972b3ceea72
+  0000  CALL  ref2    ; 24:23
+  0001  MOV.S  s1, s2    ; 24:23
+  0002  LT.I  s1, s1, s0    ; 24:16
+  0003  SETF.S  r0, s1, ref4    ; 24:9
+  0005  RET  -    ; 25:5
+
+function Chest.KeptCheck  scalar=2/2 ref=1/1 buf=0/0 params=1/1/0 returns sx1
+  body e0ce2eff30a044b3bc4a840dbfa702053dde0d2b530ecc1c3ae7e45865f6b70f
+  0000  LOADI  s1, 100    ; 28:23
+  0001  LT.I  s1, s0, s1    ; 28:16
+  0002  RET  s1 x1    ; 28:9
+
+function Chest.GoneAnnounce  scalar=1/1 ref=1/1 buf=0/0 params=1/1/0 returns sx0
+  body 0ed0b9d38d3b991f565f73b2c9effd2d9b5e0bdbf6fe107837de78a5209eefb3
+  0000  FAULT  5    ; 32:33
+
+function Chest.GoneTell  scalar=1/1 ref=1/1 buf=0/0 params=1/1/0 returns sx0
+  body 8f4661e45c9d49fdad317a3637e45d78584aa56bd7e7c7149a3b4ca061d95b05
+  0000  FAULT  5    ; 37:29
+
+function Chest.on Tick  scalar=1/2 ref=1/2 buf=0/0 params=0/1/0 returns sx0
+  body 4a21fafad0414926650e73ba018481a56f457a5bc57f9e2fe6ce0bc06fd743a9
+  0000  LOADI  s0, 1    ; 42:33
+  0001  MOV.R  r1, r0    ; 42:9
+  0002  MOV.S  s1, s0    ; 42:9
+  0003  CALLRPC  ref5    ; 42:9
+  0004  LOADI  s0, 2    ; 43:30
+  0005  MOV.R  r1, r0    ; 43:9
+  0006  MOV.S  s1, s0    ; 43:9
+  0007  CALLRPC  ref6    ; 43:9
+  0008  RET  -    ; 44:5
+
+function Chest.$init  scalar=1/1 ref=1/1 buf=0/0 params=0/1/0 returns sx0
+  body b6832cfc01e7b44c27b5b0a644446c00ab744d25fd6b7fa60915b5a429fdf245
+  0000  LOADI  s0, 0    ; 11:5
+  0001  SETF.S  r0, s0, ref4    ; 11:5
+  0003  LOADI  s0, 0    ; 12:5
+  0004  SETF.S  r0, s0, ref3    ; 12:5
+  0006  RET  -    ; 45:1

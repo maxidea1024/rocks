@@ -678,7 +678,9 @@ bool LspExpectedLines(StringView expect, Array<String>& lines, Allocator& alloca
             line = StringView(line.Data(), line.ByteCount() - 1);
         }
 
-        if (line.IsEmpty() || line.StartsWith("#") || line == "clean") {
+        // `strip`은 진단과 무관하다(SparksLanguage 14.7절).
+        if (line.IsEmpty() || line.StartsWith("#") || line == "clean" ||
+            line.StartsWith("strip ")) {
             continue;
         }
 

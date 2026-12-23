@@ -6,7 +6,7 @@
 namespace rocks {
 
 // 상태 변화를 일으킨 전환이다(UE FStateTreeTransitionResult 중 SR1b 칸 — Docs/Design/StateTree
-// 4.2절). 들어가기·나가기 콜백에 넘긴다. frame id는 SR4가 더한다.
+// 4.2절). 들어가기·나가기 콜백에 넘긴다. 상태 id는 모든 frame에서 하나뿐이라 frame은 적지 않는다.
 struct StateTreeTransitionResult {
     // 전환을 낸 상태의 id다(0은 없음 — 시작·Stop).
     uint32 sourceStateId = 0;

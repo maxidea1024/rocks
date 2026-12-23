@@ -21,7 +21,7 @@
 //   auto program = builder.Build(allocator, error);
 namespace rocks::soundgraph {
 
-// 칸이 없다·노드가 없다는 표지다.
+// 칸이 없다·노드가 없다는 마커다.
 inline constexpr uint32 NoSoundSlot = NumericLimits<uint32>::Max();
 
 // 기본 그래프 입력 번호다(OnPlay — Trigger, StartTime — Time, 3.57.3절). 사용자 입력은 그 뒤다.
@@ -119,7 +119,7 @@ struct SoundGraphValueOutput {
     uint32 slot = NoSoundSlot;
 };
 
-// Send·Receive 주소다(3.57.44절 f7b — 이름과 형식이 주소, 같은 (이름, 형식)은 표에 하나).
+// Send·Receive 주소다(3.57.44절 f7b — 이름과 형식이 주소, 같은 (이름, 형식)은 테이블에 하나).
 struct SoundGraphAddress {
     explicit SoundGraphAddress(Allocator& allocator) noexcept : name(allocator) {
     }
@@ -162,12 +162,12 @@ public:
     // 이름의 값 출력 번호다(없으면 NoSoundSlot).
     uint32 FindValueOutput(StringView name) const noexcept;
 
-    // Send·Receive 주소 표다(노드 설정 ints[1]이 이 번호 — 3.57.44절 f7b).
+    // Send·Receive 주소 테이블이다(노드 설정 ints[1]이 이 번호 — 3.57.44절 f7b).
     Span<const SoundGraphAddress> Addresses() const noexcept {
         return Span<const SoundGraphAddress>(addresses_.Data(), addresses_.Size());
     }
 
-    // 모듈레이터 칸 수·모듈레이션 매개변수 칸 수다(에셋 표 순서 — 3.57.44절 f7c).
+    // 모듈레이터 칸 수·모듈레이션 매개변수 칸 수다(에셋 테이블 순서 — 3.57.44절 f7c).
     uint32 ModulatorSlots() const noexcept {
         return modulatorSlots_;
     }
@@ -176,18 +176,18 @@ public:
         return modulationParameterSlots_;
     }
 
-    // 신호 버스 칸 수다(에셋 표 순서 — 3.57.44절 f7d).
+    // 신호 버스 칸 수다(에셋 테이블 순서 — 3.57.44절 f7d).
     uint32 SignalBusSlots() const noexcept {
         return signalBusSlots_;
     }
 
-    // WaveTable bank 칸 수다(에셋 표 순서 — 3.57.47절 f10d1). WaveTableBank 값(intValue)과 bank
-    // 배열 원소는 이 안 번호이고, 인스턴스가 같은 수의 bank 표로 푼다.
+    // WaveTable bank 칸 수다(에셋 테이블 순서 — 3.57.47절 f10d1). WaveTableBank 값(intValue)과 bank
+    // 배열 원소는 이 안 번호이고, 인스턴스가 같은 수의 bank 테이블로 푼다.
     uint32 WaveTableBankSlots() const noexcept {
         return waveTableBankSlots_;
     }
 
-    // BeatClock 시계 이름 표다(노드 설정 ints[0]이 이 번호 — 3.57.44절 f7e).
+    // BeatClock 시계 이름 테이블이다(노드 설정 ints[0]이 이 번호 — 3.57.44절 f7e).
     Span<const String> BeatClocks() const noexcept {
         return Span<const String>(beatClocks_.Data(), beatClocks_.Size());
     }
@@ -219,13 +219,14 @@ public:
         return arenaBytes_;
     }
 
-    // 프로그램이 쥔 clip 상수다(제어 쪽 소유 — 칸 값은 이 표의 원소 주소다).
+    // 프로그램이 쥔 clip 상수다(제어 쪽 소유 — 칸 값은 이 테이블의 원소 주소다).
     Span<const SoundGraphClip> Clips() const noexcept {
         return Span<const SoundGraphClip>(clips_.Data(), clips_.Size());
     }
 
-    // 프로그램이 쥔 String·배열 상수다(칸 값은 이 표의 원소 주소다 — 3.57.29절). WaveTableBankArray
-    // 상수는 원소마다 bank 칸 번호를 담는다(인스턴스가 주소 사본을 만든다 — 3.57.47절 f10d1).
+    // 프로그램이 쥔 String·배열 상수다(칸 값은 이 테이블의 원소 주소다 — 3.57.29절).
+    // WaveTableBankArray 상수는 원소마다 bank 칸 번호를 담는다(인스턴스가 주소 사본을 만든다 —
+    // 3.57.47절 f10d1).
     Span<const SoundGraphString> Strings() const noexcept {
         return Span<const SoundGraphString>(strings_.Data(), strings_.Size());
     }
@@ -269,17 +270,17 @@ public:
     Result<uint32> AddNode(StringView typeId, const SoundNodeSettings& settings) noexcept;
 
     // 사용자 그래프 입력을 더한다(입력 번호 — SoundGraphBuiltinInputs부터). 이름 중복·예약 이름
-    // (OnPlay·OnFinished·StartTime)·Audio·Trigger 아닌 타입 규칙 위반·Clip 기본값 번호가 clip 표
-    // 밖(NoSoundClip 제외)은 InvalidArgument다(Trigger 파라미터는 받는다).
+    // (OnPlay·OnFinished·StartTime)·Audio·Trigger 아닌 타입 규칙 위반·Clip 기본값 번호가 clip
+    // 테이블 밖(NoSoundClip 제외)은 InvalidArgument다(Trigger 파라미터는 받는다).
     Result<uint32> AddInput(StringView name, SoundPinType type,
                             const SoundValue& defaultValue) noexcept;
 
     // 노드 출력 → 노드 입력. 입력 하나는 한 번만 이을 수 있다.
     Result<void> Connect(uint32 fromNode, uint32 fromPin, uint32 toNode, uint32 toPin) noexcept;
 
-    // 지연 연결이다(3.57.28절 — 지연 변수): 받는 노드가 원천 노드보다 먼저 돌아(순서가 거꾸로) 칸에
-    // 남은 직전 블록 값을 읽는다. 원천 칸은 다른 출력이 다시 쓰지 않는다(지속 칸). 같은 노드끼리는
-    // 순서 제약이 없다. 이 간선은 순환 검사에서 거꾸로 센다 — 받는 노드가 일반 간선으로 원천에
+    // 지연 연결이다(3.57.28절 — 지연 변수): 받는 노드가 소스 노드보다 먼저 돌아(순서가 거꾸로) 칸에
+    // 남은 직전 블록 값을 읽는다. 소스 칸은 다른 출력이 다시 쓰지 않는다(지속 칸). 같은 노드끼리는
+    // 순서 제약이 없다. 이 간선은 순환 검사에서 거꾸로 센다 — 받는 노드가 일반 간선으로 소스에
     // 닿으면 Cycle이다. 오류는 Connect와 같다.
     Result<void> ConnectDelayed(uint32 fromNode, uint32 fromPin, uint32 toNode,
                                 uint32 toPin) noexcept;
@@ -289,7 +290,7 @@ public:
 
     // 이어지지 않은 노드 입력의 값이다(설명 기본값을 덮는다 — 값 타입만). Clip 값은 AddClip 번호를
     // intValue에 둔다(clipValue는 쓰지 않는다, NoSoundClip은 clip 없음). WaveTable 값은 FloatArray
-    // 배열(AddArray) 번호, WaveTableBank 값은 bank 칸(AddWaveTableBankSlot) 번호다. 번호가 표
+    // 배열(AddArray) 번호, WaveTableBank 값은 bank 칸(AddWaveTableBankSlot) 번호다. 번호가 테이블
     // 밖이거나 WaveTable 배열이 FloatArray가 아니면 InvalidArgument다.
     Result<void> SetDefault(uint32 node, uint32 pin, const SoundValue& value) noexcept;
 
@@ -300,16 +301,17 @@ public:
     Result<uint32> AddString(StringView text) noexcept;
 
     // 프로그램이 쥘 배열 상수를 더한다(번호). elements는 원소 타입 값이고 Clip·String 원소는 빌더
-    // 표 번호(intValue — No* 허용)다. 배열 타입이 아니거나 원소 타입·번호가 틀리면 InvalidArgument,
-    // 원소가 MaxSoundGraphArray를 넘으면 CapacityExceeded다.
+    // 테이블 번호(intValue — No* 허용)다. 배열 타입이 아니거나 원소 타입·번호가 틀리면
+    // InvalidArgument, 원소가 MaxSoundGraphArray를 넘으면 CapacityExceeded다.
     Result<uint32> AddArray(SoundPinType arrayType, Span<const SoundValue> elements) noexcept;
 
-    // PCM 없는 clip 칸을 더한다(번호 — 직렬화 전용, 3.57.18절). 쿠킹·편집 도구가 에셋 clip 표
+    // PCM 없는 clip 칸을 더한다(번호 — 직렬화 전용, 3.57.18절). 쿠킹·편집 도구가 에셋 clip 테이블
     // 번호만 적은 프로그램을 쓸 때 쓴다. 이런 칸이 있는 프로그램은 인스턴스를 만들 수 없다(byte로
     // 쓴 뒤 ReadSoundGraphProgram에 PCM을 준다).
     Result<uint32> AddClipSlot() noexcept;
 
-    // 출력 형식과 채널 연결, OnFinished 연결이다.
+    // 출력 형식과 채널 연결, OnFinished 연결이다. 연결하지 않은 채널은 무음이다. 형식을 정하지
+    // 않으면 Build가 MissingOutput이다.
     Result<void> SetOutputFormat(audio::ChannelLayout format) noexcept;
     Result<void> ConnectOutput(uint32 channel, uint32 fromNode, uint32 fromPin) noexcept;
     Result<void> ConnectFinished(uint32 fromNode, uint32 fromPin) noexcept;
@@ -320,22 +322,22 @@ public:
     Result<uint32> AddValueOutput(StringView name, SoundPinType type) noexcept;
     Result<void> ConnectValueOutput(uint32 output, uint32 fromNode, uint32 fromPin) noexcept;
 
-    // Send·Receive 주소의 표 번호다(3.57.44절 f7b — 같은 (이름, 형식)이면 있는 번호). 빈 이름·
+    // Send·Receive 주소의 테이블 번호다(3.57.44절 f7b — 같은 (이름, 형식)이면 있는 번호). 빈 이름·
     // 보낼 수 없는 형식(Bool·Int·Float·Time·Trigger 밖)은 TypeMismatch, MaxSoundGraphAddresses를
     // 넘으면 TooManyAddresses(CapacityExceeded)다.
     Result<uint32> AddAddress(StringView name, SoundPinType type) noexcept;
 
-    // 모듈레이터 칸·모듈레이션 매개변수 칸을 더한다(번호 — 3.57.44절 f7c, 에셋 표 순서).
+    // 모듈레이터 칸·모듈레이션 매개변수 칸을 더한다(번호 — 3.57.44절 f7c, 에셋 테이블 순서).
     // MaxSoundGraphModulators·MaxSoundGraphModulationParameters를 넘으면
     // TooManyModulators(CapacityExceeded)다.
     Result<uint32> AddModulatorSlot() noexcept;
     Result<uint32> AddModulationParameterSlot() noexcept;
 
-    // 신호 버스 칸을 더한다(번호 — 3.57.44절 f7d, 에셋 표 순서). MaxSoundGraphSignalBuses를 넘으면
-    // TooManySignalBuses(CapacityExceeded)다.
+    // 신호 버스 칸을 더한다(번호 — 3.57.44절 f7d, 에셋 테이블 순서). MaxSoundGraphSignalBuses를
+    // 넘으면 TooManySignalBuses(CapacityExceeded)다.
     Result<uint32> AddSignalBusSlot() noexcept;
 
-    // WaveTable bank 칸을 더한다(번호 — 3.57.47절 f10d1, 에셋 표 순서).
+    // WaveTable bank 칸을 더한다(번호 — 3.57.47절 f10d1, 에셋 테이블 순서).
     // MaxSoundGraphWaveTableBanks를 넘으면 TooManyWaveTableBanks(CapacityExceeded)다.
     Result<uint32> AddWaveTableBankSlot() noexcept;
 
@@ -384,7 +386,7 @@ private:
     Result<void> SortNodes(Array<uint32>& order, Array<uint32>& position,
                            SoundGraphBuildError& error) const noexcept;
 
-    // 입력 핀 하나의 원천이다(노드 출력·그래프 입력·기본값).
+    // 입력 핀 하나의 소스다(노드 출력·그래프 입력·기본값).
     struct InputSource {
         SoundPinType type = SoundPinType::Float;
         uint32 fromNode = NoSoundSlot;
@@ -396,7 +398,7 @@ private:
         bool delayed = false;
     };
 
-    // 빌더 배열 상수다(원소는 SoundValue — Clip·String은 표 번호).
+    // 빌더 배열 상수다(원소는 SoundValue — Clip·String은 테이블 번호).
     struct PendingArray {
         explicit PendingArray(Allocator& allocator) noexcept : elements(allocator) {
         }
@@ -407,7 +409,7 @@ private:
 
     Result<void> ConnectNode(uint32 fromNode, uint32 fromPin, uint32 toNode, uint32 toPin,
                              bool delayed) noexcept;
-    // 값의 표 번호(Clip·String·배열)가 이 빌더 표 안인가(No* 허용).
+    // 값의 테이블 번호(Clip·String·배열)가 이 빌더 테이블 안인가(No* 허용).
     bool ValidTableValue(const SoundValue& value) const noexcept;
     Result<void> Fail(SoundGraphBuildCode code, ErrorCode error, uint32 node, uint32 pin) noexcept;
     Result<SoundPinType> OutputType(uint32 node, uint32 pin) noexcept;
@@ -417,7 +419,7 @@ private:
     Array<InputSource> sources_;
     Array<SoundPinType> outputTypes_;
     Array<SoundGraphInput> inputs_;
-    // 값 출력과 그 원천(노드·핀 — 연결 안 됐으면 NoSoundSlot)이다.
+    // 값 출력과 그 소스(노드·핀 — 연결 안 됐으면 NoSoundSlot)이다.
     Array<SoundGraphValueOutput> valueOutputs_;
     Array<uint32> valueOutputNodes_;
     Array<uint32> valueOutputPins_;

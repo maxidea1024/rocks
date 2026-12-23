@@ -25,6 +25,9 @@ struct MenuAction {
     MenuCheckKind check = MenuCheckKind::None;
     VectorImageKey icon{};
     Text toolTip{};
+    // 지금 상태를 말하는 툴팁 글이다. 툴팁을 열 때마다 부르고, 빈 Text를 돌려주면 toolTip을 보인다.
+    // toolTip이 비면 툴팁이 없으므로 부르지 않는다.
+    Delegate<Text()> describe{};
     // 아이콘 위에 같은 크기·같은 자리로 겹쳐 그리는 아이콘과 그 색이다(UE FSlateIcon overlay —
     // Docs/Design/RocksStrata 44.4.1 5). 툴바 단추·콤보와 메뉴 항목(넘침 메뉴 포함)이 그린다.
     // 아이콘이 없으면 겹침도 그리지 않는다.

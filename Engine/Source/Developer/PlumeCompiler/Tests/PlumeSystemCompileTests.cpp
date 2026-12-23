@@ -6,7 +6,7 @@
 // PU4e2a 시스템 합성 골격 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.11-Composition.ko.md PU4e2, 시험 목록 06.12.12절): 속성 모으기(생성만·갱신만 쓰는 속성이
 // 두 스크립트 layout에 이름 순으로, UniqueID 늘·영속 ID면 ID), 인스턴스 속성 모으기, 입자 생성 →
-// 갱신 실행, 비활성 이미터 자리, 이미터 검사 오류(Gpu·보간 생성·이름·겹침·문서 없음), 메시지 순서.
+// 갱신 실행, 비활성 이미터 자리, 이미터 검사 오류(Gpu·이름·겹침·문서 없음), 메시지 순서.
 namespace rocks::plume_compiler_test {
 
 TEST(PlumeCompiler_SystemGathersAndRuns) {
@@ -104,9 +104,8 @@ TEST(PlumeCompiler_SystemGatherWithoutPersistentIds) {
 }
 
 TEST(PlumeCompiler_SystemEmitterChecks) {
-    // 활성 이미터의 Gpu·보간 생성·문서 없음, 이름 꼴·겹침은 컴파일 전에 한 번씩 알리고 아무
-    // 스크립트도 컴파일하지 않는다. 비활성 이미터는 대상·보간을 보지 않는다. RunUpdateScript는
-    // 받는다.
+    // 활성 이미터의 Gpu·문서 없음, 이름 꼴·겹침은 컴파일 전에 한 번씩 알리고 아무 스크립트도
+    // 컴파일하지 않는다. 비활성 이미터는 대상을 보지 않는다. 보간 생성 두 모드는 받는다.
     ScriptEnv env;
     SystemEmitterDoc emitterA(env);
     SystemDefaultChains(emitterA);
@@ -128,19 +127,15 @@ TEST(PlumeCompiler_SystemEmitterChecks) {
         CHECK(compiled.emitters.Size() == 2);
     }
 
-    {
+    // 보간 생성 두 모드는 받는다(link 결과 — 08.18.3절).
+    for (const PlumeInterpolatedSpawnMode mode :
+         {PlumeInterpolatedSpawnMode::Interpolation, PlumeInterpolatedSpawnMode::RunUpdateScript}) {
         PlumeSystemCompileEmitter emitters[] = {base};
-        emitters[0].interpolatedSpawn = PlumeInterpolatedSpawnMode::Interpolation;
-        const PlumeCompiledSystem compiled = system.Compile(env, emitters);
-        CHECK(
-            SystemOnly(compiled, PlumeCompileMessageCode::UnsupportedFeature, "InterpolatedSpawn"));
-    }
-
-    {
-        PlumeSystemCompileEmitter emitters[] = {base};
-        emitters[0].interpolatedSpawn = PlumeInterpolatedSpawnMode::RunUpdateScript;
+        emitters[0].interpolatedSpawn = mode;
         const PlumeCompiledSystem compiled = system.Compile(env, emitters);
         CHECK(compiled.succeeded);
+        CHECK(compiled.emitters[0].particleSpawn.role ==
+              PlumeScriptRole::ParticleSpawnInterpolated);
     }
 
     {

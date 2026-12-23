@@ -990,4 +990,249 @@ TEST(FilePackageBulkStore_TwoPhaseRebind) {
     CHECK(fileId && fileId.Value() >= 1);
 }
 
+namespace {
+
+// 저장소에 이은 장면을 되풀이 저장한다: 객체의 pixels·source·Part data ref를 바꾸고 Save하면 새
+// 파일을 쓰고 retention으로 다시 잇는다(실행 취소 뒤 저장까지 흉내 — 23장).
+struct RetainScene {
+    explicit RetainScene(AssetEnv& env) noexcept : env(env), scene(env.allocator) {
+    }
+
+    bool Start(uint64 id) noexcept {
+        if (!MakeStoreScene(env, scene, id)) {
+            return false;
+        }
+
+        auto made = UniquePtr<AttachedStore>::TryMake(env.allocator, env, scene.zstd.View());
+        if (!made || !made.Value()->ready) {
+            return false;
+        }
+
+        attached = Move(made.Value());
+        auto part = env.source->FindChild(env.source->OwnerAccess(), scene.asset, "Part");
+        if (!part) {
+            return false;
+        }
+
+        partHandle = part.Value();
+        for (usize index = 0; index < 3; ++index) {
+            refs[index] = RefOf(attached->bulk.entries[index]);
+        }
+
+        Use(refs[0], refs[1], refs[2]);
+        return true;
+    }
+
+    void Use(const BulkDataRef& pixels, const BulkDataRef& source,
+             const BulkDataRef& data) noexcept {
+        TestAsset* asset = Pointer<TestAsset>(*env.source, scene.asset);
+        asset->pixels = pixels;
+        asset->source = source;
+        Pointer<TestPart>(*env.source, partHandle)->data = data;
+    }
+
+    // 지금 참조로 path에 쓰고 plan까지 준비한다(확정은 부르는 쪽).
+    bool Prepare(StringView path, BulkRebindPlan& plan, const BulkRetention& retention) noexcept {
+        PackageWriteOptions options = EditorOptions();
+        options.bulkSource = &attached->store;
+        options.bulkCodec = BulkCodec::Zstd;
+        MemoryPackageSink sink(env.allocator);
+        auto written = WritePackage(env.allocator, *env.source, env.source->OwnerAccess(),
+                                    scene.package.Handle(), options, sink);
+        if (!written) {
+            return false;
+        }
+
+        const Array<uint8> saved = sink.Take();
+        FileBulk bulk(env.allocator);
+        return attached->files.Set(path, saved.View()) &&
+               ReadFileBulk(env.allocator, saved.View(), bulk) &&
+               attached->store.PrepareRebind(plan, path, bulk.fingerprint, bulk.bulkOffset,
+                                             bulk.entries.View(), written.Value().bulkRemap.View(),
+                                             &retention);
+    }
+
+    bool Save(StringView path, const BulkRetention& retention) noexcept {
+        BulkRebindPlan plan(env.allocator);
+        if (!Prepare(path, plan, retention)) {
+            return false;
+        }
+
+        lost = plan.LostCount();
+        lostError = plan.LostError();
+        attached->store.CommitRebind(plan);
+        return true;
+    }
+
+    // ref를 읽은 내용이 bytes와 같은지다.
+    bool Reads(const BulkDataRef& ref, const Array<uint8>& bytes) noexcept {
+        auto read = attached->store.Read(ref);
+        return read && read.Value().Size() == bytes.Size() &&
+               memcmp(read.Value().Data(), bytes.Data(), bytes.Size()) == 0;
+    }
+
+    FilePackageBulkStore& Store() noexcept {
+        return attached->store;
+    }
+
+    AssetEnv& env;
+    StoreScene scene;
+    UniquePtr<AttachedStore> attached;
+    ObjectHandle partHandle{};
+    BulkDataRef refs[3];
+    usize lost = 0;
+    ErrorCode lostError = ErrorCode::None;
+};
+
+} // namespace
+
+// 저장 뒤 실행 취소가 되찾는 bulk(23.3절): 기록이 있으면 저장에 들지 않은 id가 남는다 — 아직 읽지
+// 않은 파일 entry는 저장 byte를 쥐고(옛 파일이 없어져도 읽힌다), 이미 푼 것과 저장하지 않은 것은
+// 세지 않는다. 되살아난 id는 다음 저장에서 새 파일에 이어지고 쥔 byte를 놓는다. 기록이 없으면
+// 지금처럼 빠진다.
+TEST(FilePackageBulkStore_RetainForUndo) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    RetainScene retained(env);
+    REQUIRE(retained.Start(2511));
+    FilePackageBulkStore& store = retained.Store();
+    const PackageBulkEntry pixelsEntry = retained.attached->bulk.entries[0];
+    Array<uint8> extra(env.allocator);
+    FillIncompressible(extra, 40, 11);
+    auto unsaved = store.AddUnsaved(Copy(env.allocator, extra.View()));
+    REQUIRE(unsaved);
+    REQUIRE(store.Read(retained.refs[2]));
+
+    // pixels(읽지 않음)·Part data(읽음)·저장하지 않은 것이 빠지는 저장이다.
+    retained.Use(BulkDataRef{}, retained.refs[1], BulkDataRef{});
+    REQUIRE(retained.Save("Content/One.rasset", {.newest = 5, .oldest = 3}));
+    CHECK(retained.lost == 0 && store.Count() == 4);
+    CHECK(store.RetainedBytes(0) == pixelsEntry.storedBytes);
+    CHECK(store.RetainedBytes(5) == pixelsEntry.storedBytes && store.RetainedBytes(6) == 0);
+    CHECK(store.UnloadedCount() == 1);
+    REQUIRE(retained.attached->files.Delete(ScenePath.Data(), ScenePath.ByteCount()));
+    auto stored = store.ReadStoredBulk(retained.refs[0]);
+    REQUIRE(stored);
+    CHECK(stored.Value().crc32 == pixelsEntry.crc32 && stored.Value().codec == pixelsEntry.codec &&
+          stored.Value().stored.Size() == pixelsEntry.storedBytes);
+    CHECK(retained.Reads(retained.refs[0], retained.scene.pixels));
+    CHECK(retained.Reads(retained.refs[2], retained.scene.data));
+    CHECK(retained.Reads(unsaved.Value(), extra));
+    // 파일에서 온 id는 저장하지 않은 bulk처럼 뗄 수 없다.
+    CHECK(store.RemoveUnsaved(retained.refs[0]).Error() == ErrorCode::NotFound);
+
+    // 실행 취소로 되살아나면 새 파일에 이어진다.
+    retained.Use(retained.refs[0], retained.refs[1], unsaved.Value());
+    REQUIRE(retained.Save("Content/Two.rasset", {.newest = 5, .oldest = 3}));
+    CHECK(store.RetainedBytes(0) == 0);
+    auto fileId = store.FileBulkId(retained.refs[0]);
+    CHECK(fileId && fileId.Value() != 0);
+    CHECK(retained.Reads(retained.refs[0], retained.scene.pixels));
+
+    // 기록이 없는 저장은 빼기만 한다.
+    retained.Use(retained.refs[0], BulkDataRef{}, BulkDataRef{});
+    REQUIRE(retained.Save("Content/Three.rasset", {}));
+    CHECK(store.Count() == 1 && store.RetainedBytes(0) == 0);
+    CHECK(store.Read(retained.refs[1]).Error() == ErrorCode::NotFound);
+    CHECK(store.Read(unsaved.Value()).Error() == ErrorCode::NotFound);
+}
+
+// 꼬리표(23.2절 3·4): 두 번째 저장은 꼬리표를 그대로 둔다. 가장 오래된 기록이 꼬리표와 같으면 남고
+// 더 새것뿐이면 빠진다. 사이에 실행 취소를 적용했으면(applied) 빼지 않고 가장 새 기록으로 새로
+// 적는다. 준비한 plan을 버리면 저장소는 그대로다.
+TEST(FilePackageBulkStore_RetainTags) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    RetainScene retained(env);
+    REQUIRE(retained.Start(2512));
+    FilePackageBulkStore& store = retained.Store();
+    const uint64 storedBytes = retained.attached->bulk.entries[0].storedBytes;
+    retained.Use(BulkDataRef{}, retained.refs[1], retained.refs[2]);
+    {
+        BulkRebindPlan dropped(env.allocator);
+        REQUIRE(retained.Prepare("Content/Dropped.rasset", dropped, {.newest = 4, .oldest = 4}));
+        CHECK(dropped.IsReady() && dropped.LostCount() == 0);
+    }
+
+    CHECK(store.RetainedBytes(0) == 0);
+    auto fileId = store.FileBulkId(retained.refs[0]);
+    CHECK(fileId && fileId.Value() == 1);
+
+    REQUIRE(retained.Save("Content/One.rasset", {.newest = 4, .oldest = 4}));
+    CHECK(store.RetainedBytes(4) == storedBytes);
+    // 같은 기록이 아직 있다: 남고 꼬리표는 그대로다(더 새 기록은 이 bulk를 되살리지 못한다).
+    REQUIRE(retained.Save("Content/Two.rasset", {.newest = 7, .oldest = 4}));
+    CHECK(store.RetainedBytes(4) == storedBytes && store.RetainedBytes(5) == 0);
+    // 실행 취소가 되살렸다가 기록 7–9 가운데 하나가 다시 지웠을 수 있다.
+    REQUIRE(retained.Save("Content/Three.rasset", {.newest = 9, .oldest = 7, .applied = 1}));
+    CHECK(store.RetainedBytes(9) == storedBytes && store.RetainedBytes(10) == 0);
+    // 꼬리표 9보다 새 기록뿐이다.
+    REQUIRE(retained.Save("Content/Four.rasset", {.newest = 12, .oldest = 10, .applied = 1}));
+    CHECK(store.RetainedBytes(0) == 0 && store.Count() == 2);
+    CHECK(store.Read(retained.refs[0]).Error() == ErrorCode::NotFound);
+}
+
+// 옛 파일이 밖에서 바뀌었거나 손상됐으면 남기지 못한다: 저장은 되고 그 id만 빠지며 plan이 수와
+// 오류를 준다. 준비 중 할당 실패는 저장 실패(저장소 그대로)거나 그 id만 잃는다.
+TEST(FilePackageBulkStore_RetainFailures) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    {
+        RetainScene retained(env);
+        REQUIRE(retained.Start(2513));
+        // 저장에 드는 bulk는 미리 읽어 둔다(writer는 옛 파일 없이 쓴다).
+        REQUIRE(retained.Store().Read(retained.refs[1]) && retained.Store().Read(retained.refs[2]));
+        retained.attached->cache.Close(ScenePath);
+        REQUIRE(retained.attached->files.Set(ScenePath, retained.scene.raw.View()));
+        retained.Use(BulkDataRef{}, retained.refs[1], retained.refs[2]);
+        REQUIRE(retained.Save("Content/One.rasset", {.newest = 2, .oldest = 2}));
+        CHECK(retained.lost == 1 && retained.lostError == ErrorCode::StaleHandle);
+        CHECK(retained.Store().Count() == 2);
+        CHECK(retained.Store().Read(retained.refs[0]).Error() == ErrorCode::NotFound);
+    }
+
+    RetainScene retained(env);
+    REQUIRE(retained.Start(2514));
+    retained.Use(BulkDataRef{}, retained.refs[1], retained.refs[2]);
+    PackageWriteOptions options = EditorOptions();
+    options.bulkSource = &retained.Store();
+    options.bulkCodec = BulkCodec::Zstd;
+    MemoryPackageSink sink(env.allocator);
+    auto written = WritePackage(env.allocator, *env.source, env.source->OwnerAccess(),
+                                retained.scene.package.Handle(), options, sink);
+    REQUIRE(written);
+    const Array<uint8> saved = sink.Take();
+    REQUIRE(retained.attached->files.Set("Content/Alloc.rasset", saved.View()));
+    FileBulk bulk(env.allocator);
+    REQUIRE(ReadFileBulk(env.allocator, saved.View(), bulk));
+    const BulkRetention retention{.newest = 2, .oldest = 2};
+    test::NFailAllocator failing(env.allocator);
+    uint32 failures = 0;
+    uint32 losses = 0;
+    for (uint64 attempt = 1;; ++attempt) {
+        BulkRebindPlan plan(failing);
+        failing.FailOnAttempt(attempt);
+        auto prepared = retained.Store().PrepareRebind(
+            plan, "Content/Alloc.rasset", bulk.fingerprint, bulk.bulkOffset, bulk.entries.View(),
+            written.Value().bulkRemap.View(), &retention);
+        const bool failed = failing.Attempts() >= attempt;
+        failing.DisableFailure();
+        CHECK(retained.Store().Count() == 3 && retained.Store().RetainedBytes(0) == 0);
+        if (!failed) {
+            CHECK(prepared && plan.LostCount() == 0);
+            break;
+        }
+
+        if (prepared) {
+            CHECK(plan.LostCount() == 1 && plan.LostError() == ErrorCode::OutOfMemory);
+            ++losses;
+        } else {
+            CHECK(prepared.Error() == ErrorCode::OutOfMemory && !plan.IsReady());
+            ++failures;
+        }
+    }
+
+    CHECK(failures > 0 && losses > 0);
+}
+
 } // namespace bulk_store_tests_file

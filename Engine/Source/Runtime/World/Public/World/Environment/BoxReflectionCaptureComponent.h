@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Meta/Annotations.h>
 #include <World/Environment/ReflectionCaptureComponent.h>
 
@@ -9,7 +10,7 @@ namespace rocks {
 // 크기는 컴포넌트 월드 scale이다.
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Box Reflection Capture", HiddenInPicker)
 class ROCKS_WORLD_API BoxReflectionCaptureComponent : public ReflectionCaptureComponent {
     ROCKS_GENERATED_BODY()
 
@@ -20,6 +21,11 @@ public:
     explicit BoxReflectionCaptureComponent(Allocator& allocator) noexcept
         : ReflectionCaptureComponent(allocator) {
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 뷰포트 아이콘이다(Docs/Design/RocksStrata 45.3절).
+    AssetId EditorSprite() const noexcept override;
+#endif
 
     float BoxTransitionDistance() const noexcept {
         return boxTransitionDistance_;

@@ -52,6 +52,10 @@ Result<void> ApplyFactoryWidth(const AssetTypeHookContext& context,
         return Result<void>::Success();
     }
 
+    if (auto allowed = sink.BeforeWrite(); !allowed) {
+        return allowed;
+    }
+
     auto borrowed =
         context.registry.ResolveForWrite<ColorCurveAtlas>(context.access, context.object);
     if (!borrowed) {
@@ -162,6 +166,10 @@ Result<void> RebuildColorCurveAtlas(const AssetTypeHookContext& context,
     auto added = sink.AddBulk(Move(pixels.bytes));
     if (!added) {
         return Result<void>::Failure(added.Error());
+    }
+
+    if (auto allowed = sink.BeforeWrite(); !allowed) {
+        return allowed;
     }
 
     auto borrowed =

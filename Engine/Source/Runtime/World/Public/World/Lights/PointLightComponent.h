@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Meta/Annotations.h>
 #include <World/Lights/LightUnits.h>
 #include <World/Lights/LightComponentBase.h>
@@ -13,7 +14,7 @@ namespace rocks {
 // 데이터만 있다: 렌더 장면 등록(RS1·RS3) 전에는 아무것도 비추지 않는다(24.1절).
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Point Light", Category = "Lights")
 class ROCKS_WORLD_API PointLightComponent : public LocalLightComponent {
     ROCKS_GENERATED_BODY()
 
@@ -27,6 +28,11 @@ public:
 
     explicit PointLightComponent(Allocator& allocator) noexcept : LocalLightComponent(allocator) {
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 뷰포트 아이콘이다(Docs/Design/RocksStrata 45.3절).
+    AssetId EditorSprite() const noexcept override;
+#endif
 
     // 단위별 배율을 더한 밝기다(1/r²일 때만 — UE PointLightComponent.cpp:127, 24.2.4절).
     float BrightnessFromIntensity(float intensity) const noexcept override;

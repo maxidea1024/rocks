@@ -256,6 +256,11 @@ Result<AssetPrepareHandle> BeginEditorPrepare(EditorAssetSource::Impl& impl,
                                               const EditorAssetSourceClient& client, AssetId asset,
                                               LoadPriority priority) noexcept;
 
+// client SetPriority 본문이다(모르는 handle은 platform::Fatal).
+Result<void> SetEditorPreparePriority(EditorAssetSource::Impl& impl,
+                                      const EditorAssetSourceClient& client,
+                                      AssetPrepareHandle handle, LoadPriority priority) noexcept;
+
 // client Status·Release 본문이다(모르는 handle은 platform::Fatal).
 AssetPrepareStatus EditorPrepareStatus(const EditorAssetSource::Impl& impl,
                                        const EditorAssetSourceClient& client,

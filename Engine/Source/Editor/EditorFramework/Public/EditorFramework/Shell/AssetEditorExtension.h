@@ -19,11 +19,35 @@ class Element;
 
 } // namespace rocks::ui
 
+namespace rocks::config {
+
+class ConfigContext;
+
+} // namespace rocks::config
+
 namespace rocks::editor {
 
 class AssetEditorWindow;
+class EditorCommands;
 class GraphCommands;
 class GraphEditing;
+class MenuRegistry;
+class PreviewWorldHost;
+class ShellSceneRendering;
+
+// 미리보기 viewport 재료다(Docs/Design/RocksStrata 48.4절). 셸 밖(시험)이면 모두 null일 수 있고,
+// 그때 편집기는 안내 글을 보인다. 모두 내용의 release보다 오래 산다.
+struct AssetEditorPreviewArgs {
+    // 미리보기 World를 만드는 서비스다.
+    PreviewWorldHost* worlds = nullptr;
+    // 장면을 그리는 셸 서비스다.
+    ShellSceneRendering* scenes = nullptr;
+    // 셸 명령·메뉴 등록부다(viewport 단축키와 툴바).
+    EditorCommands* commands = nullptr;
+    MenuRegistry* menus = nullptr;
+    // 사용자 설정이다(AssetPreviewSettings).
+    config::ConfigContext* settings = nullptr;
+};
 
 // 에셋 편집기 메뉴·툴바 이름이다(Docs/Design/RocksStrata 25장 25.5절 9·MaterialEditor 5.7절 —
 // UE 에셋 편집기 메뉴). 셸 host가 공통 부모를 등록하고, 편집기마다 `AssetEditor.<name>.MainMenu`·
@@ -63,8 +87,8 @@ inline constexpr StringView AssetEditorTabsSection = "AssetEditorTabs";
 // 에셋 편집기 창 내용을 만들 재료다(MaterialEditor 5.7절 `AssetEditorArgs`). details는 일반 에셋
 // 창과 같은 재료(문서·편집 명령·대표 객체·에셋 세션·찾아가기·종류 등록부·셰이퍼)다. graphs·
 // graphCommands는 셸 그래프 편집 기반(없으면 null — 5.6절), bindings는 편집기가 자기 명령 셋으로 창
-// 명령 목록을 만들 바인딩 관리자다. mainMenu·toolBar는 이 편집기 메뉴 이름, window는 창 서비스다.
-// 모두 내용의 release까지 산다.
+// 명령 목록을 만들 바인딩 관리자다. mainMenu·toolBar는 이 편집기 메뉴 이름, window는 창 서비스,
+// preview는 미리보기 viewport 재료다. 모두 내용의 release까지 산다.
 struct AssetEditorArgs {
     AssetDetailsArgs details{};
     GraphEditing* graphs = nullptr;
@@ -73,7 +97,11 @@ struct AssetEditorArgs {
     StringView mainMenu{};
     StringView toolBar{};
     AssetEditorWindow* window = nullptr;
+    AssetEditorPreviewArgs preview{};
 };
+
+// 닫기 물음의 답이다(참이면 닫아도 된다). 내용이 답이 정해졌을 때 한 번 부른다.
+using AssetEditorCloseReply = Delegate<void(bool)>;
 
 // 공장이 만든 창 내용이다. element는 창 틀의 내용 칸에 들어간다(창이 쥐므로 문서보다 오래 살 수
 // 있다). commands는 공장이 만든 창 명령 목록이다(없어도 된다 — host가 그 창 Application·메뉴·툴바
@@ -89,12 +117,28 @@ struct AssetEditorArgs {
 // MaterialEditor 5.8절 ME1c2 세부 4). host는 메뉴 막대·툴바 채우기 문맥에만 commands 뒤에 달고 창
 // Application에는 달지 않는다(단축키는 그 요소가 키 초점일 때 요소가 처리한다 — 창에도 달면 같은
 // 키가 두 번 처리된다). release 뒤 그 명령의 canExecute도 거짓이어야 한다.
+//
+// hasUnapplied·confirmClose는 닫기 전에 묻는 연결점이다(Docs/Design/RocksStrata 33.15절 — UE
+// FAssetEditorToolkit::OnRequestClose). 적용하지 않은 값을 쥐는 편집기만 준다(둘 다 비거나 둘 다
+// 있어야 한다 — 하나만이면 창 열기가 InvalidArgument).
+// - hasUnapplied: 적용하지 않은 값이 있나. 아무것도 바꾸지 않는다. host는 부르기 전에 그 창의
+//   초점을 비워 치던 칸을 확정한다.
+// - confirmClose: 물음을 열고 답을 reply로 돌려준다. 물을 것이 없어졌으면 바로 참을 불러도 된다.
+//   실패를 돌려주면 reply를 부르지 않는다(host는 닫지 않는다). 참을 답할 때 값을 버리지 않는다 —
+//   끝내기는 뒤의 저장 물음에서 취소될 수 있고, 창이 정말 닫히면 release가 온다.
+// - release 뒤에는 열린 물음을 닫고 reply를 부르지 않는다.
+//
+//   content.hasUnapplied = Delegate<bool()>::CreateLambda([self] { return self->IsApplyNeeded();
+//   }); content.confirmClose = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
+//       [self](AssetEditorCloseReply&& reply) { return self->AskBeforeClose(Move(reply)); });
 struct AssetEditorContent {
     SharedPtr<ui::Element> element{};
     SharedPtr<ui::CommandList> commands{};
     SharedPtr<ui::CommandList> elementCommands{};
     ui::DockManager* docks = nullptr;
     Delegate<void()> release{};
+    Delegate<bool()> hasUnapplied{};
+    Delegate<Result<void>(AssetEditorCloseReply&&)> confirmClose{};
     ModuleLease lease{};
 };
 

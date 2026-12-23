@@ -899,6 +899,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MeshLodImportFile::path",
+      "id": "462f6a4860f4415089ea86da775ee0cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodImportFile::root",
+      "id": "85a983fb87c24579a3fbc942d212519b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MeshMaterialSlot::importedSlotName",
       "id": "1a113ad1ab5b410aaebb710ee5ba657b",
       "aliases": [],
@@ -1137,6 +1151,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MeshRenderSection::recomputeTangent",
+      "id": "f31a12ec05d542a79699552f475e11fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshRenderSection::recomputeTangentsVertexMaskChannel",
+      "id": "11684b7b2c0e417eaac1689685e8cd38",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MeshRenderSection::triangleCount",
       "id": "0a1a08cb03274f91890afa386a18e782",
       "aliases": [],
@@ -1207,8 +1235,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MeshSectionInfo::generateUpToLodIndex",
+      "id": "4125c33e700b4580b0af9e15ee1d344b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MeshSectionInfo::materialIndex",
       "id": "13a8b709c9be40b8b6592c054c16976d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSectionInfo::recomputeTangent",
+      "id": "0af9935efaca43a1867c71d263eb2498",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSectionInfo::recomputeTangentsVertexMaskChannel",
+      "id": "492b7646140c43fdbd46140571c4cdeb",
       "aliases": [],
       "retired": false
     },
@@ -1678,6 +1727,20 @@
       "kind": "field",
       "name": "rocks::SkeletalMeshSourceLod::hasSource",
       "id": "0e2dc0ec905346eba5a75f970c47e27b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::importFile",
+      "id": "0952bc1b5a2b4b7eb6449e5a25cc9787",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::importedWithBase",
+      "id": "f9be03de4cb147bf9b10668e2899d2db",
       "aliases": [],
       "retired": false
     },
@@ -2306,6 +2369,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StaticMeshSourceLod::importFile",
+      "id": "0b0c2a343fcf4b6ba9552bc4940334b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshSourceLod::importedWithBase",
+      "id": "64adb8785c4c443a966556bbd17c9b39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StaticMeshSourceLod::reduction",
       "id": "0b24d028ea594cf6993e071ee9b0147e",
       "aliases": [],
@@ -2614,6 +2691,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::MeshLodImportFile",
+      "id": "1f3c810b20cf485fb65fedf24d9a704d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::MeshMaterialSlot",
       "id": "96f6b5caa7cc4d58b09fbce433329a60",
       "aliases": [],
@@ -2721,6 +2805,13 @@
       "kind": "type",
       "name": "rocks::SkeletalMeshSourceLod",
       "id": "15aa3dcb953149b7883530cd7ae6b5ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkinVertexColorChannel",
+      "id": "507bb329ac8b4a8aa93b3c09cf2cdf8d",
       "aliases": [],
       "retired": false
     },

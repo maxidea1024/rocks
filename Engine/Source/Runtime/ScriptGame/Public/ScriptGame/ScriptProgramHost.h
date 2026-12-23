@@ -19,12 +19,14 @@ class ScriptAssetLookup;
 class ScriptAudioBridge;
 class ScriptInputBridge;
 class ScriptPrefabBridge;
+class ScriptSaveBridge;
+class SaveGameSubsystem;
 
 namespace input {
 class ActionNameDictionary;
 } // namespace input
 
-// ScriptProgramHost가 session에 넣는 bridge 넷의 공급처다(Docs/Design/ScriptRuntime/35-EI6f.ko.md
+// ScriptProgramHost가 session에 넣는 bridge들의 공급처다(Docs/Design/ScriptRuntime/35-EI6f.ko.md
 // 32.103절 f3-D1). 게임(ScriptGame)은 Engine 에셋 manager와 창 사전 방식을, 레벨 편집기(Strata)는
 // 셸 에셋 manager와 셸이 빌드한 액션 사전을 준다.
 struct ScriptProgramBridges {
@@ -41,6 +43,9 @@ struct ScriptProgramBridges {
     // 참이면 사전을 묶는 World의 바깥 창에서 찾는다(ScriptInputBridge::WindowActions — 게임).
     // actions와 함께 쓰지 않는다(둘 중 하나 — Open이 InvalidArgument로 거부한다).
     bool windowActions = false;
+    // `Saves`가 쓰는 subsystem이다. null이면(쿠킹·레벨 편집) 저장 함수를 쓰는 모듈은 링크되고
+    // 부르면 실패한다(SaveGame SV-D22).
+    SaveGameSubsystem* saves = nullptr;
 };
 
 // ScriptProgramHost::Open이 목록 없음을 어떻게 다룰지다.
@@ -54,7 +59,7 @@ enum class ScriptProgramMissing : uint8 {
 // Sparks 프로그램 세대와 그것을 실행하는 ScriptSession 하나의 소유자다(Docs/Design/ScriptRuntime/
 // 35-EI6f.ko.md 32.102절 f3-D1·32.103절 — 34장 32.92절 e-D6–e-D9의 세대 규칙을 게임과 레벨 편집기가
 // 함께 쓴다). 목록(`sparks build --program`이 쓴 Program.sparkprogram.json)을 읽어 묶음 순으로
-// session에 넣고, bridge 넷을 확장으로 설치하고, 다시 읽은 목록을 reload로 요청하고, 옛 bytecode를
+// session에 넣고, bridge들을 확장으로 설치하고, 다시 읽은 목록을 reload로 요청하고, 옛 bytecode를
 // 놓은 세대를 정리한다. World 묶기·풀기와 reload 적용 시점은 소유자가 정한다(게임은 World 프레임
 // 끝, 편집기는 셸 Tick의 CheckIdle 구간).
 //
@@ -169,6 +174,7 @@ private:
     UniquePtr<ScriptInputBridge> input_;
     UniquePtr<ScriptAudioBridge> audio_;
     UniquePtr<ScriptPrefabBridge> prefab_;
+    UniquePtr<ScriptSaveBridge> saves_;
     ScriptSession session_;
     String programFile_;
     // session 목록의 세대와 대기 reload 요청의 세대다(programs_ 안 — 없으면 null).

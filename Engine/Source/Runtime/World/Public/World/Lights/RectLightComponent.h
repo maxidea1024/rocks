@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Math/Vector2.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
@@ -15,7 +16,7 @@ namespace rocks {
 // 데이터만 있다: 렌더 장면 등록(RS1·RS3) 전에는 아무것도 비추지 않는다(24.1절).
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Rect Light", Category = "Lights")
 class ROCKS_WORLD_API RectLightComponent : public LocalLightComponent {
     ROCKS_GENERATED_BODY()
 
@@ -36,6 +37,11 @@ public:
     explicit RectLightComponent(Allocator& allocator) noexcept
         : LocalLightComponent(allocator), sourceTexture_(allocator) {
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 뷰포트 아이콘이다(Docs/Design/RocksStrata 45.3절).
+    AssetId EditorSprite() const noexcept override;
+#endif
 
     // 단위별 배율이다(UE RectLightComponent.cpp:181 — Nits는 면적 W·H, Lumens는 1e4/π).
     float BrightnessFromIntensity(float intensity) const noexcept override;

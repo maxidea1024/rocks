@@ -73,6 +73,18 @@ bool Generate(GraphFixture& fixture, const MaterialTraitsDesc& traits, MaterialT
            source.succeeded;
 }
 
+// 모듈에 name 문맥 값(현재 변형)이 있는가.
+bool HasExtern(const MaterialTranslation& out, StringView name) noexcept {
+    for (const IrValue& value : out.module.Values()) {
+        if (value.op == IrOp::Extern && value.immediate[0] == ContextIndex(name) &&
+            value.immediate[1] == static_cast<uint64>(IrExternVariant::Current)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Guid AddPreset(GraphFixture& fixture, ShadingModelPreset model) noexcept {
     SurfaceFromShadingModelProperties properties;
     properties.shadingModelOverride = model;
@@ -521,6 +533,189 @@ TEST(MaterialSurface_AlphaHoldoutRules) {
     }
 }
 
+// 머티리얼 설정 규칙(6.8절 — UE FinalCompileValidation): 규칙마다 통과하는 조합과 출력 노드 위치의
+// 오류 하나인 조합이다.
+TEST(MaterialSurface_SettingsRules) {
+    using Code = MaterialDiagnosticCode;
+    using Preset = ShadingModelPreset;
+    using Domain = MaterialDomain;
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    struct SettingsCase {
+        Domain domain;
+        BlendMode blend;
+        Preset preset;
+        bool isSky;
+        bool negativeEmissive;
+        TranslucencyPass pass;
+        // 비어 있으면 통과하는 조합이다.
+        StringView error;
+    };
+    constexpr TranslucencyPass Before = TranslucencyPass::BeforeDepthOfField;
+    constexpr TranslucencyPass AfterBlur = TranslucencyPass::AfterMotionBlur;
+    constexpr StringView Sky =
+        "Sky materials must be opaque or masked, and unlit, because they replace the background";
+    constexpr StringView Negative = "Only unlit materials can output negative emissive color";
+    constexpr StringView Modulate =
+        "Modulate materials are not supported in the After Motion Blur translucency pass";
+    constexpr StringView Decal =
+        "Deferred decal materials can only use the Translucent, Translucent - Colored "
+        "Transmittance, AlphaComposite or Modulate blend mode";
+    const SettingsCase cases[] = {
+        // sky: Opaque·Masked이면서 Unlit이다.
+        {Domain::Surface, BlendMode::Opaque, Preset::Unlit, true, false, Before, {}},
+        {Domain::Surface, BlendMode::Masked, Preset::Unlit, true, false, Before, {}},
+        {Domain::Surface, BlendMode::Opaque, Preset::DefaultLit, true, false, Before, Sky},
+        {Domain::Surface, BlendMode::Translucent, Preset::Unlit, true, false, Before, Sky},
+        {Domain::Surface, BlendMode::Additive, Preset::DefaultLit, true, false, Before, Sky},
+        // 음수 emissive는 Unlit만이다.
+        {Domain::Surface, BlendMode::Opaque, Preset::Unlit, false, true, Before, {}},
+        {Domain::Surface, BlendMode::Opaque, Preset::DefaultLit, false, true, Before, Negative},
+        // Modulate는 AfterMotionBlur가 안 된다. decal은 pass를 보지 않는다. lit Modulate는 UE
+        // Substrate처럼 막지 않는다.
+        {Domain::Surface, BlendMode::Modulate, Preset::DefaultLit, false, false, Before, {}},
+        {Domain::Surface, BlendMode::Modulate, Preset::Unlit, false, false, AfterBlur, Modulate},
+        {Domain::Surface, BlendMode::Translucent, Preset::Unlit, false, false, AfterBlur, {}},
+        {Domain::DeferredDecal,
+         BlendMode::Modulate,
+         Preset::DefaultLit,
+         false,
+         false,
+         AfterBlur,
+         {}},
+        // decal 블렌드 모드다.
+        {Domain::DeferredDecal,
+         BlendMode::Translucent,
+         Preset::DefaultLit,
+         false,
+         false,
+         Before,
+         {}},
+        {Domain::DeferredDecal,
+         BlendMode::AlphaComposite,
+         Preset::DefaultLit,
+         false,
+         false,
+         Before,
+         {}},
+        {Domain::DeferredDecal, BlendMode::Opaque, Preset::DefaultLit, false, false, Before, Decal},
+        {Domain::DeferredDecal, BlendMode::Masked, Preset::DefaultLit, false, false, Before, Decal},
+        {Domain::DeferredDecal, BlendMode::Additive, Preset::DefaultLit, false, false, Before,
+         Decal},
+    };
+    for (const SettingsCase& testCase : cases) {
+        GraphFixture fixture(env);
+        const Guid node = AddPreset(fixture, testCase.preset);
+        fixture.Connect(node, "Result", OutputNodeId, "Surface");
+        MaterialTraitsDesc traits = Traits(testCase.blend, testCase.domain);
+        traits.isSky = testCase.isSky;
+        traits.allowNegativeEmissive = testCase.negativeEmissive;
+        traits.translucency.pass = testCase.pass;
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, traits, out));
+        const bool valid = testCase.error.IsEmpty();
+        CHECK(out.succeeded == valid);
+        if (valid) {
+            CHECK(CountErrors(out) == 0);
+            continue;
+        }
+
+        const bool blendRule = testCase.error == Modulate || testCase.error == Decal;
+        CHECK(HasOnlyErrorAt(out, blendRule ? Code::DomainBlendRule : Code::ShadingModelRule,
+                             OutputNodeId));
+        CHECK(HasMessage(out, testCase.error));
+    }
+
+    // Unlit과 lit을 함께 내는 동적 shading model은 sky·음수 emissive를 쓸 수 있다(UE IsUnlit은
+    // Unlit이 들어 있는지만 본다).
+    {
+        GraphFixture fixture(env);
+        ShadingModelProperties unlit;
+        unlit.shadingModel = Preset::Unlit;
+        ShadingModelProperties lit;
+        lit.shadingModel = Preset::DefaultLit;
+        const Guid choice = fixture.Add("Material.ShadowPassSwitch");
+        fixture.Connect(fixture.Add("Material.ShadingModel", env.Save(unlit)), "Result", choice,
+                        "Default");
+        fixture.Connect(fixture.Add("Material.ShadingModel", env.Save(lit)), "Result", choice,
+                        "Shadow");
+        const Guid preset = AddPreset(fixture, Preset::DefaultLit);
+        fixture.Connect(choice, "Result", preset, "ShadingModel");
+        fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+        MaterialTraitsDesc traits = Traits();
+        traits.isSky = true;
+        traits.allowNegativeEmissive = true;
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, traits, out));
+        CHECK(out.succeeded);
+        CHECK(out.shadingModels == ((1u << static_cast<uint32>(ShadingModel::Unlit)) |
+                                    (1u << static_cast<uint32>(ShadingModel::DefaultLit))));
+    }
+
+    // Volume은 Additive, LightFunction은 Opaque만이다. Modulate + AfterMotionBlur는 UI를 빼고
+    // PostProcess는 빼지 않는다. 표면 연결 없이도 검사한다.
+    const struct {
+        Domain domain;
+        BlendMode blend;
+        bool valid;
+        TranslucencyPass pass = TranslucencyPass::BeforeDepthOfField;
+    } domains[] = {{Domain::Volume, BlendMode::Additive, true},
+                   {Domain::Volume, BlendMode::Opaque, false},
+                   {Domain::Volume, BlendMode::Translucent, false},
+                   {Domain::LightFunction, BlendMode::Opaque, true},
+                   {Domain::LightFunction, BlendMode::Masked, false},
+                   {Domain::LightFunction, BlendMode::Translucent, false},
+                   {Domain::UserInterface, BlendMode::Modulate, true, AfterBlur},
+                   {Domain::PostProcess, BlendMode::Modulate, false, AfterBlur}};
+    for (const auto& testCase : domains) {
+        GraphFixture fixture(env);
+        MaterialTranslation out(env.allocator);
+        MaterialTraitsDesc traits = Traits(testCase.blend, testCase.domain);
+        traits.translucency.pass = testCase.pass;
+        REQUIRE(Translate(fixture, traits, out));
+        CHECK(out.succeeded == testCase.valid);
+        CHECK((testCase.valid ? CountErrors(out) == 0
+                              : HasOnlyErrorAt(out, Code::DomainBlendRule, OutputNodeId)));
+    }
+}
+
+// AbsorptionMedium 출력은 DefaultLit과 IOR 굴절 방식이 함께 있어야 한다. 둘 다 어긋나면 오류
+// 둘이다.
+TEST(MaterialSurface_AbsorptionMediumRules) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const struct {
+        ShadingModelPreset preset;
+        RefractionMethod method;
+        uint32 errors;
+    } cases[] = {{ShadingModelPreset::DefaultLit, RefractionMethod::IndexOfRefraction, 0},
+                 {ShadingModelPreset::DefaultLit, RefractionMethod::IndexOfRefractionFromF0, 0},
+                 {ShadingModelPreset::DefaultLit, RefractionMethod::None, 1},
+                 {ShadingModelPreset::DefaultLit, RefractionMethod::PixelNormalOffset, 1},
+                 {ShadingModelPreset::Unlit, RefractionMethod::IndexOfRefraction, 1},
+                 {ShadingModelPreset::Unlit, RefractionMethod::Offset2D, 2}};
+    for (const auto& testCase : cases) {
+        GraphFixture fixture(env);
+        const Guid node = AddPreset(fixture, testCase.preset);
+        fixture.Connect(node, "Result", OutputNodeId, "Surface");
+        fixture.Add("Material.AbsorptionMediumOutput");
+        MaterialTraitsDesc traits = Traits();
+        traits.refractionMethod = testCase.method;
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, traits, out));
+        CHECK(out.succeeded == (testCase.errors == 0));
+        CHECK(CountErrors(out) == testCase.errors);
+        CHECK((testCase.errors == 0 ||
+               HasErrorAt(out, MaterialDiagnosticCode::ShadingModelRule, OutputNodeId)));
+        CHECK(HasMessage(out, "Absorption Medium output requires the Default Lit shading model") ==
+              (testCase.preset == ShadingModelPreset::Unlit));
+        CHECK(HasMessage(out, "Absorption Medium output requires an Index Of Refraction refraction "
+                              "method") ==
+              (testCase.method != RefractionMethod::IndexOfRefraction &&
+               testCase.method != RefractionMethod::IndexOfRefractionFromF0));
+    }
+}
+
 // 연결된 Normal은 tangent 공간이면 world로 바꿔 정규화한 대표 노멀이고, Surface normal 칸도 같은
 // 값이다.
 TEST(MaterialSurface_RepresentativeNormal) {
@@ -567,6 +762,87 @@ TEST(MaterialSurface_RepresentativeNormal) {
     REQUIRE(decalNormal != nullptr);
     CHECK(ValueOf(decalOut, decalNormal->value).immediate[0] ==
           ContextIndex("TransformTangentNormalToWorld"));
+}
+
+// 조명 굽기 대상의 표면 기저는 UE 내보내기 캔버스 값이다(6.9절 "표면 노멀 입력" 개정 149 —
+// Docs/Design/Ignis 14.9.1절 "표면 기저"). 노멀 미연결은 상수 (0, 0, 1), tangent 노멀은 정규화만,
+// world 노멀은 정규화 뒤 TransformWorldVectorToTangent, slab export NoV는 문맥 값을 읽지 않는다.
+// 사용자 VertexNormal 노드는 그대로 문맥 값이다.
+TEST(MaterialSurface_LightBakeCanvasBasis) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    MaterialTranslationTarget bake;
+    bake.lightBake = true;
+    const float up[] = {0.0f, 0.0f, 1.0f};
+    {
+        GraphFixture fixture(env);
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), out, bake));
+        REQUIRE(out.succeeded);
+        CHECK(IsFloatResult(out, "Normal", Span<const float>(up)));
+        CHECK(!HasExtern(out, "VertexNormal"));
+        CHECK(!HasExtern(out, "VertexTangent"));
+        CHECK((out.consultedTarget & ToMask(MaterialTargetField::LightBake)) != 0);
+    }
+
+    GraphFixture fixture(env);
+    const Guid preset = AddPreset(fixture, ShadingModelPreset::DefaultLit);
+    fixture.Connect(AddVarying(fixture, 0.5f), "Result", preset, "Normal");
+    fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+    {
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), out, bake));
+        REQUIRE(out.succeeded);
+        const IrResult* normal = FindEntry(out, IrEntry::Normal, "Normal");
+        REQUIRE(normal != nullptr);
+        CHECK(ValueOf(out, normal->value).op == IrOp::Normalize);
+        CHECK(!HasExtern(out, "TransformTangentNormalToWorld"));
+    }
+
+    {
+        MaterialTraitsDesc worldSpace = Traits();
+        worldSpace.tangentSpaceNormal = false;
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, worldSpace, out, bake));
+        REQUIRE(out.succeeded);
+        const IrResult* normal = FindEntry(out, IrEntry::Surface, "Normal");
+        REQUIRE(normal != nullptr);
+        const IrValue& tangent = ValueOf(out, normal->value);
+        CHECK(tangent.op == IrOp::Extern);
+        CHECK(tangent.immediate[0] == ContextIndex("TransformWorldVectorToTangent"));
+        REQUIRE(tangent.operandCount == 1);
+        CHECK(ValueOf(out, tangent.operands[0]).op == IrOp::Normalize);
+    }
+
+    {
+        GraphFixture slabFixture(env);
+        const Guid slab = slabFixture.Add("Material.SurfaceSlab");
+        // F90을 연결하고 거칠기가 낮아야 slab export가 NoV를 쓴다(거칠기 0.5부터는 페이드가 0이다).
+        slabFixture.Connect(AddConstant(slabFixture, 0.5f), "Result", slab, "F90");
+        slabFixture.Connect(AddConstant(slabFixture, 0.1f), "Result", slab, "Roughness");
+        slabFixture.Connect(slab, "Result", OutputNodeId, "Surface");
+        MaterialTranslation baked(env.allocator);
+        REQUIRE(Translate(slabFixture, Traits(), baked, bake));
+        REQUIRE(baked.succeeded);
+        CHECK(!HasExtern(baked, "VertexNormal"));
+        CHECK(!HasExtern(baked, "CameraVector"));
+        MaterialTranslation realtime(env.allocator);
+        REQUIRE(Translate(slabFixture, Traits(), realtime));
+        REQUIRE(realtime.succeeded);
+        CHECK(HasExtern(realtime, "VertexNormal"));
+        CHECK(HasExtern(realtime, "CameraVector"));
+    }
+
+    {
+        // 사용자 노드는 바꾸지 않는다(인스턴스 공간에서 정확 — Ignis IGD19).
+        GraphFixture userFixture(env);
+        const Guid vertex = userFixture.Add("Material.VertexNormal");
+        userFixture.Connect(vertex, "Result", OutputNodeId, "BaseColor");
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(userFixture, Traits(), out, bake));
+        REQUIRE(out.succeeded);
+        CHECK(HasExtern(out, "VertexNormal"));
+    }
 }
 
 // 대표 노멀 경로에 PixelNormal이 닿으면 UE 문구의 순환 오류다. 다른 칸에서 읽는 것은 된다.

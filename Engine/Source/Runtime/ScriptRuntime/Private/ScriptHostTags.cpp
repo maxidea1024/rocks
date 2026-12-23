@@ -310,6 +310,12 @@ bool ScriptHost::BuiltinLanguageFunction(StringView name, ScriptLanguageBind& bi
         return true;
     }
 
+    if (name == "LoadRequest.Progress") {
+        bind = &ScriptHost::BindRequestProgress;
+        call = &ScriptHost::CallRequestProgress;
+        return true;
+    }
+
     for (const TagFunctionShape& shape : TagFunctionShapes) {
         if (shape.name == name) {
             bind = &BindTagFunction;

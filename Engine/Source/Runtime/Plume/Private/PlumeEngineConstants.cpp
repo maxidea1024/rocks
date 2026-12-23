@@ -68,6 +68,9 @@ constexpr PlumeEngineConstant EngineConstantTable[] = {
     {"Emitter.RandomSeed", "int"},
     {"Engine.Emitter.InstanceSeed", "int"},
     {"Emitter.SpawnGroup", "int"},
+    // 보간 생성의 생성 정보 값(UE 번역기가 외부 상수로 다루는 두 이름 — 08.18.3절).
+    {"Emitter.SpawnInterval", "float"},
+    {"Emitter.InterpSpawnStartDt", "float"},
 };
 
 static_assert(sizeof(EngineConstantTable) / sizeof(EngineConstantTable[0]) ==

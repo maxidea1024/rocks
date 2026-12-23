@@ -8,6 +8,10 @@
       "source": "CPU Memory Budget MiB",
       "context": "rocks::LightBakeWorldSettings::cpuMemoryBudgetMiB DisplayName"
     },
+    "05f3a6e9-9f70-3dca-a624-f4e7f492d7aa": {
+      "source": "Support Low Quality Lightmaps",
+      "context": "rocks::StaticLightingSettings::supportLowQualityLightmaps DisplayName"
+    },
     "0dc3b03f-3124-7482-4386-0c804b4b1a22": {
       "source": "Stationary Light Shadow Samples",
       "context": "rocks::LightBakeWorldSettings::stationaryLightShadowSamples DisplayName"
@@ -56,6 +60,10 @@
       "source": "Light Bake World Settings",
       "context": "rocks::LightBakeWorldSettings DisplayName"
     },
+    "35ef8f53-3f59-5b3a-764e-5a06c593a603": {
+      "source": "Static Lighting",
+      "context": "rocks::StaticLightingSettings DisplayName"
+    },
     "3641be06-3ce9-d60b-843a-9e7255c5dded": {
       "source": "None",
       "context": "rocks::LightBakeDenoiseMode::None DisplayName"
@@ -91,6 +99,10 @@
     "5a139968-735d-8e19-261b-72b9e338f5b0": {
       "source": "Light Bake Denoise Mode",
       "context": "rocks::LightBakeDenoiseMode DisplayName"
+    },
+    "5b0362b7-0afb-720e-06e2-22748e8a3b68": {
+      "source": "Static lighting settings.",
+      "context": "rocks::StaticLightingSettings Help"
     },
     "66965c3a-414c-330b-a3e7-6e317604f9fa": {
       "source": "Longest GPU work per dispatch, to keep the editor responsive.",
@@ -172,6 +184,10 @@
       "source": "GPU tile passes per frame when the viewport is realtime.",
       "context": "rocks::LightBakeWorldSettings::realtimeWorkloadFactor Help"
     },
+    "c3ad46f1-bfcf-6e82-794e-910a137620f9": {
+      "source": "Bakes low quality lightmaps, which the mobile renderer needs. Bake lighting again after changing this.",
+      "context": "rocks::StaticLightingSettings::supportLowQualityLightmaps Help"
+    },
     "c56eeb92-5e18-bc90-99d8-13fc9a8d8beb": {
       "source": "Light Bake Backend",
       "context": "rocks::LightBakeBackend DisplayName"
@@ -247,6 +263,10 @@
     "fb8c07de-f8ba-7b98-bd84-2179b98f2fe1": {
       "source": "Samples per texel for global illumination. 0 uses the quality level.",
       "context": "rocks::LightBakeWorldSettings::giSamples Help"
+    },
+    "fce1d4b7-cfbd-098a-bd92-e97a93c0ce8d": {
+      "source": "Lightmaps",
+      "context": "Category Lightmaps"
     }
   }
 }

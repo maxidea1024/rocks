@@ -40,8 +40,9 @@ struct SectionSlot {
 };
 
 // table에서 원본 LOD lod의 섹션 section 정보를 고른다(그 LOD 항목 → LOD 0 항목 → 없음 — UE
-// FMeshSectionInfoMap::Get). disabled는 LOD마다라 LOD 0 항목을 대신 쓰면 거짓이다(UE bDisabled —
-// MeshAnimationAssets 4.4절). 쿠킹 섹션 고르기·쿠킹 키·천 편집·Details가 같이 쓴다.
+// FMeshSectionInfoMap::Get). disabled·generateUpToLodIndex는 LOD마다라 LOD 0 항목을 대신 쓰면
+// 거짓·-1이다(UE bDisabled·GenerateUpToLodIndex — MeshAnimationAssets 4.4절). 쿠킹 섹션 고르기·쿠킹
+// 키·천 편집·Details가 같이 쓴다.
 //
 // 사용 예:
 //   const MeshSectionChoice choice = ChooseSectionInfo(mesh.sectionInfo.View(), lod, section);
@@ -93,8 +94,9 @@ ROCKS_MESHTOOLS_API Result<void> ResolveSectionSlots(Span<const StringView> grou
                                                      Array<SectionSlot>& out) noexcept;
 
 // 섹션 정보 편집의 시작 값이다: 그 LOD 항목이 있으면 그 값, 없으면 LOD 0 항목 사본(disabled
-// 거짓), 둘 다 없으면 기본값에 materialIndex -1이다(-1은 슬롯 대응 — 기본값 0을 그대로 넣으면 이름
-// 대응이던 섹션이 슬롯 0으로 넘어간다). 값을 고쳐 SetSectionInfo로 쓴다.
+// 거짓, generateUpToLodIndex -1), 둘 다 없으면 기본값에 materialIndex -1이다(-1은 슬롯 대응 —
+// 기본값 0을 그대로 넣으면 이름 대응이던 섹션이 슬롯 0으로 넘어간다). 값을 고쳐 SetSectionInfo로
+// 쓴다.
 ROCKS_MESHTOOLS_API MeshSectionInfo SectionInfoForEdit(Span<const MeshSectionInfoEntry> table,
                                                        uint32 lod, uint32 section) noexcept;
 

@@ -10,7 +10,7 @@
 namespace rocks {
 
 // 구 모양이다(UE USphereComponent).
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Sphere Collision", Category = "Collision")
 class ROCKS_WORLD_API SphereComponent : public ShapeComponent {
     ROCKS_GENERATED_BODY()
 

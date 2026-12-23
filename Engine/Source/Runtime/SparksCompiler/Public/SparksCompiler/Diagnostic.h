@@ -194,6 +194,7 @@ enum class DiagnosticCode : uint16 {
     InvalidIdManifest = 1006,
     IdNameReserved = 1007,
     IdClaimedTwice = 1008,
+    RpcValidate = 1009,
     ManifestSyntax = 1101,
     UnknownManifestKey = 1102,
     MissingManifestKey = 1103,

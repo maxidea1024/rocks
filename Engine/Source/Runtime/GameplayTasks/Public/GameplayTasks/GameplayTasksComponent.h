@@ -28,7 +28,7 @@ namespace rocks {
 // 수명: OnUnregister가 남은 task를 모두 TaskOwnerEnded로 끝내고 연결을 끊는다(UE에 없음 — 7.5절).
 //
 // 스레드: World의 게임 스레드 전용이다. task hook은 이 component를 빌린 동안 부른다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Gameplay Tasks", Category = "Gameplay Tasks")
 class ROCKS_GAMEPLAYTASKS_API GameplayTasksComponent : public Component, public IGameplayTaskOwner {
     ROCKS_GENERATED_BODY()
 

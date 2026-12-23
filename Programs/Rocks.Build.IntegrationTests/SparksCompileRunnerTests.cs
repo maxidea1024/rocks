@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Rocks.Build;
 using Rocks.Build.Cli;
+using Rocks.Build.Rules;
 
 namespace Rocks.Build.IntegrationTests;
 
@@ -119,13 +120,24 @@ internal static class SparksCompileRunnerTests
         Require(!SparksCompileRunner.Arguments(output, schemas, false, roots).Contains("--issue-ids"), "--issue-ids only when issuing");
         Require(SparksCompileRunner.Arguments(output, [], false, []).SequenceEqual(["build", "--out", expected[6], "--program", expected[8]]),
             "an empty program passes no schema and no path");
+        // 타깃 종류의 뺄 코드다(SparksLanguage 14.7절). 빈 프로그램도 같은 값을 적는다.
+        Require(SparksCompileRunner.Arguments(output, schemas, true, roots, strip: SparksCompileRunner.StripSide(TargetType.Client)).SequenceEqual(
+            [.. expected[..9], "--strip", "server", .. expected[9..]]), "a Client target leaves out server code");
+        Require(SparksCompileRunner.Arguments(output, [], false, [], strip: SparksCompileRunner.StripSide(TargetType.Server)).SequenceEqual(
+            ["build", "--out", expected[6], "--program", expected[8], "--strip", "client"]), "a Server target leaves out client code");
+        foreach (TargetType kind in (TargetType[])[TargetType.Game, TargetType.Editor, TargetType.Program])
+        {
+            Require(SparksCompileRunner.StripSide(kind) is null, $"{kind} leaves out nothing");
+        }
+
         foreach (NativeConfiguration configuration in Enum.GetValues<NativeConfiguration>())
         {
             Require(SparksCompileRunner.IssuesIds(configuration) == (configuration != NativeConfiguration.Release), $"{configuration} issue rule");
         }
 
-        Require(SparksCompileRunner.SdkSchemaFolder("S", NativeConfiguration.Debug, false) == Path.Combine("S", "Configurations", "Debug", "Sparks", "Schema") &&
-            SparksCompileRunner.SdkSchemaFolder("S", NativeConfiguration.Debug, true) == Path.Combine("S", "Configurations", "Debug", "Editor", "Sparks", "Schema"),
+        Require(SparksCompileRunner.SdkSchemaFolder("S", NativeConfiguration.Debug, SdkVariant.Game) == Path.Combine("S", "Configurations", "Debug", "Sparks", "Schema") &&
+            SparksCompileRunner.SdkSchemaFolder("S", NativeConfiguration.Debug, SdkVariant.Editor) == Path.Combine("S", "Configurations", "Debug", "Editor", "Sparks", "Schema") &&
+            SparksCompileRunner.SdkSchemaFolder("S", NativeConfiguration.Debug, SdkVariant.Server) == Path.Combine("S", "Configurations", "Debug", "Server", "Sparks", "Schema"),
             "SDK schema folders follow the variant layout");
         Require(SparksCompileRunner.StepLine("0 errors in 2 modules\r\nwrote 1 of 2 modules\r\nprogram changed\r\n", 12, 3) ==
             "Sparks: wrote 1 of 2 modules, program changed, 12 ms (package discovery 3 ms)", "step line");
@@ -189,6 +201,10 @@ internal static class SparksCompileRunnerTests
         // sparks 명령 옵션 검사다(b-D1).
         Require(!SparksCommand.Format(new Dictionary<string, string>()) && SparksCommand.Format(new Dictionary<string, string> { ["format"] = "json" }) &&
             !SparksCommand.Format(new Dictionary<string, string> { ["format"] = "text" }), "format values");
+        Require(SparksCommand.Variant("Sample", "Sample", "SampleEditor") == SdkVariant.Game &&
+            SparksCommand.Variant("SampleEditor", "Sample", "SampleEditor") == SdkVariant.Editor, "sparks schema variants");
+        // Server 출력은 클라이언트 코드를 뺀 것이라 편집기 저장이 다시 컴파일하지 않는다.
+        Throws<ArgumentException>(() => SparksCommand.Variant("SampleServer", "Sample", "SampleEditor"), "not SampleServer");
         Throws<ArgumentException>(() => SparksCommand.Format(new Dictionary<string, string> { ["format"] = "xml" }),
             "Option --format takes text or json, not 'xml'.");
         Require(SparksCommand.RetireIds(new Dictionary<string, string>()).Count == 0, "no retire option is no entry");

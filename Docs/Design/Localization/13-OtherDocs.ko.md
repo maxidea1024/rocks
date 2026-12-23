@@ -18,4 +18,5 @@
 | [에셋 시스템](../AssetSystem/README.ko.md) | 경로 해석·쿠킹 | 언어별 에셋 판(6.5절), 에셋 Text id 규칙(6.4절) | LZ5 |
 | [오디오 시스템](../AudioSystem/README.ko.md) | 대사·자막 | 언어별 음성 판, 자막 `Text`(6.5절) | LZ5 |
 | [설정 시스템](../ConfigSystem.ko.md) | 설정 키 | `internationalization.culture`·`internationalization.preview_culture`, 쿠킹 규칙 `CookSettings.cultures`(`Config/CookSettings.json5` — LZ5d2b) | LZ3·LZ5 |
-| [전체 계획](../EngineImplementationPlan.ko.md) | 전용 서버·네트워크 단계 | 조합 문구 전송 형태 요구(8.6절) | 네트워크 단계 |
+| [게임 네트워킹](../GameNetworking/06-Replication.ko.md) | 6장 양자화 표의 `String`·`Text` 행 | `Text`는 UTF-8 글자가 아니라 영속 형태(잎)·이력(조합)으로 보낸다(8.6절, 4.9절 LZ7) | LZ7(네트워킹 세션이 6.3절에 반영 — 읽기는 LZ7c `ReceivedText.h`) |
+| [리플렉션 확장](../ReflectionExtensions.ko.md) | 1.2절 wire Text 18, 13절 B9l encode | 형태 4 Composed, Format·Integer 저장 | LZ7 |

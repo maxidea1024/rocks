@@ -9,9 +9,9 @@
 #include <Platform/File.h>
 
 // 쿠킹 루트에 실을 게임 문구를 만든다(Docs/Design/Localization 7.6절 "LZ5b2c 구현 규칙").
-// asset-cook이 에셋 쿠킹 전에 PrepareGameTexts로 번역을 읽고 검사하고, 에셋을 게시한 뒤
-// WriteGameTexts로 쓴다. 그래서 번역 오류가 있으면 에셋을 게시하지 않고, 게시하지 못한 쿠킹은 지난
-// 문구를 건드리지 않는다.
+// asset-cook이 에셋 쿠킹 전에 PrepareGameTexts로 번역을 읽고 검사하고, 만든 byte를
+// CookProjectRequest::texts로 넘겨 에셋과 한 번에 게시한다("LZ5b2c3 구현 규칙"). 그래서 번역 오류가
+// 있으면 에셋을 게시하지 않고, 게시하지 못한 쿠킹은 지난 문구를 건드리지 않는다.
 namespace rocks {
 
 // PrepareGameTexts의 입력이다(모두 빌림 — 호출 동안 살아 있다).
@@ -50,22 +50,11 @@ struct GameTextCookDesc {
 //   PreparedTextCatalogs texts;
 //   auto ready = PrepareGameTexts(desc, texts, output);
 //   if (!ready || ready.Value() != 0) { return ready; }
-//   // … 에셋 쿠킹·게시 …
-//   auto written = WriteGameTexts("asset-cook", files, texts, folder, output);
+//   for (const PreparedTextCatalog& file : texts.files) {
+//       // file.culture·file.bytes를 CookTextFile로 넘긴다(texts는 쿠킹이 끝날 때까지 살아 있다)
+//   }
 ROCKS_LOCALIZATIONTOOLS_API Result<int32> PrepareGameTexts(const GameTextCookDesc& desc,
                                                            PreparedTextCatalogs& prepared,
                                                            CommandletOutput& output) noexcept;
-
-// prepared를 folder(`<쿠킹 루트>/Localization` — 없으면 만든다)에 쓰고, 이번에 쓰지 않은
-// `.textcat`을 지운다. commandName은 출력 줄 앞의 명령 이름이다. 빌린 값은 호출 동안만 쓴다.
-//
-// 반환: 썼으면 0(디렉터리 동기화를 확인하지 못한 파일은 경고), 쓰지 못하면 `<명령>: <오류>:
-// <folder>: cannot write the cooked texts; cook again`을 쓰고 1이다(일부 파일만 새 것일 수 있다).
-// Result 실패: 빈 commandName·folder·prepared, output.write 없음 InvalidArgument, 출력 실패.
-ROCKS_LOCALIZATIONTOOLS_API Result<int32> WriteGameTexts(StringView commandName,
-                                                         platform::FileSystem& files,
-                                                         const PreparedTextCatalogs& prepared,
-                                                         StringView folder,
-                                                         CommandletOutput& output) noexcept;
 
 } // namespace rocks

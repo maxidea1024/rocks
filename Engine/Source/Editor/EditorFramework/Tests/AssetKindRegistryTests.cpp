@@ -16,8 +16,8 @@
 // STD148): 등록 검증(빈 타입·빈 표시 이름 InvalidArgument, 같은 타입 AlreadyExists), 열기는 찾은
 // 종류의 함수에 id를 넘기고 결과를 그대로 돌려준다, 여는 함수 없는 종류·모르는 타입은 NotFound,
 // 조회는 부모 사슬(Texture2D가 Texture 종류를 물려받고 자기 등록이 이긴다), 토큰을 놓으면(Reset·
-// 소멸·옮긴 뒤) 등록이 빠지고 Revision이 오른다. 셸 기본 표는 도구 이름이 겹치지 않고 표시 이름이
-// 있다. 등록은 타입이 없는 형식만 건너뛴다.
+// 소멸·옮긴 뒤) 등록이 빠지고 Revision이 오른다. 셸 기본 테이블은 도구 이름이 겹치지 않고 표시
+// 이름이 있다. 등록은 타입이 없는 형식만 건너뛴다.
 using namespace rocks;
 
 namespace asset_kind_registry_tests_file {
@@ -486,6 +486,42 @@ TEST(ShellAssetKinds_TableRowsAreDistinctAndNamed) {
             CHECK(rows[at].toolName != rows[other].toolName);
         }
     }
+}
+
+// 종류 미리듣기(Docs/Design/AudioSystem 3.60.5절): 파생 타입은 가장 가까운 종류의 것을 쓰고, 함수
+// 하나가 빠졌거나 등록을 놓으면 없다.
+TEST(AssetKindRegistry_Preview) {
+    SystemAllocator allocator;
+    TextureTypes textures(allocator);
+    AssetKindRegistry registry(allocator, &textures.types);
+    const TypeId type = GeneratedType<Texture2D>::Id();
+    CHECK(registry.Preview(type) == nullptr);
+
+    AssetId toggled{};
+    AssetId* out = &toggled;
+    AssetKindDesc desc = MakeKind(type, "Texture");
+    desc.preview.toggle =
+        Delegate<void(AssetId)>::CreateLambda([out](AssetId id) noexcept { *out = id; });
+    auto half = registry.Register(Move(desc));
+    REQUIRE(half);
+    CHECK(registry.Preview(type) == nullptr);
+    half.Value().Reset();
+
+    AssetKindDesc whole = MakeKind(type, "Texture");
+    whole.preview.toggle =
+        Delegate<void(AssetId)>::CreateLambda([out](AssetId id) noexcept { *out = id; });
+    whole.preview.isPlaying =
+        Delegate<bool(AssetId)>::CreateLambda([out](AssetId id) noexcept { return *out == id; });
+    auto token = registry.Register(Move(whole));
+    REQUIRE(token);
+    const editor::AssetPreview* preview = registry.Preview(type);
+    REQUIRE(preview != nullptr);
+    const AssetId asset{Guid{3, 4}};
+    CHECK(!preview->isPlaying.Execute(asset));
+    preview->toggle.Execute(asset);
+    CHECK(toggled == asset && preview->isPlaying.Execute(asset));
+    token.Value().Reset();
+    CHECK(registry.Preview(type) == nullptr);
 }
 
 TEST(ShellAssetKinds_RegisterSkipsMissingTypes) {

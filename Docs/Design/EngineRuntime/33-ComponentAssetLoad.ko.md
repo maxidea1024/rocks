@@ -21,10 +21,10 @@ UE 경로 약어: `E/` = `Engine/Source/Runtime/Engine/`(UE 5.8).
 | 이름 | 뜻 |
 |---|---|
 | `ComponentAssetLoader` | World 하나의 컴포넌트 에셋 요청 표. 항목 키는 (컴포넌트 handle, slot) |
-| `ComponentAssetReady` | 준비 통지 값: `world`, `loader`(보낸 loader — 공유 값), `component`(handle), `slot`, `asset`(요청한 대표 에셋 — 경로는 받지 않는다, 33.6절), `manager`·`lease`(성공이면 non-null), `object`(성공이면 lease의 대표 객체 handle — 공유 값 키, 실패면 null), `error`(실패면 그 코드, 성공이면 `None`), `allocator`(loader = World 할당기). 통지 동안 유효 |
+| `ComponentAssetReady` | 준비 통지 값: `world`, `loader`(보낸 loader — 공유 값), `component`(handle), `slot`, `asset`(요청한 대표 에셋 — 경로는 받지 않는다, 33.6절), `manager`·`lease`(성공이면 non-null), `object`(성공이면 lease의 대표 객체 handle — 공유 값 키, 실패면 null), `error`(실패면 그 코드, 성공이면 `None`), `allocator`(loader = World 할당기), `refreshed`(이미 통지한 요청의 새 판 — 33.3절 6). 통지 동안 유효 |
 | `ComponentAssetShared` | 공유 값 기반(가상 소멸자). 값 타입이 파생한다(33.5절) |
 | `ComponentAssetReadyFn` | `void (*)(const ComponentAssetReady&) noexcept` — 컴포넌트 타입이 주는 통지 함수 |
-| `ComponentAssetLoaderStats` | 관측 값: `requests`(누적 요청), `pending`(대기 항목), `held`(lease를 쥔 항목), `failed`(실패 통지 누적), `staleNotices`(버린 늦은 통지 누적), `sharedValues`(지금 쥔 공유 값 수) |
+| `ComponentAssetLoaderStats` | 관측 값: `requests`(누적 요청), `pending`(대기 항목), `held`(lease를 쥔 항목), `refreshing`(새 판을 기다리는 항목), `failed`(실패 통지 누적), `staleNotices`(버린 늦은 통지 누적), `sharedValues`(지금 쥔 공유 값 수) |
 
 함수(게임 스레드 전용 — AssetManager 소유 스레드):
 
@@ -36,7 +36,9 @@ UE 경로 약어: `E/` = `Engine/Source/Runtime/Engine/`(UE 5.8).
 | `Request(component, slot, asset, expectedType, ready)` | 같은 (component, slot)이 있으면 먼저 놓는다(교체). null component·asset·ready는 `InvalidArgument`, 묶인 manager가 없으면 `Unsupported`, World 종료 뒤 `ShuttingDown`, AssetManager `RequestAsset`·`OnReady`의 오류(항목을 만들지 않는다), 할당 실패 |
 | `Release(component, slot)` | 항목(티켓·lease)을 놓는다. 없으면 무동작. 통지는 다시 오지 않는다 |
 | `ReleaseAll(component)` | 그 컴포넌트의 모든 slot을 놓는다 |
-| `IsPending(component, slot)` | 통지를 기다리는지 |
+| `IsPending(component, slot)` | 첫 통지를 기다리는지(새 판을 기다리는 것은 세지 않는다) |
+| `RequestChangedAssets()` | 다시 저장된 에셋의 새 판을 요청한다(33.3절 6). 프레임마다 부르고, 바뀐 것이 없으면 표를 훑지 않는다 |
+| `HasPendingAssets()` | 첫 통지나 새 판을 기다리는 항목이 있는지(표를 훑지 않는다) |
 | `FindLease(component, slot)` | 준비된 항목의 lease(없거나 대기·실패면 nullptr). 다음 `Release`·`Request`·`ReleaseAll`까지 유효. 나중 읽기(스트리밍 bulk — 33.5절)가 쓴다. 통지 함수 안에서는 lease가 항목 밖(지역 값)에 있어 자기 slot도 nullptr이다 — 통지 안에서는 `ready.lease`를 쓴다 |
 | `FindShared<T>(ready)`·`AddShared<T>(ready, value)` | 공유 값 찾기·넣기(33.5절 — 키 (`ready.object`, `TypeKeyOf<T>`), 통지 함수 안에서) |
 | `Manager()`·`Stats()` | 묶인 manager(없으면 nullptr)·관측 값 |
@@ -48,6 +50,7 @@ UE 경로 약어: `E/` = `Engine/Source/Runtime/Engine/`(UE 5.8).
 3. **교체**: 같은 (component, slot)의 새 `Request`·`Release`는 옛 항목의 티켓·lease를 놓는다. 옛 티켓의 늦은 callback(Cancelled 또는 늦게 끝난 성공)은 serial이 달라 버린다(`staleNotices`). 컴포넌트 쪽도 사본을 넣을 때 요청 참조와 지금 참조를 대조한다(ERD64 — 이중 방어).
 4. **해제**: 컴포넌트 `OnUnregister`(파괴 포함)가 자기가 쓰는 slot을 `Release`한다(slot을 모두 놓으려면 `ReleaseAll`). World는 등록 표지를 내린 뒤 `OnUnregister`를 부르므로 놓기는 World 연결(`HasWorld`)로 판단한다. 사본은 컴포넌트가 지운다(참조가 그대로면 다음 등록에서 다시 요청한다).
 5. **World 종료**: `Deinitialize`가 남은 항목을 모두 놓고 통지 창을 닫는다. 준비 callback은 공유 inbox(`SharedPtr`)를 잡고 있어, loader가 사라진 뒤 온 callback(놓은 티켓의 Cancelled, AssetManager Shutdown의 ShuttingDown)은 받은 lease를 놓기만 한다. World의 lease·티켓은 World 파괴가 놓는다(AssetSystem 11.8절 6 종료 계약).
+6. **새 판(에디터, 2026-12-23 — RocksStrata 49.5절)**: 에셋을 다시 저장하면 `AssetManager::RefreshAssets`가 다음 요청부터 새 판을 준다. `RequestChangedAssets`가 통지를 마친 항목마다 판을 확인해(`AssetVersionWatch`) 바뀐 것을 다시 요청한다. 그동안 항목은 옛 lease를 쥔다. 새 판이 오면 lease를 바꾸고 같은 ready를 `refreshed`가 참인 값으로 한 번 더 부른다. 새 판의 로드가 실패하면 Error를 남기고 통지하지 않는다. 옛 lease와 사본이 남고, 다음 저장 뒤 다시 요청한다. 로드는 되었지만 컴포넌트가 사본을 만들지 못하면 통지 안에서 `KeepCurrentVersion(ready, error)`를 부른다. 통지가 끝나면 항목이 옛 lease로 돌아가 `FindLease`와 사본이 같은 판이다. 처음부터 실패한 항목도 이 길로 살아난다. 렌더 연결(`RenderSceneConnection::BuildFrame`)이 프레임마다 부른다. 게임은 `RefreshAssets`를 부르지 않으므로 하는 일이 없다.
 
 ### 33.4 컴포넌트 계약
 
@@ -109,6 +112,7 @@ ready 함수(컴포넌트 타입의 static 함수)가 두 범위를 차례로 �
 | ERD80 | bulk | 패키지 bulk는 ready에서 복사, 스트리밍 bulk는 lease로 비동기 | 게임 lane IO 대기 금지(렌더 요구 4) |
 | ERD82 | 의존 객체 사본 | 대표 에셋이 hard 참조하는 객체의 파생 값을 loader 객체 공유 값으로 나눔(키 = 객체 handle + 값 타입, loader는 약한 참조 — 수명은 값을 가진 쪽) | UE physics asset 객체 하나를 여러 메시가 씀, 의존 객체는 loader 항목이 없어 holder 수명을 못 씀 |
 | ERD168 | 리플렉션으로 바뀐 참조 | 참조 필드에 `ROCKS_SETTER` + `Apply`(교체 메서드) — 그 필드만 다시 요청한다 | UE는 편집마다 컴포넌트를 재등록한다(`PostEditChangeProperty`). Rocks `staticMesh`는 setter 없는 `ReadOnly`라 리플렉션 쓰기가 거부됐고(CN-D14) 인스펙터·배치가 메시를 바꿀 수 없었다(2026-12-18 Strata 기본 도형 배치에서 발견). setter·Apply는 쓰기와 undo 되쓰기를 한 곳에서 맞춘다(Actor `hidden` 등과 같은 꼴). 버린 대안: 타입 hook `AfterEdit`·`AfterUndo` — ReadOnly 거부가 그대로 남는다. 모든 필드 편집에 재등록 — 렌더·물리 상태를 필드마다 다시 만든다 |
+| ERD183 | 새 판 통지 | 같은 ready를 다시 부른다(`refreshed`). 새 통지 함수를 받지 않는다 | ready는 원래 "사본을 만들어 바꾸어 넣기"라 두 번째 호출도 같은 일이다. 등록된 통지 함수 여덟을 확인했고 블랙보드만 고쳤다(값을 담은 뒤에는 key 배치를 바꾸지 않는다 — 다음 초기화가 새 판을 쓴다) |
 | ERD81 | 인스턴스 사이 사본 | 같은 대표 에셋 객체의 통지들이 loader 공유 값 하나를 나눔(키 = 객체 handle + 값 타입, 수명 = 그 객체를 쥔 항목이 있는 동안), 실패는 공유 안 함 | UE 컴포넌트들의 BodySetup은 메시 하나(`GetBodySetup`), 물리 장면 공유 형상이 원천 주소로 맞음 |
 
 시험 `WorldIntegration/Tests/StaticMeshLoadTests.cpp`(`MeshLoad_` 접두 — 쿠킹 StaticMesh 패키지와 손으로 돌리는 로더 IO·worker 위 AssetManager, 텍스처 렌더 캐시 시험과 같은 rig, 순서는 모두 시험이 정한다):

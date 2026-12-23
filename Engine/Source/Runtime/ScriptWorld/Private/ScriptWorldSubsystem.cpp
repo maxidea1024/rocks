@@ -297,6 +297,8 @@ void ScriptWorldSubsystem::Unwind(World& world) noexcept {
         runtime->SetStartObserver(nullptr, nullptr);
         runtime->SetTickStateObserver(nullptr, nullptr);
         runtime->SetRevisionObserver(nullptr, nullptr);
+        // 스크립트 hook이 모두 끝났다: bridge가 쥔 객체 루트를 Registry 종료 전에 놓는다.
+        runtime->NotifyWorldEnding();
     }
 
     world.SetExternalPhysicsObserver(nullptr, nullptr);

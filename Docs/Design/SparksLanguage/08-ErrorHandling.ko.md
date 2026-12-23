@@ -132,7 +132,7 @@ Characters/PlayerCharacter.spark:42:5: error S0731: Cannot assign to a function 
 | S0318 | `unknown-type` | 타입 이름을 찾지 못했다(별칭 아닌 한정 경로 `Weapons.Sword` 포함) | import 추가, 짧은 이름, 비슷한 이름 |
 | S0319 | `not-a-type` | 타입 자리의 이름이 타입이 아니다(prelude 값·문맥 이름·const·fn·멤버 등) | 그 대상의 타입을 쓴다 |
 | S0320 | `type-argument-count` | 제네릭 타입의 타입 인자 수가 틀리거나 제네릭이 아닌 타입에 타입 인자가 있다 | `Map<string, int>`처럼 정한 수로 |
-| S0321 | `context-name-unavailable` | 그 위치에서 쓸 수 없는 문맥 이름(§3.9 — struct·최상위 fn·필드 초기값의 `World`, `WorldService`의 `Input`, 서버 RPC 밖의 `Caller`·`RpcTime`), 또는 엔진 schema가 그 타입을 선언하지 않은 문맥 이름 | 문맥 이름이 있는 class 함수로 옮긴다(schema가 없으면 그 타입을 선언한 엔진 schema로 빌드한다) |
+| S0321 | `context-name-unavailable` | 그 위치에서 쓸 수 없는 문맥 이름(§3.9 — struct·최상위 fn·필드 초기값의 `World`, `WorldService`의 `Input`, 서버 RPC 밖의 `Caller`·`RpcTime`·`FromNetwork`), 또는 엔진 schema가 그 타입을 선언하지 않은 문맥 이름 | 문맥 이름이 있는 class 함수로 옮긴다(schema가 없으면 그 타입을 선언한 엔진 schema로 빌드한다) |
 | S0322 | `invalid-base` | 첫 기반이 상속할 수 있는 엔진 타입(`scriptExtensible`)이나 `open class`가 아니거나, 나머지 기반이 interface가 아니거나 거듭된다 | 기반 타입을 고친다 |
 | S0323 | `inheritance-cycle` | Sparks 클래스 상속이 순환한다(순환 하나에 하나) | 순환을 끊는다 |
 | S0324 | `interface-not-implemented` | class가 기반 interface의 메서드를 같은 이름·시그니처로 구현하지 않았다. 이름·시그니처가 맞는 구현이 엔진(C++) 함수인 경우도 같다 | 그 시그니처의 `fn`을 더한다. 엔진 함수면 overridable일 때 `override fn`, 아니면 interface를 base 목록에서 뺀다 |
@@ -215,16 +215,16 @@ Characters/PlayerCharacter.spark:42:5: error S0731: Cannot assign to a function 
 | 코드 | 이름 | 조건 | 수정 예 |
 |---|---|---|---|
 | S1001 | `not-saveable` | `@save` 필드의 타입이 저장 가능 타입이 아니다 | `Soft<T>`·값 타입 |
-| S1002 | `not-replicable` | `@net` 필드·RPC 매개변수가 복제 타입이 아니다, RPC 반환 타입이 `void`가 아니다 | `Soft<T>`·객체 참조 |
+| S1002 | `not-replicable` | `@net` 필드·RPC 매개변수가 복제 타입이 아니다, `@net` 필드 자체가 `?` 없는 객체 타입이다, RPC 반환 타입이 `void`가 아니다 | `Soft<T>`·객체 참조 |
 | S1003 | `net-write-outside-authority` | 권한 구역 밖의 `@net` 필드 쓰기(직접·호출) | `if (Owner.HasAuthority) { ... }` |
 | S1004 | `rpc-call` | `@rpc` 함수를 접두 없이·다른 대상 접두로 부른다, `@rpc`가 아닌 함수에 접두 | `Server.F(...)` |
 | S1005 | `data-id-lost` | 패키지 ID manifest의 활성 `type`·`field`·`subobject`·`enumCase` 항목이 현재 선언에도 `@formerly`에도 없다(저장·복제·편집 데이터가 연결을 잃는다 — [SparksBytecode](../SparksBytecode.ko.md) 6.1절, LC4d). 위치는 manifest의 그 `name` 값 | 새 이름에 `@formerly("<옛 이름>")`(모듈 이동이면 전체 옛 키)을 붙이거나, `rocks ids rename`으로 옮기거나, `rocks ids retire`로 은퇴시킨다. field와 subobject 사이로 형태만 바뀌었으면 형태를 되돌리거나 은퇴·데이터 이전 |
 | S1006 | `invalid-id-manifest` | 패키지 ID manifest(`<패키지>.rocksids.json`)가 공유 형식(`schema: 1`, 항목의 kind·name·id·aliases·retired — 다른 키 없음)이 아니거나, 다른 패키지의 이름·alias, 같은 이름·ID 둘, 주인 type 없는 활성 멤버를 담는다 | 도구로 다시 만든다(손으로 고치지 않는다) |
 | S1007 | `id-name-reserved` | 선언의 이름 키가 ID manifest의 alias(다른 ID의 옛 이름)이거나 은퇴한 이름이다([SparksBytecode](../SparksBytecode.ko.md) 6.1절). 위치는 선언 이름 | 다른 이름을 쓴다 |
-| S1009 | `rpc-validate` | (EI7a) `@rpc`의 `Validate:` 함수가 없다, `async`다, 매개변수 타입이 RPC와 다르다, 반환이 `bool`이 아니다, `@pure`가 막는 효과를 쓴다. 위치는 그 인자 | RPC와 같은 매개변수의 `fn ...: bool` |
+| S1009 | `rpc-validate` | `@rpc`의 `Validate:` 함수가 없다, `async`다, 매개변수 타입이 RPC와 다르다, 반환이 `bool`이 아니다, `@pure`가 막는 효과를 쓴다(재정의 본문도 — §3.15). 위치는 그 함수 이름 | RPC와 같은 매개변수의 `fn ...: bool` |
 | S1010 | `predicted-step` | (EI7b) `NetStep` 구현이 `@deterministic`이 아니다, `NetStep`에서 예측 필드가 아닌 필드 쓰기·객체 쓰기·생성·자원 획득·로드·엔진 호출이 권한 구역 밖에 있다 | `@net(Predicted)`, `if (Owner.HasAuthority) { ... }` |
 | S1011 | `net-type-place` | (EI7b) 표준 복제 타입(`NetArray` 등)을 class의 `@net let` 필드 밖에 쓴다 | `@net let Items = NetArray<T>();` |
-| S1012 | `net-schema-limit` | (EI7b) Sparks 클래스 사슬의 `@net` 필드가 256개, 또는 서로 다른 `Group:`이 8개를 넘는다. 위치는 넘은 첫 필드 | 관련 필드를 struct로 묶는다 |
+| S1012 | `net-schema-limit` | (EI7b) Sparks 클래스 사슬의 `@net` 필드가 256개, 또는 서로 다른 `Group:`이 8개를 넘는다. 보통 컨테이너 필드의 최대 크기가 4,096 bit를 넘는다(§14.5). 위치는 넘은 첫 필드 | 관련 필드를 struct로 묶는다, `MaxCount:`를 줄이거나 표준 복제 타입을 쓴다 |
 | S1008 | `id-claimed-twice` | `@formerly`가 가리키는 ID를 다른 선언이 이미 쓴다(옛 이름이 아직 선언돼 있거나 두 `@formerly`가 같은 이름). 위치는 `@formerly`를 단 선언 이름 | `@formerly`를 빼거나 다른 선언의 이름을 먼저 바꾼다 |
 
 - **유지 자원·로드(S09xx, LC3c):** 규칙과 위치는 §3.14다.

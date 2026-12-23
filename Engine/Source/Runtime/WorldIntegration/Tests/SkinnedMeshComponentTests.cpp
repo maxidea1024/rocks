@@ -162,7 +162,10 @@ TEST(SkinnedMesh_ReflectionAndSaveRoundTrip) {
     // 하나와 에디터 데이터 빌드의 EditorOnly lightBakeSettings다(StaticMeshComponentTests와 같다).
     constexpr usize SkinnedEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     constexpr usize PrimitiveBakeFields = 1 + (ROCKS_WITH_EDITOR_DATA ? 1 : 0);
-    constexpr usize SkinnedFields = 76 + PrimitiveBakeFields + 32 + SkinnedEditorFields;
+    // Component의 편집 전용 이름(componentLabel — Docs/Design/RocksStrata 47장 CT3)이다.
+    constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
+    constexpr usize SkinnedFields =
+        76 + PrimitiveBakeFields + ComponentEditorFields + 32 + SkinnedEditorFields;
     constexpr usize SkeletalFields = SkinnedFields + 41;
     const Expected expected[] = {
         {rocks::ObjectTypeIdOf<rocks::SkinnedMeshComponent>(),

@@ -889,6 +889,8 @@ constexpr Guid RecordImporter{0x494d50, 7};
 enum class RecordShape {
     None,
     Owner,
+    // 원본이 없는 소유 기록이다(도구가 만든 에셋).
+    Generated,
     Reference,
     OtherSchema,
     Newer,
@@ -916,6 +918,7 @@ const RecordPackage RecordPackages[] = {
     {"J-OtherSchemaWithDependency.rasset", RecordShape::OtherSchema, RecordOwnerId, false},
     {"K-CorruptAndBadTags.rasset", RecordShape::Corrupt, RecordOwnerId, true},
     {"L-DependencyAndBadTags.rasset", RecordShape::None, RecordOwnerId, true},
+    {"M-Generated.rasset", RecordShape::Generated, 0, false},
 };
 
 // 장면 index의 패키지 id다(A-Owner만 RecordOwnerId).
@@ -938,18 +941,22 @@ Array<uint8> MakeRecordPackage(AssetEnv& env, usize index) noexcept {
     const ImportOutputInput outputs[] = {{"", id, IdOf<TestAsset>()},
                                          {"extra", FixedId(RecordFirstId + 90), IdOf<TestAsset>()}};
     ImportRecordInput input;
-    if (scene.shape == RecordShape::Owner) {
+    const bool owned = scene.shape == RecordShape::Owner || scene.shape == RecordShape::Generated;
+    if (owned) {
         input.owner = id;
         input.importerId = RecordImporter;
         input.importerName = "RockImporter";
         input.importerVersion = 4;
-        input.sources = sources;
+        if (scene.shape == RecordShape::Owner) {
+            input.sources = sources;
+        }
+
         input.outputs = outputs;
     } else if (scene.shape == RecordShape::Reference) {
         input.owner = FixedId(RecordOwnerId);
     }
 
-    if (scene.shape == RecordShape::Owner || scene.shape == RecordShape::Reference) {
+    if (owned || scene.shape == RecordShape::Reference) {
         auto written = WriteImportRecord(env.allocator, id, input);
         if (!written) {
             return Array<uint8>(env.allocator);
@@ -1047,20 +1054,24 @@ TEST(AssetIndex_ImportRecords) {
         CHECK(diagnostic.asset == RecordPackageId(owners[position]));
     }
 
-    // 모든 파일이 색인된다(경로 키 순 = 장면 순). 요약은 A(소유)·B·G·H(참조)·I(소유)만 있다.
+    // 모든 파일이 색인된다(경로 키 순 = 장면 순). 요약은 A(소유)·B·G·H(참조)·I(소유)·M(원본 없는
+    // 소유)만 있다.
     REQUIRE(index.Count() == count);
     for (usize position = 0; position < count; ++position) {
         const AssetIndexEntry& entry = index.At(position);
         CHECK(entry.fileName.View() == RecordPackages[position].name);
         const RecordShape shape = RecordPackages[position].shape;
-        const bool present = shape == RecordShape::Owner || shape == RecordShape::Reference;
+        const bool isOwned = shape == RecordShape::Owner || shape == RecordShape::Generated;
+        const bool present = isOwned || shape == RecordShape::Reference;
+        CHECK(entry.importRecord.generated == (shape == RecordShape::Generated));
+        CHECK(entry.importRecord.CanReimport(entry.id) == (shape == RecordShape::Owner));
         CHECK(entry.importRecord.present == present);
         if (!present) {
             CHECK(entry.importRecord.owner.IsNull() && entry.importRecord.outputs.Size() == 0);
             continue;
         }
 
-        if (shape == RecordShape::Owner) {
+        if (isOwned) {
             CHECK(entry.importRecord.owner == entry.id);
             CHECK(entry.importRecord.importerId == RecordImporter);
             CHECK(entry.importRecord.importerName.View() == "RockImporter");

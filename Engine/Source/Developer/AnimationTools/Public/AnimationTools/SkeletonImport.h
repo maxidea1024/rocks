@@ -69,12 +69,13 @@ struct SkeletonImportSpec {
 };
 
 // spec으로 output(context.Output이 준 Skeleton)을 채운다(6.6절 3·4). 새 임포트는 명세 값으로 쓰고
-// 보존 필드(슬롯 묶음·리타깃 원본·호환 스켈레톤)를 비운다. 재임포트(context.IsReimport())는 명세
-// 본을 기존 계층에 병합하고(MergeBonesIntoSkeleton — 기존 본의 번호·pose 유지, 본을 지우지 않음),
-// 기존 항목을 두고 명세의 새 항목만 더한다: 소켓은 이름, 가상 본은 이름이나 (원본, 대상) 쌍(UE
-// AddNewVirtualBone), 커브는 이름이 같으면 머티리얼·morph 표시만 OR로 합친다(UE
-// AccumulateCurveMetaData). replaceOnReimport면 명세 값이다. 기준 pose는 저장 전에
-// 정규화하고(NormalizeBoneReferencePose) 마지막에 ValidateSkeleton으로 본다.
+// 보존 필드(슬롯 묶음·리타깃 원본·호환 스켈레톤)를 비운다.
+// 재임포트(context.IsExistingOutput(output))는 명세 본을 기존 계층에
+// 병합하고(MergeBonesIntoSkeleton — 기존 본의 번호·pose 유지, 본을 지우지 않음), 기존 항목을 두고
+// 명세의 새 항목만 더한다: 소켓은 이름, 가상 본은 이름이나 (원본, 대상) 쌍(UE AddNewVirtualBone),
+// 커브는 이름이 같으면 머티리얼·morph 표시만 OR로 합친다(UE AccumulateCurveMetaData).
+// replaceOnReimport면 명세 값이다. 기준 pose는 저장 전에 정규화하고(NormalizeBoneReferencePose)
+// 마지막에 ValidateSkeleton으로 본다.
 //
 // 오류(진단은 context.Fail, 이 순서): output이 Skeleton이 아님 TypeMismatch, 본 0개
 // SkeletonMismatch (EmptyMeshHierarchy — UE도 본 없는 스켈레톤을 만들지 않는다), retargetModes 길이

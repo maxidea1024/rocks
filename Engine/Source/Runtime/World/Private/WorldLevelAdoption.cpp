@@ -13,6 +13,8 @@
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
 #include <World/LevelTransform.h>
+#include <World/Lights/LightComponent.generated.h>
+#include <World/Lights/LightComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/Navigation/NavigationSystem.h>
 #include <World/World.h>
@@ -73,6 +75,16 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
         Log::Error(LogWorld,
                    "Level adoption rejected: the main level cannot be adopted with a level "
                    "transform");
+        return Result<LevelAdoption>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 스트리밍 셀(Docs/Design/WorldStreaming 4.3.1절): 주 Level의 일부라 제 자리에 단독으로만 온다.
+    if (options.streamingCell != NoStreamingCell &&
+        (options.streamingCell < 0 || options.main || moved || options.levelAsset.IsNull() ||
+         options.levelInstanceGuid != Guid{})) {
+        Log::Error(LogWorld, "Level adoption rejected: a streaming cell needs a valid cell index "
+                             "and a level asset, and cannot be a main level, a level instance or "
+                             "a moved level");
         return Result<LevelAdoption>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -169,6 +181,7 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
     // WorldEditing 2.5절).
     levelEntry.Value()->instanceGuid = options.levelInstanceGuid;
     levelEntry.Value()->levelAsset = options.levelAsset;
+    levelEntry.Value()->streamingCell = options.streamingCell;
     levelEntry.Value()->lightingData = options.lightingData;
     // 허용 오차 안의 값은 정확한 항등으로 둔다(GetLevelTransform을 보는 쪽 판정이 갈리지 않게).
     levelEntry.Value()->levelTransform = moved ? options.levelTransform : Transform{};
@@ -353,6 +366,11 @@ Result<void> World::CollectActorBatch(detail::ActorBatch& batch,
                 if (!scene.Value()) {
                     return Result<void>::Failure(ErrorCode::InvalidArgument);
                 }
+
+                // 묶음에 광원이 하나라도 있는지만 본다.
+                batch.hasLight =
+                    batch.hasLight ||
+                    With<LightComponent>(component, [](LightComponent&) noexcept {}).IsOk();
             }
 
             auto inserted = batch.componentIndex.Insert(
@@ -630,6 +648,11 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
         if (auto allowed = CheckActorComponentRules(actor.handle); !allowed) {
             return rollback(allowed.Error());
         }
+    }
+
+    // 광원이 몇 개든 묶음마다 한 번이다.
+    if (batch.hasLight) {
+        ++lightRevision_;
     }
 
     return Result<void>::Success();

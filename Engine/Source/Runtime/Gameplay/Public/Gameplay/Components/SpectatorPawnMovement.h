@@ -16,7 +16,7 @@ namespace rocks {
 //   });
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Spectator Pawn Movement", HiddenInPicker)
 class ROCKS_GAMEPLAY_API SpectatorPawnMovement : public FloatingPawnMovement {
     ROCKS_GENERATED_BODY()
 

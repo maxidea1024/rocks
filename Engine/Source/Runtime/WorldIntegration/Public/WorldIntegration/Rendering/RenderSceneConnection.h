@@ -95,6 +95,19 @@ public:
     // 엔진 기본 머티리얼을 요청한다. 오류: 자원 요청 오류.
     Result<void> Start() noexcept;
 
+    // 렌더 lane이 계속 도는데 연결을 먼저 없앨 때 부른다(에디터 셸 종료). 엔진 기본 머티리얼을
+    // 놓아, 다음 packet이 렌더러의 기본 머티리얼 해제와 남은 전역 제거를 모두 싣게 한다. 렌더러는
+    // 쿠킹 머티리얼 데이터를 빌려 쓰므로, 그 packet이 lane에서 끝나 PendingReleases()가 0이 된 뒤
+    // 연결을 부숴야 한다. 월드가 남아 있으면 Error를 남기고 무동작이다. 부른 뒤에는 월드를 붙이지
+    // 않는다. lane을 먼저 멈추는 호스트는 부르지 않아도 된다.
+    //
+    // 사용 예(게임 lane — 프레임을 보내는 쪽은 BuildFrame·Commit을 평소처럼 부른다):
+    //   connection.Stop();
+    //   scenes.Frame();                 // 제거 packet
+    //   lane.WaitMarker(lane.PostMarker().Value());
+    //   connection.Update();            // PendingReleases() == 0
+    void Stop() noexcept;
+
     // 엔진 셰이더 호스트(호스트 서비스 EngineShaderHost)를 붙인다 — 소스 실행의 기본 묶음 게시를
     // 읽는다. null이면 뗀다(지금 규칙만 본다). host는 이 객체보다 오래 살거나 떼어진 뒤 파괴된다.
     //
@@ -107,6 +120,15 @@ public:
     // 기본 머티리얼 셰이더 묶음 판정이다(JudgeRenderSceneShaderReadiness — 호스트가 없으면
     // NotSource).
     RenderSceneShaderReadiness ShaderReadiness() const noexcept;
+
+    // 쓰이는 머티리얼 가운데 자원은 준비됐지만 셰이더 묶음을 아직 기다리는 것이 있는가다. 그동안
+    // 렌더러는 그 머티리얼을 엔진 기본 머티리얼로 그린다(MaterialSystem 11.6절 MDS7). 거짓이 된 뒤
+    // 만드는 프레임부터 제 모습이다. 묶음 만들기가 실패했거나 공급자가 모르는 묶음은 기다림이
+    // 아니다(끝없이 참이지 않다). 자원 로드·업로드는 렌더 캐시의 상태로 본다.
+    //
+    // 사용 예(다 갖춘 그림을 기다리는 도구):
+    //   const bool settled = !loading && !connection.IsWaitingForMaterialShaders();
+    bool IsWaitingForMaterialShaders() const noexcept;
 
     // --- 월드(RenderSceneSubsystem이 부른다) ---
     Result<render::RenderSceneId> AddWorld(RenderSceneSubsystem& world) noexcept;
@@ -365,6 +387,8 @@ private:
     usize removedScenesInFlight_ = 0;
     uint32 nextSceneIndex_ = 1;
     bool started_ = false;
+    // Stop을 불렀다(기본 머티리얼 사용자를 이미 놓았다).
+    bool stopping_ = false;
     bool defaultFatalReported_ = false;
     bool shaderFatalReported_ = false;
     const render::EngineShaderHost* shaderHost_ = nullptr;

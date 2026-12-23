@@ -369,4 +369,17 @@ StringView ConfigContext::ProjectDirectory() const noexcept {
     return state->directories[static_cast<usize>(ConfigPathToken::ProjectDir)].View();
 }
 
+StringView ConfigContext::ProjectName() const noexcept {
+    const detail::ConfigState* state = state_.Get();
+    if (state == nullptr) {
+        platform::Fatal("ConfigContext::ProjectName called before a successful Initialize");
+    }
+
+    if (platform::CurrentThreadId() != state->owner) {
+        platform::Fatal("ConfigContext::ProjectName called on a thread other than its owner");
+    }
+
+    return state->projectName.View();
+}
+
 } // namespace rocks::config

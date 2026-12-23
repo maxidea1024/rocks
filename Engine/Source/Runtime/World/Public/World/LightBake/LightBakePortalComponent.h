@@ -14,7 +14,7 @@ namespace rocks {
 // 화면의 상자 선(UE PreviewBox)은 Strata가 그린다.
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Light Bake Portal", HiddenInPicker)
 class ROCKS_WORLD_API LightBakePortalComponent final : public SceneComponent {
     ROCKS_GENERATED_BODY()
 

@@ -1,3 +1,5 @@
+#include <Base/Compiler.h>
+#include <World/Editor/EditorSpriteIds.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
@@ -26,5 +28,11 @@ Result<void> TriggerSphere::InitSubobjectDefaults(SubobjectDefaultsContext& cont
         return shape.SetSphereRadius(TriggerSphereRadius);
     });
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+AssetId TriggerSphere::RootEditorSprite() const noexcept {
+    return editor_sprites::TriggerSphere;
+}
+#endif
 
 } // namespace rocks

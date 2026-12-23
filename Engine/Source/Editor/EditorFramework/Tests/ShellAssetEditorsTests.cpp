@@ -3,8 +3,12 @@
 #include "../Private/Shell/ShellAssetEditing.h"
 #include "../Private/Shell/ShellAssetEditors.h"
 #include "../Private/Shell/ShellCommandSets.h"
+#include "../Private/Shell/ShellExitPrompts.h"
+#include "../Private/Shell/ShellFolderSaving.h"
+#include "../Private/Shell/ShellLevels.h"
 #include "../Private/Shell/ShellProgress.h"
 #include "../Private/Shell/ShellReadOnlyBadge.h"
+#include "../Private/Shell/ShellSaveContent.h"
 
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
@@ -31,9 +35,11 @@
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <Input/InputEvent.h>
 #include <Localization/Loc.h>
+#include <ModuleLoader/ModuleLoader.h>
 #include <NodeGraph/GraphClone.h>
 #include <Platform/File.h>
 #include <TestSupport/Test.h>
+#include <ToolElements/Dialogs/CustomDialog.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Drawers/DrawerBar.h>
 #include <ToolElements/Menus/MenuBar.h>
@@ -43,6 +49,7 @@
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Rendering/NullUiRenderer.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
@@ -75,6 +82,7 @@ using editor::AssetDetailsContent;
 using editor::AssetDetailsExtension;
 using editor::AssetDetailsFactory;
 using editor::AssetEditorArgs;
+using editor::AssetEditorCloseReply;
 using editor::AssetEditorContent;
 using editor::AssetEditorDesc;
 using editor::AssetEditorFactory;
@@ -98,14 +106,20 @@ using editor::MenuOutlineKind;
 using editor::MenuOwnerToken;
 using editor::MenuRegistry;
 using editor::PanelLabelFactory;
+using editor::SaveContentButton;
 using editor::ShellAssetBrowsing;
 using editor::ShellAssetEditing;
 using editor::ShellAssetEditors;
+using editor::ShellAssets;
 using editor::ShellCommandSets;
+using editor::ShellExitPrompts;
 using editor::ShellExtensions;
 using editor::ShellExtensionToken;
+using editor::ShellFolderSaving;
+using editor::ShellLevels;
 using editor::ShellProgress;
 using editor::ShellResources;
+using editor::ShellSaveContent;
 using editor::StatusBarProgressSummary;
 
 namespace {
@@ -188,11 +202,19 @@ public:
     bool focused = false;
 
     bool IsCloseRequested() const noexcept override {
-        return false;
+        return closeRequested;
     }
 
     void ClearCloseRequest() noexcept override {
+        closeRequested = false;
     }
+
+    void RequestClose() noexcept override {
+        closeRequested = true;
+    }
+
+    // 창 닫기 단추를 눌렀다(다음 Step이 본다).
+    bool closeRequested = false;
 
     uint32 Width() const noexcept override {
         return width_;
@@ -320,6 +342,31 @@ public:
     Array<TypeId> types;
 };
 
+// 초점을 잃을 때 칸의 값을 확정하는 내용이다(치던 칸 — 확정되면 committed가 참이고 onCommit을
+// 부른다).
+class HostTypingField final : public ui::Frame {
+    ROCKS_UI_ELEMENT(HostTypingField, ui::Frame)
+
+public:
+    HostTypingField(Allocator& allocator, bool& committed,
+                    const Delegate<void()>& onCommit) noexcept
+        : ui::Frame(allocator), committed_(committed), onCommit_(onCommit) {
+    }
+
+    bool SupportsKeyboardFocus() const noexcept override {
+        return true;
+    }
+
+    void OnFocusLost(uint32) noexcept override {
+        committed_ = true;
+        onCommit_.ExecuteIfBound();
+    }
+
+private:
+    bool& committed_;
+    const Delegate<void()>& onCommit_;
+};
+
 // 편집기 공장 기록이다: 부른 수·놓은 수, 받은 재료, 실패 주입, 그래프 bracket 열기.
 struct HostEditorLog {
     explicit HostEditorLog(Allocator& owner) noexcept
@@ -359,6 +406,21 @@ struct HostEditorLog {
     bool withElementCommands = false;
     WeakPtr<ui::CommandList> elementCommands;
     int elementRuns = 0;
+    // 참이면 닫기 물음 연결점을 준다(Strata 33.15절). onlyQuestion이면 confirmClose만 준다.
+    bool withCloseHooks = false;
+    bool onlyQuestion = false;
+    // 적용하지 않은 값이 있다고 답한다.
+    bool unapplied = false;
+    // 물음 수와 아직 답하지 않은 물음이다.
+    int asks = 0;
+    AssetEditorCloseReply reply;
+    // None이 아니면 물음을 열지 못한다. answerNow면 묻지 않고 바로 참을 답한다.
+    ErrorCode askFail = ErrorCode::None;
+    bool answerNow = false;
+    // 참이면 내용이 치던 칸이다(HostTypingField — 확정하면 unapplied가 켜진다).
+    bool typing = false;
+    // 치던 칸이 확정될 때 부른다(typing — 비어도 된다).
+    Delegate<void()> onCommit;
 };
 
 // 시험 독 영역 탭 하나를 만드는 생성기다(머리·내용 Frame).
@@ -437,6 +499,14 @@ AssetEditorFactory MakeHostEditorFactory(HostEditorLog& log) noexcept {
             docks = made.Value().Get();
             self->docks = WeakPtr<ui::DockManager>(made.Value());
             element = SharedPtr<ui::Element>(made.Value());
+        } else if (self->typing) {
+            auto field = SharedPtr<HostTypingField>::TryMake(self->allocator, self->allocator,
+                                                             self->unapplied, self->onCommit);
+            if (!field) {
+                return Result<AssetEditorContent>::Failure(field.Error());
+            }
+
+            element = SharedPtr<ui::Element>(field.Value());
         } else {
             auto frame = SharedPtr<ui::Frame>::TryMake(self->allocator, self->allocator);
             if (!frame) {
@@ -491,12 +561,36 @@ AssetEditorFactory MakeHostEditorFactory(HostEditorLog& log) noexcept {
         }
 
         self->commands = WeakPtr<ui::CommandList>(commands.Value());
-        return Result<AssetEditorContent>::Success(
-            {.element = Move(element),
-             .commands = commands.Value(),
-             .elementCommands = Move(elementCommands),
-             .docks = docks,
-             .release = Delegate<void()>::CreateLambda([self]() noexcept { ++self->releases; })});
+        AssetEditorContent content{
+            .element = Move(element),
+            .commands = commands.Value(),
+            .elementCommands = Move(elementCommands),
+            .docks = docks,
+            .release = Delegate<void()>::CreateLambda([self]() noexcept { ++self->releases; })};
+        if (self->withCloseHooks) {
+            if (!self->onlyQuestion) {
+                content.hasUnapplied =
+                    Delegate<bool()>::CreateLambda([self]() noexcept { return self->unapplied; });
+            }
+
+            content.confirmClose = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
+                [self](AssetEditorCloseReply&& reply) noexcept -> Result<void> {
+                    ++self->asks;
+                    if (self->askFail != ErrorCode::None) {
+                        return Result<void>::Failure(self->askFail);
+                    }
+
+                    if (self->answerNow) {
+                        reply.Execute(true);
+                        return Result<void>::Success();
+                    }
+
+                    self->reply = Move(reply);
+                    return Result<void>::Success();
+                });
+        }
+
+        return Result<AssetEditorContent>::Success(Move(content));
     });
 }
 
@@ -1932,6 +2026,516 @@ TEST(AssetEditorHost_ReadOnlyPackage) {
     const Optional<editor::ReadOnlyBadgeReason> reason = host.FindReadOnlyReason(plain);
     REQUIRE(reason.HasValue());
     CHECK(*reason == editor::ReadOnlyBadgeReason::Package);
+}
+
+namespace {
+
+// 창의 닫기 단추를 누르고 한 번 돈다.
+bool HostPressClose(HostBench& bench, AssetId id) noexcept {
+    ui::UiWindow* window = bench.host->FindWindow(id);
+    if (window == nullptr) {
+        return false;
+    }
+
+    static_cast<HostFakeWindow&>(window->NativeWindow()).closeRequested = true;
+    return static_cast<bool>(bench.windows.Step());
+}
+
+// 열린 물음에 답한다(물음이 없으면 거짓).
+bool HostAnswer(HostEditorLog& log, bool close) noexcept {
+    if (!log.reply.IsBound()) {
+        return false;
+    }
+
+    AssetEditorCloseReply reply = Move(log.reply);
+    reply.Execute(close);
+    return true;
+}
+
+// Link 에셋에 둘째 편집기를 등록한 장면이다(끝내기 사슬이 창 둘을 묻는다). 등록 토큰은 장면이
+// 부서지기 전에 놓인다(멤버 역순).
+struct HostClosePair {
+    HostClosePair() noexcept : linkLog(bench.env.allocator) {
+        bench.editorLog.withCloseHooks = true;
+        linkLog.withCloseHooks = true;
+    }
+
+    bool Start() noexcept {
+        if (!bench.Start() || !linkLog.Initialize()) {
+            return false;
+        }
+
+        auto token = bench.extensions.RegisterAssetEditor(
+            GeneratedType<EditableLinkAsset>::Id(), {.name = "LinkProbe",
+                                                     .displayName = Invariant("Link Probe Editor"),
+                                                     .make = MakeHostEditorFactory(linkLog),
+                                                     .windowWidth = GraphEditorWidth,
+                                                     .windowHeight = GraphEditorHeight});
+        if (!token) {
+            return false;
+        }
+
+        linkToken = Move(token.Value());
+        return bench.host->Open(FixedId(GraphHostId)) && bench.host->Open(FixedId(LinkHostId));
+    }
+
+    // 끝내기 사슬을 연다(끝까지 가면 continued가 오른다).
+    void Ask() noexcept {
+        int* count = &continued;
+        bench.host->ConfirmClose(
+            ShellAssetEditors::Continuation::CreateLambda([count]() noexcept { ++*count; }));
+    }
+
+    int continued = 0;
+    HostBench bench;
+    HostEditorLog linkLog;
+    ShellExtensionToken linkToken;
+};
+
+} // namespace
+
+// 닫기 단추(Strata 33.15절 2): 물을 것이 없으면 바로 닫히고, 있으면 묻고 참일 때만 닫힌다. 거절한
+// 창은 다시 닫으면 다시 묻는다. 묻는 동안 온 닫기 요청은 새 물음을 열지 않는다.
+TEST(AssetEditorHost_CloseQuestion) {
+    HostBench bench;
+    HostEditorLog& log = bench.editorLog;
+    log.withCloseHooks = true;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    const AssetId graph = FixedId(GraphHostId);
+    REQUIRE(host.Open(graph));
+    REQUIRE(HostPressClose(bench, graph));
+    CHECK(host.Count() == 0);
+    CHECK(log.asks == 0 && log.releases == 1);
+
+    REQUIRE(host.Open(graph));
+    log.unapplied = true;
+    REQUIRE(HostPressClose(bench, graph));
+    CHECK(host.Count() == 1 && log.asks == 1 && host.IsPrompting());
+    REQUIRE(HostPressClose(bench, graph));
+    CHECK(host.Count() == 1 && log.asks == 1);
+    REQUIRE(HostAnswer(log, false));
+    REQUIRE(bench.windows.Step());
+    CHECK(host.Count() == 1 && !host.IsPrompting() && log.releases == 1);
+
+    REQUIRE(HostPressClose(bench, graph));
+    CHECK(log.asks == 2);
+    REQUIRE(HostAnswer(log, true));
+    REQUIRE(bench.windows.Step());
+    CHECK(host.Count() == 0 && log.releases == 2);
+    CHECK(bench.editing->Editing().FindDocument(graph) == nullptr);
+
+    // 바로 참을 답하면 이번에 닫히고, 묻지 못하면 남는다(다음 요청은 다시 묻는다).
+    REQUIRE(host.Open(graph));
+    log.askFail = ErrorCode::NotReady;
+    REQUIRE(HostPressClose(bench, graph));
+    CHECK(host.Count() == 1 && log.asks == 3 && !host.IsPrompting());
+    log.askFail = ErrorCode::None;
+    log.answerNow = true;
+    REQUIRE(HostPressClose(bench, graph));
+    CHECK(host.Count() == 0 && log.asks == 4);
+}
+
+// 치던 칸은 묻기 전에 확정된다.
+TEST(AssetEditorHost_CloseCommitsTypedValue) {
+    HostBench bench;
+    HostEditorLog& log = bench.editorLog;
+    log.withCloseHooks = true;
+    log.typing = true;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    const AssetId graph = FixedId(GraphHostId);
+    REQUIRE(host.Open(graph));
+    REQUIRE(bench.windows.Step());
+    REQUIRE(host.FindWindow(graph)->App().SetFocus(0, *host.FindContent(graph)));
+    CHECK(!log.unapplied);
+    REQUIRE(HostPressClose(bench, graph));
+    CHECK(log.unapplied);
+    CHECK(host.Count() == 1 && log.asks == 1);
+    REQUIRE(HostAnswer(log, false));
+
+    log.unapplied = false;
+    REQUIRE(host.FindWindow(graph)->App().SetFocus(0, *host.FindContent(graph)));
+    CHECK(host.HasUnapplied());
+}
+
+// 묻지 않는 길: 편집기의 RequestClose, 패키지 닫힘, 편집기 등록 놓기, 셸 끝. 답을 기다리던 창이
+// 없어지면 늦은 답은 버린다. 연결점이 하나뿐이면 열지 않는다.
+TEST(AssetEditorHost_CloseWithoutQuestion) {
+    HostBench bench;
+    HostEditorLog& log = bench.editorLog;
+    log.withCloseHooks = true;
+    log.unapplied = true;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    const AssetId graph = FixedId(GraphHostId);
+    REQUIRE(host.Open(graph));
+    log.window->RequestClose();
+    REQUIRE(bench.windows.Step());
+    CHECK(host.Count() == 0);
+
+    REQUIRE(host.Open(graph));
+    REQUIRE(HostPressClose(bench, graph));
+    CHECK(log.asks == 1 && host.IsPrompting());
+    REQUIRE(bench.scene.session.Packages().Close(graph));
+    CHECK(!host.IsPrompting());
+    REQUIRE(HostAnswer(log, true));
+    REQUIRE(bench.windows.Step());
+    CHECK(host.Count() == 0 && log.asks == 1);
+
+    log.onlyQuestion = true;
+    CHECK(HostErrorOf(host.Open(graph)) == ErrorCode::InvalidArgument);
+    CHECK(host.Count() == 0);
+    log.onlyQuestion = false;
+
+    REQUIRE(host.Open(graph));
+    bench.editorToken.Reset();
+    REQUIRE(bench.windows.Step());
+    CHECK(host.Count() == 0);
+
+    REQUIRE(bench.RegisterGraphEditor());
+    REQUIRE(host.Open(graph));
+    host.Detach();
+    CHECK(host.Count() == 0 && log.asks == 1);
+}
+
+// 끝내기 사슬(33.15절 3): 창을 연 순서로 하나씩 묻고 모두 참이면 다음 일을 한다. 창은 닫지 않는다.
+// 하나라도 거절하면 멈추고, 다음 요청은 첫 창부터 다시 묻는다. 열린 동안 온 요청은 무시한다.
+TEST(AssetEditorHost_ExitQuestionChain) {
+    HostClosePair pair;
+    REQUIRE(pair.Start());
+    HostEditorLog& first = pair.bench.editorLog;
+    HostEditorLog& second = pair.linkLog;
+    ShellAssetEditors& host = *pair.bench.host;
+    CHECK(!host.HasUnapplied());
+    pair.Ask();
+    CHECK(pair.continued == 1 && first.asks == 0 && second.asks == 0);
+
+    first.unapplied = true;
+    second.unapplied = true;
+    CHECK(host.HasUnapplied());
+    pair.Ask();
+    CHECK(first.asks == 1 && second.asks == 0 && host.IsPrompting());
+    pair.Ask();
+    CHECK(first.asks == 1 && pair.continued == 1);
+    REQUIRE(HostAnswer(first, true));
+    CHECK(second.asks == 1 && host.IsPrompting() && pair.continued == 1);
+    REQUIRE(HostAnswer(second, false));
+    CHECK(pair.continued == 1 && !host.IsPrompting());
+    CHECK(host.Count() == 2);
+
+    // 첫 창은 참을 답했어도 값이 남아 있다 — 다시 묻는다.
+    pair.Ask();
+    CHECK(first.asks == 2);
+    REQUIRE(HostAnswer(first, true));
+    REQUIRE(HostAnswer(second, true));
+    CHECK(pair.continued == 2 && !host.IsPrompting());
+    REQUIRE(pair.bench.windows.Step());
+    CHECK(host.Count() == 2 && first.releases == 0 && second.releases == 0);
+
+    // 바로 참을 답하는 창과 물을 것이 없어진 창은 건너간다.
+    first.answerNow = true;
+    second.unapplied = false;
+    pair.Ask();
+    CHECK(pair.continued == 3 && first.asks == 3 && second.asks == 2);
+
+    // 묻지 못하면 멈춘다.
+    first.askFail = ErrorCode::NotReady;
+    pair.Ask();
+    CHECK(pair.continued == 3 && !host.IsPrompting());
+}
+
+// 창 닫기 물음과 끝내기 사슬이 겹치면 먼저 연 물음만 산다. 사슬이 기다리던 창이 없어지면 사슬이
+// 멈추고 다음 요청을 받는다.
+TEST(AssetEditorHost_ExitQuestionOverlap) {
+    HostClosePair pair;
+    REQUIRE(pair.Start());
+    HostEditorLog& first = pair.bench.editorLog;
+    HostEditorLog& second = pair.linkLog;
+    ShellAssetEditors& host = *pair.bench.host;
+    first.unapplied = true;
+    second.unapplied = true;
+    REQUIRE(HostPressClose(pair.bench, FixedId(GraphHostId)));
+    CHECK(first.asks == 1);
+    pair.Ask();
+    CHECK(first.asks == 1 && second.asks == 0);
+    REQUIRE(HostAnswer(first, false));
+    CHECK(pair.continued == 0 && second.asks == 0);
+
+    // 사슬이 열린 동안의 창 닫기는 무시된다.
+    pair.Ask();
+    CHECK(first.asks == 2);
+    REQUIRE(HostPressClose(pair.bench, FixedId(LinkHostId)));
+    CHECK(second.asks == 0 && host.Count() == 2);
+    REQUIRE(pair.bench.scene.session.Packages().Close(FixedId(GraphHostId)));
+    CHECK(!host.IsPrompting());
+    REQUIRE(HostAnswer(first, true));
+    CHECK(pair.continued == 0 && second.asks == 0);
+    REQUIRE(pair.bench.windows.Step());
+    CHECK(host.Count() == 1);
+
+    pair.Ask();
+    CHECK(second.asks == 1);
+    REQUIRE(HostAnswer(second, true));
+    CHECK(pair.continued == 1);
+}
+
+namespace {
+
+// 형식 없는 모듈 하나다(로더 표는 비어 있을 수 없다 — 레벨 재료가 로더를 받기만 한다).
+const ModuleEntry& HostExitProbeEntry() noexcept {
+    static constexpr ModuleEntry entry =
+        ::rocks::detail::MakeModuleEntry<::rocks::DefaultModuleImplementation>("HostExitProbe");
+    return entry;
+}
+
+constexpr ModuleTableRow HostExitProbeRows[] = {
+    {"HostExitProbe", &HostExitProbeEntry, nullptr, 0, LoadingPhase::Default},
+};
+
+// 끝내기 물음까지 이은 장면이다: 그래프 편집기 창 하나, 레벨은 열지 않은 레벨 재료, 시험 장면의
+// dirty 패키지를 주 창 모달(가짜 창)로 묻는 Save Content와 그 사슬이다.
+struct HostExitBench {
+    HostExitBench() noexcept : log(bench.editorLog) {
+        log.withCloseHooks = true;
+    }
+
+    ~HostExitBench() noexcept {
+        if (content) {
+            content->DetachWindow();
+        }
+    }
+
+    bool Start() noexcept {
+        Allocator& allocator = bench.env.allocator;
+        if (!bench.Start() || !bench.host->Open(FixedId(GraphHostId))) {
+            return false;
+        }
+
+        bench.windows.SetWindowFactory(ui::UiWindowSet::WindowFactory::CreateLambda(
+            [&allocator](
+                const platform::WindowDesc& desc) noexcept -> Result<UniquePtr<platform::Window>> {
+                auto window = UniquePtr<HostFakeWindow>::TryMake(allocator, allocator, desc.width,
+                                                                 desc.height, desc.frame);
+                if (!window) {
+                    return Result<UniquePtr<platform::Window>>::Failure(window.Error());
+                }
+
+                return Result<UniquePtr<platform::Window>>::Success(
+                    UniquePtr<platform::Window>(Move(window.Value())));
+            }));
+        auto madeLoader = ModuleLoader::TryCreate(allocator, ModuleTable(HostExitProbeRows));
+        if (!madeLoader) {
+            return false;
+        }
+
+        loader = Move(madeLoader.Value());
+        auto madeAssets = UniquePtr<ShellAssets>::TryMake(allocator, allocator, *loader, nullptr);
+        if (!madeAssets) {
+            return false;
+        }
+
+        assets = Move(madeAssets.Value());
+        auto madeLevels = UniquePtr<ShellLevels>::TryMake(
+            allocator, allocator, *assets, bench.shaper, nullptr, nullptr, OuterSubsystemLookup{},
+            editor::EditorWorldEndHook{}, nullptr, nullptr);
+        auto madeContent = UniquePtr<ShellSaveContent>::TryMake(allocator, allocator,
+                                                                *bench.editing, bench.shaper);
+        if (!madeLevels || !madeContent) {
+            return false;
+        }
+
+        levels = Move(madeLevels.Value());
+        content = Move(madeContent.Value());
+        content->AttachWindow(bench.windows.Primary()->App().GetRoot());
+        auto madeExits = UniquePtr<ShellExitPrompts>::TryMake(allocator, *levels, content.Get());
+        if (!madeExits) {
+            return false;
+        }
+
+        exits = Move(madeExits.Value());
+        exits->AttachWindow(*bench.windows.Primary());
+        exits->SetAssetEditors(bench.host.Get());
+        return static_cast<bool>(bench.windows.Step());
+    }
+
+    HostFakeWindow& Primary() noexcept {
+        return static_cast<HostFakeWindow&>(bench.windows.Primary()->NativeWindow());
+    }
+
+    Result<void> MarkDirty() noexcept {
+        return bench.scene.session.Packages().MarkDirty(FixedId(GraphHostId));
+    }
+
+    // 열린 Save Content의 단추를 누른다(물음이 없으면 거짓).
+    bool Press(SaveContentButton button) noexcept {
+        ui::CustomDialog* dialog = content->Dialog();
+        return dialog != nullptr && dialog->PressButton(static_cast<usize>(button)) &&
+               bench.windows.Step();
+    }
+
+    HostBench bench;
+    HostEditorLog& log;
+    UniquePtr<ModuleLoader> loader;
+    UniquePtr<ShellAssets> assets;
+    UniquePtr<ShellLevels> levels;
+    UniquePtr<ShellSaveContent> content;
+    UniquePtr<ShellExitPrompts> exits;
+};
+
+} // namespace
+
+// 끝내기(33.15절 3): 물을 것이 없으면 바로 끝낸다. dirty가 없어도 적용하지 않은 값이 있으면 묻는다.
+// 거절하면 끝내지 않고, 참이면 주 창 닫기를 다시 요청하고 그때는 묻지 않는다.
+TEST(ShellExitPrompts_AsksAboutUnappliedOnly) {
+    HostExitBench scene;
+    REQUIRE(scene.Start());
+    CHECK(scene.exits->RequestExit());
+    CHECK(scene.log.asks == 0);
+
+    scene.log.unapplied = true;
+    CHECK(!scene.exits->RequestExit());
+    CHECK(scene.log.asks == 1 && scene.content->Dialog() == nullptr);
+    CHECK(!scene.exits->RequestExit());
+    CHECK(scene.log.asks == 1);
+    REQUIRE(HostAnswer(scene.log, false));
+    CHECK(!scene.exits->IsExitConfirmed() && !scene.Primary().closeRequested);
+
+    CHECK(!scene.exits->RequestExit());
+    CHECK(scene.log.asks == 2);
+    REQUIRE(HostAnswer(scene.log, true));
+    CHECK(scene.exits->IsExitConfirmed() && scene.Primary().closeRequested);
+    CHECK(scene.exits->RequestExit());
+    CHECK(scene.log.asks == 2);
+}
+
+// 에셋 창에서 적용해 dirty가 된 패키지는 뒤따르는 Save Content 행에 나온다(에셋 창을 먼저 묻는
+// 까닭). Save Content에서 취소하면 끝내지 않는다.
+TEST(ShellExitPrompts_OffersWhatWasApplied) {
+    HostExitBench scene;
+    REQUIRE(scene.Start());
+    scene.log.unapplied = true;
+    CHECK(!scene.exits->RequestExit());
+    CHECK(scene.log.asks == 1 && !scene.content->HasDirty());
+    REQUIRE(scene.MarkDirty());
+    scene.log.unapplied = false;
+    REQUIRE(HostAnswer(scene.log, true));
+    REQUIRE(scene.content->Dialog() != nullptr);
+    CHECK(scene.content->RowCount() == 1 && !scene.exits->IsExitConfirmed());
+    REQUIRE(scene.Press(SaveContentButton::Cancel));
+    CHECK(scene.content->Dialog() == nullptr && !scene.exits->IsExitConfirmed());
+
+    CHECK(!scene.exits->RequestExit());
+    CHECK(scene.log.asks == 1);
+    REQUIRE(scene.Press(SaveContentButton::DontSave));
+    CHECK(scene.exits->IsExitConfirmed() && scene.Primary().closeRequested);
+}
+
+// 재임포트가 함께 저장하라고 한 패키지의 행은 이어져 있다(Docs/Design/MeshEditor 10.11절 5): 먼저
+// 저장할 행을 끄면 기다리는 행도 꺼지고, 기다리는 행을 켜면 먼저 저장할 행도 켜진다. 기다리는 행만
+// 끄는 것은 다른 행을 바꾸지 않는다.
+TEST(ShellExitPrompts_LinkedSaveRows) {
+    HostExitBench scene;
+    REQUIRE(scene.Start());
+    EditorPackageSet& set = scene.bench.scene.session.Packages();
+    const AssetId plain = FixedId(PlainHostId);
+    const AssetId graph = FixedId(GraphHostId);
+    REQUIRE(set.Open(plain));
+    EditorImportState state(scene.bench.env.allocator);
+    REQUIRE(set.CopyImportState(graph, state) && state.saveFirst.TryPushBack(plain) &&
+            set.SetImportState(graph, Move(state)) && set.MarkDirty(plain) && scene.MarkDirty());
+    CHECK(!scene.exits->RequestExit());
+    REQUIRE(scene.content->Dialog() != nullptr && scene.content->RowCount() == 2);
+
+    // 행은 집합 순서(id)다.
+    ui::CheckBox& first = *scene.content->RowCheck(0);
+    ui::CheckBox& waiting = *scene.content->RowCheck(1);
+    const auto toggle = [](ui::CheckBox& check) noexcept {
+        (void)check.SendKey(0, input::InputEvent::KeyDown(input::Key::Space));
+        (void)check.SendKey(0, input::InputEvent::KeyUp(input::Key::Space));
+    };
+    const auto chosen = [&](bool plainRow, bool graphRow) noexcept {
+        return (first.GetState() == ui::CheckState::Checked) == plainRow &&
+               (waiting.GetState() == ui::CheckState::Checked) == graphRow;
+    };
+    CHECK(chosen(true, true));
+    toggle(first);
+    CHECK(chosen(false, false));
+    toggle(waiting);
+    CHECK(chosen(true, true));
+    toggle(waiting);
+    CHECK(chosen(true, false));
+    REQUIRE(scene.Press(SaveContentButton::Save));
+    CHECK(!set.Find(plain)->dirty && set.Find(graph)->dirty && scene.exits->IsExitConfirmed());
+}
+
+// 치던 칸의 확정이 문서를 dirty로 만들면 그 끝내기에서 저장을 묻는다(dirty는 확정 뒤에 본다).
+TEST(ShellExitPrompts_CommitsTypedValueBeforeDirtyCheck) {
+    bool marked = false;
+    HostExitBench scene;
+    scene.log.typing = true;
+    HostExitBench* self = &scene;
+    scene.log.onCommit = Delegate<void()>::CreateLambda([self, &marked]() noexcept {
+        self->log.unapplied = false;
+        marked = static_cast<bool>(self->MarkDirty());
+    });
+    REQUIRE(scene.Start());
+    ShellAssetEditors& host = *scene.bench.host;
+    const AssetId graph = FixedId(GraphHostId);
+    REQUIRE(host.FindWindow(graph)->App().SetFocus(0, *host.FindContent(graph)));
+    CHECK(!marked && !scene.content->HasDirty());
+    CHECK(!scene.exits->RequestExit());
+    CHECK(marked && scene.log.asks == 0);
+    REQUIRE(scene.content->Dialog() != nullptr);
+    CHECK(scene.content->RowCount() == 1);
+    REQUIRE(scene.Press(SaveContentButton::Cancel));
+}
+
+// 저장만 묻는 길(33.15절 4 — 폴더 Save All 앞 물음)은 에셋 창의 적용하지 않은 값을 묻지 않는다.
+// Save Content가 열려 있는 동안의 끝내기는 무시한다.
+TEST(ShellExitPrompts_ConfirmSaveSkipsAssetWindows) {
+    HostExitBench scene;
+    REQUIRE(scene.Start());
+    scene.log.unapplied = true;
+    ShellFolderSaving saving(scene.bench.env.allocator, scene.content.Get(),
+                             scene.levels->Session(), ShellFolderSaving::SaveLevelCallback());
+    saving.SetPrompts(scene.exits.Get());
+    int continued = 0;
+    const auto ask = [&saving, &continued]() noexcept {
+        saving.ConfirmSaveDirty(ShellFolderSaving::Continuation::CreateLambda(
+            [&continued]() noexcept { ++continued; }));
+    };
+    ask();
+    CHECK(continued == 1 && scene.log.asks == 0);
+
+    REQUIRE(scene.MarkDirty());
+    ask();
+    REQUIRE(scene.content->Dialog() != nullptr);
+    CHECK(continued == 1 && scene.log.asks == 0);
+    CHECK(!scene.exits->RequestExit());
+    CHECK(scene.log.asks == 0);
+    REQUIRE(scene.Press(SaveContentButton::DontSave));
+    CHECK(continued == 2 && scene.log.asks == 0 && !scene.exits->IsExitConfirmed());
+}
+
+// 앱 전체 끝내기는 모든 창에 닫기를 요청한다: 에셋 창은 혼자 묻지 않고 남고, 주 창 닫기 요청이
+// 살아서 사슬이 그 창을 묻는다.
+TEST(ShellExitPrompts_AppQuitAsksThroughTheChain) {
+    HostExitBench scene;
+    REQUIRE(scene.Start());
+    scene.log.unapplied = true;
+    scene.Primary().closeRequested = true;
+    REQUIRE(HostPressClose(scene.bench, FixedId(GraphHostId)));
+    ShellAssetEditors& host = *scene.bench.host;
+    CHECK(host.Count() == 1 && scene.log.asks == 0 && !host.IsPrompting());
+    CHECK(scene.Primary().closeRequested);
+
+    // UiWindowSet::Run이 하는 차례다: guard가 거절하면 주 창 요청을 지운다.
+    CHECK(!scene.exits->RequestExit());
+    scene.Primary().closeRequested = false;
+    CHECK(scene.log.asks == 1);
+    REQUIRE(HostAnswer(scene.log, true));
+    CHECK(scene.exits->IsExitConfirmed() && scene.Primary().closeRequested);
 }
 
 } // namespace shell_asset_editors_tests_file

@@ -5,6 +5,7 @@
 #include <EditorBackend/WorldEditing/WorldSettingsActorCheck.h>
 #include <Meta/TypeSchema.h>
 #include <World/Actor.generated.h>
+#include <World/Component.generated.h>
 
 namespace rocks::editor {
 
@@ -249,6 +250,27 @@ Result<Guid> WorldDocument::InheritedTextId(ObjectHandle target, PropertyPath pa
     return inheritedTextHook_.query(inheritedTextHook_.context, world_, target, path);
 }
 
+namespace {
+
+// schema가 선언한 표시 이름 필드 id다(경로 이름은 도구 이름이고 없으면 C++ 이름이다 —
+// StructuralEdits와 같다). 없으면 계약 위반이다(필드 이름이 바뀜) — 상한 검사가 꺼지므로 크게
+// 알리고 빈 id다.
+Guid FindLabelField(const TypeSchema& schema, StringView fieldName) noexcept {
+    for (const FieldSchema& field : schema.fields) {
+        const Span<const char> name = field.toolName.IsEmpty() ? field.name : field.toolName;
+        if (StringView(name.Data(), name.Size()) == fieldName) {
+            return field.id;
+        }
+    }
+
+    Log::Error(LogEditorBackend,
+               "The {Type} schema has no field named {Name}; long labels are not rejected",
+               StringView(schema.toolName.Data(), schema.toolName.Size()), fieldName);
+    return Guid{};
+}
+
+} // namespace
+
 Result<void> WorldDocument::CheckEdit(Span<const ObjectHandle> targets, PropertyPath path,
                                       const FieldValue& value) const noexcept {
     (void)targets;
@@ -257,23 +279,16 @@ Result<void> WorldDocument::CheckEdit(Span<const ObjectHandle> targets, Property
         return Result<void>::Success();
     }
 
-    // label 필드 id는 Actor 스키마에서 이름으로 찾는다(필드 id는 등록 표에 고정 — 한 번 찾는다).
-    static const Guid labelId = [] {
-        for (const FieldSchema& field : GeneratedType<Actor>::Schema().fields) {
-            // 경로 이름은 도구 이름(Name = "…")이고 없으면 C++ 이름이다(StructuralEdits와 같다).
-            const Span<const char> name = field.toolName.IsEmpty() ? field.name : field.toolName;
-            if (StringView(name.Data(), name.Size()) == Actor::LabelFieldName) {
-                return field.id;
-            }
-        }
+    // Actor와 Component의 label 상한은 같다.
+    static_assert(Actor::MaxLabelBytes == Component::MaxLabelBytes);
 
-        // 계약 위반이다(필드 이름이 바뀜) — 상한 검사가 꺼지므로 크게 알린다.
-        Log::Error(LogEditorBackend,
-                   "The Actor schema has no field named {Name}; long labels are not rejected",
-                   Actor::LabelFieldName);
-        return Guid{};
-    }();
-    if (labelId != Guid{} && path.steps[0].fieldId == labelId) {
+    // 필드 id는 등록 표에 고정이라 한 번 찾는다.
+    static const Guid actorLabel =
+        FindLabelField(GeneratedType<Actor>::Schema(), Actor::LabelFieldName);
+    static const Guid componentLabel =
+        FindLabelField(GeneratedType<Component>::Schema(), Component::LabelFieldName);
+    const Guid& field = path.steps[0].fieldId;
+    if (field != Guid{} && (field == actorLabel || field == componentLabel)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

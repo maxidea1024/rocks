@@ -46,21 +46,28 @@ bool BuildGroups(MeshSource& mesh, Span<const StringView> groupNames) noexcept {
            SlotNames(mesh, groupNames);
 }
 
-// ChooseSectionInfo: 그 LOD 항목 → LOD 0 항목(disabled 거짓) → 없음.
+// ChooseSectionInfo: 그 LOD 항목 → LOD 0 항목(disabled 거짓·generateUpToLodIndex -1, 접선 값은
+// 물려받음) → 없음.
 TEST(MeshSectionEditing_ChooseSectionInfo) {
     SystemAllocator allocator;
     Array<MeshSectionInfoEntry> table(allocator);
     MeshSectionInfoEntry base = Entry(0, 1, 2);
     base.info.disabled = true;
     base.info.castShadow = false;
+    base.info.generateUpToLodIndex = 2;
+    base.info.recomputeTangent = true;
+    base.info.recomputeTangentsVertexMaskChannel = SkinVertexColorChannel::Green;
     REQUIRE(Push(table, base));
     REQUIRE(Push(table, Entry(1, 0, 3)));
 
     MeshSectionChoice own = ChooseSectionInfo(table.View(), 0, 1);
     CHECK(own.found && own.info.materialIndex == 2 && own.info.disabled);
+    CHECK(own.info.generateUpToLodIndex == 2 && own.info.recomputeTangent);
     MeshSectionChoice fallback = ChooseSectionInfo(table.View(), 2, 1);
     CHECK(fallback.found && fallback.info.materialIndex == 2 && !fallback.info.castShadow);
-    CHECK(!fallback.info.disabled);
+    CHECK(!fallback.info.disabled && fallback.info.generateUpToLodIndex == -1);
+    CHECK(fallback.info.recomputeTangent &&
+          fallback.info.recomputeTangentsVertexMaskChannel == SkinVertexColorChannel::Green);
     MeshSectionChoice lodOne = ChooseSectionInfo(table.View(), 1, 0);
     CHECK(lodOne.found && lodOne.info.materialIndex == 3);
     MeshSectionChoice none = ChooseSectionInfo(table.View(), 1, 5);
@@ -219,6 +226,30 @@ TEST(MeshSectionEditing_SetSectionInfo) {
     auto edited = SetSectionInfo(table, 0, 1, existing);
     REQUIRE(edited);
     CHECK(edited.Value() && table[0].info.forceOpaque && table.Size() == 4);
+
+    // 스킨 값 셋은 하나만 달라도 바뀜이고, 다시 같은 값이면 바뀌지 않는다.
+    using Edit = void (*)(MeshSectionInfo&) noexcept;
+    const Edit edits[] = {[](MeshSectionInfo& info) noexcept { info.generateUpToLodIndex = 3; },
+                          [](MeshSectionInfo& info) noexcept { info.recomputeTangent = true; },
+                          [](MeshSectionInfo& info) noexcept {
+                              info.recomputeTangentsVertexMaskChannel =
+                                  SkinVertexColorChannel::Blue;
+                          }};
+    for (const Edit edit : edits) {
+        MeshSectionInfo info = SectionInfoForEdit(table.View(), 0, 1);
+        edit(info);
+        auto changed = SetSectionInfo(table, 0, 1, info);
+        REQUIRE(changed);
+        CHECK(changed.Value());
+        auto repeated = SetSectionInfo(table, 0, 1, info);
+        REQUIRE(repeated);
+        CHECK(!repeated.Value());
+    }
+
+    CHECK(table[0].info.generateUpToLodIndex == 3 && table[0].info.recomputeTangent &&
+          table[0].info.recomputeTangentsVertexMaskChannel == SkinVertexColorChannel::Blue);
+    // 항목 없는 LOD의 시작 값은 제한 없음이다(넣어도 LOD 0 값을 옮기지 않는다).
+    CHECK(SectionInfoForEdit(table.View(), 4, 1).generateUpToLodIndex == -1);
 }
 
 // ShiftSlotIndicesAfterRemove(정적 메시): 명시 번호 큼·같음·작음, 묶음 번호 대체 섹션에 줄인 번호를

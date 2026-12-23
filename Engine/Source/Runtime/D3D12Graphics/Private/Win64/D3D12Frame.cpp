@@ -43,10 +43,11 @@ Result<CommandContext*> D3D12Device::BeginFrame(const SwapChainPassDesc& desc) n
     target_ = {};
     target_.resource = record->buffers[backBuffer].Get();
     target_.restState = D3D12_RESOURCE_STATE_PRESENT;
-    target_.rtv = rtvs_.Cpu(record->rtv[backBuffer]);
+    target_.rtv = rtvs_.Cpu(desc.encoding == SwapChainEncoding::Raw ? record->rawRtv[backBuffer]
+                                                                    : record->rtv[backBuffer]);
     target_.width = record->width;
     target_.height = record->height;
-    target_.format = PixelFormat::RGBA8UnormSrgb;
+    target_.format = SwapChainPassFormat(desc.encoding);
     target_.colorCount = 1;
     target_.rtvs[0] = target_.rtv;
     presentTarget_ = handle;

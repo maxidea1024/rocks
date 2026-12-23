@@ -2,12 +2,13 @@
 #include "StateTreeLog.h"
 
 #include <Base/NumericLimits.h>
+#include <Core/Math/MathUtility.h>
 #include <Object/RuntimeTypeOps.h>
 #include <StateTree/Execution/StateTreeExecutionTypes.h>
-#include <StateTree/Runtime/StateTreeRuntimeCondition.h>
+#include <StateTree/Runtime/StateTreeRuntimeNode.h>
 #include <StateTree/Runtime/StateTreeRuntimeTask.h>
 
-// StateTree 컴파일 마지막 단계다: 상태 이름, 실행 마커, condition 평가 범위 배치(UE
+// StateTree 컴파일 마지막 단계다: 상태 이름, 실행 마커, 평가 범위 배치(UE
 // UpdateRuntimeFlags — Docs/Design/StateTree 4.13절·4.15절).
 namespace rocks {
 
@@ -16,8 +17,10 @@ namespace {
 // 켜진 task 묶음의 실행 마커다(UE UpdateRuntimeFlags).
 struct StateTreeRuntimeTaskFlags {
     bool hasTickTasks = false;
+    bool hasTickTasksOnlyOnEvents = false;
     bool hasTransitionTasks = false;
     bool cachedRequestTick = false;
+    bool cachedRequestTickOnlyOnEvents = false;
 
     void Add(const StateTreeRuntimeTask& task) noexcept {
         if (!task.TaskEnabled()) {
@@ -25,9 +28,11 @@ struct StateTreeRuntimeTaskFlags {
         }
 
         hasTickTasks |= task.ShouldCallTick();
+        hasTickTasksOnlyOnEvents |= task.ShouldCallTickOnlyOnEvents();
         hasTransitionTasks |= task.ShouldAffectTransitions();
         if (task.ConsideredForScheduling()) {
             cachedRequestTick |= task.ShouldCallTick() || task.ShouldAffectTransitions();
+            cachedRequestTickOnlyOnEvents |= task.ShouldCallTickOnlyOnEvents();
         }
     }
 };
@@ -69,8 +74,10 @@ Result<void> StateTreeCompiler::FinishRuntimeData() noexcept {
         }
 
         state.hasTickTasks = flags.hasTickTasks;
+        state.hasTickTasksOnlyOnEvents = flags.hasTickTasksOnlyOnEvents;
         state.hasTransitionTasks = flags.hasTransitionTasks;
         state.cachedRequestTick = flags.cachedRequestTick;
+        state.cachedRequestTickOnlyOnEvents = flags.cachedRequestTickOnlyOnEvents;
     }
 
     StateTreeRuntimeTaskFlags globalFlags;
@@ -82,27 +89,104 @@ Result<void> StateTreeCompiler::FinishRuntimeData() noexcept {
     template_->hasGlobalTickTasks_ = globalFlags.hasTickTasks;
     template_->hasGlobalTransitionTasks_ = globalFlags.hasTransitionTasks;
     template_->cachedRequestGlobalTick_ = globalFlags.cachedRequestTick;
+    template_->hasGlobalTickTasksOnlyOnEvents_ = globalFlags.hasTickTasksOnlyOnEvents;
+    template_->cachedRequestGlobalTickOnlyOnEvents_ = globalFlags.cachedRequestTickOnlyOnEvents;
 
-    // condition 목록마다 평가 범위 배치.
+    auto laid = LayoutEvaluationScopes();
+    if (!laid) {
+        return laid;
+    }
+
+    return LayoutFunctionScopes();
+}
+
+Result<void> StateTreeCompiler::LayoutEvaluationScopes() noexcept {
+    const auto layout = [this](uint16 begin, uint8 count, uint32& size,
+                               uint32& alignment) noexcept {
+        auto laid = LayoutEvaluationScope(begin, count, size, alignment);
+        if (laid) {
+            template_->maxEvaluationScopeSize_ =
+                math::Max(template_->maxEvaluationScopeSize_, size);
+            template_->maxEvaluationScopeAlignment_ =
+                math::Max(template_->maxEvaluationScopeAlignment_, alignment);
+        }
+
+        return laid;
+    };
     for (StateTreeCompactState& state : template_->states_.View()) {
-        auto laid = LayoutEvaluationScope(state.enterConditionsBegin, state.enterConditionsNum,
-                                          state.enterConditionScopeSize,
-                                          state.enterConditionScopeAlignment);
+        auto laid = layout(state.enterConditionsBegin, state.enterConditionsNum,
+                           state.enterConditionScopeSize, state.enterConditionScopeAlignment);
+        if (!laid) {
+            return laid;
+        }
+
+        laid = layout(state.considerationsBegin, state.considerationsNum,
+                      state.considerationScopeSize, state.considerationScopeAlignment);
         if (!laid) {
             return laid;
         }
     }
 
     for (StateTreeCompactTransition& transition : template_->transitions_.View()) {
-        auto laid = LayoutEvaluationScope(transition.conditionsBegin, transition.conditionsNum,
-                                          transition.conditionScopeSize,
-                                          transition.conditionScopeAlignment);
+        auto laid = layout(transition.conditionsBegin, transition.conditionsNum,
+                           transition.conditionScopeSize, transition.conditionScopeAlignment);
         if (!laid) {
             return laid;
         }
     }
 
     return Result<void>::Success();
+}
+
+Result<void> StateTreeCompiler::LayoutFunctionScopes() noexcept {
+    for (StateTreeCopyBatch& batch : template_->copyBatches_.View()) {
+        if (!batch.HasFunctions()) {
+            continue;
+        }
+
+        // 대상 하나의 함수 수는 uint8 안이다(SRD78).
+        auto laid = LayoutEvaluationScope(
+            batch.functionsBegin, static_cast<uint8>(batch.functionsEnd - batch.functionsBegin),
+            batch.functionScopeSize, batch.functionScopeAlignment);
+        if (!laid) {
+            return laid;
+        }
+
+        template_->maxFunctionScopeSize_ =
+            math::Max(template_->maxFunctionScopeSize_, batch.functionScopeSize);
+        template_->maxFunctionScopeAlignment_ =
+            math::Max(template_->maxFunctionScopeAlignment_, batch.functionScopeAlignment);
+    }
+
+    return Result<void>::Success();
+}
+
+void StateTreeCompiler::SetCustomTickRate(uint16 stateIndex, const StateTreeState& state,
+                                          StateTreeCompactState& compact) noexcept {
+    if (!state.hasCustomTickRate) {
+        return;
+    }
+
+    // UE는 음수를 0으로 바꾸고 Warning만 낸다(SRD73).
+    if (!math::IsFinite(state.customTickRate) || state.customTickRate < 0.0f) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) state ({State}): custom tick rate {Value} has to be "
+                   "finite and not negative",
+                   AssetName(), StateLabel(stateIndex).View(), state.customTickRate);
+        Fail(ErrorCode::InvalidArgument);
+        return;
+    }
+
+    if (!template_->scheduledTickAllowed_) {
+        Log::Warning(LogStateTree,
+                     "State Tree ({Asset}) state ({State}): custom tick rate is not used because "
+                     "the schema does not allow scheduled ticks",
+                     AssetName(), StateLabel(stateIndex).View());
+        return;
+    }
+
+    compact.hasCustomTickRate = true;
+    compact.customTickRate = state.customTickRate;
 }
 
 Result<void> StateTreeCompiler::AppendStateName(uint16 stateIndex) noexcept {
@@ -139,25 +223,22 @@ Result<void> StateTreeCompiler::LayoutEvaluationScope(uint16 begin, uint8 count,
     uint64 cursor = 0;
     uint32 largest = 1;
     for (uint32 offset = 0; offset < count; ++offset) {
-        auto& condition =
-            static_cast<StateTreeRuntimeCondition&>(*template_->nodes_[begin + offset]);
-        if (condition.InstanceDataHandle().source !=
+        StateTreeRuntimeNode& node = *template_->nodes_[begin + offset];
+        if (node.InstanceDataHandle().source !=
             StateTreeDataSourceType::EvaluationScopeInstanceData) {
             continue;
         }
 
         const RuntimeStructOps& ops =
-            template_->instanceTemplates_[condition.InstanceTemplateIndex().value]
-                .Type()
-                .StructOps();
+            template_->instanceTemplates_[node.InstanceTemplateIndex().value].Type().StructOps();
         const uint64 align = ops.alignment;
         cursor = (cursor + align - 1) / align * align;
-        condition.evaluationScopeOffset_ = static_cast<uint32>(cursor);
+        node.evaluationScopeOffset_ = static_cast<uint32>(cursor);
         cursor += ops.size;
         if (cursor > NumericLimits<uint32>::Max()) {
             Log::Error(LogStateTree,
-                       "State Tree ({Asset}) condition ({Node}) evaluation scope is too large",
-                       AssetName(), NodeNameView(condition.nodeIndex_));
+                       "State Tree ({Asset}) node ({Node}) evaluation scope is too large",
+                       AssetName(), NodeNameView(node.nodeIndex_));
             return Result<void>::Failure(ErrorCode::CapacityExceeded);
         }
 
@@ -168,14 +249,6 @@ Result<void> StateTreeCompiler::LayoutEvaluationScope(uint16 begin, uint8 count,
 
     size = static_cast<uint32>(cursor);
     alignment = largest;
-    if (size > template_->maxEvaluationScopeSize_) {
-        template_->maxEvaluationScopeSize_ = size;
-    }
-
-    if (alignment > template_->maxEvaluationScopeAlignment_) {
-        template_->maxEvaluationScopeAlignment_ = alignment;
-    }
-
     return Result<void>::Success();
 }
 

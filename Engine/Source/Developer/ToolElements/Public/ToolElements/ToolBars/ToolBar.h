@@ -107,9 +107,10 @@ private:
         SharedPtr<TextLabel> label{};
     };
 
-    // 블록 요소를 짓는다. 위젯 칸 라벨 부품은 cell에 적는다.
+    // 블록 요소를 짓는다. 위젯 칸 라벨 부품은 cell에 적는다. joinsNext면 다음 블록이 이 단추의
+    // 선택지 콤보다(ToolBarBlock::settings).
     Result<SharedPtr<Element>> MakeBlockElement(const SharedPtr<ToolBarBlock>& block,
-                                                BlockCell& cell) noexcept;
+                                                bool joinsNext, BlockCell& cell) noexcept;
     // 넘침 버튼을 짓고 줄에 둔다(옛 버튼이 있으면 바꾼다 — 실패하면 옛 버튼을 둔다).
     Result<void> MakeOverflowButton() noexcept;
     // 지금 style_로 블록 요소와 넘침 버튼을 다시 짓는다(실패한 블록은 경고 로그를 남기고 계속).

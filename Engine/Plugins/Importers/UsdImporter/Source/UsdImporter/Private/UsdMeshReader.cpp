@@ -372,15 +372,7 @@ Result<void> AddFaces(const Layer& layer, InterchangeMesh& mesh) noexcept {
     return offset == layer.indices.Size() ? Result<void>::Success() : InvalidUsd();
 }
 
-} // namespace usd_reader
-
-Result<void> ReadUsd(Span<const AssetImportSource> sources, InterchangeMesh& mesh) noexcept {
-    using namespace usd_reader;
-    if (sources.IsEmpty()) {
-        return InvalidUsd();
-    }
-
-    auto bytes = sources[0].bytes;
+Result<void> ReadLayer(Span<const uint8> bytes, Layer& layer, bool skinned) noexcept {
     StringView text(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
     constexpr StringView header = "#usda 1.0";
     if (!text.StartsWith(header)) {
@@ -393,14 +385,25 @@ Result<void> ReadUsd(Span<const AssetImportSource> sources, InterchangeMesh& mes
     }
 
     Tokens tokens(text);
-    Layer layer(mesh.source.GetAllocator());
     if (tokens.Take("(")) {
         if (auto read = Metadata(tokens, layer); !read) {
             return read;
         }
     }
 
-    if (auto read = ReadPrims(tokens, layer, mesh.skinned); !read) {
+    return ReadPrims(tokens, layer, skinned);
+}
+
+} // namespace usd_reader
+
+Result<void> ReadUsd(Span<const AssetImportSource> sources, InterchangeMesh& mesh) noexcept {
+    using namespace usd_reader;
+    if (sources.IsEmpty()) {
+        return InvalidUsd();
+    }
+
+    Layer layer(mesh.source.GetAllocator());
+    if (auto read = ReadLayer(sources[0].bytes, layer, mesh.skinned); !read) {
         return read;
     }
 

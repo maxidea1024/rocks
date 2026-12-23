@@ -3,6 +3,7 @@
 #include <AssetRuntime/PerPlatformFloat.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/Name.h>
+#include <Mesh/Common/MeshLodImportFile.h>
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshClothBinding.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshReductionSettings.h>
@@ -37,7 +38,7 @@ struct SkeletalMeshSourceLod {
     static constexpr float DefaultWeightOfPrioritization = 1.0f;
 
     explicit SkeletalMeshSourceLod(Allocator& allocator) noexcept
-        : source(allocator), bakedSource(allocator), screenSize(allocator),
+        : source(allocator), bakedSource(allocator), importFile(allocator), screenSize(allocator),
           lodMaterialMap(allocator), clothBindings(allocator), bonesToRemove(allocator),
           bonesToPrioritize(allocator) {
         screenSize.defaultValue = DefaultScreenSize;
@@ -47,6 +48,12 @@ struct SkeletalMeshSourceLod {
     ROCKS_PROPERTY() MeshSourceData source;
     ROCKS_PROPERTY() bool hasBakedSource = false;
     ROCKS_PROPERTY() MeshSourceData bakedSource;
+    // 기본 메시와 같은 파일에서 함께 임포트했는지다(UE bImportWithBaseMesh). 재임포트는 거짓인
+    // LOD(따로 넣은 LOD·생성 LOD)를 남긴다(Docs/Design/MeshEditor 10장 MXD19).
+    // 쿠킹 키에 넣지 않는다.
+    ROCKS_PROPERTY() bool importedWithBase = false;
+    // 이 LOD만 따로 임포트한 원본 파일이다(UE SourceImportFilename). 쿠킹 키에 넣지 않는다.
+    ROCKS_PROPERTY() MeshLodImportFile importFile;
     ROCKS_PROPERTY(Edit, Category = "Build Settings") SkinnedMeshBuildSettings build;
     ROCKS_PROPERTY(Edit, Category = "Reduction Settings") SkeletalMeshReductionSettings reduction;
     // LOD 화면 크기다(UE ScreenSize — 스킨 메시는 자동 계산이 없다).

@@ -114,6 +114,11 @@ public:
     // 경고를 남긴다. 오류: 할당 실패.
     virtual Result<void> Warn(AssetDiagnosticCode code, uint64 detail) noexcept = 0;
 
+    // hook이 대상 객체를 처음 쓰기 직전에 부른다(AddBulk는 객체를 쓰는 것이 아니라 앞뒤가 상관없다,
+    // 여러 번 불러도 된다). 열린 채 재임포트가 여기서 대상의 옛 값을 기록한다(Docs/Design/
+    // MeshEditor 10.10절 3). 실패하면 객체를 쓰지 않고 그 오류를 그대로 돌려준다.
+    virtual Result<void> BeforeWrite() noexcept = 0;
+
     // hook이 대상의 원본(또는 묶음 칸)을 실제로 다시 썼음을 알린다(서비스가 전파 대상 중 바뀐 것만
     // 정규화·저장한다 — 12.14절).
     virtual void MarkRebuilt() noexcept = 0;

@@ -1,0 +1,7 @@
+# 'RpcTime' is a reserved name (S0307, 3.7) and a context name: names that differ from it only in letter case conflict in a
+# server RPC body and nowhere else.
+error S0307 1:7
+error S0310 8:13
+error S0321 20:13
+# Names only: type rules (LC2c) are checked in the Types area.
+stage names

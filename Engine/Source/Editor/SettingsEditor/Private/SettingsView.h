@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SettingsContainer.h"
+#include "StartupProjectLayout.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
@@ -27,6 +28,7 @@ class VerticalStack;
 
 namespace rocks::editor {
 
+class EditorNotifications;
 class InspectorClassLayouts;
 class InspectorValueEditors;
 class InspectorView;
@@ -34,6 +36,7 @@ class SettingsNotices;
 class SettingsSession;
 struct SettingsCatalogSection;
 class SettingsTreeSource;
+class StartupProject;
 
 // 범주 트리 키의 범주 표지다(절 키는 카탈로그 번호 + 1이라 이 bit가 없다).
 inline constexpr uint64 SettingsTreeCategoryBit = uint64{1} << 63;
@@ -51,6 +54,10 @@ struct SettingsViewArgs {
     StringView viewId{};
     // 쓰기 알림이다(절 머리 Restart Now — null이면 재시작 줄이 없다, 31장 세부 14 c3).
     SettingsNotices* notices = nullptr;
+    // "Load on Startup" 행의 설정과 저장 실패를 알릴 곳이다(43장 STD262 — null이면 행이 없다). 둘
+    // 다 보기보다 오래 산다(셸 수명).
+    StartupProject* startupProject = nullptr;
+    EditorNotifications* notifications = nullptr;
 };
 
 // 설정 화면 보기다(Docs/Design/RocksStrata 31장 31.3·세부 13 — UE SSettingsEditor): 왼쪽은 한
@@ -194,6 +201,10 @@ private:
     SharedPtr<ui::TextLabel> title_;
     SharedPtr<ui::TextLabel> description_;
     SharedPtr<ui::TextLabel> noticeLabel_;
+    // Loading & Saving 절에 끼우는 사용자 정의 행이다. Inspector 보기가 배열과 배치를 빌리므로 먼저
+    // 선언해 나중에 부순다.
+    StartupProjectLayout startupLayout_;
+    InspectorInstanceLayout instanceLayouts_[1] = {};
     SharedPtr<InspectorView> inspector_;
     // 절 머리 저장 줄(글자·Show in Explorer)과 단추 줄(Reset to Defaults)이다.
     SharedPtr<ui::HorizontalStack> saveRow_;

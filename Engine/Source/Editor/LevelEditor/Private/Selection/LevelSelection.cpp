@@ -4,6 +4,8 @@
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
+#include <EditorBackend/WorldEditing/ComponentActions.h>
+#include <EditorBackend/WorldEditing/LevelSelectionView.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <Object/TypeLease.h>
 #include <World/Actor.generated.h>
@@ -228,6 +230,50 @@ CommandResult LevelSelection::Apply(const OutlinerEditTarget& target,
     }
 
     return OutlinerActions::Select(target, next.View());
+}
+
+bool LevelSelection::CanDelete(const OutlinerEditTarget& target) noexcept {
+    if (!target.IsValid()) {
+        return false;
+    }
+
+    LevelSelectionView selected(*target.allocator);
+    if (!selected.Read(*target.world, target.document->Selection().Elements())) {
+        return false;
+    }
+
+    return selected.Components().IsEmpty()
+               ? !selected.Actors().IsEmpty()
+               : ComponentActions::CanDelete(*target.world, selected.Components());
+}
+
+CommandResult LevelSelection::Delete(const OutlinerEditTarget& target) noexcept {
+    CommandResult stopped;
+    if (!target.IsValid()) {
+        stopped.status = CommandStatus::Rejected;
+        stopped.issue = CommandIssue::UnknownDocument;
+        return stopped;
+    }
+
+    const uint64 revision = target.document->Revision();
+    LevelSelectionView selected(*target.allocator);
+    if (auto read = selected.Read(*target.world, target.document->Selection().Elements()); !read) {
+        stopped.status = CommandStatus::Failed;
+        stopped.error = read.Error();
+        stopped.revision = revision;
+        return stopped;
+    }
+
+    if (selected.Components().IsEmpty()) {
+        return OutlinerActions::Delete(target, revision, selected.Actors());
+    }
+
+    return ComponentActions::Delete({.allocator = target.allocator,
+                                     .world = target.world,
+                                     .document = target.document,
+                                     .commands = target.commands,
+                                     .structure = target.structure},
+                                    revision, selected.Components());
 }
 
 } // namespace rocks::editor

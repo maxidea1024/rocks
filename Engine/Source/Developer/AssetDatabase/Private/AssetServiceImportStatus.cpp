@@ -9,8 +9,9 @@
 #include <Core/FileError.h>
 #include <Core/Text/StringBuilder.h>
 
-// 임포트 상태다(Docs/Design/AssetSystem 7.1절 18 A2f2b — asset-info --import). 패키지를
-// 열지 않고 파일의 ImportRecord 칸만 읽는다.
+// 임포트 상태다(Docs/Design/AssetSystem 7.1절 18 A2f2b — asset-info --import). ImportStatus는
+// 패키지를 열지 않고 파일의 ImportRecord 칸만 읽고, OpenImportStatus는 열린 패키지의 메모리 기록을
+// 읽는다.
 namespace rocks {
 
 namespace {
@@ -134,11 +135,33 @@ Result<void> AssetService::ImportStatus(StringView target, AssetImportStatus& ou
                                 ErrorCode::StaleHandle, id);
     }
 
-    if (contents.importRecord.IsEmpty()) {
+    return FillImportStatus(id, contents.importRecord, out, failure, check);
+}
+
+Result<void> AssetService::OpenImportStatus(AssetId id, AssetImportStatus& out,
+                                            AssetDiagnostic* failure,
+                                            AssetImportSourceCheck check) noexcept {
+    if (!initialized_) {
+        return FailStatus<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+    }
+
+    const EditorPackageInfo* info = set_.Find(id);
+    if (info == nullptr) {
+        return FailStatus<void>(failure, AssetDiagnosticCode::None, ErrorCode::NotFound, id);
+    }
+
+    return FillImportStatus(id, info->importRecord.View(), out, failure, check);
+}
+
+Result<void> AssetService::FillImportStatus(AssetId id, Span<const uint8> bytes,
+                                            AssetImportStatus& out, AssetDiagnostic* failure,
+                                            AssetImportSourceCheck check) noexcept {
+    Allocator& allocator = *allocator_;
+    if (bytes.IsEmpty()) {
         return FailStatus<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument, id);
     }
 
-    auto record = ReadImportRecord(allocator, id, contents.importRecord);
+    auto record = ReadImportRecord(allocator, id, bytes);
     if (!record) {
         if (record.Error() == ErrorCode::Unsupported) {
             return FailStatus<void>(failure, AssetDiagnosticCode::NewerVersion,
@@ -178,6 +201,11 @@ Result<void> AssetService::ImportStatus(StringView target, AssetImportStatus& ou
         return Result<void>::Success();
     }
 
+    // 도구가 만든 에셋에는 임포터도 원본도 없다. 볼 상태가 없다.
+    if (recorded.IsGenerated()) {
+        return Result<void>::Success();
+    }
+
     // 임포터 상태.
     const AssetImporter* importer =
         importers_ != nullptr ? importers_->FindById(recorded.importerId) : nullptr;
@@ -196,7 +224,7 @@ Result<void> AssetService::ImportStatus(StringView target, AssetImportStatus& ou
     }
 
     Array<uint8> buffer(allocator);
-    step = buffer.TryResize(ImportStatusReadBytes);
+    Result<void> step = buffer.TryResize(ImportStatusReadBytes);
     if (step) {
         step = out.sources.TryReserve(recorded.sources.Size());
     }

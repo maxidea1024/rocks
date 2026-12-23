@@ -89,6 +89,10 @@ struct ContextBits {
     static constexpr uint32 Input = 1u << 2;
     static constexpr uint32 Time = 1u << 3;
     static constexpr uint32 Caller = 1u << 4;
+    static constexpr uint32 RpcTime = 1u << 5;
+    static constexpr uint32 FromNetwork = 1u << 6;
+    // 서버 RPC 본문에만 있는 문맥 이름이다(14.4절).
+    static constexpr uint32 ServerRpc = Caller | RpcTime | FromNetwork;
 };
 
 // 본문 하나를 해석하는 자리다.
@@ -197,6 +201,9 @@ private:
     bool SameSignature(uint32 left, uint32 right) const noexcept;
     bool IsFunctionSymbol(uint32 symbol) const noexcept;
     uint32 ContextNamesOf(uint32 classSymbol) const noexcept;
+    // 함수 선언이 서버 RPC인지다: 자기 `@rpc(Server…)`, 재정의면 기반 함수 사슬의 것(재정의는
+    // 기반의 `@rpc`를 잇는다 — 14.4절). 구문 모양만 본다.
+    bool IsServerRpc(uint32 module, uint32 function) const noexcept;
 
     // 선언 이름 검사 1–4단계다(3.9절). 진단을 냈으면 false. space는 중복을 보는 선언 공간이다.
     enum class NameRule : uint8 {
@@ -276,7 +283,8 @@ private:
     uint32 component_ = NoSymbol;
     uint32 widgetController_ = NoSymbol;
     uint32 worldService_ = NoSymbol;
-    uint32 world_ = NoSymbol; // 문맥 이름 `World`의 schema 타입(`World.Service<T>()` 검사)
+    uint32 world_ = NoSymbol;    // 문맥 이름 `World`의 schema 타입(`World.Service<T>()` 검사)
+    uint32 saveData_ = NoSymbol; // 저장 객체의 엔진 기반(`Saves.Load<T>` 검사 — SL 7.6절)
     uint32 voidType_ = NoType;
     // 부록 B 자리표시($N·$S·$I·$F·$V 순)와 문맥 이름 Time의 타입 심볼이다.
     static constexpr usize PlaceholderCount = 5;

@@ -544,6 +544,13 @@ private:
 
 void TypeChecker::LowerProgram() noexcept {
     Compilation& c = compilation_;
+    if (c.codeStrip_ != CodeStrip::None) {
+        PlanStrip();
+        if (binder_.error_ != ErrorCode::None) {
+            return;
+        }
+    }
+
     if (auto resized = c.irDumps_.TryResize(c.modules_.Size()); !resized) {
         binder_.error_ = resized.Error();
         return;

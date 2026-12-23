@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Math/Vector3.h>
 #include <Meta/Annotations.h>
 #include <World/Environment/SkyAtmosphereSettings.h>
@@ -12,7 +13,7 @@ namespace rocks {
 // 추가된 대기를 쓴다), 값·위치가 바뀌면 다시 보낸다.
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Sky Atmosphere", Category = "Rendering")
 class ROCKS_WORLD_API SkyAtmosphereComponent : public SceneComponent {
     ROCKS_GENERATED_BODY()
 
@@ -22,6 +23,11 @@ public:
 
     explicit SkyAtmosphereComponent(Allocator& allocator) noexcept : SceneComponent(allocator) {
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 뷰포트 아이콘이다(Docs/Design/RocksStrata 45.3절).
+    AssetId EditorSprite() const noexcept override;
+#endif
 
     const SkyAtmosphereSettings& Settings() const noexcept {
         return settings_;

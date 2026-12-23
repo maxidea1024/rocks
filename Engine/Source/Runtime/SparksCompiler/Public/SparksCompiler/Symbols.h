@@ -25,7 +25,7 @@ enum class SymbolKind : uint8 {
     BuiltinType,         // `int` 등(index = 언어 이름 표 번호)
     PreludeType,         // `Array`·`Text`·`Tag`·`Clock` 등(index = 언어 이름 표 번호)
     PreludeValue,        // `Log`·`Math`·`Action` 등(index = 언어 이름 표 번호)
-    ContextName,         // `World`·`Session`·`Input`·`Time`·`Caller`
+    ContextName,         // `World`·`Session`·`Input`·`Time`·`Caller`·`RpcTime`·`FromNetwork`
     RpcPrefix,           // `Server`·`AllClients`·`OwnerClient`
     EngineType,          // schema 타입(index = schema 번호, item = 타입 번호)
     EngineField,         // schema 필드(owner = 타입 심볼, item = 필드 번호)

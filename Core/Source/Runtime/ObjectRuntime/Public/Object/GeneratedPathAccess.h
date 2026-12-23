@@ -603,6 +603,10 @@ Result<void> PathContainer(PathCursor& cursor, ObjectRefArray<T>& array) noexcep
             return cursor.Finish(registry.ClearReferences(access, owner, array));
         }
 
+        if (operation == PathOperation::ReadReferences) {
+            return cursor.ReadReferences(array);
+        }
+
         return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::AggregateValue);
     }
 

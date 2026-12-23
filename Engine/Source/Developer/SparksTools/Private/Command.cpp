@@ -92,6 +92,10 @@ Result<void> CompileContext(CommandContext& context, CompilationStage stage) noe
         return staged;
     }
 
+    if (auto stripped = context.compilation.SetCodeStrip(context.arguments.strip); !stripped) {
+        return stripped;
+    }
+
     if (auto checked = context.compilation.Check(context.diagnostics); !checked) {
         return checked;
     }
@@ -126,6 +130,8 @@ options:
   --out <folder>      the output folder of 'build'
   --program <file>    'build' also writes the program list (load order and hashes) and removes
                       the .sparkc files of --out that are not in it
+  --strip <side>      'build' and 'dump' leave out the code a target does not run: server (for a
+                      Client target) or client (for a Server target)
   --issue-ids         'build' first issues the pending stable IDs (like 'ids')
   --check             'fmt' writes nothing and fails when a file is not formatted
   --max-frames <N>    'test' lets a waiting test run N frames (1 to 1000000, default 600)
@@ -255,6 +261,22 @@ bool Parse(Span<const StringView> input, CommandArguments& out, StringView& mess
 
             out.program = input[++at];
             out.hasProgram = true;
+            continue;
+        }
+
+        if (argument == "--strip") {
+            const bool allowed = out.command == "build" || out.command == "dump";
+            if (!allowed || out.strip != CodeStrip::None) {
+                message = !allowed ? "'--strip' is only for 'build' and 'dump'"
+                                   : "'--strip' is given twice";
+                return false;
+            }
+
+            if (at + 1 == input.Size() || !ParseCodeStrip(input[++at], out.strip)) {
+                message = "'--strip' needs 'server' or 'client'";
+                return false;
+            }
+
             continue;
         }
 

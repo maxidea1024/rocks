@@ -20,6 +20,12 @@ struct InspectorUserSettings {
     ROCKS_PROPERTY(Edit, UserConfig, Category = "Transform", DisplayName = "Preserve Scale Ratio",
                    Help = "Changing one scale axis scales the other axes by the same ratio.")
     bool preserveScaleRatio = false;
+
+    // 컴포넌트 트리가 차지하는 높이의 몫이다(47장 47.4.1절 6 — UE SActorDetails splitter 처음 값
+    // 0.2). 트리와 속성 사이 손잡이를 끌면 바뀐다. 읽는 쪽이 0.05–0.95로 자른다.
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Layout", DisplayName = "Component Tree Height",
+                   Help = "The share of the Inspector height that the component tree takes.")
+    float componentTreeRatio = 0.2f;
 };
 
 } // namespace rocks::editor

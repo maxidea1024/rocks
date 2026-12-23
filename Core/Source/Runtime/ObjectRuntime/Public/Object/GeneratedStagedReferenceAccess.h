@@ -158,6 +158,10 @@ Result<void> PathStagedReferenceArray(PathCursor& cursor, ObjectRefArray<T>& arr
             return Result<void>::Success();
         }
 
+        if (operation == PathOperation::ReadReferences) {
+            return cursor.ReadReferences(elements);
+        }
+
         return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::AggregateValue);
     }
 

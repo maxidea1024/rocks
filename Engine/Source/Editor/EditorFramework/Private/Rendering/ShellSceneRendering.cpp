@@ -180,7 +180,7 @@ void ShellSceneRendering::Frame() noexcept {
     SendFrame();
 }
 
-void ShellSceneRendering::FlushConnection() noexcept {
+void ShellSceneRendering::StopConnection() noexcept {
     if (connection_ == nullptr) {
         return;
     }
@@ -188,7 +188,38 @@ void ShellSceneRendering::FlushConnection() noexcept {
     TakeNotices();
     DeliverPickResults();
     UpdateConnection();
+    connection_->Stop();
     SendFrame();
+    auto marker = lane_.PostMarker();
+    if (!marker) {
+        // lane이 이미 멈췄으면(ShuttingDown) 그 뒤로 렌더 작업이 없으므로 기다릴 것도 없다.
+        if (marker.Error() != ErrorCode::ShuttingDown) {
+            Log::Error(LogEditorFramework,
+                       "The render lane could not be asked to finish the scene removal ({Error}); "
+                       "the scene resources are released anyway",
+                       ErrorCodeName(marker.Error()));
+        }
+
+        return;
+    }
+
+    if (auto waited = lane_.WaitMarker(marker.Value()); !waited) {
+        Log::Error(LogEditorFramework,
+                   "The render lane did not finish the scene removal ({Error}); the scene "
+                   "resources are released anyway",
+                   ErrorCodeName(waited.Error()));
+        return;
+    }
+
+    // 제거가 끝난 자원을 놓는다.
+    TakeNotices();
+    UpdateConnection();
+    if (const uint32 pending = connection_->PendingReleases(); pending != 0) {
+        Log::Error(LogEditorFramework,
+                   "{Count} scene resource(s) are still held by the renderer when the scene "
+                   "connection stops",
+                   pending);
+    }
 }
 
 void ShellSceneRendering::SendFrame() noexcept {
@@ -232,6 +263,7 @@ void ShellSceneRendering::AttachConnection(RenderSceneConnection* connection,
     caches_ = all ? caches : nullptr;
     textures_ = all ? textures : nullptr;
     committedWorlds_ = 0;
+    shadersWaiting_ = false;
     reportedConnectionError_ = ErrorCode::None;
     reportedFrameError_ = ErrorCode::None;
     // 떼면 이번 프레임 목록도 비운다(채운 공급자에 알리지 않는다).
@@ -297,6 +329,16 @@ void ShellSceneRendering::UpdateConnection() noexcept {
     (void)textures_->Update();
     caches_->Update();
     connection_->Update();
+
+    // 셰이더 컴파일은 packet의 바뀜이 아니다. 기다리는 동안 그려서 렌더 lane이 새 묶음을 채택할
+    // 프레임을 주고, 끝난 프레임에 한 번 더 그려 Realtime이 꺼진 viewport도 제 머티리얼을 보인다
+    // (37.16절 STD321).
+    const bool waiting = connection_->IsWaitingForMaterialShaders();
+    if (waiting || shadersWaiting_) {
+        views_.NotifyContentChanged();
+    }
+
+    shadersWaiting_ = waiting;
 }
 
 bool ShellSceneRendering::HasConnectionWork() const noexcept {
@@ -717,12 +759,12 @@ void ShellSceneRendering::NotifyAccepted(Span<const render::RendererFramePacket>
 }
 
 bool ShellSceneRendering::ContentLoading(void* user) noexcept {
-    const auto* self = static_cast<const ShellSceneRendering*>(user);
-    if (self->connection_ == nullptr) {
-        return false;
-    }
+    return static_cast<const ShellSceneRendering*>(user)->IsContentLoading();
+}
 
-    return SceneLoadsInFlight(*self->caches_, *self->textures_);
+bool ShellSceneRendering::IsContentLoading() const noexcept {
+    return connection_ != nullptr &&
+           (SceneLoadsInFlight(*caches_, *textures_) || connection_->IsWaitingForMaterialShaders());
 }
 
 void ShellSceneRendering::ReportConnectionError(ErrorCode error) noexcept {

@@ -13,7 +13,9 @@ public sealed class EngineAssets : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    protected override string[] PublicDependencies => ["Engine", "AssetRuntime"];
+    // TextCatalog: HostCookedTexts.h gives hosts the cooked text files of a cooked manifest as TextCatalog CookedTextFile rows
+    // (Docs/Design/Localization section 7.6 LZ5b2c3).
+    protected override string[] PublicDependencies => ["Engine", "AssetRuntime", "TextCatalog"];
 
     // Localization: the asset culture follows the default text context provider (Docs/Design/Localization section 6.5 LZ5d4 —
     // DefaultTextContextProvider, CultureTag). Not used by the public headers.

@@ -35,6 +35,8 @@ Text PinValueTitle(nodegraph::GraphPinValueKind kind) noexcept {
         return Text(Loc("GraphView.PinValue.ChangeEnum", "Change Enum Pin Value"));
     case nodegraph::GraphPinValueKind::Text:
         return Text(Loc("GraphView.PinValue.ChangeString", "Change String Pin Value"));
+    case nodegraph::GraphPinValueKind::Asset:
+        return Text(Loc("GraphView.PinValue.ChangeAsset", "Change Asset Pin Value"));
     case nodegraph::GraphPinValueKind::None:
         break;
     }
@@ -289,6 +291,15 @@ bool GraphCanvas::ReturnPinValueFocus(uint32 user) noexcept {
     }
 
     return true;
+}
+
+void GraphCanvas::SetAssetFieldFactory(GraphAssetFieldFactory&& factory) noexcept {
+    assetFieldFactory_ = Move(factory);
+}
+
+Result<GraphAssetField> GraphCanvas::MakeAssetField(GraphAssetFieldArgs&& args) noexcept {
+    return assetFieldFactory_.IsBound() ? assetFieldFactory_.Execute(Move(args))
+                                        : Result<GraphAssetField>::Success({});
 }
 
 void GraphCanvas::LogPinValueIssues(const GraphNodeContent& content) noexcept {

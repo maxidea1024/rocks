@@ -25,6 +25,9 @@ enum class BakeInstanceFlags : uint32 {
     ForceVolumetric = 1u << 6,
     // 가림에만 쓴다(굽기 대상 Level 밖이거나 IG3e 대상 — 라이트맵을 받지 않는다).
     OccluderOnly = 1u << 7,
+    // 하늘 capture의 첫 광선에 보인다(14.12.5절). 추출이 하늘을 찍는 동안만 있고, 굽기 장면에
+    // 있으면 형식 위반이다.
+    SkyCapture = 1u << 8,
 };
 
 // 정해진 플래그 bit 전부다(나머지 bit가 서 있으면 형식 위반이다).

@@ -398,6 +398,11 @@ public:
     // view는 문맥 수명 동안 유효하다. 전제: Initialize 성공, 소유 스레드 — 아니면 Fatal.
     StringView ProjectDirectory() const noexcept;
 
+    // 옵션의 프로젝트 이름이다(사용자 층 폴더 이름과 같다 — 세이브 폴더처럼 사용자 데이터 폴더
+    // 아래에 프로젝트 폴더를 두는 쪽이 쓴다). 프로젝트 없이 만든 문맥이면 비어 있다. view의 수명과
+    // 전제는 ProjectDirectory와 같다.
+    StringView ProjectName() const noexcept;
+
     // TypeId로 찾은 설정 값이다(없으면 null). 소유 스레드가 아니면 Fatal.
     const void* FindSettings(TypeId type) const noexcept;
 

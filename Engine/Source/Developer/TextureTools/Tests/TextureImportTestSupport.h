@@ -69,6 +69,10 @@ public:
         return !existing_.IsNull();
     }
 
+    bool IsExistingOutput(ObjectHandle) const noexcept override {
+        return !existing_.IsNull() && !newOutput;
+    }
+
     ObjectRegistry& Registry() noexcept override {
         return env_->objects;
     }
@@ -165,6 +169,8 @@ public:
     }
 
     ObjectHandle output{};
+    // 재임포트에서 처음 생긴 출력인 척한다(IsExistingOutput이 거짓).
+    bool newOutput = false;
     TypeId outputType{};
     Array<uint8> bulk;
     Array<SeenWarning> warnings;

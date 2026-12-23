@@ -52,6 +52,9 @@ struct TextServiceDesc {
     // 쿠킹한 이진 catalog 폴더(7.6절 "LZ5b1c 구현 규칙"). 비어 있지 않으면 쿠킹 방식이다(roots는
     // 비어야 하고 mode는 보지 않으며 감시하지 않는다). Create가 복사한다.
     StringView cookedFolder;
+    // 매니페스트가 묶은 이진 catalog 목록(7.6절 "LZ5b2c3 구현 규칙"). 읽은 byte의 크기와 해시를
+    // 대조한다. roots·cookedFolder와 함께 줄 수 없다. Create가 복사한다.
+    Span<const CookedTextFile> cookedTexts;
     // nullptr이면 platform::PhysicalFileSystem(). 서비스보다 오래 살아야 한다.
     platform::FileSystem* files = nullptr;
     TextCatalogReadMode mode = TextCatalogReadMode::Preview;
@@ -60,7 +63,8 @@ struct TextServiceDesc {
 class TextService final : public TextContextProvider {
 public:
     // 원문 언어(en)로 시작하는 서비스를 만든다(문구 allocator — 쓰는 쪽이 allocator를 넘기지
-    // 않는다). 오류: 빈 root, roots와 cookedFolder를 함께 줌 InvalidArgument, root가 MaxTextCatalogRoots보다 많음
+    // 않는다). 오류: 빈 root, roots·cookedFolder·cookedTexts 가운데 둘 이상을 줌
+    // InvalidArgument, root가 MaxTextCatalogRoots보다 많음
     // CapacityExceeded, 할당 실패(기본 문구 allocator면 Fatal).
     static Result<UniquePtr<TextService>> Create(const TextServiceDesc& desc) noexcept;
     // 언어를 바꾼다. 사슬의 catalog를 읽어 게시하고 알린다. 같은 언어로 다시 불러도 다시 읽어 새
@@ -99,8 +103,9 @@ public:
       HostTextServiceRole role = HostTextServiceRole::Ui;  // GamePreview는 8.4절 — 고르기·따르기 없음
       StringView engineDir;              // 엔진 디렉터리(Projects FindEngineDirectory) — 비면 Warning, 엔진 번역 없음
       StringView projectDir;             // 프로젝트 디렉터리(비면 엔진만)
-      StringView cookedRoot;             // 쿠킹 루트(비면 늘 JSON5) — 고르는 규칙은 7.6절 "LZ5b2c 구현 규칙"
-      bool cookedRootConfigured = false; // cookedRoot가 asset.cooked_root로 정한 값인지
+      Span<const CookedTextFile> cookedTexts;  // 매니페스트가 묶은 문구(EngineAssets HostCookedTexts) — 고르는 규칙은 7.6절 "LZ5b2c3 구현 규칙"
+      bool cookedRootConfigured = false; // cookedTexts의 쿠킹 루트가 asset.cooked_root로 정한 값인지
+      bool release = IsReleaseBuild;     // 출시 규칙(번역 파일을 읽지 않음) — 시험만 바꾼다
       Span<const StringView> arguments;  // 호스트 명령줄(--culture=)
       StringView setting;                // 설정 문맥이 없는 호스트만(config가 있는 Ui 역할은 비움 — 따르는 설정에서 읽음, LZ5e5a1)
       StringView cultureSettingName;     // 따를 설정의 콘솔 이름(LZ5e5a1 — 게임 CultureSettingName, Strata EditorCultureSettingName)
@@ -334,8 +339,8 @@ LZ3k3b 구현 규칙(단축키 글자 — UE 5.8 `FInputChord::GetInputText`·`G
 
 ### 8.6 서버
 
-- 서버도 CLDR 표가 있으므로 서식은 돈다. 하지만 서버는 화면이 없어 언어를 고르지 않는다(원문 언어 TextService 하나).
-- **서버가 클라이언트에 보내는 조합 문구**: 지금 영속 형태(4.9절)는 Format·Integer 이력이 없어(Unsupported) "Player {Name} joined" 같은 조합 문구를 이력째 보낼 수 없다. 네트워크 단계에서 Format 이력의 전송 형태를 설계한다. 그때까지의 방법: 서버는 패턴을 CodeLiteral 영속 형태(키 — 4.9절)로, 인자를 따로(Text는 영속 형태, 숫자는 숫자로) 보낸다. 클라이언트는 패턴을 읽어 코드 문구 등록부로 Text를 만들고 `Text::Format`(패턴이 Text인 overload)으로 조합한다. 이 요구는 네트워크 단계([전체 계획](../EngineImplementationPlan.ko.md)의 전용 서버 항목)로 넘긴다(13장).
+- 서버도 CLDR 표가 있으므로 서식은 돈다. 하지만 서버는 화면이 없어 언어를 고르지 않는다. 전용 서버 부트(`DedicatedServerHost` — BuildTargets BS7c)는 `TextService` 없이 원문 문맥 공급자 `SourceTextContextProvider`만 설치한다.
+- **서버가 클라이언트에 보내는 조합 문구**: 이력째 보낸다(4.9절 "LZ7 구현 규칙"). 서버는 `Text::Format(Loc("Game.Joined", "{Player} joined"), …)`을 그대로 `Text` 속성·RPC 인자에 두고, 클라이언트는 받은 이력을 자기 언어로 푼다. 복제 codec은 wire Text와 같은 형태를 쓰거나 `WriteTextHistory`를 직접 부르고, 받는 쪽은 `Localization/ReceivedText.h`로 읽는다(상대가 지어낸 키를 알림에 남기지 않는다 — 4.9절 LZ7c, 네트워킹 6.3절). 푼 글자(UTF-8)로 보내지 않는다 — 서버 언어의 글자가 클라이언트에 보인다. 받은 byte의 한도는 네트워킹이 더 좁힌다(형식 한도는 1 MiB다).
 - 서버 로그는 영어 문자열이므로 영향이 없다.
 
 ### 8.7 진단

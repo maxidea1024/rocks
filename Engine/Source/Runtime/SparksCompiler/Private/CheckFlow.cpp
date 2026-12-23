@@ -934,7 +934,7 @@ bool FlowAnalyzer::HasFixedSignature() const noexcept {
 
     const uint32 symbol = c_.NodeSymbol(context_.module, tree_.Child(function_, 2));
     return symbol != NoSymbol && context_.owner != NoSymbol &&
-           checker_.ImplementsInterfaceMethod(context_.owner, c_.symbols_[symbol].name);
+           checker_.ImplementsInterfaceMethod(context_.owner, c_.symbols_[symbol].name, false);
 }
 
 void FlowAnalyzer::ReportUnused() noexcept {
@@ -1068,7 +1068,8 @@ void TypeChecker::AnalyzeFlow(const CheckContext& context, uint32 function, bool
     }
 }
 
-bool TypeChecker::ImplementsInterfaceMethod(uint32 owner, StringView name) const noexcept {
+bool TypeChecker::ImplementsInterfaceMethod(uint32 owner, StringView name,
+                                            bool engineOnly) const noexcept {
     const Compilation& c = compilation_;
     uint32 step = 0;
     for (uint32 type = owner; type != NoSymbol && step < c.symbols_.Size();
@@ -1085,7 +1086,7 @@ bool TypeChecker::ImplementsInterfaceMethod(uint32 owner, StringView name) const
                 baseEntry.kind == SymbolKind::EngineType &&
                 c.schemas_[baseEntry.index].schema.Types()[baseEntry.item].kind ==
                     SchemaTypeKind::Interface;
-            if ((baseEntry.kind == SymbolKind::Interface || engineInterface) &&
+            if (((baseEntry.kind == SymbolKind::Interface && !engineOnly) || engineInterface) &&
                 binder_.FindMemberInChain(base, name) != NoSymbol) {
                 return true;
             }

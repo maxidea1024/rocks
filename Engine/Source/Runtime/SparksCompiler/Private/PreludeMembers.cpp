@@ -178,6 +178,15 @@ constexpr PreludeMember Members[] = {
 
     {"Assets", "LoadAll", F::Function, "<T>(assets: Array<Soft<T>>): LoadRequest<Array<T>>"},
     {"Assets", "Find", F::Function, "<T>(path: string): Soft<T>?"},
+    // 저장(SL 7.6절 — Docs/Design/SaveGame.ko.md 8절). T와 data의 규칙은 타입 검사가 따로 본다.
+    {SavesName, "New", F::Function, "<T>(): T"},
+    {SavesName, "Load", F::Function, "<T>(slot: string): LoadRequest<T>"},
+    {SavesName, "LoadOrNew", F::Function, "<T>(slot: string): LoadRequest<T>"},
+    {SavesName, "Save", F::Function, "(data: SaveData, slot: string): LoadRequest<void>"},
+    {SavesName, "SaveAndForget", F::Function, "(data: SaveData, slot: string)"},
+    {SavesName, "Exists", F::Function, "(slot: string): LoadRequest<bool>"},
+    {SavesName, "Delete", F::Function, "(slot: string): LoadRequest<void>"},
+    {SavesName, "List", F::Function, "(): LoadRequest<Array<string>>"},
     {"Soft", "Load", F::Method, "(): LoadRequest<T>"},
     {"LoadRequest", "IsDone", F::Property, "bool"},
     {"LoadRequest", "Progress", F::Property, "float"},

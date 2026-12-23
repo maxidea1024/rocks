@@ -13,7 +13,7 @@
 #include <UiFramework/Text/TextShapeRun.h>
 #include <UiFramework/Text/TextShaper.h>
 
-// 부품 갤러리 시험이다(Docs/Design/RocksStrata/29-Inspector.ko.md 29.8절 ST6e1): 쪽 등록 오류·같은
+// 부품 갤러리 시험이다(Docs/Design/RocksStrata/29-Inspector 29.8절 ST6e1): 쪽 등록 오류·같은
 // id·토큰 놓기와 알림, 갤러리가 쪽 목록을 고르기에 보이고 고르기가 내용을 만들며 바꾸면 앞 내용을
 // 놓음, 보고 있던 쪽을 놓으면 그 자리 다음 쪽·없으면 안내 글, 만들기 실패는 안내 글, 셸 self-test
 // 검사(쪽마다 만들어 selfCheck — 끝나면 처음 쪽).

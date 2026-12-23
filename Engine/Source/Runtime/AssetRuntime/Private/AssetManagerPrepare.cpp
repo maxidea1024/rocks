@@ -16,19 +16,84 @@ uint64 AssetManager::Impl::Now() const noexcept {
 }
 
 bool AssetManager::Impl::NeedsPrepare(AssetId asset) const noexcept {
-    if (preparer == nullptr) {
+    return preparer != nullptr && IsReplaceable(asset);
+}
+
+bool AssetManager::Impl::IsReplaceable(AssetId asset) const noexcept {
+    const uint32 index = loader->FindEntryIndex(asset);
+    return index == AssetLoaderNoEntry ||
+           (entryPackage[index] == ManagerNoIndex &&
+            loader->EntryReplaceState(asset) != AssetEntryReplaceState::Held);
+}
+
+bool AssetManager::Impl::IsFreshOnRequest(AssetId asset) const noexcept {
+    if (!IsReplaceable(asset)) {
         return false;
     }
 
-    // 상주(Closing 포함)하거나 공개·진행 중 단위에 있으면 로더가 지금 것으로 답한다.
-    const uint32 index = loader->FindEntryIndex(asset);
-    if (index != AssetLoaderNoEntry &&
-        (entryPackage[index] != ManagerNoIndex ||
-         loader->EntryReplaceState(asset) == AssetEntryReplaceState::Held)) {
-        return false;
+    for (const ManagerTicket& ticket : tickets) {
+        if (ticket.used && ticket.preparing && ticket.asset == asset) {
+            return false;
+        }
     }
 
     return true;
+}
+
+bool AssetManager::Impl::IsReplacementPending(AssetId asset) const noexcept {
+    for (const ManagerReplaceableWait& wait : replaceableWaits) {
+        if (wait.asset == asset) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void AssetManager::Impl::WarnLongWait(ManagerReplaceableWait& wait) noexcept {
+    for (const ManagerReplaceableWait& other : replaceableWaits) {
+        if (other.warned && other.asset == wait.asset) {
+            return;
+        }
+    }
+
+    wait.warned = true;
+    Log::Warning(LogAssetManager,
+                 "Asset {Asset} is still in use after {Pumps} pumps; its new version loads when "
+                 "every holder releases it",
+                 wait.asset.value, wait.pumps);
+}
+
+uint32 AssetManager::Impl::DeliverReplaceable() noexcept {
+    // 앞 callback의 요청이 뒤 칸의 답을 바꾸므로 먼저 모두 정한다. 같은 에셋을 기다리던 칸은 같은
+    // Pump에서 함께 불려 새 판을 나눠 쓴다.
+    for (ManagerReplaceableWait& wait : replaceableWaits) {
+        wait.ready = IsFreshOnRequest(wait.asset);
+        if (!wait.ready && ++wait.pumps == ReplaceableWarningPumps) {
+            WarnLongWait(wait);
+        }
+    }
+
+    uint32 delivered = 0;
+    // callback이 더한 것은 다음 Pump에서 본다.
+    usize count = replaceableWaits.Size();
+    for (usize index = 0; index < count;) {
+        ManagerReplaceableWait& wait = replaceableWaits[index];
+        if (!wait.ready) {
+            ++index;
+            continue;
+        }
+
+        AssetReplaceableCallback callback = Move(wait.callback);
+        (void)replaceableWaits.TryRemoveAt(index);
+        --count;
+        inCallback = true;
+        callback();
+        inCallback = false;
+        ++delivered;
+    }
+
+    return delivered;
 }
 
 Result<void> AssetManager::Impl::RequestFromLoader(uint32 index,

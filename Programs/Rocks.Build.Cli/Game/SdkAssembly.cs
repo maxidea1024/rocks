@@ -20,19 +20,19 @@ internal sealed class SdkAssembly : IDisposable
     internal const string ConfigurationsDirectory = "Configurations";
 
     // 구성마다 다른 부분의 최상위 디렉터리다(라이브러리, 리플렉션 descriptor·identity 명세 사본, Editor 변형의 빌드 출력·메타데이터 —
-    // Docs/Design/RocksStrata 30.4절 1). Editor 변형의 공개 헤더(Editor/Headers)는 한 벌이다.
+    // Docs/Design/RocksStrata 30.4절 1, Server 변형 전부 — Docs/Design/BuildTargets 3.7절). Editor 변형의 공개 헤더(Editor/Headers)는 한 벌이고,
+    // Server 변형의 공개 헤더는 Game 변형의 것(Headers/)이다.
     private static readonly string[] PerConfigurationRoots =
     [
         "Libraries", "Metadata", InstalledSdk.SparksDirectory, .. InstalledSdk.EditorOutputDirectories.Select(directory => $"{InstalledSdk.EditorDirectory}/{directory}"),
-        $"{InstalledSdk.EditorDirectory}/Metadata", $"{InstalledSdk.EditorDirectory}/{InstalledSdk.SparksDirectory}"
+        $"{InstalledSdk.EditorDirectory}/Metadata", $"{InstalledSdk.EditorDirectory}/{InstalledSdk.SparksDirectory}", InstalledSdk.ServerDirectory
     ];
 
     private readonly string stage;
-    // 한 벌 파일 → (내용 해시, 처음 더한 구성)이다.
-    private readonly Dictionary<string, (string Hash, NativeConfiguration Configuration)> shared = new(StringComparer.Ordinal);
-    private readonly SortedDictionary<NativeConfiguration, HashSet<string>> sharedByConfiguration = [];
-    // Editor 변형이 낸 한 벌 파일(Editor/Headers·Engine/)이다. Editor 변형을 실은 구성끼리만 비교한다.
-    private readonly SortedDictionary<NativeConfiguration, HashSet<string>> editorSharedByConfiguration = [];
+    // 한 벌 파일 → (내용 해시, 처음 더한 빌드의 이름)이다.
+    private readonly Dictionary<string, (string Hash, string Build)> shared = new(StringComparer.Ordinal);
+    // 변형마다 그 변형을 실은 구성이 낸 한 벌 파일이다. 같은 변형의 구성끼리만 비교한다(Release에는 Editor 변형이 없다).
+    private readonly SortedDictionary<SdkVariant, SortedDictionary<NativeConfiguration, HashSet<string>>> sharedByVariant = [];
     private readonly SortedDictionary<NativeConfiguration, SdkConfiguration> configurations = [];
     private NativeToolchain? toolchain;
     private EngineVersion? engineVersion;
@@ -140,7 +140,7 @@ internal sealed class SdkAssembly : IDisposable
         {
             SdkModule[] staged = InstalledSdk.StageConfiguration(root, configurationStage, modules, metadata, build);
             string[] files = Merge(configuration, configurationStage);
-            configurations[configuration] = new SdkConfiguration([.. staged.Select(module => InConfiguration(configuration, module))], files, null);
+            configurations[configuration] = new SdkConfiguration([.. staged.Select(module => InConfiguration(configuration, module))], files, null, null);
         }
         finally
         {
@@ -171,30 +171,10 @@ internal sealed class SdkAssembly : IDisposable
         EngineVersion configurationEngine, SourceSnapshot configurationSource, string target, string output, IReadOnlyList<string> companionBinaries,
         IReadOnlyList<NativeModuleInput> modules, IReadOnlyList<MetadataModule> metadata, NativeBuildResult build, CancellationToken cancellationToken)
     {
-        if (!configurations.TryGetValue(configuration, out SdkConfiguration? game))
-        {
-            throw new InvalidOperationException($"The {configuration} Editor variant needs the Game variant of that configuration first.");
-        }
-
+        SdkConfiguration game = RequireGameVariant(SdkVariant.Editor, configuration, configurationToolchain, configurationEngine, configurationSource);
         if (game.Editor is not null)
         {
             throw new InvalidOperationException($"The SDK already has the {configuration} Editor variant.");
-        }
-
-        if (source != configurationSource)
-        {
-            throw new InvalidOperationException($"The engine sources or rules changed between the {firstConfiguration} SDK build and the " +
-                $"{configuration} Editor variant build; export the SDK again from an unchanged working copy.");
-        }
-
-        if (toolchain!.Platform != configurationToolchain.Platform || toolchain.AbiIdentity != configurationToolchain.AbiIdentity)
-        {
-            throw new InvalidOperationException($"The {configuration} Editor variant was built with another toolchain than the Game variant.");
-        }
-
-        if (engineVersion != configurationEngine)
-        {
-            throw new InvalidOperationException($"The {configuration} Editor variant has engine {configurationEngine}, the Game variant {engineVersion}.");
         }
 
         string configurationStage = stage + "-" + configuration.ToString().ToLowerInvariant() + "-editor";
@@ -203,7 +183,7 @@ internal sealed class SdkAssembly : IDisposable
         {
             SdkEditorVariant staged = InstalledSdk.StageEditorVariant(root, configurationStage, target, output, companionBinaries, modules, metadata, build,
                 configurationToolchain.Platform, configuration);
-            string[] files = Merge(configuration, configurationStage, editorVariant: true);
+            string[] files = Merge(configuration, configurationStage, SdkVariant.Editor);
             configurations[configuration] = game with
             {
                 Files = [.. game.Files, .. files],
@@ -228,11 +208,75 @@ internal sealed class SdkAssembly : IDisposable
     }
 
     /// <summary>
+    /// 빌드한 Server 타깃(Monolithic, 클라이언트 코드 없음)을 그 구성의 Server 변형으로 더한다(Docs/Design/BuildTargets 3.7절 BS7b). 그 구성의 Game
+    /// 변형이 먼저 있어야 하고, 도구 모음·엔진 버전·엔진 입력 snapshot이 같아야 한다. 공개 헤더가 Game 변형과 다르면 예외다.
+    /// </summary>
+    public void AddServerVariant(string root, NativeConfiguration configuration, NativeToolchain configurationToolchain, EngineVersion configurationEngine,
+        SourceSnapshot configurationSource, string target, IReadOnlyList<NativeModuleInput> modules, IReadOnlyList<MetadataModule> metadata,
+        NativeBuildResult build)
+    {
+        SdkConfiguration game = RequireGameVariant(SdkVariant.Server, configuration, configurationToolchain, configurationEngine, configurationSource);
+        if (game.Server is not null)
+        {
+            throw new InvalidOperationException($"The SDK already has the {configuration} Server variant.");
+        }
+
+        string configurationStage = stage + "-" + configuration.ToString().ToLowerInvariant() + "-server";
+        Directory.CreateDirectory(configurationStage);
+        try
+        {
+            SdkServerVariant staged = InstalledSdk.StageServerVariant(root, configurationStage, target, modules, metadata, build);
+            string[] files = Merge(configuration, configurationStage, SdkVariant.Server);
+            configurations[configuration] = game with
+            {
+                Files = [.. game.Files, .. files],
+                Server = staged with { Modules = [.. staged.Modules.Select(module => InConfiguration(configuration, module))] }
+            };
+        }
+        finally
+        {
+            if (Directory.Exists(configurationStage))
+            {
+                Directory.Delete(configurationStage, recursive: true);
+            }
+        }
+    }
+
+    // 변형을 더할 구성의 Game 변형을 돌려준다. 없거나 변형 빌드의 엔진 입력·도구 모음·엔진 버전이 Game 변형과 다르면 예외다.
+    private SdkConfiguration RequireGameVariant(SdkVariant variant, NativeConfiguration configuration, NativeToolchain configurationToolchain,
+        EngineVersion configurationEngine, SourceSnapshot configurationSource)
+    {
+        if (!configurations.TryGetValue(configuration, out SdkConfiguration? game))
+        {
+            throw new InvalidOperationException($"The {configuration} {variant} variant needs the Game variant of that configuration first.");
+        }
+
+        if (source != configurationSource)
+        {
+            throw new InvalidOperationException($"The engine sources or rules changed between the {firstConfiguration} SDK build and the " +
+                $"{configuration} {variant} variant build; export the SDK again from an unchanged working copy.");
+        }
+
+        if (toolchain!.Platform != configurationToolchain.Platform || toolchain.AbiIdentity != configurationToolchain.AbiIdentity)
+        {
+            throw new InvalidOperationException($"The {configuration} {variant} variant was built with another toolchain than the Game variant.");
+        }
+
+        if (engineVersion != configurationEngine)
+        {
+            throw new InvalidOperationException($"The {configuration} {variant} variant has engine {configurationEngine}, the Game variant {engineVersion}.");
+        }
+
+        return game;
+    }
+
+    /// <summary>
     /// 구성 stage의 파일을 SDK stage로 옮긴다. 구성마다 다른 파일은 <c>Configurations/&lt;구성&gt;/</c> 아래로 가고(돌려주는 목록), 한 벌 파일은 처음 본
     /// 구성의 것을 두고 다음 구성은 내용 해시가 같아야 한다.
     /// </summary>
-    internal string[] Merge(NativeConfiguration configuration, string configurationStage, bool editorVariant = false)
+    internal string[] Merge(NativeConfiguration configuration, string configurationStage, SdkVariant variant = SdkVariant.Game)
     {
+        string build = variant == SdkVariant.Game ? configuration.ToString() : $"{configuration} {variant}";
         foreach (string directory in Directory.GetDirectories(configurationStage, "*", SearchOption.AllDirectories))
         {
             Directory.CreateDirectory(Path.Combine(stage, Target(configuration, Relative(configurationStage, directory))));
@@ -257,27 +301,34 @@ internal sealed class SdkAssembly : IDisposable
             {
                 if (first.Hash != hash)
                 {
-                    throw new InvalidOperationException($"SDK file {relative} differs between the {first.Configuration} and {configuration} configurations; " +
-                        "configuration-independent files (headers, tools, licenses, scripts) must be identical in every configuration.");
+                    throw new InvalidOperationException($"SDK file {relative} differs between the {first.Build} and {build} builds; " +
+                        "configuration-independent files (headers, tools, licenses, scripts) must be identical in every configuration and variant.");
                 }
 
                 continue;
             }
 
-            shared[relative] = (hash, configuration);
+            shared[relative] = (hash, build);
             File.Move(file, Path.Combine(stage, relative));
         }
 
-        // 한 벌 파일 집합은 변형마다 따로 비교한다(Editor 변형은 Release 구성에 없다).
-        (editorVariant ? editorSharedByConfiguration : sharedByConfiguration)[configuration] = sharedFiles;
+        if (!sharedByVariant.TryGetValue(variant, out SortedDictionary<NativeConfiguration, HashSet<string>>? byConfiguration))
+        {
+            byConfiguration = [];
+            sharedByVariant[variant] = byConfiguration;
+        }
+
+        byConfiguration[configuration] = sharedFiles;
         return [.. own];
     }
 
     /// <summary>모든 구성이 같은 한 벌 파일 집합을 냈는지 본다(한 구성에만 있는 한 벌 파일은 오류다).</summary>
     internal void RequireSameSharedFiles()
     {
-        RequireSameSharedFiles(sharedByConfiguration);
-        RequireSameSharedFiles(editorSharedByConfiguration);
+        foreach (SortedDictionary<NativeConfiguration, HashSet<string>> byConfiguration in sharedByVariant.Values)
+        {
+            RequireSameSharedFiles(byConfiguration);
+        }
     }
 
     private static void RequireSameSharedFiles(SortedDictionary<NativeConfiguration, HashSet<string>> byConfiguration)

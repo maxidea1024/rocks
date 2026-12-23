@@ -129,6 +129,8 @@ inline constexpr uint32 IrFaultTryInHook = 2; // Awake·Enable·Start 안의 `tr
 inline constexpr uint32 IrFaultMissingElement = 3;
 // 아직 실행 모델이 없는 형태(가상 async 함수를 `All`·`Race` 인자로 — ContractViolation).
 inline constexpr uint32 IrFaultUnsupported = 4;
+// 이 빌드에서 뺀 자리다(SL 14.7절).
+inline constexpr uint32 IrFaultStripped = 5;
 
 // 단항·이항 산술 종류다(정수 overflow·실수 유한성 검사는 명령의 scalar 해석으로 정한다).
 enum class IrArith : uint8 {

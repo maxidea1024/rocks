@@ -164,7 +164,141 @@ bool LowerProgram(Allocator& allocator, StringView program, StringBuilderBase& d
            fixture.compilation.AppendBytecodeDump(dump, module);
 }
 
+// 서버만 쓰는 글자와 양쪽이 쓰는 글자가 있는 복제 클래스다(14.7절).
+constexpr StringView StripProgram = R"(fn Secret(): string {
+    return "server secret";
+}
+
+class Safe : ScriptableComponent {
+    var Label = "";
+
+    @rpc(Server)
+    fn Unlock(code: int) {
+        Label = Secret();
+        _ = code;
+    }
+
+    @rpc(AllClients)
+    fn Announce() {
+        Label = "client sound";
+    }
+
+    fn Ask() {
+        Label = "shared";
+        Server.Unlock(1);
+    }
+}
+)";
+
+// StripProgram을 strip으로 컴파일한다(진단이 없어야 한다).
+bool CompileStripped(Fixture& fixture, CodeStrip strip, uint32& module) noexcept {
+    if (!fixture.Schema(EngineSchema) || !fixture.compilation.SetCodeStrip(strip)) {
+        return false;
+    }
+
+    module = fixture.Module(fixture.Package("Game"), "Game", "Main.spark", StripProgram);
+    return fixture.Check() && fixture.diagnostics.Count() == 0 &&
+           fixture.compilation.ModuleBytecode(module) != nullptr;
+}
+
+bool SameHash(const uint8 (&left)[BytecodeHashBytes],
+              const uint8 (&right)[BytecodeHashBytes]) noexcept {
+    for (usize at = 0; at < BytecodeHashBytes; ++at) {
+        if (left[at] != right[at]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
+
+// 뺀 본문의 글자는 문자열 표에도 남지 않는다. 함수 표와 interface hash는 빼지 않은 컴파일과 같다
+// (모양은 corpus Codegen/StripServer·StripClient의 golden이 맡는다).
+TEST(SparksCodegen_StripRemovesConstantsAndKeepsTheInterface) {
+    SystemAllocator allocator;
+    {
+        Fixture whole(allocator);
+        uint32 module = NoModule;
+        REQUIRE(CompileStripped(whole, CodeStrip::None, module));
+        CHECK(whole.compilation.Strip() == CodeStrip::None);
+        const BytecodeModule& full = *whole.compilation.ModuleBytecode(module);
+        const struct {
+            CodeStrip strip;
+            bool server;
+            bool client;
+        } cases[] = {{CodeStrip::None, true, true},
+                     {CodeStrip::Server, false, true},
+                     {CodeStrip::Client, true, false}};
+        for (const auto& entry : cases) {
+            Fixture fixture(allocator);
+            uint32 stripped = NoModule;
+            REQUIRE(CompileStripped(fixture, entry.strip, stripped));
+            CHECK(fixture.compilation.Strip() == entry.strip);
+            const BytecodeModule& code = *fixture.compilation.ModuleBytecode(stripped);
+            StringBuilder<8192> dump(allocator);
+            REQUIRE(fixture.compilation.AppendBytecodeDump(dump, stripped));
+            CHECK(dump.View().Contains("server secret") == entry.server);
+            CHECK(dump.View().Contains("client sound") == entry.client);
+            CHECK(dump.View().Contains("\"shared\""));
+            CHECK(code.functions.Size() == full.functions.Size());
+            CHECK(SameHash(code.interfaceHash, full.interfaceHash));
+            // contentHash는 원문의 hash라 같고, 빼기는 함수마다의 bodyHash에 드러난다(reload의
+            // 바뀜 판정이 이것을 본다).
+            CHECK(SameHash(code.contentHash, full.contentHash));
+            uint32 changed = 0;
+            for (usize at = 0; at < code.functions.Size(); ++at) {
+                changed +=
+                    SameHash(code.functions[at].bodyHash, full.functions[at].bodyHash) ? 0 : 1;
+            }
+
+            // Server는 Secret·Unlock, Client는 Announce다.
+            CHECK(changed == (entry.strip == CodeStrip::None     ? 0u
+                              : entry.strip == CodeStrip::Server ? 2u
+                                                                 : 1u));
+        }
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// Check 뒤에는 바꿀 수 없다.
+TEST(SparksCodegen_StripIsSetBeforeCheck) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    uint32 module = NoModule;
+    REQUIRE(CompileStripped(fixture, CodeStrip::Client, module));
+    CHECK(fixture.compilation.SetCodeStrip(CodeStrip::None).Error() == ErrorCode::InvalidArgument);
+    CHECK(fixture.compilation.Strip() == CodeStrip::Client);
+}
+
+// 뺀 컴파일의 모든 할당 실패 자리: 실패로 끝나고 새는 할당이 없다.
+TEST(SparksCodegen_StripAllocationFailure) {
+    SystemAllocator backing;
+    uint64 attempts = 0;
+    for (uint64 failAt = 0; failAt == 0 || failAt <= attempts; ++failAt) {
+        test::NFailAllocator allocator(backing);
+        {
+            if (failAt != 0) {
+                allocator.FailOnAttempt(failAt);
+            }
+
+            Fixture fixture(allocator);
+            uint32 module = NoModule;
+            const bool compiled = CompileStripped(fixture, CodeStrip::Server, module);
+            const uint64 used = allocator.Attempts();
+            allocator.DisableFailure();
+            if (failAt == 0) {
+                REQUIRE(compiled);
+                attempts = used;
+            } else {
+                CHECK(!compiled);
+            }
+        }
+
+        CHECK(backing.Stats().liveAllocations == 0);
+    }
+}
 
 TEST(SparksCodegen_DumpNeedsCodegenWithoutDiagnostics) {
     SystemAllocator allocator;

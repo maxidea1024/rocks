@@ -270,7 +270,7 @@ Rocks 화면(에디터 패널·견본)은 Rocks 이름만 보인다(16장 머리
 | ParticleSystem·Niagara System | Effect | 컴포넌트 카탈로그 EffectComponent |
 | Widget Blueprint(UserInterface) | WidgetAsset | UI 설계 |
 | BlendSpace | AnimationBlend | 이 표에서 정함 |
-| AnimMontage | AnimationSlotClip | 이 표에서 정함 |
+| AnimMontage | AnimationComposition | [애니메이션 컴포지션](../AnimationComposition/02-Terms.ko.md) 2.1절 |
 | GameMode(GameModeBase) | GameDirector | 이 표에서 정함 |
 | HUD | GameHud | UiDemo `GameHud` 견본 |
 

@@ -1,0 +1,23 @@
+class RpcTime : ScriptableComponent {
+}
+
+class Door : ScriptableComponent {
+    var RpcTimes = 0;
+
+    @rpc(Server) fn Ask() {
+        let rpcTime = 1;
+        _ = rpcTime;
+    }
+
+    fn Plain() {
+        let rpcTime = 1;
+        _ = rpcTime;
+    }
+}
+
+struct Data {
+    fn Get(): int {
+        _ = RpcTime;
+        return 0;
+    }
+}

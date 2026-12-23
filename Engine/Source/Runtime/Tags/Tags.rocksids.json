@@ -10,6 +10,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::tags::TagQuery::expressions",
+      "id": "dfba80e2fa9b4086a7113cfc6ec31487",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::tags::TagQuery::tags",
+      "id": "2746190313c24544876e930e76ffc23c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::tags::TagQueryExpression::count",
+      "id": "25591c2a54094709a1aaa8b3577fac5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::tags::TagQueryExpression::type",
+      "id": "e03bfe020e044d44bbc9d570f59b5dbe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::tags::TagSet::tags",
       "id": "80e65e9f6b054e86a268f9843070d056",
       "aliases": [],
@@ -33,6 +61,27 @@
       "kind": "type",
       "name": "rocks::tags::TagMatchType",
       "id": "486aa7de1a724e409b50de880520a34e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::tags::TagQuery",
+      "id": "22204bb4c71043a6bb97cf820fd16b28",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::tags::TagQueryExpression",
+      "id": "70674e0ac2e9403e8ec0ecef425ec467",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::tags::TagQueryExpressionType",
+      "id": "5189da8cbee049c4bc263d3a9e6b2f3c",
       "aliases": [],
       "retired": false
     },

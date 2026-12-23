@@ -16,6 +16,12 @@ class ROCKS_WORLD_API VolumetricCloud : public Actor {
 
 public:
     explicit VolumetricCloud(Allocator& allocator) noexcept : Actor(allocator) {
+        SetDefaultSpatiallyLoaded(false);
+    }
+
+    // 맵 전체에 작용하므로 늘 읽는다(Docs/Design/WorldStreaming 2.3절 표).
+    bool CanBeSpatiallyLoaded() const noexcept override {
+        return false;
     }
 
     // 선언 root VolumetricCloudComponent다(Docs/Design/Prefab 10.7절 — SpawnActor부터 있다.

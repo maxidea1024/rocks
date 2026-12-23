@@ -1,4 +1,5 @@
 #include "SoundGraphPatchInterface.h"
+#include "SoundGraphSharedInputs.h"
 
 #include <AssetCooker/CookProcessor.h>
 #include <AssetDatabase/AssetIndex.h>
@@ -110,6 +111,9 @@ Result<void> AppendNodes(Span<const nodegraph::GraphNode> nodes, const SoundGrap
             if (!name.Value().IsEmpty()) {
                 added = push(name.Value(), type->valueType, output, node.id,
                              output ? SoundValueOutputPinName : SoundInputValuePinName, 0, true);
+                if (added && !output) {
+                    pins[pins.Size() - 1].properties = node.properties.bytes.View();
+                }
             }
 
             break;
@@ -225,6 +229,56 @@ Result<void> Finish(Array<SoundPatchInterfacePin>& pins,
 
 } // namespace patch_interface
 
+namespace {
+
+const nodegraph::GraphNode* FindDocumentNode(const nodegraph::GraphDocument& document,
+                                             Guid id) noexcept {
+    for (const nodegraph::Graph& graph : document.graphs) {
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            if (node.id == id) {
+                return &node;
+            }
+        }
+    }
+
+    return nullptr;
+}
+
+// 평탄화한 사본에서 읽은 이름과 입력 속성을 문서 노드의 같은 것으로 바꾼다. 사본은 모으기가
+// 끝나면 사라진다.
+Result<void> BorrowNamesFromDocument(const nodegraph::GraphDocument& document, Allocator& allocator,
+                                     Array<SoundPatchInterfacePin>& pins) noexcept {
+    for (SoundPatchInterfacePin& pin : pins) {
+        if (!pin.named) {
+            continue;
+        }
+
+        const nodegraph::GraphNode* node = FindDocumentNode(document, pin.node);
+        if (node == nullptr) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto reader = nodegraph::NodePropertyReader::Open(
+            allocator, node->properties.bytes.View(),
+            pin.output ? GeneratedType<SoundGraphOutputProperties>::Schema()
+                       : GeneratedType<SoundGraphInputProperties>::Schema());
+        auto name =
+            reader ? reader.Value().ReadText("name") : Result<StringView>::Failure(reader.Error());
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        pin.name = name.Value();
+        if (!pin.output) {
+            pin.properties = node->properties.bytes.View();
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
 Result<void> CollectSoundGraphPatchInterface(const nodegraph::GraphDocument& document,
                                              const SoundGraphCatalog& catalog, NamePool& names,
                                              Allocator& allocator,
@@ -262,14 +316,26 @@ Result<void> CollectSoundGraphPatchInterface(const nodegraph::GraphDocument& doc
         return problems.TryPushBack(SoundPatchInterfaceProblem{code, problem.node});
     }
 
-    const nodegraph::Graph& graph = flattened.Value() ? flat : *main;
+    // 같은 입력을 여러 곳에 둔 노드는 핀 하나다(3.60a.7절).
+    const nodegraph::Graph& seen = flattened.Value() ? flat : *main;
+    auto merged = MergeSharedInputs(seen, flattened.Value(), catalog, allocator, flat);
+    if (!merged) {
+        return Result<void>::Failure(merged.Error());
+    }
+
+    const nodegraph::Graph& graph = merged.Value() ? flat : *main;
     if (auto appended = patch_interface::AppendNodes(graph.nodes.View(), catalog, names, allocator,
                                                      pins, problems);
         !appended) {
         return appended;
     }
 
-    return patch_interface::Finish(pins, problems);
+    if (auto finished = patch_interface::Finish(pins, problems); !finished) {
+        return finished;
+    }
+
+    return merged.Value() ? BorrowNamesFromDocument(document, allocator, pins)
+                          : Result<void>::Success();
 }
 
 SoundGraphPatchSources::SoundGraphPatchSources(Allocator& allocator) noexcept

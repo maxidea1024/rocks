@@ -11,12 +11,12 @@
 namespace rocks {
 
 // spec으로 output(context.Output이 준 AnimationClip)을 채운다(7.6.2절 5 순서): 모두 검증한 뒤 원본
-// bulk를 넘긴다. 재임포트(context.IsReimport())는 이벤트·동기 마커·이벤트 트랙·재생 설정·기준
-// 클립을 보존하고(replaceSettingsOnReimport면 명세 값 — 보존하면 명세의 그 값은 만들지도 검증하지도
-// 않는다), 커브·변환 커브는 명세 것에 옛 커브 가운데 같은 이름이 없는 것을 더한다(UE Interchange가
-// 기존 커브를 지우지 않는 것과 같다). playback은 비운다. 경고: 스켈레톤에 없는 트랙
-// UnknownBoneTrack(detail = 명세 트랙 번호), 버린 이벤트 속성 EventPropertiesDropped(detail = 합),
-// animated attribute UnsupportedSetting(detail = 수).
+// bulk를 넘긴다. 재임포트(전부터 있던 출력 — context.IsExistingOutput)는 이벤트·동기 마커·이벤트
+// 트랙·재생 설정·기준 클립을 보존하고(replaceSettingsOnReimport면 명세 값 — 보존하면 명세의 그 값은
+// 만들지도 검증하지도 않는다), 커브·변환 커브는 명세 것에 옛 커브 가운데 같은 이름이 없는 것을
+// 더한다(UE Interchange가 기존 커브를 지우지 않는 것과 같다). playback은 비운다. 경고: 스켈레톤에
+// 없는 트랙 UnknownBoneTrack(detail = 명세 트랙 번호), 버린 이벤트 속성
+// EventPropertiesDropped(detail = 합), animated attribute UnsupportedSetting(detail = 수).
 //
 // 오류(진단은 context.Fail): Registry Name pool 없음 InvalidArgument(진단 None), output이
 // AnimationClip이 아님 TypeMismatch, 스켈레톤 id 없음·이름 intern 실패·플랫폼 키(None으로 접히거나

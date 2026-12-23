@@ -30,9 +30,9 @@ namespace rocks::editor {
 // SGraphPinVector·SGraphPinColor·SGraphPinBool·SGraphPinEnum·SGraphPinString). kind마다 부품 하나를
 // 자식으로 쥔다: Float·Integer NumericEntryBox(끌기 없음), Vector2–4 VectorInputBox(성분 이름표),
 // Color ColorPickerButton(실시간 bracket), Bool CheckBox, Enum TextComboBox, Text
-// EditableTextBox(한 줄). 반영은 sink로 보낸다(칸은 Enter·초점 잃음, 성분 칸은 그 성분만,
-// 체크·고르기는 즉시). 거부면 칸을 모델 값으로 되돌리고 사유를 다음 반영까지 보인다(글 칸은 오류
-// 표지, 그 밖은 tooltip).
+// EditableTextBox(한 줄), Asset 호스트 공장의 칸(공장이 없으면 id 글). 반영은 sink로 보낸다(칸은
+// Enter·초점 잃음, 성분 칸은 그 성분만, 체크·고르기는 즉시). 거부면 칸을 모델 값으로 되돌리고
+// 사유를 다음 반영까지 보인다(글 칸은 오류 표지, 그 밖은 tooltip).
 //
 // 다시 채우기(Refresh)는 값만 바꾸고 kind는 바꾸지 않는다 — 초점·팝업·bracket 중(Busy)이면 값을
 // 덮지 않는다. 편집기 안 Esc는 모델 값으로 되돌리고 초점을 캔버스로 돌려준다(GD-V56).
@@ -108,6 +108,11 @@ public:
         return combo_;
     }
 
+    // 호스트 공장이 만든 에셋 칸인지다.
+    bool HasAssetField() const noexcept {
+        return asset_.element.Get() != nullptr;
+    }
+
     ui::EditableTextBox* TextEntry() const noexcept {
         return text_;
     }
@@ -121,6 +126,11 @@ protected:
     void ApplyStyles(const ui::UiHostServices& host) noexcept override;
 
 private:
+    // 에셋 칸의 delegate가 함께 쥔다. Detach가 비우므로 노드가 사라진 뒤의 고르기는 버려진다.
+    struct AssetFieldOwner {
+        GraphPinValueEditor* editor = nullptr;
+    };
+
     Result<void> MakeControl() noexcept;
     Result<void> MakeNumeric() noexcept;
     Result<void> MakeVector() noexcept;
@@ -128,6 +138,10 @@ private:
     Result<void> MakeCheck() noexcept;
     Result<void> MakeCombo() noexcept;
     Result<void> MakeText() noexcept;
+    Result<void> MakeAsset() noexcept;
+    // 켜짐을 맞춘다. 에셋 칸은 늘 켜 두고 칸이 고치기만 막는다(찾아가기는 된다 — UE와 같다).
+    void SyncEnabled() noexcept;
+    Result<void> ShowAssetId() noexcept;
     // 모델 값을 부품에 보인다(콜백은 무시 — filling_).
     Result<void> ShowValue() noexcept;
     // value를 sink로 보낸다(거부면 되돌리고 사유를 보인다).
@@ -157,6 +171,8 @@ private:
     ui::CheckBox* check_ = nullptr;
     ui::TextComboBox* combo_ = nullptr;
     ui::EditableTextBox* text_ = nullptr;
+    GraphAssetField asset_;
+    SharedPtr<AssetFieldOwner> assetOwner_;
     // Enum 항목 이름이다(info.enumEntries 순서 — schema 정적 글자를 빌린다).
     Array<StringView> enumNames_;
     Text reason_;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Meta/Annotations.h>
 #include <World/Lights/LightUnits.h>
 #include <World/Lights/LightComponentBase.h>
@@ -14,7 +15,7 @@ namespace rocks {
 // 데이터만 있다: 렌더 장면 등록(RS1·RS3) 전에는 아무것도 비추지 않는다(24.1절).
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Spot Light", Category = "Lights")
 class ROCKS_WORLD_API SpotLightComponent : public PointLightComponent {
     ROCKS_GENERATED_BODY()
 
@@ -33,6 +34,12 @@ public:
 
     explicit SpotLightComponent(Allocator& allocator) noexcept : PointLightComponent(allocator) {
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 뷰포트 아이콘과 방향 화살표다(Docs/Design/RocksStrata 45.3절).
+    AssetId EditorSprite() const noexcept override;
+    Optional<Color> EditorArrowColor() const noexcept override;
+#endif
 
     // Lumens는 원뿔 입체각으로 나눈다(UE SpotLightComponent.cpp:79).
     float BrightnessFromIntensity(float intensity) const noexcept override;

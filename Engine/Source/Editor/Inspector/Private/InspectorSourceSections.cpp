@@ -2,9 +2,7 @@
 #include "InspectorLog.h"
 #include "InspectorSource.h"
 
-#include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
-#include <EditorBackend/Documents/EditDocument.h>
 #include <Object/RuntimeTypeOps.h>
 
 // 원본의 객체 구획 몫이다(Docs/Design/RocksStrata 29장 ST6d 세부 3 — UE IDetailLayoutBuilder에 다른
@@ -28,144 +26,97 @@ bool IsSectionField(const FieldSchema& field) noexcept {
 
 } // namespace
 
-Result<void> InspectorSource::ResolveSections(const InspectorLayoutBuilder& layout,
+Result<void> InspectorSource::ResolveSections(Span<InspectorLayoutBuilder* const> layouts,
                                               Array<InspectorBuildSection>& sections,
                                               Array<InspectorBuildSectionRow>& rows) noexcept {
-    ObjectRegistry& registry = Registry();
-    const ObjectAccessContext& access = Access();
     Array<SectionRowRange> ranges(allocator_);
-    for (const InspectorLayoutBuilder::Section& recorded : layout.Sections()) {
-        // 객체 거르기는 대상 거르기와 같다(중복·문서 밖·타입을 읽지 못함은 뺀다 — Warning).
-        TargetGroup group{.objects = Array<ObjectHandle>(allocator_), .type = TypeLease{}};
-        HashSet<ObjectHandle> seen(allocator_);
-        bool commonBase = true;
-        uint32 skipped = 0;
-        for (const ObjectHandle object : recorded.objects) {
-            auto added = seen.Add(object);
-            if (!added) {
-                return Result<void>::Failure(added.Error());
+    for (uint32 source = 0; source < layouts.Size(); ++source) {
+        for (const InspectorLayoutBuilder::Section& recorded : layouts[source]->Sections()) {
+            TargetGroup group{.objects = Array<ObjectHandle>(allocator_), .type = TypeLease{}};
+            auto filled = FillGroup(recorded.objects.View(), recorded.category.View(), group);
+            if (!filled) {
+                return Result<void>::Failure(filled.Error());
             }
 
-            if (added.Value() == InsertOutcome::AlreadyPresent) {
+            if (!filled.Value()) {
                 continue;
             }
 
-            if (!document_->Contains(object)) {
-                ++skipped;
+            const TypeSchema& schema = group.type.Schema();
+            const usize field = FindFieldByToolName(schema, recorded.field.View());
+            if (field == TypeLease::NoField || !IsSectionField(schema.fields[field])) {
+                Log::Warning(
+                    LogInspector,
+                    "The Inspector shows no {Category} section: {Type} has no shown struct "
+                    "field {Field}",
+                    recorded.category.View(), group.type.Name(), recorded.field.View());
                 continue;
             }
 
-            auto type = registry.AcquireType(access, object);
-            if (!type) {
-                ++skipped;
+            const StructView fieldStruct = group.type.FieldStruct(field);
+            if (fieldStruct.IsEmpty()) {
+                Log::Warning(
+                    LogInspector,
+                    "The Inspector shows no {Category} section: the struct of {Field} is not "
+                    "available",
+                    recorded.category.View(), recorded.field.View());
                 continue;
             }
 
-            if (auto pushed = group.objects.TryPushBack(object); !pushed) {
-                return pushed;
-            }
-
-            if (!group.type.IsValid()) {
-                if (commonBase) {
-                    group.type = Move(type.Value());
+            const usize start = rows.Size();
+            for (const InspectorLayoutBuilder::SectionRow& row : recorded.rows) {
+                const usize member = FindFieldByToolName(fieldStruct.Schema(), row.member.View());
+                if (member == TypeLease::NoField) {
+                    Log::Warning(
+                        LogInspector,
+                        "The Inspector shows no {Row} row in the {Category} section: {Field} "
+                        "has no member {Member}",
+                        row.name.Source(), recorded.category.View(), recorded.field.View(),
+                        row.member.View());
+                    continue;
                 }
 
+                // 행 이름은 Loc Text이고(표시 — Docs/Design/Localization 6.2절 LZ5a3b1) 원문은 묶음
+                // 찾기·Transaction 제목이 쓴다(정적 저장소라 view가 남는다).
+                if (auto pushed = rows.TryPushBack(
+                        InspectorBuildSectionRow{.member = static_cast<uint32>(member),
+                                                 .name = row.name.Source(),
+                                                 .text = Text(row.name),
+                                                 .keepsRatio = row.keepsRatio});
+                    !pushed) {
+                    return pushed;
+                }
+            }
+
+            if (rows.Size() == start) {
                 continue;
             }
 
-            auto widened = WidenBase(group.type, type.Value());
-            if (!widened) {
-                return Result<void>::Failure(widened.Error());
+            const RuntimeFieldOps* ops = group.type.FieldOps(field);
+            const bool topSetter = ops != nullptr && ops->setter != nullptr;
+            if (auto kept = groups_.TryPushBack(Move(group)); !kept) {
+                return kept;
             }
 
-            commonBase = widened.Value();
-        }
-
-        if (skipped != 0) {
-            Log::Warning(LogInspector,
-                         "The Inspector skipped {Count} objects of the {Category} section that its "
-                         "document does not hold or whose type could not be read",
-                         skipped, recorded.category.View());
-        }
-
-        if (group.objects.IsEmpty() || !group.type.IsValid()) {
-            Log::Warning(LogInspector,
-                         "The Inspector shows no {Category} section ({Field}): no objects with a "
-                         "common type",
-                         recorded.category.View(), recorded.field.View());
-            continue;
-        }
-
-        const TypeSchema& schema = group.type.Schema();
-        const usize field = FindFieldByToolName(schema, recorded.field.View());
-        if (field == TypeLease::NoField || !IsSectionField(schema.fields[field])) {
-            Log::Warning(LogInspector,
-                         "The Inspector shows no {Category} section: {Type} has no shown struct "
-                         "field {Field}",
-                         recorded.category.View(), group.type.Name(), recorded.field.View());
-            continue;
-        }
-
-        const StructView fieldStruct = group.type.FieldStruct(field);
-        if (fieldStruct.IsEmpty()) {
-            Log::Warning(LogInspector,
-                         "The Inspector shows no {Category} section: the struct of {Field} is not "
-                         "available",
-                         recorded.category.View(), recorded.field.View());
-            continue;
-        }
-
-        const usize start = rows.Size();
-        for (const InspectorLayoutBuilder::SectionRow& row : recorded.rows) {
-            const usize member = FindFieldByToolName(fieldStruct.Schema(), row.member.View());
-            if (member == TypeLease::NoField) {
-                Log::Warning(LogInspector,
-                             "The Inspector shows no {Row} row in the {Category} section: {Field} "
-                             "has no member {Member}",
-                             row.name.Source(), recorded.category.View(), recorded.field.View(),
-                             row.member.View());
-                continue;
-            }
-
-            // 행 이름은 Loc Text이고(표시 — Docs/Design/Localization 6.2절 LZ5a3b1) 원문은 묶음
-            // 찾기·Transaction 제목이 쓴다(정적 저장소라 view가 남는다).
-            if (auto pushed =
-                    rows.TryPushBack(InspectorBuildSectionRow{.member = static_cast<uint32>(member),
-                                                              .name = row.name.Source(),
-                                                              .text = Text(row.name),
-                                                              .keepsRatio = row.keepsRatio});
+            // 스키마·struct 보기는 묶음 lease(groups_ 안 — 옮겨도 같은 스키마)가 지킨다.
+            const TypeLease& kept = groups_.Last().type;
+            if (auto pushed = sections.TryPushBack(
+                    InspectorBuildSection{.category = recorded.category.View(),
+                                          .source = source,
+                                          .group = static_cast<uint32>(groups_.Size()),
+                                          .field = &kept.Schema().fields[field],
+                                          .fieldStruct = kept.FieldStruct(field),
+                                          .topSetter = topSetter,
+                                          .rows = {}});
                 !pushed) {
                 return pushed;
             }
-        }
 
-        if (rows.Size() == start) {
-            continue;
-        }
-
-        const RuntimeFieldOps* ops = group.type.FieldOps(field);
-        const bool topSetter = ops != nullptr && ops->setter != nullptr;
-        if (auto kept = groups_.TryPushBack(Move(group)); !kept) {
-            return kept;
-        }
-
-        // 스키마·struct 보기는 묶음 lease(groups_ 안 — 옮겨도 같은 스키마)가 지킨다.
-        const TypeLease& kept = groups_.Last().type;
-        if (auto pushed = sections.TryPushBack(
-                InspectorBuildSection{.category = recorded.category.View(),
-                                      .group = static_cast<uint32>(groups_.Size()),
-                                      .field = &kept.Schema().fields[field],
-                                      .fieldStruct = kept.FieldStruct(field),
-                                      .topSetter = topSetter,
-                                      .rows = {}});
-            !pushed) {
-            return pushed;
-        }
-
-        if (auto pushed =
-                ranges.TryPushBack(SectionRowRange{.start = start, .count = rows.Size() - start});
-            !pushed) {
-            return pushed;
+            if (auto pushed = ranges.TryPushBack(
+                    SectionRowRange{.start = start, .count = rows.Size() - start});
+                !pushed) {
+                return pushed;
+            }
         }
     }
 

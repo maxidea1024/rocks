@@ -10,7 +10,8 @@ class StateTreeExecutionContext;
 class StateTreeTemplate;
 
 // 외부 data 수집기다(UE FOnCollectStateTreeExternalData — Docs/Design/StateTree 6.5·6.6절). 실행
-// 문맥이 Start·Stop·Tick 처음에 문맥마다 한 번 부른다. 컴포넌트가 subsystem·컴포넌트 등을 찾아
+// 문맥이 Start·Stop·Tick 처음과 LinkedAsset 상태가 에셋을 부를 때, 문맥 하나에서 에셋마다 한 번
+// 부른다(tree가 그 에셋이다). 컴포넌트가 subsystem·컴포넌트 등을 찾아
 // view로 넘긴다.
 //
 // 사용 예:

@@ -22,7 +22,7 @@
 //   RequestStop·StopAll·ReleaseVoice·RegisterClip·UnregisterClip·QueryVoice·CollectFinished·
 //   AcquireBus·ReleaseBus·PublishBusParams·PublishBusPlan·AdoptedPlanSerial·CountersSnapshot·
 //   CompletedMixFrame. 제어 슬롯만 쓰고, RT와는 원자값(seqlock·mailbox·epoch·시작/terminal·ACK)과
-//   명령으로만 주고받는다. 할당하지 않는다(표는 생성 때 고정).
+//   명령으로만 주고받는다. 할당하지 않는다(테이블은 생성 때 고정).
 // - 렌더 쪽(RT 스레드 하나): RenderBlock. 블록 하나(Q frame)를 만든다. 할당·대기·로그가 없다.
 //   Counters()·MixFrame()은 RT 스레드나 Inline 렌더 사이에서만 부른다.
 // RenderBlock은 실시간 오디오 FP 환경(platform::RunWithRealtimeAudioFloatingPoint) 안에서 불러야
@@ -70,7 +70,7 @@ public:
         return ChannelCount(config_.layout);
     }
 
-    // 공간화 plugin(3.55.2절)이 있는지와 그 원천 채널 상한·external 표지다(TryCreate 때 읽은 값 —
+    // 공간화 plugin(3.55.2절)이 있는지와 그 소스 채널 상한·external 마커다(TryCreate 때 읽은 값 —
     // 제어 쪽이 plugin voice를 판정한다). plugin이 없으면 0·거짓이다.
     bool HasSpatializer() const noexcept {
         return spatializer_ != nullptr;
@@ -87,13 +87,13 @@ public:
     // --- 제어 쪽 ---
 
     // clip을 등록한다. 채널 1–2, frame 1 이상, rate [MinClipSampleRate, MaxClipSampleRate], loop
-    // 구간이 올바르고 모든 표본이 유한해야 한다(아니면 InvalidArgument). 표가 차면
+    // 구간이 올바르고 모든 표본이 유한해야 한다(아니면 InvalidArgument). 테이블이 차면
     // CapacityExceeded.
     Result<AudioClipId> RegisterClip(const AudioClipDesc& desc) noexcept;
 
     // 스트림 clip을 등록한다(3.40.1절). 채널 1–2(링 채널 수와 같음), frame 1 이상, rate 범위, loop
-    // 구간, startFrame < frameCount(loop면 < loop 끝)가 맞아야 한다(아니면 InvalidArgument). 표가
-    // 차면 CapacityExceeded. voice는 하나만 묶을 수 있다(SPSC 링).
+    // 구간, startFrame < frameCount(loop면 < loop 끝)가 맞아야 한다(아니면 InvalidArgument).
+    // 테이블이 차면 CapacityExceeded. voice는 하나만 묶을 수 있다(SPSC 링).
     Result<AudioClipId> RegisterStreamClip(const AudioStreamClipDesc& desc) noexcept;
 
     // clip을 해제한다. 묶인 voice가 있으면 Busy, 이전 generation이면 StaleHandle. 성공한 뒤에만
@@ -103,8 +103,8 @@ public:
     // 생성기 원본을 clip 칸에 등록한다(3.57.8절 — 소유를 넘겨받는다). 칸의 FIFO(채널 ×
     // GeneratorFifoFrames)는 allocator로 잡는다. voice는 하나만 묶고(startFrame 0, loop 거짓 —
     // 끝은 생성기 EndFrame), 같은 생성기를 다시 재생하면 Play 적용 블록에 Reset한다. 오류:
-    // null·채널이 1·2·4·6·8이 아님·rate가 clip 범위 밖 InvalidArgument, 표가 참 CapacityExceeded,
-    // 할당 실패 OutOfMemory(생성기는 놓인다).
+    // null·채널이 1·2·4·6·8이 아님·rate가 clip 범위 밖 InvalidArgument, 테이블이 참
+    // CapacityExceeded, 할당 실패 OutOfMemory(생성기는 놓인다).
     Result<AudioClipId> RegisterGenerator(UniquePtr<AudioGenerator> generator,
                                           Allocator& allocator) noexcept;
 
@@ -112,6 +112,10 @@ public:
     // terminal이 되고 ReleaseVoice한 뒤), 이전 generation이면 StaleHandle, 생성기 칸이 아니면
     // InvalidArgument다. UnregisterClip은 생성기 칸에 InvalidArgument다.
     Result<UniquePtr<AudioGenerator>> UnregisterGenerator(AudioClipId clip) noexcept;
+
+    // 생성기 칸을 모두 해제하고 생성기를 부순다(묶인 voice가 있어도 — 3.60.4a절 종료). 렌더가 멈춘
+    // 뒤(장치를 닫은 뒤)에만 부르고, 그 뒤에는 이 믹서로 렌더하지 않는다.
+    void ReleaseGenerators() noexcept;
 
     // 빈 voice 슬롯을 Reserved로 잡는다. 없으면 CapacityExceeded.
     Result<AudioVoiceHandle> AcquireVoice() noexcept;
@@ -234,7 +238,7 @@ public:
     Result<void> ReleaseSignalBus(AudioSignalBusHandle bus) noexcept;
     // 신호 버스를 원본으로 읽는 clip을 등록한다(채널 1·2, frameCount 0 = 무한). PreparePlay는
     // startFrame 0, loop = (frameCount == 0)이어야 한다. 잡지 않은 버스는 StaleHandle, 채널 밖은
-    // InvalidArgument, 표가 차면 CapacityExceeded. pitch는 쓰지 않는다(UE와 같다).
+    // InvalidArgument, 테이블이 차면 CapacityExceeded. pitch는 쓰지 않는다(UE와 같다).
     Result<AudioClipId> RegisterSignalClip(const AudioSignalClipDesc& desc) noexcept;
     // envelope follower 칸을 잡는다(버스 블록 끝마다 표본별 peak follower — 값은
     // SignalFollowerValue). 잡지 않은 버스는 StaleHandle, 범위 밖 설정은 InvalidArgument, 칸이
@@ -415,7 +419,7 @@ private:
         OnePoleHighPass highPass;
     };
 
-    // 신호 버스(3.54.3절): 제어 표, 제어 → RT 원자 칸(generation·채널), RT 상태(이번 블록 버퍼
+    // 신호 버스(3.54.3절): 제어 테이블, 제어 → RT 원자 칸(generation·채널), RT 상태(이번 블록 버퍼
     // 색인).
     struct ControlSignalBus {
         uint32 generation = 1;
@@ -446,7 +450,7 @@ private:
         bool lowPassEnabled = false;
         bool highPassEnabled = false;
         uint32 busChannels = 0;
-        // map을 만든 원천 채널 수다(plugin voice의 PostAttenuation은 plugin stereo — 3.55.2절).
+        // map을 만든 소스 채널 수다(plugin voice의 PostAttenuation은 plugin stereo — 3.55.2절).
         uint32 mapSourceChannels = 0;
         OnePoleLowPass lowPass;
         OnePoleHighPass highPass;
@@ -473,7 +477,7 @@ private:
         uint32 bus = 0;
     };
 
-    // 신호 버스 patch 칸(3.57.44절 f7d): 제어 표와 제어 → RT 칸(필드를 먼저 쓰고 generation을
+    // 신호 버스 patch 칸(3.57.44절 f7d): 제어 테이블과 제어 → RT 칸(필드를 먼저 쓰고 generation을
     // release로 게시한다 — 놓은 칸은 두 블록 뒤 다시 쓴다).
     struct ControlPatch {
         uint32 generation = 1;
@@ -548,7 +552,7 @@ private:
         // 아닌 칸 — 0인 칸은 건너뛴다, 3.50.4절)다.
         GainRamp channelGains[MaxClipChannels][MaxOutputChannels];
         uint8 activeOutputs[MaxClipChannels] = {};
-        // 앰비소닉 버스 인코드 이득 [원본 채널][FOA 채널]이다(3.55.3절 — 점 원천은 방향 인코드,
+        // 앰비소닉 버스 인코드 이득 [원본 채널][FOA 채널]이다(3.55.3절 — 점 소스는 방향 인코드,
         // Soundfield는 장 회전 행렬).
         GainRamp encodeGains[MaxClipChannels][FoaChannelCount];
         // plugin voice(3.55.2절)와 그 공간 파라미터, 공간 seqlock에서 마지막으로 본
@@ -601,7 +605,7 @@ private:
         uint64 releaseMixFrame = UnsetMixFrame;
         uint64 terminal = 0;
         // 읽지 않은 누적 frame seqlock(3.44.5절 — RT가 쓰고 제어가 읽는다): version(홀수 = 쓰는
-        // 중)과 generation·Paused 표지·누적·기준 frame.
+        // 중)과 generation·Paused 마커·누적·기준 frame.
         uint32 unreadVersion = 0;
         uint32 unreadGeneration = 0;
         uint32 unreadPaused = 0;
@@ -789,7 +793,7 @@ private:
     void SignalStreamRefill() noexcept;
     void FinishMaster(Span<float> interleavedOut) noexcept;
     void PublishBlockEnd() noexcept;
-    // 버스 표·plan 버퍼·scratch를 만든다(TryCreate에서만).
+    // 버스 테이블·plan 버퍼·scratch를 만든다(TryCreate에서만).
     Result<void> CreateBuses(Allocator& allocator) noexcept;
 
     // 라우팅·버스(AudioMixerBuses.cpp).
@@ -884,7 +888,7 @@ private:
     Array<PlanarBuffer> generatorFifos_;
     Array<ControlBus> controlBuses_;
     Array<ControlEffect> controlEffects_;
-    // plan 게시용 scratch(칸 → links 색인, 깊이, 위상 정렬 진입 수·처리 표지, 효과 사용 표지, key
+    // plan 게시용 scratch(칸 → links 색인, 깊이, 위상 정렬 진입 수·처리 마커, 효과 사용 마커, key
     // 버퍼 배정)다.
     Array<uint32> planLinkOf_;
     Array<uint32> planOrder_;
@@ -976,7 +980,7 @@ private:
     PlanarBuffer sendScratch_;
     PlanarBuffer dryScratch_;
     PlanarBuffer masterGainCurve_;
-    // 공간화·앰비소닉(3.55절): plugin(빌림)과 그 표지, plugin 출력·FOA 인코드 scratch, 회전 없는
+    // 공간화·앰비소닉(3.55절): plugin(빌림)과 그 마커, plugin 출력·FOA 인코드 scratch, 회전 없는
     // decode·plugin stereo 인코드·plugin stereo → 출력 2D 맵.
     AudioSpatializer* spatializer_ = nullptr;
     uint32 spatializerMaxChannels_ = 0;

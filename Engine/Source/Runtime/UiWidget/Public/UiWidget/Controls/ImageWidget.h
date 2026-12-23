@@ -10,7 +10,9 @@
 namespace rocks::ui {
 
 // 브러시 이미지의 크기와 색조를 설정한다. 그릴 것은 텍스처·머티리얼 에셋(resource — UE
-// Brush.ResourceObject)이거나 런타임에 SetBrush로 잇는 GPU 자원이다.
+// Brush.ResourceObject)이거나 런타임에 SetBrush로 잇는 GPU 자원이다. 둘 다 없으면 imageSize 크기의
+// tint 단색을 그린다(UE UImage 기본 brush와 같다 — 색 칸으로 쓸 수 있다). 에셋을 읽는 중이거나
+// 읽지 못했으면 아무것도 그리지 않는다.
 ROCKS_CLASS()
 class ROCKS_UIWIDGET_API ImageWidget final : public Widget {
     ROCKS_GENERATED_BODY()
@@ -80,7 +82,7 @@ private:
     LinearColor tint_{1, 1, 1, 1};
     ROCKS_PROPERTY(Name = "resource", Edit, Category = "Appearance", DisplayName = "Image")
     SoftObjectRef<Object> resource_;
-    ROCKS_NATIVE() Brush brush_ {.mode = BrushMode::None };
+    ROCKS_NATIVE() Brush brush_ {};
     // dynamicAsset_ 키의 lease다(인스턴스가 칸 텍스처를 쓰는 동안 쥔다). materialBrush_ 앞에 둔다 —
     // 소멸 때 인스턴스가 lease보다 먼저 놓인다.
     ROCKS_NATIVE() UiAssetLease dynamicLease_;

@@ -155,6 +155,23 @@ TEST(LevelViewportFocus_SelectionBoxMergesPrimitivesAndRoots) {
     CHECK(NearlyEqual(merged.Value().Value().min, Vec3d(0.0, -20.0, -30.0)));
     CHECK(NearlyEqual(merged.Value().Value().max, Vec3d(110.0, 20.0, 500.0)));
 
+    // 컴포넌트를 골랐으면 그 컴포넌트만 본다(47장 47.4절): 프리미티브는 상자, SceneComponent는
+    // 위치.
+    auto pointRoot =
+        world.With<Actor>(point, [](Actor& value) noexcept { return value.RootComponent(); });
+    REQUIRE(pointRoot);
+    const ObjectHandle pickedPoint[] = {point, pointRoot.Value()};
+    auto pointBox = LevelSelectionFocusBox(world, pickedPoint, fixture.allocator);
+    REQUIRE(pointBox);
+    REQUIRE(pointBox.Value().HasValue());
+    CHECK(NearlyEqual(pointBox.Value().Value().Center(), Vec3d(0.0, 0.0, 500.0)));
+    CHECK(NearlyEqual(pointBox.Value().Value().HalfExtents(), Vec3d(0.0, 0.0, 0.0)));
+    const ObjectHandle pickedBox[] = {box, boxRoot.Value()};
+    auto primitiveBox = LevelSelectionFocusBox(world, pickedBox, fixture.allocator);
+    REQUIRE(primitiveBox);
+    REQUIRE(primitiveBox.Value().HasValue());
+    CHECK(NearlyEqual(primitiveBox.Value().Value().HalfExtents(), Vec3d(10.0, 20.0, 30.0)));
+
     // 루트 없는 Actor만, 빈 선택: 맞출 것이 없다.
     const ObjectHandle onlyRootless[] = {rootless.Value()};
     auto nothing = LevelSelectionFocusBox(world, onlyRootless, fixture.allocator);

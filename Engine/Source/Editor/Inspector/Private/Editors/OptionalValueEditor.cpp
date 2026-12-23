@@ -8,7 +8,6 @@
 #include <UiFramework/Controls/SelectionCause.h>
 #include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Layout/Frame.h>
-#include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -137,12 +136,12 @@ Result<InspectorValueCell> MakeStatesCombo(const InspectorValueArgs& args) noexc
         .element = combo.Value(), .sync = InspectorValueSync::CreateLambda(sync)});
 }
 
-// 안쪽 칸(없으면 null) 뒤에 지우기 단추를 둔 줄이다. 다시 보이기는 안쪽 칸 위임을 부른다.
-Result<InspectorValueCell> MakeSetRow(const InspectorValueArgs& args,
-                                      InspectorValueFactory inner) noexcept {
+// 안쪽 칸(없으면 null — platforms면 플랫폼별 값의 머리 칸) 뒤에 지우기 단추를 둔 줄이다.
+Result<InspectorValueCell> MakeSetRow(const InspectorValueArgs& args, InspectorValueFactory inner,
+                                      bool platforms) noexcept {
     InspectorValueCell inside;
     if (inner != nullptr) {
-        auto made = inner(args);
+        auto made = platforms ? MakePlatformHeaderValue(args, inner) : inner(args);
         if (!made) {
             return Result<InspectorValueCell>::Failure(made.Error());
         }
@@ -151,67 +150,23 @@ Result<InspectorValueCell> MakeSetRow(const InspectorValueArgs& args,
     }
 
     auto clear = MakeClearButton(args);
-    auto row = SharedPtr<ui::HorizontalStack>::TryMake(args.allocator, args.allocator);
-    if (!clear || !row) {
-        return Result<InspectorValueCell>::Failure(!clear ? clear.Error() : row.Error());
+    if (!clear) {
+        return Result<InspectorValueCell>::Failure(clear.Error());
     }
 
-    if (inside.element) {
-        if (auto added = row.Value()->TryAddChild(inside.element); !added) {
-            return Result<InspectorValueCell>::Failure(added.Error());
-        }
-
-        if (auto filled = row.Value()->SetSlotLayout(
-                *inside.element, ui::StackSlot{.rule = ui::StackSizeRule::Fill});
-            !filled) {
-            return Result<InspectorValueCell>::Failure(filled.Error());
-        }
-    }
-
-    if (auto added = row.Value()->TryAddChild(clear.Value()); !added) {
-        return Result<InspectorValueCell>::Failure(added.Error());
-    }
-
-    if (inside.element) {
-        if (auto spaced = row.Value()->SetSlotBefore(*clear.Value(), InspectorValueButtonGap);
-            !spaced) {
-            return Result<InspectorValueCell>::Failure(spaced.Error());
-        }
-    }
-
-    if (!inside.sync.IsBound()) {
-        return Result<InspectorValueCell>::Success(InspectorValueCell{.element = row.Value()});
-    }
-
-    // 줄의 첫 자식이 안쪽 칸이다(지어진 뒤 바뀌지 않는다).
-    auto innerSync = SharedPtr<InspectorValueSync>::TryMake(args.allocator, Move(inside.sync));
-    if (!innerSync) {
-        return Result<InspectorValueCell>::Failure(innerSync.Error());
-    }
-
-    const SharedPtr<InspectorValueSync> shared = innerSync.Value();
-    const auto sync = [shared](ui::Element& element, const InspectorValueArgs& next) noexcept {
-        auto* shown = ui::ElementCast<ui::HorizontalStack>(&element);
-        if (shown == nullptr || shown->ChildCount() == 0) {
-            return Result<void>::Failure(ErrorCode::TypeMismatch);
-        }
-
-        return shared->Execute(*shown->ChildAt(0), next);
-    };
-    return Result<InspectorValueCell>::Success(
-        InspectorValueCell{.element = row.Value(), .sync = InspectorValueSync::CreateLambda(sync)});
+    return MakeButtonRow(args, Move(inside), clear.Value(), ui::StackAlignment::Fill, nullptr);
 }
 
 } // namespace
 
 Result<InspectorValueCell> MakeOptionalValue(const InspectorValueArgs& args,
                                              const InspectorShape& shape,
-                                             InspectorValueFactory inner) noexcept {
+                                             InspectorValueFactory inner, bool platforms) noexcept {
     switch (shape.state) {
     case InspectorShapeState::Same:
         // set이면 안쪽 칸(단일 값·struct 사용자 정의 공장 — 일반 값 struct는 공장이 없어 단추만)
         // 뒤에 지우기 단추, unset이면 "Set to Value" 단추다.
-        return shape.set ? MakeSetRow(args, inner) : MakeSetButton(args);
+        return shape.set ? MakeSetRow(args, inner, platforms) : MakeSetButton(args);
     case InspectorShapeState::Different:
         return MakeStatesCombo(args);
     case InspectorShapeState::Unreadable:

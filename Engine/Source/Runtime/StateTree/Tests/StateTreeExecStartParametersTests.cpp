@@ -1,9 +1,7 @@
 #include "StateTreeExecTestSupport.h"
+#include "StateTreeTagTestSupport.h"
 
-#include <Core/Text/StringBuilder.h>
 #include <StateTree/Execution/StateTreeStartParameters.h>
-#include <Tags/TagDictionary.h>
-#include <Tags/TagDictionaryBuilder.h>
 
 // StateTree 실행 시험이다(Docs/Design/StateTree 5.7절, SR1c): 시작 인자 — 태그로 시작 상태 찾기
 // (너비 우선·frame 뿌리·Includes 사전), 못 찾음·사전 없음 실패, 실패 뒤 실행 상태, 들어가기 전환
@@ -20,6 +18,7 @@ using state_tree_exec_test::ExecScene;
 using state_tree_exec_test::StateNamed;
 using state_tree_fixture::ProbeTask;
 using state_tree_fixture::TestCall;
+using state_tree_tag_test::TestDictionary;
 using Match = StateTreeStateTagMatch;
 using Status = StateTreeRunStatus;
 using Trigger = StateTreeTransitionTrigger;
@@ -111,28 +110,6 @@ bool StartsAt(ExecScene& exec, const StateTreeStartParameters& parameters, Statu
 
     return matched && allocator.live == 0;
 }
-
-// 이름 사전이다(Game·Game.Mode·Game.Mode.Fight).
-struct TestDictionary {
-    TestDictionary() noexcept : dictionary(allocator) {
-        tags::TagDictionaryBuilder builder(allocator);
-        StringBuilder<256> report(allocator);
-        built = builder
-                    .TryAddText(R"({ tags: [ { name: "Game" }, { name: "Game.Mode" },
-                                    { name: "Game.Mode.Fight" } ] })",
-                                "Test.json5")
-                    .IsOk() &&
-                builder.TryBuild(dictionary, report).IsOk();
-    }
-
-    Guid Id(StringView name) const noexcept {
-        return dictionary.IdOf(dictionary.Find(name));
-    }
-
-    SystemAllocator allocator;
-    tags::TagDictionary dictionary;
-    bool built = false;
-};
 
 } // namespace
 

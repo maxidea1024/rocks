@@ -1,4 +1,5 @@
 using Rocks.Build;
+using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
 // Direct3D 11 graphics backend (Windows, feature level 11_0 or later). Device creation returns Unsupported on
@@ -6,6 +7,9 @@ using Rocks.Build.Rules;
 public sealed class D3D11Graphics : EngineModuleRules
 {
     protected override string ModuleName => "D3D11Graphics";
+
+    // Dedicated servers create no graphics device (Docs/Design/BuildTargets section 3.7).
+    protected override ModuleType ModuleType => ModuleType.ClientOnly;
 
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
@@ -22,6 +26,7 @@ public sealed class D3D11Graphics : EngineModuleRules
         return new()
         {
             Name = ModuleName,
+            Type = ModuleType,
             ModuleDirectory = ModuleDirectory,
             Unity = UnityFor(context),
             UnityExclude = UnityExclude(context),

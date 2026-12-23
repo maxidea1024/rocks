@@ -215,6 +215,19 @@ Result<SoundSourceRef> SoundSourceRef::TryCreate(Allocator& allocator,
         return Created::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 자막 값(3.59.2절)이다.
+    if (playable.subtitles) {
+        if (playable.subtitles->entries.Size() > MaxSoundSubtitles) {
+            return Created::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        for (const SubtitleValue& subtitle : playable.subtitles->entries) {
+            if (auto valid = ValidateSubtitleValue(subtitle); !valid) {
+                return Created::Failure(valid.Error());
+            }
+        }
+    }
+
     // 믹서 AudioClipDesc와 같은 규칙: 둘 다 0이면 전체, 아니면 시작 < 끝 ≤ frame 수.
     const bool wholeLoop = playable.loopBegin == 0 && playable.loopEnd == 0;
     if (!wholeLoop &&

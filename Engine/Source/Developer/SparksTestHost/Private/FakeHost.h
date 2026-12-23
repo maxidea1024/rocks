@@ -94,7 +94,7 @@ public:
     void ReleaseHeld(uint64 handle) noexcept override;
     // 로드: 요청은 host 언어 함수 `Soft.Load<T>`(기록 `load a:b -> #n`)·`Assets.LoadAll<T>`(기록
     // `loadall [a:b, …] -> #n`)가 만든 `LoadRequest` 객체이고, 끝은 `.run` `load` 지시가 Complete로
-    // 둔다. `LoadRequest.Progress`는 끝났으면 1, 아니면 0이다.
+    // 둔다. `LoadRequest.Progress`는 끝났으면 1, 아니면 0이다. `Saves`의 요청도 같다.
     LoadState WatchLoad(uint64 request, bool take, VmLoadOutcome& out) noexcept override;
     // 멈추지 않은 유지 자원 수다(SparksRuntime 4절 G1 — CloseSession 뒤 0이어야 한다).
     uint32 HeldLive() const noexcept;
@@ -162,6 +162,9 @@ private:
     // 여러 에셋 로드 요청을 만들고 기록한다(`Assets.LoadAll` — list는 `Array<Soft<T>>`, 할당
     // 실패면 0).
     uint64 StartLoadAll(const VmBuffer* list) noexcept;
+    // `Saves` 함수다(SL 7.6절): `saves <함수>(<인자>) -> <결과>`로 기록한다. 요청은 `.run`의
+    // `load`가 끝낸다. `New`는 가짜 객체를 만든다.
+    VmFaultKind CallSaves(VmHostCall& call, StringView name) noexcept;
     // 요청 객체를 만들고 장부에 넣는다(할당 실패면 outOfMemory_).
     uint64 NewLoadRequest() noexcept;
     // `Loc` 리터럴(결과 Text)을 만든다: 원문의 `{이름}`을 인자 값으로 바꾼 가짜 Text다(plural 같은
@@ -175,6 +178,7 @@ private:
         uint64 value = 0;
         VmBuffer* buffer = nullptr; // 버퍼 결과(참조 하나를 쥔다 — ReleaseAll)
         uint64 error = 0;
+        VmLoadValue kind = VmLoadValue::Object;
         bool taken = false;    // 결과를 꺼낸 기다림이 있었다
         bool released = false; // ReleaseHeld로 관심을 반환했다
     };

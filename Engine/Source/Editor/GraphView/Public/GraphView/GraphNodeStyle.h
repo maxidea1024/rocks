@@ -142,6 +142,7 @@ struct GraphNodeStyle {
     float pinValueMaxWidth = 400.0f;
     float pinValueWrapGap = 2.0f;
     float pinValueEnumWidth = 150.0f;
+    float pinValueAssetWidth = 150.0f;
     Vec2 pinValueSwatchSize{14.0f, 14.0f};
     // 핀 값 글 칸 안쪽 여백이다(왼쪽·위·오른쪽·아래 — 테마 "NormalEditableTextBox"의 (8, 3, 8, 4)는
     // 노드 안에서 넓어 줄인다). 벡터 성분 칸 글자 시작은 테마 VectorInputBox 값(축 색 막대 뒤

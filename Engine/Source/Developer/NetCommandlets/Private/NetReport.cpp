@@ -1,0 +1,452 @@
+#include <Core/Text/Json.h>
+#include <NetBase/NetMemory.h>
+#include <NetCommandlets/NetReportCommandlet.h>
+
+#include "NetReportModel.h"
+
+namespace rocks::net {
+namespace {
+
+constexpr usize SentIndex = static_cast<usize>(NetCaptureDirection::Sent);
+constexpr usize ReceivedIndex = static_cast<usize>(NetCaptureDirection::Received);
+constexpr double PercentScale = 100.0;
+constexpr double ReportNanosecondsToSeconds = 1e-9;
+
+double PercentOf(uint64 part, uint64 whole) noexcept {
+    return whole == 0 ? 0.0 : PercentScale * static_cast<double>(part) / static_cast<double>(whole);
+}
+
+double MeanRtt(const NetReportSecond& second) noexcept {
+    return second.rttCount == 0 ? 0.0 : second.rttSumMs / second.rttCount;
+}
+
+double RelativeSeconds(uint64 timeNs, uint64 originNs) noexcept {
+    return timeNs > originNs ? static_cast<double>(timeNs - originNs) * ReportNanosecondsToSeconds
+                             : 0.0;
+}
+
+const char* DirectionName(NetCaptureDirection direction) noexcept {
+    return direction == NetCaptureDirection::Sent ? "sent" : "received";
+}
+
+// 여러 줄을 이어 쓰고 첫 오류를 기억한다.
+class TextReport {
+public:
+    explicit TextReport(StringBuilderBase& out) noexcept : out_(&out) {
+    }
+
+    template <class... Args>
+    void Line(StringView format, const Args&... args) noexcept {
+        if (error_ != ErrorCode::None) {
+            return;
+        }
+
+        if (auto written = out_->TryAppendFormat(format, args...); !written) {
+            error_ = written.Error();
+        } else if (auto ended = out_->TryAppend("\n"); !ended) {
+            error_ = ended.Error();
+        }
+    }
+
+    Result<void> Finish() const noexcept {
+        return error_ == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error_);
+    }
+
+private:
+    StringBuilderBase* out_;
+    ErrorCode error_ = ErrorCode::None;
+};
+
+// 파일이나 상대가 정한 글이다. 줄과 따옴표를 깨는 문자는 바꾼다.
+void AppendPrintable(StringBuilderBase& out, StringView text) noexcept {
+    if (!text.IsValidUtf8()) {
+        (void)out.TryAppend("(invalid text)");
+        return;
+    }
+
+    // 바꾸는 문자는 모두 ASCII라 그 앞뒤에서 잘라도 UTF-8이 깨지지 않는다.
+    usize begin = 0;
+    for (usize index = 0; index < text.ByteCount(); ++index) {
+        const uint8 value = static_cast<uint8>(text.Data()[index]);
+        const bool isControl = value < 0x20 || value == 0x7F;
+        if (isControl || value == '"') {
+            (void)out.TryAppend(text.SliceBytes(begin, index - begin));
+            (void)out.TryAppendAscii(isControl ? ' ' : '\'');
+            begin = index + 1;
+        }
+    }
+
+    (void)out.TryAppend(text.SliceBytes(begin, text.ByteCount() - begin));
+}
+
+String Printable(StringView text) noexcept {
+    StringBuilder<> safe(NetAllocator());
+    AppendPrintable(safe, text);
+    String result(NetAllocator());
+    (void)result.TryAssign(safe.View());
+    return result;
+}
+
+// 아무 일도 없던 초다. 보고에서 건너뛴다.
+bool IsEmptySecond(const NetReportSecond& second) noexcept {
+    return second.packets[SentIndex] + second.packets[ReceivedIndex] + second.delivered +
+               second.lost + second.rttCount ==
+           0;
+}
+
+void WriteSummaryText(NetReportModel& model, TextReport& report) noexcept {
+    report.Line("protocol {} tick rate {} build {}", model.info.protocolVersion,
+                model.info.tickRate, Printable(model.info.buildId));
+    report.Line("duration {:.3f} s, {} packets, {} malformed", model.Seconds(),
+                model.packets.Size(), model.malformedPackets);
+    report.Line("");
+    report.Line("connections");
+    for (const NetReportConnection& connection : model.connections) {
+        report.Line("  #{} {} close {} sent {} ({} B) received {} ({} B) delivered {} lost {} "
+                    "({:.2f}%)",
+                    connection.info.id, Printable(connection.info.address),
+                    NetCloseReasonName(connection.info.closeReason), connection.packets[SentIndex],
+                    connection.bytes[SentIndex], connection.packets[ReceivedIndex],
+                    connection.bytes[ReceivedIndex], connection.delivered, connection.lost,
+                    PercentOf(connection.lost, connection.lost + connection.delivered));
+    }
+
+    report.Line("");
+    report.Line("frames (sent count, bytes; received count, bytes)");
+    for (usize kind = 1; kind < NetFrameKindCount; ++kind) {
+        if (model.frameCounts[SentIndex][kind] + model.frameCounts[ReceivedIndex][kind] == 0) {
+            continue;
+        }
+
+        report.Line("  {} {} {} {} {}", NetFrameKindName(static_cast<NetFrameKind>(kind)),
+                    model.frameCounts[SentIndex][kind], model.frameBytes[SentIndex][kind],
+                    model.frameCounts[ReceivedIndex][kind], model.frameBytes[ReceivedIndex][kind]);
+    }
+
+    report.Line("");
+    report.Line("datagram sizes (from byte, sent, received)");
+    for (uint32 bucket = 0; bucket < NetReportModel::SizeBucketCount; ++bucket) {
+        if (model.sizeBuckets[SentIndex][bucket] + model.sizeBuckets[ReceivedIndex][bucket] != 0) {
+            report.Line("  {} {} {}", bucket * NetReportModel::SizeBucketBytes,
+                        model.sizeBuckets[SentIndex][bucket],
+                        model.sizeBuckets[ReceivedIndex][bucket]);
+        }
+    }
+
+    report.Line("");
+    report.Line("seconds (second, sent packets, sent B, received packets, received B, loss %, rtt "
+                "ms)");
+    for (usize index = 0; index < model.seconds.Size(); ++index) {
+        const NetReportSecond& second = model.seconds[index];
+        if (IsEmptySecond(second)) {
+            continue;
+        }
+
+        report.Line(
+            "  {} {} {} {} {} {:.2f} {:.2f}", index, second.packets[SentIndex],
+            second.bytes[SentIndex], second.packets[ReceivedIndex], second.bytes[ReceivedIndex],
+            PercentOf(second.lost, uint64{second.lost} + second.delivered), MeanRtt(second));
+    }
+}
+
+void WriteSummaryCsv(const NetReportModel& model, TextReport& report) noexcept {
+    report.Line("second,sent_packets,sent_bytes,received_packets,received_bytes,delivered,lost,"
+                "rtt_ms");
+    for (usize index = 0; index < model.seconds.Size(); ++index) {
+        const NetReportSecond& second = model.seconds[index];
+        if (IsEmptySecond(second)) {
+            continue;
+        }
+
+        report.Line("{},{},{},{},{},{},{},{:.3f}", index, second.packets[SentIndex],
+                    second.bytes[SentIndex], second.packets[ReceivedIndex],
+                    second.bytes[ReceivedIndex], second.delivered, second.lost, MeanRtt(second));
+    }
+}
+
+// JsonWriter는 첫 오류를 기억하므로 Finish만 본다.
+void Field(JsonWriter& json, StringView key, uint64 value) noexcept {
+    (void)json.Key(key);
+    (void)json.UInt64(value);
+}
+
+void Field(JsonWriter& json, StringView key, double value) noexcept {
+    (void)json.Key(key);
+    (void)json.Double(value);
+}
+
+void Field(JsonWriter& json, StringView key, StringView value) noexcept {
+    (void)json.Key(key);
+    (void)json.String(value);
+}
+
+void WriteTraffic(JsonWriter& json, const uint64 (&packets)[2], const uint64 (&bytes)[2]) noexcept {
+    Field(json, "sentPackets", packets[SentIndex]);
+    Field(json, "sentBytes", bytes[SentIndex]);
+    Field(json, "receivedPackets", packets[ReceivedIndex]);
+    Field(json, "receivedBytes", bytes[ReceivedIndex]);
+}
+
+void WriteSummaryJson(const NetReportModel& model, JsonWriter& json) noexcept {
+    (void)json.BeginObject();
+    Field(json, "protocol", uint64{model.info.protocolVersion});
+    Field(json, "tickRate", uint64{model.info.tickRate});
+    Field(json, "build", model.info.buildId);
+    Field(json, "seconds", model.Seconds());
+    Field(json, "malformedPackets", model.malformedPackets);
+    (void)json.Key("connections");
+    (void)json.BeginArray();
+    for (const NetReportConnection& connection : model.connections) {
+        (void)json.BeginObject();
+        Field(json, "id", uint64{connection.info.id});
+        Field(json, "address", connection.info.address);
+        Field(json, "close", StringView(NetCloseReasonName(connection.info.closeReason)));
+        WriteTraffic(json, connection.packets, connection.bytes);
+        Field(json, "delivered", connection.delivered);
+        Field(json, "lost", connection.lost);
+        (void)json.EndObject();
+    }
+
+    (void)json.EndArray();
+    (void)json.Key("frames");
+    (void)json.BeginObject();
+    for (usize kind = 1; kind < NetFrameKindCount; ++kind) {
+        const uint64 counts[2] = {model.frameCounts[SentIndex][kind],
+                                  model.frameCounts[ReceivedIndex][kind]};
+        const uint64 bytes[2] = {model.frameBytes[SentIndex][kind],
+                                 model.frameBytes[ReceivedIndex][kind]};
+        if (counts[SentIndex] + counts[ReceivedIndex] == 0) {
+            continue;
+        }
+
+        (void)json.Key(NetFrameKindName(static_cast<NetFrameKind>(kind)));
+        (void)json.BeginObject();
+        Field(json, "sentCount", counts[SentIndex]);
+        Field(json, "sentBytes", bytes[SentIndex]);
+        Field(json, "receivedCount", counts[ReceivedIndex]);
+        Field(json, "receivedBytes", bytes[ReceivedIndex]);
+        (void)json.EndObject();
+    }
+
+    (void)json.EndObject();
+    (void)json.Key("datagramSizes");
+    (void)json.BeginArray();
+    for (uint32 bucket = 0; bucket < NetReportModel::SizeBucketCount; ++bucket) {
+        (void)json.BeginObject();
+        Field(json, "fromByte", uint64{bucket} * NetReportModel::SizeBucketBytes);
+        Field(json, "sent", model.sizeBuckets[SentIndex][bucket]);
+        Field(json, "received", model.sizeBuckets[ReceivedIndex][bucket]);
+        (void)json.EndObject();
+    }
+
+    (void)json.EndArray();
+    (void)json.Key("timeline");
+    (void)json.BeginArray();
+    for (usize index = 0; index < model.seconds.Size(); ++index) {
+        const NetReportSecond& second = model.seconds[index];
+        if (IsEmptySecond(second)) {
+            continue;
+        }
+
+        (void)json.BeginObject();
+        Field(json, "second", uint64{index});
+        WriteTraffic(json, second.packets, second.bytes);
+        Field(json, "delivered", uint64{second.delivered});
+        Field(json, "lost", uint64{second.lost});
+        Field(json, "rttMs", MeanRtt(second));
+        (void)json.EndObject();
+    }
+
+    (void)json.EndArray();
+    (void)json.EndObject();
+}
+
+// frame 하나의 내용을 한 줄로 덧붙인다.
+void DescribeFrame(StringBuilderBase& out, const NetFrameView& frame) noexcept {
+    switch (frame.kind) {
+    case NetFrameKind::Ack: {
+        (void)out.TryAppendFormat("largest {} late {} delay {} us mask", frame.ack.largest,
+                                  frame.ack.late, frame.ack.delayUs);
+        for (uint32 word = 0; word < frame.ack.maskWords; ++word) {
+            (void)out.TryAppendFormat(" {:016x}", frame.ack.mask[word]);
+        }
+
+        break;
+    }
+    case NetFrameKind::Open:
+        (void)out.TryAppendFormat("receiver index {:08x} protocol {}", frame.receiverIndex,
+                                  frame.protocolVersion);
+        break;
+    case NetFrameKind::Close: {
+        (void)out.TryAppendFormat(
+            "{} '", NetCloseReasonName(static_cast<NetCloseReason>(frame.closeReason)));
+        AppendPrintable(out, StringView(reinterpret_cast<const char*>(frame.closeText.Data()),
+                                        frame.closeText.Size()));
+        (void)out.TryAppend("'");
+        break;
+    }
+    case NetFrameKind::Ping:
+    case NetFrameKind::Pong:
+        (void)out.TryAppendFormat("nonce {:016x}", frame.nonce);
+        break;
+    default:
+        (void)out.TryAppendFormat("{} content bytes", frame.content.Size());
+        break;
+    }
+}
+
+Result<void> WritePacket(const NetReportModel& model, const NetReportOptions& options,
+                         StringBuilderBase& out) noexcept {
+    TextReport report(out);
+    JsonWriter json(out);
+    const bool asJson = options.format == NetReportFormat::Json;
+    if (asJson) {
+        (void)json.BeginArray();
+    } else if (options.format == NetReportFormat::Csv) {
+        report.Line("connection,direction,number,offset,bytes,frame,detail");
+    }
+
+    bool found = false;
+    for (const NetCapturedPacket& packet : model.packets) {
+        if (packet.number != options.packetNumber) {
+            continue;
+        }
+
+        found = true;
+        const char* direction = DirectionName(packet.direction);
+        if (asJson) {
+            (void)json.BeginObject();
+            Field(json, "connection", uint64{packet.connection});
+            Field(json, "direction", StringView(direction));
+            Field(json, "number", packet.number);
+            Field(json, "tick", uint64{packet.tick});
+            Field(json, "second", RelativeSeconds(packet.timeNs, model.StartNs()));
+            Field(json, "datagramBytes", uint64{packet.datagramBytes});
+            (void)json.Key("frames");
+            (void)json.BeginArray();
+        } else if (options.format == NetReportFormat::Text) {
+            report.Line("#{} {} packet {} at {:.3f} s tick {} path {} datagram {} B body {} B",
+                        packet.connection, direction, packet.number,
+                        RelativeSeconds(packet.timeNs, model.StartNs()), packet.tick,
+                        NetPathKindName(packet.path), packet.datagramBytes, packet.body.Size());
+        }
+
+        NetFrameReader frames(packet.body);
+        NetFrameView frame;
+        while (frames.Next(frame)) {
+            StringBuilder<> detail(NetAllocator());
+            DescribeFrame(detail, frame);
+            const char* name = NetFrameKindName(frame.kind);
+            if (asJson) {
+                (void)json.BeginObject();
+                Field(json, "kind", StringView(name));
+                Field(json, "offset", uint64{frame.byteOffset});
+                Field(json, "bytes", uint64{frame.byteCount});
+                Field(json, "detail", detail.View());
+                (void)json.EndObject();
+            } else if (options.format == NetReportFormat::Csv) {
+                // 닫기 문구에 쉼표가 있을 수 있다. 큰따옴표는 AppendPrintable이 바꿨다.
+                report.Line("{},{},{},{},{},{},\"{}\"", packet.connection, direction, packet.number,
+                            frame.byteOffset, frame.byteCount, name, detail.View());
+            } else {
+                report.Line("  @{} {} {} B: {}", frame.byteOffset, name, frame.byteCount,
+                            detail.View());
+            }
+        }
+
+        if (asJson) {
+            (void)json.EndArray();
+            (void)json.Key("malformed");
+            (void)json.Bool(frames.HasFailed());
+            (void)json.EndObject();
+        } else if (frames.HasFailed()) {
+            report.Line("  malformed after {}", NetFrameKindName(frame.kind));
+        }
+    }
+
+    if (!found) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (asJson) {
+        (void)json.EndArray();
+        return json.Finish();
+    }
+
+    return report.Finish();
+}
+
+Result<void> WriteEvents(const NetReportModel& model, NetReportFormat format,
+                         StringBuilderBase& out) noexcept {
+    if (format == NetReportFormat::Json) {
+        JsonWriter json(out);
+        (void)json.BeginArray();
+        for (const NetReportEvent& entry : model.events) {
+            (void)json.BeginObject();
+            Field(json, "connection", uint64{entry.connection});
+            Field(json, "second", RelativeSeconds(entry.event.timeNs, model.StartNs()));
+            Field(json, "tick", uint64{entry.event.tick});
+            Field(json, "event", StringView(NetConnectionEventName(entry.event.kind)));
+            Field(json, "firstValue", uint64{entry.event.first});
+            Field(json, "secondValue", uint64{entry.event.second});
+            (void)json.EndObject();
+        }
+
+        (void)json.EndArray();
+        return json.Finish();
+    }
+
+    TextReport report(out);
+    if (format == NetReportFormat::Csv) {
+        report.Line("connection,second,tick,event,first_value,second_value");
+    }
+
+    for (const NetReportEvent& entry : model.events) {
+        const double seconds = RelativeSeconds(entry.event.timeNs, model.StartNs());
+        const char* name = NetConnectionEventName(entry.event.kind);
+        if (format == NetReportFormat::Csv) {
+            report.Line("{},{:.3f},{},{},{},{}", entry.connection, seconds, entry.event.tick, name,
+                        entry.event.first, entry.event.second);
+        } else {
+            report.Line("#{} {:.3f} s tick {} {} {} {}", entry.connection, seconds,
+                        entry.event.tick, name, entry.event.first, entry.event.second);
+        }
+    }
+
+    return report.Finish();
+}
+
+} // namespace
+
+Result<void> WriteNetReport(Span<const uint8> file, const NetReportOptions& options,
+                            StringBuilderBase& out) noexcept {
+    NetReportModel model(options.connection);
+    if (auto read = model.TryRead(file); !read) {
+        return read;
+    }
+
+    if (options.showPacket) {
+        return WritePacket(model, options, out);
+    }
+
+    if (options.showEvents) {
+        return WriteEvents(model, options.format, out);
+    }
+
+    if (options.format == NetReportFormat::Json) {
+        JsonWriter json(out);
+        WriteSummaryJson(model, json);
+        return json.Finish();
+    }
+
+    TextReport report(out);
+    if (options.format == NetReportFormat::Csv) {
+        WriteSummaryCsv(model, report);
+    } else {
+        WriteSummaryText(model, report);
+    }
+
+    return report.Finish();
+}
+
+} // namespace rocks::net

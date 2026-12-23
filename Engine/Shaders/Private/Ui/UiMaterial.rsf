@@ -8,7 +8,8 @@
 // 영역에는 위치 출력이 없어 정점 위치를 바꾸지 않는다(UE는 Screen Position 출력이 있을 때만 바꾼다).
 //
 // 픽셀 순열 UI_MATERIAL_SHAPE: 0 Default(사각형), 1 RoundedBox(UE ST_RoundedBox — 머티리얼 색을 채움으로
-// 둥근 상자 덮임률을 곱하고 외곽선은 상수 색, UiRoundedBox.rsf와 같은 식).
+// 둥근 상자 덮임률을 곱하고 외곽선은 상수 색, UiRoundedBox.rsf와 같은 식). UI_OUTPUT_GAMMA는 대상
+// 공간이다(UiOutput.rsh — 보관 표면 effect 명령은 감마 대상에서도 0이다, UE NoGamma).
 
 struct UiMaterialConstants {
     float4 screen;
@@ -30,6 +31,7 @@ ROCKS_ROOT_CONSTANTS(UiMaterialConstants, UiMaterial);
 #include "/Engine/Private/Material/MaterialContext.rsh"
 #include "/Engine/Private/Ui/UiMaterialSupply.rsh"
 #include "/Engine/Private/Material/MaterialCommon.rsh"
+#include "/Engine/Private/Ui/UiOutput.rsh"
 
 #ifndef UI_MATERIAL_SHAPE
 #define UI_MATERIAL_SHAPE 0
@@ -216,5 +218,5 @@ float4 UiMaterialPixel(UiMaterialVaryings varyings) : SV_Target0 {
 #if UI_MATERIAL_SHAPE == 1
     color = UiMaterialRoundedBox(color, varyings.shapeUv);
 #endif
-    return color;
+    return UiOutputColor(color);
 }

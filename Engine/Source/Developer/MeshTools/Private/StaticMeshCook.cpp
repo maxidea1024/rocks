@@ -1,7 +1,6 @@
 #include <MeshTools/StaticMeshCook.h>
 
 #include <AssetCooker/CookBulkSource.h>
-#include <AssetNugget/NuggetReflected.h>
 #include <AssetNugget/NuggetScc.h>
 #include <AssetRuntime/OutermostPackage.h>
 #include <Base/NumericLimits.h>
@@ -11,17 +10,16 @@
 #include <Core/Encoding/ByteWriter.h>
 #include <Core/Text/NamePool.h>
 #include <GraphicsTypes/IndexFormat.h>
-#include <Mesh/MeshBuildSettings.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
-#include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsShapeCook.h>
 #include <Platform/Memory.h>
 
 #include "CookPhysicsSettings.h"
+#include "MeshBuildSettingsKey.h"
 #include "MeshCookCommon.h"
 #include "StaticMeshLodInputs.h"
 
@@ -34,7 +32,6 @@ using mesh_cook::InputData;
 using mesh_cook::LodInput;
 using mesh_cook::PendingBulkId;
 using mesh_cook::SelectLodInputs;
-using reflection_text::AssignmentTarget;
 
 // 정적 메시 쿠킹 설정 로그 범주다(문구는 영어).
 constexpr LogCategory LogStaticMeshCook{"StaticMeshCook"};
@@ -47,21 +44,6 @@ struct ConvexInput {
     BulkDataRef indices;
     Transform transform;
 };
-
-// 유효 빌드 설정을 키에 쓴다(리플렉션 값 — 지역 키와 complex 충돌 메시 키가 같이 쓴다).
-Result<void> WriteBuildSettingsKey(const CookContext& context, NuggetKeyWriter& writer,
-                                   const MeshBuildSettings& settings) noexcept {
-    auto lease = context.registry->Types().AcquireValueType(GeneratedType<MeshBuildSettings>::Id(),
-                                                            TypeKind::Struct);
-    if (!lease) {
-        return Result<void>::Failure(lease.Error());
-    }
-
-    MeshBuildSettings keyed = settings;
-    const AssignmentTarget target = AssignmentTarget::Value(
-        *context.registry, context.access, lease.Value(), &keyed, *context.allocator);
-    return WriteReflected(writer, target);
-}
 
 // complex 충돌 메시 쿠킹 입력이다(PhysicsModule 7.1.30절 PH6e5a — UE ComplexCollisionMesh). mesh가
 // null이면 없다(이 메시 충돌 LOD를 쓴다).
@@ -191,7 +173,9 @@ Result<void> ResolveComplexMesh(CookContext& context, NamePool& names, Name prof
         return ComplexFail(context, target, AssetDiagnosticCode::None, written.Error());
     }
 
-    if (auto written = WriteBuildSettingsKey(context, writer, out.input.build); !written) {
+    if (auto written = mesh_cook::WriteBuildSettingsKey(
+            *context.registry, context.access, *context.allocator, writer, out.input.build);
+        !written) {
         return ComplexFail(context, target, AssetDiagnosticCode::None, written.Error());
     }
 
@@ -241,7 +225,9 @@ Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const 
             return Result<ContentHash>::Failure(written.Error());
         }
 
-        if (auto written = WriteBuildSettingsKey(context, writer, input.build); !written) {
+        if (auto written = mesh_cook::WriteBuildSettingsKey(
+                *context.registry, context.access, *context.allocator, writer, input.build);
+            !written) {
             return Result<ContentHash>::Failure(written.Error());
         }
 

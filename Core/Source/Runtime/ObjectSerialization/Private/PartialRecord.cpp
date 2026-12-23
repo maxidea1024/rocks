@@ -601,7 +601,8 @@ Result<void> CheckPartialOptions(const PartialRecordOptions& options) noexcept {
     if (!options.hooks &&
         (options.policy.undeclaredEnum == UndeclaredEnumPolicy::ReportAndDefault ||
          options.policy.newerVersion == NewerVersionPolicy::LoadNewerSkippingUnknown ||
-         options.policy.retypedField == RetypedFieldPolicy::SkipAndReport)) {
+         options.policy.retypedField == RetypedFieldPolicy::SkipAndReport ||
+         options.policy.transientField == TransientFieldPolicy::SkipAndReport)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -658,7 +659,11 @@ Result<void> ValidatePartialFields(const TypeLease& lease, RecordReader& record,
         }
 
         if (HasFlag(schemaField.flags, FieldFlags::Transient)) {
-            return Result<void>::Failure(ErrorCode::Unsupported);
+            if (auto skipped = detail::SkipTransientField(context, schemaField.id); !skipped) {
+                return skipped;
+            }
+
+            continue;
         }
 
         if (context.IsExcluded(schemaField.flags) ||

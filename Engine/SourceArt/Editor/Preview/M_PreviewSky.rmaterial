@@ -1,0 +1,59 @@
+// Asset preview sky (Docs/Design/RocksStrata chapter 48 AP1): Unlit, isSky. Only the inside of the
+// sphere is drawn (two-sided, masked by TwoSidedSign), so a camera outside it - orthographic views and
+// far cameras - still sees the asset with the far half of the sky behind it. Emissive = T_PreviewStudio along -CameraVector in the local space of the sky mesh, times
+// Intensity, so turning the mesh turns the sky. Editor-only content under /Engine/Editor (never cooked).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh",
+    "traits.blendMode": "Masked",
+    "traits.isSky": true,
+    "traits.twoSided": true
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-0a48-0000-000000000001",
+    "graphs": [
+      {
+        "id": "00000000-0000-0a48-0000-000000000001",
+        "role": "Main",
+        "nodes": [
+          {"id": "00000000-0000-0a48-0001-000000000001", "type": "Material.Output", "typeVersion": 1, "layout": {"x": 0.0, "y": 0.0}},
+          {"id": "00000000-0000-0a48-0001-000000000002", "type": "Material.SurfaceUnlit", "typeVersion": 1, "layout": {"x": -300.0, "y": 0.0}},
+          {"id": "00000000-0000-0a48-0001-000000000003", "type": "Material.CameraVector", "typeVersion": 1, "layout": {"x": -1360.0, "y": 0.0}},
+          {"id": "00000000-0000-0a48-0001-000000000004", "type": "Material.Constant", "typeVersion": 1, "layout": {"x": -1360.0, "y": 140.0},
+           "properties": {"type": "ConstantProperties", "value": {"r": -1.0}}},
+          {"id": "00000000-0000-0a48-0001-000000000005", "type": "Material.Multiply", "typeVersion": 1, "layout": {"x": -1140.0, "y": 0.0}},
+          {"id": "00000000-0000-0a48-0001-000000000006", "type": "Material.TransformVector", "typeVersion": 1, "layout": {"x": -920.0, "y": 0.0},
+           "properties": {"type": "TransformVectorProperties", "value": {"transformSourceType": "World", "transformType": "Local"}}},
+          {"id": "00000000-0000-0a48-0001-000000000007", "type": "Material.TextureSample", "typeVersion": 1, "layout": {"x": -700.0, "y": 0.0},
+           "properties": {"type": "TextureSampleProperties", "value": {"texture": {"assetId": "a6934670-fbed-42f1-86c9-1a372ce4eee2", "expectedClass": "TextureCube"}, "samplerType": "LinearColor", "samplerSource": "FromTextureAsset"}}},
+          {"id": "00000000-0000-0a48-0001-000000000008", "type": "Material.ScalarParameter", "typeVersion": 1, "layout": {"x": -700.0, "y": 240.0},
+           "properties": {"type": "ScalarParameterProperties", "value": {"parameterName": "Intensity", "parameterId": "c26f1064-e91c-4c97-8ca3-2244c9d47141", "defaultValue": 0.88}}},
+          {"id": "00000000-0000-0a48-0001-000000000009", "type": "Material.Multiply", "typeVersion": 1, "layout": {"x": -480.0, "y": 0.0}},
+          {"id": "00000000-0000-0a48-0001-00000000000a", "type": "Material.TwoSidedSign", "typeVersion": 1, "layout": {"x": -480.0, "y": 300.0}},
+          {"id": "00000000-0000-0a48-0001-00000000000b", "type": "Material.Multiply", "typeVersion": 1, "layout": {"x": -300.0, "y": 300.0}}
+        ],
+        "edges": [
+          {"from": ["00000000-0000-0a48-0001-000000000002", "Result"], "to": ["00000000-0000-0a48-0001-000000000001", "Surface"]},
+          {"from": ["00000000-0000-0a48-0001-000000000003", "Result"], "to": ["00000000-0000-0a48-0001-000000000005", "A"]},
+          {"from": ["00000000-0000-0a48-0001-000000000004", "Result"], "to": ["00000000-0000-0a48-0001-000000000005", "B"]},
+          {"from": ["00000000-0000-0a48-0001-000000000005", "Result"], "to": ["00000000-0000-0a48-0001-000000000006", "Input"]},
+          {"from": ["00000000-0000-0a48-0001-000000000006", "Result"], "to": ["00000000-0000-0a48-0001-000000000007", "Coordinates"]},
+          {"from": ["00000000-0000-0a48-0001-000000000007", "RGB"], "to": ["00000000-0000-0a48-0001-000000000009", "A"]},
+          {"from": ["00000000-0000-0a48-0001-000000000008", "Result"], "to": ["00000000-0000-0a48-0001-000000000009", "B"]},
+          {"from": ["00000000-0000-0a48-0001-000000000009", "Result"], "to": ["00000000-0000-0a48-0001-000000000002", "EmissiveColor"]},
+          {"from": ["00000000-0000-0a48-0001-00000000000a", "Result"], "to": ["00000000-0000-0a48-0001-00000000000b", "A"]},
+          {"from": ["00000000-0000-0a48-0001-000000000004", "Result"], "to": ["00000000-0000-0a48-0001-00000000000b", "B"]},
+          {"from": ["00000000-0000-0a48-0001-00000000000b", "Result"], "to": ["00000000-0000-0a48-0001-000000000001", "OpacityMask"]}
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

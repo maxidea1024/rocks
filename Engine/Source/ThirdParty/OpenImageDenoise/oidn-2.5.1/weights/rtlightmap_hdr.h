@@ -1,0 +1,12 @@
+// Copyright 2018 Intel Corporation
+// SPDX-License-Identifier: Apache-2.0
+
+// Rocks: replaces the array source that scripts/blob_to_cpp.py generates from rtlightmap_hdr.tza.
+
+#pragma once
+
+namespace oidn::blobs::weights {
+
+  extern const unsigned char rtlightmap_hdr[1830792];
+
+} // namespace oidn::blobs::weights

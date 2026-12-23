@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AssetRuntime/PerPlatformInt32.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 
@@ -28,12 +29,15 @@ ROCKS_STRUCT(Settings(Branch = "Game", Section = "ProbeRules"))
 struct SettingsProbeRules {
     ROCKS_GENERATED_BODY()
 
-    explicit SettingsProbeRules(Allocator& allocator) noexcept : title(allocator) {
+    explicit SettingsProbeRules(Allocator& allocator) noexcept
+        : title(allocator), poolSize(allocator) {
     }
 
     ROCKS_PROPERTY(Edit, Category = "Rules") int32 maxPlayers = 4;
     ROCKS_PROPERTY(Edit, Category = "Rules") String title;
     ROCKS_PROPERTY(Edit, Category = "Rules", RestartRequired) bool hardcore = false;
+    // 플랫폼별 값이다(29장 ST6d8 — 설정 객체의 덮어쓰기 행).
+    ROCKS_PROPERTY(Edit, Category = "Rules") PerPlatformInt32 poolSize;
 };
 
 // Project Settings Engine 범주 절이다(Render branch — 범주 기본 Engine).

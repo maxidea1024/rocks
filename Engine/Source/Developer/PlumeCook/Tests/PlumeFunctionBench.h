@@ -320,7 +320,7 @@ struct BenchFunctionEmitter {
     // 가져오기가 패스 시간의 대부분이다). scripts는 이 이미터보다 오래 산다.
     explicit BenchFunctionEmitter(ModuleBench& scripts) noexcept
         : bench(scripts), emitter(bench.env), spawn(emitter.doc, emitter.map),
-          update(emitter.doc, emitter.map) {
+          update(emitter.doc, emitter.map), emitterUpdate(emitter.doc, emitter.map) {
         plume_compiler_test::Need(bench.ready, "function bench is not ready");
     }
 
@@ -404,7 +404,8 @@ struct BenchFunctionEmitter {
             emitter.WriteFloat(emitter.emitterSpawn, emitterSpawnName, emitterSpawnValue);
         }
 
-        emitter.Pass(emitter.emitterUpdate);
+        // 이미터 갱신 사슬이 비었으면 map → 출력이다(Pass와 같다).
+        emitterUpdate.End(emitter.emitterUpdate);
         entries[0] = emitter.Entry(0, plume_compiler_test::SystemEmitterA);
         entries[0].localSpace = localSpace;
         entries[0].determinism = determinism;
@@ -419,6 +420,8 @@ struct BenchFunctionEmitter {
     plume_compiler_test::SystemEmitterDoc emitter;
     BenchChain spawn;
     BenchChain update;
+    // 이미터 갱신 사슬이다(예: Emitter State → Spawn Rate — 런타임 호스트 시험).
+    BenchChain emitterUpdate;
     // 이미터 생성 단계가 쓰는 float 이미터 속성이다(이름이 비면 쓰기 없음). 입자 단계가 그 속성을
     // 읽는 시험이 Finish 전에 정한다(예: Initialize Particle의 Emitter.DistanceTraveled binding).
     StringView emitterSpawnName;

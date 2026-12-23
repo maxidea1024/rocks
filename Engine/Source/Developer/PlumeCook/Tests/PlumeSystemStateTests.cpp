@@ -104,6 +104,10 @@ constexpr float SstShortLoop = 0.25f;
 constexpr float SstLoopDelay = 0.1f;
 // 죽은 가지 시험의 살아 있는 이미터 수다.
 constexpr int32 SstEmittersAlive = 3;
+// 여러 행 시험의 인스턴스 행 수와 행마다 줄 소유자 요청 상태 수(Active·Inactive·InactiveClear·
+// Complete 값 차례)다.
+constexpr usize SstOwnerRows = 4;
+constexpr usize SstOwnerStates = 4;
 
 // 인스턴스 열 이름이다.
 constexpr StringView SstAgeName = "System.Age";
@@ -671,6 +675,145 @@ TEST(PlumeCook_SystemChangeStateExhaustive) {
     CHECK(changed < ExecutionChangeRows);
     CHECK(endedOpen > 0);
     CHECK(clearKept > 0);
+}
+
+// 800행 한 번 실행(PU5a 8.15.6절 배포 모듈 증명): 전수 행을 인스턴스 행으로 펼치고 행마다 다른
+// Engine.Owner.ExecutionState(인스턴스 매개변수)를 준다. 행마다 전수 시험과 같은 기대 결과다.
+TEST(PlumeCook_SystemChangeStateOneBatch) {
+    ModuleBench bench;
+    REQUIRE(bench.ready && bench.ImportAll());
+    SstChangeSystem ss(bench);
+    SstPassEmitter emitter(bench);
+    BenchCompile compiled(bench, ss.system, emitter.Emitters());
+    REQUIRE(compiled.succeeded);
+    CHECK(compiled.messages.IsEmpty());
+
+    const PlumeCompiledSystemData& data = compiled.data;
+    const auto values = [](PlumeUniformSourceKind kind, StringView name, uint32 component, int32,
+                           usize row) noexcept -> uint32 {
+        if (kind == PlumeUniformSourceKind::Engine && component == 0 &&
+            name == "Engine.Owner.ExecutionState") {
+            return static_cast<uint32>(row % SstOwnerStates);
+        }
+
+        return BenchValues(kind, name, component);
+    };
+    pct::DataRun spawn(data.systemSpawn, data.instanceLayout, ExecutionChangeRows);
+    pct::DataRunFill(spawn, data, nullptr, values);
+    spawn.Execute();
+    pct::DataRun run(data.systemUpdate, data.instanceLayout, ExecutionChangeRows);
+    pct::VmRunCarry(spawn, run, data.instanceLayout, ExecutionChangeRows);
+    for (usize at = 0; at < ExecutionChangeRows; ++at) {
+        const ExecutionChangeRow row = ExecutionChangeRowOf(at);
+        run.SetInt(SstStateName, 0, at, row.current.state);
+        run.SetInt(SstSourceName, 0, at, row.current.source);
+        run.SetInt(SstNewStateName, 0, at, row.newState);
+        run.SetInt(SstConditionName, 0, at, BenchBool(row.condition));
+        run.SetInt(SstNewSourceName, 0, at, row.newSource);
+    }
+
+    pct::DataRunFill(run, data, nullptr, values);
+    run.Execute();
+    usize mismatches = 0;
+    for (usize at = 0; at < ExecutionChangeRows; ++at) {
+        const ExecutionChangeRow row = ExecutionChangeRowOf(at);
+        const EmitterExecution expected =
+            SystemChangeStateStep(row.current, row.newState, row.condition, row.newSource);
+        const int32 state = run.OutInt(SstStateName, 0, at);
+        const int32 source = run.OutInt(SstSourceName, 0, at);
+        if (state == expected.state && source == expected.source) {
+            continue;
+        }
+
+        if (mismatches < SstReportLimit) {
+            fprintf(stderr, "system change state batch row %u: (%d, %d) expected (%d, %d)\n",
+                    static_cast<uint32>(at), state, source, expected.state, expected.source);
+        }
+
+        ++mismatches;
+    }
+
+    CHECK(mismatches == 0);
+}
+
+// 여러 행 여러 프레임(PU5a 8.15.6절): 행마다 소유자 요청 상태가 다른 System State(Infinite·짧은
+// 길이·Kill)를 한 실행으로 돌린다. 행마다 6.12.25절 기대 함수와 bit로 같다(실행 상태·출처·나이·
+// 반복 나이·반복 수).
+TEST(PlumeCook_SystemStateRowsOwner) {
+    ModuleBench bench;
+    REQUIRE(bench.ready && bench.ImportAll());
+    SstCase cases[SstOwnerRows];
+    for (usize row = 0; row < SstOwnerRows; ++row) {
+        cases[row] = SstCaseOf(SstCall(EmitterLoopInfinite, SstShortLoop, SystemInactiveKill));
+    }
+
+    SstOwnerFrom(cases[1], 3, PlumeExecutionState::Inactive);
+    SstOwnerFrom(cases[2], 2, PlumeExecutionState::InactiveClear);
+    SstOwnerFrom(cases[3], 5, PlumeExecutionState::Inactive);
+    SstOwnerFrom(cases[3], 7, PlumeExecutionState::Active);
+    SstStateSystem ss(bench, cases[0]);
+    SstPassEmitter emitter(bench);
+    BenchCompile compiled(bench, ss.system, emitter.Emitters());
+    if (!compiled.succeeded || !compiled.messages.IsEmpty()) {
+        compiled.PrintMessages();
+    }
+
+    REQUIRE(compiled.succeeded);
+    CHECK(compiled.messages.IsEmpty());
+
+    const PlumeCompiledSystemData& data = compiled.data;
+    usize current = 0;
+    const auto values = [&cases, &current](PlumeUniformSourceKind kind, StringView name,
+                                           uint32 component, int32, usize row) noexcept {
+        const SstEngine engine{cases[row].frame, current};
+        return engine(kind, name, component);
+    };
+    pct::DataRun spawn(data.systemSpawn, data.instanceLayout, SstOwnerRows);
+    pct::DataRunFill(spawn, data, nullptr, values);
+    spawn.Execute();
+    pct::DataRun even(data.systemUpdate, data.instanceLayout, SstOwnerRows);
+    pct::DataRun odd(data.systemUpdate, data.instanceLayout, SstOwnerRows);
+    pct::VmRun* previous = &spawn;
+    SystemStateValues expected[SstOwnerRows];
+    bool same = true;
+    bool ownerSeen = false;
+    for (usize frame = 0; frame < SstDefaultFrames; ++frame) {
+        current = frame;
+        pct::DataRun& run = frame % 2 == 0 ? even : odd;
+        pct::VmRunCarry(*previous, run, data.instanceLayout, SstOwnerRows);
+        pct::DataRunFill(run, data, nullptr, values);
+        run.Execute();
+        for (usize row = 0; row < SstOwnerRows; ++row) {
+            SystemStateStep(cases[row].call, cases[row].frame[frame].engine, expected[row]);
+            const SystemStateValues& want = expected[row];
+            const bool rowSame =
+                run.OutInt(SstStateName, 0, row) == want.execution.state &&
+                run.OutInt(SstSourceName, 0, row) == want.execution.source &&
+                run.OutInt(SstLoopCountName, 0, row) == want.loopCount &&
+                pct::FloatBits(run.OutFloat(SstAgeName, 0, row)) == pct::FloatBits(want.age) &&
+                pct::FloatBits(run.OutFloat(SstLoopedAgeName, 0, row)) ==
+                    pct::FloatBits(want.loopedAge);
+            if (!rowSame) {
+                fprintf(stderr,
+                        "system state rows frame %u row %u: state %d source %d expected %d %d\n",
+                        static_cast<uint32>(frame), static_cast<uint32>(row),
+                        run.OutInt(SstStateName, 0, row), run.OutInt(SstSourceName, 0, row),
+                        want.execution.state, want.execution.source);
+            }
+
+            same = same && rowSame;
+            ownerSeen = ownerSeen || want.execution.source ==
+                                         static_cast<int32>(PlumeExecutionStateSource::Owner);
+        }
+
+        previous = &run;
+    }
+
+    CHECK(same);
+    // 행마다 결과가 갈렸다(소유자 출처가 한 행 이상, 행 0은 끝까지 Active).
+    CHECK(ownerSeen);
+    CHECK(expected[0].execution.state == static_cast<int32>(PlumeExecutionState::Active));
+    CHECK(expected[1].execution.state != expected[0].execution.state);
 }
 
 // 기본 호출(static 셋에 저장 값 없음 — 피호출 기본값 Infinite·Complete·지연 없음, 모듈 입력 덮기

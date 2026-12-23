@@ -1,0 +1,96 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeAiComponentSchema::aiControllerClass",
+      "id": "e5a494edccf74a9a831f483d058e124e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeComponentSchema::contextActorClass",
+      "id": "c11449b53bb247019ab42ec3a7946194",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeComponentSchema::scheduledTickPolicy",
+      "id": "623bac70b0fc4f2384251757ae82479e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeGetActorLocationPropertyFunction::instance",
+      "id": "c7ae7d02716d432aba2580c4b2ad3ce3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeGetActorLocationPropertyFunctionInstanceData::input",
+      "id": "5237ffe9968c455cbf16d506cf8641aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeGetActorLocationPropertyFunctionInstanceData::output",
+      "id": "82378d51b80046c4804c33c8f1a7927a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeAiComponentSchema",
+      "id": "e1912f8cb26e4edc897c9939d377a342",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeAiCondition",
+      "id": "062c86026f6a43e6b189fc214ad9dd91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeAiTask",
+      "id": "f2f5c7dd35294c1187f2ada04dbd047c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeComponentSchema",
+      "id": "09e2129da76146fbb112863f745745f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeGetActorLocationPropertyFunction",
+      "id": "524ccc64b04d44ecab7189f0480cb798",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeGetActorLocationPropertyFunctionInstanceData",
+      "id": "99a005c450a242e19457ccae2ba6bf1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeScheduledTickPolicy",
+      "id": "b0fd653f1a414cb0a2dd7c1941621713",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

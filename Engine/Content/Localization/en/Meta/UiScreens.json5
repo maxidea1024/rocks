@@ -88,10 +88,6 @@
       "source": "Visibility",
       "context": "Category Visibility"
     },
-    "3c8039b4-f3ce-1c23-5337-6f97c65bfbe9": {
-      "source": "Display",
-      "context": "Category Display"
-    },
     "3d275a23-6a82-9e3e-abea-11a6727a1149": {
       "source": "Action bar name of the back entry; empty uses Back.",
       "context": "rocks::ui::Screen::overrideBackDisplayName_ Help"

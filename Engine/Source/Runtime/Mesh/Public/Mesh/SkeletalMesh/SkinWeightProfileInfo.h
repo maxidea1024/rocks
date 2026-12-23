@@ -29,7 +29,8 @@ struct SkinWeightProfileInfo {
 
     ROCKS_PROPERTY(Edit, Category = "Skin Weights") Name name;
     ROCKS_PROPERTY(Edit, Category = "Skin Weights") PerPlatformBool defaultProfile;
-    ROCKS_PROPERTY(Edit, Category = "Skin Weights", DisplayName = "Default Profile from LOD Index")
+    ROCKS_PROPERTY(Edit, Category = "Skin Weights", DisplayName = "Default Profile from LOD Index",
+                   Min = 0)
     PerPlatformInt32 defaultProfileFromLod;
 };
 

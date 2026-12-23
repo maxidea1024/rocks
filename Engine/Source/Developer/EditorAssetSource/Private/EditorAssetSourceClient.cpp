@@ -82,6 +82,11 @@ Result<AssetPrepareHandle> EditorAssetSourceClient::Begin(AssetId asset,
     return detail::BeginEditorPrepare(*source_, *this, asset, priority);
 }
 
+Result<void> EditorAssetSourceClient::SetPriority(AssetPrepareHandle handle,
+                                                  LoadPriority priority) noexcept {
+    return detail::SetEditorPreparePriority(*source_, *this, handle, priority);
+}
+
 AssetPrepareStatus EditorAssetSourceClient::Status(AssetPrepareHandle handle) const noexcept {
     return detail::EditorPrepareStatus(*source_, *this, handle);
 }

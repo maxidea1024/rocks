@@ -75,6 +75,7 @@ struct CommandProgress::State {
         ProgressJsonlWriterDesc jsonl;
         jsonl.write = desc.jsonlWrite;
         jsonl.context = desc.jsonlContext;
+        jsonl.workCounter = desc.workCounter;
         return jsonl;
     }
 

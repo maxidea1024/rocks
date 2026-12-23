@@ -1,6 +1,7 @@
 // 글꼴이 섞인 문단 셰이핑이다(Docs/Design/UiToolkit 27.6절).
 #include "ShapeDirectionalRun.h"
 
+#include <TextLayout/LineBreaks.h>
 #include <TextLayout/TextParagraphShaper.h>
 #include <TextLayout/Utf8.h>
 #include <TextLayout/Whitespace.h>
@@ -147,7 +148,7 @@ Result<void> ShapeParagraphRuns(TextBackend& backend, ResolvedCompositeFont& fon
         return found;
     }
 
-    if (auto found = backend.FindBoundaries(TextBoundaryKind::Line, utf8, culture, lineBreaks);
+    if (auto found = FindLineBreaks(backend, utf8, culture, options.hangulWrapping, lineBreaks);
         !found) {
         return found;
     }

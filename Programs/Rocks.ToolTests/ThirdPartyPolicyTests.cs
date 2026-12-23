@@ -285,6 +285,23 @@ internal static class ThirdPartyPolicyTests
             ExpectFailure("embeddedIn in code library", fixture =>
                 WriteManifest(fixture, manifest => Replace(manifest, "\"schema\": 1,", "\"schema\": 1, \"embeddedIn\": [ \"Core\" ],")));
         });
+        suite.Add("Policy.EmbreeApproximations", () =>
+        {
+            NoFailures(PolicyChecks.EmbreeApproximations(options.Root));
+            // 라이브러리가 없으면 보지 않는다. 있으면 부르는 자리만 잡고, NEON 정의 모음은 지나간다.
+            using TemporaryDirectory temporary = new();
+            NoFailures(PolicyChecks.EmbreeApproximations(temporary.Root));
+            const string upstream = PolicyChecks.EmbreeDirectory + "/embree-1.0";
+            temporary.Write(upstream + "/common/simd/arm/sse2neon.h", "__m128 _mm_rcp_ps(__m128 in) { return vrecpeq_f32(in); }\n");
+            temporary.Write(upstream + "/common/math/good.h", "x = _mm_div_ps(one, y);\nz = _mm_sqrt_ps(y); // rcp and rsqrt\n");
+            NoFailures(PolicyChecks.EmbreeApproximations(temporary.Root));
+            string[] calls = ["_mm_rcp_ps(x)", "_mm_rcp_ss(x)", "_mm_rsqrt_ps(x)", "_mm256_rsqrt_ps(x)", "_mm_rcp14_ss(x, x)", "_mm512_mask_rcp14_ps(x, m, x)",
+                "vrecpeq_f32(x)", "vrsqrtsq_f32(x, x)"];
+            temporary.Write(upstream + "/kernels/bad.cpp", string.Concat(calls.Select(call => $"y = {call};\n")));
+            IReadOnlyList<CheckFailure> failures = PolicyChecks.EmbreeApproximations(temporary.Root);
+            Verify.That(failures.Count == calls.Length && failures.All(failure => failure.ToString().Contains("embree-approximation", StringComparison.Ordinal)),
+                $"every approximate call must be reported once: {string.Join("; ", failures)}");
+        });
         suite.Add("Policy.ThirdPartyShaderMounts", () =>
         {
             // C++ mount 표(ShaderSourceTree.h)는 패키징 목록 EngineThirdPartyShaderSources와 같아야 한다. 맞는 표는 저장소 검사
@@ -557,6 +574,17 @@ internal static class ThirdPartyPolicyTests
                 }
             }
         });
+        suite.Add("Policy.ThirdPartyPatchKeepsDistantFinalNewline", () =>
+        {
+            // 파일 끝에 닿지 않는 patch다. 원본이 줄바꿈으로 끝나든 아니든 그대로 되돌린다.
+            string patch = "diff --git a/x.h b/x.h\nindex 1..2 100644\n--- a/x.h\n+++ b/x.h\n@@ -1,2 +1,2 @@\n-a\n+z\n b\n";
+            ThirdPartyPatch.FilePatch file = ThirdPartyPatch.Parse(patch).Single();
+            foreach (string end in new[] { "", "\n" })
+            {
+                byte[]? original = ThirdPartyPatch.Reverse(file, Encoding.UTF8.GetBytes("z\nb\nc" + end));
+                Verify.That(original is not null && Encoding.UTF8.GetString(original) == "a\nb\nc" + end, "final newline outside the patch kept");
+            }
+        });
         suite.Add("Policy.ThirdPartyPatchCrlf", () =>
         {
             // CRLF로 배포한 원본(ISPC Texture Compressor): LF patch가 CR을 뗀 줄과 맞고, 복원한 원본은 CRLF다.
@@ -642,7 +670,19 @@ internal static class ThirdPartyPolicyTests
                     "\"notes\":", "\"rtti\": true, \"notes\":"));
                 NoFailures(PolicyChecks.ThirdParty(fixture.Root));
                 Verify.That(ThirdPartyManifest.Read(fixture.FilePath(Library)).RuntimeTypeInformation, "rtti true parsed");
+                Verify.That(!ThirdPartyManifest.Read(fixture.FilePath(Library)).Exceptions, "exceptions defaults to false");
+                // exceptions도 같은 규칙이다(Docs/Design/Ignis 14.10.2절 — Embree). 두 필드는 서로 독립이다.
+                WriteManifest(fixture, manifest => Replace(Replace(manifest, "\"fake-1.0/fake.c\"", "\"fake-1.0/fake.c\", \"fake-1.0/fake.cpp\""),
+                    "\"notes\":", "\"exceptions\": true, \"notes\":"));
+                NoFailures(PolicyChecks.ThirdParty(fixture.Root));
+                ThirdPartyManifest throwing = ThirdPartyManifest.Read(fixture.FilePath(Library));
+                Verify.That(throwing.Exceptions && !throwing.RuntimeTypeInformation, "exceptions true parsed");
             }
+
+            ExpectFailure("exceptions on a library without C++ translation units", fixture =>
+                WriteManifest(fixture, manifest => Replace(manifest, "\"notes\":", "\"exceptions\": true, \"notes\":")));
+            ExpectFailure("exceptions false", fixture =>
+                WriteManifest(fixture, manifest => Replace(manifest, "\"notes\":", "\"exceptions\": false, \"notes\":")));
 
             // ISPC 원본(ispcUnits — Docs/Design/BuildTargets 3.12절 BD46)은 code 라이브러리의 고정 원본 .ispc다. 생략하면 빈 목록이다.
             using (TemporaryDirectory fixture = new())
@@ -653,6 +693,29 @@ internal static class ThirdPartyPolicyTests
                 WriteManifest(fixture, manifest => Replace(manifest, "\"notes\":", "\"ispcUnits\": [\"fake-1.0/kernel.ispc\"], \"notes\":"));
                 NoFailures(PolicyChecks.ThirdParty(fixture.Root));
                 Verify.That(ThirdPartyManifest.Read(fixture.FilePath(Library)).IspcUnits.SequenceEqual(["fake-1.0/kernel.ispc"]), "ispcUnits parsed");
+            }
+
+            // 폭과 주소 폭(ispc — BD47a)은 기본값과 다를 때만 둘을 함께 적는다.
+            using (TemporaryDirectory fixture = new())
+            {
+                WriteIspcFixture(fixture, "{ \"width\": 8, \"addressing\": 64 }");
+                NoFailures(PolicyChecks.ThirdParty(fixture.Root));
+                ThirdPartyManifest wide = ThirdPartyManifest.Read(fixture.FilePath(Library));
+                Verify.That(wide.IspcWidth == 8 && wide.IspcAddressing == 64, "ispc width and addressing parsed");
+            }
+
+            ExpectFailure("ispc with the default values", fixture => WriteIspcFixture(fixture, "{ \"width\": 4, \"addressing\": 32 }"));
+            ExpectFailure("ispc with an unknown width", fixture => WriteIspcFixture(fixture, "{ \"width\": 16, \"addressing\": 64 }"));
+            ExpectFailure("ispc without addressing", fixture => WriteIspcFixture(fixture, "{ \"width\": 8 }"));
+            ExpectFailure("ispc without ispcUnits", fixture =>
+                WriteManifest(fixture, manifest => Replace(manifest, "\"notes\":", "\"ispc\": { \"width\": 8, \"addressing\": 64 }, \"notes\":")));
+
+            static void WriteIspcFixture(TemporaryDirectory fixture, string options)
+            {
+                WriteFixture(fixture);
+                fixture.Write(Upstream + "/kernel.ispc", "export void Fake() {}\n");
+                WriteManifest(fixture, manifest => Replace(manifest, "\"notes\":",
+                    "\"ispcUnits\": [\"fake-1.0/kernel.ispc\"], \"ispc\": " + options + ", \"notes\":"));
             }
 
             ExpectFailure("ispcUnits with a non-.ispc file", fixture =>

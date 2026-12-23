@@ -124,8 +124,8 @@ platform::FileStatus ProgramReadFile(platform::FileSystem& files, StringView pat
     return status ? closed : status;
 }
 
-// 목록을 읽어 entries에 채운다.
-Result<void> ProgramReadEntries(const JsonValue& root, StringView list,
+// 목록을 읽어 뺀 코드를 strip에, 항목을 entries에 채운다.
+Result<void> ProgramReadEntries(const JsonValue& root, StringView list, sparks::CodeStrip& strip,
                                 Array<ProgramEntry>& entries, StringBuilderBase& reason) noexcept {
     auto invalid = [&](StringView why) noexcept {
         reason.AppendFormat("the Sparks program list is not valid: {}: {}", list, why);
@@ -149,6 +149,12 @@ Result<void> ProgramReadEntries(const JsonValue& root, StringView list,
         reason.AppendFormat("the Sparks program list format {} is not supported: {}",
                             number.Value(), list);
         return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    const JsonValue stripped = root.Find("strip");
+    if (stripped.IsValid() &&
+        (!stripped.IsString() || !sparks::ParseCodeStrip(stripped.GetString(), strip))) {
+        return invalid("'strip' is not \"server\" or \"client\"");
     }
 
     const JsonValue modules = root.Find("modules");
@@ -345,7 +351,9 @@ Result<UniquePtr<ScriptProgram>> ScriptProgram::Load(platform::FileSystem& files
     }
 
     Array<ProgramEntry> entries(allocator);
-    if (auto read = ProgramReadEntries(document.Root(), programFile, entries, reason); !read) {
+    sparks::CodeStrip strip = sparks::CodeStrip::None;
+    if (auto read = ProgramReadEntries(document.Root(), programFile, strip, entries, reason);
+        !read) {
         return ProgramFailure(read.Error());
     }
 
@@ -355,6 +363,7 @@ Result<UniquePtr<ScriptProgram>> ScriptProgram::Load(platform::FileSystem& files
     }
 
     ScriptProgram& program = *made.Value();
+    program.strip_ = strip;
     if (auto grouped =
             ProgramGroups(entries.View(), programFile, allocator, program.groupEnds_, reason);
         !grouped) {

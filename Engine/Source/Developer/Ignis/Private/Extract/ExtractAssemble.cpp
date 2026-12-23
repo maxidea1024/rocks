@@ -1,9 +1,12 @@
+#include "../Fingerprint/BakeFingerprints.h"
 #include "ExtractState.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
+#include <IgnisCore/Scene/BakeShadowChannels.h>
 #include <Material/EngineMaterialIds.h>
+#include <StaticLighting/Lightmap/LightmapConstants.h>
 #include <World/World.h>
 
 // 조립 단계다(Docs/Design/Ignis 14.8.3·14.8.4절): 장면 원점을 정하고, 14.8.3절 순서로 정렬해
@@ -31,18 +34,21 @@ BakeTransform TransformOf(const Mat4d& world, const Vec3d& origin) noexcept {
     return transform;
 }
 
-// 메시 인스턴스(가림 포함) world 경계 상자 중심을 cm 정수로 내린 값이다. 없으면 0이다(4.4절).
+// 메시 인스턴스(가림 포함) world 경계 상자 중심을 cm 정수로 내린 값이다. 없으면 0이다(4.4절). 하늘
+// 전용은 뺀다: Movable 물체를 옮겨도 굽는 물체의 결과가 바뀌지 않아야 한다.
 Vec3d OriginOf(const ExtractState& state) noexcept {
-    if (state.instances.IsEmpty()) {
-        return Vec3d(0.0, 0.0, 0.0);
-    }
-
     Vec3d low(NumericLimits<double>::Max(), NumericLimits<double>::Max(),
               NumericLimits<double>::Max());
     Vec3d high(-NumericLimits<double>::Max(), -NumericLimits<double>::Max(),
                -NumericLimits<double>::Max());
+    bool isEmpty = true;
     for (const InstanceRecord& instance : state.instances) {
         const MeshComponent& component = state.meshComponents[instance.component];
+        if (component.skyOnly) {
+            continue;
+        }
+
+        isEmpty = false;
         const MeshBuildBounds& bounds = state.meshes[component.mesh].lods[instance.lod].bounds;
         for (uint32 corner = 0; corner < 8; ++corner) {
             const Vec3d local((corner & 1) != 0 ? bounds.boxMax.x : bounds.boxMin.x,
@@ -54,6 +60,10 @@ Vec3d OriginOf(const ExtractState& state) noexcept {
             high = Vec3d(math::Max(high.x, point.x), math::Max(high.y, point.y),
                          math::Max(high.z, point.z));
         }
+    }
+
+    if (isEmpty) {
+        return Vec3d(0.0, 0.0, 0.0);
     }
 
     return Vec3d(math::Floor((low.x + high.x) * 0.5), math::Floor((low.y + high.y) * 0.5),
@@ -74,21 +84,6 @@ bool InstanceLess(const InstanceRecord& left, const InstanceRecord& right) noexc
 
 bool AssetLess(const AssetId& left, const AssetId& right) noexcept {
     return GuidLess(left.value, right.value);
-}
-
-// 섹션의 머티리얼이다: 컴포넌트 override → 메시 슬롯 머티리얼 → 엔진 기본 머티리얼(렌더러와 같은
-// 대체 — 진단 없음).
-AssetId SectionMaterial(const MeshComponent& component, const MeshAsset& mesh,
-                        uint32 slot) noexcept {
-    if (slot < component.overrides.Size() && !component.overrides[slot].IsNull()) {
-        return component.overrides[slot];
-    }
-
-    if (slot < mesh.slotMaterials.Size() && !mesh.slotMaterials[slot].IsNull()) {
-        return mesh.slotMaterials[slot];
-    }
-
-    return EngineDefaultSurfaceMaterialId;
 }
 
 // 굽기 LOD 빌드 결과를 BakeMesh로 옮긴다(라이트맵 UV는 제약 뒤 좌표 번호 채널 — 없으면 빈다).
@@ -144,13 +139,34 @@ void SortByKey(Array<T>& values, KeyOf keyOf) noexcept {
     });
 }
 
+// bakedObjects에 아직 없는 컴포넌트다.
+constexpr uint32 NoObject = NumericLimits<uint32>::Max();
+
+// 방금 더한 할당의 객체를 적는다. object는 그 컴포넌트의 bakedObjects 번호이고, 처음이면 만든다.
+Result<void> AddAllocationObject(ExtractState& state, ObjectHandle component, uint32& object,
+                                 BakeExtractResult& out) noexcept {
+    if (object == NoObject) {
+        auto reference = state.world.MakeEntityRef(out.bakedObjects.GetAllocator(), component);
+        if (!reference) {
+            return Result<void>::Failure(reference.Error());
+        }
+
+        object = static_cast<uint32>(out.bakedObjects.Size());
+        if (auto pushed = out.bakedObjects.TryPushBack(Move(reference.Value())); !pushed) {
+            return pushed;
+        }
+    }
+
+    return out.allocationObjects.TryPushBack(object);
+}
+
 // 메시·인스턴스·할당·머티리얼 조합을 채운다.
 Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noexcept {
     BakeScene& scene = out.scene;
     Allocator& allocator = state.allocator;
 
     // 인스턴스 정렬(번호 배열을 정렬해 큰 기록을 옮기지 않는다).
-    Array<uint32> order(allocator);
+    Array<uint32>& order = state.instanceOrder;
     if (auto resized = order.TryResize(state.instances.Size()); !resized) {
         return resized;
     }
@@ -242,28 +258,17 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         }
     }
 
-    // 머티리얼 조합은 쓰인 머티리얼 에셋의 정렬·중복 제거다.
-    Array<AssetId> materials(allocator);
-    for (const InstanceRecord& instance : state.instances) {
-        const MeshComponent& component = state.meshComponents[instance.component];
-        const MeshAsset& mesh = state.meshes[component.mesh];
-        for (const MeshBuildSection& section : mesh.lods[instance.lod].sections) {
-            if (auto pushed =
-                    materials.TryPushBack(SectionMaterial(component, mesh, section.materialIndex));
-                !pushed) {
-                return pushed;
-            }
-        }
+    // 머티리얼 조합은 머티리얼 단계(ResolveMaterials)가 정렬·번역한 것이다.
+    if (auto reserved = scene.materialCombos.TryReserve(state.materials.Size()); !reserved) {
+        return reserved;
     }
 
-    algo::Sort(materials.View(), AssetLess);
-    for (usize index = 0; index < materials.Size(); ++index) {
-        if (index == 0 || !(materials[index] == materials[index - 1])) {
-            if (auto pushed = scene.materialCombos.TryPushBack(BakeMaterialCombo{materials[index]});
-                !pushed) {
-                return pushed;
-            }
-        }
+    for (const MaterialRecord& record : state.materials) {
+        BakeMaterialCombo combo;
+        combo.material = record.material;
+        combo.variantHash = record.variantHash;
+        combo.space = record.space;
+        (void)scene.materialCombos.TryPushBack(combo);
     }
 
     const Span<const BakeMaterialCombo> combos = scene.materialCombos.View();
@@ -274,8 +279,16 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
             }));
     };
 
-    if (!scene.instances.TryReserve(order.Size()) || !out.instanceLevels.TryReserve(order.Size())) {
+    // 컴포넌트마다 out.bakedObjects 번호다.
+    Array<uint32> componentObjects(state.allocator);
+    if (!scene.instances.TryReserve(order.Size()) || !out.instanceLevels.TryReserve(order.Size()) ||
+        !out.instanceFingerprints.TryReserve(order.Size()) ||
+        !componentObjects.TryResize(state.meshComponents.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint32& object : componentObjects) {
+        object = NoObject;
     }
 
     for (const uint32 recordNumber : order) {
@@ -301,17 +314,60 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
             }
         }
 
+        uint64 fingerprint = 0;
         if (record.resolution > 0) {
+            const InstanceFingerprintInput input{record.lod, component.world,
+                                                 component.overridesResolution,
+                                                 component.overriddenResolution, mesh.shapeKey};
+            auto made = InstanceFingerprint(input);
+            if (!made) {
+                return Result<void>::Failure(made.Error());
+            }
+
+            fingerprint = made.Value();
             instance.allocation = static_cast<uint32>(scene.allocations.Size());
             const BakeAllocation allocation{static_cast<uint32>(scene.instances.Size()),
                                             record.resolution, mesh.lightmapChannel};
             if (auto pushed = scene.allocations.TryPushBack(allocation); !pushed) {
                 return pushed;
             }
+
+            if (auto added = AddAllocationObject(state, component.component,
+                                                 componentObjects[record.component], out);
+                !added) {
+                return added;
+            }
         }
 
         (void)scene.instances.TryPushBack(instance);
         (void)out.instanceLevels.TryPushBack(component.level);
+        (void)out.instanceFingerprints.TryPushBack(fingerprint);
+    }
+
+    return Result<void>::Success();
+}
+
+// 정적 그림자 채널을 정하고 채널이 모자란 광원마다 IGN007을 낸다(14.11.2절). state.lights와
+// scene.lights는 같은 순서다.
+Result<void> AssembleShadowChannels(ExtractState& state, BakeScene& scene) noexcept {
+    auto channels = AssignShadowChannels(scene, scene.GetAllocator());
+    if (!channels) {
+        return Result<void>::Failure(channels.Error());
+    }
+
+    scene.shadowChannels = Move(channels.Value());
+    for (usize index = 0; index < scene.lights.Size(); ++index) {
+        const BakeLight& light = scene.lights[index];
+        if (scene.shadowChannels[index] != NoShadowMapChannel || !IsShadowChannelCandidate(light)) {
+            continue;
+        }
+
+        if (auto added = AddDiagnostic(state, IgnisDiagnosticCode::StationaryChannelOverflow,
+                                       IgnisDiagnosticSeverity::Warning,
+                                       state.lights[index].component, light.key, 0);
+            !added) {
+            return added;
+        }
     }
 
     return Result<void>::Success();
@@ -322,7 +378,8 @@ Result<void> AssembleLights(ExtractState& state, BakeExtractResult& out) noexcep
     BakeScene& scene = out.scene;
     SortByKey(state.lights, [](const LightRecord& value) noexcept { return value.light.key; });
     if (!scene.lights.TryReserve(state.lights.Size()) ||
-        !out.lightLevels.TryReserve(state.lights.Size())) {
+        !out.lightLevels.TryReserve(state.lights.Size()) ||
+        !out.lightFingerprints.TryReserve(state.lights.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -330,6 +387,17 @@ Result<void> AssembleLights(ExtractState& state, BakeExtractResult& out) noexcep
         record.light.position = ToFloat(record.worldPosition - scene.origin);
         (void)scene.lights.TryPushBack(Move(record.light));
         (void)out.lightLevels.TryPushBack(record.level);
+        (void)out.lightFingerprints.TryPushBack(record.fingerprint);
+    }
+
+    SortByKey(state.skyOnlyLights,
+              [](const LightRecord& value) noexcept { return value.light.key; });
+    for (LightRecord& record : state.skyOnlyLights) {
+        record.light.position = ToFloat(record.worldPosition - scene.origin);
+    }
+
+    if (auto channels = AssembleShadowChannels(state, scene); !channels) {
+        return channels;
     }
 
     if (!state.skies.IsEmpty() && state.skies[0].usable && state.skies[0].sky.resolution > 0) {
@@ -373,10 +441,11 @@ Result<void> AssembleLights(ExtractState& state, BakeExtractResult& out) noexcep
 // 장면 단위 진단이다: IGN001(광원·하늘·emissive 인스턴스 없음), IGN006(중요도 볼륨 없음).
 Result<void> AddSceneDiagnostics(ExtractState& state, const BakeScene& scene) noexcept {
     bool emissive = false;
-    for (const BakeInstance& instance : scene.instances) {
-        emissive =
-            emissive || (instance.flags &
-                         BakeInstanceFlagBit(BakeInstanceFlags::UseEmissiveForStaticLighting)) != 0;
+    for (const InstanceRecord& instance : state.instances) {
+        const bool isEmissive =
+            (instance.flags &
+             BakeInstanceFlagBit(BakeInstanceFlags::UseEmissiveForStaticLighting)) != 0;
+        emissive = emissive || (isEmissive && !state.meshComponents[instance.component].skyOnly);
     }
 
     if (scene.lights.IsEmpty() && state.skies.IsEmpty() && !emissive) {
@@ -409,11 +478,19 @@ bool DiagnosticLess(const PendingDiagnostic& left, const PendingDiagnostic& righ
         return LightBakeKeyLess(left.objectKey, right.objectKey);
     }
 
-    return left.detail < right.detail;
+    if (left.detail != right.detail) {
+        return left.detail < right.detail;
+    }
+
+    if (!(left.asset == right.asset)) {
+        return GuidLess(left.asset.value, right.asset.value);
+    }
+
+    return GuidLess(left.node, right.node);
 }
 
 // 진단을 정렬해 EntityRef로 바꾸고 상태를 정한다.
-Result<void> AssembleDiagnostics(ExtractState& state, BakeExtractResult& out) noexcept {
+Result<void> FillDiagnostics(ExtractState& state, BakeExtractResult& out) noexcept {
     algo::Sort(state.diagnostics.View(), DiagnosticLess);
     if (auto reserved = out.diagnostics.TryReserve(state.diagnostics.Size()); !reserved) {
         return reserved;
@@ -426,6 +503,8 @@ Result<void> AssembleDiagnostics(ExtractState& state, BakeExtractResult& out) no
         diagnostic.severity = pending.severity;
         diagnostic.objectKey = pending.objectKey;
         diagnostic.detail = pending.detail;
+        diagnostic.asset = pending.asset;
+        diagnostic.node = pending.node;
         if (pending.hasObject) {
             auto reference = state.world.MakeEntityRef(allocator, pending.object);
             if (!reference) {
@@ -449,6 +528,19 @@ Result<void> AssembleDiagnostics(ExtractState& state, BakeExtractResult& out) no
 
 } // namespace extract_assemble
 
+AssetId SectionMaterial(const MeshComponent& component, const MeshAsset& mesh,
+                        uint32 slot) noexcept {
+    if (slot < component.overrides.Size() && !component.overrides[slot].IsNull()) {
+        return component.overrides[slot];
+    }
+
+    if (slot < mesh.slotMaterials.Size() && !mesh.slotMaterials[slot].IsNull()) {
+        return mesh.slotMaterials[slot];
+    }
+
+    return EngineDefaultSurfaceMaterialId;
+}
+
 Result<void> AddDiagnostic(ExtractState& state, IgnisDiagnosticCode code,
                            IgnisDiagnosticSeverity severity, ObjectHandle object,
                            const LightBakeKey& objectKey, uint64 detail) noexcept {
@@ -462,7 +554,17 @@ Result<void> AddDiagnostic(ExtractState& state, IgnisDiagnosticCode code,
     return state.diagnostics.TryPushBack(diagnostic);
 }
 
-Result<void> Assemble(ExtractState& state, BakeExtractResult& out) noexcept {
+bool HasError(const ExtractState& state) noexcept {
+    for (const PendingDiagnostic& diagnostic : state.diagnostics) {
+        if (diagnostic.severity == IgnisDiagnosticSeverity::Error) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> AssembleScene(ExtractState& state, BakeExtractResult& out) noexcept {
     out.scene.settings = state.settings;
     out.scene.origin = extract_assemble::OriginOf(state);
     if (auto instances = extract_assemble::AssembleInstances(state, out); !instances) {
@@ -473,11 +575,11 @@ Result<void> Assemble(ExtractState& state, BakeExtractResult& out) noexcept {
         return lights;
     }
 
-    if (auto scene = extract_assemble::AddSceneDiagnostics(state, out.scene); !scene) {
-        return scene;
-    }
+    return extract_assemble::AddSceneDiagnostics(state, out.scene);
+}
 
-    return extract_assemble::AssembleDiagnostics(state, out);
+Result<void> AssembleDiagnostics(ExtractState& state, BakeExtractResult& out) noexcept {
+    return extract_assemble::FillDiagnostics(state, out);
 }
 
 } // namespace rocks::bake_extract

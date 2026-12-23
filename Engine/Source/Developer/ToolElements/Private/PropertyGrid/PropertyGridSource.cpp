@@ -25,6 +25,11 @@ Result<SharedPtr<Element>> PropertyGridSource::MakeNameExtension(const PropertyG
     return Result<SharedPtr<Element>>::Success(SharedPtr<Element>{});
 }
 
+Result<SharedPtr<Element>> PropertyGridSource::MakeCategoryHeader(const PropertyGridItem&,
+                                                                  Allocator&) noexcept {
+    return Result<SharedPtr<Element>>::Success(SharedPtr<Element>{});
+}
+
 void PropertyGridSource::OnResetToDefault(uint64) noexcept {
 }
 

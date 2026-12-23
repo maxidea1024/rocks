@@ -294,11 +294,21 @@ TEST(UiRender_LaneRendererMovesScenePacketsOnce) {
     laneScenesDestroyed = 0;
     {
         LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
-        auto scene = renderer.CreateRenderTarget(8, 8, UiTextureSampling::Image);
+        auto scene =
+            renderer.CreateRenderTarget(8, 8, UiTextureSampling::Image, UiTargetBlendSpace::Linear);
         auto target = renderer.CreateRenderTarget(8, 8, UiTextureSampling::Image);
         REQUIRE(scene && target);
         DrawBatch batch(bench.allocator);
         UiDrawBuffer buffer(bench.allocator);
+        // 장면은 선형 값을 내므로 감마 타깃에 쌓은 장면 pass는 프레임을 거부한다(53.8절 1항).
+        {
+            FrameArena arena(bench.allocator);
+            UiDrawBuffer wrong(bench.allocator);
+            REQUIRE(wrong.AddScenePass(target.Value(), 8, 8, {0, 0, 0, 1}));
+            REQUIRE(wrong.AddOffscreen(target.Value(), 8, 8, {0, 0, 0, 1}, batch));
+            CHECK(renderer.RecordWindows(arena, wrong).Error() == ErrorCode::InvalidArgument);
+        }
+
         auto extract = buffer.AddScenePass(scene.Value(), 8, 8, {0, 0, 1, 1});
         REQUIRE(extract);
         REQUIRE(extract.Value().Post(LaneScene{3}, &RecordLaneScene));
@@ -930,10 +940,10 @@ TEST(UiRender_LaneRendererRegistersExternalTextures) {
     CHECK(bench.lane.Handles().Count() == 0);
 }
 
-// 보관 형식 묶음(Docs/Design/UiToolkit 45.7절 SH-F3): 창 형식이 보관 표면 형식(RGBA8UnormSrgb)과
-// 다르면 고정 파이프라인 묶음을 하나 더 만들고, 같으면 하나다. 셰이더 교체는 두 묶음을 다 바꾸고
-// 닫기는 둘 다 Retire한다.
-TEST(UiRender_LaneRendererBuildsASurfaceSetForOtherWindowFormats) {
+// 혼합 공간 묶음(Docs/Design/UiToolkit 53.8절 4항): 창이 어느 공간이든 감마·선형 고정 파이프라인
+// 묶음을 둘 다 만든다. 셰이더 교체는 두 묶음을 다 바꾸고 닫기는 둘 다 Retire한다. 두 형식이 아닌
+// 창은 아무것도 만들지 않고 거부한다.
+TEST(UiRender_LaneRendererBuildsGammaAndLinearSets) {
     SystemAllocator allocator;
     RecordingDevice device(allocator);
     testing::UiShaderRegistry types(allocator);
@@ -942,34 +952,40 @@ TEST(UiRender_LaneRendererBuildsASurfaceSetForOtherWindowFormats) {
                                                &testing::FillUiLayout);
     REQUIRE(shaders.ready);
 
-    UiLaneRenderer bgra(allocator);
-    REQUIRE(bgra.Open(device, shaders.set, testing::BgraWindow));
-    CHECK(device.PipelineCreateCalls() == 2 * testing::UiFixedPipelineCount);
-    CHECK(device.LivePipelines() == 2 * testing::UiFixedPipelineCount);
+    UiLaneRenderer unsupported(allocator);
+    CHECK(unsupported.Open(device, shaders.set, graphics::PixelFormat::BGRA8UnormSrgb).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(!unsupported.IsOpen());
+    CHECK(device.PipelineCreateCalls() == 0);
+
+    UiLaneRenderer linear(allocator);
+    REQUIRE(linear.Open(device, shaders.set, testing::LinearWindow));
+    CHECK(device.PipelineCreateCalls() == testing::UiOpenPipelineCount);
+    CHECK(device.LivePipelines() == testing::UiOpenPipelineCount);
 
     // 교체는 두 묶음을 새로 만들고 옛 두 묶음을 모두 Retire한다.
     render::testing::RegistryShaderSet swapped(allocator, device, types.registry,
                                                &testing::FillUiLayout);
     REQUIRE(swapped.ready);
-    REQUIRE(bgra.ReloadShaders(device, swapped.set));
-    CHECK(device.PipelineCreateCalls() == 4 * testing::UiFixedPipelineCount);
-    CHECK(device.LivePipelines() == 2 * testing::UiFixedPipelineCount);
-    bgra.Close(device);
+    REQUIRE(linear.ReloadShaders(device, swapped.set));
+    CHECK(device.PipelineCreateCalls() == 2 * testing::UiOpenPipelineCount);
+    CHECK(device.LivePipelines() == testing::UiOpenPipelineCount);
+    linear.Close(device);
     CHECK(device.LivePipelines() == 0);
 
     const uint64 before = device.PipelineCreateCalls();
-    UiLaneRenderer rgba(allocator);
-    REQUIRE(rgba.Open(device, shaders.set, testing::SurfaceFormat));
-    CHECK(device.PipelineCreateCalls() == before + testing::UiFixedPipelineCount);
-    CHECK(device.LivePipelines() == testing::UiFixedPipelineCount);
-    rgba.Close(device);
+    UiLaneRenderer gamma(allocator);
+    REQUIRE(gamma.Open(device, shaders.set, testing::SurfaceFormat));
+    CHECK(device.PipelineCreateCalls() == before + testing::UiOpenPipelineCount);
+    CHECK(device.LivePipelines() == testing::UiOpenPipelineCount);
+    gamma.Close(device);
     CHECK(device.LivePipelines() == 0);
 }
 
-// BGRA 창으로 연 렌더러는 보관 pass·표면 흐림 pass·오프스크린 대상 pass를 보관 형식
-// 파이프라인으로, 창(스왑 체인) 대상 pass만 창 형식 파이프라인으로 그린다. 유리가 쓰는 배경 복사
-// 텍스처도 그 pass 대상 형식이다(45.7절 SH-F3).
-TEST(UiRender_LaneRendererDrawsSurfacesWithTheSurfaceFormatSet) {
+// 선형 창으로 연 렌더러는 감마 표면의 보관 pass·표면 흐림 pass·오프스크린 대상 pass를 감마
+// 묶음으로, 창(스왑 체인) 대상 pass만 선형 묶음으로 그린다. 유리가 쓰는 배경 복사 텍스처도 그 pass
+// 대상 형식이다(53.8절 1·4항).
+TEST(UiRender_LaneRendererDrawsEachTargetWithItsBlendSpaceSet) {
     testing::LaneBench bench;
     testing::UiShaderRegistry types(bench.allocator);
     REQUIRE(types.ready);
@@ -977,7 +993,7 @@ TEST(UiRender_LaneRendererDrawsSurfacesWithTheSurfaceFormatSet) {
                                                &testing::FillUiLayout);
     REQUIRE(shaders.ready);
     REQUIRE(bench.Start());
-    REQUIRE(bench.laneRenderer.Open(bench.device, shaders.set, testing::BgraWindow));
+    REQUIRE(bench.laneRenderer.Open(bench.device, shaders.set, testing::LinearWindow));
     {
         LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
         // 기록 장치는 OS 창을 보지 않는다(null이 아니기만 하면 된다).
@@ -1020,8 +1036,8 @@ TEST(UiRender_LaneRendererDrawsSurfacesWithTheSurfaceFormatSet) {
         CHECK(bench.laneRenderer.Statistics().surfaceBlurs == 1);
         CHECK(bench.device.ValidationErrorCount() == 0);
 
-        // 묶은 순서: 보관 pass·흐림 사슬(보관 형식), 창 대상 pass(창 형식), 오프스크린 대상
-        // pass(보관 형식)다 — 형식이 바뀌는 곳은 정확히 두 번이다.
+        // 묶은 순서: 보관 pass·흐림 사슬(감마), 창 대상 pass(선형), 오프스크린 대상
+        // pass(감마)다 — 형식이 바뀌는 곳은 정확히 두 번이다.
         const Span<const graphics::PixelFormat> bound = bench.device.BoundPipelineFormats();
         REQUIRE(bound.Size() >= 3);
         CHECK(bound[0] == testing::SurfaceFormat);
@@ -1029,19 +1045,20 @@ TEST(UiRender_LaneRendererDrawsSurfacesWithTheSurfaceFormatSet) {
         usize changes = 0;
         usize windowBinds = 0;
         for (usize index = 0; index < bound.Size(); ++index) {
-            CHECK((bound[index] == testing::BgraWindow || bound[index] == testing::SurfaceFormat));
-            windowBinds += bound[index] == testing::BgraWindow ? 1 : 0;
+            CHECK(
+                (bound[index] == testing::LinearWindow || bound[index] == testing::SurfaceFormat));
+            windowBinds += bound[index] == testing::LinearWindow ? 1 : 0;
             changes += index != 0 && bound[index] != bound[index - 1] ? 1 : 0;
         }
 
         CHECK(windowBinds != 0);
         CHECK(changes == 2);
 
-        // 배경 복사 대상 텍스처는 보관 pass에서 보관 형식, 창 pass에서 창 형식이다.
+        // 배경 복사 대상 텍스처는 보관 pass에서 감마, 창 pass에서 선형 형식이다.
         const Span<const graphics::PixelFormat> copies = bench.device.CopyPassTargetFormats();
         REQUIRE(copies.Size() == 2);
         CHECK(copies[0] == testing::SurfaceFormat);
-        CHECK(copies[1] == testing::BgraWindow);
+        CHECK(copies[1] == testing::LinearWindow);
 
         renderer.ReleaseTexture(mask.Value());
         renderer.ReleaseTexture(blurred.Value());

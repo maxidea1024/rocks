@@ -1,0 +1,165 @@
+#include <Base/InitializerList.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <ObjectSerialization/ObjectGraph.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/Level.generated.h>
+#include <World/World.h>
+#include <World/WorldCreationPermit.h>
+
+// 스트리밍 셀 편입 옵션 시험이다(Docs/Design/WorldStreaming 4.3.1·4.10절): 셀 번호를 Level 레코드가
+// 기억하고, 셀과 함께 쓸 수 없는 옵션이면 World를 바꾸지 않고 거절한다.
+using namespace rocks;
+namespace world_level_streaming_cell_tests_file {
+
+namespace {
+
+constexpr AssetId MapAsset{Guid{0x43454c4c4d415000ull, 1}};
+constexpr Guid SomeInstance{0x43454c4c00000000ull, 2};
+constexpr int32 SomeCell = 3;
+
+struct CellFixture {
+    CellFixture() noexcept : types(allocator), modules(types, allocator) {
+        WorldDesc desc;
+        desc.name = "LevelStreamingCell";
+        desc.context = {0x4c56534cull, 1};
+        desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        desc.kind = WorldKind::Game;
+        if (!RegisterWorldTypes(modules)) {
+            return;
+        }
+
+        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        if (created) {
+            world = Move(created.Value());
+            ready = world->Initialize().IsOk();
+        }
+    }
+
+    ~CellFixture() {
+        if (ready) {
+            CHECK(world->Shutdown());
+        }
+
+        world.Reset();
+        CHECK(modules.Unregister().IsOk());
+    }
+
+    // Actor 하나가 든 편입 전 Level이다.
+    Result<RootRef<Object>> MakeLevel() noexcept {
+        using Out = Result<RootRef<Object>>;
+        auto source = world->CreateLevel("Source");
+        if (!source) {
+            return Out::Failure(source.Error());
+        }
+
+        SpawnParams params;
+        params.level = source.Value();
+        if (auto actor = world->SpawnActor<Actor>(params); !actor) {
+            return Out::Failure(actor.Error());
+        }
+
+        auto bytes = SaveObjectGraph(allocator, world->Objects(), world->Access(), source.Value());
+        if (!bytes) {
+            return Out::Failure(bytes.Error());
+        }
+
+        if (auto destroyed = world->DestroyLevel(source.Value()); !destroyed) {
+            return Out::Failure(destroyed.Error());
+        }
+
+        auto permit = world->BeginExternalCreation();
+        if (!permit) {
+            return Out::Failure(permit.Error());
+        }
+
+        ObjectGraphLoadOptions options;
+        options.worldOnlyCreationKey = permit.Value().CreationKey();
+        return LoadObjectGraph(allocator, world->Objects(), types, world->Access(),
+                               bytes.Value().View(), options);
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    UniquePtr<World> world;
+    bool ready = false;
+};
+
+LevelAdoptOptions CellOptions(int32 cell) noexcept {
+    LevelAdoptOptions options;
+    options.levelAsset = MapAsset;
+    options.streamingCell = cell;
+    return options;
+}
+
+} // namespace
+
+// 셀 번호는 레코드에 남고, 셀이 아닌 Level은 NoStreamingCell, 이 World의 Level이 아니면
+// StaleHandle이다.
+TEST(LevelStreamingCell_RecordedAtAdoption) {
+    CellFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    for (const int32 cell : {0, SomeCell, NoStreamingCell}) {
+        auto root = fixture.MakeLevel();
+        REQUIRE(root);
+        const ObjectHandle level = root.Value().Handle();
+        CHECK(world.GetLevelStreamingCell(level).Error() == ErrorCode::StaleHandle);
+        REQUIRE(world.AdoptLevel(Move(root.Value()), CellOptions(cell)));
+        auto stored = world.GetLevelStreamingCell(level);
+        CHECK(stored && stored.Value() == cell);
+        CHECK(world.MainLevel() != level);
+        REQUIRE(world.DestroyLevel(level));
+        // 파괴를 기다리는 동안은 아직 이 World의 Level이다.
+        auto pending = world.GetLevelStreamingCell(level);
+        CHECK(pending && pending.Value() == cell);
+        REQUIRE(world.Settle());
+        CHECK(world.GetLevelStreamingCell(level).Error() == ErrorCode::StaleHandle);
+    }
+
+    auto created = world.CreateLevel("Plain");
+    REQUIRE(created);
+    auto plain = world.GetLevelStreamingCell(created.Value());
+    CHECK(plain && plain.Value() == NoStreamingCell);
+    CHECK(world.GetLevelStreamingCell(ObjectHandle{}).Error() == ErrorCode::StaleHandle);
+}
+
+// 음수 번호·주 Level·레벨 인스턴스·옮긴 레벨·레벨 에셋 없음은 InvalidArgument이고 World가
+// 그대로다.
+TEST(LevelStreamingCell_RejectsOtherOptions) {
+    CellFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    constexpr uint32 Cases = 5;
+    for (uint32 index = 0; index < Cases; ++index) {
+        LevelAdoptOptions options = CellOptions(SomeCell);
+        switch (index) {
+        case 0:
+            options.streamingCell = NoStreamingCell - 1;
+            break;
+        case 1:
+            options.main = true;
+            break;
+        case 2:
+            options.levelInstanceGuid = SomeInstance;
+            break;
+        case 3:
+            options.levelTransform.translation = Vec3d(10.0, 0.0, 0.0);
+            break;
+        default:
+            options.levelAsset = AssetId{};
+            break;
+        }
+
+        auto root = fixture.MakeLevel();
+        REQUIRE(root);
+        const ObjectHandle level = root.Value().Handle();
+        CHECK(world.AdoptLevel(Move(root.Value()), Move(options)).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(!world.HasLevel(level) && world.MainLevel() != level);
+    }
+}
+
+} // namespace world_level_streaming_cell_tests_file

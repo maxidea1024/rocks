@@ -1,8 +1,10 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Material/MaterialInstanceResolution.h>
+#include <Material/MaterialReferenceTables.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
 #include <Object/ObjectHandle.h>
 
@@ -55,6 +57,29 @@ inline constexpr usize MaxMaterialInstanceChain = 64;
 // (Resolve의 오류), 할당 실패. 실패하면 out 내용은 정해지지 않는다.
 ROCKS_MATERIAL_API Result<MaterialInstanceResolution> ResolveMaterialInstanceParameters(
     ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle material,
+    Array<material::MaterialParameterInfo>& parameters, Array<ObjectHandle>& textures) noexcept;
+
+// 준 파라미터 표에 material 사슬의 override를 덮는다(Docs/Design/Ignis 결정 IGD55 —
+// ResolveMaterialInstanceParameters에서 주인 표를 정하는 앞부분을 뺀 것과 같은 규칙이다). 쿠킹
+// 표가 없는 에디터 패키지에서, 부르는 쪽이 그 material의 유효 static 값으로 번역해 표를 직접 만든
+// 경우에 쓴다(MaterialCook MaterialTranslationLinker — 조명 굽기). 그래서 static override 경고를
+// 내지 않는다.
+// - table: 주인 파라미터 표다(CompareParameterKeys 순·유일). parameters와 겹치면 안 된다.
+// - referenced: table의 texture 번호가 가리키는 번호 공간이다(ResolveMaterialReferenceTables —
+//   Texture는 textures, SparseVolumeTexture는 sparseVolumeTextures).
+// - parameters·textures: ResolveMaterialInstanceParameters와 같은 결과다.
+//
+// 사용 예:
+//   if (auto applied = ApplyMaterialInstanceOverrides(registry, access, asset, table.View(),
+//                                                     references, parameters,
+//                                                     textures);
+//       !applied) { ... }
+//
+// 오류: ResolveMaterialInstanceParameters와 같다(표가 정렬·유일이 아니거나 텍스처 번호가 범위
+// 밖이면 CorruptData). 실패하면 out 내용은 정해지지 않는다.
+ROCKS_MATERIAL_API Result<void> ApplyMaterialInstanceOverrides(
+    ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle material,
+    Span<const material::MaterialParameterInfo> table, const MaterialReferenceTables& referenced,
     Array<material::MaterialParameterInfo>& parameters, Array<ObjectHandle>& textures) noexcept;
 
 } // namespace rocks

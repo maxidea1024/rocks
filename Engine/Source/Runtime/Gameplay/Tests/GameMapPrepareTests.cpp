@@ -91,6 +91,48 @@ public:
     static inline bool reservedDuringInit = false;
 };
 
+// 맵을 여는 동안의 동기 구간 상태를 적고 InitGame에서 OpenWorld를 다시 부르는 Director다.
+class BlockingProbeDirector final : public GameDirector {
+    ROCKS_NATIVE_TYPE(BlockingProbeDirector, GameDirector, 0x3fd1c86a94e27b05ull,
+                      0xc96b02e7f5a81d34ull)
+
+public:
+    explicit BlockingProbeDirector(Allocator& allocator) noexcept : GameDirector(allocator) {
+    }
+
+    Result<void> InitGame(StringView mapName, StringView options) noexcept override {
+        ++inits;
+        initInFrame = engine->IsInFrame();
+        initAllowed = engine->IsBlockingAllowed();
+        MapDesc again;
+        again.name = "Again";
+        auto reopened = client->WithInstance(
+            [&again](GameInstance& instance) noexcept { return instance.OpenWorld(again); });
+        reopenError = reopened ? ErrorCode::None : reopened.Error();
+        return GameDirector::InitGame(mapName, options);
+    }
+
+    static void Reset(Engine* usedEngine, GameInstanceClient* usedClient) noexcept {
+        engine = usedEngine;
+        client = usedClient;
+        inits = 0;
+        prepareInFrame = false;
+        prepareAllowed = false;
+        initInFrame = false;
+        initAllowed = false;
+        reopenError = ErrorCode::None;
+    }
+
+    static inline Engine* engine = nullptr;
+    static inline GameInstanceClient* client = nullptr;
+    static inline uint32 inits = 0;
+    static inline bool prepareInFrame = false;
+    static inline bool prepareAllowed = false;
+    static inline bool initInFrame = false;
+    static inline bool initAllowed = false;
+    static inline ErrorCode reopenError = ErrorCode::None;
+};
+
 // GameDirector가 아닌 Actor다(맵 override에 적으면 열기가 InvalidArgument).
 class NotDirectorActor final : public Actor {
     ROCKS_NATIVE_TYPE(NotDirectorActor, Actor, 0x61e5a3b9d0c27f84ull, 0x8b2d4f07c9a316e5ull)
@@ -180,6 +222,10 @@ Result<void> RegisterMapTypes(TypeRegistry& types) noexcept {
 
     if (registered) {
         registered = RegisterOne<FailingInitDirector>(types);
+    }
+
+    if (registered) {
+        registered = RegisterOne<BlockingProbeDirector>(types);
     }
 
     if (registered) {
@@ -460,6 +506,43 @@ TEST(GameMapPrepare_DeferredRequestPrepares) {
     REQUIRE(fixture.engine->RunFrame());
     CHECK(fixture.hooks.requested.Error() == ErrorCode::InvalidArgument);
     CHECK(fixture.Current() == world && map.prepares == 1);
+}
+
+// 프레임 안 맵 이동: prepare만 엔진 동기 구간 안이다(Docs/Design/WorldStreaming 4.7.2절). Director
+// InitGame과 편입 뒤 World 시작은 구간 밖이고, 여는 도중 InitGame이 부른 OpenWorld는 Busy다.
+TEST(GameMapPrepare_DeferredPrepareRunsInBlockingSection) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    PreparedMap map(fixture.allocator);
+    map.engine = fixture.engine.Get();
+    map.directorOverride = ObjectTypeIdOf<BlockingProbeDirector>();
+    BlockingProbeDirector::Reset(fixture.engine.Get(), fixture.client.Get());
+    map.onPrepare = []() noexcept {
+        const Engine& engine = *BlockingProbeDirector::engine;
+        BlockingProbeDirector::prepareInFrame = engine.IsInFrame();
+        BlockingProbeDirector::prepareAllowed = engine.IsBlockingAllowed();
+    };
+    fixture.hooks.request = PreparedMapDesc("Travel", map);
+    fixture.hooks.pending = true;
+    REQUIRE(fixture.engine->RunFrame());
+    REQUIRE(fixture.hooks.requested.IsOk());
+    REQUIRE(map.prepares == 1 && BlockingProbeDirector::inits == 1);
+    CHECK(BlockingProbeDirector::prepareInFrame && BlockingProbeDirector::prepareAllowed);
+    CHECK(BlockingProbeDirector::initInFrame && !BlockingProbeDirector::initAllowed);
+    CHECK(BlockingProbeDirector::reopenError == ErrorCode::Busy);
+    CHECK(!fixture.engine->IsBlockingAllowed());
+    World* world = fixture.Current();
+    REQUIRE(world != nullptr);
+    CHECK(world->MainLevel() == map.level && world->State() == WorldState::Playing);
+
+    // prepare가 실패해도 구간은 닫힌다.
+    map.prepareError = ErrorCode::DependencyFailed;
+    fixture.hooks.request = PreparedMapDesc("Broken", map);
+    fixture.hooks.pending = true;
+    (void)fixture.engine->RunFrame();
+    CHECK(map.prepares == 2 && fixture.Current() == nullptr);
+    CHECK(!fixture.engine->IsBlockingAllowed());
+    BlockingProbeDirector::Reset(nullptr, nullptr);
 }
 
 // Director InitGame에서 유효 WorldSettings는 맵의 것(주 예약)이고 그 override가 보인다.

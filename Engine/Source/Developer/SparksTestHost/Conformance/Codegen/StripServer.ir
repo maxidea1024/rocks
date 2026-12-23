@@ -1,0 +1,360 @@
+function GoneRate()
+L0:
+    FAULT 5    ; 10:20
+
+function GoneDeep()
+L0:
+    FAULT 5    ; 14:20
+
+function KeptShared()
+  s0: int [I64]
+L0:
+    s0 = LOADINT 5    ; 20:12
+    RETURN s0    ; 20:5
+
+function KeptAlone()
+  s0: int [I64]
+L0:
+    s0 = CALL KeptByAlone()    ; 25:12
+    RETURN s0    ; 25:5
+
+function KeptByAlone()
+  s0: int [I64]
+L0:
+    s0 = LOADINT 7    ; 29:12
+    RETURN s0    ; 29:5
+
+function KeptPing(s0)
+  s0 n: int [I64]
+  s1: int [I64]
+  s2: int [I64]
+  s3: int [I64]
+L0:
+    s1 = CALL KeptPong(s0)    ; 33:12
+    s2 = CALL KeptByPing()    ; 33:26
+    s3 = ADD.I64 s1, s2    ; 33:12
+    RETURN s3    ; 33:5
+
+function KeptPong(s0)
+  s0 n: int [I64]
+  s1: int [I64]
+L0:
+    s1 = CALL KeptPing(s0)    ; 37:12
+    RETURN s1    ; 37:5
+
+function KeptByPing()
+  s0: int [I64]
+L0:
+    s0 = LOADINT 8    ; 41:12
+    RETURN s0    ; 41:5
+
+handler Chest.on Enable()
+  r0 this: Chest
+  r1: Actor
+  s2: bool [Bool]
+  s3: int [I64]
+  s4: int [I64]
+  s5: int [I64]
+  s6: bool [Bool]
+  r7: Actor
+  s8: bool [Bool]
+  s9: int [I64]
+  s10: int [I64]
+  s11: bool [Bool]
+  r12: Actor
+  s13: bool [Bool]
+  r14: Actor
+  s15: bool [Bool]
+  s16: int [I64]
+  r17: Actor
+  s18: bool [Bool]
+  s19: int [I64]
+  r20: Actor
+  s21: bool [Bool]
+  s22: int [I64]
+  s23: int [I64]
+  s24: int [I64]
+  s25: int [I64]
+L0:
+    r1 = GETF r0.Component.Owner    ; 49:13
+    s2 = GETF r1.Actor.HasAuthority    ; 49:13
+    BRANCH s2, L1, L2    ; 49:13
+L1:
+    FAULT 5    ; 49:33
+L2:
+    s3 = CALL KeptShared()    ; 52:21
+    SETF r0.Chest.Local, s3    ; 52:13
+    JUMP L3    ; 49:9
+L3:
+    s4 = GETF r0.Chest.Local    ; 56:13
+    s5 = LOADINT 0    ; 56:21
+    s6 = GT s4, s5    ; 56:13
+    BRANCH s6, L6, L5    ; 56:13
+L4:
+    FAULT 5    ; 56:64
+L5:
+    s9 = GETF r0.Chest.Local    ; 60:13
+    s10 = LOADINT 1    ; 60:21
+    s11 = GT s9, s10    ; 60:13
+    BRANCH s11, L10, L9    ; 60:13
+L6:
+    r7 = GETF r0.Component.Owner    ; 56:26
+    s8 = GETF r7.Actor.HasAuthority    ; 56:26
+    BRANCH s8, L7, L5    ; 56:26
+L7:
+    FAULT 5    ; 56:48
+L8:
+    FAULT 5    ; 60:66
+L9:
+    r14 = GETF r0.Component.Owner    ; 64:14
+    s15 = GETF r14.Actor.HasAuthority    ; 64:14
+    BRANCH s15, L15, L12    ; 64:14
+L10:
+    r12 = GETF r0.Component.Owner    ; 60:27
+    s13 = GETF r12.Actor.HasAuthority    ; 60:27
+    BRANCH s13, L11, L9    ; 60:27
+L11:
+    FAULT 5    ; 60:49
+L12:
+    s16 = LOADINT 3    ; 65:21
+    SETF r0.Chest.Local, s16    ; 65:13
+    JUMP L14    ; 64:9
+L13:
+    FAULT 5    ; 66:16
+L14:
+    r17 = GETF r0.Component.Owner    ; 70:15
+    s18 = GETF r17.Actor.HasAuthority    ; 70:15
+    BRANCH s18, L19, L16    ; 70:15
+L15:
+    FAULT 5    ; 64:36
+L16:
+    s19 = LOADINT 4    ; 71:21
+    SETF r0.Chest.Local, s19    ; 71:13
+    JUMP L18    ; 70:9
+L17:
+    FAULT 5    ; 72:16
+L18:
+    r20 = GETF r0.Component.Owner    ; 77:14
+    s21 = GETF r20.Actor.HasAuthority    ; 77:14
+    BRANCH s21, L21, L20    ; 77:14
+L19:
+    FAULT 5    ; 70:37
+L20:
+    s22 = LOADINT 5    ; 78:21
+    SETF r0.Chest.Local, s22    ; 78:13
+    JUMP L21    ; 77:9
+L21:
+    s23 = GETF r0.Chest.Local    ; 81:9
+    s24 = LOADINT 1    ; 81:18
+    s25 = ADD.I64 s23, s24    ; 81:9
+    SETF r0.Chest.Local, s25    ; 81:9
+    RETURN    ; 82:5
+
+handler Chest.on Disable()
+  r0 this: Chest
+  s1: int [I64]
+  r2: Actor
+  s3: bool [Bool]
+L0:
+    s1 = LOADINT 6    ; 85:17
+    SETF r0.Chest.Local, s1    ; 85:9
+    r2 = GETF r0.Component.Owner    ; 86:14
+    s3 = GETF r2.Actor.HasAuthority    ; 86:14
+    BRANCH s3, L2, L1    ; 86:14
+L1:
+    RETURN    ; 87:13
+L2:
+    FAULT 5    ; 90:9
+
+function Chest.KeptGuarded()
+  r0 this: Chest
+  r1: Actor
+  s2: bool [Bool]
+  s3: int [I64]
+L0:
+    r1 = GETF r0.Component.Owner    ; 95:14
+    s2 = GETF r1.Actor.HasAuthority    ; 95:14
+    BRANCH s2, L2, L1    ; 95:14
+L1:
+    s3 = LOADINT 1    ; 96:20
+    RETURN s3    ; 96:13
+L2:
+    FAULT 5    ; 99:9
+
+function Chest.KeptValue()
+  r0 this: Chest
+  s1: bool [Bool]
+  r2: Actor
+  s3: bool [Bool]
+  s4: int [I64]
+  s5: int [I64]
+  s6: bool [Bool]
+L0:
+    r2 = GETF r0.Component.Owner    ; 104:16
+    s3 = GETF r2.Actor.HasAuthority    ; 104:16
+    BRANCH s3, L3, L1    ; 104:16
+L1:
+    s1 = LOADINT 0    ; 104:16
+    JUMP L2    ; 104:16
+L2:
+    RETURN s1    ; 104:9
+L3:
+    s4 = CALL KeptShared()    ; 104:38
+    s5 = LOADINT 1    ; 104:53
+    s6 = GT s4, s5    ; 104:38
+    s1 = MOVE s6    ; 104:16
+    JUMP L2    ; 104:16
+
+function Chest.GoneRequest(s1)
+  r0 this: Chest
+  s1 roll: int [I64]
+L0:
+    FAULT 5    ; 108:31
+
+function Chest.GoneCheck(s1)
+  r0 this: Chest
+  s1 roll: int [I64]
+L0:
+    FAULT 5    ; 113:35
+
+function Chest.Score(s1)
+  r0 this: Chest
+  s1 roll: int [I64]
+L0:
+    FAULT 5    ; 118:30
+
+function Chest.GoneRoll()
+  r0 this: Chest
+L0:
+    FAULT 5    ; 122:29
+
+function Chest.KeptAnnounce(s1)
+  r0 this: Chest
+  s1 level: int [I64]
+L0:
+    SETF r0.Chest.Local, s1    ; 128:9
+    RETURN    ; 129:5
+
+function Chest.KeptTell(s1)
+  r0 this: Chest
+  s1 level: int [I64]
+  s2: int [I64]
+  s3: int [I64]
+L0:
+    s2 = LOADINT 1    ; 133:25
+    s3 = ADD.I64 s1, s2    ; 133:17
+    SETF r0.Chest.Local, s3    ; 133:9
+    RETURN    ; 134:5
+
+handler Chest.on Tick()
+  r0 this: Chest
+  s1: int [I64]
+L0:
+    s1 = LOADINT 3    ; 137:28
+    CALL.RPC Chest.GoneRequest(r0, s1)    ; 137:9
+    RETURN    ; 138:5
+
+handler Chest.on Owner.Ordered(r1)
+  r0 this: Chest
+  r1 by: Actor
+L0:
+    FAULT 5    ; 141:33
+
+function Chest.$init()
+  r0 this: Chest
+  s1: bool [Bool]
+  s2: int [I64]
+L0:
+    s1 = LOADINT 0    ; 45:5
+    SETF r0.Chest.Open, s1    ; 45:5
+    s2 = LOADINT 0    ; 46:5
+    SETF r0.Chest.Local, s2    ; 46:5
+    RETURN    ; 145:1
+
+function GoldChest.GoneRoll()
+  r0 this: GoldChest
+L0:
+    FAULT 5    ; 149:33
+
+handler GoldChest.on Start()
+  r0 this: GoldChest
+  r1: Actor
+  s2: bool [Bool]
+L0:
+    r1 = GETF r0.Component.Owner    ; 154:13
+    s2 = GETF r1.Actor.HasAuthority    ; 154:13
+    BRANCH s2, L1, L2    ; 154:13
+L1:
+    FAULT 5    ; 154:33
+L2:
+    RETURN    ; 157:5
+
+handler Gate.on Enable()
+  r0 this: Gate
+  s1: bool [Bool]
+L0:
+    s1 = GETF r0.Actor.HasAuthority    ; 164:13
+    BRANCH s1, L1, L2    ; 164:13
+L1:
+    FAULT 5    ; 164:27
+L2:
+    RETURN    ; 167:5
+
+handler Gate.on this.Respawned()
+  r0 this: Gate
+L0:
+    FAULT 5    ; 169:25
+
+function Gate.$init()
+  r0 this: Gate
+  s1: bool [Bool]
+L0:
+    s1 = LOADINT 0    ; 161:5
+    SETF r0.Gate.Up, s1    ; 161:5
+    RETURN    ; 172:1
+
+handler Lamp.on Enable()
+  r0 this: Lamp
+  r1: Actor
+  s2: bool [Bool]
+  s3: int [I64]
+L0:
+    r1 = GETF r0.Component.Owner    ; 181:13
+    s2 = GETF r1.Actor.HasAuthority    ; 181:13
+    BRANCH s2, L1, L2    ; 181:13
+L1:
+    s3 = LOADINT 1    ; 182:19
+    SETF r0.Lamp.Lit, s3    ; 182:13
+    JUMP L2    ; 181:9
+L2:
+    RETURN    ; 184:5
+
+handler Lamp.on Owner.Ordered(r1)
+  r0 this: Lamp
+  r1 by: Actor
+  s2: int [I64]
+L0:
+    s2 = LOADINT 2    ; 188:15
+    SETF r0.Lamp.Lit, s2    ; 188:9
+    RETURN    ; 189:5
+
+handler Lamp.on Door.Respawned()
+  r0 this: Lamp
+L0:
+    FAULT 5    ; 192:25
+
+handler Lamp.on Other.Respawned()
+  r0 this: Lamp
+  s1: int [I64]
+L0:
+    s1 = LOADINT 3    ; 197:15
+    SETF r0.Lamp.Lit, s1    ; 197:9
+    RETURN    ; 198:5
+
+function Lamp.$init()
+  r0 this: Lamp
+  s1: int [I64]
+L0:
+    s1 = LOADINT 0    ; 176:5
+    SETF r0.Lamp.Lit, s1    ; 176:5
+    RETURN    ; 199:1

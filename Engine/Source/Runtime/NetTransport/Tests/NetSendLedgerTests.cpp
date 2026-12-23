@@ -1,0 +1,268 @@
+#include <TestSupport/Test.h>
+#include <NetTransport/NetSendLedger.h>
+
+namespace rocks::net::test {
+namespace net_send_ledger_tests_file {
+namespace {
+
+struct FateRecorder final : public NetPacketFateSink {
+    struct Row {
+        uint64 number = 0;
+        bool delivered = false;
+        uint32 firstItem = 0;
+        usize itemCount = 0;
+    };
+
+    void OnPacketFate(const NetPacketFate& fate) noexcept override {
+        if (count < 4096) {
+            rows[count] = {fate.number, fate.delivered,
+                           fate.items.IsEmpty() ? 0 : fate.items[0].first, fate.items.Size()};
+        }
+
+        ++count;
+    }
+
+    usize CountOf(bool delivered) const noexcept {
+        usize total = 0;
+        for (usize index = 0; index < count; ++index) {
+            total += rows[index].delivered == delivered ? 1 : 0;
+        }
+
+        return total;
+    }
+
+    Row rows[4096];
+    usize count = 0;
+};
+
+void Send(NetSendLedger& ledger, uint64 number, uint64 sentNs = 0, usize itemCount = 0,
+          bool eliciting = true) noexcept {
+    NetPacketItem items[32];
+    for (NetPacketItem& item : items) {
+        item.first = static_cast<uint32>(number);
+    }
+
+    NetSendLedger::Packet packet;
+    packet.number = number;
+    packet.sentNs = sentNs == 0 ? number + 1 : sentNs;
+    packet.datagramBytes = 100;
+    packet.eliciting = eliciting;
+    ledger.Record(packet, Span<const NetPacketItem>(items, itemCount));
+}
+
+NetAckFrame AckOf(uint64 largest, uint64 mask = 0) noexcept {
+    NetAckFrame frame;
+    frame.largest = static_cast<uint16>(largest);
+    frame.mask[0] = mask;
+    return frame;
+}
+
+} // namespace
+
+TEST(NetSendLedger_RejectsUnusableCapacities) {
+    NetSendLedger ledger;
+    CHECK(ledger.TryInitialize({.packetCapacity = 0}).Error() == ErrorCode::InvalidArgument);
+    CHECK(ledger.TryInitialize({.packetCapacity = 1000}).Error() == ErrorCode::InvalidArgument);
+    CHECK(ledger.TryInitialize({.packetCapacity = 65'536}).Error() == ErrorCode::InvalidArgument);
+    CHECK(ledger.TryInitialize({.packetCapacity = 8, .itemCapacity = 8}));
+}
+
+TEST(NetSendLedger_ConfirmsInAscendingOrderWithItems) {
+    NetSendLedger ledger;
+    FateRecorder fates;
+    REQUIRE(ledger.TryInitialize({.packetCapacity = 64, .itemCapacity = 64}));
+    for (uint64 number = 0; number < 4; ++number) {
+        Send(ledger, number, 0, number);
+    }
+
+    CHECK(ledger.InFlightCount() == 4 && ledger.InFlightBytes() == 400);
+    const NetAckResult result = ledger.ProcessAck(AckOf(3, 0b111), 4, fates);
+    CHECK(result.outcome == NetAckOutcome::Accepted);
+    CHECK(result.hasRttSample && result.largestSentNs == 4);
+    REQUIRE(fates.count == 4);
+    for (uint64 number = 0; number < 4; ++number) {
+        CHECK(fates.rows[number].number == number && fates.rows[number].delivered);
+        CHECK(fates.rows[number].itemCount == number);
+        CHECK(number == 0 || fates.rows[number].firstItem == number);
+    }
+
+    CHECK(ledger.InFlightCount() == 0 && ledger.InFlightBytes() == 0);
+    // 같은 ACK가 다시 와도 결말은 한 번뿐이고 표본도 뜨지 않는다.
+    const NetAckResult again = ledger.ProcessAck(AckOf(3, 0b111), 4, fates);
+    CHECK(fates.count == 4 && !again.hasRttSample && again.unknownCount == 0);
+}
+
+TEST(NetSendLedger_ThreeLaterPacketsMakeALoss) {
+    NetSendLedger ledger;
+    FateRecorder fates;
+    REQUIRE(ledger.TryInitialize({.packetCapacity = 64, .itemCapacity = 64}));
+    for (uint64 number = 0; number < 5; ++number) {
+        Send(ledger, number);
+    }
+
+    // 2번까지 받았고 0·1번이 빠졌다. 아직 순서가 바뀐 것일 수 있다.
+    (void)ledger.ProcessAck(AckOf(2), 5, fates);
+    CHECK(fates.count == 1);
+    (void)ledger.ProcessAck(AckOf(3, 0b1), 5, fates);
+    REQUIRE(fates.count == 3);
+    CHECK(fates.CountOf(false) == 1);
+    for (usize index = 0; index < fates.count; ++index) {
+        CHECK(fates.rows[index].delivered == (fates.rows[index].number != 0));
+    }
+
+    // 손실로 정한 뒤 도착이 확인되면 모르는 ACK로 센다. 결말은 바뀌지 않는다.
+    const NetAckResult late = ledger.ProcessAck(AckOf(3, 0b111), 5, fates);
+    CHECK(late.unknownCount == 1);
+    CHECK(fates.count == 4 && fates.rows[3].number == 1 && fates.rows[3].delivered);
+}
+
+TEST(NetSendLedger_RejectsNumbersNeverSent) {
+    NetSendLedger ledger;
+    FateRecorder fates;
+    REQUIRE(ledger.TryInitialize({.packetCapacity = 64, .itemCapacity = 64}));
+    CHECK(ledger.ProcessAck(AckOf(0), 0, fates).outcome == NetAckOutcome::Invalid);
+    Send(ledger, 0);
+    // 다음에 보낼 번호가 1이므로 5는 하위 16 bit로 풀 수 없다.
+    CHECK(ledger.ProcessAck(AckOf(5), 1, fates).outcome == NetAckOutcome::Invalid);
+    CHECK(fates.count == 0);
+}
+
+TEST(NetSendLedger_RestoresNumbersAcrossThe16BitWrap) {
+    NetSendLedger ledger;
+    FateRecorder fates;
+    REQUIRE(ledger.TryInitialize({.packetCapacity = 64, .itemCapacity = 64}));
+    constexpr uint64 Base = (uint64{3} << 16) - 2;
+    for (uint64 number = Base; number < Base + 4; ++number) {
+        Send(ledger, number);
+    }
+
+    const NetAckResult result = ledger.ProcessAck(AckOf(Base + 3, 0b111), Base + 4, fates);
+    CHECK(result.outcome == NetAckOutcome::Accepted);
+    REQUIRE(fates.count == 4 && fates.CountOf(true) == 4);
+    CHECK(fates.rows[0].number == Base && fates.rows[3].number == Base + 3);
+}
+
+TEST(NetSendLedger_ExpiresByTimeAndDropsEverythingAtTheEnd) {
+    NetSendLedger ledger;
+    FateRecorder fates;
+    REQUIRE(ledger.TryInitialize({.packetCapacity = 64, .itemCapacity = 64}));
+    Send(ledger, 0, 100, 2);
+    Send(ledger, 1, 200, 2);
+    Send(ledger, 2, 300, 2);
+    ledger.ExpireBefore(99, fates);
+    CHECK(fates.count == 0);
+    ledger.ExpireBefore(200, fates);
+    CHECK(fates.count == 2 && fates.CountOf(false) == 2);
+    ledger.DropAll(fates);
+    CHECK(fates.count == 3 && fates.CountOf(false) == 3);
+    CHECK(ledger.InFlightCount() == 0);
+    ledger.DropAll(fates);
+    CHECK(fates.count == 3);
+}
+
+TEST(NetSendLedger_ReportsAConfirmedAck) {
+    NetSendLedger ledger;
+    FateRecorder fates;
+    REQUIRE(ledger.TryInitialize({.packetCapacity = 64, .itemCapacity = 64}));
+    NetSendLedger::Packet packet;
+    packet.number = 0;
+    packet.hasAck = true;
+    packet.ackLargest = 77;
+    ledger.Record(packet, {});
+    const NetAckResult result = ledger.ProcessAck(AckOf(0), 1, fates);
+    CHECK(result.hasConfirmedAck && result.confirmedAck == 77);
+    // ACK만 든 패킷은 왕복 시간의 표본이 아니다.
+    CHECK(!result.hasRttSample);
+}
+
+TEST(NetSendLedger_StopsWhenFullAndRecovers) {
+    NetSendLedger ledger;
+    FateRecorder fates;
+    REQUIRE(ledger.TryInitialize({.packetCapacity = 4, .itemCapacity = 10}));
+    CHECK(ledger.FreeItemCount() == 10);
+    Send(ledger, 0, 0, 6);
+    CHECK(ledger.FreeItemCount() == 4);
+    CHECK(ledger.CanSend(1, 4) && !ledger.CanSend(1, 5));
+    Send(ledger, 1, 0, 3);
+    Send(ledger, 2);
+    Send(ledger, 3);
+    CHECK(!ledger.CanSend(4, 0));
+    (void)ledger.ProcessAck(AckOf(0), 4, fates);
+    CHECK(ledger.CanSend(4, 0));
+    // 끝에 1칸, 앞에 6칸이 비었다. 이어 쓸 수 있는 것은 6칸이다.
+    CHECK(ledger.FreeItemCount() == 6);
+    CHECK(ledger.CanSend(4, 6) && !ledger.CanSend(4, 7));
+    Send(ledger, 4, 0, 6);
+    (void)ledger.ProcessAck(AckOf(4, 0b111), 5, fates);
+    REQUIRE(fates.count == 5 && fates.CountOf(true) == 5);
+    CHECK(fates.rows[4].itemCount == 6 && fates.rows[4].firstItem == 4);
+    CHECK(ledger.FreeItemCount() == 10);
+}
+
+TEST(NetSendLedger_ToleratesNumbersWithoutARecord) {
+    NetSendLedger ledger;
+    FateRecorder fates;
+    REQUIRE(ledger.TryInitialize({.packetCapacity = 16, .itemCapacity = 16}));
+    Send(ledger, 0);
+    Send(ledger, 5); // 1–4번은 기록 없이 보낸 것이다
+    const NetAckResult result = ledger.ProcessAck(AckOf(5, 0b11111), 6, fates);
+    CHECK(result.outcome == NetAckOutcome::Accepted);
+    CHECK(fates.count == 2 && fates.CountOf(true) == 2);
+    // 기록 없는 번호가 largest여도 그 앞의 것은 확인된다.
+    Send(ledger, 6);
+    CHECK(ledger.ProcessAck(AckOf(7, 0b1), 8, fates).outcome == NetAckOutcome::Accepted);
+    CHECK(fates.count == 3);
+}
+
+TEST(NetSendLedger_EveryPacketGetsExactlyOneFate) {
+    NetSendLedger ledger;
+    FateRecorder fates;
+    REQUIRE(ledger.TryInitialize({.packetCapacity = 128, .itemCapacity = 512}));
+    uint64 state = 7;
+    uint64 sent = 0;
+    uint64 received = 0; // 상대가 받은 가장 큰 번호의 mask를 흉내 낸다
+    uint64 mask = 0;
+    bool any = false;
+    for (uint32 step = 0; step < 3000; ++step) {
+        state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+        if (ledger.CanSend(sent, 3)) {
+            Send(ledger, sent, 1000 + step, (state >> 60) % 4);
+            if ((state >> 40) % 10 != 0) {
+                const uint64 distance = any ? sent - received : 1;
+                mask = distance >= 64 ? 0 : mask << distance;
+                if (any && distance <= 64) {
+                    mask |= uint64{1} << (distance - 1);
+                }
+
+                received = sent;
+                any = true;
+            }
+
+            ++sent;
+        }
+
+        if (any && (state >> 50) % 3 == 0) {
+            CHECK(ledger.ProcessAck(AckOf(received, mask), sent, fates).outcome ==
+                  NetAckOutcome::Accepted);
+        }
+    }
+
+    ledger.DropAll(fates);
+    CHECK(fates.count == sent);
+    REQUIRE(fates.count <= 4096);
+    static bool seen[4096];
+    for (bool& value : seen) {
+        value = false;
+    }
+
+    for (usize index = 0; index < fates.count; ++index) {
+        CHECK(!seen[fates.rows[index].number]);
+        seen[fates.rows[index].number] = true;
+    }
+
+    CHECK(ledger.InFlightCount() == 0 && ledger.InFlightBytes() == 0);
+    CHECK(ledger.FreeItemCount() == 512);
+}
+
+} // namespace net_send_ledger_tests_file
+} // namespace rocks::net::test

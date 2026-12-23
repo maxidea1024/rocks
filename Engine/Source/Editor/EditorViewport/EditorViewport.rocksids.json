@@ -1,0 +1,103 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::editor::AssetPreviewProfile::directionalLightColor",
+      "id": "1fc6459e7293426eb865ab4d51c59419",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AssetPreviewProfile::directionalLightIntensity",
+      "id": "dac32e6677fc4bc5a0cd4215efe5b5ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AssetPreviewProfile::directionalLightPitch",
+      "id": "5aada2fed3ca483cbf53c33b603448df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AssetPreviewProfile::directionalLightYaw",
+      "id": "c0675887e1e347ff961263c29c0983a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AssetPreviewProfile::exposureCompensation",
+      "id": "d97e0563377344ab9c81c435fb267dbf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AssetPreviewProfile::name",
+      "id": "1125b4e44bfa46b0934ccda6c7ccb89a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AssetPreviewProfile::showEnvironment",
+      "id": "bbb4e0aa8d144126bce6deeec14e1243",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AssetPreviewProfile::showFloor",
+      "id": "4dfa569e79ac42c58b5f7684c190c9ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AssetPreviewProfile::skyLightIntensity",
+      "id": "d8351504c3f0468e860767d201fdee70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AssetPreviewProfile::skyRotation",
+      "id": "de93e36578684bb892646866062007ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AssetPreviewSettings::profiles",
+      "id": "1a7920a5b0574ea09bda517bd3cf1dea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AssetPreviewSettings::selectedProfile",
+      "id": "003e78421abc49188a4318b9ad794916",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::AssetPreviewProfile",
+      "id": "12e3c49319da4ff896ab34111fab1d53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::AssetPreviewSettings",
+      "id": "886dd615f65e4abc85fe6e183ad2ae34",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

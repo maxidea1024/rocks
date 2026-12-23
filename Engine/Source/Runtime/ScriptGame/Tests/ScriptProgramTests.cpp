@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Error.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -277,6 +278,55 @@ TEST(ScriptProgram_MixedReadIsBusy) {
                                        "output is incomplete)",
                                        StringComparison::CaseSensitive));
     CHECK(scene.files.gateApplied);
+}
+
+// 목록의 `strip`(이 프로그램에서 뺀 코드 — SparksLanguage 14.7절)이다. 읽기는 실행 파일과 대조하지
+// 않는다(쿠킹도 읽는다).
+TEST(ScriptProgram_ReadsStrip) {
+    ProgramScene scene;
+    const ProgramModuleSpec specs[] = {{"Ping"}};
+    REQUIRE(scene.Prepare(specs));
+    REQUIRE(scene.Write());
+    auto whole = scene.Load();
+    REQUIRE(whole);
+    CHECK(whole.Value()->Strip() == sparks::CodeStrip::None);
+
+    REQUIRE(scene.WriteReplaced("\"modules\"", "\"strip\": \"server\", \"modules\""));
+    auto server = scene.Load();
+    REQUIRE(server);
+    CHECK(server.Value()->Strip() == sparks::CodeStrip::Server);
+    CHECK(server.Value()->ModuleCount() == 1);
+
+    REQUIRE(scene.WriteReplaced("\"modules\"", "\"strip\": \"client\", \"modules\""));
+    auto client = scene.Load();
+    REQUIRE(client);
+    CHECK(client.Value()->Strip() == sparks::CodeStrip::Client);
+
+    for (const char* value : {"\"\"", "\"none\"", "\"Server\"", "1", "null"}) {
+        StringBuilder<64> replaced(scene.allocator);
+        replaced.AppendFormat("\"strip\": {}, \"modules\"", value);
+        REQUIRE(scene.WriteReplaced("\"modules\"", replaced.View()));
+        CHECK(scene.RefusesWritten(ErrorCode::CorruptData,
+                                   "'strip' is not \"server\" or \"client\""));
+    }
+}
+
+// 뺀 코드가 필요한 실행 파일에서는 돌지 않는다. 빼지 않은 프로그램은 어디서나 된다.
+TEST(ScriptProgram_StripRuns) {
+    using sparks::CodeStrip;
+    using sparks::CodeStripRuns;
+    static_assert(CodeStripRuns(CodeStrip::None, true, true));
+    static_assert(CodeStripRuns(CodeStrip::None, false, true));
+    static_assert(CodeStripRuns(CodeStrip::None, true, false));
+    static_assert(!CodeStripRuns(CodeStrip::Server, true, true));
+    static_assert(CodeStripRuns(CodeStrip::Server, false, true));
+    static_assert(!CodeStripRuns(CodeStrip::Server, true, false));
+    static_assert(!CodeStripRuns(CodeStrip::Client, true, true));
+    static_assert(!CodeStripRuns(CodeStrip::Client, false, true));
+    static_assert(CodeStripRuns(CodeStrip::Client, true, false));
+    CodeStrip strip = CodeStrip::Client;
+    CHECK(!sparks::ParseCodeStrip("", strip));
+    CHECK(strip == CodeStrip::Client);
 }
 
 // 목록 형식 거부다.

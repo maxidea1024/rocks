@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetDatabase/EditorPackageCloseGuard.h>
+#include <AssetDatabase/EditorPackageUndoRetention.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
@@ -34,6 +35,7 @@ namespace rocks::editor {
 //   (void)editing.Save(heroId, lock);
 class ROCKS_EDITORBACKEND_API AssetEditing final : private PackageDirtyTracker,
                                                    private EditorPackageCloseGuard,
+                                                   private EditorPackageUndoRetention,
                                                    private EditObserver,
                                                    private AutosaveParticipant {
 public:
@@ -67,6 +69,18 @@ public:
     TransactionHistory& History() noexcept {
         return editing_.History();
     }
+
+    const TransactionHistory& History() const noexcept {
+        return editing_.History();
+    }
+
+    // 여러 에셋을 한꺼번에 고치는 조작(열린 채 재임포트 — Docs/Design/MeshEditor 10.11절)을 지금
+    // 시작할 수 있는지다. 오류: 시작 전 NotReady, 문서 닫기 통지 중·기록부가 쉬지 않음(열린
+    // Transaction·적용·통지 중)·어느 문서에 끝나지 않은 명령 끌기가 있음 Busy.
+    //
+    // 사용 예:
+    //   if (auto idle = editing.CheckIdle(); !idle) { return idle; }
+    Result<void> CheckIdle() const noexcept;
 
     // 자동 저장 참여자다(19.7절): 시작했고 기록부가 쉬지 않거나(열린 Transaction·적용·통지 중)
     // 문서 닫기 통지 중이거나 어느 문서에 끝나지 않은 명령 끌기가 있으면 미룬다. 에셋 패키지는
@@ -107,10 +121,16 @@ public:
     // 오류다(failure 진단은 code None·error·asset). 오류: 시작 전 NotReady, 앞검사 Busy, 대표 객체
     // 타입 조회 오류, 기록하지 않는 편집 구간을 열지 못함(그 오류 — hook을 부르지 않는다), hook의
     // 오류, 집합 Save의 오류(ExternalModification 포함 — failure 진단).
+    //
+    // id보다 먼저 저장해야 하는 패키지(EditorPackageSet::PendingSaves — 재임포트의 주 출력)가
+    // 있으면 그 순서로 함께 저장하고 그 id를 alsoSaved에 둔다(Docs/Design/MeshEditor 10.10절 5).
+    // 앞검사는 모든 대상에 먼저 하고, 하나라도 저장하지 못하면 id를 저장하지 않고 그 오류다(먼저
+    // 저장한 것은 저장된 채이고 alsoSaved에 있다). options는 id에만 쓴다(함께 저장하는 것은 기본
+    // 옵션이다 — 사용자가 id에 한 선택으로 다른 파일을 덮지 않는다).
     Result<void> Save(AssetId id, const AssetDatabaseLock& lock,
                       const EditorSaveOptions& options = {},
-                      Array<EditorWarning>* warnings = nullptr,
-                      AssetDiagnostic* failure = nullptr) noexcept;
+                      Array<EditorWarning>* warnings = nullptr, AssetDiagnostic* failure = nullptr,
+                      Array<AssetId>* alsoSaved = nullptr) noexcept;
 
     // 열린 패키지 id를 닫는다(19.5절 — 앞검사를 모두 끝낸 뒤 바꾼다). dirty(저장하지 않은 새 패키지
     // 포함)면 discard가 참이어야 한다. 닫기는 집합 Close가 하고 guard가 기록부를 Reset하고 그
@@ -150,6 +170,9 @@ private:
     // 뒤 기록부를 Reset하고(늘 — 다른 패키지 기록이 닫힌 객체를 고정할 수 있다) 문서를 닫는다.
     Result<void> CheckClose(Span<const AssetId> ids) noexcept override;
     void OnClosed(Span<const AssetId> ids) noexcept override;
+
+    // EditorPackageUndoRetention(AssetSystem 23.4절): 기록부가 그 패키지를 건드린 기록의 범위다.
+    BulkRetention RetentionOf(AssetId package) const noexcept override;
 
     // AutosaveParticipant(19.7절).
     bool AutosaveBlocked() noexcept override;

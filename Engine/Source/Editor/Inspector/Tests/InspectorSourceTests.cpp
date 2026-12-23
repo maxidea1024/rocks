@@ -223,8 +223,8 @@ TEST(InspectorSource_EnumOptionsAreEnumeratorTexts) {
 }
 
 // 이름 칸의 대상 이름은 Text다(Docs/Design/Localization 6.2절 LZ5a3b2): label 있는 Actor는 label
-// 그대로(값), label 없는 Actor·Component는 타입 표시 이름 번역, 대상이 둘이면(같은 타입이어도)
-// WrongContext.
+// 그대로(값), label 없는 Actor는 타입 표시 이름 번역, Component는 소유 Actor의 이름(47장 47.1절),
+// 대상이 둘이면(같은 타입이어도) WrongContext.
 TEST(InspectorSource_TargetNameIsText) {
     Fixture fixture;
     REQUIRE(fixture.Start());
@@ -245,8 +245,8 @@ TEST(InspectorSource_TargetNameIsText) {
     REQUIRE(source.SetTargets(fixture.Targets(component)).IsOk());
     auto named = source.TargetName();
     REQUIRE(named.IsOk());
-    CHECK(ShownText(named.Value(), german, fixture.allocator).View() ==
-          StringView("Probe-Komponente"));
+    CHECK(ShownText(named.Value(), german, fixture.allocator).View() == StringView("Prüf-Actor"));
+    CHECK(source.NamedObject() == actor);
 
     const ObjectHandle bare[] = {actor};
     REQUIRE(source.SetTargets(fixture.Targets(bare)).IsOk());
@@ -267,6 +267,7 @@ TEST(InspectorSource_TargetNameIsText) {
     const ObjectHandle both[] = {probe, other};
     REQUIRE(source.SetTargets(fixture.Targets(both)).IsOk());
     CHECK(source.TargetName().Error() == ErrorCode::WrongContext);
+    CHECK(source.NamedObject().IsNull());
 }
 
 // 행 이름·툴팁은 메타데이터 Text다(Docs/Design/Localization 6.2절 "LZ5a3 구현 규칙" LZ5a3b1): 번역

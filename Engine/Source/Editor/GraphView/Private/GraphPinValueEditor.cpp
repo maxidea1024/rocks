@@ -4,6 +4,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Colors/ColorPickerButton.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -50,8 +51,8 @@ void CopyPinValue(GraphNodePinValue& to, const GraphNodePinValue& from) noexcept
 bool PinValueSameShape(const nodegraph::GraphPinValueInfo& left,
                        const nodegraph::GraphPinValueInfo& right) noexcept {
     if (left.kind != right.kind || left.useAlpha != right.useAlpha ||
-        !(left.minValue == right.minValue) || !(left.maxValue == right.maxValue) ||
-        left.enumEntries.Size() != right.enumEntries.Size() ||
+        !(left.assetType == right.assetType) || !(left.minValue == right.minValue) ||
+        !(left.maxValue == right.maxValue) || left.enumEntries.Size() != right.enumEntries.Size() ||
         left.componentNames.Size() != right.componentNames.Size()) {
         return false;
     }
@@ -107,7 +108,7 @@ Result<void> GraphPinValueEditor::Initialize(Name pin, const GraphNodePinValue& 
     }
 
     initialized_ = true;
-    SetEnabled(value_.editable && sink_ != nullptr);
+    SyncEnabled();
     return ShowValue();
 }
 
@@ -117,7 +118,7 @@ Result<void> GraphPinValueEditor::Refresh(const GraphNodePinValue& value) noexce
     }
 
     CopyPinValue(value_, value);
-    SetEnabled(value_.editable && sink_ != nullptr);
+    SyncEnabled();
     if (Busy()) {
         return Result<void>::Success();
     }
@@ -133,7 +134,7 @@ bool GraphPinValueEditor::Reusable(Name pin,
 void GraphPinValueEditor::SetSink(GraphPinValueSink* sink, Guid node) noexcept {
     sink_ = sink;
     node_ = node;
-    SetEnabled(value_.editable && sink_ != nullptr);
+    SyncEnabled();
 }
 
 void GraphPinValueEditor::Detach() noexcept {
@@ -165,6 +166,10 @@ void GraphPinValueEditor::Detach() noexcept {
         text_->Editor().SetOnTextCommitted({});
     }
 
+    if (assetOwner_) {
+        assetOwner_->editor = nullptr;
+    }
+
     // TextComboBox 처리기는 Initialize 인자로만 묶인다 — sink가 없으면 반영하지 않는다.
 }
 
@@ -185,6 +190,8 @@ Result<void> GraphPinValueEditor::MakeControl() noexcept {
         return MakeCombo();
     case nodegraph::GraphPinValueKind::Text:
         return MakeText();
+    case nodegraph::GraphPinValueKind::Asset:
+        return MakeAsset();
     case nodegraph::GraphPinValueKind::None:
         break;
     }
@@ -427,6 +434,71 @@ Result<void> GraphPinValueEditor::MakeText() noexcept {
     return Result<void>::Success();
 }
 
+Result<void> GraphPinValueEditor::MakeAsset() noexcept {
+    auto owner = SharedPtr<AssetFieldOwner>::TryMake(allocator_);
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    assetOwner_ = Move(owner.Value());
+    assetOwner_->editor = this;
+    if (sink_ != nullptr) {
+        auto made = sink_->MakeAssetField(
+            {.allocator = &allocator_,
+             .shaper = shaper_,
+             .fontSize = style_.pinValueFont.size,
+             .assetType = value_.info.assetType,
+             .current = Delegate<AssetId()>::CreateLambda([held = assetOwner_]() noexcept {
+                 return held->editor != nullptr ? AssetId{held->editor->value_.value.asset}
+                                                : AssetId{};
+             }),
+             .onChanged = Delegate<void(AssetId)>::CreateLambda(
+                 [held = assetOwner_](AssetId asset) noexcept {
+                     if (held->editor != nullptr) {
+                         nodegraph::GraphPinValue next = held->editor->value_.value;
+                         next.asset = asset.value;
+                         held->editor->Commit(next);
+                     }
+                 }),
+             .enabled = Delegate<bool()>::CreateLambda([held = assetOwner_]() noexcept {
+                 return held->editor != nullptr && held->editor->value_.editable &&
+                        held->editor->sink_ != nullptr;
+             })});
+        if (made) {
+            asset_ = Move(made.Value());
+        } else {
+            // 이 노드의 다른 핀 칸은 그대로 만든다.
+            Log::Warning(LogGraphView,
+                         "An asset pin value has no asset field ({Error}); its id is shown instead",
+                         ErrorCodeName(made.Error()));
+        }
+    }
+
+    if (!asset_.element) {
+        // 공장이 없거나 실패하면 id를 글로 보인다(고칠 수 없다).
+        return MakeText();
+    }
+
+    control_ = asset_.element;
+    return TryAddChild(asset_.element);
+}
+
+void GraphPinValueEditor::SyncEnabled() noexcept {
+    const bool asset = value_.info.kind == nodegraph::GraphPinValueKind::Asset;
+    SetEnabled(asset ? HasAssetField() : value_.editable && sink_ != nullptr);
+}
+
+Result<void> GraphPinValueEditor::ShowAssetId() noexcept {
+    const AssetId asset{value_.value.asset};
+    if (asset.IsNull()) {
+        return text_->Editor().SetText(StringView());
+    }
+
+    auto text = TryFormat(allocator_, "{}", asset);
+    return text ? text_->Editor().SetText(text.Value().View())
+                : Result<void>::Failure(text.Error());
+}
+
 Result<void> GraphPinValueEditor::ShowValue() noexcept {
     filling_ = true;
     const nodegraph::GraphPinValue& value = value_.value;
@@ -467,6 +539,10 @@ Result<void> GraphPinValueEditor::ShowValue() noexcept {
         }
 
         shown = combo_->Select(selected, ui::SelectionCause::Direct);
+    } else if (HasAssetField()) {
+        shown = asset_.refresh.IsBound() ? asset_.refresh.Execute() : Result<void>::Success();
+    } else if (text_ != nullptr && value_.info.kind == nodegraph::GraphPinValueKind::Asset) {
+        shown = ShowAssetId();
     } else if (text_ != nullptr) {
         // 값 글자는 번역하지 않는 원문이다(Text::FromValue).
         shown = text_->Editor().SetText(value_.text.SourcePattern());
@@ -709,6 +785,8 @@ Vec2 GraphPinValueEditor::ComputeDesiredSize(float) const noexcept {
                 desired.y};
     case nodegraph::GraphPinValueKind::Enum:
         return {style_.pinValueEnumWidth, desired.y};
+    case nodegraph::GraphPinValueKind::Asset:
+        return {style_.pinValueAssetWidth, desired.y};
     case nodegraph::GraphPinValueKind::Color:
         return style_.pinValueSwatchSize;
     case nodegraph::GraphPinValueKind::Bool:

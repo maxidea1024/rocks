@@ -25,6 +25,7 @@
 //   edit=<AssetId>,…          EditAsset(그 id)로 연 TestAsset의 value를 1 늘린다(A2f4 — 같은 id를
 //   다시 적으면 또 늘린다, 실패하면 그 오류로 끝낸다)
 //   editmember=<번호>         EditAsset(MemberAsset(번호))(A2f4 거부 시험)
+//   ignoreedit=1              edit의 거부를 무시하고 성공한다(잘못된 임포터 대역)
 // 옵션 TestImportOptions{scale, failAt}: failAt 1이면 원본을 읽은 뒤 Fail(InvalidSource,
 // InvalidArgument, 5), 2면 주 출력을 만든 뒤 Failure(Busy)(진단 없이), 3이면 모든 출력 뒤 Fail.
 // 역할 변형(roles px·nx)은 두 원본의 value를 더한다.
@@ -113,6 +114,8 @@ public:
 
         // 받은 원본 역할 순서를 남긴다(`role,role,…` — 가변 원본 순서 시험, A2f3b).
         lastRolesBytes = 0;
+        lastExistingOutputs = 0;
+        lastNewOutputs = 0;
         for (const AssetImportSource& source : context.Sources()) {
             for (usize at = 0;
                  at < source.role.ByteCount() && lastRolesBytes + 1 < sizeof(lastRoles); ++at) {
@@ -149,6 +152,23 @@ public:
 
             main = made.Value();
             TestAsset* asset = Pointer<TestAsset>(context.Registry(), main);
+            CountOutput(context, main);
+            // 다시 쓰기 전의 bulk는 그 출력에서 읽는다(OutputBulk).
+            lastOldBulkBytes = 0;
+            if (asset->pixels.bulkId != 0) {
+                auto old = context.OutputBulk(main);
+                if (!old) {
+                    return Result<void>::Failure(old.Error());
+                }
+
+                auto bytes = old.Value()->ReadBulk(asset->pixels);
+                if (!bytes) {
+                    return Result<void>::Failure(bytes.Error());
+                }
+
+                lastOldBulkBytes = bytes.Value().Size();
+            }
+
             asset->value = static_cast<int32>(total * scale);
             if (FindLine(first, "label", option) && !asset->label.TryAssign(option)) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -207,6 +227,7 @@ public:
                     return Result<void>::Failure(made.Error());
                 }
 
+                CountOutput(context, made.Value());
                 if (TypeNamed(type) == IdOf<TestAsset>()) {
                     Pointer<TestAsset>(context.Registry(), made.Value())->value =
                         static_cast<int32>(total);
@@ -281,6 +302,11 @@ public:
                 auto edited = context.EditAsset(id.Value());
                 if (!edited) {
                     lastEditError = edited.Error();
+                    StringView ignored;
+                    if (FindLine(first, "ignoreedit", ignored)) {
+                        return Result<void>::Success();
+                    }
+
                     return Result<void>::Failure(edited.Error());
                 }
 
@@ -365,6 +391,15 @@ public:
     uint32 calls = 0;
     // 마지막으로 성공한 Import가 재임포트였는지다.
     bool lastReimport = false;
+    // 마지막 임포트가 받은 출력 가운데 전부터 있던 것과 새로 생긴 것의 수, 주 출력의 옛 bulk byte
+    // 수다.
+    uint32 lastExistingOutputs = 0;
+    uint32 lastNewOutputs = 0;
+    usize lastOldBulkBytes = 0;
+
+    void CountOutput(const AssetImportContext& context, ObjectHandle output) noexcept {
+        ++(context.IsExistingOutput(output) ? lastExistingOutputs : lastNewOutputs);
+    }
     // 마지막 Import가 받은 옛 기록 태그 수다(A2f3a).
     usize lastPreviousTags = 0;
     // 마지막 Import의 OpenAsset 오류다(None이면 성공이거나 열지 않음 — A2f3c).

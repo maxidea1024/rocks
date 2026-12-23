@@ -200,6 +200,11 @@ Result<void> AssetKindRegistry::Open(TypeId type, AssetId id) noexcept {
     return open->Execute(id);
 }
 
+const AssetPreview* AssetKindRegistry::Preview(TypeId type) const noexcept {
+    const AssetKindDesc* kind = Find(type);
+    return kind != nullptr && kind->preview.IsBound() ? &kind->preview : nullptr;
+}
+
 void AssetKindRegistry::Release(uint64 handle) noexcept {
     if (handle != 0 && handle == fallbackHandle_) {
         fallback_ = {};

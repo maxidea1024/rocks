@@ -28,7 +28,8 @@
 // 대기는 빈 곳), 편집 요소(트리거 볼륨 선 등) 고르기, 싣기 실패·잃은 결과, UE 클릭 규칙 표
 // 전부(선택·기록 수·제목), 사각형 규칙(Replace·빈 결과 Clear·Shift Add·직교 Ctrl Remove·직교
 // Ctrl+Shift Remove·원근 Ctrl Replace, Spawn 순서·중복 없음), 외곽선 표시 차이(고름·해제·컴포넌트
-// 추가·레벨 바뀜·Unbind).
+// 추가·레벨 바뀜·Unbind), 컴포넌트 고르기(47장 47.1절 — 그 Actor만 골라진 채 두 번 누르기,
+// 컴포넌트가 골라졌으면 한 번 누르기, Ctrl·Shift, 직교 빼기, 나머지는 Subdued).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -626,6 +627,72 @@ TEST(LevelViewportPicking_ClickRulesFollowUnreal) {
     CHECK(fixture.Records() == ++records);
 }
 
+// 컴포넌트 고르기(47장 47.1절 — UE GetSelectionElementStatic·SelectComponentElement). 칸 0·3은 a의
+// 두 컴포넌트, 1은 b의 것이다.
+TEST(LevelViewportPicking_ClickPicksComponents) {
+    PickFixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle a = fixture.Spawn(0);
+    const ObjectHandle b = fixture.Spawn(1);
+    REQUIRE(!a.IsNull());
+    REQUIRE(!b.IsNull());
+    auto extra = fixture.world->AddComponent<BoxComponent>(a);
+    REQUIRE(extra);
+    fixture.components[3] = extra.Value();
+    const ObjectHandle rootA = fixture.components[0];
+    const ObjectHandle onlyA[] = {a};
+    const ObjectHandle onlyB[] = {b};
+    const ObjectHandle withRoot[] = {a, rootA};
+    const ObjectHandle withExtra[] = {a, extra.Value()};
+
+    // 고르지 않은 Actor는 두 번 눌러도 Actor다. 그 뒤 두 번 누르면 맞은 컴포넌트다.
+    fixture.Click(EditorViewportButton::Left, NoKeys, 0, true);
+    CHECK(fixture.SelectionIs(onlyA));
+    usize records = fixture.Records();
+    fixture.Click(EditorViewportButton::Left, NoKeys, 0, true);
+    CHECK(fixture.SelectionIs(withRoot));
+    CHECK(fixture.Records() == ++records);
+    CHECK(fixture.document->History().NextUndoTitle() == ElementsTitle);
+
+    // 컴포넌트가 골라졌으면 한 번 누르기가 다른 컴포넌트를 고르고, 두 번 누르기는 Actor로 돌아간다.
+    fixture.Click(EditorViewportButton::Left, NoKeys, 3);
+    CHECK(fixture.SelectionIs(withExtra));
+    fixture.Click(EditorViewportButton::Left, NoKeys, 3, true);
+    CHECK(fixture.SelectionIs(onlyA));
+
+    // Shift는 컴포넌트를 더하고 Ctrl은 뒤집는다(소유 Actor는 남는다).
+    REQUIRE(fixture.document->History().Undo());
+    REQUIRE(fixture.SelectionIs(withExtra));
+    fixture.Click(EditorViewportButton::Left, ShiftKey, 0);
+    const ObjectHandle withBoth[] = {a, extra.Value(), rootA};
+    CHECK(fixture.SelectionIs(withBoth));
+    fixture.Click(EditorViewportButton::Left, CtrlKey, 0);
+    CHECK(fixture.SelectionIs(withExtra));
+
+    // 이미 고른 컴포넌트의 오른쪽 누르기는 그대로다.
+    records = fixture.Records();
+    fixture.Click(EditorViewportButton::Right, NoKeys, 3);
+    CHECK(fixture.SelectionIs(withExtra));
+    CHECK(fixture.Records() == records);
+
+    // 컴포넌트가 골라진 채 다른 Actor를 누르면 Ctrl이어도 그 Actor만이다.
+    fixture.Click(EditorViewportButton::Left, CtrlKey, 1);
+    CHECK(fixture.SelectionIs(onlyB));
+}
+
+// 직교 Ctrl 사각형은 뺀 Actor의 고른 컴포넌트도 뺀다(47.4.1절).
+TEST(LevelViewportPicking_MarqueeRemoveDropsComponents) {
+    PickFixture fixture;
+    REQUIRE(fixture.Start());
+    REQUIRE(!fixture.Spawn(0).IsNull());
+    fixture.Click(EditorViewportButton::Left, NoKeys, 0);
+    fixture.Click(EditorViewportButton::Left, NoKeys, 0, true);
+    REQUIRE(fixture.document->Selection().Count() == 2);
+    const usize hit[] = {0};
+    fixture.Marquee(CtrlKey, true, hit);
+    CHECK(fixture.document->Selection().Count() == 0);
+}
+
 TEST(LevelViewportPicking_MarqueeRulesFollowUnreal) {
     PickFixture fixture;
     REQUIRE(fixture.Start());
@@ -766,6 +833,37 @@ TEST(LevelSelectionOutline_MarksPrimitiveComponentsOfSelection) {
     marks.Clear();
     fixture.Click(EditorViewportButton::Left, NoKeys, 0);
     CHECK(marks.IsEmpty());
+}
+
+// 고른 컴포넌트는 Selected, 같은 Actor의 나머지는 Subdued다(47.4절 — UE GetStencilValue).
+TEST(LevelSelectionOutline_SubduesTheRestOfTheActor) {
+    PickFixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle a = fixture.Spawn(0);
+    REQUIRE(!a.IsNull());
+    auto extra = fixture.world->AddComponent<BoxComponent>(a);
+    REQUIRE(extra);
+    LevelSelectionOutline outline(fixture.allocator);
+    REQUIRE(outline.Bind(fixture.world.Get(), fixture.document.Get()));
+    const auto markOf = [&outline](ObjectHandle component) noexcept {
+        for (const editor::LevelSelectionMark& entry : outline.Marked()) {
+            if (entry.component == component) {
+                return entry.mark;
+            }
+        }
+
+        return EditorSelectionMark::None;
+    };
+
+    fixture.Click(EditorViewportButton::Left, NoKeys, 0);
+    CHECK(markOf(fixture.components[0]) == EditorSelectionMark::Selected);
+    CHECK(markOf(extra.Value()) == EditorSelectionMark::Selected);
+    fixture.Click(EditorViewportButton::Left, NoKeys, 0, true);
+    CHECK(markOf(fixture.components[0]) == EditorSelectionMark::Selected);
+    CHECK(markOf(extra.Value()) == EditorSelectionMark::Subdued);
+    REQUIRE(fixture.document->History().Undo());
+    CHECK(markOf(extra.Value()) == EditorSelectionMark::Selected);
+    outline.Unbind();
 }
 
 // 외곽선은 문서 통지만으로 따라간다(Sync를 직접 부르지 않는다): 선택된 actor에 기록된 컴포넌트가

@@ -59,7 +59,7 @@ Result<SharedPtr<Element>> TextLabelWidget::BuildElement(ObjectRegistry& objects
         return Result<SharedPtr<Element>>::Failure(tree.Error());
     }
 
-    shaper_ = tree.Value().Get().Value()->GetTextShaper();
+    shaper_ = tree.Value().Get().Value()->FindTextShaper(objects);
     auto shaped = Shape(*label.Value(), text_, fontSize_);
     if (!shaped) {
         shaper_.Reset();

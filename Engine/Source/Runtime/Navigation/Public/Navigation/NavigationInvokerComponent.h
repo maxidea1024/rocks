@@ -22,7 +22,7 @@ namespace rocks {
 // 둘은 Actor 하나로 등록되어 나중에 켜진 값을 쓰고, 하나를 끄면 등록이 풀린다(UE와 같다).
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Navigation Invoker", Category = "Navigation")
 class ROCKS_NAVIGATION_API NavigationInvokerComponent final : public Component {
     ROCKS_GENERATED_BODY()
 

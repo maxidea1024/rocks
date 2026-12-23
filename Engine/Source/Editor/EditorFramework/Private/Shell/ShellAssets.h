@@ -30,10 +30,12 @@ public:
     ShellAssets(const ShellAssets&) = delete;
     ShellAssets& operator=(const ShellAssets&) = delete;
 
-    // 타입 세션 시작 → 제품 hook 등록 → 제품 임포터 등록 → 프로젝트 WorldSettings 클래스 해석
-    // (settings — null이면 WorldSettings, 41.3절 4) → 세션 열기다(빈 projectDirectory는 엔진 전용).
-    // 실패는 Error 로그와 그 오류다(호출자는 ProjectOpenFailed로 끝낸다 — 임포터 없는 세션으로
-    // 조용히 열지 않는다). 클래스 해석 실패는 열기 실패가 아니다(WorldSettingsClass가 알린다).
+    // 타입 세션 시작 → 제품 hook 등록 → 제품 임포터 등록 → 플러그인 임포터 등록 → 프로젝트
+    // WorldSettings 클래스 해석 (settings — null이면 WorldSettings, 41.3절 4) → 세션 열기다(빈
+    // projectDirectory는 엔진 전용). 실패는 Error 로그와 그 오류다(호출자는 ProjectOpenFailed로
+    // 끝낸다 — 임포터 없는 세션으로 조용히 열지 않는다). 플러그인 임포터 실패는 Error만 남기고
+    // 연다(그 형식만 못 읽는다). 클래스 해석 실패는 열기 실패가 아니다(WorldSettingsClass가
+    // 알린다).
     Result<void> Open(StringView projectDirectory,
                       const config::ConfigContext* settings = nullptr) noexcept;
 
@@ -74,6 +76,8 @@ public:
     }
 
 private:
+    // 플러그인 임포터 목록을 찾는 로더다.
+    ModuleLoader* modules_;
     AssetTypeSession types_;
     AssetTypeHookTable hooks_;
     Array<AssetTypeHookRegistration> hookTokens_;

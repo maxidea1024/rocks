@@ -8,6 +8,7 @@
 #include <NodeGraph/GraphIdSource.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodePropertyWriter.h>
+#include <NodeGraph/UniqueNodeName.h>
 
 // 메뉴로 만드는 새 노드의 속성이다(Docs/Design/MaterialEditor 5.8절 ME1e 세부 2 — UE
 // UMaterialEditingLibrary::CreateMaterialExpressionEx, MaterialEditingLibrary.cpp:680–810).
@@ -41,8 +42,9 @@ constexpr MaterialNewNodeBool NewNodeBools[] = {
     {"Material.StaticComponentMaskParameter", "defaultR"},
 };
 
-// 남은 후속(머티리얼 에디터 5.8절 ME1e 세부 3): UE는 TransformPosition을 Local → World로 만든다. enum 칸이라
-// NodePropertyWriter에 enum 쓰기가 생기면 넣는다. 머티리얼 층 TODO 표기는 MPQ 선행 전용이라(19.2.1절) 산문으로 둔다.
+// 남은 후속(머티리얼 에디터 5.8절 ME1e 세부 3): UE는 TransformPosition을 Local → World로 만든다.
+// enum 칸이라 NodePropertyWriter에 enum 쓰기가 생기면 넣는다. 머티리얼 층 TODO 표기는 MPQ 선행
+// 전용이라(19.2.1절) 산문으로 둔다.
 
 // 같은 종류가 아니어도 이름이 겹치는 파라미터 짝이다(UE HasClassAndNameCollision 재정의 —
 // ScalarParameter는 아틀라스 위치로 쓰는 CurveAtlasRowParameter와, VectorParameter는 채널
@@ -122,37 +124,6 @@ Result<void> CollectParameterNames(const nodegraph::GraphReadView& view,
     return Result<void>::Success();
 }
 
-// UE FName 같음처럼 ASCII 대소문자를 가리지 않는다("param"과 "Param"은 겹친다).
-bool ParameterNameTaken(const Array<String>& names, StringView name) noexcept {
-    for (const String& existing : names) {
-        if (EqualsIgnoringAsciiCase(existing.View(), name)) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-// base가 겹치지 않으면 base, 겹치면 "base_1"·"base_2"…를 out에 담는다(UE
-// ValidateParameterNameInternal — FName 번호 2부터 붙이며 "_1"로 보인다). 이름 N개면 N + 1번
-// 안에 끝난다.
-Result<void> UniqueParameterName(const Array<String>& names, StringView base,
-                                 StringBuilder<>& out) noexcept {
-    out.Clear();
-    if (auto copied = out.TryAppend(base); !copied) {
-        return copied;
-    }
-
-    for (uint32 suffix = 1; ParameterNameTaken(names, out.View()); ++suffix) {
-        out.Clear();
-        if (auto formatted = out.TryAppendFormat("{}_{}", base, suffix); !formatted) {
-            return formatted;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
 } // namespace
 
 Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphReadView& view,
@@ -196,7 +167,7 @@ Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphR
         }
 
         StringBuilder<> name(allocator);
-        if (auto made = UniqueParameterName(names, parameterBase, name); !made) {
+        if (auto made = nodegraph::MakeUniqueNodeName(names.View(), parameterBase, name); !made) {
             return made;
         }
 

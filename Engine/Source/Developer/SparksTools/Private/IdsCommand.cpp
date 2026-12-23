@@ -268,7 +268,7 @@ int32 Verify(CommandContext& context, const Array<PackageEdit>& edits,
     Compilation& compilation = verified.compilation;
     if (!context.workspace.AddTo(sources, compilation, diagnostics, verified.modules,
                                  verified.packages, overrides.View()) ||
-        !compilation.Check(diagnostics)) {
+        !compilation.SetCodeStrip(context.arguments.strip) || !compilation.Check(diagnostics)) {
         return ExitError;
     }
 

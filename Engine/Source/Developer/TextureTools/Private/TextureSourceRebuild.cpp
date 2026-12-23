@@ -127,6 +127,10 @@ Result<void> AppendMip0(AssetSourceRebuildSink& sink, ObjectHandle element,
 template <class Fn>
 Result<void> WriteSelf(const AssetTypeHookContext& context, AssetSourceRebuildSink& sink,
                        Fn&& fn) noexcept {
+    if (auto allowed = sink.BeforeWrite(); !allowed) {
+        return allowed;
+    }
+
     auto borrowed = context.registry.ResolveForWrite<Texture>(context.access, context.object);
     if (!borrowed) {
         return Result<void>::Failure(borrowed.Error());

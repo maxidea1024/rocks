@@ -298,6 +298,10 @@ public:
     int64 EnumAt(usize index) const noexcept;
     void SetEnumAt(usize index, int64 value) noexcept;
 
+    // enum 원소가 든 int64 자리다(index < Size — struct 원소 배열이면 부르지 않는다). 값 자리
+    // 풀기가 원소 주소로 쓴다(Object/ValueSlotAccess.h EnumElementSlotAccess로 읽고 쓴다).
+    int64* EnumCellAt(usize index) const noexcept;
+
     // 용량을 늘린다(줄이지 않는다). 원소 형식이 없으면 InvalidArgument, 할당 실패는 OutOfMemory.
     Result<void> Reserve(usize capacity) noexcept;
 

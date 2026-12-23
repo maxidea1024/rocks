@@ -10,6 +10,8 @@
 | `ProgressUiPumpInterval` | 0.2 s | UE `MinUpdateTimeS` |
 | `DefaultConsoleProgressIntervalNanoseconds` | 2 s | 로그 양 |
 | `DefaultJsonlProgressIntervalNanoseconds` | 0.2 s | UI 갱신 상한과 같음 |
+| `DefaultJsonlAliveIntervalNanoseconds` | 10 s | `alive` 줄 간격. 멈춤 한도(분 단위)보다 충분히 짧고 로그를 채우지 않음 |
+| `MaxChildStallStepNanoseconds` | 1 s | 읽기 반복 하나가 멈춤 시계에 더하는 최대 시간 |
 | `ChildControlPollMilliseconds` | 0.1 s | 취소 전달 지연 상한 |
 | `DefaultChildCancelGraceMilliseconds` | 10 s | cancel 줄 뒤 강제 종료까지 |
 | `ProgressCancelledExitCode` | 130 | 취소로 끝난 명령의 종료 코드 |

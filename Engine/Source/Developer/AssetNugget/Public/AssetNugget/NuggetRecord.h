@@ -55,6 +55,8 @@ inline constexpr StringView NuggetBucketShader = "shader";
 inline constexpr StringView NuggetBucketAudio = "audio";
 // physics asset 쿠킹 hull(Docs/Design/PhysicsModule 9.9.3절 PH9e4b)이다.
 inline constexpr StringView NuggetBucketPhysics = "physics";
+// 라이트맵 굽기의 머티리얼 표면 채널(Docs/Design/Ignis 14.9.9절 IG4a5d)이다.
+inline constexpr StringView NuggetBucketBakeSurface = "bake_surface";
 inline constexpr StringView NuggetBucketScc = "scc";
 
 // bucket 이름 규칙(`[a-z][a-z0-9_]{0,63}`)인지다.

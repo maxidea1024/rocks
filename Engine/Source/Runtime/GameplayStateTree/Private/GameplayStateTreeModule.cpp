@@ -1,0 +1,33 @@
+#include "GameplayStateTreeSettings.h"
+
+#include <Core/Module/ModuleEntry.h>
+#include <GameplayStateTree/GameplayStateTree.module.generated.h>
+#include <GameplayStateTree/GameplayStateTreeModule.h>
+
+namespace rocks {
+
+namespace {
+
+// GameplayStateTree 모듈의 수명 객체다(Docs/Design/ModuleLoader 3.1절). CVar는 HostSettings가 설정
+// 파일을 읽기 전에 모든 모듈의 RegisterSettings를 부를 때 등록한다.
+class GameplayStateTreeModule final : public ModuleImplementation {
+public:
+    static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
+        return RegisterGameplayStateTreeSettings(context);
+    }
+};
+
+} // namespace
+
+} // namespace rocks
+
+// GameplayStateTree 모듈의 진입점이다(Docs/Design/ModuleLoader 3.2절).
+ROCKS_IMPLEMENT_MODULE(rocks::GameplayStateTreeModule, GameplayStateTree)
+
+namespace rocks {
+
+Result<void> RegisterGameplayStateTreeTypes(ModuleRegistration& registration) noexcept {
+    return generated::GameplayStateTree::RegisterModuleTypes(registration);
+}
+
+} // namespace rocks

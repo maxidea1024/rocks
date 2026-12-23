@@ -21,6 +21,7 @@ struct SurfaceMaterialInput {
 };
 
 // 소유 스레드에서 그래프와 텍스처 참조를 같은 트랜잭션에 저장한다. 입력 뷰는 호출 동안 빌린다.
+// 재임포트로 다시 받은 머티리얼은 아무것도 바꾸지 않는다(사용자가 고친 그래프를 지킨다).
 ROCKS_MATERIALCOOK_API Result<ObjectHandle>
 ImportSurfaceMaterial(AssetImportContext& context, StringView key,
                       const material::MaterialTraitsDesc& traits,

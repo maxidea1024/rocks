@@ -96,6 +96,10 @@ TEST(EditorFramework_SceneChangeMarkerFlags) {
     SceneChangeList defaults;
     defaults.engineDefaultMaterial = render::RenderMaterialId{SlotHandle{0, 1}};
     CHECK(HasSceneChanges(defaults));
+
+    SceneChangeList released;
+    released.releaseEngineDefaultMaterial = true;
+    CHECK(HasSceneChanges(released));
 }
 
 } // namespace scene_change_marker_tests_file

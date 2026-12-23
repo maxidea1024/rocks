@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Time/DateTime.h>
 #include <Core/Text/Json.h>
@@ -91,6 +92,12 @@ bool ProgramReadBytes(StringView path, Array<uint8>& out) noexcept {
                     (size == 0 || file.ReadExact(out.Data(), out.Size()).status);
     const bool closed = static_cast<bool>(file.Close());
     return ok && closed;
+}
+
+bool ProgramReadText(Allocator& allocator, StringView path, String& out) noexcept {
+    Array<uint8> bytes(allocator);
+    return ProgramReadBytes(path, bytes) &&
+           out.TryAssign(StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size()));
 }
 
 bool ProgramExists(StringView path) noexcept {
@@ -660,6 +667,71 @@ TEST(SparksTools_BuildLockDeleteFailure) {
                                                StringComparison::CaseSensitive));
             CHECK(output.error.View().EndsWith(".lock: cannot delete the lock file\n"));
             CHECK(ProgramExists(lock.View()));
+        }
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// `--strip`은 목록의 `strip`에 적히고 뺀 본문이 모듈에 없다(SparksLanguage 14.7절). `--issue-ids`의
+// 확인 컴파일도 같은 값을 쓴다. 빼지 않은 build의 목록에는 키가 없다. dump도 같은 옵션을 받는다.
+TEST(SparksTools_BuildStrip) {
+    SystemAllocator allocator;
+    {
+        TempFolder temp(allocator);
+        REQUIRE(temp.Write("Schema/Engine.sparkbind.json",
+                           R"({ "format": 1, "package": "Rocks", "module": "Engine", "types": [
+{ "name": "Actor", "id": "5a7e0000000000000000000000000001", "kind": "object", "scriptExtensible": true },
+{ "name": "Component", "id": "5a7e0000000000000000000000000002", "kind": "object", "fields": [ { "name": "Owner", "id": "5a7e0000000000000000000000000201", "type": "Actor" } ] },
+{ "name": "ScriptableComponent", "id": "5a7e0000000000000000000000000003", "kind": "object", "base": "Component", "scriptExtensible": true }
+] })"));
+        REQUIRE(temp.Write("Pkg/SparksPackage.json5",
+                           "{ name: \"Game\", sparks: 1, profile: \"full\" }\n"));
+        REQUIRE(
+            temp.Write("Pkg/Safe.spark",
+                       "class Safe : ScriptableComponent {\n    @save var Label = \"\";\n\n"
+                       "    @rpc(Server) fn Unlock() {\n        Label = \"secret\";\n    }\n}\n"));
+        const String schema = temp.PathOf("Schema");
+        const String folder = temp.PathOf("Pkg");
+        const String out = temp.PathOf("Out/Modules");
+        const String list = temp.PathOf("Out/Program.sparkprogram.json");
+        const StringView stripped[] = {"build",    "--schema",    schema.View(), "--out",
+                                       out.View(), "--program",   list.View(),   "--strip",
+                                       "server",   "--issue-ids", folder.View()};
+        const StringView whole[] = {"build",    "--schema",  schema.View(), "--out",
+                                    out.View(), "--program", list.View(),   folder.View()};
+        String strippedList(allocator);
+        String text(allocator);
+        // 발급이 있는 build(확인 컴파일의 결과를 쓴다)와 없는 build의 목록이 같다.
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, stripped, output) == ExitSuccess);
+            CHECK(output.output.View().EndsWith("wrote 1 of 1 modules\nprogram changed\n"));
+            REQUIRE(ProgramReadText(allocator, list.View(), strippedList));
+            CHECK(strippedList.View().StartsWith(
+                "{\n  \"format\": 1,\n  \"strip\": \"server\",\n  \"modules\": ["));
+        }
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, stripped, output) == ExitSuccess);
+            CHECK(output.output.View().StartsWith("0 errors in 1 modules\nwrote 0 of 1 modules\n"));
+            REQUIRE(ProgramReadText(allocator, list.View(), text));
+            CHECK(text.View() == strippedList.View());
+        }
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, whole, output) == ExitSuccess);
+            CHECK(output.output.View().EndsWith("wrote 1 of 1 modules\nprogram changed\n"));
+            REQUIRE(ProgramReadText(allocator, list.View(), text));
+            CHECK(text.View().StartsWith("{\n  \"format\": 1,\n  \"modules\": ["));
+        }
+        for (const StringView side : {StringView("server"), StringView("client")}) {
+            BufferOutput output(allocator);
+            const StringView dump[] = {"dump",     "--bytecode",  "--strip",    side,
+                                       "--schema", schema.View(), folder.View()};
+            CHECK(ProgramRun(allocator, dump, output) == ExitSuccess);
+            CHECK(output.output.View().Contains("\"secret\"") == (side == "client"));
+            CHECK(output.output.View().Contains("FAULT  5") == (side == "server"));
         }
     }
 

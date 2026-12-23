@@ -128,6 +128,20 @@ inline bool AddLocalizedVariant(CookedManifest& manifest, uint64 source, StringV
     return row.culture.TryAssign(culture).IsOk();
 }
 
+// v10 문구 행(culture, 크기, hash = digest 값 v)을 끝에 더한다(Localization 7.6절 LZ5b2c3a).
+inline bool AddText(CookedManifest& manifest, StringView culture, uint64 bytes,
+                    uint8 digest) noexcept {
+    auto added = manifest.texts.TryEmplaceBack(manifest.texts.GetAllocator());
+    if (!added) {
+        return false;
+    }
+
+    CookedManifestText& row = *added.Value();
+    row.bytes = bytes;
+    row.hash = ManifestDigestOf(digest);
+    return row.culture.TryAssign(culture).IsOk();
+}
+
 // 시험 인코더가 덮어쓸 원시 값이다(없으면 모델 값 — AS 10.1절 1 배치 그대로).
 struct ManifestRaw {
     bool overrideCount = false;
@@ -161,6 +175,11 @@ struct ManifestRaw {
     uint32 variantCount = 0;
     bool omitVariantTable = false;
     bool truncateFirstVariant = false;
+    // v10 문구 테이블 개수 칸을 이 값으로 쓰거나(내용은 모델 그대로), 테이블을 통째로 뺀다(v9 배치
+    // — omitVariantTable이나 truncateFirstVariant면 뒤 칸이 없는 파일이므로 늘 뺀다).
+    bool overrideTextCount = false;
+    uint32 textCount = 0;
+    bool omitTextTable = false;
     // flagsBackend번 backend의 flags byte를 이 값으로 쓴다(v7 — 그 밖은 모델 preview).
     bool overrideBackendFlags = false;
     usize flagsBackend = 0;
@@ -292,6 +311,17 @@ inline Array<uint8> EncodeManifest(Allocator& allocator, const CookedManifest& m
 
             ok = ok && out.WriteString(row.culture.View()).IsOk() &&
                  out.WriteGuid(row.variant.value).IsOk();
+        }
+    }
+
+    if (!raw.omitTextTable && !raw.omitVariantTable && !raw.truncateFirstVariant) {
+        ok = ok && out.WriteU32(raw.overrideTextCount ? raw.textCount
+                                                      : static_cast<uint32>(manifest.texts.Size()))
+                       .IsOk();
+        for (const CookedManifestText& row : manifest.texts) {
+            ok = ok && out.WriteString(row.culture.View()).IsOk() &&
+                 out.WriteU64(row.bytes).IsOk() &&
+                 out.WriteRaw(Span<const uint8>(row.hash.bytes, 32)).IsOk();
         }
     }
 

@@ -156,7 +156,7 @@ Result<void> DecodeStaticValueArray(ConstructionContext* construction, ObjectHan
             if (auto resolved = ResolveParsedName(context, parsed); !resolved) {
                 return resolved;
             }
-        } else if (!TryAdd(textBytes, parsed.text.ByteCount(), textBytes)) {
+        } else if (!TryAdd(textBytes, ParsedTextBytes(parsed), textBytes)) {
             return Result<void>::Failure(ErrorCode::Overflow);
         }
 

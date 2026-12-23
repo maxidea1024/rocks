@@ -62,4 +62,7 @@ inline constexpr StringView VectorFamilyOwner = "$V";
 // 문맥 이름 `Time`의 타입 이름이다(사용자에게 보이는 타입 이름이 아니다 — 부록 B `Time`).
 inline constexpr StringView TimeTypeName = "Time";
 
+// 저장 함수의 이름 공간이다(SL 7.6절).
+inline constexpr StringView SavesName = "Saves";
+
 } // namespace rocks::sparks::detail

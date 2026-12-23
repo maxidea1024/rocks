@@ -146,6 +146,17 @@ inline constexpr TextLiteral EditorViewportGridLabelText =
     Loc("EditorViewport.Commands.ToggleGrid", "Grid");
 inline constexpr TextLiteral EditorViewportGridDescriptionText =
     Loc("EditorViewport.Commands.ToggleGridToolTip", "Show Grid");
+// 미리보기 바닥·배경 토글 글·단축키다(UE FAdvancedPreviewSceneCommands — O·I).
+inline constexpr TextLiteral EditorViewportFloorLabelText =
+    Loc("EditorViewport.Commands.ToggleFloor", "Floor");
+inline constexpr TextLiteral EditorViewportFloorDescriptionText =
+    Loc("EditorViewport.Commands.ToggleFloorToolTip", "Toggles floor visibility");
+inline constexpr ui::KeyChord EditorViewportFloorChord{.key = input::Key::O};
+inline constexpr TextLiteral EditorViewportEnvironmentLabelText =
+    Loc("EditorViewport.Commands.ToggleEnvironment", "Environment");
+inline constexpr TextLiteral EditorViewportEnvironmentDescriptionText =
+    Loc("EditorViewport.Commands.ToggleEnvironmentToolTip", "Toggles environment visibility");
+inline constexpr ui::KeyChord EditorViewportEnvironmentChord{.key = input::Key::I};
 
 // gizmo 모드 명령 줄이다(42.8절 5 — UE SelectMode·TranslateMode·RotateMode·ScaleMode, 툴바
 // Transform 묶음 버튼도 이 글·툴팁을 쓴다). 순서는 열거형·툴바 순서다.
@@ -185,15 +196,42 @@ inline constexpr TextLiteral EditorViewportCycleCoordinateSystemLabelText = Loc(
     "EditorViewport.Commands.CycleTransformGizmoCoordSystem", "Cycle Transform Coordinate System");
 inline constexpr TextLiteral EditorViewportCycleCoordinateSystemDescriptionText =
     Loc("EditorViewport.Commands.CycleTransformGizmoCoordSystemToolTip",
-        "Cycles the transform gizmo coordinate systems between world and local (object) space");
+        "Cycles the transform gizmo coordinate systems between world, local, and parent space");
 inline constexpr ui::KeyChord EditorViewportCycleCoordinateSystemChord{.key = input::Key::Grave,
                                                                        .control = true};
 
-// 명령 수다(보기 종류 일곱 + 보기 모드 여섯 + Realtime + Frame Selected + Grid + gizmo 모드 넷 +
-// 모드 차례 + 좌표계 차례).
-inline constexpr uint32 EditorViewportCommandCount = 22;
+// 좌표계 고르기 명령 줄이다(42.8절 9 — UE RelativeCoordinateSystem_*, 단축키 없음). 순서는
+// 열거형·메뉴·순환 순서다.
+struct EditorViewportGizmoSpaceCommand {
+    Guid id;
+    TextLiteral label;
+    TextLiteral description;
+    EditorViewportGizmoSpace space;
+};
 
-// set에 명령 스물둘을 정의한다(이미 정의된 id는 그대로 — 모듈을 다시 시작해도 같은 정의). 오류는
+inline constexpr EditorViewportGizmoSpaceCommand EditorViewportGizmoSpaceCommands[] = {
+    {EditorViewportWorldSpaceCommand,
+     Loc("EditorViewport.Commands.RelativeCoordinateSystemWorld", "World Space"),
+     Loc("EditorViewport.Commands.RelativeCoordinateSystemWorldToolTip",
+         "Move and rotate objects relative to the cardinal world axes"),
+     EditorViewportGizmoSpace::World},
+    {EditorViewportLocalSpaceCommand,
+     Loc("EditorViewport.Commands.RelativeCoordinateSystemLocal", "Local Space"),
+     Loc("EditorViewport.Commands.RelativeCoordinateSystemLocalToolTip",
+         "Move and rotate objects relative to the object's local axes"),
+     EditorViewportGizmoSpace::Local},
+    {EditorViewportParentSpaceCommand,
+     Loc("EditorViewport.Commands.RelativeCoordinateSystemParent", "Parent Space"),
+     Loc("EditorViewport.Commands.RelativeCoordinateSystemParentToolTip",
+         "Move and rotate objects relative to the parent's axes"),
+     EditorViewportGizmoSpace::Parent},
+};
+
+// 명령 수다(보기 종류 일곱 + 보기 모드 여섯 + Realtime + Frame Selected + Grid + gizmo 모드 넷 +
+// 모드 차례 + 좌표계 차례 + 좌표계 셋 + 미리보기 바닥·배경).
+inline constexpr uint32 EditorViewportCommandCount = 27;
+
+// set에 명령 스물일곱을 정의한다(이미 정의된 id는 그대로 — 모듈을 다시 시작해도 같은 정의). 오류는
 // ui::CommandSet::Add의 것이다.
 //
 // 사용 예:

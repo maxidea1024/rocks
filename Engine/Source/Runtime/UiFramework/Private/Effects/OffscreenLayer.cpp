@@ -453,6 +453,9 @@ Result<void> OffscreenLayer::OnPaint(PaintList& list, int32 layer) const noexcep
             // 머티리얼이 텍스처 칸으로 표면을 샘플한다. 정점 색은 premultiplied다(41.14절 5항).
             box.material = effect_->Id();
             box.premultiplyVertexColor = true;
+            // 표면 값은 이미 대상 공간의 값이라 결과를 다시 부호화하지 않는다(UE SRetainerWidget
+            // NoGamma — 53.8절 4항).
+            box.noEncode = true;
             return list.TryAddBox(box);
         }
 

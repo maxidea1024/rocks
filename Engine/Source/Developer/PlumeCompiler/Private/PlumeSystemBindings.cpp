@@ -200,10 +200,9 @@ Result<int32> BindLiveConstant(const PlumeSystemCompileRequest& request,
 }
 
 // User 매개변수 근원이다(규칙 3). 이름이 없으면 -1, 타입이 다르면 TypeMismatch를 더하고 -2다.
-Result<int32> BindUser(const PlumeSystemCompileRequest& request,
-                       const PlumeCompiledUniform& uniform, const BindScript& at,
-                       PlumeCompiledSystem& result) noexcept {
-    auto found = request.registry.Names().TryFind(uniform.name.View());
+Result<int32> BindUser(const PlumeSystemCompileRequest& request, StringView name, PlumeTypeId type,
+                       const BindScript& at, PlumeCompiledSystem& result) noexcept {
+    auto found = request.registry.Names().TryFind(name);
     if (!found) {
         return Result<int32>::Success(BindUserMissing);
     }
@@ -214,12 +213,11 @@ Result<int32> BindUser(const PlumeSystemCompileRequest& request,
             continue;
         }
 
-        if (decl.type == uniform.type) {
+        if (decl.type == type) {
             return Result<int32>::Success(static_cast<int32>(index));
         }
 
-        if (!BindAddMessage(result, PlumeCompileMessageCode::TypeMismatch, uniform.name.View(),
-                            at)) {
+        if (!BindAddMessage(result, PlumeCompileMessageCode::TypeMismatch, name, at)) {
             return Result<int32>::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -229,31 +227,19 @@ Result<int32> BindUser(const PlumeSystemCompileRequest& request,
     return Result<int32>::Success(BindUserMissing);
 }
 
-// uniform 하나의 근원이다. 근원이 없으면 Unbound이고, 오류 메시지를 이미 낸 것이 아니면
-// ParameterNotProvided Warning을 더한다.
-Result<PlumeUniformSource> BindUniform(const PlumeSystemCompileRequest& request,
-                                       const PlumeCompiledUniform& uniform, const BindScript& at,
-                                       PlumeCompiledSystem& result) noexcept {
+// 외부 값 하나(uniform 또는 시스템 단계 인스턴스 매개변수 — 8.15.3절)의 근원이다(규칙 1–3·5 —
+// 즉시 상수는 BindUniform이 먼저 가른다). 근원이 없으면 Unbound이고, 오류 메시지를 이미 낸 것이
+// 아니면 ParameterNotProvided Warning을 더한다.
+Result<PlumeUniformSource> BindExternal(const PlumeSystemCompileRequest& request, StringView text,
+                                        PlumeTypeId type, const BindScript& at,
+                                        PlumeCompiledSystem& result) noexcept {
     using Out = Result<PlumeUniformSource>;
     const int32 context = at.emitter;
-    const StringView text = uniform.name.View();
-    // 즉시 상수 마커(기본값 byte)가 있으면 즉시 상수다(외부 상수는 기본값이 없다).
-    if (!uniform.defaultValue.IsEmpty()) {
-        auto index = BindLiveConstant(request, uniform, at, result);
-        if (!index) {
-            return Out::Failure(index.Error());
-        }
-
-        return Out::Success(
-            index.Value() < 0
-                ? PlumeUniformSource{}
-                : PlumeUniformSource{PlumeUniformSourceKind::LiveConstant, index.Value(), context});
-    }
 
     // 1. 입자 단계면 인스턴스 열.
     if (context != BindNoEmitter) {
         if (auto variable = result.instanceLayout.FindVariable(text); variable) {
-            if (result.instanceLayout.Variable(variable.Value()).type != uniform.type) {
+            if (result.instanceLayout.Variable(variable.Value()).type != type) {
                 if (!BindAddMessage(result, PlumeCompileMessageCode::TypeMismatch, text, at)) {
                     return Out::Failure(ErrorCode::OutOfMemory);
                 }
@@ -279,7 +265,7 @@ Result<PlumeUniformSource> BindUniform(const PlumeSystemCompileRequest& request,
 
     // 3. User 매개변수.
     if (text.StartsWith(BindUserPrefix)) {
-        auto user = BindUser(request, uniform, at, result);
+        auto user = BindUser(request, text, type, at, result);
         if (!user) {
             return Out::Failure(user.Error());
         }
@@ -300,6 +286,26 @@ Result<PlumeUniformSource> BindUniform(const PlumeSystemCompileRequest& request,
     }
 
     return Out::Success(PlumeUniformSource{});
+}
+
+// uniform 하나의 근원이다. 즉시 상수 마커(기본값 byte)가 있으면 즉시 상수(규칙 4 — 외부 상수는
+// 기본값이 없다), 아니면 BindExternal이다.
+Result<PlumeUniformSource> BindUniform(const PlumeSystemCompileRequest& request,
+                                       const PlumeCompiledUniform& uniform, const BindScript& at,
+                                       PlumeCompiledSystem& result) noexcept {
+    using Out = Result<PlumeUniformSource>;
+    if (uniform.defaultValue.IsEmpty()) {
+        return BindExternal(request, uniform.name.View(), uniform.type, at, result);
+    }
+
+    auto index = BindLiveConstant(request, uniform, at, result);
+    if (!index) {
+        return Out::Failure(index.Error());
+    }
+
+    return Out::Success(index.Value() < 0 ? PlumeUniformSource{}
+                                          : PlumeUniformSource{PlumeUniformSourceKind::LiveConstant,
+                                                               index.Value(), at.emitter});
 }
 
 // 이미터 제어 결합이다(UE SystemExecutionStateAccessor·EmitterExecutionStateAccessors·
@@ -354,7 +360,75 @@ Result<void> BindControls(const PlumeSystemCompileRequest& request,
     return Result<void>::Success();
 }
 
+// 한 스크립트의 uniform·인스턴스 매개변수 근원을 정한다. link 자리 uniform(linkSlots — 08.18.3절)은
+// 근원이 없고(Unbound) 메시지도 내지 않는다(link가 행 값으로 바꾼다).
+Result<void> BindScriptSources(const PlumeSystemCompileRequest& request, const BindScript& entry,
+                               PlumeCompiledSystem& result) noexcept {
+    PlumeCompiledScript& script = *entry.script;
+    script.uniformSources.Clear();
+    for (usize index = 0; index < script.uniforms.Size(); ++index) {
+        bool linkSlot = false;
+        for (const PlumeLinkSlotEntry& slot : script.linkSlots) {
+            linkSlot = linkSlot || slot.uniform == index;
+        }
+
+        if (linkSlot) {
+            if (!script.uniformSources.TryPushBack(PlumeUniformSource{})) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            continue;
+        }
+
+        auto source = BindUniform(request, script.uniforms[index], entry, result);
+        if (!source) {
+            return Result<void>::Failure(source.Error());
+        }
+
+        if (!script.uniformSources.TryPushBack(source.Value())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    // 시스템 단계 인스턴스 매개변수도 같은 규칙이다(근원 Engine·User·Unbound — 8.15.3절).
+    script.parameterSources.Clear();
+    for (const PlumeCompiledParameter& parameter : script.parameters) {
+        auto source = BindExternal(request, parameter.name.View(), parameter.type, entry, result);
+        if (!source) {
+            return Result<void>::Failure(source.Error());
+        }
+
+        if (!script.parameterSources.TryPushBack(source.Value())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
+
+Result<void> BindPlumeLinkInput(const PlumeSystemCompileRequest& request,
+                                PlumeCompiledScript& script, int32 emitter, Guid emitterId,
+                                PlumeCompiledSystem& result) noexcept {
+    const usize firstMessage = result.messages.Size();
+    const BindScript entry{&script, emitter, PlumeScriptRole::ParticleUpdate, emitterId,
+                           firstMessage};
+    if (auto bound = BindScriptSources(request, entry, result); !bound) {
+        return bound;
+    }
+
+    // 같은 그래프의 None 갱신 결합이 이미 같은 메시지를 냈다(8.18.3절 4).
+    if (result.messages.Size() > firstMessage) {
+        if (auto removed =
+                result.messages.TryRemoveAt(firstMessage, result.messages.Size() - firstMessage);
+            !removed) {
+            return removed;
+        }
+    }
+
+    return Result<void>::Success();
+}
 
 Result<void> BindPlumeSystem(const PlumeSystemCompileRequest& request,
                              PlumeCompiledSystem& result) noexcept {
@@ -385,17 +459,8 @@ Result<void> BindPlumeSystem(const PlumeSystemCompileRequest& request,
     }
 
     for (const BindScript& entry : scripts) {
-        PlumeCompiledScript& script = *entry.script;
-        script.uniformSources.Clear();
-        for (const PlumeCompiledUniform& uniform : script.uniforms) {
-            auto source = BindUniform(request, uniform, entry, result);
-            if (!source) {
-                return Result<void>::Failure(source.Error());
-            }
-
-            if (!script.uniformSources.TryPushBack(source.Value())) {
-                return Result<void>::Failure(ErrorCode::OutOfMemory);
-            }
+        if (auto bound = BindScriptSources(request, entry, result); !bound) {
+            return bound;
         }
     }
 

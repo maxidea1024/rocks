@@ -49,7 +49,7 @@ uint64 EncodeSoundValue(const SoundValue& value) noexcept {
         platform::MemoryCopy(&bits, &value.stringValue, sizeof(value.stringValue));
         break;
     case SoundPinType::WaveTable:
-        // Float 배열 주소다(칸에 쓸 때 표 view로 푼다).
+        // Float 배열 주소다(칸에 쓸 때 테이블 view로 푼다).
         platform::MemoryCopy(&bits, &value.arrayValue, sizeof(value.arrayValue));
         break;
     case SoundPinType::WaveTableBank:
@@ -89,7 +89,7 @@ void StoreSoundBits(void* slot, SoundPinType type, uint64 bits) noexcept {
         platform::MemoryCopy(slot, &bits, sizeof(const SoundGraphString*));
         break;
     case SoundPinType::WaveTable: {
-        // Float 배열을 Float 표(finalValue 0)로 본다. FloatArray가 아니면 빈 표다.
+        // Float 배열을 Float 테이블(finalValue 0)로 본다. FloatArray가 아니면 빈 테이블이다.
         const SoundGraphArray* array = nullptr;
         platform::MemoryCopy(&array, &bits, sizeof(array));
         SoundWaveTableView view;
@@ -204,7 +204,7 @@ Result<UniquePtr<SoundGraphInstance>> SoundGraphInstance::TryCreate(
     // 미리 듣기는 공유하지 않는다(UE).
     instance.shared_ = environment.preview ? SharedPtr<SoundGraphSharedStates>() : Move(shared);
     const SoundGraphProgram& graph = *instance.program_;
-    // bank 표(3.57.47절 f10d1): 칸 수와 같은 표를 쥐고 bank 배열 상수의 주소 사본을 만든다.
+    // bank 테이블(3.57.47절 f10d1): 칸 수와 같은 테이블을 쥐고 bank 배열 상수의 주소 사본을 만든다.
     if (graph.WaveTableBankSlots() != 0) {
         if (!waveTableBanks || waveTableBanks->count != graph.WaveTableBankSlots()) {
             return Made::Failure(ErrorCode::InvalidArgument);
@@ -255,7 +255,7 @@ Result<UniquePtr<SoundGraphInstance>> SoundGraphInstance::TryCreate(
         (void)instance.bankArrays_.TryPushBack(Move(resolved));
     }
 
-    // Clip Player가 있으면 상주 압축 clip 디코더 표를 둔다(3.57.34절).
+    // Clip Player가 있으면 압축 clip 디코더 테이블을 둔다(3.57.34절).
     for (const SoundGraphNodeRecord& node : graph.Nodes()) {
         if (node.type->id == SoundClipPlayerNodeId &&
             !instance.clipPlayers_.TryPushBack(node.sourceNode)) {
@@ -399,7 +399,7 @@ Result<UniquePtr<SoundGraphInstance>> SoundGraphInstance::TryCreate(
         instance.environment_.channelCount = static_cast<uint32>(instance.channels_.Size());
     }
 
-    // 모듈레이터 칸을 쥔다(3.57.44절 f7c — 노드 init 전에). 칸 수가 프로그램 표와 다르면 계약
+    // 모듈레이터 칸을 쥔다(3.57.44절 f7c — 노드 init 전에). 칸 수가 프로그램 테이블과 다르면 계약
     // 위반이라 Warning이고 범위 밖 칸은 값 1이다.
     if (environment.services != nullptr && environment.services->modulation) {
         instance.modulation_ = environment.services->modulation;
@@ -464,7 +464,7 @@ SoundValue SoundGraphInstance::ResolveTableValue(SoundValue value) const noexcep
     if (value.type == SoundPinType::WaveTableBank) {
         value.waveTableBankValue = BankAt(value.intValue);
     } else if (value.type == SoundPinType::WaveTableBankArray && value.arrayValue != nullptr) {
-        // 상수는 프로그램 배열 표 안을 가리킨다 — 그 위치로 사본을 찾는다.
+        // 상수는 프로그램 배열 테이블 안을 가리킨다 — 그 위치로 사본을 찾는다.
         const Span<const SoundGraphArray> arrays = program_->Arrays();
         const auto first = reinterpret_cast<uptr>(arrays.Data());
         const auto at = reinterpret_cast<uptr>(value.arrayValue);
@@ -492,14 +492,14 @@ Result<void> SoundGraphInstance::SetValue(uint32 input, const SoundValue& value)
     return Result<void>::Success();
 }
 
-Result<void>
-SoundGraphInstance::PrepareClipStream(const SoundGraphClip& clip,
-                                      const audio::AudioDecoderTable& decoders) noexcept {
+Result<void> SoundGraphInstance::PrepareClipStream(const SoundGraphClip& clip,
+                                                   const audio::AudioDecoderTable& decoders,
+                                                   SoundGraphClipStreamingHost* host) noexcept {
     if (!clipStreams_ || !clip.stream) {
         return Result<void>::Success();
     }
 
-    return clipStreams_->Prepare(clip, clipPlayers_.View(), decoders);
+    return clipStreams_->Prepare(clip, clipPlayers_.View(), decoders, host);
 }
 
 Result<void> SoundGraphInstance::Trigger(uint32 input) noexcept {
@@ -639,6 +639,11 @@ uint32 SoundGraphInstance::FinishedFrame() const noexcept {
 void SoundGraphInstance::Reset() noexcept {
     // 칸·노드 상태를 처음으로(무할당), 상수를 다시 쓰고 다음 블록에 OnPlay를 낸다. 그동안 온
     // trigger는 버린다(가상화 중 trigger 폐기 — 3.57.8절). 값 파라미터는 지금 값을 유지한다.
+    // Clip Player가 쓰던 청크는 그 상태를 지우기 전에 놓는다(3.60.4a절).
+    if (clipStreams_) {
+        clipStreams_->ReleaseChunks();
+    }
+
     platform::MemoryZero(arena_, arenaBytes_);
     ApplyConstants();
     InitializeNodes();

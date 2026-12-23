@@ -28,6 +28,7 @@ Result<void> CopySnapshotEntry(Allocator& allocator, const AssetIndexEntry& from
     to.importRecord.owner = from.importRecord.owner;
     to.importRecord.importerId = from.importRecord.importerId;
     to.importRecord.importerVersion = from.importRecord.importerVersion;
+    to.importRecord.generated = from.importRecord.generated;
     Result<void> step = to.path.TryAssign(from.path.View());
     if (step) {
         step = to.key.TryAssign(from.key.View());

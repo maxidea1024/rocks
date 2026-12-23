@@ -444,9 +444,19 @@ TEST(UiCore_NullRendererValidatesIdsAndBuffers) {
     CHECK(renderer.DrawWindows(*buffer.Value()).Error() == ErrorCode::NotFound);
     renderer.ReleaseDrawBuffer(*buffer.Value());
     CHECK(renderer.AcquireDrawBuffer());
+    // 렌더 타깃 형식은 혼합 공간이 정한다(53.8절 3항): 기본 감마 Rgba8, 선형 Rgba8Srgb. 다른 형식은
+    // 렌더 타깃이 될 수 없다.
+    auto linear =
+        renderer.CreateRenderTarget(3, 2, UiTextureSampling::Image, UiTargetBlendSpace::Linear);
+    REQUIRE(linear);
+    CHECK(renderer.DescribeTexture(linear.Value()).Value().format == UiTextureFormat::Rgba8Srgb);
+    renderer.ReleaseTexture(linear.Value());
+    UiTextureDesc invalidTarget{3, 2, UiTextureFormat::Bgra8Srgb, UiTextureUsage::RenderTarget};
+    CHECK(renderer.CreateTexture(invalidTarget, {}).Error() == ErrorCode::InvalidArgument);
     // 캡처는 렌더 타깃 크기의 RGBA8이다.
     auto target = renderer.CreateRenderTarget(3, 2, UiTextureSampling::Image);
     REQUIRE(target);
+    CHECK(renderer.DescribeTexture(target.Value()).Value().format == UiTextureFormat::Rgba8);
     auto capture = renderer.RequestCapture(target.Value());
     REQUIRE(capture);
     REQUIRE(renderer.WaitCapture(capture.Value()));

@@ -1,0 +1,50 @@
+#include <AssetNugget/NuggetKey.h>
+#include <Core/Text/NamePool.h>
+#include <Mesh/StaticMesh/StaticMesh.h>
+#include <MeshTools/StaticMeshBakeShapeKey.h>
+#include <Object/ObjectRegistry.h>
+
+#include "MeshBuildSettingsKey.h"
+#include "MeshCookCommon.h"
+#include "StaticMeshLodInputs.h"
+
+// 정적 메시 굽기 모양 키(Docs/Design/Ignis 14.9.10절).
+namespace rocks {
+
+Result<ContentHash> ComputeStaticMeshBakeShapeKey(ObjectRegistry& registry,
+                                                  const ObjectAccessContext& access,
+                                                  const StaticMesh& mesh) noexcept {
+    NamePool* names = registry.Names();
+    if (names == nullptr) {
+        return Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Allocator& allocator = mesh.sourceLods.GetAllocator();
+    Array<mesh_cook::LodInput> inputs(allocator);
+    if (auto selected = mesh_cook::SelectLodInputs(mesh, Name(), inputs, nullptr); !selected) {
+        return Result<ContentHash>::Failure(selected.Error());
+    }
+
+    NuggetKeyWriter writer;
+    writer.WriteI64(mesh.lightMapResolution);
+    writer.WriteI64(mesh.lightMapCoordinateIndex);
+    writer.WriteList(inputs.Size());
+    for (const mesh_cook::LodInput& input : inputs) {
+        writer.WriteBool(input.baked);
+        if (auto written =
+                mesh_cook::WriteSourceKey(writer, *names, mesh_cook::InputData(mesh, input));
+            !written) {
+            return Result<ContentHash>::Failure(written.Error());
+        }
+
+        if (auto written =
+                mesh_cook::WriteBuildSettingsKey(registry, access, allocator, writer, input.build);
+            !written) {
+            return Result<ContentHash>::Failure(written.Error());
+        }
+    }
+
+    return writer.Finish();
+}
+
+} // namespace rocks

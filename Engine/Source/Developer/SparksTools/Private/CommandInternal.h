@@ -40,7 +40,9 @@ struct CommandArguments {
     bool hasProgram = false;
     bool issueIds = false; // build의 `--issue-ids`(발급 대기를 먼저 발급한다)
     bool check = false;    // fmt의 `--check`
-    uint32 maxFrames = 0;  // test의 `--max-frames`(없으면 0 — 실행기 기본값)
+    // build·dump의 `--strip <server|client>`(SparksLanguage 14.7절, 없으면 None)
+    CodeStrip strip = CodeStrip::None;
+    uint32 maxFrames = 0; // test의 `--max-frames`(없으면 0 — 실행기 기본값)
     // check·build·ids의 `--json`(JSON Lines 출력 — Docs/Design/ScriptRuntime/36-EI6f4.ko.md
     // 32.112절 f4-D1)
     bool json = false;

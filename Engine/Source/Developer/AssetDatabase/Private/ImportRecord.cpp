@@ -13,8 +13,9 @@ namespace {
 constexpr usize ImportGuidBytes = 16;
 constexpr usize ImportU32Bytes = 4;
 constexpr usize ImportU64Bytes = 8;
-// 소유 기록의 필드 수(options 제외)와 참조 기록의 필드 수, 항목 Record의 필드 수다.
-constexpr usize ImportOwnerRecordFields = 6;
+// 소유 기록의 필드 수(없어도 되는 sources·options·tags·tagPrefix 제외)와 참조 기록의 필드 수, 항목
+// Record의 필드 수다.
+constexpr usize ImportOwnerRecordFields = 5;
 constexpr usize ImportReferenceRecordFields = 4;
 constexpr usize ImportSourceFields = 5;
 constexpr usize ImportOutputFields = 3;
@@ -319,7 +320,7 @@ StringView ImportInputTagPrefix(const ImportRecordInput& input) noexcept {
 Result<bool> ImportOwnerInputValid(Allocator& allocator, AssetId self,
                                    const ImportRecordInput& input) noexcept {
     if (input.importerId == Guid{} ||
-        !ImportValidText(input.importerName, 1, MaxImporterNameBytes) || input.sources.IsEmpty() ||
+        !ImportValidText(input.importerName, 1, MaxImporterNameBytes) ||
         input.sources.Size() > MaxImportSources || input.outputs.IsEmpty() ||
         input.outputs.Size() > MaxImportOutputs || input.tags.Size() > MaxImportTags ||
         (!input.options.IsEmpty() && !ReadRecordHeader(input.options)) ||
@@ -371,8 +372,11 @@ Result<void> ImportAddOwnerFields(Allocator& allocator, RecordBuilder& record,
         }
     }
 
-    if (auto finished = sources.Finish(record, ImportRecordSourcesField); !finished) {
-        return finished;
+    // 원본이 없으면 필드를 쓰지 않는다(빈 목록은 읽지 않는다).
+    if (!input.sources.IsEmpty()) {
+        if (auto finished = sources.Finish(record, ImportRecordSourcesField); !finished) {
+            return finished;
+        }
     }
 
     if (!input.options.IsEmpty()) {
@@ -773,11 +777,11 @@ Result<ImportRecord> ReadImportRecord(Allocator& allocator, AssetId self,
         return Result<Out>::Success(Move(out));
     }
 
-    const usize expectedFields =
-        ImportOwnerRecordFields + (options ? 1 : 0) + (tags ? 1 : 0) + (tagPrefix ? 1 : 0);
-    if (out.importerId == Guid{} || !ImportValidText(name, 1, MaxImporterNameBytes) || !sources ||
-        !outputs || reader.FieldCount() != expectedFields ||
-        !ImportFieldIs(sources.Value(), WireType::RecordList, 0) ||
+    const usize expectedFields = ImportOwnerRecordFields + (sources ? 1 : 0) + (options ? 1 : 0) +
+                                 (tags ? 1 : 0) + (tagPrefix ? 1 : 0);
+    if (out.importerId == Guid{} || !ImportValidText(name, 1, MaxImporterNameBytes) || !outputs ||
+        reader.FieldCount() != expectedFields ||
+        (sources && !ImportFieldIs(sources.Value(), WireType::RecordList, 0)) ||
         !ImportFieldIs(outputs.Value(), WireType::RecordList, 0)) {
         return Result<Out>::Failure(ErrorCode::CorruptData);
     }
@@ -799,8 +803,10 @@ Result<ImportRecord> ReadImportRecord(Allocator& allocator, AssetId self,
         }
     }
 
-    if (auto read = ImportReadSources(allocator, reader, sources.Value(), out); !read) {
-        return Result<Out>::Failure(read.Error());
+    if (sources) {
+        if (auto read = ImportReadSources(allocator, reader, sources.Value(), out); !read) {
+            return Result<Out>::Failure(read.Error());
+        }
     }
 
     if (options) {

@@ -6,13 +6,15 @@ namespace rocks {
 
 PlumeCompiledScript::PlumeCompiledScript() noexcept
     : uniforms(detail::PlumeCompilerAllocator()), uniformSources(detail::PlumeCompilerAllocator()),
+      parameters(detail::PlumeCompilerAllocator()),
+      parameterSources(detail::PlumeCompilerAllocator()),
       attributesRead(detail::PlumeCompilerAllocator()),
       attributesWritten(detail::PlumeCompilerAllocator()),
       attributesMissing(detail::PlumeCompilerAllocator()),
       attributesChainWritten(detail::PlumeCompilerAllocator()),
       compileTags(detail::PlumeCompilerAllocator()),
       compileTagsEditorOnly(detail::PlumeCompilerAllocator()),
-      messages(detail::PlumeCompilerAllocator()) {
+      messages(detail::PlumeCompilerAllocator()), linkSlots(detail::PlumeCompilerAllocator()) {
 }
 
 } // namespace rocks

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/Vector3.h>
 #include <Meta/Annotations.h>
@@ -12,7 +13,7 @@ namespace rocks {
 // 수명(fade 뒤 파괴)은 끝까지 동작한다.
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Decal", Category = "Rendering")
 class ROCKS_WORLD_API DecalComponent : public SceneComponent {
     ROCKS_GENERATED_BODY()
 
@@ -21,8 +22,18 @@ public:
     static constexpr float DefaultFadeScreenSize = 0.01f;
     static constexpr double DefaultSizeX = 128.0;
     static constexpr double DefaultSizeYZ = 256.0;
+#if ROCKS_WITH_EDITOR_DATA
+    // 뷰포트 방향 화살표 색이다(UE DecalActor.cpp:60).
+    static constexpr Color EditorArrowDefaultColor = Color(80, 80, 200, 255);
+#endif
 
     explicit DecalComponent(Allocator& allocator) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 뷰포트 아이콘과 방향 화살표다(Docs/Design/RocksStrata 45.3절).
+    AssetId EditorSprite() const noexcept override;
+    Optional<Color> EditorArrowColor() const noexcept override;
+#endif
 
     int32 SortOrder() const noexcept {
         return sortOrder_;

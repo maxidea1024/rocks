@@ -47,5 +47,14 @@ inline constexpr Guid EditorViewportCycleGizmoModeCommand{EditorViewportCommandD
 inline constexpr Guid EditorViewportCycleCoordinateSystemCommand{EditorViewportCommandDomain, 21};
 // Select 모드다(42.8절 5 개정 9 — UE SelectMode, gizmo 없음).
 inline constexpr Guid EditorViewportSelectModeCommand{EditorViewportCommandDomain, 22};
+// 좌표계 고르기다(42.8절 9 — UE RelativeCoordinateSystem_World·_Local·_Parent). 23은 노출
+// 토글(Renderer 51장 PP1f5) 몫이다.
+inline constexpr Guid EditorViewportWorldSpaceCommand{EditorViewportCommandDomain, 24};
+inline constexpr Guid EditorViewportLocalSpaceCommand{EditorViewportCommandDomain, 25};
+inline constexpr Guid EditorViewportParentSpaceCommand{EditorViewportCommandDomain, 26};
+// 에셋 미리보기의 바닥·배경 토글이다(48.4절 4 — UE FAdvancedPreviewSceneCommands ToggleFloor·
+// ToggleEnvironment). 미리보기 viewport만 동작을 넣는다.
+inline constexpr Guid EditorViewportToggleFloorCommand{EditorViewportCommandDomain, 27};
+inline constexpr Guid EditorViewportToggleEnvironmentCommand{EditorViewportCommandDomain, 28};
 
 } // namespace rocks::editor

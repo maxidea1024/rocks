@@ -43,6 +43,29 @@ TEST(ProjectSwitchArguments_RejectEmptyOrOptionLikePaths) {
     CHECK(out.IsEmpty());
 }
 
+// 자동 로드로 연 프로젝트는 위치 인자가 없다 — 다시 띄우는 인자에 그 프로젝트를 더한다(43장 ST7f2).
+TEST(RestartArguments_AddTheAutoLoadedProjectOnly) {
+    SystemAllocator allocator;
+    Array<StringView> out(allocator);
+    const StringView options[] = {"--d3d12", "--level=/Game/Maps/Arena"};
+    REQUIRE(
+        BuildRestartArguments(Span<const StringView>(options), "D:/Scene/Scene.rocksproject", out));
+    REQUIRE(out.Size() == 3);
+    CHECK(out[0] == "--d3d12");
+    CHECK(out[1] == "--level=/Game/Maps/Arena");
+    CHECK(out[2] == "D:/Scene/Scene.rocksproject");
+
+    const StringView positional[] = {"D:/Scene", "--d3d12"};
+    REQUIRE(BuildRestartArguments(Span<const StringView>(positional), "D:/Scene/Scene.rocksproject",
+                                  out));
+    REQUIRE(out.Size() == 2);
+    CHECK(out[0] == "D:/Scene");
+    CHECK(out[1] == "--d3d12");
+
+    REQUIRE(BuildRestartArguments(Span<const StringView>(options), StringView(), out));
+    CHECK(out.Size() == 2);
+}
+
 TEST(ProjectSwitch_MakesAbsoluteDescriptorPaths) {
     SystemAllocator allocator;
     String out(allocator);

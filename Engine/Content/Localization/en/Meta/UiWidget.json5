@@ -3388,10 +3388,6 @@
       "source": "Separate Fill Alpha",
       "context": "rocks::ui::TextLayoutWidget::outlineSeparateFillAlpha_ DisplayName"
     },
-    "e7b7c922-bf67-313d-42a8-9a213631c79a": {
-      "source": "Layout",
-      "context": "Category Layout"
-    },
     "e7f0355d-f953-2375-ecb3-730427a868b3": {
       "source": "Widget Navigation Rule",
       "context": "rocks::ui::WidgetNavigationRule DisplayName"

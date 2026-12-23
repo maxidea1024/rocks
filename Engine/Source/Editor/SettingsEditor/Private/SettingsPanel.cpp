@@ -80,7 +80,9 @@ Result<void> SettingsPanel::Initialize(const SettingsPanelArgs& args,
                                            .editors = args.editors,
                                            .layouts = args.layouts,
                                            .viewId = args.panelId,
-                                           .notices = args.host->Notices()});
+                                           .notices = args.host->Notices(),
+                                           .startupProject = context.startupProject,
+                                           .notifications = context.notifications});
     if (ready) {
         ready = TryAddChild(view.Value());
     }

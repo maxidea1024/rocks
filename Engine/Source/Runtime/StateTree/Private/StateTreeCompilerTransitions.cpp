@@ -1,7 +1,6 @@
 #include "StateTreeCompilerInternal.h"
 #include "StateTreeLog.h"
 
-#include <Base/NumericLimits.h>
 #include <StateTree/Runtime/StateTreeRuntimeCondition.h>
 #include <StateTree/StateTreeCondition.generated.h>
 #include <StateTree/StateTreeTransition.generated.h>
@@ -12,9 +11,6 @@
 namespace rocks {
 
 namespace {
-
-// 상태 하나의 enter condition·전환, 전환 하나의 condition 수 상한이다(uint8 범위 칸).
-constexpr usize StateTreeMaxListItems = NumericLimits<uint8>::Max();
 
 // template 전환 번호 상한이다(16 bit — 0xFFFF는 무효 번호).
 constexpr usize StateTreeMaxTransitions = StateTreeIndex16::InvalidValue;
@@ -29,6 +25,12 @@ bool StateTreeIsCompletionTrigger(StateTreeTransitionTrigger trigger) noexcept {
 } // namespace
 
 Result<void> StateTreeCompiler::CreateStateTransitions() noexcept {
+    // 전환이 뒤 상태의 필요 event와 견주므로 모든 상태의 서술을 먼저 만든다.
+    auto events = CreateStateEvents();
+    if (!events) {
+        return events;
+    }
+
     for (usize index = 0; index < stateBuilds_.Size(); ++index) {
         const uint16 stateIndex = static_cast<uint16>(index);
         const StateBuild& build = stateBuilds_[index];
@@ -59,11 +61,11 @@ Result<void> StateTreeCompiler::CreateStateTransitions() noexcept {
                 continue;
             }
 
-            if (transitionCount == StateTreeMaxListItems) {
+            if (transitionCount == MaxListItems) {
                 Log::Error(LogStateTree,
                            "State Tree ({Asset}) {Where} has more than {Limit} "
                            "transitions",
-                           AssetName(), WhereText(where).View(), StateTreeMaxListItems);
+                           AssetName(), WhereText(where).View(), MaxListItems);
                 Fail(ErrorCode::CapacityExceeded);
                 break;
             }
@@ -111,7 +113,6 @@ Result<void> StateTreeCompiler::CreateTransition(uint16 stateIndex, ObjectHandle
     }
 
     const StateTreeTransition& transition = *opened.Value().object;
-    const StateBuild& build = stateBuilds_[stateIndex];
     const DiagnosticPlace where{stateIndex, handle};
     CheckTransitionSupported(transition, where);
 
@@ -120,14 +121,13 @@ Result<void> StateTreeCompiler::CreateTransition(uint16 stateIndex, ObjectHandle
     compact.priority = transition.priority;
     compact.changeTypeTargetStateRule = transition.reactivateTargetState;
     compact.transitionEnabled = transition.transitionEnabled;
-    if (transition.delayTransition) {
-        compact.delayDuration = transition.delayDuration;
-        compact.delayRandomVariance = transition.delayRandomVariance;
+    // 완료 계열은 지연을 쓰지 않으므로 값을 보지 않는다(UE는 옮긴 뒤 지운다).
+    if (transition.delayTransition && !StateTreeIsCompletionTrigger(transition.trigger)) {
+        SetTransitionDelay(transition, where, compact);
     }
 
-    // UE 순서: 지연 옮기기 → TryFollowTransitions Warning(완료 계열도 지우기 전 — 값이 0이어도
-    // bDelayTransition만 본다) → 완료 계열 정리.
-    if (transition.delayTransition && build.source.object->selectionBehavior ==
+    // UE는 완료 계열의 지연을 지우기 전에, 값이 0이어도 bDelayTransition만 보고 알린다.
+    if (transition.delayTransition && template_->states_[stateIndex].selectionBehavior ==
                                           StateTreeStateSelectionBehavior::TryFollowTransitions) {
         Log::Warning(LogStateTree,
                      "State Tree ({Asset}) {Where}: Transition to '{Target}' with delay will be "
@@ -137,8 +137,6 @@ Result<void> StateTreeCompiler::CreateTransition(uint16 stateIndex, ObjectHandle
 
     if (StateTreeIsCompletionTrigger(transition.trigger)) {
         compact.priority = StateTreeTransitionPriority::None;
-        compact.delayDuration = 0.0f;
-        compact.delayRandomVariance = 0.0f;
         if (transition.state.linkType == StateTreeTransitionType::None) {
             Log::Error(LogStateTree,
                        "State Tree ({Asset}) {Where}: State completion transition to '{Target}' "
@@ -149,8 +147,14 @@ Result<void> StateTreeCompiler::CreateTransition(uint16 stateIndex, ObjectHandle
     }
 
     ResolveTransitionTarget(stateIndex, transition.state, where, compact);
+    if (transition.trigger == StateTreeTransitionTrigger::OnEvent) {
+        auto event = CreateTransitionEvent(transition, where, compact);
+        if (!event) {
+            return event;
+        }
+    }
 
-    // 상태 표지는 켜진 전환만 모은다(UE 1737–1742 — event·delegate 표지는 SR3).
+    // 상태 마커는 켜진 전환만 모은다(UE 1737–1742).
     if (transition.transitionEnabled) {
         StateTreeCompactState& state = template_->states_[stateIndex];
         const StateTreeTransitionTrigger trigger = transition.trigger;
@@ -162,6 +166,13 @@ Result<void> StateTreeCompiler::CreateTransition(uint16 stateIndex, ObjectHandle
             StateTreeTriggerHasAny(trigger, StateTreeTransitionTrigger::OnStateSucceeded);
         state.hasFailedTriggerTransitions |=
             StateTreeTriggerHasAny(trigger, StateTreeTransitionTrigger::OnStateFailed);
+        state.hasEventTriggerTransitions |=
+            StateTreeTriggerHasAny(trigger, StateTreeTransitionTrigger::OnEvent);
+        // 듣는 dispatcher는 binding 컴파일이 정한다(9.12절).
+        if (trigger == StateTreeTransitionTrigger::OnDelegate) {
+            state.hasDelegateTriggerTransitions = true;
+            ++template_->delegateTransitionCount_;
+        }
     }
 
     auto pushed = template_->transitions_.TryPushBack(compact);
@@ -194,22 +205,37 @@ Result<void> StateTreeCompiler::CreateTransition(uint16 stateIndex, ObjectHandle
     return Result<void>::Success();
 }
 
-// SR3 전까지 받지 않는 trigger와 지연이다(3.5절 — SRD18).
+// 받지 않는 trigger다(3.5절 — SRD18).
 void StateTreeCompiler::CheckTransitionSupported(const StateTreeTransition& transition,
                                                  const DiagnosticPlace& where) noexcept {
-    if (StateTreeTriggerHasAny(transition.trigger, StateTreeTransitionTrigger::OnEvent)) {
-        ReportUnsupported(WhereText(where).View(), "trigger OnEvent");
+    // 섞인 trigger는 어느 쪽 규칙으로 판정할지 정해지지 않는다(UE 편집기는 하나만 고르게 한다).
+    if (StateTreeTriggerHasAny(transition.trigger, StateTreeTransitionTrigger::OnEvent) &&
+        transition.trigger != StateTreeTransitionTrigger::OnEvent) {
+        ReportUnsupported(WhereText(where).View(), "trigger OnEvent combined with another trigger");
     }
 
-    if (StateTreeTriggerHasAny(transition.trigger, StateTreeTransitionTrigger::OnDelegate)) {
-        ReportUnsupported(WhereText(where).View(), "trigger OnDelegate");
-    }
-
-    // 실행기가 지연을 모르면 바로 전환된다 — 완료 계열의 지연은 컴파일이 지운다.
-    if (transition.delayTransition && !StateTreeIsCompletionTrigger(transition.trigger)) {
+    if (StateTreeTriggerHasAny(transition.trigger, StateTreeTransitionTrigger::OnDelegate) &&
+        transition.trigger != StateTreeTransitionTrigger::OnDelegate) {
         ReportUnsupported(WhereText(where).View(),
-                          "a transition delay on a non-completion trigger");
+                          "trigger OnDelegate combined with another trigger");
     }
+}
+
+void StateTreeCompiler::SetTransitionDelay(const StateTreeTransition& transition,
+                                           const DiagnosticPlace& where,
+                                           StateTreeCompactTransition& compact) noexcept {
+    // UE는 담을 수 있는 범위로 말없이 자른다(SRD65).
+    if (!StateTreeRandomDuration::CanHold(transition.delayDuration) ||
+        !StateTreeRandomDuration::CanHold(transition.delayRandomVariance)) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) {Where}: transition delay must be between 0 and 655.35 "
+                   "seconds",
+                   AssetName(), WhereText(where).View());
+        Fail(ErrorCode::InvalidArgument);
+        return;
+    }
+
+    compact.delay.Set(transition.delayDuration, transition.delayRandomVariance);
 }
 
 Result<bool> StateTreeCompiler::CreateConditions(uint16 stateIndex,
@@ -218,16 +244,15 @@ Result<bool> StateTreeCompiler::CreateConditions(uint16 stateIndex,
                                                  uint8& count) noexcept {
     begin = static_cast<uint16>(template_->nodes_.Size());
     count = 0;
-    if (conditions.Size() > StateTreeMaxListItems) {
+    if (conditions.Size() > MaxListItems) {
         Log::Error(LogStateTree, "State Tree ({Asset}) {Where} has more than {Limit} conditions",
-                   AssetName(), WhereText(where).View(), StateTreeMaxListItems);
+                   AssetName(), WhereText(where).View(), MaxListItems);
         Fail(ErrorCode::CapacityExceeded);
         return Result<bool>::Success(false);
     }
 
     bool hasStateChangeConditions = false;
-    StateTreeRuntimeCondition* previous = nullptr;
-    int32 previousIndent = 0;
+    ExpressionIndents indents;
     for (usize at = 0; at < conditions.Size(); ++at) {
         const ObjectHandle handle = conditions[at];
         // 건너뛰면 식의 들여쓰기가 다시 계산돼 뜻이 바뀐다 — Error다(SRD20).
@@ -247,11 +272,6 @@ Result<bool> StateTreeCompiler::CreateConditions(uint16 stateIndex,
         const bool first = at == 0;
         const StateTreeExpressionOperand operand =
             first ? StateTreeExpressionOperand::Copy : condition.expressionOperand;
-        const int32 indent =
-            first ? 0
-                  : static_cast<int32>(condition.expressionIndent < StateTreeMaxExpressionIndent
-                                           ? condition.expressionIndent
-                                           : StateTreeMaxExpressionIndent);
         const StateTreeDataHandle slot{StateTreeDataSourceType::EvaluationScopeInstanceData,
                                        evaluationSlotCount_, StateTreeStateHandle::Invalid()};
         nodeRole_ =
@@ -287,20 +307,12 @@ Result<bool> StateTreeCompiler::CreateConditions(uint16 stateIndex,
 
         runtime->operand_ = operand;
         runtime->evaluationMode_ = condition.evaluationMode;
-        if (previous != nullptr) {
-            previous->deltaIndent_ = static_cast<int8>(indent - previousIndent);
-        }
-
-        previous = runtime;
-        previousIndent = indent;
+        indents.Add(runtime->deltaIndent_,
+                    ExpressionIndents::Clamp(first, condition.expressionIndent));
         hasStateChangeConditions |= runtime->ShouldCallStateChangeEvents();
     }
 
-    // 마지막 항은 들여쓰기 0까지 닫는다.
-    if (previous != nullptr) {
-        previous->deltaIndent_ = static_cast<int8>(-previousIndent);
-    }
-
+    indents.Close();
     count = static_cast<uint8>(template_->nodes_.Size() - begin);
     return Result<bool>::Success(hasStateChangeConditions);
 }
@@ -338,7 +350,7 @@ void StateTreeCompiler::ResolveTransitionTarget(uint16 stateIndex, const StateTr
                          AssetName(), WhereText(where).View(), TargetLabel(link).View());
         }
 
-        if (stateBuilds_[found.index].source.object->selectionBehavior ==
+        if (template_->states_[found.index].selectionBehavior ==
             StateTreeStateSelectionBehavior::None) {
             Log::Error(LogStateTree,
                        "State Tree ({Asset}) {Where}: The target State '{Target}' is not "
@@ -397,6 +409,16 @@ void StateTreeCompiler::ResolveTransitionTarget(uint16 stateIndex, const StateTr
     }
     }
 
+    // 막지는 않는다(UE :1680). 활성 frame의 뿌리가 아니면 그 Subtree가 새 첫 frame이 된다.
+    if (target.IsValid() && !target.IsCompletionState() &&
+        template_->states_[target.index].type == StateTreeStateType::Subtree) {
+        Log::Warning(LogStateTree,
+                     "State Tree ({Asset}) {Where}: Transitioning directly to a Subtree State "
+                     "'{Target}' is not recommended, as it may have unexpected results. Subtree "
+                     "States should be used with Linked States instead.",
+                     AssetName(), WhereText(where).View(), StateLabel(target.index).View());
+    }
+
     compact.state = target;
     compact.fallback = link.linkType == StateTreeTransitionType::NextSelectableState ||
                                link.linkType == StateTreeTransitionType::NextSelectableParent
@@ -425,13 +447,12 @@ uint16 StateTreeCompiler::NextSelectableSibling(uint16 stateIndex) const noexcep
             continue;
         }
 
-        // 번호 없는 형제는 Subtree 종류다(SR4 — 1단계가 이미 Unsupported로 멈췄다).
         const uint16* index = stateIndices_.Find(sibling);
         if (index == nullptr) {
             continue;
         }
 
-        const StateTreeState& state = *stateBuilds_[*index].source.object;
+        const StateTreeCompactState& state = template_->states_[*index];
         if (state.enabled && state.selectionBehavior != StateTreeStateSelectionBehavior::None) {
             return *index;
         }

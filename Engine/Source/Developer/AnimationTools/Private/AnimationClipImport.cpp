@@ -358,7 +358,7 @@ Result<void> ImportAnimationClip(AssetImportContext& context, ObjectHandle outpu
 
     // 보존하는 재임포트는 명세의 재생 설정·기준 클립을 버리므로 만들지도 열지도 않는다(7.6.2절 5).
     bool keepSettings = false;
-    if (context.IsReimport() && !spec.replaceSettingsOnReimport) {
+    if (context.IsExistingOutput(output) && !spec.replaceSettingsOnReimport) {
         auto previous = registry.Resolve<AnimationClip>(access, output);
         if (!previous) {
             return context.Fail(AssetDiagnosticCode::None, previous.Error(), 0);
@@ -410,7 +410,7 @@ Result<void> ImportAnimationClip(AssetImportContext& context, ObjectHandle outpu
         clip.source.frameCount = spec.frameCount;
         clip.source.boneTracks.Clear();
         Result<void> step = Result<void>::Success();
-        if (context.IsReimport()) {
+        if (context.IsExistingOutput(output)) {
             step = KeepOldCurves(clip.source.curves, curves);
             if (step) {
                 step = KeepOldCurves(clip.source.transformCurves, transformCurves);

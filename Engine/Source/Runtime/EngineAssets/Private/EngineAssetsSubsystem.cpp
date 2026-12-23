@@ -5,6 +5,7 @@
 #include <Core/FileError.h>
 #include <Core/Text/StringBuilder.h>
 #include <AssetRuntime/AssetPrepareService.h>
+#include <AssetRuntime/CookedManifestFile.h>
 #include <EngineAssets/EngineAssetManager.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <Localization/CultureTag.h>
@@ -33,8 +34,10 @@ usize EngineOnlyDirectoryBytes = 0;
 // 초기화 실패 단계 이름의 버퍼 byte 수다(가장 긴 것은 "content signature (<칸>)").
 constexpr usize InitializeStageBytes = 64;
 
+// 동기 로드를 막는 프레임 안인지다(엔진 동기 구간은 허락한다 — Docs/Design/WorldStreaming 4.7.2절).
 bool FrameRunning(void* context) noexcept {
-    return static_cast<const Engine*>(context)->IsInFrame();
+    const Engine& engine = *static_cast<const Engine*>(context);
+    return engine.IsInFrame() && !engine.IsBlockingAllowed();
 }
 
 // 단계 이름을 stage에 쓰고 error로 실패한다(Initialize 갈래 helper가 쓴다).
@@ -49,49 +52,8 @@ Result<void> EngineAssetsStageFailure(StringBuilderBase& stage, StringView name,
 
 namespace engine_assets_detail {
 
-// path 파일 전체를 읽는다(크기 상한 maxBytes — 넘으면 CapacityExceeded, 없으면 NotFound).
-Result<void> ReadManifestFile(platform::FileSystem& files, StringView path, uint64 maxBytes,
-                              Array<uint8>& out) noexcept {
-    bool exists = false;
-    if (auto checked = files.FileExists(path.Data(), path.ByteCount(), exists); !checked) {
-        return Result<void>::Failure(FileErrorCode(checked));
-    }
-
-    if (!exists) {
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-    platform::File file;
-    if (auto opened =
-            file.Open(files, path.Data(), path.ByteCount(), platform::FileOpenMode::ReadExisting);
-        !opened) {
-        return Result<void>::Failure(FileErrorCode(opened));
-    }
-
-    uint64 size = 0;
-    platform::FileStatus status = file.Size(size);
-    ErrorCode error = status ? ErrorCode::None : FileErrorCode(status);
-    if (error == ErrorCode::None && size > maxBytes) {
-        error = ErrorCode::CapacityExceeded;
-    }
-
-    if (error == ErrorCode::None) {
-        if (auto resized = out.TryResize(static_cast<usize>(size)); !resized) {
-            error = resized.Error();
-        }
-    }
-
-    if (error == ErrorCode::None && size != 0) {
-        status = file.ReadExact(out.Data(), static_cast<usize>(size)).status;
-        error = status ? ErrorCode::None : FileErrorCode(status);
-    }
-
-    const platform::FileStatus closed = file.Close();
-    if (error == ErrorCode::None && !closed) {
-        error = FileErrorCode(closed);
-    }
-
-    return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
+const ContentTrust* RegisteredContentTrust() noexcept {
+    return platform::AtomicLoad<platform::MemoryOrder::Acquire>(&ContentTrustSource);
 }
 
 } // namespace engine_assets_detail
@@ -304,88 +266,30 @@ Result<void> EngineAssetsSubsystem::InitializeCookedManifest(AssetDiagnostic& di
         return EngineAssetsStageFailure(stage, "cooked root", resolved.Error());
     }
 
-    // 매니페스트: 서명 봉투가 있으면 그것만 읽어 검증하고 같은 버퍼의 매니페스트 byte를 쓴다
-    // (ContentSigning.ko.md 7절 4 — 봉투가 있으면 rman은 읽지 않는다).
-    {
-        String path(allocator);
-        auto buildPath = [&](StringView name) noexcept -> Result<void> {
-            path.Clear();
-            if (auto built = path.TryAppend(cookedRoot_.View()); !built) {
-                return built;
-            }
-
-            if (auto built = path.TryAppend("/"); !built) {
-                return built;
-            }
-
-            return path.TryAppend(name);
-        };
-        if (auto built = buildPath(ContentEnvelopeFileName); !built) {
-            return EngineAssetsStageFailure(stage, "manifest path", built.Error());
-        }
-
-        Array<uint8> bytes(allocator);
-        Span<const uint8> manifestBytes;
-        platform::FileSystem& files = platform::PhysicalFileSystem();
-        auto envelope = ReadManifestFile(files, path.View(), ContentEnvelopeMaxBytes, bytes);
-        if (envelope) {
-            const ContentTrust* trust =
-                platform::AtomicLoad<platform::MemoryOrder::Acquire>(&ContentTrustSource);
-            if (trust == nullptr) {
-                return EngineAssetsStageFailure(stage, "content trust", ErrorCode::InvalidArgument);
-            }
-
-            ContentEnvelopeInfo info;
-            auto verified =
-                VerifyContentEnvelope(allocator, bytes.View(), *trust, &info, &diagnostic);
-            if (!verified) {
-                // 걸린 봉투 칸을 단계 이름에 담는다(4절 "단계는 진단 로그에만").
-                stage.Clear();
-                (void)stage.TryAppendFormat(
-                    "content signature ({})",
-                    ContentEnvelopeFieldName(
-                        static_cast<ContentEnvelopeField>(diagnostic.section)));
-                return Result<void>::Failure(verified.Error());
-            }
-
-            manifestBytes = verified.Value();
-            stats_.contentSigned = true;
-            stats_.contentVersion = info.contentVersion;
-        } else if (envelope.Error() != ErrorCode::NotFound) {
-            return EngineAssetsStageFailure(stage, "content signature read", envelope.Error());
-        } else if constexpr (IsReleaseBuild) {
-            // Release는 서명된 콘텐츠만 쓴다(CS5).
-            return EngineAssetsStageFailure(stage, "content signature", ErrorCode::NotFound);
-        } else {
-            Log::Warning(LogEngineAssets,
-                         "Cooked content is not signed: '{Root}' has no {File}; reading {Manifest}",
-                         cookedRoot_.View(), ContentEnvelopeFileName, CookedManifestFileName);
-            if (auto built = buildPath(CookedManifestFileName); !built) {
-                return EngineAssetsStageFailure(stage, "manifest path", built.Error());
-            }
-
-            if (auto read = ReadManifestFile(files, path.View(), CookedManifestMaxFileBytes, bytes);
-                !read) {
-                return EngineAssetsStageFailure(stage, "manifest read", read.Error());
-            }
-
-            manifestBytes = bytes.View();
-        }
-
-        auto manifest = ReadCookedManifest(allocator, manifestBytes, &diagnostic);
-        if (!manifest) {
-            return EngineAssetsStageFailure(stage, "manifest parse", manifest.Error());
-        }
-
-        auto made = UniquePtr<CookedManifest>::TryMake(allocator, Move(manifest.Value()));
-        if (!made) {
-            return EngineAssetsStageFailure(stage, "manifest", made.Error());
-        }
-
-        manifest_ = Move(made.Value());
-        manifestView_ = manifest_.Get();
+    // 매니페스트: 서명 봉투·rman 정책은 OpenCookedManifest 하나다(ContentSigning.ko.md 7절 4).
+    CookedManifestOpenInfo info;
+    auto manifest = OpenCookedManifest(allocator, platform::PhysicalFileSystem(),
+                                       cookedRoot_.View(), RegisteredContentTrust(), stage, info);
+    diagnostic = info.diagnostic;
+    stats_.contentSigned = info.contentSigned;
+    stats_.contentVersion = info.contentVersion;
+    if (info.readsUnsigned) {
+        Log::Warning(LogEngineAssets,
+                     "Cooked content is not signed: '{Root}' has no {File}; reading {Manifest}",
+                     cookedRoot_.View(), ContentEnvelopeFileName, CookedManifestFileName);
     }
 
+    if (!manifest) {
+        return Result<void>::Failure(manifest.Error());
+    }
+
+    auto made = UniquePtr<CookedManifest>::TryMake(allocator, Move(manifest.Value()));
+    if (!made) {
+        return EngineAssetsStageFailure(stage, "manifest", made.Error());
+    }
+
+    manifest_ = Move(made.Value());
+    manifestView_ = manifest_.Get();
     return Result<void>::Success();
 }
 

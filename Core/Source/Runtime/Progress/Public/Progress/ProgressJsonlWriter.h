@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
+#include <Platform/Atomics.h>
 #include <Progress/ProgressSnapshot.h>
 
 namespace rocks {
@@ -15,6 +16,11 @@ struct ProgressJsonlWriterDesc {
     void* context = nullptr;
     // progress 줄 간격(나노초)이다.
     uint64 intervalNanoseconds = DefaultJsonlProgressIntervalNanoseconds;
+    // 계산 스레드가 작은 일 하나를 끝낼 때마다 올리는 수다(선택). 주면 alive 줄에 실어 부모가 멈춘
+    // 자식을 가려낸다(10.1절). writer보다 오래 살아야 한다.
+    const platform::Atomic<uint64>* workCounter = nullptr;
+    // alive 줄 간격(나노초)이다.
+    uint64 aliveIntervalNanoseconds = DefaultJsonlAliveIntervalNanoseconds;
 };
 
 // 기계 판독 진행 줄(JSONL)을 쓴다(Docs/Design/ProgressReporting 9.3절). 자식 프로세스가 부모에게
@@ -25,6 +31,7 @@ struct ProgressJsonlWriterDesc {
 //    "msgId":"","msgRev":0,"self":0.25,"cancelRequested":false}
 //   {"v":1,"e":"end","id":7,"outcome":"succeeded","detail":"","detailId":"","detailRev":0}
 //   {"v":1,"e":"lost","count":12}
+//   {"v":1,"e":"alive","work":48213}
 // begin·end·lost는 Pump 때 바로, progress는 간격마다 바뀐 작업만 쓴다. 스냅샷에 처음 보이는 작업은
 // begin 사건을 놓쳤어도 begin 줄을 먼저 쓰고, 부모 begin은 언제나 자식보다 먼저다(받는 쪽이 모르는
 // id를 받지 않게). 사건이 유실됐으면(lost) 이미 begin을 쓴 작업 가운데 스냅샷에서 사라진 것에
@@ -82,6 +89,8 @@ private:
                     double selfWeight) noexcept;
     void WriteEnd(ProgressTaskId id, ProgressOutcome outcome, const Text& detail) noexcept;
     void WriteProgress(const ProgressTaskView& view, Known& known) noexcept;
+    // 간격이 지났으면 alive 줄을 쓴다.
+    void WriteAlive(uint64 nowNanoseconds) noexcept;
     void Emit(StringView line) noexcept;
 
     Allocator& allocator_;
@@ -89,7 +98,9 @@ private:
     ProgressSnapshot snapshot_;
     uint64 cursor_ = 0;
     uint64 lastProgressNanoseconds_ = 0;
+    uint64 lastAliveNanoseconds_ = 0;
     bool started_ = false;
+    bool wroteAlive_ = false;
     Array<Known> known_;
     String text_;
 };

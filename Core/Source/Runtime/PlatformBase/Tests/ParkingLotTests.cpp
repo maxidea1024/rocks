@@ -290,10 +290,10 @@ TEST(ParkingLot_WaitDuringThreadExitUsesTemporaryRecord) {
     CHECK(ParkingLot::WakeOne(&context.address).wokeThread);
     REQUIRE(helper.Join() == ThreadStatus::Success);
     CHECK(ran && context.outcome.waited && context.outcome.woken);
-    // 칸 레코드와 임시 레코드가 모두 영구 풀로 돌아왔다. 같은 일을 다시 해도 풀 크기가 같다(새
-    // 스레드가 돌아온 레코드를 다시 쓴다).
+    // 칸 레코드가 먼저 영구 풀로 돌아오고, 임시 대기는 그 레코드를 빌렸다가 돌려준다. 그래서 이
+    // 시험만 돌리면 풀에는 하나만 남는다. 같은 일을 다시 해도 풀 크기가 같다.
     const uint32 freeAfterExit = platform::detail::SyncTestAccess::FreeRecordCount();
-    CHECK(freeAfterExit >= 2);
+    CHECK(freeAfterExit >= 1);
     ran = false;
     REQUIRE(helper.Start(RunExitWaitOnOsThread, &ran) == ThreadStatus::Success);
     parked.WaitFor(2);

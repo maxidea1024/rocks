@@ -5,7 +5,8 @@
 namespace rocks {
 
 PlumeCompiledScriptData::PlumeCompiledScriptData() noexcept
-    : bytecode(detail::PlumeAllocator()), uniforms(detail::PlumeAllocator()) {
+    : bytecode(detail::PlumeAllocator()), uniforms(detail::PlumeAllocator()),
+      parameters(detail::PlumeAllocator()) {
 }
 
 } // namespace rocks

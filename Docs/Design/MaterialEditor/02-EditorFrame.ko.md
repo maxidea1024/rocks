@@ -57,7 +57,7 @@
     - 그 밖은 `LayoutFile` 규칙(Strata 20장) 그대로다: 손상(`Rejected`)은 Warning·기본 배치, 읽기 실패(`Unreadable`)는 Error·기본 배치이고 그 실행은 배치 저장을 막는다.
 - **MED4 툴바.**
   - 아이콘 툴바(글자 보임)다. host가 MenuRegistry 툴바 메뉴(`AssetEditor.<이름>.ToolBar`, 부모 `AssetEditor.DefaultToolBar` — UE `RegisterToolBar` 구조)로 만든다. 묶음과 순서는 UE와 같다(1.2절).
-  - 아이콘은 `Engine/Content/Editor/Icons/MaterialEditor/`에 새로 그린 SVG다.
+  - 아이콘은 `Engine/Content/Editor/Icons/GraphView/`에 새로 그린 SVG다.
   - 에셋(부모 공통): Save(Ctrl+S — `Strata.AssetEditor` Save), Browse(Asset Browser에서 이 에셋 보이기).
   - 머티리얼:
     - Apply(4장 ME5)

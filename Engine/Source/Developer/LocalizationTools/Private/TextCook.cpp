@@ -179,6 +179,10 @@ Result<void> TextCookSourceCatalog(const TextSourceReadResult& read,
         return Result<void>::Failure(snapshot.Error());
     }
 
+    if (auto named = out.culture.TryAssign(SourceCultureFolder); !named) {
+        return named;
+    }
+
     if (auto named = out.name.TryAssign(SourceCultureFolder); !named) {
         return named;
     }
@@ -303,6 +307,10 @@ Result<void> TextCookBuild(const TextCookDesc& desc, Array<PreparedTextCatalog>&
         }
 
         PreparedTextCatalog& file = outputs[outputs.Size() - 1];
+        if (auto named = file.culture.TryAssign(culture.View()); !named) {
+            return named;
+        }
+
         if (auto named = file.name.TryAssign(culture.View()); !named) {
             return named;
         }
@@ -322,7 +330,7 @@ Result<void> TextCookBuild(const TextCookDesc& desc, Array<PreparedTextCatalog>&
 } // namespace
 
 PreparedTextCatalog::PreparedTextCatalog() noexcept
-    : name(TextAllocator()), bytes(TextAllocator()) {
+    : culture(TextAllocator()), name(TextAllocator()), bytes(TextAllocator()) {
 }
 
 PreparedTextCatalogs::PreparedTextCatalogs() noexcept : files(TextAllocator()) {

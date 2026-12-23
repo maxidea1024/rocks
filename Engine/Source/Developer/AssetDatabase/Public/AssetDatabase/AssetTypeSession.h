@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringView.h>
@@ -32,13 +33,14 @@ class ModuleLoader;
 // 에셋, UiScreens는 입력 아이콘 자료(InputIconSet)와 화면 Widget, UiWorld는 게임 화면 Widget(동작
 // 표시줄·동작 아이콘)이다(Docs/Design/UiToolkit/51-Ut5Completion/51.07-Ug3Design.ko.md "UG3c 구현
 // 세부" 8항 UG3c4a — 빠지면 그 형식의 패키지 열기·asset-new·asset-cook이 모르는 타입으로 실패한다.
-// 목록 호스트는 ProductAssetHooks를 거쳐 링크한다). StaticLighting은 레벨 조명 자료
+// 목록 호스트는 ProductAssetHooks를 거쳐 링크한다). SubtitleUi는 자막 화면의 컨트롤러
+// (SubtitleWidget — Docs/Design/AudioSystem 3.59.4절)다. StaticLighting은 레벨 조명 자료
 // (LevelLightingData — Docs/Design/Ignis 14.6.9절, 빠지면 그 패키지 열기·asset-cook이 모르는
 // 타입으로 실패한다. 목록 호스트는 ProductAssetHooks → StaticLightingCook으로 링크한다)다.
 inline constexpr StringView AssetTypeModules[] = {
-    "Animation",    "Mesh",        "Texture", "AudioAssets",   "SoundGraph",  "CurveAssets",
-    "CurveAtlas",   "LevelAssets", "Prefab",  "Terrain",       "PlumeSchema", "UiWidget",
-    "InputActions", "UiScreens",   "UiWorld", "StaticLighting"};
+    "Animation",    "Mesh",        "Texture", "AudioAssets", "SoundGraph",    "CurveAssets",
+    "CurveAtlas",   "LevelAssets", "Prefab",  "Terrain",     "PlumeSchema",   "UiWidget",
+    "InputActions", "UiScreens",   "UiWorld", "SubtitleUi",  "StaticLighting"};
 
 // 에셋 타입 등록 세션이다(ModuleLoader 3.11절): 에셋 타입 모듈(AssetTypeModules — AssetRuntime은 그
 // 의존)을 시작하고 이 TypeRegistry의 타입 등록기를 붙인다. Name pool도 둔다. 소멸이 등록기를 떼고
@@ -62,8 +64,19 @@ public:
     AssetTypeSession(const AssetTypeSession&) = delete;
     AssetTypeSession& operator=(const AssetTypeSession&) = delete;
 
-    // 모듈을 시작하고 등록기를 붙인 뒤 pool을 연다. 실패하면 오류(모듈 시작 실패는 그 report의
-    // 오류 — 없으면 Unsupported)다.
+    // Start 전에 부른다: 에셋 타입 모듈 다음, 타입 등록기를 붙이기 전에 시작할 모듈 이름이다
+    // (프로젝트가 켠 플러그인의 링크된 모듈 — ProjectPluginModules::Linked, Docs/Design/UiToolkit/
+    // 53-Ut6Completion/53.07-Uh3Design.ko.md 53.7.5절 6항 b). 이름은 복사하지 않으므로 그 문자열과
+    // 배열이 이 객체보다 오래 산다. 다시 부르면 바꾼다.
+    //
+    // 사용 예: types.SetExtraModules(plugins.Linked()); (void)types.Start();
+    void SetExtraModules(Span<const StringView> names) noexcept {
+        extraModules_ = names;
+    }
+
+    // 모듈(에셋 타입 모듈, 그다음 SetExtraModules 목록)을 시작하고 등록기를 붙인 뒤 pool을 연다.
+    // 실패하면 오류(모듈 시작 실패는 그 report의 오류 — 없으면 Unsupported)이고 Module()이 실패한
+    // 모듈이다.
     Result<void> Start() noexcept;
 
     TypeRegistry& Types() noexcept {
@@ -85,6 +98,8 @@ private:
     StringView module_;
     // module이 비어 AssetTypeModules 전부를 시작하는지다.
     bool defaultModules_ = false;
+    // 타입 모듈 다음에 시작할 모듈이다(빌림 — SetExtraModules).
+    Span<const StringView> extraModules_{};
     TypeRegistry types_;
     ModuleTypeRegistrations registrations_;
     NamePool names_;

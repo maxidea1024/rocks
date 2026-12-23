@@ -1,4 +1,5 @@
 #include "SoundGraphCompilation.h"
+#include "SoundGraphSharedInputs.h"
 
 // SoundGraph 문서 컴파일러다(Docs/Design/AudioSystem 3.57.17절) — 준비·분류·가지치기·실행.
 namespace rocks::soundgraph::compile {
@@ -94,7 +95,14 @@ Result<bool> SoundGraphCompilation::Prepare() noexcept {
         return reported ? Result<bool>::Success(false) : Result<bool>::Failure(reported.Error());
     }
 
-    graph_ = flattened.Value() ? &flat_ : main_;
+    // 같은 입력을 여러 곳에 둔 노드는 한 입력이다(3.60a.7절).
+    const nodegraph::Graph& seen = flattened.Value() ? flat_ : *main_;
+    auto merged = MergeSharedInputs(seen, flattened.Value(), input_.catalog, allocator_, flat_);
+    if (!merged) {
+        return Result<bool>::Failure(merged.Error());
+    }
+
+    graph_ = merged.Value() ? &flat_ : main_;
     return Result<bool>::Success(true);
 }
 

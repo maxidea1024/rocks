@@ -15,10 +15,11 @@
 #include "Gallery/MainMenu.h"
 #include "Gallery/OutputLog/OutputLogView.h"
 #include "GameHud.h"
+#include "BlendSpaceSelfTest.h"
 #include "BoxShadowSelfTest.h"
 #include "LineSelfTest.h"
 #include "PixelCheck/PixelCheck.h"
-#include "PixelCheck/PixelSandboxHud.h"
+#include "PixelCheck/PixelSandboxScenes.h"
 #include "ToolFontSelfTest.h"
 #include "AssetBrushSelfTest.h"
 #include "UiMaterialSelfTest.h"
@@ -38,6 +39,7 @@
 #include <D3D11Graphics/D3D11Device.h>
 #include <D3D12Graphics/D3D12Device.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
+#include <EngineAssets/HostCookedTexts.h>
 #include <GraphicsTypes/GraphicsBackend.h>
 #include <HostConfig/HostSettings.h>
 #include <RenderBase/GpuTrace.h>
@@ -213,8 +215,8 @@ int SelfTestExitCode(int code) noexcept {
 // 실행 중 언어를 고르는 TextService를 만든다(Docs/Design/Localization 8.3절 "호스트 연결").
 // UiDemo는 설정 문맥이 없어 명령줄(--culture=)·OS만 쓰고, 사람 없는 실행(self-test·snapshot 등)은
 // 화면이 기계의 OS 언어에 따라 달라지지 않게 OS 목록도 쓰지 않는다. 엔진 디렉터리를 찾지 못하거나
-// 만들 수 없으면 Error 로그와 그 오류다. 엔진 쿠킹 루트를 함께 준다 — Release와 원본 없이 묶은 개발
-// 빌드(iOS)는 쿠킹한 문구를 읽는다(7.6절 "LZ5b2c 구현 규칙").
+// 만들 수 없으면 Error 로그와 그 오류다. 엔진 쿠킹이 묶은 문구를 함께 준다 — Release와 원본 없이
+// 묶은 개발 빌드(iOS)는 쿠킹한 문구를 읽는다(7.6절 "LZ5b2c3 구현 규칙").
 Result<UniquePtr<TextService>> StartDemoTextService(Span<const StringView> arguments,
                                                     bool unattended) noexcept {
     char engine[DemoEngineDirectoryBytes];
@@ -239,7 +241,10 @@ Result<UniquePtr<TextService>> StartDemoTextService(Span<const StringView> argum
         return Result<UniquePtr<TextService>>::Failure(resolved.Error());
     }
 
-    desc.cookedRoot = cookedRoot.View();
+    // 실패는 Open이 로그로 남겼다(쿠킹한 문구 없이 시작한다).
+    HostCookedTexts cookedTexts;
+    (void)cookedTexts.Open(cookedRoot.View());
+    desc.cookedTexts = cookedTexts.Files();
     // 실패 원인은 StartHostTextService가 Error로 남겼다.
     return StartHostTextService(desc);
 }
@@ -609,6 +614,11 @@ int Run(launch::ApplicationContext& context) noexcept {
             return lines;
         }
 
+        // 감마·선형 혼합 공간(Docs/Design/UiToolkit 53.8절 7항)이다.
+        if (const int blended = VerifyBlendSpaces(allocator, renderer); blended != 0) {
+            return SelfTestExitCode(blended);
+        }
+
         // 상자 그림자 픽셀(Docs/Design/UiToolkit 45.3절 9항)이다.
         if (const int shadows = VerifyBoxShadowPixels(allocator, renderer); shadows != 0) {
             return shadows;
@@ -720,12 +730,12 @@ int Run(launch::ApplicationContext& context) noexcept {
     if (pixelCheck) {
         // adapter 이름은 장치가 사는 동안 유효하다.
         const graphics::DeviceInfo device = created.Value()->Info();
-        // 같은 쿠킹 HUD 장면(Docs/Design/UiToolkit/51-Ut5Completion/51.10-Ug6Design.ko.md UG6b
-        // 1항)이다. 쿠킹 없음·읽기 오류(낡은 쿠킹 — 로드가 원인 Error를 남긴다)는 RunPixelCheck가
-        // 그 장면만 판정하고 다른 장면은 그대로 본다. 할당 실패만 바로 끝낸다.
-        SandboxHudPixelSource sandboxHud(allocator);
-        auto hudLoaded = sandboxHud.Load(context.Modules());
-        if (!hudLoaded && hudLoaded.Error() == ErrorCode::OutOfMemory) {
+        // 같은 쿠킹의 Sandbox 화면 장면(PixelSandboxScenes.h)이다. 쿠킹 없음·읽기 오류(낡은 쿠킹 —
+        // 로드가 원인 Error를 남긴다)는 RunPixelCheck가 그 장면만 판정하고 다른 장면은 그대로 본다.
+        // 할당 실패만 바로 끝낸다.
+        SandboxPixelSource sandbox(allocator);
+        auto sandboxLoaded = sandbox.Load(context.Modules(), font);
+        if (!sandboxLoaded && sandboxLoaded.Error() == ErrorCode::OutOfMemory) {
             return PixelCheckFailedExitCode;
         }
 
@@ -735,9 +745,8 @@ int Run(launch::ApplicationContext& context) noexcept {
             .software = device.software,
             .adapter = device.adapterName,
             .lane = inlineLane ? PixelCheckInlineLane : PixelCheckThreadLane,
-            .sandboxHud = sandboxHud.Root(),
-            .sandboxHudCookRoot = sandboxHud.CookRoot(),
-            .sandboxHudFailed = !hudLoaded};
+            .cookedScenes = sandbox.Scenes(),
+            .cookRoot = sandbox.CookRoot()};
         return RunPixelCheck(allocator, renderer, icons, font, fonts.Spec(), options);
     }
 
@@ -1102,6 +1111,8 @@ int Run(launch::ApplicationContext& context) noexcept {
         // 글꼴 래스터 정책(ui.font.distance_field_*)을 창마다 그리기 앞에서 읽는다(49.2절 UO1b1).
         windows.SetFontRasterPolicySource(
             Delegate<text::FontRasterPolicy()>::CreateStatic(&ReadUiFontRasterPolicy));
+        windows.SetHangulWrappingSource(
+            Delegate<text::HangulWrapping()>::CreateStatic(&ReadUiHangulWrapping));
         // 개발 빌드는 모든 창에 키 보기(Ctrl+Alt+K — Docs/Design/Localization 7.8절)를 건다.
         if constexpr (!IsReleaseBuild) {
             if (auto attached = windows.SetTextKeyViewer(shaper); !attached) {

@@ -1,0 +1,150 @@
+#pragma once
+
+#include <Core/Math/Shapes.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Core/Text/StringView.h>
+#include <EditorFramework/Rendering/PreviewWorldHost.h>
+#include <Object/AssetId.h>
+#include <Object/Object.h>
+#include <World/World.h>
+
+namespace rocks::editor {
+
+struct AssetPreviewProfile;
+
+// 에셋 편집기의 미리보기 장면이다(Docs/Design/RocksStrata 48.4절 3 — UE FAdvancedPreviewScene).
+// 자기 World 하나에 방향광, 하늘빛, 하늘 구, 바닥, 범위 없는 후처리를 둔다. 편집기는 World()에
+// 대상 Actor를 더하고, viewport(EditorPreviewViewport)가 그 World를 그린다.
+//
+// 사용 예(정적 메시 편집기):
+//   auto scene = EditorPreviewScene::Create(allocator, *args.preview.worlds,
+//                                           "StaticMeshPreview", profile);
+//   if (!scene) { return Result<...>::Failure(scene.Error()); }
+//   auto actor = scene.Value()->GetWorld().SpawnActor<StaticMeshActor>();
+//   ...메시를 넣고 경계를 알면...
+//   (void)scene.Value()->FitToTarget(bounds);
+//
+// 수명: host는 장면보다 오래 산다. viewport는 장면보다 먼저 부순다. 스레드: UI 스레드 전용이다.
+class ROCKS_EDITORVIEWPORT_API EditorPreviewScene final : public PreviewWorldFrameClient {
+public:
+    // 바닥 지름의 최솟값(cm)과 대상 반지름에 곱하는 배수다(큰 물체도 바닥 안에 선다).
+    static constexpr double MinimumFloorDiameter = 2000.0;
+    static constexpr double FloorDiameterPerRadius = 12.0;
+    // 하늘 구 지름의 최솟값(cm)과 대상 반지름에 곱하는 배수다(맞춘 카메라가 구 안에 있다).
+    static constexpr double MinimumSkyDiameter = 200000.0;
+    static constexpr double SkyDiameterPerRadius = 40.0;
+
+    // World와 구성요소를 만들고 profile을 적용한 뒤 host의 프레임 갱신을 받는다. 하나라도 실패하면
+    // World를 놓고 그 오류를 돌려준다(빛이 빠진 장면을 쓰지 않는다). 오류: 재료가 서지 않음
+    // NotReady, World·컴포넌트 만들기의 오류.
+    static Result<UniquePtr<EditorPreviewScene>>
+    Create(Allocator& allocator, PreviewWorldHost& host, StringView name,
+           const AssetPreviewProfile& profile) noexcept;
+
+    // Create가 쓴다.
+    EditorPreviewScene(Allocator& allocator, PreviewWorldHost& host,
+                       UniquePtr<World>&& world) noexcept;
+    ~EditorPreviewScene() noexcept;
+
+    EditorPreviewScene(const EditorPreviewScene&) = delete;
+    EditorPreviewScene& operator=(const EditorPreviewScene&) = delete;
+
+    World& GetWorld() const noexcept {
+        return *world_;
+    }
+
+    // 묶음의 빛·하늘·바닥·노출 값을 적용한다. 오류: 컴포넌트 setter의 오류(비유한 값
+    // InvalidArgument — 그 앞의 값은 이미 바뀌었다).
+    Result<void> ApplyProfile(const AssetPreviewProfile& profile) noexcept;
+
+    // 하늘(배경과 하늘빛)을 도 단위로 정한다. [0, 360)으로 감는다. 오류: 비유한 InvalidArgument.
+    Result<void> SetSkyRotation(double degrees) noexcept;
+
+    double SkyRotation() const noexcept {
+        return skyRotation_;
+    }
+
+    // 방향광의 방향(도)을 정한다. pitch는 [−90, 90]으로 자르고 yaw는 (−180, 180]으로 감는다. 오류:
+    // 비유한 InvalidArgument.
+    Result<void> SetLightDirection(double pitch, double yaw) noexcept;
+
+    double LightPitch() const noexcept {
+        return lightPitch_;
+    }
+
+    double LightYaw() const noexcept {
+        return lightYaw_;
+    }
+
+    void SetEnvironmentVisible(bool visible) noexcept;
+    void SetFloorVisible(bool visible) noexcept;
+
+    bool IsEnvironmentVisible() const noexcept {
+        return environmentVisible_;
+    }
+
+    bool IsFloorVisible() const noexcept {
+        return floorVisible_;
+    }
+
+    // 바닥과 하늘 구를 대상 경계에 맞춘다. 바닥 윗면은 대상 아래에 두고(면이 겹쳐 깜박이지 않게
+    // 조금 내린다) 대상보다 넉넉히 키운다. 격자 칸 크기는 그대로다(머티리얼이 World 좌표로 그린다).
+    // 하늘 구는 대상이 늘 안에 있게 키운다. 오류: 비유한·뒤집힌 경계 InvalidArgument.
+    Result<void> FitToTarget(const Box<double>& bounds) noexcept;
+
+    // 프레임 갱신이다(World::UpdateEditorFrame — host가 그리기 전에 프레임마다 부른다). 실패는 같은
+    // 오류가 이어지면 처음 한 번 Error로 남긴다.
+    void UpdateFrame(double seconds) noexcept override;
+
+    // 장면 구성요소다(시험·진단).
+    ObjectHandle DirectionalLight() const noexcept {
+        return directionalLight_;
+    }
+
+    ObjectHandle SkyLight() const noexcept {
+        return skyLight_;
+    }
+
+    ObjectHandle Sky() const noexcept {
+        return sky_;
+    }
+
+    ObjectHandle Floor() const noexcept {
+        return floor_;
+    }
+
+    ObjectHandle PostProcess() const noexcept {
+        return postProcess_;
+    }
+
+private:
+    Result<void> Build() noexcept;
+    // 조명 Actor에 T를 더해 root에 붙이고 handle을 out에 쓴다.
+    template <class T>
+    Result<void> AddRigComponent(ObjectHandle& out) noexcept;
+    // 메시·머티리얼을 넣고 그림자·충돌을 끈다(하늘 구·바닥 공통).
+    Result<void> SetUpMesh(ObjectHandle component, AssetId mesh, AssetId material) noexcept;
+    Result<void> PlaceFloor(double top, double diameter) noexcept;
+    Result<void> ScaleSky(double diameter) noexcept;
+
+    Allocator& allocator_;
+    PreviewWorldHost& host_;
+    UniquePtr<World> world_;
+    ObjectHandle actor_{};
+    ObjectHandle root_{};
+    ObjectHandle directionalLight_{};
+    ObjectHandle skyLight_{};
+    ObjectHandle sky_{};
+    ObjectHandle floor_{};
+    ObjectHandle postProcess_{};
+    double skyRotation_ = 0.0;
+    double lightPitch_ = 0.0;
+    double lightYaw_ = 0.0;
+    bool environmentVisible_ = true;
+    bool floorVisible_ = true;
+    ErrorCode reportedFrameError_ = ErrorCode::None;
+};
+
+} // namespace rocks::editor

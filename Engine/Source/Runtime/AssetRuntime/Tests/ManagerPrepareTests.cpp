@@ -289,6 +289,96 @@ TEST(AssetManagerPrepare_PreparedThenLoads) {
     CHECK(prepare.preparer.pathKeyMisses > 0);
 }
 
+// 준비 중에 바꾼 우선순위는 준비가 끝나 로더에 요청할 때 쓴다(Docs/Design/WorldStreaming 4.3.1절).
+TEST(AssetManagerPrepare_SetPriorityWhilePreparing) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PrepareRig prepare(env);
+    REQUIRE(StartChain(prepare));
+    ReadyRecord ready(env.allocator);
+    LoadTicket ticket = prepare.Watch(2, ready);
+    REQUIRE(ticket.IsValid());
+    REQUIRE(prepare.Snapshot().preparingTickets == 1);
+    // 준비자가 거절하면 그 오류이고 로더에 넘길 값도 그대로다(다음 성공이 정한다).
+    prepare.preparer.priorityError = ErrorCode::WrongContext;
+    CHECK(prepare.rig.manager->SetPriority(ticket, LoadPriority::Critical).Error() ==
+          ErrorCode::WrongContext);
+    prepare.preparer.priorityError = ErrorCode::None;
+    REQUIRE(prepare.rig.manager->SetPriority(ticket, LoadPriority::High));
+    CHECK(prepare.preparer.priorityChanges == 1 &&
+          prepare.preparer.lastPriority == LoadPriority::High);
+    prepare.rig.io.hold = true;
+    REQUIRE(prepare.preparer.Cook(2));
+    AssetManagerSnapshot snapshot = prepare.Snapshot();
+    for (uint32 round = 0; round < 8 && snapshot.loader.units.IsEmpty(); ++round) {
+        REQUIRE(prepare.rig.Pump());
+        snapshot = prepare.Snapshot();
+    }
+
+    REQUIRE(!snapshot.loader.units.IsEmpty());
+    for (const AssetLoaderUnitInfo& unit : snapshot.loader.units) {
+        CHECK(unit.priority == LoadPriority::High);
+    }
+
+    prepare.rig.io.hold = false;
+    REQUIRE(prepare.SettleUntil(ready));
+    CHECK(ready.error == ErrorCode::None);
+}
+
+// 로드한 에셋의 Hard 의존(AppendLoadedHardDependencies)은 준비자(에디터 소스) 모드에서도 쿠킹
+// 매니페스트 모드와 같은 목록이다.
+TEST(AssetManagerPrepare_LoadedHardDependenciesMatchManifest) {
+    constexpr uint64 Owner = 2;
+    const auto build = [](LoaderScene& scene) noexcept {
+        for (uint64 id = 1; id <= 4; ++id) {
+            scene.Add(id);
+        }
+
+        scene.Hard(Owner, 4);
+        scene.Hard(Owner, 1);
+        scene.Hard(4, 3);
+    };
+    const auto list = [](AssetManager& manager, const AssetLease& lease,
+                         Array<AssetId>& out) noexcept {
+        Array<AssetLease> direct(out.GetAllocator());
+        CHECK(manager.AppendLoadedHardDependencies(lease, direct));
+        for (const AssetLease& dependency : direct) {
+            CHECK(out.TryPushBack(dependency.Asset()));
+        }
+    };
+    SystemAllocator allocator;
+    Array<AssetId> cooked(allocator);
+    Array<AssetId> prepared(allocator);
+    {
+        AssetEnv env;
+        REQUIRE(env.Ready());
+        ManagerRig rig(env);
+        build(rig.scene);
+        REQUIRE(rig.Cook());
+        REQUIRE(rig.Start());
+        auto lease = rig.manager->LoadBlocking(RequestOf(Owner), "ManagerPrepareTests");
+        REQUIRE(lease);
+        list(*rig.manager, lease.Value(), cooked);
+    }
+
+    {
+        AssetEnv env;
+        REQUIRE(env.Ready());
+        PrepareRig prepare(env);
+        build(prepare.rig.scene);
+        prepare.preparer.Know({1, 2, 3, 4});
+        prepare.preparer.autoCook = true;
+        REQUIRE(prepare.Start({1}));
+        ReadyRecord ready(env.allocator);
+        REQUIRE(prepare.LoadResident(Owner, ready));
+        REQUIRE(ready.leases.Size() == 1);
+        list(*prepare.rig.manager, ready.leases[0], prepared);
+    }
+
+    REQUIRE(cooked.Size() == 2 && prepared.Size() == 2);
+    CHECK(cooked[0] == prepared[0] && cooked[1] == prepared[1]);
+}
+
 // 에디터 원천 모드는 언어별 판 짝을 모른다(Localization 6.5절 LZ5d3b — LZ5d5): SetAssetCulture는
 // Unsupported다.
 TEST(AssetManagerPrepare_AssetCultureUnsupported) {

@@ -11,6 +11,8 @@
 #include <Core/Text/Json.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/Commands/CommandTypes.h>
+#include <Inspector/InspectorValueEditors.h>
+#include <Inspector/InspectorView.h>
 #include <Meta/TypeSchema.h>
 #include <Platform/File.h>
 #include <Platform/Process.h>
@@ -21,7 +23,7 @@
 // 필드 쓰기가 config 값·사용자 파일에 반영, undo·redo가 되돌려 파일 반영, 끌기 중 쓰지 않음,
 // 프로젝트 층 파일 주석 보존, 되돌리기가 층에서 지움, 가려진 쓰기 수, 바깥 변경이 대리 값을 다시
 // 읽고 편집 기록을 비움, 프로젝트·사용자 층 없음 읽기 전용, Editor Preferences의 UserConfig 아닌
-// 멤버 거부.
+// 멤버 거부, 플랫폼별 값 행의 덮어쓰기 더하기·지우기(29장 ST6d8).
 namespace settings_session_tests_file {
 
 using namespace rocks;
@@ -648,6 +650,82 @@ TEST(SettingsSession_NoticesShadowAndRestart) {
     CHECK(notices.ShadowNotices() == 1);
 
     CHECK(notices.RequestRestart().Error() == ErrorCode::NotReady);
+}
+
+// 설정 객체의 플랫폼별 값도 Inspector 플랫폼별 값 행이다(29장 ST6d8): 덮어쓰기 더하기·값
+// 쓰기·지우기가 각각 프로젝트 층 파일에 반영되고 undo가 되돌린다.
+TEST(SettingsSession_PlatformOverrideRows) {
+    SessionFolder folder("platform");
+    StringBuilder<> projectConfig(folder.allocator);
+    REQUIRE(projectConfig.TryAppendFormat("{}/Config", folder.project.View()));
+    SessionScene scene(folder.Options());
+    Allocator& allocator = scene.fixture.allocator;
+    REQUIRE(scene.session.Start());
+    auto opened = scene.session.Open(RulesType());
+    REQUIRE(opened);
+    InspectorValueEditors editors(allocator);
+    REQUIRE(RegisterDefaultValueEditors(editors));
+    auto shaper = SharedPtr<SettingsTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto made =
+        SharedPtr<InspectorView>::TryMake(allocator, allocator, shaper.Value(), ui::Platform{});
+    REQUIRE(made);
+    InspectorView& view = *made.Value();
+    REQUIRE(view.Initialize(
+        {.editors = &editors, .defaults = &scene.session, .editGate = &scene.session}));
+    const ObjectHandle targets[] = {opened.Value()};
+    REQUIRE(view.SetTargets({.document = &scene.session.Document(),
+                             .commands = &scene.session.Commands(),
+                             .objects = targets}));
+
+    constexpr StringView PoolRow = "SettingsSectionObject/Rules/value/poolSize";
+    constexpr StringView AndroidRow = "SettingsSectionObject/Rules/value/poolSize/Android";
+    auto android = scene.fixture.names.TryIntern("Android");
+    REQUIRE(android);
+    const auto overrideOf = [&]() noexcept {
+        const int32* size = scene.Rules().poolSize.perPlatform.Find(android.Value());
+        return size != nullptr ? *size : -1;
+    };
+    const auto saved = [&](StringView text) noexcept {
+        bool existed = false;
+        return ReadText(allocator, projectConfig.View(), "Game.json5", existed)
+                   .View()
+                   .Contains(text) ||
+               ReadText(allocator, projectConfig.View(), "Game.json", existed)
+                   .View()
+                   .Contains(text);
+    };
+
+    REQUIRE(view.FindField(PoolRow).IsValid());
+    auto written = view.FindField(PoolRow).Set(Int32Value(allocator, 64));
+    REQUIRE((written && written.Value().IsSuccess()));
+    CHECK(scene.Rules().poolSize.defaultValue == 64);
+    CHECK(!saved("Android"));
+
+    auto added = view.FindField(PoolRow).AddPlatform("Android");
+    REQUIRE((added && added.Value().IsSuccess()));
+    CHECK(overrideOf() == 64);
+    CHECK(saved("Android"));
+    view.FlushPending();
+    REQUIRE(view.FindField(AndroidRow).IsValid());
+    written = view.FindField(AndroidRow).Set(Int32Value(allocator, 32));
+    REQUIRE((written && written.Value().IsSuccess()));
+    CHECK(overrideOf() == 32);
+    CHECK(scene.Rules().poolSize.defaultValue == 64);
+
+    auto removed = view.FindField(AndroidRow).RemovePlatform();
+    REQUIRE((removed && removed.Value().IsSuccess()));
+    CHECK(overrideOf() == -1);
+    CHECK(!saved("Android"));
+    view.FlushPending();
+    CHECK(!view.FindField(AndroidRow).IsValid());
+
+    REQUIRE(scene.session.Commands().Undo(scene.Header()).IsSuccess());
+    CHECK(overrideOf() == 32);
+    CHECK(saved("Android"));
+    view.FlushPending();
+    CHECK(view.FindField(AndroidRow).IsValid());
+    REQUIRE(view.SetTargets({}));
 }
 
 } // namespace settings_session_tests_file

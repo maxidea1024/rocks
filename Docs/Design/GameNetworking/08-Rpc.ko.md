@@ -98,9 +98,12 @@ ROCKS_RPC_SENDER(SendPlayOpenEffect, PlayOpenEffect)
 
 ## 8.6 빌드별 코드 제거
 
-- **Sparks.** 컴파일러가 대상 빌드에 따라 본문을 뺀다: 클라이언트 전용 쿠킹(`ROCKS_WITH_SERVER_CODE=0` 구성)에서는 `Server` RPC의 본문과 권한 구역(`if HasAuthority` 블록으로 분석된 구역 — Sparks 14장의 권한 구역 분석)을, 서버 쿠킹에서는 `OwnerClient`·`AllClients` RPC의 본문을 뺀다. 권한 구역은 **복제 클래스**(복제 필드나 RPC가 있는 클래스 사슬)에서만 뺀다. 복제 클래스가 아닌 타입의 객체는 클라이언트에서도 `HasAuthority()`가 참이라(6.14절) 그 구역이 클라이언트에서 실제로 돌기 때문이다(Sparks 14.7절). 반대로 복제 클래스의 instance는 클라이언트 World에서 언제나 거짓이고, 그 판정은 루트 Actor 묶음 단위라 복제 클래스 component 안의 `Owner.HasAuthority()`도 거짓이다(`keepOnClients`로 남은 객체, 로컬 spawn, 로컬 Actor에 붙인 복제 component 포함 — 6.14절, NWD57). 뺀 구역이 돌아야 했던 경우가 생기지 않는다. 호출 stub과 RPC 표는 남는다(번호가 같아야 한다). 뺀 본문만 참조하던 함수·상수도 도달 불가로 지운다.
+- **Sparks.** 컴파일러가 **게임 타깃의 종류**에 따라 본문을 뺀다(Sparks 14.7절 — 쿠킹이 아니라 게임 타깃을 빌드할 때 정해진다. `Game`과 `Editor` 타깃은 빼지 않는다): `Client` 타깃에서는 `Server` RPC의 본문과 권한 구역(`if HasAuthority` 블록으로 분석된 구역 — Sparks 14장의 권한 구역 분석)을, `Server` 타깃에서는 `OwnerClient`·`AllClients` RPC의 본문을 뺀다. 권한 구역은 **복제 클래스**(복제 필드나 RPC가 있는 클래스 사슬)에서만 뺀다. 복제 클래스가 아닌 타입의 객체는 클라이언트에서도 `HasAuthority()`가 참이라(6.14절) 그 구역이 클라이언트에서 실제로 돌기 때문이다(Sparks 14.7절). 반대로 복제 클래스의 instance는 클라이언트 World에서 언제나 거짓이고, 그 판정은 루트 Actor 묶음 단위라 복제 클래스 component 안의 `Owner.HasAuthority()`도 거짓이다(`keepOnClients`로 남은 객체, 로컬 spawn, 로컬 Actor에 붙인 복제 component 포함 — 6.14절, NWD57). 뺀 구역이 돌아야 했던 경우가 생기지 않는다. 호출 stub과 RPC 표는 남는다(번호가 같아야 한다). 뺀 본문만 참조하던 함수·상수도 도달 불가로 지운다.
+  - 뺀 자리에 실행이 닿으면 지나가지 않고 fault `StrippedCode`가 난다(Sparks SD89). 위 규칙에서는 닿을 수 없으므로 엔진의 오류를 드러내는 안전망이다.
+  - 실행 파일의 타깃과 뺀 방식이 다른 스크립트 프로그램은 시작할 때 `Unsupported`로 실패한다.
+  - RPC 함수는 interface 함수를 구현할 수 없다(S0621). interface로 부르면 RPC라는 것이 부르는 자리에 드러나지 않고 본문이 부른 쪽에서 돈다.
 - **C++.** 자동으로 빼지 않는다. 서버 전용 구현은 `#if ROCKS_WITH_SERVER_CODE`, 클라이언트 전용 구현은 `#if ROCKS_WITH_CLIENT_CODE` 안에 둔다. 메타 컴파일러는 RPC 본문이 가드 밖에 있어도 오류로 보지 않는다(플레이어 호스팅을 쓰는 게임은 양쪽 다 필요하다).
-- 목적은 클라이언트 실행 파일에 서버 로직(판정식, 드롭 표)이 실리지 않게 하는 것이다. schema 해시는 본문과 무관하므로 양쪽 빌드가 서로 붙는다.
+- 목적은 클라이언트 실행 파일에 서버 로직(판정식, 드롭 표)이 실리지 않게 하는 것이다. schema 해시는 본문과 무관하므로 양쪽 빌드가 서로 붙는다. 스크립트의 `contentHash`와 `interfaceHash`도 타깃과 무관하게 같다(함수별 `bodyHash`는 다르므로 양쪽을 견주는 데 쓰지 않는다).
 
 ## 8.7 엔진이 쓰는 RPC
 

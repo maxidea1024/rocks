@@ -12,6 +12,58 @@ bool SameBits(const T& left, const T& right) noexcept {
     return platform::MemoryEquals(&left, &right, sizeof(T));
 }
 
+// 공통 필드 field의 값이 다른지다(실수는 비트 비교). 스킨 필드와 모르는 값은 false다.
+bool CommonFieldDiffers(const MeshBuildSettings& left, const MeshBuildSettings& right,
+                        MeshBuildSettingField field) noexcept {
+    switch (field) {
+    case MeshBuildSettingField::RecomputeNormals:
+        return left.recomputeNormals != right.recomputeNormals;
+    case MeshBuildSettingField::RecomputeTangents:
+        return left.recomputeTangents != right.recomputeTangents;
+    case MeshBuildSettingField::UseMikkTSpace:
+        return left.useMikkTSpace != right.useMikkTSpace;
+    case MeshBuildSettingField::ComputeWeightedNormals:
+        return left.computeWeightedNormals != right.computeWeightedNormals;
+    case MeshBuildSettingField::RemoveDegenerates:
+        return left.removeDegenerates != right.removeDegenerates;
+    case MeshBuildSettingField::BuildReversedIndexBuffer:
+        return left.buildReversedIndexBuffer != right.buildReversedIndexBuffer;
+    case MeshBuildSettingField::UseHighPrecisionTangentBasis:
+        return left.useHighPrecisionTangentBasis != right.useHighPrecisionTangentBasis;
+    case MeshBuildSettingField::UseFullPrecisionUVs:
+        return left.useFullPrecisionUVs != right.useFullPrecisionUVs;
+    case MeshBuildSettingField::GenerateLightmapUVs:
+        return left.generateLightmapUVs != right.generateLightmapUVs;
+    case MeshBuildSettingField::MinLightmapResolution:
+        return left.minLightmapResolution != right.minLightmapResolution;
+    case MeshBuildSettingField::SrcLightmapIndex:
+        return left.srcLightmapIndex != right.srcLightmapIndex;
+    case MeshBuildSettingField::DstLightmapIndex:
+        return left.dstLightmapIndex != right.dstLightmapIndex;
+    case MeshBuildSettingField::BuildScale:
+        return !SameBits(left.buildScale.x, right.buildScale.x) ||
+               !SameBits(left.buildScale.y, right.buildScale.y) ||
+               !SameBits(left.buildScale.z, right.buildScale.z);
+    case MeshBuildSettingField::GenerateDistanceFieldAsIfTwoSided:
+        return left.generateDistanceFieldAsIfTwoSided != right.generateDistanceFieldAsIfTwoSided;
+    case MeshBuildSettingField::DistanceFieldResolutionScale:
+        return !SameBits(left.distanceFieldResolutionScale, right.distanceFieldResolutionScale);
+    case MeshBuildSettingField::MaxLumenMeshCards:
+        return left.maxLumenMeshCards != right.maxLumenMeshCards;
+    case MeshBuildSettingField::SupportFaceRemap:
+        return left.supportFaceRemap != right.supportFaceRemap;
+    case MeshBuildSettingField::UseHighPrecisionSkinWeights:
+    case MeshBuildSettingField::ThresholdPosition:
+    case MeshBuildSettingField::ThresholdTangentNormal:
+    case MeshBuildSettingField::ThresholdUV:
+    case MeshBuildSettingField::MorphThresholdPosition:
+    case MeshBuildSettingField::BoneInfluenceLimit:
+        return false;
+    }
+
+    return false;
+}
+
 } // namespace
 
 const char* MeshBuildSettingFieldName(MeshBuildSettingField field) noexcept {
@@ -114,56 +166,18 @@ bool IsPreservedSkinnedMeshBuildSetting(MeshBuildSettingField field) noexcept {
 
 bool IsMeshBuildSettingChanged(const MeshBuildSettings& settings,
                                MeshBuildSettingField field) noexcept {
-    const MeshBuildSettings defaults;
-    switch (field) {
-    case MeshBuildSettingField::RecomputeNormals:
-        return settings.recomputeNormals != defaults.recomputeNormals;
-    case MeshBuildSettingField::RecomputeTangents:
-        return settings.recomputeTangents != defaults.recomputeTangents;
-    case MeshBuildSettingField::UseMikkTSpace:
-        return settings.useMikkTSpace != defaults.useMikkTSpace;
-    case MeshBuildSettingField::ComputeWeightedNormals:
-        return settings.computeWeightedNormals != defaults.computeWeightedNormals;
-    case MeshBuildSettingField::RemoveDegenerates:
-        return settings.removeDegenerates != defaults.removeDegenerates;
-    case MeshBuildSettingField::BuildReversedIndexBuffer:
-        return settings.buildReversedIndexBuffer != defaults.buildReversedIndexBuffer;
-    case MeshBuildSettingField::UseHighPrecisionTangentBasis:
-        return settings.useHighPrecisionTangentBasis != defaults.useHighPrecisionTangentBasis;
-    case MeshBuildSettingField::UseFullPrecisionUVs:
-        return settings.useFullPrecisionUVs != defaults.useFullPrecisionUVs;
-    case MeshBuildSettingField::GenerateLightmapUVs:
-        return settings.generateLightmapUVs != defaults.generateLightmapUVs;
-    case MeshBuildSettingField::MinLightmapResolution:
-        return settings.minLightmapResolution != defaults.minLightmapResolution;
-    case MeshBuildSettingField::SrcLightmapIndex:
-        return settings.srcLightmapIndex != defaults.srcLightmapIndex;
-    case MeshBuildSettingField::DstLightmapIndex:
-        return settings.dstLightmapIndex != defaults.dstLightmapIndex;
-    case MeshBuildSettingField::BuildScale:
-        return !SameBits(settings.buildScale.x, defaults.buildScale.x) ||
-               !SameBits(settings.buildScale.y, defaults.buildScale.y) ||
-               !SameBits(settings.buildScale.z, defaults.buildScale.z);
-    case MeshBuildSettingField::GenerateDistanceFieldAsIfTwoSided:
-        return settings.generateDistanceFieldAsIfTwoSided !=
-               defaults.generateDistanceFieldAsIfTwoSided;
-    case MeshBuildSettingField::DistanceFieldResolutionScale:
-        return !SameBits(settings.distanceFieldResolutionScale,
-                         defaults.distanceFieldResolutionScale);
-    case MeshBuildSettingField::MaxLumenMeshCards:
-        return settings.maxLumenMeshCards != defaults.maxLumenMeshCards;
-    case MeshBuildSettingField::SupportFaceRemap:
-        return settings.supportFaceRemap != defaults.supportFaceRemap;
-    case MeshBuildSettingField::UseHighPrecisionSkinWeights:
-    case MeshBuildSettingField::ThresholdPosition:
-    case MeshBuildSettingField::ThresholdTangentNormal:
-    case MeshBuildSettingField::ThresholdUV:
-    case MeshBuildSettingField::MorphThresholdPosition:
-    case MeshBuildSettingField::BoneInfluenceLimit:
-        return false;
+    return CommonFieldDiffers(settings, MeshBuildSettings{}, field);
+}
+
+bool AreMeshBuildSettingsEqual(const MeshBuildSettings& left,
+                               const MeshBuildSettings& right) noexcept {
+    for (uint32 field = 0; field < MeshBuildSettingFieldCount; ++field) {
+        if (CommonFieldDiffers(left, right, static_cast<MeshBuildSettingField>(field))) {
+            return false;
+        }
     }
 
-    return false;
+    return true;
 }
 
 bool IsMeshBuildSettingChanged(const SkinnedMeshBuildSettings& settings,

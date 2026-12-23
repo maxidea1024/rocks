@@ -65,6 +65,8 @@ struct GraphRenderTarget {
     // 스왑체인 백버퍼의 시작 동작과 clear 색이다.
     GraphLoadAction load = GraphLoadAction::Clear;
     graphics::ClearColor clear;
+    // 스왑체인 백버퍼에 쓰는 값의 뜻이다(graphics::SwapChainPassDesc::encoding).
+    graphics::SwapChainEncoding encoding = graphics::SwapChainEncoding::Srgb;
 };
 
 // pass 하나의 자원 접근 목록을 만드는 명시 선언 builder다(그래프 내부 접근 모델의 입력, 결정 R4의
@@ -148,15 +150,18 @@ public:
     // pass가 그린 백버퍼에 이어 그리려면 Load, 새로 그리려면 Clear(clear 색)·DontCare(백버퍼 전체를
     // 덮을 때)다. 그 스왑체인의 그래프 첫 pass가 Load면 AddPass가 검증 오류로 거부한다(present 뒤
     // 백버퍼 내용은 정의되지 않는다). present는 그래프가 그 스왑체인의 마지막 pass에서 한 번 낸다
-    // (RenderBase 8절 "스왑체인 공유 설계").
+    // (RenderBase 8절 "스왑체인 공유 설계"). encoding은 pass마다 고른다(Raw면 pass 형식이
+    // RGBA8Unorm이고 clear 색도 부호화된 값이다).
     //
-    // 사용 예(장면 tone map 뒤 같은 창에 UI):
+    // 사용 예(장면 tone map 뒤 같은 창에 감마 공간으로 섞는 UI):
     //   tonemap.Texture(sceneColor, graphics::ResourceAccess::SrvGraphics)
     //       .SwapChainTarget(swapChain, GraphLoadAction::Clear, background);
-    //   ui.SwapChainTarget(swapChain, GraphLoadAction::Load);   // 이 pass 뒤 present
-    GraphPassAccesses& SwapChainTarget(graphics::SwapChainHandle swapChain,
-                                       GraphLoadAction load = GraphLoadAction::Clear,
-                                       const graphics::ClearColor& clear = {}) noexcept;
+    //   ui.SwapChainTarget(swapChain, GraphLoadAction::Load, {},
+    //                      graphics::SwapChainEncoding::Raw);   // 이 pass 뒤 present
+    GraphPassAccesses& SwapChainTarget(
+        graphics::SwapChainHandle swapChain, GraphLoadAction load = GraphLoadAction::Clear,
+        const graphics::ClearColor& clear = {},
+        graphics::SwapChainEncoding encoding = graphics::SwapChainEncoding::Srgb) noexcept;
 
     Span<const GraphResourceAccess> Accesses() const noexcept {
         return Span<const GraphResourceAccess>(data_, size_);

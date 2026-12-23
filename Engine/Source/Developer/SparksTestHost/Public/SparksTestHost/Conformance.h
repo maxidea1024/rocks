@@ -87,6 +87,11 @@ public:
         return stage_;
     }
 
+    // `strip` 지시의 뺄 코드다(없으면 CodeStrip::None — SparksLanguage 14.7절).
+    CodeStrip Strip() const noexcept {
+        return strip_;
+    }
+
     Span<const ExpectedDiagnostic> Diagnostics() const noexcept {
         return diagnostics_.View();
     }
@@ -97,6 +102,7 @@ private:
 
     Array<ExpectedDiagnostic> diagnostics_;
     CompilationStage stage_ = CompilationStage::All;
+    CodeStrip strip_ = CodeStrip::None;
     bool clean_ = false;
 };
 

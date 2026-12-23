@@ -343,6 +343,7 @@ Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexc
     view_ = GraphViewTransform{};
     fitPending_ = false;
     jumpPending_.Reset();
+    fitSelectionPending_ = false;
     pastePoint_.Reset();
     graphCheckPending_ = false;
     panning_ = false;
@@ -371,6 +372,7 @@ Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexc
     graph_ = read.Value().Document().mainGraph;
     fitPending_ = true;
     jumpPending_.Reset();
+    fitSelectionPending_ = false;
     return Result<void>::Success();
 }
 
@@ -408,6 +410,7 @@ Result<void> GraphCanvas::SetGraph(Guid graph) noexcept {
     CloseActionMenu();
     CloseContextMenu();
     jumpPending_.Reset();
+    fitSelectionPending_ = false;
     pastePoint_.Reset();
     // 아직 맞추지 않은 보기는 저장하지 않는다(다시 오면 처음처럼 전체 보기).
     if (!(graph_ == Guid{}) && !fitPending_) {
@@ -439,6 +442,7 @@ void GraphCanvas::SetView(const GraphViewTransform& view) noexcept {
     // 사용자가 정한 보기가 대기 중인 첫 전체 보기·점프보다 앞선다.
     fitPending_ = false;
     jumpPending_.Reset();
+    fitSelectionPending_ = false;
     view_ = view;
     ViewChanged();
 }
@@ -551,6 +555,15 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
         ApplyPendingJump(geometry.size);
     }
 
+    if (fitSelectionPending_ && geometry.size.x > 0.0f && geometry.size.y > 0.0f) {
+        fitSelectionPending_ = false;
+        if (Optional<GraphViewTransform> fitted = ComputeSelectionFit(geometry.size)) {
+            view_ = *fitted;
+            InvalidatePaint();
+            onViewChanged_.ExecuteIfBound(view_);
+        }
+    }
+
     if (auto grid = ComputeGraphGridLines(view_, geometry.size, gridLines_); !grid) {
         Log::Warning(LogGraphView, "A graph canvas could not lay out its grid ({Error})",
                      ErrorCodeName(grid.Error()));
@@ -653,6 +666,7 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
 
         fitPending_ = false;
         jumpPending_.Reset();
+        fitSelectionPending_ = false;
         (void)view_.ZoomAbout(*local, steps, ControlDown(event.userId));
         ViewChanged();
         return {.handled = true};
@@ -707,6 +721,7 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
         if (from && to && !(windowDelta.x == 0.0f && windowDelta.y == 0.0f)) {
             fitPending_ = false;
             jumpPending_.Reset();
+            fitSelectionPending_ = false;
             view_.Pan(*to - *from);
             ViewChanged();
         }
@@ -1380,6 +1395,13 @@ void GraphCanvas::RequestNodeRebuild() noexcept {
     InvalidatePaint();
 }
 
+void GraphCanvas::SyncReadOnly() noexcept {
+    if (model_.Get() != nullptr && !(nodesGraph_ == Guid{}) &&
+        nodesReadOnly_ != model_->IsReadOnly()) {
+        RequestNodeRebuild();
+    }
+}
+
 void GraphCanvas::RecordEdge(const nodegraph::GraphChange& change, bool added) noexcept {
     if (nodeRebuildPending_) {
         return;
@@ -1529,6 +1551,7 @@ Result<void> GraphCanvas::RebuildNodes(const GraphViewRead& read,
     ClearNodes();
     ++nodeRebuildCount_;
     nodesGraph_ = graph.id;
+    nodesReadOnly_ = model_->IsReadOnly();
     nodesDomain_ = read.Document().domain;
     const nodegraph::GraphLayout* layout = FindGraphLayout(read.Layout(), graph.id);
     const GraphNodeIndex index(allocator_, graph, layout, graph.nodes.Size());

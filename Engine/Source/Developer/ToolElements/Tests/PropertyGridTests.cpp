@@ -376,6 +376,22 @@ public:
         return Result<SharedPtr<Element>>::Success(frame.Value());
     }
 
+    Result<SharedPtr<Element>> MakeCategoryHeader(const PropertyGridItem& item,
+                                                  Allocator& allocator) noexcept override {
+        if (item.key != headerCategory) {
+            return Result<SharedPtr<Element>>::Success(SharedPtr<Element>{});
+        }
+
+        auto frame = SharedPtr<Frame>::TryMake(allocator, allocator);
+        if (!frame) {
+            return Result<SharedPtr<Element>>::Failure(frame.Error());
+        }
+
+        frame.Value()->SetDesiredSize({GridValueContentWidth, GridValueHeight});
+        categoryHeader = frame.Value().Get();
+        return Result<SharedPtr<Element>>::Success(frame.Value());
+    }
+
     Result<SharedPtr<Element>> MakeWholeRowElement(const PropertyGridItem& item,
                                                    Allocator& allocator) noexcept override {
         if (item.key != BiasKey) {
@@ -494,6 +510,9 @@ public:
     Element* notesValueCheck = nullptr;
     Element* customName = nullptr;
     Element* nameExtension = nullptr;
+    // 머리 내용을 줄 범주(0이면 없음)와 만든 내용이다.
+    uint64 headerCategory = 0;
+    Element* categoryHeader = nullptr;
     Element* wholeRow = nullptr;
     bool notesEnabled = false;
     // 여러 대상의 편집 조건 값이 갈린 섞임이다(35.12절).
@@ -908,6 +927,32 @@ TEST(ToolElements_PropertyGridCategoryClickTogglesExpansion) {
     bench.app.Shutdown();
 }
 
+// 범주 머리 내용은 화살표 뒤 폭을 이름과 반씩 나누고(UE FillWidth(1) 둘), 내용이 없는 범주는 이름이
+// 전체를 쓴다. 내용 위를 눌러도 펼침이 바뀐다.
+TEST(ToolElements_PropertyGridCategoryHeaderContent) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.source.headerCategory = RenderingKey;
+    REQUIRE(bench.Make());
+    Element* row = bench.grid->RowElement(RenderingKey);
+    Element* plainRow = bench.grid->RowElement(TransformKey);
+    REQUIRE(row && plainRow && bench.source.categoryHeader);
+    const TextLabel* name = FindGridLabel(*row, "Rendering");
+    const TextLabel* plainName = FindGridLabel(*plainRow, "Transform");
+    REQUIRE(name && plainName);
+    const Geometry& header = bench.source.categoryHeader->GetGeometry();
+    CHECK(math::Abs(header.size.x - name->GetGeometry().size.x) < 1.0f);
+    CHECK(math::Abs(header.size.x * 2.0f - plainName->GetGeometry().size.x) < 1.0f);
+    CHECK(header.render.Apply({0, 0}).x >=
+          name->GetGeometry().render.Apply(name->GetGeometry().size).x - 1.0f);
+
+    REQUIRE(bench.grid->IsExpanded(RenderingKey));
+    bench.ClickElement(*bench.source.categoryHeader);
+    bench.Frame(0);
+    CHECK(!bench.grid->IsExpanded(RenderingKey));
+    bench.app.Shutdown();
+}
+
 // 처음 펼침은 원본 저장값(InitialExpansion)을 따르고 알리지 않는다.
 TEST(ToolElements_PropertyGridInitialExpansionUsesSavedState) {
     SystemAllocator allocator;
@@ -1076,6 +1121,21 @@ TEST(ToolElements_PropertyGridCopyPasteShortcuts) {
     bench.Frame(GridPastPulse);
     bench.Frame(0);
     CHECK(grid.PulseAmount(LocationKey) == 0);
+
+    // 묶음 머리도 원본에 묻는다(펼침은 바꾸지 않는다 — 29장 ST6d6).
+    REQUIRE(grid.SetExpanded(LightingKey, true));
+    bench.Frame(0);
+    const bool expanded = grid.IsExpanded(ShadowsGroupKey);
+    bench.Hold(input::Key::LeftShift, true);
+    bench.Click(bench.RowCenter(ShadowsGroupKey), input::MouseButton::Right);
+    bench.Click(bench.RowCenter(ShadowsGroupKey));
+    bench.Hold(input::Key::LeftShift, false);
+    bench.Frame(0);
+    REQUIRE(bench.source.copies.Size() == 2 && bench.source.pastes.Size() == 2);
+    CHECK(bench.source.copies[1] == ShadowsGroupKey);
+    CHECK(bench.source.pastes[1] == ShadowsGroupKey);
+    CHECK(grid.IsExpanded(ShadowsGroupKey) == expanded);
+    CHECK(!grid.RowMenu()->IsOpen());
     CHECK(bench.source.lostRecords == 0);
     bench.app.Shutdown();
 }

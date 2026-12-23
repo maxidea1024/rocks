@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Meta/Annotations.h>
 #include <World/Environment/HeightFogSettings.h>
 #include <World/SceneComponent.h>
@@ -12,7 +13,7 @@ namespace rocks {
 // 보낸다.
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Height Fog", Category = "Rendering")
 class ROCKS_WORLD_API HeightFogComponent : public SceneComponent {
     ROCKS_GENERATED_BODY()
 
@@ -24,6 +25,11 @@ public:
 
     explicit HeightFogComponent(Allocator& allocator) noexcept : SceneComponent(allocator) {
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 뷰포트 아이콘이다(Docs/Design/RocksStrata 45.3절).
+    AssetId EditorSprite() const noexcept override;
+#endif
 
     const HeightFogSettings& Settings() const noexcept {
         return settings_;

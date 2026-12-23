@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "type",
+      "name": "rocks::net::NetPlayer",
+      "id": "5cdc1b7fd02f46869660023c63632679",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

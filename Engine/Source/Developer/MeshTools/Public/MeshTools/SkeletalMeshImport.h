@@ -19,8 +19,9 @@ namespace rocks {
 // 목록·화면 크기 키 → 프로필(이름 겹침·키를 프로필마다) → minLod 키) → 머티리얼 참조) 스켈레톤을
 // 정한 뒤(6.7.3절 2·3 — 보조 출력이거나 판정만) 원본 bulk를 context.AddBulk로 넘기고 필드를 쓰고,
 // 마지막에 기존 스켈레톤에 모자란 본을 더한다(EditAsset → MergeBonesIntoSkeleton →
-// ValidateSkeleton). 재임포트(context.IsReimport())는 사용자 편집을 보존한다(6.7.3절 5 —
-// replaceSettingsOnReimport면 설정은 명세 값). renderData는 비운다. 값 정리는 하지 않는다(빌드 몫).
+// ValidateSkeleton). 재임포트(context.IsExistingOutput(output))는 사용자 편집을 보존한다(6.7.3절 5
+// — replaceSettingsOnReimport면 설정은 명세 값). renderData는 비운다. 값 정리는 하지 않는다(빌드
+// 몫).
 //
 // 오류(진단은 context.Fail): output이 SkeletalMesh가 아님 TypeMismatch, LOD 수·원본 없음·섹션
 // 정보·슬롯 수·머티리얼 맵 값(−1 미만)·이름(intern의 원래 오류)·프로파일 키·소켓(이름 겹침, 본이

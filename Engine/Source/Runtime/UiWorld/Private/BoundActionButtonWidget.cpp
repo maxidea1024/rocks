@@ -31,6 +31,12 @@ constexpr StringView BoundActionNameName = "actionName";
 constexpr StringView BoundActionIconName = "actionIcon";
 constexpr StringView BoundActionRowName = "row";
 
+// 기본 트리의 아이콘과 이름 사이(UI 단위)다.
+constexpr float BoundActionIconGap = 6;
+// 기본 단추 바탕에 곱하는 색이다. 게임 기본 단추의 밝은 회색에는 흰 글자가 묻힌다(UiToolkit 53장
+// 개정 37).
+constexpr LinearColor BoundActionBackgroundColor{0.1f, 0.1f, 0.11f, 1};
+
 constexpr TextLiteral BoundActionOtherPlayerText =
     Loc("UiScreens.OtherPlayerAction", "[P{PlayerNum}] {ActionName}");
 
@@ -55,17 +61,6 @@ Result<void> BoundActionButtonWidget::OnInitializeTree(ObjectRegistry& objects) 
     }
 
     ui::WidgetTree& widgets = *tree.Value().Get().Value();
-    // entry의 트리는 따로라 글꼴 서비스가 없다 — 바깥(표시줄을 든) 트리의 것을 잇는다. 이름 칸
-    // Element가 만들어지기 전(Initialize)이어야 그 셰이퍼를 쓴다.
-    if (!widgets.GetTextShaper()) {
-        auto outer = objects.GetOuter(access, Handle());
-        auto outerTree = outer ? objects.Resolve<ui::WidgetTree>(access, outer.Value())
-                               : Result<Borrow<ui::WidgetTree>>::Failure(outer.Error());
-        if (outerTree && outerTree.Value().Get().Value()->GetTextShaper()) {
-            widgets.SetTextShaper(outerTree.Value().Get().Value()->GetTextShaper());
-        }
-    }
-
     if (!widgets.RootWidget().IsNull()) {
         return Result<void>::Success();
     }
@@ -93,12 +88,22 @@ Result<void> BoundActionButtonWidget::OnInitializeTree(ObjectRegistry& objects) 
         return Result<void>::Failure(!box ? box.Error() : press.Error());
     }
 
-    if (auto added = box.Value().Get().Value()->AddChild(objects, icon.Value().Handle()); !added) {
+    const ui::StackSlot iconSlot{.after = BoundActionIconGap,
+                                 .alignment = ui::StackAlignment::Center};
+    if (auto added = box.Value().Get().Value()->AddAt(objects, icon.Value().Handle(), iconSlot);
+        !added) {
         return Result<void>::Failure(added.Error());
     }
 
-    if (auto added = box.Value().Get().Value()->AddChild(objects, name.Value().Handle()); !added) {
+    const ui::StackSlot nameSlot{.alignment = ui::StackAlignment::Center};
+    if (auto added = box.Value().Get().Value()->AddAt(objects, name.Value().Handle(), nameSlot);
+        !added) {
         return Result<void>::Failure(added.Error());
+    }
+
+    if (auto colored = press.Value().Get().Value()->SetBackgroundColor(BoundActionBackgroundColor);
+        !colored) {
+        return colored;
     }
 
     if (auto set = press.Value().Get().Value()->SetContent(objects, row.Value().Handle()); !set) {
@@ -156,7 +161,7 @@ Result<void> BoundActionButtonWidget::SetRepresentedAction(ObjectRegistry& objec
     const bool other = !player.IsNull() && player != owner;
     // 글꼴 서비스가 없는 트리(Sandbox — FT3 전)는 비지 않은 글자를 그리지 못한다(TextLabelWidget
     // NotReady). 이름 칸을 비워 두고 아이콘·클릭은 그대로 쓴다(Warning 한 번).
-    const bool canShape = static_cast<bool>(widgets.GetTextShaper());
+    const bool canShape = static_cast<bool>(widgets.FindTextShaper(objects));
     if (name && !canShape && !shaperWarned_) {
         shaperWarned_ = true;
         Log::Warning(LogBoundActionButton,

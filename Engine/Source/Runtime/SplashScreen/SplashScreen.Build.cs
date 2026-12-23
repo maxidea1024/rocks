@@ -24,6 +24,7 @@ public sealed class SplashScreen : EngineModuleRules
         return new()
         {
             Name = ModuleName,
+            Type = ModuleType,
             ModuleDirectory = ModuleDirectory,
             Sources = [ModuleEntrySource(context), .. context.Sources($"{backend}/Common", windows ? $"{backend}/Win64" : $"{backend}/Unsupported")],
             PublicIncludeDirectories = [context.PathInRoot($"{ModuleDirectory}/Public")],

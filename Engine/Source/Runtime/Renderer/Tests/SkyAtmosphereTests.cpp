@@ -1,8 +1,11 @@
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <TestSupport/Test.h>
+
+#include <stdio.h>
 
 // RS5d sky atmosphere CPU 참조 시험이다(Docs/Design/Renderer 28.5절 — UE SkyAtmosphere.usf). 손
 // 계산이 되도록 밀도가 높이에 상관없는 대기(지수 0, Mie·오존 없음)를 주로 쓴다: 그러면 광학 깊이 =
@@ -951,6 +954,135 @@ TEST(SkyAtmosphere_RayMarchOptions) {
         earth, view, lights, luts, direction, nullptr, started);
     CHECK(later.luminance.x > 0.0);
     CHECK(later.transmittance > raw.transmittance);
+}
+
+// 임의 거리의 공중 원근(EvaluateSkyAerialPerspective): (1) 지평선 위에서는 시작 거리와 거리 배율을
+// 준 직접 ray march와 같다, (2) 지면이 보이는 가까운 아래쪽은 AP 볼륨과 허용 오차 안이고, 아래로
+// 기울수록 지면까지가 짧아 끊김 없이 맑아진다(지면에 접하는 구간을 자르지 않는다), (3) 시작
+// 거리 안의 표면은 (0, 1)이다, (4) 대기 밖 카메라는 대기에 닿기 전 표면이 (0, 1)이고 그 뒤는 매질이
+// 있다.
+TEST(SkyAtmosphere_AerialPerspectiveAtDistance) {
+    render::RenderSkyAtmosphereDesc earth = EarthAtmosphere();
+    earth.aerialPerspectiveViewDistanceScale = 2.0f;
+    render::SkyAtmosphereLuts luts(TestAllocator());
+    REQUIRE(render::BuildSkyTransmittanceLut(earth, luts.transmittance).IsOk());
+    REQUIRE(
+        render::BuildSkyMultiScatteringLut(earth, luts.transmittance.View(), luts.multiScattering)
+            .IsOk());
+    render::RenderLightDesc sunDesc = Sun(10.0, 0);
+    sunDesc.direction = Vec3d(0.0, 0.6, 0.8);
+    const render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount] = {
+        render::MakeSkyAtmosphereLight(&sunDesc), render::SkyAtmosphereLight{}};
+    // 근평면 1.5 km가 시작 거리가 된다.
+    const render::SkyAtmosphereViewData view = render::ComputeSkyAtmosphereViewData(
+        earth, Vec3d(0.0, 0.0, 200.0), Vec3d(1.0, 0.0, 0.0), 150000.0);
+    const double startKm = view.aerialPerspectiveStartDepthKm;
+    CHECK(startKm >= 1.5 - 1.0e-9);
+    const Vec3d above = Vec3d(1.0, 0.0, 0.05).NormalizedOr(Vec3d(1.0, 0.0, 0.0));
+    const double distanceKm = 20.0;
+    const render::SkyAtmospherePixel air =
+        render::EvaluateSkyAerialPerspective(earth, view, lights, luts, above, distanceKm);
+    const render::SkyAtmosphereRayMarchOptions options{.startKm = startKm,
+                                                       .maxDistanceKm = distanceKm - startKm,
+                                                       .viewDistanceScale = 2.0,
+                                                       .applyLuminanceFactor = false};
+    const render::SkyAtmospherePixel marched =
+        render::EvaluateSkyAtmosphereRayMarch(earth, view, lights, luts, above, nullptr, options);
+    CHECK(air.luminance.x > 0.0 && air.transmittance < 1.0);
+    CHECK(Near(air.luminance.x, marched.luminance.x, 1.0e-9 * marched.luminance.x));
+    CHECK(Near(air.transmittance, marched.transmittance, 1.0e-9));
+
+    Array<float> volume(TestAllocator());
+    REQUIRE(render::BuildSkyAerialPerspectiveVolume360(earth, view, lights, luts, volume));
+    double shallower = 0.0;
+    for (const double slope : {-0.05, -0.1, -0.2, -0.3, -0.5, -1.0, -2.0}) {
+        const Vec3d below = Vec3d(1.0, 0.0, slope).NormalizedOr(Vec3d(1.0, 0.0, 0.0));
+        const render::SkyAtmospherePixel ground =
+            render::EvaluateSkyAerialPerspective(earth, view, lights, luts, below, distanceKm);
+        const Vec4d sampled = render::SampleSkyAerialPerspective360(
+            view, volume.View(), view.skyCameraTranslated + below * (distanceKm * 1.0e5), startKm,
+            render::SkyAerialPerspectiveNearFadeInvKm);
+        printf("  slope %.1f: luminance %.5f (volume %.5f), transmittance %.4f (volume %.4f)\n",
+               slope, ground.luminance.x, sampled.x, ground.transmittance, sampled.w);
+        CHECK(ground.luminance.x > 0.0);
+        CHECK(ground.transmittance > shallower);
+        shallower = ground.transmittance;
+        // 더 완만하면 볼륨의 구간이 지면에 접한다. 볼륨은 그 구간을 반올림에 따라 자르므로(UE와
+        // 같다) 견주지 않는다.
+        if (slope <= -1.0) {
+            CHECK(Near(ground.luminance.x, sampled.x, 0.15 * sampled.x));
+            CHECK(Near(ground.transmittance, sampled.w, 0.05));
+        }
+    }
+
+    const render::SkyAtmospherePixel close =
+        render::EvaluateSkyAerialPerspective(earth, view, lights, luts, above, startKm * 0.5);
+    CHECK(close.luminance == Vec3d() && close.transmittance == 1.0);
+
+    // 꼭대기에서 100 km 위에서 내려다본다.
+    const double heightKm = earth.topRadiusKm - earth.bottomRadiusKm + 100.0;
+    const render::SkyAtmosphereViewData outside = render::ComputeSkyAtmosphereViewData(
+        earth, Vec3d(0.0, 0.0, heightKm * 1.0e5), Vec3d(1.0, 0.0, 0.0), 10.0);
+    const Vec3d down(0.0, 0.0, -1.0);
+    const render::SkyAtmospherePixel before =
+        render::EvaluateSkyAerialPerspective(earth, outside, lights, luts, down, 90.0);
+    CHECK(before.luminance == Vec3d() && before.transmittance == 1.0);
+    const render::SkyAtmospherePixel inside =
+        render::EvaluateSkyAerialPerspective(earth, outside, lights, luts, down, heightKm - 1.0);
+    CHECK(inside.luminance.x > 0.0 && inside.transmittance < 1.0);
+}
+
+// Mie와 Rayleigh가 따로 시작하는 공중 원근(EvaluateSkySeparatedAerialPerspective): (1) 둘 다 바로
+// 시작하고 오존이 없으면 합친 값과 같다, (2) 시작을 s km 미루면 s km 가까운 표면의 값이다(깊이를
+// 옮겨 읽는다), (3) fade가 덜 찬 만큼 옅다, (4) 시작보다 가까운 성분은 없다.
+TEST(SkyAtmosphere_SeparatedAerialPerspectiveAtDistance) {
+    render::RenderSkyAtmosphereDesc atmosphere = UniformAtmosphere();
+    atmosphere.mieScattering = Vec3d(0.004, 0.004, 0.004);
+    atmosphere.mieExtinction = Vec3d(0.0044, 0.0044, 0.0044);
+    render::SkyAtmosphereLuts luts(TestAllocator());
+    REQUIRE(render::BuildSkyTransmittanceLut(atmosphere, luts.transmittance));
+    REQUIRE(render::BuildSkyMultiScatteringLut(atmosphere, luts.transmittance.View(),
+                                               luts.multiScattering));
+    const render::SkyAtmosphereViewData view = render::ComputeSkyAtmosphereViewData(
+        atmosphere, Vec3d(0.0, 0.0, 50000.0), Vec3d(1.0, 0.0, 0.0), 10.0);
+    render::RenderLightDesc sun = Sun(3.0, 0);
+    sun.direction = Vec3d(0.3, 0.0, 0.95).NormalizedOr(Vec3d());
+    const render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount] = {
+        render::MakeSkyAtmosphereLight(&sun), render::SkyAtmosphereLight{}};
+    const Vec3d ray = Vec3d(1.0, 0.2, 0.3).NormalizedOr(Vec3d());
+    const auto separated = [&](double distanceKm, const render::SkyAerialComponentStart& rayleigh,
+                               const render::SkyAerialComponentStart& mie) noexcept {
+        return render::EvaluateSkySeparatedAerialPerspective(atmosphere, view, lights, luts, ray,
+                                                             distanceKm, rayleigh, mie);
+    };
+    const render::SkyAerialComponentStart now;
+    const render::SkyAtmospherePixel joined =
+        render::EvaluateSkyAerialPerspective(atmosphere, view, lights, luts, ray, 20.0);
+    const render::SkyAtmospherePixel both = separated(20.0, now, now);
+    CHECK(both.luminance.x > 0.0 && both.transmittance < 1.0);
+    CHECK(Near(both.luminance.x, joined.luminance.x, 1.0e-6 * joined.luminance.x));
+    // 회색 매질이라 성분의 곱이 합친 투과율이다.
+    CHECK(Near(both.transmittance, joined.transmittance, 1.0e-6));
+
+    // 시작보다 가까우면 그 성분은 없다.
+    const double viewStartKm = view.aerialPerspectiveStartDepthKm;
+    const render::SkyAerialComponentStart never{1000.0, now.fadeInvKm};
+    const render::SkyAerialComponentStart late{5.0, now.fadeInvKm};
+    const render::SkyAtmospherePixel none = separated(20.0, never, never);
+    CHECK(none.luminance == Vec3d() && none.transmittance == 1.0);
+    const render::SkyAtmospherePixel mie = separated(15.0 + viewStartKm, never, now);
+    const render::SkyAtmospherePixel lateMie = separated(20.0, never, late);
+    CHECK(mie.luminance.x > 0.0);
+    CHECK(Near(lateMie.luminance.x, mie.luminance.x, 1.0e-9 * mie.luminance.x));
+    CHECK(Near(lateMie.transmittance, mie.transmittance, 1.0e-12));
+    const render::SkyAtmospherePixel rayleigh = separated(20.0, now, never);
+    CHECK(Near(rayleigh.luminance.x + separated(20.0, never, now).luminance.x, both.luminance.x,
+               1.0e-9 * both.luminance.x));
+
+    // 깊이 15 km에서 30 km fade는 절반이다.
+    const render::SkyAtmospherePixel faded = separated(20.0, never, {5.0, 1.0 / 30.0});
+    CHECK(Near(faded.luminance.x, 0.5 * lateMie.luminance.x, 1.0e-9 * lateMie.luminance.x));
+    CHECK(Near(1.0 - faded.transmittance, 0.5 * (1.0 - lateMie.transmittance), 1.0e-9));
 }
 
 // AP 볼륨 조회(44.5f절 VC6a — SampleSkyAerialPerspective): (1) view 시작 거리·1 cm fade면 하늘 pass

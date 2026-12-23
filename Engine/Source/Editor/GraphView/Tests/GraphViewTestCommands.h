@@ -26,6 +26,8 @@ struct GraphViewTestCommands {
              add(GenericRedoCommand, ui::CommonText::Redo,
                  {.primary = control(input::Key::Y),
                   .secondary = {.key = input::Key::Z, .shift = true, .control = true}}) &&
+             add(GenericRenameCommand, ui::CommonText::Rename,
+                 {.primary = {.key = input::Key::F2}, .secondary = {}}) &&
              add(GenericDeleteCommand, ui::CommonText::Delete,
                  {.primary = {.key = input::Key::Delete},
                   .secondary = {.key = input::Key::Backspace}}) &&

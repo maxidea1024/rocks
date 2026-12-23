@@ -239,6 +239,13 @@ public:
     Result<void> AddListener(EditorLevelSessionListener& listener) noexcept;
     void RemoveListener(EditorLevelSessionListener& listener) noexcept;
 
+    // objects(열린 레벨의 Actor나 컴포넌트)에 모든 레벨 viewport를 맞춰 달라고 관찰자에게
+    // 알린다(Docs/Design/RocksStrata 47.6.1절 11 — UE MoveViewportCamerasToComponent). 컴포넌트가
+    // 있으면 컴포넌트만 본다. 선택은 바꾸지 않는다. 열린 레벨이 없으면 아무 일도 없다.
+    void RequestFrame(Span<const ObjectHandle> objects) noexcept;
+    // 지금 선택으로 RequestFrame을 부른다(37.15절 3 — Outliner의 두 번 누르기).
+    void RequestFrameSelection() noexcept;
+
     // AssetPackageCloser(STD61): id가 열린 레벨이면 dirty·discard 거짓은 Busy, 아니면 레벨을
     // 닫는다(Close). 다른 id는 집합 상태로 닫는다(dirty·discard 거짓 Busy, 그 밖은 집합 Close의
     // 오류). 성공하면 id는 집합에 없다.

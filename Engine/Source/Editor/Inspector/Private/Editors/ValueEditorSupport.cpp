@@ -4,11 +4,17 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Meta/EditorMetadata.h>
+#include <Object/EditRanges.h>
 #include <Object/EditorDisplayText.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/StyleBrush.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/NumericEntryBox.h>
+#include <UiFramework/Controls/SpinBox.h>
+#include <UiFramework/Controls/VectorInputBox.h>
 #include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Popups/TextToolTip.h>
 
 namespace rocks::editor {
@@ -38,7 +44,145 @@ static_assert(SameUnitOrder(DisplayUnit::GigaPascals, ui::NumericUnit::GigaPasca
 static_assert(static_cast<uint32>(ui::NumericUnit::GigaPascals) + 1 ==
               static_cast<uint32>(ui::NumericUnit::Unspecified));
 
+// 단추 줄의 다시 보이기 상태다(칸 위임이 함께 쥔다).
+struct ButtonRowSync {
+    InspectorValueSync inner;
+    InspectorButtonEnabled enabled = nullptr;
+};
+
+// 줄의 첫 자식이 안쪽 칸, 마지막 자식이 단추다(지어진 뒤 바뀌지 않는다).
+Result<void> SyncButtonRow(const ButtonRowSync& state, ui::Element& element,
+                           const InspectorValueArgs& next) noexcept {
+    auto* row = ui::ElementCast<ui::HorizontalStack>(&element);
+    if (row == nullptr || row->ChildCount() == 0) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (state.enabled != nullptr) {
+        row->ChildAt(row->ChildCount() - 1)->SetEnabled(state.enabled(next.handle));
+    }
+
+    return state.inner.IsBound() ? state.inner.Execute(*row->ChildAt(0), next)
+                                 : Result<void>::Success();
+}
+
+// 편집 메타 수(EditorMetadata 2.3절)의 값이다(없으면 빈 값).
+Optional<double> EditNumberValue(const EditNumber& number) noexcept {
+    switch (number.kind) {
+    case EditNumber::Kind::Int:
+        return static_cast<double>(number.integer);
+    case EditNumber::Kind::UInt:
+        return static_cast<double>(number.unsignedValue);
+    case EditNumber::Kind::Float:
+        return number.real;
+    case EditNumber::Kind::None:
+        break;
+    }
+
+    return {};
+}
+
+// 강제 범위의 끝 number를 명령과 같은 함수로 자른 값이다(끝을 뺀 범위면 안쪽 첫 값).
+Optional<double> ClosedLimit(const FieldEditorMeta& meta, const EditNumber& number, ValueKind kind,
+                             Allocator& allocator) noexcept {
+    const Optional<double> limit = EditNumberValue(number);
+    if (!limit) {
+        return {};
+    }
+
+    FieldValue value(allocator);
+    if (!NumberToField(kind, limit.Value(), value) || !ClampToEditRange(meta, value)) {
+        return limit;
+    }
+
+    return FieldNumber(value);
+}
+
 } // namespace
+
+InspectorNumberLimits NumberLimitsOf(const FieldHandle& handle, ValueKind kind,
+                                     Allocator& allocator) noexcept {
+    InspectorNumberLimits limits;
+    Array<const FieldEditorMeta*> metas(allocator);
+    if (!handle.PathMetas(metas)) {
+        metas.Clear();
+        const FieldSchema* field = handle.Field();
+        if (field == nullptr || field->editor == nullptr || !metas.TryPushBack(field->editor)) {
+            return limits;
+        }
+    }
+
+    for (const FieldEditorMeta* meta : metas) {
+        if (const auto low = ClosedLimit(*meta, meta->min, kind, allocator);
+            low && (!limits.minimum || low.Value() > limits.minimum.Value())) {
+            limits.minimum = low;
+        }
+
+        if (const auto high = ClosedLimit(*meta, meta->max, kind, allocator);
+            high && (!limits.maximum || high.Value() < limits.maximum.Value())) {
+            limits.maximum = high;
+        }
+
+        if (const EditSliderRange slider = EffectiveSliderRange(*meta); slider.ranged) {
+            limits.sliderMinimum = EditNumberValue(slider.low);
+            limits.sliderMaximum = EditNumberValue(slider.high);
+        }
+
+        if (const Optional<double> step = EditNumberValue(meta->step)) {
+            limits.step = step;
+        }
+
+        if (meta->sliderExponent != 0.0) {
+            limits.sliderExponent = meta->sliderExponent;
+        }
+    }
+
+    // 끌기 범위는 겹친 강제 범위 안이다. 남는 폭이 없으면 범위 없는 끌기다.
+    if (limits.sliderMinimum && limits.sliderMaximum) {
+        double low = limits.sliderMinimum.Value();
+        double high = limits.sliderMaximum.Value();
+        low = limits.minimum ? math::Max(low, limits.minimum.Value()) : low;
+        high = limits.maximum ? math::Min(high, limits.maximum.Value()) : high;
+        limits.sliderMinimum = low < high ? Optional<double>(low) : Optional<double>();
+        limits.sliderMaximum = low < high ? Optional<double>(high) : Optional<double>();
+    }
+
+    return limits;
+}
+
+Result<void> ApplyNumberLimits(ui::NumericEntryBox& entry,
+                               const InspectorNumberLimits& limits) noexcept {
+    auto applied = entry.SetValueRange(limits.minimum, limits.maximum);
+    if (applied && limits.sliderMinimum && limits.sliderMaximum) {
+        applied = entry.SetSliderRange(limits.sliderMinimum, limits.sliderMaximum);
+    }
+
+    if (applied && limits.step) {
+        applied = entry.SetDelta(limits.step.Value());
+    }
+
+    if (applied && limits.sliderExponent != 0.0 && entry.Spin() != nullptr) {
+        applied = entry.Spin()->SetSliderExponent(static_cast<float>(limits.sliderExponent));
+    }
+
+    return applied;
+}
+
+Result<void> ApplyNumberLimits(ui::VectorInputBox& box,
+                               const InspectorNumberLimits& limits) noexcept {
+    for (uint32 component = 0; component < box.ComponentCount(); ++component) {
+        ui::NumericEntryBox* entry = box.Entry(component);
+        if (entry == nullptr) {
+            continue;
+        }
+
+        if (auto applied = ApplyNumberLimits(*entry, limits); !applied) {
+            return applied;
+        }
+    }
+
+    return Result<void>::Success();
+}
 
 ui::NumericUnitOptions FieldUnitOptions(const FieldSchema* field) noexcept {
     ui::NumericUnitOptions units;
@@ -284,6 +428,61 @@ Result<SharedPtr<ui::Button>> MakeValueIconButton(Allocator& allocator,
     }
 
     return Result<SharedPtr<ui::Button>>::Success(button.Value());
+}
+
+Result<InspectorValueCell> MakeButtonRow(const InspectorValueArgs& args,
+                                         InspectorValueCell&& inside,
+                                         const SharedPtr<ui::Element>& button,
+                                         ui::StackAlignment alignment,
+                                         InspectorButtonEnabled enabled) noexcept {
+    auto row = SharedPtr<ui::HorizontalStack>::TryMake(args.allocator, args.allocator);
+    if (!row) {
+        return Result<InspectorValueCell>::Failure(row.Error());
+    }
+
+    if (inside.element) {
+        if (auto added = row.Value()->TryAddChild(inside.element); !added) {
+            return Result<InspectorValueCell>::Failure(added.Error());
+        }
+
+        if (auto filled = row.Value()->SetSlotLayout(
+                *inside.element, ui::StackSlot{.rule = ui::StackSizeRule::Fill});
+            !filled) {
+            return Result<InspectorValueCell>::Failure(filled.Error());
+        }
+    }
+
+    if (auto added = row.Value()->TryAddChild(button); !added) {
+        return Result<InspectorValueCell>::Failure(added.Error());
+    }
+
+    const ui::StackSlot slot{.before = inside.element ? InspectorValueButtonGap : 0.0f,
+                             .alignment = alignment};
+    if (auto placed = row.Value()->SetSlotLayout(*button, slot); !placed) {
+        return Result<InspectorValueCell>::Failure(placed.Error());
+    }
+
+    if (enabled != nullptr) {
+        button->SetEnabled(enabled(args.handle));
+    }
+
+    if (!inside.sync.IsBound() && enabled == nullptr) {
+        return Result<InspectorValueCell>::Success(InspectorValueCell{.element = row.Value()});
+    }
+
+    auto state = SharedPtr<ButtonRowSync>::TryMake(
+        args.allocator, ButtonRowSync{.inner = Move(inside.sync), .enabled = enabled});
+    if (!state) {
+        return Result<InspectorValueCell>::Failure(state.Error());
+    }
+
+    const SharedPtr<ButtonRowSync> shared = state.Value();
+    return Result<InspectorValueCell>::Success(InspectorValueCell{
+        .element = row.Value(),
+        .sync = InspectorValueSync::CreateLambda(
+            [shared](ui::Element& element, const InspectorValueArgs& next) noexcept {
+                return SyncButtonRow(*shared, element, next);
+            })});
 }
 
 void InspectorNumericEdit::BeginDrag() noexcept {

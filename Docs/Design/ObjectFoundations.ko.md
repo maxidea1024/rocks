@@ -436,7 +436,7 @@ protected:
 - 검사 모드의 `EncodeStructRecord`는 Required를 품지 않는 멤버(`detail::CarriesRequired`가 거짓 — 최상위 필드 선택과 같은 술어)를 쓰지 않는다(리뷰 반영). 출력은 버리므로 형식과 무관하고, 검사와 무관한 기준 값의 저장 검증(생성자의 미선언 enum·Soft 규칙, MaxArrayElements)이 hooks가 있을 때만 로드를 실패시키던 경로와 비용·버퍼가 준다. 남는 2c 실패는 Required 위치 자체의 저장 불가 값(예: 생성자가 둔 Required Soft의 규칙 위반·`MaxArrayElements`를 넘는 Required 배열)이며 `ObjectGraph.h`·`GraphInternal.h`의 실패 목록에 적었다.
 - 등록된 생성 staged 쓰기(`detail::WriteGeneratedStagedField` — writeStaged)와 그래프 적용 codec의 struct·배열 쓰기는 owner를 `ConstructionContext::GetForWrite`로 얻는다(리뷰 반영). 검사 중 표시 동안 Busy라 hook이 검사 중인 값을 등록 쓰기로 바꾸지 못한다(encode 고정의 staged판과 대칭 — Od2에서 호출자가 트랜잭션을 쥘 때도 같다). `Get`은 읽기용으로 남는다(readStaged·staged encode).
 - 1단계 작업량 청구에서 지운 누락 순회 몫(`DecodeNode`의 스키마 필드 수, `DecodeStructRecord`의 스키마 필드 수)도 뺐다(리뷰 반영 — 그 순회가 없어졌다).
-- `excludedFlags` 판정 위치: 객체 Record는 모르는 필드 → Transient(Unsupported) → excludedFlags(InvalidArgument — 최상위 필드의 유효 플래그 = 필드 플래그) → codec, struct 멤버는 Transient → 위치 진입 → excludedFlags(전파된 유효 플래그) → codec이다.
+- `excludedFlags` 판정 위치: 객체 Record는 모르는 필드 → Transient(Unsupported, `FieldDecodePolicy::transientField`가 SkipAndReport면 UnknownField 진단 후 건너뜀 — SaveGame 5절) → excludedFlags(InvalidArgument — 최상위 필드의 유효 플래그 = 필드 플래그) → codec, struct 멤버는 Transient → 위치 진입 → excludedFlags(전파된 유효 플래그) → codec이다.
 - `RuntimeFieldOps::readStaged`는 단일 값 필드만 가질 수 있다(struct·배열 필드에 주면 등록이 InvalidArgument — read·write·writeStaged와 같은 규칙).
 - 클래스 필드·struct 멤버의 encode 본문을 `detail::EncodeMemberValue`로 모았다(생성 thunk의 Resolve 경로·staged 경로와 struct 멤버 thunk가 같이 쓴다 — 생성 코드 형식은 그대로다).
 

@@ -70,6 +70,18 @@ TEST(SparksConformance_ParsesExpectations) {
         REQUIRE(clean && clean.Value());
         CHECK(expectation.IsClean());
         CHECK(expectation.Diagnostics().IsEmpty());
+        CHECK(expectation.Strip() == CodeStrip::None);
+
+        auto stripped = TryParseExpectation("strip client\nclean\n", expectation, problem);
+        REQUIRE(stripped && stripped.Value());
+        CHECK(expectation.Strip() == CodeStrip::Client);
+        stripped = TryParseExpectation("clean\nstrip server\n", expectation, problem);
+        REQUIRE(stripped && stripped.Value());
+        CHECK(expectation.Strip() == CodeStrip::Server);
+        // 다시 쓰는 out은 앞 값을 버린다.
+        stripped = TryParseExpectation("clean\n", expectation, problem);
+        REQUIRE(stripped && stripped.Value());
+        CHECK(expectation.Strip() == CodeStrip::None);
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }
@@ -88,9 +100,10 @@ TEST(SparksConformance_RejectsMalformedExpectations) {
         CHECK(ParseFails("clean\nerror S0101 1:1\n",
                          "line 0: 'clean' cannot be combined with 'error'", allocator));
         CHECK(ParseFails("clean\nclean\n", "line 2: 'clean' appears twice", allocator));
-        CHECK(ParseFails("warning S0101 1:1\n",
-                         "line 1: unknown directive (expected 'error', 'clean' or 'stage')",
-                         allocator));
+        CHECK(
+            ParseFails("warning S0101 1:1\n",
+                       "line 1: unknown directive (expected 'error', 'clean', 'stage' or 'strip')",
+                       allocator));
         CHECK(ParseFails("error 0101 1:1\n", "line 1: diagnostic code must look like S0412",
                          allocator));
         CHECK(ParseFails("error S9999 1:1\n", "line 1: unknown diagnostic code", allocator));
@@ -102,15 +115,17 @@ TEST(SparksConformance_RejectsMalformedExpectations) {
                          allocator));
         CHECK(ParseFails("error S0101 1:1 extra\n",
                          "line 1: the file path comes before the position", allocator));
-        CHECK(ParseFails("error S0101 A.spark 1:1 extra\n",
-                         "line 1: unknown directive (expected 'error', 'clean' or 'stage')",
-                         allocator));
+        CHECK(
+            ParseFails("error S0101 A.spark 1:1 extra\n",
+                       "line 1: unknown directive (expected 'error', 'clean', 'stage' or 'strip')",
+                       allocator));
         CHECK(ParseFails("error S0101 A.spark 1\n",
                          "line 1: position must look like 14:7 (line and column from 1)",
                          allocator));
-        CHECK(ParseFails("clean extra\n",
-                         "line 1: unknown directive (expected 'error', 'clean' or 'stage')",
-                         allocator));
+        CHECK(
+            ParseFails("clean extra\n",
+                       "line 1: unknown directive (expected 'error', 'clean', 'stage' or 'strip')",
+                       allocator));
         // stage: 한 번, 알려진 이름만, 그것만으로는 기대 지시가 아니다.
         CHECK(ParseFails(
             "stage syntax\n",
@@ -122,9 +137,19 @@ TEST(SparksConformance_RejectsMalformedExpectations) {
                          allocator));
         CHECK(ParseFails("stage syntax\nstage names\nclean\n", "line 2: 'stage' appears twice",
                          allocator));
-        CHECK(ParseFails("stage\nclean\n",
-                         "line 1: unknown directive (expected 'error', 'clean' or 'stage')",
+        // strip: 한 번, server·client만, 그것만으로는 기대 지시가 아니다.
+        CHECK(ParseFails(
+            "strip server\n",
+            "line 0: the file has no directive; write 'clean' when no diagnostic is expected",
+            allocator));
+        CHECK(ParseFails("strip none\nclean\n",
+                         "line 1: unknown strip (expected 'server' or 'client')", allocator));
+        CHECK(ParseFails("strip server\nstrip client\nclean\n", "line 2: 'strip' appears twice",
                          allocator));
+        CHECK(
+            ParseFails("stage\nclean\n",
+                       "line 1: unknown directive (expected 'error', 'clean', 'stage' or 'strip')",
+                       allocator));
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }

@@ -80,6 +80,12 @@ inline constexpr uint32 MaxProgressEventLogCapacity = 1u << 20;
 inline constexpr uint64 DefaultConsoleProgressIntervalNanoseconds = 2'000'000'000;
 // JSONL 진행 줄 간격(나노초, 0.2 s — UI 갱신 상한과 같음)이다.
 inline constexpr uint64 DefaultJsonlProgressIntervalNanoseconds = 200'000'000;
+// JSONL alive 줄의 간격(나노초, 10 s)이다. 일을 세는 수(ProgressJsonlWriterDesc::workCounter)를 준
+// 명령만 쓴다.
+inline constexpr uint64 DefaultJsonlAliveIntervalNanoseconds = 10'000'000'000;
+// 자식이 멈췄는지 재는 시계에 읽기 반복 하나가 더하는 최대 시간(나노초, 1 s)이다. 컴퓨터가 잠들었다
+// 깨어나도 한 번에 한도를 넘지 않는다.
+inline constexpr uint64 MaxChildStallStepNanoseconds = 1'000'000'000;
 // 자식 진행 읽기·부모 제어 수신이 한 번 기다리는 시간(밀리초, 0.1 s — 취소 전달 지연 상한)이다.
 inline constexpr uint32 ChildControlPollMilliseconds = 100;
 // JSONL 줄 하나의 상한(byte)이다. 문구 칸은 ProgressJsonlTextBytes까지 자른다.

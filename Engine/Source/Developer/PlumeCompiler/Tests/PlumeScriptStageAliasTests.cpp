@@ -70,7 +70,8 @@ void AliasReadModule(ScriptDoc& module, std::initializer_list<StringView> reads,
 TEST(PlumeCompiler_StageAliasEmitterFrameNames) {
     // 이미터 틀: Emitter.SpawnRate → A.SpawnRate, StackContext.Rate → A.Rate, 쓰기 Emitter.X →
     // A.X, 엔진 이름은 둘째 마디 Emitter만 바뀐다(Engine.Module.X·Engine.StackContext.X 그대로).
-    // 첫 마디가 이미터면 Emitter.Module.X는 A.Module.X다(모듈 별칭 없는 틀).
+    // 첫 마디가 이미터면 Emitter.Module.X는 A.Module.X다(모듈 별칭 없는 틀). 시스템 단계의
+    // Engine.A. 읽기는 인스턴스 매개변수다(PUD130).
     ScriptEnv env;
     const PlumeCompiledScript compiled =
         AliasCompileInEmitter(env, nullptr, [](StageEmitterDoc& emitter) {
@@ -83,10 +84,12 @@ TEST(PlumeCompiler_StageAliasEmitterFrameNames) {
         });
     REQUIRE(compiled.succeeded);
     CHECK(compiled.messages.IsEmpty());
-    for (const StringView name : {"A.SpawnRate", "A.Rate", "Engine.Module.X",
-                                  "Engine.StackContext.X", "Engine.A.Foo.Bar", "A.Module.X"}) {
+    for (const StringView name :
+         {"A.SpawnRate", "A.Rate", "Engine.Module.X", "Engine.StackContext.X", "A.Module.X"}) {
         CHECK(StageUniform(compiled, name) != nullptr);
     }
+
+    CHECK(FindParameter(compiled, "Engine.A.Foo.Bar") != nullptr);
 
     for (const StringView name : {"A.R0", "A.R1", "A.R2", "A.R3", "A.R4", "A.R5"}) {
         CHECK(StageWritten(env, compiled, name));
@@ -116,7 +119,7 @@ TEST(PlumeCompiler_StageAliasModuleInEmitterFrame) {
 
 TEST(PlumeCompiler_StageAliasEngineTableType) {
     // 엔진 표 타입 검사는 별칭 전 이름으로 한다: Engine.Emitter.NumParticles(int)는
-    // Engine.A.NumParticles uniform이고 float로 읽으면 ConstantTypeMismatch다.
+    // Engine.A.NumParticles 매개변수(PUD130)이고 float로 읽으면 ConstantTypeMismatch다.
     ScriptEnv env;
     const PlumeCompiledScript good =
         AliasCompileInEmitter(env, nullptr, [](StageEmitterDoc& emitter) {
@@ -124,9 +127,10 @@ TEST(PlumeCompiler_StageAliasEngineTableType) {
                       {"Engine.Emitter.NumParticles"}, {"Emitter.Count"}, "int");
         });
     REQUIRE(good.succeeded);
-    const PlumeCompiledUniform* uniform = StageUniform(good, "Engine.A.NumParticles");
-    REQUIRE(uniform != nullptr);
-    CHECK(uniform->type == PlumeTypes::Int);
+    const PlumeCompiledParameter* parameter = FindParameter(good, "Engine.A.NumParticles");
+    REQUIRE(parameter != nullptr);
+    CHECK(parameter->type == PlumeTypes::Int);
+    CHECK(StageUniform(good, "Engine.A.NumParticles") == nullptr);
 
     const PlumeCompiledScript bad =
         AliasCompileInEmitter(env, nullptr, [](StageEmitterDoc& emitter) {

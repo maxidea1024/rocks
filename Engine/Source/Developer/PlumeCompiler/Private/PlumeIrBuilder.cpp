@@ -215,6 +215,31 @@ uint16 PlumeIrBuilder::AddDataSet(const PlumeVmDataSetLayout& layout) noexcept {
     return index;
 }
 
+void PlumeIrBuilder::ExtendInputs(uint16 dataSet, PlumeVmComponentKind kind,
+                                  uint16 count) noexcept {
+    if (error_ != ErrorCode::None) {
+        return;
+    }
+
+    if (dataSet >= script_.dataSets_.Size()) {
+        Fail(ErrorCode::InvalidArgument, "data set is not declared");
+        return;
+    }
+
+    if (static_cast<uint32>(kind) >= IrComponentKindCount) {
+        Fail(ErrorCode::InvalidArgument, "component kind is not valid");
+        return;
+    }
+
+    uint16& inputs = script_.dataSets_[dataSet].inputs[static_cast<uint32>(kind)];
+    if (static_cast<uint32>(inputs) + count > NumericLimits<uint16>::Max()) {
+        Fail(ErrorCode::CapacityExceeded, "too many data set inputs");
+        return;
+    }
+
+    inputs = static_cast<uint16>(inputs + count);
+}
+
 uint32 PlumeIrBuilder::AddUniform(PlumeIrType type) noexcept {
     const uint32 index = static_cast<uint32>(script_.uniforms_.Size());
     if (error_ != ErrorCode::None) {

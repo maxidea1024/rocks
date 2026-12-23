@@ -4,6 +4,7 @@
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <UiCore/Styles/ButtonStyle.h>
+#include <UiCore/Styles/ComboBoxStyle.h>
 
 namespace rocks::ui {
 
@@ -21,6 +22,7 @@ namespace HomeStyleKeys {
 inline constexpr StringView CreateNewProjectButton = "HomeScreen.CreateNewProjectButton";
 inline constexpr StringView MyFolderButton = "HomeScreen.MyFolderButton";
 inline constexpr StringView SeeAllProjectsButton = "HomeScreen.SeeAllProjectsButton";
+inline constexpr StringView ComboButton = "HomeScreen.ComboButton";
 
 } // namespace HomeStyleKeys
 
@@ -57,6 +59,10 @@ inline constexpr float HomeTilePanelRadius = 16.0f;
 inline constexpr float HomeTilePanelPadding = 24.0f;
 inline constexpr float HomeTileListPadding = 8.0f;
 inline constexpr float HomeTileListHeight = 172.0f;
+// "Load on Startup" 구획의 좌우 여백, 글과 콤보 사이, 콤보 아래 여백이다(371·375행).
+inline constexpr float HomeStartupHorizontalPadding = 16.0f;
+inline constexpr float HomeStartupComboTop = 8.0f;
+inline constexpr float HomeStartupComboBottom = 36.0f;
 
 // 고정 색(테마를 따르지 않는 UE COLOR 값 — sRGB)이다.
 // 뿌리 바탕(SHomeScreen 133행 #101014)이다.
@@ -68,8 +74,10 @@ LinearColor HomeTilePanelColor() noexcept;
 const ui::ButtonStyle& HomeCreateNewProjectButtonStyle() noexcept;
 const ui::ButtonStyle& HomeMyFolderButtonStyle() noexcept;
 const ui::ButtonStyle& HomeSeeAllProjectsButtonStyle() noexcept;
+// "Load on Startup" 콤보 모양이다(UE HomeScreen.ComboButton, 내용 여백 (0,2)).
+const ui::ComboBoxStyle& HomeComboButtonStyle() noexcept;
 
-// styles에 홈 화면 단추 스타일을 넣는다(AddStrataStyles가 부른다). 오류: 할당 실패.
+// styles에 홈 화면 단추·콤보 스타일을 넣는다(AddStrataStyles가 부른다). 오류: 할당 실패.
 Result<void> AddHomeScreenStyles(ui::StyleSet& styles) noexcept;
 
 } // namespace rocks::editor

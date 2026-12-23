@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Object/PropertyBag.h>
 #include <StateTree/Runtime/StateTreeRuntimeCondition.h>
 #include <StateTreeTestFixtures/TestCallLog.h>
 
@@ -30,10 +31,13 @@ private:
     int32* live_;
     const bool* resultSource_;
     bool result_;
+    bool compareValue_;
+    int32 expectedValue_;
     bool allocating_;
     bool requestInTest_;
     bool requestFresh_;
     const StateTreeStateHandle* requestTarget_;
+    const PropertyBag* newGlobalParameters_;
 };
 
 } // namespace rocks::state_tree_fixture

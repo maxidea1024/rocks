@@ -626,6 +626,8 @@ TEST(ImportRecord_RoundTripAndLayout) {
         CHECK(read.Value().sources.IsEmpty() && read.Value().outputs.IsEmpty() &&
               read.Value().options.IsEmpty());
 
+        CHECK(!read.Value().IsGenerated());
+
         // 참조 기록을 owner 자신으로 읽으면 소유 기록 규칙(임포터·목록 있음) 위반이다.
         CHECK(ReadImportRecord(allocator, Other, written.Value().View()).Error() ==
               ErrorCode::CorruptData);
@@ -634,8 +636,34 @@ TEST(ImportRecord_RoundTripAndLayout) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 도구가 만든 에셋은 원본이 없다(Docs/Design/Ignis 14.16.2절). 원본 필드를 쓰지 않는다.
+TEST(ImportRecord_GeneratedHasNoSources) {
+    SystemAllocator allocator;
+    WriteScene scene(allocator);
+    scene.input.sources = {};
+    auto written = WriteImportRecord(allocator, Self, scene.input);
+    REQUIRE(written);
+    RawScene raw(allocator);
+    raw.writeSources = false;
+    const Array<uint8> golden = raw.Build();
+    CHECK((written.Value().Size() == golden.Size() &&
+           memcmp(written.Value().Data(), golden.Data(), golden.Size()) == 0));
+    auto read = ReadImportRecord(allocator, Self, written.Value().View());
+    REQUIRE(read);
+    CHECK((read.Value().OwnedBy(Self) && read.Value().IsGenerated()));
+    CHECK((read.Value().sources.IsEmpty() && read.Value().outputs.Size() == 2));
+    CHECK(read.Value().importerId == Importer);
+
+    scene.input.sources = scene.sources;
+    auto imported = WriteImportRecord(allocator, Self, scene.input);
+    REQUIRE(imported);
+    auto importedRead = ReadImportRecord(allocator, Self, imported.Value().View());
+    REQUIRE(importedRead);
+    CHECK(!importedRead.Value().IsGenerated());
+}
+
 // 경계값 양성(7.1절 15): 이름 256 byte, role 64, root 256·빈 값, relativePath 1024·점이 든 성분
-// (".hidden"·".a"·"..."·"a.")·한 성분, outputKey 64·빈 값, 원본 256개, 출력 1024개(self가 맨 끝, 쓴
+// (".hidden"·".a"·"..."·"a.")·한 성분, outputKey 64·빈 값, 원본 256개, 출력 8192개(self가 맨 끝, 쓴
 // 순서는 key 역순)가 모두 쓰이고 같은 값으로 읽힌다.
 TEST(ImportRecord_BoundaryValues) {
     SystemAllocator allocator;
@@ -661,7 +689,7 @@ TEST(ImportRecord_BoundaryValues) {
     }
 
     {
-        // 원본 256개(role "r0".."r255")·출력 1024개(key "k0000".."k1023", 역순으로 준다).
+        // 원본 256개(role "r0".."r255")·출력 8192개(key "k0000".."k8191", 역순으로 준다).
         static char roles[MaxImportSources][8];
         static char keys[MaxImportOutputs][8];
         static ImportSourceInput sources[MaxImportSources];
@@ -710,7 +738,6 @@ enum class WriteBreak {
     LongName,
     BadUtf8Name,
     NulName,
-    NoSources,
     TooManySources,
     NoOutputs,
     TooManyOutputs,
@@ -749,21 +776,20 @@ enum class WriteBreak {
 };
 
 constexpr WriteBreak AllWriteBreaks[] = {
-    WriteBreak::NullSelf,         WriteBreak::NullOwner,         WriteBreak::NullImporter,
-    WriteBreak::EmptyName,        WriteBreak::LongName,          WriteBreak::BadUtf8Name,
-    WriteBreak::NulName,          WriteBreak::NoSources,         WriteBreak::TooManySources,
-    WriteBreak::NoOutputs,        WriteBreak::TooManyOutputs,    WriteBreak::OptionsNotRecord,
-    WriteBreak::EmptyRole,        WriteBreak::LongRole,          WriteBreak::NulRole,
-    WriteBreak::LongRoot,         WriteBreak::SlashRoot,         WriteBreak::BackslashRoot,
-    WriteBreak::BadUtf8Root,      WriteBreak::EmptyPath,         WriteBreak::LongPath,
-    WriteBreak::LeadingSlash,     WriteBreak::TrailingSlash,     WriteBreak::DoubleSlash,
-    WriteBreak::DotComponent,     WriteBreak::DotDotComponent,   WriteBreak::InnerDotDot,
-    WriteBreak::BackslashPath,    WriteBreak::BadUtf8Path,       WriteBreak::DuplicateRole,
-    WriteBreak::LongKey,          WriteBreak::BadUtf8Key,        WriteBreak::NullOutputAsset,
-    WriteBreak::NullOutputType,   WriteBreak::DuplicateKey,      WriteBreak::DuplicateAsset,
-    WriteBreak::SelfMissing,      WriteBreak::ReferenceImporter, WriteBreak::ReferenceName,
-    WriteBreak::ReferenceVersion, WriteBreak::ReferenceSources,  WriteBreak::ReferenceOptions,
-    WriteBreak::ReferenceOutputs};
+    WriteBreak::NullSelf,          WriteBreak::NullOwner,        WriteBreak::NullImporter,
+    WriteBreak::EmptyName,         WriteBreak::LongName,         WriteBreak::BadUtf8Name,
+    WriteBreak::NulName,           WriteBreak::TooManySources,   WriteBreak::NoOutputs,
+    WriteBreak::TooManyOutputs,    WriteBreak::OptionsNotRecord, WriteBreak::EmptyRole,
+    WriteBreak::LongRole,          WriteBreak::NulRole,          WriteBreak::LongRoot,
+    WriteBreak::SlashRoot,         WriteBreak::BackslashRoot,    WriteBreak::BadUtf8Root,
+    WriteBreak::EmptyPath,         WriteBreak::LongPath,         WriteBreak::LeadingSlash,
+    WriteBreak::TrailingSlash,     WriteBreak::DoubleSlash,      WriteBreak::DotComponent,
+    WriteBreak::DotDotComponent,   WriteBreak::InnerDotDot,      WriteBreak::BackslashPath,
+    WriteBreak::BadUtf8Path,       WriteBreak::DuplicateRole,    WriteBreak::LongKey,
+    WriteBreak::BadUtf8Key,        WriteBreak::NullOutputAsset,  WriteBreak::NullOutputType,
+    WriteBreak::DuplicateKey,      WriteBreak::DuplicateAsset,   WriteBreak::SelfMissing,
+    WriteBreak::ReferenceImporter, WriteBreak::ReferenceName,    WriteBreak::ReferenceVersion,
+    WriteBreak::ReferenceSources,  WriteBreak::ReferenceOptions, WriteBreak::ReferenceOutputs};
 
 const uint8 NotRecord[] = {1, 2, 3};
 ImportSourceInput ManySources[MaxImportSources + 1];
@@ -794,9 +820,6 @@ AssetId Break(WriteScene& scene, WriteBreak kind) noexcept {
         break;
     case WriteBreak::NulName:
         input.importerName = StringView("a\0b", 3);
-        break;
-    case WriteBreak::NoSources:
-        input.sources = {};
         break;
     case WriteBreak::TooManySources:
         input.sources = ManySources;
@@ -971,7 +994,6 @@ enum class ReadBreak {
     EmptyName,
     LongName,
     NulName,
-    MissingSources,
     MissingOutputs,
     SourcesWire,
     OutputsWire,
@@ -1037,42 +1059,75 @@ constexpr ErrorCode Invalid = ErrorCode::InvalidArgument;
 constexpr ErrorCode Corrupt = ErrorCode::CorruptData;
 constexpr ErrorCode Newer = ErrorCode::Unsupported;
 
-constexpr ReadCase AllReadCases[] = {
-    {ReadBreak::MissingImporter, Corrupt},    {ReadBreak::MissingName, Corrupt},
-    {ReadBreak::MissingVersion, Corrupt},     {ReadBreak::MissingOwner, Corrupt},
-    {ReadBreak::ImporterWire, Corrupt},       {ReadBreak::ImporterSize, Corrupt},
-    {ReadBreak::NameWire, Corrupt},           {ReadBreak::VersionWire, Corrupt},
-    {ReadBreak::VersionSize, Corrupt},        {ReadBreak::OwnerWire, Corrupt},
-    {ReadBreak::NullOwner, Corrupt},          {ReadBreak::UnknownField, Corrupt},
-    {ReadBreak::NullImporter, Corrupt},       {ReadBreak::EmptyName, Corrupt},
-    {ReadBreak::LongName, Corrupt},           {ReadBreak::NulName, Corrupt},
-    {ReadBreak::MissingSources, Corrupt},     {ReadBreak::MissingOutputs, Corrupt},
-    {ReadBreak::SourcesWire, Corrupt},        {ReadBreak::OutputsWire, Corrupt},
-    {ReadBreak::OptionsWire, Corrupt},        {ReadBreak::OptionsEmpty, Corrupt},
-    {ReadBreak::OptionsHeader, Corrupt},      {ReadBreak::SourcesEmpty, Corrupt},
-    {ReadBreak::SourcesTooMany, Corrupt},     {ReadBreak::SourcesTruncated, Corrupt},
-    {ReadBreak::SourceSchema, Corrupt},       {ReadBreak::SourceMissingRole, Corrupt},
-    {ReadBreak::SourceMissingRoot, Corrupt},  {ReadBreak::SourceMissingPath, Corrupt},
-    {ReadBreak::SourceMissingSha, Corrupt},   {ReadBreak::SourceMissingBytes, Corrupt},
-    {ReadBreak::SourceExtraField, Corrupt},   {ReadBreak::SourceRoleWire, Corrupt},
-    {ReadBreak::SourceRootWire, Corrupt},     {ReadBreak::SourcePathWire, Corrupt},
-    {ReadBreak::SourceShaWire, Corrupt},      {ReadBreak::SourceShaSize, Corrupt},
-    {ReadBreak::SourceBytesWire, Corrupt},    {ReadBreak::SourceBytesSize, Corrupt},
-    {ReadBreak::SourceEmptyRole, Corrupt},    {ReadBreak::SourceRootSlash, Corrupt},
-    {ReadBreak::SourceDotDot, Corrupt},       {ReadBreak::SourceDuplicateRole, Corrupt},
-    {ReadBreak::OutputsEmpty, Corrupt},       {ReadBreak::OutputsTooMany, Corrupt},
-    {ReadBreak::OutputSchema, Corrupt},       {ReadBreak::OutputMissingKey, Corrupt},
-    {ReadBreak::OutputMissingAsset, Corrupt}, {ReadBreak::OutputMissingType, Corrupt},
-    {ReadBreak::OutputExtraField, Corrupt},   {ReadBreak::OutputKeyWire, Corrupt},
-    {ReadBreak::OutputAssetSize, Corrupt},    {ReadBreak::OutputTypeWire, Corrupt},
-    {ReadBreak::OutputLongKey, Corrupt},      {ReadBreak::OutputNullAsset, Corrupt},
-    {ReadBreak::OutputNullType, Corrupt},     {ReadBreak::OutputOrder, Corrupt},
-    {ReadBreak::OutputDuplicateKey, Corrupt}, {ReadBreak::OutputDuplicateAsset, Corrupt},
-    {ReadBreak::OutputSelfMissing, Corrupt},  {ReadBreak::ReferenceImporter, Corrupt},
-    {ReadBreak::ReferenceName, Corrupt},      {ReadBreak::ReferenceVersion, Corrupt},
-    {ReadBreak::ReferenceSources, Corrupt},   {ReadBreak::ReferenceOptions, Corrupt},
-    {ReadBreak::ReferenceOutputs, Corrupt},   {ReadBreak::TopVersion, Newer},
-    {ReadBreak::SourceVersion, Newer},        {ReadBreak::OutputVersion, Newer}};
+constexpr ReadCase AllReadCases[] = {{ReadBreak::MissingImporter, Corrupt},
+                                     {ReadBreak::MissingName, Corrupt},
+                                     {ReadBreak::MissingVersion, Corrupt},
+                                     {ReadBreak::MissingOwner, Corrupt},
+                                     {ReadBreak::ImporterWire, Corrupt},
+                                     {ReadBreak::ImporterSize, Corrupt},
+                                     {ReadBreak::NameWire, Corrupt},
+                                     {ReadBreak::VersionWire, Corrupt},
+                                     {ReadBreak::VersionSize, Corrupt},
+                                     {ReadBreak::OwnerWire, Corrupt},
+                                     {ReadBreak::NullOwner, Corrupt},
+                                     {ReadBreak::UnknownField, Corrupt},
+                                     {ReadBreak::NullImporter, Corrupt},
+                                     {ReadBreak::EmptyName, Corrupt},
+                                     {ReadBreak::LongName, Corrupt},
+                                     {ReadBreak::NulName, Corrupt},
+                                     {ReadBreak::MissingOutputs, Corrupt},
+                                     {ReadBreak::SourcesWire, Corrupt},
+                                     {ReadBreak::OutputsWire, Corrupt},
+                                     {ReadBreak::OptionsWire, Corrupt},
+                                     {ReadBreak::OptionsEmpty, Corrupt},
+                                     {ReadBreak::OptionsHeader, Corrupt},
+                                     {ReadBreak::SourcesEmpty, Corrupt},
+                                     {ReadBreak::SourcesTooMany, Corrupt},
+                                     {ReadBreak::SourcesTruncated, Corrupt},
+                                     {ReadBreak::SourceSchema, Corrupt},
+                                     {ReadBreak::SourceMissingRole, Corrupt},
+                                     {ReadBreak::SourceMissingRoot, Corrupt},
+                                     {ReadBreak::SourceMissingPath, Corrupt},
+                                     {ReadBreak::SourceMissingSha, Corrupt},
+                                     {ReadBreak::SourceMissingBytes, Corrupt},
+                                     {ReadBreak::SourceExtraField, Corrupt},
+                                     {ReadBreak::SourceRoleWire, Corrupt},
+                                     {ReadBreak::SourceRootWire, Corrupt},
+                                     {ReadBreak::SourcePathWire, Corrupt},
+                                     {ReadBreak::SourceShaWire, Corrupt},
+                                     {ReadBreak::SourceShaSize, Corrupt},
+                                     {ReadBreak::SourceBytesWire, Corrupt},
+                                     {ReadBreak::SourceBytesSize, Corrupt},
+                                     {ReadBreak::SourceEmptyRole, Corrupt},
+                                     {ReadBreak::SourceRootSlash, Corrupt},
+                                     {ReadBreak::SourceDotDot, Corrupt},
+                                     {ReadBreak::SourceDuplicateRole, Corrupt},
+                                     {ReadBreak::OutputsEmpty, Corrupt},
+                                     {ReadBreak::OutputsTooMany, Corrupt},
+                                     {ReadBreak::OutputSchema, Corrupt},
+                                     {ReadBreak::OutputMissingKey, Corrupt},
+                                     {ReadBreak::OutputMissingAsset, Corrupt},
+                                     {ReadBreak::OutputMissingType, Corrupt},
+                                     {ReadBreak::OutputExtraField, Corrupt},
+                                     {ReadBreak::OutputKeyWire, Corrupt},
+                                     {ReadBreak::OutputAssetSize, Corrupt},
+                                     {ReadBreak::OutputTypeWire, Corrupt},
+                                     {ReadBreak::OutputLongKey, Corrupt},
+                                     {ReadBreak::OutputNullAsset, Corrupt},
+                                     {ReadBreak::OutputNullType, Corrupt},
+                                     {ReadBreak::OutputOrder, Corrupt},
+                                     {ReadBreak::OutputDuplicateKey, Corrupt},
+                                     {ReadBreak::OutputDuplicateAsset, Corrupt},
+                                     {ReadBreak::OutputSelfMissing, Corrupt},
+                                     {ReadBreak::ReferenceImporter, Corrupt},
+                                     {ReadBreak::ReferenceName, Corrupt},
+                                     {ReadBreak::ReferenceVersion, Corrupt},
+                                     {ReadBreak::ReferenceSources, Corrupt},
+                                     {ReadBreak::ReferenceOptions, Corrupt},
+                                     {ReadBreak::ReferenceOutputs, Corrupt},
+                                     {ReadBreak::TopVersion, Newer},
+                                     {ReadBreak::SourceVersion, Newer},
+                                     {ReadBreak::OutputVersion, Newer}};
 
 const uint8 ShortGuid[15] = {};
 const uint8 FourBytes[4] = {1, 0, 0, 0};
@@ -1136,9 +1191,6 @@ Array<uint8> BuildBroken(RawScene& scene, ReadBreak kind) noexcept {
         break;
     case ReadBreak::NulName:
         top.SetText(ImportRecordImporterNameField, StringView("\0", 1));
-        break;
-    case ReadBreak::MissingSources:
-        scene.writeSources = false;
         break;
     case ReadBreak::MissingOutputs:
         scene.writeOutputs = false;

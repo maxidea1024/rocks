@@ -690,6 +690,18 @@ TEST(UiWindowHost_FontRasterPolicyFollowsTheSource) {
     REQUIRE(windows.Step());
     CHECK(font.ShapingGeneration() == start + 3);
     CHECK(!font.RasterPolicy().enabled);
+
+    // 한글 줄바꿈 공급자도 같은 규칙이다: 기본과 같으면 그대로, 바뀌면 다음 Step에 다시 셰이핑한다.
+    const uint32 shaped = shaper.Value()->styledShapes;
+    text::HangulWrapping wrapping = text::HangulWrapping::Word;
+    windows.SetHangulWrappingSource(Delegate<text::HangulWrapping()>::CreateLambda(
+        [&wrapping]() noexcept { return wrapping; }));
+    CHECK(font.ShapingGeneration() == start + 3);
+    wrapping = text::HangulWrapping::Syllable;
+    REQUIRE(windows.Step());
+    CHECK(font.HangulWrappingMethod() == text::HangulWrapping::Syllable);
+    CHECK(font.ShapingGeneration() == start + 4);
+    CHECK(shaper.Value()->styledShapes == shaped + 1);
     windows.SetFontText(nullptr);
 }
 

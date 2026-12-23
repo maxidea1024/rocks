@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Meta/Annotations.h>
 #include <World/Lights/LightUnits.h>
 #include <World/Lights/LightComponentBase.h>
@@ -14,7 +15,7 @@ namespace rocks {
 // 데이터만 있다: 렌더 장면 등록(RS1·RS3) 전에는 아무것도 비추지 않는다(24.1절).
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Directional Light", Category = "Lights")
 class ROCKS_WORLD_API DirectionalLightComponent : public LightComponent {
     ROCKS_GENERATED_BODY()
 
@@ -53,6 +54,12 @@ public:
         castTranslucentShadows_ = true;
         castVolumetricShadow_ = true;
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 뷰포트 아이콘과 방향 화살표다(Docs/Design/RocksStrata 45.3절).
+    AssetId EditorSprite() const noexcept override;
+    Optional<Color> EditorArrowColor() const noexcept override;
+#endif
 
     // 태양 각지름(도)이다. 오류: 음수·비유한, Mobility. soft 각도 같다.
     float LightSourceAngle() const noexcept {

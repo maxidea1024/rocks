@@ -18,7 +18,7 @@ namespace rocks {
 //   }
 //
 // 스레드: World의 게임 스레드에서만 접근한다(Component와 같다).
-ROCKS_CLASS(WorldOnly, ScriptType, ScriptExtensible)
+ROCKS_CLASS(WorldOnly, ScriptType, ScriptExtensible, HiddenInPicker)
 class ROCKS_SCRIPTWORLD_API ScriptableComponent : public Component {
     ROCKS_GENERATED_BODY()
 

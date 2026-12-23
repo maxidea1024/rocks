@@ -38,15 +38,31 @@ Result<CommandContext*> GlesDevice::BeginFrame(const SwapChainPassDesc& desc) no
 
     // 스왑체인은 offscreen 색 텍스처(첫 행 = 이미지 위쪽)에 그리고 EndFrame의 present가 창에
     // 옮긴다(ShaderSystem 7.2절 8항). 그래서 창·RenderTarget 패스의 규약이 같다.
+    // Raw는 sRGB 쓰기 스위치를 끄고 같은 텍스처에 그리거나(StartPass의 clear도 그대로 쓴다),
+    // 스위치가 없으면 RGBA8 텍스처에 그린다. 이어 그리기면 백버퍼 byte를 먼저 옮긴다.
+    const bool raw = desc.encoding == SwapChainEncoding::Raw;
+    if (raw && rawByCopy_) {
+        if (!CreateRawBackBuffer(*record)) {
+            return FailWith<CommandContext*>("raw swap chain back buffer creation failed");
+        }
+
+        if (desc.load == LoadAction::Load) {
+            CopyBackBufferBytes(*record, record->texture, record->rawTexture);
+        }
+    } else if (raw) {
+        gl_.Disable(GL_FRAMEBUFFER_SRGB);
+    }
+
     presentTarget_ = handle;
     presentOnEnd_ = desc.present;
     record->frameOpen = true;
     pass_ = {};
-    pass_.framebuffer = record->framebuffer;
+    pass_.framebuffer = raw && rawByCopy_ ? record->rawFramebuffer : record->framebuffer;
     pass_.width = record->width;
     pass_.height = record->height;
-    pass_.format = PixelFormat::RGBA8UnormSrgb;
+    pass_.format = SwapChainPassFormat(desc.encoding);
     pass_.swapChain = handle;
+    pass_.raw = raw;
     pass_.colorCount = 1;
     PassDesc pass;
     pass.colorCount = 1;
@@ -54,6 +70,24 @@ Result<CommandContext*> GlesDevice::BeginFrame(const SwapChainPassDesc& desc) no
     pass.colors[0].clear = desc.clear;
     StartPass(pass);
     return Result<CommandContext*>::Success(this);
+}
+
+void GlesDevice::EndRawSwapChainPass() noexcept {
+    if (!pass_.raw) {
+        return;
+    }
+
+    pass_.raw = false;
+    if (!rawByCopy_) {
+        gl_.Enable(GL_FRAMEBUFFER_SRGB);
+        return;
+    }
+
+    // 기록 중 Retire한 스왑체인은 옮길 곳이 없다(present도 생략된다).
+    const SwapChainRecord* record = swapChains_.Find(pass_.swapChain.slot);
+    if (record != nullptr) {
+        CopyBackBufferBytes(*record, record->rawTexture, record->texture);
+    }
 }
 
 // 패스 끝에 MSAA 색 attachment를 resolve 대상에 glBlitFramebuffer로 resolve한다(ColorAttachment::
@@ -106,6 +140,7 @@ Result<GpuFencePoint> GlesDevice::EndFrame() noexcept {
     recording_ = false;
     ResetPassState();
     ResolveAttachments();
+    EndRawSwapChainPass();
     // 패스 framebuffer의 attachment를 뗀다(놓인 텍스처 이름을 붙들지 않는다).
     if (pass_.framebuffer != 0 && pass_.framebuffer == passFramebuffer_) {
         gl_.BindFramebuffer(GL_FRAMEBUFFER, passFramebuffer_);
@@ -643,6 +678,19 @@ Result<void> GlesDevice::CopyPassTarget(TextureHandle destination) noexcept {
         record->width != pass_.width || record->height != pass_.height ||
         record->format != pass_.format) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // Raw 스왑체인 패스는 그린 텍스처의 byte를 그대로 옮긴다. ES 사양의 blit은 sRGB 원본을
+    // 디코딩하므로 RGBA8 대상에 선형 값이 들어간다.
+    if (pass_.raw) {
+        const SwapChainRecord* swapChain = swapChains_.Find(pass_.swapChain.slot);
+        if (swapChain == nullptr) {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
+        CopyBackBufferBytes(*swapChain, rawByCopy_ ? swapChain->rawTexture : swapChain->texture,
+                            record->texture);
+        return Result<void>::Success();
     }
 
     // blit은 scissor를 따르므로 복사 동안 끈다(패스 scissor 사각형은 그대로 남는다).

@@ -69,7 +69,8 @@ private:
     Result<AssetEditorContent> Make(MeshEditorKind kind, const AssetEditorArgs& args) noexcept;
     // self-test 내용 검사다(content가 이 등록이 만든 kind 종류의 창 내용이면 그 창 검사 — 아니면
     // Error와 거짓).
-    bool SelfCheck(MeshEditorKind kind, ui::Element& content) noexcept;
+    bool SelfCheck(MeshEditorKind kind, ui::Element& content,
+                   const PanelSelfCheckContext& context) noexcept;
     // 명령 셋 둘을 만들고(첫 Register) 셸에 올린다(6.6절).
     Result<void> RegisterCommands(const Shell& shell, const ModuleLease& lease) noexcept;
     // 종류 하나와 편집기 하나를 올린다(6.4·6.5절).

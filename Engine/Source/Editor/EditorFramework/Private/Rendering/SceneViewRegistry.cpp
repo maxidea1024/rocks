@@ -221,6 +221,12 @@ void SceneViewRegistry::NotifySceneChanged(render::RenderSceneId scene) noexcept
     }
 }
 
+void SceneViewRegistry::NotifyContentChanged() noexcept {
+    for (const SlotHandle slot : order_) {
+        entries_[slot].provider->OnSceneChanged();
+    }
+}
+
 bool SceneViewRegistry::IsDrawnThisFrame(SlotHandle slot) const noexcept {
     for (const SlotHandle drawn : drawn_) {
         if (drawn == slot) {

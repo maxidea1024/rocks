@@ -138,6 +138,7 @@ Result<bool> TryParseExpectation(StringView text, Expectation& out, String& prob
     out.diagnostics_.Clear();
     out.clean_ = false;
     out.stage_ = CompilationStage::All;
+    out.strip_ = CodeStrip::None;
     bool sawStage = false;
     bool sawDirective = false;
     uint32 lineNumber = 0;
@@ -211,6 +212,16 @@ Result<bool> TryParseExpectation(StringView text, Expectation& out, String& prob
             }
 
             continue; // 단계만으로는 기대 진단 지시가 아니다
+        } else if (words[0] == StringView("strip") && count == 2) {
+            if (out.strip_ != CodeStrip::None) {
+                return fail("'strip' appears twice");
+            }
+
+            if (!ParseCodeStrip(words[1], out.strip_)) {
+                return fail("unknown strip (expected 'server' or 'client')");
+            }
+
+            continue; // `stage`처럼 기대 진단 지시가 아니다
         } else if (words[0] == StringView("error") && count >= 2 && count <= MaxWords) {
             ExpectedDiagnostic expected;
             if (!ParseCode(words[1], expected.code)) {
@@ -246,7 +257,7 @@ Result<bool> TryParseExpectation(StringView text, Expectation& out, String& prob
                 return Result<bool>::Failure(pushed.Error());
             }
         } else {
-            return fail("unknown directive (expected 'error', 'clean' or 'stage')");
+            return fail("unknown directive (expected 'error', 'clean', 'stage' or 'strip')");
         }
 
         sawDirective = true;

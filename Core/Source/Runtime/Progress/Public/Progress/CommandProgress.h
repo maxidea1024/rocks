@@ -60,6 +60,9 @@ struct CommandProgressDesc {
     // JSONL 줄 출력이다(비면 표준 출력 — ProgressJsonlWriterDesc::write).
     ProgressLineWriter jsonlWrite = nullptr;
     void* jsonlContext = nullptr;
+    // JSONL alive 줄에 실을 일의 수다(선택 — ProgressJsonlWriterDesc::workCounter). Stop까지 살아
+    // 있어야 한다.
+    const platform::Atomic<uint64>* workCounter = nullptr;
     // 사람용 줄 출력이다(비면 Log API — ConsoleProgressReporterDesc::write).
     ProgressLogWriter consoleWrite = nullptr;
     void* consoleContext = nullptr;

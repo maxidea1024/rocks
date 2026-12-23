@@ -443,7 +443,8 @@ ExpressionValue TypeChecker::JudgeCall(const CheckContext& context, uint32 node,
 
     switch (callee.kind) {
     case K::Function:
-        // RPC는 대상 접두로만 부른다(3.15절 S1004).
+        // RPC는 대상 접두로만 부른다(3.15절 S1004). 재정의 본문의 `base.F(...)`는 기반 구현을 그
+        // 자리에서 부르는 것이라 RPC 호출이 아니다.
         if (rules_ && !RpcTarget(callee.symbol).IsEmpty()) {
             uint32 object = tree.Node(calleeNode).kind == SyntaxKind::Member
                                 ? tree.Child(calleeNode, 0)
@@ -454,7 +455,9 @@ ExpressionValue TypeChecker::JudgeCall(const CheckContext& context, uint32 node,
 
             const uint32 prefix =
                 object == NoNode ? NoSymbol : compilation_.NodeSymbol(context.module, object);
-            if (prefix == NoSymbol || compilation_.symbols_[prefix].kind != SymbolKind::RpcPrefix) {
+            const bool baseCall = object != NoNode && tree.Node(object).kind == SyntaxKind::Base;
+            if (!baseCall && (prefix == NoSymbol ||
+                              compilation_.symbols_[prefix].kind != SymbolKind::RpcPrefix)) {
                 StringBuilder<CompilationMessageInlineBytes> fix(allocator_);
                 fix.AppendFormat("Write '{}.{}(...)'.", RpcTarget(callee.symbol),
                                  compilation_.symbols_[callee.symbol].name);
@@ -642,7 +645,8 @@ ExpressionValue TypeChecker::CallFunction(const CheckContext& context, uint32 no
     // `Assets.Find`·`Assets.LoadAll`의 T는 에셋 타입이다(3.10절 "호출").
     if (entry.kind == SymbolKind::LanguageFunction && entry.owner != NoSymbol &&
         compilation_.symbols_[entry.owner].name == "Assets" && typeArguments.Size() == 1 &&
-        typeArguments[0] != NoType && !IsAssetType(typeArguments[0])) {
+        typeArguments[0] != NoType &&
+        (IsOptional(typeArguments[0]) || !IsAssetType(typeArguments[0]))) {
         StringBuilder<CompilationMessageInlineBytes> message(allocator_);
         message.Append("Type argument '");
         AppendDisplayType(message, typeArguments[0]);
@@ -658,6 +662,31 @@ ExpressionValue TypeChecker::CallFunction(const CheckContext& context, uint32 no
         }
 
         return result;
+    }
+
+    // `Saves.New`·`Load`·`LoadOrNew`의 T는 SaveData 파생 class다. 새로 만들 수 있는 두 함수는
+    // SaveData 자신을 받지 않는다(SL 7.6절).
+    if (IsSavesFunction(callee.symbol) && typeArguments.Size() == 1 && typeArguments[0] != NoType) {
+        const bool derived = binder_.saveData_ != NoSymbol && !IsOptional(typeArguments[0]) &&
+                             IsDerived(typeArguments[0], TypeOfSymbol(binder_.saveData_));
+        const bool base = derived && SymbolOf(typeArguments[0]) == binder_.saveData_;
+        if (!derived || (base && entry.name != "Load")) {
+            StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+            message.Append("Type argument '");
+            AppendDisplayType(message, typeArguments[0]);
+            message.Append(base ? "' cannot be created." : "' is not a save class.");
+            if (binder_.Succeeded(message)) {
+                Report(context, DiagnosticCode::TypeArgumentRule, tree.Child(node, 0),
+                       message.View(), "Saves are objects of classes derived from 'SaveData'.",
+                       "Use your save class, as in 'Saves.LoadOrNew<HeroSave>(\"Main\")'.");
+            }
+
+            for (const uint32 argument : arguments) {
+                static_cast<void>(Check(context, tree.Child(argument, 1), UnresolvedType));
+            }
+
+            return result;
+        }
     }
 
     // `World.Service<T>()`의 T는 컴파일 대상 패키지 manifest `services`의 class다(3.4절 —

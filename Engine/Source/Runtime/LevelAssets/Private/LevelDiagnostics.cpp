@@ -16,6 +16,8 @@ StringView LevelCheckPointName(LevelCheckPoint point) noexcept {
         return "cook";
     case LevelCheckPoint::CookedLoad:
         return "cooked load";
+    case LevelCheckPoint::CookedCell:
+        return "cooked cell";
     }
 
     return "unknown";
@@ -47,6 +49,8 @@ AssetDiagnosticCode LevelDiagnosticAssetCode(LevelDiagnosticCode code) noexcept 
         return AssetDiagnosticCode::WorldSettingsNotFirst;
     case LevelDiagnosticCode::LevelScriptCollider:
         return AssetDiagnosticCode::LevelScriptCollider;
+    case LevelDiagnosticCode::InvalidStreamingSettings:
+        return AssetDiagnosticCode::InvalidStreamingSettings;
     }
 
     return AssetDiagnosticCode::None;

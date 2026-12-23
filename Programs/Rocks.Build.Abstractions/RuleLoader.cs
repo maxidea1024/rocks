@@ -57,7 +57,7 @@ public static class RuleLoader
 
     /// <summary>
     /// 타깃 종류와 Program 속성, 플랫폼 표를 검사한다(Docs/Design/BuildTargets 3.1절, BS2a). <c>CompileWithEditor</c>·<c>WithEditorData</c>는
-    /// Program만 켤 수 있다. 플랫폼은 Game·Client가 Windows·macOS·Android, Editor가 Windows·macOS, Server가 Windows·macOS(Linux는 BS6),
+    /// Program만 켤 수 있다. 플랫폼은 Game·Client가 Windows·macOS·Android, Editor가 Windows·macOS, Server가 Windows(Linux는 BS6),
     /// Program은 모두다. 어기면 <see cref="ArgumentException"/>이다.
     /// </summary>
     public static void ValidateTargetKind(TargetRules target, NativePlatform platform)
@@ -89,13 +89,14 @@ public static class RuleLoader
     }
 
     /// <summary>
-    /// 타깃 종류의 플랫폼 표(Docs/Design/BuildTargets 3.1절)다. Game·Client는 Windows·macOS·Android·iOS, Editor·Server는 Windows·macOS(Server의
-    /// Linux는 BS6), Program은 모두다. Release 배제 정책이 타깃 종류별 평가 플랫폼을 이 표로 고른다.
+    /// 타깃 종류의 플랫폼 표(Docs/Design/BuildTargets 3.1절)다. Game·Client는 Windows·macOS·Android·iOS, Editor는 Windows·macOS, Server는
+    /// Windows(Linux는 BS6), Program은 모두다. Release 배제 정책이 타깃 종류별 평가 플랫폼을 이 표로 고른다.
     /// </summary>
     public static bool SupportsPlatform(TargetType type, NativePlatform platform) => type switch
     {
         TargetType.Game or TargetType.Client => platform is NativePlatform.Windows or NativePlatform.MacOS or NativePlatform.Android or NativePlatform.IOS,
-        TargetType.Editor or TargetType.Server => platform is NativePlatform.Windows or NativePlatform.MacOS,
+        TargetType.Editor => platform is NativePlatform.Windows or NativePlatform.MacOS,
+        TargetType.Server => platform == NativePlatform.Windows,
         _ => true
     };
 

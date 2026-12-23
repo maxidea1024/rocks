@@ -525,6 +525,38 @@ Result<void> PrefabCookProcessor::WritePlacementKey(NuggetKeyWriter& writer,
     return WriteClosureKey(writer, starts.View(), index, level.id);
 }
 
+Result<LevelStalePlacement>
+PrefabCookProcessor::FindStalePlacement(CookContext& context,
+                                        const InstancedStruct<>& element) const noexcept {
+    LevelStalePlacement stale;
+    const PrefabPlacement* placement = element.Get<PrefabPlacement>();
+    // 갖추지 못한 문맥과 잘못된 원소는 CookPlacement가 진단한다.
+    if (types_ == nullptr || context.index == nullptr || context.dependencies == nullptr ||
+        placement == nullptr || placement->prefab.asset.IsNull()) {
+        return Result<LevelStalePlacement>::Success(stale);
+    }
+
+    const AssetId prefab = placement->prefab.asset;
+    if (auto found = context.index->FindById(prefab); !found) {
+        return found.Error() == ErrorCode::NotFound
+                   ? Result<LevelStalePlacement>::Success(stale)
+                   : Result<LevelStalePlacement>::Failure(found.Error());
+    }
+
+    auto prepared = PrepareSource(context, prefab);
+    if (!prepared) {
+        prefab_placement_cook::AttributeToLevel(context, prefab);
+        return Result<LevelStalePlacement>::Failure(prepared.Error());
+    }
+
+    if (!(placement->baseRevision == prepared.Value()->editor->ResolvedRevision())) {
+        stale.asset = prefab;
+        stale.instance = placement->instanceGuid;
+    }
+
+    return Result<LevelStalePlacement>::Success(stale);
+}
+
 Result<void> PrefabCookProcessor::CookPlacement(CookContext& context,
                                                 InstancedStruct<>& element) const noexcept {
     using prefab_cook::Fail;

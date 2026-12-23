@@ -24,7 +24,7 @@ namespace rocks {
 // InvalidArgument로 거부한다(바뀌지 않는다).
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Heterogeneous Volume", Category = "Rendering")
 class ROCKS_WORLD_API HeterogeneousVolumeComponent : public PrimitiveComponent {
     ROCKS_GENERATED_BODY()
 

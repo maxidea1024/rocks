@@ -247,6 +247,25 @@ TEST(UiCore_MaterialBatchSplitsAtMaterialBoundary) {
     CHECK(commands[2].material.IsNull() && commands[2].resource == Image);
 }
 
+// 부호화하지 않는 머티리얼 상자(보관 표면 효과 — 53.8절 4항)는 같은 머티리얼이라도 보통 상자와
+// 묶이지 않는다. 값이 같은 이웃끼리는 묶인다.
+TEST(UiCore_MaterialBatchSplitsAtNoEncodeBoundary) {
+    SystemAllocator allocator;
+    PaintList list(allocator);
+    for (const bool noEncode : {false, false, true, true, false}) {
+        PaintBox box{Placed(8, 8), {1, 1, 1, 1}, 0};
+        box.material = MaterialA;
+        box.noEncode = noEncode;
+        REQUIRE(list.TryAddBox(box));
+    }
+
+    DrawBatch batch(allocator);
+    REQUIRE(batch.Build(list));
+    REQUIRE(batch.Commands().Size() == 3);
+    CHECK(!batch.Commands()[0].noEncode && batch.Commands()[1].noEncode &&
+          !batch.Commands()[2].noEncode);
+}
+
 TEST(UiCore_NullRendererMaterialLifetime) {
     SystemAllocator allocator;
     NullUiRenderer renderer(allocator);

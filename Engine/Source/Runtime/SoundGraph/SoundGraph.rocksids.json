@@ -311,6 +311,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::soundgraph::SoundPatchPin::defaultValue",
+      "id": "f5b9b6ff95bb425cb5de2121b8174c17",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::soundgraph::SoundPatchPin::name",
       "id": "fcc4f705994f4ffba301c3342ddfcc35",
       "aliases": [],

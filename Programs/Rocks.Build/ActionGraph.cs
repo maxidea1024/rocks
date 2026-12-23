@@ -351,6 +351,13 @@ internal static class ActionGraph
                 {
                     arguments.Add(request.Toolchain.Platform == NativePlatform.Windows ? "/GR" : "-frtti");
                 }
+
+                // 예외를 켜는 서드파티(NativeModuleInput.Exceptions)도 같은 방식이다.
+                if (module.Exceptions && language == NativeLanguage.Cpp)
+                {
+                    arguments.Add(request.Toolchain.Platform == NativePlatform.Windows ? "/EHsc" : "-fexceptions");
+                }
+
                 // ThinLTO는 코드 생성 옵션이라 AST 프로필(NativeCompileProfile)에 넣지 않는다. 모듈이 끄면(LinkTimeOptimization)
                 // Release에서도 일반 object로 남는다.
                 if (module.LinkTimeOptimization && UsesThinLto(request.Configuration, module.Optimization))
@@ -519,7 +526,7 @@ internal static class ActionGraph
                     "compiler (NativeBuildRequest.Ispc — the build engine finds it with IspcTools.DiscoverAsync).");
                 // 경고는 서드파티 원본이면 끄고(--woff) 엔진 원본이면 오류로 다룬다(--werror — C++ 경고 정책과 같다). 출력 byte와 무관한 진단
                 // 인자라 ISPC 신원(IspcTools.Identity)에는 넣지 않는다.
-                IReadOnlyList<string> ispcArguments = [.. IspcTools.Arguments(request.Toolchain.Platform, request.Toolchain.Architecture),
+                IReadOnlyList<string> ispcArguments = [.. IspcTools.Arguments(request.Toolchain.Platform, request.Toolchain.Architecture, module.Ispc),
                     module.ThirdParty ? "--woff" : "--werror"];
                 string[] ispcIncludes = ispcSources.Select(value => Path.GetDirectoryName(value)!).Distinct(NativeToolchains.PathComparer).ToArray();
                 // Windows ISPC는 비 ASCII 경로를 열지 못하므로 실행 때 넘기는 철자(stage 기준 상대 경로 — Executor)가 ASCII여야 한다. 실행 때

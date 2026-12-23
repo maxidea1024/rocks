@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AssetRuntime/BulkRetention.h>
 #include <AssetRuntime/BulkStore.h>
 #include <AssetRuntime/PackageReader.h>
 #include <AssetRuntime/PackageWriter.h>
@@ -69,7 +70,8 @@ private:
 class BulkRebindPlan {
 public:
     explicit BulkRebindPlan(Allocator& allocator) noexcept
-        : table_(allocator), path_(allocator), updates_(allocator), kept_(allocator) {
+        : table_(allocator), path_(allocator), updates_(allocator), kept_(allocator),
+          retained_(allocator) {
     }
 
     BulkRebindPlan(BulkRebindPlan&&) noexcept = default;
@@ -80,6 +82,16 @@ public:
     // 준비를 마쳐 확정할 수 있는지다.
     bool IsReady() const noexcept {
         return ready_;
+    }
+
+    // 실행 취소용으로 남기려 했지만 읽지 못해 잃은 bulk 수와 첫 오류다(23.3절 3 — 저장은 계속한다,
+    // 부르는 쪽이 Warning을 남긴다).
+    usize LostCount() const noexcept {
+        return lost_;
+    }
+
+    ErrorCode LostError() const noexcept {
+        return lostError_;
     }
 
 private:
@@ -93,12 +105,29 @@ private:
         uint64 fileOffset = 0;
     };
 
+    // 새 파일에 없지만 실행 취소용으로 남기는 slot이다. hasStored면 stored가 이번에 읽은 저장
+    // byte다(아니면 slot이 이미 raw나 저장 byte를 쥐고 있다).
+    struct Retained {
+        explicit Retained(Allocator& allocator) noexcept : stored(allocator) {
+        }
+
+        usize slot = 0;
+        uint64 tag = 0;
+        bool hasStored = false;
+        Array<uint8> stored;
+    };
+
     HashMap<uint32, usize> table_;
     String path_;
     PackageFingerprint fingerprint_{};
     Array<Update> updates_;
     // 새 표에 남는 slot인지다(준비 때의 slot 수).
     Array<bool> kept_;
+    Array<Retained> retained_;
+    usize lost_ = 0;
+    ErrorCode lostError_ = ErrorCode::None;
+    // 확정하면 저장소가 기억할 BulkRetention::applied다.
+    uint64 applied_ = 0;
     // 준비 때 저장소의 변경 세대다.
     uint64 revision_ = 0;
     bool ready_ = false;
@@ -130,9 +159,10 @@ public:
     Result<Span<const uint8>> Read(const BulkDataRef& ref,
                                    AssetDiagnostic* failure = nullptr) noexcept override;
     Result<Span<const uint8>> ReadBulk(const BulkDataRef& ref) noexcept override;
-    // 파일 entry의 저장 byte를 읽는다(12.12절 저장 byte 재사용 — CRC 확인은 writer가 한다). span은
-    // 다음 ReadStoredBulk까지 유효하다. 오류: 메모리에만 있는 bulk·연결 없음 NotFound, 없는 id
-    // NotFound, 크기·SHA-256이 다른 ref TypeMismatch, 캐시 열기·읽기 오류, 할당 실패.
+    // 파일 entry나 실행 취소용으로 남긴 bulk(23장)의 저장 byte를 읽는다(12.12절 저장 byte 재사용 —
+    // CRC 확인은 writer가 한다). span은 다음 ReadStoredBulk·Rebind까지 유효하다. 오류: 메모리에만
+    // 있는 bulk·연결 없음 NotFound, 없는 id NotFound, 크기·SHA-256이 다른 ref TypeMismatch, 캐시
+    // 열기·읽기 오류, 할당 실패.
     Result<PackageStoredBulk> ReadStoredBulk(const BulkDataRef& ref) noexcept override;
 
     // 저장하지 않은 bulk를 더하고 그 ref(최상위 bit id)를 준다. SHA-256을 이때 계산한다. 오류:
@@ -159,9 +189,16 @@ public:
     // 가리키고, remap에 없는 id는 표에서 빠진다(이미 푼 raw는 이 저장소 수명까지 둔다 — span 유효).
     // 이전 경로의 캐시 핸들을 닫는다. 오류: remap의 옛 id가 표에 없거나 새 id가 entries에 없거나
     // rawBytes·hash이 다르면 InvalidArgument(바꾸지 않는다), 할당 실패(바꾸지 않는다).
+    //
+    // retention이 있고 기록이 있으면(newest != 0) remap에 없는 id도 표에 남긴다(23장 — 저장 뒤 실행
+    // 취소가 되찾는다). 아직 읽지 않은 파일 entry는 옛 파일에서 저장 byte를 읽어 쥔다. 앞 저장이
+    // 남긴 id는 그 뒤 적용한 실행 취소가 없고(applied가 같음) 꼬리표가 retention.oldest보다 작으면
+    // 뺀다. 읽지 못한 id는 빠지고 plan이 수와
+    // 오류를 준다(LostCount).
     Result<void> Rebind(StringView path, const PackageFingerprint& fingerprint,
                         uint64 bulkSectionOffset, Span<const PackageBulkEntry> entries,
-                        Span<const BulkRemapEntry> remap) noexcept;
+                        Span<const BulkRemapEntry> remap,
+                        const BulkRetention* retention = nullptr) noexcept;
 
     // Rebind를 두 단계로 한다: PrepareRebind는 같은 검사와 새 표·경로 할당을 모두 plan에 하고
     // 저장소를 바꾸지 않는다(오류는 Rebind와 같다 — plan은 준비되지 않은 채 남는다). CommitRebind는
@@ -170,7 +207,8 @@ public:
     Result<void> PrepareRebind(BulkRebindPlan& plan, StringView path,
                                const PackageFingerprint& fingerprint, uint64 bulkSectionOffset,
                                Span<const PackageBulkEntry> entries,
-                               Span<const BulkRemapEntry> remap) const noexcept;
+                               Span<const BulkRemapEntry> remap,
+                               const BulkRetention* retention = nullptr) const noexcept;
     void CommitRebind(BulkRebindPlan& plan) noexcept;
 
     // 아직 읽지 않은 entry를 모두 읽어 메모리로 두고 파일과의 연결(경로·캐시 핸들)을 끊는다(이동·
@@ -184,6 +222,10 @@ public:
     // 아직 읽지 않은 파일 entry 수다(Detach가 읽을 것 — 파일이 사라지거나 바뀐 패키지의 저장 판정,
     // Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.6절). 연결이 없으면 0이다.
     usize UnloadedCount() const noexcept;
+
+    // 실행 취소용으로 쥔 저장 byte 합이다(23.3절 6): 꼬리표가 oldest 이상인 것만 센다(그보다
+    // 오래된 것은 다음 저장이 놓는다 — 되찾을 기록이 이미 없다).
+    uint64 RetainedBytes(uint64 oldest) const noexcept;
 
     // 파일에 이어져 있는지다(Detach 뒤 거짓).
     bool IsAttached() const noexcept {
@@ -200,6 +242,14 @@ private:
 
     Result<Slot*> FindSlot(const BulkDataRef& ref) noexcept;
     Result<void> Load(Slot& slot, AssetDiagnostic* failure) noexcept;
+    // 파일 entry slot의 저장 byte를 파일에서 out으로 읽는다(CRC는 보지 않는다).
+    Result<void> ReadStored(const Slot& slot, Array<uint8>& out,
+                            AssetDiagnostic* failure) const noexcept;
+    // slot이 실행 취소용으로 쥔 저장 byte와 꼬리표를 놓는다.
+    void ReleaseStored(Slot& slot) noexcept;
+    // remap에 없는 id를 plan에 남긴다(PrepareRebind — 23.3절 2·3).
+    void Retain(BulkRebindPlan& plan, uint32 id, usize index,
+                const BulkRetention& retention) const noexcept;
 
     Allocator* allocator_;
     PackageFileCache* cache_;
@@ -212,6 +262,8 @@ private:
     // 메모리 id → slots_ index.
     HashMap<uint32, usize> table_;
     uint32 nextUnsaved_ = 1;
+    // 마지막으로 확정한 저장의 BulkRetention::applied다(23.2절 4).
+    uint64 retentionApplied_ = 0;
     // 표·연결을 바꿀 때마다 오르는 세대다(BulkRebindPlan 대조).
     uint64 revision_ = 0;
 };

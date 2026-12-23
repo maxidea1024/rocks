@@ -129,7 +129,7 @@ Result<ModalWindowId> UiWindowSet::AddModalWindow(ModalWindowRequest&& request,
                                     .width = static_cast<uint32>(math::Ceil(first.x)),
                                     .height = static_cast<uint32>(math::Ceil(first.y)),
                                     .resizable = request.resizable,
-                                    .visible = !autoSize,
+                                    .visible = !autoSize && !windowsHidden_,
                                     .frame = owner.window_->Frame(),
                                     .icons = windowIcons_,
                                     .owner = owner.window_.Get(),
@@ -181,7 +181,7 @@ Result<ModalWindowId> UiWindowSet::AddModalWindow(ModalWindowRequest&& request,
     // 막히는 창의 capture·누름·초점·팝업을 정리한다(UE AddModalWindow ReleaseAllPointerCapture).
     UpdateBlockedWindows();
     if (!autoSize) {
-        modal.window_->ShowAndActivate();
+        RevealWindow(modal);
     }
 
     return Result<ModalWindowId>::Success(id);
@@ -205,10 +205,10 @@ Result<void> UiWindowSet::CloseModalWindow(ModalWindowId id) noexcept {
         UpdateBlockedWindows();
         if (const ModalEntry* next = TopModal()) {
             if (auto* shown = windows_.Find(next->window); shown && next->sized) {
-                (*shown)->window_->ShowAndActivate();
+                RevealWindow(**shown);
             }
         } else if (auto* owner = windows_.Find(entry.owner)) {
-            (*owner)->window_->ShowAndActivate();
+            RevealWindow(**owner);
         }
 
         return Result<void>::Success();
@@ -339,7 +339,7 @@ void UiWindowSet::BringModalToFront() noexcept {
 
     // 맨 위 모달을 앞으로 가져와 제목 막대를 반짝인다(UE BringToFront·FlashWindow).
     UiWindow& modal = **found;
-    modal.window_->ShowAndActivate();
+    RevealWindow(modal);
     if (!modal.attention_) {
         Log::Debug(LogUiWindowHost, "The modal window has no attention service to flash");
         return;
@@ -451,9 +451,9 @@ void UiWindowSet::OnWindowRemovedForModal(SlotHandle slot) noexcept {
     removedCallback.ExecuteIfBound();
 
     if (UiWindow* next = ActiveModalWindow()) {
-        next->window_->ShowAndActivate();
+        RevealWindow(*next);
     } else if (auto* window = windows_.Find(owner)) {
-        (*window)->window_->ShowAndActivate();
+        RevealWindow(**window);
     }
 }
 
@@ -467,7 +467,7 @@ void UiWindowSet::SettleModal(usize index, UiWindow& window) noexcept {
         FitModal(entry, window);
     } else if (entry.showPending) {
         entry.showPending = false;
-        window.window_->ShowAndActivate();
+        RevealWindow(window);
     }
 
     if (window.window_->IsCloseRequested()) {

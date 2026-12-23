@@ -2,7 +2,7 @@
 #include <Localization/TextKey.h>
 #include <Localization/TextPattern.h>
 #include "CompilationChecker.h"
-#include "StringLiteralReader.h"
+#include "LocLiteral.h"
 #include "TypeChecker.h"
 
 // `Loc("키", "원문", 이름: 값, Note: "…", MaxChars: n)`의 검사다(Docs/Design/ScriptRuntime 19장
@@ -10,68 +10,15 @@
 
 namespace rocks::sparks::detail {
 
-namespace {
-
-// 번역자용 예약 라벨이다(Localization 6.3절 — 서식 인자 이름으로 쓸 수 없다).
-constexpr StringView LocNoteLabel = "Note";
-constexpr StringView LocMaxCharsLabel = "MaxChars";
-
-// `MaxChars`의 상한이다(코드 문구 원문의 상한과 같다).
-constexpr uint64 MaxLocMaxChars = MaxTextLiteralBytes;
-
-// 키 앞·원문 앞 인자 수다.
-constexpr usize LocLeadingArguments = 2;
-
-} // namespace
-
 bool TypeChecker::IsPlainStringLiteral(uint32 module, uint32 node) const noexcept {
-    if (node == NoNode) {
-        return false;
-    }
-
-    const SyntaxTree& tree = compilation_.trees_[module];
-    const SyntaxNode& value = tree.Node(node);
-    if (value.kind == SyntaxKind::VerbatimString) {
-        return true;
-    }
-
-    if (value.kind != SyntaxKind::String) {
-        return false;
-    }
-
-    for (const uint32 part : tree.Children(node)) {
-        if (tree.Node(part).kind == SyntaxKind::Interpolation) {
-            return false;
-        }
-    }
-
-    return true;
+    return IsPlainStringNode(compilation_.trees_[module], node);
 }
 
 bool TypeChecker::DecodeLiteralText(uint32 module, uint32 node, Array<char>& out) noexcept {
-    out.Clear();
-    const SyntaxTree& tree = compilation_.trees_[module];
-    const auto drain = [&](StringLiteralReader& reader) noexcept {
-        uint8 byte = 0;
-        while (reader.Next(byte)) {
-            if (auto pushed = out.TryPushBack(static_cast<char>(byte)); !pushed) {
-                binder_.error_ = pushed.Error();
-                return false;
-            }
-        }
-
-        return true;
-    };
-    if (tree.Node(node).kind == SyntaxKind::VerbatimString) {
-        StringLiteralReader reader(TokenText(module, node));
-        return drain(reader);
-    }
-
-    for (const uint32 part : tree.Children(node)) {
-        StringLiteralReader reader = StringLiteralReader::ForPiece(TokenText(module, part));
-        if (!drain(reader)) {
-            return false;
-        }
+    const StringView text = compilation_.sources_->Get(compilation_.modules_[module].source).Text();
+    if (auto decoded = DecodeStringNode(text, compilation_.trees_[module], node, out); !decoded) {
+        binder_.error_ = decoded.Error();
+        return false;
     }
 
     return true;
@@ -89,8 +36,8 @@ ExpressionValue TypeChecker::CheckLoc(const CheckContext& context, uint32 node,
     };
 
     if (arguments.Size() < LocLeadingArguments) {
-        Report(context, DiagnosticCode::ArgumentCount, node, "'Loc' takes a key and a source text.",
-               "", "Write it as in 'Loc(\"Hud.Title\", \"Title\")'.");
+        Report(context, DiagnosticCode::ArgumentCount, node, LocCountMessage.message,
+               LocCountMessage.explanation, LocCountMessage.fix);
         checkRest(0);
         return result;
     }
@@ -103,19 +50,10 @@ ExpressionValue TypeChecker::CheckLoc(const CheckContext& context, uint32 node,
         const uint32 value = tree.Child(arguments[at], 1);
         if (tree.Child(arguments[at], 0) != NoNode ||
             !IsPlainStringLiteral(context.module, value)) {
+            const LocFormMessage& form = at == 0 ? LocKeyFormMessage : LocSourceFormMessage;
             Report(context, DiagnosticCode::ValidatedLiteralForm,
-                   value == NoNode ? arguments[at] : value,
-                   at == 0 ? StringView("'Loc' takes the key as a string literal without "
-                                        "interpolation.")
-                           : StringView("'Loc' takes the source text as a string literal without "
-                                        "interpolation."),
-                   at == 0 ? StringView("The key names the text for translators and is checked "
-                                        "when compiling.")
-                           : StringView("The source text is what translators translate, so it is "
-                                        "written in the source; values go in named arguments."),
-                   at == 0 ? StringView("Write it as in 'Loc(\"Hud.Title\", \"Title\")'.")
-                           : StringView("Write it as in 'Loc(\"Hud.Hp\", \"HP {Current}\", "
-                                        "Current: hp)'."));
+                   value == NoNode ? arguments[at] : value, form.message, form.explanation,
+                   form.fix);
             failed = true;
             if (value != NoNode) {
                 static_cast<void>(Check(context, value, UnresolvedType));
@@ -253,10 +191,8 @@ ExpressionValue TypeChecker::CheckLoc(const CheckContext& context, uint32 node,
         if (argumentName == LocNoteLabel) {
             if (!IsPlainStringLiteral(context.module, valueNode)) {
                 Report(context, DiagnosticCode::LocSource,
-                       valueNode == NoNode ? nameNode : valueNode,
-                       "'Note' takes a string literal without interpolation.",
-                       "The note is shown to translators and is read when compiling.",
-                       "Write it as in 'Note: \"Pause menu button.\"'.");
+                       valueNode == NoNode ? nameNode : valueNode, LocNoteFormMessage.message,
+                       LocNoteFormMessage.explanation, LocNoteFormMessage.fix);
                 failed = true;
                 if (valueNode != NoNode) {
                     static_cast<void>(Check(context, valueNode, UnresolvedType));

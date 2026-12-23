@@ -48,6 +48,10 @@ struct PanelSelfCheckContext {
     // 셸 프레임을 그린다(Docs/Design/RocksStrata 42.9절 6 — viewport picking 검사가 결과 도착까지
     // 프레임을 돌린다). 비어 있으면 그 검사를 하지 않는다.
     PanelSelfCheckDrawFrames drawFrames{};
+    // 참이면 셸 검사가 self-test 프로젝트에 시험 에셋(사운드 clip·그래프, 메시)을 만든 뒤 다시 부른
+    // 검사다. 처음 검사 때는 에셋이 없어 보지 못한 것만 본다(에셋 브라우저의 미리듣기 —
+    // Docs/Design/AudioSystem 3.60.5절).
+    bool sampleAssets = false;
 };
 
 } // namespace rocks::editor

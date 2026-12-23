@@ -42,14 +42,14 @@ bool StateTreeExecutionCore::FindStartState(const StateTreeStartParameters& para
 
     // 빈 태그는 사전 없이도 못 찾음이다(UE 266 — 무효 태그). 사전 판정보다 먼저 본다.
     const StateTreeStartStateOverride& startState = parameters.startState.Value();
-    const Span<const StateTreeCompactState> states = templ_.States();
+    const Span<const StateTreeCompactState> states = templ_->States();
     StateTreeStateHandle found;
     if (startState.tag.id != Guid{}) {
         if (startState.match == StateTreeStateTagMatch::Includes && context_.tags_ == nullptr) {
             Log::Error(LogStateTree,
                        "State Tree ({Asset}) needs a tag dictionary to match the start state tag "
                        "({Code})",
-                       templ_.AssetName(), ErrorCodeName(ErrorCode::NotReady));
+                       templ_->AssetName(), ErrorCodeName(ErrorCode::NotReady));
             return false;
         }
 
@@ -75,7 +75,7 @@ bool StateTreeExecutionCore::FindStartState(const StateTreeStartParameters& para
         Log::Warning(LogStateTree,
                      "State Tree ({Asset}) start state could not be found. The overriding state "
                      "tag is either invalid or no state corresponds to that tag.",
-                     templ_.AssetName());
+                     templ_->AssetName());
         return false;
     }
 
@@ -112,17 +112,18 @@ void StateTreeExecutionCore::RequestTransitionFromContext(
         return;
     }
 
-    // 5.4절 2: 판정 함수 안. condition 콜백 안이면 평가 범위 버퍼가 잡혀 있다(SRD37).
-    if (data_.evaluationScopeInUse_) {
+    // 5.4절 2: 판정 함수 안. condition·함수 콜백 안이면 그 버퍼가 잡혀 있다(SRD37·10.7절).
+    if (data_.evaluationScopeInUse_ || data_.functionScopeInUse_) {
         Log::Error(LogStateTree,
-                   "State Tree ({Asset}) can't request a transition while conditions are evaluated",
-                   templ_.AssetName());
+                   "State Tree ({Asset}) can't request a transition while conditions, "
+                   "considerations or property functions are evaluated",
+                   templ_->AssetName());
         return;
     }
 
     Log::Debug(LogStateTree, "Request transition to '{Target}' at priority {Priority}",
                StateNameOf(request.targetState), StateTreeRequestPriorityName(request.priority));
-    const uint32 sourceStateId = state_.frame.activeStates.IdOfReverse(context_.currentState_);
+    const uint32 sourceStateId = state_.activeStates.IdOf(context_.currentState_, CurrentTreeId());
     static_cast<void>(RequestTransition(sourceStateId, request.targetState, request.priority,
                                         request.fallback,
                                         StateTreeTransitionChangeTypeRules::Default));
@@ -130,20 +131,20 @@ void StateTreeExecutionCore::RequestTransitionFromContext(
 
 void StateTreeExecutionCore::QueueRequest(const StateTreeTransitionRequest& request) noexcept {
     // 5.4절 3. Start가 첫 상태에 들어가기 전에는 frame이 활성 목록에 없다(UE 2236–2240).
-    if (!state_.hasFrame || !state_.frame.listed) {
+    if (!state_.hasFrame || !state_.frameListed) {
         Log::Warning(LogStateTree,
                      "State Tree ({Asset}) can't request a transition without an active frame. "
                      "Start() must be called before requesting a transition.",
-                     templ_.AssetName());
+                     templ_->AssetName());
         return;
     }
 
-    const StateTreeActiveStates& active = state_.frame.activeStates;
+    const StateTreeActiveStates& active = state_.activeStates;
     if (active.IsEmpty()) {
         Log::Warning(LogStateTree,
                      "State Tree ({Asset}) can't request a transition without an active state. "
                      "Start() must be called before requesting a transition.",
-                     templ_.AssetName());
+                     templ_->AssetName());
         return;
     }
 
@@ -151,21 +152,24 @@ void StateTreeExecutionCore::QueueRequest(const StateTreeTransitionRequest& requ
         Log::Error(LogStateTree,
                    "State Tree ({Asset}) has too many transition requests ({Count} pending). "
                    "Dropping request.",
-                   templ_.AssetName(), state_.pendingRequestCount);
+                   templ_->AssetName(), state_.pendingRequestCount);
         return;
     }
 
-    // 소스는 지금 콜백 중인 상태, 없으면 뿌리다(UE 2229–2230).
-    uint32 sourceStateId = active.IdOfReverse(context_.currentState_);
-    if (sourceStateId == 0) {
-        sourceStateId = active[0].id;
+    // 소스는 지금 콜백 중인 상태, 없으면 지금 tree의 첫 상태다(UE 2229–2230). 고르는 중인 tree에는
+    // 아직 활성 상태가 없으므로 소비할 때 찾는다.
+    const uint32 tree = CurrentTreeId();
+    uint32 sourceStateId = active.IdOf(context_.currentState_, tree);
+    if (sourceStateId == 0 && active.HasTree(tree)) {
+        sourceStateId = active[active.Frames()[active.FirstFrameOf(tree)].statesBegin].id;
     }
 
     Log::Debug(LogStateTree, "Request transition to '{Target}' at priority {Priority}",
                StateNameOf(request.targetState), StateTreeRequestPriorityName(request.priority));
     state_.pendingRequests[state_.pendingRequestCount] =
-        StateTreePendingTransitionRequest{sourceStateId, request};
+        StateTreePendingTransitionRequest{sourceStateId, tree, request};
     ++state_.pendingRequestCount;
+    data_.WakeFor(StateTreeTickReason::TransitionRequest);
 }
 
 void StateTreeExecutionCore::ConsumePendingRequests() noexcept {
@@ -175,11 +179,20 @@ void StateTreeExecutionCore::ConsumePendingRequests() noexcept {
     const uint32 count = state_.pendingRequestCount;
     for (uint32 index = 0; index < count; ++index) {
         const StateTreePendingTransitionRequest& pending = state_.pendingRequests[index];
-        if (!state_.frame.activeStates.Contains(pending.sourceStateId)) {
+        const StateTreeActiveStates& active = state_.activeStates;
+        uint32 source = active.Num();
+        if (pending.sourceStateId != 0) {
+            source = active.IndexOfReverse(pending.sourceStateId);
+        } else if (active.HasTree(pending.tree)) {
+            source = active.Frames()[active.FirstFrameOf(pending.tree)].statesBegin;
+        }
+
+        if (source == active.Num()) {
             continue;
         }
 
-        static_cast<void>(RequestTransition(pending.sourceStateId, pending.request.targetState,
+        const TreeScope tree(*this, pending.tree);
+        static_cast<void>(RequestTransition(active[source].id, pending.request.targetState,
                                             pending.request.priority, pending.request.fallback,
                                             StateTreeTransitionChangeTypeRules::Default));
     }
@@ -199,7 +212,7 @@ void StateTreeExecutionCore::FinishTask(const StateTreeRuntimeTask& task,
         Log::Error(LogStateTree,
                    "State Tree ({Asset}) FinishTask was called for task '{Node}' that is not "
                    "being processed",
-                   templ_.AssetName(), task.NodeName());
+                   templ_->AssetName(), task.NodeName());
         return;
     }
 
@@ -209,15 +222,32 @@ void StateTreeExecutionCore::FinishTask(const StateTreeRuntimeTask& task,
     const uint32 nodeIndex = task.NodeIndex();
     if (context_.currentState_.IsValid()) {
         const StateTreeCompactState& state = StateOf(context_.currentState_);
-        StateTreeTasksCompletionStatus view = StateTasksStatus(context_.currentState_);
-        static_cast<void>(view.SetStatusWithPriority(nodeIndex - state.tasksBegin, status));
-        state_.hasPendingCompletedState = state_.hasPendingCompletedState || view.IsCompleted();
+        const StateTreeActiveStates& active = state_.activeStates;
+        StateTreeTasksCompletionStatus view =
+            StateTasksStatus(active.IndexOf(context_.currentState_, CurrentTreeId()));
+        const uint32 offset = nodeIndex - state.tasksBegin;
+        const StateTreeTaskStatus previous = view.Status(offset);
+        const StateTreeTaskStatus kept = view.SetStatusWithPriority(offset, status);
+        MarkTaskFinished(task, view.IsCompleted(), previous, kept);
         return;
     }
 
     StateTreeTasksCompletionStatus view = GlobalTasksStatus();
-    static_cast<void>(view.SetStatusWithPriority(nodeIndex - templ_.GlobalTasksBegin(), status));
-    state_.hasPendingCompletedState = state_.hasPendingCompletedState || view.IsCompleted();
+    const uint32 offset = nodeIndex - templ_->GlobalTasksBegin();
+    const StateTreeTaskStatus previous = view.Status(offset);
+    const StateTreeTaskStatus kept = view.SetStatusWithPriority(offset, status);
+    MarkTaskFinished(task, view.IsCompleted(), previous, kept);
+}
+
+void StateTreeExecutionCore::MarkTaskFinished(const StateTreeRuntimeTask& task, bool completed,
+                                              StateTreeTaskStatus previous,
+                                              StateTreeTaskStatus status) noexcept {
+    if (completed) {
+        state_.hasPendingCompletedState = true;
+        data_.WakeFor(StateTreeTickReason::CompletedState);
+    }
+
+    BroadcastCompletion(task, previous, status);
 }
 
 } // namespace rocks

@@ -4,18 +4,20 @@
 
 ## 2.1 모듈
 
-모두 `Engine/Source/Runtime/`에 둔다. 아래로 갈수록 위 모듈에 의존한다. `NetBase`–`NetTransport`는 Core 계층 모듈에만 의존해서 엔진 없이 도구 프로그램(relay 서버)이 쓸 수 있다.
+모두 `Engine/Source/Runtime/`에 둔다. 아래로 갈수록 위 모듈에 의존한다. `NetBase`–`NetSession`은 Core 계층 모듈에만 의존해서 엔진 없이 도구 프로그램(relay 서버)이 쓸 수 있다.
 
 | 모듈 | 내용 | 의존 |
 | --- | --- | --- |
 | `NetBase` | `NetAddress`, bit 단위 reader·writer, tick 타입, 통계 등록부 `NetStats`(10.2절), 캡처 레코드 타입 | Base, Core, TraceCapture |
-| `NetSocket` | UDP 소켓 backend(Win64·Posix·메모리), 일괄 송수신, 조건 시뮬레이터 | NetBase, PlatformBase |
+| `NetSocket` | UDP 소켓 backend(Win64·Posix·메모리), 일괄 송수신, 조건 시뮬레이터, 호스트 이름 풀기. CVar를 모른다(설정은 구조체로 받고, `net.socket.*`·`net.sim.*` CVar는 소켓을 여는 `NetTransport`가 등록한다) | NetBase, PlatformBase |
 | `NetTransport` | 연결, 패킷 번호·ACK, frame, 신뢰 메시지, 조각, 대역 예산, 경로, rendezvous·relay 프로토콜, 캡처 ring | NetSocket, Crypto, Task, Config |
+| `NetSession` | 접속 메시지와 검증·승인, 참가 전 한도, 세션 정보, 상태 질의와 LAN 찾기(5장). 엔진 타입을 모른다(`NetBot`의 `store` 방식과 시험이 엔진 없이 접속한다) | NetTransport, Crypto, Config |
 | `NetMatchClient` | 매치메이킹 메시지, 연결을 구동하는 `MatchClient`·`MatchHostAgent`, 승인 토큰 검증 함수(12장). 엔진 타입을 모른다 | NetTransport, Crypto |
-| `NetReplication` | 복제 객체 등록부, schema, 상태 저장소, 변경 통지, 필터, 우선순위, delta, RPC 전달 | NetTransport, ObjectRuntime, MetaSchema, SpatialIndex |
+| `NetReplication` | 복제 객체 등록부, schema, 상태 저장소, 변경 통지, 필터, 우선순위, delta, RPC 전달 | NetSession, ObjectRuntime, MetaSchema, SpatialIndex |
 | `NetPrediction` | tick 시계, 입력 stream, 예측 상태 이력, 보정·재실행, 보간 버퍼, 되감기 이력 | NetReplication, DeterministicMath |
-| `NetGame` | `NetHost`, 세션 흐름, GameInstance·GameDirector·Controller 연결, 관심 시점, 월드 스트리밍 연동, 캐릭터 이동 연동, 매치메이킹 연결(`NetAuthMatch`·`NetSessionMatch`·GameInstance hook — 13.6절) | NetPrediction, NetMatchClient, Engine, Gameplay, LevelAssets |
-| `NetDiagnostics` | 콘솔 명령, overlay 데이터, 질의 도구, 캡처 파일, 지표 내보내기, 예측 디버거 데이터 | NetGame |
+| `NetGame` | `NetHost`, 세션과 GameInstance·GameDirector·Controller 연결, 관심 시점, 월드 스트리밍 연동, 캐릭터 이동 연동, 매치메이킹 연결(`NetAuthMatch`·`NetSessionMatch`·GameInstance hook — 13.6절) | NetPrediction, NetMatchClient, NetDiagnostics, Engine, Gameplay, LevelAssets |
+| `NetDiagnostics` | 콘솔 명령, overlay 데이터, 질의 도구, 캡처 dump, 지표 내보내기, 예측 디버거 데이터. `NetGame`이 끝점을 넣고 명령을 묶으므로 거꾸로 의존하지 않는다 | NetTransport |
+| `DedicatedServer` | 전용 서버 실행 파일의 frame 박자·루프·부트(2.5절, [BuildTargets](../BuildTargets/03-Design/03.07-DedicatedServer.ko.md) 3.7절 BS7c). 종류 `ServerOnly` | Engine, Gameplay, Launch, HostConfig, LogHost, NetSession(CVar `net.tick.rate`) |
 | `ScriptNet` | Sparks `@net`·`@rpc` 실행부 | NetGame, ScriptRuntime |
 
 `Engine/Source/Developer/`:
@@ -23,7 +25,7 @@
 | 모듈 | 내용 |
 | --- | --- |
 | `NetTestFixtures` | `NetTestBed`(프로세스 안 서버 + 클라이언트 N, 메모리 소켓, tick 수동 진행 — 11.4절) |
-| `NetCommandlets` | `net-report`(캡처 분석, 10.10절), `match-sim`(대기열 정의 모의 실행, 13.5절), `match-cert`(host 인증서 발급, 12.7절) |
+| `NetCommandlets` | `net-report`(캡처 분석, 10.10절), `net-query`(서버 상태 질의와 LAN 찾기, 10.10절), `match-sim`(대기열 정의 모의 실행, 13.5절), `match-cert`(host 인증서 발급, 12.7절) |
 | `NetMatchService` | 매치메이킹 서버 로직(12·13장). `NetMatchClient`(메시지)까지만 의존한다. 시험·Tryout·봇이 프로세스 안에 띄울 수 있다 |
 
 `Programs/`:
@@ -36,6 +38,7 @@
 
 - 전체 계획 17장 초안의 `NetCore`·`Replication` 두 모듈을 위처럼 나눈다(NWD1).
 - `NetDiagnostics`의 화면 그리기는 UI·디버그 그리기 모듈을 쓰는 쪽(게임 overlay, Strata 패널)이 한다. 이 모듈은 데이터와 명령만 낸다.
+- 네트워크 모듈의 공개 API는 할당기 인자를 받지 않는다. `NetBase`가 프로세스 수명의 할당기(`NetAllocator`)를 갖고, 시험은 범위 override로 할당 실패를 넣는다. 할당 실패는 `Result`로 돌아온다(서버가 새 연결을 거절하는 식으로 다룬다).
 - 클라이언트 전용 모듈(`ClientOnly`)에 의존하는 네트워크 모듈은 없다. 서버 타깃과 `NetBot`이 같은 모듈을 쓴다.
 
 ## 2.2 주요 타입과 소유 관계
@@ -93,6 +96,7 @@ GameInstance
 - **연결의 송신 상태(`DatagramSealer`의 counter 포함)는 연결별 송신 잠금 아래에서만 쓴다.** 평소에 잠금을 잡는 것은 그 연결의 연결 작업(병렬 구간 밖에서는 게임 스레드의 즉시 송신) 하나라 경합이 없다. 게임 스레드가 멈춘 동안의 keep-alive(3.9절)만 송신 lane이 같은 잠금을 잡고 쓴다. 두 스레드가 같은 counter로 봉인하면 nonce가 겹쳐 암호가 깨지므로 잠금 밖 봉인은 금지이고 개발 빌드는 잠금 소유 검사로 잡는다. ACK 상태와 송신 기록은 게임 스레드 단계만 건드린다(lane의 keep-alive는 ACK를 싣지 않고 기록을 남기지 않는다).
 - 병렬을 끄는 디버그 스위치: `net.send.parallel 0`(연결 작업을 게임 스레드에서 차례로), `net.recv.inline 1`(수신 lane 없이 `NetReceive` 단계에서 직접 수신). 결과는 같아야 하고 시험이 둘을 비교한다(11.4절).
 - 클라이언트도 같은 구조다. 연결이 하나라 연결 작업은 게임 스레드에서 바로 돈다.
+- 단계 나눔: NW2–NW8의 끝점은 수신과 handshake의 DH를 `NetReceive`를 부른 스레드에서 한다(`net.recv.inline 1`과 같은 구성). 코드는 "소켓 → 연결별 수신 queue"와 "queue → frame 처리"로 나눠 두고, 수신 lane·DH Task·송신 lane의 keep-alive는 NW9에서 앞부분만 옮긴다.
 
 ## 2.5 고정 tick
 
@@ -100,7 +104,7 @@ GameInstance
 - `net.tick.rate` 기본값은 **60**이다. 허용 범위는 10–240이고 세션 중에는 바꾸지 않는다.
 - tick 번호 `NetTick`은 서버가 세션을 연 뒤 실행한 고정 스텝 수다. 1부터 세고 0은 "없음"이다. 내부 64 bit, wire 32 bit다(60 Hz로 2년 넘게 돌아야 넘친다). 서버는 wire 범위의 끝에서 1시간분 앞에 닿으면 세션을 `ServerShutdown`으로 닫는다. 넘침을 처리하는 코드 경로는 두지 않는다.
 - **복제 순번**(`NetRevision`)은 tick과 따로 센다. 서버 `NetSend`의 송신 패스가 돌 때마다 1씩 오르고(1부터, 0은 "없음") 필드의 변경 도장과 연결별 송신·확정 위치가 이 번호를 쓴다(6.5·7.10절). tick은 시뮬레이션의 시간축이고 순번은 "무엇을 보냈나"의 축이다. 둘을 나눈 이유: 일시정지 중이거나 고정 스텝이 0번인 frame에 바뀐 값은 tick이 그대로라 tick 도장으로는 "이미 보낸 것"과 구분되지 않는다. 32 bit이고 tick과 같은 규칙으로 넘치기 전에 세션을 닫는다.
-- **전용 서버의 frame은 tick 하나다.** 전용 서버 루프는 tick 간격으로 frame을 돌리고 frame마다 고정 스텝을 한 번 실행한다. 늦으면 쉬지 않고 다음 frame을 돌려 따라잡되 한 번에 `maxSubsteps`(서버 기본 4)까지만 따라잡고 나머지 시간은 버린다(`net.tick.dropped`). 그래서 프레임당 한 번 반영되는 물리 결과(물리 3.5절)도 전용 서버에서는 tick마다 반영된다.
+- **전용 서버의 frame은 tick 하나다.** 전용 서버 루프는 tick 간격으로 frame을 돌리고 frame마다 고정 스텝을 한 번 실행한다. 늦으면 쉬지 않고 다음 frame을 돌려 따라잡되 한 번에 `maxCatchUpTicks`(기본 4)까지만 따라잡고 나머지 시간은 버린다(`net.tick.dropped`). 루프는 `DedicatedServer` 모듈의 `ServerLoop`이고, 시작할 때 `net.tick.rate`를 한 번 읽는다. 세션의 tick rate는 CVar가 아니라 이 루프의 값이다. 그래서 프레임당 한 번 반영되는 물리 결과(물리 3.5절)도 전용 서버에서는 tick마다 반영된다.
 - 프로세스 안 서버 World(2.7절)는 호스트 프로세스의 frame 안에서 자기 누적으로 0–N 스텝을 돈다(클라이언트와 같은 규칙). 스텝이 0번인 frame에도 `NetReceive`·`NetSend`는 돈다. 이 World에서는 물리 결과를 고정 스텝마다 반영해야 되감기 이력(9.10절)이 스텝마다 맞는다. 물리 단계에 요청한다(11.5절).
 - 클라이언트는 화면 frame과 tick이 다르다. 한 frame에 0–N 스텝이 돌고 상한은 `maxSubsteps`(클라이언트 기본 4)다. 넘친 누적은 버리고 tick 시계가 다시 맞춘다(9.1절).
 - 클라이언트의 tick 길이 조절은 스텝 길이(dt)를 바꾸지 않고 **누적 속도**를 바꾼다. `GameClock`의 누적 배율(`SetFixedAccumulationScale`, 기본 1, 범위 0.9–1.1)을 쓴다(엔진 런타임 44장). `PlayerStart` 전에 tick을 돌리지 않는 것은 `SetFixedAccumulationHeld`, 서버 pause는 `SetPaused`다. 시뮬레이션 dt는 늘 `1 / rate`다.
@@ -150,3 +154,9 @@ GameInstance
 - 자기 쪽 프로그래밍 오류(등록하지 않은 객체 복제, 권한 없는 쪽의 상태 쓰기)는 개발 빌드에서 진단 로그와 assert, 배포 빌드에서 무시와 카운터다.
 - API는 엔진의 `Result<T>`를 쓴다. 메시지는 영어다.
 - 할당: tick마다의 임시 메모리는 연결 작업별 scratch arena에서 쓰고 tick 끝에 되돌린다. 정상 상태(접속·해제 없음)의 `NetSend`는 heap 할당이 0이어야 하고 통계(`net.mem.tick_allocs`)로 본다.
+
+## 2.9 시간 단위
+
+- 설정 구조체의 시간은 모두 ms다(`uint32 timeoutMs`). CVar는 사람이 읽기 좋은 초나 ms로 받고, 단위를 Help에 적는다.
+- 재는 값(시각, 도착 시각, RTT, 암호화 시간)은 ns다. LAN의 RTT처럼 1 ms보다 짧은 값이 있다.
+- 둘은 `NetBase/NetTime.h`의 `NetMsToNs`·`NetSecondsToMs`로만 잇는다.

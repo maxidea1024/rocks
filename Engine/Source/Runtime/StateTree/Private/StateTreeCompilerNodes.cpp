@@ -1,10 +1,13 @@
+#include "StateTreeBindingCompiler.h"
 #include "StateTreeCompilerInternal.h"
 #include "StateTreeLog.h"
+#include "StateTreeParameterOverrides.h"
 
 #include <Base/NumericLimits.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
 #include <StateTree/Runtime/StateTreeRuntimeTask.h>
+#include <StateTree/StateTree.generated.h>
 #include <StateTree/StateTreeCompactParameters.generated.h>
 #include <StateTree/StateTreeCompactParameters.h>
 #include <StateTree/StateTreeEvaluator.generated.h>
@@ -17,9 +20,6 @@
 namespace rocks {
 
 namespace {
-
-// template 노드 번호 상한이다(16 bit — 0xFFFF는 무효 번호).
-constexpr usize StateTreeMaxNodes = StateTreeIndex16::InvalidValue;
 
 // instance 기본값 표 번호 상한이다(16 bit — 0xFFFF는 무효 번호).
 constexpr usize StateTreeMaxInstanceTemplates = StateTreeIndex16::InvalidValue;
@@ -175,6 +175,115 @@ Result<void> StateTreeCompiler::CreateGlobalTasks() noexcept {
     return EndStage();
 }
 
+Result<void> StateTreeCompiler::CreateGlobalParameters() noexcept {
+    const StateTree& tree = *tree_.object;
+    auto copied = CopyParameters(tree.parameters, tree.parametersId, NoEditorParent);
+    if (!copied) {
+        return Result<void>::Failure(copied.Error());
+    }
+
+    template_->defaultParameters_ = Move(copied.Value());
+    return Result<void>::Success();
+}
+
+Result<PropertyBag> StateTreeCompiler::CopyParameters(const PropertyBag& parameters, const Guid& id,
+                                                      uint16 owner) noexcept {
+    // 빈 묶음은 id가 없어도 된다(8.3절). 그 밖의 빈 id·겹친 id는 CheckIds가 알린다.
+    if (!parameters.IsEmpty() || id != Guid{}) {
+        auto pushed = parameterIds_.TryPushBack(StateTreeTemplate::IdEntry{id, owner});
+        if (!pushed) {
+            return Result<PropertyBag>::Failure(pushed.Error());
+        }
+    }
+
+    return parameters.TryClone(allocator_);
+}
+
+Result<PropertyBag> StateTreeCompiler::MakeStateParameters(uint16 stateIndex) noexcept {
+    const StateTreeState& state = *stateBuilds_[stateIndex].source.object;
+    auto own = CopyParameters(state.parameters, state.parametersId, stateIndex);
+    const StateTreeStateHandle linked = template_->states_[stateIndex].linkedState;
+    const StateTreeIndex16 linkedAsset = template_->states_[stateIndex].linkedAssetIndex;
+    if (!own || (!linked.IsValid() && !linkedAsset.IsValid())) {
+        return own;
+    }
+
+    // 서술은 늘 불리는 쪽의 것이다(편집기가 parameters를 늦게 고쳐도 배치가 어긋나지 않는다).
+    if (linked.IsValid()) {
+        return MakeLinkedParameters(stateIndex, own.Value(),
+                                    stateBuilds_[linked.index].source.object->parameters, "subtree",
+                                    StateIdLabel(state.linkedSubtree));
+    }
+
+    const ObjectHandle asset = template_->linkedAssets_[linkedAsset.value];
+    auto opened = Open<StateTree>(asset);
+    if (!opened) {
+        return Result<PropertyBag>::Failure(opened.Error());
+    }
+
+    return MakeLinkedParameters(stateIndex, own.Value(), opened.Value().object->parameters,
+                                "linked asset", AssetLabel(asset));
+}
+
+Result<PropertyBag> StateTreeCompiler::MakeLinkedParameters(uint16 stateIndex, PropertyBag& own,
+                                                            const PropertyBag& source,
+                                                            StringView targetKind,
+                                                            const String& target) noexcept {
+    auto made = source.TryClone(allocator_);
+    if (!made) {
+        return made;
+    }
+
+    StateTreeParameterOverrides overrides(assets_.Types(), allocator_);
+    auto applied =
+        ApplyParameterOverrides(overrides, DiagnosticPlace{stateIndex, {}, {}},
+                                stateBuilds_[stateIndex].source.object->parameterOverrides.View(),
+                                own, made.Value(), targetKind, target);
+    return applied ? Move(made) : Result<PropertyBag>::Failure(applied.Error());
+}
+
+Result<void> StateTreeCompiler::ApplyParameterOverrides(StateTreeParameterOverrides& overrides,
+                                                        const DiagnosticPlace& where,
+                                                        Span<const Guid> ids, PropertyBag& values,
+                                                        PropertyBag& parameters,
+                                                        StringView targetKind,
+                                                        const String& target) noexcept {
+    if (auto kept = overrides.Keep(values, ids, &parameters); !kept) {
+        return kept;
+    }
+
+    if (auto applied = overrides.Apply(values, parameters); !applied) {
+        return applied;
+    }
+
+    for (const Guid& id : overrides.HoldingReferences()) {
+        Log::Warning(LogStateTree,
+                     "State Tree ({Asset}) {Where} parameter override {Id} holds a property "
+                     "reference. The default value of {Kind} '{Target}' is used",
+                     AssetName(), WhereText(where).View(), id, targetKind, target.View());
+    }
+
+    // 노드가 부르는 tree에는 ref를 이을 자리가 없다. 상태의 것은 binding이 정한다(8.7절).
+    if (!where.node.IsEmpty()) {
+        for (const Guid& id : overrides.References()) {
+            Log::Warning(LogStateTree,
+                         "State Tree ({Asset}) {Where} parameter override {Id} is a property "
+                         "reference, which a node can't set. The default value of {Kind} "
+                         "'{Target}' is used",
+                         AssetName(), WhereText(where).View(), id, targetKind, target.View());
+        }
+    }
+
+    for (const Guid& id : overrides.Skipped()) {
+        Log::Warning(LogStateTree,
+                     "State Tree ({Asset}) {Where} parameter override {Id} does not match {Kind} "
+                     "'{Target}'. The default value is used",
+                     AssetName(), WhereText(where).View(), id, targetKind, target.View());
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> StateTreeCompiler::CreateStateTasksAndParameters() noexcept {
     for (usize index = 0; index < stateBuilds_.Size(); ++index) {
         auto created = CreateStateTasks(static_cast<uint16>(index));
@@ -216,6 +325,15 @@ Result<void> StateTreeCompiler::CreateStateTasks(uint16 stateIndex) noexcept {
         return Result<void>::Failure(parameters.Error());
     }
 
+    auto copied = MakeStateParameters(stateIndex);
+    if (!copied) {
+        return Result<void>::Failure(copied.Error());
+    }
+
+    static_cast<StateTreeCompactParameters*>(parameters.Value().Data())->parameters =
+        Move(copied.Value());
+    compact.copyParameterBindingsOnTick = state.copyParameterBindingsOnTick;
+    SetCustomTickRate(stateIndex, state, compact);
     auto parameterTemplate = AddInstanceTemplate(Move(parameters.Value()));
     if (!parameterTemplate) {
         return Result<void>::Failure(parameterTemplate.Error());
@@ -223,8 +341,10 @@ Result<void> StateTreeCompiler::CreateStateTasks(uint16 stateIndex) noexcept {
 
     const StateTreeStateHandle self{stateIndex};
     compact.parameterTemplateIndex = parameterTemplate.Value();
-    compact.parameterDataHandle =
-        StateTreeDataHandle{StateTreeDataSourceType::StateParameterData, build.firstSlot, self};
+    compact.parameterDataHandle = StateTreeDataHandle{
+        state.type == StateTreeStateType::Subtree ? StateTreeDataSourceType::SubtreeParameterData
+                                                  : StateTreeDataSourceType::StateParameterData,
+        build.firstSlot, self};
     uint32 slotCount = 1;
 
     compact.tasksBegin = static_cast<uint16>(template_->nodes_.Size());
@@ -270,7 +390,7 @@ Result<void> StateTreeCompiler::CreateStateTasks(uint16 stateIndex) noexcept {
     compact.instanceDataNum = static_cast<uint8>(slotCount);
 
     const CompletionMask mask =
-        MakeCompletionMask(startBit, completion, DiagnosticPlace{stateIndex, ObjectHandle{}});
+        MakeCompletionMask(startBit, completion, DiagnosticPlace{stateIndex, {}, {}});
     compact.completionTasksMask = mask.mask;
     compact.completionTasksMaskBufferIndex = mask.bufferIndex;
     compact.completionTasksMaskBitsOffset = mask.bitsOffset;
@@ -378,10 +498,7 @@ Result<StateTreeRuntimeNode*> StateTreeCompiler::CreateNode(ObjectHandle handle,
 
     // 실패를 무시하고 실행 노드를 돌려준 노드다(UE UStateTree::Link :836).
     if (linker_.FailureCount() != failuresBefore) {
-        Log::Error(LogStateTree,
-                   "State Tree ({Asset}) node ({Node}) failed to resolve its references",
-                   AssetName(), nodeName);
-        Fail(linkError_);
+        ReportIgnoredLinkFailure(nodeName);
         return Created::Success(nullptr);
     }
 
@@ -403,7 +520,16 @@ Result<StateTreeRuntimeNode*> StateTreeCompiler::CreateNode(ObjectHandle handle,
         return Created::Failure(pushedText.Error());
     }
 
-    auto pushedBuild = nodeBuilds_.TryPushBack(NodeBuild{nodeRole_, nodeState_});
+    // 전환 condition은 자기 전환이 표에 붙은 바로 뒤에 만든다.
+    NodeBuild build;
+    build.role = nodeRole_;
+    build.state = nodeState_;
+    if (nodeRole_ == NodeRole::TransitionCondition) {
+        build.transition =
+            StateTreeIndex16{static_cast<uint16>(template_->transitions_.Size() - 1)};
+    }
+
+    auto pushedBuild = nodeBuilds_.TryPushBack(build);
     if (!pushedBuild) {
         return Created::Failure(pushedBuild.Error());
     }
@@ -425,7 +551,22 @@ Result<StateTreeRuntimeNode*> StateTreeCompiler::CreateNode(ObjectHandle handle,
         return Created::Failure(copied.Error());
     }
 
+    // CompileInstance도 켤 수 있으므로 그 뒤에 옮긴다. 앞 노드가 켠 것도 그대로 남는다.
+    template_->needsTagDictionary_ |= context_.needsTagDictionary_;
+    template_->needsObjectAccess_ |= context_.needsObjectAccess_;
+
+    auto runtimeCopied = CopyExecutionRuntimeDefaults(node, *runtime, nodeName);
+    if (!runtimeCopied) {
+        return Created::Failure(runtimeCopied.Error());
+    }
+
     return Created::Success(runtime);
+}
+
+void StateTreeCompiler::ReportIgnoredLinkFailure(StringView nodeName) noexcept {
+    Log::Error(LogStateTree, "State Tree ({Asset}) node ({Node}) failed to resolve its references",
+               AssetName(), nodeName);
+    Fail(linkError_);
 }
 
 // instance 기본값을 template 표에 복사하고 자리 handle을 준다(3.8절). instance가 없는 노드는
@@ -434,7 +575,70 @@ Result<void> StateTreeCompiler::CopyInstanceDefaults(const StateTreeNode& node,
                                                      StateTreeRuntimeNode& runtime,
                                                      StringView nodeName,
                                                      StateTreeDataHandle slot) noexcept {
-    const StateTreeInstanceDefaults defaults = node.InstanceDefaults();
+    StateTreeInstanceValue value;
+    auto copied = CopyDefaults(node.InstanceDefaults(), nodeName, "instance data", value);
+    if (!copied || value.IsEmpty()) {
+        return copied;
+    }
+
+    const uint32 failuresBefore = linker_.FailureCount();
+    linkError_ = ErrorCode::None;
+    context_.nodeName_ = nodeName;
+    auto compiled = node.CompileInstance(context_, value.Data());
+    context_.nodeName_ = StringView();
+    if (linkFatal_ != ErrorCode::None) {
+        return Result<void>::Failure(linkFatal_);
+    }
+
+    if (!compiled) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) node ({Node}) instance data can't be compiled ({Code})",
+                   AssetName(), nodeName, ErrorCodeName(compiled.Error()));
+        Fail(compiled.Error());
+        return Result<void>::Success();
+    }
+
+    if (linker_.FailureCount() != failuresBefore) {
+        ReportIgnoredLinkFailure(nodeName);
+        return Result<void>::Success();
+    }
+
+    auto added = AddInstanceTemplate(Move(value));
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    runtime.instanceTemplateIndex_ = added.Value();
+    runtime.instanceDataHandle_ = slot;
+    return Result<void>::Success();
+}
+
+// 실행 runtime data 기본값을 template 표에 복사하고 번호를 준다(10.8절). 노드마다 하나이므로 번호는
+// 노드 상한을 넘지 않는다.
+Result<void> StateTreeCompiler::CopyExecutionRuntimeDefaults(const StateTreeNode& node,
+                                                             StateTreeRuntimeNode& runtime,
+                                                             StringView nodeName) noexcept {
+    StateTreeInstanceValue value;
+    auto copied =
+        CopyDefaults(node.ExecutionRuntimeDefaults(), nodeName, "execution runtime data", value);
+    if (!copied || value.IsEmpty()) {
+        return copied;
+    }
+
+    Array<StateTreeInstanceValue>& table = template_->executionRuntimeTemplates_;
+    const StateTreeIndex16 index{static_cast<uint16>(table.Size())};
+    auto pushed = table.TryPushBack(Move(value));
+    if (!pushed) {
+        return pushed;
+    }
+
+    runtime.executionRuntimeIndex_ = index;
+    return Result<void>::Success();
+}
+
+Result<void> StateTreeCompiler::CopyDefaults(const StateTreeInstanceDefaults& defaults,
+                                             StringView nodeName, StringView dataName,
+                                             StateTreeInstanceValue& out) noexcept {
     if (defaults.IsEmpty()) {
         return Result<void>::Success();
     }
@@ -442,9 +646,9 @@ Result<void> StateTreeCompiler::CopyInstanceDefaults(const StateTreeNode& node,
     auto type = assets_.Types().AcquireValueType(defaults.type, TypeKind::Struct);
     if (!type) {
         Log::Error(LogStateTree,
-                   "State Tree ({Asset}) node ({Node}) instance data type {Type} can't be "
-                   "acquired ({Code})",
-                   AssetName(), nodeName, defaults.type, ErrorCodeName(type.Error()));
+                   "State Tree ({Asset}) node ({Node}) {Data} type {Type} can't be acquired "
+                   "({Code})",
+                   AssetName(), nodeName, dataName, defaults.type, ErrorCodeName(type.Error()));
         Fail(type.Error());
         return Result<void>::Success();
     }
@@ -452,9 +656,9 @@ Result<void> StateTreeCompiler::CopyInstanceDefaults(const StateTreeNode& node,
     // 강한 참조·Registry 컨테이너 멤버가 있는 형식은 복사 op가 없다(SRD17).
     if (type.Value().StructOps().copy == nullptr) {
         const TypeSchema& schema = type.Value().Schema();
-        Log::Error(LogStateTree,
-                   "State Tree ({Asset}) node ({Node}) instance data type {Type} can't be copied",
-                   AssetName(), nodeName, StringView(schema.name.Data(), schema.name.Size()));
+        Log::Error(
+            LogStateTree, "State Tree ({Asset}) node ({Node}) {Data} type {Type} can't be copied",
+            AssetName(), nodeName, dataName, StringView(schema.name.Data(), schema.name.Size()));
         Fail(ErrorCode::Unsupported);
         return Result<void>::Success();
     }
@@ -463,18 +667,12 @@ Result<void> StateTreeCompiler::CopyInstanceDefaults(const StateTreeNode& node,
         StateTreeInstanceValue::TryMakeCopy(Move(type.Value()), defaults.value, allocator_);
     if (!value) {
         Log::Error(LogStateTree,
-                   "State Tree ({Asset}) node ({Node}) instance data can't be copied ({Code})",
-                   AssetName(), nodeName, ErrorCodeName(value.Error()));
+                   "State Tree ({Asset}) node ({Node}) {Data} can't be copied ({Code})",
+                   AssetName(), nodeName, dataName, ErrorCodeName(value.Error()));
         return Result<void>::Failure(value.Error());
     }
 
-    auto added = AddInstanceTemplate(Move(value.Value()));
-    if (!added) {
-        return Result<void>::Failure(added.Error());
-    }
-
-    runtime.instanceTemplateIndex_ = added.Value();
-    runtime.instanceDataHandle_ = slot;
+    out = Move(value.Value());
     return Result<void>::Success();
 }
 

@@ -66,10 +66,12 @@ Result<void> MenuRow::Construct(Args&& args) noexcept {
     if (!args.toolTip.IsEmpty()) {
         // 항목이 문구를 쥐고 툴팁을 열 때 묶는다(그 창의 언어 — 툴팁 설명도 질의 때 푼다).
         toolTip_ = Move(args.toolTip);
+        describe_ = Move(args.describe);
         auto copied = SetToolTipFactory(
             ToolTipFactory::CreateLambda([this]() noexcept -> Result<SharedPtr<Element>> {
+                const Text described = describe_.IsBound() ? describe_.Execute() : Text();
                 auto text = context_->MakeLabel(
-                    toolTip_,
+                    described.IsEmpty() ? toolTip_ : described,
                     FindStyle<ToolTipStyle>(ToolTipStyleName, DefaultToolTipStyle()).text.font);
                 if (!text) {
                     return Result<SharedPtr<Element>>::Failure(text.Error());

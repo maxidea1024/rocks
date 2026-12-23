@@ -2,6 +2,7 @@
 
 #include <Core/Math/Color.h>
 #include <Core/Math/IntVector.h>
+#include <Core/Math/Interval.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Shapes.h>
@@ -20,7 +21,7 @@
 // 있으면 생성 헤더가 컴파일되지 않는다. 스키마 이름은 미러 이름이다. 저장은 다른 struct와 같은
 // 태그형 중첩 Record다(4.4절).
 //
-// 미러 21종 중 Transform(멤버 단위 TRS)을 뺀 20종은 Atomic(통째 단위 — TypeFlags::Atomic,
+// 미러 22종 중 Transform(멤버 단위 TRS)을 뺀 21종은 Atomic(통째 단위 — TypeFlags::Atomic,
 // Docs/Design/ReflectionExtensions.ko.md 3.1·3.2절)이다: 차이 저장은 성분 하나라도 기준과
 // 다르면 모든 성분을 쓰고, override 집합·되돌리기의 단위가 그 값 필드 경로다(차이 쓰기 구현은
 // A5). UE가 수학 타입을 native Serializer나 Immutable 이진 직렬화로 통째 쓰는 결과를 따른다.
@@ -148,6 +149,14 @@ struct IntVec3Binding {
     ROCKS_PROPERTY(Edit, Category = "IntVec3") int32 x = 0;
     ROCKS_PROPERTY(Edit, Category = "IntVec3") int32 y = 0;
     ROCKS_PROPERTY(Edit, Category = "IntVec3") int32 z = 0;
+};
+
+// 1차원 구간(rocks::Interval<float> — UE FFloatInterval)이다. UE처럼 끝의 순서를 검증하지 않는다
+// (Docs/Design/StateTree 11.6절 SRD99). 순서가 필요한 쪽은 Interval::IsValid로 확인한다.
+ROCKS_STRUCT(Binds = "rocks::Interval<float>", Atomic, Version = 1)
+struct FloatIntervalBinding {
+    ROCKS_PROPERTY(Edit, Category = "Interval") float min = 0;
+    ROCKS_PROPERTY(Edit, Category = "Interval") float max = 0;
 };
 
 // 축 정렬 상자(rocks::Box<double> — UE FBox의 Min·Max, IsValid 플래그는 두지 않는다 — Shapes.h)다.

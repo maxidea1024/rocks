@@ -469,6 +469,47 @@ TEST(Progress_CancelAllReachesLaterTopLevelTasks) {
     CHECK(fresh.Finish(ProgressOutcome::Succeeded));
 }
 
+// 시험 34: alive 줄은 일의 수를 준 writer만 간격마다 쓴다. 수가 그대로여도 쓴다.
+TEST(Progress_JsonlWriterAliveLines) {
+    Hub hub;
+    REQUIRE(hub.ready);
+    struct Alive {
+        uint32 count = 0;
+        bool isLast = false;
+    } alive;
+    platform::Atomic<uint64> work{41};
+    ProgressJsonlWriterDesc desc;
+    desc.write = [](void* context, StringView line) noexcept {
+        Alive& found = *static_cast<Alive*>(context);
+        ++found.count;
+        found.isLast = line == StringView("{\"v\":1,\"e\":\"alive\",\"work\":42}");
+    };
+    desc.context = &alive;
+    constexpr uint64 Start = 5;
+    constexpr uint64 Interval = DefaultJsonlAliveIntervalNanoseconds;
+    {
+        ProgressJsonlWriter silent(hub.allocator, desc);
+        REQUIRE(silent.Pump(Start));
+        REQUIRE(silent.Pump(Start + Interval));
+        CHECK(alive.count == 0);
+    }
+
+    desc.workCounter = &work;
+    ProgressJsonlWriter jsonl(hub.allocator, desc);
+    REQUIRE(jsonl.Pump(Start));
+    CHECK(alive.count == 1);
+    CHECK(!alive.isLast);
+    work.Store<platform::MemoryOrder::Relaxed>(42);
+    REQUIRE(jsonl.Flush(Start + Interval - 1));
+    CHECK(alive.count == 1);
+    REQUIRE(jsonl.Pump(Start + Interval));
+    CHECK(alive.count == 2);
+    CHECK(alive.isLast);
+    REQUIRE(jsonl.Pump(Start + Interval * 2));
+    CHECK(alive.count == 3);
+    CHECK(alive.isLast);
+}
+
 // 9.3절: 사건이 유실되면(lost) begin을 쓴 작업 가운데 스냅샷에서 사라진 것에 abandoned end를
 // 보충한다(end 사건을 잃어도 받는 쪽 하위 작업이 남지 않게).
 TEST(Progress_JsonlWriterFillsLostEnds) {

@@ -1,0 +1,3 @@
+# Server 타깃용 컴파일이다(14.7절): AllClients·OwnerClient RPC의 본문만 빠진다.
+strip client
+clean

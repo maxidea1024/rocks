@@ -54,7 +54,7 @@ class BtRuntimeTask;
 //
 // gameplay task owner다(Docs/Design/AiRuntime 8.10절, AID40 — UE는 BT 노드 객체가 owner).
 // BtRuntimeTask::NewBtAiTask로 만든 AI task의 비활성 알림을 task id 표로 그 노드에 보낸다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Behavior Tree", Category = "AI")
 class ROCKS_AI_API BehaviorTreeComponent : public BrainComponent, public IGameplayTaskOwner {
     ROCKS_GENERATED_BODY()
 

@@ -26,7 +26,7 @@ struct NavModifierCollectContext;
 // 바뀐 값은 다음 navigation Tick 처음에 모은다(Navigation ND57).
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Nav Relevant", HiddenInPicker)
 class ROCKS_NAVIGATION_API NavRelevantComponent : public Component {
     ROCKS_GENERATED_BODY()
 

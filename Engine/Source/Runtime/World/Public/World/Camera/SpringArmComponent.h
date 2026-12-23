@@ -22,7 +22,7 @@ namespace rocks {
 //   });
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Spring Arm", Category = "Camera")
 class ROCKS_WORLD_API SpringArmComponent : public SceneComponent {
     ROCKS_GENERATED_BODY()
 

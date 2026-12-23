@@ -19,6 +19,8 @@ namespace {
 using mesh_import::InternChecked;
 using mesh_import::InternProfiles;
 using mesh_import::Invalid;
+using mesh_import::KeptLods;
+using mesh_import::KeptSlots;
 using mesh_import::OpenTyped;
 using mesh_import::PreservedSlot;
 using mesh_import::ReferencesPerSlot;
@@ -287,6 +289,7 @@ Result<void> ImportStaticMesh(AssetImportContext& context, ObjectHandle output,
         StaticMeshSourceLod lod(allocator);
         lod.hasSource = source.source != nullptr;
         lod.hasBakedSource = source.bakedSource != nullptr;
+        lod.importedWithBase = true;
         if (lod.hasSource) {
             if (auto stored =
                     StoreMesh(context, output, *names, *source.source, lod.source, allocator);
@@ -339,7 +342,7 @@ Result<void> ImportStaticMesh(AssetImportContext& context, ObjectHandle output,
     }
 
     StaticMesh& mesh = *value.Value();
-    const bool reimport = context.IsReimport();
+    const bool reimport = context.IsExistingOutput(output);
     const bool keepSettings = reimport && !spec.replaceSettingsOnReimport;
 
     // 옛 슬롯·편집기 소켓을 먼저 모은다(다시 만들기 전).
@@ -364,19 +367,65 @@ Result<void> ImportStaticMesh(AssetImportContext& context, ObjectHandle output,
          ++index) {
         const StaticMeshSourceLod& old = mesh.sourceLods[index];
         lods[index].build = old.build;
-        lods[index].reduction = old.reduction;
+        if (mesh_import::KeepsReduction(old, index)) {
+            lods[index].reduction = old.reduction;
+        }
+
         if (auto copied = mesh_import::CopyPerPlatform(old.screenSize, lods[index].screenSize);
             !copied) {
             return context.Fail(AssetDiagnosticCode::None, copied.Error());
         }
     }
 
+    // 파일 LOD 뒤에 있던 따로 넣은 LOD·생성 LOD와, 그것과 섹션 정보가 쓰는 옛 슬롯을 남긴다
+    // (Docs/Design/MeshEditor 10장 MXD19).
     Result<void> step = Result<void>::Success();
-    mesh.sourceLods = Move(lods);
-    if (!reimport || !spec.sectionInfo.IsEmpty()) {
+    KeptLods keptLods(allocator);
+    KeptSlots keptSlots(allocator);
+    if (keepSettings) {
+        Array<MeshSectionInfoEntry> sections(allocator);
+        step = mesh_import::ChooseKeptLods(context, mesh.sourceLods, lods.Size(), keptLods);
+        if (step) {
+            step = mesh_import::MatchKeptSlots(oldSlots.View(), interned.imported.View(), keptLods,
+                                               allocator, keptSlots);
+        }
+
+        if (step) {
+            step = mesh_import::KeepSectionInfo(mesh.sectionInfo.View(), spec.sectionInfo, keptLods,
+                                                keptSlots, sections);
+        }
+
+        if (step) {
+            step = lods.TryReserve(lods.Size() + keptLods.lods.Size());
+        }
+
+        if (!step) {
+            return context.Fail(AssetDiagnosticCode::None, step.Error());
+        }
+
+        if (spec.slots.Size() + keptSlots.appended.Size() > StaticMeshMaxMaterialSlots) {
+            return Invalid(context, spec.slots.Size() + keptSlots.appended.Size());
+        }
+
+        // 충돌에 쓰는 LOD도 그 LOD를 따라간다(없어졌으면 LOD 0).
+        if (mesh.lodForCollision >= 0 &&
+            static_cast<usize>(mesh.lodForCollision) < mesh.sourceLods.Size()) {
+            mesh.lodForCollision = keptLods.NewBaseLodOf(mesh.lodForCollision);
+        }
+
+        for (const uint32 old : keptLods.lods) {
+            StaticMeshSourceLod& lod = mesh.sourceLods[old];
+            lod.reduction.baseLod = keptLods.NewBaseLodOf(lod.reduction.baseLod);
+            (void)lods.TryPushBack(Move(lod));
+        }
+
+        mesh.sectionInfo = Move(sections);
+    } else if (!reimport || !spec.sectionInfo.IsEmpty()) {
         mesh.sectionInfo.Clear();
         step = mesh.sectionInfo.TryAppend(spec.sectionInfo);
     }
+
+    mesh.sourceLods = Move(lods);
 
     Array<MeshUvDensity> densities(allocator);
     if (step) {
@@ -388,10 +437,10 @@ Result<void> ImportStaticMesh(AssetImportContext& context, ObjectHandle output,
     }
 
     if (step) {
-        step = mesh_import::WriteSlots(registry, access, output, mesh.materialSlots,
-                                       oldSlots.View(), interned.imported.View(),
-                                       interned.slots.View(), references.materials.View(),
-                                       references.overlays.View(), densities.View());
+        step = mesh_import::WriteSlots(
+            registry, access, output, mesh.materialSlots, oldSlots.View(), interned.imported.View(),
+            interned.slots.View(), references.materials.View(), references.overlays.View(),
+            densities.View(), keepSettings, keptSlots.appended.View());
     }
 
     mesh.sockets.Clear();
@@ -417,7 +466,12 @@ Result<void> ImportStaticMesh(AssetImportContext& context, ObjectHandle output,
         (void)mesh.sockets.TryPushBack(Move(keptSockets[index]));
     }
 
-    mesh.simpleCollision = Move(collision);
+    // 파일이 충돌을 주지 않으면 사용자가 만든 단순 충돌을 둔다(UE InterchangeStaticMeshFactory와
+    // 같다).
+    if (!keepSettings || spec.collision != nullptr) {
+        mesh.simpleCollision = Move(collision);
+    }
+
     if (step && !keepSettings) {
         step = registry.SetReference(access, output, mesh.complexCollisionMesh,
                                      references.complexCollisionMesh);

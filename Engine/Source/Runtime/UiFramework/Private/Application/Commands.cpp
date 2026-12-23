@@ -735,6 +735,11 @@ bool CommandList::IsCheckable(Guid id) const noexcept {
     return action && action->isChecked.IsBound();
 }
 
+Text CommandList::Describe(Guid id) const noexcept {
+    auto action = Action(id);
+    return action && action->describe ? action->describe.Execute() : Text();
+}
+
 const CommandSet& CommandList::Definitions() const noexcept {
     return commands_;
 }

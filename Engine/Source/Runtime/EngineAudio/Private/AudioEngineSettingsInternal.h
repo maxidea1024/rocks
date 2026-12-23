@@ -98,6 +98,7 @@ extern cvar::CVar<int32> ModulationEnabledVar;
 extern cvar::CVar<int32> ModulationForceClampVar;
 extern cvar::CVar<int32> ConcurrencyIncludeVolumeModulationVar;
 extern cvar::CVar<int32> OcclusionFilterScaleVar;
+extern cvar::CVar<int32> SubtitlesEnabledVar;
 extern cvar::CVar<int32> VirtualEnabledVar;
 extern cvar::CVar<int32> VirtualAllowPlayWhenSilentVar;
 extern cvar::CVar<float> VirtualUpdateMinVar;

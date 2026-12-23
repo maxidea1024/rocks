@@ -145,6 +145,7 @@ TEST(PlumeCompiler_StageConstantFrameFlags) {
     const PlumeCompiledScript compiled = doc.Compile(output, PlumeScriptRole::SystemUpdate);
     REQUIRE(compiled.succeeded);
     CHECK(compiled.uniforms.IsEmpty());
+    CHECK(compiled.parameters.IsEmpty());
     ScriptRun run(compiled, StageRows);
     run.Execute();
     CHECK(run.OutFloat("System.Local", 0, 0) == ConstantFalse);
@@ -256,6 +257,7 @@ TEST(PlumeCompiler_StageConstantSimulationPosition) {
         REQUIRE(compiled.succeeded);
         if (local) {
             CHECK(compiled.uniforms.IsEmpty());
+            CHECK(compiled.parameters.IsEmpty());
         } else {
             CHECK(StageUniform(compiled, "Engine.Owner.Position") != nullptr);
             CHECK(StageUniform(compiled, "Engine.Emitter.SimulationPosition") != nullptr);
@@ -297,6 +299,7 @@ TEST(PlumeCompiler_StageConstantInputNode) {
         const PlumeCompiledScript compiled = doc.Compile(output, PlumeScriptRole::ParticleUpdate);
         REQUIRE(compiled.succeeded);
         CHECK(compiled.uniforms.IsEmpty());
+        CHECK(compiled.parameters.IsEmpty());
         ScriptRun run(compiled, StageRows);
         run.Execute();
         CHECK(run.OutFloat("Particles.Out", 0, 0) == (value ? ConstantTrue : ConstantFalse));
@@ -384,6 +387,7 @@ TEST(PlumeCompiler_StageConstantEmitterId) {
 
         REQUIRE(compiled.succeeded);
         CHECK(compiled.uniforms.IsEmpty());
+        CHECK(compiled.parameters.IsEmpty());
         ScriptRun run(compiled, StageRows);
         run.Execute();
         CHECK(run.OutInt("B.Slot", 0, 0) == 1);
@@ -408,6 +412,7 @@ TEST(PlumeCompiler_StageConstantEmitterId) {
         const PlumeCompiledScript read = after.Compile(last, PlumeScriptRole::SystemUpdate);
         REQUIRE(read.succeeded);
         CHECK(read.uniforms.IsEmpty());
+        CHECK(read.parameters.IsEmpty());
         ScriptRun afterRun(read, StageRows);
         afterRun.Execute();
         CHECK(afterRun.OutInt("System.A", 0, 0) == 0);
@@ -426,6 +431,7 @@ TEST(PlumeCompiler_StageDataInstanceAliveInSystem) {
     const PlumeCompiledScript compiled = doc.Compile(output, PlumeScriptRole::SystemUpdate);
     REQUIRE(compiled.succeeded);
     CHECK(compiled.uniforms.IsEmpty());
+    CHECK(compiled.parameters.IsEmpty());
     ScriptRun run(compiled, StageRows);
     run.Execute();
     CHECK(run.OutFloat("System.Alive", 0, 0) == ConstantTrue);

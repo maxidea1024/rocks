@@ -340,6 +340,10 @@ public sealed record NativeModuleInput
     // IspcSources = [context.PathInRoot("Engine/Source/ThirdParty/IspcTextureCompressor/kernel.ispc")]
     public IReadOnlyList<string> IspcSources { get; init; } = [];
 
+    // ISPC 원본의 벡터 폭과 주소 폭이다(Docs/Design/BuildTargets 3.12절 BD47a). 기본이 아닌 값은 서드파티 모듈만 쓴다(ThirdParty.json
+    // ispc가 채운다). 엔진 원본은 늘 기본값이다.
+    public IspcOptions Ispc { get; init; } = IspcOptions.Default;
+
     public IReadOnlyList<string> PublicIncludeDirectories { get; init; } = [];
 
     public IReadOnlyList<string> PrivateIncludeDirectories { get; init; } = [];
@@ -428,6 +432,11 @@ public sealed record NativeModuleInput
     // (Docs/Design/Compression.ko.md 3.3절 C++ 서드파티). C 번역 단위와 dependency에는 영향이 없다. 모듈 인자로 RTTI를 켜는 것은
     // 계속 거부한다(InputValidation).
     public bool RuntimeTypeInformation { get; init; }
+
+    // true이면 이 모듈의 C++ 번역 단위에 C++ 예외를 켠다(Windows clang-cl /EHsc를 /EHs-c- 뒤에, 그 밖 -fexceptions를 -fno-exceptions
+    // 뒤에). 서드파티 모듈만 켤 수 있고(ThirdParty.json exceptions — Docs/Design/Ignis 14.10.2절), 예외가 그 라이브러리 밖으로 나가면 안
+    // 된다. dependency로 전파하지 않는다.
+    public bool Exceptions { get; init; }
 
     // 리플렉션 메타데이터 헤더의 include 철자다(이 모듈의 public 또는 private include 디렉터리 기준,
     // Docs/Design/ReflectionFoundations.ko.md 1.1·1.10절). 모듈 규칙은 쓰지 않는다 — MetadataLayout이 ModuleDirectory 안 include

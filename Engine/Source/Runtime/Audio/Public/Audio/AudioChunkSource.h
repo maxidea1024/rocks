@@ -53,11 +53,16 @@ public:
     // urgency는 아직 없는 청크의 읽기 우선순위다(상주 구현은 무시한다).
     virtual AudioChunkAcquire TryAcquire(uint32 index, AudioChunkUrgency urgency) noexcept = 0;
 
-    // TryAcquire가 Ready로 준 청크를 놓는다.
+    // TryAcquire가 Ready로 준 청크를 놓는다. Pending을 받은 청크를 기다리지 않기로 했을 때도 부른다
+    // (구현이 그동안 쥔 것을 놓는다).
     virtual void Release(uint32 index) noexcept = 0;
 
     // 곧 필요할 청크를 미리 청한다(상주 구현은 아무것도 하지 않는다).
     virtual void Prefetch(uint32 index) noexcept = 0;
+
+    // Prefetch한 청크가 필요 없게 됐다. 아직 TryAcquire로 바꾸지 않은 미리 읽기만 놓는다(상주
+    // 구현은 아무것도 하지 않는다).
+    virtual void CancelPrefetch(uint32 index) noexcept = 0;
 };
 
 // 상주 byte 구현이다. view는 payload 전체를 가져야 하고(HasAllPayload), 모든 청크가 이미 검증돼
@@ -74,6 +79,10 @@ public:
     }
 
     void Prefetch(uint32 index) noexcept override {
+        (void)index;
+    }
+
+    void CancelPrefetch(uint32 index) noexcept override {
         (void)index;
     }
 

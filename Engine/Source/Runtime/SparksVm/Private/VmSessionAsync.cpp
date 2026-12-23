@@ -368,11 +368,14 @@ void VmSession::CompleteLoad(uint64 request, const VmLoadOutcome& outcome) noexc
 void VmSession::StoreLoadOutcome(Wait& wait, const VmLoadOutcome& outcome) noexcept {
     // 실패 결과는 값을 싣지 않는다(host가 둘 다 주어도 오류가 이긴다).
     const bool success = outcome.error == 0;
-    VmBuffer* const buffer = success ? outcome.buffer : nullptr;
+    const bool object = success && outcome.kind == VmLoadValue::Object;
+    VmBuffer* const buffer = object ? outcome.buffer : nullptr;
     execution_.Retain(buffer);
     execution_.Release(wait.loadBuffer);
     wait.loadBuffer = buffer;
-    wait.loadValue = success && buffer == nullptr ? outcome.value : 0;
+    wait.loadValue = object && buffer == nullptr ? outcome.value : 0;
+    wait.loadScalar = success && outcome.kind == VmLoadValue::Scalar ? outcome.value : 0;
+    wait.loadKind = success ? outcome.kind : VmLoadValue::Object;
     wait.loadError = outcome.error;
 }
 
@@ -971,8 +974,9 @@ Result<void> VmSession::ResumeSuspended(uint32 chosen, uint64 wait, uint32 depth
     execution_.Unwind();
     execution_.ReleaseReturned();
 
-    // 로드 요청 대기의 결과(Result<T> — SparksRuntime 2.6절)는 Buf다: 값은 Ref 하나(`Soft<T>`의
-    // 에셋) 또는 버퍼 하나(`LoadAll`의 `Array<T>` — 25장 29.11절 a3a-D1)다. 다른 모양은
+    // 로드 요청 대기의 결과(Result<T> — SparksRuntime 2.6절)다. 값이 Ref 하나(`Soft<T>`의 에셋)나
+    // 버퍼 하나(`LoadAll`의 `Array<T>` — 25장 29.11절 a3a-D1)면 Buf Result, 값이 없거나 Scalar
+    // 1 slot이면 Scalar Result([오류 코드, 값] — SaveGame SV-D15)다. 다른 모양은
     // 손상이다(ContractViolation). 예산 초과는 BudgetExceeded fault다(LC6d5 리뷰 3).
     uint32 resultWait = NoBytecodeIndex;
     const bool loaded =
@@ -980,9 +984,20 @@ Result<void> VmSession::ResumeSuspended(uint32 chosen, uint64 wait, uint32 depth
     const uint64 loadValue = loaded ? waits_[resultWait].loadValue : 0;
     VmBuffer* const loadBuffer = loaded ? waits_[resultWait].loadBuffer : nullptr;
     const uint64 loadError = loaded ? waits_[resultWait].loadError : 0;
+    const uint64 loadScalar = loaded ? waits_[resultWait].loadScalar : 0;
+    const VmLoadValue loadKind = loaded ? waits_[resultWait].loadKind : VmLoadValue::Object;
     VmBuffer* loadResult = nullptr;
-    if (loaded && entry.resultSlots != 0) {
-        if (entry.resultBank != static_cast<uint32>(BytecodeBank::Buf) || entry.resultSlots != 1) {
+    const bool scalarLoad = loaded && entry.resultSlots != 0 &&
+                            entry.resultBank == static_cast<uint32>(BytecodeBank::Scalar);
+    if (scalarLoad) {
+        const VmLoadValue expected =
+            entry.resultSlots == 1 ? VmLoadValue::None : VmLoadValue::Scalar;
+        if (entry.resultSlots > 2 || (loadError == 0 && loadKind != expected)) {
+            return FaultSuspended(chosen, VmFaultKind::ContractViolation);
+        }
+    } else if (loaded && entry.resultSlots != 0) {
+        if (entry.resultBank != static_cast<uint32>(BytecodeBank::Buf) || entry.resultSlots != 1 ||
+            (loadError == 0 && loadKind != VmLoadValue::Object)) {
             return FaultSuspended(chosen, VmFaultKind::ContractViolation);
         }
 
@@ -1039,7 +1054,7 @@ Result<void> VmSession::ResumeSuspended(uint32 chosen, uint64 wait, uint32 depth
     for (uint32 slot = 0; slot < entry.resultSlots; ++slot) {
         const usize at = usize(top.base[entry.resultBank]) + entry.resultRegister + slot;
         if (entry.resultBank == 0) {
-            execution_.scalars_[at] = 0;
+            execution_.scalars_[at] = !scalarLoad ? 0 : slot == 0 ? loadError : loadScalar;
         } else if (entry.resultBank == 1) {
             execution_.refs_[at] = 0;
         } else {

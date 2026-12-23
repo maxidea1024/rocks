@@ -47,6 +47,7 @@
    - 이 단계의 실패(타입 규칙·할당)는 만든 레코드·색인·Level 레코드를 직접 되돌린다. 정리(3) 전이라 그래프는 그대로이고, 아무것도 바뀌지 않은 채 오류다. `DestroyLevel`은 쓰지 않는다(Level 배열에 레코드 없는 Actor가 남으면 파괴 경로가 Fatal이다).
    - 정리(3)의 Registry 참조 API는 관찰자 없는 World registry에서 할당하지 않아 실패하지 않는다. 실패하면 장부와 그래프가 어긋나므로 Fatal이다.
    - Level 레코드에 `LevelAdoptOptions::levelTransform`을 둔다(`World::GetLevelTransform` — Prefab 16.42.2절 T1). 받을 수 없는 값(NaN·무한·0 scale)이나 main과 함께인 identity 아닌 값은 검증(2) 전에 `InvalidArgument`다(T3).
+   - Level 레코드에 `LevelAdoptOptions::streamingCell`을 둔다(`World::GetLevelStreamingCell` — [월드 스트리밍](../WorldStreaming/04-Runtime.ko.md) 4.3.1·4.10절, 셀이 아니면 `NoStreamingCell`). 음수 번호, `levelAsset` 없음, main·`levelInstanceGuid`·identity 아닌 `levelTransform`과 함께면 검증(2) 전에 `InvalidArgument`다.
    - **레벨 Transform(T2).** 정리(3)와 keepAlive 이동 뒤, navigation `OnLevelAdopting`·레벨 listener·그래프 재구성 전에 identity가 아니면(허용 오차 1e-4) Scene Component마다 정리 뒤 최종 부모로 성분을 골라 상대 Transform에 `ApplyLevelTransformTo`를 적용한다. 부모가 없으면(끊긴 부착 포함) 모든 성분, 있으면 absolute 성분만이다(UE `FLevelUtils::ApplyLevelTransform`).
 5. **부착 재구성(4절 (3)).** 정리된 `attachParent`에서 NATIVE `parent_`·부모 `children_`을 만든다.
    - 순서는 Level 배열 → Actor `components` 순이다.

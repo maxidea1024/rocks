@@ -55,7 +55,9 @@ enum class MaterialDiagnosticCode : uint32 {
     PrerequisiteMissing = 108,
     // shading model과 머티리얼 설정이 맞지 않는다(UE MaterialShared.cpp 모델 규칙 —
     // ThinTranslucent는 Renderer 32.12절 RS9d2).
-    ShadingModelRule = 109
+    ShadingModelRule = 109,
+    // 영역·블렌드 모드·반투명 pass의 조합이 맞지 않는다(6.8절 "머티리얼 설정 규칙").
+    DomainBlendRule = 110
 };
 
 constexpr uint32 ToDiagnosticCode(MaterialDiagnosticCode code) noexcept {

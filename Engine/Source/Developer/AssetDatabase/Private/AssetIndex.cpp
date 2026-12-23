@@ -132,6 +132,7 @@ Result<void> IndexImportRecord(Allocator& allocator, Span<const uint8> bytes,
         summary.importerId = record.importerId;
         summary.importerName = Move(record.importerName);
         summary.importerVersion = record.importerVersion;
+        summary.generated = record.IsGenerated();
         if (auto reserved = summary.outputs.TryReserve(record.outputs.Size()); !reserved) {
             return reserved;
         }
@@ -695,6 +696,7 @@ Result<bool> AssetIndex::IndexCached(platform::FileSystem& files, const AssetInd
     entry.importRecord.owner = cached->importRecord.owner;
     entry.importRecord.importerId = cached->importRecord.importerId;
     entry.importRecord.importerVersion = cached->importRecord.importerVersion;
+    entry.importRecord.generated = cached->importRecord.generated;
     Result<void> step = entry.importRecord.outputs.TryAppend(cached->importRecord.outputs.View());
     if (step) {
         step = entry.path.TryAssign(path.Value().Text());

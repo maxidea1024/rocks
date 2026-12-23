@@ -3,18 +3,25 @@
 #include <Base/Compiler.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Color.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Optional.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 #include <Object/Event.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/ObjectRefs.h>
+#include <Object/SoftObjectRef.h>
 #include <World/Component.h>
 #include <World/Physics/HitResult.h>
 #include <World/WorldTypes.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+#include <Object/EditChange.h>
+#endif
 
 namespace rocks {
 
@@ -128,7 +135,7 @@ public:
           components_(allocator), tags_(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
-          label_(allocator)
+          label_(allocator), worldLayers_(allocator)
 #endif
     {
     }
@@ -344,6 +351,8 @@ public:
     // 표시 이름 필드의 경로 이름이다(아래 label_의 ROCKS_PROPERTY Name — 편집기 경로 쓰기·상한
     // 검사가 이 이름으로 필드를 찾는다).
     static constexpr StringView LabelFieldName = "label";
+    // 공간 로드 필드의 경로 이름이다(아래 spatiallyLoaded_의 ROCKS_PROPERTY Name).
+    static constexpr StringView SpatiallyLoadedFieldName = "spatiallyLoaded";
 
 #if ROCKS_WITH_EDITOR_DATA
     // 표시 이름이다(UE ActorLabel — 편집 전용, LevelPackage 6.1절 LP-W2). 정체성이 아니고 유일하지
@@ -360,7 +369,55 @@ public:
     // 사용 예:
     //   (void)actor.SetLabel("Main Door");
     Result<void> SetLabel(StringView label) noexcept;
+
+    // --- 월드 스트리밍 편집 값(Docs/Design/WorldStreaming 2.3절 — UE AActor RuntimeGrid·
+    // bIsSpatiallyLoaded·DataLayerAssets). 레벨 저장이 Actor 기술자로 옮겨 적고 쿠킹이 셀을
+    // 나눌 때 쓴다. 쿠킹 본문·에디터 데이터 없는 빌드에는 없다 ---
+
+    // 이 Actor가 들 격자 이름이다(None이면 주 격자 — WorldStreamingSettings::mainGrid).
+    Name RuntimeGrid() const noexcept {
+        return runtimeGrid_;
+    }
+
+    // 격자 이름을 바꾼다. grid는 World registry NamePool의 토큰이다. 오류: World 밖
+    // InvalidArgument, 파괴 요청된 Actor Destroyed, 다른 pool의 토큰 WrongContext 등
+    // (ValidateNameFieldToken — 값은 그대로).
+    Result<void> SetRuntimeGrid(Name grid) noexcept;
+
+    // 가까울 때만 읽는 Actor인지다. 거짓이면 위치와 무관한 셀에 든다(층이 없으면 늘 읽는다).
+    // CanBeSpatiallyLoaded가 거짓인 클래스는 이 값과 무관하게 공간 로드를 하지 않는다.
+    bool IsSpatiallyLoaded() const noexcept {
+        return spatiallyLoaded_;
+    }
+
+    // 공간 로드를 켜고 끈다. 오류: 파괴 요청된 Actor Destroyed, 공간 로드를 막는 클래스에 참을 줌
+    // InvalidArgument.
+    Result<void> SetSpatiallyLoaded(bool spatial) noexcept;
+
+    // 이 Actor가 든 월드 층 에셋(WorldLayerAsset)이다.
+    Span<const SoftObjectRef<Object>> WorldLayers() const noexcept {
+        return worldLayers_.View();
+    }
+
+    // 월드 층을 통째로 바꾼다. 오류: 파괴 요청된 Actor Destroyed, 할당 실패(값은 그대로).
+    //
+    // 사용 예:
+    //   (void)actor.SetWorldLayers(Span<const SoftObjectRef<Object>>(&nightLayer, 1));
+    Result<void> SetWorldLayers(Span<const SoftObjectRef<Object>> layers) noexcept;
+
+    // 편집 가능 판정 hook이다(UE AActor::CanEditChange — CanChangeIsSpatiallyLoadedFlag). 공간
+    // 로드를 막는 클래스의 spatiallyLoaded를 사용자·도구 편집에서 잠근다. 파생이 자기 CanEdit을
+    // 선언하면 이것을 가리므로 Actor::CanEdit(query)도 함께 본다. 편집 진입점이 부른다.
+    bool CanEdit(const EditQuery& query) const noexcept;
 #endif
+
+    // 이 클래스가 공간 로드(가까울 때만 읽기)를 받는지다(UE CanChangeIsSpatiallyLoadedFlag —
+    // Docs/Design/WorldStreaming 2.3절). 거짓이면 IsSpatiallyLoaded와 무관하게 늘 위치 없는
+    // 셀에 든다 — 맵 전체에 하나인 Actor(하늘빛·안개 등)가 재정의한다. 생성자에서
+    // SetDefaultSpatiallyLoaded(false)도 함께 부른다(Inspector 값이 맞게).
+    virtual bool CanBeSpatiallyLoaded() const noexcept {
+        return true;
+    }
 
     // 충돌 원기둥이다(UE AActor::GetSimpleCollisionCylinder — Actor.cpp:2176, Docs/Design/
     // EngineRuntime 39.2절): 뿌리가 등록됐고 충돌이 켜져 있으면 뿌리의 경계 원기둥, 아니면 등록됐고
@@ -422,6 +479,25 @@ public:
     // null handle은 대표를 비운다. World 장부 밖 객체는 InvalidArgument다(대표를 바꿀 Registry
     // 문맥이 없다).
     Result<void> SetRootComponent(ObjectHandle component) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 루트 컴포넌트 자리에 두는 뷰포트 아이콘이다(Docs/Design/RocksStrata 45.3절 — UE 액터 생성자의
+    // EditorOnly billboard). 루트가 자기 아이콘(SceneComponent::EditorSprite)을 가지면 그것이
+    // 먼저다. null이면 없다. 기본은 빈 Actor(타입이 Actor이고 루트가 SceneComponent 그대로)에만
+    // Actor 그림을 준다(UE ActorFactoryEmptyActor).
+    //
+    // 사용 예:
+    //   AssetId RootEditorSprite() const noexcept override {
+    //       return editor_sprites::PlayerStart;
+    //   }
+    virtual AssetId RootEditorSprite() const noexcept;
+
+    // 루트 아이콘과 함께 그릴 방향 화살표(+X)의 색이다. 없으면 화살표가 없다(기본). 루트가 자기
+    // 색(SceneComponent::EditorArrowColor)을 주면 그것이 먼저다.
+    virtual Optional<Color> RootEditorArrowColor() const noexcept {
+        return {};
+    }
+#endif
 
     // Tick 설정이다. OnStart 시점에 한 번 등록한다(이후 변경은 SetTickEnabled만 반영).
     const TickSettings& GetTickSettings() const noexcept {
@@ -563,6 +639,19 @@ protected:
         return tickSettings_;
     }
 
+    // 공간 로드의 클래스 기본값을 정한다(생성자 전용 — Docs/Design/WorldStreaming 2.3절 표).
+    // 에디터 데이터 없는 빌드에서는 아무것도 하지 않는다. 예:
+    //   explicit HeightFog(Allocator& allocator) noexcept : Actor(allocator) {
+    //       SetDefaultSpatiallyLoaded(false);
+    //   }
+    void SetDefaultSpatiallyLoaded(bool spatial) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+        spatiallyLoaded_ = spatial;
+#else
+        (void)spatial;
+#endif
+    }
+
 private:
     friend class World;
     // 편입 시험이 장부 밖 그래프를 손상시킨다(Private/LevelGraphTestAccess.h — Tests/ 전용).
@@ -698,6 +787,19 @@ private:
     ROCKS_PROPERTY(EditorOnly, Edit, Name = "label", Category = "Actor",
                    Help = "Display name of the actor in the editor. It does not have to be unique.")
     String label_;
+    // 월드 스트리밍 칸 셋이다(Docs/Design/WorldStreaming 2.3절 — label_처럼 편집 경로가 바로 쓴다).
+    ROCKS_PROPERTY(EditorOnly, Edit, Advanced, Name = "runtimeGrid", Category = "Actor Streaming",
+                   Help = "Name of the streaming grid this actor belongs to. Empty uses the main "
+                          "grid of the map.")
+    Name runtimeGrid_;
+    ROCKS_PROPERTY(EditorOnly, Edit, Name = "spatiallyLoaded", Category = "Actor Streaming",
+                   DisplayName = "Is Spatially Loaded",
+                   Help = "Loads the actor only near streaming sources. When off, its location "
+                          "does not matter.")
+    bool spatiallyLoaded_ = true;
+    ROCKS_PROPERTY(EditorOnly, Edit, Name = "worldLayers", Category = "Actor Streaming",
+                   Help = "World layers this actor belongs to.")
+    Array<SoftObjectRef<Object>> worldLayers_;
 #endif
     // 미룬 편집 효과 비트다(EditEffect — World::FlushDeferredEditEffects가 꺼낸다).
     ROCKS_NATIVE() uint8 pendingEditEffects_ = 0;

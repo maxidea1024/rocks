@@ -60,7 +60,7 @@
 | `simTarget` | `SimTarget` | `Cpu`·`Gpu` |
 | `localSpace` | `bLocalSpace` | 8.9절 |
 | `determinism`·`randomSeed` | 같음 | 8.10절 |
-| `interpolatedSpawn` | `InterpolatedSpawnMode` | UE `ENiagaraInterpolatedSpawnMode`(`NI/Public/NiagaraCommon.h:232`) 그대로: `NoInterpolation`(새 입자는 첫 프레임 갱신 스크립트를 건너뜀)·`RunUpdateScript`(생성 뒤 갱신도 실행, 값 보간 없음)·`Interpolation`(생성 시점에 부분 갱신) — 8.5절 |
+| `interpolatedSpawn` | `InterpolatedSpawnMode` | UE `ENiagaraInterpolatedSpawnMode`(`NI/Public/NiagaraCommon.h:232`) 그대로: `NoInterpolation`(새 입자는 첫 프레임 갱신 스크립트를 건너뜀)·`RunUpdateScript`(생성 뒤 갱신도 실행 — UE 주석은 값 보간 없음이지만 코드는 매개변수 보간도 한다, PUD142·8.18.1절)·`Interpolation`(생성 시점에 부분 갱신) — 8.5절 |
 | `importance` | `Importance` | 규모 판정 가중(PU12 — 시스템 `maxEmitterImportance`와 함께) |
 | `boundsMode`·`fixedBounds` | `CalculateBoundsMode`·`FixedBounds` | `Dynamic`(CPU만 — GPU에 고르면 컴파일 오류, 조용히 Fixed로 바꾸지 않는다)·`Fixed`·`Programmable` |
 | `persistentIds` | `bRequiresPersistentIDs` | 8.6절 |

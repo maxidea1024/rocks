@@ -45,6 +45,12 @@ public:
     // 때만), 할당 실패.
     Result<AssetPrepareHandle> Begin(AssetId asset, LoadPriority priority) noexcept override;
 
+    // handle의 우선순위를 바꾸고 기록 우선순위를 남은 handle의 최댓값으로 다시 정한다. 쿠킹을
+    // 시작했거나 끝난 기록에는 효과가 없다. 오류: priority가 LoadPriority 값이 아님
+    // InvalidArgument, 원천 listener 안 WrongContext. 모르는 handle·다른 스레드는
+    // platform::Fatal이다.
+    Result<void> SetPriority(AssetPrepareHandle handle, LoadPriority priority) noexcept override;
+
     // 준비 상태다: handle 실패가 있으면 Failed(그 error·diagnostic — 기록도 실패여도 handle 쪽),
     // 기록이 실패면 Failed(기록 error·diagnostic), 넘기기를 마쳤으면 Ready, 그 밖은 Pending이다.
     // 모르는 handle(범위 밖·놓음·세대 다름·다른 client)·다른 스레드는 platform::Fatal이다.

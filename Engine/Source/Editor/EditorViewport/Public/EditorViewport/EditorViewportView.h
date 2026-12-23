@@ -152,6 +152,14 @@ public:
     // 장면 프레임이 이 view를 그렸다 — 채운 때까지의 바뀜을 그린 것으로 적고 다시 그리기를
     // 건다(그린 창이 있어야 present가 있다).
     void NotifySceneFrame() noexcept;
+    // 그리던 World가 빠졌다 — 다음 NotifySceneFrame까지 타깃과 축 표시를 그리지 않고 배경만
+    // 그린다(37.13절 4 STD299 — 닫은 레벨의 마지막 그림이 안내 글 아래 남지 않게). 타깃은 쥔다.
+    void DropSceneImage() noexcept;
+    // 타깃에 지금 World의 장면이 그려져 있는가다.
+    bool HasSceneImage() const noexcept {
+        return sceneImage_;
+    }
+
     // 장면이 바뀌었다 — Realtime이 꺼져 있어도 다음 장면 프레임에 다시 그린다(37.13절 4 바뀜 마커).
     void RequestRedraw() noexcept;
     // 다음 장면 프레임에 view를 낼 일이 있는가다(Realtime이거나 그린 뒤 바뀜이 있다).
@@ -233,6 +241,9 @@ private:
     SharedPtr<ui::UiTimer> timer_{};
     ui::UiTextureId target_{};
     IntVec2 targetSize_{};
+    // 타깃에 지금 World의 장면이 그려졌다(NotifySceneFrame이 켜고 DropSceneImage가 끈다). 크기를
+    // 바꾼 타깃은 같은 Step의 장면 프레임이 UI보다 먼저 그리므로(STD199) 끄지 않는다.
+    bool sceneImage_ = false;
     IntVec2 pixelSize_{};
     // 끌기 직전 포인터 자리(창 좌표 — 잠그지 않은 직교 끌기의 이동량)다.
     Vec2 lastPointer_{};

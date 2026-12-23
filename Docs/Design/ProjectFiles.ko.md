@@ -399,7 +399,7 @@ UE는 `EngineAssociation`이 비면 상위 디렉터리에서 엔진을 찾고, 
 - `sdk --configurations Debug,Development,Release`(기본은 이 셋, `Asan`은 지정할 때만)가 구성마다 엔진을 빌드한 뒤 SDK 하나로 조립한다.
 - 배치: 구성과 무관한 부분(공개 헤더, `Tools/`, `Licenses/`, `Templates/`(PJ6), `Build/` 스크립트, `global.json`·`.clang-format`)은 한 벌이고, 구성마다 다른 부분(라이브러리, 메타데이터 descriptor·identity 명세 사본, 모듈 칸)은 `Configurations/<구성>/` 아래에 둔다. 한 벌로 둔 파일이 구성마다 다르면 내보내기 오류다(조립 때 내용 해시로 확인한다).
 - manifest: `Configuration`(문자열)을 `Configurations`(구성 이름 → 파일 목록·모듈 목록)로 바꾸고 `ManifestVersion`을 13에서 14로 올린다(`InstalledSdk.cs:61`). `Verify`는 요청 구성이 목록에 있는지 본다.
-- BuildTargets BD5의 SDK 변형(매크로 조합 × 링크 방식)과는 직교한다. 변형 축이 생기면 `Configurations/<구성>/<변형>/`으로 넓힌다.
+- BuildTargets BD5의 SDK 변형(매크로 조합 × 링크 방식)과는 직교한다. Editor·Server 변형은 `Configurations/<구성>/<변형>/`에 싣는다([BuildTargets](BuildTargets/README.ko.md) 3.7절 BS7b, [RocksStrata](RocksStrata/30-ProjectOpen.ko.md) STD122).
 - 게임 솔루션의 구성은 연결한 SDK가 가진 구성뿐이다. 게임 생성기(PJ5)는 manifest 14의 `Configurations`를 읽으므로 이 절(PJ4)이 먼저다.
 
 구현(PJ4, 개정 11):

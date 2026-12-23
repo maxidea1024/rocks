@@ -13,6 +13,10 @@ public:
     }
 
     Result<void> Import(AssetImportContext& context) noexcept override;
+    // 스킨이 있으면 스킨 메시 임포터를, 문서가 가리키는 외부 파일을 함께
+    // 답한다(Docs/Design/MeshEditor 10.12절 4·5).
+    Result<void> Inspect(const AssetImportSource& source,
+                         AssetImportInspection& out) noexcept override;
 
 private:
     AssetImporterInfo info_;

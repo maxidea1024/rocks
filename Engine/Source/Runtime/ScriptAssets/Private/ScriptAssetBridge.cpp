@@ -28,9 +28,6 @@ constexpr StringView LoadAllName = "Assets.LoadAll";
 // `Assets.LoadAll<T>`의 서술자다(인자 `Array<Soft<T>>` Buf 1 — 원소 Scalar 2, 결과 요청 handle
 // Ref 1).
 constexpr StringView LoadAllDescriptor = "A<zs2>>x";
-constexpr StringView ProgressName = "LoadRequest.Progress";
-// `LoadRequest.Progress`의 서술자다(수신자 요청 handle Ref 1, 결과 float Scalar 1).
-constexpr StringView ProgressDescriptor = "x>f64";
 // `Assets.Find<T>(path)` — 경로 string, 결과 `Soft<T>?`(Scalar [있음, AssetLo, AssetHi] — 29.14절).
 constexpr StringView FindName = "Assets.Find";
 constexpr StringView FindDescriptor = "s>?<zs2>";
@@ -279,6 +276,7 @@ Result<void> ScriptAssetBridge::Install(void* context, ScriptSession& session,
     ScriptHostValueOps requestOps;
     requestOps.release = &ScriptAssetBridge::ReleaseRequest;
     requestOps.watchLoad = &ScriptAssetBridge::WatchRequest;
+    requestOps.progress = &ScriptAssetBridge::RequestProgress;
     if (auto registered =
             runtime.RegisterHostValueKind(ScriptHostValueKind::LoadRequest,
                                           &ScriptAssetBridge::IsLiveRequest, &bridge, requestOps);
@@ -291,7 +289,6 @@ Result<void> ScriptAssetBridge::Install(void* context, ScriptSession& session,
     const ScriptLanguageFunction functions[] = {
         {SoftLoadName, &bridge, &ScriptAssetBridge::BindLoad, &ScriptAssetBridge::CallLoad},
         {LoadAllName, &bridge, &ScriptAssetBridge::BindLoadAll, &ScriptAssetBridge::CallLoadAll},
-        {ProgressName, &bridge, &ScriptAssetBridge::BindProgress, &ScriptAssetBridge::CallProgress},
         {FindName, &bridge, &ScriptAssetBridge::BindFind, &ScriptAssetBridge::CallFind}};
     for (const ScriptLanguageFunction& function : functions) {
         if (auto registered = runtime.RegisterLanguageFunction(function); !registered) {
@@ -588,47 +585,18 @@ sparks::VmFaultKind ScriptAssetBridge::CallLoadAll(void* context, uint64 value,
     return sparks::VmFaultKind::None;
 }
 
-Result<uint64> ScriptAssetBridge::BindProgress(void*, StringView name, StringView descriptor,
-                                               TypeId, StringBuilderBase& reason) noexcept {
-    if (name != ProgressName) {
-        reason.Append("the script asset bridge has no host function with this name");
-        return Result<uint64>::Failure(ErrorCode::NotFound);
-    }
-
-    if (descriptor != ProgressDescriptor) {
-        reason.AppendFormat("descriptor '{}' does not match the host signature '{}'", descriptor,
-                            ProgressDescriptor);
-        return Result<uint64>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    return Result<uint64>::Success(0);
-}
-
-sparks::VmFaultKind ScriptAssetBridge::CallProgress(void* context, uint64,
-                                                    sparks::VmHostCall& call) noexcept {
-    ScriptAssetBridge& bridge = *static_cast<ScriptAssetBridge*>(context);
-    if (call.Refs().Size() < 1 || call.Scalars().Size() < 1) {
-        return sparks::VmFaultKind::ContractViolation; // 묶을 때 맞췄다 — 계약 위반
-    }
-
-    const uint64 receiver = call.Refs()[0];
-    const RequestSlot* request = ScriptHostValueKindOf(receiver) == ScriptHostValueKind::LoadRequest
-                                     ? bridge.FindRequest(ScriptHostValueIndexOf(receiver))
-                                     : nullptr;
+bool ScriptAssetBridge::RequestProgress(void* context, uint64 index, double& out) noexcept {
+    const RequestSlot* request = static_cast<ScriptAssetBridge*>(context)->FindRequest(index);
     if (request == nullptr) {
-        Log::Error(LogScriptAssets,
-                   "LoadRequest.Progress got a receiver ({Value}) that is not a live load request",
-                   receiver);
-        return sparks::VmFaultKind::ContractViolation;
+        return false;
     }
 
     // 끝났거나(실패 포함) 원소가 없으면 1이다(a3a-D3 — IsDone과 같다).
     const usize count = request->elements.Size();
-    const double progress = request->done || count == 0 ? 1.0
-                                                        : static_cast<double>(request->finished) /
-                                                              static_cast<double>(count);
-    call.Scalars()[0] = platform::BitCast<uint64>(progress);
-    return sparks::VmFaultKind::None;
+    out = request->done || count == 0
+              ? 1.0
+              : static_cast<double>(request->finished) / static_cast<double>(count);
+    return true;
 }
 
 Result<AssetId> ScriptAssetBridge::FindAssetByPath(StringView path) const noexcept {

@@ -21,6 +21,7 @@
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <EditorViewport/EditorViewportCommands.h>
+#include <EditorViewport/EditorViewportGizmoGuideView.h>
 #include <EditorViewport/EditorViewportProjection.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
@@ -79,6 +80,8 @@ ui::KeyReply PressViewportPanelFrameKey(LevelViewportPanel& panel) noexcept {
 constexpr double ViewportPanelGizmoParentX = -200.0;
 constexpr double ViewportPanelGizmoParentY = 50.0;
 constexpr double ViewportPanelGizmoParentYaw = 90.0;
+// Parent 좌표계 시험의 자식 자기 회전(도)이다 — 부모 축과 달라야 Local과 가려진다.
+constexpr double ViewportPanelGizmoChildYaw = 30.0;
 constexpr double ViewportPanelGizmoParentScale = 2.0;
 constexpr double ViewportPanelGizmoChildX = 100.0;
 // 이동 축 손잡이 가운데(gizmo 단위 — 축 시작 20 + 길이 49 + 화살표 절반 10)다.
@@ -143,11 +146,12 @@ StringView ViewportPanelHintSource(const Text& text, TextPersistentView& view) n
 struct ViewportPanelScene {
     explicit ViewportPanelScene(AssetEnv& env) noexcept
         : allocator(env.allocator), base(env, "viewport-panel-project", "viewport-panel-engine"),
-          commands(env.allocator), set(env.allocator), play(env.allocator), views(env.allocator),
-          tracker(env.allocator) {
+          commands(env.allocator), set(env.allocator), play(env.allocator), generic(env.allocator),
+          views(env.allocator), tracker(env.allocator) {
     }
 
     ~ViewportPanelScene() {
+        genericToken.Reset();
         playToken.Reset();
         token.Reset();
         levels.Reset();
@@ -187,6 +191,18 @@ struct ViewportPanelScene {
         }
 
         playToken = Move(playRegistered.Value());
+        if (!generic.Add(GenericDeleteCommand, Invariant("Delete"), Invariant("Deletes"),
+                         {.primary = {.key = input::Key::Delete}, .secondary = {}},
+                         Invariant("Test"))) {
+            return false;
+        }
+
+        auto genericRegistered = commands.RegisterSet(GenericCommandSetName, generic);
+        if (!genericRegistered) {
+            return false;
+        }
+
+        genericToken = Move(genericRegistered.Value());
         return true;
     }
 
@@ -206,8 +222,10 @@ struct ViewportPanelScene {
     EditorCommands commands;
     ui::CommandSet set;
     ui::CommandSet play;
+    ui::CommandSet generic;
     CommandSetToken token;
     CommandSetToken playToken;
+    CommandSetToken genericToken;
     SceneViewRegistry views;
     LevelViewportTracker tracker;
     UniquePtr<EditorLevelSession> levels;
@@ -311,15 +329,23 @@ TEST(LevelViewportPanel_CommandsHintsAndViews) {
         CHECK(panel.Viewport().Navigation().Camera().perspective.lookAt ==
               Vec3d(ViewportPanelActorX, 0.0, 0.0));
 
-        // 닫으면 view를 놓고, 다시 열면 새 World에 다시 건다.
+        // 닫으면 view를 놓고, 다시 열면 새 World에 다시 건다. 닫은 레벨의 그림은 남기지 않고 새
+        // World의 첫 장면 프레임까지 배경만 그린다(STD299).
+        CHECK(!panel.Viewport().HasSceneImage());
+        panel.Viewport().NotifySceneFrame();
+        CHECK(panel.Viewport().HasSceneImage());
         REQUIRE(scene.levels->Close(true));
         CHECK(!panel.HasSceneView());
+        CHECK(!panel.Viewport().HasSceneImage());
         CHECK(scene.views.Size() == 0);
         CHECK(ViewportPanelHintSource(panel.HintText(), hintView) ==
               "Open a level to view it here.");
         REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
         CHECK(panel.HasSceneView());
         CHECK(scene.views.Size() == 1);
+        CHECK(!panel.Viewport().HasSceneImage());
+        panel.Viewport().NotifySceneFrame();
+        CHECK(panel.Viewport().HasSceneImage());
     }
 
     // 패널이 부서지면 view 등록·지금 viewport가 빠진다(배치는 원점으로 돌아간다).
@@ -353,7 +379,7 @@ TEST(LevelViewportPanel_FrameSelectionInAllViewports) {
 
     // 레벨이 없으면 아무 일도 없다.
     const Vec3d start = first.Value()->Viewport().Navigation().Camera().perspective.location;
-    scene.tracker.FrameSelectionInAll();
+    scene.levels->RequestFrameSelection();
     CHECK(first.Value()->Viewport().Navigation().Camera().perspective.location == start);
 
     REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
@@ -362,7 +388,7 @@ TEST(LevelViewportPanel_FrameSelectionInAllViewports) {
                                               ObjectTypeIdOf<Actor>(), "Actor",
                                               Vec3d(ViewportPanelActorX, 0.0, 0.0), false);
     REQUIRE(placed.IsSuccess());
-    scene.tracker.FrameSelectionInAll();
+    scene.levels->RequestFrameSelection();
     const LevelViewportPanel* panels[] = {first.Value().Get(), second.Value().Get()};
     for (const LevelViewportPanel* panel : panels) {
         CHECK(panel->Viewport().Navigation().Camera().perspective.lookAt ==
@@ -372,6 +398,74 @@ TEST(LevelViewportPanel_FrameSelectionInAllViewports) {
     first.Value().Reset();
     second.Value().Reset();
     CHECK(scene.tracker.Size() == 0);
+    REQUIRE(scene.levels->Close(true));
+}
+
+// 레벨 세션의 맞추기 요청(Inspector 트리 두 번 누르기)과 Delete 키다(47.6.1절 9·11).
+TEST(LevelViewportPanel_FrameRequestAndDeleteKey) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    ViewportPanelTryout tryout;
+    const LevelViewportPanelArgs args{.views = &scene.views,
+                                      .commands = &scene.commands,
+                                      .tryout = &tryout,
+                                      .tracker = &scene.tracker};
+    auto made = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator, *scene.levels,
+                                                       shaper.Value(), args);
+    REQUIRE(made);
+    LevelViewportPanel& panel = *made.Value();
+    REQUIRE(panel.Initialize());
+    const auto pressDelete = [&panel]() noexcept {
+        return panel
+            .OnKeyEvent(ui::KeyEvent{.input = input::InputEvent::KeyDown(input::Key::Delete),
+                                     .chord = {.key = input::Key::Delete}})
+            .IsHandled();
+    };
+
+    // 레벨이 없으면 둘 다 아무 일도 없다.
+    scene.levels->RequestFrameSelection();
+    CHECK(!pressDelete());
+
+    REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
+    CHECK(!pressDelete());
+    const OutlinerEditTarget target = MakeOutlinerLevelTarget(env.allocator, *scene.levels);
+    auto placed = OutlinerActions::PlaceActor(target, scene.levels->Document()->Revision(),
+                                              ObjectTypeIdOf<Actor>(), "Actor",
+                                              Vec3d(ViewportPanelActorX, 0.0, 0.0), false);
+    REQUIRE(placed.IsSuccess());
+    scene.levels->RequestFrameSelection();
+    CHECK(panel.Viewport().Navigation().Camera().perspective.lookAt ==
+          Vec3d(ViewportPanelActorX, 0.0, 0.0));
+
+    // 선택하지 않은 것에도 맞춘다(잠긴 Inspector 탭의 두 번 누르기). 선택은 그대로다.
+    auto elsewhere = OutlinerActions::PlaceActor(target, scene.levels->Document()->Revision(),
+                                                 ObjectTypeIdOf<Actor>(), "Actor", Vec3d(), false);
+    REQUIRE(elsewhere.IsSuccess());
+    scene.levels->RequestFrameSelection();
+    CHECK(panel.Viewport().Navigation().Camera().perspective.lookAt == Vec3d());
+    const ObjectHandle asked[] = {placed.created};
+    scene.levels->RequestFrame(asked);
+    CHECK(panel.Viewport().Navigation().Camera().perspective.lookAt ==
+          Vec3d(ViewportPanelActorX, 0.0, 0.0));
+    CHECK(scene.levels->Document()->Selection().Elements()[0] == elsewhere.created);
+
+    // Tryout 중에는 지우지 않는다.
+    tryout.inProgress = true;
+    CHECK(!pressDelete());
+    tryout.inProgress = false;
+    CHECK(pressDelete());
+    World* world = scene.levels->GetWorld();
+    CHECK(world->GetOwningActor(elsewhere.created).IsNull() ||
+          world->IsPendingDestroy(elsewhere.created));
+    CHECK(!world->GetOwningActor(placed.created).IsNull());
+    CHECK(!pressDelete());
+
+    made.Value().Reset();
     REQUIRE(scene.levels->Close(true));
 }
 
@@ -477,7 +571,19 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     CHECK(commands->Execute(EditorViewportCycleCoordinateSystemCommand));
     CHECK(gizmo->Space() == EditorViewportGizmoSpace::Local);
     CHECK(commands->Execute(EditorViewportCycleCoordinateSystemCommand));
+    CHECK(gizmo->Space() == EditorViewportGizmoSpace::Parent);
+    CHECK(commands->Execute(EditorViewportCycleCoordinateSystemCommand));
     CHECK(gizmo->Space() == EditorViewportGizmoSpace::World);
+    // 고르기 명령은 라디오다(42.8절 9).
+    for (const EditorViewportGizmoSpaceCommand& command : EditorViewportGizmoSpaceCommands) {
+        CHECK(commands->Execute(command.id));
+        CHECK(gizmo->Space() == command.space);
+        for (const EditorViewportGizmoSpaceCommand& other : EditorViewportGizmoSpaceCommands) {
+            CHECK(commands->IsChecked(other.id) == (other.id == command.id));
+        }
+    }
+
+    CHECK(commands->Execute(EditorViewportWorldSpaceCommand));
     // 키 E는 패널 명령 목록으로 Rotate Mode다(UE 단축키).
     CHECK(panel
               .OnKeyEvent(ui::KeyEvent{.input = input::InputEvent::KeyDown(input::Key::E),
@@ -605,13 +711,32 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     CHECK(history.UndoCount() == undoStart);
 
     // 끌기 하나(걸음 셋)는 undo 하나다. 자식은 world X로만 움직인다(상대 값은 부모 틀로 바뀐다).
+    // 끄는 동안만 가이드가 보인다(42.8절 8).
+    const EditorViewportGizmoGuideView* guide = panel.GizmoGuide();
+    REQUIRE(guide != nullptr);
+    CHECK(!guide->Guide());
     REQUIRE(gizmo->OnLeftDown(pointer));
+    REQUIRE(guide->Guide());
+    CHECK(guide->LabelText() == "0.0 cm");
+    CHECK(guide->Guide()->lineCount == 0);
     for (uint32 step = 0; step < 3; ++step) {
         pointer.pixel.x += 15.0;
         gizmo->OnLeftDrag(pointer);
+        // 에디터처럼 걸음 사이에 편집 World가 새 자리를 반영한다(점선은 지금 자리까지다).
+        world->FlushDeferredEditEffects();
     }
 
+    REQUIRE(guide->Guide());
+    CHECK(guide->Guide()->lineCount == 1);
+    CHECK(guide->LabelText() != "0.0 cm");
+    // 값 글 상자까지 배치된다(그리기는 셸 self-check가 본다).
+    clock.Advance(ViewportPanelFrameSeconds);
+    app.BeginFrame();
+    REQUIRE(app.PrepareLayout(ui::Geometry::Root(ViewportPanelFrameSize, {}), 1));
+    CHECK(!guide->LabelText().IsEmpty());
     gizmo->OnLeftUp(pointer);
+    CHECK(!guide->Guide());
+    CHECK(guide->LabelText().IsEmpty());
     world->FlushDeferredEditEffects();
     CHECK(history.UndoCount() == undoStart + 1);
     CHECK(history.NextUndoTitle() == "Move Actors");
@@ -646,6 +771,31 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     CHECK(ViewportPanelRelative(*world, childRoot).translation == childStart.translation);
     REQUIRE(scene.levels->Commands().Undo(header).IsSuccess());
     world->FlushDeferredEditEffects();
+
+    // 컴포넌트를 고르면 그 컴포넌트만 옮긴다(47장 STD295) — Actor 루트는 그대로다.
+    const CommandResult part = scene.levels->StructureCommands().AddComponent(
+        header, child.created, ObjectTypeIdOf<SceneComponent>());
+    REQUIRE(part.IsSuccess());
+    world->FlushDeferredEditEffects();
+    const Vec3d partWorld = ViewportPanelWorldLocation(*world, part.created);
+    const Transform partStart = ViewportPanelRelative(*world, part.created);
+    const ObjectHandle withPart[] = {child.created, part.created};
+    REQUIRE(OutlinerActions::Select(target, withPart).IsSuccess());
+    const Optional<Vec2d> partHandle =
+        ViewportPanelGizmoPixel(*projection, partWorld, Vec3d::UnitX(),
+                                ViewportPanelTranslateHandleUnits, pointer.dpiScale);
+    REQUIRE(partHandle);
+    pointer.pixel = *partHandle;
+    REQUIRE(gizmo->OnLeftDown(pointer));
+    pointer.pixel.x += 30.0;
+    gizmo->OnLeftDrag(pointer);
+    gizmo->OnLeftUp(pointer);
+    world->FlushDeferredEditEffects();
+    CHECK(ViewportPanelWorldLocation(*world, part.created).x > partWorld.x);
+    CHECK(ViewportPanelRelative(*world, childRoot).translation == childStart.translation);
+    REQUIRE(scene.levels->Commands().Undo(header).IsSuccess());
+    world->FlushDeferredEditEffects();
+    CHECK(ViewportPanelRelative(*world, part.created).translation == partStart.translation);
 
     // 균일 크기: 화면 오른쪽 위로 나눗수만큼 끌면 상대 크기가 두 배다("Scale Actors" — UE
     // FromStart·Directional). 혼자 키운 pivot actor는 위치를 쓰지 않는다(상대 위치 그대로).
@@ -734,6 +884,65 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
         });
     REQUIRE(restored);
     REQUIRE(restored.Value());
+    world->FlushDeferredEditEffects();
+
+    // Parent 좌표계(42.8절 9): 자식이 따로 돌아 있어도 X 손잡이는 부모의 X 축이다. 그 축으로 끌면
+    // 상대 위치가 X만 바뀐다.
+    auto spun =
+        world->With<SceneComponent>(childRoot, [&childStart](SceneComponent& scene) noexcept {
+            Transform value = childStart;
+            value.rotation = Quatd::FromUnitAxisAngle(
+                Vec3d::UnitZ(), math::DegreesToRadians(ViewportPanelGizmoChildYaw));
+            return scene.SetRelativeTransform(value).IsOk();
+        });
+    REQUIRE(spun);
+    REQUIRE(spun.Value());
+    world->FlushDeferredEditEffects();
+    CHECK(commands->Execute(EditorViewportTranslateModeCommand));
+    CHECK(commands->Execute(EditorViewportParentSpaceCommand));
+    const Vec3d parentX = parentFrame.rotation.GetAxisX();
+    const Optional<Vec2d> parentAxis = ViewportPanelGizmoPixel(
+        *projection, childWorld, parentX, ViewportPanelTranslateHandleUnits, pointer.dpiScale);
+    REQUIRE(parentAxis);
+    pointer.pixel = *parentAxis;
+    gizmo->OnHover(Optional<EditorViewportPointer>(pointer));
+    REQUIRE(gizmo->Hovered() == EditorViewportGizmoPart::TranslateX);
+    REQUIRE(gizmo->OnLeftDown(pointer));
+    pointer.pixel += (*parentAxis - *originPixel);
+    gizmo->OnLeftDrag(pointer);
+    gizmo->OnLeftUp(pointer);
+    world->FlushDeferredEditEffects();
+    const Vec3d alongParent = ViewportPanelRelative(*world, childRoot).translation;
+    CHECK(alongParent.x > childStart.translation.x + ViewportPanelGizmoTolerance);
+    CHECK(math::Abs(alongParent.y - childStart.translation.y) <= ViewportPanelGizmoTolerance);
+    CHECK(math::Abs(alongParent.z - childStart.translation.z) <= ViewportPanelGizmoTolerance);
+    REQUIRE(scene.levels->Commands().Undo(header).IsSuccess());
+    world->FlushDeferredEditEffects();
+
+    // 크기 모드는 Local이지만 고른 좌표계는 남는다.
+    CHECK(commands->Execute(EditorViewportScaleModeCommand));
+    CHECK(gizmo->Space() == EditorViewportGizmoSpace::Parent);
+    CHECK(commands->Execute(EditorViewportTranslateModeCommand));
+
+    // 부모가 없는 actor는 Parent에서 자기 회전과 무관하게 World 축이다.
+    const ObjectHandle rootOnly[] = {parent.created};
+    REQUIRE(OutlinerActions::Select(target, rootOnly).IsSuccess());
+    const Optional<Vec2d> rootHandle =
+        ViewportPanelGizmoPixel(*projection, parentFrame.translation, Vec3d::UnitX(),
+                                ViewportPanelTranslateHandleUnits, pointer.dpiScale);
+    REQUIRE(rootHandle);
+    pointer.pixel = *rootHandle;
+    gizmo->OnHover(Optional<EditorViewportPointer>(pointer));
+    CHECK(gizmo->Hovered() == EditorViewportGizmoPart::TranslateX);
+    gizmo->OnHover(Optional<EditorViewportPointer>());
+    CHECK(commands->Execute(EditorViewportWorldSpaceCommand));
+    REQUIRE(OutlinerActions::Select(target, dragged).IsSuccess());
+    auto unspun =
+        world->With<SceneComponent>(childRoot, [&childStart](SceneComponent& scene) noexcept {
+            return scene.SetRelativeTransform(childStart).IsOk();
+        });
+    REQUIRE(unspun);
+    REQUIRE(unspun.Value());
     world->FlushDeferredEditEffects();
 
     // 절대 위치 자식: 상대 위치가 곧 world 위치다 — 부모 틀을 거치지 않고 X만 바뀐다.

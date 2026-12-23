@@ -3,10 +3,12 @@
 #include <AssetDatabase/ImportRecord.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <AssetRuntime/BulkData.h>
+#include <AssetRuntime/PackageWriter.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Guid.h>
 #include <Core/Result.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Meta/TypeSchema.h>
 #include <Object/ObjectRegistry.h>
@@ -47,7 +49,8 @@ struct AssetImporterInfo {
     // 주 출력 타입(추상 아닌 등록 에셋 클래스)이다. 설정 대입의 대상이다.
     TypeId outputType{};
     // 이 임포터가 기본이 되는 원본 확장자(점 없음, 1–MaxImporterExtensionBytes byte의
-    // `[a-z0-9]`)다. 비면 `--importer=`로만 고른다.
+    // `[a-z0-9]`)다. 비면 `--importer=`나 다른 임포터의 미리 보기 답
+    // (AssetImportInspection::importer)으로만 고른다.
     Span<const StringView> extensions{};
     // 원본 역할 목록(ImportRecord 역할 규칙, 유일)이다. 비면 원본 하나 DefaultImportSourceRole.
     // 고정 역할은 임포트마다 정확히 한 번씩이다.
@@ -71,6 +74,9 @@ struct AssetImporterInfo {
     // 옵션 struct(등록 ROCKS_STRUCT)다. 0이면 옵션 없음. 필드 이름은 outputType의 노출 속성
     // 이름·ImportReservedNames와 겹칠 수 없다(대소문자 무시 — 옵션과 설정을 첫 이름으로 나눈다).
     TypeId optionsType{};
+    // 서비스가 임포트를 판정할 때 Inspect를 부르는지다(Docs/Design/MeshEditor 10.12절 3). 고정
+    // 역할이 정확히 하나여야 한다(아니면 등록 InvalidArgument).
+    bool inspectsSource = false;
 };
 
 // 임포트 원본 하나다(문맥이 준다 — 수명은 Import 호출 동안). path는 표시용 OS 경로다.
@@ -78,6 +84,38 @@ struct AssetImportSource {
     StringView role{};
     StringView path{};
     Span<const uint8> bytes{};
+};
+
+// 주 원본이 가리키는 다른 원본 하나다(AssetImportInspection::AddSource).
+struct AssetImportFoundSource {
+    explicit AssetImportFoundSource(Allocator& allocator) noexcept
+        : role(allocator), path(allocator) {
+    }
+
+    AssetImportFoundSource(AssetImportFoundSource&&) noexcept = default;
+    AssetImportFoundSource& operator=(AssetImportFoundSource&&) noexcept = default;
+
+    // rolePrefixes로 시작하는 역할이다.
+    String role;
+    // 주 원본 폴더 기준 상대 경로 또는 절대 OS 경로다.
+    String path;
+    // 거짓이면 파일이 없어도 그 역할 없이 임포트한다(MissingSourceIgnored 경고).
+    bool required = true;
+};
+
+// 원본 미리 보기의 답이다(AssetImporter::Inspect — Docs/Design/MeshEditor 10.12절 3). 서비스가 비운
+// 채로 준다.
+struct ROCKS_ASSETDATABASE_API AssetImportInspection {
+    explicit AssetImportInspection(Allocator& allocator) noexcept : sources(allocator) {
+    }
+
+    // 함께 읽을 원본 하나를 더한다. 같은 역할을 두 번 더하면 InvalidArgument다. 오류: 할당 실패.
+    Result<void> AddSource(StringView role, StringView path, bool required) noexcept;
+
+    // 확장자로 고른 임포터 대신 이 원본을 맡을 임포터 이름이다(비면 그대로). 등록 동안 바뀌지 않는
+    // 문자열이어야 한다. 이름으로 고른 임포터와 재임포트는 이 값을 쓰지 않는다.
+    StringView importer{};
+    Array<AssetImportFoundSource> sources;
 };
 
 // 임포터가 받는 문맥이다(서비스가 구현한다 — AssetService::Import·Reimport). 소유 스레드에서
@@ -99,13 +137,30 @@ public:
     // (저장하지 않은 — 끝에 서비스가 저장한다), 재임포트는 기록의 같은 key 출력을 연 것이다. 같은
     // key를 두 번 부르면 InvalidArgument다. 오류(진단은 서비스가 실패에 쓴다): key 규칙
     // (ImportRecord outputKey — 1–MaxImportOutputKeyBytes byte의 `[A-Za-z0-9_]`, 주 출력은 빈 key)·
-    // 개수 MaxImportOutputs·type(추상 아닌 에셋 클래스, 주 출력은 Info().outputType) 위반
+    // 개수 MaxImporterOutputs·type(추상 아닌 에셋 클래스, 주 출력은 Info().outputType) 위반
     // InvalidArgument, 경로 규칙 InvalidPath / InvalidArgument, 점유(색인·디스크·저장하지 않은 새
     // 패키지·별칭) DuplicatePath / AlreadyExists, 패키지 만들기·열기의 오류, 할당 실패.
     virtual Result<ObjectHandle> Output(StringView key, TypeId type) noexcept = 0;
     // output(Output이 준 대표 에셋)의 패키지에 저장하지 않은 bulk를 더한다(BulkDataRef 필드에
     // 넣는다). 오류: Output이 주지 않은 객체 InvalidArgument, 할당 실패.
     virtual Result<BulkDataRef> AddBulk(ObjectHandle output, Array<uint8>&& raw) noexcept = 0;
+    // output이 이번 임포트 전부터 있던 에셋인지다(보존 규칙의 기준 — Docs/Design/MeshEditor 10장
+    // MXD19). 재임포트에서도 이번에 처음 생긴 출력은 거짓이라 새 임포트 기본값을 받는다. 기본
+    // 구현은 출력마다 구분하지 않는 문맥의 답(IsReimport)이다.
+    //
+    // 사용 예:
+    //   if (context.IsExistingOutput(output)) { /* 사용자가 바꾼 설정을 둔다 */ }
+    virtual bool IsExistingOutput(ObjectHandle output) const noexcept {
+        (void)output;
+        return IsReimport();
+    }
+    // output 패키지의 지금 bulk를 읽는 곳이다(남길 원본을 고쳐 다시 쓸 때 — 필드의 BulkDataRef로
+    // 읽는다). 수명은 Import 호출 동안이다. 오류: Output이 주지 않은 객체 InvalidArgument, 읽기를
+    // 지원하지 않는 문맥(기본 구현) Unsupported.
+    virtual Result<PackageBulkSource*> OutputBulk(ObjectHandle output) noexcept {
+        (void)output;
+        return Result<PackageBulkSource*>::Failure(ErrorCode::Unsupported);
+    }
     // 경고 하나를 남긴다(AssetDiagnosticIsWarning인 코드만 — 아니면 InvalidArgument). asset은 주
     // 출력, detail은 임포터가 정한다. 오류: 할당 실패.
     virtual Result<void> Warn(AssetDiagnosticCode code, uint64 detail = 0) noexcept = 0;
@@ -129,7 +184,8 @@ public:
     // 끝나면(성공·실패 모두) 닫힌다(이미 열려 있던 것은 그대로). 대상 타입은 임포터가 확인한다.
     // 오류: 이 임포트의 자기 출력(Output으로 받는다) InvalidArgument, 색인에 없음 NotFound(진단
     // MissingDependency, related = id), 같은 id 둘 AlreadyExists(진단 DuplicateAssetId), 열기 오류,
-    // 할당 실패.
+    // 할당 실패. 열린 채 재임포트(AssetService::ReimportOpen)는 열린 패키지를 색인보다 먼저
+    // 보고(아직 저장하지 않은 것도 준다), 연 패키지를 닫지 않는다.
     virtual Result<ObjectHandle> OpenAsset(AssetId asset) noexcept = 0;
     // 이번 실행의 출력·묶음 구성원이 아닌 기존 에셋을 고칠 대상으로 열어 대표 객체를 준다
     // (Docs/Design/AssetSystem 7.1절 20 A2f4 — 스킨 메시 임포트가 스켈레톤에 본을 더할 때, UE
@@ -138,6 +194,11 @@ public:
     // (필요하면 같은 id로 OpenAsset — 같은 객체). 같은 id를 다시 부르면 같은 객체다. 고친 에셋의
     // ImportRecord는 바뀌지 않는다. 임포트가 실패하면 고친 값은 저장되지 않는다(이번 실행이 연
     // 패키지는 버리고, 전부터 열려 있던 패키지는 dirty로 남는다).
+    //
+    // 열린 채 재임포트(AssetService::ReimportOpen)에서는 저장하지 않고 열린 채 dirty로 둔다. 아직
+    // 저장하지 않은 새 패키지와 저장하지 않은 편집이 있는 패키지도 준다(Busy가 없다). 대신 지금
+    // 저장할 수 없는 패키지(EditorPackageSet::CheckWritable)와 옛 값을 기록하지 못한 패키지를
+    // 거부한다. 이 거부를 무시해도 재임포트는 실패한다.
     //
     // 사용 예(스켈레톤에 모자란 본 더하기):
     //   auto skeleton = context.EditAsset(skeletonId);
@@ -173,6 +234,22 @@ public:
 
     virtual const AssetImporterInfo& Info() const noexcept = 0;
     virtual Result<void> Import(AssetImportContext& context) noexcept = 0;
+    // 임포트 전에 주 원본(고정 역할)을 보고 맡을 임포터와 함께 읽을 원본을 답한다(Info()의
+    // inspectsSource가 참일 때만 불린다). 기본 구현은 아무것도 답하지 않는다. 지원하지 않는 형식은
+    // Unsupported, 읽지 못하는 원본은 CorruptData다.
+    //
+    // 사용 예(메시 파일이 텍스처를 가리킨다):
+    //   Result<void> Inspect(const AssetImportSource& source,
+    //                        AssetImportInspection& out) noexcept override {
+    //       if (HasSkin(source.bytes)) { out.importer = "my_skeletal_mesh"; }
+    //       return out.AddSource("image:0", "Textures/Wood.png", false);
+    //   }
+    virtual Result<void> Inspect(const AssetImportSource& source,
+                                 AssetImportInspection& out) noexcept {
+        (void)source;
+        (void)out;
+        return Result<void>::Success();
+    }
 };
 
 class AssetImporterTable;

@@ -27,6 +27,8 @@ public sealed class LocalizationTools : EngineModuleRules
     // AssetRuntime: text-fix-ids derives the new asset text ids with DeriveDuplicatedTextId, the same derivation as an editor
     // duplicate (Docs/Design/Localization section 7.3 "LZ5c3e2a implementation rules"). AssetDatabase: text-check --assets pairs
     // localized asset variants with their originals by logical path keys (LocalizedAssetPath.h — section 6.5 "LZ5d1
+    // implementation rules"). SparksCompiler: the syntax-only Loc collection of the project's Sparks packages (section 7.3 "LZ6
     // implementation rules").
-    protected override string[] PrivateDependencies => ["Projects", "ReflectionText", "ObjectSerialization", "AssetRuntime", "AssetDatabase"];
+    protected override string[] PrivateDependencies =>
+        ["Projects", "ReflectionText", "ObjectSerialization", "AssetRuntime", "AssetDatabase", "SparksCompiler"];
 }

@@ -75,6 +75,7 @@ WorldSubsystemType RenderSceneSubsystem::Type() noexcept {
     WorldSubsystemType type;
     type.key = SubsystemKeyOf<RenderSceneSubsystem>();
     type.name = "RenderScene";
+    type.shouldCreate = &WorldSubsystemWithPreview;
     type.create = [](Allocator& allocator) noexcept -> Result<UniquePtr<WorldSubsystem>> {
         auto created = UniquePtr<RenderSceneSubsystem>::TryMake(allocator, allocator);
         if (!created) {
@@ -190,6 +191,7 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
             for (usize index = 0; index < visible; ++index) {
                 (void)world_->With<Component>(components[index], [](Component& component) noexcept {
                     (void)component.MarkSystemStateDirty(SystemStateKind::Render);
+                    (void)component.MarkSystemStateDirty(SystemStateKind::EditorSprite);
                 });
             }
         });

@@ -276,6 +276,7 @@ TEST(PlumeCompiler_DefaultPinOverrideSkipsGraph) {
     REQUIRE(compiled.succeeded);
     CHECK(compiled.messages.IsEmpty());
     CHECK(PinUniform(compiled, PinLinkedName) == nullptr);
+    CHECK(FindParameter(compiled, PinLinkedName) == nullptr);
     CHECK(PinRun(compiled, "Particles.Age") == PinWritten);
 }
 
@@ -520,6 +521,7 @@ TEST(PlumeCompiler_DefaultPinLinkIgnored) {
     CHECK(OnlyWarning(compiled, PlumeCompileMessageCode::DefaultPinLinkIgnored, "User.Thing"));
     CHECK(PinUniform(compiled, "User.Thing") != nullptr);
     CHECK(PinUniform(compiled, PinLinkedName) == nullptr);
+    CHECK(FindParameter(compiled, PinLinkedName) == nullptr);
 }
 
 TEST(PlumeCompiler_DefaultPinAttributes) {
@@ -537,6 +539,7 @@ TEST(PlumeCompiler_DefaultPinAttributes) {
         REQUIRE(compiled.succeeded);
         CHECK(compiled.messages.IsEmpty());
         CHECK(PinUniform(compiled, PinLinkedName) == nullptr);
+        CHECK(FindParameter(compiled, PinLinkedName) == nullptr);
         CHECK(PinRun(compiled, "Particles.Age") == PinAgeIn);
     }
 
@@ -783,7 +786,9 @@ TEST(PlumeCompiler_DefaultPinUnusedQuiet) {
     REQUIRE(compiled.succeeded);
     CHECK(compiled.messages.IsEmpty());
     CHECK(PinUniform(compiled, "User.I") == nullptr);
+    CHECK(FindParameter(compiled, "User.I") == nullptr);
     CHECK(PinUniform(compiled, "User.B") == nullptr);
+    CHECK(FindParameter(compiled, "User.B") == nullptr);
 }
 
 TEST(PlumeCompiler_DefaultPinMapSourceChecks) {
@@ -854,6 +859,7 @@ TEST(PlumeCompiler_DefaultPinInstanceNames) {
             CHECK(OnlyWarning(compiled, PlumeCompileMessageCode::DefaultPinLinkIgnored, name));
             CHECK(PinUniform(compiled, name) != nullptr);
             CHECK(PinUniform(compiled, PinLinkedName) == nullptr);
+            CHECK(FindParameter(compiled, PinLinkedName) == nullptr);
         }
     }
 }

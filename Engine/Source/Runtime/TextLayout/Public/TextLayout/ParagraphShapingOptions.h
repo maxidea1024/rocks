@@ -1,6 +1,7 @@
 #pragma once
 
 #include <TextLayout/CompositeFont.h>
+#include <TextLayout/LineBreaks.h>
 #include <TextLayout/TextShaping.h>
 
 namespace rocks::text {
@@ -15,6 +16,8 @@ struct ParagraphShapingOptions {
     FontFallback fallback = FontFallback::All;
     StringView defaultTypeface = {};
     float defaultSize = 0;
+    // 한글 줄바꿈 방식이다(기본은 UE처럼 단어 단위).
+    HangulWrapping hangulWrapping = HangulWrapping::Word;
 };
 
 } // namespace rocks::text

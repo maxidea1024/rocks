@@ -211,6 +211,7 @@ TEST(Plume_AssetClassesAndUeDefaults) {
     CHECK(!systemValue->determinism && systemValue->randomSeed == 0);
     CHECK(!systemValue->fixedTick.HasValue());
     CHECK(systemValue->supportLargeWorld);
+    CHECK(systemValue->initialOwnerVelocityFromActor);
     CHECK(!systemValue->lwcTileUpdateMode.HasValue());
     CHECK(!systemValue->renderOverrides.castShadow.HasValue() &&
           !systemValue->renderOverrides.receivesDecals.HasValue() &&
@@ -412,6 +413,7 @@ TEST(Plume_SystemPackageRoundTrip) {
     value->randomSeed = 77;
     value->fixedTick = 0.01667f;
     value->supportLargeWorld = false;
+    value->initialOwnerVelocityFromActor = false;
     value->lwcTileUpdateMode = PlumeLwcTileUpdateMode::RebaseOrResetSimulation;
     value->renderOverrides.castShadow = true;
     value->renderOverrides.customDepthStencilWriteMask = PlumeStencilWriteMask::Bit16;
@@ -477,6 +479,7 @@ TEST(Plume_SystemPackageRoundTrip) {
     REQUIRE(copy->fixedTick.HasValue());
     CHECK(copy->fixedTick.Value() == 0.01667f);
     CHECK(!copy->supportLargeWorld);
+    CHECK(!copy->initialOwnerVelocityFromActor);
     REQUIRE(copy->lwcTileUpdateMode.HasValue());
     CHECK(copy->lwcTileUpdateMode.Value() == PlumeLwcTileUpdateMode::RebaseOrResetSimulation);
     CHECK(copy->renderOverrides.castShadow.HasValue() && copy->renderOverrides.castShadow.Value());

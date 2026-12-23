@@ -30,7 +30,10 @@ bool SameSectionInfo(const MeshSectionInfo& left, const MeshSectionInfo& right) 
            left.enableCollision == right.enableCollision && left.castShadow == right.castShadow &&
            left.visibleInRayTracing == right.visibleInRayTracing &&
            left.affectDistanceFieldLighting == right.affectDistanceFieldLighting &&
-           left.forceOpaque == right.forceOpaque && left.disabled == right.disabled;
+           left.forceOpaque == right.forceOpaque && left.disabled == right.disabled &&
+           left.generateUpToLodIndex == right.generateUpToLodIndex &&
+           left.recomputeTangent == right.recomputeTangent &&
+           left.recomputeTangentsVertexMaskChannel == right.recomputeTangentsVertexMaskChannel;
 }
 
 // (lod, section) 정렬 자리다(첫 뒤 항목, 없으면 끝).
@@ -94,6 +97,7 @@ MeshSectionChoice ChooseSectionInfo(Span<const MeshSectionInfoEntry> table, uint
         choice.info = entry->info;
         if (fallback) {
             choice.info.disabled = false;
+            choice.info.generateUpToLodIndex = -1;
         }
     }
 

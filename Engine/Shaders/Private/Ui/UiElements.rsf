@@ -4,7 +4,10 @@
 //
 // 엔트리: UiSolidVertex·UiSolidPixel(단색), UiImageVertex·UiImagePixel(텍스처 × 색),
 // UiMaskPixel(R 채널을 덮임률로 — 글리프 mask), UiRetainedPixel(premultiplied 보관 표면 × 색조),
-// UiAlphaMaskPixel(A 채널을 덮임률로 — 모양 그림자 마스크, Docs/Design/UiToolkit 45.6절 6항).
+// UiAlphaMaskPixel(A 채널을 덮임률로 — 모양 그림자 마스크, Docs/Design/UiToolkit 45.6절 6항). 픽셀
+// 엔트리는 대상 공간 순열(UiOutput.rsh)을 갖는다.
+
+#include "/Engine/Private/Ui/UiOutput.rsh"
 
 struct UiDrawConstants {
     float4 screen;
@@ -31,7 +34,7 @@ UiSolidOutput UiSolidVertex(UiSolidInput input) {
 }
 
 float4 UiSolidPixel(UiSolidOutput input) : SV_Target0 {
-    return input.color;
+    return UiOutputColor(input.color);
 }
 
 struct UiImageInput {
@@ -58,22 +61,24 @@ UiImageOutput UiImageVertex(UiImageInput input) {
 }
 
 float4 UiImagePixel(UiImageOutput input) : SV_Target0 {
-    return UiTexture.Sample(UiTextureSampler, input.uv) * input.color;
+    return UiOutputColor(UiSourceColor(UiTexture.Sample(UiTextureSampler, input.uv)) * input.color);
 }
 
 float4 UiMaskPixel(UiImageOutput input) : SV_Target0 {
-    return float4(input.color.rgb, input.color.a * UiTexture.Sample(UiTextureSampler, input.uv).r);
+    return UiOutputColor(
+        float4(input.color.rgb, input.color.a * UiTexture.Sample(UiTextureSampler, input.uv).r));
 }
 
 // premultiplied 마스크 표면의 A만 덮임률로 읽는다. 색은 정점 색(그림자 색)이고 출력은 straight
 // 알파다.
 float4 UiAlphaMaskPixel(UiImageOutput input) : SV_Target0 {
-    return float4(input.color.rgb, input.color.a * UiTexture.Sample(UiTextureSampler, input.uv).a);
+    return UiOutputColor(
+        float4(input.color.rgb, input.color.a * UiTexture.Sample(UiTextureSampler, input.uv).a));
 }
 
 // 투명 바탕에 합성한 텍스처는 RGB에 알파가 곱해져 있으므로, 위젯 불투명도도 RGB와 A에 함께
-// 적용한다.
+// 적용한다. 표면 값은 대상 공간의 값이라 색조도 그 값에 곱한다(UE NoGamma).
 float4 UiRetainedPixel(UiImageOutput input) : SV_Target0 {
-    const float4 sampleColor = UiTexture.Sample(UiTextureSampler, input.uv);
+    const float4 sampleColor = UiRetainedColor(UiTexture.Sample(UiTextureSampler, input.uv));
     return float4(sampleColor.rgb * input.color.rgb * input.color.a, sampleColor.a * input.color.a);
 }

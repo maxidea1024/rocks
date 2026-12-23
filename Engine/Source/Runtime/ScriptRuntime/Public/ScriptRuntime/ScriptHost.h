@@ -109,6 +109,7 @@ inline constexpr uint64 ScriptHostValueIndexMask = (uint64(1) << ScriptHostValue
 // 번호(20장), CVar는 `cvar::Index` 값(21장 d-D2 — Sparks `CVarRef<T>`)이다. Asset은 로드한 에셋
 // 값(에셋 테이블 칸 — 25장 29.5절 a1-D3), LoadRequest는 로드 요청 handle(유지 자원)이다.
 // InputContextHold는 `Input.StartContext`가 얻은 입력 context(유지 자원 — 20장 24.13절 c4b-D2)다.
+// SaveRequest는 `Saves` 함수가 돌려주는 저장 요청 handle(유지 자원 — SaveGame 8절)이다.
 // AudioLoop은 `World.Audio.StartLoop`이 얻은 loop 재생(유지 자원 `LoopHandle` — 26장 30.1절
 // f-D5)다.
 enum class ScriptHostValueKind : uint8 {
@@ -119,6 +120,7 @@ enum class ScriptHostValueKind : uint8 {
     LoadRequest,
     InputContextHold,
     AudioLoop,
+    SaveRequest,
     Count
 };
 
@@ -161,6 +163,8 @@ using ScriptHostValueQuery = bool (*)(void* context, uint64 index) noexcept;
 // - release: 유지 자원 host 값의 해제다(VmHost::ReleaseHeld 계약 — 사용자 코드·할당·실패 없음,
 //   이미 놓은 번호도 받는다).
 // - watchLoad: 로드 요청 host 값의 조회다(VmHost::WatchLoad 계약 — 조회만, take면 결과를 꺼낸다).
+// - progress: 로드 요청 host 값의 진행률(0–1)이다(`LoadRequest.Progress`). 없는 번호면 거짓이다.
+//   요청 종류(watchLoad가 있는 종류)는 함께 채운다.
 // - claimsType: 대상 타입 type의 값을 이 종류가 맡는지다(Asset 종류는 `rocks::Asset` 파생 — 그
 //   타입의 Sparks 필드 등록이 이것을 본다, a1-D8). 부작용 없는 조회다.
 //
@@ -176,6 +180,7 @@ struct ScriptHostValueOps {
     void (*release)(void* context, uint64 index) noexcept = nullptr;
     sparks::VmHost::LoadState (*watchLoad)(void* context, uint64 index, bool take,
                                            sparks::VmLoadOutcome& out) noexcept = nullptr;
+    bool (*progress)(void* context, uint64 index, double& out) noexcept = nullptr;
     bool (*claimsType)(void* context, TypeId type) noexcept = nullptr;
 };
 
@@ -1448,6 +1453,13 @@ private:
                                ScriptLiteralMake& make) noexcept;
     static bool BuiltinLanguageFunction(StringView name, ScriptLanguageBind& bind,
                                         ScriptLanguageCall& call) noexcept;
+
+    // `LoadRequest.Progress`다: 요청의 종류가 진행률을 답한다(ScriptHostValueOps::progress).
+    static Result<uint64> BindRequestProgress(void* context, StringView name, StringView descriptor,
+                                              TypeId typeArgument,
+                                              StringBuilderBase& reason) noexcept;
+    static sparks::VmFaultKind CallRequestProgress(void* context, uint64 value,
+                                                   sparks::VmHostCall& call) noexcept;
 
     // ---- 내장 Text 공급자(23.2절 b-D7·b-D8 — ScriptHostTexts.cpp) ----
     static Result<ScriptLiteralValue> BindLocLiteral(void* context,

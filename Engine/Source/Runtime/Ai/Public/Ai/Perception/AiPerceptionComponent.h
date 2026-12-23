@@ -33,7 +33,7 @@ class AiPerceptionSystem;
 //   (void)perception.HostileActors(enemies);
 //
 // 스레드: World의 게임 스레드 전용이다. 관찰자는 이 component의 Borrow 안에서 불린다.
-ROCKS_CLASS(WorldOnly)
+ROCKS_CLASS(WorldOnly, DisplayName = "AI Perception", Category = "AI")
 class ROCKS_AI_API AiPerceptionComponent : public Component {
     ROCKS_GENERATED_BODY()
 

@@ -9,6 +9,7 @@
 #include <ScriptAudio/ScriptAudioBridge.h>
 #include <ScriptInput/ScriptInputBridge.h>
 #include <ScriptPrefab/ScriptPrefabBridge.h>
+#include <ScriptSave/ScriptSaveBridge.h>
 #include "ScriptGameLog.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::ScriptProgramHost)
@@ -65,15 +66,18 @@ Result<void> ScriptProgramHost::InstallBridges(const ScriptProgramBridges& bridg
             : UniquePtr<ScriptInputBridge>::TryMake(allocator_, bridges.actions, assets_.Get());
     auto audio = UniquePtr<ScriptAudioBridge>::TryMake(allocator_, *assets_);
     auto prefab = UniquePtr<ScriptPrefabBridge>::TryMake(allocator_, *assets_);
-    if (!input || !audio || !prefab) {
+    auto saves = UniquePtr<ScriptSaveBridge>::TryMake(allocator_, bridges.saves);
+    if (!input || !audio || !prefab || !saves) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     input_ = Move(input.Value());
     audio_ = Move(audio.Value());
     prefab_ = Move(prefab.Value());
+    saves_ = Move(saves.Value());
     const ScriptSessionExtension extensions[] = {assets_->Extension(), input_->Extension(),
-                                                 audio_->Extension(), prefab_->Extension()};
+                                                 audio_->Extension(), prefab_->Extension(),
+                                                 saves_->Extension()};
     for (const ScriptSessionExtension& extension : extensions) {
         if (auto added = session_.AddExtension(extension); !added) {
             return added;
@@ -214,6 +218,19 @@ Result<void> ScriptProgramHost::ReloadProgram() noexcept {
                      "Sparks program reload was not requested: {Path} has no modules; start the "
                      "script session again to unload every Sparks module",
                      programFile_.View());
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 뺀 코드가 다른 목록은 다른 타깃의 출력이다(SparksLanguage 14.7절).
+    if (loaded.Value()->Strip() != current_->Strip()) {
+        auto text = [](sparks::CodeStrip strip) noexcept {
+            return strip == sparks::CodeStrip::None ? StringView("no")
+                                                    : sparks::CodeStripName(strip);
+        };
+        Log::Warning(LogScriptGame,
+                     "Sparks program reload was not requested: {Path} was built with {Next} code "
+                     "left out, but the current program has {Current} code left out",
+                     programFile_.View(), text(loaded.Value()->Strip()), text(current_->Strip()));
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 

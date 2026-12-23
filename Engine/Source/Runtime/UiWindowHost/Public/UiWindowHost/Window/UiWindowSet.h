@@ -215,8 +215,9 @@ public:
     // 안에서 부르면 다음 Step에서 뺀다(OS 콜백 도중 창을 부수지 않는다 — 33.13절).
     void Remove(UiWindow& window) noexcept;
 
-    // 한 바퀴를 돈다(기다리지 않는다). 다시 그린 창이 있으면 참이다. 오류: 주 창이 없으면 NotReady,
-    // 창 갱신·제출 오류는 그 오류(입력 라우팅 오류는 로그만 남긴다 — UI 버그를 찾게).
+    // 한 바퀴를 돈다(기다리지 않는다). 다시 그린 창이 있거나 listener가 창 닫기를 막았으면 참이다
+    // (물음 창을 열었을 수 있어 Run이 바로 다시 돈다). 오류: 주 창이 없으면 NotReady, 창 갱신·제출
+    // 오류는 그 오류(입력 라우팅 오류는 로그만 남긴다 — UI 버그를 찾게).
     Result<bool> Step() noexcept;
 
     // 주 창이 닫힐 때까지 Step을 돈다. 끝나면 남은 창마다 OnWindowClosing(창, false)을 부른다.
@@ -275,6 +276,20 @@ public:
     //       [&levels]() noexcept { return levels.RequestExit(); }));
     void SetCloseGuard(Delegate<bool()>&& guard) noexcept;
 
+    // 사람 없는 실행(self-test·캡처)에서 창을 화면에 띄우지 않는다(33.23절). 켜면 모달 창을 숨긴 채
+    // 만들고, 모달을 보이거나 owner를 앞으로 가져오는 일을 하지 않는다(숨긴 주 창이 모달을 닫을 때
+    // 드러나지 않게). 답할 사람이 없는 시스템 모달(PostSystemModal)은 거절한다. 배치·그리기·캡처·
+    // 입력 막기는 그대로다. 창을 직접 만드는 쪽도 숨긴 채 만든다(독 창은 AreWindowsHidden을 보고,
+    // 셸 에셋 창·Projects 창은 같은 값을 인자로 받는다). 이미 보이는 창은 숨기지 않는다 — 창을
+    // 더하기 전에 부른다.
+    //
+    // 사용 예:
+    //   windows.SetWindowsHidden(args.selfTest || args.snapshot);
+    void SetWindowsHidden(bool hidden) noexcept;
+    bool AreWindowsHidden() const noexcept {
+        return windowsHidden_;
+    }
+
     // 모달 창 등이 쓰는 OS 창 공장이다(Docs/Design/UiToolkit 41.3절 — 비우면
     // platform::Window::Create, 시험은 가짜 창). 잡은 대상은 집합보다 오래 산다.
     using WindowFactory =
@@ -327,7 +342,7 @@ public:
     // 안에서 맡긴 task는 다음 Step에 돈다. owner가 그 사이 빠지면 주 창을 owner로 쓴다(Info). 주
     // 창이 닫혔거나 닫기 요청을 받은 Step이면 남은 task와 then을 버린다(Info). task·then 안에서
     // Step·Run을 부르지 않는다. 오류: 빈 task InvalidArgument, owner가 이 집합의 창이 아님
-    // NotFound, 할당 실패 OutOfMemory.
+    // NotFound, 창을 숨기는 집합(SetWindowsHidden) Unsupported, 할당 실패 OutOfMemory.
     //
     // 사용 예:
     //   (void)windows.PostSystemModal(*primary, SystemModalTask::CreateLambda(
@@ -386,6 +401,16 @@ public:
     //       Delegate<text::FontRasterPolicy()>::CreateStatic(&ReadUiFontRasterPolicy));
     void SetFontRasterPolicySource(Delegate<text::FontRasterPolicy()>&& source) noexcept;
 
+    // 한글 줄바꿈 방식(ui.text.hangul_wrapping — 20장)을 읽는 공급자다. 창마다 그리기 앞에서 불러
+    // FontText::SetHangulWrapping에 넘기고, 바뀌었으면 모든 창의 글자가 다시 줄을 나눈다. 비면
+    // (기본) 방식을 바꾸지 않는다(FontText 기본 — 단어 단위). 부르는 스레드·수명 조건은
+    // SetFontRasterPolicySource와 같다.
+    //
+    // 사용 예:
+    //   windows.SetHangulWrappingSource(
+    //       Delegate<text::HangulWrapping()>::CreateStatic(&ReadUiHangulWrapping));
+    void SetHangulWrappingSource(Delegate<text::HangulWrapping()>&& source) noexcept;
+
     // 그리기 목록 기록이 넣은 SVG 자리와 글리프를 GPU에 올린다(DrawWindows 전 — 17.2절). 창 밖에서
     // 따로 그리는 쪽(떠 있는 탭 미리보기)도 부른다.
     Result<void> UploadPaintResources() noexcept;
@@ -426,6 +451,9 @@ private:
     // 글꼴 래스터 정책을 정책 공급자 값으로 맞추고, 바뀌었으면 모든 창의 셰이핑을 무효로 한다
     // (49.2절 UO1b1). 글꼴이나 공급자가 없으면 아무것도 하지 않는다.
     void SyncFontRasterPolicy() noexcept;
+    // 한글 줄바꿈 방식을 공급자 값으로 맞추고, 바뀌었으면 모든 창의 셰이핑을 무효로 한다. 글꼴이나
+    // 공급자가 없으면 아무것도 하지 않는다.
+    void SyncHangulWrapping() noexcept;
     // 거리장 글리프 생성을 진행하고 반영한 글리프가 있으면 이번 Step의 모든 창을 다시 그리게 한다
     // (49.2절 UO1b4). 실패는 오류 종류가 바뀔 때 Error로 남긴다(글리프는 자리표시로 남는다).
     void PumpFontDistanceFields() noexcept;
@@ -468,6 +496,8 @@ private:
     // 막힌 창의 입력을 거른다(사용자 입력은 버리고, 누름이면 맨 위 모달을 앞으로 가져와 반짝인다).
     Span<const input::InputEvent> FilterBlockedInput(Span<const input::InputEvent> events) noexcept;
     void BringModalToFront() noexcept;
+    // 창을 보이고 앞으로 가져온다. 창을 숨기는 집합(SetWindowsHidden)이면 아무것도 하지 않는다.
+    void RevealWindow(UiWindow& window) noexcept;
     // 맨 위의 닫히지 않는 모달 항목이다(없으면 nullptr).
     const ModalEntry* TopModal() const noexcept;
     // 모달 동안 막히는 창의 입력을 정리하고(capture·키보드 초점·팝업 — 초점은 기억한다), 풀린 창의
@@ -516,6 +546,8 @@ private:
     Delegate<bool()> backgroundUpdate_;
     // 글꼴 래스터 정책 공급자다(SetFontRasterPolicySource — 비면 FontText 정책을 바꾸지 않는다).
     Delegate<text::FontRasterPolicy()> fontRasterPolicy_;
+    // 한글 줄바꿈 방식 공급자다(SetHangulWrappingSource — 비면 FontText 값을 바꾸지 않는다).
+    Delegate<text::HangulWrapping()> hangulWrapping_;
     // Step 맨 앞 프레임 갱신이다(SetFrameUpdate — 바로 그리기에서는 부르지 않는다).
     Delegate<void()> frameUpdate_;
     // 제출 바로 앞 갱신이다(SetPreDrawUpdate — 모달 프레임·창 캡처에서는 부르지 않는다).
@@ -524,6 +556,8 @@ private:
     Delegate<void()> modalFrameUpdate_;
     // 주 창 닫기 guard다(SetCloseGuard — 비면 묻지 않는다).
     Delegate<bool()> closeGuard_;
+    // 창을 화면에 띄우지 않는다(SetWindowsHidden).
+    bool windowsHidden_ = false;
     bool osFileDragEnabled_ = false;
     // 앞 Step의 백그라운드 갱신에 남은 작업이 있었다(Run의 대기 상한).
     bool backgroundPending_ = false;

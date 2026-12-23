@@ -15,6 +15,7 @@ class Element;
 class MessageDialog;
 class TextShaper;
 class VerticalStack;
+enum class CheckState : uint8;
 } // namespace rocks::ui
 
 namespace rocks::editor {
@@ -34,6 +35,9 @@ struct SaveContentRow {
     // 에셋 이름과 경로다(색인 경로가 먼저, 색인에 없으면 집합의 첫 저장 경로).
     String name;
     String path;
+    // 이 행보다 먼저 저장해야 하는 dirty 패키지다(EditorPackageSet::PendingSaves — 저장하면 함께
+    // 저장된다, Docs/Design/MeshEditor 10.11절 5).
+    Array<AssetId> first;
 };
 
 // 저장이 처음 실패한 패키지와 그 원인이다(SaveSelected).
@@ -80,7 +84,8 @@ public:
     Result<void> CollectRows(Array<SaveContentRow>& out) const noexcept;
 
     // ids 패키지를 차례로 저장하고 첫 실패에서 멈춘다(그 패키지와 원인을 failure에 쓴다 — 앞에서
-    // 저장한 것은 저장된 채다). 오류는 그 실패의 오류다.
+    // 저장한 것은 저장된 채다). 앞의 것이 함께 저장한 패키지는 다시 저장하지 않는다. ids에 없는데
+    // 함께 저장된 패키지는 ShellAssetEditing::ReportAlsoSaved로 알린다. 오류는 그 실패의 오류다.
     Result<void> SaveSelected(Span<const AssetId> ids, SaveContentFailure* failure) noexcept;
 
     // dirty 패키지를 묻는다. 없으면 바로 next를 부른다. Save Selected는 고른 행을 저장하고(실패는
@@ -106,6 +111,9 @@ public:
 private:
     Result<SharedPtr<ui::Element>> BuildContent() noexcept;
     Result<void> AddRow(ui::VerticalStack& column, const SaveContentRow& row) noexcept;
+    // index번 행을 켜거나 껐다: 켜면 먼저 저장해야 하는 행도 켜고, 끄면 그 행이 먼저 저장돼야 하는
+    // 행도 끈다(사용자가 끈 것을 조용히 저장하지 않는다).
+    void HandleRowToggled(usize index, ui::CheckState state) noexcept;
     void HandleClosed(int32 result) noexcept;
     void SaveChosen(Continuation&& next) noexcept;
 

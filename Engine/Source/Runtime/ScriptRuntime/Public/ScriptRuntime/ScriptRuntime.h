@@ -95,8 +95,10 @@ struct ScriptReloadReport {
 // runtime 수명의 통지를 받는 시스템 bridge다(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.5절
 // a1-D6 — 에셋 bridge의 표시 회수 등). frameEnd는 World 프레임 끝 단계(스크립트 단계 밖 —
 // ScriptRuntime::NotifyFrameEnd)에서, closed는 CloseSession이 VM session을 닫은 뒤(또는 닫지 않고
-// runtime이 소멸할 때) 한 번 불린다. 둘 다 null일 수 있다(둘 다 null은 안 된다). VM 실행을 열지
-// 않아야 한다. context는 runtime보다 오래 산다.
+// runtime이 소멸할 때) 한 번 불린다. worldEnding은 묶인 World가 끝날 때 불린다: 게임 진행과 정리
+// hook이 끝났고 Registry는 아직 열려 있다. bridge가 쥔 엔진 객체의 루트를 여기서 놓는다(남으면
+// Registry를 닫을 수 없다). 함수는 null일 수 있다(모두 null은 안 된다). VM 실행을 열지 않아야
+// 한다. context는 runtime보다 오래 산다.
 //
 // 사용 예:
 //   const ScriptRuntimeListener listener{&bridge, &OnFrameEnd, &OnClosed};
@@ -105,6 +107,7 @@ struct ScriptRuntimeListener {
     void* context = nullptr;
     void (*frameEnd)(void* context, ScriptRuntime& runtime) noexcept = nullptr;
     void (*closed)(void* context, ScriptRuntime& runtime) noexcept = nullptr;
+    void (*worldEnding)(void* context, ScriptRuntime& runtime) noexcept = nullptr;
 };
 
 // Sparks 실행의 한 묶음이다(Docs/Design/ScriptRuntime/README.ko.md SR-D2·4절 EI2b·10절 EI2d2): host
@@ -243,13 +246,33 @@ public:
                                        void* context, ScriptHostValueOps ops = {}) noexcept;
 
     // 수명 통지 bridge를 더한다(25장 29.5절 a1-D6). 모듈을 더하기 전에 부른다. 실패: 모듈을 이미
-    // 더했으면 WrongContext(원인 로그), 두 함수가 모두 null이면 InvalidArgument, 할당 실패
+    // 더했으면 WrongContext(원인 로그), 함수가 모두 null이면 InvalidArgument, 할당 실패
     // OutOfMemory.
     Result<void> AddListener(const ScriptRuntimeListener& listener) noexcept;
 
     // 프레임 끝을 알린다(ScriptWorldSubsystem의 프레임 끝 단계가 부른다 — 스크립트 단계 밖). 닫힌
     // runtime이나 수명 진입 안(호출자 버그 — Error 로그)이면 아무것도 하지 않는다.
     void NotifyFrameEnd() noexcept;
+
+    // 묶인 World가 끝난다고 알린다(ScriptWorldSubsystem이 World를 놓을 때 부른다 — Actor와
+    // service의 정리 hook 뒤, Registry 종료 전). 닫힌 runtime이면 아무것도 하지 않는다.
+    void NotifyWorldEnding() noexcept;
+
+    // object의 Sparks 수 필드 중 `@edit(Min, Max)` 밖의 값을 가까운 경계로 고친다(저장을 읽은 뒤 —
+    // Docs/Design/SaveGame.ko.md SV-D20). 클래스와 Sparks 기반이 직접 선언한 필드만 본다. 고쳤으면
+    // Warning 로그 한 줄을 남긴다. Changed는 내지 않는다. Sparks 객체가 아니면 할 일이 없다. 실패:
+    // 이 runtime의 Registry 객체가 아니면 WrongContext.
+    Result<void> ClampEditRanges(ObjectHandle object) noexcept;
+
+    // C++이 부른 object의 Sparks 재정의 가운데 끝까지 돌지 못해 C++ 구현이 대신 돈 횟수다. C++
+    // 구현이 대신 돌면 안 되는 호출(저장 데이터의 변환 — SaveGame SV-D21)은 앞뒤의 값을 견주어
+    // 실패를 안다. Sparks 객체가 아니면 0이다.
+    //
+    // 사용 예:
+    //   const uint32 before = runtime.OverrideFailures(object);
+    //   save.OnLoaded(version);
+    //   if (runtime.OverrideFailures(object) != before) { ... }
+    uint32 OverrideFailures(ObjectHandle object) const noexcept;
 
     // Tag 리터럴·`Tag.Find`·`TagSet.*`의 태그 사전을 둔다(22절 a-D6 — null이면 없음, 사전은 이
     // runtime보다 오래 산다). 모듈을 더하기 전에는 바꿀 수 있고, 뒤에는 같은 사전만 받는다(링크된
@@ -772,6 +795,8 @@ private:
         // 재생성이 `$init`과 값 복원을 이미 했는지다(c4d-D3 — Awake의 Initialize가 다시 돌리지
         // 않는다).
         bool initialized = false;
+        // 끝까지 돌지 못한 재정의 호출 수다(OverrideFailures).
+        uint32 overrideFailures = 0;
     };
 
     static constexpr uint32 NoStartSlot = NumericLimits<uint32>::Max();
@@ -784,6 +809,9 @@ private:
     // 만든 호출 frame이다. called 거짓이면 reason이 원인이고 C++ 구현이 돈다.
     ExternalInvokeOutcome InvokeOverride(detail::ScriptClassRecord& record, ObjectHandle handle,
                                          const Guid& function, void* frame) noexcept;
+    // InvokeOverride의 몸통이다(실패를 세지 않는다).
+    ExternalInvokeOutcome RunOverride(detail::ScriptClassRecord& record, ObjectHandle handle,
+                                      const Guid& function, void* frame) noexcept;
     // Start hook을 처음부터 돌리고 Start 상태를 정한다(끝났고 엔진이 보류 중이면 관찰자 대기열).
     Result<void> RunStart(uint64 vm, uint32 instance, InstanceState& state) noexcept;
     // Start 상태를 바꾸고 작업 목록(Wanted·Running만)을 맞춘다.

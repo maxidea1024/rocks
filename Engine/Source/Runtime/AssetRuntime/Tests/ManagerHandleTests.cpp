@@ -124,6 +124,68 @@ TEST(AssetManager_DroppedTicketCancelsAndFailureCarriesDiagnostic) {
     CHECK(cancelled.calls == 1);
 }
 
+// 우선순위 바꾸기(Docs/Design/WorldStreaming 4.3.1절): 기다리는 요청을 올리면 먼저 요청한 것보다
+// 먼저 읽고 의존 패키지도 함께 앞당긴다. 끝난 티켓은 아무것도 하지 않는다. 오류: 다른 스레드
+// WrongThread, 빈 티켓 StaleHandle, 범위 밖 값 InvalidArgument, 종료 뒤 ShuttingDown.
+TEST(AssetManager_SetPriority) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ManagerRig rig(env);
+    for (uint64 id = 1; id <= 4; ++id) {
+        rig.scene.Add(id);
+    }
+
+    rig.scene.Hard(3, 4);
+    REQUIRE(rig.Cook());
+    rig.config.loader.limits.maxPackagesInFlight = 1;
+    REQUIRE(rig.Start());
+    rig.io.hold = true;
+    LoadTicket first = rig.Request(1);
+    REQUIRE(first.IsValid() && rig.Pump());
+    REQUIRE(rig.io.begun.Size() == 1);
+    LoadTicket second = rig.Request(2);
+    LoadTicket third = rig.Request(3, nullptr, LoadPriority::Low);
+    REQUIRE(second.IsValid() && third.IsValid());
+    REQUIRE(rig.manager->SetPriority(third, LoadPriority::High));
+    for (uint32 round = 0; round < 64 && rig.io.begun.Size() < 4; ++round) {
+        rig.io.Complete();
+        REQUIRE(rig.Pump());
+    }
+
+    REQUIRE(rig.io.begun.Size() == 4);
+    const uint64 expected[] = {1, 4, 3, 2};
+    for (usize index = 0; index < 4; ++index) {
+        CHECK(rig.io.begun[index].View() == rig.scene.PathOf(expected[index]));
+    }
+
+    rig.io.hold = false;
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.IsLoaded(2) && rig.IsLoaded(3));
+    CHECK(rig.manager->SetPriority(third, LoadPriority::Critical));
+
+    CHECK(rig.manager->SetPriority(third, static_cast<LoadPriority>(LoadPriorityCount)).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(rig.manager->SetPriority(LoadTicket(), LoadPriority::High).Error() ==
+          ErrorCode::StaleHandle);
+    struct OffThread {
+        AssetManager* manager;
+        const LoadTicket* ticket;
+        ErrorCode error;
+    } off{rig.manager.Get(), &second, ErrorCode::None};
+    platform::Thread thread;
+    REQUIRE(thread.Start(
+                [](void* context) noexcept {
+                    auto& state = *static_cast<OffThread*>(context);
+                    state.error =
+                        state.manager->SetPriority(*state.ticket, LoadPriority::High).Error();
+                },
+                &off) == platform::ThreadStatus::Success);
+    REQUIRE(thread.Join() == platform::ThreadStatus::Success);
+    CHECK(off.error == ErrorCode::WrongThread);
+    REQUIRE(rig.manager->Shutdown());
+    CHECK(rig.manager->SetPriority(second, LoadPriority::High).Error() == ErrorCode::ShuttingDown);
+}
+
 // lease 복제(11.7절 14 — CL-R1): 같은 단위에 lease가 하나 더 생기고, 원본을 놓거나 원본 scope를
 // Revoke해도 복제본이 상주를 붙잡는다. 복제본을 다른 스레드에서 소멸하면 다음 Pump에서 풀린다.
 // 오류: 빈·회수 lease StaleHandle, 다른 스레드 WrongThread, Shutdown 뒤 ShuttingDown. AssetLease는

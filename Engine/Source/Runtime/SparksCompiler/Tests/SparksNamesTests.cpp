@@ -497,17 +497,19 @@ TEST(SparksNames_OtherMessages) {
         REQUIRE(fixture.Schema("Schema/Engine.sparkbind.json", EngineSchema));
         const uint32 game = fixture.Package(
             "Game", "{ name: \"Game\", sparks: 1, profile: \"full\", services: [\"Main.Nope\"] }");
-        fixture.Module(game, "Game", "Main.spark",
-                       "struct Data { fn Get() { _ = World; _ = Caller; } }\n" // 1 S0321 ×2
-                       "class A : DataAsset, Data { }\n"                       // 2 S0322
-                       "class B : ScriptableComponent, Usable { }\n"           // 3 S0324
-                       "const C: Array<int, int> = 1;\n"                       // 4 S0320
-                       "const D: Map<int> = 1;\n"                              // 5 S0320
-                       "const E: Session = 1;\n");                             // 6 S0319
+        fixture.Module(
+            game, "Game", "Main.spark",
+            "struct Data { fn Get() { _ = World; _ = Caller; _ = RpcTime; } }\n" // 1 S0321 ×3
+            "class A : DataAsset, Data { }\n"                                    // 2 S0322
+            "class B : ScriptableComponent, Usable { }\n"                        // 3 S0324
+            "const C: Array<int, int> = 1;\n"                                    // 4 S0320
+            "const D: Map<int> = 1;\n"                                           // 5 S0320
+            "const E: Session = 1;\n");                                          // 6 S0319
         REQUIRE(fixture.Check());
         constexpr StringView Path = "Game/Main.spark";
         const Expected expected[] = {{C::ContextNameUnavailable, Path, 1, 30},
                                      {C::ContextNameUnavailable, Path, 1, 41},
+                                     {C::ContextNameUnavailable, Path, 1, 53},
                                      {C::InvalidBase, Path, 2, 22},
                                      {C::InterfaceNotImplemented, Path, 3, 7},
                                      {C::TypeArgumentCount, Path, 4, 10},
@@ -515,7 +517,7 @@ TEST(SparksNames_OtherMessages) {
                                      {C::NotAType, Path, 6, 10},
                                      {C::InvalidService, "Game/SparksPackage.json5", 1, 56}};
         REQUIRE(fixture.Reports(expected));
-        CHECK(fixture.Says(7, "Service 'Main.Nope': module 'Main' has no class 'Nope'.",
+        CHECK(fixture.Says(8, "Service 'Main.Nope': module 'Main' has no class 'Nope'.",
                            "Write the module path and the class name, as in "
                            "'Combat.Score.ScoreKeeper'."));
         CHECK(fixture.Says(0, "The context name 'World' is not available here.",
@@ -525,14 +527,18 @@ TEST(SparksNames_OtherMessages) {
                            "Use 'Caller' in an '@rpc(Server)' function.",
                            "'Caller' exists only in the body of a server RPC function of a "
                            "class that has context names."));
-        CHECK(fixture.Says(2, "'Data' is not an interface; only the first base is a class.",
+        CHECK(fixture.Says(2, "The context name 'RpcTime' is not available here.",
+                           "Use 'RpcTime' in an '@rpc(Server)' function.",
+                           "'RpcTime' exists only in the body of a server RPC function of a "
+                           "class that has context names."));
+        CHECK(fixture.Says(3, "'Data' is not an interface; only the first base is a class.",
                            "Fix the base list, as in 'class Door : ScriptableComponent'."));
-        CHECK(fixture.Says(3, "Class 'B' does not implement 'Usable.Use'.", "Add the function."));
+        CHECK(fixture.Says(4, "Class 'B' does not implement 'Usable.Use'.", "Add the function."));
         CHECK(
-            fixture.Says(4, "Type 'Array' takes 1 type argument.", "Write it as in 'Array<int>'."));
-        CHECK(fixture.Says(5, "Type 'Map' takes 2 type arguments.",
+            fixture.Says(5, "Type 'Array' takes 1 type argument.", "Write it as in 'Array<int>'."));
+        CHECK(fixture.Says(6, "Type 'Map' takes 2 type arguments.",
                            "Write it as in 'Map<string, int>'."));
-        CHECK(fixture.Says(6, "'Session' is not a type.", "Write the type of the value instead."));
+        CHECK(fixture.Says(7, "'Session' is not a type.", "Write the type of the value instead."));
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }

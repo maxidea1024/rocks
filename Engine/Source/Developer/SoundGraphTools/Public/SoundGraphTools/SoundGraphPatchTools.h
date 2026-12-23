@@ -64,6 +64,8 @@ struct SoundPatchInterfacePin {
     bool named = false;
     // 표시 이름이다(노드 속성 byte 안 이름이나 정적 핀 이름 — 문서보다 오래 쓰지 않는다).
     StringView name;
+    // 이름 붙은 입력 노드의 속성 Record다(기본값이 들어 있다 — name처럼 문서보다 오래 쓰지 않는다).
+    Span<const uint8> properties;
 };
 
 // interface를 만들며 찾은 문서 문제 하나다(코드와 노드).
@@ -134,6 +136,11 @@ public:
 
     usize Size() const noexcept {
         return entries_.Size();
+    }
+
+    // index번째로 더한 Patch의 에셋 id다(index < Size()).
+    Guid AssetAt(usize index) const noexcept {
+        return entries_[index]->source.asset;
     }
 
 private:

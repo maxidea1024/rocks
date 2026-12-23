@@ -6,6 +6,9 @@ if (args.Length != 2 || args[0] != "--executable" || !File.Exists(args[1]))
     return 2;
 }
 
+// 시험 프로젝트의 최소 기술자다(필수 fileVersion만 — 에셋 명령이 기술자를 읽어 프로젝트가 켠 플러그인을 푼다, UiToolkit 53.7.5절 6항 b).
+const string MinimalProjectDescriptor = "{ \"fileVersion\": 1 }\n";
+
 string executable = Path.GetFullPath(args[1]);
 string workingDirectory = Path.GetDirectoryName(executable)!;
 int failures = 0;
@@ -445,9 +448,20 @@ try
     foreach (string directory in new[] { project, problems, empty, fileContent })
     {
         Directory.CreateDirectory(directory);
-        File.WriteAllText(Path.Combine(directory, $"{Path.GetFileName(directory)}.rocksproject"), "{}\n");
+        File.WriteAllText(Path.Combine(directory, $"{Path.GetFileName(directory)}.rocksproject"), MinimalProjectDescriptor);
     }
 
+    string linkedPlugin = Path.Combine(indexDirectory, "LinkedPlugin");
+    string missingPlugin = Path.Combine(indexDirectory, "MissingPlugin");
+    string ghostDirectory = Path.Combine(missingPlugin, "Plugins", "GhostPlugin");
+    Directory.CreateDirectory(linkedPlugin);
+    Directory.CreateDirectory(ghostDirectory);
+    File.WriteAllText(Path.Combine(linkedPlugin, "LinkedPlugin.rocksproject"),
+        "{ \"fileVersion\": 1, \"plugins\": [ { \"name\": \"UiInventorySample\", \"enabled\": true } ] }\n");
+    File.WriteAllText(Path.Combine(missingPlugin, "MissingPlugin.rocksproject"),
+        "{ \"fileVersion\": 1, \"plugins\": [ { \"name\": \"GhostPlugin\", \"enabled\": true } ] }\n");
+    File.WriteAllText(Path.Combine(ghostDirectory, "GhostPlugin.rocksplugin"),
+        "{ \"fileVersion\": 1, \"modules\": [ { \"name\": \"GhostPlugin\", \"type\": \"Runtime\" } ] }\n");
     Directory.CreateDirectory(noDescriptor);
     Directory.CreateDirectory(outside);
     void WriteContent(string root, string relative, byte[] bytes)
@@ -508,6 +522,11 @@ try
     }
 
     await Check("asset-list empty project", ["asset-list", $"--project={empty}"], 0, "", "");
+    // 켠 플러그인: 실행 파일에 실린 견본 플러그인은 조용히 시작하고, 실리지 않은 모듈은 경고 줄을 쓰고 계속한다
+    // (UiToolkit 53.7.5절 6항 b).
+    await Check("asset-list linked plugin", ["asset-list", $"--project={linkedPlugin}"], 0, "", "");
+    await Check("asset-list plugin that is not linked", ["asset-list", $"--project={missingPlugin}"], 0, "",
+        "asset-list: warning: GhostPlugin: plugin module is not linked into this host");
     await Check("asset-list content is a file", ["asset-list", $"--project={fileContent}"], 1, "", "cannot scan");
     await Check("asset-list help", ["asset-list", "--help"], 0, "usage: asset-list", "");
     // class-defaults-dump(A5c 대조 2): 등록된 구체 클래스마다 한 줄, 사용법.
@@ -618,7 +637,7 @@ try
 {
     string project = Path.Combine(editDirectory, "Edit");
     Directory.CreateDirectory(project);
-    File.WriteAllText(Path.Combine(project, "Edit.rocksproject"), "{}\n");
+    File.WriteAllText(Path.Combine(project, "Edit.rocksproject"), MinimalProjectDescriptor);
     string projectOption = $"--project={project}";
 
     async Task<ProcessResult> RunEdit(string directory, params string[] arguments) =>
@@ -857,7 +876,7 @@ try
     foreach (string directory in new[] { brokenContent, brokenLock })
     {
         Directory.CreateDirectory(directory);
-        File.WriteAllText(Path.Combine(directory, $"{Path.GetFileName(directory)}.rocksproject"), "{}\n");
+        File.WriteAllText(Path.Combine(directory, $"{Path.GetFileName(directory)}.rocksproject"), MinimalProjectDescriptor);
     }
 
     File.WriteAllBytes(Path.Combine(brokenContent, "Content"), [1]);
@@ -933,7 +952,7 @@ try
 {
     string project = Path.Combine(cacheDirectory, "Cached");
     Directory.CreateDirectory(project);
-    File.WriteAllText(Path.Combine(project, "Cached.rocksproject"), "{}\n");
+    File.WriteAllText(Path.Combine(project, "Cached.rocksproject"), MinimalProjectDescriptor);
     string projectOption = $"--project={project}";
     string cacheFile = Path.Combine(project, "Intermediate", "AssetIndex.cache");
 
@@ -1068,7 +1087,7 @@ try
     foreach (string directory in new[] { brokenContent, brokenLock })
     {
         Directory.CreateDirectory(directory);
-        File.WriteAllText(Path.Combine(directory, $"{Path.GetFileName(directory)}.rocksproject"), "{}\n");
+        File.WriteAllText(Path.Combine(directory, $"{Path.GetFileName(directory)}.rocksproject"), MinimalProjectDescriptor);
     }
 
     File.WriteAllBytes(Path.Combine(brokenContent, "Content"), [1]);
@@ -1093,7 +1112,7 @@ try
 {
     string project = Path.Combine(aliasDirectory, "Aliased");
     Directory.CreateDirectory(project);
-    File.WriteAllText(Path.Combine(project, "Aliased.rocksproject"), "{}\n");
+    File.WriteAllText(Path.Combine(project, "Aliased.rocksproject"), MinimalProjectDescriptor);
     string projectOption = $"--project={project}";
     string configDirectory = Path.Combine(project, "Config");
     string aliasFile = Path.Combine(configDirectory, "AssetAliases.json");
@@ -1348,7 +1367,7 @@ try
     foreach (string directory in new[] { aliasBrokenContent, aliasBrokenLock })
     {
         Directory.CreateDirectory(directory);
-        File.WriteAllText(Path.Combine(directory, $"{Path.GetFileName(directory)}.rocksproject"), "{}\n");
+        File.WriteAllText(Path.Combine(directory, $"{Path.GetFileName(directory)}.rocksproject"), MinimalProjectDescriptor);
     }
 
     File.WriteAllBytes(Path.Combine(aliasBrokenContent, "Content"), [1]);
@@ -1401,7 +1420,7 @@ try
 {
     string project = Path.Combine(moveDirectory, "Moving");
     Directory.CreateDirectory(project);
-    File.WriteAllText(Path.Combine(project, "Moving.rocksproject"), "{}\n");
+    File.WriteAllText(Path.Combine(project, "Moving.rocksproject"), MinimalProjectDescriptor);
     string projectOption = $"--project={project}";
     string content = Path.Combine(project, "Content");
 
@@ -1516,7 +1535,7 @@ try
 {
     string project = Path.Combine(deleteDirectory, "Deleting");
     Directory.CreateDirectory(project);
-    File.WriteAllText(Path.Combine(project, "Deleting.rocksproject"), "{}\n");
+    File.WriteAllText(Path.Combine(project, "Deleting.rocksproject"), MinimalProjectDescriptor);
     string projectOption = $"--project={project}";
     string content = Path.Combine(project, "Content");
 
@@ -1627,7 +1646,7 @@ try
 {
     string project = Path.Combine(duplicateDirectory, "Duplicating");
     Directory.CreateDirectory(project);
-    File.WriteAllText(Path.Combine(project, "Duplicating.rocksproject"), "{}\n");
+    File.WriteAllText(Path.Combine(project, "Duplicating.rocksproject"), MinimalProjectDescriptor);
     string projectOption = $"--project={project}";
     string content = Path.Combine(project, "Content");
 
@@ -1729,7 +1748,7 @@ try
 {
     string project = Path.Combine(fixDirectory, "Fixing");
     Directory.CreateDirectory(project);
-    File.WriteAllText(Path.Combine(project, "Fixing.rocksproject"), "{}\n");
+    File.WriteAllText(Path.Combine(project, "Fixing.rocksproject"), MinimalProjectDescriptor);
     string projectOption = $"--project={project}";
     string content = Path.Combine(project, "Content");
 
@@ -1838,7 +1857,7 @@ try
 {
     string project = Path.Combine(importDirectory, "Importing");
     Directory.CreateDirectory(project);
-    File.WriteAllText(Path.Combine(project, "Importing.rocksproject"), "{}\n");
+    File.WriteAllText(Path.Combine(project, "Importing.rocksproject"), MinimalProjectDescriptor);
     string projectOption = $"--project={project}";
     string source = Path.Combine(importDirectory, "Rock.png");
     File.WriteAllBytes(source, [1, 2, 3]);
@@ -1986,7 +2005,7 @@ try
     string cookExecutable = ShaderlessEngineLayout(executable, Path.Combine(cookDirectory, "Engine-layout"));
     string project = Path.Combine(cookDirectory, "Cooking");
     Directory.CreateDirectory(Path.Combine(project, "Config"));
-    File.WriteAllText(Path.Combine(project, "Cooking.rocksproject"), "{}\n");
+    File.WriteAllText(Path.Combine(project, "Cooking.rocksproject"), MinimalProjectDescriptor);
     File.WriteAllText(Path.Combine(project, "Config", "CookSettings.json5"), "{\"alwaysCook\": [\"/Game/\"]}\n");
     string projectOption = $"--project={project}";
 
@@ -2010,6 +2029,11 @@ try
         first.StdOut.StartsWith("asset-cook: Windows published targets 1 cooked 1 reused 0 bytes ", StringComparison.Ordinal) &&
         first.StdErr.Length == 0 && File.Exists(Path.Combine(project, "Saved", "Cooked", "Windows", "CookedManifest.rman")) &&
         File.Exists(Path.Combine(project, "Saved", "Cooked", "Windows", "CookReport.json")), first);
+
+    // 이 프로필에는 셰이더 backend가 없어도 원문 언어의 문구 파일은 실린다(Localization 7.6절 LZ5b2c3a).
+    string cookedTexts = Path.Combine(project, "Saved", "Cooked", "Windows", "Localization");
+    ReportCook("asset-cook texts", Directory.Exists(cookedTexts) &&
+        Directory.GetFiles(cookedTexts, "en-*.textcat").Length == 1, first);
     ProcessResult second = await RunCook("asset-cook", "--profile=Windows", projectOption);
     ReportCook("asset-cook reuses", second.ExitCode == 0 &&
         second.StdOut == "asset-cook: Windows published targets 1 cooked 0 reused 1 bytes 0\n", second);
@@ -2021,6 +2045,18 @@ try
         missing.StdErr.Contains("asset-cook: InvalidPath: /Game/Nope: error", StringComparison.Ordinal), missing);
     ProcessResult usage = await RunCook("asset-cook", projectOption);
     ReportCook("asset-cook usage", usage.ExitCode == 2 && usage.StdErr.StartsWith("usage: asset-cook", StringComparison.Ordinal), usage);
+
+    // 문구 폴더 자리에 파일이 있으면 문구를 쓰지 못한다: 게시하지 않고 언어를 알린다(지난 매니페스트는 그대로다).
+    string cookedManifest = Path.Combine(project, "Saved", "Cooked", "Windows", "CookedManifest.rman");
+    byte[] manifestBefore = File.ReadAllBytes(cookedManifest);
+    Directory.Delete(cookedTexts, recursive: true);
+    File.WriteAllText(cookedTexts, "not a directory");
+    ProcessResult blocked = await RunCook("asset-cook", "--profile=Windows", projectOption);
+    ReportCook("asset-cook texts blocked", blocked.ExitCode == 1 &&
+        blocked.StdErr.Contains(": could not write the texts of the culture 'en'", StringComparison.Ordinal) &&
+        manifestBefore.AsSpan().SequenceEqual(File.ReadAllBytes(cookedManifest)), blocked);
+    File.Delete(cookedTexts);
+
     ProcessResult help = await RunCook("asset-cook", "--help");
     ReportCook("asset-cook help", help.ExitCode == 0 && help.StdOut.StartsWith("usage: asset-cook", StringComparison.Ordinal), help);
 
@@ -2104,7 +2140,7 @@ try
 {
     string project = Path.Combine(unrealDirectory, "Unreal");
     Directory.CreateDirectory(project);
-    File.WriteAllText(Path.Combine(project, "Unreal.rocksproject"), "{}\n");
+    File.WriteAllText(Path.Combine(project, "Unreal.rocksproject"), MinimalProjectDescriptor);
     string projectOption = $"--project={project}";
     string bundle = Path.Combine(FindRepositoryRoot(executable).FullName, "Engine", "Plugins", "Importers", "UnrealExchange", "Tests",
         "Bundles", "Basic.rxbundle");
@@ -2221,7 +2257,7 @@ try
     const string missingOwnerId = "5e570000-a55e-7000-0000-000000000908";
     string project = Path.Combine(orphanDirectory, "Orphans");
     Directory.CreateDirectory(project);
-    File.WriteAllText(Path.Combine(project, "Orphans.rocksproject"), "{}\n");
+    File.WriteAllText(Path.Combine(project, "Orphans.rocksproject"), MinimalProjectDescriptor);
     WriteOrphanContent(project, "Characters/Hero.rasset", fixtures["CommandletHeroPackage"]);
     WriteOrphanContent(project, "Items/Base.rasset", fixtures["CommandletBasePackage"]);
     WriteOrphanContent(project, "Outputs/Orphan.rasset", fixtures["CommandletOrphanPackage"]);
@@ -2229,7 +2265,7 @@ try
     string projectOption = $"--project={project}";
     string warningsOnly = Path.Combine(orphanDirectory, "WarningsOnly");
     Directory.CreateDirectory(warningsOnly);
-    File.WriteAllText(Path.Combine(warningsOnly, "WarningsOnly.rocksproject"), "{}\n");
+    File.WriteAllText(Path.Combine(warningsOnly, "WarningsOnly.rocksproject"), MinimalProjectDescriptor);
     WriteOrphanContent(warningsOnly, "Outputs/Orphan.rasset", fixtures["CommandletOrphanPackage"]);
 
     async Task<ProcessResult> RunOrphans(params string[] arguments) =>
@@ -2284,7 +2320,7 @@ try
     // Content가 파일이면 검색 실패다.
     string brokenContent = Path.Combine(orphanDirectory, "BrokenContent");
     Directory.CreateDirectory(brokenContent);
-    File.WriteAllText(Path.Combine(brokenContent, "BrokenContent.rocksproject"), "{}\n");
+    File.WriteAllText(Path.Combine(brokenContent, "BrokenContent.rocksproject"), MinimalProjectDescriptor);
     File.WriteAllBytes(Path.Combine(brokenContent, "Content"), [1]);
     ProcessResult unscanned = await RunOrphans("asset-orphans-list", $"--project={brokenContent}");
     ReportOrphans("asset-orphans-list content is a file", unscanned.ExitCode == 1 &&
@@ -2445,9 +2481,9 @@ static string ShaderlessEngineLayout(string executable, string root)
     return copied;
 }
 
-// 항목이 없는 쿠킹 매니페스트 byte다(AssetSystem 10.3절 4항·10.4절·21.1 4, Renderer 32.4절, Localization 6.5절 LZ5d2a 형식 v9): magic, 형식 버전,
+// 항목이 없는 쿠킹 매니페스트 byte다(AssetSystem 10.3절 4항·10.4절·21.1 4, Renderer 32.4절, Localization 6.5절 LZ5d2a·7.6절 LZ5b2c3a 형식 v10): magic, 형식 버전,
 // 항목 수, 프로파일 id(LE64 길이 + byte), 프로파일·쿠킹 설정·엔진 콘텐츠 설정 digest, 프로젝트 셰이더 설정 비트(0), 쿠커 버전, 쿠킹한
-// 엔진 버전 셋, backend 수(0 — 셰이더 없는 프로필), artifact 수(0), 언어별 에셋 판 짝 수(0), 앞 모든 byte의 CRC32. 형식 버전은 AssetRuntime
+// 엔진 버전 셋, backend 수(0 — 셰이더 없는 프로필), artifact 수(0), 언어별 에셋 판 짝 수(0), 문구 파일 수(0), 앞 모든 byte의 CRC32. 형식 버전은 AssetRuntime
 // CookedManifestFormatVersion과 같아야 한다.
 static byte[] EmptyCookedManifest(string profile)
 {
@@ -2455,7 +2491,7 @@ static byte[] EmptyCookedManifest(string profile)
     using (BinaryWriter writer = new(stream, System.Text.Encoding.UTF8, true))
     {
         writer.Write("RMAN"u8);
-        writer.Write(9u);
+        writer.Write(10u);
         writer.Write(0u);
         byte[] profileBytes = System.Text.Encoding.UTF8.GetBytes(profile);
         writer.Write((ulong)profileBytes.Length);
@@ -2465,6 +2501,7 @@ static byte[] EmptyCookedManifest(string profile)
         writer.Write(1u);
         writer.Write(0u);
         writer.Write(1u);
+        writer.Write(0u);
         writer.Write(0u);
         writer.Write(0u);
         writer.Write(0u);

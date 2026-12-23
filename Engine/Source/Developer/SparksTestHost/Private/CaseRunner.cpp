@@ -472,6 +472,10 @@ Result<void> RunCase(Allocator& allocator, const CaseInput& input, Report& repor
         return staged;
     }
 
+    if (auto stripped = compilation.SetCodeStrip(expectation.Strip()); !stripped) {
+        return stripped;
+    }
+
     if (auto checked = compilation.Check(diagnostics); !checked) {
         return checked;
     }

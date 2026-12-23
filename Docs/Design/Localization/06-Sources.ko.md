@@ -88,8 +88,8 @@ func UpdateHud(hp: int, maxHp: int, coins: int, killer: Text) {
 - 인자가 이름 있는 문법이므로 Sparks 컴파일러는 원문의 인자 이름·형식(숫자·Text)과 넘긴 인자를 **컴파일 때** 대조한다. 틀리면 컴파일 오류다(C++보다 한 단계 빠르다).
 - 지금 문법([Sparks 언어](../SparksLanguage/03-Grammar/03.05-ValidatedLiterals.ko.md) 3.5절)의 `Loc("Hud.Hp", Current: hp)` — 키만 받고 원문은 catalog에서 찾는 꼴 — 을 이 꼴로 바꾼다(LD6). SE-G3의 "컴파일러용 catalog 사전 내보내기"는 필요 없어진다(원문이 코드에 있다).
 - 컴파일러는 `Loc`의 키·원문을 상수로 내고, 스크립트 모듈을 읽을 때 런타임이 그 상수마다 보통 노드(코드 문구·패턴 마커, 참조 계수)를 만들어 모듈의 상수 테이블이 쥔다. intern하지 않는다(reload마다 쌓이지 않게 — 4.4절). Text는 상수 풀의 byte를 가리키지 않으므로, 스크립트를 다시 읽거나 내려도 다른 곳이 쥔 Text는 유효하고 마지막 참조가 사라질 때 노드가 해제된다.
-- 수집은 SparksCompiler의 "스크립트의 Loc 목록" API로 한다(LZ6 — `Compilation::LocTextCount`·`LocTextAt`, ScriptRuntime 23.6절).
-- 구현은 Sparks 세션이 ScriptRuntime 23절(EI5b)로 한다: 컴파일러 꼴·대조(EI5b1), VM Text 버퍼(EI5b2), 패턴 노드 `Text::ScriptCode`·키 조회 `Text::FindCodeText`(4.9절, EI5b3a), 공급자·엔진 경계(EI5b3b–). `text-sync`의 연결은 LZ3에서 현지화 세션이 수집 API로 한다.
+- 수집은 SparksCompiler의 구문 수집 API `CollectLocCalls`로 한다(LZ6 — 7.3절 "LZ6 구현 규칙"). `Loc`은 예약 이름(S0307)이라 스크립트가 다시 선언할 수 없으므로 구문만 읽어도 문구를 빠뜨리지 않는다. 예외로 C++ 기반 클래스가 `Loc`이라는 멤버를 스크립트에 노출하면 파생 클래스 안의 `Loc(...)`은 그 멤버인데도 문구로 모인다(지금 그런 클래스는 없다. 막는 것은 binding schema 검사의 몫이다 — Sparks 세션 후속 후보). 전체 컴파일의 목록 `Compilation::LocTextAt`은 쓰지 않는다: 엔진·게임의 binding schema(빌드 출력)가 있어야 하고, 진단이 있는 `Loc`은 목록에서 빠져 그 번역이 없어진 키로 다뤄질 수 있다.
+- 구현은 Sparks 세션이 ScriptRuntime 23절(EI5b)로 한다: 컴파일러 꼴·대조(EI5b1), VM Text 버퍼(EI5b2), 패턴 노드 `Text::ScriptCode`·키 조회 `Text::FindCodeText`(4.9절, EI5b3a), 공급자·엔진 경계(EI5b3b–). `text-sync`의 연결은 LZ6에서 현지화 세션이 한다.
 - 별도 문구 테이블 에셋(UE StringTable — STR 109–137행)은 두지 않는다.
 
 ### 6.4 에셋의 Text 필드
@@ -133,7 +133,7 @@ struct ItemDefinition {
 - **값 세 종류와 칸의 모양**(6.4절 테이블):
   - 에셋 문구(Localized)·번역 안 함(Invariant): 칸이 원문을 편집한다.
   - 코드 문구(CodeLiteral): 칸은 원문을 읽기 전용으로 보인다(키가 원문의 주인 — UE 외부 String Table 참조와 같다). 메뉴의 "Unlink"가 같은 원문의 에셋 문구(새 id)로 바꾼다.
-  - 다른 값(Format·숫자 이력 — 저장할 수 없는 값)은 읽기 전용 칸이다(지금 읽기 전용 행과 같다).
+  - 다른 값(Format·숫자 이력 — 고칠 원문 하나가 없는 값)은 읽기 전용 칸이다(지금 읽기 전용 행과 같다).
   - 대상마다 원문이 다르면 빈 칸 + 힌트 "Multiple Values"(지금 글자 상자와 같다 — UE `GetTextValue` 1098–1125행은 원문 글자를 대소문자 구분으로 비교한다). 원문이 같고 값(id·형태)만 다르면 칸은 그 원문이고, 메뉴·툴팁의 식별·표시 줄이 "Multiple Values"다. 종류가 섞이면 칸은 편집할 수 있고(대상 가운데 코드 문구나 다른 값이 하나라도 있으면 읽기 전용 — UE 963–990행) 메뉴의 "Localize" 체크는 미정 상태다.
 - **편집 명령**(EditorBackend `EditCommands::SetText(header, targets, path, Span<const TextEditRequest> requests, title = {})`, 요청 형식은 `CommandTypes.h`): `TextEditRequest{TextEditForm form; StringView source; StringView key;}` — `form`은 `Asset`·`Invariant`·`Code`다. `requests`는 하나(모든 대상)거나 대상마다 하나다(형태가 섞인 선택을 한 기록으로 고치려고). 그 밖의 수는 InvalidValue 거부(원인 InvalidArgument, 대상 번호 없음)다. 18.6절 1–8단계(필드 몫 — 값이 Text 필드·원소인지 포함)를 본 뒤 요청을 모두 검사하고(대상별 요청의 거부는 그 대상 번호, 공유 요청은 번호 없음), 한 범위(비면 "Set Text") 안에서 대상마다 값을 정해 쓴다. 지금 값과 같은 대상은 쓰지 않고, 모든 대상이 이미 그 값이면 기록 없이 Success다(SetProperty와 같다).
   - `Asset`: `source`가 비면 빈 Text(UE `FText::GetEmpty`). 아니면 서식 문법을 확정 전에 검사한다(`ValidateTextPattern` — 5.2절, 틀리면 InvalidValue 거부·아무것도 쓰지 않음, 원인 오류 InvalidArgument). 원문 한도는 에셋 문구 만들기 한도(`TextCreateLimits::maxSourceBytes` 1 MiB — 넘으면 CapacityExceeded)다. 대상마다 id: 지금 값이 에셋 문구이고 같은 패키지(대상의 outermost 객체와 `CollectInners`로 모은 그 안 객체 — 같은 에셋)에서 그 id를 쓰는 Text 자리가 모두 이번 명령이 고쳐 쓰는(`Keep`이 아닌) 대상 자리이며 같은 패키지의 앞 대상이 그 id를 두지 않았으면 그 id를 둔다(`Keep` 대상이 같은 id를 쥐면 그 자리는 남으므로 새 id). 패키지는 한 번씩만 훑어 필요한 id를 함께 센다(원문만 바뀌어 번역은 낡음이 된다 — 6.4절 "원문 편집"). 아니면 `TryNewGuid`로 새 id다(처음 확정·Invariant·코드 문구에서 바꿈·같은 에셋 안 복사본·여러 대상이 같은 id). sourceRevision은 `CodeTextSourceRevision(source)`(4.3절 — 원문 파생)이다. 다른 자리 찾기는 패키지 객체마다 `reflection_text::VisitValues`(Text 값의 id 비교)다.

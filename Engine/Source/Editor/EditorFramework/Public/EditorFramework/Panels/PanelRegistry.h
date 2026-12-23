@@ -70,6 +70,8 @@ struct PanelServices {
     SourceCodeAccess* sourceCode = nullptr;
     MessageLogRegistry* messageLogs = nullptr;
     ShellSceneRendering* scenes = nullptr;
+    StartupProject* startupProject = nullptr;
+    LevelViewportKeys* levelKeys = nullptr;
 };
 
 // 셸의 패널 등록부다(Docs/Design/RocksStrata 16.3절 5 — ST5c MenuRegistry 전의 최소판, UE

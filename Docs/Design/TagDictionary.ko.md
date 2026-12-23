@@ -1,6 +1,6 @@
 # 계층 태그 사전(TagDictionary)
 
-기준일: 2026-12-16 · 개정 7 · 상태: TD1·TD2 구현(11절), TD3·TD4 설계
+기준일: 2026-12-22 · 개정 8 · 상태: TD1–TD3 구현(11절), TD4 설계
 
 게임 규칙용 계층 태그다(UE GameplayTags 대응). `Character.Enemy.Boss`가 `Character.Enemy`와 `Character`의 하위 태그인지 조회하고, 태그 집합으로 상태·분류를 판정한다. [엔진 구현 계획](EngineImplementationPlan.ko.md) 20.1절(`TagId`·`TagSet`·`TagQuery`, 표시 이름과 안정 TagGuid 분리)과 [엔진 런타임](EngineRuntime/31-Tags.ko.md) 31장("계층 사전은 따로")이 남긴 항목이고, Sparks `Tag`·`TagSet`([SparksLanguage](SparksLanguage/03-Grammar/03.05-ValidatedLiterals.ko.md) 3.5절 — ScriptRuntime 17장 EI5a)의 엔진 쪽이다.
 
@@ -81,7 +81,14 @@ EI5a(Sparks `Tag`·`TagSet`)는 TD1·TD2 뒤에 한다. 그래프 왕복 시험�
 
 ## 8. 질의(TD3)
 
-UE `FGameplayTagQuery`와 같은 식 트리(`AnyTagsMatch`·`AllTagsMatch`·`NoTagsMatch`·`AnyExprMatch`·`AllExprMatch`·`NoExprMatch`)를 `TagQuery`로 둔다. 저장 형식은 TD3 설계 때 정한다(리플렉션 struct 트리).
+"Team.Red이고 Status.Stunned는 아님" 같은 조건을 데이터로 둔다(UE `FGameplayTagQuery`). StateTree의 태그 condition([StateTree](StateTree/11-StandardNodes.ko.md) 11.10절)이 쓴다.
+
+- **식:** `TagQueryExpressionType` — 태그를 견주는 `AnyTagsMatch`·`AllTagsMatch`·`NoTagsMatch`·`AnyTagsExactMatch`·`AllTagsExactMatch`와, 안쪽 식을 묶는 `AnyExprMatch`·`AllExprMatch`·`NoExprMatch`다. 순서와 값은 UE와 같다(0은 `None`).
+- **저장:** struct 안에 자신을 담을 수 없으므로 식 트리를 앞 순서로 편다(TDD9). `TagQuery`는 `Array<TagQueryExpression> expressions`와 `Array<Tag> tags`다. `TagQueryExpression`은 `type`과 `count`다 — `count`는 Expr 식이면 바로 안쪽 식의 수, Tags 식이면 태그의 수다. 태그는 Tags 식이 나오는 순서로 이어진다.
+- **모양 검사:** `IsWellFormed(query)`는 식의 종류를 알고, 수가 식·태그와 꼭 맞고, 깊이가 `MaxTagQueryDepth`(32) 이하인지다. 빈 질의는 맞는 모양이다.
+- **판정:** `MatchesQuery(query, TagIdSet)`과 저장 값에 바로 쓰는 `MatchesQuery(dictionary, query, TagSet)`이다. 빈 질의는 거짓이다. 태그가 빈 Tags 식과 식이 빈 Expr 식은 Any 거짓, All·No 참이다. 사전에 없는 태그는 아무도 갖지 않은 것이다. 깨진 질의는 Error 뒤 거짓이다.
+- **만들기:** `TagQueryBuilder(query).Begin(type).Add(tag).End().Finish()`와, 식 하나짜리 `TryMakeTagQuery(type, tags, query)`다. 첫 오류를 기억하고 `Finish`가 돌려준다. 오류면 질의는 비어 있다.
+- **저장 값 판정:** `HasTagExact`·`HasAnyTag`·`HasAllTags`(`Tags/TagValues.h`)를 `HasTag` 옆에 둔다. `TagIdSet`의 같은 뜻 함수와 결과가 같다. 단 `other`에 사전에 없는 태그가 있으면 `HasAllTags`는 거짓이다.
 
 ## 9. 결정
 
@@ -95,12 +102,14 @@ UE `FGameplayTagQuery`와 같은 식 트리(`AnyTagsMatch`·`AllTagsMatch`·`NoT
 | TDD6 | 빌드 뒤 사전은 불변·잠금 없는 읽기, 늦은 C++ 선언은 오류 로그와 0 | 단순·스레드 안전. 실행 중 재빌드는 EI6 |
 | TDD7 | 모르는 저장 id는 읽기 때 지우지 않는다 | UE 5.5+ 같은 방침(원천 적재 순서) |
 | TDD8 | 원천 오류는 모두 모아 위치와 함께, Engine 초기화 실패 | 조용한 대체 금지 |
+| TDD9 | 질의는 식을 앞 순서로 편 배열이다. 손으로 고치지 않고 builder로 만든다 | 리플렉션 struct는 자신을 담지 못한다. UE도 token 배열로 펴서 저장한다(`QueryTokenStream`) |
 
 ## 10. 개정 기록
 
 - 개정 1(2026-12-11): 첫 설계(TD1–TD4, UE 5.8 GameplayTags 대조).
 - 개정 5(2026-12-12): 7절 여러 Engine의 사전 결합(결합 목록·번호 일치 확인·남은 사전으로 다시 결합).
 - 개정 6(2026-12-14): 5절 태그 소유 interface `ITagOwner`·`TagMatchType`(AI 런타임 AI4c1).
+- 개정 8(2026-12-22): TD3 질의 설계와 구현(8절, TDD9, 11.4절), 저장 값 판정 `HasTagExact`·`HasAnyTag`·`HasAllTags`.
 - 개정 7(2026-12-16): 7절 바깥 사전 `EngineConfig::sharedTags`(RocksStrata 40.12절 SN1b)와 결합 여부 조회 `IsNativeTagsBound(dictionary)`.
 - 개정 4(2026-12-11): TD2b 구현(11.3절) — 폴더 읽기 `TryAddDirectory`, `UnbindNativeTags(dictionary)`, Engine·World 연결.
 - 개정 3(2026-12-11): TD2를 TD2a(저장 값·변환)·TD2b(Engine·World)로 나누고 TD2a 구현(11.2절).
@@ -127,3 +136,8 @@ UE `FGameplayTagQuery`와 같은 식 트리(`AnyTagsMatch`·`AllTagsMatch`·`NoT
 - Engine: `EngineConfig::tagDirectories`·`tagFiles`, `WorldCreateDesc::tags`, `Engine::Tags()`, 멤버 `tags_`(ObjectRegistry 단계 맨 앞에 빌드 — 단계를 새로 두지 않았다), 초기화 실패 정리와 Shutdown 둘 다 결합 해제. Build: Public에 Tags.
 - World: `WorldDesc::tags`·`World::Tags()`·`tags_`.
 - 시험: `Tags_DirectorySourcesInNameOrder`(`*.json5`만·대소문자 다른 확장자 제외·하위 폴더 제외·끝 '/' 경로·이름 순 comment), `Tags_DirectoryMissingAndBrokenSources`(없는 폴더 0개 성공, 파일 경로가 오류 위치), `WorldTagDictionary_BorrowedDictionary`, `WorldTagDictionary_TagFieldsSaveRoundTrip`(fixture `world_fixture::TaggedActor`의 `Tag team`·`TagSet traits` — Level 그래프 저장·로드 뒤 같은 번호, 모르는 id 보존), `Engine_TagDictionaryFromFoldersLentToWorlds`(없는 폴더 건너뜀, CreateWorld 기본·지정 사전), `Engine_TagDictionaryErrorsFailInitialize`(원천 오류 → InvalidArgument, 고치면 다시 초기화). `Tags_NativeTagsBind`는 다른 사전으로 푸는 것이 아무것도 하지 않음을 더 본다.
+
+### 11.4 TD3(질의)
+
+- `Tags/TagQueryExpressionType.h`·`TagQueryExpression.h`(Atomic)·`TagQuery.h`·`TagQueryBuilder.h`, 구현 `TagQuery.cpp`·`TagQueryBuilder.cpp`, 식 종류 판정 `TagQueryRules.h`(비공개).
+- 시험(`TagQueryTests.cpp`, 10개 `TagQuery_*`): 식마다 양성·음성, 겹친 식, 빈 질의와 빈 식, 모르는 태그, 두 판정(`TagIdSet`·`TagSet`)의 일치, 저장 값 판정, builder의 잘못 쓴 순서와 깊이 상한, 깨진 모양, 할당 실패, 스키마 모양.

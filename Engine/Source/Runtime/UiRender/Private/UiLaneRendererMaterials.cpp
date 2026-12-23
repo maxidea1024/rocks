@@ -13,6 +13,7 @@
 #include <stddef.h>
 
 #include "UiMaterialGpu.h"
+#include "UiTargetSpace.h"
 
 // UiLaneRenderer의 머티리얼 그리기다(Docs/Design/UiToolkit 41.11절 b3b): 판정 문맥 설치, 프레임
 // 정리, GPU 상태·파이프라인 캐시, 명령별 미리 풀기, 기록.
@@ -240,10 +241,11 @@ UiLaneRenderer::ResolveMaterials(render::RenderGraph& graph, graphics::Device& d
         return ResultType::Success({});
     }
 
-    // 같은 batch의 같은 (id, 모양, stencil 모드)는 한 번 푼다.
+    // 같은 batch의 같은 (id, 모양, 부호화, stencil 모드)는 한 번 푼다.
     struct Resolved {
         UiMaterialId id;
         bool roundedBox;
+        bool noEncode;
         UiStencilMode stencil;
         const detail::UiMaterialBinding* binding;
     };
@@ -272,7 +274,7 @@ UiLaneRenderer::ResolveMaterials(render::RenderGraph& graph, graphics::Device& d
         for (usize seen = 0; seen < distinctCount; ++seen) {
             const Resolved& entry = distinct.Value()[seen];
             if (entry.id == command.material && entry.roundedBox == command.roundedBox &&
-                entry.stencil == stencil) {
+                entry.noEncode == command.noEncode && entry.stencil == stencil) {
                 binding = entry.binding;
                 break;
             }
@@ -289,8 +291,8 @@ UiLaneRenderer::ResolveMaterials(render::RenderGraph& graph, graphics::Device& d
             }
 
             binding = made.Value();
-            distinct.Value()[distinctCount++] = {command.material, command.roundedBox, stencil,
-                                                 binding};
+            distinct.Value()[distinctCount++] = {command.material, command.roundedBox,
+                                                 command.noEncode, stencil, binding};
         }
 
         bindings.Value()[index] = binding;
@@ -344,9 +346,9 @@ UiLaneRenderer::ResolveMaterial(render::RenderGraph& graph, graphics::Device& de
     const UiMaterialRow& row = useOwn ? *own : *fallback;
     detail::UiMaterialGpuState* state = PrepareMaterialState(device, id, row);
     detail::UiMaterialPipeline* pipeline =
-        state != nullptr
-            ? PrepareMaterialPipeline(device, row, command.roundedBox, targetKind, format, stencil)
-            : nullptr;
+        state != nullptr ? PrepareMaterialPipeline(device, row, command.roundedBox, targetKind,
+                                                   format, command.noEncode, stencil)
+                         : nullptr;
     if (state == nullptr || pipeline == nullptr) {
         // 원인은 만들기 쪽이 그 revision·키마다 한 번 Error로 남겼다.
         binding.choice = UiMaterialChoice::Tint;
@@ -535,7 +537,7 @@ UiLaneRenderer::PrepareMaterialState(graphics::Device& device, UiMaterialId id,
 detail::UiMaterialPipeline*
 UiLaneRenderer::PrepareMaterialPipeline(graphics::Device& device, const UiMaterialRow& row,
                                         bool roundedBox, UiMaterialTargetKind targetKind,
-                                        graphics::PixelFormat format,
+                                        graphics::PixelFormat format, bool noEncode,
                                         const UiPipelineStencil& stencil) noexcept {
     detail::UiMaterialGpuCache& cache = *materialGpu_;
     const detail::UiMaterialPipelineKey key{row.bundleId,
@@ -544,6 +546,7 @@ UiLaneRenderer::PrepareMaterialPipeline(graphics::Device& device, const UiMateri
                                             row.state.blendMode,
                                             targetKind,
                                             format,
+                                            detail::IsGammaTargetFormat(format) && !noEncode,
                                             stencil.mode,
                                             stencil.depthFormat};
     for (detail::UiMaterialPipeline& entry : cache.pipelines) {
@@ -585,9 +588,9 @@ UiLaneRenderer::PrepareMaterialPipeline(graphics::Device& device, const UiMateri
 
     auto vertex = project_->FindMaterialEntry(key.bundleId, UiMaterialVertexType.hash,
                                               shader::NoVertexInputType, 0);
-    auto pixel =
-        project_->FindMaterialEntry(key.bundleId, UiMaterialPixelType.hash,
-                                    shader::NoVertexInputType, static_cast<uint32>(key.shape));
+    auto pixel = project_->FindMaterialEntry(
+        key.bundleId, UiMaterialPixelType.hash, shader::NoVertexInputType,
+        UiMaterialPixelPermutation(key.shape, key.outputGamma));
     if (!vertex || !pixel) {
         return fail("UI material pass shaders are missing from the project shader set");
     }

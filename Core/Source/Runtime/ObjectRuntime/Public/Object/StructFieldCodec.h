@@ -125,12 +125,12 @@ inline Result<uint32> EncodeStructRecord(StructView view, const void* value, Arc
 }
 
 // 맨 위 Record(context.CurrentRecord())를 struct 값 하나로 해석한다. 저장 필드마다 스키마 위치를
-// 찾아(정렬 색인) 멤버 thunk를 부르고, 모르는 필드·저장된 Transient(Unsupported)·excludedFlags
-// 멤버(InvalidArgument)는 객체 Record와 같은 규칙이다. Record에 없는 멤버는 그 자리의 값(기준 값 —
-// 소유 객체 생성자나 원소 기본 생성자가 만든 값)을 그대로 둔다(누락 = 기준, Docs/Design/
-// ObjectFoundations.ko.md 4절). 검증한 멤버마다 MarkPresent를 한 번 부른다(1단계만 — override 집합
-// 자리). construction·value는 멤버 thunk의 세 방식(검증·관찰·적용)을 정한다. 건너뛰는 멤버
-// (policy.skippedFlags)는 1단계가 FieldSkipScope 안에서 검증만 하고 2단계는 넘긴다.
+// 찾아(정렬 색인) 멤버 thunk를 부르고, 모르는 필드·저장된 Transient(transientField
+// 정책)·excludedFlags 멤버(InvalidArgument)는 객체 Record와 같은 규칙이다. Record에 없는 멤버는 그
+// 자리의 값(기준 값 — 소유 객체 생성자나 원소 기본 생성자가 만든 값)을 그대로 둔다(누락 = 기준,
+// Docs/Design/ ObjectFoundations.ko.md 4절). 검증한 멤버마다 MarkPresent를 한 번 부른다(1단계만 —
+// override 집합 자리). construction·value는 멤버 thunk의 세 방식(검증·관찰·적용)을 정한다. 건너뛰는
+// 멤버 (policy.skippedFlags)는 1단계가 FieldSkipScope 안에서 검증만 하고 2단계는 넘긴다.
 inline Result<void> DecodeStructRecord(StructView view, ConstructionContext* construction,
                                        ObjectHandle owner, void* value,
                                        FieldDecodeContext& context) noexcept {
@@ -178,7 +178,11 @@ inline Result<void> DecodeStructRecord(StructView view, ConstructionContext* con
 
         const FieldSchema& member = schema.fields[index];
         if (HasFlag(member.flags, FieldFlags::Transient)) {
-            return Result<void>::Failure(ErrorCode::Unsupported);
+            if (auto skipped = SkipTransientField(context, member.id); !skipped) {
+                return skipped;
+            }
+
+            continue;
         }
 
         auto retyped = SkipRetypedField(context, member, field.Value());

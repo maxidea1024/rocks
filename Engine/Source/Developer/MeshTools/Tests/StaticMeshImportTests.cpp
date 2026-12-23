@@ -56,6 +56,10 @@ public:
         return reimport_;
     }
 
+    bool IsExistingOutput(ObjectHandle) const noexcept override {
+        return reimport_ && !newOutput;
+    }
+
     ObjectRegistry& Registry() noexcept override {
         return registry_;
     }
@@ -149,6 +153,8 @@ public:
     uint64 failDetail = 0;
     static constexpr uint32 MaxRecordedWarnings = 4;
     uint32 warningCount = 0;
+    // 재임포트에서 처음 생긴 출력인 척한다(IsExistingOutput이 거짓).
+    bool newOutput = false;
     AssetDiagnosticCode warningCodes[MaxRecordedWarnings] = {};
     uint64 warningDetails[MaxRecordedWarnings] = {};
     AssetId ids[4];
@@ -474,7 +480,7 @@ TEST(StaticMeshImport_InterchangeLightmapDefaults) {
 }
 
 // 재임포트: importedSlotName이 같은 옛 슬롯의 이름·머티리얼, 편집기 소켓, 설정을 보존한다.
-// 명세가 머티리얼을 주면 명세가 이기고, replaceSettingsOnReimport면 설정도 명세 값이다.
+// replaceSettingsOnReimport면 명세가 준 머티리얼과 설정이 이긴다.
 TEST(StaticMeshImport_ReimportPreservesEdits) {
     ImportScene scene;
     REQUIRE(scene.ready);
@@ -540,7 +546,7 @@ TEST(StaticMeshImport_ReimportPreservesEdits) {
     CHECK(mesh->sectionInfo.Size() == 1 && !mesh->sectionInfo[0].info.castShadow &&
           mesh->renderData.sphereRadius == 0.0);
 
-    // 명세 머티리얼이 이기고, replaceSettingsOnReimport는 설정을 명세 값으로 바꾼다.
+    // replaceSettingsOnReimport는 머티리얼과 설정을 명세 값으로 바꾼다.
     reslot.material = SecondMaterialAsset;
     again.replaceSettingsOnReimport = true;
     {
@@ -555,6 +561,241 @@ TEST(StaticMeshImport_ReimportPreservesEdits) {
     CHECK(mesh->lightMapResolution == StaticMeshDefaultLightMapResolution &&
           !mesh->sourceLods[0].build.useFullPrecisionUVs &&
           mesh->defaultCollision.profileName.View() == "BlockAll");
+}
+
+namespace {
+
+// 재임포트가 남길 것을 보는 메시다: 파일 LOD 둘(슬롯 A·B), 따로 넣은 LOD 2, LOD 1과 LOD 2를
+// 기준으로 하는 생성 LOD 3·4, 사용자가 더한 슬롯 Extra, 사용자 단순 충돌, LOD 1·3의 섹션 정보.
+constexpr uint32 AddedLodMarker = 77;
+
+struct KeepScene : ImportScene {
+    KeepScene() noexcept : quad(allocator), shared(allocator) {
+        ready = ready && mesh_source_test::BuildQuad(quad) &&
+                mesh_source_test::BuildSharedMesh(shared) && ImportFirst() && Edit();
+    }
+
+    bool ImportFirst() noexcept {
+        StaticMeshImportLod lods[2];
+        lods[0].source = &quad;
+        lods[1].source = &shared;
+        StaticMeshImportSlot slots[2];
+        slots[0].slotName = slots[0].importedSlotName = "A";
+        slots[1].slotName = slots[1].importedSlotName = "B";
+        slots[0].material = MaterialAsset;
+        StaticMeshImportSpec spec;
+        spec.lods = Span<const StaticMeshImportLod>(lods);
+        spec.slots = Span<const StaticMeshImportSlot>(slots);
+        FakeContext context(*registry, mesh, allocator);
+        AddReferences(context);
+        return ImportStaticMesh(context, mesh, spec).IsOk();
+    }
+
+    bool Edit() noexcept {
+        StaticMesh* value = Mesh();
+        if (value == nullptr) {
+            return false;
+        }
+
+        const ObjectAccessContext access = registry->OwnerAccess();
+        // 원소를 더하고 참조를 바꾸는 동안 owner의 Borrow를 쥔다(ObjectRegistry 계약).
+        auto held = registry->ResolveForWrite<StaticMesh>(access, mesh);
+        if (!held) {
+            return false;
+        }
+
+        auto extra = registry->AddElement(access, mesh, value->materialSlots);
+        if (!extra) {
+            return false;
+        }
+
+        value->materialSlots[extra.Value()].slotName = Intern("Extra");
+        value->materialSlots[extra.Value()].importedSlotName = Intern("Extra");
+        bool edited = registry
+                          ->SetElementReference(access, mesh, value->materialSlots, 0,
+                                                value->materialSlots[0].material, second)
+                          .IsOk();
+        StaticMeshSourceLod added(allocator);
+        added.hasSource = true;
+        added.source.vertexCount = AddedLodMarker;
+        edited = edited && added.importFile.path.TryAssign("Meshes/Rock_LOD2.glb").IsOk() &&
+                 value->sourceLods.TryPushBack(Move(added)).IsOk();
+        const int32 bases[] = {1, 2};
+        for (const int32 base : bases) {
+            StaticMeshSourceLod generated(allocator);
+            generated.reduction.baseLod = base;
+            edited = edited && value->sourceLods.TryPushBack(Move(generated)).IsOk();
+        }
+
+        value->lodForCollision = 2;
+        MeshSectionInfoEntry first;
+        first.lod = 1;
+        first.info.materialIndex = 1;
+        MeshSectionInfoEntry generated;
+        generated.lod = 3;
+        generated.info.materialIndex = 2;
+        CollisionSphere sphere;
+        sphere.radius = 4.0f;
+        return edited && value->sectionInfo.TryPushBack(first).IsOk() &&
+               value->sectionInfo.TryPushBack(generated).IsOk() &&
+               value->simpleCollision.spheres.TryPushBack(sphere).IsOk();
+    }
+
+    // 슬롯이 B·A 차례인 LOD lodCount개 파일로 재임포트한다.
+    bool Reimport(FakeContext& context, usize lodCount, bool replace) noexcept {
+        StaticMeshImportLod lods[3];
+        for (StaticMeshImportLod& lod : lods) {
+            lod.source = &quad;
+        }
+
+        StaticMeshImportSlot slots[2];
+        slots[0].slotName = slots[0].importedSlotName = "B";
+        slots[1].slotName = slots[1].importedSlotName = "A";
+        slots[0].material = MaterialAsset;
+        slots[1].material = MaterialAsset;
+        StaticMeshImportSpec spec;
+        spec.lods = Span<const StaticMeshImportLod>(lods, lodCount);
+        spec.slots = Span<const StaticMeshImportSlot>(slots);
+        spec.replaceSettingsOnReimport = replace;
+        AddReferences(context);
+        return ImportStaticMesh(context, mesh, spec).IsOk();
+    }
+
+    MeshSource quad;
+    MeshSource shared;
+};
+
+} // namespace
+
+// 재임포트는 파일 LOD 뒤의 따로 넣은 LOD와 생성 LOD를 남긴다(Docs/Design/MeshEditor 10장 MXD19):
+// 앞으로 당기고 축소 기준 LOD·섹션 정보의 LOD와 슬롯 번호를 고치며, 쓰는 슬롯을 뒤에 붙인다.
+// 사용자가 넣은 머티리얼과 단순 충돌도 남고, 파일에서 사라진 파일 LOD(LOD 1)는 지운다.
+TEST(StaticMeshImport_ReimportKeepsAddedLods) {
+    KeepScene scene;
+    REQUIRE(scene.ready);
+    CHECK(scene.Mesh()->sourceLods[1].importedWithBase);
+    FakeContext context(*scene.registry, scene.mesh, scene.allocator, true);
+    REQUIRE(scene.Reimport(context, 1, false));
+    CHECK(context.warningCount == 0);
+    const StaticMesh* mesh = scene.Mesh();
+    REQUIRE(mesh != nullptr && mesh->sourceLods.Size() == 4);
+    CHECK(mesh->sourceLods[0].importedWithBase && mesh->sourceLods[0].source.vertexCount == 4);
+    CHECK(!mesh->sourceLods[1].importedWithBase &&
+          mesh->sourceLods[1].source.vertexCount == AddedLodMarker &&
+          mesh->sourceLods[1].importFile.path.View() == "Meshes/Rock_LOD2.glb");
+    // LOD 1이 사라졌으므로 기준 LOD는 0, 당겨진 LOD 2는 1이다.
+    CHECK(!mesh->sourceLods[2].hasSource && mesh->sourceLods[2].reduction.baseLod == 0 &&
+          mesh->sourceLods[3].reduction.baseLod == 1);
+    REQUIRE(mesh->materialSlots.Size() == 3);
+    CHECK(mesh->materialSlots[0].slotName == scene.Intern("B") &&
+          mesh->materialSlots[0].material.Handle() == scene.material &&
+          mesh->materialSlots[1].slotName == scene.Intern("A") &&
+          mesh->materialSlots[1].material.Handle() == scene.second &&
+          mesh->materialSlots[2].slotName == scene.Intern("Extra"));
+    REQUIRE(mesh->sectionInfo.Size() == 1);
+    CHECK(mesh->sectionInfo[0].lod == 2 && mesh->sectionInfo[0].info.materialIndex == 2);
+    // 충돌 LOD는 당겨진 LOD를 따라간다.
+    CHECK(mesh->lodForCollision == 1);
+    CHECK(mesh->simpleCollision.spheres.Size() == 1 &&
+          mesh->simpleCollision.spheres[0].radius == 4.0f);
+}
+
+// 따로 넣은 LOD와 번호가 겹치면 파일 LOD로 바꾸고 경고한다. 섹션 정보는 그 LOD 번호에 남고 슬롯
+// 번호만 새 차례를 따른다.
+TEST(StaticMeshImport_ReimportReplacesOverlappingLods) {
+    KeepScene scene;
+    REQUIRE(scene.ready);
+    FakeContext context(*scene.registry, scene.mesh, scene.allocator, true);
+    REQUIRE(scene.Reimport(context, 3, false));
+    REQUIRE(context.warningCount == 1);
+    CHECK(context.warningCodes[0] == AssetDiagnosticCode::ImportedLodReplaced &&
+          context.warningDetails[0] == 2);
+    const StaticMesh* mesh = scene.Mesh();
+    REQUIRE(mesh != nullptr && mesh->sourceLods.Size() == 5 && mesh->sectionInfo.Size() == 2);
+    CHECK(mesh->sourceLods[2].importedWithBase && mesh->sourceLods[2].source.vertexCount == 4 &&
+          mesh->sourceLods[2].importFile.path.IsEmpty());
+    CHECK(mesh->sourceLods[3].reduction.baseLod == 1 && mesh->sourceLods[4].reduction.baseLod == 2);
+    CHECK(mesh->sectionInfo[0].lod == 1 && mesh->sectionInfo[0].info.materialIndex == 0 &&
+          mesh->sectionInfo[1].lod == 3 && mesh->sectionInfo[1].info.materialIndex == 2);
+}
+
+// 생성 LOD만 남으면 옛 슬롯은 섹션 정보가 쓰는 것만 남긴다(생성 LOD는 자기 슬롯 이름이 없다). 파일
+// LOD가 대신한 생성 LOD의 축소 설정은 이어받지 않는다.
+TEST(StaticMeshImport_ReimportGeneratedLodsKeepUsedSlots) {
+    KeepScene scene;
+    REQUIRE(scene.ready);
+    {
+        StaticMesh* value = scene.Mesh();
+        auto held =
+            scene.registry->ResolveForWrite<StaticMesh>(scene.registry->OwnerAccess(), scene.mesh);
+        REQUIRE(held);
+        auto unused = scene.registry->AddElement(scene.registry->OwnerAccess(), scene.mesh,
+                                                 value->materialSlots);
+        REQUIRE(unused);
+        value->materialSlots[unused.Value()].slotName = scene.Intern("Unused");
+        value->materialSlots[unused.Value()].importedSlotName = scene.Intern("Unused");
+        // LOD 2를 원본 없는 생성 LOD로 바꾼다.
+        value->sourceLods[2].hasSource = false;
+        value->sourceLods[2].reduction.percentTriangles = 0.25f;
+        value->sourceLods[3].reduction.percentTriangles = 0.5f;
+    }
+
+    FakeContext context(*scene.registry, scene.mesh, scene.allocator, true);
+    REQUIRE(scene.Reimport(context, 3, false));
+    CHECK(context.warningCount == 1 && context.warningDetails[0] == 2);
+    const StaticMesh* mesh = scene.Mesh();
+    REQUIRE(mesh != nullptr && mesh->sourceLods.Size() == 5);
+    CHECK(mesh->sourceLods[2].hasSource && mesh->sourceLods[2].reduction.percentTriangles == 1.0f &&
+          mesh->sourceLods[3].reduction.percentTriangles == 0.5f);
+    REQUIRE(mesh->materialSlots.Size() == 3);
+    CHECK(mesh->materialSlots[2].slotName == scene.Intern("Extra"));
+}
+
+// importedWithBase가 없던 때 만든 에셋: 파일이 준 LOD도 따로 넣은 것으로 보므로 번호가 겹치면
+// 바꾸고 경고하며, 파일이 LOD를 덜 주면 남긴다.
+TEST(StaticMeshImport_ReimportOldAssetWithoutLodRecord) {
+    KeepScene scene;
+    REQUIRE(scene.ready);
+    scene.Mesh()->sourceLods[0].importedWithBase = false;
+    scene.Mesh()->sourceLods[1].importedWithBase = false;
+    {
+        FakeContext context(*scene.registry, scene.mesh, scene.allocator, true);
+        REQUIRE(scene.Reimport(context, 2, false));
+        CHECK(context.warningCount == 1 && context.warningDetails[0] == 1);
+        CHECK(scene.Mesh()->sourceLods.Size() == 5 && scene.Mesh()->sourceLods[1].importedWithBase);
+    }
+
+    scene.Mesh()->sourceLods[1].importedWithBase = false;
+    FakeContext context(*scene.registry, scene.mesh, scene.allocator, true);
+    REQUIRE(scene.Reimport(context, 1, false));
+    CHECK(context.warningCount == 0 && scene.Mesh()->sourceLods.Size() == 5);
+}
+
+// 재임포트에서 처음 생긴 출력은 새 임포트로 다룬다: 옛 값을 지키지 않는다.
+TEST(StaticMeshImport_ReimportNewOutputUsesSpec) {
+    KeepScene scene;
+    REQUIRE(scene.ready);
+    FakeContext context(*scene.registry, scene.mesh, scene.allocator, true);
+    context.newOutput = true;
+    REQUIRE(scene.Reimport(context, 1, false));
+    const StaticMesh* mesh = scene.Mesh();
+    REQUIRE(mesh != nullptr);
+    CHECK(mesh->sourceLods.Size() == 1 && mesh->materialSlots.Size() == 2 &&
+          mesh->sectionInfo.IsEmpty() && mesh->simpleCollision.spheres.IsEmpty() &&
+          mesh->lodForCollision == 0 && context.warningCount == 0);
+}
+
+// replaceSettingsOnReimport면 원본 쪽이 정본이라 LOD·슬롯·머티리얼·충돌이 모두 명세 값이다.
+TEST(StaticMeshImport_ReimportReplaceDropsAddedLods) {
+    KeepScene scene;
+    REQUIRE(scene.ready);
+    FakeContext context(*scene.registry, scene.mesh, scene.allocator, true);
+    REQUIRE(scene.Reimport(context, 1, true));
+    const StaticMesh* mesh = scene.Mesh();
+    REQUIRE(mesh != nullptr);
+    REQUIRE(mesh->sourceLods.Size() == 1 && mesh->materialSlots.Size() == 2);
+    CHECK(mesh->materialSlots[1].material.Handle() == scene.material &&
+          mesh->simpleCollision.spheres.IsEmpty() && context.warningCount == 0);
 }
 
 // 검증 실패의 코드·detail·순서. 모두 저장 전에 실패하므로 bulk를 넘기지 않는다.

@@ -115,6 +115,8 @@ struct ActorBatch {
     uint32 firstPosition = 0;
     // 끊거나 비운 항목 수다(LevelAdoption::droppedEntries).
     uint32 droppedEntries = 0;
+    // components에 LightComponent가 있다(World::LightRevision을 올린다).
+    bool hasLight = false;
     Array<BatchActor> actors;
     Array<BatchComponent> components;
     // slot → actors·components 색인이다(중복·부착 부모 조회).

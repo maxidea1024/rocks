@@ -20,9 +20,9 @@
 
 // 설정 패널 self-test다(Docs/Design/RocksStrata 31장 세부 15). 셸이 패널을 열어 부르고 닫는다.
 // Edit › Configuration에 패널 항목이 있는지, Project Settings Physics 절·Editor Preferences
-// Inspector·Region & Language 절 행 값이 config 값과 같은지, 쓸 층이 없으면 읽기 전용으로 보이는지
-// 본다. 미리보기 게임 언어 행은 후보 콤보이고 첫 후보가 원문 언어다(Docs/Design/Localization 8.4절
-// LZ5e4). 패널·절마다 캡처를 남긴다.
+// Inspector·Region & Language 절 행 값이(Loading & Saving 절은 Load on Startup 행이 서는지) config
+// 값과 같은지, 쓸 층이 없으면 읽기 전용으로 보이는지 본다. 미리보기 게임 언어 행은 후보 콤보이고 첫
+// 후보가 원문 언어다(Docs/Design/Localization 8.4절 LZ5e4). 패널·절마다 캡처를 남긴다.
 namespace rocks::editor {
 
 namespace {
@@ -38,6 +38,9 @@ constexpr StringView SelfTestEditorBranch = "Editor";
 // Editor Preferences에서 볼 절·행이다(Inspector 배율 잠금 — UserConfig bool).
 constexpr StringView SelfTestInspectorSection = "Inspector";
 constexpr StringView SelfTestScaleRatioField = "preserveScaleRatio";
+// Editor Preferences에서 볼 시작 프로젝트 행이다(사용자 정의 행 — 43장 STD262).
+constexpr StringView SelfTestLoadingSection = "LoadingSaving";
+constexpr StringView SelfTestLoadOnStartupRow = "SettingsSectionObject/Startup/LoadOnStartup";
 constexpr StringView SelfTestScaleRatioRow =
     "SettingsSectionObject/Transform/value/preserveScaleRatio";
 // Editor Preferences에서 볼 언어 절·행이다(UserConfig String, 후보 함수 — LZ5e4·LZ5e5a4).
@@ -55,6 +58,7 @@ constexpr StringView SelfTestEditorLanguageRow =
 // 캡처 파일 이름이다.
 constexpr StringView ProjectSettingsCaptureFileName = "ProjectSettings.ppm";
 constexpr StringView EditorPreferencesCaptureFileName = "EditorPreferences.ppm";
+constexpr StringView LoadingSavingCaptureFileName = "LoadingSaving.ppm";
 constexpr StringView RegionAndLanguageCaptureFileName = "RegionAndLanguage.ppm";
 
 // 카탈로그에서 branch.section 절의 형식이다(없으면 빈 TypeId).
@@ -289,6 +293,17 @@ bool SettingsPanel::CheckEditorPreferences(const PanelSelfCheckContext& context)
     if (context.capture.IsBound()) {
         log.Expect(context.capture.Execute(EditorPreferencesCaptureFileName),
                    "the Editor Preferences panel is captured");
+    }
+
+    // Loading & Saving 절의 Startup 범주에 "Load on Startup" 콤보 행이 선다(43장 STD262).
+    const TypeId loading =
+        FindSelfTestSection(session_->Catalog(), SelfTestEditorBranch, SelfTestLoadingSection);
+    const bool loadingShown = view_->Select(loading).IsOk();
+    log.Expect(loadingShown && view_->Inspector()->FindField(SelfTestLoadOnStartupRow).Key() != 0,
+               "the Loading & Saving section has the Load on Startup row");
+    if (context.capture.IsBound()) {
+        log.Expect(context.capture.Execute(LoadingSavingCaptureFileName),
+                   "the Loading & Saving section is captured");
     }
 
     return CheckRegionAndLanguage(context) && log.passed;

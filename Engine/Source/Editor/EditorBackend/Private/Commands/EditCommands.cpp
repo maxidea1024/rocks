@@ -61,8 +61,8 @@ void CopyNumber(const FieldValue& from, FieldValue& to) noexcept {
     to.float64 = from.float64;
 }
 
-// 18.6절 6단계의 값 몫이다(대상마다 경로 쓰기 검사 — 형식·참조 대상, 그 뒤 잎 필드 범위). 사용자
-// 출처 값을 잘랐으면 clamped에 두고 writeValue가 그것을 가리킨다.
+// 18.6절 6단계의 값 몫이다(대상마다 경로 쓰기 검사 — 형식·참조 대상, 그 뒤 경로 필드들의
+// 범위). 사용자 출처 값을 잘랐으면 clamped에 두고 writeValue가 그것을 가리킨다.
 bool CheckValue(ObjectRegistry& registry, const ObjectAccessContext& access,
                 Span<const ObjectHandle> targets, PropertyPath path, const FieldValue& value,
                 CommandOrigin origin, FieldValue& clamped, const FieldValue*& writeValue,
@@ -88,24 +88,28 @@ bool CheckValue(ObjectRegistry& registry, const ObjectAccessContext& access,
         return false;
     }
 
-    const FieldEditorMeta* leaf = chain.fields[chain.count - 1]->editor;
-    if (leaf == nullptr || !HasEditRange(*leaf)) {
-        return true;
-    }
-
+    // struct 필드의 범위는 안의 모든 숫자에 적용된다(벡터 성분·PerPlatform 값). 바깥부터 차례로
+    // 자른다(EditorMetadata 2.3절 5 — Inspector 숫자 칸의 범위도 같은 필드들에서 온다).
     CopyNumber(value, clamped);
-    auto cut = ClampToEditRange(*leaf, clamped);
-    if (!cut) {
-        Reject(result,
-               cut.Error() == ErrorCode::TypeMismatch ? CommandIssue::TypeMismatch
-                                                      : CommandIssue::InvalidValue,
-               NoTargetIndex, cut.Error());
-        return false;
-    }
+    for (usize index = 0; index < chain.count; ++index) {
+        const FieldEditorMeta* meta = chain.fields[index]->editor;
+        if (meta == nullptr || !HasEditRange(*meta)) {
+            continue;
+        }
 
-    if (cut.Value()) {
-        result.clamped = true;
-        writeValue = &clamped;
+        auto cut = ClampToEditRange(*meta, clamped);
+        if (!cut) {
+            Reject(result,
+                   cut.Error() == ErrorCode::TypeMismatch ? CommandIssue::TypeMismatch
+                                                          : CommandIssue::InvalidValue,
+                   NoTargetIndex, cut.Error());
+            return false;
+        }
+
+        if (cut.Value()) {
+            result.clamped = true;
+            writeValue = &clamped;
+        }
     }
 
     return true;

@@ -12,6 +12,7 @@
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Menus/MakeCommandAction.h>
 
 namespace rocks::ui {
 
@@ -358,6 +359,33 @@ TEST(UiFramework_CommandSetHoldsTextAndRejectsEmptyLabel) {
     REQUIRE(set.Commands().Size() == 1);
     CHECK(set.Commands()[0].label.IsIdentical(label));
     CHECK(set.Commands()[0].description.IsIdentical(description));
+}
+
+TEST(UiFramework_CommandListDescribesState) {
+    SystemAllocator allocator;
+    CommandSet set(allocator);
+    BindingManager bindings(allocator);
+    constexpr Guid playId{8, 11};
+    constexpr Guid stopId{8, 12};
+    constexpr Guid otherId{8, 13};
+    REQUIRE(set.Add(playId, Invariant("Play"), Invariant("Plays the sound")));
+    REQUIRE(set.Add(stopId, Invariant("Stop"), Invariant("Stops the sound")));
+    CommandList list(allocator, set, bindings);
+    bool broken = true;
+    REQUIRE(list.Map(playId, {.execute = Delegate<void()>::CreateLambda([]() noexcept {}),
+                              .describe = Delegate<Text()>::CreateLambda([&broken]() noexcept {
+                                  return broken ? Text(Invariant("It has errors")) : Text();
+                              })}));
+    REQUIRE(list.Map(stopId, {.execute = Delegate<void()>::CreateLambda([]() noexcept {})}));
+    CHECK(list.Describe(playId).SourcePattern() == "It has errors");
+    broken = false;
+    CHECK(list.Describe(playId).IsEmpty());
+    // 말이 없는 동작과 매핑되지 않은 명령이다.
+    CHECK(list.Describe(stopId).IsEmpty() && list.Describe(otherId).IsEmpty());
+    const CommandDelegates delegates = MakeCommandAction(list, playId);
+    broken = true;
+    REQUIRE(delegates.describe.IsBound());
+    CHECK(delegates.describe.Execute().SourcePattern() == "It has errors");
 }
 
 TEST(UiFramework_BindingManagerReassignsAtomicallyAndNotifiesReentrantly) {

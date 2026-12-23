@@ -16,6 +16,22 @@ constexpr Guid PropertyId(uint64 low) noexcept {
     return {0xad10000000000000ull, low};
 }
 
+// 모르는 필드 진단만 세는 hook이다.
+class UnknownFieldHooks final : public FieldCodecHooks {
+public:
+    Result<void> Report(const FieldDiagnostic& diagnostic) noexcept override {
+        if (diagnostic.kind == FieldDiagnosticKind::UnknownField) {
+            ++count;
+            field = diagnostic.field;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 count = 0;
+    Guid field{};
+};
+
 bool RegisterProperties(TypeRegistry& types) noexcept {
     return GeneratedType<AbstractBase>::Register(types).IsOk() &&
            GeneratedType<PropertyNode>::Register(types).IsOk() &&
@@ -223,6 +239,23 @@ TEST(ReflectionTransientWireAndAbstractGraphAreRejectedBeforeConstructors) {
                   .Error() == ErrorCode::Unsupported);
         CHECK(AbstractBase::constructions == 0 && AbstractByPolicy::constructions == 0);
         CHECK(objects.Stats().liveObjects == 0 && objects.Stats().reservedObjects == 0);
+        // 건너뛰는 정책이면 모르는 필드로 보고하고 나머지를 복원한다(Docs/Design/SaveGame.ko.md
+        // 5절). 진단을 받을 곳이 없으면 거부한다.
+        {
+            ObjectGraphLoadOptions options;
+            options.policy.transientField = TransientFieldPolicy::SkipAndReport;
+            CHECK(LoadObjectGraph(allocator, objects, types, objects.OwnerAccess(),
+                                  {graph.Value().Data(), graph.Value().Size()}, options)
+                      .Error() == ErrorCode::InvalidArgument);
+            UnknownFieldHooks hooks;
+            options.hooks = &hooks;
+            CHECK(LoadObjectGraph(allocator, objects, types, objects.OwnerAccess(),
+                                  {graph.Value().Data(), graph.Value().Size()}, options)
+                      .IsOk());
+            CHECK(hooks.count == 1);
+            CHECK(hooks.field == PropertyId(0x43));
+        }
+
         // 양성 대조: 같은 조립의 빈 PropertyNode Record는 복원된다(위 거부가 형식 오류로 거짓
         // 통과한 것이 아니다).
         RecordBuilder empty(allocator, GeneratedType<PropertyNode>::Id(), 1);

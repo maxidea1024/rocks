@@ -475,6 +475,7 @@ void NameBinder::DeclareEngine() noexcept {
     widgetController_ = FindName(engine, "WidgetController");
     worldService_ = FindName(engine, "WorldService");
     world_ = FindName(engine, "World");
+    saveData_ = FindName(engine, "SaveData");
 }
 
 void NameBinder::ReportSchema(uint32 schema, SourceSpan span, StringView message) noexcept {

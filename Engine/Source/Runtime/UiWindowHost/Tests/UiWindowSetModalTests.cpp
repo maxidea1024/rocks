@@ -286,6 +286,30 @@ public:
     bool kept = true;
 };
 
+// 창을 닫으려 하면 막고 그 자리에서 물음 모달을 연다(에셋 창 닫기 물음 — Strata 33.15절 2).
+class ClosingQuestion final : public UiWindowSetListener {
+public:
+    ClosingQuestion(UiWindowSet& windows, const SharedPtr<Overlay>& root) noexcept
+        : windows_(windows), root_(root) {
+    }
+
+    Result<void> OnWindowClosing(UiWindow& window, bool closeRequested) noexcept override {
+        if (!closeRequested) {
+            return Result<void>::Success();
+        }
+
+        auto added = windows_.AddModalWindow({.title = Invariant("Ask")}, root_, window);
+        opened = added ? added.Value() : 0;
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    ModalWindowId opened = 0;
+
+private:
+    UiWindowSet& windows_;
+    SharedPtr<Overlay> root_;
+};
+
 struct ModalBench {
     SystemAllocator allocator;
     NullUiRenderer renderer{allocator};
@@ -566,6 +590,64 @@ TEST(UiWindowHost_ModalWindowBlocksOwnerInputAndStacks) {
     CHECK(firstPushed);
 }
 
+// 창을 숨기는 집합(사람 없는 실행 — 33.23절)은 모달을 열고 닫아도 모달과 owner를 화면에 띄우지
+// 않는다. 막힌 owner를 눌러도 모달을 앞으로 가져오지 않고, 시스템 모달은 거절한다. 입력 막기와
+// 닫기는 그대로다.
+TEST(UiWindowHost_HiddenWindowSetNeverShowsModalOrOwner) {
+    ModalBench bench;
+    REQUIRE(bench.Build());
+    CHECK(!bench.windows.AreWindowsHidden());
+    bench.windows.SetWindowsHidden(true);
+    CHECK(bench.windows.AreWindowsHidden());
+    bench.primaryFake->visible = false;
+    const int activations = bench.primaryFake->activations;
+
+    // 크기를 정한 모달은 보통 보이게 만들고, 내용에 맞춘 모달은 크기를 맞춘 뒤 보인다.
+    ModalContent sized;
+    REQUIRE(sized.Build(bench.allocator));
+    auto first = bench.windows.AddModalWindow({.title = Invariant("Sized"), .size = {160, 100}},
+                                              sized.root, *bench.primary);
+    REQUIRE(first);
+    REQUIRE(bench.made.Size() == 1);
+    CHECK(!bench.lastDesc.visible);
+    CHECK(bench.made[0]->activations == 0);
+    ModalContent fitted;
+    REQUIRE(fitted.Build(bench.allocator));
+    auto second =
+        bench.windows.AddModalWindow({.title = Invariant("Fitted")}, fitted.root, *bench.primary);
+    REQUIRE(second);
+    REQUIRE(bench.made.Size() == 2);
+    REQUIRE(bench.Step());
+    REQUIRE(bench.Step());
+    CHECK(bench.made[1]->resizes == 1);
+    CHECK(bench.made[1]->activations == 0);
+    CHECK(bench.windows.IsInputBlocked(*bench.primary));
+
+    const int clicks = bench.primaryContent.clicks;
+    REQUIRE(bench.primaryFake->Click(10, 10));
+    REQUIRE(bench.Step());
+    CHECK(bench.primaryContent.clicks == clicks);
+    CHECK(bench.made[1]->activations == 0);
+
+    int systemModals = 0;
+    CHECK(bench.windows
+              .PostSystemModal(
+                  *bench.primary,
+                  SystemModalTask::CreateLambda(
+                      [&systemModals](const SystemModalOwner&) noexcept { ++systemModals; }))
+              .Error() == ErrorCode::Unsupported);
+    REQUIRE(bench.Step());
+    CHECK(systemModals == 0);
+
+    REQUIRE(bench.windows.CloseModalWindow(second.Value()));
+    CHECK(bench.made[0]->activations == 0);
+    REQUIRE(bench.windows.CloseModalWindow(first.Value()));
+    REQUIRE(bench.Step());
+    CHECK(!bench.windows.IsInputBlocked(*bench.primary));
+    CHECK(!bench.primaryFake->visible);
+    CHECK(bench.primaryFake->activations == activations);
+}
+
 // 막힌 창이 다시 그려지지 않아도(그리기 요청 없음) 막힘 표지는 바로 게시된다 — OS 영역 질의는
 // 그리기와 상관없이 온다(41.7절 9항).
 TEST(UiWindowHost_ModalWindowPublishesBlockedRegionsWithoutRepaint) {
@@ -812,6 +894,45 @@ TEST(UiWindowHost_FrameUpdateOpensAndClosesModalWindows) {
     CHECK(bench.windows.ActiveModalWindow() == nullptr);
     bench.windows.SetFrameUpdate({});
     bench.windows.RemoveListener(order);
+}
+
+// 닫기를 막은 자리에서 연 모달은 기다리지 않고 보인다: 그린 창이 없어도 그 Step이 참을 돌려줘 Run이
+// 바로 다시 돈다.
+TEST(UiWindowHost_RefusedCloseStepsAgainAtOnce) {
+    ModalBench bench;
+    REQUIRE(bench.Build());
+    ModalContent content;
+    ModalContent ask;
+    REQUIRE(content.Build(bench.allocator) && ask.Build(bench.allocator));
+    auto native = UniquePtr<FakeModalWindow>::TryMake(bench.allocator, bench.allocator,
+                                                      platform::WindowFrame::System);
+    REQUIRE(native);
+    FakeModalWindow& fake = *native.Value();
+    REQUIRE(bench.windows.Add(UniquePtr<platform::Window>(Move(native.Value())), content.root,
+                              Invariant("Second")));
+    ClosingQuestion question(bench.windows, ask.root);
+    REQUIRE(bench.windows.AddListener(question));
+    bench.primaryFake->alwaysRepaint = false;
+    fake.alwaysRepaint = false;
+    // 두 창이 더 그릴 것이 없을 때까지 돈다.
+    constexpr int SettleSteps = 8;
+    bool painted = true;
+    for (int step = 0; painted && step < SettleSteps; ++step) {
+        auto stepped = bench.windows.Step();
+        REQUIRE(stepped);
+        painted = stepped.Value();
+    }
+
+    REQUIRE(!painted);
+    fake.closeRequested = true;
+    auto refused = bench.windows.Step();
+    REQUIRE(refused);
+    CHECK(refused.Value() && !fake.closeRequested);
+    REQUIRE(question.opened != 0);
+    REQUIRE(bench.made.Size() == 1);
+    REQUIRE(bench.Settle());
+    CHECK(bench.made[0]->visible);
+    bench.windows.RemoveListener(question);
 }
 
 // 창 목록(33.18절)은 주 창 먼저이고, 모달을 닫은 Step 뒤에는 주 창만 남는다.

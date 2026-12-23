@@ -12,8 +12,17 @@
 
 namespace rocks::editor {
 
+namespace {
+
+bool LevelSelectionMarkLess(const LevelSelectionMark& left,
+                            const LevelSelectionMark& right) noexcept {
+    return ObjectHandleLess(left.component, right.component);
+}
+
+} // namespace
+
 LevelSelectionOutline::LevelSelectionOutline(Allocator& allocator) noexcept
-    : marked_(allocator), desired_(allocator), components_(allocator) {
+    : marked_(allocator), desired_(allocator), selected_(allocator), components_(allocator) {
 }
 
 LevelSelectionOutline::~LevelSelectionOutline() noexcept {
@@ -59,8 +68,8 @@ void LevelSelectionOutline::Unbind() noexcept {
     }
 
     if (world_ != nullptr) {
-        for (const ObjectHandle component : marked_) {
-            Mark(component, EditorSelectionMark::None);
+        for (const LevelSelectionMark& entry : marked_) {
+            Mark(entry.component, EditorSelectionMark::None);
         }
     }
 
@@ -92,21 +101,28 @@ void LevelSelectionOutline::Sync() noexcept {
 
     // 둘 다 handle 순이라 나란히 훑으면 차이가 나온다(문서가 바뀔 때마다 부르므로 선택이 많아도
     // 싸야 한다).
-    algo::Sort(desired_.View(), &ObjectHandleLess);
+    algo::Sort(desired_.View(), &LevelSelectionMarkLess);
     bool changed = false;
     usize before = 0;
     usize after = 0;
     while (before < marked_.Size() || after < desired_.Size()) {
         if (after == desired_.Size() ||
-            (before < marked_.Size() && ObjectHandleLess(marked_[before], desired_[after]))) {
-            Mark(marked_[before], EditorSelectionMark::None);
+            (before < marked_.Size() && LevelSelectionMarkLess(marked_[before], desired_[after]))) {
+            Mark(marked_[before].component, EditorSelectionMark::None);
             ++before;
             changed = true;
-        } else if (before == marked_.Size() || ObjectHandleLess(desired_[after], marked_[before])) {
-            Mark(desired_[after], EditorSelectionMark::Selected);
+        } else if (before == marked_.Size() ||
+                   LevelSelectionMarkLess(desired_[after], marked_[before])) {
+            Mark(desired_[after].component, desired_[after].mark);
             ++after;
             changed = true;
         } else {
+            // 같은 컴포넌트의 표시만 바뀔 수 있다(Selected ↔ Subdued).
+            if (marked_[before].mark != desired_[after].mark) {
+                Mark(desired_[after].component, desired_[after].mark);
+                changed = true;
+            }
+
             ++before;
             ++after;
         }
@@ -120,8 +136,8 @@ void LevelSelectionOutline::Sync() noexcept {
         // 표시는 보냈지만 집합을 쥐지 못했다 — 다음 Sync가 다시 맞추도록 비운다(모두 None으로).
         Log::Warning(LogLevelEditor, "The selection outline lost track of its marks ({Error})",
                      ErrorCodeName(copied.Error()));
-        for (const ObjectHandle component : desired_) {
-            Mark(component, EditorSelectionMark::None);
+        for (const LevelSelectionMark& entry : desired_) {
+            Mark(entry.component, EditorSelectionMark::None);
         }
 
         marked_.Clear();
@@ -155,18 +171,20 @@ void LevelSelectionOutline::Mark(ObjectHandle component, EditorSelectionMark mar
     }
 }
 
-bool LevelSelectionOutline::CollectDesired(Array<ObjectHandle>& out) noexcept {
+bool LevelSelectionOutline::CollectDesired(Array<LevelSelectionMark>& out) noexcept {
     out.Clear();
-    for (const ObjectHandle actor : document_->Selection().Elements()) {
-        // 파괴 대기 actor는 화면에서 곧 사라진다.
-        if (world_->IsPendingDestroy(actor)) {
-            continue;
-        }
+    if (auto read = selected_.Read(*world_, document_->Selection().Elements()); !read) {
+        Log::Warning(LogLevelEditor, "The selection outline could not read the selection ({Error})",
+                     ErrorCodeName(read.Error()));
+        return false;
+    }
 
+    // 컴포넌트를 골랐으면 고르지 않은 것은 약한 색이다(47.4절).
+    const bool componentsSelected = !selected_.Components().IsEmpty();
+    for (const ObjectHandle actor : selected_.Actors()) {
         components_.Clear();
         auto count = world_->GetComponents(actor, {});
         if (!count) {
-            // 이 World의 actor가 아니다(Level의 WorldSettings가 아닌 다른 원소 — 건너뛴다).
             continue;
         }
 
@@ -194,7 +212,10 @@ bool LevelSelectionOutline::CollectDesired(Array<ObjectHandle>& out) noexcept {
                 continue;
             }
 
-            if (auto pushed = out.TryPushBack(component); !pushed) {
+            const EditorSelectionMark mark = componentsSelected && !selected_.Contains(component)
+                                                 ? EditorSelectionMark::Subdued
+                                                 : EditorSelectionMark::Selected;
+            if (auto pushed = out.TryPushBack(LevelSelectionMark{component, mark}); !pushed) {
                 Log::Warning(LogLevelEditor,
                              "The selection outline could not gather components ({Error})",
                              ErrorCodeName(pushed.Error()));

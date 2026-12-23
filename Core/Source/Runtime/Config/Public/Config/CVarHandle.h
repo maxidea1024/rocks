@@ -7,9 +7,9 @@
 #include <Platform/Atomics.h>
 #include <Platform/Memory.h>
 
-// CVar 핸들 타입이다(Docs/Design/CVarSystem/README.ko.md 4절 — CVR1). 핸들은 빌더(Config/CVarBuilder.h)의
-// consteval 변환으로만 만들어지는 상수 초기화 값이다: 전역 생성자가 없고 정적 초기화 순서 문제가
-// 없다. 사용자는 Config/CVar.h를 include한다.
+// CVar 핸들 타입이다(Docs/Design/CVarSystem/README.ko.md 4절 — CVR1). 핸들은
+// 빌더(Config/CVarBuilder.h)의 consteval 변환으로만 만들어지는 상수 초기화 값이다: 전역 생성자가
+// 없고 정적 초기화 순서 문제가 없다. 사용자는 Config/CVar.h를 include한다.
 //
 // 읽기 `Get()`은 이 스레드에 묶인 snapshot(Config/ConfigSnapshot.h)의 번호 칸을 읽는다(7.1절 —
 // 잠금·할당·문자열 연산 없음). 쓰기 `Set`·`Clear`는 어느 스레드에서나 부르고, 바로 검사한 뒤 문맥의
@@ -399,6 +399,20 @@ public:
     //   const float distance = ShadowDistance.Get(world.CVarScope());
     GetResult<T> Get(CVarScopeId scope) const noexcept {
         return detail::ReadBoundScoped<T>(definition_, scope);
+    }
+
+    // 설정 문맥 없이도 도는 코드(에셋 컴파일·도구·시험)의 읽기다(7.1절): 이 스레드에 묶음이 없거나
+    // 어느 문맥에도 등록된 적 없는 핸들이면 Fatal 대신 정의의 기본값이고, 나머지는 `Get()`과 같다.
+    // 늘 설정 문맥이 있는 자리에서는 `Get()`을 쓴다(빠뜨린 등록·묶음을 바로 드러낸다).
+    //
+    // 사용 예:
+    //   const bool allowed = SleepAllowedByDefault.GetOrDefault();   // 쿠킹에서는 기본값
+    GetResult<T> GetOrDefault() const noexcept {
+        if (config::detail::CurrentBinding().snapshot == nullptr || !Index().IsValid()) {
+            return detail::FallbackOf<T>(definition_);
+        }
+
+        return Get();
     }
 
     // 값을 쓴다(6.2절): 범위·Validate·층 권한을 바로 검사해 결과로 알리고(`Clamp()`는 보정한다),

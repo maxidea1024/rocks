@@ -11,6 +11,276 @@
     "AssetKind.StaticMesh": {
       "source": "Static Mesh"
     },
+    "MeshEditor.Details.ApplyBeforeClose": {
+      "source": "Would you like to apply level of detail changes to {Name}?\n\n(No will lose all changes!)"
+    },
+    "MeshEditor.Details.Lod.Build": {
+      "source": "Build Settings"
+    },
+    "MeshEditor.Details.Lod.Category": {
+      "source": "LOD {Lod}"
+    },
+    "MeshEditor.Details.Lod.Generated": {
+      "source": "[generated]"
+    },
+    "MeshEditor.Details.Lod.Info": {
+      "source": "LOD Info"
+    },
+    "MeshEditor.Details.Lod.InlineReduced": {
+      "source": "[inline reduced]"
+    },
+    "MeshEditor.Details.Lod.Reduction": {
+      "source": "Reduction Settings"
+    },
+    "MeshEditor.Details.Lod.Triangles": {
+      "source": "Triangles: {Count}"
+    },
+    "MeshEditor.Details.LodPicker.Auto": {
+      "source": "Auto (LOD 0)"
+    },
+    "MeshEditor.Details.LodPicker.AutoEntryToolTip": {
+      "source": "With Auto LOD selected, LOD 0's properties are visible for editing."
+    },
+    "MeshEditor.Details.LodPicker.AutoToolTip": {
+      "source": "With Auto LOD selected, LOD 0's properties are shown by default"
+    },
+    "MeshEditor.Details.LodPicker.Category": {
+      "source": "LOD Picker"
+    },
+    "MeshEditor.Details.LodPicker.Custom": {
+      "source": "Custom"
+    },
+    "MeshEditor.Details.LodPicker.CustomToolTip": {
+      "source": "Custom Mode shows multiple LOD's properties at the same time for easier editing."
+    },
+    "MeshEditor.Details.LodPicker.Filter": {
+      "source": "Select LOD"
+    },
+    "MeshEditor.Details.LodPicker.Lod": {
+      "source": "LOD {Lod}"
+    },
+    "MeshEditor.Details.LodPicker.Name": {
+      "source": "LOD"
+    },
+    "MeshEditor.Details.LodSettings.ApplyChanges": {
+      "source": "Apply Changes"
+    },
+    "MeshEditor.Details.LodSettings.AutoScreenSize": {
+      "source": "Auto Compute LOD Distances"
+    },
+    "MeshEditor.Details.LodSettings.BuildGroup": {
+      "source": "Build Settings"
+    },
+    "MeshEditor.Details.LodSettings.BuildScaleToolTip": {
+      "source": "The local scale applied when building the mesh"
+    },
+    "MeshEditor.Details.LodSettings.Category": {
+      "source": "LOD Settings"
+    },
+    "MeshEditor.Details.LodSettings.LodCount": {
+      "source": "Number of LODs"
+    },
+    "MeshEditor.Details.LodSettings.LodCountToolTip": {
+      "source": "Automatic mesh reduction is not available. Import LOD levels instead."
+    },
+    "MeshEditor.Details.LodSettings.RemoveLod": {
+      "source": "Remove LOD"
+    },
+    "MeshEditor.Details.LodSettings.RemoveLodQuestion": {
+      "source": "Are you sure you want to remove LOD {Lod} from {Name}?"
+    },
+    "MeshEditor.Details.LodSettings.RemoveLodToolTip": {
+      "source": "Removes this LOD from the Static Mesh"
+    },
+    "MeshEditor.Details.MaterialSlots.Add": {
+      "source": "Add Material Slot"
+    },
+    "MeshEditor.Details.MaterialSlots.AddToolTip": {
+      "source": "Add Material Slot at the end of the Material slot array. Those Material slots can be used to override a LODs section, (not the base LOD)"
+    },
+    "MeshEditor.Details.MaterialSlots.Category": {
+      "source": "Material Slots"
+    },
+    "MeshEditor.Details.MaterialSlots.Count": {
+      "source": "{Count} {Count, plural, one {Material Slot} other {Material Slots}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "MeshEditor.Details.MaterialSlots.DeleteToolTip": {
+      "source": "Delete this material slot"
+    },
+    "MeshEditor.Details.MaterialSlots.DeleteWarning": {
+      "source": "WARNING - Deleting a material slot can break the game play blueprint or the game play code. All indexes after the delete slot will change"
+    },
+    "MeshEditor.Details.MaterialSlots.Element": {
+      "source": "Element {Index}"
+    },
+    "MeshEditor.Details.MaterialSlots.ImportedName": {
+      "source": "Original Imported Material Name: {Name}"
+    },
+    "MeshEditor.Details.MaterialSlots.Name": {
+      "source": "Material Slots"
+    },
+    "MeshEditor.Details.MaterialSlots.None": {
+      "source": "No Materials"
+    },
+    "MeshEditor.Details.MaterialSlots.NoneName": {
+      "source": "None"
+    },
+    "MeshEditor.Details.MaterialSlots.Overlay": {
+      "source": "Overlay Material"
+    },
+    "MeshEditor.Details.MaterialSlots.SkeletalFilter": {
+      "source": "Materials Operation Add Material Slot"
+    },
+    "MeshEditor.Details.MaterialSlots.Slot": {
+      "source": "Slot"
+    },
+    "MeshEditor.Details.MaterialSlots.StaticFilter": {
+      "source": "Add Material Slot"
+    },
+    "MeshEditor.Details.MaterialSlots.Textures.BrowseToolTip": {
+      "source": "Find this texture in the Asset Browser"
+    },
+    "MeshEditor.Details.MaterialSlots.Textures.MaterialToolTip": {
+      "source": "Find {MaterialName}'s textures in the Asset Browser"
+    },
+    "MeshEditor.Details.MaterialSlots.Textures.NoneToolTip": {
+      "source": "Find the material's textures in the Asset Browser (no texture)"
+    },
+    "MeshEditor.Details.MaterialSlots.Textures.ToolTip": {
+      "source": "Find the material's textures in the Asset Browser"
+    },
+    "MeshEditor.Details.Recompute.Blue": {
+      "source": "Enabled using blue mask"
+    },
+    "MeshEditor.Details.Recompute.BlueToolTip": {
+      "source": "Tangents will be recomputed after skinning, for this section, and blended with the base pose normal using the blue vertex color channel as a mask to blend in the recomputed tangents."
+    },
+    "MeshEditor.Details.Recompute.Disabled": {
+      "source": "Disabled"
+    },
+    "MeshEditor.Details.Recompute.DisabledToolTip": {
+      "source": "Tangents will not be recomputed after skinning for this section."
+    },
+    "MeshEditor.Details.Recompute.Green": {
+      "source": "Enabled using green mask"
+    },
+    "MeshEditor.Details.Recompute.GreenToolTip": {
+      "source": "Tangents will be recomputed after skinning, for this section, and blended with the base pose normal using the green vertex color channel as a mask to blend in the recomputed tangents."
+    },
+    "MeshEditor.Details.Recompute.NoMask": {
+      "source": "Enabled with no mask"
+    },
+    "MeshEditor.Details.Recompute.NoMaskToolTip": {
+      "source": "Tangents will be recomputed after skinning for this section."
+    },
+    "MeshEditor.Details.Recompute.Red": {
+      "source": "Enabled using red mask"
+    },
+    "MeshEditor.Details.Recompute.RedToolTip": {
+      "source": "Tangents will be recomputed after skinning, for this section, and blended with the base pose normal using the red vertex color channel as a mask to blend in the recomputed tangents."
+    },
+    "MeshEditor.Details.Sections.CastShadow": {
+      "source": "Cast Shadow"
+    },
+    "MeshEditor.Details.Sections.CastShadows": {
+      "source": "Cast Shadows"
+    },
+    "MeshEditor.Details.Sections.CollisionOffToolTip": {
+      "source": "This LOD is not used for collision, see the LODForCollision setting."
+    },
+    "MeshEditor.Details.Sections.CollisionOnToolTip": {
+      "source": "Controls whether this section ever has per-poly collision. Disabling this where possible will lower memory usage for this mesh."
+    },
+    "MeshEditor.Details.Sections.Disable": {
+      "source": "Disable"
+    },
+    "MeshEditor.Details.Sections.Disabled": {
+      "source": "Disabled"
+    },
+    "MeshEditor.Details.Sections.DisabledToolTip": {
+      "source": "The section will not be rendered."
+    },
+    "MeshEditor.Details.Sections.DistanceField": {
+      "source": "Affect Distance Field Lighting"
+    },
+    "MeshEditor.Details.Sections.Element": {
+      "source": "Section {Section}"
+    },
+    "MeshEditor.Details.Sections.Enable": {
+      "source": "Enable"
+    },
+    "MeshEditor.Details.Sections.EnableCollision": {
+      "source": "Enable Collision"
+    },
+    "MeshEditor.Details.Sections.ForceOpaque": {
+      "source": "Force Opaque"
+    },
+    "MeshEditor.Details.Sections.GenerateUpTo": {
+      "source": "Generate Up To"
+    },
+    "MeshEditor.Details.Sections.GenerateUpToToolTip": {
+      "source": "Generated LODs will use section {Section} up to the specified value, and ignore it for lower quality LODs"
+    },
+    "MeshEditor.Details.Sections.MaterialSlot": {
+      "source": "Material Slot"
+    },
+    "MeshEditor.Details.Sections.Name": {
+      "source": "Sections"
+    },
+    "MeshEditor.Details.Sections.None": {
+      "source": "No Sections"
+    },
+    "MeshEditor.Details.Sections.RecomputeTangents": {
+      "source": "Recompute Tangents"
+    },
+    "MeshEditor.Details.Sections.RecomputeTangentsToolTip": {
+      "source": "Specifies how tangents are recomputed after skinning, at runtime. Requires skin cache to be enabled for this mesh."
+    },
+    "MeshEditor.Details.Sections.SkeletalRayTracing": {
+      "source": "Visible In RayTracing"
+    },
+    "MeshEditor.Details.Sections.SlotClothToolTip": {
+      "source": "Cannot change the material slot when the mesh section use the cloth system."
+    },
+    "MeshEditor.Details.Sections.SlotDefault": {
+      "source": "[{Slot}] {Name} (Default)"
+    },
+    "MeshEditor.Details.Sections.SlotEntryToolTip": {
+      "source": "Set the material slot name for this section"
+    },
+    "MeshEditor.Details.Sections.SlotMissing": {
+      "source": "[{Slot}]"
+    },
+    "MeshEditor.Details.Sections.SlotModified": {
+      "source": "[{Slot}] {Name} (Modified)"
+    },
+    "MeshEditor.Details.Sections.SlotModifiedToolTip": {
+      "source": "This section material slot was change from the default value [{Slot}]."
+    },
+    "MeshEditor.Details.Sections.SlotName": {
+      "source": "[{Slot}] {Name}"
+    },
+    "MeshEditor.Details.Sections.SlotNone": {
+      "source": "None"
+    },
+    "MeshEditor.Details.Sections.SlotUnknown": {
+      "source": "Unknown"
+    },
+    "MeshEditor.Details.Sections.SlotUnreadableToolTip": {
+      "source": "Cannot change the material slot because the source mesh of this LOD could not be read."
+    },
+    "MeshEditor.Details.Sections.StaticRayTracing": {
+      "source": "Visible In Ray Tracing"
+    },
+    "MeshEditor.Details.Sections.TooMany": {
+      "source": "Too many sections to show ({Count})"
+    },
+    "MeshEditor.Preview.LoadFailed": {
+      "source": "The mesh could not be shown. See the Output Log for details."
+    },
     "MeshEditor.Viewport.Hint": {
       "source": "The preview viewport will appear here."
     },

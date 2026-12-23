@@ -3,6 +3,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Text/StringBuilder.h>
+#include <Platform/Memory.h>
+#include <SparksVm/Vm.h>
 
 // 리터럴 공급자·host 언어 함수 표다(Docs/Design/ScriptRuntime/18-EI5a.ko.md 22절 a-D4): VM 링크의
 // Literal·LanguageFunction 참조를 내장 Tag(ScriptHostTags.cpp) 또는 runtime이 등록한 공급자로 묶고,
@@ -61,6 +63,10 @@ const char* LanguageStage(StringView name) noexcept {
 
     if (name.StartsWith("InputAction.")) {
         return "registered by the ScriptInput bridge";
+    }
+
+    if (name.StartsWith("Saves.")) {
+        return "registered by the ScriptSave bridge";
     }
 
     if (name.StartsWith("CVars.") || name.StartsWith("CVarRef.") || name.StartsWith("Settings.") ||
@@ -208,6 +214,44 @@ Result<void> ScriptHost::AddHostValueKind(ScriptHostValueKind kind, ScriptHostVa
     entry.context = context;
     entry.ops = ops;
     return Result<void>::Success();
+}
+
+Result<uint64> ScriptHost::BindRequestProgress(void*, StringView, StringView descriptor, TypeId,
+                                               StringBuilderBase& reason) noexcept {
+    // 수신자 요청 handle Ref 1, 결과 float Scalar 1이다.
+    constexpr StringView Expected = "x>f64";
+    if (descriptor != Expected) {
+        reason.AppendFormat("descriptor '{}' does not match the host signature '{}'", descriptor,
+                            Expected);
+        return Result<uint64>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<uint64>::Success(0);
+}
+
+sparks::VmFaultKind ScriptHost::CallRequestProgress(void* context, uint64,
+                                                    sparks::VmHostCall& call) noexcept {
+    const ScriptHost& host = *static_cast<const ScriptHost*>(context);
+    if (call.Refs().Size() < 1 || call.Scalars().Size() < 1) {
+        return sparks::VmFaultKind::ContractViolation; // 묶을 때 맞췄다
+    }
+
+    const uint64 request = call.Refs()[0];
+    const ScriptHostValueKind kind = ScriptHostValueKindOf(request);
+    double progress = 0.0;
+    const HostValueKindEntry* const entry = kind != ScriptHostValueKind::None
+                                                ? &host.hostValueKinds_[static_cast<usize>(kind)]
+                                                : nullptr;
+    if (entry == nullptr || entry->ops.progress == nullptr ||
+        !entry->ops.progress(entry->context, ScriptHostValueIndexOf(request), progress)) {
+        Log::Error(LogScriptHostLiterals,
+                   "LoadRequest.Progress got a receiver ({Value}) that is not a live load request",
+                   request);
+        return sparks::VmFaultKind::ContractViolation;
+    }
+
+    call.Scalars()[0] = platform::BitCast<uint64>(progress);
+    return sparks::VmFaultKind::None;
 }
 
 ScriptHostValueKind ScriptHost::HostValueKindOfType(TypeId type) const noexcept {

@@ -161,6 +161,18 @@ public:
         return scene_;
     }
 
+    // 이 World의 재생을 맡은 엔진 오디오다(없는 실행이면 null). World가 끝나는 동안에도
+    // Deinitialize까지 같은 값이다 — 재생 함수가 쓰는 것과 같으므로 에셋을 준비하는 코드는
+    // GetEngineSubsystem으로 다시 찾지 않고 이것을 쓴다.
+    //
+    // 사용 예:
+    //   if (AudioEngineSubsystem* engine = audio->EngineAudio()) {
+    //       sound = engine->MakeLoadedPlayable(assets, lease, allocator);
+    //   }
+    AudioEngineSubsystem* EngineAudio() const noexcept {
+        return engine_;
+    }
+
 private:
     void ReleaseScene() noexcept;
 

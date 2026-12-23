@@ -44,7 +44,7 @@ using NavLinkBroadcastFilterDelegate =
 //   });
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Custom Nav Link", HiddenInPicker)
 class ROCKS_NAVIGATION_API NavLinkCustomComponent : public NavLinkSourceComponent,
                                                     public INavLinkCustom {
     ROCKS_GENERATED_BODY()

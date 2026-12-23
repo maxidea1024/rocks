@@ -2,6 +2,7 @@
 
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetCreateArgs.h>
+#include <EditorFramework/Shell/AssetPreview.h>
 
 #include <Core/Delegate.h>
 #include <Core/Lifetime/ModuleLease.h>
@@ -30,6 +31,7 @@ using AssetCreator = Delegate<Result<AssetId>(const AssetCreateArgs&)>;
 // - open: 여는 함수(없으면 묶지 않는다 — 열기는 대체 여는 쪽 몫, STD150).
 // - create: 만드는 함수(있으면 Asset Browser Add 메뉴에 보인다 — 33.12절 5, 파생 타입에는 물려주지
 //   않는다).
+// - preview: 열지 않고 틀어 보는 방법(없어도 된다 — 파생 타입은 가장 가까운 종류의 것을 쓴다).
 // - lease: 등록한 모듈의 코드 lease다(등록이 남은 동안 함수 코드를 보존한다 — 셸 자신은 비워도
 //   된다).
 //
@@ -42,6 +44,7 @@ struct AssetKindDesc {
     uint32 categories = 0;
     AssetOpener open{};
     AssetCreator create{};
+    AssetPreview preview{};
     ModuleLease lease{};
 };
 

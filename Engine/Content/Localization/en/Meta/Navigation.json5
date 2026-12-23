@@ -5,7 +5,7 @@
   "domain": "Navigation",
   "texts": {
     "0329ac96-90bb-0600-3a37-3579c3b76f0d": {
-      "source": "Nav Modifier Component",
+      "source": "Nav Modifier",
       "context": "rocks::NavModifierComponent DisplayName"
     },
     "03393b1b-0752-2c77-78bd-afb3ac511cc9": {
@@ -45,7 +45,7 @@
       "context": "rocks::NavLink::supportedAgents DisplayName"
     },
     "138a93fd-437b-8944-ecc8-008e24102f6c": {
-      "source": "Nav Link Custom Component",
+      "source": "Custom Nav Link",
       "context": "rocks::NavLinkCustomComponent DisplayName"
     },
     "144e734c-a3bb-d42d-027d-5ccba2587c7b": {
@@ -121,7 +121,7 @@
       "context": "rocks::NavLinkCustomComponent::disabledArea Help"
     },
     "38a2da01-e785-eb0b-65ad-12c58ed6b29b": {
-      "source": "Navigation Invoker Component",
+      "source": "Navigation Invoker",
       "context": "rocks::NavigationInvokerComponent DisplayName"
     },
     "39adb0e5-cd9d-eb77-cbaa-d55c0e3dfb08": {
@@ -149,11 +149,11 @@
       "context": "Category Agents"
     },
     "3f74641a-3a62-42d9-dd34-6fa46a064afa": {
-      "source": "Nav Link Component",
+      "source": "Nav Link",
       "context": "rocks::NavLinkComponent DisplayName"
     },
     "417f6eb7-afdc-9c91-5e80-98be3e6df319": {
-      "source": "Nav Relevant Component",
+      "source": "Nav Relevant",
       "context": "rocks::NavRelevantComponent DisplayName"
     },
     "41b60530-1847-5ca5-7aa9-e4476ea9e2af": {
@@ -569,7 +569,7 @@
       "context": "rocks::NavCrowdSettings::enabled DisplayName"
     },
     "c3160804-eee0-eaaf-c99a-2cfa60dfdb02": {
-      "source": "Spline Nav Modifier Component",
+      "source": "Spline Nav Modifier",
       "context": "rocks::SplineNavModifierComponent DisplayName"
     },
     "c35c5c17-f055-d8e3-1f9d-a650d6128a47": {

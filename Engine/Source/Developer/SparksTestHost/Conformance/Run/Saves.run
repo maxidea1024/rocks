@@ -1,0 +1,88 @@
+# Saves requests (7.6): the host completes them with an object, without a value ('done') or with a scalar
+# ('value n'); 'await' reads Result<T>, 'try await' ends the execution on an error; a completion whose shape
+# does not match the awaited type is a ContractViolation.
+new #1 Progress -> ok (0 steps)
+hook #1 Enable -> ok (0 steps)
+Progress.Load(#1) -> suspended (23 steps)
+  log info "before false 0.0"
+  host saves Load<SaveData>("Main") -> #2
+load #2 #3 -> ok
+advance 0 -> ok (0 suspended)
+  host release #2
+  resume #1 Progress.Load -> ok (7 steps)
+  log info "loaded"
+fields #1 -> Progress(Data: #3)
+Progress.Store(#1) -> suspended (9 steps)
+  host saves Save(#3, "Main") -> #4
+load #4 done -> ok
+advance 0 -> ok (0 suspended)
+  host release #4
+  resume #1 Progress.Store -> ok (11 steps)
+  log info "saved"
+Progress.Store(#1) -> suspended (9 steps)
+  host saves Save(#3, "Main") -> #5
+load #5 error 9 -> ok
+advance 0 -> ok (0 suspended)
+  host release #5
+  resume #1 Progress.Store -> ok (17 steps)
+  log warning "save failed Busy"
+Progress.StoreTry(#1) -> suspended (9 steps)
+  host saves Save(#3, "Main") -> #6
+load #6 done -> ok
+advance 0 -> ok (0 suspended)
+  host release #6
+  resume #1 Progress.StoreTry -> ok (6 steps)
+  log info "stored"
+Progress.StoreTry(#1) -> suspended (9 steps)
+  host saves Save(#3, "Main") -> #7
+load #7 error 9 -> ok
+advance 0 -> ok (0 suspended)
+  host release #7
+  resume #1 Progress.StoreTry -> ended error(8) (3 steps)
+Progress.Check(#1, "Main") -> suspended (4 steps)
+  host saves Exists("Main") -> #8
+load #8 value 1 -> ok
+advance 0 -> ok (0 suspended)
+  host release #8
+  resume #1 Progress.Check -> ok (29 steps)
+  log info "exists true"
+Progress.Check(#1, "Main") -> suspended (4 steps)
+  host saves Exists("Main") -> #9
+load #9 error 9 -> ok
+advance 0 -> ok (0 suspended)
+  host release #9
+  resume #1 Progress.Check -> ok (15 steps)
+  log warning "exists failed"
+Progress.CheckTry(#1, "Main") -> suspended (4 steps)
+  host saves Exists("Main") -> #10
+load #10 value 0 -> ok
+advance 0 -> ok (0 suspended)
+  host release #10
+  resume #1 Progress.CheckTry -> ok (9 steps)
+  log info "found false"
+Progress.Both(#1, "Main") -> suspended (17 steps)
+  host saves Save(#3, "Main") -> #11
+  host saves Exists("Main") -> #12
+load #11 done -> ok
+load #12 value 1 -> ok
+advance 0 -> ok (1 suspended)
+  resume #1 Progress.Both -> suspended (2 steps)
+advance 0 -> ok (1 suspended)
+  resume #1 Progress.Both -> suspended (2 steps)
+advance 0 -> ok (0 suspended)
+  host release #12
+  host release #11
+  resume #1 Progress.Both -> ok (12 steps)
+  log info "both true"
+Progress.Wrong(#1, "Main") -> suspended (4 steps)
+  host saves Exists("Main") -> #13
+load #13 done -> ok
+advance 0 -> ok (0 suspended)
+  host release #13
+  resume #1 Progress.Wrong -> fault ContractViolation at 56:21 (0 steps)
+Progress.Forget(#1) -> void (11 steps)
+  host saves New<HeroSave>() -> #14
+  host saves SaveAndForget(#14, "Auto") -> void
+fields #1 -> Progress(Data: #14)
+stats -> waits 0, suspended 0, skipped 0
+detach #1 -> ok

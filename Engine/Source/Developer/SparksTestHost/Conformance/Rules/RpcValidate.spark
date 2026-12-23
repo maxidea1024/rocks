@@ -1,0 +1,151 @@
+open class Base : ScriptableComponent {
+    @edit var Limit = 3;
+    var Count = 0;
+
+    fn BaseCheck(slot: int): bool {
+        return slot < Limit;
+    }
+
+    open fn OpenCheck(slot: int): bool {
+        return slot < 1;
+    }
+
+    @rpc(Server, Validate: OpenCheck) fn BaseUse(slot: int) {
+        _ = slot;
+    }
+}
+
+class Loud : Base {
+    override fn OpenCheck(slot: int): bool {
+        Count = slot;
+        return true;
+    }
+}
+
+class Good : Base {
+    var Last: Actor?;
+
+    @rpc(Server, Validate: Check) fn Use(slot: int, by: Actor?) {
+        _ = slot;
+        _ = by;
+    }
+
+    @rpc(Server, Validate: BaseCheck) fn UseBase(slot: int) {
+        _ = slot;
+    }
+
+    @rpc(Server, Validate: Pure) fn UsePure(value: int) {
+        _ = value;
+    }
+
+    @rpc(Server, Validate: Empty) fn UseEmpty() {
+    }
+
+    fn Check(index: int, other: Actor?): bool {
+        _ = other;
+        return index >= 0 && Helper(index);
+    }
+
+    fn Helper(index: int): bool {
+        return index < Count;
+    }
+
+    @pure fn Pure(value: int): bool {
+        return value > 0;
+    }
+
+    fn Empty(): bool {
+        return Last == null;
+    }
+}
+
+class Wrong : ScriptableComponent {
+    var Count = 0;
+    event Checked();
+
+    @rpc(Server, Validate: Missing) fn A() {
+    }
+
+    @rpc(Server, Validate: Count) fn B() {
+    }
+
+    @rpc(Server, Validate: Later) fn C() {
+    }
+
+    @rpc(Server, Validate: NoResult) fn D() {
+    }
+
+    @rpc(Server, Validate: Maybe) fn E() {
+    }
+
+    @rpc(Server, Validate: One) fn F() {
+    }
+
+    @rpc(Server, Validate: One) fn G(value: float) {
+        _ = value;
+    }
+
+    @rpc(Server, Validate: One) fn H(value: int?) {
+        _ = value;
+    }
+
+    @rpc(Server, Validate: Writes) fn I() {
+    }
+
+    @rpc(Server, Validate: CallsWrites) fn J() {
+    }
+
+    @rpc(Server, Validate: Emits) fn K() {
+    }
+
+    @rpc(Server, Validate: DescribeState) fn L(detailed: bool) {
+        _ = detailed;
+    }
+
+    @rpc(Server, Validate: PureWrites) fn M() {
+    }
+
+    @rpc(Server, Validate: Names) fn N() {
+    }
+
+    async fn Later(): bool {
+        await NextTick();
+        return true;
+    }
+
+    fn NoResult() {
+    }
+
+    fn Maybe(): bool? {
+        return null;
+    }
+
+    fn One(value: int): bool {
+        return value > 0;
+    }
+
+    fn Writes(): bool {
+        Count += 1;
+        return true;
+    }
+
+    fn CallsWrites(): bool {
+        return Writes();
+    }
+
+    fn Emits(): bool {
+        emit Checked();
+        return true;
+    }
+
+    @pure fn PureWrites(): bool {
+        Count += 1;
+        return true;
+    }
+
+    fn Names(): bool {
+        _ = Caller;
+        _ = RpcTime;
+        return true;
+    }
+}

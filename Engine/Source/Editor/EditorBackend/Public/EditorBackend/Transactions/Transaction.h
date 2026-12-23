@@ -134,6 +134,8 @@ private:
     Array<UniquePtr<TransactionStep>> steps_;
     Array<TransactionPackage> packages_;
     bool incomplete_ = false;
+    // packages_에 적지 못한 패키지가 있다(할당 실패 — TransactionHistory::PackageRange).
+    bool packagesLost_ = false;
     // 열린 동안 기록 없이 바뀐 패키지가 있었다(TransactionHistory::MarkPackages — 19.3절). 버릴 때
     // 되돌리지 않고 적용 fence는 dirty로 둔다.
     bool outsideChange_ = false;

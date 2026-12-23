@@ -500,7 +500,8 @@ Result<void> CacheRoot::Refresh(const Element& root, int32 layer) noexcept {
 
                 compatible &=
                     old.layer == updated.layer && old.resource == updated.resource &&
-                    old.material == updated.material && old.operation == updated.operation &&
+                    old.material == updated.material && old.noEncode == updated.noEncode &&
+                    old.operation == updated.operation &&
                     old.cornerRadius == updated.cornerRadius &&
                     old.roundedBox == updated.roundedBox &&
                     old.roundedSize == updated.roundedSize &&

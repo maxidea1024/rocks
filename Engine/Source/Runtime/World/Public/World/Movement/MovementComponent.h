@@ -50,7 +50,7 @@ enum class PlaneConstraintAxis : uint8 {
 //   }
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Movement", HiddenInPicker)
 class ROCKS_WORLD_API MovementComponent : public Component {
     ROCKS_GENERATED_BODY()
 

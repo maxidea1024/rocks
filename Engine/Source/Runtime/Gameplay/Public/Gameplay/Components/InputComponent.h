@@ -23,7 +23,7 @@ namespace rocks {
 //   }
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Input", HiddenInPicker)
 class ROCKS_GAMEPLAY_API InputComponent : public Component {
     ROCKS_GENERATED_BODY()
 

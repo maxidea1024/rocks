@@ -19,6 +19,8 @@ inline constexpr StringView TranslatorParticlesNamespace = "Particles";
 inline constexpr StringView TranslatorSystemNamespace = "System";
 inline constexpr StringView TranslatorEmitterNamespace = "Emitter";
 inline constexpr StringView TranslatorEngineNamespace = "Engine";
+// 사용자 매개변수 이름공간이다(UE USER_NAMESPACE).
+inline constexpr StringView TranslatorUserNamespace = "User";
 // 이미터 시뮬레이션 위치 엔진 이름이다(입자 위치 기본값 근원·컴파일 상수).
 inline constexpr StringView TranslatorSimulationPositionName = "Engine.Emitter.SimulationPosition";
 // 기본값 핀 연결 사슬의 맵 뿌리인 번역기 상수 Input 이름이다(UE TRANSLATOR_PARAM_BEGIN_DEFAULTS

@@ -1,6 +1,6 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-20, 개정 24. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-23, 개정 25. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
@@ -17,6 +17,7 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | [03-GraphLook](03-GraphLook.ko.md) | 그래프 화면 시각 정돈(GraphView 기본 모양 — MEG1–MEG8, ME0 범위, 대체되는 NodeGraph 결정) |
 | [04-Stages](04-Stages.ko.md) | 단계 ME0–ME9, 선행·막힘, 완료 기준, 화면 확인, 창 상태 표시줄 |
 | [05-ME1Details](05-ME1Details/README.ko.md) | ME1 세부: 하위 단계 ME1a–ME1d, 탭 줄 숨김, 저장 전 hook 테이블, 그래프 세션 닫기·셸 소유, 공개 에셋 편집기 host API(창 틀·메뉴·창마다 서랍·배치), EditorMaterial 모듈, 일반 에셋 만들기, 다른 세션 요청, 시험 |
+| [06-Preview](06-Preview.ko.md) | 3D 미리보기: 도형과 고른 메시, 처음 도형, 안내 글, 툴바 묶음, 설정 |
 
 ## 요약
 
@@ -65,3 +66,6 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 22 | 2026-12-18 | ME1d 세부(5.8절 ME1d, 5.10절, 2.1절 MED13): 셸 에셋 세션 걸기(`ShellExtensions::AttachAssetSession`), 머티리얼 종류 `create`(`MaterialEditorRegistration::Create` — 실패는 Error와 셸 알림), init `FillNewMaterial`·`FillNewMaterialGraph`(결과 노드 하나 — schema `CreateDefaultNodes`를 mutator로). 만든 뒤 편집기를 열지 않음(UE `OnFinalizeCreateAsset` — 정정). `/Engine/Editor/Tests` 시험 텍스처·머티리얼은 고정 id로 임포트하고 `EngineContent.json5`에 넣지 않음(requiredAssets가 `/Engine/Editor` 거부 — 정정). self-test `CheckEngineTestMaterial`·`CheckNewMaterial`(저장 왕복). |
 | 23 | 2026-12-20 | ME1e 세부(5.8절 ME1e, 5.2절, 5.10절 — 사용자 지적: 메뉴에서 Constant를 골라도 아무 일이 없고 문맥 메뉴도 안 되는 듯): 원인은 NodeGraph GD-V48의 빈 속성(mutator `PropertiesSchema` 거부). NodeGraph 개정 40 `GraphSchema::WriteNewNodeProperties`, `MaterialGraphSchema` 구현(UE `CreateMaterialExpressionEx` — textDefaults, 파라미터 Guid·이름 `_N`, 함수 입출력 id, ComponentMask·StaticComponentMaskParameter 초기값), 남는 것(TransformPosition enum·DynamicParameter·자동 에셋 넣기·E15), 캔버스 Warning에 mutator 사유 |
 | 24 | 2026-12-20 | ME1e 정정(5.8절 ME1e 세부 3 — 렌더 세션이 알린 policy material-todo 실패): TransformPosition 후속을 `TODO(ME1e-…)` 대신 산문 주석으로 둔다. 머티리얼 층 `TODO(` 표기는 19.4.1절 선행 `TODO(MPQ-<이름>)` 전용(머티리얼 19.2.1절)이고, 이 후속은 머티리얼 선행이 아니라 NodeGraph `NodePropertyWriter` enum 쓰기 몫이다 |
+| 25 | 2026-12-23 | 편집기 등록 하나를 여러 타입이 나눠 쓴다(5.7절 세부 2 — 텍스처 편집기): `RegisterAssetEditor(Span<const TypeId>, …)`, 등록이 빠질 때 알림은 등록마다 한 번이고 타입 목록을 받는다 |
+| 26 | 2026-12-23 | 6장 미리보기(AP5 — Strata 48.8절): 쿠킹한 에셋을 그대로 그림, 도형은 사용자 설정, 처음 도형은 `preview.mesh`, 그릴 수 없으면 까닭 글, 도형 콤보 |
+| 27 | 2026-12-23 | 5.4절: 저장하지 않고 쓰는 쪽이 부르는 `AssetEditing::PrepareWrite`(앞검사와 hook — Strata 50장 개정 3) |

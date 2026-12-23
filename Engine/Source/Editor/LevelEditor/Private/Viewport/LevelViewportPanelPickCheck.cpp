@@ -12,12 +12,14 @@
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorViewport/EditorViewportProjection.h>
 #include <Platform/Clock.h>
+#include <World/Lights/PointLight.generated.h>
 #include <World/Primitives/TriggerBox.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 
 // 레벨 viewport 클릭·사각형 선택 self-check다(Docs/Design/RocksStrata 42.9절 6): 실제 렌더러에
 // 큐브를 놓고 빈 곳 클릭·가운데 클릭·전체 사각형의 결과를 선택과 외곽선 표시로 본다. 트리거
-// 상자(선으로만 그리는 편집 요소)도 모서리 선 클릭으로 고르는지 본다.
+// 상자(선으로만 그리는 편집 요소)도 모서리 선 클릭으로, 그려지는 모양이 없는 Point Light는 아이콘
+// 클릭으로 고르는지 본다(45.6절).
 namespace rocks::editor {
 
 namespace {
@@ -25,6 +27,7 @@ namespace {
 constexpr StringView PickCheckCubePath = "/Engine/BasicShapes/Cube";
 constexpr StringView PickCheckCaptureFileName = "LevelViewportPicking.ppm";
 constexpr StringView PickCheckTriggerCaptureFileName = "LevelViewportTriggerPicking.ppm";
+constexpr StringView PickCheckIconCaptureFileName = "LevelViewportIconPicking.ppm";
 // 트리거 상자 반 크기(cm — UE ATriggerBox BoxExtent 40)다. 세로 모서리 가운데를 누른다.
 constexpr double PickCheckTriggerHalfExtent = 40.0;
 // 빈 곳 클릭 자리다(viewport 크기의 1/8 — 배치 거리의 큐브는 화면 가운데 1/8쯤만 덮는다).
@@ -175,8 +178,39 @@ bool LevelViewportPanel::CheckPicking(const PanelSelfCheckContext& context) noex
                "the picked trigger box is captured");
     }
 
-    // 뒤 장면 검사는 빈 레벨을 본다.
     expect(undoAll(), "undo removes the trigger box and its selection");
+
+    // Point Light는 화면 가운데의 아이콘으로 고른다. 그림이 아직 올라오지 않았으면 결과가 빈
+    // 곳이다 — 그려질 때까지 다시 누른다.
+    const bool lightPlaced =
+        PlacementMenus::PlaceActor(allocator_, menuContext, GeneratedType<PointLight>::Id(),
+                                   LevelViewportPlacementLocation(viewport_->Navigation().Camera()))
+            .IsSuccess();
+    if (!expect(lightPlaced && selection.Count() == 1,
+                "a point light is placed in front of the viewport")) {
+        (void)undoAll();
+        return false;
+    }
+
+    const ObjectHandle light = selection.Elements()[0];
+    const auto lightSelected = [&selection, light]() noexcept {
+        return selection.Count() == 1 && selection.Contains(light);
+    };
+    expect(click(empty, deadline) && selection.Count() == 0,
+           "clicking an empty spot clears the point light selection");
+    answered = click(center, deadline);
+    while (answered && !lightSelected() && !deadline.Passed()) {
+        answered = click(center, deadline);
+    }
+
+    expect(answered && lightSelected(), "clicking the point light icon selects the light");
+    if (context.capture.IsBound()) {
+        expect(context.capture.Execute(PickCheckIconCaptureFileName),
+               "the picked point light icon is captured");
+    }
+
+    // 뒤 장면 검사는 빈 레벨을 본다.
+    expect(undoAll(), "undo removes the point light and its selection");
     return passed;
 }
 

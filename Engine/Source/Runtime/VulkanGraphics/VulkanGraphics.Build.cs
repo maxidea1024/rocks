@@ -1,4 +1,5 @@
 using Rocks.Build;
+using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
 /// <summary>
@@ -10,6 +11,9 @@ using Rocks.Build.Rules;
 public sealed class VulkanGraphics : EngineModuleRules
 {
     protected override string ModuleName => "VulkanGraphics";
+
+    // Dedicated servers create no graphics device (Docs/Design/BuildTargets section 3.7).
+    protected override ModuleType ModuleType => ModuleType.ClientOnly;
 
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;

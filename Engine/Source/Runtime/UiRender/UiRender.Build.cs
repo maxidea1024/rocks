@@ -14,7 +14,8 @@ public sealed class UiRender : EngineModuleRules
 
     // The module lifetime object reads the host services (ModuleLoader start context).
     // nanosvg rasterizes SVG vector images and icons (UiToolkit 17.2); no nanosvg type appears in the public headers.
+    // DeterministicMath encodes clear colors and glass tints for gamma space targets (UiToolkit 53.8).
     // UiRender does not depend on RendererShaders so UI-only programs do not register the renderer shader types.
     // RasterCodec builds the signed distance fields of vector images for arbitrary glass shapes (UiToolkit 43.8).
-    protected override string[] PrivateDependencies => ["ModuleLoader", "NanoSvg", "RasterCodec"];
+    protected override string[] PrivateDependencies => ["DeterministicMath", "ModuleLoader", "NanoSvg", "RasterCodec"];
 }

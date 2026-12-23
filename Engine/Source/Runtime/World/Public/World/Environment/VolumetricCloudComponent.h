@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Math/Color.h>
 #include <Core/Result.h>
 #include <Meta/Annotations.h>
@@ -25,7 +26,7 @@ enum class VolumetricCloudTracingMaxDistanceMode : uint8 {
 //   (void)cloud.SetMaterial(cloudMaterial);
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Volumetric Cloud", Category = "Rendering")
 class ROCKS_WORLD_API VolumetricCloudComponent : public SceneComponent {
     ROCKS_GENERATED_BODY()
 
@@ -52,6 +53,11 @@ public:
     explicit VolumetricCloudComponent(Allocator& allocator) noexcept
         : SceneComponent(allocator), material_(allocator) {
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 뷰포트 아이콘이다(Docs/Design/RocksStrata 45.3절).
+    AssetId EditorSprite() const noexcept override;
+#endif
 
     // 층 바닥 고도(km)다. 오류: 비유한(UE는 범위가 UI뿐이다).
     float LayerBottomAltitude() const noexcept {

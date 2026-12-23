@@ -54,6 +54,8 @@ ProgressTaskHandle ChildBegin(StringView title, ProgressTaskId parent,
 //   no-end       begin 뒤 end 없이 종료 0
 //   no-control   수신 없이(stdin을 보지 않음) 끝까지 → Succeeded, 종료 0
 //   bad-version  다른 판의 줄을 쓴 뒤 정상 진행 → 종료 0
+//   stuck-silent begin 뒤 줄을 내지 않고 끝나지 않음(부모 멈춤 시계 경로)
+//   stuck-alive  alive 줄은 계속 내지만 일의 수가 그대로이고 끝나지 않음
 int ProgressChildProbe(int argc, const char* const* argv) noexcept {
     if (argc < 4) {
         return 90;
@@ -67,7 +69,14 @@ int ProgressChildProbe(int argc, const char* const* argv) noexcept {
 
     int code = 0;
     {
-        ProgressJsonlWriter jsonl(allocator);
+        platform::Atomic<uint64> stuckWork{1};
+        ProgressJsonlWriterDesc writer;
+        if (scenario == StringView("stuck-alive")) {
+            writer.workCounter = &stuckWork;
+            writer.aliveIntervalNanoseconds = 0;
+        }
+
+        ProgressJsonlWriter jsonl(allocator, writer);
         if (scenario == StringView("bad-version")) {
             const char line[] = "{\"v\":2,\"e\":\"begin\",\"id\":1}\n";
             (void)platform::WriteStandardStream(platform::StandardStream::Output, line,
@@ -98,8 +107,14 @@ int ProgressChildProbe(int argc, const char* const* argv) noexcept {
             ChildFlush(jsonl);
             control.Stop();
             code = ProgressCancelledExitCode;
-        } else if (scenario == StringView("ignore-cancel")) {
+        } else if (scenario == StringView("ignore-cancel") ||
+                   scenario == StringView("stuck-silent")) {
             for (;;) {
+                platform::SleepFor(ChildWaitMilliseconds);
+            }
+        } else if (scenario == StringView("stuck-alive")) {
+            for (;;) {
+                ChildFlush(jsonl);
                 platform::SleepFor(ChildWaitMilliseconds);
             }
         } else {
@@ -478,6 +493,89 @@ TEST(Progress_ChildProcessForcedTermination) {
     CHECK(run.exit.kind != platform::ProcessExitKind::Exited ||
           run.exit.code != static_cast<uint32>(ProgressCancelledExitCode));
     CHECK(run.ends.failed == 1);
+}
+
+// 시험 35: 멈춤 시계는 소식마다 0으로 돌아가고, 깨진 줄과 수가 그대로인 alive는 소식이 아니다.
+TEST(Progress_ChildReaderStallClock) {
+    Hub hub;
+    REQUIRE(hub.ready);
+    ProgressTaskHandle parent = hub.Begin("Parent");
+    constexpr uint32 LimitMilliseconds = 3000;
+    // 한 번에 더할 수 있는 최대 시간이다. 두 번까지는 한도 안이고 세 번째에 넘는다.
+    constexpr uint64 Step = MaxChildStallStepNanoseconds;
+    ChildProgressReaderDesc desc;
+    desc.parent = parent.Id();
+    desc.stallLimitMilliseconds = LimitMilliseconds;
+    {
+        ChildProgressReader reader(hub.allocator, desc);
+        CHECK(!reader.AddStallTime(Step));
+        // 아무리 긴 시간도 한 번에는 Step까지만 더한다.
+        CHECK(!reader.AddStallTime(Step * 1000));
+        CHECK(reader.AddStallTime(Step));
+
+        const StringView news[] = {
+            "{\"v\":1,\"e\":\"begin\",\"id\":1,\"parent\":0,\"title\":\"A\"}",
+            "{\"v\":1,\"e\":\"progress\",\"id\":1,\"shape\":\"count\",\"done\":1,\"total\":4}",
+            "{\"v\":1,\"e\":\"end\",\"id\":1,\"outcome\":\"succeeded\"}",
+            "{\"v\":1,\"e\":\"lost\",\"count\":1}",
+            "{\"v\":1,\"e\":\"alive\",\"work\":0}",
+            "{\"v\":1,\"e\":\"alive\",\"work\":5}"};
+        for (const StringView line : news) {
+            REQUIRE(reader.FeedLine(line));
+            CHECK(!reader.AddStallTime(Step));
+            CHECK(!reader.AddStallTime(Step));
+        }
+
+        REQUIRE(reader.FeedLine("{\"v\":1,\"e\":\"alive\",\"work\":5}"));
+        CHECK(reader.FeedLine("{\"v\":1,\"e\":\"alive\"}").Error() == ErrorCode::CorruptData);
+        CHECK(reader.FeedLine("{broken").Error() == ErrorCode::CorruptData);
+        CHECK(reader.AddStallTime(Step));
+
+        // 판이 달라 끊은 뒤에는 아무 줄이나 소식이다.
+        CHECK(reader.FeedLine("{\"v\":2}").Error() == ErrorCode::Unsupported);
+        CHECK(!reader.AddStallTime(Step));
+        CHECK(!reader.AddStallTime(Step));
+        CHECK(reader.FeedLine("anything").Error() == ErrorCode::Unsupported);
+        CHECK(!reader.AddStallTime(Step));
+        CHECK(!reader.Stalled());
+    }
+
+    desc.stallLimitMilliseconds = 0;
+    ChildProgressReader unlimited(hub.allocator, desc);
+    for (uint32 count = 0; count < 10; ++count) {
+        CHECK(!unlimited.AddStallTime(Step));
+    }
+
+    CHECK(parent.Finish(ProgressOutcome::Succeeded));
+}
+
+// 시험 35: 줄이 끊긴 자식과 일의 수가 그대로인 자식을 강제 종료한다. 두 자식 모두 스스로 끝나지
+// 않으므로 한도의 길이는 시험 시간만 정한다.
+TEST(Progress_ChildProcessStallTermination) {
+    if (!rocks::test::ProcessSpawnExpected()) {
+        return;
+    }
+
+    REQUIRE(ChildProbeRegistered);
+    Hub hub;
+    REQUIRE(hub.ready);
+    constexpr uint32 LimitMilliseconds = 300;
+    const char* const scenarios[] = {"stuck-silent", "stuck-alive"};
+    for (const char* const scenario : scenarios) {
+        ProgressTaskHandle parent = hub.Begin("Parent");
+        ChildProcess child;
+        REQUIRE(child.Start(scenario, platform::ProcessStreamMode::Null));
+        ChildProgressReaderDesc desc;
+        desc.parent = parent.Id();
+        desc.stallLimitMilliseconds = LimitMilliseconds;
+        ChildProgressReader reader(hub.allocator, desc);
+        REQUIRE(reader.Run(child.process));
+        CHECK(reader.Stalled());
+        CHECK(reader.Terminated());
+        CHECK(!reader.SentCancel());
+        CHECK(reader.LiveSubtasks() == 0);
+        (void)parent.Finish(ProgressOutcome::Failed);
+    }
 }
 
 // 10.1절: JSONL로 옮긴 작업 트리는 부모 쪽에서 같은 비율로 합성된다 — 가중치(weight·selfWeight)와

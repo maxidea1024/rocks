@@ -1,3 +1,5 @@
+#include <Base/Compiler.h>
+#include <World/Editor/EditorSpriteIds.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Environment/SkyAtmosphereComponent.generated.h>
@@ -96,5 +98,11 @@ void SkyAtmosphereComponent::OnTransformUpdated() noexcept {
         }
     }
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+AssetId SkyAtmosphereComponent::EditorSprite() const noexcept {
+    return editor_sprites::SkyAtmosphere;
+}
+#endif
 
 } // namespace rocks

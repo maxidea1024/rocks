@@ -8,24 +8,24 @@
 
 ### 4.1.1 셀 공급자(`StreamingCellSource`)
 
-정책은 셀을 어디서 읽는지 모른다. 셀 표와 준비는 `StreamingCellSource`가 준다. 구현은 둘이다: 쿠킹 레벨(`LevelLoader` — 4.3절)과 Tryout(4.12절). 시험은 완료 시점을 직접 정하는 가짜 공급자를 쓴다(타이밍에 기대지 않는다).
+정책은 셀을 어디서 읽는지 모른다. 셀 표와 준비는 `StreamingCellSource`가 준다. 구현은 둘이다: 쿠킹 레벨(`LevelLoader` — 4.3절)과 Tryout(4.12절). 시험은 완료 시점을 직접 정하는 가짜 공급자를 쓴다(타이밍에 기대지 않는다). 쿠킹 레벨이 아닌 공급자는 주 Level을 편입하기 전에 `WorldStreamingSubsystem::UseCellSource`로 준다.
 
 ```cpp
 // 스트리밍 셀의 표와 본문 준비를 주는 쪽이다(정책은 이 창으로만 셀을 읽는다).
 class StreamingCellSource {
 public:
     virtual ~StreamingCellSource() = default;
-    // 셀 표다(공급자가 사는 동안 바뀌지 않는다).
-    virtual Span<const StreamingCellInfo> Cells() const noexcept = 0;
-    // cell 준비를 건다. order는 작을수록 먼저다. 이미 걸렸으면 AlreadyExists다.
-    virtual Result<void> StartPrepare(uint32 cell, uint32 order) noexcept = 0;
-    // 걸린 준비의 순서를 바꾼다(걸리지 않았으면 아무것도 하지 않는다).
-    virtual void SetPrepareOrder(uint32 cell, uint32 order) noexcept = 0;
+    // 셀 표를 만든다. 시작할 때 한 번 불린다.
+    virtual Result<Array<StreamingCellInfo>> MakeCells(Allocator& allocator) noexcept = 0;
+    // cell 준비를 건다. 우선순위가 같으면 건 순서대로 준비한다.
+    virtual Result<void> StartPrepare(uint32 cell, LoadPriority priority) noexcept = 0;
+    // 걸린 준비의 우선순위를 바꾼다(걸리지 않았으면 아무것도 하지 않는다).
+    virtual void SetPreparePriority(uint32 cell, LoadPriority priority) noexcept = 0;
     // 걸린 준비를 취소하고 끝난 결과를 놓는다.
     virtual void CancelPrepare(uint32 cell) noexcept = 0;
     // 끝났으면 결과를 out에 옮기고 참이다. 아직이면 거짓이다.
     virtual bool TakePrepared(uint32 cell, Result<PreparedLevel>& out) noexcept = 0;
-    // 걸린 준비를 호출 스레드에서 끝낸다. 동기 구간(4.7.2절) 안에서만 부른다.
+    // 걸린 준비를 호출 스레드에서 끝낸다. 동기 구간(4.7.2절) 안에서만 부른다(WS6이 더한다).
     virtual Result<void> FinishPrepare(uint32 cell) noexcept = 0;
     // 다음 진행부터 Game 스레드 준비에 쓸 시간이다(0이면 한도 없음 — 4.6절).
     virtual void SetPrepareBudget(uint64 nanoseconds) noexcept = 0;
@@ -34,7 +34,7 @@ public:
 };
 ```
 
-`StreamingCellInfo`는 `StreamingCellRecord`(3.6절)에서 본문·의존 칸을 뺀 값이다.
+`StreamingCellInfo`는 `StreamingCellRecord`(3.6절)에서 판정에 쓰지 않는 칸(본문·의존·칸 번호·`hlod`)을 뺀 값이다.
 
 ### 4.1.2 시작
 
@@ -43,6 +43,7 @@ public:
 3. 셀 표 검사: `layers`·`grid` 번호 범위, bounds 유한·크기 0 이상, 이름 중복 없음. 어기면 Error 한 줄과 상태 `Failed`이고 셀을 하나도 읽지 않는다. 주 Level은 그대로 남는다.
 4. 격자·단계마다 셀 좌표 → 셀 번호 목록 색인을 만든다(4.4.2절 질의).
 5. 층 상태를 `initialState`로 채운다(4.4.4절).
+6. 공급자를 주지 않은 Tryout World는 셀로 나누지 않은 레벨을 편입한 것이라 스트리밍하지 않는다.
 
 주 Level이 스트리밍 레벨인데 셀 표가 비면(모든 Actor가 항상 로드) 할 일이 없는 정상 상태다.
 
@@ -52,15 +53,18 @@ public:
 
 ```cpp
 // 셀 스트리밍 소스 제공자를 더한다·뺀다(UE UWorldPartitionSubsystem::RegisterStreamingSourceProvider).
-// provider는 뺄 때까지 살아 있어야 한다. hook 안에서도 된다.
+// provider는 뺄 때까지 살아 있어야 한다. 주인 객체(StreamingSourceOwner)가 있으면 그 객체가 끝난
+// 뒤에는 부르지 않고 목록에서 뺀다. hook 안에서도 된다.
 // 오류: 이미 있음 AlreadyExists, 없음 NotFound, 소스를 모으는 중(AppendStreamingSources 안) Busy,
 // 할당 실패 OutOfMemory.
 //
 // 사용 예(컴포넌트 등록 hook):
 //   (void)GetWorld()->AddStreamingSourceProvider(*this);
-Result<void> World::AddStreamingSourceProvider(StreamingSourceProvider& provider) noexcept;
-Result<void> World::RemoveStreamingSourceProvider(StreamingSourceProvider& provider) noexcept;
-Span<StreamingSourceProvider* const> World::StreamingSourceProviders() const noexcept;
+Result<void> World::AddStreamingSourceProvider(IStreamingSourceProvider& provider) noexcept;
+Result<void> World::RemoveStreamingSourceProvider(IStreamingSourceProvider& provider) noexcept;
+// 등록된 제공자의 지금 소스를 등록 순으로 out 끝에 더한다. 하나가 실패하면 이번에 더한 것을 모두
+// 뺀다. 모으는 중에 부르면 Busy다.
+Result<void> World::CollectStreamingSources(Array<StreamingSource>& out) noexcept;
 ```
 
 순서는 등록 순이다. 판정 결과는 순서와 무관하다(4.4절 — 셀마다 최솟값·OR로 합친다).
@@ -87,9 +91,15 @@ Result<void> LevelLoader::FinishRequest(const LevelLoadTicket& ticket) noexcept;
 - 셀 요청은 조명 자료·navigation 자료를 읽지 않는다(3.6절 규칙 5 — 주 Level이 가진다).
 - `RequestLevel`은 `RequestPreparedLevel`의 준비 결과를 그 자리에서 편입하는 것과 같게 다시 짠다(길 하나).
 - 스트리밍 레벨을 `main` 없이 요청하면 `Unsupported`다(2.1절 규칙 1 — `LevelAsset::streaming` 칸으로 안다). 셀 요청은 예외다.
+- 셀이 있는 레벨을 스트리밍 driver(4.3.2절)가 없는 World에서 `main`으로 요청하면 `Unsupported`다. 셀을 읽을 쪽이 없어 셀 Actor가 조용히 빠진 맵이 열리기 때문이다. 호스트는 World Subsystem 목록에 `WorldStreamingSubsystem::Type()`을 넣는다. 셀 요청은 driver 없이도 된다(셀을 직접 다루는 도구).
 - 셀 본문은 셀용 검증(3.6절 — WorldSettings 0개·레벨 스크립트 0개)을 쓴다(`LevelBodyAdoptChecks::cell`).
-- **우선순위 바꾸기**: `AssetManager::SetPriority(const LoadTicket&, LoadPriority)`와 `LevelLoader::SetPriority(const LevelLoadTicket&, LoadPriority)`를 더한다. 지금은 `AssetLoader::SetPriority`에만 있고 밖에서 로더를 직접 부르는 것은 계약 위반이다. 로더의 단위 우선순위는 올라가기만 하고 읽기 요청에는 이미 시작한 것이 있으므로, 내리는 것은 아직 시작하지 않은 단계에만 듣는다. 끝난 요청이면 아무 일도 하지 않는다.
-- **준비 시간 한도**: 지금 `Advance`는 검증이 끝난 요청을 한 번에 모두 준비한다. `LevelLoader::SetPrepareBudget(LevelPrepareBudget{nanoseconds, clock})`을 더해 `Advance` 한 번이 `PrepareLevelBody`에 쓰는 시간을 제한한다. 넘으면 나머지는 검증 끝 상태로 다음 `Advance`를 기다린다. 한 번에 적어도 하나는 준비한다. 순서는 우선순위, 같으면 요청 순이다. `main` 요청과 `FinishRequest`에는 적용하지 않는다. 기본은 한도 없음이고 스트리밍 Subsystem이 시작할 때 정하고 끝날 때 되돌린다.
+- `LevelAdoptOptions::streamingCell`도 같은 조건을 편입에서 다시 본다. 셀은 `levelAsset`이 있어야 한다.
+- `FinishRequest`는 시작하기 전에 자리를 본다: `World::CanAdoptLevelNow()`와 `AssetManager::CheckBlocking()`(지금 `LoadBlocking`을 부를 수 있는지). 거절하면 `WrongContext`이고 요청은 그대로 걸려 있다. 결과는 요청의 callback으로 온다 — 요청이 실패해도 `FinishRequest`는 성공이다. 결과 callback 안에서 다른 요청에 불러도 된다. 시작하면 요청의 우선순위를 `Critical`로 올린다(남은 읽기가 큐의 다른 읽기를 기다리지 않게). 레벨 준비 중에 부른 hook(`ReadCookedLevelData` 등) 안에서도 `WrongContext`다 — 같은 요청을 두 번 준비하지 않는다. 같은 자리의 `Advance`는 아무것도 하지 않는다.
+- 결과 callback은 성공이든 실패든 `World::CanAdoptLevelNow()`인 자리에서 온다(`RequestLevel`도 같다). World Tick 안(`OnTick`)에서 실패한 요청은 정리와 로그를 바로 하고 결과만 `LevelStreaming` 자리로 미룬다(`LevelLoaderStats::deferredFailures`). World가 끝날 때 오는 결과만 예외다: 미뤄 둔 실패는 그 오류로, 나머지는 `ShuttingDown`으로 한 번 온다.
+- 준비나 편입 중에 부른 hook이 티켓을 놓으면 결과는 오지 않는다. 준비한 레벨은 버리고, 이미 편입했으면 내린다.
+- 동기 `PrepareLevelNow`도 `streamingCell`을 받는다.
+- **우선순위 바꾸기**: `AssetManager::SetPriority(const LoadTicket&, LoadPriority)`와 `LevelLoader::SetPriority(const LevelLoadTicket&, LoadPriority)`를 더한다. 지금은 `AssetLoader::SetPriority`에만 있고 밖에서 로더를 직접 부르는 것은 계약 위반이다. 로더의 단위 우선순위는 올라가기만 하고 읽기 요청에는 이미 시작한 것이 있으므로, 내리는 것은 아직 시작하지 않은 단계에만 듣는다. 끝난 요청이면 아무 일도 하지 않는다. 로더의 값은 셀 에셋 요청과, 아직 제출하지 않은 본문 읽기(`BulkReadHandle::SetPriority`)에도 간다. 에디터 원천 모드에서는 쿠킹 준비 순서도 바꾼다(`AssetPackagePreparer::SetPriority`).
+- **준비 시간 한도**: 지금 `Advance`는 검증이 끝난 요청을 한 번에 모두 준비한다. `LevelLoader::SetPrepareBudget(LevelPrepareBudget{nanoseconds, clock})`을 더해 `Advance` 한 번이 `PrepareLevelBody`에 쓰는 시간을 제한한다. 넘으면 나머지는 검증 끝 상태로 다음 `Advance`를 기다린다. 한 번에 적어도 하나는 준비한다. 순서는 우선순위, 같으면 요청 순이다. `main` 요청과 `FinishRequest`에는 적용하지 않는다. 한도 때문에 요청을 남긴 횟수는 `LevelLoaderStats::budgetStops`다. 기본은 한도 없음이고 스트리밍 Subsystem이 시작할 때 정하고 끝날 때 되돌린다.
 
 ### 4.3.2 스트리밍 자리의 순서
 
@@ -107,6 +117,10 @@ protected:
 };
 Result<void> LevelLoader::SetStreamingDriver(LevelStreamingDriver* driver) noexcept;   // 하나, null이면 뗀다
 ```
+
+- 이미 다른 정책이 있으면 `AlreadyExists`, World가 끝나는 중이면 `ShuttingDown`이다. World가 끝나면 로더가 뗀다.
+- 정책이 `BeforeAdvance` 안에서 자기를 떼면 그 프레임의 `AfterAdvance`는 불리지 않는다.
+- 선언은 `LevelAssets/LevelStreamingDriver.h`에 있다.
 
 이미 준비된 셀은 원하는 상태가 된 그 프레임에 편입된다. UE는 판정이 World Tick 안, 편입이 World Tick 뒤다. Rocks는 둘을 이 자리에서 잇달아 한다. 소스 위치가 같은 프레임의 이동·카메라 갱신 뒤 값이라는 점은 UE와 같다.
 
@@ -130,12 +144,12 @@ Result<void> LevelLoader::SetStreamingDriver(LevelStreamingDriver* driver) noexc
 
 `BeforeAdvance`에서 한다. pause 중이면 새 판정을 하지 않는다(UE `LevelTick.cpp:1861`). 걸린 준비는 계속 진행한다.
 
-1. **소스 모으기.** 제공자마다 `AppendStreamingSources`. 실패하면 이번 판정을 버리고 앞 판정을 유지한다(Warning은 연속 실패의 첫 번째만). 비유한 위치·회전, 0 이하 반지름의 소스는 Warning 뒤 뺀다.
-2. **건너뛰기.** 소스(위치 400 cm, 회전 10도로 양자화 — UE 값)와 층 상태 번호가 앞 판정과 같고 처리할 셀이 남지 않았으면 끝낸다.
+1. **소스 모으기.** 제공자마다 `AppendStreamingSources`. 실패하면 이번 판정을 버리고 앞 판정을 유지한다(Warning은 연속 실패의 첫 번째만). 위치·회전·속도가 유한하지 않거나 회전이 단위 quaternion이 아닌 소스는 Warning 뒤 뺀다. 반지름이나 각이 0 이하이거나 유한하지 않은 모양은 아무것도 고르지 않는다(UE `FSphericalSector::IsValid`와 같다 — 소스의 다른 모양은 그대로 쓴다).
+2. **건너뛰기.** 소스(위치 400 cm, 회전 10도로 양자화 — UE 값)와 층 상태 번호가 앞 판정과 같고 처리할 셀이 남지 않았으면 끝낸다. 비교 상대는 마지막으로 셀을 고를 때 쓴 소스라서, 조금씩 움직여도 그 자리에서 400 cm를 넘으면 다시 고른다. 회전 차이는 pitch·yaw·roll 차이의 합이다. 이름은 보지 않고, 속도는 0인지만 본다(UE도 속도 값을 해시에 넣지 않는다).
 3. **셀 고르기.**
    - 공간 밖 셀은 늘 본다. 원하는 상태는 층 상태(4.4.4절)만큼이다.
    - 공간 셀은 소스 모양마다 고른다. 모양 반지름은 `useGridLoadingRange`면 격자 `loadingRange × loadingRangeScale`, 아니면 `radius`다. 모양이 없으면 격자 로드 범위 구 하나다. 소스가 고르지 않은 격자(`targetBehavior`·`targetGrids`)는 뺀다.
-   - 색인에서 구가 덮는 좌표 칸의 셀을 찾고, 셀 `contentBounds`와 구(부채꼴이면 부채꼴)의 교차를 본다. 내용은 셀 칸 밖으로 나갈 수 있으므로(3.3절) 색인은 `contentBounds`가 닿는 모든 칸에 셀을 적는다. 여러 칸에서 같은 셀이 나오면 한 번만 본다. 덮는 칸 수가 그 단계의 셀 수보다 많으면 셀을 모두 훑는다. `is2D`나 `force2D`면 Z를 보지 않는다.
+   - 색인에서 구가 덮는 좌표 칸의 셀을 찾고, 셀 `contentBounds`와 구(부채꼴이면 부채꼴)의 교차를 본다. 내용은 셀 칸 밖으로 나갈 수 있으므로(3.3절) 색인은 `contentBounds`가 닿는 모든 칸에 셀을 적는다. 여러 칸에서 같은 셀이 나오면 한 번만 본다. 덮는 칸 수가 그 단계의 셀 수보다 많으면 셀을 모두 훑는다. `is2D`나 `force2D`면 Z를 보지 않고, 소스와 모양의 yaw만 쓴다. 부채꼴의 각은 3D 격자에서도 XY 평면에서 상자 네 모서리로 본다(UE `FSphericalSector::IntersectsBox` — `WorldPartitionStreamingSource.cpp:226`).
    - 원하는 상태 = 소스 `targetState`와 셀 층 상태 가운데 낮은 것. 여러 소스가 고르면 높은 것이다(UE — 활성이 로드를 이긴다).
 4. **정렬 값**을 셀마다 모은다(4.5절).
 5. 고르지 않은 셀의 원하는 상태는 `Unloaded`다. **hysteresis는 없다**(UE와 같다 — WSD5).
@@ -189,7 +203,7 @@ Result<WorldLayerState> GetEffectiveLayerState(AssetId layer) const noexcept;
 
 - 동시에 걸린 준비 수 상한은 CVar `world_streaming.max_loading_cells`(기본 4 — UE)다. 0 이하면 상한이 없다. 동기 구간(4.7.2절)과 서버(4.9절)에는 적용하지 않는다.
 - 활성 후보를 먼저, 로드 후보를 나중에 채운다(UE).
-- 판정마다 걸린 준비의 순서를 새 정렬로 바꾼다(`SetPrepareOrder`). 로더 공급자는 `LoadPriority`로 옮긴다: 소스 `priority`가 `High`(64) 이하인 활성 후보는 High, 나머지 활성 후보는 Normal, 로드 후보는 Low다. Critical은 막고 기다리기만 쓴다.
+- 준비는 정렬 순서대로 건다. 새로 고를 때마다 걸린 준비의 우선순위를 다시 정한다(`SetPreparePriority`): 소스 `priority`가 `High`(64) 이하인 활성 후보는 High, 나머지 활성 후보는 Normal, 로드 후보는 Low다. Critical은 막고 기다리기만 쓴다. 이미 `Activated`인 셀을 `Loaded`로 낮출 때의 다시 준비는 상한을 보지 않는다(편입한 셀을 상한이 빌 때까지 붙들지 않게).
 
 ## 4.6 편입과 시간 예산
 
@@ -209,9 +223,9 @@ Result<WorldLayerState> GetEffectiveLayerState(AssetId layer) const noexcept;
 
 스크립트 재생성(reload): 준비만 하고 편입하지 않은 셀은 World 장부 밖이라 재생성이 닿지 않는다. 더구나 재생성 기록은 World 장부 밖 객체를 만나면 reload 전체를 `Unsupported`로 끝낸다(`ScriptWorldRegeneration::CaptureOne`). 그래서 재생성 대상을 모으기 **앞에** `Loading`·`Loaded` 셀을 버린다.
 
-- World에 재생성 준비 listener(`World::AddRegenerationPrepareListener`)를 더한다. `ScriptSession`이 reload 대상을 모으기 앞에 `World::NotifyRegenerationPrepare()`를 부른다. 지금 있는 `AddRegenerationHandleListener`는 다시 매기기 끝에 불려 늦다.
-- Subsystem은 그 알림에서 걸린 준비를 취소하고 `PreparedLevel`을 놓는다. 놓은 객체는 회수되기 전까지 살아 있는 객체 목록에 남으므로, 놓은 것이 있으면 `ScriptSession`이 대상을 모으기 전에 한 번 회수(Collect)한다.
-- 다음 판정에서 다시 건다. `Activated` 셀은 보통 Level처럼 재생성된다.
+- World에 재생성 준비 listener(`World::AddRegenerationPrepareListener`)를 더한다. `ScriptSession::ApplyPendingReload`가 `ReloadModules` 호출 바로 앞에서(요청 검사와 `@cvar` 등록 뒤, 묶인 World가 있을 때) `World::NotifyRegenerationPrepare()`를 부른다. listener가 놓은 것이 있다고 돌려주면 World가 그 자리에서 전체 수집과 회수를 끝낸다. 실패하면 reload를 거부한다. 앞의 검사에서 거부된 reload는 셀을 버리지 않는다. `ReloadModules` 안에서 거부되거나 제자리 교체뿐인 reload는 셀을 버린 뒤에 알게 되지만, 다음 판정이 다시 거므로 동작은 맞다. 지금 있는 `AddRegenerationHandleListener`는 다시 매기기 끝에 불려 늦다.
+- Subsystem은 그 알림에서 걸린 준비를 취소하고 `PreparedLevel`을 놓는다. 놓은 객체는 회수되기 전까지 살아 있는 객체 목록에 남으므로 회수까지 끝내야 한다. 게임 World의 적용은 `ScriptWorldSubsystem::RunFrameEnd`(World Tick 단계 안)에서 돌지만, 그 자리에서도 회수할 수 있다(reload의 기본값 탐침이 이미 같은 자리에서 `Collect`를 부른다).
+- 다음 판정에서 다시 건다. 셀 진행(`EngineStage::LevelStreaming`)은 `ScriptFrameEnd` 뒤라, 게임 World에서는 reload를 적용한 바로 그 프레임이다. `Activated` 셀은 보통 Level처럼 재생성된다.
 
 셀 Level의 편입 옵션은 `levelAsset` = 주 레벨 AssetId, `main` = 거짓, 인스턴스 Guid 없음, 항등 Transform이다. 어느 셀인지는 새 옵션 `LevelAdoptOptions::streamingCell`(기본 −1)로 Level 레코드에 적고 `World::GetLevelStreamingCell(level)`로 읽는다.
 
@@ -224,7 +238,7 @@ Result<WorldLayerState> GetEffectiveLayerState(AssetId layer) const noexcept;
 // Activated도 만족한다. 공간 밖 셀은 층 상태만큼 늘 본다. 등록된 제공자는 보지 않는다.
 //
 // 사용 예(순간 이동 전 목적지 준비):
-//   StreamingSource target;
+//   StreamingSource target(allocator);
 //   target.location = destination;
 //   const bool ready = streaming->IsStreamingCompleted(Span<const StreamingSource>(&target, 1));
 bool IsStreamingCompleted(Span<const StreamingSource> sources) const noexcept;
@@ -260,6 +274,8 @@ public:
 
 `IsInFrame()`을 거짓으로 바꾸지 않는 까닭: `GameInstance::OpenWorld`는 `IsInFrame()`으로 맵 열기를 미룬다. 거짓이 되면 구간 안의 hook이 부른 `OpenWorld`가 편입 중인 World를 그 자리에서 닫는다. 그래서 에셋 쪽 판정만 바꾼다: EngineAssets의 `FrameRunning`이 `IsInFrame() && !IsBlockingAllowed()`를 돌려준다.
 
+구간이 열려 있는 동안 `Engine::RunFrame`·`Run`·`Shutdown`은 `Busy`다. `Run`은 엔진을 `Stopping`으로 바꾸기 전에 거절한다.
+
 구간은 **기다리는 일만** 감싼다.
 
 | 여는 쪽 | 감싸는 것 | 밖에 두는 것 |
@@ -267,9 +283,11 @@ public:
 | `GameInstance::OpenWorldNow` | `map.prepare` 호출 | World 생성, 편입, Login, `BeginPlay` |
 | `WorldStreamingSubsystem`의 막고 기다리기 | `StreamingCellSource::FinishPrepare` 호출 | 판정, 편입, `Settle` |
 
-그래서 편입 hook(OnAwake·OnEnable)의 `LoadBlocking`은 지금처럼 `WrongContext`이고 `OpenWorld`는 다음 `OnEngineTick`으로 미뤄진다. 프레임 밖(첫 맵 열기)에서 열면 `IsOpen()`은 참이고 바뀌는 것이 없다.
+그래서 편입 hook(OnAwake·OnEnable)의 `LoadBlocking`은 지금처럼 `WrongContext`다. hook이 부른 `OpenWorld`도 그대로다: 맵을 여는 도중이면 `Busy`(EngineRuntime 18.5절), 스트리밍 편입이면 다음 `OnEngineTick`으로 미뤄진다. 프레임 밖(첫 맵 열기)에서 열면 `IsOpen()`은 참이고 바뀌는 것이 없다.
 
-구간이 닫힐 때 걸린 시간을 Trace와 Verbose 로그(이유·ms)로 남긴다.
+구간이 열린 동안 `Engine::RunFrame`과 `Shutdown`은 `Busy`다. 구간 안에서 프레임이 돌면 게임 코드까지 동기 로드가 되기 때문이다. 게임 스레드가 아니면 구간은 열리지 않는다.
+
+구간이 닫힐 때 걸린 시간을 Trace 표지와 Debug 로그(이유·ms)로 남긴다.
 
 ### 4.7.3 막고 기다리기
 
@@ -323,7 +341,8 @@ UE `GetStreamingPerformanceForCell`(`WorldPartitionRuntimeHash.cpp:246-290`)과 
 ## 4.10 다른 기능이 보는 셀 Level
 
 - `Loaded` 셀은 World에 편입하지 않으므로 `ForEachLevel`, Actor 찾기, 태그 찾기(엔진 런타임 31.5절)에 나오지 않는다. 그래서 31.5절이 미뤄 둔 "보이지 않는 Level 거르기"는 따로 더할 것이 없다. 파괴 대기 Actor는 이미 뺀다.
-- 레벨 listener는 셀마다 `Adopted`·`Removing`을 받는다. 셀은 `lightingData`·navigation 자료가 비어 있다. 조명 등록부와 내비게이션은 `GetLevelStreamingCell(level) >= 0`인 Level의 구운 자료를 주 Level에서 찾아야 한다. 구움 lookup의 키는 Actor `entityGuid`라 그대로 맞는다. 바꿀 자리는 5.4절에 요청으로 적는다.
+- 레벨 listener는 셀마다 `Adopted`·`Removing`을 받는다. 셀은 `lightingData`·navigation 자료가 비어 있다. 조명 등록부와 내비게이션은 `GetLevelStreamingCell(level) >= 0`인 Level의 구운 자료를 주 Level에서 찾아야 한다. 구움 lookup의 키는 Actor `entityGuid`라 그대로 맞는다. 조명 등록부는 그렇게 한다(Ignis IG7d1 — 14.16.3절). 내비게이션은 5.4절의 요청이다.
+- 조명을 다시 구우면 주 Level이 `LevelChange::LightingDataChanged`를 받는다. 스트리밍은 이것에 반응하지 않는다. 멈추는 것은 `Removing`에서만이다.
 
 ## 4.11 끝
 

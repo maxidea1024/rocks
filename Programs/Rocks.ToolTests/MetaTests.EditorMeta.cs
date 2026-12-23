@@ -71,6 +71,36 @@ internal static partial class MetaTests
                 "ROCKS_PROPERTY(Edit, MultiLine) rocks::Text label;\n" +
                 "ROCKS_PROPERTY(Edit, MultiLine) rocks::Array<rocks::Text> lines;\n};\n}\n");
         });
+        // 범위·단위는 struct 안 컨테이너의 원소·Map 값까지 숫자 하나의 종류면 받는다(EditorMetadata 2.4절 — PerPlatformFloat 모양).
+        string LimitedStruct(string members, string specifiers) =>
+            "#include <Core/Containers/OrderedMap.h>\n#include <Core/Text/Name.h>\n" + EditorPreamble +
+            "ROCKS_STRUCT()\nstruct Slot {\nROCKS_GENERATED_BODY()\nexplicit Slot(rocks::Allocator& a) noexcept : byKey(a) {}\n" + members + "};\n" +
+            "ROCKS_CLASS()\nstruct Value : public rocks::Object {\nexplicit Value(rocks::Allocator& a) noexcept : slot(a) {}\n" +
+            "ROCKS_PROPERTY(" + specifiers + ") Slot slot;\n};\n}\n";
+        context.Suite.Add("Meta.EditorRangeAcceptsContainersInStructs", async () =>
+        {
+            using Probe probe = new(context.Options, context.Environment, context.Generator, context.Compiler, MetaCompilerArguments.Module);
+            await probe.GenerateAsync(LimitedStruct(
+                "ROCKS_PROPERTY(Edit) float codes = 0.0f;\nROCKS_PROPERTY(Edit) rocks::OrderedMap<rocks::Name, float> byKey;\n",
+                "Edit, Min = 0, Max = 8, Units = \"Centimeters\""));
+            await probe.GenerateAsync(LimitedStruct(
+                "ROCKS_PROPERTY(Edit) rocks::int32 codes = 0;\nROCKS_PROPERTY(Edit) rocks::OrderedMap<rocks::Name, rocks::int32> byKey;\n",
+                "Edit, Min = 0"));
+            // 안팎 범위가 한 값에서 만나도 받는다.
+            await probe.GenerateAsync(LimitedStruct(
+                "ROCKS_PROPERTY(Edit, Min = 5) float codes = 5.0f;\nROCKS_PROPERTY(Edit) rocks::OrderedMap<rocks::Name, float> byKey;\n",
+                "Edit, Max = 5"));
+        });
+        AddRejectGroup(context, "Meta.EditorRangeStructMembersOverlap", [
+            LimitedStruct("ROCKS_PROPERTY(Edit, Min = 6) float codes = 6.0f;\nROCKS_PROPERTY(Edit) rocks::OrderedMap<rocks::Name, float> byKey;\n", "Edit, Max = 5"),
+            LimitedStruct("ROCKS_PROPERTY(Edit, Max = -1) rocks::int32 codes = -1;\nROCKS_PROPERTY(Edit) rocks::OrderedMap<rocks::Name, rocks::int32> byKey;\n", "Edit, Min = 0"),
+            LimitedStruct("ROCKS_PROPERTY(Edit, Min = 5, ExclusiveMin) float codes = 6.0f;\nROCKS_PROPERTY(Edit) rocks::OrderedMap<rocks::Name, float> byKey;\n", "Edit, Max = 5")],
+            "RMC3407", "does not overlap");
+        AddRejectGroup(context, "Meta.EditorRangeStructContainerKinds", [
+            LimitedStruct("ROCKS_PROPERTY(Edit) bool codes = false;\nROCKS_PROPERTY(Edit) rocks::OrderedMap<rocks::Name, bool> byKey;\n", "Edit, Min = 0"),
+            LimitedStruct("ROCKS_PROPERTY(Edit) float codes = 0.0f;\nROCKS_PROPERTY(Edit) rocks::OrderedMap<rocks::Name, rocks::int32> byKey;\n", "Edit, Min = 0"),
+            LimitedStruct("ROCKS_PROPERTY(Edit) float codes = 0.0f;\nROCKS_PROPERTY(Edit) rocks::OrderedMap<rocks::Name, rocks::Name> byKey;\n", "Edit, Units = \"Centimeters\"")],
+            "RMC3408", "");
         // 표시 문자열 규칙(RMC3404).
         AddRejectGroup(context, "Meta.EditorDisplayTextRules", [
             EditorField("Edit, Help = \"\""),

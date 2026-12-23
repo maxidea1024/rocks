@@ -1,9 +1,12 @@
+#include "ActorLabelEdit.h"
 #include "WorldTags.h"
 
 #include <Base/Compiler.h>
 
 #include <Core/Math/MathUtility.h>
+#include <Object/NameField.h>
 #include <Platform/Fatal.h>
+#include <World/Editor/EditorSpriteIds.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
@@ -450,14 +453,49 @@ Result<void> Actor::SetRootComponent(ObjectHandle component) noexcept {
     // 강한 참조 필드는 Registry로만 쓴다: 대상 생존·타입(SceneComponent) 검사와 Marking 중 삽입
     // 장벽을 거친다. root는 늘 components_ 안의 객체라 새 생존 경로를 만들지 않는다.
     World& world = *world_;
+    [[maybe_unused]] const ObjectHandle previous = rootComponent_.Handle();
     auto set = world.Objects().SetReference(world.Access(), Handle(), rootComponent_, component);
     if (!set) {
         return Result<void>::Failure(
             set.Error() == ErrorCode::TypeMismatch ? ErrorCode::InvalidArgument : set.Error());
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // Actor가 준 아이콘은 루트를 따라간다(45.3절). 실패는 RecreateSystemStateNow가 Warning으로
+    // 남긴다(루트 변경은 유지 — SetMobility와 같다).
+    if (previous != component && world.Kind() == WorldKind::Editor) {
+        const ObjectHandle changedRoots[] = {previous, component};
+        for (const ObjectHandle changed : changedRoots) {
+            (void)world.With<SceneComponent>(changed, [](SceneComponent& scene) noexcept {
+                (void)scene.RecreateSystemStateNow(SystemStateKind::EditorSprite);
+            });
+        }
+    }
+#endif
+
     return Result<void>::Success();
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+AssetId Actor::RootEditorSprite() const noexcept {
+    if (world_ == nullptr) {
+        return AssetId{};
+    }
+
+    // 파괴 요청된 객체는 타입을 조회할 수 없다 — 아이콘도 없다.
+    const auto type = TryGetType();
+    if (!type || type.Value().Id() != ObjectTypeIdOf<Actor>()) {
+        return AssetId{};
+    }
+
+    const auto plain =
+        world_->With<SceneComponent>(RootComponent(), [](SceneComponent& root) noexcept {
+            const auto rootType = root.TryGetType();
+            return rootType && rootType.Value().Id() == ObjectTypeIdOf<SceneComponent>();
+        });
+    return plain && plain.Value() ? editor_sprites::Actor : AssetId{};
+}
+#endif
 
 Result<void> Actor::SetTickEnabled(bool enabled) noexcept {
     tickEnabled_ = enabled;
@@ -540,6 +578,70 @@ Result<void> Actor::SetLabel(StringView label) noexcept {
     }
 
     return label_.TryAssign(label);
+}
+
+Result<void> Actor::SetRuntimeGrid(Name grid) noexcept {
+    if (!HasWorld()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (GetState() == ActorState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    if (auto valid =
+            ValidateNameFieldToken(GetWorld().Objects().Names(), grid, worldLayers_.GetAllocator());
+        !valid) {
+        return valid;
+    }
+
+    runtimeGrid_ = grid;
+    return Result<void>::Success();
+}
+
+Result<void> Actor::SetSpatiallyLoaded(bool spatial) noexcept {
+    if (HasWorld() && GetState() == ActorState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    if (spatial && !CanBeSpatiallyLoaded()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    spatiallyLoaded_ = spatial;
+    return Result<void>::Success();
+}
+
+Result<void> Actor::SetWorldLayers(Span<const SoftObjectRef<Object>> layers) noexcept {
+    if (HasWorld() && GetState() == ActorState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    Array<SoftObjectRef<Object>> copy(worldLayers_.GetAllocator());
+    if (auto reserved = copy.TryReserve(layers.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const SoftObjectRef<Object>& layer : layers) {
+        SoftObjectRef<Object> value(copy.GetAllocator());
+        if (auto assigned = value.TryAssign(layer); !assigned) {
+            return assigned;
+        }
+
+        (void)copy.TryPushBack(Move(value));
+    }
+
+    worldLayers_ = Move(copy);
+    return Result<void>::Success();
+}
+
+bool Actor::CanEdit(const EditQuery& query) const noexcept {
+    if (query.origin != EditOrigin::User && query.origin != EditOrigin::Tool) {
+        return true;
+    }
+
+    static const Guid spatialField = detail::FindActorFieldId(SpatiallyLoadedFieldName);
+    return query.memberField != spatialField || CanBeSpatiallyLoaded();
 }
 #endif
 

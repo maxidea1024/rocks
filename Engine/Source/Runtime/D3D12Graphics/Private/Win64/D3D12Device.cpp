@@ -47,6 +47,9 @@ D3D12Device::~D3D12Device() {
     buffers_.Clear();
     // placed 자원을 모두 놓은 뒤 heap을 놓는다(GX12).
     heaps_.Clear();
+    // 자원을 놓는 동안 나온 메시지(GPU가 쓰는 자원 파괴 등)는 뒤에 세어 줄 호출이 없다 — 지금
+    // 로그로 남긴다.
+    DrainValidationMessages();
     if (fenceEvent_ != nullptr) {
         CloseHandle(fenceEvent_);
     }
@@ -744,6 +747,17 @@ void D3D12Device::DrainValidationMessages() const noexcept {
                 message->Severity == DXGI_INFO_QUEUE_MESSAGE_SEVERITY_ERROR ||
                 message->Severity == DXGI_INFO_QUEUE_MESSAGE_SEVERITY_CORRUPTION) {
                 ++validationErrors_;
+            }
+
+            // 원문을 메시지 ID마다 한 번 남긴다(DXGI ID는 D3D12 ID와 겹칠 수 있어 거르개가 따로다).
+            if (message != nullptr && message->pDescription != nullptr &&
+                dxgiValidationFilter_.First(static_cast<uint32>(message->ID))) {
+                Log::Warning(
+                    LogGraphicsD3D12Validation, "DXGI debug layer message {Id}: {Message}",
+                    static_cast<uint32>(message->ID),
+                    StringView(message->pDescription, message->DescriptionByteLength > 0
+                                                          ? message->DescriptionByteLength - 1
+                                                          : 0));
             }
         }
         dxgiInfoQueue_->ClearStoredMessages(DxgiDebugDxgi);

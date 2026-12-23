@@ -15,4 +15,8 @@ public sealed class MaterialRuntime : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     protected override string[] PublicDependencies => ["MaterialSchema", "ShaderCore", "Core"];
+
+    // The constant program computes transcendental functions with DeterministicMath, so light baking (Docs/Design/Ignis decision
+    // IGD56) gets the same constant block bytes on every machine.
+    protected override string[] PrivateDependencies => ["DeterministicMath"];
 }

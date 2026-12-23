@@ -27,7 +27,7 @@ public:
     SoundGraphParameterValue(const SoundGraphParameterValue&) = delete;
     SoundGraphParameterValue& operator=(const SoundGraphParameterValue&) = delete;
 
-    // Clip 값이다(null pcm은 clip 없음 — info는 cue 정보).
+    // Clip 값이다(PCM도 stream도 없으면 clip 없음 — info는 cue 정보).
     static Made MakeClip(Allocator& allocator, SoundGraphClip clip) noexcept;
 
     // String 값이다.
@@ -41,7 +41,7 @@ public:
     // String 배열이다. 오류는 MakeScalarArray와 같다.
     static Made MakeStringArray(Allocator& allocator, Span<const StringView> texts) noexcept;
 
-    // Clip 배열이다(null pcm 원소는 clip 없음). 오류는 MakeScalarArray와 같다.
+    // Clip 배열이다(소스가 없는 원소는 clip 없음). 오류는 MakeScalarArray와 같다.
     static Made MakeClipArray(Allocator& allocator, Span<const SoundGraphClip> clips) noexcept;
 
     // WaveTable 값이다(3.57.47절 f10d1 — Float 표, finalValue 0). 오류: 유한하지 않은 표본
@@ -61,7 +61,8 @@ public:
         return value_;
     }
 
-    // 내용이 같은가(타입, Clip은 PCM 주소, String은 원문, 배열·WaveTable은 원소, bank는 주소).
+    // 내용이 같은가(타입, Clip은 PCM이나 stream 주소, String은 원문, 배열·WaveTable은 원소, bank는
+    // 주소).
     bool SameContent(const SoundGraphParameterValue& other) const noexcept;
 
 private:

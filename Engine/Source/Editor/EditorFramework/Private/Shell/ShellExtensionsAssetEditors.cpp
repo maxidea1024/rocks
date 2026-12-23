@@ -136,6 +136,18 @@ Result<AssetEditorContent> ShellExtensions::MakeAssetEditor(TypeId type,
         return Result<AssetEditorContent>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (made.Value().hasUnapplied.IsBound() != made.Value().confirmClose.IsBound()) {
+        Log::Error(LogEditorFramework,
+                   "The asset editor '{Editor}' gave only one of its two close question hooks; the "
+                   "window is not opened",
+                   entry->name.View());
+        if (made.Value().release.IsBound()) {
+            made.Value().release.Execute();
+        }
+
+        return Result<AssetEditorContent>::Failure(ErrorCode::InvalidArgument);
+    }
+
     made.Value().lease = entry->desc.lease;
     return made;
 }

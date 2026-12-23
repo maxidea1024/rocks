@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Meta/Annotations.h>
 #include <World/Environment/ReflectionCaptureComponent.h>
 
@@ -8,7 +9,7 @@ namespace rocks {
 // 구 영향 반사 캡처다(UE USphereReflectionCaptureComponent — Docs/Design/EngineRuntime 27.6절).
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Sphere Reflection Capture", HiddenInPicker)
 class ROCKS_WORLD_API SphereReflectionCaptureComponent : public ReflectionCaptureComponent {
     ROCKS_GENERATED_BODY()
 
@@ -19,6 +20,11 @@ public:
     explicit SphereReflectionCaptureComponent(Allocator& allocator) noexcept
         : ReflectionCaptureComponent(allocator) {
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 뷰포트 아이콘이다(Docs/Design/RocksStrata 45.3절).
+    AssetId EditorSprite() const noexcept override;
+#endif
 
     float InfluenceRadius() const noexcept {
         return influenceRadius_;

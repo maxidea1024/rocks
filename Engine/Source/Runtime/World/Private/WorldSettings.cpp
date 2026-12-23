@@ -8,7 +8,7 @@ namespace rocks {
 
 #if ROCKS_WITH_EDITOR_DATA
 bool WorldSettings::CanEdit(const EditQuery& query) const noexcept {
-    return detail::CanEditLockedLabelActor(query);
+    return Actor::CanEdit(query) && detail::CanEditLockedLabelActor(query);
 }
 #endif
 

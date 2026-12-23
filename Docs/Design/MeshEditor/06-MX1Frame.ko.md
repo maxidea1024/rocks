@@ -67,7 +67,7 @@ Slate는 형제 계수를 합으로 나눈다. 정적 메시 오른쪽 기둥의
 정적·스킨 둘이 같은 클래스를 쓰고, 만들 때 종류(`MeshEditorKind::Static`·`Skeletal`)를 받는다.
 
 1. **Details.** 셸 세부 공장 `ShellExtensions::MakeAssetDetails(editor.details)`(Inspector)가 문서 대표 객체를 보인다. 메시 필드가 기본 필드 행으로 보인다. UE 섹션 행·LOD 범주 배치는 MX2(MXD8)다.
-2. **Viewport 자리 글.** "The preview viewport will appear here."(Loc `MeshEditor.Viewport.Hint`)이다. 머티리얼 편집기 자리 글과 같은 모양이다: 흐린 글(`White25`), 가운데 정렬·칸 폭 줄바꿈, 칸 가장자리와 테마 `spacing.xLarge`만큼 띄움, 투명 brush Frame.
+2. **Viewport 자리 글.** 정적 메시 창은 Strata 48장 AP4가 이 글을 실제 미리보기로 바꿨다(개정 12). 스킨 메시 창은 MX5까지 이 글이다. "The preview viewport will appear here."(Loc `MeshEditor.Viewport.Hint`)이다. 머티리얼 편집기 자리 글과 같은 모양이다: 흐린 글(`White25`), 가운데 정렬·칸 폭 줄바꿈, 칸 가장자리와 테마 `spacing.xLarge`만큼 띄움, 투명 brush Frame.
 3. **탭 등록.** 독 영역(`DockManager`) 하나에 탭 둘을 `Panel` 역할·Window 메뉴에 보임·닫기 가능으로 등록한다.
 
    | 종류 | 탭 id | 글(Loc 키) |

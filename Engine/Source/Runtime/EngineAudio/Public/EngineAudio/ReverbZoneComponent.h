@@ -24,7 +24,7 @@ namespace rocks {
 
 class AudioWorldSubsystem;
 
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Reverb Zone", Category = "Audio")
 class ROCKS_ENGINEAUDIO_API ReverbZoneComponent final : public SceneComponent {
     ROCKS_GENERATED_BODY()
 

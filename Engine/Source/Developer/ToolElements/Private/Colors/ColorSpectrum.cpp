@@ -1,3 +1,5 @@
+#include "ColorColumns.h"
+
 #include <Core/Math/MathUtility.h>
 #include <UiCore/PaintList.h>
 #include <UiFramework/Colors/ColorPickerMath.h>
@@ -97,28 +99,14 @@ Optional<LinearColor> ColorSpectrum::StepByKey(input::Key key, float scale) cons
 
 Result<void> ColorSpectrum::PaintArea(PaintList& list, int32 layer) const noexcept {
     const Geometry& geometry = GetGeometry();
-    GradientStop hue[HueGradientStops];
-    for (usize i = 0; i < HueGradientStops; ++i) {
-        const float position = static_cast<float>(i) / static_cast<float>(HueGradientStops - 1);
-        hue[i] = {position, HsvToLinearColor({position * HueDegreesPerTurn, 1, 1, 1})};
-    }
-
-    auto painted = list.TryAddGradient(geometry, hue, GradientAxis::Horizontal, {}, layer);
-    // 위 절반 흰색 → 투명, 아래 절반 투명 → 검정(선형 혼합이라 선택 값과 맞는다 — 25.4절).
-    const Vec2 half{geometry.size.x, geometry.size.y * SpectrumMiddle};
-    if (painted) {
-        const GradientStop top[] = {{0, {1, 1, 1, 1}}, {1, {1, 1, 1, 0}}};
-        painted = list.TryAddGradient(geometry.MakeChild(half, {}, {}, {}), top,
-                                      GradientAxis::Vertical, {}, layer);
-    }
-
-    if (painted) {
-        const GradientStop bottom[] = {{0, {0, 0, 0, 0}}, {1, {0, 0, 0, 1}}};
-        painted = list.TryAddGradient(geometry.MakeChild(half, {1, 0, 0, 1, 0, half.y}, {}, {}),
-                                      bottom, GradientAxis::Vertical, {}, layer);
-    }
-
-    return painted;
+    // 열마다 흰색 → 순색(가운데) → 검정이다. 위 절반은 S에, 아래 절반은 V에 비례하므로 세로 세
+    // 스톱이 정확하다(25.4절).
+    return PaintColorColumns<3>(
+        list, geometry, layer, [](float across, GradientStop(&stops)[3]) noexcept {
+            stops[0] = {0, {1, 1, 1, 1}};
+            stops[1] = {SpectrumMiddle, HsvToLinearColor({across * HueDegreesPerTurn, 1, 1, 1})};
+            stops[2] = {1, {0, 0, 0, 1}};
+        });
 }
 
 } // namespace rocks::ui

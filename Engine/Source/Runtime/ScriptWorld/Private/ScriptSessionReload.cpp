@@ -290,6 +290,17 @@ Result<void> ScriptSession::ApplyPendingReload() noexcept {
             static_cast<void>(declared.TryPushBack(module));
         }
 
+        // 재생성은 World 장부 밖 객체를 다루지 못한다. 준비만 한 스트리밍 셀을 먼저 놓게 한다
+        // (Docs/Design/WorldStreaming 4.6절).
+        if (world_ != nullptr) {
+            if (auto prepared = world_->NotifyRegenerationPrepare(); !prepared) {
+                undeclare();
+                reloadReason_.Append(
+                    "objects prepared outside the World could not be released before the reload");
+                return reject(prepared.Error());
+            }
+        }
+
         // runtime에 등록한 앞부분만 runtime이 바꾼다(묶이지 않은 동안 더한 뒷부분은 다음 묶기가
         // 새 bytecode로 등록한다). 지금 등록 모듈 중 새 목록에 없는 것은 runtime이 지운다.
         auto applied = runtime_->ReloadModules(next.View().Left(registered), pendingExecutions_,

@@ -1,4 +1,5 @@
-#include <AssetDatabase/LogicalPath.h>
+#include "EditorAssetImportSupport.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
@@ -10,17 +11,6 @@
 namespace rocks::editor {
 
 namespace {
-
-// text를 논리 경로로 푼다. 규칙 위반은 report 진단 InvalidPath다.
-Result<LogicalPath> ParseImportPath(Allocator& allocator, StringView text,
-                                    AssetOperationReport& report) noexcept {
-    auto path = ParseLogicalPath(allocator, text);
-    if (!path && path.Error() == ErrorCode::InvalidArgument) {
-        report.diagnostic.code = AssetDiagnosticCode::InvalidPath;
-    }
-
-    return path;
-}
 
 // OS 경로의 마지막 확장자(점 없음)다. 파일 이름에 점이 없으면 빈 view다.
 StringView FileExtension(StringView file) noexcept {
@@ -39,7 +29,18 @@ StringView FileExtension(StringView file) noexcept {
     return StringView();
 }
 
-// 결과의 주 출력·추가 출력을 report에 옮긴다(경로는 imported, id는 ids — 주 출력 먼저).
+} // namespace
+
+Result<LogicalPath> ParseImportPath(Allocator& allocator, StringView text,
+                                    AssetOperationReport& report) noexcept {
+    auto path = ParseLogicalPath(allocator, text);
+    if (!path && path.Error() == ErrorCode::InvalidArgument) {
+        report.diagnostic.code = AssetDiagnosticCode::InvalidPath;
+    }
+
+    return path;
+}
+
 Result<void> TakeImportResult(AssetImportResult& result, AssetOperationReport& report,
                               Array<AssetId>* ids) noexcept {
     report.id = result.id;
@@ -71,8 +72,6 @@ Result<void> TakeImportResult(AssetImportResult& result, AssetOperationReport& r
     return Result<void>::Success();
 }
 
-} // namespace
-
 Result<void> EditorAssetSession::ChooseImporter(StringView sourceFile,
                                                 AssetImportTranslation& translation,
                                                 StringView& importer) noexcept {
@@ -93,19 +92,7 @@ Result<void> EditorAssetSession::ChooseImporter(StringView sourceFile,
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        if (!translation.importer.IsEmpty()) {
-            importer = translation.importer;
-            return Result<void>::Success();
-        }
-    }
-
-    const StringView extension = FileExtension(sourceFile);
-    if (extension.IsEmpty()) {
-        return Result<void>::Success();
-    }
-
-    if (const AssetImporter* found = importers_->FindByExtension(extension); found != nullptr) {
-        importer = found->Info().name;
+        importer = translation.importer;
     }
 
     return Result<void>::Success();
@@ -124,7 +111,8 @@ const AssetImporter* EditorAssetSession::FindImporter(StringView sourceFile) noe
         return nullptr;
     }
 
-    return importer.IsEmpty() ? nullptr : importers_->FindByName(importer);
+    return importer.IsEmpty() ? service_->FindImporter(sourceFile)
+                              : importers_->FindByName(importer);
 }
 
 Result<void> EditorAssetSession::Import(StringView sourceFile, StringView targetPath,
@@ -150,7 +138,11 @@ Result<void> EditorAssetSession::Import(StringView sourceFile, StringView target
         return chosen;
     }
 
-    if (importer.IsEmpty()) {
+    // 번역기가 고르지 않으면 이름을 주지 않는다 — 서비스가 확장자와 파일 내용으로 고른다
+    // (Docs/Design/MeshEditor 10.12절 7).
+    if (const StringView extension = FileExtension(sourceFile);
+        importer.IsEmpty() &&
+        (extension.IsEmpty() || importers_->FindByExtension(extension) == nullptr)) {
         report.diagnostic.code = AssetDiagnosticCode::UnsupportedSourceFormat;
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
@@ -373,7 +365,7 @@ Result<void> EditorAssetSession::CheckReimportable(const AssetIndexEntry& main,
     }
 
     const AssetIndexImportSummary& summary = main.importRecord;
-    if (!summary.present || summary.owner != id) {
+    if (!summary.CanReimport(id)) {
         return refuse(AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
                       summary.present ? summary.owner : AssetId{});
     }
@@ -410,6 +402,14 @@ Result<void> EditorAssetSession::CheckReimportable(const AssetIndexEntry& main,
     for (usize index = 0; index < status.sources.Size(); ++index) {
         const AssetImportSourceStatus& source = status.sources[index];
         if (source.state == AssetDiagnosticCode::None) {
+            continue;
+        }
+
+        // 미리 보는 임포터는 문서가 가리키는 파일을 지금 문서로 다시 찾는다(MeshEditor 10.12절 5).
+        // 기록의 옛 파일이 없는 것은 거부할 까닭이 아니다.
+        const Span<const StringView> roles = importer->Info().roles;
+        if (importer->Info().inspectsSource &&
+            source.role.View() != (roles.IsEmpty() ? DefaultImportSourceRole : roles[0])) {
             continue;
         }
 

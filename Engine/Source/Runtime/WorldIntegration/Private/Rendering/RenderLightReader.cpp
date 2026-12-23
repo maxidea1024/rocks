@@ -5,7 +5,6 @@
 #include <World/Actor.generated.h>
 #include <World/Environment/HeightFogComponent.generated.h>
 #include <World/Environment/HeightFogComponent.h>
-#include <World/Environment/HeightFogSettings.generated.h>
 #include <World/Environment/HeterogeneousVolumeComponent.generated.h>
 #include <World/Environment/HeterogeneousVolumeComponent.h>
 #include <World/Environment/LocalFogVolumeComponent.generated.h>
@@ -41,6 +40,9 @@
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <WorldIntegration/Rendering/RenderHeightFogReader.h>
+#include <WorldIntegration/Rendering/RenderSkyAtmosphereReader.h>
+#include <WorldIntegration/Rendering/RenderVolumetricCloudReader.h>
 
 namespace rocks {
 
@@ -128,64 +130,6 @@ void FillPoint(const PointLightComponent& light, render::RenderLightDesc& desc,
     desc.sourceRadius = light.SourceRadius();
     desc.softSourceRadius = light.SoftSourceRadius();
     desc.sourceLength = light.SourceLength();
-}
-
-// 계수 색 × 배율을 [0, 1e38]로 자른다(UE FLinearColor::GetClamped — SkyAtmosphereCommonData.cpp
-// InternalInit).
-Vec3d ClampedCoefficients(const LinearColor& color, float scale) noexcept {
-    constexpr double Max = 1.0e38;
-    return Vec3d(math::Clamp(static_cast<double>(color.r) * scale, 0.0, Max),
-                 math::Clamp(static_cast<double>(color.g) * scale, 0.0, Max),
-                 math::Clamp(static_cast<double>(color.b) * scale, 0.0, Max));
-}
-
-// 대기 설정을 렌더 값으로 바꾼다(Renderer 28.5절 — UE FAtmosphereSetup::InternalInit,
-// SkyAtmosphereCommonData.cpp:93–147. 작업 색공간이 sRGB라 계수 색공간 변환은 항등이다).
-void FillAtmosphere(const SkyAtmosphereComponent& atmosphere,
-                    render::RenderSkyAtmosphereDesc& desc) noexcept {
-    // 대기 두께 하한(km — UE FMath::Max(0.1f, AtmosphereHeight))과 다중 산란 배율 상한이다.
-    constexpr float MinAtmosphereHeightKm = 0.1f;
-    constexpr float MaxMultiScatteringFactor = 100.0f;
-    const SkyAtmosphereSettings& settings = atmosphere.Settings();
-    desc.present = true;
-    desc.bottomRadiusKm = settings.bottomRadius;
-    desc.topRadiusKm =
-        settings.bottomRadius + math::Max(MinAtmosphereHeightKm, settings.atmosphereHeight);
-    desc.groundAlbedo = ToVector(LinearColor::FromSRGB(settings.groundAlbedo));
-    desc.multiScatteringFactor =
-        math::Clamp(settings.multiScatteringFactor, 0.0f, MaxMultiScatteringFactor);
-    desc.rayleighScattering =
-        ClampedCoefficients(settings.rayleighScattering, settings.rayleighScatteringScale);
-    desc.rayleighDensityExpScale = -1.0f / settings.rayleighExponentialDistribution;
-    desc.mieScattering = ClampedCoefficients(settings.mieScattering, settings.mieScatteringScale);
-    desc.mieAbsorption = ClampedCoefficients(settings.mieAbsorption, settings.mieAbsorptionScale);
-    desc.mieExtinction = desc.mieScattering + desc.mieAbsorption;
-    desc.miePhaseG = settings.mieAnisotropy;
-    desc.mieDensityExpScale = -1.0f / settings.mieExponentialDistribution;
-    desc.absorptionExtinction =
-        ClampedCoefficients(settings.otherAbsorption, settings.otherAbsorptionScale);
-    // 텐트 → 두 직선(UE TentToCoefficients).
-    const SkyAtmosphereTentDistribution& tent = settings.otherTentDistribution;
-    if (tent.width > 0.0f && tent.tipValue > 0.0f) {
-        const float slope = tent.tipValue / tent.width;
-        desc.absorptionDensity0LayerWidth = tent.tipAltitude;
-        desc.absorptionDensity0LinearTerm = slope;
-        desc.absorptionDensity1LinearTerm = -slope;
-        desc.absorptionDensity0ConstantTerm = tent.tipValue - tent.tipAltitude * slope;
-        desc.absorptionDensity1ConstantTerm = tent.tipValue + tent.tipAltitude * slope;
-    }
-
-    desc.planetCenterKm = atmosphere.PlanetCenterKm();
-    desc.skyLuminanceFactor = ToVector(settings.skyLuminanceFactor);
-    desc.skyAndAerialPerspectiveLuminanceFactor =
-        ToVector(settings.skyAndAerialPerspectiveLuminanceFactor);
-    desc.aerialPerspectiveViewDistanceScale = settings.aerialPerspectiveViewDistanceScale;
-    desc.heightFogContribution = math::Max(0.0f, settings.heightFogContribution);
-    desc.aerialPerspectiveStartDepthKm = math::Max(0.0f, settings.aerialPerspectiveStartDepth);
-    desc.traceSampleCountScale = settings.traceSampleCountScale;
-    desc.transmittanceMinLightElevationAngle = settings.transmittanceMinLightElevationAngle;
-    desc.renderInMainPass = settings.renderInMainPass;
-    desc.holdout = settings.holdout;
 }
 
 template <class T, class Function>
@@ -293,113 +237,28 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
 
     // height fog(Renderer 28.2절 — UE FExponentialHeightFogSceneInfo 변환, SceneCore.cpp:399–407).
     if (TryRead<HeightFogComponent>(world, component, [&](HeightFogComponent& fog) noexcept {
-            const HeightFogSettings& settings = fog.Settings();
-            render::RenderHeightFogDesc& desc = read.fog;
             read.role = RenderLightRole::Fog;
-            desc.present = fog.IsFogVisible();
-            desc.density[0] = settings.fogDensity / HeightFogComponent::DensityArtistScale;
-            desc.heightFalloff[0] =
-                settings.fogHeightFalloff / HeightFogComponent::DensityArtistScale;
-            desc.density[1] =
-                settings.secondFogData.fogDensity / HeightFogComponent::DensityArtistScale;
-            desc.heightFalloff[1] =
-                settings.secondFogData.fogHeightFalloff / HeightFogComponent::DensityArtistScale;
-            desc.height[0] = fog.FogHeight();
-            desc.height[1] = fog.SecondFogHeight();
-            desc.inscatteringColor = ToVector(settings.fogInscatteringLuminance);
-            desc.directionalInscatteringColor = ToVector(settings.directionalInscatteringLuminance);
-            desc.skyAtmosphereAmbientContributionColorScale =
-                ToVector(settings.skyAtmosphereAmbientContributionColorScale);
-            desc.directionalInscatteringExponent = settings.directionalInscatteringExponent;
-            desc.directionalInscatteringStartDistance =
-                settings.directionalInscatteringStartDistance;
-            desc.maxOpacity = settings.fogMaxOpacity;
-            desc.startDistance = settings.startDistance;
-            desc.endDistance = settings.endDistance;
-            desc.cutoffDistance = settings.fogCutoffDistance;
-            desc.volumetricFog = settings.enableVolumetricFog;
-            // 볼륨 안개 값(Renderer 40.5a절 VF1 — UE SceneCore.cpp:404–430)이다.
-            desc.volumetricFogScatteringDistribution = math::Clamp(
-                settings.volumetricFogScatteringDistribution, -render::RenderVolumetricFogMaxPhaseG,
-                render::RenderVolumetricFogMaxPhaseG);
-            const LinearColor albedo = LinearColor::FromSRGB(settings.volumetricFogAlbedo);
-            desc.volumetricFogAlbedo = Vec3d(albedo.r, albedo.g, albedo.b);
-            desc.volumetricFogEmissive =
-                ToVector(settings.volumetricFogEmissive) * render::RenderVolumetricFogEmissiveScale;
-            desc.volumetricFogExtinctionScale = settings.volumetricFogExtinctionScale;
-            desc.volumetricFogDistance = math::Max(
-                settings.volumetricFogStartDistance + settings.volumetricFogDistance, 0.0f);
-            desc.volumetricFogStartDistance = settings.volumetricFogStartDistance;
-            desc.volumetricFogNearFadeInDistanceInv =
-                settings.volumetricFogNearFadeInDistance > 0.0f
-                    ? 1.0f / settings.volumetricFogNearFadeInDistance
-                    : render::RenderVolumetricFogNoNearFadeInv;
-            desc.volumetricFogStaticLightingScatteringIntensity =
-                settings.volumetricFogStaticLightingScatteringIntensity;
-            desc.overrideLightColorsWithFogInscatteringColors =
-                settings.overrideLightColorsWithFogInscatteringColors;
-            desc.renderInMainPass = settings.renderInMainPass;
-            desc.visibleInReflectionCaptures = settings.visibleInReflectionCaptures;
-            desc.visibleInRealTimeSkyCaptures = settings.visibleInRealTimeSkyCaptures;
-            desc.holdout = settings.holdout;
+            read.fog = MakeRenderHeightFogDesc(fog);
         })) {
         return read;
     }
 
-    if (TryRead<SkyAtmosphereComponent>(world, component,
-                                        [&](SkyAtmosphereComponent& atmosphere) noexcept {
-                                            read.role = RenderLightRole::SkyAtmosphere;
-                                            FillAtmosphere(atmosphere, read.atmosphere);
-                                        })) {
+    if (TryRead<SkyAtmosphereComponent>(
+            world, component, [&](SkyAtmosphereComponent& atmosphere) noexcept {
+                read.role = RenderLightRole::SkyAtmosphere;
+                read.atmosphere = MakeRenderSkyAtmosphereDesc(atmosphere);
+            })) {
         return read;
     }
 
-    // 볼륨 구름(Renderer 44.5a절 VC1 — UE FVolumetricCloudSceneProxy: 거리는 km 그대로, 지면
-    // albedo는 sRGB 8비트 → 선형). 숨겼으면 없음으로 보낸다(UE는 보이지 않으면 장면에 넣지 않는다).
-    if (TryRead<VolumetricCloudComponent>(
-            world, component, [&](VolumetricCloudComponent& cloud) noexcept {
-                read.role = RenderLightRole::VolumetricCloud;
-                render::RenderVolumetricCloudDesc& desc = read.cloud;
-                desc.present = cloud.IsVisible();
-                desc.layerBottomAltitudeKm = cloud.LayerBottomAltitude();
-                desc.layerHeightKm = cloud.LayerHeight();
-                desc.tracingStartMaxDistanceKm = cloud.TracingStartMaxDistance();
-                desc.tracingStartDistanceFromCameraKm = cloud.TracingStartDistanceFromCamera();
-                desc.tracingMaxDistanceMode =
-                    cloud.TracingMaxDistanceMode() ==
-                            VolumetricCloudTracingMaxDistanceMode::DistanceFromPointOfView
-                        ? render::RenderVolumetricCloudTracingMaxDistanceMode::
-                              DistanceFromPointOfView
-                        : render::RenderVolumetricCloudTracingMaxDistanceMode::
-                              DistanceFromCloudLayerEntryPoint;
-                desc.tracingMaxDistanceKm = cloud.TracingMaxDistance();
-                desc.planetRadiusKm = cloud.PlanetRadius();
-                const LinearColor albedo = LinearColor::FromSRGB(cloud.GroundAlbedo());
-                desc.groundAlbedo = Vec3d(albedo.r, albedo.g, albedo.b);
-                desc.usePerSampleAtmosphericLightTransmittance =
-                    cloud.UsesPerSampleAtmosphericLightTransmittance();
-                desc.skyLightCloudBottomOcclusion = cloud.SkyLightCloudBottomOcclusion();
-                desc.viewSampleCountScale = cloud.ViewSampleCountScale();
-                desc.reflectionViewSampleCountScale = cloud.ReflectionViewSampleCountScale();
-                desc.shadowViewSampleCountScale = cloud.ShadowViewSampleCountScale();
-                desc.shadowReflectionViewSampleCountScale =
-                    cloud.ShadowReflectionViewSampleCountScale();
-                desc.shadowTracingDistanceKm = cloud.ShadowTracingDistance();
-                desc.stopTracingTransmittanceThreshold = cloud.StopTracingTransmittanceThreshold();
-                desc.aerialPerspectiveRayleighScatteringStartDistanceKm =
-                    cloud.AerialPerspectiveRayleighScatteringStartDistance();
-                desc.aerialPerspectiveRayleighScatteringFadeDistanceKm =
-                    cloud.AerialPerspectiveRayleighScatteringFadeDistance();
-                desc.aerialPerspectiveMieScatteringStartDistanceKm =
-                    cloud.AerialPerspectiveMieScatteringStartDistance();
-                desc.aerialPerspectiveMieScatteringFadeDistanceKm =
-                    cloud.AerialPerspectiveMieScatteringFadeDistance();
-                desc.holdout = cloud.IsHoldout();
-                desc.renderInMainPass = cloud.RendersInMainPass();
-                desc.visibleInRealTimeSkyCaptures = cloud.IsVisibleInRealTimeSkyCaptures();
-                // 머티리얼 handle은 장면 연결이 채운다.
-                read.material = cloud.Material().asset;
-            })) {
+    // 볼륨 구름(Renderer 44.5a절 VC1)이다.
+    if (TryRead<VolumetricCloudComponent>(world, component,
+                                          [&](VolumetricCloudComponent& cloud) noexcept {
+                                              read.role = RenderLightRole::VolumetricCloud;
+                                              read.cloud = MakeRenderVolumetricCloudDesc(cloud);
+                                              // 머티리얼 handle은 장면 연결이 채운다.
+                                              read.material = cloud.Material().asset;
+                                          })) {
         return read;
     }
 
@@ -412,13 +271,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
             read.sky.lowerHemisphereIsBlack = sky.IsLowerHemisphereBlack();
             read.sky.lowerHemisphereColor = ToVector(sky.LowerHemisphereColor());
             read.sky.lowerHemisphereCoverage = sky.LowerHemisphereColor().a;
-            // 구름 sky AO(Renderer 44.5e절 VC5)다.
-            read.sky.cloudAmbientOcclusion = sky.UsesCloudAmbientOcclusion();
-            read.sky.cloudAmbientOcclusionStrength = sky.CloudAmbientOcclusionStrength();
-            read.sky.cloudAmbientOcclusionExtentKm = sky.CloudAmbientOcclusionExtent();
-            read.sky.cloudAmbientOcclusionMapResolutionScale =
-                sky.CloudAmbientOcclusionMapResolutionScale();
-            read.sky.cloudAmbientOcclusionApertureScale = sky.CloudAmbientOcclusionApertureScale();
+            FillRenderCloudAmbientOcclusion(sky, read.sky);
             // capture 위치·방식(30.2절 RS7a — UE CapturePosition, real-time은 Static이 아닐
             // 때만)다.
             read.sky.capturePosition = sky.WorldLocation();
@@ -560,17 +413,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
                                                      ? sun.AtmosphereSunLightIndex()
                                                      : render::RenderNoAtmosphereSunLight;
             read.light.atmosphereSunDiskColorScale = ToVector(sun.AtmosphereSunDiskColorScale());
-            read.light.cloudScatteredLuminanceScale = ToVector(sun.CloudScatteredLuminanceScale());
-            // 구름 그림자(Renderer 44.5d절 VC4) — 값 그대로(km), 쓰는 조건은 렌더러가 본다.
-            read.light.castCloudShadows = sun.CastsCloudShadows();
-            read.light.cloudShadowStrength = sun.CloudShadowStrength();
-            read.light.cloudShadowOnAtmosphereStrength = sun.CloudShadowOnAtmosphereStrength();
-            read.light.cloudShadowOnSurfaceStrength = sun.CloudShadowOnSurfaceStrength();
-            read.light.cloudShadowDepthBias = sun.CloudShadowDepthBias();
-            read.light.cloudShadowExtent = sun.CloudShadowExtent();
-            read.light.cloudShadowMapResolutionScale = sun.CloudShadowMapResolutionScale();
-            read.light.cloudShadowRaySampleCountScale = sun.CloudShadowRaySampleCountScale();
-            read.light.castShadowsOnClouds = sun.CastsShadowsOnClouds();
+            FillRenderCloudLight(sun, read.light);
             // 광선 축 가림(Renderer 40.5g절 LS1). 덮어쓰기 방향은 빛이 나가는 쪽이라 뒤집는다(UE
             // GetLightPositionForLightShafts — 원점 − 방향 × WORLD_MAX).
             read.light.lightShaftOcclusion = sun.IsLightShaftOcclusionEnabled();

@@ -205,7 +205,7 @@ TEST(PlumeCompiler_EntryEarlierCallName) {
         EntryCompileDoc(env, doc, output, PlumeScriptRole::ParticleUpdate);
     REQUIRE(compiled.succeeded);
     CHECK(compiled.messages.IsEmpty());
-    CHECK(EntryUniform(compiled, EntryLinkedName) == nullptr);
+    CHECK(!EntryExternal(compiled, EntryLinkedName));
     CHECK(EntryRun(compiled, "Particles.Age") == EntryStored);
     CHECK(EntryRun(compiled, "Particles.Mass") == EntryStored);
 }
@@ -298,7 +298,7 @@ TEST(PlumeCompiler_EntryUnusedDefaultGraph) {
     const PlumeCompiledScript compiled =
         EntryCompile(env, scripts, PlumeScriptRole::ParticleUpdate);
     CHECK(OnlyWarning(compiled, PlumeCompileMessageCode::DefaultPinLinkIgnored, OrderExternalName));
-    CHECK(EntryUniform(compiled, EntryOtherLinkedName) == nullptr);
+    CHECK(!EntryExternal(compiled, EntryOtherLinkedName));
     CHECK(EntryRun(compiled, "Particles.Age") == OrderGraphStored);
 }
 

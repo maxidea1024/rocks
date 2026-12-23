@@ -65,6 +65,14 @@ AssetEditing::~AssetEditing() {
         set_.SetCloseGuard(nullptr);
     }
 
+    if (started_) {
+        if (set_.UndoRetention() == this) {
+            set_.SetUndoRetention(nullptr);
+        }
+
+        History().SetRetainedBulkQuery({});
+    }
+
     // 문서를 먼저 닫는다(선택 집합이 사라지기 전에 기록부의 선택 단계를 뗀다). 끌기가 남은 문서는
     // 문서 소멸자가 Fatal로 알린다. 떼기는 기록부 적용·통지 안에서만 실패한다 — 그 안의 소멸은
     // 계약 위반이다.
@@ -110,8 +118,23 @@ Result<void> AssetEditing::Start() noexcept {
     // 기록부는 방금 시작해 비어 있다(추적기는 빈 기록부에 건다).
     History().SetPackageTracker(this);
     set_.SetCloseGuard(this);
+    set_.SetUndoRetention(this);
+    EditorPackageSet* set = &set_;
+    History().SetRetainedBulkQuery(TransactionHistory::RetainedBulkQuery::CreateLambda(
+        [set](uint64 oldest) noexcept { return set->RetainedBulkBytes(oldest); }));
     started_ = true;
     return Result<void>::Success();
+}
+
+BulkRetention AssetEditing::RetentionOf(AssetId package) const noexcept {
+    BulkRetention retention;
+    retention.applied = editing_.History().AppliedCount();
+    if (!editing_.History().PackageRange(package, retention.oldest, retention.newest)) {
+        retention.oldest = 0;
+        retention.newest = 0;
+    }
+
+    return retention;
 }
 
 Result<AssetDocument*> AssetEditing::OpenDocument(AssetId id) noexcept {
@@ -198,7 +221,11 @@ Result<void> AssetEditing::CloseDocument(AssetDocument& document) noexcept {
 
 Result<void> AssetEditing::Save(AssetId id, const AssetDatabaseLock& lock,
                                 const EditorSaveOptions& options, Array<EditorWarning>* warnings,
-                                AssetDiagnostic* failure) noexcept {
+                                AssetDiagnostic* failure, Array<AssetId>* alsoSaved) noexcept {
+    if (alsoSaved != nullptr) {
+        alsoSaved->Clear();
+    }
+
     if (!started_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -212,16 +239,48 @@ Result<void> AssetEditing::Save(AssetId id, const AssetDatabaseLock& lock,
         return idle;
     }
 
-    if (const AssetDocument* document = FindDocument(id);
-        document != nullptr && document->OpenDrags() != 0) {
+    const auto dragging = [this](AssetId one) noexcept {
+        const AssetDocument* document = FindDocument(one);
+        return document != nullptr && document->OpenDrags() != 0;
+    };
+    Array<AssetId> first(allocator_);
+    if (auto listed = set_.PendingSaves(id, first); !listed) {
+        return listed;
+    }
+
+    bool blocked = dragging(id);
+    for (AssetId one : first) {
+        blocked = blocked || dragging(one);
+    }
+
+    if (blocked) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    if (auto prepared = RunPreSave(id, warnings, failure); !prepared) {
-        return prepared;
+    if (alsoSaved != nullptr) {
+        if (auto reserved = alsoSaved->TryReserve(first.Size()); !reserved) {
+            return reserved;
+        }
     }
 
-    return set_.Save(id, lock, options, warnings, failure);
+    const auto saveOne = [&](AssetId one, const EditorSaveOptions& chosen) noexcept {
+        if (auto prepared = RunPreSave(one, warnings, failure); !prepared) {
+            return prepared;
+        }
+
+        return set_.Save(one, lock, chosen, warnings, failure);
+    };
+    for (AssetId one : first) {
+        if (auto saved = saveOne(one, EditorSaveOptions{}); !saved) {
+            return saved;
+        }
+
+        if (alsoSaved != nullptr) {
+            (void)alsoSaved->TryPushBack(one);
+        }
+    }
+
+    return saveOne(id, options);
 }
 
 Result<void> AssetEditing::RunPreSave(AssetId id, Array<EditorWarning>* warnings,
@@ -465,21 +524,29 @@ void AssetEditing::SetDirty(AssetId package, bool dirty) noexcept {
 }
 
 bool AssetEditing::AutosaveBlocked() noexcept {
+    return started_ && !CheckIdle();
+}
+
+Result<void> AssetEditing::CheckIdle() const noexcept {
     if (!started_) {
-        return false;
+        return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (notifying_ != 0 || !History().CheckIdle()) {
-        return true;
+    if (notifying_ != 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (auto idle = History().CheckIdle(); !idle) {
+        return idle;
     }
 
     for (const UniquePtr<AssetDocument>& document : documents_) {
         if (document->OpenDrags() != 0) {
-            return true;
+            return Result<void>::Failure(ErrorCode::Busy);
         }
     }
 
-    return false;
+    return Result<void>::Success();
 }
 
 Result<void> AssetEditing::CheckClose(Span<const AssetId> ids) noexcept {

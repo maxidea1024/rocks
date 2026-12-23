@@ -7,9 +7,9 @@
 using namespace rocks;
 namespace text_wire_tests_file {
 
-// Text 값(WireType::Text = 18)의 세 형태 형식, 손상 입력 거부와 cursor 불변, writer의 칸 검사·실패
-// 시 byte 불변·자기 View 원문 시험이다(Docs/Design/ReflectionExtensions.ko.md 1.2·13절 — 리플렉션
-// B9a3).
+// Text 값(WireType::Text = 18)의 다섯 형태 형식, 손상 입력 거부와 cursor 불변, writer의 칸
+// 검사·실패 시 byte 불변·자기 View 원문 시험이다(Docs/Design/ReflectionExtensions.ko.md 1.2·13절 —
+// 리플렉션 B9a3).
 namespace {
 
 void AppendU64(Array<uint8>& out, uint64 value) noexcept {
@@ -81,8 +81,8 @@ TEST(TextWire_FormsMatchGoldenAndRoundTrip) {
 
 TEST(TextWire_MalformedFormsAreRejectedWithoutMovingCursor) {
     SystemAllocator allocator;
-    // 형태 byte 4·255는 CorruptData다.
-    const uint8 badForms[] = {4, 255};
+    // 없는 형태 byte와 빈 조합 이력(형태 4)은 CorruptData다.
+    const uint8 badForms[] = {4, 5, 255};
     for (uint8 form : badForms) {
         const uint8 bytes[] = {form, 0, 0, 0, 0, 0, 0, 0, 0};
         auto reader = ArchiveReader::Create(bytes);
@@ -338,6 +338,66 @@ TEST(TextWire_CodeLiteralRoundTripsAndRejectsBadKeys) {
     REQUIRE(aliasRead);
     CHECK(aliasRead.Value().key == StringView("K.Ey") &&
           aliasRead.Value().source == StringView("K.Ey"));
+}
+
+// 조합 이력(형태 4)은 길이 붙은 byte 덩어리다: 이 계층은 안을 보지 않고 이력 없는 값과 다른 칸이
+// 섞인 값을 거부한다.
+TEST(TextWire_ComposedCarriesOpaqueHistory) {
+    SystemAllocator allocator;
+    const uint8 history[] = {5, 0xFF, 0};
+    TextWireValue composed;
+    composed.form = TextWireForm::Composed;
+    composed.history = history;
+    ArchiveWriter out(allocator);
+    REQUIRE(WriteTextWire(out, composed));
+    const uint8 golden[] = {4, 3, 0, 0, 0, 0, 0, 0, 0, 5, 0xFF, 0};
+    CHECK(SameBytes(out.View(), golden));
+
+    auto reader = ArchiveReader::Create(golden);
+    REQUIRE(reader);
+    auto read = ReadTextWire(reader.Value());
+    REQUIRE(read);
+    CHECK(read.Value().form == TextWireForm::Composed && read.Value().source.IsEmpty() &&
+          read.Value().key.IsEmpty() && read.Value().textId == Guid{} &&
+          read.Value().sourceRevision == 0);
+    CHECK(SameBytes(read.Value().history, history));
+    CHECK(reader.Value().AtEnd());
+
+    // 잘린 이력과 값 한도다.
+    for (usize size = 1; size < sizeof(golden); ++size) {
+        auto cut = ArchiveReader::Create(Span<const uint8>(golden, size));
+        REQUIRE(cut);
+        CHECK(ReadTextWire(cut.Value()).Error() == ErrorCode::CorruptData);
+        CHECK(cut.Value().Position() == 0);
+    }
+
+    ArchiveLimits limits;
+    limits.maxValueBytes = 2;
+    auto limited = ArchiveReader::Create(golden, limits);
+    REQUIRE(limited);
+    CHECK(ReadTextWire(limited.Value()).Error() == ErrorCode::CapacityExceeded);
+    CHECK(limited.Value().Position() == 0);
+
+    const usize before = out.View().Size();
+    const auto refused = [&](const TextWireValue& value) noexcept {
+        return WriteTextWire(out, value).Error() == ErrorCode::InvalidArgument &&
+               out.View().Size() == before;
+    };
+    TextWireValue noHistory = composed;
+    noHistory.history = {};
+    TextWireValue withSource = composed;
+    withSource.source = "x";
+    TextWireValue withKey = composed;
+    withKey.key = "K";
+    TextWireValue withId = composed;
+    withId.textId = Guid{1, 2};
+    TextWireValue invariantWithHistory;
+    invariantWithHistory.form = TextWireForm::Invariant;
+    invariantWithHistory.history = history;
+    TextWireValue emptyWithHistory;
+    emptyWithHistory.history = history;
+    CHECK(refused(noHistory) && refused(withSource) && refused(withKey) && refused(withId) &&
+          refused(invariantWithHistory) && refused(emptyWithHistory));
 }
 
 TEST(TextWire_SourceMayAliasTheWriterBuffer) {

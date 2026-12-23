@@ -20,6 +20,12 @@
 #include <ToolElements/PropertyGrid/PropertyGridSource.h>
 #include <UiFramework/Application/Platform.h>
 
+namespace rocks::ui {
+
+class PropertyGrid;
+
+} // namespace rocks::ui
+
 namespace rocks::editor {
 
 struct InspectorElements;
@@ -87,6 +93,11 @@ public:
     // SetTargets와 같다.
     Result<void> DropMissingTargets() noexcept;
 
+    // 배치가 정한 고급 행 펼침(InspectorLayoutBuilder::SetShowAdvanced)을 grid에 놓는다(29장 ST6d7
+    // — 표를 다시 지은 뒤 한 번, 그 밖에는 아무 일도 없다). grid는 새 표를 읽은(Refresh) 뒤여야
+    // 한다. 펼침 기억은 바꾸지 않는다.
+    void ApplyShowAdvanced(ui::PropertyGrid& grid) noexcept;
+
     // 마지막 ReadValues가 지을 때와 다른 컨테이너 원소 수(또는 같음·다름)를 보았는지다(29장 ST6b3b
     // 세부 3 — 표를 다시 지어야 한다, STD113). Rebuild·SetTargets가 끈다.
     bool StructureChanged() const noexcept {
@@ -135,6 +146,7 @@ public:
 
     // FieldHandle의 몫이다(29장 STD109·STD110 — 오류·결과 규칙은 FieldHandle 주석).
     const FieldSchema* FieldOf(uint64 key) const noexcept;
+    Result<void> PathMetasOf(uint64 key, Array<const FieldEditorMeta*>& out) const noexcept;
     ValueType TypeOf(uint64 key) const noexcept;
     Result<CommandResult> EditContainer(uint64 key, ContainerOp op) noexcept;
     Result<InspectorShape> ShapeOf(uint64 key) const noexcept;
@@ -154,10 +166,16 @@ public:
     Result<void> ObjectChoices(uint64 key, Array<InspectorObjectChoice>& out) const noexcept;
     Result<ObjectHandle> SelectedObject(uint64 key) const noexcept;
     Result<CommandResult> SelectReferenced(uint64 key) noexcept;
-    // 대상 하나의 이름 줄 Text다(29장 ST6d3a — Outliner 행과 같은 규칙: Actor면 label 값, 비었거나
-    // Actor가 아니면 형식 표시 이름 Text — Docs/Design/Localization 6.2절 LZ5a3b2). 대상이 하나가
-    // 아니면 WrongContext, 그 밖은 Actor 읽기·TypeDisplayName 오류, 할당 실패 OutOfMemory.
+    // 이름 줄이 보일 객체다(47장 47.1절 — UE ComponentsAndActorsUseNameArea): World 문서면 대상이
+    // 모두 속한 Actor, 아니면 하나뿐인 대상이다. 하나로 정해지지 않으면 null이다.
+    ObjectHandle NamedObject() const noexcept;
+    // NamedObject의 이름 Text다(29장 ST6d3a — Outliner 행과 같은 규칙: Actor면 label 값, 비었거나
+    // Actor가 아니면 형식 표시 이름 Text — Docs/Design/Localization 6.2절 LZ5a3b2). 그 객체가
+    // 없으면 WrongContext, 그 밖은 Actor 읽기·TypeDisplayName 오류, 할당 실패 OutOfMemory.
     Result<Text> TargetName() const noexcept;
+    // NamedObject의 타입과 그 등록부다(World 문서가 아니거나 읽지 못하면 등록부가 null — 아이콘이
+    // 없다).
+    TypeRegistry* NamedType(TypeId& type) const noexcept;
     Result<void> AssetChoices(uint64 key, Array<InspectorAssetChoice>& out) const noexcept;
     Result<AssetId> SelectedAsset(uint64 key) const noexcept;
     Result<void> BrowseToAsset(uint64 key) const noexcept;
@@ -202,6 +220,13 @@ public:
     Result<CommandResult> BeginRotationDrag(uint64 key) noexcept;
     Result<CommandResult> StepRotationDrag(uint64 key, InspectorRotationAxis axis, double degrees,
                                            bool commit) noexcept;
+
+    // 플랫폼별 값 행의 몫이다(29장 ST6d8 — 규칙은 FieldHandle 주석).
+    Result<void> PlatformChoices(uint64 key, Array<String>& out) const noexcept;
+    bool CanAddPlatform(uint64 key) const noexcept;
+    bool CanRemovePlatform(uint64 key) const noexcept;
+    Result<CommandResult> AddPlatform(uint64 key, StringView platform) noexcept;
+    Result<CommandResult> RemovePlatform(uint64 key) noexcept;
 
     Result<TypeLease> AcquireEnum(uint64 key) const noexcept;
     Result<Name> MakeName(uint64 key, StringView text) const noexcept;
@@ -281,6 +306,11 @@ public:
                                                    Allocator& allocator) noexcept override;
     Result<SharedPtr<ui::Element>> MakeWholeRowElement(const ui::PropertyGridItem& item,
                                                        Allocator& allocator) noexcept override;
+    // 배치가 준 범주 머리 내용이다(29장 ST6d6 — SetCategoryHeader, 없으면 빈 값).
+    Result<SharedPtr<ui::Element>> MakeCategoryHeader(const ui::PropertyGridItem& item,
+                                                      Allocator& allocator) noexcept override;
+    // 사용자 정의 행의 메뉴 항목을 더한다(29장 ST6d6 — 다른 행은 없음).
+    void CustomMenuItems(uint64 key, ui::MenuBuilder& menu) noexcept override;
 
     // 복사·붙여넣기 클립보드다(보기가 준다 — 시험은 가짜 클립보드).
     void SetPlatform(ui::Platform platform) noexcept {
@@ -324,9 +354,9 @@ public:
     }
 
 private:
-    // 사용자 정의 행 기록을 배치에서 옮기고 짓는 쪽 뷰를 만든다(29장 ST6d4 — 보임 delegate를
-    // 묻는다).
-    Result<void> TakeCustoms(InspectorLayoutBuilder& layout,
+    // 사용자 정의 행 기록을 배치들에서 옮기고 짓는 쪽 뷰를 만든다(29장 ST6d4 — 보임 delegate를
+    // 묻는다). layouts의 번호가 뷰의 source다.
+    Result<void> TakeCustoms(Span<InspectorLayoutBuilder* const> layouts,
                              Array<InspectorBuildCustom>& out) noexcept;
     // 사용자 정의 행 하나가 보이는지다(visible이 비면 참, 묶음 자식은 묶음도 보여야 한다).
     bool CustomShown(uint32 custom) const noexcept;
@@ -338,17 +368,31 @@ private:
     // key가 사용자 정의 행이면 그 되돌리기를 부르고 참이다(reset이 없거나 숨었거나 꺼졌으면
     // Warning). 다른 행이면 거짓이다(29장 ST6d5).
     bool ResetCustom(uint64 key) noexcept;
+    // 사용자 정의 행 key의 메뉴 항목 index다(다시 지어 없어졌으면 null).
+    const InspectorRowMenuItem* MenuItemOf(uint64 key, usize index) const noexcept;
+    // 그 항목을 지금 실행할 수 있는지다(행 활성과 항목 enabled).
+    bool CanRunMenuItem(uint64 key, usize index) const noexcept;
+    // 그 항목을 실행한다(실행할 수 없으면 Warning).
+    void RunMenuItem(uint64 key, usize index) noexcept;
     // 사용자 정의 행 항목 서술이다(Describe 뒤 — 이름·검색 글자·활성·값 폭).
     void DescribeCustom(const InspectorNode& node, ui::PropertyGridItem& out) const noexcept;
     // 공장을 불러 요소를 만든다(required면 빈 결과가 InvalidArgument).
     Result<SharedPtr<ui::Element>> MakeCustomElement(const InspectorRowFactory& factory,
                                                      Allocator& allocator,
                                                      bool required) const noexcept;
-    // 사용자 정의 delegate 호출 구간이다(깊이 — 그 안에서 지운 기록은 retiredCustoms_로 미루고
-    // 다시 짓기 깨우기는 미루기만 한다: 실행 중인 delegate를 지우지 않는다).
+    // 사용자 정의 delegate 호출 구간이다(기록 묶음의 사본을 쥐고 깊이를 센다 — 그 안에서 다시
+    // 지어도 실행 중인 delegate를 옮기거나 지우지 않는다).
     class CustomCall;
-    // 기록을 비운다(호출 구간 안이면 retiredCustoms_로 옮긴다).
-    void RetireCustoms() noexcept;
+    // 기록을 놓는다(호출 구간이 쥔 묶음은 그 구간이 끝날 때 사라진다).
+    void ReleaseCustoms() noexcept;
+    // 마지막 짓기의 기록이다(없으면 빈 목록).
+    Span<const InspectorLayoutBuilder::Custom> Customs() const noexcept {
+        if (!customs_) {
+            return {};
+        }
+
+        return customs_->View();
+    }
 
     // ShowIf 판정 하나의 기억이다(세부 3·4 — 주인 경로는 showSteps_·showKeys_ 안 범위, 키 wire는 표
     // keyWires를 빌린다 — 다음 짓기까지 유효).
@@ -379,9 +423,39 @@ private:
     // base를 type과의 가장 깊은 공통 조상으로 올린다(없으면 base를 비우고 거짓). 오류는 조상 조회
     // 오류다.
     Result<bool> WidenBase(TypeLease& base, const TypeLease& type) const noexcept;
-    // 배치가 기록한 객체 구획을 확인해 묶음(groups_)과 짓는 쪽 구획으로 바꾼다(맞지 않는 구획·행은
-    // Warning 뒤 뺀다). 오류는 할당 실패다.
-    Result<void> ResolveSections(const InspectorLayoutBuilder& layout,
+    // 객체 필드 묶음 하나의 배치다(47장 CT2 — 짓기 동안만 산다). layout이 type을 가리키므로 옮기지
+    // 않는다(UniquePtr로 쥔다).
+    struct ObjectLayout {
+        ObjectLayout(Allocator& allocator, TypeLease&& groupType, Span<const ObjectHandle> objects,
+                     ObjectRegistry& registry, const ObjectAccessContext& access,
+                     StringView instance) noexcept
+            : type(Move(groupType)), layout(allocator, type, objects, registry, access, instance) {
+        }
+
+        ObjectLayout(const ObjectLayout&) = delete;
+        ObjectLayout& operator=(const ObjectLayout&) = delete;
+
+        TypeLease type;
+        InspectorLayoutBuilder layout;
+        uint32 group = 0;
+        usize field = 0;
+    };
+
+    // 배치가 준 objects를 거르고(중복·문서 밖·타입을 읽지 못함은 뺀다 — what 이름으로 Warning)
+    // 공통 타입을 정해 group에 둔다. 남은 객체나 공통 타입이 없으면 Warning 뒤 거짓이다. 오류는
+    // 할당·조상 조회 오류다.
+    Result<bool> FillGroup(Span<const ObjectHandle> objects, StringView what,
+                           TargetGroup& group) const noexcept;
+    // 배치에 다시 짓기 신호와 행 공장 재료를 준다.
+    void PrepareLayout(InspectorLayoutBuilder& layout) noexcept;
+    // layout이 기록한 객체 필드 묶음을 확인해 묶음(groups_)과 그 배치를 만들고, 묶음 타입의 배치
+    // 함수를 부른다(맞지 않는 묶음은 Warning 뒤 뺀다). 오류는 할당·타입 조회 오류다.
+    Result<void> ResolveObjectFields(const InspectorLayoutBuilder& layout,
+                                     const InspectorClassLayouts& registry,
+                                     Array<UniquePtr<ObjectLayout>>& objects) noexcept;
+    // 배치들(0은 보기 대상, 그다음은 객체 필드 묶음)이 기록한 객체 구획을 확인해 묶음(groups_)과
+    // 짓는 쪽 구획으로 바꾼다(맞지 않는 구획·행은 Warning 뒤 뺀다). 오류는 할당 실패다.
+    Result<void> ResolveSections(Span<InspectorLayoutBuilder* const> layouts,
                                  Array<InspectorBuildSection>& sections,
                                  Array<InspectorBuildSectionRow>& rows) noexcept;
     // 구획 행(또는 그 자식) node의 행 이름이다(구획 행이 아니면 빈 글자).
@@ -446,6 +520,16 @@ private:
     // InspectorCounter 질의다(user는 원본 — 같은 수·키만 답한다).
     static bool CountElements(void* user, uint32 group, PropertyPath path, bool keyed,
                               InspectorElements& out) noexcept;
+    // 배열 path의 대상별 원소 수를 요약한다(29장 ST6d7 — 필드 경로 행).
+    void ReadArrayCounts(uint32 group, PropertyPath path, InspectorArrayCounts& out) const noexcept;
+    // InspectorQueries 배열 질의다(user는 원본).
+    static void QueryArray(void* user, uint32 group, PropertyPath path,
+                           InspectorArrayCounts& out) noexcept;
+    // 필드 경로 행의 활성을 묻고 지나는 배열의 원소 수를 다시 읽어 rowOff·pathStale·구조 바뀜을
+    // 고친다.
+    void ReadPathRows() noexcept;
+    // 기록 custom이 필드 경로 행이고 배치의 enabled가 거짓인지다.
+    bool PathRowOff(uint32 custom) const noexcept;
     // 머리 마디의 원소 수(Set·Map은 키도)를 다시 읽어 다름·읽기 실패·구조 바뀜을 고친다.
     void ReadContainer(InspectorNode& node) noexcept;
     // path 값의 대상별 모양을 읽는다(29장 ST6b3c 세부 3·4 — kind는 Optional·InstancedStruct).
@@ -460,6 +544,22 @@ private:
     // FlattenStruct InstancedStruct 필드의 모양을 다시 읽어 지을 때와 다르면 구조 바뀜이다(31장
     // ST5g2).
     void ReadFlatShapes() noexcept;
+    // 덮어쓰기 Map mapPath의 대상별 이름을 읽는다(29장 ST6d8 — 합집합과 해시). 오류는 첫 실패
+    // 대상의 PathReadKeys·키 wire 오류다.
+    Result<void> ReadPlatformNames(uint32 group, PropertyPath mapPath,
+                                   InspectorPlatformNames& out) const noexcept;
+    // InspectorQueries 플랫폼 질의다(user는 원본).
+    static bool QueryPlatforms(void* user, uint32 group, PropertyPath mapPath,
+                               InspectorPlatformNames& out) noexcept;
+    // 머리 행마다 이름 목록을 다시 읽어 구조 바뀜·읽기 실패를 고친다.
+    void ReadPlatformHeaders() noexcept;
+    // 플랫폼별 값 행의 더하기·지우기를 할 수 있는지다(일부 대상에만 있는 덮어쓰기도 지운다).
+    bool CanEditPlatforms(const InspectorNode& node) const noexcept;
+    // 더하기·지우기를 받을 마디다(오류: 없는 키 NotFound, header와 다른 행 Unsupported, 쓸 수 없음
+    // PermissionDenied, 끌기 중 Busy).
+    Result<const InspectorNode*> PlatformCommandNode(uint64 key, bool header) const noexcept;
+    // 지은 표에서 플랫폼 이름 목록을 한 번 읽어 둔다(더하기 단추를 켤지 — 메뉴는 늘 새로 읽는다).
+    void LoadPlatformList() const noexcept;
     // kind(InstancedStruct·ClassReference) 행의 형 고르기 후보다(29장 ST6b3d 세부 3).
     Result<void> TypeChoices(uint64 key, ValueKind kind,
                              Array<InspectorTypeChoice>& out) const noexcept;
@@ -502,6 +602,9 @@ private:
     // 명령 결과를 알리고(Success 말고는 Warning) 값을 다시 읽는다(29.4절 5).
     void AfterCommand(const InspectorNode& node, const CommandResult& result,
                       StringView action) noexcept;
+    // 행의 persistId field로 알린다. 명령이 문서 구독자를 부르는 동안 표가 다시 지어질 수
+    // 있으면(원소 수를 바꾸는 여러 명령 — 화면에 붙지 않은 보기는 바로 다시 짓는다) 이 꼴을 쓴다.
+    void AfterCommand(StringView field, const CommandResult& result, StringView action) noexcept;
     // 진행 중인 끌기를 취소한다(대상을 바꾸거나 원본이 사라질 때 — Warning).
     void AbandonDrag() noexcept;
     // 확정(Commit·End)이 거부·실패한 끌기를 시작 값으로 되돌리고 지운 뒤 값을 다시 읽는다(끌기에
@@ -510,6 +613,7 @@ private:
     void DropFailedDrag() noexcept;
     // 멤버 쓰기 Transaction을 취소한다(멤버 쓰기가 Success가 아닐 때 — 실패는 Warning).
     void CancelMembers(const InspectorNode& node, uint64 transactionId) noexcept;
+    void CancelMembers(StringView field, uint64 transactionId) noexcept;
 
     // quaternion 행과 그 멤버 마디(x·y·z·w 순)다(29장 ST6d2b).
     struct RotationRow {
@@ -585,6 +689,17 @@ private:
     uint64 requestId_ = 0;
     // 마지막 ReadValues가 원소 수 바뀜을 보았다(StructureChanged).
     bool structureChanged_ = false;
+    // 이 표에서 읽은 플랫폼 이름 목록이다(29장 ST6d8 — 다시 지으면 잊는다): 아직 읽지 않음, 읽음,
+    // 등록이 없음, 읽기 실패.
+    enum class PlatformList : uint8 {
+        Unknown,
+        Ready,
+        Missing,
+        Failed,
+    };
+    mutable PlatformList platformListState_ = PlatformList::Unknown;
+    // 덮어쓰기를 더한 머리 행 키다(다시 지은 뒤 펼친다 — ApplyShowAdvanced, 없으면 0).
+    uint64 expandPlatform_ = 0;
     // 진행 중인 끌기의 행 키와 명령 끌기 번호다(없으면 0).
     uint64 dragKey_ = 0;
     uint64 dragTransaction_ = 0;
@@ -604,16 +719,23 @@ private:
     SharedPtr<InspectorRefreshSignal> refreshSignal_;
     Delegate<void(bool)> refreshWake_;
     bool refreshRequested_ = false;
-    // 사용자 정의 delegate 호출 깊이와 그 안에서 놓은 기록이다(밖으로 나온 뒤 다음 짓기에서
-    // 놓는다).
+    // 사용자 정의 delegate 호출 깊이다(그 안의 다시 짓기 요청은 보기가 미룬다).
     mutable uint32 customCallDepth_ = 0;
-    Array<InspectorLayoutBuilder::Custom> retiredCustoms_;
     // 알린 Warning 기억이다(InspectorBuilder::SetWarned).
     HashSet<uint64> warnedLayout_;
     // 마지막 짓기의 사용자 정의 행 기록과 그때의 보임이다(29장 ST6d4 — 칸 공장이 보기 수명 동안
-    // 불린다). 표 마디가 번호로 가리킨다.
-    Array<InspectorLayoutBuilder::Custom> customs_;
+    // 불린다 — 없으면 null). 표 마디가 번호로 가리킨다. 짓기마다 새 묶음이고, delegate를 부르는
+    // 동안 CustomCall이 사본을 쥔다: 그 안에서 다시 지어도 실행 중인 delegate가 그 자리에 남는다.
+    SharedPtr<Array<InspectorLayoutBuilder::Custom>> customs_;
     Array<uint8> customShown_;
+    // 필드 경로 행마다 마지막으로 읽은 꺼짐이다(기록 번호 순 — 다른 기록은 0).
+    Array<uint8> customOff_;
+    // 배치가 정한 고급 펼침을 아직 격자에 놓지 않았는지, 놓는 중인지다(ApplyShowAdvanced).
+    bool advancedPending_ = false;
+    bool applyingAdvanced_ = false;
+    // 마지막 짓기의 범주 머리 내용이다(29장 ST6d6 — 없으면 null). 공장이 도는 동안 다시 지어도
+    // 살아 있도록 부르는 쪽이 사본을 쥔다.
+    SharedPtr<Array<InspectorLayoutBuilder::CategoryHeader>> categoryHeaders_;
     InspectorUiContext ui_{};
     InspectorAssetContext assets_{};
     // 공장이 없다고 알린 값 종류다(종류마다 Warning 한 번).
@@ -630,17 +752,20 @@ private:
     Array<ShowCheck> showChecks_;
     Array<PathStep> showSteps_;
     Array<PathKey> showKeys_;
+    mutable Array<String> platformList_;
     InspectorViewState* state_ = nullptr;
     ui::Platform platform_{};
     // 기준 비교 실패 Warning을 한 번만 내려고 기억한 오류다(대상을 바꾸면 지운다).
     ErrorCode warnedDefaults_ = ErrorCode::None;
 };
 
-// 사용자 정의 delegate 호출 구간이다(깊이를 센다 — 원본 const 함수에서도 쓴다, 공장·Defaults가 함께
-// 쓴다).
+// 사용자 정의 delegate 호출 구간이다(원본 const 함수에서도 쓴다, 공장·Defaults가 함께 쓴다). 기록을
+// 찾기 전에 만든다 — 구간 안에서 찾은 기록 포인터는 delegate가 표를 다시 지어도 구간 끝까지
+// 유효하다.
 class InspectorSource::CustomCall {
 public:
-    explicit CustomCall(const InspectorSource& source) noexcept : source_(source) {
+    explicit CustomCall(const InspectorSource& source) noexcept
+        : source_(source), customs_(source.customs_) {
         ++source_.customCallDepth_;
     }
 
@@ -653,6 +778,7 @@ public:
 
 private:
     const InspectorSource& source_;
+    const SharedPtr<Array<InspectorLayoutBuilder::Custom>> customs_;
 };
 
 } // namespace rocks::editor

@@ -4,13 +4,33 @@
   "culture": "en",
   "domain": "Tags",
   "texts": {
+    "02755c26-0935-ca24-d6fb-0f12383e10c3": {
+      "source": "Tags",
+      "context": "rocks::tags::TagQuery::tags DisplayName"
+    },
     "09d422c5-e799-e873-e4a5-f9544f4618ab": {
       "source": "Tags",
       "context": "rocks::tags::TagSet::tags DisplayName"
     },
+    "09ee52b7-7e21-c7eb-9d22-170a2dd5c95d": {
+      "source": "Tag Query Expression",
+      "context": "rocks::tags::TagQueryExpression DisplayName"
+    },
+    "242cf562-e12a-25df-3ecb-e3cfac304600": {
+      "source": "Type",
+      "context": "rocks::tags::TagQueryExpression::type DisplayName"
+    },
+    "27156bc6-a7a3-d972-363e-13c20d309c9d": {
+      "source": "No Tags Match",
+      "context": "rocks::tags::TagQueryExpressionType::NoTagsMatch DisplayName"
+    },
     "306ac698-5b79-491a-ccd1-3567ebd3d7eb": {
       "source": "Tag",
       "context": "Category Tag"
+    },
+    "317f49a5-8d3b-2f15-3715-6a5f438dddbe": {
+      "source": "Expressions",
+      "context": "rocks::tags::TagQuery::expressions DisplayName"
     },
     "375e61b1-d329-de7f-01d2-0f2021bde591": {
       "source": "Tags",
@@ -20,6 +40,26 @@
       "source": "Tag",
       "context": "rocks::tags::Tag DisplayName"
     },
+    "76284980-b607-bcbe-947b-37fcd974a579": {
+      "source": "All Tags Match",
+      "context": "rocks::tags::TagQueryExpressionType::AllTagsMatch DisplayName"
+    },
+    "88c9629d-8970-71f8-0dd1-af0db95cbbe5": {
+      "source": "Tag Query Expression Type",
+      "context": "rocks::tags::TagQueryExpressionType DisplayName"
+    },
+    "8c3add11-3e02-c3ad-f0d5-c53bbb89d5a5": {
+      "source": "Any Tags Exact Match",
+      "context": "rocks::tags::TagQueryExpressionType::AnyTagsExactMatch DisplayName"
+    },
+    "92074a16-99bb-153c-1ae5-295e6031cfc3": {
+      "source": "Tag Query",
+      "context": "rocks::tags::TagQuery DisplayName"
+    },
+    "9b71856c-c3dd-09f5-7924-9c8f6b645e9a": {
+      "source": "All Expr Match",
+      "context": "rocks::tags::TagQueryExpressionType::AllExprMatch DisplayName"
+    },
     "a8086789-4043-7142-add9-88631737b25f": {
       "source": "Tag Set",
       "context": "rocks::tags::TagSet DisplayName"
@@ -28,13 +68,37 @@
       "source": "Any",
       "context": "rocks::tags::TagMatchType::Any DisplayName"
     },
+    "cebd2687-db7f-587c-6610-774ab33d5d83": {
+      "source": "Any Expr Match",
+      "context": "rocks::tags::TagQueryExpressionType::AnyExprMatch DisplayName"
+    },
+    "cf283805-78a9-0c5c-34f2-b0504e462443": {
+      "source": "All Tags Exact Match",
+      "context": "rocks::tags::TagQueryExpressionType::AllTagsExactMatch DisplayName"
+    },
+    "d3f99bc1-33ac-9985-5678-ac52d25a75ed": {
+      "source": "Count",
+      "context": "rocks::tags::TagQueryExpression::count DisplayName"
+    },
+    "d6c15afd-dc3e-bf62-441b-30f6ffd73ec5": {
+      "source": "No Expr Match",
+      "context": "rocks::tags::TagQueryExpressionType::NoExprMatch DisplayName"
+    },
     "e01a2467-5a4a-eb6e-9dd1-e7d044fc75a7": {
       "source": "ITag Owner",
       "context": "rocks::tags::ITagOwner DisplayName"
     },
+    "e14a7f35-852e-35e4-130d-37af5e0abdf2": {
+      "source": "None",
+      "context": "rocks::tags::TagQueryExpressionType::None DisplayName"
+    },
     "e3af2db1-d63b-e8af-2a84-29a5d9bc060b": {
       "source": "All",
       "context": "rocks::tags::TagMatchType::All DisplayName"
+    },
+    "e7d1ffa9-9628-af31-1ac0-337130989cdd": {
+      "source": "Any Tags Match",
+      "context": "rocks::tags::TagQueryExpressionType::AnyTagsMatch DisplayName"
     },
     "f32d9895-f195-d3d6-d536-6ea17f8f1b30": {
       "source": "Id",

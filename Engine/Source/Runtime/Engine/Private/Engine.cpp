@@ -1157,7 +1157,8 @@ Result<void> Engine::RunFrame() noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (inFrame_) {
+    // 동기 구간 안에서 프레임을 돌리면 게임 코드까지 동기 로드가 허락된다.
+    if (inFrame_ || blockingAllowed_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -1252,6 +1253,7 @@ Result<void> Engine::RunFrame() noexcept {
     Result<void> outcome = Move(synced);
     const uint64 worldStart = platform::MonotonicNanoseconds();
     deferWorldDestroy_ = true;
+    worldTicking_ = true;
     for (usize index = 0; index < worlds_.Size(); ++index) {
         // 비활성 World는 Tick하지 않는다(16.4절).
         if (worlds_[index].pendingDestroy || worlds_[index].world->Kind() == WorldKind::Inactive) {
@@ -1272,6 +1274,7 @@ Result<void> Engine::RunFrame() noexcept {
         }
     }
 
+    worldTicking_ = false;
     deferWorldDestroy_ = false;
     worldTickNanoseconds_ = platform::MonotonicNanoseconds() - worldStart;
 
@@ -1308,6 +1311,12 @@ Result<void> Engine::Run() noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 프레임이나 동기 구간 안이면 RunFrame이 모두 Busy다. 엔진을 Stopping으로 두지 않게 먼저
+    // 거절한다.
+    if (inFrame_ || blockingAllowed_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     Result<void> outcome = Result<void>::Success();
     SetEngineRunPhase(config_, platform::RunPhase::Running, EngineStageRun);
     while (!exitRequested_) {
@@ -1332,7 +1341,7 @@ Result<void> Engine::Shutdown() noexcept {
         return Result<void>::Success();
     }
 
-    if (inFrame_) {
+    if (inFrame_ || blockingAllowed_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 

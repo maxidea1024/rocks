@@ -1,5 +1,5 @@
 # Core profile (S1113, 3.11): interfaces, open classes and functions, Sparks base classes and interfaces (also from a
-# full dependency), Class<T>, full-only attributes and 'on Validate()' are reported at the declaration name, base
+# full dependency), Class<T>, full-only attributes, '@net(Predicted)' and 'on Validate()' are reported at the declaration name, base
 # path, type, '@' and handler name; plain fields and lifecycle handlers are allowed. Engine members whose type or
 # signature holds Class<T> are reported at each use (field read, call with a value or null, return, container field)
 # so the full-only type does not leak through inference; a local holding such a value is not reported again.
@@ -18,5 +18,7 @@ error S1113 Content/Main.spark 42:13
 error S1113 Content/Main.spark 43:13
 error S1113 Content/Main.spark 44:17
 error S1113 Content/Main.spark 45:17
+error S1113 Content/Main.spark 52:10
+error S1113 Content/Main.spark 53:21
 # Flow rules only: context and lifecycle rules (LC3) are checked in the Rules area.
 stage flow

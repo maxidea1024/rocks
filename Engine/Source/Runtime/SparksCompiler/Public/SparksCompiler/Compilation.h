@@ -14,6 +14,7 @@
 #include <SparksCompiler/PackageManifest.h>
 #include <SparksCompiler/Source.h>
 #include <SparksVm/Bytecode.h>
+#include <SparksVm/CodeStrip.h>
 #include <SparksCompiler/Symbols.h>
 #include <SparksCompiler/SyntaxTree.h>
 
@@ -127,6 +128,15 @@ public:
     // 결과다(예: Syntax면 ModuleImports가 비고 NodeSymbol이 NoSymbol). 실패: Check 뒤면
     // InvalidArgument.
     Result<void> SetLastStage(CompilationStage stage) noexcept;
+
+    // 대상 빌드에서 뺄 코드를 정한다(기본 CodeStrip::None — SparksLanguage 14.7절). 진단과
+    // 이름·타입 결과는 이 값과 무관하고 IR·bytecode의 본문만 달라진다. 실패: Check 뒤면
+    // InvalidArgument.
+    Result<void> SetCodeStrip(CodeStrip strip) noexcept;
+
+    CodeStrip Strip() const noexcept {
+        return codeStrip_;
+    }
 
     // 더한 입력을 검사한다(한 번만). 진단은 diagnostics에 붙인다. 실패: 두 번째 호출은
     // InvalidArgument, 할당 실패는 그 오류(결과·진단은 정해지지 않는다).
@@ -509,6 +519,7 @@ private:
     // BytecodeFieldSubobject).
     Array<uint8> subobjectSymbols_;
     CompilationStage lastStage_ = CompilationStage::All;
+    CodeStrip codeStrip_ = CodeStrip::None;
     bool checked_ = false;
 };
 

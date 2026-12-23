@@ -16,7 +16,6 @@ constexpr usize MaxNameSuggestionDistance = 2;
 
 constexpr StringView RpcAttributeName = "rpc";
 constexpr StringView ServerArgumentName = "Server";
-constexpr uint32 CallerContextIndex = 4;
 
 uint32 ContextIndex(StringView name) noexcept {
     for (uint32 index = 0; index < sizeof(ContextNames) / sizeof(ContextNames[0]); ++index) {
@@ -159,21 +158,30 @@ uint32 NameBinder::ResolveSimpleName(const BodyContext& context, uint32 node, St
             const uint32 contextIndex = ContextIndex(name);
             StringBuilder<CompilationMessageInlineBytes> message(allocator_);
             message.AppendFormat("The context name '{}' is not available here.", name);
-            const bool caller = contextIndex == CallerContextIndex;
-            if (Succeeded(message)) {
+            const bool serverRpc =
+                contextIndex != NoSymbol && ((1u << contextIndex) & ContextBits::ServerRpc) != 0;
+            StringBuilder<CompilationMessageInlineBytes> explanation(allocator_);
+            StringBuilder<CompilationMessageInlineBytes> fix(allocator_);
+            if (serverRpc) {
+                explanation.AppendFormat("'{}' exists only in the body of a server RPC function "
+                                         "of a class that has context names.",
+                                         name);
+                fix.AppendFormat("Use '{}' in an '@rpc(Server)' function.", name);
+            } else {
+                explanation.Append("Context names exist in the functions and handlers of a class "
+                                   "whose base type provides them: World, Session, Input and "
+                                   "Time for components, actors and widget controllers, and "
+                                   "World, Session and Time for world services. Struct "
+                                   "functions, top-level functions and initial values have "
+                                   "none.");
+                fix.Append("Move the code into a function of a class that has this context name, "
+                           "or pass the value in.");
+            }
+
+            if (Succeeded(message) && Succeeded(explanation) && Succeeded(fix)) {
                 Report(DiagnosticCode::ContextNameUnavailable,
                        compilation_.modules_[context.module].source, span, message.View(),
-                       caller ? StringView("'Caller' exists only in the body of a server RPC "
-                                           "function of a class that has context names.")
-                              : StringView("Context names exist in the functions and handlers of "
-                                           "a class whose base type provides them: World, "
-                                           "Session, Input and Time for components, actors and "
-                                           "widget controllers, and World, Session and Time for "
-                                           "world services. Struct functions, top-level "
-                                           "functions and initial values have none."),
-                       caller ? StringView("Use 'Caller' in an '@rpc(Server)' function.")
-                              : StringView("Move the code into a function of a class that has "
-                                           "this context name, or pass the value in."));
+                       explanation.View(), fix.View());
             }
         }
 
@@ -754,6 +762,57 @@ void NameBinder::BindBodies(uint32 module) noexcept {
     }
 }
 
+bool NameBinder::IsServerRpc(uint32 module, uint32 function) const noexcept {
+    const Compilation& c = compilation_;
+    for (uint32 step = 0; step < c.symbols_.Size(); ++step) {
+        const SyntaxTree& tree = c.trees_[module];
+        const uint32 attributes = tree.Child(function, 1);
+        const uint32 symbol = c.NodeSymbol(module, tree.Child(function, 2));
+        // 재정의에 쓴 `@rpc`는 S0621이고 기반의 것을 바꾸지 않는다.
+        const bool isOverride =
+            symbol != NoSymbol && (c.symbols_[symbol].flags & SymbolFlags::Override) != 0;
+        const Span<const uint32> list =
+            !isOverride && attributes != NoNode && tree.Node(attributes).kind == SyntaxKind::List
+                ? tree.Children(attributes)
+                : Span<const uint32>();
+        for (const uint32 attribute : list) {
+            if (tree.Node(attribute).kind != SyntaxKind::Attribute ||
+                NodeText(module, attribute) != RpcAttributeName) {
+                continue;
+            }
+
+            const uint32 arguments = tree.Child(attribute, 0);
+            if (arguments == NoNode || tree.Node(arguments).childCount == 0) {
+                return false; // 대상이 없는 `@rpc`(S0623)
+            }
+
+            const uint32 first = tree.Child(arguments, 0);
+            const uint32 value =
+                tree.Node(first).kind == SyntaxKind::Argument && tree.Child(first, 0) == NoNode
+                    ? tree.Child(first, 1)
+                    : NoNode;
+            return value != NoNode && tree.Node(value).kind == SyntaxKind::Identifier &&
+                   NodeText(module, value) == ServerArgumentName;
+        }
+
+        if (!isOverride || c.symbols_[symbol].owner == NoSymbol) {
+            return false;
+        }
+
+        const uint32 base = c.symbols_[c.symbols_[symbol].owner].base;
+        const uint32 member =
+            base == NoSymbol ? NoSymbol : FindMemberInChain(base, c.symbols_[symbol].name);
+        if (member == NoSymbol || c.symbols_[member].kind != SymbolKind::Method) {
+            return false;
+        }
+
+        module = c.symbols_[member].module;
+        function = c.symbols_[member].node;
+    }
+
+    return false;
+}
+
 void NameBinder::BindFunctionBody(const BodyContext& outer, uint32 function) noexcept {
     Compilation& c = compilation_;
     const uint32 module = outer.module;
@@ -762,31 +821,8 @@ void NameBinder::BindFunctionBody(const BodyContext& outer, uint32 function) noe
     const bool handler = entry.kind == SyntaxKind::Handler;
     BodyContext context = outer;
     context.hasLocals = true;
-    // `Caller`: `@rpc`의 첫 인자가 이름 `Server`인 함수(구문 모양만 본다 — LC3).
-    const uint32 attributes = tree.Child(function, 1);
-    if (!handler && outer.contextNames != 0 && attributes != NoNode &&
-        tree.Node(attributes).kind == SyntaxKind::List) {
-        for (const uint32 attribute : tree.Children(attributes)) {
-            if (tree.Node(attribute).kind != SyntaxKind::Attribute ||
-                NodeText(module, attribute) != RpcAttributeName) {
-                continue;
-            }
-
-            const uint32 arguments = tree.Child(attribute, 0);
-            if (arguments == NoNode || tree.Node(arguments).childCount == 0) {
-                continue;
-            }
-
-            const uint32 first = tree.Child(arguments, 0);
-            const uint32 value =
-                tree.Node(first).kind == SyntaxKind::Argument && tree.Child(first, 0) == NoNode
-                    ? tree.Child(first, 1)
-                    : NoNode;
-            if (value != NoNode && tree.Node(value).kind == SyntaxKind::Identifier &&
-                NodeText(module, value) == ServerArgumentName) {
-                context.contextNames |= ContextBits::Caller;
-            }
-        }
+    if (!handler && outer.contextNames != 0 && IsServerRpc(module, function)) {
+        context.contextNames |= ContextBits::ServerRpc;
     }
 
     if (handler) {

@@ -10,7 +10,7 @@
 namespace rocks {
 
 // 상자 모양이다(UE UBoxComponent). extent는 반 크기(cm)다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Box Collision", Category = "Collision")
 class ROCKS_WORLD_API BoxComponent : public ShapeComponent {
     ROCKS_GENERATED_BODY()
 

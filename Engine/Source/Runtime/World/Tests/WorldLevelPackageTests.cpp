@@ -226,6 +226,51 @@ TEST(LevelPackage_LabelIsEditorOnlyDisplayName) {
     REQUIRE(destroyed);
     CHECK(destroyed.Value());
 }
+
+// 컴포넌트 이름이다(Docs/Design/RocksStrata 47장 STD294 — Actor와 같은 규칙).
+TEST(LevelPackage_ComponentLabelIsEditorOnlyDisplayName) {
+    PackageFixture fixture(WorldKind::Editor);
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto actor = world.SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto component = world.AddComponent<SceneComponent>(actor.Value());
+    REQUIRE(component);
+    char tooLong[Component::MaxLabelBytes + 1];
+    for (char& byte : tooLong) {
+        byte = 'a';
+    }
+
+    auto named = world.With<Component>(component.Value(), [&](Component& value) noexcept {
+        CHECK(value.Label().IsEmpty());
+        CHECK(value.SetLabel(StringView(tooLong, Component::MaxLabelBytes)).IsOk());
+        CHECK(value.SetLabel("Handle").IsOk());
+        CHECK(value.Label() == "Handle");
+        CHECK(value.SetLabel(StringView(tooLong, sizeof(tooLong))).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(value.Label() == "Handle");
+    });
+    CHECK(named.IsOk());
+
+    REQUIRE(world.DestroyComponent(component.Value()));
+    auto destroyed = world.With<Component>(component.Value(), [](Component& value) noexcept {
+        return value.SetLabel("Gone").Error() == ErrorCode::Destroyed;
+    });
+    REQUIRE(destroyed);
+    CHECK(destroyed.Value());
+
+    // 쿠킹 본문에 빠지는 EditorOnly 필드다.
+    bool found = false;
+    for (const FieldSchema& field : GeneratedType<Component>::Schema().fields) {
+        if (StringView(field.toolName.Data(), field.toolName.Size()) == Component::LabelFieldName) {
+            found = true;
+            CHECK(HasFlag(field.flags, FieldFlags::EditorOnly));
+        }
+    }
+
+    CHECK(found);
+}
 #endif
 
 TEST(LevelPackage_MembershipClassifiesLevelObjects) {
@@ -302,6 +347,10 @@ TEST(LevelPackage_StripRemovesEditorOnlyObjectsInOrder) {
     auto editorOnly = world.AddComponent<world_fixture::EditorMarkerComponent>(first.Value());
     auto keepToo = world.AddComponent<SceneComponent>(first.Value());
     REQUIRE(keep && editorOnly && keepToo);
+#if ROCKS_WITH_EDITOR_DATA
+    REQUIRE(world.With<Component>(
+        keep.Value(), [](Component& value) noexcept { return value.SetLabel("Handle"); }));
+#endif
 
     // 편입한 Level은 고치지 않는다.
     auto adopted = StripEditorOnlyLevelObjects(world.Objects(), world.Access(), level, stripFound);
@@ -342,6 +391,15 @@ TEST(LevelPackage_StripRemovesEditorOnlyObjectsInOrder) {
         auto editor = scratch.Resolve<world_fixture::EditorMarkerComponent>(access, component);
         CHECK(!editor);
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 컴포넌트 이름은 저장했다 읽어도 같다.
+    auto keptBorrow = scratch.Resolve<Component>(access, components[0]);
+    REQUIRE(keptBorrow);
+    auto keptObject = keptBorrow.Value().Get();
+    REQUIRE(keptObject);
+    CHECK(keptObject.Value()->Label() == "Handle");
+#endif
 
     // 다시 해도 뺄 것이 없다.
     auto again = StripEditorOnlyLevelObjects(scratch, access, root.Value().Handle(), stripFound);

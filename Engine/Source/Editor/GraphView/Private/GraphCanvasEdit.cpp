@@ -360,6 +360,11 @@ bool GraphCanvas::CanRedoEdit() const noexcept {
 }
 
 bool GraphCanvas::CaptureSelection(nodegraph::GraphFragment& fragment) noexcept {
+    return CaptureNodes(graph_, selection_, fragment);
+}
+
+bool GraphCanvas::CaptureNodes(Guid from, const OrderedSet<Guid>& picked,
+                               nodegraph::GraphFragment& fragment) noexcept {
     Array<Guid> nodes(allocator_);
     auto read = model_->Read();
     if (!read) {
@@ -370,16 +375,15 @@ bool GraphCanvas::CaptureSelection(nodegraph::GraphFragment& fragment) noexcept 
 
     const nodegraph::GraphDocument& document = read.Value().Document();
     const nodegraph::NodeTypeRegistry& registry = read.Value().Registry();
-    const nodegraph::Graph* graph = read.Value().View().FindGraph(graph_);
+    const nodegraph::Graph* graph = read.Value().View().FindGraph(from);
     if (graph == nullptr) {
         return false;
     }
 
     // 그래프 순서로 모은다(결정적). 복제 금지 종류는 뺀다(UE CanDuplicateNode).
     for (const nodegraph::GraphNode& node : graph->nodes) {
-        if (!selection_.Contains(node.id) ||
-            !EditAllows(registry, document.domain, node,
-                        nodegraph::NodeCapabilities::CanDuplicate)) {
+        if (!picked.Contains(node.id) || !EditAllows(registry, document.domain, node,
+                                                     nodegraph::NodeCapabilities::CanDuplicate)) {
             continue;
         }
 
@@ -394,7 +398,7 @@ bool GraphCanvas::CaptureSelection(nodegraph::GraphFragment& fragment) noexcept 
         return false;
     }
 
-    auto copied = nodegraph::CopyGraphFragment(document, &read.Value().Layout(), registry, graph_,
+    auto copied = nodegraph::CopyGraphFragment(document, &read.Value().Layout(), registry, from,
                                                nodes.View(), {}, clipboard_.sourceAsset, fragment);
     if (!copied) {
         Log::Warning(LogGraphView, "A graph canvas could not copy {Count} nodes ({Error})",
@@ -597,6 +601,26 @@ bool GraphCanvas::CopySelection() noexcept {
     return CaptureSelection(fragment) && WriteFragment(fragment);
 }
 
+bool GraphCanvas::CopyNode(Guid graph, Guid node) noexcept {
+    if (!EditReady("copy a node", false, true)) {
+        return false;
+    }
+
+    OrderedSet<Guid> only(allocator_);
+    if (auto added = only.Add(node); !added) {
+        Log::Warning(LogGraphView, "A graph canvas could not copy node {Node} ({Error})", node,
+                     ErrorCodeName(added.Error()));
+        return false;
+    }
+
+    nodegraph::GraphFragment fragment(allocator_);
+    return CaptureNodes(graph, only, fragment) && WriteFragment(fragment);
+}
+
+void GraphCanvas::SetOnPreparePaste(PreparePasteHandler&& handler) noexcept {
+    onPreparePaste_ = Move(handler);
+}
+
 bool GraphCanvas::CutSelection() noexcept {
     if (!EditReady("cut", true, true)) {
         return false;
@@ -703,7 +727,12 @@ bool GraphCanvas::PasteClipboardAt(Vec2 graphPoint) noexcept {
     }
 
     nodegraph::GraphFragment fragment(allocator_);
-    return ReadFragment(fragment) && PasteFragment(fragment, graphPoint, Text(EditPasteTitle));
+    if (!ReadFragment(fragment)) {
+        return false;
+    }
+
+    onPreparePaste_.ExecuteIfBound(fragment);
+    return PasteFragment(fragment, graphPoint, Text(EditPasteTitle));
 }
 
 bool GraphCanvas::DuplicateSelection() noexcept {
@@ -713,8 +742,12 @@ bool GraphCanvas::DuplicateSelection() noexcept {
 
     // Copy(클립보드를 덮는다 — UE) 뒤 방금 담은 조각을 붙인다(클립보드를 다시 읽지 않는다).
     nodegraph::GraphFragment fragment(allocator_);
-    return CaptureSelection(fragment) && WriteFragment(fragment) &&
-           PasteFragment(fragment, PastePoint(), Text(EditDuplicateTitle));
+    if (!CaptureSelection(fragment) || !WriteFragment(fragment)) {
+        return false;
+    }
+
+    onPreparePaste_.ExecuteIfBound(fragment);
+    return PasteFragment(fragment, PastePoint(), Text(EditDuplicateTitle));
 }
 
 bool GraphCanvas::UndoEdit() noexcept {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Audio/AudioChunkRelay.h>
 #include <Audio/AudioStreamDecoder.h>
 #include <Audio/AudioStreamRing.h>
 #include <Core/Containers/Array.h>
@@ -112,6 +113,17 @@ public:
     // 슬롯을 돌려준다. IsReturned가 true여야 한다(아니면 Busy).
     Result<void> ReleaseSlot(uint32 slot) noexcept;
 
+    // 청크 전달기를 서비스에 넣는다(3.60.4a절 — 디코드 쪽이 돌 때마다 Service를 부른다). relay는
+    // RemoveRelay 때까지 살아야 한다. 이미 넣은 것이면 InvalidArgument, 할당 실패는 OutOfMemory다.
+    Result<void> AddRelay(AudioChunkRelay& relay) noexcept;
+
+    // 전달기를 뺀다. 돌아오면 디코드 쪽이 더 건드리지 않는다(처리 중이면 끝날 때까지 기다린다).
+    // 넣지 않은 것이면 아무것도 하지 않는다. Shutdown 뒤에도 부를 수 있다.
+    void RemoveRelay(AudioChunkRelay& relay) noexcept;
+
+    // 넣은 전달기 수다(진단).
+    uint32 RelayCount() const noexcept;
+
     // 잡은 슬롯 수와 그 가운데 넓은 풀 슬롯 수다(진단).
     uint32 AcquiredSlots() const noexcept;
     uint32 AcquiredWideSlots() const noexcept;
@@ -156,8 +168,11 @@ private:
 
     static void ThreadMain(void* context) noexcept;
     void Loop() noexcept;
-    // 큐를 처리하고 활성 슬롯을 한 번씩 Pump한다. 처리한 활성 슬롯이 남았는지 돌려준다.
+    // 큐를 처리하고 전달기를 처리한 뒤 활성 슬롯을 한 번씩 Pump한다. 활성 슬롯이나 읽기를
+    // 기다리는 전달기가 남았는지 돌려준다.
     bool ServicePass() noexcept;
+    // 전달기를 처리하고, 읽기를 기다리는 것이 있는지 돌려준다.
+    bool ServiceRelays() noexcept;
     void Publish(uint32 slot, uint64 job) noexcept;
     Result<void> Enqueue(const Command& command) noexcept;
 
@@ -169,6 +184,9 @@ private:
     Array<uint64> returned_;
     Array<uint32> order_;
     BoundedSpscQueue<Command> commands_;
+    // 청크 전달기 목록이다. 제어 쪽과 디코드 쪽만 잠근다(AudioRT는 잡지 않는다).
+    mutable platform::Mutex relayMutex_;
+    Array<AudioChunkRelay*> relays_ ROCKS_GUARDED_BY(relayMutex_);
     uint64 nextJob_ = 0;
     platform::RealtimeWakeSignal wake_;
     platform::Thread thread_;

@@ -256,6 +256,15 @@ Result<AssetId> World::GetLevelAsset(ObjectHandle level) const noexcept {
     return Result<AssetId>::Success(record->levelAsset);
 }
 
+Result<int32> World::GetLevelStreamingCell(ObjectHandle level) const noexcept {
+    const LevelRecord* record = FindLevelRecord(level);
+    if (record == nullptr) {
+        return Result<int32>::Failure(ErrorCode::StaleHandle);
+    }
+
+    return Result<int32>::Success(record->streamingCell);
+}
+
 Result<Transform> World::GetLevelTransform(ObjectHandle level) const noexcept {
     const LevelRecord* record = FindLevelRecord(level);
     if (record == nullptr) {
@@ -272,6 +281,30 @@ Result<AssetId> World::GetLevelLightingData(ObjectHandle level) const noexcept {
     }
 
     return Result<AssetId>::Success(record->lightingData);
+}
+
+Result<void> World::SetLevelLightingData(ObjectHandle level, AssetId lightingData) noexcept {
+    LevelRecord* record = FindLevelRecord(level);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (record->pendingDestroy) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    if (!record->announced || !(record->instanceGuid == Guid{}) ||
+        record->streamingCell != NoStreamingCell) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (notifyingLevels_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    record->lightingData = lightingData;
+    NotifyLevelListeners(level, LevelChange::LightingDataChanged);
+    return Result<void>::Success();
 }
 
 Result<bool> World::IsLevelPendingDestroy(ObjectHandle level) const noexcept {

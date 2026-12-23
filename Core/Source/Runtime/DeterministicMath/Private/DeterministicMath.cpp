@@ -142,8 +142,18 @@ double Scale(double value, int n) noexcept {
     return (value * PowerOfTwo(n + 54)) * PowerOfTwo(-54);
 }
 
-// log2(x)를 double-double로(x는 0이 아닌 양의 유한 값). 상대 오차가 약 2^−66 이하다.
-DoubleDouble Log2Extended(double x) noexcept {
+// 1/ln10의 double-double이다(Log10 — 고정밀 값의 비트 패턴).
+constexpr DoubleDouble InvLn10{BitCast<double>(uint64{0x3FDBCB7B1526E50E}),
+                               BitCast<double>(uint64{0x3C695355BAAAFAD3})};
+
+// x = m·2^exponent(m ∈ (√½, √2])의 ln m(double-double)과 지수다.
+struct LogParts {
+    DoubleDouble mantissa;
+    int exponent;
+};
+
+// x(0이 아닌 양의 유한 값)를 LogParts로 나눈다. ln m의 상대 오차가 약 2^−66 이하다.
+LogParts LnExtended(double x) noexcept {
     uint64 bits = BitCast<uint64>(x);
     int exponent = static_cast<int>(bits >> 52) - 1023;
     if (exponent == -1023) {
@@ -179,9 +189,22 @@ DoubleDouble Log2Extended(double x) noexcept {
         logMantissa = Add(logMantissa, {rest, 0.0});
     }
 
-    // log2(x) = exponent + ln(m)/ln2.
-    const DoubleDouble scaled = Multiply(logMantissa, InvLn2);
-    return Add({static_cast<double>(exponent), 0.0}, scaled);
+    return {logMantissa, exponent};
+}
+
+// log2(x)를 double-double로(x는 0이 아닌 양의 유한 값). log2(x) = exponent + ln(m)/ln2이고 상대
+// 오차가 약 2^−66 이하다.
+DoubleDouble Log2Extended(double x) noexcept {
+    const LogParts parts = LnExtended(x);
+    const DoubleDouble scaled = Multiply(parts.mantissa, InvLn2);
+    return Add({static_cast<double>(parts.exponent), 0.0}, scaled);
+}
+
+// ln(x)를 double-double로(x는 0이 아닌 양의 유한 값). ln(x) = ln(m) +
+// exponent·ln2다(exponent·Ln2.hi는 오차 없는 곱).
+DoubleDouble LnFull(double x) noexcept {
+    const LogParts parts = LnExtended(x);
+    return Add(parts.mantissa, Multiply({static_cast<double>(parts.exponent), 0.0}, Ln2));
 }
 
 // 2^t(t = hi + lo, |t.hi| ≤ 1100)를 정규 범위 hi + lo와 지수 n으로: 2^t = (result.hi +
@@ -393,6 +416,58 @@ double SinPiQuadrant(double r, int64 quadrant) noexcept {
     default:
         return -CosKernel(t);
     }
+}
+
+// Exp의 경계다. e^710 > DBL_MAX라 그 위는 +Inf, e^−746 < 2^−1076(최소 비정규 수의 절반 아래)이라 그
+// 아래는 +0이다. 사이의 넘침·비정규 결과는 FinishExp2가 한 번 반올림으로 낸다.
+constexpr double ExpOverflowLimit = 710.0;
+constexpr double ExpUnderflowLimit = -746.0;
+
+// 쌍곡 함수의 경계다. a > 711이면 e^a/2 > DBL_MAX(+Inf), a > 40이면 e^−2a < 2^−115라 e^−a 항이
+// 결과에 닿지 않는다(sinh·cosh = e^a/2), a > 22이면 tanh가 1로 반올림된다(1 − tanh a < 2^−62).
+constexpr double HyperbolicOverflowLimit = 711.0;
+constexpr double HyperbolicTailLimit = 40.0;
+constexpr double TanhUnitLimit = 22.0;
+
+// 가장 작은 비정규 수의 지수다(2^−1074). Fmod 결과가 이 단위의 배수다.
+constexpr int MinimumSubnormalExponent = -1074;
+
+// 정규 수의 숨은 bit와 지수 바이어스·mantissa 칸이다(Fmod 정수 mantissa).
+constexpr uint64 HiddenBit = uint64{1} << 52;
+constexpr uint64 MantissaMask = HiddenBit - 1;
+constexpr int MantissaExponentBias = 1075; // 1023 + 52
+
+// e^a(a ∈ [2^−27, 44])의 double-double이다. 지수가 64 이하라 2^n 곱이 hi·lo 모두 정확하다.
+DoubleDouble ExpExtended(double a) noexcept {
+    const ScaledResult result = Exp2Extended(Multiply({a, 0.0}, InvLn2));
+    const double unit = PowerOfTwo(result.exponent);
+    return {result.value.hi * unit, result.value.lo * unit};
+}
+
+// e^a/2(a ∈ (40, 711])다. 정규 범위 값을 한 번 반올림한 뒤 2^(n − 1)을 곱한다(넘치면 +Inf).
+double HalfExp(double a) noexcept {
+    const ScaledResult result = Exp2Extended(Multiply({a, 0.0}, InvLn2));
+    return Canonical(Scale(result.value.hi + result.value.lo, result.exponent - 1));
+}
+
+// 0이 아닌 유한 양수 value = mantissa·2^exponent(2^52 ≤ mantissa < 2^53)로 나눈다. 비정규 수는
+// mantissa를 왼쪽으로 밀어 정규화한다(exponent < −1074).
+uint64 NormalizedMantissa(double value, int& exponent) noexcept {
+    const uint64 bits = BitCast<uint64>(value);
+    const int biased = static_cast<int>(bits >> DoubleExponentShift);
+    if (biased != 0) {
+        exponent = biased - MantissaExponentBias;
+        return (bits & MantissaMask) | HiddenBit;
+    }
+
+    uint64 mantissa = bits & MantissaMask;
+    exponent = MinimumSubnormalExponent;
+    while (mantissa < HiddenBit) {
+        mantissa <<= 1;
+        --exponent;
+    }
+
+    return mantissa;
 }
 
 } // namespace
@@ -769,6 +844,243 @@ double Atan2(double y, double x) noexcept {
 
     const double result = angle.hi + angle.lo;
     return Canonical(negativeY ? -result : result);
+}
+
+double Exp(double x) noexcept {
+    if (IsNaN(x)) {
+        return NaN();
+    }
+
+    if (x > ExpOverflowLimit) {
+        return PositiveInfinity;
+    }
+
+    if (x < ExpUnderflowLimit) {
+        return 0.0;
+    }
+
+    // e^x = 2^t, t = x·(1/ln2)(double-double — |x| ≤ 746이라 분할 곱이 넘치지 않는다).
+    return FinishExp2(Exp2Extended(Multiply({x, 0.0}, InvLn2)));
+}
+
+double Log(double x) noexcept {
+    if (IsNaN(x) || x < 0.0) {
+        return NaN();
+    }
+
+    if (x == 0.0) {
+        return -PositiveInfinity;
+    }
+
+    if (IsInfinite(x)) {
+        return PositiveInfinity;
+    }
+
+    const DoubleDouble result = LnFull(x);
+    return result.hi + result.lo;
+}
+
+double Log10(double x) noexcept {
+    if (IsNaN(x) || x < 0.0) {
+        return NaN();
+    }
+
+    if (x == 0.0) {
+        return -PositiveInfinity;
+    }
+
+    if (IsInfinite(x)) {
+        return PositiveInfinity;
+    }
+
+    const DoubleDouble result = Multiply(LnFull(x), InvLn10);
+    return result.hi + result.lo;
+}
+
+double Asin(double x) noexcept {
+    if (IsNaN(x) || Magnitude(x) > 1.0) {
+        return NaN();
+    }
+
+    const double magnitude = Magnitude(x);
+    if (magnitude <= 0.5) {
+        // asin(x) = x + (asin(x) − x). 꼬리는 x의 0.05배 이하라 한 번 반올림으로 1 ulp 안이다.
+        return Canonical(x + AsinTail(x));
+    }
+
+    const bool negative = x < 0.0;
+    double result;
+    if (magnitude == 1.0) {
+        result = 0.5 * PiExtended.hi;
+    } else {
+        // |x| > ½: asin(|x|) = π/2 − 2·asin(√z), z = (1 − |x|)/2(Acos와 같은 근사·보정).
+        const double z = 0.5 * (1.0 - magnitude);
+        const double s = SqrtApproximation(z);
+        const DoubleDouble square = TwoProduct(s, s);
+        const double correction = ((z - square.hi) - square.lo) / (2.0 * s) * (1.0 + 0.5 * z);
+        const double tail = AsinTail(s) + correction;
+        const DoubleDouble head = TwoSum(0.5 * PiExtended.hi, -2.0 * s);
+        result = head.hi + (head.lo + (0.5 * PiExtended.lo - 2.0 * tail));
+    }
+
+    return Canonical(negative ? -result : result);
+}
+
+double Tan(double x) noexcept {
+    if (IsNaN(x) || IsInfinite(x)) {
+        return NaN();
+    }
+
+    const bool negative = (BitCast<uint64>(x) & SignBit) != 0;
+    const double magnitude = Magnitude(x);
+    if (magnitude < AtanIdentityLimit) {
+        return x; // ±0·비정규 수 포함 — tan(x)는 x로 반올림된다(x³/3 < ulp(x)/2)
+    }
+
+    // Cos·Sin과 같은 축소다. n이 짝수면 sin r/cos r, 홀수면 −cos r/sin r.
+    const double n = RoundHalfEven(magnitude * InversePiOverTwo);
+    double result;
+    if (n > CosExactQuadrantLimit) {
+        result = SinPi(magnitude / Pi) / CosPi(magnitude / Pi);
+    } else {
+        const double head = magnitude - n * PiOverTwoPart1;
+        DoubleDouble r = TwoSum(head, -n * PiOverTwoPart2);
+        r = Add(r, {-n * PiOverTwoPart3, 0.0});
+        r = Add(r, {-n * PiOverTwoPart3Tail, 0.0});
+        const double sine = SinKernel(r.hi) + r.lo * CosKernel(r.hi);
+        const double cosine = CosKernel(r.hi) - r.lo * SinKernel(r.hi);
+        const bool odd = n - 2.0 * Floor(0.5 * n) != 0.0;
+        result = odd ? -cosine / sine : sine / cosine;
+    }
+
+    return Canonical(negative ? -result : result);
+}
+
+double Sinh(double x) noexcept {
+    if (IsNaN(x)) {
+        return NaN();
+    }
+
+    const bool negative = (BitCast<uint64>(x) & SignBit) != 0;
+    const double magnitude = Magnitude(x);
+    if (magnitude < AtanIdentityLimit) {
+        return x; // sinh(x) = x + x³/6, x³/6 < ulp(x)/2
+    }
+
+    double result;
+    if (magnitude > HyperbolicOverflowLimit) {
+        result = PositiveInfinity;
+    } else if (magnitude > HyperbolicTailLimit) {
+        result = HalfExp(magnitude);
+    } else {
+        const DoubleDouble e = ExpExtended(magnitude);
+        const DoubleDouble inverse = Divide({1.0, 0.0}, e);
+        const DoubleDouble difference = Add(e, {-inverse.hi, -inverse.lo});
+        result = 0.5 * (difference.hi + difference.lo);
+    }
+
+    return Canonical(negative ? -result : result);
+}
+
+double Cosh(double x) noexcept {
+    if (IsNaN(x)) {
+        return NaN();
+    }
+
+    const double magnitude = Magnitude(x);
+    if (magnitude < AtanIdentityLimit) {
+        return 1.0; // cosh(x) = 1 + x²/2, x²/2 < 2^−55
+    }
+
+    if (magnitude > HyperbolicOverflowLimit) {
+        return PositiveInfinity;
+    }
+
+    if (magnitude > HyperbolicTailLimit) {
+        return HalfExp(magnitude);
+    }
+
+    const DoubleDouble e = ExpExtended(magnitude);
+    const DoubleDouble sum = Add(e, Divide({1.0, 0.0}, e));
+    return 0.5 * (sum.hi + sum.lo);
+}
+
+double Tanh(double x) noexcept {
+    if (IsNaN(x)) {
+        return NaN();
+    }
+
+    const bool negative = (BitCast<uint64>(x) & SignBit) != 0;
+    const double magnitude = Magnitude(x);
+    if (magnitude < AtanIdentityLimit) {
+        return x; // tanh(x) = x − x³/3, x³/3 < ulp(x)/2
+    }
+
+    double result = 1.0;
+    if (!(magnitude > TanhUnitLimit)) {
+        // tanh(a) = (e^2a − 1)/(e^2a + 1). 2a는 정확하고, 작은 a의 상쇄는 e^2a의 오차(2^−105
+        // 수준)가 작아 결과에 78 bit 넘게 남는다.
+        const DoubleDouble e = ExpExtended(2.0 * magnitude);
+        const DoubleDouble numerator = Add(e, {-1.0, 0.0});
+        const DoubleDouble denominator = Add(e, {1.0, 0.0});
+        const DoubleDouble quotient = Divide(numerator, denominator);
+        result = quotient.hi + quotient.lo;
+    }
+
+    return Canonical(negative ? -result : result);
+}
+
+double Fmod(double x, double y) noexcept {
+    if (IsNaN(x) || IsNaN(y) || IsInfinite(x) || y == 0.0) {
+        return NaN();
+    }
+
+    const uint64 sign = BitCast<uint64>(x) & SignBit;
+    const double ax = Magnitude(x);
+    const double ay = Magnitude(y);
+    if (IsInfinite(y) || ax < ay) {
+        return x;
+    }
+
+    if (ax == ay) {
+        return BitCast<double>(sign); // ±0
+    }
+
+    // fdlibm __ieee754_fmod와 같은 긴 나눗셈이다. 두 값을 정규화한 정수 mantissa(2^52 ≤ m < 2^53)와
+    // 지수로 나누고, 지수 차만큼 한 bit씩 올리며 뺀다. 정수 연산만 쓰므로 결과가 정확하다.
+    int exponentX = 0;
+    int exponentY = 0;
+    uint64 mantissaX = NormalizedMantissa(ax, exponentX);
+    const uint64 mantissaY = NormalizedMantissa(ay, exponentY);
+    for (int step = exponentX - exponentY; step > 0; --step) {
+        if (mantissaX >= mantissaY) {
+            mantissaX -= mantissaY;
+        }
+
+        if (mantissaX == 0) {
+            return BitCast<double>(sign);
+        }
+
+        mantissaX <<= 1;
+    }
+
+    if (mantissaX >= mantissaY) {
+        mantissaX -= mantissaY;
+    }
+
+    if (mantissaX == 0) {
+        return BitCast<double>(sign);
+    }
+
+    // 결과 = mantissaX·2^exponentY. 정확한 나머지는 2^−1074의 배수라, 지수가 그보다 작으면 아래
+    // bit가 0이다(오른쪽으로 밀어도 정확하다).
+    while (exponentY < MinimumSubnormalExponent) {
+        mantissaX >>= 1;
+        ++exponentY;
+    }
+
+    const double magnitude = Scale(static_cast<double>(mantissaX), exponentY);
+    return BitCast<double>(BitCast<uint64>(magnitude) | sign);
 }
 
 double SrgbToLinear(double encoded) noexcept {

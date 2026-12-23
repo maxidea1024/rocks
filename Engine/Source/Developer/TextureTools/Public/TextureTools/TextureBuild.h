@@ -183,6 +183,13 @@ BuildTexture(Allocator& allocator, const TextureBuildSettings& settings,
              const TextureBuildExecution& execution = {},
              const TextureCompositeSource* composite = nullptr) noexcept;
 
+// BuildTextureLinear의 채널이다: Swizzled는 쿠킹 view swizzle을 적용한 값(쿠킹 view로 읽은 값),
+// Stored는 형식에 저장된 채널 그대로(항등 view로 읽은 값 — 단일 채널 형식은 (r, 0, 0, 1))다.
+enum class TextureLinearChannels : uint8 {
+    Swizzled,
+    Stored,
+};
+
 // 굽기용 빌드 값이다(Docs/Design/AssetSystem 12.13.1절 — Ignis 하늘·IES·머티리얼 텍스처).
 // BuildTexture와 같은 단계(같은 본문 — 선형화 … 합성, 형식 선택)를 돌고, 쿠킹 LOD 편향(mip
 // 버리기)은 하지 않으며, 출력 부호화 대신 mip 전부를 RGBA32F 선형 byte로 낸다.
@@ -192,6 +199,9 @@ BuildTexture(Allocator& allocator, const TextureBuildSettings& settings,
 // BC6H [0, 65504], NaN → 0) → view swizzle. out.pixelFormat은 RGBA32Float, srgb는 거짓, swizzle은
 // 항등이다. 경고·오류는 BuildTexture와 같다.
 //
+// channels가 Stored면 마지막 view swizzle을 적용하지 않고, 적용하지 않은 swizzle을 out.swizzle로
+// 알린다. 런타임 머티리얼은 항등 view로 읽으므로 굽기 머티리얼 평가가 이 값을 쓴다(Ignis IGD57).
+//
 // 사용 예:
 //   TextureBuildResult linear(allocator);
 //   if (auto done = BuildTextureLinear(allocator, settings, pixels, linear); !done) { ... }
@@ -200,6 +210,35 @@ ROCKS_TEXTURETOOLS_API Result<void>
 BuildTextureLinear(Allocator& allocator, const TextureBuildSettings& settings,
                    Span<const uint8> sourcePixels, TextureBuildResult& out,
                    const TextureBuildExecution& execution = {},
-                   const TextureCompositeSource* composite = nullptr) noexcept;
+                   const TextureCompositeSource* composite = nullptr,
+                   TextureLinearChannels channels = TextureLinearChannels::Swizzled) noexcept;
+
+// BuildTextureLinear 결과의 크기와, 같은 설정으로 쿠킹한 사슬의 크기다.
+struct TextureLinearInfo {
+    // 첫 mip 크기다(쿠킹 LOD 편향 없음 — sizeZ는 Volume 깊이, 그 밖 1).
+    uint32 sizeX = 0;
+    uint32 sizeY = 0;
+    uint32 sizeZ = 1;
+    // slice 수(Volume 1)와 mip 수다.
+    uint32 numSlices = 0;
+    uint32 numMips = 0;
+    // 쿠킹 사슬의 첫 mip 크기와 mip 수다(LOD 편향 뒤).
+    uint32 cookedSizeX = 0;
+    uint32 cookedSizeY = 0;
+    uint32 cookedMips = 0;
+};
+
+// 픽셀 없이 BuildTextureLinear 결과의 크기를 구한다(out). 빌드와 같은 설정 검사를 거치므로 잘못된
+// 설정은 빌드와 같은 오류와 진단(failure)을 낸다. 픽셀이 있어야 아는 오류(원본·합성 byte 수, 합성
+// 늘림의 slice, 경계 없는 거리장)는 내지 않고, detail의 byte 수는 0이다.
+//
+// 사용 예:
+//   TextureLinearInfo info;
+//   TextureBuildFailure failure;
+//   if (auto done = DescribeTextureLinear(settings, info, failure); !done) { ... }
+//   // info.sizeX = BuildTextureLinear 결과의 mips[0].sizeX
+ROCKS_TEXTURETOOLS_API Result<void> DescribeTextureLinear(const TextureBuildSettings& settings,
+                                                          TextureLinearInfo& out,
+                                                          TextureBuildFailure& failure) noexcept;
 
 } // namespace rocks

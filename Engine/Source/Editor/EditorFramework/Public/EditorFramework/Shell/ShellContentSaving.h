@@ -34,10 +34,10 @@ public:
     // — 에셋 저장이 실패하면 레벨은 저장하지 않는다). 저장할 것이 없으면 참이다. 그 아래 dirty
     // 레벨이 읽기 전용이면 저장하지 않고 Warning을 남긴다(결과에는 들지 않는다).
     virtual bool SaveUnder(Span<const StringView> folders) noexcept = 0;
-    // 바뀐 레벨·에셋 패키지가 있으면 저장 물음(레벨 물음 → Save Content — 나가기와 같은 사슬)을
-    // 거쳐 next를 부른다(Save면 저장 뒤, Don't Save면 저장하지 않고 — 바뀐 것은 메모리에 남는다).
-    // 바뀐 것이 없으면 바로 부른다. 어느 물음이든 Cancel이면, 다른 저장 물음이 이미 열려 있으면
-    // (Info), 물음을 띄울 수 없으면(Error) 부르지 않는다.
+    // 바뀐 레벨·에셋 패키지가 있으면 저장 물음(레벨 물음 → Save Content — 나가기의 저장 물음과
+    // 같다)을 거쳐 next를 부른다(Save면 저장 뒤, Don't Save면 저장하지 않고 — 바뀐 것은 메모리에
+    // 남는다). 바뀐 것이 없으면 바로 부른다. 어느 물음이든 Cancel이면, 다른 저장 물음이 이미 열려
+    // 있으면 (Info), 물음을 띄울 수 없으면(Error) 부르지 않는다.
     virtual void ConfirmSaveDirty(Continuation&& next) noexcept = 0;
 };
 

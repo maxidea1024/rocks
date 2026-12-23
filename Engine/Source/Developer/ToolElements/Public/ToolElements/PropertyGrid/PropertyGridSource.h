@@ -50,6 +50,12 @@ public:
     // 된다(그 요소는 같은 행이 함께 놓는다 — 값 부품보다 오래 쓰지 않는다).
     virtual Result<SharedPtr<Element>> MakeNameExtension(const PropertyGridItem& item,
                                                          Allocator& allocator) noexcept;
+    // 범주 행 머리 내용이다(선택 — UE IDetailCategoryBuilder::HeaderContent): 화살표 뒤 폭을 이름과
+    // 반씩 나눠 쓴다(UE SDetailCategoryTableRow — 두 칸 모두 FillWidth(1)). 범주 행을 묶을 때마다
+    // 부른다. 빈 SharedPtr이면 이름이 폭 전체를 쓴다. 내용이 누름을 받지 않으면 누름은 행으로 가
+    // 펼침을 바꾼다.
+    virtual Result<SharedPtr<Element>> MakeCategoryHeader(const PropertyGridItem& item,
+                                                          Allocator& allocator) noexcept;
 
     // 행 동작 알림이다(기본은 아무것도 안 한다).
     virtual void OnResetToDefault(uint64 key) noexcept;

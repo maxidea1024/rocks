@@ -1,7 +1,9 @@
+#include "../../../Developer/AssetDatabase/Tests/AssetImportInspectTestSupport.h"
 #include "../../../Developer/AssetDatabase/Tests/AssetImportTestSupport.h"
 #include "EditorAssetImportTestSupport.h"
 #include "EditorAssetSessionTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <AssetDatabase/AssetImportArguments.h>
 #include <AssetDatabase/AssetImporter.h>
 #include <AssetDatabase/AssetService.h>
@@ -276,6 +278,51 @@ TEST(EditorAssetImport_Reimport) {
     CHECK(!session.Reimport("/Game/Plain", StringView(), false, report));
     CHECK(!session.Reimport("/Game/Missing", StringView(), false, report));
     CHECK(session.History().UndoCount() == 1 && fixture.importer.calls == 4);
+}
+
+// 다른 파일을 가리키는 문서다(Docs/Design/MeshEditor 10.12절 5·7): 내용이 임포터를 고르고,
+// 재임포트는 지금 문서가 가리키는 파일을 읽는다. 기록의 옛 파일이 없는 것으로 거부하지 않는다. 주
+// 원본이 없으면 아무것도 닫지 않고 거부한다.
+TEST(EditorAssetImport_DocumentSources) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ImportSessionScene fixture(env, "import-document", "import-document-engine");
+    REQUIRE(fixture.ready);
+    SceneImporter plain(false);
+    SceneImporter rig(true);
+    auto plainToken = fixture.importers.Register(plain);
+    auto rigToken = fixture.importers.Register(rig);
+    REQUIRE(plainToken && rigToken);
+    EditorAssetSession& session = fixture.scene.session;
+    AssetOperationReport report(env.allocator);
+    REQUIRE(fixture.PutSource("A.tpart", "value=10") && fixture.PutSource("B.tpart", "value=200"));
+    REQUIRE(fixture.PutSource("House.tscene", "value=1\nrig=1\nparts=?A.tpart"));
+    const String source = fixture.SourcePath("House.tscene");
+    CHECK(session.FindImporter(source.View()) == &rig);
+    REQUIRE(session.Import(source.View(), "/Game/House", report));
+    const AssetId main = report.id;
+    CHECK(rig.inner.calls == 1 && plain.inner.calls == 0 && fixture.ValueOf(main) == 11);
+
+    REQUIRE(fixture.PutSource("House.tscene", "value=2\nrig=1\nparts=?B.tpart") &&
+            fixture.RemoveSource("A.tpart"));
+    REQUIRE(session.Reimport("/Game/House", StringView(), false, report));
+    CHECK(rig.inner.calls == 2 && fixture.ValueOf(main) == 202);
+
+    // 없어도 되는 파일이 없으면 경고하고 진행한다.
+    REQUIRE(fixture.RemoveSource("B.tpart"));
+    REQUIRE(session.Reimport("/Game/House", StringView(), false, report));
+    usize missing = 0;
+    for (const EditorWarning& warning : report.warnings) {
+        missing += warning.diagnostic.code == AssetDiagnosticCode::MissingSourceIgnored ? 1 : 0;
+    }
+
+    CHECK(missing == 1 && fixture.ValueOf(main) == 2);
+
+    REQUIRE(fixture.RemoveSource("House.tscene"));
+    CHECK(ErrorOf(session.Reimport("/Game/House", StringView(), false, report)) ==
+              ErrorCode::NotFound &&
+          report.diagnostic.code == AssetDiagnosticCode::MissingSource && report.id == main &&
+          session.Packages().Find(main) != nullptr && rig.inner.calls == 3);
 }
 
 TEST(EditorAssetImport_RefusalsKeepEdits) {

@@ -167,6 +167,10 @@ TEST(SparksVm_FaultsEndsAndResultErrors) {
     assembler.Emit(EncodeAsBx(Opcode::LoadI, 2, 99));
     assembler.Emit(EncodeABC(Opcode::RetErrS, 1, 2, 0));
     assembler.End();
+    // 5: FAULT 5 — 이 빌드에서 뺀 코드(SparksLanguage 14.7절).
+    assembler.Begin("Stripped", one);
+    assembler.Emit(EncodeAx(Opcode::Fault, 5));
+    assembler.End();
     REQUIRE(assembler.Verified());
 
     VmExecution execution(allocator);
@@ -175,6 +179,7 @@ TEST(SparksVm_FaultsEndsAndResultErrors) {
     CHECK(Faults(Run(execution, assembler.Linked(), 0, argument), VmFaultKind::Unreachable));
     CHECK(Faults(Run(execution, assembler.Linked(), 1, argument), VmFaultKind::HookTryFailed));
     CHECK(Faults(Run(execution, assembler.Linked(), 2, argument), VmFaultKind::Unreachable));
+    CHECK(Faults(Run(execution, assembler.Linked(), 5, argument), VmFaultKind::StrippedCode));
     const Outcome ended = Run(execution, assembler.Linked(), 3, argument);
     CHECK(ended.outcome == VmOutcome::Ended);
     CHECK(ended.value == 3);
@@ -394,6 +399,7 @@ TEST(SparksVm_CompositeProducts) {
 TEST(SparksVm_FaultKindNames) {
     CHECK(StringView(VmFaultKindName(VmFaultKind::IntegerOverflow)) == "IntegerOverflow");
     CHECK(StringView(VmFaultKindName(VmFaultKind::HookTryFailed)) == "HookTryFailed");
+    CHECK(StringView(VmFaultKindName(VmFaultKind::StrippedCode)) == "StrippedCode");
     CHECK(StringView(VmFaultKindName(static_cast<VmFaultKind>(200))) == "?");
 }
 

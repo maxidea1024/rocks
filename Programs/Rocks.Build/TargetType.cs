@@ -15,7 +15,7 @@ namespace Rocks.Build.Rules;
 /// 것만 켜진다(enabledByDefault를 적용하지 않는다 — Docs/Design/BuildTargets BD34).</item>
 /// <item>Editor: Rocks Strata(프로세스 안 에디터). 기본 링크 방식은 Modular다. Windows·macOS.</item>
 /// <item>Client: 서버 코드를 뺀 출시 실행 파일(<c>ROCKS_WITH_SERVER_CODE=0</c>).</item>
-/// <item>Server: 클라이언트 코드를 뺀 전용 서버 실행 파일(<c>ROCKS_WITH_CLIENT_CODE=0</c>). Windows·macOS(Linux는 BS6).</item>
+/// <item>Server: 클라이언트 코드를 뺀 전용 서버 실행 파일(<c>ROCKS_WITH_CLIENT_CODE=0</c>). Windows(Linux는 BS6).</item>
 /// </list>
 /// </summary>
 public enum TargetType { Game, Editor, Client, Server, Program }

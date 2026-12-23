@@ -1,0 +1,17 @@
+# Saves (7.6): New/Load/LoadOrNew take a class derived from SaveData, and only Load takes SaveData itself
+# (S0411); Save and SaveAndForget take a non-null save object; requests without a value are LoadRequest<void>.
+stage types
+error S0411 44:13
+error S0411 45:13
+error S0411 46:13
+error S0411 47:19
+error S0411 48:19
+error S0401 49:40
+error S0401 50:30
+error S0401 51:30
+error S0403 52:19
+error S0401 53:29
+error S0401 54:35
+error S0326 55:19
+error S0411 68:13
+error S0411 69:19

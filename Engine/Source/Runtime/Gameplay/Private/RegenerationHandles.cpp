@@ -16,6 +16,7 @@
 #include <Gameplay/GameDirector.h>
 #include <Gameplay/GameState.generated.h>
 #include <Gameplay/GameState.h>
+#include <Gameplay/GameplayWorldSubsystem.h>
 #include <Gameplay/Pawn.generated.h>
 #include <Gameplay/Pawn.h>
 #include <Gameplay/PlayerController.generated.h>
@@ -70,19 +71,40 @@ uint32 GameState::RemapRegenerationHandles(ActorRegenerationRemap remap, void* u
 }
 
 uint32 PlayerState::RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept {
-    const uint32 changed = RemapRegenerationHandle(pawn_, remap, user);
+    uint32 changed = RemapRegenerationHandle(pawn_, remap, user);
+    // 이 객체가 재생성된 것이면 옛 객체가 남긴 값을 가져온다(반사 밖이라 엔진이 옮기지 않는다).
+    if (auto* gameplay = GetWorld().GetSubsystem<GameplayWorldSubsystem>()) {
+        for (detail::PlayerStateRecord& record : gameplay->regeneratedStates_) {
+            ObjectHandle moved = record.object;
+            if (RemapRegenerationHandle(moved, remap, user) == 0 || moved != Handle()) {
+                continue;
+            }
+
+            playerName_ = Move(record.playerName);
+            accountId_ = Move(record.accountId);
+            playerId_ = record.playerId;
+            isSpectator_ = record.isSpectator;
+            isBot_ = record.isBot;
+            inactive_ = record.inactive;
+            record.object = {};
+            ++changed;
+            break;
+        }
+    }
+
     return changed + Actor::RemapRegenerationHandles(remap, user);
 }
 
 uint32 GameDirector::RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept {
-    const uint32 changed = RemapRegenerationHandle(gameState_, remap, user);
+    const uint32 changed = RemapRegenerationHandle(gameState_, remap, user) +
+                           RemapGameplayHandles(inactivePlayerStates_, remap, user);
     return changed + Actor::RemapRegenerationHandles(remap, user);
 }
 
 uint32 PlayerController::RemapRegenerationHandles(ActorRegenerationRemap remap,
                                                   void* user) noexcept {
     // 입력 스택은 차례만 쥔 목록이다(구독 없음 — 41.2절).
-    const uint32 changed = RemapRegenerationHandle(localPlayer_, remap, user) +
+    const uint32 changed = RemapRegenerationHandle(player_, remap, user) +
                            RemapRegenerationHandle(cameraDirector_, remap, user) +
                            RemapGameplayHandles(inputStack_, remap, user) +
                            RemapGameplayHandles(actorComponents_, remap, user);

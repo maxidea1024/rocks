@@ -38,12 +38,19 @@ namespace rocks {
 //   auto script = world.SetLevelScript(level, ClassRef<LevelScript>::Of<ArenaLevelScript>());
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS(WorldOnly, ScriptExtensible, NotPlaceable, HideCategories = "Collision;Rendering")
+ROCKS_CLASS(WorldOnly, ScriptExtensible, NotPlaceable,
+            HideCategories = "Collision;Rendering;Actor Streaming")
 class ROCKS_WORLD_API LevelScript : public Actor {
     ROCKS_GENERATED_BODY()
 
 public:
     explicit LevelScript(Allocator& allocator) noexcept : Actor(allocator) {
+        SetDefaultSpatiallyLoaded(false);
+    }
+
+    // 맵 전체 스크립트라 늘 읽는다(UE ALevelScriptActor).
+    bool CanBeSpatiallyLoaded() const noexcept override {
+        return false;
     }
 
     bool IsLevelScript() const noexcept final {

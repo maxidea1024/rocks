@@ -10,11 +10,14 @@
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/SizeBox.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Menus/MenuPanel.h>
 #include <UiFramework/Menus/MenuRow.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiCore/StyleSet.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Tests/BasicsBench.h>
 #include <UiFramework/Tests/TextContextTestSupport.h>
@@ -209,6 +212,88 @@ TEST(ToolElements_ToolBarCommandButtonsFollowCommandState) {
     CHECK(!fixture.grid && !grid->IsChecked());
     // Slim 버튼은 초점을 받지 않는다.
     CHECK(!save->SupportsKeyboardFocus());
+}
+
+// 동작이 상태를 말하면(describe) 툴팁이 명령 설명 대신 그 글이다. 비면 설명으로 돌아간다.
+TEST(ToolElements_ToolBarToolTipFollowsDescribe) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    bool blocked = true;
+    REQUIRE(fixture.commands->Unmap(SaveId));
+    REQUIRE(fixture.commands->Map(
+        SaveId, {.execute = Delegate<void()>::CreateLambda([]() noexcept {}),
+                 .describe = Delegate<Text()>::CreateLambda([&blocked]() noexcept {
+                     return blocked ? Text(Invariant("Nothing to save")) : Text();
+                 })}));
+    ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                           ToolBarKind::Slim);
+    builder.SetLabelVisibility(false);
+    builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
+    builder.AddCommand(UndoId, MenuCheckKind::None, icons::Recent);
+    builder.AddButton({}, icons::Search,
+                      {.execute = Delegate<void()>::CreateLambda([]() noexcept {}),
+                       .toolTip = Text(Invariant("Search")),
+                       .describe = Delegate<Text()>::CreateLambda([&blocked]() noexcept {
+                           return blocked ? Text(Invariant("Nothing to find")) : Text();
+                       })});
+    auto made = builder.MakeToolBar();
+    REQUIRE(made);
+    fixture.toolbar = made.Value();
+    REQUIRE(fixture.bench.Make(fixture.toolbar));
+    ToolBarButton* save = fixture.Button(0);
+    ToolBarButton* undo = fixture.Button(1);
+    ToolBarButton* search = fixture.Button(2);
+    REQUIRE(save && undo && search);
+    String tip(fixture.bench.allocator);
+    REQUIRE(ShownToolBarToolTip(*save, tip));
+    CHECK(tip.View() == "Nothing to save (Ctrl+S)");
+    REQUIRE(ShownToolBarToolTip(*undo, tip));
+    CHECK(tip.View() == "Undo");
+    REQUIRE(ShownToolBarToolTip(*search, tip));
+    CHECK(tip.View() == "Nothing to find");
+    blocked = false;
+    REQUIRE(ShownToolBarToolTip(*save, tip));
+    CHECK(tip.View() == "Save the level (Ctrl+S)");
+    REQUIRE(ShownToolBarToolTip(*search, tip));
+    CHECK(tip.View() == "Search");
+}
+
+// 메뉴의 명령 항목도 같은 상태 글을 툴팁으로 보인다. 툴팁은 열 때마다 새로 만든다.
+TEST(ToolElements_MenuToolTipFollowsDescribe) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    bool blocked = true;
+    REQUIRE(fixture.commands->Unmap(SaveId));
+    REQUIRE(fixture.commands->Map(
+        SaveId, {.execute = Delegate<void()>::CreateLambda([]() noexcept {}),
+                 .describe = Delegate<Text()>::CreateLambda([&blocked]() noexcept {
+                     return blocked ? Text(Invariant("Nothing to save")) : Text();
+                 })}));
+    Allocator* labels = &fixture.bench.allocator;
+    SharedPtr<TextShaper> shaper = fixture.bench.shaper;
+    auto context = SharedPtr<MenuContext>::TryMake(
+        fixture.bench.allocator, fixture.bench.allocator, fixture.bench.app,
+        MenuLabelFactory::CreateLambda(
+            [labels, shaper](const Text& text, const FontStyle& style) noexcept {
+                return MakeStyledLabel(*labels, shaper, text, style);
+            }));
+    REQUIRE(context);
+    MenuBuilder builder(context.Value(), nullptr);
+    builder.AddCommand(SaveId, *fixture.commands);
+    auto panel = builder.MakePanel();
+    REQUIRE(panel && panel.Value()->ChildCount() == 1);
+    Element& row = *panel.Value()->ChildAt(0);
+    auto blockedTip = row.MakeToolTip();
+    REQUIRE(blockedTip);
+    const TextLabel* label = FindToolBarLabel(*blockedTip.Value());
+    REQUIRE(label != nullptr);
+    CHECK(label->GetText() == "Nothing to save");
+    blocked = false;
+    auto usualTip = row.MakeToolTip();
+    REQUIRE(usualTip);
+    label = FindToolBarLabel(*usualTip.Value());
+    REQUIRE(label != nullptr);
+    CHECK(label->GetText() == "Save the level");
 }
 
 // 항목마다 목록을 주는 명령 버튼이다(메뉴 등록부가 채우기 문맥에서 찾은 목록 — UE ToolMenus
@@ -499,11 +584,77 @@ TEST(ToolElements_ToolBarOverflowMenuMapsBlockKinds) {
     CHECK(widgets == 2);
 }
 
+TEST(ToolElements_ToolBarSettingsComboAttachesToButton) {
+    // 선택지 콤보(Docs/Design/RocksStrata 42.8절 9): 앞 단추에 맞닿은 세로 말줄임이고 글자는 보이지
+    // 않는다. 누르면 메뉴가 열리고 넘침 메뉴에서는 label 하위 메뉴다. label 없는 것은 빠진다.
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    const auto fill = []() noexcept {
+        return MenuFill::CreateLambda([](MenuBuilder& menu) noexcept {
+            menu.AddEntry(Text::FromValue("Inner"), {});
+            return Result<void>::Success();
+        });
+    };
+    ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                           ToolBarKind::Slim);
+    builder.AddIconCommand(SaveId, *fixture.commands, MenuCheckKind::None, icons::Plus,
+                           Invariant("Now saving"));
+    builder.AddSettingsComboButton(Invariant("Choices"), fill());
+    builder.AddSettingsComboButton({}, fill());
+    auto made = builder.MakeToolBar();
+    auto box = SharedPtr<SizeBox>::TryMake(fixture.bench.allocator, fixture.bench.allocator);
+    REQUIRE(made && box);
+    fixture.toolbar = made.Value();
+    REQUIRE(box.Value()->SetWidthOverride(100.0f));
+    REQUIRE(box.Value()->SetSlotPlacement({.horizontal = StackAlignment::Start}));
+    REQUIRE(box.Value()->TryAddChild(fixture.toolbar));
+    REQUIRE(fixture.bench.Make(box.Value()));
+    REQUIRE(fixture.bench.Frame());
+    ToolBar& toolbar = *fixture.toolbar;
+    REQUIRE(toolbar.BlockCount() == 2 && !toolbar.IsOverflowing());
+    CHECK(toolbar.BlockAt(0)->toolTip.IsIdentical(Invariant("Now saving")));
+    CHECK(toolbar.BlockAt(1)->settings);
+    auto* combo = ElementCast<ToolBarComboButton>(toolbar.BlockElement(1));
+    REQUIRE(combo && toolbar.BlockElement(0));
+    CHECK(combo->DefaultAccessibleText().IsIdentical(Invariant("Choices")));
+    // 그려지는 폭은 말줄임과 여백뿐이고, 높이는 단추와 같다.
+    const ComboButtonStyle& look = toolbar.Style().settingsComboButton;
+    CHECK(combo->GetDesiredSize().x == look.downArrow.imageSize.x + look.downArrowPadding.x +
+                                           look.downArrowPadding.z + look.button.normalPadding.x +
+                                           look.button.normalPadding.z);
+    CHECK(combo->GetDesiredSize().y == toolbar.BlockElement(0)->GetDesiredSize().y);
+    // 둘은 맞닿는다.
+    const Element& button = *toolbar.BlockElement(0);
+    const float buttonRight =
+        button.GetGeometry().render.Apply({button.GetGeometry().size.x, 0.0f}).x;
+    CHECK(combo->GetGeometry().render.Apply({}).x == buttonRight);
+    REQUIRE(fixture.Click(*combo));
+    REQUIRE(fixture.bench.Frame());
+    CHECK(combo->IsOpen());
+    combo->Close();
+
+    REQUIRE(box.Value()->SetWidthOverride(40.0f));
+    REQUIRE(fixture.bench.Frame());
+    REQUIRE(toolbar.IsBlockClipped(1));
+    REQUIRE(fixture.bench.Frame());
+    ToolBarComboButton* overflow = toolbar.OverflowButton();
+    REQUIRE(overflow && fixture.Click(*overflow));
+    REQUIRE(fixture.bench.Frame());
+    auto* panel = StaticElementCast<MenuPanel>(overflow->MenuContent());
+    REQUIRE(panel && panel->ChildCount() > 0);
+    auto* row = panel->FindRow(panel->ChildAt(panel->ChildCount() - 1));
+    REQUIRE(row);
+    CHECK(row->HasSubMenu() && row->LabelText() == "Choices");
+}
+
 TEST(ToolElements_ToolBarClosesClippedMenus) {
     ToolBarFixture fixture;
     REQUIRE(fixture.MakeCommands());
+    // 100픽셀 시험대에 두 칸이 다 들어가게 아이콘을 줄인다.
+    ToolBarStyle style = DefaultSlimToolBarStyle();
+    style.iconSize = 8;
     ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
-                           ToolBarKind::Slim);
+                           ToolBarKind::Slim, style);
     builder.SetLabelVisibility(false);
     builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
     builder.AddComboButton(Invariant("Options"), icons::Ellipsis,

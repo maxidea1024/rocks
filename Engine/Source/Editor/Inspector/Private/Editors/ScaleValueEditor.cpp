@@ -1,5 +1,6 @@
 #include "DefaultValueEditors.h"
 #include "InspectorComponentEdits.h"
+#include "ValueEditorSupport.h"
 
 #include <ToolElements/Inputs/TransformRowValue.h>
 #include <ToolElements/PropertyGrid/PropertyGridItem.h>
@@ -94,6 +95,12 @@ Result<InspectorValueCell> MakeScaleValue(const InspectorValueArgs& args,
     if (ready) {
         ready =
             value.Vector()->SetNumericKind(NumericKindOf(edit.Value()->edits.components[0].kind));
+    }
+
+    if (ready) {
+        ready = ApplyNumberLimits(
+            *value.Vector(),
+            NumberLimitsOf(args.handle, edit.Value()->edits.components[0].kind, args.allocator));
     }
 
     if (ready) {
