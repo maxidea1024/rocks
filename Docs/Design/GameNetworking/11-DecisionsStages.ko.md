@@ -189,7 +189,7 @@
 | [변경 통지](../ChangeNotification.ko.md) 3.2절·CN-D10 | 생성 setter 끝과 중앙 쓰기 지점(Registry 참조 API, 리플렉션·경로 쓰기)에 복제 dirty hook(6.4절), `ROCKS_NET_DIRTY`, 생성 setter의 "대입 뒤" 부분(반영·통지)만 부르는 복제 적용 입구(7.11절), 재실행 중 통지를 미뤘다가 한 번 내는 입구(9.5절) |
 | 리플렉션 확장·[함수 리플렉션](../FunctionReflection.ko.md) FD12 | 필드 지정자(6.2절 표), 타입 지정자 `NetDelta`·`NetLod`·`NetInput`, 함수 지정자 `Rpc`·`Reliable`·`Unreliable`·`SkipOwner`·`NetRateLimit`·`NetBurst`·`Validate`(FD12가 예약해 둔 `Server`·`Client`·`NetMulticast`를 대체), 매개변수에 지정자를 다는 기구와 `NetRange`·`NetPrecision`·`NetMaxCount`·`NetSensitive`, 선언 매크로 `ROCKS_RPC_SENDER`. 메타 컴파일러의 schema·보내는 함수 생성 |
 | [Sparks 14장](../SparksLanguage/14-Network.ko.md)·6장·12장 | 8.8절 목록, 6.2절의 schema 생성과 hot reload 규칙. 반영됨(Sparks 14장 2026-12-22 개정). 14.10절의 질문 Q1–Q11은 8.8절의 표로 답했다. 개정 5에서 바뀐 것(복제 클래스 instance의 `HasAuthority`, 문맥의 `fromNetwork`, 입력 조각의 자리 번호)은 Sparks 14.7·14.4·14.6절에 영향이 있다 |
-| [월드 스트리밍](../WorldStreaming/04-Runtime.ko.md) 4.9·5.2절 | 클라이언트 셀 보고와 `LevelBlock`(7.4절), listen server 언급 삭제, 쿠킹이 셀별 복제 객체 목록을 낸다 |
+| [월드 스트리밍](../WorldStreaming/04-Runtime.ko.md) 4.9·5.2절 | 클라이언트 셀 보고와 `LevelBlock`(7.4절), listen server 언급 삭제, 레벨이 다 들어온 뒤의 통지 `LevelChange::AdoptionFinished`(6.17절) |
 | 레벨 패키지·쿠킹 | 복제 배치 객체의 안정 순서 목록, 정적 토큰 표, 콘텐츠 manifest 해시(5.2·6.1·6.9절). 표와 해시는 쿠킹 대상(클라이언트·서버)과 무관한 입력으로 만들고, 그 패키지에 실리지 않는 에셋은 경로 해시만 싣는다(6.9절). 추가 콘텐츠별로 표를 나눌지는 쿠킹 쪽이 정한다 |
 | 물리 | 판정 도형의 tick별 transform 읽기(9.10절), 관찰 객체의 kinematic 전환(9.12절), 네트워크 권한 World에서 고정 스텝마다 결과 반영(2.5절) |
 | [Trace](../TraceSystem.ko.md) | `net.*` 채널, 역할을 붙인 counter 이름 `net.sv.*`·`net.cl.*`(10.2절), `trace-report --net`(10.4절) |

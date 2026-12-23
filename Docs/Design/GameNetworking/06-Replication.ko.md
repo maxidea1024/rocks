@@ -24,7 +24,7 @@ struct ActorReplication {                  // Actor::replication. 편집 가능�
 
 - `NetObjectId`는 32 bit다: slot index 24 bit + generation 8 bit. 내부 64 bit 형식의 상위 bit는 서버 식별자 자리로 비워 둔다(1.2절). wire에서 index는 `ceil(log2(net.repl.max_objects))` bit 고정 길이다(기본 17 bit). generation은 생성 레코드와 **객체 참조**(필드 값, RPC 인자, 클라이언트 → 서버 `Rpc` frame의 대상)에 싣는다. 갱신·파괴 레코드의 대상 지정은 index만 싣는다(연결별 상태 기계가 대상을 보장한다 — 6.6절).
 - slot은 파괴가 그 객체를 알던 모든 연결에서 확정된 뒤에만, 가장 오래 비어 있던 것부터 다시 쓴다. 그래도 그 객체를 범위에 둔 적이 없는 연결이 옛 index를 미해결 참조로 쥐고 있을 수 있고, 클라이언트가 보낸 RPC가 날아오는 중일 수 있다. 그래서 참조는 generation을 함께 싣고, 받는 쪽은 generation이 다르면 "그 객체가 아니다"로 처리한다(참조는 미해결로 두고, RPC는 버린다 — 위반이 아니다). generation은 월드 전환에서도 0으로 돌아가지 않는다(5.5절).
-- **레벨 배치 객체는 생성 레코드 없이 묶는다.** 레벨 패키지(또는 스트리밍 셀)마다 복제되는 배치 객체를 안정 ID 순으로 늘어놓은 목록이 쿠킹 때 정해진다. 서버는 패키지를 로드하면 연속한 slot 구간을 배정하고, 클라이언트가 그 패키지를 로드했다고 알리면 `LevelBlock`(패키지 ID, 패키지 해시, 시작 index, 개수, generation, 이미 파괴된 배치 객체의 bitmap)을 제어 흐름으로 보낸다. 클라이언트는 자기가 로드한 객체를 같은 순서로 그 구간에 묶고 bitmap에 든 것은 파괴한다.
+- **레벨 배치 객체는 생성 레코드 없이 묶는다.** 레벨 패키지(또는 스트리밍 셀)마다 복제되는 배치 객체를 안정 ID 순으로 늘어놓는다. 쿠킹한 표는 없고, 양쪽이 레벨을 로드한 뒤 저마다 같은 순서로 만든다(6.17절). 서버는 패키지를 로드하면 연속한 slot 구간을 배정하고, 클라이언트가 그 패키지를 로드했다고 알리면 `LevelBlock`(패키지 ID, 패키지 해시, 시작 index, 개수, generation, 이미 파괴된 배치 객체의 bitmap)을 제어 흐름으로 보낸다. 클라이언트는 자기가 로드한 객체를 같은 순서로 그 구간에 묶고 bitmap에 든 것은 파괴한다.
   - 서버는 `LevelBlock` 메시지가 **확정된 뒤에만** 그 block의 객체를 그 연결의 범위 후보로 푼다. 그 전에는 그 객체의 레코드가 나가지 않는다(schema를 모르는 레코드가 먼저 도착하는 일이 없다).
   - block의 slot은 block이 내려갈 때까지 다시 쓰지 않는다. 파괴된 배치 객체의 slot은 비워 둔다.
   - block을 연 뒤의 파괴는 그 block을 연 모든 연결에 파괴 레코드로 간다. 범위에 든 적이 없는 연결도 받는다(클라이언트는 레벨을 로드하면서 그 객체를 이미 갖고 있다).
@@ -465,5 +465,6 @@ NW5는 네 단계로 나눈다. 단계마다 시험과 진단을 함께 끝낸�
 - 등록은 권한 쪽 Actor가 놀이를 시작하기 직전, 해제는 정리 직전이다. `ActorPlayObserver`는 지금 시작 뒤(`Started`)와 정리 앞(`Ending`)만 알린다. 시작 앞 알림 `Starting`을 더한다. World의 관찰자 자리는 하나이고 AI perception이 쓰고 있으므로 여럿을 받게 넓힌다.
 - 클라이언트의 spawn은 `SpawnActorDeferred` → 상태 쓰기 → `FinishSpawning`이다. `SpawnParams::entityGuid`는 비워 둔다. 동적 객체는 `NetObjectId`로 충분하고, 128 bit를 객체마다 싣지 않는다.
 - 레벨 배치 객체의 순서는 `World::GetEntityId`의 순서다. 쿠킹이 따로 표를 만들지 않아도 양쪽이 같은 레벨을 로드하면 같다. 개수와 ID 열의 해시를 `LevelBlock`에 실어 다르면 접속을 닫는다.
+- 레벨과 셀이 들어오고 나가는 것은 `World::AddLevelListener`로 안다. 들어온 것은 `LevelChange::AdoptionFinished`(배치된 prefab을 펼치고 참조를 되살린 뒤, 새 Actor의 BeginPlay 전. 월드 스트리밍 쪽이 NW6e 전에 더한다)에서, 나가는 것은 `LevelChange::Removing`(Actor 파괴를 큐에 넣기 전)에서 다룬다. `Adopted`는 prefab을 펼치기 전이라 쓰지 않는다. World를 통째로 정리할 때는 `Removing`이 오지 않으므로 따로 비운다. 셀 번호는 `World::GetLevelStreamingCell`이다.
 
 **시험**: 수렴 불변식(임의 연산 열 × 손실·지연·순서 바뀜·중복), 상태 기계의 모든 이동과 그때의 손실, 옛 회차의 결말, 생성 전송 중의 파괴, slot 재사용과 옛 참조, 레코드가 패킷 끝에 걸리는 모든 자리, 조건·그룹·필드 문의 조합, 서로 가리키는 객체의 도착 순서, 할당 실패, 변조한 frame(모르는 index·schema·폭), 통지의 순서.
