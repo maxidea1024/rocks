@@ -33,6 +33,7 @@ class InspectorView;
 
 namespace ui {
 
+class Application;
 class NoticeBox;
 class TextComboBox;
 class TextLabel;

@@ -160,6 +160,8 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
     isSelectionStale_ = true;
     RefreshTarget();
     ChangeTool(kind_);
+    // 켤 때는 보내지 않는다. Inspector는 레벨 선택인 지형 Actor를 보인다.
+    NoteSelectedComponents();
     if (TerrainEditorWorldService::FollowsViewMode(world)) {
         view_.Enter();
     }
@@ -204,6 +206,12 @@ void TerrainEditMode::Exit() noexcept {
 
     // UE FEdModeLandscape::Exit와 같다. 지형의 이동 gizmo가 갑자기 나타나지 않는다.
     SelectOnly({});
+    // 레벨 선택이 앞에도 비어 있었으면 위에서 알림이 없다. 고른 component가 Inspector에 남지 않게
+    // 한다.
+    if (!shown_.IsEmpty()) {
+        services_->levels->RequestInspect({});
+    }
+
     Stop();
 }
 
@@ -254,6 +262,8 @@ void TerrainEditMode::Stop() noexcept {
     isCreatingAfterRead_ = false;
     newNotice_ = TerrainNewNotice::None;
     known_.Clear();
+    shown_.Clear();
+    shownTerrain_ = Guid{};
     brushKeys_.Clear();
     brushComponents_.Clear();
     isStale_ = false;
@@ -474,8 +484,57 @@ void TerrainEditMode::ClearComponentSelection() noexcept {
                      ErrorCodeName(cleared.Error()));
     }
 
+    ShowSelectedComponents(false);
     // 기록이 없던 실패에도 패널이 지금 수를 보인다.
     modes_.RequestUpdate();
+}
+
+bool TerrainEditMode::ReadSelectedComponents(Array<ObjectHandle>& out) const noexcept {
+    const TerrainSelection* selection = target_->Selection();
+    if (selection == nullptr) {
+        return true;
+    }
+
+    auto read = selection->SelectedComponents(out);
+    if (!read) {
+        Log::Warning(LogTerrainEditor,
+                     "The selected terrain components could not be shown in the Inspector: {Error}",
+                     ErrorCodeName(read.Error()));
+    }
+
+    return read.IsOk();
+}
+
+void TerrainEditMode::NoteSelectedComponents() noexcept {
+    // 읽지 못하면 빈 목록이다. 다음에 바뀐 것으로 보고 보낸다.
+    (void)ReadSelectedComponents(shown_);
+    shownTerrain_ = target_->TerrainGuid();
+}
+
+void TerrainEditMode::ShowSelectedComponents(bool isPicked) noexcept {
+    // 다른 지형으로 옮긴 것은 고른 것이 아니다. Inspector는 보던 것을 그대로 보인다.
+    if (!isPicked && !(shownTerrain_ == target_->TerrainGuid())) {
+        NoteSelectedComponents();
+        return;
+    }
+
+    Array<ObjectHandle> selected(TerrainAllocator());
+    if (!ReadSelectedComponents(selected)) {
+        return;
+    }
+
+    bool isSame = selected.Size() == shown_.Size();
+    for (usize index = 0; isSame && index < selected.Size(); ++index) {
+        isSame = selected[index] == shown_[index];
+    }
+
+    if (isSame && (!isPicked || selected.IsEmpty())) {
+        return;
+    }
+
+    shown_ = Move(selected);
+    shownTerrain_ = target_->TerrainGuid();
+    services_->levels->RequestInspect(shown_.View());
 }
 
 Guid TerrainEditMode::TerrainGuidOf(ObjectHandle actor) const noexcept {

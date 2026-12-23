@@ -35,6 +35,12 @@ public:
     virtual void OnFrameRequested(EditorLevelSession&, Span<const ObjectHandle>) noexcept {
     }
 
+    // objects의 속성을 보여 달라는 요청이다(EditorLevelSession::RequestInspect — 잠기지 않은
+    // Inspector가 받는다). 비었으면 레벨 선택으로 돌아간다. objects는 부르는 동안만 유효하다.
+    // 기본은 아무것도 하지 않는다.
+    virtual void OnInspectRequested(EditorLevelSession&, Span<const ObjectHandle>) noexcept {
+    }
+
 protected:
     ~EditorLevelSessionListener() = default;
 };

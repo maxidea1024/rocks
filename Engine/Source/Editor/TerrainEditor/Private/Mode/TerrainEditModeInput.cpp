@@ -162,6 +162,10 @@ void TerrainEditMode::FinishPress() noexcept {
     press_ = Press::Ignored;
     if (ending == Press::Stroke) {
         stroke_->End();
+        // Delete가 지운 것은 다음 RefreshStale이 본다.
+        if (kind_ == TerrainToolKind::Select) {
+            ShowSelectedComponents(true);
+        }
     } else if (ending == Press::Border) {
         new_->Release();
     }
@@ -290,6 +294,8 @@ void TerrainEditMode::RefreshStale() noexcept {
 
     isStale_ = false;
     RefreshTarget();
+    // undo와 redo, 지운 component를 Inspector가 따른다.
+    ShowSelectedComponents(false);
     RefreshImport();
     // 패널이 바뀐 대상과 고른 수를 다시 읽는다.
     modes_.RequestUpdate();

@@ -7,7 +7,10 @@
 #include <Config/ConfigContext.h>
 #include <Config/UserConfig.h>
 #include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/CommandSetToken.h>
 #include <EditorFramework/Commands/EditorCommands.h>
@@ -48,6 +51,49 @@ namespace rocks::test::terrain_editor::edit_mode_tests_file {
 
 using namespace edit_mode_support;
 
+namespace {
+
+// Inspector 대신 요청을 세고 마지막 목록을 적는다.
+struct InspectRequests final : editor::EditorLevelSessionListener {
+    explicit InspectRequests(Allocator& allocator) noexcept : last(allocator) {
+    }
+
+    void OnLevelChanged(editor::EditorLevelSession&) noexcept override {
+    }
+
+    void OnInspectRequested(editor::EditorLevelSession&,
+                            Span<const ObjectHandle> objects) noexcept override {
+        ++count;
+        last.Clear();
+        CHECK(last.TryAppend(objects));
+    }
+
+    // 마지막 목록이 순서와 상관없이 expected와 같은지다.
+    bool Has(Span<const ObjectHandle> expected) const noexcept {
+        if (expected.Size() != last.Size()) {
+            return false;
+        }
+
+        for (const ObjectHandle object : expected) {
+            bool found = false;
+            for (const ObjectHandle seen : last) {
+                found = found || seen == object;
+            }
+
+            if (!found) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    int32 count = 0;
+    Array<ObjectHandle> last;
+};
+
+} // namespace
+
 TEST(TerrainEditMode_StrokeThroughInput) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -80,6 +126,77 @@ TEST(TerrainEditMode_StrokeThroughInput) {
     // 할 일이 끝나면 프레임을 요구하지 않는다.
     REQUIRE(scene.Settle());
     CHECK(scene.tools.setup.EditorErrors() == 0 && scene.tools.setup.EditorWarnings() == 0);
+}
+
+// 고른 component를 Inspector에 보여 달라고 한다. 누름 하나에 한 번이고, undo도 따른다.
+TEST(TerrainEditMode_InspectsSelectedComponents) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.Settle());
+    editor::EditorLevelSession& levels = *scene.tools.setup.level.levels;
+    InspectRequests requests(env.allocator);
+    REQUIRE(levels.AddListener(requests));
+
+    // 끄는 동안은 보내지 않는다.
+    REQUIRE(scene.Press(scene.At(IntVec2(0, 0))));
+    scene.Drag(scene.At(IntVec2(1, 0)));
+    REQUIRE(scene.Settle());
+    CHECK(requests.count == 0);
+    scene.Release(scene.At(IntVec2(1, 0)));
+    CHECK(requests.count == 1);
+    const ObjectHandle left = scene.tools.Component(IntVec2(0, 0));
+    const ObjectHandle right = scene.tools.Component(IntVec2(1, 0));
+    const ObjectHandle both[] = {left, right};
+    CHECK(requests.Has(both));
+    // 같은 것을 다시 보내지 않는다. 레벨 선택은 그대로다.
+    REQUIRE(scene.Settle());
+    CHECK(requests.count == 1);
+    CHECK(levels.Document()->Selection().Elements().IsEmpty());
+
+    editor::TransactionHistory& history = scene.tools.setup.History();
+    REQUIRE(history.Undo());
+    REQUIRE(scene.Settle());
+    CHECK(requests.count == 2);
+    CHECK(requests.Has({}));
+    REQUIRE(history.Redo());
+    REQUIRE(scene.Settle());
+    CHECK(requests.count == 3);
+    CHECK(requests.Has(both));
+
+    // 지우면 남은 것을 보인다.
+    REQUIRE(scene.Mode()->SetTool(TerrainToolKind::Delete));
+    REQUIRE(scene.Press(scene.At(IntVec2(0, 0))));
+    scene.Release(scene.At(IntVec2(0, 0)));
+    REQUIRE(scene.Settle());
+    CHECK(requests.count == 4);
+    const ObjectHandle rest[] = {right};
+    CHECK(requests.Has(rest));
+
+    scene.Mode()->ClearComponentSelection();
+    CHECK(requests.count == 5);
+    CHECK(requests.Has({}));
+    REQUIRE(scene.Settle());
+    CHECK(requests.count == 5);
+
+    // 모드를 끝내면 거둔다. 고른 채로 다시 켜도 보내지 않는다.
+    REQUIRE(scene.Mode()->SetTool(TerrainToolKind::Select));
+    REQUIRE(scene.Press(scene.At(IntVec2(1, 1))));
+    scene.Release(scene.At(IntVec2(1, 1)));
+    CHECK(requests.count == 6);
+    REQUIRE(scene.modes.Activate(editor::SelectionModeId));
+    CHECK(requests.count == 7);
+    CHECK(requests.Has({}));
+    REQUIRE(scene.modes.Activate(TerrainEditMode::Id));
+    REQUIRE(scene.Settle());
+    CHECK(requests.count == 7);
+
+    // 지형 밖을 누른 것은 고른 것이 아니다.
+    REQUIRE(scene.Press(scene.At(IntVec2(0, 5))));
+    scene.Release(scene.At(IntVec2(0, 5)));
+    CHECK(requests.count == 7);
+    levels.RemoveListener(requests);
 }
 
 TEST(TerrainEditMode_PressesItPassesOn) {

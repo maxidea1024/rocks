@@ -246,6 +246,15 @@ public:
     // 지금 선택으로 RequestFrame을 부른다(37.15절 3 — Outliner의 두 번 누르기).
     void RequestFrameSelection() noexcept;
 
+    // objects(열린 레벨의 Actor나 컴포넌트)의 속성을 보여 달라고 관찰자에게 알린다(Docs/Design/
+    // RocksStrata 51.7절 — UE FPropertyEditorModule::UpdatePropertyViews). 편집 모드가 자기 선택을
+    // Inspector에 보일 때 쓴다. 레벨 선택은 그대로이고, 다음에 레벨 선택이 바뀌면 Inspector는 다시
+    // 그 선택을 보인다. 빈 목록이면 지금 레벨 선택으로 돌아간다. 열린 레벨이 없으면 아무 일도 없다.
+    //
+    // 사용 예(지형 모드가 고른 component를 보일 때):
+    //   session.RequestInspect(selectedComponents.View());
+    void RequestInspect(Span<const ObjectHandle> objects) noexcept;
+
     // AssetPackageCloser(STD61): id가 열린 레벨이면 dirty·discard 거짓은 Busy, 아니면 레벨을
     // 닫는다(Close). 다른 id는 집합 상태로 닫는다(dirty·discard 거짓 Busy, 그 밖은 집합 Close의
     // 오류). 성공하면 id는 집합에 없다.

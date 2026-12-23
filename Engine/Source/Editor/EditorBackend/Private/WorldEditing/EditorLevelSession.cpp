@@ -488,6 +488,16 @@ void EditorLevelSession::RequestFrame(Span<const ObjectHandle> objects) noexcept
     }
 }
 
+void EditorLevelSession::RequestInspect(Span<const ObjectHandle> objects) noexcept {
+    if (!IsOpen()) {
+        return;
+    }
+
+    for (usize at = 0; at < listeners_.Size(); ++at) {
+        listeners_[at]->OnInspectRequested(*this, objects);
+    }
+}
+
 void EditorLevelSession::RequestFrameSelection() noexcept {
     if (const WorldDocument* document = Document(); document != nullptr) {
         RequestFrame(document->Selection().Elements());

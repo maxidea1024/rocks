@@ -220,7 +220,11 @@ UE의 New 미리보기는 quad 선을 모두 그린다. 255 quad × 32 칸이면
 
 **패널의 수명.** 모드는 만든 패널을 쥐지 않는다. 패널이 모드 관리자를 듣다가 모드가 끝나기 직전(`OnActiveModeLeaving`)에 Inspector의 대상을 떼고 모드를 놓는다. 그 뒤에 모드가 문서를 부순다. 화면이 패널을 더 오래 쥐고 있어도 빈 채로 남을 뿐이다. 모드의 상태가 바뀌면 패널은 다음 프레임에 한 번 고친다. 도구 문서의 revision이 오르면 viewport를 다시 그린다. 패널에서 값을 끄는 동안 미리보기가 따라온다.
 
-**Select와 Delete의 묶음**: Brush Size, 고른 component 수, Clear Component Selection(고른 것이 있을 때만 켜진다). UE는 고른 component의 필드(`forcedLod`, 머티리얼 등)를 Details 탭에 보인다. Rocks도 레벨 문서의 객체로 Details에 넘긴다. 넘기는 길은 LevelEditor에 있으므로 TNR11c 뒤에 연결한다.
+**Select와 Delete의 묶음**: Brush Size, 고른 component 수, Clear Component Selection(고른 것이 있을 때만 켜진다). UE는 고른 component의 필드(`forcedLod`, 머티리얼 등)를 Details 탭에 보인다. Rocks도 레벨 문서의 객체로 Inspector에 보인다(`EditorLevelSession::RequestInspect` — Strata 51.7절).
+
+- Select의 누름이 끝날 때 한 번 보낸다. 끄는 동안은 보내지 않는다. 그 사이 사용자가 다른 Actor를 골라 Inspector가 바뀌었을 수 있으므로 앞과 같은 목록이어도 보낸다.
+- undo, redo, Clear, Delete로 고른 것이 달라지면 다시 보낸다. 다 풀리면 Inspector는 레벨 선택으로 돌아간다. UE는 undo를 따르지 않아 사라진 component의 속성이 남을 수 있다.
+- 모드를 켤 때는 보내지 않는다. 끝낼 때 보인 것이 있으면 거둔다.
 
 **아이콘.** `Engine/Content/Editor/Icons/Terrain/`에 SVG로 둔다: `Mode`, `New`, `Select`, `Add`, `Delete`. 한 색 16 × 16이고 테마 색을 받는다.
 
@@ -248,7 +252,7 @@ UE의 New 미리보기는 quad 선을 모두 그린다. 255 quad × 32 칸이면
 | `TerrainAddCandidates_*` | 칸 집합(구멍 난 배치 포함), 모서리 높이, ray가 가장 가까운 칸, 빗나감 |
 | `TerrainBrush_ComponentKeys` | 크기 1, 2, 3과 음수 자리, 칸 경계 |
 | `TerrainBrush_StrokeKeys*` | 가로, 세로, 대각선, 거꾸로 끌기, 칸 모서리를 스치는 선분, 짝수 크기, 움직이지 않음, 유한하지 않은 자리. 촘촘히 찍은 결과를 모두 포함하고 선분이 지나지 않는 칸은 없음 |
-| `TerrainEditMode_*` | 가짜 viewport로 켜기(지형 없음, 하나, 고른 것), 도구 바꾸기, 누르기와 끌기(크기 3 붓의 뒤집기, 구멍 지나기, 고른 것 지운 뒤 끌기), 허공 누름, 지형 없이 New, 누름 잃음, Esc, 막힌 까닭, 대상 삭제와 undo, 레벨 닫기, Transaction 수와 제목, 가만히 있을 때 `NeedsTick` 거짓. Tryout의 취소, 켜고 끌 때의 선택, Ctrl 규칙, viewport 둘, 밖에서 놓기, 파일 고르기(undo 하나, 오류, 다시 읽기, 끝낼 때 버림, gizmo를 끄는 동안 미룸), 두 기록부의 같은 Transaction id |
+| `TerrainEditMode_*` | 가짜 viewport로 켜기(지형 없음, 하나, 고른 것), 도구 바꾸기, 누르기와 끌기(크기 3 붓의 뒤집기, 구멍 지나기, 고른 것 지운 뒤 끌기), 허공 누름, 지형 없이 New, 누름 잃음, Esc, 막힌 까닭, 대상 삭제와 undo, 레벨 닫기, Transaction 수와 제목, 가만히 있을 때 `NeedsTick` 거짓. Tryout의 취소, 켜고 끌 때의 선택, Ctrl 규칙, viewport 둘, 밖에서 놓기, 파일 고르기(undo 하나, 오류, 다시 읽기, 끝낼 때 버림, gizmo를 끄는 동안 미룸), 고른 component를 Inspector에 보내는 때와 수, 두 기록부의 같은 Transaction id |
 | `TerrainHeightReader_*` | gate로 멈춘 읽기: 새 읽기가 이김, 버리기, 읽는 중 소멸, 모르는 형식과 없는 파일, 앞 결과의 경로로 다시 읽기, 결과가 형식을 쥐지 않음 |
 | `TerrainSelectionStep_*` | undo와 redo, 지운 component 건너뜀, Delete undo 뒤 선택 복원, 레벨이 수정됨으로 바뀌지 않음 |
 | `TerrainNewTool_*` | 네 변과 네 모서리 끌기(회전, 음수이고 서로 다른 크기, 원근 카메라), 반대쪽 변이 제자리, 멀리서 누르기만 하면 그대로, 상한, gizmo |

@@ -6,7 +6,7 @@
 
 레벨 편집기에서 한 가지 일에 집중하는 상태(지형 편집, 식생 칠하기 등)를 기능 모듈이 더하는 틀이다. 모드는 viewport 입력을 먼저 받고, 자기 화면을 Modes 패널에 넣고, 장면 위에 표시를 그리고, 편집 명령을 가로챌 수 있다. 첫 사용자는 지형 편집 모드다([지형](../Terrain/07-EditorMode.ko.md) 7.3절의 요구, 요청 번호 TNR11).
 
-상태: 개정 5(2026-12-23 — TNR11c 구현: 모드 명령과 콤보, Modes 패널과 탭, 이 셋의 단위 시험과 실제 셸 검사). 개정 4(2026-12-23 — TNR11b 구현: 숨긴 gizmo 부위, Tryout이 바뀐 알림, 편집 명령을 묻는 곳 하나, View Modes 메뉴에 항목 더하기). 개정 3(2026-12-23 — 모드가 자기 gizmo 대상을 주면 gizmo가 모드보다 먼저). 개정 2(2026-12-23 — 리뷰 반영: 모든 단추를 모드가 먼저 받음, 모드 전용 gizmo 대상, 커서, 켤 때 셸 재료, 레벨 닫기 순서, 누름·키의 주인). 개정 1(2026-12-23 — 첫 판, 지형 세션이 쓰고 구현한다). 결정 번호는 STD330부터 쓴다.
+상태: 개정 6(2026-12-23 — TNR11c 리뷰 반영: Selection을 떠날 때의 알림, 움직이는 기본 단축키. 모드가 고른 것을 Inspector에 보이는 `RequestInspect`). 개정 5(2026-12-23 — TNR11c 구현: 모드 명령과 콤보, Modes 패널과 탭, 이 셋의 단위 시험과 실제 셸 검사). 개정 4(2026-12-23 — TNR11b 구현: 숨긴 gizmo 부위, Tryout이 바뀐 알림, 편집 명령을 묻는 곳 하나, View Modes 메뉴에 항목 더하기). 개정 3(2026-12-23 — 모드가 자기 gizmo 대상을 주면 gizmo가 모드보다 먼저). 개정 2(2026-12-23 — 리뷰 반영: 모든 단추를 모드가 먼저 받음, 모드 전용 gizmo 대상, 커서, 켤 때 셸 재료, 레벨 닫기 순서, 누름·키의 주인). 개정 1(2026-12-23 — 첫 판, 지형 세션이 쓰고 구현한다). 결정 번호는 STD330부터 쓴다.
 
 ### 51.1 확인한 UE 5.8 사실
 
@@ -183,6 +183,7 @@ public:
 
 - `EditorModesPanel`(LevelEditor)은 활성 모드가 만든 화면 하나를 담는다. 모드가 바뀌면 다음 프레임에 `MakePanel`로 바꿔 끼운다. 화면의 단추가 모드를 바꿔도 그 단추가 자기 이벤트 중에 부서지지 않는다. 등록이 빠질 때는 `OnModesChanged`에서 바로 뗀다(모듈 코드가 내려간다). 모드 객체는 그 알림이 끝난 뒤에 부서진다. 실패하면 Error를 남기고 그 까닭을 글로 보인다.
 - 패널 안에서 받지 않은 키는 모드 명령 목록, 편집 명령 다섯(STD336대로 모드에 묻는다), 지금 레벨 viewport의 차례로 듣는다. gizmo를 끄는 동안은 모드 명령을 실행하지 않는다. Tryout 키는 창이 받도록 넘긴다.
+- **모드가 고른 것의 속성.** 레벨 선택이 아닌 것(지형의 고른 component 등)은 `EditorLevelSession::RequestInspect(objects)`로 Inspector에 보인다(UE `FPropertyEditorModule::UpdatePropertyViews` — `LandscapeEdModeComponentTools.cpp:118–122`). 잠기지 않은 Inspector마다 그 객체의 속성을 보이고, 소유 Actor가 하나면 컴포넌트 트리에서 그 줄들을 고른 것으로 표시한다. 레벨 선택은 바꾸지 않으므로 undo에 남지 않는다. 다음에 레벨 선택이 바뀌면 Inspector는 그 선택을 보인다. 빈 목록이면 지금 레벨 선택으로 돌아간다. UE는 이때 빈 Details를 보이지만, Rocks는 고른 Actor가 있는데 Inspector가 비어 있지 않게 한다.
 - 활성 모드에 화면이 없으면 "This mode has no settings."를 보인다. 사용자가 Selection에서 Window 메뉴로 패널을 열었을 때다.
 - 패널 등록과 열고 닫기는 `EditorModesTab`이 한다. 처음 자리는 viewport 왼쪽이고 폭의 몫은 0.23이다. 모드를 켜면 `ShellExtensions::OpenPanel`, Selection으로 돌아가면 `ClosePanel`을 부른다. 화면이 없는 모드로 바뀌어도 닫는다.
 - 탭 이름을 바꾸려고 `PanelRegistry::SetTitle(id, Text)`와 `ShellExtensions::SetPanelTitle`을 더한다. 열려 있는 탭은 바로 바뀐다. Window 메뉴와 떼어 낸 창 제목은 "Modes" 그대로다. 탭 아이콘은 넣지 않는다. 셸의 다른 패널 탭도 아이콘이 없다.

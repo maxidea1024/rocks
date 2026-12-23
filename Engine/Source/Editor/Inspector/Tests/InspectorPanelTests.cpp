@@ -118,6 +118,59 @@ TEST(InspectorPanel_LockedTreeKeepsEditorSelection) {
     CHECK(setup.panel->Components()->Model().Actor() == setup.second);
 }
 
+// 편집 모드가 보여 달라고 한 객체를 다음 선택 변경까지 보인다(51.7절). 레벨 선택은 그대로다.
+TEST(InspectorPanel_InspectRequest) {
+    constexpr StringView ChildField = "SceneComponent/Transform/relativeTransform.translation";
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    InspectorPanelScene setup(env);
+    REQUIRE(setup.Start(env));
+    const ObjectHandle nothing[] = {ObjectHandle{}};
+    // 열린 레벨이 없으면 아무 일도 없다.
+    setup.scene.levels->RequestInspect(nothing);
+    REQUIRE(setup.OpenLevel());
+    const ObjectHandle other[] = {setup.second};
+    REQUIRE(setup.Select(other));
+
+    const ObjectHandle asked[] = {setup.child};
+    setup.scene.levels->RequestInspect(asked);
+    CHECK(setup.SelectionIs(other));
+    CHECK(setup.panel->View()->TargetCount() == 1u);
+    CHECK(setup.panel->View()->FindField(ChildField).IsValid());
+    CHECK(setup.TreeShown());
+    CHECK(setup.panel->Components()->Model().Actor() == setup.first);
+    REQUIRE(setup.panel->Components()->Picked().Size() == 1);
+    CHECK(setup.panel->Components()->Picked()[0] == setup.child);
+
+    // 빈 목록과 이 World의 객체가 아닌 것은 레벨 선택으로 돌아간다.
+    setup.scene.levels->RequestInspect({});
+    CHECK(setup.panel->Components()->Model().Actor() == setup.second);
+    setup.scene.levels->RequestInspect(asked);
+    setup.scene.levels->RequestInspect(nothing);
+    CHECK(setup.panel->Components()->Model().Actor() == setup.second);
+
+    // 소유 Actor가 여럿이면 트리를 접는다.
+    const ObjectHandle secondRoot = setup.scene.GiveRoot(setup.second);
+    REQUIRE(!secondRoot.IsNull());
+    const ObjectHandle mixed[] = {setup.child, secondRoot};
+    setup.scene.levels->RequestInspect(mixed);
+    CHECK(!setup.TreeShown());
+    CHECK(setup.panel->View()->TargetCount() == 2u);
+
+    // 레벨 선택이 바뀌면 그 선택을 보인다.
+    const ObjectHandle one[] = {setup.first};
+    REQUIRE(setup.Select(one));
+    CHECK(setup.panel->Components()->Model().Actor() == setup.first);
+    CHECK(setup.panel->Components()->Picked().IsEmpty());
+
+    // 잠긴 Inspector는 그대로다.
+    REQUIRE(setup.panel->View()->SetLocked(true));
+    const ObjectHandle otherRoot[] = {secondRoot};
+    setup.scene.levels->RequestInspect(otherRoot);
+    CHECK(setup.panel->Components()->Model().Actor() == setup.first);
+    CHECK(setup.panel->Components()->Picked().IsEmpty());
+}
+
 TEST(InspectorPanel_LockSurvivesRemovedComponent) {
     AssetEnv env;
     REQUIRE(env.Ready());

@@ -185,11 +185,55 @@ void InspectorPanel::Follow() noexcept {
                      ErrorCodeName(read.Error()));
     }
 
+    ShowRead(*document);
+}
+
+void InspectorPanel::OnInspectRequested(EditorLevelSession&,
+                                        Span<const ObjectHandle> objects) noexcept {
+    WorldDocument* document = session_.Document();
+    if (document == nullptr || view_->IsLocked()) {
+        return;
+    }
+
+    if (auto read = selected_.Read(document->GetWorld(), objects); !read) {
+        Log::Warning(LogInspector, "The Inspector could not read the requested objects ({Error})",
+                     ErrorCodeName(read.Error()));
+        return;
+    }
+
+    if (selected_.Actors().IsEmpty() && selected_.Components().IsEmpty()) {
+        Follow();
+        return;
+    }
+
+    ShowRead(*document);
+}
+
+ObjectHandle InspectorPanel::ReadActor(World& world) const noexcept {
+    const Span<const ObjectHandle> actors = selected_.Actors();
+    if (!actors.IsEmpty()) {
+        return actors.Size() == 1 ? actors[0] : ObjectHandle{};
+    }
+
+    ObjectHandle owner{};
+    for (const ObjectHandle component : selected_.Components()) {
+        const ObjectHandle actor = world.GetOwningActor(component);
+        if (!owner.IsNull() && actor != owner) {
+            return {};
+        }
+
+        owner = actor;
+    }
+
+    return owner;
+}
+
+void InspectorPanel::ShowRead(WorldDocument& document) noexcept {
     const Span<const ObjectHandle> actors = selected_.Actors();
     const Span<const ObjectHandle> components = selected_.Components();
-    ShowComponents(actors.Size() == 1 ? actors[0] : ObjectHandle{}, components);
+    ShowComponents(ReadActor(document.GetWorld()), components);
     // 실패는 보기가 알린다(대상 없음 안내가 된다).
-    (void)view_->SetTargets({.document = document,
+    (void)view_->SetTargets({.document = &document,
                              .commands = &session_.Commands(),
                              .objects = components.IsEmpty() ? actors : components});
 }
