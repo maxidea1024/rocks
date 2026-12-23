@@ -335,7 +335,7 @@ TEST(TerrainSculptPanel_BrushKindButtons) {
     TerrainEditMode& mode = *scene.Mode();
     const SharedPtr<ui::Element> cell = scene.MakeCell("BrushKind");
     auto* kinds = Part<ui::SegmentedControl>(cell);
-    REQUIRE(kinds != nullptr && kinds->SegmentCount() == TerrainBrushKindCount);
+    REQUIRE(kinds != nullptr && kinds->SegmentCount() == TerrainBrushKindCount - 1);
     CHECK(kinds->HasValue(static_cast<uint64>(TerrainBrushKind::Circle)));
     PressElement(*kinds->Segment(static_cast<usize>(TerrainBrushKind::Component)));
     CHECK(mode.BrushKind() == TerrainBrushKind::Component);
@@ -346,7 +346,7 @@ TEST(TerrainSculptPanel_BrushKindButtons) {
     REQUIRE(mode.SetTool(TerrainToolKind::Smooth) && scene.Update());
     const SharedPtr<ui::Element> smooth = scene.MakeCell("BrushKind");
     kinds = Part<ui::SegmentedControl>(smooth);
-    REQUIRE(kinds != nullptr && kinds->SegmentCount() == TerrainBrushKindCount - 1);
+    REQUIRE(kinds != nullptr && kinds->SegmentCount() == TerrainBrushKindCount - 2);
     CHECK(kinds->HasValue(static_cast<uint64>(TerrainBrushKind::Circle)));
 }
 

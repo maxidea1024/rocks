@@ -51,6 +51,8 @@ constexpr TextLiteral SculptPatternTip =
         "Pattern brush, tiles a mask image across the terrain");
 constexpr TextLiteral SculptComponentTip =
     Loc("TerrainEditor.Panel.BrushKind.Component", "Work with entire terrain components");
+constexpr TextLiteral SculptRegionTip =
+    Loc("TerrainEditor.Panel.BrushKind.Region", "Paste into the entire region gizmo");
 
 constexpr TextLiteral SculptShapeText = Loc("TerrainEditor.Panel.BrushShape", "Brush Falloff");
 constexpr TextLiteral SculptShapeTip = Loc("TerrainEditor.Panel.BrushShape.ToolTip",
@@ -112,9 +114,10 @@ constexpr uint32 SculptAlpha = 1u << 1;
 constexpr uint32 SculptAttachedPattern = 1u << 2;
 constexpr uint32 SculptWorldPattern = 1u << 3;
 constexpr uint32 SculptComponent = 1u << 4;
+constexpr uint32 SculptRegion = 1u << 5;
 constexpr uint32 SculptPattern = SculptAttachedPattern | SculptWorldPattern;
 constexpr uint32 SculptRound = SculptCircle | SculptAlpha | SculptPattern;
-constexpr uint32 SculptEveryBrush = SculptRound | SculptComponent;
+constexpr uint32 SculptEveryBrush = SculptRound | SculptComponent | SculptRegion;
 
 constexpr uint32 SculptBrushBit(TerrainBrushKind brush, bool isWorldPattern) noexcept {
     switch (brush) {
@@ -125,10 +128,12 @@ constexpr uint32 SculptBrushBit(TerrainBrushKind brush, bool isWorldPattern) noe
     case TerrainBrushKind::Pattern:
         return isWorldPattern ? SculptWorldPattern : SculptAttachedPattern;
     case TerrainBrushKind::Component:
+        return SculptComponent;
+    case TerrainBrushKind::Region:
         break;
     }
 
-    return SculptComponent;
+    return SculptRegion;
 }
 
 struct SculptKindButton {
@@ -141,7 +146,8 @@ constexpr SculptKindButton SculptKindButtons[] = {
     {TerrainBrushKind::Circle, "Terrain/BrushCircle", SculptCircleTip},
     {TerrainBrushKind::Alpha, "Terrain/BrushAlpha", SculptAlphaTip},
     {TerrainBrushKind::Pattern, "Terrain/BrushPattern", SculptPatternTip},
-    {TerrainBrushKind::Component, "Terrain/BrushComponent", SculptComponentTip}};
+    {TerrainBrushKind::Component, "Terrain/BrushComponent", SculptComponentTip},
+    {TerrainBrushKind::Region, "Terrain/BrushRegion", SculptRegionTip}};
 static_assert(sizeof(SculptKindButtons) / sizeof(SculptKindButtons[0]) == TerrainBrushKindCount);
 
 // 필드의 값 편집기 대신 쓰는 칸이다.

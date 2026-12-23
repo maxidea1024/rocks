@@ -2,7 +2,7 @@
 
 [목차](README.ko.md) · [8장 편집 도구](08-EditorTools.ko.md) · [8.9 Sculpt 도구](08-SculptTools.ko.md)
 
-## 8.9.7 TN7f — Mirror, 영역 gizmo, Copy/Paste(2026-12-23, 개정 178)
+## 8.9.7 TN7f — Mirror, 영역 gizmo, Copy/Paste(2026-12-23, 개정 179)
 
 `CT`는 UE `LE/Private/LandscapeEdModeComponentTools.cpp`, `MT`는 `LE/Private/LandscapeEdModeMirrorTool.cpp`, `GA`는 `L/Private/LandscapeGizmoActor.cpp`, `BR`은 `LE/Private/LandscapeEdModeBrushes.cpp`, `EM`은 `LE/Private/LandscapeEdMode.cpp`다. 구조와 설정, 붓의 공통 규칙은 8.9.2–8.9.6절이다.
 
@@ -60,36 +60,40 @@ UE의 상자는 레벨에 놓이는 임시 Actor(`ALandscapeGizmoActiveActor`)�
 
 **상자** `TerrainRegionBox`: `location`(World, 바닥의 가운데), `yaw`(지형에 대한 각도), `size`(cm). `size.x`나 `size.y`가 음수면 그 축으로 뒤집어 붙인다. UE는 Actor의 scale 부호로 뒤집는다. `size.z`는 0보다 크다. 0에 가까운 크기는 한 정점 간격으로 막는다.
 
-**복사본** `TerrainRegionClip`: 샘플 수, 샘플 간격(cm), 샘플마다 비율(0–1)과 높이(상자 바닥이 0, 천장이 1), 칠 layer마다 weight(없으면 높이만), 그리고 자기 id다. 한 번 만들면 바뀌지 않는다.
+`TerrainRegionFrame`이 상자를 지형의 정점 좌표로 옮긴다. 복사, 붙이기, Region 붓, 그림이 같은 계산을 쓴다. 각도와 크기는 지형의 로컬 공간에서 재므로 scale이 음수인 지형에서도 맞다. `TerrainRegionPlacement`가 상자를 놓는 규칙이다(처음 자리, 고른 곳, 맞추기, snap).
+
+**복사본** `TerrainRegionClip`: 샘플 수, 샘플 간격(cm), 샘플마다 비율(0–1)과 높이(상자 바닥이 0, 천장이 1), 칠 layer마다 weight(없으면 높이만), 그리고 자기 id다. weight는 한 byte로 반올림한다. 모두 1인 비율과 모두 0인 weight는 빈 배열이다. 한 번 만들면 바뀌지 않는다.
 
 **복사** `CopyTerrainRegion(world, 지형, layer, box, options)`(CT:1010–1260):
 
-- 상자를 지형의 정점 간격으로 나눈 자리마다 네 정점을 섞어 읽는다. 샘플 수는 `ceil(크기 / 간격)`이다.
+- 상자를 지형의 정점 간격으로 나눈 자리마다 네 정점을 섞어 읽는다. 샘플 수는 `ceil(크기 / 간격)`이고, 샘플은 상자를 그 수로 고르게 나눈 칸의 가운데다. UE는 간격을 1정점으로 두어 나누어떨어지지 않는 상자에서 한쪽으로 치우친다.
+- 상자의 음수 크기는 보지 않는다. 뒤집기는 붙일 때만 듣는다(UE). 잠긴 layer도 복사할 수 있다.
 - 비율은 선택 영역의 mask를 섞은 값이다. `usesRegion`이 꺼졌거나 영역이 비었으면 1이다. 여기서는 mask를 뒤집지 않는다(UE).
 - 높이는 상자 안으로 자른다(UE). 상자 위아래로 벗어난 봉우리는 상자의 천장과 바닥에서 잘린다.
-- component가 없는 정점의 비율은 0이다. UE는 가장자리 값을 이어 쓴다. 지형 밖이 복사되면 붙인 곳에 없던 땅이 생긴다.
+- component가 없는 정점의 비율은 0이고, 섞을 때 값도 세지 않는다. UE는 가장자리 값을 이어 쓴다. 지형 밖이 복사되면 붙인 곳에 없던 땅이 생긴다.
+- 비율이 0보다 큰 샘플이 하나도 없으면 복사본이 없다(오류가 아니다).
 - 전부 복사(`copiesAllLayers`)면 지형의 칠 layer 목록과 구멍 전부다. 이 layer에 칠이 없는 것도 0으로 담는다. 그래야 붙인 곳의 앞 칠이 지워진다(UE).
 - 샘플이 한 변 16384, 모두 2^26개를 넘으면 `CapacityExceeded`다. UE는 끝없이 할당한다.
 
-**붙이기** `PasteTerrainRegion(world, 지형, layer, clip, options, amounts, sink)`(CT:1360–1610):
+**붙이기** `PasteTerrainRegion(world, 지형, layer, clip, options, values, brush, positions, sink)`(CT:1360–1610). `options`는 상자, 높이 맞추기, 방식이고 나머지는 다른 붓 도구와 같다:
 
 - 정점의 자리를 상자 좌표로 옮겨 복사본의 샘플 자리를 구하고, 네 샘플을 섞는다. 샘플마다 `lerp(지금 값, 복사한 값, 비율)`이고 없는 샘플은 지금 값이다.
 - 샘플 자리는 `(g / 크기 + 0.5) · 샘플 수 − 0.5`다. 크기를 바꾸지 않으면 UE와 같다. UE의 식은 크기를 바꾸면 한쪽 끝만 반 칸 넘게 벗어난다(CT:1457–1477).
 - 정점마다의 양은 붓 값이다. Region 붓이면 상자 자체이고 세기를 보지 않는다. 다른 붓이면 붓 값 × 세기이고 1까지다. UE는 1을 넘으면 값이 목표를 지나친다.
-- 붙이는 방식은 높이에 듣는다: Both, Raise(높아지는 곳만), Lower(낮아지는 곳만). 높이가 막힌 정점은 weight도 그대로다(UE).
-- weight는 복사본에 든 layer만 쓴다. 이 지형의 목록에 없는 layer는 건너뛰고, 붙이기 한 번에 Warning 하나로 수를 알린다. UE는 말없이 건너뛴다. 이름이 같은 빈 layer 칸에 layer info를 채우는 것(CT:1385–1404)은 목록을 고치는 TN8이 더한다.
+- 붙이는 방식은 높이에 듣는다: Both, Raise(높아지는 곳만), Lower(낮아지는 곳만). 높이가 막힌 정점은 weight도 그대로다(UE). 높이가 같은 정점도 막힌다(UE).
+- weight는 복사본에 든 layer만 쓴다. 이 지형의 목록에 없는 layer는 건너뛴다. 도구가 붙이기를 시작할 때 `CountMissingTerrainRegionLayers`로 수를 세어 Warning 하나로 알린다. UE는 말없이 건너뛴다. 이름이 같은 빈 layer 칸에 layer info를 채우는 것(CT:1385–1404)은 목록을 고치는 TN8이 더한다.
 - 칠 제한과 다른 layer 맞춤은 하지 않는다(UE `None`).
 - 값은 반올림한다.
 
-**Region 붓의 값**(BR:838–937). 상자 안의 정점이 1이다. `smoothsRegionEdge`면 `brushFalloff`로 가장자리를 줄인다. `T = (|gx|, |gy| · W / H)`, `F = W/2 · falloff`, `S = W/2 − F`일 때 `|T| > S`인 곳은 축마다 `1 − clamp((|Tᵢ| − S · |Tᵢ| / |T|) / F)`를 곱한 `r`의 `r²(3 − 2r)`이다. 끝으로 선택 영역의 mask를 곱한다. UE의 식은 상자의 가운데가 반 칸 어긋난다(BR:888). Rocks는 가운데를 맞춘다.
+**Region 붓의 값**(BR:838–937). `TerrainStrokeBrush`의 종류 하나(`TerrainBrushKind::Region`)이고 자리는 보지 않는다. 상자 안의 정점이 1이다. 변에 딱 닿은 정점은 들지 않는다(UE). `smoothsRegionEdge`면 `brushFalloff`로 가장자리를 줄인다. `T = (|gx|, |gy| · W / H)`, `F = W/2 · falloff`, `S = W/2 − F`일 때 `|T| > S`인 곳은 축마다 `1 − clamp((|Tᵢ| − S · |Tᵢ| / |T|) / F)`를 곱한 `r`의 `r²(3 − 2r)`이다. 끝으로 선택 영역의 mask를 곱한다. UE의 식은 상자의 가운데가 반 칸 어긋난다(BR:888). Rocks는 가운데를 맞춘다.
 
-**클립보드.** 복사하면 한 줄 헤더와 압축한 자료(Base64)를 글자로 클립보드에 넣는다. 헤더에는 형식 이름, 판, id, 크기, layer id가 있다. 다른 편집기 창에 붙일 수 있다(UE `ExportToClipboard`). 편집 모드를 켤 때와 붙이기 전에 헤더의 id만 보고, 가진 것과 다르면 읽어들인다. UE는 상자 Actor를 만들 때만 읽어서, 켜 둔 편집기는 다른 창의 복사를 받지 못한다. 손상된 글자는 `CorruptData`이고 Warning을 남기며 가진 복사본은 그대로다. 클립보드에 쓰지 못해도 복사본은 남고 Warning을 남긴다.
+**클립보드.** 복사하면 한 줄 헤더와 압축한 자료(Zstd, Base64)를 글자로 클립보드에 넣는다(`TerrainRegionText`). 헤더에는 형식 이름, 판, id가 있고 크기와 layer id는 압축한 자료에 있다. 자료의 checksum이 손상을 찾는다. 압축하기 전 256 MiB까지다. 다른 편집기 창에 붙일 수 있다(UE `ExportToClipboard`). 편집 모드를 켤 때와 붙이기 전에 헤더의 id만 보고, 가진 것과 다르면 읽어들인다. UE는 상자 Actor를 만들 때만 읽어서, 켜 둔 편집기는 다른 창의 복사를 받지 못한다. 손상된 글자는 `CorruptData`이고 Warning을 남기며 가진 복사본은 그대로다. 클립보드에 쓰지 못해도 복사본은 남고 Warning을 남긴다.
 
 ### 편집기(TN7f3)
 
 **상자의 자리.** 대상 지형이 바뀌고 복사본이 없으면 지형 가운데에 component 하나 크기로 놓는다(GA:708–745). 복사본이 있으면 그대로 둔다. 높이는 그 자리 정점의 최소와 최대에 로컬 3씩 더한 것이다. 최소와 최대는 고른 edit layer의 값이다. UE는 병합된 충돌 높이를 써서, 아래 layer 위에 더하는 layer를 복사하면 값이 상자 밖으로 잘린다.
 
-**gizmo** `TerrainRegionGizmo`(도구가 CopyPaste일 때만). 자리는 상자 천장의 가운데다. 이동 XYZ, 회전 Z, 크기 XYZ다. 끌기 하나가 도구 문서의 undo 하나다. `regionSnap`이 Component나 Vertex면 가운데의 X와 Y를 지형의 그 간격에 맞추고 회전을 90도에 맞춘다. UE는 로컬 Z도 같은 간격에 맞춘다. 높이를 component 크기로 뛰게 할 까닭이 없어 따르지 않는다. 설정을 바꾸는 순간에도 맞춘다(UE).
+**gizmo** `TerrainRegionGizmo`(도구가 CopyPaste일 때만). 자리는 상자 천장의 가운데다. 이동 XYZ, 회전 Z, 크기 XYZ다. 끌기 하나가 도구 문서의 undo 하나다. `regionSnap`이 Component나 Vertex면 상자의 첫 샘플을 지형의 그 간격에 맞추고 회전을 90도에 맞춘다. UE는 상자의 가운데를 맞춘다. 그러면 짝수 크기 상자의 샘플이 정점에서 반 칸 어긋나 복사가 흐려지고, component를 덮은 상자가 component의 경계에서 벗어난다. UE는 로컬 Z도 같은 간격에 맞춘다. 높이를 component 크기로 뛰게 할 까닭이 없어 따르지 않는다. 설정을 바꾸는 순간에도 맞춘다(UE).
 
 **명령.**
 

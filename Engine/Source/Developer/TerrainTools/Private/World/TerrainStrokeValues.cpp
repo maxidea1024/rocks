@@ -78,6 +78,15 @@ void TerrainStrokeValues::Include(IntRect& rect, IntVec2 vertex) noexcept {
     rect.max = IntVec2(math::Max(rect.max.x, next.x), math::Max(rect.max.y, next.y));
 }
 
+IntRect TerrainStrokeValues::Unite(const IntRect& left, const IntRect& right) noexcept {
+    if (left.IsEmpty() || right.IsEmpty()) {
+        return left.IsEmpty() ? right : left;
+    }
+
+    return IntRect(IntVec2(math::Min(left.min.x, right.min.x), math::Min(left.min.y, right.min.y)),
+                   IntVec2(math::Max(left.max.x, right.max.x), math::Max(left.max.y, right.max.y)));
+}
+
 } // namespace rocks
 
 #endif // ROCKS_WITH_EDITOR_DATA

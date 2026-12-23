@@ -1,11 +1,14 @@
-// 붓 네 종류의 값(Docs/Design/Terrain 8.9.4절 — UE LandscapeEdModeBrushes.cpp:576–676·1187–1662).
+// 붓 종류마다의 값(Docs/Design/Terrain 8.9.4절 — UE LandscapeEdModeBrushes.cpp:576–676·1187–1662).
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "TerrainStrokeValues.h"
+
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Terrain/World/TerrainInfo.h>
+#include <TerrainTools/Region/TerrainRegionFrame.h>
 #include <TerrainTools/World/TerrainComponentOps.h>
 #include <TerrainTools/World/TerrainStrokeBrush.h>
 
@@ -15,19 +18,6 @@ namespace {
 
 bool StrokeBrushIsFinite(const Vec2d& value) noexcept {
     return math::IsFinite(value.x) && math::IsFinite(value.y);
-}
-
-IntRect StrokeBrushUnion(const IntRect& left, const IntRect& right) noexcept {
-    if (left.IsEmpty()) {
-        return right;
-    }
-
-    if (right.IsEmpty()) {
-        return left;
-    }
-
-    return IntRect(IntVec2(math::Min(left.min.x, right.min.x), math::Min(left.min.y, right.min.y)),
-                   IntVec2(math::Max(left.max.x, right.max.x), math::Max(left.max.y, right.max.y)));
 }
 
 // 자리 하나의 component 붓이다.
@@ -70,6 +60,16 @@ Result<void> TerrainStrokeBrush::Evaluate(const TerrainCircleBrush& circle,
         if (!StrokeBrushIsFinite(entry.position)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
+    }
+
+    if (kind == TerrainBrushKind::Region) {
+        if (!region) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto frame = TerrainRegionFrame::Of(*region, space);
+        return frame ? frame.Value().Evaluate(smoothsRegion, circle.falloff, space.extent, out)
+                     : Result<void>::Failure(frame.Error());
     }
 
     if (kind == TerrainBrushKind::Component) {
@@ -172,8 +172,8 @@ Result<void> TerrainStrokeBrush::EvaluateComponents(Span<const TerrainBrushPosit
 
     IntRect covered;
     for (const TerrainBrushPosition& entry : positions) {
-        covered = StrokeBrushUnion(covered,
-                                   StrokeBrushCellsAt(entry.position, componentSize, space).inside);
+        covered = TerrainStrokeValues::Unite(
+            covered, StrokeBrushCellsAt(entry.position, componentSize, space).inside);
     }
 
     // 칸의 범위를 정점의 범위로 바꾼다.

@@ -16,6 +16,7 @@ using Rocks.Build.Rules;
 // layers, cell materials and material table of a terrain collision component. Stage TN6b3 adds the height file formats
 // (TerrainTools/Files): PNG, R16 and RAW, tiled files, and the terrain size that fits a file.
 // Stage TN7a adds the brushes (TerrainTools/Brush) and the sculpt formulas (TerrainTools/Sculpt) with their World stroke.
+// Stage TN7f2 adds the region box and its copy and paste (TerrainTools/Region).
 // Games carry only cooked data, so none of this is in the runtime Terrain module.
 public sealed class TerrainTools : EngineModuleRules
 {
@@ -34,6 +35,7 @@ public sealed class TerrainTools : EngineModuleRules
 
     // AssetDatabase: TerrainPackageLayers opens the paint layer assets as editor packages (section 14.7.5).
     // LevelAssetsEditor: the level node tag hook the terrain registers. RenderData: the height block layout of the terrain render values
-    // (Docs/Design/Renderer section 45.2.12). RasterCodec: the PNG height files.
-    protected override string[] PrivateDependencies => ["AssetDatabase", "LevelAssetsEditor", "RasterCodec", "RenderData"];
+    // (Docs/Design/Renderer section 45.2.12). RasterCodec: the PNG height files. Compression: the clipboard
+    // text of a copied region (TerrainRegionText).
+    protected override string[] PrivateDependencies => ["AssetDatabase", "Compression", "LevelAssetsEditor", "RasterCodec", "RenderData"];
 }

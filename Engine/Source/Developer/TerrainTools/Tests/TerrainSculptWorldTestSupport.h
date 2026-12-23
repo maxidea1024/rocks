@@ -3,13 +3,15 @@
 // World의 지형을 붓으로 고치는 시험의 공용 틀이다(Docs/Design/Terrain 8.9.2절 — 에디터 데이터
 // 빌드): 작은 지형 장면, 더한 edit layer, 칠한 바위, 되돌릴 수 있는 기록 sink.
 // TerrainLayerHeightsTests, TerrainSculptStrokeTests, TerrainRampTests, TerrainHoleStrokeTests,
-// TerrainRegionBrushTests가 쓴다.
+// TerrainRegionBrushTests, TerrainMirrorTests, TerrainRegionBoxTests, TerrainRegionPasteTests가
+// 쓴다.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <Terrain/EditLayers/TerrainToolTargetType.h>
 #include <TerrainTools/Edit/TerrainChangeRecord.h>
 #include <TerrainTools/World/TerrainComponentOps.h>
+#include <TerrainTools/World/TerrainCreateTargetLayer.h>
 
 #include "TerrainComponentOpsTestSupport.h"
 
@@ -73,14 +75,21 @@ public:
 
 // 7 quad component로 만든 지형 하나다. 첫 칸은 (0, 0)이고 edit layer는 하나다.
 struct SculptScene {
-    // hasPattern이면 PartsHeight 무늬, 아니면 높이 0이다.
-    SculptScene(int32 countX, int32 countY, bool hasPattern) noexcept {
+    // hasPattern이면 PartsHeight 무늬, 아니면 높이 0이다. hasLayers면 풀과 바위가 지형의 칠 layer
+    // 목록에 있다.
+    SculptScene(int32 countX, int32 countY, bool hasPattern, bool hasLayers = false) noexcept {
         if (!fixture.Ready()) {
             return;
         }
 
         TerrainCreateParams params = PartsParams(countX, countY);
         params.location = Vec3d(0.0, 0.0, OriginZ);
+        const TerrainCreateTargetLayer layers[] = {{fixture.Intern("Grass"), OpsGrass},
+                                                   {fixture.Intern("Rock"), OpsRock}};
+        if (hasLayers) {
+            params.targetLayers = Span<const TerrainCreateTargetLayer>(layers);
+        }
+
         Array<uint16> heights(TerrainAllocator());
         if (hasPattern && !PartsHeights(params.sizing, heights)) {
             return;

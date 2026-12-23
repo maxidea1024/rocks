@@ -41,6 +41,9 @@ struct TerrainStrokeValues {
 
     // vertex를 들이도록 rect(max는 들지 않는다)를 넓힌다.
     static void Include(IntRect& rect, IntVec2 vertex) noexcept;
+
+    // 두 사각형을 모두 넣는 사각형이다. 빈 것은 세지 않는다.
+    static IntRect Unite(const IntRect& left, const IntRect& right) noexcept;
 };
 
 } // namespace rocks

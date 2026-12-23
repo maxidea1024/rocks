@@ -388,6 +388,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::TerrainPasteMode",
+      "id": "8c32bca3d36443a9a7692a459585da57",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::TerrainRainMode",
       "id": "896d5e67d1da4d13a69f20506d6ca2cf",
       "aliases": [],

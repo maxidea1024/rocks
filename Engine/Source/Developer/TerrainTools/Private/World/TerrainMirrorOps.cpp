@@ -7,6 +7,7 @@
 #include "TerrainLayerWeights.h"
 #include "TerrainPaintedLayers.h"
 #include "TerrainSculptAccess.h"
+#include "TerrainStrokeValues.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
@@ -30,16 +31,6 @@ Result<IntRect> MirrorFailed(const Guid& terrain, StringView what, ErrorCode err
                "Terrain {Terrain} could not be mirrored: failed to {What}: {Error}", terrain, what,
                ErrorCodeName(error));
     return Result<IntRect>::Failure(error);
-}
-
-// 두 사각형을 모두 넣는 사각형이다. 빈 것은 세지 않는다.
-IntRect MirrorUnion(const IntRect& left, const IntRect& right) noexcept {
-    if (left.IsEmpty() || right.IsEmpty()) {
-        return left.IsEmpty() ? right : left;
-    }
-
-    return IntRect(IntVec2(math::Min(left.min.x, right.min.x), math::Min(left.min.y, right.min.y)),
-                   IntVec2(math::Max(left.max.x, right.max.x), math::Max(left.max.y, right.max.y)));
 }
 
 Result<void> MirrorMerges(World& world, const Guid& terrain, const IntRect& changed,
@@ -218,7 +209,7 @@ Result<IntRect> MirrorTerrain(World& world, const Guid& terrainGuid, const Guid&
                 return MirrorFailed(terrainGuid, "change the layer weights", weights.Error());
             }
 
-            changedWeights = MirrorUnion(changedWeights, weights.Value());
+            changedWeights = TerrainStrokeValues::Unite(changedWeights, weights.Value());
         }
     }
 
@@ -232,7 +223,7 @@ Result<IntRect> MirrorTerrain(World& world, const Guid& terrainGuid, const Guid&
                             requested.Error());
     }
 
-    return MirrorResult::Success(MirrorUnion(changedHeights, changedWeights));
+    return MirrorResult::Success(TerrainStrokeValues::Unite(changedHeights, changedWeights));
 }
 
 } // namespace rocks

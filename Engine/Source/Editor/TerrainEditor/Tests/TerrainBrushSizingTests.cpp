@@ -98,7 +98,7 @@ TEST(TerrainBrushSizing_ToolTable) {
     }
 
     CHECK(*TerrainSculptToolOf(TerrainToolKind::Flatten) == TerrainSculptTool::Flatten);
-    CHECK(TerrainBrushesOf(TerrainToolKind::Sculpt).Size() == TerrainBrushKindCount);
+    CHECK(TerrainBrushesOf(TerrainToolKind::Sculpt).Size() == TerrainBrushKindCount - 1);
     CHECK(TerrainBrushesOf(TerrainToolKind::Erase).Size() == 1);
     for (const TerrainToolKind kind :
          {TerrainToolKind::Smooth, TerrainToolKind::Flatten, TerrainToolKind::Erosion,
