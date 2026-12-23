@@ -1075,6 +1075,18 @@ Result<bool> AlignTerrainRegionTransform(World& world, ObjectHandle terrain,
     return TerrainSharedAlignPlacements(world, terrain, owner.Value(), region, proxy.Value());
 }
 
+Result<void> AssignTerrainSharedProperties(World& world, const TerrainProxy& source,
+                                           TerrainProxy& target) noexcept {
+    for (const TerrainSharedPropertyOps& ops : TerrainSharedPropertyOpsTable) {
+        if (auto assigned = ops.assign(target, source, world.Objects().ObjectAllocator());
+            !assigned) {
+            return assigned;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<TerrainRegionSync> SyncTerrainRegionWithOwner(World& world, const Terrain& owner,
                                                      TerrainRegion& region) noexcept {
     ObjectRegistry& registry = world.Objects();

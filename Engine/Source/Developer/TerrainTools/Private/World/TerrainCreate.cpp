@@ -3,10 +3,9 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../Edit/TerrainRegistrySubobject.h"
 #include "../TerrainToolsLog.h"
-#include "TerrainComponentSetup.h"
 #include "TerrainEditLayerOpsShared.h"
+#include "TerrainOwnerSetup.h"
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
@@ -19,22 +18,17 @@
 #include <Core/Move.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/NamePool.h>
-#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Object/ObjectRegistry.h>
-#include <Object/TypeLease.h>
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainTargetLayerSettings.h>
-#include <Terrain/Components/TerrainCollisionComponent.generated.h>
-#include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/Edit/TerrainEditLayerData.h>
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
 #include <Terrain/EditLayers/TerrainStandardLayer.generated.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainSizing.h>
-#include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainMergeKind.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainTools/Edit/TerrainChangeSink.h>
@@ -208,34 +202,15 @@ private:
 
     Result<void> AddComponents(World& world, ObjectHandle actor) noexcept {
         const TerrainSizing& sizing = params->sizing;
-        const int32 quads = sizing.ComponentSizeQuads();
         for (int32 cy = 0; cy < sizing.componentCountY; ++cy) {
             for (int32 cx = 0; cx < sizing.componentCountX; ++cx) {
-                auto added = world.AddComponent<TerrainComponent>(actor);
-                if (!added) {
-                    return Result<void>::Failure(added.Error());
-                }
-
                 const usize index =
                     static_cast<usize>(cy) * static_cast<usize>(sizing.componentCountX) +
                     static_cast<usize>(cx);
-                const IntVec2 base{cx * quads, cy * quads};
-                const TerrainComponentPlacement placement{base, quads, sizing.subsectionSizeQuads,
-                                                          sizing.numSubsections};
-                if (auto set = TerrainSetupComponent(world, added.Value(), placement,
-                                                     Move((*editData)[index]));
-                    !set) {
-                    return set;
-                }
-
-                // 같은 칸의 충돌 짝이다(4.6절 5 — 데이터는 첫 병합이 채운다).
-                auto collision = world.AddComponent<TerrainCollisionComponent>(actor);
-                if (!collision) {
-                    return Result<void>::Failure(collision.Error());
-                }
-
-                if (auto placed = TerrainSetupCollision(world, collision.Value(), base); !placed) {
-                    return placed;
+                if (auto added = TerrainAddOwnerComponent(world, actor, sizing, IntVec2(cx, cy),
+                                                          Move((*editData)[index]));
+                    !added) {
+                    return added;
                 }
             }
         }
@@ -244,36 +219,14 @@ private:
     }
 
     Result<void> AddDefaultLayer(World& world, ObjectHandle actor) noexcept {
-        auto type = world.Objects().AcquireRegisteredType(world.Access(),
-                                                          ObjectTypeIdOf<TerrainStandardLayer>());
-        if (!type) {
-            return Result<void>::Failure(type.Error());
-        }
-
-        String objectName(TerrainAllocator());
-        if (auto named = TerrainLayerOpsUniqueObjectName(world, actor, type.Value(), objectName);
-            !named) {
-            return named;
-        }
-
-        auto made = TerrainCreateRegistrySubobject(
-            world, actor, ObjectTypeIdOf<TerrainStandardLayer>(), objectName.View());
+        auto made = TerrainAddOwnerLayer(world, actor, ObjectTypeIdOf<TerrainStandardLayer>());
         if (!made) {
             return Result<void>::Failure(made.Error());
         }
 
-        const ObjectHandle layer = made.Value();
-        if (auto set = world.With<TerrainEditLayer>(layer,
-                                                    [&](TerrainEditLayer& value) noexcept {
-                                                        value.guid = layerGuid;
-                                                        value.name = layerName;
-                                                    });
-            !set) {
-            return set;
-        }
-
-        return world.With<Terrain>(actor, [&](Terrain& owner) noexcept {
-            return world.Objects().AddReference(world.Access(), actor, owner.editLayers, layer);
+        return world.With<TerrainEditLayer>(made.Value(), [&](TerrainEditLayer& value) noexcept {
+            value.guid = layerGuid;
+            value.name = layerName;
         });
     }
 };
@@ -283,36 +236,6 @@ Result<ObjectHandle> TerrainCreateFailed(StringView what, ErrorCode error) noexc
     Log::Error(LogTerrainTools, "Terrain creation could not {What}: {Error}", what,
                ErrorCodeName(error));
     return Result<ObjectHandle>::Failure(error);
-}
-
-// 지형 색인이 주인과 모든 component·충돌 짝을 받았는지 본다(등록 hook은 실패를 Terrain Error로만
-// 남기고 FinishSpawning은 성공한다 — 8.5절 TN2d3 "실패"). 아니면 sink 구조 함수로 Actor를
-// 없애고(기록 sink는 기록 파괴 — 5.7절 TN2d4d) 원인 Error와 InvalidArgument다.
-Result<void> TerrainCreateCheckRegistered(World& world, const TerrainWorldSubsystem& subsystem,
-                                          const Guid& terrainGuid, ObjectHandle terrain,
-                                          usize componentCount, TerrainChangeSink& sink) noexcept {
-    const TerrainInfo* info = subsystem.FindInfo(terrainGuid);
-    const usize registered = info != nullptr ? info->ComponentCount() : 0;
-    const usize collisions = info != nullptr ? info->CollisionComponentCount() : 0;
-    if (info != nullptr && info->Owner() == terrain && registered == componentCount &&
-        collisions == componentCount) {
-        return Result<void>::Success();
-    }
-
-    Log::Error(LogTerrainTools,
-               "Terrain creation could not register the terrain: the terrain index has {Count} of "
-               "{Expected} components and {Collisions} collision components{Owner}",
-               registered, componentCount, collisions,
-               info != nullptr && info->Owner() == terrain ? StringView()
-                                                           : StringView(" and not the owner"));
-    if (auto destroyed = sink.DestroyActor(world, terrain); !destroyed) {
-        Log::Error(LogTerrainTools,
-                   "Terrain creation could not destroy the terrain owner it failed to register: "
-                   "{Error}",
-                   ErrorCodeName(destroyed.Error()));
-    }
-
-    return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
 } // namespace
@@ -398,8 +321,8 @@ Result<ObjectHandle> CreateTerrain(World& world, const TerrainCreateParams& para
         return TerrainCreateFailed(prepare.step, spawned.Error());
     }
 
-    if (auto registered = TerrainCreateCheckRegistered(world, *subsystem, terrainGuid.Value(),
-                                                       spawned.Value(), componentCount, sink);
+    if (auto registered = TerrainCheckOwnerRegistered(world, *subsystem, terrainGuid.Value(),
+                                                      spawned.Value(), componentCount, sink);
         !registered) {
         return Result<ObjectHandle>::Failure(registered.Error());
     }

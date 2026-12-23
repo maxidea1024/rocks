@@ -15,6 +15,7 @@
 namespace rocks {
 
 class Terrain;
+class TerrainProxy;
 class TerrainRegion;
 class World;
 
@@ -47,6 +48,17 @@ ROCKS_TERRAIN_API const TerrainSharedProperty*
 FindTerrainSharedPropertyByField(Guid field) noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
+// source의 공유 값 모두를 target에 깊은 복사로 쓴다(UE ALandscapeProxy::CopySharedProperties). 지형
+// GUID와 component 크기도 공유 값이라 함께 바뀐다. 다른 지형으로 만들려면 부른 뒤 그 값을 다시
+// 넣는다. 편집 통지와 Transaction 밖의 직접 쓰기이고 component에 렌더 값을 다시 넣지 않으므로,
+// 아직 등록하지 않은 target에 쓴다(크기를 바꾼 지형 만들기 — Docs/Design/Terrain 8.9.8절).
+// 오류: 할당 실패 OutOfMemory(앞 필드는 쓰인 채다). 예:
+//   auto assigned = AssignTerrainSharedProperties(world, oldTerrain, newTerrain);
+//   newTerrain.terrainGuid = guid;
+ROCKS_TERRAIN_API Result<void> AssignTerrainSharedProperties(World& world,
+                                                             const TerrainProxy& source,
+                                                             TerrainProxy& target) noexcept;
+
 // 주인 terrain의 공유 값을 regions에 쓴다(UE SynchronizeSharedProperties — 모든 값을 같은 값
 // 검사 없이 쓰는 CopySharedProperties와 다르다). region마다 상속 필드 모두와, 덮어쓰기 가능 필드 중
 // overriddenSharedProperties에 이름이 없는 것을 주인 값으로 쓴다(상속 필드는 이름이 있어도 쓴다).

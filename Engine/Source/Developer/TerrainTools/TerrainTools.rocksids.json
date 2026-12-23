@@ -402,6 +402,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::TerrainResizeMode",
+      "id": "2c7b3d41000648c08a3c6a5b94992012",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::TerrainSculptValues",
       "id": "48379f6860794283afe025c8bf75d28d",
       "aliases": [],
