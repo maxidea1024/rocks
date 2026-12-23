@@ -103,6 +103,12 @@ public:
     // index번째로 더한 플레이어의 layer다(WorldWidgetComponent playerId 해석 — 없으면 null).
     SharedPtr<ui::AnchorCanvas> PlayerLayerAt(uint32 index) const noexcept;
     uint32 PlayerLayerCount() const noexcept;
+    // index번째 플레이어의 월드 위젯 canvas다(화면 공간 WorldWidgetComponent —
+    // Docs/Design/UiToolkit 53.11.4절 2항). 처음 부를 때 만들고, 모든 플레이어 layer보다 아래에
+    // 둔다. 플레이어 layer를 지우면 함께 사라진다. 오류: 없는 플레이어 NotFound, 할당 실패.
+    Result<SharedPtr<ui::AnchorCanvas>> EnsureWorldWidgetLayer(uint32 index) noexcept;
+    // UI 1 단위의 픽셀 수다(Resize).
+    float Scale() const noexcept;
     // 플레이어의 UI 사용자 번호(Application user)다. 없으면 NotFound다.
     Result<uint32> PlayerUser(ObjectHandle player) const noexcept;
     // 모든 플레이어 layer 위의 전체 화면 canvas다(만들기 전 null).
@@ -224,6 +230,8 @@ private:
     struct PlayerEntry {
         ObjectHandle player;
         SharedPtr<ui::AnchorCanvas> layer;
+        // 화면 공간 월드 위젯의 canvas다(쓰기 전 null).
+        SharedPtr<ui::AnchorCanvas> worldWidgets;
         uint32 user = 0;
         // 그 플레이어의 활성 화면 라우터다(없으면 null — PlayerScreenUi가 건다).
         ui::ScreenInputRouter* router = nullptr;

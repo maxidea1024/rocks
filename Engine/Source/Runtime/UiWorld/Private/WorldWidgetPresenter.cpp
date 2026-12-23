@@ -26,16 +26,15 @@ UiTextureId WorldWidgetPresenter::Resource() const noexcept {
 }
 
 Result<bool> WorldWidgetPresenter::Prepare(WorldWidgetComponent& component, uint64 frame,
-                                           UiDrawBuffer& buffer) noexcept {
+                                           const FrameTime& time, UiDrawBuffer& buffer) noexcept {
     bool published = false;
     ROCKS_ON_SCOPE_EXIT {
         if (!published) {
             statistics_.PublishIdle();
         }
     };
-    // 그리기 프레임마다 한 번 프레임을 연다(Docs/Design/UiToolkit 20.3절). World 시각 접근자가
-    // 생기면 BeginFrame(FrameTime)으로 바꾼다.
-    component.WindowApplication().BeginFrame();
+    // 그리기 프레임마다 한 번 프레임을 연다(Docs/Design/UiToolkit 20.3절).
+    component.WindowApplication().BeginFrame(time, NumericLimits<double>::Max());
     // 광선 자리가 가만히 있어도 지난 프레임에 위젯이 바뀌었으면 hover를
     // 고친다(Docs/Design/UiToolkit 20.14절 — 배치 전).
     auto synthesized = component.WindowApplication().SynthesizePointerMoves();

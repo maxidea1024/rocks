@@ -270,8 +270,9 @@ public:
     // 한다(버릴 때도 RootRef가 저장소를 만진다).
     void Shutdown() noexcept;
     // 바깥 시간으로 프레임을 시작한다(월드 위젯 — World 시간, UE WidgetComponent). 유한하지 않은
-    // 시각은 무시하고, 간격은 0과 MaxFrameDeltaSeconds 사이로 자른다.
-    void BeginFrame(const FrameTime& time) noexcept;
+    // 시각은 무시하고, 간격은 0과 maximumDelta 사이로 자른다. 일부러 드물게 그리는 창은 더 큰
+    // 상한을 준다.
+    void BeginFrame(const FrameTime& time, double maximumDelta = MaxFrameDeltaSeconds) noexcept;
     const FrameTime& GetFrameTime() const noexcept;
     // 다음 타이머·툴팁 마감까지 남은 초다. 호스트가 펌프 대기 시간을 정한다(Docs/Design/UiToolkit
     // 19.2절 — caret 깜빡임·툴팁 지연·하위 메뉴 지연). 프레임 타이머나 진행 중인 툴팁 페이드가

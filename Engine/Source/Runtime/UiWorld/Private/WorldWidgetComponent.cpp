@@ -3,6 +3,7 @@
 #include <UiWidget/Core/UserWidget.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <UiWorld/WorldWidgetSubsystem.h>
 #include <World/World.h>
 
 namespace rocks::ui {
@@ -228,7 +229,30 @@ Result<void> WorldWidgetComponent::OnRegister() noexcept {
     // 역직렬화는 setter를 거치지 않는다. 물리 상태를 만들기 전에 크기를 맞춘다.
     currentDrawSize_ = drawAtDesiredSize_ ? Vec2{} : drawSize_;
     InvalidateBounds();
-    return MeshComponent::OnRegister();
+    if (auto registered = MeshComponent::OnRegister(); !registered) {
+        return registered;
+    }
+
+    // Subsystem이 없는 World(시험·도구)에서는 호출자가 직접 그린다.
+    auto* widgets = GetWorld().GetSubsystem<WorldWidgetSubsystem>();
+    if (widgets == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto added = widgets->AddComponent(Handle());
+    if (!added) {
+        MeshComponent::OnUnregister();
+    }
+
+    return added;
+}
+
+void WorldWidgetComponent::OnUnregister() noexcept {
+    if (auto* widgets = GetWorld().GetSubsystem<WorldWidgetSubsystem>()) {
+        widgets->RemoveComponent(Handle());
+    }
+
+    MeshComponent::OnUnregister();
 }
 
 void WorldWidgetComponent::OnStart() noexcept {
@@ -527,11 +551,11 @@ Result<bool> WorldWidgetComponent::RouteVirtualKey(uint32 userId,
     return window_.RouteKey(userId, event);
 }
 
-Result<bool> WorldWidgetComponent::ProjectToPlayer(uint32 playerId, const Mat4d& viewProjection,
-                                                   Vec2 viewportSize,
+Result<bool> WorldWidgetComponent::ProjectToPlayer(uint32 playerId,
+                                                   const WorldWidgetPlayerView& view, float scale,
+                                                   bool orderByDistance,
                                                    const SharedPtr<AnchorCanvas>& layer) noexcept {
-    if (!IsScreenSpace() || !layer || !viewportSize.IsFinite() || viewportSize.x <= 0 ||
-        viewportSize.y <= 0) {
+    if (!IsScreenSpace() || !layer || !view.IsValid() || !math::IsFinite(scale) || scale <= 0) {
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -540,13 +564,12 @@ Result<bool> WorldWidgetComponent::ProjectToPlayer(uint32 playerId, const Mat4d&
     }
 
     const auto position = WorldMatrix().TransformPoint({});
-    const auto clip = viewProjection.TransformVector4({position.x, position.y, position.z, 1});
+    const auto clip = view.viewProjection.TransformVector4({position.x, position.y, position.z, 1});
     if (!clip.IsFinite()) {
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (!IsEnabled() || clip.w <= 0 || clip.z < 0 || clip.z > clip.w ||
-        math::Abs(clip.x) > clip.w || math::Abs(clip.y) > clip.w) {
+    if (!IsEnabled() || !IsVisible() || clip.w <= 0) {
         DetachLayer();
         return Result<bool>::Success(false);
     }
@@ -556,12 +579,22 @@ Result<bool> WorldWidgetComponent::ProjectToPlayer(uint32 playerId, const Mat4d&
         return Result<bool>::Failure(ready.Error());
     }
 
-    const float x = static_cast<float>((clip.x / clip.w + 1) * 0.5) * viewportSize.x;
-    const float y = static_cast<float>((1 - clip.y / clip.w) * 0.5) * viewportSize.y;
+    Vec2 pixel{view.rectMin.x + static_cast<float>((clip.x / clip.w + 1) * 0.5) * view.rectSize.x,
+               view.rectMin.y + static_cast<float>((1 - clip.y / clip.w) * 0.5) * view.rectSize.y};
+    if (root_->GetPixelSnapping() != PixelSnapping::Disabled) {
+        pixel = {math::Round(pixel.x), math::Round(pixel.y)};
+    }
+
+    if (!pixel.IsFinite()) {
+        DetachLayer();
+        return Result<bool>::Success(false);
+    }
+
     CanvasSlot slot;
-    slot.offset = {x, y, drawSize_.x, drawSize_.y};
+    slot.offset = {pixel.x / scale, pixel.y / scale, drawSize_.x, drawSize_.y};
     slot.alignment = pivot_;
     slot.autoSize = drawAtDesiredSize_;
+    slot.zOrder = orderByDistance ? -static_cast<float>((position - view.origin).Length()) : 0.0f;
     if (layer_.Lock().Get() != layer.Get()) {
         DetachLayer();
     }
@@ -574,6 +607,58 @@ Result<bool> WorldWidgetComponent::ProjectToPlayer(uint32 playerId, const Mat4d&
 
     layer_ = layer;
     return Result<bool>::Success(true);
+}
+
+void WorldWidgetComponent::RemoveFromScreen() noexcept {
+    DetachLayer();
+}
+
+uint32 WorldWidgetComponent::PlayerId() const noexcept {
+    return playerId_;
+}
+
+void WorldWidgetComponent::SetRedrawInterval(uint32 milliseconds) noexcept {
+    redrawInterval_ = milliseconds;
+}
+
+uint32 WorldWidgetComponent::RedrawInterval() const noexcept {
+    return redrawInterval_;
+}
+
+void WorldWidgetComponent::SetManualRedraw(bool enabled) noexcept {
+    manualRedraw_ = enabled;
+}
+
+bool WorldWidgetComponent::IsManualRedraw() const noexcept {
+    return manualRedraw_;
+}
+
+void WorldWidgetComponent::SetTickWhenOffscreen(bool enabled) noexcept {
+    tickWhenOffscreen_ = enabled;
+}
+
+bool WorldWidgetComponent::TicksWhenOffscreen() const noexcept {
+    return tickWhenOffscreen_;
+}
+
+void WorldWidgetComponent::SetTimingPolicy(WidgetTimingPolicy policy) noexcept {
+    timingPolicy_ = policy;
+}
+
+WidgetTimingPolicy WorldWidgetComponent::TimingPolicy() const noexcept {
+    return timingPolicy_;
+}
+
+void WorldWidgetComponent::RequestRedraw() noexcept {
+    redrawRequested_ = true;
+}
+
+bool WorldWidgetComponent::IsRedrawRequested() const noexcept {
+    return redrawRequested_;
+}
+
+void WorldWidgetComponent::TakeRedrawRequest() noexcept {
+    redrawRequested_ = false;
 }
 
 } // namespace rocks::ui

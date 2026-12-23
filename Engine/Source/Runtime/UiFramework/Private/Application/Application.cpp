@@ -259,13 +259,13 @@ void Application::BeginFrame() noexcept {
     lastClock_ = now;
 }
 
-void Application::BeginFrame(const FrameTime& time) noexcept {
+void Application::BeginFrame(const FrameTime& time, double maximumDelta) noexcept {
     explicitFrames_ = true;
     if (!math::IsFinite(time.current) || !math::IsFinite(time.delta)) {
         return;
     }
 
-    StartFrame(FrameTime{time.current, math::Clamp(time.delta, 0.0, MaxFrameDeltaSeconds)}, true);
+    StartFrame(FrameTime{time.current, math::Clamp(time.delta, 0.0, maximumDelta)}, true);
 }
 
 void Application::StartFrame(const FrameTime& time, bool external) noexcept {

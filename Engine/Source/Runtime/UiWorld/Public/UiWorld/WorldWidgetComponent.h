@@ -5,6 +5,8 @@
 #include <UiWidget/Core/UserWidget.h>
 #include <UiWorld/WidgetGeometryMode.h>
 #include <UiWorld/WidgetSpace.h>
+#include <UiWorld/WidgetTimingPolicy.h>
+#include <UiWorld/WorldWidgetPlayerView.h>
 #include <WorldIntegration/Components/MeshComponent.h>
 
 namespace rocks::ui {
@@ -26,7 +28,8 @@ namespace rocks::ui {
 //       return widget.SetWidgetClass(ClassRef<UserWidget>::Of<DoorPanel>());   // 시작할 때 만든다
 //   });
 //
-// 입력과 화면 투영은 호출자가 전달한 플레이어의 레이·뷰를 사용한다. GPU 장치를 소유하지 않는다.
+// 그리기: World의 WorldWidgetSubsystem이 등록된 컴포넌트를 모아 그리고 화면에 놓는다(다시 그리는
+// 조건은 그 헤더). 입력은 호출자가 전달한 플레이어의 레이를 사용한다. GPU 장치를 소유하지 않는다.
 // 스레드: World의 게임 lane 전용이다.
 ROCKS_CLASS(DisplayName = "World Widget", Category = "User Interface")
 class ROCKS_UIWORLD_API WorldWidgetComponent final : public MeshComponent {
@@ -58,6 +61,24 @@ public:
     float CylinderArcAngle() const noexcept;
     void SetScreenSpace(bool enabled, uint32 playerId = 0) noexcept;
     bool IsScreenSpace() const noexcept;
+    uint32 PlayerId() const noexcept;
+
+    // 월드 공간 위젯을 다시 그리는 규칙이다(UE RedrawTime·bManuallyRedraw·TickWhenOffscreen·
+    // TimingPolicy). 간격은 ms이고 0이면 매 프레임이다.
+    void SetRedrawInterval(uint32 milliseconds) noexcept;
+    uint32 RedrawInterval() const noexcept;
+    // 켜면 RequestRedraw를 부른 다음에만 그린다.
+    void SetManualRedraw(bool enabled) noexcept;
+    bool IsManualRedraw() const noexcept;
+    void SetTickWhenOffscreen(bool enabled) noexcept;
+    bool TicksWhenOffscreen() const noexcept;
+    void SetTimingPolicy(WidgetTimingPolicy policy) noexcept;
+    WidgetTimingPolicy TimingPolicy() const noexcept;
+    // 다음 그리기 차례에 다시 그린다(UE RequestRedraw). 숨었거나 간격이 남았으면 그때까지 남는다.
+    ROCKS_FUNCTION(ScriptCallable) void RequestRedraw() noexcept;
+    bool IsRedrawRequested() const noexcept;
+    // 부탁을 지운다(WorldWidgetSubsystem이 그리기 직전에 부른다).
+    void TakeRedrawRequest() noexcept;
 
     // 가상 창의 배치를 먼저 갱신한 뒤 표면 패스를 준비한다. 할당에 실패하면 다음 프레임에
     // 재시도한다.
@@ -71,9 +92,15 @@ public:
     Result<bool> RoutePointerRay(Vec3d origin, Vec3d direction, PointerEvent event) noexcept;
     Result<bool> RouteVirtualKey(uint32 userId, const input::InputEvent& event) noexcept;
 
-    // 지정된 로컬 플레이어의 canvas에만 부착한다. clip 공간 -w..w와 깊이 0..w 밖에선 숨긴다.
-    Result<bool> ProjectToPlayer(uint32 playerId, const Mat4d& viewProjection, Vec2 viewportSize,
+    // 화면 공간 위젯을 그 플레이어의 canvas에 놓는다. 컴포넌트 위치를 view로 투영한 픽셀을 정수로
+    // 맞추고(위젯이 픽셀 맞춤을 껐으면 그대로) scale(UI 1 단위의 픽셀)로 나눈다. orderByDistance면
+    // 먼 위젯이 아래다. 카메라 뒤·숨김·비활성이면 떼고 거짓이다. 위치가 화면 밖이어도 위젯 일부가
+    // 보일 수 있으므로 놓는다(UE와 같다). 다른 플레이어의 위젯이면 아무것도 하지 않고 거짓이다.
+    Result<bool> ProjectToPlayer(uint32 playerId, const WorldWidgetPlayerView& view, float scale,
+                                 bool orderByDistance,
                                  const SharedPtr<AnchorCanvas>& layer) noexcept;
+    // 화면에서 뗀다. 놓이지 않았으면 아무것도 하지 않는다.
+    void RemoveFromScreen() noexcept;
     // 평면의 좌상·우상·좌하 순서다. 역변환 hit와 같은 피벗·크기·WorldMatrix를 쓴다.
     void PlaneCorners(Vec3d& topLeft, Vec3d& topRight, Vec3d& bottomLeft) const noexcept;
 
@@ -90,6 +117,7 @@ public:
 
 protected:
     Result<void> OnRegister() noexcept override;
+    void OnUnregister() noexcept override;
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
 private:
@@ -133,8 +161,25 @@ private:
                    EnableIf = "geometryMode == WidgetGeometryMode::Cylinder",
                    Help = "Angle the cylinder surface covers.")
     float cylinderArcAngle_ = 180.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "redrawInterval", Edit, Category = "Rendering",
+                   Units = "Milliseconds", EnableIf = "space == WidgetSpace::World",
+                   Help = "Time between redraws of the widget; 0 redraws every frame.")
+    uint32 redrawInterval_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "manualRedraw", Edit, Category = "Rendering",
+                   EnableIf = "space == WidgetSpace::World",
+                   Help = "Redraw only after a redraw is requested.")
+    bool manualRedraw_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "tickWhenOffscreen", Edit, Category = "Rendering",
+                   EnableIf = "space == WidgetSpace::World",
+                   Help = "Keep redrawing the widget while no player sees it.")
+    bool tickWhenOffscreen_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "timingPolicy", Edit, Category = "Rendering",
+                   EnableIf = "space == WidgetSpace::World",
+                   Help = "Clock that drives the redraw interval and widget animations.")
+    WidgetTimingPolicy timingPolicy_ = WidgetTimingPolicy::RealTime;
     ROCKS_NATIVE() Vec2 currentDrawSize_ {};
     ROCKS_NATIVE() bool started_ = false;
+    ROCKS_NATIVE() bool redrawRequested_ = true;
     ROCKS_NATIVE() Application window_;
     ROCKS_NATIVE() SharedPtr<Element> root_;
     ROCKS_NATIVE() WeakPtr<AnchorCanvas> layer_;

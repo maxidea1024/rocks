@@ -22,6 +22,8 @@ constexpr LinearColor GameViewportTextureClear{0.0f, 0.0f, 0.0f, 0.0f};
 
 // 플레이어 layer 묶음의 Overlay z 순서다(전체 화면 canvas 아래).
 constexpr int32 PlayerLayersZOrder = 0;
+// 월드 위젯은 플레이어가 화면에 붙인 위젯보다 아래다(UE LayerZOrder -100).
+constexpr int32 WorldWidgetLayersZOrder = -100;
 
 // viewport 가운데의 비율이다(포인터 위치를 모를 때의 상대 이동 기준점).
 constexpr float GameViewportCenterFraction = 0.5f;
@@ -189,7 +191,7 @@ Result<SharedPtr<ui::AnchorCanvas>> GameViewportUi::AddPlayerLayer(ObjectHandle 
     }
 
     const uint32 user = FreeUser();
-    (void)entries_.TryPushBack(PlayerEntry{player, layer.Value(), user});
+    (void)entries_.TryPushBack(PlayerEntry{player, layer.Value(), {}, user});
     return Result<SharedPtr<ui::AnchorCanvas>>::Success(layer.Value());
 }
 
@@ -209,6 +211,10 @@ Result<void> GameViewportUi::RemovePlayerLayer(ObjectHandle player) noexcept {
 
         const uint32 user = entries_[index].user;
         (void)players_->RemoveChild(*layer);
+        if (auto& widgets = entries_[index].worldWidgets) {
+            (void)players_->RemoveChild(*widgets);
+        }
+
         (void)app_.SetFocus(user, SharedPtr<ui::Element>{});
         app_.ClearHover(user);
         app_.ForgetPointer(user);
@@ -226,6 +232,33 @@ SharedPtr<ui::AnchorCanvas> GameViewportUi::PlayerLayer(ObjectHandle player) con
 
 SharedPtr<ui::AnchorCanvas> GameViewportUi::PlayerLayerAt(uint32 index) const noexcept {
     return index < entries_.Size() ? entries_[index].layer : SharedPtr<ui::AnchorCanvas>{};
+}
+
+Result<SharedPtr<ui::AnchorCanvas>> GameViewportUi::EnsureWorldWidgetLayer(uint32 index) noexcept {
+    if (index >= entries_.Size()) {
+        return Result<SharedPtr<ui::AnchorCanvas>>::Failure(ErrorCode::NotFound);
+    }
+
+    auto& widgets = entries_[index].worldWidgets;
+    if (!widgets) {
+        auto made = SharedPtr<ui::AnchorCanvas>::TryMake(allocator_, allocator_);
+        if (!made) {
+            return made;
+        }
+
+        made.Value()->SetVisibility(ui::Visibility::SelfHitTestInvisible);
+        if (auto added = players_->TryAddSlot(made.Value(), WorldWidgetLayersZOrder); !added) {
+            return Result<SharedPtr<ui::AnchorCanvas>>::Failure(added.Error());
+        }
+
+        widgets = Move(made.Value());
+    }
+
+    return Result<SharedPtr<ui::AnchorCanvas>>::Success(widgets);
+}
+
+float GameViewportUi::Scale() const noexcept {
+    return scale_;
 }
 
 uint32 GameViewportUi::PlayerLayerCount() const noexcept {

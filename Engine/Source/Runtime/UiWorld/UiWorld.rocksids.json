@@ -122,6 +122,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::manualRedraw_",
+      "id": "6177da0831e649f683a379cdb23f07bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::WorldWidgetComponent::pivot_",
       "id": "d8460c8b4792435396ef27d55a4693a3",
       "aliases": [],
@@ -136,6 +143,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::redrawInterval_",
+      "id": "27696ff856d54ac2a67303ea8148374d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::WorldWidgetComponent::screenSpace_",
       "id": "293ce938328e4cd282b8f7db7cc7ab2a",
       "aliases": [],
@@ -145,6 +159,20 @@
       "kind": "field",
       "name": "rocks::ui::WorldWidgetComponent::space_",
       "id": "602bb7fe0c62485f80a4f21059ea034b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::tickWhenOffscreen_",
+      "id": "908c59487a064a9c98820bb5bc6c9fdd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::timingPolicy_",
+      "id": "52b14c2fcb274112b036d8d89c01188f",
       "aliases": [],
       "retired": false
     },
@@ -201,6 +229,13 @@
       "kind": "type",
       "name": "rocks::ui::WidgetSpace",
       "id": "c08f18a3800449b5b7b8cbeba3c18ed2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetTimingPolicy",
+      "id": "18a3e59d644642429cabc60a6774a95c",
       "aliases": [],
       "retired": false
     },

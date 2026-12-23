@@ -73,16 +73,18 @@ TEST(UiWorld_WidgetRayUsesPivotPlayerCaptureAndProjectedPlayerLayer) {
         REQUIRE(widget.SetRelativeLocation({0, 0, 0.5}));
         auto layer = SharedPtr<AnchorCanvas>::TryMake(allocator, allocator);
         REQUIRE(layer);
-        auto wrong = widget.ProjectToPlayer(3, Mat4d::Identity(), {100, 80}, layer.Value());
+        WorldWidgetPlayerView view;
+        view.rectSize = {100, 80};
+        auto wrong = widget.ProjectToPlayer(3, view, 1, false, layer.Value());
         REQUIRE(wrong);
         CHECK(!wrong.Value());
-        auto placed = widget.ProjectToPlayer(2, Mat4d::Identity(), {100, 80}, layer.Value());
+        auto placed = widget.ProjectToPlayer(2, view, 1, false, layer.Value());
         REQUIRE(placed && placed.Value());
         REQUIRE(layer.Value()->Arrange(Geometry::Root({100, 80}, {})));
         CHECK(widget.WindowRoot()->GetGeometry().render.tx == 40);
         CHECK(widget.WindowRoot()->GetGeometry().render.ty == 30);
-        REQUIRE(widget.SetRelativeLocation({0, 0, -1}));
-        auto culled = widget.ProjectToPlayer(2, Mat4d::Identity(), {100, 80}, layer.Value());
+        widget.SetVisibility(false);
+        auto culled = widget.ProjectToPlayer(2, view, 1, false, layer.Value());
         REQUIRE(culled);
         CHECK(!culled.Value() && layer.Value()->ChildCount() == 0);
         // 위젯을 바꾸면 옛 위젯의 Element를 명시 ReleaseElements로 푼다(UE
@@ -132,7 +134,7 @@ TEST(UiWorld_WidgetPresenterRedrawsADroppedTarget) {
         UiDrawBuffer buffer(allocator);
         const auto prepare = [&](uint64 frame) noexcept {
             buffer.Clear();
-            return presenter.Prepare(widget, frame, buffer);
+            return presenter.Prepare(widget, frame, {}, buffer);
         };
         auto first = prepare(0);
         REQUIRE(first);
