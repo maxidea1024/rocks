@@ -98,4 +98,4 @@ UE 이름은 위 표와 1장 대조에만 쓴다. 다른 장과 코드는 Rocks 
 | 18 | 2026-12-23 | 애니메이션 동기화(9.15절, NWD62): 재생 기록을 상태로 복제하는 `NetAnimation`, 예측 재생, root motion, 서버의 판정 시점, 단계 NW12·NW20 |
 | 19 | 2026-12-23 | NW5를 구현하기 전에 정한 것(6.16절): 네 단계 NW5a–d, 지정자는 데이터로만 싣고 `NetReplication`이 schema를 만드는 의존 방향, 해시의 정규 표현, 지정자 규칙, hot 레코드 bit와 dirty sink, 받은 `Text` 읽기 |
 | 20 | 2026-12-23 | UE montage 대응 이름이 `AnimationComposition`으로 바뀜. 9.15절: 상한은 활성 재생 4개, 바꾼 섹션 연결을 모두 싣는 `sectionLinks`, root motion은 늘 한 tick 단위로 뽑음 |
-| 21 | 2026-12-23 | 9.15절 재생 기록: `stopTick` 대신 마지막 섞기 `blend`(종류·시작 tick·가중), root motion 재생은 하나만 활성 |
+| 21 | 2026-12-23 | 9.15절 재생 기록: `stopTick` 대신 마지막 섞기 `blend`(종류·시작 tick·가중·시간·곡선), root motion 재생은 하나만 활성 |
