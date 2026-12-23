@@ -29,6 +29,7 @@ constexpr StringView TerrainToolBrushTitle("Change Brush Size");
 constexpr StringView TerrainToolPlacementTitle("Change New Terrain Placement");
 constexpr StringView TerrainToolImportTitle("Change Heightmap File");
 constexpr StringView TerrainToolExportTitle("Change Heightmap Export File");
+constexpr StringView TerrainToolRegionFileTitle("Change Gizmo Heightmap File");
 constexpr StringView TerrainToolScaleTitle("Change Terrain Scale");
 constexpr StringView TerrainToolFillTitle("Terrain Fill World");
 constexpr usize TerrainToolMaxFields = 5;
@@ -579,18 +580,29 @@ Result<void> TerrainToolDocument::PlaceImportPosition(const IntVec2& position) n
 }
 
 Result<void> TerrainToolDocument::SetExportFile(StringView file) noexcept {
+    return SetPath(file, &TerrainToolSettings::heightmapExportFile, "heightmapExportFile",
+                   TerrainToolExportTitle);
+}
+
+Result<void> TerrainToolDocument::SetRegionFile(StringView file) noexcept {
+    return SetPath(file, &TerrainToolSettings::regionHeightmapFile, "regionHeightmapFile",
+                   TerrainToolRegionFileTitle);
+}
+
+Result<void> TerrainToolDocument::SetPath(StringView file, String TerrainToolSettings::* field,
+                                          StringView name, StringView title) noexcept {
+    // file은 바뀔 필드의 것일 수 있다.
     String path(allocator_);
     if (auto copied = path.TryAssign(file); !copied) {
         return copied;
     }
 
-    const StringView names[] = {"heightmapExportFile"};
-    return Change(names, TerrainToolExportTitle,
+    const StringView names[] = {name};
+    return Change(names, title,
                   Delegate<bool(TerrainToolSettings&)>::CreateLambda(
-                      [&path](TerrainToolSettings& settings) noexcept {
-                          const bool isChanged =
-                              !(settings.heightmapExportFile.View() == path.View());
-                          settings.heightmapExportFile = Move(path);
+                      [&path, field](TerrainToolSettings& settings) noexcept {
+                          const bool isChanged = !((settings.*field).View() == path.View());
+                          settings.*field = Move(path);
                           return isChanged;
                       }));
 }

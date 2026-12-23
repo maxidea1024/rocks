@@ -7,6 +7,7 @@
 #include "../Import/TerrainHeightReader.h"
 #include "../Import/TerrainHeightReading.h"
 #include "../Import/TerrainHeightWriter.h"
+#include "../Import/TerrainRegionFile.h"
 #include "../Tools/TerrainAddTool.h"
 #include "../Tools/TerrainBrushEffect.h"
 #include "../Tools/TerrainBrushStroke.h"
@@ -225,6 +226,24 @@ public:
     void ClearCopiedRegion() noexcept;
     // 상자를 맞추는 간격을 바꾸고 바로 맞춘다(도구 설정의 undo 하나).
     void SetRegionSnap(TerrainRegionSnap snap) noexcept;
+
+    // --- 상자의 높이 파일(8.9.8절 "상자의 파일")
+
+    // 상자로 읽어들일 파일을 정한다(도구 설정의 undo 하나). 읽는 것은 ImportRegionFile이 한다.
+    void ChooseRegionFile(StringView file) noexcept;
+    // 정한 파일을 읽을 수 있는지다(Import 단추가 켜지는 때).
+    bool CanImportRegionFile() const noexcept;
+    // 정한 파일을 작업 스레드에서 읽어 복사한 영역으로 삼는다. 상자는 그대로다. 읽을 수 없으면 아무
+    // 일도 없다.
+    void ImportRegionFile() noexcept;
+    // 복사한 영역을 파일로 쓸 수 있는지다(Export 단추가 켜지는 때).
+    bool CanExportRegionFile() const noexcept;
+    // 복사한 높이를 file에 쓴다. 확장자가 없으면 png다. 쓸 수 없으면 아무 일도 없다.
+    void ExportRegionFile(StringView file) noexcept;
+    // 상자의 파일을 읽거나 쓰는 중인지, 마지막 결과가 무엇인지다. 없으면 비어 있다.
+    Optional<TerrainEditNotice> RegionFileNotice() const noexcept {
+        return regionFile_.Notice();
+    }
 
     // 포인터가 편집 viewport 위에 있는지다. 카메라를 끄는 동안에도 참이다.
     bool IsPointerInside() const noexcept {
@@ -593,6 +612,10 @@ private:
                         const Vec3d* size = nullptr) noexcept;
     // 클립보드에 새 복사본이 있으면 받고 상자를 그 크기로 바꾼다.
     void ImportRegion() noexcept;
+    // 상자의 파일을 읽거나 쓴 것이 끝났으면 받는다. 도구 설정이나 레벨을 끄는 동안은 미룬다.
+    void UpdateRegionFile() noexcept;
+    // 읽은 파일을 복사한 영역으로 삼는다. 삼지 못하면 로그를 남기고 거짓이다.
+    bool KeepRegionFile() noexcept;
     // 상자 전체를 붙일 수 없는 까닭이다.
     TerrainEditBlock PasteBlock() const noexcept;
     // 상자 전체를 붙이고 Copy/Paste 도구가 된다. 붙일 수 없는 까닭은 from이 붙은 창 위에 보인다.
@@ -746,6 +769,7 @@ private:
     TerrainRegionClipboard clipboard_;
     SharedPtr<const TerrainRegionClip> clip_;
     Optional<TerrainRegionToolState> keptRegion_;
+    TerrainRegionFile regionFile_;
 };
 
 // 지형 편집 모드를 modes에 등록한다. 토큰을 놓으면 모드가 끝나고 부서진다. 오류는

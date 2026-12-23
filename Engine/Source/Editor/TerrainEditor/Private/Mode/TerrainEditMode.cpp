@@ -65,7 +65,7 @@ TerrainEditMode::TerrainEditMode(Allocator& allocator, TerrainEditorWorldService
                                  const ui::Platform& platform) noexcept
     : allocator_(allocator), service_(service), modes_(modes), prompter_(Move(prompter)),
       reader_(platform::PhysicalFileSystem()), writer_(platform::PhysicalFileSystem()),
-      clipboard_(platform) {
+      clipboard_(platform), regionFile_(platform::PhysicalFileSystem()) {
 }
 
 TerrainEditMode::~TerrainEditMode() {
@@ -283,6 +283,8 @@ void TerrainEditMode::Stop() noexcept {
                    writer_.Path(), ErrorCodeName(writer_.Report().error));
     }
 
+    regionFile_.Stop();
+
     // 켜다가 실패했으면 앞에 둔 상자를 그대로 둔다.
     if (document_) {
         keptRegion_ =
@@ -487,6 +489,7 @@ void TerrainEditMode::ChangeTool(TerrainToolKind kind) noexcept {
     mirror_->End();
     region_->End();
     EndTransfer();
+    regionFile_.Forget();
     kind_ = kind;
     remembered_[static_cast<usize>(ToolMode())] = kind;
     if (kind == TerrainToolKind::Mirror && MirrorPoint() == Optional<Vec2d>(Vec2d())) {
@@ -841,6 +844,7 @@ void TerrainEditMode::ChangeTarget(const Guid& terrainGuid) noexcept {
         mirror_->End();
         region_->End();
         EndTransfer();
+        regionFile_.Forget();
     }
 
     target_->SetTerrain(terrainGuid);

@@ -111,7 +111,7 @@ UE의 상자는 레벨에 놓이는 임시 Actor(`ALandscapeGizmoActiveActor`)�
 
 창은 명령을 낸 화면 위에 떠야 하므로 `EditorMode::RunEditCommand`가 그 요소를 함께 받는다(RocksStrata 51장). 복사할 것이 상자 안에 없으면 Warning을 남기고 가진 복사본을 지키며 도구도 그대로다. 상자를 놓을 수 없을 때(edit layer가 없을 때 등)도 같다.
 
-**단추**(Tool Settings, UE 차례와 문구): "Copy Data to Gizmo"(상자를 그대로 두고 복사), "Fit Gizmo to Selected Regions", "Fit Height Values to Gizmo Size", "Clear Gizmo Data". 셋째는 복사본 높이의 최소와 최대가 상자의 바닥과 천장이 되게 하는 값(`regionHeightBase`, `regionHeightScale`)을 도구 문서에 쓴다. 새로 복사하면 0과 1로 돌아간다. UE는 앞 값이 남아 새 복사본이 어긋난다. 넷째는 복사본을 버리고, 클립보드에 있는 것이 지형 영역이면 함께 비운다. 복사본이 없으면 셋째와 넷째 단추는 꺼지고, 고른 영역과 component가 없으면 둘째 단추가 꺼진다.
+**단추**(Tool Settings, UE 차례와 문구): "Copy Data to Gizmo"(상자를 그대로 두고 복사), "Fit Gizmo to Selected Regions", "Fit Height Values to Gizmo Size", "Clear Gizmo Data". 셋째는 복사본 높이의 최소와 최대가 상자의 바닥과 천장이 되게 하는 값(`regionHeightBase`, `regionHeightScale`)을 도구 문서에 쓴다. 새로 복사하면 0과 1로 돌아간다. UE는 앞 값이 남아 새 복사본이 어긋난다. 넷째는 복사본을 버리고, 클립보드에 있는 것이 지형 영역이면 함께 비운다. 복사본이 없으면 셋째와 넷째 단추는 꺼지고, 고른 영역과 component가 없으면 둘째 단추가 꺼진다. 단추 다음은 묶음 "Gizmo Import / Export"(8.9.8절 "상자의 파일")이고 그다음이 설정 줄이다.
 
 **설정 줄.** Tool Strength, Paste Mode, "Gizmo copy/paste all layers", Gizmo Location, Gizmo Rotation, Gizmo Size, "Snap Gizmo to Terrain grid", "Use Smooth Gizmo Brush", 그리고 다른 붓 도구와 같은 붓 줄과 Select Mask 줄이다. Region 붓이면 붓 크기와 모양 줄, Tool Strength, 움직이지 않아도 적용이 없고 감쇠는 있다. 크기와 세기 단축키도 없다. UE는 상자의 회전과 크기를 Actor의 Details에서 보인다. Paste Mode, 전부 복사, snap, 부드러운 가장자리는 사용자 설정에 저장하고 상자는 저장하지 않는다.
 

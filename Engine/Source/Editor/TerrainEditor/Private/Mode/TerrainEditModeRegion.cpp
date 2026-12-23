@@ -221,6 +221,8 @@ bool TerrainEditMode::KeepRegionClip(SharedPtr<const TerrainRegionClip>&& clip,
     }
 
     clip_ = Move(clip);
+    // 읽던 파일이 나중에 이 복사본을 덮지 않는다. 앞에 읽은 파일의 알림도 이 복사본의 것이 아니다.
+    regionFile_.Forget();
     modes_.RequestUpdate();
     return true;
 }

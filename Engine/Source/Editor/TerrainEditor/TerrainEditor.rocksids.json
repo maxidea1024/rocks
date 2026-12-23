@@ -255,6 +255,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainToolSettings::regionHeightmapFile",
+      "id": "e041deedf94b45c69e06188214540d7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainToolSettings::regionLocation",
       "id": "a8dfcbfaae244301b2addcfe15513b6f",
       "aliases": [],

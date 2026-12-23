@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Import/TerrainExportPath.h"
 #include "../TerrainEditorLog.h"
 #include "../Tools/TerrainToolTransaction.h"
 #include "TerrainEditText.h"
@@ -12,7 +13,6 @@
 #include <Core/Error.h>
 #include <Core/Math/Rect.h>
 #include <Core/Move.h>
-#include <Core/Text/Path.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
@@ -36,14 +36,6 @@ namespace {
 
 // 레벨의 undo 메뉴에 보이는 이름이다(UE).
 constexpr StringView TransferImportTitle("Importing Terrain Heightmap");
-// 확장자를 적지 않은 파일의 형식이다(UE).
-constexpr StringView TransferDefaultExtension("png");
-
-// 화면에 보일 파일 이름이다. 이름이 없으면 경로 전체다.
-StringView TransferFileName(StringView path) noexcept {
-    const auto name = Path::FileName(path);
-    return name && !name.Value().IsEmpty() ? name.Value() : path;
-}
 
 } // namespace
 
@@ -93,7 +85,8 @@ Optional<TerrainEditNotice> TerrainEditMode::TransferNotice() const noexcept {
         return Shown(TerrainEditNotice{.kind = kind, .message = Move(message)});
     };
     if (writer_.IsWriting()) {
-        return show(ui::NoticeKind::Info, TerrainExportingText(TransferFileName(writer_.Path())));
+        return show(ui::NoticeKind::Info,
+                    TerrainExportingText(TerrainFileDisplayName(writer_.Path())));
     }
 
     // 지금 할 수 없는 까닭이 앞에 한 일보다 먼저다. 읽지 못한 까닭은 파일 칸이 보인다.
@@ -249,8 +242,9 @@ void TerrainEditMode::ImportNow(const TerrainHeightReading& reading) noexcept {
 
     transaction.Close();
     NoteTransfer(ui::NoticeKind::Info,
-                 changed.IsEmpty() ? TerrainImportUnchangedText()
-                                   : TerrainImportedText(TransferFileName(reading.path.View())));
+                 changed.IsEmpty()
+                     ? TerrainImportUnchangedText()
+                     : TerrainImportedText(TerrainFileDisplayName(reading.path.View())));
 }
 
 // --- 내보내기
@@ -352,19 +346,7 @@ Result<void> TerrainEditMode::StartExport() noexcept {
 
 void TerrainEditMode::ChooseExportFile(StringView file) noexcept {
     String path(allocator_);
-    auto made = path.TryAssign(file);
-    if (made && !file.IsEmpty()) {
-        const auto extension = Path::Extension(file);
-        if (extension && extension.Value().IsEmpty()) {
-            auto named = Path::SetExtension(allocator_, file, TransferDefaultExtension);
-            made = named ? Result<void>::Success() : Result<void>::Failure(named.Error());
-            if (named) {
-                path = Move(named.Value());
-            }
-        }
-    }
-
-    if (!made) {
+    if (auto made = MakeTerrainExportPath(file, path); !made) {
         Log::Error(LogTerrainEditor, "The export file {File} could not be chosen: {Error}", file,
                    ErrorCodeName(made.Error()));
         return;
@@ -390,7 +372,8 @@ void TerrainEditMode::NoteExported() noexcept {
     }
 
     if (report.outcome == TerrainFileOutcome::Success) {
-        NoteTransfer(ui::NoticeKind::Info, TerrainExportedText(TransferFileName(writer_.Path())));
+        NoteTransfer(ui::NoticeKind::Info,
+                     TerrainExportedText(TerrainFileDisplayName(writer_.Path())));
         return;
     }
 

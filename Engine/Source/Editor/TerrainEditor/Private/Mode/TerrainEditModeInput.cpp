@@ -353,7 +353,7 @@ void TerrainEditMode::RefreshStale() noexcept {
 }
 
 bool TerrainEditMode::NeedsTick() const noexcept {
-    if (reader_.IsReading() || writer_.IsWriting()) {
+    if (reader_.IsReading() || writer_.IsWriting() || regionFile_.IsBusy()) {
         return true;
     }
 
@@ -391,6 +391,7 @@ void TerrainEditMode::Tick(editor::EditorViewportView& view, double seconds) noe
         NoteExported();
     }
 
+    UpdateRegionFile();
     const bool wasStale = isStale_;
     RefreshStale();
     // 포인터는 다른 viewport에 있을 수 있다. 그때 ray는 그 viewport가 그릴 때 맞춘다.

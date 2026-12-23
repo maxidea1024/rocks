@@ -108,6 +108,9 @@ public:
     TerrainHeightFileDialog* FileDialog() const noexcept {
         return dialog_.Get();
     }
+    TerrainHeightFileDialog* RegionFileDialog() const noexcept {
+        return regionDialog_.Get();
+    }
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
@@ -137,6 +140,8 @@ private:
     void ChooseTarget(int32 index) noexcept;
     void Browse() noexcept;
     void BrowseExport() noexcept;
+    void BrowseRegion() noexcept;
+    void SaveRegion() noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
@@ -146,6 +151,8 @@ private:
     SharedPtr<TerrainPanelLayout> layout_;
     editor::InspectorInstanceLayout layouts_[1];
     SharedPtr<TerrainHeightFileDialog> dialog_;
+    // 영역 상자의 파일을 고른다. 고른 것을 받는 곳이 다르다.
+    SharedPtr<TerrainHeightFileDialog> regionDialog_;
 
     SharedPtr<ui::VerticalStack> stack_;
     SharedPtr<ui::NoticeBox> notice_;

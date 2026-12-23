@@ -333,6 +333,9 @@ Result<void> TerrainPanelLayout::AddSculptRows(editor::InspectorLayoutBuilder& l
 
     if (added && tool == TerrainToolKind::CopyPaste) {
         added = AddRegionButtons(layout, SculptToolCategory);
+        if (added) {
+            added = AddRegionFiles(layout, SculptToolCategory);
+        }
     }
 
     if (added && shape_.hasHoleless) {

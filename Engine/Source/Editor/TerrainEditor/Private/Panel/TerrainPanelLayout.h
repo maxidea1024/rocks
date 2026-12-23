@@ -91,10 +91,34 @@ public:
         browseExport_ = Move(browse);
     }
 
+    // 영역 상자로 읽어들일 파일을 고르는 단추("...")가 부를 함수다.
+    void SetOnBrowseRegion(Delegate<void()>&& browse) noexcept {
+        browseRegion_ = Move(browse);
+    }
+
+    // 복사한 높이를 내보내는 단추가 부를 함수다. 쓸 파일을 고르게 하고 ExportRegion을 부른다.
+    void SetOnSaveRegion(Delegate<void()>&& save) noexcept {
+        saveRegion_ = Move(save);
+    }
+
     // 파일 창이 고른 path를 가져올 파일로 정한다. 모드를 놓았으면 아무 일도 없다.
     void ChooseFile(StringView path) noexcept {
         if (mode_ != nullptr) {
             ApplyFile(path, true);
+        }
+    }
+
+    // 파일 창이 고른 path를 영역 상자로 읽어들일 파일로 정한다. 모드를 놓았으면 아무 일도 없다.
+    void ChooseRegionFile(StringView path) noexcept {
+        if (mode_ != nullptr) {
+            mode_->ChooseRegionFile(path);
+        }
+    }
+
+    // 저장 창이 고른 path에 복사한 높이를 쓴다. 모드를 놓았으면 아무 일도 없다.
+    void ExportRegion(StringView path) noexcept {
+        if (mode_ != nullptr) {
+            mode_->ExportRegionFile(path);
         }
     }
 
@@ -160,6 +184,16 @@ private:
         void (TerrainPanelLayout::*apply)(int32) noexcept;
     };
 
+    // 파일의 경로를 치거나 창에서 고르는 칸이다.
+    struct PathCell {
+        String TerrainToolSettings::* field;
+        // 칸에 마지막으로 넣은 경로다. 고치는 중인 글을 덮지 않는다.
+        String TerrainPanelLayout::* shown;
+        TextLiteral browseTip;
+        void (TerrainPanelLayout::*browse)() noexcept;
+        void (TerrainEditMode::*choose)(StringView) noexcept;
+    };
+
     // 수 칸 둘이 바꾸는 것이다.
     enum class Pair : uint8 {
         Count,
@@ -194,6 +228,7 @@ private:
     Result<void> HideFields(editor::InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddRow(editor::InspectorLayoutBuilder& layout, StringView category,
                         Row&& row) noexcept;
+    editor::InspectorCustomRow MakeRow(Row&& row) noexcept;
     // 설정 필드 하나의 보통 줄이다(값 편집기, 되돌리기, 복사가 그대로 붙는다).
     static Result<void> AddField(editor::InspectorLayoutBuilder& layout, StringView category,
                                  StringView field) noexcept;
@@ -220,6 +255,9 @@ private:
     // Copy/Paste의 단추 줄이다. 설정 줄은 다른 도구처럼 테이블에 있다.
     Result<void> AddRegionButtons(editor::InspectorLayoutBuilder& layout,
                                   StringView category) noexcept;
+    // 상자의 높이 파일 묶음이다.
+    Result<void> AddRegionFiles(editor::InspectorLayoutBuilder& layout,
+                                StringView category) noexcept;
 
     // 만든 칸을 기억하고 지금 값을 넣는다.
     ElementResult Keep(const SharedPtr<ui::Element>& element,
@@ -264,6 +302,8 @@ private:
     ElementResult MakeRegionFitHeights(Allocator& allocator) noexcept;
     ElementResult MakeRegionClear(Allocator& allocator) noexcept;
     ElementResult MakeRegionSnapCell(Allocator& allocator) noexcept;
+    ElementResult MakeRegionFileCell(Allocator& allocator) noexcept;
+    ElementResult MakeRegionFileButtons(Allocator& allocator) noexcept;
     ElementResult MakeResizeHeader(Allocator& allocator) noexcept;
     ElementResult MakeResizeSectionSizeCell(Allocator& allocator) noexcept;
     ElementResult MakeResizeSectionCountCell(Allocator& allocator) noexcept;
@@ -273,6 +313,7 @@ private:
     ElementResult MakeResizeButtons(Allocator& allocator) noexcept;
     ElementResult MakeTransferSwitch(Allocator& allocator) noexcept;
     ElementResult MakeExportFileCell(Allocator& allocator) noexcept;
+    ElementResult MakePathCell(Allocator& allocator, const PathCell& cell) noexcept;
     ElementResult MakeTransferButtons(Allocator& allocator) noexcept;
     // 같은 너비의 두 칸이다.
     static ElementResult MakeResizePair(Allocator& allocator, ElementResult&& original,
@@ -333,8 +374,9 @@ private:
     Result<void> SetFileToolTip(ui::EditableTextBox& box, Allocator& allocator) noexcept;
     void SyncFile(const TerrainToolSettings& settings, ui::EditableTextBox& box) noexcept;
     void SyncFileSizes(ui::TextComboBox& combo) noexcept;
-    Result<void> SetExportToolTip(ui::EditableTextBox& box) noexcept;
-    void SyncExportFile(const TerrainToolSettings& settings, ui::EditableTextBox& box) noexcept;
+    Result<void> SetPathToolTip(StringView path, ui::EditableTextBox& box) noexcept;
+    // shown은 칸에 마지막으로 넣은 경로다.
+    void SyncPath(StringView path, String& shown, ui::EditableTextBox& box) noexcept;
 
     void ResetScale() noexcept;
     void ResetSectionSize() noexcept;
@@ -355,6 +397,9 @@ private:
     void PressRegionFit() noexcept;
     void PressRegionFitHeights() noexcept;
     void PressRegionClear() noexcept;
+    void PressBrowseRegion() noexcept;
+    void PressRegionImport() noexcept;
+    void PressRegionExport() noexcept;
     void PressResize() noexcept;
     void PressBrowseExport() noexcept;
     void PressTransfer() noexcept;
@@ -363,6 +408,8 @@ private:
     TerrainEditMode* mode_ = nullptr;
     Delegate<void()> browse_;
     Delegate<void()> browseExport_;
+    Delegate<void()> browseRegion_;
+    Delegate<void()> saveRegion_;
     editor::InspectorRowUi rowUi_;
     editor::InspectorRefreshRequest refresh_;
     // 마지막으로 지은 줄의 것이다.
@@ -384,6 +431,8 @@ private:
     String shownPath_{TerrainAllocator()};
     // 내보낼 파일 칸의 것이다.
     String shownExportPath_{TerrainAllocator()};
+    // 상자로 읽어들일 파일 칸의 것이다.
+    String shownRegionPath_{TerrainAllocator()};
 };
 
 template <typename Change>

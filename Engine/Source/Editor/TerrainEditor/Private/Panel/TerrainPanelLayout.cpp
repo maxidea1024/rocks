@@ -61,6 +61,7 @@ constexpr StringView PanelFields[] = {"quadsPerSection",
                                       "regionSize",
                                       "regionHeightBase",
                                       "regionHeightScale",
+                                      "regionHeightmapFile",
                                       "resizeQuadsPerSection",
                                       "resizeSectionsPerComponent",
                                       "resizeMode",
@@ -199,6 +200,10 @@ editor::InspectorRowFactory TerrainPanelLayout::MakeFactory(
 
 Result<void> TerrainPanelLayout::AddRow(editor::InspectorLayoutBuilder& layout, StringView category,
                                         Row&& row) noexcept {
+    return layout.AddCustomRow(category, MakeRow(Move(row)));
+}
+
+editor::InspectorCustomRow TerrainPanelLayout::MakeRow(Row&& row) noexcept {
     const WeakPtr<TerrainPanelLayout> weak = WeakFromThis();
     editor::InspectorCustomRow custom;
     custom.tag = row.tag;
@@ -226,7 +231,7 @@ Result<void> TerrainPanelLayout::AddRow(editor::InspectorLayoutBuilder& layout, 
             });
     }
 
-    return layout.AddCustomRow(category, Move(custom));
+    return custom;
 }
 
 Result<void> TerrainPanelLayout::AddField(editor::InspectorLayoutBuilder& layout,
@@ -431,6 +436,10 @@ Optional<TerrainEditNotice> TerrainPanelLayout::CurrentNotice() const noexcept {
     using Notice = TerrainEditNotice;
     if (shape_.tool == TerrainToolKind::ImportExport) {
         return mode_->TransferNotice();
+    }
+
+    if (shape_.tool == TerrainToolKind::CopyPaste) {
+        return mode_->RegionFileNotice();
     }
 
     if (shape_.tool == TerrainToolKind::Resize) {

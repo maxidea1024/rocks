@@ -44,7 +44,7 @@ public:
 
     explicit TerrainToolSettings(Allocator& allocator) noexcept
         : material(allocator), heightmapFile(allocator), heightmapExportFile(allocator),
-          brushTexture(allocator) {
+          brushTexture(allocator), regionHeightmapFile(allocator) {
         brushTexture.asset = DefaultBrushTexture;
     }
 
@@ -205,6 +205,11 @@ public:
 
     ROCKS_PROPERTY(Edit, Category = "Tool Settings", DisplayName = "Gizmo Height Scale")
     double regionHeightScale = 1.0;
+
+    // 영역 상자로 읽어들일 높이 파일이다(8.9.8절). 저장하지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Tool Settings", DisplayName = "Gizmo Heightmap File",
+                   Help = "The heightmap file to import into the region gizmo.")
+    String regionHeightmapFile;
 
     // Resize 도구가 만들 section 한 변의 quad 수다. 편집 모드가 도구를 켤 때 지금 지형의 값에서
     // 시작한다. 아래 값과 함께 지형마다 다른 값이라 저장하지 않는다.

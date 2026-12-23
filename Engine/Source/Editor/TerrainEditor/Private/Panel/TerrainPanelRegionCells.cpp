@@ -1,16 +1,19 @@
-// 지형 패널의 Copy/Paste 도구 줄(Docs/Design/Terrain 8.9.7절): 복사, 맞추기, 비우기 단추와 상자를
-// 맞추는 간격.
+// 지형 패널의 Copy/Paste 도구 줄(Docs/Design/Terrain 8.9.7절): 복사, 맞추기, 비우기 단추, 상자의
+// 높이 파일(8.9.8절), 상자를 맞추는 간격.
 #include "TerrainPanelLayout.h"
 
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Mode/TerrainEditMode.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Error.h>
+#include <Core/Move.h>
 #include <Localization/Loc.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <UiFramework/Controls/SelectionCause.h>
 #include <UiFramework/Controls/TextComboBox.h>
+#include <UiFramework/Layout/VerticalStack.h>
 
 namespace rocks {
 
@@ -35,6 +38,29 @@ constexpr TextLiteral RegionFitHeightsTip =
 constexpr TextLiteral RegionClearText = Loc("TerrainEditor.Panel.Region.Clear", "Clear Gizmo Data");
 constexpr TextLiteral RegionClearTip =
     Loc("TerrainEditor.Panel.Region.Clear.ToolTip", "Clears the gizmo of any copied data.");
+
+constexpr float RegionFileGap = 4;
+constexpr TextLiteral RegionFilesText =
+    Loc("TerrainEditor.Panel.Region.Files", "Gizmo Import / Export");
+constexpr TextLiteral RegionFileText =
+    Loc("TerrainEditor.Panel.Region.File", "Gizmo Heightmap File");
+constexpr TextLiteral RegionFileTip =
+    Loc("TerrainEditor.Panel.Region.File.ToolTip",
+        "The heightmap file to import into the gizmo. It is fitted to the size of the gizmo.");
+constexpr TextLiteral RegionFileBrowseTip =
+    Loc("TerrainEditor.Panel.Region.File.Browse", "Choose the heightmap file to import.");
+constexpr TextLiteral RegionImportText =
+    Loc("TerrainEditor.Panel.Region.Import", "Import Heightmap to Gizmo");
+constexpr TextLiteral RegionImportTip =
+    Loc("TerrainEditor.Panel.Region.Import.ToolTip",
+        "Imports the heightmap file into the gizmo. This replaces the copied data.");
+constexpr TextLiteral RegionExportText =
+    Loc("TerrainEditor.Panel.Region.Export", "Export Gizmo Heights");
+constexpr TextLiteral RegionExportTip =
+    Loc("TerrainEditor.Panel.Region.Export.ToolTip",
+        "Exports the copied heights from the gizmo to a heightmap file.");
+constexpr TextLiteral RegionFileActionsText =
+    Loc("TerrainEditor.Panel.Region.FileActions", "Import or Export Gizmo");
 
 constexpr TextLiteral RegionSnapTexts[] = {
     Loc("TerrainEditor.Panel.Region.Snap.None", "None"),
@@ -117,6 +143,80 @@ void TerrainPanelLayout::PressRegionFitHeights() noexcept {
 
 void TerrainPanelLayout::PressRegionClear() noexcept {
     mode_->ClearCopiedRegion();
+}
+
+// --- 상자의 파일
+
+Result<void> TerrainPanelLayout::AddRegionFiles(editor::InspectorLayoutBuilder& layout,
+                                                StringView category) noexcept {
+    editor::InspectorCustomRow rows[] = {
+        MakeRow({.tag = "RegionFile",
+                 .name = Text(RegionFileText),
+                 .toolTip = Text(RegionFileTip),
+                 .make = &TerrainPanelLayout::MakeRegionFileCell}),
+        MakeRow({.tag = "RegionFileActions",
+                 .name = Text(RegionFileActionsText),
+                 .toolTip = {},
+                 .make = &TerrainPanelLayout::MakeRegionFileButtons,
+                 .isWhole = true})};
+    editor::InspectorCustomGroup group;
+    group.tag = "RegionFiles";
+    group.name = Text(RegionFilesText);
+    group.advanced = true;
+    group.rows = rows;
+    return layout.AddCustomGroup(category, Move(group));
+}
+
+TerrainPanelLayout::ElementResult
+TerrainPanelLayout::MakeRegionFileCell(Allocator& allocator) noexcept {
+    return MakePathCell(allocator, {.field = &TerrainToolSettings::regionHeightmapFile,
+                                    .shown = &TerrainPanelLayout::shownRegionPath_,
+                                    .browseTip = RegionFileBrowseTip,
+                                    .browse = &TerrainPanelLayout::PressBrowseRegion,
+                                    .choose = &TerrainEditMode::ChooseRegionFile});
+}
+
+TerrainPanelLayout::ElementResult
+TerrainPanelLayout::MakeRegionFileButtons(Allocator& allocator) noexcept {
+    auto stack = SharedPtr<ui::VerticalStack>::TryMake(allocator, allocator);
+    auto import = MakeWideButton(
+        allocator, Text(RegionImportText), Text(RegionImportTip),
+        &TerrainPanelLayout::PressRegionImport,
+        [](const TerrainEditMode& mode) noexcept { return mode.CanImportRegionFile(); });
+    auto save = MakeWideButton(
+        allocator, Text(RegionExportText), Text(RegionExportTip),
+        &TerrainPanelLayout::PressRegionExport,
+        [](const TerrainEditMode& mode) noexcept { return mode.CanExportRegionFile(); });
+    auto notice = MakeNotice(allocator);
+    if (!stack || !import || !save || !notice) {
+        return ElementResult::Failure(!stack    ? stack.Error()
+                                      : !import ? import.Error()
+                                      : !save   ? save.Error()
+                                                : notice.Error());
+    }
+
+    auto made = stack.Value()->TryAddSlot(import.Value(), {});
+    if (made) {
+        made = stack.Value()->TryAddSlot(save.Value(), {.before = RegionFileGap});
+    }
+
+    if (made) {
+        made = stack.Value()->TryAddSlot(notice.Value(), {.before = RegionFileGap});
+    }
+
+    return made ? ElementResult::Success(stack.Value()) : ElementResult::Failure(made.Error());
+}
+
+void TerrainPanelLayout::PressBrowseRegion() noexcept {
+    browseRegion_.ExecuteIfBound();
+}
+
+void TerrainPanelLayout::PressRegionImport() noexcept {
+    mode_->ImportRegionFile();
+}
+
+void TerrainPanelLayout::PressRegionExport() noexcept {
+    saveRegion_.ExecuteIfBound();
 }
 
 TerrainPanelLayout::ElementResult

@@ -45,8 +45,8 @@ constexpr TextLiteral TransferExportFileText =
 constexpr TextLiteral TransferExportFileTip =
     Loc("TerrainEditor.Panel.Transfer.ExportFile.ToolTip",
         "The file that the heights of the terrain are written to.");
-constexpr TextLiteral TransferExportFileHint =
-    Loc("TerrainEditor.Panel.Transfer.ExportFile.Hint", "(Please specify a file)");
+constexpr TextLiteral TransferFileHint =
+    Loc("TerrainEditor.Panel.Transfer.File.Hint", "(Please specify a file)");
 constexpr TextLiteral TransferBrowseText = Invariant("...");
 constexpr TextLiteral TransferBrowseTip =
     Loc("TerrainEditor.Panel.Transfer.ExportFile.Browse", "Choose where to save the heightmap.");
@@ -120,30 +120,40 @@ TerrainPanelLayout::MakeTransferSwitch(Allocator& allocator) noexcept {
 
 TerrainPanelLayout::ElementResult
 TerrainPanelLayout::MakeExportFileCell(Allocator& allocator) noexcept {
+    return MakePathCell(allocator, {.field = &TerrainToolSettings::heightmapExportFile,
+                                    .shown = &TerrainPanelLayout::shownExportPath_,
+                                    .browseTip = TransferBrowseTip,
+                                    .browse = &TerrainPanelLayout::PressBrowseExport,
+                                    .choose = &TerrainEditMode::ChooseExportFile});
+}
+
+TerrainPanelLayout::ElementResult TerrainPanelLayout::MakePathCell(Allocator& allocator,
+                                                                   const PathCell& cell) noexcept {
     auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator, allocator);
     auto box = SharedPtr<ui::EditableTextBox>::TryMake(allocator, allocator, rowUi_.shaper,
                                                        rowUi_.platform, false);
-    auto browse = MakeButton(allocator, Text(TransferBrowseText), Text(TransferBrowseTip), false,
-                             &TerrainPanelLayout::PressBrowseExport);
+    auto browse =
+        MakeButton(allocator, Text(TransferBrowseText), Text(cell.browseTip), false, cell.browse);
     if (!row || !box || !browse) {
         return ElementResult::Failure(!row ? row.Error() : !box ? box.Error() : browse.Error());
     }
 
-    shownExportPath_.Clear();
+    String& shown = this->*cell.shown;
+    shown.Clear();
     auto made = Result<void>::Success();
     Read([&](const TerrainToolSettings& settings) noexcept {
-        made = shownExportPath_.TryAssign(settings.heightmapExportFile.View());
+        made = shown.TryAssign((settings.*cell.field).View());
     });
     if (made) {
-        made = box.Value()->Initialize(shownExportPath_.View(), rowUi_.fontSize);
+        made = box.Value()->Initialize(shown.View(), rowUi_.fontSize);
     }
 
     if (made) {
-        made = box.Value()->Editor().SetHintText(Text(TransferExportFileHint));
+        made = box.Value()->Editor().SetHintText(Text(TransferFileHint));
     }
 
     if (made) {
-        made = SetExportToolTip(*box.Value());
+        made = SetPathToolTip(shown.View(), *box.Value());
     }
 
     if (made) {
@@ -163,44 +173,44 @@ TerrainPanelLayout::MakeExportFileCell(Allocator& allocator) noexcept {
     const WeakPtr<TerrainPanelLayout> weak = WeakFromThis();
     box.Value()->Editor().SetOnTextCommitted(
         Delegate<void(StringView, ui::TextCommitReason)>::CreateLambda(
-            [weak](StringView text, ui::TextCommitReason reason) noexcept {
+            [weak, choose = cell.choose](StringView text, ui::TextCommitReason reason) noexcept {
                 const SharedPtr<TerrainPanelLayout> self = weak.Lock();
                 if (self && self->mode_ != nullptr && reason != ui::TextCommitReason::Cleared) {
-                    self->mode_->ChooseExportFile(text);
+                    (self->mode_->*choose)(text);
                 }
             }));
-    return Keep(row.Value(), Delegate<void(const TerrainToolSettings&)>::CreateLambda(
-                                 [this, target = box.Value().Get()](
-                                     const TerrainToolSettings& settings) noexcept {
-                                     SyncExportFile(settings, *target);
-                                 }));
+    return Keep(row.Value(),
+                Delegate<void(const TerrainToolSettings&)>::CreateLambda(
+                    [this, field = cell.field, shownPath = cell.shown,
+                     target = box.Value().Get()](const TerrainToolSettings& settings) noexcept {
+                        SyncPath((settings.*field).View(), this->*shownPath, *target);
+                    }));
 }
 
-Result<void> TerrainPanelLayout::SetExportToolTip(ui::EditableTextBox& box) noexcept {
+Result<void> TerrainPanelLayout::SetPathToolTip(StringView path,
+                                                ui::EditableTextBox& box) noexcept {
     // 좁은 칸에서도 경로 전체를 볼 수 있다.
     return ui::SetTextToolTip(box, allocator_, rowUi_.shaper,
-                              shownExportPath_.IsEmpty()
-                                  ? Text(TransferExportFileHint)
-                                  : Text::FromValue(shownExportPath_.View()));
+                              path.IsEmpty() ? Text(TransferFileHint) : Text::FromValue(path));
 }
 
-void TerrainPanelLayout::SyncExportFile(const TerrainToolSettings& settings,
-                                        ui::EditableTextBox& box) noexcept {
+void TerrainPanelLayout::SyncPath(StringView path, String& shown,
+                                  ui::EditableTextBox& box) noexcept {
     // 고치는 중인 글을 덮지 않는다.
-    if (settings.heightmapExportFile.View() == shownExportPath_.View()) {
+    if (path == shown.View()) {
         return;
     }
 
-    auto shown = shownExportPath_.TryAssign(settings.heightmapExportFile.View());
-    if (shown) {
-        shown = box.Editor().SetText(shownExportPath_.View());
+    auto synced = shown.TryAssign(path);
+    if (synced) {
+        synced = box.Editor().SetText(shown.View());
     }
 
-    if (shown) {
-        shown = SetExportToolTip(box);
+    if (synced) {
+        synced = SetPathToolTip(shown.View(), box);
     }
 
-    LogSync(shown);
+    LogSync(synced);
 }
 
 void TerrainPanelLayout::PressBrowseExport() noexcept {

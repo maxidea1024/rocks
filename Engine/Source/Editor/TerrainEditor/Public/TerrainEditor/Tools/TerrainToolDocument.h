@@ -154,9 +154,15 @@ public:
     // 높이를 내보낼 파일을 바꾼다(undo 하나). 같으면 기록이 없다. 오류: 편집 명령의 거부와
     // 실패(Warning), 할당 실패 OutOfMemory.
     Result<void> SetExportFile(StringView file) noexcept;
+    // 영역 상자로 읽어들일 높이 파일을 바꾼다. 규칙과 오류는 SetExportFile과 같다.
+    Result<void> SetRegionFile(StringView file) noexcept;
 
 private:
     class SettingsDocument;
+
+    // 경로 하나를 담는 필드 field(이름은 name)를 바꾼다.
+    Result<void> SetPath(StringView file, String TerrainToolSettings::* field, StringView name,
+                         StringView title) noexcept;
 
     // apply가 바꾸는 값을 undo에 남기지 않는다. apply는 바뀌었는지를 돌려준다.
     Result<void> Place(const Delegate<bool(TerrainToolSettings&)>& apply) noexcept;

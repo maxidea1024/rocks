@@ -2,6 +2,7 @@
 #include "TerrainEditText.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Text/Path.h>
 #include <Localization/Loc.h>
 
 namespace rocks {
@@ -89,6 +90,8 @@ constexpr TextLiteral ExportNoticeFormat =
         "Heights cannot be written to a file with this extension.");
 constexpr TextLiteral ImportNoticeDone =
     Loc("TerrainEditor.Transfer.Imported", "Imported the heights from {File}.");
+constexpr TextLiteral ImportNoticeReading =
+    Loc("TerrainEditor.Transfer.Reading", "Reading the heightmap file\u2026");
 constexpr TextLiteral ImportNoticeUnchanged = Loc(
     "TerrainEditor.Transfer.ImportUnchanged", "The terrain already has the heights of the file.");
 constexpr TextLiteral ImportNoticeFailed =
@@ -262,6 +265,11 @@ Text TerrainResizeFailedText() noexcept {
     return Text(ResizeNoticeFailed);
 }
 
+StringView TerrainFileDisplayName(StringView path) noexcept {
+    const auto name = Path::FileName(path);
+    return name && !name.Value().IsEmpty() ? name.Value() : path;
+}
+
 Text TerrainExportingText(StringView file) noexcept {
     return ExportNoticeWriting.Format({{"File", Text::FromValue(file)}});
 }
@@ -284,6 +292,10 @@ Text TerrainImportedText(StringView file) noexcept {
 
 Text TerrainImportUnchangedText() noexcept {
     return Text(ImportNoticeUnchanged);
+}
+
+Text TerrainReadingText() noexcept {
+    return Text(ImportNoticeReading);
 }
 
 Text TerrainImportFailedText() noexcept {

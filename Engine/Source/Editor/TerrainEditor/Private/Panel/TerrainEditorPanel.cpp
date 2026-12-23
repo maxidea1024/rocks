@@ -42,6 +42,8 @@ namespace {
 constexpr float PanelGap = 4;
 
 constexpr StringView PanelInspectorId("TerrainEditMode");
+// 복사한 높이를 내보낼 때 저장 창에 처음 채우는 이름이다.
+constexpr StringView PanelRegionFileName("Heightmap.png");
 
 constexpr TextLiteral PanelTargetTip =
     Loc("TerrainEditor.Panel.Target.ToolTip", "The terrain that the tools edit.");
@@ -148,11 +150,13 @@ Result<void> TerrainEditorPanel::BuildParts(const Args& args) noexcept {
     auto layout = SharedPtr<TerrainPanelLayout>::TryMake(allocator_, allocator_);
     auto dialog = SharedPtr<TerrainHeightFileDialog>::TryMake(allocator_, allocator_, *this,
                                                               shaper_, *args.formats);
+    auto regionDialog = SharedPtr<TerrainHeightFileDialog>::TryMake(allocator_, allocator_, *this,
+                                                                    shaper_, *args.formats);
     auto notice = SharedPtr<ui::NoticeBox>::TryMake(allocator_, allocator_, shaper_);
     auto description = ui::MakePlainLabel(
         allocator_, shaper_, TerrainToolDescription(mode_->Tool()), ui::NormalFontSize);
     auto targets = SharedPtr<ui::TextComboBox>::TryMake(allocator_, allocator_, shaper_);
-    if (!layout || !dialog || !notice || !description || !targets) {
+    if (!layout || !dialog || !regionDialog || !notice || !description || !targets) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -166,6 +170,14 @@ Result<void> TerrainEditorPanel::BuildParts(const Args& args) noexcept {
         Delegate<void()>::CreateRaw(this, &TerrainEditorPanel::BrowseExport));
     dialog_->SetOnSaved(TerrainHeightFileDialog::PickedCallback::CreateWeak(
         layout_, &TerrainPanelLayout::ChooseExport));
+    layout_->SetOnBrowseRegion(
+        Delegate<void()>::CreateRaw(this, &TerrainEditorPanel::BrowseRegion));
+    layout_->SetOnSaveRegion(Delegate<void()>::CreateRaw(this, &TerrainEditorPanel::SaveRegion));
+    regionDialog_ = regionDialog.Value();
+    regionDialog_->SetOnPicked(TerrainHeightFileDialog::PickedCallback::CreateWeak(
+        layout_, &TerrainPanelLayout::ChooseRegionFile));
+    regionDialog_->SetOnSaved(TerrainHeightFileDialog::PickedCallback::CreateWeak(
+        layout_, &TerrainPanelLayout::ExportRegion));
     notice_ = notice.Value();
     description_ = description.Value();
     targets_ = targets.Value();
@@ -539,6 +551,20 @@ void TerrainEditorPanel::BrowseExport() noexcept {
 
     // 지금 정한 파일의 이름으로 시작한다. 실패는 창이 로그로 남긴다.
     (void)dialog_->Save(mode_->ImportFolder(), settings.Value()->heightmapExportFile.View());
+}
+
+void TerrainEditorPanel::BrowseRegion() noexcept {
+    if (mode_ != nullptr) {
+        // 실패는 창이 로그로 남긴다.
+        (void)regionDialog_->Open(mode_->ImportFolder());
+    }
+}
+
+void TerrainEditorPanel::SaveRegion() noexcept {
+    if (mode_ != nullptr) {
+        // 실패는 창이 로그로 남긴다.
+        (void)regionDialog_->Save(mode_->ImportFolder(), PanelRegionFileName);
+    }
 }
 
 // --- 배치

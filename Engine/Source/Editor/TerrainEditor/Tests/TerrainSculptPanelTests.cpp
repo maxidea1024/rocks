@@ -296,19 +296,20 @@ TEST(TerrainSculptPanel_RegionCopyRows) {
     TerrainEditMode& mode = *scene.Mode();
     REQUIRE(mode.SetTool(TerrainToolKind::CopyPaste) && scene.Update());
     CHECK(scene.HasCategory(0, "Terrain Editor", {{"BrushKind", "BrushShape"}}));
-    CHECK(scene.HasCategory(1, "Tool Settings",
-                            {{"strength", "pasteMode", "copiesAllLayers", "regionLocation",
-                              "regionRotation", "regionSize", "snap", "smoothsEdge", "RegionCopy",
-                              "RegionFit", "RegionFitHeights", "RegionClear"}}));
+    CHECK(scene.HasCategory(
+        1, "Tool Settings",
+        {{"RegionCopy", "RegionFit", "RegionFitHeights", "RegionClear", "RegionFiles", "strength",
+          "pasteMode", "copiesAllLayers", "regionLocation", "regionRotation", "regionSize", "snap",
+          "smoothsEdge"}}));
     CHECK(scene.HasCategory(2, "Brush Settings",
                             {{"BrushRadius", "brushFalloff", "applyWithoutMoving"}}));
 
     REQUIRE(mode.SetBrushKind(TerrainBrushKind::Region) && scene.Update());
     CHECK(scene.HasCategory(0, "Terrain Editor", {{"BrushKind"}}));
-    CHECK(scene.HasCategory(
-        1, "Tool Settings",
-        {{"pasteMode", "copiesAllLayers", "regionLocation", "regionRotation", "regionSize", "snap",
-          "smoothsEdge", "RegionCopy", "RegionFit", "RegionFitHeights", "RegionClear"}}));
+    CHECK(scene.HasCategory(1, "Tool Settings",
+                            {{"RegionCopy", "RegionFit", "RegionFitHeights", "RegionClear",
+                              "RegionFiles", "pasteMode", "copiesAllLayers", "regionLocation",
+                              "regionRotation", "regionSize", "snap", "smoothsEdge"}}));
     CHECK(scene.HasCategory(2, "Brush Settings", {{"brushFalloff"}}));
 }
 

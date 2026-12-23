@@ -742,21 +742,26 @@ TEST(TerrainToolSettings_ImportPositionAndExportFile) {
     const usize undo = document.History().UndoCount();
     REQUIRE(document.SetExportFile("Peak.png") && document.SetExportFile("Peak.png"));
     CHECK(document.History().UndoCount() == undo + 1);
+    // 상자의 파일은 따로다.
+    REQUIRE(document.SetRegionFile("Box.png") && document.SetRegionFile("Box.png"));
+    CHECK(document.History().UndoCount() == undo + 2);
     {
         auto borrow = document.Read();
         REQUIRE(borrow);
         auto settings = borrow.Value().Get();
         REQUIRE(settings);
         CHECK(settings.Value()->heightmapExportFile.View() == "Peak.png");
+        CHECK(settings.Value()->regionHeightmapFile.View() == "Box.png");
         CHECK(settings.Value()->exportEditLayer);
     }
 
-    REQUIRE(document.History().Undo());
+    REQUIRE(document.History().Undo() && document.History().Undo());
     auto borrow = document.Read();
     REQUIRE(borrow);
     auto settings = borrow.Value().Get();
     REQUIRE(settings);
     CHECK(settings.Value()->heightmapExportFile.IsEmpty());
+    CHECK(settings.Value()->regionHeightmapFile.IsEmpty());
 }
 
 // 새 크기는 undo 하나씩이고, 처음 값으로 되돌리는 것은 undo에 남지 않는다.

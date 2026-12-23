@@ -2,7 +2,7 @@
 
 [목차](README.ko.md) · [8장 편집 도구](08-EditorTools.ko.md) · [8.9 Sculpt 도구](08-SculptTools.ko.md)
 
-## 8.9.8 TN7g — Resize, 가져오기, 내보내기(2026-12-24, 개정 185)
+## 8.9.8 TN7g — Resize, 가져오기, 내보내기(2026-12-24, 개정 186)
 
 `CT`는 UE `LE/Private/LandscapeEdModeComponentTools.cpp`, `EM`은 `LE/Private/LandscapeEdMode.cpp`, `EO`는 `LE/Public/LandscapeEditorObject.h`, `IH`는 `LE/Private/LandscapeImportHelper.cpp`, `IX`는 `LE/Private/LandscapeEditorDetailCustomization_ImportExport.cpp`, `CP`는 `LE/Private/LandscapeEditorDetailCustomization_CopyPaste.cpp`, `CH`는 `L/Public/LandscapeConfigHelper.h`, `GA`는 `L/Private/LandscapeGizmoActor.cpp`다. 높이 파일을 찾고 읽는 규칙은 7.9.5절이다.
 
@@ -131,12 +131,15 @@ UE의 파일 앞 체크 상자는 칠 layer 목록과 함께 고르기 위한 �
 
 ### 상자의 파일(TN7g4)
 
-Copy/Paste 도구의 묶음 "Gizmo Import / Export"다(CP:90–330).
+Copy/Paste 도구의 "Tool Settings"에서 단추 넷 다음에 오는 묶음 "Gizmo Import / Export"다(CP:90–330). UE처럼 고급 줄이다. 줄은 파일 칸, Import, Export이고 단추 아래에 알림이 있다.
 
-- **Import**: 높이 파일을 복사본으로 읽는다. 샘플 수는 파일의 크기, 상자의 가로와 세로는 그 수 × 정점 간격이다. 상자의 가운데, 회전, 높이는 그대로다. 값 0–65535가 상자의 바닥과 천장이다(GA:977). 높이 맞춤은 0과 1로 되돌린다. 복사 명령과 같이 클립보드에도 넣는다.
-- **Export**: 복사본의 높이를 같은 규칙으로 파일에 쓴다. 복사되지 않은 샘플(비율 0)은 0이다(UE). 복사본이 없으면 단추가 꺼진다. UE는 눌러야 창으로 알린다.
+- **Import**: 파일 칸의 높이 파일을 복사본으로 읽는다. 상자는 자리, 회전, 크기가 모두 그대로고, 파일을 거기에 맞춘다(UE는 `Width`를 파일의 크기로 바꾸면서 배율을 그만큼 되돌려 크기를 지킨다). 샘플 수는 파일의 크기다. 값 0–65535가 상자의 바닥과 천장이다(GA:977). 높이 맞춤은 0과 1로 되돌린다. 복사 명령과 같이 클립보드에도 넣는다. 상자를 아직 놓지 않았으면 처음 자리에 놓는다.
+- 읽기는 작업 스레드에서 한다. 읽는 동안 새로 복사하거나, 복사본을 비우거나, 도구나 대상 지형을 바꾸면 그 읽기를 버린다. 도구 설정을 끄는 중이거나 붓을 누르고 있으면 끝날 때까지 미룬다. 다 읽었는데 편집할 수 없으면(Tryout) 넣지 않고 까닭을 알린다. 복사와 같이 undo에 남지 않는다.
+- **Export**: 저장 창을 열고(처음 이름 `Heightmap.png`, 쓸 수 있는 형식만), 고르면 복사본의 높이를 같은 규칙으로 바로 쓴다. 쓰기도 작업 스레드에서 한다. 확장자를 적지 않으면 `.png`다. 복사되지 않은 샘플(비율 0)은 0이다(UE). 복사본이 없으면 단추가 꺼진다. UE는 눌러야 창으로 알린다.
+- 알림은 읽는 중, 쓰는 중, 마지막 결과다. 읽지 못한 까닭도 여기에 보인다. 새로 복사하거나 비우면 앞의 결과를 지운다. 도구를 바꾼 뒤에 끝난 쓰기는 알리지 않고, 실패만 로그에 남는다. 두 단추는 읽거나 쓰는 동안 꺼진다. 모드를 끝내면 쓰던 파일은 다 쓰고, 읽던 것은 버린다.
 - 형식은 등록된 것 모두다. UE는 크기를 손으로 넣은 RAW만 받고, 파일의 byte 수를 나눈 크기 후보를 보인다. Rocks의 RAW는 `.json`이나 정사각형으로 크기를 알므로 그 두 줄이 없다. 크기를 알 수 없으면 읽기가 까닭을 알린다.
-- 파일 칸은 Import/Export 도구의 것과 따로다(UE `GizmoHeightmapFilenameString`). 저장하지 않는다.
+- 파일 칸은 Import/Export 도구의 것과 따로다(UE `GizmoHeightmapFilenameString`). 저장하지 않는다. 여는 창은 New와 같고(타일 물음 포함) 마지막 폴더를 함께 쓴다. 필드는 `TerrainToolSettings::regionHeightmapFile`이고 바꾸면 도구 설정의 undo 하나다.
+- 복사본의 상한은 한 변 16384, 모두 2^26 샘플이다. 넘는 파일은 까닭을 로그에 남기고 넣지 않는다. weight는 TN8에서 함께 온다(UE `GizmoImportLayers`).
 - UE는 Export에서 읽을 때 `Y`의 시작을 빼지 않아 회전한 복사본의 첫 줄이 어긋난다(GA:1080). Rocks의 복사본은 늘 0부터라 해당하지 않는다.
 
 ### 명령줄(TN7g5)
@@ -167,6 +170,6 @@ RocksStrata <프로젝트> --run=terrain-export --level=/Game/Maps/Alps --file=A
 | 가져오기 | 네 방식의 참조 계산, 지형 밖으로 걸친 자리, 닿지 않는 자리, 잠긴 layer, 다른 layer와 weight는 그대로, undo |
 | 내보내기 | edit layer와 병합의 값, 빈 칸, 내보낸 파일을 (0, 0)에 다시 넣으면 바뀌는 정점이 없음 |
 | 도구 | gizmo의 축과 정점 맞춤, 자리의 undo와 초기화, 묻는 창의 두 답, 묻지 않는 두 방식, 바뀐 파일, 쓰는 중에 모드 끝내기 |
-| 상자의 파일 | 왕복, 상자의 크기, 복사본이 없을 때 |
+| 상자의 파일 | 왕복, 비율이 0인 샘플, 상한, 상자의 자리와 크기가 그대로, 높이 맞춤, 클립보드, 읽는 동안의 새 복사와 도구 바꾸기, 읽지 못한 파일, 복사본이 없을 때 |
 | 패널 | 도구와 방식마다의 줄, 단추가 꺼지는 때, 알림 |
 | 명령줄 | 종료 코드 0, 1, 2, 저장한 레벨을 다시 열어 읽은 값 |

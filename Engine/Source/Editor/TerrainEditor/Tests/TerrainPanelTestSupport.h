@@ -216,14 +216,29 @@ struct PanelScene : ModeScene {
         return before > 0 && item.persistId.Data()[before - 1] == '/';
     }
 
-    // tag 줄의 key다(없으면 0).
+    // tag 줄의 key다(없으면 0). 범주의 줄을 먼저 보고, 없으면 묶음의 줄을 본다.
     uint64 RowKey(StringView tag) noexcept {
-        for (uint32 root = 0; root < Rows().RootCount(); ++root) {
-            const uint64 category = Rows().RootKey(root);
-            for (uint32 index = 0; index < Rows().ChildCount(category); ++index) {
-                if (const uint64 key = Rows().ChildKey(category, index); IsRow(key, tag)) {
-                    return key;
+        for (const bool looksInside : {false, true}) {
+            for (uint32 root = 0; root < Rows().RootCount(); ++root) {
+                const uint64 category = Rows().RootKey(root);
+                for (uint32 index = 0; index < Rows().ChildCount(category); ++index) {
+                    const uint64 row = Rows().ChildKey(category, index);
+                    const uint64 key = looksInside ? ChildRowKey(row, tag) : row;
+                    if (key != 0 && IsRow(key, tag)) {
+                        return key;
+                    }
                 }
+            }
+        }
+
+        return 0;
+    }
+
+    // parent의 자식 가운데 tag 줄의 key다(없으면 0).
+    uint64 ChildRowKey(uint64 parent, StringView tag) noexcept {
+        for (uint32 index = 0; index < Rows().ChildCount(parent); ++index) {
+            if (const uint64 key = Rows().ChildKey(parent, index); IsRow(key, tag)) {
+                return key;
             }
         }
 
