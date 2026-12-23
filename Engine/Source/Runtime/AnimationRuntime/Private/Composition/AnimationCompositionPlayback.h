@@ -1,0 +1,299 @@
+#pragma once
+
+#include <AnimationRuntime/ClipEventDispatch.h>
+#include <AnimationRuntime/ClipEventFilterContext.h>
+#include <AnimationRuntime/ClipEventHit.h>
+#include <AnimationRuntime/ClipEventStateTracker.h>
+#include <AnimationRuntime/Composition/AnimationCompositionEvent.h>
+#include <AnimationRuntime/Composition/AnimationCompositionEventHit.h>
+#include <AnimationRuntime/Composition/AnimationCompositionNoticeQueue.h>
+#include <AnimationRuntime/Composition/AnimationCompositionPlaybackSettings.h>
+#include <AnimationRuntime/Composition/AnimationCompositionPlaybackSource.h>
+#include <AnimationRuntime/Composition/AnimationCompositionPlaybackStatus.h>
+#include <AnimationRuntime/Composition/AnimationCompositionPosition.h>
+#include <AnimationRuntime/Composition/AnimationCompositionRange.h>
+#include <AnimationRuntime/Composition/AnimationCompositionRootMotionScope.h>
+#include <AnimationRuntime/Composition/AnimationCompositionStart.h>
+#include <AnimationRuntime/Composition/AnimationCompositionTimeline.h>
+#include <AnimationRuntime/Composition/AnimationCompositionWeightSpan.h>
+#include <AnimationRuntime/QueuedClipEvent.h>
+#include <AnimationRuntime/RootMotionAccumulator.h>
+#include <Base/NumericLimits.h>
+#include <Core/Containers/Array.h>
+#include <Core/Optional.h>
+
+namespace rocks {
+
+class RandomStream;
+
+namespace animation_composition_detail {
+
+// "오지 않는 시각"이다.
+inline constexpr double AnimationCompositionNever = NumericLimits<double>::Max();
+// 들어온 시간이 없는 범위다. 경과 시간은 0 이상이라 어떤 범위와도 겹치지 않는다.
+inline constexpr double AnimationCompositionNoRange = -1.0;
+
+// 재생 하나가 한 프레임에 지나는 시간 범위의 한도다(6.6절).
+inline constexpr uint32 MaxAnimationCompositionRanges = 1024;
+// 즉시 이벤트의 처리기가 한 프레임에 위치를 옮길 수 있는 횟수다(6.6절).
+inline constexpr uint32 MaxAnimationCompositionMoves = 8;
+
+// 블렌드의 시간과 커브가 쓸 수 있는 값인지다.
+bool IsValidAnimationCompositionBlend(const AnimationCompositionBlend& blend) noexcept;
+
+// 재생 중인 컴포지션 하나다(Docs/Design/AnimationComposition 6.8절). 시각은 재생기의 시각(초)이고,
+// 경과 시간은 시작점(start_)에 있던 시각(baseTime_)부터 잰다. 다른 재생을 모른다.
+//
+// 진행: FindMoment로 다음 즉시 이벤트의 시각을 찾고, 재생기가 고른 시각까지 AdvanceTo나 Arrive로
+// 간다. 그래서 처리기를 부를 때 모든 재생이 같은 시각에 있다.
+class AnimationCompositionPlayback {
+public:
+    AnimationCompositionPlayback(Allocator& allocator, AnimationCompositionHandle handle,
+                                 const AnimationCompositionPlaybackSource& source,
+                                 AnimationCompositionNoticeQueue& notices) noexcept;
+
+    // 설정을 검사하고 시각 now에서 시작한다. 통지는 내지 않는다.
+    Result<void> Start(const AnimationCompositionPlaybackSettings& settings, double now) noexcept;
+
+    AnimationCompositionHandle Handle() const noexcept {
+        return handle_;
+    }
+
+    const AnimationCompositionData& Data() const noexcept {
+        return *source_.data;
+    }
+
+    const AnimationCompositionPlaybackSource& Source() const noexcept {
+        return source_;
+    }
+
+    // 마지막으로 시작한 블렌드다. 새로 시작한 재생이면 블렌드 인이다.
+    const AnimationCompositionBlend& CurrentBlend() const noexcept {
+        return blend_;
+    }
+
+    AnimationCompositionBlend AssetBlendOut() const noexcept;
+
+    bool IsEnded() const noexcept {
+        return ended_;
+    }
+
+    bool IsInterrupted() const noexcept {
+        return phase_ == AnimationCompositionBlendPhase::Stopped;
+    }
+
+    bool IsActive() const noexcept {
+        return !ended_ && phase_ == AnimationCompositionBlendPhase::In;
+    }
+
+    float WeightAt(double time) const noexcept;
+    AnimationCompositionPosition Position() const noexcept;
+    // 위치가 지금 섹션의 끝과 같은지다(7.1절 atSectionEnd).
+    bool IsAtSectionEnd(const AnimationCompositionPosition& position) const noexcept;
+    AnimationCompositionPlaybackStatus Status(double now) const noexcept;
+    Result<void> CopyLinkOverrides(Array<AnimationCompositionLink>& out) const noexcept;
+
+    // 조작이다. now는 이 재생이 와 있는 시각이다. 부르는 쪽이 통지 두 자리를 미리 잡는다.
+    // Interrupt는 실패하지 않는다.
+    void Interrupt(const AnimationCompositionBlend& blend, double now) noexcept;
+    Result<void> JumpToSection(Name section, double now) noexcept;
+    Result<void> SetNextSection(Name section, Name next, double now) noexcept;
+    Result<void> SetPosition(float seconds, bool fireEvents, double now) noexcept;
+    Result<void> SetPlayRate(float rate) noexcept;
+    void SetPaused(bool paused) noexcept;
+
+    void BeginFrame(double now, AnimationCompositionRootMotionScope scope) noexcept;
+    // limit까지 가는 동안 처음 만나는 즉시 이벤트를 찾는다. 재생은 움직이지 않는다.
+    Result<void> FindMoment(double limit) noexcept;
+    bool HasMoment() const noexcept {
+        return hasMoment_;
+    }
+
+    double MomentTime() const noexcept {
+        return baseTime_ + moment_.elapsed;
+    }
+
+    // 즉시 이벤트의 처리기가 돌아왔다.
+    void FinishHandling() noexcept {
+        handling_ = false;
+    }
+
+    // 즉시 이벤트를 만나지 않고 time까지 간다. 블렌드가 끝나면 재생도 끝난다.
+    Result<void> AdvanceTo(double time) noexcept;
+    // 찾은 즉시 이벤트의 자리로 가서 그 자리를 새 시작점으로 삼는다. 부를 이벤트는 PopFire가 준다.
+    Result<void> Arrive() noexcept;
+    // 진행 중인 즉시 구간 이벤트마다 Ticked를 부르게 한다.
+    void QueueTicks() noexcept;
+    bool PopFire(AnimationCompositionEvent& out) noexcept;
+
+    // 이번 프레임의 일반 이벤트를 거르고 처리 목록을 만든다.
+    Result<void> EndFrame(const ClipEventFilterContext& context, double now,
+                          RandomStream& random) noexcept;
+    // 시각 now에 바로 끝낸다.
+    void EndNow(double now) noexcept;
+
+    // 처리 목록에서 이벤트 하나를 꺼낸다. 없으면 거짓이다.
+    bool PopEvent(AnimationCompositionEvent& out) noexcept;
+
+    Transform3f RootMotion() const noexcept;
+
+private:
+    // 즉시 이벤트를 만나는 자리다.
+    struct Moment {
+        uint32 section = 0;
+        float position = 0.0f;
+        double elapsed = 0.0;
+        // 만난 범위에 들어온 경과 시간이다. 같은 범위인지 가릴 때 쓴다.
+        double enteredAt = 0.0;
+        // 그 범위가 새로 들어간 섹션인지다.
+        bool fresh = false;
+        // 그 자리에 놓인 즉시 이벤트까지 부르는지다. 거짓이면 벗어난 구간 이벤트의 끝만 부른다.
+        bool reachesEvents = false;
+    };
+
+    // 즉시 이벤트 하나를 가리킨다. 구간 이벤트는 단일 클립의 이벤트처럼 클립과 번호가 같으면 같은
+    // 것이다.
+    struct ImmediateState {
+        uint32 clip = 0;
+        uint32 eventIndex = 0;
+        uint64 instanceId = 0;
+        bool present = false;
+    };
+
+    struct Fire {
+        AnimationCompositionEventPhase phase = AnimationCompositionEventPhase::Triggered;
+        uint32 clip = 0;
+        uint32 eventIndex = 0;
+        bool reachedEnd = false;
+    };
+
+    // 시작
+    Result<void> ReadBlend(const AnimationCompositionPlaybackSettings& settings,
+                           double now) noexcept;
+    Result<void> ReadStart(const AnimationCompositionPlaybackSettings& settings) noexcept;
+
+    // 위치
+    float Speed() const noexcept;
+    // 지금 자리를 새 시작점으로 삼는다.
+    void Rebase() noexcept;
+    void MoveStart(uint32 section, float position, double now) noexcept;
+    void ResetStartTime(double time) noexcept;
+    // 위치를 그대로 두고 시각만 time으로 옮긴다.
+    void ResetFrozenTime(double time) noexcept;
+    // 끝나는 시간과 자동 블렌드 아웃의 시각을 다시 구한다.
+    void UpdateBlendOutTime() noexcept;
+    // 섹션 이동이나 연결 변경이 할 수 있는 상태인지다.
+    Result<void> CheckCanMove() const noexcept;
+    // 스스로 블렌드 아웃 중이면 다시 블렌드 인한다.
+    void Reactivate(double now) noexcept;
+    bool IsFresh(const AnimationCompositionRange& range) const noexcept;
+
+    // 블렌드
+    void SetSpan(const AnimationCompositionBlend& blend, float from, float to,
+                 double startTime) noexcept;
+    double BlendEndTime() const noexcept;
+    void ReportBlendedIn(double time) noexcept;
+    void BeginAutoBlendOut() noexcept;
+    // 이 재생이 끝나는 시각이다. 끝나지 않으면 AnimationCompositionNever다.
+    double FinishTime() const noexcept;
+    void End(double time) noexcept;
+
+    // 진행
+    // elapsed까지 지나간 범위를 모은다. cut이 있으면 그 자리에서 범위를 자른다.
+    Result<void> Travel(double elapsed, const Moment* cut) noexcept;
+    Result<void> Commit(const AnimationCompositionRange& range) noexcept;
+    // found_의 일반 이벤트를 hits_에 옮긴다. includeStates가 거짓이면 구간 이벤트는 뺀다.
+    Result<void> AcceptHits(bool includeStates) noexcept;
+    // 멈춰 있는 자리의 범위다.
+    AnimationCompositionRange StillRange() const noexcept;
+
+    // 즉시 이벤트
+    // 찾았지만 아직 가지 않은 즉시 이벤트를 버린다.
+    void DropMoment() noexcept;
+    Result<bool> FindMomentIn(const AnimationCompositionRange& range) noexcept;
+    ImmediateState* FindState(uint32 clip, uint32 eventIndex) noexcept;
+    // found_에서 같은 구간 이벤트가 모두 끝에 닿았으면 가장 늦게 닿는 위치다. 두 트랙이 같은 클립을
+    // 쓰면 여럿일 수 있다.
+    Optional<float> FindStateEnd(uint32 clip, uint32 eventIndex, bool forward) const noexcept;
+    Result<void> QueueFire(AnimationCompositionEventPhase phase, uint32 clip, uint32 eventIndex,
+                           bool reachedEnd) noexcept;
+    void QueueImmediateEnds() noexcept;
+    // 진행 중인 일반 구간 이벤트를 모두 끝낸다.
+    void EndStates() noexcept;
+
+    const ClipEvent& EventAt(uint32 clip, uint32 eventIndex) const noexcept;
+    void Notify(AnimationCompositionNoticeKind kind, Name section = {}) noexcept;
+
+    AnimationCompositionHandle handle_;
+    AnimationCompositionPlaybackSource source_;
+    AnimationCompositionNoticeQueue& notices_;
+    AnimationCompositionTimeline timeline_;
+
+    AnimationCompositionStart start_;
+    double baseTime_ = 0.0;
+    // 시작점부터 이미 진행한 경과 시간이다.
+    double elapsed_ = 0.0;
+    // 마지막으로 모은 범위의 섹션을 떠나는 경과 시간이다. 모은 것이 없으면
+    // AnimationCompositionNever다.
+    double leavesAt_ = 0.0;
+    // 마지막으로 모은 범위의 섹션에 들어온 경과 시간이다. 모은 것이 없으면
+    // AnimationCompositionNoRange다.
+    double lastEnteredAt_ = 0.0;
+    float playRate_ = 1.0f;
+    bool paused_ = false;
+    // 시작점의 섹션에 들어온 것을 아직 알리지 않았다.
+    bool entryPending_ = false;
+
+    AnimationCompositionBlendPhase phase_ = AnimationCompositionBlendPhase::In;
+    // 마지막으로 시작한 블렌드와 그 가중 변화다. span_의 커브는 blend_가 쥔다.
+    AnimationCompositionBlend blend_;
+    AnimationCompositionWeightSpan span_;
+    bool blendedInReported_ = false;
+    // 자동 블렌드 아웃을 시작하는 시각과 걸리는 시간이다. 없으면 AnimationCompositionNever다.
+    double blendOutAt_ = 0.0;
+    double blendOutTime_ = 0.0;
+    bool ended_ = false;
+    // 끝난 순간의 가중이다.
+    float endWeight_ = 0.0f;
+
+    AnimationCompositionRootMotionScope scope_ = AnimationCompositionRootMotionScope::None;
+    RootMotionAccumulator rootMotion_;
+    // 이번 프레임에 지나온 가중 가운데 가장 큰 값이다. 이벤트를 거를 때 쓴다(8.1절).
+    float peakWeight_ = 0.0f;
+    uint32 frameRanges_ = 0;
+    uint32 frameMoves_ = 0;
+    // 이번 프레임의 남은 시간을 버린다(처리기가 너무 많이 옮겼다).
+    bool frozen_ = false;
+    bool rangesDropped_ = false;
+
+    bool hasImmediateEvents_ = false;
+    bool hasMoment_ = false;
+    Moment moment_;
+    // 시작점에 놓인 즉시 이벤트를 이미 불렀다.
+    bool firedAtStart_ = false;
+    // 위치를 옮긴 뒤 아직 즉시 구간 이벤트를 맞춰 보지 않았다.
+    bool positionChanged_ = true;
+    // 지금 즉시 이벤트를 처리하는 중이다.
+    bool handling_ = false;
+    Array<Fire> fires_;
+    usize nextFire_ = 0;
+    Array<ImmediateState> immediateStates_;
+    uint64 nextImmediateInstance_ = 1;
+
+    Array<AnimationCompositionRange> ranges_;
+    Array<AnimationCompositionEventHit> found_;
+    // 이번 프레임에 지나간 일반 이벤트다.
+    Array<AnimationCompositionEventHit> hits_;
+    Array<QueuedClipEvent> queue_;
+    ClipEventStateTracker tracker_;
+    ClipEventDispatch dispatch_;
+    // 재생이 끝나면서 끝난 구간 이벤트다. dispatch_ 뒤에 부른다.
+    ClipEventDispatch endDispatch_;
+    // PopEvent가 꺼내는 자리다.
+    uint32 eventList_ = 0;
+    usize eventIndex_ = 0;
+};
+
+} // namespace animation_composition_detail
+
+} // namespace rocks

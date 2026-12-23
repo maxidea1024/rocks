@@ -25,6 +25,9 @@ struct AnimationCompositionEventHit {
     bool afterPosition = false;
     // 이벤트가 일어난 타임라인 위치(초)다. 이미 진행 중이던 구간 이벤트면 범위의 시작이다.
     float position = 0.0f;
+    // reachedEnd면 이벤트의 끝(역재생이면 시작)에 닿은 타임라인 위치(초)다. 일반 이벤트는
+    // position과 같다.
+    float endPosition = 0.0f;
     // position에 있던 경과 시간(초)이다. 일반 이벤트는 시간을 어떻게 나눠 불러도 같다.
     double elapsed = 0.0;
 };

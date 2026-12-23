@@ -1,0 +1,522 @@
+#include "AnimationCompositionPlayback.h"
+
+#include <AnimationRuntime/Composition/AnimationCompositionExtraction.h>
+#include <AnimationRuntime/Composition/AnimationCompositionLocation.h>
+#include <AnimationRuntime/Composition/AnimationCompositionWeight.h>
+#include <Core/Assert.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+
+// 재생 하나의 시작, 조작, 블렌드다. 진행과 이벤트는 AnimationCompositionPlaybackAdvance.cpp에 있다.
+namespace rocks::animation_composition_detail {
+
+constexpr LogCategory LogAnimationCompositionPlayback{"AnimationRuntime.CompositionPlayback"};
+
+AnimationCompositionBlend
+AnimationCompositionAssetBlend(const SharedPtr<const AnimationCompositionData>& data,
+                               const AnimationCompositionBlendData& source) noexcept {
+    AnimationCompositionBlend blend;
+    blend.time = source.time;
+    blend.easing = source.easing;
+    blend.customCurve = SharedPtr<const TangentCurve>(data, &source.customCurve);
+    return blend;
+}
+
+bool IsValidAnimationCompositionBlend(const AnimationCompositionBlend& blend) noexcept {
+    const bool hasCurve = blend.customCurve && blend.customCurve->TryGetTimeRange().IsOk();
+    return math::IsFinite(blend.time) && blend.time >= 0.0f &&
+           (blend.easing != BlendEasing::Custom || hasCurve);
+}
+
+bool HasImmediateEvent(const Array<ClipEvent>& events) noexcept {
+    for (const ClipEvent& event : events) {
+        if (event.immediate) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+AnimationCompositionPlayback::AnimationCompositionPlayback(
+    Allocator& allocator, AnimationCompositionHandle handle,
+    const AnimationCompositionPlaybackSource& source,
+    AnimationCompositionNoticeQueue& notices) noexcept
+    : handle_(handle), source_(source), notices_(notices), timeline_(allocator), fires_(allocator),
+      immediateStates_(allocator), ranges_(allocator), found_(allocator), hits_(allocator),
+      queue_(allocator), tracker_(allocator), dispatch_(allocator), endDispatch_(allocator) {
+    hasImmediateEvents_ = HasImmediateEvent(Data().events);
+    for (const AnimationCompositionClip& clip : Data().clips) {
+        hasImmediateEvents_ = hasImmediateEvents_ || HasImmediateEvent(clip.data.events);
+    }
+}
+
+Result<void>
+AnimationCompositionPlayback::Start(const AnimationCompositionPlaybackSettings& settings,
+                                    double now) noexcept {
+    if (settings.resume && settings.blendIn) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto read = ReadStart(settings); !read) {
+        return read;
+    }
+
+    if (auto read = ReadBlend(settings, now); !read) {
+        return read;
+    }
+
+    ResetStartTime(now);
+    UpdateBlendOutTime();
+    return Result<void>::Success();
+}
+
+Result<void> AnimationCompositionPlayback::ReadStart(
+    const AnimationCompositionPlaybackSettings& settings) noexcept {
+    if (!math::IsFinite(settings.playRate) ||
+        !math::IsFinite(settings.playRate * Data().rateScale)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Span<const AnimationCompositionLink> links =
+        settings.resume ? settings.resume->linkOverrides : Span<const AnimationCompositionLink>{};
+    if (auto built = BuildAnimationCompositionTimeline(Data().sections.View(), Data().length, links,
+                                                       timeline_);
+        !built) {
+        return built;
+    }
+
+    uint32 section = 0;
+    if (!settings.startSection.IsNone()) {
+        section = timeline_.FindSection(settings.startSection);
+        if (section == AnimationCompositionNoSection) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+    } else if (settings.startPosition) {
+        section = timeline_.SectionAt(*settings.startPosition);
+        if (section == AnimationCompositionNoSection) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    const AnimationCompositionTimelineSection& target = timeline_.Section(section);
+    const float position = settings.startPosition ? *settings.startPosition : target.start;
+    // 비교 방향 덕분에 NaN도 걸린다.
+    if (!(position >= target.start && position <= target.end)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    playRate_ = settings.playRate;
+    paused_ = settings.resume && settings.resume->paused;
+    start_.section = section;
+    start_.position = position;
+    start_.rate = Speed();
+    return Result<void>::Success();
+}
+
+Result<void>
+AnimationCompositionPlayback::ReadBlend(const AnimationCompositionPlaybackSettings& settings,
+                                        double now) noexcept {
+    if (!settings.resume) {
+        const AnimationCompositionBlend blend =
+            settings.blendIn ? *settings.blendIn
+                             : AnimationCompositionAssetBlend(source_.data, Data().blendIn);
+        if (!IsValidAnimationCompositionBlend(blend)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        SetSpan(blend, 0.0f, 1.0f, now);
+        return Result<void>::Success();
+    }
+
+    const AnimationCompositionPlaybackResume& resume = *settings.resume;
+    const bool blendsIn = resume.phase == AnimationCompositionBlendPhase::In;
+    AnimationCompositionBlend blend = resume.blend;
+    if (blend.easing == BlendEasing::Custom && !blend.customCurve) {
+        const AnimationCompositionBlend asset = AnimationCompositionAssetBlend(
+            source_.data, blendsIn ? Data().blendIn : Data().blendOut);
+        if (asset.easing != BlendEasing::Custom) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        blend.customCurve = asset.customCurve;
+    }
+
+    const bool validWeight = resume.blendFrom >= 0.0f && resume.blendFrom <= 1.0f;
+    const bool validElapsed = math::IsFinite(resume.blendElapsed) && resume.blendElapsed >= 0.0;
+    if (!IsValidAnimationCompositionBlend(blend) || !validWeight || !validElapsed) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    phase_ = resume.phase;
+    SetSpan(blend, resume.blendFrom, blendsIn ? 1.0f : 0.0f, now - resume.blendElapsed);
+    // 이미 지나간 BlendedIn은 다시 알리지 않는다.
+    blendedInReported_ = now >= BlendEndTime();
+    return Result<void>::Success();
+}
+
+float AnimationCompositionPlayback::WeightAt(double time) const noexcept {
+    return EvaluateAnimationCompositionWeight(span_, time);
+}
+
+AnimationCompositionPosition AnimationCompositionPlayback::Position() const noexcept {
+    if (handling_ && elapsed_ == 0.0) {
+        // 처리기에게는 이벤트가 속한 섹션을 보인다(8.2절). 섹션이 끝나는 순간이면 Locate는 이미
+        // 다음 섹션이다.
+        AnimationCompositionPosition position;
+        position.section = start_.section;
+        position.position = start_.position;
+        return position;
+    }
+
+    return LocateAnimationComposition(timeline_, start_, elapsed_);
+}
+
+bool AnimationCompositionPlayback::IsAtSectionEnd(
+    const AnimationCompositionPosition& position) const noexcept {
+    return position.position == timeline_.Section(position.section).end;
+}
+
+AnimationCompositionPlaybackStatus AnimationCompositionPlayback::Status(double now) const noexcept {
+    const AnimationCompositionPosition position = Position();
+    AnimationCompositionPlaybackStatus status;
+    status.asset = source_.asset;
+    status.section = timeline_.Section(position.section).name;
+    status.position = position.position;
+    status.playRate = playRate_;
+    status.paused = paused_;
+    status.reachedEnd = position.reachedEnd;
+    status.weight = WeightAt(now);
+    status.phase = phase_;
+    status.blendFrom = span_.from;
+    status.blendTime = static_cast<float>(span_.blendTime);
+    status.blendElapsed = now - span_.startTime;
+    status.blendEasing = span_.easing;
+    return status;
+}
+
+Result<void> AnimationCompositionPlayback::CopyLinkOverrides(
+    Array<AnimationCompositionLink>& out) const noexcept {
+    out.Clear();
+    for (uint32 index = 0; index < timeline_.SectionCount(); ++index) {
+        const AnimationCompositionTimelineSection& section = timeline_.Section(index);
+        AnimationCompositionLink link;
+        link.section = section.name;
+        if (section.next != AnimationCompositionNoSection) {
+            link.nextSection = timeline_.Section(section.next).name;
+        }
+
+        if (link.nextSection == Data().sections[index].nextSection) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(link); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void AnimationCompositionPlayback::Interrupt(const AnimationCompositionBlend& blend,
+                                             double now) noexcept {
+    const bool wasActive = phase_ == AnimationCompositionBlendPhase::In;
+    const bool wasInterrupted = phase_ == AnimationCompositionBlendPhase::Stopped;
+    if (wasActive) {
+        ReportBlendedIn(now);
+    }
+
+    // 이미 내려가는 중이면 더 빨리 끝날 때만 새 블렌드로 바꾼다(6.4절).
+    const bool endsSooner = now + static_cast<double>(blend.time) < BlendEndTime();
+    phase_ = AnimationCompositionBlendPhase::Stopped;
+    if (wasActive || endsSooner) {
+        SetSpan(blend, WeightAt(now), 0.0f, now);
+    }
+
+    UpdateBlendOutTime();
+    if (wasActive) {
+        Notify(AnimationCompositionNoticeKind::BlendingOut);
+    }
+
+    if (!wasInterrupted) {
+        DropMoment();
+        QueueImmediateEnds();
+    }
+}
+
+AnimationCompositionBlend AnimationCompositionPlayback::AssetBlendOut() const noexcept {
+    return AnimationCompositionAssetBlend(source_.data, Data().blendOut);
+}
+
+Result<void> AnimationCompositionPlayback::CheckCanMove() const noexcept {
+    return IsInterrupted() ? Result<void>::Failure(ErrorCode::Unsupported)
+                           : Result<void>::Success();
+}
+
+Result<void> AnimationCompositionPlayback::JumpToSection(Name section, double now) noexcept {
+    if (auto allowed = CheckCanMove(); !allowed) {
+        return allowed;
+    }
+
+    const uint32 found = timeline_.FindSection(section);
+    if (found == AnimationCompositionNoSection) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 일시정지 중에도 재생하던 방향을 따른다.
+    const bool forward = playRate_ * Data().rateScale >= 0.0f;
+    const AnimationCompositionTimelineSection& target = timeline_.Section(found);
+    MoveStart(found, forward ? target.start : target.end, now);
+    Reactivate(now);
+    Notify(AnimationCompositionNoticeKind::SectionChanged, section);
+    return Result<void>::Success();
+}
+
+Result<void> AnimationCompositionPlayback::SetNextSection(Name section, Name next,
+                                                          double now) noexcept {
+    if (auto allowed = CheckCanMove(); !allowed) {
+        return allowed;
+    }
+
+    const bool found =
+        timeline_.FindSection(section) != AnimationCompositionNoSection &&
+        (next.IsNone() || timeline_.FindSection(next) != AnimationCompositionNoSection);
+    if (!found) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 지나온 길은 옛 연결로 계산해야 하므로 먼저 시작점을 옮긴다.
+    Rebase();
+    AnimationCompositionLink link;
+    link.section = section;
+    link.nextSection = next;
+    if (auto linked = timeline_.SetLink(link); !linked) {
+        return linked;
+    }
+
+    DropMoment();
+    UpdateBlendOutTime();
+    Reactivate(now);
+    return Result<void>::Success();
+}
+
+Result<void> AnimationCompositionPlayback::SetPosition(float seconds, bool fireEvents,
+                                                       double now) noexcept {
+    if (auto allowed = CheckCanMove(); !allowed) {
+        return allowed;
+    }
+
+    const uint32 section = timeline_.SectionAt(seconds);
+    if (section == AnimationCompositionNoSection) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const float from = Position().position;
+    if (fireEvents && from != seconds) {
+        // 섹션 연결을 따라가지 않고 두 위치를 바로 잇는 범위다. 시간은 쓰지 않으므로 배율은 아무
+        // 값이나 된다.
+        AnimationCompositionRange range;
+        range.section = section;
+        range.begin = from;
+        range.end = seconds;
+        range.enteredPosition = from;
+        range.leavesAt = AnimationCompositionNever;
+        found_.Clear();
+        if (auto extracted = ExtractAnimationCompositionEvents(
+                Data(), AnimationCompositionStart{},
+                Span<const AnimationCompositionRange>(&range, 1), found_);
+            !extracted) {
+            return extracted;
+        }
+
+        const usize previous = hits_.Size();
+        if (auto accepted = AcceptHits(false); !accepted) {
+            // 축소는 실패하지 않는다.
+            (void)hits_.TryResize(previous);
+            return accepted;
+        }
+    }
+
+    MoveStart(section, seconds, now);
+    return Result<void>::Success();
+}
+
+Result<void> AnimationCompositionPlayback::SetPlayRate(float rate) noexcept {
+    if (!math::IsFinite(rate) || !math::IsFinite(rate * Data().rateScale)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Rebase();
+    playRate_ = rate;
+    start_.rate = Speed();
+    DropMoment();
+    UpdateBlendOutTime();
+    return Result<void>::Success();
+}
+
+void AnimationCompositionPlayback::SetPaused(bool paused) noexcept {
+    Rebase();
+    paused_ = paused;
+    start_.rate = Speed();
+    DropMoment();
+    UpdateBlendOutTime();
+}
+
+float AnimationCompositionPlayback::Speed() const noexcept {
+    return paused_ ? 0.0f : playRate_ * Data().rateScale;
+}
+
+void AnimationCompositionPlayback::DropMoment() noexcept {
+    if (hasMoment_) {
+        hasMoment_ = false;
+        fires_.Clear();
+        nextFire_ = 0;
+    }
+}
+
+void AnimationCompositionPlayback::ResetStartTime(double time) noexcept {
+    baseTime_ = time;
+    elapsed_ = 0.0;
+    leavesAt_ = AnimationCompositionNever;
+    lastEnteredAt_ = AnimationCompositionNoRange;
+}
+
+void AnimationCompositionPlayback::Rebase() noexcept {
+    if (elapsed_ == 0.0) {
+        return;
+    }
+
+    const AnimationCompositionPosition position =
+        LocateAnimationComposition(timeline_, start_, elapsed_);
+    // 섹션이 끝나는 순간이면 이미 다음 섹션이지만 그 범위는 아직 모으지 않았다.
+    if (elapsed_ >= leavesAt_ && !position.reachedEnd) {
+        entryPending_ = true;
+    }
+
+    firedAtStart_ =
+        firedAtStart_ && position.section == start_.section && position.position == start_.position;
+    start_.section = position.section;
+    start_.position = position.position;
+    ResetStartTime(baseTime_ + elapsed_);
+}
+
+void AnimationCompositionPlayback::MoveStart(uint32 section, float position, double now) noexcept {
+    start_.section = section;
+    start_.position = position;
+    ResetStartTime(now);
+    entryPending_ = false;
+    firedAtStart_ = false;
+    positionChanged_ = true;
+    DropMoment();
+    // 같은 자리에 남은 즉시 이벤트는 부르지 않는다(8.2절).
+    fires_.Clear();
+    nextFire_ = 0;
+    ++frameMoves_;
+    UpdateBlendOutTime();
+}
+
+void AnimationCompositionPlayback::UpdateBlendOutTime() noexcept {
+    blendOutAt_ = AnimationCompositionNever;
+    blendOutTime_ = 0.0;
+    if (ended_ || phase_ != AnimationCompositionBlendPhase::In || !Data().autoBlendOut) {
+        return;
+    }
+
+    if (const auto end = FindAnimationCompositionEnd(timeline_, start_)) {
+        const AnimationCompositionBlendOutTime out = FindAnimationCompositionBlendOut(
+            *end, Data().blendOut.time, Data().blendOutTriggerTime);
+        blendOutAt_ = baseTime_ + out.startTime;
+        blendOutTime_ = out.duration;
+    }
+}
+
+void AnimationCompositionPlayback::Reactivate(double now) noexcept {
+    if (phase_ != AnimationCompositionBlendPhase::AutoOut) {
+        return;
+    }
+
+    Log::Warning(LogAnimationCompositionPlayback,
+                 "Animation composition {Asset} changed its section while blending out; it blends "
+                 "in again and the motion may look wrong",
+                 source_.asset);
+    phase_ = AnimationCompositionBlendPhase::In;
+    blendedInReported_ = false;
+    SetSpan(AnimationCompositionAssetBlend(source_.data, Data().blendIn), WeightAt(now), 1.0f, now);
+    UpdateBlendOutTime();
+}
+
+void AnimationCompositionPlayback::SetSpan(const AnimationCompositionBlend& blend, float from,
+                                           float to, double startTime) noexcept {
+    // 블렌드가 바뀌는 순간과 프레임의 앞뒤만 본다. Custom 곡선이 중간에 더 올라가는 것은 세지
+    // 않는다.
+    peakWeight_ = math::Max(peakWeight_, from);
+    blend_ = blend;
+    span_.startTime = startTime;
+    span_.from = from;
+    span_.to = to;
+    span_.blendTime = static_cast<double>(blend.time);
+    span_.easing = blend.easing;
+    span_.customCurve = blend.easing == BlendEasing::Custom ? blend_.customCurve.Get() : nullptr;
+}
+
+double AnimationCompositionPlayback::BlendEndTime() const noexcept {
+    return span_.startTime + span_.blendTime;
+}
+
+double AnimationCompositionPlayback::FinishTime() const noexcept {
+    return phase_ == AnimationCompositionBlendPhase::In ? AnimationCompositionNever
+                                                        : BlendEndTime();
+}
+
+void AnimationCompositionPlayback::ReportBlendedIn(double time) noexcept {
+    if (blendedInReported_ || phase_ != AnimationCompositionBlendPhase::In ||
+        time < BlendEndTime()) {
+        return;
+    }
+
+    blendedInReported_ = true;
+    Notify(AnimationCompositionNoticeKind::BlendedIn);
+}
+
+void AnimationCompositionPlayback::BeginAutoBlendOut() noexcept {
+    const double startTime = blendOutAt_;
+    const double duration = blendOutTime_;
+    ReportBlendedIn(startTime);
+    phase_ = AnimationCompositionBlendPhase::AutoOut;
+    SetSpan(AssetBlendOut(), WeightAt(startTime), 0.0f, startTime);
+    // 끝까지 남은 시간은 에셋의 블렌드 시간보다 짧을 수 있다(5.3절).
+    span_.blendTime = duration;
+    UpdateBlendOutTime();
+    Notify(AnimationCompositionNoticeKind::BlendingOut);
+}
+
+void AnimationCompositionPlayback::End(double time) noexcept {
+    ROCKS_ASSERT(!ended_);
+    ended_ = true;
+    DropMoment();
+    endWeight_ = WeightAt(time);
+    QueueImmediateEnds();
+    AnimationCompositionNotice notice;
+    notice.kind = AnimationCompositionNoticeKind::Ended;
+    notice.handle = handle_;
+    notice.asset = source_.asset;
+    notice.interrupted = IsInterrupted();
+    notices_.PushEnded(notice);
+}
+
+void AnimationCompositionPlayback::Notify(AnimationCompositionNoticeKind kind,
+                                          Name section) noexcept {
+    AnimationCompositionNotice notice;
+    notice.kind = kind;
+    notice.handle = handle_;
+    notice.asset = source_.asset;
+    notice.section = section;
+    notice.interrupted = IsInterrupted();
+    if (auto pushed = notices_.Push(notice); !pushed) {
+        Log::Error(LogAnimationCompositionPlayback,
+                   "Animation composition {Asset} lost a state notice: {Error}", source_.asset,
+                   ErrorCodeName(pushed.Error()));
+    }
+}
+
+} // namespace rocks::animation_composition_detail

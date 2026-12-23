@@ -1,0 +1,18 @@
+#pragma once
+
+#include <Animation/Composition/BlendEasing.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Curves/TangentCurve.h>
+
+namespace rocks {
+
+// 재생기에 넘기는 블렌드 하나다(Docs/Design/AnimationComposition 6.1절).
+struct AnimationCompositionBlend {
+    // 걸리는 시간(초)이다. 0 이상이고 유한하다.
+    float time = 0.0f;
+    BlendEasing easing = BlendEasing::Hermite;
+    // easing이 Custom일 때 쓰는 커브다(키가 하나 이상). 재생이 끝날 때까지 함께 쥔다.
+    SharedPtr<const TangentCurve> customCurve;
+};
+
+} // namespace rocks
