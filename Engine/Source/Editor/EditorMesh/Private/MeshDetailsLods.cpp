@@ -357,13 +357,15 @@ MeshDetailsLayout::MakeLodCheck(Allocator& allocator, bool checked, const Text& 
 
 usize MeshDetailsLayout::LodSettingRows(uint32 lod) const noexcept {
     const LodState& state = shape_.lods[lod];
-    // 정적 메시는 Screen Size와, 원본이 있으면 빌드 묶음의 설정 행·Apply Changes, LOD 1부터 Remove
-    // LOD다.
+    // 정적 메시는 Screen Size와, 원본이 있으면 빌드 묶음의 설정 행·Apply Changes(LOD 1부터는 Source
+    // Import Filename도), LOD 1부터 Remove LOD다.
     if (kind_ == MeshEditorKind::Static) {
-        return 1 + (state.showsBuild ? BuildRowCount + 1 : 0) + (lod > 0 ? 1 : 0);
+        return 1 + (state.showsBuild ? BuildRowCount + 1 : 0) +
+               (lod > 0 ? 1 + (state.hasSource ? 1 : 0) : 0);
     }
 
-    return LodInfoRowCount + (state.showsReduction ? 1 : 0) + (state.showsBuild ? 1 : 0);
+    return (lod > 0 ? 1 : 0) + LodInfoRowCount + (state.showsReduction ? 1 : 0) +
+           (state.showsBuild ? 1 : 0);
 }
 
 Result<void> MeshDetailsLayout::AddLodSettings(InspectorLayoutBuilder& layout, StringView category,
@@ -409,6 +411,10 @@ Result<void> MeshDetailsLayout::AddLodSettings(InspectorLayoutBuilder& layout, S
 
                 return manual.Value();
             }));
+        if (added && lod > 0 && shape_.lods[lod].hasSource) {
+            added = layout.AddCustomRow(category, MakeSourceFileRow(lod));
+        }
+
         if (added && shape_.lods[lod].showsBuild) {
             added = AddBuildGroup(layout, category, lod);
         }
@@ -419,6 +425,13 @@ Result<void> MeshDetailsLayout::AddLodSettings(InspectorLayoutBuilder& layout, S
         }
 
         return layout.AddCustomRow(category, MakeRemoveLodRow(lod));
+    }
+
+    // 기본 메시는 툴바의 재임포트가 맡는다(10.14절 6).
+    if (lod > 0) {
+        if (auto added = layout.AddCustomRow(category, MakeLodButtonsRow(lod)); !added) {
+            return added;
+        }
     }
 
     // 행이 경로 글을 빌리므로 자리를 미리 잡아 옮겨지지 않게 한다.

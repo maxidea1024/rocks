@@ -11,11 +11,14 @@
 
 #include "EditorMeshLog.h"
 #include "MeshDetailsLayout.h"
+#include "MeshLodImport.h"
 
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <Localization/Loc.h>
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
@@ -24,6 +27,7 @@
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <MeshTools/MeshLodEditing.h>
 #include <Object/NativeClass.h>
+#include <Platform/File.h>
 #include <TextLayout/TextLayoutModel.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
@@ -32,6 +36,7 @@
 #include <UiCore/Styles/FontStyle.h>
 #include <UiCore/Styles/StyleMetrics.h>
 #include <UiCore/ThemeColors.h>
+#include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -48,6 +53,18 @@ constexpr float SkeletalMeshEditorDetailsShare = 0.2f;
 constexpr float MeshEditorHintWrapWidth = 0.0f;
 // 펼친 빌드 묶음의 self-test 캡처다.
 constexpr StringView BuildSettingsCaptureName = "StaticMeshBuildSettings.ppm";
+// 펼친 LOD Import 콤보와 LOD를 임포트한 뒤의 self-test 캡처다.
+constexpr StringView LodImportMenuCaptureName = "StaticMeshLodImportMenu.ppm";
+constexpr StringView LodImportedCaptureName = "StaticMeshLodImported.ppm";
+// self-test가 프로젝트 폴더에 만들어 임포트하는 삼각형 하나다(버퍼는 파일 안에 있다).
+constexpr StringView LodImportSourceName = "/SelfTestLod.gltf";
+constexpr StringView LodImportSource =
+    R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)"
+    R"("meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],)"
+    R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",)"
+    R"("min":[0,0,0],"max":[1,1,0]}],"bufferViews":[{"buffer":0,"byteLength":36}],)"
+    R"("buffers":[{"byteLength":36,"uri":"data:application/octet-stream;base64,)"
+    R"(AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA"}]})";
 
 constexpr TextLiteral StaticMeshEditorViewportText =
     Loc("StaticMeshEditor.Tab.Viewport", "Viewport");
@@ -121,6 +138,37 @@ bool MeshEditorSelfExpect(bool condition, StringView what, bool& passed) noexcep
     return condition;
 }
 
+// root 아래에서 처음 만나는 콤보다(없으면 null).
+ui::ComboButton* FindSelfCheckCombo(ui::Element* root) noexcept {
+    if (root == nullptr) {
+        return nullptr;
+    }
+
+    if (auto* combo = ui::ElementCast<ui::ComboButton>(root); combo != nullptr) {
+        return combo;
+    }
+
+    for (usize index = 0; index < root->ChildCount(); ++index) {
+        if (ui::ComboButton* found = FindSelfCheckCombo(root->ChildAt(index)); found != nullptr) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+bool WriteSelfCheckFile(StringView path, StringView text) noexcept {
+    platform::File file;
+    if (!file.Open(platform::PhysicalFileSystem(), path.Data(), path.ByteCount(),
+                   platform::FileOpenMode::CreateAlways)) {
+        return false;
+    }
+
+    const bool written = static_cast<bool>(
+        file.WriteAll(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()).status);
+    return static_cast<bool>(file.Close()) && written;
+}
+
 } // namespace
 
 MeshEditorWindow::MeshEditorWindow(Allocator& allocator) noexcept : allocator_(allocator) {
@@ -141,6 +189,23 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    auto lodImport = SharedPtr<MeshLodImport>::TryMake(allocator_, allocator_);
+    if (!lodImport) {
+        return Result<void>::Failure(lodImport.Error());
+    }
+
+    assets_ = editor.details.assets;
+    if (auto started = lodImport.Value()->Start({.kind = args.kind,
+                                                 .document = editor.details.document,
+                                                 .commands = editor.details.commands,
+                                                 .mesh = editor.details.object,
+                                                 .assets = editor.details.assets,
+                                                 .readers = args.readers,
+                                                 .window = editor.window});
+        !started) {
+        return started;
+    }
+
     // Details 상태를 먼저 짓고 세부 공장에 인스턴스 배치로 건다(8.2절 2 — 메시 타입).
     auto layout = SharedPtr<MeshDetailsLayout>::TryMake(allocator_, allocator_);
     if (!layout) {
@@ -151,12 +216,15 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
                                               .document = editor.details.document,
                                               .commands = editor.details.commands,
                                               .mesh = editor.details.object,
-                                              .reductionAvailable = IsMeshReductionAvailable()});
+                                              .reductionAvailable = IsMeshReductionAvailable(),
+                                              .lodImport = lodImport.Value().Get()});
         !started) {
         return started;
     }
 
     released_ = false;
+    reimport_ = editor.reimport;
+    lodImport_ = Move(lodImport.Value());
     layout_ = Move(layout.Value());
     instanceLayouts_[0] = {.type = args.kind == MeshEditorKind::Skeletal
                                        ? ObjectTypeIdOf<SkeletalMesh>()
@@ -180,6 +248,8 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
         return built;
     }
 
+    // 파일 물음은 창 안의 요소에서 연다.
+    lodImport_->SetElement(SharedPtr<ui::Element>(docks_));
     return Result<void>::Success();
 }
 
@@ -291,6 +361,64 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     return passed;
 }
 
+bool MeshEditorWindow::SelfCheckLodImport(const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    auto* view = ui::ElementCast<InspectorView>(details_.element.Get());
+    const uint64 row = view->FindField("StaticMesh/LOD Settings/LODImport").Key();
+    if (!MeshEditorSelfExpect(row != 0 && view->Grid() != nullptr && assets_ != nullptr &&
+                                  lodImport_ && lodImport_->CanImport(),
+                              "the mesh can import LODs", passed)) {
+        return false;
+    }
+
+    ui::PropertyGrid& grid = *view->Grid();
+    // 화면 밖의 행은 요소가 없다. 그 행으로 스크롤한 뒤 강조를 지운다.
+    const auto scrollTo = [&grid, &context](uint64 key) noexcept {
+        return grid.HighlightItem(key).IsOk() && context.drawFrames.Execute() &&
+               grid.HighlightItem(0).IsOk() && context.drawFrames.Execute();
+    };
+    MeshEditorSelfExpect(scrollTo(row), "the LOD Import row is scrolled into view", passed);
+    ui::ComboButton* combo = FindSelfCheckCombo(grid.RowElement(row));
+    MeshEditorSelfExpect(combo != nullptr && combo->Open().IsOk() && context.drawFrames.Execute() &&
+                             combo->IsOpen(),
+                         "the LOD Import menu opens", passed);
+    if (context.capture.IsBound()) {
+        MeshEditorSelfExpect(context.capture.Execute(LodImportMenuCaptureName),
+                             "the LOD Import menu capture is written", passed);
+    }
+
+    // 그리는 동안 행이 다시 지어질 수 있어 콤보를 다시 찾는다.
+    combo = FindSelfCheckCombo(grid.RowElement(row));
+    if (combo != nullptr) {
+        combo->Close();
+    }
+
+    String path(allocator_);
+    if (!MeshEditorSelfExpect(path.TryAssign(assets_->Layout().Root()).IsOk() &&
+                                  path.TryAppend(LodImportSourceName).IsOk() &&
+                                  WriteSelfCheckFile(path.View(), LodImportSource),
+                              "the LOD source file is written", passed)) {
+        return false;
+    }
+
+    // 창을 숨긴 실행은 OS 대화상자를 열지 않으므로(RocksStrata 33.23절) 파일을 바로 준다.
+    MeshEditorSelfExpect(lodImport_->ImportFile(1, path.View()).IsOk() &&
+                             context.drawFrames.Execute() && layout_->LodCount() == 2,
+                         "LOD 1 is imported", passed);
+    if (context.capture.IsBound()) {
+        layout_->SelectLod(1);
+        MeshEditorSelfExpect(
+            context.drawFrames.Execute() &&
+                scrollTo(view->FindField("StaticMesh/LOD1/SourceImportFilename").Key()) &&
+                context.capture.Execute(LodImportedCaptureName),
+            "the imported LOD capture is written", passed);
+        layout_->SelectLod(0);
+        MeshEditorSelfExpect(context.drawFrames.Execute(), "LOD 0 is shown again", passed);
+    }
+
+    return passed;
+}
+
 bool MeshEditorWindow::SelfCheckBuildSettings(const PanelSelfCheckContext& context) noexcept {
     bool passed = true;
     auto* view = ui::ElementCast<InspectorView>(details_.element.Get());
@@ -301,6 +429,7 @@ bool MeshEditorWindow::SelfCheckBuildSettings(const PanelSelfCheckContext& conte
         return false;
     }
 
+    passed = SelfCheckLodImport(context) && passed;
     const uint64 group = view->FindField("StaticMesh/LOD0/BuildSettings").Key();
     MeshEditorSelfExpect(group != 0 && view->Grid() != nullptr &&
                              view->Grid()->SetExpanded(group, true).IsOk() &&
@@ -337,6 +466,12 @@ void MeshEditorWindow::Release() noexcept {
     if (const SharedPtr<MeshDetailsLayout> layout = Move(layout_)) {
         layout->Release();
     }
+
+    if (const SharedPtr<MeshLodImport> lodImport = Move(lodImport_)) {
+        lodImport->Release();
+    }
+
+    assets_ = nullptr;
 }
 
 } // namespace rocks::editor

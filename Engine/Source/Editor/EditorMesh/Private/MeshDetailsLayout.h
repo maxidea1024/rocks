@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MeshEditTarget.h"
 #include "MeshEditorWindow.h"
 
 #include <EditorBackend/Documents/DocumentListener.h>
@@ -57,6 +58,8 @@ namespace rocks::editor {
 
 class EditCommands;
 class EditDocument;
+class MeshLodImport;
+enum class MeshLodImportMode : uint8;
 class InspectorObjectEntryBox;
 
 // 메시 편집기 창의 Details 상태다(Docs/Design/MeshEditor 8.2절 — UE FPersonaMeshDetails·
@@ -109,6 +112,8 @@ public:
         // 메시 축소기가 있는지다(MeshTools IsMeshReductionAvailable — 거짓이면 축소 묶음이
         // 없다, 9.2절 1).
         bool reductionAvailable = false;
+        // LOD를 파일에서 가져오는 길이다(창이 쥔다 — Release까지 산다). null이면 그 행들이 꺼진다.
+        MeshLodImport* lodImport = nullptr;
     };
 
     explicit MeshDetailsLayout(Allocator& allocator) noexcept;
@@ -318,7 +323,8 @@ private:
 
     // 원본 LOD 하나의 지금 값이다.
     struct LodState {
-        explicit LodState(Allocator& allocator) noexcept : sections(allocator) {
+        explicit LodState(Allocator& allocator) noexcept
+            : importRoot(allocator), importPath(allocator), sections(allocator) {
         }
 
         // 생성 LOD인지다(Mesh 모듈 IsStaticMeshLodGenerated·IsSkeletalMeshLodGenerated).
@@ -335,6 +341,9 @@ private:
         MeshBuildSettings build{};
         // 섹션이 읽는 원본의 삼각형 수다.
         uint32 triangles = 0;
+        // 기록된 원본 파일이다(MeshLodImportFile — 파일 이름 칸과 Reimport 단추가 보인다).
+        String importRoot;
+        String importPath;
         Array<SectionState> sections;
     };
 
@@ -511,8 +520,8 @@ private:
     Result<SharedPtr<ui::Element>>
     MakeLodCheck(Allocator& allocator, bool checked, const Text& toolTip,
                  Delegate<void(ui::CheckState)>&& onChanged) noexcept;
-    // 섹션 묶음 뒤의 설정 행이다: 스킨 메시는 LOD Info 묶음·축소·빌드, 정적 메시는 Screen Size와
-    // 빌드 묶음, LOD 1부터 Remove LOD다.
+    // 섹션 묶음 뒤의 설정 행이다: 스킨 메시는 LOD 1부터 Reimport 단추, LOD Info 묶음·축소·빌드,
+    // 정적 메시는 Screen Size, LOD 1부터 Source Import Filename, 빌드 묶음, LOD 1부터 Remove LOD다.
     Result<void> AddLodSettings(InspectorLayoutBuilder& layout, StringView category,
                                 uint32 lod) noexcept;
     // AddLodSettings가 쓰는 행 수다.
@@ -541,6 +550,29 @@ private:
     // 묻지 않는다.
     void PressRemoveLod(uint32 lod, const ui::Button* pressed) noexcept;
     void AnswerRemoveLod(uint32 lod, uint64 revision, bool accepted) noexcept;
+    // ---- LOD 임포트 행(MeshDetailsLodImport.cpp — 10.14절 6) ----
+
+    // 지금 LOD를 가져올 수 있는지다(행의 켜짐).
+    bool CanImportLods() const noexcept;
+    // 메뉴·단추가 부른다. generation이 지금 행 구성이 아니면 아무것도 하지 않는다.
+    void ImportLod(uint32 generation, uint32 lod, MeshLodImportMode mode) noexcept;
+    InspectorCustomRow MakeLodImportRow() noexcept;
+    // 스킨 메시 LOD Settings 범주에 LOD Import 행을 더한다(행 자리가 없으면 Warning 뒤 빠진다).
+    Result<void> AddSkeletalLodImport(InspectorLayoutBuilder& layout, usize& rowsLeft) noexcept;
+    Result<SharedPtr<ui::Element>> MakeLodImportCombo(Allocator& allocator) noexcept;
+    Result<SharedPtr<ui::Element>> MakeLodImportMenu(ui::ComboButton& combo) noexcept;
+    // 정적 메시 LOD의 Source Import Filename 행이다.
+    InspectorCustomRow MakeSourceFileRow(uint32 lod) noexcept;
+    Result<SharedPtr<ui::Element>> MakeSourceFileCell(Allocator& allocator, uint32 lod) noexcept;
+    // LOD lod에 기록된 파일이다(읽지 못하면 Warning 뒤 빈 글).
+    String ReadSourceFile(uint32 lod) const noexcept;
+    // 파일 이름 칸 box의 확정이다. 쓰지 못하면 칸을 기록된 값으로 돌린다.
+    void CommitSourceFile(uint32 generation, uint32 lod, const WeakPtr<ui::EditableTextBox>& box,
+                          StringView text) noexcept;
+    // 스킨 메시 LOD의 Reimport·Reimport (New File) 행이다.
+    InspectorCustomRow MakeLodButtonsRow(uint32 lod) noexcept;
+    Result<SharedPtr<ui::Element>> MakeLodButtonsCell(Allocator& allocator, uint32 lod) noexcept;
+
     // 메시가 Polyte로 그려지는지다(지금 메시 값 — 읽지 못하면 Warning 뒤 거짓).
     bool UsesPolyte() const noexcept;
     Result<SharedPtr<ui::Element>> MakeBuildCell(Allocator& allocator, uint32 lod,
@@ -607,12 +639,6 @@ private:
     Materials SlotMaterials(uint32 slot) const noexcept;
 
     // 메시 값을 읽는다(읽기 Borrow 동안 fn(view) — 실패는 그 오류).
-    struct MeshView {
-        StructRefArray<MeshMaterialSlot>* slots = nullptr;
-        StaticMesh* staticMesh = nullptr;
-        SkeletalMesh* skeletalMesh = nullptr;
-    };
-    using MeshVisitor = Delegate<Result<bool>(const MeshView&)>;
     Result<bool> VisitMesh(bool write, const MeshVisitor& visit) const noexcept;
     // 메시의 섹션 정보 표다.
     static Array<MeshSectionInfoEntry>& SectionTable(const MeshView& view) noexcept;
@@ -648,11 +674,14 @@ private:
     Allocator& allocator_;
     MeshEditorKind kind_ = MeshEditorKind::Static;
     EditDocument* document_ = nullptr;
-    EditCommands* commands_ = nullptr;
     ObjectHandle mesh_{};
+    MeshEditTarget target_;
     bool started_ = false;
     bool reductionAvailable_ = false;
-    uint64 requests_ = 0;
+    MeshLodImport* lodImport_ = nullptr;
+    // 행 구성의 판이다. 다시 짓거나 다시 짓기를 요청할 때 오른다 — 앞 판의 메뉴·단추·칸은 LOD
+    // 번호가 어긋날 수 있어 쓰지 않는다.
+    uint32 rowGeneration_ = 0;
     InspectorAssetContext assets_{};
     InspectorRowUi rowUi_{};
     InspectorRefreshRequest refresh_{};

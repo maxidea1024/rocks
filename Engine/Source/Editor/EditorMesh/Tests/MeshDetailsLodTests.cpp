@@ -285,11 +285,14 @@ TEST(MeshDetailsLods_LodInfo) {
     }
 
     const uint64 category = details.CategoryOf("LOD 1");
-    REQUIRE(details.Source().ChildCount(category) == 4u);
+    REQUIRE(details.Source().ChildCount(category) == 5u);
     CHECK(details.Source().ChildKey(category, 0) == details.GroupKey(1));
-    CHECK(details.Source().ChildKey(category, 1) == info);
-    CHECK(details.Source().ChildKey(category, 2) == details.KeyOf(1, "ReductionSettings"));
-    CHECK(details.Source().ChildKey(category, 3) == details.KeyOf(1, "BuildSettings"));
+    CHECK(details.Source().ChildKey(category, 1) == details.KeyOf(1, "LODButtons"));
+    CHECK(details.Source().ChildKey(category, 2) == info);
+    CHECK(details.Source().ChildKey(category, 3) == details.KeyOf(1, "ReductionSettings"));
+    CHECK(details.Source().ChildKey(category, 4) == details.KeyOf(1, "BuildSettings"));
+    // 기본 메시의 다시 가져오기는 툴바가 맡는다.
+    CHECK(details.KeyOf(0, "LODButtons") == 0u);
 
     editor::TransactionHistory& history = scene.bodyDoc->History();
     const usize before = history.UndoCount();

@@ -5,7 +5,6 @@
 #include "AssetBrowserAssetRow.h"
 #include "AssetBrowserDialogPrompter.h"
 #include "AssetBrowserDragOperation.h"
-#include "AssetBrowserImportDialog.h"
 
 #include <AssetBrowser/AssetBrowserIds.h>
 #include <Core/Diagnostics/Log.h>
@@ -13,6 +12,7 @@
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/Import/ImportFileDialog.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
@@ -74,14 +74,14 @@ Result<void> AssetBrowserView::BuildActions() noexcept {
 
     auto actions = SharedPtr<AssetBrowserActions>::TryMake(allocator_, allocator_, session_,
                                                            *prompter.Value());
-    auto dialog = SharedPtr<AssetBrowserImportDialog>::TryMake(allocator_, allocator_,
-                                                               session_.Importers(), types_, *this);
+    auto dialog =
+        SharedPtr<ImportFileDialog>::TryMake(allocator_, allocator_, session_.Importers(), types_);
     if (!actions || !dialog) {
         return Result<void>::Failure(!actions ? actions.Error() : dialog.Error());
     }
 
-    dialog.Value()->SetOnPicked(AssetBrowserImportDialog::PickedCallback::CreateRaw(
-        this, &AssetBrowserView::OnFilesPicked));
+    dialog.Value()->SetOnPicked(
+        ImportFileDialog::PickedCallback::CreateRaw(this, &AssetBrowserView::OnFilesPicked));
 
     menu.Value()->SetMenuFactory(
         ui::MenuAnchor::MenuFactory::CreateRaw(this, &AssetBrowserView::MakeContextMenu));

@@ -232,6 +232,7 @@ struct MeshWindowSelfTestRow {
     bool asksToClose;
 };
 constexpr StringView MeshCloseQuestionFileName = "MeshCloseQuestion.ppm";
+constexpr StringView MeshReimportFileName = "StaticMeshReimport.ppm";
 constexpr MeshWindowSelfTestRow MeshWindowSelfTestRows[] = {
     {"StaticMesh", "/Game/SelfTest/SM_SelfTestMesh", "StaticMeshEditor", "StaticMeshWindow.ppm",
      true},
@@ -2487,6 +2488,41 @@ void CheckMeshCloseQuestion(Allocator& allocator, ui::UiWindowSet& windows,
            "Yes applies the changes and closes the mesh window");
 }
 
+// 메시 창 툴바의 재임포트 펼침 검사다(MeshEditor 10.13절 7): 펼침을 열면 메뉴가 그려진다(캡처
+// StaticMeshReimport.ppm — 단추 아이콘과 펼침 화살표를 눈으로 본다). self-test 메시에는 임포트
+// 기록이 없어 두 명령은 꺼져 있다.
+void CheckMeshReimportMenu(Allocator& allocator, ui::UiWindowSet& windows,
+                           ShellAssetEditors& assetEditors, ui::UiWindow& window, AssetId id,
+                           const auto& expect) noexcept {
+    const ShellMenuToolBar* toolBar = assetEditors.FindToolBar(id);
+    const ui::ToolBar* row = toolBar != nullptr ? toolBar->Current() : nullptr;
+    ui::ToolBarComboButton* combo = nullptr;
+    for (usize at = 0; row != nullptr && combo == nullptr && at < row->BlockCount(); ++at) {
+        combo = ui::ElementCast<ui::ToolBarComboButton>(row->BlockElement(at));
+    }
+
+    const bool opened =
+        combo != nullptr && combo->Open().IsOk() && DrawShellFrames(windows) && combo->IsOpen();
+    ui::Element* menu = opened ? combo->MenuContent() : nullptr;
+    expect(menu != nullptr, "the mesh tool bar opens its reimport options");
+    ShellImage image(allocator);
+    if (menu != nullptr && CaptureShellWindow(windows, window, image)) {
+        auto bounds = menu->GetGeometry().WindowBounds();
+        const PixelRect rect =
+            bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+        expect(HasMarksOnOwnBackground(image.View(), rect), "the reimport options are drawn");
+        expect(WriteShellCapture(allocator, image, MeshReimportFileName),
+               "the reimport options capture is written");
+    } else {
+        expect(false, "the reimport options are captured");
+    }
+
+    if (combo != nullptr) {
+        combo->Close();
+        expect(!combo->IsOpen() && DrawShellFrames(windows), "the reimport options close");
+    }
+}
+
 // 메시 창 검사다(MeshEditor 6.9절 MX1): self-test 프로젝트 /Game에 빈 StaticMesh·SkeletalMesh를
 // 만들어(CreateAsset — 타입 기본값) 종류 등록부로 열면 EditorMesh 편집기 창(독 영역 — Viewport 자리
 // 글·세부 탭)이 열린다. 그려졌는지 보고 캡처한 뒤 편집기 모듈 검사를 돌리고, 같은 에셋을 다시 열면
@@ -2543,6 +2579,10 @@ void CheckMeshWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAsset
                    "the mesh editor window capture is written");
         } else {
             expect(false, "the mesh editor window is captured");
+        }
+
+        if (row.asksToClose) {
+            CheckMeshReimportMenu(allocator, windows, *assetEditors, *window, id, expect);
         }
 
         const auto captureWindow = [&allocator, &windows, window](StringView fileName) noexcept {

@@ -80,8 +80,8 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Physics") bool enablePerPolyCollision = false;
     // 천 데이터다(UE MeshClothingAssets — Docs/Design/ClothSimulation 2.2절·7.3절). 참조 struct라
     // StructRefArray다(천마다 physicsAsset). 이름은 메시 안에서 유일하고 공유 설정은 모두 같다
-    // (ValidateSkeletalMeshClothing).
-    ROCKS_PROPERTY() StructRefArray<ClothingData> clothing;
+    // (ValidateSkeletalMeshClothing). 편집 명령이 쓰므로 노출한다(LOD를 바꾸면 lodMap이 바뀐다).
+    ROCKS_PROPERTY(Edit, Category = "Clothing", FixedSize) StructRefArray<ClothingData> clothing;
 
     // ---- 에디터 데이터 ----
 #if ROCKS_WITH_EDITOR_DATA

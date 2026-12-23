@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../../Developer/AssetDatabase/Tests/AssetImportTestSupport.h"
 #include "../../../Developer/MeshTools/Tests/MeshToolsTestSupport.h"
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
 #include "../Private/MeshDetailsLayout.h"
@@ -83,6 +84,7 @@ using editor::InspectorValueEditors;
 using editor::InspectorView;
 using editor::MeshDetailsLayout;
 using editor::MeshEditorKind;
+using editor::MeshLodImport;
 using editor_session_test::SessionScene;
 using editor_set_test::RepresentativeOf;
 using mesh_tools_test::BuildPolygonMesh;
@@ -188,14 +190,18 @@ inline bool EndsWith(StringView text, StringView tail) noexcept {
     return text.SliceBytes(text.ByteCount() - tail.ByteCount(), tail.ByteCount()) == tail;
 }
 
-// 시험 장면이다: 에셋 세션(Box·M_Red·M_Blue·Rig·Body — 모두 열림), 편집 기반, 시험 셰이퍼.
+// 시험 장면이다: 에셋 세션(Box·M_Red·M_Blue·Rig·Body — 모두 열림, 임포터는 확장자 trock 하나,
+// SourceArt 폴더), 편집 기반, 시험 셰이퍼.
 struct Scene {
     Scene() noexcept
-        : allocator(env.allocator), assets(env, "mesh-details", "mesh-details-engine"),
-          documents(env.allocator), commands(env.allocator, documents), bulk(env.allocator) {
+        : allocator(env.allocator), importers(env.allocator, env.types),
+          importer(import_test::TestImporterInfo()),
+          assets(env, "mesh-details", "mesh-details-engine"), documents(env.allocator),
+          commands(env.allocator, documents), bulk(env.allocator) {
         ready = env.Ready() && RegisterMaterialTypes(env.modules).IsOk() &&
                 RegisterMeshTypes(env.modules).IsOk() && assets.Prepare(env, nullptr) &&
-                WriteBox() && WriteBody() && assets.Open(env) &&
+                assets.MakeDirectory(assets.project.Root(), "/SourceArt") && WriteBox() &&
+                WriteBody() && OpenSession() &&
                 assets.session.Packages().Open(FixedId(BoxId)).IsOk() &&
                 assets.session.Packages().Open(FixedId(BodyId)).IsOk() &&
                 Create("/Game/M_Red", ObjectTypeIdOf<Material>(), RedId) &&
@@ -234,6 +240,18 @@ struct Scene {
 
     ~Scene() noexcept {
         editing.Reset();
+    }
+
+    bool OpenSession() noexcept {
+        auto registered = importers.Register(importer);
+        if (!registered) {
+            return false;
+        }
+
+        importerToken = Move(registered.Value());
+        editor::EditorAssetSessionConfig config = assets.Config(env);
+        config.importers = &importers;
+        return assets.session.Open(config).IsOk();
     }
 
     Name Intern(StringView text) noexcept {
@@ -337,7 +355,7 @@ struct Scene {
 
     // Body 스킨 메시 패키지를 같은 방법으로 쓴다: 슬롯 셋(Red·Green·Extra), 원본 LOD 셋 — LOD 0·1은
     // 같은 원본(묶음 "Red"·"Green", 삼각형 둘), LOD 1은 자기 원본을 반으로 줄이는 설정(생성 LOD),
-    // LOD 2는 원본이 없다. 섹션 정보는 비어 있다.
+    // LOD 2는 원본이 없다. 섹션 정보는 비어 있다. 본은 뿌리 "root" 하나다.
     bool WriteBody() noexcept {
         ObjectRegistry& registry = *env.source;
         const ObjectAccessContext access = registry.OwnerAccess();
@@ -373,6 +391,13 @@ struct Scene {
             }
 
             SkeletalMesh& target = *value.Value();
+            BoneInfo root(allocator);
+            root.name = Intern("root");
+            if (!root.exportName.TryAssign("root") || !target.bones.bones.TryPushBack(Move(root)) ||
+                !target.bones.referencePose.TryPushBack(Transform())) {
+                return false;
+            }
+
             const StringView slotNames[] = {"Red", "Green", "Extra"};
             for (usize index = 0; index < 3; ++index) {
                 if (!registry.AddElement(access, mesh, target.materialSlots)) {
@@ -498,6 +523,9 @@ struct Scene {
 
     AssetEnv env;
     Allocator& allocator;
+    AssetImporterTable importers;
+    import_test::TestImporter importer;
+    AssetImporterRegistration importerToken;
     SessionScene assets;
     EditDocuments documents;
     EditCommands commands;
@@ -518,9 +546,10 @@ struct Scene {
 
 // 메시 문서 하나의 Details다(창 자리 — 배치 상태·인스턴스 배치·보기). 소멸: 보기 → 배치.
 struct Details {
-    // reduction은 메시 축소기가 있는 것처럼 짓는지다(축소 묶음이 보인다).
+    // reduction은 메시 축소기가 있는 것처럼 짓는지다(축소 묶음이 보인다). lodImport는 LOD 임포트
+    // 행이 부를 곳이다(보기보다 오래 산다).
     Details(Scene& scene, MeshEditorKind kind, AssetDocument* document, ObjectHandle mesh,
-            bool reduction = true) noexcept
+            bool reduction = true, MeshLodImport* lodImport = nullptr) noexcept
         : editors(scene.allocator) {
         auto state = SharedPtr<MeshDetailsLayout>::TryMake(scene.allocator, scene.allocator);
         if (!state) {
@@ -533,7 +562,8 @@ struct Details {
                              .document = document,
                              .commands = &scene.commands,
                              .mesh = mesh,
-                             .reductionAvailable = reduction})
+                             .reductionAvailable = reduction,
+                             .lodImport = lodImport})
                     .IsOk() &&
                 editor::RegisterDefaultValueEditors(editors).IsOk();
         if (!ready) {
@@ -763,9 +793,10 @@ inline bool TypeNumber(ui::NumericEntryBox& box, StringView text) noexcept {
 // 메시 문서 하나의 LOD 범주다. allLods면 LOD Picker의 Custom을 켜 모든 LOD를 보인다(창 없는 보기는
 // 바로 다시 짓는다).
 struct Sections : Details {
-    Sections(Scene& scene, MeshEditorKind kind, bool allLods = true, bool reduction = true) noexcept
+    Sections(Scene& scene, MeshEditorKind kind, bool allLods = true, bool reduction = true,
+             MeshLodImport* lodImport = nullptr) noexcept
         : Details(scene, kind, kind == MeshEditorKind::Skeletal ? scene.bodyDoc : scene.boxDoc,
-                  kind == MeshEditorKind::Skeletal ? scene.body : scene.box, reduction),
+                  kind == MeshEditorKind::Skeletal ? scene.body : scene.box, reduction, lodImport),
           allocator(scene.allocator),
           type(kind == MeshEditorKind::Skeletal ? "SkeletalMesh" : "StaticMesh") {
         if (ready && allLods) {

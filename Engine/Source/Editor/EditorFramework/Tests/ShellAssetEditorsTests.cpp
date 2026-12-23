@@ -9,6 +9,7 @@
 #include "../Private/Shell/ShellProgress.h"
 #include "../Private/Shell/ShellReadOnlyBadge.h"
 #include "../Private/Shell/ShellSaveContent.h"
+#include "ShellNotificationTestSupport.h"
 
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
@@ -18,6 +19,7 @@
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
+#include <EditorFramework/Shell/AssetWindowReimport.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellMenuNames.h>
@@ -390,6 +392,9 @@ struct HostEditorLog {
     String mainMenu;
     String toolBar;
     AssetEditorWindow* window = nullptr;
+    editor::AssetWindowReimport* reimport = nullptr;
+    // 놓기 안에서 재임포트를 청한 답이다(그때까지 살아 있는지 — None이면 청하지 않았다).
+    ErrorCode releasingReimport = ErrorCode::None;
     bool hadGraphs = false;
     bool hadBindings = false;
     // None이 아니면 공장이 이 오류로 실패한다.
@@ -482,6 +487,7 @@ AssetEditorFactory MakeHostEditorFactory(HostEditorLog& log) noexcept {
         (void)self->mainMenu.TryAssign(args.mainMenu);
         (void)self->toolBar.TryAssign(args.toolBar);
         self->window = args.window;
+        self->reimport = args.reimport;
         self->hadGraphs = args.graphs != nullptr && args.graphCommands != nullptr;
         self->hadBindings = args.bindings != nullptr;
         if (self->fail != ErrorCode::None) {
@@ -566,7 +572,14 @@ AssetEditorFactory MakeHostEditorFactory(HostEditorLog& log) noexcept {
             .commands = commands.Value(),
             .elementCommands = Move(elementCommands),
             .docks = docks,
-            .release = Delegate<void()>::CreateLambda([self]() noexcept { ++self->releases; })};
+            .release = Delegate<void()>::CreateLambda([self]() noexcept {
+                ++self->releases;
+                if (self->reimport != nullptr) {
+                    self->releasingReimport =
+                        HostErrorOf(self->reimport->Request(editor::AssetReimportMode::Recorded));
+                    self->reimport = nullptr;
+                }
+            })};
         if (self->withCloseHooks) {
             if (!self->onlyQuestion) {
                 content.hasUnapplied =
@@ -1244,6 +1257,77 @@ TEST(AssetEditorHost_OpensInOrder) {
     CHECK(failed.Error() == ErrorCode::DependencyFailed);
     CHECK(host.Count() == 1 && bench.windowLog.made == made && bench.detailsLog.calls == 1);
     CHECK(bench.editing->Editing().FindDocument(FixedId(GraphHostId)) == nullptr);
+}
+
+// 등록 편집기는 그 창의 재임포트를 받는다(MeshEditor 10.13절 1). 임포터가 없는 세션이라 꺼져 있고,
+// 내용의 release까지 살아 있어 그 안에서 불러도 답한다(그 뒤에 host가 놓는다).
+TEST(AssetEditorHost_GivesReimport) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    REQUIRE(bench.editorLog.reimport != nullptr);
+    CHECK(!bench.editorLog.reimport->CanReimport());
+    REQUIRE(host.Close(FixedId(GraphHostId)));
+    REQUIRE(bench.windows.Step());
+    CHECK(bench.editorLog.releases == 1 && bench.editorLog.reimport == nullptr &&
+          bench.editorLog.releasingReimport == ErrorCode::InvalidArgument);
+}
+
+// 등록 편집기는 자기 창으로 오류 창과 에디터 알림을 띄운다(MeshEditor 10.14절 5). 새 오류 창은 앞의
+// 것을 닫고, 알림의 Show Log 링크는 청하고 셸이 열 수 있을 때만 있다.
+TEST(AssetEditorHost_ShowsErrorsAndNotices) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    Allocator& allocator = bench.env.allocator;
+    REQUIRE(bench.host->Open(FixedId(GraphHostId)));
+    REQUIRE(bench.windows.Step());
+    AssetEditorWindow* window = bench.editorLog.window;
+    REQUIRE(window != nullptr);
+    bench.windows.SetWindowFactory(ui::UiWindowSet::WindowFactory::CreateLambda(
+        [&allocator](
+            const platform::WindowDesc& desc) noexcept -> Result<UniquePtr<platform::Window>> {
+            auto made = UniquePtr<HostFakeWindow>::TryMake(allocator, allocator, desc.width,
+                                                           desc.height, desc.frame);
+            if (!made) {
+                return Result<UniquePtr<platform::Window>>::Failure(made.Error());
+            }
+
+            return Result<UniquePtr<platform::Window>>::Success(
+                UniquePtr<platform::Window>(Move(made.Value())));
+        }));
+    const auto shows = [&](StringView message) noexcept {
+        ui::UiWindow* modal = bench.windows.ActiveModalWindow();
+        Array<String> texts(allocator);
+        return modal != nullptr && modal->App().GetRoot() &&
+               HostLabelTexts(*modal->App().GetRoot(), allocator, texts) &&
+               HostTextsHave(texts, message);
+    };
+    window->ShowError(Invariant("Import"), Invariant("The first file is broken."));
+    CHECK(shows("The first file is broken."));
+    window->ShowError(Invariant("Import"), Invariant("The second file is broken."));
+    CHECK(shows("The second file is broken.") && !shows("The first file is broken."));
+
+    // 알림 목록이 없으면 아무 일도 없다.
+    const auto notify = [&](Text&& text) noexcept {
+        ui::NotificationInfo notice(allocator);
+        notice.text = Move(text);
+        window->Notify(Move(notice), true);
+    };
+    notify(Invariant("Nowhere"));
+    auto shaper =
+        SharedPtr<shell_notification_test::NotificationTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto list = SharedPtr<ui::NotificationList>::TryMake(
+        allocator, allocator, SharedPtr<ui::TextShaper>(shaper.Value()), ui::Platform{});
+    REQUIRE(list);
+    bench.notifications.Attach(list.Value(), {});
+    bench.editing->SetNotifications(&bench.notifications);
+    notify(Invariant("Imported"));
+    REQUIRE(list.Value()->Count() == 1);
+    CHECK(shell_notification_test::NoticeText(*list.Value(), 0) == "Imported");
+    bench.editing->SetNotifications(nullptr);
+    bench.notifications.Detach();
 }
 
 // 같은 에셋을 다시 열면 같은 창이다. 패키지가 dirty가 되면 Tick이 제목 끝에 "*"를 단다.

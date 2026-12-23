@@ -59,7 +59,7 @@ constexpr TextLiteral BuildScaleToolTipText =
         "The local scale applied when building the mesh");
 
 // LOD Settings 범주의 행 수다(9.4절 표).
-constexpr usize LodSettingsRowCount = 6;
+constexpr usize LodSettingsRowCount = 7;
 // LOD Settings 범주의 단추를 가리키는 LOD 번호다(LOD가 될 수 없는 값).
 constexpr uint32 LodSettingsApply = NumericLimits<uint32>::Max();
 // 배율 성분이 0으로 보이는 크기다(UE FMath::IsNearlyEqual 기본 오차).
@@ -558,6 +558,13 @@ Result<void> MeshDetailsLayout::AddLodSettingsCategory(InspectorLayoutBuilder& l
         row.enabled = editable(field.minLods);
         if (auto added = layout.AddCustomRow(LodSettingsCategory, Move(row)); !added) {
             return added;
+        }
+
+        // LOD Import는 LOD Group 바로 아래다(UE).
+        if (field.field == "lodGroup") {
+            if (auto added = layout.AddCustomRow(LodSettingsCategory, MakeLodImportRow()); !added) {
+                return added;
+            }
         }
     }
 

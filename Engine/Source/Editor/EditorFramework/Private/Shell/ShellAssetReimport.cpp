@@ -1,0 +1,393 @@
+#include "ShellAssetReimport.h"
+
+#include "ShellAssetEditing.h"
+
+#include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Import/ImportProgress.h>
+#include <EditorFramework/Import/ImportReport.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
+
+#include <AssetDatabase/AssetImporter.h>
+#include <AssetDatabase/AssetService.h>
+#include <AssetDatabase/EditorPackageSet.h>
+#include <AssetDatabase/ImportRecord.h>
+#include <AssetRuntime/AssetDiagnostic.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <Core/ScopeExit.h>
+#include <EditorBackend/AssetEditing/AssetDocument.h>
+#include <EditorBackend/AssetEditing/AssetEditing.h>
+#include <EditorBackend/AssetEditing/AssetOperationReport.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <Localization/Loc.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/TypeLease.h>
+#include <UiCore/Element.h>
+#include <UiFramework/Notifications/NotificationInfo.h>
+
+namespace rocks::editor {
+
+namespace {
+
+constexpr TextLiteral ReimportTitleText = Loc("AssetWindow.Reimport.Title", "Reimport ''{Name}''");
+constexpr TextLiteral ReimportMissingTitleText =
+    Loc("AssetWindow.Reimport.MissingTitle", "Reimport ''{Name}'': ''{File}'' was not found");
+constexpr TextLiteral ReimportFailedTitleText = Loc("AssetWindow.Reimport.FailedTitle", "Reimport");
+constexpr TextLiteral ReimportFailedText =
+    Loc("AssetWindow.Reimport.Failed", "''{Name}'' could not be reimported: {Reason}.");
+// 성공 알림 글이다(UE UEditorEngine::HandleImportNotification — Editor.cpp 639·648·656행).
+constexpr TextLiteral ReimportedFromText =
+    Loc("AssetWindow.Reimport.SucceededFrom",
+        "Successfully Reimported: {Name} ({Type}) from file ({File})");
+constexpr TextLiteral ReimportedMultipleText =
+    Loc("AssetWindow.Reimport.SucceededMultiple",
+        "Successfully Reimported: {Name} ({Type}) from file ({File}) and {Count} more");
+constexpr TextLiteral ReimportedText =
+    Loc("AssetWindow.Reimport.Succeeded", "Successfully Reimported: {Name} ({Type})");
+// 성공 알림이 머무는 시간이다(UE ExpireDuration 3초).
+constexpr float ReimportNoticeSeconds = 3.0f;
+
+StringView ToView(Span<const char> text) noexcept {
+    return StringView(text.Data(), text.Size());
+}
+
+// 경로에서 마지막 구분자 다음 자리다(구분자가 없으면 0).
+usize LeafOffset(StringView path) noexcept {
+    usize at = path.ByteCount();
+    while (at > 0 && path.Data()[at - 1] != '/' && path.Data()[at - 1] != '\\') {
+        --at;
+    }
+
+    return at;
+}
+
+StringView LeafOf(StringView path) noexcept {
+    const usize at = LeafOffset(path);
+    return path.SliceBytes(at, path.ByteCount() - at);
+}
+
+StringView DirectoryOf(StringView path) noexcept {
+    const usize at = LeafOffset(path);
+    return at == 0 ? StringView() : path.SliceBytes(0, at - 1);
+}
+
+} // namespace
+
+ShellAssetReimport::ShellAssetReimport(Allocator& allocator, ShellAssetEditing& editing, AssetId id,
+                                       TypeId type, ErrorPresenter&& showError) noexcept
+    : allocator_(allocator), editing_(editing), id_(id), type_(type), showError_(Move(showError)) {
+}
+
+ShellAssetReimport::~ShellAssetReimport() noexcept {
+    Release();
+}
+
+void ShellAssetReimport::SetElement(const SharedPtr<ui::Element>& element) noexcept {
+    element_ = WeakPtr<ui::Element>(element);
+}
+
+void ShellAssetReimport::SetPresenter(ImportFileDialog::Presenter&& presenter) noexcept {
+    presenter_ = Move(presenter);
+}
+
+void ShellAssetReimport::Release() noexcept {
+    released_ = true;
+    // 대화상자가 떠 있으면 그 task가 대화상자를 쥔 채 끝내고, 결과는 끊긴 고리가 버린다.
+    link_.Reset();
+    dialog_.Reset();
+}
+
+bool ShellAssetReimport::IsBusy() const noexcept {
+    return running_ || (dialog_ && dialog_->IsPending());
+}
+
+bool ShellAssetReimport::OwnsRecord(const EditorPackageInfo& info) const noexcept {
+    if (!checked_ || checkedGeneration_ != info.generation) {
+        owned_ = false;
+        if (!info.importRecord.IsEmpty()) {
+            // 읽지 못하는 기록(더 새 스키마·손상)은 열 때 이미 알렸다 — 재임포트할 근거가 없다.
+            auto record = ReadImportRecord(allocator_, id_, info.importRecord.View());
+            if (!record && record.Error() == ErrorCode::OutOfMemory) {
+                // 기록을 모르는 채 답을 굳히지 않는다 — 다음 물음에 다시 읽는다.
+                return false;
+            }
+
+            owned_ = record && record.Value().owner == id_;
+        }
+
+        checked_ = true;
+        checkedGeneration_ = info.generation;
+    }
+
+    return owned_;
+}
+
+bool ShellAssetReimport::CanReimport() const noexcept {
+    if (released_ || IsBusy() || !editing_.IsStarted() || !editing_.Assets().CanImport()) {
+        return false;
+    }
+
+    const EditorPackageInfo* info = editing_.Assets().Packages().Find(id_);
+    const AssetDocument* document = editing_.Editing().FindDocument(id_);
+    return info != nullptr && document != nullptr && !info->readOnly && !info->writeProtected &&
+           !document->IsReadOnly() && OwnsRecord(*info);
+}
+
+const AssetImportSourceStatus*
+ShellAssetReimport::MainSource(const AssetImportStatus& status) const noexcept {
+    const AssetImporterTable* importers = editing_.Assets().Importers();
+    const AssetImporter* importer =
+        importers != nullptr ? importers->FindById(status.importerId) : nullptr;
+    const Span<const StringView> roles =
+        importer != nullptr ? importer->Info().roles : Span<const StringView>();
+    const StringView role = roles.IsEmpty() ? DefaultImportSourceRole : roles[0];
+    for (const AssetImportSourceStatus& source : status.sources) {
+        if (source.role.View() == role) {
+            return &source;
+        }
+    }
+
+    // 고정 역할이 없는 임포터(원본 여럿이 같은 종류)는 첫 원본이다.
+    return status.sources.IsEmpty() ? nullptr : &status.sources[0];
+}
+
+Result<void> ShellAssetReimport::EnsureDialog() noexcept {
+    if (dialog_) {
+        return Result<void>::Success();
+    }
+
+    EditorAssetSession& session = editing_.Assets();
+    auto dialog = SharedPtr<ImportFileDialog>::TryMake(allocator_, allocator_, session.Importers(),
+                                                       &session.Packages().Registry().Types());
+    auto link = SharedPtr<Link>::TryMake(allocator_);
+    if (!dialog || !link) {
+        return Result<void>::Failure(!dialog ? dialog.Error() : link.Error());
+    }
+
+    link.Value()->owner = this;
+    Link* target = link.Value().Get();
+    dialog.Value()->SetOnPicked(ImportFileDialog::PickedCallback::CreateWeakLambda(
+        link.Value(), [target](const Result<bool>& chosen, Span<const String> files) noexcept {
+            target->owner->OnPicked(chosen, files);
+        }));
+    if (presenter_.IsBound()) {
+        dialog.Value()->SetPresenter(Move(presenter_));
+    }
+
+    link_ = Move(link.Value());
+    dialog_ = Move(dialog.Value());
+    return Result<void>::Success();
+}
+
+Result<void> ShellAssetReimport::Request(AssetReimportMode mode) noexcept {
+    if (released_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (IsBusy()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (!CanReimport()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto ready = EnsureDialog(); !ready) {
+        return ready;
+    }
+
+    AssetOperationReport report(allocator_);
+    AssetImportStatus status(allocator_);
+    if (auto shown = editing_.Assets().ReimportStatus(editing_.PathOf(id_), status, report);
+        !shown) {
+        Log::Warning(LogEditorFramework,
+                     "The import record of '{Path}' could not be checked ({Error}, {Diagnostic})",
+                     editing_.PathOf(id_), ErrorCodeName(shown.Error()),
+                     StringView(AssetDiagnosticName(report.diagnostic.code)));
+        ShowFailure(ImportFailureReasonText(shown.Error(), report.diagnostic.code));
+        return Result<void>::Success();
+    }
+
+    const AssetImportSourceStatus* source = MainSource(status);
+    // 읽지 못하는 원본(InvalidSource)은 묻지 않는다 — 임포트가 까닭을 알린다.
+    const bool missing = source != nullptr && source->state == AssetDiagnosticCode::MissingSource;
+    if (mode == AssetReimportMode::NewFile || missing) {
+        // 루트를 지금 배치에서 풀지 못했으면(path가 빔) 이름만 안다. 상대 경로를 폴더로 주면 현재
+        // 폴더 기준의 엉뚱한 곳을 가리킬 수 있다.
+        const StringView directory =
+            source != nullptr ? DirectoryOf(source->path.View()) : StringView();
+        const StringView fileName =
+            source != nullptr ? LeafOf(source->relative.View()) : StringView();
+        AskFile(directory, fileName, mode == AssetReimportMode::Recorded);
+        return Result<void>::Success();
+    }
+
+    Run(StringView());
+    return Result<void>::Success();
+}
+
+void ShellAssetReimport::AskFile(StringView directory, StringView fileName, bool missing) noexcept {
+    const SharedPtr<ui::Element> element = element_.Lock();
+    if (!element) {
+        ShowFailure(ImportFailureReasonText(ErrorCode::NotReady, AssetDiagnosticCode::None));
+        return;
+    }
+
+    const Text name = Text::FromValue(AssetName());
+    ImportFileDialogRequest request;
+    request.title =
+        missing ? Text::Format(ReimportMissingTitleText,
+                               {{"Name", name.Clone()}, {"File", Text::FromValue(fileName)}})
+                : Text::Format(ReimportTitleText, {{"Name", name.Clone()}});
+    request.directory = directory;
+    request.outputType = type_;
+    if (auto opened = ImportFileDialog::Open(dialog_, *element, Move(request)); !opened) {
+        Log::Warning(LogEditorFramework,
+                     "The file dialog to reimport '{Path}' could not open ({Error})",
+                     editing_.PathOf(id_), ErrorCodeName(opened.Error()));
+        ShowFailure(ImportFailureReasonText(opened.Error(), AssetDiagnosticCode::None));
+    }
+}
+
+void ShellAssetReimport::OnPicked(const Result<bool>& chosen, Span<const String> files) noexcept {
+    if (!chosen) {
+        Log::Warning(LogEditorFramework, "The file dialog to reimport '{Path}' failed ({Error})",
+                     editing_.PathOf(id_), ErrorCodeName(chosen.Error()));
+        ShowFailure(ImportFailureReasonText(chosen.Error(), AssetDiagnosticCode::None));
+        return;
+    }
+
+    // 취소는 아무것도 하지 않는다.
+    if (!chosen.Value() || files.IsEmpty()) {
+        return;
+    }
+
+    // 파일을 고르는 동안 읽기 전용이 되는 등 조건이 바뀌었을 수 있다.
+    if (!CanReimport()) {
+        ShowFailure(ImportFailureReasonText(ErrorCode::InvalidArgument, AssetDiagnosticCode::None));
+        return;
+    }
+
+    Run(files[0].View());
+}
+
+void ShellAssetReimport::Run(StringView newSource) noexcept {
+    running_ = true;
+    ROCKS_ON_SCOPE_EXIT {
+        running_ = false;
+    };
+
+    // 끌기나 열린 편집은 프로젝트 잠금과 같은 Busy라 먼저 갈라 알린다.
+    AssetEditing& assets = editing_.Editing();
+    if (!assets.CheckIdle() || !assets.History().CheckCommandEntry()) {
+        Log::Warning(LogEditorFramework,
+                     "'{Path}' was not reimported because another edit is in progress",
+                     editing_.PathOf(id_));
+        ShowFailure(ImportEditOpenReasonText());
+        return;
+    }
+
+    AssetOperationReport report(allocator_);
+    Result<void> done = Result<void>::Success();
+    {
+        ImportProgress progress(ImportProgressKind::Reimport, 1, 0, progressWarned_);
+        progress.EnterItem(AssetName());
+        done = editing_.Assets().ReimportOpen(editing_.PathOf(id_), newSource, assets, report);
+        progress.FinishItem();
+    }
+
+    const usize warnings = LogImportWarnings(editing_.PathOf(id_), report.warnings.View());
+    if (!done) {
+        Log::Error(LogEditorFramework, "'{Path}' could not be reimported ({Error}, {Diagnostic})",
+                   editing_.PathOf(id_), ErrorCodeName(done.Error()),
+                   StringView(AssetDiagnosticName(report.diagnostic.code)));
+        const bool locked =
+            done.Error() == ErrorCode::Busy && report.diagnostic.code == AssetDiagnosticCode::None;
+        ShowFailure(locked ? ImportLockedReasonText()
+                           : ImportFailureReasonText(done.Error(), report.diagnostic.code));
+        return;
+    }
+
+    Log::Info(LogEditorFramework, "'{Path}' was reimported", editing_.PathOf(id_));
+    NotifySuccess(warnings);
+}
+
+void ShellAssetReimport::NotifySuccess(usize warnings) noexcept {
+    EditorNotifications* notifications = editing_.Notifications();
+    if (notifications == nullptr) {
+        return;
+    }
+
+    // 원본 이름은 이번에 적은 기록에서 읽는다(새 파일을 골랐으면 그 파일이다).
+    EditorPackageSet& set = editing_.Assets().Packages();
+    AssetOperationReport report(allocator_);
+    AssetImportStatus status(allocator_);
+    const bool recorded =
+        static_cast<bool>(editing_.Assets().ReimportStatus(editing_.PathOf(id_), status, report));
+    const AssetImportSourceStatus* source = recorded ? MainSource(status) : nullptr;
+
+    Text type;
+    const EditorPackageInfo* info = set.Find(id_);
+    auto object = info != nullptr ? set.Registry().FindChild(set.Access(), info->package, "")
+                                  : Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    auto lease = object ? set.Registry().AcquireType(set.Access(), object.Value())
+                        : Result<TypeLease>::Failure(object.Error());
+    if (lease) {
+        const auto& schema = lease.Value().Schema();
+        type = Text::FromValue(schema.toolName.Size() != 0 ? ToView(schema.toolName)
+                                                           : ToView(schema.name));
+    } else {
+        type = Text::FromValue(StringView("Asset"));
+    }
+
+    const Text name = Text::FromValue(AssetName());
+    ui::NotificationInfo notice(allocator_);
+    if (source == nullptr) {
+        notice.text =
+            Text::Format(ReimportedText, {{"Name", name.Clone()}, {"Type", type.Clone()}});
+    } else {
+        const Text file = Text::FromValue(LeafOf(source->relative.View()));
+        notice.text =
+            status.sources.Size() == 1
+                ? Text::Format(
+                      ReimportedFromText,
+                      {{"Name", name.Clone()}, {"Type", type.Clone()}, {"File", file.Clone()}})
+                : Text::Format(ReimportedMultipleText,
+                               {{"Name", name.Clone()},
+                                {"Type", type.Clone()},
+                                {"File", file.Clone()},
+                                {"Count", static_cast<uint64>(status.sources.Size() - 1)}});
+    }
+
+    notice.expireDuration = ReimportNoticeSeconds;
+    notice.defaultState = ui::NotificationCompletionState::Success;
+    if (warnings != 0) {
+        notice.subText = ImportWarningsText(warnings);
+        if (notifications->HasShowLog()) {
+            (void)notifications->AddShowLogLink(notice);
+        }
+    }
+
+    // 원인은 Add가 Warning으로 남긴다(RocksStrata STD93).
+    (void)notifications->Add(Move(notice));
+}
+
+void ShellAssetReimport::ShowFailure(const Text& reason) noexcept {
+    // 로그는 부르는 쪽이 남겼다. 창이 이미 사라졌으면 띄울 곳이 없다.
+    const SharedPtr<ui::Element> element = element_.Lock();
+    if (!element) {
+        return;
+    }
+
+    (void)showError_.ExecuteIfBound(
+        *element, ReimportFailedTitleText,
+        Text::Format(ReimportFailedText,
+                     {{"Name", Text::FromValue(AssetName())}, {"Reason", reason.Clone()}}));
+}
+
+StringView ShellAssetReimport::AssetName() const noexcept {
+    return LeafOf(editing_.PathOf(id_));
+}
+
+} // namespace rocks::editor

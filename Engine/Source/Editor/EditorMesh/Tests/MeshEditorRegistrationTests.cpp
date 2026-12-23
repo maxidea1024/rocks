@@ -5,6 +5,8 @@
 #include "../Private/MeshEditorRegistration.h"
 
 #include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Menus/MenuOutlineItem.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
@@ -35,16 +37,17 @@ using editor::ShellExtensions;
 // 시험 셸 재료다.
 struct MeshEditorTestShell {
     explicit MeshEditorTestShell(Allocator& allocator) noexcept
-        : extensions(allocator), kinds(allocator, nullptr), commands(allocator) {
+        : extensions(allocator), kinds(allocator, nullptr), commands(allocator), menus(allocator) {
     }
 
     MeshEditorRegistration::Shell Shell() noexcept {
-        return {.extensions = extensions, .kinds = kinds, .commands = commands};
+        return {.extensions = extensions, .kinds = kinds, .commands = commands, .menus = menus};
     }
 
     ShellExtensions extensions;
     AssetKindRegistry kinds;
     EditorCommands commands;
+    editor::MenuRegistry menus;
 };
 
 TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
@@ -95,7 +98,7 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
         CHECK(shell.extensions.AssetEditorLayoutVersion(type) == 1);
     }
 
-    // 명령 셋 둘은 비어 있고 부모가 없다(6.6절).
+    // 명령 셋 둘에는 재임포트 둘씩이 있고 부모가 없다(6.6절·10.13절).
     const ui::CommandSet* staticSet =
         shell.commands.FindSet(editor::StaticMeshEditorCommandSetName);
     const ui::CommandSet* skeletalSet =
@@ -104,10 +107,38 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     REQUIRE(skeletalSet != nullptr);
     CHECK(staticSet == registration.StaticCommandSet());
     CHECK(skeletalSet == registration.SkeletalCommandSet());
-    CHECK(staticSet->Commands().IsEmpty());
-    CHECK(skeletalSet->Commands().IsEmpty());
+    CHECK(staticSet->Commands().Size() == 2 &&
+          staticSet->Find(editor::StaticMeshReimportCommand) != nullptr &&
+          staticSet->Find(editor::StaticMeshReimportNewFileCommand) != nullptr);
+    CHECK(skeletalSet->Commands().Size() == 2 &&
+          skeletalSet->Find(editor::SkeletalMeshReimportCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshReimportNewFileCommand) != nullptr);
     CHECK(staticSet->Parent() == nullptr);
     CHECK(skeletalSet->Parent() == nullptr);
+
+    // 툴바마다 Mesh 묶음에 재임포트 단추와 펼침이 있고, 펼침에는 명령 둘이 있다(10.13절 7).
+    struct ToolBarRow {
+        StringView toolBar;
+        StringView menu;
+    };
+
+    const ToolBarRow toolBars[] = {
+        {editor::StaticMeshEditorToolBarName, editor::StaticMeshEditorReimportMenuName},
+        {editor::SkeletalMeshEditorToolBarName, editor::SkeletalMeshEditorReimportMenuName}};
+    for (const ToolBarRow& row : toolBars) {
+        Array<editor::MenuOutlineItem> outline(allocator);
+        REQUIRE(shell.menus.Outline(row.toolBar, outline));
+        REQUIRE(outline.Size() == 3);
+        CHECK(outline[0].kind == editor::MenuOutlineKind::Section &&
+              outline[0].name == editor::MeshEditorToolBarSection);
+        CHECK(outline[1].entry == editor::MenuEntryKind::Command &&
+              outline[2].entry == editor::MenuEntryKind::SubMenu && outline[2].subMenu == row.menu);
+        Array<editor::MenuOutlineItem> options(allocator);
+        REQUIRE(shell.menus.Outline(row.menu, options));
+        REQUIRE(options.Size() == 3);
+        CHECK(options[1].entry == editor::MenuEntryKind::Command &&
+              options[2].entry == editor::MenuEntryKind::Command);
+    }
 
     // 두 번이면 AlreadyExists, 다른 등록도 같은 셋 이름·종류를 올리지 못한다.
     CHECK(registration.Register(shell.Shell(), {}).Error() == ErrorCode::AlreadyExists);
@@ -126,6 +157,8 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     CHECK(shell.extensions.AssetEditorName(skeletalMesh).IsEmpty());
     CHECK(shell.commands.FindSet(editor::StaticMeshEditorCommandSetName) == nullptr);
     CHECK(shell.commands.FindSet(editor::SkeletalMeshEditorCommandSetName) == nullptr);
+    CHECK(!shell.menus.IsRegistered(editor::StaticMeshEditorReimportMenuName) &&
+          !shell.menus.IsRegistered(editor::SkeletalMeshEditorReimportMenuName));
 
     // 놓은 뒤 다른 등록이 올릴 수 있다(앞 등록이 남기지 않았다).
     REQUIRE(other.Register(shell.Shell(), {}));

@@ -10,6 +10,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <EditorShellApi/EditorShell.h>
+#include <MeshTools/Import/MeshFileReaderRegistry.h>
+#include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
 
@@ -38,9 +40,18 @@ public:
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
+        // 형식은 임포터 플러그인이 올린다. 나중에 올리는 것도 같은 등록부에 보인다.
+        const MeshFileReaderRegistry* readers = context.Services().Find<MeshFileReaderRegistry>();
+        if (readers == nullptr) {
+            Log::Warning(LogEditorMesh,
+                         "The mesh editors have no mesh file readers; LOD import stays off");
+        }
+
         return registration_.Register({.extensions = shell->Extensions(),
                                        .kinds = shell->AssetKinds(),
-                                       .commands = shell->Commands()},
+                                       .commands = shell->Commands(),
+                                       .menus = shell->Menus(),
+                                       .readers = readers},
                                       context.Lease());
     }
 

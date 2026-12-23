@@ -3,6 +3,7 @@
 #include "MeshEditorWindow.h"
 
 #include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Menus/MenuOwnerToken.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <EditorFramework/Shell/AssetKindToken.h>
 #include <EditorFramework/Shell/ShellExtensionToken.h>
@@ -16,17 +17,18 @@
 namespace rocks::editor {
 
 class AssetKindRegistry;
+class MenuRegistry;
 class ShellExtensions;
 
 // 메시 편집기 모듈의 셸 등록이다(Docs/Design/MeshEditor 6.4–6.6절 MX1): 명령 셋 둘
-// (Strata.StaticMeshEditor·Strata.SkeletalMeshEditor — MX1에는 명령이 없다),
+// (Strata.StaticMeshEditor·Strata.SkeletalMeshEditor)과 툴바 묶음(10.13절 7),
 // StaticMesh·SkeletalMesh 종류(셸 테이블에서 옮겨 온 표시 이름·아이콘·색·분류 — open·create 비움),
 // 에셋 편집기 둘 (StaticMeshEditor·SkeletalMeshEditor — MeshEditorWindow)을 올리고 놓는다. 소유
 // 스레드 전용이다.
 //
 // 사용 예(모듈 Startup·Shutdown):
 //   (void)registration.Register({.extensions = shell->Extensions(), .kinds = shell->AssetKinds(),
-//                                .commands = shell->Commands()},
+//                                .commands = shell->Commands(), .menus = shell->Menus()},
 //                               context.Lease());
 //   registration.Release();
 class MeshEditorRegistration final {
@@ -36,6 +38,9 @@ public:
         ShellExtensions& extensions;
         AssetKindRegistry& kinds;
         EditorCommands& commands;
+        MenuRegistry& menus;
+        // LOD로 읽을 수 있는 메시 파일 형식이다(없으면 LOD Import가 꺼진다).
+        const MeshFileReaderRegistry* readers = nullptr;
     };
 
     explicit MeshEditorRegistration(Allocator& allocator) noexcept;
@@ -44,8 +49,8 @@ public:
     MeshEditorRegistration(const MeshEditorRegistration&) = delete;
     MeshEditorRegistration& operator=(const MeshEditorRegistration&) = delete;
 
-    // 명령 셋 둘 → 종류 둘 → 편집기 둘을 올린다. 오류: 두 번 AlreadyExists, 각 등록의 오류(올린
-    // 것은 모두 놓는다 — 셸 테이블에 메시 줄이 남아 있으면 종류 등록이 AlreadyExists).
+    // 명령 셋 둘 → 툴바 → 종류 둘 → 편집기 둘을 올린다. 오류: 두 번 AlreadyExists, 각 등록의
+    // 오류(올린 것은 모두 놓는다 — 셸 테이블에 메시 줄이 남아 있으면 종류 등록이 AlreadyExists).
     Result<void> Register(const Shell& shell, ModuleLease lease) noexcept;
 
     // 편집기(host가 그 창 내용을 놓는다)·종류·명령 셋 등록을 놓는다. 올리지 않았으면 아무것도 하지
@@ -82,6 +87,7 @@ private:
     Allocator& allocator_;
     // Register가 받은 셸 재료다(Release까지).
     ShellExtensions* extensions_ = nullptr;
+    const MeshFileReaderRegistry* readers_ = nullptr;
     // 명령 셋 정의다(첫 Register가 만든다 — 다시 시작하면 같은 정의를 올린다, 6.6절 3).
     SharedPtr<ui::CommandSet> staticCommands_;
     SharedPtr<ui::CommandSet> skeletalCommands_;
@@ -93,6 +99,7 @@ private:
     ShellExtensionToken skeletalEditor_;
     CommandSetToken staticCommandsToken_;
     CommandSetToken skeletalCommandsToken_;
+    MenuOwnerToken menuOwner_;
 };
 
 } // namespace rocks::editor

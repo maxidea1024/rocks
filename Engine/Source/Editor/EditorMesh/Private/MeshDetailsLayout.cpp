@@ -7,15 +7,11 @@
 #include "EditorMeshLog.h"
 #include "MeshEditorCVars.h"
 
-#include <EditorBackend/AssetEditing/AssetDocument.h>
-#include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Inspector/InspectorObjectEntryBox.h>
 #include <MeshTools/MeshSectionEditing.h>
 
-#include <AssetRuntime/Package.generated.h>
-#include <AssetRuntime/Package.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/NamePool.h>
@@ -31,7 +27,6 @@
 #include <MeshSource/MeshSource.h>
 #include <MeshSource/MeshSourceTypes.h>
 #include <Object/ObjectRegistry.h>
-#include <Object/PropertyPath.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Controls/EditableText.h>
@@ -41,9 +36,6 @@
 namespace rocks::editor {
 
 namespace {
-
-// 메시 하나의 EditFields 필드 수 상한이다(materialSlots·sectionInfo·sourceLods).
-constexpr usize MeshDetailsMaxFields = 3;
 
 bool ContainsSection(const Array<uint32>& sections, uint32 section) noexcept {
     for (const uint32 one : sections) {
@@ -84,6 +76,8 @@ bool MeshDetailsLayout::Shape::SameRows(const Shape& other) const noexcept {
         if (left.generated != right.generated || left.hasSource != right.hasSource ||
             left.hasData != right.hasData || left.triangles != right.triangles ||
             left.showsReduction != right.showsReduction || left.showsBuild != right.showsBuild ||
+            left.importRoot.View() != right.importRoot.View() ||
+            left.importPath.View() != right.importPath.View() ||
             left.sections.Size() != right.sections.Size()) {
             return false;
         }
@@ -124,9 +118,10 @@ Result<void> MeshDetailsLayout::Start(const StartArgs& args) noexcept {
 
     kind_ = args.kind;
     document_ = args.document;
-    commands_ = args.commands;
     mesh_ = args.mesh;
+    target_.Set(args.kind, *args.document, *args.commands, args.mesh);
     reductionAvailable_ = args.reductionAvailable;
+    lodImport_ = args.lodImport;
     started_ = true;
     return Result<void>::Success();
 }
@@ -139,7 +134,8 @@ void MeshDetailsLayout::Release() noexcept {
     started_ = false;
     document_->RemoveListener(*this);
     document_ = nullptr;
-    commands_ = nullptr;
+    lodImport_ = nullptr;
+    target_.Reset();
     refresh_ = InspectorRefreshRequest();
     slotWidgets_.Clear();
     sectionWidgets_.Clear();
@@ -175,6 +171,7 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
 
     DropStaleBuilds(next);
     shape_ = Move(next);
+    ++rowGeneration_;
     DropMissingLod();
     slotWidgets_.Clear();
     if (!slotWidgets_.TryResize(shape_.slots)) {
@@ -208,8 +205,11 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
     // 스킨 메시 LOD 설정은 LOD 범주의 경로 행이 보인다(UE HideProperty(LODInfoProperty)). 정적
     // 메시는 AddLodSettingsCategory가 숨긴다.
     if (kind_ == MeshEditorKind::Skeletal) {
-        if (auto hidden = layout.HideField("sourceLods"); !hidden) {
-            return hidden;
+        // 천은 편집 명령이 쓰는 필드라 노출돼 있지만 천 화면(MX4) 전에는 보이지 않는다.
+        for (const StringView field : {StringView("sourceLods"), StringView("clothing")}) {
+            if (auto hidden = layout.HideField(field); !hidden) {
+                return hidden;
+            }
         }
     }
 
@@ -273,6 +273,8 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
         if (auto added = AddLodSettingsCategory(layout, rowsLeft); !added) {
             return added;
         }
+    } else if (auto added = AddSkeletalLodImport(layout, rowsLeft); !added) {
+        return added;
     }
 
     // 보이는 LOD마다 섹션 자리(적어도 알림 행 하나)와 설정 행을 남겨 둔다.
@@ -332,6 +334,7 @@ void MeshDetailsLayout::OnRevisionChanged(const EditDocument& document, uint64 r
     shape_ = Move(next);
     DropMissingLod();
     if (!sameRows) {
+        ++rowGeneration_;
         // 다시 짓기는 다음 프레임일 수 있다. 그동안 초점을 잃은 옛 칸이 다른 LOD에 모으지 않게
         // 살아 있는 칸 목록을 비운다.
         for (BuildWidgets& widgets : buildWidgets_) {
@@ -346,44 +349,7 @@ void MeshDetailsLayout::OnRevisionChanged(const EditDocument& document, uint64 r
 }
 
 Result<bool> MeshDetailsLayout::VisitMesh(bool write, const MeshVisitor& visit) const noexcept {
-    if (!started_) {
-        return Result<bool>::Failure(ErrorCode::NotReady);
-    }
-
-    ObjectRegistry& registry = document_->History().Registry();
-    const ObjectAccessContext& access = document_->History().Access();
-    MeshView view;
-    if (kind_ == MeshEditorKind::Skeletal) {
-        auto borrowed = write ? registry.ResolveForWrite<SkeletalMesh>(access, mesh_)
-                              : registry.Resolve<SkeletalMesh>(access, mesh_);
-        if (!borrowed) {
-            return Result<bool>::Failure(borrowed.Error());
-        }
-
-        auto pointer = borrowed.Value().Get();
-        if (!pointer) {
-            return Result<bool>::Failure(pointer.Error());
-        }
-
-        view.skeletalMesh = pointer.Value();
-        view.slots = &pointer.Value()->materialSlots;
-        return visit.Execute(view);
-    }
-
-    auto borrowed = write ? registry.ResolveForWrite<StaticMesh>(access, mesh_)
-                          : registry.Resolve<StaticMesh>(access, mesh_);
-    if (!borrowed) {
-        return Result<bool>::Failure(borrowed.Error());
-    }
-
-    auto pointer = borrowed.Value().Get();
-    if (!pointer) {
-        return Result<bool>::Failure(pointer.Error());
-    }
-
-    view.staticMesh = pointer.Value();
-    view.slots = &pointer.Value()->materialSlots;
-    return visit.Execute(view);
+    return target_.Visit(write, visit);
 }
 
 Result<MeshDetailsLayout::SourceKey>
@@ -434,27 +400,9 @@ MeshDetailsLayout::GroupNames(uint32 lod, const MeshSourceData& data) noexcept {
         return NamesResult::Success(&names);
     }
 
-    ObjectRegistry& registry = document_->History().Registry();
-    const ObjectAccessContext& access = document_->History().Access();
-    AssetDocument* asset = document_->AsAssetDocument();
-    NamePool* pool = registry.Names();
-    if (asset == nullptr || pool == nullptr) {
-        return NamesResult::Failure(ErrorCode::NotReady);
-    }
-
-    auto package = registry.Resolve<Package>(access, asset->Package());
-    if (!package) {
-        return NamesResult::Failure(package.Error());
-    }
-
-    auto packagePointer = package.Value().Get();
-    if (!packagePointer) {
-        return NamesResult::Failure(packagePointer.Error());
-    }
-
     MeshSource source(allocator_);
-    if (auto loaded = source.Load(data, *packagePointer.Value(), *pool); !loaded) {
-        if (loaded.Error() == ErrorCode::OutOfMemory) {
+    if (auto loaded = target_.LoadSource(data, source); !loaded) {
+        if (loaded.Error() == ErrorCode::OutOfMemory || loaded.Error() == ErrorCode::NotReady) {
             return NamesResult::Failure(loaded.Error());
         }
 
@@ -503,6 +451,8 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
         bool showsReduction = false;
         bool showsBuild = false;
         MeshBuildSettings build{};
+        String importRoot;
+        String importPath;
     };
 
     struct SourceSlot {
@@ -544,7 +494,15 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
                                     .map = Array<int32>(allocator_),
                                     .clothSections = Array<uint32>(allocator_),
                                     .generated = IsLodGenerated(mesh, lod),
-                                    .hasSource = mesh.sourceLods[lod].hasSource};
+                                    .hasSource = mesh.sourceLods[lod].hasSource,
+                                    .importRoot = String(allocator_),
+                                    .importPath = String(allocator_)};
+                    const MeshLodImportFile& file = mesh.sourceLods[lod].importFile;
+                    if (!entry.importRoot.TryAssign(file.root.View()) ||
+                        !entry.importPath.TryAssign(file.path.View())) {
+                        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+                    }
+
                     if constexpr (requires { mesh.sourceLods[lod].lodMaterialMap; }) {
                         // 원본 없이 자기 자신을 줄이는 LOD는 다시 만들 수 없다(UE
                         // LodCannotRegenerate). 빌드 설정은 원본을 그대로 쓰거나 자기 원본을 줄이는
@@ -640,6 +598,8 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
         state.showsReduction = lods[lod].showsReduction;
         state.showsBuild = lods[lod].showsBuild;
         state.build = lods[lod].build;
+        state.importRoot = Move(lods[lod].importRoot);
+        state.importPath = Move(lods[lod].importPath);
         if (lods[lod].data != nullptr) {
             auto names = GroupNames(lod, *lods[lod].data);
             if (!names) {
@@ -725,43 +685,7 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
 
 bool MeshDetailsLayout::Edit(Span<const StringView> fields, StringView title,
                              const MeshVisitor& apply) noexcept {
-    if (!started_) {
-        return false;
-    }
-
-    ObjectRegistry& registry = document_->History().Registry();
-    const ObjectAccessContext& access = document_->History().Access();
-    Guid ids[MeshDetailsMaxFields] = {};
-    if (fields.Size() > MeshDetailsMaxFields) {
-        Warn(title, ErrorCode::InvalidArgument);
-        return false;
-    }
-
-    for (usize index = 0; index < fields.Size(); ++index) {
-        PropertyPathBuffer path;
-        if (auto parsed = ParsePropertyPath(registry, access, mesh_, fields[index], path);
-            !parsed) {
-            Warn(title, parsed.Error());
-            return false;
-        }
-
-        ids[index] = path.View().steps[0].fieldId;
-    }
-
-    CommandHeader header;
-    header.requestId = ++requests_;
-    header.document = document_->Id();
-    const auto body = Delegate<Result<bool>(ObjectHandle, uint32)>::CreateLambda(
-        [this, &apply](ObjectHandle, uint32) noexcept { return VisitMesh(true, apply); });
-    const CommandResult result =
-        commands_->EditFields(header, Span<const ObjectHandle>(&mesh_, 1),
-                              Span<const Guid>(ids, fields.Size()), body, title);
-    if (!result.IsSuccess()) {
-        Log::Warning(LogEditorMesh, "The mesh edit \"{Title}\" did not apply: {Status} ({Error})",
-                     title, CommandStatusName(result.status), ErrorCodeName(result.error));
-    }
-
-    return result.IsSuccess();
+    return started_ && target_.Edit(fields, title, apply).IsOk();
 }
 
 StringView MeshDetailsLayout::Title(StringView skeletal, StringView staticMesh) const noexcept {
