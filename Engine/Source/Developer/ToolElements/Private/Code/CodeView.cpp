@@ -1,3 +1,4 @@
+#include "CodeDiagnostics.h"
 #include "CodeLineLabels.h"
 #include "CodeLineWidths.h"
 
@@ -38,7 +39,8 @@ usize DigitCount(usize value) noexcept {
 CodeView::CodeView(Allocator& allocator, SharedPtr<TextShaper> shaper, Platform platform) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
       document_(allocator), highlighter_(allocator, document_), search_(allocator, document_),
-      style_(DefaultCodeEditorStyle()), contextMenu_(allocator), preview_(allocator) {
+      hovered_(allocator), style_(DefaultCodeEditorStyle()), contextMenu_(allocator),
+      preview_(allocator) {
     SetClipToBounds(true);
     contextMenu_.SetHandlers(
         {.state = Delegate<EditContextMenu::State()>::CreateRaw(this, &CodeView::MenuState),
@@ -285,12 +287,14 @@ float CodeView::LineHeight() const noexcept {
 }
 
 float CodeView::GutterWidth() const noexcept {
-    if (!showLineNumbers_) {
-        return 0;
+    float width = diagnostics_ ? style_.gutterGap + CodeMarkerSize.x : 0;
+    if (showLineNumbers_) {
+        const usize digits = math::Max(MinLineNumberDigits, DigitCount(document_.LineCount()));
+        width += (diagnostics_ ? style_.textGap : style_.gutterGap) +
+                 static_cast<float>(digits) * cellWidth_;
     }
 
-    const usize digits = math::Max(MinLineNumberDigits, DigitCount(document_.LineCount()));
-    return static_cast<float>(digits) * cellWidth_ + 2 * style_.gutterGap;
+    return width > 0 ? width + style_.gutterGap : 0;
 }
 
 Optional<Box2<float>> CodeView::LineNumberBox(usize line) const noexcept {
@@ -359,6 +363,11 @@ void CodeView::OnDocumentChanged(const CodeChange& change) noexcept {
     widths_->OnChanged(change);
     labels_->OnChanged(change);
     search_.OnChanged(change);
+    if (diagnostics_) {
+        UpdateHover({});
+        diagnostics_->OnChanged(change);
+    }
+
     Refresh();
 }
 

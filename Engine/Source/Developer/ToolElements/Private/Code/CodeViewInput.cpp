@@ -325,6 +325,7 @@ PointerReply CodeView::OnPointerEvent(const PointerEvent& event) noexcept {
             return {.handled = true};
         }
 
+        UpdateHover(local);
         break;
     case PointerEventType::Up:
     case PointerEventType::Cancel:
@@ -343,6 +344,11 @@ PointerReply CodeView::OnPointerEvent(const PointerEvent& event) noexcept {
     }
 
     return Element::OnPointerEvent(event);
+}
+
+void CodeView::OnMouseLeave(uint32 user) noexcept {
+    UpdateHover({});
+    Element::OnMouseLeave(user);
 }
 
 void CodeView::OnPointerCaptureLost(PointerSource source, uint32 user, uint32 pointer) noexcept {

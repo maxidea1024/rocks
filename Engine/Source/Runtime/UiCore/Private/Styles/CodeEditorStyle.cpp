@@ -19,11 +19,28 @@ ColorRef SyntaxColor(uint8 red, uint8 green, uint8 blue) noexcept {
 
 bool IsValidCodeEditorStyle(const CodeEditorStyle& style) noexcept {
     const CodeSyntaxColors& syntax = style.syntax;
-    for (const ColorRef* color :
-         {&style.background, &style.currentLine, &style.selection, &style.inactiveSelection,
-          &style.searchMatch, &style.findBar, &style.caret, &style.composition, &style.lineNumber,
-          &style.currentLineNumber, &syntax.text, &syntax.operators, &syntax.keyword, &syntax.type,
-          &syntax.string, &syntax.number, &syntax.comment, &syntax.preprocessor, &syntax.error}) {
+    for (const ColorRef* color : {&style.background,
+                                  &style.currentLine,
+                                  &style.selection,
+                                  &style.inactiveSelection,
+                                  &style.searchMatch,
+                                  &style.findBar,
+                                  &style.caret,
+                                  &style.composition,
+                                  &style.lineNumber,
+                                  &style.currentLineNumber,
+                                  &syntax.text,
+                                  &syntax.operators,
+                                  &syntax.keyword,
+                                  &syntax.type,
+                                  &syntax.string,
+                                  &syntax.number,
+                                  &syntax.comment,
+                                  &syntax.preprocessor,
+                                  &syntax.error,
+                                  &style.diagnosticError,
+                                  &style.diagnosticWarning,
+                                  &style.diagnosticInfo}) {
         if (!color->IsValid()) {
             return false;
         }
@@ -39,6 +56,20 @@ bool IsValidCodeEditorStyle(const CodeEditorStyle& style) noexcept {
 const CodeEditorStyle& DefaultCodeEditorStyle() noexcept {
     static const CodeEditorStyle style = detail::MakeCodeEditorStyle(DefaultStyleMetrics());
     return style;
+}
+
+const CodeSyntaxColors& LightCodeSyntaxColors() noexcept {
+    // Visual Studio 밝은 테마의 색조를 명암비에 맞춰 조금 어둡게 한 값이다.
+    static const CodeSyntaxColors colors{.text = SyntaxColor(31, 31, 31),
+                                         .operators = SyntaxColor(0, 0, 0),
+                                         .keyword = SyntaxColor(0, 0, 255),
+                                         .type = SyntaxColor(31, 100, 125),
+                                         .string = SyntaxColor(163, 21, 21),
+                                         .number = SyntaxColor(6, 105, 70),
+                                         .comment = SyntaxColor(0, 110, 0),
+                                         .preprocessor = SyntaxColor(150, 0, 190),
+                                         .error = SyntaxColor(200, 0, 0)};
+    return colors;
 }
 
 namespace detail {
@@ -57,6 +88,10 @@ CodeEditorStyle MakeCodeEditorStyle(const StyleMetrics& metrics) noexcept {
     code.composition = edit.composition;
     code.lineNumber = ColorRef::FromTheme(ThemeSlot::Hover2);
     code.currentLineNumber = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
+    const NoticeBoxStyle notice;
+    code.diagnosticError = ColorRef::FromTheme(notice.error);
+    code.diagnosticWarning = ColorRef::FromTheme(notice.warning);
+    code.diagnosticInfo = ColorRef::FromTheme(notice.info);
     code.gutterGap = metrics.spacing.medium;
     code.textGap = metrics.spacing.small;
     code.findBar = ColorRef::FromTheme(ThemeSlot::Panel);

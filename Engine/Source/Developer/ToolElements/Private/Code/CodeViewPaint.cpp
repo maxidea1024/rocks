@@ -12,7 +12,7 @@
 #include <UiFramework/Text/TextShaper.h>
 
 // 그리기다(Docs/Design/UiToolkit 53.13.4절): 바탕 → caret 줄 띠 → 찾은 자리 → 선택 →
-// 글자 → 조합 밑줄 → caret → 줄 번호 칸.
+// 글자 → 진단 밑줄 → 조합 밑줄 → caret → 줄 번호 칸.
 namespace rocks::ui {
 
 namespace {
@@ -83,6 +83,10 @@ Result<void> CodeView::OnPaint(PaintList& list, int32 layer) const noexcept {
         if (painted && item->used && !item->stale && IsLineVisible(item->line)) {
             painted = item->label->OnPaint(list, layer);
         }
+    }
+
+    if (painted) {
+        painted = PaintDiagnostics(list, layer);
     }
 
     if (painted) {
@@ -229,19 +233,24 @@ Result<void> CodeView::PaintComposition(PaintList& list, int32 layer) const noex
 }
 
 Result<void> CodeView::PaintGutter(PaintList& list, int32 layer) const noexcept {
-    if (!showLineNumbers_) {
+    if (GutterWidth() <= 0) {
         return Result<void>::Success();
     }
 
     // 가로로 스크롤한 글자가 비치지 않게 바탕을 다시 칠한다.
     const Geometry& geometry = GetGeometry();
-    const float right = GutterWidth() - style_.gutterGap;
     auto painted = PaintSolid(list, geometry, {{0, 0}, {GutterWidth(), geometry.size.y}},
                               style_.background.Resolve(list.Theme(), list.ColorContext()), layer);
-    if (!painted) {
-        return painted;
+    if (painted) {
+        painted = PaintMarkers(list, layer);
     }
 
+    return painted && showLineNumbers_ ? PaintLineNumbers(list, layer) : Move(painted);
+}
+
+Result<void> CodeView::PaintLineNumbers(PaintList& list, int32 layer) const noexcept {
+    const Geometry& geometry = GetGeometry();
+    const float right = GutterWidth() - style_.gutterGap;
     // 셰이핑해 둔 숫자의 글리프를 자리만 옮겨 쓴다.
     const auto digits = digits_->ShapedGlyphs();
     const auto clusters = digits_->ShapedClusters();
@@ -284,7 +293,7 @@ Result<void> CodeView::PaintGutter(PaintList& list, int32 layer) const noexcept 
         }
     }
 
-    painted =
+    auto painted =
         list.TryAddGlyphRun(geometry, numbers.View(),
                             style_.lineNumber.Resolve(list.Theme(), list.ColorContext()), layer);
     return painted ? list.TryAddGlyphRun(

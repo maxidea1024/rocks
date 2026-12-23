@@ -1,5 +1,6 @@
 #include "GallerySelfTest.h"
 
+#include "GallerySelfTestCode.h"
 #include "GallerySelfTestCurves.h"
 #include "GallerySelfTestDensity.h"
 #include "GallerySelfTestInput.h"
@@ -207,7 +208,9 @@ enum Failure : int {
     TextKeyViewerFailed = 298,
     // 곡선 탭과 타임라인 탭이다(Docs/Design/UiToolkit 53.12.9절).
     CurvesFailed = 320,
-    TimelineFailed = 321
+    TimelineFailed = 321,
+    // 코드 탭이다(53.13.7절).
+    CodeFailed = 322
 };
 
 // 끌기 문턱(5)을 넘는 이동과 넘지 않는 이동이다(self-test 236–241).
@@ -3272,6 +3275,10 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery, const SharedPtr<
 
     if (!VerifyGalleryTimeline(app, *area, gallery.Timeline(), viewport)) {
         return TimelineFailed;
+    }
+
+    if (!VerifyGalleryCode(app, *area, gallery.Code(), viewport)) {
+        return CodeFailed;
     }
 
     if (int checked = VerifyEditorBasics(app, *area, gallery.WidgetsSamples(), clock, viewport);

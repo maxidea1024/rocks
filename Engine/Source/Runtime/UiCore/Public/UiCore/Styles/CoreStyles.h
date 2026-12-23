@@ -251,6 +251,13 @@ ROCKS_UICORE_API const ChartStyle& DefaultChartStyle() noexcept;
 // 코드 편집기의 색과 여백이다(53.13.7절 — 앱 스타일 "CodeEditor"). 구문 색은 UE
 // SyntaxHighlight.SourceCode.* 값이다.
 ROCKS_UICORE_API const CodeEditorStyle& DefaultCodeEditorStyle() noexcept;
+// 밝은 바탕에 쓰는 구문 색이다(53.13.7절). 밝은 테마를 쓰는 앱이 "CodeEditor" 스타일에 넣는다.
+//
+// 사용 예:
+//   CodeEditorStyle style = DefaultCodeEditorStyle();
+//   style.syntax = LightCodeSyntaxColors();
+//   (void)styles.Set<CodeEditorStyle>(CodeEditorStyleName, style);
+ROCKS_UICORE_API const CodeSyntaxColors& LightCodeSyntaxColors() noexcept;
 
 // 편집 글자 상자의 반경·여백이다(UE "NormalEditableTextBox" — StarshipCoreStyle.cpp 1364–1378행:
 // RB(…, InputFocusRadius 4, …), Padding (8, 3, 8, 4)).

@@ -242,6 +242,10 @@ const TimelinePage& GalleryWindow::Timeline() const noexcept {
     return timeline_;
 }
 
+const CodePage& GalleryWindow::Code() const noexcept {
+    return code_;
+}
+
 const ListsPage& GalleryWindow::Lists() const noexcept {
     return lists_;
 }
@@ -480,6 +484,16 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
 
         timeline_ = Move(timeline.Value());
         result = AddTab(dock, TimelineTab, timeline_.root);
+    }
+
+    if (result) {
+        auto code = BuildCodePage(context_);
+        if (!code) {
+            return Fail("code page", code);
+        }
+
+        code_ = Move(code.Value());
+        result = AddTab(dock, CodeTab, code_.root);
     }
 
     if (result) {

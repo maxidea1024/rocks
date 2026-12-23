@@ -1,10 +1,12 @@
 #pragma once
 
 #include <Core/Delegate.h>
+#include <Core/Math/Interval.h>
 #include <Core/Math/Rect.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
+#include <ToolElements/Code/CodeDiagnostic.h>
 #include <ToolElements/Code/CodeDocument.h>
 #include <ToolElements/Code/CodeHighlighter.h>
 #include <ToolElements/Code/CodeIndentStyle.h>
@@ -22,6 +24,7 @@
 
 namespace rocks::ui {
 
+class CodeDiagnostics;
 class CodeLineLabels;
 class CodeLineWidths;
 class CodeTokenizer;
@@ -113,6 +116,13 @@ public:
     // 찾은 자리를 칠할지다(기본 끔).
     void SetShowMatches(bool show) noexcept;
 
+    // 컴파일 결과를 밑줄과 줄 번호 칸의 표지로 보인다(53.13.7절). 앞의 목록을 대신하고 빈 목록이면
+    // 지운다. 구간이 문서 밖이면 가까운 자리로 맞춘다. 고친 줄의 것은 사라지고 나머지는 줄을
+    // 따라간다. 처음 부르면 줄 번호 칸에 표지 자리가 생긴다. 할당에 실패하면 전과 같다.
+    Result<void> SetDiagnostics(Span<const CodeDiagnostic> diagnostics) noexcept;
+    // 남아 있는 것이다. 문서 순서다.
+    Span<const CodeDiagnostic> Diagnostics() const noexcept;
+
     Result<void> SetTokenizer(SharedPtr<const CodeTokenizer> tokenizer) noexcept;
     void SetReadOnly(bool readOnly) noexcept;
     void SetShowLineNumbers(bool show) noexcept;
@@ -136,7 +146,7 @@ public:
     void SetScrollLeft(float left) noexcept;
 
     float LineHeight() const noexcept;
-    // 줄 번호 칸의 폭이다. 끄면 0이다.
+    // 줄 번호와 진단 표지가 놓인 칸의 폭이다. 둘 다 없으면 0이다.
     float GutterWidth() const noexcept;
     // line의 번호가 그려지는 상자다(로컬 픽셀). 번호를 보이지 않거나 화면 밖이면 비어 있다.
     Optional<Box2<float>> LineNumberBox(usize line) const noexcept;
@@ -169,6 +179,7 @@ public:
     void OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexcept override;
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
+    void OnMouseLeave(uint32 user) noexcept override;
     input::MouseCursor QueryMouseCursor(Vec2 position) const noexcept override;
     void OnPointerCaptureLost(PointerSource source, uint32 user, uint32 pointer) noexcept override;
     void ApplyStyles(const UiHostServices& host) noexcept override;
@@ -283,6 +294,18 @@ private:
     // 찾기(CodeViewSearch.cpp)
     void NotifySearchChanged() noexcept;
 
+    // 진단(CodeViewDiagnostics.cpp)
+    // line에서 밑줄 칠 가로 구간이다(글자 영역의 로컬 픽셀).
+    Interval<float> DiagnosticSpan(const CodeLineLabel& item,
+                                   const CodeDiagnostic& diagnostic) const noexcept;
+    // 로컬 자리의 진단 번호를 심한 것부터 준다.
+    void FindDiagnostics(Vec2 local, Array<usize>& out) noexcept;
+    void UpdateHover(Optional<Vec2> local) noexcept;
+    Result<SharedPtr<Element>> MakeHoverToolTip() noexcept;
+    Result<void> PaintDiagnostics(PaintList& list, int32 layer) const noexcept;
+    Result<void> PaintMarkers(PaintList& list, int32 layer) const noexcept;
+    ColorRef DiagnosticColor(CodeDiagnosticSeverity severity) const noexcept;
+
     // 그리기(CodeViewPaint.cpp)
     Result<void> PaintMatches(PaintList& list, int32 layer) const noexcept;
     Result<void> PaintSelection(PaintList& list, int32 layer) const noexcept;
@@ -291,6 +314,7 @@ private:
                                     int32 layer) const noexcept;
     Result<void> PaintComposition(PaintList& list, int32 layer) const noexcept;
     Result<void> PaintGutter(PaintList& list, int32 layer) const noexcept;
+    Result<void> PaintLineNumbers(PaintList& list, int32 layer) const noexcept;
 
     // IME(CodeViewComposition.cpp)
     // 문맥의 글이다. 이어야 하면 scratch에 만든다.
@@ -311,6 +335,9 @@ private:
     CodeHighlighter highlighter_;
     CodeSearch search_;
     bool showMatches_ = false;
+    UniquePtr<CodeDiagnostics> diagnostics_;
+    // 포인터가 가리키는 진단이다. 툴팁이 보인다.
+    Array<usize> hovered_;
     CodeEditorStyle style_;
     bool styleExplicit_ = false;
     UniquePtr<CodeLineLabels> labels_;

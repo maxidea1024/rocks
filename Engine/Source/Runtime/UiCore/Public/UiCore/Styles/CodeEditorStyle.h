@@ -47,6 +47,10 @@ struct CodeEditorStyle {
     ColorRef lineNumber{};
     ColorRef currentLineNumber{};
     CodeSyntaxColors syntax{};
+    // 진단의 물결 밑줄과 표지다.
+    ColorRef diagnosticError{};
+    ColorRef diagnosticWarning{};
+    ColorRef diagnosticInfo{};
     // 줄 번호의 양옆과, 줄 번호 칸과 글자 사이다.
     float gutterGap = 0.0f;
     float textGap = 0.0f;
