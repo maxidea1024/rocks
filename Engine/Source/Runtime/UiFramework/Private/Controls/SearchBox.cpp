@@ -439,4 +439,8 @@ Result<void> SearchBox::Arrange(const Geometry& geometry) noexcept {
     return arranged;
 }
 
+AccessibleRole SearchBox::GetAccessibleRole() const noexcept {
+    return AccessibleRole::TextEdit;
+}
+
 } // namespace rocks::ui

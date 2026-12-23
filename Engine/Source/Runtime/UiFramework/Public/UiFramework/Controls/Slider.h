@@ -14,6 +14,11 @@ class ROCKS_UIFRAMEWORK_API Slider : public Frame {
 
 public:
     AccessibleRole GetAccessibleRole() const noexcept override;
+    // 수 값이다. 잠갔으면 읽기 전용이고 SetNumber를 받지 않는다.
+    Result<void> GetAccessibleValue(AccessibleValue& value) const noexcept override;
+    AccessibleActions GetAccessibleActions() const noexcept override;
+    bool PerformAccessibleAction(AccessibleAction action,
+                                 const AccessibleArgument& argument) noexcept override;
     explicit Slider(Allocator& allocator) noexcept;
 
     virtual Result<void> SetRange(float minimum, float maximum) noexcept;

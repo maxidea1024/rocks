@@ -1621,8 +1621,4 @@ Result<void> PropertyGrid::OnPaintOverlay(PaintList& list, int32 layer) const no
     return Element::OnPaintOverlay(list, layer);
 }
 
-AccessibleRole PropertyGrid::GetAccessibleRole() const noexcept {
-    return AccessibleRole::Tree;
-}
-
 } // namespace rocks::ui

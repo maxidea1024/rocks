@@ -84,6 +84,8 @@ public:
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     // 받은 초점은 안쪽 상자로 넘긴다(UE SSearchBox — 상자가 다시 편집기로 넘긴다, 22.2절).
     SharedPtr<Element> FocusDelegate() const noexcept override;
+    // EditableTextBox와 같이 안쪽 편집기와 접근성 노드 하나가 된다.
+    AccessibleRole GetAccessibleRole() const noexcept override;
 
 private:
     void ApplyStyles(const UiHostServices& host) noexcept override;

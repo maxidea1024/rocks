@@ -24,6 +24,11 @@ public:
     // 메뉴 항목 역할이다(Docs/Design/UiToolkit 32.4절 — 체크 항목은 checked 상태를 함께 알린다).
     AccessibleRole GetAccessibleRole() const noexcept override;
     AccessibleState GetAccessibleState() const noexcept override;
+    // 하위 메뉴 항목은 Expand·Collapse(펼치면 첫 항목으로 초점이 간다), 체크 항목은 Toggle, 그 밖은
+    // Invoke다.
+    AccessibleActions GetAccessibleActions() const noexcept override;
+    bool PerformAccessibleAction(AccessibleAction action,
+                                 const AccessibleArgument& argument) noexcept override;
     struct Args {
         SharedPtr<TextLabel> label{};
         // 단축키 글자(Small)다. 없으면 칸을 비운다.

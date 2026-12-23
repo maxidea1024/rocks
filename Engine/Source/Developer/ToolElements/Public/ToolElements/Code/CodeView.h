@@ -173,6 +173,8 @@ public:
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
     bool IsInteractable() const noexcept override;
     bool SupportsKeyboardFocus() const noexcept override;
+    // 편집 칸이다. 글 전체를 값으로 내주지는 않는다(큰 글을 읽을 때마다 복사하지 않게).
+    AccessibleRole GetAccessibleRole() const noexcept override;
     const StyleBrush* FocusOutlineBrush() const noexcept override;
     void OnFocusReceived(uint32 user) noexcept override;
     void OnFocusLost(uint32 user) noexcept override;

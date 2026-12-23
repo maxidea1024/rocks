@@ -243,6 +243,10 @@ Text ActionButton::DefaultAccessibleText() const noexcept {
     return text_.Clone();
 }
 
+AccessibleActions ActionButton::GetAccessibleActions() const noexcept {
+    return IsCombo() ? MenuAnchor::GetAccessibleActions() : Button::GetAccessibleActions();
+}
+
 void ActionButton::ApplyStyles(const UiHostServices& host) noexcept {
     MenuAnchor::ApplyStyles(host);
     if (!label_) {

@@ -286,7 +286,8 @@ TEST(ToolElements_CommandBindingTableFiltersCollapsesAndResets) {
     CHECK(view.VisibleRows().Size() == 1);
     REQUIRE(ExpandFileGroup(view, bench));
     CHECK(view.VisibleRows().Size() == 3);
-    CHECK(view.GetAccessibleRole() == AccessibleRole::List);
+    // 목록 역할은 안쪽 목록이 갖는다(틀은 이름이 없으면 접근성 트리에서 빠진다).
+    CHECK(view.GetAccessibleRole() == AccessibleRole::Group);
 
     // 낱말(이름·설명), keybind:"…" 정확 일치, unbound, context:.
     REQUIRE(view.SetSearchText("level"));

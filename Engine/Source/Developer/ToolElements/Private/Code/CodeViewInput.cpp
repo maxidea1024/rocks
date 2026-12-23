@@ -42,6 +42,10 @@ bool CodeView::SupportsKeyboardFocus() const noexcept {
     return true;
 }
 
+AccessibleRole CodeView::GetAccessibleRole() const noexcept {
+    return AccessibleRole::TextEdit;
+}
+
 const StyleBrush* CodeView::FocusOutlineBrush() const noexcept {
     return nullptr;
 }

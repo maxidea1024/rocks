@@ -1,0 +1,157 @@
+#include <Core/Diagnostics/Log.h>
+#include <UiFramework/Lists/ListView.h>
+
+namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogListAccessibility{"UiFramework.ListAccessibility"};
+
+} // namespace
+
+AccessibleRole ListView::GetAccessibleRole() const noexcept {
+    return AccessibleRole::List;
+}
+
+AccessibleState ListView::GetAccessibleState() const noexcept {
+    AccessibleState state;
+    if (selectionMode_ != ListSelectionMode::None) {
+        state.multiSelect = selectionMode_ == ListSelectionMode::Multi;
+    }
+
+    return state;
+}
+
+Optional<usize> ListView::FindRow(const Element& child) const noexcept {
+    for (usize row = 0; row < items_.Size(); ++row) {
+        if (ChildAt(row) == &child) {
+            return row;
+        }
+    }
+
+    return {};
+}
+
+void ListView::DescribeAccessibleChild(const Element& child, AccessibleItem& item) const noexcept {
+    const Optional<usize> row = FindRow(child);
+    if (!row) {
+        return;
+    }
+
+    // 버튼으로 만든 행(콤보 항목 등)도 목록 안에서는 항목이다.
+    if (item.role == AccessibleRole::Group || item.role == AccessibleRole::Button) {
+        item.role = AccessibleRole::ListItem;
+    }
+
+    const TableItem& data = items_[*row];
+    item.state.position = data.listIndex + 1;
+    item.state.setSize = ItemCount();
+    if (selectionMode_ != ListSelectionMode::None && source_.IsItemSelectable(data)) {
+        const bool selected = IsSelected(data.key);
+        item.state.selected = selected;
+        item.actions.Add(AccessibleAction::Select);
+        if (selectionMode_ == ListSelectionMode::Multi) {
+            item.actions.Add(AccessibleAction::AddToSelection);
+        }
+
+        if (selectionMode_ != ListSelectionMode::Single) {
+            item.actions.Add(AccessibleAction::RemoveFromSelection);
+        }
+    }
+
+    if (itemClicked_ || itemDoubleClicked_) {
+        item.actions.Add(AccessibleAction::Invoke);
+    }
+}
+
+bool ListView::PerformAccessibleChildAction(Element& child, AccessibleAction action,
+                                            const AccessibleArgument&) noexcept {
+    ReanchorIndices();
+    const Optional<usize> row = FindRow(child);
+    const Optional<uint32> index = row ? RowIndex(*row) : Optional<uint32>{};
+    if (!index) {
+        // 다시 채움으로 목록에서 빠진 행이다.
+        return false;
+    }
+
+    const TableItem data = items_[*row];
+    const uint64 key = data.key;
+    const bool selectable = selectionMode_ != ListSelectionMode::None &&
+                            source_.IsItemSelectable(data) && source_.IsRowSelectable(child, data);
+    Result<void> changed = Result<void>::Success();
+    switch (action) {
+    case AccessibleAction::Select:
+        if (!selectable) {
+            return false;
+        }
+
+        SetNavigationIndex(*index, key);
+        SetRangeAnchor(*index, key);
+        changed = ReplaceSelection(key, SelectionCause::Key);
+        break;
+    case AccessibleAction::AddToSelection:
+        // 하나만 고르는 목록에 더하기를 부탁하면 앞 선택이 사라지므로 받지 않는다.
+        if (!selectable || selectionMode_ != ListSelectionMode::Multi) {
+            return false;
+        }
+
+        SetNavigationIndex(*index, key);
+        SetRangeAnchor(*index, key);
+        changed = ChangeItemSelection(key, true, SelectionCause::Key);
+        break;
+    case AccessibleAction::RemoveFromSelection:
+        if (!selectable || selectionMode_ == ListSelectionMode::Single) {
+            return false;
+        }
+
+        changed = ChangeItemSelection(key, false, SelectionCause::Key);
+        break;
+    case AccessibleAction::Invoke:
+        if (!itemClicked_ && !itemDoubleClicked_) {
+            return false;
+        }
+
+        SetNavigationIndex(*index, key);
+        if (selectable) {
+            SetRangeAnchor(*index, key);
+            changed = ReplaceSelection(key, SelectionCause::Key);
+        }
+
+        if (changed) {
+            itemClicked_.ExecuteIfBound(key);
+            itemDoubleClicked_.ExecuteIfBound(key);
+        }
+
+        break;
+    case AccessibleAction::Focus:
+    case AccessibleAction::Toggle:
+    case AccessibleAction::Expand:
+    case AccessibleAction::Collapse:
+    case AccessibleAction::SetText:
+    case AccessibleAction::SetNumber:
+    case AccessibleAction::ScrollIntoView:
+        return false;
+    }
+
+    if (!changed) {
+        Log::Warning(LogListAccessibility, "The list could not change the selection: {Error}",
+                     ErrorCodeName(changed.Error()));
+    }
+
+    return static_cast<bool>(changed);
+}
+
+bool ListView::RevealDescendant(const SharedPtr<Element>& child) noexcept {
+    for (usize row = 0; child && row < items_.Size(); ++row) {
+        if (!child->IsWithin(*ChildAt(row))) {
+            continue;
+        }
+
+        const Optional<uint32> index = RowIndex(row);
+        return index && ScrollIndexIntoView(*index);
+    }
+
+    return false;
+}
+
+} // namespace rocks::ui

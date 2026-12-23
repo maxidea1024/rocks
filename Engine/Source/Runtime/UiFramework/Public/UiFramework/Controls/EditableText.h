@@ -114,6 +114,17 @@ public:
     TextLabel& Label() const noexcept;
     // 조합을 버린다. 미리보기와 IME 조합이 함께 취소된다.
     void CancelComposition() noexcept;
+
+    AccessibleRole GetAccessibleRole() const noexcept override;
+    // 확정된 글자다. 비밀번호 칸은 글자 대신 표지만 준다.
+    Result<void> GetAccessibleValue(AccessibleValue& value) const noexcept override;
+    // SetText는 전체를 골라 친 것과 같다(되돌리기에 남고 변경을 알린다). 초점이 없으면 초점이 나갈
+    // 때처럼 확정도 알린다(TextCommitReason::FocusLost). 읽기 전용이면 받지 않는다.
+    AccessibleActions GetAccessibleActions() const noexcept override;
+    bool PerformAccessibleAction(AccessibleAction action,
+                                 const AccessibleArgument& argument) noexcept override;
+    // 이름을 정하지 않았으면 안내 문구가 이름이다.
+    Text DefaultAccessibleText() const noexcept override;
     void ClearHistory() noexcept;
     void MoveCaret(usize pos, bool extend) noexcept;
 

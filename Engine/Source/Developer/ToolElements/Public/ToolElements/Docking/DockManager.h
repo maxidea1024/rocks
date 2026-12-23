@@ -117,6 +117,14 @@ public:
     // 33.19절). 오류: 모르는 id NotFound, 탭 생성 중 Busy, 그 밖은 배치 오류.
     Result<void> OpenTab(StringView id) noexcept;
     Result<void> ActivateTab(StringView id) noexcept;
+    // 탭 머리를 TabItem으로 알린다(고른 탭인지, 묶음 안 순서, 고르는 동작). 탭 머리는 이 화면의
+    // 직접 자식이라 이 화면이 탭 묶음(TabList)이다.
+    AccessibleRole GetAccessibleRole() const noexcept override;
+    AccessibleState GetAccessibleState() const noexcept override;
+    void DescribeAccessibleChild(const Element& child,
+                                 AccessibleItem& item) const noexcept override;
+    bool PerformAccessibleChildAction(Element& child, AccessibleAction action,
+                                      const AccessibleArgument& argument) noexcept override;
     // 탭을 닫고 그 자리를 기억한다(같은 묶음의 남은 탭과 같은 묶음, 묶음이 비면 형제 가지 첫 묶음
     // 옆 — 분할 방향·몫 그대로, 루트 혼자였으면 앞 기억을 둔다).
     Result<void> CloseTab(StringView id) noexcept;

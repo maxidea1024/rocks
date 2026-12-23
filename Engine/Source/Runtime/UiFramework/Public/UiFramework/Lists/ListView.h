@@ -39,6 +39,16 @@ class ROCKS_UIFRAMEWORK_API ListView : public Element {
 
 public:
     AccessibleRole GetAccessibleRole() const noexcept override;
+    // 고를 수 있는 목록이면 여럿을 고를 수 있는지를 알린다.
+    AccessibleState GetAccessibleState() const noexcept override;
+    // 행의 접근성 정보와 고르기를 목록이 맡는다(Docs/Design/UiToolkit 53.14.3절): 역할(행이 정하지
+    // 않았으면 ListItem), 골랐는지, 전체 중 순서, 고르는 동작. 두 번 누름이나 누름을 듣는 목록의
+    // 행은 Invoke도 받는다(고른 뒤 그 콜백을 부른다). 선택 바뀜 까닭은 Key다.
+    void DescribeAccessibleChild(const Element& child,
+                                 AccessibleItem& item) const noexcept override;
+    bool PerformAccessibleChildAction(Element& child, AccessibleAction action,
+                                      const AccessibleArgument& argument) noexcept override;
+    bool RevealDescendant(const SharedPtr<Element>& child) noexcept override;
     ListView(Allocator& allocator, TableRowSource& source) noexcept;
     // 공유 소스를 넘기면 뷰가 마지막 행을 반납할 때까지 모델을 붙잡는다.
     ListView(Allocator& allocator, const SharedRef<TableRowSource>& source) noexcept;
@@ -253,6 +263,8 @@ protected:
     // index 행으로 user 초점만 옮긴다(선택은 그대로 — 트리 펼치기·접기가 다시 채운 뒤 같은 항목으로
     // 초점을 되돌린다, 26.10절). 범위 밖은 InvalidArgument다.
     Result<void> FocusIndex(uint32 index, uint32 user) noexcept;
+    // child가 붙은 행이면 그 행 번호다(막대 등은 빈 값).
+    Optional<usize> FindRow(const Element& child) const noexcept;
     // Arrange 안(행 묶기·배치 콜백 포함)이면 참이다. 파생 뷰는 이때 항목 목록을 바꾸지 않는다.
     bool IsArranging() const noexcept;
     virtual uint32 Columns(float width) const noexcept;

@@ -527,6 +527,22 @@ void Button::Activate(uint32 user, FocusCause cause) noexcept {
     onClicked_.ExecuteIfBound();
 }
 
+AccessibleActions Button::GetAccessibleActions() const noexcept {
+    return AccessibleActions(AccessibleAction::Invoke);
+}
+
+bool Button::PerformAccessibleAction(AccessibleAction action,
+                                     const AccessibleArgument& argument) noexcept {
+    const bool press = action == AccessibleAction::Invoke || action == AccessibleAction::Toggle ||
+                       action == AccessibleAction::Select;
+    if (!press || !GetAccessibleActions().Contains(action)) {
+        return false;
+    }
+
+    Activate(argument.user, FocusCause::Navigation);
+    return true;
+}
+
 AccessibleRole Button::GetAccessibleRole() const noexcept {
     return AccessibleRole::Button;
 }

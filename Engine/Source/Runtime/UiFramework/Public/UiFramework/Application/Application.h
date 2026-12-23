@@ -295,8 +295,22 @@ public:
     Result<void> SetToolTipTiming(double delay, double fade) noexcept;
     double ToolTipDelay() const noexcept;
     double ToolTipFade() const noexcept;
-    // 활성 화면의 접근성 트리를 부모 우선으로 복사한다. 첫 노드의 parent는 IndexNone이다.
+    // 활성 화면의 접근성 트리를 부모 우선으로 복사한다. 이름도 값도 동작도 없는 배치용 틀과 버튼
+    // 안의 글자는 빠지고 그 자식은 위 노드에 붙는다(Docs/Design/UiToolkit 53.14.3절). 그래서 맨 위
+    // 노드(parent가 IndexNone)는 여럿일 수 있다. focused는 user의 초점이다.
     Result<Array<AccessibleNode>> AccessibleTree(uint32 user = 0) const noexcept;
+    // 판독기나 자동화 도구가 부탁한 동작을 한다. 사람이 조작한 것과 같은 알림이 온다. 했으면
+    // 참이다. 요소가 이 창의 트리에 없거나, 숨었거나, 꺼졌거나(ScrollIntoView는 꺼져도 한다), 그
+    // 동작을 받지 않으면 아무것도 하지 않고 거짓이다. 입력 처리와 같은 때(프레임 시작)에 부른다.
+    //
+    // 사용 예:
+    //   for (const AccessibleNode& node : tree) {
+    //       if (node.name.View() == "Save") {
+    //           (void)app.PerformAccessibleAction(node.native.Lock(), AccessibleAction::Invoke);
+    //       }
+    //   }
+    bool PerformAccessibleAction(const SharedPtr<Element>& element, AccessibleAction action,
+                                 const AccessibleArgument& argument = {}) noexcept;
     bool IsToolTipOpen(uint32 user) const noexcept;
     void CloseToolTip(uint32 user) noexcept;
     // content를 그 사용자의 툴팁으로 지연 없이 연다(Docs/Design/Localization 7.8절 키 보기 — 소유

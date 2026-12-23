@@ -2141,8 +2141,4 @@ PointerReply ListView::OnDragDetected(const PointerEvent& event) noexcept {
     return reply;
 }
 
-AccessibleRole ListView::GetAccessibleRole() const noexcept {
-    return AccessibleRole::List;
-}
-
 } // namespace rocks::ui

@@ -443,12 +443,30 @@ AccessibleRole MenuRow::GetAccessibleRole() const noexcept {
 }
 
 AccessibleState MenuRow::GetAccessibleState() const noexcept {
-    AccessibleState state;
+    AccessibleState state = MenuAnchor::GetAccessibleState();
     if (check_ != MenuCheckKind::None) {
         state.checked = IsChecked() ? AccessibleCheck::Checked : AccessibleCheck::Unchecked;
     }
 
     return state;
+}
+
+AccessibleActions MenuRow::GetAccessibleActions() const noexcept {
+    if (hasSubMenu_) {
+        return MenuAnchor::GetAccessibleActions();
+    }
+
+    return AccessibleActions(check_ == MenuCheckKind::None ? AccessibleAction::Invoke
+                                                           : AccessibleAction::Toggle);
+}
+
+bool MenuRow::PerformAccessibleAction(AccessibleAction action,
+                                      const AccessibleArgument& argument) noexcept {
+    if (hasSubMenu_ && action == AccessibleAction::Expand) {
+        return IsOpen() || static_cast<bool>(OpenSubMenuFocused(argument.user));
+    }
+
+    return MenuAnchor::PerformAccessibleAction(action, argument);
 }
 
 } // namespace rocks::ui

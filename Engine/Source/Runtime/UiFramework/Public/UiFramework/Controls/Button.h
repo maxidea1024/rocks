@@ -49,6 +49,11 @@ class ROCKS_UIFRAMEWORK_API Button : public Frame {
 
 public:
     AccessibleRole GetAccessibleRole() const noexcept override;
+    // 기본은 Invoke다. 파생이 Toggle이나 Select를 받으면 GetAccessibleActions만 고치면 된다 —
+    // 셋 다 키보드로 누른 것과 같다(Docs/Design/UiToolkit 53.14.3절).
+    AccessibleActions GetAccessibleActions() const noexcept override;
+    bool PerformAccessibleAction(AccessibleAction action,
+                                 const AccessibleArgument& argument) noexcept override;
     // 바탕이 강조색(Primary 계열)이면 흰 외곽선을 쓴다.
     const StyleBrush* FocusOutlineBrush() const noexcept override;
     struct Args {
@@ -151,6 +156,9 @@ protected:
     const StyleBrush& CurrentStyleBrush(bool disabled) const noexcept;
     ColorRef PaintForegroundColor(bool disabled) const noexcept override;
 
+    // 사용자와 입력을 기억하고 OnActivated와 클릭 콜백을 부른다. 콜백이 이 버튼을 해제할 수 있으니
+    // 부르는 쪽이 소유 참조를 쥔다.
+    void Activate(uint32 user, FocusCause cause) noexcept;
     // 입력 방식과 무관하게 활성화될 때 호출한다.
     virtual void OnActivated() noexcept;
     // 앱 스타일 "Button"(SetThemeStyle을 불렀으면 그 이름)을 적용한다(명시 스타일이면 그대로
@@ -176,7 +184,6 @@ private:
     void ReleasePointer() noexcept;
     // 눌림 상태가 바뀌면 스타일 여백 + 파생 형식 여백 + 내용 여백을 다시 정한다(UE UpdatePadding).
     void UpdatePadding() noexcept;
-    void Activate(uint32 user, FocusCause cause) noexcept;
 
     Delegate<void()> onClicked_, onPressed_, onReleased_, onHovered_, onUnhovered_;
     ButtonClickMethod clickMethod_ = ButtonClickMethod::DownAndUp,

@@ -62,6 +62,8 @@ public:
     Frame* DownArrow() const noexcept;
 
     Text DefaultAccessibleText() const noexcept override;
+    // 콤보(누름 콜백이 없음)면 펼침, 아니면 누르기다.
+    AccessibleActions GetAccessibleActions() const noexcept override;
 
 protected:
     void OnActivated() noexcept override;

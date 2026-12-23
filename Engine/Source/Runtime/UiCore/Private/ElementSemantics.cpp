@@ -390,6 +390,59 @@ Text Element::DefaultAccessibleText() const noexcept {
     return Text();
 }
 
+bool Element::HasOwnAccessibleText(bool summary) const noexcept {
+    const AccessibleBehavior behavior =
+        semantics_ ? (summary ? semantics_->summaryBehavior : semantics_->behavior)
+                   : AccessibleBehavior::Auto;
+    switch (behavior) {
+    case AccessibleBehavior::Custom:
+        return (summary ? semantics_->summary : semantics_->name).IsValid();
+    case AccessibleBehavior::ToolTip:
+        return semantics_->tipText.IsValid();
+    case AccessibleBehavior::Auto:
+        return DefaultAccessibleText().IsValid();
+    case AccessibleBehavior::Summary:
+        return true;
+    case AccessibleBehavior::Excluded:
+        break;
+    }
+
+    return false;
+}
+
+Result<void> Element::GetToolTipText(String& output) const noexcept {
+    if (!semantics_ || !semantics_->tipText.IsValid()) {
+        output.Clear();
+        return Result<void>::Success();
+    }
+
+    return ResolveAccessibleText(semantics_->tipText, output);
+}
+
+Result<void> Element::GetAccessibleValue(AccessibleValue&) const noexcept {
+    return Result<void>::Success();
+}
+
+AccessibleActions Element::GetAccessibleActions() const noexcept {
+    return {};
+}
+
+bool Element::PerformAccessibleAction(AccessibleAction, const AccessibleArgument&) noexcept {
+    return false;
+}
+
+void Element::DescribeAccessibleChild(const Element&, AccessibleItem&) const noexcept {
+}
+
+bool Element::PerformAccessibleChildAction(Element&, AccessibleAction,
+                                           const AccessibleArgument&) noexcept {
+    return false;
+}
+
+bool Element::RevealDescendant(const SharedPtr<Element>&) noexcept {
+    return false;
+}
+
 Result<void> Element::ResolveAccessibleText(const Text& text, String& output) const noexcept {
     // 해석 실패(한도 초과)는 ResolveDisplayText가 Error를 남기고 원문 패턴을 담았다 — 요소 하나
     // 때문에 접근성 트리 전체가 끊기지 않게 질의는 성공으로 둔다(Docs/Design/Localization 9.2b절).

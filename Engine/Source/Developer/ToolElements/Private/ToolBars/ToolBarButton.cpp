@@ -202,6 +202,10 @@ AccessibleState ToolBarButton::GetAccessibleState() const noexcept {
     return state;
 }
 
+AccessibleActions ToolBarButton::GetAccessibleActions() const noexcept {
+    return AccessibleActions(IsToggle() ? AccessibleAction::Toggle : AccessibleAction::Invoke);
+}
+
 Text ToolBarButton::DefaultAccessibleText() const noexcept {
     // 아이콘만 보여도 이름은 라벨이다(라벨이 비면 툴팁).
     if (!block_) {

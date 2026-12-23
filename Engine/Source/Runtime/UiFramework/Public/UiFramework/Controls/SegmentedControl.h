@@ -80,6 +80,7 @@ public:
     bool SupportsKeyboardFocus() const noexcept override;
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
     AccessibleRole GetAccessibleRole() const noexcept override;
+    AccessibleState GetAccessibleState() const noexcept override;
 
 protected:
     // 스타일을 정하지 않았으면 활성 "SegmentedControl"을, 간격 키를 다시 넣는다.

@@ -28,6 +28,8 @@ class ROCKS_UIFRAMEWORK_API ProgressBar : public Frame {
 
 public:
     AccessibleRole GetAccessibleRole() const noexcept override;
+    // 읽기 전용 0–1이다. 끝을 모르는 진행(marquee)이면 값이 없다.
+    Result<void> GetAccessibleValue(AccessibleValue& value) const noexcept override;
     struct Args {
         ElementChild content{};
         // 바탕 brush에 곱한다(바탕 모양은 스타일 — UE FProgressBarStyle.BackgroundImage).

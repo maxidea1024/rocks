@@ -1238,10 +1238,6 @@ PointerReply OutputLog::OnPointerEvent(const PointerEvent& event) noexcept {
     return Element::OnPointerEvent(event);
 }
 
-AccessibleRole OutputLog::GetAccessibleRole() const noexcept {
-    return AccessibleRole::Group;
-}
-
 void OutputLog::OnUiHostServicesChanged() noexcept {
     timer_.Reset();
     Element::OnUiHostServicesChanged();
