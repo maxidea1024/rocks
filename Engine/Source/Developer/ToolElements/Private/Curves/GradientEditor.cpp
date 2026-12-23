@@ -1,3 +1,4 @@
+#include "../Editing/OverlappedKeys.h"
 #include "CurveKeyDrag.h"
 #include "GradientStopTable.h"
 
@@ -86,7 +87,7 @@ usize ChannelOf(CurveId curve) noexcept {
 
 const CurveKeyView* FindKeyAt(Span<const CurveKeyView> keys, double time) noexcept {
     for (const CurveKeyView& key : keys) {
-        if (math::Abs(key.time - time) <= CurveKeyOverlapTime) {
+        if (math::Abs(key.time - time) <= KeyOverlapTime) {
             return &key;
         }
     }
@@ -328,7 +329,7 @@ void GradientEditor::Sync() noexcept {
             break;
         }
 
-        if (!next && math::Abs(stop.time - selected_->time) <= CurveKeyOverlapTime) {
+        if (!next && math::Abs(stop.time - selected_->time) <= KeyOverlapTime) {
             next = stop;
         }
     }
@@ -506,7 +507,7 @@ Result<void> GradientEditor::AddStop(GradientStopKind kind, double time,
     Sync();
     const auto selectAt = [this, kind, time]() noexcept {
         for (const GradientStopMark& stop : table_->Stops(kind)) {
-            if (math::Abs(stop.time - time) <= CurveKeyOverlapTime) {
+            if (math::Abs(stop.time - time) <= KeyOverlapTime) {
                 SelectMark(stop);
                 return true;
             }

@@ -8,9 +8,6 @@
 
 namespace rocks::ui {
 
-// 시간이 이만큼보다 가까운 두 키는 겹친 키다(UE KINDA_SMALL_NUMBER).
-inline constexpr double CurveKeyOverlapTime = 1.0e-4;
-
 // 여러 곡선의 키를 함께 옮기는 동안의 처음 값이다(Docs/Design/UiToolkit 53.12.4절 규칙 1–4 — UE
 // FCurveEditorDragOperation_MoveKeys). 되돌리기 묶음은 부르는 쪽이 연다. 움직임마다 처음 값에 전체
 // 이동량을 더하므로 오차가 쌓이지 않는다.

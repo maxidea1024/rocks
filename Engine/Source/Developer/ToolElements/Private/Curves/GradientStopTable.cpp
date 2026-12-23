@@ -1,3 +1,4 @@
+#include "../Editing/OverlappedKeys.h"
 #include "GradientStopTable.h"
 
 #include "CurveKeyDrag.h"
@@ -139,7 +140,7 @@ Result<void> GradientStopTable::BuildStops() noexcept {
         const double last = math::Max(keys[0]->time, math::Max(keys[1]->time, keys[2]->time));
         bool paired = true;
         for (usize i = 0; i < 3; ++i) {
-            if (last - keys[i]->time > CurveKeyOverlapTime) {
+            if (last - keys[i]->time > KeyOverlapTime) {
                 paired = false;
                 ++at[i];
             }

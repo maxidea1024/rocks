@@ -1,5 +1,7 @@
 #include "CurveKeyDrag.h"
 
+#include "../Editing/OverlappedKeys.h"
+
 #include <Core/Containers/HashSet.h>
 
 namespace rocks::ui {
@@ -137,31 +139,13 @@ Result<void> CurveKeyDrag::RemoveOverlappedIn(const Group& group) noexcept {
         }
     }
 
-    // 시간이 이어서 겹친 키 묶음마다 옮긴 키 가운데 마지막 하나만 남긴다. 옮긴 키가 없는 묶음은
-    // 건드리지 않는다.
     Array<CurveKeyHandle> removed(allocator_);
-    for (usize begin = 0; begin < keys.Size();) {
-        usize end = begin + 1;
-        usize kept = moved.Contains(keys[begin].handle.value) ? begin : keys.Size();
-        while (end < keys.Size() && keys[end].time - keys[end - 1].time <= CurveKeyOverlapTime) {
-            kept = moved.Contains(keys[end].handle.value) ? end : kept;
-            ++end;
-        }
-
-        for (usize i = begin; kept != keys.Size() && i < end; ++i) {
-            if (i == kept) {
-                continue;
-            }
-
-            if (auto added = removed.TryPushBack(keys[i].handle); !added) {
-                return added;
-            }
-        }
-
-        begin = end;
-    }
-
-    return removed.IsEmpty() ? Result<void>::Success() : group.source->RemoveKeys(removed.View());
+    auto collected = VisitOverlappedKeys(
+        keys.Size(), [&](usize i) noexcept { return keys[i].time; },
+        [&](usize i) noexcept { return moved.Contains(keys[i].handle.value); },
+        [&](usize i) noexcept { return removed.TryPushBack(keys[i].handle); });
+    return collected && !removed.IsEmpty() ? group.source->RemoveKeys(removed.View())
+                                           : rocks::Move(collected);
 }
 
 } // namespace rocks::ui

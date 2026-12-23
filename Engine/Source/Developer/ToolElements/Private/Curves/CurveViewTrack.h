@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Editing/OverlappedKeys.h"
 #include "CurveKeyDrag.h"
 #include "CurveTangentHandles.h"
 
@@ -34,8 +35,8 @@ struct CurveView::Track {
 
     // time과 겹친 키의 번호다. 없으면 keys.Size()다.
     usize FindKeyAt(double time) const noexcept {
-        const usize at = FirstKeyFrom(time - CurveKeyOverlapTime);
-        return at < keys.Size() && keys[at].time <= time + CurveKeyOverlapTime ? at : keys.Size();
+        const usize at = FirstKeyFrom(time - KeyOverlapTime);
+        return at < keys.Size() && keys[at].time <= time + KeyOverlapTime ? at : keys.Size();
     }
 
     bool HasKeyAt(double time) const noexcept {
