@@ -2127,7 +2127,7 @@ Unreal에서 참고할 대상은 작업 흐름·데이터 규약·검증 체계�
 | Gameplay Tags / GAS | attribute set, effect·stacking·duration, ability task, cue, prediction key | tag P1 M4, 능력 체계 P2 M6 |
 | Asset Manager / Data Asset | primary asset 유형, named bundle, load lease, dependency audit, typed table·registry | P1 · M3–M5 |
 | Enhanced Input / Common UI 계열 | action/context·rebinding·입력 장치 전환·focus·modal stack | P1 · M4–M5 |
-| Game Features / Plugins | feature lifecycle, component/input/data 등록 token, content mount | P2 · M6 |
+| Game Features / Plugins([상세](ModularGameplay/README.ko.md)) | feature lifecycle, component/input/data 등록 token, content mount | P2 · M6 |
 | Sequencer / cinematic tools | timeline·shot·camera·track·subsequence·runtime evaluator·render job | P1 핵심 M4, 완성 도구 M6 |
 | Control Rig / IK Retarget | rig data·constraint·IK·retarget profile, animation editor preview | P2 · M6–M7 |
 | StateTree / EQS / Smart Objects | 상태 평가·공간 query·상호작용 슬롯 예약·AI budget | P2 · M6–M7 |
@@ -2149,7 +2149,7 @@ ScopedService은 scope별로 하나의 명시 owner를 갖고 constructor에서 
 
 PrimaryAsset는 예를 들어 CharacterDefinition·MapDefinition·CutsceneDefinition처럼 직접 로드할 진입 asset이다. bundle은 Gameplay, Visual, Audio, Cinematic 등 의미별 dependency 집합이다. Asset Manager는 bundle별 LoadTicket/AssetLease와 용량 audit을 제공한다. DataAsset와 DataTable은 reflected schema·stable row ID·validation rule을 사용하고 script class default·prefab default와 우선순위를 구분한다. Asset Manager 개념은 공개 문서에서 참고한다. [S15](https://dev.epicgames.com/documentation/en-us/unreal-engine/asset-management-in-unreal-engine)
 
-GameFeature는 Installed → Registered → Loaded → Active의 상태와 역방향 전이를 갖는다. component·input context·tag rule·UI·asset registry 등록마다 해제 token을 기록한다. feature 해제는 의존 feature와 진행 중 ability·cutscene·task를 정리한 뒤 수행한다. native module 코드가 참조되는 동안 동적 unload하지 않는다. 독립 기능 활성화라는 작업 흐름을 참고한다. [S16](https://dev.epicgames.com/documentation/en-us/unreal-engine/game-features-and-modular-gameplay-in-unreal-engine)
+상세 설계는 [Modular Gameplay](ModularGameplay/README.ko.md)다. GameFeature는 Installed → Registered → Loaded → Active의 상태와 역방향 전이를 갖는다. component·input context·tag rule·UI·asset registry 등록마다 해제 token을 기록한다. feature 해제는 의존 feature와 진행 중 ability·cutscene·task를 정리한 뒤 수행한다. native module 코드가 참조되는 동안 동적 unload하지 않는다. 독립 기능 활성화라는 작업 흐름을 참고한다. [S16](https://dev.epicgames.com/documentation/en-us/unreal-engine/game-features-and-modular-gameplay-in-unreal-engine)
 
 Config는 engine default → platform → project → device profile → user → session override의 우선순위를 사용한다. 런타임 변경 가능한 CVar와 재시작이 필요한 CVar를 구분하고 값의 출처를 UI에 표시한다. quality profile은 RenderPath, AA/MSAA, upscaler, GI, shadow·streaming budget을 함께 검증한다. 개별 GPU 기능이 없을 때 설정 조합 전체가 유효하게 낮아져야 한다.
 
