@@ -68,8 +68,13 @@ struct ReleasingHost final : editor::AssetEditorListener {
         : scene(owner), type(editorType), content(opened) {
     }
 
-    void OnAssetEditorReleasing(TypeId releasing) noexcept override {
-        if (releasing != type) {
+    void OnAssetEditorReleasing(Span<const TypeId> releasing) noexcept override {
+        bool isMine = false;
+        for (const TypeId each : releasing) {
+            isMine |= each == type;
+        }
+
+        if (!isMine) {
             return;
         }
 
