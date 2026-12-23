@@ -457,6 +457,12 @@ struct MaterialCacheRig {
         return true;
     }
 
+    // 텍스처를 쓰는 머티리얼이 처음 Ready가 되게 돌린다. 첫 프레임에 머티리얼이 텍스처를 얻고 다음
+    // 프레임에 그 텍스처가 올라간다.
+    bool RunTexturedStart() noexcept {
+        return RunFrame() && RunFrame();
+    }
+
     // 텍스처의 새 판을 옮긴 뒤 머티리얼의 새 판을 verdict로 판정해 옮긴다. 새 판이 된 머티리얼은
     // changed, 텍스처만 바뀐 머티리얼은 refilled에 남는다. 옮긴 머티리얼 수를 준다.
     uint32 PublishAll(MaterialNextVerdict verdict = MaterialNextVerdict::Publish) noexcept {
@@ -676,7 +682,7 @@ bool CookProfiles(MaterialCacheRig& version, const uint64 (&slots)[2]) noexcept 
 bool StartTextured(MaterialCacheRig& rig) noexcept {
     return rig.ready && rig.AddTexture({TextureA}) && rig.AddTexture({TextureB}) &&
            rig.AddTextureMaterial(TexturedMaterial, {TextureA}) && rig.Start(true) &&
-           rig.materials->Acquire(FixedId(TexturedMaterial)).IsOk() && rig.RunFrame() &&
+           rig.materials->Acquire(FixedId(TexturedMaterial)).IsOk() && rig.RunTexturedStart() &&
            rig.InfoOf(TexturedMaterial).state == MaterialRenderState::Ready;
 }
 
@@ -840,7 +846,7 @@ TEST(WorldIntegration_MaterialRenderCacheRefreshTexture) {
     MaterialRenderCache& cache = *rig.materials;
     REQUIRE(cache.Acquire(FixedId(TexturedMaterial)));
     REQUIRE(cache.Acquire(FixedId(OtherMaterial)));
-    REQUIRE(rig.RunFrame());
+    REQUIRE(rig.RunTexturedStart());
     const MaterialRenderInfo old = rig.InfoOf(TexturedMaterial);
     const MaterialRenderInfo other = rig.InfoOf(OtherMaterial);
     REQUIRE(old.state == MaterialRenderState::Ready && other.state == MaterialRenderState::Ready);
@@ -917,7 +923,7 @@ TEST(WorldIntegration_MaterialRenderCacheRefreshTextureFailureFillsBlank) {
             rig.AddTextureMaterial(OtherMaterial, {TextureA}) && rig.Start(true));
     MaterialRenderCache& cache = *rig.materials;
     REQUIRE(cache.Acquire(FixedId(TexturedMaterial)));
-    REQUIRE(rig.RunFrame());
+    REQUIRE(rig.RunTexturedStart());
     const render::RenderHandle texture = rig.TextureOf(TextureA).handle;
     REQUIRE(!texture.IsNull());
     // 두 번째 머티리얼은 읽었지만 아직 풀지 않았다.

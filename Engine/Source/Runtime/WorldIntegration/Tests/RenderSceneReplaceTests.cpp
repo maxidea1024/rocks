@@ -236,6 +236,7 @@ TEST(WorldIntegration_RenderSceneReplaceComponentDestroyed) {
     CHECK(KeepsInstances(frame));
     rig.connection->Commit(true);
     REQUIRE(rig.world->DestroyComponent(rig.component));
+    REQUIRE(rig.world->Settle());
     // 아직 그려지지만 가리킬 컴포넌트가 없다.
     CHECK(!rig.scene->FindComponent(rig.instance).HasValue());
     REQUIRE(rig.Frame(frame));
