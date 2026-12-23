@@ -17,4 +17,8 @@ Result<void> AppendLines(Allocator& allocator, StringView text, Array<String>& o
 
 StringView LineEndingText(LineEnding ending) noexcept;
 
+// 이름을 이루는 byte인지다. ASCII 밖의 byte는 이름 글자로 본다(한글 이름·주석이 연산자로 쪼개지지
+// 않게).
+bool IsWordByte(char value) noexcept;
+
 } // namespace rocks::ui

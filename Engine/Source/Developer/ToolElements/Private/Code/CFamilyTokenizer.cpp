@@ -1,3 +1,5 @@
+#include "CodeText.h"
+
 #include <ToolElements/Code/CFamilyTokenizer.h>
 
 namespace rocks::ui {
@@ -11,12 +13,6 @@ enum LineState : uint32 {
 
 bool IsDigit(char value) noexcept {
     return value >= '0' && value <= '9';
-}
-
-// ASCII 밖의 byte는 이름 글자로 본다(한글 이름·주석이 연산자로 쪼개지지 않게).
-bool IsWordByte(char value) noexcept {
-    return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z') || value == '_' ||
-           IsDigit(value) || (static_cast<uint8>(value) & 0x80u) != 0;
 }
 
 bool IsSpace(char value) noexcept {

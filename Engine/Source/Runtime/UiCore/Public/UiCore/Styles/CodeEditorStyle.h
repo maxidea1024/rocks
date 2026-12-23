@@ -38,6 +38,9 @@ struct CodeEditorStyle {
     ColorRef selection{};
     // 초점이 없을 때의 선택이다.
     ColorRef inactiveSelection{};
+    // 찾은 자리다. 색에 불투명도를 곱한다.
+    ColorRef searchMatch{};
+    float searchMatchOpacity = 0.0f;
     ColorRef caret{};
     // IME 조합 중인 글자의 점선 밑줄이다.
     ColorRef composition{};
@@ -47,6 +50,9 @@ struct CodeEditorStyle {
     // 줄 번호의 양옆과, 줄 번호 칸과 글자 사이다.
     float gutterGap = 0.0f;
     float textGap = 0.0f;
+    // 찾기 칸의 바탕과, 칸 둘레와 부품 사이다.
+    ColorRef findBar{};
+    float findBarGap = 0.0f;
     bool operator==(const CodeEditorStyle&) const noexcept = default;
 };
 

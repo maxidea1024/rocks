@@ -89,4 +89,9 @@ StringView LineEndingText(LineEnding ending) noexcept {
     return "\n";
 }
 
+bool IsWordByte(char value) noexcept {
+    return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z') || value == '_' ||
+           (value >= '0' && value <= '9') || (static_cast<uint8>(value) & 0x80u) != 0;
+}
+
 } // namespace rocks::ui

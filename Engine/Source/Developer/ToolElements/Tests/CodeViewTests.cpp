@@ -243,10 +243,11 @@ TEST(ToolElements_CodeViewScrolls) {
     CHECK(bench.Tap(Key::PageUp));
     CHECK(view.ScrollTop() == 0 && bench.CaretIs(0, 0));
     bench.SetCaret(20, 0);
-    CHECK(view.ScrollTop() == 110);
+    // 화면 밖으로 옮기면 그 줄이 가운데에 온다.
+    CHECK(view.ScrollTop() == 155);
 
     REQUIRE(bench.Wheel(1));
-    CHECK(view.ScrollTop() == 62);
+    CHECK(view.ScrollTop() == 107);
     view.SetScrollTop(1.0e9);
     CHECK(view.ScrollTop() == 400);
     // 읽기 전용이어도 스크롤한다. SetText는 처음으로 돌아간다.

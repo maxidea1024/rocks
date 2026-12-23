@@ -10,6 +10,7 @@
 namespace rocks::ui {
 
 class MenuAnchor;
+class MenuBuilder;
 class TextShaper;
 
 // 글자를 고치는 요소의 오른쪽 클릭 메뉴다(Docs/Design/UiToolkit 22.7a절 — UE
@@ -38,6 +39,8 @@ public:
         Delegate<State()> state{};
         Delegate<void(EditMenuCommand)> run{};
         Delegate<void()> closed{};
+        // 메뉴 끝에 owner의 항목을 더한다(UE ContextMenuExtender). 비우면 더하지 않는다.
+        Delegate<void(MenuBuilder&)> extend{};
     };
 
     explicit EditContextMenu(Allocator& allocator) noexcept;

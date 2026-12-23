@@ -11,8 +11,8 @@
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
-// 그리기다(Docs/Design/UiToolkit 53.13.4절): 바탕 → caret 줄 띠 → 선택 → 글자 → 조합 밑줄 →
-// caret → 줄 번호 칸.
+// 그리기다(Docs/Design/UiToolkit 53.13.4절): 바탕 → caret 줄 띠 → 찾은 자리 → 선택 →
+// 글자 → 조합 밑줄 → caret → 줄 번호 칸.
 namespace rocks::ui {
 
 namespace {
@@ -72,6 +72,10 @@ Result<void> CodeView::OnPaint(PaintList& list, int32 layer) const noexcept {
     }
 
     if (painted) {
+        painted = PaintMatches(list, layer);
+    }
+
+    if (painted) {
         painted = PaintSelection(list, layer);
     }
 
@@ -99,6 +103,67 @@ Result<void> CodeView::OnPaint(PaintList& list, int32 layer) const noexcept {
     return painted ? grab_.PaintCursor(list, geometry, layer) : Move(painted);
 }
 
+Result<void> CodeView::PaintMatches(PaintList& list, int32 layer) const noexcept {
+    const usize count = search_.Count();
+    if (!showMatches_ || count == 0) {
+        return Result<void>::Success();
+    }
+
+    const LinearColor color = WithAlpha(
+        style_.searchMatch.Resolve(list.Theme(), list.ColorContext()), style_.searchMatchOpacity);
+    for (const auto& item : labels_->Items()) {
+        const usize line = item->line;
+        // 조합 중인 줄은 미리보기라 찾은 자리와 글자가 다르다.
+        if (!item->used || item->stale || !IsLineVisible(line) ||
+            (composing_ && line == previewLine_)) {
+            continue;
+        }
+
+        const usize first = search_.FirstFrom({line, 0});
+        if (first == count || search_.Match(first).begin.line != line) {
+            continue;
+        }
+
+        // 긴 줄에 자리가 많아도 글자를 한 번만 훑는다.
+        const Geometry& geometry = item->label->GetGeometry();
+        const auto clusters = item->label->ShapedClusters();
+        usize open = count;
+        float left = 0;
+        float right = 0;
+        const auto flush = [&]() noexcept {
+            return open == count ? Result<void>::Success()
+                                 : PaintSolid(list, geometry, {{left, 0}, {right, lineHeight_}},
+                                              color, layer);
+        };
+        for (const text::VisualCluster& visual : item->label->Layout().VisualClusters()) {
+            if (visual.x + visual.advance <= scrollLeft_ || visual.x >= scrollLeft_ + viewSize_.x) {
+                continue;
+            }
+
+            const usize column = item->text.ToColumn(clusters[visual.logicalIndex].byteEnd);
+            const usize next = search_.FirstFrom({line, column});
+            const bool inside = next > first && column <= search_.Match(next - 1).end.column;
+            const usize match = inside ? next - 1 : count;
+            if (match != open || visual.x != right) {
+                if (auto painted = flush(); !painted) {
+                    return painted;
+                }
+
+                open = match;
+                left = visual.x;
+            }
+
+            right = visual.x + visual.advance;
+        }
+
+        if (auto painted = flush(); !painted) {
+            return painted;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> CodeView::PaintSelection(PaintList& list, int32 layer) const noexcept {
     // 조합 중에는 선택을 보이지 않는다(여러 줄 선택은 잠시 지워져 있다).
     if (composing_ || selection_.IsEmpty()) {
@@ -106,7 +171,9 @@ Result<void> CodeView::PaintSelection(PaintList& list, int32 layer) const noexce
     }
 
     const CodeRange range = selection_.Range();
-    const LinearColor color = (focused_ ? style_.selection : style_.inactiveSelection)
+    // 찾기 칸에서 옮겨 다니는 동안 지금 자리가 잘 보이게 한다.
+    const bool active = focused_ || (showMatches_ && search_.IndexOf(range));
+    const LinearColor color = (active ? style_.selection : style_.inactiveSelection)
                                   .Resolve(list.Theme(), list.ColorContext());
     for (const auto& item : labels_->Items()) {
         const usize line = item->line;

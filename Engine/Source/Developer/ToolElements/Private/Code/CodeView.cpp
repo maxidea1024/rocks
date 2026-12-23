@@ -37,13 +37,14 @@ usize DigitCount(usize value) noexcept {
 
 CodeView::CodeView(Allocator& allocator, SharedPtr<TextShaper> shaper, Platform platform) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
-      document_(allocator), highlighter_(allocator, document_), style_(DefaultCodeEditorStyle()),
-      contextMenu_(allocator), preview_(allocator) {
+      document_(allocator), highlighter_(allocator, document_), search_(allocator, document_),
+      style_(DefaultCodeEditorStyle()), contextMenu_(allocator), preview_(allocator) {
     SetClipToBounds(true);
     contextMenu_.SetHandlers(
         {.state = Delegate<EditContextMenu::State()>::CreateRaw(this, &CodeView::MenuState),
          .run = Delegate<void(EditMenuCommand)>::CreateRaw(this, &CodeView::RunMenuCommand),
-         .closed = Delegate<void()>::CreateRaw(this, &CodeView::OnContextMenuClosed)});
+         .closed = Delegate<void()>::CreateRaw(this, &CodeView::OnContextMenuClosed),
+         .extend = Delegate<void(MenuBuilder&)>::CreateRaw(this, &CodeView::ExtendMenu)});
 }
 
 CodeView::~CodeView() noexcept {
@@ -129,6 +130,7 @@ void CodeView::Select(const CodeSelection& selection) noexcept {
     document_.BreakMerge();
     goalX_.Reset();
     SetSelectionTo(selection, true);
+    centerCaret_ = true;
 }
 
 Result<void> CodeView::SetTokenizer(SharedPtr<const CodeTokenizer> tokenizer) noexcept {
@@ -158,6 +160,7 @@ void CodeView::SetReadOnly(bool readOnly) noexcept {
     }
 
     InvalidatePaint();
+    NotifySearchChanged();
 }
 
 void CodeView::SetShowLineNumbers(bool show) noexcept {
@@ -355,6 +358,7 @@ void CodeView::OnDocumentChanged(const CodeChange& change) noexcept {
     highlighter_.OnChanged(change);
     widths_->OnChanged(change);
     labels_->OnChanged(change);
+    search_.OnChanged(change);
     Refresh();
 }
 
@@ -459,23 +463,34 @@ void CodeView::FollowCaret() noexcept {
     const CodePosition caret = CaretPosition();
     const double top = static_cast<double>(caret.line) * lineHeight_;
     const double height = math::Min(static_cast<double>(viewSize_.y), double{lineHeight_});
-    if (top < scrollTop_) {
+    if (centerCaret_ && (top < scrollTop_ || top + height > scrollTop_ + viewSize_.y)) {
+        scrollTop_ = top - (static_cast<double>(viewSize_.y) - height) / 2;
+    } else if (top < scrollTop_) {
         scrollTop_ = top;
     } else if (top + height > scrollTop_ + viewSize_.y) {
         scrollTop_ = top + height - viewSize_.y;
     }
 
     if (const CodeLineLabel* item = labels_->Ensure(caret.line)) {
-        const float x = item->XOf(caret.column);
         const float width = CaretWidthFor(lineHeight_);
-        if (x < scrollLeft_) {
-            scrollLeft_ = x;
-        } else if (x + width > scrollLeft_ + viewSize_.x) {
-            scrollLeft_ = x + width - viewSize_.x;
+        const auto reveal = [&](usize column) noexcept {
+            const float x = item->XOf(column);
+            if (x < scrollLeft_) {
+                scrollLeft_ = x;
+            } else if (x + width > scrollLeft_ + viewSize_.x) {
+                scrollLeft_ = x + width - viewSize_.x;
+            }
+        };
+        // 고른 글의 처음도 함께 보이게 한다. 다 들어가지 않으면 caret 쪽을 보인다.
+        if (centerCaret_ && selection_.anchor.line == caret.line) {
+            reveal(selection_.anchor.column);
         }
 
+        reveal(caret.column);
         contentWidth_ = math::Max(contentWidth_, item->Width() + width);
     }
+
+    centerCaret_ = false;
 }
 
 const CodeLineLabel* CodeView::LineLabel(usize line) noexcept {
@@ -525,6 +540,10 @@ Result<void> CodeView::Arrange(const Geometry& geometry) noexcept {
 
     if (auto counted = widths_->Update(); !counted) {
         return counted;
+    }
+
+    if (auto found = search_.Update(); !found) {
+        return found;
     }
 
     UpdateHighlight();

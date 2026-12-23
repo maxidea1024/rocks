@@ -11,6 +11,7 @@
 #include <UiCore/TextInputService.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/UiTimer.h>
+#include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <UiFramework/Text/TypedText.h>
@@ -26,6 +27,10 @@ constexpr uint8 LineClicks = 3;
 // 화면 밖으로 끌 때 1초에 옮기는 거리는 벗어난 거리의 이 배다.
 constexpr float DragScrollRate = 12.0f;
 constexpr float FontSizeStep = 1.0f;
+constexpr TextLiteral ApplyChangesLabel =
+    Loc("ToolElements.CodeView.ApplyChanges", "Apply Changes", {.note = "Verb. Command name."});
+constexpr TextLiteral ToggleCommentLabel =
+    Loc("ToolElements.CodeView.ToggleComment", "Toggle Comment", {.note = "Verb. Command name."});
 
 } // namespace
 
@@ -559,6 +564,32 @@ EditContextMenu::State CodeView::MenuState() noexcept {
             .canUndo = !readOnly_ && !composing_ && document_.CanUndo(),
             .canCopy = true,
             .hasSelection = !selection_.IsEmpty()};
+}
+
+void CodeView::ExtendMenu(MenuBuilder& menu) noexcept {
+    if (readOnly_) {
+        return;
+    }
+
+    menu.BeginSection();
+    if (apply_.IsBound()) {
+        KeyChord chord;
+        chord.key = input::Key::Enter;
+        chord.alt = true;
+        menu.AddEntry(ApplyChangesLabel,
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [this]() noexcept { apply_.ExecuteIfBound(); })},
+                      chord);
+    }
+
+    KeyChord chord;
+    chord.key = input::Key::Slash;
+    chord.control = !platform_.commandIsSuper;
+    chord.super = platform_.commandIsSuper;
+    menu.AddEntry(ToggleCommentLabel,
+                  {.execute = Delegate<void()>::CreateRaw(this, &CodeView::ToggleComment),
+                   .canExecute = Delegate<bool()>::CreateRaw(this, &CodeView::CanToggleComment)},
+                  chord);
 }
 
 void CodeView::RunMenuCommand(EditMenuCommand command) noexcept {

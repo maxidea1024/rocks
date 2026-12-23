@@ -174,6 +174,7 @@ Result<SharedPtr<Element>> EditContextMenu::Make() noexcept {
     menu.BeginSection();
     menu.AddEntry(CommonText::SelectAll, {.execute = action(EditMenuCommand::SelectAll)},
                   CommandChord(input::Key::A, super));
+    handlers_.extend.ExecuteIfBound(menu);
     auto panel = menu.MakePanel();
     if (!panel) {
         return Result<SharedPtr<Element>>::Failure(panel.Error());

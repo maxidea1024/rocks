@@ -9,6 +9,7 @@ namespace rocks::ui {
 namespace {
 
 constexpr float CodeCurrentLineOpacity = 0.05f;
+constexpr float CodeSearchMatchOpacity = 0.35f;
 
 ColorRef SyntaxColor(uint8 red, uint8 green, uint8 blue) noexcept {
     return ColorRef::Specified(LinearColor::FromSRGB({red, green, blue, 255}));
@@ -20,17 +21,19 @@ bool IsValidCodeEditorStyle(const CodeEditorStyle& style) noexcept {
     const CodeSyntaxColors& syntax = style.syntax;
     for (const ColorRef* color :
          {&style.background, &style.currentLine, &style.selection, &style.inactiveSelection,
-          &style.caret, &style.composition, &style.lineNumber, &style.currentLineNumber,
-          &syntax.text, &syntax.operators, &syntax.keyword, &syntax.type, &syntax.string,
-          &syntax.number, &syntax.comment, &syntax.preprocessor, &syntax.error}) {
+          &style.searchMatch, &style.findBar, &style.caret, &style.composition, &style.lineNumber,
+          &style.currentLineNumber, &syntax.text, &syntax.operators, &syntax.keyword, &syntax.type,
+          &syntax.string, &syntax.number, &syntax.comment, &syntax.preprocessor, &syntax.error}) {
         if (!color->IsValid()) {
             return false;
         }
     }
 
     return style.currentLineOpacity >= 0 && style.currentLineOpacity <= 1 &&
+           style.searchMatchOpacity >= 0 && style.searchMatchOpacity <= 1 &&
            math::IsFinite(style.gutterGap) && style.gutterGap >= 0 &&
-           math::IsFinite(style.textGap) && style.textGap >= 0;
+           math::IsFinite(style.textGap) && style.textGap >= 0 &&
+           math::IsFinite(style.findBarGap) && style.findBarGap >= 0;
 }
 
 const CodeEditorStyle& DefaultCodeEditorStyle() noexcept {
@@ -48,12 +51,16 @@ CodeEditorStyle MakeCodeEditorStyle(const StyleMetrics& metrics) noexcept {
     code.currentLineOpacity = CodeCurrentLineOpacity;
     code.selection = edit.selection;
     code.inactiveSelection = ColorRef::FromTheme(ThemeSlot::SelectInactive);
+    code.searchMatch = ColorRef::FromTheme(ThemeSlot::AccentYellow);
+    code.searchMatchOpacity = CodeSearchMatchOpacity;
     code.caret = edit.caret;
     code.composition = edit.composition;
     code.lineNumber = ColorRef::FromTheme(ThemeSlot::Hover2);
     code.currentLineNumber = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
     code.gutterGap = metrics.spacing.medium;
     code.textGap = metrics.spacing.small;
+    code.findBar = ColorRef::FromTheme(ThemeSlot::Panel);
+    code.findBarGap = metrics.spacing.small;
     // UE StarshipStyle.cpp 8853–8861행이다. 타입 이름은 UE에 없어 Visual Studio의 색을 쓴다.
     code.syntax.text = SyntaxColor(189, 183, 107);
     code.syntax.operators = SyntaxColor(220, 220, 220);

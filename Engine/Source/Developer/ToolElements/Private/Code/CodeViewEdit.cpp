@@ -150,8 +150,10 @@ void CodeView::DeleteForward(bool word) noexcept {
 void CodeView::SetSelectionTo(const CodeSelection& selection, bool follow) noexcept {
     selection_ = {document_.Clamp(selection.anchor), document_.Clamp(selection.caret)};
     followCaret_ = followCaret_ || follow;
+    centerCaret_ = false;
     blink_.Restart(*this, focused_);
     Refresh();
+    NotifySearchChanged();
 }
 
 void CodeView::MoveCaret(CodePosition position, bool extend) noexcept {

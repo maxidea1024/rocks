@@ -8,6 +8,8 @@
 #include <ToolElements/Code/CodeDocument.h>
 #include <ToolElements/Code/CodeHighlighter.h>
 #include <ToolElements/Code/CodeIndentStyle.h>
+#include <ToolElements/Code/CodeSearch.h>
+#include <ToolElements/Code/CodeSearchStep.h>
 #include <ToolElements/Editing/PointerGrip.h>
 #include <UiCore/Element.h>
 #include <UiCore/Styles/CodeEditorStyle.h>
@@ -23,6 +25,7 @@ namespace rocks::ui {
 class CodeLineLabels;
 class CodeLineWidths;
 class CodeTokenizer;
+class MenuBuilder;
 class TextInputService;
 class TextLabel;
 class TextShaper;
@@ -97,8 +100,18 @@ public:
     void MarkSaved() noexcept;
 
     const CodeSelection& Selection() const noexcept;
-    // 문서 밖이면 가까운 자리로 맞춘다. caret이 보이게 스크롤한다.
+    // 문서 밖이면 가까운 자리로 맞춘다. caret이 화면 밖이면 그 줄이 가운데에 오게 스크롤한다.
     void Select(const CodeSelection& selection) noexcept;
+    // position의 단어다. 단어가 없으면 비어 있다.
+    Optional<CodeRange> WordAt(CodePosition position) const noexcept;
+
+    // 찾기다(53.13.6절). 찾는 글을 바꿔도 선택은 그대로다. 오류는 CodeSearch::Set과 같다.
+    Result<void> SetSearch(StringView query, CodeSearchOptions options = {}) noexcept;
+    const CodeSearch& Search() const noexcept;
+    // 찾은 자리를 고른다. 끝에서 처음으로 돈다. 찾은 자리가 없거나 조합 중이면 거짓이다.
+    bool SelectMatch(CodeSearchStep step) noexcept;
+    // 찾은 자리를 칠할지다(기본 끔).
+    void SetShowMatches(bool show) noexcept;
 
     Result<void> SetTokenizer(SharedPtr<const CodeTokenizer> tokenizer) noexcept;
     void SetReadOnly(bool readOnly) noexcept;
@@ -142,6 +155,8 @@ public:
     void SetOnApply(Delegate<void()>&& callback) noexcept;
     // Ctrl+휠로 글꼴 크기가 바뀌면 부른다. 저장은 쓰는 쪽이 한다.
     void SetOnFontSizeChanged(Delegate<void(float)>&& callback) noexcept;
+    // 찾은 자리나 선택이나 읽기 전용이 바뀔 때마다 부른다. CodeEditor가 찾기 칸을 맞추는 데 쓴다.
+    void SetOnSearchChanged(Delegate<void()>&& callback) noexcept;
 
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
@@ -260,10 +275,16 @@ private:
     void ContinueDragScroll(double seconds) noexcept;
     void ShowContextMenu(Vec2 local, FocusCause cause) noexcept;
     EditContextMenu::State MenuState() noexcept;
+    // 변경 적용과 주석 켜고 끄기를 더한다(UE와 같다).
+    void ExtendMenu(MenuBuilder& menu) noexcept;
     void RunMenuCommand(EditMenuCommand command) noexcept;
     void OnContextMenuClosed() noexcept;
 
+    // 찾기(CodeViewSearch.cpp)
+    void NotifySearchChanged() noexcept;
+
     // 그리기(CodeViewPaint.cpp)
+    Result<void> PaintMatches(PaintList& list, int32 layer) const noexcept;
     Result<void> PaintSelection(PaintList& list, int32 layer) const noexcept;
     Result<void> PaintLineSelection(PaintList& list, const CodeLineLabel& item, usize begin,
                                     usize end, bool lineBreak, LinearColor color,
@@ -288,6 +309,8 @@ private:
     Platform platform_;
     CodeDocument document_;
     CodeHighlighter highlighter_;
+    CodeSearch search_;
+    bool showMatches_ = false;
     CodeEditorStyle style_;
     bool styleExplicit_ = false;
     UniquePtr<CodeLineLabels> labels_;
@@ -313,6 +336,8 @@ private:
     float contentWidth_ = 0;
     Vec2 viewSize_{};
     bool followCaret_ = false;
+    // 따라간 자리가 화면 밖이면 가운데에 놓는다.
+    bool centerCaret_ = false;
 
     bool focused_ = false;
     uint32 focusUser_ = 0;
@@ -342,6 +367,7 @@ private:
     Delegate<void(TextCommitReason)> committed_;
     Delegate<void()> apply_;
     Delegate<void(float)> fontSizeChanged_;
+    Delegate<void()> searchChanged_;
 };
 
 } // namespace rocks::ui
