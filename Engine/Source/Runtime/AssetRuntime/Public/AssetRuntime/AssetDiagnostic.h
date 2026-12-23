@@ -74,6 +74,8 @@ enum class AssetDiagnosticCode : uint16 {
     InvalidClipData,
     UnknownBoneTrack,
     EventPropertiesDropped,
+    // 애니메이션 컴포지션(Docs/Design/AnimationComposition 4.3절 — ACM1): 규칙 위반 오류.
+    InvalidAnimationComposition,
     // Unreal 교환 묶음(UnrealExchange 10.3·10.4절 — UX1a 리더·경로 대응·순서): 오류
     // CorruptBundle·UnsupportedBundleVersion·UnrealPathTooLong·UnrealPathCollision, 경고
     // UnknownField·UnsupportedAsset·MissingUnrealDependency, 정보 UnrealPathRenamed. 종류별

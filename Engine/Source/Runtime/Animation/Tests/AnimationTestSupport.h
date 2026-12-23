@@ -122,7 +122,7 @@ inline ObjectHandle MakeSkeleton(asset_test::AssetEnv& env, uint64 id) noexcept 
 }
 
 // 모든 필드를 채운 정상 스켈레톤으로 만든다(사람 계층, 리타깃 방식, 가상 본 둘, 소켓 둘, 커브 둘,
-// 슬롯 묶음 둘, 리타깃 원본 하나, 호환 스켈레톤 하나).
+// 슬롯 그룹 둘, 리타깃 원본 하나, 호환 스켈레톤 하나).
 inline bool FillSkeleton(NamePool& names, Skeleton& skeleton) noexcept {
     Allocator& allocator = skeleton.bones.bones.GetAllocator();
     if (!BuildHierarchy(names, HumanBones, skeleton.bones)) {
@@ -173,9 +173,9 @@ inline bool FillSkeleton(NamePool& names, Skeleton& skeleton) noexcept {
         return false;
     }
 
-    AnimSlotGroup body(allocator);
+    AnimationSlotGroup body(allocator);
     body.name = Intern(names, "DefaultGroup");
-    AnimSlotGroup face(allocator);
+    AnimationSlotGroup face(allocator);
     face.name = Intern(names, "Face");
     if (!body.slots.TryPushBack(Intern(names, "DefaultSlot")) ||
         !body.slots.TryPushBack(Intern(names, "UpperBody")) ||

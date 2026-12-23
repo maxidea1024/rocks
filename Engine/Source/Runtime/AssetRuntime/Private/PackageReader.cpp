@@ -1147,6 +1147,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "UnknownBoneTrack";
     case AssetDiagnosticCode::EventPropertiesDropped:
         return "EventPropertiesDropped";
+    case AssetDiagnosticCode::InvalidAnimationComposition:
+        return "InvalidAnimationComposition";
     case AssetDiagnosticCode::CorruptBundle:
         return "CorruptBundle";
     case AssetDiagnosticCode::UnsupportedBundleVersion:

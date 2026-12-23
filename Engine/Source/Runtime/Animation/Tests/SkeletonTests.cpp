@@ -324,7 +324,7 @@ TEST(Skeleton_ValidateRejectsEachField) {
             break;
         case 22:
             copy->slotGroups[1].slots[0] =
-                Intern(env.names, "UPPERBODY"); // 다른 묶음의 슬롯과 같음
+                Intern(env.names, "UPPERBODY"); // 다른 그룹의 슬롯과 같음
             break;
         case 23:
             copy->retargetSources[0].name = Name{};

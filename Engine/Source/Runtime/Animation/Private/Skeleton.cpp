@@ -161,7 +161,7 @@ Result<void> ValidateCurves(const Skeleton& skeleton, Span<const NamedItem> bone
     return Result<void>::Success();
 }
 
-// 슬롯 하나다(묶음 번호·묶음 안 번호 — 진단 위치).
+// 슬롯 하나다(그룹 번호·그룹 안 번호 — 진단 위치).
 struct SlotRef {
     Name name;
     uint32 group = 0;
@@ -172,7 +172,7 @@ Result<void> ValidateSlotGroups(const Skeleton& skeleton, Allocator& scratch,
                                 SkeletonDiagnostic* failure) noexcept {
     Array<NamedItem> table(scratch);
     Array<NamedItem> slotTable(scratch);
-    const Span<const AnimSlotGroup> groups = skeleton.slotGroups.View();
+    const Span<const AnimationSlotGroup> groups = skeleton.slotGroups.View();
     Array<SlotRef> slots(scratch);
     for (uint32 group = 0; group < groups.Size(); ++group) {
         if (!IsUsableName(groups[group].name)) {
@@ -191,8 +191,8 @@ Result<void> ValidateSlotGroups(const Skeleton& skeleton, Allocator& scratch,
         }
     }
 
-    if (auto built =
-            BuildTable(groups, table, [](const AnimSlotGroup& item) noexcept { return item.name; });
+    if (auto built = BuildTable(groups, table,
+                                [](const AnimationSlotGroup& item) noexcept { return item.name; });
         !built) {
         return built;
     }
@@ -203,7 +203,7 @@ Result<void> ValidateSlotGroups(const Skeleton& skeleton, Allocator& scratch,
         return Invalid(failure, SkeletonIssue::InvalidSlotGroup, later, earlier);
     }
 
-    // 슬롯은 모든 묶음을 통틀어 유일하다(UE: 슬롯은 묶음 하나에만 속한다).
+    // 슬롯은 모든 그룹을 통틀어 유일하다(UE: 슬롯은 그룹 하나에만 속한다).
     if (auto built = BuildTable(Span<const SlotRef>(slots.View()), slotTable,
                                 [](const SlotRef& item) noexcept { return item.name; });
         !built) {
@@ -288,6 +288,47 @@ Result<void> ValidateSkeleton(const Skeleton& skeleton, NamePool& names, Allocat
     }
 
     return ValidateRetargetSources(skeleton, scratch, failure);
+}
+
+Result<uint32> FindAnimationSlotGroup(const Skeleton& skeleton, const NamePool& names,
+                                      Name slot) noexcept {
+    const Span<const AnimationSlotGroup> groups = skeleton.slotGroups.View();
+    if (!IsUsableName(slot)) {
+        return Result<uint32>::Failure(ErrorCode::NotFound);
+    }
+
+    for (uint32 group = 0; group < groups.Size(); ++group) {
+        for (const Name& name : groups[group].slots) {
+            if (name == slot) {
+                return Result<uint32>::Success(group);
+            }
+        }
+    }
+
+    // 적혀 있지 않은 슬롯은 기본 슬롯만 있다. 이름이 pool에 없으면 slot이 그 이름일 수 없다.
+    auto defaultSlot = names.TryFind(DefaultAnimationSlotName);
+    if (!defaultSlot) {
+        return Result<uint32>::Failure(defaultSlot.Error());
+    }
+
+    if (defaultSlot.Value() != slot) {
+        return Result<uint32>::Failure(ErrorCode::NotFound);
+    }
+
+    auto defaultGroup = names.TryFind(DefaultAnimationSlotGroupName);
+    if (!defaultGroup) {
+        return defaultGroup.Error() == ErrorCode::NotFound
+                   ? Result<uint32>::Success(ImplicitAnimationSlotGroup)
+                   : Result<uint32>::Failure(defaultGroup.Error());
+    }
+
+    for (uint32 group = 0; group < groups.Size(); ++group) {
+        if (groups[group].name == defaultGroup.Value()) {
+            return Result<uint32>::Success(group);
+        }
+    }
+
+    return Result<uint32>::Success(ImplicitAnimationSlotGroup);
 }
 
 const char* SkeletonIssueName(SkeletonIssue issue) noexcept {

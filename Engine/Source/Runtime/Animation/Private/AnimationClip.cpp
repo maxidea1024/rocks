@@ -13,8 +13,6 @@ bool EventBefore(const ClipEvent& a, const ClipEvent& b) noexcept {
     return a.time < b.time || (a.time == b.time && a.track < b.track);
 }
 
-// 아래 검사 도우미는 ValidateAnimationClip(에디터 데이터 빌드에만 있다 — 7.5절 11)이 쓴다.
-#if ROCKS_WITH_EDITOR_DATA
 // 유한하고 [0, length] 안인지다(float 시간을 double 길이와 비교한다).
 bool InClip(float time, double length) noexcept {
     return math::IsFinite(time) && time >= 0.0f && static_cast<double>(time) <= length;
@@ -24,7 +22,6 @@ bool InClip(float time, double length) noexcept {
 bool ValidTrack(int32 track, usize tracks) noexcept {
     return track >= 0 && (tracks == 0 || static_cast<usize>(track) < tracks);
 }
-#endif
 
 // 짧은 배열의 안정 삽입 정렬이다.
 template <class T, class Before>
@@ -39,43 +36,17 @@ void StableSort(Array<T>& values, Before&& before) noexcept {
 }
 
 #if ROCKS_WITH_EDITOR_DATA
-// 커브 이름(None·중복)을 본다(진단 번호는 그 배열의 번호다). 커브 키(시간 순·유한)는 TangentCurve
-// API와 리플렉션 검증 hook이 이미 지킨다.
-template <class Curve>
-Result<void> CheckCurveNames(Span<const Curve> curves, Allocator& scratch,
-                             ClipDiagnostic* failure) noexcept {
-    Array<animation_detail::NamedItem> names(scratch);
-    if (auto reserved = names.TryReserve(curves.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (uint32 index = 0; index < curves.Size(); ++index) {
-        if (!animation_detail::IsUsableName(curves[index].name)) {
-            return animation_detail::ClipInvalid(failure, ClipIssue::InvalidCurveName, index);
-        }
-
-        ROCKS_ASSERT(
-            names.TryPushBack(animation_detail::MakeNamedItem(curves[index].name, index)).IsOk());
-    }
-
-    animation_detail::SortNamedItems(names.View());
-    uint32 later = 0;
-    uint32 earlier = 0;
-    if (animation_detail::FindFirstDuplicate(names.View(), later, earlier)) {
-        return animation_detail::ClipInvalid(failure, ClipIssue::DuplicateCurve, later, earlier);
-    }
-
-    return Result<void>::Success();
-}
-
 Result<void> ValidateClipCurves(const ClipSourceData& source, Allocator& scratch,
                                 ClipDiagnostic* failure) noexcept {
-    if (auto checked = CheckCurveNames(source.curves.View(), scratch, failure); !checked) {
+    if (auto checked = animation_detail::CheckCurveNames(source.curves.View(), scratch, failure);
+        !checked) {
         return checked;
     }
 
     // 변환 커브의 진단 번호는 그 배열 번호다(issue가 묶음을 가른다 — 이름 판정은 같은 규칙).
-    if (auto checked = CheckCurveNames(source.transformCurves.View(), scratch, failure); !checked) {
+    if (auto checked =
+            animation_detail::CheckCurveNames(source.transformCurves.View(), scratch, failure);
+        !checked) {
         return checked;
     }
 
@@ -93,32 +64,12 @@ Result<void> ValidateEvents(const AnimationClip& clip, double length,
                             ClipDiagnostic* failure) noexcept {
     // 트랙 목록이 비면 track은 0 이상만 본다(ValidTrack).
     const usize tracks = clip.eventTracks.Size();
-    for (uint32 index = 0; index < clip.events.Size(); ++index) {
-        const ClipEvent& event = clip.events[index];
-        if (!InClip(event.time, length)) {
-            return animation_detail::ClipInvalid(failure, ClipIssue::EventTime, index);
-        }
-
-        if (!math::IsFinite(event.duration) || event.duration < 0.0f ||
-            static_cast<double>(event.time) + event.duration > length) {
-            return animation_detail::ClipInvalid(failure, ClipIssue::EventDuration, index);
-        }
-
-        if (!(event.triggerChance >= 0.0f && event.triggerChance <= 1.0f)) {
-            return animation_detail::ClipInvalid(failure, ClipIssue::EventChance, index);
-        }
-
-        if (!math::IsFinite(event.triggerWeightThreshold) || event.filterLod < 0) {
-            return animation_detail::ClipInvalid(failure, ClipIssue::EventFilter, index);
-        }
-
-        if (!ValidTrack(event.track, tracks)) {
-            return animation_detail::ClipInvalid(failure, ClipIssue::EventTrack, index);
-        }
-
-        if (index != 0 && EventBefore(event, clip.events[index - 1])) {
-            return animation_detail::ClipInvalid(failure, ClipIssue::EventOrder, index, index - 1);
-        }
+    animation_detail::ClipEventRules rules;
+    rules.length = length;
+    rules.tracks = tracks;
+    if (auto checked = animation_detail::CheckClipEvents(clip.events.View(), rules, failure);
+        !checked) {
+        return checked;
     }
 
     for (uint32 index = 0; index < clip.syncMarkers.Size(); ++index) {
@@ -146,6 +97,59 @@ Result<void> ValidateEvents(const AnimationClip& clip, double length,
 #endif
 
 } // namespace
+
+Result<void> animation_detail::CheckClipEvents(Span<const ClipEvent> events,
+                                               const ClipEventRules& rules,
+                                               ClipDiagnostic* failure) noexcept {
+    const double limit = rules.length + rules.tolerance;
+    for (uint32 index = 0; index < events.Size(); ++index) {
+        const ClipEvent& event = events[index];
+        if (!InClip(event.time, limit)) {
+            return ClipInvalid(failure, ClipIssue::EventTime, index);
+        }
+
+        if (!math::IsFinite(event.duration) || event.duration < 0.0f ||
+            static_cast<double>(event.time) + event.duration > limit) {
+            return ClipInvalid(failure, ClipIssue::EventDuration, index);
+        }
+
+        if (!(event.triggerChance >= 0.0f && event.triggerChance <= 1.0f)) {
+            return ClipInvalid(failure, ClipIssue::EventChance, index);
+        }
+
+        if (!math::IsFinite(event.triggerWeightThreshold) || event.filterLod < 0) {
+            return ClipInvalid(failure, ClipIssue::EventFilter, index);
+        }
+
+        if (!ValidTrack(event.track, rules.tracks)) {
+            return ClipInvalid(failure, ClipIssue::EventTrack, index);
+        }
+
+        if (event.immediate && !rules.allowImmediate) {
+            return ClipInvalid(failure, ClipIssue::ImmediateEvent, index);
+        }
+
+        if (index != 0 && EventBefore(event, events[index - 1])) {
+            return ClipInvalid(failure, ClipIssue::EventOrder, index, index - 1);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+double AnimationClipLength(const AnimationClip& clip) noexcept {
+    if (clip.playback.sampleCount != 0) {
+        return clip.playback.sampleRate.AsSeconds(
+            FrameTime(FrameNumber(static_cast<int32>(clip.playback.sampleCount - 1))));
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    return clip.source.frameRate.AsSeconds(
+        FrameTime(FrameNumber(static_cast<int32>(clip.source.frameCount))));
+#else
+    return 0.0;
+#endif
+}
 
 FrameRate PlatformFrameRate::Resolve(Name platform) const noexcept {
     const FrameRate* found = platform.IsNone() ? nullptr : overrides.Find(platform);
@@ -258,6 +262,8 @@ const char* ClipIssueName(ClipIssue issue) noexcept {
         return "EventTrack";
     case ClipIssue::EventOrder:
         return "EventOrder";
+    case ClipIssue::ImmediateEvent:
+        return "ImmediateEvent";
     case ClipIssue::InvalidSyncMarker:
         return "InvalidSyncMarker";
     case ClipIssue::SyncMarkerTime:

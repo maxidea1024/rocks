@@ -4,7 +4,7 @@
 
 | 단계 | 내용 | 앞서 필요한 것 |
 |---|---|---|
-| ACM1 | 에셋 타입, 검증, 리플렉션 ID, 저장·쿠킹, 항상 있는 기본 슬롯, `AnimationSlotGroup` 이름 바꾸기. `Animation`이 `CurveAssets`를 참조하게 한다 | 없음 |
+| ACM1 | 에셋 타입, 검증, 리플렉션 ID, 저장·쿠킹(쿠킹 처리기와 Build 의존), 항상 있는 기본 슬롯, `ClipEvent::immediate`, `AnimationSlotGroup` 이름 바꾸기. `Animation`이 `CurveAssets`를 참조하게 한다 | 없음 |
 | ACM2 | 재생 자료(4.5절)와 타임라인: 위치, 시간 범위, 끝에 닿는 시간, 재생 가중 | ACM1 |
 | ACM3 | 이벤트와 root motion 뽑기 | ACM2 |
 | ACM4 | 슬롯 블렌드 | ACM2 |

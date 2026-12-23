@@ -31,20 +31,6 @@
     },
     {
       "kind": "field",
-      "name": "rocks::AnimSlotGroup::name",
-      "id": "1802d5f5383644e7a6052e0d97e25d1f",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
-      "name": "rocks::AnimSlotGroup::slots",
-      "id": "8c1faf25e2cd4ff6b11a0d352f1af4c3",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
       "name": "rocks::AnimationAsset::skeleton",
       "id": "f7b1f8c35f18432793934b8c6afc0e8e",
       "aliases": [],
@@ -132,6 +118,185 @@
       "name": "rocks::AnimationClip::targetFrameRate",
       "id": "c8b729e890fa4ee5a3918791a4b63584",
       "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationComposition::autoBlendOut",
+      "id": "c73e0da923bc46699fdacc4ef6723758",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationComposition::blendIn",
+      "id": "13d1bf6e1d5b4fc5a321bb8ad1539cc3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationComposition::blendOut",
+      "id": "aad5c1735f4b4da9b797ceb9f6051aba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationComposition::blendOutTriggerTime",
+      "id": "c3ae0efb64b046eb872b1715bc91ee4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationComposition::clips",
+      "id": "4bc78dfed17142428fdc086e3ceac404",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationComposition::curves",
+      "id": "d7a0d516a835489db2e73804c1b6c1fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationComposition::events",
+      "id": "974024f7abe04e5b9eb895c69acbd2ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationComposition::rateScale",
+      "id": "8ae5aff1d5e3438b91c9d32193172f68",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationComposition::sections",
+      "id": "23fec7ad2de14d61bdc4e57c76ccd682",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationComposition::slotTracks",
+      "id": "93c48c471cee46fda9753ff6c226f741",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionBlend::customCurve",
+      "id": "7cb7ebd33cc947e9919d3fe48a3603f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionBlend::easing",
+      "id": "1ea7415cffce4c8eaac66d76be4ac5a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionBlend::time",
+      "id": "c8c64bb0fbf84e86b6c0dd9d16ff3487",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionSection::name",
+      "id": "b85578dce3694170b9a4d10deb4d8fb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionSection::nextSection",
+      "id": "10f1971b1475491cb6fea2a025cfa338",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionSection::startTime",
+      "id": "ad5ce8437219448ba19e50f1ef5f9fed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionSegment::clip",
+      "id": "3482cf15794d4b679d2ed8cb88235adc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionSegment::clipEndTime",
+      "id": "78698a8d61714c30abba36e1857e1704",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionSegment::clipStartTime",
+      "id": "b46fffe4446f45acb90cfd8aa7c3c2be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionSegment::loopCount",
+      "id": "2de1554a81704ca08abf0ad8031e340d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionSegment::playRate",
+      "id": "9f67ab4f220b42159684f98c6f288995",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionSlotTrack::segments",
+      "id": "3e09ccf3a92f4d5aa2282efb8015b4ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionSlotTrack::slot",
+      "id": "acc35b86037d42fd9731987edc08583e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationSlotGroup::name",
+      "id": "1802d5f5383644e7a6052e0d97e25d1f",
+      "aliases": [
+        "rocks::AnimSlotGroup::name"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationSlotGroup::slots",
+      "id": "8c1faf25e2cd4ff6b11a0d352f1af4c3",
+      "aliases": [
+        "rocks::AnimSlotGroup::slots"
+      ],
       "retired": false
     },
     {
@@ -292,6 +457,13 @@
       "kind": "field",
       "name": "rocks::ClipEvent::filterType",
       "id": "ca1519098b7542a1ada65a5ea499ef6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClipEvent::immediate",
+      "id": "74732d0fe62841678b8b4a5285b37085",
       "aliases": [],
       "retired": false
     },
@@ -675,13 +847,6 @@
     },
     {
       "kind": "type",
-      "name": "rocks::AnimSlotGroup",
-      "id": "755480bc2caf45afb454b6439c2edb0a",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "type",
       "name": "rocks::AnimationAsset",
       "id": "48d968c3d8784dedba0ec2861d30d3f1",
       "aliases": [],
@@ -691,6 +856,57 @@
       "kind": "type",
       "name": "rocks::AnimationClip",
       "id": "8afe9a85d2d8455ea9b7de9b167ff1a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationComposition",
+      "id": "228e330aa14d4f599fdbb8cdcce68994",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationCompositionBlend",
+      "id": "d6bfd585357044cdb99d6d54e1a2807c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationCompositionSection",
+      "id": "33d2474d37004a9a88eb5e01357dce40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationCompositionSegment",
+      "id": "9d4e208d414f4c0f81a24aada04c698c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationCompositionSlotTrack",
+      "id": "68617397cdbe439aa2e22cc5c810c540",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationSlotGroup",
+      "id": "755480bc2caf45afb454b6439c2edb0a",
+      "aliases": [
+        "rocks::AnimSlotGroup"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BlendEasing",
+      "id": "542e731241ad426ca0d35e7a008a9ed9",
       "aliases": [],
       "retired": false
     },

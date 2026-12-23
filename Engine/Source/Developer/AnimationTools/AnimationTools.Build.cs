@@ -4,7 +4,9 @@ using Rocks.Build.Rules;
 // Animation asset tools (Docs/Design/MeshAnimationAssets section 8 and 6.6, stage MA4b): the skeleton import service (ImportSkeleton —
 // a reimport merges bones into the existing skeleton) and the bone merge apply helper (MergeBonesIntoSkeleton) that the skinned mesh
 // import also uses. MA6b1 (section 7.6.1) adds the AnimationAsset Build dependency hook (skeleton) and the clip cook processor
-// (AnimationClipCookProcessor, AssetCooker); clip import joins in MA6b2. Developer module: editors, cookers and tool programs link it.
+// (AnimationClipCookProcessor, AssetCooker); clip import joins in MA6b2.
+// AnimationComposition ACM1 adds the composition cook processor (AnimationCompositionCookProcessor) and its Build dependency hook.
+// Developer module: editors, cookers and tool programs link it.
 public sealed class AnimationTools : EngineModuleRules
 {
     protected override string Group => "Developer";

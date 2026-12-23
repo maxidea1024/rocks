@@ -1,6 +1,6 @@
 # 애니메이션 컴포지션
 
-기준일: 2026-12-23, 개정 1(첫 설계 확정). 구현은 아직 시작하지 않았다. 단계는 ACM1–ACM11([11장](11-StagesTests.ko.md)), 결정은 ACD1–ACD6([12장](12-Decisions.ko.md))이다.
+기준일: 2026-12-23, 개정 2(ACM1 구현). 단계는 ACM1–ACM11([11장](11-StagesTests.ko.md)), 결정은 ACD1–ACD8([12장](12-Decisions.ko.md))이다.
 
 애니메이션 컴포지션(`AnimationComposition`)은 클립 여러 개를 이어 붙이고 이름 있는 섹션으로 나눈 에셋이다. 게임 코드가 이것을 재생하고, 섹션을 옮기고, 정지한다. UE 5.8의 Animation Montage에 대응하며 기능 범위도 같다.
 
@@ -39,3 +39,4 @@ UE 근거는 5.8.4 소스다. 경로는 `Engine/Source/Runtime/Engine/` 아래�
 ## 개정 기록
 
 - 개정 1(2026-12-23): 첫 설계. 리뷰를 거쳐 사용자가 이름과 결정 ACD1–ACD6을 확정했다.
+- 개정 2(2026-12-23): ACM1 구현에서 정한 것. 클립 참조를 `clips`에 모음(ACD7), 저장은 막지 않음(ACD8), 기본값을 `InitializeAnimationComposition`이 채움, 블렌드·이벤트·커브 검증과 시간 허용 오차, 클립의 Build 의존(4.1, 4.3절).

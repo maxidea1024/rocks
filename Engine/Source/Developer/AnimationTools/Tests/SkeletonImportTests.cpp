@@ -214,7 +214,7 @@ TEST(SkeletonImport_NewImportFillsFields) {
         // 새 출력에 남아 있던 보존 필드도 비운다.
         auto borrowed = scene.Write();
         REQUIRE(borrowed);
-        AnimSlotGroup group(scene.allocator);
+        AnimationSlotGroup group(scene.allocator);
         group.name = scene.Intern("Upper");
         REQUIRE(Get(borrowed.Value())->slotGroups.TryPushBack(Move(group)));
         Get(borrowed.Value())->useRetargetModesFromCompatibleSkeleton = true;
@@ -297,13 +297,13 @@ TEST(SkeletonImport_ReimportMergesAndPreserves) {
     REQUIRE(scene.ready);
     REQUIRE(ImportBase(scene));
     {
-        // 사용자 편집: spine 리타깃 방식, 소켓 위치, 슬롯 묶음.
+        // 사용자 편집: spine 리타깃 방식, 소켓 위치, 슬롯 그룹.
         auto borrowed = scene.Write();
         REQUIRE(borrowed);
         Skeleton* skeleton = Get(borrowed.Value());
         skeleton->retargetModes[1] = BoneTranslationRetarget::Skeleton;
         skeleton->sockets[0].relativeLocation = Vec3d(1.0, 2.0, 3.0);
-        AnimSlotGroup group(scene.allocator);
+        AnimationSlotGroup group(scene.allocator);
         group.name = scene.Intern("Upper");
         REQUIRE(skeleton->slotGroups.TryPushBack(Move(group)));
     }

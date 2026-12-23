@@ -90,11 +90,15 @@ struct ROCKS_ANIMATION_API ClipPlayback {
 ROCKS_ANIMATION_API Result<void> ValidateClipSource(const ClipSource& source, Allocator& scratch,
                                                     ClipDiagnostic* failure = nullptr) noexcept;
 
+// clip의 재생 길이(초)다(UE GetPlayLength). 쿠킹 데이터가 있으면 (표본 수 − 1) / 표본 비율, 없으면
+// 원본의 frameCount / frameRate다. 둘 다 없으면(원본이 없는 빌드의 빈 클립) 0이다.
+ROCKS_ANIMATION_API double AnimationClipLength(const AnimationClip& clip) noexcept;
+
 #if ROCKS_WITH_EDITOR_DATA
 // clip의 에디터 데이터를 본다(7.5절 11): 원본 머리(비율·프레임 수), 커브(이름·중복·키·변환 커브
-// 채널), 이벤트(시간·길이·확률·트랙·정렬), 동기 마커(이름·시간·트랙·정렬), rateScale,
-// basePoseFrame, 목표 frame rate. 본 트랙 bulk는 보지 않는다(LoadClipSource가 본다). 에디터 데이터
-// 빌드에만 있다(임포트·쿠킹이 부른다).
+// 채널), 이벤트(시간·길이·확률·트랙·즉시 이벤트 아님·정렬), 동기 마커(이름·시간·트랙·정렬),
+// rateScale, basePoseFrame, 목표 frame rate. 본 트랙 bulk는 보지 않는다(LoadClipSource가 본다).
+// 에디터 데이터 빌드에만 있다(임포트·쿠킹이 부른다).
 //
 // 오류: 위반은 InvalidClipData·InvalidArgument와 issue·index다. 이름 표 할당 실패는 그 오류다.
 ROCKS_ANIMATION_API Result<void> ValidateAnimationClip(const AnimationClip& clip,

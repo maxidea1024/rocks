@@ -38,7 +38,7 @@ Skeleton : Asset
   virtualBones        : Array<VirtualBone { sourceBone Name, targetBone Name, name Name }>   // 이름 접두사 "VB "(UE Skeleton.cpp:109)
   sockets             : Array<BoneSocket { name, boneName, relativeLocation, relativeRotation, relativeScale, forceAlwaysAnimated }>
   curves              : Array<SkeletonCurveInfo { name, isMaterial, isMorphTarget, linkedBones Array<Name>, maxLod uint8 }>
-  slotGroups          : Array<AnimSlotGroup { name, slots Array<Name> }>
+  slotGroups          : Array<AnimationSlotGroup { name, slots Array<Name> }>
   retargetSources     : Array<NamedReferencePose { name, pose Array<Transform> }>
   compatibleSkeletons : Array<SoftObjectRef<Skeleton>>
   useRetargetModesFromCompatibleSkeleton : bool
