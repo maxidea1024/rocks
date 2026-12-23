@@ -127,7 +127,7 @@ TEST(WorldSave_FormatRoundTripsInFixedOrder) {
     REQUIRE(saved.spawned.Size() == 2);
     const SavedSpawn& prefab = saved.spawned[0];
     CHECK(prefab.id == SpawnPrefabId && prefab.kind == SavedSpawnKind::Prefab);
-    CHECK(prefab.level.cell == 4 && prefab.level.instance == Guid{0x60ull, 1});
+    CHECK((prefab.level.cell == 4 && prefab.level.instance == Guid{0x60ull, 1}));
     CHECK(prefab.removed.Size() == 2 && prefab.transform.translation.x == 9.0);
     CHECK(saved.spawned[1].level == SavedLevelKey{});
     REQUIRE(WriteSavedWorld(allocator, saved, {}, second));

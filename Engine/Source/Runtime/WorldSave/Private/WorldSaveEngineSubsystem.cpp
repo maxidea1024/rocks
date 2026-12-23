@@ -176,7 +176,9 @@ Result<void> WorldSaveEngineSubsystem::RequestPrefabs(const SharedPtr<Loading>& 
 
     AssetManager& manager = assets->Manager();
     for (const Guid& prefab : prefabs) {
-        auto ticket = manager.RequestAsset(AssetRequest{AssetId{prefab}});
+        AssetRequest request;
+        request.id = AssetId{prefab};
+        auto ticket = manager.RequestAsset(request);
         if (!ticket) {
             if (ticket.Error() == ErrorCode::OutOfMemory) {
                 return Result<void>::Failure(ticket.Error());

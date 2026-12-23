@@ -61,7 +61,7 @@ Applied Apply(SaveScene& scene, Span<const uint8> record) noexcept {
     Applied out;
     World& world = *scene.world;
     ConstructionContext transaction(world.Objects(), world.Access());
-    auto staged = transaction.Create(GeneratedType<T>::Id());
+    auto staged = transaction.Create<T>(GeneratedType<T>::Id());
     if (!staged) {
         return out;
     }
@@ -74,7 +74,9 @@ Applied Apply(SaveScene& scene, Span<const uint8> record) noexcept {
     out.applied = applied && applied.Value();
     if (auto value = transaction.Get<T>(staged.Value())) {
         out.coins = value.Value()->coins;
-        out.plain = value.Value()->plain;
+        if constexpr (requires(const T& actor) { actor.plain; }) {
+            out.plain = value.Value()->plain;
+        }
     }
 
     return out;

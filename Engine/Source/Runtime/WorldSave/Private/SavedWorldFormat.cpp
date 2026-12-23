@@ -12,7 +12,6 @@ namespace {
 constexpr uint8 SavedWorldMagic[4] = {'R', 'W', 'S', 'T'};
 constexpr usize GuidBytes = 16;
 constexpr usize CountBytes = 4;
-constexpr usize TransformBytes = 80;
 // 항목 하나의 가장 작은 크기다. 앞에 적힌 수가 남은 byte로 될 수 있는지 먼저 본다.
 constexpr usize MinObjectBytes = CountBytes + GuidBytes + CountBytes;
 constexpr usize MinActorBytes = GuidBytes + 1 + CountBytes;
