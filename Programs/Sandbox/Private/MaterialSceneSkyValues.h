@@ -7,12 +7,13 @@
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/ViewDesc.h>
 
-// 장면 SV(재질의 하늘 값과 대기 보정 — Docs/Design/Renderer 53.6절 FU6)다. 프레임 여섯을 그린다.
+// 장면 SV(재질의 하늘 값과 대기 보정 — Docs/Design/Renderer 53.6절 FU6)다. 프레임 일곱을 그린다.
 // - 화면을 채운 판이 하늘·주 방향 광원 노드의 값을 4 × 4칸에 하나씩 낸다(M_SkyValues). 칸마다 CPU
 //   참조와 같아야 한다.
 // - 직교 view의 하늘이 화소마다 다른 시작점에서 본 참조와 같다.
 // - 큰 지붕이 대기에 그림자를 드리우면 지평선 위 하늘이 어두워지고, 광원 속성을 끄면 그대로다.
 // - 높은 곳의 판이 받는 해의 색이 화소별 투과율을 켜면 참조 비율만큼 바뀐다.
+// - 대기 밖에서 본 우주·대기의 테·지면이 화소마다 참조와 같다(53.12절 FU12).
 namespace sandbox {
 
 inline constexpr rocks::IntVec2 SkyValueSceneSize(64, 64);
@@ -24,6 +25,7 @@ enum class SkyValueFrame : rocks::uint8 {
     RoofShadow,
     GroundColor,
     PixelColor,
+    OutsideAtmosphere,
     Count
 };
 
@@ -62,8 +64,9 @@ struct SkyValueSceneImages {
     explicit SkyValueSceneImages(rocks::Allocator& allocator) noexcept
         : frames{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
                  rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
-                 rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)} {
-        static_assert(SkyValueFrameCount == 6,
+                 rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
+                 rocks::Array<rocks::uint8>(allocator)} {
+        static_assert(SkyValueFrameCount == 7,
                       "SkyValueSceneImages initializes one image per frame");
     }
 

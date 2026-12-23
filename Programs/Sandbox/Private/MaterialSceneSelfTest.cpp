@@ -7,6 +7,8 @@
 #include "MaterialSceneCaptureRefresh.h"
 #include "MaterialSceneResponsive.h"
 #include "MaterialSceneRoughRefraction.h"
+#include "MaterialSceneSpecifiedCapture.h"
+#include "MaterialSceneViewRect.h"
 #include "MaterialSceneDecals.h"
 #include "MaterialSceneDepthOfField.h"
 #include "MaterialSceneCustomDepth.h"
@@ -331,6 +333,9 @@ enum class TestMaterial : uint8 {
     // 거친 굴절 둘(53.10절 FU10 — 장면 RR만 쓴다): 굴절 coverage를 쓰는 것과 쓰지 않는 것이다.
     RoughRefraction,
     RoughRefractionIgnored,
+    // 장면 VR(53.12절)의 LitConstant 값 양면 머티리얼과 pixel depth offset 10 cm 머티리얼이다.
+    LitTwoSided,
+    LitPdo,
     Count
 };
 
@@ -465,41 +470,43 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_ResponsiveBeforeDof",
     "/Game/Materials/M_ResponsiveAfterDof",
     "/Game/Materials/M_RoughRefraction",
-    "/Game/Materials/M_RoughRefractionIgnored"};
+    "/Game/Materials/M_RoughRefractionIgnored",
+    "/Game/Materials/M_LitTwoSided",
+    "/Game/Materials/M_LitPdo"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
 // 원본(.rmaterial)의 상수 emissive다(선형). 텍스처 머티리얼은 쓰지 않는다.
 constexpr float ConstantEmissive[][3] = {
-    {0.25f, 0.5f, 0.75f},  {0.0f, 0.0f, 0.0f},   {0.9f, 0.3f, 0.1f}, {0.2f, 0.8f, 0.2f},
-    {0.8f, 0.8f, 0.2f},    {0.5f, 0.2f, 0.8f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.01f, 0.01f, 0.01f}, {0.9f, 0.2f, 0.1f},   {0.1f, 0.3f, 0.6f}, {0.5f, 0.8f, 0.3f},
-    {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {1.6f, 0.4f, 1.2f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f},
-    {0.5f, 0.8f, 0.3f},    {0.2f, 0.4f, 0.6f},   {0.1f, 0.6f, 0.3f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.002f, 0.0f, 0.0f},
-    {0.002f, 0.0f, 0.0f},  {0.2f, 0.3f, 0.4f},   {0.9f, 0.2f, 0.1f}, {0.002f, 0.0f, 0.0f},
-    {0.002f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.1f, 0.4f, 0.9f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.5f, 0.25f, 0.125f},
-    {0.2f, 0.6f, 0.4f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.9f, 0.2f, 0.1f}, {0.9f, 0.2f, 0.1f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
+    {0.25f, 0.5f, 0.75f},  {0.0f, 0.0f, 0.0f},   {0.9f, 0.3f, 0.1f},    {0.2f, 0.8f, 0.2f},
+    {0.8f, 0.8f, 0.2f},    {0.5f, 0.2f, 0.8f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.01f, 0.01f, 0.01f}, {0.9f, 0.2f, 0.1f},   {0.1f, 0.3f, 0.6f},    {0.5f, 0.8f, 0.3f},
+    {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.01f, 0.01f, 0.01f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {1.6f, 0.4f, 1.2f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.9f, 0.2f, 0.1f},    {0.1f, 0.3f, 0.6f},
+    {0.5f, 0.8f, 0.3f},    {0.2f, 0.4f, 0.6f},   {0.1f, 0.6f, 0.3f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f},
+    {0.002f, 0.0f, 0.0f},  {0.2f, 0.3f, 0.4f},   {0.9f, 0.2f, 0.1f},    {0.002f, 0.0f, 0.0f},
+    {0.002f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.1f, 0.4f, 0.9f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.5f, 0.25f, 0.125f},
+    {0.2f, 0.6f, 0.4f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.9f, 0.2f, 0.1f},    {0.9f, 0.2f, 0.1f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.01f, 0.01f, 0.01f}, {0.01f, 0.01f, 0.01f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1624,9 +1631,11 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 114, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 116, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -12567,6 +12576,427 @@ void RunRoughRefractionScene(graphics::Device& device, Allocator& allocator,
     }
 
     close();
+}
+
+// 장면 VR(원점이 아닌 view 사각형 — 53.12절 FU12, MaterialSceneViewRect.h)을 그리고 대조한다.
+constexpr render::RenderSceneId ViewRectSceneId{65, 1, 0};
+// view마다 읽는 텍스처(색, 깊이, GBufferA) 수다.
+constexpr uint32 ViewRectExportCount = 3;
+
+void RunViewRectScene(graphics::Device& device, Allocator& allocator,
+                      render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                      render::ShaderSet& projectShaders,
+                      const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                      const MaterialMesh& cube, const MaterialMesh& plane,
+                      Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.supportPrimitiveAlphaHoldout = true;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene VR renderer opens with its material context");
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)},
+        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)}};
+    const render::RenderMaterialId instanceMaterials[ViewRectObjectCount] = {
+        MaterialIdOf(TestMaterial::LitConstant),
+        MaterialIdOf(TestMaterial::LitConstant),
+        MaterialIdOf(TestMaterial::LitTwoSided),
+        MaterialIdOf(TestMaterial::LitPdo),
+        MaterialIdOf(TestMaterial::UnlitConstant),
+        MaterialIdOf(TestMaterial::TranslucentAfterMotionBlur),
+        MaterialIdOf(TestMaterial::TranslucentAfterDof)};
+    render::RenderInstanceAdd instances[ViewRectObjectCount];
+    for (uint32 index = 0; index < ViewRectObjectCount; ++index) {
+        const ViewRectObject object = static_cast<ViewRectObject>(index);
+        render::RenderInstanceAdd& instance = instances[index];
+        instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instance.desc.mesh = meshAdds[ViewRectUsesPlane(object) ? 1 : 0].id;
+        instance.desc.localToWorld = ViewRectTransform(object);
+        instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
+        instance.desc.flags = ViewRectInstanceFlags(object);
+        instance.desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(&instanceMaterials[index], 1);
+    }
+
+    render::RenderLightAdd lights[ViewRectLightCount];
+    for (uint32 index = 0; index < ViewRectLightCount; ++index) {
+        lights[index] = {render::RenderLightId{SlotHandle{index, 1}}, ViewRectLight(index)};
+    }
+
+    bool complete = opened;
+    for (uint32 step = 0; complete && step < ViewRectFrameCount; ++step) {
+        const uint64 frame = FirstFrame + 1 + step;
+        const ViewRectFrame kind = static_cast<ViewRectFrame>(step);
+        render::ViewDesc views[ViewRectViewCount];
+        for (uint32 index = 0; index < ViewRectViewCount; ++index) {
+            views[index] = MakeViewRectView(index, kind);
+        }
+
+        render::RendererFramePacket packet;
+        packet.scene = ViewRectSceneId;
+        packet.views = views;
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = meshAdds;
+            packet.changes.adds = instances;
+            packet.changes.lightAdds = lights;
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[ViewRectViewCount][ViewRectExportCount] = {};
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, ViewRectSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, ViewRectSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == ViewRectViewCount &&
+                 renderer.Views().Size() == ViewRectViewCount;
+            Check(ok, "scene VR applies, uploads and adds the scene passes of four views");
+            for (uint32 index = 0; ok && index < ViewRectViewCount; ++index) {
+                const render::RendererSceneOutput& output = outputs[index];
+                const bool temporal = ViewRectIsTemporal(kind);
+                Check(!temporal || renderer.Views()[index].historyReset ==
+                                       (kind == ViewRectFrame::TemporalStart),
+                      "scene VR temporal views continue their history on the second frame");
+                const render::GraphTexture textures[ViewRectExportCount] = {
+                    temporal ? output.postTranslucencyComposed : output.sceneColor, output.depth,
+                    output.gbufferA};
+                for (uint32 texture = 0; texture < ViewRectExportCount; ++texture) {
+                    if (textures[texture].IsNull()) {
+                        continue;
+                    }
+
+                    auto handle = graph.ExportTexture(textures[texture]);
+                    ok = ok && handle.IsOk();
+                    exported[index][texture] = handle ? handle.Value() : render::RenderHandle{};
+                }
+
+                ok = ok && !exported[index][0].IsNull() && !exported[index][1].IsNull();
+            }
+
+            Check(ok, "scene VR colors and depths export");
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene VR graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene VR frame");
+        if (ok) {
+            ViewRectImages images(allocator);
+            images.floatDepth = gpu.SceneDepthFormat() == graphics::PixelFormat::D32FloatS8Uint;
+            render::RenderView made[ViewRectViewCount];
+            for (uint32 index = 0; index < ViewRectViewCount; ++index) {
+                made[index] = renderer.Views()[index].view;
+                const IntVec2 buffer = views[index].bufferSize;
+                const IntVec2 color = ViewRectIsTemporal(kind) ? views[index].outputSize : buffer;
+                const usize pixels = static_cast<usize>(buffer.x) * static_cast<usize>(buffer.y);
+                ViewRectImage& image = images.views[index];
+                ok = ok &&
+                     ReadExported(device, handles, exported[index][0],
+                                  static_cast<usize>(color.x) * static_cast<usize>(color.y) * 8,
+                                  image.color) &&
+                     ReadExported(device, handles, exported[index][1], pixels * sizeof(uint32),
+                                  image.depth) &&
+                     ReadExported(device, handles, exported[index][2], pixels * sizeof(uint32),
+                                  image.gbufferA) &&
+                     (views[index].renderPath != render::RenderPath::Deferred ||
+                      !image.gbufferA.IsEmpty());
+            }
+
+            Check(ok, "scene VR images read back");
+            if (ok) {
+                CheckViewRectScene(kind, images, made,
+                                   ConstantEmissiveOf(TestMaterial::TranslucentAfterMotionBlur),
+                                   &Check);
+            }
+        }
+
+        for (const auto& view : exported) {
+            for (const render::RenderHandle handle : view) {
+                RetireHandle(device, handles, handle, removals);
+            }
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        complete = ok;
+    }
+
+    Array<render::RenderHandle> closed(allocator);
+    gpu.Close(device, closed);
+    for (const render::RenderHandle handle : closed) {
+        RetireHandle(device, handles, handle, removals);
+    }
+}
+
+// 장면 SC(지정 cube 반사 capture의 준비·거부·배열 키움 — 53.12절 FU12,
+// MaterialSceneSpecifiedCapture.h)를 그리고 대조한다.
+constexpr render::RenderSceneId SpecifiedCaptureSceneId{66, 1, 0};
+
+// 한 가지 색의 cube를 만들어 예약한 handle에 묶는다.
+bool BindSpecifiedCaptureCube(graphics::Device& device, Allocator& allocator,
+                              render::RenderHandleTable& handles, render::RenderHandle handle,
+                              const Vec3& color) noexcept {
+    graphics::TextureDesc desc;
+    desc.dimension = graphics::TextureDimension::TextureCube;
+    desc.width = SpecifiedCaptureCubeSize;
+    desc.height = SpecifiedCaptureCubeSize;
+    desc.format = graphics::PixelFormat::RGBA16Float;
+    desc.mipLevels = SpecifiedCaptureCubeMips;
+    const uint16 texel[4] = {
+        platform::PlatformMath::FloatToHalf(color.x), platform::PlatformMath::FloatToHalf(color.y),
+        platform::PlatformMath::FloatToHalf(color.z), platform::PlatformMath::FloatToHalf(1.0f)};
+    Array<uint16> pixels(allocator);
+    constexpr usize Count = usize{render::ReflectionCaptureFaceCount} * SpecifiedCaptureCubeSize *
+                            SpecifiedCaptureCubeSize * 4;
+    if (!pixels.TryResize(Count)) {
+        return false;
+    }
+
+    for (usize index = 0; index < Count; ++index) {
+        pixels[index] = texel[index % 4];
+    }
+
+    auto created =
+        device.CreateTexture(desc, Span<const uint8>(reinterpret_cast<const uint8*>(pixels.Data()),
+                                                     pixels.Size() * sizeof(uint16)));
+    if (!created) {
+        return false;
+    }
+
+    if (!handles.BindTexture(handle, created.Value())) {
+        device.Retire(created.Value());
+        return false;
+    }
+
+    return true;
+}
+
+void RunSpecifiedCaptureScene(graphics::Device& device, Allocator& allocator,
+                              render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                              render::ShaderSet& projectShaders,
+                              const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                              const MaterialMesh& cube, render::RenderPath path,
+                              Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    gpuDesc.exportCaptureFaces = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene SC renderer opens with its material context");
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId wallMaterial = MaterialIdOf(TestMaterial::LitConstant);
+    render::RenderInstanceAdd instances[SpecifiedCaptureSideCount];
+    render::RenderReflectionCaptureId captureIds[SpecifiedCaptureSideCount];
+    render::RenderHandle cubes[SpecifiedCaptureSideCount];
+    bool complete = opened;
+    for (uint32 side = 0; side < SpecifiedCaptureSideCount; ++side) {
+        render::RenderInstanceAdd& instance = instances[side];
+        instance.id = render::RenderInstanceId{SlotHandle{side, 1}};
+        instance.desc.mesh = meshAdds[0].id;
+        instance.desc.localToWorld = SpecifiedCaptureWall(side);
+        instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
+        instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&wallMaterial, 1);
+        captureIds[side] = render::RenderReflectionCaptureId{SlotHandle{side, 1}};
+        auto reserved = handles.Reserve(render::RenderResourceKind::Texture);
+        cubes[side] = reserved ? reserved.Value() : render::RenderHandle{};
+        complete = complete && !cubes[side].IsNull();
+    }
+
+    complete = complete && BindSpecifiedCaptureCube(device, allocator, handles, cubes[0],
+                                                    SpecifiedCaptureColor(0));
+    Check(complete, "scene SC creates its first cubemap");
+    SpecifiedCaptureImages images(allocator);
+    const render::ViewDesc view = MakeSpecifiedCaptureView(path);
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
+                                       SpecifiedCaptureLight()};
+    using Frame = SpecifiedCaptureFrame;
+    for (uint32 step = 0; complete && step < SpecifiedCaptureFrameCount; ++step) {
+        const uint64 frame = FirstFrame + 1 + step;
+        const Frame kind = static_cast<Frame>(step);
+        const auto captureOf = [&](uint32 side) noexcept {
+            render::RenderReflectionCaptureDesc capture = SpecifiedCaptureDesc(side, kind);
+            if (capture.source == render::RenderReflectionCaptureSource::SpecifiedCubemap) {
+                capture.cubemap = render::RenderTextureRef{cubes[side].slot};
+            }
+
+            return capture;
+        };
+        const uint32 addedSide = kind == Frame::RightNotReady ? 1u : 0u;
+        const render::RenderReflectionCaptureAdd add{captureIds[addedSide], captureOf(addedSide)};
+        const render::RenderReflectionCaptureUpdate update{captureIds[0], captureOf(0)};
+        render::RendererFramePacket packet;
+        packet.scene = SpecifiedCaptureSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        switch (kind) {
+        case Frame::LeftOnly:
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = instances;
+            packet.changes.reflectionCaptureAdds =
+                Span<const render::RenderReflectionCaptureAdd>(&add, 1);
+            break;
+        case Frame::RightNotReady:
+            packet.changes.reflectionCaptureAdds =
+                Span<const render::RenderReflectionCaptureAdd>(&add, 1);
+            break;
+        case Frame::RightReady:
+            Check(BindSpecifiedCaptureCube(device, allocator, handles, cubes[1],
+                                           SpecifiedCaptureColor(1)),
+                  "scene SC creates its second cubemap");
+            break;
+        case Frame::SceneFaces:
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+            packet.changes.reflectionCaptureUpdates =
+                Span<const render::RenderReflectionCaptureUpdate>(&update, 1);
+            break;
+        case Frame::LeftRejected:
+        case Frame::Count:
+            packet.changes.reflectionCaptureUpdates =
+                Span<const render::RenderReflectionCaptureUpdate>(&update, 1);
+            break;
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, SpecifiedCaptureSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, SpecifiedCaptureSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == 1;
+            Check(ok, "scene SC applies, uploads and adds the scene passes");
+            if (ok) {
+                auto handle = graph.ExportTexture(outputs[0].sceneColor);
+                ok = handle.IsOk();
+                exported = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "scene SC scene color exports");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene SC graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene SC frame");
+        if (ok) {
+            const usize bytes = static_cast<usize>(SpecifiedCaptureSceneSize.x) *
+                                static_cast<usize>(SpecifiedCaptureSceneSize.y) * 8;
+            Array<uint8> pixels(allocator);
+            ok = ReadExported(device, handles, exported, bytes, pixels) &&
+                 images.frames.TryPushBack(Move(pixels)).IsOk();
+            Check(ok, "scene SC scene color reads back");
+        }
+
+        if (ok && kind == Frame::SceneFaces) {
+            const render::RendererGpu::ReflectionCaptureHandles captures =
+                gpu.LatestReflectionCaptures(SpecifiedCaptureSceneId);
+            images.faceSize = captures.size;
+            const usize bytes =
+                usize{render::ReflectionCaptureFaceCount} * captures.size * captures.size * 8;
+            ok = !captures.faces.IsNull() && captures.size != 0 &&
+                 ReadExported(device, handles, captures.faces, bytes, images.faces);
+            Check(ok, "scene SC capture faces read back");
+        }
+
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        complete = ok;
+    }
+
+    if (complete) {
+        printf("    scene SC %s\n", path == render::RenderPath::Deferred ? "Deferred" : "Forward+");
+        CheckSpecifiedCaptureScene(images, &Check);
+    }
+
+    for (const render::RenderHandle handle : cubes) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    Array<render::RenderHandle> closed(allocator);
+    gpu.Close(device, closed);
+    for (const render::RenderHandle handle : closed) {
+        RetireHandle(device, handles, handle, removals);
+    }
 }
 
 // 장면 RC(실행 중 반사 capture 갱신 — 53.9절 FU9, MaterialSceneCaptureRefresh.h)를 그리고 대조한다.
@@ -26744,6 +27174,20 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                            cooked.Host().SharedConstantSlots(), content, cube,
                                            refreshPath, removals);
                 }
+
+                // 장면 SC(지정 cube 반사 capture의 준비·거부·배열 키움 — 53.12절 FU12): 같은 두
+                // 렌더 경로다.
+                for (const render::RenderPath capturePath : skyPaths) {
+                    RunSpecifiedCaptureScene(device, allocator, handles, *resources.Shaders(),
+                                             *resources.ProjectShaders(),
+                                             cooked.Host().SharedConstantSlots(), content, cube,
+                                             capturePath, removals);
+                }
+
+                // 장면 VR(원점이 아닌 view 사각형 — 53.12절 FU12): 두 렌더 경로를 같이 그린다.
+                RunViewRectScene(device, allocator, handles, *resources.Shaders(),
+                                 *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                                 content, cube, plane, removals);
 
                 // 장면 OS(그림자 품질과 물체별 그림자 — 53.3절 FU3): 같은 두 렌더 경로다.
                 for (const render::RenderPath shadowPath : skyPaths) {

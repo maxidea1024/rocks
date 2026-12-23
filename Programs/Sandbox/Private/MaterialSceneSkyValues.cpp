@@ -102,6 +102,14 @@ constexpr double SkyValueHighAltitude = 8.0e5;
 constexpr double SkyValueMinimumColorChange = 0.05;
 constexpr double SkyValueColorRatioTolerance = 0.02;
 
+// 대기 꼭대기(100 km) 위 50 km의 카메라가 지평선을 본다. 테는 −12.3도(지면)에서 −7.1도(꼭대기)다.
+constexpr double SkyValueOutsideAltitude = 1.5e7;
+constexpr double SkyValueOutsideFov = 30.0;
+constexpr double SkyValueOutsidePitch = -10.0;
+// 테를 스치는 광선은 구와 만나는 길이의 float 반올림이 크다. 그 화소의 몫이다.
+constexpr double SkyValueOutsideEdgeFraction = 0.01;
+constexpr double SkyValueSpaceLuminance = 1.0e-4;
+
 Vec3d SkyValueUnit(const Vec3d& value) noexcept {
     return value.TryNormalize().Value();
 }
@@ -369,6 +377,47 @@ void CheckSkyValueOrthographic(const Array<uint8>& image,
           "scene SV orthographic rays start at their own height");
 }
 
+// 대기 밖 카메라는 sky view LUT 대신 화소마다 ray march한다.
+void CheckSkyValueOutside(const Array<uint8>& image,
+                          const render::RenderSkyAtmosphereDesc& atmosphere,
+                          const SkyValueReference& reference, const Mat4d& clipToTranslatedWorld,
+                          SkyValueSceneCheck check) noexcept {
+    uint32 mismatched = 0;
+    double brightest = 0.0;
+    for (int32 y = 0; y < SkyValueSceneSize.y; ++y) {
+        const double ndcY = SkyValueNdcY(y);
+        for (int32 x = 0; x < SkyValueSceneSize.x; ++x) {
+            const double ndcX = SkyValueNdcX(x);
+            const Vec4d far = clipToTranslatedWorld.TransformVector4(Vec4d(ndcX, ndcY, 1.0, 1.0));
+            const Vec3d direction = SkyValueUnit(Vec3d(far.x, far.y, far.z) / far.w);
+            const Vec3d expected = SkyValueLuminance(atmosphere, reference, direction, ndcX, ndcY,
+                                                     reference.lights[0].cosHalfApex, false);
+            const Vec3d actual = SkyValuePixel(image, x, y);
+            brightest = math::Max(brightest, SkyValueMaximum(expected));
+            if (!SkyValueMatches(actual, expected)) {
+                ++mismatched;
+                if (mismatched == 1) {
+                    printf("    scene SV outside pixel (%d, %d): (%.4f, %.4f, %.4f), reference "
+                           "(%.4f, %.4f, %.4f)\n",
+                           x, y, actual.x, actual.y, actual.z, expected.x, expected.y, expected.z);
+                }
+            }
+        }
+    }
+
+    const int32 center = SkyValueSceneSize.x / 2;
+    const double space = SkyValueMaximum(SkyValuePixel(image, center, 0));
+    const double ground = SkyValueMaximum(SkyValuePixel(image, center, SkyValueSceneSize.y - 1));
+    const double pixels = static_cast<double>(SkyValueSceneSize.x) * SkyValueSceneSize.y;
+    printf("    scene SV outside the atmosphere: %u pixels differ, space %.5f, ground %.4f, "
+           "brightest %.4f\n",
+           mismatched, space, ground, brightest);
+    check(mismatched <= SkyValueOutsideEdgeFraction * pixels,
+          "scene SV sky seen from outside the atmosphere matches the reference");
+    check(space <= SkyValueSpaceLuminance && ground > SkyValueAbsolute,
+          "scene SV sees space, the limb and the ground from outside the atmosphere");
+}
+
 void CheckSkyValueRoof(const SkyValueSceneImages& images, SkyValueSceneCheck check) noexcept {
     const Array<uint8>& plain = images.frames[static_cast<usize>(SkyValueFrame::RoofWithoutShadow)];
     const Array<uint8>& shadowed = images.frames[static_cast<usize>(SkyValueFrame::RoofShadow)];
@@ -454,6 +503,12 @@ render::ViewDesc MakeSkyValueView(SkyValueFrame frame, render::RenderPath path) 
         view.cameraLocation = Vec3d(0.0, 0.0, SkyValueHighAltitude);
     }
 
+    if (frame == SkyValueFrame::OutsideAtmosphere) {
+        view.cameraLocation = Vec3d(0.0, 0.0, SkyValueOutsideAltitude);
+        view.cameraRotation = Rotator<double>(SkyValueOutsidePitch, 0.0, 0.0);
+        view.horizontalFov = SkyValueOutsideFov * math::Pi<double> / 180.0;
+    }
+
     return view;
 }
 
@@ -525,6 +580,10 @@ render::RenderLightDesc SkyValueSun(SkyValueFrame frame) noexcept {
         sun.direction = SkyValueUnit(Vec3d(-1.0, 0.1, 0.1));
         sun.perPixelAtmosphereTransmittance = frame == SkyValueFrame::PixelColor;
         break;
+    case SkyValueFrame::OutsideAtmosphere:
+        // 화면 밖 위쪽이라 원반은 안 보이고 지면과 테가 밝다.
+        sun.direction = SkyValueUnit(Vec3d(0.3, 0.5, 0.6));
+        break;
     }
 
     sun.tangent = SkyValueTangent(sun.direction);
@@ -560,9 +619,16 @@ void CheckSkyValueScene(const SkyValueSceneImages& images,
                         Allocator& allocator, SkyValueSceneCheck check) noexcept {
     SkyValueReference values(allocator);
     SkyValueReference orthographic(allocator);
+    SkyValueReference outside(allocator);
+    const auto outsideView =
+        render::MakeRenderView(MakeSkyValueView(SkyValueFrame::OutsideAtmosphere, path));
     const bool built =
         BuildSkyValueReference(atmosphere, SkyValueFrame::Values, path, true, values) &&
-        BuildSkyValueReference(atmosphere, SkyValueFrame::Orthographic, path, false, orthographic);
+        BuildSkyValueReference(atmosphere, SkyValueFrame::Orthographic, path, false,
+                               orthographic) &&
+        BuildSkyValueReference(atmosphere, SkyValueFrame::OutsideAtmosphere, path, false,
+                               outside) &&
+        outsideView.IsOk();
     check(built, "scene SV builds its reference tables");
     if (!built) {
         return;
@@ -574,6 +640,8 @@ void CheckSkyValueScene(const SkyValueSceneImages& images,
                               atmosphere, orthographic, check);
     CheckSkyValueRoof(images, check);
     CheckSkyValueColor(images, atmosphere, check);
+    CheckSkyValueOutside(images.frames[static_cast<usize>(SkyValueFrame::OutsideAtmosphere)],
+                         atmosphere, outside, outsideView.Value().clipToTranslatedWorld, check);
 }
 
 } // namespace sandbox

@@ -1935,6 +1935,121 @@ TEST(WorldIntegration_RenderSceneReflectionCaptureCubemap) {
     rig.connection->Commit(true);
 }
 
+// 쓸 수 없는 지정 cube 반사 capture(Renderer 53.12절): cube가 비었거나 cube가 아닌 텍스처면 Warning
+// 한 번 뒤 null cube로 추가한다(렌더러가 기여 없이 센다). Ready cube로 바꾸면 갱신으로 싣는다.
+TEST(WorldIntegration_RenderSceneReflectionCaptureUnusableCubemap) {
+    // sink는 LogSystem보다 먼저 선언한다(LogSystem이 먼저 소멸해야 한다).
+    RenderSceneWarnings warnings;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(warnings));
+    LogInstallScope installed(logs);
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    const ObjectHandle capture = rig.AddLight<SphereReflectionCaptureComponent>();
+    REQUIRE(!capture.IsNull());
+    REQUIRE(IsTrue(rig.world->With<SphereReflectionCaptureComponent>(
+        capture, [](SphereReflectionCaptureComponent& value) noexcept {
+            return value.SetSourceType(ReflectionSourceType::SpecifiedCubemap).IsOk();
+        })));
+    const auto setCubemap = [&rig, capture](AssetId asset) noexcept {
+        return IsTrue(rig.world->With<SphereReflectionCaptureComponent>(
+            capture, [&rig, asset](SphereReflectionCaptureComponent& value) noexcept {
+                SoftObjectRef<Object> cubemap(rig.allocator);
+                return cubemap.TryAssign(asset, {}).IsOk() && value.SetCubemap(cubemap).IsOk();
+            }));
+    };
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    (void)logs.Pump();
+    REQUIRE(frame.packets[0].changes.reflectionCaptureAdds.Size() == 1);
+    CHECK(frame.packets[0].changes.reflectionCaptureAdds[0].desc.cubemap.IsNull());
+    CHECK(frame.packets[0].changes.reflectionCaptureAdds[0].desc.cubemapMips == 0);
+    CHECK(warnings.count == 1 && frame.packets[0].changes.pendingLoads == 0);
+    rig.connection->Commit(true);
+
+    FakeResources::Entry& flat = rig.resources.Ensure(FlatAsset);
+    flat.textureState = TextureRenderState::Ready;
+    flat.dimension = graphics::TextureDimension::Texture2D;
+    REQUIRE(setCubemap(FlatAsset));
+    REQUIRE(rig.Frame(frame));
+    (void)logs.Pump();
+    CHECK(warnings.count == 2);
+    for (const render::RenderReflectionCaptureUpdate& update :
+         frame.packets[0].changes.reflectionCaptureUpdates) {
+        CHECK(update.desc.cubemap.IsNull());
+    }
+
+    rig.connection->Commit(true);
+
+    rig.resources.Ensure(CubeAsset).textureState = TextureRenderState::Ready;
+    REQUIRE(setCubemap(CubeAsset));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.reflectionCaptureUpdates.Size() == 1);
+    const render::RenderReflectionCaptureDesc& ready =
+        frame.packets[0].changes.reflectionCaptureUpdates[0].desc;
+    CHECK(ready.cubemap.slot == rig.resources.TextureSlot(CubeAsset) && ready.cubemapMips == 2);
+    rig.connection->Commit(true);
+    (void)logs.Pump();
+    CHECK(warnings.count == 2);
+}
+
+// Ready cube를 쥔 활성 sky light를 빼고 남은 sky light로 바꾸는 경로와, 놓기를 기다리는 cube를 다시
+// 고르는 경로(Renderer 53.12절)다. 렌더러가 쥔 cube는 새 packet이 받아들여지고 표지가 도달해야
+// 놓는다. 다시 고른 cube는 새 사용자로 다시 얻으므로 앞 사용자를 놓아도 남는다.
+TEST(WorldIntegration_RenderSceneSkyLightCubemapSwitch) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    const auto setCubemap = [&rig](ObjectHandle sky, AssetId asset) noexcept {
+        return IsTrue(rig.world->With<SkyLightComponent>(
+            sky, [&rig, asset](SkyLightComponent& value) noexcept {
+                SoftObjectRef<Object> cubemap(rig.allocator);
+                return value.SetSourceType(SkyLightSourceType::SpecifiedCubemap).IsOk() &&
+                       cubemap.TryAssign(asset, {}).IsOk() && value.SetCubemap(cubemap).IsOk();
+            }));
+    };
+    // 두 번째 cube다(이 시험에서는 mip이 있는 Ready cube로 쓴다).
+    rig.resources.Ensure(CubeAsset).textureState = TextureRenderState::Ready;
+    rig.resources.Ensure(NoMipCubeAsset).textureState = TextureRenderState::Ready;
+    const ObjectHandle first = rig.AddLight<SkyLightComponent>();
+    REQUIRE(!first.IsNull() && setCubemap(first, NoMipCubeAsset));
+    const ObjectHandle second = rig.AddLight<SkyLightComponent>();
+    REQUIRE(!second.IsNull() && setCubemap(second, CubeAsset));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.skyLight.cubemap.slot == rig.resources.TextureSlot(CubeAsset));
+    rig.connection->Commit(true);
+
+    // 활성 sky light를 빼면 남은 것의 cube로 바뀐다. 거부된 packet은 옛 cube를 놓지 않는다.
+    REQUIRE(rig.world->DestroyComponent(second));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.skyLightChanged &&
+          frame.packets[0].changes.skyLight.cubemap.slot ==
+              rig.resources.TextureSlot(NoMipCubeAsset));
+    rig.connection->Commit(false);
+    CHECK(rig.connection->PendingReleases() == 0 && rig.resources.Find(CubeAsset)->releases == 0);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.skyLightChanged);
+    rig.connection->Commit(true);
+    CHECK(rig.connection->PendingReleases() == 1 && rig.resources.Find(CubeAsset)->users == 1);
+
+    // 앞 사용자가 놓기를 기다리는 동안 같은 cube를 다시 고른다.
+    REQUIRE(setCubemap(first, CubeAsset));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.skyLight.cubemap.slot == rig.resources.TextureSlot(CubeAsset));
+    rig.connection->Commit(true);
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.resources.Find(CubeAsset)->users == 1 &&
+          rig.resources.Find(CubeAsset)->releases == 1);
+    CHECK(rig.resources.Find(NoMipCubeAsset)->users == 0);
+    CHECK(rig.connection->LiveTextures() == 1 && !frame.packets[0].changes.skyLightChanged);
+    rig.connection->Commit(true);
+}
+
 // 지정 cube를 쥔 sky light가 있는 채로 연결을 떼면 모든 텍스처 사용자를 놓고(연결 소멸자가 가리지
 // 않게 떼기 직후 확인), 장면 제거를 실은 packet 뒤 표지에서 Release한다(Renderer 30.3절 RS7b5a).
 TEST(WorldIntegration_RenderSceneCubemapDetach) {

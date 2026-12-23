@@ -431,6 +431,12 @@ uint32 RunLightGridChecks(const char* name, graphics::Device& device,
     withCaptures.captures = captures;
     RunScenario(device, allocator, *set, withCaptures);
 
+    // 셀당 광원 한도를 줄여 목록이 넘치면 capture 셀도 넘친 표지와 빈 목록을 맞게 쓴다(53.12절).
+    Scenario overflowCaptures = overflow;
+    overflowCaptures.label = "reflection captures with overflow";
+    overflowCaptures.captures = captures;
+    RunScenario(device, allocator, *set, overflowCaptures);
+
     Scenario capturesOnly = directional;
     capturesOnly.label = "reflection captures without local lights";
     capturesOnly.captures = captures;

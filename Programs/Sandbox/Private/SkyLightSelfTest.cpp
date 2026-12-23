@@ -115,6 +115,16 @@ constexpr float SkySourceFaceColors[6][3] = {{1.0f, 0.1f, 0.1f}, {-1.0f, -0.5f, 
                                              {0.1f, 1.0f, 0.1f}, {0.1f, 0.1f, 1.0f},
                                              {2.0f, 2.0f, 0.5f}, {0.5f, 0.25f, 4.0f}};
 constexpr float SkySourceMipColor = 5.0f;
+// 기울기 시험(i — 53.12절): 원본 색이 방향의 일차식 a + b · 방향이다. 채널마다 b가 달라 한 face
+// 안의 u·v 뒤집기와 전치가 드러난다. 원본 한 변, 복사의 허용 오차, 축소·필터 밉이 a + k·b ·
+// 방향에서 벗어나는 허용 오차, k를 비교하는 밉의 최소 한 변이다.
+constexpr uint32 SkyGradientSize = 64;
+constexpr double SkyGradientBase = 1.0;
+constexpr double SkyGradientSlope[3][3] = {{0.5, 0.15, 0.0}, {0.0, 0.5, 0.15}, {0.15, 0.0, 0.5}};
+constexpr double SkyGradientCopyTolerance = 0.003;
+constexpr double SkyGradientMipTolerance = 0.02;
+constexpr double SkyGradientOrderTolerance = 0.005;
+constexpr uint32 SkyGradientSmallestMip = 4;
 // slot 시험(h)의 배열 cube 수다(slot 0 지우기·slot 1 쓰기).
 constexpr uint32 SkySlotTestCubes = 2;
 // 대기 ray march capture 대조(j·k — 44.5d절 VC4b5b)의 허용이다: 노출 전 값의 상대 2%와 절대
@@ -1046,33 +1056,16 @@ float SkyHalfRound(float value) noexcept {
     return platform::PlatformMath::HalfToFloat(platform::PlatformMath::FloatToHalf(value));
 }
 
-// 지정 cube 원본(face마다 한 색, mip 1은 SkySourceMipColor)을 만들어 handle로 묶는다. 실패하면 null
-// handle이다(호출자가 실패로 센다).
-render::RenderHandle CreateSkySourceCube(SkyRig& rig) noexcept {
+// RGBA16Float cube를 만들어 handle로 묶는다. pixels는 mip 0부터, mip 안은 face 순서다. 실패하면
+// null handle이다(호출자가 실패로 센다).
+render::RenderHandle CreateSkyCubeTexture(SkyRig& rig, uint32 size, uint32 mips,
+                                          Span<const uint16> pixels) noexcept {
     graphics::TextureDesc desc;
     desc.dimension = graphics::TextureDimension::TextureCube;
-    desc.width = SkySourceSize;
-    desc.height = SkySourceSize;
+    desc.width = size;
+    desc.height = size;
     desc.format = graphics::PixelFormat::RGBA16Float;
-    desc.mipLevels = SkySourceMips;
-    Array<uint16> pixels(rig.allocator);
-    // mip 0부터, mip 안은 face 순서다(Device::CreateTexture 배치).
-    for (uint32 mip = 0; mip < SkySourceMips; ++mip) {
-        const uint32 s = SkySourceSize >> mip;
-        for (uint32 face = 0; face < 6; ++face) {
-            for (uint32 texel = 0; texel < s * s; ++texel) {
-                for (uint32 channel = 0; channel < 4; ++channel) {
-                    const float value = channel == 3 ? 1.0f
-                                        : mip == 0   ? SkySourceFaceColors[face][channel]
-                                                     : SkySourceMipColor;
-                    if (!pixels.TryPushBack(platform::PlatformMath::FloatToHalf(value))) {
-                        return {};
-                    }
-                }
-            }
-        }
-    }
-
+    desc.mipLevels = mips;
     auto handle = rig.handles.Reserve(render::RenderResourceKind::Texture);
     if (!handle) {
         return {};
@@ -1094,6 +1087,136 @@ render::RenderHandle CreateSkySourceCube(SkyRig& rig) noexcept {
     }
 
     return handle.Value();
+}
+
+// 지정 cube 원본(face마다 한 색, mip 1은 SkySourceMipColor)을 만든다.
+render::RenderHandle CreateSkySourceCube(SkyRig& rig) noexcept {
+    Array<uint16> pixels(rig.allocator);
+    // mip 0부터, mip 안은 face 순서다(Device::CreateTexture 배치).
+    for (uint32 mip = 0; mip < SkySourceMips; ++mip) {
+        const uint32 s = SkySourceSize >> mip;
+        for (uint32 face = 0; face < 6; ++face) {
+            for (uint32 texel = 0; texel < s * s; ++texel) {
+                for (uint32 channel = 0; channel < 4; ++channel) {
+                    const float value = channel == 3 ? 1.0f
+                                        : mip == 0   ? SkySourceFaceColors[face][channel]
+                                                     : SkySourceMipColor;
+                    if (!pixels.TryPushBack(platform::PlatformMath::FloatToHalf(value))) {
+                        return {};
+                    }
+                }
+            }
+        }
+    }
+
+    return CreateSkyCubeTexture(rig, SkySourceSize, SkySourceMips, pixels.View());
+}
+
+// cube texel 중심의 단위 방향이다.
+Vec3d SkyTexelDirection(uint32 size, uint32 face, uint32 x, uint32 y) noexcept {
+    const Vec3d direction = render::CubemapVector(
+        Vec2d((x + 0.5) / size * 2.0 - 1.0, (y + 0.5) / size * 2.0 - 1.0), face);
+    return direction / direction.Length();
+}
+
+double SkyGradientTerm(uint32 channel, const Vec3d& direction) noexcept {
+    const double (&slope)[3] = SkyGradientSlope[channel];
+    return slope[0] * direction.x + slope[1] * direction.y + slope[2] * direction.z;
+}
+
+// 색이 방향의 일차식인 cube(i)를 만든다.
+render::RenderHandle CreateSkyGradientCube(SkyRig& rig) noexcept {
+    Array<uint16> pixels(rig.allocator);
+    for (uint32 face = 0; face < 6; ++face) {
+        for (uint32 y = 0; y < SkyGradientSize; ++y) {
+            for (uint32 x = 0; x < SkyGradientSize; ++x) {
+                const Vec3d direction = SkyTexelDirection(SkyGradientSize, face, x, y);
+                for (uint32 channel = 0; channel < 4; ++channel) {
+                    const double value =
+                        channel == 3 ? 1.0 : SkyGradientBase + SkyGradientTerm(channel, direction);
+                    if (!pixels.TryPushBack(
+                            platform::PlatformMath::FloatToHalf(static_cast<float>(value)))) {
+                        return {};
+                    }
+                }
+            }
+        }
+    }
+
+    return CreateSkyCubeTexture(rig, SkyGradientSize, 1, pixels.View());
+}
+
+// 밉 하나를 a + k × b · 방향에 맞춘 결과다: 가장 잘 맞는 k와 남은 최대 차이다. 방향은 원본을
+// Z축으로 angleDegrees 돌려 읽은 자리다.
+struct SkyGradientFit {
+    double scale = 0.0;
+    double error = 0.0;
+};
+
+SkyGradientFit FitSkyGradient(const SkyCube& cube, uint32 mip, float angleDegrees) noexcept {
+    const double radians = math::DegreesToRadians(static_cast<double>(angleDegrees));
+    const double sine = math::Sin(radians);
+    const double cosine = math::Cos(radians);
+    const uint32 s = cube.MipSize(mip);
+    double product = 0.0;
+    double square = 0.0;
+    SkyGradientFit fit;
+    // 첫 바퀴는 k를, 둘째 바퀴는 그 k의 차이를 구한다.
+    for (uint32 pass = 0; pass < 2; ++pass) {
+        for (uint32 face = 0; face < 6; ++face) {
+            for (uint32 texel = 0; texel < s * s; ++texel) {
+                const uint32 x = texel % s;
+                const uint32 y = texel / s;
+                const Vec3d base = SkyTexelDirection(s, face, x, y);
+                const Vec3d turned(base.x * cosine - base.y * sine, base.x * sine + base.y * cosine,
+                                   base.z);
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    const double term = SkyGradientTerm(channel, turned);
+                    const double value =
+                        static_cast<double>(cube.At(mip, face, x, y, channel)) - SkyGradientBase;
+                    if (pass == 0) {
+                        product += value * term;
+                        square += term * term;
+                    } else {
+                        fit.error = math::Max(fit.error, math::Abs(value - fit.scale * term));
+                    }
+                }
+            }
+        }
+
+        fit.scale = pass == 0 ? product / square : fit.scale;
+    }
+
+    return fit;
+}
+
+// (i) 대조: 복사(축소 전 밉 0)는 k가 1이다. 축소·필터 밉은 모두 일차식을 지키고, 필터 밉의 k는 밉이
+// 오를수록 줄어든다(대칭인 필터는 일차 성분의 크기만 줄인다).
+void CheckSkyGradient(const SkyRunResult& result, float angleDegrees) noexcept {
+    const SkyGradientFit copy = FitSkyGradient(result.capture, 0, angleDegrees);
+    printf("    (i) copy: scale %.5f, error %.5f\n", copy.scale, copy.error);
+    SkyCheck(math::Abs(copy.scale - 1.0) <= SkyGradientCopyTolerance &&
+                 copy.error <= SkyGradientCopyTolerance,
+             "(i) the rotated copy keeps the direction inside every face");
+    double worst = 0.0;
+    double previous = 1.0;
+    bool ordered = true;
+    for (uint32 mip = 0;
+         mip < result.convolved.mipCount && result.convolved.MipSize(mip) >= SkyGradientSmallestMip;
+         ++mip) {
+        const SkyGradientFit capture = FitSkyGradient(result.capture, mip, angleDegrees);
+        const SkyGradientFit filtered = FitSkyGradient(result.convolved, mip, angleDegrees);
+        printf("    (i) mip %u: capture scale %.5f error %.5f, filtered scale %.5f error %.5f\n",
+               mip, capture.scale, capture.error, filtered.scale, filtered.error);
+        worst = math::Max(worst, math::Max(capture.error, filtered.error));
+        ordered = ordered && filtered.scale > 0.0 &&
+                  filtered.scale <= previous + SkyGradientOrderTolerance;
+        previous = filtered.scale;
+    }
+
+    SkyCheck(worst <= SkyGradientMipTolerance,
+             "(i) hardware downsampling and filtering keep the direction of a gradient");
+    SkyCheck(ordered, "(i) the filter narrows the gradient mip by mip");
 }
 
 // 지정 cube 반사 capture(g — 30.3절 RS7b5c)를 돌려 slot 0 mip 0을 읽는다. 필터 mip 0이 복사
@@ -1980,6 +2103,24 @@ uint32 RunSkyLightChecks(const char* name, graphics::Device& device,
                 }
 
                 rig.Retire(source);
+            }
+
+            // (i) face 안 방향과 축소·필터(53.12절)다.
+            const render::RenderHandle gradient = CreateSkyGradientCube(rig);
+            SkyCheck(!gradient.IsNull(), "(i) the gradient source cubemap is created");
+            if (!gradient.IsNull()) {
+                SkyRunDesc sloped;
+                sloped.exposure = 1.0f;
+                sloped.atmosphere = false;
+                sloped.specifiedCubemap = gradient;
+                sloped.specifiedMips = 1;
+                sloped.sourceCubemapAngle = SkySpecifiedAngle;
+                SkyRunResult slopes(allocator);
+                if (RunSkyCapture(rig, *set, sloped, slopes)) {
+                    CheckSkyGradient(slopes, SkySpecifiedAngle);
+                }
+
+                rig.Retire(gradient);
             }
         }
 
