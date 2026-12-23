@@ -430,17 +430,13 @@ void InspectorAssetMenu::UseSelected() noexcept {
     Pick(picked.Value());
 }
 
-Result<AssetId> InspectorAssetMenu::DroppedAsset(Span<const StringView> paths) const noexcept {
-    if (paths.IsEmpty()) {
-        return Result<AssetId>::Failure(ErrorCode::InvalidArgument);
-    }
-
+Result<AssetId> InspectorAssetMenu::DroppedAsset(StringView path) const noexcept {
     if (value_->IsReadOnly()) {
         return Result<AssetId>::Failure(ErrorCode::PermissionDenied);
     }
 
-    // 붙여넣기의 경로 글과 같은 길이다(에셋이 아니거나 맞지 않으면 그 오류다).
-    return value_->Parse(paths[0]);
+    // 붙여넣기의 경로 글과 같은 길이다(없거나 맞지 않으면 그 오류다).
+    return value_->Parse(path);
 }
 
 void InspectorAssetMenu::Browse() const noexcept {

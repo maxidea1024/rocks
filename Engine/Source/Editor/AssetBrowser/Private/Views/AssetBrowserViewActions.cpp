@@ -991,7 +991,7 @@ bool AssetBrowserView::CheckActions() noexcept {
     const ui::PointerReply drag = BeginAssetDrag(asset->viewKey, {});
     auto* operation = ui::DragOperationCast<AssetDragOperation>(drag.beginDrag.Get());
     expect(drag.handled && operation != nullptr && operation->Paths().Size() == 1 &&
-               operation->Paths()[0] == asset->path.View(),
+               operation->Paths()[0] == asset->path.View() && operation->Assets().Size() == 1,
            "dragging an asset carries its path");
     if (operation != nullptr) {
         const ui::DragEvent event{.pointer = {}, .modifiers = {}, .operation = drag.beginDrag};

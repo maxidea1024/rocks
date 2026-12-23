@@ -60,6 +60,41 @@ TEST(MaterialReferenceCell_Types) {
     }
 
     CHECK(references > 0);
+
+    // 편집할 수 있는 참조 필드(배열 원소 포함) 가운데 형식이 없는 것은 대상 에셋이 아직 없는
+    // 것뿐이다. 다른 이름이 나오면 그 칸은 이유 없이 잠긴 것이다.
+    const StringView waiting[] = {"enumeration",       "font",
+                                  "specularProfile",   "tag",
+                                  "textureCollection", "textureCollectionObject",
+                                  "toonProfile",       "virtualTexture"};
+    const TypeId reference = GeneratedType<material::MaterialAssetReference>::Id();
+    usize typed = 0;
+    for (const Span<const material::MaterialNodeDefinition> group :
+         material::BuiltinMaterialNodeGroups()) {
+        for (const material::MaterialNodeDefinition& definition : group) {
+            if (definition.propertiesSchema == nullptr) {
+                continue;
+            }
+
+            for (const FieldSchema& field : definition.propertiesSchema().fields) {
+                if (field.value.type != reference && field.element.type != reference) {
+                    continue;
+                }
+
+                const StringView name(field.name.Data(), field.name.Size());
+                bool known = false;
+                for (const StringView entry : waiting) {
+                    known = known || entry == name;
+                }
+
+                const bool found = MaterialReferenceType(field.id).HasValue();
+                CHECK(found != known);
+                typed += found ? 1u : 0u;
+            }
+        }
+    }
+
+    CHECK(typed > references);
     const Optional<TypeId> mesh =
         MaterialReferenceType(FieldId(GeneratedType<MaterialPreviewSettings>::Schema(), "mesh"));
     CHECK(mesh && mesh.Value() == GeneratedType<StaticMesh>::Id());

@@ -359,7 +359,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - 시험: EngineTests `UiFramework_ComboButtonOpensItsMenuWithComboLook`, EditorTests `InspectorAssetRef_Menu`(AcceptsAsset·참조 글·ParseAsset 경우·Copy/Clear/Paste·종류 등록부 Edit·가짜 공장 선택기), 기존 `InspectorAssetRef_*`·`InspectorAssetObject_*`는 메뉴 콤보로 고쳤다.
 10. **끌어 놓기**(개정 20 — 2026-12-23): Asset Browser에서 끌어 온 에셋을 Inspector 에셋 칸에 놓는다.
    - 끌기 연산은 EditorFramework 공개 `DragDrop/AssetDragOperation`이다(Asset Browser의 `AssetBrowserDragOperation`을 옮기고 이름을 바꿨다 — 다른 패널도 받는다).
-   - 여럿을 끌면 첫 항목만 본다(UE와 같다). 칸이 받는 형이면 놓을 곳 테두리를, 아니면 거부 테두리를 보인다(`EditorDropHint`). 거부한 놓기는 값을 바꾸지 않는다. 읽기 전용 칸은 받지 않는다.
+   - 에셋 하나를 끌 때만 받는다(UE와 같다 — `SAssetDropTarget`은 여럿이면 모른 척한다). 함께 끈 폴더는 세지 않는다. 칸이 받는 형이면 놓을 곳 테두리를, 아니면 거부 테두리를 보인다(`EditorDropHint`). 거부한 놓기는 값을 바꾸지 않는다. 읽기 전용 칸은 받지 않는다.
    - 놓기는 Transaction 하나다. AssetId·Soft·에셋 객체 참조·struct 에셋 칸이 모두 같다.
 11. **struct 에셋 칸**(개정 20): 에셋 id와 형 이름을 담은 struct(`MaterialAssetReference` 등)를 에셋 칸 하나로 보인다.
    - 공개 `Inspector/InspectorAssetReferenceCell.h`의 `MakeAssetReferenceCell`이 칸을 만들고, 두 멤버를 Transaction 하나로 쓴다. 에셋을 지우면 형 이름도 None이다.

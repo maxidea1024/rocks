@@ -15,6 +15,13 @@ namespace rocks::editor {
 
 namespace {
 
+// 에셋 하나를 끄는 끌기다(아니면 null). 에셋이 여럿이거나 폴더뿐이면 칸은 모른 척한다(UE
+// SAssetDropTarget::GetDroppedAssets — 여럿 받기가 꺼져 있으면 하나일 때만 알아본다).
+AssetDragOperation* SingleAssetDrag(const ui::DragEvent& event) noexcept {
+    auto* operation = ui::DragOperationCast<AssetDragOperation>(event.operation.Get());
+    return operation != nullptr && operation->Assets().Size() == 1 ? operation : nullptr;
+}
+
 // UE 문구다(PropertyCustomizationHelpers.cpp "Use Selected Asset from the Content Browser"·"Browse
 // to Asset in Content Browser" — Rocks 패널 이름 Asset Browser).
 constexpr TextLiteral UseSelectedAssetToolTip =
@@ -172,12 +179,12 @@ void InspectorAssetLine::SyncEnabled() noexcept {
 }
 
 ui::DragOverReply InspectorAssetLine::OnDragOver(const ui::DragEvent& event) noexcept {
-    auto* operation = ui::DragOperationCast<AssetDragOperation>(event.operation.Get());
+    auto* operation = SingleAssetDrag(event);
     if (operation == nullptr || !menu_) {
         return ui::DragOverReply::Unhandled;
     }
 
-    const ui::DragOverReply verdict = menu_->DroppedAsset(operation->Paths())
+    const ui::DragOverReply verdict = menu_->DroppedAsset(operation->Assets()[0])
                                           ? ui::DragOverReply::Accept
                                           : ui::DragOverReply::Reject;
     operation->SetVerdict(verdict);
@@ -193,12 +200,12 @@ void InspectorAssetLine::OnDragLeave(const ui::DragEvent& event) noexcept {
 
 bool InspectorAssetLine::OnDrop(const ui::DragEvent& event) noexcept {
     hint_.Reset(*this);
-    auto* operation = ui::DragOperationCast<AssetDragOperation>(event.operation.Get());
+    auto* operation = SingleAssetDrag(event);
     if (operation == nullptr || !menu_) {
         return false;
     }
 
-    auto asset = menu_->DroppedAsset(operation->Paths());
+    auto asset = menu_->DroppedAsset(operation->Assets()[0]);
     if (!asset) {
         return false;
     }

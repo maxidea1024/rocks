@@ -227,16 +227,17 @@ ui::Button* ButtonOf(ui::StackPanel& line, usize child) noexcept {
     return ui::ElementCast<ui::Button>(line.ChildAt(child));
 }
 
-// paths를 끄는 끌기 사건이다.
+// items를 끄는 끌기 사건이다.
 ui::DragEvent DragOf(Fixture& fixture, const SharedPtr<ui::TextShaper>& shaper,
-                     std::initializer_list<StringView> paths) noexcept {
+                     std::initializer_list<editor::AssetDragItem> items) noexcept {
     ui::DragEvent event{};
     auto operation = SharedPtr<editor::AssetDragOperation>::TryMake(fixture.allocator,
                                                                     fixture.allocator, shaper);
-    CHECK(operation.IsOk() && operation.Value()
-                                  ->Initialize(Span<const StringView>(paths.begin(), paths.size()),
-                                               Text::FromValue(*paths.begin()))
-                                  .IsOk());
+    CHECK(operation.IsOk() &&
+          operation.Value()
+              ->Initialize(Span<const editor::AssetDragItem>(items.begin(), items.size()),
+                           Text::FromValue(items.begin()->path))
+              .IsOk());
     if (operation) {
         event.operation = SharedPtr<ui::DragOperation>(operation.Value());
     }
@@ -258,7 +259,7 @@ MakeClosedLinkCell(const editor::InspectorValueArgs& args) noexcept {
     return editor::MakeAssetReferenceCell(
         args, {.assetMember = "asset",
                .classMember = "typeName",
-               .allowedType = GeneratedType<world_fixture::CommandShapeKind>::Id()});
+               .allowedType = GeneratedType<asset_fixture::EditableLinkAsset>::Id()});
 }
 
 void Press(ui::Button& button) noexcept {
@@ -510,8 +511,9 @@ TEST(InspectorAssetRef_Menu) {
     scene.browsing.SetPickerSource(nullptr, {});
 }
 
-// 끌어 놓기(33.13절 11): Asset Browser의 끌기를 칸 어디에나 놓는다. 첫 항목만 보고, 맞으면 값을
-// 쓰고 undo 하나다. 폴더·맞지 않는 형식·읽기 전용은 거절하고 쓰지 않는다. 다른 끌기는 모른 척한다.
+// 끌어 놓기(33.13절 10): Asset Browser의 끌기를 칸 어디에나 놓는다. 에셋 하나를 끌 때만 받고(UE),
+// 맞으면 값을 쓰고 undo 하나다. 함께 끈 폴더는 세지 않는다. 맞지 않는 형식·읽기 전용은 거절하고
+// 쓰지 않는다. 폴더만·에셋 여럿·다른 끌기는 모른 척한다.
 TEST(InspectorAssetRef_Drop) {
     Scene scene;
     REQUIRE(scene.ready);
@@ -529,15 +531,21 @@ TEST(InspectorAssetRef_Drop) {
     CHECK(line->OnDragOver(ui::DragEvent{}) == ui::DragOverReply::Unhandled);
     CHECK(!line->OnDrop(ui::DragEvent{}));
 
-    const ui::DragEvent folder = DragOf(scene.fixture, setup.shaper, {"/Game/Alpha"});
-    CHECK(line->OnDragOver(folder) == ui::DragOverReply::Reject && !line->OnDrop(folder));
-    line->OnDragLeave(folder);
+    // 폴더는 경로가 에셋과 같아도 에셋이 아니다.
+    const ui::DragEvent folder =
+        DragOf(scene.fixture, setup.shaper, {{.path = "/Game/Alpha/Anchor", .folder = true}});
+    CHECK(line->OnDragOver(folder) == ui::DragOverReply::Unhandled && !line->OnDrop(folder));
+    const ui::DragEvent many = DragOf(
+        scene.fixture, setup.shaper, {{.path = "/Game/Alpha/Anchor"}, {.path = "/Game/Zeta/Bolt"}});
+    CHECK(line->OnDragOver(many) == ui::DragOverReply::Unhandled && !line->OnDrop(many));
     CHECK(scene.fixture.History().UndoCount() == 0);
 
-    const ui::DragEvent assets =
-        DragOf(scene.fixture, setup.shaper, {"/Game/Alpha/Anchor", "/Game/Zeta/Bolt"});
-    CHECK(line->OnDragOver(assets) == ui::DragOverReply::Accept);
-    REQUIRE(line->OnDrop(assets));
+    const ui::DragEvent asset =
+        DragOf(scene.fixture, setup.shaper,
+               {{.path = "/Game/Alpha", .folder = true}, {.path = "/Game/Alpha/Anchor"}});
+    CHECK(line->OnDragOver(asset) == ui::DragOverReply::Accept);
+    line->OnDragLeave(asset);
+    REQUIRE(line->OnDrop(asset));
     CHECK(ReadValue(source, IconRow, allocator).guid == FixedId(AnchorId).value);
     CHECK(scene.fixture.History().UndoCount() == 1);
 
@@ -545,16 +553,15 @@ TEST(InspectorAssetRef_Drop) {
     REQUIRE(MakeLine(scene.fixture, source, KindAssetRow, cell) != nullptr);
     line = ui::ElementCast<editor::InspectorAssetLine>(cell.Get());
     REQUIRE(line != nullptr);
-    CHECK(line->OnDragOver(assets) == ui::DragOverReply::Reject && !line->OnDrop(assets));
+    CHECK(line->OnDragOver(asset) == ui::DragOverReply::Reject && !line->OnDrop(asset));
     CHECK(scene.fixture.History().UndoCount() == 1);
 
     // 읽기 전용 칸이다.
     auto locked = editor::InspectorAssetMenu::ForField(
         allocator, source.Handle(source.FindKey(IconRow)), {}, true);
     REQUIRE(locked.IsOk());
-    const StringView path[] = {"/Game/Alpha/Anchor"};
-    CHECK(locked.Value()->DroppedAsset(path).Error() == ErrorCode::PermissionDenied);
-    CHECK(locked.Value()->DroppedAsset({}).Error() == ErrorCode::InvalidArgument);
+    CHECK(locked.Value()->DroppedAsset("/Game/Alpha/Anchor").Error() ==
+          ErrorCode::PermissionDenied);
 }
 
 // struct를 대신하는 에셋 칸(33.13절 11): 멤버 행이 없고 폭은 등록한 폭이다. 고르면 에셋과 형식
@@ -624,8 +631,7 @@ TEST(InspectorAssetRef_StructCell) {
     CHECK(source.ChildCount(key) == 2);
     line = MakeLine(scene.fixture, source, LinkRow, cell);
     REQUIRE(line != nullptr && MenuOf(*line) != nullptr);
-    const StringView path[] = {"/Game/Alpha/Anchor"};
-    CHECK(MenuOf(*line)->DroppedAsset(path).Error() == ErrorCode::TypeMismatch);
+    CHECK(MenuOf(*line)->DroppedAsset("/Game/Alpha/Anchor").Error() == ErrorCode::TypeMismatch);
     CHECK(setup.editors.UnregisterOwner("Tests") == 1);
 }
 

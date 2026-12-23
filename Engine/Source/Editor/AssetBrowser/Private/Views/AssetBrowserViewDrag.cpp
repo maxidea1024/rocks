@@ -49,7 +49,7 @@ ui::PointerReply AssetBrowserView::BeginAssetDrag(uint64 key, const ui::PointerE
         }
     }
 
-    Array<StringView> paths(allocator_);
+    Array<AssetDragItem> items(allocator_);
     StringView name;
     for (const uint64 shownKey : shown_) {
         if (!dragged(shownKey)) {
@@ -77,7 +77,7 @@ ui::PointerReply AssetBrowserView::BeginAssetDrag(uint64 key, const ui::PointerE
             continue;
         }
 
-        if (!paths.TryPushBack(PathOfKey(shownKey))) {
+        if (!items.TryPushBack({.path = PathOfKey(shownKey), .folder = entry.folder})) {
             Log::Warning(LogAssetBrowser,
                          "The Asset Browser could not start a drag (out of memory)");
             return {};
@@ -87,16 +87,16 @@ ui::PointerReply AssetBrowserView::BeginAssetDrag(uint64 key, const ui::PointerE
             entry.folder ? model_.Folder(entry.index)->Name() : model_.ItemAt(entry.index).Name();
     }
 
-    if (paths.IsEmpty()) {
+    if (items.IsEmpty()) {
         return {};
     }
 
     const Text label =
-        paths.Size() == 1
+        items.Size() == 1
             ? Text::FromValue(name)
-            : Text::Format(DragItemsText, {{"Count", static_cast<int64>(paths.Size())}});
+            : Text::Format(DragItemsText, {{"Count", static_cast<int64>(items.Size())}});
     auto operation = SharedPtr<AssetDragOperation>::TryMake(allocator_, allocator_, shaper_);
-    auto ready = operation ? operation.Value()->Initialize(paths.View(), label.Clone())
+    auto ready = operation ? operation.Value()->Initialize(items.View(), label.Clone())
                            : Result<void>::Failure(operation.Error());
     if (!ready) {
         Log::Warning(LogAssetBrowser, "The Asset Browser could not start a drag ({Error})",

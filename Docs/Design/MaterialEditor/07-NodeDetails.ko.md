@@ -57,7 +57,7 @@
    - 거절 알림은 지금 Error 로그까지다. 셸 알림은 에셋 창 서비스(`AssetEditorWindow`)에 알림이 생기면 잇는다(Physics MX2d3가 `Notify`를 더한다).
    - 몸짓(테두리 고르기) 중에는 바꾸지 않고 끝날 때 한 번 바꾼다. 캔버스가 확정된 선택만 알리므로 따로 막지 않는다.
 
-7. **에셋 참조 칸.** 모듈이 시작할 때 `MaterialAssetReference`의 struct 칸(`MakeAssetReferenceCell` — Strata 33.13절 11)을 등록하고 끝날 때 뗀다. 받을 형은 필드 id로 정한다(`MaterialReferenceType`): 노드 속성은 노드 정의의 역할에서, 머티리얼 에셋 필드는 표에서 온다.
+7. **에셋 참조 칸.** 모듈이 시작할 때 `MaterialAssetReference`의 struct 칸(`MakeAssetReferenceCell` — Strata 33.13절 11)을 등록하고 끝날 때 뗀다. 받을 형은 필드 id로 정한다(`MaterialReferenceType`): 노드 속성은 노드 정의의 역할에서 온다. 역할을 선언하지 않는 필드(머티리얼 에셋의 필드, Layer Stack의 배열, 곡선 atlas 행의 곡선)는 표에서 온다. 값이 든 `Optional` 필드도 같은 칸이다.
 
 ### 7.4 분류 순서
 

@@ -25,6 +25,10 @@
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <MaterialSchema/MaterialAssetReference.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackProperties.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackProperties.h>
+#include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <Meta/TypeSchema.h>
@@ -49,7 +53,8 @@ using material::MaterialNodeDefinition;
 constexpr StringView ReferenceAssetMember = "assetId";
 constexpr StringView ReferenceClassMember = "expectedClass";
 
-// 노드 속성이 아닌 참조 필드 하나다.
+// 노드 정의가 역할로 선언하지 않는 참조 필드 하나다(머티리얼 에셋의 필드, 역할을 선언할 수 없는
+// 배열, 쿠킹 입력이 아닌 곡선).
 struct ReferenceField {
     const TypeSchema& (*schema)() noexcept;
     StringView field;
@@ -121,6 +126,12 @@ Optional<TypeId> MaterialReferenceType(const Guid& field) noexcept {
     }
 
     const ReferenceField fields[] = {
+        {&GeneratedType<material::CurveAtlasRowParameterProperties>::Schema, "curve",
+         GeneratedType<ColorCurveAsset>::Id()},
+        {&GeneratedType<material::LayerStackProperties>::Schema, "availableLayers",
+         GeneratedType<MaterialFunctionBase>::Id()},
+        {&GeneratedType<material::LayerStackProperties>::Schema, "availableBlends",
+         GeneratedType<MaterialFunctionBase>::Id()},
         {&GeneratedType<MaterialPreviewSettings>::Schema, "mesh", GeneratedType<StaticMesh>::Id()},
         {&GeneratedType<Material>::Schema, "physicalMaterialMap",
          GeneratedType<PhysicalMaterial>::Id()},

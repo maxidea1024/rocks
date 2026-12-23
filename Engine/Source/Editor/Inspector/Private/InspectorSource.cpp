@@ -1467,8 +1467,12 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
     // 값 칸은 키 글자뿐이라(키 바꾸기는 29.7절 후속) 원소 메뉴(Delete)만 이 상태를 따른다.
     out.readOnly = IsReadOnlyNode(*node) || node->unreadable || !CanEdit();
     out.valueWidth = ValueWidthOf(*node, FactoryOf(*node) != nullptr);
-    if (node->kind == InspectorNodeKind::Struct && editors_ != nullptr &&
-        FieldFactoryOf(*node) == nullptr) {
+    // 값이 든 Optional<struct>는 struct 칸을 그대로 보인다(빈 것은 "Set to Value" 단추 폭이다).
+    const bool structCell =
+        node->kind == InspectorNodeKind::Struct ||
+        (node->kind == InspectorNodeKind::Optional && node->value.kind == ValueKind::Struct &&
+         node->shape.state == InspectorShapeState::Same && node->shape.set);
+    if (structCell && editors_ != nullptr && FieldFactoryOf(*node) == nullptr) {
         if (const auto width = editors_->StructOptions(node->value.type).valueWidth; width) {
             out.valueWidth = width;
         }

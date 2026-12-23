@@ -14,8 +14,9 @@ class InspectorValueEditors;
 inline constexpr StringView MaterialReferenceCellOwner = "EditorMaterial";
 
 // MaterialAssetReference 필드 field가 받는 에셋 형식이다(Docs/Design/MaterialEditor MED24). 노드
-// 속성은 노드 정의의 참조 선언(MaterialAssetReferenceField)이, 머티리얼 에셋 필드는 여기의 표가
-// 정한다. 대상 에셋 형식이 아직 없는 필드(specular profile 등)는 빈 값이다 — 칸은 읽기 전용이다.
+// 속성은 노드 정의의 참조 선언(MaterialAssetReferenceField)이, 선언이 없는 필드(머티리얼 에셋의
+// 필드, Layer Stack의 배열 원소, 곡선 atlas 행의 곡선)는 여기의 표가 정한다. 대상 에셋 형식이 아직
+// 없는 필드(specular profile 등)는 빈 값이다 — 칸은 읽기 전용이다.
 Optional<TypeId> MaterialReferenceType(const Guid& field) noexcept;
 
 // MaterialAssetReference 행을 에셋 칸 하나로 보이게 등록한다(썸네일·선택기·끌어 놓기, 멤버 행

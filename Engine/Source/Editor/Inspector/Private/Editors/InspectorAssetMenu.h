@@ -134,10 +134,9 @@ public:
     void Pick(AssetId asset) noexcept;
     void UseSelected() noexcept;
 
-    // 끌어 온 논리 경로들(보기 순서)에서 이 칸에 놓을 에셋이다. 첫 항목만 본다(UE
-    // SPropertyEditorAsset::OnAssetDraggedOver). 오류: 경로 없음 InvalidArgument, 읽기 전용
-    // PermissionDenied, 에셋이 아님(폴더) NotFound, 맞지 않는 형식 TypeMismatch.
-    Result<AssetId> DroppedAsset(Span<const StringView> paths) const noexcept;
+    // 끌어 온 에셋의 논리 경로 path가 이 칸에 놓을 수 있으면 그 에셋이다. 오류: 읽기 전용
+    // PermissionDenied, 색인에 없음 NotFound, 맞지 않는 형식 TypeMismatch.
+    Result<AssetId> DroppedAsset(StringView path) const noexcept;
     void Browse() const noexcept;
     // 찾아가기는 모든 대상이 같은 비어 있지 않은 값을 가리킬 때만 켠다.
     bool CanBrowse() const noexcept;
