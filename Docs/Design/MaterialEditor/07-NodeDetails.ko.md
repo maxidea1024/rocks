@@ -6,7 +6,7 @@
 
 그래프에서 고른 노드의 속성을 Details 탭에서 보고 고친다(MED6). 상수 값, 텍스처, 파라미터 이름이 모두 여기서 바뀐다.
 
-상태: 개정 4(2026-12-23 — ME2c 구현, ME2a·ME2b 리뷰 반영).
+상태: 개정 5(2026-12-23 — ME2d 구현, ME2 끝).
 
 ### 7.1 확인한 사실
 
@@ -25,7 +25,7 @@
 - **MED19 대리 객체로 보인다.** 개정 2가 적은 "Inspector struct 값 대상"은 만들지 않는다. 노드마다 대리 객체 `GraphNodeObject` 하나를 두고 Inspector에는 보통 객체로 넘긴다. 설정 화면이 STD129에서 같은 까닭으로 고른 길이다: Inspector의 읽기·쓰기·끌기·묶음 편집이 한 벌로 남는다.
 - **MED20 대리 객체의 필드는 둘이다.** `properties`(InstancedStruct, `FlattenStruct`)와 `description`(String — `NodeLayout::bubble`)이다. 섞인 선택의 규칙이 여기서 저절로 나온다: 형이 같으면 그 속성이 모두 보이고, 다르면 `description`만 남는다. 속성이 없는 노드(Multiply 등)도 `description`은 보인다.
 - **MED21 undo는 에셋 기록 하나다.** 대리 문서의 편집 기록은 쓰지 않는다. 대리 값이 확정될 때마다 바뀐 노드를 모아 그래프 명령 하나로 보내고, 되돌리기는 에셋 문서가 한다. 여러 노드를 한 번에 고쳐도 undo 하나다.
-- **MED22 끄는 동안 노드가 따라 바뀐다.** 숫자를 끌면 그래프 명령의 bracket(`BeginInteraction`…`CommitInteraction`)으로 바로 반영하고, 놓을 때 undo 하나가 남는다. Esc로 끌기를 취소하면 bracket도 취소한다.
+- **MED22 끄는 동안 노드가 따라 바뀐다.** 숫자를 끌면 그래프 명령의 bracket(`BeginInteraction`…`CommitInteraction`)으로 바로 반영하고, 놓을 때 undo 하나가 남는다. Esc로 끌기를 취소하면 bracket도 취소한다. 미리보기는 놓을 때 한 번만 다시 컴파일한다(UE `NotifyPostChange`가 `Interactive` 변경을 건너뛰는 것과 같다 — 우리는 문서 revision이 놓을 때만 오른다).
 - **MED23 되돌리기 화살표의 기준은 새 노드의 값이다.** `WriteNewNodeProperties`(식별자 없이)가 쓴 값과 견준다. 새로 만든 노드에는 화살표가 없다. 클래스 기본값과 견주면 `properties`가 비어 있어 모든 행에 화살표가 생긴다. 노드마다 따로 정하는 필드(파라미터 이름·id, 함수 입출력 id)에는 화살표가 늘 없다. 새 노드의 값도 노드마다 달라 견줄 기준이 없고, 되돌리면 이름과 연결이 지워진다. 그 필드 목록은 도메인이 안다(`GraphSchema::NodeIdentityFields`).
 - **MED24 에셋 참조는 에셋 칸 하나다.** `MaterialAssetReference`는 멤버 둘(에셋, 기대 형)인 struct라 그대로 두면 펼쳐야 고를 수 있다. 다른 에셋 칸과 같은 칸(썸네일·선택기·끌어 놓기)으로 보이고, 노드 정의가 선언한 역할(`MaterialAssetReferenceRole`)에 맞는 에셋만 고르게 한다. 머티리얼 에셋 자신의 `MaterialAssetReference` 필드도 같은 칸을 쓴다. 칸이 고른 에셋의 형 이름을 `expectedClass`에 함께 쓰므로 그 멤버는 `DisplayOnly`가 아니라 `Edit`다(멤버 행은 숨긴다). 받을 에셋 형이 아직 없는 필드(specular profile 등)는 읽기 전용 칸이다.
 - **MED25 쓰지 못하면 값을 되돌리고 알린다.** 그래프 명령이 거절하면(읽기 전용, 다른 끌기 중, 바이트 상한) 대리 값을 문서의 값으로 다시 읽고 Error 로그와 셸 알림을 낸다. 화면에만 바뀐 값이 남지 않는다.
@@ -43,6 +43,9 @@
    - 기록부 통지 중에는 대리 기록을 비울 수 없다(Busy). 미룬 일이 있으면 `SetOnPending`으로 알리고, 창이 다음 프레임에 `Flush`를 부른다.
    - 읽지 못하는 속성(새 버전 등)은 비워 보이고 문서의 바이트는 건드리지 않는다. 설명은 고칠 수 있다.
    - 거절은 `SetOnRejected`로 알린다(MED25의 셸 알림).
+   - 끄는 동안(MED22): 대리 편집이 시작되면 `SetOnPending`으로 알리고, 창이 프레임마다 `Flush`를 부른다. `Flush`는 대리 값이 문서와 다를 때 bracket을 열고(첫 변경 때) 쓴다. 한 프레임에 여러 번 움직여도 쓰기는 한 번이다.
+   - 놓으면 마지막 값을 쓰고 bracket을 닫는다. 취소하거나 창이 사라지면 bracket을 취소하고 대리 값을 다시 읽는다. 취소하지 못하면 다음 `Flush`가 다시 한다.
+   - bracket을 열 수 없거나(다른 쪽이 끄는 중) 값이 거절되면 그 끌기는 놓을 때 한 번에 쓴다. 그때도 거절이면 알린다. 밖에서(문서 닫기) 취소된 bracket은 다시 열지 않고 문서가 이긴다.
    - 세션이 닫히면 대리 객체를 비우고 닫힌 상태가 된다. 대리 객체를 바꿀 때마다 옛 객체를 바로 회수한다(struct 형의 등록을 붙잡고 있으면 편집기 모듈을 내릴 수 없다).
    - `Differs`·`Reset`(`InspectorDefaultsProvider`): MED23의 기준과 견주고 되돌린다. 단위는 Record 필드다(중첩 struct는 안쪽 필드까지 내려간다). 되돌리기는 기준 Record의 필드를 옮긴 바이트로 그래프 명령 하나를 보내고, 돌아오기 전에 대리 값을 맞춘다. 속성 전체는 한꺼번에 되돌리지 않는다(`parameterId` 같은 식별자가 지워진다). 설명의 기준은 빈 글이다.
    - `Reset`은 대리 값을 끄는 중이거나 기록부 통지 중이면 `Busy`다. 끌기가 쓸 값과 섞이지 않는다.
@@ -70,6 +73,6 @@
 | ME2a | `GraphNodeObject`·`GraphNodeDocument`·`GraphNodeEditing`(보이기, 확정 쓰기, 다시 읽기, 거절 때 되돌리기) | 화면 없는 시험: 값 하나 → 명령 하나·undo 하나, 여러 노드 → undo 하나, undo 뒤 대리 값, 거절 뒤 대리 값 |
 | ME2b | `InspectorTargets::defaults`, `retarget`, 머티리얼 창 고르기 규칙, 기준값·되돌리기 | 시험은 `GraphNodeEditing`·Inspector까지다. 머티리얼 창은 단위 시험에서 열 수 없어 self-test(`SelfCheckNodeDetails`)가 확인한다: Constant3을 고르고 Details에서 색을 바꾸면 문서와 노드가 바뀌고 undo 하나로 돌아간다. Constant3과 Multiply를 함께 고르면 대상이 둘이고 함께 갖는 필드는 설명뿐이다 |
 | ME2c | 에셋 참조 칸(MED24) | Texture Sample의 텍스처를 고르기·끌어 놓기, 다른 형 거절 |
-| ME2d | 끄는 동안 반영(MED22) | 끄는 동안 노드 표시가 바뀌고 놓으면 undo 하나, 취소하면 그대로 |
+| ME2d | 끄는 동안 반영(MED22) | `GraphNodeEditing_Drag*` 시험 다섯(따라 바뀜·undo 하나, 취소, 다른 쪽 끌기, 밖에서 취소, 편집기가 먼저 사라짐)과 self-check(끄는 동안 노드의 값이 바뀌고 취소하면 돌아옴) |
 
 주석 상자 속성은 NG6b, 파라미터 묶음(`group`) 후보 목록은 ME7이다.

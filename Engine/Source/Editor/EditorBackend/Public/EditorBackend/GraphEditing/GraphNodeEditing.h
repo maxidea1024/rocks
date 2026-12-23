@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/String.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocuments.h>
@@ -20,6 +21,7 @@ namespace rocks::editor {
 namespace detail {
 class GraphNodeDocument;
 struct GraphNodeValue;
+struct GraphNodeWrite;
 } // namespace detail
 
 // 그래프 노드의 속성과 설명을 객체처럼 편집하게 한다(Docs/Design/MaterialEditor 7장 ME2). 노드
@@ -31,6 +33,9 @@ struct GraphNodeValue;
 //   - Show가 고른 노드의 대리 객체를 만든다. Inspector는 Document·Commands·Targets로 편집한다.
 //   - 대리 편집이 확정될 때마다 바뀐 노드를 모아 그래프 명령 하나로 쓴다. 되돌리기는 에셋 기록이
 //     한다(여러 노드를 한 번에 고쳐도 undo 하나 — MED21).
+//   - 대리 값을 끄는 동안(EditCommands 끌기)에는 Flush가 지금 값을 그래프 bracket으로 쓴다. 노드가
+//     바로 따라 바뀌고, 놓으면 undo 하나가 남고, 취소하면 문서도 끌기 전 값이다(MED22). bracket
+//     동안 에셋의 다른 명령·저장은 Busy다. bracket을 열 수 없으면 놓을 때 한 번에 쓴다.
 //   - 그래프가 다른 길로 바뀌면(undo·redo·붙여넣기·캔버스) 다시 읽기를 미뤄 두고 SetOnPending으로
 //     알린다. 부른 쪽이 다음 프레임에 Flush를 부른다.
 //   - 문서가 명령을 거절하면(읽기 전용·끌기 중·한도) Error 로그와 SetOnRejected 통지를 내고 대리
@@ -95,17 +100,15 @@ public:
         return *editCommands_;
     }
 
-    // 미룬 다시 읽기를 한다: 문서와 달라진 노드의 대리 값을 문서 값으로 바꾸고 문서 revision을
-    // 올린다. 대리 편집 중(끌기·통지)이면 그대로 미룬다.
+    // 미룬 일을 한다. 끌기 중이면 지금 대리 값을 그래프에 쓴다(MED22). 아니면 문서와 달라진 노드의
+    // 대리 값을 문서 값으로 바꾸고 문서 revision을 올린다. 기록부 통지 중이면 그대로 미룬다.
     void Flush() noexcept;
 
-    // 미룬 다시 읽기가 있는지다.
-    bool HasPending() const noexcept {
-        return pending_;
-    }
+    // 미룬 일이 있는지다(끌기 중에는 늘 참이다 — 프레임마다 Flush를 부른다).
+    bool HasPending() const noexcept;
 
-    // 다시 읽기가 미뤄질 때마다 부른다. 이미 미룬 것이 있어도 부르므로 부른 쪽이 겹친 예약을
-    // 거른다. 그래프·기록부 통지 안이다 — 거기서 Flush를 부르지 않는다.
+    // 다시 읽기가 미뤄지거나 대리 편집이 시작될 때마다 부른다. 이미 미룬 것이 있어도 부르므로 부른
+    // 쪽이 겹친 예약을 거른다. 그래프·기록부 통지 안이다 — 거기서 Flush를 부르지 않는다.
     void SetOnPending(PendingHandler&& handler) noexcept {
         onPending_ = Move(handler);
     }
@@ -134,8 +137,26 @@ private:
 
     // 되돌리기 기준을 정하지 않은 노드의 기준을 읽는다.
     void ReadBaselines(const GraphSessionRead& read) noexcept;
-    // 바뀐 대리 값을 그래프 명령 하나로 쓴다.
+    // 바뀐 대리 값을 그래프 명령 하나로 쓴다. 끌기 중에 연 bracket이 있으면 거기에 쓰고 닫는다(undo
+    // 하나).
     void WriteChanged(StringView title) noexcept;
+    // 문서와 다른 대리 값을 writes에 모으고 그 명령을 list에 넣는다. 만들지 못한 노드는 로그를
+    // 남기고 다시 읽기에 맡긴다. live(끌기 중)면 로그 없이 거짓을 돌려준다 — 놓을 때 다시 한다.
+    bool CollectWrites(StringView title, bool live, Array<detail::GraphNodeWrite>& writes,
+                       nodegraph::GraphCommandList& list) noexcept;
+    // 문서에 쓴 값을 노드의 맞춘 값으로 둔다.
+    void AcceptWrites(StringView title, Array<detail::GraphNodeWrite>& writes) noexcept;
+    // 만들지 못한 편집을 알리고 노드를 다시 읽기에 맡긴다.
+    void Abandon(StringView title, usize entry, ErrorCode error) noexcept;
+    // 끄는 중인 대리 값을 bracket으로 쓴다(첫 변경 때 연다).
+    void WriteLive() noexcept;
+    // bracket을 취소해 문서를 끌기 전 값으로 되돌리고 대리 값은 다시 읽기에 맡긴다. 취소하지
+    // 못하면 Flush가 다시 한다.
+    void CancelLive() noexcept;
+    // 자기 bracket이 열려 있는지다(문서를 닫는 쪽이 밖에서 취소할 수 있다).
+    bool LiveOpen() const noexcept;
+    // 모든 노드를 다시 읽기에 맡긴다.
+    void MarkAllStale() noexcept;
     // 쓰지 못한 편집을 알린다. 대리 값은 stale로 표시한 뒤 다시 읽기에 맡긴다.
     void Reject(StringView title, const CommandResult& result) noexcept;
     void MarkPending() noexcept;
@@ -162,6 +183,14 @@ private:
     // 자기 그래프 명령을 실행하는 중이다(그 통지는 다시 읽을 까닭이 아니다).
     bool writing_ = false;
     bool pending_ = false;
+    // 끌기 중에 연 그래프 bracket의 transaction id다(없으면 0).
+    uint64 live_ = 0;
+    // 열린 대리 편집의 이름이다(bracket의 undo 이름).
+    String liveTitle_;
+    // 이 끌기는 놓을 때 한 번에 쓴다(bracket을 열지 못했거나 값이 거절됐다).
+    bool liveBlocked_ = false;
+    // bracket을 취소하지 못했다(다음 Flush가 다시 한다).
+    bool cancelRetry_ = false;
     PendingHandler onPending_{};
     RejectedHandler onRejected_{};
 };

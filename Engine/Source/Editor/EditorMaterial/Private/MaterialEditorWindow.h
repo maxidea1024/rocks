@@ -170,9 +170,14 @@ private:
     // 보기 가운데에서 연 노드 메뉴로 이름이 name인 항목을 더한다(pins는 메뉴를 연 핀 — 오른쪽
     // 클릭·핀 끌기와 같은 길).
     bool AddNodeFromMenu(Span<const GraphPinRef> pins, StringView name) noexcept;
-    // 노드 속성 self-check다(MaterialEditor 7.5절 ME2b): 새 Constant3을 고르면 Details가 그
-    // 속성이고, 색 바꾸기와 기준값 되돌리기가 undo 하나씩이며, 결과 노드가 든 선택과 빈 선택은
-    // 머티리얼이다. 그래프는 처음과 같아진다. 실패는 Error 로그와 거짓이다.
+    // 하나만 고른 노드의 속성 바이트를 out에 읽는다(self-check용 — 못 읽으면 거짓).
+    bool ReadSelectedNode(Array<uint8>& out) const noexcept;
+    // 하나만 고른 노드의 속성 바이트가 bytes인지다.
+    bool SelectedNodeIs(Span<const uint8> bytes) const noexcept;
+    // 노드 속성 self-check다(MaterialEditor 7.5절 ME2b·ME2d): 새 Constant3을 고르면 Details가 그
+    // 속성이고, 색 바꾸기와 기준값 되돌리기가 undo 하나씩이며, 끄는 동안 노드가 따라 바뀌고
+    // 취소하면 돌아온다. 결과 노드가 든 선택과 빈 선택은 머티리얼이고 섞인 선택은 설명만 함께
+    // 갖는다. 그래프는 처음과 같아진다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckNodeDetails(const PanelSelfCheckContext& context) noexcept;
     // 결과 노드의 첫 입력 핀이다(없거나 읽지 못하면 빈 Optional).
     Optional<GraphPinRef> ResultFirstInput() const noexcept;

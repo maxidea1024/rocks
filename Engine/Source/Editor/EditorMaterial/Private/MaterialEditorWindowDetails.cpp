@@ -34,6 +34,8 @@ constexpr StringView MaterialDetailsSelfCheckOther = "Multiply";
 constexpr StringView MaterialDetailsSelfCheckShared = "description";
 constexpr StringView MaterialDetailsSelfCheckField = "properties.constant.r";
 constexpr float MaterialDetailsSelfCheckValue = 0.75f;
+// 끌기로 지나가는 값이다.
+constexpr float MaterialDetailsSelfCheckDragged = 0.25f;
 constexpr StringView MaterialDetailsSelfCheckCapture = "MaterialNodeDetails";
 
 } // namespace
@@ -228,6 +230,36 @@ void MaterialEditorWindow::StopDetails() noexcept {
     }
 }
 
+bool MaterialEditorWindow::ReadSelectedNode(Array<uint8>& out) const noexcept {
+    out.Clear();
+    const OrderedSet<Guid>& selection = canvas_->Selection();
+    auto read = canvas_->Model()->Read();
+    if (!read || selection.Count() != 1) {
+        return false;
+    }
+
+    const nodegraph::GraphReadView view = read.Value().View();
+    const nodegraph::Graph* graph = view.FindGraph(canvas_->Graph());
+    const nodegraph::GraphNode* found =
+        graph != nullptr ? view.FindNode(*graph, *selection.begin()) : nullptr;
+    return found != nullptr && out.TryAppend(found->properties.bytes.View()).IsOk();
+}
+
+bool MaterialEditorWindow::SelectedNodeIs(Span<const uint8> bytes) const noexcept {
+    Array<uint8> current(allocator_);
+    if (!ReadSelectedNode(current) || current.Size() != bytes.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < bytes.Size(); ++index) {
+        if (current[index] != bytes[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 bool MaterialEditorWindow::SelfCheckNodeDetails(const PanelSelfCheckContext& context) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView what) noexcept {
@@ -283,6 +315,26 @@ bool MaterialEditorWindow::SelfCheckNodeDetails(const PanelSelfCheckContext& con
                 nodes_->Flush();
                 expect(nodes_->Differs(target, path.View()),
                        "undo brings the changed colour back to Details");
+            }
+
+            // 끄는 동안 그래프 노드가 따라 바뀌고, 취소하면 돌아온다.
+            Array<uint8> before(allocator_);
+            const bool known = ReadSelectedNode(before);
+            const CommandResult drag =
+                nodes_->Commands().BeginInteractive(header, targets, path.View());
+            if (expect(known && drag.IsSuccess(),
+                       "the Constant3 colour can be dragged in Details")) {
+                CommandHeader step = header;
+                step.transactionId = drag.transactionId;
+                value.float32 = MaterialDetailsSelfCheckDragged;
+                const bool moved = nodes_->Commands().UpdateInteractive(step, value).IsSuccess();
+                FlushDetails();
+                expect(moved && !SelectedNodeIs(before.View()),
+                       "the Constant3 node follows the dragged colour");
+                const bool canceled = nodes_->Commands().CancelInteractive(step).IsSuccess();
+                FlushDetails();
+                expect(canceled && SelectedNodeIs(before.View()),
+                       "cancelling the drag restores the Constant3 node");
             }
 
             expect(canvas_->UndoEdit(), "the colour change is one undo step");

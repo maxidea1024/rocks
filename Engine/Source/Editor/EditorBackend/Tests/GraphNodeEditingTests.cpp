@@ -12,7 +12,7 @@
 
 // 그래프 노드 대리 편집 시험이다(Docs/Design/MaterialEditor 7장 ME2a): 값 하나 → 명령 하나·undo
 // 하나, 여러 노드 → undo 하나, undo·다른 길의 변경 뒤 대리 값, 거절 뒤 대리 값, 형이 섞인 노드,
-// 설명과 말풍선, 읽지 못하는 속성, 세션 닫기.
+// 설명과 말풍선, 읽지 못하는 속성, 세션 닫기, 끄는 동안 반영(ME2d).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -237,6 +237,39 @@ struct NodeScene {
     CommandResult SetLevel(Span<const ObjectHandle> targets, int32 level) noexcept {
         return Set(targets, NodePath(GeneratedType<EditableNodeProperties>::Schema(), "level"),
                    Int32Value(scene.allocator, level));
+    }
+
+    // 보이는 노드의 level 끌기를 연다(결과의 transactionId로 Drag·Drop·CancelDrag를 부른다).
+    CommandResult BeginDrag() noexcept {
+        return editing->Commands().BeginInteractive(
+            Header(), editing->Targets(),
+            NodePath(GeneratedType<EditableNodeProperties>::Schema(), "level").View(), NodeTitle);
+    }
+
+    CommandHeader DragHeader(const CommandResult& begun) noexcept {
+        CommandHeader header = Header();
+        header.transactionId = begun.transactionId;
+        return header;
+    }
+
+    // 끄는 값을 바꾸고 다음 프레임(Flush)을 지난다.
+    bool Drag(const CommandResult& begun, int32 level) noexcept {
+        const bool updated =
+            editing->Commands()
+                .UpdateInteractive(DragHeader(begun), Int32Value(scene.allocator, level))
+                .IsSuccess();
+        editing->Flush();
+        return updated;
+    }
+
+    bool Drop(const CommandResult& begun, int32 level) noexcept {
+        return editing->Commands()
+            .CommitInteractive(DragHeader(begun), Int32Value(scene.allocator, level))
+            .IsSuccess();
+    }
+
+    bool CancelDrag(const CommandResult& begun) noexcept {
+        return editing->Commands().CancelInteractive(DragHeader(begun)).IsSuccess();
     }
 
     CommandResult SetDescription(Span<const ObjectHandle> targets, StringView text) noexcept {
@@ -641,6 +674,161 @@ TEST(GraphNodeEditing_RejectedEditReverts) {
     CHECK(RejectedIssue(scene.SetLevel(scene.editing->Targets(), DefaultLevel)) ==
           CommandIssue::ReadOnly);
     CHECK(scene.ProxyLevel(0) == EditedLevel);
+}
+
+// 끄는 동안 프레임마다 문서가 따라 바뀌고(기록 없음) 놓으면 undo 하나가 끌기 이름으로 남는다. 여러
+// 노드도 하나다. undo 하나가 끌기 전 값으로 돌린다. 끌기 시작을 알려 부른 쪽이 Flush를 예약한다.
+TEST(GraphNodeEditing_DragFollows) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    const Guid nodes[] = {EditNodeA, EditNodeB};
+    REQUIRE(scene.editing->Show(SampleMain, nodes));
+    uint32 notified = 0;
+    scene.editing->SetOnPending(
+        GraphNodeEditing::PendingHandler::CreateLambda([&notified]() noexcept { ++notified; }));
+    CHECK(!scene.editing->HasPending());
+
+    const CommandResult begun = scene.BeginDrag();
+    REQUIRE(begun.IsSuccess());
+    CHECK(notified == 1 && scene.editing->HasPending());
+    // 값이 바뀌기 전에는 문서를 잡지 않는다.
+    scene.editing->Flush();
+    CHECK(!scene.scene.graphCommands->InteractionOpen());
+
+    REQUIRE(scene.Drag(begun, EditedLevel));
+    CHECK(scene.scene.graphCommands->InteractionOpen());
+    CHECK(scene.Stored(EditNodeA).level == EditedLevel);
+    CHECK(scene.Stored(EditNodeB).level == EditedLevel);
+    REQUIRE(scene.Drag(begun, OutsideLevel));
+    CHECK(scene.Stored(EditNodeA).level == OutsideLevel);
+    CHECK(scene.scene.History().UndoCount() == 0);
+
+    REQUIRE(scene.Drop(begun, NewNodeLevel));
+    CHECK(!scene.scene.graphCommands->InteractionOpen() && !scene.editing->HasPending());
+    CHECK(scene.Stored(EditNodeA).level == NewNodeLevel);
+    CHECK(scene.Stored(EditNodeB).level == NewNodeLevel);
+    REQUIRE(scene.scene.History().UndoCount() == 1);
+    CHECK(scene.scene.History().NextUndoTitle() == NodeTitle);
+
+    REQUIRE(scene.scene.commands.Undo(scene.scene.Header(*scene.document)).IsSuccess());
+    CHECK(scene.Stored(EditNodeA).level == StoredLevel);
+    CHECK(scene.StoredBytes(EditNodeB).IsEmpty());
+    scene.editing->Flush();
+    CHECK(scene.ProxyLevel(0) == StoredLevel && scene.ProxyLevel(1) == DefaultLevel);
+}
+
+// 끌기를 취소하면 문서도 끌기 전 바이트로 돌아가고 기록이 남지 않는다. 다음 끌기는 그대로 된다.
+TEST(GraphNodeEditing_DragCancelRestores) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    const Guid nodes[] = {EditNodeA, EditNodeB};
+    REQUIRE(scene.editing->Show(SampleMain, nodes));
+    const Array<uint8> before = scene.StoredBytes(EditNodeA);
+
+    const CommandResult first = scene.BeginDrag();
+    REQUIRE(first.IsSuccess() && scene.Drag(first, EditedLevel));
+    REQUIRE(scene.CancelDrag(first));
+    CHECK(!scene.scene.graphCommands->InteractionOpen());
+    CHECK(SameBytes(scene.StoredBytes(EditNodeA), before));
+    CHECK(scene.StoredBytes(EditNodeB).IsEmpty());
+    CHECK(scene.scene.History().UndoCount() == 0);
+    scene.editing->Flush();
+    CHECK(!scene.editing->HasPending());
+    CHECK(scene.ProxyLevel(0) == StoredLevel && scene.ProxyLevel(1) == DefaultLevel);
+
+    const CommandResult second = scene.BeginDrag();
+    REQUIRE(second.IsSuccess() && scene.Drag(second, OutsideLevel));
+    REQUIRE(scene.Drop(second, EditedLevel));
+    CHECK(scene.Stored(EditNodeA).level == EditedLevel);
+    CHECK(scene.scene.History().UndoCount() == 1);
+}
+
+// 다른 쪽이 문서를 끄는 중이면 끄는 동안에는 쓰지 않고 알리지도 않는다. 놓을 때 그쪽이 끝났으면 한
+// 번에 쓰고, 아직이면 거절을 알리고 대리 값을 되돌린다.
+TEST(GraphNodeEditing_DragWaitsForOtherDrag) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    const Guid nodes[] = {EditNodeA};
+    REQUIRE(scene.editing->Show(SampleMain, nodes));
+    uint32 rejected = 0;
+    scene.editing->SetOnRejected(GraphNodeEditing::RejectedHandler::CreateLambda(
+        [&rejected](StringView, const CommandResult&) noexcept { ++rejected; }));
+    const auto beginOther = [&scene]() noexcept {
+        return scene.scene.graphCommands->BeginInteraction(scene.scene.Header(*scene.document),
+                                                           scene.object);
+    };
+    const auto cancelOther = [&scene](const CommandResult& other) noexcept {
+        return scene.scene.graphCommands
+            ->CancelInteraction(scene.scene.Header(*scene.document, other.transactionId))
+            .IsSuccess();
+    };
+
+    const CommandResult other = beginOther();
+    const CommandResult first = scene.BeginDrag();
+    REQUIRE(other.IsSuccess() && first.IsSuccess() && scene.Drag(first, EditedLevel));
+    CHECK(scene.Stored(EditNodeA).level == StoredLevel && rejected == 0);
+    REQUIRE(cancelOther(other));
+    REQUIRE(scene.Drop(first, EditedLevel));
+    CHECK(scene.Stored(EditNodeA).level == EditedLevel && rejected == 0);
+    CHECK(scene.scene.History().UndoCount() == 1);
+
+    const CommandResult again = beginOther();
+    const CommandResult second = scene.BeginDrag();
+    REQUIRE(again.IsSuccess() && second.IsSuccess() && scene.Drag(second, OutsideLevel));
+    REQUIRE(scene.Drop(second, OutsideLevel));
+    CHECK(rejected == 1 && scene.Stored(EditNodeA).level == EditedLevel);
+    // 다른 쪽 bracket은 건드리지 않는다.
+    CHECK(scene.scene.graphCommands->InteractionOpen());
+    scene.editing->Flush();
+    CHECK(scene.ProxyLevel(0) == EditedLevel);
+    REQUIRE(cancelOther(again));
+}
+
+// 문서를 닫는 쪽이 bracket을 취소하면 다시 열지 않는다. 놓은 값은 버리고 문서 값을 보인다.
+TEST(GraphNodeEditing_DragCanceledOutside) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    const Guid nodes[] = {EditNodeA};
+    REQUIRE(scene.editing->Show(SampleMain, nodes));
+
+    const CommandResult begun = scene.BeginDrag();
+    REQUIRE(begun.IsSuccess() && scene.Drag(begun, EditedLevel));
+    auto canceled = scene.scene.graphCommands->CancelDocumentInteractions(scene.document->Id());
+    REQUIRE(canceled && canceled.Value() == 1);
+    CHECK(scene.Stored(EditNodeA).level == StoredLevel);
+    REQUIRE(scene.Drag(begun, OutsideLevel));
+    CHECK(!scene.scene.graphCommands->InteractionOpen());
+    REQUIRE(scene.Drop(begun, OutsideLevel));
+    CHECK(scene.Stored(EditNodeA).level == StoredLevel);
+    CHECK(scene.scene.History().UndoCount() == 0);
+    scene.editing->Flush();
+    CHECK(scene.ProxyLevel(0) == StoredLevel);
+}
+
+// 끄는 중에 편집기 창이 사라지면 문서는 끌기 전 값이고 bracket이 남지 않는다.
+TEST(GraphNodeEditing_DragEndsWithEditor) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    const Guid nodes[] = {EditNodeA};
+    REQUIRE(scene.editing->Show(SampleMain, nodes));
+    const CommandResult begun = scene.BeginDrag();
+    REQUIRE(begun.IsSuccess() && scene.Drag(begun, EditedLevel));
+    CHECK(scene.Stored(EditNodeA).level == EditedLevel);
+
+    scene.editing = nullptr;
+    CHECK(!scene.scene.graphCommands->InteractionOpen());
+    CHECK(scene.Stored(EditNodeA).level == StoredLevel);
+    CHECK(scene.scene.History().UndoCount() == 0);
 }
 
 // 읽지 못하는 속성은 비어 보이고, 설명을 고쳐도 그 바이트는 그대로다. 문서가 다시 읽을 수 있는

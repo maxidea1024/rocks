@@ -13,6 +13,22 @@
 
 namespace rocks::editor {
 
+namespace detail {
+
+// 문서에 쓸 노드 하나다.
+struct GraphNodeWrite {
+    explicit GraphNodeWrite(Allocator& allocator) noexcept
+        : properties(allocator), description(allocator) {
+    }
+
+    usize entry = 0;
+    Array<uint8> properties;
+    String description;
+    bool propertiesChanged = false;
+};
+
+} // namespace detail
+
 namespace {
 
 // 노드 대리 Registry의 문맥 ID다(다른 Registry와 겹치지 않는 고정 값 — "GRNDPRXY").
@@ -80,18 +96,6 @@ Result<void> WriteGraphNodeDefaults(const GraphSessionRead& read, Name nodeType,
     return schema->WriteNewNodeProperties(view, type->descriptor, nullptr, allocator, out);
 }
 
-// 문서에 쓸 노드 하나다.
-struct GraphNodeWrite {
-    explicit GraphNodeWrite(Allocator& allocator) noexcept
-        : properties(allocator), description(allocator) {
-    }
-
-    usize entry = 0;
-    Array<uint8> properties;
-    String description;
-    bool propertiesChanged = false;
-};
-
 // 설명을 바꾼 배치를 list에 넣는다. 빈 설명을 채우면 말풍선을 켜고 비우면 끈다(말풍선을 켜고 끄는
 // 단추가 따로 없으므로 쓴 글이 보여야 한다 — MED26). 그 밖은 켜진 상태를 그대로 둔다.
 Result<void> AppendGraphNodeDescription(Allocator& allocator, nodegraph::GraphCommandList& list,
@@ -117,7 +121,8 @@ Result<void> AppendGraphNodeDescription(Allocator& allocator, nodegraph::GraphCo
 
 GraphNodeEditing::GraphNodeEditing(Allocator& allocator, GraphEditing& graphs,
                                    GraphCommands& commands) noexcept
-    : allocator_(allocator), graphs_(graphs), commands_(commands), nodes_(allocator) {
+    : allocator_(allocator), graphs_(graphs), commands_(commands), nodes_(allocator),
+      liveTitle_(allocator) {
 }
 
 GraphNodeEditing::~GraphNodeEditing() noexcept {
@@ -215,7 +220,15 @@ void GraphNodeEditing::Detach() noexcept {
 }
 
 void GraphNodeEditing::Stop() noexcept {
+    // 사라지는 중이다. 끌던 값은 버리고, 부른 쪽에는 더 알리지 않는다.
+    onPending_ = {};
+    if (IsOpen()) {
+        CancelLive();
+    }
+
     Detach();
+    live_ = 0;
+    cancelRetry_ = false;
     if (document_ != nullptr) {
         document_->History().RemoveListener(*this);
     }
@@ -460,12 +473,23 @@ Result<void> GraphNodeEditing::Reset(Span<const ObjectHandle> targets,
 
 void GraphNodeEditing::OnTransactionEvent(const TransactionEvent& event) noexcept {
     switch (event.kind) {
+    case TransactionEventKind::Started:
+        // 끌기일 수 있다. 부른 쪽이 다음 프레임부터 Flush로 지금 값을 쓰게 한다.
+        liveBlocked_ = false;
+        if (!liveTitle_.TryAssign(event.title)) {
+            liveTitle_.Clear();
+        }
+
+        (void)onPending_.ExecuteIfBound();
+        return;
     case TransactionEventKind::Finalized:
     case TransactionEventKind::UndoApplied:
     case TransactionEventKind::RedoApplied:
         break;
     case TransactionEventKind::Canceled:
         if (!event.contentChanged) {
+            // 취소한 끌기는 대리 값만 되돌렸다. 문서도 되돌린다.
+            CancelLive();
             return;
         }
 
@@ -477,89 +501,205 @@ void GraphNodeEditing::OnTransactionEvent(const TransactionEvent& event) noexcep
     WriteChanged(event.title);
 }
 
+void GraphNodeEditing::Abandon(StringView title, usize entry, ErrorCode error) noexcept {
+    Log::Error(LogEditorBackend, "A graph node edit ({Title}) could not be prepared ({Error})",
+               title, ErrorCodeName(error));
+    document_->Entries()[entry].stale = true;
+    MarkPending();
+}
+
+bool GraphNodeEditing::CollectWrites(StringView title, bool live,
+                                     Array<detail::GraphNodeWrite>& writes,
+                                     nodegraph::GraphCommandList& list) noexcept {
+    // 명령이 문서 객체를 잡으므로 읽기 잡기는 실행 전에(이 함수가 끝날 때) 놓는다.
+    auto read = session_->Read();
+    const Span<detail::GraphNodeDocument::Entry> entries = document_->Entries();
+    for (usize index = 0; index < entries.Size(); ++index) {
+        const detail::GraphNodeDocument::Entry& entry = entries[index];
+        // 명령을 만들지 못한 노드는 다시 읽어 되돌린다. 원인은 노드마다 남긴다.
+        const auto abandon = [&](ErrorCode error) noexcept {
+            if (!live) {
+                Abandon(title, index, error);
+            }
+
+            return !live;
+        };
+        if (!read) {
+            if (!abandon(read.Error())) {
+                return false;
+            }
+
+            continue;
+        }
+
+        detail::GraphNodeWrite write(allocator_);
+        write.entry = index;
+        if (auto saved = document_->Save(entry, write.properties, write.description); !saved) {
+            if (!abandon(saved.Error())) {
+                return false;
+            }
+
+            continue;
+        }
+
+        write.propertiesChanged =
+            !detail::SameGraphNodeBytes(write.properties.View(), entry.canonical.View());
+        const bool descriptionChanged = !(write.description.View() == entry.description.View());
+        if (!write.propertiesChanged && !descriptionChanged) {
+            continue;
+        }
+
+        detail::GraphNodeValue current;
+        if (!ReadGraphNodeValue(read.Value(), graph_, entry.node, current) ||
+            !detail::GraphNodeDocument::Matches(entry, current)) {
+            if (live) {
+                return false;
+            }
+
+            // 문서가 이미 다른 값이다. 문서가 이긴다.
+            Log::Warning(LogEditorBackend,
+                         "A graph node edit ({Title}) was discarded because the node changed "
+                         "in the graph",
+                         title);
+            entries[index].stale = true;
+            MarkPending();
+            continue;
+        }
+
+        const nodegraph::NodeLayout* layout =
+            descriptionChanged ? FindGraphNodeLayout(read.Value().Layout(), graph_, entry.node)
+                               : nullptr;
+        if (descriptionChanged && layout == nullptr) {
+            if (!abandon(ErrorCode::NotFound)) {
+                return false;
+            }
+
+            continue;
+        }
+
+        // 자리를 먼저 잡아 명령에 든 노드는 늘 writes에 있다.
+        if (auto reserved = writes.TryReserve(writes.Size() + 1); !reserved) {
+            if (!abandon(reserved.Error())) {
+                return false;
+            }
+
+            continue;
+        }
+
+        Result<void> appended = Result<void>::Success();
+        if (write.propertiesChanged) {
+            appended = list.SetNodeProperties(graph_, entry.node, write.properties.View());
+        }
+
+        if (appended && descriptionChanged) {
+            appended = AppendGraphNodeDescription(allocator_, list, *layout, graph_,
+                                                  write.description.View());
+        }
+
+        // 속성만 들어가고 설명이 실패해도 writes에 넣는다: 실행되면 속성은 문서와 같다.
+        if (!appended && !abandon(appended.Error())) {
+            return false;
+        }
+
+        (void)writes.TryPushBack(Move(write));
+    }
+
+    return true;
+}
+
+void GraphNodeEditing::AcceptWrites(StringView title,
+                                    Array<detail::GraphNodeWrite>& writes) noexcept {
+    for (detail::GraphNodeWrite& write : writes) {
+        detail::GraphNodeDocument::Entry& entry = document_->Entries()[write.entry];
+        if (write.propertiesChanged) {
+            if (auto copied = nodegraph::CloneBytes(write.properties, entry.stored); !copied) {
+                // 문서는 이미 새 값이다. 다시 읽어 맞춘다.
+                Abandon(title, write.entry, copied.Error());
+                continue;
+            }
+
+            entry.canonical = Move(write.properties);
+        }
+
+        entry.description = Move(write.description);
+    }
+}
+
 void GraphNodeEditing::WriteChanged(StringView title) noexcept {
     if (!IsOpen()) {
         return;
     }
 
-    Array<GraphNodeWrite> writes(allocator_);
+    if (cancelRetry_) {
+        CancelLive();
+    }
+
+    // 밖에서(문서 닫기) 취소된 bracket이면 문서가 끌기 전 값이다. 아래에서 문서가 이긴다.
+    if (live_ != 0 && !LiveOpen()) {
+        live_ = 0;
+    }
+
+    Array<detail::GraphNodeWrite> writes(allocator_);
     nodegraph::GraphCommandList list(allocator_);
-    // 명령을 만들지 못한 노드는 다시 읽어 되돌린다. 원인은 노드마다 남긴다.
-    const auto abandon = [&](detail::GraphNodeDocument::Entry& entry, ErrorCode error) noexcept {
-        Log::Error(LogEditorBackend, "A graph node edit ({Title}) could not be prepared ({Error})",
-                   title, ErrorCodeName(error));
-        entry.stale = true;
-        MarkPending();
-    };
-    {
-        // 명령이 문서 객체를 잡으므로 읽기 잡기는 실행 전에 놓는다.
-        auto read = session_->Read();
-        const Span<detail::GraphNodeDocument::Entry> entries = document_->Entries();
-        for (usize index = 0; index < entries.Size(); ++index) {
-            detail::GraphNodeDocument::Entry& entry = entries[index];
-            if (!read) {
-                abandon(entry, read.Error());
-                continue;
-            }
+    (void)CollectWrites(title, false, writes, list);
+    const bool live = live_ != 0 && !cancelRetry_;
+    if (writes.IsEmpty() && !live) {
+        return;
+    }
 
-            GraphNodeWrite write(allocator_);
-            write.entry = index;
-            if (auto saved = document_->Save(entry, write.properties, write.description); !saved) {
-                abandon(entry, saved.Error());
-                continue;
-            }
+    CommandHeader header;
+    header.document = owner_;
+    header.expectedRevision = AnyRevision;
+    header.transactionId = live ? live_ : 0;
+    CommandResult result;
+    writing_ = true;
+    if (!writes.IsEmpty()) {
+        result = live ? commands_.UpdateInteraction(header, list)
+                      : commands_.Execute(header, object_, list, title);
+    }
 
-            write.propertiesChanged =
-                !detail::SameGraphNodeBytes(write.properties.View(), entry.canonical.View());
-            const bool descriptionChanged = !(write.description.View() == entry.description.View());
-            if (!write.propertiesChanged && !descriptionChanged) {
-                continue;
-            }
+    if (live && result.IsSuccess()) {
+        result = commands_.CommitInteraction(header);
+    }
 
-            detail::GraphNodeValue current;
-            if (!ReadGraphNodeValue(read.Value(), graph_, entry.node, current) ||
-                !detail::GraphNodeDocument::Matches(entry, current)) {
-                // 문서가 이미 다른 값이다. 문서가 이긴다.
-                Log::Warning(LogEditorBackend,
-                             "A graph node edit ({Title}) was discarded because the node changed "
-                             "in the graph",
-                             title);
-                entry.stale = true;
-                MarkPending();
-                continue;
-            }
-
-            const nodegraph::NodeLayout* layout =
-                descriptionChanged ? FindGraphNodeLayout(read.Value().Layout(), graph_, entry.node)
-                                   : nullptr;
-            if (descriptionChanged && layout == nullptr) {
-                abandon(entry, ErrorCode::NotFound);
-                continue;
-            }
-
-            // 자리를 먼저 잡아 명령에 든 노드는 늘 writes에 있다.
-            if (auto reserved = writes.TryReserve(writes.Size() + 1); !reserved) {
-                abandon(entry, reserved.Error());
-                continue;
-            }
-
-            Result<void> appended = Result<void>::Success();
-            if (write.propertiesChanged) {
-                appended = list.SetNodeProperties(graph_, entry.node, write.properties.View());
-            }
-
-            if (appended && descriptionChanged) {
-                appended = AppendGraphNodeDescription(allocator_, list, *layout, graph_,
-                                                      write.description.View());
-            }
-
-            // 속성만 들어가고 설명이 실패해도 writes에 넣는다: 실행되면 속성은 문서와 같다.
-            if (!appended) {
-                abandon(entry, appended.Error());
-            }
-
-            (void)writes.TryPushBack(Move(write));
+    writing_ = false;
+    if (!result.IsSuccess()) {
+        for (const detail::GraphNodeWrite& write : writes) {
+            document_->Entries()[write.entry].stale = true;
         }
+
+        MarkPending();
+        if (live) {
+            CancelLive();
+        }
+
+        Reject(title, result);
+        return;
+    }
+
+    if (live) {
+        live_ = 0;
+    }
+
+    AcceptWrites(title, writes);
+}
+
+void GraphNodeEditing::WriteLive() noexcept {
+    if (liveBlocked_ || cancelRetry_) {
+        return;
+    }
+
+    if (live_ != 0 && !LiveOpen()) {
+        // 문서를 닫는 쪽이 취소했다. 다시 열지 않는다.
+        liveBlocked_ = true;
+        return;
+    }
+
+    Array<detail::GraphNodeWrite> writes(allocator_);
+    nodegraph::GraphCommandList list(allocator_);
+    if (!CollectWrites(liveTitle_.View(), true, writes, list)) {
+        liveBlocked_ = true;
+        return;
     }
 
     if (writes.IsEmpty()) {
@@ -569,33 +709,72 @@ void GraphNodeEditing::WriteChanged(StringView title) noexcept {
     CommandHeader header;
     header.document = owner_;
     header.expectedRevision = AnyRevision;
-    writing_ = true;
-    const CommandResult result = commands_.Execute(header, object_, list, title);
-    writing_ = false;
-    if (!result.IsSuccess()) {
-        for (const GraphNodeWrite& write : writes) {
-            document_->Entries()[write.entry].stale = true;
+    if (live_ == 0) {
+        const CommandResult begun = commands_.BeginInteraction(header, object_, liveTitle_.View());
+        if (!begun.IsSuccess()) {
+            // 다른 쪽이 문서를 잡고 있다. 놓을 때 다시 쓰고, 그때도 거절이면 알린다.
+            liveBlocked_ = true;
+            return;
         }
 
-        MarkPending();
-        Reject(title, result);
+        live_ = begun.transactionId;
+    }
+
+    header.transactionId = live_;
+    writing_ = true;
+    const CommandResult result = commands_.UpdateInteraction(header, list);
+    writing_ = false;
+    if (!result.IsSuccess()) {
+        // bracket은 앞 값인 채 열려 있다. 마지막 값은 놓을 때 쓴다.
+        liveBlocked_ = true;
         return;
     }
 
-    for (GraphNodeWrite& write : writes) {
-        detail::GraphNodeDocument::Entry& entry = document_->Entries()[write.entry];
-        if (write.propertiesChanged) {
-            if (auto copied = nodegraph::CloneBytes(write.properties, entry.stored); !copied) {
-                // 문서는 이미 새 값이다. 다시 읽어 맞춘다.
-                abandon(entry, copied.Error());
-                continue;
+    AcceptWrites(liveTitle_.View(), writes);
+}
+
+bool GraphNodeEditing::LiveOpen() const noexcept {
+    return live_ != 0 && commands_.InteractionTransaction() == live_;
+}
+
+void GraphNodeEditing::CancelLive() noexcept {
+    if (live_ == 0) {
+        return;
+    }
+
+    if (LiveOpen()) {
+        CommandHeader header;
+        header.document = owner_;
+        header.expectedRevision = AnyRevision;
+        header.transactionId = live_;
+        writing_ = true;
+        const CommandResult result = commands_.CancelInteraction(header);
+        writing_ = false;
+        if (!result.IsSuccess() && LiveOpen()) {
+            if (!cancelRetry_) {
+                Log::Error(LogEditorBackend,
+                           "A graph node drag could not be canceled and will be tried again "
+                           "({Error})",
+                           ErrorCodeName(result.error));
             }
 
-            entry.canonical = Move(write.properties);
+            cancelRetry_ = true;
+            MarkPending();
+            return;
         }
-
-        entry.description = Move(write.description);
     }
+
+    live_ = 0;
+    cancelRetry_ = false;
+    MarkAllStale();
+}
+
+void GraphNodeEditing::MarkAllStale() noexcept {
+    for (detail::GraphNodeDocument::Entry& entry : document_->Entries()) {
+        entry.stale = true;
+    }
+
+    MarkPending();
 }
 
 void GraphNodeEditing::Reject(StringView title, const CommandResult& result) noexcept {
@@ -642,17 +821,26 @@ void GraphNodeEditing::OnGraphEdited(const GraphEditSession& session,
     }
 }
 
-void GraphNodeEditing::Flush() noexcept {
-    if (!pending_) {
-        return;
-    }
+bool GraphNodeEditing::HasPending() const noexcept {
+    return pending_ || (IsOpen() && document_->OpenDrags() != 0);
+}
 
+void GraphNodeEditing::Flush() noexcept {
     if (!IsOpen()) {
         pending_ = false;
         return;
     }
 
-    if (!document_->History().CheckIdle() || document_->OpenDrags() != 0) {
+    if (document_->OpenDrags() != 0) {
+        WriteLive();
+        return;
+    }
+
+    if (cancelRetry_) {
+        CancelLive();
+    }
+
+    if (!pending_ || cancelRetry_ || !document_->History().CheckIdle()) {
         return;
     }
 
@@ -706,8 +894,11 @@ void GraphNodeEditing::OnSessionClosing(GraphEditSession& session) noexcept {
         return;
     }
 
-    // 세션은 곧 사라진다. 끌기 취소가 대리 값을 쓰지 않도록 먼저 손을 뗀다.
+    // 세션은 곧 사라진다. 열린 bracket을 되돌리고, 끌기 취소가 대리 값을 쓰지 않도록 손을 뗀다.
+    CancelLive();
     Detach();
+    live_ = 0;
+    cancelRetry_ = false;
     pending_ = false;
     nodes_.Clear();
     if (auto canceled = editCommands_->CancelDocumentDrags(document_->Id()); !canceled) {
