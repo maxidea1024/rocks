@@ -14,17 +14,19 @@ constexpr LogCategory LogUiScreens{"UiScreens"};
 
 } // namespace
 
-ScreenStack::ScreenStack(ObjectRegistry& objects, uint32 userId) noexcept
-    : ScreenContainer(objects, userId, Order::Stack) {
+ScreenStack::ScreenStack(ObjectRegistry& objects, uint32 userId, ObjectHandle owningWidget) noexcept
+    : ScreenContainer(objects, userId, Order::Stack, owningWidget) {
 }
 
-ScreenQueue::ScreenQueue(ObjectRegistry& objects, uint32 userId) noexcept
-    : ScreenContainer(objects, userId, Order::Queue) {
+ScreenQueue::ScreenQueue(ObjectRegistry& objects, uint32 userId, ObjectHandle owningWidget) noexcept
+    : ScreenContainer(objects, userId, Order::Queue, owningWidget) {
 }
 
-ScreenContainer::ScreenContainer(ObjectRegistry& objects, uint32 userId, Order order) noexcept
+ScreenContainer::ScreenContainer(ObjectRegistry& objects, uint32 userId, Order order,
+                                 ObjectHandle owningWidget) noexcept
     : Switcher(objects.ObjectAllocator()), objects_(objects), userId_(userId), order_(order),
-      pools_(objects.ObjectAllocator()), pages_(objects.ObjectAllocator()) {
+      owningWidget_(owningWidget), pools_(objects.ObjectAllocator()),
+      pages_(objects.ObjectAllocator()) {
 }
 
 void ScreenContainer::OnUiHostServicesChanged() noexcept {
@@ -258,7 +260,8 @@ Result<ObjectHandle> ScreenContainer::AddScreen(ClassRef<Screen> type) noexcept 
     }
 
     if (!pool) {
-        auto made = UniquePtr<WidgetPool>::TryMake(objects_.ObjectAllocator(), objects_, type.Id());
+        auto made = UniquePtr<WidgetPool>::TryMake(objects_.ObjectAllocator(), objects_, type.Id(),
+                                                   owningWidget_);
         if (!made) {
             return Result<ObjectHandle>::Failure(made.Error());
         }

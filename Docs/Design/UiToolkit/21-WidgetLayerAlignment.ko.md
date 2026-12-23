@@ -102,7 +102,8 @@ UE는 `SObjectWidget` 소멸자가 `NativeDestruct`를 부르지만, Rocks는 �
   - `ScreenContainer`는 생성 때 받은 `Application`의 대기열을 쓴다.
   - `WorldWidgetComponent`(UiWorld)는 자기 창 `Application`을 갖는다. 창을 비울 때(위젯 교체·비활성·파괴) 가져온 Element를 위젯의 명시 `ReleaseElements`로 풀고(UE `UWidgetComponent::ReleaseResources` → `ReleaseSlateResources`) 파괴 때 창 `Application::Shutdown`을 부른다. 화면 공간 모드로 투영 전에 버린 Element도 이 경로라 경고 없이 `OnDestruct`가 짝을 맞춘다. 위젯을 바꿀 때는 참조를 바꾼 뒤 옛 위젯 handle로 푼다(옛 위젯은 그 사이 GC 단계가 끼지 않아 살아 있다 — 참조 변경이 실패하면 창을 건드리지 않는다).
   - 시험: `DeferredTeardownTests`가 Element·Application 수준을 본다(소멸자 안 0회 → 다음 프레임 1회, 중첩·재진입, Shutdown, 소멸 때 버림, 앱 사이 이동, ListView 명시 해제). `UserWidget`·`Screen` hook 횟수는 리플렉션 시험 클래스가 필요해 UW9e의 시험 fixture와 함께 본다.
-- **ListView.** 소멸자는 행 원본을 부르지 않는다. 행 Widget의 풀 반환은 `ReleaseAllRows`나 `WidgetPool` 소멸이 맡는다(UE `ResetPool`).
+- **ListView.** 소멸자는 행 원본을 부르지 않는다. 행 Widget의 풀 반환은 `ReleaseAllRows`가 맡는다.
+- **WidgetPool(53장 개정 42).** 소멸자는 `Reset`을 부르지 않고 Element만 놓는다. 클래스로 연 화면의 `OnDestruct`가 컨테이너 소멸자 안에서, 그것도 `OnDeactivated`보다 먼저 돌던 결함을 고친 것이다. 이제 두 통지 모두 대기열에서 `OnDeactivated` → `OnDestruct` 순서로 돈다. 명시 `Reset`은 지금처럼 바로 해체한다.
 - **policy.** UI 모듈 Element·Widget 소멸자 본문에서 사용자 hook 이름(`OnDestruct`·`OnDeactivated`·`ReleaseRow`·`Execute`)을 부르는 줄을 거부한다(`ui-destructor-user-code`). 엔진 내부 정리는 hook 이름을 쓰지 않으므로 걸리지 않는다.
 
 ### 21.5 UV7 음성 시험

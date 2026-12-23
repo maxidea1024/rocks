@@ -1,8 +1,13 @@
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/NativeClass.h>
 #include <TestSupport/Test.h>
+#include <UiFramework/Text/TextShaper.h>
 #include <UiScreens/Screen.generated.h>
 #include <UiScreens/ScreenContainer.h>
+#include <UiScreens/ScreenStackWidget.generated.h>
+#include <UiWidget/Core/UserWidget.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
 
 // 화면 컨테이너 소멸 시험이다(Docs/Design/UiToolkit 21.4절 — UV7): 컨테이너가 버려지면 소멸자
 // 안에서는 활성 화면의 OnDeactivated·OnDestruct가 돌지 않고, 다음 프레임에 그 순서로(UE는 비활성화
@@ -37,6 +42,14 @@ public:
     uint32 deactivations = 0;
     uint32 destructs = 0;
     bool deactivatedBeforeDestruct = false;
+};
+
+// 찾기만 시험하므로 글자를 만들지 않는 글꼴 서비스다.
+class LifecycleTextShaper final : public TextShaper {
+public:
+    Result<void> Shape(TextLabel&, const Text&, float) noexcept override {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
 };
 
 } // namespace
@@ -120,6 +133,93 @@ TEST(UiScreens_InactivePagesStillGetDeferredDestruct) {
     app.BeginFrame();
     CHECK(find(under)->destructs == 1);
     CHECK(find(top)->deactivations == 1 && find(top)->destructs == 1);
+}
+
+// 클래스로 연 화면은 컨테이너 Widget 아래에 만들어져 바깥 트리의 글꼴 서비스를 찾는다. 그 outer
+// 참조가 HUD를 붙잡지 않아, HUD Element를 놓으면 해체 통지 뒤 HUD와 화면이 함께 거두어진다(53장
+// 개정 42).
+TEST(UiScreens_ClassScreensFindOuterServicesAndReleaseTheirHud) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterScreenTypes(modules));
+    auto token = RegisterNativeClass<LifecycleScreen>(types);
+    REQUIRE(token);
+    ObjectRegistry objects(allocator, types, {0x534352, 5});
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    Application app(allocator);
+    ObjectHandle hud;
+    ObjectHandle first;
+    ObjectHandle second;
+    const auto find = [&](ObjectHandle handle) noexcept -> const LifecycleScreen* {
+        auto screen = objects.Resolve<LifecycleScreen>(access, handle);
+        return screen ? screen.Value().Get().Value() : nullptr;
+    };
+    {
+        auto made = objects.NewObject<UserWidget>(access, GeneratedType<UserWidget>::Id());
+        REQUIRE(made);
+        hud = made.Value().Handle();
+        auto borrowed = objects.ResolveForWrite<UserWidget>(access, hud);
+        REQUIRE(borrowed);
+        UserWidget& widget = *borrowed.Value().Get().Value();
+        REQUIRE(widget.Initialize(objects));
+        auto treeRef = objects.ResolveForWrite<WidgetTree>(access, widget.Tree());
+        REQUIRE(treeRef);
+        WidgetTree& tree = *treeRef.Value().Get().Value();
+        auto shaper = SharedPtr<LifecycleTextShaper>::TryMake(allocator);
+        REQUIRE(shaper);
+        tree.SetTextShaper(shaper.Value());
+        auto screens =
+            tree.ConstructWidget(objects, GeneratedType<ScreenStackWidget>::Id(), "Screens");
+        REQUIRE(screens);
+        REQUIRE(tree.SetRoot(objects, screens.Value().Handle()));
+        auto stackRef =
+            objects.ResolveForWrite<ScreenStackWidget>(access, screens.Value().Handle());
+        REQUIRE(stackRef);
+        ScreenStackWidget& stack = *stackRef.Value().Get().Value();
+        REQUIRE(stack.BindPlayer(0));
+        auto root = widget.TakeElement(objects);
+        REQUIRE(root);
+        app.SetRoot(root.Value());
+
+        const ClassRef<Screen> type(ObjectTypeIdOf<LifecycleScreen>());
+        auto under = stack.PushScreen(type);
+        auto top = stack.PushScreen(type);
+        REQUIRE(under && top);
+        first = under.Value();
+        second = top.Value();
+        for (const ObjectHandle handle : {first, second}) {
+            REQUIRE(find(handle));
+            auto inner = objects.Resolve<WidgetTree>(access, find(handle)->Tree());
+            REQUIRE(inner);
+            CHECK(inner.Value().Get().Value()->FindTextShaper(objects).Get() ==
+                  shaper.Value().Get());
+        }
+
+        REQUIRE(app.PrepareLayout(Geometry::Root({100, 60}, {}), 1));
+    }
+
+    REQUIRE(objects.Collect(access));
+    REQUIRE(find(first) && find(second));
+    app.SetRoot({});
+    // 소멸자 안에서는 사용자 hook이 돌지 않고, 대기열이 화면을 붙잡고 있다.
+    REQUIRE(objects.Collect(access));
+    REQUIRE(find(first) && find(second));
+    CHECK(find(first)->destructs == 0 && find(second)->destructs == 0);
+    CHECK(find(second)->deactivations == 0);
+
+    // 대기열을 돌리면 활성 화면은 비활성화 뒤 해체되고, 그 뒤 HUD까지 모두 거두어진다.
+    auto held = objects.TryPin<LifecycleScreen>(access, second);
+    REQUIRE(held);
+    app.BeginFrame();
+    REQUIRE(find(second));
+    CHECK(find(second)->deactivations == 1 && find(second)->destructs == 1);
+    CHECK(find(second)->deactivatedBeforeDestruct);
+    held.Value().Reset();
+    REQUIRE(objects.Collect(access));
+    CHECK(!find(first) && !find(second));
+    CHECK(!objects.Resolve<UserWidget>(access, hud));
 }
 
 } // namespace rocks::ui

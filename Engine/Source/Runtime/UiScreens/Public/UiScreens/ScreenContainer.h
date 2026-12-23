@@ -10,6 +10,8 @@
 namespace rocks::ui {
 
 // 저장소와 Application이 컨테이너보다 오래 살아야 한다. 화면과 포커스는 플레이어별로 관리한다.
+// owningWidget(없으면 빈 handle)은 이 컨테이너를 Element로 둔 Widget이다. AddScreen(type)이 만드는
+// 화면의 outer가 되어 화면이 바깥 트리의 글꼴·OS 서비스와 소유 플레이어를 찾는다(WidgetPool).
 class ROCKS_UISCREENS_API ScreenContainer : public Switcher {
     ROCKS_UI_ELEMENT(ScreenContainer, Switcher)
 
@@ -48,7 +50,8 @@ protected:
         Switcher
     };
     Result<void> ActivateAt(usize index) noexcept;
-    ScreenContainer(ObjectRegistry& objects, uint32 userId, Order order) noexcept;
+    ScreenContainer(ObjectRegistry& objects, uint32 userId, Order order,
+                    ObjectHandle owningWidget) noexcept;
     // 붙을 때 해체 대기열을 넣을 호스트 묶음을 기억한다(21.4절 — 소멸자는 트리에서 떨어진 뒤다).
     void OnUiHostServicesChanged() noexcept override;
 
@@ -78,6 +81,7 @@ private:
     SharedPtr<UiHostServices> teardownHost_;
     uint32 userId_;
     Order order_;
+    ObjectHandle owningWidget_;
     usize selected_ = 0;
     Array<Pool> pools_;
     Array<Page> pages_;
@@ -96,14 +100,14 @@ class ROCKS_UISCREENS_API ScreenStack final : public ScreenContainer {
     ROCKS_UI_ELEMENT(ScreenStack, ScreenContainer)
 
 public:
-    ScreenStack(ObjectRegistry& objects, uint32 userId) noexcept;
+    ScreenStack(ObjectRegistry& objects, uint32 userId, ObjectHandle owningWidget = {}) noexcept;
 };
 
 class ROCKS_UISCREENS_API ScreenQueue final : public ScreenContainer {
     ROCKS_UI_ELEMENT(ScreenQueue, ScreenContainer)
 
 public:
-    ScreenQueue(ObjectRegistry& objects, uint32 userId) noexcept;
+    ScreenQueue(ObjectRegistry& objects, uint32 userId, ObjectHandle owningWidget = {}) noexcept;
 };
 
 } // namespace rocks::ui
