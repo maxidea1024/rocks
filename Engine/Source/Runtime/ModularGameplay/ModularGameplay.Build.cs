@@ -1,0 +1,17 @@
+using Rocks.Build;
+using Rocks.Build.Rules;
+
+// Modular gameplay module (Docs/Design/ModularGameplay chapters 3 and 4, stages MG2 to MG4): the counterpart of the UE ModularGameplay plugin.
+// ActorExtensionSubsystem adds requested components to the actors that receive them and tells handlers when those actors come and go. The framework
+// component bases live in Gameplay; this module does not know game features.
+public sealed class ModularGameplay : EngineModuleRules
+{
+    protected override string ModuleName => "ModularGameplay";
+
+    // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
+    protected override UnityMode Unity => UnityMode.On;
+
+    protected override string[] PublicDependencies => ["ObjectRuntime", "Tags", "World", "Gameplay"];
+
+    protected override string[] PrivateDependencies => ["Config", "Engine"];
+}

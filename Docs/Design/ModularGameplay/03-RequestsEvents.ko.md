@@ -18,7 +18,9 @@ public:
 
     Result<ExtensionHandlerHandle> AddExtensionHandler(TypeId receiverClass,
                                                        ExtensionHandler&& handler) noexcept;
-    Result<void> SendExtensionEvent(World& world, ObjectHandle actor, Tag event) noexcept;
+    Result<void> SendExtensionEvent(World& world, ObjectHandle actor,
+                                    tags::TagId event) noexcept;
+    Result<void> Describe(StringBuilderBase& text) const noexcept;
 };
 ```
 
@@ -32,14 +34,14 @@ Result<void> HeroPawn::OnAwake() noexcept {
 }
 
 void HeroPawn::OnDestroy(EndPlayReason) noexcept {
-    RemoveExtensionReceiver(*this);
+    (void)RemoveExtensionReceiver(*this);
 }
 ```
 
 - `AddReceiver`는 Actor의 클래스에서 시작해 `Actor` 바로 아래까지 부모를 올라가며, 단계마다 그 클래스의 요청을 등록 순서로 처리하고 그 클래스의 event 처리기에 `ReceiverAdded`를 보낸다. 파생 쪽이 먼저다(UE와 같다).
 - 이미 수신 중이면 `AlreadyExists`, 파괴 대기면 `Destroyed`다.
-- `RemoveReceiver`는 이 관리자가 그 Actor에 만든 컴포넌트를 모두 파괴 요청하고, 처리기에 `ReceiverRemoved`를 보내고, 그 Actor의 초기화 상태 기록(4장)을 지운다. 수신 중이 아니면 `NotFound`다.
-- Actor가 `RemoveReceiver` 없이 사라지면 다음에 목록을 훑을 때 버린다. 컴포넌트는 Actor와 함께 없어지므로 새는 것은 없다. Development 빌드는 한 번 Warning을 남긴다.
+- `RemoveReceiver`는 이 관리자가 그 Actor에 만든 컴포넌트를 모두 파괴 요청하고, 처리기에 `ReceiverRemoved`를 보내고, 그 Actor의 초기화 상태 기록(4장)을 지운다. 클래스 단계마다 컴포넌트를 떼고 알린다. 처리기를 부르기 전에 수신 목록에서 먼저 빼므로, 처리기 안의 새 요청은 이 Actor에 붙지 않는다. 수신 중이 아니면 `NotFound`다.
+- Actor가 `RemoveReceiver` 없이 사라지면 다음에 목록을 훑을 때 버린다. 훑는 일이 없어도 기록 수가 지난 정리 때의 두 배가 되면 버린다. 컴포넌트는 Actor와 함께 없어지므로 새는 것은 없다. World마다 한 번 Warning을 남긴다.
 - World가 닫힐 때(`OnWorldClosing`) 남은 수신 Actor와 기록을 모두 비운다. 이때는 event를 보내지 않는다. Actor가 이미 EndPlay를 마쳤기 때문이다.
 
 ## 3.3 요청
@@ -78,11 +80,17 @@ flag 때문에 만들지 않은 Actor는 기록하지 않는다. 먼저 있던 �
 3. 만든 기록(Actor, 컴포넌트, 요청 키)을 남긴 뒤 등록을 끝낸다. 순서가 이래야 컴포넌트의 `OnAwake` 안에서 요청을 놓아도 지울 수 있다.
 4. 등록이 실패하면 기록을 지우고 Error 로그를 남긴다.
 
-`OnAwake` 안에서 `AddReceiver`를 부르면 새 컴포넌트는 Actor의 다른 컴포넌트와 함께 깨어난다. 이미 깨어난 Actor면 그 자리에서 깨어난다. 엔진의 기존 규칙 그대로다.
+`OnAwake` 안에서 `AddReceiver`를 부르면 새 컴포넌트는 Actor의 다른 컴포넌트와 함께 깨어난다. 이미 깨어난 Actor면 그 자리에서 깨어난다. 엔진의 기존 규칙 그대로다. 함께 깨어나는 컴포넌트가 실패하면 World가 로그를 남기고 정리한다. 그때 남은 기록은 사라진 handle이라 해가 없다.
 
 요청이 0이 되면 그 요청이 만든 컴포넌트만 파괴 요청한다(MGD5). 실제 파괴는 프레임 끝이다. `OnDisable`·`OnDestroy`도 그때 온다. 게임이 이미 지운 컴포넌트는 건너뛴다.
 
-만든 컴포넌트는 실행 중에 더한 것이라 레벨과 저장에 들어가지 않는다. 레벨 전환 재생성(에디터의 타입 다시 읽기)으로 Actor가 새 객체가 되면 재생성 관찰자로 기록의 handle을 옮긴다.
+만든 컴포넌트는 실행 중에 더한 것이라 레벨과 저장에 들어가지 않는다.
+
+**재생성.** 스크립트 타입을 다시 읽어 Actor가 새 객체가 되어도 같은 Actor로 본다.
+
+- 끝나는 옛 Actor의 `RemoveReceiver`는 컴포넌트를 지우지 않고 event도 보내지 않는다. 기록을 남겨 둔다.
+- World의 재생성 listener가 기록의 Actor와 컴포넌트 handle을 새 객체로 옮긴다. 새로 만들지 못한 컴포넌트는 기록에서 빼고, 만들지 못한 Actor의 기록은 버린다.
+- 새 Actor의 `AddReceiver`가 기록을 이어받는다. 이미 옮겨진 컴포넌트는 다시 만들지 않고, 빠진 것만 붙인다. 그 사이 놓인 요청의 컴포넌트는 지운다. `ReceiverAdded`를 다시 보내지 않는다.
 
 ## 3.5 도는 중 바뀌기
 
@@ -91,26 +99,28 @@ flag 때문에 만들지 않은 Actor는 기록하지 않는다. 먼저 있던 �
 - 목록을 돌기 전에 키와 handle을 복사한다. 부를 때마다 아직 살아 있는지(요청 수, 처리기 등록, 수신 여부)를 다시 본다.
 - 도는 중에 더한 요청은 스스로 그 Actor에 붙는다(첫 요청 경로가 수신 목록을 본다). 그래서 `AddReceiver`는 Actor를 수신 목록에 넣은 뒤 돌기 시작하고, 요청마다 "이 Actor에 이 키로 이미 만들었는가"를 보아 두 번 만들지 않는다.
 - 도는 중에 `RemoveReceiver`가 오면 남은 요청을 처리하지 않는다.
+- 항목마다 고유 번호가 있어, 놓였다가 다시 생긴 요청이나 그만뒀다가 다시 시작한 수신을 앞의 것과 가른다. 여러 Actor를 도는 순서는 수신을 시작한 순서다.
 
 ## 3.6 확장 event
 
-처리기는 `Function<void(World&, ObjectHandle actor, Tag event)>`다. 처리기 하나가 모든 event를 받고 태그로 가른다(UE와 같다).
+처리기는 `Function<void(World&, ObjectHandle actor, tags::TagId event)>`다. C++ 쪽 event는 실행 번호(`TagId`)이고, 저장하거나 스크립트에 여는 값만 `Tag`다. 처리기 하나가 모든 event를 받고 태그로 가른다(UE와 같다).
 
-| 태그 | 언제 |
+| 태그(C++ 이름) | 언제 |
 |---|---|
-| `ActorExtension.ReceiverAdded` | `AddReceiver`가 그 클래스 단계의 컴포넌트를 붙인 뒤 |
-| `ActorExtension.ReceiverRemoved` | `RemoveReceiver`가 컴포넌트를 떼도록 요청한 뒤 |
-| `ActorExtension.ExtensionAdded` | 새 처리기를 등록했을 때, 이미 있는 수신 Actor마다 그 처리기에만 |
-| `ActorExtension.ExtensionRemoved` | 처리기 handle이 사라질 때, 수신 Actor마다 그 처리기에만 |
-| `ActorExtension.ActorReady` | 엔진은 보내지 않는다. 게임이 "이 Actor는 확장할 준비가 됐다"고 알릴 때 쓰는 공용 이름이다 |
+| `ActorExtension.ReceiverAdded`(`ExtensionReceiverAdded`) | `AddReceiver`가 그 클래스 단계의 컴포넌트를 붙인 뒤 |
+| `ActorExtension.ReceiverRemoved`(`ExtensionReceiverRemoved`) | `RemoveReceiver`가 컴포넌트를 떼도록 요청한 뒤 |
+| `ActorExtension.ExtensionAdded`(`ExtensionHandlerAdded`) | 새 처리기를 등록했을 때, 이미 있는 수신 Actor마다 그 처리기에만 |
+| `ActorExtension.ExtensionRemoved`(`ExtensionHandlerRemoved`) | 처리기 handle이 사라질 때, 수신 Actor마다 그 처리기에만 |
+| `ActorExtension.ActorReady`(`ExtensionActorReady`) | 엔진은 보내지 않는다. 게임이 "이 Actor는 확장할 준비가 됐다"고 알릴 때 쓰는 공용 이름이다 |
 
 - `SendExtensionEvent`는 Actor 클래스부터 부모로 올라가며 그 클래스의 처리기를 등록 순서로 부른다. 수신 중이 아닌 Actor에는 `NotFound`다. 빈 태그는 `InvalidArgument`다.
 - 게임은 자기 태그를 정의해 보내면 된다.
-- 처리기 안에서 event를 다시 보낼 수 있다. 깊이가 64를 넘으면 `CapacityExceeded`로 거절하고 Error 로그를 남긴다. 처리기 둘이 서로를 끝없이 부르는 실수를 스택이 넘치기 전에 잡는다.
+- 처리기 안에서 event를 다시 보낼 수 있다. 깊이가 64를 넘으면 `CapacityExceeded`로 거절하고 Error 로그를 남긴다. 처리기 둘이 서로를 끝없이 부르는 실수를 스택이 넘치기 전에 잡는다. 상한에 걸리면 가장 바깥 처리기가 돌아올 때까지 새 처리기를 부르지 않는다. 갈래마다 상한까지 다시 내려가면 끝나지 않기 때문이다.
+- 수신 시작과 끝의 알림이 실패해도 `AddReceiver`·`RemoveReceiver`는 성공한다. 이유는 로그에 남는다.
 
 ## 3.7 진단
 
-콘솔 명령 `actor_extension.dump`가 요청(키, flag, 수, 만든 수), 처리기 수, 수신 Actor와 그 컴포넌트, 초기화 상태를 로그로 남긴다(UE `ModularGameplay.DumpGameFrameworkComponentManagers`).
+콘솔 명령 `game.dumpextensions`가 요청(키, flag, 수, 만든 수), 처리기 수, 수신 Actor와 그 컴포넌트, 초기화 상태를 콘솔에 쓴다(UE `ModularGameplay.DumpGameFrameworkComponentManagers`).
 
 ## 3.8 시험
 
@@ -125,3 +135,4 @@ flag 때문에 만들지 않은 Actor는 기록하지 않는다. 먼저 있던 �
 - SceneComponent 붙이기: root 있음·없음.
 - 잘못된 인자와 등록되지 않은 컴포넌트 타입, 등록 실패하는 컴포넌트.
 - `RemoveReceiver` 없이 파괴된 Actor의 기록 정리와 Warning.
+- 재생성한 Actor: 컴포넌트가 둘로 늘지 않고, 만들지 못한 것은 다시 붙고, event가 오지 않고, 그 사이 놓은 요청의 것은 사라짐.
