@@ -222,8 +222,8 @@ Result<void> FieldHandle::EditAsset() const noexcept {
     return source_->EditAsset(key_);
 }
 
-ShellAssetBrowsing* FieldHandle::AssetBrowsing() const noexcept {
-    return source_ != nullptr ? source_->AssetContext().browsing : nullptr;
+InspectorAssetContext FieldHandle::AssetContext() const noexcept {
+    return source_ != nullptr ? source_->AssetContext() : InspectorAssetContext{};
 }
 
 bool FieldHandle::IsEditable() const noexcept {

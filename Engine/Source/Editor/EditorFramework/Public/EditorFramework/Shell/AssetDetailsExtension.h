@@ -25,6 +25,7 @@ namespace rocks::editor {
 
 class EditCommands;
 class AssetKindRegistry;
+class AssetThumbnailService;
 class EditDocument;
 class EditorAssetSession;
 class ShellAssetBrowsing;
@@ -43,6 +44,8 @@ struct AssetDetailsArgs {
     EditorAssetSession* assets = nullptr;
     ShellAssetBrowsing* browsing = nullptr;
     AssetKindRegistry* kinds = nullptr;
+    // 에셋 칸의 썸네일이다(없으면 null — 52장).
+    AssetThumbnailService* thumbnails = nullptr;
     SharedPtr<ui::TextShaper> shaper{};
     Span<const InspectorInstanceLayout> instanceLayouts{};
 };

@@ -8,7 +8,6 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <Inspector/InspectorObjectEntryBox.h>
 #include <Object/TypeRegistry.h>
-#include <UiFramework/Layout/HorizontalStack.h>
 
 // 공개 에셋 칸(Docs/Design/RocksStrata 29장 ST6d 세부 7 ST6d5 — UE SObjectPropertyEntryBox).
 namespace rocks::editor {
@@ -166,8 +165,8 @@ public:
         return OpenAssetEditor(context_, asset.Value());
     }
 
-    ShellAssetBrowsing* Browsing() const noexcept override {
-        return context_.browsing;
+    InspectorAssetContext Context() const noexcept override {
+        return context_;
     }
 
     void Warn(StringView action, ErrorCode error) const noexcept override {
@@ -262,7 +261,7 @@ InspectorObjectEntryBox::Make(Allocator& allocator, const InspectorRowUi& ui,
         return Out::Failure(menu.Error());
     }
 
-    auto line = MakeInspectorAssetLine(allocator, menu.Value(), ui.shaper, ui.fontSize);
+    auto line = InspectorAssetLine::Make(allocator, menu.Value(), ui.shaper, ui.fontSize);
     auto box = SharedPtr<InspectorObjectEntryBox>::TryMake(allocator, allocator);
     if (!line || !box) {
         return Out::Failure(!line ? line.Error() : box.Error());
@@ -272,7 +271,9 @@ InspectorObjectEntryBox::Make(Allocator& allocator, const InspectorRowUi& ui,
     self.menu_ = menu.Value();
     self.line_ = line.Value();
     auto built = self.TryAddChild(line.Value());
-    if (built && content) {
+    if (built && content && self.line_->Thumbnail() != nullptr) {
+        built = self.line_->AddContent(content, EntryContentGap);
+    } else if (built && content) {
         built = self.TryAddChild(content);
         if (built) {
             built = self.SetSlotBefore(*content, EntryContentGap);
@@ -287,12 +288,7 @@ InspectorObjectEntryBox::Make(Allocator& allocator, const InspectorRowUi& ui,
 }
 
 Result<void> InspectorObjectEntryBox::Refresh() noexcept {
-    auto* line = ui::ElementCast<ui::HorizontalStack>(line_.Get());
-    if (line == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotReady);
-    }
-
-    return SyncInspectorAssetLine(*line);
+    return line_ ? line_->Refresh() : Result<void>::Failure(ErrorCode::NotReady);
 }
 
 } // namespace rocks::editor

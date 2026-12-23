@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
@@ -62,9 +63,15 @@ public:
     // 다음 Tick이 할 일이 있는가다(셸이 유휴 대기를 줄인다).
     bool HasPendingWork() const noexcept;
 
-    // viewport가 asset의 저장된 모습 대신 편집본을 보이고 있는가다(저장된 모습으로 돌리는 중도
-    // 든다 — 썸네일이 그 그림을 저장된 내용으로 남기지 않는다, 52장 STD347).
-    bool HasEdit(AssetId asset) const noexcept;
+    // viewport가 asset의 저장된 모습 대신 보이는 편집본의 번호다. 0이면 저장된 모습이다. 저장된
+    // 모습으로 돌리는 중이면 ReturningVersion이다(썸네일이 옛 그림을 저장된 내용으로 남기지
+    // 않는다 — 52장 STD345).
+    static constexpr uint64 ReturningVersion = NumericLimits<uint64>::Max();
+    uint64 VersionOf(AssetId asset) const noexcept;
+    // VersionOf의 답이 바뀔 때마다 오른다.
+    uint64 Revision() const noexcept {
+        return revision_;
+    }
 
 private:
     // 편집본을 쓰려고 한 패키지 하나다.
@@ -78,6 +85,8 @@ private:
         uint64 generation = 0;
         // 원천이 읽는 사본이다(성공한 적이 없으면 비어 있다).
         String path;
+        // path의 번호다(path가 비면 0).
+        uint64 version = 0;
     };
 
     usize FindEdit(AssetId asset) const noexcept;
@@ -109,6 +118,7 @@ private:
     // 아직 viewport에 알리지 못한 에셋이다.
     Array<AssetId> refresh_;
     uint64 nextNumber_ = 1;
+    uint64 revision_ = 0;
     // 마지막으로 남긴 오류다(같은 오류가 이어지면 다시 남기지 않는다).
     ErrorCode reportedRefresh_ = ErrorCode::None;
     ErrorCode reportedDrop_ = ErrorCode::None;

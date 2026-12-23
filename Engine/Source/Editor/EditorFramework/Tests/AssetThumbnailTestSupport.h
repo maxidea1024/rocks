@@ -185,8 +185,12 @@ struct ThumbnailRig {
                 .releaseTarget = ReleaseTarget(),
                 .canPaint = AssetThumbnailService::PaintGate::CreateLambda(
                     [this]() noexcept { return isGateOpen; }),
-                .hasUnsavedEdit = AssetThumbnailService::EditQuery::CreateLambda(
-                    [this](AssetId asset) noexcept { return asset == edited; })});
+                .editVersion = AssetThumbnailService::EditVersion::CreateLambda(
+                    [this](AssetId asset) noexcept {
+                        return asset == edited ? editVersion : uint64{0};
+                    }),
+                .editRevision = AssetThumbnailService::EditRevision::CreateLambda(
+                    [this]() noexcept { return editRevision; })});
         if (!made) {
             return false;
         }
@@ -252,6 +256,19 @@ struct ThumbnailRig {
                set.Save(FixedId(id), scope.Value().Lock(), EditorSaveOptions{});
     }
 
+    // id의 새 편집본이 화면에 나왔다.
+    void Edit(uint64 id) noexcept {
+        edited = FixedId(id);
+        ++editVersion;
+        ++editRevision;
+    }
+
+    // 저장된 모습으로 돌아갔다.
+    void Unedit() noexcept {
+        edited = AssetId{};
+        ++editRevision;
+    }
+
     const AssetIndex& Index() noexcept {
         return scene.session.Service().Index();
     }
@@ -292,7 +309,10 @@ struct ThumbnailRig {
     ui::NullUiRenderer renderer;
     FakeStore store;
     JobControl jobs;
+    // 편집본이 있는 에셋과 그 번호다(Edit·Unedit로 바꾼다).
     AssetId edited;
+    uint64 editVersion = 0;
+    uint64 editRevision = 0;
     bool isGateOpen = true;
     // 서비스에 주는 시각(초)이다. 시험이 올린다.
     double now = 0.0;

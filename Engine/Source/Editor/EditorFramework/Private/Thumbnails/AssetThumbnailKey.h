@@ -19,9 +19,9 @@ namespace rocks::editor {
 // 열쇠도 바뀐다. 의존을 적은 순서는 결과를 바꾸지 않는다. 색인에 없는(또는 같은 id가 둘인) 의존은
 // "없음"으로 들어가, 그 에셋이 생기면 열쇠가 바뀐다.
 //
-// closure에 대상과 닿은 에셋 id를 id 순으로 쓴다(덮어쓴다 — 저장하지 않은 변경이 걸렸는지 볼 때
-// 쓴다, STD347). painterVersion은 그리는 함수가 바뀔 때 올리는 번호다. 오류: 대상이 색인에 없음
-// NotFound, 같은 id가 둘 AlreadyExists, 할당 실패.
+// closure에 대상과 닿은 에셋 id를 id 순으로 쓴다(덮어쓴다 — 저장하지 않은 변경을 섞을 때 쓴다).
+// painterVersion은 그리는 함수가 바뀔 때 올리는 번호다. 오류: 대상이 색인에 없음 NotFound, 같은
+// id가 둘 AlreadyExists, 할당 실패.
 //
 // 사용 예:
 //   Array<AssetId> closure(allocator);
@@ -29,5 +29,9 @@ namespace rocks::editor {
 //   if (key) { store.BeginRead(key.Value()); }
 Result<ContentHash> MakeAssetThumbnailKey(const AssetIndex& index, AssetId asset,
                                           uint32 painterVersion, Array<AssetId>& closure) noexcept;
+
+// key에 asset의 편집본 번호를 섞는다(STD345). 닿은 에셋마다 id 순으로 한 번씩 부른다. 이 열쇠는
+// 메모리에서만 쓴다. 번호는 에디터를 다시 띄우면 처음부터 센다.
+ContentHash MixAssetThumbnailEdit(const ContentHash& key, AssetId asset, uint64 version) noexcept;
 
 } // namespace rocks::editor

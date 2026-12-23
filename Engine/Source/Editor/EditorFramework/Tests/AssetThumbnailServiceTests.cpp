@@ -5,8 +5,8 @@
 
 // 에셋 썸네일 열쇠와 서비스의 시험이다(Docs/Design/RocksStrata 52.6절): 열쇠는 의존이 바뀌어도
 // 바뀜, 파일에 있으면 만들지 않음, 먼저 요청한 것부터 하나씩, 놓은 요청은 만들지 않음, 막는 동안
-// 시작하지 않음, 저장하지 않은 변경, 실패는 내용이 바뀔 때까지, 새 그림이 올 때까지 앞 그림,
-// 메모리 상한.
+// 시작하지 않음, 저장하지 않은 변경은 메모리에만, 실패는 내용이 바뀔 때까지, 새 그림이 올 때까지 앞
+// 그림, 메모리 상한.
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace asset_thumbnail_service_tests_file {
@@ -110,7 +110,7 @@ TEST(AssetThumbnailService_PaintsInRequestOrder) {
     CHECK(rig.StateOf(CartId) == AssetThumbnailState::Ready);
 }
 
-TEST(AssetThumbnailService_WaitsForGateAndSavedContent) {
+TEST(AssetThumbnailService_WaitsForGate) {
     ThumbnailRig rig;
     REQUIRE(rig.Prepare());
     rig.isGateOpen = false;
@@ -120,26 +120,48 @@ TEST(AssetThumbnailService_WaitsForGateAndSavedContent) {
     CHECK(rig.jobs.made.IsEmpty());
     CHECK(rig.StateOf(CartId) == AssetThumbnailState::Pending);
 
-    // 쓰는 에셋에 저장하지 않은 변경이 있으면 그것을 쓰는 쪽도 미룬다.
     rig.isGateOpen = true;
-    rig.edited = FixedId(AxleId);
-    rig.Settle();
-    CHECK(rig.jobs.made.IsEmpty());
-
-    // 만드는 도중에 고치면 결과를 쓰지 않는다.
-    rig.edited = AssetId{};
-    rig.jobs.isReady = false;
-    rig.service->Tick(rig.now);
-    REQUIRE(rig.jobs.live == 1);
-    rig.edited = FixedId(AxleId);
-    rig.Settle();
-    CHECK(rig.jobs.live == 0);
-    CHECK(rig.store.saved.IsEmpty());
-
-    rig.edited = AssetId{};
-    rig.jobs.isReady = true;
     rig.Settle();
     CHECK(rig.StateOf(CartId) == AssetThumbnailState::Ready);
+}
+
+// 저장하지 않은 변경은 그것을 쓰는 에셋까지 새로 만들고 메모리에만 둔다. 저장된 모습으로 돌아가면
+// 파일에서 읽는다.
+TEST(AssetThumbnailService_ShowsUnsavedEditsInMemoryOnly) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    AssetThumbnailToken cart = rig.Request(CartId);
+    AssetThumbnailToken wheel = rig.Request(WheelId);
+    rig.Settle();
+    REQUIRE(rig.jobs.made.Size() == 2);
+    REQUIRE(rig.store.saved.Size() == 2);
+    const uint32 reads = rig.store.reads;
+
+    rig.Edit(AxleId);
+    rig.Settle();
+    REQUIRE(rig.jobs.made.Size() == 3);
+    CHECK(rig.jobs.made[2] == FixedId(CartId));
+    CHECK(rig.StateOf(CartId) == AssetThumbnailState::Ready);
+    CHECK(rig.store.saved.Size() == 2);
+    CHECK(rig.store.reads == reads);
+
+    // 만드는 도중에 또 고치면 버리고 마지막 것으로 만든다.
+    rig.jobs.isReady = false;
+    rig.Edit(AxleId);
+    rig.service->Tick(rig.now);
+    REQUIRE(rig.jobs.live == 1);
+    CHECK(rig.jobs.made.Size() == 4);
+    rig.Edit(AxleId);
+    rig.jobs.isReady = true;
+    rig.Settle();
+    CHECK(rig.jobs.made.Size() == 5);
+    CHECK(rig.store.saved.Size() == 2);
+
+    rig.Unedit();
+    rig.Settle();
+    CHECK(rig.StateOf(CartId) == AssetThumbnailState::Ready);
+    CHECK(rig.jobs.made.Size() == 5);
+    CHECK(rig.store.reads == reads + 1);
 }
 
 TEST(AssetThumbnailService_FailureWaitsForChange) {

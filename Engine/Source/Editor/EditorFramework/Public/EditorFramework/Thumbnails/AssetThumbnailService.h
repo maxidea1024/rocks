@@ -80,8 +80,10 @@ class ROCKS_EDITORFRAMEWORK_API AssetThumbnailService {
 public:
     // 지금 새로 만들기를 시작해도 되는가다(52장 STD343).
     using PaintGate = Delegate<bool()>;
-    // 에셋에 저장하지 않은 변경이 있는가다(52장 STD347).
-    using EditQuery = Delegate<bool(AssetId)>;
+    // 화면이 저장된 내용 대신 보이는 편집본의 번호다. 0이면 저장된 내용이다(52장 STD345).
+    using EditVersion = Delegate<uint64(AssetId)>;
+    // EditVersion의 답이 바뀔 때마다 달라지는 값이다.
+    using EditRevision = Delegate<uint64()>;
     // 요청한 그림이 바뀌었다는 알림이다.
     using ChangeHandler = Delegate<void()>;
 
@@ -90,7 +92,8 @@ public:
     using TargetMaker = Delegate<Result<ui::UiTextureId>(uint32 width, uint32 height)>;
     using TargetRelease = Delegate<void(ui::UiTextureId target)>;
 
-    // canPaint·hasUnsavedEdit는 비워도 된다(막지 않음·편집본 없음). 나머지는 있어야 한다.
+    // canPaint는 비워도 된다(막지 않음). editVersion·editRevision은 함께 비워도
+    // 된다(편집본 없음). 나머지는 있어야 한다.
     struct Sources {
         const AssetIndex& index;
         const AssetKindRegistry& kinds;
@@ -101,7 +104,8 @@ public:
         TargetRelease releaseTarget{};
         AssetEditorPreviewArgs preview{};
         PaintGate canPaint{};
-        EditQuery hasUnsavedEdit{};
+        EditVersion editVersion{};
+        EditRevision editRevision{};
     };
 
     AssetThumbnailService(Allocator& allocator, Sources&& sources) noexcept;
@@ -162,6 +166,8 @@ private:
         ContentHash key{};
         bool hasKey = false;
         bool isKeyStale = true;
+        // key가 저장하지 않은 변경의 것이다(파일을 읽지도 쓰지도 않는다 — STD345).
+        bool isUnsaved = false;
         ContentHash readKey{};
         // 만들지 못한 열쇠다(STD346).
         ContentHash failedKey{};
@@ -225,8 +231,8 @@ private:
     void Trim() noexcept;
     // 그림이 바뀐 요청에 알린다.
     void NotifyChanged() noexcept;
-    // 대상과 의존 가운데 저장하지 않은 변경이 있는가다. 알 수 없으면(할당 실패) 참이다.
-    bool HasUnsavedEdit(AssetId asset) noexcept;
+    // closure_의 에셋 가운데 편집본이 있으면 그 번호를 key에 섞고 참이다.
+    bool MixEdits(ContentHash& key) const noexcept;
     // 쥔 쪽이 있고 만들 차례인 항목 가운데 가장 먼저 요청한 것이다(없으면 null).
     Entry* NextUnpainted() noexcept;
     // 다음 Tick에 할 일이 있는가를 다시 셈한다.
@@ -248,6 +254,7 @@ private:
     Array<AssetId> closure_;
     uint64 indexRevision_ = 0;
     uint64 kindRevision_ = 0;
+    uint64 editRevision_ = 0;
     uint64 extensionRevision_ = 0;
     uint64 nextOrder_ = 1;
     uint64 nextHandle_ = 1;

@@ -454,6 +454,7 @@ Result<void> ShellAssetEditors::MakeContent(Entry& entry, ObjectHandle object) n
                                    .assets = &editing_.Assets(),
                                    .browsing = browsing_,
                                    .kinds = kinds_,
+                                   .thumbnails = thumbnails_,
                                    .shaper = shaper_};
     if (entry.editorType == TypeId{}) {
         // 기본 공장이다(세부 3 — 창 명령 목록·독 영역 없음).

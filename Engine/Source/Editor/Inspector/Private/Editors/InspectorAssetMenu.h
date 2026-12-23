@@ -3,6 +3,7 @@
 #include "ValueEditorSupport.h"
 
 #include <Core/Memory/SharedPtr.h>
+#include <Inspector/InspectorAssetContext.h>
 #include <UiFramework/Application/Platform.h>
 
 namespace rocks::ui {
@@ -12,8 +13,6 @@ class Element;
 } // namespace rocks::ui
 
 namespace rocks::editor {
-
-class ShellAssetBrowsing;
 
 // 에셋 칸 메뉴 Browse 선택기 크기다(UE SPropertyMenuAssetPicker 300×300 — 33.13절 5).
 inline constexpr Vec2 InspectorAssetBrowserSize{300.0f, 300.0f};
@@ -56,8 +55,8 @@ public:
     virtual Result<void> BrowseTo() const noexcept = 0;
     virtual bool CanEditAsset() const noexcept = 0;
     virtual Result<void> EditAsset() const noexcept = 0;
-    // 선택기 공장을 줄 브라우저 연결이다(없으면 null).
-    virtual ShellAssetBrowsing* Browsing() const noexcept = 0;
+    // 에셋 문맥이다(선택기 공장·썸네일·종류 — 없는 것은 null).
+    virtual InspectorAssetContext Context() const noexcept = 0;
     // 연결 동작 오류를 Warning 한 줄로 알린다(action은 "copy the asset of" 같은 동사구).
     virtual void Warn(StringView action, ErrorCode error) const noexcept = 0;
 };
@@ -95,6 +94,15 @@ public:
 
     Current Read() const noexcept {
         return value_->Read();
+    }
+
+    InspectorAssetContext Context() const noexcept {
+        return value_->Context();
+    }
+
+    // 칸 동작 오류를 Warning 한 줄로 알린다(값 연결 Warn).
+    void Warn(StringView action, ErrorCode error) const noexcept {
+        value_->Warn(action, error);
     }
 
     // 콤보 글이다: 에셋 이름, 빈 값 "None", 대상마다 다르면 "Multiple Values", 색인에 없으면

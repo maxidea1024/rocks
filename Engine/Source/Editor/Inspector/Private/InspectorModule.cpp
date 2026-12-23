@@ -378,7 +378,8 @@ private:
             editors_, layouts_,
             InspectorAssetContext{.assets = context.assets,
                                   .browsing = context.assetBrowsing,
-                                  .kinds = context.kinds},
+                                  .kinds = context.kinds,
+                                  .thumbnails = context.thumbnails},
             worldSettingsState_, preferences_);
         if (!panel) {
             return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
@@ -410,7 +411,8 @@ private:
             editors_, layouts_,
             InspectorAssetContext{.assets = context.assets,
                                   .browsing = context.assetBrowsing,
-                                  .kinds = context.kinds},
+                                  .kinds = context.kinds,
+                                  .thumbnails = context.thumbnails},
             InspectorTabs[tab].id, viewStates_[tab], preferences_);
         if (!panel) {
             return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
@@ -462,8 +464,10 @@ private:
             return Result<AssetDetailsContent>::Failure(ready.Error());
         }
 
-        made->SetAssetContext(
-            {.assets = args.assets, .browsing = args.browsing, .kinds = args.kinds});
+        made->SetAssetContext({.assets = args.assets,
+                               .browsing = args.browsing,
+                               .kinds = args.kinds,
+                               .thumbnails = args.thumbnails});
         const ObjectHandle objects[] = {args.object};
         if (auto shown = made->SetTargets(
                 {.document = args.document, .commands = args.commands, .objects = objects});

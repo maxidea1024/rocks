@@ -44,8 +44,10 @@ ShellThumbnails::ShellThumbnails(Allocator& allocator, const Sources& sources) n
                 .preview = sources.preview,
                 .canPaint = AssetThumbnailService::PaintGate::CreateLambda(
                     [this]() noexcept { return CanPaint(); }),
-                .hasUnsavedEdit = AssetThumbnailService::EditQuery::CreateLambda(
-                    [this](AssetId asset) noexcept { return unsavedEdits_.HasEdit(asset); })}) {
+                .editVersion = AssetThumbnailService::EditVersion::CreateLambda(
+                    [this](AssetId asset) noexcept { return unsavedEdits_.VersionOf(asset); }),
+                .editRevision = AssetThumbnailService::EditRevision::CreateLambda(
+                    [this]() noexcept { return unsavedEdits_.Revision(); })}) {
 }
 
 void ShellThumbnails::Start(StringView intermediate) noexcept {

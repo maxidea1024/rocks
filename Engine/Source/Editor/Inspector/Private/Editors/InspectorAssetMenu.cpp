@@ -120,8 +120,8 @@ public:
         return handle_.EditAsset();
     }
 
-    ShellAssetBrowsing* Browsing() const noexcept override {
-        return handle_.AssetBrowsing();
+    InspectorAssetContext Context() const noexcept override {
+        return handle_.AssetContext();
     }
 
     void Warn(StringView action, ErrorCode error) const noexcept override {
@@ -286,7 +286,7 @@ InspectorAssetMenu::MakeBrowser(const SharedPtr<InspectorAssetMenu>& menu,
     }
 
     Allocator& allocator = menu->allocator_;
-    ShellAssetBrowsing* browsing = menu->value_->Browsing();
+    ShellAssetBrowsing* browsing = menu->value_->Context().browsing;
     if (browsing == nullptr || !browsing->CanMakeAssetPicker()) {
         return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
     }

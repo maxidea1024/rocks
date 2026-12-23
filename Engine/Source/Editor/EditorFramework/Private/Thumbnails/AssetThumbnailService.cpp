@@ -29,6 +29,7 @@ AssetThumbnailService::AssetThumbnailService(Allocator& allocator, Sources&& sou
     : allocator_(allocator), sources_(Move(sources)), entries_(allocator), holders_(allocator),
       closure_(allocator), indexRevision_(sources_.index.Revision()),
       kindRevision_(sources_.kinds.Revision()),
+      editRevision_(sources_.editRevision.IsBound() ? sources_.editRevision.Execute() : 0),
       extensionRevision_(sources_.extensions.AssetThumbnailRevision()) {
 }
 
@@ -162,7 +163,9 @@ void AssetThumbnailService::NoteChanges() noexcept {
     const uint64 index = sources_.index.Revision();
     const uint64 kinds = sources_.kinds.Revision();
     const uint64 extensions = sources_.extensions.AssetThumbnailRevision();
-    if (index == indexRevision_ && kinds == kindRevision_ && extensions == extensionRevision_) {
+    const uint64 edits = sources_.editRevision.IsBound() ? sources_.editRevision.Execute() : 0;
+    if (index == indexRevision_ && kinds == kindRevision_ && extensions == extensionRevision_ &&
+        edits == editRevision_) {
         return;
     }
 
@@ -175,6 +178,7 @@ void AssetThumbnailService::NoteChanges() noexcept {
 
     indexRevision_ = index;
     kindRevision_ = kinds;
+    editRevision_ = edits;
     extensionRevision_ = extensions;
     for (Entry& entry : entries_) {
         entry.isKeyStale = true;
@@ -194,6 +198,7 @@ void AssetThumbnailService::UpdateKey(Entry& entry) noexcept {
         auto key = MakeAssetThumbnailKey(sources_.index, entry.asset, extension->version, closure_);
         if (key) {
             entry.isKeyStale = false;
+            entry.isUnsaved = MixEdits(key.Value());
             if (entry.hasKey && entry.key == key.Value()) {
                 return;
             }
@@ -269,7 +274,12 @@ void AssetThumbnailService::AdvanceReads() noexcept {
 
 void AssetThumbnailService::StartReads() noexcept {
     uint32 pending = 0;
-    for (const Entry& entry : entries_) {
+    for (Entry& entry : entries_) {
+        if (entry.stage == Stage::Wanted && entry.isUnsaved) {
+            // 저장하지 않은 변경의 그림은 파일에 없다.
+            entry.stage = Stage::Unpainted;
+        }
+
         pending += entry.stage == Stage::Reading ? 1 : 0;
     }
 
@@ -298,23 +308,21 @@ void AssetThumbnailService::StartReads() noexcept {
     }
 }
 
-bool AssetThumbnailService::HasUnsavedEdit(AssetId asset) noexcept {
-    if (!sources_.hasUnsavedEdit.IsBound()) {
+bool AssetThumbnailService::MixEdits(ContentHash& key) const noexcept {
+    if (!sources_.editVersion.IsBound()) {
         return false;
     }
 
-    // 열쇠를 셈하는 걸음이 닿는 에셋을 closure_에 적는다(판 번호는 닿는 집합과 상관없다).
-    if (!MakeAssetThumbnailKey(sources_.index, asset, 0, closure_)) {
-        return true;
-    }
-
+    bool hasEdit = false;
     for (const AssetId& reached : closure_) {
-        if (sources_.hasUnsavedEdit.Execute(reached)) {
-            return true;
+        const uint64 version = sources_.editVersion.Execute(reached);
+        if (version != 0) {
+            key = MixAssetThumbnailEdit(key, reached, version);
+            hasEdit = true;
         }
     }
 
-    return false;
+    return hasEdit;
 }
 
 void AssetThumbnailService::AdvancePainting() noexcept {
@@ -328,8 +336,7 @@ void AssetThumbnailService::AdvancePainting() noexcept {
                            entry->key == painting.key && entry->stage == Stage::Unpainted;
     // 읽기를 건 그림은 결과를 거둔 뒤에 버린다(렌더러에 남은 읽기를 두지 않는다).
     // 화면에서 사라진 에셋의 것은 끝까지 만든다(파일에 남아 다시 보일 때 쓴다).
-    const bool isUseful = isCurrent && !HasUnsavedEdit(painting.asset);
-    if (!isUseful && !painting.isCapturing) {
+    if (!isCurrent && !painting.isCapturing) {
         DropPainting();
         return;
     }
@@ -342,7 +349,7 @@ void AssetThumbnailService::AdvancePainting() noexcept {
 
     const ContentHash key = painting.key;
     DropPainting();
-    if (!isUseful) {
+    if (!isCurrent) {
         return;
     }
 
@@ -358,6 +365,10 @@ void AssetThumbnailService::AdvancePainting() noexcept {
 
     entry->stage = Stage::Settled;
     ++painted_;
+    if (entry->isUnsaved) {
+        return;
+    }
+
     const auto written = sources_.store.Write(key, Move(image));
     const ErrorCode error = written ? ErrorCode::None : written.Error();
     if (error != ErrorCode::None && error != reportedWrite_) {
@@ -437,9 +448,8 @@ Result<bool> AssetThumbnailService::StepPainting(Painting& painting,
 AssetThumbnailService::Entry* AssetThumbnailService::NextUnpainted() noexcept {
     Entry* next = nullptr;
     for (Entry& entry : entries_) {
-        const bool isCandidate = entry.stage == Stage::Unpainted && entry.holders > 0 &&
-                                 (next == nullptr || entry.order < next->order);
-        if (isCandidate && !HasUnsavedEdit(entry.asset)) {
+        const bool isCandidate = entry.stage == Stage::Unpainted && entry.holders > 0;
+        if (isCandidate && (next == nullptr || entry.order < next->order)) {
             next = &entry;
         }
     }
@@ -687,7 +697,7 @@ void AssetThumbnailService::NotePendingWork() noexcept {
         return;
     }
 
-    // 막힌 만들기(게이트·저장하지 않은 변경)는 세지 않는다. 풀리면 다음 Tick이 시작한다.
+    // 막힌 만들기는 세지 않는다. 풀리면 다음 Tick이 시작한다.
     hasPendingWork_ = !sources_.canPaint.IsBound() || sources_.canPaint.Execute();
 }
 

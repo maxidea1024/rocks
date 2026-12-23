@@ -16,7 +16,7 @@
 #include <Localization/Loc.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/Frame.h>
-#include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Layout/StackPanel.h>
 #include <WorldTestFixtures/CommandShapeFixture.generated.h>
 
 // Inspector 에셋 참조 시험이다(Docs/Design/RocksStrata 29장 ST6b3d 세부 5): 디스크 임시 프로젝트
@@ -203,22 +203,22 @@ bool WriteAsset(InspectorSource& source, StringView row, ValueKind kind, uint64 
 }
 
 // row 값 칸(참조 줄)이다. 칸 Element를 holder에 쥐고 줄을 돌려준다(아니면 null).
-ui::HorizontalStack* MakeLine(Fixture& fixture, InspectorSource& source, StringView row,
-                              SharedPtr<ui::Element>& holder) noexcept {
+ui::StackPanel* MakeLine(Fixture& fixture, InspectorSource& source, StringView row,
+                         SharedPtr<ui::Element>& holder) noexcept {
     auto element =
         source.MakeValueElement(Describe(source, source.FindKey(row)), fixture.allocator);
     CHECK(element.IsOk());
     holder = element ? element.Value() : SharedPtr<ui::Element>{};
-    auto* line = ui::ElementCast<ui::HorizontalStack>(holder.Get());
+    auto* line = ui::ElementCast<ui::StackPanel>(holder.Get());
     return line != nullptr && line->ChildCount() > BrowseChild ? line : nullptr;
 }
 
-editor::InspectorAssetMenu* MenuOf(ui::HorizontalStack& line) noexcept {
+editor::InspectorAssetMenu* MenuOf(ui::StackPanel& line) noexcept {
     auto* combo = ui::ElementCast<editor::InspectorAssetCombo>(line.ChildAt(ComboChild));
     return combo != nullptr ? combo->Menu().Get() : nullptr;
 }
 
-ui::Button* ButtonOf(ui::HorizontalStack& line, usize child) noexcept {
+ui::Button* ButtonOf(ui::StackPanel& line, usize child) noexcept {
     return ui::ElementCast<ui::Button>(line.ChildAt(child));
 }
 
@@ -292,7 +292,7 @@ TEST(InspectorAssetRef_ValueCell) {
           ui::PropertyGridAssetValueWidth);
 
     SharedPtr<ui::Element> cell;
-    ui::HorizontalStack* line = MakeLine(scene.fixture, source, IconRow, cell);
+    ui::StackPanel* line = MakeLine(scene.fixture, source, IconRow, cell);
     REQUIRE(line != nullptr);
     editor::InspectorAssetMenu* menu = MenuOf(*line);
     REQUIRE(menu != nullptr);
@@ -383,7 +383,7 @@ TEST(InspectorAssetRef_Menu) {
 
     // Copy → Clear → Paste가 값을 되돌린다. 해석되지 않는 클립보드는 Paste가 꺼지고 쓰지 않는다.
     SharedPtr<ui::Element> cell;
-    ui::HorizontalStack* line = MakeLine(scene.fixture, source, IconRow, cell);
+    ui::StackPanel* line = MakeLine(scene.fixture, source, IconRow, cell);
     REQUIRE(line != nullptr && MenuOf(*line) != nullptr);
     editor::InspectorAssetMenu& menu = *MenuOf(*line);
     REQUIRE(menu.CanCopy());
@@ -496,7 +496,7 @@ TEST(InspectorAssetRef_UseSelectedAndBrowse) {
     CHECK(kind.SelectedAsset().Error() == ErrorCode::NotFound);
 
     SharedPtr<ui::Element> cell;
-    ui::HorizontalStack* line = MakeLine(scene.fixture, source, IconRow, cell);
+    ui::StackPanel* line = MakeLine(scene.fixture, source, IconRow, cell);
     REQUIRE(line != nullptr && ButtonOf(*line, UseChild) != nullptr);
     Press(*ButtonOf(*line, UseChild));
     CHECK(scene.fixture.History().NextUndoTitle() == StringView("Edit Icon"));

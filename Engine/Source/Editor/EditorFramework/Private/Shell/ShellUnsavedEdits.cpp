@@ -91,18 +91,19 @@ usize ShellUnsavedEdits::FindEdit(AssetId asset) const noexcept {
     return at;
 }
 
-bool ShellUnsavedEdits::HasEdit(AssetId asset) const noexcept {
-    if (FindEdit(asset) < edits_.Size()) {
-        return true;
+uint64 ShellUnsavedEdits::VersionOf(AssetId asset) const noexcept {
+    const usize at = FindEdit(asset);
+    if (at < edits_.Size() && edits_[at].version != 0) {
+        return edits_[at].version;
     }
 
     for (const AssetId& returning : refresh_) {
         if (returning == asset) {
-            return true;
+            return ReturningVersion;
         }
     }
 
-    return false;
+    return 0;
 }
 
 bool ShellUnsavedEdits::IsShowable(const EditorPackageInfo& package) const noexcept {
@@ -235,6 +236,7 @@ Result<void> ShellUnsavedEdits::DropEdit(usize at) noexcept {
     }
 
     (void)edits_.TryRemoveAt(at);
+    ++revision_;
     return Result<void>::Success();
 }
 
@@ -317,7 +319,7 @@ Result<void> ShellUnsavedEdits::WriteEdit(usize at) noexcept {
         return Result<void>::Failure(made.Error());
     }
 
-    ++nextNumber_;
+    const uint64 version = nextNumber_++;
     String path(allocator_);
     if (auto kept = path.TryAssign(name.View()); !kept) {
         return kept;
@@ -346,6 +348,8 @@ Result<void> ShellUnsavedEdits::WriteEdit(usize at) noexcept {
     }
 
     edits_[at].path = Move(path);
+    edits_[at].version = version;
+    ++revision_;
     (void)refresh_.TryPushBack(asset);
     return Result<void>::Success();
 }
@@ -369,6 +373,7 @@ void ShellUnsavedEdits::SendRefresh() noexcept {
 
     reportedRefresh_ = ErrorCode::None;
     refresh_.Clear();
+    ++revision_;
 }
 
 void ShellUnsavedEdits::DeleteUnread() noexcept {

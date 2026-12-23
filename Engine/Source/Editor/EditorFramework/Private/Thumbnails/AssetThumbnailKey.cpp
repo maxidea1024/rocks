@@ -110,4 +110,13 @@ Result<ContentHash> MakeAssetThumbnailKey(const AssetIndex& index, AssetId asset
     return Result<ContentHash>::Success(hasher.Finish());
 }
 
+ContentHash MixAssetThumbnailEdit(const ContentHash& key, AssetId asset, uint64 version) noexcept {
+    ContentHasher hasher;
+    hasher.Update(Span<const uint8>(key.bytes, ContentHash::Bytes));
+    HashInteger(hasher, asset.value.high);
+    HashInteger(hasher, asset.value.low);
+    HashInteger(hasher, version);
+    return hasher.Finish();
+}
+
 } // namespace rocks::editor

@@ -24,7 +24,7 @@ class ShellTryout;
 class ShellUnsavedEdits;
 
 // 셸이 가진 에셋 썸네일 하나다(Docs/Design/RocksStrata 52장): 프로젝트의 썸네일 폴더와 서비스,
-// 그리고 편집을 방해하지 않도록 만들기를 막는 조건(STD343·STD347)을 묶는다.
+// 그리고 편집을 방해하지 않도록 만들기를 막는 조건(STD343)을 묶는다.
 //
 // 사용 예(RunWindows):
 //   ShellThumbnails thumbnails(allocator, {...});
@@ -77,7 +77,7 @@ public:
     }
 
 private:
-    // 새로 만들기를 시작해도 되는가다(STD343·STD347).
+    // 새로 만들기를 시작해도 되는가다(STD343).
     bool CanPaint() noexcept;
     // 어느 창에서든 끌어 놓기 중인가다. 알 수 없으면(할당 실패) 참이다.
     bool IsDragging() noexcept;
