@@ -472,7 +472,7 @@ internal static partial class MetaTests
             Conditions("Edit, EnableIf = \"bits != Bits::A\""),
             Conditions("Edit, EnableIf = \"" + string.Join(" && ", Enumerable.Repeat("count > 0", 17)) + "\"")],
             "RMC3412", "");
-        // 인라인 토글(RMC3413): bool 아님·Edit 아님·쓰는 EnableIf 없음·EditScope 불일치·토글 자신의 조건·NoInlineToggle 오용.
+        // 인라인 토글(RMC3413): bool 아님·Edit 아님·쓰는 EnableIf 없음·EditScope 불일치·토글 자신의 조건·NoInlineToggle 오용(보이는 필드가 없음 포함).
         AddRejectGroup(context, "Meta.EditConditionInlineToggle", [
             Conditions("Edit, InlineToggle"),
             Conditions("Edit, EnableIf = \"gate\"", "ROCKS_PROPERTY(DisplayOnly, InlineToggle) bool gate = false;\n"),
@@ -483,6 +483,14 @@ internal static partial class MetaTests
             EditorPreamble + "ROCKS_STRUCT()\nstruct Pack {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY(Edit, EditScope = \"Instance\", InlineToggle) bool gate = false;\n" +
                 "ROCKS_PROPERTY(Edit, EnableIf = \"gate\") rocks::int32 rank = 0;\n};\n}\n"],
             "RMC3413", "");
+        // 체크 상자를 보이는 필드(probe)가 있으면 같은 bool을 읽는 다른 필드는 NoInlineToggle일 수 있다.
+        context.Suite.Add("Meta.EditConditionSharedToggle", async () =>
+        {
+            using Probe probe = new(context.Options, context.Environment, context.Generator, context.Compiler, MetaCompilerArguments.Module);
+            await probe.GenerateAsync(Conditions("Edit, EnableIf = \"gate\"",
+                "ROCKS_PROPERTY(Edit, InlineToggle) bool gate = false;\n" +
+                "ROCKS_PROPERTY(Edit, EnableIf = \"gate\", NoInlineToggle) bool hint = true;\n"));
+        });
         // 조건 지정자는 노출이 필요하다(RMC3401).
         AddRejectGroup(context, "Meta.EditConditionNeedsExposure", [
             Conditions("EnableIf = \"on\""),

@@ -125,18 +125,14 @@ internal static partial class SchemaValidator
 
         foreach ((FieldModel field, CompiledEditCondition condition) in enableIf)
         {
-            if (condition.SingleBool is not { } toggle || !toggle.Spec.Editor.HasFlag("InlineToggle"))
+            // NoInlineToggle 필드의 행에는 체크 상자가 없으므로 맞출 것도 없다.
+            if (condition.SingleBool is not { } toggle || !toggle.Spec.Editor.HasFlag("InlineToggle") ||
+                field.Spec.Editor.HasFlag("NoInlineToggle"))
             {
                 continue;
             }
 
             string where = $"{field.Owner}::{field.Name}";
-            if (field.Spec.Editor.HasFlag("NoInlineToggle"))
-            {
-                throw new MetadataException($"{where}: NoInlineToggle hides the only place to edit the InlineToggle bool {toggle.Name}", "RMC3413",
-                    "Remove NoInlineToggle here or InlineToggle on the bool (Docs/Design/EditorMetadata section 3.6).").At(field.Site);
-            }
-
             if (field.Spec.Editor.Scope != toggle.Spec.Editor.Scope)
             {
                 throw new MetadataException($"{where}: EditScope must match the InlineToggle bool {toggle.Name}", "RMC3413",
@@ -146,15 +142,17 @@ internal static partial class SchemaValidator
 
         foreach (FieldModel toggle in model.OwnFields.Where(field => field.Spec.Editor.HasFlag("InlineToggle")))
         {
-            bool used = model.Fields.Any(field => field != toggle && field.Spec.Editor.EnableIf.Length != 0 &&
+            // 체크 상자는 NoInlineToggle이 아닌 필드의 행에만 보인다.
+            bool shown = model.Fields.Any(field => field != toggle && field.Spec.Editor.EnableIf.Length != 0 &&
+                !field.Spec.Editor.HasFlag("NoInlineToggle") &&
                 (enableIf.TryGetValue(field, out CompiledEditCondition? own)
                     ? own
                     : EditConditionCompiler.Compile(model, field, "EnableIf", field.Spec.Editor.EnableIf, find, tryFind)).SingleBool == toggle);
-            if (!used)
+            if (!shown)
             {
-                throw new MetadataException($"{toggle.Owner}::{toggle.Name}: InlineToggle bool is used by no EnableIf that reads only this bool", "RMC3413",
+                throw new MetadataException($"{toggle.Owner}::{toggle.Name}: no field shows the InlineToggle bool: none without NoInlineToggle has an EnableIf that reads only this bool", "RMC3413",
                     "Its row is hidden, so it would not be editable anywhere; add EnableIf = \"" + (toggle.Spec.ToolName.Length != 0 ? toggle.Spec.ToolName : toggle.Name) +
-                    "\" to the field it toggles or remove InlineToggle (Docs/Design/EditorMetadata section 3.5).").At(toggle.Site);
+                    "\" to the field it toggles or remove InlineToggle (Docs/Design/EditorMetadata sections 3.5 and 3.6).").At(toggle.Site);
             }
         }
     }
