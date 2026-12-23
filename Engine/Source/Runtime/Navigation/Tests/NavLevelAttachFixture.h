@@ -5,6 +5,10 @@
 // 레벨 로더 대신 데이터를 넘기는 편입, Warning 세기.
 #include "NavTestGeometry.h"
 
+#include <Collision/BodySettings.generated.h>
+#include <Collision/CollisionSettings.generated.h>
+#include <Collision/CollisionSettings.h>
+#include <Collision/CollisionTypes.generated.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
@@ -36,6 +40,7 @@
 #include <Navigation/NavigationSettings.h>
 #include <Navigation/NavigationWorldSubsystem.h>
 #include <ObjectSerialization/ObjectGraph.h>
+#include <Physics/PhysicsWorldSubsystem.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
@@ -157,7 +162,31 @@ struct CapturedWarnings {
     bool ready = false;
 };
 
+// 물리 장면이 있는 편집 World를 고른다(링크의 떨어짐 투영이 바닥을 맞힌다).
+struct PhysicsEditorWorld {};
+
 struct AttachFixture {
+    explicit AttachFixture(PhysicsEditorWorld) noexcept
+        : types(allocator), modules(types, allocator) {
+        rocks::config::ConfigContext& context = settings.Context();
+        registered = RegisterWorldTypes(modules).IsOk() &&
+                     RegisterNavigationTypes(modules).IsOk() &&
+                     RegisterWorldTypes(settings.registration).IsOk() &&
+                     RegisterCollisionTypes(settings.registration).IsOk() &&
+                     RegisterNavigationTypes(settings.registration).IsOk() &&
+                     context.RegisterSettings<CollisionSettings>().IsOk() &&
+                     context.RegisterSettings<NavigationSettings>().IsOk() &&
+                     context
+                         .AddLayerText(rocks::config::ConfigLayer::Engine, "Engine.json5", "Engine",
+                                       "<engine>", StringView(nav_test_geometry::ProfileLayer))
+                         .IsOk() &&
+                     context.Sync().IsOk();
+        subsystemTypes[0] = PhysicsWorldSubsystem::Type();
+        subsystemTypes[1] = NavigationWorldSubsystem::Type();
+        CreateWorld(Span<const WorldSubsystemType>(subsystemTypes), WorldKind::Editor, nullptr,
+                    &settings.Context());
+    }
+
     // scheduler가 있으면 World scheduler(tile job)다(fixture보다 오래 산다).
     explicit AttachFixture(StringView layer = {}, WorldKind kind = WorldKind::Game,
                            WorkerScheduler* scheduler = nullptr) noexcept
@@ -176,26 +205,32 @@ struct AttachFixture {
         }
 
         subsystemTypes[0] = NavigationWorldSubsystem::Type();
+        CreateWorld(Span<const WorldSubsystemType>(subsystemTypes, 1), kind, scheduler,
+                    layer.IsEmpty() ? nullptr : &settings.Context());
+    }
+
+    ~AttachFixture() {
+        world.Reset();
+        CHECK(modules.Unregister().IsOk());
+    }
+
+    // World를 만들고 초기화한다. 생성자만 부른다. 타입 등록이 실패했으면 ready는 거짓이다.
+    void CreateWorld(Span<const WorldSubsystemType> subsystems, WorldKind kind,
+                     WorkerScheduler* scheduler, rocks::config::ConfigContext* context) noexcept {
         WorldDesc desc;
         desc.name = "NavigationLevelAttach";
         desc.context = {0x4e41564cull, 1};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         desc.kind = kind;
         desc.gcScheduler = scheduler;
-        desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes);
-        desc.settings = layer.IsEmpty() ? nullptr : &settings.Context();
+        desc.subsystems = subsystems;
+        desc.settings = context;
         desc.objects.names = &settings.names;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
-        ready = registered && created.IsOk();
         if (created) {
             world = Move(created.Value());
-            ready = world->Initialize().IsOk();
+            ready = world->Initialize().IsOk() && registered;
         }
-    }
-
-    ~AttachFixture() {
-        world.Reset();
-        CHECK(modules.Unregister().IsOk());
     }
 
     NavigationWorldSubsystem& Navigation() noexcept {
@@ -401,7 +436,7 @@ struct AttachFixture {
     ObjectHandle source;
     Array<uint8> mainGraph{NavigationAllocator()};
     rocks::test::config::ConfigFixture settings;
-    WorldSubsystemType subsystemTypes[1];
+    WorldSubsystemType subsystemTypes[2];
     UniquePtr<World> world;
 };
 

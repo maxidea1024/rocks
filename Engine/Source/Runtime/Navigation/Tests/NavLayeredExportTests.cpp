@@ -16,6 +16,7 @@
 namespace rocks::test::nav_layered_export_tests_file {
 
 using namespace nav_level_attach_fixture;
+using nav_test_geometry::BlockProfileName;
 using nav_tile_job_gate::GateOpener;
 using nav_tile_job_gate::TestGate;
 using nav_tile_job_gate::TileJobHooksScope;
@@ -37,7 +38,6 @@ constexpr double FlatLinkZ = 10.0;
 // 떨어지는 링크의 끝점 높이와, 그 아래 받침의 반 크기(cm)다.
 constexpr double FallStartZ = 150.0;
 const Vec3d LedgeHalf(100.0, 100.0, 50.0);
-constexpr const char* BlockProfileName = "BlockAll";
 // 옆 레벨의 위치(cm)다. 첫 레벨 상자와 tile이 겹치지 않는다.
 const Vec3d OtherLevelOffset(8.0 * DefaultTileWidth, 0.0, 0.0);
 // worker가 둘일 때 하나만 tile job에 쓰는 설정이다(나머지 하나는 내보내기의 빌드가 쓴다).
@@ -159,15 +159,20 @@ Array<uint8> Exported(AttachFixture& fixture, Span<const ObjectHandle> excluded)
     return ExportedLevel(fixture, fixture.world->PersistentLevel(), excluded);
 }
 
-// build가 놓은 장면을 지은 편집 World의 영구 Level byte다(실패면 빈 배열).
+// build가 놓은 장면을 fixture의 편집 World에서 짓고 내보낸 영구 Level byte다(실패면 빈 배열).
 template <class Build>
-Array<uint8> EditorLevelBytes(Build&& build, StringView layer) noexcept {
-    AttachFixture fixture(layer, WorldKind::Editor);
+Array<uint8> BuiltLevelBytes(AttachFixture& fixture, Build&& build) noexcept {
     if (!fixture.ready || !build(fixture) || !fixture.Navigation().Rebuild()) {
         return Array<uint8>(NavigationAllocator());
     }
 
     return Exported(fixture, {});
+}
+
+template <class Build>
+Array<uint8> EditorLevelBytes(Build&& build, StringView layer) noexcept {
+    AttachFixture fixture(layer, WorldKind::Editor);
+    return BuiltLevelBytes(fixture, Forward<Build>(build));
 }
 
 Array<uint8> BareFloorBytes(StringView layer) noexcept {
@@ -271,11 +276,12 @@ TEST(NavLayeredExport_KeptLinksFallPastTheActor) {
     const auto addLinks = [](AttachFixture& f) noexcept {
         return !SpawnFallingLink(f, SouthWest).IsNull() && !SpawnFallingLink(f, NorthEast).IsNull();
     };
-    const Array<uint8> expected =
-        EditorLevelBytes([&](AttachFixture& f) noexcept { return addFloor(f) && addLinks(f); }, {});
+    AttachFixture bare{PhysicsEditorWorld{}};
+    const Array<uint8> expected = BuiltLevelBytes(
+        bare, [&](AttachFixture& f) noexcept { return addFloor(f) && addLinks(f); });
     REQUIRE(!expected.IsEmpty());
     for (const bool affects : {true, false}) {
-        AttachFixture fixture({}, WorldKind::Editor);
+        AttachFixture fixture{PhysicsEditorWorld{}};
         REQUIRE(fixture.ready);
         REQUIRE(addFloor(fixture));
         const Vec3d ledgeAt = SouthWest + Vec3d(FlatLinkHalf, 0.0, LedgeHalf.z);

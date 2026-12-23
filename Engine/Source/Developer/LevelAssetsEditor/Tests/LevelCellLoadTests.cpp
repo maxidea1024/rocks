@@ -162,6 +162,16 @@ TEST(LevelCellLoad_PassesNavigationData) {
     }
 }
 
+// 셀이 있는 맵을 열 수 있게 달기만 하는 정책이다. 셀은 시험이 직접 올린다.
+class IdleDriver final : public LevelStreamingDriver {
+public:
+    void BeforeAdvance(World&, const TickContext&) noexcept override {
+    }
+
+    void AfterAdvance(World&, const TickContext&) noexcept override {
+    }
+};
+
 // 쿠킹한 셀을 올리고 내리면 진짜 navmesh에 그 셀의 tile이 붙고 떨어진다. 형상으로 짓지 않는다.
 TEST(LevelCellLoad_AttachesTilesToTheNavMesh) {
     const Array<uint8> whole = level_navigation_test::StripNavigation(0.0);
@@ -169,8 +179,10 @@ TEST(LevelCellLoad_AttachesTilesToTheNavMesh) {
     CellSceneOptions options;
     options.navigation = whole.View();
     options.realNavigation = true;
+    IdleDriver driver;
     CellLoadScene scene("level-cell-navmesh", options);
     REQUIRE(scene.ready);
+    REQUIRE(scene.loader->SetStreamingDriver(&driver));
     NavigationWorldSubsystem* const navigation =
         scene.world->GetSubsystem<NavigationWorldSubsystem>();
     REQUIRE(navigation != nullptr);
