@@ -231,6 +231,11 @@ inline constexpr ShaderTypeDesc LayeredDecalProbe =
     EngineShaderComputeProbeType("EngineShaderLayeredDecalProbe", "LayeredDecalProbe",
                                  "/Plugin/EngineShaderTests/Layered/LayeredDecalProbes.rsf");
 
+// sprite 입자의 기저·모서리 식 probe다(Docs/Design/Renderer 53.13절 FU13a).
+inline constexpr ShaderTypeDesc ParticleSpriteProbe =
+    EngineShaderComputeProbeType("EngineShaderParticleSpriteProbe", "ParticleSpriteProbe",
+                                 "/Plugin/EngineShaderTests/Particles/ParticleSpriteProbes.rsf");
+
 // 그룹 연산 probe의 그룹 스레드 수(PROBE_GROUP_SIZE 값 순서)다.
 inline constexpr rocks::uint32 GroupOperationProbeSizes[] = {64, 256, 100};
 inline constexpr rocks::uint32 GroupOperationProbeSizeCount = 3;

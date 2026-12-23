@@ -57,6 +57,10 @@ void RunLayeredSurfaceProbes(ProbeContext& context, rocks::graphics::Device& dev
 // 모델 표면 → 화소 데이터)를 돌리고 미리 푼 값과 대조한다.
 void RunLayeredTableProbes(ProbeContext& context, rocks::graphics::Device& device) noexcept;
 
+// ParticleSpriteProbes.rsf(sprite 입자의 기저·UV·cutout·모서리 이동)를 돌리고 UE 정의의 double
+// 기준과 대조한다.
+void RunParticleSpriteProbes(ProbeContext& context, rocks::graphics::Device& device) noexcept;
+
 // UtilityProbes.rsf PS probe(Catmull–Rom 5 tap·정수 bilinear·texel 중심·LUT 표본)를 돌리고
 // 대조한다.
 void RunUtilityProbes(ProbeContext& context, rocks::graphics::Device& device) noexcept;

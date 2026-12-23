@@ -7,6 +7,7 @@
 // translatedWorldToView의 앞 방향은 그림자 view다(HackOverrideViewMatrixForShadows).
 #pragma once
 
+#include "/Engine/Private/Particles/ParticleSpriteMath.rsh"
 #include "/Engine/Private/Particles/ParticleValues.rsh"
 
 struct ParticleSpriteRecord {
@@ -91,21 +92,6 @@ uint ParticleSpriteCutoutVertices(ParticleSpriteRecord record) {
     return (record.flags >> ParticleSpriteCutoutShift) & ParticleSpriteCutoutMask;
 }
 
-// UE SafeNormalize다(아주 짧은 벡터만 줄어든다).
-float3 ParticleSafeNormalize(float3 value) {
-    return value / max(length(value), 0.000001);
-}
-
-float3 ParticleSafeNormalizeOr(float3 value, float3 fallback) {
-    const float valueLength = length(value);
-    return valueLength > 0.000001 ? value / max(valueLength, 0.000001) : fallback;
-}
-
-// 성분마다 0 이상이면 1, 아니면 −1이다(UE NoneZeroSign).
-float2 ParticleNonZeroSign(float2 value) {
-    return float2(value.x >= 0.0 ? 1.0 : -1.0, value.y >= 0.0 ? 1.0 : -1.0);
-}
-
 // 유한한 위치인가다(exponent bit으로 본다 — 최적화가 isfinite를 지우지 않게).
 bool ParticlePositionIsFinite(float3 position) {
     const uint3 exponents = asuint(position) & 0x7F800000u;
@@ -144,11 +130,6 @@ float3 ParticleVectorToWorld(ParticleSpriteRecord record, float3x3 localToWorld,
 
 // ---- 기저 ----
 
-struct ParticleSpriteBasis {
-    float3 right;
-    float3 up;
-};
-
 float3 ParticleMatrixColumn(float4x4 value, uint column) {
     return float3(value[0][column], value[1][column], value[2][column]);
 }
@@ -160,52 +141,22 @@ ParticleSpriteBasis ParticleSpriteTangents(ParticleSpriteRecord record, float3 t
     // XR이 없는 view에서는 두 행렬의 축이 같다. UE는 bRemoveHMDRollInVR가 꺼져 있으면 roll을 뺀 축을
     // 쓴다(NiagaraRendererSprites.cpp:551). 그 동작을 그대로 옮겼다.
     const bool viewAxes = (record.flags & ParticleSpriteFlagRemoveHmdRoll) != 0u;
-    const float3 cameraRight = viewAxes ? ParticleMatrixColumn(translatedWorldToView, 0u)
-                                        : ParticleMatrixColumn(translatedWorldToCameraView, 0u);
-    const float3 viewUp = viewAxes ? ParticleMatrixColumn(translatedWorldToView, 1u)
-                                   : ParticleMatrixColumn(translatedWorldToCameraView, 1u);
-    const float3 cameraUp = -viewUp;
-    const float3 planeFacing = -ParticleMatrixColumn(translatedWorldToView, 2u);
-    const float3 cameraVector = -translatedPosition;
-    const float3 cameraDirection = ParticleSafeNormalize(cameraVector);
-    const uint facingMode = ParticleSpriteFacing(record);
-    const uint alignmentMode = ParticleSpriteAlignment(record);
-    const bool customFacingMode = facingMode == ParticleSpriteFacingCustomVector;
-    const float3 facing = customFacingMode ? customFacing : cameraDirection;
-    const float3 worldUp = float3(0.0, 0.0, 1.0);
-
-    ParticleSpriteBasis basis;
-    if (alignmentMode != ParticleSpriteAlignmentUnaligned) {
-        const float3 aligned = alignmentMode == ParticleSpriteAlignmentCustom ? customAlignment : direction;
-        basis.right = ParticleSafeNormalize(cross(facing, aligned));
-        basis.up = customFacingMode ? cross(facing, basis.right) : -aligned;
-    } else if (facingMode == ParticleSpriteFacingCameraDistanceBlend) {
-        const float blend =
-            saturate(dot(cameraVector, cameraVector) * record.facingInverseRange - record.facingScaledMinimum);
-        const float3 right = cross(cameraDirection, worldUp);
-        basis.right = lerp(right, cameraRight, blend);
-        basis.up = lerp(cross(cameraDirection, right), cameraUp, blend);
-    } else if (facingMode == ParticleSpriteFacingCameraPlane) {
-        basis.right = ParticleSafeNormalize(cross(planeFacing, viewUp));
-        basis.up = cross(planeFacing, basis.right);
-    } else if (customFacingMode) {
-        basis.right = ParticleSafeNormalize(cross(facing, viewUp));
-        basis.up = cross(facing, basis.right);
-    } else if (facingMode == ParticleSpriteFacingCameraPosition) {
-        basis.right = ParticleSafeNormalize(cross(cameraDirection, worldUp));
-        basis.up = cross(cameraDirection, basis.right);
-    } else {
-        basis.right = cameraRight;
-        basis.up = cameraUp;
-    }
-
-    float sine;
-    float cosine;
-    sincos(rotation, sine, cosine);
-    ParticleSpriteBasis rotated;
-    rotated.right = basis.up * sine + basis.right * cosine;
-    rotated.up = basis.up * cosine - basis.right * sine;
-    return rotated;
+    ParticleSpriteViewAxes view;
+    view.right = viewAxes ? ParticleMatrixColumn(translatedWorldToView, 0u)
+                          : ParticleMatrixColumn(translatedWorldToCameraView, 0u);
+    view.up = viewAxes ? ParticleMatrixColumn(translatedWorldToView, 1u)
+                       : ParticleMatrixColumn(translatedWorldToCameraView, 1u);
+    view.planeFacing = -ParticleMatrixColumn(translatedWorldToView, 2u);
+    ParticleSpriteOrientation sprite;
+    sprite.alignment = ParticleSpriteAlignment(record);
+    sprite.facing = ParticleSpriteFacing(record);
+    sprite.translatedPosition = translatedPosition;
+    sprite.customFacing = customFacing;
+    sprite.customAlignment = customAlignment;
+    sprite.direction = direction;
+    sprite.rotation = rotation;
+    sprite.distanceBlend = float2(record.facingInverseRange, record.facingScaledMinimum);
+    return ParticleSpriteAxes(view, sprite);
 }
 
 // ---- 입자 하나의 값 ----
@@ -318,47 +269,30 @@ ParticleSpriteUvs ParticleSpriteCorner(ParticleSpriteRecord record, uint vertexI
                                        float2 uvScale) {
     const uint cutoutVertices = ParticleSpriteCutoutVertices(record);
     const float2 sizeSign = ParticleNonZeroSign(size);
-    const uint corner = vertexId & 3u;
-    const float2 quad = float2(corner >= 2u ? 1.0 : 0.0, (corner == 1u || corner == 2u) ? 1.0 : 0.0);
+    const float2 quad = ParticleQuadCorner(vertexId);
     ParticleSpriteUvs uvs;
     uvs.position = quad;
     uvs.unflipped = quad;
     if (cutoutVertices != 0u) {
-        const uint frameCount = max(uint(record.subImageSize.x * record.subImageSize.y + 0.5), 1u);
-        const uint frame = uint(fmod(max(subImage, 0.0), float(frameCount)));
+        const uint frame = ParticleSubImageFrame(record.subImageSize, subImage);
         const float2 flip = sizeSign * ParticleNonZeroSign(uvScale);
-        uint cutoutVertex = vertexId & (cutoutVertices - 1u);
-        // 한 방향만 뒤집히면 감긴 방향을 되돌린다.
-        cutoutVertex = flip.x * flip.y < 0.0 ? cutoutVertices - 1u - cutoutVertex : cutoutVertex;
+        const uint cutoutVertex = ParticleCutoutVertex(vertexId, cutoutVertices, flip);
         const uint first = record.cutoutStart + (frame * cutoutVertices + cutoutVertex) * 2u;
         const float2 shape = float2(asfloat(ParticleDataWord(first)), asfloat(ParticleDataWord(first + 1u)));
         uvs.unflipped = shape;
-        uvs.position =
-            float2(flip.x < 0.0 ? 1.0 - shape.x : shape.x, flip.y < 0.0 ? 1.0 - shape.y : shape.y);
+        uvs.position = ParticleFlipShape(shape, flip);
     }
 
-    uvs.texturing = float2(0.5, 0.5) + (uvs.position - float2(0.5, 0.5)) * uvScale * sizeSign;
+    uvs.texturing = ParticleTexturingUv(uvs.position, uvScale, sizeSign);
     return uvs;
 }
 
-// SubUV 프레임 둘의 UV(xy·zw)다(UE의 SubImageA·B — 정수 경계의 정밀도 문제를 막으려고 0.5를 더한다).
 float4 ParticleSpriteSubUvs(ParticleSpriteRecord record, float subImage, float2 uv) {
-    const float first = subImage - frac(subImage) + 0.5;
-    const float second = first + 1.0;
-    const float4 size = record.subImageSize;
-    const float2 cellFirst = float2(floor(fmod(first, size.x)), floor(first * size.z));
-    const float2 cellSecond = float2(floor(fmod(second, size.x)), floor(second * size.z));
-    return float4((cellFirst + uv) * size.zw, (cellSecond + uv) * size.zw);
+    return ParticleSubUvs(record.subImageSize, subImage, uv);
 }
 
 float ParticleSpriteSubUvLerp(ParticleSpriteRecord record, float subImage) {
     return (record.flags & ParticleSpriteFlagSubImageBlend) != 0u ? frac(subImage) : 0.0;
-}
-
-// sprite 평면 위 모서리의 중심에서의 이동이다.
-float3 ParticleSpriteCornerOffset(ParticleSpriteBasis basis, float2 size, float2 uvPosition, float2 pivot) {
-    const float2 extent = abs(size) * (uvPosition - pivot);
-    return basis.right * extent.x + basis.up * extent.y;
 }
 
 // 정밀 이전 위치의 모서리 이동이다. SubUV 프레임은 현재 값을 쓴다(프레임마다 cutout 정점이 대응하지 않는다).
