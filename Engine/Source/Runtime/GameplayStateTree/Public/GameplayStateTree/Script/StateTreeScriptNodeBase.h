@@ -57,6 +57,19 @@ public:
     // 그 Actor를 움직이는 AI Controller다. 없거나 노드가 돌지 않으면 비었다.
     ROCKS_FUNCTION(ScriptCallable) WeakObjectRef<AiController> OwnerController() const noexcept;
 
+    // 노드 references에서 이름이 name인 ref의 자리와 같은 이름의 필드 사이를 옮긴다(UE
+    // GetPropertyReference — 13.11절). ReadReference는 자리의 값을 필드에 쓰고, WriteReference는
+    // 필드의 값을 자리에 쓴다. 옮겼으면 참이다. 자리가 지금 없으면(묶지 않은 선택 ref, 활성이 아닌
+    // 상태의 값 등) 알리지 않고 거짓이고, 없는 이름과 그 밖의 실패는 Warning 뒤 거짓이다. event를
+    // 가리키는 ref에는 쓸 수 없다. struct 배열을 쓰다가 할당에 실패하면 앞 원소까지는 바뀌어 있다.
+    //
+    // 사용 예(Sparks):
+    //   if (ReadReference("Health")) { Health = Health + 10.0; _ = WriteReference("Health"); }
+    ROCKS_FUNCTION(ScriptCallable) bool ReadReference(StringView name) noexcept;
+    ROCKS_FUNCTION(ScriptCallable) bool WriteReference(StringView name) noexcept;
+    // 그 ref의 자리가 지금 있는지다(UE IsPropertyRefValid).
+    ROCKS_FUNCTION(ScriptCallable) bool IsReferenceValid(StringView name) const noexcept;
+
     // --- 실행 노드 전용 ---
 
     // 실행 노드가 채우고 읽는다.
@@ -70,6 +83,9 @@ public:
 
 private:
     void Send(StringView function, tags::Tag tag, StringView origin) noexcept;
+    // name의 ref로 action(context, 객체, ref)을 부른 결과다. 없는 이름은 Warning 뒤 거짓이다.
+    template <class Action>
+    bool UseReference(StringView function, StringView name, Action&& action) const noexcept;
 
     ROCKS_NATIVE() StateTreeScriptCallState call_;
 };

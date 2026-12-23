@@ -15,6 +15,7 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
         return StateTreeRunStatus::Failed;
     }
 
+    const StateTreeDebugPhaseScope phase(*this, StateTreeDebugPhase::TickingTasks);
     const StateTreeActiveStates& active = state_.activeStates;
     // 들어가기 실패는 requestedStop으로 다음 task tick 전에 멈춘다 — 빈 활성 경로는 내부 오류다
     // (UE는 ensure 뒤 Succeeded — 4.10절 3).
@@ -56,6 +57,8 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
             enabledTasks += state.enabledTasksNum;
             if (state.hasTickTasks ||
                 (data_.Root().events_.HasEvents() && state.hasTickTasksOnlyOnEvents)) {
+                const StateTreeDebugPhaseScope stateTicking(
+                    *this, StateTreeDebugPhase::TickingTasks, handle);
                 StateTreeTasksCompletionStatus status = StateTasksStatus(index);
                 const bool ticked =
                     TickTaskRange(FrameOf(index).activeNodeIndex, handle, state.tasksBegin,
@@ -108,6 +111,7 @@ StateTreeTaskStatus StateTreeExecutionCore::TickGlobals(float deltaTime) noexcep
         templ_->HasGlobalTickTasks() ||
         (data_.Root().events_.HasEvents() && templ_->HasGlobalTickTasksOnlyOnEvents());
     if (!status.HasAnyFailed() && wantsTick) {
+        const StateTreeDebugPhaseScope phase(*this, StateTreeDebugPhase::TickingGlobalTasks);
         TickTaskRange(tree_->activeNodeIndex, StateTreeStateHandle::Invalid(),
                       templ_->GlobalTasksBegin(), templ_->GlobalTasksNum(), status, true, deltaTime,
                       0);
@@ -156,6 +160,10 @@ bool StateTreeExecutionCore::TickTaskRange(StateTreeIndex16 entered, StateTreeSt
                 CopyOutputs(task);
             }
 
+            ReportNode(StateTreeDebugEventKind::Task,
+                       kept == StateTreeTaskStatus::Running ? StateTreeDebugEventType::Ticked
+                                                            : StateTreeDebugEventType::Completed,
+                       owner, nodeIndex, StateTreeToRunStatus(kept));
             BroadcastCompletion(task, previous, kept);
 
             if (status.IsConsideredForCompletion(offset) && kept == StateTreeTaskStatus::Failed) {

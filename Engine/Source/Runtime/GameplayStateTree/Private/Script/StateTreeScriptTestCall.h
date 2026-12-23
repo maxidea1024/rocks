@@ -9,6 +9,15 @@
 
 namespace rocks {
 
+// 스크립트 condition과 consideration의 property ref들이다(13.11절).
+inline StateTreeScriptHost::References
+FindStateTreeScriptTestReferences(StateTreeExecutionContext& context,
+                                  const StateTreeRuntimeNode& node) noexcept {
+    const auto& data = *context.InstanceDataAs<StateTreeScriptTestInstanceData>(node);
+    const auto& runtime = *context.ExecutionRuntimeDataAs<StateTreeScriptTestRuntimeData>(node);
+    return {runtime.object, data.references.View()};
+}
+
 // 스크립트 condition과 consideration이 값 하나를 얻는 한 번의 평가다(Docs/Design/StateTree
 // 13.5·13.6절). 객체는 실행마다 하나이고 처음 평가할 때 만든다. 평가마다 inputs를 모두 쓴다.
 // 재정의가 없거나 부르지 못했거나 스크립트가 오류를 돌려줬으면 fallback이다.

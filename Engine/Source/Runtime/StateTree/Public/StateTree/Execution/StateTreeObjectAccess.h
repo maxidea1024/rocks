@@ -35,6 +35,12 @@ public:
     StateTreeObjectAccess(const StateTreeObjectAccess&) = delete;
     StateTreeObjectAccess& operator=(const StateTreeObjectAccess&) = delete;
 
+    // 이 접근이 대신하는 주인이다(UE 문맥의 Owner). 없으면 빈 handle이다. 실행 사건과 14.4절의
+    // 검사가 쓴다.
+    virtual ObjectHandle Owner() const noexcept {
+        return ObjectHandle{};
+    }
+
     // 객체의 상태다. 거부는 Error를 남긴다. 파생 클래스가 Alive를 더 좁힐 수 있다.
     virtual StateTreeObjectState Inspect(ObjectHandle object) const noexcept;
 

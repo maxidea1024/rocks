@@ -165,7 +165,8 @@ public abstract class TestsModule : ModuleRules
             "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "ReflectionTestFixtures"],
         ["Animation"] = ["AssetTestFixtures", "ContentHashing"],
         // The StateTree compile tests (Docs/Design/StateTree section 3.10) build trees from the fixture nodes and round trip the asset package.
-        ["StateTree"] = ["StateTreeTestFixtures", "AssetTestFixtures", "ContentHashing"],
+        // The trace tests (section 14.9) read the recorded runs back with StateTreeDebug.
+        ["StateTree"] = ["StateTreeTestFixtures", "AssetTestFixtures", "ContentHashing", "StateTreeDebug", "TraceAnalysis", "TraceCapture"],
         // The save game tests (Docs/Design/SaveGame.ko.md, SV1 to SV3) store the fixture save classes, rewrite file headers with their own hash and
         // set save.directory through the config test support.
         ["SaveGame"] = ["SaveGameTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing", "ObjectSerialization", "Task"],
@@ -174,7 +175,8 @@ public abstract class TestsModule : ModuleRules
         // navigation mesh and run environment queries. The script node tests (section 13.10) compile Sparks classes (test only, SR-D1) with the
         // script runtime and script world test support and run them in a world with the ScriptWorldSubsystem.
         ["GameplayStateTree"] = ["GameplayStateTreeTestFixtures", "StateTreeTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing",
-            "EngineAssets", "LevelAssets", "WorldBody", "AiTestFixtures", "Navigation", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost"],
+            "EngineAssets", "LevelAssets", "WorldBody", "AiTestFixtures", "Navigation", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost",
+            "StateTreeDebug", "TraceAnalysis", "TraceCapture"],
         ["AnimationTools"] = ["AssetTestFixtures"],
         // The model tests reuse the editor asset session scene (EditorBackend/Tests/EditorAssetSessionTestSupport.h).
         // The Advanced Copy plan tests (Docs/Design/RocksStrata section 36.3 item 23) create a level with the level asset hooks to see it filtered.
@@ -672,11 +674,12 @@ public abstract class TestsModule : ModuleRules
             Sources = sources,
             Unity = RepositoryUnity.Effective(UnityMode.On, context),
             UnityExclude = UnityStandaloneSources.Select(context.PathInRoot).ToArray(),
-            // Core/Source/Runtime (and Engine/Source/Runtime and Engine/Source/Developer for the engine layer): tests include module Private
-            // headers with the <Module/Private/...> spelling. The repository root is not included (so headers of gitignored outputs, user directories and
+            // Core/Source/Runtime (and Core/Source/Developer, Engine/Source/Runtime and Engine/Source/Developer for the engine layer): tests include
+            // module Private headers and other modules' test support with the <Module/Private/...> and <Module/Tests/...> spellings. The repository root is not included (so headers of gitignored outputs, user directories and
             // nested working copies do not enter the include inventory).
             PrivateIncludeDirectories = [context.PathInRoot("Core/Source/Runtime"), context.PathInRoot($"{support}/Public"),
-                .. (Layer == TestLayer.Engine ? [context.PathInRoot("Engine/Source/Runtime"), context.PathInRoot("Engine/Source/Developer")]
+                .. (Layer == TestLayer.Engine ? [context.PathInRoot("Core/Source/Developer"), context.PathInRoot("Engine/Source/Runtime"),
+                    context.PathInRoot("Engine/Source/Developer")]
                     : Array.Empty<string>()),
                 .. (editor ? [context.PathInRoot("Engine/Source/Editor")] : Array.Empty<string>()),
                 .. (PluginTests ? PluginTestModules.Select(module => context.PathInRoot(PluginSourceDirectory(module))).ToArray() : Array.Empty<string>())],

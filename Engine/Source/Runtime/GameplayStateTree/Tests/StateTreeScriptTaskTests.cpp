@@ -1,5 +1,6 @@
 #include "StateTreeScriptTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <TestSupport/NFailAllocator.h>
 #include <World/ScriptObjectPrepare.h>
 

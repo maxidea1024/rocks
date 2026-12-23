@@ -24,6 +24,10 @@ public:
         return setup_;
     }
 
+    References FindReferences(StateTreeExecutionContext& context) const noexcept override {
+        return FindStateTreeScriptTestReferences(context, *this);
+    }
+
 protected:
     float Score(StateTreeExecutionContext& context) const noexcept override {
         return EvaluateStateTreeScript<StateTreeScriptConsideration, float>(
@@ -48,6 +52,7 @@ StateTreeScriptConsiderationNode::CreateRuntimeNode(StateTreeBuildContext& conte
                                                     ConsiderationFunctionNames,
                                                     instance.inputs,
                                                     nullptr,
+                                                    instance.references.View(),
                                                     stateLinks.View()};
     auto setup = StateTreeScriptNodeSetup::Make(context, request);
     if (!setup) {

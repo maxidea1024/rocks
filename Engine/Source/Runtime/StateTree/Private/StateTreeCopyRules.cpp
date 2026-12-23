@@ -107,6 +107,21 @@ StateTreeCopyRules::EndType StateTreeCopyRules::EndTypeOf(TypeRegistry& types,
     return type;
 }
 
+StateTreePropertyRefType
+StateTreeCopyRules::ReferenceTypeOf(const ValueLocation& location) noexcept {
+    if (location.IsWholeValue()) {
+        return StateTreePropertyRefType{};
+    }
+
+    if (location.Kind() == ValueKind::Array) {
+        return StateTreePropertyRefType{ValueKind::Array, TypeId{}, location.ElementKind(),
+                                        location.ElementTargetType()};
+    }
+
+    return StateTreePropertyRefType{location.Kind(), location.TargetType(), ValueKind::Opaque,
+                                    TypeId{}};
+}
+
 void StateTreeCopyRules::DescribeEnd(const ValueLocation& location,
                                      StateTreeCopyEnd& end) noexcept {
     end.whole = location.IsWholeValue();

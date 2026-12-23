@@ -27,7 +27,7 @@
 #include <World/Tests/ComponentEditTestSupport.h>
 #include <World/World.h>
 
-// 광원 필드 편집 시험이다(Docs/Design/EngineRuntime 24.2.9절 — CR8, ERD183): 필드마다 setter, 편집·
+// 광원 필드 편집 시험이다(Docs/Design/EngineRuntime 24.2.9절 — CR8, ERD188): 필드마다 setter, 편집·
 // undo의 값과 렌더 광원 갱신, Static 광원, 범위 맞춤, 함께 바뀌는 필드, 편집할 수 없는 단위.
 #if ROCKS_WITH_EDITOR_DATA
 using namespace rocks;

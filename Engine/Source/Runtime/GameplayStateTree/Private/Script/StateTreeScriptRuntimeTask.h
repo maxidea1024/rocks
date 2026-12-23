@@ -42,6 +42,7 @@ public:
         return setup_;
     }
 
+    References FindReferences(StateTreeExecutionContext& context) const noexcept override;
     void PullOutputs(StateTreeExecutionContext& context) const noexcept override;
 
     // 호출 밖의 FinishTask다. 출력을 읽어 두고 task를 끝낸다.

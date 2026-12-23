@@ -87,6 +87,11 @@ public:
         return setup_;
     }
 
+    References FindReferences(StateTreeExecutionContext& context) const noexcept override {
+        const auto& data = *context.InstanceDataAs<EvaluatorNodeData>(*this);
+        return {data.object, data.references.View()};
+    }
+
     void PullOutputs(StateTreeExecutionContext& context) const noexcept override {
         auto& data = *context.InstanceDataAs<EvaluatorNodeData>(*this);
         if (data.object) {
@@ -120,6 +125,7 @@ StateTreeScriptEvaluatorNode::CreateRuntimeNode(StateTreeBuildContext& context) 
                                                     EvaluatorFunctionNames,
                                                     instance.inputs,
                                                     &instance.outputs,
+                                                    instance.references.View(),
                                                     stateLinks.View()};
     auto setup = StateTreeScriptNodeSetup::Make(context, request);
     if (!setup) {

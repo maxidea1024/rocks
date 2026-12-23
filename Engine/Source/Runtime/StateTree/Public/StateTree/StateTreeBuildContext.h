@@ -92,6 +92,18 @@ public:
     //   auto bound = context.HasBinding("inputs", instance.inputs.FindDescByName("Speed")->id);
     Result<bool> HasBinding(StringView member, const Guid& property) const noexcept;
 
+    // struct 배열 멤버 member의 원소 element에서 필드 field 하나를 통째로 채우는 에셋 binding이
+    // 있는지다. 배열이나 원소를 통째로, 또는 field의 안쪽만 채우는 것은 세지 않는다. 오류는 위와
+    // 같다. element가 범위 안인지는 보지 않는다.
+    //
+    // 사용 예:
+    //   auto bound = context.HasBinding("references", index, refFieldId);
+    Result<bool> HasBinding(StringView member, usize element, const Guid& field) const noexcept;
+
+    // 멤버 member에(또는 그 안에) 걸린 에셋 binding의 수다. 노드가 정한 모양의 binding만 받을 때,
+    // 위의 HasBinding이 참인 수와 견준다. 오류는 위와 같다.
+    Result<uint32> CountBindings(StringView member) const noexcept;
+
     // 노드가 요청할 전환의 대상 link를 푼다(13.8절). 전환의 대상과 규칙이 같고, 기준은 노드가 놓인
     // 상태다(전환 condition이면 전환을 가진 상태). 오류: 대상이 없거나 선택할 수 없으면 Error 뒤
     // InvalidArgument(evaluator와 전역 task의 Parent·Next*도 그렇다), 노드를 만드는 동안이 아니면
@@ -151,8 +163,9 @@ private:
         : assets_(assets), access_(access), allocator_(allocator) {
     }
 
-    // property가 비면 member 어디든이다.
-    Result<bool> FindBinding(StringView member, const Guid* property) const noexcept;
+    // member에 걸린 binding 가운데 대상 경로가 matches(경로)인 것의 수다.
+    template <class Matches>
+    Result<uint32> CountTargets(StringView member, Matches&& matches) const noexcept;
 
     ObjectRegistry& assets_;
     const ObjectAccessContext& access_;

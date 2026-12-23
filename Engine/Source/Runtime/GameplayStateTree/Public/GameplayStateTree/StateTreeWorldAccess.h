@@ -48,7 +48,7 @@ public:
     }
 
     // tree를 돌리는 Actor다. AI Controller에 붙은 컴포넌트면 조종하는 Pawn이 아니라 Controller다.
-    ObjectHandle Owner() const noexcept {
+    ObjectHandle Owner() const noexcept override {
         return owner_;
     }
 

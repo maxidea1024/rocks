@@ -13,7 +13,7 @@ Sparks 클래스로 task·condition·evaluator·consideration을 만든다. UE `
 | SR7a | 객체 binding이 Sparks 필드와 `ObjectRefArray` 원소를 읽는다(12.10절에서 미룬 것) | 13.2 |
 | SR7b | 스크립트 기반 넷, 에셋 노드 넷, 객체 수명, 값 묶음, 호출 규칙, `FinishTask` | 13.3–13.7 |
 | SR7c | 스크립트가 부르는 함수: event, 상태 전환, delegate, 주인 Actor. C++ `RunStateTree` | 13.8 |
-| SR7d | 스크립트가 읽고 쓰는 property ref | 시작할 때 이 장에 절을 더한다 |
+| SR7d | 스크립트가 읽고 쓰는 property ref | 13.11 |
 
 모듈은 `GameplayStateTree`다. UE는 `StateTreeModule`에 두지만, Sparks 객체는 World에만 만들 수 있고 `StateTree` 모듈은 World를 모른다(SRD1).
 
@@ -229,3 +229,73 @@ Sparks 객체는 World 안에만 있고, 에셋을 컴파일할 때는 Sparks �
 | `StateTreeScriptCalls_Owner` | Actor, Pawn, AI Controller에 붙은 tree의 주인 둘 |
 | `StateTreeScriptCalls_NotRunning` | 도는 노드가 없는 객체의 부르기와 주인 |
 | `RunStateTree_*` | 컴포넌트 찾기와 더하기, brain 지정, 도는 tree 바꾸기, 잘못된 인자, 노드 콜백 안의 `Busy` |
+
+
+### 13.11 스크립트가 읽고 쓰는 property ref(SR7d)
+
+스크립트 노드가 값의 사본이 아니라 소스 자리를 읽고 쓴다(UE BP 노드의 `FStateTreeBlueprintPropertyRef` 변수와 `GetPropertyReference`·`IsPropertyRefValid`). 매개변수나 다른 노드의 출력을 고칠 때 쓴다.
+
+```
+// 노드 references: Health(float32) ← 전역 매개변수 Health
+class Heal : StateTreeScriptTask {
+    var Health: float32 = 0.0;
+
+    override fn ReceiveEnterState(_: StateTreeScriptTransition) {
+        if (ReadReference("Health")) {
+            Health = Health + 10.0;
+            _ = WriteReference("Health");
+        }
+
+        FinishTask(true);
+    }
+}
+```
+
+**이름표**: 네 종류의 instance data에 `references`(`Array<StateTreeScriptReference>` — 이름과 `StateTreeParameterRef`)를 둔다. `StateTreeParameterRef`가 가리킬 형식과 Optional 여부를 값으로 가진다. UE도 BP 노드와 매개변수에 같은 형식을 쓴다. binding의 대상은 `references[i].ref`다.
+
+**컴파일**
+
+- 노드 instance의 `StateTreeParameterRef`를 허용한다(8.7절의 "매개변수에만" 규칙을 푼다). 노드의 `StateTreePropertyRef`와 같게 풀되 받는 형식이 하나다. 노드 instance에 든 것을 소스로 하는 ref는 간접 참조가 아니라 번호를 나눈다. 간접은 소스가 매개변수일 때만이다.
+- 이름이 비었거나 겹치면 13.8절과 같은 Error다. 묶음 하나에 담으므로 대소문자만 다른 이름도 Error다. `inputs`·`outputs`의 이름과 겹쳐도 Error다.
+- `references`로 가는 binding은 `references[i].ref` 통째만 받는다. 이름·배열·원소·ref의 안쪽을 묶으면 Error `has a binding to its references that does not bind one reference`다. 이름과 형식은 컴파일할 때 정해지고 실행 중에 바뀌지 않는다.
+- 형식이 없으면(`valueType`이 `None`) Error다. Optional이 아닌데 묶이지 않았으면 8.7절과 같은 뜻의 Error `reference {Name} is expected to have a binding`이다. 8.7절의 검사는 첫 단계 멤버만 보므로 스크립트 노드가 배열 원소를 확인한다. `StateTreeBuildContext`에 원소의 필드 하나를 보는 `HasBinding`과 `CountBindings`를 더한다.
+- 클래스가 등록돼 있으면 같은 이름의 필드와 형식이 정확히 같은지 두 방향 모두 확인한다. 등록되지 않았으면 객체를 만들 때 한다.
+
+**부르기**(네 기반 모두)
+
+| 함수 | 결과 |
+|---|---|
+| `ReadReference(name) → bool` | 소스 자리의 값을 같은 이름의 필드에 쓴다 |
+| `WriteReference(name) → bool` | 필드의 값을 소스 자리에 쓴다 |
+| `IsReferenceValid(name) → bool` | 지금 읽을 자리가 있는지(UE `IsPropertyRefValid`) |
+
+- 셋 다 자리가 지금 없으면(묶지 않은 Optional, 활성이 아닌 상태, 범위 밖 원소) 알리지 않고 거짓이다. UE처럼 스크립트가 확인하고 갈라질 수 있는 정상 경우다.
+- 없는 이름은 `has no {Table} named {Name}` Warning, 도는 노드가 없으면 `called {Function} while it is not running` Warning 뒤 거짓이다. event를 가리키는 ref에 쓰기, 형식이 바뀐 필드, 할당 실패는 Warning `State Tree ({Asset}) script node {Node} could not {read|write} reference {Name}: {Error}` 뒤 거짓이다. 이 Warning들은 부를 때마다 남긴다(호출이 스크립트의 잘못이다).
+- UE의 `GetPropertyReference`는 주소를 넘겨 바로 고친다. Sparks에는 다른 저장소의 값을 가리키는 참조가 없으므로 필드로 옮긴다(SRD136).
+- `WriteReference`가 쓴 값은 바로 소스 자리에 있다. 그 자리를 소스로 하는 뒤 복사가 새 값을 읽는다. struct나 enum 배열을 쓰다가 할당에 실패하면 앞 원소까지는 바뀌어 있다(8.7절). 읽기는 임시 묶음에 다 읽은 뒤 필드를 쓰므로 실패하면 필드가 그대로다.
+
+**옮기는 길**
+
+- 소스 자리 ↔ 묶음의 멤버 ↔ 객체의 필드다. 컴파일이 이름표의 형식대로 묶음 하나를 만들어 실행 노드가 가지고, 객체마다 그 사본을 임시 자리로 쓴다. 앞은 `StateTreeParameterRef::TryRead`·`TryWrite(context, TypeRegistry&, PropertyBag&, const Guid& property)`가, 뒤는 `StateTreeObjectValueLink`가 맡는다. 배열 원소가 enum이나 struct면 묶음의 배열이 형식 지움이므로 원소마다 옮긴다. 자리가 있는지는 `StateTreeParameterRef::HasValue(context)`가 본다.
+- 다른 스크립트 노드의 `outputs`에 쓴 값은 그 노드의 객체 필드에 가지 않는다. 그 노드가 다음에 불리면 필드의 값이 다시 덮는다. UE는 출력이 객체의 필드 자체라 남는다. 읽는 쪽도 같다: 다른 노드가 불린 뒤 비동기로 바꾼 출력 필드는 그 노드가 다음에 불릴 때까지 옛 값이다(SRD135와 같은 까닭). 두 스크립트가 함께 고칠 값은 매개변수에 둔다.
+
+**결정**
+
+| 번호 | 결정 | 까닭 |
+|---|---|---|
+| SRD136 | 스크립트의 ref는 같은 이름의 필드와 값을 주고받는다 | Sparks에 값 주소가 없고, 형식마다 함수를 두면 struct와 배열을 다루지 못한다 |
+| SRD137 | 노드에도 `StateTreeParameterRef`를 허용한다 | 형식을 에셋에 저장해야 한다. UE도 한 형식을 두 곳에 쓴다 |
+
+**시험**
+
+| 시험 | 보는 것 |
+|---|---|
+| `StateTreeParameterRef_CompileInNodes`(StateTree) | 노드 instance의 `StateTreeParameterRef` 묶기, 노드 사이 연쇄, 형식 불일치, 묶이지 않은 필수 ref |
+| `StateTreeParameterRef_BagValues`·`_BagAndNativeValues`·`_BagErrors`(StateTree) | 수·bit·문자열·enum·struct·배열·형식 지움 배열을 묶음 멤버와 주고받기, 형식이 다른 멤버 |
+| `StateTreeScriptReferences_ReadAndWrite`·`_NodeOutputs` | 전역 매개변수와 다른 노드의 출력(배열 포함)을 고치고 뒤 노드가 읽기 |
+| `StateTreeScriptReferences_OtherNodes` | enter condition과 evaluator의 ref |
+| `StateTreeScriptReferences_Unavailable`·`_Event` | 묶지 않은 Optional, 없는 이름, event에 쓰기 |
+| `StateTreeScriptReferences_CompileErrors` | 이름 규칙, 형식 없음, 원소마다 보는 묶이지 않은 필수, `inputs`와 겹친 이름 |
+| `StateTreeScriptReferences_FieldType`·`_ReappliedClass` | 필드와 형식이 다름. 등록 전과 뒤, 다시 적용한 뒤 |
+| `StateTreeScriptReferences_BoundName` | `ref`가 아닌 곳을 묶은 binding |
+| `StateTreeScriptCalls_NotRunning` | 도는 노드가 없는 객체의 세 함수 |

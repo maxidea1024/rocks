@@ -42,11 +42,14 @@ StateTreeScriptTransition ToScript(const StateTreeTransitionResult& transition) 
 
 Result<UniquePtr<StateTreeRuntimeNode>>
 StateTreeScriptTaskNode::CreateRuntimeNode(StateTreeBuildContext& context) const noexcept {
-    const StateTreeScriptNodeSetup::Request request{
-        scriptClass.Id(),      TypeIdOf<StateTreeScriptTask>(),
-        "StateTreeScriptTask", StateTreeScriptRuntimeTask::FunctionNames(),
-        instance.inputs,       &instance.outputs,
-        stateLinks.View()};
+    const StateTreeScriptNodeSetup::Request request{scriptClass.Id(),
+                                                    TypeIdOf<StateTreeScriptTask>(),
+                                                    "StateTreeScriptTask",
+                                                    StateTreeScriptRuntimeTask::FunctionNames(),
+                                                    instance.inputs,
+                                                    &instance.outputs,
+                                                    instance.references.View(),
+                                                    stateLinks.View()};
     auto setup = StateTreeScriptNodeSetup::Make(context, request);
     if (!setup) {
         return Result<UniquePtr<StateTreeRuntimeNode>>::Failure(setup.Error());
@@ -195,6 +198,12 @@ void StateTreeScriptRuntimeTask::ExitState(
     object->CancelPending();
     object->Unbind();
     object->ReadOutputs(context, *this, data.outputs);
+}
+
+StateTreeScriptHost::References
+StateTreeScriptRuntimeTask::FindReferences(StateTreeExecutionContext& context) const noexcept {
+    const auto& data = *context.InstanceDataAs<TaskNodeData>(*this);
+    return {data.object, data.references.View()};
 }
 
 void StateTreeScriptRuntimeTask::PullOutputs(StateTreeExecutionContext& context) const noexcept {

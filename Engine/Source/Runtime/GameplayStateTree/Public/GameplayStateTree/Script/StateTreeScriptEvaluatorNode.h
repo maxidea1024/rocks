@@ -24,12 +24,12 @@ class ROCKS_GAMEPLAYSTATETREE_API StateTreeScriptEvaluatorNode final : public St
 
 public:
     explicit StateTreeScriptEvaluatorNode(Allocator& allocator) noexcept
-        : StateTreeEvaluator(allocator), stateLinks(allocator) {
+        : StateTreeEvaluator(allocator), stateLinks(allocator), instance(allocator) {
     }
 
-    // 오류(Error 로그 뒤): 클래스가 비었거나 기반 자신이면 InvalidArgument, inputs·outputs의
-    // 이름이나 형식이 등록된 클래스와 맞지 않으면 그 사유, stateLinks의 이름이
-    // 비거나 겹치거나 대상을 풀 수 없으면 InvalidArgument, 할당 실패.
+    // 오류(Error 로그 뒤): 클래스가 비었거나 기반 자신이면 InvalidArgument, inputs·outputs·
+    // references의 이름이나 형식이 등록된 클래스와 맞지 않으면 그 사유, stateLinks·references의
+    // 이름이 비거나 겹치거나 대상을 풀 수 없으면 InvalidArgument, 할당 실패.
     Result<UniquePtr<StateTreeRuntimeNode>>
     CreateRuntimeNode(StateTreeBuildContext& context) const noexcept override;
 

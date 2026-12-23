@@ -353,6 +353,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StateTreeScriptNodeInstanceData::references",
+      "id": "256303fd89cd45489994e1d9948276f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptReference::name",
+      "id": "954462999f674fb58cae1d955b4ab74c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptReference::ref",
+      "id": "0ff66d11b6e04fcaa66df6d2e6fa2f24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTreeScriptStateLink::link",
       "id": "62b633340fbd4f7c867b9919adaeccce",
       "aliases": [],
@@ -390,6 +411,13 @@
       "kind": "field",
       "name": "rocks::StateTreeScriptTaskInstanceData::outputs",
       "id": "5b98b4ce68b34316ae887cdc7c5b5d28",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptTaskInstanceData::references",
+      "id": "dc48a404424d4aaaa9074ffbcac5eb05",
       "aliases": [],
       "retired": false
     },
@@ -453,6 +481,13 @@
       "kind": "field",
       "name": "rocks::StateTreeScriptTestInstanceData::inputs",
       "id": "06355fa0774b4762a12a6062def449a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptTestInstanceData::references",
+      "id": "2736579a03dd4f7696daaaf0d996dd80",
       "aliases": [],
       "retired": false
     },
@@ -549,6 +584,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::StateTreeScriptNodeBase::IsReferenceValid",
+      "id": "9e9447d3084d471599e61249a8fa13a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::StateTreeScriptNodeBase::OwnerActor",
       "id": "85ee4f842eb34073a8dc41cb76c1a172",
       "aliases": [],
@@ -558,6 +600,13 @@
       "kind": "function",
       "name": "rocks::StateTreeScriptNodeBase::OwnerController",
       "id": "3f907acfded348e5b2fe580fbd2bf614",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::StateTreeScriptNodeBase::ReadReference",
+      "id": "a464a19965304f93865ac0eac20999be",
       "aliases": [],
       "retired": false
     },
@@ -579,6 +628,13 @@
       "kind": "function",
       "name": "rocks::StateTreeScriptNodeBase::SendEventWithOrigin",
       "id": "4004931ab8e74b208b398461977d22ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::StateTreeScriptNodeBase::WriteReference",
+      "id": "d7b9e21c70f64e089a64fd74dbaed385",
       "aliases": [],
       "retired": false
     },
@@ -810,6 +866,13 @@
       "kind": "type",
       "name": "rocks::StateTreeScriptNodeInstanceData",
       "id": "ebdb779c4f65462492283d067d51c14b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeScriptReference",
+      "id": "e40fd7676c1742c6b7dea4f99717ff2c",
       "aliases": [],
       "retired": false
     },

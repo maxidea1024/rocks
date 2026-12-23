@@ -181,6 +181,17 @@ public:
     StateTreeIndex16 FindNode(const Guid& id) const noexcept;
     StateTreeIndex16 FindTransition(const Guid& id) const noexcept;
 
+    // 위의 반대다(실행 기록과 중단점용 — 차례로 찾는다). 번호가 범위 밖이면 빈 id다. 노드는
+    // Node(index).NodeId()다.
+    Guid StateId(StateTreeStateHandle state) const noexcept;
+    Guid TransitionId(StateTreeIndex16 transition) const noexcept;
+
+    // 이 template의 번호다. 만들 때 process 안에서 새로 준다(1부터). 같은 에셋을 다시 컴파일하면
+    // 다르다. 주소와 달리 다시 쓰이지 않으므로 실행 기록이 template을 가리킬 때 쓴다(14.5절).
+    uint32 Number() const noexcept {
+        return number_;
+    }
+
     // 에셋 이름(로그)과 에셋 handle(같은 에셋 판정)이다.
     StringView AssetName() const noexcept {
         return assetName_.View();
@@ -315,6 +326,7 @@ private:
     String assetName_;
     ObjectHandle asset_;
     TypeId schemaType_;
+    uint32 number_;
     uint32 completionGlobalTasksMask_ = 0;
     uint32 delegateTransitionCount_ = 0;
     uint32 maxActiveFrames_ = 1;

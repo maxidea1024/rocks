@@ -20,6 +20,21 @@ bool IsEventReference(const StateTreePropertyReference& reference) noexcept {
            reference.sourceHandle.source == StateTreeDataSourceType::TransitionEventData;
 }
 
+// value가 묶음의 형식 지움 배열이면 원소마다 옮긴다(소스 자리가 C++ 배열이어도).
+StateTreeCopyKind KindFor(const StateTreePropertyReference& reference,
+                          const StateTreeCopyEnd& value) noexcept {
+    return value.erasedCopy != nullptr ? StateTreeCopyKind::PromoteArray : reference.kind;
+}
+
+bool CanMove(StateTreeCopyKind kind, const StateTreeCopyEnd& from,
+             const StateTreeCopyEnd& to) noexcept {
+    return kind != StateTreeCopyKind::PromoteArray ||
+           (from.elementAddress != nullptr && to.elementAddress != nullptr &&
+            to.arrayResize != nullptr &&
+            (from.elementSlotAccess != nullptr || to.elementSlotAccess != nullptr ||
+             (to.elementOps != nullptr && to.elementOps->copy != nullptr)));
+}
+
 } // namespace
 
 Result<void*>
@@ -111,7 +126,11 @@ Result<void> StateTreeExecutionCore::ReadReference(StateTreeIndex16 index,
 
     const StateTreePropertyReference& reference = ReferenceAt(index);
     StateTreePropertyCopy copy;
-    copy.kind = reference.kind;
+    copy.kind = KindFor(reference, end);
+    if (!CanMove(copy.kind, reference.source, end)) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     return StateTreeCopyValues::Copy(copy, reference.source, source.Value(), end, value,
                                      data_.allocator_);
 }
@@ -138,10 +157,25 @@ Result<void> StateTreeExecutionCore::WriteReference(StateTreeIndex16 index,
     }
 
     StateTreePropertyCopy copy;
-    copy.kind = reference.kind;
+    copy.kind = KindFor(reference, end);
+    if (!CanMove(copy.kind, end, reference.source)) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     // 복사 방향의 소스는 읽기만 한다(원소 주소 함수가 쓰기 가능한 주소를 받는다).
     return StateTreeCopyValues::Copy(copy, end, const_cast<void*>(value), reference.source,
                                      target.Value(), data_.allocator_);
+}
+
+bool StateTreeExecutionCore::HasReferenceValue(StateTreeIndex16 index,
+                                               const StateTreePropertyRefType& type) noexcept {
+    auto followed = FollowReference(index);
+    if (!followed) {
+        return false;
+    }
+
+    const TreeScope scope(*this, followed.Value().tree);
+    return ResolveReference(followed.Value().index, type).IsOk();
 }
 
 void* StateTreeExecutionCore::ReferenceAddress(StateTreeIndex16 index,

@@ -254,8 +254,6 @@ inline constexpr const char* ReferenceNotBoundTemplate =
 inline constexpr const char* ReferenceInParametersTemplate =
     "State Tree ({Asset}) {Owner}: property reference in parameters or an event is not supported "
     "yet";
-inline constexpr const char* ParameterReferencePlaceTemplate =
-    "State Tree ({Asset}) {Owner}: parameter reference {Path} can only be used in parameters";
 inline constexpr const char* OutputToReferenceTemplate =
     "State Tree ({Asset}) {Owner}: output binding can not write to property reference {Source}";
 inline constexpr const char* DelegateSourceTemplate =

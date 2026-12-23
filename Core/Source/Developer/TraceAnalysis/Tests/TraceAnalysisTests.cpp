@@ -1,5 +1,6 @@
 #include "TraceTestWriter.h"
 #include <Base/Endian.h>
+#include <Base/InitializerList.h>
 
 #include <TestSupport/Test.h>
 #include <Core/Diagnostics/Correlation.h>
@@ -1070,5 +1071,21 @@ TEST(TraceContextRecordsMatchPublicCorrelationScope) {
     }
 
     CHECK(found);
+}
+
+// 형 id 하나에 스키마가 둘이면 기록의 크기를 정할 수 없다. 그런 파일은 읽지 않는다.
+TEST(TraceAnalysisRejectsRepeatedSchemaIds) {
+    constexpr uint16 FirstId = 100;
+    constexpr TestField Text[] = {
+        {"text", TraceFieldType::String, TraceFormat::VariableFieldOffset}};
+    SystemAllocator allocator;
+    for (const bool repeated : {false, true}) {
+        TraceTestWriter writer(allocator, 1000);
+        writer.Schema(FirstId, "Test.First", 0, 0, 32, Text);
+        writer.Schema(repeated ? FirstId : uint16{FirstId + 1}, "Test.Second", 0, 0, 8, Text);
+        const Array<uint8> file = writer.Finish();
+        TraceStreamDecoder decoder(allocator);
+        CHECK(decoder.Decode(file.View()) == !repeated);
+    }
 }
 } // namespace trace_analysis_tests_file

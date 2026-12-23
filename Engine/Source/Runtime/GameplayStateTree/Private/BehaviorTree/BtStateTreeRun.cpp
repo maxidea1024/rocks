@@ -7,6 +7,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <GameplayStateTree/StateTreeActorContext.h>
+#include <GameplayStateTree/StateTreeDebugSubsystem.h>
 #include <StateTree/Execution/StateTreeExecutionContext.h>
 #include <StateTree/Execution/StateTreeStartParameters.h>
 #include <World/World.h>
@@ -108,6 +109,7 @@ StateTreeRunStatus BtStateTreeRun::Start(BehaviorTreeComponent& brain,
         return StateTreeRunStatus::Failed;
     }
 
+    StateTreeDebugSubsystem::Attach(brain.GetWorld(), data_, debugListeners_);
     brain_ = brain.Handle();
     tag_ = tag;
     StateTreeRunStatus status = StateTreeRunStatus::Failed;
@@ -144,6 +146,7 @@ StateTreeRunStatus BtStateTreeRun::Tick(BehaviorTreeComponent& brain, float delt
         return StateTreeRunStatus::Failed;
     }
 
+    StateTreeDebugSubsystem::Attach(brain.GetWorld(), data_, debugListeners_);
     StateTreeRunStatus status = StateTreeRunStatus::Failed;
     {
         StateTreeActorContext actor(*access_, brain.AiOwner());
@@ -214,6 +217,7 @@ void BtStateTreeRun::OnExternalRunFinished() noexcept {
 }
 
 bool BtStateTreeRun::StopNow(BehaviorTreeComponent& brain) noexcept {
+    StateTreeDebugSubsystem::Attach(brain.GetWorld(), data_, debugListeners_);
     // 파괴를 기다리는 주인도, 놓은 Pawn도 나가는 노드에는 있는 것이다.
     access_->BeginExit(controlledActor_);
     {

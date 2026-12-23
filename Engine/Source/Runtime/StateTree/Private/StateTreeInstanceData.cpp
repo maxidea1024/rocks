@@ -335,6 +335,10 @@ void StateTreeInstanceData::ResetExecution() noexcept {
     delayedTransitions_.Empty();
     missingTemplates_.Empty();
     state_ = StateTreeExecutionState{};
+    debugAnnounced_ = 0;
+    debugId_ = 0;
+    debugOwner_ = ObjectHandle{};
+    debugOwnerReported_ = false;
 }
 
 const StateTreeInstanceValue* StateTreeInstanceData::ActiveSlot(uint32 frame,

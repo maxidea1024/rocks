@@ -7,6 +7,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyBag.h>
 #include <Object/TypeRegistry.h>
+#include <StateTree/StateTreeParameterRef.h>
 #include <StateTree/StateTreeTemplate.h>
 #include <World/ScriptObjectPrepare.h>
 
@@ -19,6 +20,25 @@ namespace {
 StringView MemberName(const PropertyBag& bag, const Guid& property) noexcept {
     const PropertyBagPropertyDesc* const desc = bag.FindDescById(property);
     return desc != nullptr ? desc->name.View() : StringView();
+}
+
+// ref의 자리가 지금 없는 것이다. 스크립트가 확인하고 갈라질 수 있는 경우라 알리지 않는다.
+bool IsUnavailable(const Result<void>& moved) noexcept {
+    return !moved && (moved.Error() == ErrorCode::NotFound || moved.Error() == ErrorCode::NotReady);
+}
+
+// ref와 필드 사이를 옮긴 결과다. 성공이면 참이고, 아니면 Warning 뒤 거짓이다.
+bool ReportReference(const StateTreeExecutionContext& context, StringView verb, StringView name,
+                     const Result<void>& moved) noexcept {
+    if (!moved) {
+        Log::Warning(LogGameplayStateTree,
+                     "State Tree ({Asset}) script node {Node} could not {Verb} reference {Name}: "
+                     "{Error}",
+                     context.CurrentTemplate()->AssetName(), context.CurrentNode()->NodeName(),
+                     verb, name, ErrorCodeName(moved.Error()));
+    }
+
+    return moved.IsOk();
 }
 
 } // namespace
@@ -56,7 +76,8 @@ uint32 StateTreeScriptInstance::ClassRevision(const StateTreeExecutionContext& c
 }
 
 StateTreeScriptInstance::StateTreeScriptInstance(World& world, Allocator& allocator) noexcept
-    : world_(world), inputs_(allocator), outputs_(allocator) {
+    : world_(world), inputs_(allocator), outputs_(allocator), fromReferences_(allocator),
+      toReferences_(allocator) {
 }
 
 StateTreeScriptInstance::~StateTreeScriptInstance() {
@@ -95,6 +116,19 @@ Result<void> StateTreeScriptInstance::Create(const StateTreeExecutionContext& co
     Result<void> created = Link(inputs_, type.Value(), inputs, true, prepare.failed);
     if (created && outputs != nullptr) {
         created = Link(outputs_, type.Value(), *outputs, false, prepare.failed);
+    }
+
+    if (created && !setup.references.IsEmpty()) {
+        auto references = setup.references.TryClone(context.InstanceAllocator());
+        if (!references) {
+            return Result<void>::Failure(references.Error());
+        }
+
+        references_ = Move(references.Value());
+        created = Link(fromReferences_, type.Value(), references_, true, prepare.failed);
+        if (created) {
+            created = Link(toReferences_, type.Value(), references_, false, prepare.failed);
+        }
     }
 
     if (created) {
@@ -142,12 +176,8 @@ Result<void> StateTreeScriptInstance::Link(Side& side, const TypeLease& type,
         return Result<void>::Failure(held.Error());
     }
 
-    ObjectRegistry& registry = world_.Objects();
-    const ObjectAccessContext access = world_.Access();
     for (const PropertyBagPropertyDesc& desc : bag.Descs()) {
-        auto link = toObject
-                        ? StateTreeObjectValueLink::ToObject(registry, access, type, bag, desc)
-                        : StateTreeObjectValueLink::FromObject(registry, access, type, bag, desc);
+        auto link = MakeLink(type, bag, desc, toObject);
         if (!link) {
             // 나머지는 잇는다.
             if (side.unlinkedError == ErrorCode::None) {
@@ -168,6 +198,16 @@ Result<void> StateTreeScriptInstance::Link(Side& side, const TypeLease& type,
     side.layout = Move(layout.Value());
     side.type = Move(held.Value());
     return Unlinked(side, bag, failed);
+}
+
+Result<StateTreeObjectValueLink>
+StateTreeScriptInstance::MakeLink(const TypeLease& type, const PropertyBag& bag,
+                                  const PropertyBagPropertyDesc& desc,
+                                  bool toObject) const noexcept {
+    ObjectRegistry& registry = world_.Objects();
+    const ObjectAccessContext access = world_.Access();
+    return toObject ? StateTreeObjectValueLink::ToObject(registry, access, type, bag, desc)
+                    : StateTreeObjectValueLink::FromObject(registry, access, type, bag, desc);
 }
 
 Result<void> StateTreeScriptInstance::Unlinked(const Side& side, const PropertyBag& bag,
@@ -254,6 +294,68 @@ void StateTreeScriptInstance::ReadOutputs(const StateTreeExecutionContext& conte
     }
 
     ReportMove(context, node, outputs_, failed, read);
+}
+
+usize StateTreeScriptInstance::FindReference(StringView name) const noexcept {
+    const Span<const PropertyBagPropertyDesc> descs = references_.Descs();
+    for (usize index = 0; index < descs.Size(); ++index) {
+        if (descs[index].name.View() == name) {
+            return index;
+        }
+    }
+
+    return NoReference;
+}
+
+bool StateTreeScriptInstance::ReadReference(StateTreeExecutionContext& context,
+                                            const StateTreeParameterRef& reference,
+                                            usize index) noexcept {
+    const PropertyBagPropertyDesc& desc = references_.Descs()[index];
+    Result<void> moved = reference.TryRead(context, world_.Objects().Types(), references_, desc.id);
+    if (IsUnavailable(moved)) {
+        return false;
+    }
+
+    if (moved) {
+        moved = MoveReference(context, fromReferences_, desc, true);
+    }
+
+    return ReportReference(context, "read", desc.name.View(), moved);
+}
+
+bool StateTreeScriptInstance::WriteReference(StateTreeExecutionContext& context,
+                                             const StateTreeParameterRef& reference,
+                                             usize index) noexcept {
+    const PropertyBagPropertyDesc& desc = references_.Descs()[index];
+    if (auto read = MoveReference(context, toReferences_, desc, false); !read) {
+        return ReportReference(context, "write", desc.name.View(), read);
+    }
+
+    const Result<void> moved =
+        reference.TryWrite(context, world_.Objects().Types(), references_, desc.id);
+    return !IsUnavailable(moved) && ReportReference(context, "write", desc.name.View(), moved);
+}
+
+Result<void> StateTreeScriptInstance::MoveReference(const StateTreeExecutionContext& context,
+                                                    Side& side, const PropertyBagPropertyDesc& desc,
+                                                    bool toObject) noexcept {
+    StringView failed;
+    Result<void> linked = Relink(side, references_, toObject, failed);
+    for (const StateTreeObjectValueLink& link : side.links) {
+        if (link.Property() == desc.id) {
+            return toObject ? link.Write(world_.Objects(), world_.Access(), Handle(), references_)
+                            : link.Read(world_.Objects(), world_.Access(), Handle(), references_,
+                                        context.InstanceAllocator());
+        }
+    }
+
+    if (!side.type.IsValid()) {
+        return linked;
+    }
+
+    // Relink는 처음 잇지 못한 멤버의 까닭을 준다. 이 멤버의 것을 다시 묻는다.
+    const auto link = MakeLink(side.type, references_, desc, toObject);
+    return Result<void>::Failure(link ? ErrorCode::NotReady : link.Error());
 }
 
 void StateTreeScriptInstance::ReportMove(const StateTreeExecutionContext& context,

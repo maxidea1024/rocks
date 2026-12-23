@@ -355,6 +355,8 @@ private:
     // 마지막 갱신이 움직이던 Actor다. Pawn을 놓은 뒤에도 그것으로 나간다.
     ROCKS_NATIVE() ObjectHandle controlledActor_;
     ROCKS_NATIVE() uint64 startCount_ = 0;
+    // data_에 건 관찰자의 번호다(StateTreeDebugSubsystem::Attach).
+    ROCKS_NATIVE() uint64 debugListeners_ = 0;
 };
 
 } // namespace rocks

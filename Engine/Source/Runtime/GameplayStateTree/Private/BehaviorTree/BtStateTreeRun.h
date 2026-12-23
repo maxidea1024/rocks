@@ -96,6 +96,8 @@ private:
     ObjectHandle controlledActor_;
     // 노드의 일이 끝나면 멈춘다. 그때까지 자신을 살려 둔다.
     SharedPtr<BtStateTreeRun> pendingStop_;
+    // data_에 건 관찰자의 번호다(StateTreeDebugSubsystem::Attach).
+    uint64 debugListeners_ = 0;
     bool restartsOnTick_ = false;
 };
 

@@ -17,4 +17,8 @@ public sealed class StateTree : EngineModuleRules
     // consideration.
     // Tags: the state tag (Docs/Design/StateTree section 1.2).
     protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "AssetRuntime", "Curves", "CurveAssets", "Tags"];
+
+    // Private only: the trace recorder (Docs/Design/StateTree section 14.5) writes records through TraceCapture and node values through
+    // ReflectionText; the module entry registers the trace types with the host session (ModuleLoader).
+    protected override string[] PrivateDependencies => ["ModuleLoader", "ReflectionText", "TraceCapture"];
 }

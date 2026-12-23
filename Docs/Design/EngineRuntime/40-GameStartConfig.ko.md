@@ -181,6 +181,7 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 | `AiPerceptionSystem` | Ai | Game·Tryout·Preview | 없음 | 설정이 없으면 기본값 | 넣음 |
 | `LevelLoader` | LevelAssets | 기본 판정 | 없음 | `EngineAssetsSubsystem`이 없으면 에셋 연결 없이 돈다 | 넣음 |
 | `PrefabSubsystem`("Prefab") | Prefab | Game | 없음 | `EngineAssetsSubsystem`이 없으면 에셋 연결 없이 돈다 | 넣음 |
+| `StateTreeDebugSubsystem`("StateTreeDebug") | GameplayStateTree | Game·Tryout·Preview(Release 구성에서는 만들지 않음) | 없음 | — | 넣음(StateTree 14.7절) |
 | `ScriptWorldSubsystem`("Script") | ScriptWorld | Game·Tryout | 없음 | 바깥 조회 창이 `ScriptSession`을 주지 않으면 만들지 않는다(`shouldCreate` — GameOnly이고 바깥 `ScriptSession`이 있을 때만) | **넣음**(개정 2 — ScriptRuntime 32.93절 f-D1). 이전에는 뺐고 호스트가 `worldSubsystems`로 직접 넣었다. 지금은 `ScriptGameSubsystem`을 Engine Subsystem으로 둔 호스트(게임·Tryout)의 World에만 생긴다 |
 
 모든 World 종류에서 문제없는지 GM1b 구현 때 각 `Initialize`를 다시 확인한다. 표와 다르면 이 표를 먼저 고친다.

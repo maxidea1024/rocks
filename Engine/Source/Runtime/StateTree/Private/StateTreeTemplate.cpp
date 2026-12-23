@@ -1,9 +1,30 @@
+#include <Platform/Atomics.h>
 #include <Platform/Fatal.h>
 #include <StateTree/StateTreeTemplate.h>
 
 namespace rocks {
 
 namespace {
+
+// 마지막으로 준 template 번호다.
+uint32 StateTreeLastTemplateNumber = 0;
+
+uint32 NextStateTreeTemplateNumber() noexcept {
+    return platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&StateTreeLastTemplateNumber,
+                                                                    uint32{1}) +
+           1;
+}
+
+// index의 id다(없으면 빈 id).
+Guid StateTreeIdOf(Span<const StateTreeTemplate::IdEntry> table, uint16 index) noexcept {
+    for (const StateTreeTemplate::IdEntry& entry : table) {
+        if (entry.index == index) {
+            return entry.id;
+        }
+    }
+
+    return Guid{};
+}
 
 // id 순 테이블에서 id를 찾는다(없으면 null).
 const StateTreeTemplate::IdEntry* FindStateTreeIdEntry(Span<const StateTreeTemplate::IdEntry> table,
@@ -31,7 +52,8 @@ StateTreeTemplate::StateTreeTemplate(Allocator& allocator) noexcept
       contextDataDescs_(allocator), externalDataDescs_(allocator), copies_(allocator),
       copyBatches_(allocator), copySteps_(allocator), objectHops_(allocator),
       propertyReferences_(allocator), completionDispatchers_(allocator), bindingTypes_(allocator),
-      objectServices_(allocator), stateNames_(allocator), text_(allocator), assetName_(allocator) {
+      objectServices_(allocator), stateNames_(allocator), text_(allocator), assetName_(allocator),
+      number_(NextStateTreeTemplateNumber()) {
 }
 
 StateTreeTemplate::~StateTreeTemplate() noexcept = default;
@@ -61,6 +83,14 @@ StateTreeStateHandle StateTreeTemplate::FindState(const Guid& id) const noexcept
 StateTreeIndex16 StateTreeTemplate::FindNode(const Guid& id) const noexcept {
     const IdEntry* entry = FindStateTreeIdEntry(nodeIds_.View(), id);
     return entry != nullptr ? StateTreeIndex16{entry->index} : StateTreeIndex16{};
+}
+
+Guid StateTreeTemplate::StateId(StateTreeStateHandle state) const noexcept {
+    return StateTreeIdOf(stateIds_.View(), state.index);
+}
+
+Guid StateTreeTemplate::TransitionId(StateTreeIndex16 transition) const noexcept {
+    return StateTreeIdOf(transitionIds_.View(), transition.value);
 }
 
 StateTreeIndex16 StateTreeTemplate::FindContextData(StringView name) const noexcept {

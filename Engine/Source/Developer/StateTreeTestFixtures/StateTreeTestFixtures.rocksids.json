@@ -311,6 +311,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::state_tree_fixture::ParameterRefListData::entries",
+      "id": "d5cbea6158074970a21094083b221a21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ParameterRefListData::flag",
+      "id": "bcb4af58ba254245a8be7e0c77ebb7db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ParameterRefListData::labels",
+      "id": "44b0811c60aa4a2d82b00d42e5442da4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ParameterRefListData::modes",
+      "id": "611f9fe2a16d40f6b0a1c899d10945bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ParameterRefListData::neighbor",
+      "id": "50daf7448a144044a3d9f7d45def4aae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::state_tree_fixture::ParameterRefNodeData::reference",
       "id": "ec59d234f22f4634b71f92bc94d59169",
       "aliases": [],
@@ -1286,6 +1321,13 @@
       "kind": "type",
       "name": "rocks::state_tree_fixture::ParameterRefCopyData",
       "id": "b066dada729f499c959170feb89a373d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::ParameterRefListData",
+      "id": "bcfc525a88eb44b48acb5b4da8218221",
       "aliases": [],
       "retired": false
     },

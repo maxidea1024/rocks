@@ -15,6 +15,7 @@
 #include <GameplayStateTree/StateTreeComponent.h>
 #include <GameplayStateTree/StateTreeComponentSchema.generated.h>
 #include <GameplayStateTree/StateTreeComponentSchema.h>
+#include <GameplayStateTree/StateTreeDebugSubsystem.h>
 #include <Object/ObjectRegistry.h>
 #include <StateTree/Execution/StateTreeExecutionContext.h>
 #include <StateTree/Execution/StateTreeStartParameters.h>
@@ -235,6 +236,7 @@ void StateTreeComponent::StartTree() noexcept {
         return;
     }
 
+    StateTreeDebugSubsystem::Attach(GetWorld(), data_, debugListeners_);
     const StateTreeRunStatus previous = RunStatus();
     StateTreeRunStatus current = StateTreeRunStatus::Unset;
     {
@@ -327,6 +329,7 @@ void StateTreeComponent::StopNow() noexcept {
     const StateTreeRunStatus previous = RunStatus();
     stopPending_ = false;
     DisableTick();
+    StateTreeDebugSubsystem::Attach(GetWorld(), data_, debugListeners_);
     // 파괴를 기다리는 주인도, 놓은 Pawn도 나가는 노드에는 있는 것이다.
     access_->BeginExit(controlledActor_);
     {
@@ -396,6 +399,7 @@ bool StateTreeComponent::SendStateTreeEvent(tags::Tag tag, InstancedStruct<> pay
         return false;
     }
 
+    StateTreeDebugSubsystem::Attach(GetWorld(), data_, debugListeners_);
     return StateTreeExecutionContext(data_, GetWorld().Tags())
         .SendEvent(tag, Move(payload), origin);
 }
@@ -476,6 +480,7 @@ void StateTreeComponent::OnTick(const TickContext& tick) noexcept {
         return;
     }
 
+    StateTreeDebugSubsystem::Attach(GetWorld(), data_, debugListeners_);
     const StateTreeRunStatus previous = RunStatus();
     StateTreeRunStatus current = StateTreeRunStatus::Unset;
     {

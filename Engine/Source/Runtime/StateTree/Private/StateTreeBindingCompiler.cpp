@@ -954,7 +954,7 @@ Result<void> StateTreeBindingCompiler::CheckUsage(const TypeLease& instanceType,
         const bool input = HasFlag(field.flags, FieldFlags::BindInput) &&
                            !HasFlag(field.flags, FieldFlags::BindOptional);
         const bool context = HasFlag(field.flags, FieldFlags::BindContext);
-        const bool reference = IsReferenceField(field);
+        const bool reference = IsReferenceField(field) || IsParameterReferenceField(field);
         // 묶인 listener의 용도는 CompileListener가 본다.
         const bool listener =
             IsListenerField(field) && (context || HasFlag(field.flags, FieldFlags::BindOutput));

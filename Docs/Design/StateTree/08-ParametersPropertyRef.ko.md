@@ -266,7 +266,7 @@ StateTreeParameterRef health = StateTreeParameterRef::To<float>();
 ```
 
 - `StateTreeParameterRef`(UE `FStateTreeBlueprintPropertyRef`)는 가리킬 형식을 값으로 저장한다: `valueType`(`StateTreeRefValueType` — 묶음 값 종류와 같은 목록), `typeId`(enum·struct·대상 클래스), `isArray`, `optional`. 번호는 저장하지 않는다. 형식은 하나뿐이다. 여러 형식을 받는 것은 노드의 `StateTreePropertyRef`만 한다(UE와 같다).
-- 매개변수 묶음에만 둔다(struct 멤버 안에 있어도 된다. 묶였는지는 최상위 멤버만 본다 — 노드 ref와 같다). 노드 instance에 두고 묶으면 Error `... parameter reference {Path} can only be used in parameters`다. 묶음에 `StateTreePropertyRef`를 두면 형식이 저장되지 않으므로 지금처럼 Unsupported Error다.
+- 매개변수 묶음과 노드 instance에 둔다(struct 멤버 안에 있어도 된다. 묶였는지는 최상위 멤버만 본다). 노드에서는 받는 형식이 하나인 `StateTreePropertyRef`와 같게 컴파일하고(SR7d — SRD137), 간접 참조는 소스가 매개변수일 때만이다. C++ 노드는 `StateTreePropertyRef`를 쓰고, 형식을 에셋이 정하는 스크립트 노드가 이것을 쓴다. 묶음에 `StateTreePropertyRef`를 두면 형식이 저장되지 않으므로 지금처럼 Unsupported Error다.
 - 전역 매개변수에 든 ref는 이 에셋을 부르는 LinkedAsset 상태가 채운다(SR4d2 — 10.11절). 직접 시작한 tree에서는 묶이지 않은 것이다.
 
 | 대상 | 소스 | 결과 |
@@ -326,7 +326,7 @@ StateTreeParameterRef health = StateTreeParameterRef::To<float>();
 | `StateTreeParameters_Failure*`(SR2c2) | 전역 사본·상태마다 임시 자리 만들기 실패, 선택 때 문자열 복사의 할당 하나만 실패(enter condition을 부르지 않고 뒤 형제로 감, tree는 Failed), Tick 복사 실패 |
 | `StateTreePropertyRef_Compile*`(SR2c3) | 소스 종류마다 양성·음성(전역·상태 매개변수, evaluator·전역 task·상태 task의 출력·출력 아닌 멤버, 문맥 data, condition, 앞서 갱신되지 않는 노드), 형식(정확히 같음·파생·승격·enum·배열·여러 형식), 같은 자리의 번호 공유와 다른 배열 원소, 연쇄(형식 일부만 겹침 포함)와 묶이지 않은 연쇄(Optional·필수), 남은 옛 번호 지우기, 안쪽 struct·배열 원소의 ref(필수 검사 없음·기본값에 없는 원소·플래그), 필수 ref 누락, 기대 형식 없음, 용도 플래그, 출력 binding의 소스가 ref, 결정적 결과 |
 | `StateTreePropertyRef_Exec*`(SR2c3) | 자리마다 읽기·쓰기(매개변수 수·enum·weak·String·struct·Array와 allocator로만 만드는 struct의 Array, 출력 멤버, bit, InstancedStruct 안), 자기 값 쓰기, 쓴 값이 같은 tick 뒤 노드 입력에 보임, enter condition이 임시 자리를 봄, 소스 상태가 아직 활성이 아님(`NotFound`), 실행 밖(`NotReady`), 형식 틀림, 배열 범위 밖, 쓰기 할당 실패 때 대상 그대로(struct 배열은 앞 원소만 바뀜), 담긴 InstancedStruct 형식이 다름, 주소 없는 값의 `GetMutablePtr`는 null, 다시 시작한 뒤 번호 유지 |
-| `StateTreeParameterRef_Types`·`_Compile*`(SR4c2b) | 형식마다 `To<T>`가 저장하는 값, 연결 상태에 묶는 소스 표의 줄마다 양성·음성, 간접 참조와 번호 나눔(노드·상태·연결 상태), 묶지 않은 필수·선택 ref(연결·일반·Subtree), override 건너뜀, ref를 담은 struct의 override(Warning), 여러 형식을 받는 노드 ref(소스로 쓰면 Error, 대상이면 받음), 노드에 둔 매개변수 ref(대상·소스)·전역 매개변수·보통 복사·출력·형식 없음·다른 형식 Error |
+| `StateTreeParameterRef_Types`·`_Compile*`(SR4c2b) | 형식마다 `To<T>`가 저장하는 값, 연결 상태에 묶는 소스 표의 줄마다 양성·음성, 간접 참조와 번호 나눔(노드·상태·연결 상태), 묶지 않은 필수·선택 ref(연결·일반·Subtree), override 건너뜀, ref를 담은 struct의 override(Warning), 여러 형식을 받는 노드 ref(소스로 쓰면 Error, 대상이면 받음), 노드에 둔 매개변수 ref를 소스로 쓰기·전역 매개변수·보통 복사·출력·형식 없음·다른 형식 Error |
 | `StateTreeParameterRef_*`(SR4c2b 실행) | 같은 Subtree를 부르는 두 상태의 서로 다른 자리, 세 frame과 일반 상태를 거친 자리, 고르는 동안(전역은 닿고 아직 없는 task는 NotFound), 묶이지 않은 ref와 연결 없이 들어간 Subtree(NotReady, 에셋에 남은 옛 번호 포함), event는 읽기만, struct·String을 가리키는 ref, struct 안쪽 ref와 통째 복사로 생긴 순환. 저장 왕복은 `StateTreeAsset_PackageRoundTrip` |
 | `StateTreeCompile_Deterministic`·`StateTreeAsset_PackageRoundTrip`(SR2c2) | 표본 트리에 전역·상태 매개변수, 그 사이 binding, Tick 복사 마커를 넣어 결정적 결과와 저장·복원을 본다. SR2c3은 묶인 필수 ref를 가진 task를 더해, 읽어 온 노드에서도 기대 형식과 번호가 그대로인지 본다 |
 

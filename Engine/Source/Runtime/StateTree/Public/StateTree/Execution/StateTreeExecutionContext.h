@@ -364,6 +364,7 @@ private:
     friend class StateTreeInstanceData;
     friend class StateTreeWeakExecutionContext;
     friend struct StateTreePropertyRef;
+    friend struct StateTreeParameterRef;
 
     // template 하나의 외부 data를 모은 결과다(문맥마다 한 번 — UE FCollectedExternalDataCache,
     // 6.6절 2·10.10절). 모으지 못한 것도 남겨 다시 묻지 않는다.

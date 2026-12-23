@@ -67,6 +67,9 @@ inline constexpr StringView ScriptNodeSchema =
   { "name": "SendEvent", "id": @{StateTreeScriptNodeBase:SendEvent}, "parameters": [ { "name": "tag", "type": "Tag?" } ] },
   { "name": "SendEventWithOrigin", "id": @{StateTreeScriptNodeBase:SendEventWithOrigin}, "parameters": [ { "name": "tag", "type": "Tag?" }, { "name": "origin", "type": "string" } ] },
   { "name": "RequestTransition", "id": @{StateTreeScriptNodeBase:RequestTransition}, "parameters": [ { "name": "link", "type": "string" }, { "name": "priority", "type": "StateTreeTransitionPriority" } ] },
+  { "name": "ReadReference", "id": @{StateTreeScriptNodeBase:ReadReference}, "parameters": [ { "name": "name", "type": "string" } ], "returns": "bool" },
+  { "name": "WriteReference", "id": @{StateTreeScriptNodeBase:WriteReference}, "parameters": [ { "name": "name", "type": "string" } ], "returns": "bool" },
+  { "name": "IsReferenceValid", "id": @{StateTreeScriptNodeBase:IsReferenceValid}, "parameters": [ { "name": "name", "type": "string" } ], "returns": "bool" },
   { "name": "OwnerActor", "id": @{StateTreeScriptNodeBase:OwnerActor}, "returns": "Actor?" },
   { "name": "OwnerController", "id": @{StateTreeScriptNodeBase:OwnerController}, "returns": "AiController?" } ] },
 { "name": "StateTreeScriptTask", "id": @{StateTreeScriptTask}, "kind": "object", "base": "StateTreeScriptNodeBase", "scriptExtensible": true, "functions": [

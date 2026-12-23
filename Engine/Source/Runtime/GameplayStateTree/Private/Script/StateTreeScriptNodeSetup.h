@@ -8,12 +8,13 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Meta/TypeSchema.h>
+#include <Object/PropertyBag.h>
 #include <StateTree/StateTreeStateTarget.h>
 
 namespace rocks {
 
-class PropertyBag;
 class StateTreeBuildContext;
+struct StateTreeScriptReference;
 struct StateTreeScriptStateLink;
 
 // 스크립트 노드를 컴파일해 둔 것이다(Docs/Design/StateTree 13.7절). 네 종류의 실행 노드가 함께
@@ -40,6 +41,7 @@ struct StateTreeScriptNodeSetup {
         const PropertyBag& inputs;
         // 출력이 없는 종류면 null이다.
         const PropertyBag* outputs = nullptr;
+        Span<const StateTreeScriptReference> references;
         Span<const StateTreeScriptStateLink> stateLinks;
     };
 
@@ -87,6 +89,9 @@ struct StateTreeScriptNodeSetup {
     Guid functions[MaxFunctions];
     // binding이 걸린 inputs 멤버의 서술 id다.
     Array<Guid> boundInputs;
+    // property ref마다 같은 이름과 형식의 멤버 하나다. 객체마다 사본을 만들어 자리와 필드 사이의
+    // 임시 값으로 쓴다(13.11절).
+    PropertyBag references;
     Array<Link> links;
 
 private:

@@ -31,6 +31,10 @@ public:
         return setup_;
     }
 
+    References FindReferences(StateTreeExecutionContext& context) const noexcept override {
+        return FindStateTreeScriptTestReferences(context, *this);
+    }
+
 private:
     StateTreeScriptNodeSetup setup_;
 };
@@ -45,6 +49,7 @@ StateTreeScriptConditionNode::CreateRuntimeNode(StateTreeBuildContext& context) 
                                                     ConditionFunctionNames,
                                                     instance.inputs,
                                                     nullptr,
+                                                    instance.references.View(),
                                                     stateLinks.View()};
     auto setup = StateTreeScriptNodeSetup::Make(context, request);
     if (!setup) {

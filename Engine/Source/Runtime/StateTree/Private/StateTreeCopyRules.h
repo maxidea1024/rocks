@@ -2,6 +2,7 @@
 
 #include <Meta/TypeSchema.h>
 #include <StateTree/StateTreePropertyCopy.h>
+#include <StateTree/StateTreePropertyRefType.h>
 
 namespace rocks {
 
@@ -45,6 +46,10 @@ public:
 
     // location 끝 값의 형식 정보다(enum의 underlying은 types에서 연다 — 열지 못하면 Opaque).
     static EndType EndTypeOf(TypeRegistry& types, const ValueLocation& location) noexcept;
+
+    // 끝 값을 가리키는 property ref의 형식이다(8.7절). struct 통째는 어느 ref도 받지 않는다(빈
+    // 형식).
+    static StateTreePropertyRefType ReferenceTypeOf(const ValueLocation& location) noexcept;
 
     // location의 끝 값을 읽고 쓰는 함수들을 end에 채운다. 단계(stepsBegin·stepsCount)는 부르는 쪽이
     // 둔다.

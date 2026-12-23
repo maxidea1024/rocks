@@ -1,5 +1,6 @@
 #include "../GameplayStateTreeLog.h"
 #include "StateTreeScriptHost.h"
+#include "StateTreeScriptInstance.h"
 #include "StateTreeScriptNodeSetup.h"
 #include "StateTreeScriptRuntimeTask.h"
 
@@ -8,6 +9,7 @@
 #include <GameplayStateTree/Script/StateTreeScriptConsideration.h>
 #include <GameplayStateTree/Script/StateTreeScriptEvaluator.h>
 #include <GameplayStateTree/Script/StateTreeScriptNodeBase.h>
+#include <GameplayStateTree/Script/StateTreeScriptReference.h>
 #include <GameplayStateTree/Script/StateTreeScriptTask.h>
 #include <GameplayStateTree/Script/StateTreeScriptTaskInstanceData.generated.h>
 #include <GameplayStateTree/StateTreeActorContext.h>
@@ -150,6 +152,50 @@ WeakObjectRef<AiController> StateTreeScriptNodeBase::OwnerController() const noe
             controller = FindAiController(access.GetWorld(), access.Owner());
         }));
     return WeakObjectRef<AiController>(controller);
+}
+
+template <class Action>
+bool StateTreeScriptNodeBase::UseReference(StringView function, StringView name,
+                                           Action&& action) const noexcept {
+    bool done = false;
+    static_cast<void>(
+        CallHost(call_, function,
+                 [&](StateTreeExecutionContext& now, const StateTreeScriptHost& host) noexcept {
+                     const StateTreeScriptHost::References found = host.FindReferences(now);
+                     const usize index = found.object->FindReference(name);
+                     if (index == StateTreeScriptInstance::NoReference) {
+                         ReportMissing(now, "reference", name);
+                         return;
+                     }
+
+                     // 필드를 쓰면서 부르는 통지가 이 노드를 나가게 할 수 있어 사본으로 옮긴다.
+                     const StateTreeParameterRef reference = found.entries[index].ref;
+                     done = action(now, *found.object, reference, index);
+                 }));
+    return done;
+}
+
+bool StateTreeScriptNodeBase::ReadReference(StringView name) noexcept {
+    return UseReference("ReadReference", name,
+                        [](StateTreeExecutionContext& now, StateTreeScriptInstance& object,
+                           const StateTreeParameterRef& reference, usize index) noexcept {
+                            return object.ReadReference(now, reference, index);
+                        });
+}
+
+bool StateTreeScriptNodeBase::WriteReference(StringView name) noexcept {
+    return UseReference("WriteReference", name,
+                        [](StateTreeExecutionContext& now, StateTreeScriptInstance& object,
+                           const StateTreeParameterRef& reference, usize index) noexcept {
+                            return object.WriteReference(now, reference, index);
+                        });
+}
+
+bool StateTreeScriptNodeBase::IsReferenceValid(StringView name) const noexcept {
+    return UseReference("IsReferenceValid", name,
+                        [](StateTreeExecutionContext& now, StateTreeScriptInstance&,
+                           const StateTreeParameterRef& reference,
+                           usize) noexcept { return reference.HasValue(now); });
 }
 
 StateTreeScriptTask::StateTreeScriptTask(Allocator& allocator) noexcept

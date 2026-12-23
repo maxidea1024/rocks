@@ -136,23 +136,43 @@ StateTreeBuildContext::RequireObjectService(const StateTreeObjectService& servic
 }
 
 Result<bool> StateTreeBuildContext::HasBinding(StringView member) const noexcept {
-    return FindBinding(member, nullptr);
+    const auto count = CountBindings(member);
+    return count ? Result<bool>::Success(count.Value() != 0) : Result<bool>::Failure(count.Error());
 }
 
 Result<bool> StateTreeBuildContext::HasBinding(StringView member,
                                                const Guid& property) const noexcept {
-    return FindBinding(member, &property);
+    const auto count = CountTargets(member, [&](const StateTreeBindingPath& target) noexcept {
+        return target.segments.Size() == 1 || target.segments[1].field == property;
+    });
+    return count ? Result<bool>::Success(count.Value() != 0) : Result<bool>::Failure(count.Error());
 }
 
-Result<bool> StateTreeBuildContext::FindBinding(StringView member,
-                                                const Guid* property) const noexcept {
+Result<bool> StateTreeBuildContext::HasBinding(StringView member, usize element,
+                                               const Guid& field) const noexcept {
+    const auto count = CountTargets(member, [&](const StateTreeBindingPath& target) noexcept {
+        return target.segments.Size() == 2 &&
+               target.segments[0].arrayIndex == static_cast<int32>(element) &&
+               target.segments[1].field == field &&
+               target.segments[1].arrayIndex == StateTreeBindingNoIndex;
+    });
+    return count ? Result<bool>::Success(count.Value() != 0) : Result<bool>::Failure(count.Error());
+}
+
+Result<uint32> StateTreeBuildContext::CountBindings(StringView member) const noexcept {
+    return CountTargets(member, [](const StateTreeBindingPath&) noexcept { return true; });
+}
+
+template <class Matches>
+Result<uint32> StateTreeBuildContext::CountTargets(StringView member,
+                                                   Matches&& matches) const noexcept {
     if (node_ == nullptr) {
-        return Result<bool>::Failure(ErrorCode::NotReady);
+        return Result<uint32>::Failure(ErrorCode::NotReady);
     }
 
     const auto type = Types().AcquireValueType(node_->InstanceDefaults().type, TypeKind::Struct);
     if (!type) {
-        return Result<bool>::Failure(type.Error());
+        return Result<uint32>::Failure(type.Error());
     }
 
     const FieldSchema* found = nullptr;
@@ -164,23 +184,19 @@ Result<bool> StateTreeBuildContext::FindBinding(StringView member,
     }
 
     if (found == nullptr) {
-        return Result<bool>::Failure(ErrorCode::NotFound);
+        return Result<uint32>::Failure(ErrorCode::NotFound);
     }
 
+    uint32 count = 0;
     for (const StateTreePropertyBinding& binding : bindings_) {
         const StateTreeBindingPath& target = binding.target;
-        if (target.structId != node_->id || target.segments.IsEmpty() ||
-            target.segments[0].field != found->id) {
-            continue;
-        }
-
-        if (property == nullptr || target.segments.Size() == 1 ||
-            target.segments[1].field == *property) {
-            return Result<bool>::Success(true);
+        if (target.structId == node_->id && !target.segments.IsEmpty() &&
+            target.segments[0].field == found->id && matches(target)) {
+            ++count;
         }
     }
 
-    return Result<bool>::Success(false);
+    return Result<uint32>::Success(count);
 }
 
 TypeRegistry& StateTreeBuildContext::Types() const noexcept {

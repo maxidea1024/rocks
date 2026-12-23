@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <GameplayStateTree/Script/StateTreeScriptNodeBase.h>
 #include <Object/ObjectRefs.h>
+#include <Object/PropertyBag.h>
 #include <Object/ScriptProxy.h>
 #include <Object/TypeLease.h>
 #include <StateTree/Execution/StateTreeExecutionContext.h>
@@ -16,8 +17,8 @@
 
 namespace rocks {
 
-class PropertyBag;
 class StateTreeScriptHost;
+struct StateTreeParameterRef;
 
 // 스크립트 재정의를 부른 결과다(Docs/Design/StateTree 13.6절).
 enum class StateTreeScriptCall : uint8 {
@@ -70,6 +71,17 @@ public:
     // 객체의 필드를 outputs로 읽는다. 읽지 못한 것은 앞의 값이 남고 Warning을 한 번 남긴다.
     void ReadOutputs(const StateTreeExecutionContext& context, const StateTreeRuntimeNode& node,
                      PropertyBag& outputs) noexcept;
+
+    // 노드 references에서 name의 번호다. 없으면 NoReference다. 컴파일한 이름으로 찾는다.
+    static constexpr usize NoReference = ~usize{0};
+    usize FindReference(StringView name) const noexcept;
+
+    // index번 reference가 가리키는 자리와 같은 이름의 필드 사이를 옮긴다(13.11절). 옮겼으면 참이다.
+    // 자리가 지금 없으면 알리지 않고, 그 밖의 실패는 Warning을 남긴다.
+    bool ReadReference(StateTreeExecutionContext& context, const StateTreeParameterRef& reference,
+                       usize index) noexcept;
+    bool WriteReference(StateTreeExecutionContext& context, const StateTreeParameterRef& reference,
+                        usize index) noexcept;
 
     // 객체가 기다리는 스크립트 비동기를 취소한다.
     void CancelPending() noexcept;
@@ -146,6 +158,13 @@ private:
     // setup이 null이 아니면 그 노드에서 binding이 걸린 것만 쓴다.
     Result<void> WriteAll(ObjectHandle object, const PropertyBag& inputs,
                           const StateTreeScriptNodeSetup* setup, StringView& failed) noexcept;
+    // references_의 멤버 desc와 객체의 필드 사이를 옮긴다.
+    Result<void> MoveReference(const StateTreeExecutionContext& context, Side& side,
+                               const PropertyBagPropertyDesc& desc, bool toObject) noexcept;
+    // type의 필드와 bag의 멤버 하나를 잇는 길이다.
+    Result<StateTreeObjectValueLink> MakeLink(const TypeLease& type, const PropertyBag& bag,
+                                              const PropertyBagPropertyDesc& desc,
+                                              bool toObject) const noexcept;
     void BindCall(const StateTreeExecutionContext& context, StateTreeExecutionContext* evaluation,
                   const StateTreeRuntimeNode& node, const StateTreeScriptHost& host) noexcept;
     // 값을 옮긴 결과다. 처음 실패한 때만 Warning을 남긴다.
@@ -159,6 +178,10 @@ private:
     RootRef<Object> root_;
     Side inputs_;
     Side outputs_;
+    // property ref의 임시 값과, 그것을 필드에 쓰는 길과 필드에서 읽는 길이다.
+    PropertyBag references_;
+    Side fromReferences_;
+    Side toReferences_;
     // 알린 것이다. 고쳐지면 지운다.
     uint32 failedCalls_ = 0;
     bool failedResult_ = false;

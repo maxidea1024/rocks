@@ -1,5 +1,7 @@
 #include "StateTreeScriptTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 // 스크립트 task의 값 묶음 시험이다(Docs/Design/StateTree 13.4·13.7·13.10절, SR7b): 들어가고 나가는
 // 값, 맞지 않는 멤버, 다시 적용한 스크립트, 컴파일 오류.
 namespace rocks::test {

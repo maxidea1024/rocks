@@ -1,5 +1,6 @@
 #include "StateTreeScriptTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Gameplay/Ai/AiController.generated.h>
 #include <Gameplay/Ai/AiController.h>
 #include <Gameplay/Pawn.generated.h>
@@ -655,13 +656,19 @@ TEST(StateTreeScriptCalls_NotRunning) {
         task.SendEventWithOrigin(tag, "Door");
         task.RequestTransition("Go", StateTreeTransitionPriority::High);
         task.BroadcastDelegate("Ping");
+        CHECK(!task.ReadReference("Health") && !task.WriteReference("Health"));
+        CHECK(!task.IsReferenceValid("Health"));
         CHECK(task.OwnerActor().Handle().IsNull());
         CHECK(task.OwnerController().Handle().IsNull());
     });
     const StringView expected[] = {
         "State Tree script node (none) called SendEvent while it is not running",
-        "called SendEventWithOrigin while", "called RequestTransition while",
-        "called BroadcastDelegate while"};
+        "called SendEventWithOrigin while",
+        "called RequestTransition while",
+        "called BroadcastDelegate while",
+        "called ReadReference while",
+        "called WriteReference while",
+        "called IsReferenceValid while"};
     CHECK(LoggedExactly(logs, expected));
 }
 
