@@ -1,5 +1,6 @@
 #include "../Fingerprint/BakeFingerprints.h"
 #include "../Fingerprint/InstanceValues.h"
+#include "BakeLevels.h"
 #include "ExtractMeshUse.h"
 #include "ExtractState.h"
 #include "LightValues.h"
@@ -59,8 +60,6 @@ struct LevelScope {
     bool inBuildSet = true;
 };
 
-// IGN010 detail이다: 2 Terrain(IG3e2 전 — 가림에도 없음).
-constexpr uint64 TerrainTarget = 2;
 // 하늘 capture의 문턱 하한(cm)이다. 0이면 sky light를 둘러싼 표면에서 근평면이 사라진다.
 constexpr double MinSkyDistanceThreshold = 5.0;
 
@@ -472,8 +471,9 @@ Result<void> CollectSky(ExtractState& state, ObjectHandle component) noexcept {
             render::ResolveSkyLightCubemapResolution(record.cubemapResolution, clamped);
         record.usable = true;
     } else if (emptyCubemap) {
-        if (auto added = AddDiagnostic(state, IgnisDiagnosticCode::ReferencedTextureMissing,
-                                       IgnisDiagnosticSeverity::Error, component, sky.key, 1);
+        if (auto added =
+                AddDiagnostic(state, IgnisDiagnosticCode::ReferencedTextureMissing,
+                              IgnisDiagnosticSeverity::Error, component, sky.key, SkyTextureDetail);
             !added) {
             return added;
         }
@@ -714,21 +714,8 @@ Result<void> CollectLevel(ExtractState& state, const LevelScope& scope) noexcept
 
 Result<void> CollectWorld(ExtractState& state, Span<const ObjectHandle> buildLevels) noexcept {
     World& world = state.world;
-    for (const ObjectHandle level : buildLevels) {
-        // 영구 Level은 패키지가 없어 결과를 둘 곳이 없다.
-        if (!world.HasLevel(level) || level == world.PersistentLevel()) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        // 인스턴스의 결과는 주 Level 자료에 있어 따로 구울 수 없다.
-        auto instance = world.GetLevelInstanceGuid(level);
-        if (!instance) {
-            return Result<void>::Failure(instance.Error());
-        }
-
-        if (!(instance.Value() == Guid{})) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
+    if (auto checked = CheckBuildLevels(world, buildLevels); !checked) {
+        return checked;
     }
 
     Array<ObjectHandle> levels(state.allocator);

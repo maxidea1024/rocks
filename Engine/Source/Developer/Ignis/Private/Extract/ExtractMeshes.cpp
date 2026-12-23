@@ -28,19 +28,6 @@ namespace {
 // IGN015)이다.
 constexpr int32 MaxLightmapResolution = 4096;
 constexpr int32 SmallLightmapResolution = 3;
-// IGN032 detail이다: 1 패키지를 열 수 없음·StaticMesh 아님, 2 원본 LOD 빌드 실패.
-constexpr uint64 MeshOpenFailed = 1;
-constexpr uint64 MeshBuildFailed = 2;
-// IGN031 detail bit다: 1 좌표 번호, 2 해상도.
-constexpr uint64 AdjustedCoordinateIndex = 1;
-constexpr uint64 AdjustedResolution = 2;
-// IGN002 detail이다: 1 해상도 0, 2 좌표 번호 채널 없음.
-constexpr uint64 MissingResolution = 1;
-constexpr uint64 MissingChannel = 2;
-// IGN010 detail이다: 1 ISM(IG3e1).
-constexpr uint64 InstancedTarget = 1;
-// IGN036 detail이다: 2 하늘 전용 메시를 열거나 빌드할 수 없음.
-constexpr uint64 SkyMeshUnavailable = 2;
 
 // 진단이 아니라 실패로 돌려줄 오류다(할당 실패). 나머지 열기·빌드 오류는 IGN032로 바꾼다.
 bool IsHardFailure(ErrorCode error) noexcept {
@@ -450,8 +437,9 @@ Result<void> DecideComponent(ExtractState& state, uint32 componentNumber, Array<
                 uint8& reported = reportedBad[badBase[component.mesh] + lod];
                 if (check.status == LightmapUvCheckStatus::Bad && reported == 0) {
                     reported = 1;
-                    const uint64 detail = (static_cast<uint64>(check.overlapCount) << 32) |
-                                          static_cast<uint64>(check.outOfBoundsCount);
+                    const uint64 detail =
+                        (static_cast<uint64>(check.overlapCount) << DiagnosticCauseShift) |
+                        static_cast<uint64>(check.outOfBoundsCount);
                     if (auto added =
                             AddDiagnostic(state, IgnisDiagnosticCode::LightmapUvOverlap,
                                           IgnisDiagnosticSeverity::Warning, mesh.firstLightmapUser,

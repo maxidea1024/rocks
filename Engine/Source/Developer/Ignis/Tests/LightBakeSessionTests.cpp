@@ -1,0 +1,480 @@
+// 굽기 세션의 시험이다(Docs/Design/Ignis 14.16.10절): 처음부터 끝까지, 상태마다의 취소와 실패, 시작
+// 검사, 최신인지 확인, 굽지 않는 레벨, 결과를 폴더에 쓰기, 진행 보고.
+#include "LightBakeSessionFixture.h"
+
+#include "../Private/Session/ApplyLightingData.h"
+#include "../Private/Session/BakeSessionProgress.h"
+#include "../Private/Session/CheckPublishLevels.h"
+
+#include <IgnisCore/Worker/BakeWorkerFailure.h>
+#include <Progress/ProgressHub.h>
+
+namespace rocks::light_bake_session_tests_file {
+
+namespace {
+
+using namespace rocks::light_bake_session_test;
+using bake_session::BakeRefusal;
+
+// 취소하기 전에 다 굽지 않도록 첫 묶음 뒤에 취소를 기다린다.
+constexpr StringView WaitForCancel[] = {"--test-hooks", "--test-wait-cancel-after=1"};
+constexpr StringView ExitEarly[] = {"--test-hooks", "--test-exit-after=1"};
+
+bool HasDiagnostic(const LightBakeOutcome& outcome, IgnisDiagnosticCode code,
+                   uint64 detail) noexcept {
+    for (const BakeDiagnostic& diagnostic : outcome.diagnostics) {
+        if (diagnostic.code == code && diagnostic.detail == detail) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool IsRefused(const LightBakeSession& session, BakeRefusal refusal) noexcept {
+    return session.State() == LightBakeState::Finished &&
+           session.Outcome().result == LightBakeResult::Blocked &&
+           session.Outcome().diagnostics.Size() == 1 &&
+           HasDiagnostic(session.Outcome(), IgnisDiagnosticCode::BakeRefused,
+                         static_cast<uint64>(refusal));
+}
+
+// 최신이 아니라 굽기 시작했는지 보고 취소한다.
+bool StartsAgain(SessionScene& scene, LightBakeSession& session,
+                 const LightBakeRequest& request) noexcept {
+    if (!session.Start(scene.GetWorld(), request) || !session.IsRunning()) {
+        return false;
+    }
+
+    session.Cancel();
+    return scene.Finish(session) == LightBakeResult::Cancelled;
+}
+
+// Level 알림 안에서 다른 Level에 자료를 적용해 본다.
+struct NestedApply {
+    static void OnLevel(void* owner, World& world, ObjectHandle, LevelChange change) noexcept {
+        auto& self = *static_cast<NestedApply*>(owner);
+        if (change == LevelChange::LightingDataChanged) {
+            ++self.calls;
+            self.isApplied = bake_session::ApplyLightingData(world, FixedId(SubLevelId), self.data);
+        }
+    }
+
+    AssetId data;
+    uint32 calls = 0;
+    bool isApplied = true;
+};
+
+} // namespace
+
+// 구워 저장하고 World에 적용한다. 바뀐 것이 없으면 다시 굽지 않고, 설정만 달라도 다시 굽는다.
+TEST(LightBakeSession_BakesAndApplies) {
+    SessionScene scene("LightBakeSession");
+    REQUIRE(scene.ready);
+    LightBakeSession session;
+    CHECK(session.State() == LightBakeState::Idle);
+    CHECK(!session.IsRunning());
+    CHECK(session.Update(&scene.GetWorld()));
+    REQUIRE(session.Start(scene.GetWorld(), scene.BothRequest()));
+    CHECK(session.State() == LightBakeState::Baking);
+    auto again = session.Start(scene.GetWorld(), scene.BothRequest());
+    CHECK((!again && again.Error() == ErrorCode::Busy));
+    REQUIRE(scene.Finish(session) == LightBakeResult::Succeeded);
+    const LightBakeOutcome& outcome = session.Outcome();
+    CHECK(outcome.error == ErrorCode::None);
+    CHECK(outcome.bakedObjects == CornellInstances * 2);
+    CHECK(outcome.atlases == 2);
+    CHECK((outcome.extractNanoseconds > 0 && outcome.bakeNanoseconds > 0));
+    REQUIRE(outcome.levels.Size() == 2);
+    CHECK((outcome.levels[MainIndex].isPublished && outcome.levels[SubIndex].isPublished));
+    CHECK(scene.LightingOf(scene.mainLevel) == outcome.levels[MainIndex].data);
+    CHECK(scene.LightingOf(scene.subLevel) == outcome.levels[SubIndex].data);
+    CHECK(outcome.staleLevels.IsEmpty());
+    REQUIRE(outcome.statistics.Size() == 2);
+    for (usize index = 0; index < 2; ++index) {
+        const LightBakeLevelStatistics& level = outcome.statistics[index];
+        CHECK(level.level == outcome.levels[index].level);
+        CHECK((level.objects == CornellInstances && level.atlases == 1));
+        CHECK(level.atlasTexels ==
+              static_cast<uint64>(level.largestAtlasWidth) * level.largestAtlasHeight);
+        CHECK((level.usedTexels > 0 && level.usedTexels <= level.atlasTexels));
+        CHECK((level.coveredTexels > 0 && level.coveredTexels <= level.usedTexels));
+        CHECK(level.invalidTexels < level.coveredTexels);
+    }
+    CHECK((scene.project.files.Has(MainDataFile) && scene.project.files.Has(SubDataFile)));
+    CHECK(scene.IntermediateCount() == 0);
+    const auto* data = OpenValue<LevelLightingData>(scene.service, outcome.levels[MainIndex].data);
+    REQUIRE(data != nullptr);
+    CHECK((data->Validate() && data->instances.Size() == CornellInstances));
+
+    LightBakeRequest request = scene.BothRequest();
+    request.skipIfCurrent = true;
+    LightBakeSession second;
+    REQUIRE(second.Start(scene.GetWorld(), request));
+    CHECK(second.State() == LightBakeState::Finished);
+    CHECK(second.Outcome().result == LightBakeResult::UpToDate);
+    CHECK(second.Outcome().levels.IsEmpty());
+
+    request.overrides.seed = 77;
+    CHECK(StartsAgain(scene, second, request));
+}
+
+// 결과에 닿는 것이 하나라도 다르면 최신이 아니다. 다른 Level을 고친 것도 그렇다.
+TEST(LightBakeSession_FindsStaleLighting) {
+    SessionScene scene("LightBakeSessionStale");
+    REQUIRE(scene.ready);
+    LightBakeSession session;
+    REQUIRE(session.Start(scene.GetWorld(), scene.BothRequest()));
+    REQUIRE(scene.Finish(session) == LightBakeResult::Succeeded);
+    LightBakeRequest both = scene.BothRequest();
+    both.skipIfCurrent = true;
+    LightBakeRequest main = scene.Request();
+    main.skipIfCurrent = true;
+    REQUIRE(session.Start(scene.GetWorld(), main));
+    CHECK(session.Outcome().result == LightBakeResult::UpToDate);
+
+    both.supportLowQualityLightmaps = false;
+    CHECK(StartsAgain(scene, session, both));
+    both.supportLowQualityLightmaps = true;
+
+    // Sub의 물체는 Main의 빛도 막는다.
+    REQUIRE(scene.EditFirstMesh(scene.subLevel, SessionLightmapResolution * 2));
+    CHECK(StartsAgain(scene, session, main));
+
+    // Sub만 다시 구워도 Main에는 옛 Sub의 빛이 남아 있다.
+    LightBakeRequest sub = scene.Request();
+    sub.buildLevels = Span<const ObjectHandle>(&scene.subLevel, 1);
+    REQUIRE(session.Start(scene.GetWorld(), sub));
+    REQUIRE(scene.Finish(session) == LightBakeResult::Succeeded);
+    CHECK((session.Outcome().staleLevels.Size() == 1 &&
+           session.Outcome().staleLevels[0] == FixedId(MainLevelId)));
+    CHECK(session.Outcome().statistics.Size() == 1);
+    // 구울 것이 없어도 알린다.
+    sub.skipIfCurrent = true;
+    REQUIRE(session.Start(scene.GetWorld(), sub));
+    CHECK(session.Outcome().result == LightBakeResult::UpToDate);
+    CHECK(session.Outcome().staleLevels.Size() == 1);
+    CHECK(StartsAgain(scene, session, both));
+}
+
+// 저장하지 못하면 PublishFailed다. 확정하지 못한 Level의 옛 조명은 그대로다.
+TEST(LightBakeSession_ReportsPublishFailure) {
+    SessionScene scene("LightBakeSessionPublish");
+    REQUIRE(scene.ready);
+    const ContentSnapshot before(scene.env.allocator, scene.project.files);
+    LightBakeSession session;
+    REQUIRE(session.Start(scene.GetWorld(), scene.Request()));
+    REQUIRE(scene.PumpUntil(session, LightBakeState::Publishing));
+    scene.project.files.faults.replace = MemoryError;
+    CHECK(scene.PumpUntil(session, LightBakeState::Finished));
+    scene.project.files.faults.replace = {};
+    CHECK(session.Outcome().result == LightBakeResult::PublishFailed);
+    CHECK(session.Outcome().error == ErrorCode::None);
+    REQUIRE(session.Outcome().levels.Size() == 1);
+    CHECK(!session.Outcome().levels[0].isPublished);
+    CHECK(session.Outcome().levels[0].error != ErrorCode::None);
+    CHECK(HasDiagnostic(session.Outcome(), IgnisDiagnosticCode::PublishFailed,
+                        static_cast<uint64>(session.Outcome().levels[0].error)));
+    CHECK(scene.LightingOf(scene.mainLevel).IsNull());
+    CHECK(before.Matches(scene.project.files));
+
+    // atlas를 저장하는 동안이다.
+    REQUIRE(session.Start(scene.GetWorld(), scene.Request()));
+    REQUIRE(scene.PumpUntil(session, LightBakeState::Baking) ||
+            session.State() == LightBakeState::Assembling);
+    scene.project.files.faults.replace = MemoryError;
+    CHECK(scene.PumpUntil(session, LightBakeState::Finished));
+    scene.project.files.faults.replace = {};
+    CHECK(session.Outcome().result == LightBakeResult::PublishFailed);
+    CHECK(before.Matches(scene.project.files));
+}
+
+// World가 알리는 중이면 적용을 미룬다. 자료를 적용할 Level이 없으면 할 일이 없다.
+TEST(LightBakeSession_WaitsForBusyWorld) {
+    SessionScene scene("LightBakeSessionBusy");
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    NestedApply nested;
+    nested.data = FixedId(0x5003);
+    REQUIRE(world.AddLevelListener(&NestedApply::OnLevel, &nested));
+    CHECK(bake_session::ApplyLightingData(world, FixedId(MainLevelId), FixedId(0x5004)));
+    CHECK(nested.calls == 1);
+    CHECK(!nested.isApplied);
+    CHECK(scene.LightingOf(scene.subLevel).IsNull());
+    REQUIRE(world.RemoveLevelListener(&NestedApply::OnLevel, &nested));
+    CHECK(bake_session::ApplyLightingData(world, FixedId(SubLevelId), nested.data));
+    CHECK(scene.LightingOf(scene.subLevel) == nested.data);
+    CHECK(bake_session::ApplyLightingData(world, FixedId(0x5005), nested.data));
+}
+
+// 어느 상태에서 취소해도 이미 확정한 것만 남는다.
+TEST(LightBakeSession_CancelsInEveryState) {
+    SessionScene scene("LightBakeSessionCancel");
+    REQUIRE(scene.ready);
+    const ContentSnapshot before(scene.env.allocator, scene.project.files);
+    // 추출 전이다.
+    auto source = CancelSource::Create(scene.env.allocator);
+    REQUIRE(source);
+    source.Value().Cancel();
+    LightBakeRequest request = scene.BothRequest();
+    request.cancel = source.Value().Token();
+    LightBakeSession session;
+    CHECK(session.Start(scene.GetWorld(), request));
+    CHECK(session.Outcome().result == LightBakeResult::Cancelled);
+    CHECK(session.Outcome().error == ErrorCode::None);
+
+    // 계산하는 동안이다. 중간 결과를 남긴다.
+    request = scene.BothRequest();
+    request.extraWorkerArguments = Span<const StringView>(WaitForCancel);
+    REQUIRE(session.Start(scene.GetWorld(), request));
+    session.Cancel();
+    CHECK(scene.Finish(session) == LightBakeResult::Cancelled);
+    CHECK(scene.IntermediateCount() == 1);
+    CHECK(before.Matches(scene.project.files));
+
+    // atlas를 저장하는 동안이다.
+    REQUIRE(session.Start(scene.GetWorld(), scene.BothRequest()));
+    REQUIRE(scene.PumpUntil(session, LightBakeState::Assembling));
+    session.Cancel();
+    CHECK(scene.Finish(session) == LightBakeResult::Cancelled);
+    CHECK(before.Matches(scene.project.files));
+
+    // Level 하나를 확정한 뒤다.
+    REQUIRE(session.Start(scene.GetWorld(), scene.BothRequest()));
+    REQUIRE(scene.PumpUntil(session, LightBakeState::Publishing));
+    REQUIRE(session.Update(&scene.GetWorld()));
+    REQUIRE(session.IsRunning());
+    session.Cancel();
+    CHECK(scene.Finish(session) == LightBakeResult::Cancelled);
+    REQUIRE(session.Outcome().levels.Size() == 2);
+    CHECK(session.Outcome().levels[MainIndex].isPublished);
+    CHECK(!session.Outcome().levels[SubIndex].isPublished);
+    CHECK((scene.project.files.Has(MainDataFile) && !scene.project.files.Has(SubDataFile)));
+    CHECK(!scene.LightingOf(scene.mainLevel).IsNull());
+    CHECK(scene.LightingOf(scene.subLevel).IsNull());
+}
+
+// worker가 죽으면 아무것도 저장하지 않는다. 다시 구우면 남은 단위에서 이어진다.
+TEST(LightBakeSession_ReportsWorkerFailure) {
+    SessionScene scene("LightBakeSessionWorker");
+    REQUIRE(scene.ready);
+    const ContentSnapshot before(scene.env.allocator, scene.project.files);
+    LightBakeRequest request = scene.Request();
+    request.extraWorkerArguments = Span<const StringView>(ExitEarly);
+    LightBakeSession session;
+    REQUIRE(session.Start(scene.GetWorld(), request));
+    CHECK(scene.PumpUntil(session, LightBakeState::Finished));
+    CHECK(session.Outcome().result == LightBakeResult::ComputeFailed);
+    CHECK(session.Outcome().error == ErrorCode::None);
+    CHECK(HasDiagnostic(session.Outcome(), IgnisDiagnosticCode::WorkerFailed,
+                        static_cast<uint64>(ignis::BakeWorkerFailure::Exited)));
+    CHECK(scene.IntermediateCount() == 1);
+    CHECK(before.Matches(scene.project.files));
+
+    request.extraWorkerArguments = {};
+    request.keepIntermediate = true;
+    REQUIRE(session.Start(scene.GetWorld(), request));
+    CHECK(scene.Finish(session) == LightBakeResult::Succeeded);
+    CHECK(scene.IntermediateCount() == 1);
+
+    request.workerPath = "no-such-worker.exe";
+    REQUIRE(session.Start(scene.GetWorld(), request));
+    CHECK(session.Outcome().result == LightBakeResult::Blocked);
+    CHECK(HasDiagnostic(session.Outcome(), IgnisDiagnosticCode::WorkerFailed,
+                        static_cast<uint64>(ignis::BakeWorkerFailure::NotStarted)));
+}
+
+// 저장할 수 없거나 이미 굽고 있는 Level은 시작하지 않는다.
+TEST(LightBakeSession_RefusesToStart) {
+    SessionScene scene("LightBakeSessionRefuse");
+    REQUIRE(scene.ready);
+    LightBakeSession session;
+    // target을 만들 때 생긴, 저장하지 않은 Level이다.
+    LightBakeRequest request = scene.Request();
+    request.buildLevels = Span<const ObjectHandle>(&scene.target.level, 1);
+    REQUIRE(session.Start(scene.GetWorld(), request));
+    CHECK(IsRefused(session, BakeRefusal::LevelNotSaved));
+
+    scene.project.files.faults.readOnlyPath = "Content/Maps/Main.rasset";
+    REQUIRE(session.Start(scene.GetWorld(), scene.BothRequest()));
+    CHECK(IsRefused(session, BakeRefusal::NotWritable));
+    CHECK(session.Outcome().diagnostics[0].asset == FixedId(MainLevelId));
+    scene.project.files.faults.readOnlyPath = nullptr;
+
+    // Sub만 구워도 폴더를 두는 Main까지 잠근다.
+    request = scene.Request();
+    request.buildLevels = Span<const ObjectHandle>(&scene.subLevel, 1);
+    request.extraWorkerArguments = Span<const StringView>(WaitForCancel);
+    LightBakeSession other;
+    REQUIRE(other.Start(scene.GetWorld(), request));
+    REQUIRE(other.IsRunning());
+    REQUIRE(session.Start(scene.GetWorld(), scene.Request()));
+    CHECK(IsRefused(session, BakeRefusal::AlreadyBaking));
+    other.Cancel();
+    CHECK(scene.Finish(other) == LightBakeResult::Cancelled);
+
+    request = scene.Request();
+    request.overrides.backend = LightBakeBackend::Gpu;
+    REQUIRE(session.Start(scene.GetWorld(), request));
+    CHECK(session.Outcome().result == LightBakeResult::Blocked);
+    CHECK(HasDiagnostic(session.Outcome(), IgnisDiagnosticCode::GpuBackendUnavailable, 0));
+
+    request = scene.Request();
+    request.assets = nullptr;
+    auto started = session.Start(scene.GetWorld(), request);
+    CHECK((!started && started.Error() == ErrorCode::InvalidArgument));
+    CHECK(session.State() == LightBakeState::Finished);
+    CHECK(session.Outcome().error == ErrorCode::InvalidArgument);
+
+    // 잡지 않은 잠금은 굽기 전에 거부한다. 저장하지 않으면 잠금이 없어도 된다.
+    const AssetDatabaseLock released;
+    request = scene.Request();
+    request.lock = &released;
+    started = session.Start(scene.GetWorld(), request);
+    CHECK((!started && started.Error() == ErrorCode::InvalidArgument));
+    CHECK(session.Outcome().bakedObjects == 0);
+}
+
+// 굽는 동안 레벨을 닫으면 파일만 저장한다. 세션을 없애면 worker까지 멈춘다.
+TEST(LightBakeSession_OutlivesClosedLevel) {
+    SessionScene scene("LightBakeSessionClosed");
+    REQUIRE(scene.ready);
+    {
+        LightBakeRequest request = scene.Request();
+        request.extraWorkerArguments = Span<const StringView>(WaitForCancel);
+        LightBakeSession abandoned;
+        REQUIRE(abandoned.Start(scene.GetWorld(), request));
+    }
+
+    LightBakeSession session;
+    REQUIRE(session.Start(scene.GetWorld(), scene.Request()));
+    while (session.IsRunning()) {
+        REQUIRE(session.Update(nullptr));
+        platform::SleepFor(1);
+    }
+
+    CHECK(session.Outcome().result == LightBakeResult::Succeeded);
+    CHECK(scene.project.files.Has(MainDataFile));
+    CHECK(scene.LightingOf(scene.mainLevel).IsNull());
+
+    // World는 그대로이고 굽던 Level만 닫는다.
+    REQUIRE(session.Start(scene.GetWorld(), scene.BothRequest()));
+    REQUIRE(scene.GetWorld().DestroyLevel(scene.subLevel));
+    CHECK(scene.Finish(session) == LightBakeResult::Succeeded);
+    CHECK(scene.project.files.Has(SubDataFile));
+    CHECK(!scene.LightingOf(scene.mainLevel).IsNull());
+}
+
+// 구운 조명을 끈 레벨은 전에 구운 자료를 비운다. 굽지 않은 Level에는 자료를 만들지 않는다.
+TEST(LightBakeSession_ClearsDisabledLevels) {
+    SessionScene scene("LightBakeSessionDisabled");
+    REQUIRE(scene.ready);
+    LightBakeSession session;
+    REQUIRE(session.Start(scene.GetWorld(), scene.Request()));
+    REQUIRE(scene.Finish(session) == LightBakeResult::Succeeded);
+    const AssetId data = scene.LightingOf(scene.mainLevel);
+    REQUIRE(!data.IsNull());
+    REQUIRE(scene.EditSettings(
+        [](WorldSettings& settings) noexcept { settings.forceNoPrecomputedLighting = true; }));
+
+    LightBakeRequest request = scene.BothRequest();
+    request.skipIfCurrent = true;
+    REQUIRE(session.Start(scene.GetWorld(), request));
+    CHECK(session.State() == LightBakeState::Publishing);
+    CHECK(scene.Finish(session) == LightBakeResult::Succeeded);
+    CHECK(HasDiagnostic(session.Outcome(), IgnisDiagnosticCode::PrecomputedLightingDisabled, 0));
+    REQUIRE(session.Outcome().levels.Size() == 1);
+    CHECK(session.Outcome().levels[0].data == data);
+    CHECK(!scene.project.files.Has(SubDataFile));
+    const auto* emptied = OpenValue<LevelLightingData>(scene.service, data);
+    REQUIRE(emptied != nullptr);
+    CHECK((emptied->instances.IsEmpty() && emptied->atlases.IsEmpty() &&
+           emptied->lights.IsEmpty() && emptied->backendVersion.IsEmpty()));
+
+    REQUIRE(session.Start(scene.GetWorld(), request));
+    CHECK(session.Outcome().result == LightBakeResult::UpToDate);
+}
+
+// 결과를 폴더에만 쓰면 에셋과 World는 그대로다.
+TEST(LightBakeSession_WritesOutputOnly) {
+    SessionScene scene("LightBakeSessionOutput");
+    REQUIRE(scene.ready);
+    const ContentSnapshot before(scene.env.allocator, scene.project.files);
+    auto directory = TryFormat(scene.env.allocator, "{}/BakeOutput",
+                               scene.project.layout.IntermediateDirectory());
+    REQUIRE(directory);
+    LightBakeRequest request = scene.Request();
+    request.outputDirectory = directory.Value().View();
+    request.lock = nullptr;
+    LightBakeSession session;
+    REQUIRE(session.Start(scene.GetWorld(), request));
+    CHECK(scene.Finish(session) == LightBakeResult::Succeeded);
+    CHECK(session.Outcome().levels.IsEmpty());
+    CHECK(before.Matches(scene.project.files));
+    CHECK(scene.LightingOf(scene.mainLevel).IsNull());
+    const StringView names[] = {"Atlas0_HighQuality.bin", "Atlas0_LowQuality.bin", "lightmaps.json",
+                                "result.rigr"};
+    Array<String> files(scene.env.allocator);
+    bool exists = false;
+    REQUIRE(ListDirectoryFiles(platform::PhysicalFileSystem(), directory.Value().View(), "", files,
+                               exists));
+    CHECK(files.Size() == 4);
+    for (const StringView name : names) {
+        bool isFound = false;
+        for (const String& file : files) {
+            isFound = isFound || file.View().EndsWith(name);
+        }
+
+        CHECK(isFound);
+    }
+}
+
+// 진행 창에 작업 하나로 보이고 거기서 취소할 수 있다.
+TEST(LightBakeSession_ReportsProgress) {
+    SessionScene scene("LightBakeSessionProgress");
+    REQUIRE(scene.ready);
+    ProgressHub& hub = ProgressHub::Get();
+    REQUIRE(hub.Initialize(scene.env.allocator, {}));
+    {
+        LightBakeRequest request = scene.Request();
+        request.extraWorkerArguments = Span<const StringView>(WaitForCancel);
+        LightBakeSession session;
+        REQUIRE(session.Start(scene.GetWorld(), request));
+        ProgressSnapshot snapshot(scene.env.allocator);
+        uint64 cursor = 0;
+        REQUIRE(hub.Snapshot(snapshot, cursor));
+        ProgressTaskId top = NoProgressTask;
+        for (const ProgressTaskView& task : snapshot.tasks) {
+            if (task.parent == NoProgressTask) {
+                CHECK(top == NoProgressTask);
+                top = task.id;
+                // 추출이 끝났다. 진행 창을 띄우지 않는다.
+                CHECK(task.presentation == ProgressPresentation::Background);
+                CHECK(task.cancellable);
+            }
+        }
+
+        REQUIRE(top != NoProgressTask);
+        REQUIRE(hub.RequestCancel(top));
+        CHECK(scene.Finish(session) == LightBakeResult::Cancelled);
+        CHECK(hub.Snapshot(snapshot, cursor));
+        CHECK(snapshot.tasks.IsEmpty());
+
+        // 추출하는 동안은 진행 창을 띄우는 최상위 작업 하나다. 하위 작업은 창에 보이지 않는다.
+        bake_session::BakeSessionProgress progress;
+        const CancelToken token = progress.BeginExtract(CancelToken());
+        REQUIRE(hub.Snapshot(snapshot, cursor));
+        REQUIRE(snapshot.tasks.Size() == 1);
+        CHECK(snapshot.tasks[0].parent == NoProgressTask);
+        CHECK(snapshot.tasks[0].presentation == ProgressPresentation::Blocking);
+        CHECK(snapshot.tasks[0].id == progress.Task(bake_session::BakeSessionStage::Extract));
+        CHECK(!token.IsCancellationRequested());
+        REQUIRE(hub.RequestCancel(snapshot.tasks[0].id));
+        CHECK(token.IsCancellationRequested());
+        progress.Finish(ProgressOutcome::Cancelled);
+    }
+
+    hub.Shutdown();
+}
+
+} // namespace rocks::light_bake_session_tests_file

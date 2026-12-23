@@ -1,0 +1,75 @@
+#include "../IgnisAllocator.h"
+#include "LightBakeRun.h"
+
+#include <Ignis/LightBakeSession.h>
+
+namespace rocks {
+
+LightBakeSession::LightBakeSession() noexcept = default;
+
+LightBakeSession::~LightBakeSession() = default;
+
+Result<void> LightBakeSession::Start(World& world, const LightBakeRequest& request) noexcept {
+    if (run_.Get() != nullptr) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    outcome_ = LightBakeOutcome();
+    hasFinished_ = true;
+    auto run = UniquePtr<Run>::TryMake(detail::IgnisAllocator(), outcome_);
+    if (!run) {
+        outcome_.result = LightBakeResult::Blocked;
+        outcome_.error = run.Error();
+        return Result<void>::Failure(run.Error());
+    }
+
+    // 추출하는 동안 진행 창이 Cancel과 State를 부른다.
+    run_ = Move(run.Value());
+    auto started = run_->Start(world, request);
+    if (!started) {
+        started = run_->Fail(started.Error());
+    }
+
+    CloseIfFinished();
+    return started;
+}
+
+Result<void> LightBakeSession::Update(World* world) noexcept {
+    if (run_.Get() == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto updated = run_->Update(world);
+    if (!updated) {
+        updated = run_->Fail(updated.Error());
+    }
+
+    CloseIfFinished();
+    return updated;
+}
+
+void LightBakeSession::Cancel() noexcept {
+    if (run_.Get() != nullptr) {
+        run_->cancelSource.Cancel();
+    }
+}
+
+LightBakeState LightBakeSession::State() const noexcept {
+    if (run_.Get() != nullptr) {
+        return run_->state;
+    }
+
+    return hasFinished_ ? LightBakeState::Finished : LightBakeState::Idle;
+}
+
+const LightBakeOutcome& LightBakeSession::Outcome() const noexcept {
+    return outcome_;
+}
+
+void LightBakeSession::CloseIfFinished() noexcept {
+    if (run_->state == LightBakeState::Finished) {
+        run_.Reset();
+    }
+}
+
+} // namespace rocks
