@@ -100,8 +100,9 @@ InitStateWatchHandle& InitStateWatchHandle::operator=(InitStateWatchHandle&& oth
 }
 
 bool InitStateWatchHandle::IsValid() const noexcept {
+    const SharedPtr<detail::ActorInitStates> states = states_.Lock();
     const SharedPtr<detail::InitStateWatch> watch = watch_.Lock();
-    return watch && !watch->removed && !states_.IsExpired();
+    return states && watch && states->IsWatching(*watch);
 }
 
 void InitStateWatchHandle::Reset() noexcept {

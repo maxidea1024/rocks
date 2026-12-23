@@ -113,37 +113,46 @@ void HeroCameraComponent::CheckDefaultInitialization() noexcept {
 
 ## 4.7 스크립트(MG4)
 
-UE가 Blueprint에 여는 것을 연다. World마다 하나인 스크립트 객체 `ActorExtensionSystem`이 함수와 event를 함께 갖는다. 스크립트는 `World.System<ActorExtensionSystem>()`으로 얻는다. 함수 묶음과 event 객체로 나누지 않는 까닭은 기다리는 코드가 둘을 늘 같이 쓰기 때문이다.
+UE가 Blueprint에 여는 것과, 스크립트만으로 기능을 만들 때 필요한 것을 연다. World마다 하나인 스크립트 객체 `ActorExtensionSystem`이 함수와 event를 함께 갖는다. 스크립트는 `World.System<ActorExtensionSystem>()`으로 얻는다. 함수 묶음과 event 객체로 나누지 않는 까닭은 기다리는 코드가 둘을 늘 같이 쓰기 때문이다.
 
-| 함수 | UE |
+| 함수 | UE Blueprint |
 |---|---|
 | `AddReceiver(actor)`·`RemoveReceiver(actor)`·`IsReceiver(actor)` | `AddGameFrameworkComponentReceiver`·`Remove…`, `IsReceiver`는 Rocks만 |
-| `SendEvent(actor, tag)` | `SendGameFrameworkComponentExtensionEvent` |
-| `RegisterInitState(state, after)`·`IsAtOrAfter(state, relative)` | C++의 `RegisterInitState`·`IsInitStateAfterOrEqual` |
-| `RegisterFeature(actor, feature, implementer)`·`RemoveFeatures(actor, implementer)` | interface의 `RegisterInitStateFeature`·`UnregisterInitStateFeature` |
-| `ChangeInitState(actor, feature, implementer, state)` | interface의 `TryToChangeInitState` |
-| `InitState(actor, feature)`·`HasReached(actor, feature, state)`·`HaveAllReached(actor, state, excluding)`·`Implementer(actor, feature)` | interface의 `GetInitState`·`HasReachedInitState`, 관리자의 `HaveAllFeaturesReachedInitState`·`GetImplementerForFeature` |
+| `SendEvent(actor, tag)` | `SendExtensionEvent` |
+| `RegisterInitState(state, after)`·`IsAtOrAfter(state, relative)` | 없음(C++의 `RegisterInitState`·`IsInitStateAfterOrEqual`) |
+| `RegisterFeature(actor, feature, implementer)`·`RemoveFeatures(actor, implementer)` | 없음(C++ interface의 `RegisterInitStateFeature`·`UnregisterInitStateFeature`) |
+| `ChangeInitState(actor, feature, implementer, state)` | 없음(C++ interface의 `TryToChangeInitState`) |
+| `InitState(actor, feature)`·`HasReached(actor, feature, state)` | interface의 `GetInitState`·`HasReachedInitState` |
+| `HaveAllReached(actor, state, excluding)`·`Implementer(actor, feature)` | 없음(C++ 관리자의 `HaveAllFeaturesReachedInitState`·`GetImplementerForFeature`) |
+| `WaitForInitState(actor, feature, state)` | `RegisterAndCallForActorInitState`, interface의 `RegisterAndCallForInitStateChange` |
 
 | event | 언제 |
 |---|---|
-| `InitStateChanged(actor, feature, state)` | 이 World의 어느 Actor의 기능이든 상태가 바뀌었다 |
+| `InitStateChanged(actor, feature, implementer, state)` | 이 World의 어느 Actor의 기능이든 상태가 바뀌었다(`RegisterAndCallForClassInitState` 자리) |
 | `ExtensionEventSent(actor, tag)` | 어느 수신 Actor에든 확장 event가 갔다. 수신 시작과 끝도 온다 |
 
 - **상태 순서도 연다.** UE는 C++만 순서를 정한다. Sparks만으로 만드는 게임도 순서를 정할 수 있어야 하므로 연다. `after`가 비면 맨 뒤다.
 - 기능 이름은 `string`이다. 대소문자를 가리지 않는다. 묻는 함수는 없는 이름을 새로 만들지 않는다.
 - 이미 있음, 없음, 사라진 Actor는 보통 일이라 거짓이고 로그가 없다. 잘못된 인자(빈 이름, 빈 상태)와 할당 실패는 거짓에 Warning을 더한다. 확장을 받지 않는 World에서는 처음 한 번 Warning을 남기고 아무것도 하지 않는다.
 - event는 이 객체를 처음 얻은 뒤의 변화만 온다. 지나간 것은 `HasReached`로 묻는다. 스크립트 처리기는 알림이 간 자리가 아니라 그 프레임의 스크립트 차례에 돈다. 그때 기능은 더 나아갔을 수 있다.
-- UE는 상태마다 거르는 delegate 등록을 연다. Sparks에서는 `await`와 조건으로 쓰는 편이 짧다.
+- 두 event는 World 전체의 것이라 듣는 스크립트마다 모든 변화에 한 번씩 돈다. Actor 천이 저마다 듣고 거르면 변화 하나에 천 번이다. World에 하나뿐인 감독 스크립트가 쓴다. 한 Actor의 기능을 기다릴 때는 `WaitForInitState`를 쓴다.
+- **`WaitForInitState`**는 기다리기 하나인 `InitStateWait` 객체를 준다. `feature`가 비면 아무 기능, `state`가 비면 아무 상태다. 이미 이르렀으면 다음 프레임에 끝난다.
+  - `Finished`는 한 번 온다. 끝은 셋이다: 이르렀음, `Cancel`, 더 볼 수 없음(Actor가 사라졌거나 `RemoveReceiver`가 기록을 지웠다). `HasReached()`가 첫째만 참이다.
+  - 알림은 `ActorExtensionSystem`의 프레임(ScriptResume 앞)에 간다. 기다리는 동안과 알린 프레임 동안 `ActorExtensionSystem`이 객체를 붙잡는다. 스크립트의 참조는 붙잡지 않으므로 결과는 `Finished`를 기다린 직후에 읽는다.
+  - Actor가 없으면 null이다. World가 끝나면 기다리던 스크립트와 함께 취소된다.
+- 이 객체를 묶는 데 실패하면(할당 실패) 객체를 주지 않는다. event가 오지 않는 객체를 조용히 주지 않는다. 다음에 다시 얻으면 새로 만든다.
 
 ```sparks
 // PawnData가 준비되기를 기다렸다가 자기 기능을 옮긴다. await 뒤에는 객체를 다시 얻는다.
 async fn Follow() {
-    while (!World.System<ActorExtensionSystem>().HasReached(Owner, "PawnData", Tag("InitState.DataReady"))) {
-        let extensions = World.System<ActorExtensionSystem>();
-        await extensions.InitStateChanged;
+    let ready = Tag("InitState.DataReady");
+    let wait = World.System<ActorExtensionSystem>().WaitForInitState(Owner, "PawnData", ready) ?? return;
+    await wait.Finished;
+    if (!(wait?.HasReached() ?? false)) {
+        return;
     }
 
-    _ = World.System<ActorExtensionSystem>().ChangeInitState(Owner, "Camera", this, Tag("InitState.DataReady"));
+    _ = World.System<ActorExtensionSystem>().ChangeInitState(Owner, "Camera", this, ready);
 }
 ```
 
@@ -164,4 +173,5 @@ async fn Follow() {
 - 할당 실패 주입: 옮겨지거나 그대로이고, 알리지 못한 것은 로그에 남음.
 - 알림 묶음: 기능 7만 개의 `callIfReached`, 기능마다의 상한, 지웠다 새로 만들기를 되풀이하는 처리기, 처리기 안의 맵 전환.
 - 참여자: 밀어 주기만으로 이어진 기다림, 사라지기로 한 참여자, 순서에 없는 상태, 첫 알림 안에서 다시 감시하기.
-- 스크립트: 함수마다 되는 경우와 안 되는 경우, 잘못된 인자의 Warning, event 구독과 거르기, `await`로 기다리기, 맵 전환 뒤의 새 객체.
+- 스크립트: 함수마다 되는 경우와 안 되는 경우, 잘못된 인자의 Warning, event 구독과 거르기, 처리기 안에서 상태 바꾸기와 수신 그만두기, 맵 전환 뒤의 새 객체, 편집·미리보기 World의 Warning 하나.
+- 스크립트의 기다리기: 이미 이름, 나중에 이름, `Cancel`, Actor 파괴, 기록 지우기, 기다리는 중 World 끝.

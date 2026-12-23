@@ -1,11 +1,13 @@
 // Sparks가 쓰는 확장 관리자의 World 객체다(Docs/Design/ModularGameplay 4.7절, MG4).
 #include "../AttachedExtensions.h"
 #include "../ModularGameplayLog.h"
+#include "InitStateWaitRecord.h"
 
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <ModularGameplay/ActorExtensionSubsystem.h>
 #include <ModularGameplay/Script/ActorExtensionSystem.h>
+#include <ModularGameplay/Script/InitStateWait.generated.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <Tags/Tag.generated.h>
@@ -18,53 +20,87 @@ namespace rocks {
 
 ActorExtensionSystem::ActorExtensionSystem(Allocator& allocator) noexcept
     : ScriptWorldSystem(allocator), initStateChanged(allocator), extensionEventSent(allocator),
-      allocator_(&allocator) {
+      allocator_(&allocator), waits_(allocator), ended_(allocator) {
 }
 
 ActorExtensionSystem::~ActorExtensionSystem() noexcept = default;
 
-void ActorExtensionSystem::OnBound() noexcept {
+Result<void> ActorExtensionSystem::OnBound() noexcept {
     ActorExtensionSubsystem* const extensions = Extensions();
     if (extensions == nullptr) {
-        return;
+        return Result<void>::Success();
     }
 
     // 이 객체는 OnReleased에서 둘을 놓은 뒤에만 사라진다.
     const TypeId everyActor = ObjectTypeIdOf<Actor>();
     auto changed = InitStateHandler::TryCreate(
         *allocator_, [this](const InitStateChange& change) noexcept { Forward(change); });
-    if (Check("InitStateChanged",
-              changed ? Result<void>::Success() : Result<void>::Failure(changed.Error()))) {
-        auto watching =
-            extensions->WatchClassInitState(everyActor, {}, {}, Move(changed.Value()), false);
-        if (watching) {
-            watch_ = Move(watching.Value());
-        } else {
-            (void)Fail("InitStateChanged", watching.Error());
-        }
+    if (!changed) {
+        return Result<void>::Failure(changed.Error());
     }
 
+    auto watching =
+        extensions->WatchClassInitState(everyActor, {}, {}, Move(changed.Value()), false);
+    if (!watching) {
+        return Result<void>::Failure(watching.Error());
+    }
+
+    watch_ = Move(watching.Value());
     auto sent = ExtensionHandler::TryCreate(
         *allocator_, [this](World& world, ObjectHandle actor, tags::TagId event) noexcept {
             Forward(world, actor, event);
         });
-    if (Check("ExtensionEventSent",
-              sent ? Result<void>::Success() : Result<void>::Failure(sent.Error()))) {
-        auto added = extensions->AddExtensionHandler(everyActor, Move(sent.Value()));
-        if (added) {
-            handler_ = Move(added.Value());
-        } else {
-            (void)Fail("ExtensionEventSent", added.Error());
-        }
+    if (!sent) {
+        return Result<void>::Failure(sent.Error());
     }
 
+    auto added = extensions->AddExtensionHandler(everyActor, Move(sent.Value()));
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    handler_ = Move(added.Value());
     forwarding_ = true;
+    return Result<void>::Success();
 }
 
 void ActorExtensionSystem::OnReleased() noexcept {
     forwarding_ = false;
     watch_.Reset();
     handler_.Reset();
+    // 기다리던 스크립트는 World가 취소한다. 기록이 사라지면 감시도 풀린다.
+    waits_.Clear();
+    ended_.Clear();
+}
+
+void ActorExtensionSystem::OnFrame() const noexcept {
+    // 지난 프레임에 끝을 알린 것들이다.
+    ended_.Clear();
+    usize kept = 0;
+    for (usize index = 0; index < waits_.Size(); ++index) {
+        const SharedPtr<detail::InitStateWaitRecord> record = waits_[index];
+        const bool ended = record->reached || !record->watch.IsValid();
+        // 자리를 얻지 못한 것은 다음 프레임에 알린다.
+        if (!ended || !ended_.TryPushBack(record)) {
+            waits_[kept++] = record;
+        }
+    }
+
+    // 줄이기는 할당하지 않는다.
+    static_cast<void>(waits_.TryResize(kept));
+    World& world = *BoundWorld();
+    // 알림을 받은 C++가 새로 시작한 것은 waits_에 붙고 다음 프레임에 본다.
+    for (usize index = 0; index < ended_.Size(); ++index) {
+        const SharedPtr<detail::InitStateWaitRecord> record = ended_[index];
+        record->watch.Reset();
+        const ObjectHandle handle = record->wait.Handle();
+        // C++가 객체를 없앴으면 알릴 곳이 없다.
+        static_cast<void>(world.With<InitStateWait>(handle, [&](InitStateWait& wait) noexcept {
+            wait.finished_ = true;
+            wait.reached_ = record->reached;
+            wait.finished.Broadcast(EventContext{world.Objects(), world.Access(), handle});
+        }));
+    }
 }
 
 ActorExtensionSubsystem* ActorExtensionSystem::Extensions() const noexcept {
@@ -299,6 +335,71 @@ WeakObjectRef<Object> ActorExtensionSystem::Implementer(WeakObjectRef<Actor> act
                : WeakObjectRef<Object>();
 }
 
+WeakObjectRef<InitStateWait>
+ActorExtensionSystem::WaitForInitState(WeakObjectRef<Actor> actor, StringView feature,
+                                       const tags::Tag& state) const noexcept {
+    constexpr StringView Function("WaitForInitState");
+    using Started = WeakObjectRef<InitStateWait>;
+    using Record = detail::InitStateWaitRecord;
+    ActorExtensionSubsystem* const extensions = Extensions();
+    if (extensions == nullptr) {
+        return Started();
+    }
+
+    const Optional<tags::TagId> required = ReadTag(Function, state);
+    if (!required.HasValue()) {
+        return Started();
+    }
+
+    const Optional<Name> name = MakeName(Function, feature);
+    if (!name.HasValue()) {
+        return Started();
+    }
+
+    const auto fail = [&](ErrorCode error) noexcept {
+        static_cast<void>(Fail(Function, error));
+        return Started();
+    };
+    auto made = SharedPtr<Record>::TryMake(*allocator_);
+    if (!made) {
+        return fail(made.Error());
+    }
+
+    const SharedPtr<Record> record = made.Value();
+    auto handler = InitStateHandler::TryCreate(
+        *allocator_, [target = WeakPtr<Record>(record)](const InitStateChange&) noexcept {
+            if (const SharedPtr<Record> waiting = target.Lock()) {
+                waiting->reached = true;
+            }
+        });
+    if (!handler) {
+        return fail(handler.Error());
+    }
+
+    World& world = *BoundWorld();
+    auto wait = world.Objects().NewObject<InitStateWait>(world.Access(), TypeIdOf<InitStateWait>());
+    if (!wait) {
+        return fail(wait.Error());
+    }
+
+    const ObjectHandle handle = wait.Value().Handle();
+    record->wait = Move(wait.Value());
+    auto watching = extensions->WatchActorInitState(world, actor.Handle(), name.Value(),
+                                                    required.Value(), Move(handler.Value()), true);
+    if (!watching) {
+        return fail(watching.Error());
+    }
+
+    record->watch = Move(watching.Value());
+    if (auto listed = waits_.TryPushBack(record); !listed) {
+        return fail(listed.Error());
+    }
+
+    static_cast<void>(world.With<InitStateWait>(
+        handle, [&record](InitStateWait& value) noexcept { value.record_ = record; }));
+    return Started(handle);
+}
+
 // --- event ---
 
 void ActorExtensionSystem::Forward(const InitStateChange& change) noexcept {
@@ -323,6 +424,7 @@ void ActorExtensionSystem::Forward(const InitStateChange& change) noexcept {
 
     initStateChanged.Broadcast(EventContext{world.Objects(), world.Access(), Handle()},
                                WeakObjectRef<Actor>(change.actor), feature,
+                               WeakObjectRef<Object>(change.implementer),
                                tags::FromTagId(*world.Tags(), change.state));
 }
 

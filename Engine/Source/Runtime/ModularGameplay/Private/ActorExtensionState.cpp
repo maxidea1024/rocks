@@ -277,9 +277,9 @@ Result<void> ActorExtensionState::AddReceiver(World& world, ObjectHandle actor) 
 
     // 이 뒤에 등록한 처리기는 이 Actor를 ExtensionHandlerAdded로 들었다.
     EventRun run(*this, RunKind::Arriving, key, group.Value()->chain, key.serial);
-    for (; run.level < run.chain->classes.Size(); ++run.level) {
+    for (; run.level < run.chain->LevelCount(); ++run.level) {
         run.told = 0;
-        AttachRequests(key, run.chain->classes[run.level]);
+        AttachRequests(key, run.chain->Level(run.level));
         // 컴포넌트나 처리기가 수신을 그만두게 했으면 남은 단계는 없다.
         if (!IsReceiving(key)) {
             return Result<void>::Success();
@@ -322,7 +322,7 @@ Result<void> ActorExtensionState::RemoveReceiver(World& world, ObjectHandle acto
 void ActorExtensionState::Leave(const ReceiverKey& key, const SharedPtr<ActorClassChain>& chain,
                                 Span<const CreatedComponent> created) noexcept {
     EventRun run(*this, RunKind::Leaving, key, chain, nextSerial_);
-    for (; run.level < chain->classes.Size(); ++run.level) {
+    for (; run.level < chain->LevelCount(); ++run.level) {
         // 처리기가 World를 닫았으면 컴포넌트도 처리기를 부를 곳도 없다.
         if (worldNumber_ != run.world) {
             return;
@@ -330,7 +330,7 @@ void ActorExtensionState::Leave(const ReceiverKey& key, const SharedPtr<ActorCla
 
         run.told = 0;
         for (const CreatedComponent& item : created) {
-            if (item.receiverClass == chain->classes[run.level]) {
+            if (item.receiverClass == chain->Level(run.level)) {
                 DestroyCreated(key.actor, item.component);
             }
         }
@@ -374,7 +374,7 @@ Result<void> ActorExtensionState::CollectReceivers(TypeId receiverClass,
     bool sorted = true;
     uint64 last = 0;
     for (auto [actorClass, group] : groups_) {
-        if (receiverClass != TypeId{} && !group->chain->classes.Contains(receiverClass)) {
+        if (receiverClass != TypeId{} && !group->chain->Matches(receiverClass)) {
             continue;
         }
 

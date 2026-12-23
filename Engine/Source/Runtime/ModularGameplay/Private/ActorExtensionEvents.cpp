@@ -125,7 +125,7 @@ Result<void> ActorExtensionState::SendEvent(World& world, ObjectHandle actor,
 
     EventRun run(*this, RunKind::Sent, ReceiverKey{actor, receiver->serial}, receiver->group->chain,
                  nextSerial_);
-    for (; run.level < run.chain->classes.Size(); ++run.level) {
+    for (; run.level < run.chain->LevelCount(); ++run.level) {
         run.told = 0;
         if (auto sent = Deliver(run, event); !sent) {
             return sent;
@@ -154,8 +154,8 @@ bool ActorExtensionState::EventRun::IsStillToCall(TypeId receiverClass,
         return false;
     }
 
-    for (usize index = level; index < chain->classes.Size(); ++index) {
-        if (chain->classes[index] == receiverClass) {
+    for (usize index = level; index < chain->LevelCount(); ++index) {
+        if (chain->Level(index) == receiverClass) {
             return index != level || serial > told;
         }
     }
@@ -176,7 +176,7 @@ bool ActorExtensionState::IsYetToHearOf(const ReceiverKey& key, TypeId receiverC
 }
 
 Result<void> ActorExtensionState::Deliver(EventRun& run, tags::TagId event) noexcept {
-    const TypeId receiverClass = run.chain->classes[run.level];
+    const TypeId receiverClass = run.chain->Level(run.level);
     const ReceiverClass* entry = classes_.Find(receiverClass);
     if (entry == nullptr || entry->handlers.IsEmpty()) {
         return Result<void>::Success();
@@ -323,7 +323,7 @@ Result<void> ActorExtensionState::Describe(StringBuilderBase& text) const noexce
         const ReceiverKey& key = receivers[index];
         const ExtensionReceiver& receiver = *receivers_.Find(key.actor);
         keep(text.TryAppendFormat("  #{} ", key.actor.slot));
-        keep(AppendTypeName(text, receiver.group->chain->classes[0]));
+        keep(AppendTypeName(text, receiver.group->chain->Level(0)));
         keep(text.TryAppend(":"));
         for (const CreatedComponent& created : receiver.created) {
             keep(text.TryAppendFormat(" #{} ", created.component.slot));

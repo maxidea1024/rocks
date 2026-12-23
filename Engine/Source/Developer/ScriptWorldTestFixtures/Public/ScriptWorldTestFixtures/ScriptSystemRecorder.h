@@ -32,6 +32,8 @@ public:
     uint32 count = 0;
     // 다음 ScriptSystemSecond의 프레임에서 ScriptSystemFirst를 만든다.
     bool createFirstInFrame = false;
+    // 다음 ScriptSystemFirst의 OnBound가 실패한다.
+    bool failFirstBinding = false;
     // 마지막으로 놓은 ScriptSystemFirst다.
     ObjectHandle releasedFirst;
 };

@@ -142,7 +142,7 @@ Result<SharedPtr<InitStateWatch>> ActorInitStates::WatchClass(TypeId actorClass,
     Array<FeatureActorKey> keys(allocator_);
     if (callIfReached) {
         for (auto [actor, record] : actors_) {
-            if (actorClass != root && !record.chain->classes.Contains(actorClass)) {
+            if (!record.chain->Matches(actorClass)) {
                 continue;
             }
 
@@ -177,6 +177,16 @@ Result<SharedPtr<InitStateWatch>> ActorInitStates::WatchClass(TypeId actorClass,
 
     ProcessChanges();
     return made;
+}
+
+bool ActorInitStates::IsWatching(const InitStateWatch& watch) const noexcept {
+    if (watch.removed || watch.actor.IsNull()) {
+        return !watch.removed;
+    }
+
+    // 지우지 않고 사라진 Actor의 기록은 나중에야 버린다(PruneActors).
+    return world_ != nullptr &&
+           (world_->HasActor(watch.actor) || world_->IsEndedForRegeneration(watch.actor));
 }
 
 void ActorInitStates::Release(const SharedPtr<InitStateWatch>& watch) noexcept {

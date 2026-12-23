@@ -37,13 +37,37 @@ ObjectHandle ScriptWorldSubsystem::FindOrCreateSystem(TypeId type) noexcept {
         return ObjectHandle{};
     }
 
-    // 방금 만들어 root로 쥔 객체라 빌리기는 실패하지 않는다.
-    static_cast<void>(
+    // 방금 만들어 root로 쥔 객체라 빌리기는 실패하지 않는다. With는 안쪽 Result를 편다.
+    const auto bound =
         world.With<ScriptWorldSystem>(object, [&world](ScriptWorldSystem& system) noexcept {
             system.world_ = &world;
-            system.OnBound();
-        }));
+            auto ready = system.OnBound();
+            if (!ready) {
+                system.OnReleased();
+                system.world_ = nullptr;
+            }
+
+            return ready;
+        });
+    if (!bound) {
+        Log::Error(LogScriptWorld,
+                   "World {World} could not start the script world system {Type} ({Error})",
+                   world.Name(), type, ErrorCodeName(bound.Error()));
+        DropSystem(type);
+        return ObjectHandle{};
+    }
+
     return object;
+}
+
+void ScriptWorldSubsystem::DropSystem(TypeId type) noexcept {
+    // 묶는 동안 다른 객체가 뒤에 생겼을 수 있다.
+    for (usize index = 0; index < systems_.Size(); ++index) {
+        if (systems_[index].type == type) {
+            static_cast<void>(systems_.TryRemoveAt(index));
+            return;
+        }
+    }
 }
 
 void ScriptWorldSubsystem::RunSystemFrames(World& world) noexcept {

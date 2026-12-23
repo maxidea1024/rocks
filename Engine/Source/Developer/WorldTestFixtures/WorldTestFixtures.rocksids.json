@@ -2056,6 +2056,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::ScriptTagActor::tagged",
+      "id": "b244f6b67b214418a12703090e1b07dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::ScriptTagActor::traits",
       "id": "9d0ebad637f642d881ea3777bad8fc00",
       "aliases": [],

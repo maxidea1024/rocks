@@ -51,6 +51,7 @@ public:
 
     // actor를 수신 Actor로 넣는다. Actor의 클래스부터 Actor 바로 아래까지 부모를 올라가며, 단계마다
     // 그 클래스의 요청을 등록 순서로 붙이고 그 클래스의 처리기에 ExtensionReceiverAdded를 보낸다.
+    // Actor 자신에 단 처리기가 마지막이다.
     // 컴포넌트 하나를 붙이지 못하면 Error 로그를 남기고 나머지를 계속한다. 오류: 게임 World가
     // 아니면 InvalidArgument, 이미 수신 중이면 AlreadyExists, 이 World의 Actor가 아니면
     // StaleHandle, 파괴 대기면 Destroyed, 할당 실패 OutOfMemory.
@@ -77,8 +78,9 @@ public:
                         ComponentRequestFlags flags = ComponentRequestFlags::None) noexcept;
 
     // receiverClass(파생 포함) 수신 Actor의 event를 듣는다. 이미 있는 수신 Actor마다
-    // ExtensionHandlerAdded를 이 처리기에만 바로 부른다. 오류: 빈 처리기, 빈 클래스, 수신 클래스가
-    // Actor 자신이거나 그 파생이 아님 InvalidArgument, 할당 실패 OutOfMemory.
+    // ExtensionHandlerAdded를 이 처리기에만 바로 부른다. 요청과 달리 Actor 자신도 된다 — 모든 수신
+    // Actor를 듣고, 파생 클래스의 처리기보다 늦게 듣는다. 오류: 빈 처리기, 빈 클래스, Actor 파생이
+    // 아님 InvalidArgument, 할당 실패 OutOfMemory.
     //
     // 사용 예:
     //   auto handler = ExtensionHandler::TryCreate(
@@ -92,8 +94,8 @@ public:
     Result<ExtensionHandlerHandle> AddExtensionHandler(TypeId receiverClass,
                                                        ExtensionHandler&& handler) noexcept;
 
-    // actor의 클래스부터 부모로 올라가며 그 클래스의 처리기를 등록 순서로 부른다. 오류: 게임
-    // World가 아니거나 빈 태그면 InvalidArgument, 수신 중이 아니면 NotFound, 처리기 깊이가
+    // actor의 클래스부터 Actor까지 부모로 올라가며 그 클래스의 처리기를 등록 순서로 부른다. 오류:
+    // 게임 World가 아니거나 빈 태그면 InvalidArgument, 수신 중이 아니면 NotFound, 처리기 깊이가
     // MaxExtensionEventDepth를 넘으면 CapacityExceeded(Error 로그), 할당 실패 OutOfMemory.
     Result<void> SendExtensionEvent(World& world, ObjectHandle actor, tags::TagId event) noexcept;
 

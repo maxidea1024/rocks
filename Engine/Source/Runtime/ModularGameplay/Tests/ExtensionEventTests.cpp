@@ -81,12 +81,51 @@ TEST(ExtensionEvent_SendsToTheActorClasses) {
 
     CHECK(extensions.AddExtensionHandler(ObjectTypeIdOf<HeroActor>(), ExtensionHandler{}).Error() ==
           ErrorCode::InvalidArgument);
-    const TypeId bad[] = {TypeId{}, ObjectTypeIdOf<Actor>(), ObjectTypeIdOf<Part>()};
+    const TypeId bad[] = {TypeId{}, ObjectTypeIdOf<Part>()};
     for (const TypeId receiverClass : bad) {
         CHECK(!game.Listen(receiverClass, 'x', trace).IsValid());
     }
 
     CHECK(trace.Took(""));
+}
+
+// Actor 자신에 단 처리기는 모든 수신 Actor를 파생 클래스의 처리기 뒤에 듣는다. 요청은 달 수 없다.
+TEST(ExtensionEvent_ActorHandlersHearEveryReceiver) {
+    EventTrace trace;
+    ExtensionGame game;
+    REQUIRE(game.Start());
+    World& world = game.Current();
+    ActorExtensionSubsystem& extensions = game.Extensions();
+    const ObjectHandle early = game.Spawn<CartActor>();
+    REQUIRE(!early.IsNull());
+    ExtensionHandlerHandle every = game.Listen(ObjectTypeIdOf<Actor>(), 'e', trace);
+    ExtensionHandlerHandle onHero = game.Listen(ObjectTypeIdOf<HeroActor>(), 'h', trace);
+    REQUIRE(every.IsValid() && onHero.IsValid());
+    CHECK(trace.Took("e+"));
+    const ObjectHandle squire = game.Spawn<SquireActor>();
+    CHECK(trace.Took("hAeA"));
+    REQUIRE(!game.Spawn<RockActor>().IsNull());
+    CHECK(trace.Took(""));
+    CHECK(extensions.SendExtensionEvent(world, squire, ExtensionActorReady.Id()).IsOk());
+    CHECK(trace.Took("h!e!"));
+
+    // 클래스가 정확히 Actor인 수신자다.
+    const ObjectHandle plain = game.Spawn<Actor>();
+    REQUIRE(!plain.IsNull() && extensions.AddReceiver(world, plain));
+    CHECK(trace.Took("eA"));
+    CHECK(game.Describes("  rocks::Actor: 1 handlers\n") && game.Describes(" rocks::Actor:\n"));
+    CHECK(extensions.SendExtensionEvent(world, plain, ExtensionActorReady.Id()).IsOk());
+    CHECK(trace.Took("e!"));
+    CHECK(extensions.RemoveReceiver(world, plain).IsOk());
+    CHECK(trace.Took("eR"));
+
+    const auto refused =
+        extensions.AddComponentRequest(ObjectTypeIdOf<Actor>(), ObjectTypeIdOf<Part>());
+    CHECK(!refused && refused.Error() == ErrorCode::InvalidArgument);
+    CHECK(extensions.RemoveReceiver(world, squire).IsOk());
+    CHECK(trace.Took("hReR"));
+    every.Reset();
+    CHECK(trace.Took("e-"));
 }
 
 // 처리기 안에서 자기를 풀고, 다른 처리기를 달고, 수신을 그만둘 수 있다.

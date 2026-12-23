@@ -15,6 +15,17 @@ struct ActorClassChain {
     explicit ActorClassChain(Allocator& allocator) noexcept : classes(allocator) {
     }
 
+    // 확장 event가 거치는 단계의 수다. classes의 단계들 뒤에 Actor 자신이 하나 더 있다(처리기만 달
+    // 수 있다).
+    usize LevelCount() const noexcept {
+        return classes.Size() + 1;
+    }
+
+    TypeId Level(usize index) const noexcept;
+
+    // 이 클래스가 receiverClass 자신이거나 그 파생인지다.
+    bool Matches(TypeId receiverClass) const noexcept;
+
     Array<TypeId> classes;
 };
 

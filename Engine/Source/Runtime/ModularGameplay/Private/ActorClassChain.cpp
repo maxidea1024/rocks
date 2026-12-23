@@ -7,6 +7,14 @@
 
 namespace rocks::detail {
 
+TypeId ActorClassChain::Level(usize index) const noexcept {
+    return index < classes.Size() ? classes[index] : ObjectTypeIdOf<Actor>();
+}
+
+bool ActorClassChain::Matches(TypeId receiverClass) const noexcept {
+    return receiverClass == ObjectTypeIdOf<Actor>() || classes.Contains(receiverClass);
+}
+
 Result<SharedPtr<ActorClassChain>> ReadActorClassChain(TypeRegistry& types, Allocator& allocator,
                                                        TypeId actorClass) noexcept {
     using Output = Result<SharedPtr<ActorClassChain>>;

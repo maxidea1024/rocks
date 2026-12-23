@@ -22,7 +22,7 @@ public:
     ROCKS_FUNCTION(ScriptCallable, Pure) bool IsBound() const noexcept;
 
 protected:
-    void OnBound() noexcept override;
+    Result<void> OnBound() noexcept override;
     void OnReleased() noexcept override;
     void OnFrame() const noexcept override;
 

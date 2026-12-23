@@ -6,7 +6,8 @@ ScriptWorldSystem::ScriptWorldSystem(Allocator& allocator) noexcept {
     (void)allocator;
 }
 
-void ScriptWorldSystem::OnBound() noexcept {
+Result<void> ScriptWorldSystem::OnBound() noexcept {
+    return Result<void>::Success();
 }
 
 void ScriptWorldSystem::OnReleased() noexcept {

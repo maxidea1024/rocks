@@ -280,6 +280,26 @@ TEST(ScriptWorldSystem_AbstractBaseStopsTheScript) {
     CHECK(bumps && bumps.Value() == 1);
 }
 
+// 묶지 못한 객체는 주지 않고, 다음에 얻을 때 새로 만든다.
+TEST(ScriptWorldSystem_FailedBindingIsRetried) {
+    Logs logs;
+    ScriptSystemRecorder recorder;
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    recorder.failFirstBinding = true;
+    CHECK(fixture.System(TypeIdOf<ScriptSystemFirst>()).IsNull());
+    CHECK(logs.Errors() == 1 && logs.Contains("could not start the script world system"));
+    REQUIRE(recorder.count == 2);
+    CHECK(recorder.calls[0] == ScriptSystemCall::FirstBound);
+    CHECK(recorder.calls[1] == ScriptSystemCall::FirstReleased);
+    recorder.Clear();
+    REQUIRE(fixture.Tick() && recorder.count == 0);
+    CHECK(!fixture.System(TypeIdOf<ScriptSystemFirst>()).IsNull());
+    REQUIRE(fixture.Tick() && recorder.count == 2);
+    CHECK(recorder.calls[1] == ScriptSystemCall::FirstFrame);
+    CHECK(logs.Errors() == 1);
+}
+
 // 만든 순으로 프레임마다 부르고(일시 정지 중에도), World가 끝나면 거꾸로 놓는다.
 TEST(ScriptWorldSystem_FramesAndRelease) {
     ScriptSystemRecorder recorder;

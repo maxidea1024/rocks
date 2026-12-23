@@ -262,13 +262,18 @@ TEST(InitState_WatchesChangeInsideTheirFirstCall) {
         const ObjectHandle rock = game.Spawn<RockActor>();
         REQUIRE(game.Change(rock, game.b, InitTestOne.Id()));
         REQUIRE(game.Change(rock, game.c, InitTestOne.Id()));
-        auto added = world.AddComponent<TestInitComponent>(rock);
+        // 이름은 깨어나기 전에 정한다.
+        auto added = world.AddComponentDeferred<TestInitComponent>(rock);
         REQUIRE(added);
         const ObjectHandle part = added.Value();
         REQUIRE(world.With<TestInitComponent>(part, [&](TestInitComponent& component) noexcept {
             component.feature = game.a;
+            component.watches = false;
             component.heardAct = watchesAgain ? InitHeardAct::Watch : InitHeardAct::Unregister;
             component.watchNext = game.c;
+        }));
+        REQUIRE(world.FinishAddingComponent(part));
+        REQUIRE(world.With<TestInitComponent>(part, [&](TestInitComponent& component) noexcept {
             return component.participation.Watch(component, game.b, {}, true);
         }));
         CHECK(CountsOf(game, part).heard == 1);

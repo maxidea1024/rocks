@@ -366,7 +366,7 @@ public abstract class TestsModule : ModuleRules
         // The component request tests (Docs/Design/ModularGameplay section 3.8, MG2) run a game with the engine and the dump command in a
         // settings context. The init state tests (section 4.8, MG3) use the participants of the fixture module and
         // the script tests (MG4) compile Sparks sources against a session subsystem shared with the GameplayInteractions tests.
-        ["ModularGameplay"] = ["Config", "ConfigTestFixtures", "Engine", "ModularGameplayTestFixtures", "ScriptRuntime", "ScriptWorld", "SparksCompiler",
+        ["ModularGameplay"] = ["Config", "ConfigTestFixtures", "Engine", "GameplayInteractions", "ModularGameplayTestFixtures", "ScriptRuntime", "ScriptWorld", "SparksCompiler",
             "SparksTestHost"],
         // The diagnostics tests watch the endpoints of the connection bed and run the net.* console commands in a settings context.
         ["NetDiagnostics"] = ["Config", "ConfigTestFixtures", "NetTestFixtures"],

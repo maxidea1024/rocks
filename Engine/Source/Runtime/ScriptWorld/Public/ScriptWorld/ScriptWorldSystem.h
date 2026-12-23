@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Result.h>
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
 
@@ -41,8 +42,9 @@ public:
     }
 
 protected:
-    // World에 묶였다. 아직 스크립트에 주기 전이다.
-    virtual void OnBound() noexcept;
+    // World에 묶였다. 아직 스크립트에 주기 전이다. 실패하면 OnReleased를 부르고 버린다 — 스크립트는
+    // 객체를 받지 못하고(Error 로그), 다음에 얻을 때 새로 만든다.
+    virtual Result<void> OnBound() noexcept;
     // World가 끝난다. BoundWorld는 이 함수가 끝날 때까지 유효하다.
     virtual void OnReleased() noexcept;
     // 프레임마다 ScriptResume 단계의 재개 앞에서 한 번이다. 일시 정지 중에도 부른다. 여기서 발행한

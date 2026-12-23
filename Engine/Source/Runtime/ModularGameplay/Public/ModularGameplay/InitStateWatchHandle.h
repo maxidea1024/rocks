@@ -24,7 +24,7 @@ public:
     InitStateWatchHandle(const InitStateWatchHandle&) = delete;
     InitStateWatchHandle& operator=(const InitStateWatchHandle&) = delete;
 
-    // 아직 감시하는지다. 감시하던 Actor의 기록이 지워졌거나 관리자가 사라졌으면 거짓이다.
+    // 아직 감시하는지다. 감시하던 Actor나 그 기록이 사라졌거나, 관리자가 사라졌으면 거짓이다.
     bool IsValid() const noexcept;
 
     // 감시를 지금 푼다. 비어 있으면 아무것도 하지 않는다.

@@ -1,7 +1,9 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/Error.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
@@ -10,6 +12,7 @@
 #include <Meta/Annotations.h>
 #include <ModularGameplay/ExtensionHandlerHandle.h>
 #include <ModularGameplay/InitStateWatchHandle.h>
+#include <ModularGameplay/Script/InitStateWait.h>
 #include <Object/Event.h>
 #include <Object/ObjectRefs.h>
 #include <ScriptWorld/ScriptWorldSystem.h>
@@ -34,10 +37,10 @@ struct InitStateChange;
 //
 // 사용 예(Sparks — PawnData가 준비되기를 기다린다. await 뒤에는 이 객체를 다시 얻는다):
 //   let ready = Tag("InitState.DataReady");
-//   while (!World.System<ActorExtensionSystem>().HasReached(Owner, "PawnData", ready)) {
-//       let extensions = World.System<ActorExtensionSystem>();
-//       await extensions.InitStateChanged;
-//   }
+//   let extensions = World.System<ActorExtensionSystem>();
+//   let wait = extensions.WaitForInitState(Owner, "PawnData", ready) ?? return;
+//   await wait.Finished;
+//   if (!(wait?.HasReached() ?? false)) { return; } // Actor가 사라졌다
 //   _ = World.System<ActorExtensionSystem>().ChangeInitState(Owner, "Camera", this, ready);
 ROCKS_CLASS(ScriptType)
 class ROCKS_MODULARGAMEPLAY_API ActorExtensionSystem final : public ScriptWorldSystem {
@@ -98,19 +101,30 @@ public:
     WeakObjectRef<Object> Implementer(WeakObjectRef<Actor> actor,
                                       StringView feature) const noexcept;
 
+    // actor의 feature가 state나 그 뒤에 이르기를 기다린다. 이미 이르렀으면 다음 프레임에 끝난다.
+    // feature가 비면 아무 기능, state가 비면 아무 상태다. Actor가 없으면 null이다.
+    ROCKS_FUNCTION(ScriptCallable)
+    WeakObjectRef<InitStateWait> WaitForInitState(WeakObjectRef<Actor> actor, StringView feature,
+                                                  const tags::Tag& state) const noexcept;
+
     // --- event ---
+    //
+    // 둘 다 World 전체의 것이라, 듣는 스크립트마다 모든 변화에 한 번씩 돈다. World에 하나뿐인
+    // 스크립트가 쓴다. 한 Actor의 기능을 기다릴 때는 WaitForInitState를 쓴다.
 
     // 이 World의 어느 Actor의 기능이든 상태가 바뀌었다(UE FActorInitStateChangedBPDelegate). 이
     // 객체를 처음 얻은 뒤의 변화만 온다. 지나간 것은 HasReached로 묻는다.
-    ROCKS_PROPERTY(ScriptAssignable, Params = "actor,feature,state")
-    Event<WeakObjectRef<Actor>, const String&, const tags::Tag&> initStateChanged;
+    ROCKS_PROPERTY(ScriptAssignable, Params = "actor,feature,implementer,state")
+    Event<WeakObjectRef<Actor>, const String&, WeakObjectRef<Object>, const tags::Tag&>
+        initStateChanged;
     // 어느 수신 Actor에든 확장 event가 갔다. 수신 시작과 끝도 온다.
     ROCKS_PROPERTY(ScriptAssignable, Params = "actor,tag")
     Event<WeakObjectRef<Actor>, const tags::Tag&> extensionEventSent;
 
 protected:
-    void OnBound() noexcept override;
+    Result<void> OnBound() noexcept override;
     void OnReleased() noexcept override;
+    void OnFrame() const noexcept override;
 
 private:
     // 이 World의 관리자다. 없으면 처음 한 번 Warning을 남기고 null이다.
@@ -134,6 +148,10 @@ private:
     ROCKS_NATIVE() Allocator* allocator_;
     ROCKS_NATIVE() InitStateWatchHandle watch_;
     ROCKS_NATIVE() ExtensionHandlerHandle handler_;
+    // 끝나지 않은 기다리기와, 끝을 알린 뒤 다음 프레임까지 붙잡는 것이다. 함수가 모두 const라
+    // mutable이다.
+    ROCKS_NATIVE() mutable Array<SharedPtr<detail::InitStateWaitRecord>> waits_;
+    ROCKS_NATIVE() mutable Array<SharedPtr<detail::InitStateWaitRecord>> ended_;
     // 처리기를 달고 떼는 동안 오는 등록 알림은 넘기지 않는다.
     ROCKS_NATIVE() bool forwarding_ = false;
     ROCKS_NATIVE() mutable bool warnedMissing_ = false;

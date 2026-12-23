@@ -30,8 +30,12 @@ bool IsGone(ErrorCode error) noexcept {
 
 Result<void> ActorExtensionState::CheckReceiverClass(TypeId receiverClass) const noexcept {
     const TypeId root = ObjectTypeIdOf<Actor>();
-    if (receiverClass == TypeId{} || receiverClass == root) {
+    if (receiverClass == TypeId{}) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (receiverClass == root) {
+        return Result<void>::Success();
     }
 
     // 아직 등록되지 않은 클래스(스크립트)는 받는다.
@@ -75,7 +79,8 @@ Result<void> ActorExtensionState::AddRequest(TypeId receiverClass, TypeId compon
         return checked;
     }
 
-    if (componentClass == TypeId{}) {
+    // 모든 수신 Actor에 붙이는 요청은 거의 늘 실수라 막는다(3.3절).
+    if (componentClass == TypeId{} || receiverClass == ObjectTypeIdOf<Actor>()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

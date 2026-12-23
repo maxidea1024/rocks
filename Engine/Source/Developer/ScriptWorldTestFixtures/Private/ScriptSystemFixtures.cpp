@@ -69,8 +69,15 @@ void ScriptSystemFirst::RequestFrame() const noexcept {
     frameRequested_ = true;
 }
 
-void ScriptSystemFirst::OnBound() noexcept {
+Result<void> ScriptSystemFirst::OnBound() noexcept {
     ScriptSystemRecorder::Record(ScriptSystemCall::FirstBound);
+    ScriptSystemRecorder* const recorder = ScriptSystemRecorder::Current();
+    if (recorder != nullptr && recorder->failFirstBinding) {
+        recorder->failFirstBinding = false;
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
 }
 
 void ScriptSystemFirst::OnReleased() noexcept {
@@ -104,9 +111,10 @@ bool ScriptSystemSecond::IsBound() const noexcept {
     return BoundWorld() != nullptr;
 }
 
-void ScriptSystemSecond::OnBound() noexcept {
+Result<void> ScriptSystemSecond::OnBound() noexcept {
     host_ = BoundWorld()->GetSubsystem<ScriptWorldSubsystem>();
     ScriptSystemRecorder::Record(ScriptSystemCall::SecondBound);
+    return Result<void>::Success();
 }
 
 void ScriptSystemSecond::OnReleased() noexcept {

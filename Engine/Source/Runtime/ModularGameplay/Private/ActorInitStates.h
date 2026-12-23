@@ -119,6 +119,8 @@ public:
                                                  tags::TagId required, InitStateHandler&& handler,
                                                  bool callIfReached) noexcept;
     void Release(const SharedPtr<InitStateWatch>& watch) noexcept;
+    // watch가 앞으로 알림을 받을 수 있는지다. 감시하던 Actor가 사라졌으면 거짓이다.
+    bool IsWatching(const InitStateWatch& watch) const noexcept;
 
     // actor의 참여자를 돌기 시작한다. 기록이 없거나 이미 도는 중이면 0이고, 도는 중이면 도는 쪽이
     // 한 바퀴 더 돌게 한다. 받은 번호로 끝낸다.

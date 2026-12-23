@@ -27,7 +27,7 @@ public:
     ROCKS_PROPERTY(ScriptAssignable) Event<> framed;
 
 protected:
-    void OnBound() noexcept override;
+    Result<void> OnBound() noexcept override;
     void OnReleased() noexcept override;
     void OnFrame() const noexcept override;
 

@@ -194,6 +194,8 @@ private:
     void ReleaseContext() noexcept;
     // 만든 순으로 ScriptWorldSystem::OnFrame을 부른다(19.16절).
     void RunSystemFrames(World& world) noexcept;
+    // 묶지 못한 객체를 목록에서 뺀다.
+    void DropSystem(TypeId type) noexcept;
     // 만든 역순으로 ScriptWorldSystem을 놓는다. 문맥 객체를 놓기 전에 부른다.
     void ReleaseSystems() noexcept;
     // Initialize 실패를 되돌린다: 만든 service를 끝내고 문맥·관찰자를 비우고 session을

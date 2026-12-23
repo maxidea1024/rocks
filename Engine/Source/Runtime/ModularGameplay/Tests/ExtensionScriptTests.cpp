@@ -23,13 +23,17 @@ namespace {
 // 이 객체를 쓰는 Sparks에 보이는 것이다. 생성한 schema와 같고 쓰지 않는 멤버만 뺐다.
 constexpr StringView ExtensionScriptSchema =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
-{ "name": "Object", "id": @{Object}, "kind": "object" },
-{ "name": "Actor", "id": @{Actor}, "kind": "object", "base": "Object", "scriptExtensible": true },
+{ "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
 { "name": "ScriptWorldSystem", "id": @{ScriptWorldSystem}, "kind": "object" },
 { "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "functions": [
   { "name": "System", "id": @{ScriptWorldContext:System}, "typeParameters": [ { "name": "T", "constraint": "ScriptWorldSystem" } ], "returns": "T", "pure": true } ] },
+{ "name": "InitStateWait", "id": @{InitStateWait}, "kind": "object", "events": [
+  { "name": "Finished", "id": @{InitStateWait.finished} } ], "functions": [
+  { "name": "IsFinished", "id": @{InitStateWait:IsFinished}, "returns": "bool", "pure": true },
+  { "name": "HasReached", "id": @{InitStateWait:HasReached}, "returns": "bool", "pure": true },
+  { "name": "Cancel", "id": @{InitStateWait:Cancel} } ] },
 { "name": "ActorExtensionSystem", "id": @{ActorExtensionSystem}, "kind": "object", "base": "ScriptWorldSystem", "events": [
-  { "name": "InitStateChanged", "id": @{ActorExtensionSystem.initStateChanged}, "parameters": [ { "name": "actor", "type": "Actor?" }, { "name": "feature", "type": "string" }, { "name": "state", "type": "Tag?" } ] },
+  { "name": "InitStateChanged", "id": @{ActorExtensionSystem.initStateChanged}, "parameters": [ { "name": "actor", "type": "Actor?" }, { "name": "feature", "type": "string" }, { "name": "implementer", "type": "Object?" }, { "name": "state", "type": "Tag?" } ] },
   { "name": "ExtensionEventSent", "id": @{ActorExtensionSystem.extensionEventSent}, "parameters": [ { "name": "actor", "type": "Actor?" }, { "name": "tag", "type": "Tag?" } ] } ], "functions": [
   { "name": "AddReceiver", "id": @{ActorExtensionSystem:AddReceiver}, "parameters": [ { "name": "actor", "type": "Actor?" } ], "returns": "bool" },
   { "name": "RemoveReceiver", "id": @{ActorExtensionSystem:RemoveReceiver}, "parameters": [ { "name": "actor", "type": "Actor?" } ], "returns": "bool" },
@@ -42,6 +46,7 @@ constexpr StringView ExtensionScriptSchema =
   { "name": "RemoveFeatures", "id": @{ActorExtensionSystem:RemoveFeatures}, "parameters": [ { "name": "actor", "type": "Actor?" }, { "name": "implementer", "type": "Object?" } ], "returns": "bool" },
   { "name": "InitState", "id": @{ActorExtensionSystem:InitState}, "parameters": [ { "name": "actor", "type": "Actor?" }, { "name": "feature", "type": "string" } ], "returns": "Tag?", "pure": true },
   { "name": "HasReached", "id": @{ActorExtensionSystem:HasReached}, "parameters": [ { "name": "actor", "type": "Actor?" }, { "name": "feature", "type": "string" }, { "name": "state", "type": "Tag?" } ], "returns": "bool", "pure": true },
+  { "name": "WaitForInitState", "id": @{ActorExtensionSystem:WaitForInitState}, "parameters": [ { "name": "actor", "type": "Actor?" }, { "name": "feature", "type": "string" }, { "name": "state", "type": "Tag?" } ], "returns": "InitStateWait?" },
   { "name": "HaveAllReached", "id": @{ActorExtensionSystem:HaveAllReached}, "parameters": [ { "name": "actor", "type": "Actor?" }, { "name": "state", "type": "Tag?" }, { "name": "excluding", "type": "string" } ], "returns": "bool", "pure": true },
   { "name": "Implementer", "id": @{ActorExtensionSystem:Implementer}, "parameters": [ { "name": "actor", "type": "Actor?" }, { "name": "feature", "type": "string" } ], "returns": "Object?", "pure": true } ] }
 ] })";
@@ -145,7 +150,7 @@ class Watcher : Actor {
     var Departures: int32 = 0;
     var Pings: int32 = 0;
 
-    on Source.InitStateChanged(actor: Actor?, feature: string, state: Tag?) {
+    on Source.InitStateChanged(actor: Actor?, feature: string, implementer: Object?, state: Tag?) {
         if (actor == Target && feature == "A" && state == Tag("Test.InitState.Two")) {
             Twos = Twos + 1;
         } else {
@@ -164,19 +169,46 @@ class Watcher : Actor {
     }
 }
 
+// 알림 안에서 상태를 이어서 바꾸고 수신을 그만두게 한다.
+class Reactor : Actor {
+    var Source: ActorExtensionSystem? = null;
+    var Calls: int32 = 0;
+
+    on Source.InitStateChanged(actor: Actor?, feature: string, implementer: Object?, state: Tag?) {
+        Calls = Calls + 1;
+        let extensions = World.System<ActorExtensionSystem>();
+        if (state == Tag("Test.InitState.One") && implementer == null) {
+            _ = extensions.ChangeInitState(actor, feature, this, Tag("Test.InitState.Two"));
+        } else if (state == Tag("Test.InitState.Two") && implementer == this) {
+            _ = extensions.RemoveReceiver(actor);
+        }
+    }
+}
+
 // 다른 기능이 이를 때까지 기다린 뒤 자기 상태를 옮긴다.
 class Follower : Actor {
     var Target: Actor? = null;
-    var Waits: int32 = 0;
+    // 0이 아니면 바로 그만둔다.
+    var Quits: int32 = 0;
+    // 1은 기다리는 중, 2는 이르렀음, 3은 이르지 못하고 끝남, 4는 시작하지 못함이다.
+    var State: int32 = 0;
 
     async fn Follow() {
-        while (!World.System<ActorExtensionSystem>().HasReached(Target, "A", Tag("Test.InitState.Three"))) {
-            let extensions = World.System<ActorExtensionSystem>();
-            await extensions.InitStateChanged;
-            Waits = Waits + 1;
-        }
+        State = 4;
+        let extensions = World.System<ActorExtensionSystem>();
+        if (let wait = extensions.WaitForInitState(Target, "A", Tag("Test.InitState.Three"))) {
+            State = 1;
+            if (Quits != 0) {
+                wait.Cancel();
+            }
 
-        _ = World.System<ActorExtensionSystem>().ChangeInitState(Target, "B", this, Tag("Test.InitState.One"));
+            await wait.Finished;
+            State = 3;
+            if (wait?.HasReached() ?? false) {
+                State = 2;
+                _ = World.System<ActorExtensionSystem>().ChangeInitState(Target, "B", this, Tag("Test.InitState.One"));
+            }
+        }
     }
 
     on Start() {
@@ -186,12 +218,21 @@ class Follower : Actor {
 )spark";
 
 constexpr StringView ScriptNames[] = {
-    "Checker",      "Checker.Checks",  "Checker.Failed", "Stateful",           "Ordering",
-    "Receiving",    "Careless",        "Watcher",        "Watcher.Source",     "Watcher.Target",
-    "Watcher.Twos", "Watcher.Others",  "Watcher.Pings",  "Watcher.Departures", "Watcher.Arrivals",
-    "Follower",     "Follower.Target", "Follower.Waits"};
+    "Checker",        "Checker.Checks", "Checker.Failed", "Stateful",           "Ordering",
+    "Receiving",      "Careless",       "Watcher",        "Watcher.Source",     "Watcher.Target",
+    "Watcher.Twos",   "Watcher.Others", "Watcher.Pings",  "Watcher.Departures", "Watcher.Arrivals",
+    "Reactor",        "Reactor.Source", "Reactor.Calls",  "Follower",           "Follower.Target",
+    "Follower.Quits", "Follower.State"};
 
 constexpr script_runtime::NamedProgram Program{ScriptText, ScriptNames};
+
+// Follower.State의 값이다.
+enum class Following : uint8 {
+    Waiting = 1,
+    Reached,
+    Ended,
+    NotStarted
+};
 
 // 프로그램을 붙인 게임이다. 컴파일한 모듈은 게임보다 오래 산다.
 struct ScriptGame {
@@ -242,6 +283,38 @@ struct ScriptGame {
                                              Program.IdOf(name), value);
     }
 
+    bool SetInt(ObjectHandle object, StringView name, int64 number) noexcept {
+        FieldValue value(allocator);
+        value.kind = ValueKind::Int32;
+        value.signedInteger = number;
+        World& world = game.Current();
+        return script_runtime::SetFieldValue(world.Objects(), world.Access(), object,
+                                             Program.IdOf(name), value);
+    }
+
+    // target의 기능 A를 기다리는 Follower를 만들고 기다리기 시작할 때까지 돌린다.
+    ObjectHandle Follow(ObjectHandle target, bool quits = false) noexcept {
+        const ObjectHandle follower = Spawn("Follower", [&](ObjectHandle actor) noexcept {
+            return SetObject(actor, "Follower.Target", target) &&
+                   SetInt(actor, "Follower.Quits", quits ? 1 : 0);
+        });
+        return !follower.IsNull() && Frames(StartFrames) ? follower : ObjectHandle{};
+    }
+
+    bool Frames(uint32 count) noexcept {
+        for (uint32 frame = 0; frame < count; ++frame) {
+            if (!game.engine->RunFrame()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    bool Is(ObjectHandle follower, Following state) noexcept {
+        return IntIs(follower, "Follower.State", static_cast<int64>(state));
+    }
+
     bool IntIs(ObjectHandle object, StringView name, int64 expected) noexcept {
         World& world = game.Current();
         return script_runtime::IntFieldIs(world.Objects(), world.Access(), allocator, object,
@@ -260,6 +333,9 @@ struct ScriptGame {
         return game.Current().GetSubsystem<ScriptWorldSubsystem>()->FindOrCreateSystem(
             TypeIdOf<ActorExtensionSystem>());
     }
+
+    // 시작한 스크립트가 기다리고, 이미 끝난 기다리기의 알림까지 받는 프레임 수다.
+    static constexpr uint32 StartFrames = 3;
 
     SystemAllocator allocator;
     script_runtime::Compiled compiled;
@@ -321,6 +397,26 @@ TEST(ExtensionScript_EventsReachScripts) {
     CHECK(logs.Took(0));
 }
 
+// 스크립트가 알림 안에서 상태를 바꾸면 그 변화도 듣고, 수신을 그만두게 할 수 있다.
+TEST(ExtensionScript_HandlersMayChangeStates) {
+    ExtensionLogs logs;
+    ScriptGame script;
+    REQUIRE(script.Begin());
+    InitGame& game = script.game;
+    const ObjectHandle hero = game.Spawn<HeroActor>();
+    const ObjectHandle system = script.System();
+    const ObjectHandle reactor = script.Spawn("Reactor", [&](ObjectHandle actor) noexcept {
+        return script.SetObject(actor, "Reactor.Source", system);
+    });
+    REQUIRE(!hero.IsNull() && !reactor.IsNull() && script.Frames(1));
+    REQUIRE(game.Change(hero, game.a, InitTestOne.Id()));
+    REQUIRE(script.Frames(3));
+    CHECK(script.IntIs(reactor, "Reactor.Calls", 2));
+    CHECK(!game.Extensions().IsReceiver(hero));
+    CHECK(!game.Extensions().InitStateOf(hero, game.a).IsValid());
+    CHECK(logs.Took(0));
+}
+
 // 스크립트가 다른 기능을 기다렸다가 자기 상태를 옮긴다.
 TEST(ExtensionScript_WaitsForOtherFeatures) {
     ExtensionLogs logs;
@@ -328,21 +424,91 @@ TEST(ExtensionScript_WaitsForOtherFeatures) {
     REQUIRE(script.Begin());
     InitGame& game = script.game;
     const ObjectHandle rock = game.Spawn<RockActor>();
-    const ObjectHandle follower = script.Spawn("Follower", [&](ObjectHandle actor) noexcept {
-        return script.SetObject(actor, "Follower.Target", rock);
-    });
+    const ObjectHandle other = game.Spawn<RockActor>();
+    const ObjectHandle follower = script.Follow(rock);
     REQUIRE(!follower.IsNull());
-    REQUIRE(game.engine->RunFrame());
+    // 앞의 상태, 다른 기능, 다른 Actor는 깨우지 않는다.
     REQUIRE(game.Change(rock, game.a, InitTestOne.Id()));
-    REQUIRE(game.engine->RunFrame());
-    CHECK(script.IntIs(follower, "Follower.Waits", 1));
+    REQUIRE(game.Change(rock, game.c, InitTestFour.Id()));
+    REQUIRE(game.Change(other, game.a, InitTestFour.Id()));
+    REQUIRE(script.Frames(2));
+    CHECK(script.Is(follower, Following::Waiting));
     CHECK(!game.Extensions().InitStateOf(rock, game.b).IsValid());
     REQUIRE(game.Change(rock, game.a, InitTestThree.Id()));
-    REQUIRE(game.engine->RunFrame());
-    CHECK(script.IntIs(follower, "Follower.Waits", 2));
+    // 알리기 전에 되돌아가도 이른 것이다.
+    REQUIRE(game.Change(rock, game.a, InitTestOne.Id()));
+    REQUIRE(script.Frames(1));
+    CHECK(script.Is(follower, Following::Reached));
     CHECK(game.Extensions().InitStateOf(rock, game.b) == InitTestOne.Id());
     CHECK(game.Extensions().ImplementerOf(rock, game.b) == follower);
+
+    // 이미 이르렀으면 바로 끝난다.
+    REQUIRE(game.Change(rock, game.a, InitTestFour.Id()));
+    const ObjectHandle late = script.Follow(rock);
+    REQUIRE(!late.IsNull());
+    CHECK(script.Is(late, Following::Reached));
     CHECK(logs.Took(0));
+}
+
+// 이를 수 없게 된 기다리기는 이르지 못하고 끝난다.
+TEST(ExtensionScript_WaitsEndWithoutTheState) {
+    ExtensionLogs logs;
+    ScriptGame script;
+    REQUIRE(script.Begin());
+    InitGame& game = script.game;
+    const ObjectHandle rock = game.Spawn<RockActor>();
+    const ObjectHandle quitter = script.Follow(rock, true);
+    const ObjectHandle nobody = script.Follow({});
+    REQUIRE(!quitter.IsNull() && !nobody.IsNull());
+    CHECK(script.Is(quitter, Following::Ended));
+    CHECK(script.Is(nobody, Following::NotStarted));
+
+    const ObjectHandle forgotten = script.Follow(rock);
+    REQUIRE(!forgotten.IsNull() && game.Extensions().RemoveActorFeatures(game.Current(), rock));
+    REQUIRE(script.Frames(1));
+    CHECK(script.Is(forgotten, Following::Ended));
+
+    // RemoveReceiver 없이 사라진 Actor다. 기록은 아직 남아 있다.
+    const ObjectHandle orphan = script.Follow(rock);
+    REQUIRE(!orphan.IsNull());
+    CHECK(script.Is(orphan, Following::Waiting));
+    REQUIRE(game.Current().DestroyActor(rock) && script.Frames(2));
+    CHECK(script.Is(orphan, Following::Ended));
+    CHECK(logs.Took(0));
+}
+
+// 기다리는 스크립트가 있어도 World가 조용히 끝난다.
+TEST(ExtensionScript_WorldsCloseWhileScriptsWait) {
+    ExtensionLogs logs;
+    ScriptGame script;
+    REQUIRE(script.Begin());
+    InitGame& game = script.game;
+    const ObjectHandle follower = script.Follow(game.Spawn<RockActor>());
+    REQUIRE(!follower.IsNull());
+    CHECK(script.Is(follower, Following::Waiting));
+    REQUIRE(game.OpenAnotherWorld() && script.Frames(2));
+    CHECK(script.Is(script.Follow(game.Spawn<RockActor>()), Following::Waiting));
+    CHECK(logs.Took(0));
+}
+
+// 확장을 받지 않는 World의 객체는 처음 한 번 알리고 빈 답을 준다.
+TEST(ExtensionScript_PreviewWorldsWarnOnce) {
+    ExtensionLogs logs;
+    ScriptGame script;
+    REQUIRE(script.Begin());
+    REQUIRE(script.game.OpenAnotherWorld(WorldKind::Preview));
+    CHECK(logs.Took(0));
+    const ObjectHandle rock = script.game.Spawn<RockActor>();
+    const ObjectHandle system = script.System();
+    REQUIRE(!rock.IsNull() && !system.IsNull());
+    const auto answered = script.game.Current().With<ActorExtensionSystem>(
+        system, [&](const ActorExtensionSystem& extensions) noexcept {
+            const WeakObjectRef<Actor> actor(rock);
+            return !extensions.AddReceiver(actor) && !extensions.IsReceiver(actor) &&
+                   extensions.WaitForInitState(actor, "A", {}).Handle().IsNull();
+        });
+    CHECK(answered && answered.Value());
+    CHECK(logs.Took(0, 1));
 }
 
 // 맵을 바꾸면 앞 World의 객체는 감시를 놓고, 새 World의 객체가 이어 듣는다.

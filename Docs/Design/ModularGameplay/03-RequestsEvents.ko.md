@@ -39,7 +39,7 @@ void HeroPawn::OnDestroy(EndPlayReason) noexcept {
 }
 ```
 
-- `AddReceiver`는 Actor의 클래스에서 시작해 `Actor` 바로 아래까지 부모를 올라가며, 단계마다 그 클래스의 요청을 등록 순서로 처리하고 그 클래스의 event 처리기에 `ReceiverAdded`를 보낸다. 파생 쪽이 먼저다(UE와 같다).
+- `AddReceiver`는 Actor의 클래스에서 시작해 `Actor` 바로 아래까지 부모를 올라가며, 단계마다 그 클래스의 요청을 등록 순서로 처리하고 그 클래스의 event 처리기에 `ReceiverAdded`를 보낸다. 파생 쪽이 먼저다(UE와 같다). 마지막으로 `Actor` 자신에 단 처리기에 보낸다. 요청은 `Actor` 단계에 올 수 없다(3.3절).
 - 이미 수신 중이면 `AlreadyExists`, 파괴 대기면 `Destroyed`다.
 - `RemoveReceiver`는 이 관리자가 그 Actor에 만든 컴포넌트를 모두 파괴 요청하고, 처리기에 `ReceiverRemoved`를 보내고, 그 Actor의 초기화 상태 기록(4장)을 지운다. 클래스 단계마다 컴포넌트를 떼고 알린다. 처리기를 부르기 전에 수신 목록에서 먼저 빼므로, 처리기 안의 새 요청은 이 Actor에 붙지 않는다. 수신 중이 아니면 `NotFound`다.
 - `OnAwake`가 `AddExtensionReceiver` 뒤에 실패하면 그 Actor는 `OnDestroy`를 받지 않는다. 실패를 돌려주기 전에 `RemoveExtensionReceiver`를 부른다.
@@ -54,7 +54,7 @@ void HeroPawn::OnDestroy(EndPlayReason) noexcept {
 - 첫 요청이 오면 지금 World의 수신 Actor 가운데 그 클래스(파생 포함)에 바로 붙인다. 붙이기 하나가 실패해도 요청은 남고 나머지 Actor에는 붙인다. 실패는 Actor마다 Error 로그로 남기되 요청 하나에 여덟 번까지다.
 - 오류: 빈 클래스, 수신 클래스가 `Actor` 자신이거나 Actor 파생이 아님, 컴포넌트 클래스가 Component 파생이 아니거나 추상이면 `InvalidArgument`. 같은 키에 flag가 다르면 `InvalidArgument`(MGD6). 등록되지 않은 타입은 붙일 때 검사한다.
 
-`Actor` 자신을 막는 까닭은 UE와 같다. 모든 수신 Actor에 붙는 요청은 거의 늘 실수다.
+`Actor` 자신을 막는 까닭은 UE와 같다. 모든 수신 Actor에 붙는 요청은 거의 늘 실수다. event 처리기는 `Actor` 자신에도 달 수 있다. 듣기만 하므로 아무것도 바꾸지 않고, 모든 수신 Actor를 보는 쪽(4.7절의 스크립트 객체, 진단 도구)이 쓴다.
 
 ### 3.3.1 handle
 
@@ -121,7 +121,7 @@ flag 때문에 만들지 않은 Actor는 기록하지 않는다. 먼저 있던 �
 | `ActorExtension.ExtensionRemoved`(`ExtensionHandlerRemoved`) | 처리기 handle이 사라질 때, 수신 Actor마다 그 처리기에만 |
 | `ActorExtension.ActorReady`(`ExtensionActorReady`) | 엔진은 보내지 않는다. 게임이 "이 Actor는 확장할 준비가 됐다"고 알릴 때 쓰는 공용 이름이다 |
 
-- `SendExtensionEvent`는 Actor 클래스부터 부모로 올라가며 그 클래스의 처리기를 등록 순서로 부른다. 수신 중이 아닌 Actor에는 `NotFound`다. 빈 태그는 `InvalidArgument`다.
+- `SendExtensionEvent`는 Actor 클래스부터 부모로 올라가며 그 클래스의 처리기를 등록 순서로 부른다. `Actor` 자신에 단 처리기가 마지막이다. 수신 중이 아닌 Actor에는 `NotFound`다. 빈 태그는 `InvalidArgument`다.
 - 게임은 자기 태그를 정의해 보내면 된다.
 - 처리기 안에서 event를 다시 보낼 수 있다. 깊이가 64를 넘으면 `CapacityExceeded`로 거절하고 Error 로그를 남긴다. 처리기 둘이 서로를 끝없이 부르는 실수를 스택이 넘치기 전에 잡는다. 상한에 걸리면 가장 바깥 처리기가 돌아올 때까지 새 처리기를 부르지 않는다. 갈래마다 상한까지 다시 내려가면 끝나지 않기 때문이다.
 - 수신 시작과 끝의 알림이 실패해도 `AddReceiver`·`RemoveReceiver`는 성공한다. 이유는 로그에 남는다.
@@ -133,6 +133,7 @@ flag 때문에 만들지 않은 Actor는 기록하지 않는다. 먼저 있던 �
 ### 3.7.1 UE와 다른 점
 
 - `RemoveReceiver`가 클래스 단계마다 컴포넌트를 떼고 알린다. UE는 컴포넌트를 모두 지운 뒤 알린다.
+- `Actor` 자신에 처리기를 달 수 있다. UE는 요청과 처리기 모두 막는다.
 - 수신 중이 아닌 Actor에 보낸 `SendExtensionEvent`는 `NotFound`다. UE는 수신 여부를 보지 않고 처리기를 부른다.
 - `ExtensionAdded`·`ExtensionRemoved`는 수신 Actor에만 온다. UE는 World의 모든 그 클래스 Actor를 돈다.
 - 엔진이 끝날 때도 처리기를 풀면 `ExtensionRemoved`가 온다. World가 살아 있는 동안이다. UE는 종료 중이면 건너뛴다.
@@ -148,6 +149,7 @@ flag 때문에 만들지 않은 Actor는 기록하지 않는다. 먼저 있던 �
 - handle이 GameInstance보다 오래 살기, 이동한 handle, `Reset` 두 번.
 - 컴포넌트 `OnAwake` 안에서 요청 놓기·새 요청·수신 해제. 처리기 안에서 자기 handle 놓기·다른 처리기 등록·event 재전송·깊이 상한.
 - SceneComponent 붙이기: root 있음·없음.
+- `Actor` 자신의 처리기: 모든 수신 Actor를 마지막에 들음, 클래스가 정확히 `Actor`인 수신자와 그 진단, 요청은 거절.
 - 잘못된 인자와 등록되지 않은 컴포넌트 타입, 등록 실패하는 컴포넌트.
 - `RemoveReceiver` 없이 파괴된 Actor의 기록 정리와 Warning.
 - 재생성한 Actor: 컴포넌트가 둘로 늘지 않고, 만들지 못한 것은 다시 붙고, event가 오지 않고, 그 사이 놓은 요청의 것은 사라짐. 밖에서 등록한 수신 Actor, 컴포넌트 단독 재생성, 만들지 못한 Actor도.
