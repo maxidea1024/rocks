@@ -1,0 +1,92 @@
+# Smart Object — 6. 상호작용 실행
+
+[목차](README.ko.md)
+
+## 6. SMO6 — GameplayInteractions
+
+예약한 자리로 가서 정의에 적힌 StateTree를 돌리고, 끝나거나 끊기면 자리를 비운다.
+
+UE 5.8 원본: `GI/Private/GameplayInteractionContext.cpp`·`GameplayInteractionStateTreeSchema.cpp`·`AI/AITask_UseGameplayInteraction.cpp`·`StateTree/*.cpp`, `GBS/Private/AI/BTTask_FindAndUseGameplayBehaviorSmartObject.cpp`.
+
+### 6.1 행동 정의와 스키마
+
+`StateTreeInteractionBehavior`(`SmartObjectBehaviorDefinition` 파생)는 `StateTreeReference` 하나를 가진다. 정의를 로드하면 StateTree도 같이 로드된다. 실행 사본은 StateTree template과 바꾼 매개변수를 가진다. 스키마가 `InteractionStateTreeSchema`가 아니면 정의 만들기 Error다. UE는 시작할 때 안다.
+
+`InteractionStateTreeSchema`의 문맥 data(이름과 id는 UE와 같다):
+
+| 이름 | 형식 |
+|---|---|
+| `ContextActor` | `contextActorClass`(기본 Actor) — 사용자 |
+| `SmartObjectActor` | `smartObjectActorClass`(기본 Actor) — 객체의 주인 |
+| `SmartObjectClaimedHandle` | `SmartObjectClaimHandle` |
+| `SlotEntranceHandle` | `SmartObjectEntranceHandle` |
+| `AbortContext` | `InteractionAbortContext{InteractionAbortReason reason}` |
+
+노드는 표준 노드 다섯 종류와 AI task·condition을 받는다(`StateTreeAiComponentSchema`와 같다). 상호작용 노드의 기반 `InteractionTask`·`InteractionCondition`은 이 스키마만 받는다.
+
+### 6.2 실행
+
+`InteractionRunner`가 template·instance data·문맥 값을 가지고 `Activate`·`Tick`·`Deactivate`·`SendEvent`를 한다(UE `FGameplayInteractionContext`).
+
+- `Activate`: 문맥 Actor의 클래스를 확인하고, 자리 값에 `InteractionSlotUser{actor}`를 두고, tree를 시작한다. 이미 돌면 `Busy`다.
+- `Deactivate`: tree를 멈춘다. `AbortContext`의 까닭은 멈추기 전에 넣으므로 나가는 노드가 읽는다. 자리 값의 사용자를 지운다.
+- 노드 콜백 안에서 부르면 멈추기는 StateTree의 미룬 Stop으로 간다. 시작과 Tick은 `Busy`다.
+- 사용자나 객체의 주인이 없어지는 중에도 나가는 노드는 그 Actor를 볼 수 있다(`StateTreeWorldAccess::BeginExit`).
+
+중단 까닭 `InteractionAbortReason`: `None`, `External`(쓰는 쪽이 멈춤), `SlotInvalidated`(자리가 없어지거나 빼앗김). UE 이름은 `ExternalAbort`·`InternalAbort`다.
+
+### 6.3 AI task
+
+`AiTaskUseSmartObject`(`AiTask` 파생, 우선순위 High). 설정: `claim`, `moveTo`(`None`·`Slot`·`Entrance`), `lockAiLogic`(참), 입구 요청 값.
+
+1. 활성화: 예약이 유효한지 보고 무효화 구독을 둔다.
+2. `Entrance`(기본)면 5장으로 입구를 찾아 간다. 그 자리에 입구가 하나도 적혀 있지 않으면 자리 위치로 간다. 입구가 있는데 모두 무효면 실패다. 이동은 `AiTaskMoveTo`(경로 찾기, 부분 경로 없음)다.
+3. 도착하면 `OccupySlot<StateTreeInteractionBehavior>` 뒤 `InteractionRunner`를 시작한다. 입구로 갔으면 `SlotEntranceHandle`에 그 입구가 든다.
+4. Tick마다 tree를 돌리고, 끝나면 task를 끝낸다.
+5. 끝날 때: 멈추고 → 자리를 비우고 → `succeeded` 또는 `failed` → `finished`를 보낸다. 이동 실패면 `moveToFailed`가 먼저다. 성공은 tree가 Succeeded로 끝났고 중단이 없을 때다.
+
+무효화 알림이 오면 이동을 취소하거나 tree를 `SlotInvalidated`로 멈추고 실패로 끝난다. 이때 자리는 이미 비었거나 없어졌으므로 해제하지 않는다. `RequestAbort()`는 `External`로 같은 길을 간다.
+
+자리를 비우는 책임은 task에 있다. 활성화 전에 버려진 task도 예약을 푼다. UE는 활성화하지 않은 task가 버려지면 예약이 남는다.
+
+### 6.4 behavior tree task
+
+`BtTaskFindAndUseSmartObject`: `activityRequirements`(`TagQuery`), `claimPriority`(Normal), `eqsRequest`(선택), `radius`(500), `moveTo`.
+
+- EQS 질의가 있으면 돌려서 결과 순서대로 예약을 시도한다. 결과 형식은 7.1절의 Smart Object item이어야 한다.
+- 없으면 Pawn 위치 ± radius 상자에서 찾아 순서대로 시도한다. 사용자 태그는 Pawn의 `ITagOwner`에서 얻는다.
+- 처음 예약한 자리로 6.3절 task를 만든다. 하나도 예약하지 못하면 실패다.
+- task의 끝이 노드의 성공·실패다. 노드를 중단하면 질의나 task를 취소한다.
+
+UE의 이 노드는 끝 알림을 따로 받지 않아서, 이동이나 사용이 실패해도 기본 동작(`UBTTaskNode::OnGameplayTaskDeactivated`)대로 성공으로 끝난다. Rocks는 task의 결과를 그대로 준다.
+
+### 6.5 StateTree 노드
+
+모두 `InteractionTask`·`InteractionCondition` 파생이고 Tick하지 않는다(UE와 같다).
+
+| Rocks | 하는 일 |
+|---|---|
+| `FindSlotTask` | 연결 태그나 활동 태그로 같은 객체의 다른 자리를 찾는다. 못 찾으면 실패 |
+| `FindSlotEntranceTask` | 5장으로 입구를 찾아 transform과 태그를 내보낸다 |
+| `GetSlotEntranceTagsTask` | 입구 handle의 태그 |
+| `GetSlotActorTask` | 그 자리를 쓰는 Actor. `failIfNotFound`(참) |
+| `ModifySlotTagTask` | 들어갈 때·나올 때·성공이나 실패로 나올 때 자리 태그를 더하거나 뺀다. 기본은 들어갈 때 하고 나올 때 되돌린다 |
+| `SetSlotEnabledTask` | 같은 시점 규칙으로 자리를 켜거나 끈다 |
+| `SendSlotEventTask` | 자리에 event를 보낸다 |
+| `ListenSlotEventsTask` | 자리의 event를 tree event로 넘긴다 |
+| `SyncSlotTagStateTask` | 지켜보는 태그가 없어지면 중단 event를 자리와 tree 양쪽에 한 번 보낸다. 나갈 때 아직 보내지 않았으면 보낸다 |
+| `SyncSlotTagTransitionTask` | 상대 자리가 From 태그를 달면 자리에, To 태그를 달면 tree에 전환 event를 보낸다 |
+| `MatchSlotTagsCondition`·`QuerySlotTagsCondition`·`IsSlotHandleValidCondition` | 자리의 활동 태그나 실행 태그 비교, handle 확인 |
+
+`ModifySlotTagTask`의 Add는 이미 있던 태그를 나올 때 지우지 않는다. 실제로 더했을 때만 되돌린다. UE는 Remove만 그렇게 한다.
+
+event 구독은 자리 단위로 풀고, 노드가 나간 뒤 온 event는 약한 문맥이 거른다.
+
+### 6.6 시험
+
+- 끝까지: 찾기 → 예약 → 입구로 이동 → 앉기 StateTree → 성공 → 자리가 빈다. 가짜 이동이 아니라 실제 navmesh 장면으로 한 번 한다.
+- 끊기: 이동 중과 실행 중에 각각 객체 파괴, 레벨 언로드, 더 높은 우선순위의 예약, `RequestAbort`, Pawn 파괴, behavior tree 중단. 모두 자리 상태와 `AbortContext`, 끝 알림의 순서와 수를 본다.
+- 활성화하지 않고 버린 task가 예약을 푼다.
+- 두 사용자의 동기화: `SyncSlotTagTransitionTask` 둘로 악수 순서를 맞춘다.
+- 노드마다 시점 다섯 가지, handle이 옛것일 때 실패.
+- 스키마가 다른 StateTree의 정의는 만들기가 실패한다.

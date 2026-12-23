@@ -1,0 +1,95 @@
+# Smart Object — 1. 범위·모듈·단계·결정
+
+[목차](README.ko.md)
+
+## 1. 범위와 구조
+
+### 1.1 하는 것
+
+- 자리(slot)와 쓰는 방법을 데이터로 적은 에셋 `SmartObjectDefinition`.
+- 자리를 찾고 예약하고 비우는 World subsystem `SmartObjectSubsystem`.
+- 자리를 골라도 되는지 보는 조건 식(`WorldConditions` 모듈). Smart Object 밖에서도 쓴다.
+- 자리로 가는 입구를 고르고 navmesh·바닥·겹침으로 확인하기.
+- 예약한 자리를 AI가 쓰는 AI task, behavior tree task, StateTree 스키마와 노드, EQS 생성기.
+
+### 1.2 하지 않는 것
+
+| 항목 | 까닭 |
+|---|---|
+| UE `GameplayBehaviors` 플러그인(행동 객체를 돌리는 옛 방식) | 실험 플러그인이고 UE도 StateTree 상호작용으로 옮겼다. 같은 일을 6장이 한다(SMOD2) |
+| Targeting System으로 찾기(`FindSmartObjectsInTargetingRequest`) | Rocks에 Targeting System이 없다. Actor 목록으로 찾기(4.7절)가 같은 결과를 낸다 |
+| Mass 사용자(`FSmartObjectMassHandle` 등) | 군중 기반 CR52를 기다린다 |
+| 그리기 컴포넌트 넷과 gameplay debugger | CR23(디버그 그리기)을 기다린다 |
+| 에디터 정의 편집기 | Strata 몫이다. 편집에 쓸 데이터와 검사는 이 묶음이 준다 |
+| montage 재생·contextual animation 노드 | 애니메이션 기반(CR42)을 기다린다 |
+
+### 1.3 모듈
+
+| 모듈(`Engine/Source/Runtime/`) | 하는 일 | 의존 |
+|---|---|---|
+| `WorldConditions` | 조건 식(UE `WorldConditions`) | ObjectRuntime |
+| `SmartObjects` | 정의·subsystem·컴포넌트·입구·EQS(UE `SmartObjectsModule`) | WorldConditions, World, Tags, Gameplay, Ai, SpatialIndex, AssetRuntime, EngineAssets |
+| `GameplayInteractions` | StateTree로 상호작용하기(UE `GameplayInteractionsModule`과 `GameplayBehaviorSmartObjectsModule`의 task) | SmartObjects, StateTree, GameplayStateTree, Ai |
+
+`WorldConditions`는 World를 모른다. World·subsystem은 쓰는 쪽이 서비스로 준다(2.4절). StateTree의 객체 접근과 같은 길이다.
+
+에셋과 실행 사본을 나눈다. 정의 에셋은 편집 데이터만 저장하고, 로드 쪽이 불변 사본 `SmartObjectTemplate`을 만든다. behavior tree(AID)·StateTree(SRD2)와 같다.
+
+### 1.4 이름 대응
+
+| UE | Rocks |
+|---|---|
+| `FWorldConditionBase` | `WorldCondition`(에셋 하위 객체) + `WorldRuntimeCondition`(실행) |
+| `FWorldConditionQueryDefinition` | `WorldConditionQuery` |
+| `FWorldConditionQuerySharedDefinition` | `WorldConditionTemplate` |
+| `FWorldConditionQueryState` + `FWorldConditionContext` | `WorldConditionState` |
+| `FWorldConditionContextData` | `WorldConditionContext` |
+| `FWorldConditionResultInvalidationHandle` | `WorldConditionInvalidator` |
+| `USmartObjectDefinition` | `SmartObjectDefinition` |
+| `FSmartObjectHandle`·`FSmartObjectSlotHandle`·`FSmartObjectClaimHandle` | `SmartObjectHandle`·`SmartObjectSlotHandle`·`SmartObjectClaimHandle` |
+| `MarkSlotAsClaimed`·`MarkSlotAsOccupied`·`MarkSlotAsFree` | `ClaimSlot`·`OccupySlot`·`ReleaseSlot` |
+| `USmartObjectSubsystem` | `SmartObjectSubsystem` |
+| `USmartObjectComponent`·`USmartObjectUserComponent` | `SmartObjectComponent`·`SmartObjectUserComponent` |
+| `USmartObjectSlotValidationFilter` | `SmartObjectSlotValidationFilter` |
+| `FSmartObjectSlotEntranceAnnotation` | `SmartObjectSlotEntrance` |
+| `FSmartObjectSlotLinkAnnotation` | `SmartObjectSlotLink` |
+| `FSmartObjectAnnotation_SlotUserCollision` | `SmartObjectSlotUserCollision` |
+| `UGameplayInteractionSmartObjectBehaviorDefinition` | `StateTreeInteractionBehavior` |
+| `UGameplayInteractionStateTreeSchema` | `InteractionStateTreeSchema` |
+| `UAITask_UseGameplayInteraction` | `AiTaskUseSmartObject` |
+| `UBTTask_FindAndUseGameplayBehaviorSmartObject` | `BtTaskFindAndUseSmartObject` |
+| `ASmartObjectPersistentCollection` | `SmartObjectCollection` |
+
+### 1.5 단계
+
+| 단계 | 내용 | 장 | 선행 |
+|---|---|---|---|
+| SMO0 | 이 설계 | 전체 | — |
+| SMO1 | `WorldConditions` 모듈 | 2 | — |
+| SMO2 | `SmartObjects` 모듈 골격, 정의 에셋, 실행 사본, 검사 | 3 | SMO1 |
+| SMO3 | subsystem(등록·예약·점유·해제·켜고 끄기·태그·event·자리 값·찾기), `SmartObjectComponent` | 4.1–4.9 | SMO2 |
+| SMO4 | 선택 조건 연결: 조건 스키마, 태그 조건 셋 | 4.10 | SMO3 |
+| SMO5 | 입구·검증 filter·`SmartObjectUserComponent` | 5 | SMO3 |
+| SMO6 | `GameplayInteractions`: 행동 정의, 스키마, 노드, AI task, behavior tree task | 6 | SMO3, SMO5 |
+| SMO7 | EQS 생성기, Sparks 함수와 event | 7.1·7.2 | SMO4, SMO6 |
+| SMO8 | 정의 매개변수와 override, 모음(언로드돼도 남는 객체) | 7.3·7.4 | SMO3, 월드 스트리밍 |
+
+### 1.6 결정
+
+| ID | 결정 | 까닭 |
+|---|---|---|
+| SMOD1 | 조건은 에셋 하위 객체이고 동작은 실행 객체가 가진다. UE처럼 가상 함수를 가진 struct로 하지 않는다 | behavior tree·StateTree·EQS 노드와 같은 모양이라 에디터·쿠킹·Sparks가 그대로 쓴다. Rocks 리플렉션 struct는 가상 함수를 두지 않는다 |
+| SMOD2 | 행동은 StateTree 상호작용 하나로 돌린다. 다른 방식은 `SmartObjectBehaviorDefinition`을 파생해 더한다 | 1.2절 |
+| SMOD3 | 실행 handle은 번호와 세대다(UE는 GUID). 언로드돼도 남는 객체만 고정 id를 따로 가진다(7.4절) | 찾기·예약마다 GUID 해시를 하지 않는다. 옛 handle을 세대로 바로 안다 |
+| SMOD4 | event를 보낸 뒤에는 객체·자리를 handle로 다시 찾는다. 부르는 동안 참조를 쥐지 않는다 | 받는 쪽이 그 객체를 없애거나 다시 예약할 수 있다. UE는 참조를 쥔 채 보낸다 |
+| SMOD5 | 조건 활성화가 실패하면 식은 거짓이고 다음 평가 때 다시 시도한다 | UE는 실패한 상태를 비워 조건 수가 0이 되고, 그 뒤로 조건이 없는 것처럼 통과한다 |
+| SMOD6 | 공간 색인은 `SpatialIndex`의 `LooseOctree`를 쓴다. UE의 선택 가능한 분할 클래스는 두지 않는다 | 이미 있는 모듈이다. 색인을 바꿔 끼울 요구가 없다 |
+| SMOD7 | 찾은 결과의 순서는 등록 순서, 그다음 자리 번호다. 하나만 찾기는 첫 결과다 | UE는 격자 순서이고 마지막 것을 준다. 실행마다 같은 결과가 나와야 한다 |
+| SMOD8 | 끄는 까닭 태그의 테이블은 World마다 둔다. 16개를 넘으면 오류다 | UE는 전역 테이블이고 넘치면 멈춘다 |
+| SMOD9 | AI task는 자리에 입구가 있으면 입구로 간다. 없으면 자리로 간다 | UE는 자리 위치로만 가서, 입구는 노드가 따로 찾아야 한다. EIP 24.2절이 접근 경로를 정의에 넣으라고 한다 |
+
+### 1.7 개정 이력
+
+| 개정 | 내용 |
+|---|---|
+| 1 | 첫 설계(2026-12-23) |
