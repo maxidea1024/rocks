@@ -152,3 +152,4 @@ Actor마다 `SceneComponent`가 둘이다. 메시·물리처럼 편입할 때 �
 - 개정 12(2026-12-23): WS8 가운데 셀별 navigation 자료의 셀 쪽 자리를 정함 — 공간 자료(3.11절). 나머지는 내비게이션 8장이다.
 - 개정 13(2026-12-23): 공간 자료 issue의 번호 칸 `region`(3.11절 5), 셀의 navigation 자료를 읽는 때(4.3.1·4.10절 — NV9b).
 - 개정 14(2026-12-23): CM11 `StreamingSourceComponent` 구현에 맞춤. 모듈 자리, 자리·등록 규칙, 편집, 뒤에 하는 것(2.6.4절).
+- 개정 15(2026-12-24): `StreamingSourceComponent::IsStreamingCompleted`를 더함(2.6.4절).

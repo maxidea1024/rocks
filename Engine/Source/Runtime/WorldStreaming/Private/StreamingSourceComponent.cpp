@@ -9,6 +9,7 @@
 #include <World/World.h>
 #include <WorldStreaming/StreamingSourceComponent.generated.h>
 #include <WorldStreaming/StreamingSourceComponent.h>
+#include <WorldStreaming/WorldStreamingSubsystem.h>
 
 // Actor에 붙이는 스트리밍 소스다(Docs/Design/WorldStreaming 2.6.4절).
 namespace rocks {
@@ -75,6 +76,21 @@ Result<void> StreamingSourceComponent::SetShapes(Span<const StreamingSourceShape
     }
 
     return AssignShapes(copied);
+}
+
+Result<bool> StreamingSourceComponent::IsStreamingCompleted() const noexcept {
+    const auto* const streaming =
+        HasWorld() ? GetWorld().GetSubsystem<WorldStreamingSubsystem>() : nullptr;
+    if (streaming == nullptr || !streamingSourceEnabled_) {
+        return Result<bool>::Success(true);
+    }
+
+    Array<StreamingSource> sources(GetWorld().Objects().ObjectAllocator());
+    if (auto added = AppendStreamingSources(sources); !added) {
+        return Result<bool>::Failure(added.Error());
+    }
+
+    return streaming->IsStreamingCompleted(sources.View());
 }
 
 Result<void>

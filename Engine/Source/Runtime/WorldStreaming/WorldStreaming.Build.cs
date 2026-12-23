@@ -4,7 +4,7 @@ using Rocks.Build.Rules;
 // World streaming runtime (Docs/Design/WorldStreaming chapter 4): picks the streaming cells around the streaming sources of a game world,
 // orders them and moves them in and out of the world (UE UWorldPartitionSubsystem and UWorldPartitionStreamingPolicy). The cell data comes
 // from LevelAssets, the sources and the map settings from World. Gameplay and component modules do not depend on this module; they offer
-// sources through World. StreamingSourceComponent lives here because it will ask the subsystem whether its cells are ready (WS6). Generated headers are
+// sources through World. StreamingSourceComponent lives here because it asks the subsystem whether its cells are ready. Generated headers are
 // <WorldStreaming/*.generated.h>, module registration is rocks::generated::WorldStreaming::RegisterModuleTypes (called by
 // RegisterWorldStreamingTypes), and the identity spec is WorldStreaming.rocksids.json.
 public sealed class WorldStreaming : EngineModuleRules

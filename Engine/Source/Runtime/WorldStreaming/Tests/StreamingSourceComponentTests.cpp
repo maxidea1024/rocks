@@ -124,6 +124,45 @@ TEST(StreamingSourceComponent_LoadsCellsAroundItsActor) {
     CHECK(scene.StateOf(1) == StreamingCellState::Unloaded);
 }
 
+// 이 소스의 셀만 묻는다. 묻는 것은 셀을 읽게 하지 않는다.
+TEST(StreamingSourceComponent_AnswersCompletion) {
+    StreamingScene scene({.cells = 2});
+    REQUIRE(scene.ready && RegisterWorldStreamingTypes(scene.modules));
+    scene.control.instant = false;
+    scene.provider.count = 0;
+    World& world = *scene.world;
+    const ObjectHandle actor = SpawnAt(world, Vec3d(CellSpacing, 0.0, 0.0), Quatd::Identity());
+    REQUIRE(!actor.IsNull());
+    auto source = world.AddComponent<StreamingSourceComponent>(actor);
+    REQUIRE(source);
+    // 답이 참이면 1, 거짓이면 0, 오류면 -1이다.
+    const auto asked = [&]() noexcept {
+        const auto answer = world.With<StreamingSourceComponent>(
+            source.Value(), [](const StreamingSourceComponent& value) noexcept {
+                return value.IsStreamingCompleted();
+            });
+        return answer ? static_cast<int32>(answer.Value()) : -1;
+    };
+    CHECK(asked() == 0);
+    REQUIRE(scene.Frame());
+    CHECK(asked() == 0 && scene.control.cells[1].starts == 1);
+    scene.control.cells[1].ready = true;
+    REQUIRE(scene.Frame());
+    CHECK(asked() == 1);
+
+    // 옮긴 자리의 셀은 아직 읽지 않았다.
+    REQUIRE(world.With<Actor>(actor, [&](Actor& value) noexcept {
+        return world.With<SceneComponent>(value.RootComponent(), [](SceneComponent& root) noexcept {
+            return root.SetRelativeLocation(Vec3d{});
+        });
+    }));
+    CHECK(asked() == 0 && scene.control.cells[0].starts == 0);
+    REQUIRE(world.With<StreamingSourceComponent>(
+        source.Value(),
+        [](StreamingSourceComponent& value) noexcept { value.SetStreamingSourceEnabled(false); }));
+    CHECK(asked() == 1);
+}
+
 TEST(StreamingSourceComponent_CopiesItsFields) {
     SourceWorld fixture(WorldKind::Game);
     REQUIRE(fixture.world);

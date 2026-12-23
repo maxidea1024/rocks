@@ -45,6 +45,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::StreamingSourceComponent::IsStreamingCompleted",
+      "id": "f09b5c32f92f45358353908b862e1ed4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::StreamingSourceComponent::SetPriority",
       "id": "b5310ee08668496889ad20f808030341",
       "aliases": [],

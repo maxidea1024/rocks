@@ -99,6 +99,16 @@ public:
     //   (void)source.SetShapes(Span<const StreamingSourceShape>(&near, 1));
     Result<void> SetShapes(Span<const StreamingSourceShape> shapes) noexcept;
 
+    // 이 소스가 고르는 셀이 모두 targetState에 이르렀는지다(UE IsStreamingCompleted). 지금 자리와
+    // 값으로 묻고, 셀을 읽기 시작하지는 않는다. 위치와 무관한 셀은 층 상태만큼 늘 본다. 소스가
+    // 꺼졌거나, World에 없거나, 맵이 스트리밍 레벨이 아니면 참이다. 읽지 못한 셀이 있으면 계속
+    // 거짓이다. 오류: 자리가 비유한 값이면 InvalidArgument, 할당 실패.
+    //
+    // 사용 예(목적지에 둔 소스가 다 읽으면 옮기기):
+    //   auto ready = source.IsStreamingCompleted();
+    //   if (ready && ready.Value()) { ... }
+    ROCKS_FUNCTION(ScriptCallable) Result<bool> IsStreamingCompleted() const noexcept;
+
     // 소유 Actor의 지금 자리로 소스 하나를 더한다. 꺼져 있거나 World 밖이면 더하지 않는다. 오류:
     // 할당 실패.
     Result<void> AppendStreamingSources(Array<StreamingSource>& out) const noexcept override;
