@@ -142,8 +142,8 @@ TEST(AnimationCompositionCook_Failures) {
     CHECK(missing.failure.code == AssetDiagnosticCode::MissingDependency);
 }
 
-// Build 의존: 스켈레톤, 두 클립, 가산 클립의 기준 클립, Custom 블렌드 커브다. 비어 있는 클립과
-// 커브는 건너뛴다(만들다 만 에셋도 저장해야 한다). 클립의 의존은 그대로 스켈레톤뿐이다.
+// Build 의존: 컴포지션은 스켈레톤, 두 클립, Custom 블렌드 커브다. 비어 있는 클립과 커브는
+// 건너뛴다(만들다 만 에셋도 저장해야 한다). 클립은 스켈레톤과 가산 기준 클립이다.
 TEST(AnimationCompositionCook_BuildDependencies) {
     CookFixture fixture;
     REQUIRE(fixture.ready);
@@ -153,7 +153,7 @@ TEST(AnimationCompositionCook_BuildDependencies) {
     AssetTypeHookTable table(fixture.env.allocator, fixture.env.types);
     Array<AssetTypeHookRegistration> tokens(fixture.env.allocator);
     REQUIRE(RegisterAnimationTypeHooks(nullptr, table, tokens));
-    CHECK(tokens.Size() == 2);
+    CHECK(tokens.Size() == 3);
     const TypeId type = GeneratedType<AnimationComposition>::Id();
     const AssetId id = asset_test::FixedId(CompositionPackageId);
     AssetDependencySink full(fixture.env.allocator);
@@ -165,7 +165,8 @@ TEST(AnimationCompositionCook_BuildDependencies) {
           full.Dependencies()[2].asset == asset_test::FixedId(RecoverPackageId) &&
           full.Dependencies()[3].asset == asset_test::FixedId(CurvePackageId));
 
-    // 가산 클립이면 기준 클립도 의존이고, Custom이 아닌 블렌드의 커브는 의존이 아니다.
+    // 기준 클립은 컴포지션이 아니라 그것을 가리키는 클립의 의존이다. Custom이 아닌 블렌드의 커브는
+    // 의존이 아니다.
     SceneAsset base;
     REQUIRE(scene.CreateClip(BasePackageId, 30, 1.0f, base));
     REQUIRE(scene.MakeAdditive(scene.swing, AdditiveBasePose::Scaled, base.object));
@@ -173,15 +174,22 @@ TEST(AnimationCompositionCook_BuildDependencies) {
     AssetDependencySink additive(fixture.env.allocator);
     REQUIRE(table.CollectBuildDependencies(registry, access, scene.composition.object, type, id,
                                            additive));
-    REQUIRE(additive.Dependencies().Size() == 4);
+    REQUIRE(additive.Dependencies().Size() == 3);
     CHECK(additive.Dependencies()[1].asset == asset_test::FixedId(SwingPackageId) &&
-          additive.Dependencies()[2].asset == asset_test::FixedId(RecoverPackageId) &&
-          additive.Dependencies()[3].asset == asset_test::FixedId(BasePackageId));
+          additive.Dependencies()[2].asset == asset_test::FixedId(RecoverPackageId));
+    const AssetId swingId = asset_test::FixedId(SwingPackageId);
+    AssetDependencySink scaled(fixture.env.allocator);
+    REQUIRE(table.CollectBuildDependencies(registry, access, scene.swing.object, ClipType(),
+                                           swingId, scaled));
+    REQUIRE(scaled.Dependencies().Size() == 2);
+    CHECK(scaled.Dependencies()[0].asset == asset_test::FixedId(SkeletonPackageId) &&
+          scaled.Dependencies()[1].asset == asset_test::FixedId(BasePackageId));
+    // 기준 클립을 쓰지 않는 기준 pose면 참조가 남아 있어도 의존이 아니다.
     REQUIRE(scene.MakeAdditive(scene.swing, AdditiveBasePose::RefPose, base.object));
     AssetDependencySink referencePose(fixture.env.allocator);
-    REQUIRE(table.CollectBuildDependencies(registry, access, scene.composition.object, type, id,
-                                           referencePose));
-    CHECK(referencePose.Dependencies().Size() == 3);
+    REQUIRE(table.CollectBuildDependencies(registry, access, scene.swing.object, ClipType(),
+                                           swingId, referencePose));
+    CHECK(referencePose.Dependencies().Size() == 1);
 
     REQUIRE(asset_test::WithBorrow<AnimationComposition>(
         registry, scene.composition.object, [&](AnimationComposition& value) noexcept {
@@ -193,11 +201,7 @@ TEST(AnimationCompositionCook_BuildDependencies) {
     REQUIRE(table.CollectBuildDependencies(registry, access, scene.composition.object, type, id,
                                            partial));
     CHECK(partial.Dependencies().Size() == 2);
-    AssetDependencySink clip(fixture.env.allocator);
-    REQUIRE(table.CollectBuildDependencies(registry, access, scene.swing.object, ClipType(),
-                                           asset_test::FixedId(SwingPackageId), clip));
-    CHECK(clip.Dependencies().Size() == 1);
-    // 둘째 등록(컴포지션)만 겹쳐도 첫째 등록이 남지 않는다.
+    // 마지막 등록(컴포지션)만 겹쳐도 앞의 등록이 남지 않는다.
     tokens.Clear();
     AssetTypeHooks marker;
     marker.buildDependencies = [](const AssetTypeHookContext&, AssetDependencySink&) noexcept {
@@ -208,6 +212,7 @@ TEST(AnimationCompositionCook_BuildDependencies) {
     CHECK(RegisterAnimationTypeHooks(nullptr, table, tokens).Error() == ErrorCode::AlreadyExists);
     CHECK(tokens.IsEmpty());
     CHECK(table.Register(TypeIdOf<AnimationAsset>(), marker));
+    CHECK(table.Register(ClipType(), marker));
 }
 
 // 처리기 등록과 정체성.

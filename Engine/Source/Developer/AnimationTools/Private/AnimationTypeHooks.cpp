@@ -69,18 +69,16 @@ Result<void> AnimationBuildDependencies(const AssetTypeHookContext& context,
     return AddPackageDependency(context, skeleton, sink);
 }
 
-// clip과 그 가산 기준 클립의 패키지를 Build 의존으로 더한다. 비어 있으면 건너뛴다.
-Result<void> AddCompositionClipDependencies(const AssetTypeHookContext& context, ObjectHandle clip,
+// 가산 기준 pose를 내는 클립을 Build 의존으로 더한다(스켈레톤은 부모 hook이 더한다). 이 클립을 쓰는
+// 컴포지션이 기준 클립의 스켈레톤을 검증하고, build key는 Build 의존을 따라 이어진다. 참조를 가진
+// 클립이 선언해야 기준을 바꿔 클립만 저장해도 맞는다. 스펙: Docs/Design/AnimationComposition 4.3절.
+Result<void> AnimationClipBuildDependencies(const AssetTypeHookContext& context,
                                             AssetDependencySink& sink) noexcept {
-    if (clip.IsNull()) {
-        return Result<void>::Success();
+    if (auto base = context.CallBaseBuildDependencies(sink); !base) {
+        return base;
     }
 
-    if (auto added = AddPackageDependency(context, clip, sink); !added) {
-        return added;
-    }
-
-    auto borrowed = context.registry.Resolve<AnimationClip>(context.access, clip);
+    auto borrowed = context.registry.Resolve<AnimationClip>(context.access, context.object);
     if (!borrowed) {
         return Result<void>::Failure(borrowed.Error());
     }
@@ -90,12 +88,13 @@ Result<void> AddCompositionClipDependencies(const AssetTypeHookContext& context,
         return Result<void>::Failure(value.Error());
     }
 
-    const ObjectHandle base = AnimationClipBaseClip(*value.Value());
-    return base.IsNull() ? Result<void>::Success() : AddPackageDependency(context, base, sink);
+    const ObjectHandle baseClip = AnimationClipBaseClip(*value.Value());
+    return baseClip.IsNull() ? Result<void>::Success()
+                             : AddPackageDependency(context, baseClip, sink);
 }
 
 // 검증이 읽는 에셋을 Build 의존으로 더한다(스켈레톤은 부모 hook이 더한다): 클립(길이·배율·가산
-// 종류), 가산 기준 클립(스켈레톤), Custom 블렌드 커브(키 수). 이것들이 바뀌면 다시 쿠킹해야 한다.
+// 종류), Custom 블렌드 커브(키 수). 이것들이 바뀌면 다시 쿠킹해야 한다. 비어 있으면 건너뛴다.
 // 스펙: Docs/Design/AnimationComposition 4.3절.
 Result<void> AnimationCompositionBuildDependencies(const AssetTypeHookContext& context,
                                                    AssetDependencySink& sink) noexcept {
@@ -114,7 +113,11 @@ Result<void> AnimationCompositionBuildDependencies(const AssetTypeHookContext& c
     }
 
     for (ObjectHandle clip : value.Value()->clips.View()) {
-        if (auto added = AddCompositionClipDependencies(context, clip, sink); !added) {
+        if (clip.IsNull()) {
+            continue;
+        }
+
+        if (auto added = AddPackageDependency(context, clip, sink); !added) {
             return added;
         }
     }
@@ -140,27 +143,36 @@ Result<void> AnimationCompositionBuildDependencies(const AssetTypeHookContext& c
 Result<void> RegisterAnimationTypeHooks(void* state, AssetTypeHookTable& table,
                                         Array<AssetTypeHookRegistration>& tokens) noexcept {
     (void)state;
-    if (auto reserved = tokens.TryReserve(tokens.Size() + 2); !reserved) {
+    struct TypeDependencies {
+        TypeId type;
+        AssetBuildDependencyHook collect = nullptr;
+    };
+    const TypeDependencies types[] = {
+        {TypeIdOf<AnimationAsset>(), &AnimationBuildDependencies},
+        {TypeIdOf<AnimationClip>(), &AnimationClipBuildDependencies},
+        {TypeIdOf<AnimationComposition>(), &AnimationCompositionBuildDependencies}};
+    constexpr usize TypeCount = sizeof(types) / sizeof(types[0]);
+    if (auto reserved = tokens.TryReserve(tokens.Size() + TypeCount); !reserved) {
         return reserved;
     }
 
-    AssetTypeHooks hooks;
-    hooks.buildDependencies = &AnimationBuildDependencies;
-    auto registered = table.Register(TypeIdOf<AnimationAsset>(), hooks);
-    if (!registered) {
-        return Result<void>::Failure(registered.Error());
+    // 하나라도 실패하면 registered가 소멸하며 앞의 등록도 지운다.
+    AssetTypeHookRegistration registered[TypeCount];
+    for (usize index = 0; index < TypeCount; ++index) {
+        AssetTypeHooks hooks;
+        hooks.buildDependencies = types[index].collect;
+        auto token = table.Register(types[index].type, hooks);
+        if (!token) {
+            return Result<void>::Failure(token.Error());
+        }
+
+        registered[index] = Move(token.Value());
     }
 
-    AssetTypeHooks compositionHooks;
-    compositionHooks.buildDependencies = &AnimationCompositionBuildDependencies;
-    auto composition = table.Register(TypeIdOf<AnimationComposition>(), compositionHooks);
-    if (!composition) {
-        // registered가 소멸하며 앞 등록도 지운다.
-        return Result<void>::Failure(composition.Error());
+    for (AssetTypeHookRegistration& token : registered) {
+        (void)tokens.TryPushBack(Move(token));
     }
 
-    (void)tokens.TryPushBack(Move(registered.Value()));
-    (void)tokens.TryPushBack(Move(composition.Value()));
     return Result<void>::Success();
 }
 

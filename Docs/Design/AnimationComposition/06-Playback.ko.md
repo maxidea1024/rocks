@@ -93,7 +93,7 @@ AnimationCompositionHandle ActiveAnimationComposition(Name slotGroup) const;
 2. 슬롯 그룹이 다르면 서로 끊지 않는다. 단, root motion이 있는 재생은 그룹과 상관없이 하나만 활성이다. root motion이 있는 재생을 새로 시작하면 앞의 것을 끊는다.
 3. `stopOthersInGroup`이 거짓이면 1번을 하지 않는다. 이때 `ActiveAnimationComposition`은 가장 나중에 시작한 재생을 준다.
 
-세 규칙 모두 UE와 같다. root motion이 있는 컴포지션은 첫 슬롯 트랙에 `rootMotion.enable`이 켜진 클립이 있는 컴포지션이다.
+세 규칙 모두 UE와 같다. root motion이 있는 컴포지션은 어느 슬롯 트랙에든 `rootMotion.enable`이 켜진 클립이 있는 컴포지션이다. 움직임은 첫 트랙에서만 뽑는다(8.3절).
 
 ## 6.4 정지와 블렌드 아웃
 

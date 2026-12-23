@@ -31,14 +31,15 @@ struct AnimationCompositionData {
     // 첫 트랙이 root motion을 낸다.
     Array<AnimationCompositionTrack> tracks;
     Array<AnimationCompositionSection> sections;
-    // 자체 이벤트다. 시간은 타임라인 기준이고 컴포지션 길이를 넘지 않는다.
+    // 자체 이벤트다. 시간은 타임라인 기준이고 time과 time + duration이 컴포지션 길이를 넘지 않는다.
     Array<ClipEvent> events;
     Array<ClipCurve> curves;
     AnimationCompositionBlendData blendIn;
     AnimationCompositionBlendData blendOut;
     float blendOutTriggerTime = -1.0f;
     bool autoBlendOut = true;
-    // 첫 트랙에 root motion을 켠 클립이 있는지다(6.3절).
+    // 어느 트랙에든 root motion을 켠 클립이 있는지다(6.3절 — UE UAnimMontage::HasRootMotion).
+    // 움직임은 첫 트랙에서만 뽑는다.
     bool hasRootMotion = false;
     float rateScale = 1.0f;
     // 컴포지션 길이(초)다. 가장 긴 트랙의 길이다.

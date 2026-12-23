@@ -5,6 +5,7 @@
 #include <AnimationRuntime/Composition/AnimationCompositionTimeline.h>
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <AssetRuntime/MemoryBulkSource.h>
+#include <Core/Math/MathUtility.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -177,7 +178,7 @@ TEST(CompositionData_Read) {
     CHECK(timeline.SectionCount() == 3 && timeline.Length() == CompositionLength);
 }
 
-// 길이를 조금 넘는 이벤트는 길이에 맞춘다. 첫 트랙의 클립만 root motion을 정한다.
+// 길이를 조금 넘는 이벤트는 길이에 맞춘다.
 TEST(CompositionData_EventsAndRootMotion) {
     DataFixture fixture;
     REQUIRE(fixture.ready);
@@ -196,8 +197,41 @@ TEST(CompositionData_EventsAndRootMotion) {
     CHECK(data.hasRootMotion);
 }
 
-// 둘째 트랙에만 root motion 클립이 있으면 root motion이 없는 컴포지션이다. 스켈레톤이 기본 그룹을
-// 적지 않아도 그룹 이름이 나온다.
+// 구간의 끝은 반올림을 거쳐도 길이를 넘지 않는다. 0.41 − 0.11은 float로 0.3이 되고, 다시 더하면
+// 0.41을 넘는다.
+TEST(CompositionData_EventEndRounding) {
+    constexpr float Length = 0.41f;
+    constexpr float Time = 0.11f;
+    constexpr float Duration = 0.30f;
+    REQUIRE(static_cast<double>(Time) + static_cast<double>(Duration) >
+            static_cast<double>(Length));
+    DataFixture fixture;
+    REQUIRE(fixture.ready);
+    AnimationComposition& value = *fixture.scene.Value();
+    REQUIRE(value.slotTracks[0].segments.TryRemoveAt(1));
+    value.slotTracks[0].segments[0].clipEndTime = Length;
+    // 둘째 트랙은 첫 트랙보다 짧은 0.25초다.
+    value.slotTracks[1].segments[0] = CompositionScene::Segment(Recover, 0.0f, 0.5f, 1.0f, 1);
+    value.sections.Clear();
+    REQUIRE(value.sections.TryPushBack(fixture.scene.Section("Only", 0.0f, "")));
+    ClipEvent event = value.events[0];
+    event.immediate = false;
+    event.time = Time;
+    event.duration = Duration;
+    value.events.Clear();
+    value.curves.Clear();
+    REQUIRE(value.events.TryPushBack(event));
+    REQUIRE(fixture.Load());
+    AnimationCompositionData data(fixture.env.allocator);
+    REQUIRE(fixture.Read(data));
+    REQUIRE(data.length == Length && data.events.Size() == 1);
+    CHECK(data.events[0].time == Time && data.events[0].duration == math::NextDown(Duration));
+    CHECK(static_cast<double>(data.events[0].time) + static_cast<double>(data.events[0].duration) <=
+          static_cast<double>(Length));
+}
+
+// root motion 클립이 둘째 트랙에만 있어도 root motion이 있는 컴포지션이다(UE와 같다). 스켈레톤이
+// 기본 그룹을 적지 않아도 그룹 이름이 나온다.
 TEST(CompositionData_SecondTrackAndImplicitGroup) {
     DataFixture fixture;
     REQUIRE(fixture.ready);
@@ -212,7 +246,7 @@ TEST(CompositionData_SecondTrackAndImplicitGroup) {
     REQUIRE(fixture.Load());
     AnimationCompositionData data(fixture.env.allocator);
     REQUIRE(fixture.Read(data));
-    CHECK(!data.hasRootMotion && data.length == 1.0f);
+    CHECK(data.hasRootMotion && data.length == 1.0f);
 
     DataFixture implicit;
     REQUIRE(implicit.ready);
@@ -265,6 +299,47 @@ TEST(CompositionData_AdditiveBaseClips) {
     REQUIRE(BuildBones(empty, missingBones) &&
             BuildAnimationCompositionBinding(missingBones, missing, missingBinding, warnings));
     CHECK(!IsValidAdditive(AnimationCompositionAdditiveInput(missing, missingBinding, Swing)));
+}
+
+// 두 가산 클립이 같은 기준 클립을 쓰면 하나만 붙고, 기준 클립이 목록의 뒤에 있어도 찾는다. 기준
+// 클립을 읽지 못하면 그것을 쓰는 가산 클립을 알린다.
+TEST(CompositionData_SharedAndBrokenBaseClips) {
+    DataFixture shared;
+    REQUIRE(shared.ready);
+    REQUIRE(shared.scene.MakeAdditive(shared.scene.swing, AdditiveBasePose::Frame,
+                                      shared.base.object) &&
+            shared.scene.MakeAdditive(shared.scene.recover, AdditiveBasePose::Scaled,
+                                      shared.base.object) &&
+            shared.Load());
+    AnimationCompositionData data(shared.env.allocator);
+    REQUIRE(shared.Read(data) && data.clips.Size() == 3);
+    CHECK(data.clips[Swing].baseClip == Base && data.clips[Recover].baseClip == Base);
+
+    DataFixture later;
+    REQUIRE(later.ready);
+    REQUIRE(
+        later.scene.MakeAdditive(later.scene.swing, AdditiveBasePose::Scaled,
+                                 later.scene.recover.object) &&
+        later.scene.MakeAdditive(later.scene.recover, AdditiveBasePose::RefPose, ObjectHandle{}) &&
+        later.Load());
+    AnimationCompositionData listed(later.env.allocator);
+    REQUIRE(later.Read(listed) && listed.clips.Size() == 2);
+    CHECK(listed.clips[Swing].baseClip == Recover &&
+          listed.clips[Recover].baseClip == AnimationCompositionNoClip);
+
+    DataFixture broken;
+    REQUIRE(broken.ready);
+    REQUIRE(
+        broken.scene.MakeAdditive(broken.scene.swing, AdditiveBasePose::RefPose, ObjectHandle{}) &&
+        broken.scene.MakeAdditive(broken.scene.recover, AdditiveBasePose::Scaled,
+                                  broken.base.object));
+    broken.scene.Clip(broken.base)->playback.sampleCount = 0;
+    REQUIRE(broken.Load());
+    AnimationCompositionData unread(broken.env.allocator);
+    AnimationCompositionDiagnostic failure;
+    CHECK(!broken.Read(unread, &failure));
+    CHECK(failure.issue == AnimationCompositionIssue::ClipPlayback && failure.index == Recover &&
+          failure.clipIssue == ClipIssue::NoSamples && unread.clips.IsEmpty());
 }
 
 TEST(CompositionData_BindingWarningsAndFailure) {

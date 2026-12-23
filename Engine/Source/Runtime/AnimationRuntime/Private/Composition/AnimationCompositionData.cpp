@@ -198,14 +198,17 @@ Result<void> ReadTracks(const AnimationComposition& composition,
     }
 
     out.length = static_cast<float>(length);
-    for (const AnimationCompositionPlacedSegment& segment : out.tracks[0].segments) {
-        out.hasRootMotion = out.hasRootMotion || out.clips[segment.clip].data.rootMotion.enable;
+    for (const AnimationCompositionTrack& track : out.tracks) {
+        for (const AnimationCompositionPlacedSegment& segment : track.segments) {
+            out.hasRootMotion = out.hasRootMotion || out.clips[segment.clip].data.rootMotion.enable;
+        }
     }
 
     return Result<void>::Success();
 }
 
-// 이벤트를 복사하고 허용 오차만큼 길이를 넘은 시간을 길이로 맞춘다. 재생 위치는 길이에서 멈춘다.
+// 이벤트를 복사하고 허용 오차만큼 길이를 넘은 시간과 끝을 길이로 맞춘다. 재생 위치는 길이에서
+// 멈춘다.
 Result<void> ReadEvents(Span<const ClipEvent> events, float length,
                         Array<ClipEvent>& out) noexcept {
     if (auto copied = out.TryAppend(events); !copied) {
@@ -215,6 +218,11 @@ Result<void> ReadEvents(Span<const ClipEvent> events, float length,
     for (ClipEvent& event : out) {
         event.time = math::Min(event.time, length);
         event.duration = math::Min(event.duration, length - event.time);
+        // 뺄셈의 반올림 때문에 끝이 다시 길이를 넘을 수 있다. 오차는 구간의 마지막 자리 안이다.
+        if (static_cast<double>(event.time) + static_cast<double>(event.duration) >
+            static_cast<double>(length)) {
+            event.duration = math::NextDown(event.duration);
+        }
     }
 
     return Result<void>::Success();
