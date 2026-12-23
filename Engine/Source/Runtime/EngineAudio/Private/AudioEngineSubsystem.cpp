@@ -131,6 +131,14 @@ Result<void> AudioEngineSubsystem::Initialize(Engine& engine) noexcept {
         captureRegistry_ = engine.Modules()->Services().Find<audio::AudioCaptureBackendRegistry>();
     }
 
+    focus_ = options_.focus;
+    if (!focus_ && options_.useBackend && engine.Modules() != nullptr) {
+        if (const auto* registry =
+                engine.Modules()->Services().Find<audio::AudioOutputBackendRegistry>()) {
+            focus_ = registry->Focus();
+        }
+    }
+
     traits_ = options_.traits.HasValue() ? options_.traits.Value() : CurrentAudioRunTraits();
     if (!playbacks_.TryResize(MaxPlaybacks) || !freeSlots_.TryReserve(MaxPlaybacks) ||
         !ignored_.TryReserve(MaxPlaybacks) || !delivering_.TryReserve(DeliveringCapacity) ||
@@ -648,6 +656,7 @@ void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
         (void)current_->commands.TryPushBack(Move(command));
     }
 
+    UpdateAudioFocus(engine);
     current_->masterGain = MasterGainTarget(engine);
     current_->busMetering = IsBusMetering();
     PrepareInspection(*current_);
@@ -2679,7 +2688,8 @@ float AudioEngineSubsystem::MasterGainTarget(Engine& engine) const noexcept {
         unfocused = UnfocusedVolumeVar.Get();
     }
 
-    return volume * transientMasterVolume_ * (foreground_ ? 1.0f : unfocused);
+    return volume * transientMasterVolume_ * (foreground_ ? 1.0f : unfocused) *
+           (focusHeld_ ? 1.0f : 0.0f);
 }
 
 Result<void> AudioEngineSubsystem::SetTransientMasterVolume(float volume) noexcept {
@@ -2744,6 +2754,7 @@ void AudioEngineSubsystem::Drain() noexcept {
         return;
     }
 
+    ReleaseAudioFocus();
     drained_ = true;
     accepting_ = false;
     if (control_ != nullptr && control_->laneStarted) {

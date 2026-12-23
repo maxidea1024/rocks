@@ -155,6 +155,20 @@ public:
 using AudioOutputBackendFactory =
     Result<UniquePtr<AudioOutputBackend>> (*)(Allocator& allocator) noexcept;
 
+// 다른 앱의 소리를 멈추게 하는 플랫폼 기능이다(3.62.6절 — Android 오디오 포커스). 게임 스레드에서
+// 부르고 곧 돌아온다. 결과와 그 뒤의 변경은 앱 수명 이벤트(AppLifecycleEvent::AudioFocus*)로 온다.
+struct AudioFocusApi {
+    void* user = nullptr;
+    // 포커스를 요청한다. 받으면 AudioFocusGained가 온다. 이미 가졌을 때 다시 불러도 된다.
+    void (*request)(void* user) noexcept = nullptr;
+    // 포커스를 놓는다.
+    void (*release)(void* user) noexcept = nullptr;
+
+    explicit operator bool() const noexcept {
+        return request != nullptr && release != nullptr;
+    }
+};
+
 // 호스트가 HostServices에 등록하는 backend factory 칸이다(3.33.6절, AD24). Runtime 모듈 Audio는
 // ClientOnly 장치 모듈을 링크하지 않으므로 그 모듈의 Startup이 여기에 factory를 넣는다. factory가
 // 없으면(전용 서버·장치 모듈 없음) 장치는 Null로 연다.
@@ -179,8 +193,18 @@ public:
         return factory_;
     }
 
+    // 오디오 포커스 기능이다. 없는 플랫폼은 빈 값이다.
+    void SetFocus(AudioFocusApi focus) noexcept {
+        focus_ = focus;
+    }
+
+    AudioFocusApi Focus() const noexcept {
+        return focus_;
+    }
+
 private:
     AudioOutputBackendFactory factory_ = nullptr;
+    AudioFocusApi focus_;
 };
 
 } // namespace rocks::audio

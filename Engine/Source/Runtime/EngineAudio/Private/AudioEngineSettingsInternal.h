@@ -51,6 +51,7 @@ namespace engine_audio_detail {
 
 extern cvar::CVar<float> MasterVolumeVar;
 extern cvar::CVar<float> UnfocusedVolumeVar;
+extern cvar::CVar<int32> InterruptOtherAppsVar;
 extern cvar::BootCVar<int32> MixerBlockFramesVar;
 extern cvar::BootCVar<int32> MixerBufferCountVar;
 extern cvar::BootCVar<int32> MixerSampleRateVar;

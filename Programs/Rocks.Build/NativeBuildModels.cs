@@ -328,6 +328,11 @@ public sealed record NativeModuleInput
     // 받는다(입력 검증). dependency로 전파하지 않는다.
     public AndroidPackage? AndroidPackage { get; init; }
 
+    // 이 모듈의 Java 소스 폴더다(절대 경로, Android만). 이 모듈을 링크하는 APK 프로그램(AndroidPackage)이 폴더 아래의 .java를 모두
+    // classes.dex로 묶는다. native 코드만으로 할 수 없는 일(Java 인터페이스 구현)에만 쓴다(Docs/Design/AndroidPlatform.ko.md 7절). 사용 예:
+    // AndroidJavaDirectory = context.PathInRoot($"{ModuleDirectory}/Private/Android/Java")
+    public string? AndroidJavaDirectory { get; init; }
+
     // iOS 앱 번들로 묶는 실행 파일이면 번들 정보다(IosPackage). iOS 대상의 Monolithic 실행 파일만 받는다(입력 검증). dependency로 전파하지
     // 않는다.
     public IosPackage? IosPackage { get; init; }

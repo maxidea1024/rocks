@@ -1,5 +1,6 @@
 ## 10. 개정 이력
 
+- 개정 209(2026-12-23): 3.62.6절 AU9e2 구현 — Android 오디오 포커스(`audio.otherapps.interrupt`, `AudioFocusApi`), 모듈의 Java 소스를 APK의 `classes.dex`로 묶는 `AndroidJavaDirectory`. 설정을 enum에서 CVar로 바꿈.
 - 개정 208(2026-12-23): 3.62절 AU9e 설계(e1 앱 수명, e2 Android 오디오 포커스, e3 iOS 오디오 세션)와 AU9e1 구현 — 앱 수명 큐(`<Platform/AppLifecycle.h>`, PR9), 뒤로 간 동안 게임 루프를 세우는 `AppLifecyclePump`, 프레임 시간에서 빼는 `Engine::ExcludeElapsedTime`, 출력 장치와 마이크의 멈춤과 재개, GameInstance와 그 Subsystem의 `OnAppLifecycleEvent`. 7장 차이 셋.
 - 개정 207(2026-12-23): 3.61.5절 AU8b4 — `AudioInspector`의 Buses, Modulation, Device, Output 탭. 최종 출력 듣기(`ListenOutput`), 신호 버스 meter(`SignalBusMeters`)와 에디터에서 켜는 버스 meter(`RequestBusMetering`), 모듈레이터와 켠 믹스 읽기(`ModulatorAt`, `ControlMixSnapshots`), 버스와 모듈레이터 스냅숏에 에셋 id를 더함. 7장 차이 하나.
 - 개정 206(2026-12-23): 3.61.5절 AU8b3 — `AudioInspector` 패널의 Playbacks와 Events 탭. 재생을 낸 컴포넌트(`PlayOptions::component`), 에디터에서 켜는 월드 표시(`RequestVisualization`), 켠 뒤 첫 스냅숏이 왔는지(`HasPlaybackSnapshots`), 사용자 설정 `Editor.AudioInspector`를 더함.

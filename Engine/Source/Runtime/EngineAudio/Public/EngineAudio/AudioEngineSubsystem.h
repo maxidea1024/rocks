@@ -1119,6 +1119,9 @@ private:
     void NotifySubtitlesEnded(PlaybackHandle handle) noexcept;
     void FreeSlot(uint32 slot) noexcept;
     float MasterGainTarget(Engine& engine) const noexcept;
+    // audio.otherapps.interrupt에 맞춰 오디오 포커스를 요청하거나 놓는다(프레임마다).
+    void UpdateAudioFocus(Engine& engine) noexcept;
+    void ReleaseAudioFocus() noexcept;
     void SubmitCurrent() noexcept;
     void ProcessBatch(ControlBatch* batch) noexcept;
     void Drain() noexcept;
@@ -1347,6 +1350,11 @@ private:
     bool suspended_ = false;
     uint64 suspendedAtNanoseconds_ = 0;
     uint64 resumedAtNanoseconds_ = 0;
+    // 오디오 포커스(3.62.6절): 플랫폼 기능, 요청해 두었는지, 다른 앱이 가져가지 않았는지다.
+    // 요청하지 않으면 늘 가진 것으로 본다.
+    audio::AudioFocusApi focus_;
+    bool focusRequested_ = false;
+    bool focusHeld_ = true;
     float transientMasterVolume_ = 1.0f;
     bool accepting_ = false;
     // 엔진에 설정 문맥이 있었는지다(CVar를 읽을 수 있다).

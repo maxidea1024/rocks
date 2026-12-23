@@ -51,6 +51,12 @@ constinit cvar::CVar<float> UnfocusedVolumeVar =
         .Help("Output volume multiplier while the application window is not in the foreground.")
         .Range(0.0f, 1.0f);
 
+constinit cvar::CVar<int32> InterruptOtherAppsVar =
+    cvar::Var("audio.otherapps.interrupt", int32{0})
+        .Help("Sound of other apps on mobile platforms: 0 plays together with it, 1 stops it while "
+              "the game is in the foreground.")
+        .Range(0, 1);
+
 constinit cvar::BootCVar<int32> MixerBlockFramesVar =
     cvar::Boot("audio.mixer.blockframes", int32{audio::DefaultMixBlockFrames})
         .Help("Mixer block size in frames: 64, 128, 256, 512 or 1024. Fixed after startup.")
@@ -391,11 +397,11 @@ VirtualizationSettings VirtualizationFromSettings() noexcept {
 Result<void> RegisterEngineAudioSettings(config::ConfigContext& context) noexcept {
     using namespace engine_audio_detail;
     return context.Register(
-        MasterVolumeVar, UnfocusedVolumeVar, MixerBlockFramesVar, MixerMaxBusesVar,
-        MixerMaxEffectsVar, ReverbQuadVar, ReverbMultichannelVar, OutputChannelsVar,
-        SpatializationPluginVar, DeviceStallMsVar, DeviceRetryMsVar, AudioDevicesCommand,
-        AudioDeviceCommand, VoicesScaleVar, VoicesCountVar, AudioQualityGroup, AudioStatsCommand,
-        AudioBeatClocksCommand, AudioModulationCommand, AudioSignalBusesCommand,
+        MasterVolumeVar, UnfocusedVolumeVar, InterruptOtherAppsVar, MixerBlockFramesVar,
+        MixerMaxBusesVar, MixerMaxEffectsVar, ReverbQuadVar, ReverbMultichannelVar,
+        OutputChannelsVar, SpatializationPluginVar, DeviceStallMsVar, DeviceRetryMsVar,
+        AudioDevicesCommand, AudioDeviceCommand, VoicesScaleVar, VoicesCountVar, AudioQualityGroup,
+        AudioStatsCommand, AudioBeatClocksCommand, AudioModulationCommand, AudioSignalBusesCommand,
         AudioPlaybacksCommand, AudioPlaybackCommand, AudioBusesCommand, AudioCaptureCommand,
         AudioStopCaptureCommand, MixerBufferCountVar, MixerSampleRateVar, MaxVoicesVar,
         StreamRingFramesVar, StreamMaxStreamsVar, StreamWideStreamsVar, StreamCacheKilobytesVar,

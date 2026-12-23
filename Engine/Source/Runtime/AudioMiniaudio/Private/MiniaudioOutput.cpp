@@ -1,3 +1,4 @@
+#include "MiniaudioAudioFocus.h"
 #include "MiniaudioContext.h"
 #include "MiniaudioDeviceWatcher.h"
 #include "MiniaudioSupport.h"
@@ -400,12 +401,14 @@ bool RegisterMiniaudioOutput(AudioOutputBackendRegistry& registry) noexcept {
     }
 
     registry.SetFactory(&CreateMiniaudioOutput);
+    registry.SetFocus(miniaudio_support::PlatformAudioFocus());
     return true;
 }
 
 void UnregisterMiniaudioOutput(AudioOutputBackendRegistry& registry) noexcept {
     if (registry.Factory() == &CreateMiniaudioOutput) {
         registry.SetFactory(nullptr);
+        registry.SetFocus(AudioFocusApi{});
     }
 }
 

@@ -33,6 +33,12 @@ struct EngineFakeState {
 
 EngineFakeState FakeState;
 
+// 가짜 오디오 포커스가 받은 부름 수다.
+struct FocusCalls {
+    uint32 requests = 0;
+    uint32 releases = 0;
+};
+
 class EngineFake final : public audio::AudioOutputBackend {
 public:
     Result<audio::AudioOutputFormat> Open(const audio::AudioOutputRequest& request,
@@ -174,6 +180,77 @@ TEST(EngineAudio_BackgroundSuspendsDevice) {
     CHECK(fixture.audio->Status(played.Value()) != PlaybackStatus::Finished);
     // 멈춘 동안 온 장치 이벤트가 이제 교체를 일으켰다.
     CHECK(FakeState.opens == 2);
+}
+
+// audio.otherapps.interrupt가 1이면 포커스를 한 번 요청하고, 잃은 동안 주 이득이 0이다. 뒤로 가거나
+// 설정을 끄거나 엔진이 끝나면 놓는다. 사용자가 돌아오면 다시 요청한다.
+TEST(EngineAudio_AudioFocusSilencesAndReleases) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(RegisterEngineAudioSettings(context));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    FocusCalls calls;
+    AudioEngineHostOptions options = FakeOptions();
+    options.focus.user = &calls;
+    options.focus.request = [](void* user) noexcept { ++static_cast<FocusCalls*>(user)->requests; };
+    options.focus.release = [](void* user) noexcept { ++static_cast<FocusCalls*>(user)->releases; };
+    AudioEngine fixture(options, &context);
+    REQUIRE(fixture.initialized);
+    REQUIRE(fixture.engine.RunFrame());
+    REQUIRE(fixture.engine.RunFrame());
+    auto made = SharedPtr<Transcript>::TryMake(fixture.allocator, fixture.allocator);
+    REQUIRE(made);
+    const SharedPtr<Transcript> transcript = made.Value();
+    // 기본은 다른 앱과 함께 낸다. 요청하지 않은 포커스의 알림은 소리를 바꾸지 않는다.
+    CHECK(calls.requests == 0 && calls.releases == 0);
+    const uint64 before = fixture.audio->ControlStats().masterGainCommands;
+    fixture.engine.DispatchAppLifecycleEvent(platform::AppLifecycleEvent::AudioFocusLost);
+    REQUIRE(fixture.engine.RunFrame());
+    REQUIRE(fixture.engine.RunFrame());
+    CHECK(fixture.audio->ControlStats().masterGainCommands == before);
+
+    REQUIRE(context.ExecuteConsoleLine("audio.otherapps.interrupt 1", transcript));
+    REQUIRE(fixture.engine.RunFrame());
+    REQUIRE(fixture.engine.RunFrame());
+    CHECK(calls.requests == 1 && calls.releases == 0);
+
+    // 잃으면 이득 명령이 하나 간다. OS가 스스로 줄이는 Duck은 아무것도 바꾸지 않는다.
+    fixture.engine.DispatchAppLifecycleEvent(platform::AppLifecycleEvent::AudioFocusDuck);
+    REQUIRE(fixture.engine.RunFrame());
+    REQUIRE(fixture.engine.RunFrame());
+    CHECK(fixture.audio->ControlStats().masterGainCommands == before);
+    fixture.engine.DispatchAppLifecycleEvent(platform::AppLifecycleEvent::AudioFocusLost);
+    REQUIRE(fixture.engine.RunFrame());
+    REQUIRE(fixture.engine.RunFrame());
+    CHECK(fixture.audio->ControlStats().masterGainCommands == before + 1);
+    CHECK(calls.requests == 1);
+
+    // 사용자가 돌아오면 다시 요청한다. 받을 때까지 조용하다.
+    fixture.engine.DispatchAppLifecycleEvent(platform::AppLifecycleEvent::Activated);
+    REQUIRE(fixture.engine.RunFrame());
+    REQUIRE(fixture.engine.RunFrame());
+    CHECK(calls.requests == 2);
+    CHECK(fixture.audio->ControlStats().masterGainCommands == before + 1);
+    fixture.engine.DispatchAppLifecycleEvent(platform::AppLifecycleEvent::AudioFocusGained);
+    REQUIRE(fixture.engine.RunFrame());
+    REQUIRE(fixture.engine.RunFrame());
+    CHECK(fixture.audio->ControlStats().masterGainCommands == before + 2);
+
+    fixture.engine.DispatchAppLifecycleEvent(platform::AppLifecycleEvent::EnteredBackground);
+    CHECK(calls.releases == 1);
+    fixture.engine.DispatchAppLifecycleEvent(platform::AppLifecycleEvent::EnteredForeground);
+    REQUIRE(fixture.engine.RunFrame());
+    CHECK(calls.requests == 3);
+    REQUIRE(context.ExecuteConsoleLine("audio.otherapps.interrupt 0", transcript));
+    REQUIRE(fixture.engine.RunFrame());
+    REQUIRE(fixture.engine.RunFrame());
+    CHECK(calls.requests == 3 && calls.releases == 2);
+    REQUIRE(context.ExecuteConsoleLine("audio.otherapps.interrupt 1", transcript));
+    REQUIRE(fixture.engine.RunFrame());
+    REQUIRE(fixture.engine.RunFrame());
+    CHECK(fixture.engine.Shutdown());
+    CHECK(calls.requests == 4 && calls.releases == 3);
 }
 
 // 뒤에 있는 채 끝나도 닫는다.
