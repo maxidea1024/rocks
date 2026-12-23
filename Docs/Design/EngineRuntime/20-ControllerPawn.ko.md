@@ -50,6 +50,7 @@
 
 - `OnFrameworkPostAwake`: Controller 부분(PlayerState) → CameraDirector spawn(Owner = 이 PlayerController) → `state = Spectating`.
 - `SetPlayer(LocalPlayer&)`: 양방향 연결(LocalPlayer의 PlayerController handle) → `playerInput` 초기화 → Spectating이면 관전 시작 상태 유지.
+- 원격 플레이어도 받도록 인자를 공통 기반 `Player`로 넓히는 것은 [44.5절](44-NetworkWorld.ko.md)이다(설계만).
 - **PlayerTick.** PlayerController의 `OnTick`은 엔진이 닫고(`final`) ① `TickPlayerInput`(LocalPlayer의 `InputSource`에서 이번 프레임 키·마우스·게임패드 상태를 `playerInput`으로 복사) → ② `OnPlayerTick(ctx)`(UE `PlayerTick` — 입력 해석) → ③ `OnControllerTick(ctx)`(UE `Tick` 본문) 순으로 부른다. Pawn은 `Controller().PlayerInput()`으로 읽는다.
 - **pause.** PlayerController Tick은 `tickWhenPaused`가 참이다(UE `PlayerController.cpp:204`). pause 중에는 ① `TickPlayerInput` → ③ `OnControllerTick`만 부르고 ② `OnPlayerTick`은 건너뛴다(UE pause 중 `TickPlayerInput`·`Tick`만 — `PlayerController.cpp:5504–5519`). pause 해제 입력은 `OnControllerTick`에서 `ctx.paused`를 보고 처리한다.
 - **입력 스택**(UE `PushInputComponent`·`BuildInputStack`)과 Pawn 입력 컴포넌트(`SetupPlayerInputComponent`)는 `InputComponent`(입력 액션·매핑 — [컴포넌트 도입](../ComponentCatalog/04-Prerequisites.ko.md) CR21·CR26)와 함께 들인다. 이 단계는 9절 경계(PlayerController가 LocalPlayer `InputState`를 읽는다)까지다.

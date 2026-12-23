@@ -83,6 +83,14 @@ public:
         return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 옛 원본은 앞 임포트 문맥의 bulk에 있다(previous — 없으면 이 문맥의 bulk).
+    Result<PackageBulkSource*> OutputBulk(ObjectHandle target) noexcept override {
+        ++bulkReads;
+        return target == output_
+                   ? Result<PackageBulkSource*>::Success(previous != nullptr ? previous : &bulk)
+                   : Result<PackageBulkSource*>::Failure(ErrorCode::InvalidArgument);
+    }
+
     Result<BulkDataRef> AddBulk(ObjectHandle target, Array<uint8>&& raw) noexcept override {
         if (target != output_) {
             return Result<BulkDataRef>::Failure(ErrorCode::InvalidArgument);
@@ -155,6 +163,8 @@ public:
     }
 
     MemoryBulkSource bulk;
+    MemoryBulkSource* previous = nullptr;
+    uint32 bulkReads = 0;
     uint32 addedBulks = 0;
     uint32 failCount = 0;
     uint32 edits = 0;
@@ -625,6 +635,91 @@ TEST(SkeletalMeshImport_ReimportBoneChanges) {
     const SkeletalMesh* mesh = scene.Mesh();
     REQUIRE(mesh != nullptr && mesh->sockets.Size() == 1);
     CHECK(mesh->sockets[0].name == scene.Intern("Root") && mesh->bones.bones.Size() == 1);
+}
+
+// 재임포트는 따로 넣은 LOD를 남기고 본 번호를 이름으로 다시 맞춘다(Docs/Design/MeshEditor 10장
+// MXD19): 본이 그대로면 원본을 읽지 않고, 차례가 바뀌면 영향을 고쳐 다시 쓰며, 영향이 쓰는 본이
+// 없으면 LOD를 빼고 경고한다. 천 lodMap은 당겨진 LOD를 따라간다.
+TEST(SkeletalMeshImport_ReimportKeepsAddedLods) {
+    ImportScene scene;
+    REQUIRE(scene.ready);
+    TestBoneList list;
+    ClothingData cape(scene.allocator);
+    REQUIRE(MakeImportCloth(cape, scene, "Cape", 3, 3));
+    const SkeletalMeshImportCloth cloths[] = {{&cape, {}}};
+    SkeletalMeshImportLod lods[3];
+    for (SkeletalMeshImportLod& lod : lods) {
+        lod.source = &scene.source;
+    }
+
+    SkeletalMeshImportSpec spec = Basic(lods[0], list);
+    spec.lods = lods;
+    spec.clothing = cloths;
+    FakeContext first(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator);
+    scene.AddReferences(first);
+    REQUIRE(ImportSkeletalMesh(first, scene.mesh, spec));
+    // LOD 2는 사용자가 따로 넣은 것이다(정점은 본 1 bb에 묶였다).
+    scene.Mesh()->sourceLods[2].importedWithBase = false;
+    scene.Mesh()->sourceLods[2].reduction.baseLod = 2;
+    REQUIRE(scene.Mesh()->sourceLods[2].lodMaterialMap.TryPushBack(-1));
+
+    // 본이 그대로인 LOD 하나 파일: LOD 2가 1로 당겨지고 원본은 읽지 않는다. LOD 1의 천은 잘린다.
+    SkeletalMeshImportSpec single = Basic(lods[0], list);
+    {
+        FakeContext context(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator, true);
+        scene.AddReferences(context);
+        REQUIRE(ImportSkeletalMesh(context, scene.mesh, single));
+        CHECK(context.bulkReads == 0 && context.warnCount == 1 &&
+              context.warnCode == AssetDiagnosticCode::ClothLodMapTrimmed);
+    }
+
+    {
+        const SkeletalMesh* mesh = scene.Mesh();
+        REQUIRE(mesh != nullptr && mesh->sourceLods.Size() == 2 && mesh->clothing.Size() == 1);
+        CHECK(!mesh->sourceLods[1].importedWithBase && mesh->sourceLods[1].reduction.baseLod == 1);
+        // 덮어쓰지 않는 칸(-1)은 그대로다.
+        REQUIRE(mesh->sourceLods[1].lodMaterialMap.Size() == 1);
+        CHECK(mesh->sourceLods[1].lodMaterialMap[0] == -1);
+        const Array<int32>& lodMap = mesh->clothing[0].lodMap;
+        CHECK(lodMap.Size() == 2 && lodMap[0] == 0 && lodMap[1] == 2);
+    }
+
+    // 본 차례가 ba → bc, ba → bb로 바뀐 파일: 따로 넣은 LOD의 영향이 본 2를 가리킨다.
+    SkeletonImportBone three[3] = {list.bones[0], list.bones[1], list.bones[1]};
+    three[1].name = "bc";
+    three[2].parentIndex = 0;
+    MeshSource rigid(scene.allocator);
+    REQUIRE(mesh_source_test::BuildQuad(rigid) && RigidWeights(rigid, 0) != MeshNoAttribute);
+    SkeletalMeshImportLod base;
+    base.source = &rigid;
+    SkeletalMeshImportSpec reordered = Basic(base, list);
+    reordered.bones = three;
+    FakeContext second(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator, true);
+    second.previous = &first.bulk;
+    scene.AddReferences(second);
+    REQUIRE(ImportSkeletalMesh(second, scene.mesh, reordered));
+    CHECK(second.warnCount == 0 && second.bulkReads == 1);
+    {
+        const SkeletalMesh* mesh = scene.Mesh();
+        REQUIRE(mesh != nullptr && mesh->sourceLods.Size() == 2);
+        MeshSource kept(scene.allocator);
+        REQUIRE(kept.Load(mesh->sourceLods[1].source, second.bulk, scene.names));
+        const uint32 weights =
+            kept.FindAttribute(MeshElement::Vertex, MeshAttributeName::SkinWeights);
+        REQUIRE(weights != MeshNoAttribute && kept.Influences(weights, 0).Size() == 1);
+        CHECK(kept.Influences(weights, 0)[0].boneIndex == 2);
+    }
+
+    // bb가 없는 파일: 따로 넣은 LOD를 빼고 경고한다.
+    SkeletalMeshImportSpec fewer = Basic(base, list);
+    fewer.bones = Span<const SkeletonImportBone>(list.bones, 1);
+    FakeContext third(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator, true);
+    third.previous = &second.bulk;
+    scene.AddReferences(third);
+    REQUIRE(ImportSkeletalMesh(third, scene.mesh, fewer));
+    // 마지막 경고는 빠진 LOD의 천 칸이 잘린 것이다.
+    CHECK(third.warnCount == 2 && third.warnCode == AssetDiagnosticCode::ClothLodMapTrimmed &&
+          scene.Mesh()->sourceLods.Size() == 1);
 }
 
 // 묶음 구성원 스켈레톤은 고치지 않는다: 본이 모자라면 SkeletonMismatch(MissingSkeletonBones,

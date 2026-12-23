@@ -368,6 +368,35 @@ enum class AssetDiagnosticCode : uint16 {
     // (바뀐 필드마다 하나, detail = StaticMeshLightmapField — 옛 값·새 값은 담지 않는다). 임포트·
     // 쿠킹·굽기 추출이 낸다.
     LightmapSettingAdjusted,
+    // 레벨 저장 검증의 스트리밍 설정 규칙(Docs/Design/WorldStreaming 2.1절 — World
+    // LevelDiagnosticCode의 같은 이름 값, 오류): 켠 WorldSettings::streaming의 격자·층 값이 규칙에
+    // 어긋난다. 편집기 저장·쿠킹이 낸다.
+    InvalidStreamingSettings,
+    // 스트리밍 레벨 쿠킹의 진단이다(Docs/Design/WorldStreaming 3.9절).
+    // 오류: 저장한 스트리밍 행이 본문과 다르다. 레벨을 다시 저장한다.
+    StreamingDescriptorsStale,
+    // 오류: 서로 가리키는 Actor 묶음이 격자에 놓기에 너무 크거나 멀다.
+    StreamingCellTooLarge,
+    // 경고: 묶음 안 공간 로드·층·격자가 달라 하나로 맞췄다.
+    StreamingClusterFixed,
+    // 경고: 배치한 에셋이 레벨을 저장한 뒤 바뀌어 저장한 bounds와 참조가 낡았을 수 있다.
+    StreamingPlacementStale,
+    // 경고: Actor가 고른 격자가 맵에 없어 주 격자를 쓴다.
+    StreamingUnknownGrid,
+    // 경고: Actor의 층이 맵 층 목록에 없어 무시한다(related = 층 에셋).
+    StreamingUnknownLayer,
+    // 메시 재임포트가 LOD를 다룬 경고다(Docs/Design/MeshEditor 10장 MXD19 — detail = 재임포트 전
+    // LOD 번호): 따로 넣은 LOD가 파일이 준 같은 번호의 LOD로 바뀌었다(ImportedLodReplaced), 남길
+    // 스킨 LOD의 정점이 묶인 본이 새 메시에 없어 그 LOD를 뺐다(KeptLodDropped).
+    ImportedLodReplaced,
+    KeptLodDropped,
+    // 임포트 문서가 가리키는, 없어도 되는 원본 파일이 없어 그것 없이
+    // 임포트했다(Docs/Design/MeshEditor 10.12절 5 — detail = 문서가 가리킨 순서의 번호, 경로는
+    // 로그).
+    MissingSourceIgnored,
+    // 임포트 문서가 가리키는 파일이 없어, 이름이 다른 옛 기록의 파일을 썼다(Docs/Design/MeshEditor
+    // 10.12절 5 — detail = 문서가 가리킨 순서의 번호, 두 경로는 로그).
+    RecordedSourceUsed,
     // SoundGraph 쿠킹(Docs/Design/AudioSystem 3.60a.3절 — 오류): 에셋의 참조 배열에 문서나 그것이
     // 부르는 Patch가 쓰는 에셋이 빠져 컴파일하지 못했다(related = 빠진 에셋, detail = 컴파일 진단
     // 코드). Patch를 고친 뒤 그래프를 다시

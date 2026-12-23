@@ -25,8 +25,10 @@ struct ComponentTreeItem {
     ObjectHandle object{};
     TypeId type{};
     // 행 이름이다(Actor는 "{label} (Instance)", 선언 subobject는 "{타입} ({필드})", 더한 컴포넌트는
-    // 타입 이름).
+    // label, 비었으면 타입 이름).
     Text name;
+    // 이름을 바꿀 수 있는지다(클래스가 선언한 컴포넌트와 Actor 행은 아니다 — 47.6.1절 8).
+    bool renamable = false;
     // 행 툴팁이다(Class·Source·Mobility·Editor Only — 47.1절).
     Text toolTip;
     uint32 parent = ComponentTreeNoItem;

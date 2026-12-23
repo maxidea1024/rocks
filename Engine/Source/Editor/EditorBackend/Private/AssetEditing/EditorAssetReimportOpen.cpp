@@ -1,0 +1,200 @@
+#include "EditorAssetImportSupport.h"
+#include "ImportStateStep.h"
+
+#include <AssetDatabase/AssetReimportObserver.h>
+#include <Core/Diagnostics/Log.h>
+#include <EditorBackend/AssetEditing/AssetEditing.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/EditorBackendLog.h>
+#include <ReflectionText/TextDiagnostics.h>
+
+// 열린 채 재임포트의 세션 진입점이다(Docs/Design/MeshEditor 10.11절). 차례: 앞검사 → 쓰기 구간 →
+// 열린 목록 → Transaction → 서비스(쓰기 직전마다 값 기록) → 임포트 상태 단계 → 닫기. 실패하면
+// 되돌리고 이번에 연 패키지를 닫는다.
+namespace rocks::editor {
+
+namespace {
+
+// 서비스가 이미 있던 객체를 쓰기 직전에 그 값을 열린 Transaction에 기록한다.
+class ReimportRecorder final : public AssetReimportObserver {
+public:
+    explicit ReimportRecorder(TransactionHistory& history) noexcept : history_(history) {
+    }
+
+    Result<void> OnBeforeWrite(AssetId, ObjectHandle object) noexcept override {
+        return history_.RecordObject(object);
+    }
+
+private:
+    TransactionHistory& history_;
+};
+
+// 실패한 재임포트를 처음으로 돌린다: 값을 되돌리고 이번에 연·만든 패키지를 닫는다. 되돌리지
+// 못했으면 닫지 않는다(고친 내용을 조용히 버리지 않는다).
+void RestoreFailedReimport(TransactionHistory& history, uint64 transaction, EditorPackageSet& set,
+                           Span<const AssetId> before, StringView path) noexcept {
+    auto canceled = history.Cancel(transaction);
+    if (!canceled) {
+        Log::Error(LogEditorBackend,
+                   "The failed reimport of '{Path}' could not be reverted ({Error}); the packages "
+                   "it opened stay open",
+                   path, ErrorCodeName(canceled.Error()));
+        // 취소하지 못한 Transaction을 열어 두지 않는다(사용자가 실행 취소로 되돌릴 수 있다).
+        if (auto ended = history.End(transaction); !ended) {
+            Log::Error(LogEditorBackend, "The reimport transaction could not be closed ({Error})",
+                       ErrorCodeName(ended.Error()));
+        }
+
+        return;
+    }
+
+    const TransactionOutcome& outcome = canceled.Value();
+    if (outcome.objects.failed != 0 || outcome.structuralFailed != 0 || outcome.incomplete) {
+        Log::Error(LogEditorBackend,
+                   "The failed reimport of '{Path}' left {Count} object(s) changed ({Error}); the "
+                   "packages it opened stay open",
+                   path, outcome.objects.failed, ErrorCodeName(outcome.objects.firstError));
+        return;
+    }
+
+    if (auto closed = set.CloseTemporary(before); !closed) {
+        Log::Error(LogEditorBackend,
+                   "The packages opened by the failed reimport of '{Path}' could not be closed "
+                   "({Error})",
+                   path, ErrorCodeName(closed.Error()));
+    }
+}
+
+} // namespace
+
+Result<void> EditorAssetSession::ReimportOpen(StringView path, StringView newSource,
+                                              AssetEditing& editing,
+                                              AssetOperationReport& report) noexcept {
+    report.Clear();
+    if (!CanImport() || &editing.Set() != &Packages()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto target = ParseImportPath(*allocator_, path, report);
+    if (!target) {
+        return Result<void>::Failure(target.Error());
+    }
+
+    if (auto idle = editing.CheckIdle(); !idle) {
+        return idle;
+    }
+
+    // 문서가 모르는 끌기(InteractiveEdit)가 열려 있으면 기록할 수 없다 — 아무것도 열기 전에
+    // 거부한다.
+    if (auto entered = editing.History().CheckCommandEntry(); !entered) {
+        return entered;
+    }
+
+    auto scope = BeginWrite();
+    if (!scope) {
+        return Result<void>::Failure(scope.Error());
+    }
+
+    // 실패하면 여기 없는 패키지를 닫는다.
+    EditorPackageSet& set = Packages();
+    Array<AssetId> before(*allocator_);
+    if (auto listed = set.CollectOpen(before); !listed) {
+        return listed;
+    }
+
+    String title(*allocator_);
+    if (auto made = title.TryAppend("Reimport "); !made) {
+        return made;
+    }
+
+    if (auto made = title.TryAppend(target.Value().Name()); !made) {
+        return made;
+    }
+
+    auto step = UniquePtr<ImportStateStep>::TryMake(*allocator_, *allocator_, set);
+    if (!step) {
+        return Result<void>::Failure(step.Error());
+    }
+
+    TransactionHistory& history = editing.History();
+    auto begun = history.Begin(title.View());
+    if (!begun) {
+        return Result<void>::Failure(begun.Error());
+    }
+
+    // 성공한 뒤 기록이 실패하지 않게 단계 자리를 먼저 잡는다.
+    const uint64 transaction = begun.Value();
+    if (auto reserved = history.ReserveStructural(); !reserved) {
+        RestoreFailedReimport(history, transaction, set, before.View(), target.Value().Text());
+        return reserved;
+    }
+
+    const AssetImportSourceInput replacement[] = {{StringView(), newSource}};
+    const bool replace = !newSource.IsEmpty();
+    reflection_text::TextDiagnostics diagnostics(*allocator_);
+    AssetReimportOpenResult result(*allocator_);
+    ReimportRecorder recorder(history);
+    Result<void> done = service_->ReimportOpen(
+        scope.Value().Lock(), target.Value().Text(),
+        replace ? Span<const AssetImportSourceInput>(replacement)
+                : Span<const AssetImportSourceInput>(),
+        {}, recorder, diagnostics, result, &report.warnings, &report.diagnostic, replace);
+    if (done) {
+        // 고친 패키지가 모두 적힌 뒤의 단계라 통지 한 번에 다 실린다(문서·미리보기가 다시 읽는다).
+        step.Value()->Assign(rocks::Move(result.states));
+        ImportStateStep& states = *step.Value();
+        UniquePtr<StructuralStep> owned = rocks::Move(step.Value());
+        done = history.RecordStructural(owned);
+        if (!done) {
+            states.Revert();
+        }
+    }
+
+    if (!done) {
+        history.CancelReservation(1);
+        RestoreFailedReimport(history, transaction, set, before.View(), target.Value().Text());
+        return done;
+    }
+
+    if (auto ended = history.End(transaction); !ended) {
+        Log::Error(LogEditorBackend, "The reimport transaction could not be closed ({Error})",
+                   ErrorCodeName(ended.Error()));
+    }
+
+    if (auto taken = TakeImportResult(result.imported, report, nullptr); !taken) {
+        Log::Warning(LogEditorBackend,
+                     "The reimport of '{Path}' succeeded but its result could not be reported "
+                     "({Error})",
+                     target.Value().Text(), ErrorCodeName(taken.Error()));
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> EditorAssetSession::ReimportStatus(StringView path, AssetImportStatus& out,
+                                                AssetOperationReport& report) noexcept {
+    report.Clear();
+    if (!open_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto target = ParseImportPath(*allocator_, path, report);
+    if (!target) {
+        return Result<void>::Failure(target.Error());
+    }
+
+    // 저장하지 않은 재임포트가 원본을 바꿨을 수 있다 — 열려 있으면 메모리의 기록을 본다. 연 뒤에
+    // 이름이 바뀌었을 수 있으므로 경로는 색인으로 푼다. 같은 경로 둘·없음은 서비스가 진단한다.
+    if (auto entry = service_->Index().FindByPath(target.Value()); entry) {
+        const AssetId id = entry.Value()->id;
+        if (Packages().Find(id) != nullptr) {
+            return service_->OpenImportStatus(id, out, &report.diagnostic,
+                                              AssetImportSourceCheck::Presence);
+        }
+    }
+
+    return service_->ImportStatus(path, out, &report.warnings, &report.diagnostic,
+                                  AssetImportSourceCheck::Presence);
+}
+
+} // namespace rocks::editor

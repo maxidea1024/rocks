@@ -25,7 +25,7 @@ namespace rocks {
 
 class AudioWorldSubsystem;
 
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Audio", Category = "Audio")
 class ROCKS_ENGINEAUDIO_API AudioComponent final : public SceneComponent {
     ROCKS_GENERATED_BODY()
 

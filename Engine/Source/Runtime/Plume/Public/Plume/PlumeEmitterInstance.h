@@ -29,8 +29,9 @@ class PlumeEmitterScripts;
 //
 // 수명: 시스템 인스턴스가 소유한다. 상태를 바꾸는 함수는 묶음·시스템 인스턴스만 부른다(호스트가
 // Disabled를 풀거나 생성 요청 수를 생성 정보 열 수와 다르게 두지 못하게). 처음부터 Disabled인
-// 이미터(꺼짐·GPU·보간)는 입자 데이터셋이 없다(Particles().CurrentData()가 nullptr, 입자 수 0).
-// 스레드: 시스템 인스턴스와 같은 스레드에서 쓴다.
+// 이미터(꺼짐·GPU·보간 생성 설정과 컴파일 결과 불일치)는 입자 데이터셋이
+// 없다(Particles().CurrentData()가 nullptr, 입자 수 0). 스레드: 시스템 인스턴스와 같은 스레드에서
+// 쓴다.
 class ROCKS_PLUME_API PlumeEmitterInstance {
 public:
     PlumeEmitterInstance() noexcept;
@@ -39,7 +40,8 @@ public:
     PlumeEmitterInstance(const PlumeEmitterInstance&) = delete;
     PlumeEmitterInstance& operator=(const PlumeEmitterInstance&) = delete;
 
-    // 실행 상태다. Disabled는 재초기화(PU5c) 전까지 벗어나지 않는다(UE SetExecutionState).
+    // 실행 상태다. Disabled는 인스턴스 ReInit(PlumeSystemInstance::Activate) 전까지 벗어나지
+    // 않는다(UE SetExecutionState).
     PlumeExecutionState ExecutionState() const noexcept;
 
     // Complete 또는 Disabled다(UE IsComplete — 결과 옮기기가 건너뛴다).
@@ -86,6 +88,15 @@ private:
     // 생성 요청과 입자 버퍼를 비운다.
     void HandleCompletion() noexcept;
 
+    // 재설정이다(UE ResetSimulation — 8.17.4절): 나이·tick 수 0, InstanceSeed = instanceSeed.
+    // Disabled면 거기까지다. 아니면 Active로 두고, killExisting이면 입자를 비우고 생성 누계를 0으로
+    // 둔다.
+    void ResetSimulation(bool killExisting, int32 instanceSeed) noexcept;
+
+    // Disabled 요청의 정리다(PUD138 — UE Cleanup은 이미터를 없앤다): 입자와 생성 요청을 비우고
+    // Disabled로 둔다.
+    void DisableAndClear() noexcept;
+
     // 이번 프레임 tick할 이미터인가(UE ShouldTick — Active이거나 입자가 있다. 입자 데이터셋이
     // 없으면 거짓).
     bool ShouldTick() const noexcept;
@@ -104,6 +115,8 @@ private:
                           const PlumeVmExecuteOptions& options,
                           WorkerScheduler* scheduler) noexcept;
     void FailTick(StringView reason, ErrorCode error) noexcept;
+    // 입자 생성 uniform을 이전 값 사본으로 복사한다(보간 생성 — UE CopyCurrToPrev).
+    void CopySpawnUniformsToPrevious() noexcept;
     void ResetParticles() noexcept;
     uint64 ReporterKey() const noexcept;
 
@@ -114,6 +127,8 @@ private:
     ParticleSet particles_;
     Array<uint32> spawnUniforms_;
     Array<uint32> updateUniforms_;
+    // 보간 생성의 이전 uniform 사본(spawnUniforms_ slot 차례 — 엔진이 아닌 이전 값이 있을 때만).
+    Array<uint32> previousSpawnUniforms_;
     uint32 tickCount_ = 0;
     int32 maxAllocation_ = 0;
     bool limitWarned_ = false;

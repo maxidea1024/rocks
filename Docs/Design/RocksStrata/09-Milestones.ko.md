@@ -16,7 +16,7 @@
 | ST5 | 셸 기능: 메뉴 등록, 단축키, 배치 저장, 알림, 로그, 설정 | 일부 가능 | ST5a 배치 저장(끝 — 20장), ST5b 로그 패널(끝 — 21장), ST5c 메뉴 등록(끝 — 25장), ST5d 명령·단축키(끝 — 26장), ST5e 알림·대화상자(끝 — 27장), ST5f 진행 표시·Element Tree(ST5f1–ST5f6 끝 — 28장, 설정 화면 ST5g — 31장 설계, 자동 저장 복구 ST5h) | SP-AP3(ST5f 진행 표시) |
 | ST6 | Inspector | 끝 | 설계 29장(ST6b1–ST6e), ST6b1·ST6b2a·ST6b2b·ST6b2c·ST6b3a·ST6b3b1·ST6b3b2·ST6b3b3·ST6b3c1·ST6b3c2·ST6b3c3·ST6b3d1·ST6b3d2·ST6b3d3·ST6b3d4·ST6c1·ST6c2·ST6d1·ST6d2a·ST6d2b·ST6d2c1·ST6d2c2·ST6d3a·ST6d3b·ST6d3c·ST6e1·ST6e2·ST6e3·ST6b3b4 끝(2026-12-12 — ST6b3b4는 Core PathDuplicateElement 포함) | SP-UI6·SP-RF3·SP-WD2·ST4b 풀림(2026-12-11 확인), SP-RF9 풀림(ST6c2에서 더함) |
 | ST7 | 프로젝트 열기: 게임·플러그인 모듈 적재, 홈 창 | 일부 가능 | 설계 30장(ST7a1–ST7e 끝, 2026-12-11), 홈 창 43장(ST7f1 구현 — 2026-12-20, ST7f2–ST7f5 남음) | SP-B3·SP-B4(ST7a·ST7b가 그 일이다) |
-| ST8 | Asset Browser | 일부 가능 | ST8a 탐색·조작(설계 22장 — ST8a1–ST8a6, 끝), ST8c 임포트(설계 23장, ST8c1–ST8c4 끝, ST8c5 진행 창·취소), ST8d 종류 등록·선택기·참조 보기(설계 33장 — ST8d1–ST8d6, 끝) | SP-RN4(b), SP-AP3(c의 진행 표시) |
+| ST8 | Asset Browser | 일부 가능 | ST8a 탐색·조작(설계 22장 — ST8a1–ST8a6, 끝), ST8c 임포트(설계 23장, ST8c1–ST8c4 끝, ST8c5 진행 창·취소), ST8d 종류 등록·선택기·참조 보기(설계 33장 — ST8d1–ST8d6, 끝) | AP3b·TE1(b — 52장), SP-AP3(c의 진행 표시) |
 | ST9 | Level 편집: Outliner, viewport, gizmo | 일부 가능 | ST9a Outliner·Level 열기·저장(끝 — 24장), PA 폴더 트리 메뉴·Actor 배치·Outliner 메뉴(36장 — PA1–PA4 막힘 없음, PA5–PA7 뒤) | SP-AS2·SP-WD1·SP-WD2(a), SP-RN1·SP-RN2·SP-RN3(b·c) |
 | ST10 | Tryout | 일부 가능 | ST10a 설계(35장) 끝, ST10b1 레벨 복제·ST10b2 세션·ST10b3 셸 Play·Stop·ST10c Pause·Skip 끝, 다음 ST10d(세션 여럿·화면 — SP-IN1·SP-RN5 대기) | SP-WD3(이 세션), SP-GM1·SP-AS5(ST10b2), SP-IN1·SP-RN1(화면·입력) |
 | ST11 | 통합 gate: import → edit → save → cook → run | 대기 | — | SP-B6, ST5–ST10 |
@@ -68,7 +68,7 @@ ST0 ─┬─ ST1 ─┬─ ST3 ─┬─ ST5 ───────────�
 | 단계 | 하위 단계와 산출물 | 분류 | 완료 기준 |
 |---|---|---|---|
 | ST7 프로젝트 열기 | **ST7a** 빌드 타깃 BS5b: SDK Editor 변형, `Templates/Game`의 `<게임>Editor.Target.cs`, 공유 빌드 환경 검사. **ST7b** 모듈 로더 ML5b: 프로젝트·플러그인 모듈 적재, 빌드 목록 대조. **ST7c** 프로젝트 인자와 프로젝트 선택 화면, 최근 프로젝트. **ST7d** 적재 실패 때 "다시 빌드" 안내. **ST7e** 프로젝트 콘텐츠 마운트 | 끝(ST7a–ST7e, 2026-12-11 — 템플릿 게임 Component는 SDK Game 변형 World 후속, 30.7절) | 템플릿으로 만든 게임 프로젝트를 Strata가 열고 닫는다. 게임 모듈의 리플렉션 타입이 Inspector에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 안내한다 |
-| ST8 Asset Browser | **ST8a** `Engine/Source/Editor/AssetBrowser` 모듈: 폴더 트리·목록·타일·검색·필터를 실제 색인에 연결(UiDemo 견본 이전), 이름 바꾸기·이동·삭제·복제를 backend 명령으로 — 가능(ST3·ST4b 뒤). **ST8b** thumbnail — 대기(SP-RN4). **ST8c** 임포트·재임포트 화면 — 가능(`AssetService`에 연산이 있다). 진행 표시만 대기(SP-AP3). **ST8d** 에셋 선택기, 종류별 동작 등록, 참조 찾기 | 일부 가능 | 프로젝트 콘텐츠와 `/Engine` 콘텐츠를 탐색한다. 외부에서 파일이 바뀌면 목록이 갱신된다. 에셋 조작이 undo된다 |
+| ST8 Asset Browser | **ST8a** `Engine/Source/Editor/AssetBrowser` 모듈: 폴더 트리·목록·타일·검색·필터를 실제 색인에 연결(UiDemo 견본 이전), 이름 바꾸기·이동·삭제·복제를 backend 명령으로 — 가능(ST3·ST4b 뒤). **ST8b** thumbnail — 설계 [52장](52-AssetThumbnails.ko.md), ST8b1–ST8b5. **ST8c** 임포트·재임포트 화면 — 가능(`AssetService`에 연산이 있다). 진행 표시만 대기(SP-AP3). **ST8d** 에셋 선택기, 종류별 동작 등록, 참조 찾기 | 일부 가능 | 프로젝트 콘텐츠와 `/Engine` 콘텐츠를 탐색한다. 외부에서 파일이 바뀌면 목록이 갱신된다. 에셋 조작이 undo된다 |
 
 #### 묶음 E — 장면과 실행
 

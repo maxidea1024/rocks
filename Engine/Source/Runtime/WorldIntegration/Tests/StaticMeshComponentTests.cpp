@@ -651,17 +651,19 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
     // alwaysCreatePhysicsState PhysicsModule 9.9.10절·접촉 쌍 시작·끝 PH10 포함).
     // MeshComponent가 4,
     // StaticMeshComponent가 27, StaticMeshActor가 선언 root 1을 더한다.
-    // 에디터 데이터 빌드는 Actor에 편집 전용 label 필드가 하나 더 있다(Docs/Design/LevelPackage/
-    // 06-World.ko.md 6.1절 LP-W2).
-    constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
+    // 에디터 데이터 빌드는 Actor에 편집 전용 필드가 넷 더 있다(label —
+    // LevelPackage 6.1절, runtimeGrid·spatiallyLoaded·worldLayers — WorldStreaming 2.3절).
+    constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 4 : 0;
     // Primitive 굽기 필드(Docs/Design/Ignis 14.8.1절 IG3a): lightmapType 하나와 에디터 데이터
     // 빌드의 EditorOnly lightBakeSettings.
     constexpr usize PrimitiveBakeFields = 1 + (ROCKS_WITH_EDITOR_DATA ? 1 : 0);
+    // Component의 편집 전용 이름(componentLabel — Docs/Design/RocksStrata 47장 CT3)이다.
+    constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         {ObjectTypeIdOf<MeshComponent>(), ObjectTypeIdOf<PrimitiveComponent>(),
-         76 + PrimitiveBakeFields, true},
+         76 + PrimitiveBakeFields + ComponentEditorFields, true},
         {ObjectTypeIdOf<StaticMeshComponent>(), ObjectTypeIdOf<MeshComponent>(),
-         103 + PrimitiveBakeFields, false},
+         103 + PrimitiveBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<StaticMeshActor>(), ObjectTypeIdOf<Actor>(), 13 + ActorEditorFields, false},
     };
     for (const Expected& entry : expected) {

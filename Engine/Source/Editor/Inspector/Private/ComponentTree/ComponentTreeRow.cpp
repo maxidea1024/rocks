@@ -4,6 +4,10 @@
 #include "ComponentTreeView.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/TextContext.h>
+#include <PlatformWindow/Clipboard.h>
+#include <ToolElements/Controls/InlineEditableText.h>
+#include <UiCore/DragEvent.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Style.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -34,7 +38,7 @@ Result<void> PlaceComponentRowCell(ui::Element& child, const ui::Geometry& row, 
 } // namespace
 
 ComponentTreeRow::ComponentTreeRow(Allocator& allocator, ComponentTreeView& view) noexcept
-    : Element(allocator), allocator_(allocator), view_(view) {
+    : Element(allocator), allocator_(allocator), view_(view), shownName_(allocator) {
 }
 
 ComponentTreeRow::~ComponentTreeRow() noexcept = default;
@@ -47,17 +51,40 @@ Result<void> ComponentTreeRow::Initialize() noexcept {
     auto expander = SharedPtr<ui::ExpanderArrow>::TryMake(allocator_, allocator_);
     auto icon = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
     auto label = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
-    if (!expander || !icon || !label) {
+    auto editor = SharedPtr<ui::InlineEditableText>::TryMake(
+        allocator_, allocator_, view_.Shaper(),
+        ui::Platform{.readClipboardText = &platform::ReadClipboardText,
+                     .writeClipboardText = &platform::WriteClipboardText});
+    if (!expander || !icon || !label || !editor) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto ready = TryAddChild(expander.Value());
+    auto ready = editor.Value()->Initialize(
+        {.fontSize = ui::NormalFontSize,
+         .isSelected = Delegate<bool()>::CreateLambda(
+             [this]() noexcept { return view_.IsOnlyPicked(Key()); }),
+         .onVerifyTextChanged = Delegate<bool(StringView, Text&)>::CreateLambda(
+             [this](StringView text, Text& error) noexcept {
+                 return view_.ValidateName(Key(), text, error);
+             }),
+         .onTextCommitted = Delegate<void(StringView, ui::TextCommitReason)>::CreateLambda(
+             [this](StringView text, ui::TextCommitReason reason) noexcept {
+                 view_.CommitName(Key(), shownName_.View(), text, reason);
+             })});
+    if (ready) {
+        ready = TryAddChild(expander.Value());
+    }
+
     if (ready) {
         ready = TryAddChild(icon.Value());
     }
 
     if (ready) {
         ready = TryAddChild(label.Value());
+    }
+
+    if (ready) {
+        ready = TryAddChild(editor.Value());
     }
 
     if (!ready) {
@@ -74,6 +101,9 @@ Result<void> ComponentTreeRow::Initialize() noexcept {
     label_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
     // 긴 이름은 행 경계에서 자른다.
     label_->SetClipping(ui::ElementClipping::OnDemand);
+    editor_ = editor.Value();
+    editor_->SetVisibility(ui::Visibility::Collapsed);
+    editor_->SetClipping(ui::ElementClipping::OnDemand);
     initialized_ = true;
     return Result<void>::Success();
 }
@@ -85,13 +115,26 @@ Result<void> ComponentTreeRow::Bind(ui::TableItem item) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    // 다른 항목에 다시 묶이면 앞 항목의 편집·다시 누름 예약·놓기 표시를 버린다.
+    const ComponentTreeItem& entry = model.Item(index);
+    if (item_.key != item.key || !entry.renamable) {
+        editor_->CancelPendingEnter();
+        editor_->CancelEditMode();
+        hint_.Reset(*this);
+    }
+
     item_ = item;
     expander_->Bind(item);
-    const ComponentTreeItem& entry = model.Item(index);
+    name_ = entry.name.Clone();
+    renamable_ = entry.renamable;
+    editor_->SetVisibility(renamable_ ? ui::Visibility::Visible : ui::Visibility::Collapsed);
+    label_->SetVisibility(renamable_ ? ui::Visibility::Collapsed
+                                     : ui::Visibility::HitTestInvisible);
     auto bound = icon_->SetStyleBrush(ui::StyleBrush::Svg(
         view_.ClassIcon(entry.type), ComponentRowIconSize, ComponentRowIconColor));
     if (bound) {
-        bound = ui::BindPlainLabel(*label_, view_.Shaper(), entry.name, ui::NormalFontSize);
+        bound = renamable_ ? ShowEditorName()
+                           : ui::BindPlainLabel(*label_, view_.Shaper(), name_, ui::NormalFontSize);
     }
 
     if (bound) {
@@ -107,6 +150,42 @@ Result<void> ComponentTreeRow::Bind(ui::TableItem item) noexcept {
     return bound;
 }
 
+Result<void> ComponentTreeRow::ShowEditorName() noexcept {
+    if (editor_->IsInEditMode()) {
+        return Result<void>::Success();
+    }
+
+    const TextContextProvider* provider = DefaultTextContextProvider();
+    const TextContextSnapshot context =
+        provider != nullptr ? provider->Acquire() : TextContextSnapshot::Source();
+    auto shown = ResolveText(name_, context);
+    if (!shown) {
+        return Result<void>::Failure(shown.Error());
+    }
+
+    if (auto copied = shownName_.TryAssign(shown.Value().value.View()); !copied) {
+        return copied;
+    }
+
+    return editor_->SetText(shownName_.View());
+}
+
+void ComponentTreeRow::ApplyTextContext(const ui::UiHostServices& host) noexcept {
+    Element::ApplyTextContext(host);
+    if (!initialized_ || !renamable_) {
+        return;
+    }
+
+    if (auto shown = ShowEditorName(); !shown) {
+        Log::Warning(LogInspector, "Component row {Key} could not show its name ({Error})",
+                     item_.key, ErrorCodeName(shown.Error()));
+    }
+}
+
+void ComponentTreeRow::ApplyStyles(const ui::UiHostServices& host) noexcept {
+    hint_.ApplyStyles(host);
+}
+
 void ComponentTreeRow::SetSelected(bool selected) noexcept {
     if (selected_ != selected) {
         selected_ = selected;
@@ -115,7 +194,11 @@ void ComponentTreeRow::SetSelected(bool selected) noexcept {
 }
 
 ui::TextLabel* ComponentTreeRow::Label() const noexcept {
-    return label_.Get();
+    return renamable_ ? editor_->Label() : label_.Get();
+}
+
+ui::InlineEditableText* ComponentTreeRow::Editor() const noexcept {
+    return renamable_ ? editor_.Get() : nullptr;
 }
 
 ui::Frame* ComponentTreeRow::Icon() const noexcept {
@@ -143,9 +226,13 @@ Result<void> ComponentTreeRow::Arrange(const ui::Geometry& geometry) noexcept {
 
     x += ComponentRowIconSize.x + ComponentRowIconGap;
     const float width = geometry.size.x - ComponentRowCellGap - x;
-    if (arranged) {
-        arranged = PlaceComponentRowCell(*label_, geometry, x,
-                                         {width > 0 ? width : 0.0f, label_->GetDesiredSize().y});
+    const float nameWidth = width > 0 ? width : 0.0f;
+    if (arranged && renamable_) {
+        // 편집 상자가 행 높이를 다 쓴다(Outliner 행과 같다).
+        arranged = PlaceComponentRowCell(*editor_, geometry, x, {nameWidth, geometry.size.y});
+    } else if (arranged) {
+        arranged =
+            PlaceComponentRowCell(*label_, geometry, x, {nameWidth, label_->GetDesiredSize().y});
     }
 
     return arranged;
@@ -167,6 +254,24 @@ Result<void> ComponentTreeRow::OnPaint(ui::PaintList& list, int32 layer) const n
 
     return list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
                             LinearColor{1, 1, 1, 1}, layer);
+}
+
+Result<void> ComponentTreeRow::OnPaintOverlay(ui::PaintList& list, int32 layer) const noexcept {
+    return hint_.Paint(list, layer, GetGeometry());
+}
+
+ui::DragOverReply ComponentTreeRow::OnDragOver(const ui::DragEvent& event) noexcept {
+    return hint_.Set(*this, view_.DragOverRow(item_.key, event));
+}
+
+void ComponentTreeRow::OnDragLeave(const ui::DragEvent& event) noexcept {
+    hint_.Reset(*this);
+    view_.LeaveRow(event);
+}
+
+bool ComponentTreeRow::OnDrop(const ui::DragEvent& event) noexcept {
+    hint_.Reset(*this);
+    return view_.DropOnRow(item_.key, event);
 }
 
 void ComponentTreeRow::OnMouseEnter(uint32) noexcept {

@@ -1,6 +1,6 @@
 ## 44. 툴바·아웃라이너·상태바 마감(UD 상세 설계)
 
-상태: 개정 7(2026-12-22 — 툴바 단추 여백과 viewport 툴바 구분선을 앞당김, STD298). 개정 6(2026-12-22 — 44.4.2 UD2 세부: 렌더 요청 없이 `IsVisible`에서 숨김, 내용 아닌 구조 단계로 기록). 개정 5(2026-12-22 — 툴바·상태바 높이와 묶음 구분선, 사이드바 탭 UD4). 개정 4(UD1 구현 중 정정). 개정 3(44.4.1 UD1 세부). 개정 2(리뷰 반영: UE 사실 정정, 선행 보강, 빠진 기본 조작). 개정 1은 초안(범위·UE 확인·결정 STD267–STD274·단계 UD1–UD3·렌더 요청 SP-RN3)이다. 단계마다 구현 전에 세부 절을 덧붙인다.
+상태: 개정 13(2026-12-23 — 44.4.4 UD4 구현 결정과 리뷰 반영: 줄 요소를 따로 두지 않음, 배치 전 접기, 두 서랍 사이 초점). 개정 12(2026-12-23 — UD3 리뷰 반영: 긴 제안 목록 스크롤, 서랍 초점 되돌리기, 거부한 이력 보관. UD4 서랍 내용은 접을 때 옮김). 개정 11(2026-12-23 — 44.4.4 UD4 세부: 사이드바 탭, UD3c 정정). 개정 10(2026-12-23 — UD3a·UD3b 구현 결정: 이력 파일, 콘솔 키 글자, 구획 요소). 개정 9(2026-12-23 — 44.4.3 UD3 세부: 상태바 구획, 콘솔 입력, Dock in Layout). 개정 8(2026-12-23 — 44.4.2 UD2 구현 결정: 숨김 통지 경로, 끌어 칠하기의 World 줄, 보이기 명령의 켜짐 조건, viewport가 받는 선택 명령). 개정 7(2026-12-22 — 툴바 단추 여백과 viewport 툴바 구분선을 앞당김, STD298). 개정 6(2026-12-22 — 44.4.2 UD2 세부: 렌더 요청 없이 `IsVisible`에서 숨김, 내용 아닌 구조 단계로 기록). 개정 5(2026-12-22 — 툴바·상태바 높이와 묶음 구분선, 사이드바 탭 UD4). 개정 4(UD1 구현 중 정정). 개정 3(44.4.1 UD1 세부). 개정 2(리뷰 반영: UE 사실 정정, 선행 보강, 빠진 기본 조작). 개정 1은 초안(범위·UE 확인·결정 STD267–STD274·단계 UD1–UD3·렌더 요청 SP-RN3)이다. 단계마다 구현 전에 세부 절을 덧붙인다.
 
 사용자 보고(2026-12-19, UE 5.8 스크린샷과 함께)가 범위를 정했다.
 
@@ -188,7 +188,7 @@ StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
 
 **6. 확인.** snapshot 주 툴바를 4배로 잘라 UE 5.8 스크린샷과 나란히 본다: 바탕판 모서리·높이, Play 초록·Stop 빨강, 칸 사이 틈(Left 앞 10), ⋮ 화살표, Add 겹침, 잠금·잠금 해제 16픽셀 구분.
 
-#### 44.4.2 UD2 세부(개정 6)
+#### 44.4.2 UD2 세부(개정 6·8)
 
 **1. 숨김 상태(World).** `Actor`에 `ROCKS_NATIVE() bool temporarilyHiddenInEditor_`(`#if ROCKS_WITH_EDITOR_DATA`)와 `IsTemporarilyHiddenInEditor`·`SetTemporarilyHiddenInEditor`를 둔다.
 - 리플렉션 필드가 아니다. 저장·복제·Tryout 복제·Details에 저절로 나오지 않는다(STD272의 "transient"를 가장 좁게 지킨다).
@@ -196,27 +196,130 @@ StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
 
 **2. 그리지 않기(SP-RN3 취소).** `SceneComponent::IsVisible`이 편집 World(`WorldKind::Editor`)에서 소유 Actor의 숨김을 본다(UE `ShouldRender`와 같은 자리).
 - 메시·광원·안개·모양 선·아이콘이 모두 이 함수를 읽으므로 장면에서 빠진다. 그려지지 않으니 picking·사각형·외곽선에서도 빠진다. 렌더러의 숨김 표시(SP-RN3)는 필요 없다.
-- 게임·Tryout World는 이 값을 보지 않는다.
+- 게임·Tryout World는 이 값을 보지 않는다. 라이트맵 굽기도 보지 않는다(Ignis는 `GetVisibleFlag`를 쓴다).
 
 **3. 기록(EditorBackend).** 숨김은 문서 내용이 아니다. 선택 단계(`SelectionStep`)와 같은 꼴의 구조 단계 `ActorVisibilityStep`으로 기록한다.
 - `ChangesContent` 거짓(문서 revision 그대로), `VisitPackageAnchors` 없음(패키지 깨끗), 객체를 붙잡지 않는다. 담는 것은 바뀐 Actor 목록과 뒤 값이다(앞 값은 그 반대 — 이미 그 값인 Actor는 넣지 않는다).
 - 적용할 때 없는 Actor는 건너뛴다(UE는 지운 Actor를 보이는 것으로 친다).
 - 명령은 `WorldCommands::SetActorsHidden(header, actors, hidden)`이다. 하나도 바뀌지 않으면 기록 없이 성공이다. 열린 Transaction 안이면 그 안의 단계가 된다(끌어 칠하기 하나 = 기록 하나 "Set Item Visibility").
-- 문서는 숨김이 바뀔 때마다 `WorldDocument::VisibilityRevision`을 올린다. Outliner는 이 값도 보고 눈 칸과 정렬을 다시 맞춘다(트리를 다시 짓지 않는다).
+- 문서는 숨김이 바뀔 때마다 `WorldDocument::VisibilityRevision`을 올린다. 바뀜은 `DocumentListener::OnVisibilityChanged`(기본 구현은 빈 함수)로도 알린다. Outliner는 이 통지로 눈 칸과 정렬을 다시 맞추고(트리를 다시 짓지 않는다), 선택 외곽선은 viewport를 다시 그리게 한다.
 
 **4. 눈 열(Outliner).** 열 순서는 [Visibility 24 고정][Item Label][Type]이다.
 - 머리는 아이콘(`HeaderColumnArgs::content` — 16×16 `Icons/Common/Visible.svg`)이고 `label`은 "Visibility"(열 메뉴 이름), 툴팁 "Visibility", 숨길 수 없다(`hideable` 거짓 — UE Gutter는 늘 보임).
 - 칸은 새 요소 `OutlinerVisibilityCell`이다: 16×16 SVG `Visible`·`Hidden`(UE의 올림 아이콘 둘은 같은 그림에 색만 다르게 한다 — Rocks SVG는 색을 입힌다). 색 규칙은 44.1의 `GetForegroundColor`와 같다.
 - 누름은 선택으로 가지 않는다. 누른 행이 선택에 있으면 선택 모두, 아니면 그 항목이다. 값은 누른 항목의 반대다. 부착 자손에게도 준다.
 - 누른 채 지나가는 행에 같은 값을 칠한다. 뗌·capture 잃음에서 기록을 닫는다. 칸이 capture를 쥐고 본체가 포인터 자리의 행을 찾는다(끌어 놓기 기능을 쓰지 않는다 — 놓을 곳 표시가 필요 없다).
-- World 줄은 자식 중 하나라도 보이면 보임이고, 누르면 모든 Actor에 준다.
-- 정렬: 머리를 누르면 보이는 것 먼저(오름차순)다. 같은 값은 이름 순이다.
+- World 줄은 자식 중 하나라도 보이면 보임이고(레벨이 비면 보임), 누르면 모든 Actor에 준다. 다른 행에서 누른 채 지나갈 때는 칠하지 않는다(한 번 스치면 레벨 전체가 바뀐다).
+- 전파와 World 줄은 UE처럼 트리의 자식을 쓴다. 검색으로 걸러진 자식에는 주지 않는다.
+- 빠르게 끌어 건너뛴 행은 지나간 선을 따라 채운다. 포인터가 눈 열을 벗어난 동안은 칠하지 않는다(UE `OnDragEnter`는 눈 칸에서만 온다).
+- 정렬: 머리를 누르면 숨긴 것 먼저(오름차순)다(UE `SortItems` — 보임 bool의 `<`). 같은 값은 이름 순이다. 끌어 칠하는 동안은 다시 정렬하지 않고 뗀 뒤에 한 번 한다(행이 포인터 밑에서 움직이지 않게).
 
 **5. 명령(레벨 편집 셋 — STD275).** 여덟을 UE 이름·툴팁으로 등록한다. 키는 H(Toggle Selected Hierarchy Visibility), Shift+H(Show Selected Hierarchy), Ctrl+H(Show All)다. viewport·Outliner가 함께 받는다. Outliner 문맥 메뉴와 viewport 문맥 메뉴의 "Visibility" 하위 메뉴에 넣는다(viewport 문맥 메뉴가 없으면 Outliner만 — ST9d).
+- 계산은 `LevelVisibility`(종류 여덟), 키와 메뉴의 매핑은 `MapLevelCommands` 하나다. Outliner와 레벨 viewport가 함께 쓴다. 이로써 viewport에 빠져 있던 선택 명령(Escape·Ctrl+D 계열·Ctrl+Shift+A)과 Ctrl+A도 함께 들어간다.
+- 기록 제목은 명령 이름이다. Hide 둘은 같은 기록에서 선택을 비운다(UE). Toggle은 고른 것이 모두 숨었을 때만 보인다.
+- 켜짐: Hide는 대상에 보이는 것이, Show는 숨긴 것이 있을 때다. Hierarchy는 자손까지 본다. Toggle과 Show Only Selected는 고른 Actor가 있어야 한다. UE의 Show Only는 선택 없이도 켜져 모두를 숨기지만, 실수로 빈 화면이 되므로 막는다. Show All은 늘 켜진다.
+- viewport에서 gizmo를 끄는 동안은 선택·보이기·지우기 키를 받지 않는다. 받으면 그 편집이 gizmo 기록에 들어가 놓을 때 함께 되돌려진다.
+- 메뉴는 Actor Options의 Select Immediate Children과 Attach To 사이 "Visibility"이고, 안은 Selection(여섯)과 World(둘) 두 묶음이다.
 
-**6. 숨긴 Actor의 선택.** 숨겨도 선택은 그대로다. gizmo는 보인다(UE와 같다 — 선택한 것을 옮길 수 있다). 외곽선은 그릴 것이 없어 사라진다. F(Frame Selected)는 숨긴 Actor도 맞춘다.
+**6. 숨긴 Actor의 선택.** 숨겨도 선택은 그대로다. gizmo는 보인다(UE와 같다 — 선택한 것을 옮길 수 있다). 외곽선은 그릴 것이 없어 사라진다. F(Frame Selected)는 숨긴 Actor도 맞춘다. Select All·Invert·Select All of Same Class는 숨긴 Actor를 새로 고르지 않는다(UE). 자식·자손 고르기는 숨김을 보지 않는다.
 
 나눔: UD2a(1–3과 시험), UD2b(4), UD2c(5).
+
+#### 44.4.3 UD3 세부(개정 9)
+
+UE 확인(개정 9):
+
+- 콘솔 입력은 Output Log 서랍 설정의 `CustomWidget`이다. 단추 바로 뒤에 따로 된 Panel 바탕 구획으로 서고 안쪽 여백은 (6, 0)이다(`Editor/StatusBar/Private/StatusBarSubsystem.cpp` 548–590행).
+- `~` 키(`OpenConsoleCommandBox`)는 세 상태를 돈다: 콘솔 입력에 초점 → Output Log 서랍 열기 → 닫기. `Alt+~`는 서랍만 여닫는다(같은 파일 593행의 툴팁).
+- 콘솔 입력은 [아이콘 + 실행기 이름 콤보, 오른쪽 여백 4][입력 상자 300–600]이다. 제안은 이름에 글자가 든 콘솔 항목이고, 그 글자로 시작하는 것이 먼저다(`SOutputLog.cpp` 188–298·376–432행).
+- 이력은 최근 것이 끝이다. 같은 줄은 끝으로 옮긴다. 64줄까지 두고 파일에 남긴다(`ConsoleManager.cpp` 3518행).
+- 빈 입력에서 Escape를 누르면 콘솔 입력을 떠난다. 글자가 있으면 지운다.
+
+**1. 상태바 구획(UD3a).** 상태바는 높이 32의 가로 줄이고 바탕은 Background다. 구획은 Panel 바탕 `Frame`이고 좌우 바깥 여백은 1이다.
+- 구획 순서: 서랍 단추마다 하나 · 콘솔 입력 · 메시지(채움) · 오른쪽 툴바 · 진행. 메시지·콘솔·진행의 안쪽 여백은 (6, 0), 단추와 툴바는 0이다.
+- 구획은 줄 높이를 다 채운다. 내용은 세로 가운데다.
+- 내용이 접힌 구획(진행 없음, 툴바 항목 없음)은 구획째 접는다. 틈이 남지 않는다.
+- 서랍 단추의 구획은 `DrawerStyle`의 `section`(바탕)·`sectionMargin`·`sectionPadding`이다. 비우면 지금처럼 바탕 없는 단추다. 서랍 곁 요소는 `DrawerDesc::makeBarContent`가 만든다. 단추 바로 뒤에 같은 구획 모양으로 선다.
+- 값은 `StrataStyle`에 둔다: `StatusBarHeight` 32, `StatusBarSectionMargin` (1, 0, 1, 0), `StatusBarSectionPadding` (6, 0, 6, 0). `StatusBarPadding`(8, 3)은 없앤다. 두꺼웠던 까닭은 이 여백과 툴바 자리의 최소 높이다.
+- 주 창과 에셋 에디터 창은 같은 `BuildShellStatusBar`를 쓴다.
+- 주 툴바는 지금 높이 40이고 저장 · 추가 · 플레이 사이에 구분선이 있다. 모드 콤보 구분선은 모드 콤보(지형 세션)와 함께 들어온다. UD3a는 높이와 구분선을 self-test로 고정한다.
+
+**2. 콘솔 입력(UD3b).** 새 요소 `ConsoleInput`(EditorFramework `Console/`)이다. 실행·제안·이력은 셸에 하나인 `ShellConsole`이 맡는다.
+- 모양: [아이콘 16 + "Cmd" 콤보][입력 상자]다. 입력 상자는 `SuggestionTextBox`를 그대로 쓰고 폭은 300–600이다. 제안 목록은 위로 연다(`SuggestionTextBox::Args`에 자리 칸을 더한다).
+- 실행기는 "Cmd" 하나다. 콤보 메뉴에는 체크된 "Cmd" 한 줄이 있다(UE와 같다). Sparks 실행기는 REPL이 생기면 더한다.
+- 실행: Tryout이 돌면 그 세션의 `ConfigContext`, 아니면 셸의 `ConfigContext`에 `ExecuteConsoleLine`을 부른다. 입력한 줄은 `Cmd: <줄>`로, 출력은 줄마다 `LogConsole` Info로 남긴다. 거부한 줄은 Warning이다. 셸의 `ConfigContext`가 없으면 구획을 두지 않는다.
+- 제안: 이름에 글자가 든 콘솔 설정·명령이다. `ConfigContext`에 `FindConsoleNames(text, out)`를 더한다(대소문자 무시, 글자로 시작하는 것 먼저, 그다음 이름 순, 출시 규칙에서 숨긴 것 제외).
+- 이력: `ConsoleHistory` 하나를 모든 창과 Output Log 탭이 함께 쓴다. 최근 것이 끝이고 같은 줄은 끝으로 옮기며 64줄까지다. `<UserData>/RocksStrata/ConsoleHistory.json`(`version`·`lines`)에 저장한다(개정 10 — 최근 프로젝트와 같은 도구 쓰기 파일이다. 줄마다 바뀌는 기록이라 사용자 설정에 넣지 않는다). 읽지 못한 파일은 덮어쓰지 않는다. 형식이 틀린 파일은 다음 저장이 `ConsoleHistory.rejected.json`으로 남긴 뒤 쓴다(개정 12). 저장하지 못하면 이번 실행에서만 쓴다(까닭은 로그). 사람 없는 실행은 파일에 붙지 않는다.
+- `~`는 활성 창에서 콘솔 입력 초점 → Output Log 서랍 → 닫기를 돈다. 글자 입력 중인 상자(콘솔 입력 말고)에서는 글자로 간다. 명령은 `Strata.MainFrame`의 "Open Console Command Box"다. 서랍 단추 툴팁에 두 키를 적는다. 키 이름은 지금 단축키에서 만들고 단축키가 바뀌면 다시 짓는다(개정 12).
+- 콘솔 키는 명령에 걸린 단축키다(사용자가 바꾸면 따라간다). 그 누름 바로 뒤에 오는 글자 하나는 상자에 넣지 않는다. 그 밖의 `~`는 보통 글자다(개정 10 — UE도 정확히 그 단축키의 글자만 막는다).
+- 초점은 입력으로 옮기기 전(명령 또는 상자 누름) 요소를 기억했다가 되돌린다. 그 요소가 없으면 초점을 비운다.
+- 서랍도 같다(개정 12). `DrawerBar`가 열기 전 초점을 기억하고, 닫을 때 초점이 서랍 안에 남아 있으면 되돌린다. `~`·Esc·`Alt+~`·단추 어느 쪽으로 닫아도 같다. 콘솔 입력에서 `~`로 서랍을 열 때는 콘솔 전 요소로 먼저 돌아가므로, 닫으면 그 요소로 간다.
+- 제안 목록은 최대 높이 250을 넘으면 스크롤한다. ↑·↓로 고른 행은 목록 안에 보인다(개정 12).
+- 독 탭의 Output Log 패널은 아래에 같은 콘솔 입력을 둔다(`OutputLog::Args::onCommand`). 서랍의 Output Log에는 두지 않는다. 상태바에 이미 있다.
+
+**3. Dock in Layout(UD3c, STD274).**
+- 순서: 서랍 Output Log의 필터(분류·수준·검색 글)를 뽑는다 → 주 창 패널을 연다 → 패널이 새로 열렸으면 필터를 넘긴다 → 주 창을 앞으로 올리고 탭을 깜빡인다 → 서랍을 닫는다. 이미 열린 패널의 필터는 바꾸지 않는다(UE도 새 탭에만 넘긴다).
+- 창 올리기는 `NativeWindow::BringToFront`, 깜빡임은 `DockManager`의 탭 주의 표시다(없으면 더한다 — UE `SDockTab::DrawAttention` → `FlashTab`).
+- 단추 글은 패널이 어느 창에든 열려 있으면 "Focus On Docked"다. 글과 툴팁이 다른 단추 둘을 두고 패널이 열려 있는지에 따라 하나만 보인다(개정 12 — 단축키나 다른 창에서 패널을 여닫아도 따라간다). 깜빡임은 탭 바탕 위, 글자 아래에 그린다.
+- Content Drawer의 단추는 글이 바뀌지 않는다(UE Content Browser 서랍은 새 탭을 더 열 수 있다). 창 올리기와 깜빡임은 같다.
+
+나눔: UD3a(1), UD3b(2), UD3c(3).
+
+#### 44.4.4 UD4 세부(개정 11)
+
+UE 확인(개정 11):
+
+- 서랍은 가로 0.15초 미끄럼이고 최대 폭은 덮개의 반이다. 최소 폭은 사이드바 폭 − 4다(`STabSidebar.cpp` `OpenDrawerInternal`, `STabDrawer.cpp`).
+- 처음 폭 비율은 옮기는 순간의 탭 묶음 폭 / 창 폭이다. 되돌리면 비율과 고정을 잊는다(`RestoreTabFromSidebar`·`RemoveTab`).
+- 고정은 사이드바마다 하나다. 고정한 탭이 앞에 있으면 밖을 눌러도 남는다. 다른 탭 서랍을 열면 고정 서랍은 접히고, 그 서랍이 닫히면 고정 서랍이 다시 나온다(`SummonPinnedTabIfNothingOpened`).
+- 탭은 원래 묶음의 목록에 `SidebarTab` 상태로 남는다. 묶음의 탭이 모두 사이드바로 가도 자리는 남는다(`SDockingTabStack.cpp` 1127–1157행).
+- 서랍 안에서 연 메뉴와 자식 창은 밖으로 치지 않는다. 모달 창이 떠 있는 동안에는 닫지 않는다(`STabDrawer::OnGlobalFocusChanging`).
+
+**1. 자리(UD4a).** 사이드바 탭은 자기 묶음 노드에 남는다. `Node::tabs`는 탭 줄에 보이는 탭만 담는다.
+- 보이는 탭이 없고 사이드바 탭만 있는 묶음은 지우지 않는다. 크기는 0이고, 분할의 다른 쪽이 그 자리를 다 쓴다. 분할선도 없다.
+- (개정 12) 순번·비율·고정은 노드가 아니라 탭이 쥔다(`DockManager::Tab`). 탭이 어느 묶음인지 이미 알므로 노드에 두 번째 목록을 두지 않는다.
+- 되돌리면 같은 묶음의 옛 순번에 들어가고 앞 탭이 된다. 순번이 넘치면 끝이다. 분할 비율은 그대로라 폭도 돌아온다.
+- 닫힌 자리(UiToolkit 33.19절)로 대신하지 않는다. 한 묶음의 탭을 모두 접으면 기준 탭이 없어 첫 묶음으로 가 버린다.
+- 보이는 탭이 하나도 없는 영역에 끌어 놓거나 새 탭을 열면 첫 묶음에 들어간다.
+
+**2. API.** `DockManager`에 `CanDockToSidebar`·`DockToSidebar`·`UndockFromSidebar`·`SidebarSide`·`SetSidebarPinned`·`IsSidebarPinned`·`DismissSidebarTab`을 둔다.
+- 접을 수 있는 조건: 열린 탭, `Major`가 아님, `Fixed` 영역이 아님, 이미 사이드바에 있지 않음, 영역의 열린 탭이 둘 이상이다.
+- 쪽은 묶음 가로 가운데가 영역 가운데보다 왼쪽이면 왼쪽, 아니면 오른쪽이다. 사각형 하나와 좌우 반의 겹친 넓이 비교(UE)와 결과가 같다.
+- (개정 13) 묶음의 자리와 폭은 분할 비율에서 셈한다. 배치된 사각형을 쓰지 않으므로 배치를 막 복원했거나 묶음을 막 되돌린 때에도 같은 쪽·같은 폭이다.
+- 사이드바 탭은 `IsOpen`이 참이다. `IsActive`는 서랍이 열렸을 때만 참이다. `OpenTab`·`ActivateTab`은 서랍을 연다. `FlashTab`도 서랍을 연다. 그래서 Window 메뉴와 "Focus On Docked"가 그대로 된다.
+- `Dock`·`TransferTabTo`로 옮기면 사이드바에서 빠진다. 옮기다 실패하면 원래 묶음에 되돌린 채로 둔다(개정 13).
+
+**3. 사이드바 줄.** 줄 요소를 따로 두지 않는다. 단추(`DockSidebarButton`, ToolElements `Docking/`, 비공개)와 서랍은 `DockManager`의 직접 자식이다(개정 13 — 줄이 할 일이 배치뿐이다). 탭이 없으면 폭 0이다. `TabHeader`는 접은 탭이면 단추를 돌려준다.
+- 폭은 탭 줄 높이다(가로 탭의 가로세로를 바꾼 것). 독 내용과의 틈은 2다. 단추 길이는 탭 최대 폭이고, 모자라면 고르게 줄인다.
+- 단추는 위부터 아이콘 16, 세로 글자, 고정 단추 16이다. 여백은 위아래 5이고 아이콘과 글자 사이는 4다. 글자는 넘치면 말줄임이다. 툴팁은 탭 이름이다.
+- 글자는 90도 돌린 `TextLabel`이다. 왼쪽 줄은 아래에서 위로, 오른쪽 줄은 위에서 아래로 읽는다. UE는 서랍이 열리면 글자 방향을 뒤집는데, 읽던 글자가 도는 까닭이 없어 따르지 않는다.
+- 누르는 순간 서랍을 연다. 열린 탭의 단추를 다시 누르면 닫는다. 고정한 탭의 단추는 닫지 않는다.
+- 고정 단추는 고정했거나, 올렸거나, 서랍이 열렸을 때만 보인다. 자리는 늘 둔다. SVG는 직접 그린 `Common/Pinned`·`Common/Unpinned`다.
+- 단추 바탕: 보통은 없음, 올림은 탭의 `hovered`, 열림은 서랍과 같은 Panel이다. 열린 단추와 서랍이 한 면으로 이어져 보인다. UE의 테두리 홈은 그리지 않는다.
+
+**4. 서랍.** `DrawerOverlay`에 여는 쪽(`DrawerEdge` Bottom·Left·Right)을 더해 함께 쓴다. 높이 이름은 길이(`Extent`)로 바꾼다.
+- 덮는 자리는 두 사이드바 사이의 독 영역 전체다. 위·옆 여백은 0이다. 둥근 모서리는 사이드바 반대쪽만이다.
+- 폭 비율은 독 영역 폭에 대한 몫이다. 0.5를 넘지 않고 최소 폭은 120이다. 안쪽 가장자리 5픽셀 띠를 끌어 바꾼다.
+- 탭 내용은 접을 때 서랍으로 옮기고, 되돌릴 때 독 영역이 다시 쥔다(개정 12). 다시 짓지 않으므로 스크롤·선택이 남는다. 서랍은 닫혀 있으면 배치하지도 그리지도 않는다.
+- 쪽마다 한 번에 하나만 열린다. 열면 서랍이 키보드 초점을 받는다.
+- 닫힘: 서랍·그 서랍에서 연 메뉴·같은 쪽 단추와 그 단추의 메뉴 밖 누름, Esc, 단추 다시 누름이다. 단추 아래 빈 줄은 밖이다. 고정한 서랍은 이 셋으로 닫히지 않는다. 고정한 서랍 안의 Esc는 바깥 요소로 넘긴다(개정 13). 판정은 상태바 서랍과 같은 누름 관찰자다(20.15절).
+- 고정한 탭이 있는 쪽에서 다른 서랍이 닫히면 고정 서랍을 다시 연다.
+- (개정 13) 닫으면 초점은 열기 전 요소로 돌아간다. 왼쪽 서랍에서 오른쪽 서랍으로 건너간 뒤 왼쪽이 닫히면, 오른쪽은 왼쪽이 기억한 요소를 넘겨받는다.
+- (개정 13) 보이는 서랍(닫히는 중 포함) 아래의 탭 머리·분할선은 누름을 받지 않는다. 끌어 온 탭도 서랍에 가려진 묶음에 놓이지 않는다.
+
+**5. 메뉴(UD4b).** 탭 문맥 메뉴의 "Hide Tabs" 다음에 "Dock to Sidebar"를 둔다. `Major` 탭과 `Fixed` 영역에는 항목이 없다. 탭이 하나뿐이면 꺼진다.
+- 사이드바 단추의 문맥 메뉴는 "Options" 묶음의 "Undock from Sidebar"와 "Close Tab"이다. 닫을 수 없는 탭에는 "Close Tab"이 없다. 문구와 툴팁은 UE와 같다.
+- 탭 줄을 숨긴 묶음의 탭도 접을 수 있다(API). 되돌리면 탭 줄이 보인다.
+
+**6. 배치 저장(UD4b).** JSON 형식을 2로 올린다. 1도 읽는다. 사용자가 저장한 배치를 버리지 않는다.
+- 묶음에 `sidebar` 배열을 둔다. 칸은 `tab`·`side`(`left`·`right`)·`order`(줄 안 순서)·`index`(옛 순번)·`fraction`·`pinned`다. 없으면 쓰지 않는다.
+- 보이는 탭이 없는 묶음은 `tabs`가 비고 `activeTab`이 null이다. 이때 `sidebar`는 비면 안 된다.
+- 손상 판정: 모르는 쪽 이름, 유한하지 않거나 0 이하·1 이상인 비율, 65535를 넘는 `order`·`index`, 같은 탭이 두 번, 한 쪽에 고정 둘이다. 등록하지 않은 탭은 다른 탭처럼 빼고 알린다. 접을 수 없게 된 탭(영역 방식이나 역할이 바뀜)은 Warning 뒤 자기 묶음의 탭 줄에 둔다(개정 13).
+- 고정한 탭은 복원 뒤 첫 배치에서 애니메이션 없이 편다. 고정하지 않은 서랍은 접힌 채다.
+
+**7. 탭 아이콘(UD4c).** 탭 머리와 사이드바 단추가 함께 쓰는 아이콘이다. `DockManager::SetTabIcon(id, VectorImageKey)`와 `PanelDesc::icon`을 더한다. 없으면 자리도 두지 않는다. 셸 패널(Viewport·Outliner·Details·World Settings·Output Log·Message Log·Asset Browser·설정 창)과 에셋 에디터 탭에 준다. 없는 그림은 SVG로 그린다.
+
+나눔: UD4a(1–4), UD4b(5·6), UD4c(7과 셸 self-test: Outliner를 접고 펴고 고정해 캡처한다).
 
 ### 44.5 시험
 
@@ -253,7 +356,7 @@ StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
 | UD1 | 툴바 마감(STD267–STD271): 칸별 스타일, backplate 여섯·파생 색, 플레이 묶음·Play Options, Add 겹침 아이콘, 잠금 해제 아이콘 | snapshot 주 툴바가 UE와 같은 바탕판·간격·색이다. 직접 캡처해 비교한다 |
 | UD2 | 아웃라이너 눈 열·숨기기 명령(STD272·STD275): dirty 없는 기록, Actor 임시 숨김, Gutter 열, SP-RN3 연결 | 눈·H 키로 숨기면 viewport에서 사라지고 picking되지 않으며 되돌리기가 된다. 레벨은 깨끗하다 |
 | UD3 | (단추 여백·viewport 툴바 구분선 STD298은 ST9c2c와 함께 먼저 끝냄) 툴바·상태바(STD273·STD274·STD280): 툴바 높이·묶음 구분선, 상태바 32 높이·구획·콘솔 입력, Dock in Layout 주 창 앞으로 | 주 툴바 높이가 40 이하이고 묶음 구분선이 사용자 스크린샷과 같은 자리에 있다. 주 창·머티리얼 에디터 창 상태바가 UE와 같은 높이·구획이다. 머티리얼 에디터 서랍의 Dock in Layout이 주 창을 앞으로 올리고 Output Log 탭을 보인다 |
-| UD4 | 사이드바 탭(STD281): Dock to Sidebar·Undock from Sidebar, 세로 단추, 서랍 열기·닫기·폭 끌기, 고정, 배치 저장. 구현 전에 세부 절을 쓴다. 머티리얼 에디터 Palette(ME3)의 선행이다 | 주 창에서 Outliner·Details를 오른쪽 사이드바로 접고 단추로 펼친다. 밖을 누르면 접히고, 고정하면 남는다. 다시 띄워도 같은 모습이다 |
+| UD4 | 사이드바 탭(STD281): Dock to Sidebar·Undock from Sidebar, 세로 단추, 서랍 열기·닫기·폭 끌기, 고정, 배치 저장(44.4.4). 머티리얼 에디터 Palette(ME3)의 선행이다 | 주 창에서 Outliner·Details를 오른쪽 사이드바로 접고 단추로 펼친다. 밖을 누르면 접히고, 고정하면 남는다. 다시 띄워도 같은 모습이다 |
 
 ### 44.8 개정 이력
 
@@ -266,3 +369,9 @@ StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
 | 5 | 2026-12-22 | 사용자 요청: 툴바·상태바 높이와 묶음별 세로 구분선(STD280 — UD3에 넣음), 좌우 사이드바 탭(STD281·UD4 — UE `STabSidebar` 확인 사실) |
 | 6 | 2026-12-22 | 44.4.2 UD2 세부: 숨김은 Actor의 native 값, `SceneComponent::IsVisible`이 편집 World에서 봄(렌더 요청 SP-RN3 취소), 내용 아닌 구조 단계 `ActorVisibilityStep`, 눈 칸·끌어 칠하기·정렬, 명령 여덟, 나눔 UD2a–c |
 | 7 | 2026-12-22 | 사용자 요청: 툴바 콤보 단추 여백과 viewport 툴바 묶음 구분선을 UD3에서 앞당김(STD298) |
+| 8 | 2026-12-23 | 44.4.2 UD2 구현 결정: 숨김 통지 경로, 끌어 칠하기의 World 줄, 보이기 명령의 켜짐 조건, viewport가 받는 선택 명령 |
+| 9 | 2026-12-23 | 44.4.3 UD3 세부: 구획(서랍 곁 요소·빈 구획 접기·높이 32), 콘솔 입력(제안·이력·`~` 순환·Tryout 문맥), Dock in Layout(필터 넘김·주 창 앞으로·탭 깜빡임), 나눔 UD3a–c |
+| 10 | 2026-12-23 | UD3a·UD3b 구현 결정: 구획은 `BarSection`(ToolElements), 콘솔 이력은 설정이 아니라 `ConsoleHistory.json`, 콘솔 키 글자는 단축키를 따라 막음, 제안은 한 번에 100개까지 |
+| 11 | 2026-12-23 | 44.4.4 UD4 세부: 사이드바 탭은 자기 묶음에 남음, 서랍은 `DrawerOverlay`에 여는 쪽을 더해 함께 씀, 쪽마다 고정 하나, 배치 형식 2(1도 읽음), 탭 아이콘, 나눔 UD4a–c. UD3c 정정: "Focus On Docked" 글은 서랍을 열 때 정함, 깜빡임은 탭 글자 아래 |
+| 12 | 2026-12-23 | UD3 리뷰 반영: 제안 목록 스크롤, 서랍·콘솔 초점 되돌리기, "Focus On Docked"는 단추 둘 중 하나만 보임, 툴팁 키 이름은 단축키를 따름, 거부한 이력 파일 보관, 빈 툴바는 자리 없음. UD4: 탭 내용은 접을 때 서랍으로, 사이드바 상태는 탭이 쥠 |
+| 13 | 2026-12-23 | UD4 구현 결정과 리뷰 반영: 줄 요소 없이 단추·서랍이 `DockManager`의 직접 자식, 접는 쪽·폭은 분할 비율에서 셈함, 두 서랍 사이 초점 넘겨받기, 고정 서랍의 Esc 넘김, 단추 메뉴는 안쪽 누름, 닫히는 서랍도 아래를 가림, 서랍 위 끌어 놓기 없음, 복원할 수 없는 접은 탭은 탭 줄에 둠, `order`·`index` 상한 |

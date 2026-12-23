@@ -39,6 +39,9 @@ struct LevelBodyAdoptChecks {
     // PreparedLevel::WorldSettingsRepair, 고칠 때마다 Warning). 편집 World가 아니면 수리가
     // InvalidArgument로 실패한다.
     bool repairWorldSettings = false;
+    // cookedLoad와 함께 참이면 스트리밍 셀의 본문이다: WorldSettings와 레벨 스크립트가 없는지 본다
+    // (LevelCheckPoint::CookedCell — 주 Level에 이미 있다).
+    bool cell = false;
     // 로그에 쓰는 레벨 패키지 id다.
     AssetId level{};
 };
@@ -155,6 +158,11 @@ public:
     // 레벨 패키지 AssetId다(비면 패키지 없는 Level).
     AssetId Asset() const noexcept {
         return options_.levelAsset;
+    }
+
+    // 스트리밍 셀 번호다(LevelAdoptOptions::streamingCell — 셀이 아니면 NoStreamingCell).
+    int32 StreamingCell() const noexcept {
+        return options_.streamingCell;
     }
 
     // prepare의 WorldSettings 수리 결과다(수리하지 않았으면 모두 거짓·0).

@@ -2,8 +2,10 @@
 
 #include <Core/Optional.h>
 #include <IgnisCore/Backend/BakeBackend.h>
+#include <IgnisCore/Estimate/BakeLighting.h>
 #include <IgnisCore/Estimate/BakeOpenPoints.h>
 #include <IgnisCore/Estimate/DeterministicBody.h>
+#include <IgnisCore/Sky/TraceBakeSky.h>
 
 #include "BakeBruteForceQuery.h"
 
@@ -76,6 +78,32 @@ public:
                                                     probes[index].seed)
                                       ? 1
                                       : 0;
+            }
+        });
+        return Result<void>::Success();
+    }
+
+    Result<void> CaptureSky(Span<const BakeSkyRay> rays, const BakeSkyMedium& medium,
+                            Span<BakeSkySample> samples,
+                            const CancelToken& cancel) noexcept override {
+        if (rays.Size() != samples.Size() || rays.Size() > BakeMaxRayBatch) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (cancel.IsCancellationRequested()) {
+            return Result<void>::Failure(ErrorCode::Cancelled);
+        }
+
+        auto lighting = BakeLighting::TryMake(trace_.Value().Scene(), *allocator_);
+        if (!lighting) {
+            return Result<void>::Failure(lighting.Error());
+        }
+
+        const BakeBruteForceQuery query(trace_.Value());
+        RunDeterministicBody([&]() noexcept {
+            for (usize index = 0; index < rays.Size(); ++index) {
+                samples[index] =
+                    TraceBakeSky(trace_.Value(), lighting.Value(), query, medium, rays[index]);
             }
         });
         return Result<void>::Success();

@@ -11,6 +11,7 @@
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
 #include <EditorFramework/Rendering/SceneViewProvider.h>
 #include <EditorFramework/Rendering/SceneViewRegistration.h>
+#include <EditorViewport/EditorViewportToolbar.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <Localization/Loc.h>
 #include <UiCore/Element.h>
@@ -41,6 +42,7 @@ namespace rocks::editor {
 class EditorAssetSession;
 class EditorCommands;
 class EditorViewportGizmoGuideView;
+class LevelViewportKeys;
 class EditorLevelSession;
 class LevelViewportGizmo;
 class LevelViewportInteraction;
@@ -70,6 +72,9 @@ struct LevelViewportPanelArgs {
     LevelViewportTracker* tracker = nullptr;
     // Realtime 저장이다(null이면 저장하지 않고 UE 기본값으로 시작한다).
     LevelViewportPreferences* preferences = nullptr;
+    // 다른 패널의 키가 오는 길이다(37.17절 STD276 — 첫 패널이 tracker로 잇는다. null이면 잇지
+    // 않는다).
+    LevelViewportKeys* keys = nullptr;
     // 호스트 설정 문맥이다(null이면 preferences를 붙이지 않고 — 메모리 값만 — 조작 설정도
     // 기본값이다).
     config::ConfigContext* settings = nullptr;
@@ -124,9 +129,9 @@ public:
         return commands_.Get();
     }
 
-    // 셸 글꼴 셰이퍼다(툴바 메뉴 숫자 칸).
-    const SharedPtr<ui::TextShaper>& Shaper() const noexcept {
-        return shaper_;
+    // 툴바 공용 콤보가 다루는 viewport다(보기 종류·보기 모드·설정).
+    const EditorViewportToolbarTarget& ToolbarTarget() const noexcept {
+        return toolbarTarget_;
     }
 
     // 툴바다(메뉴 등록부가 없거나 아직 붙지 않았으면 null — self-check·시험).
@@ -144,6 +149,8 @@ public:
 
     // 선택을 맞춘다(Frame Selected — 37.12절 8). 맞출 것이 없으면 아무 일도 하지 않는다.
     void FrameSelection() noexcept;
+    // objects(Actor나 컴포넌트)를 맞춘다. 맞출 것이 없으면 아무 일도 하지 않는다.
+    void FrameObjects(Span<const ObjectHandle> objects) noexcept;
     // Frame Selected를 할 수 있는지다(열린 레벨이 있고 선택이 비지 않음).
     bool CanFrameSelection() const noexcept;
     // 변환 gizmo다(Initialize 뒤 늘 있다 — 시험·툴바).
@@ -188,6 +195,8 @@ private:
     bool CheckGizmoGuides(const PanelSelfCheckContext& context) noexcept;
 
     void OnLevelChanged(EditorLevelSession& session) noexcept override;
+    void OnFrameRequested(EditorLevelSession& session,
+                          Span<const ObjectHandle> objects) noexcept override;
     bool FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept override;
     void OnSceneViewDrawn() noexcept override;
     void OnSceneChanged() noexcept override;
@@ -205,6 +214,10 @@ private:
     void ConnectSelection() noexcept;
 
     Result<void> BuildCommands() noexcept;
+    // 셸 Generic 명령(Delete)의 목록을 만든다(47.6.1절 9). 셋이 없으면 Warning 뒤 목록이 없다.
+    Result<void> BuildGenericCommands() noexcept;
+    void DeleteSelection() noexcept;
+    bool CanDeleteSelection() const noexcept;
     // 툴바를 짓는다(창에 붙은 뒤 Arrange가 한 번 부른다 — Application이 있어야 한다).
     void BuildToolBar() noexcept;
     // 열린 World에 view를 다시 건다(앞 토큰을 놓는다).
@@ -229,9 +242,12 @@ private:
     SceneViewRegistry* views_ = nullptr;
     // 툴바 채우기 문맥 객체다(툴바보다 먼저 선언 — 툴바가 가리킨다).
     LevelViewportToolbarContext toolbarContext_;
+    EditorViewportToolbarTarget toolbarTarget_;
     SharedPtr<ui::CommandList> commands_;
     // 넘겨 받는 키의 목록이다(같은 셋·바인딩, 동작은 commands_로 잇는다 — 37.17절 2).
     SharedPtr<ui::CommandList> forwardedCommands_;
+    // 셸 Generic 셋을 매핑한 목록이다(Delete).
+    SharedPtr<ui::CommandList> genericCommands_;
     SharedPtr<EditorViewportView> viewport_;
     // gizmo 끌기 가이드 덧층이다(42.8절 8 — viewport와 같은 자리, gizmo가 쓴다).
     SharedPtr<EditorViewportGizmoGuideView> guide_;

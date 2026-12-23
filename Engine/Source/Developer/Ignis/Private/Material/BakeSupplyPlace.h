@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BakeMaterialBatch.h"
+#include "BakeSupplyPoint.h"
 #include "BakeSupplyQuad.h"
 
 #include <Core/Containers/Span.h>
@@ -19,6 +20,9 @@ struct BakeSupplyPlace {
     Span<const BakeSupplyQuad> quads;
     // 정점 묶음의 칸마다 정점 번호다(칸 수 이상, BakeMaterialLanes 이하). 격자 묶음은 비운다.
     Span<const uint32> vertices;
+    // 점 묶음의 칸마다 자리다(칸 수 이상, BakeMaterialLanes 이하 — 인스턴스 공간뿐이다). 나머지
+    // 묶음은 비운다.
+    Span<const BakeSupplyPoint> points;
 };
 
 } // namespace rocks::bake_material

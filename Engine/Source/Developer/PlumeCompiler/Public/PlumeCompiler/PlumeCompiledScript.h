@@ -10,10 +10,13 @@
 #include <PlumeCompiler/PlumeCompiledVmScript.h>
 #include <PlumeCompiler/PlumeIrOptimizeStats.h>
 #include <PlumeCompiler/PlumeIrScript.h>
+#include <PlumeCompiler/PlumeLinkSlotEntry.h>
 #include <PlumeCompiler/PlumeMissingAttribute.h>
+#include <Plume/PlumeScriptRole.h>
 #include <Plume/PlumeUniformSource.h>
 
 // 단계 스크립트 컴파일 결과다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.4절).
+// - role: 요청 역할이다. 보간 생성 link 결과는 ParticleSpawnInterpolated다(08.18.3절).
 // - succeeded: Error 메시지가 없으면 참이다. 거짓이면 ir·vm은 비어 있다.
 // - particleLayout: 데이터셋 0(입자) layout이다. 요청 attributes 순서 뒤에 이 스크립트가 새로 쓴
 //   속성을 이름 순으로 붙인다. 입력·출력이 같은 layout이다.
@@ -32,6 +35,8 @@
 // - attributesChainWritten: 입자 생성 단계가 맵 사슬 쓰기로 쓴 속성 이름(이름 순 — 입구·binding이
 //   정한 값은 빼고, 다듬기가 버린 속성도 뺀다)이다. 합성이 갱신 요청 spawnWrittenAttributes로
 //   넘긴다(06.12.20절 PUD116 규칙 7). 다른 단계는 비어 있다.
+// - linkSlots: link 문맥(요청 spawnLink Spawn·Update) 번역이 낸 link 자리 uniform(08.18.3절)이다.
+//   None 문맥과 link 결과는 비어 있다.
 // - compileTags·compileTagsEditorOnly: Plume.OutputTag가 남긴 컴파일 태그(editorOnly가 고른다 —
 //   06.12.20절 PUD118)다. 처음 남긴 차례이고 같은 이름·타입은 마지막 값이다.
 //
@@ -51,6 +56,7 @@ struct ROCKS_PLUMECOMPILER_API PlumeCompiledScript {
     PlumeCompiledScript(const PlumeCompiledScript&) = delete;
     PlumeCompiledScript& operator=(const PlumeCompiledScript&) = delete;
 
+    PlumeScriptRole role = PlumeScriptRole::Function;
     bool succeeded = false;
     PlumeIrScript ir;
     PlumeCompiledVmScript vm;
@@ -67,6 +73,7 @@ struct ROCKS_PLUMECOMPILER_API PlumeCompiledScript {
     Array<PlumeCompileTag> compileTags;
     Array<PlumeCompileTag> compileTagsEditorOnly;
     Array<PlumeCompileMessage> messages;
+    Array<PlumeLinkSlotEntry> linkSlots;
 };
 
 } // namespace rocks

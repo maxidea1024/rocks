@@ -1,5 +1,7 @@
 #include "BakeMaterialStageReach.h"
 
+#include "BakeContextTable.h"
+
 #include <Core/Text/StringView.h>
 #include <MaterialCompiler/MaterialIrModule.h>
 
@@ -146,14 +148,16 @@ material::IrValueId PropagateBakeMaterialReach(Span<const material::IrValue> val
     return violation;
 }
 
-material::IrValueId FindReachedBakeMaterialContext(Span<const material::IrValue> values,
-                                                   Span<const uint8> marks,
-                                                   uint32 context) noexcept {
-    for (usize index = 0; index < values.Size(); ++index) {
-        const material::IrValue& value = values[index];
-        if (marks[index] != 0 && value.op == material::IrOp::Extern &&
-            value.immediate[0] == context) {
-            return static_cast<material::IrValueId>(index);
+material::IrValueId FindReachedEvaluatorContext(Span<const material::IrValue> values,
+                                                Span<const uint8> marks,
+                                                const BakeContextTable& table) noexcept {
+    for (usize id = 0; id < values.Size(); ++id) {
+        const material::IrValue& value = values[id];
+        if (marks[id] != 0 && value.op == material::IrOp::Extern &&
+            value.immediate[0] < table.Size() &&
+            table.Rule(static_cast<usize>(value.immediate[0])).source ==
+                BakeContextSource::Evaluator) {
+            return static_cast<material::IrValueId>(id);
         }
     }
 

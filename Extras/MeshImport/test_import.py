@@ -97,7 +97,7 @@ def verify(commandlet, project):
             raise RuntimeError(f"{args}\n{process.stdout}\n{process.stderr}")
         return process.stdout
 
-    for name in ("Usda", "Gltf", "Glb", "External", "UsdSkin", "GltfSkin"):
+    for name in ("Usda", "Gltf", "Glb", "External", "ExternalAuto", "UsdSkin", "GltfSkin"):
         skinned = name.endswith("Skin")
         document, binary = gltf_source(skinned)
         options = []
@@ -113,12 +113,14 @@ def verify(commandlet, project):
             source.write_bytes(struct.pack("<4sII", b"glTF", 2, 12 + len(chunks)) + chunks)
         else:
             source = project / (name + ".gltf")
-            if name == "External":
+            if name.startswith("External"):
                 sidecar = project / "mesh.bin"
                 sidecar.write_bytes(binary)
                 document["buffers"][0]["uri"] = sidecar.name
-                options = ["--importer=gltf_static_mesh", "--source.source=" + str(source),
-                           "--source.buffer:0=" + str(sidecar)]
+                # ExternalAuto는 문서가 가리키는 buffer를 서비스가 찾는다.
+                if name == "External":
+                    options = ["--importer=gltf_static_mesh", "--source.source=" + str(source),
+                               "--source.buffer:0=" + str(sidecar)]
             else:
                 uri = base64.b64encode(binary).decode("ascii")
                 document["buffers"][0]["uri"] = "data:application/octet-stream;base64," + uri
@@ -126,8 +128,7 @@ def verify(commandlet, project):
 
         if not options:
             options = [str(source)]
-        if skinned:
-            options += ["--importer=" + ("usd" if name.startswith("Usd") else "gltf") + "_skeletal_mesh"]
+        # 스킨이 있는 파일은 이름 없이도 스킨 메시 임포터로 간다(MeshEditor 10.12절).
         asset = "/Game/" + name
         if name == "GltfSkin":
             original = document.copy()

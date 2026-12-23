@@ -37,9 +37,9 @@ inline constexpr uint32 BakeSceneStationaryChannelsSchemaVersion = 2;
 // MaterialCombos chunk의 schema 판이다(IG4a1 — variantHash·space를 더했다, Docs/Design/Ignis
 // 14.9.6절).
 inline constexpr uint32 BakeSceneMaterialCombosSchemaVersion = 2;
-// MaterialSurfaces chunk의 schema 판이다(IG4a5 — 조합 표면과 인스턴스 표면을 담는다, Docs/Design/
-// Ignis 14.9.6절).
-inline constexpr uint32 BakeSceneMaterialSurfacesSchemaVersion = 2;
+// MaterialSurfaces chunk의 schema 판이다(IG6d — 머티리얼 배율을 채널에서 떼어 담는다,
+// Docs/Design/Ignis 14.12.5절).
+inline constexpr uint32 BakeSceneMaterialSurfacesSchemaVersion = 3;
 // 쓰기 zstd 수준이다(단일 스레드 — 같은 입력이면 같은 byte).
 inline constexpr int32 BakeSceneCompressionLevel = 3;
 inline constexpr usize BakeSceneHeaderBytes = 44;
@@ -70,7 +70,8 @@ inline constexpr uint32 BakeSceneChunkCount = 11;
 // 크기, 밀도 mip 범위), 표면(아래). 위반은 InvalidArgument다.
 //
 // 표면 규칙(14.9.5·14.9.6절):
-// - materialSurfaces 길이는 materialCombos와 같고 opacityClip은 유한하다.
+// - materialSurfaces 길이는 materialCombos와 같다. opacityClip은 유한하고 두 배율은 유한한 0
+//   이상이다.
 // - 재질 공간 조합: 있는 채널이 BakeChannelsOf와 같고, 한 변이 [16, 2048]의 2의 거듭제곱이다.
 //   인스턴스 공간 조합: 채널이 모두 없다.
 // - instanceSurfaces는 인스턴스 공간 조합을 쓰는 (인스턴스, section)을 순서대로 빠짐없이 담는다.

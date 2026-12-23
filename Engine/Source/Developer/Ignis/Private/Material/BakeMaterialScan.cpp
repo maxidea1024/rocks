@@ -1,5 +1,7 @@
 #include "BakeMaterialScan.h"
 
+#include "BakeContextTable.h"
+#include "BakeCloudRoots.h"
 #include "BakeMaterialContextValues.h"
 #include "BakeMaterialOperations.h"
 #include "BakeMaterialStageReach.h"
@@ -13,8 +15,12 @@ namespace rocks::bake_material_scan {
 
 namespace {
 
+using bake_material::BakeContextField;
+using bake_material::BakeContextTable;
 using bake_material::BakeMaterialScan;
 using bake_material::BakeMaterialStatus;
+using bake_material::BakeMaterialUse;
+using bake_material::BakeScanRoots;
 using bake_material::BakeScanSite;
 using material::IrEntry;
 using material::IrOp;
@@ -27,11 +33,12 @@ using material::IrValueId;
 // (불투명도는 Opacity 진입점 — 개정 54).
 constexpr StringView SurfaceSlots[] = {"BaseColor", "Emissive", "ShadingModel"};
 constexpr StringView NormalSlot = "Normal";
+constexpr StringView EmissiveSlot = "Emissive";
 
 // 굽기가 픽셀 단계 저장 루트로 쓰는 결과인가다. normalChannel은 blend mode가 normal 채널을 쓰는가
 // (Opaque·Masked — 14.9.5절)다. Normal 진입점(PixelNormal이 닿을 때)과 Vertex 결과 CustomizedUv
 // (픽셀 TexCoord가 읽을 때)는 단계 경계가 더한다(14.9.2절 IG4a2b "단계", 개정 36).
-bool UsedResult(const IrResult& result, bool normalChannel) noexcept {
+bool UsedSurfaceResult(const IrResult& result, bool normalChannel) noexcept {
     switch (result.entry) {
     case IrEntry::Surface:
         if (result.slot == NormalSlot) {
@@ -57,6 +64,24 @@ bool UsedResult(const IrResult& result, bool normalChannel) noexcept {
     case IrEntry::CustomOutputVertex:
     case IrEntry::CustomOutputVertexPrevious:
         return false;
+    }
+
+    return false;
+}
+
+bool UsedResult(const IrResult& result, BakeMaterialUse use, BakeScanRoots roots,
+                bool normalChannel) noexcept {
+    if (roots == BakeScanRoots::Clip) {
+        return result.entry == IrEntry::OpacityMask;
+    }
+
+    switch (use) {
+    case BakeMaterialUse::Surface:
+        return UsedSurfaceResult(result, normalChannel);
+    case BakeMaterialUse::Cloud:
+        return bake_material::IsBakeCloudResult(result);
+    case BakeMaterialUse::Sky:
+        return result.entry == IrEntry::Surface && result.slot == EmissiveSlot;
     }
 
     return false;
@@ -97,11 +122,11 @@ bool TexCoordReadsInstance(Span<const IrValue> values, const IrValue& value) noe
 }
 
 // 쓰는 결과를 픽셀 닿음 뿌리로 표시한다. 범위 밖 값은 계약 위반이다(14.9.1절).
-void MarkUsedResults(const material::IrModule& module, bool normalChannel, Span<uint8> pixel,
-                     BakeMaterialScan& out) noexcept {
+void MarkUsedResults(const material::IrModule& module, BakeMaterialUse use, BakeScanRoots roots,
+                     bool normalChannel, Span<uint8> pixel, BakeMaterialScan& out) noexcept {
     const Span<const IrValue> values = module.Values();
     for (const IrResult& result : module.Results()) {
-        if (!UsedResult(result, normalChannel)) {
+        if (!UsedResult(result, use, roots, normalChannel)) {
             continue;
         }
 
@@ -126,7 +151,8 @@ void Propagate(Span<const IrValue> values, Span<uint8> marks, bool stopAtInterpo
 
 // 단계마다 닿음을 계산해 reached에 합친다(14.9.2절 IG4a2b "단계" — 평가기와 같은 경계). 정점 닿음의
 // 빈도 Pixel 값은 계약 위반이다(번역기 StageViolation).
-Result<void> ReachStages(const material::IrModule& module, bool normalChannel, Span<uint8> reached,
+Result<void> ReachStages(const material::IrModule& module, const BakeContextTable& table,
+                         BakeScanRoots roots, bool normalChannel, Span<uint8> reached,
                          BakeMaterialScan& out) noexcept {
     const Span<const IrValue> values = module.Values();
     bake_material::BakeMaterialStageResults results;
@@ -143,19 +169,22 @@ Result<void> ReachStages(const material::IrModule& module, bool normalChannel, S
         mark = 0;
     }
 
-    MarkUsedResults(module, normalChannel, reached, out);
+    MarkUsedResults(module, table.Use(), roots, normalChannel, reached, out);
     Propagate(values, reached, true, out);
+    // 규칙이 PixelNormal을 상수로 주면(구름) Normal 결과를 읽지 않는다.
     if (results.normal != material::NoIrValue &&
-        bake_material::FindReachedBakeMaterialContext(
-            values, reached, bake_material::PixelNormalContextIndex()) != material::NoIrValue) {
+        bake_material::FindReachedEvaluatorContext(values, reached, table) != material::NoIrValue) {
         reached[results.normal] = 1;
         Propagate(values, reached, true, out);
     }
 
-    // 표면 데이터 생성은 픽셀 TexCoord를 늘 보간한다(Interpolated).
-    bake_material::MarkBakeMaterialVertexRoots(
-        values, reached, results, bake_material::TexCoordContextIndex(),
-        bake_material::BakeMaterialTexCoordSource::Interpolated, vertex.View());
+    // 표면 데이터 생성은 픽셀 TexCoord를 늘 보간한다(Interpolated). 구름은 공급이 채운다.
+    const auto texCoordSource = table.Use() == BakeMaterialUse::Cloud
+                                    ? bake_material::BakeMaterialTexCoordSource::Supply
+                                    : bake_material::BakeMaterialTexCoordSource::Interpolated;
+    bake_material::MarkBakeMaterialVertexRoots(values, reached, results,
+                                               bake_material::TexCoordContextIndex(),
+                                               texCoordSource, vertex.View());
     Propagate(values, vertex.View(), false, out);
     for (usize index = 0; index < values.Size(); ++index) {
         if (vertex[index] == 0) {
@@ -236,16 +265,45 @@ bool SamplesWithDerivative(const IrValue& value) noexcept {
            value.immediate[1] == static_cast<uint64>(material::IrTextureMipMode::Bias);
 }
 
-void Classify(Span<const IrValue> values, usize slots, IrValueId id, uint32 texCoord,
-              BakeMaterialScan& out) noexcept {
+// 문맥 값 field가 읽는 하늘 자료를 reads에 더한다.
+void AddSkyReads(BakeContextField field, bake_material::BakeSkyReads& reads) noexcept {
+    switch (field) {
+    case BakeContextField::SkyMainLightDirection:
+    case BakeContextField::SkyMainLightIlluminance:
+    case BakeContextField::SkyAtmosphericLightVector:
+    case BakeContextField::SkyAtmosphericLightColor:
+    case BakeContextField::SkyAtmosphereLightDirection:
+    case BakeContextField::SkyAtmosphereLightIlluminance:
+    case BakeContextField::SkyAtmosphereGroundIlluminance:
+        reads.lights = true;
+        break;
+    case BakeContextField::SkyAtmosphereViewLuminance:
+        reads.viewLuminance = true;
+        break;
+    case BakeContextField::SkyAtmosphereAerialPerspective:
+        reads.aerialPerspective = true;
+        break;
+    default:
+        break;
+    }
+}
+
+void Classify(Span<const IrValue> values, usize slots, IrValueId id, const BakeContextTable& table,
+              uint32 texCoord, BakeMaterialScan& out) noexcept {
     const IrValue& value = values[id];
     const BakeScanSite site = SiteOf(value);
     BakeMaterialStatus status = bake_material::OperationStatus(value.op);
     if (value.op == IrOp::Extern) {
-        const bake_material::BakeContextRule rule = bake_material::ContextRule(site.context);
+        // 테이블 밖 번호는 계약 위반이다.
+        const bake_material::BakeContextRule rule =
+            site.context < table.Size()
+                ? table.Rule(site.context)
+                : bake_material::BakeContextRule{BakeMaterialStatus::Contract, false};
         status = rule.status;
-        const bool instance =
-            site.context == texCoord ? TexCoordReadsInstance(values, value) : rule.instance;
+        AddSkyReads(rule.field, out.skyReads);
+        const bool readsUv =
+            site.context == texCoord && rule.source == bake_material::BakeContextSource::Geometry;
+        const bool instance = readsUv ? TexCoordReadsInstance(values, value) : rule.instance;
         if (instance) {
             out.space = BakeMaterialSpace::Instance;
         }
@@ -272,6 +330,10 @@ void Classify(Span<const IrValue> values, usize slots, IrValueId id, uint32 texC
 
     if (value.op == IrOp::Ddx || value.op == IrOp::Ddy || SamplesWithDerivative(value)) {
         Remember(out.derivative, site);
+    }
+
+    if (value.op == IrOp::Ddx || value.op == IrOp::Ddy) {
+        Remember(out.explicitDerivative, site);
     }
 
     switch (status) {
@@ -304,16 +366,23 @@ namespace rocks::bake_material {
 
 Result<void> ScanBakeMaterial(const material::IrModule& module,
                               const material::MaterialTraitsDesc& traits,
-                              BakeMaterialScan& out) noexcept {
+                              const BakeContextTable& table, BakeMaterialScan& out,
+                              BakeScanRoots roots) noexcept {
+    if (table.Size() == 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     out.space = BakeMaterialSpace::Material;
     out.unsupported.Clear();
     out.textures.Clear();
     out.sizedTextures.Clear();
     out.approximate.Reset();
     out.derivative.Reset();
+    out.explicitDerivative.Reset();
     out.profile.Reset();
     out.assignsProfile = false;
     out.contract.Reset();
+    out.skyReads = BakeSkyReads{};
 
     const Span<const material::IrValue> values = module.Values();
     Array<uint8> reached(out.unsupported.GetAllocator());
@@ -344,7 +413,8 @@ Result<void> ScanBakeMaterial(const material::IrModule& module,
     // CustomizedUv 결과는 픽셀 TexCoord가 읽는 것만 훑는다(14.9.2절 IG4a2b "단계", 개정 36).
     const bool normalChannel =
         traits.blendMode == BlendMode::Opaque || traits.blendMode == BlendMode::Masked;
-    if (auto staged = bake_material_scan::ReachStages(module, normalChannel, reached.View(), out);
+    if (auto staged = bake_material_scan::ReachStages(module, table, roots, normalChannel,
+                                                      reached.View(), out);
         !staged) {
         return staged;
     }
@@ -359,7 +429,7 @@ Result<void> ScanBakeMaterial(const material::IrModule& module,
     for (usize index = 0; index < values.Size(); ++index) {
         if (reached[index] != 0) {
             bake_material_scan::Classify(values, slots, static_cast<material::IrValueId>(index),
-                                         texCoord, out);
+                                         table, texCoord, out);
         }
     }
 

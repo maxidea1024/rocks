@@ -7,6 +7,7 @@
 #include "Shell/ProjectRebuildWindow.h"
 #include "Shell/ProjectsWindow.h"
 #include "Shell/ShellAssetEditing.h"
+#include "Rendering/ShellPreviewWorlds.h"
 #include "Shell/ShellAssetEditors.h"
 #include "Shell/ShellAssetKinds.h"
 #include "Shell/ShellAssetSource.h"
@@ -56,6 +57,7 @@
 #include <EditorFramework/MessageLog/MessageLogRegistry.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
+#include <EditorFramework/Shell/LevelViewportKeys.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/StartupProject.h>
 #include <EditorFramework/Style/StrataStyle.h>
@@ -291,6 +293,16 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                        args.modules->Services().Find<WorldSubsystemCatalog>(), args.settings,
                        outerSubsystems.Lookup(), sparksEditScripts.WorldEndHook(), &worldServices,
                        shellTags.Dictionary());
+    // 에셋 편집기의 미리보기 World를 만든다(48장 48.4절 2). 장면 연결 뒤에 만들어 먼저 부순다. 에셋
+    // 편집기 창(미리보기 World)은 이보다 먼저 닫힌다.
+    ShellPreviewWorlds previewWorlds(
+        allocator, {.types = &assets.Types(),
+                    .scenes = &scenes,
+                    .outer = &outerSubsystems,
+                    .names = &assets.Names(),
+                    .tags = shellTags.Dictionary(),
+                    .subsystemCatalog = args.modules->Services().Find<WorldSubsystemCatalog>(),
+                    .settings = args.settings});
     ROCKS_ON_SCOPE_EXIT {
         sparksEditScripts.BeginShutdown();
     };
@@ -345,6 +357,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 먼저 부순다). 시작하지 못하면 에셋 문서를 열지 못한 채 계속한다(원인은 Error).
     ShellAssetEditing assetEditing(allocator, assets.Session(), levels.Session(),
                                    &extensions.AssetPreSave());
+    assetEditing.SetNotifications(&notifications);
     if (auto started = assetEditing.Start(); !started) {
         Log::Error(LogEditorFramework,
                    "Asset editing could not start ({Error}); asset windows cannot open",
@@ -468,6 +481,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // Message Log listing 등록부다(ScriptRuntime 32.126절 d3-D2 — 패널 재료라 등록부보다 먼저
     // 만들어 나중에 부순다).
     MessageLogRegistry messageLogs(allocator);
+    // 레벨 viewport로 키를 보내는 길이다(37.17절 STD276 — 패널 재료라 등록부보다 먼저 만든다).
+    LevelViewportKeys levelKeys;
     PanelRegistry panels(allocator, *content.Value().area, MakeLabelFactory(allocator, labelShaper),
                          PanelServices{.shaper = shaper.Value(),
                                        .assets = &assets.Session(),
@@ -487,13 +502,19 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .sourceCode = &sourceCode,
                                        .messageLogs = &messageLogs,
                                        .scenes = &scenes,
-                                       .startupProject = &startup});
+                                       .startupProject = &startup,
+                                       .levelKeys = &levelKeys});
     // 에셋 편집기 host다(33장 STD150·MaterialEditor 5.7절 — 여는 함수가 없는 종류의 대체 여는 쪽,
     // 등록 편집기 또는 기본 공장). 에셋 편집 세션 뒤에 만들어 먼저 부순다. 창 집합에는 주 창을 만든
     // 뒤 붙고 집합보다 먼저 뗀다.
     ShellAssetEditors assetEditors(allocator, assetEditing, extensions, menus, makeLabel,
                                    shellCommands.Generic(), shellCommands.AssetEditor(),
-                                   commands.Bindings(), shaper.Value(), &assetBrowsing, headless);
+                                   commands.Bindings(), shaper.Value(), &assetBrowsing, headless,
+                                   {.worlds = &previewWorlds,
+                                    .scenes = &scenes,
+                                    .commands = &commands,
+                                    .menus = &menus,
+                                    .settings = args.settings});
     // 주 독 영역의 배치 저장·복원이다(Docs/Design/RocksStrata 20.4절). 사람 없는 실행은 사용자
     // 파일을 쓰지 않는다(STD36).
     ShellLayout layout(allocator, *content.Value().area);
@@ -917,20 +938,24 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ShellSceneRendering* sceneRendering = &scenes;
     EditorLevelSession* levelSession = &levels.Session();
     ShellLightingValidity* bakedLighting = &lightingValidity;
-    windows.SetPreDrawUpdate(Delegate<void()>::CreateLambda(
-        [sceneRendering, levelSession, bakedLighting, lastFrame = uint64{0}]() mutable noexcept {
+    // 열린 에셋 미리보기 World도 같은 자리에서 갱신한다(48장 48.4절 2).
+    ShellPreviewWorlds* previews = &previewWorlds;
+    windows.SetPreDrawUpdate(
+        Delegate<void()>::CreateLambda([sceneRendering, levelSession, bakedLighting, previews,
+                                        lastFrame = uint64{0}]() mutable noexcept {
             const uint64 now = platform::MonotonicNanoseconds();
             const double frameSeconds =
                 lastFrame == 0 ? 0.0 : static_cast<double>(now - lastFrame) * NanosecondsToSeconds;
             lastFrame = now;
             levelSession->UpdateWorldFrame(frameSeconds);
             bakedLighting->UpdateWorld(levelSession->GetWorld());
+            previews->UpdateFrames(frameSeconds);
             sceneRendering->Frame();
         }));
     ROCKS_ON_SCOPE_EXIT {
         progress.DetachWindows();
     };
-    // 주 창 닫기는 저장 물음 사슬(레벨 → Save Content)을 거친다(UE
+    // 주 창 닫기는 물음 사슬(에셋 창 → 레벨 → Save Content)을 거친다(UE
     // FMainFrameHandler::CanCloseEditor).
     ShellExitPrompts* shellExits = &exits;
     windows.SetCloseGuard(Delegate<bool()>::CreateLambda(
@@ -1132,10 +1157,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                        "The asset windows could not be attached ({Error}); assets without an "
                        "editor cannot open",
                        ErrorCodeName(attached.Error()));
+        } else {
+            exits.SetAssetEditors(&assetEditors);
         }
     }
 
     ROCKS_ON_SCOPE_EXIT {
+        exits.SetAssetEditors(nullptr);
         assetEditors.Detach();
     };
     // 주 창 입력은 자동 저장의 조작이다(32장 세부 4 — 소비하지 않는다). 다른 전처리기가 소비하기

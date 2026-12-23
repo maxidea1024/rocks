@@ -445,6 +445,17 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::LocalizedVariantTypeNotSupported));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::LightmapUvPackFailed));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::LightmapSettingAdjusted));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidStreamingSettings));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::StreamingDescriptorsStale));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::StreamingCellTooLarge));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::StreamingClusterFixed));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::StreamingPlacementStale));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::StreamingUnknownGrid));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::StreamingUnknownLayer));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::ImportedLodReplaced));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::KeptLodDropped));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::MissingSourceIgnored));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::RecordedSourceUsed));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::SoundGraphReferencesOutOfSync));
 }
 } // namespace package_load_tests_file

@@ -101,6 +101,12 @@ bool WorldSubsystemEditorOnly(const void* owner) noexcept {
     return static_cast<const World*>(owner)->Kind() == WorldKind::Editor;
 }
 
+bool WorldSubsystemWithPreview(const void* owner) noexcept {
+    const WorldKind kind = static_cast<const World*>(owner)->Kind();
+    return kind == WorldKind::Game || kind == WorldKind::Editor || kind == WorldKind::Tryout ||
+           kind == WorldKind::Preview;
+}
+
 namespace {
 
 // WorldSubsystem 기본 생성 판정이다: Game·Editor·Tryout World(UE DoesSupportWorldType 기본 — Game·
@@ -158,12 +164,13 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
       componentNameCounters_(allocator), pendingStart_(allocator),
       pendingComponentStart_(allocator), destroyActors_(allocator), destroyComponents_(allocator),
       regenerationSlots_(allocator), regenerationEnded_(allocator),
-      regenerationListeners_(allocator),
+      regenerationListeners_(allocator), regenerationPrepareListeners_(allocator),
       worldSettingsType_(desc.worldSettingsType != TypeId{} ? desc.worldSettingsType
                                                             : ObjectTypeIdOf<WorldSettings>()),
-      worldSettingsListeners_(allocator), levelListeners_(allocator), gcBudget_(desc.gcBudget),
-      gcScheduler_(desc.gcScheduler), settings_(desc.settings), tags_(desc.tags),
-      collisionProfiles_(allocator), gcSchedule_(desc.gcSchedule) {
+      worldSettingsListeners_(allocator), levelListeners_(allocator),
+      streamingProviders_(allocator), gcBudget_(desc.gcBudget), gcScheduler_(desc.gcScheduler),
+      settings_(desc.settings), tags_(desc.tags), collisionProfiles_(allocator),
+      gcSchedule_(desc.gcSchedule) {
     kind_ = desc.kind;
     outer_ = desc.outerSubsystems;
     registryPolicyConflict_ = desc.objects.policy.worldOnlyCreationKey != nullptr;

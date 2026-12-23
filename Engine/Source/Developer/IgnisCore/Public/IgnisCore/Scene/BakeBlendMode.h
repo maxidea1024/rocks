@@ -21,4 +21,9 @@ enum class BakeBlendMode : uint8 {
     TranslucentColoredTransmittance = 7
 };
 
+// Opaque·Masked가 아닌 "Translucent 계열"인지다.
+constexpr bool IsTranslucentBakeBlend(BakeBlendMode mode) noexcept {
+    return mode != BakeBlendMode::Opaque && mode != BakeBlendMode::Masked;
+}
+
 } // namespace rocks

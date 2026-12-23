@@ -1,10 +1,10 @@
-#include <Base/NumericLimits.h>
 #include <IgnisCore/Estimate/BakePathEstimator.h>
 
 #include <Core/Math/MathUtility.h>
 #include <IgnisCore/Estimate/BakeRadianceSum.h>
 #include <IgnisCore/Estimate/BakeRayOffset.h>
 #include <IgnisCore/Estimate/BakeSampling.h>
+#include <IgnisCore/Sky/BakeSkyMedium.h>
 
 namespace rocks::ignis {
 
@@ -27,13 +27,6 @@ double PowerHeuristic(double pdf, double otherPdf) noexcept {
     return 1.0 / (1.0 + ratio * ratio);
 }
 
-// 빛의 양으로 쓸 수 있는 값인지다(NaN은 비교가 거짓이다).
-bool IsRadiance(const Vec3& value) noexcept {
-    constexpr float Largest = NumericLimits<float>::Max();
-    return value.x >= 0.0f && value.x <= Largest && value.y >= 0.0f && value.y <= Largest &&
-           value.z >= 0.0f && value.z <= Largest;
-}
-
 bool IsZero(const Vec3& value) noexcept {
     return value.x == 0.0f && value.y == 0.0f && value.z == 0.0f;
 }
@@ -46,6 +39,11 @@ struct BakePathEstimator::Path {
         return bounce == 0;
     }
 
+    // 빛을 texel의 항에 나눠 담는 정점인지다. 표면에서 시작한 경로에는 없다.
+    bool IsTexel() const noexcept {
+        return IsFirst() && !isFromSurface;
+    }
+
     BakeLightUse Use() const noexcept {
         return IsFirst() ? BakeLightUse::Direct : BakeLightUse::Indirect;
     }
@@ -53,10 +51,15 @@ struct BakePathEstimator::Path {
     // direction에서 오는 광원의 빛을 이 정점이 받는지다. 표면 아래에서 오는 빛은 받지 않는다. 첫
     // 정점의 하늘만 예외로, 셰이딩 법선 쪽이면 광선이 가림을 정한다.
     bool Accepts(const Vec3& direction, bool isSky) const noexcept {
-        return (IsFirst() && isSky) || Dot(direction, geometricNormal) > 0.0f;
+        return (IsTexel() && isSky) || Dot(direction, geometricNormal) > 0.0f;
     }
 
     const BakePathStart* start = nullptr;
+    // 눈에 보이는 표면에서 시작했다(EstimateReflected). 첫 정점의 빛도 반사율을 곱해 indirect에
+    // 더한다.
+    bool isFromSurface = false;
+    // 표면에서 시작한 경로의 첫 정점에 닿는 직접광의 투과율이다(아니면 null).
+    const BakeSkyMedium* medium = nullptr;
     BakePathSample out;
     int32 bounce = 0;
 
@@ -88,6 +91,43 @@ BakePathSample BakePathEstimator::Estimate(const BakePathStart& start,
     path.position = start.position;
     path.geometricNormal = start.geometricNormal;
     path.shadingNormal = start.shadingNormal;
+    Walk(path, sequence);
+    if (path.firstPdf > 0.0f) {
+        const Vec3 weighted = path.indirect * (1.0f / path.firstPdf);
+        path.out.isValid = path.out.isValid && IsBakeRadiance(weighted);
+        AddBakeRadiance(path.out.gathered,
+                        start.isFlipped ? -path.firstDirection : path.firstDirection,
+                        Dot(path.firstDirection, start.shadingNormal), weighted);
+    }
+
+    return path.out;
+}
+
+BakeReflectedSample BakePathEstimator::EstimateReflected(const BakeSurfacePoint& surface,
+                                                         float hitDistance,
+                                                         const BakeSkyMedium& medium,
+                                                         BakeSequence sequence) const noexcept {
+    const BakePathStart start{.position = surface.position,
+                              .geometricNormal = surface.geometricNormal,
+                              .shadingNormal = surface.shadingNormal,
+                              .component = BakeNoComponent};
+    Path path;
+    path.start = &start;
+    path.isFromSurface = true;
+    path.medium = &medium;
+    path.position = surface.position;
+    path.geometricNormal = surface.geometricNormal;
+    path.shadingNormal = surface.shadingNormal;
+    path.albedo = surface.albedo;
+    path.hitDistance = hitDistance;
+    Walk(path, sequence);
+    return BakeReflectedSample{.radiance = path.indirect,
+                               .overflowRays = path.out.overflowRays,
+                               .isValid = path.out.isValid && IsBakeRadiance(path.indirect)};
+}
+
+void BakePathEstimator::Walk(Path& path, BakeSequence sequence) const noexcept {
+    using namespace BakePathEstimator_cpp;
     const int32 maxBounces = trace_->Scene().settings.maxBounces;
     for (;; ++path.bounce) {
         if (!path.IsFirst() && (!Advance(path) || path.bounce >= maxBounces)) {
@@ -101,12 +141,12 @@ BakePathSample BakePathEstimator::Estimate(const BakePathStart& start,
         path.next = SampleBakeCosineHemisphere(random.x, random.y, path.shadingNormal);
         // 반사 정점에서 표면 아래로 가는 방향은 빛을 나르지 않는다. 첫 정점은 광선이 가린다.
         if (!(path.next.pdf > 0.0f) ||
-            (!path.IsFirst() && Dot(path.next.direction, path.geometricNormal) <= 0.0f)) {
+            (!path.IsTexel() && Dot(path.next.direction, path.geometricNormal) <= 0.0f)) {
             break;
         }
 
         AddDirectionSample(path);
-        if (path.IsFirst()) {
+        if (path.IsTexel()) {
             path.firstDirection = path.next.direction;
             path.firstPdf = path.next.pdf;
             continue;
@@ -122,16 +162,6 @@ BakePathSample BakePathEstimator::Estimate(const BakePathStart& start,
 
         path.throughput = throughput * (1.0f / survival);
     }
-
-    if (path.firstPdf > 0.0f) {
-        const Vec3 weighted = path.indirect * (1.0f / path.firstPdf);
-        path.out.isValid = path.out.isValid && IsRadiance(weighted);
-        AddBakeRadiance(path.out.gathered,
-                        start.isFlipped ? -path.firstDirection : path.firstDirection,
-                        Dot(path.firstDirection, start.shadingNormal), weighted);
-    }
-
-    return path.out;
 }
 
 bool BakePathEstimator::Advance(Path& path) const noexcept {
@@ -184,7 +214,7 @@ void BakePathEstimator::AddLightSample(Path& path, const BakeSample4& random) co
     const double weight =
         sample.isDelta ? 1.0 : PowerHeuristic(sample.pdf * pick.probability, cosine * InversePi);
     const Vec3 radiance = sample.radianceOverPdf * static_cast<float>(weight / pick.probability);
-    const bool isSkyVisibility = path.IsFirst() && lighting_->IsSky(pick.emitter) &&
+    const bool isSkyVisibility = path.IsTexel() && lighting_->IsSky(pick.emitter) &&
                                  lighting_->HasStationarySky() && sample.pdf > 0.0f;
     if (IsZero(radiance) && !isSkyVisibility) {
         return;
@@ -219,7 +249,7 @@ void BakePathEstimator::AddDirectionSample(Path& path) const noexcept {
             hit.pdf * lighting_->Probability(emitter, path.position, path.totalWeight, use);
         const double weight = PowerHeuristic(path.next.pdf, lightPdf);
         const Vec3 visible = TraceLight(path, emitter, direction, hit.distance);
-        if (path.IsFirst() && lighting_->IsSky(emitter) && lighting_->HasStationarySky() &&
+        if (path.IsTexel() && lighting_->IsSky(emitter) && lighting_->HasStationarySky() &&
             lighting_->CastsShadow(emitter)) {
             path.out.skyVisibility +=
                 (path.start->isFlipped ? -direction : direction) *
@@ -261,11 +291,16 @@ Vec3 BakePathEstimator::TraceLight(Path& path, uint32 emitter, const Vec3& direc
 void BakePathEstimator::AddLight(Path& path, uint32 emitter, const Vec3& direction,
                                  const Vec3& weightedRadiance) const noexcept {
     using namespace BakePathEstimator_cpp;
-    path.out.isValid = path.out.isValid && IsRadiance(weightedRadiance);
+    path.out.isValid = path.out.isValid && IsBakeRadiance(weightedRadiance);
     const float cosine = Dot(direction, path.shadingNormal);
-    if (!path.IsFirst()) {
+    if (!path.IsTexel()) {
+        // 하늘과 환경색에는 구름 그림자가 없다.
+        const bool isShaded =
+            path.medium != nullptr && path.IsFirst() && emitter < lighting_->LightCount();
+        const float transmittance =
+            isShaded ? path.medium->LightTransmittance(emitter, path.position) : 1.0f;
         path.indirect += path.throughput * path.albedo * weightedRadiance *
-                         (math::Max(cosine, 0.0f) * InversePi);
+                         (math::Max(cosine, 0.0f) * InversePi * transmittance);
         return;
     }
 

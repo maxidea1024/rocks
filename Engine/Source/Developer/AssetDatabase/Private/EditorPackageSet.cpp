@@ -329,18 +329,6 @@ Result<void> EditorPackageSet::Referencers(AssetId id, Array<AssetId>& out) noex
     return Result<void>::Success();
 }
 
-namespace {
-
-// ids(id 순)에 id가 있는지다.
-bool HoldsAssetId(Span<const AssetId> ids, AssetId id) noexcept {
-    const usize at = algo::LowerBound(ids, id, [](AssetId left, AssetId key) noexcept {
-        return GuidLess(left.value, key.value);
-    });
-    return at < ids.Size() && ids[at] == id;
-}
-
-} // namespace
-
 Result<void> EditorPackageSet::References(AssetId id, Array<AssetId>& out) noexcept {
     out.Clear();
     if (auto synced = SyncReferences(); !synced) {
@@ -494,12 +482,32 @@ Result<void> EditorPackageSet::CloseOpened(Span<const AssetId> before) noexcept 
     return CloseNotIn(before, true);
 }
 
+namespace {
+
+// before(id 순)에 id가 있는지다(잠깐 연 패키지를 가른다).
+bool WasOpen(Span<const AssetId> before, AssetId id) noexcept {
+    const usize at = algo::LowerBound(before, id, [](AssetId left, AssetId key) noexcept {
+        return GuidLess(left.value, key.value);
+    });
+    return at < before.Size() && before[at] == id;
+}
+
+} // namespace
+
 Result<void> EditorPackageSet::CloseTemporary(Span<const AssetId> before) noexcept {
+    // 읽으려고 연 패키지가 그 사이 바뀌었으면 닫기가 편집을 버린다 — 하나도 닫지 않는다. 파일이
+    // 아직 없는 새 패키지는 늘 dirty라 바뀌었는지 알 수 없고, 연 호출이 방금 만든 것이다.
+    for (const EditorPackageInfo& info : open_) {
+        if (info.dirty && !info.unsaved && info.generation != info.openGeneration &&
+            !WasOpen(before, info.id)) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+    }
+
     return CloseNotIn(before, false);
 }
 
 Result<void> EditorPackageSet::CloseNotIn(Span<const AssetId> before, bool guarded) noexcept {
-
     // 닫을 id(id 순)와 캐시 핸들 경로를 Discard 전에 모두 만든다.
     Array<AssetId> group(*allocator_);
     Array<String> paths(*allocator_);
@@ -513,7 +521,7 @@ Result<void> EditorPackageSet::CloseNotIn(Span<const AssetId> before, bool guard
     }
 
     for (const EditorPackageInfo& info : open_) {
-        if (HoldsAssetId(before, info.id)) {
+        if (WasOpen(before, info.id)) {
             continue;
         }
 
@@ -1305,6 +1313,9 @@ Result<void> EditorPackageSet::RebuildOpened(Span<const AssetId> before,
             if (auto marked = MarkDirty(asset); !marked) {
                 return marked;
             }
+
+            // 다시 열면 같은 값이 되는 재구성이다(CloseTemporary가 버려도 된다).
+            open_[at].openGeneration = open_[at].generation;
         }
     }
 
@@ -2292,6 +2303,23 @@ Result<void> EditorPackageSet::PlanSave(EditorPackageInfo& info, const EditorSav
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 먼저 저장해야 하는 패키지가 남아 있으면 거부한다(주 출력만 저장되면 다음 최신 판정이 틀린다 —
+    // Docs/Design/MeshEditor 10.10절 5). 서로 먼저 저장하라고 가리키는 것끼리는 막지 않는다.
+    if (!info.saveFirst.IsEmpty()) {
+        Array<AssetId> pending(allocator);
+        usize mutual = 0;
+        if (auto listed = PendingSaves(id, pending, &mutual); !listed) {
+            return fail(AssetDiagnosticCode::None, listed.Error());
+        }
+
+        if (pending.Size() > mutual) {
+            diagnostic = editor_package_detail::EditorDiagnostic(AssetDiagnosticCode::None,
+                                                                 ErrorCode::Busy, id);
+            diagnostic.related = pending[0];
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+    }
+
     plan.startGeneration = info.generation;
     plan.mount = info.mount;
     if (info.unsaved) {
@@ -2784,10 +2812,12 @@ class RebuildSink final : public AssetSourceRebuildSink {
 public:
     RebuildSink(ObjectRegistry& registry, const ObjectAccessContext& access,
                 Span<const EditorPackageInfo> open, const EditorPackageInfo& target,
-                AssetSourceRebuildCause cause, ObjectHandle changed, Array<EditorWarning>* warnings,
-                AssetDiagnostic* failure) noexcept
-        : registry_(registry), access_(access), open_(open), target_(target), cause_(cause),
-          changed_(changed), warnings_(warnings), failure_(failure) {
+                ObjectHandle object, AssetSourceRebuildCause cause, ObjectHandle changed,
+                Array<EditorWarning>* warnings, AssetDiagnostic* failure,
+                AssetReimportObserver* observer) noexcept
+        : registry_(registry), access_(access), open_(open), target_(target), object_(object),
+          cause_(cause), changed_(changed), warnings_(warnings), failure_(failure),
+          observer_(observer) {
     }
 
     Result<Span<const uint8>> ReadBulk(ObjectHandle object,
@@ -2830,8 +2860,23 @@ public:
         return changed_;
     }
 
+    Result<void> BeforeWrite() noexcept override {
+        if (observer_ == nullptr || announced_) {
+            return Result<void>::Success();
+        }
+
+        auto allowed = observer_->OnBeforeWrite(target_.id, object_);
+        announced_ = static_cast<bool>(allowed);
+        return allowed;
+    }
+
     void MarkRebuilt() noexcept override {
         rebuilt_ = true;
+    }
+
+    // 알릴 곳이 있는데 알리지 않고 다시 썼는지다(hook 버그).
+    bool WroteUnannounced() const noexcept {
+        return rebuilt_ && observer_ != nullptr && !announced_;
     }
 
     bool Rebuilt() const noexcept {
@@ -2872,11 +2917,14 @@ private:
     const ObjectAccessContext& access_;
     Span<const EditorPackageInfo> open_;
     const EditorPackageInfo& target_;
+    ObjectHandle object_;
     AssetSourceRebuildCause cause_;
     ObjectHandle changed_;
     bool rebuilt_ = false;
+    bool announced_ = false;
     Array<EditorWarning>* warnings_;
     AssetDiagnostic* failure_;
+    AssetReimportObserver* observer_;
 };
 
 } // namespace
@@ -2885,7 +2933,8 @@ Result<void> EditorPackageSet::RebuildSource(ObjectHandle object, AssetId asset,
                                              Span<const StringView> assignedFields,
                                              AssetSourceRebuildCause cause, ObjectHandle changed,
                                              Array<EditorWarning>* warnings,
-                                             AssetDiagnostic* failure, bool* rebuilt) noexcept {
+                                             AssetDiagnostic* failure, bool* rebuilt,
+                                             AssetReimportObserver* observer) noexcept {
     if (rebuilt != nullptr) {
         *rebuilt = false;
     }
@@ -2905,11 +2954,20 @@ Result<void> EditorPackageSet::RebuildSource(ObjectHandle object, AssetId asset,
         return Result<void>::Failure(type.Error());
     }
 
-    RebuildSink sink(*registry_, access, open_.View(), *target, cause, changed, warnings, failure);
+    RebuildSink sink(*registry_, access, open_.View(), *target, object, cause, changed, warnings,
+                     failure, observer);
     Result<void> done = config_.hooks->RebuildSource(*registry_, access, object, type.Value().Id(),
                                                      asset, assignedFields, sink);
     if (rebuilt != nullptr) {
         *rebuilt = sink.Rebuilt();
+    }
+
+    if (done && sink.WroteUnannounced()) {
+        Log::Error(LogEditorPackageSet,
+                   "The source rebuild hook of type {Type} wrote asset {Asset} without calling "
+                   "BeforeWrite; its old value was not recorded",
+                   type.Value().Id(), asset.value);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     return done;
@@ -3294,9 +3352,13 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     // 직전에 패키지를 닫는다).
     BulkRebindPlan rebind(allocator);
     if (duplicate == nullptr && !reissuing) {
-        if (auto prepared =
-                info.store->PrepareRebind(rebind, target, result.fingerprint, bulkOffset,
-                                          contents.bulkEntries.View(), result.bulkRemap.View());
+        // 실행 취소 기록이 있는 패키지는 이번에 빠지는 bulk를 메모리에 남긴다(23장 — 옛 파일은 아직
+        // 그대로다).
+        const BulkRetention retention =
+            undoRetention_ != nullptr ? undoRetention_->RetentionOf(id) : BulkRetention{};
+        if (auto prepared = info.store->PrepareRebind(rebind, target, result.fingerprint,
+                                                      bulkOffset, contents.bulkEntries.View(),
+                                                      result.bulkRemap.View(), &retention);
             !prepared) {
             discard();
             return fail(AssetDiagnosticCode::None, prepared.Error());
@@ -3365,6 +3427,7 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     info.mount = plan.mount;
     info.unsaved = false;
     info.missing = false;
+    info.saveFirst.Clear();
     info.logicalPath.Clear();
     if (warnings != nullptr) {
         if (notDurable) {
@@ -3396,10 +3459,27 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     // 다르다).
     ++info.saves;
 
+    if (rebind.LostCount() > 0) {
+        Log::Warning(LogEditorPackageSet,
+                     "Package {Package} was saved, but {Count} bulk data removed by undoable edits "
+                     "could not be kept for undo ({Error})",
+                     id.value, rebind.LostCount(), ErrorCodeName(rebind.LostError()));
+    }
+
     info.store->CommitRebind(rebind);
     config_.index->CommitRefresh(refresh);
     DeleteOrphans(info.id, target, warnings);
     return Result<void>::Success();
+}
+
+uint64 EditorPackageSet::RetainedBulkBytes(uint64 oldest) const noexcept {
+    uint64 bytes = 0;
+    for (usize index = 0; index < Count(); ++index) {
+        const FilePackageBulkStore* store = At(index).store;
+        bytes += store != nullptr ? store->RetainedBytes(oldest) : 0;
+    }
+
+    return bytes;
 }
 
 void EditorPackageSet::DeleteOrphans(AssetId id, StringView target,
