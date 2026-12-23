@@ -35,6 +35,14 @@ struct PlayerStateRecord {
     bool inactive = false;
 };
 
+// 재생성으로 끝난 GameState의 값이다. 새 GameState가 옛 handle로 찾아 가져간다.
+struct GameStateRecord {
+    ObjectHandle object;
+    TypeId directorType;
+    bool hasBegunPlay = false;
+    bool matchStarted = false;
+};
+
 } // namespace detail
 
 // 게임 World와 게임플레이 프레임워크를 잇는 WorldSubsystem이다(Docs/Design/EngineRuntime 19.5절).
@@ -133,6 +141,7 @@ private:
     Array<ObjectHandle> controllers_;
     // 재생성 한 묶음 동안만 찬다(GameInstance의 재생성 listener가 비운다).
     Array<detail::PlayerStateRecord> regeneratedStates_;
+    detail::GameStateRecord regeneratedGameState_;
     ObjectHandle director_;
     ObjectHandle gameState_;
     bool hasAuthority_ = true;

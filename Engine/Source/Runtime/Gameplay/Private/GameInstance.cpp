@@ -297,10 +297,12 @@ Result<void> GameInstance::LoginPlayer(ObjectHandle player) noexcept {
 
 Result<void> GameInstance::LogoutPlayer(ObjectHandle player) noexcept {
     ObjectHandle controller;
-    auto unlinked = WithPlayer(player, [&controller](Player& value) noexcept {
+    ObjectHandle leaving;
+    auto unlinked = WithPlayer(player, [&controller, &leaving](Player& value) noexcept {
         if (value.loggingIn_) {
             // 로그인 hook 안이다. 로그인이 끝나는 자리에서 내보낸다.
             value.leaveRequested_ = true;
+            leaving = value.playerController_;
             return;
         }
 
@@ -310,6 +312,12 @@ Result<void> GameInstance::LogoutPlayer(ObjectHandle player) noexcept {
     });
     if (!unlinked) {
         return unlinked;
+    }
+
+    if (currentWorld_ != nullptr && !leaving.IsNull()) {
+        // 아직 알림을 받지 않은 컴포넌트는 떠나는 플레이어를 만나지 않는다.
+        (void)currentWorld_->With<PlayerController>(
+            leaving, [](PlayerController& value) noexcept { value.playerLeaving_ = true; });
     }
 
     if (currentWorld_ == nullptr || controller.IsNull() || !currentWorld_->HasActor(controller)) {
@@ -829,10 +837,11 @@ uint32 GameInstance::RemapPlayers(void* owner, ActorRegenerationRemap remap, voi
         visit(player);
     }
 
-    // 새 PlayerState가 가져가지 못한 값(만들지 못한 객체의 것)을 버린다.
+    // 새 PlayerState·GameState가 가져가지 못한 값(만들지 못한 객체의 것)을 버린다.
     if (instance.currentWorld_ != nullptr) {
         if (auto* gameplay = instance.currentWorld_->GetSubsystem<GameplayWorldSubsystem>()) {
             gameplay->regeneratedStates_.Clear();
+            gameplay->regeneratedGameState_ = {};
         }
     }
 

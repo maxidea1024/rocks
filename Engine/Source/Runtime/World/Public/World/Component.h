@@ -277,7 +277,8 @@ protected:
 
     // OnStart 바로 앞이다(Docs/Design/EngineRuntime 17.8절 ERD189). 게임 프레임워크 컴포넌트가 이미
     // 일어난 일(플레이어 연결, 게임 시작)을 OnStart 전에 알리는 자리다. 게임 코드는 OnStart를 쓴다.
-    // 여기서 끄거나 파괴하면 OnStart를 부르지 않는다. 다시 켜면 시작 전에 또 불린다.
+    // 여기서 끄거나 파괴하거나 준비되지 않은 상태로 만들면 OnStart를 부르지 않는다. 다시 켜지거나
+    // 준비되면 시작 전에 또 불린다.
     virtual void OnFrameworkStart() noexcept {
     }
 

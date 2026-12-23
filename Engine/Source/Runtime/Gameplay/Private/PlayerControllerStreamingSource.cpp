@@ -32,10 +32,12 @@ bool PlayerController::StreamingSourceViewPoint(Vec3d& location,
 }
 
 bool PlayerController::PlayerViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept {
+    ObjectHandle target;
     if (!cameraDirector_.IsNull()) {
         auto viewed =
             GetWorld().With<CameraDirector>(cameraDirector_, [&](CameraDirector& camera) noexcept {
                 if (!camera.HasView()) {
+                    target = camera.ViewTarget();
                     return false;
                 }
 
@@ -48,7 +50,18 @@ bool PlayerController::PlayerViewPoint(Vec3d& location, Rotator<double>& rotatio
         }
     }
 
-    return StreamingSourceViewPoint(location, rotation);
+    // 카메라 갱신 전에는 보는 대상의 위치와 회전이다(UE PlayerController.cpp GetPlayerViewPoint).
+    // 눈 높이를 더하지 않는 Actor의 기본 구현을 바로 부른다.
+    if (!target.IsNull()) {
+        auto seen = GetWorld().With<Actor>(target, [&](Actor& actor) noexcept {
+            return actor.Actor::ActorEyesViewPoint(location, rotation);
+        });
+        if (seen && seen.Value()) {
+            return true;
+        }
+    }
+
+    return Controller::PlayerViewPoint(location, rotation);
 }
 
 Result<void> PlayerController::AppendStreamingSources(Array<StreamingSource>& out) const noexcept {

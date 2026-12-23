@@ -183,7 +183,7 @@ void GameStateComponent::DeliverGameStarted() noexcept {
 // --- PlayerController가 컴포넌트에 알리는 부분 ---
 
 Result<void> PlayerController::AddControllerComponent(ObjectHandle component) noexcept {
-    // 재생성이 옛 handle을 새 것으로 옮겨 두었으면 이미 들어 있다(EngineRuntime 41장).
+    // 두 번 부르지 않게 한 번만 든다.
     if (controllerComponents_.Contains(component)) {
         return Result<void>::Success();
     }
@@ -221,8 +221,8 @@ void PlayerController::NotifyReceivedPlayer() noexcept {
     World& world = GetWorld();
     const ObjectHandle player = player_;
     for (const ObjectHandle component : components) {
-        // hook이 플레이어를 내보냈으면 남은 컴포넌트는 만날 사람이 없다.
-        if (player_ != player || GetState() == ActorState::PendingDestroy) {
+        // hook이 플레이어를 떼거나 내보냈으면 남은 컴포넌트는 만날 사람이 없다.
+        if (player_ != player || playerLeaving_ || GetState() == ActorState::PendingDestroy) {
             return;
         }
 
@@ -242,14 +242,20 @@ void PlayerController::TickControllerComponents(const TickContext& context) noex
     (void)tickedComponents_.TryAppend(controllerComponents_.View());
     World& world = GetWorld();
     for (usize index = 0; index < tickedComponents_.Size(); ++index) {
-        if (GetState() == ActorState::PendingDestroy) {
+        // hook이 PlayerController를 지우거나 껐으면 나머지도 꺼진 것이다.
+        if (GetState() == ActorState::PendingDestroy || !IsEnabled()) {
             return;
         }
 
         const ObjectHandle component = tickedComponents_[index];
-        (void)world.With<ControllerComponent>(
+        auto ticked = world.With<ControllerComponent>(
             component,
             [&context](ControllerComponent& value) noexcept { value.DeliverPlayerTick(context); });
+        // 파생의 OnRegister가 목록에 든 뒤 실패한 컴포넌트는 OnUnregister 없이 사라진다.
+        if (!ticked &&
+            (ticked.Error() == ErrorCode::StaleHandle || ticked.Error() == ErrorCode::Destroyed)) {
+            RemoveControllerComponent(component);
+        }
     }
 }
 

@@ -132,6 +132,10 @@ public:
         events.Add("start");
     }
 
+    bool IsReadyToStart() const noexcept override {
+        return ready;
+    }
+
     void OnReceivedPlayer() noexcept override {
         ++received;
         events.Add("player");
@@ -152,6 +156,7 @@ public:
     static inline Hook onTick = nullptr;
     const char* tag = "tick";
     uint32 received = 0;
+    bool ready = true;
 };
 
 class GameStateProbe final : public GameStateComponent {
@@ -204,8 +209,15 @@ public:
 
     Result<void> InitNewPlayer(ObjectHandle controller) noexcept override {
         for (uint32 index = 0; index < attachCount; ++index) {
-            if (auto added = GetWorld().AddComponent<ControllerProbe>(controller); !added) {
+            auto added = GetWorld().AddComponent<ControllerProbe>(controller);
+            if (!added) {
                 return Result<void>::Failure(added.Error());
+            }
+
+            if (attachDisabled) {
+                (void)GetWorld().With<ControllerProbe>(
+                    added.Value(),
+                    [](ControllerProbe& probe) noexcept { return probe.SetEnabled(false); });
             }
         }
 
@@ -218,6 +230,7 @@ public:
     }
 
     static inline uint32 attachCount = 0;
+    static inline bool attachDisabled = false;
 };
 
 // 접속한 사람 자리다.
@@ -345,6 +358,7 @@ struct Fixture {
         engine.Reset();
         client.Reset();
         ProbeDirector::attachCount = 0;
+        ProbeDirector::attachDisabled = false;
         ControllerProbe::onPlayer = nullptr;
         ControllerProbe::onTick = nullptr;
         GameStateProbe::addAnother = false;
@@ -401,6 +415,19 @@ struct Fixture {
         return probe;
     }
 
+    // 접속한 사람 자리 index를 만든다.
+    Result<void> AddRemotePlayer(uint32 index) noexcept {
+        ObjectRegistry& objects = engine->Objects();
+        auto made =
+            objects.NewObject<RemotePlayer>(objects.OwnerAccess(), ObjectTypeIdOf<RemotePlayer>());
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        remotes[index] = Move(made.Value());
+        return Result<void>::Success();
+    }
+
     // 그 probe가 OnReceivedPlayer를 정확히 count번 받았는지다.
     bool ReceivedTimes(ObjectHandle probe, uint32 count) noexcept {
         auto received = Current().With<ControllerProbe>(
@@ -413,7 +440,8 @@ struct Fixture {
     EngineConfig config;
     UniquePtr<GameInstanceClient> client;
     UniquePtr<Engine> engine;
-    RootRef<RemotePlayer> remotes[2];
+    static constexpr uint32 MaxRemotes = 3;
+    RootRef<RemotePlayer> remotes[MaxRemotes];
 };
 
 struct HandlePair {
@@ -552,6 +580,33 @@ TEST(GameFrameworkComponent_AuthorityFollowsTheNetMode) {
     }
 }
 
+// 2.1절: 카메라가 한 번도 갱신되지 않았으면 보는 대상의 위치다(눈 높이를 더하지 않는다).
+TEST(GameFrameworkComponent_ViewPointBeforeTheCameraIsTheTarget) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    const ObjectHandle controller = fixture.LocalController();
+    const ObjectHandle pawn = fixture.Spawn<Pawn>();
+    REQUIRE(fixture.Possess(controller, pawn));
+    auto camera = world.With<PlayerController>(
+        controller, [](PlayerController& value) noexcept { return value.CameraDirectorHandle(); });
+    REQUIRE(camera);
+    auto waiting = world.With<CameraDirector>(camera.Value(), [&](CameraDirector& value) noexcept {
+        return !value.HasView() && value.ViewTarget() == pawn;
+    });
+    REQUIRE(waiting && waiting.Value());
+    Vec3d location;
+    Rotator<double> rotation;
+    auto seen = world.With<PlayerController>(controller, [&](PlayerController& value) noexcept {
+        return value.PlayerViewPoint(location, rotation);
+    });
+    REQUIRE(seen && seen.Value());
+    auto placed =
+        world.With<Pawn>(pawn, [](Pawn& value) noexcept { return value.ActorLocation(); });
+    REQUIRE(placed);
+    CHECK(location == placed.Value());
+}
+
 // 2.3절: 시점은 카메라가 정해진 뒤 카메라의 것이다. AiController는 조종 Pawn의 눈이다.
 TEST(GameFrameworkComponent_ViewPointFollowsTheCamera) {
     Fixture fixture;
@@ -679,7 +734,47 @@ TEST(ControllerComponent_ReceivedPlayerCanStopTheStart) {
     const ObjectHandle doomed = fixture.Add<ControllerProbe>(fixture.LocalController());
     REQUIRE(fixture.engine->RunFrame());
     CHECK(events.Took("player"));
-    CHECK(world.GetComponentState(doomed).Error() == ErrorCode::StaleHandle);
+    CHECK(!world.GetComponentState(doomed));
+}
+
+// OnStart 앞의 hook이 읽기를 시작하면 준비될 때까지 기다린다. 알림은 다시 오지 않는다.
+TEST(ControllerComponent_ReceivedPlayerCanDelayTheStart) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.engine->RunFrame());
+    ControllerProbe::onPlayer = [](ControllerProbe& probe) noexcept { probe.ready = false; };
+    const ObjectHandle probe = fixture.Add<ControllerProbe>(fixture.LocalController());
+    events.count = 0;
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(events.Took("player"));
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(events.Took(""));
+    REQUIRE(fixture.Current().With<ControllerProbe>(
+        probe, [](ControllerProbe& value) noexcept { value.ready = true; }));
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(events.Took("start tick"));
+}
+
+// 꺼진 컴포넌트도 로그인 때 받는다. 켜져 시작할 때 다시 받지 않는다.
+TEST(ControllerComponent_DisabledComponentReceivesThePlayer) {
+    Fixture fixture;
+    fixture.game.netMode = NetMode::DedicatedServer;
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.engine->RunFrame());
+    ProbeDirector::attachCount = 1;
+    ProbeDirector::attachDisabled = true;
+    static ObjectHandle probe;
+    ControllerProbe::onPlayer = [](ControllerProbe& value) noexcept { probe = value.Handle(); };
+    REQUIRE(fixture.AddRemotePlayer(0));
+    events.count = 0;
+    REQUIRE(fixture.Login(fixture.remotes[0].Handle()));
+    CHECK(events.Took("player postlogin"));
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(events.Took(""));
+    REQUIRE(fixture.Current().With<ControllerProbe>(
+        probe, [](ControllerProbe& value) noexcept { return value.SetEnabled(true); }));
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(events.Took("start tick"));
 }
 
 // 접속한 사람과 이어질 때도 받는다. hook이 그 연결을 끊으면 남은 컴포넌트는 받지 않는다.
@@ -692,18 +787,12 @@ TEST(ControllerComponent_RemotePlayerIsReceivedUntilItIsUnlinked) {
     ControllerProbe::onPlayer = [](ControllerProbe& probe) noexcept {
         CHECK(!probe.IsLocalController());
     };
-    ObjectHandle players[2];
-    for (uint32 index = 0; index < 2; ++index) {
-        ObjectRegistry& objects = fixture.engine->Objects();
-        auto made =
-            objects.NewObject<RemotePlayer>(objects.OwnerAccess(), ObjectTypeIdOf<RemotePlayer>());
-        REQUIRE(made);
-        fixture.remotes[index] = Move(made.Value());
-        players[index] = fixture.remotes[index].Handle();
+    for (uint32 index = 0; index < Fixture::MaxRemotes; ++index) {
+        REQUIRE(fixture.AddRemotePlayer(index));
     }
 
     events.count = 0;
-    REQUIRE(fixture.Login(players[0]));
+    REQUIRE(fixture.Login(fixture.remotes[0].Handle()));
     CHECK(events.Took("player player postlogin"));
 
     ControllerProbe::onPlayer = [](ControllerProbe& probe) noexcept {
@@ -713,7 +802,19 @@ TEST(ControllerComponent_RemotePlayerIsReceivedUntilItIsUnlinked) {
                       [](PlayerController& value) noexcept { value.ClearPlayer(); })
                   .IsOk());
     };
-    REQUIRE(fixture.Login(players[1]));
+    REQUIRE(fixture.Login(fixture.remotes[1].Handle()));
+    CHECK(events.Took("player postlogin"));
+
+    // 플레이어를 내보내도 같다. 로그인은 끝까지 가고 나서 되돌린다.
+    static GameInstanceClient* client = nullptr;
+    static ObjectHandle leaving;
+    client = fixture.client.Get();
+    leaving = fixture.remotes[2].Handle();
+    ControllerProbe::onPlayer = [](ControllerProbe&) noexcept {
+        CHECK(client->WithInstance(
+            [](GameInstance& instance) noexcept { return instance.LogoutPlayer(leaving); }));
+    };
+    CHECK(fixture.Login(leaving).Error() == ErrorCode::Cancelled);
     CHECK(events.Took("player postlogin"));
 }
 
@@ -764,6 +865,23 @@ TEST(ControllerComponent_PlayerTickOrderAndChanges) {
     REQUIRE(fixture.engine->RunFrame());
     CHECK(events.Took("player start b d"));
 
+    // hook이 PlayerController를 끄면 남은 컴포넌트도 꺼져 받지 않는다. PlayerController의 Tick이
+    // 멈추므로 시험이 다시 켠다.
+    ControllerProbe::onTick = [](ControllerProbe& probe) noexcept {
+        CHECK(probe.GetWorld()
+                  .With<PlayerController>(
+                      probe.GetOwner(),
+                      [](PlayerController& value) noexcept { return value.SetEnabled(false); })
+                  .IsOk());
+    };
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(events.Took("b"));
+    ControllerProbe::onTick = nullptr;
+    REQUIRE(world.With<PlayerController>(
+        controller, [](PlayerController& value) noexcept { return value.SetEnabled(true); }));
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(events.Took("b d"));
+
     // hook이 PlayerController를 지우면 남은 컴포넌트는 받지 않는다.
     ControllerProbe::onTick = [](ControllerProbe& probe) noexcept {
         CHECK(probe.GetWorld().DestroyActor(probe.GetOwner()).IsOk());
@@ -793,6 +911,33 @@ TEST(GameStateComponent_LearnsThatTheGameStarted) {
         [](GameState& state) noexcept { return state.HandleBeginPlay(); });
     CHECK(again.Error() == ErrorCode::WrongContext);
     CHECK(events.Took(""));
+}
+
+// 재생성한 GameState는 이미 시작한 게임의 것이다. 새 컴포넌트가 다시 안다.
+TEST(GameStateComponent_RegeneratedGameStateStaysStarted) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.engine->RunFrame());
+    World& world = fixture.Current();
+    const ObjectHandle old = fixture.Gameplay().GameStateHandle();
+    ActorRegenerationRecord record(fixture.allocator);
+    const ObjectHandle ended[] = {old};
+    REQUIRE(world.CaptureActorRegeneration(old, record));
+    REQUIRE(world.EndActorsForRegeneration(Span<const ObjectHandle>(ended, 1)));
+    auto fresh = world.SpawnActorForRegeneration(record.type, record);
+    REQUIRE(fresh);
+    HandlePair pair{old, fresh.Value()};
+    REQUIRE(world.RestoreActorRegeneration(fresh.Value(), record, &RemapOne, &pair));
+    REQUIRE(world.RemapRegeneratedHandles(&RemapOne, &pair));
+    events.count = 0;
+    REQUIRE(world.FinishSpawning(fresh.Value()));
+    auto kept = world.With<GameState>(fresh.Value(), [](GameState& state) noexcept {
+        return state.HasBegunPlay() && state.HasMatchStarted() &&
+               state.DirectorType() == ObjectTypeIdOf<ProbeDirector>();
+    });
+    CHECK(kept && kept.Value());
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(events.Took("game start"));
 }
 
 // 시작이 실패하면 알리지 않는다.

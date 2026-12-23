@@ -357,7 +357,7 @@ private:
     Result<void> AddControllerComponent(ObjectHandle component) noexcept;
     void RemoveControllerComponent(ObjectHandle component) noexcept;
     // 붙은 컴포넌트에 OnReceivedPlayer를 부른다. Player와 PlayerController·PlayerState가 서로 다
-    // 이어진 뒤 GameInstance가 부른다.
+    // 이어진 뒤 GameInstance가 부른다. hook이 플레이어를 떼거나 내보내면 멈춘다.
     void NotifyReceivedPlayer() noexcept;
     // 붙은 컴포넌트에 OnPlayerTick을 부른다.
     void TickControllerComponents(const TickContext& context) noexcept;
@@ -471,6 +471,8 @@ private:
     ROCKS_NATIVE() Array<ObjectHandle> controllerComponents_;
     // 이번 Tick에 OnPlayerTick을 받을 사본이다(용량을 다시 쓴다).
     ROCKS_NATIVE() Array<ObjectHandle> tickedComponents_;
+    // 로그인 hook이 플레이어를 내보내 달라고 했다(로그인이 끝나면 GameInstance가 내보낸다).
+    ROCKS_NATIVE() bool playerLeaving_ = false;
     // PlayerController 층이 켜져 있다(UE bInputEnabled).
     ROCKS_NATIVE() bool inputEnabled_ = true;
     // 스택 쌓기가 할당 실패로 층을 빠뜨리고 있다(오류를 실패가 이어지는 동안 한 번만 남긴다).
