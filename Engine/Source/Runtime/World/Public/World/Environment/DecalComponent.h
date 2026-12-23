@@ -4,13 +4,19 @@
 #include <Core/Math/Color.h>
 #include <Core/Math/Vector3.h>
 #include <Meta/Annotations.h>
+#include <Object/SoftObjectRef.h>
 #include <World/SceneComponent.h>
 
 namespace rocks {
 
-// 표면에 투영하는 decal이다(UE UDecalComponent — Docs/Design/EngineRuntime 27.4절). decal
-// 머티리얼은 에셋 참조라 World 위 모듈에서 넣는다. 데이터만 있다: 렌더 연결 전에는 그리지 않는다.
-// 수명(fade 뒤 파괴)은 끝까지 동작한다.
+// 표면에 투영하는 decal이다(UE UDecalComponent — Docs/Design/EngineRuntime 27.4절). 지역 X축이 투영
+// 방향인 상자(반 크기 DecalSize) 안의 표면에 DeferredDecal 영역 머티리얼을 그린다. 텍스처의
+// 오른쪽(U)은 지역 +Z, 아래쪽(V)은 지역 +Y다(UE와 같다).
+//   (void)decal.SetMaterial(marking);                   // DeferredDecal 영역
+//   (void)decal.SetDecalSize(Vec3d(20.0, 100.0, 100.0)); // 깊이 40 cm, 2 m × 2 m
+//
+// 렌더 상태는 광원과 같은 RenderLightScene에 들어간다. 값이 바뀌면 Render 상태를 다시 만들고(UE
+// MarkRenderStateDirty), 변환만 바뀌면 값을 다시 보낸다.
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS(DisplayName = "Decal", Category = "Rendering")
@@ -69,12 +75,33 @@ public:
     }
 
     // 사라지기 시작할 때·걸리는 시간(초)을 정하고 수명을 그 합으로 둔다(UE SetFadeOut — :318). 합이
-    // 넘쳐도 InvalidArgument다(바뀌지 않는다).
+    // 넘쳐도 InvalidArgument다(바뀌지 않는다). 사라지는 시간만 지금부터 다시 센다: 나타나기는
+    // 처음부터 다시 하지 않는다(UE UpdateDecalFadeOutTime).
     Result<void> SetFadeOut(float startDelay, float duration,
                             bool destroyOwnerAfterFade = true) noexcept;
 
-    // 나타나기 시작할 때·걸리는 시간(초)이다(UE SetFadeIn — :339).
+    // 나타나기 시작할 때·걸리는 시간(초)이다(UE SetFadeIn — :339). 나타나는 시간만 지금부터 다시
+    // 센다.
     Result<void> SetFadeIn(float startDelay, float duration) noexcept;
+
+    // DeferredDecal 영역 머티리얼이다(UE DecalMaterial — 비면 그리지 않는다).
+    const SoftObjectRef<Object>& Material() const noexcept {
+        return material_;
+    }
+
+    // 오류: 잘못된 참조(SoftObjectRef::Validate).
+    Result<void> SetMaterial(const SoftObjectRef<Object>& material) noexcept;
+
+    // 사라지기·나타나기를 세는 시작 시각(World 게임 시간, 초)이다: Render 상태를 만든 때(UE
+    // InitializationWorldTimeSeconds — 다른 값이 바뀌어 다시 만들면 둘 다 처음부터다)이거나, 그
+    // 뒤에 SetFadeOut·SetFadeIn을 부른 때다.
+    double FadeOutSpawnTime() const noexcept {
+        return fadeOutSpawnTime_;
+    }
+
+    double FadeInSpawnTime() const noexcept {
+        return fadeInSpawnTime_;
+    }
 
     // 반 크기(cm, 지역 공간 — component scale 제외)다.
     const Vec3d& DecalSize() const noexcept {
@@ -107,8 +134,15 @@ protected:
     void OnTick(const TickContext& context) noexcept override;
     // 지역 (0, decalSize, |decalSize|)다(UE CalcBounds — :472).
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
+    bool WantsSystemState(SystemStateKind kind) const noexcept override;
+    Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
+    void DestroySystemState(SystemStateKind kind) noexcept override;
+    void OnTransformUpdated() noexcept override;
 
 private:
+    // fade 한쪽의 시작 시각을 지금으로 두고 값만 다시 보낸다(Render 상태가 없으면 만들 때 정한다).
+    void RestartFade(double& spawnTime) noexcept;
+
     ROCKS_PROPERTY(ReadOnly, Name = "sortOrder", Edit, Category = "Decal",
                    Help = "Draw order among overlapping decals. Higher values draw on top.")
     int32 sortOrder_ = 0;
@@ -136,7 +170,15 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "decalColor", Edit, Category = "Decal",
                    Help = "Color multiplied with the decal material.")
     LinearColor decalColor_ = LinearColor::White();
+    ROCKS_PROPERTY(ReadOnly, Name = "material", Edit, Category = "Decal",
+                   Help = "Deferred decal material projected onto surfaces inside the box.")
+    SoftObjectRef<Object> material_;
     ROCKS_NATIVE() double remainingLife_ = 0.0;
+    ROCKS_NATIVE() double fadeOutSpawnTime_ = 0.0;
+    ROCKS_NATIVE() double fadeInSpawnTime_ = 0.0;
+    // 렌더 장면 항목(RenderLightScene — generation 0이면 없음)이다.
+    ROCKS_NATIVE() uint32 renderDecalIndex_ = 0;
+    ROCKS_NATIVE() uint32 renderDecalGeneration_ = 0;
 };
 
 } // namespace rocks

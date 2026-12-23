@@ -1,18 +1,21 @@
 #include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Time/GameClock.h>
 #include <World/Editor/EditorSpriteIds.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Environment/DecalComponent.generated.h>
 #include <World/Environment/DecalComponent.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Lights/RenderLightScene.h>
 #include <World/World.h>
 #include <World/ComponentValueChecks.h>
 
 // decal 컴포넌트다(Docs/Design/EngineRuntime 27.4절, D5).
 namespace rocks {
 
-DecalComponent::DecalComponent(Allocator& allocator) noexcept : SceneComponent(allocator) {
+DecalComponent::DecalComponent(Allocator& allocator) noexcept
+    : SceneComponent(allocator), material_(allocator) {
     // 수명이 있을 때만 Tick한다(27.4절).
     PrimaryTick().tick = true;
     (void)SetTickEnabled(false);
@@ -47,7 +50,7 @@ Result<void> DecalComponent::SetFadeOut(float startDelay, float duration,
     fadeStartDelay_ = startDelay;
     fadeDuration_ = duration;
     destroyOwnerAfterFade_ = destroyOwnerAfterFade;
-    MarkRenderStateDirtyIfPresent();
+    RestartFade(fadeOutSpawnTime_);
     return SetLifeSpan(startDelay + duration);
 }
 
@@ -58,8 +61,20 @@ Result<void> DecalComponent::SetFadeIn(float startDelay, float duration) noexcep
 
     fadeInStartDelay_ = startDelay;
     fadeInDuration_ = duration;
-    MarkRenderStateDirtyIfPresent();
+    RestartFade(fadeInSpawnTime_);
     return Result<void>::Success();
+}
+
+void DecalComponent::RestartFade(double& spawnTime) noexcept {
+    // UE UpdateDecalFadeOutTime·UpdateDecalFadeInTime(RendererScene.cpp:2615–2665).
+    if (renderDecalGeneration_ == 0 || !HasWorld()) {
+        return;
+    }
+
+    spawnTime = GetWorld().Clock().GameTimeSeconds();
+    if (RenderLightScene* scene = GetWorld().GetRenderLightScene()) {
+        scene->MarkLightValuesDirty(SlotHandle{renderDecalIndex_, renderDecalGeneration_});
+    }
 }
 
 Result<void> DecalComponent::SetDecalSize(const Vec3d& size) noexcept {
@@ -82,6 +97,23 @@ Result<void> DecalComponent::SetDecalColor(const LinearColor& color) noexcept {
     }
 
     decalColor_ = color;
+    MarkRenderStateDirtyIfPresent();
+    return Result<void>::Success();
+}
+
+Result<void> DecalComponent::SetMaterial(const SoftObjectRef<Object>& material) noexcept {
+    if (auto valid = material.Validate(); !valid) {
+        return valid;
+    }
+
+    if (material_ == material) {
+        return Result<void>::Success();
+    }
+
+    if (auto assigned = material_.TryAssign(material); !assigned) {
+        return assigned;
+    }
+
     MarkRenderStateDirtyIfPresent();
     return Result<void>::Success();
 }
@@ -130,6 +162,60 @@ bool DecalComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
     local.boxExtent = decalSize_;
     local.sphereRadius = decalSize_.Length();
     return true;
+}
+
+bool DecalComponent::WantsSystemState(SystemStateKind kind) const noexcept {
+    return kind == SystemStateKind::Render || SceneComponent::WantsSystemState(kind);
+}
+
+Result<void> DecalComponent::CreateSystemState(SystemStateKind kind) noexcept {
+    if (kind != SystemStateKind::Render) {
+        return SceneComponent::CreateSystemState(kind);
+    }
+
+    // 보이는 decal만 장면에 넣는다(UE ShouldComponentAddToScene — UDecalComponent::
+    // CreateRenderState_Concurrent).
+    RenderLightScene* scene = HasWorld() ? GetWorld().GetRenderLightScene() : nullptr;
+    if (scene == nullptr || !IsVisible()) {
+        return Result<void>::Success();
+    }
+
+    auto added = scene->AddLight(Handle());
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    fadeOutSpawnTime_ = GetWorld().Clock().GameTimeSeconds();
+    fadeInSpawnTime_ = fadeOutSpawnTime_;
+    renderDecalIndex_ = added.Value().index;
+    renderDecalGeneration_ = added.Value().generation;
+    return Result<void>::Success();
+}
+
+void DecalComponent::DestroySystemState(SystemStateKind kind) noexcept {
+    if (kind != SystemStateKind::Render) {
+        SceneComponent::DestroySystemState(kind);
+        return;
+    }
+
+    if (renderDecalGeneration_ != 0 && HasWorld()) {
+        if (RenderLightScene* scene = GetWorld().GetRenderLightScene()) {
+            scene->RemoveLight(SlotHandle{renderDecalIndex_, renderDecalGeneration_});
+        }
+    }
+
+    renderDecalIndex_ = 0;
+    renderDecalGeneration_ = 0;
+}
+
+void DecalComponent::OnTransformUpdated() noexcept {
+    SceneComponent::OnTransformUpdated();
+    // 변환은 값 교체로 보낸다(UE SendRenderTransform_Concurrent).
+    if (renderDecalGeneration_ != 0 && HasWorld()) {
+        if (RenderLightScene* scene = GetWorld().GetRenderLightScene()) {
+            scene->MarkLightTransformDirty(SlotHandle{renderDecalIndex_, renderDecalGeneration_});
+        }
+    }
 }
 
 #if ROCKS_WITH_EDITOR_DATA

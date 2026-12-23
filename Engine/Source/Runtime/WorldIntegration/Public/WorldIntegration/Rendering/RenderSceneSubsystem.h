@@ -379,6 +379,10 @@ private:
     // 적재 중이면 광원 함수처럼 미룬다).
     Result<void> BuildHeterogeneousVolumeChanges(FrameArena& arena,
                                                  render::SceneChangeList& out) noexcept;
+    // decal 추가·교체·제거다(Renderer 30.5절 RS7d — 이종 볼륨과 같은 규칙, RenderSceneDecals.cpp).
+    Result<void> BuildDecalChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    void QueueDecalRemove(render::RenderDecalId decal) noexcept;
+    void CommitDecals(bool accepted) noexcept;
     void ReportUnsupported(const RenderLightRead& read) noexcept;
     void PrepareLightTextures() noexcept;
     // 광원 texture 자리 하나를 푼다. Ready면 out·outMips(GPU mip 수)와 (outInfo가 있으면) 텍스처
@@ -591,6 +595,9 @@ private:
     Array<uint32> freeTerrains_;
     Array<render::RenderTerrainId> terrainRemoves_;
     usize terrainRemovesInFlight_ = 0;
+    // decal 제거다(Renderer 30.5절 RS7d — id는 광원 id 공간에서 받는다, 렌더러 테이블은 따로).
+    Array<render::RenderDecalId> decalRemoves_;
+    usize decalRemovesInFlight_ = 0;
     bool planeCaptureReported_ = false;
     bool multipleSkyReported_ = false;
     bool multipleCloudReported_ = false;

@@ -728,13 +728,14 @@ TEST(RenderMaterial_ViewDecalList) {
         {1000.0, 50.0, 0, 0, true},  // 1: 그린다(sortOrder 0)
         {1000.0, 50.0, 1, 0, true},  // 2: Surface 머티리얼
         {1000.0, 50.0, 2, 0, true},  // 3: 그릴 수 없는 머티리얼
-        {1000.0, 50.0, 0, 0, false}, // 4: 머티리얼 없음
+        {1000.0, 50.0, 0, 0, false}, // 4: 머티리얼을 정하지 않음 — 말없이 목록 밖
         {-1000.0, 50.0, 0, 0, true}, // 5: 카메라 뒤 — 목록 밖
         {1000.0, 0.0, 0, 0, true},   // 6: 축 scale 0 — 행렬
         {1000.0, 50.0, 3, 1, true},  // 7: 법선 decal(sortOrder 1 — 법선 먼저)
+        {1000.0, 50.0, 9, 0, true},  // 8: 표에 없는 머티리얼 id — 계약 위반
     };
-    render::RenderDecalAdd adds[8];
-    for (uint32 index = 0; index < 8; ++index) {
+    render::RenderDecalAdd adds[9];
+    for (uint32 index = 0; index < 9; ++index) {
         adds[index].id = render::RenderDecalId{SlotHandle{index, 1}};
         adds[index].desc.decalToWorld = at(specs[index].x, specs[index].scale);
         adds[index].desc.material =
@@ -764,9 +765,10 @@ TEST(RenderMaterial_ViewDecalList) {
     REQUIRE(skipped.Size() == 4);
     CHECK(skipped[0].reason == render::DecalSkipReason::NotDecalMaterial);
     CHECK(skipped[1].reason == render::DecalSkipReason::MaterialNotDrawable);
-    CHECK(skipped[2].reason == render::DecalSkipReason::MissingMaterial);
-    CHECK(skipped[3].reason == render::DecalSkipReason::DegenerateTransform);
-    CHECK(StringView(render::DecalSkipReasonName(skipped[3].reason)) ==
+    CHECK(skipped[2].reason == render::DecalSkipReason::DegenerateTransform);
+    CHECK(skipped[3].reason == render::DecalSkipReason::MissingMaterial);
+    CHECK(skipped[3].id.slot.index == 8);
+    CHECK(StringView(render::DecalSkipReasonName(skipped[2].reason)) ==
           StringView("DegenerateTransform"));
 
     // BeforeLighting 정렬: sortOrder 0인 1, 그다음 sortOrder 1에서 법선 decal 7이 0보다 먼저다.

@@ -372,7 +372,8 @@ TEST(DecalRendering_VisibilityAndFade) {
     RenderDecalDesc lifetime = decal;
     CHECK(ComputeDecalLifetimeAlpha(ComputeDecalFadeParameters(lifetime), 5.0f) == 1.0f);
     lifetime.fading = true;
-    lifetime.spawnTime = 10.0f;
+    lifetime.fadeOutSpawnTime = 10.0;
+    lifetime.fadeInSpawnTime = 10.0;
     lifetime.fadeStartDelay = 2.0f;
     lifetime.fadeDuration = 4.0f;
     lifetime.fadeInStartDelay = 1.0f;
@@ -389,6 +390,19 @@ TEST(DecalRendering_VisibilityAndFade) {
     CHECK(ComputeDecalLifetimeAlpha(fade, 14.0f) == 0.5f);
     CHECK(ComputeDecalLifetimeAlpha(fade, 17.0f) == 0.0f);
     CHECK(ComputeDecalLifetimeAlpha(fade, 0.0f) == 1.0f);
+    // 시작 시각은 방향마다 따로다: 나타난 지 오래된 decal에 사라지기를 걸어도 다시 나타나지 않는다.
+    RenderDecalDesc restarted = lifetime;
+    restarted.fadeOutSpawnTime = 30.0;
+    const DecalFadeParameters again = ComputeDecalFadeParameters(restarted);
+    CHECK(ComputeDecalLifetimeAlpha(again, 30.5f) == 1.0f);
+    CHECK(ComputeDecalLifetimeAlpha(again, 34.0f) == 0.5f);
+    // 음수 지연은 이미 그만큼 지난 상태다: 지연 −1, 지속 4면 0.75에서 시작해 3초에 끝난다.
+    RenderDecalDesc late = lifetime;
+    late.fadeInDuration = 0.0;
+    late.fadeStartDelay = -1.0;
+    const DecalFadeParameters lateFade = ComputeDecalFadeParameters(late);
+    CHECK(ComputeDecalLifetimeAlpha(lateFade, 10.0f) == 0.75f);
+    CHECK(ComputeDecalLifetimeAlpha(lateFade, 13.0f) == 0.0f);
     lifetime.fadeDuration = 0.0f;
     lifetime.fadeInDuration = 0.0f;
     const DecalFadeParameters none = ComputeDecalFadeParameters(lifetime);

@@ -18,8 +18,8 @@ const char* RenderDecalTable::ValidateDesc(const RenderDecalDesc& desc) noexcept
                        math::IsFinite(values.z) && math::IsFinite(values.w);
     }
 
-    const double times[] = {desc.spawnTime, desc.fadeStartDelay, desc.fadeDuration,
-                            desc.fadeInStartDelay, desc.fadeInDuration};
+    const double times[] = {desc.fadeOutSpawnTime, desc.fadeInSpawnTime,  desc.fadeStartDelay,
+                            desc.fadeDuration,     desc.fadeInStartDelay, desc.fadeInDuration};
     bool finiteTimes = math::IsFinite(desc.fadeScreenSize);
     for (const double value : times) {
         finiteTimes = finiteTimes && math::IsFinite(value);
@@ -32,9 +32,8 @@ const char* RenderDecalTable::ValidateDesc(const RenderDecalDesc& desc) noexcept
         return "decal values are not finite";
     }
 
-    if (desc.fadeScreenSize < 0.0 || desc.fadeStartDelay < 0.0 || desc.fadeDuration < 0.0 ||
-        desc.fadeInStartDelay < 0.0 || desc.fadeInDuration < 0.0) {
-        return "decal fade screen size or fade times are negative";
+    if (desc.fadeDuration < 0.0 || desc.fadeInDuration < 0.0) {
+        return "decal fade durations are negative";
     }
 
     return nullptr;
