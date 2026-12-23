@@ -40,8 +40,10 @@ namespace rocks::graphics::vulkan {
 inline constexpr uint32 MaxCommandBuffers = 8;
 // instance가 요청하는 Vulkan 판이다(Docs/Design/VulkanGraphics.ko.md 1절, 기준 1.1).
 inline constexpr uint32 RequestedApiVersion = VK_API_VERSION_1_1;
-// 제출 fence 칸 수다. 비행 중 제출(명령 버퍼 상한 + 빈 신호)과 관찰 스레드가 붙잡은 것을 덮는다.
-inline constexpr uint32 MaxSubmissionFences = 64;
+// 제출 fence 칸 수다. 관찰 스레드가 쥘 수 있는 칸의 두 배라, 제출이 모두 끝나면 관찰 스레드가
+// 아무리 늦어도 빈 칸이 남는다(AcquireFenceSlot — Docs/Design/VulkanGraphics.ko.md 4절).
+inline constexpr uint32 MaxSubmissionFences =
+    2 * static_cast<uint32>(FenceTimeline::MaxPendingSubmissions);
 inline constexpr uint32 MaxMipLevels = 16;
 inline constexpr uint32 MaxTextureExtent = 16384;
 // 서로 다른 SamplerDesc 조합 수의 상한이다(D3D12와 같다).

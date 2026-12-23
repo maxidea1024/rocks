@@ -105,29 +105,32 @@ Result<uint32> VulkanDevice::AcquireFenceSlot() noexcept {
         return Result<uint32>::Success(fenceCount_++);
     }
 
-    // 모두 비행 중이다(관찰 스레드가 놓지 않은 것 포함). 가장 오래된 제출을 기다린다.
-    uint64 oldest = NumericLimits<uint64>::Max();
-    for (uint32 index = 0; index < fenceCount_; ++index) {
-        if (!fences_[index].ownerDone && fences_[index].value < oldest) {
-            oldest = fences_[index].value;
+    // 모두 비행 중이다. 오래된 제출부터 하나씩 기다리며 빈 칸을 찾는다. 끝난 칸도 관찰 스레드가
+    // 쥐고 있으면 쓰지 못하므로 한 번만 기다리면 모자랄 수 있다. 관찰 스레드가 쥐는 칸은
+    // MaxPendingSubmissions를 넘지 않아, 제출을 모두 기다리기 전에 반드시 빈 칸이 나온다.
+    for (;;) {
+        uint64 oldest = NumericLimits<uint64>::Max();
+        for (uint32 index = 0; index < fenceCount_; ++index) {
+            if (!fences_[index].ownerDone && fences_[index].value < oldest) {
+                oldest = fences_[index].value;
+            }
         }
-    }
 
-    if (oldest != NumericLimits<uint64>::Max()) {
+        if (oldest == NumericLimits<uint64>::Max()) {
+            platform::Fatal("Vulkan submission fences are all held by the fence watcher");
+        }
+
         auto waited = WaitFenceOwner(oldest);
         if (!waited) {
             return Result<uint32>::Failure(waited.Error());
         }
-    }
 
-    PollCompleted();
-    for (uint32 index = 0; index < fenceCount_; ++index) {
-        if (!fences_[index].inFlight) {
-            return Result<uint32>::Success(index);
+        for (uint32 index = 0; index < fenceCount_; ++index) {
+            if (!fences_[index].inFlight) {
+                return Result<uint32>::Success(index);
+            }
         }
     }
-
-    return Result<uint32>::Failure(ErrorCode::Busy);
 }
 
 Result<uint64> VulkanDevice::Submit(VkCommandBuffer buffer, VkSemaphore wait,
