@@ -29,7 +29,7 @@ public:
     struct Args {
         SharedPtr<TimeScale> scale;
         // 주면 위쪽에 손잡이와 현재 시간 글자를 함께 그린다(TimeRuler가 쓴다).
-        SharedPtr<TextShaper> handleShaper;
+        SharedPtr<TextShaper> handleShaper{};
         // 손잡이 글자 크기다. 0이면 작은 글자 크기다.
         float fontSize = 0;
     };
