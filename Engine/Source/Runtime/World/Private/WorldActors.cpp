@@ -287,7 +287,7 @@ Result<void> World::ApplySpawnTransform(ObjectHandle actor) noexcept {
         return Result<void>::Success();
     }
 
-    // root가 아직 없으면 남겨 둔다. OnAwake가 만들면 그 뒤의 호출이 쓴다.
+    // root가 아직 없으면 남겨 둔다. OnRegister나 OnAwake가 만들면 그 뒤의 호출이 쓴다.
     auto root = With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
     if (!root || root.Value().IsNull()) {
         return Result<void>::Success();
@@ -610,7 +610,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
 
     // 0) root가 이미 있으면 등록 전에 옮긴다. 물리 body·navigation이 원점에 생겼다가 옮겨지지 않게
     //    하려는 것이다(UE PostSpawnInitialize도 root를 옮긴 뒤 RegisterAllComponents를 부른다 —
-    //    Actor.cpp:4303–4323).
+    //    Actor.cpp:4303–4336).
     if (auto placed = place(); !placed) {
         return finish(Result<bool>::Failure(placed.Error()));
     }
@@ -643,7 +643,25 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
 
     record = FindActorRecord(actor);
     if (record == nullptr || record->state == ActorState::PendingDestroy) {
-        // OnRegister 안에서 Actor 파괴가 요청됐다. OnAwake 전이므로 OnDestroy 없이 정리된다.
+        // 0)의 이동 통지나 OnRegister 안에서 Actor 파괴가 요청됐다. OnAwake 전이므로 OnDestroy
+        // 없이 정리된다.
+        return finish(Result<bool>::Failure(ErrorCode::Destroyed));
+    }
+
+    // 편집 World는 여기서부터 등록을 마친 Actor다. 아래 배치의 이동 통지가 붙인 Component도 바로
+    // 등록되도록 배치 전에 적는다.
+    if (!RunsGameplayHooks()) {
+        record->registeredOnly = true;
+    }
+
+    // 1.5) root가 없었고 Component OnRegister가 만들었으면 지금 쓴다. 등록 hook부터 옮긴 위치를
+    //      본다(두 World 같다).
+    if (auto placed = place(); !placed) {
+        return finish(Result<bool>::Failure(placed.Error()));
+    }
+
+    record = FindActorRecord(actor);
+    if (record->state == ActorState::PendingDestroy) {
         return finish(Result<bool>::Failure(ErrorCode::Destroyed));
     }
 
@@ -665,22 +683,9 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
     };
 
     // 편집 World 모드(LevelPackage 6.6절 LP-W9): 등록과 시스템 상태(렌더·물리·오디오 — OnRegister
-    // 단계)까지만 하고 게임 hook(PreAwake·OnAwake·PostAwake·OnEnable)은 부르지 않는다. OnRegister가
-    // 만든 root도 Spawn Transform을 받는다. 깨어나지 않았으므로 정리 때 OnDestroy도 받지
-    // 않는다(OnUnregister만).
+    // 단계)까지만 하고 게임 hook(PreAwake·OnAwake·PostAwake·OnEnable)은 부르지 않는다. 깨어나지
+    // 않았으므로 정리 때 OnDestroy도 받지 않는다(OnUnregister만).
     if (!RunsGameplayHooks()) {
-        if (auto placed = place(); !placed) {
-            return finish(Result<bool>::Failure(placed.Error()));
-        }
-
-        record = FindActorRecord(actor);
-        // 배치 중 hook(OnTransformUpdated)이 파괴를 요청했으면 그 상태를 지킨다(OnRegister 안
-        // 파괴와 같다 — 깨어나지 않았으므로 OnDestroy 없이 정리된다).
-        record->registeredOnly = true;
-        if (record->state == ActorState::PendingDestroy) {
-            return finish(Result<bool>::Failure(ErrorCode::Destroyed));
-        }
-
         if (!notifyComponentsRegistered()) {
             return finish(Result<bool>::Failure(ErrorCode::Destroyed));
         }

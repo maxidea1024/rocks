@@ -220,8 +220,8 @@ struct SpawnParams {
     ObjectHandle level;
     // hasTransform이면 FinishSpawning이 root SceneComponent에 쓴다(root 상대 Transform ×
     // transform이 root의 월드 Transform이다 — UE SpawnTransform, 17.3절). root가 이미 있으면
-    // Component OnRegister 전에 쓰므로 OnRegister와 OnAwake가 옮긴 위치를 본다. Actor OnAwake가
-    // 만든 root는 그 뒤에 쓴다. root가 없으면 무시한다.
+    // Component OnRegister 전에 쓰므로 OnRegister와 OnAwake가 옮긴 위치를 본다. OnRegister가 만든
+    // root는 등록을 마친 뒤, Actor OnAwake가 만든 root는 OnAwake 뒤에 쓴다. root가 없으면 무시한다.
     Transform transform;
     bool hasTransform = false;
     // 소유 Actor·원인(Actor::SetOwner·SetInstigator와 같은 검사 — 실패하면 Spawn이 실패한다).
@@ -2957,10 +2957,11 @@ private:
                                                   bool* failed = nullptr) noexcept;
     // 편집 World 모드의 생성 초기화(통로 Construct — ScriptRuntime 35장 32.110절 f3c-D2)다. Actor는
     // decode하지 않았으면 자기 Construct 뒤 Component마다 ConstructExternalComponent다(게임 경로
-    // Awake 순서). 예외: Spawn 중 C++ 등록
-    // hook(OnFrameworkComponentsRegistered·OnTransformUpdated)이 붙인 Component는 그
-    // AddComponent에서 바로 Construct되어 Actor보다 먼저다(게임 경로는 Actor Awake 뒤로 미룬다 —
-    // `$init`은 상수식·component 생성뿐이라 Sparks에서 보이는 차이가 없다, 32.111절 리뷰 N2).
+    // Awake 순서). 예외: Spawn 중 Component 등록을 마친 뒤의 C++
+    // hook(OnFrameworkComponentsRegistered, OnRegister가 만든 root를 놓을 때의
+    // OnTransformUpdated)이 붙인 Component는 그 AddComponent에서 바로 Construct되어 Actor보다
+    // 먼저다(게임 경로는 Actor Awake 뒤로 미룬다 — `$init`은 상수식·component 생성뿐이라 Sparks에서
+    // 보이는 차이가 없다, 32.111절 리뷰 N2).
     // Component는 한 번만(externalConstructed_), decode했거나 파괴 대기면 하지 않는다. 거짓이면
     // Faulted다: 실패한 Component는 이미 파괴 표시했고(MarkComponentDestroy), Actor와 나머지
     // Component는 호출자가 DestroyActorFor로 정리한다(N4).
@@ -3206,9 +3207,9 @@ private:
     // 구간 하나의 수명이다(12.2.2절). 실패면 구간 Actor를 모두 파괴 요청하고 거짓이다.
     bool FinishActorGroup(detail::ActorBatch& batch, usize first, usize count) noexcept;
     // FinishSpawning의 깨우기 단계다(Spawn Transform → 등록 → PreAwake → OnAwake → Component →
-    // PostAwake. OnAwake가 만든 root는 Component 단계 전에 Spawn Transform을 받는다). 성공하면
-    // 켜기가 남았는지다(참이면 finishing을 켠 채 돌아오고 ActivateActor가 끈다 — 편집 World·파괴
-    // 대기는 거짓). 실패면 Actor를 정리했고 그 오류다.
+    // PostAwake. OnRegister가 만든 root는 등록 뒤에, OnAwake가 만든 root는 Component 단계 전에
+    // Spawn Transform을 받는다). 성공하면 켜기가 남았는지다(참이면 finishing을 켠 채 돌아오고
+    // ActivateActor가 끈다 — 편집 World·파괴 대기는 거짓). 실패면 Actor를 정리했고 그 오류다.
     Result<bool> AwakenActor(ObjectHandle actor) noexcept;
     // FinishSpawning의 켜기 단계다(Initialized → 활성이면 OnEnable → 시작 큐). AwakenActor가 참을
     // 돌려준 Actor에만 부른다. 생성 중 Enable이 외부 통로에서 Faulted면 Actor를 정리하고 그

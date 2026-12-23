@@ -1,6 +1,7 @@
 // 이미 있는 root가 Spawn Transform을 Component 등록 전에 받는지 보는
 // 시험이다(Docs/Design/EngineRuntime 17.3절 ERD195): OnRegister와 Actor OnAwake가 옮긴 위치를 봄,
-// 등록 뒤 이동 통지 없음, OnAwake가 바꾼 root는 받지 않음, 합성 실패는 등록 없이 정리.
+// 등록 뒤 이동 통지 없음, OnRegister가 만든 root는 등록 hook부터 옮긴 위치, OnAwake가 바꾼 root는
+// 받지 않음, 합성 실패와 이동 통지 안 파괴는 등록 없이 정리.
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Transform.h>
@@ -37,17 +38,32 @@ public:
         unregisters = 0;
         moves = 0;
         atRegister = Vec3d::Zero();
+        becomesRoot = false;
+        destroysOwner = false;
     }
 
     static inline uint32 registers = 0;
     static inline uint32 unregisters = 0;
     static inline uint32 moves = 0;
     static inline Vec3d atRegister{};
+    // OnRegister에서 자기를 소유 Actor의 root로 둔다.
+    static inline bool becomesRoot = false;
+    // 이동 통지에서 소유 Actor의 파괴를 요청한다.
+    static inline bool destroysOwner = false;
 
 protected:
     Result<void> OnRegister() noexcept override {
         ++registers;
         atRegister = WorldLocation();
+        if (becomesRoot) {
+            auto set = GetWorld().With<Actor>(GetOwner(), [this](Actor& owner) noexcept {
+                return owner.SetRootComponent(Handle());
+            });
+            if (!set) {
+                return set;
+            }
+        }
+
         return SceneComponent::OnRegister();
     }
 
@@ -59,6 +75,10 @@ protected:
     void OnTransformUpdated() noexcept override {
         SceneComponent::OnTransformUpdated();
         moves += registers != 0 ? 1u : 0u;
+        if (destroysOwner) {
+            destroysOwner = false;
+            CHECK(GetWorld().DestroyActor(GetOwner()).IsOk());
+        }
     }
 };
 
@@ -70,7 +90,12 @@ public:
     explicit PlacementActor(Allocator& allocator) noexcept : Actor(allocator) {
     }
 
+    void OnFrameworkComponentsRegistered() noexcept override {
+        atHook = ActorLocation();
+    }
+
     Result<void> OnAwake() noexcept override {
+        ++awakes;
         atAwake = ActorLocation();
         if (!replacesRoot) {
             return Result<void>::Success();
@@ -80,6 +105,20 @@ public:
         return root ? SetRootComponent(root.Value()) : Result<void>::Failure(root.Error());
     }
 
+    void OnDestroy(EndPlayReason) noexcept override {
+        ++destroys;
+    }
+
+    static void ResetCounts() noexcept {
+        awakes = 0;
+        destroys = 0;
+        atHook = Vec3d::Zero();
+        atAwake = Vec3d::Zero();
+    }
+
+    static inline uint32 awakes = 0;
+    static inline uint32 destroys = 0;
+    static inline Vec3d atHook{};
     static inline Vec3d atAwake{};
     static inline bool replacesRoot = false;
 };
@@ -100,7 +139,7 @@ struct PlacementWorld {
         }
 
         PlacementProbe::ResetCounts();
-        PlacementActor::atAwake = Vec3d::Zero();
+        PlacementActor::ResetCounts();
     }
 
     ~PlacementWorld() {
@@ -147,10 +186,11 @@ struct PlacementWorld {
                                            return scene.SetRelativeTransform(relative);
                                        })
                 .IsOk() &&
-            world
-                ->With<Actor>(actor,
-                              [&](Actor& value) noexcept { return value.SetRootComponent(root); })
-                .IsOk();
+            (PlacementProbe::becomesRoot ||
+             world
+                 ->With<Actor>(actor,
+                               [&](Actor& value) noexcept { return value.SetRootComponent(root); })
+                 .IsOk());
         return prepared ? world->FinishSpawning(actor)
                         : Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -189,9 +229,72 @@ TEST(WorldSpawnPlacement_ExistingRootIsPlacedBeforeRegistration) {
         CHECK(PlacementProbe::atRegister == placed);
         CHECK(PlacementProbe::moves == 0u);
         CHECK(fixture.LocationOf(root) == placed);
+        CHECK(PlacementActor::atHook == placed);
         // 편집 World는 OnAwake를 부르지 않는다.
         CHECK(PlacementActor::atAwake == (kind == WorldKind::Game ? placed : Vec3d::Zero()));
         REQUIRE(fixture.world->Shutdown());
+    }
+}
+
+// root가 없던 Actor의 Component가 OnRegister에서 root가 되면 등록을 마친 뒤 한 번 옮긴다. 등록
+// hook과 OnAwake는 옮긴 위치를 본다.
+TEST(WorldSpawnPlacement_RootMadeInRegisterIsPlacedBeforeTheHook) {
+    for (const WorldKind kind : {WorldKind::Game, WorldKind::Editor}) {
+        PlacementWorld fixture(kind);
+        REQUIRE(fixture.ready);
+        PlacementProbe::becomesRoot = true;
+        ObjectHandle actor;
+        ObjectHandle root;
+        REQUIRE(fixture.Spawn(At(RootOffset), At(SpawnPlace), actor, root));
+        const Vec3d placed = RootOffset + SpawnPlace;
+        CHECK(PlacementProbe::registers == 1u);
+        CHECK(PlacementProbe::atRegister == RootOffset);
+        CHECK(PlacementProbe::moves == 1u);
+        CHECK(fixture.LocationOf(root) == placed);
+        CHECK(PlacementActor::atHook == placed);
+        CHECK(PlacementActor::atAwake == (kind == WorldKind::Game ? placed : Vec3d::Zero()));
+        REQUIRE(fixture.world->Shutdown());
+    }
+}
+
+// 이동 통지 안에서 Actor 파괴를 요청하면 Spawn이 Destroyed로 실패한다. 등록 전이면 Component
+// hook이 없고, OnRegister가 만든 root면 등록한 것을 푼다. OnAwake와 OnDestroy는 부르지 않는다.
+TEST(WorldSpawnPlacement_DestroyDuringPlacementFailsTheSpawn) {
+    for (const WorldKind kind : {WorldKind::Game, WorldKind::Editor}) {
+        for (const bool madeInRegister : {false, true}) {
+            PlacementWorld fixture(kind);
+            REQUIRE(fixture.ready);
+            PlacementProbe::becomesRoot = madeInRegister;
+            ObjectHandle actor;
+            ObjectHandle root;
+            // 상대 Transform을 정하는 준비 단계의 통지가 아니라 배치의 통지에서 파괴한다.
+            auto spawned =
+                fixture.world->SpawnActorDeferred<PlacementActor>(SpawnParams::At(At(SpawnPlace)));
+            REQUIRE(spawned);
+            actor = spawned.Value();
+            auto added = fixture.world->AddComponent<PlacementProbe>(actor);
+            REQUIRE(added);
+            root = added.Value();
+            if (!madeInRegister) {
+                REQUIRE(fixture.world->With<Actor>(
+                    actor, [&](Actor& value) noexcept { return value.SetRootComponent(root); }));
+            }
+
+            PlacementProbe::destroysOwner = true;
+            auto finished = fixture.world->FinishSpawning(actor);
+            REQUIRE(!finished);
+            CHECK(finished.Error() == ErrorCode::Destroyed);
+            CHECK(!PlacementProbe::destroysOwner);
+            REQUIRE(fixture.world->Tick(PlacementStep));
+            CHECK(!fixture.world->HasActor(actor));
+            const uint32 registered = madeInRegister ? 1u : 0u;
+            CHECK(PlacementProbe::registers == registered);
+            CHECK(PlacementProbe::unregisters == registered);
+            CHECK(PlacementActor::atHook == Vec3d::Zero());
+            CHECK(PlacementActor::awakes == 0u);
+            CHECK(PlacementActor::destroys == 0u);
+            REQUIRE(fixture.world->Shutdown());
+        }
     }
 }
 
