@@ -285,6 +285,7 @@ struct IhRun {
     static PlumeSimulationHostSettings HostSettings() noexcept {
         PlumeSimulationHostSettings settings;
         settings.seed = IhSeed;
+        settings.limitDeltaTime = false; // BenchDeltaTime 0.25를 그대로 쓴다(clamp 없음)
         return settings;
     }
 

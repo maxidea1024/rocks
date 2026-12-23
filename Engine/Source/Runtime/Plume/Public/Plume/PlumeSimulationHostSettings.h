@@ -4,6 +4,8 @@
 #include <Plume/PlumeBounds.h>
 #include <Plume/PlumeEngineFrame.h>
 #include <Plume/PlumeLwcTile.h>
+#include <Plume/PlumeTickTime.h>
+#include <Plume/PlumeTimeSource.h>
 #include <PlumeVm/PlumeVmExecution.h>
 
 namespace rocks {
@@ -17,13 +19,16 @@ namespace rocks {
 //   옵션과 상관없이 bit로 같다.
 // - lwcTileRecache·lwcMaxTilesBeforeReset·boundsDynamicSnap·boundsDynamicExpand·boundsFixedExpand:
 //   묶음 Tick 인자의 같은 이름 값(PlumeBatchTickArgs — 조건을 어기면 Tick이 InvalidArgument).
+// - limitDeltaTime·maxDeltaTimePerTick·maxTickSubsteps·skipTickDeltaTime: 같은 이름 묶음 시간 값
+//   (08.20-Pu5fTimeAndDeterminism.ko.md 8.20.2절).
+// - timeSource: MultiTick maxSimTime을 재는 시각 원천(비면 단조 시계 — 8.20.3절, PUD152).
 //
 // 사용 예:
 //   PlumeSimulationHostSettings settings;
 //   settings.seed = 7;
 //   PlumeSimulationHost host(settings);
 //
-// 수명: scheduler는 호스트보다 오래 살아야 한다.
+// 수명: scheduler와 timeSource.context는 호스트보다 오래 살아야 한다.
 struct PlumeSimulationHostSettings {
     uint64 seed = 0;
     int32 qualityLevel = PlumeDefaultQualityLevel;
@@ -34,6 +39,11 @@ struct PlumeSimulationHostSettings {
     float boundsDynamicSnap = PlumeDefaultBoundsDynamicSnap;
     float boundsDynamicExpand = PlumeDefaultBoundsDynamicExpand;
     float boundsFixedExpand = PlumeDefaultBoundsFixedExpand;
+    bool limitDeltaTime = PlumeDefaultLimitDeltaTime;
+    float maxDeltaTimePerTick = PlumeDefaultMaxDeltaTimePerTick;
+    int32 maxTickSubsteps = PlumeDefaultMaxTickSubsteps;
+    float skipTickDeltaTime = PlumeDefaultSkipTickDeltaTime;
+    PlumeTimeSource timeSource;
 };
 
 } // namespace rocks
