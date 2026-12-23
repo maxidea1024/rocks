@@ -1,0 +1,76 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <Core/Text/StringView.h>
+#include <PlatformWindow/Accessibility/AccessibilityAction.h>
+#include <PlatformWindow/Accessibility/AccessibilityNode.h>
+#include <PlatformWindow/Window.h>
+#include <PlatformWindowTestFixtures/AccessibilityClientEvent.h>
+
+namespace rocks::platform::testing {
+
+// 화면 판독기처럼 OS의 접근성 API로 창을 읽고 누르는 클라이언트다(Docs/Design/UiToolkit 53.14.7절).
+// Windows는 UI Automation(IUIAutomation)이다. RunAccessibilityClient가 만들어 시험 순서(script)에
+// 넘기며 그 함수를 부른 스레드에서만 쓴다.
+//
+// 요소는 이름으로 찾는다. 이름이 같은 요소가 여럿이면 앞선 것이다. 이름이 빈 창 노드는 ""로 찾는다.
+class AccessibilityClient {
+public:
+    // 창 아래 요소를 앞선 순서로 읽어 nodes 뒤에 붙인다. OS가 답한 값을 AccessibilityNode에 되돌려
+    // 담으므로 발행한 것과 바로 비교할 수 있다. id는 0이고, parent는 nodes의 번째다(첫 노드가 창).
+    // OS 창 틀이 더한 요소(제목 막대 등)는 뺀다. 오류: OS 호출 실패는 DependencyFailed, 메모리가
+    // 모자라면 OutOfMemory다.
+    virtual Result<void> ReadTree(Array<AccessibilityNode>& nodes) noexcept = 0;
+
+    // 요소 하나를 읽는다. 없으면 NotFound다.
+    virtual Result<AccessibilityNode> Read(StringView name) noexcept = 0;
+    // client 점에 있는 요소와 초점이 있는 요소를 읽는다.
+    virtual Result<AccessibilityNode> ReadAt(IntVec2 clientPoint) noexcept = 0;
+    virtual Result<AccessibilityNode> ReadFocused() noexcept = 0;
+    // 목록에서 골라진 항목의 이름을 names 뒤에 붙인다.
+    virtual Result<void> ReadSelection(StringView list, Array<String>& names) noexcept = 0;
+
+    // 동작을 부탁한다(실행을 기다리지 않는다). text는 SetText, number는 SetNumber가 쓴다.
+    // 오류: 요소가 없으면 NotFound, 꺼진 요소는 Busy, 받지 않는 동작은 Unsupported, 그 밖의 거절은
+    // DependencyFailed다.
+    virtual Result<void> Perform(StringView name, AccessibilityAction action, StringView text = {},
+                                 double number = 0.0) noexcept = 0;
+
+    // 요소를 쥐어 두고, 뒤에 그 요소가 아직 있는지 묻는다(사라졌으면 거짓). 하나만 쥔다.
+    virtual Result<void> Hold(StringView name) noexcept = 0;
+    virtual bool IsHeldAlive() noexcept = 0;
+
+    // 창의 이벤트를 받기 시작한다. 돌아온 뒤 일어난 것부터 WaitForEvent가 찾는다.
+    virtual Result<void> Listen() noexcept = 0;
+    // 이름의 요소에 이벤트가 올 때까지 기다리고, 그 이벤트까지의 기록을 버린다. 앞에서부터 찾으므로
+    // 이벤트의 차례도 함께 확인된다. 제한 시간(1분) 안에 오지 않으면 NotReady다.
+    virtual Result<void> WaitForEvent(AccessibilityClientEvent event, StringView name) noexcept = 0;
+
+protected:
+    ~AccessibilityClient() = default;
+};
+
+// 함께 돌릴 수 있는 클라이언트 수다.
+inline constexpr usize MaxAccessibilityClients = 8;
+
+// clients개의 스레드에서 저마다 클라이언트를 만들어 script를 돌리고, 모두 끝날 때까지 부른
+// 스레드(창 소유 스레드)에서 메시지를 처리하며 frame을 되풀이해 부른다. frame은 앱의 프레임 몫이다:
+// 요청을 꺼내 실행하고 스냅샷을 발행한다. clients가 2 이상이면 script를 여러 스레드가 함께 부른다.
+// 오류: clients가 0이거나 한도를 넘으면 InvalidArgument, 접근성 API가 없는 플랫폼은 Unsupported, OS
+// 클라이언트를 만들지 못하면 DependencyFailed다.
+//
+// 사용 예:
+//   auto ran = RunAccessibilityClient(allocator, window,
+//       AccessibilityScript::CreateLambda([&](AccessibilityClient& client) noexcept {
+//           pressed = static_cast<bool>(client.Perform("Save", AccessibilityAction::Invoke));
+//       }),
+//       Delegate<void()>::CreateLambda([&]() noexcept { host.Frame(); }));
+using AccessibilityScript = Delegate<void(AccessibilityClient&)>;
+ROCKS_PLATFORMWINDOWTESTFIXTURES_API Result<void>
+RunAccessibilityClient(Allocator& allocator, Window& window, AccessibilityScript&& script,
+                       Delegate<void()>&& frame, usize clients = 1) noexcept;
+
+} // namespace rocks::platform::testing

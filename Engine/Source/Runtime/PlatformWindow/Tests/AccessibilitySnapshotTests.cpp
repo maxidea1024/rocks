@@ -1,0 +1,251 @@
+#include "../Private/Common/AccessibilityChanges.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <PlatformWindow/Accessibility/AccessibilitySnapshot.h>
+#include <TestSupport/Test.h>
+
+// 접근성 스냅샷과 두 스냅샷의 비교다(Docs/Design/UiToolkit 53.14.4·53.14.5절). OS 호출이 없다.
+namespace rocks::platform::accessibilitysnapshottests {
+
+// 이름과 역할만 있는 노드다.
+AccessibilityNode MakeNode(Allocator& allocator, uint32 id, StringView name,
+                           AccessibilityRole role = AccessibilityRole::Group) noexcept {
+    AccessibilityNode node(allocator);
+    node.id = id;
+    node.role = role;
+    CHECK(node.name.TryAssign(name));
+    return node;
+}
+
+// 노드를 더하고 번째를 돌려준다(더하지 못하면 시험 실패).
+usize Add(AccessibilitySnapshot& snapshot, AccessibilityNode&& node, usize parent) noexcept {
+    auto added = snapshot.TryAdd(Move(node), parent);
+    CHECK(added);
+    return added ? added.Value() : IndexNone;
+}
+
+bool HasChanges(const Array<AccessibilityChange>& changes,
+                std::initializer_list<AccessibilityChange> expected) noexcept {
+    if (changes.Size() != expected.size()) {
+        return false;
+    }
+
+    usize i = 0;
+    for (const AccessibilityChange& change : expected) {
+        if (!(changes[i++] == change)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 창 > (목록 2 > 항목 3·4·5), 버튼 6이다. selected는 골라진 항목 번호들이다.
+void BuildList(Allocator& allocator, AccessibilitySnapshot& snapshot,
+               AccessibilitySelectionMode mode, std::initializer_list<uint32> selected) noexcept {
+    const usize root =
+        Add(snapshot, MakeNode(allocator, 1, "", AccessibilityRole::Window), IndexNone);
+    AccessibilityNode list = MakeNode(allocator, 2, "List", AccessibilityRole::List);
+    list.selectionMode = mode;
+    const usize listIndex = Add(snapshot, Move(list), root);
+    for (const uint32 id : {3u, 4u, 5u}) {
+        AccessibilityNode item = MakeNode(allocator, id, "Item", AccessibilityRole::ListItem);
+        item.selectable = true;
+        for (const uint32 each : selected) {
+            item.selected = item.selected || each == id;
+        }
+
+        Add(snapshot, Move(item), listIndex);
+    }
+
+    Add(snapshot, MakeNode(allocator, 6, "Ok", AccessibilityRole::Button), root);
+}
+
+TEST(PlatformWindow_AccessibilitySnapshotLinksNodes) {
+    SystemAllocator allocator;
+    AccessibilitySnapshot snapshot(allocator);
+    BuildList(allocator, snapshot, AccessibilitySelectionMode::Single, {4});
+    const Span<const AccessibilityNode> nodes = snapshot.Nodes();
+    REQUIRE(nodes.Size() == 6);
+    CHECK(nodes[0].parent == IndexNone && nodes[0].firstChild == 1 && nodes[0].lastChild == 5);
+    CHECK(nodes[1].next == 5 && nodes[1].previous == IndexNone);
+    CHECK(nodes[1].firstChild == 2 && nodes[1].lastChild == 4);
+    CHECK(nodes[3].previous == 2 && nodes[3].next == 4 && nodes[3].parent == 1);
+    CHECK(nodes[5].previous == 1 && nodes[5].next == IndexNone);
+    CHECK(snapshot.IndexOf(5) == 4 && snapshot.IndexOf(9) == IndexNone);
+    CHECK(snapshot.Find(6) == &nodes[5] && snapshot.Find(0) == nullptr);
+    CHECK(snapshot.SelectionOwner(3) == 1 && snapshot.SelectionOwner(5) == IndexNone);
+}
+
+TEST(PlatformWindow_AccessibilitySnapshotRejectsBadNodes) {
+    SystemAllocator allocator;
+    AccessibilitySnapshot snapshot(allocator);
+    auto rejects = [&](AccessibilityNode&& node, usize parent) noexcept {
+        const usize before = snapshot.Nodes().Size();
+        auto added = snapshot.TryAdd(Move(node), parent);
+        return !added && added.Error() == ErrorCode::InvalidArgument &&
+               snapshot.Nodes().Size() == before;
+    };
+    // 첫 노드는 번호 1이고 부모가 없다.
+    CHECK(rejects(MakeNode(allocator, 2, ""), IndexNone));
+    CHECK(rejects(MakeNode(allocator, 1, ""), 0));
+    const usize root = Add(snapshot, MakeNode(allocator, 1, ""), IndexNone);
+    AccessibilityNode focused = MakeNode(allocator, 2, "A");
+    focused.focused = true;
+    Add(snapshot, Move(focused), root);
+    CHECK(snapshot.FocusedId() == 2);
+    CHECK(rejects(MakeNode(allocator, 0, "B"), root));
+    CHECK(rejects(MakeNode(allocator, 2, "B"), root));
+    CHECK(rejects(MakeNode(allocator, 3, "B"), IndexNone));
+    CHECK(rejects(MakeNode(allocator, 3, "B"), 2));
+    AccessibilityNode second = MakeNode(allocator, 3, "B");
+    second.focused = true;
+    CHECK(rejects(Move(second), root));
+    AccessibilityNode password = MakeNode(allocator, 3, "B");
+    password.password = true;
+    CHECK(password.text.TryAssign("secret"));
+    CHECK(rejects(Move(password), root));
+    AccessibilityNode number = MakeNode(allocator, 3, "B");
+    number.valueKind = AccessibilityValueKind::Number;
+    number.minimum = 2.0;
+    number.maximum = 1.0;
+    CHECK(rejects(Move(number), root));
+}
+
+TEST(PlatformWindow_AccessibilitySnapshotFindsTopNodeAtPoint) {
+    SystemAllocator allocator;
+    AccessibilitySnapshot snapshot(allocator);
+    auto add = [&](uint32 id, IntRect bounds, bool offscreen, usize parent) noexcept {
+        AccessibilityNode node = MakeNode(allocator, id, "");
+        node.bounds = bounds;
+        node.offscreen = offscreen;
+        return Add(snapshot, Move(node), parent);
+    };
+    const usize root = add(1, {{0, 0}, {100, 100}}, false, IndexNone);
+    const usize panel = add(2, {{10, 10}, {60, 60}}, false, root);
+    add(3, {{20, 20}, {30, 30}}, false, panel);
+    // 뒤에 그려 위에 놓인 노드와, 자리는 겹치지만 보이지 않는 노드다.
+    add(4, {{25, 25}, {80, 80}}, false, root);
+    add(5, {{0, 0}, {100, 100}}, true, root);
+    CHECK(snapshot.NodeAt({22, 22}) == 3);
+    CHECK(snapshot.NodeAt({27, 27}) == 4);
+    CHECK(snapshot.NodeAt({12, 12}) == 2);
+    // 아래·오른쪽 끝은 들어가지 않는다.
+    CHECK(snapshot.NodeAt({80, 80}) == 1);
+    CHECK(snapshot.NodeAt({100, 100}) == 0);
+}
+
+TEST(PlatformWindow_AccessibilityChangesReportSmallestStructure) {
+    SystemAllocator allocator;
+    // 창 > 왼쪽(2) > (안쪽 3 > 잎 4), 오른쪽(5) > 잎 6
+    auto build = [&](AccessibilitySnapshot& snapshot, bool extra, bool dropRight) noexcept {
+        const usize root = Add(snapshot, MakeNode(allocator, 1, ""), IndexNone);
+        const usize left = Add(snapshot, MakeNode(allocator, 2, "Left"), root);
+        const usize inner = Add(snapshot, MakeNode(allocator, 3, "Inner"), left);
+        Add(snapshot, MakeNode(allocator, 4, "Leaf"), inner);
+        if (extra) {
+            const usize added = Add(snapshot, MakeNode(allocator, 7, "New"), inner);
+            Add(snapshot, MakeNode(allocator, 8, "Deep"), added);
+        }
+
+        const usize right = Add(snapshot, MakeNode(allocator, 5, "Right"), root);
+        if (!dropRight) {
+            Add(snapshot, MakeNode(allocator, 6, "Leaf"), right);
+        }
+    };
+    AccessibilitySnapshot before(allocator);
+    build(before, false, false);
+    Array<AccessibilityChange> changes(allocator);
+    REQUIRE(CollectAccessibilityChanges(nullptr, before, changes));
+    CHECK(HasChanges(changes, {{AccessibilityChangeKind::Children, 1}}));
+    changes.Clear();
+    REQUIRE(CollectAccessibilityChanges(&before, before, changes));
+    CHECK(changes.IsEmpty());
+
+    AccessibilitySnapshot grown(allocator);
+    build(grown, true, false);
+    REQUIRE(CollectAccessibilityChanges(&before, grown, changes));
+    CHECK(HasChanges(changes, {{AccessibilityChangeKind::Children, 3}}));
+    changes.Clear();
+    // 두 갈래가 바뀌면 둘을 품는 창이다.
+    AccessibilitySnapshot both(allocator);
+    build(both, true, true);
+    REQUIRE(CollectAccessibilityChanges(&before, both, changes));
+    CHECK(HasChanges(changes, {{AccessibilityChangeKind::Children, 1}}));
+    changes.Clear();
+    REQUIRE(CollectAccessibilityChanges(&grown, before, changes));
+    CHECK(HasChanges(changes, {{AccessibilityChangeKind::Children, 3}}));
+}
+
+TEST(PlatformWindow_AccessibilityChangesReportPropertiesInOrder) {
+    SystemAllocator allocator;
+    auto build = [&](AccessibilitySnapshot& snapshot, bool changed) noexcept {
+        const usize root = Add(snapshot, MakeNode(allocator, 1, ""), IndexNone);
+        AccessibilityNode check = MakeNode(allocator, 2, changed ? "Muted" : "Mute");
+        check.toggle = changed ? AccessibilityToggle::On : AccessibilityToggle::Off;
+        check.focused = !changed;
+        Add(snapshot, Move(check), root);
+        AccessibilityNode slider = MakeNode(allocator, 3, "Volume");
+        slider.valueKind = AccessibilityValueKind::Number;
+        slider.maximum = 1.0;
+        slider.number = changed ? 0.5 : 0.25;
+        slider.enabled = !changed;
+        Add(snapshot, Move(slider), root);
+        AccessibilityNode combo = MakeNode(allocator, 4, "Quality");
+        combo.expansion =
+            changed ? AccessibilityExpansion::Expanded : AccessibilityExpansion::Collapsed;
+        combo.focused = changed;
+        Add(snapshot, Move(combo), root);
+        if (changed) {
+            Add(snapshot, MakeNode(allocator, 5, "Menu", AccessibilityRole::Menu), root);
+        }
+    };
+    AccessibilitySnapshot before(allocator);
+    AccessibilitySnapshot after(allocator);
+    build(before, false);
+    build(after, true);
+    Array<AccessibilityChange> changes(allocator);
+    REQUIRE(CollectAccessibilityChanges(&before, after, changes));
+    CHECK(HasChanges(changes, {{AccessibilityChangeKind::Children, 1},
+                               {AccessibilityChangeKind::Name, 2},
+                               {AccessibilityChangeKind::Toggle, 2},
+                               {AccessibilityChangeKind::Enabled, 3},
+                               {AccessibilityChangeKind::Value, 3},
+                               {AccessibilityChangeKind::Expansion, 4},
+                               {AccessibilityChangeKind::MenuOpened, 5},
+                               {AccessibilityChangeKind::Focus, 4}}));
+    changes.Clear();
+    REQUIRE(CollectAccessibilityChanges(&after, before, changes));
+    CHECK(changes[changes.Size() - 2] ==
+          (AccessibilityChange{AccessibilityChangeKind::MenuClosed, 1}));
+}
+
+TEST(PlatformWindow_AccessibilityChangesReportSelection) {
+    SystemAllocator allocator;
+    Array<AccessibilityChange> changes(allocator);
+    auto compare = [&](AccessibilitySelectionMode mode, std::initializer_list<uint32> old,
+                       std::initializer_list<uint32> now) noexcept {
+        AccessibilitySnapshot before(allocator);
+        AccessibilitySnapshot after(allocator);
+        BuildList(allocator, before, mode, old);
+        BuildList(allocator, after, mode, now);
+        changes.Clear();
+        CHECK(CollectAccessibilityChanges(&before, after, changes));
+    };
+    // 하나에서 다른 하나로 바뀌면 새 항목의 Selected 하나다.
+    compare(AccessibilitySelectionMode::Single, {3}, {5});
+    CHECK(HasChanges(changes, {{AccessibilityChangeKind::Selected, 5}}));
+    compare(AccessibilitySelectionMode::Multiple, {5, 4}, {3});
+    CHECK(HasChanges(changes, {{AccessibilityChangeKind::Selected, 3}}));
+    // 더하고 빼는 것은 항목마다 알린다.
+    compare(AccessibilitySelectionMode::Multiple, {3}, {3, 5});
+    CHECK(HasChanges(changes, {{AccessibilityChangeKind::AddedToSelection, 5}}));
+    compare(AccessibilitySelectionMode::Multiple, {3, 5}, {3});
+    CHECK(HasChanges(changes, {{AccessibilityChangeKind::RemovedFromSelection, 5}}));
+    compare(AccessibilitySelectionMode::Single, {3}, {});
+    CHECK(HasChanges(changes, {{AccessibilityChangeKind::RemovedFromSelection, 3}}));
+}
+
+} // namespace rocks::platform::accessibilitysnapshottests

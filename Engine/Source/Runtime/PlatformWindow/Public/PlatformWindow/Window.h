@@ -2,6 +2,7 @@
 
 #include <Input/WindowRegionMap.h>
 
+#include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/LogCategory.h>
 #include <Core/Math/IntVector.h>
@@ -12,6 +13,8 @@
 #include <Core/Result.h>
 #include <Input/InputEvent.h>
 #include <Input/MotorValues.h>
+#include <PlatformWindow/Accessibility/AccessibilityRequest.h>
+#include <PlatformWindow/Accessibility/AccessibilitySnapshot.h>
 #include <PlatformWindow/TextInputClient.h>
 #include <PlatformWindow/WindowIconImage.h>
 
@@ -357,6 +360,37 @@ public:
     virtual void CancelTextComposition(TextInputClient& client) noexcept;
     virtual void NotifyTextInputLayoutChanged(TextInputClient& client) noexcept;
     virtual void ProcessTextInput(uint32 record) noexcept;
+
+    // 화면 판독기와 UI 자동화 도구에 창의 내용을 내준다(Docs/Design/UiToolkit 53.14절). 모두 창
+    // 소유 스레드에서 부른다. 기본 구현은 켜지지 않는다(접근성 backend가 없는 플랫폼).
+    //
+    // SetAccessibilityEnabled는 도구의 질문에 답할지다. 처음은 꺼짐이고, 창에 UI를 붙인 쪽이 켠다.
+    // 끄면 연결된 도구에는 요소가 사라진 것으로 보인다.
+    //
+    // IsAccessibilityActive는 도구가 이 창에 물은 적이 있어 스냅샷이 필요한지다. 거짓이면 스냅샷을
+    // 만들지 않는다. 매 프레임 불러도 싸다.
+    //
+    // PublishAccessibility는 창의 새 내용이다. 앞 스냅샷과 비교해 바뀐 것을 도구에 알린다. 도구가
+    // 모두 떠났으면 받은 것을 버리고 꺼진다(IsAccessibilityActive가 거짓이 된다). 켜져 있지 않거나
+    // 빈 스냅샷이면 버린다.
+    //
+    // TakeAccessibilityRequests는 도구가 부탁한 동작을 부탁한 순서로 requests 뒤에 붙이고 창의
+    // 큐에서 뺀다. 부탁이 오면 WaitForMessages가 깨어난다. 메모리가 모자라면 OutOfMemory이고,
+    // 붙이지 못한 부탁은 큐에 남는다.
+    //
+    // AnnounceAccessibility는 화면 요소가 아닌 문구(알림 등)를 판독기가 읽게 한다. 듣는 도구가
+    // 없으면 아무 일도 하지 않는다.
+    //
+    // 사용 예(창 호스트가 프레임마다):
+    //   (void)window.TakeAccessibilityRequests(requests);   // 프레임 시작에 실행
+    //   if (window.IsAccessibilityActive() && changed) {
+    //       window.PublishAccessibility(BuildSnapshot());
+    //   }
+    virtual void SetAccessibilityEnabled(bool enabled) noexcept;
+    virtual bool IsAccessibilityActive() const noexcept;
+    virtual void PublishAccessibility(UniquePtr<AccessibilitySnapshot> snapshot) noexcept;
+    virtual Result<void> TakeAccessibilityRequests(Array<AccessibilityRequest>& requests) noexcept;
+    virtual void AnnounceAccessibility(StringView text) noexcept;
 
     virtual bool HasFocus() const noexcept = 0;
 
