@@ -87,6 +87,12 @@ void CodeHighlighter::OnChanged(const CodeChange& change) noexcept {
             lines_[change.firstLine + i] = guess;
         }
     } else {
+        moved_ += lines_.Size() - (change.firstLine + change.removedLines);
+        if (moved_ > SpliceMoveLimit) {
+            resetNeeded_ = true;
+            return;
+        }
+
         Array<LineState> inserted(allocator_);
         auto ready = inserted.TryReserve(change.insertedLines);
         if (ready) {
@@ -118,6 +124,7 @@ Result<void> CodeHighlighter::Update(usize byteBudget) noexcept {
         return Result<void>::Success();
     }
 
+    moved_ = 0;
     if (resetNeeded_) {
         if (auto reset = ResetStates(); !reset) {
             return reset;

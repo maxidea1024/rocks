@@ -7,13 +7,6 @@
 
 namespace rocks::ui {
 
-namespace {
-
-// 바뀐 줄마다 뒤의 자리를 옮기는 비용이 이만큼 쌓이면 한 번에 다시 찾는 편이 빠르다(모두 바꾸기).
-constexpr usize MoveLimit = usize{1} << 20;
-
-} // namespace
-
 CodeSearch::CodeSearch(Allocator& allocator, const CodeDocument& document) noexcept
     : allocator_(allocator), document_(document), query_(allocator), begins_(allocator) {
 }
@@ -60,7 +53,7 @@ void CodeSearch::OnChanged(const CodeChange& change) noexcept {
     const usize last = FirstFrom({change.firstLine + change.removedLines, 0});
     Array<CodePosition> found(allocator_);
     moved_ += begins_.Size() - last;
-    if (moved_ > MoveLimit || !Scan(change.firstLine, change.insertedLines, found) ||
+    if (moved_ > SpliceMoveLimit || !Scan(change.firstLine, change.insertedLines, found) ||
         !begins_.TryEnsureCapacity(begins_.Size() - (last - first) + found.Size())) {
         begins_.Clear();
         rescan_ = true;

@@ -15,8 +15,8 @@ Result<void> CodeDiagnostics::Set(Span<const CodeDiagnostic> diagnostics) noexce
     }
 
     for (const CodeDiagnostic& from : diagnostics) {
-        const CodePosition begin = document_.Clamp(from.range.begin);
-        const CodePosition end = document_.Clamp(from.range.end);
+        const CodePosition begin = ClampPosition(from.range.begin);
+        const CodePosition end = ClampPosition(from.range.end);
         CodeDiagnostic item{.range = {begin, end < begin ? begin : end},
                             .severity = from.severity,
                             .message = from.message.Clone()};
@@ -57,6 +57,39 @@ void CodeDiagnostics::OnChanged(const CodeChange& change) noexcept {
     }
 
     (void)items_.TryRemoveAt(kept, items_.Size() - kept);
+}
+
+void CodeDiagnostics::Hold(usize firstLine, usize lines) noexcept {
+    heldFirst_ = firstLine;
+    heldLines_ = lines;
+}
+
+void CodeDiagnostics::Release() noexcept {
+    heldLines_ = 0;
+}
+
+usize CodeDiagnostics::ListedLine(usize shown) const noexcept {
+    if (heldLines_ == 0 || shown < heldFirst_) {
+        return shown;
+    }
+
+    return shown == heldFirst_ ? IndexNone : shown + heldLines_ - 1;
+}
+
+CodePosition CodeDiagnostics::ClampPosition(CodePosition at) const noexcept {
+    if (heldLines_ == 0 || at.line < heldFirst_) {
+        return document_.Clamp(at);
+    }
+
+    // 치운 줄의 글은 볼 수 없다. 열은 그릴 때 줄 길이에 맞춘다.
+    const usize hidden = heldLines_ - 1;
+    if (at.line <= heldFirst_ + hidden) {
+        return at;
+    }
+
+    CodePosition clamped = document_.Clamp({at.line - hidden, at.column});
+    clamped.line += hidden;
+    return clamped;
 }
 
 Span<const CodeDiagnostic> CodeDiagnostics::Items() const noexcept {

@@ -208,13 +208,37 @@ KeyReply CodeView::OnKeyEvent(const KeyEvent& key) noexcept {
                   extend);
         break;
     }
+    case Key::Insert:
+        // Ctrl+Insert는 복사, Shift+Insert는 붙여 넣기다(UE SlateEditableTextLayout.cpp
+        // 1199·1208행).
+        if (command) {
+            CopySelection(false);
+        } else if (extend && !chord.alt) {
+            PasteClipboard();
+        } else {
+            return Element::OnKeyEvent(key);
+        }
+
+        break;
     case Key::Backspace:
+        // Alt+Backspace는 되돌리기, Shift까지 누르면 다시 하기다(UE 1217·1227행).
+        if (chord.alt) {
+            (void)RestoreHistory(extend);
+            break;
+        }
+
         if (command || readOnly_ || !EraseBracketPair()) {
             DeleteBackward(command);
         }
 
         break;
     case Key::Delete:
+        // Shift+Delete는 고른 글을 잘라 낸다(UE 1164행).
+        if (extend && !selection_.IsEmpty()) {
+            CopySelection(true);
+            break;
+        }
+
         DeleteForward(command);
         break;
     case Key::Enter:
@@ -325,6 +349,7 @@ PointerReply CodeView::OnPointerEvent(const PointerEvent& event) noexcept {
             return {.handled = true};
         }
 
+        hoverPoint_ = local;
         UpdateHover(local);
         break;
     case PointerEventType::Up:
@@ -347,6 +372,7 @@ PointerReply CodeView::OnPointerEvent(const PointerEvent& event) noexcept {
 }
 
 void CodeView::OnMouseLeave(uint32 user) noexcept {
+    hoverPoint_.Reset();
     UpdateHover({});
     Element::OnMouseLeave(user);
 }

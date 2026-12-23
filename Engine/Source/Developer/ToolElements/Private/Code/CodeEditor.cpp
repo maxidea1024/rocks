@@ -30,6 +30,10 @@ CodeEditor::~CodeEditor() noexcept {
     if (horizontal_) {
         horizontal_->SetOnScrolled({});
     }
+
+    if (find_) {
+        find_->SetOnClose({});
+    }
 }
 
 Result<void> CodeEditor::Initialize(const CodeView::Args& args) noexcept {
@@ -277,6 +281,9 @@ Result<void> CodeEditor::Arrange(const Geometry& geometry) noexcept {
         }
 
         overflow_ = next;
+        // 막대가 생기거나 없어져 화면 크기가 바뀐다. caret을 따라간 배치였으면 새 크기로 다시
+        // 따라간다.
+        view_->FollowCaretAgain();
     }
 
     const Vec2 shown = view_->ViewSize();

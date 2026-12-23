@@ -1,3 +1,4 @@
+#include "CodeDiagnostics.h"
 #include "CodeLineLabels.h"
 #include "CodeLineWidths.h"
 #include "CodeText.h"
@@ -78,6 +79,30 @@ void CodeView::ActivateTextInput() noexcept {
     }
 }
 
+Result<void> CodeView::HoldLines(const CodeRange& range) noexcept {
+    if (diagnostics_) {
+        diagnostics_->Hold(range.begin.line, range.end.line - range.begin.line + 1);
+    }
+
+    movingHeldLines_ = true;
+    auto held = document_.HoldDelete(range);
+    movingHeldLines_ = false;
+    if (!held && diagnostics_) {
+        diagnostics_->Release();
+    }
+
+    return held;
+}
+
+void CodeView::RestoreLines() noexcept {
+    movingHeldLines_ = true;
+    document_.RestoreHeld();
+    movingHeldLines_ = false;
+    if (diagnostics_) {
+        diagnostics_->Release();
+    }
+}
+
 void CodeView::AbandonComposition() noexcept {
     if (!composing_) {
         return;
@@ -86,7 +111,7 @@ void CodeView::AbandonComposition() noexcept {
     composing_ = false;
     labels_->ClearPreview();
     preview_.Clear();
-    document_.RestoreHeld();
+    RestoreLines();
     Refresh();
     if (textInput_) {
         textInput_->CancelComposition(*this);
@@ -322,7 +347,7 @@ void CodeView::BeginComposition() noexcept {
     }
 
     if (begun && several) {
-        begun = document_.HoldDelete(range);
+        begun = HoldLines(range);
     }
 
     if (!begun) {
@@ -356,7 +381,7 @@ void CodeView::EndComposition() noexcept {
 
     composing_ = false;
     labels_->ClearPreview();
-    document_.RestoreHeld();
+    RestoreLines();
     goalX_.Reset();
 
     // 미리보기에서 원래 글과 같은 앞뒤를 빼고 바뀐 곳만 한 번에 바꾼다.

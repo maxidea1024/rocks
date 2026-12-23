@@ -288,6 +288,47 @@ TEST(ToolElements_CodeViewZoomsWithControlWheel) {
     (void)bench.Key(Key::LeftControl, false);
 }
 
+// 줄 높이가 글꼴 크기에 비례하지 않아도 맨 위 줄이 그대로다.
+TEST(ToolElements_CodeViewZoomKeepsTheTopLine) {
+    CodeViewBench bench;
+    String text(bench.allocator);
+    REQUIRE(MakeRows(2000, text) && bench.Make(text.View()));
+    bench.view->SetScrollTop(1500 * CodeTestLine);
+    REQUIRE(bench.Paint());
+    // 크기 9의 줄 높이가 10에서 14로 뛴다.
+    bench.shaper->lineHeightScale = 14.0f / 9.0f;
+    REQUIRE(bench.view->SetFontSize(9) && bench.Paint());
+    CHECK(bench.view->LineHeight() > 13.9f && bench.view->LineHeight() < 14.1f);
+    CHECK(bench.view->PositionAt({40, 1}).line == 1500);
+}
+
+// 여러 곳을 한 번에 바꿔 줄이 늘어도 폭이 새로 만든 편집기와 같다.
+TEST(ToolElements_CodeViewReplacesManyLines) {
+    CodeViewBench bench;
+    String text(bench.allocator);
+    constexpr usize Rows = 3000;
+    REQUIRE(MakeRows(Rows, text) && bench.Make(text.View()));
+    const float before = bench.view->ContentWidth();
+    Array<CodeReplacement> replacements(bench.allocator);
+    REQUIRE(replacements.TryReserve(Rows));
+    for (usize i = 0; i < Rows; ++i) {
+        const StringView piece = i == 7 ? "a much longer line\nrow" : "r\nw";
+        REQUIRE(replacements.TryPushBack({{{i, 0}, {i, 3}}, piece}));
+    }
+
+    REQUIRE(bench.view->ReplaceMany(replacements.View(), CodeSelection::At({0, 0})));
+    REQUIRE(bench.Paint());
+    CHECK(bench.view->Document().LineCount() == 2 * Rows);
+    String changed(bench.allocator);
+    REQUIRE(bench.view->Document().CopyText(changed));
+    CodeViewBench fresh;
+    REQUIRE(fresh.Make(changed.View()));
+    CHECK(bench.view->ContentWidth() == fresh.view->ContentWidth());
+    CHECK(bench.view->ContentWidth() > before);
+    CHECK(bench.view->Undo() && bench.Paint());
+    CHECK(bench.view->ContentWidth() == before && bench.Is(text.View()));
+}
+
 TEST(ToolElements_CodeViewSelectsWithPointer) {
     CodeViewBench bench;
     REQUIRE(bench.Make("one two\nthree\nfour"));
@@ -366,6 +407,29 @@ TEST(ToolElements_CodeViewUsesClipboard) {
     CHECK(bench.Is("oa\nbwo") && bench.CaretIs(1, 1));
     CHECK(bench.changes == 2);
     CHECK(bench.view->Undo() && bench.Is("owo"));
+}
+
+// UE가 함께 받는 옛 Windows 단축키다.
+TEST(ToolElements_CodeViewAlternativeShortcuts) {
+    CodeViewBench bench;
+    REQUIRE(bench.Make("one two") && bench.Focus());
+    bench.view->Select({{0, 0}, {0, 3}});
+    CHECK(bench.Control(Key::Insert));
+    CHECK(StringView(codeTestClipboard.data, codeTestClipboard.size) == "one");
+    bench.SetCaret(0, 7);
+    CHECK(bench.Shift(Key::Insert) && bench.Is("one twoone"));
+    bench.view->Select({{0, 4}, {0, 7}});
+    CHECK(bench.Shift(Key::Delete) && bench.Is("one one"));
+    CHECK(StringView(codeTestClipboard.data, codeTestClipboard.size) == "two");
+    // 고른 글이 없으면 뒤 글자를 지우기만 한다.
+    CHECK(bench.Shift(Key::Delete) && bench.Is("one ne"));
+    CHECK(StringView(codeTestClipboard.data, codeTestClipboard.size) == "two");
+
+    const Key alt[] = {Key::LeftAlt};
+    const Key altShift[] = {Key::LeftAlt, Key::LeftShift};
+    CHECK(bench.Tap(Key::Backspace, alt) && bench.Is("one one"));
+    CHECK(bench.Tap(Key::Backspace, alt) && bench.Is("one twoone"));
+    CHECK(bench.Tap(Key::Backspace, altShift) && bench.Is("one one"));
 }
 
 TEST(ToolElements_CodeViewReadOnlyKeepsText) {

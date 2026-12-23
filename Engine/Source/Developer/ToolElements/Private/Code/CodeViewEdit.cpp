@@ -226,27 +226,40 @@ CodePosition CodeView::Adjacent(CodePosition position, bool forward) noexcept {
 
 CodePosition CodeView::WordStop(CodePosition position, bool forward) noexcept {
     const StringView text = document_.Line(position.line);
+    const usize bytes = text.ByteCount();
+    const CodeLineLabel* item = LineLabel(position.line);
     Array<usize> breaks(allocator_);
-    const bool words = shaper_->FindWordBoundaries(text, breaks) && !breaks.IsEmpty();
-    CodePosition stop = Adjacent(position, forward);
-    // 줄이 바뀌면 거기서 멈춘다. 단어의 처음이나 줄의 양 끝도 멈추는 자리다.
-    while (stop.line == position.line && stop.column > 0 && stop.column < text.ByteCount()) {
-        usize begin = 0;
-        usize end = 0;
-        if (!words ||
-            (FindWordAt(text, breaks.View(), stop.column, begin, end) && begin == stop.column)) {
-            break;
-        }
-
-        const CodePosition next = Adjacent(stop, forward);
-        if (next == stop) {
-            break;
-        }
-
-        stop = next;
+    // 줄이 바뀌는 걸음이거나 단어를 나눌 수 없으면 글자 하나다.
+    if (position.column == (forward ? bytes : 0) || !item ||
+        !shaper_->FindWordBoundaries(text, breaks) || breaks.IsEmpty()) {
+        return Adjacent(position, forward);
     }
 
-    return stop;
+    // 단어의 처음이면서 caret을 놓을 수 있는 자리다.
+    const auto stopsAt = [&](usize column) noexcept {
+        usize begin = 0;
+        usize end = 0;
+        return FindWordAt(text, breaks.View(), column, begin, end) && begin == column &&
+               item->SnapColumn(column) == column;
+    };
+    if (forward) {
+        for (const usize column : breaks) {
+            if (column > position.column && column < bytes && stopsAt(column)) {
+                return {position.line, column};
+            }
+        }
+
+        return {position.line, bytes};
+    }
+
+    for (usize i = breaks.Size(); i > 0; --i) {
+        const usize column = breaks[i - 1];
+        if (column > 0 && column < position.column && stopsAt(column)) {
+            return {position.line, column};
+        }
+    }
+
+    return {position.line, 0};
 }
 
 CodePosition CodeView::HomeStop() const noexcept {

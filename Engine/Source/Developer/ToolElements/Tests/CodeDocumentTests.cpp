@@ -224,6 +224,7 @@ TEST(ToolElements_CodeDocumentHoldsAndRestoresDeletedLines) {
     REQUIRE(document.HoldDelete({{0, 1}, {2, 2}}));
     CHECK(document.IsHolding());
     CHECK(TextIs(document, "oree\nfour"));
+    CHECK(!document.IsModified());
     CHECK(Edit(document, {{0, 0}, {0, 0}}, "x").Error() == ErrorCode::NotReady);
     CHECK(document.HoldDelete({{0, 0}, {0, 1}}).Error() == ErrorCode::NotReady);
     CHECK(!document.CanUndo() && !document.CanRedo());

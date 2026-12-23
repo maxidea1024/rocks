@@ -202,6 +202,10 @@ public:
     void UpdateCompositionRange(uint32 begin, uint32 length) noexcept override;
     void EndComposition() noexcept override;
 
+    // 방금 배치가 caret을 따라갔으면 다음 배치도 따라간다. 스크롤 막대가 생겨 화면이 줄어든 틀
+    // (CodeEditor)이 다시 배치하기 전에 부른다.
+    void FollowCaretAgain() noexcept;
+
 private:
     // 끌어서 고르는 단위다.
     enum class DragUnit : uint8 {
@@ -218,8 +222,10 @@ private:
     void UseStyle(const CodeEditorStyle& style) noexcept;
     // 글꼴을 재고 바뀌었으면 줄을 다시 셰이핑하게 한다.
     Result<void> UpdateMetrics() noexcept;
-    // 밀린 강조를 한 몫 하고, 남으면 다음 프레임에 이어서 한다.
+    // 밀린 강조를 한 몫 하고, 남으면 프레임 타이머가 이어서 한다.
     void UpdateHighlight() noexcept;
+    // 강조 한 몫이다. 더 할 것이 남았으면 참이다(실패하면 로그를 남기고 거짓).
+    bool AdvanceHighlight() noexcept;
     // 배치 전이면 글꼴을 먼저 잰다. 셰이핑하지 못하면 null이다.
     const CodeLineLabel* LineLabel(usize line) noexcept;
     void ShapeVisibleLines() noexcept;
@@ -324,6 +330,9 @@ private:
     CodePosition FromContext(usize offset, bool after) const noexcept;
     // 창 좌표 상자로 바꾼다.
     Box2<float> ToWindow(const Box2<float>& local) const noexcept;
+    // 여러 줄 선택을 조합 동안 치우고 되살린다. 진단은 지우지 않고 가린다.
+    Result<void> HoldLines(const CodeRange& range) noexcept;
+    void RestoreLines() noexcept;
     void AbandonComposition() noexcept;
     void CommitCompositionForPointer() noexcept;
     void ActivateTextInput() noexcept;
@@ -338,6 +347,10 @@ private:
     UniquePtr<CodeDiagnostics> diagnostics_;
     // 포인터가 가리키는 진단이다. 툴팁이 보인다.
     Array<usize> hovered_;
+    // 편집기 위 포인터의 로컬 자리다. 밖이면 비어 있다.
+    Optional<Vec2> hoverPoint_{};
+    // 조합이 줄을 치우거나 되살리는 중이다(편집이 아니다).
+    bool movingHeldLines_ = false;
     CodeEditorStyle style_;
     bool styleExplicit_ = false;
     UniquePtr<CodeLineLabels> labels_;
@@ -361,8 +374,12 @@ private:
     double scrollTop_ = 0;
     float scrollLeft_ = 0;
     float contentWidth_ = 0;
+    // 지금 글과 글꼴에서 실제로 셰이핑해 본 가장 넓은 줄이다.
+    float widestShown_ = 0;
     Vec2 viewSize_{};
     bool followCaret_ = false;
+    // 마지막 배치가 caret을 따라갔다.
+    bool followedCaret_ = false;
     // 따라간 자리가 화면 밖이면 가운데에 놓는다.
     bool centerCaret_ = false;
 

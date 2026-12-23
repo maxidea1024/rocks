@@ -71,6 +71,8 @@ public:
     // OnClearSearch). X 버튼은 누른 사용자다(Button::ActivatingUser). 초점을 옮기지 못하면 경고
     // 로그다.
     void Clear(uint32 user) noexcept;
+    // Initialize로 받은 알림을 모두 끊는다. 알림을 받는 쪽이 이 칸보다 먼저 사라질 때 부른다.
+    void ResetCallbacks() noexcept;
     // 검색 결과 정보다(없으면 "n / m"·화살표를 숨긴다).
     void SetSearchResult(Optional<SearchResultInfo> result) noexcept;
     // 시험: 대기 중인 늦춘 알림이 있는지, X 버튼, 결과 이동 버튼(다음이면 참).

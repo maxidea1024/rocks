@@ -1290,11 +1290,35 @@ KeyReply EditableText::OnKeyEvent(const KeyEvent& key) noexcept {
         MoveCaret(label_->HitText(point), extend);
         break;
     }
+    case Key::Insert:
+        // Ctrl+Insert는 복사, Shift+Insert는 붙여 넣기다(UE SlateEditableTextLayout.cpp
+        // 1199·1208행).
+        if (command) {
+            CopySelection(false);
+        } else if (extend && !chord_.alt) {
+            PasteClipboard();
+        } else {
+            return Element::OnKeyEvent(key);
+        }
+
+        break;
     case Key::Backspace:
+        // Alt+Backspace는 되돌리기, Shift까지 누르면 다시 하기다(UE 1217·1227행).
+        if (chord_.alt) {
+            RestoreHistory(extend);
+            break;
+        }
+
         // 선택이 없으면 Ctrl은 앞 단어까지, 아니면 앞 클러스터를 지운다(UE 1240–1255행).
         Replace(begin == end ? (command ? WordStop(false) : Adjacent(false)) : begin, end, {});
         break;
     case Key::Delete:
+        // Shift+Delete는 고른 글을 잘라 낸다(UE 1164행).
+        if (extend && begin != end) {
+            CopySelection(true);
+            break;
+        }
+
         Replace(begin, begin == end ? (command ? WordStop(true) : Adjacent(true)) : end, {});
         break;
     case Key::Escape:

@@ -144,10 +144,21 @@ Result<void> CodeView::PaintMatches(PaintList& list, int32 layer) const noexcept
                 continue;
             }
 
-            const usize column = item->text.ToColumn(clusters[visual.logicalIndex].byteEnd);
-            const usize next = search_.FirstFrom({line, column});
-            const bool inside = next > first && column <= search_.Match(next - 1).end.column;
-            const usize match = inside ? next - 1 : count;
+            // 편 탭의 칸은 문서의 한 글자라, 문서의 열이 아니라 보이는 byte로 비교한다.
+            const usize shown = clusters[visual.logicalIndex].byteEnd;
+            const usize next = search_.FirstFrom({line, item->text.ToColumn(shown)});
+            const auto covers = [&](usize index) noexcept {
+                if (index < first || index >= count) {
+                    return false;
+                }
+
+                const CodeRange range = search_.Match(index);
+                return range.begin.line == line && item->text.ToShown(range.begin.column) < shown &&
+                       shown <= item->text.ToShown(range.end.column);
+            };
+            const usize match = covers(next)                   ? next
+                                : next > 0 && covers(next - 1) ? next - 1
+                                                               : count;
             if (match != open || visual.x != right) {
                 if (auto painted = flush(); !painted) {
                     return painted;

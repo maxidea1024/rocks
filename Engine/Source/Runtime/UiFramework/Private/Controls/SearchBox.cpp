@@ -244,6 +244,12 @@ void SearchBox::Clear(uint32 user) noexcept {
     }
 }
 
+void SearchBox::ResetCallbacks() noexcept {
+    changed_ = {};
+    committed_ = {};
+    search_ = {};
+}
+
 void SearchBox::SetSearchResult(Optional<SearchResultInfo> result) noexcept {
     result_ = result;
     if (result && resultLabel_ && shaper_) {

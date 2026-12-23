@@ -15,7 +15,7 @@ public:
     CodeLineWidths(Allocator& allocator, const CodeDocument& document) noexcept;
 
     void SetTabWidth(uint32 tabWidth) noexcept;
-    // 할당에 실패하면 다음 Update가 처음부터 다시 센다.
+    // 할당에 실패하거나 옮길 것이 많이 쌓이면 다음 Update가 처음부터 다시 센다.
     void OnChanged(const CodeChange& change) noexcept;
     // 밀린 일을 끝낸다. 오류(할당 실패)면 Longest는 전 값이다.
     Result<void> Update() noexcept;
@@ -26,6 +26,8 @@ private:
     const CodeDocument& document_;
     Array<uint32> cells_;
     usize longest_ = 0;
+    // 마지막 Update 뒤 줄 수가 바뀐 편집이 옮긴 원소 수다.
+    usize moved_ = 0;
     uint32 tabWidth_ = 1;
     bool recount_ = true;
     bool findLongest_ = true;

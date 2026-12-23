@@ -72,6 +72,11 @@ Result<void> CodeView::SetDiagnostics(Span<const CodeDiagnostic> diagnostics) no
         }
 
         diagnostics_ = Move(made.Value());
+        if (document_.IsHolding()) {
+            // 조합이 선택한 여러 줄을 치워 둔 동안이다.
+            const CodeRange held = selection_.Range();
+            diagnostics_->Hold(held.begin.line, held.end.line - held.begin.line + 1);
+        }
     }
 
     UpdateHover({});
@@ -101,8 +106,9 @@ Interval<float> CodeView::DiagnosticSpan(const CodeLineLabel& item,
                                          const CodeDiagnostic& diagnostic) const noexcept {
     const CodeRange& range = diagnostic.range;
     const usize count = item.text.ColumnCount();
-    usize begin = item.line == range.begin.line ? range.begin.column : 0;
-    usize end = item.line == range.end.line ? range.end.column : count;
+    const usize line = diagnostics_->ListedLine(item.line);
+    usize begin = line == range.begin.line ? range.begin.column : 0;
+    usize end = line == range.end.line ? range.end.column : count;
     if (range.IsEmpty()) {
         begin = FirstTextColumn(document_.Line(item.line));
         end = count;

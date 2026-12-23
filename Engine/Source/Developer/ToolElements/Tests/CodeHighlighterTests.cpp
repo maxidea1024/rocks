@@ -202,6 +202,31 @@ TEST(ToolElements_CodeHighlighterMatchesAFreshPassAfterRandomEdits) {
     CHECK(bench.MatchesFresh());
 }
 
+// 줄마다 바꿔 옮길 것이 많으면 처음부터 다시 나눈다. 결과는 같다.
+TEST(ToolElements_CodeHighlighterFollowsManyReplacements) {
+    Bench bench;
+    constexpr usize Rows = 3000;
+    String text(bench.allocator);
+    Array<CodeReplacement> replacements(bench.allocator);
+    REQUIRE(replacements.TryReserve(Rows));
+    for (usize i = 0; i < Rows; ++i) {
+        REQUIRE(text.TryAppend(i == 0 ? StringView("ab") : StringView("\nab")));
+        const StringView piece = i % 3 == 0 ? "/*\nint" : i % 3 == 1 ? "*/\n" : "int";
+        REQUIRE(replacements.TryPushBack({{{i, 0}, {i, 1}}, piece}));
+    }
+
+    REQUIRE(bench.document.SetText(text.View()));
+    bench.Finish();
+    const CodeSelection start = CodeSelection::At({0, 0});
+    REQUIRE(bench.document.ReplaceMany(replacements.View(), start, start));
+    CHECK(bench.document.LineCount() == 5 * Rows / 3);
+    bench.Finish();
+    CHECK(bench.MatchesFresh());
+    REQUIRE(bench.document.Undo());
+    bench.Finish();
+    CHECK(bench.MatchesFresh());
+}
+
 // 줄을 덮지 않는 답을 하는 토큰기다.
 class BrokenTokenizer final : public CodeTokenizer {
 public:

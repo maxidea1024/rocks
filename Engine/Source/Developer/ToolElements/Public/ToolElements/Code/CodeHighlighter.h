@@ -67,6 +67,8 @@ private:
     Array<CodeToken> scratch_;
     // 이 앞의 줄은 모두 끝났다.
     usize firstDirty_ = 0;
+    // 마지막 Update 뒤 줄 수가 바뀐 편집이 옮긴 원소 수다.
+    usize moved_ = 0;
     uint64 updatedLines_ = 0;
     bool resetNeeded_ = false;
     mutable bool warned_ = false;

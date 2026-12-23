@@ -79,7 +79,8 @@ public:
 
     // 지금을 저장한 상태로 본다.
     void MarkSaved() noexcept;
-    // 저장한 상태와 다른지다. 되돌려서 저장한 상태로 돌아오면 다시 거짓이다.
+    // 저장한 상태와 다른지다. 되돌려서 저장한 상태로 돌아오면 다시 거짓이다. 조합이 잠시 치운 글
+    // (HoldDelete)은 편집이 아니므로 세지 않는다.
     bool IsModified() const noexcept;
 
     // range를 잠시 지운다. 기록에 남지 않는다(여러 줄을 고른 채 IME 조합을 시작할 때 —

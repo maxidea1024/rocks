@@ -1,4 +1,5 @@
 #include "CodeViewTestBench.h"
+#include "ScriptedTextInput.h"
 
 #include <TestSupport/NFailAllocator.h>
 #include <ToolElements/Private/Code/CodeDiagnostics.h>
@@ -44,10 +45,11 @@ struct CodeDiagnosticBench : CodeViewBench {
 
     // 자리를 가리켰을 때의 툴팁이 expected인지다. 비어 있으면 툴팁이 없어야 한다.
     bool TipIs(Vec2 at, StringView expected) noexcept {
-        if (!MoveTo(at)) {
-            return false;
-        }
+        return MoveTo(at) && ShownTipIs(expected);
+    }
 
+    // 포인터를 움직이지 않고 지금의 툴팁을 본다.
+    bool ShownTipIs(StringView expected) noexcept {
         auto tip = view->MakeToolTip();
         if (!tip || !tip.Value()) {
             return expected.IsEmpty();
@@ -193,6 +195,61 @@ TEST(ToolElements_CodeViewDiagnosticToolTip) {
     bench.SetCaret(1, 3);
     REQUIRE(bench.TypeText("x"));
     CHECK(bench.view->Diagnostics().Size() == 2 && bench.TipIs(bench.Cell(1, 0), ""));
+}
+
+// 포인터를 두고 스크롤하면 그 아래로 온 진단의 툴팁이 된다.
+TEST(ToolElements_CodeViewDiagnosticToolTipFollowsScroll) {
+    CodeDiagnosticBench bench;
+    String text(bench.allocator);
+    REQUIRE(MakeRows(40, text) && bench.Make(text.View()));
+    const CodeDiagnostic found[] = {Found({{12, 0}, {12, 3}}, "here")};
+    REQUIRE(bench.Mark(found));
+    CHECK(bench.TipIs(bench.Cell(2, 1), ""));
+    bench.view->SetScrollTop(10 * CodeTestLine);
+    REQUIRE(bench.Paint());
+    CHECK(bench.ShownTipIs("here"));
+    bench.view->SetScrollTop(0);
+    REQUIRE(bench.Paint());
+    CHECK(bench.ShownTipIs(""));
+}
+
+// 여러 줄을 고른 채 조합하면 그 줄의 진단은 가려지고 아래 것은 당겨진다. 취소하면 모두 돌아온다.
+TEST(ToolElements_CodeDiagnosticsSurviveComposition) {
+    CodeDiagnosticBench bench;
+    REQUIRE(bench.Make("one\ntwo\nthree\nfour") && bench.Focus());
+    const CodeDiagnostic found[] = {Found({{0, 0}, {0, 1}}, "first"),
+                                    Found({{1, 0}, {1, 2}}, "inside"),
+                                    Found({{3, 0}, {3, 4}}, "below")};
+    REQUIRE(bench.Mark(found));
+    bench.view->Select({{0, 1}, {2, 2}});
+    ScriptedTextInput ime(*bench.view);
+    ime.Compose("ㅎ");
+    REQUIRE(bench.Paint());
+    CHECK(bench.view->Diagnostics().Size() == 3);
+    {
+        PaintList list(bench.allocator);
+        REQUIRE(bench.view->OnPaint(list, 0));
+        CHECK(WaveIs(list, ErrorColor, 1, MarkedTextLeft, MarkedTextLeft + 4 * CodeTestCell));
+        CHECK(!WaveIs(list, ErrorColor, 0, MarkedTextLeft, MarkedTextLeft + CodeTestCell));
+    }
+
+    CHECK(bench.TipIs(bench.Cell(1, 0), "below") && bench.TipIs(bench.Cell(0, 0), ""));
+
+    ime.Cancel();
+    REQUIRE(bench.Paint());
+    CHECK(bench.view->Diagnostics().Size() == 3);
+    CHECK(bench.TipIs(bench.Cell(0, 0), "first") && bench.TipIs(bench.Cell(1, 0), "inside"));
+    CHECK(bench.TipIs(bench.Cell(3, 0), "below"));
+
+    // 조합하는 동안 새 목록을 받아도 자리는 치우기 전 문서의 것이다.
+    ime.Compose("ㅎ");
+    REQUIRE(bench.view->SetDiagnostics(found) && bench.Paint());
+    CHECK(bench.TipIs(bench.Cell(1, 0), "below"));
+
+    // 확정하면 고친 줄의 것만 사라진다.
+    ime.Commit("하");
+    REQUIRE(bench.Paint());
+    CHECK(bench.view->Diagnostics().Size() == 1 && bench.TipIs(bench.Cell(1, 0), "below"));
 }
 
 } // namespace code_diagnostic_tests_file

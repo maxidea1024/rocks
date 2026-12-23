@@ -142,6 +142,25 @@ TEST(ToolElements_CodeSearchFollowsEdits) {
     CHECK(bench.search.Count() == 4 && bench.IsCurrent());
 }
 
+TEST(ToolElements_CodeSearchFollowsManyReplacements) {
+    SearchBench bench;
+    constexpr usize Rows = 3000;
+    String text(bench.allocator);
+    Array<CodeReplacement> replacements(bench.allocator);
+    REQUIRE(replacements.TryReserve(Rows));
+    for (usize i = 0; i < Rows; ++i) {
+        REQUIRE(text.TryAppend(i == 0 ? StringView("ab") : StringView("\nab")));
+        REQUIRE(replacements.TryPushBack({{{i, 0}, {i, 1}}, i % 2 == 0 ? "ab\na" : "x"}));
+    }
+
+    REQUIRE(bench.Start(text.View()) && bench.search.Set("ab", {}));
+    const CodeSelection start = CodeSelection::At({0, 0});
+    REQUIRE(bench.document.ReplaceMany(replacements.View(), start, start));
+    CHECK(bench.IsCurrent() && bench.search.Count() == Rows);
+    REQUIRE(bench.document.Undo());
+    CHECK(bench.IsCurrent() && bench.search.Count() == Rows);
+}
+
 TEST(ToolElements_CodeSearchRecoversFromAllocationFailure) {
     SystemAllocator system;
     test::NFailAllocator allocator(system);

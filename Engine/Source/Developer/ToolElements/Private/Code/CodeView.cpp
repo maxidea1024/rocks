@@ -178,10 +178,7 @@ Result<void> CodeView::SetFontSize(float size) noexcept {
     }
 
     if (fontSize_ != size) {
-        // 맨 위 줄이 그대로 맨 위에 있게 배율만큼 옮긴다.
-        const double ratio = static_cast<double>(size) / static_cast<double>(fontSize_);
-        scrollTop_ *= ratio;
-        scrollLeft_ *= static_cast<float>(ratio);
+        // 스크롤 자리는 새 줄 높이를 잰 뒤 옮긴다(UpdateMetrics).
         fontSize_ = size;
         goalX_.Reset();
         Refresh();
@@ -363,9 +360,13 @@ void CodeView::OnDocumentChanged(const CodeChange& change) noexcept {
     widths_->OnChanged(change);
     labels_->OnChanged(change);
     search_.OnChanged(change);
+    widestShown_ = 0;
     if (diagnostics_) {
         UpdateHover({});
-        diagnostics_->OnChanged(change);
+        // 조합이 잠시 치우고 되돌리는 것은 편집이 아니다. 진단은 자리만 가린다.
+        if (!movingHeldLines_) {
+            diagnostics_->OnChanged(change);
+        }
     }
 
     Refresh();
@@ -404,35 +405,46 @@ Result<void> CodeView::UpdateMetrics() noexcept {
 
     measuredSize_ = fontSize_;
     measuredGeneration_ = generation;
+    if (lineHeight_ > 0) {
+        // 맨 위 줄과 왼쪽 칸이 그대로 있게 옮긴다. 글꼴은 픽셀 크기로 반올림되므로 크기의 비율이
+        // 아니라 잰 줄 높이로 옮겨야 큰 문서에서 어긋나지 않는다.
+        scrollTop_ = scrollTop_ / lineHeight_ * digits_->LineHeight();
+        scrollLeft_ = scrollLeft_ / cellWidth_ * clusters[0].advance;
+    }
+
     lineHeight_ = digits_->LineHeight();
     cellWidth_ = clusters[0].advance;
+    widestShown_ = 0;
     labels_->SetFont(fontSize_, lineHeight_, indent_.width);
     return Result<void>::Success();
 }
 
-void CodeView::UpdateHighlight() noexcept {
-    if (!highlighter_.IsPending()) {
-        highlightTimer_.Reset();
-        return;
-    }
-
+bool CodeView::AdvanceHighlight() noexcept {
     if (auto updated = highlighter_.Update(); !updated) {
         Log::Warning(LogCodeView, "The syntax colors could not be updated: {Error}",
                      ErrorCodeName(updated.Error()));
-        highlightTimer_.Reset();
+        return false;
+    }
+
+    return highlighter_.IsPending();
+}
+
+void CodeView::UpdateHighlight() noexcept {
+    if (highlightTimer_ || !highlighter_.IsPending() || !AdvanceHighlight()) {
         return;
     }
 
-    if (!highlighter_.IsPending() || highlightTimer_) {
-        return;
-    }
-
-    // 다음 프레임의 배치가 이어서 한다.
+    // 남은 것은 프레임마다 한 몫씩 한다. 숨은 편집기는 배치하지 않으므로 타이머가 직접 끝까지 한다.
     Application* app = Application::Find(*this);
     const SharedPtr<Element> self = SelfRef();
     if (app && self) {
         auto timer = app->StartFrameTimer(
-            self, Delegate<void(double)>::CreateLambda([this](double) noexcept { Refresh(); }));
+            self, Delegate<void(double)>::CreateLambda([this](double) noexcept {
+                Refresh();
+                if (!AdvanceHighlight()) {
+                    highlightTimer_.Reset();
+                }
+            }));
         if (timer) {
             highlightTimer_ = Move(timer.Value());
             return;
@@ -560,16 +572,25 @@ Result<void> CodeView::Arrange(const Geometry& geometry) noexcept {
     // 칸 수로 어림한 폭이다. 실제로 셰이핑한 줄이 더 넓으면 그 폭을 쓴다.
     const float caretWidth = CaretWidthFor(lineHeight_);
     contentWidth_ = static_cast<float>(widths_->Longest()) * cellWidth_ + caretWidth;
-    contentWidth_ = math::Max(contentWidth_, labels_->Widest() + caretWidth);
+    // 화면을 벗어난 줄의 폭도 기억한다. 잊으면 세로로 스크롤할 때 가로 범위가 흔들린다.
+    widestShown_ = math::Max(widestShown_, labels_->Widest());
+    contentWidth_ = math::Max(contentWidth_, widestShown_ + caretWidth);
+    followedCaret_ = followCaret_;
     if (followCaret_) {
         FollowCaret();
     }
 
     ClampScroll();
     ShapeVisibleLines();
-    contentWidth_ = math::Max(contentWidth_, labels_->Widest() + caretWidth);
+    widestShown_ = math::Max(widestShown_, labels_->Widest());
+    contentWidth_ = math::Max(contentWidth_, widestShown_ + caretWidth);
     if (auto placed = PlaceLines(); !placed) {
         return placed;
+    }
+
+    if (hoverPoint_) {
+        // 스크롤로 포인터 아래의 진단이 바뀌었을 수 있다. 뒤따르는 포인터 갱신이 새 툴팁을 본다.
+        UpdateHover(hoverPoint_);
     }
 
     if (auto placed = contextMenu_.Arrange(*this); !placed) {
@@ -582,6 +603,12 @@ Result<void> CodeView::Arrange(const Geometry& geometry) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+void CodeView::FollowCaretAgain() noexcept {
+    if (followedCaret_) {
+        followCaret_ = true;
+    }
 }
 
 Vec2 CodeView::ComputeDesiredSize(float) const noexcept {

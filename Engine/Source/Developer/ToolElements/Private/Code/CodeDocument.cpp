@@ -580,7 +580,7 @@ void CodeDocument::MarkSaved() noexcept {
 }
 
 bool CodeDocument::IsModified() const noexcept {
-    return held_ || !savedDepth_ || *savedDepth_ != undo_.Size();
+    return !savedDepth_ || *savedDepth_ != undo_.Size();
 }
 
 Result<void> CodeDocument::HoldDelete(const CodeRange& range) noexcept {

@@ -92,6 +92,17 @@ CodeFindBar::~CodeFindBar() noexcept {
     if (lineNumber_) {
         lineNumber_->Editor().SetOnTextChanged({});
     }
+
+    if (search_) {
+        search_->ResetCallbacks();
+    }
+
+    for (const SharedPtr<ActionButton>* button : {&replace_, &replaceAll_}) {
+        if (*button) {
+            // 비우면 메뉴 단추가 되므로 아무것도 하지 않는 콜백을 준다.
+            (*button)->SetOnClicked(Delegate<void()>::CreateLambda([]() noexcept {}));
+        }
+    }
 }
 
 Result<void> CodeFindBar::Initialize(Delegate<void(uint32)>&& onClose) noexcept {
@@ -167,6 +178,10 @@ Result<void> CodeFindBar::Initialize(Delegate<void(uint32)>&& onClose) noexcept 
     closed_ = Move(onClose);
     view_->SetOnSearchChanged(Delegate<void()>::CreateRaw(this, &CodeFindBar::OnSearchChanged));
     return Result<void>::Success();
+}
+
+void CodeFindBar::SetOnClose(Delegate<void(uint32)>&& onClose) noexcept {
+    closed_ = Move(onClose);
 }
 
 Result<void> CodeFindBar::MakeToggle(Toggle& toggle, VectorImageKey image, const Text& toolTip,
@@ -291,6 +306,10 @@ void CodeFindBar::SetMode(CodeFindMode mode, uint32 user) noexcept {
     const auto show = [](Element& element, bool visible) noexcept {
         element.SetVisibility(visible ? Visibility::Visible : Visibility::Collapsed);
     };
+    // 이미 열린 칸에 글을 넣는 중이면 그 글을 선택으로 덮지 않는다.
+    const bool typing =
+        (mode_ == CodeFindMode::Find || mode_ == CodeFindMode::Replace) &&
+        (search_->Box()->Editor().IsFocused() || replacement_->Editor().IsFocused());
     mode_ = mode;
     show(*search_, finds);
     show(*matchCase_.box, finds);
@@ -304,7 +323,10 @@ void CodeFindBar::SetMode(CodeFindMode mode, uint32 user) noexcept {
     InvalidateLayout();
 
     if (finds) {
-        (void)FillFrom(view_->Selection().Range());
+        if (!typing) {
+            (void)FillFrom(view_->Selection().Range());
+        }
+
         (void)ApplySearch();
     } else if (mode == CodeFindMode::GoToLine) {
         ShowLineNumber();

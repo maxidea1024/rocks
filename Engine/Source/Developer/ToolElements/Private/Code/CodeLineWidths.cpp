@@ -33,6 +33,14 @@ void CodeLineWidths::OnChanged(const CodeChange& change) noexcept {
         return;
     }
 
+    if (change.insertedLines != change.removedLines) {
+        moved_ += cells_.Size() - (change.firstLine + change.removedLines);
+        if (moved_ > SpliceMoveLimit) {
+            recount_ = true;
+            return;
+        }
+    }
+
     Array<uint32> counted(allocator_);
     if (!counted.TryResize(change.insertedLines) ||
         !cells_.TryEnsureCapacity(cells_.Size() - change.removedLines + change.insertedLines)) {
@@ -57,6 +65,7 @@ void CodeLineWidths::OnChanged(const CodeChange& change) noexcept {
 }
 
 Result<void> CodeLineWidths::Update() noexcept {
+    moved_ = 0;
     if (recount_) {
         if (auto sized = cells_.TryResize(document_.LineCount()); !sized) {
             return sized;

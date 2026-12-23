@@ -115,6 +115,22 @@ TEST(ToolElements_CodeEditorFindText) {
     CHECK(bench.Control(Key::F3) && bench.SelectionIs({1, 4}, {1, 6}));
 }
 
+// 찾기 칸에 치던 글은 다시 여는 키를 눌러도 선택으로 덮이지 않는다.
+TEST(ToolElements_CodeEditorKeepsTypedFindText) {
+    CodeEditorBench bench;
+    REQUIRE(bench.Start("one two"));
+    const SearchBox& box = bench.Find().Search();
+    bench.view->Select({{0, 4}, {0, 7}});
+    REQUIRE(bench.Control(Key::F) && box.GetText() == "two");
+    REQUIRE(bench.TypeText("zz") && box.GetText() == "zz");
+    CHECK(bench.Control(Key::H) && box.GetText() == "zz");
+    CHECK(bench.editor->FindMode() == CodeFindMode::Replace);
+    CHECK(bench.Control(Key::F) && box.GetText() == "zz");
+    // 편집기에서 누르면 선택을 채운다.
+    REQUIRE(bench.Focus() && bench.Control(Key::F));
+    CHECK(box.GetText() == "two");
+}
+
 TEST(ToolElements_CodeEditorFindOptions) {
     CodeEditorBench bench;
     REQUIRE(bench.Start("Rock rocks rock"));
@@ -236,6 +252,14 @@ TEST(ToolElements_CodeEditorPaintsMatches) {
     CHECK(count({1, 0, 0, 1}, 2 * CodeTestCell) == 1);
     REQUIRE(bench.Tap(Key::Escape));
     CHECK(count({0, 1, 0, 1}, 2 * CodeTestCell) == 0);
+
+    // 탭은 여러 칸으로 펴진다. 탭 뒤의 자리도, 탭을 품은 자리도 글자에 맞는다.
+    REQUIRE(bench.view->SetText("\tab\tab"));
+    REQUIRE(bench.Control(Key::F) && bench.TypeText("ab"));
+    CHECK(count({0, 1, 0, 1}, 2 * CodeTestCell) == 1);
+    CHECK(count({1, 0, 0, 1}, 2 * CodeTestCell) == 1);
+    REQUIRE(bench.view->SetSearch("b\ta"));
+    CHECK(count({0, 1, 0, 1}, 4 * CodeTestCell) == 1);
 }
 
 TEST(ToolElements_CodeEditorScrollBars) {
@@ -274,6 +298,46 @@ TEST(ToolElements_CodeEditorScrollBars) {
 
     REQUIRE(bench.view->SetText("a") && bench.Paint());
     CHECK(!shown(vertical) && !shown(horizontal) && bench.view->ScrollTop() == 0);
+}
+
+// 친 글자로 막대가 처음 생겨 화면이 줄어도 caret은 보인다.
+TEST(ToolElements_CodeEditorKeepsCaretVisibleWhenBarsAppear) {
+    CodeEditorBench bench;
+    String text(bench.allocator);
+    REQUIRE(MakeRows(10, text) && bench.Start(text.View()));
+    bench.SetCaret(9, 5);
+    const ScrollBar& horizontal = bench.editor->Bar(true);
+    REQUIRE(horizontal.GetVisibility() != Visibility::Visible);
+    REQUIRE(bench.TypeText("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"));
+    CHECK(horizontal.GetVisibility() == Visibility::Visible);
+    const Vec2 size = bench.view->GetGeometry().size;
+    const auto caret = bench.view->CaretBox();
+    REQUIRE(caret);
+    CHECK(caret->max.y <= size.y && caret->max.x <= size.x);
+}
+
+// 단추를 밖에서 붙잡고 있어도 사라진 편집기를 부르지 않는다.
+TEST(ToolElements_CodeEditorPartsOutliveIt) {
+    CodeEditorBench bench;
+    REQUIRE(bench.Start("one") && bench.Control(Key::H));
+    CodeFindBar& find = bench.Find();
+    const SharedPtr<Element> held[] = {find.FindChild(&find.ReplaceButton(true)),
+                                       find.FindChild(&find.CloseButton()),
+                                       find.FindChild(&find.Search())};
+    auto host = SharedPtr<Overlay>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(host && held[0] && held[1] && held[2]);
+    bench.app.SetRoot(host.Value());
+    bench.view = {};
+    bench.editor = {};
+    for (const SharedPtr<Element>& part : held) {
+        REQUIRE(host.Value()->TryAddChild(part) && bench.Paint());
+        const Geometry& geometry = part->GetGeometry();
+        CHECK(bench.Click(geometry.render.Apply(geometry.size * 0.5f)));
+        REQUIRE(host.Value()->RemoveChild(*part));
+    }
+
+    REQUIRE(host.Value()->TryAddChild(held[2]) && bench.Paint());
+    StaticElementCast<SearchBox>(held[2].Get())->Clear(0);
 }
 
 } // namespace code_editor_tests_file

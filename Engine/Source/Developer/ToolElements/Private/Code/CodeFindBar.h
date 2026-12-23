@@ -37,6 +37,9 @@ public:
     // 부품을 만든다. 한 번만 부른다. onClose는 닫기 단추를 누른 사용자를 알린다.
     Result<void> Initialize(Delegate<void(uint32)>&& onClose) noexcept;
 
+    // 닫기 단추의 알림을 바꾼다. 비우면 알리지 않는다.
+    void SetOnClose(Delegate<void(uint32)>&& onClose) noexcept;
+
     CodeFindMode Mode() const noexcept;
     // mode를 보이고 user의 초점을 첫 칸에 준다. Closed면 접기만 한다.
     void SetMode(CodeFindMode mode, uint32 user) noexcept;
