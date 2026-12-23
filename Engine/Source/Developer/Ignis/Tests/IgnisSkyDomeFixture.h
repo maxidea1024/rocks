@@ -63,14 +63,29 @@ inline bool MakeConstantDome(Fixture& fixture, AssetId id, StringView path,
 }
 
 struct DomeFixture : CloudFixture {
-    using CloudFixture::CloudFixture;
+    explicit DomeFixture(ComponentMobility mobility = ComponentMobility::Static) noexcept
+        : CloudFixture(mobility) {
+        constexpr uint64 InnerBoxVariant = 1;
+        BakeTestMeshSpec spec;
+        spec.path = "/Game/Ignis/InnerBox";
+        spec.variant = InnerBoxVariant;
+        spec.inward = true;
+        auto made = MakeBakeTestMesh(set, Seed, spec);
+        ready = ready && made;
+        if (made) {
+            innerBox = made.Value();
+        }
+    }
 
-    // center를 둘러싼 상자다. x 크기가 음수라 단면 재질의 앞면이 안쪽이다.
+    // center를 둘러싼 상자다. 단면 재질의 앞면이 안쪽이다.
     ObjectHandle AddDome(AssetId material = DomeId, const Vec3d& center = Vec3d(),
                          double size = DomeSize,
                          ComponentMobility mobility = ComponentMobility::Static) noexcept {
-        return AddBox(center, Vec3d(-size, size, size), material, mobility);
+        return AddMesh(innerBox, center, Vec3d(size, size, size), material, mobility);
     }
+
+    // 면이 안쪽을 보는 상자 메시다.
+    AssetId innerBox;
 };
 
 // 추출한 하늘이다. 하늘을 찍지 못했으면 비었다.

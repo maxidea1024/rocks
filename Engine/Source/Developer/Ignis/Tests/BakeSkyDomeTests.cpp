@@ -261,7 +261,8 @@ TEST(BakeSkyDome_PixelDepth) {
     }));
 }
 
-// 양면 돔을 안에서 보면 뒷면이라 TwoSidedSign이 −1이다. 안쪽이 앞면인 돔과 단면 재질은 1이다.
+// 양면 재질의 상자를 안에서 보면 면이 안쪽을 보는 돔은 앞면이라 TwoSidedSign이 1이고, 바깥을 보는
+// 상자는 뒷면이라 −1이다. 음수 scale은 메시와 함께 면도 뒤집어 앞뒤가 그대로다(UE와 같다).
 TEST(BakeSkyDome_TwoSidedSign) {
     DomeFixture fixture;
     REQUIRE((fixture.ready && MakeDomeMaterial(fixture, DomeId, "/Game/Ignis/M_DomeSign",
@@ -274,15 +275,21 @@ TEST(BakeSkyDome_TwoSidedSign) {
                                                        "Result");
                                                    dome.Emit(dome.Bias(sign, "Result", 0.25f));
                                                })));
-    const ObjectHandle dome = fixture.AddDome();
-    REQUIRE(!dome.IsNull());
-    CHECK(SkyNear(DomeSky(fixture), 1.0e-6,
-                  [](const Vec3d&) noexcept { return Vec3d(0.75, 0.75, 0.75); }));
-    REQUIRE(fixture.Edit<StaticMeshComponent>(dome, [](StaticMeshComponent& value) noexcept {
-        return value.SetRelativeScale(Vec3d(DomeSize, DomeSize, DomeSize));
-    }));
-    CHECK(SkyNear(DomeSky(fixture), 1.0e-6,
-                  [](const Vec3d&) noexcept { return Vec3d(0.25, 0.25, 0.25); }));
+    for (const AssetId source : {fixture.innerBox, fixture.mesh}) {
+        const double sign = source == fixture.innerBox ? 0.75 : 0.25;
+        for (const double sizeX : {DomeSize, -DomeSize}) {
+            const ObjectHandle dome =
+                fixture.AddMesh(source, Vec3d(), Vec3d(sizeX, DomeSize, DomeSize), DomeId);
+            REQUIRE(!dome.IsNull());
+            CHECK(SkyNear(DomeSky(fixture), 1.0e-6,
+                          [sign](const Vec3d&) noexcept { return Vec3d(sign, sign, sign); }));
+            REQUIRE(
+                fixture.Edit<StaticMeshComponent>(dome, [](StaticMeshComponent& value) noexcept {
+                    value.SetVisibility(false);
+                    return Result<void>::Success();
+                }));
+        }
+    }
 }
 
 // SkyAtmosphereViewLuminance만 내는 돔의 cube는 돔 없는 하늘과 LUT 격자의 오차 안에서 같다.
@@ -487,7 +494,8 @@ TEST(BakeSkyDome_NoAtmosphere) {
 
     CHECK(shows(sunDesc.direction,
                 [&lightDirection](DomeGraph& graph) noexcept { return lightDirection(graph, 0); }));
-    CHECK(shows(Vec3d(),
+    // 없는 광원의 방향은 위쪽이다(UE DefaultSunDirection).
+    CHECK(shows(Vec3d::UnitZ(),
                 [&lightDirection](DomeGraph& graph) noexcept { return lightDirection(graph, 1); }));
 }
 
