@@ -117,7 +117,7 @@ public:
     }
 
     // id의 폴더다(없으면 null). O(n)이라 많이 찾을 때는 목록으로 색인을 만든다.
-    const LevelFolder* FindFolder(const Guid& id) const noexcept;
+    ROCKS_WORLD_API const LevelFolder* FindFolder(const Guid& id) const noexcept;
 
     // 폴더를 끝에 더한다. 오류: id가 영이거나 label이 Actor::MaxLabelBytes를 넘으면
     // InvalidArgument, 있는 id AlreadyExists, MaxLevelFolders 도달 CapacityExceeded, 할당 실패
@@ -126,14 +126,15 @@ public:
     // 사용 예:
     //   auto id = TryNewGuid();
     //   if (id) { (void)level.AddFolder(id.Value(), "Lights", Guid{}); }
-    Result<void> AddFolder(const Guid& id, StringView label, const Guid& parent) noexcept;
+    ROCKS_WORLD_API Result<void> AddFolder(const Guid& id, StringView label,
+                                           const Guid& parent) noexcept;
 
     // 이름·부모를 바꾼다. 오류: 없는 id NotFound, 긴 label InvalidArgument, 할당 실패(값은 그대로).
-    Result<void> SetFolderLabel(const Guid& id, StringView label) noexcept;
-    Result<void> SetFolderParent(const Guid& id, const Guid& parent) noexcept;
+    ROCKS_WORLD_API Result<void> SetFolderLabel(const Guid& id, StringView label) noexcept;
+    ROCKS_WORLD_API Result<void> SetFolderParent(const Guid& id, const Guid& parent) noexcept;
 
     // 폴더 하나를 뺀다(하위 폴더와 Actor는 건드리지 않는다). 오류: 없는 id NotFound.
-    Result<void> RemoveFolder(const Guid& id) noexcept;
+    ROCKS_WORLD_API Result<void> RemoveFolder(const Guid& id) noexcept;
 #endif
 
     bool IsPersistent() const noexcept {
