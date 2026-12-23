@@ -1404,6 +1404,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::RichTextBlockWidget::decoratorClasses_",
+      "id": "0126a48c53ad46208d15719cb6b15553",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::RichTextBlockWidget::decoratorInstances_",
+      "id": "5af26333e95d41fd9fb1fa63b34fca42",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::RichTextBlockWidget::ellipsis_",
       "id": "c3c72c0f0d434840933c3279ff004ea9",
       "aliases": [],
@@ -4190,6 +4204,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ui::RichTextBlockDecorator",
+      "id": "c56f192444c74a11b26af3084709d91b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ui::RichTextBlockWidget",
       "id": "f8e444cd4d234a83845efab7b6452837",
       "aliases": [],
@@ -4206,6 +4227,13 @@
       "kind": "type",
       "name": "rocks::ui::RichTextStyleSheet",
       "id": "f84fe54373d9467db3947527eb6618b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::RichTextWidgetDecorator",
+      "id": "0abec8b63b1c4615ac6d0818a48352bf",
       "aliases": [],
       "retired": false
     },

@@ -63,6 +63,7 @@ public:
     const Text& GetText() const noexcept;
     // 태그를 벗긴 원문이다(인라인 객체 자리는 U+FFFC).
     StringView GetPlainText() const noexcept;
+    // 기본 글꼴과 색을 바꾸고 다시 만든다. 실패하면 앞 스타일과 화면을 유지한다.
     Result<void> SetTextStyle(const TextStyle& style) noexcept;
     // 태그 없는 글자의 run 스타일이다(Docs/Design/UiToolkit 53.9.2절 5항). 값 있는 항목이
     // TextStyle을 덮고, 태그 스타일은 이 스타일 안에 중첩된 것처럼 이것을 덮는다. 빈 글자의 줄
@@ -215,10 +216,20 @@ private:
 
     Result<void> Rebuild() noexcept;
     // 푼 마크업 source로 다시 분석한다. 실패하면 앞 화면 그대로다 — 레이블을 이미 바꾼 뒤의
-    // 실패(셰이핑 뒤 할당 실패 등)는 마지막으로 보인 글자(shownSource_)로 다시 만들어 되돌린다.
+    // 실패(셰이핑 실패 등)는 레이블만 앞 값으로 되돌린다(RestoreLabel). 인라인 Element는 앞 것이
+    // 남는다.
     Result<void> RebuildFrom(StringView source) noexcept;
     // RebuildFrom의 본체다. labelTouched는 레이블을 바꾸기 시작했으면 참이 된다.
     Result<void> BuildFrom(StringView source, bool& labelTouched) noexcept;
+    // 구간의 셰이핑 run을 runs 끝에 더한다.
+    static Result<void> BuildRuns(Span<const Segment> segments, Span<const ResolvedStyle> resolved,
+                                  Span<const ObjectRecord> objects,
+                                  Array<TextShapeRun>& runs) noexcept;
+    // 레이블을 셰이핑하고 objects의 클러스터를 찾아 크기를 넣는다.
+    Result<void> ShapeLabel(StringView plain, Span<const TextShapeRun> runs,
+                            const FontStyle& defaultFont, Span<ObjectRecord> objects) noexcept;
+    // 레이블을 마지막으로 성공한 값(plain_·segments_·objects_ 등)으로 다시 만든다.
+    Result<void> RestoreLabel() noexcept;
     // 문구를 이 요소의 창 언어로 푼다(트리 밖이면 원문, 빈 문구는 빈 글자). 해석 실패는
     // ResolveDisplayText가 Error 로그를 남기고 원문 패턴을 담으므로 성공으로 본다 — 메모리 부족만
     // 오류다.
@@ -302,6 +313,8 @@ private:
     Array<usize> clusterLinks_;
     // hover·초점을 입히기 전 클러스터 장식이다(링크는 점선).
     Array<LabelDecoration> baseDecorations_;
+    // 마지막으로 성공한 다시 만들기의 기본 글꼴이다(RestoreLabel이 쓴다).
+    FontStyle shownFont_{};
     LinkClickedHandler onLinkClicked_;
     usize hoveredLink_ = MaxSize;
     // 누른 링크와 그 포인터다(놓을 때 같은 링크 위이고 끌지 않았으면 연다).

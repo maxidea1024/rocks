@@ -1,3 +1,4 @@
+#include "../Extensions/ExtensionObjectName.h"
 #include "CopyRichTextStyles.h"
 #include <Core/Diagnostics/Log.h>
 #include <UiWidget/Text/RichTextBlockWidget.generated.h>
@@ -8,6 +9,7 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogRichTextBlockWidget{"UiWidget.RichTextBlock"};
+constexpr StringView RichTextDecoratorName = "Decorator";
 
 // 켠 항목만 값이 있는 run 스타일이다. 색은 위젯 tint를 곱한 색이 레이블 색 대신이다(27.11절).
 RichTextRunStyle ToRunStyle(const RichTextStyle& style, LinearColor tint) noexcept {
@@ -36,13 +38,15 @@ RichTextRunStyle ToRunStyle(const RichTextStyle& style, LinearColor tint) noexce
 } // namespace
 
 RichTextBlockWidget::RichTextBlockWidget(Allocator& allocator) noexcept
-    : styles_(allocator), styleSheet_(allocator), allocator_(allocator), decorators_(allocator) {
+    : styles_(allocator), styleSheet_(allocator), allocator_(allocator), decorators_(allocator),
+      decoratorClasses_(allocator), decoratorInstances_(allocator), classDecorators_(allocator) {
     InitDefaultVisibility(WidgetVisibility::SelfHitTestInvisible);
 }
 
 RichTextBlockWidget::Look RichTextBlockWidget::CurrentLook() const noexcept {
     return {.styles = styles_.View(),
             .decorators = decorators_.View(),
+            .classDecorators = classDecorators_.View(),
             .sheet = sheet_.Get(),
             .overrideDefaultStyle = overrideDefaultStyle_,
             .fontSize = fontSize_,
@@ -117,6 +121,10 @@ Result<void> RichTextBlockWidget::Apply(RichText& rich, const Look& look) noexce
         applied = rich.AddDecorator(look.decorators[i]);
     }
 
+    for (usize i = 0; applied && i < look.classDecorators.Size(); ++i) {
+        applied = rich.AddDecorator(look.classDecorators[i]);
+    }
+
     return applied;
 }
 
@@ -137,14 +145,9 @@ Result<void> RichTextBlockWidget::Show(const Look& look) const noexcept {
         return shown;
     }
 
-    // RichText는 실패하면 앞 글자를 유지한다. 다음 갱신이 실패한 값을 쓰지 않게 스타일도 되돌린다.
-    const Look current = CurrentLook();
-    auto restored = Apply(rich, current);
-    if (restored) {
-        restored = rich.SetTextStyle(BaseStyle(current));
-    }
-
-    if (!restored) {
+    // RichText는 실패하면 앞 글자와 기본 글꼴을 유지한다. 다음 갱신이 실패한 값을 쓰지 않게 스타일
+    // 집합도 되돌린다(글자를 다시 만들지 않으므로 앞 인라인 Widget이 그대로다).
+    if (auto restored = Apply(rich, CurrentLook()); !restored) {
         Log::Error(LogRichTextBlockWidget,
                    "The rich text could not restore its previous styles: {Error}",
                    ErrorCodeName(restored.Error()));
@@ -169,10 +172,18 @@ Result<SharedPtr<Element>> RichTextBlockWidget::BuildElement(ObjectRegistry& obj
         return Result<SharedPtr<Element>>::Failure(tree.Error());
     }
 
+    // 앞 Element가 해제 없이 버려졌으면 그 데코레이터가 남아 있다.
+    ReleaseDecorators();
+    registry_ = &objects;
+    if (auto created = CreateDecorators(objects); !created) {
+        return Result<SharedPtr<Element>>::Failure(created.Error());
+    }
+
     shaper_ = tree.Value().Get().Value()->FindTextShaper(objects);
     auto rich = SharedPtr<RichText>::TryMake(allocator_, allocator_, shaper_);
     if (!rich) {
         shaper_.Reset();
+        ReleaseDecorators();
         return Result<SharedPtr<Element>>::Failure(rich.Error());
     }
 
@@ -211,6 +222,7 @@ Result<SharedPtr<Element>> RichTextBlockWidget::BuildElement(ObjectRegistry& obj
 
     if (!ready) {
         shaper_.Reset();
+        ReleaseDecorators();
         return Result<SharedPtr<Element>>::Failure(ready.Error());
     }
 
@@ -330,6 +342,140 @@ RichTextBlockWidget::SetDecorators(Span<const SharedPtr<RichTextDecorator>> deco
     return Result<void>::Success();
 }
 
+Result<void> RichTextBlockWidget::SetDecoratorClasses(
+    Span<const ClassRef<RichTextBlockDecorator>> classes) noexcept {
+    if (CachedElement()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    Array<ClassRef<RichTextBlockDecorator>> replacement(allocator_);
+    if (auto copied = replacement.TryAppend(classes); !copied) {
+        return copied;
+    }
+
+    decoratorClasses_ = Move(replacement);
+    return Result<void>::Success();
+}
+
+Span<const ClassRef<RichTextBlockDecorator>>
+RichTextBlockWidget::DecoratorClasses() const noexcept {
+    return decoratorClasses_.View();
+}
+
+ObjectHandle RichTextBlockWidget::FindDecorator(ObjectRegistry& objects,
+                                                TypeId type) const noexcept {
+    if (!CachedElement()) {
+        return {};
+    }
+
+    for (const ObjectHandle instance : decoratorInstances_.View()) {
+        auto actual = objects.AcquireType(objects.OwnerAccess(), instance);
+        if (actual && actual.Value().IsA(type)) {
+            return instance;
+        }
+    }
+
+    return {};
+}
+
+void RichTextBlockWidget::ReleaseElements() noexcept {
+    // 인라인 Widget을 해체하는 동안 글자 Element를 붙잡는다. 먼저 놓으면 해체가 다음 프레임으로
+    // 미뤄진다(Docs/Design/UiToolkit 21.4절).
+    const SharedPtr<Element> element = CachedElement();
+    Widget::ReleaseElements();
+    shaper_.Reset();
+    // 사용자 해체 hook이 돌므로 마지막이다(hook 안에서 다시 붙이면 새 Element를 만든다).
+    ReleaseDecorators();
+}
+
+Result<void> RichTextBlockWidget::CreateDecorators(ObjectRegistry& objects) noexcept {
+    const auto access = objects.OwnerAccess();
+    Result<void> created = Result<void>::Success();
+    for (const ClassRef<RichTextBlockDecorator>& entry : decoratorClasses_) {
+        if (entry.IsNull()) {
+            continue;
+        }
+
+        auto type = objects.AcquireRegisteredType(access, entry.Id());
+        const bool abstract = type && HasFlag(type.Value().Schema().flags, TypeFlags::Abstract);
+        if (!type || abstract) {
+            Log::Warning(LogRichTextBlockWidget, "A rich text decorator class is skipped: {Reason}",
+                         abstract ? StringView("the class is abstract")
+                                  : StringView(ErrorCodeName(type.Error())));
+            continue;
+        }
+
+        StringBuilder<> name(objects.ObjectAllocator());
+        created = FindFreeChildName(objects, Handle(), RichTextDecoratorName, name);
+        if (!created) {
+            break;
+        }
+
+        auto made =
+            objects.NewObject<RichTextBlockDecorator>(access, entry.Id(), Handle(), name.View());
+        if (!made) {
+            created = Result<void>::Failure(made.Error());
+            break;
+        }
+
+        const ObjectHandle instance = made.Value().Handle();
+        created = objects.AddReference(access, Handle(), decoratorInstances_, instance);
+        if (!created) {
+            break;
+        }
+
+        auto borrowed = objects.ResolveForWrite<RichTextBlockDecorator>(access, instance);
+        if (!borrowed) {
+            created = Result<void>::Failure(borrowed.Error());
+            break;
+        }
+
+        auto decorator = borrowed.Value().Get().Value()->CreateDecorator(objects, Handle());
+        if (!decorator || !decorator.Value()) {
+            created =
+                Result<void>::Failure(decorator ? ErrorCode::InvalidArgument : decorator.Error());
+            break;
+        }
+
+        created = classDecorators_.TryPushBack(Move(decorator.Value()));
+        if (!created) {
+            break;
+        }
+    }
+
+    if (!created) {
+        ReleaseDecorators();
+    }
+
+    return created;
+}
+
+void RichTextBlockWidget::ReleaseDecorators() noexcept {
+    classDecorators_.Clear();
+    // 해체 hook이 이 위젯을 다시 만들면 새 객체가 뒤에 붙는다 — 지금 있던 것만 앞에서부터 놓는다.
+    for (usize left = decoratorInstances_.View().Size(); left > 0; --left) {
+        const auto access = registry_->OwnerAccess();
+        const ObjectHandle instance = decoratorInstances_.View()[0];
+        auto pinned = registry_->TryPin<RichTextBlockDecorator>(access, instance);
+        if (auto removed =
+                registry_->RemoveReference(access, Handle(), decoratorInstances_, instance);
+            !removed) {
+            Log::Error(LogRichTextBlockWidget,
+                       "A rich text decorator could not be released: {Error}",
+                       ErrorCodeName(removed.Error()));
+            return;
+        }
+
+        if (!pinned) {
+            continue;
+        }
+
+        if (auto borrowed = registry_->ResolveForWrite<RichTextBlockDecorator>(access, instance)) {
+            borrowed.Value().Get().Value()->OnReleased(*registry_);
+        }
+    }
+}
+
 Result<void> RichTextBlockWidget::SetSelectable(bool selectable) noexcept {
     if (selectable == selectable_) {
         return Result<void>::Success();
@@ -405,11 +551,6 @@ Result<void> RichTextBlockWidget::SetTint(LinearColor tint) noexcept {
 Result<void> RichTextBlockWidget::RefreshText() noexcept {
     auto live = CachedElement();
     return live ? StaticElementCast<RichText>(*live).Refresh() : Result<void>::Success();
-}
-
-void RichTextBlockWidget::ReleaseElements() noexcept {
-    Widget::ReleaseElements();
-    shaper_.Reset();
 }
 
 } // namespace rocks::ui
