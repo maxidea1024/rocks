@@ -46,7 +46,9 @@ bool IsVoxelizedItem(const DrawItemKey& item) noexcept {
 
 // voxel화하는 행인가(살아 있고 보이며 depth pass 항목이 있다)다.
 bool IsVoxelizedRow(const RenderScene& scene, uint32 row) noexcept {
-    if (!scene.IsRowAlive(row) || (scene.Flags(row) & RenderInstanceVisible) == 0) {
+    // 입자(53.13절)는 넣지 않는다(메시 정점이 없다 — UE Lumen 장면도 Niagara sprite를 넣지 않는다).
+    if (!scene.IsRowAlive(row) || (scene.Flags(row) & RenderInstanceVisible) == 0 ||
+        scene.Kind(row) == RenderInstanceKind::Particles) {
         return false;
     }
 
@@ -752,12 +754,14 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
         inputs.historyRectMin = state->historyRectMin;
         inputs.historyRectSize = state->historyRectSize;
     }
+
     if (!deferred && state->settings.integrationMode >= SpecularIntegrationMode &&
         !voxelForwardSpecularReported_) {
         voxelForwardSpecularReported_ = true;
         Log::Info(LogRenderer, "Voxel cone tracing reflections (integration mode 2) are drawn in "
                                "Deferred views only for now; Forward+ views use mode 1");
     }
+
     inputs.clipmap = &state->clipmap;
     inputs.settings = state->settings;
     inputs.cameraLocation = view.view.cameraLocation;

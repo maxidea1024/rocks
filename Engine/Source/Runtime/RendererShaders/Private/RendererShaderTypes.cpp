@@ -239,6 +239,8 @@ constexpr char SkinnedMeshClothVertexInputSource[] =
     "/Engine/Private/VertexInput/SkinnedMeshClothVertexInput.rsh";
 constexpr char ClothDeformSource[] = "/Engine/Private/Skinning/ClothDeform.rsf";
 constexpr char TerrainVertexInputSource[] = "/Engine/Private/VertexInput/TerrainVertexInput.rsh";
+constexpr char PlumeSpriteVertexInputSource[] =
+    "/Engine/Private/VertexInput/PlumeSpriteVertexInput.rsh";
 constexpr char VolumetricFogSource[] = "/Engine/Private/Fog/VolumetricFog.rsf";
 constexpr char SimpleElementSource[] = "/Engine/Private/Utility/SimpleElement.rsf";
 constexpr char SimpleElementCompositeSource[] =
@@ -278,13 +280,19 @@ bool IsDrawnVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
     return IsMeshVertexInput(vertexInputType) || vertexInputType == TerrainVertexInputName.hash;
 }
 
+// 머티리얼 pass의 정점 입력(그리는 정점 입력 다섯과 PlumeSprite — 53.13절 FU13)인가다.
+bool IsMaterialPassVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
+    return IsDrawnVertexInput(vertexInputType) ||
+           vertexInputType == PlumeSpriteVertexInputName.hash;
+}
+
 // 머티리얼 pass 타입의 공통 거르기: 메시 정점 입력·지원 머티리얼, 그리고 pass 조건. 렌더 경로
 // 조건은 desc의 renderPaths다(열거가 거르기 전에 본다 — ShaderTypeAvailableInFormat).
 template <bool (*PassCondition)(const material::MaterialShaderTraitsFixed&)>
 bool MaterialPassShouldCompile(Span<const uint8> traitsBytes,
                                shader::VertexInputTypeId vertexInputType, uint32,
                                const shader::ShaderFormatFacts& format) noexcept {
-    if (!IsDrawnVertexInput(vertexInputType)) {
+    if (!IsMaterialPassVertexInput(vertexInputType)) {
         return false;
     }
 
@@ -300,7 +308,8 @@ bool MaterialPassShouldCompile(Span<const uint8> traitsBytes,
 
     // 엔진 기본 머티리얼은 pass 조건과 상관없이 모든 머티리얼 pass 타입을 컴파일한다(UE special
     // 머티리얼 — 21.4절, 쿠킹 완결 검사가 요구한다 — 투명 pass 타입도).
-    return traits.engineDefaultMaterial || PassCondition(traits);
+    return traits.engineDefaultMaterial ||
+           PassCondition(MaterialTraitsForVertexInput(traits, vertexInputType));
 }
 
 // 불투명·마스크 머티리얼만이다(base pass 타입 — 투명은 투명 pass 타입이 그린다, 28.3절).
@@ -438,12 +447,13 @@ constexpr shader::ShaderTypeDesc VelocityPositionOnlyVertexDesc = MakeVelocityPa
 constexpr shader::ShaderTypeDesc VelocityPositionOnlyPixelDesc = MakeVelocityPass(
     VelocityPositionOnlyPixelType, "VelocityPositionOnlyPixel", shader::ShaderStagePixel);
 
-// 머티리얼 velocity의 거르기다(53.5절 FU5): 머티리얼 depth와 같은 머티리얼, 메시 정점
+// 머티리얼 velocity의 거르기다(53.5절 FU5): 머티리얼 depth와 같은 머티리얼, 메시와 PlumeSprite 정점
 // 입력만이다(지형은 velocity pass에 없다).
 bool VelocityMaterialShouldCompile(Span<const uint8> traitsBytes,
                                    shader::VertexInputTypeId vertexInputType, uint32 permutationId,
                                    const shader::ShaderFormatFacts& format) noexcept {
-    return IsMeshVertexInput(vertexInputType) &&
+    return (IsMeshVertexInput(vertexInputType) ||
+            vertexInputType == PlumeSpriteVertexInputName.hash) &&
            MaterialPassShouldCompile<&DepthPassVertexNeeded>(traitsBytes, vertexInputType,
                                                              permutationId, format);
 }
@@ -521,11 +531,19 @@ constexpr shader::ShaderParameterLayout VoxelMaterialPassLayouts[] = {
     shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
     shader::ShaderParameterLayoutOf<VoxelMaterialConstants>()};
 
+// 입자는 재질 voxel화에 넣지 않는다(53.13절).
+bool VoxelMaterialShouldCompile(Span<const uint8> traitsBytes,
+                                shader::VertexInputTypeId vertexInputType, uint32 permutationId,
+                                const shader::ShaderFormatFacts& format) noexcept {
+    return IsDrawnVertexInput(vertexInputType) &&
+           MaterialPassShouldCompile<&OpaquePassNeeded>(traitsBytes, vertexInputType, permutationId,
+                                                        format);
+}
+
 constexpr shader::ShaderTypeDesc VoxelMaterialPass(shader::ShaderTypeName name, StringView entry,
                                                    uint32 stage) noexcept {
-    shader::ShaderTypeDesc desc =
-        MakeMaterialPass(name, VoxelizeMaterialSource, entry, stage,
-                         &MaterialPassShouldCompile<&OpaquePassNeeded>, 0);
+    shader::ShaderTypeDesc desc = MakeMaterialPass(name, VoxelizeMaterialSource, entry, stage,
+                                                   &VoxelMaterialShouldCompile, 0);
     desc.parameterLayouts = VoxelMaterialPassLayouts;
     return desc;
 }
@@ -3249,6 +3267,8 @@ constexpr shader::ShaderVertexInputType VertexInputs[] = {
                                         SkinnedMeshClothVertexInputSource,
                                         shader::ShaderTypeOwner::Engine),
     shader::MakeMaterialVertexInputType(TerrainVertexInputName, TerrainVertexInputSource,
+                                        shader::ShaderTypeOwner::Engine),
+    shader::MakeMaterialVertexInputType(PlumeSpriteVertexInputName, PlumeSpriteVertexInputSource,
                                         shader::ShaderTypeOwner::Engine)};
 
 } // namespace
@@ -3422,10 +3442,20 @@ bool ShadowDepthMaterialNeeded(const material::MaterialShaderTraitsFixed& traits
            (traits.usesWpo || traits.usesPdo || traits.usesOpacityMask);
 }
 
+material::MaterialShaderTraitsFixed
+MaterialTraitsForVertexInput(const material::MaterialShaderTraitsFixed& traits,
+                             shader::VertexInputTypeId vertexInputType) noexcept {
+    material::MaterialShaderTraitsFixed result = traits;
+    result.usesWpo = traits.usesWpo || vertexInputType == PlumeSpriteVertexInputName.hash;
+    return result;
+}
+
 MaterialBundleState
 MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
                      shader::VertexInputTypeId vertexInputType,
-                     const material::MaterialShaderTraitsFixed& traits) noexcept {
+                     const material::MaterialShaderTraitsFixed& materialTraits) noexcept {
+    const material::MaterialShaderTraitsFixed traits =
+        MaterialTraitsForVertexInput(materialTraits, vertexInputType);
     // 집합 라이브러리의 형식에서 쓰이지 않는 타입(쿠킹하지 않은 렌더 경로의 base pass — 25.2절)은
     // 요구하지 않는다. 쓰이는 타입은 needed일 때 있어야 한다.
     const shader::ShaderFormatFacts& facts = set.Library().Facts();
@@ -3490,8 +3520,9 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
     // GBuffer pass는 거르기와 같은 형식 조건이다(GBuffer D 모델 + MRT 4 형식은 GBuffer pass가 없다
     // — Deferred view가 그 그리기를 Error와 함께 뺀다, 32.3절 RS9a1 결정 RN4).
     const bool gbuffer = !translucent && !water && GBufferPassFitsFormat(traits, facts);
-    const bool velocity =
-        IsMeshVertexInput(vertexInputType) && (all || DepthPassVertexNeeded(traits));
+    const bool velocity = (IsMeshVertexInput(vertexInputType) ||
+                           vertexInputType == PlumeSpriteVertexInputName.hash) &&
+                          (all || DepthPassVertexNeeded(traits));
     const bool complete =
         present(ForwardOpaqueVertexDesc, !translucent && !water) &&
         present(ForwardOpaquePixelDesc, !translucent && !water) &&

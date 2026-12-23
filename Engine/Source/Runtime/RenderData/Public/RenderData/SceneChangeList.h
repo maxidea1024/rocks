@@ -37,7 +37,10 @@ enum class RenderInstanceKind : uint8 {
     StaticMesh = 0,
     // skinned 메시다(Docs/Design/Renderer 38.5a절 RS12a — 메시가 skin 메시여야 한다, pose는
     // skinPoses).
-    SkinnedMesh = 1
+    SkinnedMesh = 1,
+    // 입자 물체다(53.13절 FU13 — 메시와 section 머티리얼이 없고 localBounds를 호출자가 준다). 그릴
+    // 것은 프레임마다 RendererFramePacket::particles의 묶음이 정한다.
+    Particles = 2
 };
 
 // 인스턴스 플래그 비트다.
@@ -90,8 +93,11 @@ enum RenderInstanceFlagBits : uint32 {
 
 struct RenderInstanceDesc {
     RenderInstanceKind kind = RenderInstanceKind::StaticMesh;
+    // Particles는 비운다.
     RenderMeshId mesh;
     Mat4d localToWorld;
+    // Particles 행의 local bounds(cm)다. 메시 행은 메시 bounds를 쓰므로 읽지 않는다.
+    RenderLocalBounds localBounds;
     // actor world 위치(cm — UE ActorWorldPosition)다.
     Vec3d actorWorldPosition;
     uint32 flags = RenderInstanceVisible;
@@ -105,6 +111,11 @@ struct RenderInstanceDesc {
     // 카메라에서 bounds 중심까지 이 거리(cm) 이상이면 WPO를 끈다(UE
     // WorldPositionOffsetDisableDistance, 0 = 없음). 렌더러의 render.view_distance_scale을 곱한다.
     double worldPositionOffsetDisableDistance = 0.0;
+    // 투명 정렬의 우선순위다(UE TranslucencySortPriority — 거리보다 먼저 보고, 큰 값이 나중에
+    // 그려져 앞에 온다).
+    int32 translucencySortPriority = 0;
+    // 투명 정렬 거리에 더하는 값(cm — UE TranslucencySortDistanceOffset)이다. 클수록 먼저 그린다.
+    float translucencySortDistanceOffset = 0.0f;
     // 켜진 WPO가 있으면 서 있어도 velocity를 쓰는가다(UE bWorldPositionOffsetWritesVelocity).
     // 거짓이면 물체가 움직인 프레임에만 쓴다.
     bool worldPositionOffsetWritesVelocity = true;
@@ -116,7 +127,7 @@ struct RenderInstanceDesc {
     RenderCustomDepthDesc customDepth;
     // section 순 머티리얼이다(UE GetMaterial(sectionIndex) — 메시 section은 slot 번호를 갖지
     // 않는다). 수가 메시 section 수와 같아야 한다(다르면 계약 위반 — 그 추가를 거부). null은
-    // 머티리얼 없음이다. 장면이 복사한다(packet arena 수명).
+    // 머티리얼 없음이다. 장면이 복사한다(packet arena 수명). Particles는 비운다.
     Span<const RenderMaterialId> sectionMaterials;
 };
 
@@ -150,6 +161,13 @@ struct RenderInstanceTransform {
     bool teleport = false;
 };
 
+// Particles 행의 local bounds 갱신이다(53.13절 — 효과 bounds는 프레임마다 바뀐다). 메시 행은 메시
+// bounds를 쓰므로 거부한다.
+struct RenderInstanceBoundsUpdate {
+    RenderInstanceId id;
+    RenderLocalBounds localBounds;
+};
+
 struct RenderInstanceFlagsUpdate {
     RenderInstanceId id;
     uint32 flags = 0;
@@ -173,6 +191,8 @@ struct SceneChangeList {
     Span<const RenderInstanceId> removes;
     Span<const RenderInstanceAdd> adds;
     Span<const RenderInstanceTransform> transforms;
+    // 변환과 같은 단계에 적용한다(추가 뒤).
+    Span<const RenderInstanceBoundsUpdate> boundsUpdates;
     Span<const RenderInstanceFlagsUpdate> flagUpdates;
     // skinned 인스턴스 pose(38.5a절 RS12a — 인스턴스 추가·변환 뒤에 적용)다.
     Span<const RenderSkinPose> skinPoses;
@@ -266,13 +286,13 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.toonProfileRemoves.IsEmpty() || !changes.materialAdds.IsEmpty() ||
         !changes.materialUpdates.IsEmpty() || !changes.meshAdds.IsEmpty() ||
         !changes.removes.IsEmpty() || !changes.adds.IsEmpty() || !changes.transforms.IsEmpty() ||
-        !changes.flagUpdates.IsEmpty() || !changes.skinPoses.IsEmpty() ||
-        !changes.materialAssignments.IsEmpty() || !changes.meshRemoves.IsEmpty() ||
-        !changes.materialRemoves.IsEmpty() || !changes.subsurfaceProfileRemoves.IsEmpty() ||
-        !changes.lightRemoves.IsEmpty() || !changes.lightAdds.IsEmpty() ||
-        !changes.lightUpdates.IsEmpty() || !changes.lightTransforms.IsEmpty() ||
-        !changes.reflectionCaptureRemoves.IsEmpty() || !changes.reflectionCaptureAdds.IsEmpty() ||
-        !changes.reflectionCaptureUpdates.IsEmpty() ||
+        !changes.boundsUpdates.IsEmpty() || !changes.flagUpdates.IsEmpty() ||
+        !changes.skinPoses.IsEmpty() || !changes.materialAssignments.IsEmpty() ||
+        !changes.meshRemoves.IsEmpty() || !changes.materialRemoves.IsEmpty() ||
+        !changes.subsurfaceProfileRemoves.IsEmpty() || !changes.lightRemoves.IsEmpty() ||
+        !changes.lightAdds.IsEmpty() || !changes.lightUpdates.IsEmpty() ||
+        !changes.lightTransforms.IsEmpty() || !changes.reflectionCaptureRemoves.IsEmpty() ||
+        !changes.reflectionCaptureAdds.IsEmpty() || !changes.reflectionCaptureUpdates.IsEmpty() ||
         !changes.reflectionCaptureRefreshes.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
         !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
         !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||

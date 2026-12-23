@@ -957,6 +957,7 @@ Result<void> SourceWriter::DoubleParts(const IrValue& value, StringView part) no
 
         return Raw(StringView(mask, value.type.components + usize{1}));
     }
+
     case IrOp::Swizzle: {
         if (auto operand = Operand(value.operands[0]); !operand) {
             return operand;
@@ -974,6 +975,7 @@ Result<void> SourceWriter::DoubleParts(const IrValue& value, StringView part) no
 
         return Raw(StringView(mask, value.type.components + usize{1}));
     }
+
     case IrOp::Append: {
         IrType single = value.type;
         single.scalar = IrScalar::Float;
@@ -997,6 +999,7 @@ Result<void> SourceWriter::DoubleParts(const IrValue& value, StringView part) no
 
         return Raw(")");
     }
+
     default:
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -1648,6 +1651,7 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
 
         return Uint(value.immediate[0]);
     }
+
     case IrOp::Interpolate:
         return Interpolated(value);
     case IrOp::Pending: {
@@ -1662,6 +1666,7 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
 
         return Raw(")0)");
     }
+
     case IrOp::Splat: {
         if (auto type = TypeName(value.type); !type) {
             return type;
@@ -1685,6 +1690,7 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
 
         return Raw(")");
     }
+
     case IrOp::Swizzle: {
         static constexpr char Channels[] = {'x', 'y', 'z', 'w'};
         if (auto operand = Operand(value.operands[0]); !operand) {
@@ -1699,6 +1705,7 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
 
         return Raw(StringView(mask, value.type.components + usize{1}));
     }
+
     case IrOp::Append:
     case IrOp::Convert: {
         if (auto type = TypeName(value.type); !type) {
@@ -1707,6 +1714,7 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
 
         return Call(StringView(), value);
     }
+
     case IrOp::Select:
         return Call("MaterialSelect", value);
     case IrOp::Negate:
@@ -1725,6 +1733,7 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
 
         return Raw(")");
     }
+
     case IrOp::Reciprocal: {
         if (auto open = Raw("(1.0 / "); !open) {
             return open;
@@ -1736,6 +1745,7 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
 
         return Raw(")");
     }
+
     case IrOp::Sign: {
         // HLSL sign은 int를 돌려주므로 값 타입으로 감싼다(7.7절).
         if (auto type = TypeName(value.type); !type) {
@@ -1752,6 +1762,7 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
 
         return Raw(")");
     }
+
     case IrOp::Clamp: {
         // UE 기본 번역기와 같은 min(max(x, lo), hi)다.
         const StringView parts[] = {"min(max(", ", ", "), ", ")"};
@@ -1767,6 +1778,7 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
 
         return Raw(parts[3]);
     }
+
     case IrOp::Lerp:
         return Call("lerp", value);
     case IrOp::Smoothstep:
@@ -2583,6 +2595,33 @@ Result<void> SourceWriter::Run() noexcept {
     // 정의한다.
     if (traits_.isSky) {
         if (auto defined = Flag("MATERIAL_IS_SKY", true); !defined) {
+            return defined;
+        }
+    }
+
+    // 입자 정점 입력이 읽는 두 정의다(Renderer 53.13절 FU13). 켜진 재질에만 정의한다: 구 법선(UE
+    // GENERATE_SPHERICAL_PARTICLE_NORMALS)과 SphericalParticleOpacity 사용(정점을 반지름만큼 카메라
+    // 쪽으로 옮긴다 — UE SPHERICAL_PARTICLE_OPACITY).
+    if (traits_.sphericalParticleNormals) {
+        if (auto defined = Flag("MATERIAL_SPHERICAL_PARTICLE_NORMALS", true); !defined) {
+            return defined;
+        }
+    }
+
+    const MaterialContextValue* const sphericalOpacity =
+        FindMaterialContextValue("SphericalParticleOpacity");
+    bool usesSphericalOpacity = false;
+    for (usize index = 0; sphericalOpacity != nullptr && index < module_.Values().Size(); ++index) {
+        const IrValue& value = module_.Values()[index];
+        usesSphericalOpacity =
+            usesSphericalOpacity ||
+            (reached_[index] && value.op == IrOp::Extern &&
+             value.immediate[0] ==
+                 static_cast<uint64>(sphericalOpacity - MaterialContextValues().Data()));
+    }
+
+    if (usesSphericalOpacity) {
+        if (auto defined = Flag("MATERIAL_USES_SPHERICAL_PARTICLE_OPACITY", true); !defined) {
             return defined;
         }
     }

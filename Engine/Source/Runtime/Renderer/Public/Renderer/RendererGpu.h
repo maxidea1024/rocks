@@ -2189,6 +2189,9 @@ private:
         // 묶음이 Terrain pass를 모두 가질 때만 연다. 없으면 엔진 기본 머티리얼 + Warning 한 번).
         UniquePtr<MaterialGpu> terrain;
         bool terrainFallbackReported = false;
+        // PlumeSprite 정점 입력의 메시 pass와 대체 알림이다(53.13절 FU13 — skinned와 같은 규칙).
+        UniquePtr<MaterialGpu> sprite;
+        bool spriteFallbackReported = false;
     };
 
     // 머티리얼 SVT slot의 묶기를 더한다(48.10절 4). slot마다 FindSparseVolumeTextureBinding(id,
@@ -2573,6 +2576,15 @@ private:
     // 공용 기본 stream 버퍼가 vertexCount 정점 이상인지 보장한다(21.5절).
     Result<RenderHandle> DefaultStream(graphics::Device& device, RenderHandleTable& handles,
                                        uint32 vertexCount, Array<RenderHandle>& retired) noexcept;
+    // 입자 sprite의 공용 index 버퍼다(53.13절 FU13 — 처음 쓸 때 만든다). 오류: 버퍼 만들기 실패.
+    Result<RenderHandle> SpriteIndexBuffer(graphics::Device& device,
+                                           RenderHandleTable& handles) noexcept;
+    // contents를 담은 렌더러 소유 버퍼를 만들어 handle로 준다. name은 Error에 쓰는 이름이다.
+    static Result<RenderHandle> CreateOwnedBuffer(graphics::Device& device,
+                                                  RenderHandleTable& handles,
+                                                  graphics::BufferUsage usage,
+                                                  Span<const uint8> contents,
+                                                  const char* name) noexcept;
     // 메시 상태 항목이다(없으면 만든다 — 할당 실패면 null).
     MeshState* MeshStateOf(RenderMeshId mesh) noexcept;
     Result<ConstantBlock*> ViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
@@ -3117,6 +3129,9 @@ private:
     bool materialAllocationReported_ = false;
     // 공용 기본 stream(21.5절)과 그 정점 수다.
     RenderHandle defaultStream_;
+    // 입자 sprite의 공용 index 버퍼와 만들기 실패 알림이다(53.13절).
+    RenderHandle spriteIndices_;
+    bool spriteIndicesFailureReported_ = false;
     // 지형 공유 기하 GPU 캐시다(45.2.10절 TNR1b3b1 — 장치 수명, Close가 놓는다).
     TerrainGeometryCache terrainGeometry_;
     // 내장 팩 noise 텍스처에 이은 handle이다(21.13절 — 수명은 팩 주인, retire는 아무것도 하지 않는

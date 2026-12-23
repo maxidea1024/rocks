@@ -749,6 +749,9 @@ inline constexpr uint32 MeshDrawFlagTranslucentHoldoutPass = 1u << 3;
 // — UE bSelfShadowOnly, HLSL MESH_DRAW_FLAG_SELF_SHADOW_ONLY). GBuffer pass가 A.a의 bit 1로 싣고
 // Forward+ 불투명 pass는 바로 읽는다.
 inline constexpr uint32 MeshDrawFlagSelfShadowOnly = 1u << 4;
+// 입자 그리기에 색인 목록이 없다(입자 번호 = 인스턴스 번호 — 53.13절 FU13, 셰이더
+// MESH_DRAW_FLAG_PARTICLE_IDENTITY).
+inline constexpr uint32 MeshDrawFlagParticleIdentity = 1u << 5;
 // View 상수 viewFlags bit: 이 view가 primitive alpha holdout을 한다(Renderer 46.5절 HO2 — UE
 // View.bPrimitiveAlphaHoldoutEnabled, HLSL VIEW_FLAG_PRIMITIVE_ALPHA_HOLDOUT). bit 1·2는
 // SubsurfaceView*다.

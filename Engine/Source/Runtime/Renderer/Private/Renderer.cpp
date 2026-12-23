@@ -56,13 +56,14 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       occlusion_(desc.occlusion), supportPrimitiveAlphaHoldout_(desc.supportPrimitiveAlphaHoldout),
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), lightAtlases_(desc.lightAtlases),
       shadows_(allocator), translucentShadows_(allocator), terrain_(allocator),
-      capturePlan_(allocator), reflectionCaptures_(allocator), rectLightAtlasSources_(allocator),
-      rectLightAtlas_(allocator), rectLightAtlasSlotOfRow_(allocator),
-      lightProfileAtlas_(allocator), lightProfileSliceOfRow_(allocator),
-      lightFunctionSlots_(allocator), lightFunctionSlotOfRow_(allocator),
-      lightFunctionCandidates_(allocator), lightFunctionReported_(allocator),
-      postMaterialReported_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
-      reflectionCaptureResolution_(0), reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame),
+      particles_(allocator), capturePlan_(allocator), reflectionCaptures_(allocator),
+      rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
+      rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
+      lightProfileSliceOfRow_(allocator), lightFunctionSlots_(allocator),
+      lightFunctionSlotOfRow_(allocator), lightFunctionCandidates_(allocator),
+      lightFunctionReported_(allocator), postMaterialReported_(allocator),
+      maxReflectionCaptures_(desc.maxReflectionCaptures), reflectionCaptureResolution_(0),
+      reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame),
       reflectionCaptureUpdate_(desc.reflectionCaptureUpdate) {
     materials_.SetSubsurfaceProfiles(&subsurfaceProfiles_);
     materials_.SetToonProfiles(&toonProfiles_);
@@ -127,6 +128,7 @@ void Renderer::SetSystemSettings(const RendererSystemSettings& settings) noexcep
     lightAtlases_ = settings.lightAtlases;
     lightDistance_ = settings.lightDistance;
     viewDistanceScale_ = settings.viewDistanceScale;
+    particleSettings_ = settings.particles;
 
     // CVar에서 온 값은 이미 범위 안이다. 코드가 만든 값만 여기서 잘린다.
     const bool printClamped = ClampDebugPrintSettings(debugPrint_);
@@ -164,6 +166,13 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
             if (adds[add].desc.streamSource != nullptr) {
                 adds[add].desc.streamSource->OnRendererReleased();
             }
+        }
+    };
+    // 입자 표는 packet의 묶음을 가리키므로 실패해 돌아가도 비운다(53.13절).
+    bool particlesFinished = false;
+    ROCKS_ON_SCOPE_EXIT {
+        if (!particlesFinished) {
+            particles_.Clear();
         }
     };
     viewCount_ = 0;
@@ -286,6 +295,13 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     RemoveSparseVolumeTextures(packet.changes);
     RemoveProfiles(packet.changes);
     ApplyMaterialChanges(frame);
+    // 입자 묶음(53.13절 FU13)이다. 머티리얼 판정 뒤, 행 상태를 올리는 GPU Scene 갱신 앞이다.
+    if (auto built = particles_.Build(packet.particles, particleSettings_, maxParticleDataElements_,
+                                      materials_, scene, frame);
+        !built) {
+        return built;
+    }
+
     frame_ = frame;
     lastScene_ = packet.scene;
     // GPU Scene 행·업로드 목록(22.7절)과 Scene 상수다. 메시 제거 뒤라도 살아 있는 행의 메시는
@@ -293,6 +309,8 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     if (auto updated = gpuScene.Update(scene, meshes_, frame); !updated) {
         return updated;
     }
+
+    particles_.SetGpuRows(gpuScene);
 
     sceneConstants_ = ComputeSceneConstants(scene.Lights(), gpuScene.InstanceCount());
     // sky light 프레임 값과 장면 capture sky 계획(30.3절 RS7b5c2 — sky face view가 BuildViews에서
@@ -389,6 +407,20 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return terrain;
     }
 
+    if (auto finished = particles_.EndFrame(); !finished) {
+        viewCount_ = 0;
+        instanceIndices_.Clear();
+        instanceCandidates_.Clear();
+        shadows_.views.Clear();
+        shadows_.groups.Clear();
+        shadows_.batches.Clear();
+        shadows_.ranges.Clear();
+        shadows_.terrainDraws.Clear();
+        terrain_.Clear();
+        return finished;
+    }
+
+    particlesFinished = true;
     return Result<void>::Success();
 }
 
@@ -1907,6 +1939,10 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.wireframeBatches.Clear();
     result.customDepthBatches.Clear();
     result.volumetricFogVoxelizeBatches.Clear();
+    // 입자 색인은 view마다 정렬·컬링한다(53.13절). capture view는 불투명·masked만 그려 정렬하지
+    // 않는다.
+    particles_.BeginView(ParticleSortView{result.view.cameraLocation, ViewForwardOf(result.view),
+                                          !reflectionCapture});
     // 편집 hit proxy·선택 묶음(49.4·49.5절 SP-RN2 — 간추리지 않는다, Wireframe view에도 있다)이다.
     if (auto editor = AppendEditorBatches(scene, gpuScene, result, reflectionCapture, skipped);
         !editor) {
@@ -1919,7 +1955,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         auto wire = AppendInstanceBatches(
             scene, gpuScene, result.visibleRows.View(), MeshPass::Wireframe, maxInstanceIndices_,
             *allocator_, instanceIndices_, result.wireframeBatches, false, &instanceCandidates_,
-            InstanceCandidateUnculledGroup, nullptr, RenderInstanceNoMainPass);
+            InstanceCandidateUnculledGroup, nullptr, RenderInstanceNoMainPass, &particles_);
         if (!wire) {
             return Result<void>::Failure(wire.Error());
         }
@@ -1950,7 +1986,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         auto appended = AppendInstanceBatches(
             scene, gpuScene, result.visibleRows.View(), entry.pass, maxInstanceIndices_,
             *allocator_, instanceIndices_, *entry.batches, false, &instanceCandidates_, entry.group,
-            nullptr, RenderInstanceNoMainPass);
+            nullptr, RenderInstanceNoMainPass, &particles_);
         if (!appended) {
             return Result<void>::Failure(appended.Error());
         }
@@ -1981,7 +2017,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             return AppendInstanceBatches(
                 scene, gpuScene, result.visibleRows.View(), pass, maxInstanceIndices_, *allocator_,
                 instanceIndices_, out, true, &instanceCandidates_, InstanceCandidateFinalGroup,
-                perObjectSize > 0.0f ? &sizeLimit : nullptr, RenderInstanceNoMainPass);
+                perObjectSize > 0.0f ? &sizeLimit : nullptr, RenderInstanceNoMainPass, &particles_);
         };
         auto velocity = append(MeshPass::Velocity, result.velocityBatches);
         if (!velocity) {
@@ -2001,7 +2037,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     auto translucent = AppendTranslucentBatches(
         scene, gpuScene, result.visibleRows.View(), MeshPass::Translucent,
         result.view.cameraLocation, maxInstanceIndices_, *allocator_, instanceIndices_,
-        result.translucentBatches, &instanceCandidates_, RenderInstanceNoMainPass);
+        result.translucentBatches, &instanceCandidates_, RenderInstanceNoMainPass, &particles_);
     if (!translucent) {
         return Result<void>::Failure(translucent.Error());
     }
@@ -2011,7 +2047,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     auto distortion = AppendTranslucentBatches(
         scene, gpuScene, result.visibleRows.View(), MeshPass::Distortion,
         result.view.cameraLocation, maxInstanceIndices_, *allocator_, instanceIndices_,
-        result.distortionBatches, &instanceCandidates_, RenderInstanceNoMainPass);
+        result.distortionBatches, &instanceCandidates_, RenderInstanceNoMainPass, &particles_);
     if (!distortion) {
         return Result<void>::Failure(distortion.Error());
     }
@@ -2021,7 +2057,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     auto water = AppendTranslucentBatches(
         scene, gpuScene, result.visibleRows.View(), MeshPass::SingleLayerWater,
         result.view.cameraLocation, maxInstanceIndices_, *allocator_, instanceIndices_,
-        result.waterBatches, &instanceCandidates_, RenderInstanceNoMainPass);
+        result.waterBatches, &instanceCandidates_, RenderInstanceNoMainPass, &particles_);
     if (!water) {
         return Result<void>::Failure(water.Error());
     }
@@ -2032,7 +2068,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         auto customDepth = AppendInstanceBatches(
             scene, gpuScene, result.visibleRows.View(), MeshPass::CustomDepth, maxInstanceIndices_,
             *allocator_, instanceIndices_, result.customDepthBatches, false, &instanceCandidates_,
-            InstanceCandidateUnculledGroup);
+            InstanceCandidateUnculledGroup, nullptr, 0, &particles_);
         if (!customDepth) {
             return Result<void>::Failure(customDepth.Error());
         }
@@ -2045,7 +2081,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         auto voxelize = AppendInstanceBatches(
             scene, gpuScene, result.visibleRows.View(), MeshPass::VolumetricFogVoxelize,
             maxInstanceIndices_, *allocator_, instanceIndices_, result.volumetricFogVoxelizeBatches,
-            false, &instanceCandidates_, InstanceCandidateUnculledGroup);
+            false, &instanceCandidates_, InstanceCandidateUnculledGroup, nullptr, 0, &particles_);
         if (!voxelize) {
             return Result<void>::Failure(voxelize.Error());
         }
@@ -2154,9 +2190,9 @@ Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuSc
     // 반투명 section은 view가 허용할 때만이다(UE bAllowTranslucentPrimitivesInHitProxy — 49.4절).
     const auto append = [&](Span<const uint32> rows, MeshPass pass,
                             Array<InstanceBatch>& out) noexcept -> Result<void> {
-        auto appended = AppendInstanceBatches(scene, gpuScene, rows, pass, maxInstanceIndices_,
-                                              *allocator_, instanceIndices_, out, false,
-                                              &instanceCandidates_, InstanceCandidateUnculledGroup);
+        auto appended = AppendInstanceBatches(
+            scene, gpuScene, rows, pass, maxInstanceIndices_, *allocator_, instanceIndices_, out,
+            false, &instanceCandidates_, InstanceCandidateUnculledGroup, nullptr, 0, &particles_);
         if (!appended) {
             return Result<void>::Failure(appended.Error());
         }

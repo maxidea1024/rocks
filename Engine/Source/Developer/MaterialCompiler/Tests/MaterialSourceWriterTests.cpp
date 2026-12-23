@@ -202,6 +202,36 @@ TEST(MaterialSourceWriter_RefractionCoverageDefine) {
     CHECK(!Contains(plain.source.text.View(), define));
 }
 
+// 입자 정의 둘은 켜진 머티리얼에만 낸다(Renderer 53.13절 FU13).
+TEST(MaterialSourceWriter_SphericalParticleDefines) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const StringView normals("#define MATERIAL_SPHERICAL_PARTICLE_NORMALS 1\n");
+    const StringView opacity("#define MATERIAL_USES_SPHERICAL_PARTICLE_OPACITY 1\n");
+    GraphFixture fixture(env);
+    MaterialTraitsDesc traits = Traits(BlendMode::Translucent);
+    Generated plain(env.allocator);
+    REQUIRE(Generate(fixture, traits, plain));
+    CHECK(!Contains(plain.source.text.View(), "SPHERICAL_PARTICLE"));
+    traits.sphericalParticleNormals = true;
+    Generated spherical(env.allocator);
+    REQUIRE(Generate(fixture, traits, spherical));
+    CHECK(Contains(spherical.source.text.View(), normals));
+    CHECK(!Contains(spherical.source.text.View(), opacity));
+
+    // 결과에 닿는 노드만 센다.
+    traits.sphericalParticleNormals = false;
+    const Guid node = fixture.Add("Material.SphericalParticleOpacity");
+    Generated unconnected(env.allocator);
+    REQUIRE(Generate(fixture, traits, unconnected));
+    CHECK(!Contains(unconnected.source.text.View(), opacity));
+    fixture.Connect(node, "Result", OutputNodeId, "Opacity");
+    Generated connected(env.allocator);
+    REQUIRE(Generate(fixture, traits, connected));
+    CHECK(Contains(connected.source.text.View(), opacity));
+    CHECK(!Contains(connected.source.text.View(), normals));
+}
+
 // Renderer 31.10절 RS8c1: MATERIAL_USE_ALPHA_TO_COVERAGE는 alphaToCoverage·Surface·Masked일 때만
 // 1이다 (UE IsUsingAlphaToCoverage).
 TEST(MaterialSourceWriter_AlphaToCoverageDefine) {

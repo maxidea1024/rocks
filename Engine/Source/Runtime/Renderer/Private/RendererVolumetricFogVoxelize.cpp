@@ -246,7 +246,8 @@ Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
             sceneParameters->sceneResources.skinData.view,
             sceneParameters->sceneResources.morphDeltas.view,
             sceneParameters->sceneResources.clothVertices.view,
-            sceneParameters->sceneResources.terrainData.view};
+            sceneParameters->sceneResources.terrainData.view,
+            sceneParameters->sceneResources.particleData.view};
         for (const GraphBufferView buffer : sceneBuffers) {
             if (!buffer.IsNull()) {
                 accesses.BufferView(buffer, graphics::ResourceAccess::SrvGraphics);

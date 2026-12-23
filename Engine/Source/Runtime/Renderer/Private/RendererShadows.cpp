@@ -56,7 +56,7 @@ uint32 ExcludedShadowCasterFlags(ShadowViewKind kind) noexcept {
 
 bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept {
     return (scene.Flags(row) & RenderInstanceMovable) != 0 ||
-           scene.Kind(row) == RenderInstanceKind::SkinnedMesh || scene.WorldOffsetActive(row);
+           scene.Kind(row) != RenderInstanceKind::StaticMesh || scene.WorldOffsetActive(row);
 }
 
 bool ShadowCasterInDrawDistance(const Vec3d& origin, const DrawDistanceRange& range,
@@ -454,15 +454,24 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
 
         range.staticCasterCount =
             static_cast<uint32>(shadows_.staticCasters.Size()) - range.staticCasterOffset;
+        // 입자는 정렬하지 않고, 거리 컬링은 이 그림자를 보는 view의 카메라로 한다(53.13절 — UE
+        // 그림자 view도 카메라 view의 원점을 지킨다). local 그림자를 view 여럿이 같이 쓰면 첫
+        // view다.
+        const uint32 particleView = setup.kind == ShadowViewKind::Cascade
+                                        ? setup.viewIndex
+                                        : static_cast<uint32>(distanceGroup.firstView);
+        const RenderView& camera = Views()[particleView].view;
+        particles_.BeginView(ParticleSortView{camera.cameraLocation, ViewForwardOf(camera), false});
         // 정적 몫 → 움직임 몫 순으로 pass마다 묶음을 붙인다.
         const auto append = [&](MeshPass pass, uint32& offset, uint32& count,
                                 uint32& staticCount) noexcept -> Result<void> {
             offset = static_cast<uint32>(shadows_.batches.Size());
             const Span<const uint32> parts[] = {casters.View(), movingCasters.View()};
             for (usize part = 0; part < 2; ++part) {
-                auto appended = AppendInstanceBatches(
-                    scene, gpuScene, parts[part], pass, maxInstanceIndices_, *allocator_,
-                    instanceIndices_, shadows_.batches, false, &instanceCandidates_);
+                auto appended =
+                    AppendInstanceBatches(scene, gpuScene, parts[part], pass, maxInstanceIndices_,
+                                          *allocator_, instanceIndices_, shadows_.batches, false,
+                                          &instanceCandidates_, 0, nullptr, 0, &particles_);
                 if (!appended) {
                     return Result<void>::Failure(appended.Error());
                 }

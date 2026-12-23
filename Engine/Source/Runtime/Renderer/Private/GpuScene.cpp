@@ -89,10 +89,12 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
     const Mat4d& previous = scene.PreviousLocalToWorld(sceneRow);
     const Vec3d currentHigh = HighPart(current.GetTranslation());
     const Vec3d previousHigh = HighPart(previous.GetTranslation());
-    const RenderMesh* mesh = meshes.Find(scene.Mesh(sceneRow));
-    if (mesh == nullptr) {
+    if (scene.Kind(sceneRow) != RenderInstanceKind::Particles &&
+        meshes.Find(scene.Mesh(sceneRow)) == nullptr) {
         platform::Fatal("GPU Scene entry for a live instance whose mesh is not live");
     }
+
+    const RenderLocalBounds& bounds = scene.LocalBounds(sceneRow);
 
     // 표시 비트는 정수값 float다(21.7절 — denormal 손실 방지).
     const uint32 sceneFlags = scene.Flags(sceneRow);
@@ -105,15 +107,15 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
     out[GpuSceneCurrentPositionFloat4] = PositionFloat4(currentHigh, static_cast<float>(flags));
     MatrixColumns(current, currentHigh, out + GpuSceneCurrentMatrixFloat4);
     out[GpuScenePreviousPositionFloat4] =
-        PositionFloat4(previousHigh, static_cast<float>(mesh->bounds.sphereRadius));
+        PositionFloat4(previousHigh, static_cast<float>(bounds.sphereRadius));
     MatrixColumns(previous, previousHigh, out + GpuScenePreviousMatrixFloat4);
     // per-instance random은 비 ISM이라 0이다(21.6.1절).
-    out[GpuSceneBoundsCenterFloat4] = {static_cast<float>(mesh->bounds.center.x),
-                                       static_cast<float>(mesh->bounds.center.y),
-                                       static_cast<float>(mesh->bounds.center.z), 0.0f};
-    out[GpuSceneBoundsExtentFloat4] = {static_cast<float>(mesh->bounds.extent.x),
-                                       static_cast<float>(mesh->bounds.extent.y),
-                                       static_cast<float>(mesh->bounds.extent.z), 0.0f};
+    out[GpuSceneBoundsCenterFloat4] = {static_cast<float>(bounds.center.x),
+                                       static_cast<float>(bounds.center.y),
+                                       static_cast<float>(bounds.center.z), 0.0f};
+    out[GpuSceneBoundsExtentFloat4] = {static_cast<float>(bounds.extent.x),
+                                       static_cast<float>(bounds.extent.y),
+                                       static_cast<float>(bounds.extent.z), 0.0f};
     const Vec3d actor = scene.ActorWorldPosition(sceneRow) - currentHigh;
     // w는 편집 Wireframe 색이다(42.5c절 RN6c — 정수값 float).
     const Color wire = scene.WireframeColor(sceneRow);

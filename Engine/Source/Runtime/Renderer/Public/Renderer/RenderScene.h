@@ -191,8 +191,23 @@ public:
         return cloths_[row].worldScale;
     }
 
+    // Particles 행은 null이다.
     RenderMeshId Mesh(uint32 row) const noexcept {
         return mesh_[row];
+    }
+
+    // 인스턴스의 local bounds다(메시 행은 메시 bounds, Particles 행은 호출자가 준 값 — 53.13절).
+    const RenderLocalBounds& LocalBounds(uint32 row) const noexcept {
+        return localBounds_[row];
+    }
+
+    // 투명 정렬의 우선순위와 거리 덧셈 값(cm)이다(RenderInstanceDesc — 53.13절 5.2).
+    int32 TranslucencySortPriority(uint32 row) const noexcept {
+        return sortPriority_[row];
+    }
+
+    float TranslucencySortDistanceOffset(uint32 row) const noexcept {
+        return sortDistanceOffset_[row];
     }
 
     const Mat4d& LocalToWorld(uint32 row) const noexcept {
@@ -292,6 +307,21 @@ public:
     Span<const SectionState> SectionStates(uint32 row) const noexcept {
         return rows_[row].states.View();
     }
+
+    // Particles 행 하나의 이번 프레임 그리기다(53.13절 FU13). items의 section은 입자 그리기 번호다.
+    struct ParticleRowDraws {
+        uint32 row = 0;
+        Span<const DrawItemKey> items;
+        // 켜진 WPO 머티리얼이 있는가와 최대 변위(cm, 0이면 제한 없음)다.
+        bool worldOffsetActive = false;
+        float worldOffsetExtent = 0.0f;
+    };
+
+    // Particles 행들의 이번 프레임 그리기를 바꾼다(ApplyInstanceChanges·RebuildRowsUsing 뒤, GPU
+    // Scene 갱신 앞에 부른다). draws에 없는 입자 행은 항목이 비고 그리지 않는다. 행은 살아 있는
+    // Particles 행이고 한 번씩만 나온다. 켜진 WPO나 변위가 바뀐 행은 변경 행이 된다. 오류: 할당
+    // 실패.
+    Result<void> SetParticleDraws(Span<const ParticleRowDraws> draws, uint64 frame) noexcept;
 
     // 지금 대체가 필요한데 기본 머티리얼이 없는 section 수다(23.6절 — 렌더러가 Fatal).
     uint64 MissingDefaultSections() const noexcept {
@@ -425,13 +455,18 @@ private:
     void MarkDirty(uint32 row, uint64 frame) noexcept;
     // 모양 변경 프레임을 적고 변경 행으로 둔다.
     void MarkShapeDirty(uint32 row, uint64 frame) noexcept;
-    void UpdateWorldState(uint32 row, const RenderMeshTable& meshes) noexcept;
+    void UpdateWorldState(uint32 row) noexcept;
     // meshBounds_에 WPO 최대 변위를 더해 worldBounds_를 정한다(UE PadBounds).
     void UpdatePaddedBounds(uint32 row) noexcept;
     // section 판정과 그리기 항목을 다시 만든다. 켜진 WPO나 최대 변위가 바뀌었으면 참이다(GPU Scene
     // 항목과 bounds가 바뀐다 — 53.5절).
     bool RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept;
     void RemoveRow(uint32 row, RenderMeshTable& meshes, RenderMaterialTable& materials) noexcept;
+
+    // 인스턴스 추가의 종류·메시·section 머티리얼 검사다(위반이면 이유 — 통과면 nullptr).
+    static const char* AddKindViolation(const RenderInstanceDesc& desc,
+                                        const RenderMeshTable& meshes,
+                                        const RenderMaterialTable& materials) noexcept;
 
     // 행 하나의 section 머티리얼·판정·그리기 항목이다(Reserve가 용량을 확보한다).
     struct RowSections {
@@ -511,6 +546,7 @@ private:
     Array<uint32> generation_;
     Array<bool> alive_;
     Array<RenderMeshId> mesh_;
+    Array<RenderLocalBounds> localBounds_;
     Array<Mat4d> localToWorld_;
     Array<Mat4d> previousLocalToWorld_;
     Array<Vec3d> actorWorldPosition_;
@@ -521,6 +557,8 @@ private:
     Array<bool> evaluateWorldOffset_;
     Array<bool> worldOffsetWritesVelocity_;
     Array<double> worldOffsetDisableDistance_;
+    Array<int32> sortPriority_;
+    Array<float> sortDistanceOffset_;
     // WPO 변위를 더하기 전의 world bounds다.
     Array<BoxSphereBounds<double>> meshBounds_;
     Array<BoxSphereBounds<double>> worldBounds_;
@@ -544,6 +582,8 @@ private:
     Array<uint32> removedRows_;
     Array<uint32> movedThisFrame_;
     Array<uint32> movedLastFrame_;
+    // 항목이 있는 Particles 행이다(다음 SetParticleDraws가 비운다).
+    Array<uint32> particleDrawRows_;
     RenderLightTable lights_;
     ReflectionCaptureTable captures_;
     RenderDecalTable decals_;

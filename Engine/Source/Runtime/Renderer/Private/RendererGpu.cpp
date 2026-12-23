@@ -250,6 +250,16 @@ graphics::RasterState RasterFor(graphics::CullMode cull) noexcept {
     return raster;
 }
 
+// 입자 sprite의 정점 번호다(53.13절 FU13 — UE GParticleIndexBuffer와 8정점 cutout의 부채꼴). 정점
+// 넷은 (0,0)·(0,1)·(1,1)·(1,0) 순서다(ParticleSprite.rsh).
+constexpr uint16 SpriteIndices[] = {0, 2, 3, 0, 1, 2, 0, 1, 2, 0, 2, 3,
+                                    0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 7};
+constexpr RenderMeshSection SpriteQuadSection{0, 6};
+constexpr RenderMeshSection SpriteCutoutSection{6, 18};
+constexpr uint32 SpriteCutoutVertexCount = 8;
+// sprite 머티리얼의 UV 채널 수다(프레임 A·B와 크기 부호를 뺀 A·B).
+constexpr uint32 SpriteTexCoordCount = 4;
+
 // pass 실행 때 그리기 하나다. 메시 값은 그래프 arena에 복사한다(실행은 기록 뒤 — 메시 테이블이 그
 // 사이 다른 장면 적용으로 바뀌어도 된다). 머티리얼 pass는 material이 있고 정점 stream이 여럿일 수
 // 있다.
@@ -293,6 +303,11 @@ struct DrawBatch {
     // 정점 입력 레코드 위치다(MeshDrawConstants::vertexInputRecord — skinned는 skin 레코드 헤더
     // 원소 번호(38.5a절 RS12a), 지형은 지형 레코드 첫 원소(45.2.8), 정적은 0).
     uint32 vertexInputRecord = 0;
+    // GPU 간추리기 목록에 없는 그리기(입자 — 53.13절 FU13)다. 간접 인자로 바꾸지 않고, 가려진
+    // 물체를 다시 그리는 2차 depth prepass에 넣지 않는다.
+    bool direct = false;
+    // 입자 색인 목록이 없다(입자 번호 = 인스턴스 번호 — 그리기 flag).
+    bool particleIdentity = false;
     // 머티리얼 없는 그리기의 상수 자리·자원 지도다(38.5a절 RS12a — skinned 위치 전용 셰이더는
     // skin 자료 때문에 정적 셰이더와 자리가 다르다). 없으면 pass 값이다.
     const SharedConstantSlotMap* slotMap = nullptr;
@@ -478,7 +493,8 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
             (draw.castContactShadow ? MeshDrawFlagCastContactShadow : 0u) |
             (draw.alphaHoldout ? MeshDrawFlagAlphaHoldout : 0u) |
             (draw.translucentHoldoutPass ? MeshDrawFlagTranslucentHoldoutPass : 0u) |
-            (draw.selfShadowOnly ? MeshDrawFlagSelfShadowOnly : 0u);
+            (draw.selfShadowOnly ? MeshDrawFlagSelfShadowOnly : 0u) |
+            (draw.particleIdentity ? MeshDrawFlagParticleIdentity : 0u);
         const MeshDrawConstants constants{draw.instanceOffset, draw.texCoordCount, drawFlags,
                                           draw.vertexInputRecord};
         (void)commands.SetDrawConstants(
@@ -488,8 +504,12 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
             streams[index] = {pass.Buffer(draw.streams[index]), draw.streamOffsets[index]};
         }
 
-        commands.SetVertexBuffers(
-            0, Span<const graphics::VertexBufferBinding>(streams, draw.streamCount));
+        // 입자는 정점 stream이 없다(SV_VertexID로 모서리를 고른다).
+        if (draw.streamCount > 0) {
+            commands.SetVertexBuffers(
+                0, Span<const graphics::VertexBufferBinding>(streams, draw.streamCount));
+        }
+
         commands.SetIndexBuffer(pass.Buffer(draw.indexBuffer), draw.indexFormat, draw.indexOffset);
         for (uint32 index = 0; index < draw.sectionCount; ++index) {
             if (draw.indirect) {
@@ -2894,6 +2914,15 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
         defaultStreamVertices_ = 0;
     }
 
+    if (!spriteIndices_.IsNull()) {
+        if (auto pushed = retired.TryPushBack(spriteIndices_); !pushed) {
+            Log::Error(LogRenderer, "Renderer sprite index buffer handle could not be handed back "
+                                    "for retire");
+        }
+
+        spriteIndices_ = RenderHandle{};
+    }
+
     terrainGeometry_.Release(retired);
 
     if (contextInstalled_) {
@@ -4660,8 +4689,10 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     // 메시 pass(투명·물·base·GBuffer·머티리얼 depth·그림자·voxel)를 meshInput으로 target에 연다.
     // 실패 원인 또는 nullptr이다.
     const auto openMeshPasses = [&]() noexcept -> const char* {
+        const material::MaterialShaderTraitsFixed traits =
+            MaterialTraitsForVertexInput(found->traits, meshInput);
         // 투명 머티리얼(28.3절)은 투명 pass만 연다(base·depth·그림자 타입이 없다).
-        const bool translucent = !meshless && TranslucentPassNeeded(found->traits);
+        const bool translucent = !meshless && TranslucentPassNeeded(traits);
         if (translucent) {
             if (const char* reason =
                     openBase(TranslucentVertexType, TranslucentPixelType, target->translucent)) {
@@ -4671,7 +4702,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             target->hasTranslucent = true;
             // 볼륨 조명 투명 pass(52.12절 TLV6a — Deferred 경로를 쿠킹한 집합만, 묶음 필수
             // pass)다. 없으면 hasTranslucentVolume 거짓이고 Deferred view가 그리기를 뺀다(Error).
-            target->translucentVolumeLighting = TranslucentVolumePassNeeded(found->traits);
+            target->translucentVolumeLighting = TranslucentVolumePassNeeded(traits);
             if (target->translucentVolumeLighting &&
                 (renderPaths & shader::DeferredShaderRenderPaths) != 0) {
                 auto volumeVertex = project_->FindMaterialEntry(
@@ -4690,7 +4721,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             }
 
             // 굴절 머티리얼(28.4절)은 굴절 누적 pass도 연다.
-            if (DistortionPassNeeded(found->traits)) {
+            if (DistortionPassNeeded(traits)) {
                 if (const char* reason =
                         openBase(DistortionVertexType, DistortionPixelType, target->distortion)) {
                     return reason;
@@ -4720,7 +4751,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             // 반투명 그림자를 드리우지 않는다)다. 마스크처럼 그림자를 드리우는 반투명(UE
             // CastDynamicShadowAsMasked — 반투명의 castsShadow)은 불투명 그림자가 맡으므로 Fourier
             // map에 그리지 않는다(UE TranslucentLighting.cpp:604).
-            target->translucentShadowAsMasked = found->traits.castsShadow;
+            target->translucentShadowAsMasked = traits.castsShadow;
             auto shadowVertex = project_->FindMaterialEntry(
                 found->bundleId, TranslucentShadowDepthVertexType.hash, meshInput);
             auto shadowPixel = project_->FindMaterialEntry(
@@ -4737,7 +4768,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         }
 
         // 물 머티리얼(32.13절 RS9d3a)은 경로마다 물 pass만 연다(base·GBuffer·depth 타입이 없다).
-        const bool water = !meshless && !translucent && SingleLayerWaterPassNeeded(found->traits);
+        const bool water = !meshless && !translucent && SingleLayerWaterPassNeeded(traits);
         if (water) {
             if ((renderPaths & shader::ShaderRenderPathForwardPlus) != 0) {
                 if (const char* reason =
@@ -4776,16 +4807,15 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                 return reason;
             }
 
-            target->layeredUse =
-                GetLayeredMaterialUse(found->traits.shadingModels, found->traits.surface);
-            target->layeredDepthCompare = found->traits.usesPdo && target->layeredUse.writesStorage;
+            target->layeredUse = GetLayeredMaterialUse(traits.shadingModels, traits.surface);
+            target->layeredDepthCompare = traits.usesPdo && target->layeredUse.writesStorage;
         }
 
         if (!meshless && !translucent && !water &&
             (renderPaths & shader::ShaderRenderPathDeferred) != 0) {
             // GBuffer D 모델 머티리얼은 MRT 4 형식(GLES)에 GBuffer pass가 없다(32.3절 RS9a1 — 결정
             // RN4: Forward+ view에서만 그리고 Deferred view는 기록 때 Error와 함께 뺀다).
-            if (!GBufferPassFitsFormat(found->traits, project_->Library().Facts())) {
+            if (!GBufferPassFitsFormat(traits, project_->Library().Facts())) {
                 target->gbufferUnsupported = true;
             } else if (const char* reason =
                            openBase(GBufferVertexType, GBufferPixelType, target->gbuffer)) {
@@ -4796,10 +4826,10 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         // 머티리얼 depth(21.4절): WPO·마스크·PDO면 머티리얼 VS, 마스크·PDO면 머티리얼 PS, 아니면
         // 엔진 DepthOnlyPixel(엔진 집합 — 파이프라인 요청의 pixelSet)이다.
         // custom depth만 쓰는 물·반투명도 같은 셰이더다(51.9.5절 PP6b).
-        if (!meshless && CustomDepthMaterialNeeded(found->traits)) {
+        if (!meshless && CustomDepthMaterialNeeded(traits)) {
             auto depthVertex =
                 project_->FindMaterialEntry(found->bundleId, DepthPassVertexType.hash, meshInput);
-            const bool materialPixel = CustomDepthPixelNeeded(found->traits);
+            const bool materialPixel = CustomDepthPixelNeeded(traits);
             ShaderSet& pixelSet = materialPixel ? *project_ : *shaders_;
             auto depthPixel =
                 materialPixel
@@ -4820,8 +4850,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
 
         // 머티리얼 velocity(53.5절 FU5): 마스크·WPO·PDO와 엔진 기본 머티리얼이다(VS·PS 모두 Project
         // 집합).
-        if (!meshless &&
-            (found->traits.engineDefaultMaterial || DepthPassVertexNeeded(found->traits))) {
+        if (!meshless && (traits.engineDefaultMaterial || DepthPassVertexNeeded(traits))) {
             auto velocityVertex = project_->FindMaterialEntry(
                 found->bundleId, VelocityMaterialVertexType.hash, meshInput);
             auto velocityPixel = project_->FindMaterialEntry(
@@ -4840,8 +4869,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
 
         // 머티리얼 그림자 depth(26.5절): WPO·마스크와 엔진 기본 머티리얼이다(VS·PS 모두 Project
         // 집합).
-        if (!meshless &&
-            (found->traits.engineDefaultMaterial || ShadowDepthMaterialNeeded(found->traits))) {
+        if (!meshless && (traits.engineDefaultMaterial || ShadowDepthMaterialNeeded(traits))) {
             auto shadowVertex =
                 project_->FindMaterialEntry(found->bundleId, ShadowDepthVertexType.hash, meshInput);
             auto shadowPixel =
@@ -4860,7 +4888,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
 
         // WPO 머티리얼의 편집 Wireframe(42.5c절 RN6c — VS·PS 모두 Project 집합, 묶음 필수
         // pass)이다.
-        if (!meshless && WireframeMaterialNeeded(found->traits)) {
+        if (!meshless && WireframeMaterialNeeded(traits)) {
             auto wireVertex = project_->FindMaterialEntry(
                 found->bundleId, WireframeMaterialVertexType.hash, meshInput);
             auto wirePixel = project_->FindMaterialEntry(
@@ -4879,7 +4907,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
 
         // 편집 hit proxy·선택 깊이(49.4·49.5절 SP-RN2 — 마스크·양면·WPO·PDO 머티리얼, VS·PS 모두
         // Project 집합, 묶음 필수 pass)다.
-        if (!meshless && HitProxyMaterialNeeded(found->traits)) {
+        if (!meshless && HitProxyMaterialNeeded(traits)) {
             auto proxyVertex = project_->FindMaterialEntry(
                 found->bundleId, HitProxyMaterialVertexType.hash, meshInput);
             auto proxyPixel = project_->FindMaterialEntry(
@@ -4903,9 +4931,8 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         // VoxelConeTracing 재질 voxel화(36.4b절 VC4a — 불투명·마스크와 엔진 기본 머티리얼, VS·PS
         // 모두 Project 집합)다. 묶음 필수 pass가 아니라 셰이더가 없으면(옛 쿠킹) hasVoxel 거짓 —
         // 그릴 때 Warning 한 번이다.
-        if (!meshless &&
-            (found->traits.engineDefaultMaterial || (!TranslucentPassNeeded(found->traits) &&
-                                                     !SingleLayerWaterPassNeeded(found->traits)))) {
+        if (!meshless && (traits.engineDefaultMaterial || (!TranslucentPassNeeded(traits) &&
+                                                           !SingleLayerWaterPassNeeded(traits)))) {
             auto voxelVertex = project_->FindMaterialEntry(found->bundleId,
                                                            VoxelMaterialVertexType.hash, meshInput);
             auto voxelPixel = project_->FindMaterialEntry(found->bundleId,
@@ -5012,6 +5039,28 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         entry->terrain = Move(terrain.Value());
     }
 
+    // 입자 sprite용 pass(53.13절 FU13): 묶음이 PlumeSprite pass를 모두 가질 때만 연다(없으면 입자
+    // 그리기가 엔진 기본 머티리얼로 대체한다).
+    if (!meshless &&
+        MaterialBundlePasses(*project_, found->bundleId, PlumeSpriteVertexInputName.hash,
+                             found->traits) == MaterialBundleState::Complete) {
+        auto sprite = UniquePtr<MaterialGpu>::TryMake(*allocator_, *allocator_);
+        if (!sprite) {
+            return fail("out of memory");
+        }
+
+        meshInput = PlumeSpriteVertexInputName.hash;
+        target = sprite.Value().Get();
+        target->id = id;
+        target->revision = found->revision;
+        target->shadingModels = found->traits.shadingModels;
+        if (const char* reason = openMeshPasses(); reason != nullptr) {
+            return fail(reason);
+        }
+
+        entry->sprite = Move(sprite.Value());
+    }
+
     if (!entry->textures.TryResize(textureCount)) {
         return fail("out of memory");
     }
@@ -5058,6 +5107,60 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     return entry;
 }
 
+Result<RenderHandle> RendererGpu::CreateOwnedBuffer(graphics::Device& device,
+                                                    RenderHandleTable& handles,
+                                                    graphics::BufferUsage usage,
+                                                    Span<const uint8> contents,
+                                                    const char* name) noexcept {
+    auto handle = handles.Reserve(RenderResourceKind::Buffer);
+    if (!handle) {
+        return Result<RenderHandle>::Failure(handle.Error());
+    }
+
+    graphics::BufferDesc desc;
+    desc.size = contents.Size();
+    desc.usage = usage;
+    auto buffer = device.CreateBuffer(desc, contents);
+    const auto abandon = [&handles, &handle, name](ErrorCode error) noexcept {
+        (void)handles.MarkFailed(handle.Value(), error);
+        if (auto begun = handles.BeginRetire(handle.Value());
+            !begun || !handles.Remove(handle.Value())) {
+            Log::Error(LogRenderer, "Renderer {Name} handle {Index} could not be removed", name,
+                       handle.Value().slot.index);
+        }
+    };
+
+    if (!buffer) {
+        abandon(buffer.Error());
+        return Result<RenderHandle>::Failure(buffer.Error());
+    }
+
+    if (auto bound = handles.BindBuffer(handle.Value(), buffer.Value()); !bound) {
+        device.Retire(buffer.Value());
+        abandon(bound.Error());
+        return Result<RenderHandle>::Failure(bound.Error());
+    }
+
+    return Result<RenderHandle>::Success(handle.Value());
+}
+
+Result<RenderHandle> RendererGpu::SpriteIndexBuffer(graphics::Device& device,
+                                                    RenderHandleTable& handles) noexcept {
+    if (!spriteIndices_.IsNull()) {
+        return Result<RenderHandle>::Success(spriteIndices_);
+    }
+
+    auto handle = CreateOwnedBuffer(
+        device, handles, graphics::BufferUsage::Index,
+        Span<const uint8>(reinterpret_cast<const uint8*>(SpriteIndices), sizeof(SpriteIndices)),
+        "sprite index buffer");
+    if (handle) {
+        spriteIndices_ = handle.Value();
+    }
+
+    return handle;
+}
+
 Result<RenderHandle> RendererGpu::DefaultStream(graphics::Device& device,
                                                 RenderHandleTable& handles, uint32 vertexCount,
                                                 Array<RenderHandle>& retired) noexcept {
@@ -5091,35 +5194,10 @@ Result<RenderHandle> RendererGpu::DefaultStream(graphics::Device& device,
         }
     }
 
-    auto handle = handles.Reserve(RenderResourceKind::Buffer);
+    auto handle = CreateOwnedBuffer(device, handles, graphics::BufferUsage::Vertex, contents.View(),
+                                    "default vertex stream");
     if (!handle) {
-        return Result<RenderHandle>::Failure(handle.Error());
-    }
-
-    graphics::BufferDesc desc;
-    desc.size = contents.Size();
-    desc.usage = graphics::BufferUsage::Vertex;
-    auto buffer = device.CreateBuffer(desc, contents.View());
-    const auto abandon = [&handles, &handle](ErrorCode error) noexcept {
-        (void)handles.MarkFailed(handle.Value(), error);
-        if (auto begun = handles.BeginRetire(handle.Value());
-            !begun || !handles.Remove(handle.Value())) {
-            Log::Error(LogRenderer,
-                       "Renderer default vertex stream handle {Index} could not be "
-                       "removed",
-                       handle.Value().slot.index);
-        }
-    };
-
-    if (!buffer) {
-        abandon(buffer.Error());
-        return Result<RenderHandle>::Failure(buffer.Error());
-    }
-
-    if (auto bound = handles.BindBuffer(handle.Value(), buffer.Value()); !bound) {
-        device.Retire(buffer.Value());
-        abandon(bound.Error());
-        return Result<RenderHandle>::Failure(bound.Error());
+        return handle;
     }
 
     if (!defaultStream_.IsNull()) {
@@ -6395,6 +6473,36 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     parameters->sceneResources.terrainData.view = terrainDataView.Value();
+    // 입자 자료(53.13절 FU13 — 레코드 + 값 + view마다의 색인, RGBA32Uint typed)다. 입자가 없으면 0
+    // 원소 하나다.
+    const uint32 zeroParticle[4] = {};
+    const Span<const uint32> particleWords = renderer_->Particles().Words();
+    const Span<const uint32> uploadParticles =
+        particleWords.IsEmpty() ? Span<const uint32>(zeroParticle, 4) : particleWords;
+    graphics::BufferDesc particleDesc;
+    particleDesc.size = uploadParticles.Size() * sizeof(uint32);
+    particleDesc.usage = graphics::BufferUsage::ShaderRead;
+    auto particleData = graph.CreateBuffer(particleDesc, "ParticleData");
+    if (!particleData) {
+        return Result<void>::Failure(particleData.Error());
+    }
+
+    if (auto uploaded = graph.UploadBuffer(
+            particleData.Value(),
+            Span<const uint8>(reinterpret_cast<const uint8*>(uploadParticles.Data()),
+                              particleDesc.size));
+        !uploaded) {
+        return uploaded;
+    }
+
+    graphics::BufferViewDesc particleView;
+    particleView.format = graphics::PixelFormat::RGBA32Uint;
+    auto particleDataView = graph.CreateBufferView(particleData.Value(), particleView);
+    if (!particleDataView) {
+        return Result<void>::Failure(particleDataView.Error());
+    }
+
+    parameters->sceneResources.particleData.view = particleDataView.Value();
     const Span<const RenderViewResult> views = frameViews;
     Array<ImportedBuffer> imported(*allocator_);
     Array<ImportedTexture> importedTextures(*allocator_);
@@ -6935,7 +7043,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const RenderMeshTable& meshes = renderer_->Meshes();
         usize drawCount = 0;
         for (const InstanceBatch& batch : batches) {
-            const RenderMesh* mesh = meshes.Find(batch.mesh);
+            // 입자 묶음(53.13절 FU13)은 메시가 없다: 정점은 셰이더가 만들고 index 버퍼만 묶는다.
+            const ParticleDraw* const particle =
+                batch.particleDraw == NoParticleDraw
+                    ? nullptr
+                    : &renderer_->Particles().Draws()[batch.particleDraw];
+            const RenderMesh* mesh = particle != nullptr ? nullptr : meshes.Find(batch.mesh);
+            const bool hasGeometry = mesh != nullptr || particle != nullptr;
             MaterialGpu* material = PrepareMaterial(device, batch.material);
             // skinned 그리기(38.5a절 RS12a)는 머티리얼의 SkinnedMesh pass로 그린다. 없으면 엔진
             // 기본 머티리얼(Warning 한 번 — 23.6절 대체와 같은 규칙)이고 그것도 없으면 그리지
@@ -6988,6 +7102,24 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 passes = inputPasses(material);
             }
 
+            if (particle != nullptr) {
+                if (material != nullptr && material->sprite == nullptr) {
+                    if (!material->spriteFallbackReported) {
+                        material->spriteFallbackReported = true;
+                        Log::Warning(LogRenderer,
+                                     "Render material {Index}:{Generation} has no PlumeSprite "
+                                     "shaders (its usage does not list PlumeSprite); opaque "
+                                     "particles using it are drawn with the engine default "
+                                     "material and translucent ones are not drawn",
+                                     batch.material.slot.index, batch.material.slot.generation);
+                    }
+
+                    material = PrepareMaterial(device, renderer_->Materials().EngineDefault());
+                }
+
+                passes = material == nullptr ? nullptr : material->sprite.Get();
+            }
+
             // 볼륨 방식 머티리얼의 볼륨 셰이더가 없는 Deferred view 그리기는 뺀다(조용히 Forward
             // 조명으로 대체하지 않는다 — 52.12절 TLV6a).
             const bool translucentVolumeDraw = pass == MeshPass::Translucent &&
@@ -7007,7 +7139,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             translucentVolumeDrawn = translucentVolumeDrawn || translucentVolumeDraw;
-            if (pass == MeshPass::TranslucencyVolumeMark && mesh != nullptr && passes != nullptr &&
+            if (pass == MeshPass::TranslucencyVolumeMark && hasGeometry && passes != nullptr &&
                 passes->hasTranslucent && !passes->hasTranslucencyVolumeMark) {
                 translucencyVolumeMarkIncomplete = true;
                 if (!translucencyVolumeMarkMaterialReported_) {
@@ -7020,7 +7152,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
-            if (pass == MeshPass::TranslucentShadowDepth && mesh != nullptr && passes != nullptr &&
+            if (pass == MeshPass::TranslucentShadowDepth && hasGeometry && passes != nullptr &&
                 passes->hasTranslucent && !passes->hasTranslucentShadowDepth &&
                 !passes->translucentShadowAsMasked && !translucentShadowDepthMaterialReported_) {
                 translucentShadowDepthMaterialReported_ = true;
@@ -7031,7 +7163,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                              batch.material.slot.index, batch.material.slot.generation);
             }
 
-            if (mesh == nullptr || material == nullptr || passes == nullptr ||
+            if (!hasGeometry || material == nullptr || passes == nullptr ||
                 (pass == MeshPass::TranslucentShadowDepth && !passes->hasTranslucentShadowDepth) ||
                 ((pass == MeshPass::MaterialDepth || pass == MeshPass::CustomDepth) &&
                  !passes->hasDepth) ||
@@ -7089,7 +7221,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                            : passes->base;
             MaterialVertexLayout layout;
             const MaterialLayoutResult laid =
-                BuildMaterialVertexLayout(*mesh, shaders.attributeMask, layout);
+                particle != nullptr
+                    ? MaterialLayoutResult::Ready
+                    : BuildMaterialVertexLayout(*mesh, shaders.attributeMask, layout);
             if (laid != MaterialLayoutResult::Ready) {
                 MeshState* state = MeshStateOf(batch.mesh);
                 if (state == nullptr || !state->materialLayoutReported) {
@@ -7133,7 +7267,27 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
-            const RenderHandle indexHandle{mesh->indices.buffer.slot};
+            RenderHandle indexHandle;
+            if (particle != nullptr) {
+                auto indices = SpriteIndexBuffer(device, handles);
+                if (!indices) {
+                    if (!spriteIndicesFailureReported_) {
+                        spriteIndicesFailureReported_ = true;
+                        Log::Error(LogRenderer,
+                                   "Renderer sprite index buffer could not be created: {Error}; "
+                                   "particles are not drawn",
+                                   ErrorCodeName(indices.Error()));
+                    }
+
+                    continue;
+                }
+
+                spriteIndicesFailureReported_ = false;
+                indexHandle = indices.Value();
+            } else {
+                indexHandle = RenderHandle{mesh->indices.buffer.slot};
+            }
+
             RenderResourceState state = RenderResourceState::Ready;
             for (uint32 index = 0; streamsReady && index < layout.streamCount; ++index) {
                 auto streamState = handles.State(streamHandles[index]);
@@ -7148,7 +7302,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 state = !indexState ? RenderResourceState::Failed : indexState.Value();
             }
 
-            ReportMeshState(batch.mesh, state);
+            if (particle == nullptr) {
+                ReportMeshState(batch.mesh, state);
+            }
+
             if (!streamsReady || state != RenderResourceState::Ready) {
                 notePending(state);
                 continue;
@@ -7177,7 +7334,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 // Equal(UE MaskedInEarlyPass — 결정 RB3). 끔: 쓰기와 함께 GreaterEqual.
                 graphics::DepthStencilState depth = prepass ? DepthRead() : DepthReadWrite();
                 const RenderMaterial* table = renderer_->Materials().Find(batch.material);
-                if (prepass && material->hasDepth && table != nullptr &&
+                if (prepass && passes->hasDepth && table != nullptr &&
                     table->state.usesOpacityMask) {
                     depth.depthCompare = graphics::CompareFunction::Equal;
                 }
@@ -7463,19 +7620,31 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             bound.textureCount = textureBindings;
             bound.sparseVolumes = sparseBindings.Value().Data();
             bound.sparseVolumeCount = sparseVolumeBindings;
-            sections.Value()[0] = mesh->sections[batch.section];
+            sections.Value()[0] = particle == nullptr ? mesh->sections[batch.section]
+                                  : particle->vertexCount == SpriteCutoutVertexCount
+                                      ? SpriteCutoutSection
+                                      : SpriteQuadSection;
             accesses.Buffer(indexBuffer.Value(), graphics::ResourceAccess::VertexOrIndex);
             draw.pipeline = pipeline.Value();
             draw.streamCount = layout.streamCount;
             draw.indexBuffer = indexBuffer.Value();
-            draw.indexOffset = mesh->indices.offset;
-            draw.indexFormat = mesh->indices.format;
-            draw.texCoordCount = mesh->texCoordCount;
             draw.sections = sections.Value().Data();
             draw.sectionCount = 1;
             draw.instanceOffset = batch.offset;
             draw.instanceCount = batch.count;
             draw.material = drawMaterial.Value();
+            if (particle != nullptr) {
+                draw.indexFormat = graphics::IndexFormat::UInt16;
+                draw.texCoordCount = SpriteTexCoordCount;
+                draw.direct = true;
+                draw.particleIdentity = batch.offset == ParticleIdentityIndices;
+                draw.instanceOffset = draw.particleIdentity ? 0u : batch.offset;
+            } else {
+                draw.indexOffset = mesh->indices.offset;
+                draw.indexFormat = mesh->indices.format;
+                draw.texCoordCount = mesh->texCoordCount;
+            }
+
             draw.stencilReference = pass == MeshPass::BasePass && batch.receivesDecals
                                         ? RendererStencilReceiveDecal
                                     : pass == MeshPass::CustomDepth ? batch.customStencilValue
@@ -7488,7 +7657,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 batch.alphaHoldout;
             draw.translucentHoldoutPass =
                 pass == MeshPass::Translucent && translucentBlend == TranslucentBlendPass::Holdout;
-            draw.vertexInputRecord = SkinRecordOf(batch.skinRow, mesh, batch.section);
+            draw.vertexInputRecord = particle != nullptr
+                                         ? particle->recordElement
+                                         : SkinRecordOf(batch.skinRow, mesh, batch.section);
             ++drawCount;
         }
 
@@ -7626,6 +7797,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
@@ -7848,6 +8020,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                         .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                         .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                        .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                         .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                         .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                         .BufferView(instanceIndicesView.Value(),
@@ -7949,6 +8122,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
@@ -8277,6 +8451,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(voxelIndexRead.Value(), graphics::ResourceAccess::SrvGraphics);
@@ -9232,7 +9407,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             uint32 end = 0;
             for (const Array<InstanceBatch>* list : lists) {
                 for (const InstanceBatch& batch : *list) {
-                    if (batch.count > 0) {
+                    // 입자 묶음은 InstanceIndices에 항목이 없다(53.13절).
+                    if (batch.count > 0 && batch.particleDraw == NoParticleDraw) {
                         begin = batch.offset < begin ? batch.offset : begin;
                         end = batch.offset + batch.count > end ? batch.offset + batch.count : end;
                     }
@@ -9259,7 +9435,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             uint32 covered = 0;
             for (const Array<InstanceBatch>* list : lists) {
                 for (const InstanceBatch& batch : *list) {
-                    covered += batch.count;
+                    covered += batch.particleDraw == NoParticleDraw ? batch.count : 0u;
                 }
             }
 
@@ -9277,7 +9453,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             for (const Array<InstanceBatch>* list : lists) {
                 for (const InstanceBatch& batch : *list) {
-                    for (uint32 index = 0; index < batch.count; ++index) {
+                    const uint32 entries = batch.particleDraw == NoParticleDraw ? batch.count : 0u;
+                    for (uint32 index = 0; index < entries; ++index) {
                         starts.Value()[batch.offset - begin + index] = batch.offset;
                     }
                 }
@@ -9400,7 +9577,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                       const InstanceList& list) noexcept -> Result<GraphBuffer> {
             usize sections = 0;
             for (usize index = 0; index < count; ++index) {
-                sections += draws[index].sectionCount;
+                sections += draws[index].direct ? 0u : draws[index].sectionCount;
             }
 
             auto templates = graph.Arena().TryNewArray<uint32>(
@@ -9412,6 +9589,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             usize at = 0;
             for (usize index = 0; index < count; ++index) {
                 const DrawBatch& draw = draws[index];
+                if (draw.direct) {
+                    continue;
+                }
+
                 for (uint32 section = 0; section < draw.sectionCount; ++section) {
                     templates.Value()[at++] = draw.sections[section].indexCount;
                     templates.Value()[at++] = draw.sections[section].firstIndex;
@@ -9439,6 +9620,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             uint32 firstArg = 0;
             for (usize index = 0; index < count; ++index) {
+                if (draws[index].direct) {
+                    continue;
+                }
+
                 draws[index].indirect = true;
                 draws[index].indirectArgs = args.Value();
                 draws[index].firstArg = firstArg;
@@ -9491,10 +9676,22 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 materialDepthDraws = made.Value();
             }
 
-            const usize count = positionDraws.Value().Size() + materialDepthDraws.Size();
+            usize count = positionDraws.Value().Size() + materialDepthDraws.Size();
             auto combined = joinDraws(positionDraws.Value(), materialDepthDraws);
             if (!combined) {
                 return Result<void>::Failure(combined.Error());
+            }
+
+            // 2차는 1차에서 가린 후보만 그린다. 간추리지 않는 그리기는 1차가 모두 그렸다.
+            if (load) {
+                usize kept = 0;
+                for (usize index = 0; index < count; ++index) {
+                    if (!combined.Value()[index].direct) {
+                        combined.Value()[kept++] = combined.Value()[index];
+                    }
+                }
+
+                count = kept;
             }
 
             auto args = makeIndirect(combined.Value(), count, list);
@@ -9518,6 +9715,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(list.listRead, graphics::ResourceAccess::SrvGraphics);
@@ -10376,6 +10574,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics)
@@ -10612,6 +10811,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
@@ -10728,6 +10928,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
@@ -11038,6 +11239,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics);
@@ -11410,6 +11612,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
@@ -12845,6 +13048,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
@@ -14128,6 +14332,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
@@ -14578,6 +14783,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
@@ -15113,6 +15319,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                     .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                     .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                     .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                     .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                     .BufferView(parameters->sceneResources.instanceIndices.view,

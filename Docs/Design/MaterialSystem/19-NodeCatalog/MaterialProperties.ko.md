@@ -61,7 +61,7 @@
 | `TranslucentShadowStartOffset` | 654 | `traits.translucency.shadowStartOffset` | 필드(효과는 Renderer) | Renderer RS5 |
 | `bDisableDepthTest` | 658 | `traits.disableDepthTest` | 필드(효과는 Renderer) | Renderer RS5 |
 | `bWriteOnlyAlpha` | 662 | `traits.writeOnlyAlpha` | 필드(효과는 Renderer) | Renderer RS5 |
-| `bGenerateSphericalParticleNormals` | 666 | `traits.sphericalParticleNormals` | 필드(효과는 Renderer) | 공급 particle |
+| `bGenerateSphericalParticleNormals` | 666 | `traits.sphericalParticleNormals` | 구현(Renderer 53.13절 FU13 — `PlumeSprite` 정점 입력) | 공급 particle |
 | `bTangentSpaceNormal` | 673 | `traits.tangentSpaceNormal` | 필드 | 노멀 공간 해석(6.4 공간 분석) |
 | `bUseEmissiveForDynamicAreaLighting` | 679 | `traits.emissiveForAreaLighting` | 필드(효과는 Renderer) | 조명 굽기·GI |
 | `bUsedAsSpecialEngineMaterial` | 688 | `traits.engineDefaultMaterial` | 필드 | 기본 머티리얼(11.3) — 모든 사용 대상 쿠킹 |

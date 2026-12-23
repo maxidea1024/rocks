@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 167 | 2026-12-23 | 입자 sprite(Renderer 53.13절 FU13): 사용 대상 이름 상수 `PlumeSpriteVertexInputName`을 더하고, 렌더러가 그 정점 입력을 등록한다(Plume PU6이 등록하려던 것을 렌더러 FU13으로 옮겼다). sprite만 쓰는 재질도 쿠커가 `StaticMesh`를 더한다. 입자 문맥 값을 정점 입력이 공급한다. 켜진 재질에만 생성 정의 `MATERIAL_SPHERICAL_PARTICLE_NORMALS`·`MATERIAL_USES_SPHERICAL_PARTICLE_OPACITY`를 낸다. 번역 너겟 판 10 |
 | 166 | 2026-12-23 | responsive AA(Renderer 53.8절 FU8): 셰이더 특성에 `responsiveAntialiasing`(판 17)을 더했다. 반투명만 값이 있고 셰이더는 바뀌지 않는다 |
 | 165 | 2026-12-23 | 재질의 하늘 값(Renderer 53.6절 FU6): 메시 재질 pass가 문맥 기능 `SKY`와 `LIGHT`를 공급한다. 광원 값은 모든 메시 pass, LUT와 cubemap 값은 색을 내는 pass만이다. `PerInstanceFadeAmount`와 구간 fade의 공급 없는 기본값을 1로 고쳤다(UE와 같다). 하늘 재질에만 생성 정의 `MATERIAL_IS_SKY`를 더했다 |
 | 164 | 2026-12-23 | WPO 한도(Renderer 53.5절 FU5): 셰이더 특성에 `alwaysEvaluatesWpo`(판 16)와 생성 정의 `MATERIAL_ALWAYS_EVALUATE_WPO`를 더했다. 번역 너겟 판 9. `ResolveMaterialMaxWorldPositionOffset`이 인스턴스 사슬에서 최대 변위를 푼다. 최대 변위는 값이라 셰이더를 나누지 않는다 |

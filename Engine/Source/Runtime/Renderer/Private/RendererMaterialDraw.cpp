@@ -20,6 +20,7 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
     names.bufferViews[ClothVerticesSlot] = "sceneResources_clothVertices";
     names.bufferViews[HeterogeneousVolumeShadowAvsmSlot] = HeterogeneousVolumeShadowAvsmName;
     names.bufferViews[TerrainDataSlot] = "sceneResources_terrainData";
+    names.bufferViews[ParticleDataSlot] = "sceneResources_particleData";
     return names;
 }
 

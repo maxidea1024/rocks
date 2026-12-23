@@ -25,6 +25,7 @@
 #include <Renderer/LightShaft.h>
 #include <Renderer/RoughRefraction.h>
 #include <Renderer/LocalFogVolume.h>
+#include <Renderer/ParticleDrawTable.h>
 #include <Renderer/PostMotionBlur.h>
 #include <Renderer/HeterogeneousVolume.h>
 #include <Renderer/HeterogeneousVolumeShadow.h>
@@ -796,6 +797,14 @@ public:
         }
     }
 
+    // 입자 자료 버퍼(레코드 + 값 + 색인) uint4 원소 상한(장치 texelBufferElements — 53.13절)을
+    // 바꾼다. 다음 ApplyFrame부터 쓴다. 0이면 무시한다.
+    void SetMaxParticleDataElements(uint32 elements) noexcept {
+        if (elements != 0) {
+            maxParticleDataElements_ = elements;
+        }
+    }
+
     // 머티리얼 판정 문맥을 바꾸고 모든 머티리얼을 다시 판정한다(23.4절 개정 32 — 장치 형식·묶음
     // 판정·텍스처 상태 hook; null이면 문맥 없음, 모든 머티리얼이 Wait). 바뀐 판정은 다음
     // ApplyFrame이 모든 장면의 그리기 항목에 반영한다.
@@ -821,6 +830,11 @@ public:
     // 전까지 유효).
     const TerrainFrame& Terrain() const noexcept {
         return terrain_;
+    }
+
+    // 마지막 ApplyFrame의 입자 그리기와 올릴 자료다(53.13절 — 다음 ApplyFrame 전까지 유효).
+    const ParticleDrawTable& Particles() const noexcept {
+        return particles_;
     }
 
     // 마지막 ApplyFrame 장면의 sky light 값이다(30.2절 RS7a2 — 다음 ApplyFrame 전까지 유효).
@@ -1085,6 +1099,8 @@ private:
     PostChainSettings postChainSettings_;
     // 지형 자료 버퍼 원소 상한이다(SetMaxTerrainDataElements — 시작 값은 instance index 기본 상한).
     uint32 maxTerrainDataElements_ = DefaultMaxInstanceIndices;
+    // 입자 자료 버퍼 원소 상한이다(SetMaxParticleDataElements).
+    uint32 maxParticleDataElements_ = DefaultMaxInstanceIndices;
     RenderMaterialTable materials_;
     RenderSparseVolumeTextureTable sparseVolumeTextures_;
     // 표 행을 가리키므로 표 뒤에 두어 먼저 지운다(소멸자가 진행 읽기를 기다리고 소스를 놓는다).
@@ -1176,6 +1192,8 @@ private:
     // local 광원 거리 fade 설정(53.4절)이다.
     LightDistanceSettings lightDistance_;
     double viewDistanceScale_ = 1.0;
+    // 입자 그리기 설정(53.13절)이다.
+    ParticleDrawSettings particleSettings_;
     // SetSystemSettings가 범위 밖 값을 잘랐음을 알렸는가(Warning 한 번)다.
     bool systemSettingsClampReported_ = false;
     ShadowFrame shadows_;
@@ -1187,6 +1205,7 @@ private:
     TerrainFrame terrain_;
     // 지형 자료가 typed buffer 상한을 넘은 Error를 냈다(넘는 동안 한 번).
     bool terrainOverLimitLogged_ = false;
+    ParticleDrawTable particles_;
     SkyLightFrame skyLight_;
     ReflectionCapturePlan capturePlan_;
     ReflectionCaptureFrame reflectionCaptures_;

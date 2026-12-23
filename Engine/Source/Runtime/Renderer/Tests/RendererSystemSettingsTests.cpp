@@ -154,6 +154,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.light.min_screen_radius", "0.5"));
     REQUIRE(Assign(context, "render.light.max_draw_distance_scale", "0.25"));
     REQUIRE(Assign(context, "render.view_distance_scale", "0.5"));
+    REQUIRE(Assign(context, "render.particles.max_values", "1024"));
+    REQUIRE(Assign(context, "render.particles.radix_sort_threshold", "-1"));
     REQUIRE(Assign(context, "render.light_function_atlas", "0"));
     REQUIRE(Assign(context, "render.light_function_atlas.max_light_count", "2"));
     REQUIRE(Assign(context, "render.contact_shadows", "0"));
@@ -166,6 +168,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.shadows.csmMaxCascades == 2 && system.shadows.csmResolution == 256);
     CHECK(system.shadows.spotDepthBias == 7.0f && system.shadows.maxLocalLights == 3);
     CHECK(system.shadows.quality == 2 && !system.shadows.perObject);
+    CHECK(system.particles.maxValues == 1024 && system.particles.radixSortThreshold == -1);
     CHECK(system.shadows.objectDepthBias == 5.0f && system.shadows.maxObjects == 9);
     CHECK(system.roughRefraction.blur && !system.roughRefraction.temporalAntiAliasing);
     CHECK(system.roughRefraction.maxScreenPercent == 10.0f);

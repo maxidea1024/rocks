@@ -173,8 +173,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(preshadedScatter->parameterLayouts.Size() == 6);
     CHECK(preshadedCache->parameterLayouts.Size() == 6);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절
-    // RS12c)·SkinnedMeshCloth(38.5e절 RS12e)·Terrain(45.2.8절 TNR1b2)이다.
-    REQUIRE(inputs.Size() == 5);
+    // RS12c)·SkinnedMeshCloth(38.5e절 RS12e)·Terrain(45.2.8절 TNR1b2)·PlumeSprite(53.13절
+    // FU13)이다.
+    REQUIRE(inputs.Size() == 6);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 테이블이 없다).
     CHECK(inputs[0].id == shader::ShaderTypeNameHash(material::StaticMeshVertexInputName));
@@ -190,7 +191,11 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(inputs[4].sourcePath == StringView("/Engine/Private/VertexInput/TerrainVertexInput.rsh"));
     CHECK(inputs[0].usedWithMaterials && inputs[1].usedWithMaterials &&
           inputs[2].usedWithMaterials && inputs[3].usedWithMaterials &&
-          inputs[4].usedWithMaterials);
+          inputs[4].usedWithMaterials && inputs[5].usedWithMaterials);
+    CHECK(inputs[5].id == shader::ShaderTypeNameHash(material::PlumeSpriteVertexInputName));
+    CHECK(inputs[5].id == render::PlumeSpriteVertexInputName.hash);
+    CHECK(inputs[5].sourcePath ==
+          StringView("/Engine/Private/VertexInput/PlumeSpriteVertexInput.rsh"));
     // morph gather CS는 퍼뮤테이션 없는 엔진 compute 타입이다.
     const shader::ShaderTypeDesc* morphGather = FindType("MorphGatherCompute");
     REQUIRE(morphGather != nullptr);
@@ -714,8 +719,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             SkyCloudComposeTypeCount + EditorPickTypeCount + DebugPrintTypeCount +
             DepthOfFieldTypeCount + MotionBlurTypeCount + LensTypeCount +
             ConvolutionBloomTypeCount + CustomStencilCopyTypeCount +
-            expected.heterogeneousVolumeCombinations +
-            expected.sparseVolumeTextureCombinations + expected.illuminanceMeterStampCombinations;
+            expected.heterogeneousVolumeCombinations + expected.sparseVolumeTextureCombinations +
+            expected.illuminanceMeterStampCombinations;
         if (combinations.Size() != expectedCount) {
             PrintRendererShaderCombinationCounts(expected.format, combinations);
         }
@@ -782,6 +787,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         CHECK(!type->shouldCompile(shader::ShaderTypeNameHash("ParticleSprite"), 0, d3d12));
         const bool velocity = name != StringView("DepthPositionOnlyVertex");
         CHECK(type->shouldCompile(render::TerrainVertexInputName.hash, 0, d3d12) == !velocity);
+        // 입자 sprite는 위치 전용 셰이더가 없다(53.13절 FU13).
+        CHECK(!type->shouldCompile(render::PlumeSpriteVertexInputName.hash, 0, d3d12));
     }
 
     const StringView terrainEngineTypes[] = {"ShadowDepthPositionOnlyVertex",
@@ -791,6 +798,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         const shader::ShaderTypeDesc* type = FindType(name);
         REQUIRE(type != nullptr);
         CHECK(type->shouldCompile(render::TerrainVertexInputName.hash, 0, d3d12));
+        CHECK(!type->shouldCompile(render::PlumeSpriteVertexInputName.hash, 0, d3d12));
     }
 }
 
@@ -1129,6 +1137,24 @@ TEST(RendererShaders_MaterialFilterTable) {
                                 CHECK(!velocity->materialShouldCompile(
                                     bytes.View(), render::TerrainVertexInputName.hash, 0, facts));
                             }
+
+                            // 입자 sprite는 WPO 머티리얼처럼 고른다(53.13절 FU13).
+                            const uint64 sprite = render::PlumeSpriteVertexInputName.hash;
+                            const material::MaterialShaderTraitsFixed spriteTraits =
+                                render::MaterialTraitsForVertexInput(fixed, sprite);
+                            CHECK(spriteTraits.usesWpo);
+                            CHECK(render::MaterialTraitsForVertexInput(fixed, staticMesh).usesWpo ==
+                                  fixed.usesWpo);
+                            CHECK(depthVertex->materialShouldCompile(bytes.View(), sprite, 0,
+                                                                     facts) ==
+                                  (supported && (defaultMaterial ||
+                                                 render::CustomDepthMaterialNeeded(spriteTraits))));
+                            CHECK(depthPixel->materialShouldCompile(bytes.View(), sprite, 0,
+                                                                    facts) == expectDepthPixel);
+                            CHECK(velocityVertex->materialShouldCompile(bytes.View(), sprite, 0,
+                                                                        facts) ==
+                                  (supported && (defaultMaterial ||
+                                                 render::DepthPassVertexNeeded(spriteTraits))));
 
                             CHECK(forwardVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
                                                                        facts) == opaque);

@@ -63,12 +63,13 @@ uint ParticleSpriteGpuSceneRow() {
     return ParticleRecordLoad(ParticleSpriteRecordHeaderUint4).w;
 }
 
-// 그리기 안 instance 번호의 입자 번호다(정렬·컬링 색인이 있으면 InstanceIndices에서 읽는다).
+// 그리기 안 instance 번호의 입자 번호다(정렬·컬링 색인이 있으면 particleData 안 색인 목록에서 읽는다).
+// instanceListOffset은 그 목록의 첫 dword 번호다.
 uint ParticleSpriteIndex(uint instanceId) {
     uint particleIndex = instanceId;
     [branch]
     if ((MeshDraw.drawFlags & MESH_DRAW_FLAG_PARTICLE_IDENTITY) == 0u) {
-        particleIndex = GpuSceneInstanceIndex(instanceId);
+        particleIndex = ParticleDataWord(MeshDraw.instanceListOffset + instanceId);
     }
 
     return particleIndex;

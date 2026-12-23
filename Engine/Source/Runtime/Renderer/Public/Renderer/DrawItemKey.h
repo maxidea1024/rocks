@@ -84,7 +84,8 @@ struct DrawItemKey {
     // 머티리얼을 묶는 pass(MaterialDepth·MaterialVelocity·BasePass)의 section 머티리얼이다. 위치
     // 전용 pass는 null이라 머티리얼이 달라도 같은 묶음이 된다.
     RenderMaterialId material;
-    // 메시 section 번호다.
+    // 메시 section 번호다. Particles 행의 항목(메시가 null)은 입자 그리기 번호(ParticleDrawTable —
+    // 53.13절 FU13)다.
     uint32 section = 0;
 
     bool operator==(const DrawItemKey&) const noexcept = default;

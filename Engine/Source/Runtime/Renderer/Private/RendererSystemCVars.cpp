@@ -39,6 +39,19 @@ constinit CVar<float> ViewDistanceScaleVar =
               "world position offset disable distance (UE r.ViewDistanceScale).")
         .Range(0.0f, 1000.0f);
 
+constinit CVar<int32> ParticlesMaxValuesVar =
+    cvar::Var("render.particles.max_values", 4 * 1024 * 1024)
+        .Help("Particle values (one float or two half floats each) uploaded per frame at most. "
+              "Particle batches that read values above it are not drawn.")
+        .Range(0, 64 * 1024 * 1024);
+
+constinit CVar<int32> ParticlesRadixSortThresholdVar =
+    cvar::Var("render.particles.radix_sort_threshold", 400)
+        .Help("Particle batches with more visible particles than this use radix sort, smaller "
+              "ones a comparison sort. -1 always uses the comparison sort (UE "
+              "Niagara.RadixSortThreshold).")
+        .Range(-1, 16 * 1024 * 1024);
+
 constinit CVar<int32> ShadowQualityVar =
     cvar::Var("render.shadow.quality", 5)
         .Help("Shadow filter quality: 0 no dynamic shadows, 1 nearest texel, 2 bilinear, 3 3x3 "
@@ -416,7 +429,8 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::RectLightAtlasMaxResolutionVar, cvars::IesAtlasResolutionVar,
         cvars::IesAtlasMaxProfileCountVar, cvars::LightFunctionAtlasVar,
         cvars::LightFunctionMaxLightCountVar, cvars::LightMinScreenRadiusVar,
-        cvars::LightMaxDrawDistanceScaleVar, cvars::ViewDistanceScaleVar);
+        cvars::LightMaxDrawDistanceScaleVar, cvars::ViewDistanceScaleVar,
+        cvars::ParticlesMaxValuesVar, cvars::ParticlesRadixSortThresholdVar);
 }
 
 RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
@@ -451,6 +465,8 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.lightDistance.minScreenRadius = cvars::LightMinScreenRadiusVar.Get();
     settings.lightDistance.maxDrawDistanceScale = cvars::LightMaxDrawDistanceScaleVar.Get();
     settings.viewDistanceScale = cvars::ViewDistanceScaleVar.Get();
+    settings.particles.maxValues = static_cast<uint32>(cvars::ParticlesMaxValuesVar.Get());
+    settings.particles.radixSortThreshold = cvars::ParticlesRadixSortThresholdVar.Get();
     return settings;
 }
 

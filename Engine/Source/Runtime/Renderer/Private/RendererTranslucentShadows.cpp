@@ -151,6 +151,7 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
     }
 
     const Vec3d sortOrigin = views.IsEmpty() ? Vec3d() : views[0].view.cameraLocation;
+    particles_.BeginView(ParticleSortView{sortOrigin, Vec3d(1.0, 0.0, 0.0), false});
     uint32 skipped = 0;
     for (usize index = 0; index < translucentShadows_.shadows.Size(); ++index) {
         const TranslucentShadowSetup& setup = translucentShadows_.shadows[index];
@@ -162,10 +163,10 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
 
         range.offset = static_cast<uint32>(translucentShadows_.batches.Size());
         const uint32 row = setup.instanceRow;
-        auto appended = AppendTranslucentBatches(scene, gpuScene, Span<const uint32>(&row, 1),
-                                                 MeshPass::Translucent, sortOrigin,
-                                                 maxInstanceIndices_, *allocator_, instanceIndices_,
-                                                 translucentShadows_.batches, &instanceCandidates_);
+        auto appended = AppendTranslucentBatches(
+            scene, gpuScene, Span<const uint32>(&row, 1), MeshPass::Translucent, sortOrigin,
+            maxInstanceIndices_, *allocator_, instanceIndices_, translucentShadows_.batches,
+            &instanceCandidates_, 0, &particles_, true);
         if (!appended) {
             return Result<void>::Failure(appended.Error());
         }
