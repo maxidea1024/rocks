@@ -45,6 +45,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SmartObjectCollectionComponent::entries_",
+      "id": "b0e59dbb1bc343d9901f317994dd7fdb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectCollectionEntry::component",
+      "id": "37d0bd73131d46ef88a145de2dc2fef9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectCollectionEntry::definitionAsset",
+      "id": "eaa350a64b8f46eeb2fb559c17c6328c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectCollectionEntry::definitionParameters",
+      "id": "79322138d4464e639a864158efaa39da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectCollectionEntry::transform",
+      "id": "d5bb9f0d7f3944c7864a196a4ca82255",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectComponent::canBePartOfCollection",
+      "id": "1acb36fbca704373ae35c532dd83c41c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SmartObjectComponent::definitionAsset_",
       "id": "24cfabde753146f184b7a52585c8de30",
       "aliases": [],
@@ -653,6 +695,13 @@
       "retired": false
     },
     {
+      "kind": "subobject",
+      "name": "rocks::SmartObjectCollection::collectionComponent",
+      "id": "9e458134143c4276bedcd8f9502bc9a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::MatchActorTagsCondition",
       "id": "b64672ae52af46da914b9e255d13d3de",
@@ -705,6 +754,27 @@
       "kind": "type",
       "name": "rocks::SmartObjectClaimPriority",
       "id": "4c68c7d75ed34810864a052d318e6e50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SmartObjectCollection",
+      "id": "944595ae40b24d199ed856b34e0ce1f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SmartObjectCollectionComponent",
+      "id": "9a706683173f418897f59ff5509d0a9a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SmartObjectCollectionEntry",
+      "id": "c0286de55dfb4962ac07b632b1226a58",
       "aliases": [],
       "retired": false
     },

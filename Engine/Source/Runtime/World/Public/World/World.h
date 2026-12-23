@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/TypeTraits.h>
 #include <Collision/CollisionProfileTable.h>
 #include <Config/CVarDefinition.h>
@@ -2175,6 +2176,18 @@ public:
     //   if (applied) { orphaned = applied.Value().orphaned; }
     Result<LevelExpandedReferenceResult> ApplyLevelExpandedReferences(ObjectHandle level,
                                                                       bool cooked) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // level의 Component마다 Component::OnLevelSaving을 부른다(Docs/Design/LevelPackage 6.3절).
+    // 펼친 prefab의 것도 부른다. 저장·Tryout 복사가 배치 기록을 다시 만들기 앞에 부른다. World가
+    // 안전 지점(IsSettled)이어야 한다.
+    //
+    // 오류: 안전 지점이 아니거나(파괴를 기다리는 Level도 이것이다) 알림을 받은 쪽이
+    // Actor·Component를 만들거나 없앰 Busy(뒤의 것은 Error 로그), 없는 객체 StaleHandle, Level이
+    // 아닌 객체 TypeMismatch, OnLevelSaving의 첫 오류(Error 로그), 할당 실패. 앞서 알린 Component의
+    // 값과 알림이 바꾼 구조는 되돌리지 않는다. 부착 변경은 찾지 않는다.
+    Result<void> NotifyLevelSaving(ObjectHandle level) noexcept;
+#endif
 
     // level의 배치 기록을 다시 만든다(레벨 저장 직전 — LevelAssetsEditor SaveLevel·SaveLevelCopy가
     // purpose Save로, Tryout 복제 직전 SyncLevelsForTryout이 Tryout으로 부른다 — hook에 그대로

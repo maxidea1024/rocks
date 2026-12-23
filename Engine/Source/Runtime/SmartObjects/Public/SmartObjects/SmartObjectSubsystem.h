@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
@@ -34,7 +35,9 @@
 
 namespace rocks {
 
+class SmartObjectCollectionComponent;
 class SmartObjectComponent;
+struct SmartObjectCollectionEntry;
 struct SmartObjectRuntime;
 struct SmartObjectSlotRuntime;
 struct SmartObjectWorldState;
@@ -100,15 +103,28 @@ public:
     // 실패.
     Result<void> Register(SmartObjectComponent& component) noexcept;
 
-    // component의 객체를 없애고 묶음을 푼다. 등록하지 않았으면 아무 일도 없다. 오류: 고치기 금지
-    // 구간이면 Busy.
+    // component의 객체를 없애고 묶음을 푼다. 모음의 객체는 없애지 않고 점유만 중단한다(7.4절).
+    // 등록하지 않았으면 아무 일도 없다. 오류: 고치기 금지 구간이면 Busy.
     Result<void> Unregister(SmartObjectComponent& component) noexcept;
+
+    // collection의 항목마다 객체를 만들거나, 이미 등록된 컴포넌트의 객체를 모음에 넣는다(7.4절).
+    // 시작 전이면 시작할 때 컴포넌트보다 먼저 한다. 만들지 못한 항목은 Error 로그 뒤 건너뛴다.
+    // 보통 SmartObjectCollectionComponent가 스스로 부른다. 오류: AlreadyExists, NotReady(CVar가
+    // 꺼졌거나 collection이 World에 등록되지 않았다), ShuttingDown, 레벨을 읽지 못함, 할당 실패.
+    Result<void> Register(SmartObjectCollectionComponent& collection) noexcept;
+
+    // collection이 남기던 객체를 놓는다. 컴포넌트가 없는 것은 없애고, 있는 것은 보통 객체가
+    // 된다. 등록하지 않았으면 아무 일도 없다. 오류: 고치기 금지 구간이면 Busy.
+    Result<void> Unregister(SmartObjectCollectionComponent& collection) noexcept;
 
     // 컴포넌트 없는 객체를 만든다. definition은 이 World의 Dictionary()로 만든 사본이어야 한다.
     // ownerData는 만든 쪽의 값이다(비어도 된다). 오류는 Register와 같다.
     Result<SmartObjectHandle> Create(SharedPtr<const SmartObjectTemplate> definition,
                                      const Transform& transform,
                                      InstancedStruct<> ownerData = {}) noexcept;
+
+    // object를 모음이 남기는지다. 옛 handle이면 거짓이다.
+    bool IsInCollection(SmartObjectHandle object) const noexcept;
 
     // 객체를 없앤다. 예약과 점유를 모두 중단한다. 없애는 중이면 그대로 성공이다. 오류: StaleHandle.
     Result<void> Destroy(SmartObjectHandle object) noexcept;
@@ -118,6 +134,10 @@ public:
 
     // component가 움직였다. 다음 찾기나 위치 읽기, 늦어도 이 subsystem의 Tick에 반영한다.
     void MarkMoved(const SmartObjectComponent& component) noexcept;
+
+    // 묶이기 전에 파괴되는 component를 기다리던 모음의 객체를 없앤다(7.4절). 없으면 아무
+    // 일도 없다. 컴포넌트가 스스로 부른다. 오류: 고치기 금지 구간이면 Busy, 고정 id를 만들지 못함.
+    Result<void> DestroyUnbound(const SmartObjectComponent& component) noexcept;
 
     // 정의의 실행 사본을 만들 때 쓸 태그 사전이다. World에 사전이 없으면 빈 사전이다.
     const tags::TagDictionary& Dictionary() const noexcept;
@@ -138,8 +158,8 @@ public:
                                              InstancedStruct<> userData = {}) noexcept;
 
     // 예약한 자리를 쓰기 시작한다. behaviorClass는 SmartObjectBehaviorDefinition 파생이다. 오류:
-    // StaleHandle, NotReady(객체가 꺼짐), NotFound(그 행동이 없다), InvalidArgument(이 예약의
-    // 자리가 아니거나 이미 점유했다).
+    // StaleHandle, NotReady(객체가 꺼졌거나, 모음의 객체인데 컴포넌트의 레벨이 없음), NotFound(그
+    // 행동이 없다), InvalidArgument(이 예약의 자리가 아니거나 이미 점유했다).
     Result<SmartObjectOccupancy> OccupySlot(const SmartObjectClaimHandle& claim,
                                             TypeId behaviorClass) noexcept;
 
@@ -409,8 +429,27 @@ private:
                                      ObjectHandle component) noexcept;
     Result<void> RegisterNow(SmartObjectComponent& component) noexcept;
     void RegisterPending() noexcept;
+
+    // 시작하면서 모아 둔 모음을 등록 순서로 만든다.
+    void AddPendingCollections() noexcept;
+    Result<void> AddCollection(SmartObjectCollectionComponent& collection) noexcept;
+    // entry가 가리키는 컴포넌트의 고정 id다. levelInstance는 모음의 레벨 인스턴스 GUID다.
+    static Guid EntryId(const SmartObjectCollectionEntry& entry,
+                        const Guid& levelInstance) noexcept;
+    // id의 객체를 component와 묶는다. 정의가 다르면 Warning 뒤 그 객체를 없애고, 남기던 모음을
+    // collection에 준다. 묶었으면 참이다.
+    Result<bool> BindToCollection(const Guid& id, SmartObjectComponent& component,
+                                  ObjectHandle& collection) noexcept;
+    // 묶이지 않은 object를 component와 묶고 알린다.
+    Result<void> Bind(SmartObjectHandle object, SmartObjectComponent& component) noexcept;
+    // 모음의 객체에서 컴포넌트를 풀고 점유한 자리를 중단한다. 예약은 남는다.
+    void Detach(SmartObjectHandle object) noexcept;
+    // 부르는 쪽이 byCollectionId의 자리를 잡아 둔다.
+    void LinkCollectionId(SmartObjectHandle object, const Guid& id,
+                          ObjectHandle collection) noexcept;
+
     void DestroyNow(SmartObjectHandle object) noexcept;
-    // 조건을 끝내고 컴포넌트를 푼다.
+    // 조건을 끝내고 컴포넌트를 푼다. 알림을 받은 쪽이 object를 없앴으면 거기서 그친다.
     void Unbind(SmartObjectHandle object) noexcept;
     // 객체와 자리의 조건을 활성화한다. 실패한 것은 평가할 때 다시 한다.
     void ActivateConditions(SmartObjectHandle object) noexcept;

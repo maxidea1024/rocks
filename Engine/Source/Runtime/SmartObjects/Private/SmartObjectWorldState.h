@@ -3,6 +3,7 @@
 #include "SmartObjectRuntime.h"
 #include "SmartObjectSpatialIndex.h"
 
+#include <Base/Guid.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/SlotArray.h>
 #include <Tags/TagDictionary.h>
@@ -20,11 +21,19 @@ enum class SmartObjectPhase : uint8 {
     Ending
 };
 
+// 등록한 모음 하나다(Docs/Design/SmartObject 7.4절).
+struct SmartObjectCollectionRecord {
+    // 등록을 부른 순서다.
+    uint64 order = 0;
+    // 모음의 레벨 인스턴스 GUID다. 객체를 만들 때 정한다. 풀 때는 레벨에 묻지 못할 수 있다.
+    Guid levelInstance;
+};
+
 // SmartObjectSubsystem의 상태다.
 struct SmartObjectWorldState {
     explicit SmartObjectWorldState(Allocator& allocator) noexcept
         : noTags(allocator), objects(allocator), index(allocator), pending(allocator),
-          moved(allocator) {
+          collections(allocator), byCollectionId(allocator), moved(allocator) {
     }
 
     // World에 태그 사전이 없을 때 쓰는 빈 사전이다. 객체의 집합들보다 먼저 만들고 나중에 없앤다.
@@ -34,6 +43,10 @@ struct SmartObjectWorldState {
     SmartObjectSpatialIndex index;
     // 시작을 기다리는 컴포넌트와 등록을 부른 순서다.
     HashMap<ObjectHandle, uint64> pending;
+    // 등록한 모음이다. World가 다시 시작해도 남는다.
+    HashMap<ObjectHandle, SmartObjectCollectionRecord> collections;
+    // 고정 id로 찾는 객체다. canBePartOfCollection을 켠 컴포넌트와 모음의 객체만 있다.
+    HashMap<Guid, SmartObjectHandle> byCollectionId;
     // 움직였는데 색인에 반영하지 않은 객체다. 그사이 없어진 것도 있다.
     Array<SmartObjectHandle> moved;
     // moved에 넣지 못했거나 색인에 반영하지 못한 객체가 있다. 객체의 moved 표지로 찾는다.

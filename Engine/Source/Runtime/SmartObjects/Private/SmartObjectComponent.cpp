@@ -282,6 +282,11 @@ void SmartObjectComponent::ApplyLoadedDefinition(
 
 // --- 등록 ---
 
+Transform SmartObjectComponent::SmartObjectTransform() const noexcept {
+    // UE FTransform과 같이 성분별로 읽는다.
+    return Transform(WorldQuaternion(), WorldLocation(), WorldScale3D());
+}
+
 void SmartObjectComponent::RegisterSmartObject() noexcept {
     SmartObjectSubsystem* const objects = Subsystem();
     if (!definition_ || objects == nullptr) {
@@ -336,9 +341,15 @@ void SmartObjectComponent::OnDestroy(EndPlayReason reason) noexcept {
     if (reason == EndPlayReason::Destroyed) {
         // OnUnregister보다 먼저 온다. 아래 event를 받은 쪽이 다시 등록하지 못하게 한다.
         active_ = false;
-        if (SmartObjectSubsystem* const objects = Subsystem();
-            objects != nullptr && object_.IsSet()) {
-            (void)objects->Destroy(object_);
+        if (SmartObjectSubsystem* const objects = Subsystem()) {
+            // 정의를 기다리다 파괴되면 아직 묶이지 않았다.
+            const auto destroyed =
+                object_.IsSet() ? objects->Destroy(object_) : objects->DestroyUnbound(*this);
+            if (!destroyed && destroyed.Error() != ErrorCode::StaleHandle) {
+                Log::Error(LogSmartObjects,
+                           "The smart object of the destroyed actor {Owner} remains: {Error}",
+                           GetWorld().GetEntityId(GetOwner()), ErrorCodeName(destroyed.Error()));
+            }
         }
     }
 

@@ -115,6 +115,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::smart_object_fixture::TestEditorSmartObjectComponent",
+      "id": "62373eee0e2d41bbad8b2198cac008d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::smart_object_fixture::TestIntrudingUser",
       "id": "518e447574784e22b6b91de9dfc96b70",
       "aliases": [],

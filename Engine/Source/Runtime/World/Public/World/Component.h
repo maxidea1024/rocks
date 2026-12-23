@@ -403,6 +403,13 @@ protected:
     virtual Result<void> AddLinkedFields(Guid field, EditCompanions& out) const noexcept;
     // 편집된 값을 범위 안으로 옮기고 함께 바뀌는 필드를 쓴다(UE PostEditChangeProperty).
     virtual Result<void> SettleEditedField(Guid field) noexcept;
+
+    // 이 Component의 레벨을 저장하거나 Tryout으로 복사하기 바로 앞에 부른다(UE PreSave —
+    // World::NotifyLevelSaving). 다른 객체에서 계산해 저장하는 값을 여기서 채운다. 자기 필드만
+    // 고친다. 오류면 저장이 실패한다.
+    virtual Result<void> OnLevelSaving() noexcept {
+        return Result<void>::Success();
+    }
 #endif
 
     // 값을 쓴 뒤 통지가 실패했음을 남긴다.

@@ -119,7 +119,9 @@ Result<SmartObjectOccupancy> SmartObjectSubsystem::OccupySlot(const SmartObjectC
         return Output::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (!object->IsEnabled()) {
+    // 레벨이 언로드된 모음의 객체에는 상호작용할 Actor가 없다(7.4절).
+    const bool isUnloaded = !object->collection.IsNull() && object->component.IsNull();
+    if (!object->IsEnabled() || isUnloaded) {
         return Output::Failure(ErrorCode::NotReady);
     }
 

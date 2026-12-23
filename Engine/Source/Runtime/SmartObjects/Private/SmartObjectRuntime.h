@@ -69,6 +69,10 @@ struct SmartObjectRuntime {
     SharedPtr<const SmartObjectTemplate> definition;
     Transform transform;
     ObjectHandle component;
+    // 이 객체를 남기는 모음 컴포넌트다(7.4절). 없으면 비었다.
+    ObjectHandle collection;
+    // 레벨이 다시 로드돼도 같은 id다. 모음에 들 수 있는 객체만 있다.
+    Guid collectionId;
     InstancedStruct<> ownerData;
     tags::TagIdSet tags;
     Array<SmartObjectTagWatcher> watchers;
@@ -88,6 +92,8 @@ struct SmartObjectRuntime {
     // 색인을 옮기지 못한 것을 이미 알렸다.
     bool moveFailed = false;
     bool destroying = false;
+    // ComponentUnbound를 이미 보냈고 아직 컴포넌트를 풀지 않았다.
+    bool unbinding = false;
 };
 
 } // namespace rocks

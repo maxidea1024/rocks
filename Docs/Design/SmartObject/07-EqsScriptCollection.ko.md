@@ -161,12 +161,55 @@ class SeatFinder : AiController {
 
 ### 7.4 모음(SMO8b)
 
-월드 스트리밍에서 언로드된 레벨의 객체도 찾을 수 있게 하는 목록이다(UE `ASmartObjectPersistentCollection`). 예: 마을에 가까이 가기 전에 군중이 벤치를 예약한다.
+월드 스트리밍에서 언로드된 셀의 객체도 찾고 예약하게 하는 목록이다(UE `ASmartObjectPersistentCollection`). 예: 마을에 가까이 가기 전에 군중이 벤치를 예약한다.
 
-- 컴포넌트의 `canBePartOfCollection`(거짓)이 켜진 것만 든다.
-- 쿠킹이 World마다 목록(고정 id, 정의, transform, 경계, 태그)을 만들어 늘 로드되는 레벨에 둔다. 고정 id는 Entity GUID와 컴포넌트 GUID를 합친 값이다.
-- 레벨이 로드되면 컴포넌트가 같은 id의 객체에 묶이고, 레벨이 언로드되면 풀리기만 한다. 그때 점유한 자리는 `SlotInvalidated`로 중단하고, 예약만 한 자리는 남긴다(SMOD10). 객체의 Actor가 파괴되면 모음에서도 없앤다. UE는 파괴된 객체도 모음에 남긴다. 모음에 들지 않은 객체는 4.3절처럼 없어진다.
-- 묶임과 풀림은 event `ComponentBound`·`ComponentUnbound`로 안다(4.8절). 조건은 4.10절처럼 다시 활성화한다.
-- 시험: 언로드·Actor 파괴·World 끝 셋에서 예약한 자리와 점유한 자리의 결과, 다시 로드한 뒤 이어지는 예약.
+쓰는 법: 레벨에 `SmartObjectCollection` Actor를 하나 놓고, 넣을 컴포넌트의 `canBePartOfCollection`(거짓)을 켠다. 레벨을 저장하면 목록이 채워진다.
 
-쿠킹 단계와 레벨 배치는 월드 스트리밍 세부 설계와 함께 정한다.
+#### 데이터
+
+- `SmartObjectCollection`(Actor): 공간 로드를 끈다. 스트리밍 레벨에서 늘 로드되는 본문에 남는다. 목록은 `SmartObjectCollectionComponent`가 가진다.
+- `SmartObjectCollectionEntry`: 대상 컴포넌트(`SoftEntityId`), 정의 에셋, 바꾼 매개변수(7.3절), 월드 transform. 경계와 태그는 두지 않는다. 정의에서 다시 계산하므로 저장 뒤에 정의를 고쳐도 낡지 않는다. UE는 목록에도 적어 둔다.
+- 목록은 편집기에서 읽기 전용이고 (entity, 경로) 순으로 둔다. 같은 레벨을 다시 저장하면 byte가 같다.
+
+#### 저장할 때 모으기
+
+쿠킹이 아니라 저장이 모은다. 쿠킹은 prefab 배치를 펼치지 않아 그 안의 컴포넌트를 볼 수 없다. 저장하는 편집 World에는 펼친 Actor가 있다. UE도 편집기에서 모은다.
+
+- 컴포넌트에 가상 함수 `Component::OnLevelSaving()`을 더한다(UE `PreSave`). 에디터 데이터가 있는 빌드에만 있다. `World::NotifyLevelSaving(level)`이 그 Level의 컴포넌트마다 부른다. 저장·레벨 사본·Tryout이 배치 기록을 맞추기 앞에 부른다. 함수는 자기 필드만 고친다. Actor나 컴포넌트를 만들거나 없애면 `Busy`다. 오류는 저장의 실패다.
+- 모으는 것: 같은 Level의 `SmartObjectComponent` 가운데 `canBePartOfCollection`이 켜졌고, 정의 에셋이 있고, EditorOnly가 아니고, 월드 층이 모음 Actor와 같은 것. 펼친 prefab의 것도 든다. 레벨 인스턴스 안의 것은 그 Level의 모음에 든다. 정의가 하위 객체 경로면 컴포넌트도 로드하지 않으므로 Warning 뒤 뺀다.
+- 월드 층: 두 Actor의 층 집합(에셋 id. 순서와 겹침은 보지 않는다)이 같아야 한다. 층이 꺼지면 모음과 객체가 함께 사라져야 하기 때문이다. 층에 든 Actor를 모으려면 같은 층들에 든 모음을 하나 더 놓는다. 배치에서 펼친 Actor는 스트리밍처럼 배치의 첫 Actor의 층을 쓴다(WorldStreaming 2.5절). UE는 층에 든 모음이 그 층 가운데 하나라도 든 Actor를 모은다. 그러면 켜진 층이 서로 다를 때 없는 Actor의 객체가 남으므로 따르지 않는다. `Editor` 종류 층도 층으로 친다. `SmartObjects`는 층 에셋의 종류를 읽지 않는다.
+- 한 Level에 월드 층이 같은 모음이 둘 이상이면 Entity GUID가 가장 작은 것만 채우고 나머지는 비운 뒤 Warning을 남긴다. 한 Actor에 둘이면 앞의 컴포넌트만 채운다.
+
+#### 고정 id
+
+`DeriveGuid("Rocks.SmartObjects.CollectionObject.v1", World Entity ID, subPath)`다. 목록의 값은 모음의 Level 기준이다. 레벨 인스턴스면 `World::GetLevelInstanceGuid`로 World Entity ID를 만들고, transform에는 `World::GetLevelTransform`을 적용한다. 스트리밍 셀은 인스턴스 GUID가 없으므로 주 Level과 id가 같다. `canBePartOfCollection`이 켜진 컴포넌트만 등록할 때 id를 계산한다.
+
+#### 런타임
+
+| 때 | 동작 |
+|---|---|
+| 모음이 등록됨 | 정의를 모두 로드할 때까지 Actor의 시작을 미룬다. 다 되면 항목마다 컴포넌트 없는 객체를 만든다. 로드하지 못한 항목은 Warning 뒤 건너뛴다. 등록한 동안 정의 에셋의 새 판이 와도 바꾸지 않고, 다음 등록부터 쓴다. 같은 id의 객체가 컴포넌트로 이미 등록됐으면 그 객체를 모음에 넣는다. 다른 모음의 객체면 Warning 뒤 건너뛴다 |
+| World가 시작함 | 모음을 먼저, 컴포넌트를 그다음에 등록한다 |
+| 컴포넌트가 등록됨 | 같은 id의 객체가 있으면 묶는다. 위치는 컴포넌트의 것으로 옮긴다. 조건을 비활성화한 뒤 새 주인으로 활성화하고 `ComponentBound`를 보낸다 |
+| 정의가 목록과 다름 | 저장한 뒤 바뀐 것이다. Warning을 남기고 옛 객체를 없앤 뒤 컴포넌트의 정의로 새로 만들어 모음에 넣는다 |
+| 레벨이 언로드됨 | `ComponentUnbound`를 보내고, 조건을 비활성화하고, 마지막 위치를 남긴 뒤 푼다. 이어서 점유한 자리만 번호 순서로 중단한다(4.5절). 예약, 태그, 켜짐, 끈 까닭은 남는다(SMOD10) |
+| Actor나 컴포넌트가 파괴됨 | 객체를 없앤다(4.3절). 정의를 기다리느라 아직 묶이지 않았어도 없앤다. UE는 모음에 남긴다 |
+| 모음이 해제됨 | 묶이지 않은 객체는 없애고, 묶인 객체는 보통 객체가 된다 |
+| World가 끝남 | 모음의 객체도 예약까지 모두 중단하고 없앤다 |
+
+- 묶이지 않은 모음 객체도 찾고 예약할 수 있다. 점유는 `NotReady`다. 상호작용할 Actor가 없기 때문이다. UE는 점유를 막지 않는다. 코드가 `Create`로 만든 객체는 원래 컴포넌트가 없으므로 전처럼 점유할 수 있다.
+- 레벨이 언로드되는 알림을 받은 쪽이 모음을 풀면 그 객체는 남길 곳이 없으므로 없앤다.
+- 한계: 깨어나기 전에(`OnAwake` 앞) 파괴된 Actor와, 모음이 등록되기 전에 파괴된 Actor의 객체는 모음에 남는다. 파괴를 알 컴포넌트가 없기 때문이다. 셀이 다시 로드되면 묶인다.
+- 파괴된 Actor의 셀이 다시 로드되면 Actor가 다시 생긴다. 그때는 모음에 없는 보통 객체다.
+- 시작에 실패한 World는 컴포넌트처럼 모음도 다시 모은다(4.2절).
+- `SmartObjectSubsystem::IsInCollection(handle)`로 모음의 객체인지 안다.
+- `SmartObjects`는 WorldStreaming에 기대지 않는다. 셀은 보통 Level처럼 들어오고 나간다.
+
+#### 시험
+
+- 저장: 켠 컴포넌트만 듦, 정의 없음과 EditorOnly 제외, 펼친 prefab, 월드 층, 옮겨 편입한 레벨, 하위 객체 경로의 정의, 다시 저장한 byte가 같음, 모음 둘(한 Actor에 둘도), 레벨 사본과 Tryout, hook의 오류와 구조 변경.
+- 묶기: World 시작(실패한 뒤 다시 시작도), 늦은 로드, 컴포넌트가 먼저인 경우, 정의가 다른 경우, 레벨 인스턴스의 id와 transform. 스트리밍 셀은 보통 Level처럼 편입하고 없애므로 Level로 확인한다.
+- 알림: 묶고 푸는 알림 안에서 객체를 없애기, 등록을 다시 풀기, 모음을 풀기, 예약을 놓기, 비운 자리를 다시 예약하기.
+- 풀기: 옮긴 뒤 바로 언로드된 객체 찾기, 로드 중 파괴. 언로드·Actor 파괴·World 끝·모음 해제에서 예약한 자리와 점유한 자리의 결과. 다시 로드한 뒤 이어지는 예약과 점유. 알림을 받은 쪽이 예약을 풀거나 객체를 없애거나 다시 예약하는 경우.
+- 조건: 묶기 전에 평가하고 묶은 뒤, 푼 뒤의 `SmartObjectActor`(4.10절).
+- 묶이지 않은 객체의 점유 `NotReady`, 정의 로드 실패.

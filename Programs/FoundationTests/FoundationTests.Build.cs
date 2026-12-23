@@ -172,9 +172,10 @@ public abstract class TestsModule : ModuleRules
         // The smart object tests (Docs/Design/SmartObject section 3.7) build templates from the fixture behaviors, round trip the asset package
         // and set the default policies through the config test support. The runtime tests (sections 4.10 and 4.11) test the tags of the fixture tag
         // owner actor, load cooked definitions into a world with the cooked scene support of the AI tests and edit the component definition field.
-        // The entrance tests (section 5.5) use a world with physics, a navmesh and a character.
+        // The entrance tests (section 5.5) use a world with physics, a navmesh and a character. The collection tests (section 7.4)
+        // save a level with an editor-only actor.
         ["SmartObjects"] = ["SmartObjectsTestFixtures", "WorldConditionsTestFixtures", "Ai", "AiTestFixtures", "AssetTestFixtures", "Config", "ConfigTestFixtures",
-            "ContentHashing", "EngineAssets", "Gameplay", "Navigation", "Physics"],
+            "ContentHashing", "EngineAssets", "Gameplay", "Navigation", "Physics", "WorldTestFixtures"],
         // The gameplay interaction tests (Docs/Design/SmartObject section 6.6) run trees of the StateTree test scene on slots of the smart object
         // test world. The AI and behavior tree task tests move an agent on a navigation mesh with the scenes of the Ai and GameplayStateTree tests.
         // The Sparks tests (section 7.2) compile programs (test only, SR-D1) and run them in that world with a script session.

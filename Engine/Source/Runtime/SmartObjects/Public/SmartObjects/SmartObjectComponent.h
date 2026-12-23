@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Core/Math/Transform.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
@@ -78,6 +79,16 @@ public:
     const SharedPtr<const SmartObjectTemplate>& Definition() const noexcept {
         return definition_;
     }
+
+    // 자리가 기준으로 삼는 지금의 World transform이다. 부모의 비균일 scale이 만든 shear는 버린다.
+    Transform SmartObjectTransform() const noexcept;
+
+    // 레벨의 SmartObjectCollection이 이 객체를 모은다(UE bCanBePartOfCollection — 7.4절). 켜면
+    // 레벨이 언로드된 동안에도 찾고 예약할 수 있다. 등록할 때 읽는다.
+    ROCKS_PROPERTY(Edit, Category = "Smart Object",
+                   Help = "Lets a Smart Object Collection of the level keep this object while the "
+                          "level is unloaded.")
+    bool canBePartOfCollection = false;
 
     // 등록한 객체다. 등록하지 않았으면 빈 값이다.
     SmartObjectHandle SmartObject() const noexcept {

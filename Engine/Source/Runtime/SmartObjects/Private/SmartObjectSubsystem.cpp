@@ -1,3 +1,4 @@
+#include "SmartObjectCollectionId.h"
 #include "SmartObjectWorldState.h"
 #include "SmartObjectsLog.h"
 #include "SmartObjectsSettingsRegistration.h"
@@ -11,7 +12,7 @@
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::SmartObjectSubsystem)
 
 // Smart Object의 수명이다: World의 시작과 끝, 등록, 만들기, 없애기, 옮기기(Docs/Design/SmartObject
-// 4.2·4.3·4.9절).
+// 4.2·4.3·4.9절). 모음은 SmartObjectSubsystemCollection.cpp에 있다.
 namespace rocks {
 
 namespace {
@@ -27,12 +28,6 @@ template <class T>
 bool EarlierSmartObject(const SmartObjectOrdered<T>& left,
                         const SmartObjectOrdered<T>& right) noexcept {
     return left.order < right.order;
-}
-
-// UE FTransform과 같이 성분별로 읽는다. 부모의 비균일 scale이 만든 shear는 버린다.
-Transform ReadComponentTransform(const SceneComponent& component) noexcept {
-    return Transform(component.WorldQuaternion(), component.WorldLocation(),
-                     component.WorldScale3D());
 }
 
 } // namespace
@@ -90,6 +85,7 @@ void SmartObjectSubsystem::OnWorldBeginPlay(World&) noexcept {
     }
 
     state_->phase = SmartObjectPhase::Running;
+    AddPendingCollections();
     RegisterPending();
 }
 
@@ -227,14 +223,38 @@ Result<void> SmartObjectSubsystem::RegisterNow(SmartObjectComponent& component) 
         }
     }
 
+    Guid id;
+    ObjectHandle collection;
+    if (component.canBePartOfCollection) {
+        const auto made = SmartObjectCollectionId(*world_, component.Handle());
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        id = made.Value();
+        const auto bound = BindToCollection(id, component, collection);
+        if (!bound || bound.Value()) {
+            return bound ? Result<void>::Success() : Result<void>::Failure(bound.Error());
+        }
+
+        if (auto reserved = state_->byCollectionId.Reserve(state_->byCollectionId.Count() + 1);
+            !reserved) {
+            return reserved;
+        }
+    }
+
     auto created =
-        Insert(component.Definition(), ReadComponentTransform(component), {}, component.Handle());
+        Insert(component.Definition(), component.SmartObjectTransform(), {}, component.Handle());
     if (!created) {
         return Result<void>::Failure(created.Error());
     }
 
     const SmartObjectHandle object = created.Value();
     component.object_ = object;
+    if (id != Guid{}) {
+        LinkCollectionId(object, id, collection);
+    }
+
     ActivateConditions(object);
     SmartObjectEvent event;
     event.object = object;
@@ -253,8 +273,13 @@ Result<void> SmartObjectSubsystem::Unregister(SmartObjectComponent& component) n
     }
 
     (void)state_->pending.Erase(component.Handle());
-    if (component.SmartObject().IsSet()) {
-        DestroyNow(component.SmartObject());
+    const SmartObjectHandle object = component.SmartObject();
+    // 레벨만 내려가고 게임은 계속될 때 모음의 객체는 남는다.
+    if (IsInCollection(object) && state_->phase == SmartObjectPhase::Running &&
+        world_->State() != WorldState::EndingPlay) {
+        Detach(object);
+    } else if (object.IsSet()) {
+        DestroyNow(object);
     }
 
     return Result<void>::Success();
@@ -359,6 +384,11 @@ void SmartObjectSubsystem::DestroyNow(SmartObjectHandle object) noexcept {
 
     // 여기부터 이 객체를 꺼내는 곳은 이 함수뿐이다. 콜백이 저장소를 옮길 수 있어 다시 찾는다.
     found->destroying = true;
+    if (found->collectionId != Guid{}) {
+        (void)state_->byCollectionId.Erase(found->collectionId);
+        found->collectionId = Guid{};
+    }
+
     const usize slotCount = found->slots.Size();
     Unbind(object);
     state_->index.Remove(state_->objects[ToSlotHandle(object)].proxy);
@@ -379,23 +409,34 @@ void SmartObjectSubsystem::DestroyNow(SmartObjectHandle object) noexcept {
 }
 
 void SmartObjectSubsystem::Unbind(SmartObjectHandle object) noexcept {
-    SmartObjectRuntime& found = state_->objects[ToSlotHandle(object)];
-    const ObjectHandle component = found.component;
+    SmartObjectRuntime* found = FindAny(object);
+    const ObjectHandle component = found->component;
     if (component.IsNull()) {
         DeactivateConditions(object);
         return;
     }
 
     // 컴포넌트에도 마지막 event를 보내고, 조건이 소유 Actor를 볼 수 있을 때 끝낸 뒤 푼다.
-    SmartObjectEvent event;
-    event.object = object;
-    event.reason = SmartObjectChangeReason::ComponentUnbound;
-    Send(event);
+    if (!found->unbinding) {
+        found->unbinding = true;
+        SmartObjectEvent event;
+        event.object = object;
+        event.reason = SmartObjectChangeReason::ComponentUnbound;
+        Send(event);
+        found = FindAny(object);
+        // 알림을 받은 쪽이 모음의 객체를 없앴다. 푸는 일도 그쪽이 마쳤다.
+        if (found == nullptr || found->component != component) {
+            return;
+        }
+    }
+
     DeactivateConditions(object);
     SmartObjectRuntime& unbound = state_->objects[ToSlotHandle(object)];
     // 뒤의 알림이 읽을 마지막 위치다.
     RefreshTransform(unbound);
-    unbound.moved = false;
+    // 모음에 남는 객체는 다음 FlushMoves가 색인을 옮긴다.
+    unbound.moved = unbound.moved && !unbound.destroying;
+    unbound.unbinding = false;
     unbound.component = ObjectHandle{};
     (void)world_->With<SmartObjectComponent>(component, [&](SmartObjectComponent& bound) noexcept {
         if (bound.object_ == object) {
@@ -453,7 +494,7 @@ void SmartObjectSubsystem::RefreshTransform(SmartObjectRuntime& object) const no
 
     (void)world_->With<SmartObjectComponent>(
         object.component, [&](const SmartObjectComponent& component) noexcept {
-            const Transform transform = ReadComponentTransform(component);
+            const Transform transform = component.SmartObjectTransform();
             if (transform.IsValid()) {
                 object.transform = transform;
             }

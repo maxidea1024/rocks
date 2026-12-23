@@ -1,5 +1,4 @@
-#include "SmartObjectAssetTestSupport.h"
-#include "SmartObjectParameterTestSupport.h"
+#include "SmartObjectParameterSeatScene.h"
 
 // 매개변수 값을 바꾼 컴포넌트들이 실행 사본을 나눠 쓰는 시험이다(Docs/Design/SmartObject 7.3절).
 namespace rocks::test {
@@ -9,52 +8,8 @@ namespace smart_object_shared_template_tests_file {
 namespace {
 
 using namespace smart_object_test;
-using Kind = PropertyBagPropertyType;
 
-constexpr uint64 Marker = 1;
-constexpr int64 DefaultMarker = 5;
-constexpr int64 GivenMarker = 6;
 constexpr usize SeatCount = 5;
-
-// 기본값이 DefaultMarker인 매개변수 Marker를 기본 행동의 marker에 넣는 정의 에셋이다.
-struct ParameterSeatScene final : AssetSeatScene {
-    bool PrepareDefinition() noexcept override {
-        PropertyBag& parameters = definitions.Definition()->parameters;
-        return AddParameter(definitions, parameters, Marker, "Marker", Kind::Int32) &&
-               parameters.SetInt64("Marker", DefaultMarker).IsOk() &&
-               Bind(definitions, Marker, behavior, {{TypeIdOf<TestSlotBehavior>(), "marker"}});
-    }
-
-    // component의 Marker를 value로 바꾼다.
-    ErrorCode Give(ObjectHandle component, int64 value) noexcept {
-        // 에셋 쪽 형식으로 만든 묶음은 World의 것이 될 수 없으므로 World의 형식으로 만든다.
-        World& current = world.Current();
-        SmartObjectDefinitionParameters changes(world.allocator);
-        PropertyBagPropertyDesc desc(world.allocator);
-        desc.id = ParameterId(Marker);
-        desc.valueType = Kind::Int32;
-        if (!desc.name.TryAssign("Marker") ||
-            !changes.values.AddProperties(current.Objects().Types(), world.allocator,
-                                          Span<const PropertyBagPropertyDesc>(&desc, 1)) ||
-            !changes.values.SetInt64("Marker", value) ||
-            !changes.overrides.TryPushBack(ParameterId(Marker))) {
-            platform::Fatal("Test parameters could not be made");
-        }
-
-        ErrorCode error = ErrorCode::None;
-        (void)On(component, [&](SmartObjectComponent& target) noexcept {
-            const auto set = target.SetDefinitionParameters(changes);
-            error = set ? ErrorCode::None : set.Error();
-            return true;
-        });
-        return error;
-    }
-
-    int32 MarkerAt(ObjectHandle component) noexcept {
-        const auto definition = DefinitionOf(component);
-        return definition ? MarkerOf(definition->FindBehavior(0, TypeIdOf<TestSlotBehavior>())) : 0;
-    }
-};
 
 } // namespace
 

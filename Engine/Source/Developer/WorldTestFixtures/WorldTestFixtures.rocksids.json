@@ -1354,6 +1354,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::LevelSavingComponent::notices",
+      "id": "f0357f968fbd481196f1b2314f70f1cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::LinkedLevelScript::editorTarget",
       "id": "087f2a7afc6341e2bf6b4c82dccf020a",
       "aliases": [],
@@ -2329,6 +2336,13 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::world_fixture::LevelSavingActor::saving",
+      "id": "37a559cea9364bf1bc182d6f95d4a614",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::world_fixture::NativeSubobjectActor::part",
       "id": "c835e482e2a44721a314afadd74260d5",
       "aliases": [],
@@ -2877,6 +2891,20 @@
       "kind": "type",
       "name": "rocks::world_fixture::InspectorProbeTint",
       "id": "6a8628d50be04402adb7840b767a895a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::LevelSavingActor",
+      "id": "888b3c9985774d13bc5ce007774f9eb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::LevelSavingComponent",
+      "id": "146e8e0d85af4d27a4a14e35176597ae",
       "aliases": [],
       "retired": false
     },
