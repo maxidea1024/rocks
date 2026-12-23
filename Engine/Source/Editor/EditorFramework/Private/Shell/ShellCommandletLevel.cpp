@@ -1,4 +1,4 @@
-// 명령이 쓸 레벨을 연다(Docs/Design/RocksStrata 53.3절).
+// 명령이 쓸 레벨을 열고 저장한다(Docs/Design/RocksStrata 53.3절).
 #include <EditorFramework/Shell/ShellCommandletContext.h>
 #include <EditorFramework/Shell/ShellCommandletLevel.h>
 
@@ -51,6 +51,12 @@ Result<bool> RefuseLevel(ShellCommandletContext& context, StringView format,
     return printed ? Result<bool>::Success(false) : Result<bool>::Failure(printed.Error());
 }
 
+// 창이 있는 셸이 프레임마다 하는 일이다. 편집 뒤에 미룬 것을 처리한다.
+void UpdateCommandletWorld(ShellCommandletContext& context) noexcept {
+    context.levels.UpdateWorldFrame(0.0);
+    context.worldServices.Tick();
+}
+
 } // namespace
 
 Result<bool> OpenCommandletLevel(ShellCommandletContext& context, StringView command,
@@ -84,9 +90,21 @@ Result<bool> OpenCommandletLevel(ShellCommandletContext& context, StringView com
                            path, ErrorCodeName(opened.Error()), AssetDiagnosticName(failure.code));
     }
 
-    // 창이 있는 셸의 첫 프레임이 하는 일이다.
+    UpdateCommandletWorld(context);
+    return Result<bool>::Success(true);
+}
+
+Result<bool> SaveCommandletLevel(ShellCommandletContext& context, StringView command,
+                                 StringView path) noexcept {
+    // 서비스의 처리가 World에 남긴 일까지 끝나야 저장할 수 있다.
+    UpdateCommandletWorld(context);
     context.levels.UpdateWorldFrame(0.0);
-    context.worldServices.Tick();
+    AssetDiagnostic failure;
+    if (auto saved = context.levels.Save(&failure); !saved) {
+        return RefuseLevel(context, "{}: the level {} could not be saved ({}, {})\n", command, path,
+                           ErrorCodeName(saved.Error()), AssetDiagnosticName(failure.code));
+    }
+
     return Result<bool>::Success(true);
 }
 

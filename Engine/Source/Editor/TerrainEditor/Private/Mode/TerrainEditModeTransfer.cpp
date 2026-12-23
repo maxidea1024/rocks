@@ -5,8 +5,8 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Import/TerrainExportPath.h"
+#include "../Import/TerrainHeightTransfer.h"
 #include "../TerrainEditorLog.h"
-#include "../Tools/TerrainToolTransaction.h"
 #include "TerrainEditText.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -19,25 +19,15 @@
 #include <Platform/File.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
-#include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <TerrainTools/Files/TerrainFileFormatRegistry.h>
 #include <TerrainTools/Files/TerrainHeightImage.h>
 #include <TerrainTools/World/TerrainBrushSpace.h>
-#include <TerrainTools/World/TerrainHeightExport.h>
-#include <TerrainTools/World/TerrainHeightImport.h>
-#include <World/World.h>
+#include <TerrainTools/World/TerrainImportPlacement.h>
 
 namespace rocks {
-
-namespace {
-
-// 레벨의 undo 메뉴에 보이는 이름이다(UE).
-constexpr StringView TransferImportTitle("Importing Terrain Heightmap");
-
-} // namespace
 
 // 크기가 다른 파일을 넣을지 물은 것이다. 답은 이것이 살아 있을 때만 듣는다.
 struct TerrainEditMode::ImportQuestion {
@@ -215,34 +205,14 @@ void TerrainEditMode::ImportNow(const TerrainHeightReading& reading) noexcept {
         return;
     }
 
-    IntRect changed;
-    TerrainToolTransaction transaction(*target_, TransferImportTitle);
-    const auto edit = [&](TerrainChangeSink& sink) noexcept -> Result<void> {
-        auto imported = ImportTerrainHeights(target_->GetWorld(), target_->TerrainGuid(),
-                                             target_->EditLayer(), reading.image, *placement, sink);
-        if (!imported) {
-            return Result<void>::Failure(imported.Error());
-        }
-
-        changed = imported.Value();
-        return Result<void>::Success();
-    };
-    if (auto applied = transaction.Run(TerrainToolTransaction::Edit::CreateLambda(edit));
-        !applied) {
-        // 다른 편집에 막혀 열지 못한 것은 Transaction이 이미 알렸다.
-        if (transaction.IsOpen() || applied.Error() != ErrorCode::Busy) {
-            Log::Error(LogTerrainEditor, "\"{Title}\" failed and was undone: {Error}",
-                       TransferImportTitle, ErrorCodeName(applied.Error()));
-        }
-
-        transaction.Cancel();
+    const Result<IntRect> changed = ApplyTerrainHeights(*target_, reading.image, *placement);
+    if (!changed) {
         NoteTransfer(ui::NoticeKind::Error, TerrainImportFailedText());
         return;
     }
 
-    transaction.Close();
     NoteTransfer(ui::NoticeKind::Info,
-                 changed.IsEmpty()
+                 changed.Value().IsEmpty()
                      ? TerrainImportUnchangedText()
                      : TerrainImportedText(TerrainFileDisplayName(reading.path.View())));
 }
@@ -326,19 +296,8 @@ Result<void> TerrainEditMode::StartExport() noexcept {
         }
     }
 
-    // 병합 높이는 마지막 병합의 결과다. 병합하지 못한 것이 남았으면 낡은 값을 쓰지 않는다.
-    if (TerrainEditorMerge* merge = target_->Merge(); !usesLayer && merge != nullptr) {
-        merge->Tick();
-        if (target_->Subsystem()->HasMergeRequests(target_->TerrainGuid())) {
-            return Result<void>::Failure(ErrorCode::NotReady);
-        }
-    }
-
     TerrainHeightImage image;
-    World& world = target_->GetWorld();
-    auto read = usesLayer ? ReadTerrainLayerHeights(world, target_->TerrainGuid(),
-                                                    target_->EditLayer(), image)
-                          : ReadTerrainMergedHeights(world, target_->TerrainGuid(), image);
+    auto read = ReadTerrainExportHeights(*target_, usesLayer, image);
     return read ? writer_.Start(path.View(), service_.FileFormats().FindHeight(path.View()),
                                 Move(image))
                 : Move(read);

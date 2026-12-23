@@ -7,14 +7,32 @@
 #include <Core/Text/String.h>
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainTools/Files/TerrainFileReport.h>
+#include <TerrainTools/Files/TerrainFileSize.h>
 #include <TerrainTools/Files/TerrainHeightFile.h>
+#include <TerrainTools/Files/TerrainHeightFormatRef.h>
 #include <TerrainTools/Files/TerrainHeightImage.h>
 
 namespace rocks {
 
-// 높이 파일 하나를 읽은 결과다(TerrainHeightReader가 만든다). 오류면 image의 값이 비어 있고
-// report에 까닭이 있다.
+namespace platform {
+
+class FileSystem;
+
+} // namespace platform
+
+// 높이 파일 하나를 읽은 결과다. 오류면 image의 값이 비어 있고 report에 까닭이 있다. 편집 모드는
+// TerrainHeightReader로 작업 스레드에서 읽고, 명령은 바로 읽는다.
+//
+// 사용 예:
+//   TerrainHeightReading reading;                       // path와 flipY를 채운다
+//   reading.Open(files, formats.FindHeight(path));
+//   if (!reading.report.IsError()) { reading.Read(files, terrainSize); }
 struct TerrainHeightReading {
+    // path를 열어 크기 후보를 알아낸다. 결과는 report에 있다.
+    void Open(platform::FileSystem& files, TerrainHeightFormatRef format) noexcept;
+    // wanted 크기로 읽고, 그런 후보가 없으면 첫 후보로 읽는다. 연 결과가 Error면 부르지 않는다.
+    void Read(platform::FileSystem& files, const TerrainFileSize& wanted) noexcept;
+
     String path{TerrainAllocator()};
     bool flipY = false;
     TerrainFileReport report;

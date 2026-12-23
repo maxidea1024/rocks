@@ -21,4 +21,13 @@ struct ShellCommandletContext;
 ROCKS_EDITORFRAMEWORK_API Result<bool>
 OpenCommandletLevel(ShellCommandletContext& context, StringView command, StringView path) noexcept;
 
+// 연 레벨을 저장한다. 편집 뒤에 미룬 World의 일을 한 번 처리한 뒤 저장한다. path는 까닭을 쓸 때의
+// 이름이다(OpenCommandletLevel에 준 것). 결과가 거짓이면 저장하지 못했고, 까닭은 위와 같이 썼다.
+// 오류도 위와 같다.
+//
+// 사용 예:
+//   auto saved = SaveCommandletLevel(context, "terrain-import", path);
+ROCKS_EDITORFRAMEWORK_API Result<bool>
+SaveCommandletLevel(ShellCommandletContext& context, StringView command, StringView path) noexcept;
+
 } // namespace rocks::editor

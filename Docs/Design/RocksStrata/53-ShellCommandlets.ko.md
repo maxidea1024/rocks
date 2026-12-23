@@ -30,7 +30,8 @@
 
 - `CommandletExtension{name, run, lease}`: 이름은 소문자, 숫자, `-`다. 빈 이름, 그 밖의 글자, 함수 없음은 InvalidArgument이고 같은 이름은 AlreadyExists다.
 - `ShellCommandletContext`: 할당자, 에셋 세션, 레벨 세션, 편집 World 서비스, 출력. `Print(stream, format, …)`가 한 줄을 쓴다.
-- `OpenCommandletLevel(context, path)`: 논리 경로의 레벨을 열고, 편집 World의 프레임 갱신과 서비스의 프레임 처리를 한 번 한다. 창이 있는 셸에서 첫 프레임이 하는 일이다. 까닭은 표준 오류에 한 줄로 쓴다.
+- `OpenCommandletLevel(context, command, path)`: 논리 경로의 레벨을 열고, 편집 World의 프레임 갱신과 서비스의 프레임 처리를 한 번 한다. 창이 있는 셸에서 첫 프레임이 하는 일이다. 까닭은 표준 오류에 한 줄로 쓴다.
+- `SaveCommandletLevel(context, command, path)`: 편집 뒤에 미룬 World의 일을 처리하고 저장한다. World가 안전 지점에 있지 않으면 저장이 Busy로 실패하므로, 명령은 레벨 세션의 `Save`를 바로 부르지 않는다.
 
 호스트가 쓰는 것은 `EditorShell`의 두 함수다. `CollectCommandlets(out)`는 등록된 이름을 담고, `RunCommandlet(args, output)`은 재료를 만들어 명령을 부르고 정리한다. 명령이 닫지 않은 레벨은 버리고 닫는다. 저장은 명령이 한다.
 
@@ -55,7 +56,7 @@
 |---|---|
 | 등록 | 이름 규칙, 같은 이름, 토큰을 놓은 뒤 사라짐, 목록의 순서 |
 | 부르기 | 인자와 출력과 종료 코드가 그대로 오감, 없는 이름은 NotFound |
-| 레벨 열기 | 틀린 경로, 없는 레벨, 레벨이 아닌 에셋의 까닭, 연 뒤의 World가 저장할 수 있는 상태 |
+| 레벨 열기와 저장 | 틀린 경로, 없는 레벨, 레벨이 아닌 에셋의 까닭, 고친 뒤 저장하고 다시 연 값 |
 | 호스트(프로세스) | 모르는 이름 2, 레벨이 없으면 1, 가져온 레벨을 다시 내보낸 파일이 같음 |
 
 ### 53.6 개정 이력

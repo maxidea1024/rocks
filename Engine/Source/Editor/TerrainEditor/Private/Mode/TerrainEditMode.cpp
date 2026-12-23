@@ -11,6 +11,7 @@
 #include "../Tools/TerrainRegionStep.h"
 #include "TerrainEditCommands.h"
 #include "TerrainEditDialogPrompter.h"
+#include "TerrainLayerBlock.h"
 
 #include <AssetDatabase/AssetService.h>
 #include <Core/Delegate.h>
@@ -587,23 +588,7 @@ TerrainEditBlock TerrainEditMode::ImageBlock() const noexcept {
 }
 
 TerrainEditBlock TerrainEditMode::LayerBlock() const noexcept {
-    const Result<TerrainEditLayerRefusal> refusal = target_->CheckEditLayer();
-    if (!refusal) {
-        return TerrainEditBlock::NoLayer;
-    }
-
-    switch (refusal.Value()) {
-    case TerrainEditLayerRefusal::None:
-        return TerrainEditBlock::None;
-    case TerrainEditLayerRefusal::Hidden:
-        return TerrainEditBlock::LayerHidden;
-    case TerrainEditLayerRefusal::Locked:
-        return TerrainEditBlock::LayerLocked;
-    case TerrainEditLayerRefusal::ReservedForSplines:
-        return TerrainEditBlock::LayerSplines;
-    default:
-        return TerrainEditBlock::LayerUnsupported;
-    }
+    return TerrainLayerBlock(*target_);
 }
 
 // --- 대상
@@ -632,32 +617,7 @@ bool TerrainEditMode::SetTerrain(const Guid& terrainGuid) noexcept {
 }
 
 Result<void> TerrainEditMode::CollectTerrains(Array<TerrainEditChoice>& out) const noexcept {
-    out.Clear();
-    const TerrainWorldSubsystem* subsystem = target_->Subsystem();
-    const usize count = subsystem != nullptr ? subsystem->InfoCount() : 0;
-    for (usize index = 0; index < count; ++index) {
-        const TerrainInfo& info = subsystem->InfoAt(index);
-        TerrainEditChoice choice;
-        choice.terrainGuid = info.TerrainGuid();
-        const ObjectHandle actor = !info.Owner().IsNull()   ? info.Owner()
-                                   : info.RegionCount() > 0 ? info.RegionAt(0)
-                                                            : ObjectHandle{};
-        // 사라지는 중인 Actor면 label이 비어 있다.
-        auto copied = Result<void>::Success();
-        (void)target_->GetWorld().With<TerrainProxy>(actor, [&](TerrainProxy& proxy) noexcept {
-            copied = choice.label.TryAssign(proxy.Label());
-            return true;
-        });
-        if (copied) {
-            copied = out.TryPushBack(Move(choice));
-        }
-
-        if (!copied) {
-            return copied;
-        }
-    }
-
-    return Result<void>::Success();
+    return CollectTerrainChoices(target_->GetWorld(), out);
 }
 
 usize TerrainEditMode::SelectedComponentCount() const noexcept {

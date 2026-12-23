@@ -2,7 +2,7 @@
 
 [목차](README.ko.md) · [8장 편집 도구](08-EditorTools.ko.md) · [8.9 Sculpt 도구](08-SculptTools.ko.md)
 
-## 8.9.8 TN7g — Resize, 가져오기, 내보내기(2026-12-24, 개정 186)
+## 8.9.8 TN7g — Resize, 가져오기, 내보내기(2026-12-24, 개정 187)
 
 `CT`는 UE `LE/Private/LandscapeEdModeComponentTools.cpp`, `EM`은 `LE/Private/LandscapeEdMode.cpp`, `EO`는 `LE/Public/LandscapeEditorObject.h`, `IH`는 `LE/Private/LandscapeImportHelper.cpp`, `IX`는 `LE/Private/LandscapeEditorDetailCustomization_ImportExport.cpp`, `CP`는 `LE/Private/LandscapeEditorDetailCustomization_CopyPaste.cpp`, `CH`는 `L/Public/LandscapeConfigHelper.h`, `GA`는 `L/Private/LandscapeGizmoActor.cpp`다. 높이 파일을 찾고 읽는 규칙은 7.9.5절이다.
 
@@ -160,6 +160,7 @@ RocksStrata <프로젝트> --run=terrain-export --level=/Game/Maps/Alps --file=A
 - 가져오기는 병합하고 레벨을 저장한다. 파일이 지형에 닿지 않거나, layer를 고칠 수 없거나, 병합이 끝나지 않거나, 레벨이 읽기 전용이면 저장하지 않고 실패한다. 바뀐 정점이 없으면 저장하지 않고 성공한다.
 - 내보내기는 레벨을 저장하지 않는다. 확장자를 적지 않으면 편집기처럼 png다. `--merged`는 남은 병합을 먼저 끝낸다.
 - 명령을 등록하고 세션을 여는 길은 [RocksStrata 53장](../RocksStrata/53-ShellCommandlets.ko.md)이다. TerrainEditor가 두 명령을 등록한다.
+- 레벨은 셸의 `SaveCommandletLevel`로 저장한다. 편집 뒤에 미룬 World의 일을 먼저 처리한다.
 - 편집 모드와 명령이 함께 쓰는 두 함수를 `Private/Import/`에 둔다: `ApplyTerrainHeights`(Transaction 하나로 가져오고 실패하면 되돌림)와 `ReadTerrainExportHeights`(layer나 병합의 높이, 병합이 남았으면 NotReady).
 
 ### 시험

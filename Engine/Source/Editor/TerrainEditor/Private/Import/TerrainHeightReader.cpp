@@ -14,21 +14,6 @@
 
 namespace rocks {
 
-namespace {
-
-// sizes에서 wanted의 자리다. 없으면 첫째다.
-usize SizeIndex(Span<const TerrainFileSize> sizes, const TerrainFileSize& wanted) noexcept {
-    for (usize index = 0; index < sizes.Size(); ++index) {
-        if (sizes[index] == wanted) {
-            return index;
-        }
-    }
-
-    return 0;
-}
-
-} // namespace
-
 TerrainHeightReader::TerrainHeightReader(platform::FileSystem& files) noexcept
     : files_(files), scheduler_(TerrainAllocator()) {
 }
@@ -79,11 +64,9 @@ Result<void> TerrainHeightReader::Start(StringView path, bool flipY, TerrainHeig
             }
 
             TerrainHeightReading& result = *reading;
-            result.report = result.file.Open(files, result.path.View(), Move(format), result.flipY);
+            result.Open(files, Move(format));
             if (!result.report.IsError() && !context.IsCancellationRequested()) {
-                const usize index = SizeIndex(result.file.Sizes(), size);
-                result.image.size = result.file.Sizes()[index];
-                result.report.Merge(result.file.Read(files, index, result.image.heights));
+                result.Read(files, size);
             }
 
             // 결과는 오래 남는다. 형식의 모듈까지 붙들지 않는다.

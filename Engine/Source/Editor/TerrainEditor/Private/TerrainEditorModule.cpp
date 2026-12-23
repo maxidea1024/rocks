@@ -3,6 +3,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "Commandlets/TerrainTransferCommands.h"
 #include "Mode/TerrainEditCommands.h"
 #include "Mode/TerrainEditMode.h"
 #include "Mode/TerrainViewMenu.h"
@@ -20,6 +21,9 @@
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
 #include <EditorFramework/Commands/CommandSetToken.h>
 #include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Shell/CommandletExtension.h>
+#include <EditorFramework/Shell/ShellExtensionToken.h>
+#include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorShellApi/EditorShell.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
 #include <EditorViewport/Modes/EditorModeToken.h>
@@ -34,8 +38,9 @@
 // TerrainEditor 모듈의 수명 객체다(Docs/Design/Terrain 5.7절 TN2d4c3): Startup이 셸의 편집 World
 // 서비스 목록에 지형 병합 서비스(TerrainEditorWorldService)를 등록하고, Shutdown이 등록 토큰을
 // 놓는다. 칠한 구멍이 보이지 않으면 셸 알림을 띄운다(14.7.4절). 지형 편집 모드와 그 명령 셋(7.9.4절
-// — 단축키 설정 화면에 보인다), 지형 보기 메뉴(7.9.7절)도 레벨 편집기에 등록한다. 셸 뒤에 싣는
-// 에디터 기능 모듈이다(LoadingPhase PostEngineInit — Rocks Strata StrataFeatureModules).
+// — 단축키 설정 화면에 보인다), 지형 보기 메뉴(7.9.7절)도 레벨 편집기에 등록한다. 창 없이 높이
+// 파일을 주고받는 명령 둘(8.9.8절)은 셸에 등록한다. 셸 뒤에 싣는 에디터 기능 모듈이다(LoadingPhase
+// PostEngineInit — Rocks Strata StrataFeatureModules).
 namespace rocks {
 
 namespace {
@@ -100,6 +105,13 @@ public:
         notice_ = Move(notice.Value());
         service_ = Move(made.Value());
         token_ = Move(token.Value());
+        if (auto registered = RegisterCommandlets(*shell, context); !registered) {
+            Log::Error(LogTerrainEditor,
+                       "The terrain import and export commands could not be registered: {Error}",
+                       ErrorCodeName(registered.Error()));
+            return registered;
+        }
+
         return RegisterMode(*shell, levelEditor->Modes(), context);
     }
 
@@ -108,6 +120,8 @@ public:
         // 뗀다) 서비스를 부순다.
         viewMenu_.Reset();
         modeToken_.Reset();
+        exportToken_.Reset();
+        importToken_.Reset();
         token_.Reset();
         service_.Reset();
         notice_.Reset();
@@ -128,6 +142,37 @@ private:
         }
 
         commandsToken_ = Move(token.Value());
+        return Result<void>::Success();
+    }
+
+    // 창 없이 부르는 명령 둘을 더한다. 등록한 서비스를 쓴다.
+    Result<void> RegisterCommandlets(editor::EditorShell& shell,
+                                     ModuleStartContext& context) noexcept {
+        using Run = editor::CommandletExtension::Run;
+        const auto readFile = [this](editor::ShellCommandletContext& commandlet,
+                                     Span<const StringView> args) noexcept {
+            return RunTerrainImportCommand(*service_, commandlet, args);
+        };
+        const auto writeFile = [this](editor::ShellCommandletContext& commandlet,
+                                      Span<const StringView> args) noexcept {
+            return RunTerrainExportCommand(*service_, commandlet, args);
+        };
+        auto imports = shell.Extensions().RegisterCommandlet({.name = TerrainImportCommandName,
+                                                              .run = Run::CreateLambda(readFile),
+                                                              .lease = context.Lease()});
+        if (!imports) {
+            return Result<void>::Failure(imports.Error());
+        }
+
+        importToken_ = Move(imports.Value());
+        auto exports = shell.Extensions().RegisterCommandlet({.name = TerrainExportCommandName,
+                                                              .run = Run::CreateLambda(writeFile),
+                                                              .lease = context.Lease()});
+        if (!exports) {
+            return Result<void>::Failure(exports.Error());
+        }
+
+        exportToken_ = Move(exports.Value());
         return Result<void>::Success();
     }
 
@@ -163,6 +208,9 @@ private:
     // 서비스가 토큰보다 먼저 선언된다(소멸은 거꾸로 — 토큰이 등록을 푼 뒤 서비스가 부서진다).
     UniquePtr<TerrainEditorWorldService> service_;
     editor::EditorWorldServiceToken token_;
+    // 명령도 서비스를 쓴다.
+    editor::ShellExtensionToken importToken_;
+    editor::ShellExtensionToken exportToken_;
     // 모드는 서비스와 명령 셋을 쓴다.
     editor::EditorModeToken modeToken_;
     TerrainViewMenu viewMenu_;

@@ -3,7 +3,9 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Import/TerrainImportReach.h"
 #include "../TerrainEditorLog.h"
+#include "TerrainComponentCells.h"
 #include "TerrainImportGizmo.h"
 #include "TerrainPreviewColors.h"
 #include "TerrainPreviewGrid.h"
@@ -37,36 +39,8 @@ namespace {
 
 constexpr StringView ImportGizmoTitle("Move Import Position");
 
-// 지형의 component 칸들이다. 할당에 실패하면 Warning을 남기고 거짓이다.
-bool ReadComponentKeys(const TerrainInfo& info, Array<IntVec2>& keys) noexcept {
-    Array<ObjectHandle> components(TerrainAllocator());
-    auto listed = info.ComponentsInRowMajorOrder(components);
-    if (listed) {
-        listed = keys.TryReserve(components.Size());
-    }
-
-    for (usize index = 0; listed && index < components.Size(); ++index) {
-        if (const Optional<IntVec2> key = info.ComponentKey(components[index])) {
-            listed = keys.TryPushBack(*key);
-        }
-    }
-
-    if (!listed) {
-        Log::Warning(LogTerrainEditor, "The terrain components could not be listed: {Error}",
-                     ErrorCodeName(listed.Error()));
-    }
-
-    return listed.IsOk();
-}
-
-// key 칸의 component가 가진 정점의 사각형(max는 들지 않는다)이다.
-IntRect ComponentVertices(IntVec2 key, int32 quads) noexcept {
-    const IntVec2 min(key.x * quads, key.y * quads);
-    return IntRect(min, IntVec2(min.x + quads + 1, min.y + quads + 1));
-}
-
 bool CoversComponent(const IntRect& covered, IntVec2 key, int32 quads) noexcept {
-    const IntRect vertices = ComponentVertices(key, quads);
+    const IntRect vertices = TerrainComponentVertices(key, quads);
     return vertices.min.x >= covered.min.x && vertices.min.y >= covered.min.y &&
            vertices.max.x <= covered.max.x && vertices.max.y <= covered.max.y;
 }
@@ -75,7 +49,7 @@ bool CoversComponent(const IntRect& covered, IntVec2 key, int32 quads) noexcept 
 Result<void> AddOutsideComponents(const TerrainBrushSpace& space, const IntRect& covered,
                                   TerrainPreviewLines& lines) noexcept {
     Array<IntVec2> keys(TerrainAllocator());
-    if (!ReadComponentKeys(*space.info, keys)) {
+    if (!ReadTerrainComponentKeys(*space.info, keys)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -157,28 +131,7 @@ Optional<TerrainImportPlacement> TerrainImportGizmo::Placement() const noexcept 
 bool TerrainImportGizmo::Touches(const TerrainFileSize& size) const noexcept {
     const Optional<TerrainImportPlacement> placement = Placement();
     const Optional<TerrainBrushSpace> space = placement ? Space() : Optional<TerrainBrushSpace>();
-    if (!space) {
-        return false;
-    }
-
-    // Original이 아니면 지형 전체를 바꾼다. component는 하나 이상 있다.
-    if (placement->transform != TerrainImportTransform::Original) {
-        return true;
-    }
-
-    const IntRect target = placement->TargetRect(size, space->extent);
-    Array<IntVec2> keys(TerrainAllocator());
-    if (target.IsEmpty() || !ReadComponentKeys(*space->info, keys)) {
-        return false;
-    }
-
-    for (const IntVec2& key : keys) {
-        if (target.Overlaps(ComponentVertices(key, space->quads))) {
-            return true;
-        }
-    }
-
-    return false;
+    return space && ReachesTerrain(*space, *placement, size);
 }
 
 // --- gizmo
