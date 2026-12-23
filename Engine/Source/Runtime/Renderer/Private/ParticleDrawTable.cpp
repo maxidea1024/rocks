@@ -123,7 +123,7 @@ const char* SpriteSettingsViolation(const RenderSpriteSettings& sprite) noexcept
 
 ParticleDrawTable::ParticleDrawTable(Allocator& allocator) noexcept
     : draws_(allocator), words_(allocator), viewIndices_(allocator), entries_(allocator),
-      scratch_(allocator), substitutedReported_(allocator) {
+      scratch_(allocator), materialOverrides_(allocator), substitutedReported_(allocator) {
 }
 
 void ParticleDrawTable::Clear() noexcept {
@@ -131,6 +131,7 @@ void ParticleDrawTable::Clear() noexcept {
     draws_.Clear();
     words_.Clear();
     viewIndices_.Clear();
+    materialOverrides_.Clear();
     viewSerial_ = 0;
     floatStart_ = 0;
     floatCount_ = 0;
@@ -353,7 +354,7 @@ void ParticleDrawTable::WriteRecord(const RenderParticleBatch& batch, uint32 rec
 
 Result<void> ParticleDrawTable::Build(const RenderParticleFrame& particles,
                                       const ParticleDrawSettings& settings, uint32 maxElements,
-                                      const RenderMaterialTable& materials, RenderScene& scene,
+                                      RenderMaterialTable& materials, RenderScene& scene,
                                       uint64 frame) noexcept {
     Clear();
     if (particles.batches.IsEmpty()) {
@@ -447,6 +448,18 @@ Result<void> ParticleDrawTable::Build(const RenderParticleFrame& particles,
         draw.vertexCount = batch.sprite.cutoutVertexCount == 8 ? 8u : 4u;
         draw.castShadow = batch.castShadow;
         draw.batch = &batch;
+        if (material == batch.material) {
+            auto set = materialOverrides_.Add(
+                material,
+                particles.materialOverrides.Slice(batch.firstOverride, batch.overrideCount),
+                materials);
+            if (!set) {
+                return Result<void>::Failure(set.Error());
+            }
+
+            draw.materialSet = set.Value();
+        }
+
         if (auto pushed = draws_.TryPushBack(draw); !pushed) {
             return pushed;
         }
@@ -691,6 +704,7 @@ Result<ParticleIndexRange> ParticleDrawTable::Indices(uint32 draw,
 
 Result<void> ParticleDrawTable::EndFrame() noexcept {
     particles_ = RenderParticleFrame{};
+    materialOverrides_.ReleaseEntries();
     for (ParticleDraw& draw : draws_) {
         draw.batch = nullptr;
     }

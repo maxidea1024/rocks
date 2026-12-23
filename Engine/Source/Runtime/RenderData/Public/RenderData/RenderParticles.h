@@ -6,6 +6,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/RenderMaterialDesc.h>
 
 // 입자 그리기의 프레임 값이다(Docs/Design/Renderer 53.13절 FU13). 효과 시스템(Plume)이 프레임
 // arena에 입자 값(SoA)과 묶음 목록을 두고 RendererFramePacket::particles로 넘긴다. 렌더러는 값
@@ -201,12 +202,16 @@ struct RenderParticleCull {
 // 묶음 하나의 머티리얼 매개변수 덮어쓰기다. 머티리얼 행을 바꾸지 않고 그 묶음의 상수·텍스처만
 // 바꾼다(동적 머티리얼 인스턴스와 결과가 같다).
 struct RenderParticleMaterialOverride {
-    // RenderMaterialDesc 매개변수 순 번호다.
+    // RenderMaterialDesc 매개변수 순 번호다. static 매개변수는 셰이더가 달라 받지 않는다.
     uint32 parameter = 0;
-    // Scalar는 x, Vector는 넷이다.
+    // Scalar와 DynamicBool은 x, Vector는 넷이다.
     Vec4 value{};
-    // Texture 매개변수일 때만 쓴다.
+    // Texture 매개변수일 때만 쓴다. 텍스처 종류(2D·Cube …)는 매개변수 기본 텍스처와 같아야 한다.
     RenderTextureRef texture;
+    // texture의 쿠킹 mip 0 크기다(머티리얼의 텍스처 크기 노드가 읽는다).
+    RenderTextureExtent textureExtent;
+
+    bool operator==(const RenderParticleMaterialOverride&) const noexcept = default;
 };
 
 struct RenderParticleBatch {

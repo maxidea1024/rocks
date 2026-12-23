@@ -2013,6 +2013,46 @@ void RendererGpu::RefreshBundleProvision() noexcept {
     }
 }
 
+void RendererGpu::RetireConstantBuffers(graphics::Device& device,
+                                        Array<graphics::ConstantBufferHandle>& buffers) noexcept {
+    for (const graphics::ConstantBufferHandle buffer : buffers) {
+        if (!buffer.IsNull()) {
+            device.Retire(buffer);
+        }
+    }
+
+    buffers.Clear();
+}
+
+Result<void> RendererGpu::CreateParticleMaterialConstants(graphics::Device& device,
+                                                          SceneBuffers& scene) noexcept {
+    // 지난 프레임 버퍼는 마지막 사용 fence 뒤 놓인다.
+    RetireConstantBuffers(device, scene.particleMaterialConstants);
+    const ParticleMaterialOverrides& overrides = renderer_->Particles().MaterialOverrides();
+    for (const ParticleMaterialSet& set : overrides.Sets()) {
+        if (auto pushed = scene.particleMaterialConstants.TryPushBack({}); !pushed) {
+            return pushed;
+        }
+
+        const Span<const float> values = overrides.Constants(set);
+        if (values.IsEmpty()) {
+            continue;
+        }
+
+        auto created = device.CreateConstantBuffer(
+            graphics::ConstantBufferLifetime::SingleFrame,
+            Span<const uint8>(reinterpret_cast<const uint8*>(values.Data()),
+                              values.Size() * sizeof(float)));
+        if (!created) {
+            return Result<void>::Failure(created.Error());
+        }
+
+        scene.particleMaterialConstants.Last() = created.Value();
+    }
+
+    return Result<void>::Success();
+}
+
 void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
                                Array<RenderHandle>& retired) noexcept {
     // 그림자 캐시 항목(43.5c절 BW3a)이다.
@@ -2050,12 +2090,9 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
         block->Release(device);
     }
 
-    for (graphics::ConstantBufferHandle& buffer : scene.postMaterialOverrides) {
-        if (!buffer.IsNull()) {
-            device.Retire(buffer);
-            buffer = {};
-        }
-    }
+    RetireConstantBuffers(device, scene.postMaterialOverrides);
+
+    RetireConstantBuffers(device, scene.particleMaterialConstants);
 
     for (UniquePtr<ConstantBlock>& block : scene.fogConstants) {
         block->Release(device);
@@ -5061,11 +5098,13 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         entry->sprite = Move(sprite.Value());
     }
 
-    if (!entry->textures.TryResize(textureCount)) {
+    if (!entry->textures.TryResize(textureCount) ||
+        !entry->textureParameters.TryResize(textureCount)) {
         return fail("out of memory");
     }
 
     for (uint32 slot = 0; slot < textureCount; ++slot) {
+        entry->textureParameters[slot] = artifact.textures[slot].parameter;
         const uint32 reference =
             material::MaterialTextureReference(artifact, found->parameters, slot);
         // SVT slot은 텍스처 handle이 없고 SVT id를 둔다(48.10절 4 — null id는 없음 binding).
@@ -6503,6 +6542,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     parameters->sceneResources.particleData.view = particleDataView.Value();
+    if (auto created = CreateParticleMaterialConstants(device, buffers); !created) {
+        return created;
+    }
+
     const Span<const RenderViewResult> views = frameViews;
     Array<ImportedBuffer> imported(*allocator_);
     Array<ImportedTexture> importedTextures(*allocator_);
@@ -7120,6 +7163,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 passes = material == nullptr ? nullptr : material->sprite.Get();
             }
 
+            // 묶음이 덮어쓴 머티리얼 값이다. 엔진 기본 머티리얼로 바꿔 그리면 쓰지 않는다.
+            const ParticleMaterialOverrides& particleOverrides =
+                renderer_->Particles().MaterialOverrides();
+            const ParticleMaterialSet* const particleSet =
+                particle != nullptr && particle->materialSet != NoParticleMaterialSet &&
+                        material != nullptr && material->id == batch.material
+                    ? &particleOverrides.Sets()[particle->materialSet]
+                    : nullptr;
+            const Span<const RenderMaterialTextureOverride> textureOverrides =
+                particleSet != nullptr ? particleOverrides.Textures(*particleSet)
+                                       : Span<const RenderMaterialTextureOverride>();
+
             // 볼륨 방식 머티리얼의 볼륨 셰이더가 없는 Deferred view 그리기는 뺀다(조용히 Forward
             // 조명으로 대체하지 않는다 — 52.12절 TLV6a).
             const bool translucentVolumeDraw = pass == MeshPass::Translucent &&
@@ -7304,6 +7359,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             if (particle == nullptr) {
                 ReportMeshState(batch.mesh, state);
+            }
+
+            // 덮어쓴 텍스처가 준비될 때까지 그 묶음을 그리지 않는다(머티리얼 자신의 텍스처와 같다).
+            for (const RenderMaterialTextureOverride& entry : textureOverrides) {
+                auto textureState = handles.State(RenderHandle{entry.texture.slot});
+                if (state == RenderResourceState::Ready &&
+                    (!textureState || textureState.Value() != RenderResourceState::Ready)) {
+                    state = !textureState ? RenderResourceState::Failed : textureState.Value();
+                }
             }
 
             if (!streamsReady || state != RenderResourceState::Ready) {
@@ -7539,12 +7603,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             uint32 textureBindings = 0;
             for (usize slot = 0; recorded && slot < material->textures.Size(); ++slot) {
                 // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
-                if (material->textures[slot].IsNull()) {
+                RenderHandle textureHandle = material->textures[slot];
+                for (const RenderMaterialTextureOverride& entry : textureOverrides) {
+                    if (entry.parameter == material->textureParameters[slot]) {
+                        textureHandle = RenderHandle{entry.texture.slot};
+                    }
+                }
+
+                if (textureHandle.IsNull()) {
                     continue;
                 }
 
-                auto texture = ImportTextureOnce(device, handles, graph, importedTextures,
-                                                 material->textures[slot]);
+                auto texture =
+                    ImportTextureOnce(device, handles, graph, importedTextures, textureHandle);
                 recorded = texture.IsOk();
                 if (!recorded) {
                     failedStep = "texture import";
@@ -7609,7 +7680,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             MaterialDraw& bound = *drawMaterial.Value();
             bound.slotMap = shaders.slotMap;
             bound.resourceMap = shaders.resourceMap.Get();
-            bound.constants = material->constants;
+            bound.constants = particleSet != nullptr
+                                  ? buffers.particleMaterialConstants[particle->materialSet]
+                                  : material->constants;
             for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
                 bound.constantSlots[stage] = shaders.constantSlots[stage];
                 bound.sharedWrapSlots[stage] = shaders.sharedWrapSlots[stage];

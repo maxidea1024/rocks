@@ -178,6 +178,13 @@ struct RenderMaterial {
     uint64 revision = 0;
 };
 
+// 텍스처 매개변수 하나를 다른 텍스처로 바꾸는 값이다(EvaluateConstants — 크기는 쿠킹 mip 0).
+struct RenderMaterialTextureOverride {
+    uint32 parameter = 0;
+    RenderTextureRef texture;
+    RenderTextureExtent extent;
+};
+
 class ROCKS_RENDERER_API RenderMaterialTable {
 public:
     explicit RenderMaterialTable(Allocator& allocator) noexcept;
@@ -242,11 +249,13 @@ public:
 
     // id 머티리얼의 상수를 values(파라미터마다 숫자 값)로 다시 평가해 out 끝에 더한다(51.9.7절
     // PP6d — view만의 값으로 그리는 후처리 머티리얼). values는 머티리얼의 파라미터 표와 같은
-    // 순서·길이다. 텍스처 크기와 profile 행은 머티리얼의 것이다. 머티리얼은 바뀌지 않는다.
+    // 순서·길이다. 텍스처 크기는 textures가 바꾼 매개변수만 그 크기이고 나머지와 profile 행은
+    // 머티리얼의 것이다. 머티리얼은 바뀌지 않는다.
     // 오류(out은 그대로): StaleHandle(살아 있지 않은 id), InvalidArgument(판정이 Draw가 아님,
     // 길이가 다름), CorruptData(평가 실패), 할당 실패.
-    Result<void> EvaluateConstants(RenderMaterialId id, Span<const Vec4d> values,
-                                   Array<float>& out) noexcept;
+    Result<void>
+    EvaluateConstants(RenderMaterialId id, Span<const Vec4d> values, Array<float>& out,
+                      Span<const RenderMaterialTextureOverride> textures = {}) noexcept;
 
     bool Contains(RenderMaterialId id) const noexcept {
         return Find(id) != nullptr;

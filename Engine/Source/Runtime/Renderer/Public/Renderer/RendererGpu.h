@@ -1354,11 +1354,11 @@ private:
               shadowViewConstants(allocator), translucentShadowConstants(allocator),
               shadowCache(allocator), voxelMaterialConstants(allocator),
               postMaterialConstants(allocator), postMaterialOverrides(allocator),
-              fogConstants(allocator), skyAtmosphereConstants(allocator),
-              forwardSsrConstants(allocator), captureSkyLightConstants(allocator),
-              volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
-              latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
-              cloudSkyAoSamplingConstants(allocator),
+              particleMaterialConstants(allocator), fogConstants(allocator),
+              skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
+              captureSkyLightConstants(allocator), volumetricCloudConstants(allocator),
+              volumetricCloudShadowConstants(allocator), latestVolumetricCloudShadow(allocator),
+              cloudShadowSamplingConstants(allocator), cloudSkyAoSamplingConstants(allocator),
               translucencyLightingVolumeConstants(allocator),
               translucencyVolumeMarkViewConstants(allocator),
               translucencyVolumeMarkConstants(allocator),
@@ -1411,6 +1411,9 @@ private:
         // 같은 번호의 pass가 머티리얼 상수 대신 쓰는 상수 버퍼다(51.9.7절 PP6d — view만의 값이
         // 없는 pass는 null). 다음에 그 번호를 쓸 때 놓는다.
         Array<graphics::ConstantBufferHandle> postMaterialOverrides;
+        // 입자 묶음이 덮어쓴 머티리얼 상수(ParticleMaterialOverrides::Sets 순 — 53.13절 FU13)다.
+        // 상수가 없는 벌은 null이고 다음 프레임에 놓는다.
+        Array<graphics::ConstantBufferHandle> particleMaterialConstants;
         // view 순번마다 Fog 상수 블록이다(28.2절 — 안개가 있는 view만 채운다).
         Array<UniquePtr<ConstantBlock>> fogConstants;
         // view 순번마다 SkyAtmosphere 상수 블록이다(28.5절 — 대기가 있는 view만 채운다).
@@ -2009,7 +2012,7 @@ private:
               heterogeneousVolumeShadow(allocator), heterogeneousVolumeAvsmShadow(allocator),
               heterogeneousVolumeGridRasterize(allocator), heterogeneousVolumeBakeR16(allocator),
               heterogeneousVolumeBakeR11G11B10(allocator), heterogeneousVolumeBakeRgba16(allocator),
-              textures(allocator), sparseVolumeSlots(allocator) {
+              textures(allocator), textureParameters(allocator), sparseVolumeSlots(allocator) {
         }
 
         RenderMaterialId id;
@@ -2160,6 +2163,8 @@ private:
         // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef). SVT
         // slot은 null이고 sparseVolumeSlots에 있다(48.10절 4).
         Array<RenderHandle> textures;
+        // 텍스처 slot k의 매개변수 번호다(없으면 NoMaterialReference).
+        Array<uint32> textureParameters;
         Array<MaterialSparseVolumeSlot> sparseVolumeSlots;
         // 그리기 기록 실패(텍스처 import 등)를 알렸는가(revision마다 한 번).
         bool recordFailureReported = false;
@@ -2230,6 +2235,11 @@ private:
     SceneBuffers* FindScene(RenderSceneId scene) noexcept;
     Result<SceneBuffers*> CreateScene(graphics::Device& device, RenderHandleTable& handles,
                                       RenderSceneId scene, uint32 capacity) noexcept;
+    static void RetireConstantBuffers(graphics::Device& device,
+                                      Array<graphics::ConstantBufferHandle>& buffers) noexcept;
+    // 입자 묶음이 덮어쓴 머티리얼 상수(53.13절 FU13)를 이번 프레임 버퍼에 담는다.
+    Result<void> CreateParticleMaterialConstants(graphics::Device& device,
+                                                 SceneBuffers& scene) noexcept;
     void ReleaseScene(graphics::Device& device, SceneBuffers& scene,
                       Array<RenderHandle>& retired) noexcept;
     Result<void> OpenPass(ShaderSet& shaders, const SharedConstantSlotTable& slots,

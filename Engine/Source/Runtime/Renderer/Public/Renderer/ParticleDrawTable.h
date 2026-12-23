@@ -10,6 +10,7 @@
 #include <RenderData/RenderParticles.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/ParticleDrawSettings.h>
+#include <Renderer/ParticleMaterialOverrides.h>
 #include <Renderer/ParticleSort.h>
 
 // 한 프레임의 입자 그리기다(Docs/Design/Renderer 53.13절 FU13). 묶음을 검사하고, 값·레코드·정렬
@@ -43,6 +44,9 @@ struct ParticleDraw {
     uint32 vertexCount = 4;
     bool translucent = false;
     bool castShadow = false;
+    // 머티리얼 매개변수 덮어쓰기(MaterialOverrides의 벌 번호)다. 엔진 기본 머티리얼로 바꿔 그리면
+    // 쓰지 않는다.
+    uint32 materialSet = NoParticleMaterialSet;
     // 검사한 묶음(packet arena — EndFrame까지)이다.
     const RenderParticleBatch* batch = nullptr;
 };
@@ -75,7 +79,7 @@ public:
     // Warning 한 번). 오류: 할당 실패.
     ROCKS_RENDERER_API Result<void> Build(const RenderParticleFrame& particles,
                                           const ParticleDrawSettings& settings, uint32 maxElements,
-                                          const RenderMaterialTable& materials, RenderScene& scene,
+                                          RenderMaterialTable& materials, RenderScene& scene,
                                           uint64 frame) noexcept;
 
     // 레코드에 물체의 GPU Scene 행을 적는다(GpuScene::Update 뒤).
@@ -95,6 +99,11 @@ public:
 
     Span<const ParticleDraw> Draws() const noexcept {
         return draws_.View();
+    }
+
+    // 묶음이 덮어쓴 머티리얼 상수·텍스처다.
+    const ParticleMaterialOverrides& MaterialOverrides() const noexcept {
+        return materialOverrides_;
     }
 
     // particleData의 dword들이다(EndFrame 뒤 크기가 4의 배수).
@@ -141,6 +150,7 @@ private:
     Array<ViewIndices> viewIndices_;
     Array<ParticleSortEntry> entries_;
     Array<ParticleSortEntry> scratch_;
+    ParticleMaterialOverrides materialOverrides_;
     // 엔진 기본 머티리얼로 바꿔 그린다고 이미 알린 머티리얼이다.
     Array<RenderMaterialId> substitutedReported_;
     ParticleSortView view_;

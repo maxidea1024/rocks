@@ -674,8 +674,9 @@ Result<uint32> RenderMaterialTable::FillProfileRows(const RenderMaterial& materi
                                        : profiles_->RowOf(material.subsurfaceProfileOverride));
 }
 
-Result<void> RenderMaterialTable::EvaluateConstants(RenderMaterialId id, Span<const Vec4d> values,
-                                                    Array<float>& out) noexcept {
+Result<void> RenderMaterialTable::EvaluateConstants(
+    RenderMaterialId id, Span<const Vec4d> values, Array<float>& out,
+    Span<const RenderMaterialTextureOverride> textures) noexcept {
     const RenderMaterial* material = Find(id);
     if (material == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
@@ -693,6 +694,18 @@ Result<void> RenderMaterialTable::EvaluateConstants(RenderMaterialId id, Span<co
 
     for (usize slot = 0; slot < artifact.textures.Size(); ++slot) {
         extents_[slot] = TextureExtentOf(*material, artifact, slot);
+        const material::MaterialTextureSlot& texture = artifact.textures[slot];
+        if (texture.kind == material::MaterialTextureKind::SparseVolumeTexture ||
+            texture.parameter == material::NoMaterialReference) {
+            continue;
+        }
+
+        for (const RenderMaterialTextureOverride& entry : textures) {
+            if (entry.parameter == texture.parameter) {
+                extents_[slot] =
+                    material::MaterialTextureExtent{entry.extent.x, entry.extent.y, entry.extent.z};
+            }
+        }
     }
 
     const Result<uint32> defaultRow = FillProfileRows(*material);
