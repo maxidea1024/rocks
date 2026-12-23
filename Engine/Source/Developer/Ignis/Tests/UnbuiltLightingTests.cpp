@@ -55,6 +55,7 @@ struct UnbuiltScene {
 
     // 자료 없이 편입한다.
     bool MakeWorld() noexcept {
+        lit.worldKind = WorldKind::Editor;
         if (!lit.MakeAuthor() || !lit.MakeWorld(true)) {
             return false;
         }
@@ -64,10 +65,8 @@ struct UnbuiltScene {
             return false;
         }
 
-        SpawnParams params;
-        params.level = authored.Value();
-        if (!lit.author->SpawnActor<WorldSettings>(params) ||
-            !BuildCornellBox(*lit.author, authored.Value(), fixture.mesh, Materials,
+        // 에디터 World는 레벨과 함께 WorldSettings를 만든다.
+        if (!BuildCornellBox(*lit.author, authored.Value(), fixture.mesh, Materials,
                              CornellBoxOptions{})) {
             return false;
         }

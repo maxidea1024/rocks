@@ -20,6 +20,8 @@
 #include <Platform/Clock.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 #include <World/Actor.generated.h>
+#include <World/LightBake/LightBakeImportanceVolume.generated.h>
+#include <World/LightBake/LightBakeImportanceVolume.h>
 #include <World/Lights/PointLight.generated.h>
 #include <World/Lights/PointLight.h>
 #include <World/SceneComponent.generated.h>
@@ -42,6 +44,8 @@ constexpr StringView OtherLevelPath = "/Game/SelfTest/LightingBuildOther";
 // 라이트맵 UV가 겹치지 않는 도형이다.
 constexpr StringView FloorPath = "/Engine/BasicShapes/Plane";
 constexpr Vec3d LightLocation{0.0, 0.0, 200.0};
+// 바닥과 광원을 덮는 중요도 볼륨의 배율이다(없으면 IGN006 경고가 남는다).
+constexpr Vec3d ImportanceScale{4.0, 4.0, 4.0};
 // 짧게 끝나도록 texel과 표본을 줄인다.
 constexpr int32 FloorLightmapResolution = 8;
 constexpr int32 GiSamples = 1;
@@ -90,7 +94,9 @@ bool PlaceScene(Allocator& allocator, World& world, AssetId floorMesh) noexcept 
     auto floor = world.SpawnActor<StaticMeshActor>(SpawnParams::At(Transform(), level));
     auto light = world.SpawnActor<PointLight>(
         SpawnParams::At(Transform(Quatd(), LightLocation, Vec3d::One()), level));
-    if (!edited || !floor || !light) {
+    auto importance = world.SpawnActor<LightBakeImportanceVolume>(
+        SpawnParams::At(Transform(Quatd(), Vec3d(), ImportanceScale), level));
+    if (!edited || !floor || !light || !importance) {
         return false;
     }
 
