@@ -32,9 +32,6 @@ namespace rocks::editor {
 
 namespace {
 
-constexpr StringView LodSettingsCategory = "LOD Settings";
-constexpr TextLiteral LodSettingsCategoryText =
-    Loc("MeshEditor.Details.LodSettings.Category", "LOD Settings");
 constexpr TextLiteral LodImportText = Loc("MeshEditor.Details.LodImport.Name", "LOD Import");
 constexpr TextLiteral StaticBaseText = Loc("MeshEditor.Details.LodImport.StaticBase", "LOD 0");
 constexpr TextLiteral SkeletalBaseText =
@@ -109,8 +106,7 @@ Result<void> MeshDetailsLayout::AddSkeletalLodImport(InspectorLayoutBuilder& lay
     }
 
     --rowsLeft;
-    if (auto edited = layout.EditCategory(LodSettingsCategory, InspectorCategoryPriority::Default,
-                                          Text(LodSettingsCategoryText));
+    if (auto edited = EditLodSettingsCategory(layout, InspectorCategoryPriority::Default);
         !edited) {
         return edited;
     }

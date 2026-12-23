@@ -48,7 +48,7 @@ constexpr TextLiteral ReimportedText =
 // 성공 알림이 머무는 시간이다(UE ExpireDuration 3초).
 constexpr float ReimportNoticeSeconds = 3.0f;
 
-StringView ToView(Span<const char> text) noexcept {
+StringView SchemaText(Span<const char> text) noexcept {
     return StringView(text.Data(), text.Size());
 }
 
@@ -335,8 +335,8 @@ void ShellAssetReimport::NotifySuccess(usize warnings) noexcept {
                         : Result<TypeLease>::Failure(object.Error());
     if (lease) {
         const auto& schema = lease.Value().Schema();
-        type = Text::FromValue(schema.toolName.Size() != 0 ? ToView(schema.toolName)
-                                                           : ToView(schema.name));
+        type = Text::FromValue(schema.toolName.Size() != 0 ? SchemaText(schema.toolName)
+                                                           : SchemaText(schema.name));
     } else {
         type = Text::FromValue(StringView("Asset"));
     }

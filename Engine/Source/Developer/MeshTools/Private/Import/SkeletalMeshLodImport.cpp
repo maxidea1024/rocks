@@ -19,8 +19,6 @@ namespace rocks {
 
 namespace {
 
-// 새 LOD는 앞 LOD 화면 크기의 절반에서 바뀐다(UE USkeletalMesh::AddLODInfo).
-constexpr float AddedLodScreenSizeScale = 0.5f;
 // 프로필 속성 이름("SkinWeights-<프로필>")의 처음 용량이다(StringBuilder가 늘린다).
 constexpr usize ProfileAttributeBytes = 128;
 
@@ -302,7 +300,7 @@ Result<void> ImportSkeletalMeshLod(SkeletalMesh& mesh, const MeshLodImportContex
         made.build.recomputeNormals = input.recomputeNormals;
         made.build.recomputeTangents = input.recomputeTangents;
         made.screenSize.defaultValue =
-            mesh.sourceLods[lod - 1].screenSize.defaultValue * AddedLodScreenSizeScale;
+            mesh.sourceLods[lod - 1].screenSize.defaultValue * mesh_import::AddedLodScreenSizeScale;
         if (auto pushed = mesh.sourceLods.TryPushBack(Move(made)); !pushed) {
             return pushed;
         }

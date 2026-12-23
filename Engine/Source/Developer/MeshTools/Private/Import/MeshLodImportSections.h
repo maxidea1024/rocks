@@ -16,6 +16,10 @@ struct MeshLodImportContext;
 
 namespace mesh_import {
 
+// 새 LOD의 화면 크기는 앞 LOD의 이 배율이다(UE USkeletalMesh::AddLODInfo). 정적 메시도 화면 크기를
+// 손으로 정하면 같다.
+inline constexpr float AddedLodScreenSizeScale = 0.5f;
+
 // groups마다 importedSlotName이 같은 첫 슬롯 번호를 out에 채운다. 없는 이름은 머티리얼이 빈 슬롯을
 // 끝에 더한다. 슬롯 수가 maxSlots를 넘으면 아무것도 더하지 않고 CapacityExceeded다.
 Result<void> EnsureGroupSlots(const MeshLodImportContext& context,

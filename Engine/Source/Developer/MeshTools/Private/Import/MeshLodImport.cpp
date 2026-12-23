@@ -18,9 +18,6 @@ namespace rocks {
 
 namespace {
 
-// 화면 크기를 손으로 정하는 메시의 새 LOD는 앞 LOD의 절반에서 바뀐다(스킨 메시와 같다).
-constexpr float AddedLodScreenSizeScale = 0.5f;
-
 // ref의 byte를 패키지의 저장 전 bulk로 옮기고 ref를 새 것으로 바꾼다.
 Result<void> StageRef(EditorPackageSet& packages, AssetId id, MemoryBulkSource& bulk,
                       BulkDataRef& ref, Allocator& allocator) noexcept {
@@ -127,8 +124,8 @@ Result<void> ImportStaticMeshLod(StaticMesh& mesh, const MeshLodImportContext& c
         made.build.dstLightmapIndex = mesh.lightMapCoordinateIndex;
         // 화면 크기를 손으로 정하는 메시면 0으로 두지 않는다(0이면 새 LOD가 골라지지 않는다).
         if (!mesh.autoComputeLodScreenSize) {
-            made.screenSize.defaultValue =
-                mesh.sourceLods[lod - 1].screenSize.defaultValue * AddedLodScreenSizeScale;
+            made.screenSize.defaultValue = mesh.sourceLods[lod - 1].screenSize.defaultValue *
+                                           mesh_import::AddedLodScreenSizeScale;
         }
 
         made.reduction.baseLod = static_cast<int32>(lod);

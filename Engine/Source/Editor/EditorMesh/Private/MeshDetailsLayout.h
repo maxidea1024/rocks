@@ -526,6 +526,11 @@ private:
                                 uint32 lod) noexcept;
     // AddLodSettings가 쓰는 행 수다.
     usize LodSettingRows(uint32 lod) const noexcept;
+    // LOD Settings 범주의 이름이다(정적·스킨 공용).
+    static constexpr StringView LodSettingsCategory = "LOD Settings";
+    // LOD Settings 범주를 연다(없으면 만든다).
+    static Result<void> EditLodSettingsCategory(InspectorLayoutBuilder& layout,
+                                                InspectorCategoryPriority priority) noexcept;
     // LOD Settings 범주다(정적 메시 — 9.4절). 행 자리가 모자라면 Warning 뒤 기본 필드 행이 남는다.
     Result<void> AddLodSettingsCategory(InspectorLayoutBuilder& layout, usize& rowsLeft) noexcept;
     // LOD lod의 Build Settings 묶음이다(정적 메시 — 9.5절).

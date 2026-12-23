@@ -40,7 +40,6 @@ namespace rocks::editor {
 
 namespace {
 
-constexpr StringView LodSettingsCategory = "LOD Settings";
 constexpr TextLiteral LodSettingsCategoryText =
     Loc("MeshEditor.Details.LodSettings.Category", "LOD Settings");
 constexpr TextLiteral LodCountText =
@@ -505,6 +504,12 @@ void MeshDetailsLayout::SyncLodSettings() noexcept {
 
 // ---- LOD Settings 범주 ----
 
+Result<void>
+MeshDetailsLayout::EditLodSettingsCategory(InspectorLayoutBuilder& layout,
+                                           InspectorCategoryPriority priority) noexcept {
+    return layout.EditCategory(LodSettingsCategory, priority, Text(LodSettingsCategoryText));
+}
+
 Result<void> MeshDetailsLayout::AddLodSettingsCategory(InspectorLayoutBuilder& layout,
                                                        usize& rowsLeft) noexcept {
     if (rowsLeft < LodSettingsRowCount) {
@@ -526,9 +531,7 @@ Result<void> MeshDetailsLayout::AddLodSettingsCategory(InspectorLayoutBuilder& l
     }
 
     // 필드 행이 없는 범주는 필드 범주 뒤로 가므로 우선순위로 앞에 둔다(UE는 고친 범주가 먼저다).
-    if (auto edited =
-            layout.EditCategory(LodSettingsCategory, InspectorCategoryPriority::TypeSpecific,
-                                Text(LodSettingsCategoryText));
+    if (auto edited = EditLodSettingsCategory(layout, InspectorCategoryPriority::TypeSpecific);
         !edited) {
         return edited;
     }

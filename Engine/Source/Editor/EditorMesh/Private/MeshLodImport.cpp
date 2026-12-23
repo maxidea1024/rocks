@@ -74,7 +74,7 @@ constexpr TextLiteral BoneParentText =
 constexpr TextLiteral SocketBoneText =
     Loc("MeshEditor.LodImport.SocketBone",
         "the file has no bone ''{Bone}'', which the socket ''{Socket}'' uses");
-constexpr TextLiteral NoneNameText = Loc("MeshEditor.LodImport.NoName", "None");
+constexpr TextLiteral UnnamedText = Loc("MeshEditor.LodImport.NoName", "None");
 // 성공 알림이 머무는 시간이다(UE FbxMeshUtils.cpp ExpireDuration 5초).
 constexpr float ImportNoticeSeconds = 5.0f;
 constexpr StringView SetSourceFileTitle = "Set Source Import Filename";
@@ -773,11 +773,11 @@ Result<void> MeshLodImport::Write(uint32 lod, const mesh_import::InterchangeMesh
 
 Text MeshLodImport::NameText(Name name) const noexcept {
     if (name.IsNone()) {
-        return Text(NoneNameText);
+        return Text(UnnamedText);
     }
 
     auto lease = document_->History().Registry().Names()->Acquire(name);
-    return lease ? Text::FromValue(lease.Value().View()) : Text(NoneNameText);
+    return lease ? Text::FromValue(lease.Value().View()) : Text(UnnamedText);
 }
 
 Text MeshLodImport::BoneReason(const SkeletalLodDiagnostic& problem) const noexcept {
