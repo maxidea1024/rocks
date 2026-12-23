@@ -1,0 +1,107 @@
+# 능력 체계 — 1. 범위·모듈·단계·결정
+
+[목차](README.ko.md)
+
+## 1. 범위와 구조
+
+### 1.1 용어
+
+| 말 | 뜻 |
+|---|---|
+| 수치(attribute) | 체력·마나·공격력 같은 실수 하나. 바탕값과 지금 값이 있다 |
+| 바탕값(base) | 영구히 바뀐 결과. 피해를 받으면 체력의 바탕값이 준다 |
+| 지금 값(current) | 바탕값에 살아 있는 효과의 변경을 모두 더한 값. 효과가 끝나면 되돌아간다 |
+| 효과(effect) | 수치·태그를 바꾸는 데이터. 즉시, 정한 시간, 무기한 셋이다 |
+| 변경(modifier) | 효과 안의 한 줄. "체력에 −50을 더한다" |
+| 적용 값(spec) | 효과를 한 번 쓸 때의 값: 레벨, 누가 썼는지, 잡아 둔 수치, 계산한 크기 |
+| 살아 있는 효과(active effect) | 대상에 붙어 있는 시간 효과 |
+| 억제(inhibited) | 붙어 있지만 태그 조건이 맞지 않아 쉬는 상태 |
+| 능력(ability) | 시작하고 끝나는 행동. 비용과 재사용 대기가 있다 |
+| 소유 Actor / 몸 Actor | 능력을 가진 Actor / 능력이 움직이는 Actor. 플레이어는 PlayerState가 소유하고 Pawn이 몸일 수 있다. 같아도 된다 |
+| 연출 신호(cue) | 소리·이펙트만 부르는 신호. 게임 결과를 바꾸지 않는다 |
+
+### 1.2 하는 것과 하지 않는 것
+
+UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 미루는 것은 아래뿐이다.
+
+| 항목 | 까닭 |
+|---|---|
+| 인스턴스 없는 능력(`NonInstanced`) | UE 5.5부터 폐기됐다 |
+| 옛 형식 읽기(효과의 옛 태그 칸, 자기 자신을 능력으로 쓰는 배열) | 옮길 자료가 없다 |
+| 컴포지션 재생 task(`PlayMontageAndWait`) | `AnimationComposition` 재생이 들어온 뒤 AB5b에서 만든다 |
+| root motion 힘 task 다섯(`ApplyRootMotion…`) | 캐릭터 이동에 root motion 소스가 아직 없다([엔진 런타임](../EngineRuntime/35-CharacterMovement.ko.md) 35장). 그것과 함께 만든다 |
+| 입력 번호(`InputID`) | Rocks는 입력 액션과 태그를 쓴다(6.7절) |
+| 효과 자체의 화면 표시(`UIData`) | 폐기 중인 형식이다. 화면용 값은 규칙 객체로 더할 수 있다(5장) |
+
+### 1.3 모듈
+
+| 모듈 | 하는 일 | 의존 |
+|---|---|---|
+| `Abilities`(`Engine/Source/Runtime/`) | 이 문서의 실행 부분 전부 | GameplayTasks, Gameplay, World, Tags, CurveAssets, EngineAssets, InputActions, PropertyBinding, ScriptRuntime |
+| `AbilityCues`(`Engine/Source/Runtime/`) | 연출 에셋과 재생(8장). 소리·Plume에 기댄다 | Abilities, EnginePlume, EngineAudio |
+| `AbilityFeatures`(`Engine/Source/Runtime/`) | Game Feature action 둘(11.2절) | Abilities, GameFeatures |
+| `AbilitiesCook`(`Engine/Source/Developer/`) | 효과·능력 에셋의 쿠킹 검사(3.6절) | Abilities, AssetCooker |
+
+연출을 나누는 까닭은 전용 서버가 소리와 이펙트 없이 `Abilities`만 쓰기 때문이다. `Abilities`는 신호를 보내는 곳(`IAbilityCueSink`)만 안다.
+
+### 1.4 이름 대응
+
+| UE | Rocks |
+|---|---|
+| `UAbilitySystemComponent` | `AbilitySystemComponent` |
+| `UAttributeSet`·`FGameplayAttributeData`·`FGameplayAttribute` | `AttributeSet`·`AttributeValue`·`AttributeRef`(에셋에 적는 값)와 `AttributeKey`(실행 값) |
+| `FScalableFloat` | `LeveledValue` |
+| `UGameplayEffect` | `AbilityEffect` 에셋 |
+| `FGameplayModifierInfo`·`FGameplayEffectModifierMagnitude` | `EffectModifier`·`EffectMagnitude`와 그 파생 넷 |
+| `UGameplayModMagnitudeCalculation`·`UGameplayEffectExecutionCalculation` | `MagnitudeCalculation`·`EffectExecution` |
+| `UGameplayEffectComponent`와 파생 열하나 | `EffectRule`과 파생(5장) |
+| `FGameplayEffectSpec`·`FGameplayEffectContext` | `AbilityEffectSpec`·`AbilityEffectContext` |
+| `FActiveGameplayEffect`·`FActiveGameplayEffectHandle` | `ActiveAbilityEffect`·`AbilityEffectHandle` |
+| `FActiveGameplayEffectsContainer`·`FAggregator` | 안쪽 타입 `ActiveEffectList`·`AttributeAggregate` |
+| `FGameplayEffectQuery` | `AbilityEffectQuery` |
+| `FGameplayTagCountContainer` | `TagCountMap` |
+| `UGameplayAbility`(클래스 하나) | `AbilityDefinition` 에셋과 `Ability` 객체 둘(ABD2) |
+| `FGameplayAbilitySpec`·`FGameplayAbilitySpecHandle` | `GrantedAbility`·`AbilityHandle` |
+| `FGameplayEventData` | `AbilityEventData` |
+| `UAbilityTask`·`FGameplayAbilityTargetData`·`AGameplayAbilityTargetActor` | `AbilityTask`·`AbilityTargetData`·`AbilityTargetActor` |
+| `UGameplayCueManager`·`UGameplayCueNotify_*` | `AbilityCueSubsystem`·`AbilityCue` 에셋과 `AbilityCueActor` |
+| `UAbilitySystemGlobals`·`UGameplayAbilitiesDeveloperSettings` | `AbilitySettings`(설정 `game.abilities`) |
+
+### 1.5 단계
+
+| 단계 | 내용 | 장 | 선행 |
+|---|---|---|---|
+| AB0 | 이 설계 | 전체 | — |
+| AB1 | `Abilities` 모듈, 태그 횟수, 수치와 합산, 컴포넌트의 뼈대 | 2 | — |
+| AB2 | 효과 에셋과 실행 사본, 크기 넷, 적용·시간·쌓기 | 3, 4 | AB1 |
+| AB3 | 효과 규칙 열하나, 질의, 직접 짠 계산 | 5 | AB2 |
+| AB4 | 능력: 정의, 부여, 시작과 끝, 비용, 재사용 대기, 이벤트·태그·입력으로 시작 | 6 | AB3 |
+| AB5a | 능력 task와 조준 | 7 | AB4 |
+| AB5b | 컴포지션 재생 task, root motion task | 7.5 | AnimationComposition 재생, CharacterMovement root motion |
+| AB6 | 연출 신호와 `AbilityCues` 모듈 | 8 | AB3 |
+| AB7 | Sparks 능력·수치·계산, 기다리기 | 9 | AB4, AB5a |
+| AB8 | 상태 저장과 복구 | 10.1–10.3 | AB4 |
+| AB9 | 네트워크 복제와 예측 | 10.4– | NW6, NW7, NW11 |
+| AB10 | 진단, 콘솔, Game Feature action 둘 | 11 | AB4 |
+
+### 1.6 결정
+
+| ID | 결정 | 까닭 |
+|---|---|---|
+| ABD1 | 효과는 클래스가 아니라 데이터 에셋이다 | UE는 Blueprint 클래스의 기본값을 데이터로 쓴다. 코드가 없는 것을 클래스로 두지 않는다. StateTree·Smart Object와 같은 방식이다 |
+| ABD2 | 능력은 데이터(`AbilityDefinition` 에셋)와 행동(`Ability` 클래스) 둘로 나눈다. 태그·비용·재사용 대기·시작 조건은 에셋에 있다 | UE는 클래스 기본값(CDO)을 읽어 인스턴스 없이 조건을 검사한다. Rocks의 Sparks 객체는 World에만 있고 기본값만 따로 읽을 수 없다. 나누면 같은 클래스로 값만 다른 능력 여럿을 코드 없이 만들 수도 있다 |
+| ABD3 | 실행은 에셋 객체가 아니라 읽기 전용 사본(`AbilityTemplateSet`)을 쓴다 | World 객체를 빌린 동안 에셋 Registry를 풀 수 없다. 사본은 커브 값과 태그를 미리 풀어 두므로 적용할 때마다 찾지 않는다. StateTree와 Smart Object도 이렇게 한다 |
+| ABD4 | "같은 효과"는 에셋 id로 판정한다 | 사본은 뿌리 에셋마다 따로 있을 수 있다. 쌓기와 질의가 사본 주소에 기대면 안 된다 |
+| ABD5 | 수치의 정본은 컴포넌트의 배열이고, `AttributeSet`의 필드는 그 사본이다 | 합산은 매우 자주 돈다. Sparks 필드는 객체 밖 상자에 있어 직접 읽고 쓰기가 비싸다. 쓰는 길을 컴포넌트 하나로 두면 둘이 어긋나지 않는다 |
+| ABD6 | 기간과 주기는 World timer가 아니라 컴포넌트의 일정이 센다 | 한 프레임에 여러 일이 겹치면 시각 순서대로 처리해야 결과가 프레임 속도에 매이지 않는다. 예측의 고정 스텝에서도 같은 코드를 쓴다 |
+| ABD7 | 살아 있는 효과는 주소가 바뀌지 않는 칸에 두고, 도는 동안 지운 것은 표시만 한다 | 적용이 다른 적용을 부르는 일이 흔하다. UE는 배열이 옮겨질까 봐 잠긴 동안 온 효과를 연결 목록에 따로 둔다 |
+| ABD8 | 실패한 크기 계산은 0으로 두지 않고 적용을 거절한다 | UE는 Warning 뒤 0을 쓴다. 비용 계산이 실패하면 공짜가 된다. 조용한 대체를 두지 않는다 |
+| ABD9 | 정한 시간 효과의 기간이 0 이하로 계산되면 적용을 거절한다 | UE는 Error 뒤 0.1초로 바꾼다. 까닭은 ABD8과 같다 |
+| ABD10 | 재사용 대기 효과가 태그를 주지 않으면 데이터 오류다 | UE는 선택 CVar를 켜야 경고한다. 태그가 없으면 대기가 전혀 걸리지 않는다 |
+| ABD11 | 직접 짠 계산은 클래스가 아니라 에셋 안의 하위 객체다 | UE는 클래스 기본값이라 값만 바꾸려 해도 클래스를 새로 만들어야 한다 |
+| ABD12 | 네트워크 예측은 예측 번호(prediction key)가 아니라 네트워킹의 예측 스텝을 쓴다 | [게임 네트워킹](../GameNetworking/09-Prediction.ko.md) 9장이 입력·재실행·한 번만 내는 효과를 이미 정했다. 두 방식을 함께 두면 되돌리기가 둘이 된다 |
+| ABD13 | 시작 실패의 이유는 엔진이 정한 태그다 | UE는 프로젝트가 태그를 정하지 않으면 이유가 빈다 |
+
+### 1.7 개정 이력
+
+- 개정 1(2026-12-24): 처음 씀.

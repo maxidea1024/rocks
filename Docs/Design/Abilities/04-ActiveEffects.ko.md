@@ -1,0 +1,96 @@
+# 능력 체계 — 4. 효과의 적용과 수명
+
+[목차](README.ko.md)
+
+AB2의 뒤 절반이다. UE 원본은 `GA/Private/AbilitySystemComponent.cpp`의 `ApplyGameplayEffectSpecToSelf`와 `GA/Private/GameplayEffect.cpp`의 `FActiveGameplayEffectsContainer`다.
+
+## 4.1 적용
+
+```cpp
+auto spec = source.MakeEffectSpec(burn, level);
+spec.Value().SetCallerValue(tags::DamageAmount, 25.0f);
+AbilityEffectApplied applied = source.ApplyEffectTo(target, spec.Value());
+```
+
+돌려주는 것은 `AbilityEffectApplied{outcome, effect, refusal}`이다. `outcome`은 `Executed`(즉시)·`Attached`(시간 효과)·`Refused`다. UE는 즉시 효과가 성공했는지 handle로 알 수 없다.
+
+순서는 UE와 같다.
+
+1. 권한 검사. 서버이거나 예측 스텝이어야 한다(10장).
+2. 면역. 붙어 있는 효과의 `Immunity` 규칙이 막으면 `Immune`이다. 막은 효과와 막힌 효과를 알린다.
+3. 규칙마다 `CanApply`. 확률·태그 조건·직접 짠 조건이다.
+4. 모든 변경의 수치가 대상에 있는지. 하나라도 없으면 `MissingAttribute`다. UE는 이때도 거절하고 로그가 없다. Rocks는 Verbose로 남긴다. 나무 상자에 회복 효과를 쓰는 일은 흔해서 Warning이 아니다.
+5. 즉시 효과면 4.2절, 아니면 4.3절.
+6. 규칙마다 `OnApplied`. 이어지는 효과가 여기서 간다.
+7. 양쪽에 알린다: 대상의 `EffectApplied`, 원본의 `EffectAppliedToTarget`.
+
+적용 중 또 적용하는 깊이는 16까지다. 넘으면 Error 뒤 거절한다.
+
+거절은 흔한 일이라 오류가 아니다. `refusal`은 `Immune`·`Rule`·`MissingAttribute`·`StackOverflow`·`InvalidMagnitude`·`InvalidDuration`·`NoAuthority`·`TooDeep`이다. `Invalid…`와 `TooDeep`만 Error 로그가 있다.
+
+## 4.2 실행
+
+즉시 효과와 주기마다 한다.
+
+1. 대상의 태그와 `snapshot`이 아닌 대상 수치를 잡고, 변경의 크기를 셈한다.
+2. 변경마다 태그 조건을 보고 `CanExecute` → `ClampBase` → 바탕값 쓰기 → `OnEffectExecuted`다.
+3. 직접 짠 계산(5.6절)이 낸 변경도 같은 길로 간다.
+4. 연출 신호 `Executed`를 보낸다. `cueNeedsModifier`가 켜져 있고 변경이 하나도 되지 않았으면 보내지 않는다.
+5. 계산이 고른 이어지는 효과를 적용한다.
+6. 규칙마다 `OnExecuted`다.
+
+## 4.3 쌓기와 붙이기
+
+대상에 같은 에셋의 효과가 이미 있고 쌓기가 켜져 있으면 새로 붙이지 않고 쌓는다. `BySource`는 원본 컴포넌트도 같아야 한다.
+
+- 새 수 = 옛 수 + 새 수. 한도를 넘으면 한도까지다.
+- 한도에 있는데 또 오면 넘침이다. `overflowEffects`를 적용한다. `denyOverflow`면 여기서 거절하고(기간도 새로 하지 않는다), `clearOnOverflow`면 붙은 것도 지운다.
+- 적용 값은 새 것으로 바뀐다. 레벨이 다른 효과가 와도 새 레벨로 센다. UE와 같다. 규칙이 이미 준 능력은 그대로 잇는다.
+- 기간: `Refresh`는 처음부터, `Keep`은 그대로, `Extend`는 남은 시간에 더한다. 주기: `Restart`는 처음부터, `Keep`은 그대로다.
+- 크기는 쌓인 수를 곱한다. 더하기는 `크기 × 수`, 곱하기와 나누기는 `1 + (크기 − 1) × 수`, `MultiplyCompound`는 `크기^수`, `Override`는 그대로다.
+
+붙이는 순서는 이렇다.
+
+1. 대상 태그와 수치를 잡고 크기를 셈한다. 실패하면 거절이다. 붙은 것이 없다.
+2. 기간을 셈한다. 대상의 `IncomingDuration`과 원본의 `OutgoingDuration` 수치가 있으면 곱한다. 두 수치는 `EffectDurationSet`에 있다. UE는 컴포넌트 자신에 숨은 수치 넷을 둔다. 묶음으로 두면 필요한 게임만 붙이고 화면과 저장도 다른 수치와 같다. 0 이하면 거절이다(ABD9).
+3. 칸에 넣고 억제된 상태로 시작한다. `serial`을 준다.
+4. `ongoing` 태그 조건이 맞으면 억제를 푼다. 그때 변경을 합산에 넣고, 태그와 능력 막기를 걸고, 연출 신호를 켠다.
+5. `executeOnApply`인 주기 효과는 바로 한 번 실행한다.
+
+`AbilityEffectHandle{ObjectHandle component, uint64 serial}`이다. 세대가 있어 지난 handle은 아무것도 가리키지 않는다.
+
+## 4.4 시간
+
+컴포넌트의 일정이 `(시각, serial, 종류)`를 시각 순으로 갖는다(ABD6). 매 프레임 지난 시각까지의 일을 차례로 한다.
+
+- 같은 시각이면 주기가 끝남보다 먼저다. 5초짜리 1초 주기 효과는 다섯 번(적용할 때 실행하면 여섯 번) 돈다. 화면이 멈췄다 한꺼번에 돌아도 같다.
+- 일을 하는 동안 새로 생긴 일도 지난 시각이면 이번에 한다. 따라잡는 횟수에 한도를 두지 않는다. 다만 주기의 하한은 1ms이고, 그보다 짧으면 데이터 오류다. 끝나지 않는 반복을 데이터에서 막는다.
+- 시각은 World 게임 시간이다. pause와 시간 배율을 따른다.
+- 일정이 비면 컴포넌트는 Tick하지 않는다.
+- 억제된 동안 기간은 흐르고 주기는 실행하지 않는다. 풀릴 때 `periodInhibition`이 정한다: `Continue`는 원래 박자, `Restart`는 풀린 때부터 다시, `ExecuteAndRestart`는 바로 한 번 하고 다시다.
+
+끝날 때 `stackExpiration`이 `RemoveOneAndRefresh`면 하나를 빼고 기간을 새로 한다. `Refresh`면 빼지 않고 기간만 새로 한다. 게임이 `EffectExpired`에서 스스로 지울 때 쓴다.
+
+`SetEffectDuration(handle, seconds)`·`AddEffectDuration(handle, seconds)`·`SetEffectLevel(handle, level)`·`SetEffectCallerValue(handle, tag, value)`로 붙은 효과를 고친다. 뒤의 둘은 크기를 다시 센다.
+
+## 4.5 잡아 둔 값
+
+`snapshot`이면 만들 때의 수로 굳는다. 아니면 살아 있다. 원본의 공격력이 오르면 이미 건 버프의 크기도 오른다.
+
+- 수치의 합산마다 "나를 쓰는 효과"의 목록이 있다. 바뀌면 그 효과의 크기를 다시 세고, 그것이 바꾸는 수치를 다시 센다(2.4절).
+- 원본 컴포넌트가 사라지면 그때의 값으로 굳는다. 0이 되지 않는다. UE는 합산을 공유 참조로 들고 있어 같은 결과다.
+- 다른 컴포넌트에 걸린 끈은 양쪽이 handle로 안다. 어느 쪽이 먼저 사라져도 남지 않는다.
+
+## 4.6 지우기
+
+`RemoveEffect(handle, stacks = 전부)`, `RemoveEffects(query)`, `RemoveEffectsWithTags(tags)`다.
+
+- 일부만 빼면 수와 크기만 바뀐다. 주기와 기간은 그대로다.
+- 모두 빼면 연출 신호를 끄고, 태그와 막기를 풀고, 변경을 빼고, 규칙의 `OnRemoved`(이유: `Expired`·`Removed`·`Overflow`·`ComponentLeft`)와 알림을 부른다.
+- 목록을 도는 가운데면 표시만 하고 실제 칸은 바깥 순회가 끝날 때 비운다(ABD7). 표시한 효과는 어떤 조회에도 나오지 않는다.
+
+## 4.7 조회와 알림
+
+- `ActiveEffects(query, out)`, `EffectStackCount(handle)`, `EffectRemaining(handle) → Optional<float>`(무기한이면 비었다), `EffectStart(handle)`, `CooldownRemaining(tags) → {남은 시간, 전체}`.
+- 효과마다: `WatchEffect(handle, function)`이 `StacksChanged`·`TimeChanged`·`InhibitionChanged`·`Removed`를 하나의 함수로 준다. UE는 구조체에 대리자 넷이다.
+- 컴포넌트 전체: `EffectApplied`·`EffectRemoved`·`EffectExecuted` event. Sparks가 `on`으로 받는다.
