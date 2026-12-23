@@ -1161,6 +1161,17 @@ struct PrefabSpawnAccess {
             if (!rootFrames.IsEmpty()) {
                 options.rootFrames = rootFrames.View().Slice(first, instanceRoots);
             }
+            // 게임이 만든 인스턴스만 알린다(레벨의 배치는 레벨이 다시 만든다).
+            SpawnedPrefabInstance spawned;
+            if (!placed && !param.fromLevel) {
+                spawned.prefab = asset;
+                spawned.instance = results[instance].instanceGuid;
+                spawned.transform = param.transform;
+                spawned.overridden = param.overrides != nullptr;
+                spawned.actors = roots.View().Slice(first, instanceRoots);
+                options.spawnedPrefab = &spawned;
+            }
+
             uint8 groupFailed = 0;
             const Span<RootRef<Object>> actors = held.View().Slice(first, instanceRoots);
             auto adopted = world.AdoptActors(actors, options, Span<uint8>(&groupFailed, 1));
@@ -1199,17 +1210,6 @@ struct PrefabSpawnAccess {
                 results[instance].retypedFields = placed ? requiredHooks.retypedFields : 0;
                 if (!migratedOut.IsEmpty() && migratedOut[instance]) {
                     *param.migratedOverrides = Move(*migratedOut[instance]);
-                }
-
-                // 게임이 만든 인스턴스만 알린다(레벨의 배치는 레벨이 다시 만든다).
-                if (!placed && !param.fromLevel) {
-                    SpawnedPrefabInstance spawned;
-                    spawned.prefab = asset;
-                    spawned.instance = results[instance].instanceGuid;
-                    spawned.transform = param.transform;
-                    spawned.overridden = param.overrides != nullptr;
-                    spawned.actors = results[instance].actors.View();
-                    world.NotifyPrefabSpawned(spawned);
                 }
             }
 

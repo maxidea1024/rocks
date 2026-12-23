@@ -56,14 +56,28 @@ Result<ObjectHandle> ResolveSavedReference(uint32, bool, void*) noexcept {
 }
 
 // 클래스와 맞지 않아 기본값으로 둔 값의 수를 센다.
+// 쓰지 못한 값을 센다. 통째로 건너뛴 최상위 필드는 applied에서 뺀다.
 class SavedFieldHooks final : public FieldCodecHooks {
 public:
-    Result<void> Report(const FieldDiagnostic&) noexcept override {
+    explicit SavedFieldHooks(Array<Guid>& applied) noexcept : applied_(applied) {
+    }
+
+    Result<void> Report(const FieldDiagnostic& diagnostic) noexcept override {
         ++count;
-        return Result<void>::Success();
+        // 최상위 필드의 보고는 경로가 비어 있다.
+        if (diagnostic.kind != FieldDiagnosticKind::RetypedField || !diagnostic.path.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        const usize index = applied_.Find(diagnostic.field);
+        return index == Array<Guid>::NotFound ? Result<void>::Success()
+                                              : applied_.TryRemoveAtSwap(index);
     }
 
     uint32 count = 0;
+
+private:
+    Array<Guid>& applied_;
 };
 
 // record에서 keep이 참인 필드만 남긴다. 모두 남으면 all이 참이고 결과는 비어 있다.
@@ -244,14 +258,16 @@ Result<Array<uint8>> KeepChangedFields(Allocator& allocator, Span<const uint8> r
 
 Result<bool> ApplySavedFields(Allocator& allocator, ConstructionContext& transaction,
                               ObjectHandle staged, Span<const uint8> record,
-                              const SavedObjectName& name) noexcept {
+                              const SavedObjectName& name, Array<Guid>& applied) noexcept {
     using Out = Result<bool>;
+    applied.Clear();
     auto type = transaction.AcquireType(staged);
     if (!type) {
         return Out::Failure(type.Error());
     }
 
     auto reject = [&](ErrorCode error) noexcept {
+        applied.Clear();
         // 트랜잭션이 닫혔으면 객체가 일부만 바뀌었을 수 있다. 이 레벨은 만들 수 없다.
         if (error == ErrorCode::OutOfMemory || !transaction.CheckOpen()) {
             return Out::Failure(error);
@@ -279,19 +295,26 @@ Result<bool> ApplySavedFields(Allocator& allocator, ConstructionContext& transac
     bool all = false;
     usize kept = 0;
     usize dropped = 0;
+    ErrorCode failure = ErrorCode::None;
     auto filtered =
         FilterFields(allocator, record, all, kept, [&](const FieldView& field) noexcept {
             const usize index = type.Value().FieldIndex(field.id);
             const bool known =
                 index != TypeLease::NoField && IsSavedField(type.Value().Schema().fields[index]);
             dropped += known ? 0 : 1;
+            if (known) {
+                if (auto pushed = applied.TryPushBack(field.id); !pushed) {
+                    failure = pushed.Error();
+                }
+            }
+
             return known;
         });
-    if (!filtered) {
-        return reject(filtered.Error());
+    if (!filtered || failure != ErrorCode::None) {
+        return reject(filtered ? failure : filtered.Error());
     }
 
-    SavedFieldHooks hooks;
+    SavedFieldHooks hooks(applied);
     if (kept != 0) {
         PartialRecordReferences references;
         references.resolve = &ResolveSavedReference;
@@ -302,11 +325,11 @@ Result<bool> ApplySavedFields(Allocator& allocator, ConstructionContext& transac
         options.policy.retypedField = RetypedFieldPolicy::SkipAndReport;
         options.policy.unknownClass = UnknownClassPolicy::ReportAndNull;
         options.policy.unknownStructType = UnknownStructTypePolicy::ReportAndClear;
-        if (auto applied =
+        if (auto written =
                 ApplyPartialRecord(allocator, transaction, staged,
                                    all ? record : filtered.Value().View(), references, options);
-            !applied) {
-            return reject(applied.Error());
+            !written) {
+            return reject(written.Error());
         }
     }
 

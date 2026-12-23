@@ -341,6 +341,11 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
         root.Reset();
     }
 
+    // hook보다 먼저 알린다. hook 안에서 World를 담아도 이 인스턴스가 빠지지 않는다.
+    if (options.spawnedPrefab != nullptr) {
+        NotifyPrefabSpawned(*options.spawnedPrefab);
+    }
+
     ActorAdoption report;
     report.actors = static_cast<uint32>(batch.actors.Size());
     report.failedGroups = FinishActorBatch(batch, groupFailed);

@@ -69,8 +69,9 @@ private:
                                const TrackedObject& tracked, SavedActor& out) noexcept;
     Result<void> KeepObject(const SavedActor& from, StringView path, TypeId type,
                             SavedActor& out) noexcept;
-    void CaptureRoot(World& world, ObjectHandle handle, const Guid& entity, TrackedActor& actor,
-                     SavedActor& out) noexcept;
+    // before는 앞서 담은 상태다(없으면 null).
+    void CaptureRoot(World& world, ObjectHandle handle, const Guid& entity,
+                     const SavedActor* before, TrackedActor& actor, SavedActor& out) noexcept;
 
     Allocator& allocator_;
     SavedWorld& saved_;

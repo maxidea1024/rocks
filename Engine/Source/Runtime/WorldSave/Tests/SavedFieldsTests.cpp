@@ -48,6 +48,8 @@ Result<Array<uint8>> IntRecord(Allocator& allocator, TypeId type, uint32 version
 
 struct Applied {
     bool ok = false;
+    // 실제로 쓴 필드의 수다.
+    usize fields = 0;
     bool applied = false;
     int32 coins = 0;
     int32 plain = 0;
@@ -64,8 +66,10 @@ Applied Apply(SaveScene& scene, Span<const uint8> record) noexcept {
         return out;
     }
 
+    Array<Guid> fields(scene.allocator);
     auto applied = ApplySavedFields(scene.allocator, transaction, staged.Value(), record,
-                                    SavedObjectName{FirstEntity, StringView()});
+                                    SavedObjectName{FirstEntity, StringView()}, fields);
+    out.fields = fields.Size();
     out.ok = applied.IsOk();
     out.applied = applied && applied.Value();
     if (auto value = transaction.Get<T>(staged.Value())) {
@@ -135,6 +139,7 @@ TEST(WorldSave_FieldsApplySkipsUnknown) {
     REQUIRE(coins);
     const Applied good = Apply<WorldSaveVersionedActor>(scene, coins.Value().View());
     CHECK(good.ok && good.applied && good.coins == SavedCoins && good.plain == 0);
+    CHECK(good.fields == 1);
 
     for (const Guid& field : {FieldIdOf(schema, "plain"), UnknownField}) {
         auto record = IntRecord(allocator, schema.id, schema.version, field, SavedCoins);
@@ -143,8 +148,21 @@ TEST(WorldSave_FieldsApplySkipsUnknown) {
         REQUIRE(log.started);
         const Applied skipped = Apply<WorldSaveVersionedActor>(scene, record.Value().View());
         CHECK(skipped.ok && skipped.applied && skipped.coins == 0 && skipped.plain == 0);
-        CHECK(log.Count() == 1);
+        CHECK(skipped.fields == 0 && log.Count() == 1);
     }
+
+    // 형이 바뀐 필드도 건너뛴다. 쓴 것으로 치지 않으므로 다음에 레벨 값과 견준다.
+    ArchiveWriter writer(allocator);
+    RecordBuilder builder(allocator, schema.id, schema.version);
+    REQUIRE(writer.WriteF64(1.5) &&
+            builder.AddField(FieldIdOf(schema, "coins"), WireType::F64, writer.View()));
+    auto retyped = builder.Build();
+    REQUIRE(retyped);
+    LogProbe log("no longer match the class");
+    REQUIRE(log.started);
+    const Applied skipped = Apply<WorldSaveVersionedActor>(scene, retyped.Value().View());
+    CHECK(skipped.ok && skipped.applied && skipped.coins == 0 && skipped.fields == 0);
+    CHECK(log.Count() == 1);
 }
 
 // 옛 버전은 Migrate로 옮긴다. Migrate가 없거나 더 새 버전이면 Error를 내고 레벨 값을 둔다.
@@ -158,6 +176,7 @@ TEST(WorldSave_FieldsMigrate) {
     REQUIRE(old);
     const Applied migrated = Apply<WorldSaveVersionedActor>(scene, old.Value().View());
     CHECK(migrated.ok && migrated.applied && migrated.coins == SavedCoins);
+    CHECK(migrated.fields == 1);
 
     LogProbe log("and no migration", LogLevel::Error);
     REQUIRE(log.started);

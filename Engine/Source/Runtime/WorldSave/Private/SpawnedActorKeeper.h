@@ -19,8 +19,12 @@ public:
     // saved는 이 객체보다 오래 산다.
     SpawnedActorKeeper(Allocator& allocator, SavedWorld& saved) noexcept
         : allocator_(allocator), saved_(saved), instances_(allocator), owners_(allocator),
-          warned_(allocator) {
+          warned_(allocator), leaving_(allocator) {
     }
+
+    // 파괴가 요청됐지만 아직 World에 있는 Actor를 적는다(World::CollectRequestedDestroys). 담을 때
+    // 이미 지운 것으로 다룬다. 담기 전마다 부른다. 실패는 할당뿐이다.
+    Result<void> SetLeaving(Span<const ObjectHandle> actors) noexcept;
 
     // 게임이 prefab을 만들었다. 어느 prefab의 인스턴스인지는 이때만 알 수 있다.
     void AddInstance(World& world, const SpawnedPrefabInstance& spawned) noexcept;
@@ -77,6 +81,7 @@ private:
     Result<void> SpawnActorAgain(World& world, ObjectHandle level, SavedSpawn& spawn) noexcept;
     Result<void> SpawnPrefabAgain(World& world, ObjectHandle level, SavedSpawn& spawn) noexcept;
     void ForgetDeadInstances(World& world) noexcept;
+    bool IsAlive(World& world, ObjectHandle actor) const noexcept;
     // entity에 대한 첫 경고인지다.
     bool WarnOnce(const Guid& entity) noexcept;
 
@@ -87,6 +92,8 @@ private:
     // Entity ID에서 인스턴스 Guid로 간다.
     HashMap<Guid, Guid> owners_;
     HashSet<Guid> warned_;
+    // 파괴가 요청된 Actor다.
+    HashSet<ObjectHandle> leaving_;
     // instances_가 이만큼 차면 사라진 인스턴스를 솎는다.
     usize pruneAt_ = 64;
     // 지금 다시 만드는 것이다. hook 안에서 다른 레벨이 올라오면 겹칠 수 있다.

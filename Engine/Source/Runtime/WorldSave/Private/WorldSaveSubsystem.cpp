@@ -23,6 +23,11 @@ struct WorldSaveSubsystem::State {
     SavedWorld saved;
     LevelActorTracker tracker;
     SpawnedActorKeeper spawned;
+    // 게임이 파괴를 요청했지만 아직 World에 있는 Actor를 지운 것으로 적는다. 담기 전에 부른다.
+    Result<void> SettleDestroys(World& world) noexcept;
+    // 게임이 파괴한 레벨의 Actor다. 여러 번 불러도 같다.
+    void AddRemoved(const Guid& entity) noexcept;
+
     // 불러온 저장이다. 주 레벨이 올라오면 놓는다.
     UniquePtr<PendingWorldRestore> pending;
     // pending을 준 곳이다.
@@ -30,6 +35,32 @@ struct WorldSaveSubsystem::State {
     // 주 레벨이 한 번이라도 올라왔다. 그 뒤에는 불러온 저장을 받지 않는다.
     bool opened = false;
 };
+
+Result<void> WorldSaveSubsystem::State::SettleDestroys(World& world) noexcept {
+    Array<ObjectHandle> leaving(saved.spawned.GetAllocator());
+    if (auto collected = world.CollectRequestedDestroys(leaving); !collected) {
+        return collected;
+    }
+
+    for (const ObjectHandle actor : leaving) {
+        if (world.IsActorFromLevel(actor)) {
+            AddRemoved(world.GetEntityId(actor));
+        }
+    }
+
+    return spawned.SetLeaving(leaving.View());
+}
+
+void WorldSaveSubsystem::State::AddRemoved(const Guid& entity) noexcept {
+    tracker.Forget(entity);
+    saved.actors.Erase(entity);
+    if (auto added = saved.removed.Add(entity); !added) {
+        Log::Error(LogWorldSave,
+                   "The destruction of actor {Entity} could not be kept, so it comes back with its "
+                   "level: {Error}",
+                   entity, ErrorCodeName(added.Error()));
+    }
+}
 
 WorldSaveSubsystem::WorldSaveSubsystem(Allocator& allocator) noexcept : allocator_(allocator) {
 }
@@ -108,6 +139,10 @@ Result<void> WorldSaveSubsystem::Capture(World& world, SaveData& data) noexcept 
                                           : world.GetLevelAsset(world.MainLevel());
     if (!map || map.Value().IsNull()) {
         return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (auto settled = state_->SettleDestroys(world); !settled) {
+        return settled;
     }
 
     if (auto captured = state_->tracker.CaptureAll(world); !captured) {
@@ -251,17 +286,8 @@ void WorldSaveSubsystem::OnPrefabSpawned(World& world,
 }
 
 void WorldSaveSubsystem::OnActorDestroyed(World&, ObjectHandle, const Guid& entity) noexcept {
-    if (!state_) {
-        return;
-    }
-
-    state_->tracker.Forget(entity);
-    state_->saved.actors.Erase(entity);
-    if (auto added = state_->saved.removed.Add(entity); !added) {
-        Log::Error(LogWorldSave,
-                   "The destruction of actor {Entity} could not be kept, so it comes back with its "
-                   "level: {Error}",
-                   entity, ErrorCodeName(added.Error()));
+    if (state_) {
+        state_->AddRemoved(entity);
     }
 }
 
@@ -269,6 +295,13 @@ void WorldSaveSubsystem::OnLevelChange(void* owner, World& world, ObjectHandle l
                                        LevelChange change) noexcept {
     auto& self = *static_cast<WorldSaveSubsystem*>(owner);
     if (change == LevelChange::Removing && self.state_) {
+        if (auto settled = self.state_->SettleDestroys(world); !settled) {
+            Log::Error(LogWorldSave,
+                       "Actors whose destruction was just requested may come back with their "
+                       "level: {Error}",
+                       ErrorCodeName(settled.Error()));
+        }
+
         self.state_->tracker.CaptureLevel(world, level);
         self.state_->spawned.CaptureLevel(world, level);
     }

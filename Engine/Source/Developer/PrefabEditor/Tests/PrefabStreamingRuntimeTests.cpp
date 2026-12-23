@@ -12,6 +12,7 @@
 #include <World/Streaming/IStreamingSourceProvider.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
+#include <WorldSave/Private/SavedWorldFormat.h>
 #include <WorldSave/WorldSaveEngineSubsystem.h>
 #include <WorldSave/WorldSaveSubsystem.h>
 #include <WorldStreaming/WorldStreamingSubsystem.h>
@@ -26,6 +27,7 @@ namespace rocks::prefab_streaming_runtime_tests_file {
 
 using namespace prefab_level_cook_test;
 using world_fixture::WorldSaveCrate;
+using world_fixture::WorldSaveDrop;
 
 namespace {
 
@@ -74,6 +76,27 @@ bool AuthorCratePrefab(PlacementScene& scene) noexcept {
     }
 
     scene.authored = crate.Value();
+    return scene.SaveAuthored();
+}
+
+// prefab 원형을 깨어날 때 hook을 부르는 물건으로 바꾼다.
+bool AuthorDropPrefab(PlacementScene& scene) noexcept {
+    World& world = *scene.author;
+    auto level = world.GetActorLevel(scene.authored);
+    if (!level) {
+        return false;
+    }
+
+    SpawnParams params;
+    params.level = level.Value();
+    auto drop = world.SpawnActor<WorldSaveDrop>(params);
+    if (!drop || !world.With<WorldSaveDrop>(drop.Value(), [](WorldSaveDrop& value) noexcept {
+            value.SetSavesWithWorld(true);
+        })) {
+        return false;
+    }
+
+    scene.authored = drop.Value();
     return scene.SaveAuthored();
 }
 
@@ -413,6 +436,35 @@ TEST(PrefabStreaming_SpawnedPrefabReturnsWithItsCell) {
     REQUIRE(leaveAndReturn());
     CHECK(world.FindActorByEntityId(entity).IsNull());
     CHECK(game.streaming->Stats().failedCells == 0);
+}
+
+// prefab의 hook 안에서 World를 담아도 그 인스턴스가 담긴다.
+TEST(PrefabStreaming_CaptureInsideASpawnHookKeepsTheInstance) {
+    PlacementScene scene("prefab-streaming-hook");
+    REQUIRE(scene.ready && AuthorDropPrefab(scene) && SavePlacedCells(scene));
+    StreamedPrefabGame game(scene);
+    REQUIRE(game.ready);
+    PlainSave save(scene.env.allocator);
+    WorldSaveDrop::SetAwakeHook(
+        [](WorldSaveDrop& drop, void* user) noexcept {
+            World& owner = drop.GetWorld();
+            return owner.GetSubsystem<WorldSaveSubsystem>()->Capture(
+                owner, *static_cast<PlainSave*>(user));
+        },
+        &save);
+    const ObjectHandle spawned =
+        game.SpawnInto(game.world->PersistentLevel(), SpawnedInstance, Vec3d{});
+    WorldSaveDrop::SetAwakeHook(nullptr, nullptr);
+    REQUIRE(!spawned.IsNull());
+    Array<Guid> maps(scene.env.allocator);
+    REQUIRE(save.ListWorldStates(maps) && maps.Size() == 1);
+    Array<uint8> bytes(scene.env.allocator);
+    REQUIRE(save.ReadWorldState(maps[0], bytes));
+    auto read = world_save::ReadSavedWorld(scene.env.allocator, bytes.View());
+    REQUIRE(read && read.Value().spawned.Size() == 1);
+    const world_save::SavedSpawn& spawn = read.Value().spawned[0];
+    CHECK(spawn.kind == world_save::SavedSpawnKind::Prefab && spawn.id == SpawnedInstance);
+    CHECK(spawn.removed.IsEmpty() && spawn.actors.Contains(game.world->GetEntityId(spawned)));
 }
 
 // 저장한 뒤 새 World에서 맵을 열면 영구 레벨의 인스턴스는 바로, 셀의 인스턴스는 셀이 올라올 때

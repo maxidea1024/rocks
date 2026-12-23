@@ -132,6 +132,32 @@ TEST(WorldSave_FailedRespawnIsTriedAgain) {
     CHECK(ReadDrop(*scene.world, DropEntity).coins == ChangedCoins);
 }
 
+// 되살아나다가 레벨을 내리고 실패하면 그때 담긴 새 상태 하나만 남는다.
+TEST(WorldSave_FailedRespawnKeepsTheNewerState) {
+    SaveScene scene(47);
+    REQUIRE(scene.ready && scene.save != nullptr);
+    LevelBodyEncodeResult body(scene.allocator);
+    REQUIRE(AuthorEmpty(scene, body));
+    ObjectHandle level = scene.Load(body, AssetLevel());
+    REQUIRE(!level.IsNull());
+    REQUIRE(!SpawnDrop(*scene.world, level, DropEntity, 1).IsNull() && scene.Unload(level));
+    {
+        const AwakeHookScope hook(
+            [](WorldSaveDrop& drop, void*) noexcept {
+                drop.coins = ChangedCoins;
+                CHECK(drop.GetWorld().DestroyLevel(drop.GetLevel()));
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            },
+            nullptr);
+        (void)scene.Load(body, AssetLevel());
+    }
+
+    REQUIRE(scene.Frame());
+    CHECK(scene.save->SavedSpawnCount() == 1);
+    REQUIRE(!scene.Load(body, AssetLevel()).IsNull());
+    CHECK(ReadDrop(*scene.world, DropEntity).coins == ChangedCoins);
+}
+
 // 되살아나면서 스스로 파괴한 것은 끝난 것이다.
 TEST(WorldSave_RespawnMayDestroyItself) {
     SaveScene scene(44);

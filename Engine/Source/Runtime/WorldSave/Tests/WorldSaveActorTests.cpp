@@ -71,6 +71,30 @@ TEST(WorldSave_DestroyedActorStaysDestroyed) {
     }
 }
 
+// 깨어나면서 스스로 파괴한 것도 게임이 지운 것이다. 다음에는 깨어나지 않는다.
+TEST(WorldSave_ActorMayDestroyItselfWhileAwakening) {
+    SaveScene scene(27);
+    REQUIRE(scene.ready && scene.save != nullptr);
+    LevelBodyEncodeResult body(scene.allocator);
+    REQUIRE(scene.Author(body, [](World& world, ObjectHandle level) noexcept {
+        return !SpawnAs<PrefabHookActor>(world, level, FirstEntity).IsNull();
+    }));
+    uint32 awake = 0;
+    PrefabHookActor::SetAwakeHook(
+        [](PrefabHookActor& actor, void* user) noexcept {
+            ++*static_cast<uint32*>(user);
+            CHECK(actor.GetWorld().DestroyActor(actor.Handle()));
+        },
+        &awake);
+    ObjectHandle level = scene.Load(body);
+    const bool reloaded = !level.IsNull() && scene.Frame() && scene.Unload(level) &&
+                          !scene.Load(body).IsNull() && scene.Frame();
+    PrefabHookActor::SetAwakeHook(nullptr, nullptr);
+    REQUIRE(reloaded);
+    CHECK(awake == 1);
+    CHECK(scene.save->IsActorRemoved(FirstEntity) && scene.Find(FirstEntity).IsNull());
+}
+
 // 파괴하면 담아 둔 값도 지운다.
 TEST(WorldSave_DestroyDropsSavedValues) {
     SaveScene scene(21);
@@ -184,7 +208,7 @@ TEST(WorldSave_AttachedRootKeepsTheLevelPlace) {
     CHECK(RootLocation(*scene.world, scene.Find(FirstEntity)) == LevelPlace);
 }
 
-// 담은 뒤에 레벨의 루트가 Static이 되면 경고하고 레벨의 자리를 쓴다.
+// 담은 뒤에 레벨의 루트가 Static이 되면 경고하고 레벨의 자리를 쓴다. 담은 자리는 잃지 않는다.
 TEST(WorldSave_StaticRootIgnoresTheSavedPlace) {
     SaveScene scene(26);
     REQUIRE(scene.ready && scene.save != nullptr);
@@ -196,9 +220,12 @@ TEST(WorldSave_StaticRootIgnoresTheSavedPlace) {
     REQUIRE(!level.IsNull() && MoveRoot(*scene.world, scene.Find(FirstEntity), MovedPlace) &&
             scene.Unload(level));
     LogProbe log("has a saved position");
-    REQUIRE(log.started && !scene.Load(fixed).IsNull());
+    const ObjectHandle still = scene.Load(fixed);
+    REQUIRE(log.started && !still.IsNull());
     CHECK(log.Count() == 1);
     CHECK(RootLocation(*scene.world, scene.Find(FirstEntity)) == LevelPlace);
+    REQUIRE(scene.Unload(still) && !scene.Load(body).IsNull());
+    CHECK(RootLocation(*scene.world, scene.Find(FirstEntity)) == MovedPlace);
 }
 
 } // namespace rocks::world_save_actor_tests_file

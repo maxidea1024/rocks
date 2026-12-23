@@ -382,15 +382,40 @@ TEST(WorldSave_OpenWorldsDoNotTakeTheState) {
     CHECK(scene.Restores().HasPendingState());
 }
 
-// 되살리는 도중에 담아도 아직 만들지 않은 것이 빠지지 않는다.
+// 스크립트 단계가 끝나기를 기다리는 파괴도 이미 지운 것으로 담는다.
+TEST(WorldSave_CaptureSkipsRequestedDestroys) {
+    RestoreScene scene(68);
+    REQUIRE(scene.ready);
+    World* world = scene.Open();
+    REQUIRE(world != nullptr);
+    REQUIRE(RestoreScene::SetCoins(*world, FirstEntity, ChangedCoins));
+    const ObjectHandle drop = SpawnDrop(*world, {}, DropEntity, 1);
+    REQUIRE(!drop.IsNull());
+    PlainSave save(scene.allocator);
+    world->BeginScriptEntry();
+    const bool requested = world->DestroyActor(world->FindActorByEntityId(FirstEntity)).IsOk() &&
+                           world->DestroyActor(drop).IsOk() && !world->IsPendingDestroy(drop);
+    const bool captured = RestoreScene::Save(*world).Capture(*world, save).IsOk();
+    world->EndScriptEntry();
+    REQUIRE(requested && captured);
+    Array<uint8> bytes(scene.allocator);
+    REQUIRE(save.ReadWorldState(MapAsset.value, bytes));
+    auto read = world_save::ReadSavedWorld(scene.allocator, bytes.View());
+    REQUIRE(read);
+    CHECK(read.Value().removed.Contains(FirstEntity) && read.Value().removed.Count() == 1);
+    CHECK(read.Value().actors.Count() == 0 && read.Value().spawned.IsEmpty());
+    REQUIRE(scene.Close(world));
+}
+
+// 되살리는 도중에 담아도 아직 만들지 않은 것이 빠지지 않는다. 깨어나는 중인 것의 자리도 맞다.
 TEST(WorldSave_CaptureDuringRespawnIsComplete) {
     RestoreScene scene(67);
     REQUIRE(scene.ready);
     PlainSave save(scene.allocator);
     World* world = scene.Open();
     REQUIRE(world != nullptr);
-    REQUIRE(!SpawnDrop(*world, {}, DropEntity, 1).IsNull());
-    REQUIRE(!SpawnDrop(*world, {}, OtherDropEntity, 2).IsNull());
+    REQUIRE(!SpawnDrop(*world, {}, DropEntity, 1, Vec3d(100.0, 0.0, 0.0)).IsNull());
+    REQUIRE(!SpawnDrop(*world, {}, OtherDropEntity, 2, Vec3d(100.0, 0.0, 0.0)).IsNull());
     REQUIRE(RestoreScene::Save(*world).Capture(*world, save) && scene.Close(world));
     REQUIRE(scene.Restore(save));
 
@@ -409,6 +434,12 @@ TEST(WorldSave_CaptureDuringRespawnIsComplete) {
     auto read = world_save::ReadSavedWorld(scene.allocator, bytes.View());
     REQUIRE(read);
     CHECK(read.Value().spawned.Size() == 2);
+    const Vec3d placed(100.0 + WorldSaveDrop::DefaultRootX, 0.0, 0.0);
+    for (const world_save::SavedSpawn& spawn : read.Value().spawned) {
+        const world_save::SavedActor* state = spawn.actors.Find(spawn.id);
+        CHECK(state != nullptr && state->hasRoot && state->rootWorld.translation == placed);
+    }
+
     CHECK(ReadDrop(*world, DropEntity).coins == 1 && ReadDrop(*world, OtherDropEntity).coins == 2);
 }
 

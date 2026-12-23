@@ -20,6 +20,12 @@ ObjectHandle FindRoot(World& world, ObjectHandle actor) noexcept {
 } // namespace
 
 bool MeasureRootWorld(World& world, ObjectHandle actor, Transform& out) noexcept {
+    // 만드는 중이라 자리를 아직 쓰지 않은 Actor다.
+    if (auto pending = world.GetPendingRootWorld(actor); pending) {
+        out = pending.Value();
+        return true;
+    }
+
     const ObjectHandle root = FindRoot(world, actor);
     if (root.IsNull()) {
         return false;
@@ -147,7 +153,8 @@ void NotifyRestoredObjects(World& world, ObjectHandle actor, const SavedActor& s
 Result<void> ApplySavedActor(Allocator& allocator, ConstructionContext& transaction,
                              ObjectHandle actor, const Guid& entity, SavedActor& saved) noexcept {
     for (usize index = 0; index < saved.objects.Size();) {
-        const SavedObject& object = saved.objects[index];
+        SavedObject& object = saved.objects[index];
+        object.applied.Clear();
         ObjectHandle target = actor;
         if (!object.path.IsEmpty()) {
             auto found = transaction.FindObject(actor, object.path.View());
@@ -178,8 +185,9 @@ Result<void> ApplySavedActor(Allocator& allocator, ConstructionContext& transact
             continue;
         }
 
-        auto applied = ApplySavedFields(allocator, transaction, target, object.record.View(),
-                                        SavedObjectName{entity, object.path.View()});
+        auto applied =
+            ApplySavedFields(allocator, transaction, target, object.record.View(),
+                             SavedObjectName{entity, object.path.View()}, object.applied);
         if (!applied) {
             return Result<void>::Failure(applied.Error());
         }

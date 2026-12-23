@@ -16,7 +16,8 @@ namespace rocks::world_save {
 
 // 객체 하나의 달라진 저장 필드다.
 struct SavedObject {
-    explicit SavedObject(Allocator& allocator) noexcept : path(allocator), record(allocator) {
+    explicit SavedObject(Allocator& allocator) noexcept
+        : path(allocator), record(allocator), applied(allocator) {
     }
 
     bool Matches(StringView otherPath, TypeId otherType) const noexcept {
@@ -27,6 +28,8 @@ struct SavedObject {
     String path;
     TypeId type;
     Array<uint8> record;
+    // 레벨이 마지막으로 올라올 때 객체에 실제로 쓴 필드다. 저장하지 않는다.
+    Array<Guid> applied;
 };
 
 // Actor 하나의 상태다. 담을 것이 있는 Actor만 있다.

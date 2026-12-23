@@ -58,15 +58,8 @@ Result<void> LevelActorTracker::TrackObject(World& world, ObjectHandle actor, Ob
     const SavedObject* applied =
         restored != nullptr ? restored->Find(tracked.path.View(), tracked.type) : nullptr;
     if (applied != nullptr) {
-        Array<SavedFieldHash> fields(allocator_);
-        if (auto hashed = HashSavedFields(allocator_, applied->record.View(), fields); !hashed) {
-            return hashed;
-        }
-
         for (SavedFieldHash& field : tracked.baseline) {
-            for (const SavedFieldHash& before : fields) {
-                field.restored = field.restored || field.field == before.field;
-            }
+            field.restored = applied->applied.Contains(field.field);
         }
     }
 
@@ -172,7 +165,7 @@ Result<void> LevelActorTracker::CaptureActor(World& world, const Guid& entity,
         }
     }
 
-    CaptureRoot(world, handle, entity, actor, next);
+    CaptureRoot(world, handle, entity, before, actor, next);
     if (next.IsEmpty()) {
         saved_.actors.Erase(entity);
         return Result<void>::Success();
@@ -262,7 +255,8 @@ Result<void> LevelActorTracker::KeepObject(const SavedActor& from, StringView pa
 }
 
 void LevelActorTracker::CaptureRoot(World& world, ObjectHandle handle, const Guid& entity,
-                                    TrackedActor& actor, SavedActor& out) noexcept {
+                                    const SavedActor* before, TrackedActor& actor,
+                                    SavedActor& out) noexcept {
     Transform now;
     const bool measured = MeasureFreeRoot(world, handle, now);
     if (measured != actor.hasRoot) {
@@ -281,6 +275,10 @@ void LevelActorTracker::CaptureRoot(World& world, ObjectHandle handle, const Gui
     if (measured && (actor.rootRestored || !SameTransform(now, actor.root))) {
         out.hasRoot = true;
         out.rootWorld = now;
+    } else if (!measured && before != nullptr && before->hasRoot) {
+        // 이번 빌드의 레벨이 루트를 붙이거나 굳혀 되돌리지 못한 자리다. 레벨이 다시 바뀌면 쓴다.
+        out.hasRoot = true;
+        out.rootWorld = before->rootWorld;
     }
 }
 

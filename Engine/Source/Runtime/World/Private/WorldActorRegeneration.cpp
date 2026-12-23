@@ -1046,8 +1046,6 @@ Result<void> World::EndActorsNow(Span<const ObjectHandle> actors) noexcept {
         // Design/WorldSettings 2.5절, LevelScript 11.7절 — 레벨 스크립트 간선은 여기서 끊긴다).
         const bool teardown = levelActorTeardown_;
         levelActorTeardown_ = true;
-        // 새 Actor가 자리를 잇는다. 게임이 지운 것으로 기록하지 않는다(재생성 자리가 값을 옮긴다).
-        FindActorRecord(actor)->fromLevel = false;
         auto requested = DestroyActorFor(actor, EndPlayReason::Destroyed);
         levelActorTeardown_ = teardown;
         if (!requested) {

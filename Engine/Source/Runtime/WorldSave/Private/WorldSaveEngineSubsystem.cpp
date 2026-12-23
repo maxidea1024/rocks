@@ -31,9 +31,11 @@ WorldSaveEngineSubsystem::WorldSaveEngineSubsystem(Allocator& allocator) noexcep
 WorldSaveEngineSubsystem::~WorldSaveEngineSubsystem() = default;
 
 EngineSubsystemType WorldSaveEngineSubsystem::Type() noexcept {
+    static const SubsystemKey optional[] = {SubsystemKeyOf<EngineAssetsSubsystem>()};
     EngineSubsystemType type;
     type.key = SubsystemKeyOf<WorldSaveEngineSubsystem>();
     type.name = "WorldSaveEngine";
+    type.optionalDependencies = optional;
     type.create = [](Allocator& allocator) noexcept -> Result<UniquePtr<EngineSubsystem>> {
         auto created = UniquePtr<WorldSaveEngineSubsystem>::TryMake(allocator, allocator);
         if (!created) {

@@ -343,6 +343,9 @@ struct ActorAdoptOptions {
     ActorAdoptFailure* failureCause = nullptr;
     // 레벨의 배치를 펼친 Actor다. 저장 상태 접점(WorldSaveSource)이 레벨 본문의 Actor처럼 다룬다.
     bool fromLevel = false;
+    // 선택 — 게임이 만든 prefab 인스턴스다. World와 함께 저장할 Actor가 있으면 hook을 돌리기 전에
+    // 저장 상태 접점에 알린다. actors의 순서와 수는 편입하는 Actor와 같다.
+    const SpawnedPrefabInstance* spawnedPrefab = nullptr;
 };
 
 // World::AdoptActors 결과다.
@@ -669,10 +672,6 @@ public:
     // 다시 생긴다. 레벨 스크립트를 깨우기 전에 부른다.
     void RestoreSpawnedActors(ObjectHandle level) noexcept;
 
-    // 게임이 만든 prefab 인스턴스를 저장 상태 접점에 알린다. World와 함께 저장할 Actor가 없으면
-    // 아무것도 하지 않는다(prefab을 만드는 모듈이 편입 뒤에 부른다).
-    void NotifyPrefabSpawned(const SpawnedPrefabInstance& spawned) noexcept;
-
     // object(Actor나 Component)에 저장된 값을 되돌렸다고 스크립트 host에 알린다. 저장 상태 접점이
     // OnActorArriving 안에서 부른다. 스크립트가 없는 World면 아무것도 하지 않는다.
     void NotifySavedValuesRestored(ObjectHandle object) noexcept;
@@ -683,6 +682,15 @@ public:
         return endedPlay_ || state_ == WorldState::EndingPlay ||
                state_ == WorldState::TearingDown || state_ == WorldState::Destroyed;
     }
+
+    // 게임이 파괴를 요청했지만 스크립트 단계가 끝나지 않아 아직 살아 있는 Actor를 out 뒤에 붙인다
+    // (ERD104). World의 상태를 담는 쪽이 이미 지운 것으로 다룬다. 같은 Actor가 두 번 나올 수 있다.
+    // 오류: 할당 실패.
+    Result<void> CollectRequestedDestroys(Array<ObjectHandle>& out) const noexcept;
+
+    // Spawn 인자의 Transform을 아직 쓰지 않은 Actor(지연 Spawn 중이거나 OnAwake 안)의 루트가 놓일
+    // World 위치다. 이미 썼거나 루트나 인자가 없으면 NotFound, 나타낼 수 없는 합성이면 그 오류다.
+    Result<Transform> GetPendingRootWorld(ObjectHandle actor) noexcept;
 
     // 레벨이 준 Actor인지다. 레벨 본문의 Actor와 배치를 펼친 Actor가 참이고, 게임이 만든 Actor와 이
     // World에 없는 handle은 거짓이다.
@@ -3282,6 +3290,12 @@ private:
         ObjectHandle actor;
     };
 
+    // 게임 중에 만든 prefab 인스턴스를 저장 상태 접점에 알린다. World와 함께 저장할 Actor가 없으면
+    // 아무것도 하지 않는다.
+    void NotifyPrefabSpawned(const SpawnedPrefabInstance& spawned) noexcept;
+    // 게임이 요청한 파괴다. 레벨이 준 Actor면 저장 상태 접점에 알린다. 만들기에 실패해 되돌리는
+    // 파괴는 DestroyActorFor를 바로 부른다. 그래야 레벨이 다시 올라올 때 새로 만든다.
+    Result<void> DestroyActorByGame(ObjectHandle actor) noexcept;
     // 정리 이유를 주는 DestroyActor다(먼저 정한 이유를 유지).
     Result<void> DestroyActorFor(ObjectHandle actor, EndPlayReason reason) noexcept;
     // --- WorldSettings 내부(WorldSettingsLevels.cpp) ---

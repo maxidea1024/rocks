@@ -16,6 +16,8 @@ constexpr usize TransformBytes = 80;
 // 항목 하나의 가장 작은 크기다. 앞에 적힌 수가 남은 byte로 될 수 있는지 먼저 본다.
 constexpr usize MinObjectBytes = CountBytes + GuidBytes + CountBytes;
 constexpr usize MinActorBytes = GuidBytes + 1 + CountBytes;
+// 읽기 전에 미리 잡는 Actor 자리의 상한이다.
+constexpr usize MaxActorReserve = 4096;
 constexpr usize MinSpawnBytes = 4 * GuidBytes + 4 + 1 + 2 * CountBytes;
 
 int ComparePaths(StringView left, StringView right) noexcept {
@@ -342,7 +344,9 @@ private:
 
     Result<void> ReadActors(HashMap<Guid, SavedActor>& out) noexcept {
         const usize count = ReadCount(MinActorBytes);
-        if (auto reserved = out.Reserve(count); !reserved) {
+        // 깨진 파일의 수만 믿고 크게 잡지 않는다. 더 있으면 넣으면서 늘어난다.
+        if (auto reserved = out.Reserve(count < MaxActorReserve ? count : MaxActorReserve);
+            !reserved) {
             return reserved;
         }
 

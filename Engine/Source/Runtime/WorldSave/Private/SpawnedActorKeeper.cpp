@@ -38,10 +38,6 @@ bool IsLeaving(World& world, ObjectHandle level) noexcept {
     return !leaving || leaving.Value();
 }
 
-bool IsAlive(World& world, ObjectHandle actor) noexcept {
-    return !actor.IsNull() && !world.IsPendingDestroy(actor);
-}
-
 AssetManager* FindAssets(World& world) noexcept {
     auto* prefabs = world.GetSubsystem<PrefabSubsystem>();
     return prefabs != nullptr ? prefabs->Manager() : nullptr;
@@ -60,6 +56,21 @@ void HoldPrefab(World& world, SavedSpawn& spawn) noexcept {
 }
 
 } // namespace
+
+Result<void> SpawnedActorKeeper::SetLeaving(Span<const ObjectHandle> actors) noexcept {
+    leaving_.Clear();
+    for (const ObjectHandle actor : actors) {
+        if (auto added = leaving_.Add(actor); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool SpawnedActorKeeper::IsAlive(World& world, ObjectHandle actor) const noexcept {
+    return !actor.IsNull() && !world.IsPendingDestroy(actor) && !leaving_.Contains(actor);
+}
 
 void SpawnedActorKeeper::AddInstance(World& world, const SpawnedPrefabInstance& spawned) noexcept {
     if (instances_.Count() >= pruneAt_) {
@@ -91,7 +102,7 @@ Result<void> SpawnedActorKeeper::RecordInstance(World& world,
         }
     }
 
-    // 전에 지운 Actor는 다시 만들 때 이미 사라졌다. 계속 지운 것으로 둔다.
+    // 지금 원형에 없는 Actor의 기록도 지운 것으로 이어 간다.
     if (current_ != nullptr && current_->kind == SavedSpawnKind::Prefab &&
         current_->id == spawned.instance) {
         for (const Guid& entity : current_->removed) {
@@ -116,7 +127,7 @@ Result<void> SpawnedActorKeeper::RecordInstance(World& world,
 }
 
 void SpawnedActorKeeper::ForgetDeadInstances(World& world) noexcept {
-    (void)instances_.EraseIf([&](const Guid&, Instance& instance) noexcept {
+    (void)instances_.EraseIf([&](const Guid&, const Instance& instance) noexcept {
         for (const Guid& entity : instance.actors) {
             if (IsAlive(world, world.FindActorByEntityId(entity))) {
                 return false;
@@ -357,6 +368,16 @@ void SpawnedActorKeeper::Respawn(World& world, ObjectHandle level) noexcept {
             SavedSpawn spawn = Move(found);
             (void)saved_.spawned.TryRemoveAtSwap(index);
             if (SpawnAgain(world, persistent ? world.PersistentLevel() : level, spawn)) {
+                continue;
+            }
+
+            // 만드는 hook이 레벨을 내렸으면 지금 상태가 이미 담겼다. 옛것을 버린다.
+            bool captured = false;
+            for (const SavedSpawn& other : saved_.spawned) {
+                captured = captured || other.id == spawn.id;
+            }
+
+            if (captured) {
                 continue;
             }
 

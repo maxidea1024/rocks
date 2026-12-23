@@ -69,7 +69,9 @@ public:
     virtual Result<void> ApplySavedValues(ConstructionContext& transaction,
                                           Span<const StagedSavedActor> actors) noexcept = 0;
 
-    // 레벨이 준 actor가 World에 들어왔다. 아직 등록하지 않았고 hook도 돌지 않았다.
+    // 레벨이 준 actor가 World에 들어왔다. IsRespawning이면 다시 만드는 Actor에도 부른다. 아직
+    // 등록하지 않았고 hook도 돌지 않았다. 클래스로 다시 만드는 Actor의 결과는 보지 않는다(위치는
+    // SpawnParams로 준다).
     virtual SavedActorArrival OnActorArriving(World& world, ObjectHandle actor,
                                               const Guid& entity) noexcept = 0;
 
@@ -78,10 +80,11 @@ public:
     virtual void OnLevelReady(World& world, ObjectHandle level) noexcept = 0;
 
     // 게임이 prefab을 만들었고 그 가운데 World와 함께 저장할 Actor(Actor::SavesWithWorld)가 있다.
-    // 다시 만들 때도 부른다.
+    // 다시 만들 때도 부른다. OnActorArriving과 hook보다 먼저다.
     virtual void OnPrefabSpawned(World& world, const SpawnedPrefabInstance& spawned) noexcept = 0;
 
-    // 레벨이 준 actor의 파괴가 요청됐다(EndPlayReason::Destroyed). 값은 아직 읽을 수 있다.
+    // 게임이 레벨이 준 actor의 파괴를 요청했다. 값은 아직 읽을 수 있다. 깨우거나 켜다가 실패해
+    // 되돌리는 파괴는 부르지 않는다.
     virtual void OnActorDestroyed(World& world, ObjectHandle actor,
                                   const Guid& entity) noexcept = 0;
 
