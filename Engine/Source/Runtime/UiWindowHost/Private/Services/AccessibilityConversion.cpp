@@ -18,7 +18,9 @@ constexpr platform::AccessibilityAction AllAccessibilityActions[] = {
     platform::AccessibilityAction::Select,
     platform::AccessibilityAction::AddToSelection,
     platform::AccessibilityAction::RemoveFromSelection,
-    platform::AccessibilityAction::ScrollIntoView};
+    platform::AccessibilityAction::ScrollIntoView,
+    platform::AccessibilityAction::SelectText,
+    platform::AccessibilityAction::RevealText};
 
 platform::AccessibilityToggle ToAccessibilityToggle(AccessibleCheck check) noexcept {
     switch (check) {
@@ -180,11 +182,50 @@ AccessibleAction ToAccessibleAction(platform::AccessibilityAction action) noexce
         return AccessibleAction::AddToSelection;
     case platform::AccessibilityAction::RemoveFromSelection:
         return AccessibleAction::RemoveFromSelection;
+    case platform::AccessibilityAction::SelectText:
+        return AccessibleAction::SelectText;
+    case platform::AccessibilityAction::RevealText:
+        return AccessibleAction::RevealText;
     case platform::AccessibilityAction::ScrollIntoView:
         break;
     }
 
     return AccessibleAction::ScrollIntoView;
+}
+
+Result<UniquePtr<platform::AccessibilityText>>
+ToAccessibilityText(Allocator& allocator, AccessibleTextContent&& source) noexcept {
+    using Made = Result<UniquePtr<platform::AccessibilityText>>;
+    auto made = UniquePtr<platform::AccessibilityText>::TryMake(allocator, allocator);
+    if (!made) {
+        return made;
+    }
+
+    platform::AccessibilityText& target = *made.Value();
+    if (auto reserved = target.characters.TryReserve(source.characters.Size()); !reserved) {
+        return Made::Failure(reserved.Error());
+    }
+
+    if (auto reserved = target.lines.TryReserve(source.lines.Size()); !reserved) {
+        return Made::Failure(reserved.Error());
+    }
+
+    for (const AccessibleTextCharacter& item : source.characters) {
+        (void)target.characters.TryPushBack(
+            {.begin = item.begin, .left = item.left, .right = item.right});
+    }
+
+    for (const AccessibleTextLine& item : source.lines) {
+        (void)target.lines.TryPushBack(
+            {.begin = item.begin, .top = item.top, .bottom = item.bottom});
+    }
+
+    target.text = Move(source.text);
+    target.words = Move(source.words);
+    target.anchor = source.anchor;
+    target.caret = source.caret;
+    target.firstLine = source.firstLine;
+    return made;
 }
 
 void FillAccessibilityNode(AccessibleNode&& source, const Box2<float>& client,

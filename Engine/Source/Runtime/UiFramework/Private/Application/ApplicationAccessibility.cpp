@@ -62,13 +62,15 @@ bool Application::PerformAccessibleAction(const SharedPtr<Element>& element,
         return false;
     }
 
-    if (action == AccessibleAction::ScrollIntoView) {
+    if (action == AccessibleAction::ScrollIntoView || action == AccessibleAction::RevealText) {
         // 꺼진 요소도 읽을 수 있어야 하므로 켜짐은 보지 않는다.
         if (!target->IsInputPathActive(*root, false, false)) {
             return false;
         }
 
-        bool revealed = false;
+        // 구간은 요소가 자기 안에서 보이게 하고, 요소 자체는 조상이 보이게 한다.
+        bool revealed = action == AccessibleAction::RevealText &&
+                        target->PerformAccessibleAction(action, argument);
         for (Element* current = target->Parent(); current; current = current->Parent()) {
             revealed = current->RevealDescendant(target) || revealed;
         }

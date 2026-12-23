@@ -518,12 +518,18 @@ const CodeLineLabel* CodeView::LineLabel(usize line) noexcept {
     return labels_ && UpdateMetrics() ? labels_->Ensure(line) : nullptr;
 }
 
+usize CodeView::FirstVisibleLine() const noexcept {
+    return static_cast<usize>(math::Floor(scrollTop_ / lineHeight_));
+}
+
+usize CodeView::VisibleLineEnd() const noexcept {
+    return math::Min(static_cast<usize>(math::Ceil((scrollTop_ + viewSize_.y) / lineHeight_)),
+                     document_.LineCount());
+}
+
 void CodeView::ShapeVisibleLines() noexcept {
-    const usize count = document_.LineCount();
-    const usize first = static_cast<usize>(math::Floor(scrollTop_ / lineHeight_));
-    const usize last = static_cast<usize>(math::Ceil((scrollTop_ + viewSize_.y) / lineHeight_));
     labels_->BeginUse();
-    for (usize line = first; line < last && line < count; ++line) {
+    for (usize line = FirstVisibleLine(); line < VisibleLineEnd(); ++line) {
         (void)labels_->Ensure(line);
     }
 

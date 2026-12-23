@@ -94,9 +94,13 @@ void WindowAccessibility::RunRequests(bool blocked) noexcept {
         }
 
         if (const SharedPtr<Element> element = Find(request.node)) {
-            (void)app_->PerformAccessibleAction(
-                element, ToAccessibleAction(request.action),
-                {.text = request.text.View(), .number = request.number, .user = user_});
+            (void)app_->PerformAccessibleAction(element, ToAccessibleAction(request.action),
+                                                {.text = request.text.View(),
+                                                 .number = request.number,
+                                                 .user = user_,
+                                                 .span = {.firstLine = request.span.firstLine,
+                                                          .begin = request.span.begin,
+                                                          .end = request.span.end}});
         }
     }
 }
@@ -111,7 +115,11 @@ WindowAccessibility::Seen WindowAccessibility::Look(bool blocked) const noexcept
 
     now.width = window_->Width();
     now.height = window_->Height();
-    now.focus = app_->GetFocus(user_).Get();
+    if (const SharedPtr<Element> focus = app_->GetFocus(user_)) {
+        now.focus = focus.Get();
+        now.text = focus->AccessibleTextRevision();
+    }
+
     now.windowFocused = window_->HasFocus();
     now.blocked = blocked;
     return now;
@@ -127,7 +135,7 @@ void WindowAccessibility::Publish(bool blocked) noexcept {
     }
 
     const Seen now = Look(blocked);
-    const bool urgent = !hasPublished_ || now.focus != seen_.focus ||
+    const bool urgent = !hasPublished_ || now.focus != seen_.focus || now.text != seen_.text ||
                         now.windowFocused != seen_.windowFocused || now.blocked != seen_.blocked;
     if (!urgent && now.root == seen_.root && now.revision == seen_.revision &&
         now.width == seen_.width && now.height == seen_.height) {
@@ -201,6 +209,15 @@ WindowAccessibility::Build(const Seen& seen, PublishedMap& published) noexcept {
         node.focused = source.focused && seen.windowFocused && !seen.blocked;
         // 트리의 노드는 모두 창 노드 뒤에 같은 차례로 들어간다.
         const usize parent = source.parent == IndexNone ? 0 : source.parent + 1;
+        if (source.document) {
+            auto document = ToAccessibilityText(allocator_, Move(*source.document));
+            if (!document) {
+                return Made::Failure(document.Error());
+            }
+
+            node.document = Move(document.Value());
+        }
+
         FillAccessibilityNode(Move(source), {{0, 0}, size}, node);
         node.enabled = node.enabled && !seen.blocked;
         if (auto added = snapshot.Value()->TryAdd(Move(node), parent); !added) {

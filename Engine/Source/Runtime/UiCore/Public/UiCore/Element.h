@@ -9,6 +9,7 @@
 #include <UiCore/Accessibility/AccessibleArgument.h>
 #include <UiCore/Accessibility/AccessibleBehavior.h>
 #include <UiCore/Accessibility/AccessibleItem.h>
+#include <UiCore/Accessibility/AccessibleTextContent.h>
 #include <UiCore/Accessibility/AccessibleValue.h>
 #include <UiCore/Geometry.h>
 #include <UiCore/KeyChord.h>
@@ -243,6 +244,13 @@ public:
     // 값이다(편집 칸의 글자, 슬라이더의 수 — Docs/Design/UiToolkit 53.14.3절). 기본은 값 없음으로
     // 둔다. 비밀번호 칸은 글자를 내주지 않는다. 할당 실패만 오류다.
     virtual Result<void> GetAccessibleValue(AccessibleValue& value) const noexcept;
+    // 판독기가 글자·단어·줄 단위로 읽을 글이다(53.14.6절). 초점이 있는 요소에만 묻는다. 줄 글이
+    // 있으면 content를 채우고 참을, 없으면(비밀번호 칸, 아직 배치하지 않음) 거짓을 준다. 할당
+    // 실패만 오류다. 기본은 거짓이다. 재정의는 AccessibleTextRevision과 짝으로 한다.
+    virtual Result<bool> GetAccessibleTextContent(AccessibleTextContent& content) const noexcept;
+    // 그 글이나 선택이 바뀌면 달라지는 값이다. 바뀐 프레임에 판독기에 바로 알리는 데 쓴다. 자리만
+    // 바뀐 것(스크롤)은 넣지 않아도 된다. 기본은 0이다.
+    virtual uint64 AccessibleTextRevision() const noexcept;
     // 판독기가 부탁할 수 있는 동작이다. 초점과 보이게 옮기기(Focus·ScrollIntoView)는 Application이
     // 맡으므로 넣지 않는다. 꺼짐은 보지 않아도 된다(Application이 확인한다). 기본은 없음이다.
     virtual AccessibleActions GetAccessibleActions() const noexcept;

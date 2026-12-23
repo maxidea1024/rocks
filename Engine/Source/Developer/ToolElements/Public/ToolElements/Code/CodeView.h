@@ -175,6 +175,13 @@ public:
     bool SupportsKeyboardFocus() const noexcept override;
     // 편집 칸이다. 글 전체를 값으로 내주지는 않는다(큰 글을 읽을 때마다 복사하지 않게).
     AccessibleRole GetAccessibleRole() const noexcept override;
+    // 화면에 보이는 줄만 준다. 조합 중이면 그 줄은 미리보기다.
+    Result<bool> GetAccessibleTextContent(AccessibleTextContent& content) const noexcept override;
+    uint64 AccessibleTextRevision() const noexcept override;
+    // SelectText와 RevealText를 받는다. 조합 중에는 고르지 않는다.
+    AccessibleActions GetAccessibleActions() const noexcept override;
+    bool PerformAccessibleAction(AccessibleAction action,
+                                 const AccessibleArgument& argument) noexcept override;
     const StyleBrush* FocusOutlineBrush() const noexcept override;
     void OnFocusReceived(uint32 user) noexcept override;
     void OnFocusLost(uint32 user) noexcept override;
@@ -230,6 +237,9 @@ private:
     bool AdvanceHighlight() noexcept;
     // 배치 전이면 글꼴을 먼저 잰다. 셰이핑하지 못하면 null이다.
     const CodeLineLabel* LineLabel(usize line) noexcept;
+    // 화면에 걸친 첫 줄과 마지막 줄의 다음이다. 글꼴을 잰 뒤에만 부른다.
+    usize FirstVisibleLine() const noexcept;
+    usize VisibleLineEnd() const noexcept;
     void ShapeVisibleLines() noexcept;
     Result<void> PlaceLines() noexcept;
     void FollowCaret() noexcept;
@@ -313,6 +323,14 @@ private:
     Result<void> PaintDiagnostics(PaintList& list, int32 layer) const noexcept;
     Result<void> PaintMarkers(PaintList& list, int32 layer) const noexcept;
     ColorRef DiagnosticColor(CodeDiagnosticSeverity severity) const noexcept;
+
+    // 접근성(CodeViewAccessibility.cpp)
+    // 화면에 보이는 줄의 글이다. 조합하는 줄은 미리보기다.
+    StringView ShownLine(usize line) const noexcept;
+    // 판독기가 준 위치(firstLine 줄부터 센 UTF-16)를 문서 자리로 바꾼다.
+    CodePosition FromAccessible(uint32 firstLine, uint32 offset) const noexcept;
+    // range가 보이게 조금만 스크롤한다. 다 들어가지 않으면 처음을 보인다.
+    void RevealRange(const CodeRange& range) noexcept;
 
     // 그리기(CodeViewPaint.cpp)
     Result<void> PaintMatches(PaintList& list, int32 layer) const noexcept;

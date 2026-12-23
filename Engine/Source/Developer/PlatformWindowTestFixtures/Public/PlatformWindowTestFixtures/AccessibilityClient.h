@@ -7,6 +7,7 @@
 #include <Core/Text/StringView.h>
 #include <PlatformWindow/Accessibility/AccessibilityAction.h>
 #include <PlatformWindow/Accessibility/AccessibilityNode.h>
+#include <PlatformWindow/Accessibility/AccessibilityTextUnit.h>
 #include <PlatformWindow/Window.h>
 #include <PlatformWindowTestFixtures/AccessibilityClientEvent.h>
 
@@ -33,7 +34,25 @@ public:
     // 목록에서 골라진 항목의 이름을 names 뒤에 붙인다.
     virtual Result<void> ReadSelection(StringView list, Array<String>& names) noexcept = 0;
 
-    // 동작을 부탁한다(실행을 기다리지 않는다). text는 SetText, number는 SetNumber가 쓴다.
+    // 편집 칸의 글을 text에 쓴다. 차례대로 글 전체, 화면에 보이는 줄들, 고른 글이다. 오류: 글을
+    // 내주지 않는 요소는 Unsupported다(아래 네 함수도 같다).
+    virtual Result<void> ReadText(StringView name, String& text) noexcept = 0;
+    virtual Result<void> ReadVisibleText(StringView name, String& text) noexcept = 0;
+    virtual Result<void> ReadSelectedText(StringView name, String& text) noexcept = 0;
+    // 판독기가 화살표를 따라 읽는 방식이다: caret 자리에서 unit을 steps번 옮긴 뒤 그 단위 전체를
+    // text에 쓴다. 글의 끝이면 빈 글자다.
+    virtual Result<void> ReadAtCaret(StringView name, AccessibilityTextUnit unit, int32 steps,
+                                     String& text) noexcept = 0;
+    // client 점에 있는 unit 전체를 text에 쓴다.
+    virtual Result<void> ReadTextAt(StringView name, IntVec2 clientPoint,
+                                    AccessibilityTextUnit unit, String& text) noexcept = 0;
+    // 글에서 part를 찾아 그 사각형들(client 픽셀, 화면 줄마다 하나)을 boxes 뒤에 붙인다. 없는
+    // 글이면 NotFound다.
+    virtual Result<void> ReadTextBounds(StringView name, StringView part,
+                                        Array<IntRect>& boxes) noexcept = 0;
+
+    // 동작을 부탁한다(실행을 기다리지 않는다). text는 SetText가 넣을 글자이고, SelectText와
+    // RevealText가 글에서 찾을 글자다(없으면 NotFound). number는 SetNumber가 쓴다.
     // 오류: 요소가 없으면 NotFound, 꺼진 요소는 Busy, 받지 않는 동작은 Unsupported, 그 밖의 거절은
     // DependencyFailed다.
     virtual Result<void> Perform(StringView name, AccessibilityAction action, StringView text = {},

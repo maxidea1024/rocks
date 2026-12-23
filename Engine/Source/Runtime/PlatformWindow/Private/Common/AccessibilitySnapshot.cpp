@@ -23,8 +23,9 @@ Result<usize> AccessibilitySnapshot::TryAdd(AccessibilityNode&& node, usize pare
     const bool root = nodes_.IsEmpty();
     const bool placed =
         root ? parent == IndexNone && node.id == RootId : parent < nodes_.Size() && node.id != 0;
-    if (!placed || indices_.Contains(node.id) || (node.password && !node.text.IsEmpty()) ||
-        (node.focused && focused_ != 0) ||
+    if (!placed || indices_.Contains(node.id) ||
+        (node.password && (!node.text.IsEmpty() || node.document)) ||
+        (node.document && !node.document->IsValid()) || (node.focused && focused_ != 0) ||
         (node.valueKind == AccessibilityValueKind::Number && !HasValidNumber(node))) {
         return Result<usize>::Failure(ErrorCode::InvalidArgument);
     }

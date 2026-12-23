@@ -1,5 +1,6 @@
 #include "Win64AccessibleElement.h"
 
+#include "Win64AccessibleTextProvider.h"
 #include "Win64AutomationValues.h"
 
 #include <Core/Math/MathUtility.h>
@@ -41,6 +42,9 @@ bool SupportsPattern(const AccessibilityNode& node, PATTERNID pattern) noexcept 
         return node.selectable;
     case UIA_ScrollItemPatternId:
         return node.actions.Contains(AccessibilityAction::ScrollIntoView);
+    case UIA_TextPatternId:
+    case UIA_TextPattern2Id:
+        return static_cast<bool>(node.document);
     default:
         return false;
     }
@@ -255,6 +259,12 @@ HRESULT STDMETHODCALLTYPE Win64AccessibleElement::GetPatternProvider(PATTERNID p
         });
     if (FAILED(read) || !supported) {
         return read;
+    }
+
+    if (pattern == UIA_TextPatternId || pattern == UIA_TextPattern2Id) {
+        // 글의 GetSelection은 목록의 것과 이름이 같아 따로 만든 provider가 답한다.
+        *provider = static_cast<ITextProvider2*>(Win64AccessibleTextProvider::Create(link_, node_));
+        return *provider ? S_OK : E_OUTOFMEMORY;
     }
 
     *provider = static_cast<IRawElementProviderSimple*>(this);

@@ -8,8 +8,10 @@
 #include <UiCore/ManualClock.h>
 #include <UiCore/Rendering/NullUiRenderer.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Tests/RichTextTestSupport.h>
 #include <UiRender/VectorImageAtlas.h>
 #include <UiWindowHost/Services/WindowAccessibility.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
@@ -108,10 +110,12 @@ public:
         CHECK(announced.TryAssign(text));
     }
 
-    void Ask(uint32 node, AccessibilityAction action) noexcept {
+    void Ask(uint32 node, AccessibilityAction action,
+             platform::AccessibilityTextSpan span = {}) noexcept {
         platform::AccessibilityRequest request(requests.GetAllocator());
         request.node = node;
         request.action = action;
+        request.span = span;
         CHECK(requests.TryPushBack(Move(request)));
     }
 
@@ -350,6 +354,44 @@ TEST(UiWindowHost_AccessibilitySurvivesFailedAllocations) {
     }
 
     CHECK(failed);
+}
+
+// 초점이 있는 편집 칸만 글을 내주고, 글이나 caret이 바뀌면 간격을 기다리지 않는다.
+TEST(UiWindowHost_AccessibilityPublishesFocusedText) {
+    AccessibilityBench bench;
+    REQUIRE(bench.Build());
+    auto shaper = SharedPtr<RichTestShaper>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(shaper);
+    auto editor = SharedPtr<EditableText>::TryMake(bench.allocator, bench.allocator, shaper.Value(),
+                                                   Platform{}, false);
+    REQUIRE(editor && editor.Value()->Initialize("one two", 12));
+    REQUIRE(editor.Value()->SetAccessibility(
+        Text::FromValue("Memo"), {}, AccessibleBehavior::Custom, AccessibleBehavior::Auto, true));
+    REQUIRE(bench.stack->TryAddSlot(editor.Value(), {}));
+    REQUIRE(bench.Frame(PublishInterval));
+    const AccessibilityNode* memo = bench.window.Find("Memo");
+    REQUIRE(memo && !memo->document);
+    CHECK(memo->actions.Contains(AccessibilityAction::SelectText));
+    REQUIRE(bench.app.SetFocus(0, *editor.Value(), FocusCause::Navigation));
+    REQUIRE(bench.Frame(ShortFrame));
+    memo = bench.window.Find("Memo");
+    REQUIRE(memo && memo->document);
+    CHECK(memo->document->text.Size() == 7 && memo->document->words.Size() == 2);
+    CHECK(memo->document->characters.Size() == 7 && memo->document->lines.Size() == 1);
+    // 도구가 단어를 고르면 바로 다음 발행에 보인다.
+    const uint32 published = bench.window.publishes;
+    bench.window.Ask(memo->id, AccessibilityAction::SelectText, {.begin = 4, .end = 7});
+    REQUIRE(bench.Frame(ShortFrame));
+    CHECK(editor.Value()->SelectedText() == "two" && bench.window.publishes == published + 1);
+    memo = bench.window.Find("Memo");
+    CHECK(memo->document->anchor == 4 && memo->document->caret == 7);
+    REQUIRE(editor.Value()->SetText("three"));
+    REQUIRE(bench.Frame(ShortFrame));
+    CHECK(bench.window.publishes == published + 2);
+    CHECK(bench.window.Find("Memo")->document->text.Size() == 5);
+    REQUIRE(bench.app.SetFocus(0, *bench.save, FocusCause::Navigation));
+    REQUIRE(bench.Frame(ShortFrame));
+    CHECK(!bench.window.Find("Memo")->document);
 }
 
 TEST(UiWindowHost_AccessibilityAnnounces) {

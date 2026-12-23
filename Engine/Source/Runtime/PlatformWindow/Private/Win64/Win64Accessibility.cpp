@@ -58,6 +58,10 @@ void RaiseValue(IRawElementProviderSimple* element, const AccessibilityNode& old
 // 속성이 아니라 사건 하나로 알리는 변화의 UIA 번호다. 아니면 0이다.
 EVENTID AutomationEventOf(AccessibilityChangeKind kind) noexcept {
     switch (kind) {
+    case AccessibilityChangeKind::Text:
+        return UIA_Text_TextChangedEventId;
+    case AccessibilityChangeKind::TextSelection:
+        return UIA_Text_TextSelectionChangedEventId;
     case AccessibilityChangeKind::Selected:
         return UIA_SelectionItem_ElementSelectedEventId;
     case AccessibilityChangeKind::AddedToSelection:
@@ -279,6 +283,7 @@ Result<void> Win64Accessibility::TakeRequests(Array<AccessibilityRequest>& reque
         request.node = call.node;
         request.action = call.action;
         request.number = call.number;
+        request.span = call.span;
         return (call.text.Bytes() == 0 ||
                 request.text.TryAssign(StringView(call.text.Value(), call.text.Bytes()))) &&
                requests.TryPushBack(Move(request));

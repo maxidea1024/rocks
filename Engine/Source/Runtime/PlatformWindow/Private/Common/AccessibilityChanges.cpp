@@ -54,6 +54,34 @@ bool HasSameValue(const AccessibilityNode& old, const AccessibilityNode& now) no
            old.number == now.number;
 }
 
+bool HasSameUnits(Span<const char16_t> left, Span<const char16_t> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize i = 0; i < left.Size(); ++i) {
+        if (left[i] != right[i]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 앞뒤 스냅샷에 모두 있는 글을 비교한다. 새로 생긴 글은 알리지 않는다(초점 알림으로 충분하다).
+bool HasNewText(const AccessibilityNode& old, const AccessibilityNode& now) noexcept {
+    return old.document && now.document &&
+           (old.document->firstLine != now.document->firstLine ||
+            !HasSameUnits(old.document->text.View(), now.document->text.View()));
+}
+
+bool HasNewTextSelection(const AccessibilityNode& old, const AccessibilityNode& now) noexcept {
+    return old.document && now.document &&
+           (old.document->firstLine != now.document->firstLine ||
+            old.document->anchor != now.document->anchor ||
+            old.document->caret != now.document->caret);
+}
+
 // 골라진 항목 수를 세며, 앞에 센 목록이면 다시 세지 않는다(모두 고르기에서 항목마다 세지 않게).
 class SelectionCounter {
 public:
@@ -191,6 +219,8 @@ Result<void> CollectAccessibilityChanges(const AccessibilitySnapshot* before,
         writer.Add(old->toggle != now.toggle, AccessibilityChangeKind::Toggle, now.id);
         writer.Add(old->expansion != now.expansion, AccessibilityChangeKind::Expansion, now.id);
         writer.Add(!HasSameValue(*old, now), AccessibilityChangeKind::Value, now.id);
+        writer.Add(HasNewText(*old, now), AccessibilityChangeKind::Text, now.id);
+        writer.Add(HasNewTextSelection(*old, now), AccessibilityChangeKind::TextSelection, now.id);
     }
 
     WriteSelection(*before, after, writer);

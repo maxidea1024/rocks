@@ -374,6 +374,7 @@ Result<void> EditableText::ShapeLabel(StringView text, float size, bool password
     }
 
     shapedGeneration_ = shaper_ ? shaper_->ShapingGeneration() : 0;
+    ++shownRevision_;
     return Result<void>::Success();
 }
 

@@ -118,8 +118,12 @@ public:
     AccessibleRole GetAccessibleRole() const noexcept override;
     // 확정된 글자다. 비밀번호 칸은 글자 대신 표지만 준다.
     Result<void> GetAccessibleValue(AccessibleValue& value) const noexcept override;
+    // 보이는 글 전체다. 조합 중이면 미리보기다. 비밀번호 칸은 거짓이다.
+    Result<bool> GetAccessibleTextContent(AccessibleTextContent& content) const noexcept override;
+    uint64 AccessibleTextRevision() const noexcept override;
     // SetText는 전체를 골라 친 것과 같다(되돌리기에 남고 변경을 알린다). 초점이 없으면 초점이 나갈
-    // 때처럼 확정도 알린다(TextCommitReason::FocusLost). 읽기 전용이면 받지 않는다.
+    // 때처럼 확정도 알린다(TextCommitReason::FocusLost). 읽기 전용이면 받지 않는다. SelectText와
+    // RevealText는 읽기 전용이어도 받고, 비밀번호 칸은 받지 않는다. 조합 중에는 고르지 않는다.
     AccessibleActions GetAccessibleActions() const noexcept override;
     bool PerformAccessibleAction(AccessibleAction action,
                                  const AccessibleArgument& argument) noexcept override;
@@ -194,6 +198,8 @@ private:
     // 셰이핑하고 caret을 끝에 둔 뒤 글자를 바꾼다. next는 이전 글자가 된다.
     Result<void> ExchangeText(String& next) noexcept;
     usize ByteOffset(uint32 index) const noexcept;
+    // [begin, end)이 보이게 조금만 스크롤한다. 다 들어가지 않으면 처음을 보인다.
+    void RevealRange(usize begin, usize end) noexcept;
     void Replace(usize begin, usize end, StringView insertion) noexcept;
     void Paste(usize begin, usize end, StringView text) noexcept;
     void RestoreHistory(bool redo) noexcept;
@@ -282,6 +288,8 @@ private:
     float fontSize_ = 16;
     Vec4 padding_{};
     bool composing_ = false;
+    // 보이는 글자가 바뀔 때마다 커진다(AccessibleTextRevision).
+    uint64 shownRevision_ = 0;
     // 조합 중 보이는 글자 전체, 그 안의 조합 범위(byte), 조합 전 선택이다.
     String preview_;
     usize compositionBegin_ = 0;

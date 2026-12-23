@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
 #include <UiCore/Element.h>
 #include <Core/Memory/SharedPtr.h>
@@ -35,5 +36,7 @@ struct AccessibleNode {
     bool enabled = true;
     bool focusable = false;
     bool focused = false;
+    // 글자·단어·줄 단위로 읽을 글이다. 초점이 있는 편집 칸에만 있다. 없으면 null이다.
+    UniquePtr<AccessibleTextContent> document{};
 };
 } // namespace rocks::ui

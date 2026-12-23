@@ -3,6 +3,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/String.h>
 #include <PlatformWindow/Accessibility/AccessibilityAction.h>
+#include <PlatformWindow/Accessibility/AccessibilityTextSpan.h>
 
 namespace rocks::platform {
 
@@ -20,6 +21,8 @@ struct AccessibilityRequest {
     String text;
     // SetNumber의 새 수다. 큐에 넣을 때의 범위 안이다.
     double number = 0.0;
+    // SelectText와 RevealText의 구간이다.
+    AccessibilityTextSpan span{};
 };
 
 } // namespace rocks::platform

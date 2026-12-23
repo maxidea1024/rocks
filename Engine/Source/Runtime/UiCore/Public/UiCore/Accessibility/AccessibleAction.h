@@ -22,7 +22,11 @@ enum class AccessibleAction : uint8 {
     Select,
     AddToSelection,
     RemoveFromSelection,
-    ScrollIntoView
+    ScrollIntoView,
+    // 편집 칸의 글에서 구간을 고른다(AccessibleArgument::span). 읽기 전용이어도 된다.
+    SelectText,
+    // 편집 칸의 구간이 보이게 스크롤한다(AccessibleArgument::span).
+    RevealText
 };
 
 } // namespace rocks::ui

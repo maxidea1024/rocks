@@ -6,6 +6,7 @@
 
 namespace rocks::ui {
 
+class AccessibleTextWriter;
 class TextLabel;
 
 // 셰이핑한 한 줄이다(CodeLineLabels가 만든다).
@@ -24,6 +25,11 @@ struct CodeLineLabel {
     usize PreviousColumn(usize column) const noexcept;
     // column이 글자 가운데면 그 글자 뒤다.
     usize SnapColumn(usize column) const noexcept;
+
+    // 이 줄의 글자를 판독기용 글에 더한다. source는 셰이핑한 문서 줄(편 탭이 아닌 원래 글)이고
+    // left는 줄의 왼쪽 끝이다.
+    Result<void> WriteTo(Allocator& allocator, StringView source, float left,
+                         AccessibleTextWriter& writer) const noexcept;
 
     usize line = 0;
     SharedPtr<TextLabel> label;

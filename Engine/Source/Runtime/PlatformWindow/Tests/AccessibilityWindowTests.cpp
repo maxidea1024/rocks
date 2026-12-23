@@ -28,6 +28,9 @@ struct AppState {
     // 초점이 있는 노드의 번호다.
     uint32 focused = 0;
     uint32 presses = 0;
+    // 메모에서 고른 글이다.
+    uint32 anchor = 0;
+    uint32 caret = 0;
     // 발행한 횟수다.
     uint32 serial = 0;
 };
@@ -45,6 +48,7 @@ enum NodeId : uint32 {
     LockedNode,
     WarningNode,
     MenuNode,
+    MemoNode,
     HiddenNode
 };
 
@@ -135,6 +139,11 @@ public:
             Add(snapshot, Move(menu), rootIndex);
         }
 
+        AccessibilityNode memo = Node(MemoNode, "Memo", AccessibilityRole::TextEdit, 12);
+        memo.actions.Add(AccessibilityAction::SelectText);
+        memo.actions.Add(AccessibilityAction::RevealText);
+        memo.document = MemoText(memo.bounds);
+        Add(snapshot, Move(memo), rootIndex);
         AccessibilityNode hidden = Node(HiddenNode, "Below", AccessibilityRole::Text, 11);
         hidden.offscreen = true;
         Add(snapshot, Move(hidden), rootIndex);
@@ -147,8 +156,42 @@ public:
     // 참이면 프레임마다 발행한다.
     bool everyFrame = false;
     uint32 scrolls = 0;
+    AccessibilityTextSpan revealed{};
 
 private:
+    // 두 줄짜리 메모 "ab cd\ne"다. 글자 폭은 8이고 줄마다 상자의 절반이다. 소리를 끄면 첫 글자가
+    // 바뀐다.
+    UniquePtr<AccessibilityText> MemoText(const IntRect& bounds) noexcept {
+        constexpr float Width = 8.0f;
+        auto made = UniquePtr<AccessibilityText>::TryMake(allocator_, allocator_);
+        CHECK(made);
+        AccessibilityText& text = *made.Value();
+        const float left = static_cast<float>(bounds.min.x);
+        const float top = static_cast<float>(bounds.min.y);
+        const float height = static_cast<float>(bounds.Size().y) * 0.5f;
+        float x = left;
+        for (const char16_t letter :
+             {state.muted ? u'x' : u'a', u'b', u' ', u'c', u'd', u'\n', u'e'}) {
+            const uint32 begin = static_cast<uint32>(text.text.Size());
+            const bool newline = letter == u'\n';
+            CHECK(text.text.TryPushBack(letter));
+            CHECK(text.characters.TryPushBack(
+                {.begin = begin, .left = x, .right = newline ? x : x + Width}));
+            x = newline ? left : x + Width;
+        }
+
+        for (const uint32 word : {0u, 3u, 5u, 6u}) {
+            CHECK(text.words.TryPushBack(word));
+        }
+
+        CHECK(text.lines.TryPushBack({.begin = 0, .top = top, .bottom = top + height}));
+        CHECK(text.lines.TryPushBack(
+            {.begin = 6, .top = top + height, .bottom = top + height * 2.0f}));
+        text.anchor = state.anchor;
+        text.caret = state.caret;
+        return Move(made.Value());
+    }
+
     // row번째 줄에 놓인 노드다.
     AccessibilityNode Node(uint32 id, StringView label, AccessibilityRole role,
                            uint32 row) noexcept {
@@ -197,6 +240,13 @@ private:
             break;
         case AccessibilityAction::ScrollIntoView:
             ++scrolls;
+            break;
+        case AccessibilityAction::SelectText:
+            state.anchor = request.span.begin;
+            state.caret = request.span.end;
+            break;
+        case AccessibilityAction::RevealText:
+            revealed = request.span;
             break;
         default:
             CHECK(false);
@@ -357,6 +407,65 @@ TEST(PlatformWindow_AccessibilityClientPerformsActions) {
     CHECK(app.state.selectedRow == 1);
     CHECK(app.scrolls == 1);
     CHECK(app.state.presses == 1);
+}
+
+// 판독기처럼 글자·단어·줄로 읽고, 글을 고르고, 바뀐 것을 듣는다.
+TEST(PlatformWindow_AccessibilityClientReadsText) {
+    SystemAllocator allocator;
+    UniquePtr<Window> window = MakeWindow(allocator);
+    if (!window) {
+        return;
+    }
+
+    window->SetAccessibilityEnabled(true);
+    TestApp app(allocator, *window);
+    if (!Run(allocator, *window, app,
+             AccessibilityScript::CreateLambda([&](AccessibilityClient& client) noexcept {
+                 WaitForTree(client);
+                 String text(allocator);
+                 auto atCaret = [&](AccessibilityTextUnit unit, int32 steps,
+                                    StringView expected) noexcept {
+                     return client.ReadAtCaret("Memo", unit, steps, text) &&
+                            text.View() == expected;
+                 };
+                 CHECK(client.ReadText("Memo", text) && text.View() == "ab cd\ne");
+                 CHECK(client.ReadVisibleText("Memo", text) && text.View() == "ab cd\ne");
+                 CHECK(client.ReadSelectedText("Memo", text) && text.IsEmpty());
+                 CHECK(atCaret(AccessibilityTextUnit::Word, 0, "ab "));
+                 CHECK(atCaret(AccessibilityTextUnit::Word, 1, "cd"));
+                 CHECK(atCaret(AccessibilityTextUnit::Line, 1, "e"));
+                 CHECK(atCaret(AccessibilityTextUnit::Paragraph, 0, "ab cd\n"));
+                 CHECK(atCaret(AccessibilityTextUnit::Character, 6, "e"));
+                 CHECK(atCaret(AccessibilityTextUnit::Character, 100, ""));
+                 // 메모는 (10, 144)에서 시작한다.
+                 CHECK(
+                     client.ReadTextAt("Memo", {36, 146}, AccessibilityTextUnit::Character, text) &&
+                     text.View() == "c");
+                 Array<IntRect> boxes(allocator);
+                 CHECK(client.ReadTextBounds("Memo", "cd\ne", boxes));
+                 REQUIRE(boxes.Size() == 2);
+                 CHECK((boxes[0] == IntRect{{34, 144}, {50, 150}}));
+                 CHECK((boxes[1] == IntRect{{10, 150}, {18, 156}}));
+                 auto refused = client.ReadText("Save", text);
+                 CHECK(!refused && refused.Error() == ErrorCode::Unsupported);
+                 // 고르면 caret도 옮겨진다.
+                 CHECK(client.Listen());
+                 CHECK(client.Perform("Memo", AccessibilityAction::SelectText, "cd"));
+                 CHECK(client.WaitForEvent(AccessibilityClientEvent::TextSelectionChanged, "Memo"));
+                 CHECK(client.ReadSelectedText("Memo", text) && text.View() == "cd");
+                 CHECK(atCaret(AccessibilityTextUnit::Character, 0, "\n"));
+                 CHECK(client.Perform("Memo", AccessibilityAction::RevealText, "e"));
+                 auto missing = client.Perform("Memo", AccessibilityAction::SelectText, "zz");
+                 CHECK(!missing && missing.Error() == ErrorCode::NotFound);
+                 CHECK(client.Perform("Mute", AccessibilityAction::Toggle));
+                 CHECK(client.WaitForEvent(AccessibilityClientEvent::TextChanged, "Memo"));
+                 CHECK(client.ReadText("Memo", text) && text.View() == "xb cd\ne");
+             }))) {
+        return;
+    }
+
+    CHECK(app.state.anchor == 3 && app.state.caret == 5);
+    CHECK((app.revealed == AccessibilityTextSpan{.firstLine = 0, .begin = 6, .end = 7}));
 }
 
 TEST(PlatformWindow_AccessibilityRefusesImpossibleActions) {

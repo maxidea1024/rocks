@@ -13,8 +13,12 @@ namespace rocks::ui {
 platform::AccessibilityRole ToAccessibilityRole(AccessibleRole role) noexcept;
 AccessibleAction ToAccessibleAction(platform::AccessibilityAction action) noexcept;
 
-// source의 문자열을 가져와 node를 채운다. 번호와 초점은 부르는 쪽이 정한다. client는 창 영역(물리
-// 픽셀)이고 사각형을 여기에 자른다.
+// 글을 플랫폼 형식으로 옮긴다. 큰 배열은 source에서 가져온다. 실패는 할당 실패뿐이다.
+Result<UniquePtr<platform::AccessibilityText>>
+ToAccessibilityText(Allocator& allocator, AccessibleTextContent&& source) noexcept;
+
+// source의 문자열을 가져와 node를 채운다. 번호와 초점과 글은 부르는 쪽이 정한다. client는 창
+// 영역(물리 픽셀)이고 사각형을 여기에 자른다.
 void FillAccessibilityNode(AccessibleNode&& source, const Box2<float>& client,
                            platform::AccessibilityNode& node) noexcept;
 

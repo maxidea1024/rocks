@@ -425,6 +425,14 @@ Result<void> Element::GetAccessibleValue(AccessibleValue&) const noexcept {
     return Result<void>::Success();
 }
 
+Result<bool> Element::GetAccessibleTextContent(AccessibleTextContent&) const noexcept {
+    return Result<bool>::Success(false);
+}
+
+uint64 Element::AccessibleTextRevision() const noexcept {
+    return 0;
+}
+
 AccessibleActions Element::GetAccessibleActions() const noexcept {
     return {};
 }

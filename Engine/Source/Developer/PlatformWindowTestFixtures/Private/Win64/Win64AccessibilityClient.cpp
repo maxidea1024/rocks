@@ -295,6 +295,100 @@ public:
         return ToResult(read);
     }
 
+    Result<void> ReadText(StringView name, String& text) noexcept override {
+        ComRef<IUIAutomationTextPattern2> pattern;
+        if (auto found = FindText(name, pattern); !found) {
+            return found;
+        }
+
+        ComRef<IUIAutomationTextRange> range;
+        const HRESULT read = pattern->get_DocumentRange(range.Out());
+        return FAILED(read) ? ToResult(read) : CopyText(range.Get(), text);
+    }
+
+    Result<void> ReadVisibleText(StringView name, String& text) noexcept override {
+        ComRef<IUIAutomationTextPattern2> pattern;
+        if (auto found = FindText(name, pattern); !found) {
+            return found;
+        }
+
+        ComRef<IUIAutomationTextRangeArray> ranges;
+        const HRESULT read = pattern->GetVisibleRanges(ranges.Out());
+        return FAILED(read) ? ToResult(read) : CopyFirst(ranges.Get(), text);
+    }
+
+    Result<void> ReadSelectedText(StringView name, String& text) noexcept override {
+        ComRef<IUIAutomationTextPattern2> pattern;
+        if (auto found = FindText(name, pattern); !found) {
+            return found;
+        }
+
+        ComRef<IUIAutomationTextRangeArray> ranges;
+        const HRESULT read = pattern->GetSelection(ranges.Out());
+        return FAILED(read) ? ToResult(read) : CopyFirst(ranges.Get(), text);
+    }
+
+    Result<void> ReadAtCaret(StringView name, AccessibilityTextUnit unit, int32 steps,
+                             String& text) noexcept override {
+        ComRef<IUIAutomationTextPattern2> pattern;
+        if (auto found = FindText(name, pattern); !found) {
+            return found;
+        }
+
+        BOOL active = FALSE;
+        int moved = 0;
+        ComRef<IUIAutomationTextRange> range;
+        HRESULT read = pattern->GetCaretRange(&active, range.Out());
+        read = SUCCEEDED(read) ? range->Move(ToTextUnit(unit), steps, &moved) : read;
+        read = SUCCEEDED(read) ? range->ExpandToEnclosingUnit(ToTextUnit(unit)) : read;
+        return FAILED(read) ? ToResult(read) : CopyText(range.Get(), text);
+    }
+
+    Result<void> ReadTextAt(StringView name, IntVec2 clientPoint, AccessibilityTextUnit unit,
+                            String& text) noexcept override {
+        ComRef<IUIAutomationTextPattern2> pattern;
+        if (auto found = FindText(name, pattern); !found) {
+            return found;
+        }
+
+        POINT point{clientPoint.x, clientPoint.y};
+        ComRef<IUIAutomationTextRange> range;
+        HRESULT read =
+            ClientToScreen(window_, &point) ? pattern->RangeFromPoint(point, range.Out()) : E_FAIL;
+        read = SUCCEEDED(read) ? range->ExpandToEnclosingUnit(ToTextUnit(unit)) : read;
+        return FAILED(read) ? ToResult(read) : CopyText(range.Get(), text);
+    }
+
+    Result<void> ReadTextBounds(StringView name, StringView part,
+                                Array<IntRect>& boxes) noexcept override {
+        ComRef<IUIAutomationElement> element;
+        if (auto found = Find(name, element); !found) {
+            return found;
+        }
+
+        ComRef<IUIAutomationTextRange> range;
+        SAFEARRAY* values = nullptr;
+        RECT* rectangles = nullptr;
+        int count = 0;
+        HRESULT read = FindPart(element.Get(), part, range);
+        read = SUCCEEDED(read) ? range->GetBoundingRectangles(&values) : read;
+        read = SUCCEEDED(read)
+                   ? automation_->SafeArrayToRectNativeArray(values, &rectangles, &count)
+                   : read;
+        POINT origin{0, 0};
+        (void)ClientToScreen(window_, &origin);
+        bool stored = true;
+        for (int i = 0; SUCCEEDED(read) && i < count; ++i) {
+            const RECT& box = rectangles[i];
+            stored = stored && boxes.TryPushBack({{box.left - origin.x, box.top - origin.y},
+                                                  {box.right - origin.x, box.bottom - origin.y}});
+        }
+
+        CoTaskMemFree(rectangles);
+        SafeArrayDestroy(values);
+        return stored ? ToResult(read) : Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
     Result<void> Perform(StringView name, AccessibilityAction action, StringView text,
                          double number) noexcept override {
         ComRef<IUIAutomationElement> element;
@@ -328,7 +422,8 @@ public:
 
         HRESULT added = S_OK;
         for (const EVENTID event : {UIA_SelectionItem_ElementSelectedEventId, UIA_MenuOpenedEventId,
-                                    UIA_ToolTipOpenedEventId}) {
+                                    UIA_ToolTipOpenedEventId, UIA_Text_TextChangedEventId,
+                                    UIA_Text_TextSelectionChangedEventId}) {
             added = SUCCEEDED(added)
                         ? automation_->AddAutomationEventHandler(
                               event, root.Get(), TreeScope_Subtree, cache_.Get(), events_.Get())
@@ -581,18 +676,114 @@ private:
                 [](IUIAutomationScrollItemPattern& pattern) noexcept {
                     return pattern.ScrollIntoView();
                 });
+        case AccessibilityAction::SelectText:
+        case AccessibilityAction::RevealText:
+            return PerformOnText(element, action, text);
         }
 
         return E_INVALIDARG;
     }
 
-    static HRESULT SetText(IUIAutomationElement* element, StringView text) noexcept {
-        windows::WideString wide;
-        if (!wide.AssignUtf8(text.Data(), text.ByteCount())) {
-            return E_INVALIDARG;
+    static TextUnit ToTextUnit(AccessibilityTextUnit unit) noexcept {
+        switch (unit) {
+        case AccessibilityTextUnit::Character:
+            return TextUnit_Character;
+        case AccessibilityTextUnit::Word:
+            return TextUnit_Word;
+        case AccessibilityTextUnit::Line:
+            return TextUnit_Line;
+        case AccessibilityTextUnit::Paragraph:
+            return TextUnit_Paragraph;
+        case AccessibilityTextUnit::Document:
+            break;
         }
 
-        BSTR value = SysAllocStringLen(wide.Value(), static_cast<UINT>(wide.Units()));
+        return TextUnit_Document;
+    }
+
+    // 요소의 Text 패턴이다. 없으면 Unsupported다.
+    Result<void> FindText(StringView name, ComRef<IUIAutomationTextPattern2>& pattern) noexcept {
+        ComRef<IUIAutomationElement> element;
+        if (auto found = Find(name, element); !found) {
+            return found;
+        }
+
+        const HRESULT got =
+            element->GetCurrentPatternAs(UIA_TextPattern2Id, IID_PPV_ARGS(pattern.Out()));
+        return FAILED(got) || pattern ? ToResult(got)
+                                      : Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    static Result<void> CopyText(IUIAutomationTextRange* range, String& text) noexcept {
+        BSTR value = nullptr;
+        windows::Utf8String utf8;
+        if (const HRESULT read = range->GetText(-1, &value); FAILED(read)) {
+            return ToResult(read);
+        }
+
+        const UINT length = SysStringLen(value);
+        const bool copied = length == 0 || utf8.AssignWide(value, length);
+        SysFreeString(value);
+        if (!copied) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        return text.TryAssign(StringView(utf8.Value(), utf8.Bytes()));
+    }
+
+    // 범위가 하나인 배열에서 그 글을 읽는다.
+    static Result<void> CopyFirst(IUIAutomationTextRangeArray* ranges, String& text) noexcept {
+        int count = 0;
+        ComRef<IUIAutomationTextRange> range;
+        if (!ranges || FAILED(ranges->get_Length(&count)) || count != 1 ||
+            FAILED(ranges->GetElement(0, range.Out()))) {
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+
+        return CopyText(range.Get(), text);
+    }
+
+    // 글에서 part를 찾는다. 없으면 UIA_E_ELEMENTNOTAVAILABLE이다.
+    static HRESULT FindPart(IUIAutomationElement* element, StringView part,
+                            ComRef<IUIAutomationTextRange>& range) noexcept {
+        BSTR value = MakeString(part);
+        if (!value) {
+            return E_OUTOFMEMORY;
+        }
+
+        const HRESULT found = WithPattern<IUIAutomationTextPattern>(
+            element, UIA_TextPatternId, [&](IUIAutomationTextPattern& pattern) noexcept {
+                ComRef<IUIAutomationTextRange> document;
+                const HRESULT read = pattern.get_DocumentRange(document.Out());
+                return SUCCEEDED(read) ? document->FindText(value, FALSE, FALSE, range.Out())
+                                       : read;
+            });
+        SysFreeString(value);
+        return SUCCEEDED(found) && !range ? static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE) : found;
+    }
+
+    static HRESULT PerformOnText(IUIAutomationElement* element, AccessibilityAction action,
+                                 StringView part) noexcept {
+        ComRef<IUIAutomationTextRange> range;
+        const HRESULT found = FindPart(element, part, range);
+        if (FAILED(found)) {
+            return found;
+        }
+
+        return action == AccessibilityAction::SelectText ? range->Select()
+                                                         : range->ScrollIntoView(TRUE);
+    }
+
+    // UTF-8을 BSTR로 바꾼다. 실패하면 null이다.
+    static BSTR MakeString(StringView text) noexcept {
+        windows::WideString wide;
+        return wide.AssignUtf8(text.Data(), text.ByteCount())
+                   ? SysAllocStringLen(wide.Value(), static_cast<UINT>(wide.Units()))
+                   : nullptr;
+    }
+
+    static HRESULT SetText(IUIAutomationElement* element, StringView text) noexcept {
+        BSTR value = MakeString(text);
         if (!value) {
             return E_OUTOFMEMORY;
         }

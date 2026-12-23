@@ -1,6 +1,7 @@
 #pragma once
 
 #include <PlatformWindow/Accessibility/AccessibilityAction.h>
+#include <PlatformWindow/Accessibility/AccessibilityTextSpan.h>
 
 #include <Platform/Win64/WideString.h>
 
@@ -14,6 +15,7 @@ struct Win64AccessibilityCall {
     AccessibilityAction action = AccessibilityAction::Focus;
     windows::Utf8String text{};
     double number = 0.0;
+    AccessibilityTextSpan span{};
 };
 
 } // namespace rocks::platform

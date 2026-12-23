@@ -136,6 +136,25 @@ Result<void> AccessibleTreeBuilder::Describe(const Element& element, const Eleme
     return Result<void>::Success();
 }
 
+Result<void> AccessibleTreeBuilder::ReadText(const Element& element,
+                                             AccessibleNode& node) const noexcept {
+    auto content = UniquePtr<AccessibleTextContent>::TryMake(allocator_, allocator_);
+    if (!content) {
+        return Result<void>::Failure(content.Error());
+    }
+
+    auto read = element.GetAccessibleTextContent(*content.Value());
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    if (read.Value()) {
+        node.document = Move(content.Value());
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> AccessibleTreeBuilder::Visit(const Pending& current) noexcept {
     const Element& element = *current.element;
     const Visibility visibility = element.GetVisibility();
@@ -222,6 +241,12 @@ Result<void> AccessibleTreeBuilder::Visit(const Pending& current) noexcept {
     node.offscreen = !clip.Cut(node.bounds, node.visibleBounds);
     node.native = WeakPtr<Element>(current.element);
     node.className = element.GetType().name;
+    if (node.focused) {
+        if (auto read = ReadText(element, node); !read) {
+            return read;
+        }
+    }
+
     below.parent = nodes_.Size();
     below.named = IsNamedByContent(node.role) && !KeepsPartsBelow(node.role);
     // 숫자 칸과 콤보 상자 안의 편집 칸도 그 이름을 이어받는다. 다른 노드를 지나면 끊긴다.

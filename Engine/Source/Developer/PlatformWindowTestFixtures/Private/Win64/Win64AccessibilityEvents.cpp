@@ -122,6 +122,10 @@ Win64AccessibilityEvents::HandleAutomationEvent(IUIAutomationElement* sender, EV
         Write(AccessibilityClientEvent::MenuOpened, sender);
     } else if (event == UIA_ToolTipOpenedEventId) {
         Write(AccessibilityClientEvent::ToolTipOpened, sender);
+    } else if (event == UIA_Text_TextChangedEventId) {
+        Write(AccessibilityClientEvent::TextChanged, sender);
+    } else if (event == UIA_Text_TextSelectionChangedEventId) {
+        Write(AccessibilityClientEvent::TextSelectionChanged, sender);
     }
 
     return S_OK;

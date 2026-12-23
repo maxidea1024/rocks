@@ -2,12 +2,14 @@
 
 #include <Core/Math/Rect.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <PlatformWindow/Accessibility/AccessibilityActions.h>
 #include <PlatformWindow/Accessibility/AccessibilityExpansion.h>
 #include <PlatformWindow/Accessibility/AccessibilityRole.h>
 #include <PlatformWindow/Accessibility/AccessibilitySelectionMode.h>
+#include <PlatformWindow/Accessibility/AccessibilityText.h>
 #include <PlatformWindow/Accessibility/AccessibilityToggle.h>
 #include <PlatformWindow/Accessibility/AccessibilityValueKind.h>
 
@@ -63,6 +65,9 @@ struct AccessibilityNode {
     // 키보드로 한 번 움직이는 양이다. 모르면 0이다.
     double step = 0.0;
     AccessibilityActions actions{};
+    // 글자·단어·줄 단위로 읽을 글이다. 초점이 있는 편집 칸에만 붙인다. 없으면 null이다. 비밀번호
+    // 칸에는 붙이지 않는다(스냅샷이 거부한다).
+    UniquePtr<AccessibilityText> document{};
 
     // 스냅샷이 채우는 트리 자리다(노드 배열의 번째). 없으면 IndexNone이다.
     usize parent = IndexNone;

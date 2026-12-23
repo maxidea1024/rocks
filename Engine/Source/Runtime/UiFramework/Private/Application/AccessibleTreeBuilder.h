@@ -39,6 +39,8 @@ private:
     // 이름과 설명을 채운다.
     Result<void> Describe(const Element& element, const Element* frame,
                           AccessibleNode& node) const noexcept;
+    // 초점이 있는 요소의 글을 채운다(글이 없는 요소면 그대로 둔다).
+    Result<void> ReadText(const Element& element, AccessibleNode& node) const noexcept;
     Result<void> PushChildren(const Element& element, const Pending& inherited) noexcept;
 
     Allocator& allocator_;

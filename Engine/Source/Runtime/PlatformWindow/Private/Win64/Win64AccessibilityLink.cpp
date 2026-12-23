@@ -1,5 +1,7 @@
 #include "Win64AccessibilityLink.h"
 
+#include "Win64AccessibleText.h"
+
 #include <PlatformWindow/Window.h>
 
 #include <Platform/Win64/WindowsHeadersBegin.h>
@@ -39,13 +41,44 @@ void Win64AccessibilityLink::Connect(const AccessibilitySnapshot& snapshot,
 
 void Win64AccessibilityLink::Replace(const AccessibilitySnapshot& snapshot) noexcept {
     LockGuard lock(mutex_);
+    DropText();
     snapshot_ = &snapshot;
 }
 
 void Win64AccessibilityLink::Disconnect() noexcept {
     LockGuard lock(mutex_);
+    DropText();
     snapshot_ = nullptr;
     calls_ = nullptr;
+}
+
+void Win64AccessibilityLink::DropText() noexcept {
+    if (text_) {
+        text_->Release();
+        text_ = nullptr;
+    }
+}
+
+HRESULT Win64AccessibilityLink::AcquireText(uint32 node, Win64AccessibleText** text) noexcept {
+    *text = nullptr;
+    LockGuard lock(mutex_);
+    const AccessibilityNode* found = snapshot_ ? snapshot_->Find(node) : nullptr;
+    if (!found || !found->document) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+
+    if (!text_ || textNode_ != node) {
+        DropText();
+        text_ = Win64AccessibleText::Create(*found->document);
+        textNode_ = node;
+        if (!text_) {
+            return E_OUTOFMEMORY;
+        }
+    }
+
+    text_->AddRef();
+    *text = text_;
+    return S_OK;
 }
 
 HRESULT Win64AccessibilityLink::Request(Win64AccessibilityCall&& call) noexcept {
@@ -56,7 +89,9 @@ HRESULT Win64AccessibilityLink::Request(Win64AccessibilityCall&& call) noexcept 
             return UIA_E_ELEMENTNOTAVAILABLE;
         }
 
-        if (!node->enabled && call.action != AccessibilityAction::ScrollIntoView) {
+        const bool scrolls = call.action == AccessibilityAction::ScrollIntoView ||
+                             call.action == AccessibilityAction::RevealText;
+        if (!node->enabled && !scrolls) {
             return UIA_E_ELEMENTNOTENABLED;
         }
 

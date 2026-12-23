@@ -92,6 +92,9 @@ private:
         uint32 height = 0;
         // 여기부터는 바뀌면 간격을 기다리지 않는다.
         const Element* focus = nullptr;
+        // 초점이 있는 편집 칸의 글과 선택이다. 판독기는 화살표를 누른 뒤 caret이 옮겨질 때까지
+        // 0.1초 남짓만 기다린다.
+        uint64 text = 0;
         bool windowFocused = false;
         bool blocked = false;
     };

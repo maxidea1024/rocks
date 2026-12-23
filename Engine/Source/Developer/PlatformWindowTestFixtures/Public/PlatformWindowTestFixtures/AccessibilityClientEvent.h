@@ -16,6 +16,9 @@ enum class AccessibilityClientEvent : uint8 {
     Selected,
     MenuOpened,
     ToolTipOpened,
+    // 편집 칸의 글과 그 선택(caret)이다.
+    TextChanged,
+    TextSelectionChanged,
     FocusChanged,
     // AnnounceAccessibility의 문구다. 이름 자리에 문구가 온다.
     Announcement

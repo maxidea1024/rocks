@@ -34,7 +34,8 @@ public:
     // 순서 — NodeAt이 나중 노드를 위에 있다고 본다).
     // 실패(더하지 않는다): 번호가 0이거나 이미 있음, 첫 노드 규칙 위반, 없는 parent, 비밀번호 칸의
     // text가 비어 있지 않음, 초점이 둘은 InvalidArgument다. 유한하지 않은 수나 거꾸로 된 범위도
-    // InvalidArgument다. 메모리가 모자라면 OutOfMemory다.
+    // InvalidArgument다. 글(document)이 비밀번호 칸에 있거나 규칙에 맞지 않아도
+    // (AccessibilityText::IsValid) InvalidArgument다. 메모리가 모자라면 OutOfMemory다.
     Result<usize> TryAdd(AccessibilityNode&& node, usize parent) noexcept;
 
     // 더한 순서의 노드다. 스냅샷이 살아 있는 동안 유효하다.

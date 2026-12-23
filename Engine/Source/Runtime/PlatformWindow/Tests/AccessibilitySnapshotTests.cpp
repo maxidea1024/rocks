@@ -107,6 +107,22 @@ TEST(PlatformWindow_AccessibilitySnapshotRejectsBadNodes) {
     password.password = true;
     CHECK(password.text.TryAssign("secret"));
     CHECK(rejects(Move(password), root));
+    // 비밀번호 칸에는 글을 붙일 수 없고, 규칙에 맞지 않는 글도 받지 않는다.
+    for (const bool secret : {false, true}) {
+        AccessibilityNode edit = MakeNode(allocator, 3, "B");
+        auto text = UniquePtr<AccessibilityText>::TryMake(allocator, allocator);
+        REQUIRE(text);
+        if (secret) {
+            REQUIRE(text.Value()->words.TryPushBack(0));
+            REQUIRE(text.Value()->lines.TryPushBack({}));
+            CHECK(text.Value()->IsValid());
+        }
+
+        edit.password = secret;
+        edit.document = Move(text.Value());
+        CHECK(rejects(Move(edit), root));
+    }
+
     AccessibilityNode number = MakeNode(allocator, 3, "B");
     number.valueKind = AccessibilityValueKind::Number;
     number.minimum = 2.0;
@@ -220,6 +236,46 @@ TEST(PlatformWindow_AccessibilityChangesReportPropertiesInOrder) {
     REQUIRE(CollectAccessibilityChanges(&after, before, changes));
     CHECK(changes[changes.Size() - 2] ==
           (AccessibilityChange{AccessibilityChangeKind::MenuClosed, 1}));
+}
+
+// 편집 칸의 글과 선택은 값 다음에 알린다. 새로 생긴 글은 알리지 않는다.
+TEST(PlatformWindow_AccessibilityChangesReportText) {
+    SystemAllocator allocator;
+    auto build = [&](AccessibilitySnapshot& snapshot, bool hasText, char16_t letter,
+                     uint32 caret) noexcept {
+        const usize root = Add(snapshot, MakeNode(allocator, 1, ""), IndexNone);
+        AccessibilityNode edit = MakeNode(allocator, 2, "Memo", AccessibilityRole::TextEdit);
+        if (hasText) {
+            auto text = UniquePtr<AccessibilityText>::TryMake(allocator, allocator);
+            REQUIRE(text);
+            CHECK(text.Value()->text.TryPushBack(letter));
+            CHECK(text.Value()->characters.TryPushBack({}));
+            CHECK(text.Value()->words.TryPushBack(0));
+            CHECK(text.Value()->lines.TryPushBack({}));
+            text.Value()->anchor = caret;
+            text.Value()->caret = caret;
+            edit.document = Move(text.Value());
+        }
+
+        Add(snapshot, Move(edit), root);
+    };
+    AccessibilitySnapshot none(allocator);
+    AccessibilitySnapshot first(allocator);
+    AccessibilitySnapshot moved(allocator);
+    AccessibilitySnapshot typed(allocator);
+    build(none, false, u'a', 0);
+    build(first, true, u'a', 0);
+    build(moved, true, u'a', 1);
+    build(typed, true, u'b', 0);
+    Array<AccessibilityChange> changes(allocator);
+    REQUIRE(CollectAccessibilityChanges(&none, first, changes));
+    CHECK(changes.IsEmpty());
+    REQUIRE(CollectAccessibilityChanges(&first, moved, changes));
+    CHECK(HasChanges(changes, {{AccessibilityChangeKind::TextSelection, 2}}));
+    changes.Clear();
+    REQUIRE(CollectAccessibilityChanges(&moved, typed, changes));
+    CHECK(HasChanges(changes, {{AccessibilityChangeKind::Text, 2},
+                               {AccessibilityChangeKind::TextSelection, 2}}));
 }
 
 TEST(PlatformWindow_AccessibilityChangesReportSelection) {

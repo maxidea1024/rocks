@@ -16,6 +16,8 @@
 
 namespace rocks::platform {
 
+class Win64AccessibleText;
+
 // 창(Win64Accessibility)과 UIA provider가 함께 쥐는 연결이다(Docs/Design/UiToolkit 53.14.4절).
 // provider는 도구가 놓을 때까지 남아 창과 엔진 할당자보다 오래 살 수 있다. 그래서 provider는 이
 // 객체만 쥐고, 스냅샷과 큐는 창이 가진 것을 잠금 안에서 빌려 본다. 창은 사라질 때 Disconnect로
@@ -59,8 +61,13 @@ public:
         return found ? read(*snapshot_, *found, window_) : UIA_E_ELEMENTNOTAVAILABLE;
     }
 
+    // 노드의 글을 COM 할당으로 복사해 참조 하나와 함께 *text에 준다. 같은 스냅샷 동안은 한 번만
+    // 복사해 나눠 쥔다. 글이 없는 노드는 UIA_E_ELEMENTNOTAVAILABLE, 메모리가 모자라면
+    // E_OUTOFMEMORY다.
+    HRESULT AcquireText(uint32 node, Win64AccessibleText** text) noexcept;
+
     // 동작을 큐에 넣고 창 스레드를 깨운다. 실행을 기다리지 않는다.
-    // 실패: 노드가 없으면 UIA_E_ELEMENTNOTAVAILABLE, 꺼진 노드는 UIA_E_ELEMENTNOTENABLED(화면으로
+    // 실패: 노드가 없으면 UIA_E_ELEMENTNOTAVAILABLE, 꺼진 노드는 UIA_E_ELEMENTNOTENABLED(보이게
     // 스크롤하기는 꺼진 노드도 된다), 받지 않는 동작은 UIA_E_INVALIDOPERATION, 범위 밖의 수는
     // E_INVALIDARG, 큐가 찼으면 E_OUTOFMEMORY다.
     HRESULT Request(Win64AccessibilityCall&& call) noexcept;
@@ -90,10 +97,16 @@ private:
 
     ~Win64AccessibilityLink() = default;
 
+    // 복사해 둔 글을 놓는다.
+    void DropText() noexcept ROCKS_REQUIRES(mutex_);
+
     mutable Mutex mutex_;
     const HWND window_;
     const AccessibilitySnapshot* snapshot_ ROCKS_GUARDED_BY(mutex_) = nullptr;
     Array<Win64AccessibilityCall>* calls_ ROCKS_GUARDED_BY(mutex_) = nullptr;
+    // 지금 스냅샷에서 복사해 둔 글과 그 노드다.
+    Win64AccessibleText* text_ ROCKS_GUARDED_BY(mutex_) = nullptr;
+    uint32 textNode_ ROCKS_GUARDED_BY(mutex_) = 0;
     Atomic<uint32> references_{1};
 };
 
