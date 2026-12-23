@@ -64,15 +64,15 @@
 나누는 함수는 Navigation 공개 헤더 `Navigation/NavLevelDataSplit.h`에 둔다. World와 파일을 쓰지 않는 순수 계산이다.
 
 ```cpp
-// 묶음 하나다. agents[i].tiles는 원본 agent i의 tile 번호다.
+// 묶음 하나다. NavChunkTile은 원본의 agent 번호와 그 agent 안 tile 번호다.
 struct NavTileChunk {
     Box<double> placement;   // 셀을 고르는 상자(ND63)
     Box<double> content;     // 든 tile을 모두 덮는 상자
-    // agent마다의 tile 번호 구간
+    Array<NavChunkTile> tiles;  // (agent, tile) 순
 };
 
 // whole(kind Whole)의 tile을 chunkSize 칸으로 묶는다. (칸 y, 칸 x) 순이고 빈 묶음은 없다.
-// 오류: InvalidArgument(chunkSize ≤ 0, kind가 Whole이 아님, 칸 번호가 2^53을 넘음), OutOfMemory.
+// 오류: InvalidArgument(chunkSize < NavMinTileChunkSize(100 cm), kind가 Whole이 아님, 칸 번호가 2^53을 넘음), OutOfMemory.
 Result<void> BuildNavTileChunks(const NavLevelData& whole, double chunkSize,
                                 Array<NavTileChunk>& out) noexcept;
 
@@ -102,7 +102,7 @@ Result<Array<uint8>> WriteNavCellData(const NavLevelData& whole,
 6. tile이 하나도 없는 데이터(경계 volume이 없는 레벨 등)는 나누지 않고 `Whole` 그대로 옮긴다.
 7. 묶음이 있는데 주 격자가 `clientOnlyVisible`이면 Warning을 낸다: 전용 서버에는 navmesh가 없다(ND63).
 
-- `navigationChunkSize`는 EditorOnly 칸이다. 저장·쿠킹 검사는 `enabled`일 때 1 미만이면 `InvalidStreamingSettings`다. 값은 본문 해시로 쿠킹 키에 든다. 처리기 버전 Guid를 올린다.
+- `navigationChunkSize`는 EditorOnly 칸이다. 저장·쿠킹 검사는 `enabled`일 때 100 cm(`NavMinTileChunkSize`) 미만이면 `InvalidStreamingSettings`다. 값은 본문 해시로 쿠킹 키에 든다. 처리기 버전 Guid를 올린다.
 - 굽는 레벨 인스턴스(월드 스트리밍 3.8절)의 안쪽 레벨 데이터는 쓰지 않는다. 편집 World의 navmesh가 안쪽 형상까지 보고 지은 바깥 레벨 데이터만 나눈다. 경계 volume은 바깥 레벨의 것만 세므로(ND16), 안쪽 레벨에만 있는 경계는 navmesh를 만들지 않는다.
 - 쿠킹 보고 로그에 묶음 수, navigation byte가 가장 큰 셀의 이름과 byte 수를 더한다.
 
