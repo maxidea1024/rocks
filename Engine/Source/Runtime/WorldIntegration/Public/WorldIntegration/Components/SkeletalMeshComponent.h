@@ -11,6 +11,7 @@
 #include <AnimationRuntime/Composition/AnimationCompositionLink.h>
 #include <AnimationRuntime/CurveSet.h>
 #include <AnimationRuntime/QueuedClipEvent.h>
+#include <Base/NumericLimits.h>
 #include <Cloth/ClothCollisionData.h>
 #include <Cloth/ClothSimResult.h>
 #include <Cloth/ClothTeleportMode.h>
@@ -2011,7 +2012,7 @@ private:
     ROCKS_NATIVE() SkeletalMeshAnimationAdvance animationAdvance_;
     ROCKS_NATIVE() Optional<Transform3f> keptRootMotion_;
     // 마지막으로 스스로 시간을 진행한 Tick의 World 프레임이다.
-    static constexpr uint64 NoTickFrame = ~uint64{0};
+    static constexpr uint64 NoTickFrame = NumericLimits<uint64>::Max();
     ROCKS_NATIVE() uint64 tickAdvancedFrame_ = NoTickFrame;
     // 시간을 진행하거나 그 이벤트를 내는 중이다. 처리기가 시간을 다시 진행하지 못하게 한다.
     ROCKS_NATIVE() bool isAnimationBusy_ = false;

@@ -4,6 +4,7 @@
 #include <Animation/Composition/AnimationCompositionBlend.h>
 #include <Animation/Composition/AnimationCompositionSection.h>
 #include <Animation/Composition/AnimationCompositionSlotTrack.h>
+#include <Base/Compiler.h>
 #include <Object/ObjectRefArray.h>
 
 namespace rocks {

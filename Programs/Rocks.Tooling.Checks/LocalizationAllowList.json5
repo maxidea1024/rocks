@@ -10,6 +10,7 @@
     {symbol: "AccessibleNode", name: "summary", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "ActionButton::GetText", name: "return", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "ActionButtonStyleKey", name: "return", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
+    {symbol: "AnimationCompositionScriptStatus", name: "section", reason: "identifier (composition section name, UE FName), not shown as text"},
     {symbol: "AppendUtf16", name: "text", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "Application::SetAppStyle", name: "name", reason: "style, theme, font or icon name (identifier)"},
     {symbol: "AssetBrowsingProvider::ImportInto", name: "folder", reason: "path or URL, not translated"},
