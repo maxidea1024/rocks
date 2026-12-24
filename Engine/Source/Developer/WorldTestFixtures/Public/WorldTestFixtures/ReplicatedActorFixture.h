@@ -2,6 +2,7 @@
 
 #include <Core/Memory/Allocator.h>
 #include <Meta/Annotations.h>
+#include <Object/Object.h>
 #include <Object/ObjectRefs.h>
 #include <World/Actor.h>
 #include <World/Component.h>
@@ -62,6 +63,18 @@ public:
 
 protected:
     ROCKS_PROPERTY(Subobject) ObjectRef<ReplicatedComponent> part;
+};
+
+// Actor와 함께 복제하는 소유 객체다(6.23절 — Component가 아니다).
+ROCKS_CLASS()
+class ReplicatedItem final : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedItem(Allocator&) noexcept {
+    }
+
+    ROCKS_PROPERTY(Replicated) int32 count = 0;
 };
 
 } // namespace rocks::world_fixture

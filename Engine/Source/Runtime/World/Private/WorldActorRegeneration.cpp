@@ -539,7 +539,8 @@ Result<uint32> World::RemapRegeneratedHandles(ActorRegenerationRemap remap, void
             firstError = visited.Error();
         }
     };
-    for (const ActorRecord& record : actors_) {
+    for (ActorRecord& record : actors_) {
+        changed += RemapReplicatedSubobjects(record, remap, user);
         count(With<Actor>(record.handle, [&](Actor& value) noexcept {
             return value.RemapRegenerationHandles(remap, user);
         }));
@@ -795,13 +796,15 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
         slot.spawnedList = entry->spawnedList;
         slot.fromLevel = entry->fromLevel;
         slot.netReceived = entry->netReceived;
+        slot.netStopped = entry->netStopped;
+        slot.netRefused = entry->netRefused;
         slot.origin = origin.Value();
         slot.ledgerEntry = entry->ledgerEntry;
         slot.ledgerInstance = entry->ledgerInstance;
         const LevelRecord* levelEntry = FindLevelRecord(entry->level);
         slot.worldSettings = levelEntry != nullptr && levelEntry->worldSettings == actor;
         slot.levelScript = levelEntry != nullptr && levelEntry->levelScript == actor;
-        static_cast<void>(regenerationSlots_.TryPushBack(slot)); // 예약했다
+        static_cast<void>(regenerationSlots_.TryPushBack(Move(slot))); // 예약했다
     }
 
     // 장부 칸을 자리로 옮긴다(레코드 삭제가 release를 부르지 않는다 — 같은 Actor가 이어진다).
@@ -809,6 +812,7 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
         ActorRecord* entry = FindActorRecord(regenerationSlots_[index].actor);
         entry->ledgerEntry = 0;
         entry->ledgerInstance = 0;
+        regenerationSlots_[index].netSubobjects = Move(entry->netSubobjects);
     }
 
     return Result<void>::Success();
@@ -844,6 +848,9 @@ void World::UnfillRegenerationSlot(ObjectHandle fresh) noexcept {
         if (slot.filled && !slot.released && slot.fresh == fresh) {
             slot.filled = false;
             slot.fresh = ObjectHandle{};
+            if (ActorRecord* record = FindActorRecord(fresh)) {
+                slot.netSubobjects = Move(record->netSubobjects);
+            }
         }
     }
 }
@@ -1163,6 +1170,9 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     fresh->ledgerInstance = filled.ledgerInstance;
     fresh->fromLevel = filled.fromLevel;
     fresh->netReceived = filled.netReceived;
+    fresh->netStopped = filled.netStopped;
+    fresh->netRefused = filled.netRefused;
+    fresh->netSubobjects = Move(filled.netSubobjects);
     filled.ledgerEntry = 0;
     filled.ledgerInstance = 0;
     filled.filled = true;

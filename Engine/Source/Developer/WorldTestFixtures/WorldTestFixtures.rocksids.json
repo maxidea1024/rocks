@@ -1956,6 +1956,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedItem::count",
+      "id": "10cfad9dab444670b052db4c25d8bd05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::SaveActor::asset",
       "id": "3c26e0afd09349a2900c53d3e3e50119",
       "aliases": [],
@@ -3346,6 +3353,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::ReplicatedComponent",
       "id": "6fdf581d47b149c0af09193dd3a493f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ReplicatedItem",
+      "id": "52356071eb6a45ddaaa78e73e4259250",
       "aliases": [],
       "retired": false
     },

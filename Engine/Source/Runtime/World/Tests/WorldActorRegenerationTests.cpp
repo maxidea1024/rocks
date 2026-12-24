@@ -1,4 +1,5 @@
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
@@ -13,6 +14,7 @@
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
+#include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // Actor 재생성 도우미 시험이다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.38절 EI6c3): 기록,
@@ -1189,6 +1191,121 @@ TEST(ActorRegeneration_KeepsTheReceivedMarkAndTellsObservers) {
         world.With<Actor>(follower.Value(), [](Actor& value) noexcept { return value.Owner(); });
     CHECK(link && link.Value() == fresh.Value());
     REQUIRE(world.RemoveActorObserver(&RegenNotices::Hear, &heard));
+    REQUIRE(world.Shutdown());
+}
+
+// 옛 → 새 객체 짝 둘을 옮긴다.
+struct HandleMoves {
+    HandleMove first;
+    HandleMove second;
+
+    static ObjectHandle Map(void* user, ObjectHandle old) noexcept {
+        HandleMoves& moves = *static_cast<HandleMoves*>(user);
+        const ObjectHandle mapped = HandleMove::Map(&moves.first, old);
+        return mapped == old ? HandleMove::Map(&moves.second, old) : mapped;
+    }
+};
+
+struct RegenSubobjectNotices {
+    static void Hear(void* context, World&, const ActorNotice& notice) noexcept {
+        auto& self = *static_cast<RegenSubobjectNotices*>(context);
+        if (notice.kind == ActorNoticeKind::SubobjectAdded) {
+            ++self.added;
+            self.lastAdded = notice.object;
+        } else if (notice.kind == ActorNoticeKind::SubobjectRemoved) {
+            ++self.removed;
+            self.lastRemoved = notice.object;
+        }
+    }
+
+    uint32 added = 0;
+    uint32 removed = 0;
+    ObjectHandle lastAdded;
+    ObjectHandle lastRemoved;
+};
+
+// 복제 설정·끝냄·포기와 함께 복제할 객체의 목록은 새 Actor가 이어받는다. 목록의 객체가 새로
+// 만들어졌으면 새 handle로 가고, 옛 Actor와 함께 끝났으면 빠진다(게임 네트워킹 6.23절).
+TEST(ActorRegeneration_KeepsReplicationAndItsSubobjects) {
+    RegenFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    auto old = world.SpawnActor<RegenActor>();
+    auto bystander = world.SpawnActor<RegenActor>();
+    REQUIRE(old && bystander);
+    REQUIRE(world.Tick(FrameSeconds));
+    const auto item = [&](ObjectHandle outer, StringView name) noexcept {
+        auto made = world.Objects().NewObject<Object>(
+            world.Access(), ObjectTypeIdOf<world_fixture::ReplicatedItem>(), outer, name);
+        CHECK(made);
+        return made ? Move(made.Value()) : RootRef<Object>();
+    };
+    const auto add = [&](ObjectHandle actor, ObjectHandle object) noexcept {
+        return world.With<Actor>(actor, [object](Actor& value) noexcept {
+            return value.AddReplicatedSubobject(object);
+        });
+    };
+    RootRef<Object> carried = item(old.Value(), "Carried");
+    RootRef<Object> ending = item(old.Value(), "Ending");
+    RootRef<Object> other = item(bystander.Value(), "Other");
+    RootRef<Object> replaced = item(bystander.Value(), "Replaced");
+    REQUIRE(world.With<Actor>(old.Value(),
+                              [](Actor& value) noexcept { return value.SetReplicated(true); }));
+    REQUIRE(add(old.Value(), carried.Handle()));
+    REQUIRE(add(old.Value(), ending.Handle()));
+    REQUIRE(add(bystander.Value(), other.Handle()));
+    REQUIRE(world.MarkActorReplicationRefused(old.Value()));
+    RegenSubobjectNotices heard;
+    REQUIRE(world.AddActorObserver(&RegenSubobjectNotices::Hear, &heard));
+
+    ActorRegenerationRecord record(fixture.allocator);
+    REQUIRE(world.CaptureActorRegeneration(old.Value(), record));
+    const ObjectHandle ended[] = {old.Value()};
+    REQUIRE(world.EndActorsForRegeneration(Span<const ObjectHandle>(ended, 1)));
+
+    // 새 Actor를 한 번 버려도 목록은 자리로 돌아온다.
+    auto dropped = world.SpawnActorForRegeneration(record.type, record);
+    REQUIRE(dropped);
+    CHECK(world.ReplicatedSubobjects(dropped.Value()).Size() == 2);
+    const ObjectHandle droppedActors[] = {dropped.Value()};
+    REQUIRE(world.EndActorsForRegeneration(Span<const ObjectHandle>(droppedActors, 1)));
+
+    auto fresh = world.SpawnActorForRegeneration(record.type, record);
+    REQUIRE(fresh);
+    CHECK(world.ReplicatedSubobjects(fresh.Value()).Size() == 2);
+    RootRef<Object> remade = item(fresh.Value(), "Remade");
+    HandleMoves moves{{old.Value(), fresh.Value()}, {carried.Handle(), remade.Handle()}};
+    REQUIRE(world.RestoreActorRegeneration(fresh.Value(), record, &HandleMoves::Map, &moves));
+    REQUIRE(world.RemapRegeneratedHandles(&HandleMoves::Map, &moves));
+    const Span<const ObjectHandle> kept = world.ReplicatedSubobjects(fresh.Value());
+    REQUIRE(kept.Size() == 1);
+    CHECK(kept[0] == remade.Handle());
+    // 아직 시작하지 않은 Actor의 것은 알리지 않는다.
+    CHECK(heard.added == 0 && heard.removed == 0);
+    // 포기했다는 표시도 이어받는다.
+    CHECK(!world.WantsActorReplication(fresh.Value()));
+    REQUIRE(world.With<Actor>(fresh.Value(), [](Actor& value) noexcept {
+        CHECK(value.Replication().enabled);
+        return value.SetReplicated(true);
+    }));
+    CHECK(world.WantsActorReplication(fresh.Value()));
+    REQUIRE(world.FinishSpawning(fresh.Value()));
+
+    // 재생성하지 않은 Actor의 객체만 바뀌면 뺀 것과 더한 것을 알린다.
+    HandleMove move{other.Handle(), replaced.Handle()};
+    REQUIRE(world.RemapRegeneratedHandles(&HandleMove::Map, &move));
+    CHECK(heard.removed == 1 && heard.lastRemoved == move.from);
+    CHECK(heard.added == 1 && heard.lastAdded == move.to);
+    REQUIRE(world.ReplicatedSubobjects(bystander.Value()).Size() == 1);
+    CHECK(world.ReplicatedSubobjects(bystander.Value())[0] == move.to);
+    REQUIRE(world.RemoveActorObserver(&RegenSubobjectNotices::Hear, &heard));
+    // World가 닫히려면 객체를 쥔 참조가 없어야 한다.
+    for (RootRef<Object>* held : {&carried, &ending, &other, &replaced, &remade}) {
+        held->Reset();
+    }
+
     REQUIRE(world.Shutdown());
 }
 
