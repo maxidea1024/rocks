@@ -175,6 +175,11 @@ struct TranslucencyLightingVolumeInjectInputs {
     GraphTexture cloudShadowMaps[VolumetricCloudShadowMaxLights];
     GraphTexture heterogeneousVolumeShadowMaps;
     GraphBufferView heterogeneousVolumeShadowAvsm;
+    // 볼륨 라이트맵(30.7.4절 RS7e5b — PackGpuSceneVolumeLightmapRow를 올린 RGBA32Float view와 층
+    // 텍스처)이다. 채널 0 directional의 정적 그림자를 읽는다. 필수다(볼륨이 없으면 0인 행과 빈
+    // 볼륨).
+    GraphBufferView volumeLightmapConstants;
+    GraphTexture volumeLightmapStack;
     // View·TranslucencyLightingVolume·CloudShadowSampling 상수가 묶인 공유 상수 묶음이다(값으로
     // 잡는다).
     const SharedConstantBindings* bindings = nullptr;

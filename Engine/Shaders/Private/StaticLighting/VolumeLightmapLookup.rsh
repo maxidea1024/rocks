@@ -5,7 +5,7 @@
 // include하는 쪽이 자원을 정한다:
 //   VOLUME_LIGHTMAP_CONSTANT(index)                       볼륨 행의 float4(GpuSceneVolumeLightmap*Float4 번호)
 //   VOLUME_LIGHTMAP_STACK, VOLUME_LIGHTMAP_STACK_SAMPLER      층 일곱과 색인을 z로 쌓은 텍스처
-//   VOLUME_LIGHTMAP_AMBIENT, VOLUME_LIGHTMAP_AMBIENT_SAMPLER  ambient 텍스처
+//   VOLUME_LIGHTMAP_AMBIENT, VOLUME_LIGHTMAP_AMBIENT_SAMPLER  ambient 텍스처(정의하지 않으면 ambient 표본 함수가 없다)
 //
 // 사용 예:
 //   const VolumeLightmapLocation location = LocateVolumeLightmap(translatedWorldPosition);
@@ -74,9 +74,11 @@ float4 SampleVolumeLightmapLayer(VolumeLightmapLocation location, uint layer) {
     return VOLUME_LIGHTMAP_STACK.SampleLevel(VOLUME_LIGHTMAP_STACK_SAMPLER, uv, 0.0);
 }
 
+#ifdef VOLUME_LIGHTMAP_AMBIENT
 float3 SampleVolumeLightmapAmbient(VolumeLightmapLocation location) {
     return VOLUME_LIGHTMAP_AMBIENT.SampleLevel(VOLUME_LIGHTMAP_AMBIENT_SAMPLER, location.ambientUv, 0.0).rgb;
 }
+#endif
 
 // 층 VolumeLightmapSkyLayer의 texel에서 하늘이 보이는 쪽을 얻는다. 길이는 보이는 비율이다. w는 채널 0 directional의
 // 정적 그림자다.

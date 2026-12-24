@@ -1724,6 +1724,8 @@ struct alignas(16) TranslucencyLightingVolumeProbeConstants {
 // ambient·directional(RGBA16Float 3D)이다. 공간 값은 상수 slot TranslucencyLightingVolume, 앞
 // 방향은 View다. 광원 함수(forwardLight 광원 profile atlas)·구름 그림자 맵(상수 slot
 // CloudShadowSampling)·HV 그림자 맵·AVSM 버퍼는 Deferred 조명과 같은 자원이다(52.8절 TLV3b).
+// volumeLightmap 둘은 볼륨 라이트맵의 행(GpuSceneLayout.h GpuSceneVolumeLightmap*Float4)과 층
+// 텍스처다(30.7.4절 RS7e5b — 볼륨이 없으면 0인 행).
 ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeInject")
 struct alignas(16) TranslucencyLightingVolumeInjectParameters {
     ForwardLightResources forwardLight;
@@ -1731,6 +1733,8 @@ struct alignas(16) TranslucencyLightingVolumeInjectParameters {
     GraphTextureParameter<shader::ShaderTexture2DArray<>> heterogeneousVolumeShadowMaps;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeShadowAvsm;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> translucencyVolumeInjectEntries;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> volumeLightmapConstants;
+    GraphTextureParameter<shader::ShaderTexture3D<>> volumeLightmapStack;
     GraphTextureParameter<shader::ShaderTexture3D<>> previousAmbient;
     GraphTextureParameter<shader::ShaderTexture3D<>> previousDirectional;
     GraphTextureUavParameter<

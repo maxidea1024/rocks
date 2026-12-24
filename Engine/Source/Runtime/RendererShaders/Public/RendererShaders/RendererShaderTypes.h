@@ -41,8 +41,9 @@ ROCKS_SHADER_TYPE_NAME(GBufferPixelType, "GBufferPixel");
 ROCKS_SHADER_TYPE_NAME(LayeredGBufferVertexType, "LayeredGBufferVertex");
 ROCKS_SHADER_TYPE_NAME(LayeredGBufferPixelType, "LayeredGBufferPixel");
 // base pass 정적 조명 정책(Renderer 30.6.4절 RS7e1 — UE ELightMapPolicyType의 몫)이다.
-// ForwardOpaque*· GBuffer* 타입의 퍼뮤테이션 번호(차원 STATIC_LIGHTING_POLICY 하나)이고, 셰이더
-// 값은 Shared/StaticLightingPolicy.h다. None 밖은 StaticLightingPassNeeded인 머티리얼만 컴파일한다.
+// ForwardOpaque*·GBuffer*·Translucent*·TranslucentVolume*·SingleLayerWater* 타입의 퍼뮤테이션
+// 번호(차원 STATIC_LIGHTING_POLICY 하나)이고, 셰이더 값은 Shared/StaticLightingPolicy.h다. None
+// 밖은 StaticLightingPassNeeded인 머티리얼만 컴파일한다.
 enum class StaticLightingPolicy : uint8 {
     // 구운 조명이 없다.
     None = 0,
@@ -507,8 +508,9 @@ ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeProbeComputeType,
                        "TranslucencyLightingVolumeProbeCompute");
 // 반투명 조명 볼륨 광원 주입 CS(52.6절 TLV2 — Deferred만)다. 원문
 // Lighting/TranslucencyLightingVolumeInject.rsf(4³ 스레드, 버퍼 view slot 0·1 = 광원 데이터·light
-// grid, slot 2 = 주입 항목, 쓰기 텍스처 slot 0·1 = ambient·directional, 상수 slot View·
-// TranslucencyLightingVolume, root 상수 TranslucencyLightingVolumeInjectRoot).
+// grid, slot 2 = 주입 항목, slot 3 = AVSM, slot 4 = 볼륨 라이트맵 행, 쓰기 텍스처 slot 0·1 =
+// ambient·directional, 상수 slot View· TranslucencyLightingVolume, root 상수
+// TranslucencyLightingVolumeInjectRoot).
 ROCKS_SHADER_TYPE_NAME(TranslucencyLightingVolumeInjectComputeType,
                        "TranslucencyLightingVolumeInjectCompute");
 // 반투명 조명 볼륨 공간 필터 CS다(Renderer 52.9절 TLV4a — Deferred만,
@@ -1251,10 +1253,14 @@ TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcep
 // TranslucencyVolume; 번역이 lit 반투명 밖은 SurfacePerPixelLighting으로 둔다).
 ROCKS_RENDERERSHADERS_API bool
 TranslucentVolumePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
-// 구운 정적 조명을 받는 불투명 base pass가 있는가다(30.6.4절 RS7e1 — Surface 영역의 불투명·Masked,
-// 하늘과 물이 아니고 Unlit 하나뿐이 아닌 shading model). 참인 머티리얼만 라이트맵 정책으로 그린다.
+// 구운 정적 조명을 받는 pass가 있는가다(30.6.4절 RS7e1·30.7절 RS7e5b — Surface 영역, 하늘이 아니고
+// Unlit 하나뿐이 아닌 shading model). 참인 머티리얼만 라이트맵·볼륨 정책으로 그린다.
 ROCKS_RENDERERSHADERS_API bool
 StaticLightingPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 이 형식에서 TranslucentPass가 정적 조명 정책을 컴파일하는가다(30.7.9절 RL18). 화소 셰이더의
+// 텍스처 상한이 16장인 형식(D3D11, GLES)은 조명 자원만으로 자리가 거의 차서 정책 없이 그린다.
+ROCKS_RENDERERSHADERS_API bool
+TranslucentStaticLightingFitsFormat(const shader::ShaderFormatFacts& format) noexcept;
 // 굴절 누적 pass가 있는가다(투명 pass 조건 ∧ usesDistortion — 28.4절).
 ROCKS_RENDERERSHADERS_API bool
 DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
@@ -1351,9 +1357,9 @@ enum class MaterialBundleState : uint8 {
 // 때(DepthPassVertexNeeded·DepthPassPixelNeeded)만 있어야 한다. 쿠킹이 거른 조합(traits가 요구하지
 // 않는 pass)은 판정에 들지 않는다. 엔진 기본 머티리얼(traits.engineDefaultMaterial)은 집합의
 // 경로에서 쓰이는 머티리얼 pass 타입 모두를 요구한다(21.4절 — 대체 대상이 어떤 pass든 그린다).
-// base pass 둘은 형식 사실 staticLighting이 참이고 StaticLightingPassNeeded면 그 정점 입력이 받는
-// 정적 조명 정책(StaticLightingPolicy) 퍼뮤테이션도 모두 있어야 한다(30.6.4절 RS7e1·30.6.10절
-// RS7e4c). 다른 타입은 퍼뮤테이션 0만 본다.
+// base pass 둘과 투명·물 pass는 형식 사실 staticLighting이 참이고 StaticLightingPassNeeded면 그
+// 정점 입력이 받는 정적 조명 정책(StaticLightingPolicy) 퍼뮤테이션도 모두 있어야 한다(30.6.4절
+// RS7e1·30.6.10절 RS7e4c). 다른 타입은 퍼뮤테이션 0만 본다.
 //
 // 사용 예(렌더러가 머티리얼을 테이블에 넣을 때):
 //   if (render::MaterialBundlePasses(*project, bundle, StaticMeshVertexInputName.hash, traits) !=

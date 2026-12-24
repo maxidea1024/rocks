@@ -1214,11 +1214,22 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
                 CustomDepthItem(material->traits, mesh_[row], cull, id, section));
         }
 
+        // 라이트맵으로 그리는 항목(불투명·투명·물)의 atlas와 UV 쌍이다(30.6.3절).
+        const auto withLightmap = [&](DrawItemKey item) noexcept {
+            if (HasLightmap(row) && StaticLightingPassNeeded(material->traits)) {
+                item.lightmapAtlas = staticLighting_[row].atlas;
+                item.lightmapTexCoordPair =
+                    staticLighting_[row].texCoordIndex / TexCoordsPerVertexStream;
+            }
+
+            return item;
+        };
+
         // 투명 section은 투명 항목 하나다(28.3절 — depth·velocity·base·그림자가 아니다). 굴절
         // 머티리얼은 굴절 누적 항목도 갖는다(28.4절).
         if (TranslucentPassNeeded(material->traits)) {
             (void)sections.items.TryPushBack(
-                DrawItemKey{MeshPass::Translucent, mesh_[row], cull, id, section});
+                withLightmap(DrawItemKey{MeshPass::Translucent, mesh_[row], cull, id, section}));
             if (DistortionPassNeeded(material->traits)) {
                 (void)sections.items.TryPushBack(
                     DrawItemKey{MeshPass::Distortion, mesh_[row], cull, id, section});
@@ -1234,8 +1245,8 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         // 물 section(32.13절 RS9d3a)은 물 항목과 그림자 항목이다(UE SingleLayerWaterPass — depth
         // prepass·velocity·base pass에 오지 않는다).
         if (SingleLayerWaterPassNeeded(material->traits)) {
-            (void)sections.items.TryPushBack(
-                DrawItemKey{MeshPass::SingleLayerWater, mesh_[row], cull, id, section});
+            (void)sections.items.TryPushBack(withLightmap(
+                DrawItemKey{MeshPass::SingleLayerWater, mesh_[row], cull, id, section}));
             (void)sections.items.TryPushBack(
                 ShadowDepthMaterialNeeded(material->traits)
                     ? DrawItemKey{MeshPass::ShadowMaterial, mesh_[row], cull, id, section}
@@ -1270,14 +1281,8 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         (void)sections.items.TryPushBack(
             materialDepth ? DrawItemKey{MeshPass::MaterialVelocity, mesh, cull, id, section}
                           : DrawItemKey{MeshPass::Velocity, mesh, cull, {}, section});
-        DrawItemKey baseItem{MeshPass::BasePass, mesh, cull, id, section};
-        if (HasLightmap(row) && StaticLightingPassNeeded(material->traits)) {
-            baseItem.lightmapAtlas = staticLighting_[row].atlas;
-            baseItem.lightmapTexCoordPair =
-                staticLighting_[row].texCoordIndex / TexCoordsPerVertexStream;
-        }
-
-        (void)sections.items.TryPushBack(baseItem);
+        (void)sections.items.TryPushBack(
+            withLightmap(DrawItemKey{MeshPass::BasePass, mesh, cull, id, section}));
         // 그림자 depth(26.5절): 키는 늘 만들고 caster 판정이 그림자 플래그로 거른다.
         (void)sections.items.TryPushBack(
             ShadowDepthMaterialNeeded(material->traits)

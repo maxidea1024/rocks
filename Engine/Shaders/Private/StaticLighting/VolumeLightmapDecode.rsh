@@ -57,6 +57,12 @@ VolumeSh3 VolumeDiffuseTransferSh3(float3 direction) {
     return sh;
 }
 
+// VolumeDiffuseTransferSh3의 앞 두 band다.
+float4 VolumeDiffuseTransferSh2(float3 direction) {
+    return float4(VolumeShBand0 * Pi,
+                  float3(-direction.y, direction.z, -direction.x) * (VolumeShBand1 * (2.0 * Pi / 3.0)));
+}
+
 float DotVolumeSh3(VolumeSh3 left, VolumeSh3 right) {
     return left.band0 * right.band0 + dot(left.coefficients0, right.coefficients0) +
            dot(left.coefficients1, right.coefficients1);

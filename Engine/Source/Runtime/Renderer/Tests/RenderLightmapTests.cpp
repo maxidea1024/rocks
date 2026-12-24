@@ -351,6 +351,67 @@ TEST(InstanceBatches_BasePassSplitsByLightmapAtlas) {
     }
 }
 
+// 투명과 물 묶음도 atlas와 UV 쌍을 싣는다(30.7절 RS7e5b). 조명을 받지 않는 투명 머티리얼은 싣지
+// 않는다.
+TEST(InstanceBatches_TranslucentAndWaterCarryTheLightmapAtlas) {
+    constexpr render::RenderMaterialId GlassMaterial{SlotHandle{1, 1}};
+    constexpr render::RenderMaterialId GlowMaterial{SlotHandle{2, 1}};
+    constexpr render::RenderMaterialId WaterMaterial{SlotHandle{3, 1}};
+    constexpr render::RenderMaterialId GlassSections[] = {GlassMaterial};
+    constexpr render::RenderMaterialId GlowSections[] = {GlowMaterial};
+    constexpr render::RenderMaterialId WaterSections[] = {WaterMaterial};
+    Bench bench;
+    renderer_test::TestMaterialOptions options;
+    options.blendMode = BlendMode::Translucent;
+    renderer_test::TestMaterial glow(bench.allocator, options);
+    options.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
+    renderer_test::TestMaterial glass(bench.allocator, options);
+    options.blendMode = BlendMode::Opaque;
+    options.shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
+    renderer_test::TestMaterial water(bench.allocator, options);
+    REQUIRE((glow.ready && bench.materials.table.Add(GlowMaterial, glow.Desc())));
+    REQUIRE((glass.ready && bench.materials.table.Add(GlassMaterial, glass.Desc())));
+    REQUIRE((water.ready && bench.materials.table.Add(WaterMaterial, water.Desc())));
+
+    render::RenderInstanceDesc bakedGlass = bench.Desc(Atlas(0));
+    bakedGlass.sectionMaterials = GlassSections;
+    render::RenderInstanceDesc plainGlass = bench.Desc();
+    plainGlass.sectionMaterials = GlassSections;
+    render::RenderInstanceDesc bakedGlow = bench.Desc(Atlas(0));
+    bakedGlow.sectionMaterials = GlowSections;
+    render::RenderInstanceDesc bakedWater = bench.Desc(Atlas(0));
+    bakedWater.sectionMaterials = WaterSections;
+    const RenderInstanceAdd adds[] = {{Instance(0), bakedGlass},
+                                      {Instance(1), plainGlass},
+                                      {Instance(2), bakedGlow},
+                                      {Instance(3), bakedWater}};
+    REQUIRE(bench.Add(adds));
+
+    // 투명 묶음은 인스턴스마다 하나다.
+    const auto translucentBatch = [&](uint32 row) noexcept {
+        Array<uint32> indices(bench.allocator);
+        Array<render::InstanceBatch> result(bench.allocator);
+        CHECK(render::AppendTranslucentBatches(bench.scene, bench.gpu, Span<const uint32>(&row, 1),
+                                               render::MeshPass::Translucent, Vec3d(), 1024,
+                                               bench.allocator, indices, result));
+        CHECK(result.Size() == 1);
+        return result.Size() == 1 ? result[0] : render::InstanceBatch{};
+    };
+    CHECK(translucentBatch(0).lightmapAtlas == Atlas(0));
+    CHECK(translucentBatch(0).lightmapTexCoordPair == 0);
+    CHECK(translucentBatch(1).lightmapAtlas.IsNull());
+    CHECK(translucentBatch(2).lightmapAtlas.IsNull());
+
+    const uint32 rows[] = {0, 1, 2, 3};
+    Array<uint32> indices(bench.allocator);
+    Array<render::InstanceBatch> waterBatches(bench.allocator);
+    REQUIRE(render::AppendInstanceBatches(bench.scene, bench.gpu, rows,
+                                          render::MeshPass::SingleLayerWater, 1024, bench.allocator,
+                                          indices, waterBatches));
+    REQUIRE(waterBatches.Size() == 1);
+    CHECK(waterBatches[0].lightmapAtlas == Atlas(0));
+}
+
 TEST(GpuScene_MovingALitInstanceKeepsItsLightmapRow) {
     Bench bench;
     const RenderInstanceAdd adds[] = {{Instance(0), bench.Desc(Atlas(0))}};

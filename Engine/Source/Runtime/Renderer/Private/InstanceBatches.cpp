@@ -173,6 +173,8 @@ Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene
         batch.skinRow = scene.Kind(entry.sceneRow) == RenderInstanceKind::SkinnedMesh
                             ? entry.sceneRow
                             : NoSkinRow;
+        batch.lightmapAtlas = key.lightmapAtlas;
+        batch.lightmapTexCoordPair = key.lightmapTexCoordPair;
         batch.cameraToBounds = scene.WorldBounds(entry.sceneRow).origin - cameraLocation;
         // 반투명 holdout(46.7절 HO4)은 인스턴스마다 묶음이라 플래그를 그대로 싣는다.
         batch.alphaHoldout = (scene.Flags(entry.sceneRow) & RenderInstanceAlphaHoldout) != 0;

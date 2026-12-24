@@ -2023,6 +2023,18 @@ private:
         bool ready = false;
     };
 
+    // pass 하나의 정적 조명 정책 셰이더 둘이다(30.6.4절 RS7e1·30.6.10절 RS7e4c·30.7절 RS7e5b).
+    // 라이브러리가 정적 조명을 쿠킹했고 StaticLightingPassNeeded인 머티리얼만 연다. lightmap은
+    // StaticMesh 입력만, volume은 지형을 뺀 정점 입력이다.
+    struct StaticLightingPassShaders {
+        explicit StaticLightingPassShaders(Allocator& allocator) noexcept
+            : lightmap(allocator), volume(allocator) {
+        }
+
+        MaterialPassShaders lightmap;
+        MaterialPassShaders volume;
+    };
+
     // 머티리얼 SVT slot 하나다(텍스처 slot 번호와 SVT — null이면 없음 binding, 48.10절 4).
     struct MaterialSparseVolumeSlot {
         uint32 slot = 0;
@@ -2050,18 +2062,18 @@ private:
     // 머티리얼 하나의 GPU 자원이다(23.5절).
     struct MaterialGpu {
         explicit MaterialGpu(Allocator& allocator) noexcept
-            : base(allocator), gbuffer(allocator), baseLightmap(allocator),
-              gbufferLightmap(allocator), baseVolume(allocator), gbufferVolume(allocator),
+            : base(allocator), gbuffer(allocator), baseBaked(allocator), gbufferBaked(allocator),
               layeredGBuffer(allocator), depth(allocator), velocity(allocator), shadow(allocator),
               wireframe(allocator), hitProxy(allocator), editorSelection(allocator),
-              voxel(allocator), translucent(allocator), translucentVolume(allocator),
+              voxel(allocator), translucent(allocator), translucentBaked(allocator),
+              translucentVolume(allocator), translucentVolumeBaked(allocator),
               translucencyVolumeMark(allocator), translucentShadowDepth(allocator),
               distortion(allocator), water(allocator), waterGBuffer(allocator),
-              decalGBuffer(allocator), decalDBuffer(allocator), decalEmissive(allocator),
-              decalAmbientOcclusion(allocator), lightFunction(allocator), postMaterial(allocator),
-              volumetricFogVoxelize(allocator), volumetricCloud(allocator),
-              volumetricCloudCompute(allocator), volumetricCloudMinMaxCompute(allocator),
-              volumetricCloudComputeLocalLights(allocator),
+              waterBaked(allocator), waterGBufferBaked(allocator), decalGBuffer(allocator),
+              decalDBuffer(allocator), decalEmissive(allocator), decalAmbientOcclusion(allocator),
+              lightFunction(allocator), postMaterial(allocator), volumetricFogVoxelize(allocator),
+              volumetricCloud(allocator), volumetricCloudCompute(allocator),
+              volumetricCloudMinMaxCompute(allocator), volumetricCloudComputeLocalLights(allocator),
               volumetricCloudMinMaxComputeLocalLights(allocator),
               volumetricCloudEmptySpaceSkipping(allocator), volumetricCloudShadow(allocator),
               heterogeneousVolume(allocator), heterogeneousVolumeCache(allocator),
@@ -2080,14 +2092,10 @@ private:
         // ForwardPlus가 있을 때), gbuffer는 GBuffer(Deferred가 있을 때).
         MaterialPassShaders base;
         MaterialPassShaders gbuffer;
-        // 라이트맵 정책의 base·gbuffer다(30.6.4절 RS7e1 — 라이브러리가 정적 조명을 쿠킹했고
-        // StaticLightingPassNeeded인 머티리얼의 StaticMesh 입력만 연다).
-        MaterialPassShaders baseLightmap;
-        MaterialPassShaders gbufferLightmap;
-        // 볼륨 정책의 base·gbuffer다(30.6.10절 RS7e4c — 지형을 뺀 정점 입력).
-        MaterialPassShaders baseVolume;
-        MaterialPassShaders gbufferVolume;
-        // 정적 조명을 받는 base pass를 가진 머티리얼인가다(StaticLightingPassNeeded). 라이브러리가
+        // base·gbuffer의 정적 조명 정책 셰이더다.
+        StaticLightingPassShaders baseBaked;
+        StaticLightingPassShaders gbufferBaked;
+        // 정적 조명을 받는 pass를 가진 머티리얼인가다(StaticLightingPassNeeded). 라이브러리가
         // 정적 조명 없이 쿠킹됐어도 참이다.
         bool receivesStaticLighting = false;
         // GBuffer pass가 쿠킹 형식에 없다(32.3절 RS9a1 — GBuffer D 모델 머티리얼 × MRT 4 형식, 결정
@@ -2122,11 +2130,14 @@ private:
         bool hasVoxel = false;
         // 투명 pass(28.3절 — 투명 블렌드 머티리얼은 이것만 있다)다.
         MaterialPassShaders translucent;
+        // 형식에 자리가 있을 때만 연다(TranslucentStaticLightingFitsFormat).
+        StaticLightingPassShaders translucentBaked;
         bool hasTranslucent = false;
         // 볼륨 조명 투명 pass(52.12절 TLV6a — Deferred view가 쓴다)다. translucentVolumeLighting은
         // 조명 방식이 볼륨(NonDirectional·Directional·Surface)인가이고, 그런데 셰이더가 없으면(옛
         // 쿠킹·Deferred를 쿠킹하지 않은 집합) Deferred view가 그 그리기를 Error 한 번과 함께 뺀다.
         MaterialPassShaders translucentVolume;
+        StaticLightingPassShaders translucentVolumeBaked;
         bool hasTranslucentVolume = false;
         bool translucentVolumeLighting = false;
         bool translucentVolumeMissingReported = false;
@@ -2149,6 +2160,8 @@ private:
         // view다.
         MaterialPassShaders water;
         MaterialPassShaders waterGBuffer;
+        StaticLightingPassShaders waterBaked;
+        StaticLightingPassShaders waterGBufferBaked;
         bool hasWater = false;
         // decal PS 넷(30.5절 RS7d2 — DeferredDecal 영역만, 쿠킹 경로와 desc stage에 있는 것만
         // 연다)과 Decal 상수 지도(DecalPassIndex 순)다.
@@ -3178,6 +3191,8 @@ private:
     bool lightmapUnavailableReported_ = false;
     // 볼륨 라이트맵이 켜진 장면의 물체를 볼륨 없이 그린 것을 알렸는가(30.6.10절 RS7e4c)다.
     bool volumeLightmapUnavailableReported_ = false;
+    // 텍스처 자리가 모자란 형식이라 투명을 구운 조명 없이 그린 것을 알렸는가(30.7.9절 RL18)다.
+    bool translucentBakedUnavailableReported_ = false;
     // 쓰이지 않는 렌더 경로를 고른 view를 알렸는가(경로별 한 번 — 25.4절)다.
     bool renderPathMissingReported_[2] = {};
     // Deferred view인데 장치가 SceneColor를 블렌드하지 못함을 알렸는가(한 번)다.

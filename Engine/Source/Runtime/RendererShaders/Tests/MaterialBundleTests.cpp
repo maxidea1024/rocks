@@ -49,7 +49,8 @@ struct BundleSet {
     explicit BundleSet(Span<const shader::ShaderTypeName> types,
                        uint32 renderPaths = shader::ShaderRenderPathForwardPlus,
                        uint32 renderTargets = 0, uint32 features = 0,
-                       BundleLighting lighting = BundleLighting::None) noexcept
+                       BundleLighting lighting = BundleLighting::None,
+                       uint32 sampledTextures = 0) noexcept
         : registry(Allocator_()), device(Allocator_()) {
         if (!registry.Freeze()) {
             return;
@@ -69,6 +70,10 @@ struct BundleSet {
                                type.hash == render::LayeredGBufferPixelType.hash ||
                                type.hash == render::ShadowDepthPixelType.hash ||
                                type.hash == render::VelocityMaterialPixelType.hash ||
+                               type.hash == render::TranslucentPixelType.hash ||
+                               type.hash == render::TranslucentVolumePixelType.hash ||
+                               type.hash == render::SingleLayerWaterForwardPixelType.hash ||
+                               type.hash == render::SingleLayerWaterGBufferPixelType.hash ||
                                type.hash == render::DepthPassPixelType.hash;
             const uint32 stage = pixel ? shader::ShaderStagePixel : shader::ShaderStageVertex;
             shader::ShaderBindingLayout layout(Allocator_());
@@ -95,18 +100,25 @@ struct BundleSet {
                 shader::ShaderParameterLayoutSignature(Span<const shader::ShaderParameterLayout>());
             entry.values = Span<const shader::ShaderLibraryValue>(values.Data() + first, 2);
             (void)entries.TryPushBack(entry);
-            const bool basePass = type.hash == render::ForwardOpaqueVertexType.hash ||
-                                  type.hash == render::ForwardOpaquePixelType.hash ||
-                                  type.hash == render::GBufferVertexType.hash ||
-                                  type.hash == render::GBufferPixelType.hash;
-            if (basePass &&
+            const bool lightingPass = type.hash == render::ForwardOpaqueVertexType.hash ||
+                                      type.hash == render::ForwardOpaquePixelType.hash ||
+                                      type.hash == render::GBufferVertexType.hash ||
+                                      type.hash == render::GBufferPixelType.hash ||
+                                      type.hash == render::TranslucentVertexType.hash ||
+                                      type.hash == render::TranslucentPixelType.hash ||
+                                      type.hash == render::TranslucentVolumeVertexType.hash ||
+                                      type.hash == render::TranslucentVolumePixelType.hash ||
+                                      type.hash == render::SingleLayerWaterVertexType.hash ||
+                                      type.hash == render::SingleLayerWaterForwardPixelType.hash ||
+                                      type.hash == render::SingleLayerWaterGBufferPixelType.hash;
+            if (lightingPass &&
                 (lighting == BundleLighting::LightmapOnly || lighting == BundleLighting::All)) {
                 entry.key.permutationId =
                     static_cast<uint32>(render::StaticLightingPolicy::Lightmap);
                 (void)entries.TryPushBack(entry);
             }
 
-            if (basePass &&
+            if (lightingPass &&
                 (lighting == BundleLighting::VolumeOnly || lighting == BundleLighting::All)) {
                 entry.key.permutationId = static_cast<uint32>(render::StaticLightingPolicy::Volume);
                 (void)entries.TryPushBack(entry);
@@ -122,6 +134,7 @@ struct BundleSet {
         library.facts.backend = shader::ShaderBackend::D3D12;
         library.facts.renderPaths = renderPaths;
         library.facts.limits.renderTargets = renderTargets;
+        library.facts.limits.sampledTextures = sampledTextures;
         library.facts.features = features;
         library.facts.staticLighting = lighting != BundleLighting::None;
         library.typeSetHash = registry.TypeSetDigest();
@@ -342,6 +355,52 @@ TEST(RendererShaders_MaterialBundleStaticLighting) {
     BundleSet complete(basePasses, shader::AllShaderRenderPaths, 0, 0, BundleLighting::All);
     REQUIRE(complete.ready);
     CHECK(Judge(complete, lit) == render::MaterialBundleState::Complete);
+}
+
+// 투명·물 머티리얼도 정책 퍼뮤테이션을 모두 요구한다(30.7절 RS7e5b). 텍스처가 16장인 형식은
+// TranslucentPass의 정책만 요구하지 않는다(RL18).
+TEST(RendererShaders_MaterialBundleTranslucentAndWaterStaticLighting) {
+    constexpr uint32 LimitedTextures = 16;
+    constexpr uint32 ManyTextures = 128;
+    material::MaterialShaderTraitsFixed surface = UnlitTraits();
+    surface.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
+    surface.blendMode = BlendMode::Translucent;
+    surface.translucencyLightingMode = material::TranslucencyLightingMode::SurfacePerPixelLighting;
+    material::MaterialShaderTraitsFixed volumetric = surface;
+    volumetric.translucencyLightingMode = material::TranslucencyLightingMode::VolumetricDirectional;
+    material::MaterialShaderTraitsFixed water = UnlitTraits();
+    water.shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
+    const shader::ShaderTypeName types[] = {
+        render::TranslucentVertexType,           render::TranslucentPixelType,
+        render::TranslucentVolumeVertexType,     render::TranslucentVolumePixelType,
+        render::SingleLayerWaterVertexType,      render::SingleLayerWaterForwardPixelType,
+        render::SingleLayerWaterGBufferPixelType};
+    BundleSet disallowed(types, shader::AllShaderRenderPaths, 0, 0, BundleLighting::None,
+                         ManyTextures);
+    REQUIRE(disallowed.ready);
+    BundleSet complete(types, shader::AllShaderRenderPaths, 0, 0, BundleLighting::All,
+                       ManyTextures);
+    REQUIRE(complete.ready);
+    for (const material::MaterialShaderTraitsFixed& traits : {surface, volumetric, water}) {
+        CHECK(Judge(disallowed, traits) == render::MaterialBundleState::Complete);
+        CHECK(Judge(complete, traits) == render::MaterialBundleState::Complete);
+    }
+
+    for (const BundleLighting lighting :
+         {BundleLighting::MissingPolicies, BundleLighting::LightmapOnly,
+          BundleLighting::VolumeOnly}) {
+        BundleSet missing(types, shader::AllShaderRenderPaths, 0, 0, lighting, ManyTextures);
+        REQUIRE(missing.ready);
+        BundleSet limited(types, shader::AllShaderRenderPaths, 0, 0, lighting, LimitedTextures);
+        REQUIRE(limited.ready);
+        for (const material::MaterialShaderTraitsFixed& traits : {surface, volumetric, water}) {
+            CHECK(Judge(missing, traits) == render::MaterialBundleState::Incomplete);
+        }
+
+        CHECK(Judge(limited, surface) == render::MaterialBundleState::Complete);
+        CHECK(Judge(limited, volumetric) == render::MaterialBundleState::Incomplete);
+        CHECK(Judge(limited, water) == render::MaterialBundleState::Incomplete);
+    }
 }
 
 // 다층 표면 라이브러리는 GBuffer 대신 다층 표면 base pass 둘을 요구한다(LayeredSurface 8.4절).

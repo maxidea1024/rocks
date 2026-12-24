@@ -156,8 +156,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 일곱(51.7절 PP4), ACES 출력 변환 LUT CS 둘(51.8절 PP5a), custom stencil 복사 PS(51.9.5절
     // PP6b)와 후처리 머티리얼 PS·입력 복사 PS(51.9.6절 PP6c)가 더해졌다.
     // 거친 굴절 타입 다섯(53.10절 FU10)이 더해졌다. 볼륨 라이트맵 올리기·옮기기·색인 CS(30.6.10절
-    // RS7e4)가 더해졌다.
-    REQUIRE(types.Size() == 312);
+    // RS7e4)가 더해졌다. 정적 AO PS와 reflection capture 밝기 CS(30.6.8절 RS7e3)가 더해졌다.
+    REQUIRE(types.Size() == 314);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -609,7 +609,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 다층 표면(LayeredSurface 8.7절)의 해독 PS 여덟과 조명 PS 넷 둘이다. adaptiveSurface가
         // 있는 형식에만 있다.
         usize layeredSurfaceCombinations;
-    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 13, 2, 16}, {"GLES31_PC", 1, 0, 8, 6, 1, 0}};
+        // reflection capture 밝기 CS(30.6.8절 RS7e3)와 볼륨 라이트맵 올리기·옮기기·색인
+        // CS(30.6.10절 RS7e4)다. GLES는 올리기와 옮기기가 퍼뮤테이션 하나씩이다.
+        usize bakedLightingCombinations;
+    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 13, 2, 16, 6}, {"GLES31_PC", 1, 0, 8, 6, 1, 0, 4}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);
         Array<shader::ShaderLibraryCombination> combinations(manager_test::TestAllocator());
@@ -724,8 +727,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             TranslucentHoldoutTypeCount + MsaaPassCombinationCount + RectLightAtlasTypeCount +
             ProfileAtlasTypeCount + VoxelizeTypeCount + LightShaftTypeCount +
             VolumetricFogVoxelizeTypeCount + VolumetricCloudTypeCount + expected.fsrCombinations +
-            SkyCloudComposeTypeCount + EditorPickTypeCount + DebugPrintTypeCount +
-            DepthOfFieldTypeCount + MotionBlurTypeCount + LensTypeCount +
+            SkyCloudComposeTypeCount + EditorPickTypeCount + expected.bakedLightingCombinations +
+            DebugPrintTypeCount + DepthOfFieldTypeCount + MotionBlurTypeCount + LensTypeCount +
             ConvolutionBloomTypeCount + CustomStencilCopyTypeCount +
             expected.heterogeneousVolumeCombinations + expected.sparseVolumeTextureCombinations +
             expected.illuminanceMeterStampCombinations;
@@ -768,14 +771,14 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 퍼뮤테이션 둘로 늘리고(+3) 표지 CS 넷(dilate·gather·간접 인자·표지 밖 복사)을 더한다.
         // voxel 구 시각화 VS·PS(52.12절 TLV7a), 볼륨 debug CS 둘(TLV7b2)과 illuminance 노출 계산
         // CS 퍼뮤테이션 넷(51.4.6절 PP1f4), Toon 조명·반사 합성 PS 퍼뮤테이션 여덟씩과 다층 표면
-        // PS를 더한다.
+        // PS, 정적 AO PS(30.6.8절 RS7e3)를 더한다.
         shader::ShaderFormatFacts bothPaths = facts;
         bothPaths.renderPaths = shader::AllShaderRenderPaths;
         Array<shader::ShaderLibraryCombination> withDeferred(manager_test::TestAllocator());
         REQUIRE(shader::EnumerateShaderLibraryCombinations(
             registry.Types(), registry.VertexInputTypes(), bothPaths,
             shader::ShaderLibraryKind::Engine, false, withDeferred));
-        const usize deferredOnlyCount = 76 + expected.layeredSurfaceCombinations;
+        const usize deferredOnlyCount = 77 + expected.layeredSurfaceCombinations;
         if (withDeferred.Size() != combinations.Size() + deferredOnlyCount) {
             PrintRendererShaderCombinationCounts("both paths", withDeferred);
         }
@@ -1101,6 +1104,91 @@ TEST(RendererShaders_StaticLightingPolicyFilter) {
             CHECK(!compiles(litBytes, skinned, Lightmap, format));
             CHECK(compiles(litBytes, skinned, Volume, format));
             CHECK(!compiles(litBytes, skinned, Volume, disallowed));
+        }
+    }
+}
+
+// 투명·볼륨 조명 투명·물 pass도 같은 정책을 갖는다(30.7절 RS7e5b). TranslucentPass는 화소 텍스처가
+// 16장인 형식에서 정책을 컴파일하지 않는다(30.7.9절 RL18).
+TEST(RendererShaders_StaticLightingPolicyFilterForTranslucentAndWater) {
+    constexpr uint32 None = static_cast<uint32>(render::StaticLightingPolicy::None);
+    constexpr uint32 Lightmap = static_cast<uint32>(render::StaticLightingPolicy::Lightmap);
+    constexpr uint32 Volume = static_cast<uint32>(render::StaticLightingPolicy::Volume);
+    const uint64 staticMesh = render::StaticMeshVertexInputName.hash;
+
+    MaterialShaderTraits opaque(manager_test::TestAllocator());
+    opaque.shadingModels = Bit(ShadingModel::DefaultLit);
+    opaque.engineDefaultMaterial = true;
+    MaterialShaderTraits surface(manager_test::TestAllocator());
+    surface.shadingModels = Bit(ShadingModel::DefaultLit);
+    surface.blendMode = BlendMode::Translucent;
+    surface.translucencyLightingMode = TranslucencyLightingMode::SurfacePerPixelLighting;
+    MaterialShaderTraits volumetric(manager_test::TestAllocator());
+    volumetric.shadingModels = Bit(ShadingModel::DefaultLit);
+    volumetric.blendMode = BlendMode::Translucent;
+    volumetric.translucencyLightingMode = TranslucencyLightingMode::VolumetricDirectional;
+    MaterialShaderTraits unlit(manager_test::TestAllocator());
+    unlit.shadingModels = Bit(ShadingModel::Unlit);
+    unlit.blendMode = BlendMode::Translucent;
+    MaterialShaderTraits water(manager_test::TestAllocator());
+    water.shadingModels = Bit(ShadingModel::SingleLayerWater);
+    const Array<uint8> opaqueBytes = TraitsBytes(opaque);
+    const Array<uint8> surfaceBytes = TraitsBytes(surface);
+    const Array<uint8> volumetricBytes = TraitsBytes(volumetric);
+    const Array<uint8> unlitBytes = TraitsBytes(unlit);
+    const Array<uint8> waterBytes = TraitsBytes(water);
+
+    struct Row {
+        const char* type;
+        const Array<uint8>& lit;
+        // 텍스처가 16장인 형식에서도 정책을 갖는가다.
+        bool fitsLimitedFormat;
+    };
+
+    const Row rows[] = {
+        {"TranslucentVertex", surfaceBytes, false},
+        {"TranslucentPixel", surfaceBytes, false},
+        {"TranslucentVertex", volumetricBytes, false},
+        {"TranslucentPixel", volumetricBytes, false},
+        {"TranslucentVolumeVertex", volumetricBytes, true},
+        {"TranslucentVolumePixel", volumetricBytes, true},
+        {"SingleLayerWaterVertex", waterBytes, true},
+        {"SingleLayerWaterForwardPixel", waterBytes, true},
+        {"SingleLayerWaterGBufferPixel", waterBytes, true},
+    };
+    for (const StringView id : {StringView("D3D12_SM6"), StringView("VULKAN_SM5"),
+                                StringView("D3D11_SM5"), StringView("GLES31_PC")}) {
+        shader::ShaderFormatFacts format = FormatFacts(id);
+        format.renderPaths = shader::AllShaderRenderPaths;
+        format.staticLighting = true;
+        shader::ShaderFormatFacts disallowed = format;
+        disallowed.staticLighting = false;
+        const bool isLimited = id == StringView("D3D11_SM5") || id == StringView("GLES31_PC");
+        CHECK(render::TranslucentStaticLightingFitsFormat(format) == !isLimited);
+        for (const Row& row : rows) {
+            const shader::ShaderTypeDesc* type = FindType(row.type);
+            REQUIRE(type != nullptr);
+            REQUIRE(type->permutation.dimensions.Size() == 1);
+            CHECK(type->permutation.dimensions[0].defineName == "STATIC_LIGHTING_POLICY");
+            const auto compiles = [&](const Array<uint8>& traits, uint64 vertexInput,
+                                      uint32 permutation,
+                                      const shader::ShaderFormatFacts& facts) noexcept {
+                return type->materialShouldCompile(traits.View(), vertexInput, permutation, facts);
+            };
+            const bool fits = row.fitsLimitedFormat || !isLimited;
+            CHECK(compiles(row.lit, staticMesh, None, format));
+            CHECK(compiles(row.lit, staticMesh, None, disallowed));
+            CHECK(compiles(row.lit, staticMesh, Lightmap, format) == fits);
+            CHECK(compiles(row.lit, staticMesh, Volume, format) == fits);
+            CHECK(compiles(row.lit, render::SkinnedMeshVertexInputName.hash, Volume, format) ==
+                  fits);
+            CHECK(!compiles(row.lit, render::SkinnedMeshVertexInputName.hash, Lightmap, format));
+            for (const uint32 policy : {Lightmap, Volume}) {
+                CHECK(!compiles(row.lit, staticMesh, policy, disallowed));
+                CHECK(!compiles(unlitBytes, staticMesh, policy, format));
+                // 엔진 기본 머티리얼도 불투명이므로 이 pass들의 정책을 만들지 않는다.
+                CHECK(!compiles(opaqueBytes, staticMesh, policy, format));
+            }
         }
     }
 }

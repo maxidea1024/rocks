@@ -1613,6 +1613,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     forwardGBufferReadsReported_ = false;
     lightmapUnavailableReported_ = false;
     volumeLightmapUnavailableReported_ = false;
+    translucentBakedUnavailableReported_ = false;
     deferredDBufferLookupReported_ = false;
     heightFog_ = Move(fog);
     volumetricFog_ = Move(volumetricFog);
@@ -4581,9 +4582,20 @@ void RendererGpu::ReleaseMaterial(graphics::Device& device, MaterialGpu& materia
         material.constants = graphics::ConstantBufferHandle{};
     }
 
-    MaterialPassShaders* passes[] = {
-        &material.base,       &material.baseLightmap,  &material.gbufferLightmap,
-        &material.baseVolume, &material.gbufferVolume, &material.depth};
+    MaterialPassShaders* passes[] = {&material.base,
+                                     &material.baseBaked.lightmap,
+                                     &material.baseBaked.volume,
+                                     &material.gbufferBaked.lightmap,
+                                     &material.gbufferBaked.volume,
+                                     &material.translucentBaked.lightmap,
+                                     &material.translucentBaked.volume,
+                                     &material.translucentVolumeBaked.lightmap,
+                                     &material.translucentVolumeBaked.volume,
+                                     &material.waterBaked.lightmap,
+                                     &material.waterBaked.volume,
+                                     &material.waterGBufferBaked.lightmap,
+                                     &material.waterGBufferBaked.volume,
+                                     &material.depth};
     for (MaterialPassShaders* pass : passes) {
         pass->resourceMap = UniquePtr<ShaderResourceMap>{};
         pass->textureSlots.Clear();
@@ -4796,19 +4808,39 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     const auto openMeshPasses = [&]() noexcept -> const char* {
         // 투명 머티리얼(28.3절)은 투명 pass만 연다(base·depth·그림자 타입이 없다).
         const bool translucent = !meshless && TranslucentPassNeeded(found->traits);
-        // 정적 조명 정책의 base pass도 연다(30.6.4절 RS7e1·30.6.10절 RS7e4c — 셰이더 거르기와 같은
-        // 조건).
-        constexpr uint32 LightmapPermutation = static_cast<uint32>(StaticLightingPolicy::Lightmap);
-        constexpr uint32 VolumePermutation = static_cast<uint32>(StaticLightingPolicy::Volume);
         target->receivesStaticLighting = !meshless && StaticLightingPassNeeded(found->traits);
         const bool staticLighting =
             target->receivesStaticLighting && project_->Library().Facts().staticLighting;
         const bool lightmaps = staticLighting && meshInput == StaticMeshVertexInputName.hash;
         const bool volumeLightmaps = staticLighting && meshInput != TerrainVertexInputName.hash;
+        // pass의 정적 조명 정책 셰이더도 연다(30.6.4절 RS7e1·30.6.10절 RS7e4c·30.7절 RS7e5b —
+        // 셰이더 거르기와 같은 조건).
+        const auto openBaked = [&](const shader::ShaderTypeName& vertexType,
+                                   const shader::ShaderTypeName& pixelType,
+                                   StaticLightingPassShaders& out) noexcept -> const char* {
+            if (lightmaps) {
+                if (const char* reason =
+                        openBase(vertexType, pixelType, out.lightmap,
+                                 static_cast<uint32>(StaticLightingPolicy::Lightmap))) {
+                    return reason;
+                }
+            }
+
+            return volumeLightmaps ? openBase(vertexType, pixelType, out.volume,
+                                              static_cast<uint32>(StaticLightingPolicy::Volume))
+                                   : nullptr;
+        };
         if (translucent) {
             if (const char* reason =
                     openBase(TranslucentVertexType, TranslucentPixelType, target->translucent)) {
                 return reason;
+            }
+
+            if (TranslucentStaticLightingFitsFormat(project_->Library().Facts())) {
+                if (const char* reason = openBaked(TranslucentVertexType, TranslucentPixelType,
+                                                   target->translucentBaked)) {
+                    return reason;
+                }
             }
 
             target->hasTranslucent = true;
@@ -4826,6 +4858,12 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                                           volumePixel.Value(), textureCount,
                                           target->translucentVolume)) {
                         return "material translucent volume binding maps could not be built";
+                    }
+
+                    if (const char* reason =
+                            openBaked(TranslucentVolumeVertexType, TranslucentVolumePixelType,
+                                      target->translucentVolumeBaked)) {
+                        return reason;
                     }
 
                     target->hasTranslucentVolume = true;
@@ -4888,12 +4926,24 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                                  target->water)) {
                     return reason;
                 }
+
+                if (const char* reason =
+                        openBaked(SingleLayerWaterVertexType, SingleLayerWaterForwardPixelType,
+                                  target->waterBaked)) {
+                    return reason;
+                }
             }
 
             if ((renderPaths & shader::DeferredShaderRenderPaths) != 0) {
                 if (const char* reason =
                         openBase(SingleLayerWaterVertexType, SingleLayerWaterGBufferPixelType,
                                  target->waterGBuffer)) {
+                    return reason;
+                }
+
+                if (const char* reason =
+                        openBaked(SingleLayerWaterVertexType, SingleLayerWaterGBufferPixelType,
+                                  target->waterGBufferBaked)) {
                     return reason;
                 }
             }
@@ -4908,18 +4958,9 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                 return reason;
             }
 
-            if (lightmaps) {
-                if (const char* reason = openBase(ForwardOpaqueVertexType, ForwardOpaquePixelType,
-                                                  target->baseLightmap, LightmapPermutation)) {
-                    return reason;
-                }
-            }
-
-            if (volumeLightmaps) {
-                if (const char* reason = openBase(ForwardOpaqueVertexType, ForwardOpaquePixelType,
-                                                  target->baseVolume, VolumePermutation)) {
-                    return reason;
-                }
+            if (const char* reason =
+                    openBaked(ForwardOpaqueVertexType, ForwardOpaquePixelType, target->baseBaked)) {
+                return reason;
             }
         }
 
@@ -4947,22 +4988,9 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             } else if (const char* reason =
                            openBase(GBufferVertexType, GBufferPixelType, target->gbuffer)) {
                 return reason;
-            } else {
-                if (lightmaps) {
-                    if (const char* lightmapReason =
-                            openBase(GBufferVertexType, GBufferPixelType, target->gbufferLightmap,
-                                     LightmapPermutation)) {
-                        return lightmapReason;
-                    }
-                }
-
-                if (volumeLightmaps) {
-                    if (const char* volumeReason =
-                            openBase(GBufferVertexType, GBufferPixelType, target->gbufferVolume,
-                                     VolumePermutation)) {
-                        return volumeReason;
-                    }
-                }
+            } else if (const char* bakedReason =
+                           openBaked(GBufferVertexType, GBufferPixelType, target->gbufferBaked)) {
+                return bakedReason;
             }
         }
 
@@ -7283,50 +7311,69 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
-            // 라이트맵 정책(30.6.4절 RS7e1)이다. 묶음 키에 atlas가 있으면 그 정책의 셰이더로
-            // 그린다. 셰이더가 없는 두 경우(정적 조명을 끄고 쿠킹한 라이브러리, 다층 저장 view)는
-            // 라이트맵 없이 그리고 한 번 알린다.
-            const MaterialPassShaders& lightmapShaders =
-                gbuffer ? passes->gbufferLightmap : passes->baseLightmap;
+            // 정적 조명 정책(30.6.4절 RS7e1·30.7절 RS7e5b)이다. 이 pass의 정책 셰이더 둘이고,
+            // 정책이 없는 pass는 null이다. holdout 누적은 조명을 쓰지 않으므로 정책 없이 그린다.
+            const StaticLightingPassShaders* baked = nullptr;
+            if (pass == MeshPass::BasePass) {
+                baked = gbuffer ? &passes->gbufferBaked : &passes->baseBaked;
+            } else if (pass == MeshPass::SingleLayerWater) {
+                baked = gbuffer ? &passes->waterGBufferBaked : &passes->waterBaked;
+            } else if (pass == MeshPass::Translucent &&
+                       translucentBlend != TranslucentBlendPass::Holdout) {
+                baked = translucentVolumeDraw ? &passes->translucentVolumeBaked
+                                              : &passes->translucentBaked;
+            }
+
+            // 셰이더가 없으면 구운 조명 없이 그리고 원인마다 한 번 알린다.
+            const bool layeredBase = pass == MeshPass::BasePass && layered;
+            const auto reportUnavailable = [&](bool& reported, const char* what) noexcept {
+                const shader::ShaderFormatFacts& facts = project_->Library().Facts();
+                const bool formatIsFull = facts.staticLighting && pass == MeshPass::Translucent;
+                bool& once = formatIsFull ? translucentBakedUnavailableReported_ : reported;
+                if (once) {
+                    return;
+                }
+
+                once = true;
+                Log::Warning(LogRenderer,
+                             "Render mesh {Index}:{Generation} is drawn without its {Lighting}: "
+                             "{Reason} (reported once)",
+                             batch.mesh.slot.index, batch.mesh.slot.generation, what,
+                             layeredBase ? "layered material storage views do not read it yet"
+                             : formatIsFull
+                                 ? "the shader format has too few texture slots for baked "
+                                   "lighting on translucent surfaces"
+                                 : "the project shaders were cooked without static lighting");
+            };
+            // 묶음 키에 atlas가 있으면 라이트맵 정책이다.
             const RenderLightmapAtlasDesc* const lightmapAtlas =
-                pass == MeshPass::BasePass && !batch.lightmapAtlas.IsNull()
+                baked != nullptr && !batch.lightmapAtlas.IsNull()
                     ? renderer_->LightmapAtlases().Find(batch.lightmapAtlas)
                     : nullptr;
-            const bool lightmapDraw = lightmapAtlas != nullptr && !layered && lightmapShaders.ready;
-            if (lightmapAtlas != nullptr && !lightmapDraw && !lightmapUnavailableReported_) {
-                lightmapUnavailableReported_ = true;
-                Log::Warning(LogRenderer,
-                             "Render mesh {Index}:{Generation} has a baked lightmap but is drawn "
-                             "without it: {Reason} (reported once)",
-                             batch.mesh.slot.index, batch.mesh.slot.generation,
-                             layered ? "layered material storage views do not read lightmaps yet"
-                                     : "the project shaders were cooked without static lighting");
+            const bool lightmapDraw =
+                lightmapAtlas != nullptr && !layeredBase && baked->lightmap.ready;
+            if (lightmapAtlas != nullptr && !lightmapDraw) {
+                reportUnavailable(lightmapUnavailableReported_, "baked lightmap");
             }
 
             // 볼륨 정책(30.6.10절 RS7e4c)이다. 묶음 키에 넣지 않으므로 볼륨이 켜지거나 꺼져도
-            // 그리기 항목을 다시 만들지 않는다. 셰이더가 없는 두 경우는 라이트맵과 같이 다룬다.
-            const MaterialPassShaders& volumeShaders =
-                gbuffer ? passes->gbufferVolume : passes->baseVolume;
-            const bool wantsVolume = pass == MeshPass::BasePass && hasVolumeLightmap &&
+            // 그리기 항목을 다시 만들지 않는다.
+            const bool wantsVolume = baked != nullptr && hasVolumeLightmap &&
                                      batch.lightmapAtlas.IsNull() && passes->receivesStaticLighting;
-            const bool volumeDraw = wantsVolume && !layered && volumeShaders.ready;
-            if (wantsVolume && !volumeDraw && !volumeLightmapUnavailableReported_) {
-                volumeLightmapUnavailableReported_ = true;
-                Log::Warning(LogRenderer,
-                             "Render mesh {Index}:{Generation} is drawn without the volume "
-                             "lightmap of its scene: {Reason} (reported once)",
-                             batch.mesh.slot.index, batch.mesh.slot.generation,
-                             layered ? "layered material storage views do not read it yet"
-                                     : "the project shaders were cooked without static lighting");
+            const bool volumeDraw = wantsVolume && !layeredBase && baked->volume.ready;
+            if (wantsVolume && !volumeDraw) {
+                reportUnavailable(volumeLightmapUnavailableReported_,
+                                  "volume lightmap of the scene");
             }
 
             const bool staticLightingDraw = lightmapDraw || volumeDraw;
-            const MaterialPassShaders& staticLightingShaders =
-                volumeDraw ? volumeShaders : lightmapShaders;
+            const MaterialPassShaders* const bakedShaders =
+                volumeDraw ? &baked->volume : (lightmapDraw ? &baked->lightmap : nullptr);
             writtenTargets.staticShadow =
-                staticLightingDraw && gbuffer && WritesGBufferE(staticLightingShaders);
+                basePass && gbuffer && bakedShaders != nullptr && WritesGBufferE(*bakedShaders);
             const MaterialPassShaders& shaders =
-                pass == MeshPass::ShadowMaterial     ? passes->shadow
+                bakedShaders != nullptr              ? *bakedShaders
+                : pass == MeshPass::ShadowMaterial   ? passes->shadow
                 : pass == MeshPass::MaterialVelocity ? passes->velocity
                 : pass == MeshPass::VoxelMaterial    ? passes->voxel
                 : pass == MeshPass::SingleLayerWater
@@ -7340,7 +7387,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 : pass == MeshPass::EditorSelection        ? passes->editorSelection
                 : IsEditorMeshPass(pass)                   ? passes->hitProxy
                 : !basePass                                ? passes->depth
-                : staticLightingDraw                       ? staticLightingShaders
                 : layered                                  ? passes->layeredGBuffer
                 : gbuffer                                  ? passes->gbuffer
                                                            : passes->base;
@@ -8504,6 +8550,41 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             skyEmptyVolume = empty.Value();
         }
 
+        return Result<void>::Success();
+    };
+
+    // GPU Scene 상수를 묶지 않는 CS(볼륨 안개, 반투명 조명 볼륨 주입)가 읽는 볼륨 라이트맵 행과
+    // 텍스처 둘이다(30.7.3절 — 그래프마다 처음 쓸 때 만든다). 켜진 볼륨이 없으면 0인 행과 빈
+    // 볼륨이다.
+    GraphBufferView volumeLightmapConstants;
+    GraphTexture volumeLightmapStack{};
+    GraphTexture volumeLightmapAmbient{};
+    const auto useVolumeLightmap = [&]() noexcept -> Result<void> {
+        if (!volumeLightmapConstants.IsNull()) {
+            return Result<void>::Success();
+        }
+
+        shader::ShaderFloat4 row[GpuSceneInstanceFloat4Count] = {};
+        if (hasVolumeLightmap) {
+            PackGpuSceneVolumeLightmapRow(volumeLightmaps->Bounds(), volumeLightmaps->Layout(),
+                                          row);
+            volumeLightmapStack = buffers.volumeLightmap.GraphStack();
+            volumeLightmapAmbient = buffers.volumeLightmap.GraphAmbient();
+        } else {
+            if (auto empty = useSkyEmptyVolume(); !empty) {
+                return empty;
+            }
+
+            volumeLightmapStack = skyEmptyVolume;
+            volumeLightmapAmbient = skyEmptyVolume;
+        }
+
+        auto constants = UploadFloat4Buffer(graph, row, "VolumeLightmapRow");
+        if (!constants) {
+            return Result<void>::Failure(constants.Error());
+        }
+
+        volumeLightmapConstants = constants.Value();
         return Result<void>::Success();
     };
     // sky light(30.2절 RS7a2): 장면 capture(다시 찍을 때만 — 대기 LUT를 먼저 만든다)와 셰이딩 자원·
@@ -12078,6 +12159,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     inject.cloudShadowMaps[1] = lighting.cloudShadowMaps[1];
                     inject.heterogeneousVolumeShadowMaps = lighting.heterogeneousVolumeShadowMaps;
                     inject.heterogeneousVolumeShadowAvsm = lighting.heterogeneousVolumeShadowAvsm;
+                    if (auto used = useVolumeLightmap(); !used) {
+                        return used;
+                    }
+
+                    inject.volumeLightmapConstants = volumeLightmapConstants;
+                    inject.volumeLightmapStack = volumeLightmapStack;
                     inject.bindings = &bindings;
                     inject.injection = &injection;
                     inject.accurateRectLights = translucencyVolumeSettings.accurateRectLights;
@@ -13013,30 +13100,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             volumeInputs.voxels = voxels.Value();
             volumeInputs.localFogVolumeData = localFogVolumeData;
             volumeInputs.localFogVolumeTiles = localFogVolumeTiles;
-            // 볼륨 라이트맵(30.7.3절 RS7e5a)이다. 매질 CS는 GPU Scene 상수를 묶지 않아 볼륨 행을
-            // 작은 buffer로 넘긴다.
-            shader::ShaderFloat4 volumeLightmapRow[GpuSceneInstanceFloat4Count] = {};
-            if (hasVolumeLightmap) {
-                PackGpuSceneVolumeLightmapRow(volumeLightmaps->Bounds(), volumeLightmaps->Layout(),
-                                              volumeLightmapRow);
-                volumeInputs.volumeLightmapStack = buffers.volumeLightmap.GraphStack();
-                volumeInputs.volumeLightmapAmbient = buffers.volumeLightmap.GraphAmbient();
-            } else {
-                if (auto empty = useSkyEmptyVolume(); !empty) {
-                    return empty;
-                }
-
-                volumeInputs.volumeLightmapStack = skyEmptyVolume;
-                volumeInputs.volumeLightmapAmbient = skyEmptyVolume;
+            // 볼륨 라이트맵(30.7.3절 RS7e5a)이다.
+            if (auto used = useVolumeLightmap(); !used) {
+                return used;
             }
 
-            auto volumeLightmapConstants =
-                UploadFloat4Buffer(graph, volumeLightmapRow, "VolumetricFogVolumeLightmap");
-            if (!volumeLightmapConstants) {
-                return Result<void>::Failure(volumeLightmapConstants.Error());
-            }
-
-            volumeInputs.volumeLightmapConstants = volumeLightmapConstants.Value();
+            volumeInputs.volumeLightmapConstants = volumeLightmapConstants;
+            volumeInputs.volumeLightmapStack = volumeLightmapStack;
+            volumeInputs.volumeLightmapAmbient = volumeLightmapAmbient;
             if (volumetricFogHistoryUsable) {
                 auto history = graph.ImportTexture(volumetricFogHistoryEntry->scattering,
                                                    "VolumetricFogScatteringHistory");

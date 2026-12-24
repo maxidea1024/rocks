@@ -358,9 +358,16 @@ bool StaticLightingPermutationNeeded(StaticLightingPolicy policy,
     return accepted && format.staticLighting && StaticLightingPassNeeded(traits);
 }
 
-// 정적 조명 정책 차원이 있는 base pass 타입의 거르기다: 정책 없음은 BaseFilter 그대로, 나머지는
-// 받을 수 있는 조합만이다(엔진 기본 머티리얼도 같다).
-template <shader::ShaderMaterialShouldCompileFunction BaseFilter>
+// 형식을 가리지 않는 정책의 조건이다.
+bool AnyFormatFits(const shader::ShaderFormatFacts&) noexcept {
+    return true;
+}
+
+// 정적 조명 정책 차원이 있는 pass 타입의 거르기다: 정책 없음은 BaseFilter 그대로, 나머지는 받을 수
+// 있는 조합만이다. 엔진 기본 머티리얼은 PassCondition을 만족하는 pass(불투명)에서만 정책을 갖는다.
+template <shader::ShaderMaterialShouldCompileFunction BaseFilter,
+          bool (*PassCondition)(const material::MaterialShaderTraitsFixed&) noexcept,
+          bool (*FitsFormat)(const shader::ShaderFormatFacts&) noexcept = &AnyFormatFits>
 bool StaticLightingPassShouldCompile(Span<const uint8> traitsBytes,
                                      shader::VertexInputTypeId vertexInputType,
                                      uint32 permutationId,
@@ -374,7 +381,7 @@ bool StaticLightingPassShouldCompile(Span<const uint8> traitsBytes,
     }
 
     material::MaterialShaderTraitsFixed traits;
-    return ReadTraits(traitsBytes, traits) &&
+    return ReadTraits(traitsBytes, traits) && PassCondition(traits) && FitsFormat(format) &&
            StaticLightingPermutationNeeded(static_cast<StaticLightingPolicy>(permutationId), traits,
                                            vertexInputType, format);
 }
@@ -427,7 +434,7 @@ MakeMaterialPass(shader::ShaderTypeName name, StringView source, StringView entr
     return desc;
 }
 
-// 정적 조명 정책 차원이 있는 불투명 base pass다(30.6.4절 RS7e1).
+// 정적 조명 정책 차원이 있는 pass다(30.6.4절 RS7e1·30.7절 RS7e5b).
 constexpr shader::ShaderTypeDesc
 MakeStaticLightingPass(shader::ShaderTypeName name, StringView source, StringView entry,
                        uint32 stage, shader::ShaderMaterialShouldCompileFunction filter,
@@ -455,20 +462,24 @@ constexpr shader::ShaderTypeDesc DepthPassPixelDesc = MakeMaterialPass(
     &MaterialPassShouldCompile<&CustomDepthPixelNeeded>, 0);
 constexpr shader::ShaderTypeDesc ForwardOpaqueVertexDesc = MakeStaticLightingPass(
     ForwardOpaqueVertexType, ForwardOpaqueSource, "ForwardOpaqueVertex", shader::ShaderStageVertex,
-    &StaticLightingPassShouldCompile<&MaterialPassShouldCompile<&OpaquePassNeeded>>,
+    &StaticLightingPassShouldCompile<&MaterialPassShouldCompile<&OpaquePassNeeded>,
+                                     &OpaquePassNeeded>,
     shader::ShaderRenderPathForwardPlus);
 constexpr shader::ShaderTypeDesc ForwardOpaquePixelDesc = MakeStaticLightingPass(
     ForwardOpaquePixelType, ForwardOpaqueSource, "ForwardOpaquePixel", shader::ShaderStagePixel,
-    &StaticLightingPassShouldCompile<&MaterialPassShouldCompile<&OpaquePassNeeded>>,
+    &StaticLightingPassShouldCompile<&MaterialPassShouldCompile<&OpaquePassNeeded>,
+                                     &OpaquePassNeeded>,
     shader::ShaderRenderPathForwardPlus);
 // GBuffer 거르기는 ForwardOpaque에 형식 조건을 더한 것이다(지원 머티리얼 — 모든 shading model이 두
 // 경로를 가진다, 14.2절. 다만 GBuffer D 모델은 MRT 5가 되는 형식만 — 32.3절 RS9a1).
 constexpr shader::ShaderTypeDesc GBufferVertexDesc = MakeStaticLightingPass(
     GBufferVertexType, GBufferSource, "GBufferVertex", shader::ShaderStageVertex,
-    &StaticLightingPassShouldCompile<&GBufferPassShouldCompile>, shader::ShaderRenderPathDeferred);
+    &StaticLightingPassShouldCompile<&GBufferPassShouldCompile, &OpaquePassNeeded>,
+    shader::ShaderRenderPathDeferred);
 constexpr shader::ShaderTypeDesc GBufferPixelDesc = MakeStaticLightingPass(
     GBufferPixelType, GBufferSource, "GBufferPixel", shader::ShaderStagePixel,
-    &StaticLightingPassShouldCompile<&GBufferPassShouldCompile>, shader::ShaderRenderPathDeferred);
+    &StaticLightingPassShouldCompile<&GBufferPassShouldCompile, &OpaquePassNeeded>,
+    shader::ShaderRenderPathDeferred);
 
 // 다층 표면 base pass(LayeredSurface 8.6절 LS2c — DeferredLayered만, 기능 adaptiveSurface). 저장
 // 이미지는 머티리얼에 따라 쓰지만 요구 기능은 타입 단위이므로 PS에 늘 적는다.
@@ -1315,9 +1326,12 @@ constexpr shader::ShaderParameterLayout TranslucentLayouts[] = {
 
 constexpr shader::ShaderTypeDesc MakeTranslucentPass(shader::ShaderTypeName name, StringView entry,
                                                      uint32 stage) noexcept {
-    shader::ShaderTypeDesc desc =
-        MakeMaterialPass(name, TranslucentSource, entry, stage,
-                         &MaterialPassShouldCompile<&TranslucentPassNeeded>, 0);
+    shader::ShaderTypeDesc desc = MakeStaticLightingPass(
+        name, TranslucentSource, entry, stage,
+        &StaticLightingPassShouldCompile<&MaterialPassShouldCompile<&TranslucentPassNeeded>,
+                                         &TranslucentPassNeeded,
+                                         &TranslucentStaticLightingFitsFormat>,
+        0);
     desc.parameterLayouts = TranslucentLayouts;
     return desc;
 }
@@ -1342,10 +1356,11 @@ constexpr shader::ShaderParameterLayout TranslucentVolumeLayouts[] = {
 
 constexpr shader::ShaderTypeDesc
 MakeTranslucentVolumePass(shader::ShaderTypeName name, StringView entry, uint32 stage) noexcept {
-    shader::ShaderTypeDesc desc =
-        MakeMaterialPass(name, TranslucentVolumeSource, entry, stage,
-                         &MaterialPassShouldCompile<&TranslucentVolumePassNeeded>,
-                         shader::DeferredShaderRenderPaths);
+    shader::ShaderTypeDesc desc = MakeStaticLightingPass(
+        name, TranslucentVolumeSource, entry, stage,
+        &StaticLightingPassShouldCompile<&MaterialPassShouldCompile<&TranslucentVolumePassNeeded>,
+                                         &TranslucentVolumePassNeeded>,
+        shader::DeferredShaderRenderPaths);
     desc.parameterLayouts = TranslucentVolumeLayouts;
     return desc;
 }
@@ -1429,8 +1444,11 @@ constexpr shader::ShaderParameterLayout SingleLayerWaterLayouts[] = {
 
 constexpr shader::ShaderTypeDesc MakeWaterPass(shader::ShaderTypeName name, StringView entry,
                                                uint32 stage, uint32 renderPaths) noexcept {
-    shader::ShaderTypeDesc desc = MakeMaterialPass(name, SingleLayerWaterSource, entry, stage,
-                                                   &SingleLayerWaterPassShouldCompile, renderPaths);
+    shader::ShaderTypeDesc desc =
+        MakeStaticLightingPass(name, SingleLayerWaterSource, entry, stage,
+                               &StaticLightingPassShouldCompile<&SingleLayerWaterPassShouldCompile,
+                                                                &SingleLayerWaterPassNeeded>,
+                               renderPaths);
     desc.flags |= shader::ShaderTypeDomainSpecific;
     desc.parameterLayouts = SingleLayerWaterLayouts;
     return desc;
@@ -3477,9 +3495,14 @@ bool SkyPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
 }
 
 bool StaticLightingPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
-    return traits.domain == MaterialDomain::Surface && !TranslucentPassNeeded(traits) &&
-           !SingleLayerWaterPassNeeded(traits) && !SkyPassNeeded(traits) &&
+    return traits.domain == MaterialDomain::Surface && !SkyPassNeeded(traits) &&
            (traits.shadingModels & ~ShadingModelBit(ShadingModel::Unlit)) != 0;
+}
+
+bool TranslucentStaticLightingFitsFormat(const shader::ShaderFormatFacts& format) noexcept {
+    // 조명 자원 12장에 라이트맵 셋을 더하면 머티리얼 텍스처의 자리가 한 장만 남는다.
+    constexpr uint32 LimitedSampledTextures = 16;
+    return format.limits.sampledTextures > LimitedSampledTextures;
 }
 
 bool GBufferPassFitsFormat(const material::MaterialShaderTraitsFixed& traits,
@@ -3612,6 +3635,8 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
     // GBuffer pass는 거르기와 같은 형식 조건이다(GBuffer D 모델 + MRT 4 형식은 GBuffer pass가 없다
     // — Deferred view가 그 그리기를 Error와 함께 뺀다, 32.3절 RS9a1 결정 RN4).
     const bool gbuffer = !translucent && !water && GBufferPassFitsFormat(traits, facts);
+    const bool translucentVolume = TranslucentVolumePassNeeded(traits);
+    const bool translucentBaked = translucent && TranslucentStaticLightingFitsFormat(facts);
     const bool velocity =
         IsMeshVertexInput(vertexInputType) && (all || DepthPassVertexNeeded(traits));
     const bool complete =
@@ -3628,8 +3653,15 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
         present(LayeredGBufferVertexDesc, !translucent && !water) &&
         present(LayeredGBufferPixelDesc, !translucent && !water) &&
         present(TranslucentVertexDesc, translucent) && present(TranslucentPixelDesc, translucent) &&
-        present(TranslucentVolumeVertexDesc, TranslucentVolumePassNeeded(traits)) &&
-        present(TranslucentVolumePixelDesc, TranslucentVolumePassNeeded(traits)) &&
+        presentStaticLighting(TranslucentVertexDesc, translucentBaked) &&
+        presentStaticLighting(TranslucentPixelDesc, translucentBaked) &&
+        present(TranslucentVolumeVertexDesc, translucentVolume) &&
+        present(TranslucentVolumePixelDesc, translucentVolume) &&
+        presentStaticLighting(TranslucentVolumeVertexDesc, translucentVolume) &&
+        presentStaticLighting(TranslucentVolumePixelDesc, translucentVolume) &&
+        presentStaticLighting(SingleLayerWaterVertexDesc, water) &&
+        presentStaticLighting(SingleLayerWaterForwardPixelDesc, water) &&
+        presentStaticLighting(SingleLayerWaterGBufferPixelDesc, water) &&
         present(DistortionVertexDesc, DistortionPassNeeded(traits)) &&
         present(DistortionPixelDesc, DistortionPassNeeded(traits)) &&
         present(DepthPassVertexDesc, all || CustomDepthMaterialNeeded(traits)) &&

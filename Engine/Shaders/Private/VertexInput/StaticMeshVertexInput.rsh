@@ -86,7 +86,13 @@
 #error "the previous position uses the top vertex interpolator slot (see Renderer 53.5)"
 #endif
 
-#if STATIC_MESH_LIGHTMAP_TEXCOORD && (MATERIAL_NUM_INTERPOLANT_VECTORS > 4 || VERTEX_INPUT_TRANSLUCENCY_SLOTS > 0)
+// 라이트맵 UV의 자리다: 14, 정점 반투명 조명이 14·15를 모두 쓰면 그 둘의 남는 성분 w다(Renderer 30.7.4절 RS7e5b).
+#if STATIC_MESH_LIGHTMAP_TEXCOORD && VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 2
+#define STATIC_MESH_LIGHTMAP_IN_TRANSLUCENCY 1
+#else
+#define STATIC_MESH_LIGHTMAP_IN_TRANSLUCENCY 0
+#endif
+#if STATIC_MESH_LIGHTMAP_TEXCOORD && MATERIAL_NUM_INTERPOLANT_VECTORS > 4
 #error "the lightmap texture coordinate uses vertex interpolator slot 14 (see Renderer 30.6.3)"
 #endif
 
@@ -141,7 +147,7 @@ struct VertexInputVaryings {
 #if MATERIAL_NUM_INTERPOLANT_VECTORS > 4
     float4 interpolant4 : TEXCOORD14;
 #endif
-#if STATIC_MESH_LIGHTMAP_TEXCOORD
+#if STATIC_MESH_LIGHTMAP_TEXCOORD && !STATIC_MESH_LIGHTMAP_IN_TRANSLUCENCY
     // atlas 좌표로 바꾼 라이트맵 UV다. 머티리얼 보간은 MATERIAL_MAX_INTERPOLANT_VECTORS(4)까지라 이 자리는 늘 비어 있다.
     float2 lightmapUv : TEXCOORD14;
 #endif
@@ -156,8 +162,14 @@ struct VertexInputVaryings {
     // AmbientLightingVector·DirectionalLightingVector). TEXCOORD 번호는 16 미만이라(셰이더 시스템 7.2절 7항) 사용자
     // 보간의 맨 위 자리(VERTEX_INPUT_TRANSLUCENCY_SLOTS개)를 쓴다 — 머티리얼 보간이 그 자리까지 쓰면 컴파일 오류(UE에
     // 없는 한도, 52.12절 TLV6b 차이)다.
+#if STATIC_MESH_LIGHTMAP_IN_TRANSLUCENCY
+    // w 둘은 라이트맵 UV다.
+    float4 translucencyVolumeAmbient : TEXCOORD14;
+    float4 translucencyVolumeDirectional : TEXCOORD15;
+#else
     float3 translucencyVolumeAmbient : TEXCOORD14;
     float3 translucencyVolumeDirectional : TEXCOORD15;
+#endif
 #elif VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 1
     float3 translucencyVolumeAmbient : TEXCOORD15;
 #elif VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 3
@@ -286,7 +298,13 @@ VertexInputVaryings VertexInputGetVaryings(VertexInputAttributes input, VertexIn
     varyings.interpolant5 = result.interpolants[5];
 #endif
 #if STATIC_MESH_LIGHTMAP_TEXCOORD
-    varyings.lightmapUv = GetVertexInputLightmapUv(input, intermediates.instanceIndex);
+    const float2 lightmapUv = GetVertexInputLightmapUv(input, intermediates.instanceIndex);
+#if STATIC_MESH_LIGHTMAP_IN_TRANSLUCENCY
+    varyings.translucencyVolumeAmbient.w = lightmapUv.x;
+    varyings.translucencyVolumeDirectional.w = lightmapUv.y;
+#else
+    varyings.lightmapUv = lightmapUv;
+#endif
 #endif
     return varyings;
 }
@@ -294,7 +312,11 @@ VertexInputVaryings VertexInputGetVaryings(VertexInputAttributes input, VertexIn
 #if STATIC_MESH_LIGHTMAP_TEXCOORD
 // atlas 좌표로 바꾼 라이트맵 UV다.
 float2 VertexInputGetLightmapUv(VertexInputVaryings varyings) {
+#if STATIC_MESH_LIGHTMAP_IN_TRANSLUCENCY
+    return float2(varyings.translucencyVolumeAmbient.w, varyings.translucencyVolumeDirectional.w);
+#else
     return varyings.lightmapUv;
+#endif
 }
 #endif
 

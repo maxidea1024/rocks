@@ -31,6 +31,7 @@
 #include "MaterialSceneSupply.h"
 #include "MaterialSceneShadowCache.h"
 #include "MaterialSceneSkyTimeSlice.h"
+#include "MaterialSceneBakedTranslucency.h"
 #include "MaterialSceneVolumeLightmap.h"
 #include "MaterialSceneVoxelRelight.h"
 #include "MaterialSceneViewModes.h"
@@ -13524,6 +13525,276 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
                origin.z);
         CheckVolumeLightmapScene(images, base, part, origin, readsMasks, &Check);
         CheckVolumeLightmapSceneFog(images, base, fogVolume, origin, readsMasks, &Check);
+    }
+
+    for (const render::RenderHandle handle : textures) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    Array<render::RenderHandle> closed(allocator);
+    gpu.Close(device, closed);
+    for (const render::RenderHandle handle : closed) {
+        RetireHandle(device, handles, handle, removals);
+    }
+}
+
+// 장면 BT(투명과 물의 구운 조명 — 30.7절 RS7e5b, MaterialSceneBakedTranslucency.h)를 그리고
+// 대조한다.
+constexpr render::RenderSceneId BakedTranslucencySceneId{81, 1, 0};
+
+TestMaterial BakedTranslucencyMaterial(BakedTranslucencySurface surface) noexcept {
+    switch (surface) {
+    case BakedTranslucencySurface::VolumetricNonDirectional:
+        return TestMaterial::TranslucentVolumeNonDirectional;
+    case BakedTranslucencySurface::VolumetricDirectional:
+        return TestMaterial::TranslucentVolumeDirectional;
+    case BakedTranslucencySurface::SurfaceVolume:
+        return TestMaterial::TranslucentVolumeSurface;
+    case BakedTranslucencySurface::PerVertexNonDirectional:
+        return TestMaterial::TranslucentVolumePerVertexNonDirectional;
+    case BakedTranslucencySurface::PerVertexDirectional:
+        return TestMaterial::TranslucentVolumePerVertexDirectional;
+    case BakedTranslucencySurface::SurfacePerPixel:
+        return TestMaterial::TranslucentContactOff;
+    case BakedTranslucencySurface::Water:
+        return TestMaterial::Water;
+    default:
+        return TestMaterial::LitConstant;
+    }
+}
+
+void RunBakedTranslucencyScene(graphics::Device& device, Allocator& allocator,
+                               render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                               render::ShaderSet& projectShaders,
+                               const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                               const MaterialMesh& cube, render::RenderPath path,
+                               Array<render::RenderHandle>& removals) noexcept {
+    const bool isDeferred = path == render::RenderPath::Deferred;
+    if (isDeferred && !render::TranslucencyLightingVolumeSupported(device)) {
+        printf("    scene BT: translucency lighting volume storage is not supported; skipped\n");
+        return;
+    }
+
+    for (uint32 index = 0; index < BakedTranslucencySurfaceCount; ++index) {
+        const TestMaterial material =
+            BakedTranslucencyMaterial(static_cast<BakedTranslucencySurface>(index));
+        if (content.materials[static_cast<uint32>(material)] == nullptr) {
+            Check(false, "scene BT materials are cooked");
+            return;
+        }
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.supportPrimitiveAlphaHoldout = true;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    bool complete = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                    gpu.InstallMaterialContext(handles).IsOk();
+    Check(complete, "the scene BT renderer opens with its material context");
+    renderer.SetStaticShadowCaps(gpu.StaticShadowCapsFor(device));
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+
+    // 라이트맵 판의 atlas다(계수와 정적 그림자 — 장면 VL과 같다).
+    constexpr usize LightmapTextureCount = 2;
+    render::RenderHandle textures[LightmapTextureCount];
+    Array<Color> texels[LightmapTextureCount] = {Array<Color>(allocator), Array<Color>(allocator)};
+    complete =
+        complete && FillLightmapSceneTexels(texels[0]) && FillLightmapSceneShadowTexels(texels[1]);
+    for (usize index = 0; complete && index < LightmapTextureCount; ++index) {
+        auto reserved = handles.Reserve(render::RenderResourceKind::Texture);
+        textures[index] = reserved ? reserved.Value() : render::RenderHandle{};
+        complete =
+            !textures[index].IsNull() &&
+            BindLightmapSceneAtlas(device, allocator, handles, textures[index], texels[index]);
+    }
+
+    render::RenderLightmapAtlasAdd atlas;
+    atlas.id = render::RenderLightmapAtlasId{SlotHandle{0, 1}};
+    atlas.desc.coefficients = render::RenderTextureRef{textures[0].slot};
+    atlas.desc.staticShadow = render::RenderTextureRef{textures[1].slot};
+    const Vec3d origin(0.0, 0.0, 0.0);
+    VolumeLightmapSceneVolume volume(allocator);
+    complete = complete && volume.Build(origin, false);
+    Check(complete, "scene BT creates its lightmap atlas and volume data");
+    const render::RenderVolumeLightmapAdd volumeAdd{
+        render::RenderVolumeLightmapId{SlotHandle{0, 1}}, volume.Desc()};
+    const render::RenderVolumeLightmapUse volumeUse{volumeAdd.id, true};
+    const render::RenderLightId lightId{SlotHandle{0, 1}};
+    const render::RenderLightAdd lightAdd{
+        lightId, VolumeLightmapSceneLight(VolumeLightmapSceneFrame::Off, origin)};
+
+    // 판 셋이다. 표면마다 새 인스턴스로 바꾸고, holdout 프레임은 표지 없는 판만 다시 넣는다.
+    render::RenderMaterialId material;
+    uint32 generation = 0;
+    render::RenderInstanceId alive[VolumeLightmapScenePlateCount];
+    const auto makePlate = [&](uint32 index) noexcept {
+        const VolumeLightmapScenePlate plate = static_cast<VolumeLightmapScenePlate>(index);
+        render::RenderInstanceAdd instance;
+        instance.id = render::RenderInstanceId{SlotHandle{index, generation}};
+        instance.desc.mesh = meshAdds[0].id;
+        instance.desc.localToWorld = VolumeLightmapScenePlateTransform(plate, origin);
+        instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
+        instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&material, 1);
+        if (plate == VolumeLightmapScenePlate::SingleSample) {
+            instance.desc.flags |= render::RenderInstanceSingleSampleStationaryShadow;
+        } else if (plate == VolumeLightmapScenePlate::Lightmapped) {
+            instance.desc.staticLighting = LightmapSceneLighting(1);
+            instance.desc.staticLighting.atlas = atlas.id;
+        }
+
+        return instance;
+    };
+
+    constexpr uint32 UnmarkedPlate = static_cast<uint32>(VolumeLightmapScenePlate::Unmarked);
+    BakedTranslucencySceneTraits traits;
+    traits.deferred = isDeferred;
+    traits.fitsTranslucentPolicy =
+        render::TranslucentStaticLightingFitsFormat(projectShaders.Library().Facts());
+    Array<Array<uint8>> images(allocator);
+    // 단계 0은 볼륨을 올리기만 한다.
+    constexpr uint32 StepCount = 1 + BakedTranslucencySurfaceCount * BakedTranslucencyFrameCount;
+    for (uint32 step = 0; complete && step < StepCount; ++step) {
+        const bool isUpload = step == 0;
+        const uint32 drawn = isUpload ? 0 : step - 1;
+        const auto surface =
+            static_cast<BakedTranslucencySurface>(drawn / BakedTranslucencyFrameCount);
+        const auto sceneFrame =
+            static_cast<BakedTranslucencyFrame>(drawn % BakedTranslucencyFrameCount);
+        const VolumeLightmapSceneFrame lighting = BakedTranslucencyLighting(sceneFrame);
+        const render::RenderLightUpdate lightUpdate{lightId,
+                                                    VolumeLightmapSceneLight(lighting, origin)};
+        const render::ViewDesc view = MakeBakedTranslucencyView(path, sceneFrame);
+        const uint64 frame = FirstFrame + 1 + step;
+        render::RenderInstanceAdd adds[VolumeLightmapScenePlateCount];
+        render::RenderInstanceId removes[VolumeLightmapScenePlateCount];
+        render::RendererFramePacket packet;
+        packet.scene = BakedTranslucencySceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (isUpload) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.lightmapAtlasAdds =
+                Span<const render::RenderLightmapAtlasAdd>(&atlas, 1);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&lightAdd, 1);
+            packet.changes.volumeLightmapAdds =
+                Span<const render::RenderVolumeLightmapAdd>(&volumeAdd, 1);
+        } else {
+            packet.changes.lightUpdates = Span<const render::RenderLightUpdate>(&lightUpdate, 1);
+            packet.changes.skyLightChanged = true;
+            packet.changes.skyLight = VolumeLightmapSceneSky(lighting);
+            if (step == 1) {
+                packet.changes.volumeLightmapUses =
+                    Span<const render::RenderVolumeLightmapUse>(&volumeUse, 1);
+            }
+
+            if (sceneFrame == BakedTranslucencyFrame::Baked) {
+                material = MaterialIdOf(BakedTranslucencyMaterial(surface));
+                ++generation;
+                for (uint32 index = 0; index < VolumeLightmapScenePlateCount; ++index) {
+                    removes[index] = alive[index];
+                    adds[index] = makePlate(index);
+                    alive[index] = adds[index].id;
+                }
+
+                packet.changes.removes = Span<const render::RenderInstanceId>(
+                    removes, step == 1 ? 0 : VolumeLightmapScenePlateCount);
+                packet.changes.adds = adds;
+            } else if (sceneFrame == BakedTranslucencyFrame::Holdout) {
+                ++generation;
+                removes[0] = alive[UnmarkedPlate];
+                adds[0] = makePlate(UnmarkedPlate);
+                adds[0].desc.flags |= render::RenderInstanceAlphaHoldout;
+                alive[UnmarkedPlate] = adds[0].id;
+                packet.changes.removes = Span<const render::RenderInstanceId>(removes, 1);
+                packet.changes.adds = Span<const render::RenderInstanceAdd>(adds, 1);
+            }
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, BakedTranslucencySceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, BakedTranslucencySceneId,
+                                    outputs, frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == 1;
+            Check(ok, "scene BT applies, uploads and adds the scene passes");
+            if (sceneFrame == BakedTranslucencyFrame::SunMasked) {
+                traits.readsMasks = ok && renderer.Views()[0].readsStaticShadows;
+            }
+
+            if (ok) {
+                auto handle = graph.ExportTexture(outputs[0].sceneColor);
+                ok = handle.IsOk();
+                exported = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "scene BT scene color exports");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene BT graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            gpu.FinishVolumeLightmaps(executed.IsOk(), frameRetired);
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene BT frame");
+        if (ok && isUpload) {
+            ok = volume.IsReady();
+            Check(ok, "scene BT uploads its volume lightmap in one frame");
+        } else if (ok) {
+            const usize bytes = static_cast<usize>(SpecifiedCaptureSceneSize.x) *
+                                static_cast<usize>(SpecifiedCaptureSceneSize.y) * 8;
+            Array<uint8> pixels(allocator);
+            ok = ReadExported(device, handles, exported, bytes, pixels) &&
+                 images.TryPushBack(Move(pixels)).IsOk();
+            Check(ok, "scene BT scene color reads back");
+        }
+
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        complete = ok;
+    }
+
+    if (complete) {
+        printf("    scene BT %s\n", isDeferred ? "Deferred" : "Forward+");
+        CheckBakedTranslucencyScene(images, volume, traits, &Check);
     }
 
     for (const render::RenderHandle handle : textures) {
@@ -27767,6 +28038,14 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                                cooked.Host().SharedConstantSlots(), content, cube,
                                                volumePath, volumeOrigin, removals);
                     }
+                }
+
+                // 장면 BT(투명과 물의 구운 조명 — 30.7절 RS7e5b): 같은 두 렌더 경로다.
+                for (const render::RenderPath bakedPath : skyPaths) {
+                    RunBakedTranslucencyScene(device, allocator, handles, *resources.Shaders(),
+                                              *resources.ProjectShaders(),
+                                              cooked.Host().SharedConstantSlots(), content, cube,
+                                              bakedPath, removals);
                 }
 
                 // 장면 VR(원점이 아닌 view 사각형 — 53.12절 FU12): 두 렌더 경로를 같이 그린다.

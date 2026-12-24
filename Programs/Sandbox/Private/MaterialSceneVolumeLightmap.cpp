@@ -3,6 +3,7 @@
 #include "MaterialSceneLightmap.h"
 #include "MaterialSceneSpecifiedCapture.h"
 
+#include <Core/Math/Color.h>
 #include <Core/Math/Float3Packed.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
@@ -35,6 +36,7 @@ constexpr uint32 AtlasColumns = 8;
 constexpr usize TexelBytes = 4;
 constexpr uint32 ShLayerCount = render::RenderVolumeLightmapShLayerCount;
 constexpr uint32 ColorLayerCount = ShLayerCount + 1;
+constexpr uint32 ShBandCount = 3;
 // 조각이 덮는 칸이다. 위쪽 두 판의 일부만 덮는다.
 constexpr IntVec3 PartFirstCell(1, 2, 4);
 constexpr IntVec3 PartCells(2, 4, 3);
@@ -61,6 +63,10 @@ constexpr Vec3d SunColor(4.0, 3.0, 2.0);
 constexpr Vec3d SkyColor(1.5, 1.2, 1.0);
 constexpr Vec3d SkyLowerColor(0.6, 0.45, 0.3);
 constexpr uint32 SkyResolution = 32;
+// 아래 반구만 빛나는 하늘의 여섯 면 평균 비율(옆면 넷의 절반과 아랫면)과 UE
+// ComputeAverageBrightness의 채널 가중이다.
+constexpr double SkyCoverage = 0.5;
+constexpr double ChannelAverage = 0.3333;
 
 // spot은 화면 밖에서 오른쪽 위 판의 가운데를 비춘다. 상자가 그 사이를 막는다.
 constexpr Vec3d SpotPosition(0.0, 700.0, 0.0);
@@ -150,41 +156,9 @@ Mat4d BoxTransform(const Vec3d& low, const Vec3d& high, const Vec3d& origin) noe
     return Mat4d::Scale((high - low) / MeshSide) * Mat4d::Translation(origin + (low + high) * 0.5);
 }
 
-// 볼륨이 판(법선 −X)에 주는 조도 ÷ π다. 셰이더의 VolumeLightmapDecode.rsh와 따로 쓴 식이다.
-Vec3d IrradianceOf(const VolumeLightmapSample& sample) noexcept {
-    // 법선 (−1, 0, 0)의 SH 기저 × cos 반구 전달(π, 2π/3, π/4)이다. 나머지 계수의 기저는 0이다.
-    constexpr double Pi = math::Pi<double>;
-    constexpr double Band0 = 0.282095 * Pi;
-    constexpr double BandX = 0.488603 * (2.0 * Pi / 3.0);
-    constexpr double BandZonal = -0.315392 * (Pi / 4.0);
-    constexpr double BandDifference = 0.546274 * (Pi / 4.0);
-    const auto coefficient = [&sample](uint32 index) noexcept {
-        const Vec3& value = sample.shCoefficients[index];
-        return Vec3d(static_cast<double>(value.x), static_cast<double>(value.y),
-                     static_cast<double>(value.z));
-    };
-    return (coefficient(0) * Band0 + coefficient(3) * BandX + coefficient(6) * BandZonal +
-            coefficient(8) * BandDifference) /
-           Pi;
-}
-
 // 조도 ÷ π를 하늘 색으로 나눈 값이다(아래 반구만 빛난다).
 double SkyLobe(const Vec3d& lookup) noexcept {
     return (1.0 - lookup.z) * 0.5;
-}
-
-// 하늘 가림을 곱한 확산 ÷ 곱하지 않은 확산이다(UE GetSkyLighting).
-double SkyRatioOf(const VolumeLightmapSample& sample) noexcept {
-    const Vec3d normal(-1.0, 0.0, 0.0);
-    const Vec3d stored(static_cast<double>(sample.skyBentNormal.x),
-                       static_cast<double>(sample.skyBentNormal.y),
-                       static_cast<double>(sample.skyBentNormal.z));
-    const double visibility = stored.Length();
-    const Vec3d bent = stored.NormalizedOr(normal);
-    const double weight = 1.0 - (1.0 - visibility) * (1.0 - visibility);
-    const Vec3d lookup = bent + (normal - bent) * weight;
-    const double geometry = math::Clamp(Dot(bent, normal), 0.0, 1.0);
-    return SkyLobe(lookup) / SkyLobe(normal) * visibility * (geometry + (1.0 - geometry) * weight);
 }
 
 double RelativeError(const Vec3d& value, const Vec3d& expected) noexcept {
@@ -306,6 +280,82 @@ FogColumns IntegrateFog(Frame frame, const render::VolumetricFogView& volume, do
 }
 
 } // namespace material_scene_volume_lightmap_cpp
+
+VolumeLightmapScenePixels VolumeLightmapScenePlatePixels(VolumeLightmapScenePlate plate) noexcept {
+    using namespace material_scene_volume_lightmap_cpp;
+    const PlateShape& shape = Plates[static_cast<usize>(plate)];
+    const IntVec2 margin(PlateMargin, PlateMargin);
+    return VolumeLightmapScenePixels{shape.first + margin, shape.last - margin};
+}
+
+Vec3d VolumeLightmapScenePlatePoint(VolumeLightmapScenePlate plate, const IntVec2& pixel) noexcept {
+    using namespace material_scene_volume_lightmap_cpp;
+    const double distance = Plates[static_cast<usize>(plate)].distance;
+    const IntVec2 size = SpecifiedCaptureSceneSize;
+    return Vec3d(distance, ScreenToView(static_cast<double>(pixel.x) + 0.5, size.x) * distance,
+                 -ScreenToView(static_cast<double>(pixel.y) + 0.5, size.y) * distance);
+}
+
+// 셰이더의 VolumeLightmapDecode.rsh와 따로 쓴 식이다.
+Vec3d VolumeLightmapSceneIrradiance(const VolumeLightmapSample& sample, uint32 bandCount) noexcept {
+    // 법선 (−1, 0, 0)의 SH 기저 × cos 반구 전달(π, 2π/3, π/4)이다. 나머지 계수의 기저는 0이다.
+    constexpr double Pi = math::Pi<double>;
+    constexpr double Band0 = 0.282095 * Pi;
+    constexpr double BandX = 0.488603 * (2.0 * Pi / 3.0);
+    constexpr double BandZonal = -0.315392 * (Pi / 4.0);
+    constexpr double BandDifference = 0.546274 * (Pi / 4.0);
+    const auto coefficient = [&sample](uint32 index) noexcept {
+        const Vec3& value = sample.shCoefficients[index];
+        return Vec3d(static_cast<double>(value.x), static_cast<double>(value.y),
+                     static_cast<double>(value.z));
+    };
+    Vec3d irradiance = coefficient(0) * Band0;
+    if (bandCount > 1) {
+        irradiance = irradiance + coefficient(3) * BandX;
+    }
+
+    if (bandCount > 2) {
+        irradiance = irradiance + coefficient(6) * BandZonal + coefficient(8) * BandDifference;
+    }
+
+    return irradiance / Pi;
+}
+
+// UE GetSkyLighting의 식이다.
+double VolumeLightmapSceneSkyRatio(const VolumeLightmapSample& sample,
+                                   bool ignoresNormal) noexcept {
+    using namespace material_scene_volume_lightmap_cpp;
+    const Vec3d normal(-1.0, 0.0, 0.0);
+    const Vec3d stored(static_cast<double>(sample.skyBentNormal.x),
+                       static_cast<double>(sample.skyBentNormal.y),
+                       static_cast<double>(sample.skyBentNormal.z));
+    const double visibility = stored.Length();
+    const Vec3d bent = stored.NormalizedOr(normal);
+    if (ignoresNormal) {
+        return SkyLobe(bent) / SkyLobe(normal) * visibility;
+    }
+
+    const double weight = 1.0 - (1.0 - visibility) * (1.0 - visibility);
+    const Vec3d lookup = bent + (normal - bent) * weight;
+    const double geometry = math::Clamp(Dot(bent, normal), 0.0, 1.0);
+    return SkyLobe(lookup) / SkyLobe(normal) * visibility * (geometry + (1.0 - geometry) * weight);
+}
+
+Vec3d VolumeLightmapSceneSkyIrradiance() noexcept {
+    using namespace material_scene_volume_lightmap_cpp;
+    return Vec3d(SkyColor.x * SkyLowerColor.x, SkyColor.y * SkyLowerColor.y,
+                 SkyColor.z * SkyLowerColor.z) *
+           SkyLobe(Vec3d(-1.0, 0.0, 0.0));
+}
+
+double VolumeLightmapSceneSkyBrightness() noexcept {
+    using namespace material_scene_volume_lightmap_cpp;
+    return SkyCoverage * ChannelAverage * (SkyLowerColor.x + SkyLowerColor.y + SkyLowerColor.z) *
+           static_cast<double>(LinearColor(static_cast<float>(SkyColor.x),
+                                           static_cast<float>(SkyColor.y),
+                                           static_cast<float>(SkyColor.z), 1.0f)
+                                   .Luminance());
+}
 
 VolumeLightmapSceneVolume::VolumeLightmapSceneVolume(Allocator& allocator) noexcept
     : indirection_(allocator), positions_(allocator), ambient_(allocator), colors_(allocator),
@@ -616,10 +666,9 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
     };
     const Vec3d emissive(Emissive, Emissive, Emissive);
     const Vec3d diffuse = BaseColor * (1.0 - Metallic);
-    const double skyWeight = SkyLobe(Vec3d(-1.0, 0.0, 0.0));
-    const Vec3d skyDiffuse(SkyColor.x * SkyLowerColor.x * diffuse.x * skyWeight,
-                           SkyColor.y * SkyLowerColor.y * diffuse.y * skyWeight,
-                           SkyColor.z * SkyLowerColor.z * diffuse.z * skyWeight);
+    const Vec3d skyIrradiance = VolumeLightmapSceneSkyIrradiance();
+    const Vec3d skyDiffuse(skyIrradiance.x * diffuse.x, skyIrradiance.y * diffuse.y,
+                           skyIrradiance.z * diffuse.z);
     const VolumeLightmapView baseView = base.View();
     const VolumeLightmapView partView = part.View();
     double dark = 0.0;
@@ -660,15 +709,9 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
                     continue;
                 }
 
-                const auto world = [&](double screen, int32 size) noexcept {
-                    return ScreenToView(screen + 0.5, size) * shape.distance;
-                };
-                const Vec3d position =
-                    origin + Vec3d(shape.distance,
-                                   world(static_cast<double>(x), SpecifiedCaptureSceneSize.x),
-                                   -world(static_cast<double>(y), SpecifiedCaptureSceneSize.y));
+                const Vec3d position = origin + VolumeLightmapScenePlatePoint(plate, IntVec2(x, y));
                 const auto expected = [&](const VolumeLightmapSample& sample) noexcept {
-                    const Vec3d value = IrradianceOf(sample);
+                    const Vec3d value = VolumeLightmapSceneIrradiance(sample, ShBandCount);
                     return Vec3d(value.x * diffuse.x, value.y * diffuse.y, value.z * diffuse.z);
                 };
                 const VolumeLightmapSample sample = SampleVolumeLightmap(baseView, position);
@@ -685,7 +728,7 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
                 partOff = math::Max(partOff, RelativeError(at(Frame::PartOff, pixel), on));
                 // 하늘 프레임은 SkyBaked를 뺀 차이라 볼륨 확산과 하늘 반사가 빠진다.
                 const Vec3d dynamic = at(Frame::SkyDynamic, pixel) - skyBase;
-                const double skyRatio = SkyRatioOf(sample);
+                const double skyRatio = VolumeLightmapSceneSkyRatio(sample, false);
                 skyDynamic = math::Max(skyDynamic, RelativeError(dynamic, skyDiffuse));
                 skyLow = math::Max(skyLow, RatioError(at(Frame::SkyLowQuality, pixel) - skyBase,
                                                       dynamic, skyRatio));

@@ -11,6 +11,12 @@
 #include "/Engine/Private/StaticLighting/LightmapDecode.rsh"
 #include "/Engine/Private/StaticLighting/OccludedSkyLight.rsh"
 
+// 구운 조도를 푸는 SH band 수다. 투명은 조명 방식마다 다르다(Renderer 30.7.4절 RS7e5b — UE BasePassPixelShader.usf
+// GetPrecomputedIndirectLightingAndSkyLight). 1이면 법선을 보지 않고 뒷면 몫이 없다.
+#ifndef VOLUME_LIGHTMAP_BANDS
+#define VOLUME_LIGHTMAP_BANDS 3
+#endif
+
 // 층 일곱과 합친 색인을 z로 쌓은 텍스처와 ambient다(배치는 VolumeLightmapTargets.rsh와 같다).
 Texture3D<float4> VolumeLightmapStack;
 SamplerState VolumeLightmapStackSampler;
@@ -43,6 +49,19 @@ StaticLightingSource VolumeLightmapSource(float3 translatedWorldPosition, uint i
 LightmapLighting SampleStaticIrradiance(StaticLightingSource source, float3 worldNormal) {
     const VolumeLightmapLocation location = source.location;
     const float3 ambient = SampleVolumeLightmapAmbient(location);
+    LightmapLighting lighting;
+#if VOLUME_LIGHTMAP_BANDS == 1
+    lighting.diffuse = max(ambient, 0.0) * VolumeShBand0;
+    lighting.subsurface = float3(0.0, 0.0, 0.0);
+#elif VOLUME_LIGHTMAP_BANDS == 2
+    const float4 red = DecodeVolumeSh2(ambient.r, SampleVolumeLightmapLayer(location, 0u));
+    const float4 green = DecodeVolumeSh2(ambient.g, SampleVolumeLightmapLayer(location, 2u));
+    const float4 blue = DecodeVolumeSh2(ambient.b, SampleVolumeLightmapLayer(location, 4u));
+    const float4 front = VolumeDiffuseTransferSh2(worldNormal);
+    const float4 back = VolumeDiffuseTransferSh2(-worldNormal);
+    lighting.diffuse = max(float3(dot(red, front), dot(green, front), dot(blue, front)), 0.0) / Pi;
+    lighting.subsurface = max(float3(dot(red, back), dot(green, back), dot(blue, back)), 0.0) / Pi;
+#else
     const VolumeSh3 red =
         DecodeVolumeSh3(ambient.r, SampleVolumeLightmapLayer(location, 0u), SampleVolumeLightmapLayer(location, 1u));
     const VolumeSh3 green =
@@ -51,11 +70,11 @@ LightmapLighting SampleStaticIrradiance(StaticLightingSource source, float3 worl
         DecodeVolumeSh3(ambient.b, SampleVolumeLightmapLayer(location, 4u), SampleVolumeLightmapLayer(location, 5u));
     const VolumeSh3 front = VolumeDiffuseTransferSh3(worldNormal);
     const VolumeSh3 back = VolumeDiffuseTransferSh3(-worldNormal);
-    LightmapLighting lighting;
     lighting.diffuse =
         max(float3(DotVolumeSh3(red, front), DotVolumeSh3(green, front), DotVolumeSh3(blue, front)), 0.0) / Pi;
     lighting.subsurface =
         max(float3(DotVolumeSh3(red, back), DotVolumeSh3(green, back), DotVolumeSh3(blue, back)), 0.0) / Pi;
+#endif
     return lighting;
 }
 

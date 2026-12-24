@@ -188,13 +188,13 @@ bool RendererGpu::ViewNeedsGBufferE(graphics::Device& device, Span<const Instanc
             (!material->skinned || !material->morph || !material->cloth)) {
             const MaterialGpu* const fallback =
                 PrepareMaterial(device, renderer_->Materials().EngineDefault());
-            if (fallback != nullptr && WritesGBufferE(fallback->gbufferVolume)) {
+            if (fallback != nullptr && WritesGBufferE(fallback->gbufferBaked.volume)) {
                 return true;
             }
         }
 
-        if (material != nullptr &&
-            WritesGBufferE(usesLightmap ? material->gbufferLightmap : material->gbufferVolume)) {
+        if (material != nullptr && WritesGBufferE(usesLightmap ? material->gbufferBaked.lightmap
+                                                               : material->gbufferBaked.volume)) {
             return true;
         }
     }

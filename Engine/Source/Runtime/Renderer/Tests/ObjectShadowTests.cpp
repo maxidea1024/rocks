@@ -41,6 +41,7 @@ using render::ShadowViewSetup;
 constexpr render::RenderSceneId Scene{23, 1, 0};
 constexpr render::RenderMeshId Mesh{SlotHandle{0, 1}};
 constexpr RenderMaterialId Surface{SlotHandle{0, 1}};
+constexpr RenderMaterialId FirstSurface{SlotHandle{1, 1}};
 constexpr render::RenderLightmapAtlasId Atlas{SlotHandle{0, 1}};
 // 상자(반변 50)의 대각선보다 짧아야 world bounds가 이 구를 그대로 쓴다.
 constexpr double MeshRadius = 86.0;
@@ -109,14 +110,18 @@ struct ShadowBench {
     }
 
     bool Start(const uint32 (&extraFlags)[3], render::SceneChangeList changes = {}) noexcept {
-        const render::RenderMaterialAdd materialAdds[] = {{Surface, surface.Desc()}};
+        const bool hasFirstSurface = firstSurface != nullptr;
+        const render::RenderMaterialAdd materialAdds[] = {
+            {Surface, surface.Desc()},
+            {FirstSurface, hasFirstSurface ? firstSurface->Desc() : surface.Desc()}};
         const render::RenderMeshAdd meshAdds[] = {{Mesh, mesh}};
         render::RenderInstanceAdd adds[3];
         for (uint32 index = 0; index < 3; ++index) {
             render::RenderInstanceDesc desc;
             desc.mesh = Mesh;
             desc.localToWorld = Mat4d::Translation(positions[index]);
-            desc.sectionMaterials = Span<const RenderMaterialId>(&Surface, 1);
+            desc.sectionMaterials = Span<const RenderMaterialId>(
+                hasFirstSurface && index == 0 ? &FirstSurface : &Surface, 1);
             desc.flags |= render::RenderInstanceCastShadow | extraFlags[index];
             if (isLightmapped) {
                 desc.staticLighting.atlas = Atlas;
@@ -135,7 +140,8 @@ struct ShadowBench {
 
         const render::RenderLightAdd lights[] = {{render::RenderLightId{SlotHandle{0, 1}}, sun},
                                                  {render::RenderLightId{SlotHandle{1, 1}}, spot}};
-        changes.materialAdds = materialAdds;
+        changes.materialAdds =
+            Span<const render::RenderMaterialAdd>(materialAdds, hasFirstSurface ? 2 : 1);
         changes.meshAdds = meshAdds;
         changes.adds = adds;
         changes.lightAdds = lights;
@@ -205,6 +211,8 @@ struct ShadowBench {
     RenderLightDesc spot = Spot();
     Vec3d positions[3] = {Vec3d(1000.0, -300.0, 0.0), Vec3d(1000.0, 0.0, 0.0),
                           Vec3d(1000.0, 300.0, 0.0)};
+    // 있으면 첫 인스턴스만 이 머티리얼을 쓴다.
+    const renderer_test::TestMaterial* firstSurface = nullptr;
     // 모든 인스턴스가 라이트맵을 갖는가다.
     bool isLightmapped = false;
     // 같은 자리의 Deferred view를 하나 더 두는가다.
@@ -600,8 +608,9 @@ TEST(ObjectShadow_SingleSampleSkipsPreshadow) {
     }
 }
 
-// 물과 반투명은 아직 볼륨을 읽지 않으므로 표지가 있어도 정적 그림자를 따로 받는다.
-TEST(ObjectShadow_SingleSampleKeepsPreshadowForUnlitPasses) {
+// 물도 볼륨에서 한 점 그림자를 읽고 반투명은 물체 그림자를 받지 않으므로, 둘 다 표지가 있으면 정적
+// 그림자를 따로 그리지 않는다(30.7.10절 RS7e5b).
+TEST(ObjectShadow_SingleSampleSkipsPreshadowForWaterAndTranslucent) {
     renderer_test::TestMaterialOptions water;
     water.shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
     renderer_test::TestMaterialOptions translucent;
@@ -618,7 +627,8 @@ TEST(ObjectShadow_SingleSampleKeepsPreshadowForUnlitPasses) {
         CHECK(before == 2);
         OneBrickVolume volume;
         REQUIRE((volume.Add(bench) && volume.Use(bench, true)));
-        CHECK(bench.ViewCount(ShadowViewKind::Object, render::ShadowCasterSet::Baked) == before);
+        CHECK(bench.ViewCount(ShadowViewKind::Object, render::ShadowCasterSet::Baked) ==
+              before - 1);
     }
 }
 
@@ -823,6 +833,31 @@ TEST(ObjectShadow_LocalSplitsBakedCasters) {
     MakeStationary(whole.spot);
     REQUIRE(whole.Start({0, BakedStatic, 0}));
     CHECK(whole.ViewCount(ShadowViewKind::Spot) == 1 && !hasStaticCasters(whole, 0));
+}
+
+// 라이트맵을 가진 반투명은 mask 대신 local 광원의 정적 타일을 읽으므로(반투명 조명 볼륨, PerVertex
+// 정점) 타일을 남긴다. 라이트맵을 가진 물은 mask를 읽는다(30.7.10절 RS7e5b).
+TEST(ObjectShadow_LightmappedTranslucentKeepsLocalStaticTiles) {
+    for (const bool isTranslucent : {true, false}) {
+        SystemAllocator allocator;
+        renderer_test::TestMaterialOptions options;
+        options.blendMode = isTranslucent ? BlendMode::Translucent : BlendMode::Opaque;
+        options.shadingModels =
+            1u << static_cast<uint32>(isTranslucent ? ShadingModel::DefaultLit
+                                                    : ShadingModel::SingleLayerWater);
+        renderer_test::TestMaterial first(allocator, options);
+        REQUIRE(first.ready);
+        ShadowBench bench;
+        REQUIRE(bench.surface.ready);
+        bench.firstSurface = &first;
+        bench.renderer.SetStaticShadowCaps(render::StaticShadowCaps{true, false});
+        bench.isLightmapped = true;
+        MakeStationary(bench.spot);
+        REQUIRE(bench.Start({0, BakedStatic, UnbakedStatic}));
+        CHECK(bench.ViewCount(ShadowViewKind::Spot, render::ShadowCasterSet::Unbaked) == 1);
+        CHECK(bench.ViewCount(ShadowViewKind::Spot, render::ShadowCasterSet::Baked) ==
+              (isTranslucent ? 1u : 0u));
+    }
 }
 
 // 게임에서 굽지 않은 그림자의 미리 보기를 끄면 정적 물체의 그림자가 빠진다.

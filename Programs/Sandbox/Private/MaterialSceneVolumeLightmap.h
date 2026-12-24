@@ -10,6 +10,7 @@
 #include <RenderData/ViewDesc.h>
 #include <Renderer/VolumetricFog.h>
 #include <Renderer/VolumetricFogGrid.h>
+#include <StaticLighting/Volume/VolumeLightmapSample.h>
 #include <StaticLighting/Volume/VolumeLightmapView.h>
 
 #include "MaterialSceneDecals.h"
@@ -131,6 +132,27 @@ rocks::render::RenderLightDesc VolumeLightmapSceneLight(VolumeLightmapSceneFrame
                                                         const rocks::Vec3d& origin) noexcept;
 // 하늘 프레임이 아니면 sky light가 없다.
 rocks::render::RenderSkyLightDesc VolumeLightmapSceneSky(VolumeLightmapSceneFrame frame) noexcept;
+
+// 판에서 대조하는 화면 화소([first, last))다. 판의 가장자리는 뺀다.
+struct VolumeLightmapScenePixels {
+    rocks::IntVec2 first;
+    rocks::IntVec2 last;
+};
+
+// 장면의 값과 CPU 기준이다(장면 BT — MaterialSceneBakedTranslucency.h — 도 쓴다).
+VolumeLightmapScenePixels VolumeLightmapScenePlatePixels(VolumeLightmapScenePlate plate) noexcept;
+// 화소 중심의 광선이 닿는 판의 점(카메라 기준 cm)이다.
+rocks::Vec3d VolumeLightmapScenePlatePoint(VolumeLightmapScenePlate plate,
+                                           const rocks::IntVec2& pixel) noexcept;
+// 볼륨 표본이 판(법선 −X)에 주는 조도 ÷ π다. SH의 앞 bandCount개 band(1–3)만 푼다.
+rocks::Vec3d VolumeLightmapSceneIrradiance(const rocks::VolumeLightmapSample& sample,
+                                           rocks::uint32 bandCount) noexcept;
+// 하늘 가림을 곱한 확산 ÷ 곱하지 않은 확산이다. ignoresNormal이면 bent normal로만 조회한다.
+double VolumeLightmapSceneSkyRatio(const rocks::VolumeLightmapSample& sample,
+                                   bool ignoresNormal) noexcept;
+// 가림 없는 하늘이 판에 주는 조도 ÷ π와, 반사 섞기가 나누는 하늘의 평균 밝기다.
+rocks::Vec3d VolumeLightmapSceneSkyIrradiance() noexcept;
+double VolumeLightmapSceneSkyBrightness() noexcept;
 
 // frames는 프레임마다의 장면 색(RGBA16F, SpecifiedCaptureSceneSize)이다. readsMasks는 그 view가
 // 구운 mask를 읽었는가다(RenderViewResult::readsStaticShadows).

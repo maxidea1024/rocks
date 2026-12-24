@@ -30,6 +30,8 @@
 struct StaticSurfaceLighting {
     // 확산 휘도다(preExposure 전).
     float3 diffuse;
+    // 확산 색과 AO를 곱하기 전, 앞면이 받은 조도 ÷ π다. 물 부피가 받는다(30.7.5절 RS7e5b).
+    float3 frontIrradiance;
     // 확산 색과 AO를 곱하기 전, 앞면이 받은 빛의 휘도다(뒷면 몫 제외). 반사 capture와 섞는 데 쓴다(30.6.8절 RS7e3 —
     // UE OutIndirectIrradiance).
     float irradiance;
@@ -63,6 +65,7 @@ StaticSurfaceLighting EvaluateStaticLighting(ShadingParameters shading, float3 s
     const bool lit = shading.shadingModel != ShadingModelUnlit && shading.supported;
     StaticSurfaceLighting result;
     result.diffuse = lit ? diffuse * AmbientOcclusionMultiBounce(surfaceBaseColor, materialAo) : float3(0.0, 0.0, 0.0);
-    result.irradiance = lit ? Luminance(lighting.diffuse) : 0.0;
+    result.frontIrradiance = lit ? lighting.diffuse : float3(0.0, 0.0, 0.0);
+    result.irradiance = Luminance(result.frontIrradiance);
     return result;
 }
