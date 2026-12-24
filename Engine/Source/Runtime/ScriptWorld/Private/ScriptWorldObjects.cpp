@@ -329,6 +329,14 @@ void ScriptWorldSubsystem::ForgetScriptObject(ObjectHandle object) noexcept {
     }
 }
 
+uint32 ScriptWorldSubsystem::ScriptRevision() const noexcept {
+    return session_->Runtime()->ReloadCount() + 1;
+}
+
+bool ScriptWorldSubsystem::IsScriptObjectIsolated(ObjectHandle object) const noexcept {
+    return session_->Runtime()->RefusesCalls(object);
+}
+
 void ScriptWorldSubsystem::OnSavedValuesRestored(ObjectHandle object) noexcept {
     ScriptRuntime* const runtime = session_ != nullptr ? session_->Runtime() : nullptr;
     if (runtime == nullptr) {

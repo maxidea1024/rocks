@@ -19,7 +19,7 @@
 namespace rocks::detail {
 
 // Sparks 규칙 하나의 World 객체다(Docs/Design/Abilities 9.7절). 처음 물을 때 만들고, 스크립트를
-// 다시 읽었으면 새로 만든다. World보다 먼저 없어진다.
+// 다시 읽었거나 거듭 멈춰 격리됐으면 새로 만든다. World보다 먼저 없어진다.
 class EffectScriptRunner {
 public:
     // 물을 함수와, 답이 없을 때 어떻게 되는지다. 로그에 쓴다.
@@ -77,18 +77,19 @@ public:
 
         if (!answer && !reported_) {
             reported_ = true;
-            Report(scope, question, answer.Error());
+            Report(scope, question, answer.Error(), true);
         }
 
         return answer;
     }
 
-    // 답이 없는 까닭을 남긴다.
-    static void Report(const EffectScriptScope& scope, const Question& question,
-                       ErrorCode error) noexcept;
+    // 답이 없는 까닭을 남긴다. isLast면 다음부터는 남기지 않는다고 적는다.
+    static void Report(const EffectScriptScope& scope, const Question& question, ErrorCode error,
+                       bool isLast) noexcept;
 
 private:
-    // 객체를 준비한다. 만들지 못했으면 스크립트를 다시 읽을 때까지 그 까닭을 돌려준다.
+    // 객체를 준비한다. 만들지 못했으면 스크립트를 다시 읽을 때까지 그 까닭을 돌려준다. 바꾸는
+    // 동안 도는 수명 hook이 같은 규칙에 물으면 Busy다.
     Result<void> Prepare(const EffectScriptSetup& setup, StringView function) noexcept;
     Result<void> Create(const EffectScriptSetup& setup, const TypeLease& type,
                         StringView function) noexcept;
@@ -98,10 +99,11 @@ private:
     RootRef<Object> object_;
     // 재정의할 함수의 ID다.
     Guid function_{};
-    // 만들어 본 클래스의 판이다.
+    // 만들어 본 World::ScriptRevision이다.
     uint32 revision_ = 0;
     ErrorCode error_ = ErrorCode::None;
     bool tried_ = false;
+    bool isReplacing_ = false;
     bool reported_ = false;
 };
 

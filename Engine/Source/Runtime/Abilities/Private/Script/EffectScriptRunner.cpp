@@ -40,32 +40,48 @@ Result<void> WriteEffectScriptValues(void* context, World& world, ObjectHandle o
     return Result<void>::Success();
 }
 
+// 스크립트를 고치지 않아도 다음에는 만들 수 있는지다. 메모리나 한 번에 만들 수 있는 수가 모자랐다.
+bool IsPassing(ErrorCode error) noexcept {
+    return error == ErrorCode::OutOfMemory || error == ErrorCode::CapacityExceeded;
+}
+
 } // namespace
 
 void EffectScriptRunner::Report(const EffectScriptScope& scope, const Question& question,
-                                ErrorCode error) noexcept {
+                                ErrorCode error, bool isLast) noexcept {
     Log::Warning(LogAbilities,
                  "'{Function}' of {Class} in Ability Effect ({Asset}) did not answer ({Error}); "
-                 "{Consequence}. More failures of it are not reported",
+                 "{Consequence}{Rest}",
                  question.function, scope.setup.className.View(), scope.effect.Data().name,
-                 ErrorCodeName(error), question.consequence);
+                 ErrorCodeName(error), question.consequence,
+                 isLast ? ". More failures of it are not reported" : "");
 }
 
 Result<void> EffectScriptRunner::Prepare(const EffectScriptSetup& setup,
                                          StringView function) noexcept {
-    const auto type = world_.Objects().Types().AcquireDerivedClass(setup.script, setup.base);
-    const uint32 revision = type ? type.Value().Revision() : 0;
-    if (tried_ && revision == revision_) {
+    if (isReplacing_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    const uint32 revision = world_.ScriptRevision();
+    if (revision != revision_) {
+        revision_ = revision;
+        tried_ = false;
+        reported_ = false;
+    }
+
+    // 격리된 객체는 모든 대상을 거절한다. 멈춘 까닭은 대상마다 다를 수 있다.
+    if (tried_ && !world_.IsScriptObjectIsolated(object_.Handle())) {
         return error_ == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error_);
     }
 
+    isReplacing_ = true;
     Release();
+    const auto type = world_.Objects().Types().AcquireDerivedClass(setup.script, setup.base);
     auto made = type ? Create(setup, type.Value(), function) : Result<void>::Failure(type.Error());
     error_ = made.Error();
-    revision_ = revision;
-    reported_ = false;
-    // 메모리가 모자란 것은 다음에 다시 해 본다.
-    tried_ = error_ != ErrorCode::OutOfMemory;
+    tried_ = !IsPassing(error_);
+    isReplacing_ = false;
     return made;
 }
 

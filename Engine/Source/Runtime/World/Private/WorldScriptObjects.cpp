@@ -68,4 +68,12 @@ void World::CancelPendingScriptCalls(ObjectHandle object) noexcept {
     }
 }
 
+uint32 World::ScriptRevision() const noexcept {
+    return scriptObjectHost_ != nullptr ? scriptObjectHost_->ScriptRevision() : 0;
+}
+
+bool World::IsScriptObjectIsolated(ObjectHandle object) const noexcept {
+    return scriptObjectHost_ != nullptr && scriptObjectHost_->IsScriptObjectIsolated(object);
+}
+
 } // namespace rocks

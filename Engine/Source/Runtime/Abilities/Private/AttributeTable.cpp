@@ -256,7 +256,15 @@ void AttributeTable::Refresh(AttributeSetRecord& set) noexcept {
         return;
     }
 
-    ObjectRegistry& registry = component_.GetWorld().Objects();
+    World& world = component_.GetWorld();
+    if (const uint32 revision = world.ScriptRevision(); revision != set.scriptRevision) {
+        // 함수 본문만 바뀌면 클래스의 revision은 그대로다.
+        set.scriptRevision = revision;
+        set.reportedScripts = 0;
+        set.reportedUnattached = false;
+    }
+
+    ObjectRegistry& registry = world.Objects();
     auto type = registry.Types().Acquire(set.type.Id());
     if (!type || type.Value().Revision() == set.type.Revision()) {
         return;
@@ -286,8 +294,6 @@ void AttributeTable::Refresh(AttributeSetRecord& set) noexcept {
     }
 
     set.type = Move(type.Value());
-    set.reportedScripts = 0;
-    set.reportedUnattached = false;
     for (const SharedPtr<AttributeNode>& node : nodes_) {
         if (node->set != &set) {
             continue;

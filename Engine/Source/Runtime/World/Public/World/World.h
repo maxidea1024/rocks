@@ -796,6 +796,15 @@ public:
     // 할 일이 없다.
     void CancelPendingScriptCalls(ObjectHandle object) noexcept;
 
+    // 스크립트를 다시 읽을 때마다 달라지는 번호다(ScriptObjectHost::ScriptRevision). 함수 본문만
+    // 바뀌면 클래스의 revision은 그대로이므로, 스크립트에 기댄 것을 새로 만들지는 이것으로 본다.
+    // host가 없으면 0이다.
+    uint32 ScriptRevision() const noexcept;
+
+    // CreateScriptObject로 만든 object가 거듭 멈춰 더는 함수를
+    // 받지 않는지다(ScriptObjectHost::IsScriptObjectIsolated). host가 없으면 거짓이다.
+    bool IsScriptObjectIsolated(ObjectHandle object) const noexcept;
+
     // 중력 Z(cm/s²)다(UE UWorld::GetGravityZ — Docs/Design/WorldSettings 3.4.3절): 유효
     // WorldSettings overrideWorldGravity면 globalGravityZ, 아니면 프로젝트 기본(물리 장면의
     // DefaultGravityZ, 장면이 없으면 DefaultGravityZ −980)이다. 맡아 둔 값이라 프레임 시작에

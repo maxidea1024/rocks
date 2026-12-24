@@ -40,7 +40,7 @@ Result<V> AskEffectScript(const Setup& setup, const detail::EffectScriptScope& s
             ? state->WorldState()->effectScripts.Open(setup)
             : Result<SharedPtr<detail::EffectScriptRunner>>::Failure(ErrorCode::NotReady);
     if (!runner) {
-        detail::EffectScriptRunner::Report(scope, question, runner.Error());
+        detail::EffectScriptRunner::Report(scope, question, runner.Error(), false);
         return Result<V>::Failure(runner.Error());
     }
 

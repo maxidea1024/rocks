@@ -1618,6 +1618,11 @@ VmSession::InstanceState VmSession::StateOf(uint32 instance) const noexcept {
                                              : InstanceState::Normal;
 }
 
+bool VmSession::RefusesCalls(uint32 instance) const noexcept {
+    return instance < instances_.Size() && instances_[instance].attached &&
+           (instances_[instance].isolated || instances_[instance].isolatePending);
+}
+
 void VmSession::TraceSegmentBegin(const VmLinkedModule& module, uint32 function) noexcept {
     if (trace_.segmentBegin == nullptr) {
         return;

@@ -1,6 +1,7 @@
 #include "EffectScriptRunner.h"
 #include "EffectScriptStore.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Move.h>
 
 namespace rocks::detail {
@@ -23,8 +24,15 @@ EffectScriptStore::Open(const SharedPtr<const EffectScriptSetup>& setup) noexcep
         return Opened::Success(known->runner);
     }
 
-    (void)entries_.EraseIf(
-        [](usize, const Entry& entry) noexcept { return entry.setup.IsExpired(); });
+    // 놓는 객체의 수명 hook이 다시 여기로 올 수 있으므로 표를 다 고친 뒤에 놓는다. 자리가 없으면
+    // 다음에 치운다.
+    Array<SharedPtr<EffectScriptRunner>> expired(*allocator_);
+    if (expired.TryReserve(entries_.Count())) {
+        (void)entries_.EraseIf([&expired](usize, const Entry& entry) noexcept {
+            return entry.setup.IsExpired() && expired.TryPushBack(entry.runner).IsOk();
+        });
+    }
+
     auto runner = SharedPtr<EffectScriptRunner>::TryMake(*allocator_, world_);
     if (!runner) {
         return runner;

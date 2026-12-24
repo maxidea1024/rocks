@@ -236,6 +236,16 @@ public:
     //   auto cancelled = runtime.CancelPendingCalls(node);
     Result<uint32> CancelPendingCalls(ObjectHandle object) noexcept;
 
+    // object의 함수를 더 부르지 않는지다(46장 33.12절 so-D12). 세 번 멈춰 격리됐거나 이 진입이
+    // 끝나면 격리한다. 붙은 instance가 없으면 거짓이다.
+    bool RefusesCalls(ObjectHandle object) const noexcept;
+
+    // 이 runtime이 reload를 확정한 수다(46장 33.12절 so-D11). 함수 본문만 바뀐 reload는
+    // TypeSchema revision을 바꾸지 않으므로, 스크립트를 다시 읽었는지는 이것으로 본다.
+    uint32 ReloadCount() const noexcept {
+        return reloadCount_;
+    }
+
     // 리터럴 공급자·host 언어 함수를 더한다(18장 22절 a-D4 — 시스템 bridge가 `Loc`·`Action`·
     // `CVar` 등을 잇는다, 내장 Tag는 이미 있다). 링크가 표를 보므로 모듈을 더하기 전에 부른다.
     // 실패: 모듈을 이미 더했으면 WrongContext(원인 로그), 그 밖은 ScriptHost::AddLiteralProvider·
@@ -1119,6 +1129,8 @@ private:
     bool regenerationIncomplete_ = false;
     // 마지막 reload가 revision을 바꾼 클래스다(f3-D6 — LastRevisedTypes).
     Array<TypeId> revisedTypes_;
+    // 확정한 reload의 수다(ReloadCount).
+    uint32 reloadCount_ = 0;
     // 프레임 끝 재시도가 revision을 바꾼 클래스다(rm-D2 — RetriedTypes).
     Array<TypeId> retriedTypes_;
     bool retriedTypesIncomplete_ = false;

@@ -821,6 +821,9 @@ public:
 
     InstanceState StateOf(uint32 instance) const noexcept;
 
+    // 이 instance의 함수를 더 부르지 않는지다. 격리됐거나, 도는 실행이 끝나면 격리한다.
+    bool RefusesCalls(uint32 instance) const noexcept;
+
     // Tick 중지나 격리가 처음 선, 또는 Tick 중지가 풀린 instance 기록을 out에 옮기고 비운다
     // (ScriptRuntime 12장 15절 b2-D5·28장 32.4절 a-D7). 기록은 Tick 계열 hook fault의 Tick 중지와
     // 격리(재활성화 Enable·Start fault, 격리 창의 세 번째 fault), ApplyReload의 Tick 중지 해제마다

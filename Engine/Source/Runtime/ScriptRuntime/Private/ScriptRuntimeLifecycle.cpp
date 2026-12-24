@@ -114,6 +114,11 @@ Result<uint32> ScriptRuntime::CancelPendingCalls(ObjectHandle object) noexcept {
     return Result<uint32>::Success(session_.CancelWaitingCalls(instance));
 }
 
+bool ScriptRuntime::RefusesCalls(ObjectHandle object) const noexcept {
+    const auto encoded = host_.ToVm(object);
+    return encoded && session_.RefusesCalls(session_.Find(encoded.Value()));
+}
+
 Result<ExternalLifecycleOutcome>
 ScriptRuntime::RunLifecycle(ObjectHandle handle, const ExternalLifecycleCall& call) noexcept {
     using Out = Result<ExternalLifecycleOutcome>;

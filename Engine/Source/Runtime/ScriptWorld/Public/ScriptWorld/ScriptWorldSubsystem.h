@@ -137,6 +137,8 @@ public:
                        const ScriptObjectPrepare& prepare) noexcept override;
     void DestroyScriptObject(ObjectHandle object) noexcept override;
     void CancelPendingScriptCalls(ObjectHandle object) noexcept override;
+    uint32 ScriptRevision() const noexcept override;
+    bool IsScriptObjectIsolated(ObjectHandle object) const noexcept override;
     void OnSavedValuesRestored(ObjectHandle object) noexcept override;
     Result<uint64> BeginCreation() noexcept override;
     void EndCreation(uint64 creation) noexcept override;

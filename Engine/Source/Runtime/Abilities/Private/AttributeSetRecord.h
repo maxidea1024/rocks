@@ -17,6 +17,8 @@ struct AttributeSetRecord {
     AttributeTable* table = nullptr;
     // Sparks 클래스다. World가 만들고 없앤다.
     bool isScript = false;
+    // 아래 둘을 비운 World::ScriptRevision이다.
+    uint32 scriptRevision = 0;
     // 답하지 못했다고 이미 알린 함수다. AttributeScriptFunction마다 한 자리다.
     uint32 reportedScripts = 0;
     // 다시 읽은 클래스에 생긴 수치를 찾았다고 이미 알렸다.

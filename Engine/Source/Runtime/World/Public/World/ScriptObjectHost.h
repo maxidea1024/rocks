@@ -37,6 +37,13 @@ public:
     // 스크립트 조각은 취소하지 않는다. 실패는 Warning 로그다.
     virtual void CancelPendingScriptCalls(ObjectHandle object) noexcept = 0;
 
+    // 스크립트를 다시 읽을 때마다 커지는 1부터의 번호다(so-D11). 함수 본문만 바뀌어도 커진다.
+    virtual uint32 ScriptRevision() const noexcept = 0;
+
+    // object의 스크립트 함수를 더 부르지 않는지다(so-D12). 짧은 동안 세 번 멈춘 객체는 격리된다.
+    // 다시 쓰려면 새로 만든다.
+    virtual bool IsScriptObjectIsolated(ObjectHandle object) const noexcept = 0;
+
     // object에 저장된 값을 되돌렸다(Docs/Design/SaveGame.ko.md SV-D37). 수명 hook보다 먼저 온다.
     // 스크립트 필드의 값을 `@edit` 범위 안으로 고치는 자리다. 스크립트 객체가 아니면 할 일이 없다.
     virtual void OnSavedValuesRestored(ObjectHandle object) noexcept = 0;

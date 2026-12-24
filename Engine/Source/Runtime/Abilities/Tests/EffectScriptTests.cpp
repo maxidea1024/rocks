@@ -29,6 +29,7 @@
 #include <Abilities/Script/ScriptMagnitudeCalculation.h>
 #include <Base/InitializerList.h>
 #include <Object/PropertyBag.h>
+#include <Tags/TagValues.h>
 #include <World/ScriptObjectPrepare.h>
 
 // Sparks로 쓴 효과 조건과 계산의 시험이다(Docs/Design/Abilities 9.7절).
@@ -65,7 +66,25 @@ class OnlyWeak : EffectConditionScript {
 class SilentCondition : EffectConditionScript {
 }
 
-// 잃은 마나만큼이다. Fault가 3이면 유한하지 않다.
+// 기절한 대상에서 멈춘다.
+class Picky : EffectConditionScript {
+    override fn ReceiveCanApply(): Result<bool> {
+        Assert(!TargetHasTag(Tag("State.Stunned")), "the target is stunned");
+        return true;
+    }
+}
+
+// 두 번까지 허락한다.
+class Twice : EffectConditionScript {
+    var Asked: int32 = 0;
+
+    override fn ReceiveCanApply(): Result<bool> {
+        Asked = Asked + 1;
+        return Asked <= 2;
+    }
+}
+
+// 잃은 마나만큼이다. Fault가 3과 4면 유한하지 않고, 5면 마나가 10보다 적을 때 오류다.
 class Lost : EffectMagnitudeScript {
     var Full: float32 = 100.0;
     var Fault: int32 = 0;
@@ -79,6 +98,15 @@ class Lost : EffectMagnitudeScript {
         if (Fault == 3) {
             let zero = Full - Full;
             return 1.0 / zero;
+        }
+
+        if (Fault == 4) {
+            let zero = Full - Full;
+            return zero / zero;
+        }
+
+        if (Fault == 5 && (Read("mana") ?? 0.0) < 10.0) {
+            return Error.Failed;
         }
 
         return Full - (Read("mana") ?? Full);
@@ -251,25 +279,13 @@ class Burns : Checking {
 }
 )spark";
 
-constexpr StringView Names[] = {"OnlyWeak",
-                                "OnlyWeak.Limit",
-                                "OnlyWeak.Fault",
-                                "SilentCondition",
-                                "Lost",
-                                "Lost.Full",
-                                "Lost.Fault",
-                                "Strike",
-                                "Strike.Damage",
-                                "Strike.Way",
-                                "CountsCalls",
-                                "CountsCalls.Calls",
-                                "Lingers",
-                                "Checking",
-                                "Checking.Checks",
-                                "Checking.Failed",
-                                "Reads",
-                                "Sees",
-                                "Burns"};
+constexpr StringView Names[] = {
+    "OnlyWeak",      "OnlyWeak.Limit", "OnlyWeak.Fault",  "SilentCondition",
+    "Lost",          "Lost.Full",      "Lost.Fault",      "Strike",
+    "Strike.Damage", "Strike.Way",     "CountsCalls",     "CountsCalls.Calls",
+    "Lingers",       "Checking",       "Checking.Checks", "Checking.Failed",
+    "Reads",         "Sees",           "Burns",           "Picky",
+    "Twice",         "Twice.Asked"};
 
 constexpr NamedProgram Program{Text, Names};
 
@@ -277,6 +293,8 @@ constexpr NamedProgram Program{Text, Names};
 constexpr int32 Error = 1;
 constexpr int32 Fault = 2;
 constexpr int32 Infinite = 3;
+constexpr int32 NotANumber = 4;
+constexpr int32 WhenLow = 5;
 
 // 신호의 수를 센다.
 class CueCounter final : public IAbilityCueSink {
@@ -571,6 +589,43 @@ TEST(EffectScript_AnUnansweredConditionRefuses) {
     }
 }
 
+// 짧은 동안 세 번 멈추면 객체가 격리된다. 다른 대상까지 거절하지 않도록 새로 만든다.
+TEST(EffectScript_AnswersOthersAfterManyFaults) {
+    EffectScriptScene scene;
+    REQUIRE(scene.ready);
+    (void)scene.AddCondition(scene.program.ClassId("Picky"));
+    REQUIRE(scene.Target().AddLooseTag(scene.world.Tag("State.Stunned")));
+    AbilityLogs logs;
+    const AbilityEffectSpec spec = scene.Spec();
+    for (uint32 round = 0; round < 3; ++round) {
+        CHECK(scene.Apply(spec).refusal == AbilityEffectRefusal::Rule);
+    }
+
+    CHECK(logs.Took(3, 1));
+    const auto other = scene.Abilities().ApplyEffect(spec);
+    CHECK(other && other.Value().outcome == AbilityEffectOutcome::Executed);
+    // 새 객체여도 같은 스크립트라 다시 알리지 않는다.
+    CHECK(scene.Apply(spec).refusal == AbilityEffectRefusal::Rule);
+    CHECK(logs.Took(1) && scene.Rules() == 1);
+}
+
+// 쌓을 때마다 다시 묻는다.
+TEST(EffectScript_AsksAgainForEachStack) {
+    EffectScriptScene scene;
+    REQUIRE(scene.ready);
+    AbilityLogs logs;
+    (void)scene.AddCondition(scene.program.ClassId("Twice"));
+    AbilityEffect& data = scene.assets.Edit(scene.effect);
+    data.durationPolicy = EffectDurationPolicy::Infinite;
+    data.stacking = EffectStacking::ByTarget;
+    const AbilityEffectSpec spec = scene.Spec();
+    const auto first = scene.Apply(spec);
+    CHECK(first.outcome == AbilityEffectOutcome::Attached);
+    CHECK(scene.Apply(spec).outcome == AbilityEffectOutcome::Attached);
+    CHECK(scene.Apply(spec).refusal == AbilityEffectRefusal::Rule);
+    CHECK(scene.Target().EffectStackCount(first.effect) == 2 && logs.Took(0));
+}
+
 // --- 크기 ---
 
 TEST(EffectScript_CalculatesTheMagnitude) {
@@ -591,7 +646,7 @@ TEST(EffectScript_CalculatesTheMagnitude) {
 }
 
 TEST(EffectScript_AnUnansweredMagnitudeRefuses) {
-    for (const int32 fault : {Error, Fault, Infinite}) {
+    for (const int32 fault : {Error, Fault, Infinite, NotANumber}) {
         EffectScriptScene scene;
         REQUIRE(scene.ready);
         AbilityLogs logs;
@@ -600,11 +655,50 @@ TEST(EffectScript_AnUnansweredMagnitudeRefuses) {
         CHECK(scene.Apply().refusal == AbilityEffectRefusal::InvalidMagnitude);
         // 유한하지 않은 것은 답이다. C++ 계산이 돌려준 것과 같다.
         const uint32 stopped = fault == Fault ? 1 : 0;
-        const StringView reason =
-            fault == Infinite ? "the result is not finite" : "its calculation failed";
-        CHECK(logs.Took(1 + stopped, fault == Infinite ? 0 : 1, reason));
+        const bool answers = fault == Infinite || fault == NotANumber;
+        const StringView reason = answers ? "the result is not finite" : "its calculation failed";
+        CHECK(logs.Took(1 + stopped, answers ? 0 : 1, reason));
         CHECK(scene.Apply().refusal == AbilityEffectRefusal::InvalidMagnitude);
         CHECK(logs.Took(1 + stopped, 0, reason) && scene.Now(scene.keys.maxHealth) == 100.0f);
+    }
+}
+
+// 붙은 뒤에 답하지 못하면 앞의 크기를 지킨다.
+TEST(EffectScript_KeepsTheLastMagnitude) {
+    EffectScriptScene scene;
+    REQUIRE(scene.ready);
+    AbilityLogs logs;
+    scene.SetInt(scene.AddMagnitude(scene.program.ClassId("Lost")).values, "Fault", WhenLow);
+    scene.assets.Edit(scene.effect).durationPolicy = EffectDurationPolicy::Infinite;
+    CHECK(scene.Apply().outcome == AbilityEffectOutcome::Attached);
+    CHECK(scene.Now(scene.keys.maxHealth) == 150.0f && logs.Took(0));
+    REQUIRE(scene.Abilities().SetAttributeBase(scene.keys.mana, 5.0f));
+    CHECK(scene.Now(scene.keys.maxHealth) == 150.0f);
+    CHECK(logs.Took(1, 1, "its calculation failed"));
+    REQUIRE(scene.Abilities().SetAttributeBase(scene.keys.mana, 20.0f));
+    CHECK(scene.Now(scene.keys.maxHealth) == 180.0f && logs.Took(0));
+}
+
+// 대상의 수치도 읽고, 붙을 때의 값만 볼 수도 있다.
+TEST(EffectScript_MagnitudeReadsWhatItCaptured) {
+    for (const bool snapshot : {false, true}) {
+        for (const AttributeCaptureSide side :
+             {AttributeCaptureSide::Source, AttributeCaptureSide::Target}) {
+            EffectScriptScene scene;
+            REQUIRE(scene.ready);
+            ScriptMagnitudeCalculation& calculation =
+                scene.AddMagnitude(scene.program.ClassId("Lost"));
+            calculation.captures[0].side = side;
+            calculation.captures[0].snapshot = snapshot;
+            scene.assets.Edit(scene.effect).durationPolicy = EffectDurationPolicy::Infinite;
+            AbilitySystemComponent& read =
+                side == AttributeCaptureSide::Source ? scene.Abilities() : scene.Target();
+            REQUIRE(read.SetAttributeBase(scene.keys.mana, 40.0f));
+            CHECK(scene.Apply().outcome == AbilityEffectOutcome::Attached);
+            CHECK(scene.Now(scene.keys.maxHealth) == 160.0f);
+            REQUIRE(read.SetAttributeBase(scene.keys.mana, 20.0f));
+            CHECK(scene.Now(scene.keys.maxHealth) == (snapshot ? 160.0f : 180.0f));
+        }
     }
 }
 
@@ -795,6 +889,31 @@ TEST(EffectScript_KnowsNothingOutsideACall) {
         CHECK(logs.Took(0, 1, "EffectScript.AddCaptured"));
         script.HandleStacks();
         CHECK(logs.Took(0, 1, "EffectScript.HandleStacks"));
+        const tags::Tag team = tags::FromTagId(scene.world.dictionary, scene.world.Tag("Team"));
+        CHECK(!script.CallerValue(team).HasValue());
+        CHECK(logs.Took(0, 1, "EffectScript.CallerValue"));
+        CHECK(script.Source().Handle().IsNull() && logs.Took(0, 1, "EffectScript.Source"));
+        CHECK(script.Instigator().Handle().IsNull() && logs.Took(0, 1, "EffectScript.Instigator"));
+        CHECK(script.Causer().Handle().IsNull() && logs.Took(0, 1, "EffectScript.Causer"));
+        CHECK(script.SourceObject().Handle().IsNull());
+        CHECK(logs.Took(0, 1, "EffectScript.SourceObject"));
+        CHECK(!script.Hit().HasValue() && logs.Took(0, 1, "EffectScript.Hit"));
+        CHECK(!script.Origin().HasValue() && logs.Took(0, 1, "EffectScript.Origin"));
+        CHECK(script.TargetTags().tags.IsEmpty() && logs.Took(0, 1, "EffectScript.TargetTags"));
+        CHECK(!script.SourceHasTag(team) && logs.Took(0, 1, "EffectScript.SourceHasTag"));
+        CHECK(!script.TargetHasTag(team) && logs.Took(0, 1, "EffectScript.TargetHasTag"));
+        constexpr AttributeCaptureValue Current = AttributeCaptureValue::Current;
+        CHECK(!script.ReadAs("Mana", Current).HasValue());
+        CHECK(logs.Took(0, 1, "EffectScript.ReadAs"));
+        CHECK(!script.ReadUpTo("Mana", 0).HasValue() && logs.Took(0, 1, "EffectScript.ReadUpTo"));
+        CHECK(!script.ReadTagged("Mana", Current, team, team).HasValue());
+        CHECK(logs.Took(0, 1, "EffectScript.ReadTagged"));
+        script.AddChange(scene.assets.Vital("mana"), AttributeOp::Add, 1.0f);
+        CHECK(logs.Took(0, 1, "EffectScript.AddChange"));
+        script.HandleCues();
+        CHECK(logs.Took(0, 1, "EffectScript.HandleCues"));
+        script.ApplyLinks();
+        CHECK(logs.Took(0, 1, "EffectScript.ApplyLinks"));
     }
 
     made.Value().Reset();
@@ -909,11 +1028,52 @@ TEST(EffectScript_SurvivesAReload) {
         AbilityLogs logs;
         (void)scene.Apply();
         CHECK(scene.Now(scene.keys.mana) == (breaks ? 7.0f : 51.0f) && scene.Rules() == 1);
-        CHECK(logs.Took(breaks ? 1 : 0, breaks ? 1 : 0));
+        // 만들지 못한 까닭과 넘긴 실행이다. 다음에는 만들어 보지 않는다.
+        CHECK(logs.Took(breaks ? 2 : 0, breaks ? 1 : 0));
         (void)scene.Apply();
         CHECK(scene.Now(scene.keys.mana) == (breaks ? 7.0f : 52.0f));
         CHECK(logs.Took(breaks ? 1 : 0));
     }
+}
+
+// 함수 본문만 바꿔도 다시 알린다. 본문만 바뀌면 클래스의 revision은 그대로다.
+TEST(EffectScript_WarnsAgainAfterAReload) {
+    static constexpr StringView Bodies[] = {
+        R"spark(class Judge : EffectConditionScript {
+    override fn ReceiveCanApply(): Result<bool> {
+        return Error.Failed;
+    }
+}
+)spark",
+        R"spark(class Judge : EffectConditionScript {
+    override fn ReceiveCanApply(): Result<bool> {
+        return Error.NotFound;
+    }
+}
+)spark",
+        R"spark(class Judge : EffectConditionScript {
+    override fn ReceiveCanApply(): Result<bool> {
+        return true;
+    }
+}
+)spark"};
+    static constexpr StringView JudgeNames[] = {"Judge"};
+    EffectScriptScene scene(NamedProgram{Bodies[0], JudgeNames});
+    REQUIRE(scene.ready);
+    (void)scene.AddCondition(scene.program.ClassId("Judge"));
+    const World& world = *scene.world.world;
+    AbilityLogs logs;
+    for (usize round = 0; round < 2; ++round) {
+        CHECK(scene.Apply().refusal == AbilityEffectRefusal::Rule);
+        CHECK(logs.Took(0, 1, round == 0 ? "(Failed)" : "(NotFound)"));
+        CHECK(scene.Apply().refusal == AbilityEffectRefusal::Rule && logs.Took(0));
+        const uint32 revision = world.ScriptRevision();
+        REQUIRE(scene.Reload(NamedProgram{Bodies[round + 1], JudgeNames}));
+        REQUIRE(scene.world.Frame());
+        CHECK(world.ScriptRevision() == revision + 1);
+    }
+
+    CHECK(scene.Apply().outcome == AbilityEffectOutcome::Executed && logs.Took(0));
 }
 
 // 메모리가 모자라 답하지 못한 규칙도 다음에는 답한다.
