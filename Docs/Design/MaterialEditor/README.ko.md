@@ -22,6 +22,7 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | [08-OutputNodePins](08-OutputNodePins.ko.md) | 결과 노드 핀: 설정과 연결에 따라 보이는 핀·흐린 핀·이름·툴팁, Make·Break Attributes 노드(MEP1–MEP11) |
 | [09-Palette](09-Palette.ko.md) | ME3: Palette 탭, 키로 노드 만들기, 새 노드의 첫 값, Paste Here(MEN1–MEN9) |
 | [10-Find](10-Find.ko.md) | ME4: Find Results 탭, 머티리얼 검색 글, 함수 안 찾기(MEF1–MEF7) |
+| [11-Stats](11-Stats.ko.md) | ME5: 편집 중 번역, Stats 탭, 진단과 노드 표지, 통계 줄(MES1–MES12) |
 
 ## 요약
 
@@ -89,3 +90,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 41 | 2026-12-25 | ME3c 세부(9장 MEN4·MEN9): 노드 키의 명령 셋과 단축키 범주, 여기에 붙이기 |
 | 42 | 2026-12-25 | ME4 세부(10장 MEF1–MEF7): Find Results 탭, Search 명령, 머티리얼 검색 글, 함수 안 찾기. 보기 북마크는 NodeGraph GD-V120 |
 | 43 | 2026-12-25 | ME4 구현에 맞춤(10장 MEF3·MEF4): 노드의 이름과 찾기만 하는 글을 나눔, 읽지 못하는 속성과 함수, 함수 안에서 보는 것 |
+| 44 | 2026-12-25 | ME5 설계(11장 MES1–MES12): 쿠킹과 같은 함수로 편집 중 그래프를 번역, Stats 탭과 진단, 통계 줄. Apply는 Live Update와 함께 ME6으로 옮김 |
