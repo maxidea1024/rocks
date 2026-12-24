@@ -21,17 +21,17 @@ AB4의 범위다. UE 원본은 `GA/Public/Abilities/GameplayAbility.h`, `GA/Priv
 
 **실행 사본.** 효과와 같은 저장소(3.4절)가 `AbilityTemplateSet` 하나로 만들고 나눈다. 능력의 값은 `Ability()`에, 가리키는 효과는 `Effects()`에 있다. 도는 능력은 자기가 시작한 사본을 끝까지 쓴다.
 
-**데이터 오류.** 클래스가 비었거나 `Ability` 자신이거나 추상이거나 `Ability`의 파생이 아니다. 클래스가 등록되지 않았다(빠진 모듈이나 스크립트). `parameters`의 이름이 그 클래스의 필드에 없거나 종류가 다르다. 태그가 사전에 없다. 쿠킹 처리기 `AbilityDefinitionCookProcessor`와 실행 사본 만들기가 같은 함수로 본다. 쿠킹 진단은 `InvalidAbilityDefinition`이다.
+**데이터 오류.** 클래스가 비었거나 `Ability` 자신이거나 추상이거나 `Ability`의 파생이 아니다. 클래스가 등록되지 않았다(빠진 모듈이나 스크립트). `parameters`의 이름이 그 클래스의 필드에 없거나 종류가 다르다. `parameters`가 객체를 가리킨다(에셋 객체와 World 객체는 Registry가 달라 서로 가리키지 못한다. 에셋은 soft 참조로 준다). 태그가 사전에 없다. `PerExecution`인데 `retrigger`가 켜졌다(시작마다 새 객체라 끝낼 것이 없다). 쿠킹 처리기 `AbilityDefinitionCookProcessor`와 실행 사본 만들기가 같은 함수로 본다. 쿠킹 진단은 `InvalidAbilityDefinition`이다.
 
 `effects`의 값은 뿌리 에셋의 실행 사본에 함께 들어간다. 그래서 능력이 시작할 때 에셋을 읽느라 기다리지 않는다. 능력 코드가 에셋을 직접 가리켜 적용할 수도 있지만, 그 에셋은 `Preload`로 미리 읽어 두어야 한다(3.4절).
 
 ## 6.2 `Ability`
 
-행동이다. C++나 Sparks에서 파생한다. 컴포넌트를 바깥 객체로 갖는 World 객체다.
+행동이다. C++나 Sparks에서 파생한다. 컴포넌트가 만들고 갖는 World 객체다. AB4a는 C++ 클래스만 받는다(Sparks는 AB7).
 
 | 재정의 | 때 |
 |---|---|
-| `CanActivate(context) → bool` | 다른 조건이 모두 맞은 뒤 마지막으로. 상태를 바꾸면 안 된다 |
+| `CanActivate(context, reasons) → bool` | 다른 조건이 모두 맞은 뒤 마지막으로. 상태를 바꾸면 안 된다. 거절할 때 게임의 태그를 `reasons`에 더한다 |
 | `OnActivate(context)` | 시작 |
 | `OnEnd(cancelled)` | 끝. 어떻게 끝나든 한 번 온다 |
 | `OnGranted()`·`OnRemoved()` | 받을 때와 뺄 때 |
@@ -42,24 +42,25 @@ AB4의 범위다. UE 원본은 `GA/Public/Abilities/GameplayAbility.h`, `GA/Priv
 - `PerActor`는 받을 때 하나를 만들어 계속 쓴다. 필드가 다음 시작에도 남는다. `PerExecution`은 시작마다 새로 만들고 끝나면 없앤다. 조건을 묻는 데 쓸 객체 하나는 받을 때 만들어 둔다. UE는 이 자리에 클래스 기본값을 쓴다.
 - 객체는 컴포넌트가 강한 참조로 갖는다. World가 끝나면 컴포넌트와 함께 끝난다.
 - 만드는 차례는 생성자, `parameters` 쓰기, `OnGranted()`다. `PerExecution`의 `OnGranted`와 `OnRemoved`는 조건을 묻는 객체가 받고, 시작마다 만든 객체는 `OnActivate`와 `OnEnd`만 받는다. UE도 클래스 기본값이 받는다.
-- 부르는 함수는 객체가 살아 있는 부여에 이어져 있을 때만 듣는다. 끝난 `PerExecution` 객체나 뺀 능력에서 부르면 아무 일도 하지 않고 거짓이나 `NotReady`를 준다. 객체의 메모리는 부르던 함수가 돌아온 뒤에 없앤다.
+- 부르는 함수는 객체가 살아 있는 부여에 이어져 있을 때만 듣는다. 끝난 `PerExecution` 객체나 뺀 능력에서 부르면 아무 일도 하지 않고 `NotReady`를 준다. 돌지 않는 능력의 `End`와 `Cancel`도 같다. `SetCancelable(false)`인 능력의 `Cancel`은 `Unsupported`다. 객체의 메모리는 부르던 함수가 돌아온 뒤에 없앤다.
 - `CanActivate`는 상태를 바꾸면 안 된다. 이 안에서 능력, 효과, 수치를 바꾸려 하면 `Busy`다. 계산 안(5.5절)과 같은 장치다.
 
 ## 6.3 부여
 
-- `GiveAbility(definition, level, options) → Result<AbilityHandle>`. `options`는 `inputTag`, `sourceObject`, `dynamicTags`, `removeAfterActivation`이다. 권한이 있어야 한다.
+- `GiveAbility(definition, level, options) → Result<AbilityHandle>`. `options`는 `sourceObject`, `dynamicTags`, `removeAfterActivation`, `inputTag`(AB4d)다. 권한이 있어야 한다. 이미 만든 실행 사본으로도 줄 수 있다.
 - 처음 목록 `abilities`(Edit): `{SoftObjectRef<AbilityDefinition> ability, float level, Name inputTag}`. 등록될 때 읽기 시작하고 컴포넌트의 `OnStart`에서 준다. 처음 효과 `startingEffects`(Edit, `{SoftObjectRef<AbilityEffect> effect, float level}` — AB2d)도 같다. 권한이 없는 쪽은 주지 않는다. 서버의 것이 복제된다.
-- 아직 읽지 않은 정의도 줄 수 있다. handle을 바로 주고 읽기를 시작한다. 그동안 시작하려 하면 `NotReady`로 실패한다. 준비되면 `AbilityGranted`를 알린다. 읽지 못하면 Error를 남기고 능력을 빼며 `AbilityRemoved`로 알린다. 무기를 바로 집은 순간을 게임이 따로 다루지 않게 한다.
+- 아직 읽지 않은 정의도 줄 수 있다. handle을 바로 주고 읽기를 시작한다. 그동안 시작하려 하면 `NotReady`로 실패한다. 준비되면 `Granted`를 알린다. 읽거나 만들지 못하면 Error를 남기고 능력을 빼며 `Removed`로 알린다. `Granted` 없이 `Removed`만 온다. 무기를 바로 집은 순간을 게임이 따로 다루지 않게 한다.
 - `RemoveAbility(handle, how)`: `Cancel`은 바로, `WhenEnded`는 돌고 있으면 끝난 뒤다.
-- 능력을 시작·끝내는 가운데의 부여와 회수는 바깥 처리가 끝난 뒤에 한다. handle은 바로 준다. 그 사이 `FindAbility(handle)`은 비었다.
+- 능력을 시작·끝내는 가운데의 부여와 회수는 바깥 처리가 끝난 뒤에 한다. handle은 바로 준다. 그 사이 `HasAbility(handle)`은 거짓이지만 `RemoveAbility`는 듣는다. 미룬 일이 서로를 1024번 넘게 부르면 Error를 남기고 새 부여를 `CapacityExceeded`로 거절한다.
 - `AbilityHandle`은 `{컴포넌트, serial}`이다. serial은 다시 쓰지 않는다. 뺀 능력의 handle은 `NotFound`다.
-- `passive`는 받아서 준비되었을 때와 몸 Actor가 정해지거나 바뀌었을 때 시작을 시도한다. 조건이 맞지 않으면 다른 시작처럼 `AbilityFailed`만 알린다. 끝나도 저절로 다시 시작하지 않는다.
-- 부여, 회수, 시작, 끝은 권한이 있는 쪽만 한다. 없는 쪽에서는 `NoAuthority`다. 네트워크는 10장이 넓힌다.
+- `passive`는 받아서 준비되었을 때와 몸 Actor가 정해지거나 바뀌었을 때 시작을 시도한다. 조건이 맞지 않으면 다른 시작처럼 `Failed`만 알린다. 컴포넌트가 시작하기 전에 받은 것은 처음 효과를 건 뒤에 시도한다. 끝나도 저절로 다시 시작하지 않는다.
+- 부여는 권한이 있는 쪽만 한다. 없는 쪽에서는 `Unsupported`다. 그래서 회수와 시작도 권한이 있는 쪽에만 있다. 네트워크는 10장이 넓힌다.
+- `WhenEnded`로 빼기로 한 능력은 도는 것이 끝날 때까지 새로 시작하지 않는다.
 - 같은 정의를 두 번 줄 수 있다. 레벨과 원본 객체가 다른 무기 둘이 같은 능력을 줄 때다.
 
 ## 6.4 시작
 
-`TryActivate(handle)`, `TryActivateByTags(tags)`, `TryActivateDefinition(definition)`이다. 순서는 UE와 같다.
+`TryActivate(handle)`, `TryActivateByTags(tags)`, `TryActivateDefinition(definition)`이다. 결과는 `Result<AbilityActivation{outcome, failure}>`이고 `outcome`은 `Started`, `Refused`, `Deferred`다. 게임의 사정으로 시작하지 않은 것은 오류가 아니라 `Refused`다. 태그로 부르면 태그를 모두 가진 능력을 받은 순서로 시작하고 시작한 수를 준다. 정의로 부르면 먼저 받은 하나다. 순서는 UE와 같다.
 
 1. 사본이 준비됐고 몸 Actor가 있고 이 쪽이 시작할 수 있는가(`Network`·`NotReady`). `SetActivationInhibited(true)`면 `Inhibited`다. 컷신이나 메뉴에서 게임이 모든 시작을 막는 스위치다. 도는 능력은 두고 새 시작만 막는다.
 2. 재사용 대기(`Cooldown`): 대기 효과가 주는 태그를 소유자가 하나라도 갖고 있으면 막힌다.
@@ -69,13 +70,15 @@ AB4의 범위다. UE 원본은 `GA/Public/Abilities/GameplayAbility.h`, `GA/Priv
 
 알림은 `WatchAbilities(function)` 하나다. `AbilityEvent{kind, ability, definition, reason, reasons, cancelled}`를 받고, `kind`는 `Granted`, `Removed`, `Activated`, `Failed`, `Ended`(AB4b에서 `Committed`)다. 효과의 `WatchEffects`(4.7절)와 같은 모양이고 바로 부른다.
 
-실패는 이유 태그를 단 `Failed`로 알린다. 태그는 `Ability.ActivateFail.*`이고 엔진이 정한다(ABD13). C++는 열거형 `AbilityFailure`를 돌려받는다. `NotReady`, `NoAvatar`, `Network`, `Inhibited`, `AlreadyActive`, `Cooldown`, `Cost`, `TagsBlocked`, `TagsMissing`, `Rejected`, `Cancelled`이고 태그의 끝 마디도 같은 이름이다. 게임은 `CanActivate`에서 자기 태그를 더할 수 있다. 화면이 "마나가 부족합니다"를 고르는 자리다.
+실패는 이유 태그를 단 `Failed`로 알린다. 태그는 `Ability.ActivateFail.*`이고 엔진이 정한다(ABD13). C++는 열거형 `AbilityFailure`를 돌려받는다. `NotReady`, `NoAvatar`, `Network`, `Inhibited`, `AlreadyActive`, `Cooldown`, `Cost`, `TagsBlocked`, `TagsMissing`, `Rejected`, `Cancelled`이고 태그의 끝 마디도 같은 이름이다. `Cooldown`과 `Cost`는 AB4b, `Network`는 AB9에서 들어온다. 게임은 `CanActivate`에서 자기 태그를 더할 수 있다. 화면이 "마나가 부족합니다"를 고르는 자리다.
 
 시작하면 이 순서다.
 
-1. `PerActor`가 돌고 있으면 `retrigger`일 때만 끝내고 이어 간다. 아니면 `AlreadyActive`다.
+1. `PerActor`가 돌고 있으면 `retrigger`일 때만 끝내고(취소가 아니다) 이어 간다. `retrigger`가 아니면 위의 1번 조건 바로 뒤에 `AlreadyActive`로 막힌다. 까닭이 태그에 가려지지 않게 한다.
 2. `ownedTags`를 건다. `blockAbilities`를 막고, `cancelAbilities`에 맞는 능력을 취소한다. 자기 자신은 취소하지 않는다.
-3. `AbilityActivated`를 알리고 `OnActivate`를 부른다. 2의 태그가 다른 능력이나 효과를 거쳐 이 능력을 취소했으면 `OnActivate`도 `OnEnd`도 부르지 않는다. 시작한 적이 없기 때문이다. 건 태그와 막기를 풀고 `AbilityEnded`만 알린다. 결과는 실패 `Cancelled`다.
+3. `Activated`를 알리고 `OnActivate`를 부른다. 그 전에 다른 능력이나 효과가 이 능력을 끝냈으면 `OnActivate`도 `OnEnd`도 부르지 않는다. 건 태그와 막기를 풀고 결과는 실패 `Cancelled`다.
+
+`OnActivate`와 `OnEnd`는 언제나 짝이다. `Activated`와 `Ended`도 짝이다. 그래서 2에서 끝났으면 `Failed`를, `Activated`를 받은 쪽이 끝냈으면 `Ended`를 알린다.
 
 ### 6.4a 막기와 취소
 
@@ -135,14 +138,14 @@ AB4의 범위다. UE 원본은 `GA/Public/Abilities/GameplayAbility.h`, `GA/Priv
 2. 도는 task를 끝내고(`OwnerEnded`), 스크립트가 기다리던 것을 취소한다.
 3. `OnEnd(cancelled)`를 부른다.
 4. `ownedTags`와 막기를 풀고, 능력이 켠 연출 신호를 끈다.
-5. `AbilityEnded{ability, cancelled}`를 알린다. `PerExecution` 객체를 없앤다. `removeAfterActivation`이나 `WhenEnded`로 미룬 회수를 한다.
+5. `Ended`를 알린다. `PerExecution` 객체를 없앤다. `removeAfterActivation`이나 `WhenEnded`로 미룬 회수를 한다.
 
 UE는 `K2_OnEndAbility`를 task보다 먼저 부른다. 순서를 바꾼 까닭: `OnEnd`가 정리한 것을 뒤이어 끝나는 task의 통지가 다시 건드릴 수 있다.
 
 **끝낸 뒤에 도는 스크립트.** `End()`를 부른 조각은 끝까지 돈다(ScriptRuntime 46장 so-D9). 그 조각이 `End()` 뒤에 또 `await`하면 앞의 취소에 들지 않는다. `PerActor`는 객체를 다시 쓰므로, 그 조각이 나중에 깨어나 `Cancel()`을 부르면 다음 시작을 취소하게 된다. 그래서 두 가지를 지킨다.
 
 - 끝난 능력이 아직 스크립트 안이면, 그 진입이 끝날 때 `CancelPendingScriptCalls`를 한 번 더 부른다. 끝난 시작에서 이어지는 조각은 남지 않는다.
-- 그때까지 같은 객체는 새로 시작하지 않는다. 자기 조각 안에서 자신을 다시 시작시키면(`retrigger` 포함) 진입이 끝난 뒤에 시작한다. C++ task의 통지 안에서도 같다.
+- 그때까지 같은 객체는 새로 시작하지 않는다. 자기 함수 안에서 자신을 다시 시작시키면(`retrigger` 포함) `Deferred`이고, 미룬 부여와 함께 가장 바깥의 부르기가 끝난 뒤에 시작한다. 여러 번 불러도 한 번이다. C++ 능력과 task의 통지 안에서도 같다.
 
 `CancelAbilities(with, without, ignore)`는 태그로 여럿을 취소한다. 취소할 능력을 먼저 모은 뒤 끝낸다. 하나의 끝이 다른 능력을 시작해도 이번 취소에 들지 않는다.
 
