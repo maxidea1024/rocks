@@ -93,6 +93,9 @@ private:
     void CountRejected() noexcept;
     Result<void> DequantizeObject(const NetValueNode& node, const uint8* cell,
                                   void* value) noexcept;
+    // 이쪽이 받을 수 없는 클래스가 키인 원소의 자리를 모은다. 앞에서부터다.
+    Result<void> FindRejectedKeys(const NetValueNode& node, const uint8* entries, usize count,
+                                  Array<uint32>& rejected) noexcept;
     Result<void> DequantizeEntries(const NetValueNode& node, const uint8* entries, usize count,
                                    void* value) noexcept;
 

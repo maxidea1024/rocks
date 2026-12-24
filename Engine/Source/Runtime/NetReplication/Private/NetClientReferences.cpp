@@ -10,7 +10,7 @@ namespace rocks::net {
 
 namespace {
 
-constexpr uint32 MaxReportedReferences = 64;
+constexpr uint32 MaxReported = 64;
 
 } // namespace
 
@@ -45,7 +45,7 @@ Result<ObjectHandle> NetClientReferences::ObjectOf(const NetObjectReference& ref
         return Result<ObjectHandle>::Failure(target.Error());
     }
 
-    if (ShouldReport()) {
+    if (ShouldReport(NetApplyRejection::Reference)) {
         const auto& name = type.Value().Schema().name;
         Log::Error(
             LogNetRepl,
@@ -57,7 +57,8 @@ Result<ObjectHandle> NetClientReferences::ObjectOf(const NetObjectReference& ref
 }
 
 Result<void> NetClientReferences::CheckClass(TypeId type, TypeId base) noexcept {
-    const auto checked = rocks::detail::CheckWritableClassReferenceLease(
+    // 폐기된 클래스도 받는다. 서버의 저장된 값에 남아 있을 수 있고, 거절하면 이쪽만 null이 된다.
+    const auto checked = rocks::detail::CheckClassReferenceLease(
         registry_->AcquireRegisteredType(access_, type), base, nullptr);
     if (checked) {
         return Result<void>::Success();
@@ -67,23 +68,28 @@ Result<void> NetClientReferences::CheckClass(TypeId type, TypeId base) noexcept 
         return Result<void>::Failure(checked.Error());
     }
 
-    if (ShouldReport()) {
+    if (ShouldReport(NetApplyRejection::Class)) {
         Log::Error(LogNetRepl,
-                   "A replicated field cannot hold class {Class}: {Error}. It stays null", type,
-                   ErrorCodeName(checked.Error()));
+                   "A replicated field cannot hold class {Class}: {Error}. It stays null, or "
+                   "its entry is left out when it is a key",
+                   type, ErrorCodeName(checked.Error()));
     }
 
     return Result<void>::Failure(ErrorCode::TypeMismatch);
 }
 
-bool NetClientReferences::ShouldReport() noexcept {
-    if (reported_ > MaxReportedReferences) {
+bool NetClientReferences::ShouldReport(NetApplyRejection rejection) noexcept {
+    uint32& reported = reported_[static_cast<usize>(rejection)];
+    if (reported > MaxReported) {
         return false;
     }
 
-    if (++reported_ > MaxReportedReferences) {
-        Log::Error(LogNetRepl, "More replicated references cannot be held. They are only counted "
-                               "in net.repl.apply_rejected");
+    if (++reported > MaxReported) {
+        constexpr StringView Names[] = {"classes", "references", "field values"};
+        Log::Error(LogNetRepl,
+                   "More received {Rejection} cannot be held. They are only counted in "
+                   "net.repl.apply_rejected",
+                   Names[static_cast<usize>(rejection)]);
         return false;
     }
 

@@ -13,6 +13,11 @@ namespace {
 // refs_를 한 번에 늘리는 단위다. 객체를 하나씩 더할 때 매번 옮기지 않게 한다.
 constexpr usize RefGrowth = 1024;
 
+// 객체가 이제 없거나 곧 없어진다. 다시 읽어도 된 적이 없다.
+constexpr bool IsGone(ErrorCode error) noexcept {
+    return error == ErrorCode::Destroyed || error == ErrorCode::StaleHandle;
+}
+
 } // namespace
 
 NetStateCapture::NetStateCapture(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -213,6 +218,22 @@ void NetStateCapture::Remove(ObjectHandle object) noexcept {
     Forget(object, ref);
 }
 
+bool NetStateCapture::DropIfLost(ObjectHandle object) noexcept {
+    const NetStateRef ref = Find(object);
+    if (!ref.IsValid() || store_->Creation(ref) != NetRevisionPending) {
+        return false;
+    }
+
+    const auto live = registry_->Resolve<Object>(access_, object);
+    if (live || !IsGone(live.Error())) {
+        return false;
+    }
+
+    ++lostCount_;
+    Remove(object);
+    return true;
+}
+
 void NetStateCapture::MarkAllDirty(ObjectHandle object) noexcept {
     if (const NetStateRef ref = Find(object); ref.IsValid()) {
         store_->MarkAllDirty(ref);
@@ -239,13 +260,15 @@ Result<NetCaptureResult> NetStateCapture::Capture(uint32 revision,
     store_->VisitDirty([&](NetStateRef ref) noexcept {
         auto borrowed = registry_->Resolve<Object>(access_, store_->Object(ref));
         if (!borrowed) {
-            if (borrowed.Error() != ErrorCode::Destroyed &&
-                borrowed.Error() != ErrorCode::StaleHandle) {
+            if (!IsGone(borrowed.Error())) {
                 failed = borrowed.Error();
                 return false;
             }
 
-            store_->KeepDirty(ref, NetFieldMask{});
+            if (!DropIfLost(store_->Object(ref))) {
+                store_->KeepDirty(ref, NetFieldMask{});
+            }
+
             return true;
         }
 
@@ -334,8 +357,11 @@ NetStateRef NetStateCapture::Finish(ObjectHandle object, uint32 revision,
     NetCaptureResult result;
     auto borrowed = registry_->Resolve<Object>(access_, object);
     auto live = borrowed ? borrowed.Value().Get() : Result<Object*>::Failure(borrowed.Error());
-    if (live && store_->IsDirty(ref)) {
+    if (store_->IsDirty(ref) && live) {
         (void)CaptureObject(ref, *live.Value(), stamped, result);
+    } else if (store_->IsDirty(ref) && !IsGone(live.Error())) {
+        Log::Error(LogNetRepl, "The last values of a {Type} could not be read: {Error}",
+                   store_->Type(ref)->Schema().Name(), ErrorCodeName(live.Error()));
     }
 
     if (result.deferred != 0) {

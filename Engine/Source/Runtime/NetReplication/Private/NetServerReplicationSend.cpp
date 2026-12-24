@@ -46,12 +46,13 @@ void CountDeferred(const NetValueContext& context) noexcept {
 
 Result<void> NetServerReplication::BeginPass(uint32 serverTick,
                                              const NetValueContext& context) noexcept {
+    RequireNotSending();
     if (revision_ + 1 >= NetRevisionPending) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
     // 가리키던 필드가 이번 패스에 null이 되도록 담기 전에 한다.
-    DropLostObjects();
+    DropLostObjects(revision_ + 1);
     // 중간에 실패해도 그 앞의 객체는 이 순번으로 담겼다. 순번을 쓴 것으로 치고 담긴 것을 보낸다.
     const auto captured = capture_.Capture(++revision_, WithReferences(context));
     serverTick_ = serverTick;
@@ -59,6 +60,8 @@ Result<void> NetServerReplication::BeginPass(uint32 serverTick,
         slots_[indexOf_[store_.Object(ref).slot]].revision = revision_;
     }
 
+    // 처음 상태를 담지 못하고 파괴된 부분이다. 두면 루트가 회수될 때까지 나가지 못한다.
+    DropLostObjects(revision_);
     for (const UniquePtr<Connection>& connection : connections_) {
         for (const NetStateRef ref : capture_.Changed()) {
             if (connection) {
@@ -76,15 +79,21 @@ Result<void> NetServerReplication::BeginPass(uint32 serverTick,
     return captured ? Result<void>::Success() : Result<void>::Failure(captured.Error());
 }
 
-// 등록을 풀지 않고 회수되었거나 타입을 다시 읽지 못해 복제가 멈춘 객체다. 모든 연결이 확정한 객체는
-// 다시 쓸 일이 없으므로 레코드를 쓰면서 알아채기를 기다릴 수 없다.
-void NetServerReplication::DropLostObjects() noexcept {
+// 등록을 풀지 않고 회수되었거나, 첫 패스 전에 파괴 요청됐거나, 타입을 다시 읽지 못해 복제가 멈춘
+// 객체다. 모든 연결이 확정한 객체는 다시 쓸 일이 없으므로 레코드를 쓰면서 알아채기를 기다릴 수
+// 없다.
+void NetServerReplication::DropLostObjects(uint32 revision) noexcept {
     const uint32 lost = capture_.LostCount();
     if (lost == lostSeen_) {
         return;
     }
 
     lostSeen_ = lost;
+    // 파괴 요청만 받은 객체는 등록을 풀 때가 아직 남아 있다. 잘못이 아니다.
+    const auto isForgotten = [&](ObjectHandle object) noexcept {
+        const auto life = registry_->InspectLifecycle(access_, object);
+        return !life || life.Value() != ObjectLifecycle::DestroyRequested;
+    };
     for (uint32 index = 1; index < slots_.Size(); ++index) {
         const Slot& slot = slots_[index];
         if (slot.state != SlotState::Live) {
@@ -92,9 +101,12 @@ void NetServerReplication::DropLostObjects() noexcept {
         }
 
         if (!StateOf(slot.parts[0]).IsValid()) {
-            Log::Error(LogNetRepl,
-                       "Object {Index} of {Type} disappeared without being unregistered", index,
-                       table_->At(slot.parts[0].schema)->Schema().Name());
+            if (isForgotten(slot.parts[0].object)) {
+                Log::Error(LogNetRepl,
+                           "Object {Index} of {Type} disappeared without being unregistered", index,
+                           table_->At(slot.parts[0].schema)->Schema().Name());
+            }
+
             Unregister(NetObjectId(index, slot.generation));
             continue;
         }
@@ -105,11 +117,14 @@ void NetServerReplication::DropLostObjects() noexcept {
                 continue;
             }
 
-            Log::Error(LogNetRepl,
-                       "Subobject {Number} of {Type} of object {Index} disappeared without being "
-                       "removed",
-                       number, table_->At(part.schema)->Schema().Name(), index);
-            DropSubobject(index, number);
+            if (isForgotten(part.object)) {
+                Log::Error(LogNetRepl,
+                           "Subobject {Number} of {Type} of object {Index} disappeared without "
+                           "being removed",
+                           number, table_->At(part.schema)->Schema().Name(), index);
+            }
+
+            DropSubobject(index, number, revision);
         }
     }
 }
@@ -177,6 +192,7 @@ void NetServerReplication::OpenFields(Slot& slot, uint32 revision) noexcept {
 
 bool NetServerReplication::WriteState(uint32 connection, NetPacketWriter& packet,
                                       const NetValueContext& given) noexcept {
+    RequireNotSending();
     Connection* target = ConnectionOf(connection);
     if (target == nullptr || revision_ == 0) {
         return false;
@@ -207,7 +223,6 @@ bool NetServerReplication::WriteState(uint32 connection, NetPacketWriter& packet
     }
 
     CommitWritten(*target, context);
-    DropLostObjects();
     return more && packet.HasLedgerSpace();
 }
 
@@ -596,11 +611,14 @@ void NetServerReplication::CommitRecord(Connection& connection, uint32 index, us
 
 usize NetServerReplication::SendLargeRecords(uint32 connection, NetMessageSender& sender,
                                              const NetValueContext& given) noexcept {
+    RequireNotSending();
     Connection* target = ConnectionOf(connection);
     if (target == nullptr || revision_ == 0) {
         return 0;
     }
 
+    // sender가 이 안에서 연결을 빼면 target이 사라진다.
+    const Sending sending(*this);
     const NetValueContext context = WithReferences(given);
     const NetMessageRoom room = sender.MessageRoom();
     if (room.largest == 0) {
@@ -774,6 +792,7 @@ NetServerReplication::WriteMessage(uint32 number, Connection& connection, uint32
 }
 
 void NetServerReplication::OnMessageDelivered(uint32 connection, uint32 sequence) noexcept {
+    RequireNotSending();
     Connection* target = ConnectionOf(connection);
     if (target == nullptr || target->messages.IsEmpty() ||
         target->messages[0].sequence != sequence) {
@@ -792,6 +811,7 @@ void NetServerReplication::OnMessageDelivered(uint32 connection, uint32 sequence
 }
 
 void NetServerReplication::OnPacketFate(uint32 connection, const NetPacketFate& fate) noexcept {
+    RequireNotSending();
     Connection* target = ConnectionOf(connection);
     if (target == nullptr || fate.number < target->firstPacket) {
         return;

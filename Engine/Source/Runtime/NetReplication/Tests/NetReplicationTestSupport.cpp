@@ -14,7 +14,25 @@ RegistryOptions NamedBy(NamePool& names) noexcept {
     return options;
 }
 
+LogSystemConfig SyncLogs() noexcept {
+    LogSystemConfig config;
+    config.mode = LogMode::Sync;
+    return config;
+}
+
 } // namespace
+
+LogCounter::LogCounter(Allocator& allocator) noexcept : logs_(allocator, SyncLogs()) {
+    REQUIRE(logs_.AddSink(*this));
+    REQUIRE(logs_.Start());
+}
+
+Result<void> LogCounter::Write(const LogEvent& event) noexcept {
+    const bool ours = event.category == StringView("NetRepl");
+    warnings += ours && event.level == LogLevel::Warning;
+    errors += ours && event.level == LogLevel::Error;
+    return Result<void>::Success();
+}
 
 ReplicationTypes::ReplicationTypes() noexcept
     : names(allocator), types(allocator), bindings(types, allocator) {
@@ -29,7 +47,9 @@ ReplicationTypes::ReplicationTypes() noexcept
     REQUIRE(child);
     childToken = child.Value();
     REQUIRE(GeneratedType<ReplicatedInventory>::Register(types));
-    REQUIRE(GeneratedType<ReplicatedModelChild>::Register(types));
+    auto modelChild = GeneratedType<ReplicatedModelChild>::Register(types);
+    REQUIRE(modelChild);
+    modelChildToken = modelChild.Value();
     REQUIRE(GeneratedType<ReplicatedReferences>::Register(types));
     REQUIRE(GeneratedType<ReplicatedSlot>::Register(types));
     REQUIRE(GeneratedType<ReplicatedLinks>::Register(types));
@@ -86,12 +106,20 @@ Result<void> RegistryHost::Spawn(const NetSpawnRequest& request,
     return made_.TryPushBack(Move(made));
 }
 
-void RegistryHost::FinishSpawn(NetObjectId, ObjectHandle root) noexcept {
+void RegistryHost::FinishSpawn(NetObjectId id, ObjectHandle root) noexcept {
     ++finished;
     Made* made = FindMade(root);
     CHECK(made != nullptr && !made->finished);
     if (made != nullptr) {
         made->finished = true;
+    }
+
+    Tell(HostCall::Finish, id);
+}
+
+void RegistryHost::Tell(HostCall call, NetObjectId id) noexcept {
+    if (onCall != nullptr) {
+        onCall(onCallUser, call, id);
     }
 }
 
@@ -142,7 +170,7 @@ void RegistryHost::DestroySubobject(NetObjectId, ObjectHandle root, ObjectHandle
     for (usize part = 1; made != nullptr && part < made->parts.Size(); ++part) {
         if (made->parts[part].Handle() == object) {
             CHECK(made->parts.TryRemoveAt(part));
-            CHECK(registry.Collect(access));
+            CollectNow();
             return;
         }
     }
@@ -150,13 +178,27 @@ void RegistryHost::DestroySubobject(NetObjectId, ObjectHandle root, ObjectHandle
     CHECK(made == nullptr); // 게임이 루트를 먼저 없앴을 때만 없다
 }
 
-void RegistryHost::Detach(NetObjectId, ObjectHandle root) noexcept {
+void RegistryHost::Detach(NetObjectId id, ObjectHandle root) noexcept {
     ++detached;
     lastDetached = root;
     if (Made* made = FindMade(root); made != nullptr) {
         CHECK((made->finished && !made->detached));
         made->detached = true;
     }
+
+    Tell(HostCall::Detach, id);
+}
+
+bool RegistryHost::IsDetached(ObjectHandle object) const noexcept {
+    for (const Made& made : made_) {
+        for (const RootRef<Object>& part : made.parts) {
+            if (made.detached && part.Handle() == object) {
+                return true;
+            }
+        }
+    }
+
+    return false;
 }
 
 void RegistryHost::OnRoleChanged(NetObjectId, ObjectHandle root, NetRole role,
@@ -180,17 +222,24 @@ bool RegistryHost::Knows(ObjectHandle root, NetRole role, bool owned, usize part
     return false;
 }
 
-void RegistryHost::Destroy(NetObjectId, ObjectHandle root, NetDestroyReason reason) noexcept {
+void RegistryHost::Destroy(NetObjectId id, ObjectHandle root, NetDestroyReason reason) noexcept {
     ++destroyed;
     lastReason = reason;
     Lose(root);
+    Tell(HostCall::Destroy, id);
+}
+
+// 받는 쪽 메모리가 모자라면 다음 회수까지 남는다.
+void RegistryHost::CollectNow() noexcept {
+    const auto collected = registry.Collect(access);
+    CHECK((collected || collected.Error() == ErrorCode::OutOfMemory));
 }
 
 void RegistryHost::Lose(ObjectHandle root) noexcept {
     for (usize index = 0; index < made_.Size(); ++index) {
         if (made_[index].root == root) {
             CHECK(made_.TryRemoveAtSwap(index));
-            CHECK(registry.Collect(access));
+            CollectNow();
             return;
         }
     }

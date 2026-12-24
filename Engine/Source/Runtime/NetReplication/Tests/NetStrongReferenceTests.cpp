@@ -317,6 +317,39 @@ TEST(NetStrongReference_WrongTypesBecomeNull) {
     CHECK(rig.IsSame());
 }
 
+// 모르는 클래스가 키인 원소만 빠진다.
+TEST(NetStrongReference_RejectedClassKeysLeaveTheRest) {
+    Rig rig;
+    const TypeId known[] = {TypeIdOf<ReplicatedModel>(), TypeIdOf<ReplicatedModelChild>()};
+    const TypeId unknown[] = {Guid{1, 5}, TypeIdOf<ReplicatedWriter>()};
+    const auto set = [&](TypeId key, usize writer) noexcept {
+        const auto held = rig.Hold();
+        CHECK(rig.server.registry.SetMapReference(
+            rig.server.access, rig.root.Handle(), rig.Links().byKind,
+            ClassRef<ReplicatedModel>(key), rig.Writer(writer)));
+    };
+    set(unknown[0], 0);
+    set(known[0], 1);
+    set(unknown[1], 2);
+    set(known[1], 3);
+    rig.RegisterAll();
+    (void)rig.Exchange();
+    const ReplicatedLinks* copy = rig.Copy();
+    REQUIRE((copy != nullptr && copy->byKind.Count() == 2));
+    for (usize index = 0; index < 2; ++index) {
+        const ObjectHandle* found = copy->byKind.Find(ClassRef<ReplicatedModel>(known[index]));
+        CHECK((found != nullptr && *found == rig.Expected(rig.Writer(index * 2 + 1))));
+    }
+
+    CHECK(rig.client.stats.Total(StatReplApplyRejected) == 2);
+    CHECK(rig.client.replication.UnresolvedReferences() == 0);
+    // 대상이 떠나도 남은 것은 그대로 따라간다.
+    rig.server.replication.Unregister(rig.ids[1]);
+    (void)rig.Exchange();
+    const ObjectHandle* left = copy->byKind.Find(ClassRef<ReplicatedModel>(known[0]));
+    CHECK((copy->byKind.Count() == 2 && left != nullptr && left->IsNull()));
+}
+
 // 저장하는 동안에는 참조를 쓸 수 없다. 버리지 않고 나중에 다시 쓴다.
 TEST(NetStrongReference_BusyObjectsAreWrittenLater) {
     Rig rig;

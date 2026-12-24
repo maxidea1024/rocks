@@ -30,12 +30,14 @@ extern ROCKS_NETREPLICATION_API constinit NetStat StatReplCreated;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplDestroyed;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplCreateReplaced;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplDestroyUnknown;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplDestroyIgnored;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplEpochSkipped;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplApplyRetry;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplApplyRejected;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplApplyDropped;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplEntriesSkipped;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplDetached;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplDetachedUnfinished;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplChecksumMismatch;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplUnresolvedRefs;
 

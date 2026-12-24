@@ -52,11 +52,12 @@ struct NetObjectPart {
 // NetConnection::TrySendMessage로 보내는 길이다(SendLargeRecords).
 class NetMessageSender {
 public:
-    // 순번을 돌려준다. SendLargeRecords 안에서 불리므로 이 안에서 복제를 바꾸지 않는다. 연결이
-    // 닫혀도 RemoveConnection은 돌아온 뒤에 부른다.
+    // 순번을 돌려준다. SendLargeRecords 안에서 불리므로 이 안에서 NetServerReplication의 바꾸는
+    // 함수를 부르면 Fatal이다. 연결이 닫혀도 RemoveConnection은 돌아온 뒤에 부른다.
     virtual Result<uint32> TrySendMessage(Span<const uint8> message) noexcept = 0;
 
-    // NetConnection::MessageRoom이다. 이보다 큰 메시지를 넣어 연결이 닫히는 일이 없게 먼저 묻는다.
+    // NetConnection::MessageRoom이다. 규칙은 TrySendMessage와 같다. 이보다 큰 메시지를 넣어 연결이
+    // 닫히는 일이 없게 먼저 묻는다.
     virtual NetMessageRoom MessageRoom() const noexcept = 0;
 
 protected:
@@ -142,6 +143,9 @@ public:
     // 이미 등록한 객체가 있으면 AlreadyExists, 타입이 table에 없으면 NotFound, 없는 연결·그룹이나
     // 너무 많은 subobject면 InvalidArgument, 자리가 없으면 CapacityExceeded,
     // NetStateCapture::Add의 오류.
+    //
+    // 등록을 풀지 않은 채 회수된 다른 객체는 여기서 등록이 풀린다. 실패해도 그렇다. AddSubobject와
+    // StopReplication도 같다.
     ROCKS_NETREPLICATION_API Result<NetObjectId> Register(const NetObjectDesc& desc,
                                                           const NetValueContext& context) noexcept;
 
@@ -153,6 +157,10 @@ public:
     // 이 함수가 돌아온 뒤에는 객체를 없애도 된다. 멈춰 있던(Paused) 연결에는 마지막 값 없이
     // 알리기만 한다. 아직 만들지 않은 연결에는 아무것도 가지 않는다. 옛 번호면 아무것도 하지
     // 않는다.
+    //
+    // 이미 파괴 요청한 객체면 마지막으로 담은(BeginPass) 값이 간다. 한 번도 담지 못한 subobject는
+    // 빠지고, 루트를 담지 못했으면 Unregister와 같다. 지금 값을 남기려면 파괴 요청보다 먼저
+    // 부른다.
     ROCKS_NETREPLICATION_API void StopReplication(NetObjectId id,
                                                   const NetValueContext& context) noexcept;
 
@@ -164,7 +172,8 @@ public:
 
     // subobject를 뺀다. 받는 쪽에서도 없어진다. 등록 때의 것도 뺄 수 있다. 회수되기 전에 부른다.
     // 이 타입에만 있던 이름의 SetFieldGroup은 지워진다. 다시 더하면 다시 정한다.
-    // 오류: 등록한 subobject가 아니면(루트 포함) NotFound.
+    // 오류: 등록한 subobject가 아니면(루트 포함) NotFound. 처음 상태를 담기 전에 파괴 요청한 것도
+    // 스스로 빠지므로 NotFound일 수 있다. 무시해도 된다.
     ROCKS_NETREPLICATION_API Result<void> RemoveSubobject(ObjectHandle object) noexcept;
 
     // 루트나 subobject의 번호다. 어느 쪽이든 루트의 번호이고, 없으면 null이다.
@@ -177,8 +186,8 @@ public:
     // FindReference가 준 번호가 아직 그 객체를 가리키는지다.
     ROCKS_NETREPLICATION_API bool HasPart(const NetObjectReference& reference) const noexcept;
 
-    // 루트가 앞이고 subobject가 등록한 순서로 뒤다. 옛 번호면 비어 있다. 다음 Register나
-    // Unregister까지 유효하다.
+    // 루트가 앞이고 subobject가 등록한 순서로 뒤다. 옛 번호면 비어 있다. 객체나 subobject를 더하고
+    // 빼는 함수, StopReplication, BeginPass 가운데 먼저 부르는 것까지 유효하다.
     ROCKS_NETREPLICATION_API Span<const NetObjectPart> Parts(NetObjectId id) const noexcept;
 
     // 소유 연결이다. 없거나 옛 번호면 0이다.
@@ -244,8 +253,8 @@ public:
 
     // 송신 패스를 연다: 순번을 올리고 바뀐 객체를 양자화한다. 오류: 순번이 다 찼으면
     // CapacityExceeded(세션을 새로 열어야 한다), NetStateCapture::Capture의 오류(그 앞의 객체는
-    // 담겼고, 나머지는 다음 패스에 담는다). 등록을 풀지 않고 회수된 객체는 여기서 오류를 남기고
-    // 등록을 푼다.
+    // 담겼고, 나머지는 다음 패스에 담는다). 등록을 풀지 않은 채 회수된 객체는 오류를 남기고, 처음
+    // 상태를 담기 전에 파괴 요청된 객체는 오류 없이 등록을 푼다. subobject면 그것만 뺀다.
     ROCKS_NETREPLICATION_API Result<void> BeginPass(uint32 serverTick,
                                                     const NetValueContext& context) noexcept;
 
@@ -389,6 +398,24 @@ private:
 
     static_assert(sizeof(Record) == 16);
 
+    // sender를 부르는 동안 쥔다.
+    class Sending {
+    public:
+        explicit Sending(NetServerReplication& owner) noexcept : owner_(owner) {
+            owner_.sending_ = true;
+        }
+
+        ~Sending() {
+            owner_.sending_ = false;
+        }
+
+        Sending(const Sending&) = delete;
+        Sending& operator=(const Sending&) = delete;
+
+    private:
+        NetServerReplication& owner_;
+    };
+
     static constexpr uint32 PageRecords = 256;
 
     struct Page {
@@ -468,6 +495,8 @@ private:
     static constexpr uint32 EpochBits = NetPacketItem::IdBits - NetObjectId::IndexBits;
     static constexpr uint32 EpochCount = 1u << EpochBits;
 
+    // sender 안에서 부른 것이면 Fatal이다.
+    void RequireNotSending() const noexcept;
     NetValueContext WithReferences(const NetValueContext& context) const noexcept;
     Connection* ConnectionOf(uint32 number) const noexcept;
     static Record& RecordOf(Connection& connection, uint32 index) noexcept;
@@ -488,9 +517,9 @@ private:
     void Touch(uint32 index) noexcept;
     // 켜기로 한 필드를 연다.
     void OpenFields(Slot& slot, uint32 revision) noexcept;
-    // 등록을 풀지 않고 회수된 객체를 정리한다.
-    void DropLostObjects() noexcept;
-    void DropSubobject(uint32 index, usize number) noexcept;
+    // 상태를 잃은 객체를 정리한다. 구성의 변화는 revision에 실린다.
+    void DropLostObjects(uint32 revision) noexcept;
+    void DropSubobject(uint32 index, usize number, uint32 revision) noexcept;
     void ApplyTouched() noexcept;
 
     bool UsesGroup(const Slot& slot, NetGroupId group) const noexcept;
@@ -555,7 +584,7 @@ private:
     uint32 checksumCount_ = 0;
     uint32 indexBits_ = 0;
     uint32 revision_ = 0;
-    // 지난 패스까지 정리한 NetStateCapture::LostCount()다.
+    // 정리를 마친 NetStateCapture::LostCount()다.
     uint32 lostSeen_ = 0;
     uint32 serverTick_ = 0;
     uint32 liveCount_ = 0;
@@ -566,6 +595,7 @@ private:
     uint32 freeCount_ = 0;
     uint8 worldEpoch_ = 0;
     bool recordGuards_ = false;
+    bool sending_ = false;
 };
 
 } // namespace rocks::net

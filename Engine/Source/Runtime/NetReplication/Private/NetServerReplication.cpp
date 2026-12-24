@@ -8,6 +8,7 @@
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetServerReplication.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/Fatal.h>
 
 namespace rocks::net {
 
@@ -32,7 +33,15 @@ NetServerReplication::NetServerReplication(ObjectRegistry& registry,
       message_(NetAllocator()), sumScratch_(NetAllocator()), traffic_(NetAllocator()) {
 }
 
-NetServerReplication::~NetServerReplication() = default;
+NetServerReplication::~NetServerReplication() {
+    RequireNotSending();
+}
+
+void NetServerReplication::RequireNotSending() const noexcept {
+    if (sending_) {
+        platform::Fatal("NetServerReplication was changed from a NetMessageSender that it called");
+    }
+}
 
 Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc& desc) noexcept {
     if (maxObjects_ != 0 || desc.maxObjects < 2 || desc.maxObjects - 1 > NetObjectId::MaxIndex ||
@@ -228,6 +237,7 @@ void NetServerReplication::DropPart(const NetObjectPart& part) noexcept {
 
 Result<NetObjectId> NetServerReplication::Register(const NetObjectDesc& desc,
                                                    const NetValueContext& context) noexcept {
+    RequireNotSending();
     using Registered = Result<NetObjectId>;
     if (maxObjects_ == 0 || desc.root.IsNull() || desc.subobjects.Size() >= NetMaxObjectParts ||
         (desc.owner != 0 && ConnectionOf(desc.owner) == nullptr) ||
@@ -236,6 +246,8 @@ Result<NetObjectId> NetServerReplication::Register(const NetObjectDesc& desc,
         return Registered::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 타입을 다시 읽지 못해 멈춘 객체를 다시 등록하는 것일 수 있다.
+    DropLostObjects(revision_ + 1);
     auto taken = TakeSlot();
     if (!taken) {
         return Registered::Failure(taken.Error());
@@ -293,6 +305,7 @@ NetServerReplication::Slot* NetServerReplication::SlotOf(NetObjectId id) noexcep
 }
 
 void NetServerReplication::Unregister(NetObjectId id) noexcept {
+    RequireNotSending();
     Slot* slot = SlotOf(id);
     if (slot == nullptr) {
         return;
@@ -321,9 +334,24 @@ void NetServerReplication::Unregister(NetObjectId id) noexcept {
 
 void NetServerReplication::StopReplication(NetObjectId id,
                                            const NetValueContext& context) noexcept {
+    RequireNotSending();
     Slot* slot = SlotOf(id);
     if (slot == nullptr) {
         return;
+    }
+
+    // 처음 상태를 담기 전에 파괴 요청된 부분은 남길 값이 없다.
+    for (const NetObjectPart& part : slot->parts) {
+        if (!part.object.IsNull()) {
+            (void)capture_.DropIfLost(part.object);
+        }
+    }
+
+    // 부분 하나를 잃었다고 객체 전체를 없애지 않는다.
+    DropLostObjects(revision_ + 1);
+    slot = SlotOf(id);
+    if (slot == nullptr) {
+        return; // 루트를 잃었다
     }
 
     // 마지막 값은 다음 패스의 순번을 받는다. 그래야 이번 패스를 이미 받은 연결에도 간다.
@@ -426,6 +454,8 @@ void NetServerReplication::RetireSlot(uint32 index) noexcept {
 
 Result<void> NetServerReplication::AddSubobject(NetObjectId id, ObjectHandle object,
                                                 const NetValueContext& context) noexcept {
+    RequireNotSending();
+    DropLostObjects(revision_ + 1); // Register와 같다
     Slot* slot = SlotOf(id);
     if (slot == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -501,6 +531,7 @@ Result<void> NetServerReplication::CopyFieldGroups(Slot& slot, uint32 schema) no
 }
 
 Result<void> NetServerReplication::RemoveSubobject(ObjectHandle object) noexcept {
+    RequireNotSending();
     const NetObjectId id = Find(object);
     Slot* slot = SlotOf(id);
     if (slot == nullptr || slot->parts[0].object == object) {
@@ -513,11 +544,11 @@ Result<void> NetServerReplication::RemoveSubobject(ObjectHandle object) noexcept
         ++number;
     }
 
-    DropSubobject(index, number);
+    DropSubobject(index, number, revision_ + 1);
     return Result<void>::Success();
 }
 
-void NetServerReplication::DropSubobject(uint32 index, usize number) noexcept {
+void NetServerReplication::DropSubobject(uint32 index, usize number, uint32 revision) noexcept {
     Slot& slot = slots_[index];
     const ObjectHandle object = slot.parts[number].object;
     const uint32 schema = slot.parts[number].schema;
@@ -539,7 +570,7 @@ void NetServerReplication::DropSubobject(uint32 index, usize number) noexcept {
     }
 
     DropFieldGroups(index, schema);
-    slot.structure = revision_ + 1;
+    slot.structure = revision;
     Touch(index);
 }
 
@@ -665,6 +696,7 @@ void NetServerReplication::Rescope(uint32 connection, uint32 index, bool reveale
 }
 
 Result<void> NetServerReplication::SetOwner(NetObjectId id, uint32 connection) noexcept {
+    RequireNotSending();
     Slot* slot = SlotOf(id);
     if (slot == nullptr || (connection != 0 && ConnectionOf(connection) == nullptr)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -686,6 +718,7 @@ Result<void> NetServerReplication::SetOwner(NetObjectId id, uint32 connection) n
 }
 
 Result<void> NetServerReplication::SetController(NetObjectId id, uint32 connection) noexcept {
+    RequireNotSending();
     Slot* slot = SlotOf(id);
     if (slot == nullptr || (connection != 0 && ConnectionOf(connection) == nullptr)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -707,10 +740,12 @@ Result<void> NetServerReplication::SetController(NetObjectId id, uint32 connecti
 }
 
 Result<NetGroupId> NetServerReplication::AddGroup(StringView name) noexcept {
+    RequireNotSending();
     return groups_.TryAdd(name, maxGroups_);
 }
 
 Result<void> NetServerReplication::RemoveGroup(NetGroupId group) noexcept {
+    RequireNotSending();
     return groups_.Remove(group);
 }
 
@@ -732,6 +767,7 @@ bool NetServerReplication::UsesGroup(const Slot& slot, NetGroupId group) const n
 
 Result<void> NetServerReplication::SetGroupMember(NetGroupId group, uint32 connection,
                                                   bool member) noexcept {
+    RequireNotSending();
     if (!groups_.Contains(group) || ConnectionOf(connection) == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -752,6 +788,7 @@ Result<void> NetServerReplication::SetGroupMember(NetGroupId group, uint32 conne
 }
 
 Result<void> NetServerReplication::SetObjectGroup(NetObjectId id, NetGroupId group) noexcept {
+    RequireNotSending();
     Slot* slot = SlotOf(id);
     if (slot == nullptr || (!group.IsNull() && !groups_.Contains(group))) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -798,6 +835,7 @@ Result<NetServerReplication::SlotOptions*> NetServerReplication::OptionsOf(Slot&
 
 Result<void> NetServerReplication::SetFieldGroup(NetObjectId id, StringView field,
                                                  NetGroupId group) noexcept {
+    RequireNotSending();
     Slot* slot = SlotOf(id);
     if (slot == nullptr || (!group.IsNull() && !groups_.Contains(group))) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -887,6 +925,7 @@ Result<void> NetServerReplication::SetFieldGroup(NetObjectId id, StringView fiel
 
 Result<void> NetServerReplication::SetFieldReplicated(ObjectHandle object, Guid field,
                                                       bool replicated) noexcept {
+    RequireNotSending();
     const NetObjectId id = Find(object);
     Slot* slot = SlotOf(id);
     const NetStateRef ref = capture_.Find(object);
@@ -951,6 +990,7 @@ Result<void> NetServerReplication::SetFieldReplicated(ObjectHandle object, Guid 
 }
 
 void NetServerReplication::Resend(uint32 connection, NetObjectId id) noexcept {
+    RequireNotSending();
     if (ConnectionOf(connection) != nullptr && IsRegistered(id)) {
         Rescope(connection, id.Index(), true);
     }
@@ -966,6 +1006,7 @@ void NetServerReplication::Touch(uint32 index) noexcept {
 }
 
 Result<uint32> NetServerReplication::AddConnection(uint64 firstPacket) noexcept {
+    RequireNotSending();
     if (maxObjects_ == 0) {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
@@ -1002,6 +1043,7 @@ Result<uint32> NetServerReplication::AddConnection(uint64 firstPacket) noexcept 
 }
 
 void NetServerReplication::RemoveConnection(uint32 connection) noexcept {
+    RequireNotSending();
     Connection* removed = ConnectionOf(connection);
     if (removed == nullptr) {
         return;

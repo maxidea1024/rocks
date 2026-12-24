@@ -4,6 +4,8 @@
 #include <Core/Math/RandomStream.h>
 #include <Core/Math/Transform.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Object/ClassRef.h>
+#include <Object/NetContainers.h>
 #include <TestSupport/NFailAllocator.h>
 
 namespace rocks::net::test {
@@ -337,6 +339,109 @@ TEST(NetContainerValue_ReferenceKeysMustBeInOrder) {
         auto read = rig.schema->Read(0, reader, rig.Client(), NetAudience::Observer, rig.context);
         CHECK((!read && read.Error() == ErrorCode::CorruptData));
     }
+}
+
+using ClassKey = ClassRef<Object>;
+constexpr uint64 UnknownClasses = 77;
+
+template <class Container>
+concept HoldsValues = requires(Container& container) { container.Insert(ClassKey(), 0); };
+
+template <class Container>
+void AddKey(Container& container, TypeId key, int32 value) noexcept {
+    if constexpr (HoldsValues<Container>) {
+        CHECK(container.Insert(ClassKey(key), value));
+    } else {
+        (void)value;
+        CHECK(container.Add(ClassKey(key)));
+    }
+}
+
+template <class Container>
+bool HasKey(const Container& container, TypeId key, int32 value) noexcept {
+    if constexpr (HoldsValues<Container>) {
+        const int32* found = container.Find(ClassKey(key));
+        return found != nullptr && *found == value;
+    } else {
+        (void)value;
+        return container.Contains(ClassKey(key));
+    }
+}
+
+// 앞에서부터 아는 클래스와 모르는 클래스를 mask대로 섞는다. withNull이면 null 키도 있다.
+template <class Container>
+void CheckRejectedKeys(ValueKind kind, bool map) noexcept {
+    SystemAllocator system;
+    const NetValueShape parts[] = {{.name = "key", .kind = ValueKind::ClassReference},
+                                   {.name = "value", .kind = ValueKind::Int32}};
+    const auto shape =
+        ContainerShape<Container>(kind, Span<const NetValueShape>(parts, map ? 2 : 1));
+    constexpr uint32 Entries = 4;
+    for (uint32 mask = 0; mask < (1U << Entries); ++mask) {
+        for (const bool withNull : {false, true}) {
+            FieldRig rig(shape);
+            REQUIRE(rig.schema);
+            rig.references.unknownClasses = UnknownClasses;
+            Container sent(system);
+            Container received(system);
+            AddKey(received, Guid{1, 100}, -1);
+            usize kept = withNull ? 1 : 0;
+            const auto keyOf = [&](uint32 entry) noexcept {
+                // 순서는 ID로 정해지므로 모르는 것이 처음, 가운데, 끝에 모두 온다.
+                return ((mask >> entry) & 1) != 0 ? Guid{UnknownClasses, entry + 1}
+                                                  : Guid{UnknownClasses + entry % 2 * 2 - 1, entry};
+            };
+            for (uint32 entry = 0; entry < Entries; ++entry) {
+                AddKey(sent, keyOf(entry), static_cast<int32>(entry));
+                kept += ((mask >> entry) & 1) == 0;
+            }
+
+            if (withNull) {
+                AddKey(sent, TypeId{}, 50);
+            }
+
+            CHECK((rig.Send(&sent, &received) && received.Count() == kept));
+            CHECK(HasKey(received, TypeId{}, 50) == withNull);
+            for (uint32 entry = 0; entry < Entries; ++entry) {
+                CHECK(HasKey(received, keyOf(entry), static_cast<int32>(entry)) ==
+                      (((mask >> entry) & 1) == 0));
+            }
+        }
+    }
+
+    // 검사를 지금 할 수 없거나 메모리가 모자라면 아무것도 바꾸지 않는다.
+    FieldRig rig(shape);
+    REQUIRE(rig.schema);
+    rig.references.unknownClasses = UnknownClasses;
+    Container sent(system);
+    Container received(system);
+    AddKey(sent, Guid{UnknownClasses, 1}, 1);
+    AddKey(sent, Guid{1, 1}, 2);
+    AddKey(received, Guid{1, 100}, -1);
+    rig.references.classError = ErrorCode::Busy;
+    CHECK(!rig.Send(&sent, &received));
+    CHECK((received.Count() == 1 && HasKey(received, Guid{1, 100}, -1)));
+    rig.references.classError = ErrorCode::None;
+    NFailAllocator failing(system);
+    {
+        ScopedNetAllocatorOverride scope(failing);
+        failing.FailFromAttempt(1);
+        CHECK(rig.schema->Dequantize(0, rig.Client(), &received, rig.context).Error() ==
+              ErrorCode::OutOfMemory);
+        failing.DisableFailure();
+    }
+
+    CHECK((received.Count() == 1 && HasKey(received, Guid{1, 100}, -1)));
+    CHECK(rig.schema->Dequantize(0, rig.Client(), &received, rig.context));
+    CHECK((received.Count() == 1 && HasKey(received, Guid{1, 1}, 2)));
+}
+
+// 이쪽이 받을 수 없는 클래스가 키면 그 원소만 빠진다. null로 바꾸면 키가 겹친다.
+TEST(NetContainerValue_RejectedClassKeysLeaveTheRest) {
+    CheckRejectedKeys<OrderedSet<ClassKey>>(ValueKind::Set, false);
+    CheckRejectedKeys<OrderedMap<ClassKey, int32>>(ValueKind::Map, true);
+    CheckRejectedKeys<NetSet<ClassKey>>(ValueKind::Set, false);
+    CheckRejectedKeys<NetMap<ClassKey, int32>>(ValueKind::Map, true);
 }
 
 TEST(NetContainerValue_OptionalAndFixedArray) {

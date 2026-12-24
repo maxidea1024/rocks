@@ -21,6 +21,8 @@ public:
     ErrorCode nameError = ErrorCode::None;
     // CheckClass의 답이다.
     ErrorCode classError = ErrorCode::None;
+    // high가 이것인 클래스는 이쪽에 없다.
+    uint64 unknownClasses = 0;
     // ObjectOf의 답이다.
     ErrorCode objectError = ErrorCode::None;
     // TextOf를 부른 횟수다.
@@ -102,7 +104,11 @@ public:
         return Answer(ReadId(reader));
     }
 
-    Result<void> CheckClass(TypeId, TypeId) noexcept override {
+    Result<void> CheckClass(TypeId type, TypeId) noexcept override {
+        if (unknownClasses != 0 && type.high == unknownClasses) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
         return classError == ErrorCode::None ? Result<void>::Success()
                                              : Result<void>::Failure(classError);
     }

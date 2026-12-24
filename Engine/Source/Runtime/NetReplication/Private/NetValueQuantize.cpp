@@ -581,18 +581,64 @@ Result<void> NetValueOps::DequantizeObject(const NetValueNode& node, const uint8
                               : NoteTarget(NetReferenceTarget::KeyOf(reference), object.IsNull());
 }
 
+Result<void> NetValueOps::FindRejectedKeys(const NetValueNode& node, const uint8* entries,
+                                           usize count, Array<uint32>& rejected) noexcept {
+    const NetValueNode& key = Child(node, 0);
+    if (key.form != NetValueForm::Class) {
+        return Result<void>::Success();
+    }
+
+    for (usize index = 0; index < count; ++index) {
+        const auto type = Load<TypeId>(entries + index * node.entrySize + key.stateOffset);
+        auto valid =
+            type == TypeId{} ? Result<void>::Success() : References().CheckClass(type, key.type);
+        if (valid) {
+            continue;
+        }
+
+        if (valid.Error() != ErrorCode::TypeMismatch) {
+            return valid;
+        }
+
+        if (auto pushed = rejected.TryPushBack(static_cast<uint32>(index)); !pushed) {
+            return pushed;
+        }
+
+        CountRejected();
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> NetValueOps::DequantizeEntries(const NetValueNode& node, const uint8* entries,
                                             usize count, void* value) noexcept {
+    // 값과 달리 키는 null로 바꿀 수 없다. 둘이면 키가 겹쳐 필드 전체를 잃고, 하나여도 없던 키가
+    // 생긴다. 그 원소만 뺀다.
+    Array<uint32> rejected(NetAllocator());
+    if (IsMapOrSetForm(node.form)) {
+        if (auto found = FindRejectedKeys(node, entries, count, rejected); !found) {
+            return found;
+        }
+    }
+
     struct Fill {
         NetValueOps& ops;
         const NetValueNode& node;
         const uint8* entries;
-    } fill{*this, node, entries};
+        Span<const uint32> rejected;
+        usize skipped = 0;
+    } fill{*this, node, entries, rejected.View()};
 
     const RuntimeContainerOps::FillFunction fillEntry = [](void* user, usize index, void* key,
                                                            void* element) noexcept -> Result<void> {
-        const auto& source = *static_cast<const Fill*>(user);
-        const uint8* entry = source.entries + index * source.node.entrySize;
+        auto& source = *static_cast<Fill*>(user);
+        // 앞의 원소부터 차례로 불린다.
+        while (source.skipped < source.rejected.Size() &&
+               source.rejected[source.skipped] == index + source.skipped) {
+            ++source.skipped;
+        }
+
+        const uint8* entry = source.entries + (index + source.skipped) * source.node.entrySize;
         void* const parts[] = {key, element};
         const uint32 first = source.node.childCount == 1 ? 1 : 0;
         for (uint32 child = 0; child < source.node.childCount; ++child) {
@@ -607,11 +653,12 @@ Result<void> NetValueOps::DequantizeEntries(const NetValueNode& node, const uint
         return Result<void>::Success();
     };
 
+    const usize kept = count - rejected.Size();
     Allocator& elements =
         context_.valueAllocator != nullptr ? *context_.valueAllocator : NetAllocator();
     return node.container->replaceOwned != nullptr
-               ? node.container->replaceOwned(value, Owner(), count, elements, &fill, fillEntry)
-               : node.container->replace(value, count, elements, &fill, fillEntry);
+               ? node.container->replaceOwned(value, Owner(), kept, elements, &fill, fillEntry)
+               : node.container->replace(value, kept, elements, &fill, fillEntry);
 }
 
 bool NetValueOps::IsSameEntry(const NetValueNode& node, const uint8* left,

@@ -124,7 +124,7 @@
 | NW12 | 캐릭터 이동 예측(엔진 런타임 35장 CR28), 이동 애니메이션과 클립 하나의 `NetAnimation`(9.15절), 용량 산정표 다시 재기(11.7절) | 입력 timeline |
 | NW13 | 되감기 판정 | `rewind.*`, `draw_rewind`, 서버 디버그 도형 전달 |
 | NW14 | rendezvous·홀펀칭·relay(`NetRelay`), 경로 전환, 플레이어 호스팅(프로세스 안 서버), 주소 숨김 모드, relay 용량 측정(11.7절) | `nat.*`·`path.*`·`relay.*`, relay 지표, NAT 모형 시험 |
-| NW15 | Sparks 실행부(`ScriptNet`), 빌드별 본문 제거. 자기를 담는 struct의 거절(C++에서는 메타 컴파일러가 막아 `NetShapeTree`의 `Unsupported`에 닿는 것은 Sparks 타입뿐이다)의 시험 | Sparks 쪽 진단 문구 |
+| NW15 | Sparks 실행부(`ScriptNet`), 빌드별 본문 제거. 자기를 담는 struct의 거절(C++에서는 메타 컴파일러가 막아 `NetShapeTree`의 `Unsupported`에 닿는 것은 Sparks 타입뿐이다)의 시험. 핫 리로드로 복제 필드와 필드 그룹의 번호가 바뀔 때(필드 문·`SetFieldGroup`이 번호로 적혀 있다)와, 빈 pool을 놓는 때(`NetStateStore::ReleaseEmptyPools`) | Sparks 쪽 진단 문구 |
 | NW16 | 재접속, 월드 전환, 기록 연결과 재생 | `session.reconnect.*`, 캡처를 재생 source로 |
 | NW17 | Strata 패널과 Tryout 다중 클라이언트, `NetBot`(full), 장시간 시험, 용량 산정표 완성과 권장 구성의 24시간 확인(11.7절) | 패널 전체 |
 | NW18 | 매치메이킹 핵심(12·13장): `NetMatchClient`·`NetMatchService`·`NetMatch`, 신원(`Dev`·`SignedToken`), 파티, 대기열 정의, matcher(평점 폭·팀 균형·ping·규칙·역할), host 인증서·등록·배정(`Registered`·`LocalProcess`)과 배정 증서, 승인 토큰(`NetAuthMatch`)과 ticket 발급, 재개 토큰, `MatchClient`·`MatchHostAgent`, 서비스 loop와 matcher 조각 실행, 가벼운 연결 설정. 평점 값은 저장소에서 읽기만 한다. 용량 측정(11.7절) | `net.match.*` 통계(연결·대기열·matcher·배정·토큰·방어), `net.match.status`·`queues`·`why`·`player`·`hosts`·`matches`, 이벤트 이력, `match-sim`·`match-cert`, `NetBot` 매치 방식, 프로세스 안 서버 |
@@ -141,7 +141,7 @@
 | --- | --- |
 | 단위 | bit reader·writer 경계, 직렬화기마다 round-trip·범위·잘린 입력, ACK·손실 판정, 신뢰 메시지 순서와 창, token bucket, 격자 등록·이동 |
 | 시나리오 | 접속과 사유별 거절, 참가 전 시한·상한, 재접속(복제 상태 비우기 포함), 월드 전환과 엇갈린 frame, 범위 들어옴·떠남과 지연, 멈춤 상태에서의 파괴, RPC 순서·소유 검사·빈도 제한, 파괴·소유 변경과 엇갈린 RPC, pause 중 RPC와 복제, 주소 이동, 경로 전환(올리기·내리기), 초기 동기화 순서와 완료, 생성·파괴 레코드의 중복 도착, `LevelBlock`과 상태의 도착 순서, slot 재사용 뒤의 옛 참조, ACK 손실 뒤의 번호 복원, 위조 주소 패킷 속에서 연결 유지 |
-| **수렴 불변식** | 임의 연산 열(필드 쓰기, spawn·destroy, 범위 변화, 소유 변경, 그룹 가입·탈퇴, 필드 문, pause 중 쓰기)과 임의 망 조건(손실·순서 바뀜·중복·지연) 뒤에 연산을 멈추고 충분히 진행하면 **클라이언트 저장소가 서버 저장소의 그 연결 몫과 같다**. seed를 바꿔 가며 대량으로 돌린다. 실패하면 seed와 연산 열을 남긴다 |
+| **수렴 불변식** | 임의 연산 열(필드 쓰기, spawn·destroy, 범위 변화, 소유 변경, 그룹 가입·탈퇴, 필드 문, pause 중 쓰기)과 임의 망 조건(손실·순서 바뀜·중복·지연) 뒤에 연산을 멈추고 충분히 진행하면 **클라이언트 저장소가 서버 저장소의 그 연결 몫과 같다**. seed를 바꿔 가며 대량으로 돌린다. 실패하면 seed와 까닭을 남긴다. `StopReplication`으로 놓은 객체는 저장소에 남지 않으므로, 끝낼 때 서버 객체의 값을 따로 적어 두고 놓는 순간 받은 객체와 견준다. 받는 쪽에는 객체 메모리 부족, host의 `Busy`, 여러 단계에 걸친 고정을 섞고, 권한 쪽에는 파괴를 먼저 요청하고 등록을 나중에 푸는 객체와 부분을 섞는다 |
 | 병렬 동등성 | `net.send.parallel` 0과 1, `net.recv.inline` 0과 1의 출력 byte가 같다 |
 | wire golden | 정해진 시나리오의 캡처 파일을 golden과 비교한다. 프로토콜 번호를 올릴 때만 갱신한다 |
 | 적대적 입력 | 복호 뒤 평문을 변형한 패킷(bit 뒤집기, 절단, 범위 밖 값, 모르는 index)을 수신 경로에 넣는다. crash·assert 없음, 위반 수만 오른다. 고정 seed |

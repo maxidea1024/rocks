@@ -222,7 +222,7 @@ class ReplicatedLinks : public Object {
 
 public:
     explicit ReplicatedLinks(Allocator& allocator) noexcept
-        : members(allocator), named(allocator), slots(allocator) {
+        : members(allocator), named(allocator), slots(allocator), byKind(allocator) {
     }
 
     ROCKS_PROPERTY(Replicated) ObjectRef<ReplicatedWriter> target;
@@ -232,6 +232,7 @@ public:
     ROCKS_PROPERTY(Replicated) ObjectRef<ReplicatedWriter> pair[2];
     ROCKS_PROPERTY(Replicated) ReplicatedSlot spare;
     ROCKS_PROPERTY() ObjectRef<ReplicatedWriter> hidden;
+    ROCKS_PROPERTY(Replicated) ObjectRefMap<ClassRef<ReplicatedModel>, ReplicatedWriter> byKind;
 };
 
 ROCKS_CLASS()

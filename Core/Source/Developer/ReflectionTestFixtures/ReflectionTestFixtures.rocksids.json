@@ -5256,6 +5256,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedLinks::byKind",
+      "id": "a00f4b653c7240178922bf49e69f1907",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedLinks::hidden",
       "id": "c59ff05e99e84057ae2284cf9aee030d",
       "aliases": [],

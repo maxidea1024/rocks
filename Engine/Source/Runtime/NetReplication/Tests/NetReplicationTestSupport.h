@@ -3,6 +3,8 @@
 #include "NetValueTestSupport.h"
 
 #include <ReflectionTestFixtures/ReplicatedFixture.generated.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <NetReplication/NetClientReplication.h>
@@ -17,6 +19,25 @@
 // 구현은 NetReplicationTestSupport.cpp에 있다.
 namespace rocks::net::test {
 
+// 살아 있는 동안 남은 NetRepl 로그의 수를 센다.
+class LogCounter final : public RuntimeLogSink {
+public:
+    explicit LogCounter(Allocator& allocator) noexcept;
+
+    Result<void> Write(const LogEvent& event) noexcept override;
+
+    Result<void> Flush() noexcept override {
+        return Result<void>::Success();
+    }
+
+    uint32 warnings = 0;
+    uint32 errors = 0;
+
+private:
+    LogSystem logs_;
+    LogInstallScope installed_{logs_};
+};
+
 struct ReplicationTypes {
     ReplicationTypes() noexcept;
 
@@ -25,9 +46,17 @@ struct ReplicationTypes {
     NamePool names;
     TypeRegistry types;
     ModuleRegistration bindings;
-    TypeRegistrationToken childToken{}; // ReplicatedWriterChild
+    TypeRegistrationToken childToken{};      // ReplicatedWriterChild
+    TypeRegistrationToken modelChildToken{}; // ReplicatedModelChild
     NetSchemaCache schemas;
     NetSchemaTable table;
+};
+
+// 시험이 끼어들 수 있는 host의 함수다.
+enum class HostCall : uint8 {
+    Finish,
+    Destroy,
+    Detach,
 };
 
 // Registry만으로 객체를 만든다. subobject는 언제나 ReplicatedWriter다.
@@ -49,6 +78,9 @@ public:
     // 이 루트에 대해 들은 것이 이것과 같은지다. parts는 루트까지 센 객체 수다.
     bool Knows(ObjectHandle root, NetRole role, bool owned, usize parts) const noexcept;
 
+    // 떼어 낸 뒤 남겨 둔 객체나 그 부분인지다.
+    bool IsDetached(ObjectHandle object) const noexcept;
+
     // 게임이 스스로 없앤 것처럼 한다.
     void Lose(ObjectHandle root) noexcept;
 
@@ -69,6 +101,9 @@ public:
     uint32 subobjectsDestroyed = 0;
     uint32 detached = 0;
     ObjectHandle lastDetached{};
+    // 그 함수의 끝에 부른다. Destroy면 까닭은 lastReason이다.
+    void (*onCall)(void* user, HostCall call, NetObjectId id) noexcept = nullptr;
+    void* onCallUser = nullptr;
 
 private:
     struct Made {
@@ -84,6 +119,8 @@ private:
     };
 
     Made* FindMade(ObjectHandle root) noexcept;
+    void Tell(HostCall call, NetObjectId id) noexcept;
+    void CollectNow() noexcept;
 
     Allocator& allocator_;
     Array<Made> made_;

@@ -795,7 +795,7 @@ TEST(NetReplication_LargeRecordsAreReadAgain) {
     (void)client.replication.ApplyPending(client.context);
     CHECK(server.replication.IsSettled(connection));
     CHECK(HasConverged(server, client, connection, One(id)));
-    client.replication.Clear();
+    client.replication.Clear(client.context);
 }
 
 TEST(NetReplication_ReusedConnectionNumbersStartOver) {
@@ -975,7 +975,7 @@ TEST(NetReplication_FailedReadsRecover) {
         CHECK(done && failures > 0);
         CHECK(client.replication.ApplyPending(client.context) == 0);
         CHECK(HasConverged(server, client, connection, ids));
-        client.replication.Clear();
+        client.replication.Clear(client.context);
         CHECK(client.replication.ObjectCount() == 0 && client.replication.Store().Count() == 0);
         CHECK(client.host.spawned == client.host.destroyed);
     }
@@ -1332,7 +1332,7 @@ TEST(NetReplication_BadFramesAreRejected) {
     ClientSide steady(types);
     CHECK(ReadPacket(steady, create.Body()) == ErrorCode::None);
     CHECK(ReadPacket(steady, other.Body()) == ErrorCode::CorruptData);
-    steady.replication.Clear();
+    steady.replication.Clear(steady.context);
     CHECK(ReadPacket(steady, other.Body()) == ErrorCode::None);
     ClientSide limited(types, {.maxObjects = 2});
     CHECK(ReadPacket(limited, create.Body()) == ErrorCode::CorruptData);
@@ -1368,7 +1368,7 @@ TEST(NetReplication_BadFramesAreRejected) {
         CHECK(error == ErrorCode::None || error == ErrorCode::CorruptData);
         rejected += static_cast<uint32>(victim.stats.Total(StatReplApplyRejected));
         CHECK(victim.replication.ApplyPending(victim.context) == 0); // 다시 써도 같은 값은 버린다
-        victim.replication.Clear();
+        victim.replication.Clear(victim.context);
         CHECK(victim.replication.Store().Count() == 0);
     }
 

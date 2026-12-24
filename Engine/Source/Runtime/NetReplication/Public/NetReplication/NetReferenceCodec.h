@@ -55,8 +55,8 @@ public:
 
     virtual void WriteClass(NetBitWriter& writer, TypeId type) noexcept = 0;
     virtual Result<TypeId> ReadClass(NetBitReader& reader) noexcept = 0;
-    // 받은 클래스를 base(비면 아무 클래스나)의 필드에 써도 되는지다. 이쪽에 없거나 파생이 아니거나
-    // 폐기된 클래스면 TypeMismatch다. 다른 오류는 ObjectOf와 같다.
+    // 받은 클래스를 base(비면 아무 클래스나)의 필드에 써도 되는지다. 이쪽에 없거나 파생이 아니면
+    // TypeMismatch다. 폐기된 클래스는 받는다. 다른 오류는 ObjectOf와 같다.
     virtual Result<void> CheckClass(TypeId type, TypeId base) noexcept = 0;
 
     // CheckName이 성공했거나 ReadName이 준 이름의 글자다. 이름 키를 글자 순서로 늘어놓을 때 쓴다.

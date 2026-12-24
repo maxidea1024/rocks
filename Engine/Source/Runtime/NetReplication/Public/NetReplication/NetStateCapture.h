@@ -60,6 +60,10 @@ public:
     // 복제를 끝내고 상태를 버린다. 없는 객체면 아무것도 하지 않는다. 회수되는 객체는 스스로 빠진다.
     ROCKS_NETREPLICATION_API void Remove(ObjectHandle object) noexcept;
 
+    // 처음 상태를 담지 못했는데 파괴 요청되거나 회수되어 이제 담을 수도 없으면 뺀다(LostCount).
+    // 뺐으면 참이다. Finish 앞에 부른다. 그러지 않으면 받는 쪽에 객체에 없던 값이 간다.
+    ROCKS_NETREPLICATION_API bool DropIfLost(ObjectHandle object) noexcept;
+
     // 마지막 값을 담고 등록을 푼다. 상태는 저장소에 남고 부른 쪽이 NetStateStore::Remove로 버린다.
     // 바뀐 필드의 순번은 revision이다(지난 Capture의 순번보다 커야 한다). 이미 파괴 요청된
     // 객체면 전에 담은 값이 남는다. 없는 객체면 IsValid()가 거짓이다.
@@ -81,6 +85,7 @@ public:
 
     // dirty 필드를 양자화하고 값이 바뀐 필드에 revision을 적는다. revision은 부를 때마다 커야 하고
     // 0과 NetRevisionPending은 쓸 수 없다. 파괴 요청된 객체는 건너뛴다(마지막 상태가 남는다).
+    // 처음 상태를 담기 전이었으면 뺀다(LostCount).
     // 양자화를 거절한 필드(상한을 넘은 문자열 등)는 이전 상태가 남고 값이 다시 쓰일 때까지 두며,
     // 메모리가 없어 실패한 필드는 dirty로 남아 다음 패스에 다시 한다.
     //
@@ -110,8 +115,9 @@ public:
     ROCKS_NETREPLICATION_API Result<uint32> VerifyDirty(uint32 portion,
                                                         const NetValueContext& context) noexcept;
 
-    // 빼지 않고 회수되었거나 타입을 다시 읽지 못해 상태를 잃은 객체의 수다. 늘기만 한다. 커졌으면
-    // 등록한 쪽이 Find로 없어진 것을 찾아 정리한다.
+    // 빼지 않았는데 상태를 잃은 객체의 수다: 회수되었거나, 처음 상태를 담기 전에 파괴
+    // 요청됐거나, 타입을 다시 읽지 못했다. 늘기만 한다. 커졌으면 등록한 쪽이 Find로 없어진 것을
+    // 찾아 정리한다.
     uint32 LostCount() const noexcept {
         return lostCount_;
     }

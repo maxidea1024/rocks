@@ -32,13 +32,17 @@ struct NetSpawnRequest {
 };
 
 // 받는 쪽에서 복제 객체를 만들고 없앤다(Docs/Design/GameNetworking 6.17절). 게임에서는 World가,
-// 시험에서는 Registry가 한다. 부르는 동안 NetClientReplication을 다시 부르지 않는다.
+// 시험에서는 Registry가 한다. 부르는 동안 NetClientReplication의 바꾸는 함수를 부르지 않는다. 읽는
+// 함수는 불러도 된다.
+//
+// 저장 중이어서 고정된 객체(ObjectRegistry::PinForEncode)에도 온다. 돌려줄 오류가 없는 함수에서 그
+// 때문에 바로 할 수 없는 일은 구현이 미뤘다가 스스로 끝낸다.
 class NetObjectHost {
 public:
     // 객체를 만들어 루트를 앞에, 기본 subobject를 권한 쪽 등록과 같은 순서로 parts에 채운다.
     // parts의 크기는 상대가 알린 수이고 같은 수를 채워야 한다. 아직 시작하지 않는다. 처음 상태를 쓴
-    // 뒤 FinishSpawn이 온다. 실패하면 만든 것을 되돌린다. OutOfMemory면 다음 수신 단계에 다시
-    // 부르고, 다른 오류면 그 객체를 다시 시도하지 않는다.
+    // 뒤 FinishSpawn이 온다. 실패하면 만든 것을 되돌린다. OutOfMemory나 Busy면 다음 수신 단계에
+    // 다시 부르고, 다른 오류면 그 객체를 다시 시도하지 않는다.
     virtual Result<void> Spawn(const NetSpawnRequest& request,
                                Span<ObjectHandle> parts) noexcept = 0;
 
@@ -96,7 +100,8 @@ struct NetClientReplicationDesc {
 //
 // Registry의 소유 스레드에서만 쓴다. registry·host·table은 이것보다 오래 살아야 한다. World마다
 // 하나를 만든다. 받은 이름은 Registry의 이름 표에 넣는다. 넘겨받는 context의 references는 보지
-// 않는다. host의 함수와 필드 통지를 받은 코드에서는 이 클래스의 바꾸는 함수를 부르지 않는다.
+// 않는다. host의 함수와 필드 통지를 받은 코드에서 이 클래스의 바꾸는 함수를 부르거나 이것을 없애면
+// Fatal이다.
 //
 // 사용 예:
 //   NetClientReplication replication(registry, access, host, table, {});
@@ -117,7 +122,7 @@ public:
                                                   const ObjectAccessContext& access,
                                                   NetObjectHost& host, const NetSchemaTable& table,
                                                   const NetClientReplicationDesc& desc) noexcept;
-    // 객체는 남긴다. 없애려면 먼저 Clear를 부른다.
+    // 객체는 남긴다. 없애거나 남길 객체를 제대로 놓으려면 먼저 Clear를 부른다.
     ROCKS_NETREPLICATION_API ~NetClientReplication();
     NetClientReplication(const NetClientReplication&) = delete;
     NetClientReplication& operator=(const NetClientReplication&) = delete;
@@ -137,11 +142,14 @@ public:
                                                       const NetValueContext& context) noexcept;
 
     // 메모리가 없거나 Registry가 바빠 만들지 못한 객체와 쓰지 못한 값을 다시 시도한다. 남은 객체의
-    // 수를 돌려준다.
+    // 수를 돌려준다. 받은 것이 없어도 수신 단계마다 한 번 부른다. 이 횟수로 재어, 오래 풀리지 않는
+    // 객체를 로그로 알린다.
     ROCKS_NETREPLICATION_API usize ApplyPending(const NetValueContext& context) noexcept;
 
-    // 받은 객체를 모두 없애고 처음으로 돌아간다(재접속). 월드를 바꿀 때에는 새로 만든다.
-    ROCKS_NETREPLICATION_API void Clear() noexcept;
+    // 받은 객체를 모두 없애고 처음으로 돌아간다(재접속). 월드를 바꿀 때에는 새로 만든다. 권한 쪽이
+    // 남기라고 했지만 아직 놓지 못한 객체는 없애지 않고, 한 번 더 써 본 뒤 놓는다. 다 쓰지 못했으면
+    // 오류를 남기고 net.repl.detached_unfinished에 더한다.
+    ROCKS_NETREPLICATION_API void Clear(const NetValueContext& context) noexcept;
 
     // 이 번호의 루트다. 없거나 만들지 못했으면 null이다.
     ROCKS_NETREPLICATION_API ObjectHandle Find(NetObjectId id) const noexcept;
@@ -228,6 +236,23 @@ private:
         bool mismatched = false;
         // 복제가 끝났다. 남은 값을 다 쓰면 객체를 놓는다.
         bool detaching = false;
+        // 만들거나 쓰지 못하고 이어서 미룬 수신 단계의 수다.
+        uint16 waits = 0;
+    };
+
+    // 바꾸는 함수가 도는 동안 쥔다. 겹치면 Fatal이다.
+    class Working {
+    public:
+        explicit Working(NetClientReplication& owner) noexcept;
+        ~Working() {
+            owner_.working_ = false;
+        }
+
+        Working(const Working&) = delete;
+        Working& operator=(const Working&) = delete;
+
+    private:
+        NetClientReplication& owner_;
     };
 
     // 레코드에 실린 구성이다(NetStateWire.h의 structure).
@@ -285,6 +310,11 @@ private:
     void FinishObject(uint32 index, Slot& slot) noexcept;
     // 객체를 남기고 상태를 버린다.
     void Detach(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
+    // 다 쓰기를 기다리던 떼어 내기를 지금 끝낸다.
+    void FinishDetaching(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
+    void DetachUnfinished(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
+    usize ApplyQueued(const NetValueContext& context) noexcept;
+    void NoteWaits() noexcept;
     void NoteMismatch(uint32 index, Slot& slot) noexcept;
     bool IsWaiting(const Slot& slot) const noexcept;
 
@@ -318,6 +348,7 @@ private:
     bool checksum_ = false;
     // 불일치 목록이 찼다고 이미 알렸다.
     bool mismatchesFull_ = false;
+    bool working_ = false;
 };
 
 } // namespace rocks::net

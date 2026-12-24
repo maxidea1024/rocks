@@ -594,7 +594,7 @@ TEST(NetReplication_WaitingDetachesEndWhenTheNumberIsNeeded) {
         REQUIRE(server.replication.AwaitingReuse() == 0);
         objects.DisableFailure();
         if (!reused) {
-            client.replication.Clear();
+            client.replication.Clear(client.context);
             CHECK((client.host.detached == 1 && client.host.destroyed == 0));
             CHECK(client.replication.ObjectCount() == 0);
             continue;
@@ -830,7 +830,7 @@ TEST(NetReplication_SubobjectsStartWithTheirWholeState) {
 
         CHECK(done && failures > 1);
         CHECK(Converged(server, client, connection, id));
-        client.replication.Clear();
+        client.replication.Clear(client.context);
     }
 }
 
@@ -1211,7 +1211,7 @@ TEST(NetReplication_FailedChangesLeaveNothing) {
         server.Pass();
         CHECK(Deliver(server, client, connection, NetMaxBodyBytes) == 1);
         CHECK(client.Get<ReplicatedInventory>(id, 1)->order.Size() == 2);
-        client.replication.Clear();
+        client.replication.Clear(client.context);
     }
 }
 
@@ -1276,7 +1276,7 @@ TEST(NetReplication_BrokenStructuresDoNotBreakTheClient) {
                   : ReadPacket(victim, broken);
         CHECK((error == ErrorCode::None || error == ErrorCode::CorruptData));
         CHECK(victim.replication.ApplyPending(victim.context) == 0);
-        victim.replication.Clear();
+        victim.replication.Clear(victim.context);
         CHECK(victim.replication.Store().Count() == 0);
     }
 }

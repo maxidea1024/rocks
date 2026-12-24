@@ -39,6 +39,11 @@ constexpr bool IsKeyedForm(NetValueForm form) noexcept {
     return form == NetValueForm::KeyedMap || form == NetValueForm::KeyedSet;
 }
 
+// 첫 자식이 키인 컨테이너인지다.
+constexpr bool IsMapOrSetForm(NetValueForm form) noexcept {
+    return form == NetValueForm::Map || form == NetValueForm::Set || IsKeyedForm(form);
+}
+
 // 실수·벡터·회전을 정수로 바꾸는 방식이다. schema 해시에 들어간다.
 enum class NetEncodingKind : uint8 {
     Full,      // 성분을 그대로

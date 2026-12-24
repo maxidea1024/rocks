@@ -3,6 +3,8 @@
 #include <Base/InitializerList.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <NetBase/NetStatBlock.h>
+#include <NetReplication/NetReplicationStats.h>
 #include <Object/NetContainers.h>
 #include <TestSupport/NFailAllocator.h>
 
@@ -234,6 +236,37 @@ TEST(NetKeyedValue_CookedContentHasNoHistory) {
     const Sent delta = SendSince(rig, server, client, 11);
     CHECK(delta.read && delta.delta && delta.changed);
     CHECK(rig.schema->IsSame(0, server.View(), client.View()));
+}
+
+// 지웠다는 레코드를 잃은 상대는 상한까지만 받고, 잃은 구간을 다시 받으면 같아진다.
+TEST(NetKeyedValue_EntriesBeyondTheLimitWaitForTheLostRemovals) {
+    SystemAllocator system;
+    FieldRig rig(KeyedShape<NetSet<int32>>(ValueKind::Set, One(IntPart), &CountMeta));
+    REQUIRE(rig.schema);
+    NetStatBlock stats;
+    REQUIRE(stats.TryInitialize(NetStatScope::Host));
+    rig.context.stats = &stats;
+    StateCell server(*rig.schema);
+    StateCell client(*rig.schema);
+    NetSet<int32> set(system);
+    for (int32 key = 0; key < 40; ++key) {
+        REQUIRE(set.Add(key));
+    }
+
+    CHECK(Quantize(rig, &set, server, 1));
+    CHECK(SendSince(rig, server, client, 0).read);
+    CHECK((set.Erase(3) && set.Erase(30)));
+    CHECK(Quantize(rig, &set, server, 2)); // 이 구간을 잃는다
+    CHECK((set.Add(-7) && set.Add(90)));
+    CHECK(Quantize(rig, &set, server, 3));
+    const Sent beyond = SendSince(rig, server, client, 2);
+    CHECK((beyond.read && beyond.delta && !beyond.changed));
+    CHECK(stats.Total(StatReplEntriesSkipped) == 2);
+    CHECK(!rig.schema->IsSame(0, server.View(), client.View()));
+
+    CHECK(SendSince(rig, server, client, 1).changed);
+    CHECK(rig.schema->IsSame(0, server.View(), client.View()));
+    CHECK(stats.Total(StatReplEntriesSkipped) == 2);
 }
 
 // 임의의 연산을 하며 임의의 때에 받던 연결들이, 전체를 받은 것과 늘 같다.

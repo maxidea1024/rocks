@@ -1,10 +1,9 @@
+#include "../Private/NetClientReferences.h"
 #include "NetReplicationTestSupport.h"
 #include "NetValueTestSupport.h"
 
 #include <TestSupport/NFailAllocator.h>
 #include <Base/InitializerList.h>
-#include <Core/Diagnostics/LogSystem.h>
-#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <NetBase/NetMemory.h>
 
 // 객체 참조와 이름·에셋·클래스가 연결을 지나는 시험이다(Docs/Design/GameNetworking 6.9·6.17절).
@@ -168,7 +167,7 @@ TEST(NetReference_LostTargetsAreWaitedFor) {
     server.replication.Unregister(id);
     (void)Deliver(server, client, connection);
     CHECK(client.replication.UnresolvedReferences() == 0);
-    client.replication.Clear();
+    client.replication.Clear(client.context);
     CHECK(client.replication.Store().Count() == 0);
 }
 
@@ -505,7 +504,7 @@ TEST(NetReference_ReusedConnectionsLearnTheTokensAgain) {
     const NetObjectId id = Register(other, {.root = root.Handle()});
     const uint32 connection = Connect(other);
     other.Pass();
-    next.replication.Clear();
+    next.replication.Clear(next.context);
     (void)Deliver(other, next, connection);
     CHECK(IsEntitled(next, id, "Other"));
 }
@@ -818,6 +817,60 @@ TEST(NetReference_NextWorldsIgnoreOldFates) {
     CHECK(next.replication.IsSettled(connection));
 }
 
+// 살피는 일은 무엇을 가리키는지의 기록을 바꾸지 않는다. 바꾸면 옛 대상이 없어질 때 필드를 다시
+// 담지 않는다.
+TEST(NetReference_VerifyDirtyKeepsTheRecordedTargets) {
+    ReplicationTypes types;
+    ObjectRegistry registry(types.allocator, types.types, {0x4e525645, 1});
+    const ObjectAccessContext access = registry.OwnerAccess();
+    NetStateStore store;
+    NetStateCapture capture(registry, access, types.schemas, store);
+    REQUIRE(capture.TryAttach());
+    auto weak =
+        registry.NewObject<ReplicatedReferences>(access, TypeIdOf<ReplicatedReferences>(), {}, {});
+    auto strong = registry.NewObject<ReplicatedLinks>(access, TypeIdOf<ReplicatedLinks>(), {}, {});
+    auto first = registry.NewObject<ReplicatedWriter>(access, TypeIdOf<ReplicatedWriter>(), {}, {});
+    auto second =
+        registry.NewObject<ReplicatedWriter>(access, TypeIdOf<ReplicatedWriter>(), {}, {});
+    REQUIRE((weak && strong && first && second));
+    const ObjectHandle before = first.Value().Handle();
+    const ObjectHandle after = second.Value().Handle();
+    const ObjectHandle holder = strong.Value().Handle();
+    PlainReferences references(&types.names);
+    const NetValueContext context{.references = &references};
+    auto weakRef = capture.Add(weak.Value().Handle(), NetStateOrigin::Spawned, context);
+    auto strongRef = capture.Add(holder, NetStateOrigin::Spawned, context);
+    REQUIRE((weakRef && strongRef));
+    {
+        auto value = registry.Resolve<ReplicatedReferences>(access, weak.Value().Handle());
+        REQUIRE(value);
+        value.Value().Get().Value()->target = WeakObjectRef<Object>(before);
+    }
+
+    auto links = registry.Resolve<ReplicatedLinks>(access, holder);
+    REQUIRE(links);
+    ReplicatedLinks& held = *links.Value().Get().Value();
+    REQUIRE(registry.SetReference(access, holder, held.target, before));
+    REQUIRE(registry.AddElement(access, holder, held.slots));
+    REQUIRE(
+        registry.SetElementReference(access, holder, held.slots, 0, held.slots[0].item, before));
+    REQUIRE(capture.Capture(1, context));
+    CHECK((!store.IsDirty(weakRef.Value()) && !store.IsDirty(strongRef.Value())));
+
+    // 표시 없이 바꾼다.
+    auto value = registry.Resolve<ReplicatedReferences>(access, weak.Value().Handle());
+    REQUIRE(value);
+    value.Value().Get().Value()->target = WeakObjectRef<Object>(after);
+    held.slots[0].count = 5;
+    const auto missed = capture.VerifyDirty(1, context);
+    CHECK((missed && missed.Value() == 2));
+    CHECK((!store.IsDirty(weakRef.Value()) && !store.IsDirty(strongRef.Value())));
+    capture.MarkUsers(after);
+    CHECK((!store.IsDirty(weakRef.Value()) && !store.IsDirty(strongRef.Value())));
+    capture.MarkUsers(before);
+    CHECK((store.IsDirty(weakRef.Value()) && store.IsDirty(strongRef.Value())));
+}
+
 // 참조와 이름도 표시 없이 바꾸면 찾아낸다. 살펴보는 일이 상태나 사용 기록을 바꾸지 않는다.
 TEST(NetReference_VerifyDirtyFindsUnmarkedReferences) {
     ReplicationTypes types;
@@ -912,30 +965,91 @@ TEST(NetReference_WrongClassesBecomeNull) {
     CHECK(copy->kind.Id() == TypeIdOf<ReplicatedModel>());
 }
 
-class WarningCounter final : public RuntimeLogSink {
-public:
-    Result<void> Write(const LogEvent& event) noexcept override {
-        warnings += event.category == StringView("NetRepl") && event.level == LogLevel::Warning;
-        return Result<void>::Success();
+// 서버의 저장된 값에 남은 폐기된 클래스는 이쪽에서도 같은 값이다.
+TEST(NetReference_DeprecatedClassesAreKept) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    ClientSide client(types);
+    const uint32 connection = Connect(server);
+    auto root = server.Make<ReplicatedReferences>();
+    const NetObjectId id = Register(server, {.root = root.Handle()});
+    TypeSchema deprecated = GeneratedType<ReplicatedModelChild>::Schema();
+    deprecated.flags |= static_cast<uint32>(TypeFlags::Deprecated);
+    REQUIRE(types.types.RegisterRevision(types.modelChildToken, deprecated,
+                                         GeneratedType<ReplicatedModelChild>::Ops()));
+    server.Get(root).kind = ClassRef<ReplicatedModel>(TypeIdOf<ReplicatedModelChild>());
+    server.Mark(root.Handle(), "kind");
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    const ReplicatedReferences* copy = client.Get<ReplicatedReferences>(id);
+    REQUIRE(copy != nullptr);
+    CHECK(copy->kind.Id() == TypeIdOf<ReplicatedModelChild>());
+    CHECK(client.stats.Total(StatReplApplyRejected) == 0);
+}
+
+// 같은 잘못이 되풀이돼도 로그를 채우지 않는다. 수는 계속 센다.
+TEST(NetReference_RejectionsAreReportedALimitedNumberOfTimes) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    ClientSide client(types);
+    const uint32 connection = Connect(server);
+    auto root = server.Make<ReplicatedReferences>();
+    (void)Register(server, {.root = root.Handle()});
+    LogCounter logs(types.allocator);
+    constexpr uint32 Rounds = 100;
+    constexpr uint32 Reported = 64;
+    for (uint32 round = 0; round < Rounds; ++round) {
+        server.Get(root).kind = ClassRef<ReplicatedModel>(Guid{91, round + 1});
+        server.Mark(root.Handle(), "kind");
+        server.Pass();
+        (void)Deliver(server, client, connection);
     }
 
-    Result<void> Flush() noexcept override {
-        return Result<void>::Success();
-    }
+    CHECK(client.stats.Total(StatReplApplyRejected) == Rounds);
+    CHECK(logs.errors == Reported + 1); // 더는 남기지 않는다는 것까지
+    CHECK(client.replication.ObjectCount() == 1);
 
-    uint32 warnings = 0;
-};
+    // 처음부터 다시 받으면 다시 알린다.
+    client.replication.Clear(client.context);
+    ClientSide again(types);
+    const uint32 next = Connect(server);
+    (void)Deliver(server, again, next);
+    CHECK(logs.errors == Reported + 2);
+    again.replication.Clear(again.context);
+    server.replication.RemoveConnection(next);
+    const uint32 last = Connect(server);
+    (void)Deliver(server, again, last);
+    CHECK(logs.errors == Reported + 3);
+}
+
+// 한 까닭의 로그가 넘쳐도 다른 까닭은 남는다.
+TEST(NetReference_EachKindOfRejectionIsReported) {
+    ReplicationTypes types;
+    ClientSide client(types);
+    NetClientReferences references(client.replication, client.registry, client.host.access, 8, 8);
+    LogCounter logs(types.allocator);
+    constexpr NetApplyRejection Rejections[] = {
+        NetApplyRejection::Class, NetApplyRejection::Reference, NetApplyRejection::Field};
+    for (uint32 pass = 1; pass <= 2; ++pass) {
+        logs.errors = 0;
+        for (const NetApplyRejection rejection : Rejections) {
+            uint32 reported = 0;
+            for (uint32 round = 0; round < 200; ++round) {
+                reported += references.ShouldReport(rejection) ? 1 : 0;
+            }
+
+            CHECK(reported == 64);
+        }
+
+        CHECK(logs.errors == 3); // 까닭마다 더는 남기지 않는다고 한 번 알린다
+        references.Reset();
+    }
+}
 
 TEST(NetReference_UnreplicatedTypesAreReportedOnce) {
     ReplicationTypes types;
     REQUIRE(GeneratedType<ReplicatedOwner>::Register(types.types));
-    WarningCounter sink;
-    LogSystemConfig config;
-    config.mode = LogMode::Sync;
-    LogSystem logs(types.allocator, config);
-    REQUIRE(logs.AddSink(sink));
-    REQUIRE(logs.Start());
-    LogInstallScope installed(logs);
+    LogCounter logs(types.allocator);
     ServerSide server(types);
     auto from = server.Make<ReplicatedReferences>();
     auto first = server.Make<ReplicatedOwner>();
@@ -945,13 +1059,13 @@ TEST(NetReference_UnreplicatedTypesAreReportedOnce) {
     // 곧 등록할 수도 있는 객체는 알리지 않는다.
     Point(server, from, later.Handle());
     server.Pass();
-    CHECK(sink.warnings == 0);
+    CHECK(logs.warnings == 0);
     Point(server, from, first.Handle());
     server.Pass();
-    CHECK(sink.warnings == 1);
+    CHECK(logs.warnings == 1);
     Point(server, from, second.Handle());
     server.Pass();
-    CHECK(sink.warnings == 1);
+    CHECK(logs.warnings == 1);
 }
 
 // 읽거나 쓰는 동안 어느 할당이 실패해도 다시 하면 같아진다.
@@ -1030,7 +1144,7 @@ TEST(NetReference_AllocationFailuresRecover) {
 
         CHECK((PointsNowhere(client, ids[0]) && PointsNowhere(client, ids[1])));
         CHECK(client.replication.UnresolvedReferences() == 0);
-        client.replication.Clear();
+        client.replication.Clear(client.context);
         CHECK(client.replication.UnresolvedReferences() == 0);
     }
 
@@ -1151,7 +1265,7 @@ TEST(NetReference_BrokenFramesAreRejected) {
         CHECK((error == ErrorCode::None || error == ErrorCode::CorruptData));
         rejected += error == ErrorCode::CorruptData ? 1 : 0;
         CHECK(victim.replication.ApplyPending(victim.context) == 0);
-        victim.replication.Clear();
+        victim.replication.Clear(victim.context);
         CHECK((victim.replication.Store().Count() == 0 &&
                victim.replication.UnresolvedReferences() == 0));
     }
