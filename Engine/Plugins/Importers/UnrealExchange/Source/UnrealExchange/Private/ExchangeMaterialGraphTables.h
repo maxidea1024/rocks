@@ -334,73 +334,54 @@ constexpr ParameterClass ParameterClasses[] = {
      {"DefaultR", "DefaultG", "DefaultB", "DefaultA"}},
 };
 
-// 머티리얼 출력 칸이 가는 곳이다(6).
-enum class OutputTarget : uint8 {
-    // SurfaceFromShadingModel 입력(domain이 Surface·DeferredDecal일 때).
-    Surface,
-    // Material.Output 입력.
-    Output,
-    // 둘 다(Opacity — UE는 표면 쪽 Opacity도 읽는다).
-    Both,
-    // FrontMaterial(Substrate 모드의 표면 — 8.8절 8번 3).
-    Front
-};
-
-// domain 변환 노드가 바로 받는 칸이다(Surface·DeferredDecal 밖의 domain).
-enum class DomainInput : uint8 {
-    None,
-    Emissive,
-    Opacity,
-    BaseColor,
-    Subsurface,
-    Occlusion
-};
-
+// 머티리얼 출력 칸과 그 칸이 가는 Material.Output 핀이다(6). 이름이 같은 칸이 대부분이다.
 struct OutputSlot {
     StringView ueName;
     StringView pin;
-    OutputTarget target;
-    DomainInput domainInput;
-    // UE가 상수를 쓰지 않는 칸이다(WPO·Anisotropy·PDO·Displacement — MaterialShared.cpp:635-647).
+    // UE가 상수를 쓰지 않는 칸이다(MaterialOutputPinInfo::valueEditable이 거짓인 핀 — WPO·
+    // Anisotropy·PDO·Displacement는 MaterialShared.cpp:635-647, CustomizedUVs는 연결만 본다).
     bool constantIgnored;
 };
 
-constexpr StringView OpacitySlot = "Opacity";
 constexpr StringView AttributesSlot = "MaterialAttributes";
 constexpr StringView FrontSlot = "FrontMaterial";
 constexpr StringView ShadingModelSlot = "ShadingModelFromMaterialExpression";
+constexpr StringView SubsurfaceColorSlot = "SubsurfaceColor";
+// TwoSidedFoliage 머티리얼의 연결 없는 SubsurfaceColor 값이다(UE CompileDefaultValue).
+constexpr float FoliageSubsurfaceColor[] = {0.0f, 0.0f, 0.0f};
 
+// 행 순서를 바꾸지 않는다(MaterialBakedFallback의 값이 행 번호다).
 constexpr OutputSlot OutputSlots[] = {
-    {"BaseColor", "BaseColor", OutputTarget::Surface, DomainInput::BaseColor, false},
-    {"Metallic", "Metallic", OutputTarget::Surface, DomainInput::None, false},
-    {"Specular", "Specular", OutputTarget::Surface, DomainInput::None, false},
-    {"Roughness", "Roughness", OutputTarget::Surface, DomainInput::None, false},
-    {"Anisotropy", "Anisotropy", OutputTarget::Surface, DomainInput::None, true},
-    {"EmissiveColor", "EmissiveColor", OutputTarget::Surface, DomainInput::Emissive, false},
-    {"Normal", "Normal", OutputTarget::Surface, DomainInput::None, false},
-    {"Tangent", "Tangent", OutputTarget::Surface, DomainInput::None, false},
-    {"SubsurfaceColor", "SubSurfaceColor", OutputTarget::Surface, DomainInput::Subsurface, false},
-    {"ClearCoat", "ClearCoat", OutputTarget::Surface, DomainInput::None, false},
-    {"ClearCoatRoughness", "ClearCoatRoughness", OutputTarget::Surface, DomainInput::None, false},
-    {ShadingModelSlot, "ShadingModel", OutputTarget::Surface, DomainInput::None, false},
-    {OpacitySlot, "Opacity", OutputTarget::Both, DomainInput::Opacity, false},
-    {"OpacityMask", "OpacityMask", OutputTarget::Output, DomainInput::None, false},
-    {"AmbientOcclusion", "AmbientOcclusion", OutputTarget::Output, DomainInput::Occlusion, false},
-    {"WorldPositionOffset", "WorldPositionOffset", OutputTarget::Output, DomainInput::None, true},
-    {"PixelDepthOffset", "PixelDepthOffset", OutputTarget::Output, DomainInput::None, true},
-    {"Refraction", "Refraction", OutputTarget::Output, DomainInput::None, false},
-    {"Displacement", "Displacement", OutputTarget::Output, DomainInput::None, true},
-    {"SurfaceThickness", "SurfaceThickness", OutputTarget::Output, DomainInput::None, false},
-    {"CustomizedUVs[0]", "CustomizedUv0", OutputTarget::Output, DomainInput::None, false},
-    {"CustomizedUVs[1]", "CustomizedUv1", OutputTarget::Output, DomainInput::None, false},
-    {"CustomizedUVs[2]", "CustomizedUv2", OutputTarget::Output, DomainInput::None, false},
-    {"CustomizedUVs[3]", "CustomizedUv3", OutputTarget::Output, DomainInput::None, false},
-    {"CustomizedUVs[4]", "CustomizedUv4", OutputTarget::Output, DomainInput::None, false},
-    {"CustomizedUVs[5]", "CustomizedUv5", OutputTarget::Output, DomainInput::None, false},
-    {"CustomizedUVs[6]", "CustomizedUv6", OutputTarget::Output, DomainInput::None, false},
-    {"CustomizedUVs[7]", "CustomizedUv7", OutputTarget::Output, DomainInput::None, false},
-    {AttributesSlot, "Attributes", OutputTarget::Output, DomainInput::None, false},
-    {FrontSlot, {}, OutputTarget::Front, DomainInput::None, false},
+    {"BaseColor", "BaseColor", false},
+    {"Metallic", "Metallic", false},
+    {"Specular", "Specular", false},
+    {"Roughness", "Roughness", false},
+    {"Anisotropy", "Anisotropy", true},
+    {"EmissiveColor", "EmissiveColor", false},
+    {"Normal", "Normal", false},
+    {"Tangent", "Tangent", false},
+    {"SubsurfaceColor", "SubsurfaceColor", false},
+    {"ClearCoat", "CustomData0", false},
+    {"ClearCoatRoughness", "CustomData1", false},
+    {ShadingModelSlot, "ShadingModel", true},
+    {"Opacity", "Opacity", false},
+    {"OpacityMask", "OpacityMask", false},
+    {"AmbientOcclusion", "AmbientOcclusion", false},
+    {"WorldPositionOffset", "WorldPositionOffset", true},
+    {"PixelDepthOffset", "PixelDepthOffset", true},
+    {"Refraction", "Refraction", false},
+    {"Displacement", "Displacement", true},
+    {"SurfaceThickness", "SurfaceThickness", false},
+    {"CustomizedUVs[0]", "CustomizedUv0", true},
+    {"CustomizedUVs[1]", "CustomizedUv1", true},
+    {"CustomizedUVs[2]", "CustomizedUv2", true},
+    {"CustomizedUVs[3]", "CustomizedUv3", true},
+    {"CustomizedUVs[4]", "CustomizedUv4", true},
+    {"CustomizedUVs[5]", "CustomizedUv5", true},
+    {"CustomizedUVs[6]", "CustomizedUv6", true},
+    {"CustomizedUVs[7]", "CustomizedUv7", true},
+    {AttributesSlot, "Attributes", true},
+    {FrontSlot, "Surface", true},
 };
 
 // Substrate 모드에서 domain이 읽는 출력 칸이다(8.8절 8번 3 — UE IsPropertyActive_Internal의

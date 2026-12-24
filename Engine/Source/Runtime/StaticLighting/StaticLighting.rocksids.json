@@ -255,6 +255,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LightmapInstanceEntry::owner",
+      "id": "09e026350be142209d591b578c1d2b64",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightmapInstanceEntry::ownerIsPlacement",
+      "id": "b69fad44a9d742fd9ca6c0747c01cbda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LightmapInstanceEntry::relevantStaticLights",
       "id": "ce37c8ddfdb24e399fe06cd3fc716c05",
       "aliases": [],

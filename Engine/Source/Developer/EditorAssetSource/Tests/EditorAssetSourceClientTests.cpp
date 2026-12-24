@@ -202,13 +202,13 @@ TEST(EditorAssetSource_ClientClosureClassifier) {
     source.DestroyClient(client);
 }
 
-// Soft → Leaf인 Linker(TestAsset)를 장면에 더하고 색인을 다시 만든다(원천 Initialize 전에).
-bool AddSoftLinker(SourceScene& scene) noexcept {
+// Soft → target인 Linker(TestAsset)를 장면에 더하고 색인을 다시 만든다(원천 Initialize 전에).
+bool AddSoftLinker(SourceScene& scene, uint64 target = LeafId) noexcept {
     RootRef<Package> package;
     ObjectRegistry& registry = *scene.env.source;
     const ObjectHandle linker = MakeAsset<TestAsset>(registry, LinkerId, package);
     TestAsset* value = Pointer<TestAsset>(registry, linker);
-    if (value == nullptr || !value->soft.TryAssign(FixedId(LeafId), "")) {
+    if (value == nullptr || !value->soft.TryAssign(FixedId(target), "")) {
         return false;
     }
 
@@ -235,8 +235,8 @@ public:
     }
 };
 
-// Linker를 Begin한 뒤 Leaf를 Begin해 기록 수가 pendingAfterLeaf인지 본다(모두 놓고 끝낸다).
-bool LeafJoinsLinker(SourceScene& scene, usize pendingAfterLeaf) noexcept {
+// Linker를 Begin한 뒤 other를 Begin해 기록 수가 pendingAfterOther인지 본다(모두 놓고 끝낸다).
+bool JoinsLinker(SourceScene& scene, usize pendingAfterOther, uint64 other = LeafId) noexcept {
     EditorAssetSource source;
     if (!source.Initialize(scene.Config())) {
         return false;
@@ -250,14 +250,14 @@ bool LeafJoinsLinker(SourceScene& scene, usize pendingAfterLeaf) noexcept {
     EditorAssetSourceClient& client = *created.Value();
     auto linker = client.Begin(FixedId(LinkerId), LoadPriority::Normal);
     const bool linkerAlone = linker && Tables(source, 1, 1);
-    auto leaf = client.Begin(FixedId(LeafId), LoadPriority::Normal);
-    const bool matched = linkerAlone && leaf && Tables(source, 2, pendingAfterLeaf);
+    auto second = client.Begin(FixedId(other), LoadPriority::Normal);
+    const bool matched = linkerAlone && second && Tables(source, 2, pendingAfterOther);
     if (linker) {
         client.Release(linker.Value());
     }
 
-    if (leaf) {
-        client.Release(leaf.Value());
+    if (second) {
+        client.Release(second.Value());
     }
 
     const bool released = Tables(source, 0, 0);
@@ -275,7 +275,7 @@ TEST(EditorAssetSource_ClientClosureFollow) {
         REQUIRE(plainEnv.Ready());
         SourceScene scene(plainEnv, "source-client-follow-default");
         REQUIRE(scene.ready && AddSoftLinker(scene));
-        CHECK(LeafJoinsLinker(scene, 2));
+        CHECK(JoinsLinker(scene, 2));
     }
 
     AssetEnv env;
@@ -284,7 +284,37 @@ TEST(EditorAssetSource_ClientClosureFollow) {
     REQUIRE(scene.ready && AddSoftLinker(scene));
     ClientFollowLeafProcessor followLeaf;
     REQUIRE(scene.project.processors.Register(IdOf<TestAsset>(), followLeaf));
-    CHECK(LeafJoinsLinker(scene, 1));
+    CHECK(JoinsLinker(scene, 1));
+}
+
+// Linker가 Hub를 거쳐 가게 하는 처리기다.
+class ClientThroughHubProcessor final : public CookProcessor {
+public:
+    NuggetProcessorId Identity() const noexcept override {
+        return DefaultCookProcessorId;
+    }
+
+    CookDependencyRule
+    ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile&,
+                           const PackageDependencyEntry& dependency) const noexcept override {
+        return entry.id == FixedId(LinkerId) && dependency.asset == FixedId(HubId)
+                   ? CookDependencyRule::Through
+                   : CookDependencyRule::Default;
+    }
+};
+
+// 거쳐 가는 Hub는 준비 폐포에 없어 새 기록이고, Hub의 Hard 의존 Leaf는 폐포에 들어 Linker 기록에
+// 붙는다.
+TEST(EditorAssetSource_ClientClosureThrough) {
+    for (const uint64 other : {HubId, LeafId}) {
+        AssetEnv env;
+        REQUIRE(env.Ready());
+        SourceScene scene(env, "source-client-through");
+        REQUIRE((scene.ready && AddSoftLinker(scene, HubId)));
+        ClientThroughHubProcessor throughHub;
+        REQUIRE(scene.project.processors.Register(IdOf<TestAsset>(), throughHub));
+        CHECK(JoinsLinker(scene, other == HubId ? 2 : 1, other));
+    }
 }
 
 // Begin 오류는 표를 바꾸지 않는다: 색인에 없음 NotFound, 같은 id 파일 둘 AlreadyExists, EditorOnly

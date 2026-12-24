@@ -527,10 +527,14 @@ void NumericEntryBox::SyncFieldVisibility() noexcept {
 
 Result<void> NumericEntryBox::RefreshText() noexcept {
     // 치는 중에는 글자를 바꾸지 않는다.
-    if (!text_ || text_->Editor().IsFocused()) {
-        return Result<void>::Success();
-    }
+    return !text_ || text_->Editor().IsFocused() ? Result<void>::Success() : WriteShownText();
+}
 
+Result<void> NumericEntryBox::RevertText() noexcept {
+    return text_ ? WriteShownText() : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+Result<void> NumericEntryBox::WriteShownText() noexcept {
     String text(allocator_);
     if (value_) {
         auto formatted = FormatNumberWithUnit(value_.Value(), FormatOptions(), units_, text);
@@ -779,9 +783,12 @@ Result<void> NumericEntryBox::Arrange(const Geometry& geometry) noexcept {
 
     const bool inside = label_ && labelLocation_ == NumericLabelLocation::Inside;
     if (label_ && !inside) {
+        // 바깥 레이블은 칸의 글자와 같은 높이가 되게 세로 가운데에 둔다.
         const Vec2 desired = label_->GetDesiredSize();
-        auto placed = Place(*label_, self, x + labelPadding_.x, labelPadding_.y, desired.x,
-                            size.y - labelPadding_.y - labelPadding_.w);
+        const float room = math::Max(size.y - labelPadding_.y - labelPadding_.w, 0.0f);
+        const float height = math::Min(desired.y, room);
+        auto placed = Place(*label_, self, x + labelPadding_.x,
+                            labelPadding_.y + (room - height) * 0.5f, desired.x, height);
         if (!placed) {
             return placed;
         }

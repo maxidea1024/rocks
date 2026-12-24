@@ -239,6 +239,12 @@ TEST(PlumeCompiler_CompileKeyFlagsAndValues) {
     CHECK(!KeySame(trimmed, KeyOf(env, system, emitters)));
     emitters[0].rendererAttributes = Span<const Name>();
     system.trim = false;
+    // 렌더러 이전 값 목록은 다듬기를 끈 채로도 키를 바꾼다(layout을 바꾸므로 — 10.12.4절).
+    const Name previous[] = {env.Intern("Particles.Previous.Age")};
+    emitters[0].rendererPreviousAttributes = previous;
+    CHECK(!KeySame(base, KeyOf(env, system, emitters)));
+    emitters[0].rendererPreviousAttributes = Span<const Name>();
+    CHECK(KeySame(base, KeyOf(env, system, emitters)));
 
     const Array<uint8> one = FloatBytes({KeyValueOne});
     const Array<uint8> two = FloatBytes({KeyValueTwo});

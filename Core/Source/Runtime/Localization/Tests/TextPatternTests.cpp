@@ -36,6 +36,11 @@ static_assert(!Check("{Count, plural, =0 {none} one {# item} other {# items}}").
 static_assert(!Check("{Place, selectordinal, one {#st} two {#nd} few {#rd} other {#th}}").Failed());
 static_assert(!Check("{Gender, select, female {her} male {his} other {their}}").Failed());
 static_assert(!Check("{Year, number, ::group-off} { Count , number }").Failed());
+static_assert(!Check("{Ratio, number, percent}{Ratio ,number , percent }").Failed());
+static_assert(
+    !Check("{When, date}{When, date, short}{When, date, medium}{When, date, long}"
+           "{When, date, full}{When, time}{When, time, short}{When , time , medium }{When}")
+         .Failed());
 static_assert(!Check("{Name}{Name, josa, \xEC\x9D\x84}").Failed());
 static_assert(Fails("a}", TextPatternError::UnmatchedCloseBrace, 1));
 static_assert(Fails("a {Name", TextPatternError::UnclosedArgument, 7));
@@ -44,8 +49,23 @@ static_assert(Fails("{Na_me}", TextPatternError::InvalidArgumentName, 3));
 static_assert(Fails("{Name x}", TextPatternError::InvalidArgumentSyntax, 6));
 static_assert(Fails("{N, pluralX, other {a}}", TextPatternError::UnknownArgumentType, 4));
 static_assert(Fails("{Name;}", TextPatternError::InvalidArgumentSyntax, 5));
-static_assert(Fails("{Name, date}", TextPatternError::UnknownArgumentType, 7));
-static_assert(Fails("{Name, number, percent}", TextPatternError::InvalidNumberStyle, 15));
+static_assert(Fails("{Name, duration}", TextPatternError::UnknownArgumentType, 7));
+static_assert(Fails("{Name, number, ::percent}", TextPatternError::InvalidNumberStyle, 15));
+static_assert(Fails("{Name, number, percents}", TextPatternError::InvalidNumberStyle, 15));
+static_assert(Fails("{Name, number, }", TextPatternError::InvalidNumberStyle, 15));
+static_assert(Fails("{Name, number, percent x}", TextPatternError::InvalidNumberStyle, 23));
+static_assert(Fails("{When, date, tiny}", TextPatternError::InvalidDateTimeStyle, 13));
+static_assert(Fails("{When, date, ::yMMMd}", TextPatternError::InvalidDateTimeStyle, 13));
+static_assert(Fails("{When, date, }", TextPatternError::InvalidDateTimeStyle, 13));
+static_assert(Fails("{When, date short}", TextPatternError::InvalidDateTimeStyle, 12));
+static_assert(Fails("{When, time, long}", TextPatternError::InvalidDateTimeStyle, 13));
+static_assert(Fails("{When, time, full}", TextPatternError::InvalidDateTimeStyle, 13));
+static_assert(Fails("{When, date", TextPatternError::UnclosedArgument, 11));
+static_assert(Fails("{N, date} {N, number}", TextPatternError::ConflictingArgumentKinds, 11));
+static_assert(Fails("{N, plural, other {a}} {N, time}", TextPatternError::ConflictingArgumentKinds,
+                    24));
+static_assert(Fails("{N, date} {N, select, other {b}}", TextPatternError::ConflictingArgumentKinds,
+                    11));
 static_assert(Fails("{N, plural, single {a} other {b}}", TextPatternError::InvalidSelector, 12));
 static_assert(Fails("{N, select, =1 {a} other {b}}", TextPatternError::InvalidSelector, 12));
 static_assert(Fails("{N, plural, one {a} one {b} other {c}}", TextPatternError::DuplicateSelector,

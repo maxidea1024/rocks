@@ -481,6 +481,7 @@ TEST(NetConnection_RetriedFramesAreLostButNotViolations) {
     NetConnection* server = pair.ServerConnection();
     REQUIRE(server != nullptr);
     CHECK(server->Stats().Total(StatConnViolations) == 0);
+    CHECK(server->Stats().Total(StatConnRecvRetried) == 3);
     CHECK(pair.client.delivered == 2 && pair.client.lost == 3 && pair.server.frames == 2);
 }
 

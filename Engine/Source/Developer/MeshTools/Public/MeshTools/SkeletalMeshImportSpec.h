@@ -49,8 +49,12 @@ struct SkeletalMeshImportSpec {
     // 스켈레톤을 만들며 임포트). 아니면 그 스켈레톤에 메시 본을 맞춘다(모자란 본은 EditAsset으로
     // 더한다 — 묶음 구성원 스켈레톤이면 실패, 6.7.3절 3).
     AssetId skeleton{};
-    // 재임포트에서도 설정(LOD 설정·가중치 프로필 설정·소켓·bounds 확장·minLod·virtualGeometry·천)을
-    // 명세 값으로 바꾼다. 거짓이면 재임포트가 옛 설정을 보존한다(UE와 같다).
+    // 메시의 물리 에셋이다(SkeletalMesh::physicsAsset — null이면 비움). 재임포트에서
+    // replaceSettingsOnReimport가 거짓이면 버리고 옛 참조를 둔다.
+    AssetId physicsAsset{};
+    // 재임포트에서도 설정(LOD 설정·가중치 프로필 설정·소켓·bounds
+    // 확장·minLod·virtualGeometry·천·물리 에셋)을 명세 값으로 바꾼다. 거짓이면 재임포트가 옛 설정을
+    // 보존한다(UE와 같다).
     bool replaceSettingsOnReimport = false;
 };
 

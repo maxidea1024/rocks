@@ -76,6 +76,8 @@ public:
     Frame* BoxFrame() const noexcept;
 
     Text DefaultAccessibleText() const noexcept override;
+    // 누르면 편집을 시작한다(메뉴 생성기는 겹침 알림에만 쓴다).
+    AccessibleActions GetAccessibleActions() const noexcept override;
     bool OnPreviewKeyChord(uint32 user, const input::InputEvent& event,
                            KeyChord chord) noexcept override;
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;

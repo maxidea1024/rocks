@@ -1,5 +1,6 @@
 #pragma once
 
+#include <NetReplication/NetReferenceIndex.h>
 #include <NetReplication/NetStateStore.h>
 #include <Object/NetDirtySink.h>
 #include <Object/ObjectAccessContext.h>
@@ -59,14 +60,34 @@ public:
     // 복제를 끝내고 상태를 버린다. 없는 객체면 아무것도 하지 않는다. 회수되는 객체는 스스로 빠진다.
     ROCKS_NETREPLICATION_API void Remove(ObjectHandle object) noexcept;
 
+    // 지금 값을 담는다. Changed에는 들지 않는다. 처음 상태조차 다 담지 못했으면(담기 전에 파괴
+    // 요청됐거나 메모리가 없다) 빼고(LostCount) 거짓을 돌려준다. Finish 앞에 부른다. 그러지 않으면
+    // 받는 쪽에 객체에 없던 값이 간다. revision의 규칙은 Finish와 같다.
+    ROCKS_NETREPLICATION_API bool CaptureNow(ObjectHandle object, uint32 revision,
+                                             const NetValueContext& context) noexcept;
+
+    // 마지막 값을 담고 등록을 푼다. 상태는 저장소에 남고 부른 쪽이 NetStateStore::Remove로 버린다.
+    // 바뀐 필드의 순번은 revision이다(지난 Capture의 순번보다 커야 한다). 이미 파괴 요청된
+    // 객체면 전에 담은 값이 남는다. 없는 객체면 IsValid()가 거짓이다.
+    ROCKS_NETREPLICATION_API NetStateRef Finish(ObjectHandle object, uint32 revision,
+                                                const NetValueContext& context) noexcept;
+
     // 없으면 IsValid()가 거짓이다. 핫 리로드로 타입이 바뀐 객체는 자리가 달라진다.
     ROCKS_NETREPLICATION_API NetStateRef Find(ObjectHandle object) const noexcept;
+
+    // 이 Registry 자리의 객체를 담고 있는지다. 회수된 객체의 자리는 다른 객체가 다시 쓴다.
+    ROCKS_NETREPLICATION_API bool IsSlotUsed(uint32 slot) const noexcept;
 
     // 모든 필드를 다음 패스에 다시 양자화하게 한다.
     ROCKS_NETREPLICATION_API void MarkAllDirty(ObjectHandle object) noexcept;
 
+    // object를 가리키는 필드를 모두 다음 패스에 다시 양자화하게 한다. object의 번호가 생기거나
+    // 없어졌을 때 부른다.
+    ROCKS_NETREPLICATION_API void MarkUsers(ObjectHandle object) noexcept;
+
     // dirty 필드를 양자화하고 값이 바뀐 필드에 revision을 적는다. revision은 부를 때마다 커야 하고
     // 0과 NetRevisionPending은 쓸 수 없다. 파괴 요청된 객체는 건너뛴다(마지막 상태가 남는다).
+    // 처음 상태를 담기 전이었으면 뺀다(LostCount).
     // 양자화를 거절한 필드(상한을 넘은 문자열 등)는 이전 상태가 남고 값이 다시 쓰일 때까지 두며,
     // 메모리가 없어 실패한 필드는 dirty로 남아 다음 패스에 다시 한다.
     //
@@ -96,6 +117,13 @@ public:
     ROCKS_NETREPLICATION_API Result<uint32> VerifyDirty(uint32 portion,
                                                         const NetValueContext& context) noexcept;
 
+    // 빼지 않았는데 상태를 잃은 객체의 수다: 회수되었거나, 처음 상태를 담기 전에 파괴
+    // 요청됐거나, 타입을 다시 읽지 못했거나, CaptureNow가 메모리가 없어 처음 상태를 다 담지 못했다.
+    // 늘기만 한다. 커졌으면 등록한 쪽이 Find로 없어진 것을 찾아 정리한다.
+    uint32 LostCount() const noexcept {
+        return lostCount_;
+    }
+
 private:
     void OnNetFieldDirty(ObjectHandle object, uint32 field) noexcept override;
     void OnNetObjectReclaimed(ObjectHandle object) noexcept override;
@@ -103,8 +131,18 @@ private:
 
     Result<SharedPtr<const NetTypeSchema>> SchemaOf(ObjectHandle object) noexcept;
     Result<void> CaptureBaseline(NetStateRef ref, const NetValueContext& context) noexcept;
-    void CaptureObject(NetStateRef ref, const Object& object, const NetValueContext& context,
+    // 생겼거나 값이 바뀌었는지를 돌려준다.
+    bool CaptureObject(NetStateRef ref, const Object& object, const NetValueContext& context,
                        NetCaptureResult& result) noexcept;
+    // 필드 하나를 양자화하고 그것이 가리키는 대상을 적는다. 적지 못하면 recorded가 거짓이고 그
+    // 필드는 다음에 다시 해야 한다.
+    Result<bool> QuantizeField(NetStateRef ref, const Object& object, usize field,
+                               NetValueContext& context, bool& recorded) noexcept;
+    // 표시된 필드를 다시 읽는다. 있는 객체에서 읽지 못한 것이 있으면 거짓이다.
+    bool Reread(NetStateRef ref, uint32 revision, const NetValueContext& context) noexcept;
+    // 처음 상태를 담지 못한 채 없어졌으면 뺀다.
+    bool DropIfLost(ObjectHandle object) noexcept;
+    void Discard(NetStateRef ref) noexcept;
     uint32 VerifyObject(NetStateRef ref, const Object& object,
                         const NetValueContext& context) noexcept;
     void DropChanged(NetStateRef ref) noexcept;
@@ -117,7 +155,11 @@ private:
     // Registry 슬롯 번호로 찾는 자리다. 세대는 store의 Object와 비교한다.
     Array<NetStateRef> refs_;
     Array<NetStateRef> changed_;
+    NetReferenceIndex uses_;
+    // 지금 양자화하는 필드의 대상이다.
+    Array<NetReferenceTarget> targets_;
     uint32 lastRevision_ = 0;
+    uint32 lostCount_ = 0;
     // VerifyDirty가 다음에 볼 refs_의 자리다.
     usize verifyNext_ = 0;
 };

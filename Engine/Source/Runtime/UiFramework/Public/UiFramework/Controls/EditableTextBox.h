@@ -85,6 +85,9 @@ public:
     void ApplyStyles(const UiHostServices& host) noexcept override;
     // 상자에 준 초점은 안쪽 편집기가 받는다(UE SEditableTextBox::OnFocusReceived).
     SharedPtr<Element> FocusDelegate() const noexcept override;
+    // 편집 칸이다. 접근성 트리에서는 안쪽 편집기와 한 노드가 되고, 이 상자에 정한 이름을 편집기가
+    // 이어받는다(Docs/Design/UiToolkit 53.14.3절).
+    AccessibleRole GetAccessibleRole() const noexcept override;
 
 protected:
     ColorRef PaintForegroundColor(bool disabled) const noexcept override;

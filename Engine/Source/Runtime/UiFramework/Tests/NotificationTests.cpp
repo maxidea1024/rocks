@@ -49,6 +49,19 @@ Text NotificationText(TextId id, const char* source) noexcept {
     return MakeTestLocalizedText(id, NotificationTextRevision, source);
 }
 
+// 받은 문구를 줄바꿈으로 이어 두는 알림 서비스다.
+class NotificationAnnouncements final : public AnnouncementService {
+public:
+    explicit NotificationAnnouncements(Allocator& allocator) noexcept : heard(allocator) {
+    }
+
+    void Announce(StringView text) noexcept override {
+        CHECK(heard.TryAppend(text) && heard.TryAppend("\n"));
+    }
+
+    String heard;
+};
+
 // 독일어 번역 셋을 가진 문맥이다.
 TextContextSnapshot NotificationGermanContext() noexcept {
     const CatalogEntry entries[] = {
@@ -187,6 +200,19 @@ TEST(UiFramework_NotificationListStacksNewestAtBottomRight) {
     bad.fadeInDuration = -1;
     CHECK(list.AddNotification(Move(bad)).Error() == ErrorCode::InvalidArgument);
     CHECK(list.Count() == 2);
+}
+
+// 새 알림은 초점이 가지 않으므로 문구와 덧붙은 문구를 판독기에 알린다(53.14.5절).
+TEST(UiFramework_NotificationIsAnnounced) {
+    NotificationBench bench;
+    REQUIRE(bench.Build());
+    auto service = SharedPtr<NotificationAnnouncements>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(service && bench.app.SetAnnouncementService(service.Value()));
+    REQUIRE(bench.list->AddNotification(bench.Info("Build finished")));
+    NotificationInfo info = bench.Info("Saved");
+    info.subText = Text::FromValue("12 assets");
+    REQUIRE(bench.list->AddNotification(Move(info)));
+    CHECK(service.Value()->heard.View() == "Build finished\nSaved\n12 assets\n");
 }
 
 TEST(UiFramework_NotificationFadesInExpiresAndFadesOut) {

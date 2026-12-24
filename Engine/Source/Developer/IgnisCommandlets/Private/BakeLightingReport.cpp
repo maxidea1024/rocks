@@ -167,6 +167,14 @@ Result<void> BakeLightingReport::WriteStatistics(const LightBakeLevelStatistics&
         }
     }
 
+    if (level.streamingCells != 0) {
+        if (auto counted =
+                line.TryAppendFormat(", {} streaming cells with lightmaps", level.streamingCells);
+            !counted) {
+            return counted;
+        }
+    }
+
     if (auto ended = line.TryAppendFormat(", {} of {} texels invalid\n", level.invalidTexels,
                                           level.coveredTexels);
         !ended) {

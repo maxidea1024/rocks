@@ -46,7 +46,7 @@ constexpr usize BakedOutputCount = 9;
 
 } // namespace
 
-// asset-import-unreal: golden M_Golden의 새 임포트(그래프 노드 넷·traits·태그·기록 옵션), 다시
+// asset-import-unreal: golden M_Golden의 새 임포트(그래프 노드 셋·traits·태그·기록 옵션), 다시
 // 실행하면 재임포트. 닫힘에 든 PM_Golden도 함께 만든다(UX9b — 19.2절).
 TEST(UnrealExchangeMaterial_ImportCommand) {
     SystemAllocator allocator;
@@ -60,11 +60,11 @@ TEST(UnrealExchangeMaterial_ImportCommand) {
         const StringView run[] = {scene.bundle.View(), only.View(), scene.project.View()};
         CHECK(tool.Unreal(run) == 0);
         CHECK(tool.Out("asset-import-unreal: 2 created, 0 reimported, 0 failed, 0 skipped"));
-        // 설정·그래프(노드 넷 — 상수·파라미터·표면·출력)다.
+        // 설정·그래프(노드 셋 — 상수·파라미터·출력)다.
         const StringView info[] = {GoldenMaterialAsset, scene.project.View()};
         CHECK(tool.Info(info) == 0);
         CHECK(tool.Out("traits.domain=Surface") && tool.Out("graph.domain=Material") &&
-              tool.Out("type=Material.SurfaceFromShadingModel") &&
+              !tool.Out("type=Material.SurfaceFromShadingModel") &&
               tool.Out("type=Material.ScalarParameter") && tool.Out("type=Material.Constant3") &&
               tool.Out("type=Material.Output") && tool.Out("toPin=Roughness"));
         // 물리 재질 Hard 참조(19.3절 — 같은 실행의 PM_Golden).

@@ -112,7 +112,6 @@ Result<void> AssetPicker::BuildParts() noexcept {
     if (mode == AssetBrowserViewMode::Tiles) {
         auto tiles = SharedPtr<ui::TileView>::TryMake(allocator_, allocator_, *source_);
         if (tiles) {
-            tiles.Value()->SetSelectionOverlayEnabled(false);
             auto sized = tiles.Value()->SetTileWidth(AssetBrowserTileWidth, false);
             if (sized) {
                 sized = tiles.Value()->SetRowHeight(AssetBrowserTileHeight);
@@ -164,6 +163,8 @@ Result<void> AssetPicker::BuildParts() noexcept {
     }
 
     ui::ListView& list = *view.Value();
+    // 행이 바탕을 스스로 칠한다. 목록은 글자색만 준다.
+    list.SetRowPainting(ui::ListRowPainting::TextColor);
     list.SetSelectionMode(config_.selection == AssetPickerSelectionMode::Single
                               ? ui::ListSelectionMode::Single
                               : ui::ListSelectionMode::Multi);

@@ -290,22 +290,27 @@ ExpressionValue TypeChecker::CheckLoc(const CheckContext& context, uint32 node,
         const bool optional = IsOptional(valueType);
         const bool number = !optional && Numeric(valueType).kind != NumericKind::None;
         const bool text = !optional && (IsLanguage(valueType, "Text") || valueType == stringType_);
-        const bool fits = use == TextArgumentUse::Number ? number
-                          : use == TextArgumentUse::Text ? text
-                                                         : number || text;
+        // 날짜·시각 자리에 넘길 값 타입이 언어에 없다(현지화 5.7절).
+        bool fits = false;
+        StringView rule = "A date or time place takes a date, which scripts do not have yet.";
+        if (use == TextArgumentUse::Number) {
+            fits = number;
+            rule = "A number place (number, plural, selectordinal) takes a number.";
+        } else if (use == TextArgumentUse::Text) {
+            fits = text;
+            rule = "A select or josa place takes a Text or a string.";
+        } else if (use == TextArgumentUse::Any) {
+            fits = number || text;
+            rule = "A place takes a number, a Text or a string.";
+        }
+
         if (!fits) {
             StringBuilder<CompilationMessageInlineBytes> message(allocator_);
             message.Append("A value of type '");
             AppendDisplayType(message, valueType);
             message.AppendFormat("' cannot fill the argument '{}'.", argumentName);
             if (binder_.Succeeded(message)) {
-                Report(context, DiagnosticCode::LocArguments, valueNode, message.View(),
-                       use == TextArgumentUse::Number
-                           ? StringView("A number place (number, plural, selectordinal) takes a "
-                                        "number.")
-                       : use == TextArgumentUse::Text
-                           ? StringView("A select or josa place takes a Text or a string.")
-                           : StringView("A place takes a number, a Text or a string."),
+                Report(context, DiagnosticCode::LocArguments, valueNode, message.View(), rule,
                        optional ? StringView("Check it for null first.")
                                 : StringView("Pass a field of it, or a string such as "
                                              "\"${value}\"."));

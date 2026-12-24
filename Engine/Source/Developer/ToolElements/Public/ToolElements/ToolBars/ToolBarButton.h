@@ -53,6 +53,7 @@ public:
     Result<Text> BuildToolTipText() const noexcept;
 
     AccessibleState GetAccessibleState() const noexcept override;
+    AccessibleActions GetAccessibleActions() const noexcept override;
     Text DefaultAccessibleText() const noexcept override;
     ColorRef GetForegroundColor() const noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;

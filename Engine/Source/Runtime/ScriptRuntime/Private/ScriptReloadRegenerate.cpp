@@ -686,7 +686,7 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
     }
 #endif
 
-    // 반사 밖 native handle(Actor owner 등)은 처리기가 옮긴다(32.63절 c5d-D3). 쌍이 비어도(묶음을
+    // 반사 밖 native handle은 처리기가 옮긴다(32.63절 c5d-D3). 쌍이 비어도(묶음을
     // 모두 잃음) 부른다 — 장부 밖 listener가 끝난 객체를 가린다(32.80절 c6c-D5).
     regenerationHandler_->ReplaceHandles(pairs.View());
 

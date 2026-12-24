@@ -3,6 +3,7 @@
 #include <Base/TypeTraits.h>
 #include <Object/GeneratedFieldAccess.h>
 #include <Object/ObjectBatchPublish.h>
+#include <Object/OwnedReference.h>
 #include <Object/PathCursor.h>
 #include <Object/ValueCopy.h>
 #include <Platform/Fatal.h>
@@ -31,8 +32,8 @@ void PreparedReference::PublishAt(ObjectBatchPublish& batch, void* field, Object
 namespace rocks::detail {
 
 // 경로의 참조 멤버 쓰기 단일 지점이다(7.1절): StructRefArray 원소 안이면 그 원소 위치의 live
-// SetElementReference(컨테이너 기준 범위 검사 — 위치 오버로드는 ObjectRegistry의 private이고 이
-// 함수만 friend다), 아니면 소유 객체 저장소 안 주소의 SetReference다.
+// SetElementReference(컨테이너 기준 범위 검사), 아니면 소유 객체 저장소 안 주소의
+// SetReference다(Object/OwnedReference.h).
 // 비정규 null은 Registry가 ObjectHandle{}로 정규화한다. staged 객체는 트랜잭션의 staged 간선
 // 쓰기이고, 분리된 값에는 강한 참조 위치가 없다(Unsupported(NoPathAccess) — 리플렉션 B9i3c0).
 // 예외는 원소 추가 준비물이 소유한 게시 전 원소 블록이다(대상을 블록에 직접 쓴다 — 리플렉션 B9i5).
@@ -60,12 +61,11 @@ Result<void> SetPathMemberReference(PathCursor& cursor, ObjectRef<T>& field,
         return staged->SetReference(cursor.OwnerHandle(), field, target);
     }
 
-    if (const StructElementLocation* element = cursor.Element()) {
-        return cursor.Registry().SetElementReference(cursor.Access(), cursor.OwnerHandle(),
-                                                     *element, field, target);
-    }
-
-    return cursor.Registry().SetReference(cursor.Access(), cursor.OwnerHandle(), field, target);
+    return SetOwnedReference(RuntimeReferenceOwner{.registry = &cursor.Registry(),
+                                                   .access = &cursor.Access(),
+                                                   .object = cursor.OwnerHandle(),
+                                                   .element = cursor.Element()},
+                             field, target);
 }
 
 // 경로가 만드는 새 원소다: noexcept E(Allocator&)가 있으면 allocator를 넘기고 없으면 E()다(struct

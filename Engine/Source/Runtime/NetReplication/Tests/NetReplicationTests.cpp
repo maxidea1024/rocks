@@ -1,6 +1,7 @@
 #include "NetReplicationTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <NetTransport/NetReliableChannel.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 객체 레코드의 상태 기계와 State frame 시험이다(Docs/Design/GameNetworking 6.6·6.17·7.10절).
@@ -16,7 +17,7 @@ NetObjectId Register(ServerSide& server, const NetObjectDesc& desc) noexcept {
 }
 
 uint32 Connect(ServerSide& server) noexcept {
-    auto connection = server.replication.AddConnection();
+    auto connection = server.replication.AddConnection(0);
     CHECK(connection);
     return connection ? connection.Value() : 0;
 }
@@ -27,7 +28,7 @@ Span<const NetObjectId> One(const NetObjectId& id) noexcept {
 
 TEST(NetSchemaTable_NumbersFollowTheTypeIds) {
     ReplicationTypes types;
-    CHECK(types.table.Count() == 4);
+    CHECK(types.table.Count() == 8);
     for (uint32 number = 0; number < types.table.Count(); ++number) {
         CHECK(types.table.Find(types.table.At(number)->Type().Id()) == number);
     }
@@ -581,36 +582,229 @@ TEST(NetReplication_HugeObjectsDoNotStopTheOthers) {
         WritePacket(server, connection, packet, NetMaxBodyBytes / 2);
         CHECK(packet.bytes == 0 && packet.more && server.stats.Total(StatReplOversize) == 0);
 
-        CHECK(Deliver(server, client, connection, NetMaxBodyBytes) == 1);
-        CHECK(server.stats.Total(StatReplOversize) == 1);
+        // 어느 패킷에도 들어가지 않는 것은 메시지로 가고, 나머지는 바로 간다.
+        WritePacket(server, connection, packet, NetMaxBodyBytes);
+        CHECK(packet.itemCount == 1 && !packet.more);
+        CHECK(ReadPacket(client, packet.Body()) == ErrorCode::None);
+        Resolve(server, connection, packet, true);
         CHECK(client.Get<ReplicatedWriter>(ids[1]) != nullptr);
-        CHECK(client.replication.Find(ids[0]).IsNull());
-        CHECK(!server.replication.IsSettled(connection));
-        CHECK(Deliver(server, client, connection, NetMaxBodyBytes) == 0);
+        CHECK(client.replication.Find(ids[0]).IsNull() &&
+              !server.replication.IsSettled(connection));
+        TestMessages messages(types.allocator);
+        CHECK(server.replication.SendLargeRecords(connection, messages, server.context) == 1);
+        CHECK(server.replication.SendLargeRecords(connection, messages, server.context) == 0);
+        CHECK(server.stats.Total(StatReplLargeRecords) == 1);
 
-        // 줄어들면 나간다.
-        while (server.Get(huge).order.Size() > 2) {
-            REQUIRE(server.Get(huge).order.TryRemoveAt(server.Get(huge).order.Size() - 1));
-        }
-
+        // 확인될 때까지 이 객체의 다른 레코드는 나가지 않는다.
+        REQUIRE(server.Get(huge).order.TryPushBack(77));
         server.Pass();
+        WritePacket(server, connection, packet, NetMaxBodyBytes);
+        CHECK(packet.bytes == 0 && messages.Count() == 1);
+        CHECK(server.replication.SendLargeRecords(connection, messages, server.context) == 0);
+        CHECK(messages.DeliverNext(server, client, connection));
+        CHECK(client.Get<ReplicatedInventory>(ids[0])->order.Size() == 400);
         CHECK(Deliver(server, client, connection, NetMaxBodyBytes) == 1);
         CHECK(server.replication.IsSettled(connection));
+        CHECK(server.stats.Total(StatReplLargeRecords) == 1);
         CHECK(HasConverged(server, client, connection, ids));
-
-        // 보내지 못한 채 없어지면 남는 것이 없다.
-        auto other = server.Make<ReplicatedInventory>();
-        for (int32 value = 0; value < 400; ++value) {
-            REQUIRE(server.Get(other).order.TryPushBack(value));
-        }
-
-        const NetObjectId otherId = Register(server, {.root = other.Handle()});
-        server.Pass();
-        CHECK(Deliver(server, client, connection, NetMaxBodyBytes) == 0);
-        CHECK(!server.replication.IsSettled(connection));
-        server.replication.Unregister(otherId);
-        CHECK(server.replication.IsSettled(connection));
     }
+}
+
+TEST(NetReplication_LargeRecordsFollowTheObject) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    ClientSide client(types);
+    const uint32 connection = Connect(server);
+    auto root = server.Make<ReplicatedInventory>();
+    const NetObjectId id = Register(server, {.root = root.Handle(), .owner = connection});
+    server.Pass();
+    CHECK(Deliver(server, client, connection) == 1);
+
+    // 갱신도 크면 메시지로 간다.
+    const auto grow = [&](int32 count) noexcept {
+        for (int32 value = 0; value < count; ++value) {
+            REQUIRE(server.Get(root).order.TryPushBack(value));
+        }
+    };
+    grow(500);
+    server.Pass();
+    TestPacket packet;
+    TestMessages messages(types.allocator);
+    WritePacket(server, connection, packet, NetMaxBodyBytes);
+    CHECK(packet.bytes == 0);
+    CHECK(server.replication.SendLargeRecords(connection, messages, server.context) == 1);
+
+    // 모르는 순번은 다른 계층의 것이다.
+    server.replication.OnMessageDelivered(connection, messages.FrontSequence() - 1);
+    server.replication.OnMessageDelivered(99, messages.FrontSequence());
+
+    // 메시지가 가는 동안 소유가 바뀌고 파괴된다. 파괴는 메시지가 처리된 뒤에 나간다.
+    REQUIRE(server.replication.SetOwner(id, 0));
+    WritePacket(server, connection, packet, NetMaxBodyBytes);
+    CHECK(packet.bytes == 0);
+    server.replication.Unregister(id);
+    WritePacket(server, connection, packet, NetMaxBodyBytes);
+    CHECK(packet.bytes == 0 && server.replication.AwaitingReuse() == 1);
+    CHECK(messages.DeliverNext(server, client, connection));
+    CHECK(client.Get<ReplicatedInventory>(id)->order.Size() == 500);
+    CHECK(Deliver(server, client, connection) == 1);
+    CHECK(client.replication.ObjectCount() == 0 && server.replication.AwaitingReuse() == 0);
+    CHECK(server.replication.IsSettled(connection));
+}
+
+TEST(NetReplication_LargeRecordsWaitForTheirTurn) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    ClientSide client(types);
+    const uint32 connection = Connect(server);
+    // 하나가 20 KB쯤이고 길에는 256 KiB까지만 둔다.
+    constexpr usize Count = 16;
+    RootRef<ReplicatedInventory> roots[Count];
+    NetObjectId ids[Count];
+    for (usize index = 0; index < Count; ++index) {
+        roots[index] = server.Make<ReplicatedInventory>();
+        ids[index] = Register(server, {.root = roots[index].Handle()});
+    }
+
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    CHECK(server.replication.IsSettled(connection));
+    for (const RootRef<ReplicatedInventory>& root : roots) {
+        for (int32 key = 0; key < 1000; ++key) {
+            String label(types.allocator);
+            REQUIRE(label.TryAssign("0123456789abcdef"));
+            REQUIRE(server.Get(root).labels.InsertOrAssign(key * 100'000, Move(label)));
+        }
+    }
+
+    server.Pass();
+    TestPacket packet;
+    WritePacket(server, connection, packet, NetMaxBodyBytes);
+    TestMessages messages(types.allocator);
+
+    // 길이 받지 않으면 다음에 다시 보낸다.
+    messages.failure = ErrorCode::OutOfMemory;
+    CHECK(server.replication.SendLargeRecords(connection, messages, server.context) == 0);
+    messages.failure = ErrorCode::None;
+    const usize sent = server.replication.SendLargeRecords(connection, messages, server.context);
+    CHECK(sent > 1 && sent < Count && messages.Count() == sent);
+    CHECK(messages.Front().Size() * sent <= NetMaxReliableMessageBytes);
+    CHECK(messages.Front().Size() * (sent + 1) > NetMaxReliableMessageBytes);
+    CHECK(server.replication.SendLargeRecords(connection, messages, server.context) == 0);
+    CHECK(messages.DeliverNext(server, client, connection));
+    CHECK(server.replication.SendLargeRecords(connection, messages, server.context) == 1);
+    (void)Deliver(server, client, connection, NetMaxBodyBytes);
+    while (messages.DeliverNext(server, client, connection)) {
+    }
+
+    (void)Deliver(server, client, connection, NetMaxBodyBytes);
+    CHECK(server.replication.IsSettled(connection));
+    CHECK(HasConverged(server, client, connection, ids));
+
+    // 메시지로도 보낼 수 없으면 한 번 알리고 다음 변경에 다시 해 본다.
+    server.Get(roots[0]).labels.Clear();
+    server.Pass();
+    (void)Deliver(server, client, connection, NetMaxBodyBytes);
+    for (int32 value = 0; value < 900; ++value) {
+        REQUIRE(server.Get(roots[0]).order.TryPushBack(value));
+    }
+
+    server.Pass();
+    WritePacket(server, connection, packet, NetMaxBodyBytes);
+    messages.failure = ErrorCode::InvalidArgument;
+    CHECK(server.replication.SendLargeRecords(connection, messages, server.context) == 0);
+    CHECK(server.replication.SendLargeRecords(connection, messages, server.context) == 0);
+    CHECK(server.stats.Total(StatReplOversize) == 1);
+    CHECK(!server.replication.IsSettled(connection));
+    messages.failure = ErrorCode::None;
+    server.Get(roots[0]).order.Clear();
+    server.Pass();
+    (void)Deliver(server, client, connection, NetMaxBodyBytes);
+    CHECK(server.replication.IsSettled(connection));
+    CHECK(HasConverged(server, client, connection, ids));
+}
+
+TEST(NetReplication_LargeRecordsCarryGuards) {
+    ReplicationTypes types;
+    ServerSide server(types, {.recordGuards = true, .checksumInterval = 1});
+    ClientSide client(types, {.recordGuards = true, .checksum = true});
+    const uint32 connection = Connect(server);
+    auto root = server.Make<ReplicatedInventory>();
+    for (int32 key = 0; key < 1000; ++key) {
+        String label(types.allocator);
+        REQUIRE(label.TryAssign("0123456789abcdef"));
+        REQUIRE(server.Get(root).labels.InsertOrAssign(key * 100'000, Move(label)));
+    }
+
+    const NetObjectId id = Register(server, {.root = root.Handle()});
+    server.Pass();
+    TestPacket packet;
+    WritePacket(server, connection, packet, NetMaxBodyBytes);
+    TestMessages messages(types.allocator);
+    CHECK(server.replication.SendLargeRecords(connection, messages, server.context) == 1);
+    CHECK(messages.Front().Size() > 8192); // 길이가 16 bit를 넘는다
+    CHECK(messages.DeliverNext(server, client, connection));
+    CHECK(client.stats.Total(StatReplChecksumMismatch) == 0);
+    CHECK(HasConverged(server, client, connection, Span<const NetObjectId>(&id, 1)));
+}
+
+TEST(NetReplication_LargeRecordsAreReadAgain) {
+    ReplicationTypes types;
+    SystemAllocator system;
+    rocks::test::NFailAllocator failing(system);
+    ServerSide server(types);
+    const uint32 connection = Connect(server);
+    auto root = server.Make<ReplicatedInventory>();
+    const NetObjectId id = Register(server, {.root = root.Handle()});
+    for (int32 value = 0; value < 400; ++value) {
+        REQUIRE(server.Get(root).order.TryPushBack(value));
+    }
+
+    server.Pass();
+    TestPacket packet;
+    WritePacket(server, connection, packet, NetMaxBodyBytes);
+    TestMessages messages(types.allocator);
+    REQUIRE(server.replication.SendLargeRecords(connection, messages, server.context) == 1);
+    ScopedNetAllocatorOverride scope(failing);
+    ClientSide client(types);
+
+    // 다른 월드의 메시지는 건너뛰고, 종류나 끝이 틀리면 위반이다.
+    ClientSide elsewhere(types, {.worldEpoch = 2});
+    CHECK(elsewhere.replication.ReadMessage(messages.Front(), elsewhere.context));
+    CHECK(elsewhere.replication.ObjectCount() == 0);
+    CHECK(elsewhere.stats.Total(StatReplEpochSkipped) == 1);
+    const Span<const uint8> whole = messages.Front();
+    for (const Span<const uint8> wrong :
+         {Span<const uint8>(whole.Data(), whole.Size() - 1),
+          Span<const uint8>(whole.Data() + 1, whole.Size() - 1), Span<const uint8>()}) {
+        ClientSide other(types);
+        CHECK(!other.replication.ReadMessage(wrong, other.context));
+        // 그 뒤로는 맞는 것도 읽지 않는다. 비우면 처음부터다.
+        CHECK(!other.replication.ReadMessage(whole, other.context));
+        CHECK(other.replication.ApplyPending(other.context) == 0);
+        CHECK(other.host.spawned == 0);
+        other.replication.Clear(other.context);
+        CHECK((other.replication.ObjectCount() == 0 && other.host.destroyed == 0));
+        CHECK(other.replication.ReadMessage(whole, other.context));
+        CHECK(other.host.spawned == 1);
+        other.replication.Clear(other.context);
+    }
+
+    uint32 failures = 0;
+    bool done = false;
+    for (uint32 attempt = 1; attempt < 200 && !done; ++attempt) {
+        failing.FailOnAttempt(attempt);
+        done = messages.DeliverNext(server, client, connection);
+        failing.DisableFailure();
+        CHECK((done || messages.error == ErrorCode::OutOfMemory));
+        failures += done ? 0 : 1;
+    }
+
+    CHECK(done && failures > 0);
+    (void)client.replication.ApplyPending(client.context);
+    CHECK(server.replication.IsSettled(connection));
+    CHECK(HasConverged(server, client, connection, One(id)));
+    client.replication.Clear(client.context);
 }
 
 TEST(NetReplication_ReusedConnectionNumbersStartOver) {
@@ -747,7 +941,7 @@ TEST(NetReplication_RegisterFailuresLeaveNothing) {
             server.replication.Register({.root = root.Handle(), .owner = 7}, server.context);
         CHECK(!owner && owner.Error() == ErrorCode::InvalidArgument);
         NetServerReplication idle(server.registry, server.access, types.schemas, types.table);
-        auto early = idle.AddConnection();
+        auto early = idle.AddConnection(0);
         CHECK(!early && early.Error() == ErrorCode::InvalidArgument);
     }
 }
@@ -790,7 +984,7 @@ TEST(NetReplication_FailedReadsRecover) {
         CHECK(done && failures > 0);
         CHECK(client.replication.ApplyPending(client.context) == 0);
         CHECK(HasConverged(server, client, connection, ids));
-        client.replication.Clear();
+        client.replication.Clear(client.context);
         CHECK(client.replication.ObjectCount() == 0 && client.replication.Store().Count() == 0);
         CHECK(client.host.spawned == client.host.destroyed);
     }
@@ -862,10 +1056,10 @@ TEST(NetReplication_ObjectsThatCannotBeMadeAreReadAndDropped) {
     auto other = server.Make<ReplicatedWriter>();
     const NetObjectId id = Register(server, {.root = root.Handle()});
     server.Pass();
-    client.host.failSpawn = true;
+    client.host.spawnError = ErrorCode::NotFound;
     CHECK(Deliver(server, client, connection) == 1);
     CHECK(client.replication.Find(id).IsNull() && client.host.finished == 0);
-    client.host.failSpawn = false;
+    client.host.spawnError = ErrorCode::None;
     REQUIRE(server.Get(root).SetSpeed(1));
     const NetObjectId otherId = Register(server, {.root = other.Handle()});
     server.Pass();
@@ -903,7 +1097,6 @@ TEST(NetReplication_ReclaimedObjectsAreDropped) {
     REQUIRE(server.registry.Collect(server.access));
     auto next = server.Make<ReplicatedWriter>();
     const NetObjectId id = Register(server, {.root = next.Handle()});
-    REQUIRE(server.replication.SetOwner(old, connection)); // 다시 보내게 해서 알아챈다
     server.Pass();
     CHECK(Deliver(server, client, connection) >= 1);
     CHECK(Deliver(server, client, connection) <= 1);
@@ -915,6 +1108,180 @@ TEST(NetReplication_ReclaimedObjectsAreDropped) {
     CHECK(Deliver(server, client, connection) == 1);
     CHECK(client.Get<ReplicatedWriter>(id)->speed == 6);
     CHECK(server.replication.IsSettled(connection));
+}
+
+// 모든 연결이 확정해 다시 쓸 일이 없는 객체도, 그 객체의 일부도 마찬가지다.
+TEST(NetReplication_ReclaimedPartsAreDropped) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    ClientSide client(types);
+    const uint32 connection = Connect(server);
+    auto root = server.Make<ReplicatedReferences>();
+    auto lost = server.Make<ReplicatedWriter>();
+    auto base = server.Make<ReplicatedWriter>();
+    auto added = server.Make<ReplicatedWriter>();
+    auto kept = server.Make<ReplicatedWriter>();
+    const ObjectHandle subobjects[] = {base.Handle()};
+    const NetObjectId ids[] = {Register(server, {.root = root.Handle(), .subobjects = subobjects})};
+    const NetObjectId lostId = Register(server, {.root = lost.Handle()});
+    REQUIRE(server.replication.AddSubobject(ids[0], added.Handle(), server.context));
+    REQUIRE(server.replication.AddSubobject(ids[0], kept.Handle(), server.context));
+    for (const ObjectHandle object : {lost.Handle(), base.Handle(), added.Handle()}) {
+        REQUIRE(server.Get(root).members.TryPushBack(WeakObjectRef<Object>(object)));
+    }
+
+    server.Mark(root.Handle(), "members");
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    REQUIRE(
+        (server.replication.IsSettled(connection) && client.replication.PartCount(ids[0]) == 4));
+    for (const auto& member : client.Get<ReplicatedReferences>(ids[0])->members) {
+        CHECK(!member.Handle().IsNull());
+    }
+
+    lost.Reset();
+    base.Reset();
+    added.Reset();
+    REQUIRE(server.registry.Collect(server.access));
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    CHECK(!server.replication.IsRegistered(lostId));
+    CHECK((client.replication.ObjectCount() == 1 && client.host.destroyed == 1));
+    CHECK(client.host.subobjectsDestroyed == 2);
+    CHECK((client.replication.PartCount(ids[0]) == 3 &&
+           client.Get<ReplicatedWriter>(ids[0], 1) == nullptr &&
+           client.Get<ReplicatedWriter>(ids[0], 2) != nullptr));
+    for (const auto& member : client.Get<ReplicatedReferences>(ids[0])->members) {
+        CHECK(member.Handle().IsNull());
+    }
+
+    CHECK(HasConverged(server, client, connection, ids));
+}
+
+// 회수된 부분의 Registry 자리를 같은 객체의 새 부분이 바로 다시 써도 새것은 남는다.
+TEST(NetReplication_NewPartsMayReuseTheSlotOfReclaimedOnes) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    ClientSide client(types);
+    const uint32 connection = Connect(server);
+    auto root = server.Make<ReplicatedReferences>();
+    const NetObjectId ids[] = {Register(server, {.root = root.Handle()})};
+    auto old = server.Make<ReplicatedWriter>();
+    const ObjectHandle lost = old.Handle();
+    REQUIRE(server.replication.AddSubobject(ids[0], lost, server.context));
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    REQUIRE(client.replication.PartCount(ids[0]) == 2);
+
+    old.Reset();
+    REQUIRE(server.registry.Collect(server.access));
+    auto next = server.Make<ReplicatedWriter>();
+    REQUIRE((next.Handle().slot == lost.slot && !(next.Handle() == lost)));
+    REQUIRE(server.replication.AddSubobject(ids[0], next.Handle(), server.context));
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    CHECK(server.replication.Find(next.Handle()) == ids[0]);
+
+    // 그 뒤의 변경과 참조도 간다.
+    REQUIRE(server.Get(next).SetSpeed(7));
+    server.Get(root).target = WeakObjectRef<Object>(next.Handle());
+    server.Mark(root.Handle(), "target");
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    CHECK(!client.Get<ReplicatedReferences>(ids[0])->target.Handle().IsNull());
+    CHECK(HasConverged(server, client, connection, ids));
+    CHECK(client.replication.PartCount(ids[0]) == 2);
+    CHECK(server.replication.RemoveSubobject(next.Handle()));
+}
+
+// 대기열에 자리가 없으면 연결을 닫게 하지 않고 기다린다. 기다리는 동안 다시 만들지도 않는다.
+TEST(NetReplication_LargeRecordsWaitForRoom) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    ClientSide client(types);
+    const uint32 connection = Connect(server);
+    RootRef<ReplicatedInventory> roots[2];
+    NetObjectId ids[2];
+    for (usize index = 0; index < 2; ++index) {
+        roots[index] = server.Make<ReplicatedInventory>();
+        for (int32 value = 0; value < 400; ++value) {
+            REQUIRE(server.Get(roots[index]).order.TryPushBack(value));
+        }
+
+        ids[index] = Register(server, {.root = roots[index].Handle()});
+    }
+
+    server.Pass();
+    TestPacket packet;
+    WritePacket(server, connection, packet, NetMaxBodyBytes);
+    TestMessages messages(types.allocator);
+    const auto send = [&]() noexcept {
+        return server.replication.SendLargeRecords(connection, messages, server.context);
+    };
+
+    // 닫는 중인 연결이다.
+    messages.room = NetMessageRoom{};
+    CHECK((send() == 0 && messages.asked == 1));
+    CHECK(server.stats.Total(StatReplLargeWaiting) == 0);
+    messages.room = {.now = 1000, .largest = NetMaxReliableMessageBytes};
+    CHECK((send() == 0 && messages.asked == 3)); // 만들어 보고 다시 물었다
+    for (uint32 again = 0; again < 5; ++again) {
+        CHECK(send() == 0);
+    }
+
+    CHECK((messages.asked == 8 && messages.attempts == 0));
+    CHECK(server.stats.Total(StatReplLargeWaiting) == 6);
+    CHECK(server.stats.Total(StatReplOversize) == 0);
+    CHECK(!server.replication.IsSettled(connection));
+
+    // 기다리던 객체가 없어져도 다른 것이 막히지 않는다.
+    server.replication.Unregister(ids[0]);
+    messages.room.now = 30'000;
+    CHECK((send() == 1 && messages.attempts == 1));
+    CHECK(messages.DeliverNext(server, client, connection));
+    (void)Deliver(server, client, connection);
+    CHECK(HasConverged(server, client, connection, One(ids[1])));
+
+    // 비어 있어도 들어가지 않는 크기면 기다리지 않는다.
+    for (int32 value = 0; value < 400; ++value) {
+        REQUIRE(server.Get(roots[1]).order.TryPushBack(-value));
+    }
+
+    server.Pass();
+    WritePacket(server, connection, packet, NetMaxBodyBytes);
+    messages.room = {.now = 1000, .largest = 1000};
+    CHECK((send() == 0 && send() == 0 && messages.attempts == 1));
+    CHECK(server.stats.Total(StatReplOversize) == 1);
+}
+
+// 저장하는 중이거나 Registry가 바쁘면 만들지 못한다. 영영 못 만드는 것이 아니다.
+TEST(NetReplication_ObjectsBusyNowAreMadeLater) {
+    ReplicationTypes types;
+    for (const ErrorCode error : {ErrorCode::Busy, ErrorCode::OutOfMemory}) {
+        ServerSide server(types);
+        ClientSide client(types);
+        const uint32 connection = Connect(server);
+        auto root = server.Make<ReplicatedInventory>();
+        auto part = server.Make<ReplicatedWriter>();
+        const NetObjectId id = Register(server, {.root = root.Handle()});
+        client.host.spawnError = error;
+        server.Pass();
+        CHECK(Deliver(server, client, connection) == 1);
+        CHECK(client.replication.Find(id).IsNull());
+        CHECK(client.replication.ApplyPending(client.context) == 1);
+        client.host.spawnError = ErrorCode::None;
+        CHECK(client.replication.ApplyPending(client.context) == 0);
+        CHECK(HasConverged(server, client, connection, One(id)));
+
+        REQUIRE(server.replication.AddSubobject(id, part.Handle(), server.context));
+        client.host.subobjectError = error;
+        server.Pass();
+        CHECK(Deliver(server, client, connection) == 1);
+        CHECK(client.replication.ApplyPending(client.context) == 1);
+        client.host.subobjectError = ErrorCode::None;
+        CHECK(client.replication.ApplyPending(client.context) == 0);
+        CHECK(HasConverged(server, client, connection, One(id)));
+    }
 }
 
 TEST(NetReplication_BadFramesAreRejected) {
@@ -947,9 +1314,9 @@ TEST(NetReplication_BadFramesAreRejected) {
     CHECK(fresh.replication.ObjectCount() == 0);
 
     // 다른 월드의 frame은 위반이 아니다.
-    fresh.replication.SetWorldEpoch(3);
-    CHECK(ReadPacket(fresh, update.Body()) == ErrorCode::None);
-    CHECK(fresh.stats.Total(StatReplEpochSkipped) == 1);
+    ClientSide elsewhere(types, {.worldEpoch = 3});
+    CHECK(ReadPacket(elsewhere, update.Body()) == ErrorCode::None);
+    CHECK(elsewhere.stats.Total(StatReplEpochSkipped) == 1);
 
     // 번호의 폭은 바뀌지 않고, 받는 쪽의 상한을 넘는 번호는 받지 않는다.
     ServerSide narrow(types, {.maxObjects = 64});
@@ -974,7 +1341,7 @@ TEST(NetReplication_BadFramesAreRejected) {
     ClientSide steady(types);
     CHECK(ReadPacket(steady, create.Body()) == ErrorCode::None);
     CHECK(ReadPacket(steady, other.Body()) == ErrorCode::CorruptData);
-    steady.replication.Clear();
+    steady.replication.Clear(steady.context);
     CHECK(ReadPacket(steady, other.Body()) == ErrorCode::None);
     ClientSide limited(types, {.maxObjects = 2});
     CHECK(ReadPacket(limited, create.Body()) == ErrorCode::CorruptData);
@@ -1010,7 +1377,7 @@ TEST(NetReplication_BadFramesAreRejected) {
         CHECK(error == ErrorCode::None || error == ErrorCode::CorruptData);
         rejected += static_cast<uint32>(victim.stats.Total(StatReplApplyRejected));
         CHECK(victim.replication.ApplyPending(victim.context) == 0); // 다시 써도 같은 값은 버린다
-        victim.replication.Clear();
+        victim.replication.Clear(victim.context);
         CHECK(victim.replication.Store().Count() == 0);
     }
 
@@ -1021,8 +1388,8 @@ TEST(NetReplication_RevisionsRunOut) {
     ReplicationTypes types;
     ServerSide server(types, {.lastRevision = NetRevisionPending - 2});
     const NetValueContext& context = server.context;
-    CHECK(server.replication.BeginPass(1, 0, context));
-    auto ended = server.replication.BeginPass(2, 0, context);
+    CHECK(server.replication.BeginPass(1, context));
+    auto ended = server.replication.BeginPass(2, context);
     CHECK(!ended && ended.Error() == ErrorCode::CapacityExceeded);
 }
 

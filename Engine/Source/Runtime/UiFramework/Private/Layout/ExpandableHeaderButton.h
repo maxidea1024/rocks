@@ -14,6 +14,9 @@ public:
 
     void SetExpandedState(bool expanded) noexcept;
     AccessibleState GetAccessibleState() const noexcept override;
+    AccessibleActions GetAccessibleActions() const noexcept override;
+    bool PerformAccessibleAction(AccessibleAction action,
+                                 const AccessibleArgument& argument) noexcept override;
 
 private:
     bool expanded_ = true;

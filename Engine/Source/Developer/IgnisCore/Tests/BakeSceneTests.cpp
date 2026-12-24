@@ -993,9 +993,10 @@ TEST(BakeScene_DiagnosticCodesMatchTable) {
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::SkyCaptureEmpty) == 35);
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::SkyCapturePrimitiveSkipped) == 36);
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::MultipleSkyMedia) == 37);
-    CHECK(static_cast<uint16>(IgnisDiagnosticCode::PublishFailed) == IgnisDiagnosticCodeMax);
-    CHECK(!IsKnownIgnisDiagnosticCode(0) && IsKnownIgnisDiagnosticCode(40) &&
-          !IsKnownIgnisDiagnosticCode(41));
+    CHECK(static_cast<uint16>(IgnisDiagnosticCode::StreamingCellsUnavailable) ==
+          IgnisDiagnosticCodeMax);
+    CHECK(!IsKnownIgnisDiagnosticCode(0) && IsKnownIgnisDiagnosticCode(41) &&
+          !IsKnownIgnisDiagnosticCode(42));
     // 8은 비웠다(14.13.8절).
     CHECK(!IsKnownIgnisDiagnosticCode(IgnisRetiredDiagnosticCode));
 }

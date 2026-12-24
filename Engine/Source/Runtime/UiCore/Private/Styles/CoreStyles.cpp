@@ -577,6 +577,30 @@ SpinBoxStyle MakeDarkNumericEntrySpinBoxStyle(const StyleMetrics& metrics) noexc
     return spin;
 }
 
+TableRowStyle MakeTableRowStyle() noexcept {
+    TableRowStyle row;
+    row.evenRow = StyleBrush::Color(ThemeSlot::Recessed);
+    row.evenRowHovered = StyleBrush::Color(ThemeSlot::SelectHover);
+    row.oddRow = row.evenRow;
+    row.oddRowHovered = row.evenRowHovered;
+    row.active = StyleBrush::Color(ThemeSlot::Select);
+    row.activeHovered = row.active;
+    row.inactive = StyleBrush::Color(ThemeSlot::SelectInactive);
+    row.inactiveHovered = row.inactive;
+    row.selectorFocused = StyleBrush::None();
+    row.text = ColorRef::FromTheme(ThemeSlot::Foreground);
+    row.selectedText = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
+    return row;
+}
+
+TableRowStyle MakeSimpleTableRowStyle() noexcept {
+    TableRowStyle row = MakeTableRowStyle();
+    row.evenRow = StyleBrush::None();
+    row.oddRow = StyleBrush::None();
+    row.selectedText = ColorRef::FromTheme(ThemeSlot::ForegroundInverted);
+    return row;
+}
+
 TableRowStyle MakeComboBoxRowStyle(const StyleMetrics& metrics) noexcept {
     const float radius = metrics.radius.control;
     TableRowStyle row;
@@ -587,6 +611,8 @@ TableRowStyle MakeComboBoxRowStyle(const StyleMetrics& metrics) noexcept {
     row.oddRowHovered = primary;
     row.active = StyleBrush::None();
     row.activeHovered = primary;
+    row.inactive = StyleBrush::None();
+    row.inactiveHovered = primary;
     // 투명 채움에 Select 외곽선이다(UE FSlateRoundedBoxBrush(Transparent, 4, Select, 1)).
     row.selectorFocused =
         StyleBrush::RoundedBox(ThemeSlot::Select, radius, ThemeSlot::Select, ComboOutlineThickness);
@@ -662,6 +688,16 @@ const ChartStyle& DefaultChartStyle() noexcept {
 const SpinBoxStyle& DefaultDarkNumericEntrySpinBoxStyle() noexcept {
     static const SpinBoxStyle style =
         detail::MakeDarkNumericEntrySpinBoxStyle(DefaultStyleMetrics());
+    return style;
+}
+
+const TableRowStyle& DefaultTableRowStyle() noexcept {
+    static const TableRowStyle style = detail::MakeTableRowStyle();
+    return style;
+}
+
+const TableRowStyle& DefaultSimpleTableRowStyle() noexcept {
+    static const TableRowStyle style = detail::MakeSimpleTableRowStyle();
     return style;
 }
 

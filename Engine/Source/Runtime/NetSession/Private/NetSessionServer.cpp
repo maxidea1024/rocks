@@ -321,24 +321,31 @@ void NetSessionServer::OnStabilityChanged(NetConnection& connection, bool unstab
     }
 }
 
-bool NetSessionServer::OnMessage(NetConnection& connection, Span<const uint8> message) noexcept {
+NetFrameOutcome NetSessionServer::OnMessage(NetConnection& connection,
+                                            Span<const uint8> message) noexcept {
     NetSessionPlayer* player = PlayerOf(connection);
     if (player == nullptr) {
-        return false;
+        return NetFrameOutcome::Rejected;
     }
 
     if (message[0] >= NetFirstClientMessageKind) {
-        return ReceivesContent(*player) && handler_->OnMessage(*player, message);
+        return ReceivesContent(*player) ? handler_->OnMessage(*player, message)
+                                        : NetFrameOutcome::Rejected;
     }
 
+    bool handled = false;
     switch (static_cast<NetSessionMessageKind>(message[0])) {
     case NetSessionMessageKind::JoinRequest:
-        return HandleJoinRequest(*player, message);
+        handled = HandleJoinRequest(*player, message);
+        break;
     case NetSessionMessageKind::WorldReady:
-        return HandleWorldReady(*player, message);
+        handled = HandleWorldReady(*player, message);
+        break;
     default:
-        return false;
+        break;
     }
+
+    return handled ? NetFrameOutcome::Accepted : NetFrameOutcome::Rejected;
 }
 
 bool NetSessionServer::HandleJoinRequest(NetSessionPlayer& player,
@@ -456,7 +463,7 @@ void NetSessionServer::AcceptPlayer(NetSessionPlayer& player) noexcept {
         connection.SetMaxSendRate(player.request_.rate);
     }
 
-    connection.SetReceiveLimits(connection.Settings().reliable.maxMessageBytes, NetReliableWindow);
+    connection.SetReceiveLimits(NetMaxReliableMessageBytes, NetReliableWindow);
     if (player.timeoutMs_ != 0) {
         connection.SetTimeout(limits_.loadTimeoutMs > player.timeoutMs_ ? limits_.loadTimeoutMs
                                                                         : player.timeoutMs_);

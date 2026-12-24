@@ -25,6 +25,7 @@
 #include <PlumeCompiler/PlumeCompilerVersion.h>
 #include <PlumeCompiler/PlumeSystemAssetRequest.h>
 #include <PlumeCompiler/PlumeSystemCompileInputs.h>
+#include <PlumeCook/PlumeCutoutBake.h>
 #include <PlumeCook/PlumeSystemCook.h>
 #include <PlumeCook/PlumeSystemCookVersions.h>
 #include <PlumeSchema/PlumeAssetHooks.h>
@@ -33,6 +34,7 @@
 
 #include "PlumeCookLog.h"
 #include "PlumeCookScriptResolver.h"
+#include "PlumeCutoutCook.h"
 #include "PlumeNoStoreCompileCache.h"
 #include "PlumeNuggetCompileCache.h"
 
@@ -263,6 +265,50 @@ Result<void> SystemCookCheckEmitters(ObjectRegistry& registry, const ObjectAcces
     return Result<void>::Success();
 }
 
+// slot마다 이미터 사본의 cutout 대상을 모은다(시스템 Borrow는 핸들을 모으는 동안만 — 빈 참조
+// slot은 이미터 검사가 이미 거른다).
+Result<void> SystemCookCollectCutouts(const CookContext& context, ObjectHandle asset,
+                                      PlumeCutoutCook& cutouts) noexcept {
+    Array<ObjectHandle> emitters(*context.allocator);
+    {
+        auto borrowed = context.registry->Resolve<PlumeSystem>(context.access, asset);
+        auto system =
+            borrowed ? borrowed.Value().Get() : Result<PlumeSystem*>::Failure(borrowed.Error());
+        if (!system) {
+            return SystemCookFail(context, AssetDiagnosticCode::None, system.Error());
+        }
+
+        for (usize index = 0; index < system.Value()->emitters.Size(); ++index) {
+            const ObjectHandle handle = system.Value()->emitters[index].emitter.Handle();
+            if (handle.IsNull()) {
+                continue;
+            }
+
+            if (auto pushed = emitters.TryPushBack(handle); !pushed) {
+                return SystemCookFail(context, AssetDiagnosticCode::None, pushed.Error());
+            }
+        }
+    }
+
+    // 시스템 패키지 안 사본만 굽는다(10.13.4절) — 다른 이미터 패키지는 그 패키지 쿠킹 몫이다.
+    for (const ObjectHandle emitter : emitters) {
+        auto outermost = context.registry->GetOutermost(context.access, emitter);
+        if (!outermost) {
+            return SystemCookFail(context, AssetDiagnosticCode::None, outermost.Error());
+        }
+
+        if (outermost.Value() != context.package) {
+            continue;
+        }
+
+        if (auto collected = cutouts.CollectEmitter(context, emitter); !collected) {
+            return collected;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 4–6단계(요청·컴파일·메시지)다. 성공하면 format에 결과 형식 byte를 둔다. 해석기·입력(자산
 // Borrow)은 이 함수 지역이라 반환 뒤 시스템을 쓰기로 빌릴 수 있다.
 Result<void> SystemCookCompile(CookContext& context, Allocator& allocator,
@@ -351,6 +397,7 @@ PlumeSystemCookVersions CurrentPlumeSystemCookVersions() noexcept {
     versions.compiledFormat = PlumeCompiledFormatVersion;
     versions.vmFormat = PlumeVmFormatVersion;
     versions.vmOpTable = PlumeVmOpTableVersion;
+    versions.cutoutBake = PlumeCutoutBakeVersion;
     return versions;
 }
 
@@ -360,6 +407,7 @@ void WritePlumeSystemCookSettings(NuggetKeyWriter& writer,
     writer.WriteU32(versions.compiledFormat);
     writer.WriteU32(versions.vmFormat);
     writer.WriteU32(versions.vmOpTable);
+    writer.WriteU32(versions.cutoutBake);
 }
 
 void PlumeSystemCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
@@ -435,7 +483,18 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
         return SystemCookFail(context, AssetDiagnosticCode::None, unregistered.Error());
     }
 
-    // 7) 형식 byte를 교환해 쓰고, 성공·실패 모두 다시 교환한다.
+    // 7) slot 이미터 사본의 cutout 굽기(10.13.4절 — 시스템 패키지 하위 객체, 실패 진단은 공용
+    // 단계가 채운다).
+    PlumeCutoutCook cutouts(allocator);
+    if (auto collected = SystemCookCollectCutouts(context, asset.Value(), cutouts); !collected) {
+        return collected;
+    }
+
+    if (auto baked = cutouts.Bake(context); !baked) {
+        return baked;
+    }
+
+    // 8) 형식 byte와 cutout을 교환해 쓰고, 성공·실패 모두 다시 교환한다.
     CookChainedBulkSource bulk(allocator, context.bulkSource);
     auto added = bulk.Add(format.View());
     if (!added) {
@@ -447,12 +506,22 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
         return SystemCookFail(context, AssetDiagnosticCode::None, swapped.Error());
     }
 
+    if (auto exchanged = cutouts.Exchange(context); !exchanged) {
+        (void)SwapSystemCompiled(registry, access, asset.Value(), held);
+        return exchanged;
+    }
+
     CookContext write = context;
     write.bulkSource = &bulk;
     Result<void> cooked = WriteCookedPackage(write, 0);
     // 되돌리기 실패는 에디터 객체에 쿠킹 값이 남은 것이라 쓰기 오류보다 먼저 알린다.
+    auto cutoutsRestored = cutouts.Restore(context);
     if (auto restored = SwapSystemCompiled(registry, access, asset.Value(), held); !restored) {
         return SystemCookFail(context, AssetDiagnosticCode::None, restored.Error());
+    }
+
+    if (!cutoutsRestored) {
+        return cutoutsRestored;
     }
 
     return cooked;

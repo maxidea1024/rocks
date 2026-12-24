@@ -45,8 +45,8 @@ public:
     // Element::QueueDeferredDescendants로 받는 목록에 넣는다. 값이 바뀌면 기록을 모두 버린다.
     //   contentCache_.SetResolvesDeferred(false);   // 표면 안에서 풀지 않는다
     void SetResolvesDeferred(bool resolves) noexcept;
-    // inheritedForeground는 root가 부모에게서 물려받은 전경색이다(창 루트는 흰색). 기록 때와 다르면
-    // 전체를 다시 만든다.
+    // inheritedForeground는 root가 부모에게서 물려받은 전경색이다(창 루트는 창 전경색). 기록 때와
+    // 다르면 전체를 다시 만든다.
     // inheritedDisabled는 root의 조상이 비활성인지다(비활성 효과 — PaintList::IsDisabledEffect).
     // inheritedPixelSnap은 root가 물려받은 꼭짓점 픽셀 맞춤이다(PaintList::IsPixelSnapping).
     Result<void> Update(const Element& root, int32 layer,

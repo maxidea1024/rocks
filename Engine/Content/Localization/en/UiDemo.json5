@@ -41,6 +41,27 @@
     "Gallery.Charts.Trend": {
       "source": "Trend"
     },
+    "Gallery.Curves.Alpha": {
+      "source": "Alpha"
+    },
+    "Gallery.Curves.Blue": {
+      "source": "Blue"
+    },
+    "Gallery.Curves.Green": {
+      "source": "Green"
+    },
+    "Gallery.Curves.Red": {
+      "source": "Red"
+    },
+    "Gallery.Curves.Rotation": {
+      "source": "Rotation"
+    },
+    "Gallery.Curves.Size": {
+      "source": "Size"
+    },
+    "Gallery.Curves.State": {
+      "source": "State"
+    },
     "Gallery.Dialogs.CheckListHeader": {
       "source": "Assets to delete"
     },
@@ -321,6 +342,9 @@
     "Gallery.RichText.Styles": {
       "source": "Mixed <Bold>bold</>, <Italic>italic</>, <Italic><Bold>bold italic</></>, <Big>big</> and <Small>small</> on one baseline, <Code>Code()</>, <Warning>warning</>, <Error>error</>, <Muted>muted</>, <U>underline</>, <S>strike</>",
       "note": "RichText markup; keep the tags and attributes as they are."
+    },
+    "Gallery.Timeline.Height": {
+      "source": "Height"
     },
     "Gallery.Widgets.NameInUse": {
       "source": "Name is already in use"

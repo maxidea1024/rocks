@@ -1,6 +1,7 @@
 #include "LocalizationInternal.h"
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
+#include <Core/Time/DateTime.h>
 #include <Localization/ReceivedText.h>
 #include <Localization/TextHistory.h>
 #include <Localization/TextKey.h>
@@ -19,7 +20,9 @@ enum class TextHistoryTag : uint8 {
     Integer = 5,
     SignedNumber = 6,
     UnsignedNumber = 7,
-    RealNumber = 8
+    RealNumber = 8,
+    UtcTime = 9,
+    WallTime = 10
 };
 
 // 노드가 놓인 자리다(자리마다 올 수 있는 표지가 다르다).
@@ -41,6 +44,8 @@ bool TagFitsRole(TextHistoryTag tag, TextHistoryRole role) noexcept {
     case TextHistoryTag::SignedNumber:
     case TextHistoryTag::UnsignedNumber:
     case TextHistoryTag::RealNumber:
+    case TextHistoryTag::UtcTime:
+    case TextHistoryTag::WallTime:
         return role == TextHistoryRole::Argument;
     }
 
@@ -89,6 +94,10 @@ public:
             return Status();
         case TextKind::Number:
             Number(node);
+            return Status();
+        case TextKind::DateTime:
+            Tag(node.wallClock ? TextHistoryTag::WallTime : TextHistoryTag::UtcTime);
+            writer_.WriteLittleEndian<int64>(node.signedValue);
             return Status();
         }
 
@@ -324,6 +333,18 @@ private:
             }
 
             return out != nullptr ? Adopt(NewRealTextNode(value), *out) : Result<void>::Success();
+        }
+        case TextHistoryTag::UtcTime:
+        case TextHistoryTag::WallTime: {
+            // DateTime 범위 밖 tick은 손상된 byte다.
+            const int64 ticks = reader_.ReadLittleEndian<int64>();
+            if (reader_.Failed() || !DateTime::TryFromTicks(ticks)) {
+                return Corrupt();
+            }
+
+            return out != nullptr
+                       ? Adopt(NewDateTimeTextNode(ticks, tag == TextHistoryTag::WallTime), *out)
+                       : Result<void>::Success();
         }
         }
 

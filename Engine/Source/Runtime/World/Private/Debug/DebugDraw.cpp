@@ -3,6 +3,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector4.h>
 #include <Core/Math/VectorUtility.h>
+#include <World/Debug/DebugTextSubsystem.h>
 #include <World/Debug/LineBatchSubsystem.h>
 #include <World/World.h>
 
@@ -66,6 +67,35 @@ void FlushPersistentDebugLines(World& world) noexcept {
 #if ROCKS_DEBUG_DRAWING
     if (LineBatchSubsystem* lines = world.GetSubsystem<LineBatchSubsystem>(); lines != nullptr) {
         lines->FlushPersistent();
+    }
+#else
+    (void)world;
+#endif
+}
+
+void DrawDebugString(World& world, const Vec3d& location, StringView text) noexcept {
+    DrawDebugString(world, location, text, DebugTextOptions());
+}
+
+void DrawDebugString(World& world, const Vec3d& location, StringView text,
+                     const DebugTextOptions& options) noexcept {
+#if ROCKS_DEBUG_DRAWING
+    if (DebugTextSubsystem* texts = world.GetSubsystem<DebugTextSubsystem>(); texts != nullptr) {
+        // 상한은 목록이 알린다. 다른 DrawDebug*처럼 부른 쪽에는 알리지 않는다.
+        (void)texts->Add(location, text, options);
+    }
+#else
+    (void)world;
+    (void)location;
+    (void)text;
+    (void)options;
+#endif
+}
+
+void FlushDebugStrings(World& world) noexcept {
+#if ROCKS_DEBUG_DRAWING
+    if (DebugTextSubsystem* texts = world.GetSubsystem<DebugTextSubsystem>(); texts != nullptr) {
+        texts->Clear();
     }
 #else
     (void)world;

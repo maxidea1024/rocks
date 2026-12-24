@@ -2,6 +2,7 @@
 #include "LevelLightingRegistryFixture.h"
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 
 // 레벨 조명 자료 등록부 시험이다(Docs/Design/Ignis 14.6.8절). 장면은
 // LevelLightingRegistryFixture.h에 있고 에디터 유효성 판정은 LightingValidityTests.cpp가 본다.
@@ -553,6 +554,185 @@ TEST(StaticLightingWorld_RegistryServesStreamingCells) {
     CHECK(changes.Has(2, cell, LevelLightingChange::Unregistering));
     CHECK(registry.IsRegistered(mainLevel));
     REQUIRE(registry.RemoveChangeListener(&ChangeRecord::Record, &changes));
+}
+
+// 쿠킹한 스트리밍 레벨: 주 Level과 셀이 몫을 가지고 온다. 셀은 자기 몫, 주 몫 순으로 찾고, 셀이
+// 들고 나면 그 셀에만 한 번씩 알린다. 볼륨은 늘 주 Level의 것이다.
+TEST(StaticLightingWorld_RegistryUsesCellParts) {
+    constexpr AssetId MapAsset{Guid{0x4d4150, 1}};
+    constexpr AssetId MainTexture{Guid{0x7e, 1}};
+    constexpr AssetId CellTexture{Guid{0x7e, 2}};
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryLogs logs;
+    REQUIRE(logs.started);
+    RegistryScene scene(env);
+    REQUIRE(scene.MakeAuthor());
+    const AuthoredLevel mainSource = scene.Author(true);
+    const AuthoredLevel litSource = scene.Author(false);
+    const AuthoredLevel bareSource = scene.Author(false);
+    REQUIRE(scene.Cook({}));
+    // 몫을 올리는 데는 AssetManager가 필요 없다.
+    REQUIRE(scene.MakeWorld(false));
+    LevelLightingRegistry& registry = *scene.registry;
+    ChangeRecord changes;
+    REQUIRE(registry.AddChangeListener(&ChangeRecord::Record, &changes));
+
+    // 주 몫에는 셀에 나뉘지 않은 물체의 항목도 있다.
+    const LightBakeKey litKey = scene.AuthoredKey(litSource);
+    const LightBakeKey bareKey = scene.AuthoredKey(bareSource);
+    const LightBakeKey mainKeys[] = {scene.AuthoredKey(mainSource), bareKey};
+    const LightBakeKey cellKeys[] = {litKey};
+    auto mainPart = scene.MakePart(mainKeys, MainTexture, true);
+    auto cellPart = scene.MakePart(cellKeys, CellTexture, false);
+    REQUIRE((mainPart && cellPart));
+    const ObjectHandle mainLevel =
+        scene.Adopt(mainSource, 0, {}, true, MapAsset, NoStreamingCell, Move(mainPart));
+    REQUIRE((!mainLevel.IsNull() && changes.count == 1u));
+    CHECK(changes.Has(0, mainLevel, LevelLightingChange::Registered));
+    CHECK((registry.IsRegistered(mainLevel) && registry.Stats().pending == 0u));
+
+    constexpr uint32 Rounds = 3;
+    usize expected = 1;
+    for (uint32 round = 0; round < Rounds; ++round) {
+        changes.count = 0;
+        expected = 0;
+        const ObjectHandle lit = scene.Adopt(litSource, 0, {}, false, MapAsset, 0, cellPart);
+        REQUIRE(!lit.IsNull());
+        REQUIRE(changes.count == ++expected);
+        CHECK(changes.Has(0, lit, LevelLightingChange::Registered));
+        const ObjectHandle bare = scene.Adopt(bareSource, 0, {}, false, MapAsset, 1);
+        REQUIRE(!bare.IsNull());
+        REQUIRE(changes.count == ++expected);
+        CHECK(changes.Has(1, bare, LevelLightingChange::Registered));
+        CHECK((registry.IsRegistered(lit) && !registry.IsRegistered(bare)));
+        CHECK(registry.Stats().registered == 2u);
+
+        const LightmapInstanceFound own = registry.FindValidInstance(scene.ComponentOf(lit), 0);
+        REQUIRE((own.IsFound() && own.atlas != nullptr && own.lease != nullptr));
+        CHECK((own.level == lit && own.atlas->hqCoefficients == CellTexture));
+        // 찾기에 쓰는 값으로 고쳐 읽었다.
+        CHECK(own.entry->scaleVectors[2].x >= 0.0f);
+        const LightmapInstanceFound shared = registry.FindValidInstance(scene.ComponentOf(bare), 0);
+        REQUIRE((shared.IsFound() && shared.atlas != nullptr));
+        CHECK((shared.level == mainLevel && shared.atlas->hqCoefficients == MainTexture));
+        CHECK(registry.FindLight(LitKey(0x101)).level == mainLevel);
+
+        const VolumeLightmapFound base = registry.FindVolume(mainLevel);
+        REQUIRE((base.IsFound() && base.isBase));
+        for (const ObjectHandle cell : {lit, bare}) {
+            const VolumeLightmapFound volume = registry.FindVolume(cell);
+            CHECK((volume.level == cell && volume.dataLevel == mainLevel && !volume.isBase &&
+                   volume.entry == base.entry));
+        }
+
+        uint32 visited = 0;
+        registry.ForEachVolume([&](const VolumeLightmapFound& found) noexcept {
+            ++visited;
+            CHECK(found.level == mainLevel);
+        });
+        CHECK(visited == 1);
+
+        REQUIRE(scene.world->DestroyLevel(lit));
+        REQUIRE(changes.count == ++expected);
+        CHECK(changes.Has(2, lit, LevelLightingChange::Unregistering));
+        CHECK((!registry.FindInstance(litKey, 0).IsFound() && !registry.IsRegistered(lit)));
+        REQUIRE(scene.world->DestroyLevel(bare));
+        REQUIRE(changes.count == ++expected);
+        CHECK(changes.Has(3, bare, LevelLightingChange::Unregistering));
+        REQUIRE(scene.world->Settle());
+        CHECK(registry.Stats().registered == 1u);
+    }
+
+    CHECK((logs.Duplicates() == 0u && logs.Unusable() == 0u && logs.Unloadable() == 0u));
+    REQUIRE(registry.RemoveChangeListener(&ChangeRecord::Record, &changes));
+}
+
+// 같은 키가 여러 몫에 있으면 자기 Level의 것이 먼저다. 겹침은 주 몫과 견줄 때만 알린다.
+TEST(StaticLightingWorld_RegistryPrefersOwnPart) {
+    constexpr AssetId MapAsset{Guid{0x4d4150, 1}};
+    constexpr AssetId MainTexture{Guid{0x7e, 1}};
+    constexpr AssetId OtherTexture{Guid{0x7e, 2}};
+    constexpr AssetId OwnTexture{Guid{0x7e, 3}};
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryLogs logs;
+    REQUIRE(logs.started);
+    RegistryScene scene(env);
+    REQUIRE(scene.MakeAuthor());
+    const AuthoredLevel mainSource = scene.Author(true);
+    const AuthoredLevel otherSource = scene.Author(false);
+    const AuthoredLevel ownSource = scene.Author(false);
+    REQUIRE((scene.Cook({}) && scene.MakeWorld(false)));
+    LevelLightingRegistry& registry = *scene.registry;
+    const LightBakeKey ownKey = scene.AuthoredKey(ownSource);
+    const LightBakeKey keys[] = {ownKey};
+    for (const bool isInMain : {false, true}) {
+        const LightBakeKey mainKeys[] = {isInMain ? ownKey : scene.AuthoredKey(mainSource)};
+        const ObjectHandle mainLevel =
+            scene.Adopt(mainSource, 0, {}, true, MapAsset, NoStreamingCell,
+                        scene.MakePart(mainKeys, MainTexture, true));
+        const ObjectHandle other = scene.Adopt(otherSource, 0, {}, false, MapAsset, 0,
+                                               scene.MakePart(keys, OtherTexture, false));
+        const ObjectHandle own = scene.Adopt(ownSource, 0, {}, false, MapAsset, 1,
+                                             scene.MakePart(keys, OwnTexture, false));
+        REQUIRE((!mainLevel.IsNull() && !other.IsNull() && !own.IsNull()));
+        const LightmapInstanceFound found = registry.FindValidInstance(scene.ComponentOf(own), 0);
+        CHECK((found.level == own && found.atlas != nullptr &&
+               found.atlas->hqCoefficients == OwnTexture));
+        CHECK(logs.Duplicates() == (isInMain ? 2u : 0u));
+
+        // 자기 몫이 없으면 주 Level에서만 찾는다. 다른 셀의 몫은 키로 찾을 때만 본다.
+        REQUIRE((scene.world->DestroyLevel(own) && scene.world->Settle()));
+        const ObjectHandle bare = scene.Adopt(ownSource, 0, {}, false, MapAsset, 1);
+        REQUIRE(!bare.IsNull());
+        CHECK(registry.FindValidInstance(scene.ComponentOf(bare), 0).level ==
+              (isInMain ? mainLevel : ObjectHandle{}));
+        CHECK(registry.FindInstance(ownKey, 0).IsFound());
+        REQUIRE((scene.world->DestroyLevel(bare) && scene.world->DestroyLevel(other) &&
+                 scene.world->DestroyLevel(mainLevel) && scene.world->Settle()));
+        CHECK(registry.Stats().registered == 0u);
+    }
+}
+
+// 등록부가 모르는 타입의 결과는 알리고 쓰지 않는다. 셀은 주 Level의 결과로 그대로 그린다.
+TEST(StaticLightingWorld_RegistryRefusesUnknownPayload) {
+    class UnknownPayload final : public LevelLightingPayload {
+    public:
+        const void* PayloadType() const noexcept override {
+            return this;
+        }
+    };
+
+    constexpr AssetId MapAsset{Guid{0x4d4150, 1}};
+    constexpr AssetId MainTexture{Guid{0x7e, 1}};
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryLogs logs;
+    REQUIRE(logs.started);
+    RegistryScene scene(env);
+    REQUIRE(scene.MakeAuthor());
+    const AuthoredLevel mainSource = scene.Author(true);
+    const AuthoredLevel cellSource = scene.Author(false);
+    REQUIRE((scene.Cook({}) && scene.MakeWorld(false)));
+    LevelLightingRegistry& registry = *scene.registry;
+    auto unknown = SharedPtr<UnknownPayload>::TryMake(env.allocator);
+    REQUIRE(unknown);
+    const ObjectHandle plain = scene.Adopt(cellSource, 0, {}, false, {}, NoStreamingCell,
+                                           SharedPtr<const LevelLightingPayload>(unknown.Value()));
+    REQUIRE(!plain.IsNull());
+    CHECK((!registry.IsRegistered(plain) && !registry.IsPending(plain)));
+    CHECK((logs.Unusable() == 1u && registry.Stats().failed == 1u));
+
+    const LightBakeKey keys[] = {scene.AuthoredKey(cellSource)};
+    const ObjectHandle mainLevel = scene.Adopt(mainSource, 0, {}, true, MapAsset, NoStreamingCell,
+                                               scene.MakePart(keys, MainTexture, true));
+    REQUIRE((!mainLevel.IsNull() && scene.world->DestroyLevel(plain) && scene.world->Settle()));
+    const ObjectHandle cell = scene.Adopt(cellSource, 0, {}, false, MapAsset, 0,
+                                          SharedPtr<const LevelLightingPayload>(unknown.Value()));
+    REQUIRE(!cell.IsNull());
+    CHECK((logs.Unusable() == 2u && !registry.IsRegistered(cell)));
+    CHECK(registry.FindValidInstance(scene.ComponentOf(cell), 0).level == mainLevel);
 }
 
 // 내린 뒤 온 Cancelled와 World 종료 뒤 온 callback은 버린다(Warning 없음).

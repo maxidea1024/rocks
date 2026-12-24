@@ -16,6 +16,8 @@ struct LightBakeLevelStatistics {
     // 라이트맵을 구운 물체(컴포넌트)의 수다.
     uint32 objects = 0;
     uint32 atlases = 0;
+    // 자기 atlas를 가진 스트리밍 셀의 수다(14.17.3절). 셀에 들지 않는 물체의 atlas는 세지 않는다.
+    uint32 streamingCells = 0;
     // 가장 큰 atlas의 크기다.
     uint32 largestAtlasWidth = 0;
     uint32 largestAtlasHeight = 0;

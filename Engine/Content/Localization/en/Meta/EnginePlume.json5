@@ -132,9 +132,17 @@
       "source": "Max Time Before Force Update Transform",
       "context": "rocks::EffectComponent::maxTimeBeforeForceUpdateTransform DisplayName"
     },
+    "67a45f61-4889-106a-8b36-b1d05017de09": {
+      "source": "Manual Release",
+      "context": "rocks::EffectPoolMethod::ManualRelease DisplayName"
+    },
     "6818391a-66e9-59c0-b036-9a5688e31c6f": {
       "source": "Fixed Bounds",
       "context": "rocks::EffectComponent::fixedBounds_ DisplayName"
+    },
+    "6bef7e57-0280-65cb-82e1-b83587e2d299": {
+      "source": "Snap to Target",
+      "context": "rocks::EffectAttachLocation::SnapToTarget DisplayName"
     },
     "6c7af65b-cebe-940f-753c-85702f0db365": {
       "source": "Rendering",
@@ -147,6 +155,10 @@
     "71bcafdd-ac5f-6961-a9a8-42f346813162": {
       "source": "Tick Count",
       "context": "rocks::EffectWarmupOverride::tickCount DisplayName"
+    },
+    "72a135ec-10f9-928d-dfa6-3a3c6ade6e66": {
+      "source": "Effect Actor",
+      "context": "rocks::EffectActor DisplayName"
     },
     "763cc529-6f98-494d-6b5f-43230086383e": {
       "source": "Age the effect advances to.",
@@ -224,13 +236,29 @@
       "source": "Parameters",
       "context": "Category Parameters"
     },
+    "b9959246-770c-c005-93f2-8743e65c01ef": {
+      "source": "Effect Attach Location",
+      "context": "rocks::EffectAttachLocation DisplayName"
+    },
     "b9b36b60-f0bf-3894-36fd-5f42244e6ccb": {
       "source": "Bounds used instead of the system bounds.",
       "context": "rocks::EffectComponent::fixedBounds_ Help"
     },
+    "ba2f49ec-b0f0-31ed-f4ab-9ac0e185aaa5": {
+      "source": "Snap to Target Including Scale",
+      "context": "rocks::EffectAttachLocation::SnapToTargetIncludingScale DisplayName"
+    },
     "c08b9db1-9356-5a3f-8bdc-f8a791df3afc": {
       "source": "How the simulation phase of the effect is chosen.",
       "context": "rocks::EffectComponent::tickBehavior_ Help"
+    },
+    "c16026da-1bc6-e05e-8970-e78a4d6536cf": {
+      "source": "Keep World Position",
+      "context": "rocks::EffectAttachLocation::KeepWorldPosition DisplayName"
+    },
+    "c68940fe-d767-1c43-3818-61e73d30dc4b": {
+      "source": "Effect Pool Method",
+      "context": "rocks::EffectPoolMethod DisplayName"
     },
     "ca5abc41-1864-a800-1cea-4ebcb9487bbd": {
       "source": "Warmup used instead of the system warmup.",
@@ -256,6 +284,10 @@
       "source": "Force Local Player Effect",
       "context": "rocks::EffectComponent::forceLocalPlayerEffect DisplayName"
     },
+    "eaf0f603-4722-aa6b-4940-21671a26d75b": {
+      "source": "Keep Relative Offset",
+      "context": "rocks::EffectAttachLocation::KeepRelativeOffset DisplayName"
+    },
     "ec69be22-b1d6-3e43-9885-c5098223d67e": {
       "source": "Use Component Tick Group",
       "context": "rocks::EffectTickBehavior::UseComponentTickGroup DisplayName"
@@ -264,6 +296,10 @@
       "source": "Force First",
       "context": "rocks::EffectTickBehavior::ForceFirst DisplayName"
     },
+    "f64d304c-ff62-6c11-cada-bd4ee8ec874e": {
+      "source": "None",
+      "context": "rocks::EffectPoolMethod::None DisplayName"
+    },
     "f66e25f5-baf7-418b-a776-db86dbb89cda": {
       "source": "Scalability",
       "context": "Category Scalability"
@@ -271,6 +307,10 @@
     "f760249a-cbe0-88c7-a10d-e47da2502307": {
       "source": "Occlusion Query Mode",
       "context": "rocks::EffectComponent::occlusionQueryMode DisplayName"
+    },
+    "f9df90c5-a0fd-f510-394d-3453cb6ba3af": {
+      "source": "Auto Release",
+      "context": "rocks::EffectPoolMethod::AutoRelease DisplayName"
     },
     "fba4a8d1-ffa5-e157-67f0-8779defce60f": {
       "source": "Effects",

@@ -22,8 +22,28 @@ bool HasNoLighting(const LevelLightingData& data) noexcept {
            data.volumes.IsEmpty();
 }
 
+// 저장된 결과의 주인이 지금 장면과 같은지다. 장면에 없는 키는 입력 지문이 본다. 두 표 모두 키
+// 순이다.
+bool HasSameOwners(const LevelLightingData& data, const BakeExtractResult& extracted) noexcept {
+    const Array<BakeInstance>& instances = extracted.scene.instances;
+    usize at = 0;
+    for (const LightmapInstanceEntry& entry : data.instances) {
+        while (at < instances.Size() && LightBakeKeyLess(instances[at].key, entry.key)) {
+            ++at;
+        }
+
+        if (at < instances.Size() && instances[at].key == entry.key &&
+            !(extracted.instanceOwners[at] ==
+              BakeInstanceOwner{entry.owner, entry.ownerIsPlacement})) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 bool IsDataCurrent(const LevelLightingData& data, const BakeExtractResult& extracted,
-                   StringView workerVersion) noexcept {
+                   StringView workerVersion, bool isStreaming) noexcept {
     if (!data.Validate()) {
         return false;
     }
@@ -36,7 +56,8 @@ bool IsDataCurrent(const LevelLightingData& data, const BakeExtractResult& extra
     return data.fingerprintVersion == bake_extract::BakeFingerprintVersion &&
            data.bakeFingerprint == extracted.bakeFingerprint &&
            data.backendVersion.View() == workerVersion &&
-           data.bakedSettings == LightBakeWorldSettingsFrom(extracted.scene.settings);
+           data.bakedSettings == LightBakeWorldSettingsFrom(extracted.scene.settings) &&
+           (!isStreaming || HasSameOwners(data, extracted));
 }
 
 // 자료를 열어 fn(data)의 답을 돌려준다. 열 수 없으면 거짓, 텍스처가 하나라도 사라졌으면
@@ -71,7 +92,7 @@ Result<bool> TestData(EditorPackageSet& packages, AssetId id, bool whenIncomplet
 }
 
 Result<bool> IsLevelCurrent(EditorPackageSet& packages, const BakeExtractResult& extracted,
-                            uint32 level, StringView workerVersion) noexcept {
+                            uint32 level, StringView workerVersion, bool isStreaming) noexcept {
     bake_publish::PublishTarget target(detail::IgnisAllocator());
     auto resolved =
         bake_publish::ResolvePublishTarget(packages, extracted.publishLevels[level], target);
@@ -85,7 +106,7 @@ Result<bool> IsLevelCurrent(EditorPackageSet& packages, const BakeExtractResult&
     }
 
     return TestData(packages, target.data, false, [&](const LevelLightingData& data) noexcept {
-        return IsDataCurrent(data, extracted, workerVersion);
+        return IsDataCurrent(data, extracted, workerVersion, isStreaming);
     });
 }
 
@@ -138,7 +159,7 @@ Result<bool> IsLevelStale(EditorPackageSet& packages, const BakeExtractResult& e
 } // namespace IsBakeCurrent_cpp
 
 Result<bool> IsBakeCurrent(EditorPackageSet& packages, const BakeExtractResult& extracted,
-                           StringView workerVersion) noexcept {
+                           StringView workerVersion, bool isStreaming) noexcept {
     using namespace IsBakeCurrent_cpp;
     Array<AssetId> before(detail::IgnisAllocator());
     if (auto listed = detail::ListOpenPackages(packages, before); !listed) {
@@ -148,7 +169,7 @@ Result<bool> IsBakeCurrent(EditorPackageSet& packages, const BakeExtractResult& 
     auto current = Result<bool>::Success(true);
     for (uint32 level = 0; level < extracted.publishLevels.Size() && current && current.Value();
          ++level) {
-        current = IsLevelCurrent(packages, extracted, level, workerVersion);
+        current = IsLevelCurrent(packages, extracted, level, workerVersion, isStreaming);
     }
 
     if (auto closed = packages.CloseTemporary(before.View()); !closed) {

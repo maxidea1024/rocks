@@ -139,6 +139,8 @@ struct MeshComponent {
     // 슬롯마다 컴포넌트 override 머티리얼이다(빈 값 = override 없음).
     Array<AssetId> overrides;
     BakeTargetLevel level;
+    // 컴포넌트가 든 Actor나 배치다.
+    BakeInstanceOwner owner;
     // 굽지 않고 CapturedScene 하늘에만 보이는 컴포넌트다(Movable — 14.12.5절).
     bool skyOnly = false;
     // 하늘 capture에 보이는 설정이다. 실제로 찍는지는 거리도 본다(IsSkyCaptureTarget).

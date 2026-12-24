@@ -23,6 +23,11 @@ struct alignas(NetStateAlignment) NetStateBlock {
     }
 };
 
+// 게임 값에서 이 필드가 있는 자리다. value는 원본 필드의 주소다.
+inline const void* MemberOf(const NetSchemaField& field, const void* value) noexcept {
+    return field.memberAddress != nullptr ? field.memberAddress(const_cast<void*>(value)) : value;
+}
+
 // 노드 나무를 따라가며 게임 값, 상태 칸, bit를 오가는 한 번의 작업이다. cell은 언제나 그 노드의
 // 칸이다.
 //
@@ -32,7 +37,8 @@ class NetValueOps {
 public:
     NetValueOps(Span<const NetValueNode> nodes, Allocator& allocator,
                 const NetValueContext& context) noexcept
-        : nodes_(nodes), allocator_(allocator), context_(context) {
+        : nodes_(nodes), allocator_(allocator), context_(context),
+          owner_(context.owner != nullptr ? *context.owner : RuntimeReferenceOwner{}) {
     }
 
     // 0으로 지운 칸을 형식의 기본값으로 채운다: 0, 항등 회전, +X 방향, 첫 열거자, 빈
@@ -53,11 +59,32 @@ public:
     Result<bool> AdoptKeyed(const NetValueNode& node, uint8* cell, uint8* fresh) noexcept;
     void WriteKeyed(const NetValueNode& node, const uint8* cell, uint32 since, NetBitWriter& writer,
                     NetAudience audience) noexcept;
+    // 순번이 revision보다 앞선 상대에게는 전체를 싣게 한다.
+    static void RaiseFloor(uint8* cell, uint32 revision) noexcept;
     // 전체나 delta를 읽어 cell을 바꾼다. 결과는 바뀌었는지다. 틀린 bit면 reader가 실패가 되고,
     // 실패하면 cell은 그대로다.
     Result<bool> ReadKeyed(const NetValueNode& node, NetBitReader& reader, uint8* cell,
                            NetAudience audience) noexcept;
 
+    // node를 양자화할 때 키 순서의 원소마다 순회한 순서를 order에 남긴다. 두 순서가 같으면 비워
+    // 둔다. node 안의 다른 컨테이너는 남기지 않는다.
+    void KeepOrder(const NetValueNode& node, Array<uint32>& order) noexcept {
+        orderedNode_ = &node;
+        order_ = &order;
+    }
+
+    // 양자화한 원소 단위 컨테이너와 KeepOrder가 남긴 순서다.
+    struct OrderedCell {
+        const uint8* cell;
+        Span<const uint32> order;
+    };
+
+    // 두 값에서 다른 원소를 순회한 순서로 더한다. out에는 자리를 잡아 두었어야 한다.
+    void DiffKeyed(const NetValueNode& node, const OrderedCell& before, const OrderedCell& after,
+                   NetElementDiff& out) noexcept;
+
+    // 이제 없는 대상을 가리키는 객체 참조를 null로 바꾼다. 결과는 바꾼 것이 있는지다.
+    bool DropObjects(const NetValueNode& node, uint8* cell) noexcept;
     bool IsSame(const NetValueNode& node, const uint8* left, const uint8* right) const noexcept;
     void Release(const NetValueNode& node, uint8* cell) noexcept;
 
@@ -75,13 +102,22 @@ private:
     }
 
     NetReferenceCodec& References() const noexcept;
+    RuntimeReferenceOwner& Owner() noexcept;
     Result<NetStateBlock*> AllocateBlock(uint32 count, usize size) noexcept;
     void FreeBlock(NetStateBlock* block) noexcept;
+    Result<void> NoteTarget(uint64 key, bool missing) noexcept;
     Result<void> StoreBytes(Span<const uint8> bytes, uint8* cell) noexcept;
 
     Result<void> QuantizeText(const NetValueNode& node, const void* value, uint8* cell) noexcept;
     Result<void> QuantizeEntries(const NetValueNode& node, const void* value, uint8* cell) noexcept;
     Result<void> SortEntries(const NetValueNode& node, uint8* cell) noexcept;
+    // 받은 값을 필드가 담을 수 없어 null로 썼다.
+    void CountRejected() noexcept;
+    Result<void> DequantizeObject(const NetValueNode& node, const uint8* cell,
+                                  void* value) noexcept;
+    // 이쪽이 받을 수 없는 클래스가 키인 원소의 자리를 모은다. 앞에서부터다.
+    Result<void> FindRejectedKeys(const NetValueNode& node, const uint8* entries, usize count,
+                                  Array<uint32>& rejected) noexcept;
     Result<void> DequantizeEntries(const NetValueNode& node, const uint8* entries, usize count,
                                    void* value) noexcept;
 
@@ -107,7 +143,11 @@ private:
     Span<const NetValueNode> nodes_;
     Allocator& allocator_;
     const NetValueContext& context_;
+    // StructRefArray의 원소를 쓰는 동안 element가 그 원소다.
+    RuntimeReferenceOwner owner_;
     bool clamped_ = false;
+    const NetValueNode* orderedNode_ = nullptr;
+    Array<uint32>* order_ = nullptr;
 };
 
 // 상태 칸의 SoftObject다.
@@ -125,12 +165,6 @@ struct NetKeyedCell {
 // 원소가 entries개일 때 남겨 두는 지운 키(묘비)의 상한이다. 넘으면 오래된 것을 버린다.
 constexpr uint32 NetTombstoneLimit(uint32 entries) noexcept {
     return entries > 16 ? entries : 16;
-}
-
-// 이쪽에 대상이 없으면 읽을 때 null이 되는 값이다. 키라면 순서와 유일함이 달라질 수 있다.
-constexpr bool IsReferenceForm(NetValueForm form) noexcept {
-    return form == NetValueForm::Asset || form == NetValueForm::Class ||
-           form == NetValueForm::SoftObject || form == NetValueForm::Name;
 }
 
 // soft 참조 경로의 byte 상한이다.

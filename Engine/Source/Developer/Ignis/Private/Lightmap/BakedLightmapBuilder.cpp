@@ -67,7 +67,12 @@ Result<void> BakedLightmapBuilder::Prepare(const BakedLightmapBuildDesc& desc) n
 ErrorCode
 BakedLightmapBuilder::ListRequests(Array<ignis::LightmapAtlasRequest>& requests) noexcept {
     const BakeScene& scene = desc_.extracted->scene;
+    const Array<uint32>& groups = desc_.extracted->allocationGroups;
     const usize count = scene.allocations.Size();
+    if (!groups.IsEmpty() && groups.Size() != count) {
+        return ErrorCode::InvalidArgument;
+    }
+
     if (!requests.TryReserve(count) || !entries_.TryReserve(count)) {
         return ErrorCode::OutOfMemory;
     }
@@ -82,7 +87,8 @@ BakedLightmapBuilder::ListRequests(Array<ignis::LightmapAtlasRequest>& requests)
         }
 
         const uint32 side = scene.allocations[index].resolution;
-        const ignis::LightmapAtlasRequest request{side, side, entry.layers, entry.level};
+        const uint32 group = groups.IsEmpty() ? 0u : groups[index];
+        const ignis::LightmapAtlasRequest request{side, side, entry.layers, entry.level, group};
         if (!requests.TryPushBack(request) || !entries_.TryPushBack(Move(entry))) {
             return ErrorCode::OutOfMemory;
         }

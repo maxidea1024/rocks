@@ -14,6 +14,10 @@
 // Tryout이 다시 쓴 Cooked 본문을 준비하는 공통 부분이다. 레벨 전체와 스트리밍 셀이 함께 쓴다.
 namespace rocks::level_detail {
 
+// EncodeLevelForTryout에서 native 편집 데이터를 뺀 것이다. 셀 번호만 필요한 쪽이 쓴다.
+Result<void> EncodeTryoutLevelBody(Allocator& allocator, World& edit, ObjectHandle level,
+                                   TryoutLevelBody& out) noexcept;
+
 // 편집 본문을 Tryout 임시 Registry에서 다시 쓸 때의 문맥 값("LEVLTRYO")과 로그 용도 이름이다.
 inline constexpr ContextId TryoutLevelRegistryContext{0x4c45564c5452594full, 1};
 inline constexpr StringView TryoutLevelCopyUse = "tryout";

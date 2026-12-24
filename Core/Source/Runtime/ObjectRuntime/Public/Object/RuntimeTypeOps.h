@@ -37,6 +37,7 @@ struct RuntimeExternalFieldOps;
 struct RuntimeStructFieldOps;
 struct RuntimeValueOps;
 struct RuntimeContainerOps;
+struct RuntimeReferenceOwner;
 class TypeLease;
 struct EditChange;
 struct EditQuery;
@@ -363,21 +364,26 @@ using FieldGetterFunction = Result<void> (*)(const Object& object, void* out,
 
 // 복제 필드의 `OnReplicated` 함수다(Docs/Design/GameNetworking 6.9·6.16절 —
 // RuntimeFieldOps::onReplicated). 클라이언트가 받은 값을 object의 필드에 넣은 뒤 부른다.
-// previous는 옛 값(필드 형식 T의 값 — const T*)이고 takesPrevious가 거짓이면 nullptr이어도 된다
-// (받는 쪽이 옛 값을 남겨 둘지 정한다). 호출 동안만 유효하다. 생성 코드는
+// previous는 옛 값(필드 형식 T의 값 — const T*)이고 호출 동안만 유효하다. previousOps가 null이면
+// 함수가 옛 값을 받지 않으므로 nullptr이어도 된다. 아니면 부르는 쪽이 previousOps로 옛 값의 사본을
+// 만들어 둔다(copy는 null이 아니다). 원소별 변경을 받는 함수는 NetApplyContext::Current()의
+// elements도 읽는다. 생성 코드는
 // GeneratedType<C>::OnReplicatedOf<&C::field>()의 정적 표다.
 //
 // 사용 예(수동 함수표):
 //   static constexpr RuntimeReplicatedHandler Handler{
-//       +[](Object& object, const void* previous) noexcept {
-//           static_cast<Door&>(object).OnOpened(*static_cast<const bool*>(previous));
-//       },
-//       true};
+//       +[](Object& object, const void*) noexcept { static_cast<Door&>(object).OnOpened(); }};
 //   ops.onReplicated = &Handler;
 struct RuntimeReplicatedHandler {
     void (*call)(Object& object, const void* previous) noexcept = nullptr;
-    bool takesPrevious = false;
+    const RuntimeValueOps* previousOps = nullptr;
 };
+
+// ObjectRef 값 하나를 쓰는 thunk다(Docs/Design/GameNetworking 6.17절, Object/OwnedReference.h).
+// field는 ObjectRef의 주소이고 owner 객체의 저장소 안이거나 owner.element가 가리키는 원소 안이다.
+// 이미 같은 값이면 쓰지 않는다. 오류는 ObjectRegistry::SetReference와 같다.
+using RuntimeReferenceAssignFunction = Result<void> (*)(const RuntimeReferenceOwner& owner,
+                                                        void* field, ObjectHandle target) noexcept;
 
 class ROCKS_OBJECTRUNTIME_API FieldWriteOperation {
 public:
@@ -548,18 +554,20 @@ struct RuntimeFieldOps {
     // 되쓰기(Interactive 취소·undo)가 값을 놓은 뒤 부른다(setter 경유 쓰기는 setter가 부른다).
     void (*apply)(Object& object) noexcept = nullptr;
     // 컨테이너 필드(Array·Map·Set·정적 배열·Optional)의 값 연산이다(Docs/Design/GameNetworking
-    // 6.16절, Object/ContainerValueOps.h). 복제 필드(FieldSchema::net)만 채운다. Registry
-    // 컨테이너처럼 연산이 없는 형식은 nullptr이고 복제 schema가 Unsupported로 거부한다.
+    // 6.16절, Object/ContainerValueOps.h). 복제 필드(FieldSchema::net)만 채운다. 연산이 없는
+    // 형식은 nullptr이고 복제 schema가 Unsupported로 거부한다.
     const RuntimeContainerOps* container = nullptr;
     // 이 필드의 `OnReplicated` 함수다(없으면 nullptr). 복제 필드만 가진다(등록 InvalidArgument).
     // 정적 수명이며 등록이 복사하지 않는다.
     const RuntimeReplicatedHandler* onReplicated = nullptr;
+    // 강한 참조 필드(ObjectRef)를 쓰는 thunk다. 복제 필드만 채운다.
+    RuntimeReferenceAssignFunction assignReference = nullptr;
     // 객체 밖 필드의 host 연산이다(Docs/Design/ExternalFieldStorage.ko.md XF-D1 — null이면 객체 안
     // 필드). 있으면
     // read·write·writeStaged·readStaged·encode·decode·path·storage·setter·getter·apply·container·
-    // onReplicated는 비어 있어야 하고(등록 InvalidArgument), 등록이 값 단위 칸을 엔진 dispatcher로
-    // 채운다. 가리키는 표와 그 context의 수명은 host가 이 함수표의 revision이 retire될 때까지
-    // 지킨다(module lease와 같은 규칙 — 등록은 표를 복사하지 않는다).
+    // onReplicated·assignReference는 비어 있어야 하고(등록 InvalidArgument), 등록이 값 단위 칸을
+    // 엔진 dispatcher로 채운다. 가리키는 표와 그 context의 수명은 host가 이 함수표의 revision이
+    // retire될 때까지 지킨다(module lease와 같은 규칙 — 등록은 표를 복사하지 않는다).
     const RuntimeExternalFieldOps* external = nullptr;
     // 런타임 참조 칸 번호다(Docs/Design/ExternalFieldStorage.ko.md XF-D35 — 칸 필드는
     // MakeReferenceSlotFieldOps가 만든다, 그 밖 필드는 NoReferenceSlot). 칸 필드는 ObjectReference
@@ -661,6 +669,8 @@ struct RuntimeStructFieldOps {
     // 컨테이너 멤버의 값 연산이다(Docs/Design/GameNetworking 6.16절 — RuntimeFieldOps::container와
     // 같은 규칙). 복제 필드가 담는 struct의 직렬화기가 쓴다. detail::StructFieldOps가 채운다.
     const RuntimeContainerOps* container = nullptr;
+    // 강한 참조 멤버(ObjectRef)를 쓰는 thunk다. detail::StructFieldOps가 채운다.
+    RuntimeReferenceAssignFunction assignReference = nullptr;
 };
 
 // struct·클래스의 옛 버전 Record를 현재 버전으로 올린다(RuntimeStructOps::migrate·

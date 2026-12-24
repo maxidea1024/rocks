@@ -1046,10 +1046,6 @@ Result<SharedPtr<Element>> CommandBindingTable::MakeConfirmPanel() noexcept {
     return Result<SharedPtr<Element>>::Success(panel.Value());
 }
 
-AccessibleRole CommandBindingTable::GetAccessibleRole() const noexcept {
-    return AccessibleRole::List;
-}
-
 Vec2 CommandBindingTable::ComputeDesiredSize(float) const noexcept {
     return column_ ? column_->GetDesiredSize() : Vec2{};
 }

@@ -104,7 +104,10 @@ public abstract class TestsModule : ModuleRules
         "Engine/Source/Runtime/Navigation/Tests/NavCrowdPathTests.cpp",
         "Engine/Source/Runtime/Navigation/Tests/NavCrowdBoundaryTests.cpp",
         "Engine/Source/Runtime/Navigation/Tests/NavCrowdQueryTests.cpp",
-        "Engine/Source/Runtime/Navigation/Tests/NavEqsQueryTests.cpp"
+        "Engine/Source/Runtime/Navigation/Tests/NavEqsQueryTests.cpp",
+        "Engine/Source/Runtime/Navigation/Tests/NavDebugDrawInputsTests.cpp",
+        "Engine/Source/Runtime/Navigation/Tests/NavDebugDrawTests.cpp",
+        "Engine/Source/Runtime/Navigation/Tests/NavDebugLabelsTests.cpp"
     ];
 
     // Unity build (Docs/Design/UnityBuildPch.ko.md section 9.3). Test sources keep their file-local helpers and TEST bodies in a namespace
@@ -305,7 +308,8 @@ public abstract class TestsModule : ModuleRules
         ["TextureTools"] = ["AssetTestFixtures", "Compression", "CoreTypeBindings", "Curves"],
         // The font text distance field tests (Docs/Design/UiToolkit section 49 UO1b) shape and place glyphs of the real Roboto face through the
         // TextLayoutBackend text libraries (TextLibrariesTestSupport.h); UiWindowHost itself never depends on the backend.
-        ["UiWindowHost"] = ["TextLayoutBackend"],
+        // The accessibility tests read the window through the UI Automation client in PlatformWindowTestFixtures (section 53.14).
+        ["UiWindowHost"] = ["PlatformWindowTestFixtures", "TextLayoutBackend"],
         // The level body tests save and read the reflection fixture's declared-subobject owner (Docs/Design/LevelPackage 3.1). The WorldBody
         // commit root tests live here too: WorldBody has no World dependency, but its tests use Level objects and the world fixture types.
         ["LevelAssets"] = ["ReflectionTestFixtures", "WorldTestFixtures"],
@@ -318,8 +322,9 @@ public abstract class TestsModule : ModuleRules
         // The level editor tests reuse the editor package set scenes of the AssetDatabase tests (Docs/Design/LevelPackage 3.2).
         // The level travel tests put saved levels in a GameInstanceClient world (Docs/Design/WorldStreaming 4.3.1).
         // The cell engine tests stream a cooked map through a real engine asset manager (Docs/Design/WorldStreaming 4.7.3).
+        // The level lighting cook tests author lighting data with atlas textures and its role tags (Docs/Design/Ignis section 14.17.8).
         ["LevelAssetsEditor"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "EngineAssets", "Gameplay",
-            "WorldStreaming", "WorldTestFixtures"],
+            "GraphicsTypes", "StaticLightingCook", "Texture", "WorldStreaming", "WorldTestFixtures"],
         ["Material"] = ["AssetTestFixtures", "ContentHashing"],
         // The dynamic pin tests write node properties with the reflection codec (SaveStructRecord) before reading them back as a node would.
         ["MaterialSchema"] = ["ObjectSerialization"],
@@ -396,7 +401,7 @@ public abstract class TestsModule : ModuleRules
             "StaticLighting", "StaticLightingTypes", "Texture", "World", "WorldIntegration"],
         ["Ignis"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "D3D12Graphics", "Graphics", "GraphicsTypes",
             "IgnisRunner", "ObjectSerialization", "LevelAssets", "LevelAssetsEditor", "Material", "MaterialRuntime", "Mesh", "MeshSource", "MeshTools", "RenderData", "RendererShaders", "ShaderCompiler", "StaticLightingWorld", "Terrain", "Texture", "World",
-            "WorldIntegration"],
+            "WorldIntegration", "WorldTestFixtures"],
         // The terrain editor drag merge tests (Docs/Design/Terrain section 5.7, TN2d4c2) turn the project setting
         // TerrainSettings::updateEditLayersDuringInteractiveChanges on through a config fixture (ConfigTestSupportSource). The world
         // service tests (TN2d4c3) open levels in the EditorBackend level session scene (EditorLevelSessionTestSupport.h — asset and
@@ -482,8 +487,10 @@ public abstract class TestsModule : ModuleRules
         // The simulation tests run the hand assembled system of the shared Plume test environment (PlumeTestFixtures PlumeHandSystem.h —
         // Docs/Design/Plume/08-Simulation/08.22-Pu5hWorldAndComponent.ko.md section 8.22.11).
         ["Plume"] = ["AssetTestFixtures", "ContentHashing", "PlumeTestFixtures"],
-        // The EnginePlume runtime data and World subsystem tests convert and run the hand assembled system (PlumeTestFixtures — section 8.22.11).
-        ["EnginePlume"] = ["PlumeTestFixtures"],
+        // The EnginePlume runtime data and World subsystem tests convert and run the hand assembled system (PlumeTestFixtures — section 8.22.11);
+        // the PU7a renderer tests make mesh renderers and static meshes with the asset test rig (AssetTestFixtures, ContentHashing —
+        // Docs/Design/Plume/10-Renderers/10.14-Pu7RibbonMeshLight.ko.md section 10.14.9).
+        ["EnginePlume"] = ["PlumeTestFixtures", "AssetTestFixtures", "ContentHashing"],
         // The Plume schema tests write node property records (Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md section 6.11.6).
         ["PlumeSchema"] = ["ObjectSerialization"],
         // The Plume compiler tests build the system compile request from a system asset made with the asset test rig
@@ -522,7 +529,8 @@ public abstract class TestsModule : ModuleRules
         // The asset brush resolver tests load cooked texture and material packages through the AssetRuntime loader test rig (Docs/Design/
         // UiToolkit section 41.16, AB3). The input icon tests build InputIconSettings from a Config test fixture context (Docs/Design/UiToolkit
         // section 51.7 UG3a).
-        ["UiWorld"] = ["AssetTestFixtures", "ConfigTestFixtures"],
+        // The world widget interaction tests trace rays against a real physics world (section 53.11).
+        ["UiWorld"] = ["AssetTestFixtures", "ConfigTestFixtures", "Physics"],
         ["UnrealExchange"] = ["Animation", "AssetTestFixtures", "CoreTypeBindings", "Curves", "Mesh", "MeshTools"],
         // The World collision tests build the profile table from a Config test fixture context (Docs/Design/CollisionData.ko.md CD2).
         ["World"] = ["ConfigTestFixtures", "ContentHashing", "ObjectSerialization", "Task", "WorldTestFixtures"],

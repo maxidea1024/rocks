@@ -17,10 +17,11 @@ public sealed class StaticLightingCook : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // AssetRuntime: the type hook table in the public signature. AssetCooker: the cook processor base and the processor table.
-    // TargetProfiles: the lightmap quality fields the classification reads.
-    protected override string[] PublicDependencies => ["Core", "AssetRuntime", "AssetCooker", "TargetProfiles"];
+    // TargetProfiles: the lightmap quality fields the classification reads. AssetDatabase: the index entry the classification and
+    // ReadLightingForCook read. StaticLighting: the LevelLightingData asset, its atlases and the LightingPart the streamed level cook reads
+    // the data into (Docs/Design/Ignis section 14.17.4).
+    protected override string[] PublicDependencies => ["Core", "AssetRuntime", "AssetCooker", "AssetDatabase", "StaticLighting", "TargetProfiles"];
 
-    // StaticLighting: the LevelLightingData asset and its atlases. ObjectRuntime: Registry access and element reference writes.
-    // AssetDatabase: the index entry the classification reads. Texture: the Texture2D type of the atlas references.
-    protected override string[] PrivateDependencies => ["StaticLighting", "ObjectRuntime", "AssetDatabase", "Texture"];
+    // ObjectRuntime: Registry access and element reference writes. Texture: the Texture2D type of the atlas references.
+    protected override string[] PrivateDependencies => ["ObjectRuntime", "Texture"];
 }

@@ -1,0 +1,33 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Math/Shapes.h>
+#include <Core/Result.h>
+#include <Object/ObjectHandle.h>
+
+namespace rocks {
+
+class NavAreaTable;
+class NavCollectWarnings;
+class World;
+struct NavGeometry;
+struct PhysicsSettings;
+
+} // namespace rocks
+
+namespace rocks::navigation {
+
+struct NavDynamicState;
+
+// box와 닿는 요소의 형상과 modifier를 handle 순으로 geometry 뒤에 더한다. tile 다시 짓기와 디버그
+// 표시가 같이 쓴다. 고정 형상이 있으면(DynamicModifiersOnly) 고정 색인도 찾고, 따라가는 색인에 없는
+// handle은 고정 삼각형을 쓴다. handles는 부른 쪽이 다시 쓰는 임시 배열이다. link는 더하지 않는다.
+// 오류: 색인 질의와 수집의 오류.
+//
+// 스레드: World의 게임 스레드 전용이다.
+Result<void> CollectElementsInBox(World& world, const PhysicsSettings& physics,
+                                  const NavAreaTable& areas, const NavDynamicState& state,
+                                  const Box<double>& box, Array<ObjectHandle>& handles,
+                                  NavCollectWarnings& warnings, NavGeometry& geometry) noexcept;
+
+} // namespace rocks::navigation

@@ -1,6 +1,7 @@
 #include "CookTestSupport.h"
 
 #include <AssetCooker/CookProcessor.h>
+#include <Base/InitializerList.h>
 
 // 처리기의 의존 판정 시험이다(Docs/Design/AssetSystem 10.2절 "IG1c1 개정"): Skip한 Hard·Soft
 // 간선은 진단·excluded 없이 빠지고(그 너머도 닿지 않음) 다른 대상이 Hard로 걸면 대상, Follow한
@@ -19,6 +20,7 @@ namespace {
 
 constexpr StringView StripTagKey = "Strip.Hq";
 constexpr StringView FollowTagKey = "Follow.Soft";
+constexpr StringView ThroughTagKey = "Through.Soft";
 
 // entry의 key 태그 중 값(AssetId 표준 문자열)이 asset을 가리키는 것이 있는지다.
 bool ExclusionTagPoints(const AssetIndexEntry& entry, StringView key, AssetId asset) noexcept {
@@ -51,6 +53,10 @@ public:
         if (!profile.highQualityLightmaps &&
             ExclusionTagPoints(entry, StripTagKey, dependency.asset)) {
             return CookDependencyRule::Skip;
+        }
+
+        if (ExclusionTagPoints(entry, ThroughTagKey, dependency.asset)) {
+            return CookDependencyRule::Through;
         }
 
         if (dependency.kind == PackageDependencyKind::Soft &&
@@ -355,7 +361,7 @@ TEST(CookTargets_ProfileExclusionRejects) {
 
 // 판정 helper 둘이다: 처리기 찾기(표 없음·타입 0은 null, 등록 타입은 그 처리기, 그 밖은 기본
 // 처리기)와 간선 판정(Hard는 Skip이 아니면, Soft는 Follow이거나 followSoft이고 Skip이 아니면,
-// 그 밖의 간선은 늘 거짓, 처리기나 프로파일이 없으면 Default).
+// 그 밖의 간선은 늘 None, 처리기나 프로파일이 없으면 Default).
 TEST(CookTargets_DependencyClassifierHelpers) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -381,24 +387,179 @@ TEST(CookTargets_DependencyClassifierHelpers) {
     const PackageDependencyEntry hq{FixedId(HqId), K::Hard};
     const PackageDependencyEntry soft{FixedId(SoftId), K::Soft};
     const PackageDependencyEntry follow{FixedId(FollowId), K::Soft};
-    CHECK(CookDependencyFollowed(classifier, profile, level, hq, false));
-    CHECK(!CookDependencyFollowed(classifier, profile, level, soft, false));
-    CHECK(CookDependencyFollowed(classifier, profile, level, soft, true));
-    CHECK(CookDependencyFollowed(classifier, profile, level, follow, false));
+    CHECK(CookDependencyFollowed(classifier, profile, level, hq, false) ==
+          CookDependencyReach::Target);
+    CHECK(CookDependencyFollowed(classifier, profile, level, soft, false) ==
+          CookDependencyReach::None);
+    CHECK(CookDependencyFollowed(classifier, profile, level, soft, true) ==
+          CookDependencyReach::Target);
+    CHECK(CookDependencyFollowed(classifier, profile, level, follow, false) ==
+          CookDependencyReach::Target);
 
     scene.profile.highQualityLightmaps = false;
-    CHECK(!CookDependencyFollowed(classifier, profile, level, hq, false));
-    CHECK(!CookDependencyFollowed(classifier, profile, level, soft, true));
-    CHECK(CookDependencyFollowed(nullptr, profile, level, hq, false));
-    CHECK(CookDependencyFollowed(classifier, nullptr, level, hq, false));
-    CHECK(!CookDependencyFollowed(nullptr, profile, level, follow, false));
+    CHECK(CookDependencyFollowed(classifier, profile, level, hq, false) ==
+          CookDependencyReach::None);
+    CHECK(CookDependencyFollowed(classifier, profile, level, soft, true) ==
+          CookDependencyReach::None);
+    CHECK(CookDependencyFollowed(nullptr, profile, level, hq, false) ==
+          CookDependencyReach::Target);
+    CHECK(CookDependencyFollowed(classifier, nullptr, level, hq, false) ==
+          CookDependencyReach::Target);
+    CHECK(CookDependencyFollowed(nullptr, profile, level, follow, false) ==
+          CookDependencyReach::None);
 
     // 그 밖의 간선은 묻지 않는다(Follow로 표시돼도 거짓).
     const K others[] = {K::EditorOnly, K::Build, K::ImportOwner};
     for (const K kind : others) {
         const PackageDependencyEntry edge{FixedId(FollowId), kind};
-        CHECK(!CookDependencyFollowed(classifier, profile, level, edge, true));
+        CHECK(CookDependencyFollowed(classifier, profile, level, edge, true) ==
+              CookDependencyReach::None);
     }
+}
+
+namespace {
+
+// 거쳐 가는 간선(CookDependencyRule::Through)의 장면이다:
+// - L(Maps/L, TestAsset): Soft → D(태그 Through.Soft = D). O(Other/O, BaseGameAsset): Hard → D.
+// - D(Data/D, TestAsset): Hard → T·색인에 없는 X.
+constexpr uint64 PassLevelId = 720;
+constexpr uint64 PassOtherId = 721;
+constexpr uint64 PassDataId = 722;
+constexpr uint64 PassTextureId = 723;
+constexpr uint64 PassMissingId = 724;
+const uint64 PassTextIds[] = {PassDataId};
+const Dep PassLevelDeps[] = {{PassDataId, K::Soft}};
+const Dep PassOtherDeps[] = {{PassDataId, K::Hard}};
+const Dep PassDataDeps[] = {{PassTextureId, K::Hard}, {PassMissingId, K::Hard}};
+
+struct PassScene {
+    explicit PassScene(AssetEnv& sceneEnv, bool withData = true) noexcept
+        : scene(sceneEnv, false), ids(sceneEnv.allocator, PassTextIds),
+          table(sceneEnv.allocator, sceneEnv.types, fallback), profile(sceneEnv.allocator) {
+        const PackageTagInput tags[] = {{ThroughTagKey, ids(PassDataId)}};
+        const Node nodes[] = {{"Maps/L.rasset", PassLevelId, NodeType::Test, PassLevelDeps, tags},
+                              {"Other/O.rasset", PassOtherId, NodeType::Base, PassOtherDeps},
+                              {"Data/T.rasset", PassTextureId},
+                              {"Data/D.rasset", PassDataId, NodeType::Test, PassDataDeps}};
+        const Span<const Node> all(nodes);
+        ready = ids.ready && scene.Build(withData ? all : all.Left(all.Size() - 1)) &&
+                table.Register(IdOf<TestAsset>(), strip) && profile.id.TryAssign("Windows");
+    }
+
+    // roots를 차례로 늘 쿠킹한다.
+    bool Compute(Span<const StringView> roots, CookTargetSet& out) noexcept {
+        scene.settings.alwaysCook.Clear();
+        for (const StringView root : roots) {
+            if (!Push(scene.settings.alwaysCook, root)) {
+                return false;
+            }
+        }
+
+        return ComputeCookTargets(scene.env.allocator, Request(), out).IsOk();
+    }
+
+    CookTargetRequest Request(Span<const StringView> paths = {}) noexcept {
+        CookTargetRequest request = scene.Request(paths);
+        request.processors = &table;
+        request.profile = &profile;
+        return request;
+    }
+
+    CookScene scene;
+    IdTexts ids;
+    DefaultCookProcessor fallback;
+    StripProcessor strip;
+    CookProcessorTable table;
+    TargetProfile profile;
+    bool ready = false;
+};
+
+} // namespace
+
+// 거쳐 간 에셋 D는 대상이 아니고 그 의존 T는 대상이다. 다른 간선이 D를 걸면 어느 쪽이 먼저
+// 닿아도 대상이고, D의 의존 진단은 한 번이다.
+TEST(CookTargets_ThroughDependency) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PassScene pass(env);
+    REQUIRE(pass.ready);
+    CookTargetSet out(env.allocator);
+    const ExpectedDiagnostic missing[] = {
+        {AssetDiagnosticCode::MissingDependency, false, PassDataId, PassMissingId, 0}};
+    const uint64 passed[] = {PassLevelId, PassTextureId};
+    const uint64 all[] = {PassLevelId, PassOtherId, PassDataId, PassTextureId};
+    const StringView level[] = {"/Game/Maps/L"};
+    const StringView levelFirst[] = {"/Game/Maps/L", "/Game/Other/O"};
+    const StringView otherFirst[] = {"/Game/Other/O", "/Game/Maps/L"};
+    const StringView withFolder[] = {"/Game/Maps/L", "/Game/Data/"};
+    for (const bool followSoft : {false, true}) {
+        pass.scene.settings.cookSoftReferences = followSoft;
+        REQUIRE(pass.Compute(level, out));
+        CHECK(SameTargets(out, passed) && SameDiagnostics(out.diagnostics, missing));
+        REQUIRE(pass.Compute(levelFirst, out));
+        CHECK(SameTargets(out, all) && SameDiagnostics(out.diagnostics, missing));
+        REQUIRE(pass.Compute(otherFirst, out));
+        CHECK(SameTargets(out, all) && SameDiagnostics(out.diagnostics, missing));
+    }
+
+    // 폴더로 정하면 대상이다.
+    REQUIRE(pass.Compute(withFolder, out));
+    const uint64 folder[] = {PassLevelId, PassDataId, PassTextureId};
+    CHECK(SameTargets(out, folder) && SameDiagnostics(out.diagnostics, missing));
+
+    // 에디터 원천도 같다.
+    CookTargetRequest source = pass.Request(level);
+    source.mode = CookTargetMode::EditorSource;
+    REQUIRE(ComputeCookTargets(env.allocator, source, out));
+    CHECK(SameTargets(out, passed) && SameDiagnostics(out.diagnostics, missing));
+
+    // NeverCook이면 거쳐 가지도 않는다.
+    REQUIRE(Push(pass.scene.settings.neverCook, "/Game/Data/D"));
+    REQUIRE(pass.Compute(level, out));
+    const uint64 levelOnly[] = {PassLevelId};
+    const uint64 never[] = {PassDataId};
+    CHECK(SameTargets(out, levelOnly) && out.diagnostics.IsEmpty() && SameIds(out.excluded, never));
+}
+
+// 거쳐 간 에셋이 들어 있던 옛 매니페스트로 부분 쿠킹한다. 그 항목은 색인에 있으므로 대상으로
+// 남고, 전체 쿠킹이 뺀다.
+TEST(CookTargets_ThroughPartialCook) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PassScene pass(env);
+    REQUIRE(pass.ready);
+    CookedManifest existing(env.allocator);
+    for (const uint64 id : {PassLevelId, PassDataId, PassTextureId}) {
+        CookedManifestEntry entry(env.allocator);
+        entry.asset = FixedId(id);
+        REQUIRE(existing.entries.TryPushBack(Move(entry)));
+    }
+
+    const StringView level[] = {"/Game/Maps/L"};
+    CookTargetRequest request = pass.Request(level);
+    request.existing = &existing;
+    CookTargetSet out(env.allocator);
+    REQUIRE(ComputeCookTargets(env.allocator, request, out));
+    const uint64 kept[] = {PassLevelId, PassDataId, PassTextureId};
+    CHECK((SameTargets(out, kept) && out.removed.IsEmpty()));
+    REQUIRE(pass.Compute(level, out));
+    const uint64 passed[] = {PassLevelId, PassTextureId};
+    CHECK(SameTargets(out, passed));
+}
+
+// 없는 대상의 진단은 Soft와 같은 경고다.
+TEST(CookTargets_ThroughMissingAsset) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PassScene pass(env, false);
+    REQUIRE(pass.ready);
+    CookTargetSet out(env.allocator);
+    const StringView level[] = {"/Game/Maps/L"};
+    const uint64 levelOnly[] = {PassLevelId};
+    REQUIRE(pass.Compute(level, out));
+    const ExpectedDiagnostic missing[] = {
+        {AssetDiagnosticCode::MissingDependency, true, PassLevelId, PassDataId, 0}};
+    CHECK(SameTargets(out, levelOnly) && SameDiagnostics(out.diagnostics, missing));
 }
 
 } // namespace cook_targets_exclusion_tests_file

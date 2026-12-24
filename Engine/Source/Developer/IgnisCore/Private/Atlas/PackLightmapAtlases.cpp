@@ -115,7 +115,8 @@ private:
     ErrorCode Place(uint32 request) noexcept {
         const LightmapAtlasRequest& source = requests_[request];
         for (uint32 atlas = 0; atlas < packers_.Size(); ++atlas) {
-            if (out_.atlases[atlas].level != source.level) {
+            if (out_.atlases[atlas].level != source.level ||
+                out_.atlases[atlas].group != source.group) {
                 continue;
             }
 
@@ -136,7 +137,8 @@ private:
 
         const uint32 atlas = static_cast<uint32>(packers_.Size());
         if (!packers_.TryEmplaceBack(maxWidth, maxWidth / 2, out_.atlases.GetAllocator()) ||
-            !out_.atlases.TryPushBack(LightmapAtlasSize{.level = source.level})) {
+            !out_.atlases.TryPushBack(
+                LightmapAtlasSize{.level = source.level, .group = source.group})) {
             return ErrorCode::OutOfMemory;
         }
 

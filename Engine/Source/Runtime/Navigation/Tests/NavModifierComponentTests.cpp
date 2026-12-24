@@ -2,6 +2,8 @@
 // 주인 body 원소 상자·failsafe 상자, area·바꾸기 규칙, 주인 root 변환·주인 Primitive 따라가기,
 // 한 프레임 묶기, 관여 끄기·파괴, 갱신 방식별 규칙, agent 높이 포함 칠하기, 변환 사건. spline
 // modifier(42.4.3절)의 관 칠하기·닫힌 loop·spline 찾기·따라가기·LOD·퇴화 조각도 여기다.
+#include "../Private/NavDebugConfig.h"
+
 #include <Base/NumericLimits.h>
 #include <Collision/BodySettings.generated.h>
 #include <Collision/CollisionSettings.generated.h>
@@ -307,6 +309,7 @@ struct ModifierScene {
             ready = ready && registered && RegisterWorldTypes(settings.registration).IsOk() &&
                     RegisterNavigationTypes(settings.registration).IsOk() &&
                     context.RegisterSettings<NavigationSettings>().IsOk() &&
+                    navigation::RegisterNavDebugConfig(context).IsOk() &&
                     context
                         .AddLayerText(rocks::config::ConfigLayer::Engine, "Engine.json5", "Engine",
                                       "<engine>", layer)

@@ -48,8 +48,9 @@ public sealed class PlatformWindow : EngineModuleRules
             // the drop shadow of custom-frame windows (WindowFrame::Custom) and shell32 finds auto-hide taskbars so a
             // maximized custom-frame window leaves them a pixel. ole32 and uuid host the Text Services Framework document
             // (Win64TextServices — CoCreateInstance and the TSF interface and category GUIDs).
+            // uiautomationcore and oleaut32 answer accessibility clients (Win64Accessibility - UI Automation provider, BSTR and SAFEARRAY).
             // libandroid holds ANativeWindow, ALooper and AInputQueue.
-            SystemLibraries = windows ? ["user32", "wtsapi32", "gdi32", "imm32", "dwmapi", "shell32", "ole32", "uuid"] : android ? ["android"] : [],
+            SystemLibraries = windows ? ["user32", "wtsapi32", "gdi32", "imm32", "dwmapi", "shell32", "ole32", "uuid", "uiautomationcore", "oleaut32"] : android ? ["android"] : [],
             // Cocoa windows, events and the pasteboard, QuartzCore for the layer-backed view, GameController for gamepads,
             // ScreenCaptureKit for the screen pixel under the cursor (eyedropper).
             // iOS: UIKit for the application, scene, window and touches (Docs/Design/IosPlatform.ko.md 5–6).

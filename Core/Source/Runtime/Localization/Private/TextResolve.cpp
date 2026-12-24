@@ -2,7 +2,11 @@
 #include "PseudoText.h"
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Time/DateTime.h>
 #include <Localization/CultureRules.h>
+#include <Localization/LocalizationLog.h>
+#include <Platform/Atomics.h>
 
 // 문구 해석이다(Docs/Design/Localization 5.2·5.6절). Localized(코드·에셋 문구)와 번역은 서식
 // 문법(TextPattern.h)으로 읽고, Invariant·Integer는 글자 그대로다. Format은 pattern을 서식으로 읽어
@@ -22,6 +26,38 @@ TextNumber ResolveTextNumber(const TextNode& number) noexcept {
     }
 
     return TextNumber::Real(number.realValue);
+}
+
+// 지역 시각으로 바꾸지 못한 것을 이미 알렸는지다(프로세스에서 한 번만 알린다).
+constinit platform::Atomic<uint32> localTimeFailureReported{0};
+
+// 날짜·시각 인자의 벽시계 값이다(5.7절). UTC를 지역 시각으로 바꾸지 못하면 UTC 그대로이고
+// shownInUtc가 참이다(시각 표기 뒤에 " UTC"를 붙인다).
+DateTime ResolveWallClock(const TextNode& node, bool& shownInUtc) noexcept {
+    shownInUtc = false;
+    auto time = DateTime::TryFromTicks(node.signedValue);
+    if (!time) {
+        platform::Fatal("A Text time argument is out of the DateTime range");
+    }
+
+    if (node.wallClock) {
+        return time.Value();
+    }
+
+    auto local = time.Value().TryToLocal();
+    if (local) {
+        return local.Value();
+    }
+
+    shownInUtc = true;
+    if (localTimeFailureReported.Exchange<platform::MemoryOrder::Relaxed>(1) == 0) {
+        Log::Warning(LogLocalization,
+                     "A time in a text could not be converted to local time ({Error}); it is shown "
+                     "in UTC. Later failures are not reported",
+                     ErrorCodeName(local.Error()));
+    }
+
+    return time.Value();
 }
 
 } // namespace
@@ -92,8 +128,26 @@ private:
             }
 
             if (value.kind == TextKind::Number) {
+                // 백분율은 "퍼센트"로 읽혀 받침이 없다. 숫자 표기 뒤의 josa는 숫자를 읽는다.
+                if (style == TextPatternValueStyle::Percent) {
+                    Remember(TextJosaSound::Vowel);
+                    return Inserted(Keep(resolver_.AppendPercent(value, output_)));
+                }
+
+                Forget();
                 return Inserted(Keep(resolver_.AppendNumber(
                     value, style != TextPatternValueStyle::NumberUngrouped, output_)));
+            }
+
+            if (value.kind == TextKind::DateTime) {
+                const usize shown = output_.ByteCount();
+                if (!Keep(resolver_.AppendDateTime(value, style, output_))) {
+                    return false;
+                }
+
+                Remember(TextJosaSoundOfText(
+                    output_.View().SliceBytes(shown, output_.ByteCount() - shown)));
+                return Inserted(true);
             }
 
             // 삽입 인자의 결과는 다시 파싱하지 않는다(그 Text를 따로 푼 결과를 그대로 붙인다). 넣은
@@ -167,6 +221,7 @@ private:
                 return Inserted(Keep(resolver_.Append(output_, "#")));
             }
 
+            Forget();
             return Inserted(Keep(resolver_.AppendNumber(*value, true, output_)));
         }
 
@@ -213,6 +268,13 @@ private:
             }
         }
 
+        // 방금 찾은 인자를 숫자로 넣었다(josa가 숫자를 읽는다 — 앞서 백분율로 넣은 기억을 지운다).
+        void Forget() noexcept {
+            if (found_ < MaxTextArguments) {
+                remembered_ &= ~(uint64{1} << found_);
+            }
+        }
+
         bool Missing(StringView raw) noexcept {
             if (resolver_.diagnostics_.missingArguments == NumericLimits<uint64>::Max()) {
                 error_ = ErrorCode::Overflow;
@@ -223,19 +285,20 @@ private:
             return Keep(resolver_.Append(output_, raw));
         }
 
-        // josa가 볼 인자(방금 찾은 found_) 값의 끝소리다(5.4절 "LZ4c 구현 규칙"). 숫자는 보이는
-        // 값을 한국어로 읽고, Text는 그 자리에 넣을 때와 같이 푼 결과(pseudo 포함)의 끝 글자를
-        // 본다. 이 pattern에서 이미 {Name}으로 넣었으면 그때 기억한 소리이고, 아니면 판정용으로 한
-        // 번 더 푼다. 판정용 풀이는 진단에 세지 않고 관찰자에 알리지 않는다(같은 값을 {Name} 자리에
-        // 넣을 때 센다). 작업량·깊이·출력 한도는 같은 규칙이다. 푸는 데 실패하면 거짓이다(error_).
+        // josa가 볼 인자(방금 찾은 found_) 값의 끝소리다(5.4절 "LZ4c 구현 규칙"·5.7절). 이
+        // pattern에서 이미 넣은 Text·백분율·날짜면 그때 기억한 소리다. 아니면 숫자는 보이는 값을
+        // 한국어로 읽고, Text·날짜는 {Name} 자리에 넣을 때와 같이 푼 결과(pseudo 포함)의 끝
+        // 글자를 본다(판정용으로 한 번 더 푼다). 판정용 풀이는 진단에 세지 않고 관찰자에 알리지
+        // 않는다(같은 값을 {Name} 자리에 넣을 때 센다). 작업량·깊이·출력 한도는 같은 규칙이다.
+        // 푸는 데 실패하면 거짓이다(error_).
         bool Sound(const TextNode& value, TextJosaSound& sound) noexcept {
-            if (value.kind == TextKind::Number) {
-                sound = TextJosaSoundOfNumber(ResolveTextNumber(value));
+            if (found_ < MaxTextArguments && (remembered_ & (uint64{1} << found_)) != 0) {
+                sound = sounds_[found_];
                 return true;
             }
 
-            if (found_ < MaxTextArguments && (remembered_ & (uint64{1} << found_)) != 0) {
-                sound = sounds_[found_];
+            if (value.kind == TextKind::Number) {
+                sound = TextJosaSoundOfNumber(ResolveTextNumber(value));
                 return true;
             }
 
@@ -295,7 +358,8 @@ private:
         ErrorCode error_ = ErrorCode::CapacityExceeded;
         // 마지막으로 찾은 인자의 Format 인자 색인이다(Find).
         usize found_ = 0;
-        // {Name}으로 넣은 Text 인자의 끝소리다(인자 색인마다 — remembered_의 bit가 켜진 것만 맞다).
+        // 넣은 Text·백분율·날짜 인자의 끝소리다(인자 색인마다 — remembered_의 bit가 켜진 것만
+        // 맞다).
         static_assert(MaxTextArguments <= 64, "remembered_ has one bit per argument");
         TextJosaSound sounds_[MaxTextArguments];
         uint64 remembered_ = 0;
@@ -333,6 +397,65 @@ private:
         String shown(DefaultTextAllocator());
         rules_.FormatNumber(ResolveTextNumber(number), grouping, shown);
         return Append(output, shown.View());
+    }
+
+    // 비율을 문맥 언어의 백분율로 붙인다(AppendNumber와 같은 임시 String).
+    Result<void> AppendPercent(const TextNode& number, String& output) noexcept {
+        String shown(DefaultTextAllocator());
+        rules_.FormatPercent(ResolveTextNumber(number), shown);
+        return Append(output, shown.View());
+    }
+
+    // 날짜·시각 인자를 문맥 언어 표기로 붙인다(5.7절). 날짜·시각이 아닌 자리(plain·숫자)는 짧은
+    // 날짜와 시각이다.
+    Result<void> AppendDateTime(const TextNode& node, TextPatternValueStyle style,
+                                String& output) noexcept {
+        bool shownInUtc = false;
+        const DateTime wall = ResolveWallClock(node, shownInUtc);
+        String shown(DefaultTextAllocator());
+        bool timeShown = true;
+        switch (style) {
+        case TextPatternValueStyle::DateShort:
+            rules_.FormatDate(wall, TextDateStyle::Short, shown);
+            timeShown = false;
+            break;
+        case TextPatternValueStyle::DateMedium:
+            rules_.FormatDate(wall, TextDateStyle::Medium, shown);
+            timeShown = false;
+            break;
+        case TextPatternValueStyle::DateLong:
+            rules_.FormatDate(wall, TextDateStyle::Long, shown);
+            timeShown = false;
+            break;
+        case TextPatternValueStyle::DateFull:
+            rules_.FormatDate(wall, TextDateStyle::Full, shown);
+            timeShown = false;
+            break;
+        case TextPatternValueStyle::TimeShort:
+            rules_.FormatTime(wall, TextTimeStyle::Short, shown);
+            break;
+        case TextPatternValueStyle::TimeMedium:
+            rules_.FormatTime(wall, TextTimeStyle::Medium, shown);
+            break;
+        case TextPatternValueStyle::Plain:
+        case TextPatternValueStyle::Number:
+        case TextPatternValueStyle::NumberUngrouped:
+        case TextPatternValueStyle::Percent:
+        case TextPatternValueStyle::Josa:
+            rules_.FormatDate(wall, TextDateStyle::Short, shown);
+            if (!shown.TryAppend(" ")) {
+                platform::Fatal("Text date output could not be allocated");
+            }
+
+            rules_.FormatTime(wall, TextTimeStyle::Short, shown);
+            break;
+        }
+
+        if (auto appended = Append(output, shown.View()); !appended) {
+            return appended;
+        }
+
+        return shownInUtc && timeShown ? Append(output, " UTC") : Result<void>::Success();
     }
 
     // 사슬 앞에서부터 보며 revision이 맞는 첫 번역을 고른다(Docs/Design/Localization 8.2절 — 앞
@@ -579,6 +702,8 @@ private:
             return AppendPattern(*node->pattern, node, output, depth);
         case TextKind::Number:
             return AppendNumber(*node, true, output);
+        case TextKind::DateTime:
+            return AppendDateTime(*node, TextPatternValueStyle::Plain, output);
         case TextKind::Localized:
             if (node->patternSyntax) {
                 return AppendPattern(*node, nullptr, output, depth);

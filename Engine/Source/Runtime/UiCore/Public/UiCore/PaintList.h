@@ -11,6 +11,7 @@
 #include <UiCore/FrameTime.h>
 #include <UiCore/GradientAxis.h>
 #include <UiCore/GradientStop.h>
+#include <UiCore/CubicSpline.h>
 #include <UiCore/LineStyle.h>
 #include <UiCore/PaintBoxKind.h>
 #include <UiCore/PaintPoint.h>
@@ -248,6 +249,12 @@ public:
     // 넘으면 InvalidArgument다. 메모리가 모자라면 OutOfMemory이고 목록은 그대로다.
     Result<void> TryAddLines(const Geometry& geometry, Span<const Vec2> points,
                              const LineStyle& style, int32 layer) noexcept;
+    // 3차 Bezier 곡선을 기록한다(Docs/Design/UiToolkit 53.12.3절 — UE FSlateDrawElement::
+    // MakeCubicBezierSpline). 창에서 SplineFlatnessPixels 안에 들 때까지 선분으로 나눠
+    // TryAddLines로 넣는다. style.pointColors는 쓸 수 없다. 오류: 비유한 점·pointColors가 있으면
+    // InvalidArgument, 그 밖은 TryAddLines와 같다.
+    Result<void> TryAddSpline(const Geometry& geometry, const CubicSpline& spline,
+                              const LineStyle& style, int32 layer) noexcept;
     // 삼각형 목록(세 점마다 하나 — geometry 로컬 좌표)을 단색으로 채운다(영역 차트). 점 수가 3의
     // 배수가 아니거나 유한하지 않거나 MaxPaintLinePoints를 넘으면 InvalidArgument다.
     Result<void> TryAddTriangles(const Geometry& geometry, Span<const Vec2> vertices,
@@ -335,6 +342,9 @@ public:
     // revision은 같은 테마 객체의 값이 바뀔 때마다 늘린다(지역 캐시가 주소만으로는 바뀐 것을
     // 모른다).
     void SetTheme(const ThemeColors* theme, uint64 revision = 0) noexcept;
+    // 이제 그릴 루트가 물려받는 전경색이다(창 전경색 — Docs/Design/UiToolkit 53.16.2절). Clear가
+    // 흰색으로 돌리므로 Clear 뒤, 루트를 그리기 전에 부른다.
+    void SetRootForeground(LinearColor color) noexcept;
     const ThemeColors& Theme() const noexcept;
 
     // 벡터 brush를 래스터 자리로 바꿀 resolver다(Docs/Design/UiToolkit 17.2절). nullptr이면 벡터

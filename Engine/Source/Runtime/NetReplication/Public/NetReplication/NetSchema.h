@@ -5,6 +5,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
 #include <NetBase/NetStatBlock.h>
+#include <NetReplication/NetComparedValue.h>
 #include <NetReplication/NetReferenceCodec.h>
 #include <NetReplication/NetValueNode.h>
 
@@ -38,6 +39,10 @@ struct NetFieldMask {
 
     void Set(usize field) noexcept {
         words[field / WordBits] |= uint64{1} << (field % WordBits);
+    }
+
+    void Clear(usize field) noexcept {
+        words[field / WordBits] &= ~(uint64{1} << (field % WordBits));
     }
 
     bool Test(usize field) const noexcept {
@@ -87,8 +92,28 @@ struct NetSchemaSource {
     Span<const NetValueShape> fields{};
 };
 
+// 양자화하거나 객체에 쓴 값이 가리킨 대상 하나다(NetReferenceIndex).
+struct NetReferenceTarget {
+    // 권한 쪽은 양자화한 핸들, 받는 쪽은 상태에 든 번호다.
+    static uint64 KeyOf(ObjectHandle object) noexcept {
+        return object.slot | uint64{object.generation} << 32;
+    }
+
+    static uint64 KeyOf(const NetObjectReference& reference) noexcept {
+        return reference.object.value | uint64{reference.part} << 32;
+    }
+
+    uint64 key = 0;
+    // 아직 번호가 없거나(권한 쪽) 객체가 없어(받는 쪽) null이 되었다.
+    bool missing = false;
+
+    friend constexpr bool operator==(const NetReferenceTarget&,
+                                     const NetReferenceTarget&) noexcept = default;
+};
+
 struct NetValueContext {
-    // 참조·이름·에셋·클래스 값이 있는 schema면 필요하다(없으면 Fatal).
+    // 참조·이름·에셋·클래스 값이 있는 schema면 필요하다(없으면 Fatal). NetServerReplication과
+    // NetClientReplication은 받은 값과 무관하게 자기 것을 쓴다.
     NetReferenceCodec* references = nullptr;
     // 호스트 통계다. 없으면 세지 않는다.
     NetStatBlock* stats = nullptr;
@@ -98,6 +123,12 @@ struct NetValueContext {
     // Quantize가 원소 단위 컨테이너의 바뀐 원소에 적는 순번이다(WriteSince). 0이면 이력을 만들지
     // 않는다: 쿠킹된 값이거나 받는 쪽이다. 이력이 있는 상태에 0으로 양자화하면 안 된다.
     uint32 revision = 0;
+    // 있으면 Quantize와 Dequantize가 null이 아닌 객체 참조마다 하나씩 더한다. 더할 메모리가 없으면
+    // OutOfMemory다.
+    Array<NetReferenceTarget>* targets = nullptr;
+    // 강한 참조가 있는 필드를 Dequantize할 때 그 값을 가진 객체다(없으면 Fatal). 호출자가 객체의
+    // Borrow를 쥔다.
+    const RuntimeReferenceOwner* owner = nullptr;
 };
 
 // 한 타입의 복제 schema다(Docs/Design/GameNetworking 6.2·6.16절). 필드 표와, 게임 값 ↔ 양자화 상태
@@ -195,13 +226,21 @@ public:
 
     // 게임 값을 양자화해 상태에 넣는다. value는 원본 필드의 주소다. 결과는 상태가 바뀌었는지다.
     // 실패하면 상태는 그대로다. 오류: 상한을 넘은 문자열·컨테이너와 이력 한도를 넘은 Text는
-    // CapacityExceeded, 보낼 수 없는 Text는 Unsupported, OutOfMemory.
+    // CapacityExceeded, 보낼 수 없는 Text는 Unsupported, 보낼 수 없는 이름은 CheckName의 오류,
+    // OutOfMemory.
     ROCKS_NETREPLICATION_API Result<bool> Quantize(usize field, const void* value,
                                                    Span<uint8> state,
                                                    const NetValueContext& context) const noexcept;
 
+    // 거절된 값 대신 남은 상태에서, 이제 없는 대상(NetReferenceCodec::HasObject)을 가리키는 객체
+    // 참조를 null로 바꾼다. 결과는 바꾼 것이 있는지다.
+    ROCKS_NETREPLICATION_API bool DropObjects(usize field, Span<uint8> state,
+                                              const NetValueContext& context) const noexcept;
+
     // 상태를 게임 값에 쓴다. value는 원본 필드의 주소다. 컨테이너와 문자열은 실패하면 이전 내용이
-    // 남지만, struct는 앞 멤버까지 바뀌어 있을 수 있다.
+    // 남지만, struct와 강한 참조를 담은 컨테이너(ObjectRefArray는 뺀다)는 앞부분까지 바뀌어 있을 수
+    // 있다. 다시 부르면 맞춰진다. 오류: OutOfMemory, 객체가 받지 않는 값의 오류, 강한 참조가 있으면
+    // Registry의 쓰기 오류(Busy면 나중에 다시 할 수 있다).
     ROCKS_NETREPLICATION_API Result<void> Dequantize(usize field, Span<const uint8> state,
                                                      void* value,
                                                      const NetValueContext& context) const noexcept;
@@ -224,6 +263,12 @@ public:
                                              NetBitWriter& writer, NetAudience audience,
                                              const NetValueContext& context) const noexcept;
 
+    // revision보다 앞선 상대에게는 WriteSince가 이 필드를 전체로 싣게 한다. 한동안 보내지 않던
+    // 필드를 다시 보낼 때 쓴다. 원소 단위 컨테이너가 아니면 할 일이 없다. 이력이 있는 상태여야 한다
+    // (순번을 주고 양자화한 상태).
+    ROCKS_NETREPLICATION_API void ResendWhole(usize field, Span<uint8> state,
+                                              uint32 revision) const noexcept;
+
     // 상대가 보낸 값을 상태에 넣는다. 결과는 상태가 바뀌었는지다. 실패하면 상태는 그대로이고
     // reader는 언제나 실패가 된다(값 중간에 멈췄으므로 뒤 필드를 읽을 수 없다). 오류: 틀린 bit는
     // CorruptData, OutOfMemory는 상대의 잘못이 아니다.
@@ -241,6 +286,33 @@ public:
                                                   Span<const uint8> state,
                                                   const NetValueContext& context) const noexcept;
 
+    // 객체의 지금 값을 견주려고 양자화한다. value는 원본 필드의 주소다. 이력을 만들지 않고 잘림과
+    // 거절을 세지도 알리지도 않는다. 참조가 있는 schema면 context.references는 아무것도 거절하지
+    // 않는 것이어야 하고, targets는 null이어야 한다. 오류: 상한을 넘은 문자열·컨테이너 등
+    // Quantize가 거절하는 값의 오류, OutOfMemory.
+    //
+    // 사용 예:
+    //   auto before = schema.QuantizeForCompare(field, type.Value(object, field), context);
+    //   ... // 받은 값을 쓴다
+    //   auto after = schema.QuantizeForCompare(field, type.Value(object, field), context);
+    //   const bool changed = !before || !after || !schema.IsSame(before.Value(), after.Value());
+    ROCKS_NETREPLICATION_API Result<NetComparedValue>
+    QuantizeForCompare(usize field, const void* value,
+                       const NetValueContext& context) const noexcept;
+
+    // 이 schema의 같은 필드에서 만든 두 값이 같은지다. 잘린 값은 무엇과도 같지 않다.
+    ROCKS_NETREPLICATION_API bool IsSame(const NetComparedValue& left,
+                                         const NetComparedValue& right) const noexcept;
+
+    // 원소 단위 컨테이너에서 더하고 바꾸고 뺀 원소의 자리를 찾는다. previous는 before를 만든 값의
+    // 사본(ValueCopy)이고, current는 after를 만든 값 그 자체다. 그사이 바뀌었으면 안 된다. before나
+    // after가 비었거나 잘렸으면 앞의 원소를 모두 뺀 것, 지금 원소를 모두 더한 것으로 준다. 오류:
+    // OutOfMemory.
+    ROCKS_NETREPLICATION_API Result<void>
+    DiffElements(usize field, const NetComparedValue& before, const void* previous,
+                 const NetComparedValue& after, const void* current, NetElementDiff& out,
+                 const NetValueContext& context) const noexcept;
+
     // 표시 없이 바뀐 것을 하나 세고 그 전까지의 수를 돌려준다.
     uint64 CountMissed(usize field) const noexcept;
 
@@ -250,6 +322,7 @@ public:
 
 private:
     friend class NetSchemaBuilder;
+    friend class NetComparedValue;
 
     // 필드 하나의 계수 칸 수다: 잘린 횟수, 거절한 횟수, 표시를 놓친 횟수.
     static constexpr usize CounterCount = 3;

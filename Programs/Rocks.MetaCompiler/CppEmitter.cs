@@ -349,6 +349,13 @@ internal static partial class CppEmitter
             Line("#include <Object/ScriptProxy.h>");
         }
 
+        // OnReplicated 함수표가 원소별 변경(NetElementChanges)과 이전 값의 연산(ValueOpsOf)을 쓴다(Docs/Design/GameNetworking 6.20절).
+        if (own.Any(type => type.OwnFields.Any(field => field.Spec.Net.OnReplicated.Length != 0)))
+        {
+            Line("#include <Object/NetContainers.h>");
+            Line("#include <Object/ValueCopy.h>");
+        }
+
         // bitfield bool 필드(리플렉션 B9m)의 접근자 판 함수표 템플릿이다.
         if (own.Any(type => type.Fields.Any(field => field.Bitfield)))
         {
@@ -846,16 +853,18 @@ internal static partial class CppEmitter
                         $", GeneratedType<{native}>::template ApplyOf<{member}>()";
                 }
 
-                // 복제 필드의 컨테이너 연산과 OnReplicated thunk(GameNetworking 6.16절)는 apply 뒤 끝 칸이다. thunk는 이 클래스가 선언한 필드만
+                // 복제 필드의 컨테이너 연산, OnReplicated thunk, 강한 참조 쓰기(GameNetworking 6.16·6.17절)는 apply 뒤 끝 칸이다. thunk는 이 클래스가 선언한 필드만
                 // 채운다(상속 필드는 등록이 물려받는다).
                 bool notified = field.Owner == type.Name && field.Spec.Net.OnReplicated.Length != 0;
-                if (replicated && (field.HasElement || notified))
+                bool strong = field.IsReference;
+                if (replicated && (field.HasElement || notified || strong))
                 {
                     // 지금까지 채운 setter·getter·apply 칸 수다(상속 필드는 셋 다 비어 있다).
                     int filled = setter.Length == 0 ? 0 : field.Spec.Apply.Length != 0 ? 3 : field.Spec.Getter.Length != 0 ? 2 : 1;
                     setter += string.Concat(Enumerable.Repeat(", nullptr", 3 - filled)) +
                         (field.HasElement ? $", detail::ContainerOpsOf<decltype(::{field.Owner}::{field.Name})>()" : ", nullptr") +
-                        (notified ? $", GeneratedType<{native}>::template OnReplicatedOf<{member}>()" : "");
+                        (notified ? $", GeneratedType<{native}>::template OnReplicatedOf<{member}>()" : strong ? ", nullptr" : "") +
+                        (strong ? $", detail::ReferenceAssignOf<decltype(::{field.Owner}::{field.Name})>()" : "");
                 }
 
                 Body($"{{{GuidValue(field.Id)},");
@@ -1905,7 +1914,7 @@ internal static partial class CppEmitter
     }
 
     // 멤버 → OnReplicated 함수 표다(Docs/Design/GameNetworking 6.9·6.16절 — RuntimeFieldOps::onReplicated, 클라이언트가 받은 값을 넣은 뒤 부른다).
-    // 이 클래스가 선언한 필드만이고 함수 모양은 셋 가운데 하나여야 한다(RMC3504 — 없는 이름·오버로드가 겹치는 것도 잡는다). 그 밖의 멤버는 nullptr다.
+    // 이 클래스가 선언한 필드만이고 함수 모양은 넷 가운데 하나여야 한다(RMC3504 — 없는 이름·오버로드가 겹치는 것도 잡는다). 그 밖의 멤버는 nullptr다.
     private static void EmitOnReplicatedOf(ClassModel type, string native, Action<string> Line)
     {
         FieldModel[] notified = [.. type.OwnFields.Where(own => own.Spec.Net.OnReplicated.Length != 0)];
@@ -1922,8 +1931,12 @@ internal static partial class CppEmitter
             string plain = $"static_cast<void (Self::*)() noexcept>(&Self::{function})";
             string reference = $"static_cast<void (Self::*)(const Value&) noexcept>(&Self::{function})";
             string copy = $"static_cast<void (Self::*)(Value) noexcept>(&Self::{function})";
+            string elements = $"static_cast<void (Self::*)(const NetElementChanges<Value>&) noexcept>(&Self::{function})";
             string message = $"RMC3504: {native[2..]}::{field.Name} OnReplicated {function} must be exactly one of void {function}() noexcept, " +
-                $"void {function}(const T& previous) noexcept or, if T can be copied, void {function}(T previous) noexcept";
+                $"void {function}(const T& previous) noexcept, void {function}(T previous) noexcept if T can be copied, or " +
+                $"void {function}(const NetElementChanges<T>& changes) noexcept if T is a NetArray, NetList, NetMap or NetSet";
+            string copyMessage = $"RMC3507: {native[2..]}::{field.Name} OnReplicated {function} cannot take the previous value: it holds strong " +
+                "references or another value that cannot be copied";
             List<string> lines =
             [
                 $"if constexpr (::rocks::detail::SameMemberV<Member, &{native}::{field.Name}>) {{",
@@ -1932,8 +1945,10 @@ internal static partial class CppEmitter
                 $"constexpr bool TakesNothing = requires {{ {plain}; }};",
                 $"constexpr bool TakesReference = requires {{ {reference}; }};",
                 $"constexpr bool TakesCopy = IsCopyConstructibleV<Value> && requires {{ {copy}; }};",
-                $"static_assert(int{{TakesNothing}} + int{{TakesReference}} + int{{TakesCopy}} == 1, \"{message}\");",
-                "static constexpr RuntimeReplicatedHandler Handler{",
+                $"constexpr bool TakesElements = detail::IsNetContainerV<Value> && requires {{ {elements}; }};",
+                $"static_assert(int{{TakesNothing}} + int{{TakesReference}} + int{{TakesCopy}} + int{{TakesElements}} == 1, \"{message}\");",
+                $"static_assert(!(TakesReference || TakesCopy || TakesElements) || detail::ValueCopy<Value>::Supported, \"{copyMessage}\");",
+                "static const RuntimeReplicatedHandler Handler{",
                 "+[](Object& object, const void* previous) noexcept {",
                 "(void)previous;",
                 "auto& self = static_cast<Self&>(object);",
@@ -1943,9 +1958,11 @@ internal static partial class CppEmitter
                 $"(self.*{reference})(*static_cast<const Value*>(previous));",
                 $"}} else if constexpr (IsCopyConstructibleV<Value> && requires {{ {copy}; }}) {{",
                 $"(self.*{copy})(*static_cast<const Value*>(previous));",
+                $"}} else if constexpr (detail::IsNetContainerV<Value> && requires {{ {elements}; }}) {{",
+                $"(self.*{elements})(detail::ElementChangesOf(*static_cast<const Value*>(previous)));",
                 "}",
                 "},",
-                "!TakesNothing};",
+                "TakesNothing ? nullptr : &detail::ValueOpsOf<Value>()};",
                 "return &Handler;",
                 "}();",
                 "}"

@@ -203,9 +203,9 @@ int VerifyWorldWidgetPlane(Allocator& allocator, LaneUiRenderer& renderer,
     // 두 번째 Prepare는 바뀐 것이 없어 pass를 쌓지 않는다.
     WorldWidgetPresenter presenter(allocator, renderer);
     UiDrawBuffer buffer(allocator);
-    auto initial = presenter.Prepare(widget, 0, buffer);
+    auto initial = presenter.Prepare(widget, 0, {}, buffer);
     const usize pending = buffer.PendingPassCount();
-    auto idle = presenter.Prepare(widget, 1, buffer);
+    auto idle = presenter.Prepare(widget, 1, {}, buffer);
     if (!initial || !initial.Value() || !idle || idle.Value() || pending == 0 ||
         buffer.PendingPassCount() != pending) {
         return 151;

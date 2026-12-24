@@ -89,7 +89,7 @@ Result<void> ReferenceViewerTreeRow::Bind(ui::TableItem item) noexcept {
             ui::BindPlainLabel(*name_, panel_.Shaper(), panel_.NameText(row), ui::NormalFontSize);
     }
 
-    name_->SetColor(ui::ColorRef::FromTheme(look.nameColor));
+    name_->SetColor(look.nameColor);
     const bool hasKinds = row.edgeKinds != 0;
     kinds_->SetVisibility(hasKinds ? ui::Visibility::HitTestInvisible : ui::Visibility::Collapsed);
     if (bound && hasKinds) {

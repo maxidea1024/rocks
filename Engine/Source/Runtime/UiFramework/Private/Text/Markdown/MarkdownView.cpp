@@ -334,6 +334,10 @@ bool MarkdownView::HandleLink(const RichTextLink& link) noexcept {
     return false;
 }
 
+AccessibleRole MarkdownView::GetAccessibleRole() const noexcept {
+    return AccessibleRole::Text;
+}
+
 Text MarkdownView::DefaultAccessibleText() const noexcept {
     return Text::FromValue(document_ ? document_->AccessibleText() : StringView{});
 }

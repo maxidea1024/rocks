@@ -43,7 +43,9 @@ public sealed class UiDemoProgram : ModuleRules
                 // --budget opens a trace session and reads its file back (Docs/Design/UiToolkit section 50.2), like Sandbox and Commandlet;
                 // UiBudgetAnalysis turns the render lane CPU scopes and the GPU scopes into per-frame budget samples.
                 // UiBudgetModels: the view models the Widget version scenes bind to (51-Ut5Completion/51.10-Ug6Design.ko.md UG6c).
-                "TraceCapture", "TraceAnalysis", "UiBudgetAnalysis", "UiBudgetModels"]
+                "TraceCapture", "TraceAnalysis", "UiBudgetAnalysis", "UiBudgetModels",
+                // --accessibility-check reads and presses the gallery window like a screen reader (Docs/Design/UiToolkit section 53.14.7).
+                "PlatformWindowTestFixtures"]
         };
     }
 }

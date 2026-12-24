@@ -13,6 +13,8 @@
 #include <Navigation/NavMesh.h>
 #include <Navigation/NavigationSettings.h>
 #include <Navigation/NavTileCoord.h>
+#include <World/Debug/DebugDrawSource.h>
+#include <World/Debug/DebugTextSource.h>
 #include <World/Navigation/NavigationSystem.h>
 #include <World/World.h>
 
@@ -34,12 +36,14 @@ struct NavCellWork;
 struct NavLevelAgentPart;
 struct NavLinkTable;
 struct NavCustomLinkTable;
+struct NavDebugInformation;
 struct NavLinkPaint;
 struct NavPathWatchList;
 struct NavAsyncPathList;
 struct NavIndexedElement;
 struct NavNoticeOrigin;
 struct NavDirtyArea;
+struct NavDebugConfig;
 enum class NavDirtyFrozen : uint8;
 class NavCrowdManager;
 } // namespace navigation
@@ -76,6 +80,8 @@ class NavCrowdManager;
 //   HasPendingLevelTiles).
 // - 진단: 수집 Warning은 대상 컴포넌트마다 한 번이다. 설정 dirtyAreaWarningSizeThreshold가 0보다
 //   크면 Game·Tryout World에서 그보다 큰 dirty 영역을 Warning으로 알린다.
+// - 디버그 표시: CVar navigation.draw를 켜면 navmesh와 link를 World에 겹쳐 그린다(9장 NV8).
+//   LineBatchSubsystem이 있는 World에서만 그린다.
 // - 질의: NavAgentProperties로 agent를 고른다(SelectNavAgent — 모르는 이름·크기 Warning은 World마다
 //   종류별로 한 번). 고른 navmesh가 없으면 NavMesh 빈 상태의 결과다(경로·raycast Error, 투영·임의
 //   점 NotReady). Initialize 전·Deinitialize 뒤 질의도 같다.
@@ -85,7 +91,9 @@ class NavCrowdManager;
 //   NavPathResult path = world.GetNavigationSystem()->FindPath(query);
 //
 class ROCKS_NAVIGATION_API NavigationWorldSubsystem final : public WorldSubsystem,
-                                                            public NavigationSystem {
+                                                            public NavigationSystem,
+                                                            public DebugDrawSource,
+                                                            public DebugTextSource {
 public:
     explicit NavigationWorldSubsystem(Allocator& allocator) noexcept;
     ~NavigationWorldSubsystem() override;
@@ -350,6 +358,14 @@ public:
     void OnNavigationElementChanged(PrimitiveComponent& primitive,
                                     NavElementChange change) noexcept override;
 
+    // CVar navigation.draw가 켜져 있으면 view 둘레의 navmesh를
+    // 그린다(Docs/Design/Navigation 9.5절). World에 LineBatchSubsystem이 있으면 Initialize가
+    // 공급자로 등록한다.
+    void DrawDebug(const DebugDrawView& view, LineBatcher& out) noexcept override;
+    // navmesh의 글자와 화면 요약이다(9.7절 — CVar navigation.draw_*_labels 등). World의
+    // DebugTextSubsystem에 스스로 공급자로 등록한다.
+    void DrawDebugText(const DebugDrawView& view, DebugTextBatch& out) noexcept override;
+
 private:
     // 등록된 invoker 하나다(비유한 위치 Warning은 invoker마다 한 번 — 다시 등록하면 다시 알린다).
     struct InvokerEntry {
@@ -592,6 +608,16 @@ private:
     // 다시 지은 tile을 commit한다. 데이터 모드에서 자리가 모자라면 키우고, 그래도 안 되면 Warning
     // 뒤 묶음을 버리고 성공이다(전체 다시 짓기를 부르지 않는다).
     Result<void> CommitRebuiltTiles(usize agent, Span<NavTileData> tiles) noexcept;
+    // 디버그 표시가 켜져 있으면 막 붙은 tile을 적는다(9.6절 ND79).
+    void NoteRebuiltTiles(usize agent, Span<const NavTileData> tiles) noexcept;
+    // 형상과 색인의 디버그 표시다(9.6절). 오류: 수집과 할당 실패.
+    Result<void> DrawDebugInputs(const navigation::NavDebugConfig& config, const Vec3d& viewer,
+                                 LineBatcher& out) noexcept;
+    // agent의 화면 요약 값이다(9.7절).
+    navigation::NavDebugInformation
+    InformationOf(usize agent, const navigation::NavDebugConfig& config) const noexcept;
+    // 디버그 표시 실패를 World마다 한 번 알린다.
+    void ReportDebugFailure(const char* part, ErrorCode error) noexcept;
     // 데이터 모드의 전체 다시 짓기 대체다(색인 다시 채우기 뒤 경계 좌표를 모두 대기에 넣는다).
     bool RequeueLevelDataTiles() noexcept;
     // components의 link 컴포넌트를 모두 투영해 link 표를 새로 만든다(대기를 비운다 — 시작 빌드·
@@ -675,6 +701,8 @@ private:
     bool playing_ = false;
     bool warnedUnknownName_ = false;
     bool warnedUnknownSize_ = false;
+    // 디버그 표시 실패를 알렸다(World마다 한 번).
+    bool debugDrawFailureLogged_ = false;
     // 등록된 invoker다(actor → 입력 값 — 4.10절 NV4c).
     HashMap<ObjectHandle, InvokerEntry> invokers_;
     // nav 관여 컴포넌트를 가진 주인 Actor → 등록 수다(2.7.1절 — 갱신 방식과 상관없이 쥔다).

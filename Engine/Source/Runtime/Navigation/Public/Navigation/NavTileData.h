@@ -52,6 +52,12 @@ public:
         return buildSerial_;
     }
 
+    // 짓는 데 걸린 시간(ns)이다. 레벨 데이터에서 온 tile이나 ROCKS_DEBUG_DRAWING이 0인 빌드면
+    // 0이다.
+    uint64 BuildNanoseconds() const noexcept {
+        return buildNanoseconds_;
+    }
+
     // tile 데이터 byte 수다(빈 tile은 0).
     usize ByteSize() const noexcept {
         return static_cast<usize>(size_);
@@ -66,6 +72,7 @@ private:
     uint8* data_ = nullptr;
     int32 size_ = 0;
     uint64 buildSerial_ = 0;
+    uint64 buildNanoseconds_ = 0;
     Array<NavDroppedLink> droppedLinks_;
     // 담긴 off-mesh 연결의 owner다(연결 차례 — CommitTiles의 시작점 연결 판정).
     Array<uint32> linkOwners_;

@@ -21,6 +21,13 @@ public:
     bool interactive = false;
     uint64 tipRevision = 0;
     SharedPtr<Element::ToolTipFactory> tip;
+    // 부품이 스스로 단 툴팁이다(tip이 없을 때 쓴다).
+    SharedPtr<Element::ToolTipFactory> ownTip;
+
+    // 지금 쓰는 툴팁이다. 없으면 null이다.
+    const SharedPtr<Element::ToolTipFactory>& ShownTip() const noexcept {
+        return tip ? tip : ownTip;
+    }
     SharedPtr<UiHostServices> host;
     UniquePtr<VisibilityAttribute> visibility;
     // 평가 중에 풀린 묶음이다(그 갱신이 끝나면 해제한다 — 루프가 잡은 다음 묶음일 수 있다).
@@ -359,6 +366,8 @@ Result<void> Element::SetAccessibility(const Text& name, const Text& summary,
     semantics_->behavior = behavior;
     semantics_->summaryBehavior = summaryBehavior;
     semantics_->allowChildren = allowChildren;
+    // 화면은 그대로여도 접근성 스냅샷을 다시 만들게 한다(그리기 revision이 신호다 — 53.14.5절).
+    InvalidatePaint();
     return Result<void>::Success();
 }
 
@@ -381,6 +390,67 @@ AccessibleState Element::GetAccessibleState() const noexcept {
 
 Text Element::DefaultAccessibleText() const noexcept {
     return Text();
+}
+
+bool Element::HasOwnAccessibleText(bool summary) const noexcept {
+    const AccessibleBehavior behavior =
+        semantics_ ? (summary ? semantics_->summaryBehavior : semantics_->behavior)
+                   : AccessibleBehavior::Auto;
+    switch (behavior) {
+    case AccessibleBehavior::Custom:
+        return (summary ? semantics_->summary : semantics_->name).IsValid();
+    case AccessibleBehavior::ToolTip:
+        return semantics_->tipText.IsValid();
+    case AccessibleBehavior::Auto:
+        return DefaultAccessibleText().IsValid();
+    case AccessibleBehavior::Summary:
+        return true;
+    case AccessibleBehavior::Excluded:
+        break;
+    }
+
+    return false;
+}
+
+Result<void> Element::GetToolTipText(String& output) const noexcept {
+    if (!semantics_ || !semantics_->tipText.IsValid()) {
+        output.Clear();
+        return Result<void>::Success();
+    }
+
+    return ResolveAccessibleText(semantics_->tipText, output);
+}
+
+Result<void> Element::GetAccessibleValue(AccessibleValue&) const noexcept {
+    return Result<void>::Success();
+}
+
+Result<bool> Element::GetAccessibleTextContent(AccessibleTextContent&) const noexcept {
+    return Result<bool>::Success(false);
+}
+
+uint64 Element::AccessibleTextRevision() const noexcept {
+    return 0;
+}
+
+AccessibleActions Element::GetAccessibleActions() const noexcept {
+    return {};
+}
+
+bool Element::PerformAccessibleAction(AccessibleAction, const AccessibleArgument&) noexcept {
+    return false;
+}
+
+void Element::DescribeAccessibleChild(const Element&, AccessibleItem&) const noexcept {
+}
+
+bool Element::PerformAccessibleChildAction(Element&, AccessibleAction,
+                                           const AccessibleArgument&) noexcept {
+    return false;
+}
+
+bool Element::RevealDescendant(const SharedPtr<Element>&) noexcept {
+    return false;
 }
 
 Result<void> Element::ResolveAccessibleText(const Text& text, String& output) const noexcept {
@@ -485,8 +555,35 @@ Result<void> Element::SetToolTipFactory(ToolTipFactory&& factory, const Text& de
     return Result<void>::Success();
 }
 
+Result<void> Element::SetOwnToolTipFactory(ToolTipFactory&& factory) noexcept {
+    if (!semantics_ && !factory) {
+        return Result<void>::Success();
+    }
+
+    if (auto ready = EnsureSemantics(); !ready) {
+        return ready;
+    }
+
+    SharedPtr<ToolTipFactory> retained;
+    if (factory) {
+        auto made = SharedPtr<ToolTipFactory>::TryMake(children_.GetAllocator(), Move(factory));
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        retained = Move(made.Value());
+    }
+
+    semantics_->ownTip = Move(retained);
+    if (!semantics_->tip) {
+        ++semantics_->tipRevision;
+    }
+
+    return Result<void>::Success();
+}
+
 bool Element::HasToolTip() const noexcept {
-    return semantics_ && semantics_->tip && semantics_->tip->IsBound();
+    return semantics_ && semantics_->ShownTip() && semantics_->ShownTip()->IsBound();
 }
 
 bool Element::IsToolTipInteractive() const noexcept {
@@ -498,7 +595,8 @@ uint64 Element::ToolTipRevision() const noexcept {
 }
 
 Result<SharedPtr<Element>> Element::MakeToolTip() noexcept {
-    auto factory = semantics_ ? semantics_->tip : SharedPtr<ToolTipFactory>{};
+    const SharedPtr<ToolTipFactory> factory =
+        semantics_ ? semantics_->ShownTip() : SharedPtr<ToolTipFactory>{};
     return factory && factory->IsBound() ? factory->Execute()
                                          : Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound);
 }
