@@ -146,7 +146,13 @@ Result<void> DockManager::SaveLayout(uint32 version, Array<uint8>& output) const
             (void)writer.Key("order");
             (void)writer.UInt64(order);
             (void)writer.Key("index");
-            (void)writer.UInt64(tab.sidebarPlace);
+            // 닫힌 탭은 싣지 않으므로 순번에서 뺀다.
+            usize closed = 0;
+            for (const Tab& other : tabs_) {
+                closed += other.closedStack == stack && other.hiddenPlace < tab.hiddenPlace ? 1 : 0;
+            }
+
+            (void)writer.UInt64(tab.hiddenPlace - closed);
             (void)writer.Key("fraction");
             (void)writer.Float(
                 math::Clamp(tab.drawer->TargetFraction(), MinDockShare, MaxDockShare));

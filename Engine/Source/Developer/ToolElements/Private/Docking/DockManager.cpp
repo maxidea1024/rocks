@@ -454,7 +454,7 @@ Result<void> DockManager::OpenTab(StringView id) noexcept {
 
     // 닫힌 자리를 되살린다(UE InvokeTab — 닫힌 묶음, 선언한 자리의 묶음, 기준 탭 옆 순서).
     if (const auto closed = tabs_[i].closedStack; !closed.IsNull()) {
-        return Place(i, closed, DockSide::Center, MaxSize);
+        return ReopenTab(i, closed);
     }
 
     if (const auto sibling = FindPlaceSibling(i); !sibling.IsNull()) {
@@ -468,8 +468,37 @@ Result<void> DockManager::OpenTab(StringView id) noexcept {
     return Place(i, FirstStackIn(root_), DockSide::Center, MaxSize);
 }
 
+Result<void> DockManager::ReopenTab(usize index, SlotHandle stack) noexcept {
+    if (auto views = EnsureViews(index); !views) {
+        return views;
+    }
+
+    if (auto reserved = nodes_[stack].tabs.TryEnsureCapacity(nodes_[stack].tabs.Size() + 1);
+        !reserved) {
+        DropViews(index);
+        return reserved;
+    }
+
+    // 자기 순번을 그대로 쓰므로 다른 숨은 탭의 순번은 바뀌지 않는다.
+    Tab& tab = tabs_[index];
+    Node& node = nodes_[stack];
+    const usize at = math::Min(WellPlace(index, stack), node.tabs.Size());
+    tab.closedStack = {};
+    tab.hiddenPlace = 0;
+    tab.stack = stack;
+    (void)node.tabs.TryInsert(index, at);
+    node.selected = at;
+    RebuildChildren();
+    return Result<void>::Success();
+}
+
 Result<void> DockManager::SetClosedPlace(StringView id, StringView relativeTo, DockSide side,
                                          float share) noexcept {
+    // 탭을 여는 동안에는 그 탭의 묶음을 트리에서 뺄 수 없다.
+    if (spawning_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     const usize i = FindTab(id);
     if (i == MaxSize) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -507,8 +536,16 @@ bool DockManager::HoldsClosedTab(SlotHandle stack) const noexcept {
 
 void DockManager::ForgetClosedStack(usize index) noexcept {
     const SlotHandle stack = tabs_[index].closedStack;
+    if (stack.IsNull()) {
+        return;
+    }
+
+    const usize place = tabs_[index].hiddenPlace;
     tabs_[index].closedStack = {};
+    tabs_[index].hiddenPlace = 0;
+    ShiftHiddenPlaces(stack, place, false);
     CollapseEmpty(stack);
+    InvalidateLayout();
 }
 
 bool DockManager::CanRestoreTab(StringView id) const noexcept {
@@ -642,13 +679,13 @@ void DockManager::CollapseEmpty(SlotHandle stack) noexcept {
     (void)nodes_.TryRemove(stack);
 }
 
-void DockManager::DetachTab(usize index) noexcept {
+usize DockManager::DetachTab(usize index) noexcept {
     const auto stack = tabs_[index].stack;
     if (stack.IsNull()) {
-        return;
+        return 0;
     }
 
-    usize place = tabs_[index].sidebarPlace;
+    usize place = tabs_[index].hiddenPlace;
     if (tabs_[index].sidebar != DockSidebarSide::None) {
         LeaveSidebar(index);
     } else {
@@ -662,8 +699,9 @@ void DockManager::DetachTab(usize index) noexcept {
         RemoveFromStack(node, index);
     }
 
-    ShiftSidebarPlaces(stack, place, false);
+    ShiftHiddenPlaces(stack, place, false);
     tabs_[index].stack = {};
+    return place;
 }
 
 void DockManager::RemoveFromStack(Node& node, usize index) noexcept {
@@ -746,9 +784,12 @@ Result<void> DockManager::CloseTab(StringView id) noexcept {
 
     EndDrag();
     const auto stack = tabs_[i].stack;
-    DetachTab(i);
-    // 빈 묶음도 트리에 남아 자리를 지킨다(UE ETabState::ClosedTab — 자리를 차지하지는 않는다).
+    // 빈 묶음도 트리에 남아 자리를 지킨다(UE ETabState::ClosedTab — 자리를 차지하지는 않는다). 탭의
+    // 순번도 남긴다.
+    const usize place = DetachTab(i);
+    ShiftHiddenPlaces(stack, place, true);
     tabs_[i].closedStack = stack;
+    tabs_[i].hiddenPlace = place;
     RebuildChildren();
     DropViews(i);
     return Result<void>::Success();
@@ -882,7 +923,7 @@ Result<void> DockManager::Transfer(usize index, DockManager& destination, SlotHa
         if (attached) {
             const auto stack = destination.tabs_[next].stack;
             const auto oldStack = tabs_[index].stack;
-            DetachTab(index);
+            (void)DetachTab(index);
             CollapseEmpty(oldStack);
             // 닫힌 자리는 이 트리의 자리라 옮긴 쪽에서 뜻이 없다(33.19절).
             ForgetClosedStack(index);
@@ -1015,10 +1056,10 @@ Result<void> DockManager::Place(usize index, SlotHandle target, DockSide side, u
         return views;
     }
 
-    DetachTab(index);
+    (void)DetachTab(index);
     Node& dest = nodes_[destination];
     const usize at = insertion < dest.tabs.Size() ? insertion : dest.tabs.Size();
-    ShiftSidebarPlaces(destination, StackPlace(destination, at), true);
+    ShiftHiddenPlaces(destination, StackPlace(destination, at), true);
     (void)dest.tabs.TryInsert(index, at);
     dest.selected = at;
     tabs_[index].stack = destination;

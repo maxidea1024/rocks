@@ -150,6 +150,40 @@ TEST(ToolElements_DockClosedPlaceKeepsTheLayoutInAnyOrder) {
     CHECK(checked == 24 * 24);
 }
 
+// 한 묶음의 탭들도 어떤 순서로 닫고 다시 열든 탭 줄 순서가 그대로다.
+TEST(ToolElements_DockClosedPlaceKeepsTheTabOrder) {
+    SystemAllocator allocator;
+    DockManager area(allocator);
+    constexpr StringView ids[] = {"Log", "Assets", "Messages", "Viewport"};
+    RegisterClosedPlaceTabs(allocator, area, ids);
+    REQUIRE(area.OpenTab("Viewport"));
+    REQUIRE(area.Dock("Log", "Viewport", DockSide::Bottom, 0.3f));
+    REQUIRE(area.Dock("Assets", "Log", DockSide::Center));
+    REQUIRE(area.Dock("Messages", "Log", DockSide::Center));
+    constexpr usize orders[][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2},
+                                   {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+    for (const auto& closing : orders) {
+        for (const auto& opening : orders) {
+            for (usize index : closing) {
+                REQUIRE(area.CloseTab(ids[index]));
+            }
+
+            for (usize index : opening) {
+                REQUIRE(area.OpenTab(ids[index]));
+            }
+
+            JsonDocument document(allocator);
+            Array<uint8> saved(allocator);
+            ReadClosedPlaceLayout(area, document, saved);
+            const auto tabs = document.Root().Find("root").Find("second").Find("tabs");
+            REQUIRE(tabs.Size() == 3);
+            for (usize i = 0; i < 3; ++i) {
+                CHECK(tabs.At(i).GetString() == ids[i]);
+            }
+        }
+    }
+}
+
 // 닫힌 묶음은 배치에 저장되지 않는다: 저장한 배치에는 열린 탭만 있고, 모두 닫으면 루트가 없다.
 // 배치를 되살리면 닫힌 자리도 잊는다.
 TEST(ToolElements_DockClosedPlaceIsNotSaved) {

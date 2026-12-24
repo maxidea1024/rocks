@@ -416,8 +416,7 @@ void CheckLayoutRoundTrip(Allocator& allocator, const ShellContent& content, Pan
     expect(layout.HasDefault() && !layout.IsPersistent(),
            "the default layout is captured and no user layout file is used");
     Array<uint8> saved(allocator);
-    // Output Log는 뷰포트 아래 닫힌 자리라 뷰포트가 열린 동안 연다(20.12절 STD168 — 뷰포트가 닫혀
-    // 있으면 새 창이다).
+    // Output Log는 뷰포트 아래 닫힌 자리에 열린다(20.12절 STD168).
     const bool changed = panels.Open(ShellOutputLogPanelId).IsOk() &&
                          area.IsOpen(ShellOutputLogPanelId) &&
                          area.CloseTab(ShellViewportPanelId).IsOk();

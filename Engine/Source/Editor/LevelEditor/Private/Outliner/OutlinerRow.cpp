@@ -158,9 +158,14 @@ Result<void> OutlinerRow::Initialize() noexcept {
         text->SetOverflow(ui::TextOverflow::End);
     }
 
-    // 이름 레이블은 편집 요소 안이라 맞음 대상이 아니다 — 편집 요소가 툴팁을 낸다.
-    ready = label_->SetToolTipFactory(ui::Element::ToolTipFactory::CreateLambda(
-        [name]() noexcept { return name->MakeFullTextToolTip(); }));
+    // 이름 레이블은 편집 요소 안이라 맞음 대상이 아니다 — 편집 요소가 툴팁을 낸다. 이름을 고치는
+    // 동안에는 옛 이름을 띄우지 않는다.
+    const ui::InlineEditableText* editor = label_.Get();
+    ready = label_->SetToolTipFactory(ui::Element::ToolTipFactory::CreateLambda([editor,
+                                                                                 name]() noexcept {
+        return editor->IsInEditMode() ? Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotFound)
+                                      : name->MakeFullTextToolTip();
+    }));
     if (ready) {
         ready = type_->SetFullTextToolTip(true);
     }

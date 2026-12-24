@@ -29,6 +29,9 @@ namespace {
 constexpr TextLiteral MemberToolTip =
     Loc("SoundGraphEditor.Members.ToolTip",
         "{Type}. {Count, plural, one {# node} other {# nodes}} in the graph");
+// 이름이 있는 멤버의 툴팁이다. 이름 칸은 좁으면 줄여 보인다.
+constexpr TextLiteral NamedMemberToolTip =
+    Loc("SoundGraphEditor.Members.NamedToolTip", "{Name}\n{Details}");
 
 // 노드의 핀 그림과 같다.
 constexpr ui::VectorImageKey MemberIcon =
@@ -141,12 +144,17 @@ Result<void> SoundGraphMemberRow::Bind(ui::TableItem item) noexcept {
 
     if (bound) {
         const nodegraph::PinTypeTable& types = view_.Catalog().Schema().PinTypes();
-        bound = ui::SetTextToolTip(
-            *this, allocator_, view_.Shaper(),
-            Text::Format(
-                MemberToolTip,
-                {{"Type", Text::FromValue(types.types[static_cast<usize>(member->type)].name)},
-                 {"Count", static_cast<int64>(member->nodeCount)}}));
+        Text toolTip = Text::Format(
+            MemberToolTip,
+            {{"Type", Text::FromValue(types.types[static_cast<usize>(member->type)].name)},
+             {"Count", static_cast<int64>(member->nodeCount)}});
+        if (!member->name.IsEmpty()) {
+            toolTip =
+                Text::Format(NamedMemberToolTip, {{"Name", Text::FromValue(member->name.View())},
+                                                  {"Details", toolTip.Clone()}});
+        }
+
+        bound = ui::SetTextToolTip(*this, allocator_, view_.Shaper(), toolTip);
     }
 
     ShowUnnamed();

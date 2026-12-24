@@ -461,6 +461,58 @@ TEST(ToolElements_DockSidebarKeepsTheTabOrder) {
 }
 
 // 탭을 모두 접어도 자리가 남아 되돌아온다. 그동안 새로 여는 탭은 첫 묶음에 들어간다.
+TEST(ToolElements_DockSidebarKeepsTheOrderWithClosedTabs) {
+    SystemAllocator allocator;
+    SidebarBench bench(allocator);
+    // Details·World 묶음에서 하나는 접고 하나는 닫는다. 어느 쪽이든 되돌리면 순서가 같다.
+    constexpr StringView pairs[][2] = {{"World", "Details"}, {"Details", "World"}};
+    for (const auto& pair : pairs) {
+        REQUIRE(bench.area->DockToSidebar(pair[0]));
+        REQUIRE(bench.area->CloseTab(pair[1]));
+        // 닫힌 탭은 저장하지 않으므로 접은 탭의 순번은 0이다.
+        Array<uint8> folded(allocator);
+        REQUIRE(bench.area->SaveLayout(1, folded));
+        const StringView text(reinterpret_cast<const char*>(folded.Data()), folded.Size());
+        CHECK(text.Contains("\"index\":0"));
+        REQUIRE(bench.area->OpenTab(pair[1]));
+        REQUIRE(bench.area->UndockFromSidebar(pair[0]));
+        REQUIRE(bench.Frames());
+        CHECK(SidebarBench::Left(*bench.area->TabHeader("Details")) <
+              SidebarBench::Left(*bench.area->TabHeader("World")));
+    }
+}
+
+// 보이는 탭이 하나뿐이면 끌어 놓아도 닫힌 탭의 자리가 바뀌지 않는다(UiToolkit 33.19절 1).
+TEST(ToolElements_DockClosedPlaceIgnoresDragsOfTheOnlyVisibleTab) {
+    SystemAllocator allocator;
+    SidebarBench bench(allocator);
+    Array<uint8> before(allocator);
+    REQUIRE(bench.area->SaveLayout(1, before));
+    REQUIRE(bench.area->CloseTab("Outliner"));
+    REQUIRE(bench.area->CloseTab("Details"));
+    REQUIRE(bench.area->CloseTab("World"));
+    REQUIRE(bench.Frames());
+
+    const Vec2 from = SidebarBench::Center(*bench.area->TabHeader("Viewport"));
+    const Vec2 to{SidebarWindow.x - 4.0f, SidebarWindow.y * 0.5f};
+    (void)bench.app.RoutePointer(
+        {.type = PointerEventType::Down, .position = from, .button = input::MouseButton::Left});
+    (void)bench.app.RoutePointer({.type = PointerEventType::Move, .position = (from + to) * 0.5f});
+    (void)bench.app.RoutePointer({.type = PointerEventType::Move, .position = to});
+    (void)bench.app.RoutePointer(
+        {.type = PointerEventType::Up, .position = to, .button = input::MouseButton::Left});
+    REQUIRE(bench.Frames());
+
+    // Details를 마지막에 열어 앞 탭도 처음과 같게 한다.
+    REQUIRE(bench.area->OpenTab("Outliner"));
+    REQUIRE(bench.area->OpenTab("World"));
+    REQUIRE(bench.area->OpenTab("Details"));
+    Array<uint8> after(allocator);
+    REQUIRE(bench.area->SaveLayout(1, after));
+    CHECK(StringView(reinterpret_cast<const char*>(after.Data()), after.Size()) ==
+          StringView(reinterpret_cast<const char*>(before.Data()), before.Size()));
+}
+
 TEST(ToolElements_DockSidebarSurvivesFoldingEveryTab) {
     SystemAllocator allocator;
     SidebarBench bench(allocator);

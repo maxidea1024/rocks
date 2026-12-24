@@ -194,9 +194,10 @@ Rocks Strata Element Tree(RocksStrata 28장 STD105 — ST5f5)가 셸 창 하나�
 Rocks Strata 20.12절(STD167–STD169)의 UE `FTabManager::InvokeTab` 규칙(열린 탭 앞으로 → 닫힌 자리 되살림 → 새 창)을 독 영역과 독 창 제어가 받친다.
 
 1. **`DockManager` 닫힌 자리**(UE `ETabState::ClosedTab`): 닫힌 탭은 닫힌 묶음을 기억하고, 닫은 적이 없는 탭은 선언한 자리(기준 탭 id·side·몫)를 쓴다.
-   - `CloseTab`은 묶음을 트리에서 빼지 않는다(개정 18 — UE와 같다). 묶음은 비어도 남아 자리와 몫을 지키고, 화면 자리는 옆 가지가 다 쓴다(탭을 모두 접은 묶음과 같은 배치 — RocksStrata 44.4.4절). 다시 열면 그 묶음에 돌아온다. 그래서 어떤 순서로 닫고 열어도 배치가 그대로다. 개정 17까지는 묶음을 빼고 형제 가지의 첫 묶음만 기억해서, 옆에 묶음이 둘 이상이면 뷰포트를 닫았다 열 때 Inspector가 아래로 밀려났다.
+   - `CloseTab`은 묶음을 트리에서 빼지 않는다(개정 18 — UE와 같다). 묶음은 비어도 남아 자리와 몫을 지키고, 화면 자리는 옆 가지가 다 쓴다(탭을 모두 접은 묶음과 같은 배치 — RocksStrata 44.4.4절). 다시 열면 그 묶음의 원래 순번으로 돌아온다(접은 탭과 같은 순번 규칙). 그래서 어떤 순서로 닫고 열어도 배치가 그대로다. 개정 17까지는 묶음을 빼고 형제 가지의 첫 묶음만 기억해서, 옆에 묶음이 둘 이상이면 뷰포트를 닫았다 열 때 Inspector가 아래로 밀려났다.
    - 묶음은 열린 탭·접은 탭·닫힌 탭이 모두 떠나면 트리에서 빠진다. 닫힌 탭이 떠나는 때는 다시 열 때(다른 곳에 붙일 때 포함), 다른 영역으로 옮길 때, `SetClosedPlace`를 다시 부를 때, 배치를 되살릴 때다. 닫힌 탭마다 묶음이 많아야 하나라 트리는 등록한 탭 수를 넘어 자라지 않는다.
-   - `Result<void> SetClosedPlace(StringView id, StringView relativeTo, DockSide side, float share)`: 기본 배치 선언이다(기준 탭은 아직 등록되지 않아도 된다). 오류: 모르는 id NotFound, 빈 relativeTo·자기 자신·side 범위 밖·몫이 0.05–0.95 밖 InvalidArgument.
+   - `Result<void> SetClosedPlace(StringView id, StringView relativeTo, DockSide side, float share)`: 기본 배치 선언이다(기준 탭은 아직 등록되지 않아도 된다). 오류: 탭 생성 중 Busy, 모르는 id NotFound, 빈 relativeTo·자기 자신·side 범위 밖·몫이 0.05–0.95 밖 InvalidArgument.
+   - 보이는 탭이 하나뿐이면 그 탭을 자기 영역 안에 끌어 놓을 자리는 없다. 화면에 없는 묶음의 둘레로 옮겨 배치가 몰래 바뀌는 것을 막는다.
    - `bool CanRestoreTab(StringView id) const`: 닫힌 탭에 닫힌 묶음이 있거나, 선언한 자리의 다른 탭이나 기준 탭이 이 트리에 묶음을 가지면 참이다(그 탭이 닫혀 있어도 된다).
    - `OpenTab`: 닫힌 탭이면 (1) 닫힌 묶음에, (2) 없으면 같은 자리를 선언한 탭의 묶음에 Center로, (3) 아니면 기준 탭 묶음 옆 side(몫)에, (4) 모두 없으면 첫 묶음에 연다.
    - 같은 자리 합류(2)의 탭은 지금도 그 자리에 있는 탭만이다(개정 12): 그 탭 묶음의 부모 분할이 side 방향(Left·Right는 가로, Top·Bottom은 세로)이고, 그 묶음이 side 쪽 가지(Left·Top은 첫째, Right·Bottom은 둘째)이며, 다른 가지 안에 기준 탭 묶음이 있어야 한다. 사용자가 끌어 다른 곳으로 옮긴 탭은 빠지고, 배치 복원으로 그 자리에 놓인 탭은 든다(상태 표시가 아니라 지금 트리로 본다). UE는 닫힌 탭이 원래 묶음에 ClosedTab으로 남으므로, 같은 자리를 선언한 A를 열어 옮긴 뒤 B를 열면 B는 A를 따라가지 않고 원래 자리(기준 탭 옆)로 열린다.
@@ -207,7 +208,7 @@ Rocks Strata 20.12절(STD167–STD169)의 UE `FTabManager::InvokeTab` 규칙(열
    - `Result<bool> RevealTab(StringView id)`: 붙은 영역 중 그 탭이 열린 곳에서 탭을 앞으로 하고 그 창을 앞으로(`ShowAndActivate`) 낸다. 열린 곳이 없으면 거짓이다.
    - `bool IsTabOpen(StringView id) const`, `Result<bool> CloseTab(StringView id)`: 붙은 영역 어디든 열린 탭을 보고 닫는다(닫을 것이 없으면 거짓 — 창이 비면 다음 Step에 닫힌다).
    - `Run` 끝(`OnWindowClosing(closeRequested = false)`)에도 떠 있는 창 탭을 닫은 뒤 주 창 영역으로 돌린다(전에는 열린 채 첫 묶음에 붙었다 — 종료 저장 배치에 떠 있던 패널이 주 창에 붙어 들어갔다).
-3. **시험**: EngineTests `ToolElements_DockClosedPlace*`(Rocks Strata 20.12절 6 — 개정 12는 `ToolElements_DockClosedPlaceIgnoresAMovedSibling`, 개정 18은 `KeepsTheLayoutInAnyOrder`(네 탭을 닫는 순서 24 × 여는 순서 24)·`IsNotSaved`·`JoinsAClosedSibling`).
+3. **시험**: EngineTests `ToolElements_DockClosedPlace*`(Rocks Strata 20.12절 6 — 개정 12는 `ToolElements_DockClosedPlaceIgnoresAMovedSibling`, 개정 18은 `KeepsTheLayoutInAnyOrder`(네 탭을 닫는 순서 24 × 여는 순서 24)·`KeepsTheTabOrder`(한 묶음 세 탭)·`IsNotSaved`·`JoinsAClosedSibling`·`IgnoresDragsOfTheOnlyVisibleTab`).
 
 ### 33.20 독 영역 탭 줄 숨김(개정 14)
 

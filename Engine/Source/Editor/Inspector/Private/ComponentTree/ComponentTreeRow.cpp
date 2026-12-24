@@ -28,6 +28,9 @@ constexpr float ComponentRowIconGap = 6.0f;
 constexpr ui::ThemeSlot ComponentRowIconColor = ui::ThemeSlot::White;
 constexpr float ComponentRowHoveredOpacity = 0.45f;
 constexpr float ComponentRowAlternateOpacity = 0.65f;
+// 행 툴팁이다. 이름 칸은 좁으면 줄여 보이므로 전체 이름을 첫 줄에 둔다.
+constexpr TextLiteral ComponentRowToolTip =
+    Loc("Inspector.ComponentTree.RowToolTip", "{Name}\n{Details}");
 
 Result<void> PlaceComponentRowCell(ui::Element& child, const ui::Geometry& row, float x,
                                    Vec2 size) noexcept {
@@ -149,7 +152,10 @@ Result<void> ComponentTreeRow::Bind(ui::TableItem item) noexcept {
     }
 
     if (bound) {
-        bound = ui::SetTextToolTip(*this, allocator_, view_.Shaper(), entry.toolTip);
+        bound = ui::SetTextToolTip(
+            *this, allocator_, view_.Shaper(),
+            Text::Format(ComponentRowToolTip,
+                         {{"Name", name_.Clone()}, {"Details", entry.toolTip.Clone()}}));
     }
 
     if (!bound) {

@@ -480,12 +480,30 @@ bool DockManager::LocalPoint(Vec2 window, Vec2& local) const noexcept {
     return local.IsFinite();
 }
 
+bool DockManager::IsOnlyDockedTab(usize index) const noexcept {
+    for (usize i = 0; i < tabs_.Size(); ++i) {
+        const Tab& tab = tabs_[i];
+        if (i != index && !tab.stack.IsNull() && tab.sidebar == DockSidebarSide::None) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 void DockManager::UpdateTarget(Vec2 local) noexcept {
     target_ = {};
     insertion_ = MaxSize;
     side_ = DockSide::Center;
     // 서랍에 가려진 묶음에는 놓지 않는다.
     if (IsOverSidebar(GetGeometry().render.Apply(local), local)) {
+        showOuterGuides_ = false;
+        return;
+    }
+
+    // 보이는 탭이 끄는 탭 하나뿐이면 옮길 자리가 없다. 닫히거나 접힌 탭의 묶음은 화면에 없으므로
+    // 그 둘레로 옮기지 않는다.
+    if (dragTab_ != MaxSize && IsOnlyDockedTab(dragTab_)) {
         showOuterGuides_ = false;
         return;
     }

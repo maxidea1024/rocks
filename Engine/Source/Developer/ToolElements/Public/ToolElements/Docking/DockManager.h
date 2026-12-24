@@ -152,7 +152,7 @@ public:
     //   (void)area.OpenTab("OutputLog");   // 뷰포트가 열려 있으면 그 아래
     //
     // 오류: 모르는 id NotFound, 빈 relativeTo·id 자신·범위 밖 side·0.05–0.95 밖 share
-    // InvalidArgument, 할당 실패 OutOfMemory.
+    // InvalidArgument, 탭 생성 중 Busy, 할당 실패 OutOfMemory.
     Result<void> SetClosedPlace(StringView id, StringView relativeTo, DockSide side,
                                 float share = 0.5f) noexcept;
     // 닫힌 탭을 닫힌 자리에 되살릴 수 있는지다(닫힌 묶음이 있거나, 선언한 자리의 탭·기준 탭이 이
@@ -335,10 +335,11 @@ private:
         DockSide placeSide = DockSide::Center;
         float placeShare = 0.5f;
         // 사이드바에 접은 탭의 상태다(44.4.4절). 접은 동안 stack은 원래 묶음이고, Node::tabs에는
-        // 없고, 내용은 drawer가 쥔다. order는 줄 안 순서, place는 접은 탭까지 센 묶음 안 순번이다.
+        // 없고, 내용은 drawer가 쥔다. order는 줄 안 순서다.
         DockSidebarSide sidebar = DockSidebarSide::None;
         uint32 sidebarOrder = 0;
-        usize sidebarPlace = 0;
+        // 접거나 닫힌 동안 묶음 안 순번이다(접은 탭과 닫힌 탭까지 센다).
+        usize hiddenPlace = 0;
         bool sidebarPinned = false;
         bool sidebarOpen = false;
         SharedPtr<Element> sidebarButton;
@@ -394,7 +395,8 @@ private:
     Result<void> EnsureViews(usize index) noexcept;
     void DropViews(usize index) noexcept;
     void RebuildChildren() noexcept;
-    void DetachTab(usize index) noexcept;
+    // 묶음에서 뺀다. 접거나 닫힌 탭까지 센 순번을 돌려준다(닫힌 탭이면 0).
+    usize DetachTab(usize index) noexcept;
     // 탭 줄 목록에서 탭을 빼고 앞 탭 순번을 맞춘다(Tab::stack은 그대로다).
     static void RemoveFromStack(Node& node, usize index) noexcept;
     Result<void> Place(usize index, SlotHandle target, DockSide side, usize insertion,
@@ -407,6 +409,8 @@ private:
     static SlotHandle LocationOf(const Tab& tab) noexcept;
     // 닫힌 탭이 자리를 지키는 묶음인지다.
     bool HoldsClosedTab(SlotHandle stack) const noexcept;
+    // 닫힌 탭을 자리를 지키던 묶음의 원래 순번에 되돌린다.
+    Result<void> ReopenTab(usize index, SlotHandle stack) noexcept;
     // 닫힌 탭의 묶음을 잊고, 비었으면 트리에서 뺀다.
     void ForgetClosedStack(usize index) noexcept;
     // 선언한 자리의 기준 탭이 든 묶음이다(없으면 null).
@@ -426,6 +430,8 @@ private:
     usize SubtreeDepth(SlotHandle node) const noexcept;
     bool LocalPoint(Vec2 window, Vec2& local) const noexcept;
     SlotHandle FindSplitter(Vec2 local) const noexcept;
+    // 탭 줄에 보이는 다른 탭이 없는지다.
+    bool IsOnlyDockedTab(usize index) const noexcept;
     void UpdateTarget(Vec2 local) noexcept;
     Vec2 TrackTarget(Vec2 point, Vec2 local) noexcept;
     void ClearTarget() noexcept;
@@ -456,10 +462,14 @@ private:
     Vec2 HorizontalSpan(SlotHandle handle) const noexcept;
     // 묶음의 접은 탭 하나다(except는 빼고 찾는다, 없으면 MaxSize).
     usize FindSidebarTabOf(SlotHandle stack, usize except) const noexcept;
-    // 탭 줄 순번 at을 접은 탭까지 센 순번으로 바꾼다.
+    // 탭이 stack의 탭 줄에서 빠져 있는지다(접었거나 닫혔다).
+    static bool IsHiddenIn(const Tab& tab, SlotHandle stack) noexcept;
+    // 접거나 닫힌 탭이 stack의 탭 줄에 돌아갈 순번이다.
+    usize WellPlace(usize index, SlotHandle stack) const noexcept;
+    // 탭 줄 순번 at을 접은 탭과 닫힌 탭까지 센 순번으로 바꾼다.
     usize StackPlace(SlotHandle stack, usize at) const noexcept;
-    // 순번 from에 탭이 들거나(insert) 빠질 때 접은 탭의 순번을 맞춘다.
-    void ShiftSidebarPlaces(SlotHandle stack, usize from, bool insert) noexcept;
+    // 순번 from에 탭이 들거나(insert) 빠질 때 접은 탭과 닫힌 탭의 순번을 맞춘다.
+    void ShiftHiddenPlaces(SlotHandle stack, usize from, bool insert) noexcept;
     // 단추와 서랍을 만들고 내용을 서랍으로 옮긴다. 실패하면 그대로다.
     Result<void> EnterSidebar(usize index, DockSidebarSide side, float fraction) noexcept;
     // 단추와 서랍을 없애고 내용을 되찾는다. 탭 줄에는 넣지 않는다.
