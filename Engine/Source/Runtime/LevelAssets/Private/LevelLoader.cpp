@@ -20,8 +20,12 @@
 #include <TraceCapture/TraceCpuScope.h>
 #include <TraceCapture/TraceMark.h>
 
+#include <string.h>
+
 #include "LevelBlockingSection.h"
 #include "LevelLoaderComponentData.h"
+
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::LevelLoader)
 
 // 쿠킹 레벨 런타임 로더다(Docs/Design/LevelPackage 3.3절 LP5b).
 namespace rocks {
@@ -350,6 +354,8 @@ struct LevelLoader::Request {
     BulkDataRef navigation{};
     WorldBodyCodec navigationCodec = WorldBodyCodec::None;
     uint64 navigationRawBytes = 0;
+    // 셀의 LevelAdoptOptions::baseNavigation이다.
+    bool baseNavigation = true;
     StreamedBulk navigationStreamed;
     BulkReadHandle navigationRead;
     ReadMark navigationMark;
@@ -1333,6 +1339,23 @@ bool LevelLoader::Step(Request& request) noexcept {
     }
 }
 
+void LevelLoader::WarnNavigationDropped(const Request& request, const char* step,
+                                        ErrorCode error) noexcept {
+    if (request.IsCell()) {
+        Log::Warning(LogLevelLoader,
+                     "Navigation data of streaming cell {Cell} of level {Level} could not be "
+                     "{Step} ({Error}); the cell is adopted without navigation data",
+                     request.options.streamingCell, request.asset.value,
+                     StringView(step, strlen(step)), ErrorCodeName(error));
+        return;
+    }
+
+    Log::Warning(LogLevelLoader,
+                 "Level {Level} navigation data could not be {Step} ({Error}); the level is "
+                 "adopted without navigation data",
+                 request.asset.value, StringView(step, strlen(step)), ErrorCodeName(error));
+}
+
 void LevelLoader::FinishReads(Request& request) noexcept {
     if (ErrorCode rowError = FinishRowReads(request); rowError != ErrorCode::None) {
         Fail(request, rowError);
@@ -1341,10 +1364,7 @@ void LevelLoader::FinishReads(Request& request) noexcept {
 
     if (request.navigationRead.IsValid()) {
         if (request.navigationMark.error != ErrorCode::None) {
-            Log::Warning(LogLevelLoader,
-                         "Level {Level} navigation data could not be read ({Error}); the "
-                         "level is adopted without navigation data",
-                         request.asset.value, ErrorCodeName(request.navigationMark.error));
+            WarnNavigationDropped(request, "read", request.navigationMark.error);
         } else {
             request.navigationStored = request.navigationBuffer.View();
         }
@@ -1436,11 +1456,15 @@ ErrorCode LevelLoader::CopyCellBody(Request& request, const LevelAsset& level) n
         return ErrorCode::InvalidArgument;
     }
 
-    // navigation·조명 자료는 주 Level이 가진다(Docs/Design/WorldStreaming 3.6절 규칙 5).
+    // 조명 자료는 주 Level이 가진다(Docs/Design/WorldStreaming 3.6절 규칙 5).
     const StreamingCellRecord& cell = level.streamingCells[index];
     request.body = cell.body;
     request.codec = cell.bodyCodec;
     request.rawBytes = cell.bodyRawBytes;
+    request.navigation = cell.navigationData;
+    request.navigationCodec = cell.navigationCodec;
+    request.navigationRawBytes = cell.navigationRawBytes;
+    request.baseNavigation = cell.baseNavigation;
     if (!request.types.TryAppend(cell.bodyTypes.View()) ||
         !request.subobjects.TryAppend(cell.bodySubobjects.View()) ||
         !request.cellAssets.TryReserve(cell.assets.Size())) {
@@ -1751,10 +1775,7 @@ void LevelLoader::StartNavigationRead(Request& request, ObjectHandle package) no
 
     // 실패는 Warning을 내고 데이터 없이 간다(navmesh 때문에 레벨 편입을 막지 않는다).
     auto drop = [&](ErrorCode error) noexcept {
-        Log::Warning(LogLevelLoader,
-                     "Level {Level} navigation data could not be read ({Error}); the level is "
-                     "adopted without navigation data",
-                     request.asset.value, ErrorCodeName(error));
+        WarnNavigationDropped(request, "read", error);
         request.navigation = BulkDataRef{};
         request.navigationBuffer.Clear();
     };
@@ -1833,10 +1854,7 @@ void LevelLoader::StartBody(Request& request) noexcept {
         if (navigation) {
             request.navigationBytes = navigation.Value();
         } else {
-            Log::Warning(LogLevelLoader,
-                         "Level {Level} navigation data could not be decoded ({Error}); the level "
-                         "is adopted without navigation data",
-                         request.asset.value, ErrorCodeName(navigation.Error()));
+            WarnNavigationDropped(request, "decoded", navigation.Error());
         }
     }
 
@@ -1956,6 +1974,7 @@ Result<PreparedLevel> LevelLoader::PrepareValidated(Request& request, uint32& sk
     adopt.main = request.options.main;
     adopt.levelTransform = request.options.levelTransform;
     adopt.streamingCell = request.options.streamingCell;
+    adopt.baseNavigation = request.baseNavigation;
     // 준비가 실패하면 keepAlive(lease)는 adopt에 남아 여기서 놓인다.
     LevelBodyAdoptChecks checks;
     checks.cookedLoad = true;

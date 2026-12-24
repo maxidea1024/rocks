@@ -182,6 +182,8 @@ TEST(LevelStreamingCook_SplitsActorsIntoCells) {
         CHECK(cell.grid == order[index].grid && cell.spatial == order[index].spatial &&
               cell.x == order[index].x && cell.y == order[index].y && cell.z == 0 &&
               cell.layers.Size() == order[index].layers);
+        // 저장한 navmesh가 담은 셀은 층 없는 셀이다.
+        CHECK(cell.baseNavigation == (order[index].layers == 0));
         CHECK(!cell.name.IsEmpty() && !cell.hlod);
         CHECK(cell.hierarchyLevel == (cell.spatial ? 0 : NonSpatialHierarchyLevel));
         CHECK(cell.bodyCodec == WorldBodyCodec::None && cell.bodyRawBytes == 0);

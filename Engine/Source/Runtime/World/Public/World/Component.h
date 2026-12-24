@@ -98,6 +98,13 @@ public:
         return registered_;
     }
 
+    // 파괴를 요청한 이유다(소유 Actor와 함께 파괴되면 Actor의 이유, 먼저 단독으로 파괴됐으면 그
+    // 이유 — OnDestroy가 받는 값과 같다). 파괴를 요청하지 않았으면 Destroyed다. 등록 해제를 받는
+    // 쪽이 Level이 내려가는 것(RemovedFromWorld)과 게임이 파괴한 것을 가릴 때 쓴다.
+    EndPlayReason GetEndReason() const noexcept {
+        return endReason_;
+    }
+
     bool IsEnabled() const noexcept {
         return enabled_;
     }

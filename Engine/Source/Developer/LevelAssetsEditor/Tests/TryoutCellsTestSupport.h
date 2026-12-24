@@ -181,7 +181,8 @@ inline bool SameCell(const StreamingCellRecord& left, const StreamingCellRecord&
                 left.contentMin == right.contentMin && left.contentMax == right.contentMax &&
                 left.layers.Size() == right.layers.Size() && left.hlod == right.hlod &&
                 left.priority == right.priority && left.actorCount == right.actorCount &&
-                left.objectCount == right.objectCount;
+                left.objectCount == right.objectCount &&
+                left.baseNavigation == right.baseNavigation;
     for (usize index = 0; same && index < left.layers.Size(); ++index) {
         same = left.layers[index] == right.layers[index];
     }

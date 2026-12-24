@@ -406,6 +406,12 @@ enum class AssetDiagnosticCode : uint16 {
     // 코드). Patch를 고친 뒤 그래프를 다시
     // 저장하지 않은 경우다. 그래프를 열어 다시 저장하면 된다.
     SoundGraphReferencesOutOfSync,
+    // Plume 시스템 쿠킹(Docs/Design/Plume/08-Simulation/08.22-Pu5hWorldAndComponent.ko.md 8.22.12절
+    // PU5h3b2): 컴파일이 Error를 냈다(PlumeSystemCompileFailed — 오류, detail = 첫 Error 메시지의
+    // PlumeCompileMessageCode 번호, 문구는 로그), 컴파일 Warning(PlumeSystemCompileWarning — 경고,
+    // 쿠킹 진단 setting = 메시지 code 번호).
+    PlumeSystemCompileFailed,
+    PlumeSystemCompileWarning,
     // 쿠킹 게시(Docs/Design/SparksRelease.ko.md 4.2절 — 오류): PrimaryAsset이나 prefab이 Hard
     // 의존으로 함께 상주시키는 패키지 크기의 합이 프로파일 hardDependencyBudgetKb를 넘었다(asset =
     // 그 에셋, related = 폐포에서 가장 큰 에셋 — 크기와 목록은 로그).

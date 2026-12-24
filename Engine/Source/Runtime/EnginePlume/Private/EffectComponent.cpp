@@ -613,6 +613,9 @@ void EffectComponent::RequestSystem() noexcept {
         return;
     }
 
+    // 새 요청이다(다시 등록한 컴포넌트의 옛 실패 표지를 지운다).
+    loadFailed_ = false;
+
     auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>();
     if (loader == nullptr || loader->Manager() == nullptr) {
         // 호스트 구성 문제라 프로세스에서 처음 한 번만 남긴다(EngineRuntime 33.4절).
@@ -631,6 +634,8 @@ void EffectComponent::RequestSystem() noexcept {
         Log::Warning(LogEnginePlume,
                      "Plume system {Asset} is not loaded: sub-object paths are not supported",
                      system_.asset);
+        // 준비 통지가 오지 않으므로 실패 표지를 둔다(활성이 대기에 머물지 않는다 — PUD182).
+        loadFailed_ = true;
         return;
     }
 
@@ -640,6 +645,7 @@ void EffectComponent::RequestSystem() noexcept {
     if (!requested) {
         Log::Warning(LogEnginePlume, "Plume system {Asset} could not be requested: {Error}",
                      system_.asset, ErrorCodeName(requested.Error()));
+        loadFailed_ = true;
     }
 }
 

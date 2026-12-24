@@ -2,6 +2,8 @@
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <Prefab/PrefabSubsystem.h>
 
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::PrefabSubsystem)
+
 // 게임 World의 prefab 상태다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 PF5e3).
 namespace rocks {
 

@@ -266,6 +266,15 @@ Result<int32> World::GetLevelStreamingCell(ObjectHandle level) const noexcept {
     return Result<int32>::Success(record->streamingCell);
 }
 
+Result<bool> World::IsLevelBaseNavigation(ObjectHandle level) const noexcept {
+    const LevelRecord* record = FindLevelRecord(level);
+    if (record == nullptr) {
+        return Result<bool>::Failure(ErrorCode::StaleHandle);
+    }
+
+    return Result<bool>::Success(record->baseNavigation);
+}
+
 Result<Transform> World::GetLevelTransform(ObjectHandle level) const noexcept {
     const LevelRecord* record = FindLevelRecord(level);
     if (record == nullptr) {
@@ -353,6 +362,33 @@ Result<void> World::RemoveLevelListener(LevelListener listener, void* owner) noe
     }
 
     return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+Result<void> World::NotifyLevelAdoptionFinished(ObjectHandle level) noexcept {
+    if (notifyingLevels_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    LevelRecord* record = FindLevelRecord(level);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (record->pendingDestroy) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    if (!record->announced) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (record->adoptionFinished) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    record->adoptionFinished = true;
+    NotifyLevelListeners(level, LevelChange::AdoptionFinished);
+    return Result<void>::Success();
 }
 
 void World::NotifyLevelListeners(ObjectHandle level, LevelChange change) noexcept {

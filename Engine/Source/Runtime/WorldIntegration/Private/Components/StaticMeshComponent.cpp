@@ -2,6 +2,7 @@
 #include <AssetRuntime/Package.h>
 #include <Collision/BodySettings.generated.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
@@ -501,6 +502,7 @@ Result<void> ReadStaticMeshLoadInfo(const StaticMesh& mesh, const Package* packa
     out.bounds.boxExtent = (bounds.box.max - bounds.box.min) * 0.5;
     out.bounds.sphereRadius = bounds.sphereRadius;
     out.materialSlotCount = mesh.materialSlots.Size();
+    out.renderLodCount = static_cast<uint32>(mesh.renderData.lods.Size());
     out.complexity = mesh.complexity;
     out.doubleSidedGeometry = mesh.doubleSidedGeometry;
     if (auto copied = CopyBodyCollisionDefaults(mesh.defaultCollision, out.defaultCollision);
@@ -601,6 +603,7 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
 
     loadedMesh_.bounds = info.bounds;
     loadedMesh_.materialSlotCount = info.materialSlotCount;
+    loadedMesh_.renderLodCount = info.renderLodCount;
     loadedMesh_.complexity = info.complexity;
     loadedMesh_.deferredConvexes = info.deferredConvexes;
     loadedMesh_.deferredTriangles = info.deferredTriangles;
@@ -925,8 +928,22 @@ Result<void> StaticMeshComponent::SetForcedLodModel(int32 model) noexcept {
         return component_checks::Invalid();
     }
 
-    Change(forcedLodModel_, model);
+    if (forcedLodModel_ == model) {
+        return Result<void>::Success();
+    }
+
+    // 렌더 상태를 다시 만들면 새 LOD가 준비될 때까지 메시가 사라지므로 렌더 장면에 알리기만 한다.
+    forcedLodModel_ = model;
+    MarkRenderPrimitiveLodDirty();
     return Result<void>::Success();
+}
+
+int32 StaticMeshComponent::RenderLod() const noexcept {
+    if (forcedLodModel_ <= 0 || loadedMesh_.renderLodCount == 0) {
+        return 0;
+    }
+
+    return math::Min(forcedLodModel_, static_cast<int32>(loadedMesh_.renderLodCount)) - 1;
 }
 
 Result<void> StaticMeshComponent::SetMinLod(int32 lod) noexcept {
