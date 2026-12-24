@@ -3,6 +3,7 @@
 #include "ComponentTree/ComponentTreeView.h"
 #include "InspectorLog.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <EditorBackend/Commands/EditCommands.h>
@@ -201,12 +202,35 @@ void InspectorPanel::OnInspectRequested(EditorLevelSession&,
         return;
     }
 
-    if (selected_.Actors().IsEmpty() && selected_.Components().IsEmpty()) {
+    if (!selected_.Actors().IsEmpty() || !selected_.Components().IsEmpty()) {
+        ShowRead(*document);
+        return;
+    }
+
+    // Actor도 컴포넌트도 아닌 레벨의 객체다(지형의 edit layer 등). 트리에 보일 Actor가 없다.
+    Array<ObjectHandle> others(allocator_);
+    for (const ObjectHandle object : objects) {
+        if (!document->Contains(object)) {
+            continue;
+        }
+
+        if (auto added = others.TryPushBack(object); !added) {
+            Log::Warning(LogInspector,
+                         "The Inspector could not read the requested objects ({Error})",
+                         ErrorCodeName(added.Error()));
+            return;
+        }
+    }
+
+    if (others.IsEmpty()) {
         Follow();
         return;
     }
 
-    ShowRead(*document);
+    ShowComponents({}, {});
+    // 실패는 보기가 알린다.
+    (void)view_->SetTargets(
+        {.document = document, .commands = &session_.Commands(), .objects = others.View()});
 }
 
 ObjectHandle InspectorPanel::ReadActor(World& world) const noexcept {

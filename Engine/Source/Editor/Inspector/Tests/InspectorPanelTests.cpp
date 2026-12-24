@@ -11,8 +11,15 @@
 
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
+#include <Object/ConstructionContext.h>
+#include <Object/NativeClass.h>
+#include <Object/ObjectAccessContext.h>
+#include <Object/ObjectRefs.h>
+#include <Object/ObjectRegistry.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <WorldTestFixtures/CommandShapeFixture.generated.h>
+#include <WorldTestFixtures/CommandShapeFixture.h>
 
 using namespace rocks;
 
@@ -25,6 +32,20 @@ using editor::inspector_panel_test::InspectorPanelScene;
 namespace {
 
 constexpr StringView PanelTreePickTitle = "Clicking on Component (tree view)";
+
+// outer 아래의 하위 객체다. 실패하면 null이다.
+ObjectHandle PanelTestMakePart(World& world, ObjectHandle outer) noexcept {
+    ObjectAccessScope scope(world.Access());
+    ConstructionContext construction(world.Objects(), world.Access());
+    auto made = construction.Create<Object>(ObjectTypeIdOf<world_fixture::CommandShapeKindPlain>(),
+                                            outer, "Part");
+    if (!made) {
+        return {};
+    }
+
+    auto committed = construction.Commit();
+    return committed ? committed.Value().Handle() : ObjectHandle{};
+}
 
 } // namespace
 
@@ -181,6 +202,41 @@ TEST(InspectorPanel_InspectRequest) {
     setup.scene.levels->RequestInspect(otherRoot);
     CHECK(setup.panel->Components()->Model().Actor() == setup.first);
     CHECK(setup.panel->Components()->Picked().IsEmpty());
+}
+
+// Actor도 컴포넌트도 아닌 레벨의 객체를 트리 없이 보인다. 섞여 있으면 Actor와 컴포넌트만이다.
+TEST(InspectorPanel_InspectsOtherObjects) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    InspectorPanelScene setup(env);
+    REQUIRE(setup.Start(env));
+    REQUIRE(setup.OpenLevel());
+    const ObjectHandle one[] = {setup.first};
+    REQUIRE(setup.Select(one));
+
+    const ObjectHandle part = PanelTestMakePart(setup.Level(), setup.second);
+    REQUIRE(!part.IsNull());
+    const ObjectHandle asked[] = {part};
+    setup.scene.levels->RequestInspect(asked);
+    CHECK(setup.SelectionIs(one));
+    CHECK(!setup.TreeShown());
+    CHECK(setup.panel->View()->TargetCount() == 1u);
+    CHECK(!setup.panel->View()->FindField("Actor/Activation/enabled").IsValid());
+
+    const ObjectHandle mixed[] = {part, setup.second};
+    setup.scene.levels->RequestInspect(mixed);
+    CHECK(setup.panel->Components()->Model().Actor() == setup.second);
+    CHECK(setup.panel->View()->TargetCount() == 1u);
+
+    // 레벨에 없는 것은 뺀다.
+    const ObjectHandle some[] = {ObjectHandle{}, part};
+    setup.scene.levels->RequestInspect(some);
+    CHECK(!setup.TreeShown());
+    CHECK(setup.panel->View()->TargetCount() == 1u);
+
+    setup.scene.levels->RequestInspect({});
+    CHECK(setup.TreeShown());
+    CHECK(setup.panel->Components()->Model().Actor() == setup.first);
 }
 
 TEST(InspectorPanel_LockSurvivesRemovedComponent) {
