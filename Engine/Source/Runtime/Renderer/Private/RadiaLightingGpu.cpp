@@ -527,6 +527,7 @@ bool RadiaLightingGpu::FindBinding(RenderSceneId scene, uint64 frameNumber,
 
     out.direct = entry->direct;
     out.final = entry->final;
+    out.pageUpdates = entry->pageUpdates;
     out.size = entry->size;
     return true;
 }

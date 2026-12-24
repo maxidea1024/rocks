@@ -9,6 +9,8 @@ namespace rocks::render {
 struct GlobalDistanceFieldSettings {
     // 모든 view가 전역 거리장을 요청한 것으로 본다(진단·시험).
     bool keep = false;
+    // Radia를 쓰지 않는 view에도 객체 격자(37.5j절 3)를 만든다(진단·시험).
+    bool keepObjectGrid = false;
     // clipmap의 축마다 voxel 수다. 28의 배수로 올린다.
     uint32 resolution = 252;
     // 가장 작은 clipmap의 반 크기(cm)다. 다음 것은 두 배씩 크다.

@@ -39,6 +39,7 @@ TraceScopeName GlobalFieldPagesPassName("Renderer.GlobalDistanceFieldPages");
 TraceScopeName GlobalFieldReturnArgumentsPassName("Renderer.GlobalDistanceFieldReturnArguments");
 TraceScopeName GlobalFieldReturnPassName("Renderer.GlobalDistanceFieldReturn");
 TraceScopeName GlobalFieldCompositePassName("Renderer.GlobalDistanceFieldComposite");
+TraceScopeName GlobalFieldPageObjectsPassName("Renderer.GlobalDistanceFieldPageObjects");
 TraceScopeName GlobalFieldMipPassName("Renderer.GlobalDistanceFieldMip");
 TraceScopeName GlobalFieldSamplePassName("Renderer.GlobalDistanceFieldSample");
 TraceScopeName GlobalFieldTracePassName("Renderer.GlobalDistanceFieldTrace");
@@ -48,6 +49,7 @@ constexpr const char* GlobalFieldCoverageAtlasLabel = "GlobalDistanceFieldCovera
 constexpr const char* GlobalFieldMipLabel = "GlobalDistanceFieldMip";
 constexpr const char* GlobalFieldPageTableLabel = "GlobalDistanceFieldPageTable";
 constexpr const char* GlobalFieldFreePagesLabel = "GlobalDistanceFieldFreePages";
+constexpr const char* GlobalFieldPageObjectsLabel = "GlobalDistanceFieldPageObjects";
 
 // 층을 나누면 표가 셋이다: 움직이지 않는 층, 움직이는 층, 읽는 표.
 constexpr uint32 GlobalFieldLayeredTables = 3;
@@ -124,6 +126,18 @@ graphics::PipelineBindingNames GlobalFieldCompositeNames() noexcept {
     names.writableBuffers[0] = GlobalFieldPageTableOutputName;
     names.writableTextures[1] = GlobalFieldPageAtlasOutputName;
     names.writableTextures[2] = GlobalFieldCoverageAtlasOutputName;
+    return names;
+}
+
+graphics::PipelineBindingNames GlobalFieldPageObjectsNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[0] = DistanceFieldObjectsName;
+    names.bufferViews[1] = DistanceFieldAssetsName;
+    names.bufferViews[2] = DistanceFieldIndirectionName;
+    names.bufferViews[3] = GlobalFieldCompositeName;
+    names.bufferViews[4] = GlobalFieldCellObjectsName;
+    names.bufferViews[5] = GlobalDistanceFieldPageTableName;
+    names.writableBuffers[0] = GlobalFieldPageObjectsOutputName;
     return names;
 }
 
@@ -314,6 +328,9 @@ Result<void> OpenGlobalDistanceFieldShaders(Allocator& allocator, ShaderSet& sha
     open(GlobalDistanceFieldCompositeComputeType,
          shader::ShaderParameterLayoutOf<GlobalDistanceFieldCompositeParameters>(),
          GlobalFieldCompositeNames(), opened.composite);
+    open(GlobalDistanceFieldPageObjectsComputeType,
+         shader::ShaderParameterLayoutOf<GlobalDistanceFieldPageObjectsParameters>(),
+         GlobalFieldPageObjectsNames(), opened.pageObjects);
     open(GlobalDistanceFieldMipComputeType,
          shader::ShaderParameterLayoutOf<GlobalDistanceFieldMipParameters>(), GlobalFieldMipNames(),
          opened.mip);
@@ -510,6 +527,21 @@ Result<bool> GlobalDistanceFieldGpu::ImportResources(const SceneGpuFrame& frame,
         }
     }
 
+    if (entry.layout.objectGrid) {
+        auto state = frame.handles.State(handles.pageObjects);
+        if (handles.pageObjects.IsNull() || !state || state.Value() != RenderResourceState::Ready) {
+            return Out::Success(false);
+        }
+
+        auto pageObjects =
+            frame.graph.ImportBuffer(handles.pageObjects, GlobalFieldPageObjectsLabel);
+        if (!pageObjects) {
+            return Out::Failure(pageObjects.Error());
+        }
+
+        entry.pageObjects = pageObjects.Value();
+    }
+
     auto pageAtlas = frame.graph.ImportTexture(handles.pageAtlas, GlobalFieldPageAtlasLabel);
     auto coverageAtlas =
         frame.graph.ImportTexture(handles.coverageAtlas, GlobalFieldCoverageAtlasLabel);
@@ -565,6 +597,18 @@ Result<void> GlobalDistanceFieldGpu::CreateResources(const SceneGpuFrame& frame,
     entry.mip = mip.Value();
     entry.pageTable = pageTable.Value();
     entry.freePages = freePages.Value();
+    if (layout.objectGrid) {
+        constexpr uint64 PageWords =
+            uint64{GlobalDistanceFieldObjectCells} * GlobalDistanceFieldObjectsPerCell;
+        auto pageObjects = frame.graph.CreateBuffer(
+            GlobalFieldBufferDesc(layout.AtlasPages() * PageWords), GlobalFieldPageObjectsLabel);
+        if (!pageObjects) {
+            return Result<void>::Failure(pageObjects.Error());
+        }
+
+        entry.pageObjects = pageObjects.Value();
+    }
+
     const auto exportTexture = [&frame](GraphTexture texture, RenderHandle& out) noexcept {
         auto exported = frame.graph.ExportTexture(texture, graphics::ResourceAccess::SrvCompute);
         if (exported) {
@@ -596,6 +640,10 @@ Result<void> GlobalDistanceFieldGpu::CreateResources(const SceneGpuFrame& frame,
 
     if (result) {
         result = exportBuffer(entry.freePages, entry.handles.freePages);
+    }
+
+    if (result && layout.objectGrid) {
+        result = exportBuffer(entry.pageObjects, entry.handles.pageObjects);
     }
 
     if (!result) {
@@ -847,9 +895,33 @@ Result<void> GlobalDistanceFieldGpu::UpdateLayer(const SceneGpuFrame& frame,
     composite->globalFieldPageTableOutput.view = tableWrite.Value();
     composite->globalFieldPageAtlasOutput.view = atlasWrite.Value();
     composite->globalFieldCoverageAtlasOutput.view = coverageWrite.Value();
-    return dispatch(shaders_.composite, GlobalFieldCompositeNames(), composite, ComputeGroupCount{},
-                    GlobalFieldCompositePassName,
-                    {pageArguments.Value().buffer, GlobalDistanceFieldCompositeArguments});
+    if (auto added =
+            dispatch(shaders_.composite, GlobalFieldCompositeNames(), composite,
+                     ComputeGroupCount{}, GlobalFieldCompositePassName,
+                     {pageArguments.Value().buffer, GlobalDistanceFieldCompositeArguments});
+        !added || !layout.objectGrid) {
+        return added;
+    }
+
+    // ---- 칸마다 가까운 객체 ----
+    auto tableRead = GlobalFieldRawView(graph, entry.pageTable, graphics::ViewAccess::Read);
+    auto objectsWrite =
+        GlobalFieldRawView(graph, entry.pageObjects, graphics::ViewAccess::ReadWrite);
+    auto* pageObjects = graph.AllocateParameters<GlobalDistanceFieldPageObjectsParameters>();
+    if (!tableRead || !objectsWrite || pageObjects == nullptr) {
+        return Result<void>::Failure(!tableRead      ? tableRead.Error()
+                                     : !objectsWrite ? objectsWrite.Error()
+                                                     : ErrorCode::OutOfMemory);
+    }
+
+    BindGlobalFieldScene(update.scene, *pageObjects);
+    pageObjects->globalFieldComposite.view = compositeList.Value().read;
+    pageObjects->globalFieldCellObjects.view = cellObjectList.Value().read;
+    pageObjects->globalDistanceFieldPageTable.view = tableRead.Value();
+    pageObjects->globalFieldPageObjectsOutput.view = objectsWrite.Value();
+    return dispatch(shaders_.pageObjects, GlobalFieldPageObjectsNames(), pageObjects,
+                    ComputeGroupCount{}, GlobalFieldPageObjectsPassName,
+                    {pageArguments.Value().buffer, GlobalDistanceFieldPageObjectArguments});
 }
 
 Result<void> GlobalDistanceFieldGpu::UpdateMip(const SceneGpuFrame& frame, uint32 clipmap,
@@ -985,6 +1057,16 @@ Result<void> GlobalDistanceFieldGpu::BuildBinding(const SceneGpuFrame& frame,
     entry.binding.pageAtlas = entry.pageAtlas;
     entry.binding.coverageAtlas = entry.coverageAtlas;
     entry.binding.mip = entry.mip;
+    if (layout.objectGrid) {
+        auto pageObjects =
+            GlobalFieldRawView(frame.graph, entry.pageObjects, graphics::ViewAccess::Read);
+        if (!pageObjects) {
+            return Result<void>::Failure(pageObjects.Error());
+        }
+
+        entry.binding.pageObjects = pageObjects.Value();
+    }
+
     return Result<void>::Success();
 }
 
@@ -1087,6 +1169,7 @@ void GlobalDistanceFieldGpu::ReleaseEntry(ViewEntry& entry, Array<RenderHandle>&
     HandBackResource(entry.handles.mip, retired, GlobalFieldMipLabel);
     HandBackResource(entry.handles.pageTable, retired, GlobalFieldPageTableLabel);
     HandBackResource(entry.handles.freePages, retired, GlobalFieldFreePagesLabel);
+    HandBackResource(entry.handles.pageObjects, retired, GlobalFieldPageObjectsLabel);
     entry.layout = GlobalDistanceFieldLayout{};
     entry.graphFrame = NumericLimits<uint64>::Max();
     entry.binding = GlobalDistanceFieldBinding{};

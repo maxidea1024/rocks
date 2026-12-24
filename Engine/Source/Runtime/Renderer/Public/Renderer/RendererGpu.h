@@ -53,6 +53,7 @@
 #include <Renderer/RadiaLightingGpu.h>
 #include <Renderer/RadiaSceneGpu.h>
 #include <Renderer/RadiaSurfaceGpu.h>
+#include <Renderer/RadiaVisualizeGpu.h>
 #include <Renderer/SceneColorCopyGpu.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyAtmosphereGpu.h>
@@ -2717,6 +2718,12 @@ private:
     // 아무것도 하지 않는다. inputs에는 공유 상수와 광원 텍스처를 채워 넘긴다.
     Result<void> AddRadiaLighting(const SceneGpuFrame& frame, RenderSceneId scene, usize viewIndex,
                                   RadiaLightingInputs& inputs) noexcept;
+    // surface cache 시각화(37.5j절 5)로 장면 색을 덮는다. inputs에는 공유 상수, sky cube, 장면 색을
+    // 채워 넘긴다. 셰이더나 Radia 장면이 없으면 한 번 알리고, 자원이 아직 없는 프레임은 그냥
+    // 넘긴다.
+    Result<void> AddRadiaVisualization(const SceneGpuFrame& frame, RenderSceneId scene,
+                                       const RenderView& view,
+                                       RadiaVisualizeInputs& inputs) noexcept;
     Result<ConstantBlock*> PostMaterialConstantBlock(SceneBuffers& scene, usize index) noexcept;
     // view 상태의 이번 프레임 갱신 brick마다 겹친 행의 BasePass 묶음을 만든다(36.4b절 VC4a).
     // ranges는 갱신마다 batches 안 [시작, 끝)이다. indices는 그 묶음의 인스턴스 목록(그래프 버퍼로
@@ -3030,6 +3037,8 @@ private:
     bool distanceFieldVisualizeReported_ = false;
     // Radia 카드 배치 시각화 셰이더(37.5f절 4.3)다. 알림은 위와 같다.
     RadiaCardPlacementShaders radiaCardPlacement_;
+    // surface cache 시각화 셰이더(37.5j절 5)다. 덮는 셰이더는 distanceFieldVisualize_의 것이다.
+    RadiaVisualizeShaders radiaVisualize_;
     bool radiaVisualizeReported_ = false;
     // debug 출력 CS 둘(52.12절 TLV7b2)과 셰이더 print 셰이더 일곱(TLV7b1)이다. 옛 쿠킹이면 열리지
     // 않고, 쓰려는 view에서 Error 한 번이다.

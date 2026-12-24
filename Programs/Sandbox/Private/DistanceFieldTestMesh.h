@@ -21,6 +21,8 @@ namespace sandbox {
 enum class FieldShape : rocks::uint8 {
     Sphere,
     Box,
+    // 한 변이 100 cm다(장면 시험의 cube 메시와 같다).
+    Cube,
     Large
 };
 

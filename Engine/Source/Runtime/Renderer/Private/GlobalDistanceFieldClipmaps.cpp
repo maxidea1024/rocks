@@ -252,8 +252,8 @@ Result<void> GlobalDistanceFieldClipmaps::Update(const GlobalDistanceFieldSettin
         return Result<void>::Success();
     }
 
-    const GlobalDistanceFieldLayout layout =
-        MakeGlobalDistanceFieldLayout(settings, view.viewDistance);
+    GlobalDistanceFieldLayout layout = MakeGlobalDistanceFieldLayout(settings, view.viewDistance);
+    layout.objectGrid = view.objectGrid;
     // 배치가 바뀌었거나, 직전의 상자를 만들지 못했다.
     if (valid_ && (!(layout == layout_) || !built_)) {
         Invalidate();

@@ -129,6 +129,8 @@ constexpr char GlobalDistanceFieldReturnSource[] =
     "/Engine/Private/DistanceField/GlobalDistanceFieldReturn.rsf";
 constexpr char GlobalDistanceFieldInitializeSource[] =
     "/Engine/Private/DistanceField/GlobalDistanceFieldInitialize.rsf";
+constexpr char GlobalDistanceFieldPageObjectsSource[] =
+    "/Engine/Private/DistanceField/GlobalDistanceFieldPageObjects.rsf";
 constexpr char GlobalDistanceFieldCompositeSource[] =
     "/Engine/Private/DistanceField/GlobalDistanceFieldComposite.rsf";
 constexpr char GlobalDistanceFieldMipSource[] =
@@ -2215,6 +2217,9 @@ constexpr shader::ShaderParameterLayout GlobalDistanceFieldReturnLayouts[] = {
 constexpr shader::ShaderParameterLayout GlobalDistanceFieldInitializeLayouts[] = {
     shader::ShaderParameterLayoutOf<GlobalDistanceFieldInitializeParameters>(),
     shader::ShaderParameterLayoutOf<GlobalDistanceFieldInitializeConstants>()};
+constexpr shader::ShaderParameterLayout GlobalDistanceFieldPageObjectsLayouts[] = {
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldPageObjectsParameters>(),
+    shader::ShaderParameterLayoutOf<GlobalDistanceFieldUpdateConstants>()};
 constexpr shader::ShaderParameterLayout GlobalDistanceFieldCompositeLayouts[] = {
     shader::ShaderParameterLayoutOf<GlobalDistanceFieldCompositeParameters>(),
     shader::ShaderParameterLayoutOf<GlobalDistanceFieldUpdateConstants>()};
@@ -2255,6 +2260,10 @@ constexpr shader::ShaderTypeDesc GlobalDistanceFieldInitializeComputeDesc =
 constexpr shader::ShaderTypeDesc GlobalDistanceFieldCompositeComputeDesc = MakeDistanceFieldCompute(
     GlobalDistanceFieldCompositeComputeType, GlobalDistanceFieldCompositeSource,
     "GlobalDistanceFieldCompositeCompute", GlobalDistanceFieldCompositeLayouts);
+constexpr shader::ShaderTypeDesc GlobalDistanceFieldPageObjectsComputeDesc =
+    MakeDistanceFieldCompute(
+        GlobalDistanceFieldPageObjectsComputeType, GlobalDistanceFieldPageObjectsSource,
+        "GlobalDistanceFieldPageObjectsCompute", GlobalDistanceFieldPageObjectsLayouts);
 constexpr shader::ShaderTypeDesc GlobalDistanceFieldMipComputeDesc =
     MakeDistanceFieldCompute(GlobalDistanceFieldMipComputeType, GlobalDistanceFieldMipSource,
                              "GlobalDistanceFieldMipCompute", GlobalDistanceFieldMipLayouts);
@@ -3292,6 +3301,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &GlobalDistanceFieldReturnComputeDesc,
     &GlobalDistanceFieldInitializeComputeDesc,
     &GlobalDistanceFieldCompositeComputeDesc,
+    &GlobalDistanceFieldPageObjectsComputeDesc,
     &GlobalDistanceFieldMipComputeDesc,
     &GlobalDistanceFieldMipPropagateComputeDesc,
     &GlobalDistanceFieldSampleComputeDesc,
@@ -3305,6 +3315,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &radia::SceneSampleComputeDesc,
     &radia::CardPlacementVertexDesc,
     &radia::CardPlacementPixelDesc,
+    &radia::VisualizeSceneComputeDesc,
     // Radia 카드 캡처(37.5g절 RD3c)다.
     &RadiaCardCaptureVertexDesc,
     &RadiaCardCapturePixelDesc,

@@ -64,4 +64,21 @@ Result<void> AddDistanceFieldVisualizePasses(RenderGraph& graph, PipelineCache& 
                                              const DistanceFieldVisualizeShaders& opened,
                                              const DistanceFieldVisualizeInputs& inputs) noexcept;
 
+// 추적한 그림을 장면 색에 덮는 입력이다.
+struct DistanceFieldVisualizeImage {
+    // 덮을 색(pre-exposure가 곱해진 rgb)이고 a는 쓰지 않는다. 크기는 imageSize다.
+    GraphTexture image;
+    IntVec2 imageSize{0, 0};
+    // image가 화면보다 작은 배율이다.
+    int32 downsample = 1;
+    GraphTexture sceneColor;
+    IntVec2 viewRectMin{0, 0};
+    IntVec2 renderSize{0, 0};
+};
+
+// 덮는 PS만 넣는다(그림을 스스로 추적한 시각화 — RadiaVisualizeGpu.h). 오류는 위와 같다.
+Result<void> AddDistanceFieldVisualizeApplyPass(RenderGraph& graph, PipelineCache& cache,
+                                                const DistanceFieldVisualizeShaders& opened,
+                                                const DistanceFieldVisualizeImage& apply) noexcept;
+
 } // namespace rocks::render

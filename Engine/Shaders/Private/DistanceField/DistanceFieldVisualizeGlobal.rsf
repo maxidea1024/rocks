@@ -12,7 +12,7 @@ static const float3 GlobalDistanceFieldVisualizeAlbedo = float3(0.05, 0.05, 0.05
 [numthreads(8, 8, 1)]
 void DistanceFieldVisualizeGlobalCompute(uint3 threadId : SV_DispatchThreadID) {
     if (all(threadId.xy < DistanceFieldVisualizeRoot.visualizeControl.xy)) {
-        const DistanceFieldVisualizeRay view = MakeDistanceFieldVisualizeRay(float2(threadId.xy) + 0.5);
+        const DistanceFieldViewRay view = MakeDistanceFieldVisualizeRay(float2(threadId.xy) + 0.5);
         const GlobalDistanceFieldRay ray =
             MakeGlobalDistanceFieldRay(view.start, view.direction, 0.0, DistanceFieldVisualizeRange);
         const GlobalDistanceFieldHit hit = TraceGlobalDistanceField(ray);

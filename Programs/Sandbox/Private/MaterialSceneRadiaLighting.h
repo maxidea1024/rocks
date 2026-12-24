@@ -1,0 +1,50 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Matrix4.h>
+#include <RenderData/RenderIds.h>
+#include <RenderData/RenderLightDesc.h>
+#include <RenderData/ViewDesc.h>
+#include <Renderer/RendererSystemSettings.h>
+
+// 장면 RL(surface cache 조명과 그 표본 — Docs/Design/Renderer 37.5j절 6)이다. 바닥, 벽, 상자에 해
+// 하나를 비추고, 카메라 광선이 거리장에서 맞은 자리를 surface cache에서 읽은 그림을 CPU 식과
+// 견준다. 카드 캡처, 직접광(37.5h절), 두 거리장의 그림자(37.5i절), 객체 격자, 표본 함수를 끝까지
+// 지난다.
+namespace sandbox {
+
+// 모두 cube 메시(한 변 100 cm)이고 머티리얼은 M_LitConstant다.
+inline constexpr rocks::uint32 RadiaLightingSceneObjects = 3;
+inline constexpr rocks::render::RenderSceneId RadiaLightingSceneId{74, 1, 0};
+inline constexpr rocks::IntVec2 RadiaLightingSceneSize{240, 180};
+
+// 프레임 하나가 그리는 것이다.
+struct RadiaLightingSceneStep {
+    rocks::render::RadiaVisualization mode = rocks::render::RadiaVisualization::SurfaceCache;
+    // 카메라 광선이 메시마다의 거리장을 끝까지 추적한다. 거짓이면 전역 거리장만이다.
+    bool meshTraces = false;
+    // 그림자 광선이 메시마다의 거리장을 추적한다.
+    bool meshShadows = true;
+};
+
+// 거리장 mip이 모두 올라오고 카드를 찍을 때까지의 프레임 뒤에, 견줄 프레임이 이어진다.
+inline constexpr rocks::uint32 RadiaLightingWarmupFrames = 10;
+rocks::uint32 RadiaLightingSceneFrames() noexcept;
+RadiaLightingSceneStep RadiaLightingSceneStepOf(rocks::uint32 frame) noexcept;
+
+rocks::Mat4d RadiaLightingSceneTransform(rocks::uint32 object) noexcept;
+rocks::render::RenderLightDesc RadiaLightingSceneSun() noexcept;
+rocks::render::ViewDesc MakeRadiaLightingSceneView(const RadiaLightingSceneStep& step) noexcept;
+rocks::render::RendererSystemSettings
+RadiaLightingSceneSettings(const RadiaLightingSceneStep& step) noexcept;
+
+using RadiaLightingSceneCheck = void (*)(bool, const char*) noexcept;
+
+// image는 후처리 앞의 장면 색(RGBA16Float, 줄 사이 빈 곳 없음)이다.
+void CheckRadiaLightingScene(const RadiaLightingSceneStep& step,
+                             const rocks::Array<rocks::uint8>& image,
+                             RadiaLightingSceneCheck check) noexcept;
+
+} // namespace sandbox

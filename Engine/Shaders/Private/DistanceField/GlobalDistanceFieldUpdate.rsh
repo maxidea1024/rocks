@@ -80,6 +80,11 @@ uint GlobalFieldCellObjectAddress(uint index) {
     return 4u + cells * cells * cells * 8u + index * 4u;
 }
 
+// page의 객체 격자에서 칸(번호는 X가 가장 빠르다)이 놓이는 주소다.
+uint GlobalFieldObjectCellAddress(uint number, uint cell) {
+    return (number * GlobalDistanceFieldObjectCells + cell) * GlobalDistanceFieldObjectCellBytes;
+}
+
 // atlas에서 page가 놓이는 자리(page 단위)다.
 uint3 GlobalFieldAtlasPage(uint number) {
     return uint3(number % GlobalDistanceFieldAtlasPagesPerAxis,

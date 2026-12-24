@@ -3,6 +3,8 @@
 #include <RendererShaders/RadiaShaderParameters.h>
 #include <RendererShaders/RadiaShaderParameters.shaderparams.h>
 #include <RendererShaders/RadiaShaderTypes.h>
+#include <RendererShaders/RendererShaderParameters.h>
+#include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <ShaderCore/ShaderFormatTypes.h>
 #include <ShaderCore/ShaderParameterLayout.h>
 #include <ShaderCore/ShaderType.h>
@@ -14,6 +16,7 @@ namespace rocks::render::radia {
 inline constexpr char SceneSampleSource[] = "/Engine/Private/Radia/RadiaSceneSample.rsf";
 inline constexpr char CardPlacementSource[] = "/Engine/Private/Radia/RadiaCardPlacement.rsf";
 inline constexpr char SurfaceUpdateSource[] = "/Engine/Private/Radia/RadiaSurfaceUpdate.rsf";
+inline constexpr char VisualizeSceneSource[] = "/Engine/Private/Radia/RadiaVisualizeScene.rsf";
 
 inline constexpr shader::ShaderParameterLayout SceneSampleLayouts[] = {
     shader::ShaderParameterLayoutOf<RadiaSceneSampleParameters>(),
@@ -25,6 +28,13 @@ inline constexpr shader::ShaderParameterLayout CardPlacementLayouts[] = {
 inline constexpr shader::ShaderParameterLayout SurfaceUpdateLayouts[] = {
     shader::ShaderParameterLayoutOf<RadiaSurfaceUpdateParameters>(),
     shader::ShaderParameterLayoutOf<RadiaSurfaceUpdateConstants>()};
+
+inline constexpr shader::ShaderParameterLayout VisualizeSceneLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<RadiaVisualizeSceneParameters>(),
+    shader::ShaderParameterLayoutOf<RadiaVisualizeSceneConstants>()};
 
 // OpenGL에는 Radia가 없다(전역 거리장이 없다 — RDD16).
 inline bool ShouldCompile(shader::VertexInputTypeId, uint32,
@@ -54,6 +64,9 @@ inline constexpr shader::ShaderTypeDesc CardPlacementVertexDesc =
 inline constexpr shader::ShaderTypeDesc CardPlacementPixelDesc =
     MakeType(RadiaCardPlacementPixelType, CardPlacementSource, shader::ShaderStagePixel,
              CardPlacementLayouts);
+inline constexpr shader::ShaderTypeDesc VisualizeSceneComputeDesc =
+    MakeType(RadiaVisualizeSceneComputeType, VisualizeSceneSource, shader::ShaderStageCompute,
+             VisualizeSceneLayouts);
 inline constexpr shader::ShaderTypeDesc SurfaceUpdateVertexDesc =
     MakeType(RadiaSurfaceUpdateVertexType, SurfaceUpdateSource, shader::ShaderStageVertex,
              SurfaceUpdateLayouts);

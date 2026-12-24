@@ -90,9 +90,10 @@ bool ReadVolume(graphics::Device& device, const render::RenderHandleTable& handl
 
 GlobalDistanceFieldComparer::GlobalDistanceFieldComparer(
     Allocator& allocator, Span<const UniquePtr<FieldMesh>> meshes) noexcept
-    : meshes_(meshes), pageTable_(allocator), freePages_(allocator), pageAtlas_(allocator),
-      coverageAtlas_(allocator), mip_(allocator), rows_(allocator), objects_(allocator),
-      candidates_(allocator), mipValues_{Array<double>(allocator), Array<double>(allocator)} {
+    : meshes_(meshes), pageTable_(allocator), freePages_(allocator), pageObjects_(allocator),
+      pageAtlas_(allocator), coverageAtlas_(allocator), mip_(allocator), rows_(allocator),
+      objects_(allocator), candidates_(allocator),
+      mipValues_{Array<double>(allocator), Array<double>(allocator)} {
 }
 
 bool GlobalDistanceFieldComparer::Read(
@@ -110,6 +111,15 @@ bool GlobalDistanceFieldComparer::Read(
     constexpr usize CoverageTexels = usize{render::GlobalDistanceFieldCoveragePageSize} *
                                      render::GlobalDistanceFieldCoveragePageSize *
                                      render::GlobalDistanceFieldCoveragePageSize;
+    static_assert(render::GlobalDistanceFieldObjectsPerCell == 4);
+    pageObjects_.Clear();
+    if (layout_.objectGrid &&
+        !ReadWords(device, handles, resources.pageObjects, pageObjects_,
+                   usize{layout_.AtlasPages()} * render::GlobalDistanceFieldObjectCells *
+                       render::GlobalDistanceFieldObjectsPerCell)) {
+        return false;
+    }
+
     return ReadWords(device, handles, resources.pageTable, pageTable_,
                      tables * layout_.clipmapCount * layout_.PagesPerClipmap()) &&
            ReadWords(device, handles, resources.freePages, freePages_,
@@ -159,6 +169,7 @@ bool GlobalDistanceFieldComparer::CollectObjects(const render::RendererDistanceF
         object.bounds.min = center - half;
         object.bounds.max = center + half;
         object.radius = low.w;
+        object.sceneRow = static_cast<uint32>(static_cast<int32>(extent.w));
         object.resident = fields.Streaming().ResidentMips(asset);
         object.moving = (flags & render::DistanceFieldObjectOftenMoving) != 0;
         object.twoSided = meshes_[object.mesh]->storage.desc.mostlyTwoSided;
@@ -315,6 +326,92 @@ void GlobalDistanceFieldComparer::ComparePage(uint32 clipmap, uint32 layer, cons
         const bool marked = (entry & render::GlobalDistanceFieldPageCoverageBit) != 0;
         counts.wrongCoverageBits += marked == partlyCovered ? 0u : 1u;
     }
+
+    if (allocated && layout_.objectGrid) {
+        CompareObjectCells(clipmap, corner, number, counts);
+    }
+}
+
+void GlobalDistanceFieldComparer::CompareObjectCells(uint32 clipmap, const Vec3d& corner,
+                                                     uint32 number, Counts& counts) noexcept {
+    constexpr uint32 Side = render::GlobalDistanceFieldObjectCellsPerAxis;
+    const double cellSize = layout_.PageSize(clipmap) / Side;
+    for (uint32 cell = 0; cell < render::GlobalDistanceFieldObjectCells; ++cell) {
+        const Vec3d position = corner + Vec3d(cell % Side + 0.5, cell / Side % Side + 0.5,
+                                              cell / (Side * Side) + 0.5) *
+                                            cellSize;
+        const usize first = (usize{number} * render::GlobalDistanceFieldObjectCells + cell) *
+                            render::GlobalDistanceFieldObjectsPerCell;
+        const uint32 entries[render::GlobalDistanceFieldObjectsPerCell] = {
+            pageObjects_[first], pageObjects_[first + 1], pageObjects_[first + 2],
+            pageObjects_[first + 3]};
+        ++counts.objectCells;
+        counts.wrongObjectCells += ObjectCellMatches(clipmap, position, entries, counts) ? 0u : 1u;
+    }
+}
+
+bool GlobalDistanceFieldComparer::ObjectCellMatches(uint32 clipmap, const Vec3d& position,
+                                                    const uint32 (&entries)[4],
+                                                    Counts& counts) const noexcept {
+    const double cellExtent =
+        0.5 * layout_.PageSize(clipmap) / render::GlobalDistanceFieldObjectCellsPerAxis;
+    const double range =
+        0.5 * layout_.VoxelSize(clipmap) * render::GlobalDistanceFieldObjectRangeHalfVoxels;
+    const double farthest = math::Sqrt(3.0) * cellExtent + range;
+    const double closest = -0.25 * cellExtent;
+    const double step = (farthest - closest) / 255.0;
+    uint32 listed = 0;
+    while (listed < 4 && entries[listed] != render::GlobalDistanceFieldNoObject) {
+        ++listed;
+    }
+
+    // 작은 것부터이고 빈 자리는 뒤에 있다.
+    bool matches = true;
+    for (uint32 index = 1; index < 4; ++index) {
+        matches = matches && entries[index - 1] <= entries[index];
+    }
+
+    const double last =
+        listed == 4
+            ? closest + step * (entries[3] >> render::GlobalDistanceFieldObjectDistanceShift)
+            : farthest;
+    uint32 known = 0;
+    for (const uint32 candidate : candidates_) {
+        const Object& object = objects_[candidate];
+        const Box<double> grown = object.bounds.ExpandedBy(Vec3d::Splat(cellExtent));
+        const Span<const ShaderFloat4> row(
+            rows_.Data() + usize{object.row} * render::DistanceFieldObjectFloat4Count,
+            render::DistanceFieldObjectFloat4Count);
+        const double surface = render::DistanceToObjectSurface(row, meshes_[object.mesh]->Views(),
+                                                               object.resident, position, farthest);
+        const double tolerance = step + object.tolerance + object.mipTolerance;
+        const double gap = GapToBox(position, grown);
+        const double* found = nullptr;
+        double stored = 0.0;
+        for (uint32 index = 0; index < listed; ++index) {
+            if ((entries[index] & render::GlobalDistanceFieldObjectRowMask) == object.sceneRow) {
+                stored = closest +
+                         step * (entries[index] >> render::GlobalDistanceFieldObjectDistanceShift);
+                found = &stored;
+            }
+        }
+
+        if (found != nullptr) {
+            ++known;
+            // 깊은 안쪽은 가장 작은 값에 모인다.
+            matches = matches && gap <= range * 1.001 &&
+                      math::Abs(*found - math::Max(surface, closest)) <= tolerance;
+        } else {
+            // 빠진 객체는 멀거나, 적힌 넷보다 가깝지 않다.
+            const bool skipped = gap >= range * 0.999 ||
+                                 math::Abs(surface) >= farthest - tolerance ||
+                                 surface >= last - tolerance;
+            matches = matches && skipped;
+        }
+    }
+
+    counts.listedObjects += listed;
+    return matches && known == listed;
 }
 
 uint32 GlobalDistanceFieldComparer::Compare(const char* step, uint32 clipmapCount) noexcept {
@@ -364,15 +461,18 @@ uint32 GlobalDistanceFieldComparer::Compare(const char* step, uint32 clipmapCoun
               "coverage marks only the places near two-sided meshes");
         check(counts.wrongCoverageBits == 0, "the page table marks partly covered pages");
         check(counts.wrongTable == 0, "the read table holds the moving page or the static page");
+        check(counts.wrongObjectCells * 500 <= counts.objectCells,
+              "page cells list their nearest objects");
         // 폭의 끝(1)인지 아닌지가 바이트 하나로 갈리는 texel이 있다.
         check(wrongMips * 100 <= mipTexels, "the mip equals the CPU propagation");
         if (failures != before) {
             printf("    clipmap %u: %u voxels, loose %u, wrong %u, worst %.4f of the influence, "
                    "missing %u, unneeded pages %u, coverage %u of %u, coverage bits %u, table %u, "
-                   "mip %u of %u\n",
+                   "mip %u of %u, object cells %u of %u with %u objects\n",
                    clipmap, counts.voxels, counts.loose, counts.wrong, counts.worst, counts.missing,
                    counts.unneeded, counts.wrongCoverage, counts.coverageTexels,
-                   counts.wrongCoverageBits, counts.wrongTable, wrongMips, mipTexels);
+                   counts.wrongCoverageBits, counts.wrongTable, wrongMips, mipTexels,
+                   counts.wrongObjectCells, counts.objectCells, counts.listedObjects);
         }
     }
 

@@ -1513,6 +1513,13 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // surface cache 시각화(37.5j절 5)다. 없는 까닭과 알림은 위와 같다.
+    RadiaVisualizeShaders radiaVisualize;
+    if (auto opened = OpenRadiaVisualize(*allocator_, shaders, slots, radiaVisualize);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // 반투명 조명 볼륨 CS(52.5절 TLV1·52.6절 TLV2 — Deferred만)다. Deferred를 쿠킹하지 않은
     // 집합이면 없다(볼륨을 쓰려는 view에서 Error 한 번).
     TranslucencyLightingVolumeShaders translucencyLightingVolume;
@@ -1719,6 +1726,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     radiaLighting_.SetShaders(Move(radiaLightingShaders));
     radiaBatchLimitReported_ = false;
     radiaCardPlacement_ = Move(radiaCardPlacement);
+    radiaVisualize_ = Move(radiaVisualize);
     radiaVisualizeReported_ = false;
     translucencyLightingVolume_ = Move(translucencyLightingVolume);
     translucencyLightingVolumeMissingReported_ = false;
@@ -3159,6 +3167,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     radiaSurfaces_.SetShaders(RadiaSurfaceShaders{});
     radiaLighting_.SetShaders(RadiaLightingShaders{});
     radiaCardPlacement_ = RadiaCardPlacementShaders{};
+    radiaVisualize_ = RadiaVisualizeShaders{};
     translucencyLightingVolume_ = TranslucencyLightingVolumeShaders{};
     translucencyLightingVolumeVisualize_ = TranslucencyLightingVolumeVisualizeShaders{};
     translucencyLightingVolumeDebug_ = TranslucencyLightingVolumeDebugShaders{};
@@ -16041,6 +16050,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     !added) {
                     return added;
                 }
+            }
+        } else if (view.view.radiaVisualization != RadiaVisualization::None && !captureView &&
+                   !output.sceneColor.IsNull()) {
+            RadiaVisualizeInputs visualize;
+            visualize.bindings = &bindings;
+            visualize.skyCube = sky.cube;
+            visualize.sceneColor = output.sceneColor;
+            if (auto added = AddRadiaVisualization(sceneFrame, scene, view.view, visualize);
+                !added) {
+                return added;
             }
         }
 

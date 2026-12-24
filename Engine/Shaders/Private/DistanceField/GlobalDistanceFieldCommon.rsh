@@ -30,7 +30,8 @@ struct GlobalDistanceFieldClipmap {
 
 // 위치가 놓인 page다.
 struct GlobalDistanceFieldPage {
-    // atlas의 자리(page 단위)와, page 안의 위치(겹치지 않는 voxel 단위)다.
+    // page 번호와 atlas의 자리(page 단위), page 안의 위치(겹치지 않는 voxel 단위)다.
+    uint number;
     uint3 atlasPage;
     float3 voxel;
     bool valid;
@@ -92,6 +93,7 @@ GlobalDistanceFieldPage LocateGlobalDistanceFieldPage(GlobalDistanceFieldClipmap
     const uint entry = globalDistanceFieldPageTable.Load((uint(counts.z) + slot) * 4u);
     const uint number = entry & GlobalDistanceFieldPageIndexMask;
     GlobalDistanceFieldPage result;
+    result.number = number;
     result.atlasPage =
         uint3(number % GlobalDistanceFieldAtlasPagesPerAxis,
               number / GlobalDistanceFieldAtlasPagesPerAxis % GlobalDistanceFieldAtlasPagesPerAxis,

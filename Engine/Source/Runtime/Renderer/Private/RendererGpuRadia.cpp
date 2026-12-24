@@ -1,6 +1,8 @@
 #include <Renderer/RendererGpu.h>
 
+#include <Core/Diagnostics/Log.h>
 #include <Renderer/Renderer.h>
+#include <Renderer/RendererLog.h>
 #include <Shared/RadiaLightingLayout.h>
 
 // 렌더러가 surface cache 조명에 장면 표와 view를 잇는(Docs/Design/Renderer 37.5h절) 자리다.
@@ -56,6 +58,41 @@ Result<void> RendererGpu::AddRadiaLighting(const SceneGpuFrame& frame, RenderSce
     }
 
     return radiaLighting_.RecordLighting(frame, inputs, scene);
+}
+
+Result<void> RendererGpu::AddRadiaVisualization(const SceneGpuFrame& frame, RenderSceneId scene,
+                                                const RenderView& view,
+                                                RadiaVisualizeInputs& inputs) noexcept {
+    const RendererRadia& radia = renderer_->Radia();
+    const bool open = radiaVisualize_.IsOpen() && distanceFieldVisualize_.IsOpen();
+    if (!open || radia.FindScene(scene) == nullptr) {
+        if (!radiaVisualizeReported_) {
+            radiaVisualizeReported_ = true;
+            Log::Warning(LogRenderer,
+                         "Renderer cannot draw the Radia surface cache: {Reason}; the scene is "
+                         "drawn as usual (reported once)",
+                         open ? "the scene has no Radia scene (not supported by the device)"
+                              : "the engine shader set has no Radia visualization shaders");
+        }
+
+        return Result<void>::Success();
+    }
+
+    if (!globalDistanceFields_.FindBinding(scene, view.id, inputs.globalField) ||
+        !distanceFields_.FindBinding(scene, inputs.meshFields) ||
+        !radiaScenes_.FindBinding(scene, frame.number, inputs.scene) ||
+        !radiaSurfaces_.FindBinding(scene, frame.number, inputs.surface) ||
+        !radiaLighting_.FindBinding(scene, frame.number, inputs.lighting)) {
+        return Result<void>::Success();
+    }
+
+    inputs.mode = view.radiaVisualization;
+    inputs.settings = radia.Settings();
+    inputs.frameNumber = frame.number;
+    inputs.viewRectMin = view.viewRectMin;
+    inputs.renderSize = view.renderSize;
+    return AddRadiaVisualizePasses(frame.graph, frame.cache, frame.shaders, radiaVisualize_,
+                                   distanceFieldVisualize_, inputs);
 }
 
 } // namespace rocks::render

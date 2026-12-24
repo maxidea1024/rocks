@@ -151,20 +151,19 @@ Result<void> AddDistanceFieldVisualizeTrace(
 
 Result<void> AddDistanceFieldVisualizeApply(RenderGraph& graph, PipelineCache& cache,
                                             const DistanceFieldVisualizeShaders& opened,
-                                            const DistanceFieldVisualizeInputs& inputs,
-                                            GraphTexture image, IntVec2 size,
+                                            const DistanceFieldVisualizeImage& apply,
                                             uint32* failures) noexcept {
     auto* parameters = graph.AllocateParameters<DistanceFieldVisualizeApplyParameters>();
     if (parameters == nullptr) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    parameters->distanceFieldVisualizeImage.texture = image;
+    parameters->distanceFieldVisualizeImage.texture = apply.image;
     parameters->distanceFieldVisualizeImage.sampler =
         post_pass::BilinearSampler(graphics::AddressMode::Clamp);
 
     GraphColorTarget color;
-    color.texture = inputs.sceneColor;
+    color.texture = apply.sceneColor;
     color.load = GraphLoadAction::Load;
     GraphPassAccesses accesses(graph);
     accesses.ColorTarget(color);
@@ -177,14 +176,15 @@ Result<void> AddDistanceFieldVisualizeApply(RenderGraph& graph, PipelineCache& c
     }
 
     DistanceFieldVisualizeApplyConstants constants{};
-    constants.applyRect = shader::ShaderFloat4{
-        static_cast<float>(inputs.viewRectMin.x), static_cast<float>(inputs.viewRectMin.y),
-        static_cast<float>(DistanceFieldVisualizeDownsample), 0.0f};
-    constants.applyTexture = shader::ShaderFloat4{1.0f / static_cast<float>(size.x),
-                                                  1.0f / static_cast<float>(size.y), 0.0f, 0.0f};
+    constants.applyRect = shader::ShaderFloat4{static_cast<float>(apply.viewRectMin.x),
+                                               static_cast<float>(apply.viewRectMin.y),
+                                               static_cast<float>(apply.downsample), 0.0f};
+    constants.applyTexture =
+        shader::ShaderFloat4{1.0f / static_cast<float>(apply.imageSize.x),
+                             1.0f / static_cast<float>(apply.imageSize.y), 0.0f, 0.0f};
     const ShaderResourceMap* map = opened.apply.map.Get();
-    const IntVec2 rectMin = inputs.viewRectMin;
-    const IntVec2 rectSize = inputs.renderSize;
+    const IntVec2 rectMin = apply.viewRectMin;
+    const IntVec2 rectSize = apply.renderSize;
     auto added = graph.AddFullscreenPass(
         DistanceFieldVisualizeApplyPassName, GraphPassFlags::None, accesses, cache,
         opened.applyRequest,
@@ -321,8 +321,31 @@ Result<void> AddDistanceFieldVisualizePasses(RenderGraph& graph, PipelineCache& 
         }
     }
 
-    return AddDistanceFieldVisualizeApply(graph, cache, opened, inputs, image.Value().texture, size,
-                                          failures.Value());
+    DistanceFieldVisualizeImage apply;
+    apply.image = image.Value().texture;
+    apply.imageSize = size;
+    apply.downsample = Downsample;
+    apply.sceneColor = inputs.sceneColor;
+    apply.viewRectMin = inputs.viewRectMin;
+    apply.renderSize = inputs.renderSize;
+    return AddDistanceFieldVisualizeApply(graph, cache, opened, apply, failures.Value());
+}
+
+Result<void> AddDistanceFieldVisualizeApplyPass(RenderGraph& graph, PipelineCache& cache,
+                                                const DistanceFieldVisualizeShaders& opened,
+                                                const DistanceFieldVisualizeImage& apply) noexcept {
+    if (!opened.IsOpen() || apply.image.IsNull() || apply.sceneColor.IsNull() ||
+        apply.imageSize.x <= 0 || apply.imageSize.y <= 0 || apply.downsample <= 0 ||
+        apply.renderSize.x <= 0 || apply.renderSize.y <= 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto failures = graph.Arena().TryNew<uint32>(0u);
+    if (!failures) {
+        return Result<void>::Failure(failures.Error());
+    }
+
+    return AddDistanceFieldVisualizeApply(graph, cache, opened, apply, failures.Value());
 }
 
 } // namespace rocks::render

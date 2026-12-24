@@ -18,42 +18,6 @@ static const float DistanceFieldVisualizeAlbedo = 0.1;
 groupshared uint groupObjectCount;
 groupshared uint groupObjects[DISTANCE_FIELD_VISUALIZE_OBJECTS];
 
-// 묶음의 광선 다발을 감싸는 원뿔대다: 축에서의 반지름이 startRadius + 축을 따라간 거리 × slope이다.
-struct DistanceFieldVisualizeBeam {
-    float3 start;
-    float3 direction;
-    float startRadius;
-    float slope;
-};
-
-DistanceFieldVisualizeBeam MakeDistanceFieldVisualizeBeam(uint2 group) {
-    const float2 corner = float2(group * DISTANCE_FIELD_VISUALIZE_GROUP_SIDE);
-    const float side = float(DISTANCE_FIELD_VISUALIZE_GROUP_SIDE);
-    const DistanceFieldVisualizeRay axis = MakeDistanceFieldVisualizeRay(corner + 0.5 * side);
-    DistanceFieldVisualizeBeam beam;
-    beam.start = axis.start;
-    beam.direction = axis.direction;
-    beam.startRadius = 0.0;
-    beam.slope = 0.0;
-    [unroll]
-    for (uint index = 0u; index < 4u; ++index) {
-        const float2 offset = float2(float(index & 1u), float(index >> 1u)) * side;
-        const DistanceFieldVisualizeRay edge = MakeDistanceFieldVisualizeRay(corner + offset);
-        const float cosine = max(dot(edge.direction, axis.direction), 1.0e-3);
-        beam.startRadius = max(beam.startRadius, length(edge.start - axis.start));
-        beam.slope = max(beam.slope, sqrt(max(1.0 - cosine * cosine, 0.0)) / cosine);
-    }
-
-    return beam;
-}
-
-bool DistanceFieldVisualizeBeamTouches(DistanceFieldVisualizeBeam beam, float3 center, float radius) {
-    const float3 relative = center - beam.start;
-    const float along = dot(relative, beam.direction);
-    const float across = length(relative - beam.direction * along);
-    return along > -radius && across - radius <= beam.startRadius + max(along + radius, 0.0) * beam.slope;
-}
-
 [numthreads(8, 8, 1)]
 void DistanceFieldVisualizeMeshCompute(uint3 groupId : SV_GroupID, uint3 threadId : SV_DispatchThreadID,
                                        uint threadIndex : SV_GroupIndex) {
@@ -63,7 +27,9 @@ void DistanceFieldVisualizeMeshCompute(uint3 groupId : SV_GroupID, uint3 threadI
 
     GroupMemoryBarrierWithGroupSync();
 
-    const DistanceFieldVisualizeBeam beam = MakeDistanceFieldVisualizeBeam(groupId.xy);
+    // 묶음 하나가 덮는 렌더 해상도의 픽셀 수다.
+    const uint side = DISTANCE_FIELD_VISUALIZE_GROUP_SIDE * DistanceFieldVisualizeRoot.visualizeControl.z;
+    const DistanceFieldViewBeam beam = MakeDistanceFieldViewBeam(float2(groupId.xy * side), float(side));
     const uint objectCount = DistanceFieldVisualizeRoot.visualizeControl.w;
     [loop]
     for (uint candidate = threadIndex; candidate < objectCount;
@@ -72,7 +38,7 @@ void DistanceFieldVisualizeMeshCompute(uint3 groupId : SV_GroupID, uint3 threadI
         const float3 center =
             (bounds.centerHigh - cameraPositionHigh) + (bounds.centerLow - cameraPositionLow);
         if ((bounds.flags & DistanceFieldObjectVisible) != 0u &&
-            DistanceFieldVisualizeBeamTouches(beam, center, bounds.radius)) {
+            DistanceFieldViewBeamTouches(beam, center, bounds.radius)) {
             uint slot = 0u;
             InterlockedAdd(groupObjectCount, 1u, slot);
             if (slot < DISTANCE_FIELD_VISUALIZE_OBJECTS) {
@@ -84,7 +50,7 @@ void DistanceFieldVisualizeMeshCompute(uint3 groupId : SV_GroupID, uint3 threadI
     GroupMemoryBarrierWithGroupSync();
 
     if (all(threadId.xy < DistanceFieldVisualizeRoot.visualizeControl.xy)) {
-        const DistanceFieldVisualizeRay view = MakeDistanceFieldVisualizeRay(float2(threadId.xy) + 0.5);
+        const DistanceFieldViewRay view = MakeDistanceFieldVisualizeRay(float2(threadId.xy) + 0.5);
         const uint count = min(groupObjectCount, DISTANCE_FIELD_VISUALIZE_OBJECTS);
         float nearest = DistanceFieldVisualizeRange;
         uint nearestObject = 0u;

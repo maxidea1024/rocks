@@ -32,6 +32,7 @@ struct GlobalDistanceFieldShaders {
     PostShaderPass returnPages;
     PostShaderPass initialize;
     PostShaderPass composite;
+    PostShaderPass pageObjects;
     PostShaderPass mip;
     PostShaderPass mipPropagate;
     // 표본 대조(시험·진단)다.
@@ -57,6 +58,9 @@ struct GlobalDistanceFieldBinding {
     GraphTexture pageAtlas;
     GraphTexture coverageAtlas;
     GraphTexture mip;
+    // page마다의 객체 격자다(DistanceField/GlobalDistanceFieldPageObjects.rsh). Radia를 쓰는
+    // view에만 있고, 없으면 null이다.
+    GraphBufferView pageObjects;
 };
 
 // view 하나의 GPU 자원이다(시험·진단의 되읽기). 없으면 모두 null이다.
@@ -66,6 +70,8 @@ struct GlobalDistanceFieldHandles {
     RenderHandle mip;
     RenderHandle pageTable;
     RenderHandle freePages;
+    // 객체 격자다. 배치에 없으면 null이다.
+    RenderHandle pageObjects;
 };
 
 // 전역 거리장의 GPU 자원이다(37.5c절 3.2): view마다 page atlas·page 표·mip을 갖고, CPU 상태
@@ -127,6 +133,7 @@ private:
         GraphTexture mip;
         GraphBuffer pageTable;
         GraphBuffer freePages;
+        GraphBuffer pageObjects;
         GlobalDistanceFieldBinding binding;
         bool prepared = false;
     };

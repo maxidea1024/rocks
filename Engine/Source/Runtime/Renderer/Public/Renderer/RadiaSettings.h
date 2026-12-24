@@ -16,6 +16,18 @@ struct RadiaPlacementSettings {
     bool operator==(const RadiaPlacementSettings&) const noexcept = default;
 };
 
+// surface cache 시각화의 추적이다(Docs/Design/Renderer 37.5j절 5 — CVar render.radia.visualize.*).
+struct RadiaVisualizeSettings {
+    // 카메라에서 이 거리(cm)까지는 메시마다의 거리장을, 그 뒤는 전역 거리장을 추적한다. 0이면 전역
+    // 거리장만이다(r.Lumen.Visualize.MaxMeshSDFTraceDistance).
+    float meshTraceDistance = 180.0f;
+    // 자리를 가진 가장 고운 페이지부터 읽는다. 끄면 늘 있는 가장 거친 페이지만 읽는다
+    // (r.Lumen.Visualize.HiResSurface).
+    bool finestPages = true;
+
+    bool operator==(const RadiaVisualizeSettings&) const noexcept = default;
+};
+
 // 표면이 없는 texel을 이웃으로 채우는 카드다(…SurfaceCache.DilationMode — UE와 같은 값).
 enum class RadiaDilation : uint8 {
     None = 0,
@@ -105,6 +117,7 @@ struct RadiaSettings {
     // (r.EyeAdaptation.CachedLightingPreExposure).
     float cachedExposure = 4.0f;
     RadiaPlacementSettings placement{};
+    RadiaVisualizeSettings visualize{};
     RadiaLightingSettings lighting{};
 
     bool operator==(const RadiaSettings&) const noexcept = default;

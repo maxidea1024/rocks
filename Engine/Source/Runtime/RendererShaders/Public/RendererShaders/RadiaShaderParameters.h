@@ -3,7 +3,9 @@
 #include <Base/Types.h>
 #include <RenderGraph/Parameters/GraphBufferSrvParameter.h>
 #include <RenderGraph/Parameters/GraphBufferUavParameter.h>
+#include <RenderGraph/Parameters/GraphTextureParameter.h>
 #include <RenderGraph/Parameters/GraphTextureSrvParameter.h>
+#include <RenderGraph/Parameters/GraphTextureUavParameter.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 #include <ShaderCore/ShaderResourceTypes.h>
 
@@ -67,6 +69,44 @@ struct alignas(16) RadiaSurfaceUpdateParameters {
 ROCKS_SHADER_PARAMETERS(Name = "RadiaSurfaceUpdateRoot", RootConstants)
 struct alignas(16) RadiaSurfaceUpdateConstants {
     shader::ShaderFloat4 surfaceUpdateAtlas;
+};
+
+// surface cache 시각화 CS의 자원이다(엔진 타입 RadiaVisualizeSceneCompute — 37.5j절 5): 장면 거리장
+// 넷, 전역 거리장 다섯과 객체 격자(짝 샘플러는 bilinear clamp), Radia 장면 표 다섯, 카드 깊이와
+// 그릴 값의 atlas(point clamp), 페이지를 비춘 기록(raw), sky light의 convolved cube, 그림이다.
+// 채우는 쪽은 Renderer/RadiaVisualizeGpu다.
+ROCKS_SHADER_PARAMETERS(Name = "RadiaVisualizeScene")
+struct alignas(16) RadiaVisualizeSceneParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldObjects;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldAssets;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> distanceFieldIndirection;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> distanceFieldAtlas;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> globalDistanceFieldClipmaps;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalDistanceFieldPageTable;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> globalDistanceFieldPageAtlas;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> globalDistanceFieldCoverageAtlas;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> globalDistanceFieldMip;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalDistanceFieldPageObjects;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> radiaCards;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> radiaMeshCards;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint2>> radiaPages;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> radiaCardPages;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> radiaInstances;
+    GraphTextureParameter<shader::ShaderTexture2D<>> radiaSurfaceDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> radiaSurfaceValues;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaPageUpdateList;
+    GraphTextureParameter<shader::ShaderTextureCube<>> visualizeSkyCube;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        radiaVisualizeOutput;
+};
+
+// 그 dispatch별 상수다(48 byte — 뜻은 Radia/RadiaVisualizeScene.rsf).
+ROCKS_SHADER_PARAMETERS(Name = "RadiaVisualizeSceneRoot", RootConstants)
+struct alignas(16) RadiaVisualizeSceneConstants {
+    shader::ShaderUint4 visualizeControl;
+    shader::ShaderUint4 visualizeOptions;
+    shader::ShaderFloat4 visualizeTrace;
 };
 
 } // namespace rocks::render

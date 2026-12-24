@@ -34,6 +34,8 @@ struct ROCKS_RENDERER_API GlobalDistanceFieldLayout {
     uint32 mipFactor = 0;
     uint32 mipResolution = 0;
     double baseExtent = 0.0;
+    // page마다 가까운 객체를 적은 격자를 둔다(37.5j절 3).
+    bool objectGrid = false;
 
     bool operator==(const GlobalDistanceFieldLayout&) const noexcept = default;
 
@@ -91,6 +93,8 @@ struct GlobalDistanceFieldView {
     double viewDistance = DefaultGlobalDistanceFieldViewDistance;
     // 장면 세부 배율이다. 크면 더 작은 메시도 넣는다.
     double detail = 1.0;
+    // 맞은 표면의 객체를 찾아야 한다(GlobalDistanceFieldLayout::objectGrid).
+    bool objectGrid = false;
 };
 
 // clipmap 하나의 지금 자리다.

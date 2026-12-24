@@ -181,6 +181,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.distance_fields.surface_expand", "1"));
     REQUIRE(Assign(context, "render.distance_fields.visualize_monochrome", "1"));
     REQUIRE(Assign(context, "render.distance_fields.global.keep", "1"));
+    REQUIRE(Assign(context, "render.distance_fields.global.keep_object_grid", "1"));
     REQUIRE(Assign(context, "render.distance_fields.global.resolution", "84"));
     REQUIRE(Assign(context, "render.distance_fields.global.clipmap_extent", "1000"));
     REQUIRE(Assign(context, "render.distance_fields.global.clipmaps", "3"));
@@ -237,6 +238,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.radia.visualize.card_distance", "750"));
     REQUIRE(Assign(context, "render.radia.visualize.card_index", "4"));
     REQUIRE(Assign(context, "render.radia.visualize.card_direction", "2"));
+    REQUIRE(Assign(context, "render.radia.visualize.mesh_trace_distance", "0"));
+    REQUIRE(Assign(context, "render.radia.visualize.finest_pages", "0"));
     REQUIRE(context.Sync());
     REQUIRE(context.CompleteStartup());
 
@@ -273,6 +276,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.distanceFields.visualizeMonochrome);
     render::GlobalDistanceFieldSettings globalField;
     globalField.keep = true;
+    globalField.keepObjectGrid = true;
     globalField.resolution = 84;
     globalField.clipmapExtent = 1000.0f;
     globalField.clipmaps = 3;
@@ -315,6 +319,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     radia.keepUnusedFrames = 32;
     radia.recaptureEveryFrame = true;
     radia.placement = render::RadiaPlacementSettings{750.0f, 4, 2};
+    radia.visualize = render::RadiaVisualizeSettings{0.0f, false};
     radia.freeze = true;
     radia.dilation = render::RadiaDilation::MostlyTwoSided;
     radia.cachedExposure = 3.0f;

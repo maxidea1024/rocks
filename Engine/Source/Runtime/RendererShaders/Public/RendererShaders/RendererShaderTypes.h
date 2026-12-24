@@ -525,6 +525,8 @@ ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldInitializeComputeType,
                        "GlobalDistanceFieldInitializeCompute");
 ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldCompositeComputeType,
                        "GlobalDistanceFieldCompositeCompute");
+ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldPageObjectsComputeType,
+                       "GlobalDistanceFieldPageObjectsCompute");
 ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldMipComputeType, "GlobalDistanceFieldMipCompute");
 ROCKS_SHADER_TYPE_NAME(GlobalDistanceFieldMipPropagateComputeType,
                        "GlobalDistanceFieldMipPropagateCompute");
@@ -682,6 +684,8 @@ inline constexpr char GlobalFieldCompositeOutputName[] = "globalFieldCompositeOu
 inline constexpr char GlobalFieldPageAtlasOutputName[] = "globalFieldPageAtlasOutput";
 inline constexpr char GlobalFieldCoverageAtlasOutputName[] = "globalFieldCoverageAtlasOutput";
 inline constexpr char GlobalFieldMipOutputName[] = "globalFieldMipOutput";
+inline constexpr char GlobalDistanceFieldPageObjectsName[] = "globalDistanceFieldPageObjects";
+inline constexpr char GlobalFieldPageObjectsOutputName[] = "globalFieldPageObjectsOutput";
 inline constexpr char GlobalFieldSampleInputsName[] = "globalFieldSampleInputs";
 inline constexpr char GlobalFieldSampleResultsName[] = "globalFieldSampleResults";
 inline constexpr char GlobalDistanceFieldClipmapsName[] = "globalDistanceFieldClipmaps";

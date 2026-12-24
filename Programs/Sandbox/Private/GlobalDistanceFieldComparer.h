@@ -24,7 +24,8 @@ namespace sandbox {
 //   - coverage: 양면의 얇은 것만 가까운 texel이 0이고, 그런 texel이 있는 page의 표에 bit가 있다,
 //   - 표: 읽는 표는 움직이는 층의 page, 없으면 움직이지 않는 층의 page다,
 //   - 빈 목록: 쓰는 page와 겹치지 않고, 둘을 더하면 atlas 전체다,
-//   - mip: page에서 같은 단계로 퍼뜨린 값이다.
+//   - mip: page에서 같은 단계로 퍼뜨린 값이다,
+//   - 객체 격자(배치에 있을 때): page의 칸마다 표면이 가까운 객체 넷이 가까운 순서로 있다.
 //
 // 사용 예:
 //   GlobalDistanceFieldComparer comparer(allocator, meshes);
@@ -59,6 +60,8 @@ public:
 private:
     struct Object {
         rocks::uint32 row = 0;
+        // GPU Scene의 행이다.
+        rocks::uint32 sceneRow = 0;
         rocks::uint32 mesh = 0;
         rocks::uint32 resident = 0;
         rocks::Box<double> bounds;
@@ -91,6 +94,9 @@ private:
         rocks::uint32 wrongCoverage = 0;
         rocks::uint32 wrongCoverageBits = 0;
         rocks::uint32 wrongTable = 0;
+        rocks::uint32 objectCells = 0;
+        rocks::uint32 listedObjects = 0;
+        rocks::uint32 wrongObjectCells = 0;
         double worst = 0.0;
     };
 
@@ -100,6 +106,11 @@ private:
     Expected Evaluate(rocks::uint32 clipmap, const rocks::Vec3d& position) const noexcept;
     void ComparePage(rocks::uint32 clipmap, rocks::uint32 layer, const rocks::uint32 (&page)[3],
                      rocks::uint32 entry, bool hasResting, Counts& counts) noexcept;
+    // candidates_의 객체들로 page의 객체 격자를 견준다. corner는 page의 가장 작은 모서리다.
+    void CompareObjectCells(rocks::uint32 clipmap, const rocks::Vec3d& corner, rocks::uint32 number,
+                            Counts& counts) noexcept;
+    bool ObjectCellMatches(rocks::uint32 clipmap, const rocks::Vec3d& position,
+                           const rocks::uint32 (&entries)[4], Counts& counts) const noexcept;
     rocks::uint32 CountWrongMips(rocks::uint32 clipmap) noexcept;
     double MipSource(rocks::uint32 clipmap, const rocks::int64 (&texel)[3]) const noexcept;
     bool FreeListMatches() noexcept;
@@ -111,6 +122,8 @@ private:
     // 층마다의 표가 이어지고 마지막이 읽는 표다.
     rocks::Array<rocks::uint32> pageTable_;
     rocks::Array<rocks::uint32> freePages_;
+    // page 번호 × 64칸 × 넷이다. 배치에 격자가 없으면 비었다.
+    rocks::Array<rocks::uint32> pageObjects_;
     rocks::Array<rocks::uint8> pageAtlas_;
     rocks::Array<rocks::uint8> coverageAtlas_;
     rocks::Array<rocks::uint8> mip_;

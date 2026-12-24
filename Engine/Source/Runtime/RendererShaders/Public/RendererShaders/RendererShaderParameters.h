@@ -1832,6 +1832,20 @@ struct alignas(16) GlobalDistanceFieldCompositeParameters {
         globalFieldCoverageAtlasOutput;
 };
 
+// page의 칸마다 가까운 객체를 적는 CS의 자원이다(엔진 타입 GlobalDistanceFieldPageObjectsCompute):
+// 장면 거리장 넷, 합친 page 목록과 칸 객체 목록, page 표, 객체 격자 쓰기 view(읽기도 한다)다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldPageObjects")
+struct alignas(16) GlobalDistanceFieldPageObjectsParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldObjects;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldAssets;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> distanceFieldIndirection;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> distanceFieldAtlas;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldComposite;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldCellObjects;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalDistanceFieldPageTable;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldPageObjectsOutput;
+};
+
 // page에서 거친 거리장을 만드는 CS의 자원이다(엔진 타입 GlobalDistanceFieldMipCompute): page
 // 표(raw)와 거리 atlas(짝 샘플러 bilinear clamp), 거친 거리장 쓰기 view다.
 ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldMip")

@@ -38,12 +38,24 @@ ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldLayerStatic = 0u;
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldLayerMoving = 1u;
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldLayerAll = 2u;
 
-// ---- 간접 인자 버퍼 둘: dispatch마다 word 셋이다. 고르기 pass가 앞의 둘을, page pass가 뒤의 둘을 쓴다 ----
+// ---- 간접 인자 버퍼 둘: dispatch마다 word 셋이다. 고르기 pass가 앞의 둘을, page pass가 뒤의 셋을 쓴다 ----
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldCellArguments = 0u;
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldPageArguments = 12u;
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldCompositeArguments = 0u;
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldReturnArguments = 12u;
-ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldArgumentBytes = 24u;
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldPageObjectArguments = 24u;
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldArgumentBytes = 36u;
+
+// ---- 객체 격자(37.5j절 3): page마다 칸, 칸마다 가까운 객체 넷(거리 << 24 | GPU Scene 행, 작은 것부터) ----
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldObjectCellsPerAxis = 4u;
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldObjectCells = 64u;
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldObjectsPerCell = 4u;
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldObjectCellBytes = 16u;
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldNoObject = ~0u;
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldObjectRowMask = 0xFFFFFFu;
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldObjectDistanceShift = 24u;
+// 칸의 밖으로 이만큼(반 voxel 단위) 떨어진 표면까지 적는다. 표본이 카드를 고르는 폭과 같다.
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldObjectRangeHalfVoxels = 3u;
 
 // ---- 그룹 크기 ----
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldObjectGroupSize = 64u;

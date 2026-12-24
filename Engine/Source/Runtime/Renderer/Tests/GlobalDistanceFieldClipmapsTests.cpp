@@ -163,6 +163,28 @@ TEST(GlobalDistanceFieldClipmaps_Schedule) {
     }
 }
 
+// 객체 격자를 켜거나 끄면 모두 비우고 다시 만든다.
+TEST(GlobalDistanceFieldClipmaps_ObjectGridResets) {
+    Bench bench;
+    GlobalDistanceFieldView view = ViewAt(Vec3d());
+    const auto update = [&]() noexcept {
+        const bool updated = bench.clipmaps.Update(bench.settings, view).IsOk();
+        bench.clipmaps.MarkBuilt();
+        return updated;
+    };
+    REQUIRE(update());
+    CHECK(!bench.clipmaps.Layout().objectGrid);
+    REQUIRE(update());
+    CHECK(!bench.clipmaps.Resets());
+    for (const bool grid : {true, false}) {
+        view.objectGrid = grid;
+        REQUIRE(update());
+        CHECK(bench.clipmaps.Resets() && bench.clipmaps.Layout().objectGrid == grid);
+        REQUIRE(update());
+        CHECK(!bench.clipmaps.Resets());
+    }
+}
+
 // 처음과, 만들지 못한 뒤와, 배치가 바뀐 뒤는 모두 비우고 다시 만든다.
 TEST(GlobalDistanceFieldClipmaps_Resets) {
     Bench bench;

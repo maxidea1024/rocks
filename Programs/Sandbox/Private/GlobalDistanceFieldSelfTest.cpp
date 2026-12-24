@@ -612,6 +612,13 @@ void RunSteps(GlobalFieldBench& bench, Span<const UniquePtr<FieldMesh>> meshes,
     global.keep = true;
     bench.Step("full build", 1);
     bench.Check(bench.Comparer().UsedPages() > 0, "the build allocates pages");
+    bench.Check(bench.Handles().pageObjects.IsNull(),
+                "a view that does not use Radia has no object grid");
+
+    // 격자를 켜면 처음부터 다시 만든다. 뒤의 단계가 모두 격자도 견준다.
+    global.keepObjectGrid = true;
+    bench.Step("object grid", 1);
+    bench.Check(!bench.Handles().pageObjects.IsNull(), "the object grid exists on request");
 
     bench.view.cameraLocation = Vec3d(110.0, 60.0, -30.0);
     bench.Step("camera move", 1);
@@ -674,6 +681,9 @@ void RunSteps(GlobalFieldBench& bench, Span<const UniquePtr<FieldMesh>> meshes,
     bench.changes.removes = all;
     bench.Step("empty clipmaps", 1);
     bench.Check(bench.Comparer().UsedPages() == 0, "every page returns to the free list");
+    global.keepObjectGrid = false;
+    bench.Step("no object grid", 1);
+    bench.Check(bench.Handles().pageObjects.IsNull(), "the object grid is released");
 
     RunVisualization(bench, allocator);
     bench.settings.distanceFields.enabled = false;

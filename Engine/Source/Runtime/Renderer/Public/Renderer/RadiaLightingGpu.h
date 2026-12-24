@@ -73,6 +73,8 @@ struct RadiaLightingBinding {
     // 조도 × 고정 노출 배율(직접광만)과, 표면에서 나가는 밝기 × 고정 노출 배율이다.
     GraphTexture direct;
     GraphTexture final;
+    // 페이지마다 마지막으로 비춘 프레임과 비춘 횟수다(raw — Shared/RadiaLightingLayout.h).
+    GraphBuffer pageUpdates;
     // 한 변의 texel 수다.
     uint32 size = 0;
 };

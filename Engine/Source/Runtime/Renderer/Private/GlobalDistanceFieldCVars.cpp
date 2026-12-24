@@ -16,6 +16,11 @@ constinit CVar<bool> KeepVar =
     cvar::Var("render.distance_fields.global.keep", Defaults.keep)
         .Help("Build the global distance field for every view even when no feature reads it.");
 
+constinit CVar<bool> KeepObjectGridVar =
+    cvar::Var("render.distance_fields.global.keep_object_grid", Defaults.keepObjectGrid)
+        .Help("Store the nearest objects of every global distance field page even when no view "
+              "uses Radia, for debugging.");
+
 constinit CVar<int32> ResolutionVar =
     cvar::Var("render.distance_fields.global.resolution", static_cast<int32>(Defaults.resolution))
         .Help("Voxels of one global distance field clipmap along each axis, rounded up to a "
@@ -151,12 +156,12 @@ constinit CVar<float> DitheredTraceThresholdVar =
 Result<void> RegisterGlobalDistanceFieldCVars(config::ConfigContext& context) noexcept {
     namespace cvars = global_distance_field_cvars_detail;
     return context.Register(
-        cvars::KeepVar, cvars::ResolutionVar, cvars::ClipmapExtentVar, cvars::ClipmapsVar,
-        cvars::UpdatesPerFrameVar, cvars::StaggeredUpdatesVar, cvars::PartialUpdatesVar,
-        cvars::FreezeVar, cvars::SeparateStaticVar, cvars::OccupancyVar, cvars::MinMeshRadiusVar,
-        cvars::MinMeshRadiusVoxelsVar, cvars::ObjectsPerCellVar, cvars::MipFactorVar,
-        cvars::RecompositeStreamedVar, cvars::FastCameraVar, cvars::CameraOffsetDecayVar,
-        cvars::CoveredExpandScaleVar, cvars::NotCoveredExpandScaleVar,
+        cvars::KeepVar, cvars::KeepObjectGridVar, cvars::ResolutionVar, cvars::ClipmapExtentVar,
+        cvars::ClipmapsVar, cvars::UpdatesPerFrameVar, cvars::StaggeredUpdatesVar,
+        cvars::PartialUpdatesVar, cvars::FreezeVar, cvars::SeparateStaticVar, cvars::OccupancyVar,
+        cvars::MinMeshRadiusVar, cvars::MinMeshRadiusVoxelsVar, cvars::ObjectsPerCellVar,
+        cvars::MipFactorVar, cvars::RecompositeStreamedVar, cvars::FastCameraVar,
+        cvars::CameraOffsetDecayVar, cvars::CoveredExpandScaleVar, cvars::NotCoveredExpandScaleVar,
         cvars::NotCoveredMinStepScaleVar, cvars::DitheredStepThresholdVar,
         cvars::DitheredTraceThresholdVar);
 }
@@ -165,6 +170,7 @@ GlobalDistanceFieldSettings GlobalDistanceFieldSettingsFromCVars() noexcept {
     namespace cvars = global_distance_field_cvars_detail;
     GlobalDistanceFieldSettings settings;
     settings.keep = cvars::KeepVar.Get();
+    settings.keepObjectGrid = cvars::KeepObjectGridVar.Get();
     settings.resolution = static_cast<uint32>(cvars::ResolutionVar.Get());
     settings.clipmapExtent = cvars::ClipmapExtentVar.Get();
     settings.clipmaps = static_cast<uint32>(cvars::ClipmapsVar.Get());

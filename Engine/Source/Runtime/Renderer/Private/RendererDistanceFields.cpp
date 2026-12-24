@@ -169,6 +169,7 @@ Result<void> RendererDistanceFields::UpdateGlobalViews(const DistanceFieldScene&
         input.origin = view.cameraLocation;
         input.deltaSeconds = view.deltaTime;
         input.cut = view.cut;
+        input.objectGrid = settings_.global.keepObjectGrid || ViewUsesRadia(view);
         state->cameraLocation = view.cameraLocation;
         state->updatedFrame = frame;
         if (auto updated = state->clipmaps.Update(settings_.global, input); !updated) {

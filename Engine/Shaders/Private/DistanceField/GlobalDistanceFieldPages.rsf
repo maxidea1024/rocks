@@ -5,7 +5,7 @@
 //   - globalFieldFreePagesOutput: 빈 page의 수(word 0)와 번호. 여기서는 꺼내기만 한다,
 //   - globalFieldReturnedOutput: 놓은 page의 수(word 0)와 번호,
 //   - globalFieldCompositeOutput: 합칠 page(묶은 좌표),
-//   - globalFieldArgumentsOutput: 합치기의 간접 인자(page 수, 8, 1).
+//   - globalFieldArgumentsOutput: 합치기(page 수, 8, 1)와 객체 격자(page 수, 1, 1)의 간접 인자.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/GlobalDistanceFieldPagesParameters.rsh"
 #include "/Engine/Generated/RendererShaders/GlobalDistanceFieldUpdateConstants.rsh"
@@ -76,6 +76,9 @@ void GlobalDistanceFieldPagesCompute(uint3 threadId : SV_DispatchThreadID) {
             globalFieldArgumentsOutput.InterlockedAdd(GlobalDistanceFieldCompositeArguments, 1u, composite);
             globalFieldArgumentsOutput.Store2(GlobalDistanceFieldCompositeArguments + 4u,
                                               uint2(GlobalDistanceFieldGroupsPerPage, 1u));
+            uint previous = 0u;
+            globalFieldArgumentsOutput.InterlockedAdd(GlobalDistanceFieldPageObjectArguments, 1u, previous);
+            globalFieldArgumentsOutput.Store2(GlobalDistanceFieldPageObjectArguments + 4u, uint2(1u, 1u));
             globalFieldCompositeOutput.Store(composite * 4u, packedPage);
         }
     }

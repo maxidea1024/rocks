@@ -18,6 +18,9 @@ ROCKS_SHADER_TYPE_NAME(RadiaSceneSampleComputeType, "RadiaSceneSampleCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaCardPlacementVertexType, "RadiaCardPlacementVertex");
 ROCKS_SHADER_TYPE_NAME(RadiaCardPlacementPixelType, "RadiaCardPlacementPixel");
 
+// surface cache 시각화 CS다(37.5j절 5).
+ROCKS_SHADER_TYPE_NAME(RadiaVisualizeSceneComputeType, "RadiaVisualizeSceneCompute");
+
 // 카드 캡처의 머티리얼 타입 VS·PS다(37.5g절 3.1 — 불투명·마스크 Surface 머티리얼과 엔진 기본
 // 머티리얼, StaticMesh 정점 입력만, 묶음 필수 pass 아님). 파라미터는 메시 pass 넷이고 View는 카드
 // 페이지마다의 것(Renderer/RadiaCardView.h)이다.
@@ -85,5 +88,6 @@ inline constexpr char RadiaShadowTilesName[] = "radiaShadowTiles";
 inline constexpr char RadiaShadowObjectsName[] = "radiaShadowObjects";
 inline constexpr char RadiaShadowTileListName[] = "radiaShadowTileList";
 inline constexpr char RadiaShadowObjectListName[] = "radiaShadowObjectList";
+inline constexpr char RadiaVisualizeOutputName[] = "radiaVisualizeOutput";
 
 } // namespace rocks::render

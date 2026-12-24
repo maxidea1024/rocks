@@ -11,13 +11,28 @@ using namespace rocks;
 
 namespace {
 
+Vec3d ShapeHalfExtent(FieldShape shape) noexcept {
+    switch (shape) {
+    case FieldShape::Box:
+        return Vec3d(50.0, 30.0, 10.0);
+    case FieldShape::Cube:
+        return Vec3d(50.0, 50.0, 50.0);
+    case FieldShape::Sphere:
+    case FieldShape::Large:
+        break;
+    }
+
+    return Vec3d(40.0, 40.0, 40.0);
+}
+
 double ShapeDistance(FieldShape shape, const Vec3d& position) noexcept {
-    if (shape != FieldShape::Box) {
+    if (shape != FieldShape::Box && shape != FieldShape::Cube) {
         return position.Length() - 40.0;
     }
 
-    const Vec3d outside(math::Abs(position.x) - 50.0, math::Abs(position.y) - 30.0,
-                        math::Abs(position.z) - 10.0);
+    const Vec3d half = ShapeHalfExtent(shape);
+    const Vec3d outside(math::Abs(position.x) - half.x, math::Abs(position.y) - half.y,
+                        math::Abs(position.z) - half.z);
     const Vec3d positive(math::Max(outside.x, 0.0), math::Max(outside.y, 0.0),
                          math::Max(outside.z, 0.0));
     return positive.Length() +
@@ -77,7 +92,7 @@ bool FieldMesh::BuildMip(FieldShape shape, uint32 mip, const uint32 (&cells)[3])
 bool FieldMesh::Build(FieldShape shape, bool twoSided) noexcept {
     // 큰 메시는 26³ = 17576칸이고 mip이 하나다.
     constexpr uint32 LargeCells = 26;
-    const Vec3d half = shape == FieldShape::Box ? Vec3d(50.0, 30.0, 10.0) : Vec3d(40.0, 40.0, 40.0);
+    const Vec3d half = ShapeHalfExtent(shape);
     field.bounds.min = -half;
     field.bounds.max = half;
     if (shape == FieldShape::Large) {

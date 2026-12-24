@@ -227,6 +227,18 @@ constinit CVar<int32> VisualizeCardDirectionVar =
               "r.Lumen.Visualize.CardPlacementOrientation).")
         .Range(-1, 5);
 
+constinit CVar<float> VisualizeMeshTraceDistanceVar =
+    cvar::Var("render.radia.visualize.mesh_trace_distance", Defaults.visualize.meshTraceDistance)
+        .Help("The surface cache views trace the distance field of each mesh up to this distance, "
+              "in centimeters, and the global distance field beyond it (UE "
+              "r.Lumen.Visualize.MaxMeshSDFTraceDistance).")
+        .Range(0.0f, 100000.0f);
+
+constinit CVar<bool> VisualizeFinestPagesVar =
+    cvar::Var("render.radia.visualize.finest_pages", Defaults.visualize.finestPages)
+        .Help("The surface cache views read the finest pages in the atlas. Off reads only the "
+              "coarse pages that are always resident (UE r.Lumen.Visualize.HiResSurface).");
+
 } // namespace radia_cvars_detail
 
 Result<void> RegisterRadiaCVars(config::ConfigContext& context) noexcept {
@@ -243,7 +255,8 @@ Result<void> RegisterRadiaCVars(config::ConfigContext& context) noexcept {
         cvars::MeshShadowBiasVar, cvars::ShadowTileSizeVar, cvars::ObjectsPerShadowTileVar,
         cvars::LightingUpdateSpeedVar, cvars::LightingFrustumDistanceVar,
         cvars::LightingUpdateAllVar, cvars::MaxTraceDistanceVar, cvars::VisualizeCardDistanceVar,
-        cvars::VisualizeCardIndexVar, cvars::VisualizeCardDirectionVar);
+        cvars::VisualizeCardIndexVar, cvars::VisualizeCardDirectionVar,
+        cvars::VisualizeMeshTraceDistanceVar, cvars::VisualizeFinestPagesVar);
 }
 
 RadiaSettings RadiaSettingsFromCVars() noexcept {
@@ -286,6 +299,8 @@ RadiaSettings RadiaSettingsFromCVars() noexcept {
     settings.placement.maxDistance = cvars::VisualizeCardDistanceVar.Get();
     settings.placement.card = cvars::VisualizeCardIndexVar.Get();
     settings.placement.direction = cvars::VisualizeCardDirectionVar.Get();
+    settings.visualize.meshTraceDistance = cvars::VisualizeMeshTraceDistanceVar.Get();
+    settings.visualize.finestPages = cvars::VisualizeFinestPagesVar.Get();
     return settings;
 }
 
