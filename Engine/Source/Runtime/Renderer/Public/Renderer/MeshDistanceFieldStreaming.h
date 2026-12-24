@@ -113,6 +113,11 @@ public:
     // 다음 갱신이 이어 간다).
     Result<void> Update() noexcept;
 
+    // 가장 거친 mip이 아직 없는 에셋의 객체는 이번 프레임에 표면 없이 합쳐진다고 적는다. 나중에
+    // 올라오면 ResidentChange로 알린다. Update가 부르고, 같은 프레임에 Update 뒤 다른 장면의 객체를
+    // 더했으면 그 뒤에 다시 부른다.
+    void MarkMissedCoarsest() noexcept;
+
     // 놓은 행 가운데 끝난 것을 지운다(Update가 부른다. 거리장을 쓰지 않는 프레임에도 부른다).
     void CollectReleased() noexcept;
 

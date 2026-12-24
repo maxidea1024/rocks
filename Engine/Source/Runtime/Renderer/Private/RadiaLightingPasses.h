@@ -29,6 +29,8 @@ struct Targets {
     // 이번에 직접광을 비추는 타일 수의 상한이다(1 이상).
     uint32 maxTiles = 0;
     RadiaRadiosityLayout radiosity;
+    // 광선과 SH 계수를 만든 프레임 + 1이다.
+    uint32 radiosityFirstFrame = 0;
     // 이번에 간접광을 비추는 넓이의 한 변(타일)이다.
     uint32 indirectSide = 0;
 };

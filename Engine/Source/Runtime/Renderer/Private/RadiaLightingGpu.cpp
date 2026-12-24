@@ -342,7 +342,7 @@ void RadiaLightingGpu::SetShaders(RadiaLightingShaders&& shaders) noexcept {
 }
 
 Result<void> RadiaLightingGpu::Prepare(const SceneGpuFrame& frame, const RadiaSettings& settings,
-                                       const RadiaSceneQuality& quality,
+                                       const RadiaSceneQuality* quality,
                                        const RadiaSceneBinding& radiaScene,
                                        const RadiaSurfaceBinding& surface,
                                        RenderSceneId scene) noexcept {
@@ -365,10 +365,14 @@ Result<void> RadiaLightingGpu::Prepare(const SceneGpuFrame& frame, const RadiaSe
         return Result<void>::Success();
     }
 
-    entry->diffuseColorBoost = quality.diffuseColorBoost;
+    if (quality != nullptr) {
+        entry->lightingQuality = quality->lightingQuality;
+        entry->diffuseColorBoost = quality->diffuseColorBoost;
+    }
+
     Result<void> prepared = PrepareAtlases(
         frame, surface.size,
-        MakeRadiaRadiosityLayout(settings, quality.lightingQuality, surface.size), *entry);
+        MakeRadiaRadiosityLayout(settings, entry->lightingQuality, surface.size), *entry);
     if (prepared) {
         prepared = PreparePageUpdates(frame, radiaScene.pageCount, *entry);
     }
@@ -403,18 +407,41 @@ Result<void> RadiaLightingGpu::PrepareAtlases(const SceneGpuFrame& frame, uint32
     const Span<const RadiaAtlasSlot> all(slots);
     const Span<const RadiaAtlasSlot> used =
         radiosity.IsEnabled() ? all : all.Left(RadiaSurfaceAtlasCount);
-    entry.created = entry.size != size || entry.radiosity != radiosity;
-    for (const RadiaAtlasSlot& slot : used) {
+    const Span<const RadiaAtlasSlot> lit = used.Left(RadiaSurfaceAtlasCount);
+    const Span<const RadiaAtlasSlot> probes =
+        used.Slice(RadiaSurfaceAtlasCount, used.Size() - RadiaSurfaceAtlasCount);
+    // radiosity를 켜고 끄면 옛 간접광이 맞지 않으므로 처음부터 비춘다.
+    entry.created = entry.size != size || entry.radiosity.IsEnabled() != radiosity.IsEnabled();
+    for (const RadiaAtlasSlot& slot : lit) {
         entry.created = entry.created || !IsReady(frame, *slot.handle);
     }
 
-    if (!entry.created) {
-        return ImportAtlases(frame.graph, used);
+    bool probesStale = entry.created || entry.radiosity != radiosity;
+    for (const RadiaAtlasSlot& slot : probes) {
+        probesStale = probesStale || !IsReady(frame, *slot.handle);
     }
 
-    entry.Release(frame.retired);
-    if (auto created = CreateAtlases(frame.graph, used); !created) {
-        return created;
+    if (entry.created) {
+        entry.Release(frame.retired);
+        if (auto created = CreateAtlases(frame.graph, lit); !created) {
+            return created;
+        }
+    } else if (auto imported = ImportAtlases(frame.graph, lit); !imported) {
+        return imported;
+    }
+
+    if (probesStale) {
+        for (const RadiaAtlasSlot& slot : probes) {
+            HandBackResource(*slot.handle, frame.retired, slot.label);
+        }
+
+        if (auto created = CreateAtlases(frame.graph, probes); !created) {
+            return created;
+        }
+
+        entry.radiosityFirstFrame = static_cast<uint32>(frame.number + 1);
+    } else if (auto imported = ImportAtlases(frame.graph, probes); !imported) {
+        return imported;
     }
 
     entry.size = size;
@@ -628,6 +655,7 @@ Result<void> RadiaLightingGpu::RecordLighting(const SceneGpuFrame& frame,
                                 inputs.quality.updateSpeed, entry->size);
     targets.maxTiles = side * side;
     targets.radiosity = entry->radiosity;
+    targets.radiosityFirstFrame = entry->radiosityFirstFrame;
     targets.indirectSide =
         RadiaLightingUpdateSide(inputs.settings, inputs.settings.radiosity.updateFactor,
                                 inputs.quality.updateSpeed, entry->size);
@@ -691,6 +719,7 @@ void RadiaLightingGpu::SceneEntry::Release(Array<RenderHandle>& retired) noexcep
 
     size = 0;
     radiosity = RadiaRadiosityLayout{};
+    radiosityFirstFrame = 0;
     pageCapacity = 0;
     moveTileCount = 0;
     preparedFrame = NumericLimits<uint64>::Max();

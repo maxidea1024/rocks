@@ -8,7 +8,8 @@
 // radiosityLayout = (probe 간격의 log2, 반구 해상도, 타일 한 변의 probe 수, 광선 블록 한 변의 칸 수), radiosityOptions =
 // (시간 누적의 길이, 고정한 순서 + 1(0이면 고정하지 않는다), 필터가 읽는 이웃 수(0·4·13), 1이면 평면으로 거른다),
 // radiosityTrace = (표면에서 띄우는 거리(cm), 맞기 시작하는 거리(cm), 최대 거리(cm), 한 광선의 가장 큰 밝기),
-// radiosityScale = (고정 노출 배율, atlas 한 변의 texel 수, 평면 무게의 배율, 시간 누적을 하면 1)이다.
+// radiosityScale = (고정 노출 배율, atlas 한 변의 texel 수, 평면 무게의 배율, 시간 누적을 하면 1),
+// radiosityHistory = (광선과 SH 계수를 만든 프레임 + 1, 0, 0, 0)이다.
 #pragma once
 
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
@@ -95,7 +96,7 @@ RadiositySurface LoadRadiositySurface(RadiaCardData card, float3 cardPosition, R
 }
 
 struct RadiosityProbe {
-    // 이 단계 안에 있고, 간접광을 비춘 페이지이고, 표면이 있는가다. 거짓이면 나머지는 뜻이 없다.
+    // 이 단계 안에 있고, 지금 atlas에 간접광을 비춘 페이지이고, 표면이 있는가다. 거짓이면 나머지는 뜻이 없다.
     bool valid;
     RadiositySurface surface;
     // probe atlas의 자리다.
@@ -123,7 +124,8 @@ RadiosityProbe FindRadiosityProbe(RadiosityTile tile, int2 probe) {
             radiaPageUpdateList.Load2((pageIndex * RadiaPageUpdateUints + RadiaPageIndirectFrame) * 4u);
         const uint2 texel =
             first - pageInLevel * RadiaScenePageSize + RadiosityJitter(updated.y & RadiaPageCountMask);
-        if (page.mapped && updated.x != 0u && all(texel < page.size)) {
+        const bool traced = updated.x != 0u && updated.x >= RadiaRadiosityRoot.radiosityHistory.x;
+        if (page.mapped && traced && all(texel < page.size)) {
             found.surface = LoadRadiositySurface(tile.card, tile.cardPosition, page, texel);
             found.valid = found.surface.valid;
             found.atlasProbe = (RadiaCardPageCorner(page, RadiaRadiosityRoot.radiosityScale.y) + texel) >> shift;

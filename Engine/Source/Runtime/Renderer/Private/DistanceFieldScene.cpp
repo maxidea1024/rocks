@@ -94,7 +94,8 @@ uint32 ObjectFlagsOf(uint32 sceneFlags) noexcept {
     return flag(RenderInstanceMovable, DistanceFieldObjectOftenMoving) |
            flag(RenderInstanceCastShadow, DistanceFieldObjectCastShadow) |
            flag(RenderInstanceVisible, DistanceFieldObjectVisible) |
-           flag(RenderInstanceIndirectWhileHidden, DistanceFieldObjectIndirectWhileHidden);
+           flag(RenderInstanceIndirectWhileHidden, DistanceFieldObjectIndirectWhileHidden) |
+           flag(RenderInstanceEmissiveLightSource, DistanceFieldObjectEmissiveLight);
 }
 
 // 객체 칸을 쓴다(37.5b절 3.4). 변환을 뒤집을 수 없으면 거짓이다.
@@ -295,6 +296,11 @@ Result<void> DistanceFieldScene::Refresh(const RenderScene& scene, const GpuScen
             return bound;
         }
 
+        // 행이 없는 동안 합친 전역 거리장에는 이 객체의 재질이 없다.
+        if (auto added = AddModified(object.moving, object.bounds); !added) {
+            return added;
+        }
+
         rows_[usize{index} * DistanceFieldObjectFloat4Count + DistanceFieldObjectExtent].w =
             static_cast<float>(gpuRow);
         object.waitsForGpuRow = false;
@@ -351,6 +357,7 @@ Result<void> DistanceFieldScene::UpdateRow(uint32 row, const RenderScene& scene,
 
     const bool composited =
         (scene.Flags(row) & (RenderInstanceVisible | RenderInstanceIndirectWhileHidden)) != 0;
+    const bool emissive = (scene.Flags(row) & RenderInstanceEmissiveLightSource) != 0;
     if (index == NoDistanceFieldObject) {
         const usize count = objects_.Size() + 1;
         if (auto grown = objects_.TryEnsureCapacity(count); !grown) {
@@ -381,6 +388,7 @@ Result<void> DistanceFieldScene::UpdateRow(uint32 row, const RenderScene& scene,
         object.localToWorld = localToWorld;
         object.bounds = bounds;
         object.composited = composited;
+        object.emissive = emissive;
         (void)objects_.TryPushBack(object);
         LinkAsset(index);
         (void)rows_.TryResize(count * DistanceFieldObjectFloat4Count);
@@ -412,13 +420,15 @@ Result<void> DistanceFieldScene::UpdateRow(uint32 row, const RenderScene& scene,
 
             object.localToWorld = localToWorld;
             object.bounds = bounds;
-        } else if (object.composited != composited) {
+        } else if (object.composited != composited || object.emissive != emissive ||
+                   (object.waitsForGpuRow && gpuRow != NoGpuSceneRow)) {
             if (auto added = AddModified(moving, object.bounds); !added) {
                 return added;
             }
         }
 
         object.composited = composited;
+        object.emissive = emissive;
     }
 
     if (auto bound = BindGpuRow(index, gpuRow); !bound) {

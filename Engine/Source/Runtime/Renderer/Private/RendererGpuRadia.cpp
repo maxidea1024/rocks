@@ -96,8 +96,11 @@ Result<void> RendererGpu::PrepareRadiaLighting(const SceneGpuFrame& frame,
         return Result<void>::Success();
     }
 
+    // Radia를 쓰는 view가 없는 프레임에는 view의 값이 없다. 비춘 것을 지우지 않도록 직전 값을 쓴다.
+    const RadiaLightingFrame& lighting = renderer_->RadiaLighting();
     return radiaLighting_.Prepare(frame, renderer_->Radia().Settings(),
-                                  renderer_->RadiaLighting().quality, tables, surface, scene);
+                                  lighting.views.IsEmpty() ? nullptr : &lighting.quality, tables,
+                                  surface, scene);
 }
 
 Result<void> RendererGpu::AddRadiaLighting(const SceneGpuFrame& frame, RenderSceneId scene,

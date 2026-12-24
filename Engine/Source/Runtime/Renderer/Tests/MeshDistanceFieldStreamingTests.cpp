@@ -546,6 +546,23 @@ TEST(MeshDistanceFieldStreaming_ResidentLogReportsLateSurfaces) {
     CHECK(streaming.LastFirstMipChange() == 1);
 }
 
+// 갱신 뒤에 같은 프레임의 다른 장면이 객체를 더하면, 그 표면이 다음 갱신에 올라온 것을 알린다.
+TEST(MeshDistanceFieldStreaming_ResidentLogReportsLaterScenes) {
+    SystemAllocator allocator;
+    Field field(allocator);
+    REQUIRE(field.BuildDense(50.0, 10, 1));
+    MeshDistanceFieldStreaming streaming(allocator);
+    streaming.SetAtlasDepthLimit(32);
+    REQUIRE(streaming.Track(0, field.Desc(nullptr)));
+    REQUIRE(streaming.Update());
+    streaming.MarkUploaded();
+    streaming.AddObject(0, 1);
+    streaming.MarkMissedCoarsest();
+    REQUIRE(streaming.Update());
+    REQUIRE(streaming.ResidentMips(0) == 1 && streaming.ResidentChangeCount() == 1);
+    CHECK(streaming.ResidentChange(0).firstMip);
+}
+
 // GPU 자원을 놓으면 처음부터 다시 올린다.
 TEST(MeshDistanceFieldStreaming_ResetUploadsAgain) {
     SystemAllocator allocator;

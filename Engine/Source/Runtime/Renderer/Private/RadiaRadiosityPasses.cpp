@@ -171,6 +171,7 @@ RadiaRadiosityConstants RadiosityConstants(const RadiaLightingInputs& inputs,
     constants.radiosityScale = shader::ShaderFloat4{
         RadiaCachedPreExposureOf(inputs.settings), static_cast<float>(targets.atlasSize),
         settings.planeWeightingScale, settings.temporal ? 1.0f : 0.0f};
+    constants.radiosityHistory = shader::ShaderUint4{targets.radiosityFirstFrame, 0u, 0u, 0u};
     return constants;
 }
 

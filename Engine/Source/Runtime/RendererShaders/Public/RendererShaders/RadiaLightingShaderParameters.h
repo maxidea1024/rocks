@@ -225,7 +225,7 @@ struct alignas(16) RadiaRadiosityParameters {
         radiaIndirectUpdateTarget;
 };
 
-// 그 상수다(80 byte — 뜻은 Radia/RadiaRadiosityCommon.rsh).
+// 그 상수다(96 byte — 뜻은 Radia/RadiaRadiosityCommon.rsh).
 ROCKS_SHADER_PARAMETERS(Name = "RadiaRadiosityRoot", RootConstants)
 struct alignas(16) RadiaRadiosityConstants {
     shader::ShaderUint4 radiosityControl;
@@ -233,6 +233,7 @@ struct alignas(16) RadiaRadiosityConstants {
     shader::ShaderUint4 radiosityOptions;
     shader::ShaderFloat4 radiosityTrace;
     shader::ShaderFloat4 radiosityScale;
+    shader::ShaderUint4 radiosityHistory;
 };
 
 // 최종 조명을 다시 합치는 CS의 자원이다(엔진 타입 RadiaLightingCombineCompute — 4.6절). 간접광은

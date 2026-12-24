@@ -168,12 +168,14 @@ public:
     }
 
     // 장면의 자원을 이 그래프에 둔다. 새로 만든 atlas는 0이고 모든 페이지를 처음부터 비춘다. atlas
-    // 크기나 radiosity의 배치(간격·해상도·켜기)가 바뀌면 모두 새로 만든다. quality는
-    // RecordLighting에 넘기는 것과 같아야 한다. 페이지가 늘면 갱신 기록을 옮긴 큰 버퍼로 바꾼다.
+    // 크기가 바뀌거나 radiosity를 켜고 끄면 모두 새로 만들고, radiosity의 간격·해상도만 바뀌면
+    // 광선과 SH 계수만 새로 만든다(비춘 조명은 남는다). quality는 RecordLighting에 넘기는 것과
+    // 같아야 한다. 이번 프레임에 Radia를 쓰는 view가 없으면 null이고, 직전 값을 그대로 쓴다.
+    // 페이지가 늘면 갱신 기록을 옮긴 큰 버퍼로 바꾼다.
     // 셰이더가 없으면 아무것도 하지 않는다. 오류: 할당·장치 자원 실패(그 그래프에는 binding이
     // 없다).
     Result<void> Prepare(const SceneGpuFrame& frame, const RadiaSettings& settings,
-                         const RadiaSceneQuality& quality, const RadiaSceneBinding& radiaScene,
+                         const RadiaSceneQuality* quality, const RadiaSceneBinding& radiaScene,
                          const RadiaSurfaceBinding& surface, RenderSceneId scene) noexcept;
 
     // 다시 찍은 페이지의 옛 직접광과 간접광을 임시 텍스처로 읽는 pass와, 그것을 새 자리에 쓰는
@@ -212,6 +214,10 @@ private:
         GraphBuffer pageUpdates;
         uint32 size = 0;
         RadiaRadiosityLayout radiosity;
+        // 광선과 SH 계수를 만든 프레임 + 1이다. 그 앞에 간접광을 비춘 페이지의 계수는 없다.
+        uint32 radiosityFirstFrame = 0;
+        // 마지막으로 Radia를 쓴 view의 값이다.
+        float lightingQuality = 1.0f;
         float diffuseColorBoost = 1.0f;
         uint32 pageCapacity = 0;
         uint64 preparedFrame = NumericLimits<uint64>::Max();

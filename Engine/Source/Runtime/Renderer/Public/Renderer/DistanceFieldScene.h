@@ -157,6 +157,8 @@ private:
         bool waitsForGpuRow = false;
         // 전역 거리장에 들어가는가다(보이거나, 숨어도 간접 조명에 기여한다).
         bool composited = false;
+        // 발광 표면이 광원 구실을 한다(전역 거리장이 작은 객체도 남긴다).
+        bool emissive = false;
         // 같은 에셋을 쓰는 객체의 목록이다.
         uint32 previousOfAsset = NoDistanceFieldObject;
         uint32 nextOfAsset = NoDistanceFieldObject;

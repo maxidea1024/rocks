@@ -388,6 +388,17 @@ TEST(DistanceFieldScene_ReportsModifiedBounds) {
     REQUIRE(bench.objects.ModifiedStaticBounds().Size() == 1);
     CHECK(SameBox(bench.objects.ModifiedStaticBounds()[0], Vec3d(), half));
 
+    // 발광 광원이 되면 같은 자리라도 다시 합친다.
+    const RenderInstanceFlagsUpdate emissive{InstanceId(1), PlainInstanceFlags |
+                                                                RenderInstanceMovable |
+                                                                RenderInstanceEmissiveLightSource};
+    SceneChangeList lit;
+    lit.flagUpdates = Span<const RenderInstanceFlagsUpdate>(&emissive, 1);
+    REQUIRE(bench.Apply(lit));
+    CHECK(bench.objects.ModifiedMovingBounds().Size() == 1);
+    const uint32 lights = static_cast<uint32>(bench.RowOf(0)[DistanceFieldObjectCenterHigh].w);
+    CHECK((lights & DistanceFieldObjectEmissiveLight) != 0);
+
     // 움직임 여부가 바뀌면 두 목록 모두에 나온다.
     const RenderInstanceFlagsUpdate update{InstanceId(1), PlainInstanceFlags};
     SceneChangeList changes;
@@ -514,6 +525,8 @@ TEST(DistanceFieldScene_FillsLateGpuRows) {
         REQUIRE(bench.Apply(SceneChangeList{}));
         filled = bench.RowOf(0)[DistanceFieldObjectExtent].w == 0.0f;
         CHECK(bench.objects.DirtyRows().IsEmpty() != filled);
+        // 행을 받으면 전역 거리장이 그 자리를 다시 합친다.
+        CHECK(bench.objects.ModifiedStaticBounds().Size() == (filled ? 1u : 0u));
     }
 
     CHECK(filled);

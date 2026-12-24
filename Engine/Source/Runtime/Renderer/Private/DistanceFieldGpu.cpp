@@ -178,6 +178,9 @@ Result<void> DistanceFieldGpu::Prepare(const SceneGpuFrame& frame, RendererDista
         if (!shared) {
             graphAtlas_ = GraphTexture{};
         }
+    } else {
+        // 이 프레임의 둘째 장면부터는 갱신 뒤에 객체를 더했다. 아직 올라오지 않은 표면을 알린다.
+        fields.Streaming().MarkMissedCoarsest();
     }
 
     DistanceFieldScene* objects = fields.FindScene(scene);

@@ -6109,31 +6109,37 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 자리).
     const SceneGpuFrame sceneFrame{
         device, handles, graph, cache, *shaders_, retired, renderer_->FrameNumber()};
+    // 장치가 담지 못하는 표는 그 기능만 끈다(표가 까닭을 한 번 알린다 — 읽는 곳은 binding을 찾지
+    // 못한다). 다른 오류는 장면을 멈춘다.
+    const auto stopsScene = [](const Result<void>& prepared) noexcept {
+        return !prepared && prepared.Error() != ErrorCode::CapacityExceeded;
+    };
     if (auto prepared = distanceFields_.Prepare(sceneFrame, renderer_->DistanceFields(), scene);
-        !prepared) {
+        stopsScene(prepared)) {
         return prepared;
     }
 
     if (auto prepared = globalDistanceFields_.Prepare(sceneFrame, renderer_->DistanceFields(),
                                                       distanceFields_, scene);
-        !prepared) {
+        stopsScene(prepared)) {
         return prepared;
     }
 
     // Radia 표다(37.5f절 4.1 — UE UpdateLumenScene의 업로드 자리).
     if (const GpuScene* gpuRows = renderer_->FindGpuScene(scene); gpuRows != nullptr) {
         if (auto prepared = radiaScenes_.Prepare(sceneFrame, renderer_->Radia(), *gpuRows, scene);
-            !prepared) {
+            stopsScene(prepared)) {
             return prepared;
         }
     }
 
     // surface cache atlas다(37.5g절 4.2). 카드는 그림자 뒤에 찍는다.
-    if (auto prepared = radiaSurfaces_.Prepare(sceneFrame, renderer_->Radia(), scene); !prepared) {
+    if (auto prepared = radiaSurfaces_.Prepare(sceneFrame, renderer_->Radia(), scene);
+        stopsScene(prepared)) {
         return prepared;
     }
 
-    if (auto prepared = PrepareRadiaLighting(sceneFrame, scene); !prepared) {
+    if (auto prepared = PrepareRadiaLighting(sceneFrame, scene); stopsScene(prepared)) {
         return prepared;
     }
 

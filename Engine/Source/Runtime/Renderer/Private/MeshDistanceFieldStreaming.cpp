@@ -307,13 +307,7 @@ Result<void> MeshDistanceFieldStreaming::Update() noexcept {
         }
     }
 
-    // 이번에 올리지 못한 에셋의 객체는 표면 없이 합쳐진다. 올라오면 알린다.
-    for (UniquePtr<Asset>& asset : assets_) {
-        if (asset != nullptr) {
-            asset->missedCoarsest = asset->resident == 0 && asset->objects != 0;
-        }
-    }
-
+    MarkMissedCoarsest();
     uint64 uploaded = 0;
     for (uint32 row = 0; row < assets_.Size(); ++row) {
         Asset* asset = assets_[row].Get();
@@ -417,6 +411,14 @@ Result<bool> MeshDistanceFieldStreaming::Install(uint32 row, Asset& asset,
     ++asset.resident;
     EncodeRow(row, asset);
     return Out::Success(true);
+}
+
+void MeshDistanceFieldStreaming::MarkMissedCoarsest() noexcept {
+    for (UniquePtr<Asset>& asset : assets_) {
+        if (asset != nullptr) {
+            asset->missedCoarsest = asset->resident == 0 && asset->objects != 0;
+        }
+    }
 }
 
 Result<void> MeshDistanceFieldStreaming::InstallCoarsest(uint32 row, Asset& asset) noexcept {
