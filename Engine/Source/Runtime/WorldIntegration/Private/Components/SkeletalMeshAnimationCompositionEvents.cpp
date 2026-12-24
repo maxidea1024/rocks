@@ -192,6 +192,10 @@ void SkeletalMeshAnimationCompositions::Fire(SkeletalMeshComponent& owner,
     World& world = owner.GetWorld();
     const EventContext context{world.Objects(), world.Access(), owner.Handle()};
     owner.clipEvent.Broadcast(context, WeakObjectRef<SkeletalMeshComponent>(owner.Handle()), value);
+    // 앞 처리기가 컴포넌트를 파괴했을 수 있다.
+    if (CanCall(owner, event.phase == AnimationCompositionEventPhase::Ended)) {
+        owner.BroadcastScriptClipEvent(value);
+    }
 }
 
 void SkeletalMeshAnimationCompositions::Notify(SkeletalMeshComponent& owner,
@@ -206,6 +210,9 @@ void SkeletalMeshAnimationCompositions::Notify(SkeletalMeshComponent& owner,
     const EventContext context{world.Objects(), world.Access(), owner.Handle()};
     owner.animationCompositionChanged.Broadcast(
         context, WeakObjectRef<SkeletalMeshComponent>(owner.Handle()), change);
+    if (CanCall(owner, isFinal)) {
+        owner.BroadcastScriptCompositionChange(change);
+    }
 }
 
 void SkeletalMeshAnimationCompositions::Notify(SkeletalMeshComponent& owner,

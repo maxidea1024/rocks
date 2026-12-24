@@ -21,21 +21,25 @@ namespace rocks {
 //               FinishAttack(change.interrupted);
 //           }
 //       });
-ROCKS_STRUCT()
+//
+// 스크립트에는 composition과 section이 보이지 않는다(Sparks에 대응하는 타입이 없다). 섹션 이름은
+// 스크립트용 이벤트가 문자열로 함께 넘긴다(6.11절).
+ROCKS_STRUCT(ScriptType)
 struct AnimationCompositionChange {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() AnimationCompositionChangeKind kind = AnimationCompositionChangeKind::Started;
+    ROCKS_PROPERTY(ScriptReadOnly)
+    AnimationCompositionChangeKind kind = AnimationCompositionChangeKind::Started;
     ROCKS_PROPERTY() AssetId composition;
     // SectionChanged면 들어간 섹션이다. 나머지는 비어 있다.
     ROCKS_PROPERTY() Name section;
     // BlendingOut과 Ended에서 끊겼는지다. 스스로 끝났으면 거짓이다.
-    ROCKS_PROPERTY() bool interrupted = false;
+    ROCKS_PROPERTY(ScriptReadOnly) bool interrupted = false;
     // NotStarted의 이유다. 나머지는 None이다.
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(ScriptReadOnly)
     AnimationCompositionNotStartedReason reason = AnimationCompositionNotStartedReason::None;
     // 통지의 재생이다.
-    ROCKS_PROPERTY() AnimationCompositionHandle handle;
+    ROCKS_PROPERTY(ScriptReadOnly) AnimationCompositionHandle handle;
 };
 
 } // namespace rocks

@@ -7,7 +7,7 @@ namespace rocks {
 
 // 컴포지션 재생의 상태가 바뀐 종류다(Docs/Design/AnimationComposition 6.7절). 재생마다 마지막
 // 통지는 Ended나 NotStarted 중 정확히 하나다.
-ROCKS_ENUM()
+ROCKS_ENUM(ScriptType)
 enum class AnimationCompositionChangeKind : uint8 {
     // 재생이 실제로 시작했다(UE OnMontageStarted).
     Started = 0,

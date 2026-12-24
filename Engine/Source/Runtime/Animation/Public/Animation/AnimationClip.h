@@ -285,7 +285,7 @@ public:
 //   ValidateAnimationClip(*clip, scratch, &failure);
 //
 // 스레드: 에셋 객체 Registry의 소유 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 class AnimationClip final : public AnimationAsset {
     ROCKS_GENERATED_BODY()
 

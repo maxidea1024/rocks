@@ -304,12 +304,12 @@ Sparks에는 `Name` 타입이 없고 엔진 구조체를 만들 수도 없다([S
 | Sparks 이벤트 | 인자 |
 |---|---|
 | `AnimationCompositionChanged` | `change: AnimationCompositionChange, section: string` |
-| `ClipEvent` | `name: string, type: string, event: SkeletalMeshClipEvent` |
+| `ClipEvent` | `name: string, type: string, clipEvent: SkeletalMeshClipEvent` |
 | `AllAnimationCompositionsEnded` | `mesh: SkeletalMeshComponent?` |
 
 - 앞의 둘은 이름을 문자열로 넘기는 스크립트용 이벤트다. C++ 이벤트를 낸 바로 뒤에 낸다. 연결된 처리기가 없으면 문자열을 만들지 않는다. C++ 처리기가 컴포넌트를 파괴했으면 6.9절의 규칙을 다시 본다.
 - 문자열을 할당하지 못하면 Warning을 내고 그 이벤트를 스크립트에 내지 않는다. 빈 이름으로 내면 다른 이벤트로 잘못 처리할 수 있다.
-- `ClipEvent`는 단일 클립의 이벤트도 받는다. 이때 `event.Composition.Id`는 0이다. 즉시 이벤트의 처리기에서 섹션을 옮기면 C++과 같이 그 프레임의 남은 시간이 새 섹션에서 흐른다.
+- `ClipEvent`는 단일 클립의 이벤트도 받는다. 이때 `clipEvent.Composition.Id`는 0이다. 이벤트의 시간은 `EventTime`이다(`Time`은 Sparks의 예약 이름이다). 즉시 이벤트의 처리기에서 섹션을 옮기면 C++과 같이 그 프레임의 남은 시간이 새 섹션에서 흐른다.
 
 ```
 class Fighter : Actor {
@@ -317,10 +317,10 @@ class Fighter : Actor {
     @edit var Attack: Soft<AnimationComposition>?;
     var ComboQueued: bool = false;
 
-    on Body.ClipEvent(name: string, type: string, event: SkeletalMeshClipEvent) {
+    on Body.ClipEvent(name: string, _: string, clipEvent: SkeletalMeshClipEvent) {
         if (name == "ComboWindow" && ComboQueued) {
-            if (let body = Body) {
-                _ = body.JumpToAnimationCompositionSection(event.Composition, "Swing2");
+            if (let mesh = Body) {
+                _ = mesh.JumpToAnimationCompositionSection(clipEvent.Composition, "Swing2");
             }
         }
     }

@@ -19,28 +19,31 @@ namespace rocks {
 //                                        const SkeletalMeshClipEvent& event) noexcept {
 //       if (event.phase == ClipEventPhase::Triggered && event.name == footstepName) { ... }
 //   });
-ROCKS_STRUCT()
+//
+// 스크립트에는 name과 type이 보이지 않는다. 스크립트용 이벤트가 문자열로 함께 넘긴다
+// (Docs/Design/AnimationComposition 6.11절).
+ROCKS_STRUCT(ScriptType)
 struct SkeletalMeshClipEvent {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() ClipEventPhase phase = ClipEventPhase::Triggered;
+    ROCKS_PROPERTY(ScriptReadOnly) ClipEventPhase phase = ClipEventPhase::Triggered;
     // 이벤트 이름이다(UE NotifyName).
     ROCKS_PROPERTY() Name name;
     // 이벤트 종류 이름이다(처리기 연결은 게임플레이 단계).
     ROCKS_PROPERTY() Name type;
-    // 클립 시작 기준 시간(초)이다.
-    ROCKS_PROPERTY() float time = 0.0f;
+    // 클립 시작 기준 시간(초)이다. Time은 Sparks의 예약 이름이라 스크립트에는 EventTime으로 보인다.
+    ROCKS_PROPERTY(ScriptReadOnly, ScriptName = "EventTime") float time = 0.0f;
     // 구간 길이(초)다(일반 이벤트는 0).
-    ROCKS_PROPERTY() float duration = 0.0f;
+    ROCKS_PROPERTY(ScriptReadOnly) float duration = 0.0f;
     // 구간 이벤트의 시작·진행·끝을 짝짓는 값이다(1부터, 일반 이벤트는 0). composition과 immediate가
     // 같은 것끼리만 비교한다(컴포넌트 안에서만 유일).
-    ROCKS_PROPERTY() uint64 instanceId = 0;
+    ROCKS_PROPERTY(ScriptReadOnly) uint64 instanceId = 0;
     // 이번 구간에서 이벤트 끝(역재생이면 시작)에 닿았는지다.
-    ROCKS_PROPERTY() bool reachedEnd = false;
+    ROCKS_PROPERTY(ScriptReadOnly) bool reachedEnd = false;
     // 컴포지션의 즉시 이벤트인지다(Docs/Design/AnimationComposition 8.2절).
-    ROCKS_PROPERTY() bool immediate = false;
+    ROCKS_PROPERTY(ScriptReadOnly) bool immediate = false;
     // 이벤트를 낸 컴포지션 재생이다. 단일 클립의 이벤트면 null이다.
-    ROCKS_PROPERTY() AnimationCompositionHandle composition;
+    ROCKS_PROPERTY(ScriptReadOnly) AnimationCompositionHandle composition;
 };
 
 } // namespace rocks

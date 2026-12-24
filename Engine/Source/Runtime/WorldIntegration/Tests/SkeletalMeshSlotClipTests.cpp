@@ -1,9 +1,6 @@
-#include "AnimationCompositionComponentRig.h"
+#include "SlotClipRig.h"
 #include "SlotLayerLogTestSupport.h"
 
-#include <AnimationRuntime/Tests/CompositionClipTestSupport.h>
-#include <Core/Move.h>
-#include <TestSupport/MathTestSupport.h>
 #include <math.h>
 
 #include <Base/InitializerList.h>
@@ -16,97 +13,7 @@ namespace skeletal_mesh_slot_clip_tests_file {
 
 using namespace composition_component_fixture;
 using composition_test::EditClip;
-using composition_test::NewCompositionClip;
 using mesh_fixture::OtherSkeletonAsset;
-using MutableSlotClip = SharedPtr<AnimationSlotClipShared>;
-
-constexpr float Tolerance = 1.0e-4f;
-constexpr float ClipLength = 2.0f;
-// 클립의 에셋 번호다. 컴포지션(Attack, Wave)과 겹치지 않는다.
-constexpr uint64 Point = 11;
-constexpr uint64 Nod = 12;
-
-struct ClipRig : Rig {
-    // 내내 root x와 arm x인 2초짜리 클립이다. DefaultSlot과 UpperBody는 DefaultGroup, Mouth는 Face
-    // 그룹이다.
-    MutableSlotClip Clip(float rootX, float armX) noexcept {
-        auto made = MutableSlotClip::TryMake(fixture.allocator, fixture.allocator);
-        AnimationCompositionClip clip = NewCompositionClip(fixture.allocator);
-        if (!made || !clip.data) {
-            return {};
-        }
-
-        AnimationClipData& data = EditClip(clip);
-        data.skeleton = SkeletonAsset;
-        data.playLength = ClipLength;
-        data.playback.sampleCount = 1;
-        bool filled =
-            data.skeletonReference.TryAppend(assets.skeleton.bones.referencePose.View()).IsOk();
-        const float offsets[] = {rootX, armX};
-        for (uint16 bone = 0; bone < 2; ++bone) {
-            ClipPlaybackTrack track(fixture.allocator);
-            filled = filled && track.translation.TryPushBack(Vec3(offsets[bone], 0.0f, 0.0f)) &&
-                     track.rotation.TryPushBack(Quat::Identity()) &&
-                     track.scale.TryPushBack(Vec3(1.0f, 1.0f, 1.0f)) &&
-                     data.playback.trackToBone.TryPushBack(bone) &&
-                     data.playback.tracks.TryPushBack(Move(track));
-        }
-
-        AnimationSlotClipShared& shared = *made.Value();
-        shared.skeleton = SkeletonAsset;
-        shared.section = N("Default");
-        filled = filled && shared.clips.TryPushBack(clip) &&
-                 shared.slots.TryPushBack({N("DefaultSlot"), N("DefaultGroup")}) &&
-                 shared.slots.TryPushBack({N("UpperBody"), N("DefaultGroup")}) &&
-                 shared.slots.TryPushBack({N("Mouth"), N("Face")});
-        return filled ? Move(made.Value()) : MutableSlotClip{};
-    }
-
-    ErrorCode ApplyClipError(uint64 id, const MutableSlotClip& clip) noexcept {
-        ErrorCode error = ErrorCode::None;
-        (void)With([&](SkeletalMeshComponent& c) noexcept {
-            error = ErrorOf(c.ApplyLoadedSlotClip(CompositionId(id), clip));
-            return true;
-        });
-        return error;
-    }
-
-    bool ApplyClip(uint64 id, const MutableSlotClip& clip) noexcept {
-        return clip && ApplyClipError(id, clip) == ErrorCode::None;
-    }
-
-    // 실패하면 null이고 lastError가 이유다.
-    Handle PlayClip(uint64 id, StringView slot, const ClipInSlotOptions& options = {}) noexcept {
-        SoftObjectRef<AnimationClip> reference(fixture.allocator);
-        Handle handle;
-        lastError = ErrorCode::OutOfMemory;
-        if (id != 0 && !reference.TryAssign(CompositionId(id), {})) {
-            return handle;
-        }
-
-        (void)With([&](SkeletalMeshComponent& c) noexcept {
-            auto played = c.PlayClipInSlot(reference, slot.IsEmpty() ? Name{} : N(slot), options);
-            lastError = ErrorOf(played);
-            handle = played ? played.Value() : Handle{};
-            return true;
-        });
-        return handle;
-    }
-
-    ErrorCode ClipError(uint64 id, StringView slot,
-                        const ClipInSlotOptions& options = {}) noexcept {
-        (void)PlayClip(id, slot, options);
-        return lastError;
-    }
-
-    bool IsPose(float rootX, float armX) noexcept {
-        return With([&](SkeletalMeshComponent& c) noexcept {
-            const Span<const Transform3f> pose = c.ComponentSpaceTransforms();
-            return pose.Size() == 2 && Near(pose[0].translation.x, rootX, Tolerance) &&
-                   Near(pose[1].translation.x, rootX + armX, Tolerance);
-        });
-    }
-};
 
 // 기본 설정으로 처음부터 끝까지: 0.25초로 블렌드하고 끝과 함께 블렌드 아웃한다.
 TEST(SkeletalMeshSlotClip_WholePlay) {
@@ -156,7 +63,7 @@ TEST(SkeletalMeshSlotClip_Options) {
 
     ClipInSlotOptions reversed;
     reversed.playRate = -1.0f;
-    reversed.startPosition = ClipLength;
+    reversed.startPosition = SlotClipLength;
     const Handle back = rig.PlayClip(Point, "DefaultSlot", reversed);
     REQUIRE(!back.IsNull() && rig.Tick(0.5));
     CHECK(rig.IsAt(back, "Default", 1.5f));

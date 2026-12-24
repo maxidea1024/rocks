@@ -45,6 +45,62 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationCompositionScriptStatus::blendingOut",
+      "id": "000c96d184504699b99a786ef380e152",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionScriptStatus::loading",
+      "id": "1b41feb69459458f9ef0fd2ec25878a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionScriptStatus::paused",
+      "id": "68579fa0f8ab442f8cf44ede3248c1d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionScriptStatus::playRate",
+      "id": "b212b0fa47d84a15aac74a292f88c1ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionScriptStatus::position",
+      "id": "b4c15137d32e4572b25438f29ffd0b0b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionScriptStatus::reachedEnd",
+      "id": "7aad4bbf48e1466cbd4e748edda63dc4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionScriptStatus::section",
+      "id": "a79188556dc64739a9a8f5ba3c6a3020",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionScriptStatus::weight",
+      "id": "ff10a1e44c374c3ebd5779d0b9d0c074",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationSlotLayer::branches",
       "id": "3c0483d17aaf44e0813487fc61e6f2d3",
       "aliases": [],
@@ -677,6 +733,20 @@
       "kind": "field",
       "name": "rocks::SkeletalMeshComponent::resetAfterTeleport_",
       "id": "194ff1f0833644a4b808e15b7ae9d5e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::scriptAnimationCompositionChanged",
+      "id": "523349d5f40140eba1b717f50959d95e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::scriptClipEvent",
+      "id": "db73c1d692634e65946fa5a1f76794c8",
       "aliases": [],
       "retired": false
     },
@@ -1381,6 +1451,111 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::PreloadAnimationComposition",
+      "id": "e8501b3f08fd4f7fae0ad0f8ce3905ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::PreloadSlotClip",
+      "id": "1a922f1d419e432b87554cf29959ad82",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptActiveAnimationComposition",
+      "id": "6ef6e033cd1f4d558ae754611320245d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptFindAnimationComposition",
+      "id": "3dbbc0fcc56c474497af5893d45b2f31",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptJumpToAnimationCompositionSection",
+      "id": "2f52ff0ae1034d80ba9b81486b675806",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptPlayAnimationComposition",
+      "id": "c7d4fbc4c73946b799e9cb0b7b58a0cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptPlayAnimationCompositionFrom",
+      "id": "079d552db9db4877b2ebfb7246477ac3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptPlayClipInSlot",
+      "id": "5f7ce10288b743c7a8a1a7ec226850e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptSetNextAnimationCompositionSection",
+      "id": "c324d60caccb4479b7bc1c92297e043a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptStopAllAnimationCompositions",
+      "id": "eb5a2b874998490b883bbf04b769da17",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptStopAnimationComposition",
+      "id": "ad8f9f82c27b4ab08ad33f2ce27a5864",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::ScriptStopAnimationCompositionsInGroup",
+      "id": "250858fc991b4ea1956c2c70414be250",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::SetAnimationCompositionPaused",
+      "id": "258d0334c82b495abb2aff81b0067984",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::SetAnimationCompositionPlayRate",
+      "id": "643ba144311e4591a4b69a5d1978770e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SkeletalMeshComponent::SetAnimationCompositionPosition",
+      "id": "e1917639fe6e4397896bee07ac106014",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "subobject",
       "name": "rocks::SkeletalMeshActor::skeletalMeshComponent",
       "id": "eb747d216b2d441cb82c737cea391a59",
@@ -1412,6 +1587,13 @@
       "kind": "type",
       "name": "rocks::AnimationCompositionNotStartedReason",
       "id": "70502bc47b8e4bc9992758add27a665b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationCompositionScriptStatus",
+      "id": "df790c1739b843dabe94ea5714b2ceb7",
       "aliases": [],
       "retired": false
     },

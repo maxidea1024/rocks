@@ -31,6 +31,7 @@
 #include <WorldIntegration/Components/AnimationCompositionBlendOverride.h>
 #include <WorldIntegration/Components/AnimationCompositionChange.h>
 #include <WorldIntegration/Components/AnimationCompositionPlayOptions.h>
+#include <WorldIntegration/Components/AnimationCompositionScriptStatus.h>
 #include <WorldIntegration/Components/AnimationCompositionShared.h>
 #include <WorldIntegration/Components/AnimationCompositionStatus.h>
 #include <WorldIntegration/Components/AnimationSlotClipShared.h>
@@ -809,6 +810,7 @@ public:
     // 재생하지 않고 로드만 해 둔다. 등록을 해제할 때까지 쥔다(재생에 쓴 것과 함께 32개까지 —
     // 넘으면 오래전에 쓴 것부터 놓는다). 오류: PlayAnimationComposition의 참조·로드 오류, 등록되지
     // 않았으면 Unsupported.
+    ROCKS_FUNCTION(ScriptCallable)
     Result<void>
     PreloadAnimationComposition(const SoftObjectRef<AnimationComposition>& composition) noexcept;
 
@@ -836,6 +838,7 @@ public:
                    const ClipInSlotOptions& options = {}) noexcept;
     // PreloadAnimationComposition처럼 PlayClipInSlot에 쓸 클립을 미리 로드한다. 32개 한도를
     // 컴포지션과 함께 센다. 같은 id를 컴포지션으로 쓰고 있으면 TypeMismatch다.
+    ROCKS_FUNCTION(ScriptCallable)
     Result<void> PreloadSlotClip(const SoftObjectRef<AnimationClip>& clip) noexcept;
     // ApplyLoadedAnimationComposition처럼 클립의 자료를 넣는다. 오류도 같고, 자료에 재생할 클립이
     // 없으면 InvalidArgument, 같은 id를 컴포지션으로 쓰고 있으면 TypeMismatch다.
@@ -859,10 +862,13 @@ public:
     Result<void> SetNextAnimationCompositionSection(AnimationCompositionHandle handle, Name section,
                                                     Name next) noexcept;
     // 타임라인 위치(초)로 간다. fireEvents면 두 위치 사이의 일반 이벤트를 다음 Tick에 낸다.
+    ROCKS_FUNCTION(ScriptCallable)
     Result<void> SetAnimationCompositionPosition(AnimationCompositionHandle handle, float seconds,
                                                  bool fireEvents) noexcept;
+    ROCKS_FUNCTION(ScriptCallable)
     Result<void> SetAnimationCompositionPlayRate(AnimationCompositionHandle handle,
                                                  float rate) noexcept;
+    ROCKS_FUNCTION(ScriptCallable)
     Result<void> SetAnimationCompositionPaused(AnimationCompositionHandle handle,
                                                bool paused) noexcept;
 
@@ -917,8 +923,18 @@ public:
         animationCompositionChanged;
     // 마지막 재생의 Ended를 낸 뒤 진행 중인 재생이 하나도 없다(UE OnAllMontageInstancesEnded).
     // 로드를 기다리는 재생은 세지 않는다.
-    ROCKS_PROPERTY(Category = "Animation", Params = "mesh")
+    ROCKS_PROPERTY(ScriptAssignable, Category = "Animation", Params = "mesh")
     Event<WeakObjectRef<SkeletalMeshComponent>> allAnimationCompositionsEnded;
+
+    // Sparks의 ClipEvent와 AnimationCompositionChanged다(6.11절). clipEvent와
+    // animationCompositionChanged를 낸 바로 뒤에 이름을 문자열로 바꿔 낸다. Sparks에 Name 타입이
+    // 없어 따로 둔다. C++ 코드는 원래 이벤트를 쓴다.
+    ROCKS_PROPERTY(ScriptAssignable, ScriptName = "ClipEvent", Category = "Animation",
+                   Params = "name,type,clipEvent")
+    Event<const String&, const String&, const SkeletalMeshClipEvent&> scriptClipEvent;
+    ROCKS_PROPERTY(ScriptAssignable, ScriptName = "AnimationCompositionChanged",
+                   Category = "Animation", Params = "change,section")
+    Event<const AnimationCompositionChange&, const String&> scriptAnimationCompositionChanged;
 
     // --- 래그돌 물리 상태(Docs/Design/PhysicsModule 9.5절 — UE InitArticulated·Bodies) ---
     // GetPhysicsAsset() 사본의 body마다 장면 body를, constraint마다 장면 constraint를 만든다.
@@ -1653,6 +1669,52 @@ private:
     // 컴포지션 재생의 프레임 앞(시간·즉시 이벤트)과 뒤(이벤트·통지)다.
     void BeginAnimationCompositionTick(const TickContext& context) noexcept;
     void EndAnimationCompositionTick() noexcept;
+
+    // --- Sparks가 부르는 컴포지션 함수(Docs/Design/AnimationComposition 6.11절) ---
+    // 같은 이름의 C++ 함수를 부른다. 이름은 문자열로, 옵션은 풀어서 받는다. 빈 문자열은 빈
+    // 이름이다. 오류는 C++ 함수와 같고, World에 없으면 Unsupported, 이름을 만들지 못하면 그 오류다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "PlayAnimationComposition")
+    Result<AnimationCompositionHandle>
+    ScriptPlayAnimationComposition(const SoftObjectRef<AnimationComposition>& composition,
+                                   float playRate, StringView startSection) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "PlayAnimationCompositionFrom")
+    Result<AnimationCompositionHandle>
+    ScriptPlayAnimationCompositionFrom(const SoftObjectRef<AnimationComposition>& composition,
+                                       float playRate, float startPosition, bool stopOthersInGroup,
+                                       Optional<float> blendInTime) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "PlayClipInSlot")
+    Result<AnimationCompositionHandle>
+    ScriptPlayClipInSlot(const SoftObjectRef<AnimationClip>& clip, StringView slot,
+                         float blendInTime, float blendOutTime, float playRate, float loopCount,
+                         float blendOutTriggerTime, float startPosition) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "StopAnimationComposition")
+    Result<void> ScriptStopAnimationComposition(AnimationCompositionHandle handle,
+                                                Optional<float> blendOutTime) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "StopAnimationCompositionsInGroup")
+    Result<void> ScriptStopAnimationCompositionsInGroup(StringView slotGroup,
+                                                        Optional<float> blendOutTime) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "StopAllAnimationCompositions")
+    Result<void> ScriptStopAllAnimationCompositions(Optional<float> blendOutTime) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "JumpToAnimationCompositionSection")
+    Result<void> ScriptJumpToAnimationCompositionSection(AnimationCompositionHandle handle,
+                                                         StringView section) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetNextAnimationCompositionSection")
+    Result<void> ScriptSetNextAnimationCompositionSection(AnimationCompositionHandle handle,
+                                                          StringView section,
+                                                          StringView next) noexcept;
+    // 끝난 재생이면 값이 없다. 섹션 이름을 할당하지 못하면 Warning을 내고 값이 없다.
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "FindAnimationComposition")
+    Optional<AnimationCompositionScriptStatus>
+    ScriptFindAnimationComposition(AnimationCompositionHandle handle) const noexcept;
+    // 그룹에 활성인 재생이 없으면 값이 없다.
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "ActiveAnimationComposition")
+    Optional<AnimationCompositionHandle>
+    ScriptActiveAnimationComposition(StringView slotGroup) const noexcept;
+
+    // 연결된 스크립트 처리기가 있으면 스크립트용 이벤트를 낸다. 문자열을 할당하지 못하면 Warning을
+    // 내고 내지 않는다. 처리기를 불러도 되는지는 부르는 쪽이 본다.
+    void BroadcastScriptClipEvent(const SkeletalMeshClipEvent& event) noexcept;
+    void BroadcastScriptCompositionChange(const AnimationCompositionChange& change) noexcept;
     // 루트 body 번호를 찾는다(메시 뼈 순서로 처음 body가 있는 뼈).
     int32 FindRootBodyIndex(const PhysicsAssetShared& asset) const noexcept;
     // 래그돌 body·constraint·쌍을 만든다(실패하면 만든 것을 지운다).
