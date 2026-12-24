@@ -302,6 +302,16 @@ Result<void> MeshComponent::OnRegister() noexcept {
         return registered;
     }
 
+    // override를 직접 고친 뒤 다시 등록했으면(Inspector 편집) 다른 부모의 동적 머티리얼을 뺀다 —
+    // 화면이 override와 같아야 한다.
+    for (usize index = 0; index < materialInstances_.Size(); ++index) {
+        SharedPtr<SceneMaterialInstance>& instance = materialInstances_[index];
+        if (instance && (index >= overrideMaterials_.Size() ||
+                         !(overrideMaterials_[index].asset == instance->Parent()))) {
+            instance.Reset();
+        }
+    }
+
     for (usize index = 0; index < overrideMaterials_.Size(); ++index) {
         overrideSlotMaterials_[index] = BodyMaterial{};
         if (overrideMaterials_[index].IsNull()) {

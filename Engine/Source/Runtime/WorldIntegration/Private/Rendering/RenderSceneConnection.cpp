@@ -1438,7 +1438,9 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
             anyRemoved = true;
         }
 
-        if (entry.kind == RetiringKind::Texture && !entry.markerSet) {
+        // 앞에서 마커를 달지 못한 자원(게시 실패)도 여기서 다시 단다.
+        const bool removed = !entry.removeNeeded && !entry.removeInFlight;
+        if ((entry.kind == RetiringKind::Texture || removed) && !entry.markerSet) {
             entry.removeInFlight = true;
             anyRemoved = true;
         }
@@ -1446,7 +1448,11 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
 
     if (anyRemoved || tablesReplaced) {
         auto marker = lane_.PostMarker();
-        MarkMaterialInstanceTables(marker ? &marker.Value() : nullptr);
+        const bool laneStopped = !marker && marker.Error() == ErrorCode::ShuttingDown;
+        if (marker || laneStopped) {
+            MarkMaterialInstanceTables(marker ? &marker.Value() : nullptr);
+        }
+
         for (Retiring& entry : releases_) {
             if (!entry.removeInFlight) {
                 continue;
@@ -1457,8 +1463,9 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
             if (marker) {
                 entry.marker = marker.Value();
                 entry.markerSet = true;
-            } else {
-                // lane이 멈췄다(종료) — 그 뒤로 렌더 작업이 없으므로 바로 놓는다.
+            } else if (laneStopped) {
+                // lane이 멈췄다(종료) — 그 뒤로 렌더 작업이 없으므로 바로 놓는다. 다른 실패(할당)면
+                // lane이 아직 자원을 쓸 수 있으므로 쥐고 다음 Commit에서 마커를 다시 단다.
                 ReleaseResource(entry);
                 entry.released = true;
             }

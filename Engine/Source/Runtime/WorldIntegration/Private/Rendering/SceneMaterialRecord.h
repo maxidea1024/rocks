@@ -68,8 +68,8 @@ public:
     // 배열은 arena). 오류: arena 할당 실패.
     Result<void> FillDesc(FrameArena& arena, render::RenderMaterialDesc& desc) const noexcept;
 
-    // 이번 packet이 받아들여졌는지다. 받아들여졌으면 앞 표를 마커 대기로 바꾸고 참을
-    // 돌려준다(마커를 달아야 하는 표가 있다).
+    // 이번 packet이 받아들여졌는지다. 받아들여졌으면 앞 표를 마커 대기로 바꾼다. 마커를 달아야 하는
+    // 표가 있으면 참이다(앞에서 마커를 달지 못한 표도 든다).
     bool Commit(RenderSceneConnection& connection, bool accepted) noexcept;
     // 마커 대기 표에 마커를 단다. lane이 멈췄으면(marker가 null) 바로 다시 쓸 수 있다.
     void AttachMarker(const render::LaneMarker* marker) noexcept;
@@ -110,15 +110,19 @@ private:
         // 부모 표의 자리다. 찾지 못했거나 종류가 다르면 NoSlot이다.
         uint32 slot = NoSlot;
         bool resolved = false;
-        // 반영한 Parameter::revision이다.
+        // 반영한 Parameter::revision이다(준비를 기다리는 텍스처도 반영한 것이다).
         uint64 seen = 0;
-        // 그릴 값이 정해졌다(거짓이면 부모 값을 그린다 — 아직 준비되지 않은 텍스처).
-        bool bound = false;
+        // 그리는 값의 Parameter::revision이다(0이면 부모 값을 그린다). 텍스처를 기다리는 동안에는
+        // 앞 값의 것이라 seen보다 작다.
+        uint64 drawn = 0;
+        // 텍스처 요청 실패를 알린 Parameter::revision이다(같은 값의 재시도는 다시 알리지 않는다).
+        uint64 reported = 0;
         // --- Texture만 ---
         // 준비를 기다리는 텍스처 에셋이다.
         AssetId waiting;
-        // 그리는 텍스처의 에셋이다(렌더 텍스처면 null).
+        // 그리는 텍스처의 에셋이다(렌더 텍스처면 null이고 usesRenderTexture가 참이다).
         AssetId drawing;
+        bool usesRenderTexture = false;
         // 마지막으로 받아들여진 packet의 에셋이다.
         AssetId sent;
         render::RenderTextureRef texture;
@@ -130,13 +134,17 @@ private:
     // 부모 표로 빈 표를 하나 더한다.
     Result<void> AddTable(const MaterialRenderInfo& parent) noexcept;
     void ResolveValue(const MaterialRenderInfo& parent, usize index) noexcept;
-    void BindTexture(RenderSceneConnection& connection, usize index) noexcept;
+    // 새 텍스처 값을 반영한다. 거짓이면 에셋을 요청하지 못했다(다음 프레임에 다시 한다).
+    bool BindTexture(RenderSceneConnection& connection, usize index) noexcept;
+    // 새 값으로 바뀐 렌더 텍스처를 그리지 않게 한다. 주인이 이 프레임에 놓을 수 있으므로 새 에셋이
+    // 준비될 때까지 기다리지 않는다.
+    void DropReplacedRenderTextures() noexcept;
     void PollTexture(RenderSceneConnection& connection, Value& value) noexcept;
     // 값이 쓰는 텍스처의 사용자를 잡는다(이미 잡았으면 무동작). 오류: 자원 요청 오류, 할당 실패.
     Result<void> HoldTexture(RenderSceneConnection& connection, AssetId texture) noexcept;
     void TrimTextures(RenderSceneConnection& connection) noexcept;
-    // 이 값을 그리는가다. 자리가 있고, 그릴 값이 정해졌고, 같은 자리를 더 나중에 정한 값이 없어야
-    // 한다(이름과 키로 모두 넣은 파라미터).
+    // 이 값을 그리는가다. 자리가 있고, 그릴 값이 정해졌고, 같은 자리에 더 나중 값을 그리는 것이
+    // 없어야 한다(이름과 키로 모두 넣은 파라미터).
     bool IsDrawn(usize index) const noexcept;
     void Apply(material::DynamicMaterialInstance& table) const noexcept;
     // 파라미터 자리의 런타임 텍스처 칸 번호다(Texture 파라미터 순).

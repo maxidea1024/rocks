@@ -357,6 +357,116 @@ TEST(WorldIntegration_RenderSceneMaterialInstanceTextureLifetime) {
     CHECK(first.users == 0 && second.users == 0);
 }
 
+// 렌더 텍스처를 읽는 중인 에셋으로 바꾸면 기다리지 않고 바로 부모 텍스처로 돌아간다(주인이 그
+// 프레임에 handle을 놓을 수 있다). 다시 쓰는 표에도 옛 칸 번호가 남지 않는다.
+TEST(WorldIntegration_RenderSceneMaterialInstanceDropsRenderTexture) {
+    InstanceScene scene;
+    REQUIRE(scene.Begin(true));
+    const render::RenderTextureRef target{SlotHandle{93, 1}};
+    REQUIRE(scene.instance->SetRenderTexture("Mask", target, {4, 4, 1}));
+    REQUIRE(scene.Assign(scene.component, scene.instance));
+    REQUIRE(scene.Build() != nullptr);
+    REQUIRE(Accept(scene.rig));
+
+    // 표 둘이 모두 렌더 텍스처를 가리키게 한다.
+    REQUIRE(scene.instance->SetScalar("Glow", 1.0f));
+    REQUIRE(scene.Build() != nullptr);
+    REQUIRE(Accept(scene.rig));
+
+    // 키로 넣어도 같은 파라미터다.
+    FakeResources::Entry& first = scene.rig.resources.Ensure(FirstTexture);
+    first.dimension = graphics::TextureDimension::Texture2D;
+    REQUIRE(scene.instance->SetTexture(scene.parent.table[MaskSlot].key, FirstTexture));
+    const render::SceneChangeList* changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->materialUpdates.Size() == 1);
+    CHECK(changes->materialUpdates[0].parameters[MaskSlot].texture == 0);
+    CHECK(changes->materialUpdates[0].textures[MaskRuntime].IsNull());
+    REQUIRE(Accept(scene.rig));
+
+    // 업로드 중인 텍스처는 아직 묶지 않는다.
+    first.textureState = TextureRenderState::Uploading;
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->materialUpdates.IsEmpty());
+    REQUIRE(Accept(scene.rig));
+    first.textureState = TextureRenderState::Ready;
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->materialUpdates.Size() == 1);
+    CHECK(changes->materialUpdates[0].parameters[MaskSlot].texture == MaskRuntime);
+    CHECK(changes->materialUpdates[0].textures[MaskRuntime].slot ==
+          scene.rig.resources.TextureSlot(FirstTexture));
+    scene.rig.connection->Commit(true);
+}
+
+// 이름과 키로 번갈아 넣은 텍스처를 기다리는 동안에는 마지막에 그리던 값을 그린다. 실패한 텍스처는
+// 텍스처 없음이다.
+TEST(WorldIntegration_RenderSceneMaterialInstanceKeepsLatestDrawnTexture) {
+    constexpr AssetId ThirdTexture{Guid{0x5343454e454d4900ull, 4}};
+    InstanceScene scene;
+    REQUIRE(scene.Begin(true));
+    FakeResources& resources = scene.rig.resources;
+    resources.Ensure(FirstTexture).textureState = TextureRenderState::Ready;
+    resources.Ensure(SecondTexture).textureState = TextureRenderState::Ready;
+    REQUIRE(scene.instance->SetTexture("Mask", FirstTexture));
+    REQUIRE(scene.instance->SetTexture(scene.parent.table[MaskSlot].key, SecondTexture));
+    REQUIRE(scene.Assign(scene.component, scene.instance));
+    REQUIRE(scene.Build() != nullptr);
+    REQUIRE(Accept(scene.rig));
+
+    REQUIRE(scene.instance->SetTexture("Mask", ThirdTexture));
+    REQUIRE(scene.instance->SetScalar("Glow", 1.0f));
+    const render::SceneChangeList* changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->materialUpdates.Size() == 1);
+    CHECK(changes->materialUpdates[0].textures[MaskRuntime].slot ==
+          resources.TextureSlot(SecondTexture));
+    REQUIRE(Accept(scene.rig));
+
+    resources.Ensure(ThirdTexture).textureState = TextureRenderState::Failed;
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->materialUpdates.Size() == 1);
+    CHECK(changes->materialUpdates[0].parameters[MaskSlot].texture == MaskRuntime);
+    CHECK(changes->materialUpdates[0].textures[MaskRuntime].IsNull());
+    scene.rig.connection->Commit(true);
+}
+
+// 텍스처를 요청하지 못하면 Warning을 한 번 남기고 다음 프레임에 다시 한다.
+TEST(WorldIntegration_RenderSceneMaterialInstanceRetriesTextureRequest) {
+    RenderSceneWarnings warnings;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(warnings));
+    LogInstallScope installed(logs);
+    InstanceScene scene;
+    REQUIRE(scene.Begin(true));
+    FakeResources& resources = scene.rig.resources;
+    resources.Ensure(FirstTexture).textureState = TextureRenderState::Ready;
+    resources.refusedTexture = FirstTexture;
+    REQUIRE(scene.instance->SetTexture("Mask", FirstTexture));
+    REQUIRE(scene.Assign(scene.component, scene.instance));
+    for (int32 frame = 0; frame < 2; ++frame) {
+        const render::SceneChangeList* changes = scene.Build();
+        REQUIRE(changes != nullptr);
+        CHECK(changes->materialUpdates.IsEmpty());
+        REQUIRE(Accept(scene.rig));
+    }
+
+    (void)logs.Pump();
+    CHECK(warnings.count == 1 && resources.Ensure(FirstTexture).users == 0);
+    resources.refusedTexture = AssetId{};
+    const render::SceneChangeList* changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->materialUpdates.Size() == 1);
+    CHECK(changes->materialUpdates[0].textures[MaskRuntime].slot ==
+          resources.TextureSlot(FirstTexture));
+    scene.rig.connection->Commit(true);
+}
+
 // 두 컴포넌트가 한 인스턴스를 나누면 렌더 머티리얼은 하나다. 마지막 사용자가 놓으면 인스턴스를
 // 부모보다 먼저 지우고, 부모 자원은 lane 표지 뒤에 놓는다. SetMaterial은 인스턴스를 뺀다.
 TEST(WorldIntegration_RenderSceneMaterialInstanceSharedAndRemoved) {
@@ -396,8 +506,9 @@ TEST(WorldIntegration_RenderSceneMaterialInstanceSharedAndRemoved) {
     REQUIRE(Accept(scene.rig));
 
     // 남은 둘을 없앤다. 제거는 인스턴스, 부모 순이다.
-    REQUIRE(scene.rig.world->DestroyActor(otherActor));
+    // 부모를 직접 쓰는 쪽을 먼저 없애, 부모의 마지막 사용자가 인스턴스가 되게 한다.
     REQUIRE(scene.rig.world->DestroyActor(scene.actor));
+    REQUIRE(scene.rig.world->DestroyActor(otherActor));
     changes = scene.Build();
     REQUIRE(changes != nullptr);
     usize instanceAt = changes->materialRemoves.Size();

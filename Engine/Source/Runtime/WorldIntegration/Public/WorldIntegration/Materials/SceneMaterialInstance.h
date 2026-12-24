@@ -87,7 +87,10 @@ public:
     Result<void> SetBool(StringView name, bool value) noexcept;
     Result<void> SetBool(const material::ParameterKey& key, bool value) noexcept;
 
-    // 텍스처 에셋을 넣는다. 그 텍스처가 준비될 때까지 앞 값을 그린다. null이면 텍스처 없음이다.
+    // 텍스처 에셋을 넣는다. 그 텍스처가 준비될 때까지 앞 텍스처 에셋을 그린다(앞 값이 렌더
+    // 텍스처면 부모 값 — 주인이 곧 놓을 수 있다). null이면 텍스처 없음이고, 읽지 못한 텍스처도
+    // 텍스처 없음으로 그린다. 차원(2D·cube·volume·배열)은 부모의 텍스처와 같아야 한다 — 검사하지
+    // 않는다.
     Result<void> SetTexture(StringView name, AssetId texture) noexcept;
     Result<void> SetTexture(const material::ParameterKey& key, AssetId texture) noexcept;
 

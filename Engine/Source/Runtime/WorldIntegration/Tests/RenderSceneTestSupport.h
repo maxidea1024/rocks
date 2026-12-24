@@ -189,6 +189,10 @@ struct FakeResources final : public RenderSceneResources {
     }
 
     Result<void> AcquireTexture(AssetId texture) noexcept override {
+        if (!refusedTexture.IsNull() && texture == refusedTexture) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
         return Acquire(texture);
     }
 
@@ -300,6 +304,8 @@ struct FakeResources final : public RenderSceneResources {
     usize count = 0;
     // 요청을 거부할 SVT다(null이면 없음).
     AssetId refusedVolume{};
+    // null이 아니면 이 텍스처의 AcquireTexture를 OutOfMemory로 거부한다.
+    AssetId refusedTexture{};
     bool meshReady = true;
     uint32 sectionSlots[2] = {0, 1};
     // 이 LOD만 아직 준비되지 않았다(waitingLodFailed면 실패다).
