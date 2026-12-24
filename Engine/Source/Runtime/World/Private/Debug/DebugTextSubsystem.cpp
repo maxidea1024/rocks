@@ -47,7 +47,7 @@ Result<void> RegisterDebugTextSettings(config::ConfigContext& context) noexcept 
 }
 
 DebugTextSubsystem::DebugTextSubsystem(Allocator& allocator) noexcept
-    : allocator_(allocator), entries_(allocator) {
+    : allocator_(allocator), entries_(allocator), sourceBatch_(allocator), sources_(allocator) {
 }
 
 DebugTextSubsystem::~DebugTextSubsystem() noexcept = default;
@@ -76,35 +76,47 @@ Result<void> DebugTextSubsystem::Initialize(World& world) noexcept {
 void DebugTextSubsystem::Deinitialize(World& world) noexcept {
     (void)world;
     entries_.Clear();
+    sourceBatch_.Clear();
     world_ = nullptr;
 }
 
 void DebugTextSubsystem::OnTick(World& world, const TickContext& context) noexcept {
-    const uint64 frame = world.Clock().FrameIndex();
-    // 디버그 단일 스텝 프레임은 pause가 아니다(World::IsFramePaused).
-    const float elapsed = world.IsFramePaused() ? 0.0f : static_cast<float>(context.deltaSeconds);
+    (void)world;
+    (void)context;
+    RemoveExpired();
+}
+
+bool DebugTextSubsystem::IsExpired(const DebugTextEntry& entry) const noexcept {
+    if (!entry.baseActor.IsNull()) {
+        const Result<ActorState> state = world_->GetActorState(entry.baseActor);
+        if (!state || state.Value() == ActorState::PendingDestroy) {
+            return true;
+        }
+    }
+
+    if (entry.duration == DebugTextPersistent) {
+        return false;
+    }
+
+    const GameClock& clock = world_->Clock();
+    if (!entry.shown && entry.frame + DebugTextUnshownKeepFrames >= clock.FrameIndex()) {
+        return false;
+    }
+
+    // −1이 아닌 음수는 0과 같다(UE).
+    return clock.GameTimeSeconds() - entry.startSeconds >=
+           static_cast<double>(math::Max(entry.duration, 0.0f));
+}
+
+void DebugTextSubsystem::RemoveExpired() noexcept {
     usize kept = 0;
     for (usize index = 0; index < entries_.Size(); ++index) {
-        DebugTextEntry& entry = entries_[index];
-        if (!entry.baseActor.IsNull()) {
-            const Result<ActorState> state = world.GetActorState(entry.baseActor);
-            if (!state || state.Value() == ActorState::PendingDestroy) {
-                continue;
-            }
-        }
-
-        const bool aging = entry.shown || entry.frame + DebugTextUnshownKeepFrames < frame;
-        if (aging && entry.remainingSeconds != DebugTextPersistent) {
-            const float remaining = entry.remainingSeconds - elapsed;
-            if (remaining <= 0.0f) {
-                continue;
-            }
-
-            entry.remainingSeconds = remaining;
+        if (IsExpired(entries_[index])) {
+            continue;
         }
 
         if (kept != index) {
-            entries_[kept] = Move(entry);
+            entries_[kept] = Move(entries_[index]);
         }
 
         ++kept;
@@ -145,8 +157,18 @@ Result<void> DebugTextSubsystem::Add(const Vec3d& location, StringView text,
         worldLocation = origin.Value() + location;
     }
 
-    const Group group = FindGroup(options.baseActor);
-    if (const int32 limit = MaxPerActor(); limit > 0 && group.count >= static_cast<usize>(limit)) {
+    const int32 limit = MaxPerActor();
+    const auto isGroupFull = [limit](const Group& group) noexcept {
+        return limit > 0 && group.count >= static_cast<usize>(limit);
+    };
+    Group group = FindGroup(options.baseActor);
+    if (isGroupFull(group) || entries_.Size() >= DebugTextMaxEntries) {
+        // World Tick도 그리는 쪽도 없는 World에서는 여기서 지난 글자를 뺀다.
+        RemoveExpired();
+        group = FindGroup(options.baseActor);
+    }
+
+    if (isGroupFull(group)) {
         if (!warnedActorLimit_) {
             warnedActorLimit_ = true;
             Log::Warning(LogWorld,
@@ -179,9 +201,10 @@ Result<void> DebugTextSubsystem::Add(const Vec3d& location, StringView text,
     entry.color = options.color == DebugTextUnsetColor ? Color::White() : options.color;
     entry.fontScale = options.fontScale;
     entry.drawShadow = options.drawShadow;
-    entry.remainingSeconds = options.duration;
+    entry.duration = options.duration;
     entry.baseActor = options.baseActor;
     entry.frame = world_->Clock().FrameIndex();
+    entry.startSeconds = world_->Clock().GameTimeSeconds();
     const usize position = group.count > 0 ? group.first + group.count : entries_.Size();
     if (auto inserted = entries_.TryInsert(Move(entry), position); !inserted) {
         return inserted;
@@ -202,9 +225,47 @@ void DebugTextSubsystem::Clear() noexcept {
 }
 
 void DebugTextSubsystem::NoteShown() noexcept {
-    for (DebugTextEntry& entry : entries_) {
-        entry.shown = true;
+    if (world_ == nullptr) {
+        return;
     }
+
+    const double now = world_->Clock().GameTimeSeconds();
+    for (DebugTextEntry& entry : entries_) {
+        if (!entry.shown) {
+            entry.shown = true;
+            entry.startSeconds = now;
+        }
+    }
+
+    RemoveExpired();
+}
+
+Result<void> DebugTextSubsystem::AddSource(DebugTextSource& source) noexcept {
+    return sources_.Add(source);
+}
+
+Result<void> DebugTextSubsystem::RemoveSource(DebugTextSource& source) noexcept {
+    return sources_.Remove(source);
+}
+
+void DebugTextSubsystem::DrawSources(const DebugDrawView* view) noexcept {
+    sourceBatch_.Clear();
+#if ROCKS_DEBUG_DRAWING
+    if (view == nullptr) {
+        return;
+    }
+
+    sources_.ForEach(
+        [&](DebugTextSource& source) noexcept { source.DrawDebugText(*view, sourceBatch_); });
+    if (sourceBatch_.IsIncomplete() && !warnedSourceBatch_) {
+        warnedSourceBatch_ = true;
+        Log::Warning(LogWorld,
+                     "World {World}: some debug labels are not shown (at most {Limit} per view)",
+                     world_ != nullptr ? world_->Name() : StringView(""), DebugTextBatchMaxItems);
+    }
+#else
+    (void)view;
+#endif
 }
 
 DebugTextSubsystem::Group DebugTextSubsystem::FindGroup(ObjectHandle baseActor) const noexcept {

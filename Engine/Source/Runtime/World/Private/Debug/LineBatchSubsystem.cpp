@@ -82,37 +82,11 @@ bool LineBatchSubsystem::IsEmpty() const noexcept {
 }
 
 Result<void> LineBatchSubsystem::AddSource(DebugDrawSource& source) noexcept {
-    if (drawingSources_) {
-        return Result<void>::Failure(ErrorCode::WrongContext);
-    }
-
-    for (const DebugDrawSource* existing : sources_) {
-        if (existing == &source) {
-            return Result<void>::Failure(ErrorCode::AlreadyExists);
-        }
-    }
-
-    return sources_.TryPushBack(&source);
+    return sources_.Add(source);
 }
 
 Result<void> LineBatchSubsystem::RemoveSource(DebugDrawSource& source) noexcept {
-    if (drawingSources_) {
-        return Result<void>::Failure(ErrorCode::WrongContext);
-    }
-
-    for (usize index = 0; index < sources_.Size(); ++index) {
-        if (sources_[index] == &source) {
-            // 부르는 차례를 지킨다.
-            for (usize next = index + 1; next < sources_.Size(); ++next) {
-                sources_[next - 1] = sources_[next];
-            }
-
-            (void)sources_.TryPopBack();
-            return Result<void>::Success();
-        }
-    }
-
-    return Result<void>::Failure(ErrorCode::NotFound);
+    return sources_.Remove(source);
 }
 
 void LineBatchSubsystem::DrawSources(const DebugDrawView* view) noexcept {
@@ -122,12 +96,8 @@ void LineBatchSubsystem::DrawSources(const DebugDrawView* view) noexcept {
         return;
     }
 
-    drawingSources_ = true;
-    for (DebugDrawSource* source : sources_) {
-        source->DrawDebug(*view, sourceBatcher_);
-    }
-
-    drawingSources_ = false;
+    sources_.ForEach(
+        [&](DebugDrawSource& source) noexcept { source.DrawDebug(*view, sourceBatcher_); });
 #else
     (void)view;
 #endif

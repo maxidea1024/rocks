@@ -78,7 +78,9 @@ enum class TextWorldKind : uint8 {
     // 설정 문맥이 있어 CVar를 바꿀 수 있다.
     Configured,
     // DebugTextSubsystem이 없다.
-    WithoutTexts
+    WithoutTexts,
+    // 편집 World다(Tick 없이 UpdateEditorFrame으로 흐른다).
+    Editor
 };
 
 struct TextWorld {
@@ -92,6 +94,7 @@ struct TextWorld {
         WorldDesc desc;
         desc.name = "DebugText";
         desc.context = {0x54455854ull, 1};
+        desc.kind = kind == TextWorldKind::Editor ? WorldKind::Editor : WorldKind::Game;
         desc.timeStep = {FrameSeconds, MaxFrameSeconds, MaxFixedSteps};
         desc.subsystems = Span<const WorldSubsystemType>(
             subsystemTypes, kind == TextWorldKind::WithoutTexts ? 0 : 1);
@@ -99,7 +102,8 @@ struct TextWorld {
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (created) {
             world = Move(created.Value());
-            ready = registered && world->Initialize().IsOk() && world->BeginPlay().IsOk();
+            ready = registered && world->Initialize().IsOk() &&
+                    (kind == TextWorldKind::Editor || world->BeginPlay().IsOk());
         }
     }
 
@@ -207,7 +211,7 @@ TEST(DebugText_DefaultsAndOptions) {
     const DebugTextEntry& plain = texts.Texts()[0];
     CHECK(plain.text.View() == "Hello" && plain.location == Somewhere);
     CHECK(plain.color == Color::White() && plain.fontScale == 1.0f && !plain.drawShadow);
-    CHECK(plain.remainingSeconds == DebugTextPersistent && plain.baseActor.IsNull());
+    CHECK(plain.duration == DebugTextPersistent && plain.baseActor.IsNull());
     CHECK(!plain.shown && plain.frame == fixture.world->Clock().FrameIndex());
 
     DebugTextOptions options;
@@ -218,7 +222,7 @@ TEST(DebugText_DefaultsAndOptions) {
     REQUIRE(texts.Add(Somewhere, "Styled", options));
     const DebugTextEntry& styled = texts.Texts()[1];
     CHECK(styled.color == options.color && styled.fontScale == 1.5f && styled.drawShadow);
-    CHECK(styled.remainingSeconds == 2.0f);
+    CHECK(styled.duration == 2.0f);
 
     // 네 채널이 모두 0일 때만 흰색으로 바꾼다.
     options.color = Color(0, 0, 0, 0);
@@ -280,7 +284,7 @@ TEST(DebugText_GroupsStayTogether) {
     CHECK(texts.Texts().IsEmpty());
 }
 
-// 시간은 한 번 보인 뒤부터 준다. 아무리 짧아도 한 프레임은 보인다.
+// 시간은 처음 보인 때부터 잰다. 아무리 짧아도 한 번은 보인다.
 TEST(DebugText_LifetimeStartsWhenShown) {
     TextWorld fixture(TextWorldKind::Plain);
     REQUIRE(fixture.ready);
@@ -294,27 +298,29 @@ TEST(DebugText_LifetimeStartsWhenShown) {
     // Tick 밖에서 넣은 글자도 보이기 전에는 빠지지 않는다.
     REQUIRE(fixture.Tick());
     CHECK(Reads(texts, "0sn3p"));
-    CHECK(texts.Texts()[3].remainingSeconds == Frame * 3.0f);
     texts.NoteShown();
+    CHECK(Reads(texts, "s3p"));
     texts.NoteShown();
+    CHECK(Reads(texts, "s3p"));
     REQUIRE(fixture.Tick());
     CHECK(Reads(texts, "3p"));
-    CHECK(texts.Texts()[0].remainingSeconds == Frame * 2.0f);
-
-    // 보인 뒤에 새로 넣은 글자는 아직 줄지 않는다.
-    REQUIRE(texts.Add(Somewhere, "1", Lasting(0.0f)));
     REQUIRE(fixture.Tick());
-    CHECK(Reads(texts, "3p1"));
-    texts.NoteShown();
+    CHECK(Reads(texts, "3p"));
     REQUIRE(fixture.Tick());
     CHECK(Reads(texts, "p"));
+
+    // 앞 글자를 보인 뒤에 넣은 글자는 아직 보이지 않았다.
+    REQUIRE(texts.Add(Somewhere, "1", Lasting(0.0f)));
+    REQUIRE(fixture.Tick());
+    CHECK(Reads(texts, "p1"));
+    texts.NoteShown();
+    CHECK(Reads(texts, "p"));
     for (uint32 frame = 0; frame < 100; ++frame) {
-        texts.NoteShown();
         REQUIRE(fixture.Tick());
+        texts.NoteShown();
     }
 
     CHECK(Reads(texts, "p"));
-    CHECK(texts.Texts()[0].remainingSeconds == DebugTextPersistent);
 }
 
 // 그리는 쪽이 없는 World에서도 쌓이지 않는다.
@@ -323,37 +329,88 @@ TEST(DebugText_UnshownTextsExpire) {
     REQUIRE(fixture.ready && fixture.Tick());
     DebugTextSubsystem& texts = fixture.Texts();
     REQUIRE(texts.Add(Somewhere, "0", Lasting(0.0f)));
+    REQUIRE(texts.Add(Somewhere, "4", Lasting(static_cast<float>(FrameSeconds) * 4.0f)));
     REQUIRE(fixture.Tick());
-    CHECK(Reads(texts, "0"));
+    CHECK(Reads(texts, "04"));
+    REQUIRE(fixture.Tick());
+    CHECK(Reads(texts, "4"));
+    REQUIRE(fixture.Tick());
+    CHECK(Reads(texts, "4"));
     REQUIRE(fixture.Tick());
     CHECK(texts.Texts().IsEmpty());
 }
 
-// World가 멈추면 시간이 줄지 않는다. 한 번만 보일 글자는 멈춰 있어도 빠진다.
+// World가 멈추면 시간이 흐르지 않는다. 한 번만 보일 글자는 멈춰 있어도 빠진다.
 TEST(DebugText_PauseKeepsRemainingTime) {
     TextWorld fixture(TextWorldKind::Plain);
     REQUIRE(fixture.ready && fixture.Tick());
     DebugTextSubsystem& texts = fixture.Texts();
-    constexpr float Frame = static_cast<float>(FrameSeconds);
     fixture.world->SetPaused(true);
     REQUIRE(fixture.Tick());
-    REQUIRE(texts.Add(Somewhere, "2", Lasting(Frame * 2.0f)));
+    REQUIRE(texts.Add(Somewhere, "2", Lasting(static_cast<float>(FrameSeconds) * 2.0f)));
     REQUIRE(texts.Add(Somewhere, "0", Lasting(0.0f)));
-    texts.NoteShown();
     for (uint32 frame = 0; frame < 10; ++frame) {
-        REQUIRE(fixture.Tick());
+        texts.NoteShown();
         CHECK(Reads(texts, "2"));
+        REQUIRE(fixture.Tick());
     }
 
-    CHECK(texts.Texts()[0].remainingSeconds == Frame * 2.0f);
-    // 디버그 단일 스텝은 그 한 프레임만큼 준다.
+    // 디버그 단일 스텝은 그 한 프레임만큼 흐른다.
     REQUIRE(fixture.world->Clock().RequestSingleStep());
     REQUIRE(fixture.Tick() && fixture.Tick() && fixture.Tick());
-    REQUIRE(Reads(texts, "2"));
-    CHECK(texts.Texts()[0].remainingSeconds == Frame);
+    CHECK(Reads(texts, "2"));
     fixture.world->SetPaused(false);
     REQUIRE(fixture.Tick() && fixture.Tick());
     CHECK(texts.Texts().IsEmpty());
+}
+
+// 매 프레임 상한까지 다시 넣어도 앞 프레임의 글자와 겹쳐 세지 않는다.
+TEST(DebugText_RedrawnTextsFitTheLimitEveryFrame) {
+    WorldLogs logs;
+    REQUIRE(logs.started);
+    TextWorld fixture(TextWorldKind::Plain);
+    REQUIRE(fixture.ready);
+    DebugTextSubsystem& texts = fixture.Texts();
+    const uint32 before = logs.Warnings();
+    for (uint32 frame = 0; frame < 4; ++frame) {
+        for (int32 index = 0; index < DebugTextDefaultMaxPerActor; ++index) {
+            REQUIRE(texts.Add(Somewhere, "a", Lasting(0.0f)));
+        }
+
+        REQUIRE(fixture.Tick());
+        CHECK(texts.Texts().Size() == static_cast<usize>(DebugTextDefaultMaxPerActor));
+        texts.NoteShown();
+    }
+
+    CHECK(logs.Warnings() == before);
+}
+
+// 편집 World는 Tick이 없다. 보인 글자는 시간이 되면 빠지고, 보이지 않는 글자는 자리가 모자랄 때
+// 빠진다.
+TEST(DebugText_ExpiresInEditorWorlds) {
+    TextWorld fixture(TextWorldKind::Editor);
+    REQUIRE(fixture.ready);
+    DebugTextSubsystem& texts = fixture.Texts();
+    REQUIRE(texts.Add(Somewhere, "0", Lasting(0.0f)));
+    REQUIRE(texts.Add(Somewhere, "2", Lasting(static_cast<float>(FrameSeconds) * 2.0f)));
+    REQUIRE(fixture.world->UpdateEditorFrame(FrameSeconds));
+    texts.NoteShown();
+    CHECK(Reads(texts, "2"));
+    REQUIRE(fixture.world->UpdateEditorFrame(FrameSeconds));
+    texts.NoteShown();
+    CHECK(Reads(texts, "2"));
+    REQUIRE(fixture.world->UpdateEditorFrame(FrameSeconds));
+    texts.NoteShown();
+    CHECK(texts.Texts().IsEmpty());
+
+    constexpr int32 HalfLimit = DebugTextDefaultMaxPerActor / 2;
+    for (uint32 frame = 0; frame < 8; ++frame) {
+        for (int32 index = 0; index < HalfLimit; ++index) {
+            REQUIRE(texts.Add(Somewhere, "a", Lasting(0.0f)));
+        }
+
+        REQUIRE(fixture.world->UpdateEditorFrame(FrameSeconds));
+    }
 }
 
 // Actor가 사라지면 그 묶음만 빠지고, 파괴 대기 Actor에는 넣을 수 없다.
@@ -368,8 +425,9 @@ TEST(DebugText_LeavesWithItsActor) {
             texts.Add(Somewhere, "w", DebugTextOptions()));
     REQUIRE(fixture.world->DestroyActor(gone));
     CHECK(texts.Add(Somewhere, "h", On(gone)).Error() == ErrorCode::InvalidArgument);
-    REQUIRE(fixture.Tick() && fixture.Tick());
+    REQUIRE(fixture.Tick());
     CHECK(Reads(texts, "sw"));
+    REQUIRE(fixture.Tick());
     CHECK(texts.Add(Somewhere, "h", On(gone)).Error() == ErrorCode::InvalidArgument);
 }
 
@@ -471,7 +529,7 @@ TEST(DebugDraw_StringsReachTheList) {
     DrawDebugString(world, Somewhere, "b", Lasting(1.0f));
     DrawDebugString(world, Vec3d(platform::PlatformMath::Infinity<double>(), 0.0, 0.0), "c");
 #if ROCKS_DEBUG_DRAWING
-    CHECK(Reads(texts, "ab") && texts.Texts()[1].remainingSeconds == 1.0f);
+    CHECK(Reads(texts, "ab") && texts.Texts()[1].duration == 1.0f);
     DrawDebugString(world, Somewhere, "");
     CHECK(texts.Texts().IsEmpty());
     DrawDebugString(world, Somewhere, "a");

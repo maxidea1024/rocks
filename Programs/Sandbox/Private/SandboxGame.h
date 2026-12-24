@@ -20,7 +20,7 @@ struct SandboxGame {
     // 게임 World Subsystem 수(PhysicsWorldSubsystem·AudioWorldSubsystem·ComponentAssetLoader·
     // BodyMaterialResolverSubsystem — 물리 재질 override 해석·RenderSceneSubsystem·
     // NavigationWorldSubsystem)다.
-    static constexpr rocks::usize WorldSubsystemCount = 7;
+    static constexpr rocks::usize WorldSubsystemCount = 8;
 
     explicit SandboxGame(rocks::AssetId mesh = {}, const rocks::Transform& placement = {},
                          SandboxShowcase selected = SandboxShowcase::None, bool startTour = false,

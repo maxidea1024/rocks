@@ -7,7 +7,11 @@
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Core/TypeKey.h>
+#include <World/Debug/DebugDrawView.h>
+#include <World/Debug/DebugSourceList.h>
 #include <World/Debug/DebugText.h>
+#include <World/Debug/DebugTextBatch.h>
+#include <World/Debug/DebugTextSource.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -17,22 +21,25 @@ inline constexpr usize DebugTextMaxEntries = 4096;
 // 묶음(같은 Actor, 또는 Actor 없음) 하나의 기본 상한이다(UE
 // r.DebugSafeZone.MaxDebugTextStringsPerActor). CVar world.debug_text.max_per_actor로 바꾼다.
 inline constexpr int32 DebugTextDefaultMaxPerActor = 128;
-// 아무도 보여 주지 않은 글자의 시간이 줄기 시작할 때까지의 프레임 수다(그리는 쪽이 없는 World).
+// 아무도 보여 주지 않은 글자를 남겨 두는 프레임 수다. 이보다 오래되면 넣은 때부터 시간을
+// 잰다(그리는 쪽이 없는 World).
 inline constexpr uint64 DebugTextUnshownKeepFrames = 1;
 
 // World의 디버그 글자 목록이다(Docs/Design/EngineRuntime 45장 — UE AHUD의 DebugTextList). 게임
 // 코드는 보통 DebugDraw.h의 DrawDebugString을 쓴다. 엔진 없이 만든 World는 목록에 직접 넣는다:
 //   subsystems[0] = DebugTextSubsystem::Type();
 //
-// 그리는 쪽은 World Tick 뒤에 읽고 보였다고 알린다:
+// 그리는 쪽은 World Tick 뒤에 읽고, 모든 화면에 보인 다음 한 번 알린다:
 //   auto* texts = world.GetSubsystem<DebugTextSubsystem>();
 //   for (const DebugTextEntry& entry : texts->Texts()) { ... }
 //   texts->NoteShown();
 //
 // - 차례는 넣은 차례다. 다만 같은 묶음의 글자는 이어져 있다.
-// - 시간은 한 번 보인 뒤부터 게임 시간으로 준다. World가 멈추면 줄지 않는다. 아무도 보여 주지
-//   않으면 DebugTextUnshownKeepFrames 프레임 뒤부터 준다.
-// - Actor가 사라지거나 파괴 대기가 되면 다음 Tick에 그 묶음을 뺀다.
+// - 시간은 처음 보인 때부터 게임 시각으로 잰다. World가 멈추면 흐르지 않는다. 시간이 다 된 글자는
+//   NoteShown이 바로 빼므로, 매 프레임 다시 넣는 글자(duration 0)가 앞 프레임 것과 겹치지 않는다.
+//   World Tick이 없는 편집 World도 같다. 아무도 보여 주지 않으면 DebugTextUnshownKeepFrames 프레임
+//   뒤에 넣은 때부터 잰다.
+// - Actor가 사라지거나 파괴 대기가 되면 다음 Tick이나 NoteShown에 그 묶음을 뺀다.
 //
 // 스레드: World의 게임 스레드 전용이다.
 class ROCKS_WORLD_API DebugTextSubsystem final : public WorldSubsystem {
@@ -50,7 +57,7 @@ public:
         return true;
     }
 
-    // 멈춘 World에서도 한 번만 보일 글자와 사라진 Actor의 글자를 뺀다.
+    // 멈춘 World에서도 사라진 Actor의 글자를 뺀다.
     bool TickWhenPaused() const noexcept override {
         return true;
     }
@@ -68,13 +75,32 @@ public:
     // 모두 지운다(UE FlushDebugStrings).
     void Clear() noexcept;
 
-    // 지금 글자다. 다음 Add·Remove·Clear·World Tick까지 유효하다.
+    // 지금 글자다. 다음 Add·Remove·Clear·NoteShown·World Tick까지 유효하다.
     Span<const DebugTextEntry> Texts() const noexcept {
         return entries_.View();
     }
 
-    // 지금 글자를 모두 보여 주었다. 다음 Tick부터 시간이 준다. 한 프레임에 여러 번 불러도 같다.
+    // 지금 글자를 모든 화면에 보여 주었다. 처음 보인 글자는 지금부터 시간을 재고, 시간이 다 된
+    // 글자는 뺀다. 화면이 여럿이면 모두 그린 뒤 한 번 부른다.
     void NoteShown() noexcept;
+
+    // source를 view마다 부른다(Docs/Design/EngineRuntime 45.4절). 부르는 차례는 더한 차례다.
+    // source는 RemoveSource까지 살아 있어야 한다. 오류: 이미 있음(AlreadyExists), 공급자를 부르는
+    // 중(WrongContext), 할당 실패(OutOfMemory).
+    Result<void> AddSource(DebugTextSource& source) noexcept;
+    // 오류: 없음(NotFound), 공급자를 부르는 중(WrongContext).
+    Result<void> RemoveSource(DebugTextSource& source) noexcept;
+
+    // 앞 view의 글자를 비우고 모든 공급자를 view로 부른다. 그리는 쪽이 view마다 SourceBatch를 읽기
+    // 직전에 부른다. view가 null이면 비우기만 한다. World가 멈춰 있어도 부른다.
+    // ROCKS_DEBUG_DRAWING이 0이면 부르지 않는다. 상한이나 할당 실패로 빠진 글자는 World마다 한 번
+    // Warning이다.
+    void DrawSources(const DebugDrawView* view) noexcept;
+
+    // 마지막 DrawSources가 채운 글자다. 다음 DrawSources까지 유효하다.
+    const DebugTextBatch& SourceBatch() const noexcept {
+        return sourceBatch_;
+    }
 
 private:
     // 묶음의 자리다(없으면 count가 0).
@@ -83,6 +109,9 @@ private:
         usize count = 0;
     };
 
+    // 시간이 다 됐거나 Actor가 사라진 글자를 뺀다.
+    void RemoveExpired() noexcept;
+    bool IsExpired(const DebugTextEntry& entry) const noexcept;
     Group FindGroup(ObjectHandle baseActor) const noexcept;
     int32 MaxPerActor() const noexcept;
 
@@ -93,6 +122,9 @@ private:
     // 상한마다 한 번만 알린다.
     bool warnedActorLimit_ = false;
     bool warnedWorldLimit_ = false;
+    bool warnedSourceBatch_ = false;
+    DebugTextBatch sourceBatch_;
+    DebugSourceList<DebugTextSource> sources_;
 };
 
 } // namespace rocks

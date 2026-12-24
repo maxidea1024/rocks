@@ -1,12 +1,12 @@
 #pragma once
 
 #include <Base/Types.h>
-#include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/TypeKey.h>
 #include <World/Debug/DebugDrawSource.h>
 #include <World/Debug/DebugDrawView.h>
+#include <World/Debug/DebugSourceList.h>
 #include <World/Debug/LineBatcher.h>
 #include <World/World.h>
 
@@ -99,9 +99,7 @@ private:
     LineBatcher foregroundPersistent_;
     LineBatcher* batchers_[LineBatcherTypeCount];
     LineBatcher sourceBatcher_;
-    Array<DebugDrawSource*> sources_;
-    // 공급자를 부르는 중이다(목록을 바꾸지 않는다).
-    bool drawingSources_ = false;
+    DebugSourceList<DebugDrawSource> sources_;
 };
 
 } // namespace rocks
