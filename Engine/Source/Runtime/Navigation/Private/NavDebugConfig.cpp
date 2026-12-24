@@ -128,14 +128,6 @@ constinit CVar<bool> DrawInformationVar =
     cvar::Var("navigation.draw_information", false)
         .Help("Lists the settings and the state of the navigation mesh on the screen.");
 
-// 앞에서부터 등록하고 첫 오류에서 멈춘다.
-template <class... Vars>
-Result<void> RegisterAll(config::ConfigContext& context, Vars&... vars) noexcept {
-    Result<void> result = Result<void>::Success();
-    (void)((result = context.Register(vars), result.IsOk()) && ...);
-    return result;
-}
-
 } // namespace
 
 Result<void> RegisterNavDebugConfig(config::ConfigContext& context) noexcept {
@@ -144,13 +136,13 @@ Result<void> RegisterNavDebugConfig(config::ConfigContext& context) noexcept {
         return region;
     }
 
-    return RegisterAll(context, DrawVar, DrawAgentVar, DrawPolygonsVar, DrawBoundariesVar,
-                       DrawLinksVar, DrawFailedLinksVar, DrawPolygonEdgesVar, DrawTriangleEdgesVar,
-                       DrawTileBoundsVar, DrawRebuildingVar, DrawRebuiltTimeVar, DrawForbiddenVar,
-                       DrawBuildTimesVar, DrawGeometryVar, DrawElementsVar, DrawOffsetVar,
-                       DrawDistanceVar, DrawFillDistanceVar, DrawTileLabelsVar,
-                       DrawPolygonLabelsVar, DrawPolygonCostsVar, DrawPolygonFlagsVar,
-                       DrawPolygonAreasVar, DrawBuildTimeLabelsVar, DrawInformationVar);
+    return context.Register(DrawVar, DrawAgentVar, DrawPolygonsVar, DrawBoundariesVar, DrawLinksVar,
+                            DrawFailedLinksVar, DrawPolygonEdgesVar, DrawTriangleEdgesVar,
+                            DrawTileBoundsVar, DrawRebuildingVar, DrawRebuiltTimeVar,
+                            DrawForbiddenVar, DrawBuildTimesVar, DrawGeometryVar, DrawElementsVar,
+                            DrawOffsetVar, DrawDistanceVar, DrawFillDistanceVar, DrawTileLabelsVar,
+                            DrawPolygonLabelsVar, DrawPolygonCostsVar, DrawPolygonFlagsVar,
+                            DrawPolygonAreasVar, DrawBuildTimeLabelsVar, DrawInformationVar);
 }
 
 NavDebugConfig ReadNavDebugConfig(World& world) noexcept {

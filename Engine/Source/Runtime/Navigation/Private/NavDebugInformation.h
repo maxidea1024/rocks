@@ -29,9 +29,8 @@ struct NavDebugInformation {
     bool buildTimes = false;
 };
 
-// navMesh의 요약을 화면 줄로 넣고 빈 줄로 끝낸다. 시험이 부르려고 내보낸다.
-ROCKS_NAVIGATION_API void AddNavMeshInformation(const NavMesh& navMesh,
-                                                const NavDebugInformation& information,
-                                                DebugTextBatch& out) noexcept;
+// navMesh의 요약을 화면 줄로 넣고 빈 줄로 끝낸다.
+void AddNavMeshInformation(const NavMesh& navMesh, const NavDebugInformation& information,
+                           DebugTextBatch& out) noexcept;
 
 } // namespace rocks::navigation
