@@ -73,7 +73,7 @@ public:
 
     // 장치를 연다(아직 콜백 없음). callback은 Close까지 살아 있어야 한다. 오류: 장치 없음 NotFound,
     // 장치 점유 Busy, OS 접근 거부 PermissionDenied, 할당 실패 OutOfMemory, 그 밖 Unsupported
-    // (native 오류는 LastNativeError), iOS(모바일 세션 전) UnsupportedCapability.
+    // (native 오류는 LastNativeError).
     virtual Result<AudioCaptureFormat> Open(const AudioCaptureRequest& request,
                                             AudioCaptureCallback& callback) noexcept = 0;
     virtual Result<void> Start() noexcept = 0;

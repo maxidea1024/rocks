@@ -70,6 +70,8 @@ AudioEngineSubsystem::OpenCapture(const audio::AudioCaptureRequest& request,
         return Made::Failure(ErrorCode::OutOfMemory);
     }
 
+    opened.Value()->SetSuspended(suspended_);
+
     Log::Info(LogEngineAudio, "Audio capture opened: {Backend} {Channels} ch {Rate} Hz",
               opened.Value()->BackendName(), opened.Value()->Format().channels,
               opened.Value()->Format().sampleRate);

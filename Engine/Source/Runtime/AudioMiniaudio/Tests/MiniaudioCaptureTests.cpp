@@ -261,19 +261,13 @@ TEST(Audio_Miniaudio_CaptureNullStream) {
     CHECK(stream.State() == AudioCaptureState::Closed);
 }
 
-// 장치 backend 열거는 장치가 없어도(CI) 실패를 돌려줄 뿐 멈추지 않는다. iOS는 모바일 세션 전까지
-// UnsupportedCapability다.
+// 장치 backend 열거는 장치가 없어도(CI) 실패를 돌려줄 뿐 멈추지 않는다.
 TEST(Audio_Miniaudio_CaptureDeviceEnumerate) {
     SystemAllocator allocator;
     auto made = CreateMiniaudioCapture(allocator);
     REQUIRE(made);
     AudioDeviceInfo devices[8];
     auto listed = made.Value()->EnumerateDevices(Span<AudioDeviceInfo>(devices));
-    if (ROCKS_PLATFORM_IOS) {
-        CHECK(listed.Error() == ErrorCode::UnsupportedCapability);
-        return;
-    }
-
     if (listed) {
         const uint32 shown = listed.Value() < 8 ? listed.Value() : 8;
         for (uint32 index = 0; index < shown; ++index) {

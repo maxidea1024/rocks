@@ -229,7 +229,7 @@ TEST(Audio_Miniaudio_RegistryRespectsExistingFactory) {
     CHECK(registry.Factory() == &CreateMiniaudioOutput);
     CHECK(!RegisterMiniaudioOutput(registry));
     UnregisterMiniaudioOutput(registry);
-    CHECK(registry.Factory() == nullptr);
+    CHECK(registry.Factory() == nullptr && !registry.Focus());
 
     registry.SetFactory(&FakeFactory);
     CHECK(!RegisterMiniaudioOutput(registry));

@@ -90,10 +90,12 @@ void ExecuteMixModulators(void*, const SoundNodeContext& context) noexcept {
 
 const SoundNodeType ModulatorValueNode{"Sound.ModulatorValue", 1,
                                        &DescribeModulation,    &ModulationStateBytes,
-                                       &InitModulation,        &ExecuteModulatorValue};
+                                       &InitModulation,        &ExecuteModulatorValue,
+                                       &CopySoundNodeState};
 
 const SoundNodeType MixModulatorsNode{"Sound.MixModulators", 1,
                                       &DescribeModulation,   &ModulationStateBytes,
-                                      &InitModulation,       &ExecuteMixModulators};
+                                      &InitModulation,       &ExecuteMixModulators,
+                                      &CopySoundNodeState};
 
 } // namespace rocks::soundgraph::nodes

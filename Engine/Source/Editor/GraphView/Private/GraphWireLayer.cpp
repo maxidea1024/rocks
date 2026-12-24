@@ -3,6 +3,8 @@
 #include "GraphViewLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <UiCore/LineStyle.h>
 #include <UiCore/PaintList.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/UiTimer.h>
@@ -26,7 +28,7 @@ constexpr double WireFadeEndSeconds = GraphWireHoverFadeDelay + GraphWireHoverFa
 
 GraphWireLayer::GraphWireLayer(Allocator& allocator) noexcept
     : Element(allocator), wires_(allocator), previews_(allocator), painter_(allocator),
-      allocator_(allocator) {
+      ribbon_(allocator), allocator_(allocator) {
     // 연결선 적중은 캔버스가 한다(HitTestGraph).
     SetVisibility(ui::Visibility::HitTestInvisible);
 }
@@ -205,9 +207,49 @@ void GraphWireLayer::SetWireForm(const GraphWireForm& form) noexcept {
     InvalidatePaint();
 }
 
+void GraphWireLayer::SetActivitySource(GraphWireActivitySource&& source) noexcept {
+    activity_ = Move(source);
+    InvalidatePaint();
+}
+
 Result<void> GraphWireLayer::Arrange(const ui::Geometry& geometry) noexcept {
     SetGeometry(geometry);
     return Result<void>::Success();
+}
+
+Result<void> GraphWireLayer::PaintSignal(ui::PaintList& list, GraphWireEntry& wire,
+                                         Span<const float> history, int32 layer) const noexcept {
+    // hover 강조로 굵어진 선도 띠의 폭은 평소 두께에서 센다(UE — 재생 중에는 강조가 굵기를 바꾸지
+    // 않는다).
+    if (auto built =
+            BuildWireRibbon(wire.segments.points.View(), wire.start, history, wire.look.thickness,
+                            wire.look.thickness * (GraphWireSignalMaxScale - 1.0f), ribbon_);
+        !built) {
+        return built;
+    }
+
+    wire.paintedSignal = ribbon_.peak;
+    if (ribbon_.peak <= 0.0f) {
+        return Result<void>::Success();
+    }
+
+    const ui::Geometry& geometry = GetGeometry();
+    if (auto filled =
+            list.TryAddTriangles(geometry, ribbon_.triangles.View(), wire.painted.color, layer);
+        !filled) {
+        return filled;
+    }
+
+    // 삼각형 가장자리의 계단을 antialias 선으로 덮는다.
+    ui::LineStyle edge;
+    edge.color = wire.painted.color;
+    edge.thickness = GraphWireRibbonEdgeThickness;
+    edge.antialias = true;
+    if (auto upper = list.TryAddLines(geometry, ribbon_.upper.View(), edge, layer); !upper) {
+        return upper;
+    }
+
+    return list.TryAddLines(geometry, ribbon_.lower.View(), edge, layer);
 }
 
 Result<void> GraphWireLayer::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
@@ -224,12 +266,27 @@ Result<void> GraphWireLayer::OnPaint(ui::PaintList& list, int32 layer) const noe
         wire.painted = emphasis
                            ? ApplyWireEmphasis(wire.look, Emphasized(wire), darkFraction_, fraction)
                            : wire.look;
+        const GraphWireActivity activity =
+            activity_.IsBound() ? activity_.Execute(wire.edge) : GraphWireActivity{};
+        wire.painted = ApplyWireActivity(wire.painted, activity);
+        // 값을 보이는 동안 두께는 세기의 뜻이다. 강조는 색만 바꾼다(UE와 같다).
+        if (activity.kind != GraphWireActivityKind::None) {
+            wire.painted.thickness = wire.look.thickness;
+        }
+
+        wire.paintedSignal = 0.0f;
         if (auto painted =
                 painter_.Paint(list, geometry, wire.segments, wire.start, wire.end,
                                nodegraph::PinDirection::Output, nodegraph::PinDirection::Input,
                                form_, wire.painted, layer);
             !painted) {
             return painted;
+        }
+
+        if (activity.kind == GraphWireActivityKind::Signal) {
+            if (auto signal = PaintSignal(list, wire, activity.history, layer); !signal) {
+                return signal;
+            }
         }
     }
 

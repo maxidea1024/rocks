@@ -1,6 +1,6 @@
 # 세이브 게임
 
-상태: 개정 4(2026-12-23) — SV1–SV4 구현, SV5는 뼈대.
+상태: 개정 6(2026-12-23) — SV1–SV5 구현.
 
 게임 진행을 슬롯 파일에 저장하고 읽는 엔진 계층이다. Sparks의 `@save`([SL 15장](SparksLanguage/15-SaveAndData.ko.md), 연동 단계 EI7)와 C++ 게임이 함께 쓴다. [전체 계획](EngineImplementationPlan.ko.md) 10.3절의 SaveGame 항목을 구체화하며, 다르면 이 문서가 이긴다.
 
@@ -27,6 +27,7 @@ UE 5.8 소스로 확인했다(`GameplayStatics.cpp`, `SaveGameSystem.h`, `SaveGa
 | `ISaveGameSystem`·`FGenericSaveGameSystem` | `SaveSlotStore`·`FileSaveSlotStore` | 같은 분담이다. 플랫폼 저장소가 생기면 `SaveSlotStore`를 구현한다 |
 | `SaveGameToSlot`·`AsyncSaveGameToSlot`·`LoadGameFromSlot` 등 | `SaveGameSubsystem`의 함수 | 파일 입출력은 늘 비동기다. 게임 스레드를 막는 판은 두지 않는다(SV-D5) |
 | `FSaveGameHeader`(클래스 이름, 엔진 버전) | 파일 헤더(4절) | 클래스는 이름 대신 TypeId로 적고, 내용 해시를 더한다 |
+| `ULevelStreamingPersistenceManager`(`LevelStreamingPersistence` 플러그인) | `WorldSaveSubsystem` | 7절. 저장할 속성을 설정 목록으로 고르지 않고 SaveGame 표시로 고른다 |
 | `ULocalPlayerSaveGame` | 두지 않는다 | 하는 일(사용자 번호, 버전, 저장 중 여부)은 subsystem과 `SaveData`가 나눠 가진다 |
 | World 상태 저장 | `WorldSaveState`(7절) | UE 엔진 본체에는 없다. 전체 계획 10.3절이 요구한다 |
 
@@ -124,13 +125,70 @@ loading_ = saves->Load(registry, SaveSlot{"Main"}, {}, Move(onLoaded)).Value(); 
 
 ## 7. World 상태
 
-레벨에 놓인 Actor의 바뀐 상태를 저장하는 층이다. 세부는 SV5를 시작할 때 이 절에 확정하고, 여기서는 뼈대만 정한다.
+레벨에 놓인 Actor와 게임 중에 만든 Actor의 바뀐 상태를 저장하고 되돌리는 층이다. UE 대응은 `LevelStreamingPersistence` 플러그인의 `ULevelStreamingPersistenceManager`다. 게임이 쓰는 함수는 둘이다.
 
-- **식별:** 레벨에 놓인 Actor는 `World::GetEntityId`로 찾는다. 같은 레벨을 다시 열면 같은 값이다.
-- **담는 것:** SaveGame 표시가 있는 필드가 하나라도 있는 Actor와 Component의 그 필드, 게임 중 파괴한 배치 Actor의 식별자, 게임 중 prefab으로 만든 Actor의 원형 ID와 위치, 레벨 에셋 ID.
-- **적용 순서:** 레벨을 열고 `OnAwake` 전에 적용한다. 그래야 `on Enable`이 저장된 값을 본다(SL 15장의 예).
-- **Transform:** 저장 표시와 관계없이 게임 중 만든 Actor는 위치를 담는다. 배치 Actor는 Movable이고 상태를 저장하는 것만 담는다.
-- **스트리밍:** 아직 올라오지 않은 셀의 상태는 읽은 그대로 쥐고 있다가 셀이 올라올 때 적용한다. WorldStreaming WS4 뒤에 붙인다.
+~~~cpp
+// 저장: 지금 World의 상태를 저장 객체에 담는다. 그 다음은 보통의 저장이다.
+auto captured = worldSave->Capture(world, hero);    // WorldSaveSubsystem, 게임 스레드
+saves->Save(world.Objects(), heroHandle, SaveSlot{"Main"});
+
+// 불러오기: 다음에 여는 World에 줄 상태를 맡긴다. 에셋 로드가 끝나면 콜백이 온다.
+auto started = worldSaves->Restore(hero, callback);  // WorldSaveEngineSubsystem
+// 콜백에서: OpenWorld(map);
+~~~
+
+Sparks에서는 `Saves.CaptureWorld(hero)`와 `await Saves.RestoreWorld(hero)`다(8절의 규칙을 따른다).
+
+### 7.1 결정
+
+- **SV-D24 위치.** 새 모듈 `Engine/Source/Runtime/WorldSave`다(World 모듈에 수명 상태인 `enum class WorldState`가 이미 있어 이름을 가른다). World 모듈에는 좁은 접점 `WorldSaveSource` 하나만 둔다: 공개 전 객체에 값을 쓰는 함수, 깨우기 전에 지울 Actor인지와 루트를 놓을 자리를 묻는 함수, 파괴를 알리는 함수. LevelAssets와 Prefab은 World의 함수만 부르고 WorldSave를 모른다.
+- **SV-D25 담는 값.** SaveGame 표시가 있는 필드(Sparks의 `@save`)만 담는다. 그중에서도 **레벨이 준 값과 달라진 필드만** 담는다. 그래서 디자이너가 레벨이나 prefab의 값을 고치면, 플레이어가 바꾸지 않은 필드에는 새 값이 나온다(UE도 처음 값과 다른 것만 담는다). 비교 기준은 값을 되돌리기 전에 필드마다 구한 64비트 해시다. 표시가 있는 필드가 없는 타입은 아무 비용도 들지 않는다. 표시는 최상위 필드의 것만 보고, 표시가 있는 struct는 통째로 담는다(SaveData와 같다. UE는 멤버마다 다시 거른다). 되돌린 필드는 레벨이 준 값을 알 수 없으므로 레벨 값과 같아져도 계속 담는다.
+- **SV-D26 식별.** Actor는 `World::GetEntityId`, Component는 Actor에서부터의 이름 경로다. 배치 Actor, 배치 prefab, 레벨 인스턴스, 스트리밍 셀 모두 다시 열면 같은 값이다. 이름이 같은데 타입이 다르면 적용하지 않고 Warning을 남긴다. 게임이 지운 Component는 기록하지 않으므로 레벨과 함께 돌아오고, 게임이 붙인 Component는 담지 않는다.
+- **SV-D27 적용 자리.** 객체를 공개하기 전이다. 그래서 `OnRegister`, `OnAwake`, `on Enable`이 모두 저장된 값을 본다(SL 15장의 예). 이미 있는 세 자리에서 부른다: 레벨 본문의 Commit 전, prefab 생성의 override 적용 뒤, `World::SpawnActor`의 Commit 전. 변경 통지(`on X.Changed`)는 부르지 않는다. 로드와 같다.
+- **SV-D28 파괴.** 게임이 레벨이 준 Actor의 파괴를 요청하면(`DestroyActor`, 수명 만료) 그 식별자를 적는다. 레벨을 내리거나 World를 옮겨서 끝난 것은 적지 않는다. 다시 열 때는 깨우기 직전에 지우므로 그 Actor의 `OnAwake`도 `OnDestroy`도 돌지 않는다. 저장 표시가 있는 필드가 없는 Actor도 해당한다(부순 상자가 되살아나지 않는다). 레벨이 준 Actor인지는 World가 편입할 때 표시한다. 깨우거나 켜다가 실패해 되돌린 Actor와 그 때문에 함께 지워진 배치의 형제는 적지 않는다(다음에 다시 만든다). `OnAwake`에서 스스로를 파괴한 것은 게임이 지운 것이다. 스크립트가 요청해 단계 끝에 적용할 파괴(ERD104)도 담을 때는 이미 지운 것으로 본다(`World::CollectRequestedDestroys`).
+- **SV-D29 위치.** 레벨이 준 Actor는 루트가 Movable이고 저장 표시가 있는 필드가 하나라도 있을 때, 위치가 달라졌으면 루트의 World Transform을 담는다. 그래서 레벨 인스턴스를 옮긴 새 빌드에서도 옛 World 자리로 돌아온다. prefab 배치의 앵커는 지킬 수 있으면 지킨다. 부착 관계는 담지 않는다. 게임 중에 붙이거나 뗀 루트는 위치를 담지 않고 Warning을 남긴다(부착을 되살리지 않으므로 그 위치도 뜻이 없다). 새 빌드의 레벨이 루트를 붙이거나 Static으로 바꿔 자리를 되돌리지 못했으면 담은 자리를 그대로 이어 간다.
+- **SV-D30 게임 중에 만든 Actor.** Actor의 새 필드 `savesWithWorld`(기본 거짓)가 참인 것만 담는다. UE의 클래스 목록 설정 대신 Actor가 스스로 정한다. 표시 필드가 있다고 자동으로 담지 않는 까닭은 PlayerController나 Pawn처럼 게임 틀이 다시 만드는 Actor가 둘이 되기 때문이다. prefab으로 만든 것은 원형 에셋 ID, 인스턴스 Guid, 위치를, 클래스로 만든 것은 타입 ID, Entity ID, 위치를 담는다. 같은 Guid로 다시 만들면 Entity ID가 같으므로 값은 SV-D27과 같은 길로 들어간다.
+  - **prefab은 인스턴스째 다룬다.** 살아 있는 Actor 가운데 하나라도 켜져 있으면 인스턴스 전부를 담고, 게임이 지운 Actor는 지운 것으로 적는다. 어느 prefab의 인스턴스인지는 만들 때만 알 수 있으므로(`WorldSaveSource::OnPrefabSpawned`, 그 인스턴스의 hook보다 먼저) prefab 안에서 켜 두어야 한다. 만든 뒤에 켠 것은 Warning을 남기고 담지 않는다. 만들 때 준 override는 담지 않고 Warning을 남긴다.
+  - **맵 코드가 만든 것은 담지 않는다.** Play 전에 `MapDesc::populate`가 만든 Actor(출처가 Runtime이 아닌 것)와 prefab(`SpawnedPrefabInstance::byMapCode`)은 맵을 열 때마다 그 코드가 다시 만들므로, 담으면 둘이 된다. `savesWithWorld`를 켜 두었으면 담을 때 Warning을 한 번 남긴다.
+  - **되살린 것은 다시 담긴다.** 주 레벨의 것은 Play 전에 되살아나지만 맵 코드가 만든 것이 아니다. 클래스로 만든 것은 `SpawnParams::spawnedDuringPlay`로 원래의 출처(Runtime)와 목록(`Level::SpawnedActors`)에 돌려놓고, prefab은 되살리는 중(`IsRespawning`)이면 맵 코드의 것으로 보지 않는다. 그래서 불러온 게임을 다시 저장해도 빠지지 않는다.
+  - **값은 모두 담는다.** 비교할 레벨 값이 없으므로 저장 표시 필드 전부를 담는다. 게임이 붙인 Component(출처가 Runtime)는 뺀다.
+  - **위치는 루트마다 World 값이다.** 다시 만든 루트에 부모가 있으면 원형의 상대 값을 그대로 둔다. 클래스로 만든 것은 루트의 클래스 기본 자리를 곱하지 않는다(`SpawnParams::replacesRootTransform`). 부착과 소유자는 담지 않는다.
+  - **레벨.** 에셋 ID, 레벨 인스턴스 Guid, 셀 번호로 찾는다. 영구 레벨의 것은 주 레벨이 올라왔을 때 만든다. 에셋이 아닌 레벨의 것은 다시 찾을 수 없으므로 Warning을 남기고 담지 않는다. 셀 번호는 맵을 다시 쿠킹하면 바뀔 수 있다. 그러면 다른 셀이 올라올 때 저장된 자리에 나타난다. 늘 있어야 하는 것은 영구 레벨에 만든다(`SpawnParams`의 기본값이다).
+  - **다시 만드는 때.** 레벨의 본문과 배치가 모두 올라온 뒤, 레벨 스크립트보다 먼저다(`OnLevelReady`). 만드는 순서는 정하지 않는다. 만들지 못한 것은 Error를 남기고 상태에 그대로 두어 다음에 레벨이 올라올 때 다시 해 본다. 같은 ID의 Actor가 이미 있으면 있는 것을 두고 저장된 것을 버린다. 되살아나는 `OnAwake`가 스스로를 파괴하면 끝난 것으로 본다. 되살아나는 hook 안에서 담아도 그것이 빠지지 않고, 자리는 곧 놓일 자리다(`World::GetPendingRootWorld`). 되살아나다가 레벨을 내려 새로 담겼으면 옛 기록은 버린다.
+  - **에셋.** 레벨이 내려가 있는 동안 prefab을 lease로 상주시킨다. 그래서 다시 올라올 때 기다리지 않는다.
+- **SV-D31 저장 객체 안의 자리.** `SaveData`에 리플렉션 필드 `worldStates`를 둔다(레벨 에셋 ID와 byte의 목록 — 스크립트와 편집기에는 보이지 않는다). 리플렉션 배열의 길이에 상한(1,048,576)이 있으므로 큰 상태는 레벨이 같은 조각 여러 개로 나눠 담는다. 전체 크기는 저장 내용의 상한(64 MiB)만 받는다. `Capture`는 지금 주 레벨의 항목만 갈아 끼운다. 그래서 저장 하나가 맵 여러 개의 상태를 가진다. 주 레벨이 에셋이 아닌 World는 담지 못한다(`Unsupported`).
+- **SV-D32 되돌리기.** `WorldSaveEngineSubsystem::Restore`는 저장 객체의 `worldStates`를 복사해 두고 필요한 prefab 에셋을 미리 올린다. 끝나면 뒤 프레임의 시작에 콜백이 온다. 그 뒤 **처음 여는 World 하나**가 자기 주 레벨의 항목을 받는다. 항목이 없으면 평범하게 열린다. 이미 열린 World에는 적용하지 않는다. 그래서 준비를 마친 셀에 든 값이 낡는 일도 없다. 시작한 Actor의 값을 밖에서 바꾸면 `on Enable`이 본 값과 어긋난다(UE는 허용하지만 따르지 않는다).
+  - 받는 때는 주 레벨을 준비하기 시작할 때다(`OnMainLevelPreparing`). 준비한 맵을 버리고 다른 맵을 준비하면 그 맵의 것으로 다시 고른다. 맵을 열지 못하고 끝난 World는 상태를 돌려준다.
+  - 새 `Restore`는 앞선 것을 대신한다. 끝나지 않은 앞의 것은 `Cancelled`를 받는다. `CancelRestore`는 맡긴 것을 거둔다. 엔진이 끝나면 남은 것이 `Cancelled`를 받는다.
+  - 올리지 못한 prefab이 있어도 성공이다. Warning을 남기고, 만들 때 Error와 함께 기록을 지킨다(SV-D35).
+- **SV-D33 스트리밍.** 셀이나 레벨 인스턴스가 내려갈 때(`LevelChange::Removing`, Actor 파괴를 큐에 넣기 전) 그 레벨의 상태를 World 안에 담아 두고, 다시 올라올 때 적용한다. 저장 파일과 관계없이 늘 한다. 아직 올라오지 않은 셀의 상태는 읽은 byte 그대로 쥐고 있다가 `Capture` 때 그대로 다시 낸다. 게임 중에 만든 Actor는 자기 레벨과 함께 내려가고 올라온다. 값은 준비를 요청할 때가 아니라 적용하는 자리에서 찾는다. 셀을 낮출 때는 새 준비를 먼저 걸고 옛 레벨을 내리므로(WorldStreaming), 미리 복사하면 옛 값을 쓰게 된다. 준비만 끝난 셀을 버릴 때는 `Removing`이 오지 않고 담을 것도 없다. World가 끝날 때도 오지 않으므로, 끝나기 전에 담는 일은 게임이 부르는 `Capture`가 한다. EndPlay가 시작된 뒤의 `Capture`는 `ShuttingDown`이다. 게임이 만든 Actor가 이미 정리 대기라 담으면 저장에서 사라지기 때문이다. 앞서 담은 상태는 저장 객체에 남는다.
+- **SV-D34 클라이언트.** NetMode가 Client인 World에는 만들지 않는다(UE와 같다). 상태는 서버가 복제한다. NetMode는 Gameplay가 알고 World는 모르므로, 이 거르기는 Client로 도는 길이 생기는 NW 단계에서 넣는다.
+- **SV-D35 호환성.** 필드 하나하나는 5절의 정책을 따른다(모르는 필드 건너뛰기, 형 변환, `@formerly`). 클래스가 없거나 레벨에서 사라진 Actor의 기록은 버리지 않고 다음 `Capture`에 그대로 다시 담는다. 콘텐츠를 잠시 뺀 빌드로 저장해도 잃지 않는다. 기록이 계속 쌓이는 것을 막는 정리는 게임의 몫이고 `SaveData::RemoveWorldState(레벨 에셋 ID)`를 준다. 게임 중에 새 Guid로 올린 레벨 인스턴스는 다시 찾을 수 없는 기록을 남긴다. 상태를 이어 갈 인스턴스에는 늘 같은 Guid를 준다. 형이 바뀌어 쓰지 못한 필드는 되돌린 값으로 치지 않는다. 그래서 다음에 담을 때 레벨 값과 견준다.
+- **SV-D36 실패의 범위.** 객체 하나의 값이 틀리면 그 객체만 레벨이 준 값으로 남고 Error 로그 한 줄을 남긴다. 쓸 수 없는 그 값은 담아 둔 상태에서도 버린다. 레벨은 열린다. 상태 전체의 형식이 깨졌으면 `Restore`가 `CorruptData`, 더 새로운 형식이면 `Unsupported`다. 저장 표시 필드에 강한 객체 참조가 있으면 `Capture`가 그 객체를 건너뛰고 Error 로그를 남긴다(SV2의 거부와 같은 규칙). World 안의 객체는 `SoftEntityId`로 담는다.
+- **SV-D37 범위 보정.** SV-D20의 보정을 이 값에도 한다. Sparks 필드의 범위 밖 값은 `on Awake` 전에 가까운 경계로 고친다. World에 들어온 뒤 깨우기 전에(`OnActorArriving`) 되돌린 객체마다 `World::NotifySavedValuesRestored`로 알리고(클래스로 다시 만드는 Actor도 같다), ScriptWorld가 스크립트 host 접점(`ScriptObjectHost::OnSavedValuesRestored`)으로 받아 고친다. WorldSave는 스크립트를 모른다.
+
+### 7.2 형식
+
+`worldStates`의 byte 하나는 `RWST`, 형식 버전 u32, 그 뒤 세 목록이다. 목록은 Guid 순이라 같은 상태는 같은 byte다.
+
+| 목록 | 항목 |
+|---|---|
+| 지운 Actor | Entity ID |
+| 만든 것 | 인스턴스 Guid 또는 Entity ID, 종류 u8(1 클래스, 2 prefab), 타입 ID 또는 원형 에셋 ID, 레벨(인스턴스 Guid, 에셋 ID, 셀 번호 i32), 원점(prefab만), 지운 Actor 목록, 값 목록 |
+| 값 | Entity ID, 루트 유무 u8, 루트 위치(있으면), 객체마다 이름 경로·타입 ID·부분 Record |
+
+수와 길이는 u32 LE, Guid는 글자로 쓴 순서의 16 byte, 위치는 회전·이동·크기의 f64 LE 열 개다. 객체는 이름 경로와 타입 순이다. 클래스로 만든 것의 값 목록에는 자기 자신 하나만 있다.
+
+부분 Record는 `EncodeObjectRecord`(저장 표시가 없는 최상위 필드를 `skipFields`로 뺀다)의 결과에서 달라진 필드만 남긴 것이고, 적용은 `ApplyPartialRecord`다. 읽기는 모든 길이와 수를 확인하며 어긋나면 `CorruptData`다.
+
+### 7.3 하위 단계
+
+| 단계 | 내용 | 완료 기준 |
+|---|---|---|
+| SV5a | `WorldSaveSource` 접점, `WorldSaveSubsystem`, 배치 Actor와 배치 prefab의 값·위치·파괴, 레벨 내리고 올리기 | 레벨을 내렸다 올린 뒤 값, 파괴, hook이 본 값이 같음 |
+| SV5b | 형식, `SaveData::worldStates`, `Capture`·`Restore`, 보존과 `RemoveWorldState` | 형식 golden, 모든 byte 자르기에서 CorruptData, 파일을 거친 왕복 |
+| SV5c | `savesWithWorld`, prefab과 클래스로 만든 Actor의 재생성, 에셋 미리 올리기 | 같은 Entity ID로 되살아남, 셀과 함께 오르내림 |
+| SV5d | Sparks `Saves.CaptureWorld`·`RestoreWorld`, 범위 보정 | 실제 World에서 스크립트 왕복, 컴파일러 양성·음성 사례 |
 
 ## 8. Sparks
 
@@ -174,6 +232,8 @@ namespace Saves {
     fn Exists(slot: string): LoadRequest<bool>
     fn Delete(slot: string): LoadRequest<void>
     fn List(): LoadRequest<Array<string>>
+    fn CaptureWorld(data: SaveData): Result<void>
+    fn RestoreWorld(data: SaveData): LoadRequest<void>
 }
 ~~~
 
@@ -187,6 +247,8 @@ namespace Saves {
 | `Exists` | 저장이 있는지. 깨진 저장도 있는 것이다 |
 | `Delete` | 저장과 백업을 지운다. 없으면 할 일 없이 성공이다 |
 | `List` | 슬롯 이름 목록(소문자 이름 순). 읽을 수 없는 슬롯도 나온다 |
+| `CaptureWorld` | 지금 World의 상태를 `data`에 담는다(7절). 파일에는 쓰지 않는다 |
+| `RestoreWorld` | `data`의 World 상태를 다음에 여는 World에 맡긴다. 끝난 뒤 맵을 연다 |
 
 UE Blueprint의 `CreateSaveGameObject`, `LoadGameFromSlot`, `SaveGameToSlot`, `DoesSaveGameExist`, `DeleteGameInSlot`에 해당하고, `List`는 저장 고르기 화면을 위해 더했다. 저장 시각은 언어에 날짜 타입이 생길 때, 사용자 번호는 로컬 플레이어를 고르는 API가 생길 때 더한다. 그때까지 사용자 0을 쓴다.
 
@@ -202,6 +264,8 @@ UE Blueprint의 `CreateSaveGameObject`, `LoadGameFromSlot`, `SaveGameToSlot`, `D
 - **SV-D22 subsystem이 없을 때.** `SaveGameSubsystem`이 없는 실행(쿠킹, 레벨 편집, 도구)에서도 모듈은 링크된다. 부르면 요청이 바로 실패한 요청이고(`Failed`), Error 로그를 한 번 남긴다. `New`는 subsystem 없이도 된다.
 - **SV-D23 World가 끝날 때.** bridge는 World의 EndPlay가 끝난 뒤, Registry를 닫기 전에 루트를 놓는다(남은 루트가 있으면 Registry를 닫지 못한다). ScriptWorldSubsystem의 Deinitialize가 `ScriptRuntime::NotifyWorldEnding`으로 알린다. 끝나지 않은 읽기는 `SaveGameSubsystem`이 취소하고, 티켓은 handle을 놓을 때나 runtime이 닫힐 때 놓는다. 받아 둔 저장은 엔진이 끝까지 쓴다. 레벨을 옮기면 객체는 사라지므로 새 World의 service가 다시 읽는다. 저장이 읽기보다 먼저 줄에 섰으면 읽기는 그 내용을 본다(SV-D5).
 
+- **SV-D38 World 상태의 두 함수.** `CaptureWorld`는 기다릴 일이 없으므로 요청이 아니라 `Result<void>`다. 결과를 버리면 S0713이라 실패를 모르고 저장하는 코드가 나오지 않는다. 맵이 레벨 에셋이 아니면 `Unsupported`, World가 끝나는 중이거나 subsystem이 없으면 `Failed`다. 실패하면 저장 객체는 그대로다. 같은 단계에서 먼저 부른 `Destroy`도 지운 것으로 담긴다(SV-D28). `RestoreWorld`는 7절의 `Restore`이고, 상태가 깨졌으면 `LoadFailed`, 더 새로운 형식이면 `Unsupported`, 그 밖은 `Failed`다. 올린 상태는 요청 handle이나 World보다 오래 남는다(엔진 subsystem이 쥔다). 저장 객체 안의 상태를 그대로 쓰므로 파일을 다시 읽지 않는다. 두 함수에도 SV-D16의 문맥 규칙이 있다.
+
 ### 8.3 구현 자리
 
 | 모듈 | 하는 일 |
@@ -209,8 +273,8 @@ UE Blueprint의 `CreateSaveGameObject`, `LoadGameFromSlot`, `SaveGameToSlot`, `D
 | SparksCompiler | 언어 이름 `Saves`, 함수 표, SV-D16·D17 판정 |
 | SparksVm | 요청 결과에 값 없음과 Scalar 1칸을 더함(`VmLoadOutcome::kind`), host 함수 이름 |
 | ScriptRuntime | host 값 종류 `SaveRequest`, `ScriptHostValueOps::progress`(`LoadRequest.Progress`를 종류에 나눠 묻는다), `ClampEditRanges(object)`, World가 끝난다는 통지(`ScriptRuntimeListener::worldEnding`) |
-| 새 `Engine/Source/Runtime/ScriptSave` | `ScriptSaveBridge` — 요청 테이블, 객체 테이블, 언어 함수 여덟 개 |
-| ScriptGame·호스트 | `ScriptProgramBridges::saves`, `ScriptGameSubsystem`의 선택 의존, Tryout 엔진에 `SaveGameSubsystem` 추가(Sandbox는 Sparks 프로그램을 돌리지 않는다) |
+| 새 `Engine/Source/Runtime/ScriptSave` | `ScriptSaveBridge` — 요청 테이블, 객체 테이블, 언어 함수 열 개. World와 WorldSave에 의존한다 |
+| ScriptGame·호스트 | `ScriptProgramBridges::saves`와 `worldSaves`, `ScriptGameSubsystem`의 선택 의존, Tryout 엔진에 `SaveGameSubsystem` 추가(Sandbox는 Sparks 프로그램을 돌리지 않는다) |
 | SparksTestHost | 메모리 저장소로 같은 규칙을 흉내 내 언어 시험을 돌린다 |
 
 ## 9. 단계
@@ -221,12 +285,14 @@ UE Blueprint의 `CreateSaveGameObject`, `LoadGameFromSlot`, `SaveGameToSlot`, `D
 | SV2 객체 | `SaveData`, 객체 ↔ byte, 호환성 정책, 데이터 버전 | 5절 표의 행마다 시험, 할당 실패 전부 |
 | SV3 subsystem | `SaveGameSubsystem`, `SaveTicket`, 요청 줄, 완료 전달, 종료 처리, 저장 폴더 설정 | 순서와 종료를 gate로 고정한 시험, 저장 직후 읽기가 새 값을 봄 |
 | SV4 Sparks | `Saves` 이름, bridge 모듈, 범위 보정, 가이드 예제 | 컴파일러 양성·음성 사례, 실제 World에서 왕복 |
-| SV5 World 상태 | 7절 | 배치 Actor의 값, 파괴, 생성이 레벨을 다시 연 뒤 같음 |
+| SV5 World 상태 | 7절(하위 단계 SV5a–SV5d는 7.3절) | 배치 Actor의 값, 파괴, 생성이 레벨을 다시 연 뒤 같음 |
 
-SV1–SV4가 EI7의 `@save`를 끝낸다. SV5는 그 다음이고, 셀 단위 적용만 WorldStreaming을 기다린다.
+SV1–SV4가 EI7의 `@save`를 끝낸다. SV5는 그 다음이다.
 
 ## 10. 개정
 
+- 개정 6(2026-12-23): SV5 구현 — 큰 상태를 조각으로 나눔, `RemoveWorldState`, prefab은 인스턴스째 담음, 받는 때는 주 레벨을 준비할 때, 끝나는 World는 담지 않음, 형식 세부, Sparks `CaptureWorld`·`RestoreWorld`(SV-D38), 범위 보정의 접점. 리뷰 반영 — 만들기 되돌림은 파괴로 적지 않음, 미룬 파괴도 지운 것으로 담음, hook 안에서 담기, 형이 바뀐 필드, 되돌리지 못한 자리.
+- 개정 5(2026-12-23): SV5 확정 — 새 모듈 WorldSave, 달라진 값만 담기, 공개 전 적용, 파괴 기록, 게임 중 만든 Actor, 스트리밍(SV-D24–D37).
 - 개정 4(2026-12-23): SV4 확정 — `Saves`의 함수 여덟 개와 규칙(SV-D15–D23), 저장 객체의 수명, 범위 보정의 자리.
 - 개정 3(2026-12-23): SV3 리뷰 반영 — 끝나는 Registry로의 읽기 거부, 종료 때 남은 읽기는 늘 Cancelled, NotFound는 "저장이 없음"에만, 저장 표시를 뺀 필드는 건너뜀(`TransientFieldPolicy`), 마이그레이션 없이 올린 버전은 DependencyFailed, 파일 시스템의 Unsupported를 모든 연산에서 IoError로 바꿈.
 - 개정 2(2026-12-22): SV1·SV2 리뷰 반영 — 새 엔진의 저장은 덮지 않음(SV-D14), 미등록 클래스는 DependencyFailed. SV3 세부 — 결과는 티켓과 콜백으로 전달(SV-D13), 저장소 상태 로그(SV-D12), subsystem 전용 IO 스레드, 종료 전 마지막 저장, `save.directory`.

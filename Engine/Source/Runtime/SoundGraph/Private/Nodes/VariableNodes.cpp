@@ -128,14 +128,36 @@ void ExecuteVariableDelayed(void* state, const SoundNodeContext& context) noexce
                      static_cast<uint8*>(state) + VariableDelayedBufferOffset);
 }
 
+// 배열 변수의 버퍼를 옮기고 원소가 가리키는 앞 소유물을 쥔다(3.60b절). 버퍼는 채운 수를 모르므로
+// 전부 본다(안 쓴 칸은 null이거나 앞 원소다).
+void HoldVariableArray(const SoundNodeCarry& carry, usize offset) noexcept {
+    if (VariableArrayBytes(*carry.settings) != 0) {
+        carry.HoldElements(
+            SoundArrayElementType(static_cast<SoundPinType>(carry.settings->ints[0])),
+            static_cast<const uint8*>(carry.to) + offset, MaxSoundGraphArray);
+    }
+}
+
+void CarryVariableStore(SoundNodeCarry& carry) noexcept {
+    carry.CopyState();
+    HoldVariableArray(carry, 0);
+}
+
+void CarryVariableDelayed(SoundNodeCarry& carry) noexcept {
+    carry.CopyState();
+    HoldVariableArray(carry, VariableDelayedBufferOffset);
+}
+
 } // namespace
 
 const SoundNodeType VariableStoreNode{"Sound.VariableStore",  1,
                                       &DescribeVariableStore, &VariableStoreStateBytes,
-                                      &InitVariableStore,     &ExecuteVariableStore};
+                                      &InitVariableStore,     &ExecuteVariableStore,
+                                      &CarryVariableStore};
 
 const SoundNodeType VariableDelayedNode{"Sound.VariableDelayed",  1,
                                         &DescribeVariableDelayed, &VariableDelayedStateBytes,
-                                        &InitVariableDelayed,     &ExecuteVariableDelayed};
+                                        &InitVariableDelayed,     &ExecuteVariableDelayed,
+                                        &CarryVariableDelayed};
 
 } // namespace rocks::soundgraph::nodes

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Move.h>
+#include <SoundGraph/SoundGraphCarry.h>
 #include <SoundGraph/SoundGraphTypes.h>
 
 // 이 빌드의 노드 종류 목록이다(Docs/Design/AudioSystem 3.57.A — 단계별로 늘어난다). 등록 표는

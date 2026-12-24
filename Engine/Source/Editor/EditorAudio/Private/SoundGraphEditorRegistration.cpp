@@ -4,6 +4,7 @@
 
 #include "SoundGraphEditorRegistration.h"
 
+#include "AudioAssetCreate.h"
 #include "EditorAudioLog.h"
 #include "SoundGraphEditorCreate.h"
 #include "SoundGraphEditorVisuals.h"
@@ -18,7 +19,6 @@
 #include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <EditorAudio/SoundGraphEditorIds.h>
-#include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
@@ -57,7 +57,7 @@ constexpr TextLiteral PatchEditorText =
 constexpr uint32 WindowWidth = 1000;
 constexpr uint32 WindowHeight = 600;
 // 기본 배치가 바뀌면 올린다. 저장한 옛 배치를 버린다.
-constexpr uint32 LayoutVersion = 2;
+constexpr uint32 LayoutVersion = 3;
 
 constexpr TextLiteral CommandCategoryText =
     Loc("SoundGraphEditor.Commands.Category", "Sound Graph Editor");
@@ -88,17 +88,46 @@ constexpr CommandRow CommandRows[] = {
     {SoundGraphEditorRefreshPatchNodesCommand,
      Loc("SoundGraphEditor.Commands.RefreshPatchNodes", "Refresh Patch Nodes"),
      Loc("SoundGraphEditor.Commands.RefreshPatchNodesToolTip",
-         "Updates the pins of patch nodes to match their patches.")}};
+         "Updates the pins of patch nodes to match their patches.")},
+    {SoundGraphEditorAnimateWiresCommand,
+     Loc("SoundGraphEditor.Commands.AnimateWires", "Animate Wires"),
+     Loc("SoundGraphEditor.Commands.AnimateWiresToolTip",
+         "Shows sound levels and values on the wires while the graph plays.")},
+    {SoundGraphEditorShowMeterCommand, Loc("SoundGraphEditor.Commands.ShowMeter", "Meter"),
+     Loc("SoundGraphEditor.Commands.ShowMeterToolTip",
+         "Shows the level of each channel in the Analyzers tab.")},
+    {SoundGraphEditorShowOscilloscopeCommand,
+     Loc("SoundGraphEditor.Commands.ShowOscilloscope", "Oscilloscope"),
+     Loc("SoundGraphEditor.Commands.ShowOscilloscopeToolTip",
+         "Shows the waveform in the Analyzers tab.")},
+    {SoundGraphEditorShowSpectrumCommand, Loc("SoundGraphEditor.Commands.ShowSpectrum", "Spectrum"),
+     Loc("SoundGraphEditor.Commands.ShowSpectrumToolTip",
+         "Shows the level of each frequency in the Analyzers tab.")},
+    {SoundGraphEditorShowLoudnessCommand, Loc("SoundGraphEditor.Commands.ShowLoudness", "Loudness"),
+     Loc("SoundGraphEditor.Commands.ShowLoudnessToolTip",
+         "Shows the perceived loudness in the Analyzers tab.")},
+    {SoundGraphEditorShowVectorscopeCommand,
+     Loc("SoundGraphEditor.Commands.ShowVectorscope", "Vectorscope"),
+     Loc("SoundGraphEditor.Commands.ShowVectorscopeToolTip",
+         "Shows the left channel against the right channel in the Analyzers tab.")},
+    {SoundGraphEditorShowSpectrogramCommand,
+     Loc("SoundGraphEditor.Commands.ShowSpectrogram", "Spectrogram"),
+     Loc("SoundGraphEditor.Commands.ShowSpectrogramToolTip",
+         "Shows the level of each frequency over time in the Analyzers tab.")}};
 
 constexpr ui::VectorImageKey RefreshPatchNodesIcon =
     ui::VectorImageKey::FromPath("SoundGraphEditor/RefreshPatchNodes");
+
+constexpr ui::VectorImageKey AnalyzersIcon =
+    ui::VectorImageKey::FromPath("SoundGraphEditor/Analyzers");
+constexpr TextLiteral AnalyzersText = Loc("SoundGraphEditor.ToolBar.Analyzers", "Analyzers");
+constexpr TextLiteral AnalyzersToolTipText =
+    Loc("SoundGraphEditor.ToolBar.AnalyzersToolTip", "Choose what the Analyzers tab shows");
 
 constexpr TextLiteral WiresText = Loc("SoundGraphEditor.ToolBar.Wires", "Wires");
 constexpr TextLiteral WiresToolTipText =
     Loc("SoundGraphEditor.ToolBar.WiresToolTip", "Choose how wires are drawn");
 
-constexpr TextLiteral CreateFailedText =
-    Loc("SoundGraphEditor.CreateFailed", "{Name} could not be created");
 constexpr TextLiteral StaleGraphsText =
     Loc("SoundGraphEditor.StaleGraphs", "Save these sound graphs again to use the changed patch");
 constexpr TextLiteral StaleGraphsMoreText =
@@ -189,9 +218,62 @@ Result<void> AddWiresMenu(MenuRegistry& menus, const MenuOwnerToken& owner) noex
         return added;
     }
 
-    return menus.AddEntry(
-        owner, SoundGraphEditorWiresMenuName, SoundGraphEditorWireShapeSection,
-        CommandEntry("LineWires", SoundGraphEditorLineWiresCommand, {}, ui::MenuCheckKind::Radio));
+    if (auto added =
+            menus.AddEntry(owner, SoundGraphEditorWiresMenuName, SoundGraphEditorWireShapeSection,
+                           CommandEntry("LineWires", SoundGraphEditorLineWiresCommand, {},
+                                        ui::MenuCheckKind::Radio));
+        !added) {
+        return added;
+    }
+
+    return menus.AddEntry(owner, SoundGraphEditorWiresMenuName, SoundGraphEditorWireActivitySection,
+                          CommandEntry("AnimateWires", SoundGraphEditorAnimateWiresCommand, {},
+                                       ui::MenuCheckKind::Check));
+}
+
+Result<void> AddAnalyzersMenu(MenuRegistry& menus, const MenuOwnerToken& owner) noexcept {
+    if (auto added = menus.AddSection(owner, SoundGraphEditorToolBarName,
+                                      {.name = SoundGraphEditorAnalyzersSection});
+        !added) {
+        return added;
+    }
+
+    if (auto added = menus.AddEntry(
+            owner, SoundGraphEditorToolBarName, SoundGraphEditorAnalyzersSection,
+            {.kind = MenuEntryKind::SubMenu,
+             .name = "Analyzers",
+             .label = Text(AnalyzersText),
+             .action = {.icon = AnalyzersIcon, .toolTip = Text(AnalyzersToolTipText)},
+             .subMenu = SoundGraphEditorAnalyzersMenuName});
+        !added) {
+        return added;
+    }
+
+    if (auto added = menus.RegisterMenu(owner, SoundGraphEditorAnalyzersMenuName); !added) {
+        return added;
+    }
+
+    struct Row {
+        StringView name;
+        Guid command;
+    };
+
+    constexpr Row Rows[] = {{"Meter", SoundGraphEditorShowMeterCommand},
+                            {"Loudness", SoundGraphEditorShowLoudnessCommand},
+                            {"Oscilloscope", SoundGraphEditorShowOscilloscopeCommand},
+                            {"Vectorscope", SoundGraphEditorShowVectorscopeCommand},
+                            {"Spectrum", SoundGraphEditorShowSpectrumCommand},
+                            {"Spectrogram", SoundGraphEditorShowSpectrogramCommand}};
+    for (const Row& row : Rows) {
+        if (auto added = menus.AddEntry(
+                owner, SoundGraphEditorAnalyzersMenuName, SoundGraphEditorAnalyzersSection,
+                CommandEntry(row.name, row.command, {}, ui::MenuCheckKind::Check));
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -222,6 +304,7 @@ Result<void> SoundGraphEditorRegistration::Register(const Shell& shell,
     commands_ = &shell.commands;
     notifications_ = &shell.notifications;
     player_ = &shell.player;
+    preferences_.Attach(shell.extensions);
     Result<void> registered = RegisterCommands(shell, lease);
     if (registered) {
         registered = RegisterToolBars(shell.menus, lease);
@@ -267,6 +350,7 @@ void SoundGraphEditorRegistration::Release() noexcept {
     commands_ = nullptr;
     notifications_ = nullptr;
     player_ = nullptr;
+    preferences_.Detach();
 }
 
 void SoundGraphEditorRegistration::ReleaseNodes() noexcept {
@@ -345,7 +429,11 @@ Result<void> SoundGraphEditorRegistration::RegisterToolBars(MenuRegistry& menus,
         }
     }
 
-    return AddWiresMenu(menus, menuOwner_);
+    if (auto added = AddWiresMenu(menus, menuOwner_); !added) {
+        return added;
+    }
+
+    return AddAnalyzersMenu(menus, menuOwner_);
 }
 
 Result<void> SoundGraphEditorRegistration::RegisterEditor(SoundGraphEditorKind kind,
@@ -512,6 +600,7 @@ SoundGraphEditorRegistration::Make(SoundGraphEditorKind kind,
                                    .nodes = nodes_.Get(),
                                    .visuals = visuals_,
                                    .player = player_,
+                                   .preferences = &preferences_,
                                    .kinds = kinds_,
                                    .notifications = notifications_,
                                    .generic = commands_->FindSet(GenericCommandSetName),
@@ -632,40 +721,23 @@ Result<void> SoundGraphEditorRegistration::EnsureNodes(NamePool* names) noexcept
 }
 
 Result<AssetId> SoundGraphEditorRegistration::Create(const AssetCreateArgs& args) noexcept {
-    EditorAssetSession* session = extensions_ != nullptr ? extensions_->AssetSession() : nullptr;
-    if (session == nullptr || !session->IsOpen()) {
-        Log::Error(LogEditorAudio,
-                   "'{Path}' could not be created without an open editor asset session", args.path);
+    if (extensions_ == nullptr) {
         return Result<AssetId>::Failure(ErrorCode::NotReady);
     }
 
-    AssetOperationReport report(allocator_);
-    Result<void> created = EnsureNodes(session->Packages().Registry().Names());
-    if (created) {
-        const nodegraph::NodeTypeRegistry* registry = &nodes_->Registry();
-        const TypeId type = args.type;
-        created =
-            session->CreateAsset(args.path, type,
-                                 AssetCreateInitializer::CreateLambda(
-                                     [registry, type](const AssetCreateInitArgs& init) noexcept {
-                                         return FillNewSoundGraph(*registry, type, init);
-                                     }),
-                                 report);
-    }
+    const TypeId type = args.type;
+    return CreateAudioAsset(allocator_, *extensions_, *notifications_, args,
+                            AssetCreateInitializer::CreateLambda(
+                                [this, type](const AssetCreateInitArgs& init) noexcept {
+                                    // 노드 등록부는 첫 창이나 첫 만들기 때 만든다.
+                                    const Result<void> ready =
+                                        EnsureNodes(init.packages.Registry().Names());
+                                    if (!ready) {
+                                        return Result<void>::Failure(ready.Error());
+                                    }
 
-    if (created) {
-        return Result<AssetId>::Success(report.id);
-    }
-
-    Log::Error(LogEditorAudio, "'{Path}' could not be created ({Error}, {Diagnostic})", args.path,
-               ErrorCodeName(created.Error()), AssetDiagnosticName(report.diagnostic.code));
-    ui::NotificationInfo info(allocator_);
-    info.text = Text::Format(CreateFailedText, {{"Name", Text::FromValue(args.path)}});
-    info.subText = Text::FromValue(ErrorCodeName(created.Error()));
-    info.defaultState = ui::NotificationCompletionState::Fail;
-    (void)notifications_->AddShowLogLink(info);
-    (void)notifications_->Add(Move(info));
-    return Result<AssetId>::Failure(created.Error());
+                                    return FillNewSoundGraph(nodes_->Registry(), type, init);
+                                }));
 }
 
 } // namespace rocks::editor
