@@ -17,7 +17,10 @@
 | ACM6e | Sparks 노출(6.11절) | ACM6c |
 | ACM7 | root motion(8.3절): `RootMotionMode`, 레이어를 지나는 가중, `IRootMotionProvider`, `CharacterMovement`(EngineRuntime 35.16절), 그 밖의 Actor | ACM6d |
 | ACM8 | 필요한 것만 평가(7.2절): 가려진 바탕과 레이어 건너뛰기, 가지 레이어는 가지와 조상 본만 | ACM6b |
-| ACM9 | UnrealExchange로 UE montage와 스켈레톤의 슬롯 그룹 가져오기 | ACM1 |
+| ACM9a | UnrealExchange([21장](../UnrealExchange/21-AnimationComposition.ko.md)): 스켈레톤 슬롯 그룹 임포트 | ACM1 |
+| ACM9b | `CurveFloat` 추출과 임포트 | 없음 |
+| ACM9c | UE 플러그인의 montage 추출 | 없음 |
+| ACM9d | 컴포지션 임포트 서비스와 교환 임포터 | ACM9a–c |
 | ACM10 | Strata 편집기 | ACM6b, 레벨 밖 미리 보기 화면 |
 | ACM11a | 관성 블렌드, 본별 블렌드(Blend Profile) | ACM6b |
 | ACM11b | 시간 늘이기(Time Stretch Curve) | ACM2b |

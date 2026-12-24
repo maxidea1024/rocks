@@ -46,13 +46,15 @@ Result<Name> Intern(AssetImportContext& context, NamePool& names, StringView tex
 // 명세를 Name 값으로 바꾼 것이다(출력을 쓰기 전에 모두 만든다).
 struct InternedSpec {
     explicit InternedSpec(Allocator& allocator) noexcept
-        : bones(allocator), virtualBones(allocator), sockets(allocator), curves(allocator) {
+        : bones(allocator), virtualBones(allocator), sockets(allocator), curves(allocator),
+          slotGroups(allocator) {
     }
 
     BoneHierarchy bones;
     Array<VirtualBone> virtualBones;
     Array<BoneSocket> sockets;
     Array<SkeletonCurveInfo> curves;
+    Array<AnimationSlotGroup> slotGroups;
 };
 
 Result<void> InternBones(AssetImportContext& context, NamePool& names,
@@ -192,6 +194,64 @@ Result<void> InternCurves(AssetImportContext& context, NamePool& names,
     return Result<void>::Success();
 }
 
+// 슬롯은 모든 그룹을 통틀어 유일하다(ValidateSkeleton과 같은 규칙).
+bool HasSlot(Span<const AnimationSlotGroup> groups, Name slot) noexcept {
+    for (const AnimationSlotGroup& group : groups) {
+        if (group.slots.Contains(slot)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 이름이 겹치는 명세는 여기서 거부한다. 재임포트 병합이 겹침을 지워 새 임포트와 다르게 받아들이지
+// 않게 한다.
+Result<void> InternSlotGroups(AssetImportContext& context, NamePool& names,
+                              const SkeletonImportSpec& spec, Allocator& allocator,
+                              Array<AnimationSlotGroup>& out) noexcept {
+    if (auto reserved = out.TryReserve(spec.slotGroups.Size()); !reserved) {
+        return Failed(context, reserved);
+    }
+
+    for (usize index = 0; index < spec.slotGroups.Size(); ++index) {
+        const SkeletonImportSlotGroup& source = spec.slotGroups[index];
+        auto name = Intern(context, names, source.name, index);
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        for (const AnimationSlotGroup& earlier : out) {
+            if (earlier.name == name.Value()) {
+                return Invalid(context, index);
+            }
+        }
+
+        AnimationSlotGroup group(allocator);
+        group.name = name.Value();
+        if (auto reserved = group.slots.TryReserve(source.slots.Size()); !reserved) {
+            return Failed(context, reserved);
+        }
+
+        for (StringView text : source.slots) {
+            auto slot = Intern(context, names, text, index);
+            if (!slot) {
+                return Result<void>::Failure(slot.Error());
+            }
+
+            if (group.slots.Contains(slot.Value()) || HasSlot(out.View(), slot.Value())) {
+                return Invalid(context, index);
+            }
+
+            (void)group.slots.TryPushBack(slot.Value());
+        }
+
+        (void)out.TryPushBack(Move(group));
+    }
+
+    return Result<void>::Success();
+}
+
 // existing에 이름(Name 비교)이 같은 항목이 없는 added 소켓만 뒤에 더한다(재임포트 편집 보존).
 Result<void> AppendMissingSockets(Array<BoneSocket>& existing, Array<BoneSocket>& added) noexcept {
     const usize before = existing.Size();
@@ -261,6 +321,54 @@ Result<void> MergeCurves(Array<SkeletonCurveInfo>& existing,
     return Result<void>::Success();
 }
 
+void RemoveSlot(AnimationSlotGroup& group, Name slot) noexcept {
+    for (usize index = group.slots.Size(); index > 0; --index) {
+        if (group.slots[index - 1] == slot) {
+            // 원소를 지우는 일은 실패하지 않는다.
+            (void)group.slots.TryRemoveAt(index - 1);
+        }
+    }
+}
+
+// added의 그룹과 슬롯을 더한다. 다른 그룹에 있던 슬롯은 added의 그룹으로 옮긴다. existing에만 있는
+// 것은 다른 컴포지션이 쓸 수 있어 남긴다(Docs/Design/UnrealExchange 21.2절).
+Result<void> MergeSlotGroups(Array<AnimationSlotGroup>& existing,
+                             Array<AnimationSlotGroup>& added) noexcept {
+    for (AnimationSlotGroup& item : added) {
+        AnimationSlotGroup* match = nullptr;
+        for (AnimationSlotGroup& group : existing) {
+            if (group.name == item.name) {
+                match = &group;
+                continue;
+            }
+
+            for (const Name slot : item.slots) {
+                RemoveSlot(group, slot);
+            }
+        }
+
+        if (match == nullptr) {
+            if (auto pushed = existing.TryPushBack(Move(item)); !pushed) {
+                return pushed;
+            }
+
+            continue;
+        }
+
+        for (const Name slot : item.slots) {
+            if (match->slots.Contains(slot)) {
+                continue;
+            }
+
+            if (auto pushed = match->slots.TryPushBack(slot); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 명세 본 index의 리타깃 방식이다(명세가 비면 Animation — UE 새 본 기본).
 BoneTranslationRetarget SpecMode(const SkeletonImportSpec& spec, usize index) noexcept {
     return spec.retargetModes.IsEmpty() ? BoneTranslationRetarget::Animation
@@ -320,6 +428,11 @@ Result<void> ImportSkeleton(AssetImportContext& context, ObjectHandle output,
         return made;
     }
 
+    if (auto made = InternSlotGroups(context, *names, spec, allocator, interned.slotGroups);
+        !made) {
+        return made;
+    }
+
     auto borrowed = registry.ResolveForWrite<Skeleton>(access, output);
     if (!borrowed) {
         return context.Fail(AssetDiagnosticCode::None, borrowed.Error());
@@ -348,7 +461,7 @@ Result<void> ImportSkeleton(AssetImportContext& context, ObjectHandle output,
         skeleton.virtualBones = Move(interned.virtualBones);
         skeleton.sockets = Move(interned.sockets);
         skeleton.curves = Move(interned.curves);
-        skeleton.slotGroups.Clear();
+        skeleton.slotGroups = Move(interned.slotGroups);
         skeleton.retargetSources.Clear();
         skeleton.compatibleSkeletons.Clear();
         skeleton.useRetargetModesFromCompatibleSkeleton = false;
@@ -372,6 +485,7 @@ Result<void> ImportSkeleton(AssetImportContext& context, ObjectHandle output,
             skeleton.virtualBones = Move(interned.virtualBones);
             skeleton.sockets = Move(interned.sockets);
             skeleton.curves = Move(interned.curves);
+            step = MergeSlotGroups(skeleton.slotGroups, interned.slotGroups);
         } else {
             step = AppendMissingVirtualBones(skeleton.virtualBones, interned.virtualBones);
             if (step) {

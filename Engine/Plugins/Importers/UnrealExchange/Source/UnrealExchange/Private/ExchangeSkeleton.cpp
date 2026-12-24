@@ -45,7 +45,7 @@ struct ExchangeSkeletonBuilder : exchange_detail::ExchangeMeshContext {
             }
 
             curve.maxLod = static_cast<uint8>(maxLod);
-            ExchangeSkeleton::CurveBones range;
+            ExchangeSkeleton::NameRange range;
             range.start = skeleton.linkedBones_.Size();
             range.count = linked.Size();
             for (usize bone = 0; bone < linked.Size(); ++bone) {
@@ -96,6 +96,48 @@ struct ExchangeSkeletonBuilder : exchange_detail::ExchangeMeshContext {
         return Result<void>::Success();
     }
 
+    Result<void> ReadSlotGroups() noexcept {
+        using namespace exchange_skeleton;
+        constexpr uint64 Detail = static_cast<uint64>(SettingRow::SlotGroups);
+        const JsonValue groups = Member(skeleton.translated_.Root(), "SlotGroups");
+        if (!OptArray(groups)) {
+            return Corrupt(Detail);
+        }
+
+        for (usize index = 0; index < groups.Size(); ++index) {
+            const JsonValue item = groups.At(index);
+            const JsonValue slots = Member(item, "SlotNames");
+            SkeletonImportSlotGroup group;
+            if (!ReadString(Member(item, "GroupName"), group.name) || !slots.IsArray()) {
+                return Corrupt(Detail);
+            }
+
+            ExchangeSkeleton::NameRange range;
+            range.start = skeleton.slots_.Size();
+            range.count = slots.Size();
+            for (usize slot = 0; slot < slots.Size(); ++slot) {
+                StringView name;
+                if (!ReadString(slots.At(slot), name)) {
+                    return Corrupt(Detail);
+                }
+
+                if (auto pushed = skeleton.slots_.TryPushBack(name); !pushed) {
+                    return pushed;
+                }
+            }
+
+            if (auto pushed = skeleton.slotGroups_.TryPushBack(group); !pushed) {
+                return pushed;
+            }
+
+            if (auto pushed = skeleton.groupSlots_.TryPushBack(range); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     // 커브 메타데이터가 아닌 AssetUserData가 있으면 경고 하나다(6.4절 1번).
     Result<void> CheckAssetUserData() noexcept {
         using namespace exchange_skeleton;
@@ -119,9 +161,15 @@ struct ExchangeSkeletonBuilder : exchange_detail::ExchangeMeshContext {
 
     void Finish() noexcept {
         for (usize index = 0; index < skeleton.curves_.Size(); ++index) {
-            const ExchangeSkeleton::CurveBones range = skeleton.curveBones_[index];
+            const ExchangeSkeleton::NameRange range = skeleton.curveBones_[index];
             skeleton.curves_[index].linkedBones =
                 Span<const StringView>(skeleton.linkedBones_.Data() + range.start, range.count);
+        }
+
+        for (usize index = 0; index < skeleton.slotGroups_.Size(); ++index) {
+            const ExchangeSkeleton::NameRange range = skeleton.groupSlots_[index];
+            skeleton.slotGroups_[index].slots =
+                Span<const StringView>(skeleton.slots_.Data() + range.start, range.count);
         }
 
         SkeletonImportSpec& spec = skeleton.spec_;
@@ -130,6 +178,7 @@ struct ExchangeSkeletonBuilder : exchange_detail::ExchangeMeshContext {
         spec.virtualBones = skeleton.virtualBones_.View();
         spec.sockets = skeleton.sockets_.View();
         spec.curves = skeleton.curves_.View();
+        spec.slotGroups = skeleton.slotGroups_.View();
         spec.replaceOnReimport = true;
     }
 };
@@ -137,7 +186,8 @@ struct ExchangeSkeletonBuilder : exchange_detail::ExchangeMeshContext {
 ExchangeSkeleton::ExchangeSkeleton(Allocator& allocator) noexcept
     : allocator_(&allocator), translated_(allocator), bones_(allocator), retargetModes_(allocator),
       virtualBones_(allocator), sockets_(allocator), curves_(allocator), curveBones_(allocator),
-      linkedBones_(allocator), warnings_(allocator) {
+      linkedBones_(allocator), slotGroups_(allocator), groupSlots_(allocator), slots_(allocator),
+      warnings_(allocator) {
 }
 
 Result<void> ExchangeSkeleton::Build(const ExchangeSkeletonInput& input,
@@ -177,6 +227,10 @@ Result<void> ExchangeSkeleton::Build(const ExchangeSkeletonInput& input,
     if (auto done = builder.ReadBoneSockets(Member(translated_.Root(), "Sockets"), sockets_,
                                             static_cast<uint64>(SettingRow::Sockets));
         !done) {
+        return done;
+    }
+
+    if (auto done = builder.ReadSlotGroups(); !done) {
         return done;
     }
 

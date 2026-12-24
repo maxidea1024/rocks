@@ -366,6 +366,75 @@ TEST(SkeletonImport_ReimportMergesAndPreserves) {
           skeleton->slotGroups.Size() == 1);
 }
 
+// 슬롯 그룹: 새 임포트는 명세 값이다. replaceOnReimport 재임포트는 더하고 옮기되 지우지 않고,
+// 거짓이면 그대로 둔다. 같은 그룹 이름이 둘인 명세는 거부한다.
+TEST(SkeletonImport_SlotGroups) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    const auto import = [&](Span<const SkeletonImportSlotGroup> groups, bool existing,
+                            bool replaces) noexcept {
+        SkeletonImportSpec spec;
+        spec.bones = Span<const SkeletonImportBone>(BaseBones);
+        spec.slotGroups = groups;
+        spec.replaceOnReimport = replaces;
+        FakeContext context(*scene.registry, scene.skeleton, existing);
+        return ImportSkeleton(context, scene.skeleton, spec).IsOk();
+    };
+    // group번째 그룹의 이름과 슬롯이 이 순서인지다.
+    const auto isGroup = [&](usize group, StringView name, Span<const StringView> slots) noexcept {
+        auto borrowed = scene.Write();
+        Skeleton* skeleton = borrowed ? Get(borrowed.Value()) : nullptr;
+        if (skeleton == nullptr || group >= skeleton->slotGroups.Size()) {
+            return false;
+        }
+
+        const AnimationSlotGroup& found = skeleton->slotGroups[group];
+        bool same = found.name == scene.Intern(name) && found.slots.Size() == slots.Size();
+        for (usize slot = 0; same && slot < slots.Size(); ++slot) {
+            same = found.slots[slot] == scene.Intern(slots[slot]);
+        }
+
+        return same;
+    };
+    const auto countGroups = [&]() noexcept {
+        auto borrowed = scene.Write();
+        return borrowed ? Get(borrowed.Value())->slotGroups.Size() : usize{0};
+    };
+
+    const StringView body[] = {"FullBody", "Arms"};
+    const StringView face[] = {"Mouth"};
+    const SkeletonImportSlotGroup first[] = {{"Body", body}, {"Face", face}};
+    REQUIRE(import(first, false, true));
+    CHECK(countGroups() == 2 && isGroup(0, "Body", body) && isGroup(1, "Face", face));
+
+    // Arms가 Face로 옮겨 가고, Eyes와 Extra가 새로 생긴다. FullBody와 Mouth는 명세에 없어도 남는다.
+    const StringView moved[] = {"Arms", "Eyes"};
+    const StringView extra[] = {"Tail"};
+    const SkeletonImportSlotGroup second[] = {{"Face", moved}, {"Extra", extra}};
+    const StringView keptBody[] = {"FullBody"};
+    const StringView mergedFace[] = {"Mouth", "Arms", "Eyes"};
+    REQUIRE(import(second, true, false));
+    CHECK(countGroups() == 2 && isGroup(0, "Body", body) && isGroup(1, "Face", face));
+    for (uint32 pass = 0; pass < 2; ++pass) {
+        REQUIRE(import(second, true, true));
+        CHECK(countGroups() == 3 && isGroup(0, "Body", keptBody));
+        CHECK(isGroup(1, "Face", mergedFace) && isGroup(2, "Extra", extra));
+    }
+
+    const SkeletonImportSlotGroup repeated[] = {{"Body", body}, {"Body", face}};
+    const SkeletonImportSlotGroup shared[] = {{"Body", body}, {"Face", body}};
+    // 겹친 명세는 새 임포트와 재임포트가 똑같이 거부한다.
+    const bool modes[] = {false, true};
+    for (const bool existing : modes) {
+        CHECK(!import(repeated, existing, true));
+        CHECK(!import(shared, existing, true));
+    }
+
+    const StringView badName[] = {StringView("\xFF\xFE", 2)};
+    const SkeletonImportSlotGroup invalid[] = {{"Body", badName}};
+    CHECK(!import(invalid, false, true));
+}
+
 // 재임포트 사슬 불일치: head를 root 아래로 옮긴 명세는 SkeletonMismatch(ParentChainMismatch)이고
 // MergeBonesIntoSkeleton은 실패하면 스켈레톤을 바꾸지 않는다.
 TEST(SkeletonImport_ReimportChainMismatchAndMergeFailures) {
