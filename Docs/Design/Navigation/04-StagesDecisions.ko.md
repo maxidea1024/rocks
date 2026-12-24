@@ -16,7 +16,7 @@
 | NV6 | off-mesh link(UE `ANavLinkProxy`·`FNavigationLink` 데이터), 비동기 질의, 경로 무효화 통지, `RandomPointInNavigableRadius`(6장 — NV6a1·a2·b·c·d) | NV4 |
 | NV7 | crowd(DetourCrowd — UE `UCrowdManager`), sliced 경로 질의(crowd 경로 대기열 — ND32)(7장 — NV7a1·a2·a3·a4·b1·b2) | NV6 |
 | NV8 | 디버그 표시(UE `UNavMeshRenderingComponent` 몫) | NV2, CR23(렌더 RS13) |
-| NV9 | 월드 스트리밍 셀의 navigation 데이터(8장 — NV9a·b·c·d) | NV5, 월드 스트리밍 WS7 |
+| NV9 | 월드 스트리밍 셀의 navigation 데이터(8장 — NV9a·b·c·d·e) | NV5, 월드 스트리밍 WS7 |
 
 CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM16 순이다. 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push.
 
@@ -492,4 +492,5 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 개정 98(2026-12-23): NV9c 구현 반영(8.7절) — 해제 통지는 파괴 이유로 가름, 앞 맵의 레벨에서 온 통지와 새 주 데이터가 붙기 전에 쌓인 통지는 새 맵의 바뀜이 아님, 전체 다시 짓기는 처리하지 않은 실행 중 바뀜을 먼저 적음(링크와 nav 관여 Component의 대기 포함), 시작 전 편입 규칙이 영구 Level과 nav 관여 Component를 덮음.
 - 개정 99(2026-12-23): NV9d 상세(8.8절) — 뺄 Actor는 셀 나누기 함수로 정함, `ExportLevelData`가 뺄 Actor 목록을 받아 그 Actor가 닿는 좌표만 `BuildSubset`으로 다시 지음, 경계 volume은 층과 무관, 층 종류 읽기 실패와 옛 데이터의 규칙. 8.10절의 `Editor` 층 문장을 바로잡음(그 층에만 든 벽은 막는다).
 - 개정 100(2026-12-24): NV9 붙이기·떼기·자리 키우기 시간을 재서 적음(8.6절 비용), 기본 묶음이 한 프레임을 넘어 NV9e 추가(여러 프레임에 나눠 붙이기 ND71, 다시 잇지 않는 자리 키우기 ND72)
-- 개정 101(2026-12-24): `NavigationSystem::AgentStepHeight` 질의(3.7.6절) — Smart Object 입구 찾기가 쓴다.
+- 개정 101(2026-12-24): NV9e 상세와 구현(8.6.1·8.6.2절) — 셀 tile의 붙이기·떼기를 줄 하나에 쌓아 Tick마다 `maxStreamedTilesPerTick`개씩, 편입 데이터는 byte를 옮겨 받을 수 있는 `LevelNavigationData`, `HasPendingLevelTiles`·`OnStreamingBlocked`, 자리 키우기는 Detour navmesh를 바꾸지 않아 crowd 다시 묶기를 거둠(5.5·6.4·6.5·6.11·7.6절), 비용을 다시 재서 표를 새로 씀(8.6절)
+- 개정 102(2026-12-24): `NavigationSystem::AgentStepHeight` 질의(3.7.6절) — Smart Object 입구 찾기가 쓴다.

@@ -8,6 +8,7 @@
 #include <Meta/TypeSchema.h>
 #include <Object/AssetId.h>
 #include <World/LevelKeepAlive.h>
+#include <World/Navigation/LevelNavigationData.h>
 #include <World/TickScheduler.h>
 
 namespace rocks {
@@ -482,10 +483,10 @@ struct LevelAdoptOptions {
     // Level만 주 편입할 수 있다). 주 Level은 WorldSettings를 정확히 하나 가져야 한다(아니면
     // InvalidArgument).
     bool main = false;
-    // 레벨 navigation 데이터 byte다(Docs/Design/Navigation 5.4절 NV5 — 비면 데이터 없음). World는
-    // 형식을 모르고 NavigationSystem::OnLevelAdopting에 넘기기만 한다. AdoptLevel 호출 동안만 살아
-    // 있으면 된다(호출자 소유).
-    Span<const uint8> navigationData{};
+    // 레벨 navigation 데이터다(Docs/Design/Navigation 5.4·8.6.1절 — 비면 데이터 없음). World는
+    // 형식을 모르고 NavigationSystem::OnLevelAdopting에 넘기기만 한다. 편입이 실패하면 그대로 둔다
+    // (호출자 소유).
+    LevelNavigationData navigationData{};
     // 레벨 스크립트의 FinishSpawning을 미룬다(Docs/Design/LevelScript 11.5절). 참이면 AdoptLevel이
     // 레벨 스크립트를 Constructed로 두고 호출자가 배치 펼치기·참조 되살리기 뒤
     // World::FinishLevelScript를 부른다(레벨 본문 편입 AdoptPreparedLevel이 그렇게 한다). 거짓이면

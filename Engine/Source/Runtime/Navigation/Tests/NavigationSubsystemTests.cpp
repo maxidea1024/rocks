@@ -760,6 +760,14 @@ TEST(NavSubsystem_SettingsValidate) {
     CHECK(NavigationSettings::Validate(settings));
     settings.maxSimultaneousTileJobs = 0;
     CHECK(NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument);
+    settings.maxSimultaneousTileJobs = 1;
+
+    // 셀 tile 수는 0(한 번에) 이상이다(8.6.1절 NV9e).
+    CHECK(settings.maxStreamedTilesPerTick == NavDefaultMaxStreamedTilesPerTick);
+    settings.maxStreamedTilesPerTick = 0;
+    CHECK(NavigationSettings::Validate(settings));
+    settings.maxStreamedTilesPerTick = -1;
+    CHECK(NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument);
 }
 
 namespace {
