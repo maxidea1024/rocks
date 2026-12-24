@@ -224,22 +224,23 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
 - 게임이 빼지 않고 버린 객체는 다음에 더할 때 목록에서 빠지고, 그때도 `SubobjectRemoved`를 알린다.
 - 끝냈거나 포기한 Actor의 설정을 편집 화면에서 켜도 복제하지 않는다. 다시 켜는 것은 `SetReplicated(true)`뿐이다. 까닭은 `net.object`가 보여 준다(NW6d6).
 - 받은 Actor(6.22절)에 부르면 `InvalidArgument`이고 Actor마다 한 번 경고한다. 레벨에 배치된 Actor까지 막는 것은 NW6e다.
-- `cullDistance`·`priority`·`minInterval`은 NW8부터 쓴다. 그 전에는 `Spatial`과 `Custom`도 모든 연결에 간다. `Custom`은 개발 빌드가 한 번 알린다. Pawn·PlayerController 같은 프레임워크 클래스의 기본값은 NW6f에서 정한다.
+- `cullDistance`·`priority`·`minInterval`은 NW8부터 쓴다. 그 전에는 `Spatial`과 `Custom`도 모든 연결에 간다. `Custom`은 World마다 한 번 경고한다. Pawn·PlayerController 같은 프레임워크 클래스의 기본값은 NW6f에서 정한다.
 
 **타입 표.** World를 열 때 등록된 클래스를 TypeId 순으로 훑어 만들 수 있고 복제 필드가 있는 것의 schema를 모은다. component는 `Component` 자신의 복제 필드(`enabled`)보다 많이 가진 것만 넣는다. 모든 component가 `enabled`를 물려받으므로 그것까지 세면 모든 component가 복제 부분이 된다. 양쪽이 같은 순서로 만들므로 번호가 같다. 목록이 다른 상대는 NW6f의 해시가 거절한다. schema를 만들 수 없는 타입은 까닭을 한 번 남기고 뺀다. 메모리가 없어 만들지 못한 것은 표 전체의 실패다. 그 타입만 빼면 양쪽의 번호가 어긋난다. 그 타입의 객체는 등록을 포기한다. World를 닫을 때 비운다. 쥐고 있으면 모듈을 내릴 수 없다. 연 뒤에 등록된 타입은 표에 없다. 만드는 데 걸리는 시간은 구현 때 재서 여기에 적는다.
 
-**등록.** `Starting`에서 `replication.enabled`인 Actor를 등록한다. 이미 등록됐으면 그대로 둔다(NW6e부터 레벨에 배치된 Actor는 편입 때 등록된다). NW6e 전에는 레벨에 배치된 Actor를 등록하지 않고, 복제가 켜져 있으면 개발 빌드가 한 번 알린다. 시작 전에 `replication.enabled`를 바꾸면 그때의 값을 본다. 시작한 뒤에 켜고 끄는 것은 `Actor::SetReplicated`이고, 켜면 등록, 끄면 `Unregister`다. 한 tick 안에서 켜고 끄기를 되풀이해도 마지막 값대로 된다.
+**등록.** `Starting`에서 `replication.enabled`인 Actor를 등록한다. 이미 등록됐으면 그대로 둔다(NW6e부터 레벨에 배치된 Actor는 편입 때 등록된다). NW6e 전에는 레벨에 배치된 Actor를 등록하지 않고, 복제가 켜져 있으면 World마다 한 번 경고한다. 시작 전에 `replication.enabled`를 바꾸면 그때의 값을 본다. 시작한 뒤에 켜고 끄는 것은 `Actor::SetReplicated`이고, 켜면 등록, 끄면 `Unregister`다. 한 tick 안에서 켜고 끄기를 되풀이해도 마지막 값대로 된다.
 
 알림을 받는 규칙은 넷이다. 관찰자가 여럿이고 알림이 겹칠 수 있어, 알림의 순서를 믿지 않고 지금 상태를 다시 묻는다.
 
 - `ReplicationChanged`는 언제나 `WantsActorReplication`을 다시 묻는다. 참이면 등록하고 거짓이면 푼다. 이미 등록한 것이면 거르기만 바꾼다(`NetServerReplication::SetFilter`). 다시 등록하면 클라이언트의 객체가 새로 생긴다.
 - 등록하지 않은 Actor의 `SubobjectAdded`·`SubobjectRemoved`·`ReplicationStopped`는 버린다. 등록할 때 목록을 읽는다.
 - 이미 더한 객체의 `SubobjectAdded`는 건너뛴다.
+- World를 `GameInstance`를 거치지 않고 직접 파괴하면 `OnWorldEnding`이 오지 않는다. 그때는 복제가 살아 있는 채로 모든 Actor의 `Ending`을 받아 푼다.
 - `ReplicationStopped`는 `keepOnClients`면 떼어 내고, 아니면 `Unregister`다.
 
 `OwnerOnly`만 소유 연결에 가고 나머지는 모든 연결에 간다(NW8 전). `keepWhenOutOfScope`는 `OwnerOnly`의 소유자가 바뀔 때 이미 쓴다. 배치된 Actor를 편입 때 등록하는 NW6e부터는, `OnAwake`가 등록 뒤에 바꾼 설정과 목록을 `Starting`에서 다시 맞춘다.
 
-- **prefab으로 만든 Actor**는 NW6d에서 등록하지 않는다. 클라이언트가 같은 prefab으로 만들려면 생성 레코드에 prefab 에셋이 있어야 하고, 그 에셋을 기다리는 길(6.6절)이 있어야 한다. 클래스만 보내면 부분의 목록이 달라 연결이 닫힌다. 복제가 켜져 있으면 개발 빌드가 prefab마다 한 번 알린다. 배치된 prefab과 함께 NW6e에서 더한다.
+- **prefab으로 만든 Actor**는 NW6d에서 등록하지 않는다. 클라이언트가 같은 prefab으로 만들려면 생성 레코드에 prefab 에셋이 있어야 하고, 그 에셋을 기다리는 길(6.6절)이 있어야 한다. 클래스만 보내면 부분의 목록이 달라 연결이 닫힌다. 복제가 켜져 있으면 prefab마다 한 번 경고한다. 배치된 prefab과 함께 NW6e에서 더한다.
 - **기본 부분**은 클래스 기본 객체가 가진 복제 component다. 양쪽이 같은 목록을 갖는다. 순서는 기본 객체의 순서이고, 이 Actor의 component와는 `SubobjectGuid`로 맞춘다. 이름은 실행 중에 바뀔 수 있다.
 - 시작 전에 없어진 기본 부분은 빈 자리로 등록한다. 그러려면 `NetObjectDesc`가 부분마다 객체와 타입을 받아야 한다(`NetBasePart{object, type}` — `object`가 null이면 빈 자리). 받는 쪽은 첫 레코드의 구성으로 그 부분을 없앤다. 부분의 타입은 살아 있는 객체가 아니라 클래스의 펼친 subobject 표(`Schema().subobjects[i].type` — `SubobjectClass`로 바꾼 타입이 들어 있다)에서 읽는다. 받는 쪽이 표의 타입으로 만들기 때문이다. 게임이 필드를 갈아 끼워 실제 타입이 표와 다르면 그 자리는 빈 자리로 등록하고, 실제 객체는 더한 것으로 보낸다.
 - 기본 목록에 없는 복제 component는 `AddSubobject`로 더한다. 시작 전에 더한 것도 같다.
@@ -251,7 +252,7 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
 **등록 실패.** 메모리가 없으면 "모두 다시 살핀다"는 표시 하나를 세우고, 다음 `NetSend`에서 World의 Actor를 훑어 등록하지 못한 것과 더하지 못한 부분을 다시 한다. 다시 할 목록은 두지 않는다. 목록에 넣을 메모리도 없을 수 있어 훑는 길은 어차피 있어야 하고, 길이 둘이면 드문 쪽을 시험하기 어렵다. 메모리가 모자란 frame에만 도는 일이라 비용은 문제가 아니다. 훑는 도중에 또 실패하면 표시가 남는다.
 
 - 훑을 때 건너뛰는 것: 시작 전, 끝나는 중, 배치된 것, prefab의 것, 게임이 `StopReplication`한 것, 등록을 포기한 것. 뒤의 둘은 Actor마다 bit로 적는다.
-- 객체를 읽지 못해 패스가 스스로 푼 등록(6.17절)이 있으면 그때도 표시를 세운다.
+- 송신 패스가 스스로 푼 등록(6.17절)은 다시 하지 않는다. 처음 상태를 읽기 전에 파괴 요청된 객체라 `Ending`이 뒤따른다. 한 tick에 생기고 없어지는 객체는 흔하므로 그때마다 World를 훑으면 비싸다. 예외는 핫 리로드다. 타입이 바뀐 객체의 상태를 다시 만들 메모리가 없으면 `Ending` 없이 등록이 풀리고 오류가 남는다. 이때 다시 등록하는 것은 핫 리로드를 잇는 NW15가 맡는다.
 - 그 밖의 실패(상한, 복제할 수 없는 타입)는 다시 하지 않는다. 오류를 남기고 그 Actor는 복제하지 않는다. `net.object`가 까닭을 보여 준다. 그사이 없어진 Actor(`StaleHandle`, `Destroyed`)는 실패가 아니다.
 - 더한 부분 하나가 그렇게 실패하면 그 부분만 뺀다. Actor와 다른 부분은 그대로 간다. 오류는 객체마다 한 번 남긴다.
 - 게임은 멈추지 않는다. GameState·PlayerController·PlayerState처럼 없으면 접속이 성립하지 않는 객체는 그 연결을 닫는다(NW6f).
@@ -293,6 +294,7 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
   - 실패 상태면 끝내지 않은 Actor는 끝내지 않은 채 남는다. 시작하지도 보이지도 않는다. World가 닫히거나 `Clear`할 때 없어진다.
   - 재접속은 새 접속의 첫 상태를 읽기 전에 `NetHost::Tick`에서 `Clear`한다. 받는 단계 밖이다.
 - **World가 끝날 때.** 서버처럼 `OnWorldEnding`에서 없앤다. 객체는 World가 없애므로 host를 부르지 않는다. 그 뒤에 온 frame은 아래의 World가 없는 동안과 같이 다룬다.
+- NW6d4 전의 클라이언트는 언제나 이렇게 다룬다. 접속마다 한 번 경고한다.
 - **World가 없는 동안**(전환 중) 온 `State` frame과 복제 메시지는 읽지 않고 받은 것으로 한다. 서버는 `WorldReady`를 받은 뒤에 `AddConnection`을 하므로 새 World의 것은 아직 오지 않는다. 앞 World의 것은 버려도 된다.
 
 ## 6.25 진단
