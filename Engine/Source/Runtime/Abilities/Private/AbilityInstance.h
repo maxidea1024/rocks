@@ -1,7 +1,10 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
+#include <GameplayTasks/GameplayTask.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks::detail {
@@ -21,8 +24,9 @@ struct AbilityInstance : EnableSharedFromThis<AbilityInstance> {
         Ending,
     };
 
-    AbilityInstance(AbilityList& owner, AbilityGrant& given, ObjectHandle ability) noexcept
-        : list(owner), grant(&given), object(ability) {
+    AbilityInstance(Allocator& allocator, AbilityList& owner, AbilityGrant& given,
+                    ObjectHandle ability) noexcept
+        : list(owner), grant(&given), object(ability), tasks(allocator) {
     }
 
     bool IsActive() const noexcept {
@@ -33,6 +37,8 @@ struct AbilityInstance : EnableSharedFromThis<AbilityInstance> {
     // 객체를 놓으면 null이다.
     AbilityGrant* grant;
     ObjectHandle object{};
+    // 이번 시작이 쥔 task다(7.1절). 시작한 순서다. 돌지 않을 때는 비었다.
+    Array<SharedPtr<GameplayTask>> tasks;
     // 시작할 때마다 오른다. 끝내려던 시작인지 가른다.
     uint64 run = 0;
     // 이 객체를 시작하거나 끝내거나 부르는 깊이다. 0이 아니면 새로 시작하지 않는다.

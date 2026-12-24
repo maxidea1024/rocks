@@ -1,4 +1,5 @@
 #include "AbilitySystemState.h"
+#include "AbilityTaskAccess.h"
 #include "AbilityTemplateStore.h"
 #include "AbilityWorldState.h"
 #include "ActiveEffectList.h"
@@ -8,6 +9,7 @@
 #include <Abilities/AbilityEffect.generated.h>
 #include <Abilities/AbilityInputMap.generated.h>
 #include <Abilities/AbilityInputMap.h>
+#include <Abilities/AbilityTask.h>
 #include <Abilities/AbilityWorldSubsystem.h>
 #include <Abilities/TagEffectTable.generated.h>
 #include <Abilities/TagEffectTable.h>
@@ -16,6 +18,7 @@
 #include <Core/Move.h>
 #include <Engine/Engine.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
+#include <GameplayTasks/GameplayTask.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::AbilityWorldSubsystem)
 
@@ -175,8 +178,12 @@ void AbilityWorldSubsystem::OnTick(World& world, const TickContext& context) noe
     // 일을 하는 동안 새로 생긴 일도 지난 시각이면 이번에 한다. 그런 일은 언제나 1ms 넘게 뒤라
     // 끝난다(4.4절).
     while (state_->schedule.PopDue(limit, item)) {
-        if (const SharedPtr<detail::AbilitySystemState> owner = item.owner.Lock()) {
-            state_->itemTime.Emplace(item.time);
+        state_->itemTime.Emplace(item.time);
+        if (item.kind == detail::EffectScheduleKind::Timer) {
+            if (const SharedPtr<GameplayTask> task = item.task.Lock()) {
+                detail::AbilityTaskAccess::RunTimer(static_cast<AbilityTask&>(*task));
+            }
+        } else if (const SharedPtr<detail::AbilitySystemState> owner = item.owner.Lock()) {
             owner->Effects().RunDue(item.serial, item.kind);
         }
     }

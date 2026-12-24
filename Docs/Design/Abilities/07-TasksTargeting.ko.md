@@ -25,9 +25,9 @@ void ChargeAbility::OnActivate(const AbilityActivationContext&) noexcept {
 - 듣는 대상(`target`)은 Actor나 능력 컴포넌트다. 비우면 자신이다. 능력 체계가 없는 대상이면 `NotFound`다. UE는 조용히 영원히 기다린다. 기다리는 동안 대상이 World를 떠나면 더 올 것이 없고, task는 능력이 끝날 때 끝난다.
 - 능력이 아닌 곳에서 만든 `GameplayTask`도 능력을 주인으로 삼을 수 있다. 똑같이 능력과 함께 끝난다. 돌고 있지 않은 능력이면 바로 끝나고 Error를 남긴다.
 
-**직접 만드는 task.** `AbilityTask`를 상속한다. `Activate()`와 `OnDestroy(ownerFinished)`를 재정의하고, 게임의 함수는 `Notify(...)`로 감싸 부른다. `Notify`는 능력이 아직 그 시작으로 도는지 보고, 도는 동안만 부른다. UE의 `ShouldBroadcastAbilityTaskDelegates`다. 시간이 필요하면 `SetTimer(seconds)`를 부르고 `OnTimer()`를 재정의한다. timer는 task마다 하나다.
+**직접 만드는 task.** `AbilityTask`를 상속하고 `StartNew<그 task>(ability, 함수, 값들)`로 `Start`를 만든다. 값을 확인하고 필요한 것을 얻는 일은 `Prepare()`에서 한다. 여기서 실패하면 시작하지 않은 것이고 `Start`가 그 오류를 돌려준다. `Activate()`와 `OnDestroy(ownerFinished)`를 재정의하고, 게임의 함수는 `Notify(...)`로 감싸 부른다. `Notify`는 능력이 아직 그 시작으로 도는지 보고, 도는 동안만 부른다. UE의 `ShouldBroadcastAbilityTaskDelegates`다. 시간이 필요하면 `SetTimer(seconds)`를 부르고 `OnTimer()`를 재정의한다. timer는 task마다 하나다.
 
-**시각.** timer는 효과와 같은 World의 일정(4.4절)이 센다. 한 프레임에 여럿이 겹쳐도 시각 순서대로 하고, 그동안의 지금은 그 일의 시각이다. 그래서 0.1초마다 쏘는 능력은 프레임이 느려도 같은 수를 쏜다. 같은 시각이면 효과의 주기와 끝남이 먼저이고 timer가 뒤다. 5초짜리 효과와 5초를 기다리는 능력이면 능력은 효과가 끝난 상태를 본다. 0초는 다음 프레임이다. 0보다 크고 1ms보다 짧으면 1ms로 한다. 한 프레임 안에서 끝없이 되풀이되지 않게 하는 한도다(4.3절과 같다).
+**시각.** timer는 효과와 같은 World의 일정(4.4절)이 센다. 한 프레임에 여럿이 겹쳐도 시각 순서대로 하고, 그동안의 지금은 그 일의 시각이다. 그래서 0.1초마다 쏘는 능력은 프레임이 느려도 같은 수를 쏜다. 같은 시각이면 효과의 주기와 끝남이 먼저이고 timer가 뒤다. 5초짜리 효과와 5초를 기다리는 능력이면 능력은 효과가 끝난 상태를 본다. 0초는 게임 시간이 흐르는 다음 프레임이다. 0보다 크고 1ms보다 짧으면 1ms로 한다. 한 프레임 안에서 끝없이 되풀이되지 않게 하는 한도다(4.3절과 같다).
 
 **자식 task.** task가 다른 task를 써서 일을 나눌 때 `GameplayTask::AddChildTask(child)`로 맡는다. 부모가 끝나면 자식도 끝난다. 자식의 주인은 그대로 능력이다. UE의 `ChildTask`는 하나뿐이고 부모가 끝나도 자식을 끝내지 않는다.
 
@@ -59,10 +59,12 @@ UE의 `WaitConfirm`은 서버가 예측을 확인하기를 기다리는 것이�
 - `RepeatTask::Start(ability, {.interval, .count}, 함수(const RepeatStep&))`. 처음 한 번은 바로 하고, 그 뒤로 간격마다 해서 모두 `count`번이다. `RepeatStep`은 `{index, isLast}`다. `n`번째의 시각은 시작에 `n × interval`을 더한 것이라 오차가 쌓이지 않는다. `count`가 0이거나 `interval`이 1ms보다 짧으면 `InvalidArgument`다. UE는 간격이 0이면 한 번만 하고 영원히 기다린다.
 - `WaitEventTask::Start(ability, {.tag, .exact, .target, .once}, 함수(const AbilityEventData&))`. `exact`가 거짓이면 하위 태그의 이벤트도 듣는다. `once`는 기본이 참이다. UE의 기본도 한 번이다. 이벤트는 부르는 동안만 유효하다. 뒤에 쓰려면 `TryClone`으로 베낀다.
 - 이벤트를 받으면 `triggers`로 시작하는 능력이 먼저이고, 기다리던 함수가 그다음이다. UE와 같다. 다만 그 이벤트로 막 시작한 능력이 같은 태그를 기다리기 시작했으면, 이번 이벤트는 듣지 않는다. UE는 듣는다. 콤보의 첫 이벤트가 두 번째 단계까지 넘기는 일이 생긴다.
-- 능력 밖에서 이벤트를 들으려면 컴포넌트의 `WatchEvents(tag, exact, 함수)`를 쓴다. task도 이것을 쓴다.
+- 능력 밖에서 이벤트를 들으려면 컴포넌트의 `WatchEvents(tag, 함수, exact)`를 쓴다. task도 이것을 쓴다.
 - `WaitTagTask::Start(ability, {.tag, .until, .target, .once}, 함수())`. `until`은 `Present`나 `Absent`다. 하위 태그도 가진 것으로 본다. 이미 그러면 바로 부른다. `once`가 거짓이면 그 뒤로도 그렇게 될 때마다 부른다.
 - `WaitTagCountTask::Start(ability, {.tag, .target}, 함수(uint32))`. 수가 바뀔 때마다 새 수를 준다. 시작할 때는 부르지 않는다. 끝낼 때까지 듣는다.
 - `WaitTagQueryTask::Start(ability, query, {.until, .target, .once}, 함수())`. `until`은 `Matches`나 `Fails`다. 이미 그러면 바로 부르고, `once`가 거짓이면 어긋났다가 다시 그렇게 될 때마다 부른다. 빈 질의나 사전에 없는 태그가 있는 질의면 `InvalidArgument`다. UE는 조용히 영원히 기다린다.
+- 상태를 기다리는 task는 `AbilityConditionTask`를 상속한다. 지금 그런지를 `Holds()`로 답하고, 바뀌었을 만한 때마다 `Review()`를 부르면 된다. 태그의 둘이 이것을 쓴다. 게임도 쓸 수 있다.
+- 받은 이벤트나 이미 이루어진 상태로 서로를 끝없이 시작시키면 4.1절의 깊이 한도에서 끊고 Error를 남긴다.
 - 태그의 알림은 2.5절을 따른다. 같은 처리 안에서 생겼다 사라진 태그는 알리지 않으므로 기다리던 것도 깨우지 않는다.
 
 ## 7.3 대상 자료 — `AbilityTargetData`

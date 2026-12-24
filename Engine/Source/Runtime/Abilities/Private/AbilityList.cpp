@@ -442,7 +442,8 @@ Result<SharedPtr<AbilityInstance>> AbilityList::MakeInstance(AbilityGrant& grant
     }
 
     const ObjectHandle handle = object.Value().Handle();
-    auto instance = SharedPtr<AbilityInstance>::TryMake(*allocator_, *this, grant, handle);
+    auto instance =
+        SharedPtr<AbilityInstance>::TryMake(*allocator_, *allocator_, *this, grant, handle);
     if (!instance) {
         return instance;
     }

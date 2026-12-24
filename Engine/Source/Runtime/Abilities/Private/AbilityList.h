@@ -33,6 +33,8 @@
 namespace rocks {
 
 class Ability;
+class AbilityTask;
+class GameplayTask;
 struct TagCountChange;
 
 namespace detail {
@@ -138,6 +140,21 @@ public:
     Result<void> End(AbilityInstance& instance, bool cancelled) noexcept;
     Result<void> SetCancelable(AbilityInstance& instance, bool cancelable) noexcept;
     Result<void> SetBlocking(AbilityInstance& instance, bool blocking) noexcept;
+
+    // --- 능력이 쥔 task(7.1절) ---
+
+    // instance가 지금 task를 시작할 수 있는지다. null이어도 된다. 오류: 계산 안이면 Busy, 돌고
+    // 있지 않으면 NotReady.
+    static Result<void> CheckTask(const AbilityInstance* instance) noexcept;
+    // 오류는 AbilityTask::StartNew와 같다. 오류면 task는 돌지 않았다.
+    Result<void> StartTask(AbilityInstance& instance, const SharedPtr<AbilityTask>& task) noexcept;
+    // 능력이 아직 run번 시작으로 돌면 call을 능력의 함수처럼 부른다. 반환: 불렀는지다.
+    bool CallFromTask(const SharedPtr<AbilityInstance>& instance, uint64 run, void* target,
+                      void (*call)(void*) noexcept) noexcept;
+    // instance의 객체를 주인으로 삼은 task다. 넣지 못하면 Error를 남기고, 그 task는 바로 끝난다.
+    static void AddTask(AbilityInstance& instance, GameplayTask& task) noexcept;
+    static void RemoveTask(AbilityInstance& instance, const GameplayTask& task) noexcept;
+    static bool HasTask(const AbilityInstance& instance, const GameplayTask& task) noexcept;
 
     // --- 입력(6.7절) ---
 
@@ -360,6 +377,8 @@ private:
                              AbilityFailure failure, Span<const tags::TagId> reasons) noexcept;
     // 도는 능력을 SetCancelable과 상관없이 끝낸다. 돌고 있지 않으면 아무 일도 하지 않는다.
     void EndNow(const SharedPtr<AbilityInstance>& instance, bool cancelled) noexcept;
+    // 나중에 시작한 것부터 끝낸다. 하는 가운데 새 task는 시작하지 않는다.
+    static void EndTasks(AbilityInstance& instance) noexcept;
     // OnEnd를 부른 뒤의 정리다. 이미 했으면 아무 일도 하지 않는다.
     void FinishEnd(const SharedPtr<AbilityInstance>& instance) noexcept;
 

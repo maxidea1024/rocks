@@ -4,17 +4,29 @@
 
 #include <Core/Assert.h>
 #include <Core/Move.h>
+#include <GameplayTasks/GameplayTask.h>
 
 namespace rocks::detail {
 
 Result<uint32> EffectSchedule::Create(EffectScheduleKind kind,
                                       const SharedPtr<AbilitySystemState>& owner,
                                       uint64 serial) noexcept {
-    using Created = Result<uint32>;
     Slot slot;
     slot.item.kind = kind;
     slot.item.owner = WeakPtr<AbilitySystemState>(owner);
     slot.item.serial = serial;
+    return AddSlot(Move(slot));
+}
+
+Result<uint32> EffectSchedule::CreateTimer(const SharedPtr<GameplayTask>& task) noexcept {
+    Slot slot;
+    slot.item.kind = EffectScheduleKind::Timer;
+    slot.item.task = WeakPtr<GameplayTask>(task);
+    return AddSlot(Move(slot));
+}
+
+Result<uint32> EffectSchedule::AddSlot(Slot&& slot) noexcept {
+    using Created = Result<uint32>;
     if (!free_.IsEmpty()) {
         const uint32 reused = free_.Last();
         (void)free_.TryPopBack();
@@ -51,6 +63,7 @@ void EffectSchedule::Destroy(uint32 slot) noexcept {
 
     Stop(slot);
     slots_[slot].item.owner.Reset();
+    slots_[slot].item.task.Reset();
     (void)free_.TryPushBack(slot);
 }
 

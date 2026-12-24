@@ -87,6 +87,7 @@ public:
     using TagWatcher = Function<void(const TagCountChange&)>;
     using EffectWatcher = Function<void(const AbilityEffectEvent&)>;
     using AbilityWatcher = Function<void(const AbilityEvent&)>;
+    using EventWatcher = Function<void(const AbilityEventData&)>;
 
     // RemoveEffect가 쌓인 것을 모두 빼는 수다.
     static constexpr uint32 AllStacks = NumericLimits<uint32>::Max();
@@ -543,6 +544,14 @@ public:
     //       });
     //   auto watch = abilities.WatchAbilities(Move(function.Value()));
     Result<AbilityWatchHandle> WatchAbilities(AbilityWatcher&& function) noexcept;
+
+    // 이 컴포넌트가 받는 이벤트(SendAbilityEvent)를 들을 함수를 건다(UE
+    // GenericGameplayEventCallbacks). exact가 거짓이면 tag의 하위 태그도 듣는다. 이벤트로 시작하는
+    // 능력이 모두 시작한 뒤에 부른다. 시작하는 동안 건 함수는 그 이벤트를 받지 않는다. 능력
+    // 안에서는 WaitEventTask가 낫다. 이벤트는 부르는 동안만 유효하다. 오류: NotReady, 태그 사전이
+    // 없으면 Unsupported, 사전에 없는 태그나 빈 함수면 InvalidArgument, 할당 실패.
+    Result<AbilityWatchHandle> WatchEvents(tags::TagId tag, EventWatcher&& function,
+                                           bool exact = false) noexcept;
 
     // --- 입력(Docs/Design/Abilities 6.7절) ---
 

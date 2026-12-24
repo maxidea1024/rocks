@@ -892,6 +892,15 @@ AbilitySystemComponent::WatchAbilities(AbilityWatcher&& function) noexcept {
                   : Result<AbilityWatchHandle>::Failure(ErrorCode::NotReady);
 }
 
+Result<AbilityWatchHandle>
+AbilitySystemComponent::WatchEvents(tags::TagId tag, EventWatcher&& function, bool exact) noexcept {
+    if (auto checked = CheckTagUse(tag); !checked) {
+        return Result<AbilityWatchHandle>::Failure(checked.Error());
+    }
+
+    return state_->EventWatches().Add(detail::EventWatchKey{tag, exact}, Move(function));
+}
+
 // --- 입력 ---
 
 Result<void> AbilitySystemComponent::PressInput(tags::TagId tag) noexcept {

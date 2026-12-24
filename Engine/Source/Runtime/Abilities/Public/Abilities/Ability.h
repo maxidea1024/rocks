@@ -13,6 +13,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <GameplayTasks/IGameplayTaskOwner.h>
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
 #include <Object/ObjectHandle.h>
@@ -20,6 +21,7 @@
 namespace rocks {
 
 class AbilitySystemComponent;
+class AbilityTask;
 struct AbilityDefinitionTemplate;
 struct AbilityTargetFilter;
 
@@ -58,9 +60,12 @@ struct AbilityInstance;
 // OnActivate가 돌아와도 능력은 끝나지 않는다. End나 Cancel을 불러야 끝난다. 이 객체의 함수 안에서
 // 자신을 다시 시작시키면 그 함수가 끝난 뒤에 시작한다.
 //
+// 시간이나 이벤트를 기다리는 일은 AbilityTask로 한다(Abilities/AbilityTask.h). 능력이 쥐고, 능력이
+// 끝나면 OnEnd를 부르기 전에 모두 끝낸다. 다른 GameplayTask도 이 객체를 주인으로 삼을 수 있다.
+//
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS(Abstract)
-class ROCKS_ABILITIES_API Ability : public Object {
+class ROCKS_ABILITIES_API Ability : public Object, public IGameplayTaskOwner {
     ROCKS_GENERATED_BODY()
 
 public:
@@ -220,8 +225,19 @@ public:
     // 능력의 데이터다.
     const AbilityDefinitionTemplate* Definition() const noexcept;
 
+    // --- IGameplayTaskOwner ---
+
+    // 이 능력이 쥔 task면 능력을 가진 컴포넌트고, 아니면 null이다.
+    ObjectHandle GameplayTasksComponentFor(const GameplayTask& task) const noexcept override;
+    ObjectHandle GameplayTaskOwnerActor(const GameplayTask* task) const noexcept override;
+    ObjectHandle GameplayTaskAvatarActor(const GameplayTask* task) const noexcept override;
+    // 도는 능력이면 task를 쥔다. 돌고 있지 않으면 Error를 남기고, 그 task는 바로 끝난다.
+    void OnGameplayTaskInitialized(GameplayTask& task) noexcept override;
+    void OnGameplayTaskDeactivated(GameplayTask& task) noexcept override;
+
 private:
     friend class detail::AbilityList;
+    friend class AbilityTask;
 
     // 컴포넌트가 이 객체를 갖는 동안만 있다.
     ROCKS_NATIVE() detail::AbilityInstance* instance_ = nullptr;

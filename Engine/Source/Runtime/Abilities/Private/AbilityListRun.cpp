@@ -469,6 +469,7 @@ void AbilityList::EndNow(const SharedPtr<AbilityInstance>& instance, bool cancel
     instance->phase = Phase::Ending;
     instance->cancelled = cancelled;
     if (hasRun) {
+        EndTasks(*instance);
         (void)Call(*instance, [cancelled](Ability& ability) noexcept { ability.OnEnd(cancelled); });
     }
 

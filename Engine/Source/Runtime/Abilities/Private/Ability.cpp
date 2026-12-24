@@ -3,10 +3,13 @@
 #include "AbilityList.h"
 #include "AbilitySystemState.h"
 
+#include <Abilities/AbilitiesLog.h>
 #include <Abilities/Ability.h>
 #include <Abilities/AbilitySystemComponent.h>
 #include <Abilities/FindAbilitySystem.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <GameplayTasks/GameplayTask.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -177,6 +180,38 @@ ObjectHandle Ability::SourceObject() const noexcept {
 
 const AbilityDefinitionTemplate* Ability::Definition() const noexcept {
     return instance_ != nullptr ? &instance_->grant->Definition() : nullptr;
+}
+
+ObjectHandle Ability::GameplayTasksComponentFor(const GameplayTask& task) const noexcept {
+    return instance_ != nullptr && detail::AbilityList::HasTask(*instance_, task)
+               ? AbilitySystem()->Handle()
+               : ObjectHandle{};
+}
+
+ObjectHandle Ability::GameplayTaskOwnerActor(const GameplayTask* task) const noexcept {
+    (void)task;
+    return OwnerActor();
+}
+
+ObjectHandle Ability::GameplayTaskAvatarActor(const GameplayTask* task) const noexcept {
+    (void)task;
+    return AvatarActor();
+}
+
+void Ability::OnGameplayTaskInitialized(GameplayTask& task) noexcept {
+    if (instance_ != nullptr) {
+        detail::AbilityList::AddTask(*instance_, task);
+    } else {
+        Log::Error(LogAbilities, "An ability that was removed can't own {Task}, which ends at once",
+                   task.DebugName());
+    }
+}
+
+void Ability::OnGameplayTaskDeactivated(GameplayTask& task) noexcept {
+    // 멈춘 것은 다시 이어질 수 있다.
+    if (instance_ != nullptr && task.IsFinished()) {
+        detail::AbilityList::RemoveTask(*instance_, task);
+    }
 }
 
 } // namespace rocks

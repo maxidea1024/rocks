@@ -13,9 +13,9 @@ AbilitySystemState::AbilitySystemState(AbilitySystemComponent& component,
                                        Allocator& allocator) noexcept
     : component_(component), attributes_(*this, component, allocator), attributeWatches_(allocator),
       tagWatches_(allocator), effectWatches_(allocator), abilityWatches_(allocator),
-      cues_(*this, world, allocator), effects_(*this, world, allocator), startingAssets_(allocator),
-      tagEffects_(*this, allocator), abilities_(*this, world, dictionary, allocator),
-      input_(*this, allocator), world_(world) {
+      eventWatches_(allocator), cues_(*this, world, allocator), effects_(*this, world, allocator),
+      startingAssets_(allocator), tagEffects_(*this, allocator),
+      abilities_(*this, world, dictionary, allocator), input_(*this, allocator), world_(world) {
     if (dictionary != nullptr) {
         tags_.Emplace(*dictionary, allocator);
     }
@@ -120,7 +120,7 @@ bool AbilitySystemState::NotifyTag(const Review& review) noexcept {
 
     tagWatches_.Notify(
         [&](const TagWatchKey& key) noexcept {
-            return key.tag == changed.tag &&
+            return (!key.tag.IsValid() || key.tag == changed.tag) &&
                    (key.kind == TagWatchKind::Count || changed.ChangesPresence());
         },
         changed);
@@ -249,6 +249,7 @@ void AbilitySystemState::Close() noexcept {
     effects_.Close();
     effectWatches_.Clear();
     abilityWatches_.Clear();
+    eventWatches_.Clear();
     attributeWatches_.Clear();
     tagWatches_.Clear();
     attributes_.Close();
