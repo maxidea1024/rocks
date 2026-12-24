@@ -301,6 +301,15 @@ ui::MenuFill MakeViewportMenu(Allocator& allocator, const EditorViewportToolbarT
 
 Result<void> AppendEditorViewportToolbar(ui::ToolBarBuilder& bar, Allocator& allocator,
                                          const EditorViewportToolbarTarget& target) noexcept {
+    if (auto added = AppendEditorViewportViewCombos(bar, allocator, target); !added) {
+        return added;
+    }
+
+    return AppendEditorViewportSettingsCombos(bar, allocator, target);
+}
+
+Result<void> AppendEditorViewportViewCombos(ui::ToolBarBuilder& bar, Allocator& allocator,
+                                            const EditorViewportToolbarTarget& target) noexcept {
     if (target.view == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -319,6 +328,16 @@ Result<void> AppendEditorViewportToolbar(ui::ToolBarBuilder& bar, Allocator& all
     bar.AddComboButton(Text(), EditorViewportShowIcon,
                        MakeViewportMenu(allocator, target, &FillShow),
                        Text(EditorViewportShowToolTip));
+    return Result<void>::Success();
+}
+
+Result<void>
+AppendEditorViewportSettingsCombos(ui::ToolBarBuilder& bar, Allocator& allocator,
+                                   const EditorViewportToolbarTarget& target) noexcept {
+    if (target.view == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     bar.AddComboButton(Text(), EditorViewportPerformanceIcon,
                        MakeViewportMenu(allocator, target, &FillPerformance),
                        Text(EditorViewportPerformanceToolTip));

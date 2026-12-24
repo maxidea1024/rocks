@@ -238,7 +238,7 @@ void World::DestroyBypassedActor(ObjectHandle actor) noexcept {
 
     const bool teardown = levelActorTeardown_;
     levelActorTeardown_ = true;
-    auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
+    auto destroyed = DestroyActorByGame(actor);
     (void)destroyed;
     levelActorTeardown_ = teardown;
     if (settings) {

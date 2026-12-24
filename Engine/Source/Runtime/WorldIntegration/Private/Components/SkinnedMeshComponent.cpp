@@ -1293,7 +1293,9 @@ Result<void> SkinnedMeshComponent::SetForcedLodModel(int32 model) noexcept {
         return component_checks::Invalid();
     }
 
-    Change(forcedLodModel_, model);
+    // 렌더 장면이 프레임마다 RenderLod를 본다. 렌더 상태를 다시 만들면 새 LOD가 준비될 때까지
+    // 메시가 사라진다.
+    forcedLodModel_ = model;
     return Result<void>::Success();
 }
 

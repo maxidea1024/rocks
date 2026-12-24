@@ -110,7 +110,7 @@
   - **한 번만 기다림:** 대기는 `awaited` 표지를 두어 동시·순차 모두 두 번 기다릴 수 없다(ContractViolation). 묶음 인자는 살아 있고, 끝나거나 취소되지 않았고, 기다린 적 없고, 다른 묶음의 인자가 아니어야 한다(중복 인자 포함 — 언어가 막는다, 안전장치).
   - **재개 단계:** 단계 시작 때 끝난 대기의 정지 실행을 모아 (등록 프레임, instance 생성 번호, 등록 순번)으로 정렬한 뒤 차례로 재개한다. 재개된 조각이 이미 끝난 대기를 기다리면 다음 단계에 재개한다(같은 단계에서 다시 고르지 않는다 — 끝나지 않는 반복 방지). `Advance`·`FixedStep`은 새 스크립트 단계다(단계 전달 수 초기화·이월 항목 전달·끝에 큐 비우기). delta는 유한한 0 이상이어야 한다(아니면 `InvalidArgument` — `.run` `advance -1 -> invalid`). `.run` `advance <Game 초> [<UI 초>]`로 두 시계를 따로 진행한다.
   - **재링크:** 정지 실행은 frame마다 모듈의 링크 세대를 보관하고, 재개 전에 링크·import 링크·세대가 그대로가 아니면 재개하지 않고 취소한다(SL §12.4 호환되지 않는 reload와 같은 처리 — 옛 pc·함수 번호로 새 모듈을 읽지 않는다).
-  - **Random:** 정지 실행이 실행 문맥의 Random stream을 보관하고 재개가 이어 쓴다(다른 실행의 stream을 잇지 않는다 — SL §6.3).
+  - **Random:** stream은 instance가 가진다(`VmSession::CurrentRandom` — SL §6.3). 정지 실행은 stream을 복사해 두지 않는다. 복사하면 정지한 사이 같은 instance의 다른 실행이 뽑은 값을 재개 뒤에 다시 뽑는다.
   - **취소 범위:** Disable은 그 instance가 시작한 실행, Detach는 그에 더해 그 instance를 this(frame Ref 0번)로 쓰는 frame이 있는 실행(다른 instance가 부른 이 instance의 async 메서드 안의 정지)도 취소한다. Race가 진 자식과 그 하위 묶음은 취소 표시하고 묶음과 함께 돌려받는다.
   - **async 함수를 대기 값으로(`All(F(), G())`):** 하위 실행은 LC6c2다. 그때까지 컴파일러는 함수를 부르고 대기 자리를 null로 둔다 — 묶음이 ContractViolation으로 확정적으로 멈춘다(반환 창에 남은 값을 대기로 읽지 않는다, `Run/Async` `Group`).
   - **남은 것(LC6c2·LC6d):** 정지 실행의 frame·레지스터 사본과 대기 표를 실행 메모리 예산·ledger에 넣기(LC6d), schema `overridable` async 엔진 함수가 Sparks override로 풀릴 때의 계약(연동 단계), 정지 실행 찾기(`FindBusy`·취소)의 선형 탐색(측정 뒤 색인), `VmCallResult::suspension` 번호는 재개·취소 뒤 다시 쓰인다(host가 보관하지 않는다).

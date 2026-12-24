@@ -457,5 +457,7 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::MissingSourceIgnored));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::RecordedSourceUsed));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::SoundGraphReferencesOutOfSync));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeSystemCompileFailed));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeSystemCompileWarning));
 }
 } // namespace package_load_tests_file

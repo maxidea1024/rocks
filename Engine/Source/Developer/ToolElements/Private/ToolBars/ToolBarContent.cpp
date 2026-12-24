@@ -29,6 +29,10 @@ Result<SharedPtr<Element>> MakeToolBarContent(Allocator& allocator,
 
     label.Value()->SetVisibility(showLabel ? Visibility::HitTestInvisible : Visibility::Collapsed);
     label.Value()->SetColor(style.label.color);
+    if (args.madeLabel != nullptr) {
+        *args.madeLabel = label.Value();
+    }
+
     // 글자 여백(labelPadding 네 변)은 글자를 감싼 Frame으로 준다(UE STextBlock 슬롯 Padding —
     // Normal도).
     auto labelHolder = SharedPtr<Frame>::TryMake(allocator, allocator);

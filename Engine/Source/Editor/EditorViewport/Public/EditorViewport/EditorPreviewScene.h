@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Delegate.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -9,6 +10,13 @@
 #include <Object/AssetId.h>
 #include <Object/Object.h>
 #include <World/World.h>
+
+namespace rocks::config {
+
+class ConfigContext;
+struct SyncChanges;
+
+} // namespace rocks::config
 
 namespace rocks::editor {
 
@@ -22,6 +30,7 @@ struct AssetPreviewProfile;
 //   auto scene = EditorPreviewScene::Create(allocator, *args.preview.worlds,
 //                                           "StaticMeshPreview", profile);
 //   if (!scene) { return Result<...>::Failure(scene.Error()); }
+//   (void)scene.Value()->FollowSettings(*args.preview.settings);
 //   auto actor = scene.Value()->GetWorld().SpawnActor<StaticMeshActor>();
 //   ...메시를 넣고 경계를 알면...
 //   (void)scene.Value()->FitToTarget(bounds);
@@ -58,6 +67,17 @@ public:
     // 묶음의 빛·하늘·바닥·노출 값을 적용한다. 오류: 컴포넌트 setter의 오류(비유한 값
     // InvalidArgument — 그 앞의 값은 이미 바뀌었다).
     Result<void> ApplyProfile(const AssetPreviewProfile& profile) noexcept;
+
+    // 사용자 설정에서 고른 묶음을 적용하고, 설정이 바뀔 때마다 다시 적용한다(MeshEditor 13.7절 6).
+    // 고른 묶음이 없으면 AssetPreviewProfile 기본값이다. 뒤의 적용 실패는 Warning이고 장면은 앞의
+    // 값을 지닌다. settings는 장면보다 오래 산다. 오류: 이미 따라가는 중 AlreadyExists, 적용·듣기의
+    // 오류.
+    //
+    // 사용 예(에셋 편집기):
+    //   if (args.preview.settings != nullptr) {
+    //       if (auto followed = scene->FollowSettings(*args.preview.settings); !followed) { ... }
+    //   }
+    Result<void> FollowSettings(config::ConfigContext& settings) noexcept;
 
     // 하늘(배경과 하늘빛)을 도 단위로 정한다. [0, 360)으로 감는다. 오류: 비유한 InvalidArgument.
     Result<void> SetSkyRotation(double degrees) noexcept;
@@ -121,6 +141,8 @@ public:
 
 private:
     Result<void> Build() noexcept;
+    void OnSettingsSynced(const config::SyncChanges& changes) noexcept;
+    Result<void> ApplySettings() noexcept;
     // 조명 Actor에 T를 더해 root에 붙이고 handle을 out에 쓴다.
     template <class T>
     Result<void> AddRigComponent(ObjectHandle& out) noexcept;
@@ -132,6 +154,9 @@ private:
     Allocator& allocator_;
     PreviewWorldHost& host_;
     UniquePtr<World> world_;
+    // 따라가는 설정과 그 듣기다(FollowSettings).
+    config::ConfigContext* settings_ = nullptr;
+    DelegateHandle settingsSynced_{};
     ObjectHandle actor_{};
     ObjectHandle root_{};
     ObjectHandle directionalLight_{};

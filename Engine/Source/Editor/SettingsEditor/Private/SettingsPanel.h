@@ -25,7 +25,6 @@ class UiTimer;
 
 namespace rocks::editor {
 
-class EditorCommands;
 class InspectorClassLayouts;
 class InspectorValueEditors;
 class MenuRegistry;
@@ -94,7 +93,6 @@ public:
     ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
 
 private:
-    Result<void> BuildCommands(EditorCommands* commands) noexcept;
     // 트리에 붙은 뒤 프레임 타이머를 건다(실패는 다음 배치에 다시 한다).
     void StartFrameWork() noexcept;
     void ReleaseSession() noexcept;
