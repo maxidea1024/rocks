@@ -77,7 +77,7 @@ Result<void> GameInstance::OpenWorld(const MapDesc& map) noexcept;   // 프레�
 
 - **World 파괴 시점(Engine 변경, S10).** 지금 `Engine::DestroyWorld`는 프레임 안이면 프레임 끝으로 미룬다(`Engine.cpp:489–491`). 이를 "World Tick 중(6절 RunFrame ④)에만 미룬다"로 바꾼다. `OnEngineTick`(③)·`OnEngineReady`·`OnEngineShutdown`에서는 즉시 파괴하므로, 이전 World의 `PreDeinitialize`·`Deinitialize`가 새 World 생성 **전**에 끝난다.
 - LocalPlayer와 GameInstance Subsystem은 World를 넘어 유지된다. PlayerState 이어받기(UE seamless travel `CopyProperties`)는 후속이다(19.6절).
-- 레벨 패키지 맵은 `prepare`(`PrepareLevelNow`)와 populate(`AdoptPreparedLevel`)로 연다. Tryout은 주 Level 본문이면 `PrepareTryoutLevel`·`AdoptPreparedTryoutLevel`로 연다(WorldSettings 4.4절 8). 손 populate(Sandbox·시험)는 prepare 없이 그대로 쓴다. 맵 에셋 id만으로 여는 기본 populate(게임 실행 파일)는 40장 한계대로 후속이다.
+- 레벨 패키지 맵은 `prepare`(`PrepareLevelNow`)와 populate(`AdoptPreparedLevel`)로 연다. Tryout은 주 Level 본문이면 `PrepareTryoutLevel`·`AdoptPreparedTryoutLevel`로 연다(WorldSettings 4.4절 8). 손 populate(Sandbox·시험)는 prepare 없이 그대로 쓴다. 레벨 패키지 경로로 여는 게임은 이 둘을 묶은 `LevelPackageMap(path, options)`를 쓴다(40장 ERD197).
 
 ### 18.6 S10 구현 계약
 

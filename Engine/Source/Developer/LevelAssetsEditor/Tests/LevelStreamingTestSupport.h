@@ -37,7 +37,7 @@ inline constexpr uint64 RainId = 5483;
 inline constexpr uint64 MissingLayerId = 5499;
 inline constexpr Guid PlacedInstance{0x504c4344ull, 9};
 
-// 메시지에 needle이 든 Warning을 센다.
+// 메시지에 needle이 든 로그를 수준마다 센다.
 class DescriptorLogCounter final : public RuntimeLogSink {
 public:
     explicit DescriptorLogCounter(const char* text) noexcept : needle(text) {
@@ -50,6 +50,7 @@ public:
             if (memcmp(text.Data() + start, needle, bytes) == 0) {
                 warnings += event.level == LogLevel::Warning ? 1 : 0;
                 infos += event.level == LogLevel::Info ? 1 : 0;
+                errors += event.level == LogLevel::Error ? 1 : 0;
                 break;
             }
         }
@@ -60,6 +61,7 @@ public:
     const char* needle = nullptr;
     uint32 warnings = 0;
     uint32 infos = 0;
+    uint32 errors = 0;
 };
 
 struct DescriptorLogs {

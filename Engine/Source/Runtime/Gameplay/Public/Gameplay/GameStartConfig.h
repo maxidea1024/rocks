@@ -47,7 +47,7 @@ struct GameStartSources {
 //                                     start);
 //   if (!built) { return built; }
 //   args.game = start.Game();   // start는 세션보다 오래 산다. defaultMap의 kind·prepare·populate는
-//                               // TryoutSession이 덮어쓴다(게임 실행 파일은 호출자가 정한다)
+//                               // TryoutSession이 덮어쓴다(게임 실행 파일은 설정의 레벨을 연다)
 class ROCKS_GAMEPLAY_API GameStartConfig {
 public:
     // 소유 문자열·배열은 Gameplay 모듈의 기본 할당자를 쓴다(보통 이것).
@@ -62,8 +62,9 @@ public:
     GameStartConfig(GameStartConfig&&) = delete;
     GameStartConfig& operator=(GameStartConfig&&) = delete;
 
-    // 만든 게임 설명이다. 호출자는 BuildGameStartConfig 뒤에 populate·timeStep·추가 Subsystem 같은
-    // 칸을 고칠 수 있다. 문자열 칸을 다른 곳으로 바꾸면 그 수명은 호출자 몫이다.
+    // 만든 게임 설명이다. 호출자는 BuildGameStartConfig 뒤에 timeStep·추가 Subsystem 같은 칸을
+    // 고칠 수 있다. 맵을 코드로 채우려면 defaultMap을 새 MapDesc로 통째로 바꾼다(이름만 바꾸면
+    // 레벨 패키지로 연다). 문자열 칸을 다른 곳으로 바꾸면 그 수명은 호출자 몫이다.
     GameInstanceConfig& Game() noexcept {
         return game_;
     }
@@ -74,7 +75,8 @@ public:
 
     // 설정을 읽어 out을 채운다. out을 먼저 비운다(앞 결과는 버린다).
     //   - 맵: 전용 서버면 MapsSettings::serverDefaultMap, 아니면 gameDefaultMap(UE처럼 서로
-    //     대신하지 않는다 — 비면 빈 이름이고 StartGameInstance가 InvalidArgument다).
+    //     대신하지 않는다 — 비면 빈 이름이고 StartGameInstance가 InvalidArgument다). 차 있으면 그
+    //     경로의 레벨 패키지를 여는 LevelPackageMap이다(ERD197).
     //   - Director 클래스 이름: 전용 서버이고 globalDefaultServerDirector가 차 있으면 그것, 아니면
     //     globalDefaultDirector.
     //   - GameInstance·LocalPlayer 클래스 이름: MapsSettings::gameInstanceClass·

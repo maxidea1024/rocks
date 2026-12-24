@@ -142,6 +142,17 @@ HLOD(CR36)에서 지형은 낮은 LOD 메시로 구워 `TerrainMeshProxyComponen
 | TN12a1 | `TerrainTextureCodec`, `TerrainRenderTexture`의 압축한 소스 | 여러 크기의 왕복이 byte까지 같다. 잘린 byte, 바꾼 byte, 크기가 다른 헤더는 `CorruptData`다. 내렸다 다시 올린 텍스처가 같다 |
 | TN12a2 | `TerrainComponent` 쿠커와 읽기 | 쿠킹한 값으로 만든 렌더 데이터가 에디터와 같다(텍스처 나눠 쓰기를 뺀 값). 같은 입력은 같은 byte다. 병합하지 않은 component는 두 번 쿠킹해도 두 번 다 실패한다 |
 | TN12a3 | `TerrainCollisionComponent` 쿠커와 읽기 | 질의와 body ray가 에디터와 같다. 물리 재질을 고치거나 layer info의 물리 재질을 바꾸면 너겟이 있어도 그 행이 다시 쿠킹되고 새 값이 나온다 |
-| TN12a4 | 제품 등록(`MeshTools`·`TerrainTools` 모듈 의존 더하기), 대상별로 빼기, 쿠킹한 게임 장면 | 저장한 지형 레벨을 쿠킹해 Release 게임 target에서 띄운 화면이 에디터 데이터 장면과 같다. 서버 profile로 쿠킹한 레벨이 화면 없이 충돌 질의에 답한다. 빼기 필드를 너겟이 있는 상태에서 껐다 켜면 결과가 따라 바뀐다. 에디터 데이터가 없는 빌드에서 충돌 profile, overlap, 그림자 값이 에디터와 같다 |
+| TN12a4 | 제품 등록(`MeshTools`·`TerrainTools` 모듈 의존 더하기), 대상별로 빼기, 쿠킹한 게임 장면 | 저장한 지형 레벨을 쿠킹해 에디터 데이터가 없는 게임 target에서 띄운 화면이 에디터 데이터 장면과 같다(9.7.7절). 서버 profile로 쿠킹한 레벨이 화면 없이 충돌 질의에 답한다. 빼기 필드를 너겟이 있는 상태에서 껐다 켜면 결과가 따라 바뀐다. 에디터 데이터가 없는 빌드에서 충돌 profile, overlap, 그림자 값이 에디터와 같다 |
 | TN12a5 | LOD 그룹 이웃의 가장자리를 병합 법선에 넣기 | 맞붙은 두 지형의 가장자리 법선이 한 지형일 때와 같다. 그룹을 풀면 다시 병합한다 |
 | TN12a6 | 측정 | 쿠킹 크기, 올리는 시간, 쥐는 메모리, 노는 weight channel을 12.5절에 적는다 |
+
+#### 9.7.7 쿠킹한 게임 장면(TN12a4)
+
+산맥 장면(14.7.5절)을 레벨로 저장하고 쿠킹한 다음, 에디터 데이터가 없는 게임 target에서 연다. 새 길을 만들지 않고 제품이 쓰는 저장, 쿠킹, 맵 열기를 그대로 지나게 한다.
+
+- **저장.** `SandboxSource --showcase terrain-mountain --editor-source=<프로젝트> --save-level=<경로>`는 화면을 열지 않는다. 에디터 World에 장면을 만들고 `SaveLevel`로 그 경로에 저장한 뒤 끝낸다. 저장하지 못하면 종료 코드 1이다. 이미 있는 레벨은 같은 에셋에 다시 저장한다(AssetId가 그대로다).
+- **쿠킹.** `asset-cook <경로> --project=<프로젝트> --profile=Windows`다. 지형 쿠커는 `ProductCookProcessors`가 건다(9.7.5절).
+- **열기.** 게임 target `Sandbox --level=<경로>`가 `LevelPackageMap`(EngineRuntime 40장 ERD197)으로 연다. 쿠킹한 콘텐츠의 자리는 다른 게임처럼 `asset.cooked_root`가 정한다. `--view-tag=<태그>`는 레벨에서 그 태그를 가진 첫 Actor를 화면의 시점으로 삼는다. 장면의 세 카메라는 화면 이름(`Overview`, `Middle`, `Ground`)을 태그로 갖는다.
+- **비교.** 세 화면을 소스 쇼케이스의 화면과 견준다. 두 실행 모두 고정 프레임 시간으로 같은 프레임에 찍는다. BC로 압축한 색 텍스처처럼 쿠킹이 바꾸는 것이 있어 byte가 같지는 않다. 화면마다 평균 차이와 크게 다른 화소의 비율을 재고, 눈으로도 본다. 기준값은 처음 잰 값으로 12.5절에 적는다.
+- **Development로 본다.** Release는 서명한 매니페스트만 열고, 믿을 키 목록을 빌드가 만드는 일(ContentSigning CS3)이 아직 없다. 지형 코드에서 Release와 Development의 차이는 에디터 데이터의 유무뿐이고 그것은 게임 target에서도 없다. CS3가 되면 같은 스크립트를 Release로도 돌린다.
+- 서버 조건은 `TerrainTools_LevelCookLoadsInAGame`이 서버 profile로 확인한다.

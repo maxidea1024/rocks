@@ -4,7 +4,7 @@
 
 ## 40. 게임 시작 설명(SP-GM1)
 
-설계일 2026-12-14(리뷰 반영 개정 1 — 같은 날, 개정 2 2026-12-16 — `ScriptWorldSubsystem`을 catalog에 올림, [ScriptRuntime 32.93절](../ScriptRuntime/35-EI6f.ko.md) f-D1). [Strata Tryout](../RocksStrata/35-Tryout.ko.md)의 선행 작업 SP-GM1(STD178)이다.
+설계일 2026-12-14(개정 3 2026-12-24 — 레벨 패키지를 여는 공용 맵 `LevelPackageMap`(ERD197), 지형 TN12a4가 쓴다, 리뷰 반영 개정 1 — 같은 날, 개정 2 2026-12-16 — `ScriptWorldSubsystem`을 catalog에 올림, [ScriptRuntime 32.93절](../ScriptRuntime/35-EI6f.ko.md) f-D1). [Strata Tryout](../RocksStrata/35-Tryout.ko.md)의 선행 작업 SP-GM1(STD178)이다.
 
 게임 실행 파일과 Tryout이 **같은 설명**으로 `GameInstanceConfig`(18.6절)를 만들게 하는 것이 목표다. 이 장은 그 재료 셋을 정한다:
 
@@ -12,7 +12,7 @@
 - 모듈이 내놓는 Subsystem 목록
 - 둘을 묶는 공용 함수
 
-지금은 Sandbox만 `GameInstanceConfig`를 손으로 만들고, Tryout은 빈 설명(설정 문맥 없음)으로 돈다.
+이 장을 쓸 때는 Sandbox만 `GameInstanceConfig`를 손으로 만들고, Tryout은 빈 설명(설정 문맥 없음)으로 돌았다.
 
 UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 
@@ -25,7 +25,6 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 
 **범위 밖.**
 
-- 기본 맵 이름(레벨 패키지 경로)을 게임 World로 여는 populate. LevelLoader로 레벨 패키지를 읽어 편입하는 일로, 게임 실행 파일 단계(LevelAssets)다.
 - 맵 접두사별 Director(`GameModeMapPrefixes`·`GameModeClassAliases`).
 - 전환 맵(`TransitionMap`).
 - 화면 나누기(`bUseSplitScreen` 등).
@@ -62,6 +61,7 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 | ERD134 | **해석 실패는 시작 실패다.** 미등록은 `NotFound`, 이름 형식·클래스 아님·Base 파생 아님은 `InvalidArgument`다. Error 로그 한 줄(칸 이름·값·이유)을 남기고 `OnEngineStart`가 그 오류로 실패한다. 엔진 초기화 실패이므로 만든 것이 없다 | UE는 게임·LocalPlayer에서 Error 로그 뒤, PIE에서 로그 없이 기본 클래스로 계속한다(40.1절). Rocks는 조용한 대체를 하지 않는다. 설정이 가리킨 게임과 다른 게임이 도는 것보다 시작하지 않는 것이 낫다(문서화된 차이) |
 | ERD135 | **Subsystem 목록은 모듈이 내놓는 catalog에서 모은다.** 세부는 아래 목록 | UE는 묶음 초기화 때 적재된 모든 Subsystem 클래스를 만든다(`SC:242–257`). Rocks Subsystem은 리플렉션 클래스가 아니라 설명(`SubsystemType` — 함수 포인터)이다. 그래서 "적재된 모듈의 Subsystem 전부"를 모듈 등록으로 같게 만든다. 아래 목록 |
 | ERD136 | **공용 함수는 Gameplay `BuildGameStartConfig(sources, GameStartConfig& out)`다.** 세부는 아래 목록 | 게임 실행 파일과 Tryout이 같은 함수를 부르면 같은 설정에서 같은 게임이 시작된다(STD178). 아래 목록 |
+| ERD197 | **레벨 패키지를 여는 맵은 Gameplay `LevelPackageMap(path, options)`가 만든다.** `BuildGameStartConfig`는 맵 이름이 차 있으면 이것으로 `defaultMap`을 채운다. 세부는 아래 목록 | UE는 맵 이름만 주면 `LoadMap`이 레벨 패키지를 연다. 여는 순서(`PrepareLevelNow` 다음 `AdoptPreparedLevel`)를 게임마다 다시 쓰면 주 Level 예약이나 오류 처리가 갈린다. 아래 목록 |
 
 **ERD133 세부.**
 
@@ -91,9 +91,18 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 - 입력: 설정 문맥(선택)·`NetMode`·엔진·프로젝트·플러그인 폴더를 받는다.
 - 채우는 것: 맵·Director·클래스 이름·`moduleSubsystems = true`·액션 이름 폴더.
 - 결과 `GameStartConfig`가 문자열을 소유하고, 그 안의 `GameInstanceConfig`가 그것을 가리킨다(복사 금지).
-- populate는 채우지 않는다. 호출자 몫이다(Tryout은 복제 본문 편입).
+- 맵의 `prepare`와 `populate`는 `LevelPackageMap`의 것이다(ERD197). 맵 이름이 비면 둘 다 null이다. 다른 방식으로 채우는 호출자는 `defaultMap`을 통째로 바꾼다(Tryout은 복제한 본문, 코드로 만드는 맵은 자기 함수).
 - 실패는 모두 함수 안에서 Error 로그 한 줄로 남긴다. 설정 struct 없음은 struct·모듈 이름을, 그 밖(할당 실패 등)은 단계 이름과 오류 이름을 적는다. 호출자는 따로 기록하지 않는다(Strata 요청, 2026-12-15).
 - Gameplay는 `MapsSettings` 때문에 LevelAssets에 비공개로 의존한다. 의존 방향은 LevelAssets → EngineAssets → Engine → World이고 Gameplay → World·Engine이라 순환이 없다.
+
+**ERD197 세부.**
+
+- `ROCKS_GAMEPLAY_API MapDesc LevelPackageMap(StringView path, StringView options = {}) noexcept`(`Gameplay/LevelPackageMap.h`). `name`이 `path`이고 나머지 칸은 기본값이다. `path`와 `options`는 빌린 값이다(`MapDesc`의 규칙 그대로).
+- 상태가 없다. 여는 함수는 World의 이름(`OpenWorld`가 맵 이름을 준다)에서 경로를 읽는다. 그래서 미룬 `OpenWorld` 요청이 context의 수명을 신경 쓰지 않는다.
+- `prepare`: World의 `LevelLoader`가 쓰는 `AssetManager`에서 `FindByPath`로 에셋을 찾고, 주 Level로 `PrepareLevelNow`를 부른다. `populate`: 준비한 Level을 `AdoptPreparedLevel`로 편입한다.
+- 쿠킹한 매니페스트와 에디터 에셋 소스 둘 다에서 같은 함수다(`AssetManager::FindByPath`가 소스에 먼저 묻는다).
+- 오류: World에 `LevelLoader`가 없으면 `NotFound`, `AssetManager`가 없으면 `Unsupported`, 경로의 에셋이 없으면 `NotFound`(모두 Error 로그). 그 밖은 `PrepareLevelNow`와 `AdoptPreparedLevel`의 오류다. 어느 쪽이든 `OpenWorld`가 World를 정리한다.
+- 맵 이름만으로 여는 이동(`GameInstanceConfig::resolveMap`)에 기본으로 걸지 않는다. 콘솔이나 접속한 서버가 준 이름을 받을지는 게임과 네트워킹이 정한다. 걸 때는 이 함수를 그대로 돌려주면 된다.
 
 ### 40.3 구조
 
@@ -199,6 +208,7 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
   - `Game()`을 받은 client(`GameInstanceClient`의 설정 사본)가 살아 있는 동안 같은 `GameStartConfig`로 `BuildGameStartConfig`를 다시 부르면 안 된다. out을 비우는 순간 client가 쥔 StringView·Span이 매달린다. 다시 만들려면 새 `GameStartConfig`를 쓴다.
 - `Result<void> BuildGameStartConfig(const GameStartSources& sources, GameStartConfig& out) noexcept`. out을 먼저 비운다. 채우는 것:
   1. **설정.** `settings`가 있으면 `FindSettings`로 `MapsSettings`·`GameplayClassesSettings`를 읽고, 없으면 기본값(빈 칸)이다.
+     - `defaultMap`: 아래 이름의 `LevelPackageMap`이다(ERD197). 이름이 비면 빈 `MapDesc`다.
      - `defaultMap.name`: 전용 서버면 `serverDefaultMap`, 아니면 `gameDefaultMap`이다. UE처럼 대신하지 않는다.
      - `defaultDirectorClass`: 전용 서버이고 `globalDefaultServerDirector`가 차 있으면 그것, 아니면 `globalDefaultDirector`다.
      - `gameInstanceClass`, `localPlayerClass`.
@@ -232,8 +242,7 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
   - 호스트 연결이 꼭 있어야 하는 `ScriptWorldSubsystem`은 catalog에 있지만, 바깥 `ScriptSession`이 없는 World에는 만들지 않는다(40.3절 표, 개정 2).
   - World·GameInstance·LocalPlayer Subsystem 집합이 묶음 초기화 때 정해지는 것은 UE와 같다(40.1절). 수집 시점이 `OnEngineStart`라서, 그 뒤 모듈이 바뀌어도 이미 시작한 Engine에는 반영되지 않는다.
 - **Tryout World에는 아직 PrefabSubsystem이 없다.** `PrefabSubsystem`의 `shouldCreate`가 Game World만 받기 때문이다(Tryout은 PF5g 대기). 그때까지 Tryout과 게임의 World Subsystem 집합은 이만큼 다르다.
-- **기본 맵을 레벨 패키지로 여는 populate는 없다.** 범위 밖(게임 실행 파일 단계)이고, 맵 이름만 정한다.
-- **Sandbox는 손으로 만든 설명을 쓴다.** 봉인 모드 도구라 지금처럼 자기 Director·populate·Subsystem 목록을 쓴다(21.5절, `moduleSubsystems = false`).
+- **Sandbox는 손으로 만든 설명을 쓴다.** 도구라 설정의 맵 대신 자기 Director와 장면을 쓴다(21.5절). World Subsystem은 다른 게임처럼 모듈 catalog에서 모은다(`moduleSubsystems = true`, 개정 3). `--level=<경로>`는 `LevelPackageMap`으로 레벨을 연다.
 
 ### 40.5 단계
 
@@ -242,6 +251,7 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 | GM1a | `ParseClassReferenceText`(ObjectRuntime)와 ReflectionText `ParseClass` 이전, `MapsSettings` 칸, `GameplayClassesSettings`·Gameplay 모듈 `RegisterSettings`, `GameInstanceConfig` 이름 칸·`OnEngineStart` 해석(ERD131–ERD134) | `ClassRef_ParseText`, ReflectionText ClassRef 시험 회귀, `GameStart_ResolvesClassNames`, `GameStart_UnresolvedClassFailsStart`, `GameStart_HostSettingsReadsGameSections` |
 | GM1b | `SubsystemCatalog`·World·Gameplay catalog 서비스, 엔진 모듈 World Subsystem 올리기, `moduleSubsystems`와 `OnEngineStart` 수집(ERD135) | `SubsystemCatalog_AddRemoveCollect`, `SubsystemCatalog_DuplicateKeyRejected`, `GameStart_EngineModulesOfferWorldSubsystems`, `GameStart_ModuleSubsystemsCollected`, `GameStart_ModuleSubsystemsRejected`, `GameStart_ModuleSubsystemsAfterRestart` |
 | GM1c | `GameStartConfig`·`BuildGameStartConfig`(ERD136), Strata에 알림(Tryout 연결은 Strata 몫) | `GameStart_BuildFromSettings`, `GameStart_ServerUsesServerFields`, `GameStart_BuildWithoutSources`, `GameStart_BuildAllocationFailure`, `GameStart_BuiltConfigStartsEngine` |
+| GM1d | `LevelPackageMap`과 `BuildGameStartConfig` 연결(ERD197), Sandbox `--level` | `LevelPackageMap_OpensCookedLevel`, `LevelPackageMap_Failures`, 넓힌 `GameStart_BuildFromSettings`, `GameStart_BuiltConfigStartsEngine` |
 
 ### 40.6 시험
 
@@ -289,6 +299,7 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 **GM1c.**
 
 - `GameStart_BuildFromSettings`:
+  - 맵 이름이 차 있으면 `defaultMap`에 `LevelPackageMap`의 `prepare`와 `populate`가 있고, 비면 둘 다 null이다.
   - 설정으로 만든 설명의 맵·Director·클래스 이름·`moduleSubsystems`·액션 폴더(엔진 → 프로젝트 → 플러그인 순)가 기대와 같다.
   - 두 번 부르면 앞 결과를 비우고 같은 값이다. 같은 객체로 설정 없이 다시 부르면 앞 칸이 남지 않는다.
 - `GameStart_ServerUsesServerFields`:
@@ -299,4 +310,9 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
   - 설정 없이 부르면 칸이 빈다.
   - 설정 문맥에 `MapsSettings` 또는 `GameplayClassesSettings`가 없으면 `NotFound`와 Error 로그다.
 - `GameStart_BuildAllocationFailure`: n번째 할당을 실패시키면(실패가 없을 때까지 n을 늘린다) `OutOfMemory`이고 out이 빈다.
-- `GameStart_BuiltConfigStartsEngine`: 만든 설명(populate는 시험이 줌)으로 `GameInstanceClient`를 돌리면 GameInstance·첫 LocalPlayer·맵 Director가 설정의 클래스이고, 게임 World에 catalog의 World Subsystem이 있다. 엔진 폴더 `Config/InputActions`의 원천이 액션 이름 사전에 들어간다.
+- `GameStart_BuiltConfigStartsEngine`: 만든 설명(맵은 시험이 바꿈)으로 `GameInstanceClient`를 돌리면 GameInstance·첫 LocalPlayer·맵 Director가 설정의 클래스이고, 게임 World에 catalog의 World Subsystem이 있다. 엔진 폴더 `Config/InputActions`의 원천이 액션 이름 사전에 들어간다.
+
+**GM1d.**
+
+- `LevelPackageMap_OpensCookedLevel`: 디스크의 쿠킹한 레벨을 경로로 연다. World의 주 Level이 그 패키지의 Level이고 World 이름이 경로다. 옵션은 `MapDesc`에 그대로 있다.
+- `LevelPackageMap_Failures`: 없는 경로와 `LevelLoader`가 없는 World는 `NotFound`와 Error 로그 하나이고, World가 남지 않는다.
