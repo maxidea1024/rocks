@@ -34,6 +34,7 @@
 #include <Tags/Tag.generated.h>
 
 #include "ScriptTagValues.h"
+#include "ScriptTypeRefusal.h"
 
 // Sparks 클래스의 런타임 타입 등록(Docs/Design/ScriptRuntime/README.ko.md 10절 —
 // SR-D8·SR-D9·SR-D10): TypeSchema·함수표 합성, 스크립트 필드의 객체 밖 함수표(VM instance 저장소 ↔
@@ -6924,8 +6925,7 @@ struct ScriptClassOps {
         if (!registered) {
             runtime.share_->RemoveClass(record.shared);
             runtime.session_.ReleaseInitialValues(record.initial);
-            reason.AppendFormat("Sparks class '{}': the type registry refused it ({})", className,
-                                ErrorCodeName(registered.Error()));
+            AppendClassRefusal(reason, className, schema, registered.Error(), "it");
             return Result<void>::Failure(registered.Error());
         }
 

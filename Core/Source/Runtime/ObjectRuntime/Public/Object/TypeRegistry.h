@@ -15,6 +15,13 @@ class TypeRegistry;
 class FunctionHandle;
 class TemporaryRegistryBinder;
 
+// 리플렉션 타입 이름의 마지막 "::" 뒤다(UE GetNameSafe(Class)처럼 namespace 없는 이름). "::"가
+// 없으면 name 그대로다. 결과는 name의 문자열을 가리킨다.
+//
+// 사용 예:
+//   ShortTypeName("rocks::ai::EnvTestPurpose"); // "EnvTestPurpose"
+ROCKS_OBJECTRUNTIME_API StringView ShortTypeName(StringView name) noexcept;
+
 struct TypeRegistrationToken {
     uint64 registry = 0;
     uint32 generation = 0;
@@ -282,8 +289,8 @@ public:
     //   if (lease && lease.Value().Kind() == TypeKind::Class) { ... }
     Result<TypeLease> AcquireByToolName(Span<const char> toolName) noexcept;
 
-    // 이름이 name인 enum의 레코드를 연다. enum은 도구 이름 색인에 없으므로 등록된 타입을 모두
-    // 훑는다: 사람이 보는 도구(스크립트 디버거의 값 표기)만 쓴다.
+    // namespace를 뺀 이름(ShortTypeName)이 name인 enum의 레코드를 연다. enum은 도구 이름 색인에
+    // 없으므로 등록된 타입을 모두 훑는다: 사람이 보는 도구(스크립트 디버거의 값 표기)만 쓴다.
     //
     // 오류: 빈 이름 InvalidArgument, 종료 뒤 ShuttingDown, 없으면 NotFound, 다른 namespace의 같은
     // 이름이 둘 이상이면 AlreadyExists(하나를 고르지 않는다).

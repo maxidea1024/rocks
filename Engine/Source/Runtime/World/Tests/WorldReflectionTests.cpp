@@ -281,8 +281,9 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         // actorEnableCollision·initialLifeSpan — WorldSettings 3.4.1절)도 더해졌다.
         // Level: actors·name + 실행 중 생성 목록 spawnedActors(Transient — Prefab 12.2.1절) + 배치
         // 기록 placements(Prefab 14.7절) + 펼친 노드 참조 행 expandedReferences(Prefab 14.8절) +
-        // 레벨 스크립트 levelScript(LevelScript LS1).
-        {ObjectTypeIdOf<Level>(), TypeId{}, 6},
+        // 레벨 스크립트 levelScript(LevelScript LS1) + Actor 사이 연결 entityLinks(ScriptRuntime
+        // 54장).
+        {ObjectTypeIdOf<Level>(), TypeId{}, 7},
         {ObjectTypeIdOf<Actor>(), TypeId{}, 13 + ActorEditorFields},
         {ObjectTypeIdOf<Component>(), TypeId{}, 3 + ComponentEditorFields},
         // SceneComponent: relativeTransform + CM0b 부착·절대·Mobility·가시성 8개(23.3절) + 변환

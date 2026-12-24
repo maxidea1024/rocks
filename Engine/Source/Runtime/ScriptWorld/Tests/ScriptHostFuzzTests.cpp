@@ -120,7 +120,7 @@ class Gauge : ScriptableComponent {
 
 open class Crate : Actor {
     @save var Value: int = 1;
-    @edit var Label: string = "crate";
+    @edit var Caption: string = "crate";
 
     on Awake() {
         Value = 10;
@@ -261,7 +261,7 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Gauge.Trail", "id": "00000000000000000000000000003204", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Crate", "id": "00000000000000000000000000003103", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Crate.Value", "id": "00000000000000000000000000003205", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Main.Crate.Label", "id": "00000000000000000000000000003206", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Crate.Caption", "id": "00000000000000000000000000003206", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.HeavyCrate", "id": "00000000000000000000000000003104", "aliases": [], "retired": false },
 { "kind": "subobject", "name": "Game/Main.HeavyCrate.Meter", "id": "00000000000000000000000000003207", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Prober", "id": "00000000000000000000000000003105", "aliases": [], "retired": false },

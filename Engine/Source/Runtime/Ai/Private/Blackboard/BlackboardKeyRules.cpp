@@ -91,18 +91,6 @@ bool FloatBitsAreZero(float value) noexcept {
     return bits == 0;
 }
 
-// 리플렉션 타입 이름의 마지막 "::" 뒤다(UE GetNameSafe(Class)처럼 namespace 없는 이름).
-StringView ShortTypeName(StringView name) noexcept {
-    StringView scope;
-    StringView shortName;
-    if (name.Split("::", scope, shortName, StringComparison::CaseSensitive,
-                   StringSearchDirection::FromEnd)) {
-        return shortName;
-    }
-
-    return name;
-}
-
 template <class... Args>
 Result<void> AppendFormatted(String& out, StringView format, const Args&... args) noexcept {
     char storage[BlackboardNumberTextBytes];

@@ -51,6 +51,33 @@ const char* VmFaultKindName(VmFaultKind kind) noexcept {
     return "?";
 }
 
+StringView VmScriptErrorName(VmScriptError error) noexcept {
+    switch (error) {
+    case VmScriptError::NotFound:
+        return "NotFound";
+    case VmScriptError::InvalidArgument:
+        return "InvalidArgument";
+    case VmScriptError::LoadFailed:
+        return "LoadFailed";
+    case VmScriptError::SpawnFailed:
+        return "SpawnFailed";
+    case VmScriptError::NotAuthority:
+        return "NotAuthority";
+    case VmScriptError::AlreadyTraveling:
+        return "AlreadyTraveling";
+    case VmScriptError::ModuleUnloading:
+        return "ModuleUnloading";
+    case VmScriptError::Unsupported:
+        return "Unsupported";
+    case VmScriptError::Busy:
+        return "Busy";
+    case VmScriptError::Failed:
+        return "Failed";
+    }
+
+    return {};
+}
+
 VmExecution::VmExecution(Allocator& allocator) noexcept
     : allocator_(&allocator), scalars_(allocator), refs_(allocator), buffers_(allocator),
       frames_(allocator), returned_(allocator), returnedBuffers_(allocator),

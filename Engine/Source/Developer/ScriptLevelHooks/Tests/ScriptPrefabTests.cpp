@@ -195,6 +195,14 @@ struct ScriptPrefabScene {
             return Result<PrefabInstanceId>::Failure(ErrorCode::OutOfMemory);
         }
 
+        // 지금 판에 놓은 것으로 기록한다(편집기의 놓기와 같다).
+        const PrefabPlacementArchetypes archetypes = MakePrefabPlacementArchetypes(side->source);
+        auto archetype = archetypes.resolve(FixedId(asset), nullptr, archetypes.user);
+        if (!archetype) {
+            return Result<PrefabInstanceId>::Failure(archetype.Error());
+        }
+
+        placement.baseRevision = archetype.Value().archetype->ResolvedRevision();
         return SpawnPrefabPlacement(*side->placements, side->level, placement);
     }
 

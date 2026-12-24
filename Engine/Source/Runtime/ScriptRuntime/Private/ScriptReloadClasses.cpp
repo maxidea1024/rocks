@@ -11,6 +11,7 @@
 #include <Platform/Memory.h>
 #include "ScriptClasses.h"
 #include "ScriptRegenerationWork.h"
+#include "ScriptTypeRefusal.h"
 
 // R2 제자리 migration의 클래스 쪽이다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.7절 b-D2–b-D7
 // — EI6b1, 32.9절 EI6b2, 32.11절 EI6b3): 등록 서명이 바뀐 모듈의 클래스를 새 기록·TypeSchema로
@@ -742,9 +743,8 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
                         ? types_->RegisterRevision(*staged.holder.token, staged.schema, Move(ops))
                         : types_->Register(staged.schema, Move(ops));
                 if (!token) {
-                    reason.AppendFormat(
-                        "Sparks class '{}': the type registry refused its new revision ({})", name,
-                        ErrorCodeName(token.Error()));
+                    detail::AppendClassRefusal(reason, name, staged.schema, token.Error(),
+                                               "its new revision");
                     undoTypes();
                     return token.Error();
                 }

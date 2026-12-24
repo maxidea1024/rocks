@@ -1,10 +1,11 @@
 #include "EditorAssetSourceThreadSupport.h"
 
 #include <AssetDatabase/AssetIndex.h>
+#include <CurveAssets/CurveAssetsModule.h>
+#include <CurveAssetsTestFixtures/CurveAssetsTestFixtures.module.generated.h>
 #include <EditorAssetSource/EditorSourceTypeUpdater.h>
 #include <Object/ModuleRegistration.h>
 #include <Platform/Clock.h>
-#include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <TestSupport/Test.h>
 
 // 일을 넘기기 직전의 타입 맞추기 시험이다(Docs/Design/ScriptRuntime/54-EI11.ko.md 54.6절 11b-D2):
@@ -17,11 +18,14 @@ using namespace rocks::editor_source_test;
 // 받은 인자를 기록하고 다음 호출의 결과를 정해 두는 updater다.
 class RecordingTypeUpdater final : public EditorSourceTypeUpdater {
 public:
-    explicit RecordingTypeUpdater(AssetEnv& env) noexcept : modules(env.types, env.allocator) {
+    explicit RecordingTypeUpdater(AssetEnv& env) noexcept
+        : base(env.types, env.allocator), modules(env.types, env.allocator) {
+        CHECK(RegisterCurveAssetsTypes(base).IsOk());
     }
 
     ~RecordingTypeUpdater() {
         CHECK(modules.Unregister().IsOk());
+        CHECK(base.Unregister().IsOk());
     }
 
     // 다음 호출이 할 일이다.
@@ -40,7 +44,7 @@ public:
         const Step now = step;
         step = Step::Nothing;
         if (now == Step::Register) {
-            CHECK(generated::ReflectionTestFixtures::RegisterModuleTypes(modules).IsOk());
+            CHECK(generated::CurveAssetsTestFixtures::RegisterModuleTypes(modules).IsOk());
         } else if (now == Step::Unregister) {
             CHECK(modules.Unregister().IsOk());
         }
@@ -52,6 +56,8 @@ public:
         return Result<bool>::Success(changed);
     }
 
+    // 더하고 뺄 클래스(CurveSourceHolder)가 필드로 쓰는 타입이다.
+    ModuleRegistration base;
     ModuleRegistration modules;
     Step step = Step::Nothing;
     bool changed = false;

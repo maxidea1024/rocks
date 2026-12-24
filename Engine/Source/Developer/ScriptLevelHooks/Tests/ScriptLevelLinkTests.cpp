@@ -87,6 +87,21 @@ constexpr StringView DoorManifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Switch.Spares", "id": "00000000000000000000000000001d55", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Switch.Seat", "id": "00000000000000000000000000001d56", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Switch.Heard", "id": "00000000000000000000000000001d57", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Rack", "id": "00000000000000000000000000001d44", "aliases": [], "retired": false }
+] })json";
+
+// 필드를 더한 판의 ID manifest다.
+constexpr StringView DoorManifestGrown = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Door", "id": "00000000000000000000000000001d41", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Door.Level", "id": "00000000000000000000000000001d51", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Slot", "id": "00000000000000000000000000001d42", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Slot.Gate", "id": "00000000000000000000000000001d52", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Slot.Weight", "id": "00000000000000000000000000001d53", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Switch", "id": "00000000000000000000000000001d43", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Switch.Target", "id": "00000000000000000000000000001d54", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Switch.Spares", "id": "00000000000000000000000000001d55", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Switch.Seat", "id": "00000000000000000000000000001d56", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Switch.Heard", "id": "00000000000000000000000000001d57", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Switch.Extra", "id": "00000000000000000000000000001d58", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Rack", "id": "00000000000000000000000000001d44", "aliases": [], "retired": false }
 ] })json";
@@ -530,8 +545,8 @@ TEST(ScriptLevelLinks_SurviveReload) {
         const ObjectHandle old = world.FindActorByEntityId(bench.alwaysId);
 
         Compiled grown(bench.types.env.allocator);
-        const sparks::BytecodeModule* main =
-            grown.Build(bench.types.schema.View(), DoorProgramGrown, "Main.spark", DoorManifest);
+        const sparks::BytecodeModule* main = grown.Build(
+            bench.types.schema.View(), DoorProgramGrown, "Main.spark", DoorManifestGrown);
         REQUIRE(main != nullptr);
         Compiled other(bench.types.env.allocator);
         const sparks::BytecodeModule* side =

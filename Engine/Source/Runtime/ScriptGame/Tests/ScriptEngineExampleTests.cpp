@@ -1,3 +1,7 @@
+#include <AssetRuntime/CookedManifest.h>
+#include <AudioAssets/AudioAssetsTypes.h>
+#include <AudioAssets/SignalBus/SignalBusSound.generated.h>
+#include <AudioAssets/SignalBus/SignalBusSound.h>
 #include <Base/InitializerList.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Core/App/ProcessCommandLine.h>
@@ -9,6 +13,8 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Engine/Engine.h>
+#include <EngineAssets/EngineAssetsSubsystem.h>
+#include <EngineAssets/Tests/EngineAssetsTestSupport.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <Object/PropertyPath.h>
@@ -143,11 +149,54 @@ Result<void> SpawnExamples(World& world, PreparedLevel*, void*) noexcept {
 }
 
 const WorldSubsystemType ExampleWorldSubsystems[] = {ScriptWorldSubsystem::Type()};
-const EngineSubsystemType ExampleEngineSubsystems[] = {ScriptGameSubsystem::Type()};
+// 예제가 리터럴로 쓰는 에셋의 쿠킹 장면이다. 게임은 이 폴더에서 에셋을 찾는다.
+struct ExampleContent {
+    static constexpr uint64 DoorOpenSound = 4;
+
+    explicit ExampleContent(const char* tag) noexcept : disk(tag), sound(env.allocator) {
+        ready = Write();
+    }
+
+    bool Write() noexcept {
+        if (!env.Ready() || !RegisterAudioAssetsTypes(env.modules)) {
+            return FailWith("content", "audio asset types");
+        }
+
+        ObjectRegistry& source = *env.source;
+        const ObjectAccessContext access = source.OwnerAccess();
+        auto package =
+            NewPackage(source, access, asset_test::FixedId(DoorOpenSound), PackageKind::Cooked);
+        if (!package ||
+            asset_test::Make<SignalBusSound>(source, GeneratedType<SignalBusSound>::Id(),
+                                             package.Value().Handle(), "")
+                .IsNull()) {
+            return FailWith("content", "sound package");
+        }
+
+        sound = asset_test::Write(env.allocator, source, package.Value().Handle(),
+                                  asset_test::CookedOptions());
+        disk.scene.Add(DoorOpenSound).cookedPackage = sound.View();
+        if (sound.IsEmpty() || !disk.Write(false)) {
+            return FailWith("content", "cooked files");
+        }
+
+        Array<uint8> manifest(env.allocator);
+        return (disk.scene.EntryOf(DoorOpenSound).pathHint.TryAssign("/Game/Audio/DoorOpen") &&
+                WriteCookedManifest(env.allocator, disk.scene.manifest, manifest) &&
+                disk.WriteManifestBytes(manifest.View())) ||
+               FailWith("content", "manifest");
+    }
+
+    engine_assets_test::DiskScene disk;
+    asset_test::AssetEnv env;
+    Array<uint8> sound;
+    bool ready = false;
+};
 
 // 예제 프로그램을 읽는 Engine·GameInstance 한 벌이다.
 struct ExampleGame {
-    ExampleGame(const ExamplePaths& paths, StringView programFile) noexcept {
+    ExampleGame(const ExamplePaths& paths, StringView programFile, const char* tag) noexcept
+        : content(tag) {
         spawnedProbe = ObjectHandle();
         spawnedDoor = ObjectHandle();
         tagFolder = paths.tags.View();
@@ -158,7 +207,8 @@ struct ExampleGame {
         game.defaultMap.populate = &SpawnExamples;
         game.actionNameDirectories = Span<const StringView>(&actionFolder, 1);
         engineConfig.modules = &rocks::test::ProcessModules();
-        engineConfig.subsystems = ExampleEngineSubsystems;
+        engineConfig.registerModuleTypes = &engine_assets_test::RegisterFixtureTypes;
+        engineConfig.subsystems = subsystems;
         engineConfig.fixedFrameDeltaSeconds = Frame;
         engineConfig.tagDirectories = Span<const StringView>(&tagFolder, 1);
         auto made = UniquePtr<rocks::test::config::ConfigFixture>::TryMake(
@@ -166,12 +216,17 @@ struct ExampleGame {
         if (made) {
             settings = Move(made.Value());
             rocks::config::ConfigContext& context = settings->Context();
-            configured = RegisterScriptGameSettings(context).IsOk() &&
-                         context
-                             .AddAssignment(rocks::config::ConfigLayer::Session, "test",
-                                            "script.program_file", programFile)
-                             .IsOk() &&
-                         context.Sync().IsOk() && context.CompleteStartup().IsOk();
+            const auto assign = [&context](StringView name, StringView value) noexcept {
+                return context
+                    .AddAssignment(rocks::config::ConfigLayer::Session, "test", name, value)
+                    .IsOk();
+            };
+            configured = content.ready && RegisterScriptGameSettings(context).IsOk() &&
+                         RegisterEngineAssetsSettings(context).IsOk() &&
+                         assign("asset.cooked_root", content.disk.Root()) &&
+                         assign("asset.runtime_profile", "Windows") &&
+                         assign("script.program_file", programFile) && context.Sync().IsOk() &&
+                         context.CompleteStartup().IsOk();
             engineConfig.settings = &context;
         }
     }
@@ -228,6 +283,9 @@ struct ExampleGame {
     }
 
     SystemAllocator allocator;
+    ExampleContent content;
+    const EngineSubsystemType subsystems[2] = {EngineAssetsSubsystemType(),
+                                               ScriptGameSubsystem::Type()};
     StringView tagFolder;
     StringView actionFolder;
     UniquePtr<rocks::test::config::ConfigFixture> settings;
@@ -253,34 +311,6 @@ bool IsDeclared(Guid id, Span<const String> declarations) noexcept {
     return false;
 }
 
-// VM이 돌려주는 오류의 스크립트 이름이다.
-StringView ScriptErrorName(sparks::VmScriptError error) noexcept {
-    switch (error) {
-    case sparks::VmScriptError::NotFound:
-        return "NotFound";
-    case sparks::VmScriptError::InvalidArgument:
-        return "InvalidArgument";
-    case sparks::VmScriptError::LoadFailed:
-        return "LoadFailed";
-    case sparks::VmScriptError::SpawnFailed:
-        return "SpawnFailed";
-    case sparks::VmScriptError::NotAuthority:
-        return "NotAuthority";
-    case sparks::VmScriptError::AlreadyTraveling:
-        return "AlreadyTraveling";
-    case sparks::VmScriptError::ModuleUnloading:
-        return "ModuleUnloading";
-    case sparks::VmScriptError::Unsupported:
-        return "Unsupported";
-    case sparks::VmScriptError::Busy:
-        return "Busy";
-    case sparks::VmScriptError::Failed:
-        return "Failed";
-    }
-
-    return {};
-}
-
 } // namespace
 
 // 예제 전체가 빌드의 schema로 진단 없이 컴파일되고, 실제 bridge를 모두 넣은 session에 링크되고,
@@ -293,7 +323,7 @@ TEST(ScriptEngineExamples_CompileLinkAndRun) {
     REQUIRE(BuildExamples(paths, folder, paths.allocator));
 
     Logs logs;
-    ExampleGame harness(paths, folder.listPath.View());
+    ExampleGame harness(paths, folder.listPath.View(), "examples-run");
     REQUIRE(harness.configured);
     REQUIRE(harness.Start());
     REQUIRE(harness.Frames(3));
@@ -359,7 +389,7 @@ TEST(ScriptEngineExamples_HostDefinitionsAreDeclared) {
                                         StringSearchDirection::FromStart, open + 1);
         REQUIRE(close != StringView::NotFound);
         CHECK(errors.SliceBytes(open + 1, close - open - 1) ==
-              ScriptErrorName(static_cast<sparks::VmScriptError>(value)));
+              sparks::VmScriptErrorName(static_cast<sparks::VmScriptError>(value)));
         from = close + 1;
     }
 
@@ -372,7 +402,7 @@ TEST(ScriptEngineExamples_HostDefinitionsAreDeclared) {
     test::script_game::ProgramFolderFiles folder("engine-examples", "declared");
     REQUIRE(folder.made);
     REQUIRE(BuildExamples(paths, folder, paths.allocator));
-    ExampleGame harness(paths, folder.listPath.View());
+    ExampleGame harness(paths, folder.listPath.View(), "examples-declared");
     REQUIRE(harness.configured);
     REQUIRE(harness.Start());
     ScriptRuntime* runtime = harness.Session().Runtime();

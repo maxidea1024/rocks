@@ -166,6 +166,9 @@ private:
     bool StepUnload(Entry& entry) noexcept;
     // entry의 객체를 끝내고 남은 수를 돌려준다. 이번 프레임에 볼 수 없으면 0이 아니다.
     usize EndObjects(const Entry& entry) noexcept;
+    // 끝낸 객체를 World가 회수했는지 본다. 처음 부를 때 회수를 요청한다. 회수 전에는 객체가 클래스
+    // 등록을 쥐고 있어 모듈을 빼지 못한다.
+    bool ObjectsReclaimed(Entry& entry) noexcept;
     void Fail(Entry& entry, StringView reason) noexcept;
     void MarkStuck(Entry& entry) noexcept;
 

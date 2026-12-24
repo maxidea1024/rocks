@@ -277,7 +277,7 @@ TEST(ScriptClassKeys_ChangesFollowImports) {
 
 // 에셋 리터럴의 답(51장 ea-D7): 같은 프로그램에서 `/Game/P1`이 다른 에셋을 가리키면 Lib을 닫힘에 둔
 // Base·Derived 키가 다르고 Other 키는 같다. 기록은 모듈마다 리터럴 수와 AssetId이고, 찾지 못한
-// 경로는 빈 id다.
+// 경로는 빈 id다. 리터럴이 Soft 값이므로 클래스가 상주시킬 에셋에는 들지 않는다.
 TEST(ScriptClassKeys_FollowsLiteralAssets) {
     constexpr uint64 FirstAsset = 6301;
     constexpr uint64 SecondAsset = 6302;
@@ -311,7 +311,7 @@ TEST(ScriptClassKeys_FollowsLiteralAssets) {
     expected.WriteU32(2);
     WriteModule(expected, program.Lib(), found);
     WriteModule(expected, program.Main());
-    WriteResident(expected, found);
+    WriteResident(expected);
     CHECK(derived == Finished(expected));
 
     const AssetId missing[] = {AssetId{}};

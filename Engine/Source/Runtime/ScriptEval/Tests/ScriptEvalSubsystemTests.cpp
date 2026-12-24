@@ -188,6 +188,11 @@ const EngineSubsystemType EngineTypes[] = {ScriptGameSubsystem::Type(),
                                            ScriptEvalSubsystem::Type()};
 const WorldSubsystemType WorldTypes[] = {ScriptWorldSubsystem::Type()};
 
+// 프로그램이 읽는 설정 struct(GameplaySettings)를 게임의 타입으로 등록한다.
+Result<void> RegisterGameTypes(ModuleRegistration& modules) noexcept {
+    return generated::ConfigTestFixtures::RegisterModuleTypes(modules);
+}
+
 struct Game {
     explicit Game(const Workshop& workshop, bool enabled = true,
                   StringView budget = "100000") noexcept
@@ -205,6 +210,7 @@ struct Game {
         engineConfig.subsystems = EngineTypes;
         engineConfig.fixedFrameDeltaSeconds = Frame;
         engineConfig.settings = &context;
+        engineConfig.registerModuleTypes = &RegisterGameTypes;
         auto madeClient = UniquePtr<GameInstanceClient>::TryMake(allocator, allocator, config);
         auto madeEngine = UniquePtr<Engine>::TryMake(allocator, allocator);
         if (!RegisterScriptGameSettings(context) || !RegisterScriptEvalSettings(context) ||
@@ -352,7 +358,7 @@ TEST(ScriptEval_RunsInTheWorld) {
     // 객체는 디버거와 같은 이름으로 보인다.
     REQUIRE(game.Run("World.Service<Score>()") == ErrorCode::None);
     CHECK(game.outcome.status == ScriptEvalStatus::Done);
-    CHECK(game.outcome.value.View().StartsWith("Score", StringComparison::CaseSensitive));
+    CHECK(game.outcome.value.View().StartsWith("Main.Score", StringComparison::CaseSensitive));
 
     // 기다리는 일은 메서드가 시작하고, 보낸 코드가 끝난 뒤에도 돈다.
     CHECK(game.Gives("World.Service<Score>().AddLater();", ""));
@@ -397,7 +403,10 @@ TEST(ScriptEval_StatusSaysWhatHappened) {
     // 권한을 주면 돈다.
     CHECK(game.Run(Limit, {ScriptPermissions::Storage, {}}) == ErrorCode::None);
     CHECK(game.outcome.status == ScriptEvalStatus::Denied);
-    CHECK(game.Run(Limit, {ScriptPermissions::Configuration, {}}) == ErrorCode::None);
+    if (game.Run(Limit, {ScriptPermissions::Configuration, {}}) != ErrorCode::None) {
+        CHECK(FailWith("run", game.reason.View()));
+    }
+
     CHECK(game.outcome.status == ScriptEvalStatus::Done && game.outcome.value.View() == "100");
 
     CHECK(game.Ends("World.Service<Score>().SetTo(6);\nlet zero = 0;\n_ = 7 % zero;", Faulted,

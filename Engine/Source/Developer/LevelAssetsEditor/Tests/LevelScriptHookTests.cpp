@@ -8,6 +8,8 @@
 #include <AssetNugget/NuggetKey.h>
 #include <AssetRuntime/PackageReader.h>
 #include <AssetRuntime/Package.generated.h>
+#include <AssetTestFixtures/ScriptSoftAssets.generated.h>
+#include <AssetTestFixtures/ScriptSoftAssets.h>
 #include <Core/Memory/UniquePtr.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAssetsModule.h>
@@ -48,6 +50,8 @@ namespace {
 
 constexpr uint64 ScriptLevelId = 5407;
 constexpr uint64 ScriptCopyId = 5408;
+// 클래스가 쓰는 에셋이다.
+constexpr uint64 ScriptUsedId = 5409;
 // binder가 Bind에서 돌려줄 오류다.
 constexpr ErrorCode BindError = ErrorCode::Busy;
 // 키 공급이 돌려줄 오류다.
@@ -242,6 +246,16 @@ struct ScriptHookScene {
                SaveLevel(env.allocator, *set, lock, world, opened.Value().level,
                          FixedId(ScriptLevelId))
                    .IsOk();
+    }
+
+    // 클래스가 쓰는 에셋을 만든다(레벨이 아닌 것 — 다른 레벨은 상주 의존이 되지 않는다).
+    bool SaveUsedAsset() noexcept {
+        auto path = ParseLogicalPath(env.allocator, "/Game/Packs/Used");
+        return path &&
+               set->Create(path.Value(), GeneratedType<asset_fixture::ScriptPack>::Id(),
+                           FixedId(ScriptUsedId))
+                   .IsOk() &&
+               set->Save(FixedId(ScriptUsedId), lock, EditorSaveOptions{}).IsOk();
     }
 
     Result<void> Cook(const LevelCookProcessor& processor) noexcept {
@@ -497,12 +511,9 @@ TEST(LevelScriptHooks_PickedClassAssetsBecomeDependencies) {
         REQUIRE(scene.Start());
         ScriptHookCook cook(scene);
         REQUIRE(cook.ready);
-        auto path = ParseLogicalPath(scene.env.allocator, "/Game/Maps/Used");
-        REQUIRE(path && NewLevelAsset(scene.env.allocator, *scene.set, scene.env.types,
-                                      path.Value(), FixedId(ScriptCopyId)));
-        REQUIRE(scene.set->Save(FixedId(ScriptCopyId), scene.lock, EditorSaveOptions{}));
+        REQUIRE(scene.SaveUsedAsset());
         SaltKeySource source;
-        source.asset = FixedId(ScriptCopyId);
+        source.asset = FixedId(ScriptUsedId);
         source.target = GeneratedType<PlainLevelScript>::Id();
         cook.processor.SetScriptClassCookSource(&source);
         REQUIRE(scene.DerivedKey(cook.processor));
@@ -515,7 +526,7 @@ TEST(LevelScriptHooks_PickedClassAssetsBecomeDependencies) {
         CHECK(added.Size() == (picked ? 1u : 0u));
         REQUIRE(scene.Cook(cook.processor));
         REQUIRE(scene.hardDependencies.Size() == (picked ? 1u : 0u));
-        CHECK(!picked || scene.hardDependencies[0] == FixedId(ScriptCopyId));
+        CHECK(!picked || scene.hardDependencies[0] == FixedId(ScriptUsedId));
         cook.processor.SetScriptClassCookSource(nullptr);
     }
 }
@@ -528,11 +539,7 @@ TEST(LevelScriptHooks_ClassAssetsBecomeDependencies) {
     REQUIRE(scene.Start());
     ScriptHookCook cook(scene);
     REQUIRE(cook.ready);
-    // 같은 타입의 다른 레벨을 쓰이는 에셋으로 삼는다.
-    auto path = ParseLogicalPath(scene.env.allocator, "/Game/Maps/Used");
-    REQUIRE(path && NewLevelAsset(scene.env.allocator, *scene.set, scene.env.types, path.Value(),
-                                  FixedId(ScriptCopyId)));
-    REQUIRE(scene.set->Save(FixedId(ScriptCopyId), scene.lock, EditorSaveOptions{}));
+    REQUIRE(scene.SaveUsedAsset());
     auto entry = scene.project.index.FindById(FixedId(ScriptLevelId));
     REQUIRE(entry);
     Array<AssetId> added(scene.env.allocator);
@@ -542,12 +549,12 @@ TEST(LevelScriptHooks_ClassAssetsBecomeDependencies) {
     CHECK(scene.hardDependencies.IsEmpty());
 
     SaltKeySource source;
-    source.asset = FixedId(ScriptCopyId);
+    source.asset = FixedId(ScriptUsedId);
     cook.processor.SetScriptClassCookSource(&source);
     REQUIRE(cook.processor.AppendCookDependencies(*entry.Value(), added));
-    CHECK(added.Size() == 1 && added[0] == FixedId(ScriptCopyId));
+    CHECK(added.Size() == 1 && added[0] == FixedId(ScriptUsedId));
     REQUIRE(scene.Cook(cook.processor));
-    CHECK(scene.hardDependencies.Size() == 1 && scene.hardDependencies[0] == FixedId(ScriptCopyId));
+    CHECK(scene.hardDependencies.Size() == 1 && scene.hardDependencies[0] == FixedId(ScriptUsedId));
 
     source.target = GeneratedType<PlainLevelScript>::Id();
     added.Clear();

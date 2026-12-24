@@ -703,6 +703,10 @@ TEST(EditorPackageSave_ScriptClassTag) {
     schema.flags = static_cast<uint32>(TypeFlags::Script);
     RuntimeTypeOps ops = MakeRuntimeTypeOps<PickedScriptAsset>();
     ops.nativeBaseType = NativeTypeKey<Asset>();
+    // 파생 등록은 기반의 필드·이벤트를 앞부분으로 되풀이한다.
+    schema.fields = GeneratedType<Asset>::Schema().fields;
+    ops.fields = GeneratedType<Asset>::Ops().fields;
+    ops.events = GeneratedType<Asset>::Ops().events;
     auto registered = env.types.Register(schema, Move(ops));
     REQUIRE(registered);
     Sources sources(env.allocator);

@@ -138,6 +138,9 @@ enum class VmScriptError : uint64 {
     Failed
 };
 
+// `Error` case의 스크립트 이름이다("NotFound"). 없는 값이면 비었다.
+ROCKS_SPARKSVM_API StringView VmScriptErrorName(VmScriptError error) noexcept;
+
 // Result의 실패 코드다(`Error` case + 1 — 0은 성공, VM `ERR`·`TRY`·`ENDEXEC`와 같은 규칙).
 constexpr uint64 VmErrorResultCode(uint64 errorCase) noexcept {
     return errorCase + 1;

@@ -404,6 +404,29 @@ struct Editor {
         }
     }
 
+    // command를 보내고 그 성공한 답과 `continued` 알림을 순서에 상관없이 기다린다(게임이 스스로
+    // 이어 가면 알림이 답보다 먼저 올 수 있다).
+    void HearsContinue(StringView command, int line) noexcept {
+        Send(command, "{}");
+        bool answered = false;
+        bool heard = false;
+        while (!answered || !heard) {
+            const JsonValue message = Next();
+            if (failedLine != 0) {
+                failedLine = line;
+                return;
+            }
+
+            if (Field(message, "type") == "response" && Whole(message, "request_seq") == sent) {
+                Expect(Flag(message, "success"), line);
+                answered = true;
+            } else if (Field(message, "event") == "continued") {
+                Expect(Flag(message.Find("body"), "allThreadsContinued"), line);
+                heard = true;
+            }
+        }
+    }
+
     void Stopped(StringView why, int line) noexcept {
         Expect(Field(Event("stopped", line), "reason") == why, line);
     }
@@ -862,9 +885,7 @@ TEST(SparksTools_DapHearsTheGameContinue) {
         at.Must("configurationDone", "{}", __LINE__);
         at.Stopped("breakpoint", __LINE__);
         at.ready.Open(); // 이 뒤에 게임이 스스로 이어 간다
-        at.Must("threads", "{}", __LINE__);
-        const JsonValue body = at.Event("continued", __LINE__);
-        at.Expect(Editor::Flag(body, "allThreadsContinued"), __LINE__);
+        at.HearsContinue("threads", __LINE__);
         at.Refused("next", R"({"threadId":1})", "The game is running", __LINE__);
         at.Must("disconnect", "{}", __LINE__);
     });

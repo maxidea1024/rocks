@@ -143,7 +143,7 @@ TEST(ScriptDebugObjects_ShowsEveryKindOfField) {
     REQUIRE(fixture.Set(object, "Count", "7"));
     REQUIRE(fixture.Set(object, "Label", R"("a \"b\"")"));
     REQUIRE(fixture.Set(object, "Numbers", "1,2,3"));
-    REQUIRE(fixture.Set(object, "Points", "{}"));
+    REQUIRE(fixture.Set(object, "Points[0]", "{}"));
     REQUIRE(fixture.Set(object, "Points[0].X", "4"));
     REQUIRE(fixture.Set(object, "Scores[\"left hand\"]", "12"));
     REQUIRE(fixture.Set(object, "Limit", "5"));
@@ -191,9 +191,14 @@ TEST(ScriptDebugObjects_ReadsOnlyTheAskedRange) {
     CHECK(fixture.fields.Size() == 2);
     CHECK(fixture.Is("[3]", "int32", "13"));
     CHECK(fixture.Is("[4]", "int32", "14"));
+    // 전체의 둘째 필드와 둘째부터 하나만 읽은 것이 같다.
+    REQUIRE(fixture.Read(object));
+    REQUIRE(fixture.fields.Size() > 2);
+    const ScriptDebugField second = Move(fixture.fields[1]);
     REQUIRE(fixture.Read(object, {}, 1, 1));
     CHECK(fixture.fields.Size() == 1);
-    CHECK(fixture.Is("Label", "string", "\"\""));
+    CHECK(
+        fixture.Is(second.name.View(), second.type.View(), second.value.View(), second.expandable));
     REQUIRE(fixture.Read(object, {}, 0, 0));
     CHECK(fixture.fields.IsEmpty());
 }

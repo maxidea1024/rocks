@@ -9,6 +9,17 @@
 // 검사는 등록(TypeRegistryRegister.cpp·TypeRegistryRegisterStruct.cpp)이다.
 namespace rocks {
 
+StringView ShortTypeName(StringView name) noexcept {
+    StringView scope;
+    StringView shortName;
+    if (name.Split("::", scope, shortName, StringComparison::CaseSensitive,
+                   StringSearchDirection::FromEnd)) {
+        return shortName;
+    }
+
+    return name;
+}
+
 uint64 TypeRegistry::ToolNameHash::operator()(StringView name) const noexcept {
     // ASCII 대소문자를 접은 FNV-1a(Core 공용 — ToolNameEqual과 같은 같음)를 섞는다.
     return MixHash(HashStringBytesIgnoringAsciiCase(name));
@@ -60,7 +71,8 @@ Result<TypeLease> TypeRegistry::AcquireEnumByName(Span<const char> name) noexcep
     Record* found = nullptr;
     for (Record* record = records_; record != nullptr; record = record->next) {
         if (record->kind != TypeKind::Enum || record->retired ||
-            StringView(record->enumSchema.name.Data(), record->enumSchema.name.Size()) != wanted) {
+            ShortTypeName(StringView(record->enumSchema.name.Data(),
+                                     record->enumSchema.name.Size())) != wanted) {
             continue;
         }
 

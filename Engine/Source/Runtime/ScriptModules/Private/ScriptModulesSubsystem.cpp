@@ -77,6 +77,8 @@ struct ScriptModulesSubsystem::Entry {
     bool checked = false;
     // 내리는 reload가 거부됐는지다.
     bool refused = false;
+    // 내리려고 끝낸 객체의 회수를 World에 요청했는지다.
+    bool collecting = false;
     uint32 unloadFrames = 0;
 };
 
@@ -425,6 +427,7 @@ Result<void> ScriptModulesSubsystem::Unload(StringView name, StringBuilderBase& 
     entry->state = ScriptModuleState::Unloading;
     entry->unloadFrames = 0;
     entry->refused = false;
+    entry->collecting = false;
     entry->reason.Clear();
     return Result<void>::Success();
 }
@@ -545,11 +548,26 @@ usize ScriptModulesSubsystem::EndObjects(const Entry& entry) noexcept {
     return left ? left.Value() : 1;
 }
 
+bool ScriptModulesSubsystem::ObjectsReclaimed(Entry& entry) noexcept {
+    World* const world = host_->Session().BoundWorld();
+    if (world == nullptr) {
+        return true;
+    }
+
+    if (!entry.collecting) {
+        entry.collecting = true;
+        world->RequestFullCollection();
+        return false;
+    }
+
+    return world->IsFullCollectionSettled();
+}
+
 bool ScriptModulesSubsystem::StepUnload(Entry& entry) noexcept {
     // 요청이 거부되는 모듈도 한도에 걸리도록 요청보다 먼저 센다.
     ++entry.unloadFrames;
     const bool resting = entry.refused && entry.unloadFrames % RefusedRetryFrames != 0;
-    if (EndObjects(entry) == 0 && !resting) {
+    if (EndObjects(entry) == 0 && ObjectsReclaimed(entry) && !resting) {
         StringBuilder<ReasonInlineBytes> reason(allocator_);
         if (Request(nullptr, &entry, reason)) {
             changing_ = &entry;
@@ -655,6 +673,9 @@ void ScriptModulesSubsystem::OnWorldDestroyed(Engine&, World&) noexcept {
             entry->unloadFrames = 0;
             entry->refused = false;
         }
+
+        // 다음 World에서 끝낸 객체는 그 World가 다시 회수한다.
+        entry->collecting = false;
     }
 }
 

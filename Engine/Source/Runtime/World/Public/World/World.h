@@ -631,6 +631,15 @@ public:
     //   world.RequestFullCollection();
     void RequestFullCollection() noexcept;
 
+    // 요청한 전체 수집과 그 회수가 모두 끝났는지다. 참이면 요청 전에 파괴한 객체 중 외부가 쥐지
+    // 않은 것은 메모리와 타입 lease까지 돌려줬다. 수집은 Tick 끝에 하므로 요청한 프레임에는
+    // 거짓이다. 게임 스레드에서 Tick 밖에서 부른다.
+    //
+    // 사용 예(스크립트 모듈의 객체를 끝낸 뒤 클래스 등록을 풀기 전에):
+    //   world.RequestFullCollection();
+    //   ... 프레임마다: if (world.IsFullCollectionSettled()) { RemoveModuleClasses(); }
+    bool IsFullCollectionSettled() const noexcept;
+
     // 이 World의 GC 일정이다(WorldDesc::gcSchedule의 사본).
     const WorldGcSchedule& GcSchedule() const noexcept {
         return gcSchedule_;

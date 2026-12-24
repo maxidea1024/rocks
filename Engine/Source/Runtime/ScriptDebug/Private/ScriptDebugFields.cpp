@@ -519,7 +519,7 @@ void FieldCollector::AppendTypeName(TypeId type, TypeKind kind, StringBuilderBas
     }
 
     if (kind == TypeKind::Enum) {
-        out.Append(ToView(lease.Value().Enum().name));
+        out.Append(ShortTypeName(ToView(lease.Value().Enum().name)));
         return;
     }
 

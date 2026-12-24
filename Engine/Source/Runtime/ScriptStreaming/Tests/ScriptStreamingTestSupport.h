@@ -4,6 +4,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringBuilder.h>
+#include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssets/WorldLayerAsset.generated.h>
 #include <Object/PropertyPath.h>
 #include <ScriptAssets/ScriptAssetBridge.h>
@@ -141,6 +142,7 @@ struct ScriptStreamingScene {
     static bool Prepare(StreamingScene& target, WorldDesc& desc, void* user) noexcept {
         ScriptStreamingScene& self = *static_cast<ScriptStreamingScene*>(user);
         if (!RegisterScriptWorldTypes(target.modules) ||
+            !RegisterLevelAssetsTypes(target.modules) ||
             !ExpandSchema(target.types, Span<const NamedTypeId>(EnumIds, 1), StreamingSchemaText,
                           self.schema)) {
             return FailWith("schema", self.schema.View());

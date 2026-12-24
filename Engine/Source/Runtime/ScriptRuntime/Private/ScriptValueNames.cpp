@@ -6,6 +6,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
 #include <ScriptRuntime/ScriptHost.h>
+#include <SparksVm/Vm.h>
 
 // VM 값의 표기에 쓰는 엔진 이름이다(Docs/Design/SparksDebugger.ko.md 4.5절).
 namespace rocks {
@@ -27,6 +28,9 @@ StringView ToView(Span<const char> text) noexcept {
 bool IsHiddenCase(const EnumeratorSchema& entry) noexcept {
     return (entry.flags & static_cast<uint32>(EnumeratorFlags::Hidden)) != 0;
 }
+
+// Sparks의 `Error`는 VM이 정한 형식이라 엔진 enum이 없다.
+constexpr StringView ErrorTypeName = "Error";
 
 } // namespace
 
@@ -105,6 +109,13 @@ bool ScriptValueNames::AppendText(uint64 value, StringBuilderBase& out) noexcept
 bool ScriptValueNames::AppendEnumCase(StringView type, uint64 value,
                                       StringBuilderBase& out) noexcept {
     const StringView name = PlainTypeName(type);
+    if (name == ErrorTypeName) {
+        const StringView shown =
+            sparks::VmScriptErrorName(static_cast<sparks::VmScriptError>(value));
+        out.Append(shown);
+        return !shown.IsEmpty();
+    }
+
     auto lease =
         host_.Registry().Types().AcquireEnumByName(Span<const char>(name.Data(), name.ByteCount()));
     if (!lease) {
@@ -128,6 +139,16 @@ bool ScriptValueNames::AppendEnumCase(StringView type, uint64 value,
 
 bool ScriptValueNames::FindEnumCase(StringView type, StringView name, uint64& value) noexcept {
     const StringView plain = PlainTypeName(type);
+    if (plain == ErrorTypeName) {
+        for (value = 0;; ++value) {
+            const StringView shown =
+                sparks::VmScriptErrorName(static_cast<sparks::VmScriptError>(value));
+            if (shown.IsEmpty() || shown == name) {
+                return !shown.IsEmpty();
+            }
+        }
+    }
+
     auto lease = host_.Registry().Types().AcquireEnumByName(
         Span<const char>(plain.Data(), plain.ByteCount()));
     if (!lease) {

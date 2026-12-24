@@ -82,7 +82,8 @@ Result<void> PrefabArchetypeCache::RememberFailure(AssetId asset, const ContentH
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (error == ErrorCode::OutOfMemory) {
+    if (error == ErrorCode::OutOfMemory || error == ErrorCode::WrongContext ||
+        error == ErrorCode::Busy) {
         return Result<void>::Success();
     }
 

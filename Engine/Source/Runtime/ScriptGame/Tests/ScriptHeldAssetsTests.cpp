@@ -6,6 +6,7 @@
 #include <AssetTestFixtures/ScriptSoftAssets.h>
 #include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
+#include <Object/PropertyPath.h>
 #include <ScriptGame/ScriptProgram.h>
 #include <ScriptGame/ScriptProgramHost.h>
 #include <ScriptGame/Tests/ScriptProgramFolder.h>
@@ -74,6 +75,7 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 ] })json";
 
 constexpr TypeId SignalType{0, 0x2e03};
+constexpr Guid KitId{0, 0x2e11};
 // 에셋을 쓰지 않는 클래스다.
 constexpr TypeId PlainType{0, 0x2e04};
 
@@ -131,6 +133,22 @@ struct Fixture {
         return held.Hold(*scene.manager, *host.CurrentProgram(), classes);
     }
 
+    // service의 `Kit`에 그 에셋을 다시 쓴다. 상주하지 않으면 거짓이다.
+    bool UsesKit(World& world) noexcept {
+        auto& scripts = *world.GetSubsystem<ScriptWorldSubsystem>();
+        if (scripts.ServiceCount() != 1) {
+            return FailWith("service", "Main.Store was not made");
+        }
+
+        FieldValue value(env.allocator);
+        value.kind = ValueKind::SoftObjectReference;
+        value.guid = asset_test::FixedId(ServicePack).value;
+        const PathStep step{KitId};
+        return PathWrite(world.Objects(), world.Access(), scripts.Service(0),
+                         PropertyPath{Span<const PathStep>(&step, 1)}, value)
+            .IsOk();
+    }
+
     asset_test::AssetEnv env;
     test::script_assets::AssetScene scene;
     StringBuilder<1024> schema;
@@ -170,7 +188,8 @@ TEST(ScriptHeldAssets_ServicesAndClasses) {
     CHECK(logs.Errors() == 0);
 }
 
-// 쥐고 연 World는 service를 만들며 그 에셋을 쓴다. 쥐지 않으면 상주하지 않는다는 오류가 난다.
+// 쥐고 연 World의 service는 그 에셋을 쓴다. 쥐지 않으면 값은 있어도 상주하지 않아 쓸 수 없다(엔진
+// 쓰기가 상주를 요구하는 것으로 본다).
 TEST(ScriptHeldAssets_ServiceUsesItsAsset) {
     for (const bool hold : {false, true}) {
         Logs logs;
@@ -190,13 +209,11 @@ TEST(ScriptHeldAssets_ServiceUsesItsAsset) {
         auto world = UniquePtr<World>::TryMake(fixture.env.allocator, fixture.env.allocator,
                                                fixture.env.types, desc);
         REQUIRE(world);
-        const bool opened = world.Value()->Initialize().IsOk();
-        CHECK(opened || !hold);
+        REQUIRE(world.Value()->Initialize());
+        CHECK(fixture.UsesKit(*world.Value()) == hold);
         CHECK(logs.Contains("the asset is not resident") == !hold);
-        CHECK((logs.Errors() == 0) == hold);
-        if (opened) {
-            CHECK(world.Value()->Shutdown().IsOk());
-        }
+        CHECK(logs.Errors() == 0);
+        CHECK(world.Value()->Shutdown().IsOk());
 
         if (fixture.host.Session().BoundWorld() == world.Value().Get()) {
             CHECK(fixture.host.Session().EndWorld(*world.Value(), ScriptWorldEnd::Travel).IsOk());
