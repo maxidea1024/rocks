@@ -297,8 +297,12 @@ TEST(LevelLightingLoad_UnreadablePartIsDropped) {
 
         REQUIRE(scene.io.held.Size() == CellReads);
         if (damaged) {
-            const asset_test::GateStreamedIo::Held& first = scene.io.held[0];
-            first.file->bytes[static_cast<usize>(first.read->offset)] ^= 0xffu;
+            // 본문이 같은 검증 블록에 있을 수 있어, 조명 몫을 읽는 동안만 손상한다.
+            const asset_test::GateStreamedIo::Held first = scene.io.held[0];
+            uint8& damagedByte = first.file->bytes[static_cast<usize>(first.read->offset)];
+            damagedByte ^= 0xffu;
+            scene.io.CompleteFirst();
+            damagedByte ^= 0xffu;
         } else {
             scene.io.FailFirst(ErrorCode::IoError);
         }

@@ -255,7 +255,7 @@ struct CornellCookProject {
 
         SpawnParams params;
         params.level = level.Value();
-        if (streaming && !EnableStreaming(world, params)) {
+        if (streaming && !EnableStreaming(world, params.level)) {
             return false;
         }
 
@@ -309,16 +309,14 @@ struct CornellCookProject {
                world.Shutdown().IsOk();
     }
 
-    static bool EnableStreaming(World& world, const SpawnParams& params) noexcept {
-        auto settings = world.SpawnActor<WorldSettings>(params);
-        return settings && world
-                               .With<WorldSettings>(settings.Value(),
-                                                    [](WorldSettings& value) noexcept {
-                                                        value.streaming.enabled = true;
-                                                        value.streaming.mainGrid.cellSize =
-                                                            StreamingCellSize;
-                                                    })
-                               .IsOk();
+    static bool EnableStreaming(World& world, ObjectHandle level) noexcept {
+        return world
+            .With<WorldSettings>(world.LevelWorldSettings(level),
+                                 [](WorldSettings& value) noexcept {
+                                     value.streaming.enabled = true;
+                                     value.streaming.mainGrid.cellSize = StreamingCellSize;
+                                 })
+            .IsOk();
     }
 
     static bool PlaceSurface(World& world, ObjectHandle actor, ObjectHandle component,
