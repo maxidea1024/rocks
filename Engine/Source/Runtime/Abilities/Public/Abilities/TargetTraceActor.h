@@ -80,8 +80,8 @@ protected:
     // start에서 end까지 쏘아 거르기를 지난 첫 것을 hit에 쓴다. 맞지 않았으면 위에 적은 HitResult를
     // 쓴다. sweepRadius가 0보다 크면 구로 쓴다. 시작할 때 이미 겹친 것은 앞에 있는 벽과 Pawn만
     // 맞는다. 반환: 맞았는지다. 오류: 할당 실패(hit는 그대로다).
-    Result<bool> Trace(const Vec3d& start, const Vec3d& end, double sweepRadius,
-                       HitResult& hit) const noexcept;
+    Result<bool> TraceLine(const Vec3d& start, const Vec3d& end, double sweepRadius,
+                           HitResult& hit) const noexcept;
 
     // start에서 end까지 shape(Line이면 선)로 쓸어 닿은 것을 hits에 가까운 순서로 모은다. 거르기는
     // 보지 않는다. 몸과 source의 Actor, 이 Actor, ignored는 뺀다. collisionProfile이 비었을 때

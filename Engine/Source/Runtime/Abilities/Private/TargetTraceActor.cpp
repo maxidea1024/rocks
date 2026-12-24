@@ -129,7 +129,7 @@ Result<void> TargetTraceActor::FindAim() noexcept {
     }
 
     HitResult hit;
-    const auto found = Trace(from.translation, end.Value(), radius, hit);
+    const auto found = TraceLine(from.translation, end.Value(), radius, hit);
     if (!found) {
         return Result<void>::Failure(found.Error());
     }
@@ -200,8 +200,8 @@ Result<Vec3d> TargetTraceActor::AimEnd(const Transform& from) const noexcept {
     return End::Success(start + direction * maxRange);
 }
 
-Result<bool> TargetTraceActor::Trace(const Vec3d& start, const Vec3d& end, double sweepRadius,
-                                     HitResult& hit) const noexcept {
+Result<bool> TargetTraceActor::TraceLine(const Vec3d& start, const Vec3d& end, double sweepRadius,
+                                         HitResult& hit) const noexcept {
     return TraceFrom(Origin::Source, start, end, sweepRadius, hit);
 }
 
