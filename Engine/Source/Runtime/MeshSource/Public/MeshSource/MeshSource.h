@@ -173,6 +173,15 @@ public:
     Result<uint32> AddAttribute(MeshElement element, StringView name, MeshValueType type,
                                 uint8 channels) noexcept;
 
+    // attribute번 속성을 값과 함께 지운다. 뒤에 있던 속성의 번호가 하나씩 준다. 할당하지 않는다.
+    // 전제: attribute < AttributeCount()(ROCKS_ASSERT).
+    //
+    // 사용 예(뒤에서부터 지우면 번호가 밀리지 않는다):
+    //   for (uint32 index = mesh.AttributeCount(); index-- > 0;) {
+    //       if (Drop(mesh.AttributeInfo(index))) { mesh.RemoveAttribute(index); }
+    //   }
+    void RemoveAttribute(uint32 attribute) noexcept;
+
     // Float·Vec2·Vec3·Vec4 속성 channel의 성분 배열이다(요소 수 × 성분 수, 요소마다 성분이
     // 이어진다). 제자리에서 고쳐도 된다.
     Span<float> FloatValues(uint32 attribute, uint32 channel) noexcept;

@@ -2,6 +2,7 @@
 #include "../Private/Shell/ShellAssetEditing.h"
 #include "../Private/Shell/ShellFolderSaving.h"
 #include "../Private/Shell/ShellSaveContent.h"
+#include "ShellNotificationTestSupport.h"
 
 #include <Base/Compiler.h>
 #include <EditorBackend/Documents/AutosaveService.h>
@@ -12,9 +13,7 @@
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Overlay.h>
-#include <UiFramework/Notifications/NotificationItem.h>
 #include <UiFramework/Notifications/NotificationList.h>
-#include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
 // 함께 저장된 에셋 알림 시험이다(Docs/Design/MeshEditor 10.11절 4·5): 먼저 저장해야 하는 패키지가
@@ -26,6 +25,7 @@ namespace shell_asset_save_report_tests_file {
 
 using namespace rocks;
 using namespace rocks::editor_session_test;
+using namespace rocks::shell_notification_test;
 using editor::EditorLevelSession;
 using editor::EditorLevelSessionConfig;
 using editor::EditorNotifications;
@@ -43,58 +43,15 @@ constexpr uint64 BonesId = 3403;
 constexpr StringView MeshPath = "/Game/Report/Mesh";
 constexpr StringView SkinPath = "/Game/Shared/Skin";
 constexpr StringView BonesPath = "/Game/Shared/Bones";
-constexpr float ReportGlyphAdvance = 8.0f;
 constexpr Vec2 ReportArea{800, 600};
 constexpr int64 ReportStartUnixSeconds = 1796947200;
 constexpr uint32 ReportAutosaveMinutes = 1;
-
-// 글자마다 같은 폭으로 셰이핑한다(글 내용만 본다).
-class ReportTestShaper final : public ui::TextShaper {
-public:
-    explicit ReportTestShaper(Allocator& allocator) noexcept : allocator_(allocator) {
-    }
-
-    Result<void> Shape(ui::TextLabel& label, const Text& text, float size) noexcept override {
-        return ShapePlain(label, text.SourcePattern(), size);
-    }
-
-    Result<void> ShapeStyled(ui::TextLabel& label, StringView resolved,
-                             const ui::FontStyle& style) noexcept override {
-        return ShapePlain(label, resolved, style.size);
-    }
-
-private:
-    Result<void> ShapePlain(ui::TextLabel& label, StringView source, float size) noexcept {
-        auto count = source.TryCountCodePoints();
-        if (!count) {
-            return Result<void>::Failure(count.Error());
-        }
-
-        Array<text::TextCluster> clusters(allocator_);
-        for (usize index = 1; index <= count.Value(); ++index) {
-            auto offset = source.TryByteOffsetOfCodePoint(index);
-            if (!offset) {
-                return Result<void>::Failure(offset.Error());
-            }
-
-            auto added =
-                clusters.TryPushBack({.byteEnd = offset.Value(), .advance = ReportGlyphAdvance});
-            if (!added) {
-                return added;
-            }
-        }
-
-        return label.SetShapedText(source, clusters.View(), {}, size, false);
-    }
-
-    Allocator& allocator_;
-};
 
 // 저장해 둔 세 에셋을 연 셸 편집 세션과 알림 목록이다. Mesh는 Skin·Bones를 먼저 저장해야 한다.
 struct ReportBench {
     ReportBench(AssetEnv& env, const char* projectTag, const char* engineTag) noexcept
         : allocator(env.allocator), app(env.allocator), scene(env, projectTag, engineTag) {
-        auto shaper = SharedPtr<ReportTestShaper>::TryMake(allocator, allocator);
+        auto shaper = SharedPtr<NotificationTestShaper>::TryMake(allocator, allocator);
         auto overlay = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
         if (!shaper || !overlay || !scene.Prepare(env, nullptr) || !scene.Open(env) ||
             !scene.CreateSaved(MeshPath, MeshId) || !scene.CreateSaved(SkinPath, SkinId) ||
@@ -154,9 +111,7 @@ struct ReportBench {
 
     // index번째 알림 글이다(없으면 빈 view).
     StringView Notice(usize index) noexcept {
-        ui::NotificationItem* item = list->Item(index);
-        return item != nullptr && item->TextElement() != nullptr ? item->TextElement()->GetText()
-                                                                 : StringView();
+        return NoticeText(*list, index);
     }
 
     Allocator& allocator;

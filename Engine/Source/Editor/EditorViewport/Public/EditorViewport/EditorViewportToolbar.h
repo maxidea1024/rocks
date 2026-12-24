@@ -48,4 +48,16 @@ ROCKS_EDITORVIEWPORT_API Result<void>
 AppendEditorViewportToolbar(ui::ToolBarBuilder& bar, Allocator& allocator,
                             const EditorViewportToolbarTarget& target) noexcept;
 
+// 위 묶음의 앞쪽(Camera · View Modes | Show)만 더한다. 뒤쪽과의 사이에 자기 콤보를 넣는 툴바가
+// 쓴다(에셋 미리보기의 LOD 메뉴 — MeshEditor 13.4절, UE도 Show와 Performance 사이다). 계약은 위와
+// 같다.
+ROCKS_EDITORVIEWPORT_API Result<void>
+AppendEditorViewportViewCombos(ui::ToolBarBuilder& bar, Allocator& allocator,
+                               const EditorViewportToolbarTarget& target) noexcept;
+
+// 뒤쪽(Performance and Scalability · Settings)만 더한다.
+ROCKS_EDITORVIEWPORT_API Result<void>
+AppendEditorViewportSettingsCombos(ui::ToolBarBuilder& bar, Allocator& allocator,
+                                   const EditorViewportToolbarTarget& target) noexcept;
+
 } // namespace rocks::editor

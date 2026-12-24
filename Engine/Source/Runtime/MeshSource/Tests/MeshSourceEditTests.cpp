@@ -114,6 +114,29 @@ TEST(MeshSource_AddAttributeNamesAreUniquePerElement) {
     CHECK(mesh.AttributeCount() == 3);
 }
 
+// 속성을 지우면 뒤의 번호가 하나씩 줄고 값은 그대로다. 같은 이름을 다시 더할 수 있다.
+TEST(MeshSource_RemoveAttribute) {
+    SystemAllocator allocator;
+    MeshSource mesh(allocator);
+    REQUIRE(BuildQuad(mesh));
+    REQUIRE(mesh.AddAttribute(MeshElement::Corner, "A", MeshValueType::Float, 1) &&
+            mesh.AddAttribute(MeshElement::Vertex, "B", MeshValueType::BoneInfluences, 1) &&
+            mesh.AddAttribute(MeshElement::Corner, "C", MeshValueType::Vec2, 2));
+    mesh.SetVec2(2, 1, 3, Vec2(4.0f, 5.0f));
+    mesh.RemoveAttribute(1);
+    REQUIRE(mesh.AttributeCount() == 2);
+    CHECK(mesh.FindAttribute(MeshElement::Vertex, "B") == MeshNoAttribute &&
+          mesh.FindAttribute(MeshElement::Corner, "A") == 0 &&
+          mesh.FindAttribute(MeshElement::Corner, "C") == 1 && mesh.GetVec2(1, 1, 3).x == 4.0f &&
+          mesh.GetVec2(1, 1, 3).y == 5.0f);
+    CHECK(mesh.AddAttribute(MeshElement::Vertex, "B", MeshValueType::Float, 1) &&
+          mesh.AddVertex(Vec3(1.0f, 2.0f, 3.0f)) && ValidateMeshSource(mesh));
+    mesh.RemoveAttribute(2);
+    mesh.RemoveAttribute(0);
+    mesh.RemoveAttribute(0);
+    CHECK(mesh.AttributeCount() == 0 && ValidateMeshSource(mesh));
+}
+
 // 새 속성과 새 요소의 기본값: 0, 엔진 Color는 (1, 1, 1, 1)(UE 기본 흰색), Name은 빈 문자열, 영향은
 // 없음, 희소는 +0. 다른 요소의 Color는 흰색이 아니다.
 TEST(MeshSource_AttributeDefaults) {

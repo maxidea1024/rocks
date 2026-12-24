@@ -182,6 +182,39 @@
     "EditorViewport.Commands.WireframeModeToolTip": {
       "source": "Renders the scene in wireframe"
     },
+    "EditorViewport.PreviewSettings.Add": {
+      "source": "Add Profile"
+    },
+    "EditorViewport.PreviewSettings.AddToolTip": {
+      "source": "Adds a new profile."
+    },
+    "EditorViewport.PreviewSettings.Clone": {
+      "source": "Clone Profile"
+    },
+    "EditorViewport.PreviewSettings.CloneToolTip": {
+      "source": "Clones this profile into a new profile."
+    },
+    "EditorViewport.PreviewSettings.Empty": {
+      "source": "Add a profile to change the preview scene."
+    },
+    "EditorViewport.PreviewSettings.ProfileToolTip": {
+      "source": "Allows for switching between scene environment and lighting profiles."
+    },
+    "EditorViewport.PreviewSettings.Remove": {
+      "source": "Remove Profile"
+    },
+    "EditorViewport.PreviewSettings.RemoveConfirm": {
+      "source": "Do you want to remove this profile ?\n{Profile}"
+    },
+    "EditorViewport.PreviewSettings.RemoveToolTip": {
+      "source": "Removes the currently selected profile."
+    },
+    "EditorViewport.PreviewSettings.Unavailable": {
+      "source": "Preview scene settings are not available in this run"
+    },
+    "EditorViewport.PreviewSettings.Unnamed": {
+      "source": "Profile {Number}"
+    },
     "EditorViewport.Toolbar.CameraSpeed": {
       "source": "Camera Speed"
     },

@@ -779,6 +779,41 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
 // 할당 실패의 값 유지는 시험하지 않는다: World 컴포넌트 시험에는 실패 주입 할당기 경로가 없다(같은
 // 규칙의 D1–D5 시험도 같다). 실패 보장은 AssignSlot이 할당을 먼저 마치는 순서로 지킨다.
 
+// MeshEditor 13.3절 MXR17: 렌더 LOD는 고정 값을 로드 사본의 LOD 수로 자른 번호다. 자동이거나 사본이
+// 없거나 메시에 렌더 LOD가 없으면 0이다. 사본을 지우면 LOD 수도 사라진다.
+TEST(MeshComponent_StaticMeshRenderLodFollowsForcedLod) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    ObjectHandle actor;
+    const ObjectHandle mesh = fixture.AddMesh(actor);
+    REQUIRE(!mesh.IsNull());
+    Allocator& allocator = fixture.allocator;
+    CHECK(world.With<StaticMeshComponent>(mesh, [&](StaticMeshComponent& component) noexcept {
+        REQUIRE(component.SetStaticMesh(Soft<StaticMesh>(allocator, ChairAsset)));
+        REQUIRE(component.SetForcedLodModel(2));
+        CHECK(component.RenderLod() == 0);
+
+        StaticMeshLoadInfo info(allocator);
+        info.renderLodCount = 3;
+        REQUIRE(component.ApplyLoadedMeshInfo(ChairAsset, info));
+        CHECK(component.RenderLod() == 1);
+        REQUIRE(component.SetForcedLodModel(3));
+        CHECK(component.RenderLod() == 2);
+        REQUIRE(component.SetForcedLodModel(9));
+        CHECK(component.RenderLod() == 2 && component.ForcedLodModel() == 9);
+        REQUIRE(component.SetForcedLodModel(0));
+        CHECK(component.RenderLod() == 0);
+
+        REQUIRE(component.SetForcedLodModel(3));
+        component.ClearLoadedMeshInfo();
+        CHECK(component.RenderLod() == 0 && component.LoadedMeshInfo().renderLodCount == 0);
+        REQUIRE(component.ApplyLoadedMeshInfo(ChairAsset, StaticMeshLoadInfo(allocator)));
+        CHECK(component.RenderLod() == 0);
+    }));
+}
+
 // PhysicsModule 7.1.30절 PH6e3b: 다른 할당기(호출자 지역 — 시험·도구)의 로드 사본을 넣으면 쿠킹
 // 형상(convex 원소·삼각형)을 컴포넌트 할당기로 깊게 복사한다(형식·byte 같고 포인터 다름 — 원본
 // 할당기를 버린 뒤에도 남는다).
