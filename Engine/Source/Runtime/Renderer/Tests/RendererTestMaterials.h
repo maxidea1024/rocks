@@ -47,6 +47,8 @@ struct TestMaterialOptions {
     bool usesTemporalResponsiveness = false;
     // 화소마다의 motion vector offset을 낸다(54.7절 TS5b).
     bool usesMotionVectorOffset = false;
+    // Radia의 앞층 반사를 받는 반투명이다(37.5r절 RD9c).
+    bool frontLayerTranslucency = false;
     // 최대 WPO 변위(cm)다(0 = 제한 없음).
     float maxWorldPositionOffset = 0.0f;
     // 반투명이 custom depth에도 그린다(51.9.5절 PP6b).
@@ -104,6 +106,7 @@ struct TestMaterial {
         traits.velocityFromDepth = options.velocityFromDepth;
         traits.usesTemporalResponsiveness = options.usesTemporalResponsiveness;
         traits.usesMotionVectorOffset = options.usesMotionVectorOffset;
+        traits.frontLayerTranslucency = options.frontLayerTranslucency;
         maxWorldPositionOffset = options.maxWorldPositionOffset;
         traits.translucentCustomDepthWrites = options.translucentCustomDepthWrites;
         ready = artifacts.TryEmplaceBack(allocator).IsOk();

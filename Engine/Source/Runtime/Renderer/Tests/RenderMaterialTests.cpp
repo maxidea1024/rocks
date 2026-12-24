@@ -543,6 +543,49 @@ TEST(RenderMaterial_TranslucentVelocityItems) {
           batches[0].section == 1 && batches[0].count == 1);
 }
 
+// 앞층 반사(37.5r절 RD9c): 켠, 조명을 받는 반투명 section만 RadiaFrontLayer 항목을 갖는다. 투명
+// 항목은 그대로다.
+TEST(RenderMaterial_RadiaFrontLayerItems) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions frontOptions;
+    frontOptions.blendMode = BlendMode::Translucent;
+    frontOptions.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
+    frontOptions.frontLayerTranslucency = true;
+    renderer_test::TestMaterialOptions offOptions = frontOptions;
+    offOptions.frontLayerTranslucency = false;
+    renderer_test::TestMaterialOptions unlitOptions = frontOptions;
+    unlitOptions.shadingModels = 1u << static_cast<uint32>(ShadingModel::Unlit);
+    renderer_test::TestMaterialOptions opaqueOptions = frontOptions;
+    opaqueOptions.blendMode = BlendMode::Opaque;
+    renderer_test::TestMaterial front(bench.allocator, frontOptions);
+    renderer_test::TestMaterial off(bench.allocator, offOptions);
+    renderer_test::TestMaterial unlit(bench.allocator, unlitOptions);
+    renderer_test::TestMaterial opaque(bench.allocator, opaqueOptions);
+    REQUIRE(bench.AddMaterial(Material(0), front));
+    REQUIRE(bench.AddMaterial(Material(1), off));
+    REQUIRE(bench.AddMaterial(Material(2), unlit));
+    REQUIRE(bench.AddMaterial(Material(3), opaque));
+    const RenderMaterialId glass[] = {Material(0), Material(1)};
+    const RenderMaterialId others[] = {Material(2), Material(3)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(glass)},
+                                      {Instance(1), InstanceWith(others)}};
+    REQUIRE(bench.Add(adds));
+    uint32 layerItems = 0;
+    uint32 translucentItems = 0;
+    for (const uint32 row : {0u, 1u}) {
+        for (const DrawItemKey& item : bench.scene.DrawItems(row)) {
+            translucentItems += item.pass == MeshPass::Translucent ? 1u : 0u;
+            if (item.pass == MeshPass::RadiaFrontLayer) {
+                ++layerItems;
+                CHECK(row == 0 && item.section == 0 && item.material == Material(0));
+            }
+        }
+    }
+
+    CHECK(layerItems == 1 && translucentItems == 3);
+}
+
 // motion vector offset(54.7절 TS5b): 내는 불투명 section은 MotionVectorOffset 항목 하나로
 // velocity를 쓰고 서 있어도 그린다. 깊이는 위치 전용 그대로다. 마스크 section도 같은 pass로 가고,
 // 반투명은 쓰지 않는다.

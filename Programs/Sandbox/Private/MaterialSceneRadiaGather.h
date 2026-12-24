@@ -81,12 +81,15 @@ rocks::uint32 RadiaGatherSceneRows(const RadiaGatherSceneStep& step,
 // 앞 프레임의 결과와 견주는 값이다.
 struct RadiaGatherSceneState {
     explicit RadiaGatherSceneState(rocks::Allocator& allocator) noexcept
-        : bounce(allocator), translucent(allocator) {
+        : bounce(allocator), translucent(allocator), probeReflection(allocator) {
     }
 
     rocks::Array<rocks::uint8> bounce;
-    // 바로 앞의 Translucency 프레임의 장면 색이다.
+    // 바로 앞의 Translucency 프레임의 장면 색이다. 이종 볼륨을 비춘 프레임과 상자의 반사는 담지
+    // 않는다.
     rocks::Array<rocks::uint8> translucent;
+    // 상자가 world probe만 반사한 프레임의 장면 색이다.
+    rocks::Array<rocks::uint8> probeReflection;
 };
 
 using RadiaGatherSceneCheckFn = void (*)(bool, const char*) noexcept;

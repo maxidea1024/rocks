@@ -58,6 +58,8 @@ extern cvar::CVar<bool> EnabledVar;
 extern cvar::CVar<int32> DownsampleVar;
 extern cvar::CVar<float> FoliageMaxRoughnessVar;
 extern cvar::CVar<int32> ReconstructionSamplesVar;
+extern cvar::CVar<bool> FrontLayerVar;
+extern cvar::CVar<bool> FrontLayerAllowedVar;
 } // namespace radia_reflection_cvars_detail
 
 namespace indirect_quality_cvars_detail {
@@ -186,17 +188,23 @@ constinit cvar::CVarGroup ReflectionGroup =
                    {reflection::EnabledVar, true},
                    {reflection::DownsampleVar, 2},
                    {reflection::FoliageMaxRoughnessVar, 0.2f},
-                   {reflection::ReconstructionSamplesVar, 3}})
+                   {reflection::ReconstructionSamplesVar, 3},
+                   {reflection::FrontLayerVar, false},
+                   {reflection::FrontLayerAllowedVar, false}})
         .Level(3, {{system::SsrQualityVar, 3},
                    {reflection::EnabledVar, true},
                    {reflection::DownsampleVar, 1},
                    {reflection::FoliageMaxRoughnessVar, 0.4f},
-                   {reflection::ReconstructionSamplesVar, 5}})
+                   {reflection::ReconstructionSamplesVar, 5},
+                   {reflection::FrontLayerVar, false},
+                   {reflection::FrontLayerAllowedVar, true}})
         .Level(4, {{system::SsrQualityVar, 4},
                    {reflection::EnabledVar, true},
                    {reflection::DownsampleVar, 1},
                    {reflection::FoliageMaxRoughnessVar, 0.4f},
-                   {reflection::ReconstructionSamplesVar, 5}});
+                   {reflection::ReconstructionSamplesVar, 5},
+                   {reflection::FrontLayerVar, true},
+                   {reflection::FrontLayerAllowedVar, true}});
 
 } // namespace indirect_quality_cvars_detail
 

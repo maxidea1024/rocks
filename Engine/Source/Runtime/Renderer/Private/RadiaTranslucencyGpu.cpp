@@ -53,6 +53,7 @@ graphics::PipelineBindingNames RadiaTranslucencyNames() noexcept {
     names.bufferViews[9] = RadiaInstancesName;
     names.writableTextures[0] = RadiaTranslucencyTargetName;
     names.writableBuffers[1] = RadiaWorldProbeCellsTargetName;
+    names.writableTextures[2] = RadiaFrontLayerDepthTargetName;
     return names;
 }
 
@@ -63,6 +64,7 @@ bool HasRadiaTranslucencyInputs(const RadiaTranslucencyInputs& inputs) noexcept 
 
     const RadiaProbeInputs& trace = *inputs.trace;
     return trace.bindings != nullptr && !trace.sceneDepth.IsNull() && !trace.furthestHzb.IsNull() &&
+           inputs.frontLayerDepth.IsNull() == inputs.frontLayerReflection.IsNull() &&
            !trace.globalField.pageObjects.IsNull() && !trace.scene.cards.IsNull() &&
            !trace.surface.depth.IsNull() && trace.surface.size != 0 &&
            !trace.lighting.final.IsNull() && !trace.skyCube.IsNull() && !trace.blueNoise.IsNull();
@@ -120,10 +122,11 @@ MakeRadiaTranslucencyConstants(const RadiaTranslucencyInputs& inputs) noexcept {
     return constants;
 }
 
-// CS 하나가 읽는 앞의 볼륨과 쓰는 볼륨이다. 없는 것은 null이다.
+// CS 하나가 읽는 앞의 볼륨과 쓰는 볼륨이다. 없는 것은 null이다. layerDepth는 옮겨 담는 CS만 쓴다.
 struct RadiaTranslucencyStep {
     GraphTexture source;
     GraphTexture target;
+    GraphTexture layerDepth{};
 };
 
 // CS들이 함께 쓰는 자원이다. CS마다 자원 지도가 자기가 쓰는 것만 고른다.
@@ -166,6 +169,15 @@ MakeRadiaTranslucencyParameters(RenderGraph& graph, const RadiaTranslucencyInput
     parameters->radiaWorldProbeRadiance.sampler = linearClamp;
     if (!step.target.IsNull()) {
         parameters->radiaTranslucencyTarget.view = views.Write(step.target);
+    }
+
+    if (!step.layerDepth.IsNull()) {
+        // 앞층이 없으면 읽지 않는다. 묶는 자리만 채운다.
+        const bool layer = !inputs.frontLayerDepth.IsNull();
+        parameters->sceneDepth.view = views.Read(layer ? inputs.frontLayerDepth : trace.sceneDepth);
+        parameters->radiaFrontLayerReflection.view =
+            views.Read(layer ? inputs.frontLayerReflection : step.source);
+        parameters->radiaFrontLayerDepthTarget.view = views.Write(step.layerDepth);
     }
 
     auto made = views.Status();
@@ -271,17 +283,68 @@ Result<void> AddRadiaTranslucencyFilter(const SceneGpuFrame& frame,
     return Result<void>::Success();
 }
 
-// 읽는 쪽에 넘기는 배치다. probeRow가 0이면 world probe의 빛이 없다.
+// 볼륨 아래에 붙인 것이 시작하는 줄이다. 0이면 없다.
+struct RadiaTranslucencyRows {
+    uint32 probes = 0;
+    uint32 frontLayer = 0;
+};
+
+// 읽는 쪽에 넘기는 배치다.
 Result<GraphBufferView> UploadRadiaTranslucencyInfo(RenderGraph& graph,
                                                     const RadiaTranslucencyLayout& layout,
-                                                    uint32 probeRow) noexcept {
+                                                    const RadiaTranslucencyRows& packed) noexcept {
     shader::ShaderFloat4 rows[RadiaTranslucencyInfoRows]{};
     rows[RadiaTranslucencyInfoGrid] = shader::ShaderFloat4{
         static_cast<float>(layout.cells.x), static_cast<float>(layout.cells.y),
         static_cast<float>(layout.cells.z), static_cast<float>(layout.pixelSize)};
-    rows[RadiaTranslucencyInfoProbes] =
-        shader::ShaderFloat4{static_cast<float>(probeRow), probeRow != 0 ? 1.0f : 0.0f, 0.0f, 0.0f};
+    rows[RadiaTranslucencyInfoProbes] = shader::ShaderFloat4{
+        static_cast<float>(packed.probes), packed.probes != 0 ? 1.0f : 0.0f,
+        static_cast<float>(packed.frontLayer), packed.frontLayer != 0 ? 1.0f : 0.0f};
     return UploadFloat4Buffer(graph, rows, "RadiaTranslucencyInfo");
+}
+
+// 볼륨 아래에 probe의 빛(probeAtlas 크기, 0이면 없음)과 앞층의 반사를 붙인다. lighting은 볼륨을
+// 받아 붙인 텍스처가 된다.
+Result<RadiaTranslucencyRows>
+AddRadiaTranslucencyPack(const SceneGpuFrame& frame, const RadiaTranslucencyShaders& shaders,
+                         const RadiaTranslucencyInputs& inputs,
+                         const RadiaTranslucencyConstants& constants,
+                         const RadiaWorldProbeBinding& probes, IntVec2 probeAtlas,
+                         RadiaTranslucencyTargets& targets, GraphTexture& lighting) noexcept {
+    using Out = Result<RadiaTranslucencyRows>;
+    const bool layer = !inputs.frontLayerDepth.IsNull();
+    const IntVec2 volume = inputs.layout.TextureSize();
+    const IntVec2 view = layer ? inputs.trace->renderSize : IntVec2{0, 0};
+    const IntVec2 size{math::Max(volume.x, math::Max(probeAtlas.x, view.x)),
+                       volume.y + probeAtlas.y + view.y};
+    auto packed = CreateRadiaTranslucencyVolume(frame.graph, size, "RadiaTranslucencyLighting");
+    auto depth =
+        post_pass::CreateTexture(frame.graph, layer ? view : IntVec2{1, 1}, 1,
+                                 graphics::PixelFormat::R32Float, "RadiaFrontLayerDepth", false);
+    if (!packed || !depth) {
+        return Out::Failure(!packed ? packed.Error() : depth.Error());
+    }
+
+    RadiaTranslucencyConstants packing = constants;
+    packing.translucencyFilter =
+        shader::ShaderFloat4{static_cast<float>(probeAtlas.y), layer ? 1.0f : 0.0f, 0.0f, 0.0f};
+    if (auto added = AddRadiaTranslucencyStep(
+            frame, shaders.pack, RadiaTranslucencyPackPassName, inputs, packing,
+            RadiaTranslucencyStep{lighting, packed.Value(), depth.Value()}, &probes,
+            RadiaTranslucencyGroupsOf(size));
+        !added) {
+        return Out::Failure(added.Error());
+    }
+
+    lighting = packed.Value();
+    RadiaTranslucencyRows rows;
+    rows.probes = probeAtlas.y != 0 ? static_cast<uint32>(volume.y) : 0u;
+    if (layer) {
+        targets.frontLayerDepth = depth.Value();
+        rows.frontLayer = static_cast<uint32>(volume.y + probeAtlas.y);
+    }
+
+    return Out::Success(rows);
 }
 
 } // namespace
@@ -315,7 +378,8 @@ Result<void> OpenRadiaTranslucency(Allocator& allocator, ShaderSet& shaders,
 
 Result<RadiaTranslucencyBinding> MakeEmptyRadiaTranslucency(RenderGraph& graph) noexcept {
     using Out = Result<RadiaTranslucencyBinding>;
-    auto grid = UploadRadiaTranslucencyInfo(graph, RadiaTranslucencyLayout{}, 0);
+    auto grid =
+        UploadRadiaTranslucencyInfo(graph, RadiaTranslucencyLayout{}, RadiaTranslucencyRows{});
     auto probes = radia_trace::MakeEmptyWorldProbes(graph);
     if (!grid || !probes) {
         return Out::Failure(!grid ? grid.Error() : probes.Error());
@@ -403,32 +467,24 @@ AddRadiaTranslucencyPasses(const SceneGpuFrame& frame, const RadiaTranslucencySh
         result = targets.accumulated;
     }
 
-    // 6. 반사가 읽을 world probe의 빛을 볼륨 아래에 옮겨 담는다.
-    uint32 probeRow = 0;
-    if (hasProbes && settings.reflections) {
+    // 6. 반사가 읽을 world probe의 빛과 앞층의 반사를 볼륨 아래에 옮겨 담는다.
+    RadiaTranslucencyRows rows;
+    const bool readsProbes = hasProbes && settings.reflections;
+    if (readsProbes || !inputs.frontLayerDepth.IsNull()) {
         const IntVec2 atlas =
-            MakeRadiaWorldProbeLayout(probeInputs.settings, probeInputs.layout.rays)
-                .RadianceAtlasSize();
-        const IntVec2 size{math::Max(layout.TextureSize().x, atlas.x),
-                           layout.TextureSize().y + atlas.y};
-        auto packed = CreateRadiaTranslucencyVolume(frame.graph, size, "RadiaTranslucencyLighting");
+            readsProbes ? MakeRadiaWorldProbeLayout(probeInputs.settings, probeInputs.layout.rays)
+                              .RadianceAtlasSize()
+                        : IntVec2{0, 0};
+        auto packed = AddRadiaTranslucencyPack(frame, shaders, inputs, constants, probes.Value(),
+                                               atlas, targets, result);
         if (!packed) {
             return Out::Failure(packed.Error());
         }
 
-        if (auto added =
-                AddRadiaTranslucencyStep(frame, shaders.pack, RadiaTranslucencyPackPassName, inputs,
-                                         constants, RadiaTranslucencyStep{result, packed.Value()},
-                                         &probes.Value(), RadiaTranslucencyGroupsOf(size));
-            !added) {
-            return Out::Failure(added.Error());
-        }
-
-        result = packed.Value();
-        probeRow = static_cast<uint32>(layout.TextureSize().y);
+        rows = packed.Value();
     }
 
-    auto grid = UploadRadiaTranslucencyInfo(frame.graph, layout, probeRow);
+    auto grid = UploadRadiaTranslucencyInfo(frame.graph, layout, rows);
     if (!grid) {
         return Out::Failure(grid.Error());
     }

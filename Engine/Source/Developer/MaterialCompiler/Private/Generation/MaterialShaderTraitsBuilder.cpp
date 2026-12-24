@@ -186,6 +186,7 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
     // UE FMaterialResource::IsTranslucencyWritingCustomDepth다.
     out.translucentCustomDepthWrites = translucent && desc.translucentCustomDepthWrites;
     out.responsiveAntialiasing = translucent && desc.responsiveAntialiasing;
+    out.frontLayerTranslucency = translucent && desc.frontLayerTranslucency;
     out.hasPixelAnimation =
         desc.domain == MaterialDomain::Surface && !translucent && desc.hasPixelAnimation;
     // UE PostProcessMaterialShaders.usf: tone map 뒤 자리와 tone map 대체의 출력은 장치 색이다.

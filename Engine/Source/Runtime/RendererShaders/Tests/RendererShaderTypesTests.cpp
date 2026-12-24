@@ -160,7 +160,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // Radia surface cache 직접광 CS 열(37.5h절 RD4a)이 더해졌다.
     // Radia 화면 probe CS 일곱(37.5m절 RD6a)과 셋(RD6b)이 더해졌다.
     // Radia 간접광 볼륨 CS 다섯(37.5p절 RD9a)이 더해졌다.
-    REQUIRE(types.Size() == 404);
+    REQUIRE(types.Size() == 406);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -1334,24 +1334,25 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
         {shader::ShaderRenderPathDeferred,
          {"GBufferVertex", "GBufferPixel", "VoxelMaterialVertex", "VoxelMaterialPixel"},
          4,
-         23},
+         25},
+        // 앞층 반사의 표면 VS·PS(37.5r절)도 Deferred만이다.
         // DeferredLayered(LayeredSurface 8.4절)는 GBuffer 둘을 다층 표면 둘로 바꾼다.
         {shader::ShaderRenderPathDeferredLayered,
          {"LayeredGBufferVertex", "LayeredGBufferPixel", "VoxelMaterialVertex",
           "VoxelMaterialPixel"},
          4,
-         23},
+         25},
         {shader::ShaderRenderPathForwardPlus | shader::ShaderRenderPathDeferred,
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel",
           "VoxelMaterialVertex", "VoxelMaterialPixel"},
          6,
-         25},
+         27},
         {shader::AllShaderRenderPaths,
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel",
           "LayeredGBufferVertex", "LayeredGBufferPixel", "VoxelMaterialVertex",
           "VoxelMaterialPixel"},
          8,
-         27}};
+         29}};
     // 메시 정점 입력마다 같은 조합이고, 카드 캡처 VS·PS(37.5g절)는 StaticMesh에만 있다.
     const auto countOf = [](Span<const shader::ShaderLibraryCombination> plans,
                             shader::VertexInputTypeId input) noexcept {

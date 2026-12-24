@@ -62,6 +62,9 @@ constexpr GatherPhase GatherPhases[] = {
       RadiaTranslucencyCase::BoxReflection}},
     {GatherSettleFrames,
      {RadiaGatherCheck::Translucency, false, false, false, true, true, false, 0, false,
+      RadiaTranslucencyCase::BoxFrontLayer}},
+    {GatherSettleFrames,
+     {RadiaGatherCheck::Translucency, false, false, false, true, true, false, 0, false,
       RadiaTranslucencyCase::FogOff}},
     {GatherWarmupFrames,
      {RadiaGatherCheck::Translucency, false, false, false, true, true, false, 0, false,
@@ -389,6 +392,14 @@ render::ViewDesc MakeRadiaGatherSceneView(const RadiaGatherSceneStep& step,
         view.post.radia.reflectionMaxRoughness = 1.0f;
     }
 
+    if (step.translucency == RadiaTranslucencyCase::BoxFrontLayer) {
+        // 불투명한 표면의 빛은 BoxOn과 같아야 한다. 그래서 추적하지 않는다.
+        view.post.reflectionMethod = render::ReflectionMethod::Radia;
+        view.post.radia.reflectionMaxRoughness = 0.0f;
+        view.post.radia.reflectionScreenTraces = step.screenTraces;
+        view.post.radia.reflectionFrontLayer = true;
+    }
+
     if (step.moved) {
         view.cameraLocation = view.cameraLocation + GatherCameraMove;
     }
@@ -461,11 +472,14 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
     if (step.check == RadiaGatherCheck::Translucency) {
         CheckRadiaTranslucency(step.translucency, view,
                                RadiaTranslucencyImages{images.color, state.translucent,
-                                                       images.volume, images.volumeLayout},
+                                                       state.probeReflection, images.volume,
+                                                       images.volumeLayout},
                                LightOf(step), check);
-        // 이종 볼륨의 세 경우는 모두 SmokeOff와 견준다.
+        // 이종 볼륨의 세 경우는 모두 SmokeOff와, 상자의 두 반사는 모두 BoxOn과 견준다.
+        const bool probes = step.translucency == RadiaTranslucencyCase::BoxReflection;
         if (!RadiaTranslucencyLightsSmoke(step.translucency)) {
-            check(CopyImage(images.color, state.translucent), "scene RG keeps the image before");
+            check(CopyImage(images.color, probes ? state.probeReflection : state.translucent),
+                  "scene RG keeps the image before");
         }
 
         return;

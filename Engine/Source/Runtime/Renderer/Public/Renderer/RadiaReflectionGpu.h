@@ -41,16 +41,36 @@ struct RadiaReflectionShaders {
     }
 };
 
+// 앞층의 법선 대상의 형식이다. 거울 같은 표면이 많아 GBuffer A보다 곱다.
+inline constexpr graphics::PixelFormat RadiaFrontLayerNormalFormat =
+    graphics::PixelFormat::RGBA16Unorm;
+
+// 불투명한 장면 대신 반사를 받는 표면이다(37.5r절의 앞층). 장면 버퍼와 같은 크기이고 GBuffer와 같은
+// 꼴이다. gbufferB의 셰이딩 모델이 0인 픽셀에는 표면이 없다.
+struct RadiaReflectionSurface {
+    GraphTexture depth;
+    GraphTexture gbufferA;
+    GraphTexture gbufferB;
+
+    bool IsNull() const noexcept {
+        return depth.IsNull();
+    }
+};
+
 struct RadiaReflectionInputs {
     // 화면의 표면과 거리장, surface cache, 지난 장면이다. gbufferA와 gbufferB가 있어야 하고, clear
     // coat 픽셀이 있으면 gbufferD도 있어야 한다. pass를 넣는 동안만 읽는다.
     const RadiaProbeInputs* trace = nullptr;
     // 장면 버퍼의 크기다. 반사 층이 이 크기다.
     IntVec2 bufferSize{0, 0};
-    // 지난 프레임의 accumulated와 frames다. trace->previous.sceneDepth와 같은 프레임의 것이어야
-    // 한다. null이면 이력이 없다. previousScale은 지난 빛을 이번 노출로 바꾸는 배율이다.
+    // null이 아니면 이 표면의 반사를, 거칠기와 상관없이 모두 추적한다. 광선이 지나는 장면은
+    // 그대로다. 표면의 움직임은 보지 않고 카메라의 움직임만 본다.
+    RadiaReflectionSurface surface;
+    // 지난 프레임의 accumulated와 frames, 그것을 받은 표면의 선형 깊이다. 셋은 같은 프레임의
+    // 것이어야 한다. null이면 이력이 없다. previousScale은 지난 빛을 이번 노출로 바꾸는 배율이다.
     GraphTexture previousReflection;
     GraphTexture previousFrames;
+    GraphTexture previousDepth;
     float previousScale = 1.0f;
 };
 

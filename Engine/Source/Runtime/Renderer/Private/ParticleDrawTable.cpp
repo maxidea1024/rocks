@@ -299,6 +299,10 @@ void ParticleDrawTable::AppendItems(uint32 draw, const RenderMaterialTable& mate
             add(MeshPass::TranslucentVelocity);
         }
 
+        if (RadiaFrontLayerPassNeeded(traits)) {
+            add(MeshPass::RadiaFrontLayer);
+        }
+
         if (hitProxy) {
             add(MeshPass::HitProxyTranslucent);
         }

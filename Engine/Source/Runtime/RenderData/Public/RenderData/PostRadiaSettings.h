@@ -50,6 +50,9 @@ struct PostRadiaSettings {
     bool reflectionScreenTraces = true;
     // 이 거칠기까지 광선을 쏜다(0–1). 더 거친 표면은 화면 probe의 빛을 읽는다.
     float reflectionMaxRoughness = 0.4f;
+    // 맨 앞의 반투명 표면(유리, 물방울)에도 반사 광선을 쏜다. 비용이 반사 하나만큼 더 든다. 끄면
+    // 반투명은 world probe의 흐린 반사를 읽는다(37.5r절).
+    bool reflectionFrontLayer = false;
 
     bool operator==(const PostRadiaSettings&) const noexcept = default;
 };

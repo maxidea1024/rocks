@@ -622,6 +622,23 @@ constexpr shader::ShaderTypeDesc RadiaCardCapturePixelDesc =
     MakeMaterialPass(RadiaCardCapturePixelType, RadiaCardCaptureSource, "RadiaCardCapturePixel",
                      shader::ShaderStagePixel, &RadiaCardCaptureShouldCompile, 0);
 
+// 앞층 반사의 표면(37.5r절 4.1)의 거르기다. OpenGL에는 Radia가 없다.
+bool RadiaFrontLayerShouldCompile(Span<const uint8> traitsBytes,
+                                  shader::VertexInputTypeId vertexInputType, uint32 permutationId,
+                                  const shader::ShaderFormatFacts& format) noexcept {
+    return format.backend != shader::ShaderBackend::OpenGL &&
+           MaterialPassShouldCompile<&RadiaFrontLayerPassNeeded>(traitsBytes, vertexInputType,
+                                                                 permutationId, format);
+}
+
+constexpr char RadiaFrontLayerSource[] = "/Engine/Private/Radia/RadiaFrontLayer.rsf";
+constexpr shader::ShaderTypeDesc RadiaFrontLayerVertexDesc = MakeMaterialPass(
+    RadiaFrontLayerVertexType, RadiaFrontLayerSource, "RadiaFrontLayerVertex",
+    shader::ShaderStageVertex, &RadiaFrontLayerShouldCompile, shader::DeferredShaderRenderPaths);
+constexpr shader::ShaderTypeDesc RadiaFrontLayerPixelDesc = MakeMaterialPass(
+    RadiaFrontLayerPixelType, RadiaFrontLayerSource, "RadiaFrontLayerPixel",
+    shader::ShaderStagePixel, &RadiaFrontLayerShouldCompile, shader::DeferredShaderRenderPaths);
+
 constexpr shader::ShaderTypeDesc ShadowDepthPositionOnlyVertexDesc = ShadowEnginePass(
     ShadowDepthPositionOnlyVertexType, "ShadowDepthPositionOnlyVertex", shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc ShadowDepthLinearPixelDesc = ShadowEnginePass(
@@ -3322,6 +3339,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     // Radia 카드 캡처(37.5g절 RD3c)다.
     &RadiaCardCaptureVertexDesc,
     &RadiaCardCapturePixelDesc,
+    &RadiaFrontLayerVertexDesc,
+    &RadiaFrontLayerPixelDesc,
     &radia::SurfaceUpdateVertexDesc,
     &radia::SurfaceUpdatePixelDesc,
     // Radia surface cache 직접광(37.5h절 RD4a)이다.
@@ -3709,6 +3728,16 @@ bool TranslucentVolumePassNeeded(const material::MaterialShaderTraitsFixed& trai
     return TranslucentPassNeeded(traits) &&
            traits.translucencyLightingMode !=
                material::TranslucencyLightingMode::SurfacePerPixelLighting;
+}
+
+bool RadiaFrontLayerPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    const bool surfaceLighting =
+        traits.translucencyLightingMode ==
+            material::TranslucencyLightingMode::SurfacePerPixelLighting ||
+        traits.translucencyLightingMode == material::TranslucencyLightingMode::Surface;
+    return TranslucentPassNeeded(traits) && traits.frontLayerTranslucency && surfaceLighting &&
+           traits.translucencyPass != material::TranslucencyPass::AfterMotionBlur &&
+           (traits.shadingModels & ~ShadingModelBit(ShadingModel::Unlit)) != 0;
 }
 
 bool SingleLayerWaterPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {

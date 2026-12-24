@@ -391,6 +391,31 @@ TEST(ParticleDrawTable_TranslucentVelocityFollowsTheMaterial) {
     CHECK(bench.Batches(render::MeshPass::MaterialVelocity).IsEmpty());
 }
 
+// 앞층 반사(37.5r절 RD9c)를 켠 반투명 머티리얼의 입자는 그 표면에도 그린다.
+TEST(ParticleDrawTable_RadiaFrontLayerFollowsTheMaterial) {
+    Bench bench;
+    renderer_test::TestMaterialOptions options;
+    options.blendMode = BlendMode::Translucent;
+    options.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
+    const renderer_test::TestMaterial plain(bench.allocator, options);
+    options.frontLayerTranslucency = true;
+    const renderer_test::TestMaterial front(bench.allocator, options);
+    REQUIRE(plain.ready && front.ready);
+    REQUIRE(bench.materials.table.Add(Material(1), plain.Desc()));
+    REQUIRE(bench.materials.table.Add(Material(2), front.Desc()));
+    const RenderInstanceAdd adds[] = {{Instance(0), ParticleObject()}};
+    REQUIRE(bench.AddObjects(adds));
+
+    const float values[6] = {};
+    RenderParticleBatch batch = PositionBatch(2);
+    for (const uint32 material : {1u, 2u}) {
+        batch.material = Material(material);
+        REQUIRE(bench.Build(FrameOf(values, batch)));
+        CHECK(bench.Batches(render::MeshPass::Translucent).Size() == 1);
+        CHECK(bench.Batches(render::MeshPass::RadiaFrontLayer).Size() == (material == 2 ? 1u : 0u));
+    }
+}
+
 // motion vector offset 머티리얼(54.7절 TS5b)의 입자는 묶음이 velocity를 켰을 때만 그 pass로 간다.
 TEST(ParticleDrawTable_MotionVectorOffsetReplacesTheVelocityPass) {
     Bench bench;

@@ -320,6 +320,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.radia.reflection.spatial_filter.radius", "6"));
     REQUIRE(Assign(context, "render.radia.reflection.spatial_filter.samples", "7"));
     REQUIRE(Assign(context, "render.radia.reflection.feedback", "0"));
+    REQUIRE(Assign(context, "render.radia.reflection.front_layer", "1"));
+    REQUIRE(Assign(context, "render.radia.reflection.front_layer.allowed", "0"));
     REQUIRE(Assign(context, "render.radia.translucency.enabled", "0"));
     REQUIRE(Assign(context, "render.radia.translucency.reflections", "0"));
     REQUIRE(Assign(context, "render.radia.translucency.grid_pixel_size", "16"));
@@ -446,8 +448,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
         false, 3, 1000.0f, 1.5f, 32, 64, 16, 50, 4, 2.0f, 3000.0f, false, 15.0f, true};
     radia.occlusion = render::RadiaOcclusionSettings{false, 1, 4, 5, 0.5f, 2.0f, 3.0f};
     radia.reflection = render::RadiaReflectionSettings{
-        false,   2,     0.3f, 0.2f, 0.2f,  0.3f, 20.0f, false, 30,    0.01f, 0.02f, false, false,
-        1000.0f, false, 6,    4.0f, false, 8,    2.0f,  0.05f, false, 6.0f,  7,     false};
+        false, 2, 0.3f, 0.2f,  0.2f, 0.3f, 20.0f, false, 30,   0.01f, 0.02f, false, false, 1000.0f,
+        false, 6, 4.0f, false, 8,    2.0f, 0.05f, false, 6.0f, 7,     false, true,  false};
     radia.translucency = render::RadiaTranslucencySettings{
         false, false, 16,    4000.0f, false, 2,       4,    10.0f, -1.0f, 2.0f, false, 2,
         3.0f,  false, false, 0.5f,    false, 1500.0f, 1.5f, 32,    16,    64,   50,    5.0f};
@@ -602,6 +604,7 @@ void ApplyReflectionLevel(int32 level, render::RadiaSettings& out) noexcept {
         out.reflection.downsample = 2;
         out.reflection.foliageMaxRoughness = 0.2f;
         out.reflection.reconstructionSamples = 3;
+        out.reflection.frontLayerAllowed = false;
         break;
     case 3:
         out.reflection.enabled = true;
@@ -614,6 +617,7 @@ void ApplyReflectionLevel(int32 level, render::RadiaSettings& out) noexcept {
         out.reflection.downsample = 1;
         out.reflection.foliageMaxRoughness = 0.4f;
         out.reflection.reconstructionSamples = 5;
+        out.reflection.frontLayer = true;
         break;
     default:
         break;

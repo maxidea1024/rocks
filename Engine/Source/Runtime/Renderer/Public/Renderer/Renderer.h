@@ -366,8 +366,8 @@ struct RenderViewResult {
           materialVelocityBatches(allocator), motionVectorOffsetBatches(allocator),
           materialDepthBatches(allocator), baseBatches(allocator), skyBatches(allocator),
           translucentBatches(allocator), distortionBatches(allocator),
-          translucentVelocityBatches(allocator), waterBatches(allocator),
-          wireframeBatches(allocator), customDepthBatches(allocator),
+          translucentVelocityBatches(allocator), radiaFrontLayerBatches(allocator),
+          waterBatches(allocator), wireframeBatches(allocator), customDepthBatches(allocator),
           volumetricFogVoxelizeBatches(allocator), hitProxyBatches(allocator),
           selectionBatches(allocator), lights(allocator), lightGrid(allocator),
           translucencyLights(allocator), simpleElements(allocator), hitProxyElements(allocator),
@@ -489,6 +489,8 @@ struct RenderViewResult {
     Array<InstanceBatch> distortionBatches;
     // 반투명 velocity 묶음(54.6절 TS5a — 투명과 같은 규칙, 깊이와 velocity를 쓴다)이다.
     Array<InstanceBatch> translucentVelocityBatches;
+    // 앞층 반사의 표면 묶음(37.5r절 RD9c — 그 반사를 켠 view만, 투명과 같은 규칙, 깊이를 쓴다)이다.
+    Array<InstanceBatch> radiaFrontLayerBatches;
     // 물 batch(32.13절 RS9d3a — 안개 뒤·반투명 앞의 물 pass, 투명과 같은 거리 정렬)다.
     Array<InstanceBatch> waterBatches;
     // 편집 Wireframe 묶음(42.5c절 RN6c — Wireframe view만, 간추리기 없음)이다. Wireframe view는

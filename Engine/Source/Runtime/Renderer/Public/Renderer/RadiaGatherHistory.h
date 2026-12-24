@@ -31,6 +31,10 @@ struct RadiaGatherHistory {
     // 추적한 반사(RadiaReflectionTargets::accumulated·frames)다. 추적하지 않은 view는 null이다.
     RenderHandle reflection;
     RenderHandle reflectionFrames;
+    // 앞층의 반사(37.5r절 — 위와 같은 둘)와 그 층의 선형 깊이다. 앞층이 없던 view는 null이다.
+    RenderHandle frontLayerReflection;
+    RenderHandle frontLayerFrames;
+    RenderHandle frontLayerDepth;
     // 누적한 간접광 볼륨(RadiaTranslucencyTargets::accumulated)과 그 배치다. 누적하지 않은 view는
     // null이다. 배치가 다르면 쓰지 못한다.
     RenderHandle translucency;

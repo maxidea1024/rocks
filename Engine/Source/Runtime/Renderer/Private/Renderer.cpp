@@ -1910,6 +1910,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.translucentBatches.Clear();
     result.distortionBatches.Clear();
     result.translucentVelocityBatches.Clear();
+    result.radiaFrontLayerBatches.Clear();
     result.waterBatches.Clear();
     result.wireframeBatches.Clear();
     result.customDepthBatches.Clear();
@@ -2047,6 +2048,21 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     }
 
     skipped += translucentVelocity.Value();
+    // 앞층 반사의 표면(37.5r절 RD9c)이다.
+    if (WantsRadiaFrontLayer(radia_.Settings(), result.view.post.radia,
+                             result.view.indirectLighting.reflection)) {
+        auto frontLayer = AppendTranslucentBatches(
+            scene, gpuScene, result.visibleRows.View(), MeshPass::RadiaFrontLayer,
+            result.view.cameraLocation, maxInstanceIndices_, *allocator_, instanceIndices_,
+            result.radiaFrontLayerBatches, &instanceCandidates_, RenderInstanceNoMainPass,
+            &particles_);
+        if (!frontLayer) {
+            return Result<void>::Failure(frontLayer.Error());
+        }
+
+        skipped += frontLayer.Value();
+    }
+
     // 물(32.13절 RS9d3a)도 같은 규칙이다(깊이를 쓰지만 겹침이 드물어 정렬은 결과를 바꾸지 않는다).
     auto water = AppendTranslucentBatches(
         scene, gpuScene, result.visibleRows.View(), MeshPass::SingleLayerWater,

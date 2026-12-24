@@ -779,6 +779,14 @@ struct PostProcessSettings {
                           "their own rays.")
     float radiaReflectionMaxRoughness = 0.4f;
     ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaReflectionFrontLayer = false;
+    ROCKS_PROPERTY(Edit, Category = "Reflections|Radia",
+                   EnableIf = "overrideRadiaReflectionFrontLayer",
+                   DisplayName = "High Quality Translucency Reflections",
+                   Help = "Trace reflections for the closest translucent surface too. Costs about "
+                          "as much as the reflections of the opaque scene.")
+    bool radiaReflectionFrontLayer = false;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
     bool overrideScreenSpaceReflectionIntensity = false;
     ROCKS_PROPERTY(Edit, Category = "Reflections|Screen Space Reflections",
                    EnableIf = "overrideScreenSpaceReflectionIntensity", Min = 0, Max = 100,

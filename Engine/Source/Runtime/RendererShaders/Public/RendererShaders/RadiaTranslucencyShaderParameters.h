@@ -45,11 +45,18 @@ struct alignas(16) RadiaTranslucencyParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaWorldProbeCells;
     GraphTextureParameter<shader::ShaderTexture2D<>> radiaWorldProbeRadiance;
     GraphTextureSrvParameter<shader::ShaderTexture2D<float>> radiaWorldProbeHitDistance;
+    // 앞층의 반사(37.5r절 — 장면 버퍼의 자리)다. 옮겨 담는 CS만 읽고, 그때 sceneDepth는 앞층의
+    // 깊이다.
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>>
+        radiaFrontLayerReflection;
     // 쓰는 것이다. 칸 표에는 표시하는 CS만 쓴다.
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaWorldProbeCellsTarget;
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
         radiaTranslucencyTarget;
+    // 앞층의 view 깊이(cm, 0은 층이 없음)다.
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
+        radiaFrontLayerDepthTarget;
 };
 
 // 그 상수다(96 byte — 뜻은 Radia/RadiaTranslucencyCommon.rsh).

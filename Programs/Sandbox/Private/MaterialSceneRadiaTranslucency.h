@@ -24,6 +24,9 @@ enum class RadiaTranslucencyCase : rocks::uint8 {
     BoxOn,
     // 볼륨의 world probe로 반사까지 한다.
     BoxReflection,
+    // 상자에 추적한 앞층 반사(37.5r절)까지 한다. 불투명한 표면은 추적하지 않는다. BoxOn과
+    // 견준다. Forward+에는 앞층이 없다.
+    BoxFrontLayer,
     // 상자 대신 볼륨 안개가 있다.
     FogOff,
     FogOn,
@@ -55,8 +58,10 @@ using RadiaTranslucencyCheckFn = void (*)(bool, const char*) noexcept;
 // 프레임 하나의 그림이다. volume은 RGBA16Float이고 줄 사이에 빈 곳이 없다.
 struct RadiaTranslucencyImages {
     const rocks::Array<rocks::uint8>& color;
-    // 바로 앞 경우의 장면 색이다. 이종 볼륨은 SmokeOff의 장면 색이다.
+    // 바로 앞 경우의 장면 색이다. 상자의 반사는 둘 다 BoxOn, 이종 볼륨은 SmokeOff의 장면 색이다.
     const rocks::Array<rocks::uint8>& previous;
+    // BoxReflection의 장면 색이다. BoxFrontLayer만 읽는다.
+    const rocks::Array<rocks::uint8>& probes;
     const rocks::Array<rocks::uint8>& volume;
     rocks::render::RadiaTranslucencyLayout layout;
 };

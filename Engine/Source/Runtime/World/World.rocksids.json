@@ -4854,6 +4854,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaReflectionFrontLayer",
+      "id": "1d368fad0771452e83b90fddcb68dff4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overrideRadiaReflectionMaxRoughness",
       "id": "d5d7fc35415949f29df3cddda8504429",
       "aliases": [],
@@ -5115,6 +5122,13 @@
       "kind": "field",
       "name": "rocks::PostProcessSettings::radiaMaxTraceDistance",
       "id": "b53f378d38114d1eaf88c2db2ad9c5da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaReflectionFrontLayer",
+      "id": "1f902701728a4f7cb4eed2af0e4a4a10",
       "aliases": [],
       "retired": false
     },

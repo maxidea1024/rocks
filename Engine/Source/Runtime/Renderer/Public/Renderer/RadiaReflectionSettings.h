@@ -55,6 +55,11 @@ struct RadiaReflectionSettings {
     uint32 spatialFilterSamples = 4;
     // 반사에 비친 표면의 고운 페이지를 부른다(SurfaceCacheFeedback).
     bool feedback = true;
+    // 맨 앞의 반투명 표면에도 반사를 추적한다(37.5r절 RD9c). frontLayer는 모든 Radia 반사 view에
+    // 켜고, view의 후처리로도 켤 수 있다. frontLayerAllowed를 끄면 어느 것도 하지 않는다
+    // (r.Lumen.TranslucencyReflections.FrontLayer.Enable·….Allow).
+    bool frontLayer = false;
+    bool frontLayerAllowed = true;
 
     bool operator==(const RadiaReflectionSettings&) const noexcept = default;
 };

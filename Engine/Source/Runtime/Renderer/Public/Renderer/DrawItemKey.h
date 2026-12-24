@@ -80,10 +80,13 @@ enum class MeshPass : uint8 {
     MotionVectorOffset = 21,
     // Radia 카드 캡처(37.5g절 — 항목이 없는 그리기 전용 pass: 카드 주인 행의 BasePass 항목을 카드
     // 카메라마다 RadiaCardCaptureVertex·RadiaCardCapturePixel로 그린다, UE LumenCardCapture)다.
-    RadiaCardCapture = 22
+    RadiaCardCapture = 22,
+    // 앞층 반사의 표면(37.5r절 RD9c — 표면 조명을 받는 반투명 section만, UE
+    // EMeshPass::LumenFrontLayerTranslucencyGBuffer)이다. 깊이를 쓰며 맨 앞의 표면만 남긴다.
+    RadiaFrontLayer = 23
 };
 
-inline constexpr uint32 MeshPassCount = 23;
+inline constexpr uint32 MeshPassCount = 24;
 
 struct DrawItemKey {
     MeshPass pass = MeshPass::PositionDepth;

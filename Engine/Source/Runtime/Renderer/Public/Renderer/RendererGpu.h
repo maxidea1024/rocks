@@ -2139,7 +2139,7 @@ private:
         explicit MaterialGpu(Allocator& allocator) noexcept
             : base(allocator), gbuffer(allocator), layeredGBuffer(allocator), depth(allocator),
               velocity(allocator), shadow(allocator), wireframe(allocator), hitProxy(allocator),
-              editorSelection(allocator), voxel(allocator), radia(allocator),
+              editorSelection(allocator), voxel(allocator), radia(allocator), frontLayer(allocator),
               translucent(allocator), translucentVolume(allocator),
               translucencyVolumeMark(allocator), translucentShadowDepth(allocator),
               distortion(allocator), water(allocator), waterGBuffer(allocator),
@@ -2201,6 +2201,11 @@ private:
         MaterialPassShaders radia;
         bool hasRadia = false;
         bool radiaMissingReported = false;
+        // Radia 앞층(37.5r절 — 앞층 반사를 켠 반투명, 묶음 필수 pass 아님)과, 셰이더가 없음을
+        // 알렸는가다.
+        MaterialPassShaders frontLayer;
+        bool hasFrontLayer = false;
+        bool frontLayerMissingReported = false;
         // 투명 pass(28.3절 — 투명 블렌드 머티리얼은 이것만 있다)다.
         MaterialPassShaders translucent;
         bool hasTranslucent = false;
@@ -2797,24 +2802,28 @@ private:
     // importedHistory는 이 그래프가 이미 import한 TAA history이고, 여기서 import하면 채운다.
     // 셰이더나 Radia 장면이 없으면 한 번 알리고, 자원이 아직 없는 프레임은 그냥 넘긴다(irradiance와
     // reflection, translucency는 그대로다). 반사 방식이 Radia인 view는 추적한 반사 층(37.5o절)을
-    // reflection에 둔다. 간접광 볼륨(37.5p절)을 만들면 translucency에 둔다.
+    // reflection에 둔다. 간접광 볼륨(37.5p절)을 만들면 translucency에 둔다. frontLayer가 null이
+    // 아니면 그 표면의 반사(37.5r절)도 추적해 볼륨과 함께 담는다.
     Result<void> AddRadiaGather(const SceneGpuFrame& frame, SceneBuffers& buffers,
                                 const RenderViewResult& view, RadiaProbeInputs& inputs,
+                                const RadiaReflectionSurface& frontLayer,
                                 GraphTexture& importedHistory, GraphTexture& irradiance,
                                 GraphTexture& reflection,
                                 RadiaTranslucencyBinding& translucency) noexcept;
     // 반사 방식이 Radia인 Deferred view의 반사를 추적한다(37.5o절 5·6). trace는 화면 probe에 넘긴
-    // 입력이다. 아닌 view와, 셰이더가 없는 view(한 번 알린다)는 빈 결과다.
-    Result<RadiaReflectionTargets> AddRadiaReflections(const SceneGpuFrame& frame,
-                                                       const SceneBuffers& buffers,
-                                                       const RenderView& view,
-                                                       const RadiaProbeInputs& trace) noexcept;
+    // 입력이다. surface가 null이 아니면 불투명한 장면 대신 그 표면(앞층)의 반사다. 아닌 view와,
+    // 셰이더가 없는 view(한 번 알린다)는 빈 결과다.
+    Result<RadiaReflectionTargets>
+    AddRadiaReflections(const SceneGpuFrame& frame, const SceneBuffers& buffers,
+                        const RenderView& view, const RadiaProbeInputs& trace,
+                        const RadiaReflectionSurface& surface) noexcept;
     // 반투명과 볼륨 안개가 읽는 간접광 볼륨(37.5p절)을 만든다. trace는 위와 같다. 설정에서 껐거나
-    // 셰이더가 없으면(한 번 알린다) 빈 결과다.
-    Result<RadiaTranslucencyTargets> AddRadiaTranslucency(const SceneGpuFrame& frame,
-                                                          const SceneBuffers& buffers,
-                                                          const RenderView& view,
-                                                          const RadiaProbeInputs& trace) noexcept;
+    // 셰이더가 없으면(한 번 알린다) 빈 결과다. frontDepth와 frontReflection은 앞층의 깊이와 그
+    // 반사이고, null이면 앞층이 없다.
+    Result<RadiaTranslucencyTargets>
+    AddRadiaTranslucency(const SceneGpuFrame& frame, const SceneBuffers& buffers,
+                         const RenderView& view, const RadiaProbeInputs& trace,
+                         GraphTexture frontDepth, GraphTexture frontReflection) noexcept;
     // 지난 프레임의 장면 색과 probe, 간접광을 inputs.previous에 잇는다.
     Result<void> ImportRadiaGatherHistory(const SceneGpuFrame& frame, const SceneBuffers& buffers,
                                           const RenderViewResult& view, RadiaProbeInputs& inputs,

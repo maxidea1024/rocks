@@ -1284,6 +1284,11 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
                     DrawItemKey{MeshPass::TranslucentVelocity, mesh_[row], cull, id, section});
             }
 
+            if (RadiaFrontLayerPassNeeded(material->traits)) {
+                (void)sections.items.TryPushBack(
+                    DrawItemKey{MeshPass::RadiaFrontLayer, mesh_[row], cull, id, section});
+            }
+
             (void)sections.items.TryPushBack(
                 WireframeItem(material->traits, mesh_[row], cull, id, section));
             (void)sections.items.TryPushBack(HitProxyItem(

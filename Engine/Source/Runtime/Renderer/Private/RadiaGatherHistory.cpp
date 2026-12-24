@@ -8,7 +8,7 @@ namespace rocks::render {
 
 namespace {
 
-constexpr usize RadiaGatherHistoryTextures = 7;
+constexpr usize RadiaGatherHistoryTextures = 10;
 constexpr char RadiaGatherHistoryLabel[] = "Radia gather history";
 
 bool IsReadyTexture(const RenderHandleTable& handles, RenderHandle texture) noexcept {
@@ -26,8 +26,9 @@ bool IsReadyHistory(const RenderHandleTable& handles, const RadiaGatherHistory& 
         }
     }
 
-    const RenderHandle optional[] = {history.reflection, history.reflectionFrames,
-                                     history.translucency};
+    const RenderHandle optional[] = {history.reflection,           history.reflectionFrames,
+                                     history.frontLayerReflection, history.frontLayerFrames,
+                                     history.frontLayerDepth,      history.translucency};
     for (const RenderHandle texture : optional) {
         if (!texture.IsNull() && !IsReadyTexture(handles, texture)) {
             return false;
@@ -49,8 +50,9 @@ bool ContinuesView(Span<const RenderViewResult> views, ViewId view) noexcept {
 
 void HandBackHistory(RadiaGatherHistory& history, Array<RenderHandle>& retired) noexcept {
     RenderHandle* textures[RadiaGatherHistoryTextures] = {
-        &history.probePosition, &history.probeRadiance, &history.gather,
-        &history.sceneDepth,    &history.reflection,    &history.reflectionFrames,
+        &history.probePosition,        &history.probeRadiance,    &history.gather,
+        &history.sceneDepth,           &history.reflection,       &history.reflectionFrames,
+        &history.frontLayerReflection, &history.frontLayerFrames, &history.frontLayerDepth,
         &history.translucency};
     for (RenderHandle* texture : textures) {
         HandBackResource(*texture, retired, RadiaGatherHistoryLabel);

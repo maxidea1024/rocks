@@ -160,6 +160,17 @@ constinit CVar<bool> FeedbackVar =
         .Help("Request finer surface cache pages for the surfaces seen in reflections (UE "
               "r.Lumen.Reflections.SurfaceCacheFeedback).");
 
+constinit CVar<bool> FrontLayerVar =
+    cvar::Var("render.radia.reflection.front_layer", Defaults.frontLayer)
+        .Help("Trace reflections for the closest translucent surface of every view with Radia "
+              "reflections, not only where the post process settings ask for it (UE "
+              "r.Lumen.TranslucencyReflections.FrontLayer.Enable).");
+
+constinit CVar<bool> FrontLayerAllowedVar =
+    cvar::Var("render.radia.reflection.front_layer.allowed", Defaults.frontLayerAllowed)
+        .Help("Allow those reflections. Off ignores the variable above and the post process "
+              "settings (UE r.Lumen.TranslucencyReflections.FrontLayer.Allow).");
+
 } // namespace radia_reflection_cvars_detail
 
 Result<void> RegisterRadiaReflectionCVars(config::ConfigContext& context) noexcept {
@@ -173,7 +184,8 @@ Result<void> RegisterRadiaReflectionCVars(config::ConfigContext& context) noexce
         cvars::ReconstructionSamplesVar, cvars::ReconstructionRadiusVar, cvars::TemporalVar,
         cvars::TemporalMaxFramesVar, cvars::TemporalClampScaleVar,
         cvars::TemporalDistanceThresholdVar, cvars::SpatialFilterVar, cvars::SpatialFilterRadiusVar,
-        cvars::SpatialFilterSamplesVar, cvars::FeedbackVar);
+        cvars::SpatialFilterSamplesVar, cvars::FeedbackVar, cvars::FrontLayerVar,
+        cvars::FrontLayerAllowedVar);
 }
 
 RadiaReflectionSettings RadiaReflectionSettingsFromCVars() noexcept {
@@ -204,6 +216,8 @@ RadiaReflectionSettings RadiaReflectionSettingsFromCVars() noexcept {
     settings.spatialFilterRadius = cvars::SpatialFilterRadiusVar.Get();
     settings.spatialFilterSamples = static_cast<uint32>(cvars::SpatialFilterSamplesVar.Get());
     settings.feedback = cvars::FeedbackVar.Get();
+    settings.frontLayer = cvars::FrontLayerVar.Get();
+    settings.frontLayerAllowed = cvars::FrontLayerAllowedVar.Get();
     return settings;
 }
 

@@ -137,6 +137,33 @@ TEST(RadiaGatherHistory_CarriesReflections) {
     CHECK(bench.retired.Size() == 3 * HistoryTextures + 2 * 2);
 }
 
+// 앞층의 셋(37.5r절)도 함께 넘기고 함께 놓는다.
+TEST(RadiaGatherHistory_CarriesTheFrontLayer) {
+    HistoryBench bench;
+    for (uint32 view = 0; view < 2; ++view) {
+        RadiaGatherHistory history;
+        history.view = ViewOf(view);
+        history.probePosition = bench.Texture();
+        history.probeRadiance = bench.Texture();
+        history.gather = bench.Texture();
+        history.sceneDepth = bench.Texture();
+        history.frontLayerReflection = bench.Texture();
+        history.frontLayerFrames = bench.Texture();
+        // 둘째 view의 깊이는 아직 준비되지 않았다.
+        history.frontLayerDepth = bench.Texture(view == 0);
+        REQUIRE(bench.list.Record(history).IsOk() && bench.AddView(view, false));
+    }
+
+    REQUIRE(bench.list.BeginFrame(bench.handles, bench.views.View(), bench.retired).IsOk());
+    const RadiaGatherHistory* carried = bench.list.Previous(ViewOf(0));
+    REQUIRE(carried != nullptr);
+    CHECK(!carried->frontLayerReflection.IsNull() && !carried->frontLayerFrames.IsNull() &&
+          !carried->frontLayerDepth.IsNull());
+    CHECK(carried->reflection.IsNull());
+    CHECK(bench.list.Previous(ViewOf(1)) == nullptr);
+    CHECK(bench.retired.Size() == 2 * (HistoryTextures + 3));
+}
+
 TEST(RadiaGatherHistory_CarriesTheTranslucencyVolume) {
     HistoryBench bench;
     RadiaGatherHistory history;

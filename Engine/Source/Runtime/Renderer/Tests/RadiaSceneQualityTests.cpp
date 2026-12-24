@@ -38,3 +38,20 @@ TEST(RadiaSceneQuality_ClampsTheValues) {
     CHECK((RadiaSceneQualityOf(settings, Span<const PostRadiaSettings>(&view, 1)) ==
            RadiaSceneQuality{0.0f, 0.5f, 1048576.0f, 1.0f}));
 }
+
+// 앞층 반사(37.5r절 5)는 설정이나 view가 켜고, 허용을 끄거나 담을 곳이 없으면 없다.
+TEST(RadiaSceneQuality_FrontLayerNeedsReflections) {
+    RadiaSettings settings;
+    PostRadiaSettings view;
+    CHECK(!WantsRadiaFrontLayer(settings, view, ReflectionMethod::Radia));
+    view.reflectionFrontLayer = true;
+    CHECK(WantsRadiaFrontLayer(settings, view, ReflectionMethod::Radia));
+    CHECK(!WantsRadiaFrontLayer(settings, view, ReflectionMethod::ScreenSpace));
+    settings.reflection.frontLayerAllowed = false;
+    CHECK(!WantsRadiaFrontLayer(settings, view, ReflectionMethod::Radia));
+    settings.reflection.frontLayerAllowed = true;
+    settings.reflection.frontLayer = true;
+    CHECK(WantsRadiaFrontLayer(settings, PostRadiaSettings{}, ReflectionMethod::Radia));
+    settings.translucency.enabled = false;
+    CHECK(!WantsRadiaFrontLayer(settings, view, ReflectionMethod::Radia));
+}

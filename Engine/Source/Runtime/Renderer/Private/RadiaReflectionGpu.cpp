@@ -34,6 +34,8 @@ TraceScopeName RadiaReflectionSpatialPassName("Renderer.RadiaReflectionSpatial")
 // 잡음의 프레임 번호가 되풀이하는 길이다.
 constexpr uint64 RadiaReflectionSequence = 1024;
 constexpr float RadiaReflectionMinFade = 1.0e-3f;
+// 모든 거칠기가 옅어짐 1이 되는 상한이다.
+constexpr float RadiaReflectionAnyRoughness = 2.0f;
 
 using RadiaReflectionRecorder = radia_probe::Recorder<RadiaProbeParameters, RadiaProbeConstants>;
 
@@ -81,6 +83,8 @@ bool HasRadiaReflectionInputs(const RadiaReflectionInputs& inputs) noexcept {
     return trace.renderSize.x > 0 && trace.renderSize.y > 0 &&
            inputs.bufferSize.x >= trace.renderSize.x && inputs.bufferSize.y >= trace.renderSize.y &&
            inputs.previousReflection.IsNull() == inputs.previousFrames.IsNull() &&
+           inputs.surface.gbufferA.IsNull() == inputs.surface.IsNull() &&
+           inputs.surface.gbufferB.IsNull() == inputs.surface.IsNull() &&
            !trace.globalField.pageObjects.IsNull() && !trace.meshFields.objects.IsNull() &&
            !trace.meshFields.gpuRowObjects.IsNull() && !trace.scene.cards.IsNull() &&
            !trace.surface.depth.IsNull() && trace.surface.size != 0 &&
@@ -92,7 +96,7 @@ bool HasRadiaReflectionInputs(const RadiaReflectionInputs& inputs) noexcept {
 
 bool HasPreviousReflection(const RadiaReflectionInputs& inputs) noexcept {
     return inputs.trace->settings.reflection.temporal && !inputs.previousReflection.IsNull() &&
-           !inputs.trace->previous.sceneDepth.IsNull();
+           !inputs.previousDepth.IsNull();
 }
 
 Result<void> CreateRadiaReflectionResources(RenderGraph& graph, const RadiaReflectionInputs& inputs,
@@ -157,11 +161,21 @@ Result<void> CreateRadiaReflectionResources(RenderGraph& graph, const RadiaRefle
     return Result<void>::Success();
 }
 
-// 모든 CS가 함께 쓰는 자원이다. CS마다 자원 지도가 자기가 쓰는 것만 고른다.
-Result<const RadiaProbeParameters*>
+// CS들의 자원이다. CS마다 자원 지도가 자기가 쓰는 것만 고른다. 셋은 깊이와 법선만 다르다. 불투명한
+// 장면의 반사면 모두 같다.
+struct RadiaReflectionParameterSets {
+    // 반사를 받는 표면을 읽는다(타일 고르기, 광선, 잡음 지우기).
+    const RadiaProbeParameters* surface = nullptr;
+    // 받는 표면의 법선과, 광선이 지나는 장면의 깊이를 읽는다(화면 추적).
+    const RadiaProbeParameters* screen = nullptr;
+    // 광선이 지나는 장면만 읽는다(거리장 추적).
+    const RadiaProbeParameters* field = nullptr;
+};
+
+Result<RadiaReflectionParameterSets>
 MakeRadiaReflectionParameters(RenderGraph& graph, const RadiaReflectionInputs& inputs,
                               const RadiaReflectionWork& work) noexcept {
-    using Out = Result<const RadiaProbeParameters*>;
+    using Out = Result<RadiaReflectionParameterSets>;
     auto* parameters = graph.AllocateParameters<RadiaProbeParameters>();
     auto missing = post_pass::AddEmptyTexture(graph, 1, graphics::PixelFormat::RGBA16Float,
                                               "RadiaReflectionMissingInput");
@@ -206,8 +220,29 @@ MakeRadiaReflectionParameters(RenderGraph& graph, const RadiaReflectionInputs& i
     parameters->radiaReflectionAccumulatedTarget.view = views.Write(targets.accumulated);
     parameters->radiaReflectionFramesTarget.view = views.Write(targets.frames);
     parameters->radiaReflectionLayerTarget.view = views.Write(targets.layer);
+
+    RadiaReflectionParameterSets sets{parameters, parameters, parameters};
+    if (!inputs.surface.IsNull()) {
+        auto* screen = graph.AllocateParameters<RadiaProbeParameters>();
+        auto* surface = graph.AllocateParameters<RadiaProbeParameters>();
+        if (screen == nullptr || surface == nullptr) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        }
+
+        *screen = *parameters;
+        screen->gbufferA.view = views.Read(inputs.surface.gbufferA);
+        *surface = *screen;
+        surface->sceneDepth.texture = inputs.surface.depth;
+        surface->gbufferB.view = views.Read(inputs.surface.gbufferB);
+        surface->gbufferD.view = views.Read(missing.Value());
+        surface->radiaPreviousSceneDepth.view =
+            views.Read(previous ? inputs.previousDepth : missing.Value());
+        sets.screen = screen;
+        sets.surface = surface;
+    }
+
     auto made = views.Status();
-    return made ? Out::Success(parameters) : Out::Failure(made.Error());
+    return made ? Out::Success(sets) : Out::Failure(made.Error());
 }
 
 // 추적하는 CS의 상수다(Radia/RadiaReflectionCommon.rsh).
@@ -246,9 +281,17 @@ RadiaProbeConstants MakeReflectionScreenConstants(const RadiaReflectionInputs& i
                                                   const RadiaProbeConstants& traced) noexcept {
     const RadiaReflectionSettings& settings = inputs.trace->settings.reflection;
     RadiaProbeConstants constants = traced;
+    float maxRoughness = layout.maxRoughness;
+    if (!inputs.surface.IsNull()) {
+        // 표면에 custom data와 속도가 없다.
+        constants.probeControl.y &= ~(RadiaProbeFlagVelocity | RadiaProbeFlagCustomData |
+                                      RadiaProbeFlagClearCoatBottomNormal);
+        maxRoughness = RadiaReflectionAnyRoughness;
+    }
+
     constants.probeControl.y |= HasPreviousReflection(inputs) ? RadiaReflectionFlagHistory : 0u;
     constants.probeScale =
-        shader::ShaderFloat4{layout.maxRoughness, settings.foliageMaxRoughness,
+        shader::ShaderFloat4{maxRoughness, settings.foliageMaxRoughness,
                              1.0f / math::Max(settings.roughnessFade, RadiaReflectionMinFade),
                              math::Clamp(settings.samplingBias, 0.0f, 1.0f)};
     constants.probePreviousColor =
@@ -293,8 +336,9 @@ Result<void> AddRadiaReflectionDispatches(const SceneGpuFrame& frame,
     const graphics::PipelineBindingNames fieldNames =
         radia_trace::TraceNames(radia_trace::FieldNames());
     const SharedConstantBindings& bindings = *inputs.trace->bindings;
-    RadiaReflectionRecorder screen(frame, parameters.Value(), screenConstants, bindings);
-    RadiaReflectionRecorder trace(frame, parameters.Value(), traceConstants, bindings);
+    const RadiaReflectionParameterSets& sets = parameters.Value();
+    RadiaReflectionRecorder screen(frame, sets.surface, screenConstants, bindings);
+    RadiaReflectionRecorder trace(frame, sets.screen, traceConstants, bindings);
     screen.Add(shaders.tiles, screenNames, RadiaReflectionTilesPassName,
                ComputeGroupCount{static_cast<uint32>(layout.tiles.x),
                                  static_cast<uint32>(layout.tiles.y), 1});
@@ -335,6 +379,7 @@ Result<void> AddRadiaReflectionDispatches(const SceneGpuFrame& frame,
         return added;
     }
 
+    trace.SetParameters(sets.field);
     trace.Add(shaders.fieldTrace, fieldNames, RadiaReflectionFieldTracePassName,
               ComputeGroupCount{}, engine_compute::IndirectGroups{work.remainingArguments, 0});
     if (auto added = trace.Status(); !added) {

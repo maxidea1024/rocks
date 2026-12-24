@@ -48,14 +48,18 @@ struct RadiaTranslucencyInputs {
     // 지난 프레임의 RadiaTranslucencyTargets::accumulated다. 배치가 이번과 같아야 한다. null이면
     // 이력이 없다.
     GraphTexture previous;
+    // 앞층의 깊이(장치 깊이)와 그 표면의 반사 층(RadiaReflectionTargets::layer)이다. 둘 다 장면
+    // 버퍼와 같은 크기다. null이면 앞층이 없다(37.5r절).
+    GraphTexture frontLayerDepth;
+    GraphTexture frontLayerReflection;
 };
 
 // 조명 자원(ForwardLightResources)에 넣는 것이다.
 struct RadiaTranslucencyBinding {
     // 볼륨 안개가 indirectIrradiance로 읽는, 시간 누적 전의 볼륨이다. 볼륨이 없으면 null이다.
     GraphTexture volume;
-    // 반투명이 indirectIrradiance로 읽는, 누적한 볼륨과 world probe의 빛이다. 볼륨이 없으면
-    // null이다.
+    // 반투명이 indirectIrradiance로 읽는, 누적한 볼륨과 world probe의 빛, 앞층의 반사다. 볼륨이
+    // 없으면 null이다.
     GraphTexture lighting;
     // 배치와, world probe의 표와 칸이다. 볼륨이 없어도 늘 있다.
     GraphBufferView grid;
@@ -68,6 +72,8 @@ struct RadiaTranslucencyTargets {
     RadiaTranslucencyLayout layout;
     // 다음 프레임이 읽는 볼륨이다. 누적하지 않으면 null이다.
     GraphTexture accumulated;
+    // 다음 프레임이 읽는 앞층의 선형 깊이다. 앞층이 없으면 null이다.
+    GraphTexture frontLayerDepth;
     RadiaTranslucencyBinding binding;
 };
 

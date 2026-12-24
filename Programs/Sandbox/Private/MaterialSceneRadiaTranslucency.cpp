@@ -52,6 +52,8 @@ constexpr double CellTolerance = 0.7;
 constexpr double BoxAverageTolerance = 0.25;
 constexpr double BoxPixelTolerance = 0.7;
 constexpr double ReflectionAverageTolerance = 0.4;
+constexpr double FrontLayerAverageTolerance = 0.25;
+constexpr double FrontLayerPixelTolerance = 0.7;
 constexpr double FogAverageTolerance = 0.15;
 constexpr double FogPixelTolerance = 0.4;
 constexpr uint32 TranslucencyWrongShare = 10;
@@ -213,6 +215,60 @@ void CheckBox(const render::ViewDesc& view, const RadiaTranslucencyImages& image
     }
 }
 
+// 상자의 앞층에 추적한 반사를, 상자의 거칠기만큼 퍼진 빛과 견준다. world probe의 반사보다 화소마다
+// 가까워야 한다.
+void CheckFrontLayer(const render::ViewDesc& view, const RadiaTranslucencyImages& images,
+                     const radia_test::RadiaSceneLight& light,
+                     RadiaTranslucencyCheckFn check) noexcept {
+    const RadiaCameraRays rays(view, view.renderSize);
+    RadiaFaceSum sum;
+    uint32 wrong = 0;
+    double tracedError = 0.0;
+    double probeError = 0.0;
+    for (uint32 row = 0; row < RowsOf(view); row += BoxPixelStep) {
+        for (uint32 column = 0; column < ColumnsOf(view); column += BoxPixelStep) {
+            const Vec3d direction = rays.DirectionOf(column, row);
+            const RadiaSurfaceHit hit = radia_test::TraceObject(
+                radia_test::RadiaSceneTranslucentBox, view.cameraLocation, direction);
+            const RadiaSurfaceHit behind = radia_test::TraceObjects(view.cameraLocation, direction);
+            if (!hit.found || !radia_test::IsClearSurface(hit) ||
+                (behind.found && behind.distance < hit.distance)) {
+                continue;
+            }
+
+            const uint32 index = row * ColumnsOf(view) + column;
+            const Vec3d toCamera = direction * -1.0;
+            const Vec3d expected =
+                radia_test::ReflectedRadiance(hit, toCamera, BoxRoughness, index + 1, light) *
+                (BoxOpacity * BoxReflectance(Dot(hit.normal, toCamera)));
+            const Vec3d before = PixelColor(images.previous, index);
+            const Vec3d value = PixelColor(images.color, index) - before;
+            const double error = LargestRelativeError(value, expected, 0.004);
+            sum.Add(value, expected);
+            wrong += error > FrontLayerPixelTolerance ? 1u : 0u;
+            tracedError += error;
+            probeError +=
+                LargestRelativeError(PixelColor(images.probes, index) - before, expected, 0.004);
+        }
+    }
+
+    const Vec3d value = sum.AverageValue();
+    const Vec3d expected = sum.AverageExpected();
+    const double error = LargestRelativeError(value, expected, 0.002);
+    printf("        translucent box, front layer: %u pixels, %u far from the path tracer, (%.4f, "
+           "%.4f, %.4f), path tracer (%.4f, %.4f, %.4f), error %.3f, per pixel %.3f, world probes "
+           "%.3f\n",
+           sum.count, wrong, value.x, value.y, value.z, expected.x, expected.y, expected.z, error,
+           tracedError / math::Max(sum.count, 1u), probeError / math::Max(sum.count, 1u));
+    check(sum.count > 30, "scene RG sees the front layer of the translucent box");
+    check(wrong * TranslucencyWrongShare <= sum.count,
+          "scene RG the traced reflection of the translucent box is close at most pixels");
+    check(error <= FrontLayerAverageTolerance,
+          "scene RG the average reflection of the front layer follows the path tracer");
+    check(tracedError < probeError,
+          "scene RG the front layer reflects more exactly than the world probes");
+}
+
 // 안개가 더한 빛을, 되읽은 볼륨을 화소의 광선을 따라 적분한 값과 견준다.
 void CheckFog(const render::ViewDesc& view, const RadiaTranslucencyImages& images,
               const RadiaVolumeImage& volume, RadiaTranslucencyCheckFn check) noexcept {
@@ -267,7 +323,8 @@ void CheckFog(const render::ViewDesc& view, const RadiaTranslucencyImages& image
 
 bool RadiaTranslucencyHasBox(RadiaTranslucencyCase kind) noexcept {
     return kind == RadiaTranslucencyCase::BoxOff || kind == RadiaTranslucencyCase::BoxOn ||
-           kind == RadiaTranslucencyCase::BoxReflection;
+           kind == RadiaTranslucencyCase::BoxReflection ||
+           kind == RadiaTranslucencyCase::BoxFrontLayer;
 }
 
 bool RadiaTranslucencyHasFog(RadiaTranslucencyCase kind) noexcept {
@@ -285,14 +342,15 @@ bool RadiaTranslucencyLightsSmoke(RadiaTranslucencyCase kind) noexcept {
 }
 
 bool RadiaTranslucencyHasVolume(RadiaTranslucencyCase kind) noexcept {
-    return kind == RadiaTranslucencyCase::BoxOn || kind == RadiaTranslucencyCase::BoxReflection ||
+    return (RadiaTranslucencyHasBox(kind) && kind != RadiaTranslucencyCase::BoxOff) ||
            kind == RadiaTranslucencyCase::FogOn || RadiaTranslucencyLightsSmoke(kind);
 }
 
 void SetRadiaTranslucencySettings(RadiaTranslucencyCase kind,
                                   render::RadiaTranslucencySettings& settings) noexcept {
     settings.enabled = RadiaTranslucencyHasVolume(kind);
-    settings.reflections = kind == RadiaTranslucencyCase::BoxReflection;
+    settings.reflections = kind == RadiaTranslucencyCase::BoxReflection ||
+                           kind == RadiaTranslucencyCase::BoxFrontLayer;
     settings.gridPixelSize = 16;
     settings.endDistance = VolumeEndDistance;
     // 이웃과 섞으면 칸의 답이 흐려진다. 안개와 이종 볼륨은 섞은 볼륨을 읽는다.
@@ -338,6 +396,17 @@ void CheckRadiaTranslucency(RadiaTranslucencyCase kind, const render::ViewDesc& 
         // 이종 볼륨은 Deferred view만 그린다(47절).
         if (view.renderPath == render::RenderPath::Deferred) {
             CheckRadiaSmoke(kind, view, images, volume, check);
+        }
+
+        return;
+    }
+
+    if (kind == RadiaTranslucencyCase::BoxFrontLayer) {
+        // 앞층은 Deferred view만 추적한다(RDD154).
+        const bool before = images.probes.Size() == images.color.Size();
+        check(before, "scene RG the image with the world probes is there");
+        if (before && view.renderPath == render::RenderPath::Deferred) {
+            CheckFrontLayer(view, images, light, check);
         }
 
         return;

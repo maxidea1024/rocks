@@ -208,13 +208,19 @@ float3 ForwardRadiaTranslucencyDiffuse(ForwardRadiaTranslucency volume, float3 n
 #endif
 
 // Forward의 반사 환경이다: 반사 capture 합성 + 남은 알파 × sky 반사(없으면 0). Radia 간접광 볼륨이 있으면 그 world
-// probe가 앞선다.
+// probe가 앞서고, 맨 위 층(topLayer)이면 앞층에 추적한 반사가 그보다 앞선다.
 float3 ForwardReflectionEnvironment(float3 P, float3 reflection, float roughness, float startAlpha, float4 svPosition,
-                                    float viewDepth) {
+                                    float viewDepth, bool topLayer) {
     float3 environment = float3(0.0, 0.0, 0.0);
     bool found = false;
 #if SKY_LIGHTING_RADIA_TRANSLUCENCY
-    environment = ForwardRadiaProbeReflection(P, reflection, found) * startAlpha;
+    if (topLayer) {
+        environment = ForwardRadiaFrontLayerReflection(svPosition.xy - viewRectMin, viewDepth, found) * startAlpha;
+    }
+
+    if (!found) {
+        environment = ForwardRadiaProbeReflection(P, reflection, found) * startAlpha;
+    }
 #endif
     if (!found) {
         const float3 sky =
@@ -264,7 +270,7 @@ LightingSplit ForwardSkyLightingSurface(ShadingParameters shading, float3 normal
         clearCoatLayers ? 2.0 * dot(cameraVector, bottomNormal) * bottomNormal - cameraVector : reflection;
     const float3 occlusion = indirectOcclusion * AmbientOcclusionMultiBounce(colors.specular, ao);
     const float3 bottom =
-        ForwardReflectionEnvironment(P, bottomReflection, roughness, 1.0, svPosition, viewDepth) *
+        ForwardReflectionEnvironment(P, bottomReflection, roughness, 1.0, svPosition, viewDepth, !clearCoatLayers) *
             ((1.0 - ssr.a) * occlusion) +
         ssr.rgb;
     float3 specular;
@@ -277,13 +283,14 @@ LightingSplit ForwardSkyLightingSurface(ShadingParameters shading, float3 normal
                                           clearCoatRoughness)
                 .x *
             clearCoat;
+        const float3 top =
+            ForwardReflectionEnvironment(P, reflection, clearCoatRoughness, fresnel, svPosition, viewDepth, true);
         specular = bottom *
                        EnvironmentBrdfApproxSpecular(colors.specular,
                                                      saturate(EnvironmentBrdfF90Scale * colors.specular.g) * (1.0 - clearCoat),
                                                      noV, roughness) *
                        (1.0 - fresnel) +
-                   ForwardReflectionEnvironment(P, reflection, clearCoatRoughness, fresnel, svPosition, viewDepth) *
-                       occlusion;
+                   top * occlusion;
     } else {
         specular = bottom * SkyLightingEnvBrdfApprox(colors.specular, roughness, noV) * SkyLightingSpecularScale(shading);
     }

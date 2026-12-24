@@ -117,6 +117,7 @@ struct MaterialShaderTraitsFixed {
     bool velocityFromDepth = false;
     bool usesTemporalResponsiveness = false;
     bool usesMotionVectorOffset = false;
+    bool frontLayerTranslucency = false;
 };
 
 } // namespace rocks::material

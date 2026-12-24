@@ -1341,6 +1341,10 @@ TranslucentVolumePassNeeded(const material::MaterialShaderTraitsFixed& traits) n
 // 굴절 누적 pass가 있는가다(투명 pass 조건 ∧ usesDistortion — 28.4절).
 ROCKS_RENDERERSHADERS_API bool
 DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// Radia의 앞층 반사를 받는 반투명인가다(37.5r절 4.1): 투명 pass 조건 ∧ 머티리얼이 끄지 않았다 ∧
+// 픽셀 단위 표면 조명 ∧ 조명을 받는 모델이 있다 ∧ 모션 블러 뒤에 그리지 않는다.
+ROCKS_RENDERERSHADERS_API bool
+RadiaFrontLayerPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // 물 pass 머티리얼인가다(32.13절 RS9d3a — Surface 영역, 불투명·Masked, 단일 모델 SingleLayerWater):
 // 물 머티리얼은 물 pass 타입만 갖고 base·depth prepass·velocity pass 타입은 갖지 않는다(그림자는
 // 갖는다 — UE와 같다).

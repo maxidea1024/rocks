@@ -16,11 +16,13 @@ namespace {
 
 constexpr char RadiaGatherLabel[] = "RadiaGather";
 
-// 이력으로 넘길 텍스처를 export해 담는다. 추적하지 않은 view의 reflections와 볼륨을 누적하지 않은
-// view의 translucency는 비어 있다. 실패하면 이미 export한 것을 놓는다.
+// 이력으로 넘길 텍스처를 export해 담는다. 추적하지 않은 view의 reflections와 앞층이 없는 view의
+// frontLayer, 볼륨을 누적하지 않은 view의 translucency는 비어 있다. 실패하면 이미 export한 것을
+// 놓는다.
 Result<void> RecordRadiaGatherHistory(const SceneGpuFrame& frame, const RenderView& view,
                                       const RadiaProbeTargets& targets,
                                       const RadiaReflectionTargets& reflections,
+                                      const RadiaReflectionTargets& frontLayer,
                                       const RadiaTranslucencyTargets& translucency,
                                       RadiaGatherHistoryList& list) noexcept {
     RadiaGatherHistory history;
@@ -41,6 +43,9 @@ Result<void> RecordRadiaGatherHistory(const SceneGpuFrame& frame, const RenderVi
                                 {targets.sceneDepth, &history.sceneDepth},
                                 {reflections.accumulated, &history.reflection},
                                 {reflections.frames, &history.reflectionFrames},
+                                {frontLayer.accumulated, &history.frontLayerReflection},
+                                {frontLayer.frames, &history.frontLayerFrames},
+                                {translucency.frontLayerDepth, &history.frontLayerDepth},
                                 {translucency.accumulated, &history.translucency}};
     Result<void> status = Result<void>::Success();
     for (const Request& request : requests) {
@@ -260,6 +265,7 @@ Result<void> RendererGpu::ImportRadiaGatherHistory(const SceneGpuFrame& frame,
 
 Result<void> RendererGpu::AddRadiaGather(const SceneGpuFrame& frame, SceneBuffers& buffers,
                                          const RenderViewResult& view, RadiaProbeInputs& inputs,
+                                         const RadiaReflectionSurface& frontLayer,
                                          GraphTexture& importedHistory, GraphTexture& irradiance,
                                          GraphTexture& reflection,
                                          RadiaTranslucencyBinding& translucency) noexcept {
@@ -331,28 +337,46 @@ Result<void> RendererGpu::AddRadiaGather(const SceneGpuFrame& frame, SceneBuffer
     }
 
     irradiance = gathered.Value().gather;
-    auto traced = AddRadiaReflections(frame, buffers, view.view, inputs);
+    auto traced = AddRadiaReflections(frame, buffers, view.view, inputs, RadiaReflectionSurface{});
     if (!traced) {
         return Result<void>::Failure(traced.Error());
     }
 
     reflection = traced.Value().layer;
-    auto volume = AddRadiaTranslucency(frame, buffers, view.view, inputs);
+    RadiaReflectionTargets front;
+    if (!frontLayer.IsNull()) {
+        auto layer = AddRadiaReflections(frame, buffers, view.view, inputs, frontLayer);
+        if (!layer) {
+            return Result<void>::Failure(layer.Error());
+        }
+
+        front = layer.Value();
+    }
+
+    auto volume =
+        AddRadiaTranslucency(frame, buffers, view.view, inputs,
+                             front.layer.IsNull() ? GraphTexture{} : frontLayer.depth, front.layer);
     if (!volume) {
         return Result<void>::Failure(volume.Error());
+    }
+
+    // 담지 못한 앞층은 이력도 없다.
+    if (volume.Value().frontLayerDepth.IsNull()) {
+        front = RadiaReflectionTargets{};
     }
 
     if (!volume.Value().binding.volume.IsNull()) {
         translucency = volume.Value().binding;
     }
 
-    return RecordRadiaGatherHistory(frame, view.view, gathered.Value(), traced.Value(),
+    return RecordRadiaGatherHistory(frame, view.view, gathered.Value(), traced.Value(), front,
                                     volume.Value(), buffers.radiaGather);
 }
 
 Result<RadiaTranslucencyTargets>
 RendererGpu::AddRadiaTranslucency(const SceneGpuFrame& frame, const SceneBuffers& buffers,
-                                  const RenderView& view, const RadiaProbeInputs& trace) noexcept {
+                                  const RenderView& view, const RadiaProbeInputs& trace,
+                                  GraphTexture frontDepth, GraphTexture frontReflection) noexcept {
     using Out = Result<RadiaTranslucencyTargets>;
     const RadiaTranslucencySettings& settings = trace.settings.translucency;
     if (!settings.enabled) {
@@ -375,6 +399,8 @@ RendererGpu::AddRadiaTranslucency(const SceneGpuFrame& frame, const SceneBuffers
     RadiaTranslucencyInputs inputs;
     inputs.trace = &trace;
     inputs.worldProbes = &radiaTranslucencyProbes_;
+    inputs.frontLayerDepth = frontDepth;
+    inputs.frontLayerReflection = frontReflection;
     inputs.layout = MakeRadiaTranslucencyLayout(
         settings,
         RadiaTranslucencyEndDistanceOf(settings,
@@ -407,7 +433,8 @@ RendererGpu::LatestRadiaTranslucency(RenderSceneId scene, ViewId view) const noe
 
 Result<RadiaReflectionTargets>
 RendererGpu::AddRadiaReflections(const SceneGpuFrame& frame, const SceneBuffers& buffers,
-                                 const RenderView& view, const RadiaProbeInputs& trace) noexcept {
+                                 const RenderView& view, const RadiaProbeInputs& trace,
+                                 const RadiaReflectionSurface& surface) noexcept {
     using Out = Result<RadiaReflectionTargets>;
     if (view.indirectLighting.reflection != ReflectionMethod::Radia || trace.gbufferA.IsNull()) {
         return Out::Success(RadiaReflectionTargets{});
@@ -428,18 +455,31 @@ RendererGpu::AddRadiaReflections(const SceneGpuFrame& frame, const SceneBuffers&
     RadiaReflectionInputs inputs;
     inputs.trace = &trace;
     inputs.bufferSize = view.bufferSize;
+    inputs.surface = surface;
+    const bool front = !surface.IsNull();
     const RadiaGatherHistory* history = buffers.radiaGather.Previous(view.id);
-    if (history != nullptr && !history->reflection.IsNull()) {
+    if (history != nullptr &&
+        !(front ? history->frontLayerReflection : history->reflection).IsNull()) {
         auto accumulated =
-            frame.graph.ImportTexture(history->reflection, "RadiaPreviousReflection");
-        auto frames =
-            frame.graph.ImportTexture(history->reflectionFrames, "RadiaPreviousReflectionFrames");
-        if (!accumulated || !frames) {
-            return Out::Failure(!accumulated ? accumulated.Error() : frames.Error());
+            front ? frame.graph.ImportTexture(history->frontLayerReflection,
+                                              "RadiaPreviousFrontLayerReflection")
+                  : frame.graph.ImportTexture(history->reflection, "RadiaPreviousReflection");
+        auto frames = front ? frame.graph.ImportTexture(history->frontLayerFrames,
+                                                        "RadiaPreviousFrontLayerFrames")
+                            : frame.graph.ImportTexture(history->reflectionFrames,
+                                                        "RadiaPreviousReflectionFrames");
+        auto depth = front ? frame.graph.ImportTexture(history->frontLayerDepth,
+                                                       "RadiaPreviousFrontLayerDepth")
+                           : Result<GraphTexture>::Success(trace.previous.sceneDepth);
+        if (!accumulated || !frames || !depth) {
+            return Out::Failure(!accumulated ? accumulated.Error()
+                                : !frames    ? frames.Error()
+                                             : depth.Error());
         }
 
         inputs.previousReflection = accumulated.Value();
         inputs.previousFrames = frames.Value();
+        inputs.previousDepth = depth.Value();
         inputs.previousScale =
             history->preExposure > 0.0f ? view.preExposure / history->preExposure : 1.0f;
     }

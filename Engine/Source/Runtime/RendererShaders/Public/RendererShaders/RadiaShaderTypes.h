@@ -26,6 +26,9 @@ ROCKS_SHADER_TYPE_NAME(RadiaVisualizeSceneComputeType, "RadiaVisualizeSceneCompu
 // 페이지마다의 것(Renderer/RadiaCardView.h)이다.
 ROCKS_SHADER_TYPE_NAME(RadiaCardCaptureVertexType, "RadiaCardCaptureVertex");
 ROCKS_SHADER_TYPE_NAME(RadiaCardCapturePixelType, "RadiaCardCapturePixel");
+// 맨 앞의 반투명 표면을 GBuffer 꼴로 그리는 메시 pass다(37.5r절 RD9c).
+ROCKS_SHADER_TYPE_NAME(RadiaFrontLayerVertexType, "RadiaFrontLayerVertex");
+ROCKS_SHADER_TYPE_NAME(RadiaFrontLayerPixelType, "RadiaFrontLayerPixel");
 
 // 캡처한 페이지를 surface cache atlas로 옮기는 VS·PS다.
 ROCKS_SHADER_TYPE_NAME(RadiaSurfaceUpdateVertexType, "RadiaSurfaceUpdateVertex");
@@ -209,5 +212,6 @@ inline constexpr char RadiaWorldProbeTracedRadianceTargetName[] =
 inline constexpr char RadiaWorldProbeHitDistanceTargetName[] = "radiaWorldProbeHitDistanceTarget";
 inline constexpr char RadiaWorldProbeRadianceTargetName[] = "radiaWorldProbeRadianceTarget";
 inline constexpr char RadiaTranslucencyTargetName[] = "radiaTranslucencyTarget";
+inline constexpr char RadiaFrontLayerDepthTargetName[] = "radiaFrontLayerDepthTarget";
 
 } // namespace rocks::render

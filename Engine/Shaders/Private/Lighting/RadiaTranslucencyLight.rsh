@@ -61,6 +61,23 @@ float3 SampleForwardRadiaProbeAtlas(float2 texel) {
 #undef radiaWorldProbeTable
 #undef radiaWorldProbeCells
 
+// 맨 앞의 반투명 표면에 추적한 반사(37.5r절)다. pixel은 view 사각형 안의 자리(픽셀), viewDepth는 이 표면의 view
+// 깊이(cm)다. 이 표면이 그 자리의 앞층일 때만 found가 참이다.
+float3 ForwardRadiaFrontLayerReflection(float2 pixel, float viewDepth, out bool found) {
+    const float4 rows = forwardLight_radiaTranslucency.Load(int(RadiaTranslucencyInfoProbes));
+    float3 radiance = float3(0.0, 0.0, 0.0);
+    found = false;
+    if (rows.w > 0.0) {
+        const float4 stored =
+            forwardLight_indirectIrradiance.Load(int3(int2(pixel) + int2(0, int(rows.z)), 0));
+        const float apart = abs(stored.a * RadiaFrontLayerDepthUnit - viewDepth);
+        found = stored.a > 0.0 && apart <= viewDepth * RadiaFrontLayerDepthTolerance;
+        radiance = found ? stored.rgb * indirectLightingColorScale.rgb : radiance;
+    }
+
+    return radiance;
+}
+
 // position에서 reflection 쪽으로 보이는 빛이다(UE처럼 거칠기는 보지 않는다). 둘러싼 probe를 모두 읽을 수 있을 때만 found가
 // 참이다.
 float3 ForwardRadiaProbeReflection(float3 position, float3 reflection, out bool found) {

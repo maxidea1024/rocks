@@ -407,6 +407,8 @@ PostProcessViewApply ApplyPostProcessToView(const PostProcessSettings& settings,
                  post.radia.reflectionScreenTraces);
     counter.Copy(s.overrideRadiaReflectionMaxRoughness, s.radiaReflectionMaxRoughness,
                  post.radia.reflectionMaxRoughness);
+    counter.Copy(s.overrideRadiaReflectionFrontLayer, s.radiaReflectionFrontLayer,
+                 post.radia.reflectionFrontLayer);
     counter.Copy(s.overrideScreenSpaceReflectionIntensity, s.screenSpaceReflectionIntensity,
                  post.screenSpaceReflectionIntensity);
     counter.Copy(s.overrideScreenSpaceReflectionQuality, s.screenSpaceReflectionQuality,

@@ -27,7 +27,7 @@
 namespace rocks::material {
 
 // 정규 바이트 형식 버전이다(배치가 바뀌면 올린다 — 셰이더 집합 id가 바뀐다).
-inline constexpr uint32 MaterialShaderTraitsVersion = 19;
+inline constexpr uint32 MaterialShaderTraitsVersion = 20;
 
 struct MaterialShaderTraits {
     explicit MaterialShaderTraits(Allocator& allocator) noexcept : customOutputs(allocator) {
@@ -128,6 +128,9 @@ struct MaterialShaderTraits {
     // 화소마다의 motion vector offset을 낸다(MotionVectorWorldOffsetOutput 결과가 있다 — Renderer
     // 54.7절 TS5b, 버전 19).
     bool usesMotionVectorOffset = false;
+    // Radia의 앞층 반사를 받는 반투명이다(Renderer 37.5r절 RD9c — UE bAllowFrontLayerTranslucency,
+    // 버전 20). 다른 블렌드는 false다.
+    bool frontLayerTranslucency = false;
 };
 
 // traits의 정규 바이트를 out 끝에 덧붙인다(8.3절 배치 — little-endian). 오류: 이름이 u32 길이를

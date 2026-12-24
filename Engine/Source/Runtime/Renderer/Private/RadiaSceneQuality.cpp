@@ -41,4 +41,11 @@ RadiaSceneQuality RadiaSceneQualityOf(const RadiaSettings& settings,
     return out;
 }
 
+bool WantsRadiaFrontLayer(const RadiaSettings& settings, const PostRadiaSettings& view,
+                          ReflectionMethod reflection) noexcept {
+    return reflection == ReflectionMethod::Radia && settings.translucency.enabled &&
+           settings.reflection.frontLayerAllowed &&
+           (settings.reflection.frontLayer || view.reflectionFrontLayer);
+}
+
 } // namespace rocks::render
