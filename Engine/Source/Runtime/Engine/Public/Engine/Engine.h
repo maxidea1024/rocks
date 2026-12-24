@@ -384,6 +384,9 @@ struct WorldCreateDesc {
     // WorldSettings 2.6절). 비우면 엔진이 시작 때 정한 프로젝트
     // 클래스(Engine::WorldSettingsClass)를 쓴다.
     TypeId worldSettingsType;
+    // 게임 결과를 정하는 World인지와 스트리밍 셀을 고르는 방식이다(WorldDesc의 같은 이름).
+    bool hasAuthority = true;
+    WorldStreamingMode streamingMode = WorldStreamingMode::BySources;
     // 만든 뒤 바로 BeginPlay한다. 에디터·미리보기 World는 false로 둔다.
     bool beginPlay = true;
 };

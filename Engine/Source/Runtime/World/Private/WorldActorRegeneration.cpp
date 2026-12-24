@@ -795,6 +795,7 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
         slot.position = OriginalRegenerationPosition(entry->level, entry->levelPosition, first);
         slot.spawnedList = entry->spawnedList;
         slot.fromLevel = entry->fromLevel;
+        slot.netReceived = entry->netReceived;
         slot.origin = origin.Value();
         slot.ledgerEntry = entry->ledgerEntry;
         slot.ledgerInstance = entry->ledgerInstance;
@@ -1162,6 +1163,7 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     fresh->ledgerEntry = filled.ledgerEntry;
     fresh->ledgerInstance = filled.ledgerInstance;
     fresh->fromLevel = filled.fromLevel;
+    fresh->netReceived = filled.netReceived;
     filled.ledgerEntry = 0;
     filled.ledgerInstance = 0;
     filled.filled = true;

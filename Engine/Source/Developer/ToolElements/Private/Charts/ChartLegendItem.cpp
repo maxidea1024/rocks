@@ -149,4 +149,24 @@ AccessibleRole ChartLegendItem::GetAccessibleRole() const noexcept {
     return AccessibleRole::CheckBox;
 }
 
+AccessibleState ChartLegendItem::GetAccessibleState() const noexcept {
+    AccessibleState state;
+    state.checked = shown_ ? AccessibleCheck::Checked : AccessibleCheck::Unchecked;
+    return state;
+}
+
+AccessibleActions ChartLegendItem::GetAccessibleActions() const noexcept {
+    return AccessibleActions(AccessibleAction::Toggle);
+}
+
+bool ChartLegendItem::PerformAccessibleAction(AccessibleAction action,
+                                              const AccessibleArgument&) noexcept {
+    if (action != AccessibleAction::Toggle) {
+        return false;
+    }
+
+    toggle_.ExecuteIfBound();
+    return true;
+}
+
 } // namespace rocks::ui

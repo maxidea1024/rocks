@@ -18,6 +18,7 @@
 #include <UiWindowHost/Services/DesktopScreenColor.h>
 #include <UiWindowHost/Services/NativeWindowAttention.h>
 #include <UiWindowHost/Services/SystemLinkService.h>
+#include <UiWindowHost/Services/WindowAccessibility.h>
 #include <UiWindowHost/Services/WindowCursor.h>
 #include <UiWindowHost/Services/WindowTextInput.h>
 #include <UiWindowHost/Window/FrameStats.h>
@@ -156,6 +157,7 @@ private:
     SharedPtr<DesktopScreenColor> screenColor_;
     SharedPtr<SystemLinkService> links_;
     SharedPtr<NativeWindowAttention> attention_;
+    SharedPtr<WindowAccessibility> accessibility_;
     // 이 창이 owner인 모달 창 서비스다(41.3절 — UiWindowSet::Add가 단다).
     SharedPtr<UiWindowModalService> modal_;
     // 이 창이 owner인 시스템 모달 서비스다(RocksStrata 23장 STD59 — UiWindowSet::Add가 단다).

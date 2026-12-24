@@ -24,6 +24,11 @@ public:
     // 메뉴 항목 역할이다(Docs/Design/UiToolkit 32.4절 — 체크 항목은 checked 상태를 함께 알린다).
     AccessibleRole GetAccessibleRole() const noexcept override;
     AccessibleState GetAccessibleState() const noexcept override;
+    // 하위 메뉴 항목은 Expand·Collapse(펼치면 첫 항목으로 초점이 간다), 체크 항목은 Toggle, 그 밖은
+    // Invoke다.
+    AccessibleActions GetAccessibleActions() const noexcept override;
+    bool PerformAccessibleAction(AccessibleAction action,
+                                 const AccessibleArgument& argument) noexcept override;
     struct Args {
         SharedPtr<TextLabel> label{};
         // 단축키 글자(Small)다. 없으면 칸을 비운다.
@@ -34,7 +39,7 @@ public:
         Delegate<void()> execute{};
         // 있으면 하위 메뉴 항목이다(그 메뉴를 만드는 factory).
         MenuFactory subMenu{};
-        // 아이콘 칸 그림(체크 표시가 없을 때)이다.
+        // 아이콘 칸 그림이다. 체크 표시가 있으면 그 옆에 칸을 하나 더 둔다.
         VectorImageKey icon{};
         // 아이콘 위 겹침 그림과 색이다(MenuAction::overlayIcon — 비면 없음).
         VectorImageKey overlayIcon{};
@@ -88,6 +93,8 @@ protected:
     void OnActivated() noexcept override;
 
 private:
+    // 체크 표시와 아이콘을 함께 보이는 항목인지다(칸이 둘이다).
+    bool HasBothColumns() const noexcept;
     float IconColumnWidth() const noexcept;
     float TrailingWidth() const noexcept;
     float ContentOffsetY() const noexcept;

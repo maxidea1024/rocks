@@ -14,5 +14,6 @@ public sealed class ToolElements : EngineModuleRules
     // Starts with UiWindowHost (Default): a module must not start before a module it depends on (Docs/Design/ModuleLoader MD6).
     protected override LoadingPhase LoadingPhase => LoadingPhase.Default;
 
-    protected override string[] PublicDependencies => ["UiFramework", "UiWindowHost"];
+    // Curves: the key curves the curve editing elements show (Docs/Design/UiToolkit section 53.12.3, UH7a).
+    protected override string[] PublicDependencies => ["UiFramework", "UiWindowHost", "Curves"];
 }

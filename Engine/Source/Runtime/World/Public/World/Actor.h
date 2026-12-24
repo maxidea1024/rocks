@@ -221,9 +221,11 @@ public:
     ROCKS_FUNCTION(ScriptCallable, ScriptStageDeferred) void RequestDestroy() noexcept;
 
     // 소유 Actor다(UE AActor::Owner — 게임 논리 참조이며 수명 소유가 아니다. 17.3절 ERD15). 없거나
-    // 파괴됐으면 null·stale handle이다.
+    // 파괴됐으면 null·stale handle이다. 복제하는 필드라 클라이언트에서는 소유자가 아직 오지
+    // 않았으면 null이고, 받는 순서에 따라 소유 사슬이 잠시 고리일 수 있다. 사슬을 따라 걷는 코드는
+    // 걸음 수에 상한을 둔다(Docs/Design/GameNetworking 6.22절).
     ObjectHandle Owner() const noexcept {
-        return owner_;
+        return owner_.Handle();
     }
 
     // 소유 Actor를 바꾼다. null은 소유자 없음이다. 이 World의 살아 있는 Actor가 아니면 StaleHandle,
@@ -233,7 +235,7 @@ public:
 
     // 이 Actor를 만든 원인(보통 Pawn — UE Instigator)이다. 게임 논리 참조다.
     ObjectHandle Instigator() const noexcept {
-        return instigator_;
+        return instigator_.Handle();
     }
 
     Result<void> SetInstigator(ObjectHandle instigator) noexcept;
@@ -494,15 +496,6 @@ public:
     ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "GetUpVector")
     Vec3d ActorUpVector() const noexcept;
 
-    // 이 프로세스가 이 Actor를 맡는지다(Docs/Design/EngineRuntime 44.9절 — UE
-    // AActor::HasAuthority). 서버와 단독 실행 World에서는 참이고 클라이언트 World에서는 거짓이다.
-    // World 밖이면 참이다. Sparks 계산 속성 HasAuthority이고, 이것을 조건으로 쓴 블록이 권한 구역이
-    // 된다(언어 14절).
-    //
-    // 사용 예(Sparks):
-    //   if (Owner.HasAuthority) { Health -= amount; }
-    ROCKS_FUNCTION(Pure, ScriptGetter = "HasAuthority") bool HasAuthority() const noexcept;
-
     // 이 Actor의 Component 중 type(또는 파생)인 첫 번째다(UE AActor::FindComponentByClass). 파괴
     // 대기 Component는 뺀다. 없거나 World 밖이면 null이다. C++에서 형식을 알면
     // World::FindComponent<T>를 쓴다.
@@ -511,6 +504,16 @@ public:
     //   if (let health = other.Find<Health>()) { health.Damage(10); }
     ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "Find")
     WeakObjectRef<Component> FindComponentByClass(ClassRef<Component> type) const noexcept;
+
+    // 이 프로세스가 이 Actor를 맡는지다(Docs/Design/EngineRuntime 44.9절 — UE
+    // AActor::HasAuthority). 서버와 단독 실행 World에서는 참이다. 클라이언트 World에서는 여기서
+    // 만든 로컬 Actor만 참인데, 그 Actor와 Component에 복제 클래스가 섞여 있으면 거짓이다. World
+    // 밖이면 참이다. Sparks 계산 속성 HasAuthority이고, 이것을 조건으로 쓴 블록이 권한 구역이
+    // 된다(언어 14절).
+    //
+    // 사용 예(Sparks):
+    //   if (Owner.HasAuthority) { Health -= amount; }
+    ROCKS_FUNCTION(Pure, ScriptGetter = "HasAuthority") bool HasAuthority() const noexcept;
 
     // 눈 시점(위치 cm·회전 도)이다(UE AActor::GetActorEyesViewPoint — Docs/Design/AiRuntime 9.3절).
     // 기본은 ActorLocation()과 뿌리 SceneComponent의 월드 회전(뿌리가 없으면 0)이고 참이다.
@@ -712,10 +715,7 @@ protected:
     // 계약 — 31장 32.63절 c5d-D1·32.65절 c5d2-D1). 기본은 owner_·instigator_다(level_은 재생성되지
     // 않는다). 재정의는 자기 handle을 옮긴 뒤 Actor::RemapRegenerationHandles를 부른다. World만
     // 부른다(protected — World::RemapRegeneratedHandles).
-    virtual uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept {
-        return RemapRegenerationHandle(owner_, remap, user) +
-               RemapRegenerationHandle(instigator_, remap, user);
-    }
+    virtual uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept;
 
     // 시작 전 Tick 설정을 바꾼다. 생성자나 OnAwake에서 쓴다.
     TickSettings& PrimaryTick() noexcept {
@@ -806,6 +806,10 @@ private:
     void OnHiddenAssigned() noexcept;
     void OnActorEnableCollisionAssigned() noexcept;
     void OnInitialLifeSpanAssigned() noexcept;
+    // owner setter의 Apply다. 소유자가 바뀌었음을 Actor 관찰자에게 알리는 곳은 여기 하나다.
+    void OnOwnerAssigned() noexcept;
+    // 아직 시작하지 않은 새 Actor의 소유자와 원인을 쓴다(검사와 알림 없음 — World의 Spawn과 편입).
+    void LinkOwnership(ObjectHandle owner, ObjectHandle instigator) noexcept;
 #if ROCKS_WITH_EDITOR_DATA
     // 편집 경로의 상태 검사다(Docs/Design/WorldEditing.ko.md 3.1절 5항): 파괴 요청된 Actor의 편집을
     // Destroyed로 거부한다(실행 중 API와 같다).
@@ -831,15 +835,16 @@ private:
     // 원하는 활성 상태다. 편집·경로 쓰기는 setter를 지나 활성 전환을 미룬다(실행 중 API는
     // SetEnabled).
     ROCKS_PROPERTY(
-        ReadOnly, Notify, Apply = "OnEnabledAssigned", Name = "enabled", ScriptReadOnly, Edit,
-        Category = "Activation",
+        ReadOnly, Replicated, Notify, Apply = "OnEnabledAssigned", Name = "enabled", ScriptReadOnly,
+        Edit, Category = "Activation",
         Help = "Whether the actor is enabled. A disabled actor and its components do not tick.")
     bool enabled_ = true;
     ROCKS_SETTER(AssignEnabled, enabled_)
     // Actor 전체 게임 숨김이다(UE bHidden — Docs/Design/WorldSettings 3.4.1절). 편집·경로 쓰기는
     // setter를 지나 가시성 효과를 미룬다(실행 중 API는 SetActorHiddenInGame).
-    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnHiddenAssigned", Name = "hidden", ScriptReadOnly,
-                   Edit, Category = "Rendering", DisplayName = "Actor Hidden In Game",
+    ROCKS_PROPERTY(ReadOnly, Replicated, Notify, Apply = "OnHiddenAssigned", Name = "hidden",
+                   ScriptReadOnly, Edit, Category = "Rendering",
+                   DisplayName = "Actor Hidden In Game",
                    Help = "Hides the whole actor in game worlds. The editor still shows it.")
     bool hidden_ = false;
     ROCKS_SETTER(AssignHidden, hidden_)
@@ -896,9 +901,14 @@ private:
     // 미룬 편집 효과 비트다(EditEffect — World::FlushDeferredEditEffects가 꺼낸다).
     ROCKS_NATIVE() uint8 pendingEditEffects_ = 0;
     ROCKS_NATIVE() bool tickEnabled_ = true;
-    // 게임 논리 참조다(17.3절). 저장 여부는 Prefab·저장 단계가 정한다(지금은 실행 중 값).
-    ROCKS_NATIVE() ObjectHandle owner_;
-    ROCKS_NATIVE() ObjectHandle instigator_;
+    // 게임 논리 참조다(17.3절). 실행 중 값이라 저장하지 않는다. 언리얼의 Owner·Instigator처럼
+    // 복제한다. 실행 중 API는 SetOwner·SetInstigator다.
+    ROCKS_PROPERTY(ReadOnly, Replicated, Transient, Apply = "OnOwnerAssigned", Name = "owner")
+    WeakObjectRef<Actor> owner_;
+    ROCKS_SETTER(AssignOwner, owner_)
+    ROCKS_PROPERTY(ReadOnly, Replicated, Transient, Name = "instigator")
+    WeakObjectRef<Actor> instigator_;
+    ROCKS_SETTER(AssignInstigator, instigator_)
 };
 
 } // namespace rocks

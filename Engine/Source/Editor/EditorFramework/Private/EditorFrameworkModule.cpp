@@ -116,6 +116,7 @@
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiWindowHost/Text/FontText.h>
 #include <UiWindowHost/Text/FontTextShaper.h>
+#include <UiWindowHost/Services/UiAccessibilitySettings.h>
 #include <UiWindowHost/Text/UiFontSettings.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 #include <World/WorldSubsystemCatalog.h>
@@ -854,6 +855,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             Delegate<text::FontRasterPolicy()>::CreateStatic(&ui::ReadUiFontRasterPolicy));
         windows.SetHangulWrappingSource(
             Delegate<text::HangulWrapping()>::CreateStatic(&ui::ReadUiHangulWrapping));
+        windows.SetAccessibilityEnabledSource(
+            Delegate<bool()>::CreateStatic(&ui::ReadUiAccessibilityEnabled));
     }
 
     // 개발 빌드는 모든 창에 키 보기(Ctrl+Alt+K — Docs/Design/Localization 7.8절)를 건다.

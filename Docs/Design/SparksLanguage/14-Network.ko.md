@@ -230,7 +230,7 @@ class Dash : ScriptableComponent, NetSteppable {
 | EI7a (완료 — 2026-12-22) | 컴파일러의 진단: `@net`·`@rpc` 인자(S0623, 인자 `Predicted`의 S1113), S1009, 재정의의 `@rpc` 금지와 `Caller`, `RpcTime`·`FromNetwork`의 이름·타입 판정(시험 schema), `?` 없는 `@net` 객체 필드의 S1002, `on Disable`·`on Destroy`의 RPC 금지, 진입 본문에 엔진 interface 구현 추가, 언어 서버 완성·hover | 없음. `RpcTime`·`FromNetwork`의 코드 생성은 EI7d다. 그때까지 읽는 자리에서 `ContractViolation`으로 멈춘다. 엔진 schema에 `SessionPlayer`·`NetRpcTime`이 생기기 전에는 `Caller`·`RpcTime`이 S0321이다(지금 문맥 이름은 객체 참조만 낼 수 있고 `NetRpcTime`은 값 struct다) |
 | EI7b | 컴파일러: 표준 복제 타입(S1011), `NetSteppable`·예측 필드(S1010), schema 절과 S1012 | GN NW5(schema·직렬화기)·NW11(`NetSteppable`)의 형식 확정 |
 | EI7c (완료 — 2026-12-22) | 컴파일러·도구·적재: `CodeStrip`(§14.7) | BuildTargets의 `ROCKS_WITH_SERVER_CODE`(있음). 설치 SDK로 하는 게임 빌드는 아직 Game·Editor 타깃만 받으므로(`GamePlanning`), 실제 Client·Server 게임 빌드는 SDK가 그 변형을 실을 때부터다 |
-| EI7d | 실행부 `ScriptNet`: 복제·RPC·수신 단계·`RpcTime`·R4(GN NW15의 몫) | GN NW5–NW7 |
+| EI7d | 실행부 `ScriptNet`: 복제·RPC·수신 단계·`RpcTime`·R4(GN NW15의 몫). 클래스를 등록할 때 복제 필드와 RPC를 TypeRegistry에 함께 알려 `World::IsReplicatedClass`가 Sparks 복제 클래스를 세게 한다. 그전에는 클라이언트가 만든 Sparks 복제 클래스 Actor의 `HasAuthority`가 참이므로, §14.7로 본문을 뺀 클라이언트 빌드는 이 단계 뒤에만 낸다 | GN NW5–NW7 |
 | EI7e | 실행부: 예측(장부·난수·`Changed` 묶기) | EI7d, GN NW11 |
 
 ### 14.10 Networking과 맞춘 것

@@ -306,16 +306,26 @@ TEST(ScriptTeleport_DestroyedActorEndsRequest) {
     CHECK(test.Faults() == 0);
 }
 
-// 권한이 없는 World는 옮기지 않는다. 움직일 수 없는 Actor도 옮기지 않고 까닭을 남긴다.
+// 권한이 없는 Actor(서버에서 받은 것)는 옮기지 않는다. 클라이언트가 스스로 만든 Actor는 권한이
+// 있어 옮긴다. 움직일 수 없는 Actor는 옮기지 않고 까닭을 남긴다.
 TEST(ScriptTeleport_RefusesWithoutAuthorityOrMobility) {
     {
         TeleportScene test(GoToSecondCell);
         REQUIRE(test.ready && test.Spawn());
         test.World().SetHasAuthority(false);
+        REQUIRE(test.World().MarkActorReceived(test.actor));
         REQUIRE(test.scene->Frames(2));
         CHECK(test.Int(OutcomeId) == CodeNotAuthority);
         CHECK(test.LocationOf(test.actor) == Vec3d::Zero());
         CHECK(test.bridge.SourceCount() == 0);
+    }
+    {
+        TeleportScene test(GoToSecondCell);
+        REQUIRE(test.ready && test.Spawn());
+        test.World().SetHasAuthority(false);
+        REQUIRE(test.scene->Frames(SettleFrames));
+        CHECK(test.Int(OutcomeId) == CodeNone);
+        CHECK(test.LocationOf(test.actor) == SecondCellPlace);
     }
     {
         Logs logs;

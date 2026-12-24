@@ -96,6 +96,13 @@ public:
     void Close() noexcept;
     bool IsOpen() const noexcept;
 
+    // 메뉴를 만들 수 있으면(생성기가 있으면) 펼침 상태와 Expand·Collapse를 내주고, 없으면 버튼처럼
+    // Invoke다. 파생이 GetAccessibleActions에서 Expand를 빼면 펼침 상태도 빠진다.
+    AccessibleState GetAccessibleState() const noexcept override;
+    AccessibleActions GetAccessibleActions() const noexcept override;
+    bool PerformAccessibleAction(AccessibleAction action,
+                                 const AccessibleArgument& argument) noexcept override;
+
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
 

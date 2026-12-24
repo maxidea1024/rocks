@@ -27,7 +27,7 @@
 #include <World/ActorNoise.h>
 #include <World/ActorRegeneration.h>
 #include <World/ComponentAnchorFrame.h>
-#include <World/ActorPlayObserver.h>
+#include <World/ActorObserver.h>
 #include <World/Physics/ExternalPhysicsNotice.h>
 #include <World/Streaming/StreamingBlockScope.h>
 #include <World/Streaming/WorldStreamingMode.h>
@@ -378,6 +378,9 @@ struct ActorAdoptOptions {
     // entityIds가 이번 spawn에 새로 낸 난수에서 왔다. 실행마다 다른 ID이므로 난수 key로 쓰지 않고
     // 게임 중 Spawn 순번을 매긴다(World::RandomSeedOf).
     bool freshIds = false;
+    // 서버에서 복제로 받은 Actor들이다(World::MarkActorReceived와 같은 표시). OnAwake도 맞는
+    // HasAuthority를 보게 hook보다 먼저 세운다.
+    bool received = false;
 };
 
 // World::AdoptActors 결과다.
@@ -488,6 +491,11 @@ struct WorldDesc {
     // 넣는다). 비면 WorldSettings다. WorldSettings 파생이고 만들 수 있는(추상 아님) 등록 클래스가
     // 아니면 Initialize가 InvalidArgument다.
     TypeId worldSettingsType{};
+    // 게임 결과를 정하는 World(서버, 단독 실행)인지다(World::HasAuthority). Subsystem의
+    // Initialize도 물을 수 있게 만들 때 정한다.
+    bool hasAuthority = true;
+    // 스트리밍 셀을 고르는 방식이다(World::StreamingMode).
+    WorldStreamingMode streamingMode = WorldStreamingMode::BySources;
 };
 
 namespace detail {
@@ -748,6 +756,24 @@ public:
     // 레벨이 준 Actor인지다. 레벨 본문의 Actor와 배치를 펼친 Actor가 참이고, 게임이 만든 Actor와 이
     // World에 없는 handle은 거짓이다.
     bool IsActorFromLevel(ObjectHandle actor) const noexcept;
+
+    // --- 객체 단위 권한(Docs/Design/EngineRuntime 44.9절) ---
+
+    // actor와 그 Component들의 상태를 이쪽이 정하는지다(Actor::HasAuthority의 답). 권한 World면
+    // 참이다. 클라이언트 World면 로컬 묶음만 참이다: 복제로 받은 Actor가 아니고, Actor와 그
+    // Component에 복제 클래스가 하나도 없다. 정리 hook이 도는 동안에도 답이 바뀌지 않는다. 이
+    // World에 없는 handle이면 World 값이다.
+    bool HasActorAuthority(ObjectHandle actor) const noexcept;
+
+    // 이 World의 Actor나 Component가 복제 클래스인지다. 자기나 base에 복제 필드가 있으면 참이고,
+    // 모든 Actor와 Component가 갖는 Actor·Component 자신의 복제 필드는 세지 않는다. 이 World에 없는
+    // handle이면 거짓이다.
+    bool IsReplicatedClass(ObjectHandle object) const noexcept;
+
+    // actor를 서버에서 복제로 받았다고 적는다. 클라이언트의 복제 계층이 Actor를 만든 직후, 끝내기
+    // 전에 부른다. 되돌리지 않는다(복제가 끊겨 남은 Actor도 권한이 없다). 오류: 이 World에 없는
+    // handle이면 StaleHandle.
+    Result<void> MarkActorReceived(ObjectHandle actor) noexcept;
 
     // --- 스크립트 객체(Docs/Design/ScriptRuntime/46-ScriptObjects.ko.md 33.12절 so-D2) ---
 
@@ -1194,9 +1220,15 @@ public:
     // 아무것도 하지 않는다. 처리 중 다시 쌓인 항목도 같은 호출에서 돈다.
     void FlushDeferredEditEffects() noexcept;
 
-    // 대기 중인 미룬 부수 효과 수다(시험·진단).
+    // 대기 중인 미룬 부수 효과 수다(시험·진단). 대기열에 넣지 못해 다음 flush가 모두 훑는 것은 세지
+    // 않는다(HasDeferredEditEffects로 본다).
     usize DeferredEditEffectCount() const noexcept {
         return pendingEditEffects_.Size();
+    }
+
+    // FlushDeferredEditEffects가 할 일이 있는지다.
+    bool HasDeferredEditEffects() const noexcept {
+        return pendingEditEffects_.Size() != 0 || rescanEditEffects_;
     }
 
     // Tick하지 않는 World(에디터 편집 World)의 프레임 갱신이다(Docs/Design/RocksStrata 37.14절
@@ -1219,7 +1251,7 @@ public:
     // UpdateEditorFrame이 할 일이 남았는지다(미룬 편집 효과·넘긴 지연 변경·시스템 상태 다시 보내기
     // 가운데 하나 — 호스트의 유휴 대기 판정).
     bool HasPendingFrameUpdates() const noexcept {
-        return pendingEditEffects_.Size() != 0 || deferredChanges_.Size() != 0 ||
+        return HasDeferredEditEffects() || deferredChanges_.Size() != 0 ||
                systemStateUpdates_.Size() != 0;
     }
 
@@ -1337,6 +1369,15 @@ public:
     bool HasActor(ObjectHandle actor) const noexcept;
 
     Result<ActorState> GetActorState(ObjectHandle actor) const noexcept;
+
+    // actor가 owner이거나, actor에서 소유자(Actor::Owner)를 따라 올라가면 owner가 나오는지다(UE
+    // AActor::IsOwnedBy). 소유 사슬은 이것으로 걷는다: 복제로 받은 소유자들은 잠깐 고리를 이룰 수
+    // 있는데, 고리에 들면 거짓으로 끝난다. owner가 null이거나 사슬에 사라진 Actor가 있으면
+    // 거짓이다.
+    //
+    // 사용 예(내 무기가 쏜 것인지):
+    //   const bool mine = world.IsActorOwnedBy(projectile, myPawn);
+    bool IsActorOwnedBy(ObjectHandle actor, ObjectHandle owner) noexcept;
 
     // Actor의 게임 숨김·충돌 켬 마커다(Actor::IsHidden·GetActorEnableCollision의 장부 사본 —
     // Docs/Design/WorldSettings 3.4.1절). 레코드가 없으면 숨김 거짓·충돌 참이다(Actor 마커가
@@ -1595,21 +1636,25 @@ public:
         }
     }
 
-    // Actor 시작·끝 관찰자를 둔다(UE APawn::OnPawnBeginPlay·AActor::OnEndPlay의 자리 —
-    // Docs/Design/AiRuntime 9.5절, 하나, null이면 끈다). AI perception 시스템이 Initialize에서
-    // 걸고 Deinitialize에서 뗀다. Started는 Actor가 Playing이 된 직후, Ending은 Started를 받은
-    // Actor의 정리 직전(OnFrameworkEndPlay 앞)이다.
-    //   world.SetActorPlayObserver(&OnActorPlay, this);    // Initialize
-    //   world.SetActorPlayObserver(nullptr, nullptr);      // Deinitialize
-    void SetActorPlayObserver(ActorPlayObserver observer, void* context) noexcept {
-        actorPlayObserver_ = observer;
-        actorPlayObserverContext_ = context;
-    }
+    // Actor의 시작·끝·소유자·Component 변화를 듣는 관찰자를 더하고 뺀다(Docs/Design/EngineRuntime
+    // 44.13절 — 알림 종류와 시점은 ActorNoticeKind). 더한 순서로 부른다. 알림을 받는 도중에도
+    // 더하고 뺄 수 있다. 더한 것은 다음 알림부터 받고, 뺀 것은 그 뒤로 받지 않는다(지금 도는
+    // 알림에서 아직 차례가 오지 않았어도).
+    //
+    // 늦게 더한 관찰자는 앞서 시작한 Actor의 Starting을 받지 못하지만 그 Actor의 나머지 알림은
+    // 받는다. 이미 시작한 Actor는 ForEachActor와 IsActorStartAnnounced로 찾는다.
+    //
+    // 오류: observer가 null이면 InvalidArgument, 같은 observer와 context가 이미 있으면
+    // AlreadyExists(더하기), 없으면 NotFound(빼기), 할당 실패 OutOfMemory. context는 뺄 때까지 살아
+    // 있어야 한다.
+    //   (void)world.AddActorObserver(&OnActor, this);       // Initialize
+    //   (void)world.RemoveActorObserver(&OnActor, this);    // Deinitialize
+    Result<void> AddActorObserver(ActorObserver observer, void* context) noexcept;
+    Result<void> RemoveActorObserver(ActorObserver observer, void* context) noexcept;
 
-    // 걸린 Actor 관찰자다(없으면 null — 자리가 비었는지 보는 쪽이 쓴다).
-    ActorPlayObserver CurrentActorPlayObserver() const noexcept {
-        return actorPlayObserver_;
-    }
+    // actor의 Starting 알림을 보냈는지다. 정리가 시작되면(Ending) 거짓이고, 이 World에 없는
+    // handle도 거짓이다.
+    bool IsActorStartAnnounced(ObjectHandle actor) const noexcept;
 
     // 걸린 소음 처리기다(없으면 null).
     NoiseHandler CurrentNoiseHandler() const noexcept {
@@ -1857,7 +1902,8 @@ public:
     Result<void> BlockTillStreamed(StreamingBlockScope scope) noexcept;
 
     // 스트리밍 셀을 고르는 방식이다(Docs/Design/WorldStreaming 4.9절). 기본은 BySources다.
-    // GameInstance가 NetMode에 맞춰 맵을 열 때 정한다. 바꾸면 다음 판정부터 듣는다.
+    // GameInstance가 NetMode에 맞춰 World를 만들 때 정한다(WorldDesc::streamingMode). 바꾸면 다음
+    // 판정부터 듣는다.
     void SetStreamingMode(WorldStreamingMode mode) noexcept {
         streamingMode_ = mode;
     }
@@ -1867,8 +1913,8 @@ public:
     }
 
     // 이 World가 게임 결과를 정하는 쪽(서버, 단독 실행)인지다(Docs/Design/EngineRuntime 44.9절).
-    // 기본은 참이고, GameInstance가 맵을 열 때 NetMode가 Client면 거짓으로 정한다. 객체를 두고
-    // 물을 때는 Actor::HasAuthority를 쓴다.
+    // 만들 때 정하고(WorldDesc::hasAuthority — 기본은 참), GameInstance는 NetMode가 Client면
+    // 거짓으로 만든다. 객체를 두고 물을 때는 Actor::HasAuthority를 쓴다.
     void SetHasAuthority(bool authority) noexcept {
         hasAuthority_ = authority;
     }
@@ -2879,8 +2925,8 @@ private:
         bool transitioning = false;
         // 꺼진 채 시작 큐에서 빠졌다(활성화가 다시 넣는다).
         bool startDeferred = false;
-        // Actor 관찰자에 Started를 보냈다(정리 때 Ending을 보낸다 — Docs/Design/AiRuntime 9.5절).
-        bool playObserved = false;
+        // Actor 관찰자에 Starting을 알렸다(관찰자가 없어도 세운다 — 정리가 Ending을 알리며 내린다).
+        bool startAnnounced = false;
         // 정리 끝에 부분 트리의 이름을 Discard로 놓는다(DestroyActor(actor, hold)).
         bool discardOnDestroy = false;
         // 지연 변경 큐(모으는 쪽)에 있는 종류 비트다(ChangeQueuedBit — 큐를 바꿀 때 지운다).
@@ -2892,6 +2938,13 @@ private:
         bool spawnedList = false;
         // 레벨이 준 Actor다(레벨 본문이나 배치 prefab). 게임이 지우면 저장 상태 접점에 알린다.
         bool fromLevel = false;
+        // 복제 클래스다(IsReplicatedClass).
+        bool netClass = false;
+        // Actor나 그 Component에 복제 클래스가 있다. Component 하나를 뺄 때만 다시 센다. Actor를
+        // 정리하는 동안에는 그대로라 정리 hook이 같은 답을 받는다.
+        bool netBundle = false;
+        // 서버에서 복제로 받았다(MarkActorReceived).
+        bool netReceived = false;
         // 외부 장부 칸이다(BindActorLedger — 0이면 없음).
         uint32 ledgerEntry = 0;
         // 외부 장부 둘째 칸이다(ActorAdoptGroup::ledgerInstance — 0이면 없음).
@@ -2934,6 +2987,8 @@ private:
     struct ComponentRecord {
         ObjectHandle component;
         ObjectHandle actor;
+        // 복제 클래스다(IsReplicatedClass).
+        bool netClass = false;
         // Component의 ticks_ 사본이다(등록 때 맞춘다). 이미 해제된 handle이 남아도 해제는 세대로
         // 거부되므로 안전하다.
         TickHandle ticks[detail::TickHookCount];
@@ -3348,6 +3403,13 @@ private:
     // 다음 프레임 시작에 시작하도록 큐에 넣는다(중복 없이).
     void QueueComponentStart(ObjectHandle component) noexcept;
     void ProcessStarts() noexcept;
+    // Actor 관찰자에 Starting을 한 번 알린다(이미 알렸으면 아무것도 하지 않는다).
+    void AnnounceActorStart(ObjectHandle actor) noexcept;
+    // Starting을 알린 Actor의 알림이면 관찰자에게 보낸다(아니면 버린다).
+    void NoticeAnnouncedActor(ActorNoticeKind kind, ObjectHandle actor,
+                              ObjectHandle component) noexcept;
+    // 관찰자를 더한 순서로 hook 범위 안에서 부른다.
+    void NotifyActorObservers(const ActorNotice& notice) noexcept;
     // 파괴 큐가 빌 때까지 정리한다(Tick 밖 정리 — Settle·EndPlay·Shutdown).
     void FlushDestroys() noexcept;
     // Tick 안 정리다: rounds가 남은 동안 round를 돌고 쓴 만큼 줄인다. 큐가 비었으면 참이다.
@@ -3365,9 +3427,10 @@ private:
                              bool ownerDestroyed) noexcept;
     void DestroyActorNow(ObjectHandle actor) noexcept;
     // 미룬 편집 효과가 있는 객체를 대기열에 넣는다(Actor·Component::DeferEditEffect — WorldEditing
-    // 3.1절 3항). 넣지 못하면(할당 실패) 원인을 Error로 남기고 거짓이다(호출자가 비트를 지워 다음
-    // 편집이 다시 넣는다).
-    bool QueueEditEffect(ObjectHandle object) noexcept;
+    // 3.1절 3항). 메모리가 없어 넣지 못하면 다음 flush가 World의 객체를 모두 훑게 한다.
+    void QueueEditEffect(ObjectHandle object) noexcept;
+    // World의 모든 Actor와 Component에서 비트가 켜진 효과를 한다.
+    void FlushAllEditEffects() noexcept;
     // handles(object의 hook별 Tick)를 settings에 맞춘다: 꺼진 hook은 풀고, 남은 등록은 phase·
     // priority·interval을 제자리에서 고치고(tickWhenPaused가 바뀌면 그 hook만 다시 등록), 켜진
     // hook을 등록한다(RefreshTicks).
@@ -3427,6 +3490,13 @@ private:
     // AddComponent·SpawnActor 공용, Docs/Design/Prefab 10.7절). Actor 레코드가 있어야 하고 그 목록
     // 용량은 호출자가 확보했다. 색인 할당 실패(OutOfMemory)면 아무것도 바꾸지 않는다.
     Result<void> RecordComponent(ObjectHandle actor, ObjectHandle component) noexcept;
+    // object의 클래스에 Actor(actor가 참)나 Component 자신의 것 말고 복제 필드가 있는지 타입에서
+    // 본다.
+    bool HasOwnNetFields(ObjectHandle object, bool actor) noexcept;
+    // 장부에 넣은 Actor의 복제 표시를 정한다(장부에 이미 있는 Component까지).
+    void NoteActorNetClass(ObjectHandle actor) noexcept;
+    // Component 하나를 목록에서 뺀 Actor의 netBundle을 다시 정한다.
+    void RefreshNetBundle(ActorRecord& record) noexcept;
     // RecordComponent를 되돌린다(색인·Actor 레코드 목록에서 빼고 world_·owner_를 비운다).
     void ForgetRecordedComponent(ObjectHandle actor, ObjectHandle component) noexcept;
     // SpawnActor가 만든 선언 subobject(테이블 순서)를 장부에 넣고, 모두 넣은 뒤 타입 규칙을
@@ -3656,6 +3726,10 @@ private:
     };
     WorldStreamingMode streamingMode_ = WorldStreamingMode::BySources;
     bool hasAuthority_ = true;
+    // Actor와 Component 자신의 복제 필드 수다(HasOwnNetFields가 처음 쓸 때 정한다).
+    static constexpr uint32 UnknownNetFields = NumericLimits<uint32>::Max();
+    uint32 actorNetFields_ = UnknownNetFields;
+    uint32 componentNetFields_ = UnknownNetFields;
     StreamingBlocker streamingBlocker_ = nullptr;
     void* streamingBlockerOwner_ = nullptr;
     Optional<StreamingBlockScope> requestedStreamingBlock_;
@@ -3725,6 +3799,7 @@ private:
         uint32 position = 0;
         bool spawnedList = false;
         bool fromLevel = false;
+        bool netReceived = false;
         ObjectOrigin origin = ObjectOrigin::Default;
         uint32 ledgerEntry = 0;
         uint32 ledgerInstance = 0;
@@ -3782,6 +3857,8 @@ private:
     detail::EntityLinkTable entityLinks_{allocator_};
     // 미룬 편집 효과가 있는 객체다(FlushDeferredEditEffects — WorldEditing 3.1절 3항).
     Array<ObjectHandle> pendingEditEffects_{allocator_};
+    // 위 목록에 넣지 못한 객체가 있다.
+    bool rescanEditEffects_ = false;
     Array<LevelRecord> levels_;
     // Level 객체의 슬롯 번호 집합이다(값은 쓰지 않는다). 파괴 요청 목록에서 Level을 Level 수에
     // 비례하는 훑기 없이 가려낸다(RepairBypassedObjects).
@@ -3957,9 +4034,15 @@ private:
     // 소음 처리기와 그 context다(SetNoiseHandler).
     NoiseHandler noiseHandler_ = nullptr;
     void* noiseHandlerContext_ = nullptr;
-    // Actor 시작·끝 관찰자와 그 context다(SetActorPlayObserver).
-    ActorPlayObserver actorPlayObserver_ = nullptr;
-    void* actorPlayObserverContext_ = nullptr;
+    // Actor 관찰자다(AddActorObserver). 알리는 도중에 뺀 것은 observer를 비워 두고, 가장 바깥
+    // 알림이 끝난 뒤 목록에서 지운다.
+    struct ActorObserverEntry {
+        ActorObserver observer = nullptr;
+        void* context = nullptr;
+    };
+    Array<ActorObserverEntry> actorObservers_{allocator_};
+    uint32 actorNoticeDepth_ = 0;
+    bool actorObserversRemoved_ = false;
     // 시스템 상태를 다시 만들 Component다(MarkSystemStateDirty — 23.2절).
     Array<ObjectHandle> systemStateUpdates_{allocator_};
     // 후처리 원천이다(PostProcessSources).

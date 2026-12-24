@@ -91,6 +91,13 @@ public:
     ROCKS_FUNCTION(Pure, ScriptGetter = "Owner", ScriptNonNull)
     WeakObjectRef<Actor> OwnerActor() const noexcept;
 
+    // 소유 Actor의 상태를 이 프로세스가 정하는지다(Actor::HasAuthority와 같은 답 — Docs/Design/
+    // EngineRuntime 44.9절). World 밖이면 참이다.
+    //
+    // 사용 예(클라이언트는 서버가 보낸 값을 기다린다):
+    //   if (HasAuthority()) { SetCharge(charge_ - cost); }
+    bool HasAuthority() const noexcept;
+
     ComponentState GetState() const noexcept;
 
     // World에 등록되어 있는지다(OnRegister 성공 뒤 ~ 해제 전).
@@ -394,8 +401,8 @@ private:
     ROCKS_SETTER(AssignTickSettings, tickSettings_)
     // 원하는 활성 상태다. 편집·경로 쓰기는 setter를 지나 활성 전환을 미룬다(실행 중 API는
     // SetEnabled — 같은 setter를 부르고 바로 전환한다).
-    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnEnabledAssigned", Name = "enabled", ScriptReadOnly,
-                   Edit, Category = "Activation",
+    ROCKS_PROPERTY(ReadOnly, Replicated, Notify, Apply = "OnEnabledAssigned", Name = "enabled",
+                   ScriptReadOnly, Edit, Category = "Activation",
                    Help = "Whether the component is enabled. A disabled component does not tick.")
     bool enabled_ = true;
     ROCKS_SETTER(AssignEnabled, enabled_)

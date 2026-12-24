@@ -66,8 +66,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Actor::instigator_",
+      "id": "58be8904222e444794fd9983cc6c19c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Actor::label_",
       "id": "1165344715f241c8aa06151fffce24c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Actor::owner_",
+      "id": "fa4ca7e13bdf4181be0e096e847f003e",
       "aliases": [],
       "retired": false
     },
