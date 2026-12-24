@@ -405,6 +405,7 @@ private:
     // PendingDestroy 조회(D4)와 수명 묶음 조회다(user는 묶인 World).
     static bool QueryPendingDestroy(void* user, ObjectHandle object) noexcept;
     static ObjectHandle QueryOwningActor(void* user, ObjectHandle object) noexcept;
+    static uint64 QueryRandomSeed(void* user, ObjectHandle object) noexcept;
     // runtime에 묶음 group을 링크하고 클래스를 등록한다(모듈마다 `@cvar` 등록이 먼저다).
     Result<void> RegisterGroup(Span<const sparks::BytecodeModule* const> group,
                                StringBuilderBase& reason) noexcept;

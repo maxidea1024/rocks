@@ -12,6 +12,7 @@
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
+#include <World/WorldSaveSource.h>
 
 namespace rocks {
 
@@ -103,7 +104,10 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     // 게임 실행 중 생성은 Runtime 출처이고(선언 subobject는 ClassSubobject 그대로) Level의 실행 중
     // 생성 목록(spawnedActors — Transient, 레벨 저장 밖)에 넣는다(Docs/Design/Prefab 14.4절·D15).
     // 재생성은 옛 Actor의 목록·출처를 잇는다(placement — ScriptRuntime 32장 32.75절 c6a-D1).
-    const bool runtime = placement != nullptr ? placement->spawnedList : CreatesRuntimeObjects();
+    const bool runtime =
+        placement != nullptr
+            ? placement->spawnedList
+            : CreatesRuntimeObjects() || (params.spawnedDuringPlay && RunsGameplayHooks());
     const ObjectOrigin origin = placement != nullptr ? placement->origin
                                 : runtime            ? ObjectOrigin::Runtime
                                                      : ObjectOrigin::Default;
@@ -141,6 +145,18 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
                 if (!member) {
                     return Result<ObjectHandle>::Failure(member.Error());
                 }
+            }
+        }
+
+        // 저장된 Actor를 다시 만드는 중이면 공개 전에 값을 쓴다(Docs/Design/SaveGame.ko.md 7.1절
+        // SV-D27).
+        if (RestoresSavedValues(false)) {
+            const ObjectHandle staged = pending.Value();
+            if (auto restored =
+                    ApplySavedActorValues(transaction, Guid{}, Span<const ObjectHandle>(&staged, 1),
+                                          Span<const Guid>(&entityGuid, 1));
+                !restored) {
+                return Result<ObjectHandle>::Failure(restored.Error());
             }
         }
 
@@ -240,7 +256,15 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     record.spawnedList = runtime;
     record.hasSpawnTransform = params.hasTransform;
     record.spawnTransform = params.transform;
+    record.spawnReplacesRoot = params.replacesRootTransform;
     record.entityId = entityGuid;
+    if (params.entityGuid == Guid{}) {
+        record.runtimeSpawn = ++runtimeSpawns_;
+    } else if (params.spawnedDuringPlay) {
+        record.runtimeSpawn = ++respawns_;
+        record.respawned = true;
+    }
+
     // 용량을 위에서 확보했으므로 실패하지 않는다.
     (void)entityIndex_.Insert(entityGuid, handle);
     created.Value().Reset();
@@ -278,47 +302,67 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
         (void)linked;
     }
 
+    // 되돌린 값을 깨우기 전에 저장 상태 접점이 본다(범위 보정 — SaveGame.ko.md 7.1절 SV-D37).
+    // 위치는 SpawnParams가 이미 줬다.
+    if (RestoresSavedValues(false)) {
+        (void)saveSource_->OnActorArriving(*this, handle, entityGuid);
+    }
+
     return Result<ObjectHandle>::Success(handle);
 }
 
-Result<void> World::ApplySpawnTransform(ObjectHandle actor) noexcept {
-    ActorRecord* record = FindActorRecord(actor);
+Result<Transform> World::GetPendingRootWorld(ObjectHandle actor) noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
     if (record == nullptr || !record->hasSpawnTransform) {
-        return Result<void>::Success();
+        return Result<Transform>::Failure(ErrorCode::NotFound);
     }
 
-    const Transform spawn = record->spawnTransform;
-    record->hasSpawnTransform = false;
     auto root = With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
     if (!root || root.Value().IsNull()) {
-        return Result<void>::Success();
+        return Result<Transform>::Failure(ErrorCode::NotFound);
     }
 
-    // world = root 상대 × spawn(UE RootRelative * UserSpawnTransform). root에 부모가 있으면 상대 =
-    // world × 부모 월드의 역(SetWorldTransform과 같다 — 부모·자식은 TryMultiply(local,
-    // parentToWorld)).
-    auto parts = With<SceneComponent>(root.Value(), [](SceneComponent& scene) noexcept {
-        struct Parts {
-            Transform relative;
-            ObjectHandle parent;
-        };
-        return Parts{scene.RelativeTransform(), scene.Parent()};
-    });
-    if (!parts) {
-        return Result<void>::Failure(parts.Error());
+    if (record->spawnReplacesRoot) {
+        return Result<Transform>::Success(record->spawnTransform);
     }
 
-    auto world = Transform::TryMultiply(parts.Value().relative, spawn);
+    // world = root 상대 × spawn(UE RootRelative * UserSpawnTransform).
+    auto relative = With<SceneComponent>(
+        root.Value(), [](SceneComponent& scene) noexcept { return scene.RelativeTransform(); });
+    return relative ? Transform::TryMultiply(relative.Value(), record->spawnTransform)
+                    : Result<Transform>::Failure(relative.Error());
+}
+
+Result<void> World::ApplySpawnTransform(ObjectHandle actor) noexcept {
+    auto world = GetPendingRootWorld(actor);
+    if (ActorRecord* record = FindActorRecord(actor)) {
+        record->hasSpawnTransform = false;
+    }
+
     if (!world) {
-        return Result<void>::Failure(world.Error());
+        // 줄 Transform이나 root가 없으면 할 일이 없다.
+        return world.Error() == ErrorCode::NotFound ? Result<void>::Success()
+                                                    : Result<void>::Failure(world.Error());
     }
 
+    auto root = With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
+    if (!root) {
+        return Result<void>::Failure(root.Error());
+    }
+
+    auto parent = With<SceneComponent>(
+        root.Value(), [](SceneComponent& scene) noexcept { return scene.Parent(); });
+    if (!parent) {
+        return Result<void>::Failure(parent.Error());
+    }
+
+    // root에 부모가 있으면 상대 = world × 부모 월드의 역(SetWorldTransform과 같다 — 부모·자식은
+    // TryMultiply(local, parentToWorld)).
     Transform relative = world.Value();
-    if (!parts.Value().parent.IsNull()) {
-        auto parentWorld =
-            With<SceneComponent>(parts.Value().parent, [](SceneComponent& scene) noexcept {
-                return scene.TryWorldTransform();
-            });
+    if (!parent.Value().IsNull()) {
+        auto parentWorld = With<SceneComponent>(parent.Value(), [](SceneComponent& scene) noexcept {
+            return scene.TryWorldTransform();
+        });
         if (!parentWorld) {
             return Result<void>::Failure(parentWorld.Error());
         }
@@ -519,7 +563,7 @@ void World::ExpireLifeSpans() noexcept {
         if (record != nullptr && record->lifeSpanSequence == top.sequence &&
             record->state != ActorState::PendingDestroy) {
             record->lifeSpanSequence = 0;
-            auto destroyed = DestroyActorFor(top.actor, EndPlayReason::Destroyed);
+            auto destroyed = DestroyActorByGame(top.actor);
             (void)destroyed;
         }
     }
@@ -919,13 +963,13 @@ Result<void> World::DestroyActor(ObjectHandle actor) noexcept {
         // 아직 생성 중인 대상(FinishSpawning 전·중)의 파괴는 생성 되돌리기라 즉시다("Spawn은
         // 즉시"의 짝 — SD3 밖: 같은 spawn 묶음의 다른 Awake가 잡은 참조도 바로 null이 된다).
         if (record->state == ActorState::Constructed || record->finishing) {
-            return DestroyActorFor(actor, EndPlayReason::Destroyed);
+            return DestroyActorByGame(actor);
         }
 
         return DeferChange(actor, DeferredChangeKind::Destroy, true);
     }
 
-    return DestroyActorFor(actor, EndPlayReason::Destroyed);
+    return DestroyActorByGame(actor);
 }
 
 Result<void> World::DestroyActor(ObjectHandle actor, ObjectSlotHold& hold) noexcept {
@@ -984,7 +1028,7 @@ Result<void> World::DestroyActor(ObjectHandle actor, ObjectSlotHold& hold) noexc
     }
 
     // 실패하면 held가 소멸하며 등록을 지운다(아무것도 바뀌지 않는다).
-    if (auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed); !destroyed) {
+    if (auto destroyed = DestroyActorByGame(actor); !destroyed) {
         return destroyed;
     }
 
@@ -1352,6 +1396,19 @@ void World::ForgetEntityId(const ActorRecord& record) noexcept {
     if (found != nullptr && *found == record.handle) {
         entityIndex_.Erase(record.entityId);
     }
+}
+
+Result<void> World::DestroyActorByGame(ObjectHandle actor) noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    const bool reports = saveSource_ != nullptr && record != nullptr && record->fromLevel &&
+                         record->state != ActorState::PendingDestroy;
+    const Guid entity = reports ? record->entityId : Guid{};
+    auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
+    if (destroyed && reports) {
+        saveSource_->OnActorDestroyed(*this, actor, entity);
+    }
+
+    return destroyed;
 }
 
 Result<void> World::DestroyActorFor(ObjectHandle actor, EndPlayReason reason) noexcept {

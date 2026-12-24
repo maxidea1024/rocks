@@ -461,6 +461,10 @@ bool VmHost::IsPendingDestroy(uint64) noexcept {
     return false;
 }
 
+uint64 VmHost::RandomSeed(uint64 handle) noexcept {
+    return handle;
+}
+
 void VmHost::OnIgnored(const VmIgnoredSite&) noexcept {
 }
 

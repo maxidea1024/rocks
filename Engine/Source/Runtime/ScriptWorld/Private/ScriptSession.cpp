@@ -488,6 +488,7 @@ void ScriptSession::SetWorldCallbacks(World* world) noexcept {
         runtime_->SetEntryBoundary(nullptr, nullptr, nullptr);
         runtime_->Host().SetPendingDestroyQuery(nullptr, nullptr);
         runtime_->Host().SetLifetimeBundleQuery(nullptr, nullptr);
+        runtime_->Host().SetRandomSeedQuery(nullptr, nullptr);
         runtime_->SetStartObserver(nullptr, nullptr);
         runtime_->SetTickStateObserver(nullptr, nullptr);
         runtime_->SetRevisionObserver(nullptr, nullptr);
@@ -529,6 +530,8 @@ void ScriptSession::SetWorldCallbacks(World* world) noexcept {
     runtime_->SetEntryBoundary(&OnEntryBegin, &OnEntryEnd, this);
     runtime_->Host().SetPendingDestroyQuery(&QueryPendingDestroy, world);
     runtime_->Host().SetLifetimeBundleQuery(&QueryOwningActor, world);
+    // Random은 World seed와 객체의 안정 key에서 시작한다(SL 6.3절).
+    runtime_->Host().SetRandomSeedQuery(&QueryRandomSeed, world);
 }
 
 Result<void> ScriptSession::Rebind(World& world, StringBuilderBase& reason) noexcept {
@@ -835,6 +838,10 @@ bool ScriptSession::QueryPendingDestroy(void* user, ObjectHandle object) noexcep
 
 ObjectHandle ScriptSession::QueryOwningActor(void* user, ObjectHandle object) noexcept {
     return static_cast<const World*>(user)->GetOwningActor(object);
+}
+
+uint64 ScriptSession::QueryRandomSeed(void* user, ObjectHandle object) noexcept {
+    return static_cast<World*>(user)->RandomSeedOf(object);
 }
 
 } // namespace rocks
