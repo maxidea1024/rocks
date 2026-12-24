@@ -7,9 +7,12 @@
 #include <Abilities/Ability.h>
 #include <Abilities/AbilitySystemComponent.h>
 #include <Abilities/FindAbilitySystem.h>
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <GameplayTasks/GameplayTask.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -138,6 +141,45 @@ Result<AbilityEffectApplied> Ability::ApplyEffectTo(ObjectHandle target, Name ef
     const ObjectHandle found = FindAbilitySystem(abilities.GetWorld(), target);
     return found.IsNull() ? Applied::Failure(ErrorCode::NotFound)
                           : abilities.ApplyEffectTo(found, spec.Value());
+}
+
+Result<ObjectHandle> Ability::SpawnActorThrough(ClassRef<Actor> type, const Transform& at,
+                                                void* target, PrepareActor prepare) noexcept {
+    using Spawned = Result<ObjectHandle>;
+    if (instance_ == nullptr) {
+        return Spawned::Failure(ErrorCode::NotReady);
+    }
+
+    if (auto usable = instance_->list.CheckSpawn(*instance_); !usable) {
+        return Spawned::Failure(usable.Error());
+    }
+
+    World& world = AbilitySystem()->GetWorld();
+    if (const auto found = type.Resolve(world.Objects().Types()); !found) {
+        return Spawned::Failure(found.Error());
+    }
+
+    SpawnParams params = SpawnParams::At(at);
+    params.owner = OwnerActor();
+    params.instigator = AvatarActor();
+    auto actor = world.SpawnActorDeferred(type.Id(), params);
+    if (!actor) {
+        return actor;
+    }
+
+    if (prepare != nullptr) {
+        if (auto prepared = prepare(target, actor.Value()); !prepared) {
+            (void)world.DestroyActor(actor.Value());
+            return Spawned::Failure(prepared.Error());
+        }
+    }
+
+    // 여기부터는 게임 코드가 이 객체를 뺐을 수 있다.
+    if (auto finished = world.FinishSpawning(actor.Value()); !finished) {
+        return Spawned::Failure(finished.Error());
+    }
+
+    return actor;
 }
 
 Optional<AbilityCooldownTime> Ability::CooldownRemaining() const noexcept {

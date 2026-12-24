@@ -7,9 +7,11 @@
 #include <Abilities/AttributeSetEntry.h>
 #include <Abilities/StartingEffect.h>
 #include <Abilities/TagEffectTable.h>
+#include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
 #include <Object/ObjectFieldEdit.h>
 #include <Object/SoftObjectRef.h>
+#include <Physics/PhysicsWorldSubsystem.h>
 #include <Tags/Tests/TagsTestSupport.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
@@ -116,7 +118,8 @@ bool AbilityLogs::Took(uint32 errors, uint32 warnings, StringView text) noexcept
     return matched;
 }
 
-AbilityScene::AbilityScene(WorldKind kind, bool withTags, OuterSubsystemLookup outer) noexcept
+AbilityScene::AbilityScene(WorldKind kind, bool withTags, OuterSubsystemLookup outer,
+                           bool withPhysics) noexcept
     : memory(system), types(system), modules(types, system), names(system), dictionary(system) {
     StringBuilder<ReportBytes> report(system);
     if (!RegisterAbilitiesTypes(modules) ||
@@ -129,8 +132,9 @@ AbilityScene::AbilityScene(WorldKind kind, bool withTags, OuterSubsystemLookup o
     desc.name = "Abilities";
     desc.context = {AbilityContext, 1};
     desc.timeStep = {FrameSeconds, LongestFrame, 8};
-    const WorldSubsystemType subsystems[] = {AbilityWorldSubsystem::Type()};
-    desc.subsystems = subsystems;
+    const WorldSubsystemType subsystems[] = {AbilityWorldSubsystem::Type(),
+                                             PhysicsWorldSubsystem::Type()};
+    desc.subsystems = Span<const WorldSubsystemType>(subsystems, withPhysics ? 2 : 1);
     desc.kind = kind;
     desc.seed = Seed;
     desc.outerSubsystems = outer;

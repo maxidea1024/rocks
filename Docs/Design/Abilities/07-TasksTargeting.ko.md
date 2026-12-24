@@ -45,9 +45,9 @@ void ChargeAbility::OnActivate(const AbilityActivationContext&) noexcept {
 | AB5a2 | `WaitInputTask` | `WaitInputPress`·`WaitInputRelease` | 이 능력의 입력. 기다린 시간을 준다 |
 | AB5a2 | `WaitConfirmTask` | `WaitConfirmCancel`·`WaitCancel` | 확인과 취소. 컴포넌트의 `Confirm()`·`CancelTargeting()` |
 | AB5a2 | `AbilityStateTask` | `StartAbilityState` | 이름 붙은 상태. 능력이 끝나거나 상태를 끝내면 알린다 |
-| AB5a3 | `WaitHitTask` | `WaitOverlap` | 몸 Actor의 겹침·부딪침 |
+| AB5a3 | `WaitTouchTask` | `WaitOverlap` | 몸 Actor의 겹침·부딪침 |
 | AB5a3 | `WaitMovementModeTask`·`WaitVelocityTask` | `WaitMovementModeChange`·`WaitVelocityChange` | 캐릭터 이동 |
-| AB5a3 | `SpawnActorTask` | `SpawnActor` | 권한이 있는 쪽에서 Actor를 만들고 준비한 뒤 시작시킨다 |
+| AB5a3 | `Ability::SpawnActor`(task가 아님) | `SpawnActor` | 권한이 있는 쪽에서 Actor를 만들고 준비한 뒤 시작시킨다 |
 | AB5a3 | `MoveToLocationTask` | `MoveToLocation` | 정한 시간에 옮김(커브 가능) |
 | AB5a4 | `WaitTargetsTask` | `WaitTargetData`·`VisualizeTargeting` | 조준 결과(7.4절). 확인 없이 보기만 하는 것은 옵션이다 |
 | AB9 | `NetSyncTask` | `NetworkSyncPoint` | 네트워크. 10장에서 만든다 |
@@ -103,6 +103,34 @@ UE의 `WaitConfirm`은 서버가 예측을 확인하기를 기다리는 것이�
 - 함수에는 `Ended`나 `Interrupted`가 온다. 능력이 취소되어 끝나면 `Interrupted`다.
 - 능력이 끝날 때 함수를 부르는 task는 이것뿐이다. `OnEnd`보다 먼저 부르고, 그 안은 `OnEnd` 안과 같다. 새 task는 시작하지 못한다. UE도 같다. task의 `EndTask()`를 직접 부르면 다른 task처럼 조용히 그만둔다.
 - 게임이 만드는 task도 능력이 끝날 때 할 일이 있으면 `OnDestroy(true)`에서 기반을 부르기 전에 `NotifyEnding(...)`으로 감싸 부른다.
+
+**AB5a3의 세부 — 기다리기.**
+
+- `WaitTouchTask::Start(ability, {.when, .component, .filter, .once}, 함수(const HitResult&))`. `when`은 `OverlapBegan`(기본), `OverlapEnded`, `Hit`다. `component`는 들을 `PrimitiveComponent`다. null이면 몸 Actor의 루트이고, 루트가 `PrimitiveComponent`가 아니면 몸 Actor의 첫 `PrimitiveComponent`다. 하나도 없으면 `NotFound`다. UE의 `WaitOverlap`은 이름과 달리 부딪침만 듣고, 들을 것이 없으면 조용히 영원히 기다린다.
+- `filter`는 `AbilityTargetFilter`(7.3절)다. 자신은 시작할 때의 몸 Actor다. `unique`를 켜면 같은 Actor를 한 번만 알린다. 오류는 `FilterAbilityTargets`와 같다.
+- 새로 닿은 것만 듣는다. 시작할 때 이미 겹쳐 있던 것은 알리지 않는다. 그것까지 다루려면 `OverlappingComponents()`를 먼저 본다. `Hit`는 시뮬레이션하는 몸이면 닿아 있는 동안 스텝마다 온다(PhysicsModule 5.4절).
+- 함수가 받는 `HitResult`의 `actor`와 `component`는 늘 상대다. sweep한 쪽이 상대일 때 물리의 hit는 자신을 가리키므로 task가 고친다. `OverlapEnded`는 이 둘만 채운다. 그대로 `AbilityTargetData::AddHit`에 넣을 수 있다.
+- 떠나기로 한 Actor와 닿은 것은 알리지 않는다. 다만 `OverlapEnded`는 상대가 사라져서 끝난 것도 알린다. 그러지 않으면 "대상이 나갈 때까지"를 기다리는 능력이 대상이 죽었을 때 멈춘다.
+- 듣던 컴포넌트가 사라지면 더 들을 것이 없지만 task는 능력이 끝날 때까지 남는다. 몸이 바뀌어도 옮겨 듣지 않는다. 그럴 능력은 `OnAvatarSet`에서 다시 시작한다. 이동 모드도 같다.
+- `WaitMovementModeTask::Start(ability, {.mode, .once}, 함수(const MovementModeChange&))`. `mode`는 `Optional<MovementMode>`이고 비면 모든 변화다. `MovementModeChange`는 `{previous, previousCustom, now, nowCustom}`이다. 바뀔 때만 듣고, 이미 그 모드여도 시작할 때는 부르지 않는다. UE와 같다. 바꾸는 가운데 들은 쪽이 또 바꿨으면 마지막 모드를 한 번 알린다. 몸이 `Character`가 아니면 `NotFound`다.
+- `WaitVelocityTask::Start(ability, {.direction, .minimumSpeed, .once}, 함수())`. 속도의 `direction` 쪽 성분이 `minimumSpeed`(cm/s)보다 커지는 때다. 떨어지기 시작함은 `{0, 0, -1}`과 작은 값이다. `direction`은 길이를 보지 않는다. 이미 그러면 바로 부르고, 그 뒤로는 프레임마다 이동이 끝난 다음에 본다. `once`가 거짓이면 어긋났다가 다시 그렇게 될 때마다 부른다. 0이거나 유한하지 않은 값이면 `InvalidArgument`, 몸에 `MovementComponent`가 없으면 `NotFound`다. 그 컴포넌트가 사라지면 부르지 않고 끝난다.
+
+**AB5a3의 세부 — Actor 만들기.** UE의 `SpawnActor` task는 아무것도 기다리지 않는다. 블루프린트가 만들기와 끝내기 사이에 값을 채우는 문법일 뿐이라 Rocks에서는 함수로 둔다.
+
+- `Ability::SpawnActor(type, transform, prepare) → Result<ObjectHandle>`. 만들고, `prepare(ObjectHandle) → Result<void>`를 부르고, 시작시킨다. `prepare` 안에서는 아직 `OnAwake` 전이라 투사체의 속도나 피해 효과를 채우는 자리다. 실패를 돌려주면 그 Actor를 없애고 그 오류를 돌려준다. `prepare`는 뺄 수 있다.
+- 소유자는 능력을 가진 Actor이고 원인(instigator)은 몸 Actor다. UE는 둘 다 비워 두어서 투사체가 누구의 것인지 따로 적어야 한다.
+- 권한이 없는 쪽이면 `WrongContext`다. 도는 능력이 아니면 `NotReady`이고, `OnEnd` 안에서는 부를 수 있다. `type`이 비었거나 Actor가 아니면 `InvalidArgument`, 등록되지 않은 클래스면 `NotFound`다. 클라이언트에는 AB9 전까지 능력이 없으므로 권한의 갈래는 그때 시험한다.
+- 만든 Actor는 능력이 끝나도 남는다. 능력과 함께 없앨 것은 `OnEnd`에서 없앤다.
+- 조준한 자리는 `AbilityTargetData::TargetLocation(index) → Optional<Vec3d>`로 읽는다. 맞은 자리면 `HitResult::location`, 고른 자리면 `AbilityTargetLocation::location`이다. Actor의 목록이나 게임이 만든 항목이면 비었다. UE의 `HasEndPoint`·`GetEndPoint`와 같다.
+
+**AB5a3의 세부 — 옮기기.** `MoveToLocationTask::Start(ability, {.location, .seconds, .curves}, 함수(bool arrived))`는 몸 Actor를 정한 시간에 `location`(cm)으로 옮긴다. 뛰어들기, 끌려가기처럼 물리에 맡기지 않는 이동이다.
+
+- `curves`는 `Span<const TangentCurve>`이고 `Start` 안에서 베낀다. 시간의 비(0–1)를 옮긴 비로 바꾼다. 없으면 고르게, 하나면 세 축에 같이, 셋이면 X·Y·Z에 하나씩 쓴다. 다른 수면 `InvalidArgument`다. 커브의 값은 0과 1 밖이어도 되므로 지나쳤다가 돌아올 수 있다. 다만 시작과 끝의 높이가 같으면 Z 커브로도 솟지 않는다. UE도 같다.
+- 옮기는 동안 벽을 보지 않는다. 끝에서는 `Actor::TeleportTo`(PhysicsModule 5.6절)로 놓으므로, 그 자리가 막혔으면 가까운 빈자리에 선다. 회전은 바꾸지 않는다.
+- 몸이 `Character`면 옮기는 동안 이동 모드를 `Custom`으로 둔다. 중력과 입력이 끼어들지 않는다. task가 어떻게 끝나든 그때도 `Custom`이면 `Falling`으로 돌려놓는다. 다음 이동이 바닥을 찾아 걷기로 바꾼다. UE와 같다.
+- `arrived`는 끝에 놓았는지다. 빈자리가 없어서 놓지 못했거나, 옮기는 동안 몸이 사라지거나 바뀌었거나, 그 Actor를 옮길 수 없으면 거짓이다. UE는 몸이 사라지면 조용히 끝나고, 놓지 못했어도 도착했다고 알린다.
+- `seconds`는 게임 시간이다. 1ms보다 짧으면 1ms로 한다. 음수나 유한하지 않은 값이면 `InvalidArgument`, 몸이 없으면 `NotFound`다.
+- 네트워크에서 다른 쪽에 보이는 것은 AB9에서 본다.
 
 ## 7.3 대상 자료 — `AbilityTargetData`
 

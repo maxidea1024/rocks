@@ -8,6 +8,7 @@
 #include <Abilities/AbilitySystemComponent.generated.h>
 #include <Abilities/AbilitySystemComponent.h>
 #include <Abilities/AttributeKey.h>
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -95,9 +96,9 @@ struct AbilityScene {
     // 난수를 되풀이하기 위한 World의 seed다.
     static constexpr uint64 Seed = 20261224;
 
-    // outer는 World 바깥의 Subsystem을 찾는 길이다.
+    // outer는 World 바깥의 Subsystem을 찾는 길이다. withPhysics면 충돌과 겹침이 있는 World다.
     explicit AbilityScene(WorldKind kind = WorldKind::Game, bool withTags = true,
-                          OuterSubsystemLookup outer = {}) noexcept;
+                          OuterSubsystemLookup outer = {}, bool withPhysics = false) noexcept;
     ~AbilityScene();
 
     AbilityScene(const AbilityScene&) = delete;

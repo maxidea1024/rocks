@@ -20,6 +20,7 @@
 #include <Abilities/AbilityStartCause.h>
 #include <Abilities/AbilityTemplateLease.h>
 #include <Abilities/ConfirmAnswer.h>
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
@@ -165,6 +166,10 @@ public:
     // 확인을 기다리는 쪽에 답한다. 반환: 들은 수다. 오류: NotReady, 계산 안이면 Busy,
     // CapacityExceeded.
     Result<uint32> Answer(ConfirmAnswer answer) noexcept;
+
+    // instance가 지금 Actor를 만들 수 있는지다. OnActivate부터 OnEnd까지다. 오류: NotReady, 계산
+    // 안이면 Busy, 권한이 없으면 WrongContext.
+    Result<void> CheckSpawn(const AbilityInstance& instance) const noexcept;
 
     // --- 입력(6.7절) ---
 

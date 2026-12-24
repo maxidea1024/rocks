@@ -9,6 +9,7 @@
 #include <Abilities/Ability.h>
 #include <Abilities/AbilitySystemComponent.h>
 #include <Abilities/AbilityTask.h>
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <GameplayTasks/GameplayTask.h>
@@ -39,6 +40,19 @@ Result<void> AbilityList::CheckTask(const AbilityInstance* instance) noexcept {
     return instance != nullptr && instance->phase == Phase::Running
                ? Result<void>::Success()
                : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+Result<void> AbilityList::CheckSpawn(const AbilityInstance& instance) const noexcept {
+    if (AttributeSolver::IsSolving()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (!instance.commits) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return HasAuthority() ? Result<void>::Success()
+                          : Result<void>::Failure(ErrorCode::WrongContext);
 }
 
 Result<void> AbilityList::StartTask(AbilityInstance& instance,

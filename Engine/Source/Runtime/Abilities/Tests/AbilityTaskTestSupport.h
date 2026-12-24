@@ -19,7 +19,8 @@ namespace rocks::ability_test {
 struct AbilityTaskScene : AbilityListScene {
     static constexpr usize NoteBytes = 256;
 
-    AbilityTaskScene() noexcept {
+    explicit AbilityTaskScene(bool withPhysics = false) noexcept
+        : AbilityListScene(WorldKind::Game, withPhysics) {
         const ObjectHandle definition = Definition();
         Edit(definition).retrigger = true;
         ability = Give(definition);

@@ -8,13 +8,17 @@
 #include <Abilities/AbilityFailure.h>
 #include <Abilities/AbilityHandle.h>
 #include <Abilities/AbilityTargetData.h>
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/Transform.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Core/Traits.h>
 #include <GameplayTasks/IGameplayTaskOwner.h>
 #include <Meta/Annotations.h>
+#include <Object/ClassRef.h>
 #include <Object/Object.h>
 #include <Object/ObjectHandle.h>
 
@@ -22,6 +26,7 @@ namespace rocks {
 
 class AbilitySystemComponent;
 class AbilityTask;
+class Actor;
 struct AbilityDefinitionTemplate;
 struct AbilityTargetFilter;
 
@@ -195,6 +200,35 @@ public:
     Result<AbilityTargetData> FilterTargets(const AbilityTargetData& data,
                                             const AbilityTargetFilter& filter) const noexcept;
 
+    // type의 Actor를 at에 만든다(UE UAbilityTask_SpawnActor — 7.2절). 소유자는 OwnerActor, 원인은
+    // AvatarActor다. prepare(ObjectHandle) → Result<void>는 만든 뒤 OnAwake 전에 부른다. 투사체의
+    // 속도처럼 시작할 때 볼 값을 채우는 자리다. 실패를 돌려주면 그 Actor를 없앤다. 만든 Actor는
+    // 능력이 끝나도 남는다.
+    //
+    // 사용 예:
+    //   auto shot = SpawnActor(ClassRef<Actor>::Of<Arrow>(), muzzle, [&](ObjectHandle arrow)
+    //   noexcept {
+    //       return world.With<Arrow>(arrow, [&](Arrow& value) noexcept { value.Load(damage); });
+    //   });
+    //
+    // OnActivate부터 OnEnd가 돌아올 때까지만 듣고, 그 밖에는 NotReady다. 오류: 크기 계산 안이면
+    // Busy, 권한이 없는 쪽이면 WrongContext, type이 비었거나 Actor가 아니면 InvalidArgument,
+    // 등록되지 않은 클래스면 NotFound, prepare의 오류, World::SpawnActor의 오류. 만드는 동안 부른
+    // 게임 코드가 이 능력을 끝낼 수 있다.
+    template <class Call>
+    Result<ObjectHandle> SpawnActor(ClassRef<Actor> type, const Transform& at,
+                                    Call&& prepare) noexcept {
+        using Target = RemoveReferenceT<Call>;
+        return SpawnActorThrough(type, at, const_cast<void*>(static_cast<const void*>(&prepare)),
+                                 [](void* target, ObjectHandle actor) noexcept -> Result<void> {
+                                     return (*static_cast<Target*>(target))(actor);
+                                 });
+    }
+
+    Result<ObjectHandle> SpawnActor(ClassRef<Actor> type, const Transform& at) noexcept {
+        return SpawnActorThrough(type, at, nullptr, nullptr);
+    }
+
     // 이름이 state인 상태(AbilityStateTask)를 모두 끝낸다(UE EndAbilityState). 상태의 함수가
     // Ended를 받는다. 반환: 끝낸 수다. 오류: 돌고 있지 않으면 NotReady, 빈 이름이면
     // InvalidArgument, 크기 계산 안이면 Busy, 상태의 함수가 서로를 너무 깊이 끝내면
@@ -247,6 +281,11 @@ public:
 private:
     friend class detail::AbilityList;
     friend class AbilityTask;
+
+    using PrepareActor = Result<void> (*)(void* target, ObjectHandle actor) noexcept;
+
+    Result<ObjectHandle> SpawnActorThrough(ClassRef<Actor> type, const Transform& at, void* target,
+                                           PrepareActor prepare) noexcept;
 
     // 컴포넌트가 이 객체를 갖는 동안만 있다.
     ROCKS_NATIVE() detail::AbilityInstance* instance_ = nullptr;
