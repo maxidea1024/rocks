@@ -26,6 +26,14 @@ bool HasCueSocket(World& world, ObjectHandle component, StringView socket) noexc
 // socket의 월드 자리다. socket이 비면 scene의 자리다. 크기가 0이거나 비틀려 Transform 하나로 정확히
 // 쓸 수 없으면 위치는 맞고 회전과 크기는 성분별로 합친 값이다.
 Transform CueTransformOf(const SceneComponent& scene, StringView socket) noexcept {
+    // socket의 이름을 보지 않는 컴포넌트가 있다. SpringArmComponent는 늘 팔 끝이라고 답한다.
+    if (socket.IsEmpty()) {
+        const auto own = scene.TryWorldTransform();
+        return own ? own.Value()
+                   : Transform(scene.WorldQuaternion(), scene.WorldLocation(),
+                               scene.WorldScale3D());
+    }
+
     if (const auto exact = scene.GetSocketTransform(socket, TransformSpace::World)) {
         return exact.Value();
     }
@@ -143,7 +151,9 @@ FoundCuePlace FindCuePlace(World& world, const QueuedAbilityCue& cue,
         place.keepsScale = true;
     }
 
-    if (attaches) {
+    // 크기가 0인 연출은 붙으면서 자리를 지킬 수 없다. 그 자리에 놓아둔다.
+    const Vec3d& scale = place.transform.scale;
+    if (attaches && scale.x != 0.0 && scale.y != 0.0 && scale.z != 0.0) {
         const CueParent parent = FindCueParent(world, component, hasSocket ? socket : StringView());
         place.parent = parent.component;
         place.socket = parent.socket;

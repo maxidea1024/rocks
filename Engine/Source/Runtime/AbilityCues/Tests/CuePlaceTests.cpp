@@ -143,6 +143,15 @@ TEST(CuePlace_AttachesWhereItCanStay) {
     CHECK(scene.Plays() && scene.PlayedAt(Here) && scene.place.parent.IsNull());
 }
 
+// socket을 적지 않으면 컴포넌트 자신의 자리다. 스프링 암의 팔 끝이 아니다.
+TEST(CuePlace_UsesTheComponentWithoutASocket) {
+    PlaceScene scene;
+    scene.Begin();
+    AbilityCueParameters parameters;
+    parameters.attachComponent = scene.AddSocket();
+    CHECK(scene.Plays(parameters) && scene.PlayedAt(Here));
+}
+
 TEST(CuePlace_AttachesToTheTarget) {
     PlaceScene scene;
     CuePlacement& placement = scene.Edit().placement;

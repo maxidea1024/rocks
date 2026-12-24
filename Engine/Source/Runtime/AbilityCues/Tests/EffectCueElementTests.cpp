@@ -357,8 +357,7 @@ TEST(EffectCue_LeavesNothingItCannotRun) {
     for (const List list : {List::Executed, List::Loop}) {
         EffectCueScene test(list, {.loads = true});
         test.Open();
-        // Plume이 까닭을 남긴다.
-        const AbilityLogs logs;
+        AbilityLogs logs;
         if (list == List::Loop) {
             (void)test.scene.Start(test.component, Heavy);
         } else {
@@ -369,6 +368,10 @@ TEST(EffectCue_LeavesNothingItCannotRun) {
         test.scene.Settle();
         REQUIRE(test.Frames(CleanupFrames));
         CHECK(test.Effect().IsNull());
+        // 만들어 보기는 했다. Plume이 까닭을 남긴다.
+        (void)logs.logs.Pump();
+        CHECK(
+            StringView(logs.sink.last).Contains("failed to load", StringComparison::CaseSensitive));
     }
 }
 
@@ -384,6 +387,30 @@ TEST(EffectCue_PlaysOnAFlatTarget) {
     const ObjectHandle effect = test.Effect();
     REQUIRE(!effect.IsNull());
     CHECK(test.Get(effect).Parent().IsNull());
+}
+
+// 크기를 물려받는 연출도 납작한 컴포넌트에 낸다. 뿌리는 멀쩡해도 크기가 0이라 붙지 않는다.
+TEST(EffectCue_PlaysOnAFlatPart) {
+    for (const bool keepsScale : {false, true}) {
+        EffectCueScene test(List::Loop);
+        CuePlacement& placement = test.scene.assets.EditCue(test.cue).placement;
+        placement.attach = CueAttach::Target;
+        placement.overrideScale = keepsScale;
+        test.Open();
+        World& world = *test.scene.world.world;
+        const ObjectHandle root = test.scene.world.Get<Actor>(test.actor).RootComponent();
+        const auto part = world.AddComponent<SceneComponent>(test.actor);
+        REQUIRE(part);
+        SceneComponent& flat = test.scene.world.Get<SceneComponent>(part.Value());
+        REQUIRE(flat.AttachTo(root) && flat.SetRelativeScale(Vec3d(1.0, 1.0, 0.0)));
+        AbilityCueParameters parameters;
+        parameters.attachComponent = part.Value();
+        (void)test.scene.Start(test.component, Heavy, parameters);
+        REQUIRE(test.Frame());
+        const ObjectHandle effect = test.Effect();
+        REQUIRE(!effect.IsNull());
+        CHECK(test.Get(effect).Parent() == (keepsScale ? root : ObjectHandle()));
+    }
 }
 
 // 읽은 뒤 언어를 바꿔도 읽은 판을 낸다.

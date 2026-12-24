@@ -159,6 +159,21 @@ TEST(TargetTraceActor_PicksTheFirstThatPasses) {
     CHECK(scene.ChosenHit()->actor.IsNull() && scene.HitNear(Vec3d(290.0, 0.0, 0.0)));
 }
 
+// 떠나기로 한 것은 body가 남아 있어도 맞지 않는다. 겹겹이 있어도 그 뒤를 본다.
+TEST(TargetTraceActor_LooksPastWhatIsLeaving) {
+    TargetScene scene;
+    (void)scene.EmbodyBox();
+    const Vec3d half(10.0, 10.0, 10.0);
+    const ObjectHandle first = scene.Blocker(Vec3d(100.0, 0.0, 0.0), half);
+    const ObjectHandle second = scene.Blocker(Vec3d(200.0, 0.0, 0.0), half);
+    const ObjectHandle wall = scene.Blocker(Vec3d(300.0, 0.0, 0.0), half);
+    REQUIRE(scene.TheWorld().DestroyActor(first) && scene.TheWorld().DestroyActor(second));
+    REQUIRE(scene.TheWorld().IsDestroyRequested(first));
+    REQUIRE(scene.Trace() == ErrorCode::None);
+    REQUIRE(scene.ChosenHit() != nullptr);
+    CHECK(scene.ChosenHit()->actor == wall);
+}
+
 TEST(TargetTraceActor_CanInsistOnAHit) {
     TargetScene scene;
     (void)scene.EmbodyBox();

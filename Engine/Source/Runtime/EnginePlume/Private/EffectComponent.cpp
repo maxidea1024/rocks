@@ -667,7 +667,8 @@ void EffectComponent::DestroyInstance() noexcept {
 }
 
 void EffectComponent::DestroyIfUnplayable() noexcept {
-    if (!autoDestroy || !HasWorld()) {
+    // 편집하는 레벨에 놓은 이펙트는 시스템이 깨졌어도 지우지 않는다. 고치면 다시 쓴다.
+    if (!autoDestroy || !HasWorld() || GetWorld().Kind() == WorldKind::Editor) {
         return;
     }
 
