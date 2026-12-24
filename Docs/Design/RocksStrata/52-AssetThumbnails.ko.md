@@ -1,6 +1,6 @@
 # Rocks Strata — 52. 에셋 썸네일(ST8b 상세 설계)
 
-개정 13(2026-12-23 — ST8b5e 레벨, ST8b5d 리뷰 반영). [22장](22-AssetBrowser.ko.md) Asset Browser의 타일, 에셋 선택기, Inspector 에셋 칸이 함께 쓰는 썸네일의 기준이다. 선행 요청 SP-RN4(썸네일 렌더와 캐시)를 이 장이 대신한다. 새 렌더 요청은 없다. 장면은 [48장](48-AssetPreview.ko.md) 미리보기 바탕을, 텍스처는 [텍스처 편집기](../TextureEditor.ko.md)의 그리기 길을 쓴다.
+개정 14(2026-12-24 — 아래 줄 요소의 자리). [22장](22-AssetBrowser.ko.md) Asset Browser의 타일, 에셋 선택기, Inspector 에셋 칸이 함께 쓰는 썸네일의 기준이다. 선행 요청 SP-RN4(썸네일 렌더와 캐시)를 이 장이 대신한다. 새 렌더 요청은 없다. 장면은 [48장](48-AssetPreview.ko.md) 미리보기 바탕을, 텍스처는 [텍스처 편집기](../TextureEditor.ko.md)의 그리기 길을 쓴다.
 
 ## 52. 에셋 썸네일
 
@@ -115,7 +115,7 @@ AssetThumbnailService (EditorFramework, 셸이 하나 가짐)
 **9. 파일 정리.** 폴더가 512 MB를 넘으면 오래 쓰지 않은 것부터 지운다. 첫 그림을 읽은 뒤 맡긴 일이 없을 때 워커가 한 번 한다. 처음 여는 폴더의 그림이 정리를 기다리지 않는다.
 
 **10. Inspector 에셋 칸.** 에셋을 고르는 모든 칸(필드 값 칸과 공개 에셋 칸 `InspectorObjectEntryBox`)이 같은 모양이다(UE `SPropertyEditorAsset`).
-- 왼쪽이 48픽셀 썸네일이다. 오른쪽 위가 이름 콤보이고, 그 아래가 Use Selected·Browse 단추다. 칸을 만든 쪽이 준 요소(`customContent`)는 단추 아래에 둔다.
+- 왼쪽이 48픽셀 썸네일이다. 오른쪽 위가 이름 콤보이고, 그 아래가 Use Selected·Browse 단추다. 칸을 만든 쪽이 준 요소(`customContent`)는 칸 전체 아래에 온 폭으로 둔다. UE는 단추 아래에 두지만, 좁은 패널에서는 썸네일이 차지한 만큼 슬롯 이름이 잘린다.
 - 바탕은 Recessed, 테두리는 InputOutline이고 마우스를 올리면 Hover2다. 두 번 누르면 메뉴의 Edit와 같이 그 에셋을 연다.
 - 값이 없거나 대상마다 다르면 빈 바탕이다. 그림이 없는 종류는 종류 그림이다.
 - 문맥(`InspectorAssetContext::thumbnails`)에 서비스가 없으면 콤보와 단추가 한 줄이다.
@@ -214,3 +214,4 @@ AssetThumbnailService (EditorFramework, 셸이 하나 가짐)
 | 11 | 2026-12-23 | ST8b5c 리뷰 반영(7, STD348): 옮기기 전에 읽기를 멈춤, 옮긴 뒤 다시 해 보기, 도는 계산은 차례를 넘기지 않음, 저장하지 않은 패키지의 그림은 메모리에만 |
 | 12 | 2026-12-23 | ST8b5d 구현 세부: 스켈레톤과 애니메이션(14), Prefab(15), 열쇠에 넣는 대신 놓을 에셋과 Soft 의존(2) |
 | 13 | 2026-12-23 | ST8b5e 구현 세부: 레벨(16)과 찍어 두는 그림(2). 글꼴과 Plume은 그 에셋이 생긴 뒤(ST8b6)로 옮김. ST8b5d 리뷰 반영: 무대에서 거둔 Actor의 파괴 정리(3), morph 가중치(14), Soft 의존의 까닭과 leader(15) |
+| 14 | 2026-12-24 | 화면 확인 반영(10): `customContent`를 단추 아래에서 칸 전체 아래로 옮김 |

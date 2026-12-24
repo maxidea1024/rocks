@@ -193,6 +193,8 @@
     {symbol: "InputChordValue", name: "keyName", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "InspectorAssetChoice", name: "displayName", reason: "value text (asset name, as the UE asset picker shows it), not a fixed label"},
     {symbol: "InspectorAssetChoice", name: "path", reason: "path or URL, not translated"},
+    {symbol: "InspectorAssetReferenceArgs", name: "assetMember", reason: "identifier (reflected member name), not shown as text"},
+    {symbol: "InspectorAssetReferenceArgs", name: "classMember", reason: "identifier (reflected member name), not shown as text"},
     {symbol: "InspectorClassLayouts::Register", name: "owner", reason: "identifier (owner module name for unregistering), not shown as text"},
     {symbol: "InspectorClassLayouts::UnregisterOwner", name: "owner", reason: "identifier (owner module name for unregistering), not shown as text"},
     {symbol: "InspectorCustomGroup", name: "tag", reason: "identifier (custom row tag for persistence; the row shows its name Text), not shown as text"},

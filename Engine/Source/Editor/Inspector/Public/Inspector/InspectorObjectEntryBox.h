@@ -26,8 +26,7 @@ class InspectorAssetMenu;
 // - allowClear: 거짓이면 Clear 항목이 없다(UE AllowClear).
 // - enabled: 켜짐 getter다(비면 참). 꺼지면 콤보·Use Selected를 끄고 Browse는 둔다(Refresh 때).
 //   쓰기는 늘 getter를 다시 묻는다 — 꺼졌으면 Warning만 남기고 onChanged를 부르지 않는다.
-// - customContent: 칸 아래 줄 요소다(UE CustomContentSlot — 없으면 줄 없음). 썸네일이 있으면
-//   썸네일 오른쪽의 단추 아래다.
+// - customContent: 칸 아래 줄 요소다(UE CustomContentSlot — 없으면 줄 없음). 칸 폭을 다 쓴다.
 struct InspectorObjectEntryArgs {
     TypeId allowedType{};
     Delegate<ObjectHandle()> current{};

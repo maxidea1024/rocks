@@ -172,17 +172,7 @@ Result<void> InspectorAssetLine::PlaceBesideThumbnail(Allocator& allocator) noex
                                                        .alignment = ui::StackAlignment::Center});
     }
 
-    if (built) {
-        side_ = Move(side.Value());
-    }
-
     return built;
-}
-
-Result<void> InspectorAssetLine::AddContent(const SharedPtr<ui::Element>& content,
-                                            float gap) noexcept {
-    return side_ ? side_->TryAddSlot(content, ui::StackSlot{.before = gap})
-                 : Result<void>::Failure(ErrorCode::Unsupported);
 }
 
 void InspectorAssetLine::SyncEnabled() noexcept {

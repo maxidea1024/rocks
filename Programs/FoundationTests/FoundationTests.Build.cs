@@ -273,8 +273,9 @@ public abstract class TestsModule : ModuleRules
         // The Inspector row tests show the world fixture components in an editor world document (Docs/Design/RocksStrata section 29.5); the asset reference
         // tests pick editable fixture assets from an editor asset session (section 29.8, ST6b3d detail 5). The World Settings panel tests
         // (section 41.3) open levels with the EditorBackend level session test support. The component catalog tests list the mesh component
-        // types (WorldIntegration, section 47.6.1).
-        ["Inspector"] = ["WorldTestFixtures", "AssetTestFixtures", "Curves", "WorldIntegration"],
+        // types (WorldIntegration, section 47.6.1). The asset cell thumbnail tests fill raster images through the thumbnail test support
+        // (section 52.6).
+        ["Inspector"] = ["WorldTestFixtures", "AssetTestFixtures", "Curves", "WorldIntegration", "RasterCodec"],
         // The placement catalog tests list the world, gameplay and navigation actor types and the world fixture placement actors
         // (Docs/Design/RocksStrata section 36.4); the level viewport panel tests open a level in the editor asset session scene
         // (EditorBackend/Tests/EditorAssetSessionTestSupport.h — Docs/Design/RocksStrata section 37.12). The Shapes placement tests
@@ -573,6 +574,9 @@ public abstract class TestsModule : ModuleRules
         ["StaticLightingCook"] = ["AssetRuntime"],
         ["Ignis"] = ["AssetRuntime"],
         ["PlumeCook"] = ["AssetRuntime"],
+        // AssetThumbnailKey.h, AssetThumbnailStore.h: the asset cell thumbnail tests run the thumbnail service on the in-memory store of
+        // the EditorFramework thumbnail tests (Docs/Design/RocksStrata section 52.6).
+        ["Inspector"] = ["EditorFramework"],
         // LevelGraphTestAccess.h: the level body tests build level graphs the World edit path rejects (Docs/Design/LevelScript section 11.8).
         ["LevelAssets"] = ["World"],
         // VirtualMemoryTestAccess.h: the access overlap checker tests drive the virtual memory backend.

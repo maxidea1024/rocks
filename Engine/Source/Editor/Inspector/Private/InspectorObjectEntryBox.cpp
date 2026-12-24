@@ -123,9 +123,8 @@ InspectorObjectEntryBox::Make(Allocator& allocator, const InspectorRowUi& ui,
     self.menu_ = Move(parts.Value().menu);
     self.line_ = Move(parts.Value().line);
     auto built = self.TryAddChild(self.line_);
-    if (built && content && self.line_->Thumbnail() != nullptr) {
-        built = self.line_->AddContent(content, EntryContentGap);
-    } else if (built && content) {
+    // 썸네일이 있어도 칸 폭을 다 쓴다. 썸네일 오른쪽에 두면(UE) 기본 창 폭에서 이름 칸이 잘린다.
+    if (built && content) {
         built = self.TryAddChild(content);
         if (built) {
             built = self.SetSlotBefore(*content, EntryContentGap);

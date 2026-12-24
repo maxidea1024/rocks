@@ -35,9 +35,8 @@ constexpr usize LineChild = 0;
 // 서비스가 있는 줄은 썸네일과 오른쪽 세로 줄이고, 없는 줄은 콤보와 단추 둘이다.
 constexpr usize ThumbnailLineChildren = 2;
 constexpr usize PlainLineChildren = 3;
-// 세로 줄은 콤보, 단추 줄, customContent다.
-constexpr usize SideChild = 1;
-constexpr usize SideContentChild = 2;
+// customContent는 에셋 줄 아래의 자식이다.
+constexpr usize ContentChild = 1;
 constexpr uint8 SingleClick = 1;
 constexpr uint8 DoubleClick = 2;
 
@@ -169,7 +168,7 @@ TEST(InspectorAssetThumbnail_DoubleClickOpensAsset) {
     CHECK(bench.opened == FixedId(AxleId));
 }
 
-// customContent는 썸네일이 있으면 단추 아래이고, 없으면 칸 아래 줄이다.
+// customContent는 썸네일이 있든 없든 칸 아래 줄이다.
 TEST(InspectorAssetThumbnail_PlacesCustomContent) {
     CellBench bench;
     REQUIRE(bench.ready);
@@ -181,22 +180,21 @@ TEST(InspectorAssetThumbnail_PlacesCustomContent) {
     const SharedPtr<InspectorObjectEntryBox> withPicture =
         bench.MakeBox(bench.rig.service.Get(), beside.Value());
     REQUIRE(withPicture);
-    CHECK(withPicture->ChildCount() == 1u);
+    REQUIRE(withPicture->ChildCount() == ContentChild + 1);
+    CHECK(withPicture->ChildAt(ContentChild) == beside.Value().Get());
     InspectorAssetLine* line = LineOf(*withPicture);
     REQUIRE(line != nullptr);
-    auto* side = ui::ElementCast<ui::StackPanel>(line->ChildAt(SideChild));
-    REQUIRE(side != nullptr);
-    REQUIRE(side->ChildCount() == SideContentChild + 1);
-    CHECK(side->ChildAt(SideContentChild) == beside.Value().Get());
+    CHECK(line->Thumbnail() != nullptr);
+    CHECK(line->ChildCount() == ThumbnailLineChildren);
 
     const SharedPtr<InspectorObjectEntryBox> plain = bench.MakeBox(nullptr, below.Value());
     REQUIRE(plain);
-    CHECK(plain->ChildCount() == 2u);
+    REQUIRE(plain->ChildCount() == ContentChild + 1);
+    CHECK(plain->ChildAt(ContentChild) == below.Value().Get());
     line = LineOf(*plain);
     REQUIRE(line != nullptr);
     CHECK(line->Thumbnail() == nullptr);
     CHECK(line->ChildCount() == PlainLineChildren);
-    CHECK(line->AddContent(beside.Value(), 0.0f).Error() == ErrorCode::Unsupported);
 }
 
 } // namespace inspector_asset_thumbnail_tests_file

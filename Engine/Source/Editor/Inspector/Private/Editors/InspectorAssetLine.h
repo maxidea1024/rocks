@@ -48,10 +48,6 @@ public:
     // UE와 같다), 찾아가기는 값이 있을 때만 켬. 오류: 짓지 않은 칸 NotReady, 글 셰이핑 오류.
     Result<void> Refresh() noexcept;
 
-    // 썸네일이 있는 칸의 단추 아래에 content를 둔다(UE CustomContentSlot). 오류: 썸네일 없음
-    // Unsupported, 할당 실패.
-    Result<void> AddContent(const SharedPtr<ui::Element>& content, float gap) noexcept;
-
     // 칸의 부품이다(시험). 썸네일은 서비스가 없으면 null이다.
     InspectorAssetCombo* Combo() const noexcept {
         return combo_.Get();
@@ -81,8 +77,6 @@ private:
     SharedPtr<InspectorAssetCombo> combo_;
     SharedPtr<ui::Button> use_;
     SharedPtr<ui::Button> browse_;
-    // 썸네일 오른쪽의 세로 줄이다.
-    SharedPtr<ui::StackPanel> side_;
     // 놓을 수 있는지를 칸에 겹쳐 보인다.
     EditorDropHint hint_;
 };
