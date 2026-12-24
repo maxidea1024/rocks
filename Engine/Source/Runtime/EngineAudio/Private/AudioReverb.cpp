@@ -86,18 +86,6 @@ AudioDeviceContext::ClampReverb(audio::ReverbEffectParams value) noexcept {
     return value;
 }
 
-bool AudioDeviceContext::SameReverb(const audio::ReverbEffectParams& a,
-                                    const audio::ReverbEffectParams& b) noexcept {
-    return a.bypassEarlyReflections == b.bypassEarlyReflections &&
-           a.reflectionsDelay == b.reflectionsDelay && a.gainHf == b.gainHf &&
-           a.reflectionsGain == b.reflectionsGain &&
-           a.bypassLateReflections == b.bypassLateReflections && a.lateDelay == b.lateDelay &&
-           a.decayTime == b.decayTime && a.density == b.density && a.diffusion == b.diffusion &&
-           a.airAbsorptionGainHf == b.airAbsorptionGainHf && a.decayHfRatio == b.decayHfRatio &&
-           a.lateGain == b.lateGain && a.gain == b.gain && a.wetLevel == b.wetLevel &&
-           a.dryLevel == b.dryLevel && a.bypass == b.bypass && a.quad == b.quad;
-}
-
 Result<void> AudioDeviceContext::RegisterReverbReturn() noexcept {
     // 엔진 리버브 버스(UE 마스터 리버브 submix — 부모 Main, background mute 참)다. 효과는 plate
     // 리버브 하나이고 참조 하나를 영구히 쥔다(3.48.3절).
@@ -341,7 +329,7 @@ void AudioDeviceContext::UpdateReverb(uint64 now) noexcept {
     // convolution은 wet만 비교·게시한다(3.56.6절).
     const bool changed = !reverbPublishedValid_ || reverbPublishedKind_ != reverbKind_ ||
                          (convolution ? published.wetLevel != reverbPublished_.wetLevel
-                                      : !SameReverb(published, reverbPublished_));
+                                      : !(published == reverbPublished_));
     if (handle.IsValid() && changed) {
         audio::AudioEffectParams params;
         if (convolution) {

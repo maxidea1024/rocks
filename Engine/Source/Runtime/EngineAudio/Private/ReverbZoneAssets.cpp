@@ -69,6 +69,41 @@ Result<Array<T>> CloneList(Span<const T> values, Allocator& allocator) noexcept 
     return Made::Success(Move(copies));
 }
 
+bool SameEntry(const ZoneBusOverride& a, const ZoneBusOverride& b) noexcept {
+    if (a.crossfadeTime != b.crossfadeTime || !(a.bus == b.bus) ||
+        a.effects.Size() != b.effects.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < a.effects.Size(); ++index) {
+        if (!(a.effects[index] == b.effects[index])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool SameEntry(const ZoneBusSend& a, const ZoneBusSend& b) noexcept {
+    return a.listenerInside == b.listenerInside && a.bus == b.bus && a.levelCurve == b.levelCurve &&
+           static_cast<const MixBusSendSettings&>(a) == b;
+}
+
+template <class T>
+bool SameList(Span<const T> a, Span<const T> b) noexcept {
+    if (a.Size() != b.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < a.Size(); ++index) {
+        if (!SameEntry(a[index], b[index])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // 준비된 값을 컴포넌트에 넣는다(실패면 Warning 뒤 빈 값). 컴포넌트가 사라졌으면 할 일이 없다.
 template <class Value, class Apply>
 void Deliver(const ComponentAssetReady& ready, Result<Value> value, Apply apply) noexcept {
@@ -137,6 +172,7 @@ Result<void> ReverbZoneComponent::OnRegister() noexcept {
     RequestPreset();
     RequestBusOverrides();
     RequestBusSends();
+    awaitingFirstLoad_ = true;
     return Result<void>::Success();
 }
 
@@ -167,6 +203,7 @@ void ReverbZoneComponent::OnUnregister() noexcept {
         sendsFromAssets_ = false;
     }
 
+    awaitingFirstLoad_ = false;
     // 마지막으로 낸 값도 에셋에서 온 참조를 쥔다.
     sent_ = ReverbZoneValue{};
     SceneComponent::OnUnregister();
@@ -174,7 +211,7 @@ void ReverbZoneComponent::OnUnregister() noexcept {
 
 Result<void>
 ReverbZoneComponent::SetPresetAsset(const SoftObjectRef<ReverbPreset>& preset) noexcept {
-    if (presetAsset_ == preset && presetFromAsset_) {
+    if (presetAsset_ == preset && (presetFromAsset_ || IsAudioAssetLoading(*this, PresetSlot))) {
         return Result<void>::Success();
     }
 
@@ -197,6 +234,12 @@ ReverbZoneComponent::SetBusOverrideAssets(Span<const ZoneBusOverride> overrides)
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
+    // 같은 목록이면 다시 로드하지 않는다. 효과 사슬이 새로 만들어지면 crossfade가 다시 들린다.
+    if ((overridesFromAssets_ || AreBusOverridesLoading()) &&
+        SameList(BusOverrideAssets(), overrides)) {
+        return Result<void>::Success();
+    }
+
     auto copies = CloneList(overrides, *allocator_);
     if (!copies) {
         return Result<void>::Failure(copies.Error());
@@ -212,6 +255,10 @@ Result<void> ReverbZoneComponent::SetBusSendAssets(Span<const ZoneBusSend> sends
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
+    if ((sendsFromAssets_ || AreBusSendsLoading()) && SameList(BusSendAssets(), sends)) {
+        return Result<void>::Success();
+    }
+
     auto copies = CloneList(sends, *allocator_);
     if (!copies) {
         return Result<void>::Failure(copies.Error());
@@ -225,6 +272,11 @@ Result<void> ReverbZoneComponent::SetBusSendAssets(Span<const ZoneBusSend> sends
 bool ReverbZoneComponent::IsAssetLoadPending() const noexcept {
     return IsAudioAssetLoading(*this, PresetSlot) || AreBusOverridesLoading() ||
            AreBusSendsLoading();
+}
+
+bool ReverbZoneComponent::AwaitsFirstLoad() noexcept {
+    awaitingFirstLoad_ = awaitingFirstLoad_ && IsAssetLoadPending();
+    return awaitingFirstLoad_;
 }
 
 bool ReverbZoneComponent::AreBusOverridesLoading() const noexcept {

@@ -131,6 +131,8 @@ void ReverbZoneComponent::Unregister() noexcept {
 }
 
 Result<void> ReverbZoneComponent::RefreshZone() noexcept {
+    // 등록하지 않을 때도 첫 로드가 끝났음은 기록한다.
+    const bool awaitingLoad = AwaitsFirstLoad();
     AudioWorldSubsystem* audio = Subsystem();
     if (audio == nullptr || !HasSystemState(SystemStateKind::Audio)) {
         return Result<void>::Success();
@@ -143,7 +145,7 @@ Result<void> ReverbZoneComponent::RefreshZone() noexcept {
     }
 
     // 첫 로드가 끝나기 전의 반쪽 값은 등록하지 않는다(3.63.9절).
-    if (zone_ == 0 && IsAssetLoadPending()) {
+    if (awaitingLoad) {
         return Result<void>::Success();
     }
 
@@ -195,7 +197,7 @@ Result<void> ReverbZoneComponent::CreateSystemState(SystemStateKind kind) noexce
     zone_ = 0;
     VolumeShape shape;
     AudioWorldSubsystem* audio = Subsystem();
-    if (audio == nullptr || !zoneEnabled || !TryParentShape(shape) || IsAssetLoadPending()) {
+    if (audio == nullptr || !zoneEnabled || !TryParentShape(shape) || AwaitsFirstLoad()) {
         return Result<void>::Success();
     }
 

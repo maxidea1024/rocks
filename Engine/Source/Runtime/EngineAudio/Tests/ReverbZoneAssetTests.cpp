@@ -40,12 +40,15 @@ constexpr uint64 LimiterAsset = 5;
 constexpr uint64 BrokenLimiterAsset = 6;
 // 어디서나 1인 곡선이다.
 constexpr uint64 CurveAsset1 = 7;
-constexpr uint64 LastAsset = CurveAsset1;
+// LimiterAsset보다 문턱이 낮다.
+constexpr uint64 LowLimiterAsset = 8;
+constexpr uint64 LastAsset = LowLimiterAsset;
 constexpr double ZoneHalfExtent = 500.0;
 constexpr double FarAway = 2000.0;
 constexpr float WideInnerRadius = 100000.0f;
 constexpr float SourceLevel = 0.2f;
 constexpr float LimiterThresholdDb = -30.0f;
+constexpr float LowLimiterThresholdDb = -40.0f;
 constexpr float SendFactor = 2.0f;
 constexpr uint64 CategoryKey = 0xC302;
 // 영역 slot 범위에서 첫 효과 교체 버스와 첫 send 버스의 자리다.
@@ -70,6 +73,11 @@ struct ZoneScene : engine_audio_test::CookedAudioScene {
                                          [](FloatCurveAsset& asset) noexcept {
                                              (void)asset.curve.TryAddKey(0.0f, 1.0f);
                                          }) &&
+               AddAsset<BusDynamicsPreset>(LowLimiterAsset,
+                                           [](BusDynamicsPreset& preset) noexcept {
+                                               MakeLimiter(preset);
+                                               preset.thresholdDb = LowLimiterThresholdDb;
+                                           }) &&
                StartWorld("ReverbZoneAssets", LastAsset) && MuteDefaultReverb();
     }
 
@@ -367,6 +375,107 @@ TEST(EngineAudioReverbZoneAsset_BusSends) {
     CHECK(SamePeak(scene.Peak(), outside * SendFactor));
 }
 
+// 효과 교체와 send만 있는 영역도 첫 로드를 기다린다. 로드하는 중에 파괴하면 요청을 놓는다.
+TEST(EngineAudioReverbZoneAsset_FirstLoadWaitsForLists) {
+    AssetEnv env;
+    ZoneScene scene(env);
+    REQUIRE(scene.Prepare());
+    const auto fill = [&](ReverbZoneComponent& value) noexcept {
+        const ZoneBusOverride overrides[] = {scene.Override(BusAsset, {LimiterAsset})};
+        const ZoneBusSend sends[] = {scene.Send(BusAsset)};
+        (void)value.SetBusOverrideAssets(overrides);
+        (void)value.SetBusSendAssets(sends);
+    };
+    const ObjectHandle dropped = scene.SpawnZone(fill);
+    REQUIRE(!dropped.IsNull());
+    CHECK(scene.Zone(dropped,
+                     [](ReverbZoneComponent& value) noexcept { return value.Destroy().IsOk(); }));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Loader().Stats().held == 0);
+    CHECK(scene.Loader().Stats().pending == 0);
+
+    const ObjectHandle zone = scene.SpawnZone(fill);
+    REQUIRE(!zone.IsNull());
+    CHECK(scene.ZoneId(zone) == 0);
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.ZoneId(zone) != 0);
+    CHECK(scene.Loader().Stats().held == 3);
+}
+
+// 첫 로드가 끝난 영역은 참조를 다시 로드하는 동안 꺼졌다 켜져도 옛 값으로 바로 돌아온다.
+TEST(EngineAudioReverbZoneAsset_ReregistersWhileReloading) {
+    AssetEnv env;
+    ZoneScene scene(env);
+    REQUIRE(scene.Prepare());
+    const ObjectHandle zone = scene.SpawnZone([&](ReverbZoneComponent& value) noexcept {
+        (void)value.SetPresetAsset(scene.Ref<ReverbPreset>(RoomAsset));
+    });
+    REQUIRE(!zone.IsNull() && scene.rig.Settle());
+    REQUIRE(scene.Listen(true));
+    const uint64 room = scene.PresetKey();
+    REQUIRE(room != 0);
+    CHECK(scene.Zone(zone, [&](ReverbZoneComponent& value) noexcept {
+        const bool changed = value.SetPresetAsset(scene.Ref<ReverbPreset>(HallAsset)).IsOk();
+        value.zoneEnabled = false;
+        const bool removed = value.RefreshZone().IsOk() && value.ZoneId() == 0;
+        value.zoneEnabled = true;
+        return changed && removed && value.RefreshZone().IsOk() && value.IsAssetLoadPending() &&
+               value.ZoneId() != 0;
+    }));
+    REQUIRE(scene.Listen(true));
+    CHECK(scene.PresetKey() == room);
+}
+
+// 같은 목록을 다시 넣으면 다시 로드하지 않는다(효과 사슬이 바뀌면 crossfade가 다시 들린다).
+TEST(EngineAudioReverbZoneAsset_SameListsKeepAssets) {
+    AssetEnv env;
+    ZoneScene scene(env);
+    REQUIRE(scene.Prepare());
+    const auto fill = [&](ReverbZoneComponent& value, float crossfade) noexcept {
+        ZoneBusOverride overrides[] = {scene.Override(BusAsset, {LimiterAsset})};
+        overrides[0].crossfadeTime = crossfade;
+        const ZoneBusSend sends[] = {scene.Send(BusAsset)};
+        return value.SetPresetAsset(scene.Ref<ReverbPreset>(RoomAsset)).IsOk() &&
+               value.SetBusOverrideAssets(overrides).IsOk() && value.SetBusSendAssets(sends).IsOk();
+    };
+    const ObjectHandle zone =
+        scene.SpawnZone([&](ReverbZoneComponent& value) noexcept { (void)fill(value, 0.0f); });
+    REQUIRE(!zone.IsNull());
+    const uint64 first = scene.Loader().Stats().requests;
+    CHECK(first == 4);
+    // 로드하는 동안에도 같다.
+    CHECK(scene.Zone(zone, [&](ReverbZoneComponent& value) noexcept { return fill(value, 0.0f); }));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Zone(zone, [&](ReverbZoneComponent& value) noexcept { return fill(value, 0.0f); }));
+    CHECK(scene.Loader().Stats().requests == first);
+    CHECK(scene.Zone(zone, [&](ReverbZoneComponent& value) noexcept { return fill(value, 0.5f); }));
+    CHECK(scene.Loader().Stats().requests == first + 2);
+}
+
+// 버스를 읽지 못한 항목만 빠진다. 같은 버스를 두 번 적으면 뒤의 것을 쓴다.
+TEST(EngineAudioReverbZoneAsset_FailedAndRepeatedBuses) {
+    AssetEnv env;
+    ZoneScene scene(env);
+    REQUIRE(scene.Prepare());
+    const ObjectHandle zone = scene.SpawnZone([&](ReverbZoneComponent& value) noexcept {
+        value.applyReverb = false;
+        // 프리셋 에셋은 버스가 아니다.
+        const ZoneBusOverride overrides[] = {scene.Override(RoomAsset, {LimiterAsset}),
+                                             scene.Override(BusAsset, {LimiterAsset}),
+                                             scene.Override(BusAsset, {LowLimiterAsset})};
+        const ZoneBusSend sends[] = {scene.Send(RoomAsset)};
+        (void)value.SetBusOverrideAssets(overrides);
+        (void)value.SetBusSendAssets(sends);
+    });
+    REQUIRE(!zone.IsNull() && scene.rig.Settle());
+    CHECK(scene.ZoneId(zone) != 0);
+    const MixBusRef bus = scene.LoadedBus(zone, OverrideBusSlot + 1);
+    REQUIRE(static_cast<bool>(bus));
+    REQUIRE(scene.PlayAmbient(bus));
+    REQUIRE(scene.Listen(true));
+    CHECK(SamePeak(scene.Peak(), audio::DecibelsToLinear(LowLimiterThresholdDb)));
+}
+
 // 목록 상한을 넘으면 거부하고 있던 목록을 둔다. 코드 값은 목록을 비운다.
 TEST(EngineAudioReverbZoneAsset_LimitsAndCodeValues) {
     AssetEnv env;
@@ -451,6 +560,35 @@ TEST(EngineAudioReverbZoneAsset_EditAndUndo) {
     REQUIRE(scene.rig.Settle());
     REQUIRE(scene.Listen(true));
     CHECK(scene.PresetKey() == room);
+
+    // send 목록도 같다: 원소의 값을 고치고, 되돌리면 옛 목록으로 돌아온다.
+    REQUIRE(scene.Zone(zone, [&](ReverbZoneComponent& value) noexcept {
+        const ZoneBusSend sends[] = {scene.Send(BusAsset)};
+        return value.SetBusSendAssets(sends).IsOk();
+    }));
+    REQUIRE(scene.rig.Settle());
+    REQUIRE(scene.PlayAmbient(MixBusRef{}));
+    REQUIRE(scene.Listen(true));
+    const float full = scene.Peak();
+    REQUIRE(ParsePropertyPath(type.Value(), StringView("busSends"), path));
+    const Guid sendsField = path.View().steps[0].fieldId;
+    DetachedValue beforeSends(world.Objects().ObjectAllocator());
+    REQUIRE(CaptureUndoValue(world.Objects(), world.Access(), zone, sendsField, beforeSends));
+    FieldValue half(env.allocator);
+    half.kind = ValueKind::Float32;
+    half.float32 = 0.5f;
+    REQUIRE(edit("busSends[0].level", half));
+    REQUIRE(scene.rig.Settle());
+    REQUIRE(scene.Listen(true));
+    CHECK(SamePeak(scene.Peak(), full * 1.5f / SendFactor));
+    const Guid sendsFields[] = {sendsField};
+    DetachedValue* const sendsBoxes[] = {&beforeSends};
+    const UndoTarget sendsUndo[] = {
+        {zone, Span<const Guid>(sendsFields, 1), Span<DetachedValue* const>(sendsBoxes, 1)}};
+    REQUIRE(ApplyUndo(world.Objects(), world.Access(), Span<const UndoTarget>(sendsUndo, 1)));
+    REQUIRE(scene.rig.Settle());
+    REQUIRE(scene.Listen(true));
+    CHECK(SamePeak(scene.Peak(), full));
 
     FieldValue off(env.allocator);
     off.kind = ValueKind::Bool;

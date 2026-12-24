@@ -131,6 +131,8 @@ struct ReverbEffectParams {
     float dryLevel = 0.0f;
     bool bypass = false;
     ReverbQuadBehavior quad = ReverbQuadBehavior::QuadMatched;
+
+    bool operator==(const ReverbEffectParams&) const noexcept = default;
 };
 
 // convolution 선형 이득의 상한이다(UE NormalizationVolumeDb·SurroundRearChannelBleedDb 상한 15 dB =

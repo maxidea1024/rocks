@@ -109,6 +109,27 @@ bool SamePeak(float actual, float expected) noexcept {
     return math::Abs(actual - expected) < Tolerance;
 }
 
+// 영역의 안팎 설정을 받는, 거리에 줄지 않는 도는 소리다.
+Result<SoundSourceRef> MakeAmbientSound(Allocator& allocator) noexcept {
+    auto category = SharedPtr<SoundCategoryChain>::TryMake(allocator);
+    if (!category) {
+        return Result<SoundSourceRef>::Failure(category.Error());
+    }
+
+    category.Value()->links[0].key = CategoryKey;
+    category.Value()->links[0].properties.applyAmbientVolumes = true;
+    category.Value()->links[0].properties.reverb = false;
+    category.Value()->depth = 1;
+    SoundAttenuation attenuation;
+    attenuation.shapeExtents.x = WideInnerRadius;
+    SoundPlayable playable;
+    playable.pcm = MakeConstantPcm(allocator, SourceLevel, TestRate);
+    playable.looping = true;
+    playable.attenuation = attenuation;
+    playable.category = category.Value();
+    return SoundSourceRef::TryCreate(allocator, playable);
+}
+
 } // namespace
 
 // 기본 리버브: 로드하는 동안 앞 값이고, 준비되면 걸린다. 크기와 켜기는 바로 바뀐다.
@@ -116,6 +137,14 @@ TEST(EngineAudioWorldSettings_DefaultReverb) {
     AssetEnv env;
     SettingsScene scene(env);
     REQUIRE(scene.Prepare());
+    CHECK(scene.Change([](WorldSettings& settings) noexcept {
+        CHECK(settings.defaultReverb.apply);
+        CHECK(settings.defaultReverb.preset.IsNull());
+        CHECK(settings.defaultReverb.volume == 0.5f);
+        CHECK(settings.defaultReverb.fadeTime == 2.0f);
+        CHECK(settings.defaultAmbientZone == ZoneInteriorSettings{});
+        CHECK(settings.defaultBaseSoundMix.IsNull());
+    }));
     REQUIRE(scene.audio.Frames(CookedSceneStartFrames));
     CHECK(scene.Stats().reverbPresetKey == 0);
     REQUIRE(scene.SetPreset(RoomAsset));
@@ -190,20 +219,7 @@ TEST(EngineAudioWorldSettings_AmbientZone) {
     REQUIRE(scene.WorldAudio().RegisterReverbZone(shape.Value(), zone));
     scene.WorldAudio().SetListener(Vec3d(-FarAway, 0.0, 0.0), Quatd::Identity());
 
-    auto category = SharedPtr<SoundCategoryChain>::TryMake(env.allocator);
-    REQUIRE(category);
-    category.Value()->links[0].key = CategoryKey;
-    category.Value()->links[0].properties.applyAmbientVolumes = true;
-    category.Value()->links[0].properties.reverb = false;
-    category.Value()->depth = 1;
-    SoundAttenuation attenuation;
-    attenuation.shapeExtents.x = WideInnerRadius;
-    SoundPlayable playable;
-    playable.pcm = MakeConstantPcm(env.allocator, SourceLevel, TestRate);
-    playable.looping = true;
-    playable.attenuation = attenuation;
-    playable.category = category.Value();
-    auto sound = SoundSourceRef::TryCreate(env.allocator, playable);
+    auto sound = MakeAmbientSound(env.allocator);
     REQUIRE(sound);
     REQUIRE(scene.WorldAudio().PlayAt(sound.Value(), Vec3d()));
     const float plain = scene.Level(MixFrames);
@@ -254,6 +270,43 @@ TEST(EngineAudioWorldSettings_DefaultsPerScene) {
     audio.SetSceneListener(reused, Vec3d(), Quatd::Identity());
     REQUIRE(fixture.Frames(CookedSceneStartFrames));
     CHECK(audio.ControlStats().reverbPresetKey == 1);
+}
+
+// 영역 밖 설정도 scene마다 따로다. 영역 밖 리스너가 듣는 영역 안 소리로 본다.
+TEST(EngineAudioWorldSettings_AmbientZonePerScene) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    AudioEngineSubsystem& audio = *fixture.audio;
+    Array<float> chunk(fixture.allocator);
+    REQUIRE(chunk.TryResize(static_cast<usize>(PumpFrames) * 2));
+    const auto shape = VolumeShape::TryBox(Vec3d(), Quatd::Identity(),
+                                           Vec3d(ZoneHalfExtent, ZoneHalfExtent, ZoneHalfExtent));
+    auto sound = MakeAmbientSound(fixture.allocator);
+    REQUIRE(shape && sound);
+    ReverbZoneValue zone;
+    zone.applyReverb = false;
+    float levels[2] = {};
+    const float volumes[2] = {0.5f, 0.25f};
+    for (uint32 index = 0; index < 2; ++index) {
+        const AudioSceneId scene = audio.RegisterScene();
+        ZoneInteriorSettings interior;
+        interior.exteriorVolume = volumes[index];
+        interior.exteriorTime = 0.0f;
+        interior.interiorTime = 0.0f;
+        REQUIRE(audio.SetSceneDefaultInterior(scene, interior));
+        REQUIRE(audio.RegisterReverbZone(scene, shape.Value(), zone));
+        audio.SetSceneListener(scene, Vec3d(-FarAway, 0.0, 0.0), Quatd::Identity());
+        REQUIRE(fixture.Frames(CookedSceneStartFrames));
+        REQUIRE(audio.PlayAtInScene(scene, sound.Value(), Vec3d()));
+        REQUIRE(fixture.Frames(CookedSceneStartFrames));
+        levels[index] = CapturePeak(fixture, chunk).left;
+        fixture.audio->Device()->NullOutput()->CaptureTo(Span<float>());
+        audio.UnregisterScene(scene);
+        REQUIRE(fixture.Frames(MixFrames));
+    }
+
+    REQUIRE(levels[0] > 0.0f);
+    CHECK(SamePeak(levels[1], levels[0] * 0.5f));
 }
 
 // 기본 믹스는 게임 World에서 걸리고, 비우거나 World가 끝나면 풀린다.

@@ -1238,6 +1238,8 @@ private:
 
     const ControlReverbZone* FindReverbZone(uint64 id) const noexcept;
     void SortReverbZones() noexcept;
+    // 묶음의 영역 밖 설정(엔진 값과 scene마다의 값)이 지금과 같은가다.
+    bool HasSameInteriorDefaults(const ControlBatch& batch) const noexcept;
     void ApplyReverbZoneUpdates(const ControlBatch& batch) noexcept;
     void RemoveReverbZonesOf(uint32 scene, uint32 epoch) noexcept;
     uint64 QueryReverbZone(uint32 scene, const Vec3d& point, uint64 current) const noexcept;
@@ -1266,8 +1268,6 @@ private:
                                                        const audio::ReverbEffectParams& end,
                                                        float t) noexcept;
     static audio::ReverbEffectParams ClampReverb(audio::ReverbEffectParams value) noexcept;
-    static bool SameReverb(const audio::ReverbEffectParams& a,
-                           const audio::ReverbEffectParams& b) noexcept;
 
     Record* FindRecord(PlaybackHandle handle) noexcept;
     audio::AudioVoiceParams ParamsFor(const Record& record, uint64 frame) const noexcept;

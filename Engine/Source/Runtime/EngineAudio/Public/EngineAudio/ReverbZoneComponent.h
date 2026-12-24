@@ -132,6 +132,8 @@ private:
     // 요청과 자리마다 만들어 둔 값을 놓는다(참조 목록과 지금 영역 값은 그대로).
     void DropBusOverrideAssets() noexcept;
     void DropBusSendAssets() noexcept;
+    // 등록한 뒤 첫 로드를 기다리는 중인가다. 끝난 뒤에 바꾼 참조는 기다리지 않고 옛 값을 쓴다.
+    bool AwaitsFirstLoad() noexcept;
     bool AreBusOverridesLoading() const noexcept;
     bool AreBusSendsLoading() const noexcept;
     // 로드가 끝났으면 자리의 값으로 영역 값을 짠다.
@@ -170,6 +172,7 @@ private:
     ROCKS_NATIVE() bool presetFromAsset_ = false;
     ROCKS_NATIVE() bool overridesFromAssets_ = false;
     ROCKS_NATIVE() bool sendsFromAssets_ = false;
+    ROCKS_NATIVE() bool awaitingFirstLoad_ = false;
     // 생성 allocator다(참조 목록의 복사본을 만든다).
     ROCKS_NATIVE() Allocator* allocator_ = nullptr;
     ROCKS_NATIVE() Optional<ReverbPresetValue> preset_;

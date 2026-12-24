@@ -407,6 +407,17 @@ TEST(EngineAudio_ReverbZoneSameValue) {
     }));
     CHECK(differs(
         [](ReverbZoneValue& value) noexcept { value.preset.Value().convolutionBlockFrames *= 2; }));
+    CHECK(
+        differs([](ReverbZoneValue& value) noexcept { value.preset.Value().params.gain = 0.5f; }));
+    CHECK(differs(
+        [](ReverbZoneValue& value) noexcept { value.preset.Value().params.wetLevel = 2.0f; }));
+    CHECK(differs(
+        [](ReverbZoneValue& value) noexcept { value.preset.Value().params.dryLevel = 2.0f; }));
+    CHECK(differs(
+        [](ReverbZoneValue& value) noexcept { value.preset.Value().params.bypass = true; }));
+    CHECK(differs([](ReverbZoneValue& value) noexcept { value.interior.exteriorVolume = 0.5f; }));
+    CHECK(differs(
+        [](ReverbZoneValue& value) noexcept { value.interior.interiorLowPassTime = 3.0f; }));
     CHECK(sendDiffers([](MixBusSendValue& send) noexcept {
         send.levelMethod = MixBusSendLevelMethod::DistanceLinear;
     }));
