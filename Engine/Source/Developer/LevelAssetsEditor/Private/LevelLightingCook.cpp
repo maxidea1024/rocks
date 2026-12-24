@@ -1,0 +1,498 @@
+#include "LevelLightingCook.h"
+
+#include <Base/Compiler.h>
+#include <Base/NumericLimits.h>
+#include <Core/Algorithms.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <LevelAssets/StreamingCellRecord.generated.h>
+#include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <StaticLightingCook/ReadLightingForCook.h>
+
+#include "LevelEmbeddedLevels.h"
+
+namespace rocks::level_detail {
+
+namespace level_lighting_cook {
+
+constexpr LogCategory LogLevelLightingCook{"LevelAssets"};
+
+// 셀이 아니라 주 본문의 몫이다.
+constexpr usize MainPart = NumericLimits<usize>::Max();
+
+bool AssetIdLess(const AssetId& left, const AssetId& right) noexcept {
+    return GuidLess(left.value, right.value);
+}
+
+// 인스턴스 결과가 갈 셀이다. 주인이 셀에 없으면 MainPart다.
+usize PartOf(const LevelStreamingSplitState& state, const LightmapInstanceEntry& entry) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    const HashMap<Guid, uint32>& cells =
+        entry.ownerIsPlacement ? state.placementCells : state.actorCells;
+    const uint32* cell = entry.owner == Guid{} ? nullptr : cells.Find(entry.owner);
+    return cell != nullptr ? *cell : MainPart;
+#else
+    (void)state;
+    (void)entry;
+    return MainPart;
+#endif
+}
+
+// part의 인스턴스가 쓰는 atlas만 whole에서 원래 순서로 옮기고 번호를 다시 매긴다. 오류: 할당 실패.
+Result<void> TakeAtlases(const LightingPart& whole, LightingPart& part) noexcept {
+    Array<int32> used(part.atlases.GetAllocator());
+    for (const LightmapInstanceEntry& entry : part.instances) {
+        if (entry.atlas == NoLightmapAtlas) {
+            continue;
+        }
+
+        if (auto pushed = used.TryPushBack(entry.atlas); !pushed) {
+            return pushed;
+        }
+    }
+
+    algo::Sort(used.View(), [](int32 left, int32 right) noexcept { return left < right; });
+    HashMap<int32, int32> numbers(part.atlases.GetAllocator());
+    for (const int32 atlas : used) {
+        if (numbers.Find(atlas) != nullptr) {
+            continue;
+        }
+
+        const int32 number = static_cast<int32>(part.atlases.Size());
+        if (auto pushed = part.atlases.TryPushBack(whole.atlases[static_cast<usize>(atlas)]);
+            !pushed) {
+            return pushed;
+        }
+
+        if (auto added = numbers.Insert(atlas, number); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    for (LightmapInstanceEntry& entry : part.instances) {
+        if (entry.atlas != NoLightmapAtlas) {
+            entry.atlas = *numbers.Find(entry.atlas);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// atlases의 텍스처를 out에 모은다(id 순·중복 없음). 오류: 할당 실패.
+Result<void> CollectTextures(Span<const LightingAtlasTextures> atlases,
+                             Array<AssetId>& out) noexcept {
+    Array<AssetId> all(out.GetAllocator());
+    for (const LightingAtlasTextures& atlas : atlases) {
+        const AssetId slots[] = {atlas.hqCoefficients, atlas.lqCoefficients, atlas.skyOcclusion,
+                                 atlas.staticShadow};
+        for (const AssetId& texture : slots) {
+            if (texture.IsNull()) {
+                continue;
+            }
+
+            if (auto pushed = all.TryPushBack(texture); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    algo::Sort(all.View(), &AssetIdLess);
+    for (const AssetId& texture : all) {
+        if (!out.IsEmpty() && out[out.Size() - 1] == texture) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(texture); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> WriteTextureRefs(Span<const AssetId> textures, Array<SoftObjectRef<>>& out) noexcept {
+    for (const AssetId& texture : textures) {
+        SoftObjectRef<> ref(out.GetAllocator());
+        if (auto assigned = ref.TryAssign(texture, StringView()); !assigned) {
+            return assigned;
+        }
+
+        if (auto pushed = out.TryPushBack(Move(ref)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 몫마다의 텍스처를 세어 둘 이상의 몫이 쓰는 텍스처 수를 구한다.
+class SharedTextureCount {
+public:
+    explicit SharedTextureCount(Allocator& allocator) noexcept : uses_(allocator) {
+    }
+
+    Result<void> Add(Span<const AssetId> textures) noexcept {
+        for (const AssetId& texture : textures) {
+            if (uint32* uses = uses_.Find(texture.value)) {
+                shared_ += *uses == 1 ? 1 : 0;
+                ++*uses;
+                continue;
+            }
+
+            if (auto added = uses_.Insert(texture.value, 1u); !added) {
+                return Result<void>::Failure(added.Error());
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 Shared() const noexcept {
+        return shared_;
+    }
+
+private:
+    HashMap<Guid, uint32> uses_;
+    uint32 shared_ = 0;
+};
+
+} // namespace level_lighting_cook
+
+Result<void> LevelLightingCook::Read(AssetId lighting) noexcept {
+    auto entry = context_.index->FindById(lighting);
+    if (!entry) {
+        if (entry.Error() != ErrorCode::NotFound) {
+            return LevelCookFail(context_, AssetDiagnosticCode::None, entry.Error(), lighting);
+        }
+
+        Log::Warning(level_lighting_cook::LogLevelLightingCook,
+                     "Level {Level} lighting data {Lighting} is not in the cook index; the level "
+                     "is cooked without baked lighting",
+                     context_.entry->id.value, lighting.value);
+        if (auto warned = PushLevelCookWarning(context_, AssetDiagnosticCode::MissingDependency,
+                                               lighting, ErrorCode::None);
+            !warned) {
+            return LevelCookFail(context_, AssetDiagnosticCode::None, warned.Error());
+        }
+
+        return Result<void>::Success();
+    }
+
+    if (auto read = ReadLightingForCook(context_, *entry.Value(), whole_); !read) {
+        return read;
+    }
+
+    lighting_ = lighting;
+    isRead_ = true;
+    return Result<void>::Success();
+}
+
+Result<void> LevelLightingCook::Place(const LevelStreamingSplitState& state, bool packBulk,
+                                      CookChainedBulkSource& bulk, LevelMainLighting& main,
+                                      Array<StreamingCellRecord>& cells) noexcept {
+    if (!isRead_) {
+        return Result<void>::Success();
+    }
+
+    auto placed = PlaceParts(state, packBulk, bulk, main, cells);
+    return placed ? Result<void>::Success()
+                  : LevelCookFail(context_, AssetDiagnosticCode::None, placed.Error(), lighting_);
+}
+
+// 배치를 풀거나 지운 뒤 다시 굽지 않으면 그 배치의 결과가 어느 셀에도 가지 못한다. 결과는 주 본문에
+// 남지만 쓰는 컴포넌트가 없다.
+Result<void> LevelLightingCook::WarnStaleOwners(const LevelStreamingSplitState& state) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    HashSet<Guid> placements(*context_.allocator);
+    for (const StreamingActorDescriptor& row : state.descriptors) {
+        if (row.kind != StreamingDescriptorKind::Placement) {
+            continue;
+        }
+
+        if (auto added = placements.Add(row.entity); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    uint32 stale = 0;
+    for (const LightmapInstanceEntry& entry : whole_.instances) {
+        stale += entry.ownerIsPlacement && !placements.Contains(entry.owner) ? 1 : 0;
+    }
+
+    if (stale != 0) {
+        Log::Warning(level_lighting_cook::LogLevelLightingCook,
+                     "Level {Level} lighting data has {Count} results of placements that are no "
+                     "longer in the level; they stay with the always loaded part (bake the "
+                     "lighting again)",
+                     context_.entry->id.value, stale);
+    }
+#else
+    (void)state;
+#endif
+
+    return Result<void>::Success();
+}
+
+Result<void> LevelLightingCook::Split(const LevelStreamingSplitState& state, LightingPart& main,
+                                      Array<LightingPart>& cells) noexcept {
+    using namespace level_lighting_cook;
+    Allocator& allocator = *context_.allocator;
+    if (auto reserved = cells.TryReserve(state.partition.cells.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < state.partition.cells.Size(); ++index) {
+        if (auto pushed = cells.TryPushBack(LightingPart(allocator)); !pushed) {
+            return pushed;
+        }
+    }
+
+    // 원래 순서로 옮기므로 몫 안에서도 (key, lod) 순이다.
+    for (LightmapInstanceEntry& entry : whole_.instances) {
+        const usize part = PartOf(state, entry);
+        LightingPart& target = part == MainPart ? main : cells[part];
+        if (auto pushed = target.instances.TryPushBack(Move(entry)); !pushed) {
+            return pushed;
+        }
+    }
+
+    if (auto taken = TakeAtlases(whole_, main); !taken) {
+        return taken;
+    }
+
+    for (LightingPart& cell : cells) {
+        if (auto taken = TakeAtlases(whole_, cell); !taken) {
+            return taken;
+        }
+    }
+
+    main.lights = Move(whole_.lights);
+    main.volumes = Move(whole_.volumes);
+    return Result<void>::Success();
+}
+
+// 광원과 볼륨은 주 몫에만 있으므로 bulk도 주 본문만 가진다.
+Result<void> LevelLightingCook::MoveBulk(LightingPart& main, CookChainedBulkSource& bulk,
+                                         Array<BulkDataRef>& refs) noexcept {
+    PackageBulkSource* source = context_.dependencies->BulkSource(lighting_);
+    if (source == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    for (LightBakeLightEntry& light : main.lights) {
+        if (auto moved = MoveBulkRef(*source, bulk, light.depthMap.depthSamples, refs); !moved) {
+            return moved;
+        }
+    }
+
+    for (VolumeLightmapEntry& volume : main.volumes) {
+        VolumeLightmapData& data = volume.data;
+        VolumeLightmapLayer* const layers[] = {&data.indirection, &data.ambientVector,
+                                               &data.skyBentNormal,
+                                               &data.directionalLightShadowing};
+        for (VolumeLightmapLayer* layer : layers) {
+            if (auto moved = MoveBulkRef(*source, bulk, layer->data, refs); !moved) {
+                return moved;
+            }
+        }
+
+        for (VolumeLightmapLayer& layer : data.shCoefficients) {
+            if (auto moved = MoveBulkRef(*source, bulk, layer.data, refs); !moved) {
+                return moved;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> LevelLightingCook::MoveBulkRef(PackageBulkSource& source, CookChainedBulkSource& bulk,
+                                            BulkDataRef& ref, Array<BulkDataRef>& refs) noexcept {
+    if (ref.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // 읽은 byte는 다음 읽기까지만 유효하다(PackageBulkSource 계약).
+    auto read = source.ReadBulk(ref);
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    Array<uint8> copy(*context_.allocator);
+    if (auto copied = copy.TryAppend(read.Value()); !copied) {
+        return copied;
+    }
+
+    if (auto pushed = kept_.TryPushBack(Move(copy)); !pushed) {
+        return pushed;
+    }
+
+    auto added = bulk.Add(kept_[kept_.Size() - 1].View(), PackageBulkPlacement::Sidecar);
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    ref = added.Value();
+    return refs.TryPushBack(ref);
+}
+
+Result<LevelLightingCook::PlacedPart>
+LevelLightingCook::PlacePart(const LightingPart& part, Span<const BulkDataRef> refs, bool packBulk,
+                             CookChainedBulkSource& bulk) noexcept {
+    using namespace level_lighting_cook;
+    using Out = Result<PlacedPart>;
+    PlacedPart placed(*context_.allocator);
+    if (part.IsEmpty()) {
+        return Out::Success(Move(placed));
+    }
+
+    Array<uint8> bytes(*context_.allocator);
+    if (auto written = WriteLightingPart(part, refs, bytes); !written) {
+        return Out::Failure(written.Error());
+    }
+
+    // 압축하면 압축한 것만, 아니면 쓴 byte를 남긴다.
+    placed.bytes = bytes.Size();
+    Array<uint8> packed(*context_.allocator);
+    if (auto pushed = kept_.TryPushBack(packBulk ? Move(packed) : Move(bytes)); !pushed) {
+        return Out::Failure(pushed.Error());
+    }
+
+    Array<uint8>& kept = kept_[kept_.Size() - 1];
+    auto body = PlaceLevelCookBody(packBulk ? bytes.View() : kept.View(), packBulk, kept, bulk);
+    if (!body) {
+        return Out::Failure(body.Error());
+    }
+
+    placed.body = body.Value();
+    if (auto collected = CollectTextures(part.atlases.View(), placed.textures); !collected) {
+        return Out::Failure(collected.Error());
+    }
+
+    return Out::Success(Move(placed));
+}
+
+Result<void> LevelLightingCook::PlaceParts(const LevelStreamingSplitState& state, bool packBulk,
+                                           CookChainedBulkSource& bulk, LevelMainLighting& main,
+                                           Array<StreamingCellRecord>& cells) noexcept {
+    using namespace level_lighting_cook;
+    if (auto warned = WarnStaleOwners(state); !warned) {
+        return warned;
+    }
+
+    LightingPart mainPart(*context_.allocator);
+    Array<LightingPart> cellParts(*context_.allocator);
+    if (auto split = Split(state, mainPart, cellParts); !split) {
+        return split;
+    }
+
+    if (auto moved = MoveBulk(mainPart, bulk, main.bulk); !moved) {
+        return moved;
+    }
+
+    auto placedMain = PlacePart(mainPart, main.bulk.View(), packBulk, bulk);
+    if (!placedMain) {
+        return Result<void>::Failure(placedMain.Error());
+    }
+
+    main.part = placedMain.Value().body;
+    if (auto written = WriteTextureRefs(placedMain.Value().textures.View(), main.textures);
+        !written) {
+        return written;
+    }
+
+    SharedTextureCount shared(*context_.allocator);
+    if (auto counted = shared.Add(placedMain.Value().textures.View()); !counted) {
+        return counted;
+    }
+
+    usize litCells = 0;
+    usize largest = 0;
+    usize largestBytes = 0;
+    for (usize index = 0; index < cells.Size(); ++index) {
+        auto placed = PlacePart(cellParts[index], {}, packBulk, bulk);
+        if (!placed) {
+            return Result<void>::Failure(placed.Error());
+        }
+
+        if (placed.Value().bytes == 0) {
+            continue;
+        }
+
+        StreamingCellRecord& cell = cells[index];
+        cell.lightingPart = placed.Value().body.data;
+        cell.lightingCodec = placed.Value().body.codec;
+        cell.lightingRawBytes = placed.Value().body.rawBytes;
+        const Span<const AssetId> textures = placed.Value().textures.View();
+        if (auto written = WriteTextureRefs(textures, cell.lightingTextures); !written) {
+            return written;
+        }
+
+        if (auto counted = shared.Add(textures); !counted) {
+            return counted;
+        }
+
+        ++litCells;
+        if (placed.Value().bytes > largestBytes) {
+            largest = index;
+            largestBytes = placed.Value().bytes;
+        }
+    }
+
+    if (litCells != 0) {
+        Log::Info(LogLevelLightingCook,
+                  "Level {Level} baked lighting was split into {Cells} cells; the cell with the "
+                  "most lighting data is {Cell} with {Bytes} bytes",
+                  context_.entry->id.value, litCells, cells[largest].name.View(), largestBytes);
+    }
+
+    if (shared.Shared() != 0) {
+        Log::Info(LogLevelLightingCook,
+                  "Level {Level} has {Count} lightmap textures that more than one cell uses; if "
+                  "the streaming grid changed after the last bake, a new bake (without --if-stale) "
+                  "gives each cell its own textures",
+                  context_.entry->id.value, shared.Shared());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> WriteLevelLightingKey(NuggetKeyWriter& writer, const AssetIndexEntry& entry,
+                                   const AssetIndex& index) noexcept {
+    const PackageTag* lighting = nullptr;
+    if (IsStreamingLevelEntry(entry)) {
+        for (const PackageTag& tag : entry.tags) {
+            if (tag.key.View() == LevelLightingDataTagKey) {
+                lighting = &tag;
+                break;
+            }
+        }
+    }
+
+    writer.WriteList(lighting != nullptr ? 1 : 0);
+    if (lighting == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto id = AssetId::TryParse(lighting->value.View());
+    if (!id) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    ContentHash digest{};
+    auto found = index.FindById(id.Value());
+    if (found) {
+        digest = found.Value()->fingerprint.digest;
+    } else if (found.Error() != ErrorCode::NotFound) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    writer.WriteU32(LightingPartFormatVersion);
+    writer.WriteGuid(id.Value().value);
+    writer.WriteDigest(digest);
+    return Result<void>::Success();
+}
+
+} // namespace rocks::level_detail
