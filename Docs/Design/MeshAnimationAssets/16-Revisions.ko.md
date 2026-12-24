@@ -47,3 +47,5 @@
 - 개정 37(2026-12-23): MeshEditor MX2d2a(물리 세션) — 5.5.3절 6·6.7.3절: 재임포트가 파일 LOD 뒤의 따로 넣은 LOD·생성 LOD, 파일에 없는 단순 충돌, 사용자가 슬롯에 넣은 머티리얼을 지킴. LOD 원본에 에디터 전용 필드 `importedWithBase`·`importFile`을 더함(쿠킹 키에는 넣지 않음). 규칙은 MeshEditor 10장 MXD19.
 - 개정 38(2026-12-23): MeshEditor MX2d5a(물리 세션) — 스킨 메시에 에디터 전용 필드 `contentSources`(형상·스킨 가중치를 따로 읽은 파일과 마지막 내용 — 쿠킹 키에는 넣지 않음), `MeshSource::RemoveAttribute`. 메시 재임포트는 두 파일의 기록을 지키고 마지막 내용만 전체로 되돌린다. 규칙은 MeshEditor 11장 MXD22.
 - 개정 39(2026-12-23): AnimationComposition ACM1 — `AnimSlotGroup`을 `AnimationSlotGroup`으로 개명(리플렉션 ID 유지), `ClipEvent`에 `immediate`, 진단 `InvalidAnimationComposition`(6.2·7.3·11절).
+- 개정 40(2026-12-24): AnimationComposition ACM9a — 스켈레톤 임포트 명세에 슬롯 그룹(6.6절 2–4).
+- 개정 41(2026-12-24): AnimationComposition ACM11a1 — 스켈레톤에 본별 블렌드 프로필 `blendProfiles`(6.2절), 새 임포트에서 비우고 재임포트에서 남김(6.6절).

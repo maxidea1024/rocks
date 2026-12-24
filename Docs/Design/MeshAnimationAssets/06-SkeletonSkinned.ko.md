@@ -39,13 +39,14 @@ Skeleton : Asset
   sockets             : Array<BoneSocket { name, boneName, relativeLocation, relativeRotation, relativeScale, forceAlwaysAnimated }>
   curves              : Array<SkeletonCurveInfo { name, isMaterial, isMorphTarget, linkedBones Array<Name>, maxLod uint8 }>
   slotGroups          : Array<AnimationSlotGroup { name, slots Array<Name> }>
+  blendProfiles       : Array<BoneBlendProfile { name, mode, bones Array<BoneBlendScale { boneName, scale }> }>
   retargetSources     : Array<NamedReferencePose { name, pose Array<Transform> }>
   compatibleSkeletons : Array<SoftObjectRef<Skeleton>>
   useRetargetModesFromCompatibleSkeleton : bool
 ```
 
-- `retargetModes`는 **구현**(애니메이션 평가 단계에서 쓴다)이고, 슬롯 그룹·리타깃 원본·호환 스켈레톤은 **보존**(montage·리타깃 단계)이다.
-- blend profile(UE `BlendProfiles`, Skeleton.h:526)은 blend 단계에서 더한다.
+- `retargetModes`는 **구현**(애니메이션 평가 단계에서 쓴다)이고, 슬롯 그룹은 **구현**(AnimationComposition), 리타깃 원본·호환 스켈레톤은 **보존**(리타깃 단계)이다.
+- `blendProfiles`(UE `BlendProfiles`, Skeleton.h:526)는 **구현**([AnimationComposition](../AnimationComposition/07-SlotBlend.ko.md) 7.3절)이다. 검증은 슬롯 그룹 다음이다: 프로필 이름 유일(`InvalidBlendProfile`), 방식이 열거 안(`BlendProfileMode`), 본 이름이 None이 아니고 프로필 안에서 유일(`BlendProfileBone`), `scale`이 유한하고 0 이상(`BlendProfileScale`). 본이 스켈레톤에 있는지는 보지 않는다. 새 임포트는 비우고, 재임포트는 그대로 둔다(UE 값 임포트는 ACM11a3).
 - 본 병합: 스킨 메시를 임포트할 때 메시 본이 스켈레톤에 없으면 스켈레톤에 더한다. 부모 사슬이 맞지 않으면(중간 본이 빠짐) `SkeletonMismatch`로 실패한다(UE `MergeBonesToBoneTree`·`DoesParentChainMatch`, Skeleton.h:786-797, 912-923). 병합은 스켈레톤 패키지를 바꾸므로 그 스켈레톤에 Build 의존을 건 클립이 다시 쿠킹된다(7.1절).
 
 ### 6.4 구현에서 정한 점(MA4a)
@@ -131,12 +132,13 @@ MA5a 구현(`Mesh`의 `SkinnedMeshBuildSettings`, `MeshTools`의 스킨 빌드) 
 설계일 2026-11-25(사용자 지시 "SkeletalMesh도 처리해" — MA5b의 선행). MA2b3(5.5.3절)과 같은 모양이다.
 
 1. **모듈.** 새 Developer 모듈 `AnimationTools`(`Engine/Source/Developer/AnimationTools`, 8절)다. 공개 의존은 Animation·AssetDatabase(`AssetImportContext`)다. 클립 처리기·클립 임포트는 MA6b가 더한다.
-2. **API.** `AnimationTools/SkeletonImport.h`의 `ImportSkeleton(context, output, spec, failure)`가 임포터(교환 형식 UX·glTF·FBX)의 `AssetImporter::Import` 안에서 `Output()`으로 받은 `Skeleton`을 채운다. `SkeletonImportSpec`은 10절 입력 그대로다: 본(`SkeletonImportBone{name, parentIndex, referencePose}` — 본 번호 순), `retargetModes`(비면 모두 `Animation` — UE 새 본 기본, 아니면 본 수와 같은 길이), 가상 본(이름 셋), 소켓(`BoneSocket` 필드 — 이름은 문자열), 커브(`SkeletonCurveInfo` 필드 — `linkedBones`는 문자열 목록), `replaceOnReimport`(아래 4). 포인터·span은 호출 동안 산다. `failure`(선택)는 스켈레톤 진단 세부(`SkeletonDiagnostic`)다.
-3. **새 임포트.** 본이 없으면 `SkeletonMismatch`(issue `EmptyMeshHierarchy` — UE `CreateReferenceSkeletonFromMesh`도 본 없는 스켈레톤을 만들지 않는다, 재임포트 병합 판정과 같은 진단 — 리뷰 반영), `retargetModes` 길이가 0도 본 수도 아니면 `InvalidSetting`(detail = 길이)이고, 그다음 이름을 intern한다(실패는 `InvalidSetting`, detail = 그 목록 안 위치, 원래 오류). 본 계층을 만들고 기준 pose를 정규화한다(`NormalizeBoneReferencePose` — 6.4절 3 "저장 경로가 부른다"). 필드를 쓰고 `ValidateSkeleton`으로 본다. 위반은 그 진단(`InvalidSkeletonData`·`CapacityExceeded` 등, detail = 진단 index)으로 `context.Fail`이고 서비스가 출력을 버린다(AssetImporter 계약 — 저장하지 않으므로 기존 에셋은 그대로다). 보존 필드(슬롯 그룹·리타깃 원본·호환 스켈레톤·`useRetargetModesFromCompatibleSkeleton`)는 비운다.
+2. **API.** `AnimationTools/SkeletonImport.h`의 `ImportSkeleton(context, output, spec, failure)`가 임포터(교환 형식 UX·glTF·FBX)의 `AssetImporter::Import` 안에서 `Output()`으로 받은 `Skeleton`을 채운다. `SkeletonImportSpec`은 10절 입력 그대로다: 본(`SkeletonImportBone{name, parentIndex, referencePose}` — 본 번호 순), `retargetModes`(비면 모두 `Animation` — UE 새 본 기본, 아니면 본 수와 같은 길이), 가상 본(이름 셋), 소켓(`BoneSocket` 필드 — 이름은 문자열), 커브(`SkeletonCurveInfo` 필드 — `linkedBones`는 문자열 목록), 슬롯 그룹(이름과 슬롯 이름 목록), `replaceOnReimport`(아래 4). 포인터·span은 호출 동안 산다. `failure`(선택)는 스켈레톤 진단 세부(`SkeletonDiagnostic`)다.
+3. **새 임포트.** 본이 없으면 `SkeletonMismatch`(issue `EmptyMeshHierarchy` — UE `CreateReferenceSkeletonFromMesh`도 본 없는 스켈레톤을 만들지 않는다, 재임포트 병합 판정과 같은 진단 — 리뷰 반영), `retargetModes` 길이가 0도 본 수도 아니면 `InvalidSetting`(detail = 길이)이고, 그다음 이름을 intern한다(실패는 `InvalidSetting`, detail = 그 목록 안 위치, 원래 오류). 본 계층을 만들고 기준 pose를 정규화한다(`NormalizeBoneReferencePose` — 6.4절 3 "저장 경로가 부른다"). 필드를 쓰고 `ValidateSkeleton`으로 본다. 위반은 그 진단(`InvalidSkeletonData`·`CapacityExceeded` 등, detail = 진단 index)으로 `context.Fail`이고 서비스가 출력을 버린다(AssetImporter 계약 — 저장하지 않으므로 기존 에셋은 그대로다). 보존 필드(리타깃 원본·호환 스켈레톤·`useRetargetModesFromCompatibleSkeleton`·`blendProfiles`)는 비운다. 명세의 슬롯 그룹 이름이나 슬롯이 겹치면 `InvalidSetting`(detail = 그룹 번호)이다.
 4. **재임포트(기존 스켈레톤 — 병합).** UE는 스켈레톤 본을 지우지 않고 메시 본을 더하기만 한다(`USkeleton::MergeAllBonesToBoneTree`). 그래서:
    - 본: 정규화한 명세 계층을 메시 쪽으로 `MergeBonesIntoSkeleton`(아래 5)한다. 기존 본은 번호·pose를 지키고, 없는 본을 명세 순서로 뒤에 더하고, 대소문자만 다른 이름은 명세 표시로 바꾼다. 사슬 불일치는 `SkeletonMismatch`다(6.4절 6).
    - `retargetModes`: 기존 본은 그대로, 더한 본은 명세 값(명세가 비면 `Animation`)이다.
    - 소켓·가상 본·커브: 기본은 사용자 편집 보존 — 기존 항목을 두고 명세의 새 항목만 뒤에 더한다. 소켓은 이름(Name 비교), 가상 본은 이름이나 (원본, 대상) 쌍이 같으면 있는 것으로 본다(UE `AddNewVirtualBone`은 같은 쌍을 거부한다 — 사용자가 이름을 바꾼 가상 본을 다시 더하지 않는다), 커브는 이름이 같으면 머티리얼·morph 표시만 OR로 합치고 연결 본·`maxLod` 편집은 둔다(UE `AccumulateCurveMetaData` — 표시는 더하기만 한다). `replaceOnReimport`면 명세 값으로 바꾸고 명세에 있는 본의 `retargetModes`도 명세 값(명세가 비면 `Animation`)으로 바꾼다(교환 경로처럼 원본 쪽이 정본일 때 — 정적 메시 `replaceSettingsOnReimport`와 같은 역할). 본은 이때도 지우지 않는다(클립·메시의 본 번호가 깨지지 않게).
+   - 슬롯 그룹: 기본은 그대로 둔다. `replaceOnReimport`면 명세의 그룹과 슬롯을 더하고 다른 그룹에 있던 슬롯은 명세의 그룹으로 옮긴다. 명세에 없는 것은 지우지 않는다(다른 컴포지션이 쓸 수 있다 — UnrealExchange 21.2절).
    - 보존 필드는 그대로 둔다(명세에 없다).
    - 그 뒤 `ValidateSkeleton`(3과 같다).
 5. **병합 적용 도우미.** `AnimationTools/SkeletonMergeApply.h`의 `MergeBonesIntoSkeleton(skeleton, meshBones, newModes, result, failure)`가 `MergeBoneHierarchy`(순수 판정 — 6.4절 6) 결과를 스켈레톤에 쓴다: `bones` 교체, `retargetModes`를 결과 본 수로 늘려 더한 본에 `newModes[메시 번호]`(비면 `Animation`)를 둔다. 계층 검증 다음에 `retargetModes` 길이를 본다(`ValidateSkeleton`과 같은 순서·같은 진단 — index 없음). 실패하면 스켈레톤은 그대로다(할당을 먼저 마친다). 스킨 메시 임포트(MA5b3)도 같은 함수를 쓴다.

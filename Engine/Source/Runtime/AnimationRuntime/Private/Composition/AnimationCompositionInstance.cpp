@@ -19,6 +19,7 @@ AnimationCompositionAssetBlend(const SharedPtr<const AnimationCompositionData>& 
     blend.time = source.time;
     blend.easing = source.easing;
     blend.customCurve = SharedPtr<const TangentCurve>(data, &source.customCurve);
+    blend.boneProfile = source.boneProfile;
     return blend;
 }
 
@@ -46,7 +47,7 @@ AnimationCompositionInstance::AnimationCompositionInstance(
       queue_(allocator), tracker_(allocator), dispatch_(allocator), endDispatch_(allocator) {
     hasImmediateEvents_ = HasImmediateEvent(Data().events);
     for (const AnimationCompositionClip& clip : Data().clips) {
-        hasImmediateEvents_ = hasImmediateEvents_ || HasImmediateEvent(clip.data.events);
+        hasImmediateEvents_ = hasImmediateEvents_ || HasImmediateEvent(clip.data->events);
     }
 }
 
@@ -157,6 +158,21 @@ float AnimationCompositionInstance::WeightAt(double time) const noexcept {
     return EvaluateAnimationCompositionWeight(span_, time);
 }
 
+void AnimationCompositionInstance::WriteBlend(double now,
+                                              AnimationSlotPlayback& out) const noexcept {
+    out.weight = WeightAt(now);
+    out.blendSteps.Clear();
+    if (!UsesProfilesAt(now)) {
+        return;
+    }
+
+    for (const PastStep& past : pastSteps_) {
+        out.blendSteps.PushBack(past.step);
+    }
+
+    out.blendSteps.PushBack(StepAt(now));
+}
+
 AnimationCompositionPosition AnimationCompositionInstance::Position() const noexcept {
     if (IsHandlingStart()) {
         // 섹션이 끝나는 순간이면 Locate는 이미 다음 섹션이다.
@@ -189,6 +205,7 @@ AnimationCompositionPlayStatus AnimationCompositionInstance::Status(double now) 
     status.blendTime = static_cast<float>(span_.blendTime);
     status.blendElapsed = now - span_.startTime;
     status.blendEasing = span_.easing;
+    status.blendBoneProfile = blend_.boneProfile;
     return status;
 }
 
@@ -227,7 +244,10 @@ void AnimationCompositionInstance::Interrupt(const AnimationCompositionPlayBlend
     const bool endsSooner = now + static_cast<double>(blend.time) < BlendEndTime();
     phase_ = AnimationCompositionBlendPhase::Stopped;
     if (wasActive || endsSooner) {
-        SetSpan(blend, WeightAt(now), 0.0f, now);
+        // 이미 내려가는 중이면 UE처럼 시간만 바꾼다.
+        AnimationCompositionPlayBlend next = wasActive ? blend : blend_;
+        next.time = blend.time;
+        SetSpan(next, WeightAt(now), 0.0f, now);
     }
 
     UpdateBlendOutTime();
@@ -458,6 +478,7 @@ void AnimationCompositionInstance::SetSpan(const AnimationCompositionPlayBlend& 
     // 블렌드가 바뀌는 순간과 프레임의 앞뒤만 본다. Custom 곡선이 중간에 더 올라가는 것은 세지
     // 않는다.
     peakWeight_ = math::Max(peakWeight_, from);
+    RememberStep(startTime);
     blend_ = blend;
     span_.startTime = startTime;
     span_.from = from;
@@ -465,6 +486,41 @@ void AnimationCompositionInstance::SetSpan(const AnimationCompositionPlayBlend& 
     span_.blendTime = static_cast<double>(blend.time);
     span_.easing = blend.easing;
     span_.customCurve = blend.easing == BlendEasing::Custom ? blend_.customCurve.Get() : nullptr;
+}
+
+AnimationCompositionBlendStep AnimationCompositionInstance::StepAt(double time) const noexcept {
+    AnimationCompositionBlendStep step;
+    step.boneProfile = blend_.boneProfile;
+    step.from = span_.from;
+    step.to = span_.to;
+    step.alpha = AnimationCompositionBlendAlpha(span_, time);
+    step.easing = span_.easing;
+    step.customCurve = span_.customCurve;
+    return step;
+}
+
+bool AnimationCompositionInstance::UsesProfilesAt(double time) const noexcept {
+    // UE처럼 블렌드가 거의 끝나면 프로필을 쓰지 않는다(FAnimMontageInstance::UpdateWeight).
+    constexpr double MinProfileSeconds = 0.0001;
+    const bool hasProfile = !blend_.boneProfile.IsNone() || !pastSteps_.IsEmpty();
+    return hasProfile && BlendEndTime() - time >= MinProfileSeconds;
+}
+
+void AnimationCompositionInstance::RememberStep(double time) noexcept {
+    if (!UsesProfilesAt(time)) {
+        pastSteps_.Clear();
+        return;
+    }
+
+    if (pastSteps_.Size() == pastSteps_.MaxCapacity) {
+        for (usize index = 1; index < pastSteps_.Size(); ++index) {
+            pastSteps_[index - 1] = Move(pastSteps_[index]);
+        }
+
+        (void)pastSteps_.PopBack();
+    }
+
+    pastSteps_.PushBack(PastStep{StepAt(time), blend_.customCurve});
 }
 
 double AnimationCompositionInstance::BlendEndTime() const noexcept {

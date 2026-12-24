@@ -43,6 +43,7 @@ enum class AnimationCompositionIssue : uint8 {
     BlendTime,           // 블렌드 시간이 비유한이거나 음수(0 = blendIn, 1 = blendOut)
     BlendEasingRange,    // 곡선 값이 열거 밖(0 = blendIn, 1 = blendOut)
     BlendCurve,          // Custom인데 customCurve가 없거나 키가 없음(0 = blendIn, 1 = blendOut)
+    BlendProfile,        // 스켈레톤에 없는 boneProfile(0 = blendIn, 1 = blendOut)
     BlendOutTriggerTime, // blendOutTriggerTime이 비유한
     RateScale            // rateScale이 비유한
 };
@@ -70,9 +71,9 @@ ToAssetDiagnostic(const AnimationCompositionDiagnostic& diagnostic, AssetId asse
 
 // composition이 4.3절 규칙을 모두 지키는지 본다. 차례: 스켈레톤, 클립, 슬롯 트랙과 세그먼트, 안
 // 쓰는 클립, 길이, 섹션, 이벤트, 커브, 블렌드와 배율. 처음 어긴 것 하나를 알린다. 클립의
-// 길이·배율·가산 설정, 스켈레톤의 슬롯 그룹, Custom 블렌드 커브의 키를 읽으므로 이 에셋들이 함께
-// 로드돼 있어야 한다.
-// 클립 자체의 내용은 보지 않는다(ValidateAnimationClip·ValidateCookedAnimationClip의 몫).
+// 길이·배율·가산 설정, 스켈레톤의 슬롯 그룹과 블렌드 프로필, Custom 블렌드 커브의 키를 읽으므로 이
+// 에셋들이 함께 로드돼 있어야 한다. 클립 자체의 내용은 보지
+// 않는다(ValidateAnimationClip·ValidateCookedAnimationClip의 몫).
 //
 // 인자: registry는 composition의 Registry다(Name pool이 있어야 한다). 임시 메모리는 composition
 // 배열의 할당기에서 얻는다.

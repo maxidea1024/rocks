@@ -1,6 +1,11 @@
+#include "../PoseMath.h"
+
 #include <AnimationRuntime/Composition/AnimationCompositionWeight.h>
+#include <AnimationRuntime/PoseBlendProfile.h>
+#include <AnimationRuntime/PoseSkeleton.h>
 #include <Core/Assert.h>
 #include <Core/Math/Easing.h>
+#include <Core/Math/MathUtility.h>
 #include <Curves/TangentCurve.h>
 
 namespace rocks {
@@ -58,6 +63,37 @@ float Ease(BlendEasing easing, float alpha, const TangentCurve* customCurve) noe
     return alpha;
 }
 
+using BlendProfiles = InlineArray<const PoseBlendProfile*, MaxAnimationCompositionBlendSteps>;
+
+// 모든 단계에서 재생 가중과 똑같이 가는 본인지다. 대부분의 본이 그렇다.
+bool FollowsPlayWeight(const BlendProfiles& profiles, uint16 bone) noexcept {
+    for (const PoseBlendProfile* profile : profiles) {
+        if (profile != nullptr &&
+            (profile->mode != BoneBlendProfileMode::TimeFactor ||
+             !animation_runtime_detail::IsFullWeight(profile->scales[bone]))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 가중이 value인 본을 단계 하나만큼 진행한다. endWeight는 이 단계까지 진행한 재생 가중이다.
+float AdvanceBoneWeight(const AnimationCompositionBlendStep& step, const PoseBlendProfile* profile,
+                        uint16 bone, float value, float endWeight) noexcept {
+    const float scale = profile != nullptr ? profile->scales[bone] : 1.0f;
+    if (profile != nullptr && profile->mode == BoneBlendProfileMode::WeightFactor) {
+        return math::Max(endWeight * scale, animation_runtime_detail::ZeroAnimWeightThreshold);
+    }
+
+    const float alpha = animation_runtime_detail::IsRelevantWeight(scale)
+                            ? step.alpha / math::Min(scale, 1.0f)
+                            : 1.0f;
+    const float moved = EvaluateBlendEasing(step.easing, alpha, step.customCurve);
+    return math::Max(value + moved * (step.to - value),
+                     animation_runtime_detail::ZeroAnimWeightThreshold);
+}
+
 } // namespace animation_composition_weight
 
 float EvaluateBlendEasing(BlendEasing easing, float alpha,
@@ -68,6 +104,14 @@ float EvaluateBlendEasing(BlendEasing easing, float alpha,
                        1.0f);
 }
 
+float AnimationCompositionBlendAlpha(const AnimationCompositionWeightSpan& span,
+                                     double time) noexcept {
+    ROCKS_ASSERT(span.blendTime >= 0.0);
+    return span.blendTime == 0.0 ? 1.0f
+                                 : static_cast<float>(math::Clamp(
+                                       (time - span.startTime) / span.blendTime, 0.0, 1.0));
+}
+
 float EvaluateAnimationCompositionWeight(const AnimationCompositionWeightSpan& span,
                                          double time) noexcept {
     ROCKS_ASSERT(span.blendTime >= 0.0);
@@ -75,10 +119,36 @@ float EvaluateAnimationCompositionWeight(const AnimationCompositionWeightSpan& s
         return span.to;
     }
 
-    const double alpha = math::Clamp((time - span.startTime) / span.blendTime, 0.0, 1.0);
-    return span.from + (span.to - span.from) * EvaluateBlendEasing(span.easing,
-                                                                   static_cast<float>(alpha),
-                                                                   span.customCurve);
+    return span.from +
+           (span.to - span.from) * EvaluateBlendEasing(span.easing,
+                                                       AnimationCompositionBlendAlpha(span, time),
+                                                       span.customCurve);
+}
+
+void EvaluateBoneBlendWeights(const PoseSkeleton& skeleton,
+                              const AnimationCompositionBlendSteps& steps, float weight,
+                              Span<const uint16> bones, Span<float> out) noexcept {
+    using namespace animation_composition_weight;
+    ROCKS_ASSERT(out.Size() == skeleton.BoneCount());
+    BlendProfiles profiles;
+    for (const AnimationCompositionBlendStep& step : steps) {
+        profiles.PushBack(skeleton.FindBlendProfile(step.boneProfile));
+    }
+
+    for (const uint16 bone : bones) {
+        if (FollowsPlayWeight(profiles, bone)) {
+            out[bone] = weight;
+            continue;
+        }
+
+        float value = steps[0].from;
+        for (usize index = 0; index < steps.Size(); ++index) {
+            const float endWeight = index + 1 < steps.Size() ? steps[index + 1].from : weight;
+            value = AdvanceBoneWeight(steps[index], profiles[index], bone, value, endWeight);
+        }
+
+        out[bone] = value;
+    }
 }
 
 } // namespace rocks

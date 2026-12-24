@@ -71,18 +71,30 @@ AnimationCompositionChangeKind ChangeKind(AnimationCompositionNoticeKind kind) n
 
 } // namespace skeletal_mesh_animation_compositions
 
-void SkeletalMeshAnimationCompositions::BeginTick(SkeletalMeshComponent& owner,
-                                                  double delta) noexcept {
-    // 통지 한도에 걸려 남은 것을 먼저 낸다(6.9절). 재생기는 다음 프레임에 이벤트를 버린다.
+bool SkeletalMeshAnimationCompositions::Advance(
+    SkeletalMeshComponent& owner, double delta,
+    AnimationCompositionRootMotionScope scope) noexcept {
+    // 앞 진행이나 통지 한도에 걸려 남은 것을 먼저 낸다(6.9절). 재생기는 다음 프레임에 이벤트를
+    // 버린다.
+    const bool wasHeld = eventsHeld_;
+    eventsHeld_ = false;
     Drain(owner);
-    inTick_ = true;
-    // root motion은 ACM7이 모은다.
-    if (auto begun = player_.BeginFrame(delta, AnimationCompositionRootMotionScope::None); !begun) {
+    // 즉시 이벤트의 처리기가 조작 함수를 불러도 프레임을 마칠 때까지 내지 않는다.
+    eventsHeld_ = true;
+    const bool advanced = AdvanceFrame(owner, delta, scope);
+    eventsHeld_ = wasHeld;
+    return advanced;
+}
+
+bool SkeletalMeshAnimationCompositions::AdvanceFrame(
+    SkeletalMeshComponent& owner, double delta,
+    AnimationCompositionRootMotionScope scope) noexcept {
+    if (auto begun = player_.BeginFrame(delta, scope); !begun) {
         Log::Warning(
             skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositionEvents,
             "Animation compositions on skinned mesh {Mesh} did not advance this frame: {Error}",
             owner.GetSkinnedAsset().asset, ErrorCodeName(begun.Error()));
-        return;
+        return false;
     }
 
     AnimationCompositionEvent event;
@@ -90,28 +102,26 @@ void SkeletalMeshAnimationCompositions::BeginTick(SkeletalMeshComponent& owner,
         Fire(owner, event);
     }
 
-    // 전용 서버 구분은 ACM6d다.
     ClipEventFilterContext filter;
     filter.predictedLod = owner.PredictedLod();
+    filter.dedicatedServer = owner.IsOnDedicatedServer();
     if (auto ended = player_.EndFrame(filter, random_); !ended) {
         Log::Warning(
             skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositionEvents,
             "Animation compositions on skinned mesh {Mesh} dropped events this frame: {Error}",
             owner.GetSkinnedAsset().asset, ErrorCodeName(ended.Error()));
     }
+
+    return true;
 }
 
-void SkeletalMeshAnimationCompositions::EndTick(SkeletalMeshComponent& owner) noexcept {
-    if (!inTick_) {
-        return;
-    }
-
-    inTick_ = false;
+void SkeletalMeshAnimationCompositions::SendEvents(SkeletalMeshComponent& owner) noexcept {
+    eventsHeld_ = false;
     Drain(owner);
 }
 
 void SkeletalMeshAnimationCompositions::Drain(SkeletalMeshComponent& owner) noexcept {
-    if (!inTick_ && !draining_) {
+    if (!eventsHeld_ && !draining_) {
         DrainNow(owner);
     }
 }
@@ -192,6 +202,10 @@ void SkeletalMeshAnimationCompositions::Fire(SkeletalMeshComponent& owner,
     World& world = owner.GetWorld();
     const EventContext context{world.Objects(), world.Access(), owner.Handle()};
     owner.clipEvent.Broadcast(context, WeakObjectRef<SkeletalMeshComponent>(owner.Handle()), value);
+    // 앞 처리기가 컴포넌트를 파괴했을 수 있다.
+    if (CanCall(owner, event.phase == AnimationCompositionEventPhase::Ended)) {
+        owner.BroadcastScriptClipEvent(value);
+    }
 }
 
 void SkeletalMeshAnimationCompositions::Notify(SkeletalMeshComponent& owner,
@@ -206,6 +220,9 @@ void SkeletalMeshAnimationCompositions::Notify(SkeletalMeshComponent& owner,
     const EventContext context{world.Objects(), world.Access(), owner.Handle()};
     owner.animationCompositionChanged.Broadcast(
         context, WeakObjectRef<SkeletalMeshComponent>(owner.Handle()), change);
+    if (CanCall(owner, isFinal)) {
+        owner.BroadcastScriptCompositionChange(change);
+    }
 }
 
 void SkeletalMeshAnimationCompositions::Notify(SkeletalMeshComponent& owner,

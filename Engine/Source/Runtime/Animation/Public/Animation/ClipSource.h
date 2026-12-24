@@ -116,8 +116,9 @@ ROCKS_ANIMATION_API Result<void> ValidateAnimationClip(const AnimationClip& clip
 #endif
 
 // 이벤트를 (시간, track) 순으로, 동기 마커를 시간 순으로 안정 정렬한다(7.5절 11 — 저장 전에
-// 부른다).
+// 부른다). 이벤트 배열을 받는 쪽은 애니메이션 컴포지션의 이벤트에도 쓴다.
 ROCKS_ANIMATION_API void SortClipEvents(AnimationClip& clip) noexcept;
+ROCKS_ANIMATION_API void SortClipEvents(Array<ClipEvent>& events) noexcept;
 ROCKS_ANIMATION_API void SortClipSyncMarkers(AnimationClip& clip) noexcept;
 
 // source를 data의 frameRate·frameCount·boneTracks로 쓴다(7.5절 6): 먼저 ValidateClipSource로 보고,

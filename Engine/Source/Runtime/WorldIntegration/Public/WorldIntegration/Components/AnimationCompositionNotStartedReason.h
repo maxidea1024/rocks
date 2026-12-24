@@ -6,7 +6,7 @@
 namespace rocks {
 
 // 기다리던 컴포지션 재생을 시작하지 못한 이유다(Docs/Design/AnimationComposition 6.9절).
-ROCKS_ENUM()
+ROCKS_ENUM(ScriptType)
 enum class AnimationCompositionNotStartedReason : uint8 {
     // NotStarted 통지가 아니다.
     None = 0,

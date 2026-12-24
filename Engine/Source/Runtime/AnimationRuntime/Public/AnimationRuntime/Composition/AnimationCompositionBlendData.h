@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Animation/Composition/BlendEasing.h>
+#include <Core/Text/Name.h>
 #include <Curves/TangentCurve.h>
 
 namespace rocks {
@@ -16,6 +17,8 @@ struct AnimationCompositionBlendData {
     BlendEasing easing = BlendEasing::Hermite;
     // easing이 Custom이면 키가 하나 이상 있다. 아니면 비어 있다.
     TangentCurve customCurve;
+    // 스켈레톤의 본별 블렌드 프로필이다. 비어 있으면 쓰지 않는다.
+    Name boneProfile;
 };
 
 } // namespace rocks

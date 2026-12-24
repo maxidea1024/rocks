@@ -17,6 +17,7 @@
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
 #include "SkeletalMeshAnimationCompositions.h"
+#include "SkeletalMeshBoneQuery.h"
 #include "SkeletalMeshClothInstance.h"
 #include "SkeletalMeshClothSources.h"
 
@@ -24,7 +25,8 @@ namespace rocks {
 
 SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
     : SkinnedMeshComponent(allocator), clipEvent(allocator), animationCompositionChanged(allocator),
-      allAnimationCompositionsEnded(allocator), physicsTeleported(allocator),
+      allAnimationCompositionsEnded(allocator), scriptClipEvent(allocator),
+      scriptAnimationCompositionChanged(allocator), physicsTeleported(allocator),
       constraintBroken(allocator), animationToPlay_(allocator), slotLayers_(allocator),
       currentClip_(allocator), clipBinding_(allocator), clipBindingReport_(allocator),
       clipLocal_(allocator), clipRequired_(allocator), clipExcludedBones_(allocator),

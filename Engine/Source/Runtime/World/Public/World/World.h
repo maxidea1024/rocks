@@ -1828,6 +1828,20 @@ public:
         return streamingMode_;
     }
 
+    // 전용 서버의 World인지다(UE UWorld::GetNetMode() == NM_DedicatedServer —
+    // Docs/Design/AnimationComposition 8.4절). 화면을 그리지 않으므로 보이는 것만을 위한 일은 하지
+    // 않아도 된다. 기본은 거짓이고, GameInstance가 NetMode에 맞춰 맵을 열 때 정한다.
+    //
+    // 사용 예:
+    //   if (!GetWorld().IsDedicatedServer()) { SpawnFootstepEffect(); }
+    bool IsDedicatedServer() const noexcept {
+        return isDedicatedServer_;
+    }
+
+    void SetDedicatedServer(bool value) noexcept {
+        isDedicatedServer_ = value;
+    }
+
     // 맡아 둔 유효 WorldSettings 값(중력·KillZ·시간 범위 — Docs/Design/WorldSettings 3.4.2절)이다.
     // 유효 WorldSettings가 바뀔 때(listener보다 먼저)·물리 장면 접점을 바꿀 때·Tick 시작·
     // RefreshWorldSettingsValues·전체 정리(EndPlay·Shutdown) 끝에서 다시 읽는다. 유효 것이 없으면
@@ -3528,6 +3542,7 @@ private:
         ObjectHandle owner;
     };
     WorldStreamingMode streamingMode_ = WorldStreamingMode::BySources;
+    bool isDedicatedServer_ = false;
     StreamingBlocker streamingBlocker_ = nullptr;
     void* streamingBlockerOwner_ = nullptr;
     Optional<StreamingBlockScope> requestedStreamingBlock_;

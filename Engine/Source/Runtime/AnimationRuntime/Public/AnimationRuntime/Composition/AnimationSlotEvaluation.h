@@ -17,6 +17,9 @@ class RequiredBones;
 // 모든 재생의 가중 합이 1을 넘으면 합으로 나눈다. 가산이 아닌 재생과 바탕(나머지 가중)을 블렌드한
 // 뒤 가산 재생을 순서대로 더한다. 커브도 같은 가중을 쓴다. 가중 합이 0이면 바탕을 복사한다.
 //
+// 본별 블렌드 프로필을 쓰는 재생이 하나라도 있으면 본마다 가중을 따로 구한다(7.3절, UE
+// SlotEvaluatePoseWithBlendProfiles). 이때 가산 재생의 가중은 나누지 않는다.
+//
 // 사용 예(한 슬롯 레이어):
 //   if (auto done = EvaluateAnimationSlot(bones, required, playbacks.View(), extractRootMotion,
 //                                         basePose.Local(), baseCurves, slotPose.Local(),

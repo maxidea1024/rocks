@@ -109,6 +109,45 @@ ReadShared(const ComponentAssetReady& ready) noexcept {
     return ReadResult::Success(SharedPtr<const AnimationCompositionShared>(Move(made.Value())));
 }
 
+// 같은 클립 객체의 슬롯 재생 자료를 찾고, 없으면 읽어서 나눠 쓰게 넣는다.
+Result<SharedPtr<const AnimationSlotClipShared>>
+ReadSharedClip(const ComponentAssetReady& ready) noexcept {
+    using ReadResult = Result<SharedPtr<const AnimationSlotClipShared>>;
+    auto shared = ready.loader->FindShared<AnimationSlotClipShared>(ready);
+    if (shared) {
+        return ReadResult::Success(Move(shared));
+    }
+
+    auto made = SharedPtr<AnimationSlotClipShared>::TryMake(*ready.allocator, *ready.allocator);
+    if (!made) {
+        return ReadResult::Failure(made.Error());
+    }
+
+    AnimationCompositionDiagnostic failure;
+    Result<void> read = Result<void>::Success();
+    auto opened = ready.manager->With(*ready.lease, [&](ObjectHandle object) noexcept {
+        ObjectRegistry& registry = ready.manager->Registry();
+        read = ReadAnimationSlotClipData(registry, registry.OwnerAccess(), object, *made.Value(),
+                                         &failure);
+    });
+    if (!opened || !read) {
+        const ErrorCode error = opened ? read.Error() : opened.Error();
+        Log::Error(LogSkeletalMeshAnimationCompositions,
+                   "Animation clip {Asset} could not be read for playing in a slot: {Error} "
+                   "({Issue})",
+                   ready.asset, ErrorCodeName(error), AnimationCompositionIssueName(failure.issue));
+        return ReadResult::Failure(error);
+    }
+
+    if (auto added = ready.loader->AddShared(ready, made.Value()); !added) {
+        Log::Warning(LogSkeletalMeshAnimationCompositions,
+                     "Animation clip {Asset} slot load copy is not shared: {Error}", ready.asset,
+                     ErrorCodeName(added.Error()));
+    }
+
+    return ReadResult::Success(SharedPtr<const AnimationSlotClipShared>(Move(made.Value())));
+}
+
 ComponentAssetLoader* FindLoader(const SkeletalMeshComponent& owner) noexcept {
     return owner.HasWorld() ? owner.GetWorld().GetSubsystem<ComponentAssetLoader>() : nullptr;
 }
@@ -136,11 +175,27 @@ bool StartsActive(const AnimationCompositionPlaySettings& settings) noexcept {
     return !settings.resume || settings.resume->phase == AnimationCompositionBlendPhase::In;
 }
 
+// 메시에 본별 블렌드 프로필 name이 있는지다. 빈 이름은 프로필을 쓰지 않는 것이라 참이다.
+bool HasBoneProfile(const SkinnedMeshShared& mesh, Name name) noexcept {
+    return name.IsNone() || mesh.bones.FindBlendProfile(name) != nullptr;
+}
+
+// 재생이 쓰는 프로필이 모두 메시에 있는지다. 에셋의 프로필은 로드할 때 검증했지만 클립 재생의
+// 블렌드는 설정에서 온다.
+bool HasBoneProfiles(const SkinnedMeshShared& mesh, const AnimationCompositionData& data,
+                     const AnimationCompositionPlaySettings& settings) noexcept {
+    return HasBoneProfile(mesh, data.blendIn.boneProfile) &&
+           HasBoneProfile(mesh, data.blendOut.boneProfile) &&
+           (!settings.blendIn || HasBoneProfile(mesh, settings.blendIn->boneProfile)) &&
+           (!settings.resume || HasBoneProfile(mesh, settings.resume->blend.boneProfile));
+}
+
 } // namespace skeletal_mesh_animation_compositions
 
 SkeletalMeshAnimationCompositions::SkeletalMeshAnimationCompositions(Allocator& allocator) noexcept
-    : allocator_(allocator), entries_(allocator), waiting_(allocator), player_(allocator),
-      slotLayers_(allocator), random_(SkeletalMeshComponent::ClipEventRandomSeed) {
+    : allocator_(allocator), entries_(allocator), waiting_(allocator), missingLayers_(allocator),
+      player_(allocator), slotLayers_(allocator),
+      random_(SkeletalMeshComponent::ClipEventRandomSeed) {
 }
 
 SkeletalMeshAnimationCompositions::~SkeletalMeshAnimationCompositions() noexcept = default;
@@ -219,13 +274,15 @@ SkeletalMeshAnimationCompositions::FindPlace() noexcept {
     return PlaceResult::Success(place);
 }
 
-SkeletalMeshAnimationCompositions::Entry& SkeletalMeshAnimationCompositions::PutEntry(
-    SkeletalMeshComponent& owner, const EntryPlace& place, AssetId asset,
-    SharedPtr<const AnimationCompositionShared> data) noexcept {
+SkeletalMeshAnimationCompositions::Entry&
+SkeletalMeshAnimationCompositions::PutEntry(SkeletalMeshComponent& owner, const EntryPlace& place,
+                                            AssetId asset, AssetKind kind,
+                                            LoadedAsset loaded) noexcept {
     Entry& entry = entries_[place.slot];
     entry.asset = asset;
+    entry.kind = kind;
     entry.lastUse = ++useCounter_;
-    entry.data = Move(data);
+    entry.loaded = Move(loaded);
     if (place.evicted) {
         ReleaseEntry(owner, entries_[*place.evicted]);
     }
@@ -240,6 +297,7 @@ void SkeletalMeshAnimationCompositions::ReleaseEntry(SkeletalMeshComponent& owne
         loader->Release(owner.Handle(), ComponentAnimationCompositionSlotFirst + slot);
     }
 
+    ForgetMissingLayers(entry.asset);
     entry = Entry{};
 }
 
@@ -255,8 +313,13 @@ void SkeletalMeshAnimationCompositions::ReleaseEntries(SkeletalMeshComponent& ow
 }
 
 Result<SkeletalMeshAnimationCompositions::Entry*>
-SkeletalMeshAnimationCompositions::Acquire(SkeletalMeshComponent& owner, AssetId asset) noexcept {
+SkeletalMeshAnimationCompositions::Acquire(SkeletalMeshComponent& owner, AssetId asset,
+                                           AssetKind kind) noexcept {
     if (Entry* found = FindEntry(asset)) {
+        if (found->kind != kind) {
+            return Result<Entry*>::Failure(ErrorCode::TypeMismatch);
+        }
+
         found->lastUse = ++useCounter_;
         return Result<Entry*>::Success(found);
     }
@@ -272,86 +335,183 @@ SkeletalMeshAnimationCompositions::Acquire(SkeletalMeshComponent& owner, AssetId
     }
 
     const uint32 loadSlot = ComponentAnimationCompositionSlotFirst + place.Value().slot;
+    const bool isClip = kind == AssetKind::SlotClip;
+    const auto onReady = isClip ? &OnClipReady : &OnCompositionReady;
     ComponentAssetReady ready;
-    auto resident = loader->AcquireResident(owner.Handle(), loadSlot, asset, &OnReady, ready);
+    auto resident = loader->AcquireResident(owner.Handle(), loadSlot, asset, onReady, ready);
     if (!resident) {
         return Result<Entry*>::Failure(resident.Error());
     }
 
-    SharedPtr<const AnimationCompositionShared> data;
+    LoadedAsset loaded;
     if (resident.Value()) {
-        auto read = skeletal_mesh_animation_compositions::ReadShared(ready);
+        auto read = ReadLoaded(ready, kind);
         if (!read) {
             loader->Release(owner.Handle(), loadSlot);
             return Result<Entry*>::Failure(read.Error());
         }
 
-        data = Move(read.Value());
-    } else if (auto requested =
-                   loader->Request(owner.Handle(), loadSlot, asset,
-                                   GeneratedType<AnimationComposition>::Id(), &OnReady);
-               !requested) {
-        return Result<Entry*>::Failure(requested.Error());
-    }
-
-    return Result<Entry*>::Success(&PutEntry(owner, place.Value(), asset, Move(data)));
-}
-
-void SkeletalMeshAnimationCompositions::OnReady(const ComponentAssetReady& ready) noexcept {
-    // 에셋 범위에서 읽고, 나와서 World 범위에서 넣는다(EngineRuntime 33.4절). 컴포넌트가 이미
-    // 사라졌으면 With가 실패하고 할 일이 없다.
-    ErrorCode error = ready.error;
-    SharedPtr<const AnimationCompositionShared> shared;
-    if (error == ErrorCode::None) {
-        auto read = skeletal_mesh_animation_compositions::ReadShared(ready);
-        if (read) {
-            shared = Move(read.Value());
-        } else {
-            error = read.Error();
+        loaded = Move(read.Value());
+    } else {
+        const auto type =
+            isClip ? GeneratedType<AnimationClip>::Id() : GeneratedType<AnimationComposition>::Id();
+        if (auto requested = loader->Request(owner.Handle(), loadSlot, asset, type, onReady);
+            !requested) {
+            return Result<Entry*>::Failure(requested.Error());
         }
     }
 
+    return Result<Entry*>::Success(&PutEntry(owner, place.Value(), asset, kind, Move(loaded)));
+}
+
+Result<SkeletalMeshAnimationCompositions::LoadedAsset>
+SkeletalMeshAnimationCompositions::ReadLoaded(const ComponentAssetReady& ready,
+                                              AssetKind kind) noexcept {
+    using LoadResult = Result<LoadedAsset>;
+    LoadedAsset loaded;
+    if (kind == AssetKind::SlotClip) {
+        auto read = skeletal_mesh_animation_compositions::ReadSharedClip(ready);
+        if (!read) {
+            return LoadResult::Failure(read.Error());
+        }
+
+        loaded.clip = Move(read.Value());
+        return LoadResult::Success(Move(loaded));
+    }
+
+    auto read = skeletal_mesh_animation_compositions::ReadShared(ready);
+    if (!read) {
+        return LoadResult::Failure(read.Error());
+    }
+
+    loaded.composition = Move(read.Value());
+    return LoadResult::Success(Move(loaded));
+}
+
+const char* SkeletalMeshAnimationCompositions::KindName(AssetKind kind) noexcept {
+    return kind == AssetKind::SlotClip ? "Animation clip" : "Animation composition";
+}
+
+void SkeletalMeshAnimationCompositions::OnCompositionReady(
+    const ComponentAssetReady& ready) noexcept {
+    // 에셋 범위에서 읽고, 나와서 World 범위에서 넣는다(EngineRuntime 33.4절).
+    Deliver(ready, ready.error == ErrorCode::None ? ReadLoaded(ready, AssetKind::Composition)
+                                                  : Result<LoadedAsset>::Failure(ready.error));
+}
+
+void SkeletalMeshAnimationCompositions::OnClipReady(const ComponentAssetReady& ready) noexcept {
+    Deliver(ready, ready.error == ErrorCode::None ? ReadLoaded(ready, AssetKind::SlotClip)
+                                                  : Result<LoadedAsset>::Failure(ready.error));
+}
+
+void SkeletalMeshAnimationCompositions::Deliver(const ComponentAssetReady& ready,
+                                                Result<LoadedAsset> loaded) noexcept {
+    // 컴포넌트가 이미 사라졌으면 With가 실패하고 할 일이 없다.
     (void)ready.world->With<SkeletalMeshComponent>(
         ready.component, [&](SkeletalMeshComponent& component) noexcept {
             // 요청은 이 객체만 하므로 늘 있다.
             ROCKS_ASSERT(component.animationCompositions_);
             SkeletalMeshAnimationCompositions& compositions = *component.animationCompositions_;
-            if (error == ErrorCode::None) {
-                // 항목이 이미 있어 실패하지 않는다.
-                (void)compositions.ApplyLoaded(component, ready.asset, Move(shared));
-            } else {
-                compositions.OnLoadFailed(component, ready.asset, error);
+            if (!loaded) {
+                compositions.OnLoadFailed(component, ready.asset, loaded.Error());
+                return;
             }
+
+            const AssetKind kind =
+                loaded.Value().clip ? AssetKind::SlotClip : AssetKind::Composition;
+            // 같은 종류의 항목이 이미 있어 실패하지 않는다.
+            (void)compositions.Apply(component, ready.asset, kind, Move(loaded.Value()));
         });
 }
 
 Result<void> SkeletalMeshAnimationCompositions::ApplyLoaded(
     SkeletalMeshComponent& owner, AssetId asset,
     SharedPtr<const AnimationCompositionShared> shared) noexcept {
-    if (Entry* entry = FindEntry(asset)) {
-        entry->data = Move(shared);
-        entry->binding.Reset();
-        entry->hasCheckedSlots = false;
-    } else {
+    LoadedAsset loaded;
+    loaded.composition = Move(shared);
+    return Apply(owner, asset, AssetKind::Composition, Move(loaded));
+}
+
+Result<void> SkeletalMeshAnimationCompositions::ApplyLoadedClip(
+    SkeletalMeshComponent& owner, AssetId clip,
+    SharedPtr<const AnimationSlotClipShared> shared) noexcept {
+    LoadedAsset loaded;
+    loaded.clip = Move(shared);
+    return Apply(owner, clip, AssetKind::SlotClip, Move(loaded));
+}
+
+Result<void> SkeletalMeshAnimationCompositions::Apply(SkeletalMeshComponent& owner, AssetId asset,
+                                                      AssetKind kind, LoadedAsset loaded) noexcept {
+    Entry* entry = FindEntry(asset);
+    if (entry == nullptr) {
         const auto place = FindPlace();
         if (!place) {
             return Result<void>::Failure(place.Error());
         }
 
-        (void)PutEntry(owner, place.Value(), asset, Move(shared));
+        entry = &PutEntry(owner, place.Value(), asset, kind, Move(loaded));
+    } else if (entry->kind != kind) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    } else {
+        entry->loaded = Move(loaded);
+        entry->binding.Reset();
+        ForgetMissingLayers(asset);
     }
 
+    FillWaiting(*entry);
+    FlushCancelled(owner);
     StartReady(owner);
     return Result<void>::Success();
 }
 
+void SkeletalMeshAnimationCompositions::FillWaiting(const Entry& entry) noexcept {
+    for (Waiting& waiting : waiting_) {
+        if (waiting.asset != entry.asset ||
+            waiting.cancelled != AnimationCompositionNotStartedReason::None) {
+            continue;
+        }
+
+        auto data = MakePlayData(entry, waiting.clip);
+        if (data) {
+            waiting.data = Move(data.Value());
+            continue;
+        }
+
+        waiting.cancelled = skeletal_mesh_animation_compositions::StartFailureReason(data.Error());
+        Log::Error(skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositions,
+                   "{Kind} {Asset} could not be played after loading: {Error}",
+                   KindName(entry.kind), entry.asset, ErrorCodeName(data.Error()));
+    }
+}
+
+Result<SharedPtr<const AnimationCompositionData>> SkeletalMeshAnimationCompositions::MakePlayData(
+    const Entry& entry, const Optional<AnimationSlotClipSettings>& clip) const noexcept {
+    using DataResult = Result<SharedPtr<const AnimationCompositionData>>;
+    ROCKS_ASSERT(entry.loaded && clip.HasValue() == (entry.kind == AssetKind::SlotClip));
+    if (!clip) {
+        return DataResult::Success(entry.loaded.composition);
+    }
+
+    auto made = SharedPtr<AnimationCompositionData>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return DataResult::Failure(made.Error());
+    }
+
+    if (auto built = BuildAnimationSlotClipComposition(*entry.loaded.clip, *clip, *made.Value());
+        !built) {
+        return DataResult::Failure(built.Error());
+    }
+
+    return DataResult::Success(Move(made.Value()));
+}
+
 void SkeletalMeshAnimationCompositions::OnLoadFailed(SkeletalMeshComponent& owner, AssetId asset,
                                                      ErrorCode error) noexcept {
-    Log::Error(skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositions,
-               "Animation composition {Asset} failed to load: {Error}", asset,
-               ErrorCodeName(error));
     // 처리기가 다시 재생하면 새로 로드하도록 항목을 먼저 버린다.
     if (Entry* entry = FindEntry(asset)) {
+        Log::Error(skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositions,
+                   "{Kind} {Asset} failed to load: {Error}", KindName(entry->kind), asset,
+                   ErrorCodeName(error));
         ReleaseEntry(owner, *entry);
     }
 
@@ -364,15 +524,15 @@ void SkeletalMeshAnimationCompositions::OnLoadFailed(SkeletalMeshComponent& owne
     FlushCancelled(owner);
 }
 
-Result<void> SkeletalMeshAnimationCompositions::EnsureBinding(SkeletalMeshComponent& owner,
-                                                              Entry& entry) noexcept {
+Result<void>
+SkeletalMeshAnimationCompositions::EnsureBinding(SkeletalMeshComponent& owner, Entry& entry,
+                                                 const AnimationCompositionData& data) noexcept {
     if (entry.binding) {
         return Result<void>::Success();
     }
 
     const SkinnedMeshShared* mesh = owner.LoadedSkinnedMesh();
-    ROCKS_ASSERT(mesh != nullptr && entry.data);
-    const AnimationCompositionShared& data = *entry.data;
+    ROCKS_ASSERT(mesh != nullptr);
     if (data.skeleton.IsNull() || data.skeleton != mesh->skeleton) {
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
@@ -392,18 +552,18 @@ Result<void> SkeletalMeshAnimationCompositions::EnsureBinding(SkeletalMeshCompon
 
     for (const AnimationCompositionBindingWarning& warning : warnings) {
         Log::Warning(skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositions,
-                     "Animation composition {Asset} clip {Clip} binding: {Warning} (bone {Bone})",
-                     entry.asset, warning.clip, ClipBindingWarningName(warning.warning.kind),
-                     warning.warning.index);
+                     "{Kind} {Asset} clip {Clip} binding: {Warning} (bone {Bone})",
+                     KindName(entry.kind), entry.asset, warning.clip,
+                     ClipBindingWarningName(warning.warning.kind), warning.warning.index);
     }
 
     for (uint32 clip = 0; clip < data.clips.Size(); ++clip) {
-        if (data.clips[clip].data.additiveType != AdditiveType::None &&
+        if (data.clips[clip].data->additiveType != AdditiveType::None &&
             !IsValidAdditive(AnimationCompositionAdditiveInput(data, *made.Value(), clip))) {
             Log::Warning(skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositions,
-                         "Animation composition {Asset} clip {Clip} is additive but its base pose "
-                         "is not available; it does not change the pose",
-                         entry.asset, clip);
+                         "{Kind} {Asset} clip {Clip} is additive but its base pose is not "
+                         "available; it does not change the pose",
+                         KindName(entry.kind), entry.asset, clip);
         }
     }
 
@@ -411,50 +571,84 @@ Result<void> SkeletalMeshAnimationCompositions::EnsureBinding(SkeletalMeshCompon
     return Result<void>::Success();
 }
 
-void SkeletalMeshAnimationCompositions::CheckSlots(SkeletalMeshComponent& owner,
-                                                   Entry& entry) noexcept {
+void SkeletalMeshAnimationCompositions::CheckSlots(SkeletalMeshComponent& owner, const Entry& entry,
+                                                   const AnimationCompositionData& data) noexcept {
     const SkinnedMeshShared* mesh = owner.LoadedSkinnedMesh();
-    ROCKS_ASSERT(mesh != nullptr && entry.data);
+    ROCKS_ASSERT(mesh != nullptr);
     // 할당에 실패하면 다음 재생이 다시 본다.
-    if (entry.hasCheckedSlots || !slotLayers_.Prepare(*mesh, owner.SlotLayers())) {
+    if (!slotLayers_.Prepare(*mesh, owner.SlotLayers())) {
         return;
     }
 
-    entry.hasCheckedSlots = true;
-    for (const AnimationCompositionTrack& track : entry.data->tracks) {
-        if (!track.segments.IsEmpty() && !slotLayers_.Covers(track.slot)) {
-            Log::Warning(skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositions,
-                         "Animation composition {Asset} uses slot {Slot}, but skinned mesh {Mesh} "
-                         "has no slot layer for it; the pose does not change",
-                         entry.asset, MeshNameText(*mesh, track.slot).View(),
-                         owner.GetSkinnedAsset().asset);
+    for (const AnimationCompositionTrack& track : data.tracks) {
+        if (track.segments.IsEmpty() || slotLayers_.Covers(track.slot) ||
+            HasReportedMissingLayer(entry.asset, track.slot)) {
+            continue;
+        }
+
+        // 적지 못하면 다음 재생이 한 번 더 알린다.
+        (void)missingLayers_.TryPushBack({entry.asset, track.slot});
+        Log::Warning(skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositions,
+                     "{Kind} {Asset} uses slot {Slot}, but skinned mesh {Mesh} has no slot "
+                     "layer for it; the pose does not change",
+                     KindName(entry.kind), entry.asset, MeshNameText(*mesh, track.slot).View(),
+                     owner.GetSkinnedAsset().asset);
+    }
+}
+
+bool SkeletalMeshAnimationCompositions::HasReportedMissingLayer(AssetId asset,
+                                                                Name slot) const noexcept {
+    for (const MissingLayer& missing : missingLayers_) {
+        if (missing.asset == asset && missing.slot == slot) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void SkeletalMeshAnimationCompositions::ForgetMissingLayers(AssetId asset) noexcept {
+    for (usize index = missingLayers_.Size(); index-- > 0;) {
+        if (missingLayers_[index].asset == asset) {
+            (void)missingLayers_.TryRemoveAtSwap(index);
         }
     }
 }
 
 void SkeletalMeshAnimationCompositions::OnSlotLayersChanged() noexcept {
     slotLayers_.Invalidate();
-    for (Entry& entry : entries_) {
-        entry.hasCheckedSlots = false;
-    }
+    missingLayers_.Clear();
 }
 
-void SkeletalMeshAnimationCompositions::EvaluateLayers(SkeletalMeshComponent& owner,
-                                                       const SkinnedMeshShared& mesh,
-                                                       const RequiredBones& required,
-                                                       Span<Transform3f> local,
-                                                       CurveSet& curves) noexcept {
-    auto evaluated = slotLayers_.Prepare(mesh, owner.SlotLayers());
-    if (evaluated) {
-        evaluated = slotLayers_.Evaluate(mesh, required, player_, local, curves);
+Result<bool>
+SkeletalMeshAnimationCompositions::PrepareLayers(const SkeletalMeshComponent& owner,
+                                                 const SkinnedMeshShared& mesh) noexcept {
+    if (auto prepared = slotLayers_.Prepare(mesh, owner.SlotLayers()); !prepared) {
+        return Result<bool>::Failure(prepared.Error());
     }
 
-    if (!evaluated) {
-        Log::Warning(skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositions,
-                     "Animation compositions on skinned mesh {Mesh} could not be applied to the "
-                     "pose: {Error}",
-                     owner.GetSkinnedAsset().asset, ErrorCodeName(evaluated.Error()));
+    return slotLayers_.SkipCovered(player_);
+}
+
+Result<void> SkeletalMeshAnimationCompositions::EvaluateLayers(const SkeletalMeshComponent& owner,
+                                                               const SkinnedMeshShared& mesh,
+                                                               const RequiredBones& required,
+                                                               Span<Transform3f> local,
+                                                               CurveSet& curves) noexcept {
+    // root의 움직임을 Actor에 쓰거나 버리면 pose의 root를 고정한다(8.3절).
+    const bool locksRoot = owner.RootMotionMode() != RootMotionMode::None;
+    return slotLayers_.Evaluate(mesh, required, player_, locksRoot, local, curves);
+}
+
+Result<float>
+SkeletalMeshAnimationCompositions::BlendRootMotion(const SkeletalMeshComponent& owner,
+                                                   const SkinnedMeshShared& mesh,
+                                                   RootMotionAccumulator& motion) noexcept {
+    if (auto prepared = slotLayers_.Prepare(mesh, owner.SlotLayers()); !prepared) {
+        return Result<float>::Failure(prepared.Error());
     }
+
+    return slotLayers_.BlendRootMotion(player_, motion);
 }
 
 // --- 설정 ---
@@ -465,6 +659,7 @@ Result<AnimationCompositionPlayBlend> SkeletalMeshAnimationCompositions::Resolve
     AnimationCompositionPlayBlend resolved;
     resolved.time = blend.time;
     resolved.easing = blend.easing;
+    resolved.boneProfile = blend.boneProfile;
     if (blend.easing != BlendEasing::Custom || blend.customCurve.IsNull()) {
         return BlendResult::Success(Move(resolved));
     }
@@ -513,6 +708,19 @@ Result<Optional<AnimationCompositionPlayBlend>> SkeletalMeshAnimationComposition
     return BlendResult::Success(Move(resolved.Value()));
 }
 
+Result<Optional<AnimationCompositionPlayBlend>> SkeletalMeshAnimationCompositions::ResolveBlendOut(
+    SkeletalMeshComponent& owner,
+    const Optional<AnimationCompositionBlendOverride>& blend) noexcept {
+    // 메시가 없으면 재생 중인 것도 없어 이름을 볼 필요가 없다.
+    const SkinnedMeshShared* mesh = owner.LoadedSkinnedMesh();
+    if (blend && mesh != nullptr &&
+        !skeletal_mesh_animation_compositions::HasBoneProfile(*mesh, blend->boneProfile)) {
+        return Result<Optional<AnimationCompositionPlayBlend>>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return ResolveBlend(owner, blend);
+}
+
 Result<AnimationCompositionPlaySettings> SkeletalMeshAnimationCompositions::ResolveSettings(
     SkeletalMeshComponent& owner, const AnimationCompositionPlayOptions& options) noexcept {
     using SettingsResult = Result<AnimationCompositionPlaySettings>;
@@ -552,52 +760,131 @@ Result<AnimationCompositionPlaySettings> SkeletalMeshAnimationCompositions::Reso
 
 // --- 시작과 대기 ---
 
+Result<void>
+SkeletalMeshAnimationCompositions::CheckPlayable(const SkeletalMeshComponent& owner) noexcept {
+    if (!skeletal_mesh_animation_compositions::CanPlay(owner)) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 오지 않을 메시를 기다리지 않는다.
+    return owner.LoadedSkinnedMesh() == nullptr && !owner.IsMeshLoadPending()
+               ? Result<void>::Failure(ErrorCode::NotReady)
+               : Result<void>::Success();
+}
+
 Result<AnimationCompositionHandle>
 SkeletalMeshAnimationCompositions::Play(SkeletalMeshComponent& owner, AssetId asset,
                                         const AnimationCompositionPlayOptions& options) noexcept {
     using PlayResult = Result<AnimationCompositionHandle>;
-    if (!skeletal_mesh_animation_compositions::CanPlay(owner)) {
-        return PlayResult::Failure(ErrorCode::Unsupported);
-    }
-
-    // 오지 않을 메시를 기다리지 않는다.
-    if (owner.LoadedSkinnedMesh() == nullptr && !owner.IsMeshLoadPending()) {
-        return PlayResult::Failure(ErrorCode::NotReady);
+    if (auto playable = CheckPlayable(owner); !playable) {
+        return PlayResult::Failure(playable.Error());
     }
 
     auto settings = ResolveSettings(owner, options);
-    if (!settings) {
-        return PlayResult::Failure(settings.Error());
+    return settings ? Begin(owner, asset, settings.Value(), NullOpt)
+                    : PlayResult::Failure(settings.Error());
+}
+
+Result<AnimationCompositionHandle>
+SkeletalMeshAnimationCompositions::PlayClip(SkeletalMeshComponent& owner, AssetId clip, Name slot,
+                                            const ClipInSlotOptions& options) noexcept {
+    using PlayResult = Result<AnimationCompositionHandle>;
+    if (auto playable = CheckPlayable(owner); !playable) {
+        return PlayResult::Failure(playable.Error());
     }
 
-    auto entry = Acquire(owner, asset);
+    const bool isValidStart =
+        math::IsFinite(options.startPosition) && options.startPosition >= 0.0f;
+    if (!math::IsFinite(options.playRate) || !isValidStart) {
+        return PlayResult::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto blendIn = ResolveBlend(owner, options.blendIn);
+    if (!blendIn) {
+        return PlayResult::Failure(blendIn.Error());
+    }
+
+    auto blendOut = ResolveBlend(owner, options.blendOut);
+    if (!blendOut) {
+        return PlayResult::Failure(blendOut.Error());
+    }
+
+    AnimationSlotClipSettings clipSettings;
+    clipSettings.slot = slot;
+    clipSettings.blendIn = Move(blendIn.Value());
+    clipSettings.blendOut = Move(blendOut.Value());
+    clipSettings.loopCount = options.loopCount;
+    clipSettings.blendOutTriggerTime = options.blendOutTriggerTime;
+    if (!IsValidAnimationSlotClipSettings(clipSettings)) {
+        return PlayResult::Failure(ErrorCode::InvalidArgument);
+    }
+
+    AnimationCompositionPlaySettings settings;
+    settings.playRate = options.playRate;
+    settings.startPosition = options.startPosition;
+    return Begin(owner, clip, settings, clipSettings);
+}
+
+Result<AnimationCompositionHandle>
+SkeletalMeshAnimationCompositions::Begin(SkeletalMeshComponent& owner, AssetId asset,
+                                         const AnimationCompositionPlaySettings& settings,
+                                         const Optional<AnimationSlotClipSettings>& clip) noexcept {
+    using PlayResult = Result<AnimationCompositionHandle>;
+    auto entry = Acquire(owner, asset, clip ? AssetKind::SlotClip : AssetKind::Composition);
     if (!entry) {
         return PlayResult::Failure(entry.Error());
     }
 
+    SharedPtr<const AnimationCompositionData> data;
+    if (entry.Value()->loaded) {
+        auto made = MakePlayData(*entry.Value(), clip);
+        if (!made) {
+            return PlayResult::Failure(made.Error());
+        }
+
+        data = Move(made.Value());
+    }
+
     const AnimationCompositionHandle handle = AnimationCompositionHandle::Create();
-    const bool ready = entry.Value()->data && owner.LoadedSkinnedMesh() != nullptr;
-    const auto begun = ready ? Start(owner, *entry.Value(), handle, settings.Value(), false)
-                             : Enqueue(handle, asset, settings.Value());
+    const bool ready = data && owner.LoadedSkinnedMesh() != nullptr;
+    const auto begun = ready ? Start(owner, *entry.Value(), Move(data), handle, settings, false)
+                             : Enqueue(handle, asset, settings, clip, Move(data));
     return begun ? PlayResult::Success(handle) : PlayResult::Failure(begun.Error());
 }
 
 Result<void> SkeletalMeshAnimationCompositions::Preload(SkeletalMeshComponent& owner,
                                                         AssetId asset) noexcept {
+    return PreloadEntry(owner, asset, AssetKind::Composition);
+}
+
+Result<void> SkeletalMeshAnimationCompositions::PreloadClip(SkeletalMeshComponent& owner,
+                                                            AssetId clip) noexcept {
+    return PreloadEntry(owner, clip, AssetKind::SlotClip);
+}
+
+Result<void> SkeletalMeshAnimationCompositions::PreloadEntry(SkeletalMeshComponent& owner,
+                                                             AssetId asset,
+                                                             AssetKind kind) noexcept {
     // 항목은 등록을 해제할 때 놓으므로 등록된 동안만 만든다.
     if (!owner.IsRegistered()) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    auto entry = Acquire(owner, asset);
+    auto entry = Acquire(owner, asset, kind);
     return entry ? Result<void>::Success() : Result<void>::Failure(entry.Error());
 }
 
 Result<void> SkeletalMeshAnimationCompositions::Start(
-    SkeletalMeshComponent& owner, Entry& entry, AnimationCompositionHandle handle,
-    const AnimationCompositionPlaySettings& settings, bool paused) noexcept {
-    if (auto bound = EnsureBinding(owner, entry); !bound) {
+    SkeletalMeshComponent& owner, Entry& entry, SharedPtr<const AnimationCompositionData> data,
+    AnimationCompositionHandle handle, const AnimationCompositionPlaySettings& settings,
+    bool paused) noexcept {
+    if (auto bound = EnsureBinding(owner, entry, *data); !bound) {
         return bound;
+    }
+
+    if (!skeletal_mesh_animation_compositions::HasBoneProfiles(*owner.LoadedSkinnedMesh(), *data,
+                                                               settings)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     const bool startsActive = skeletal_mesh_animation_compositions::StartsActive(settings);
@@ -615,7 +902,7 @@ Result<void> SkeletalMeshAnimationCompositions::Start(
 
     AnimationCompositionPlaySource source;
     source.asset = entry.asset;
-    source.data = entry.data;
+    source.data = Move(data);
     source.binding = entry.binding;
     if (auto played = player_.Play(source, settings, handle); !played) {
         return Result<void>::Failure(played.Error());
@@ -638,7 +925,7 @@ Result<void> SkeletalMeshAnimationCompositions::Start(
         ROCKS_ASSERT(held.IsOk());
     }
 
-    CheckSlots(owner, entry);
+    CheckSlots(owner, entry, *source.data);
     AnimationCompositionChange change;
     change.kind = AnimationCompositionChangeKind::Started;
     change.handle = handle;
@@ -654,10 +941,14 @@ Result<void> SkeletalMeshAnimationCompositions::Start(
 
 Result<void> SkeletalMeshAnimationCompositions::Enqueue(
     AnimationCompositionHandle handle, AssetId asset,
-    const AnimationCompositionPlaySettings& settings) noexcept {
+    const AnimationCompositionPlaySettings& settings,
+    const Optional<AnimationSlotClipSettings>& clip,
+    SharedPtr<const AnimationCompositionData> data) noexcept {
     Waiting waiting(allocator_);
     waiting.handle = handle;
     waiting.asset = asset;
+    waiting.clip = clip;
+    waiting.data = Move(data);
     waiting.settings = settings;
     if (settings.resume) {
         waiting.paused = settings.resume->paused;
@@ -676,8 +967,7 @@ void SkeletalMeshAnimationCompositions::StartReady(SkeletalMeshComponent& owner)
         usize index = 0;
         for (; index < waiting_.Size(); ++index) {
             // 취소한 것은 FlushCancelled가 곧 끝낸다.
-            const Entry* entry = FindEntry(waiting_[index].asset);
-            if (entry != nullptr && entry->data &&
+            if (waiting_[index].data &&
                 waiting_[index].cancelled == AnimationCompositionNotStartedReason::None) {
                 break;
             }
@@ -696,24 +986,26 @@ void SkeletalMeshAnimationCompositions::StartReady(SkeletalMeshComponent& owner)
 
 void SkeletalMeshAnimationCompositions::StartWaiting(SkeletalMeshComponent& owner,
                                                      Waiting& waiting) noexcept {
+    // 기다리는 재생이 있는 항목은 놓지 않으므로 늘 있다.
     Entry& entry = *FindEntry(waiting.asset);
-    AnimationCompositionNotStartedReason reason = CancelReason(waiting, *entry.data);
+    AnimationCompositionNotStartedReason reason = CancelReason(waiting);
     if (reason == AnimationCompositionNotStartedReason::None) {
         if (waiting.settings.resume) {
             waiting.settings.resume->paused = waiting.paused;
             waiting.settings.resume->linkOverrides = waiting.links.View();
         }
 
-        const auto started = Start(owner, entry, waiting.handle, waiting.settings, waiting.paused);
+        const auto started =
+            Start(owner, entry, waiting.data, waiting.handle, waiting.settings, waiting.paused);
         if (started) {
             return;
         }
 
         reason = skeletal_mesh_animation_compositions::StartFailureReason(started.Error());
         Log::Error(skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositions,
-                   "Animation composition {Asset} could not start on skinned mesh {Mesh} after "
-                   "loading: {Error}",
-                   waiting.asset, owner.GetSkinnedAsset().asset, ErrorCodeName(started.Error()));
+                   "{Kind} {Asset} could not start on skinned mesh {Mesh} after loading: {Error}",
+                   KindName(entry.kind), waiting.asset, owner.GetSkinnedAsset().asset,
+                   ErrorCodeName(started.Error()));
     }
 
     NotifyNotStarted(owner, waiting.handle, waiting.asset, reason);
@@ -731,8 +1023,9 @@ SkeletalMeshAnimationCompositions::FindGroupCancel(const Waiting& waiting,
     return AnimationCompositionNotStartedReason::None;
 }
 
-AnimationCompositionNotStartedReason SkeletalMeshAnimationCompositions::CancelReason(
-    const Waiting& waiting, const AnimationCompositionShared& data) const noexcept {
+AnimationCompositionNotStartedReason
+SkeletalMeshAnimationCompositions::CancelReason(const Waiting& waiting) const noexcept {
+    const AnimationCompositionData& data = *waiting.data;
     if (const auto cancelled = FindGroupCancel(waiting, data.slotGroup);
         cancelled != AnimationCompositionNotStartedReason::None) {
         return cancelled;
@@ -743,22 +1036,21 @@ AnimationCompositionNotStartedReason SkeletalMeshAnimationCompositions::CancelRe
     }
 
     for (const Waiting& other : waiting_) {
-        const Entry* entry = FindEntry(other.asset);
-        if (other.handle.id < waiting.handle.id || entry == nullptr || !entry->data ||
+        if (other.handle.id < waiting.handle.id || !other.data ||
             !skeletal_mesh_animation_compositions::StartsActive(other.settings)) {
             continue;
         }
 
         // 정지한 재생은 시작하지 않으므로 아무것도 대신하지 않는다.
         if (other.cancelled != AnimationCompositionNotStartedReason::None ||
-            FindGroupCancel(other, entry->data->slotGroup) !=
+            FindGroupCancel(other, other.data->slotGroup) !=
                 AnimationCompositionNotStartedReason::None) {
             continue;
         }
 
         const bool sameGroup =
-            other.settings.stopOthersInGroup && entry->data->slotGroup == data.slotGroup;
-        const bool bothMove = entry->data->hasRootMotion && data.hasRootMotion;
+            other.settings.stopOthersInGroup && other.data->slotGroup == data.slotGroup;
+        const bool bothMove = other.data->hasRootMotion && data.hasRootMotion;
         if (sameGroup || bothMove) {
             return AnimationCompositionNotStartedReason::Replaced;
         }
@@ -858,7 +1150,7 @@ Result<void> SkeletalMeshAnimationCompositions::Stop(
         return Result<void>::Success();
     }
 
-    auto blend = ResolveBlend(owner, blendOut);
+    auto blend = ResolveBlendOut(owner, blendOut);
     if (!blend) {
         return Result<void>::Failure(blend.Error());
     }
@@ -871,7 +1163,7 @@ Result<void> SkeletalMeshAnimationCompositions::Stop(
 Result<void> SkeletalMeshAnimationCompositions::StopGroup(
     SkeletalMeshComponent& owner, Name slotGroup,
     const Optional<AnimationCompositionBlendOverride>& blendOut) noexcept {
-    auto blend = ResolveBlend(owner, blendOut);
+    auto blend = ResolveBlendOut(owner, blendOut);
     if (!blend) {
         return Result<void>::Failure(blend.Error());
     }
@@ -888,12 +1180,11 @@ Result<void> SkeletalMeshAnimationCompositions::StopGroup(
     }
 
     for (Waiting& waiting : waiting_) {
-        const Entry* entry = FindEntry(waiting.asset);
-        if (entry == nullptr || !entry->data) {
+        if (!waiting.data) {
             const auto added = waiting.cancels.TryPushBack(
                 {slotGroup, AnimationCompositionNotStartedReason::Stopped});
             ROCKS_ASSERT(added.IsOk());
-        } else if (entry->data->slotGroup == slotGroup) {
+        } else if (waiting.data->slotGroup == slotGroup) {
             waiting.cancelled = AnimationCompositionNotStartedReason::Stopped;
         }
     }
@@ -906,7 +1197,7 @@ Result<void> SkeletalMeshAnimationCompositions::StopGroup(
 Result<void> SkeletalMeshAnimationCompositions::StopAll(
     SkeletalMeshComponent& owner,
     const Optional<AnimationCompositionBlendOverride>& blendOut) noexcept {
-    auto blend = ResolveBlend(owner, blendOut);
+    auto blend = ResolveBlendOut(owner, blendOut);
     if (!blend) {
         return Result<void>::Failure(blend.Error());
     }
@@ -962,8 +1253,7 @@ Result<void> SkeletalMeshAnimationCompositions::SetPlayRate(SkeletalMeshComponen
                                                             float rate) noexcept {
     if (Waiting* waiting = FindWaiting(handle)) {
         // 에셋의 배율을 아직 모르면 시작할 때 곱을 검사한다.
-        const Entry* entry = FindEntry(waiting->asset);
-        const float assetRate = entry != nullptr && entry->data ? entry->data->rateScale : 1.0f;
+        const float assetRate = waiting->data ? waiting->data->rateScale : 1.0f;
         if (!math::IsFinite(rate) || !math::IsFinite(rate * assetRate)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }

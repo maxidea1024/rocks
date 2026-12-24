@@ -30,15 +30,25 @@ inline constexpr StringView DefaultAnimationCompositionSectionName{"Default"};
 //   ValidateAnimationComposition(registry, access, attack, &failure);
 //
 // 스레드: 에셋 객체 Registry의 소유 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 class AnimationComposition final : public AnimationAsset {
     ROCKS_GENERATED_BODY()
 
 public:
     explicit AnimationComposition(Allocator& allocator) noexcept
-        : clips(allocator), slotTracks(allocator), sections(allocator), events(allocator),
+        :
+#if ROCKS_WITH_EDITOR_DATA
+          eventTracks(allocator),
+#endif
+          clips(allocator), slotTracks(allocator), sections(allocator), events(allocator),
           curves(allocator) {
     }
+
+    // 편집기가 보이는 이벤트 트랙 이름이다(UE AnimNotifyTracks). 비어 있지 않으면 이벤트의 track은
+    // 이 배열의 번호여야 한다.
+#if ROCKS_WITH_EDITOR_DATA
+    ROCKS_PROPERTY(EditorOnly) Array<Name> eventTracks;
+#endif
 
     // 세그먼트가 쓰는 클립이다(Hard). 비어 있는 원소와 같은 클립을 두지 않는다. 세그먼트가 번호로
     // 가리키므로 순서를 바꾸면 세그먼트도 고쳐야 한다.

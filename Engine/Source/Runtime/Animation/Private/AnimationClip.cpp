@@ -212,7 +212,11 @@ Result<void> ValidateAnimationClip(const AnimationClip& clip, Allocator& scratch
 #endif
 
 void SortClipEvents(AnimationClip& clip) noexcept {
-    StableSort(clip.events, EventBefore);
+    SortClipEvents(clip.events);
+}
+
+void SortClipEvents(Array<ClipEvent>& events) noexcept {
+    StableSort(events, EventBefore);
 }
 
 void SortClipSyncMarkers(AnimationClip& clip) noexcept {

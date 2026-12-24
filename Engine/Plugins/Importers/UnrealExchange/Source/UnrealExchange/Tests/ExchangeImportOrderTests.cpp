@@ -334,6 +334,43 @@ TEST(UnrealExchange_PlanMissingDependencies) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// notify 속성이 montage를 Hard로 가리켜도 순서와 누락 판정에 들지 않는다: 클립↔montage와
+// montage끼리의 순환이 모두 Ready고, 없는 montage는 진단이 없다. 없는 CurveFloat는 경고뿐이다.
+TEST(UnrealExchange_PlanMontageReferences) {
+    SystemAllocator allocator;
+    {
+        const SyntheticDependency onClip[] = {{"/Game/A/Combo.Combo", "AnimMontage"},
+                                              {"/Game/Ext/Gone.Gone", "AnimMontage"}};
+        const SyntheticDependency onCombo[] = {{"/Game/A/Clip.Clip", "AnimSequence"},
+                                               {"/Game/A/Other.Other", "AnimMontage"},
+                                               {"/Game/Ext/Curve.Curve", "CurveFloat"}};
+        const SyntheticDependency onOther[] = {{"/Game/A/Combo.Combo", "AnimMontage"}};
+        const SyntheticAsset assets[] = {
+            {"/Game/A/Clip.Clip", "AnimSequence", Span<const SyntheticDependency>(onClip)},
+            {"/Game/A/Combo.Combo", "AnimMontage", Span<const SyntheticDependency>(onCombo)},
+            {"/Game/A/Other.Other", "AnimMontage", Span<const SyntheticDependency>(onOther)},
+        };
+        ExchangeBundle bundle(allocator);
+        ExchangeImportPlan plan(allocator);
+        ExchangeDiagnostics diagnostics(allocator);
+        REQUIRE(PlanSynthetic(allocator, Span<const SyntheticAsset>(assets), {}, bundle, plan,
+                              diagnostics));
+        REQUIRE(plan.Units().Size() == 3);
+        for (const ExchangeImportUnit& unit : plan.Units()) {
+            CHECK(unit.state == ExchangeUnitState::Ready && unit.memberCount == 1);
+        }
+
+        CHECK(UnitOfAsset(plan, 0).depth == 0 && UnitOfAsset(plan, 1).depth == 1 &&
+              UnitOfAsset(plan, 2).depth == 0);
+        CHECK(diagnostics.Count(ExchangeSeverity::Error) == 0);
+        CHECK(diagnostics.Count(AssetDiagnosticCode::MissingUnrealDependency) == 1 &&
+              HasDiagnostic(diagnostics, AssetDiagnosticCode::MissingUnrealDependency,
+                            ExchangeIssue::MissingTarget, 1));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // 메시 사슬 묶음을 만든다(i번이 i + 1번을 Hard로 참조). cycle이면 마지막이 0번을 참조한다.
 bool WriteChain(Allocator& allocator, MemoryFiles& files, uint32 length, bool cycle) noexcept {
     Array<String> names(allocator);

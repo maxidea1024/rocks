@@ -236,33 +236,6 @@ void SkeletalMeshComponent::ClampClipTime() noexcept {
     }
 }
 
-void SkeletalMeshComponent::TickSingleNodePose(const TickContext& context) noexcept {
-    // UE ShouldUpdateTransform(:1880): 뼈대 갱신 건너뜀이면 평가하지 않는다. 끈 애니메이션도 내장
-    // 애니메이션을 돌리지 않는다(외부 체계가 pose를 쓴다 — 38.9절). 단일 클립이 없어도 컴포지션을
-    // 재생했으면 평가한다. 마지막 재생이 끝나면 참조 pose로 돌아간다. 이번 Tick의 즉시 이벤트
-    // 처리기가 leader pose를 걸었으면 그 pose를 덮어쓰지 않는다.
-    if ((!singleNodeActive_ && !animationCompositions_) || !enableAnimation_ || noSkeletonUpdate_ ||
-        !LeaderPoseComponent().IsNull()) {
-        return;
-    }
-
-    // UE ShouldTickPose(:1915): 일시정지면 시간만 진행하지 않고 pose는 지금 시간으로 평가한다
-    // (RefreshBoneTransforms). 진행은 UE TickAnimation(DeltaTime × GlobalAnimRateScale)이다.
-    const float startTime = clipTime_;
-    float move = 0.0f;
-    if (singleNodeActive_ && !pauseAnims_) {
-        move = AdvanceClip(static_cast<float>(context.deltaSeconds) * globalAnimRateScale_);
-    }
-
-    EvaluateAnimationPose();
-    // 이벤트는 진행·평가 뒤다(UE TriggerAnimNotifies — 처리기가 이번 pose를 본다). 일시정지는
-    // TickAnimation이 없어 발행도 없고(UE ShouldTickPose :1915), suppressNotifyEventDispatch면 이
-    // 프레임 구간을 버린다(활성 구간은 그대로).
-    if (singleNodeActive_ && !pauseAnims_ && !suppressNotifyEventDispatch_) {
-        DispatchClipEvents(startTime, move, clipLooping_);
-    }
-}
-
 float SkeletalMeshComponent::AdvanceClip(float deltaSeconds) noexcept {
     // 클립 사본이 없으면 진행하지 않는다(UE CurrentAsset 없음).
     if (!loadedClip_) {
@@ -376,10 +349,14 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
         return;
     }
 
-    EvaluateBasePose(*mesh, component);
-    if (hasCompositions) {
-        animationCompositions_->EvaluateLayers(*this, *mesh, clipRequired_, clipLocal_.View(),
-                                               clipCurves_);
+    constexpr bool UsesBaseCurves = true;
+    if (auto evaluated = EvaluateLocalPose(*mesh, clipRequired_, clipLocal_.View(), component,
+                                           clipCurves_, UsesBaseCurves);
+        !evaluated) {
+        Log::Warning(LogSkeletalMeshClipPlayback,
+                     "Animation compositions on skinned mesh {Mesh} could not be applied to the "
+                     "pose: {Error}",
+                     GetSkinnedAsset().asset, ErrorCodeName(evaluated.Error()));
     }
 
     // 커브(UE allowAnimCurveEvaluation)는 morph 갈래가 읽는다.
@@ -394,43 +371,91 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
     OnPoseWritten();
 }
 
+Result<void> SkeletalMeshComponent::EvaluateLocalPose(const SkinnedMeshShared& mesh,
+                                                      const RequiredBones& required,
+                                                      Span<Transform3f> local,
+                                                      Span<Transform3f> component, CurveSet& curves,
+                                                      bool usesBaseCurves) noexcept {
+    const auto evaluateBase = [&]() noexcept {
+        EvaluateBasePose(mesh, required, local, component);
+        curves.Clear();
+        if (usesBaseCurves) {
+            EvaluateBaseCurves(curves);
+        }
+    };
+
+    if (!animationCompositions_ || animationCompositions_->IsIdle()) {
+        evaluateBase();
+        return Result<void>::Success();
+    }
+
+    auto covered = animationCompositions_->PrepareLayers(*this, mesh);
+    if (!covered) {
+        evaluateBase();
+        return Result<void>::Failure(covered.Error());
+    }
+
+    // 재생이 온몸을 덮으면 바탕을 계산하지 않는다(UE FAnimNode_Slot::Evaluate_AnyThread).
+    if (!covered.Value()) {
+        evaluateBase();
+    }
+
+    auto layered = animationCompositions_->EvaluateLayers(*this, mesh, required, local, curves);
+    if (!layered && covered.Value()) {
+        evaluateBase();
+    }
+
+    return layered;
+}
+
 void SkeletalMeshComponent::EvaluateBasePose(const SkinnedMeshShared& mesh,
-                                             Span<Transform3f> component) noexcept {
-    clipCurves_.Clear();
+                                             const RequiredBones& required, Span<Transform3f> local,
+                                             Span<Transform3f> component) const noexcept {
     if (!hasClipBinding_ || !loadedClip_) {
         const Span<const Transform3f> reference = mesh.bones.ReferenceLocal();
-        for (const uint16 bone : clipRequired_.Evaluate()) {
-            clipLocal_[bone] = reference[bone];
+        for (const uint16 bone : required.Evaluate()) {
+            local[bone] = reference[bone];
         }
 
         return;
     }
 
     const AnimationClipShared& clip = *loadedClip_;
-    // root 고정은 클립 rootMotion.enable·forceRootLock이 정한다(UE FAnimExtractContext(…,
-    // Sequence->bEnableRootMotion)). 추출한 root motion은 쓰지 않는다(UE 기본
-    // RootMotionFromMontagesOnly). component 칸은 부르는 쪽이 다시 채운다.
+    // None이 아니면 rootMotion.enable을 켠 클립의 root를 고정한다. 움직임을 쓰지 않는
+    // AnimationCompositionsOnly에서도 고정한다(UE 단일 노드 — AnimationComposition 8.3절).
+    // component 칸은 부르는 쪽이 다시 채운다.
     ClipPoseContext context;
     context.seconds = clipTime_;
     context.interpolation = clip.interpolation;
     context.rootMotion = clip.rootMotion;
-    context.extractRootMotion = true;
-    EvaluateClipPose(mesh.bones, clipBinding_, clip.playback, clipRequired_, context,
-                     clipLocal_.View(), component);
-    if (!allowAnimCurveEvaluation_) {
+    context.extractRootMotion = rootMotionMode_ != rocks::RootMotionMode::None;
+    EvaluateClipPose(mesh.bones, clipBinding_, clip.playback, required, context, local, component);
+}
+
+void SkeletalMeshComponent::EvaluateBaseCurves(CurveSet& curves) noexcept {
+    curves.Clear();
+    if (!hasClipBinding_ || !loadedClip_ || !allowAnimCurveEvaluation_) {
         return;
     }
 
-    // 이름 순 묶음으로 둔다. 용량은 binding 때 잡았다.
+    const AnimationClipShared& clip = *loadedClip_;
+    // 이름 순 묶음으로 둔다. 컴포지션과 커브 버퍼를 맞바꾸므로 용량이 모자랄 수 있다.
+    if (auto reserved = curves.TryReserve(static_cast<uint32>(clipCurveValues_.Size()));
+        !reserved) {
+        Log::Warning(LogSkeletalMeshClipPlayback,
+                     "Animation {Asset} curves could not be stored: {Error}", currentClip_.asset,
+                     ErrorCodeName(reserved.Error()));
+        return;
+    }
+
     EvaluateClipCurves(clip.playback, clipTime_, clipCurveValues_.View());
     for (usize curve = 0; curve < clipCurveValues_.Size(); ++curve) {
-        if (auto set =
-                clipCurves_.TrySet(clip.playback.curves[curve].name, clipCurveValues_[curve]);
+        if (auto set = curves.TrySet(clip.playback.curves[curve].name, clipCurveValues_[curve]);
             !set) {
             Log::Warning(LogSkeletalMeshClipPlayback,
                          "Animation {Asset} curves could not be stored: {Error}",
                          currentClip_.asset, ErrorCodeName(set.Error()));
-            clipCurves_.Clear();
+            curves.Clear();
             return;
         }
     }

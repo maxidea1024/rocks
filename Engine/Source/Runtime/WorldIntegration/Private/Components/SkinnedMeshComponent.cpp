@@ -782,6 +782,10 @@ Result<void> SkinnedMeshComponent::RefreshSkinning(uint64 frame) noexcept {
     return Result<void>::Success();
 }
 
+bool SkinnedMeshComponent::IsOnDedicatedServer() const noexcept {
+    return HasWorld() && GetWorld().IsDedicatedServer();
+}
+
 void SkinnedMeshComponent::OnTick(const TickContext& context) noexcept {
     MeshComponent::OnTick(context);
     // follower는 leader Tick 뒤라(Tick 간선) 이번 프레임 leader pose를 옮긴다(38.8절).
@@ -794,14 +798,17 @@ void SkinnedMeshComponent::OnTick(const TickContext& context) noexcept {
     if (!leader_.IsNull()) {
         // leader pose는 매 프레임 바뀔 수 있어 follower는 Tick마다 skinning을 다시 쓰고, leader
         // bounds 갈래를 따라가게 bounds를 무효로 한다.
-        skinningRefreshes_ = 0;
         InvalidateBounds();
-        if (auto refreshed = RefreshSkinning(context.frameIndex); !refreshed) {
-            Log::Warning(LogSkinnedMeshLoad,
-                         "Skinned mesh {Asset} skinning was not refreshed: {Error}",
-                         skinnedAsset_.asset, ErrorCodeName(refreshed.Error()));
+        if (RefreshesFollowerSkinning()) {
+            skinningRefreshes_ = 0;
+            if (auto refreshed = RefreshSkinning(context.frameIndex); !refreshed) {
+                Log::Warning(LogSkinnedMeshLoad,
+                             "Skinned mesh {Asset} skinning was not refreshed: {Error}",
+                             skinnedAsset_.asset, ErrorCodeName(refreshed.Error()));
+            }
         }
 
+        OnFollowerTick();
         return;
     }
 
@@ -837,8 +844,12 @@ void SkinnedMeshComponent::RefreshFollowersFromLeader(uint64 frame) noexcept {
         (void)GetWorld().With<SkinnedMeshComponent>(
             follower, [&](SkinnedMeshComponent& component) noexcept {
                 component.CopyLeaderPose(*this);
-                component.skinningRefreshes_ = 0;
                 component.InvalidateBounds();
+                if (!component.RefreshesFollowerSkinning()) {
+                    return;
+                }
+
+                component.skinningRefreshes_ = 0;
                 if (auto refreshed = component.RefreshSkinning(frame); !refreshed) {
                     Log::Warning(LogSkinnedMeshLoad,
                                  "Skinned mesh {Asset} skinning was not refreshed: {Error}",

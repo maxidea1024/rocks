@@ -1,6 +1,6 @@
 #pragma once
 
-#include <AnimationRuntime/Composition/AnimationCompositionHandle.h>
+#include <Animation/Composition/AnimationCompositionHandle.h>
 #include <Core/Text/Name.h>
 #include <Object/AssetId.h>
 

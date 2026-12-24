@@ -360,7 +360,8 @@ TEST(UnrealExchange_SkeletonEdits) {
             {"settings.VirtualBones", VirtualBones},
             {"settings.Sockets", Sockets},
             {"settings.AssetUserData", UserData},
-            {"settings.SlotGroups", R"([{"GroupName": "Default"}])"},
+            {"settings.SlotGroups",
+             R"([{"GroupName": "Body", "SlotNames": ["Arms", "Legs"]}, {"GroupName": "Face", "SlotNames": []}])"},
             {"settings.bUnknownThing", "1"},
             {"data.bones.1.retargetMode", R"("OrientAndScale")"},
             {"data.curves.0.linkedBones", R"(["Tip"])"},
@@ -380,14 +381,30 @@ TEST(UnrealExchange_SkeletonEdits) {
         CHECK(spec.retargetModes[1] == BoneTranslationRetarget::OrientAndScale);
         REQUIRE(spec.curves.Size() == 1 && spec.curves[0].linkedBones.Size() == 1);
         CHECK(spec.curves[0].linkedBones[0] == "Tip");
-        CHECK(attempt.skeleton.Warnings().Size() == 3);
+        REQUIRE(spec.slotGroups.Size() == 2 && spec.slotGroups[0].slots.Size() == 2);
+        CHECK(spec.slotGroups[0].name == "Body" && spec.slotGroups[0].slots[1] == "Legs" &&
+              spec.slotGroups[1].name == "Face" && spec.slotGroups[1].slots.IsEmpty());
+        CHECK(attempt.skeleton.Warnings().Size() == 2);
         CHECK(CountWarnings(attempt.skeleton, AssetDiagnosticCode::UnsupportedSetting,
                             SkeletonRow("AssetUserData"), "AssetUserData") == 1);
         CHECK(CountWarnings(attempt.skeleton, AssetDiagnosticCode::UnsupportedSetting,
-                            SkeletonRow("SlotGroups")) == 1);
-        CHECK(CountWarnings(attempt.skeleton, AssetDiagnosticCode::UnsupportedSetting,
                             ExchangeUnknownSettingDetail) == 1);
         PrintWarnings(attempt.skeleton);
+
+        // 이름이 None인 그룹과 슬롯은 빼고 경고 하나를 낸다. 뒤의 그룹은 제 슬롯을 가리킨다.
+        const JsonEdit unnamed[] = {{"settings.SlotGroups",
+                                     R"([{"GroupName": "None", "SlotNames": ["Lost"]}, )"
+                                     R"({"GroupName": "Body", "SlotNames": ["None", "Arms"]}, )"
+                                     R"({"GroupName": "Face", "SlotNames": ["Eyes"]}])"}};
+        SkeletonAttempt named(allocator);
+        RunSkeleton(env, allocator, golden, golden.columnSkeleton, unnamed, named);
+        REQUIRE(named.error == ErrorCode::None);
+        const Span<const SkeletonImportSlotGroup> groups = named.skeleton.Spec().slotGroups;
+        REQUIRE(groups.Size() == 2 && groups[0].slots.Size() == 1 && groups[1].slots.Size() == 1);
+        CHECK(groups[0].name == "Body" && groups[0].slots[0] == "Arms" &&
+              groups[1].name == "Face" && groups[1].slots[0] == "Eyes");
+        CHECK(CountWarnings(named.skeleton, AssetDiagnosticCode::UnsupportedSetting,
+                            SkeletonRow("SlotGroups"), "SlotGroups") == 1);
 
         const struct {
             JsonEdit edit;
@@ -404,6 +421,9 @@ TEST(UnrealExchange_SkeletonEdits) {
             {{"settings.VirtualBones", R"([{"SourceBoneName": "Root"}])"},
              SkeletonRow("VirtualBones")},
             {{"settings.Sockets", R"([{"subobject": "Shared"}])"}, SkeletonRow("Sockets")},
+            {{"settings.SlotGroups", R"([{"GroupName": "Body"}])"}, SkeletonRow("SlotGroups")},
+            {{"settings.SlotGroups", R"([{"GroupName": "Body", "SlotNames": [1]}])"},
+             SkeletonRow("SlotGroups")},
             {{"settings.AssetUserData", "{}"}, SkeletonRow("AssetUserData")},
         };
         for (const auto& item : rejects) {

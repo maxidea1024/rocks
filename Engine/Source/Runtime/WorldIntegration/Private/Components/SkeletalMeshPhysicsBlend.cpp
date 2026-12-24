@@ -18,6 +18,7 @@
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Physics/PhysicsAssetShared.h>
 
+#include "SkeletalMeshAnimationCompositions.h"
 #include "SkeletalMeshClothSettings.h"
 
 // SkeletalMeshComponent 래그돌의 시뮬레이션 전환·섞기 무게·애니메이션 → body·end physics(루트 이동·
@@ -584,10 +585,17 @@ void SkeletalMeshComponent::RecordBodyReferencePose() noexcept {
 
 void SkeletalMeshComponent::OnPoseTick(const TickContext& context) noexcept {
     // 지난 섞기 결과가 다음 입력이 되지 않게 애니메이션 pose로 되돌린 뒤 평가한다.
+    const bool wasBlended = poseBlended_;
     RestoreAnimationPose();
-    BeginAnimationCompositionTick(context);
-    TickSingleNodePose(context);
-    EndAnimationCompositionTick();
+    if (!TickAnimation(context)) {
+        // 되돌린 pose로 kinematic body를 옮긴다. 옮기지 않으면 래그돌을 끈 자리에 남는다.
+        if (wasBlended) {
+            UpdateKinematicBonesToAnim(TeleportMode::None, true);
+        }
+
+        return;
+    }
+
     UpdateKinematicBonesToAnim(TeleportMode::None, true);
     // UE: body가 있으면 애니메이션 자세를 motor 목표로 넘긴다(9.9.4절 PH9e5).
     if (!bodies_.IsEmpty()) {

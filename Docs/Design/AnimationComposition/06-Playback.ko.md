@@ -9,6 +9,8 @@ struct AnimationCompositionBlendOverride {
     float time = 0.25f;              // 초
     BlendEasing easing = BlendEasing::Hermite;
     AssetId customCurve;             // Custom이면 이미 로드된 FloatCurveAsset이어야 한다
+    AnimationBlendMode mode = AnimationBlendMode::Standard;
+    Name boneProfile;                // 스켈레톤에 없으면 InvalidArgument
 };
 
 enum class AnimationCompositionBlendPhase : uint8 { In, AutoOut, Stopped };
@@ -43,6 +45,7 @@ Result<AnimationCompositionHandle> PlayAnimationComposition(
 Result<void> PreloadAnimationComposition(const SoftObjectRef<AnimationComposition>& composition);
 Result<AnimationCompositionHandle> PlayClipInSlot(
     const SoftObjectRef<AnimationClip>& clip, Name slot, const ClipInSlotOptions& options = {});
+Result<void> PreloadSlotClip(const SoftObjectRef<AnimationClip>& clip);
 
 Result<void> StopAnimationComposition(
     AnimationCompositionHandle handle, Optional<AnimationCompositionBlendOverride> blendOut = {});
@@ -75,13 +78,15 @@ AnimationCompositionHandle ActiveAnimationComposition(Name slotGroup) const;
 
 `PlayClipInSlot`은 에셋을 만들지 않고 클립 하나를 슬롯에 재생한다. UE의 Play Slot Animation as Dynamic Montage에 대응한다.
 
+세부 규칙은 6.10절이다.
+
 | `ClipInSlotOptions` 필드 | 기본값 | 뜻 |
 |---|---|---|
 | `blendIn`, `blendOut` | 0.25초, Hermite | 블렌드 설정 |
 | `playRate` | 1 | 재생 배율 |
-| `loopCount` | 1 | 반복 횟수. 소수를 쓸 수 있고, 정수 부분과 나머지를 세그먼트 둘로 나눈다 |
-| `blendOutTriggerTime` | −1초 | 4.1절과 같다 |
-| `startPosition` | 0초 | 시작 위치 |
+| `loopCount` | 1 | 반복 횟수. 0보다 크고 유한하다. 소수를 쓸 수 있고, 정수 부분과 나머지를 세그먼트 둘로 나눈다 |
+| `blendOutTriggerTime` | −1초 | 4.1절과 같다. `startPosition`과 달리 배율로 나눈 실제 재생 시간이다 |
+| `startPosition` | 0초 | 반복까지 펼친 타임라인의 시작 위치. 역재생이면 끝 쪽 위치를 준다 |
 
 ## 6.2 로드
 
@@ -96,7 +101,7 @@ AnimationCompositionHandle ActiveAnimationComposition(Name slotGroup) const;
 
 ## 6.3 동시에 활성인 재생
 
-1. 새 재생이 시작하면 같은 슬롯 그룹의 모든 재생을 끊는다. 끊긴 재생은 **새 재생의 블렌드 인** 시간과 곡선으로 0까지 내려간다.
+1. 새 재생이 시작하면 같은 슬롯 그룹의 모든 재생을 끊는다. 끊긴 재생은 **새 재생의 블렌드 인** 시간, 곡선, 프로필로 0까지 내려간다. 이미 내려가던 재생은 6.4절을 따른다.
 2. 슬롯 그룹이 다르면 서로 끊지 않는다. 단, root motion이 있는 재생은 그룹과 상관없이 하나만 활성이다. root motion이 있는 재생을 새로 시작하면 앞의 것을 끊는다. 스스로 블렌드 아웃 중인 것도 끊으므로 나중에 되돌아와 둘이 되는 일이 없다.
 3. `stopOthersInGroup`이 거짓이면 1번을 하지 않는다. 이때 `ActiveAnimationComposition`은 가장 나중에 시작한 재생을 준다.
 4. 새 재생이 끊는 것은 자기보다 먼저 요청한 재생뿐이다. 로드를 기다리느라 늦게 시작한 재생이 더 나중에 요청한 재생을 끊으면 로드에 걸린 시간에 따라 결과가 달라진다.
@@ -107,7 +112,7 @@ AnimationCompositionHandle ActiveAnimationComposition(Name slotGroup) const;
 
 - 현재 가중에서 0으로 내려가고, 0이 되면 재생이 끝난다. 블렌드 시간이 0이면 가중은 바로 0이고, `Ended`는 다음에 시간을 진행할 때(시간이 0이어도) 낸다. 끝났는지는 가중이 아니라 블렌드 시간이 다 지났는지로 판단한다. 곡선에 따라 가중이 먼저 0이 되거나 끝까지 0이 아닐 수 있기 때문이다.
 - 정지 요청과 다른 재생에 의한 중단은 모두 끊김이다. 끝까지 가서 스스로 블렌드 아웃하는 것은 끊김이 아니다.
-- 이미 블렌드 아웃 중인 재생을 끊으면 끊김으로 표시한다. 새 블렌드가 남은 시간보다 빨리 끝날 때만 지금 가중에서 새 블렌드를 시작한다. 아니면 하던 블렌드를 그대로 이어 간다.
+- 이미 블렌드 아웃 중인 재생을 끊으면 끊김으로 표시한다. 새 블렌드가 남은 시간보다 빨리 끝날 때만 지금 가중에서 새로 내려간다. 이때 새 블렌드에서는 시간만 가져오고 곡선과 프로필은 하던 블렌드의 것을 쓴다(UE와 같다). 아니면 하던 블렌드를 그대로 이어 간다.
 - 한번 끊긴 재생은 되돌릴 수 없다. 섹션 이동, 연결 변경, 위치 지정은 오류다.
 - 스스로 블렌드 아웃 중일 때 섹션을 옮기거나 연결을 바꾸면 Warning을 내고 그 순간의 가중에서 다시 블렌드 인한다.
 - `autoBlendOut`이 거짓이면 끝 위치에서 가중을 유지한다. 정지 요청을 받아 가중이 0이 되어야 끝난다.
@@ -239,3 +244,90 @@ while (player.NextNotice(notice)) { /* 처리기 */ }             // 6
 - World가 철거되는 중이면 처리기를 부르지 않는다. 단일 클립의 이벤트와 같다.
 - 같은 메시의 사본만 새로 온 경우(다시 로드)에도 연결이 옛 사본의 것이므로 진행 중인 재생을 끝낸다. 기다리던 재생은 새 사본으로 이어서 기다린다.
 - `enableAnimation`을 끄면 멈춘 채로 있다가 다시 켜면 이어진다.
+
+## 6.10 클립 하나를 슬롯에 재생하기
+
+`PlayClipInSlot`은 클립 하나로 재생 자료를 만들어 6.8절 재생기에 넘긴다. 에셋이 없을 뿐 컴포지션 재생과 같으므로 핸들, 조작 함수, 통지, 로드 대기, 그룹 규칙이 모두 그대로다. 같은 그룹의 앞 재생은 늘 끊는다. UE도 그렇다.
+
+**만드는 자료**
+
+- 섹션은 0초의 `Default` 하나이고 다음 섹션은 없다. 트랙은 `slot` 하나다. 끝없이 반복하려면 `SetNextAnimationCompositionSection(handle, "Default", "Default")`를 부른다.
+- `loopCount`의 정수 부분은 클립 전체를 그만큼 반복하는 세그먼트 하나가 되고, 나머지가 있으면 그 비율만큼 재생하는 세그먼트를 뒤에 붙인다. 1보다 작으면 뒤의 것만 있다. 정수면 나머지 세그먼트를 만들지 않는다.
+- 나머지 세그먼트는 앞의 반복에 이어지는 부분이다. 클립의 `rateScale`이 음수면 클립을 끝에서부터 거꾸로 재생하므로 클립의 뒤쪽 범위를 쓴다. UE는 이때도 앞쪽 범위를 써서 이어지는 곳에서 pose가 튄다(9장).
+- 클립의 `rateScale`은 세그먼트 배율에, `playRate`는 재생 배율에 들어간다.
+- root motion과 가산 설정은 클립의 것이다. root motion이 켜진 클립이면 6.3절의 2번도 적용한다.
+- 통지와 상태의 에셋(`AnimationCompositionChange::composition`, `AnimationCompositionStatus::asset`)은 클립의 id다.
+
+**오류를 알리는 때**
+
+- 부른 즉시 `InvalidArgument`: 슬롯 이름이 비었음, `playRate`나 `blendOutTriggerTime`이 유한하지 않음, `loopCount`가 0 이하이거나 유한하지 않거나 정수 부분이 32비트를 넘음, 블렌드 시간이 음수이거나 유한하지 않음, `startPosition`이 음수이거나 유한하지 않음. `Custom` 커브의 규칙은 6.1절과 같다.
+- 로드해야 아는 것: 스켈레톤에 없는 슬롯은 `NotFound`, 길이를 넘은 `startPosition`과 float로 나타낼 수 없는 길이는 `InvalidArgument`다. 기다린 뒤에 알게 되면 `NotStarted`(`InvalidOptions`)다. UE는 없는 슬롯을 스켈레톤에 등록하지만 여기서는 컴포지션 에셋과 같이 거부한다(9장).
+- 클립의 `rateScale`이 0이거나 유한하지 않은 것, 길이가 0인 것, 가산 기준 클립의 스켈레톤이 다른 것은 클립을 읽을 때의 오류다. 기다린 뒤면 `LoadFailed`다.
+- 스켈레톤에 있는 슬롯이라도 컴포넌트에 그 슬롯의 레이어가 없으면 7.2절과 같이 Warning을 낸다.
+
+**자료를 나눠 쓰는 방식**
+
+- 클립도 6.9절의 항목 하나를 쓴다. 32개 한도와 놓는 순서를 컴포지션과 함께 센다. 슬롯이나 설정을 바꿔 재생해도 항목은 하나이고 메시와의 연결도 하나다.
+- 항목이 갖는 것은 `AnimationSlotClipData`다. 재생 데이터를 읽은 클립(가산이면 기준 클립도), 스켈레톤의 슬롯과 그룹 이름이 있다. 여러 컴포넌트가 나눠 읽는다.
+- 재생마다 새로 만드는 것은 섹션, 트랙, 세그먼트, 블렌드뿐이다. 클립의 재생 데이터는 복사하지 않고 함께 쥔다. 그래서 `AnimationCompositionClip`은 `AnimationClipData`를 값이 아니라 공유 포인터로 갖는다(4.5절).
+- 한 에셋 id를 컴포지션과 클립으로 함께 재생하려 하면 `TypeMismatch`다.
+- `PreloadSlotClip(clip)`은 재생하지 않고 항목만 만든다.
+
+UE의 `StopSlotAnimation`과 `IsPlayingSlotAnimation`은 핸들로 `StopAnimationComposition`과 `FindAnimationComposition`을 부르면 된다.
+
+## 6.11 Sparks 노출
+
+Sparks에서 컴포지션을 재생하고, 조작하고, 이벤트와 통지를 받는다. UE Blueprint의 `Montage_*` 노드와 `UAnimInstance`의 델리게이트에 대응한다.
+
+Sparks에는 `Name` 타입이 없고 엔진 구조체를 만들 수도 없다([SparksBinding](../SparksBinding.ko.md) B4, 5절). 그래서 C++ 함수 가운데 이름이나 옵션 구조체를 받는 것은 스크립트용 함수를 따로 둔다. C++ 이름은 `Script`로 시작하고 private이다. Sparks 이름은 C++ 함수와 같다.
+
+| Sparks 함수(`SkeletalMeshComponent`) | 돌려주는 값 |
+|---|---|
+| `PlayAnimationComposition(composition, playRate, startSection: string)` | `Result<AnimationCompositionHandle>` |
+| `PlayAnimationCompositionFrom(composition, playRate, startPosition, stopOthersInGroup, blendInTime: float32?)` | 위와 같음 |
+| `PlayClipInSlot(clip, slot: string, blendInTime, blendOutTime, playRate, loopCount, blendOutTriggerTime, startPosition)` | 위와 같음 |
+| `PreloadAnimationComposition(composition)`, `PreloadSlotClip(clip)` | `Result<void>` |
+| `StopAnimationComposition(handle, blendOutTime: float32?)` | `Result<void>` |
+| `StopAnimationCompositionsInGroup(slotGroup: string, blendOutTime: float32?)` | `Result<void>` |
+| `StopAllAnimationCompositions(blendOutTime: float32?)` | `Result<void>` |
+| `JumpToAnimationCompositionSection(handle, section: string)` | `Result<void>` |
+| `SetNextAnimationCompositionSection(handle, section: string, next: string)` | `Result<void>` |
+| `SetAnimationCompositionPosition(handle, seconds, fireEvents)`, `SetAnimationCompositionPlayRate(handle, rate)`, `SetAnimationCompositionPaused(handle, paused)` | `Result<void>` |
+| `FindAnimationComposition(handle)` | `AnimationCompositionStatus?` |
+| `ActiveAnimationComposition(slotGroup: string)` | `AnimationCompositionHandle?` |
+
+- 오류와 규칙은 C++ 함수와 같다. 빈 문자열은 빈 이름이다. `startSection`이 비면 첫 섹션이고, `next`가 비면 연결을 끊는다.
+- 문자열은 World의 이름 pool에 넣어 이름으로 바꾼다. `ActiveAnimationComposition`은 찾기만 하고 넣지 않는다. World에 없는 컴포넌트거나 World에 이름 pool이 없으면 `Unsupported`다. 게임의 World에는 엔진의 pool이 늘 있다.
+- 핸들은 `Id`를 읽을 수 있는 값이다. 스크립트가 필드에 담아 두고 이벤트의 핸들과 `Id`로 비교한다. 리플렉션 타입이어야 하므로 `Animation` 모듈로 옮긴다(`<Animation/Composition/AnimationCompositionHandle.h>`).
+- `AnimationCompositionStatus`는 C++ `AnimationCompositionScriptStatus`다. `Loading`, `Section`(문자열), `Position`, `PlayRate`, `Paused`, `ReachedEnd`, `Weight`, `BlendingOut`이 있다. 문자열을 할당하지 못하면 Warning을 내고 값이 없다.
+- 에셋은 `Soft<AnimationComposition>?`와 `Soft<AnimationClip>?`로 받는다. 두 에셋 타입을 스크립트에 노출한다.
+- 블렌드 곡선과 커브, `resume`은 받지 않는다. 시간만 준 블렌드의 곡선은 `Hermite`다. 엔진 구조체를 스크립트에서 만들 수 있게 되면 옵션 구조체를 그대로 받는다.
+
+| Sparks 이벤트 | 인자 |
+|---|---|
+| `AnimationCompositionChanged` | `change: AnimationCompositionChange, section: string` |
+| `ClipEvent` | `name: string, type: string, clipEvent: SkeletalMeshClipEvent` |
+| `AllAnimationCompositionsEnded` | `mesh: SkeletalMeshComponent?` |
+
+- **처리기가 도는 때.** Sparks 처리기는 이벤트를 내는 순간에 돌지 않는다. 다음 스크립트 단계에 낸 순서대로 돈다(Sparks 언어 5.4절). 대개 같은 프레임이고 늦으면 다음 프레임이다. 그 사이에 시간이 더 흘렀거나 재생이 끝났을 수 있으므로 조작 함수의 오류를 볼 수 있다.
+- 스크립트가 직접 부른 재생의 `Started`는 그 코드가 끝난 뒤에 온다. 돌려받은 핸들을 필드에 담은 다음에 받게 된다.
+- `Ended`를 받고 하던 일을 정리할 때는 `Id`를 비교한다. C++의 `Ended` 처리기가 새 재생을 시작하면 새 재생의 `Started`가 옛 재생의 `Ended`보다 먼저 온다.
+- 앞의 둘은 이름을 문자열로 넘기는 스크립트용 이벤트다. C++ 이벤트를 낸 바로 뒤에 낸다. 연결된 처리기가 없으면 문자열을 만들지 않는다. C++ 처리기가 컴포넌트를 파괴했으면 6.9절의 규칙을 다시 본다.
+- 문자열을 할당하지 못하면 Warning을 내고 그 이벤트를 스크립트에 내지 않는다. 빈 이름으로 내면 다른 이벤트로 잘못 처리할 수 있다.
+- `ClipEvent`는 단일 클립의 이벤트도 받는다. 이때 `clipEvent.Composition.Id`는 0이다. 이벤트의 시간은 `EventTime`이다(`Time`은 Sparks의 예약 이름이다). 즉시 이벤트도 다음 스크립트 단계에 받는다. 그래서 처리기에서 섹션을 바로 옮기면 C++과 달리 그 프레임의 남은 시간은 옛 섹션에서 흐른다. 정확한 자리에서 갈라져야 하면 섹션이 끝나기 전에 `SetNextAnimationCompositionSection`으로 다음 섹션을 정한다. 섹션의 끝은 재생기가 정확히 처리한다. 아래 예가 그렇게 한다.
+
+```
+class Fighter : Actor {
+    @edit var Body: SkeletalMeshComponent?;
+    @edit var Attack: Soft<AnimationComposition>?;
+    var ComboQueued: bool = false;
+
+    on Body.ClipEvent(name: string, _: string, clipEvent: SkeletalMeshClipEvent) {
+        if (name == "ComboWindow" && ComboQueued) {
+            if (let mesh = Body) {
+                _ = mesh.SetNextAnimationCompositionSection(clipEvent.Composition, "Swing1", "Swing2");
+            }
+        }
+    }
+}
+```

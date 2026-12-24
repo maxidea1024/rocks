@@ -1,5 +1,7 @@
 #pragma once
 
+#include "CompositionClipTestSupport.h"
+
 #include <AnimationRuntime/Composition/AnimationCompositionPlayer.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
@@ -12,6 +14,9 @@
 
 // 컴포지션 재생기 시험이 함께 쓰는 준비 코드다.
 namespace rocks::test::composition_player_fixture {
+
+using composition_test::EditClip;
+using composition_test::NewCompositionClip;
 
 using Phase = AnimationCompositionEventPhase;
 using Kind = AnimationCompositionNoticeKind;
@@ -105,8 +110,8 @@ struct PlayerFixture {
         segment.loopCount = loops;
         segment.clipEndTime = clipEnd;
         segment.length = static_cast<double>(loops) * static_cast<double>(clipEnd);
-        AnimationCompositionClip clip(allocator);
-        clip.data.playLength = clipLength;
+        AnimationCompositionClip clip = NewCompositionClip(allocator);
+        EditClip(clip).playLength = clipLength;
         AnimationCompositionTrack track(allocator);
         track.length = segment.length;
         return data.clips.TryPushBack(Move(clip)).IsOk() &&
@@ -120,7 +125,7 @@ struct PlayerFixture {
         event.time = time;
         event.duration = duration;
         event.immediate = true;
-        return data.clips[clip].data.events.TryPushBack(event).IsOk();
+        return EditClip(data.clips[clip]).events.TryPushBack(event).IsOk();
     }
 
     AnimationCompositionHandle Play(const MutableData& data,
