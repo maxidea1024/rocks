@@ -1,6 +1,7 @@
 #include "MeshSkeletonTools.h"
 
 #include "../EditorMeshLog.h"
+#include "SkinnedBoneNames.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -97,7 +98,7 @@ Result<void> MeshSkeletonTools::AppendBoneNames(const SkinnedMeshShared& mesh,
         return Result<void>::Success();
     }
 
-    if (mesh.names == nullptr || names_ == nullptr) {
+    if (names_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
@@ -106,30 +107,14 @@ Result<void> MeshSkeletonTools::AppendBoneNames(const SkinnedMeshShared& mesh,
     }
 
     for (const uint16 bone : bones) {
-        if (bone >= mesh.bones.RawBoneCount()) {
-            continue;
+        const auto name = FindSkinnedBoneName(mesh, bone, *names_);
+        if (!name) {
+            return Result<void>::Failure(name.Error());
         }
 
-        Name name = mesh.bones.BoneName(bone);
-        if (mesh.names != names_) {
-            const auto text = mesh.names->Acquire(name);
-            if (!text) {
-                return Result<void>::Failure(text.Error());
-            }
-
-            const auto known = names_->TryFind(text.Value().View());
-            if (!known) {
-                if (known.Error() == ErrorCode::NotFound) {
-                    continue;
-                }
-
-                return Result<void>::Failure(known.Error());
-            }
-
-            name = known.Value();
+        if (!name.Value().IsNone()) {
+            (void)out.TryPushBack(name.Value());
         }
-
-        (void)out.TryPushBack(name);
     }
 
     return Result<void>::Success();

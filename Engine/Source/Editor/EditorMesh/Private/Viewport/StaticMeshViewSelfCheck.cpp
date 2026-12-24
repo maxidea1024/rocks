@@ -13,6 +13,7 @@
 #include "../Sockets/SocketViewState.h"
 #include "PreviewMeshReader.h"
 #include "StaticMeshViewTool.h"
+#include "ViewportSelfCheck.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
@@ -31,8 +32,6 @@
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <Object/ObjectRegistry.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
-#include <UiFramework/Application/Application.h>
-#include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::editor {
 
@@ -45,9 +44,6 @@ constexpr StringView ShapesCaptureName = "StaticMeshViewportShapes.ppm";
 constexpr StringView ShowMenuCaptureName = "StaticMeshViewportShowMenu.ppm";
 constexpr StringView UvCaptureName = "StaticMeshViewportUv.ppm";
 constexpr StringView CheckSocketName = "SelfTestSocket";
-constexpr StringView LodComboText = "LOD Auto";
-// 클릭의 답이 와야 하는 프레임 수다. 답은 readback 몇 프레임 뒤에 온다.
-constexpr uint32 AnswerFrames = 60;
 // 이동 축의 화살표가 원점에서 떨어진 거리(gizmo 단위)와, 그것을 끄는 거리(픽셀)다.
 constexpr double ArrowUnits = 79.0;
 constexpr double DragPixels = 40.0;
@@ -59,11 +55,6 @@ bool ExpectView(bool condition, StringView what, bool& passed) noexcept {
     }
 
     return condition;
-}
-
-// 요소는 다음 장면 프레임에 실리고 그 프레임의 그림은 한 번 더 그린 뒤에 보인다.
-bool DrawScene(const PanelSelfCheckContext& context) noexcept {
-    return context.drawFrames.Execute() && context.drawFrames.Execute();
 }
 
 // place에 소켓을, center에 반지름 radius인 구를 더한다.
@@ -101,87 +92,6 @@ Result<void> AddShapes(const StaticMeshViewSelfCheckArgs& args, const Vec3d& pla
                         Span<const ObjectHandle>(&args.mesh, 1), RecordedWrite::CreateLambda(add));
 }
 
-bool ShowsText(const ui::Element& root, StringView text) noexcept {
-    const auto* label = ui::ElementCast<ui::TextLabel>(&root);
-    if (label != nullptr && label->GetText() == text) {
-        return true;
-    }
-
-    for (usize index = 0; index < root.ChildCount(); ++index) {
-        if (const ui::Element* child = root.ChildAt(index);
-            child != nullptr && ShowsText(*child, text)) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-// 툴바의 차례로 LOD 콤보 바로 앞의 콤보, 곧 Show 단추를 찾는다. previous는 마지막에 지나간
-// 콤보다. LOD 콤보에 닿으면 참이다.
-bool FindShowCombo(ui::Element& root, ui::ToolBarComboButton*& previous) noexcept {
-    if (auto* combo = ui::ElementCast<ui::ToolBarComboButton>(&root); combo != nullptr) {
-        if (ShowsText(*combo, LodComboText)) {
-            return true;
-        }
-
-        previous = combo;
-        return false;
-    }
-
-    for (usize index = 0; index < root.ChildCount(); ++index) {
-        if (ui::Element* child = root.ChildAt(index);
-            child != nullptr && FindShowCombo(*child, previous)) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-Optional<EditorViewportProjection> ProjectionOf(const EditorPreviewViewport& viewport) noexcept {
-    return EditorViewportProjection::Make(viewport.View().Navigation().Camera(),
-                                          viewport.View().PixelSize());
-}
-
-// viewport의 픽셀 pixel에 왼쪽 단추의 마우스 이벤트를 보낸다.
-bool SendPointer(const EditorPreviewViewport& viewport, ui::PointerEventType type,
-                 const Vec2d& pixel) noexcept {
-    const EditorViewportView& view = viewport.View();
-    ui::Application* const app = ui::Application::Find(view);
-    const auto bounds = view.GetGeometry().WindowBounds();
-    if (app == nullptr || !bounds) {
-        return false;
-    }
-
-    const Vec2 size = bounds.Value().max - bounds.Value().min;
-    const Vec2 at =
-        bounds.Value().min + Vec2(static_cast<float>(pixel.x / view.PixelSize().x) * size.x,
-                                  static_cast<float>(pixel.y / view.PixelSize().y) * size.y);
-    return app->RoutePointer({.type = type, .position = at, .button = input::MouseButton::Left})
-        .IsOk();
-}
-
-// point가 보이는 자리를 왼쪽 단추로 누르고 답이 올 때까지 프레임을 돌린다.
-bool ClickAt(const EditorPreviewViewport& viewport, const Vec3d& point,
-             const PanelSelfCheckContext& context) noexcept {
-    const Optional<EditorViewportProjection> projection = ProjectionOf(viewport);
-    const Optional<Vec2d> pixel =
-        projection.HasValue() ? projection.Value().WorldToPixel(point) : Optional<Vec2d>();
-    if (!pixel.HasValue() || !SendPointer(viewport, ui::PointerEventType::Down, pixel.Value()) ||
-        !SendPointer(viewport, ui::PointerEventType::Up, pixel.Value())) {
-        return false;
-    }
-
-    for (uint32 frame = 0; frame < AnswerFrames && viewport.IsPickPending(); ++frame) {
-        if (!context.drawFrames.Execute()) {
-            break;
-        }
-    }
-
-    return !viewport.IsPickPending();
-}
-
 // 카메라에 앞을 보이는 삼각형의 첫 변 가운데다. 변 고르기는 메시에 가렸는지는 보지 않는다.
 Optional<Vec3d> VisibleEdgeMiddle(const MeshDrawGeometry& geometry,
                                   const EditorViewportProjection& projection) noexcept {
@@ -202,9 +112,9 @@ Optional<Vec3d> VisibleEdgeMiddle(const MeshDrawGeometry& geometry,
 bool CheckGizmo(const EditorPreviewViewport& viewport, StaticMeshViewTool& tool,
                 TransactionHistory& history, const PanelSelfCheckContext& context) noexcept {
     bool passed = true;
-    ExpectView(DrawScene(context) && context.capture.Execute(GizmoCaptureName),
+    ExpectView(DrawViewportScene(context) && context.capture.Execute(GizmoCaptureName),
                "the capture of the gizmo is written", passed);
-    const Optional<EditorViewportProjection> projection = ProjectionOf(viewport);
+    const Optional<EditorViewportProjection> projection = ViewportProjectionOf(viewport);
     const Optional<EditorViewportGizmoFrame> frame = tool.Gizmo().Frame();
     if (!ExpectView(projection.HasValue() && frame.HasValue(), "the socket has a gizmo", passed)) {
         return false;
@@ -240,12 +150,13 @@ bool CheckGizmo(const EditorPreviewViewport& viewport, StaticMeshViewTool& tool,
     }
 
     const usize records = history.UndoCount();
-    ExpectView(
-        SendPointer(viewport, ui::PointerEventType::Down, grabbed) && tool.Gizmo().IsDragging() &&
-            SendPointer(viewport, ui::PointerEventType::Move, target) &&
-            context.drawFrames.Execute() &&
-            SendPointer(viewport, ui::PointerEventType::Up, target) && !tool.Gizmo().IsDragging(),
-        "the gizmo takes a drag", passed);
+    ExpectView(SendViewportPointer(viewport, ui::PointerEventType::Down, grabbed) &&
+                   tool.Gizmo().IsDragging() &&
+                   SendViewportPointer(viewport, ui::PointerEventType::Move, target) &&
+                   context.drawFrames.Execute() &&
+                   SendViewportPointer(viewport, ui::PointerEventType::Up, target) &&
+                   !tool.Gizmo().IsDragging(),
+               "the gizmo takes a drag", passed);
     const Optional<EditorViewportGizmoFrame> moved = tool.Gizmo().Frame();
     ExpectView(moved.HasValue() && (moved.Value().origin - origin).Length() > 0.0 &&
                    history.UndoCount() == records + 1,
@@ -264,7 +175,7 @@ bool CheckUvAndEdge(const EditorPreviewViewport& viewport, const PreviewMeshRead
                     const PanelSelfCheckContext& context) noexcept {
     bool passed = true;
     MeshDrawGeometry geometry(allocator);
-    const Optional<EditorViewportProjection> projection = ProjectionOf(viewport);
+    const Optional<EditorViewportProjection> projection = ViewportProjectionOf(viewport);
     const Optional<Vec3d> middle = reader.ReadGeometry(geometry) && projection.HasValue()
                                        ? VisibleEdgeMiddle(geometry, projection.Value())
                                        : Optional<Vec3d>();
@@ -273,9 +184,10 @@ bool CheckUvAndEdge(const EditorPreviewViewport& viewport, const PreviewMeshRead
     }
 
     tool.Views().SetUvChannel(Optional<uint32>(0));
-    ExpectView(ClickAt(viewport, middle.Value(), context) && !tool.SelectedEdges().IsEmpty(),
+    ExpectView(ClickViewportAt(viewport, middle.Value(), context) &&
+                   !tool.SelectedEdges().IsEmpty(),
                "a click selects an edge", passed);
-    ExpectView(DrawScene(context) && !tool.Overlay()->UvEdges().IsEmpty() &&
+    ExpectView(DrawViewportScene(context) && !tool.Overlay()->UvEdges().IsEmpty() &&
                    !tool.Overlay()->SelectedUvEdges().IsEmpty() &&
                    context.capture.Execute(UvCaptureName),
                "the capture of the UV channel is written", passed);
@@ -321,11 +233,11 @@ bool CheckStaticMeshView(const StaticMeshViewSelfCheckArgs& args,
                "the mesh gets a socket and a sphere", passed);
     tool->Views().Toggle(StaticMeshView::Normals);
     tool->ToggleCollision();
-    ExpectView(DrawScene(context) && !tool->Overlay()->Sockets().IsEmpty() &&
+    ExpectView(DrawViewportScene(context) && !tool->Overlay()->Sockets().IsEmpty() &&
                    context.capture.Execute(ShapesCaptureName),
                "the capture of the shapes is written", passed);
     // 마름모의 위 꼭짓점에서 선 넷이 만난다.
-    ExpectView(ClickAt(viewport, place + Vec3d(0.0, 0.0, MeshWireSocketSize), context) &&
+    ExpectView(ClickViewportAt(viewport, place + Vec3d(0.0, 0.0, MeshWireSocketSize), context) &&
                    sockets.IsSelected(socket),
                "a click selects the socket", passed);
     passed = CheckGizmo(viewport, *tool, args.history, context) && passed;
@@ -337,16 +249,14 @@ bool CheckStaticMeshView(const StaticMeshViewSelfCheckArgs& args,
     tool->Views().Toggle(StaticMeshView::Sockets);
 
     // 툴바는 viewport 안에 있다.
-    ui::ToolBarComboButton* show = nullptr;
-    if (ExpectView(FindShowCombo(*window.Viewport(), show) && show != nullptr &&
-                       show->Open().IsOk() && context.drawFrames.Execute() && show->IsOpen(),
+    ui::ToolBarComboButton* const show = FindViewportShowCombo(*window.Viewport());
+    if (ExpectView(show != nullptr && show->Open().IsOk() && context.drawFrames.Execute() &&
+                       show->IsOpen(),
                    "the Show menu opens", passed)) {
         ExpectView(context.capture.Execute(ShowMenuCaptureName),
                    "the capture of the Show menu is written", passed);
-        // 그리는 동안 툴바가 다시 지어질 수 있어 콤보를 다시 찾는다.
-        show = nullptr;
-        if (FindShowCombo(*window.Viewport(), show) && show != nullptr) {
-            show->Close();
+        if (ui::ToolBarComboButton* const opened = FindViewportShowCombo(*window.Viewport())) {
+            opened->Close();
         }
     }
 

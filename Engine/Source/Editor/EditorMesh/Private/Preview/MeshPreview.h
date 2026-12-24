@@ -108,6 +108,16 @@ public:
     using SkinnedLodShown = Delegate<void(const SkinnedMeshShared& mesh, uint32 lod)>;
     void SetSkinnedLodShown(SkinnedLodShown&& shown) noexcept;
 
+    // 클릭의 답을 섹션보다 먼저 받는 함수다. 참이면 섹션을 고르지 않고 섹션 메뉴도 열지 않는다.
+    // 스킨 메시만 부른다(본과 소켓 — 17.5절 7). 부르는 대상이 부서지기 전에 비운다.
+    using ElementPick = Delegate<bool(const EditorPreviewPick&)>;
+    void SetElementPick(ElementPick&& pick) noexcept;
+
+    // 강조한 섹션이 없을 때 F를 받는 함수다. 카메라를 맞췄으면 참이고, 거짓이면 메시 전체를
+    // 맞춘다. 스킨 메시만 부른다. 부르는 대상이 부서지기 전에 비운다.
+    using ElementFocus = Delegate<bool()>;
+    void SetElementFocus(ElementFocus&& focus) noexcept;
+
     // 미리보기 장면이 있는가다(시험).
     bool HasScene() const noexcept {
         return static_cast<bool>(scene_);
@@ -132,6 +142,12 @@ public:
     //       }));
     using StaticMeshVisitor = Delegate<Result<void>(const PreviewStaticMesh&)>;
     Result<void> VisitStaticMesh(const StaticMeshVisitor& visit) const noexcept;
+
+    // 로드된 스킨 메시의 컴포넌트를 잠깐 읽는다(17.5절 2). visit 안에서 World와 에셋 상태를 바꾸지
+    // 않는다. 컴포넌트는 원점에 배율 없이 있으므로 component 공간이 곧 메시 공간이다. 오류: 장면이
+    // 없거나 로드 전이거나 정적 메시면 NotReady, visit의 오류.
+    using SkeletalMeshVisitor = Delegate<Result<void>(const SkeletalMeshComponent&)>;
+    Result<void> VisitSkeletalMesh(const SkeletalMeshVisitor& visit) const noexcept;
 
     // self-test 검사다: 메시가 로드돼 장면이 다 그려질 때까지 프레임을 돌리고 창을 캡처한다
     // (StaticMeshPreview.ppm·SkeletalMeshPreview.ppm). context에 프레임·캡처 함수가 없으면 아무것도
@@ -165,6 +181,8 @@ private:
     // 클릭한 자리의 섹션을 강조한다. 메시가 없는 자리면 강조를 지운다. 오른쪽 클릭이면 섹션 메뉴도
     // 부른다.
     void OnPick(const EditorPreviewPick& pick) noexcept;
+    // F다: 강조한 섹션, elementFocus_ 차례로 맞춘다. 맞춘 것이 없으면 거짓이다.
+    bool Focus() noexcept;
     // 강조한 섹션이 있으면 카메라를 맞추고 참이다.
     bool FocusSection() noexcept;
     Result<Target> ReadTarget() const noexcept;
@@ -189,6 +207,8 @@ private:
     SectionBounds sectionBounds_{};
     SectionMenu sectionMenu_{};
     SkinnedLodShown skinnedLodShown_{};
+    ElementPick elementPick_{};
+    ElementFocus elementFocus_{};
     // skinnedLodShown_에 마지막으로 알린 메시(SkinnedMeshShared::generation)와 LOD다.
     uint64 shownGeneration_ = 0;
     int32 shownLod_ = -1;

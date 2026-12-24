@@ -11,6 +11,7 @@
 #include "MeshEditorRegistration.h"
 #include "MeshReimportMenu.h"
 #include "Preview/MeshPreviewToolBar.h"
+#include "Skeleton/SkeletalMeshViewCommands.h"
 #include "Viewport/StaticMeshViewCommands.h"
 
 #include <EditorFramework/Menus/MenuEntryDesc.h>
@@ -280,9 +281,16 @@ Result<void> DefineMeshEditorCommands(MeshEditorKind kind, ui::CommandSet& set) 
     if (!painting) {
         Log::Error(LogEditorMesh, "The cloth paint commands could not be defined ({Error})",
                    ErrorCodeName(painting.Error()));
+        return painting;
     }
 
-    return painting;
+    auto views = DefineSkeletalMeshViewCommands(set, names.category);
+    if (!views) {
+        Log::Error(LogEditorMesh, "The viewport commands could not be defined ({Error})",
+                   ErrorCodeName(views.Error()));
+    }
+
+    return views;
 }
 
 Result<MenuOwnerToken> RegisterMeshEditorToolBars(MenuRegistry& menus, const ModuleLease& lease,
@@ -371,11 +379,14 @@ MakeMeshEditorCommandList(Allocator& allocator, MeshEditorKind kind, SharedPtr<u
                      : MapMeshCollisionCommands(*made.Value(), set, weak);
     }
 
-    if (mapped && kind == MeshEditorKind::Static) {
-        mapped = MapStaticMeshViewCommands(*made.Value(), set, weak);
-        if (mapped) {
-            window->SetViewCommands(made.Value());
-        }
+    if (mapped) {
+        mapped = kind == MeshEditorKind::Skeletal
+                     ? MapSkeletalMeshViewCommands(*made.Value(), set, weak)
+                     : MapStaticMeshViewCommands(*made.Value(), set, weak);
+    }
+
+    if (mapped) {
+        window->SetViewCommands(window, made.Value());
     }
 
     return mapped ? Result<SharedPtr<ui::CommandList>>::Success(Move(made.Value()))

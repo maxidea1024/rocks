@@ -1361,6 +1361,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMesh::boneDrawSize",
+      "id": "c0c311725be34895afa29054667f01f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMesh::bones",
       "id": "75d96a8a573b4e4bbe5fa137d4b94b21",
       "aliases": [],

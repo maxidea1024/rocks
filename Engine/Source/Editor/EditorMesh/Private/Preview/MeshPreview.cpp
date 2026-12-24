@@ -148,7 +148,7 @@ Result<void> MeshPreview::Build(const AssetEditorArgs& editor, MeshEditorKind ki
         viewport_->SetOnPick(EditorPreviewViewport::PickHandler::CreateLambda(
             [self](const EditorPreviewPick& pick) noexcept { self->OnPick(pick); }));
         viewport_->SetOnFocus(EditorPreviewViewport::FocusHandler::CreateLambda(
-            [self]() noexcept { return self->FocusSection(); }));
+            [self]() noexcept { return self->Focus(); }));
     }
 
     viewport_->SetScene(scene_.Get());
@@ -336,6 +336,14 @@ void MeshPreview::SetSkinnedLodShown(SkinnedLodShown&& shown) noexcept {
     shownLod_ = -1;
 }
 
+void MeshPreview::SetElementPick(ElementPick&& pick) noexcept {
+    elementPick_ = Move(pick);
+}
+
+void MeshPreview::SetElementFocus(ElementFocus&& focus) noexcept {
+    elementFocus_ = Move(focus);
+}
+
 void MeshPreview::NotifySkinnedLod(const SkeletalMeshComponent& component) noexcept {
     const SkinnedMeshShared* const mesh = component.LoadedSkinnedMesh();
     const int32 lod = component.RenderLod();
@@ -397,6 +405,10 @@ Result<void> MeshPreview::UpdateSections(World& world) noexcept {
 }
 
 void MeshPreview::OnPick(const EditorPreviewPick& pick) noexcept {
+    if (elementPick_.IsBound() && elementPick_.Execute(pick)) {
+        return;
+    }
+
     const auto* const scene = scene_->GetWorld().GetSubsystem<RenderSceneSubsystem>();
     const Optional<int32> shown = ShownLod();
     if (scene == nullptr || !shown.HasValue()) {
@@ -464,6 +476,10 @@ void MeshPreview::OnPick(const EditorPreviewPick& pick) noexcept {
     if (pick.click.button == EditorViewportButton::Right) {
         sectionMenu_.ExecuteIfBound(picked, pick.click);
     }
+}
+
+bool MeshPreview::Focus() noexcept {
+    return FocusSection() || (elementFocus_.IsBound() && elementFocus_.Execute());
 }
 
 bool MeshPreview::FocusSection() noexcept {
@@ -640,6 +656,19 @@ Result<void> MeshPreview::VisitStaticMesh(const StaticMeshVisitor& visit) const 
     }
 
     return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
+}
+
+Result<void> MeshPreview::VisitSkeletalMesh(const SkeletalMeshVisitor& visit) const noexcept {
+    if (!scene_ || kind_ != MeshEditorKind::Skeletal) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return scene_->GetWorld().With<SkeletalMeshComponent>(
+        component_, [&visit](SkeletalMeshComponent& value) noexcept {
+            return value.LoadedSkinnedMesh() != nullptr
+                       ? visit.Execute(value)
+                       : Result<void>::Failure(ErrorCode::NotReady);
+        });
 }
 
 Optional<Box<double>> MeshPreview::TargetBounds() noexcept {

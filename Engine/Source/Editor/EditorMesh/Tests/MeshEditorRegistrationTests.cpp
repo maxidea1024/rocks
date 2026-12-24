@@ -112,7 +112,7 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
 
     // 명령 셋 둘에는 재임포트 넷씩이 있고 부모가 없다(6.6절·10.13절·10.14절 7). 정적 메시에는 충돌
     // 명령 열일곱(16.4절 4)과 보기 명령 아홉(16.6절 1), 스킨 메시에는 천 칠하기 토글과 칠하기 명령
-    // 일곱(14.6절 1·14.8절 6)도 있다.
+    // 일곱(14.6절 1·14.8절 6), 본 보기 명령 열셋(17.5절 10)도 있다.
     const ui::CommandSet* staticSet =
         shell.commands.FindSet(editor::StaticMeshEditorCommandSetName);
     const ui::CommandSet* skeletalSet =
@@ -126,7 +126,7 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
           staticSet->Find(editor::StaticMeshReimportNewFileCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshReimportLodsCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshReimportLodsNewFileCommand) != nullptr);
-    CHECK(skeletalSet->Commands().Size() == 12 &&
+    CHECK(skeletalSet->Commands().Size() == 25 &&
           skeletalSet->Find(editor::SkeletalMeshClothPaintCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshReimportCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshReimportNewFileCommand) != nullptr &&

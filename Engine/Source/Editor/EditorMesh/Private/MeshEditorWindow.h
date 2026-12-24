@@ -44,6 +44,7 @@ class MeshSkeletonTools;
 class PreviewSceneTab;
 class SkeletalContentImport;
 class ShellExtensions;
+class SkeletalMeshViewTool;
 class StaticMeshUvRemoval;
 class StaticMeshViewTool;
 struct PanelSelfCheckContext;
@@ -180,13 +181,20 @@ public:
         return viewTool_.Get();
     }
 
+    // 스킨 메시 viewport의 본 그리기와 고르기다(정적 메시이거나 Build 전·Release 뒤에는 null).
+    SkeletalMeshViewTool* SkeletalViewTool() const noexcept {
+        return skeletalViewTool_.Get();
+    }
+
     // 보고 있는 UV 채널을 지우는 동작이다(스킨 메시이거나 Build 전·Release 뒤에는 null).
     const SharedPtr<StaticMeshUvRemoval>& UvRemoval() const noexcept {
         return uvRemoval_;
     }
 
-    // viewport의 Show 메뉴에 commands의 보기 명령을 넣는다(정적 메시만). 목록은 Release까지 쥔다.
-    void SetViewCommands(const SharedPtr<ui::CommandList>& commands) noexcept;
+    // viewport의 Show 메뉴에 commands의 보기 명령을 넣는다. self는 이 창이다. 목록은 Release까지
+    // 쥔다.
+    void SetViewCommands(const WeakPtr<MeshEditorWindow>& self,
+                         const SharedPtr<ui::CommandList>& commands) noexcept;
 
     // Details 상태다(Build 전·Release 뒤에는 null — 시험·self-test).
     MeshDetailsLayout* DetailsLayout() const noexcept {
@@ -245,8 +253,10 @@ private:
     Result<void> RegisterSkeleton(const MeshEditorWindowArgs& args, ui::DockManager& area) noexcept;
     // 스킨 메시의 섹션 메뉴를 미리보기에 잇는다.
     Result<void> StartSectionMenu(const MeshEditorWindowArgs& args) noexcept;
-    // 천 칠하기 도구를 미리보기 viewport에 얹는다(탭 등록 뒤).
+    // 천 칠하기 도구를 만든다(탭 등록 뒤).
     Result<void> StartClothPaint(const MeshEditorWindowArgs& args) noexcept;
+    // 스킨 메시의 보기 도구를 미리보기 viewport에 얹는다(칠하기 도구 뒤).
+    Result<void> StartSkeletalView(const MeshEditorWindowArgs& args) noexcept;
     // 정적 메시의 보기 도구를 미리보기 viewport에 얹는다(소켓·충돌 도구 뒤).
     Result<void> StartStaticView(const MeshEditorWindowArgs& args) noexcept;
     // Preview Scene Settings 탭을 등록한다(열지는 않는다).
@@ -289,6 +299,8 @@ private:
     SharedPtr<ui::DockManager> docks_;
     // Clothing 탭과 viewport를 빌린다(Release가 먼저 놓는다).
     UniquePtr<ClothPaintViewportTool> paintTool_;
+    // 스켈레톤 도구와 칠하기 도구, viewport, 미리보기를 빌린다(Release가 먼저 놓는다).
+    UniquePtr<SkeletalMeshViewTool> skeletalViewTool_;
     // 소켓·충돌 도구와 viewport, 미리보기를 빌린다(Release가 먼저 놓는다).
     UniquePtr<StaticMeshViewTool> viewTool_;
     // 보기 도구와 Details 상태를 빌린다(Release가 먼저 놓는다).

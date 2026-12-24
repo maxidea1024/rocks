@@ -34,8 +34,8 @@ UE 근거의 경로 약어: `SK/` = `Engine/Source/Editor/SkeletonEditor/Private
 - **MXD36 두 에셋.** 본 계층은 메시와 스켈레톤이 저마다 갖고, 소켓도 둘 다 가질 수 있다. 트리는 메시의 본을 바탕으로 하고, 스켈레톤에만 있는 본도 보인다(UE는 스켈레톤의 본을 모두 보이고 메시에 없는 본을 흐리게 그린다). 메시에 스켈레톤이 없으면 메시의 본과 메시 소켓만 보이고 스켈레톤을 고치는 명령은 꺼진다.
 - **MXD37 두 에셋의 편집.** 소켓과 가상 본, 커브 정보는 편집 필드로 드러난 값이 아니다. 그러므로 `EditRecorded`로 고칠 에셋의 객체만 기록하고 쓴다(11.4절 1과 같은 길). 스켈레톤을 고치면 스켈레톤 패키지가 dirty가 된다. 메시 창의 Save는 메시만 저장한다. UE도 같다. 스켈레톤이 읽기 전용이면 스켈레톤 명령만 꺼진다.
 - **MXD38 고르기.** 본·가상 본·소켓은 번호가 아니라 종류와 이름, 어느 에셋의 것인지로 고른다. 문서가 바뀌면 이름으로 다시 찾는다. 고르기는 실행 취소 대상이 아니다(MX8d와 같다). UE의 selection도 이름으로 되찾는다(`SK/SSkeletonTree.cpp` FScopedSavedSelection).
-- **MXD39 섹션 고르기와의 관계.** viewport의 클릭은 본과 소켓이 먼저, 섹션이 다음이다. 본이나 소켓을 고르면 섹션 강조를 지우지 않는다(UE는 둘이 따로다). 빈 곳을 누르면 본·소켓 고르기와 섹션 강조를 모두 지운다.
-- **MXD40 표시 설정의 자리.** 본 그리기 종류, 로컬 축, 본 이름, 트리의 거르기 옵션(펼친 채 거르기·부모 숨기기·본 번호)은 사용자 설정(`SkeletonViewSettings`)에 저장한다. UE의 `UPersonaOptions`에 있는 값이다. 본 거르기(All 등)와 소켓 거르기는 창을 열 때마다 처음 값이다(UE와 같다).
+- **MXD39 섹션 고르기와의 관계.** viewport의 클릭은 본과 소켓이 먼저, 섹션이 다음이다. 클릭은 앞에 고른 본·소켓과 섹션 강조를 모두 지우고 누른 것 하나만 고른다(UE `HandleClick`이 먼저 모두 지운다). 빈 곳을 누르면 아무것도 고르지 않은 채가 된다. Ctrl로 본·소켓을 더하거나 뺄 때는 아무것도 지우지 않는다. Skeleton 탭에서 고를 때는 섹션 강조가 그대로다.
+- **MXD40 표시 설정의 자리.** 본 그리기 종류, 로컬 축, 여러 색, 트리의 거르기 옵션(펼친 채 거르기·부모 숨기기·본 번호)은 사용자 설정(`SkeletonViewSettings`)에 저장한다. UE의 `UPersonaOptions`에 있는 값이다. 소켓 보기와 본 이름은 창마다 있고 처음은 꺼져 있다. 본 거르기(All 등)와 소켓 거르기도 창을 열 때마다 처음 값이다(UE와 같다). 본 크기는 메시 에셋에 있다(17.5절 5).
 
 ## 17.3 MX9a — 모델과 고르기 상태
 
@@ -82,17 +82,35 @@ UE 근거는 `SK/SSkeletonTree.cpp` 230–760행, `SK/SkeletonTreeBuilder.cpp`, 
 
 ## 17.5 MX9b — 본과 소켓 그리기
 
-UE 근거는 `Runtime/Engine/Private/SkeletalDebugRendering.cpp`, `PE/AnimationEditorViewportClient.cpp` 2016–2400행, 색은 `UnrealEd/Private/PreferenceStubs.cpp` 152–157행이다.
+UE 근거는 `Runtime/Engine/Private/SkeletalDebugRendering.cpp`, `PE/AnimationEditorViewportClient.cpp` 2016–2400행, `PE/SkeletonSelectionEditMode.cpp`, `PE/SAnimationEditorViewport.cpp`·`PE/AnimViewportShowCommands.cpp`(메뉴), 색은 `UnrealEd/Private/PreferenceStubs.cpp` 152–157행이다.
 
-1. **도구.** 스킨 메시 viewport의 도구 `SkeletalMeshViewTool`이 그리고 고른다. 천 칠하기 도구가 켜져 있는 동안에는 물러난다(칠하기가 viewport 도구를 가진다).
-2. **자세.** 미리보기 컴포넌트의 지금 component 공간 자세로 그린다. 로드 전이면 그리지 않는다. 메시에 없는 본은 그리지 않는다.
-3. **본.** 관절마다 본의 회전을 따른 선 구와, 자식마다 구와 구 사이를 잇는 네모뿔이다. 구의 옆 수는 10, 뿔은 4다. 가장 앞 그룹에 그려 메시에 가리지 않는다. 색은 처음 (0, 0, 0.025), 고른 본 (0.2, 1, 0.2), 고른 본의 자손 (1, 1, 1), 고른 본에서 부모로 가는 뿔 (0.85, 0.45, 0.12), 가상 본 (0.4, 0.4, 1)이다. 고른 본과 그 자손에는 로컬 축 셋을 그린다.
-4. **그리는 본.** None, Selected Only, Selected and Parents, Selected and Children, Selected and Parents and Children, All Hierarchy다. 처음은 Selected Only다(UE `DefaultBoneDrawSelection` 1). Shift+B는 All과 None을 오간다. 본 크기는 메뉴의 숫자 칸이고 처음 1이다.
-5. **소켓.** 부모 본에서 소켓까지 선을 긋고, 소켓 자리에 크기 2의 선 마름모와 축을 그린다. 스켈레톤 소켓은 흰색, 메시 소켓은 빨강, 고른 소켓은 (1, 0.34, 0)이다. Sockets 보기가 꺼져 있으면 그리지 않는다. 마름모와 축은 로컬 축 표시가 All이거나 고른 소켓일 때 그린다.
-6. **클릭.** 본(구와 뿔 어느 쪽이든)이나 소켓 마름모를 누르면 하나를 고른다. Ctrl은 더하고 뺀다. 섹션 강조와의 관계는 MXD39다.
-7. **F.** 고른 본은 그 자리를 중심으로, 고른 소켓은 반지름 30으로 카메라를 맞춘다. 고른 것이 없으면 13.5절의 섹션 맞추기다.
-8. **메뉴.** viewport의 Show 메뉴에 Bones 묶음(그리는 본 여섯, 본 크기, Bone Names, Multi-Color Bones)과 Sockets, Local Axes(None·Selected Only·All — 처음 All)를 더한다.
-9. **본 이름.** Bone Names가 켜져 있으면 그리는 본의 이름을 화면 글로 쓴다. 카메라 뒤의 본은 쓰지 않는다.
+1. **도구.** 스킨 메시 viewport의 도구는 `SkeletalMeshViewTool` 하나다. 천 칠하기 도구를 그 안에 품는다. 칠하는 동안(`BlocksPicking`)에는 본을 그리지 않고 그리기와 입력을 칠하기 도구로 넘긴다. 왼쪽 누름은 받은 도구가 뗄 때까지 갖는다. 키는 늘 칠하기 도구에 먼저 준다(H의 뗌과 수정키). 섹션 고르기와 F의 섹션 맞추기는 `MeshPreview`에 남고, 도구는 그 앞뒤에 물어 보는 함수를 건다.
+2. **자세.** 미리보기 컴포넌트의 지금 component 공간 자세로 그린다. 로드 전이면 그리지 않는다. 메시에 없는 본은 그리지 않는다. 그리는 메시의 이름은 문서의 pool 이름으로 바꿔 둔다. 메시와 LOD가 바뀔 때만 다시 만든다.
+3. **본.** 관절마다 본의 회전을 따른 선 구와, 자식마다 구와 구 사이를 잇는 네모뿔이다. 구는 원 셋(옆 수 10), 뿔은 밑면 넷과 옆 모서리 넷이다. 구의 반지름은 본 크기 그대로이고 본의 배율을 곱하지 않는다. 가장 앞 그룹에 그려 메시에 가리지 않는다.
+   - 색(선형): 처음 (0, 0, 0.025), 고른 본 (0.2, 1, 0.2), 고른 본의 자손 (1, 1, 1), 고른 본으로 가는 뿔 (0.85, 0.45, 0.12), 가상 본 (0.4, 0.4, 1)이다. Multi-Color Bones가 켜져 있으면 처음 색이 번호마다 다르다(HSV: 색상 = 번호 × 황금비 × 90, 채도 0.75, 명도 1). 가상 본은 그대로다.
+   - 고른 본과 그 자손에는 로컬 축 셋을 그린다. 길이는 본 크기다. 색은 sRGB (255, 80, 80), (80, 255, 80), (80, 80, 255)다.
+   - 뿌리 본은 원점까지 빨간 뿔로 잇는다. Selected Only와 Selected and Children에서는 고른 본에 부모에서 오는 뿔을 (0.85, 0.45, 0.12)로 더한다. 부모를 그리지 않는 보기이기 때문이다.
+4. **그리는 본.** None, Selected Only, Selected and Parents, Selected and Children, Selected and Parents and Children, All Hierarchy다. 처음은 Selected Only다(UE `DefaultBoneDrawSelection` 1). 그 가운데 지금 LOD가 평가하는 본과 가상 본만 그린다. 뿔은 그런 자식에게만 간다.
+5. **본 크기.** 메시 에셋의 에디터 데이터 `SkeletalMesh::boneDrawSize`다(처음 1, 가장 작은 값 0.001 — UE `USkeletalMesh::BoneDrawSize`). 편집 화면에 드러나지 않고 쿠킹에 남지 않는다. 메뉴의 숫자 칸을 끄는 동안에는 화면만 바뀌고, 놓을 때 `EditRecorded`로 한 번 쓴다. UE는 움직일 때마다 메시를 고친다. 고칠 수 없는 메시면 칸이 꺼진다.
+6. **소켓.** 부모 본에서 소켓까지 선을 긋고(부모 본이 없으면 원점에서), 소켓 자리에 크기 2의 선 마름모와 길이 4의 축을 그린다. 스켈레톤 소켓은 흰색, 메시 소켓은 빨강, 고른 소켓은 (1, 0.34, 0)이다. 마름모와 축은 로컬 축 표시가 All이거나 고른 소켓일 때 그리고, 클릭은 마름모만 받는다. Skeleton 탭의 소켓 거르기가 화면에도 적용된다: 탭의 거르기를 지나는 소켓만 그린다. UE와 달리 Active에서는 같은 이름의 메시 소켓이 있는 스켈레톤 소켓을 그리지 않는다. 두 소켓이 한자리에 겹쳐 어느 쪽을 누르는지 알 수 없기 때문이다. 거르기 값은 탭이 아니라 `SkeletonState`가 갖는다. 메시에 없는 부모 본의 소켓은 그리지 않는다. Sockets 보기를 끄면 소켓을 그리지 않는다. 고른 소켓의 이름은 보기를 꺼도 쓴다.
+7. **클릭.** 본(구와 뿔 어느 쪽이든)이나 소켓 마름모를 누르면 하나를 고른다. 관계는 MXD39다. Ctrl은 더하고 뺀다(UE viewport에는 없다). 오른쪽 클릭은 본이나 소켓을 고르기만 하고 메뉴를 열지 않는다. 답이 오는 사이 메시·LOD·스켈레톤이 바뀌었으면 없던 일이다.
+8. **사각형 고르기.** 원근의 Ctrl+Alt 끌기와 직교의 끌기다. 관절이 상자 안에 있거나, 관절에서 자식까지의 선이 상자를 지나는 본을 모두 고른다(UE `FrustumSelect`). 앞에 고른 본·소켓과 섹션 강조는 지운다. 그리는 본이 None이면 아무 일도 없다. 상자에는 그리지 않은 본도 든다(UE와 같다).
+9. **F.** 강조한 섹션이 먼저다(13.5절). 다음은 고른 본과 소켓이다. 그 자리마다 반지름 30의 상자를 합쳐 맞춘다. UE는 처음 고른 하나만 맞춘다. 없으면 메시 전체다.
+10. **메뉴.** viewport의 Show 메뉴에 "Skeletal Mesh" 묶음을 두고 그 안에 "Bones" 펼침 메뉴(도움말 "Bone Drawing Options")를 넣는다.
+    - Show: Sockets, Bone Names, Multi-Color Bones(체크)
+    - Bone Drawing: "Bone Draw Size:" 숫자 칸(슬라이더 0–10), All Hierarchy, Selected Only, Selected and Parents, Selected and Children, Selected and Parents and Children, None(하나)
+    - Hierarchy Local Axes: All, Selected Only, None(하나 — 처음 All)
+    - 명령 "Bones"(Shift+B)는 메뉴에 없다. All과 None을 오간다: None이 아니면 None, None이면 All이다.
+    - 천 칠하기 중에도 메뉴 값은 바뀌고 끈 뒤에 보인다.
+11. **글.** Bone Names가 켜져 있으면 그리는 본의 이름을 `{번호}: {이름}`으로 쓴다. 번호는 그리는 메시의 번호다. 가상 본도 쓴다(UE는 뺀다 — 그린 본에 이름이 없으면 까닭을 알 수 없다). 고른 본과 소켓의 이름은 Bone Names가 꺼져 있어도 번호 없이 쓴다. 카메라 뒤의 것은 쓰지 않는다. 흰 글에 검은 그림자다. 한 화면에 2,000개까지 쓰고, 넘으면 Bone Names의 글을 모두 빼고 그 까닭을 왼쪽 위에 쓴다. 한 프레임의 선은 40만 개까지이고, 넘게 될 소켓이나 본은 통째로 빼고 같은 자리에 알린다(16.6절과 같다). 이름 글은 정적 메시의 소켓 이름과 같은 `ViewportNameLabels`가 놓는다.
+12. **미룸.** UE는 격리한 섹션이 쓰지 않는 본의 이름을 감춘다. 로드 사본에 섹션마다의 본 목록이 없어 하지 않는다.
+
+### 시험
+
+- 순수 함수: 그리는 본 여섯 보기, 자손, 여럿을 고른 때, 구·뿔·축·마름모의 선 수와 자리, 길이가 0인 뿔, 여러 색, 상자와 선분.
+- 도구: 색과 고르기 id, LOD 밖의 본, 소켓 거르기, 클릭(본·소켓·빈 곳·섹션·Ctrl·오른쪽), 늦은 답, 사각형, F의 차례, 글, 본 크기의 끌기와 실행 취소, 칠하기 중과 칠하기를 끈 뒤.
+- 명령과 메뉴: 등록 수, 하나만 고르는 항목, Shift+B, 설정 저장, 읽기 전용 메시.
+- self-test 캡처: `SkeletalMeshViewportBones.ppm`, `SkeletalMeshViewportBonesMenu.ppm`.
 
 ## 17.6 요청
 

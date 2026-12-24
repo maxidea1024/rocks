@@ -193,8 +193,8 @@ Result<void> AppendHull(const CollisionConvex& convex, const ConvexGeometry& hul
 using namespace mesh_wire_file;
 
 Result<void> AppendCircleWire(const Vec3d& center, const Vec3d& x, const Vec3d& y, double radius,
-                              Array<MeshWireLine>& out) noexcept {
-    return AppendArc(center, x, y, 0.0, FullTurn, radius, MeshWireCircleSides, out);
+                              Array<MeshWireLine>& out, uint32 sides) noexcept {
+    return AppendArc(center, x, y, 0.0, FullTurn, radius, sides, out);
 }
 
 Result<void> AppendBoxWire(const Box<double>& box, const Transform& pose,
@@ -221,14 +221,15 @@ Result<void> AppendBoxWire(const Box<double>& box, const Transform& pose,
     return Result<void>::Success();
 }
 
-Result<void> AppendSocketWire(const Transform& socket, Array<MeshWireLine>& out) noexcept {
-    const double across = MeshWireSocketSize / math::Sqrt(2.0);
+Result<void> AppendSocketWire(const Transform& socket, Array<MeshWireLine>& out,
+                              double size) noexcept {
+    const double across = size / math::Sqrt(2.0);
     const Vec3d square[] = {socket.TransformPoint(Vec3d(across, across, 0.0)),
                             socket.TransformPoint(Vec3d(across, -across, 0.0)),
                             socket.TransformPoint(Vec3d(-across, -across, 0.0)),
                             socket.TransformPoint(Vec3d(-across, across, 0.0))};
-    const Vec3d tips[] = {socket.TransformPoint(Vec3d(0.0, 0.0, MeshWireSocketSize)),
-                          socket.TransformPoint(Vec3d(0.0, 0.0, -MeshWireSocketSize))};
+    const Vec3d tips[] = {socket.TransformPoint(Vec3d(0.0, 0.0, size)),
+                          socket.TransformPoint(Vec3d(0.0, 0.0, -size))};
     constexpr usize SquareCorners = 4;
     for (usize index = 0; index < SquareCorners; ++index) {
         Result<void> added = AppendLine(square[index], square[(index + 1) % SquareCorners], out);

@@ -240,7 +240,7 @@ private:
     bool uvSelectionDirty_ = false;
     bool uvTooMany_ = false;
     // 소켓 이름의 자리를 구할 때 쓰는 임시 배열이다.
-    Array<StaticMeshSocketLabel> labels_;
+    Array<ViewportNameLabel> labels_;
 };
 
 } // namespace rocks::editor

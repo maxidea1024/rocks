@@ -9,6 +9,8 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Quaternion.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/NamePool.h>
@@ -19,6 +21,16 @@ namespace rocks::editor {
 
 // 항목이 없음을 뜻하는 번호다.
 inline constexpr uint32 NoSkeletonItem = NumericLimits<uint32>::Max();
+
+// 부모 본에서 본 소켓의 자리다.
+struct SkeletonSocketPlace {
+    Vec3d location{};
+    Quatd rotation{};
+    Vec3d scale = Vec3d::One();
+
+    friend bool operator==(const SkeletonSocketPlace&,
+                           const SkeletonSocketPlace&) noexcept = default;
+};
 
 // 트리의 항목 하나다.
 struct SkeletonItem {
@@ -38,6 +50,8 @@ struct SkeletonItem {
     bool weighted = false;
     // 같은 이름의 소켓이 다른 에셋에도 있다(UE bIsCustomized).
     bool shared = false;
+    // 소켓의 자리다(다른 종류는 항등).
+    SkeletonSocketPlace place{};
     // 이름의 자리다(SkeletonModel::TextOf가 읽는다).
     uint32 textBegin = 0;
     uint32 textBytes = 0;

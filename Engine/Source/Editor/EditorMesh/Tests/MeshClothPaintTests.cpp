@@ -13,6 +13,7 @@
 #include "../Private/Clothing/Paint/ClothPaintViewportTool.h"
 #include "../Private/MeshEditorWindow.h"
 #include "../Private/Preview/MeshPreview.h"
+#include "../Private/Skeleton/SkeletalMeshViewTool.h"
 #include "MeshClothPaintWindowTestSupport.h"
 
 #include <Base/InitializerList.h>
@@ -607,7 +608,9 @@ TEST(MeshClothPaint_WindowTool) {
     editor::ClothPaintViewportTool* const tool = bench.window->PaintTool();
     REQUIRE(tool != nullptr);
     editor::EditorPreviewViewport& viewport = *bench.window->Preview()->Viewport();
-    CHECK(viewport.Tool() == tool);
+    // viewport의 도구는 칠하기 도구를 품은 보기 도구다.
+    const editor::EditorPreviewViewportTool* const host = bench.window->SkeletalViewTool();
+    CHECK(host != nullptr && viewport.Tool() == host);
     render::ViewDesc view;
     view.cameraLocation = Vec3d(0.0, 0.0, 100.0);
     view.cameraRotation = Rotator<double>(-90.0, 0.0, 0.0);

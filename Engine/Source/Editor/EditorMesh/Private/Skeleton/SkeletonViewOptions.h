@@ -5,7 +5,14 @@
 #include <Base/Types.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <EditorMesh/SkeletonViewSettings.h>
+
+namespace rocks {
+
+struct FieldValue;
+
+} // namespace rocks
 
 namespace rocks::config {
 
@@ -19,7 +26,8 @@ namespace rocks::editor {
 enum class SkeletonViewFlag : uint8 {
     FlattenWhenFiltering,
     HideParentsWhenFiltering,
-    ShowBoneIndex
+    ShowBoneIndex,
+    MultiColorBones
 };
 
 // 스켈레톤 보기의 사용자 설정을 읽고 고친다(Docs/Design/MeshEditor 17.2절 MXD40). Skeleton 탭과
@@ -52,9 +60,14 @@ public:
     // flag를 뒤집어 사용자 설정에 저장한다. 실패는 Warning으로 남긴다. 오류: 재료가 없음 NotReady,
     // 설정 창구를 열지 못함, 쓰기의 오류.
     Result<void> Toggle(SkeletonViewFlag flag) noexcept;
+    // 값을 사용자 설정에 저장한다. 실패는 Toggle과 같다.
+    Result<void> SetBoneDrawMode(BoneDrawMode mode) noexcept;
+    Result<void> SetLocalAxesMode(LocalAxesMode mode) noexcept;
 
 private:
-    Result<void> Write(SkeletonViewFlag flag, bool value) noexcept;
+    // field에 value를 쓴다. 실패는 Warning으로 남긴다.
+    Result<void> Save(StringView field, StringView title, const FieldValue& value) noexcept;
+    Result<void> Write(StringView field, StringView title, const FieldValue& value) noexcept;
 
     Allocator& allocator_;
     config::ConfigContext* config_ = nullptr;

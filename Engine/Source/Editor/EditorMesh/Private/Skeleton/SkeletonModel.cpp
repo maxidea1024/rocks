@@ -242,6 +242,9 @@ Result<void> SkeletonModel::AddSockets(Span<const BoneSocket> sockets, SkeletonI
         SkeletonItem item{
             .ref = {.kind = kind, .name = socket.name},
             .parent = FindJoint(socket.boneName),
+            .place = {.location = socket.relativeLocation,
+                      .rotation = socket.relativeRotation.ToQuaternion(),
+                      .scale = socket.relativeScale},
         };
         // 스켈레톤 소켓을 먼저 더하므로 메시 소켓을 더할 때 짝을 안다.
         if (kind == SkeletonItemKind::MeshSocket) {

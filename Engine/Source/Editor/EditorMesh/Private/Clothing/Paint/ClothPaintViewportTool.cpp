@@ -50,7 +50,6 @@ Result<void> ClothPaintViewportTool::Start(StartArgs&& args) noexcept {
         return mapped;
     }
 
-    args_.viewport->SetTool(this);
     args_.clothing->Paint().SetOnActiveChanged(
         Delegate<void()>::CreateRaw(this, &ClothPaintViewportTool::OnActiveChanged));
     return Result<void>::Success();
@@ -100,10 +99,9 @@ void ClothPaintViewportTool::Release() noexcept {
     }
 
     args_.clothing->Paint().SetOnActiveChanged({});
-    // 닫히는 창의 문서에 쓰지 않게 획을 먼저 버린다(SetTool이 누름을 잃었다고 알린다).
+    // 닫히는 창의 문서에 쓰지 않게 획을 버린다. 누름을 잃었다는 알림은 그 뒤에 온다.
     painter_.Stop();
     state_ = nullptr;
-    args_.viewport->SetTool(nullptr);
     pointer_ = {};
     hidden_ = false;
     commands_.Reset();

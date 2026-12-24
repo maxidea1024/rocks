@@ -92,6 +92,22 @@ inline constexpr Guid SkeletalMeshBrushStrengthDownCommand{SkeletalMeshEditorCom
 inline constexpr Guid SkeletalMeshBrushFalloffUpCommand{SkeletalMeshEditorCommandDomain, 10};
 inline constexpr Guid SkeletalMeshBrushFalloffDownCommand{SkeletalMeshEditorCommandDomain, 11};
 inline constexpr Guid SkeletalMeshApplyClothGradientCommand{SkeletalMeshEditorCommandDomain, 12};
+// 스킨 메시 viewport의 본 보기 명령이다(17.5절 10 — Bones 메뉴 차례, 첫 것은 메뉴에 없다).
+inline constexpr Guid SkeletalMeshShowBonesCommand{SkeletalMeshEditorCommandDomain, 13};
+inline constexpr Guid SkeletalMeshShowSocketsCommand{SkeletalMeshEditorCommandDomain, 14};
+inline constexpr Guid SkeletalMeshShowBoneNamesCommand{SkeletalMeshEditorCommandDomain, 15};
+inline constexpr Guid SkeletalMeshMultiColorBonesCommand{SkeletalMeshEditorCommandDomain, 16};
+inline constexpr Guid SkeletalMeshDrawAllBonesCommand{SkeletalMeshEditorCommandDomain, 17};
+inline constexpr Guid SkeletalMeshDrawSelectedBonesCommand{SkeletalMeshEditorCommandDomain, 18};
+inline constexpr Guid SkeletalMeshDrawSelectedAndParentsCommand{SkeletalMeshEditorCommandDomain,
+                                                                19};
+inline constexpr Guid SkeletalMeshDrawSelectedAndChildrenCommand{SkeletalMeshEditorCommandDomain,
+                                                                 20};
+inline constexpr Guid SkeletalMeshDrawSelectedAndBothCommand{SkeletalMeshEditorCommandDomain, 21};
+inline constexpr Guid SkeletalMeshDrawNoBonesCommand{SkeletalMeshEditorCommandDomain, 22};
+inline constexpr Guid SkeletalMeshAllLocalAxesCommand{SkeletalMeshEditorCommandDomain, 23};
+inline constexpr Guid SkeletalMeshSelectedLocalAxesCommand{SkeletalMeshEditorCommandDomain, 24};
+inline constexpr Guid SkeletalMeshNoLocalAxesCommand{SkeletalMeshEditorCommandDomain, 25};
 
 // 툴바와 그 Mesh 묶음, 재임포트 펼침 메뉴와 그 묶음이다(UE "Mesh"·"Reimport").
 inline constexpr StringView StaticMeshEditorToolBarName = "AssetEditor.StaticMeshEditor.ToolBar";

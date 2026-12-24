@@ -73,6 +73,11 @@ public:
         return state_;
     }
 
+    // 탭과 viewport가 함께 쓰는 보기 옵션이다.
+    const SharedPtr<SkeletonViewOptions>& Options() const noexcept {
+        return options_;
+    }
+
     const SharedPtr<SkeletonTreeTab>& Tab() const noexcept {
         return tab_;
     }

@@ -66,7 +66,6 @@ public:
     // 이름에 든 글로 거른다. 오류: 할당 실패(그대로다).
     Result<void> SetSearchText(StringView text) noexcept;
     void SetBoneFilter(SkeletonBoneFilter filter) noexcept;
-    void SetSocketFilter(SkeletonSocketFilter filter) noexcept;
     // 보기 옵션을 뒤집고 트리를 맞춘다. 실패는 옵션이 Warning으로 남긴다.
     void ToggleOption(SkeletonViewFlag flag) noexcept;
 
@@ -76,10 +75,6 @@ public:
 
     SkeletonBoneFilter BoneFilter() const noexcept {
         return boneFilter_;
-    }
-
-    SkeletonSocketFilter SocketFilter() const noexcept {
-        return socketFilter_;
     }
 
     // 고른 본과 가상 본의 이름을 줄마다 하나씩 클립보드에 쓴다. 실패는 Warning으로 남긴다.
@@ -165,7 +160,6 @@ private:
     HashSet<uint64> collapsed_;
     String searchText_;
     SkeletonBoneFilter boneFilter_ = SkeletonBoneFilter::All;
-    SkeletonSocketFilter socketFilter_ = SkeletonSocketFilter::Active;
     // 코드가 트리를 고치는 중이다(트리의 알림을 사용자의 것으로 보지 않는다).
     bool syncing_ = false;
     // 트리에서 고른 것을 상태에 넣는 중이다.

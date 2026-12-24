@@ -35,14 +35,16 @@ class EditorPreviewViewport;
 // 미리보기 viewport의 천 칠하기 도구다(Docs/Design/MeshEditor 14.7·14.8절 — UE
 // FClothPaintingModeTool). 칠하기가 켜진 동안 값 색 메시와 브러시를 그리고, 그동안 viewport를 계속
 // 다시 그린다(UE도 칠하는 동안 실시간이다). 원근 view에서 천을 맞힌 왼쪽 누름이 획이고, 천을
-// 빗나간 누름과 Alt 누름은 카메라의 것이다. 스킨 메시 창이 하나 갖는다. 소유 스레드 전용이다.
+// 빗나간 누름과 Alt 누름은 카메라의 것이다. 스킨 메시 창이 하나 갖고, viewport의 도구인
+// SkeletalMeshViewTool이 품는다(17.5절 1). 소유 스레드 전용이다.
 //
 // 사용 예(스킨 메시 창):
 //   paintTool_->Start({.clothing = clothing_.Get(), .viewport = preview_->Viewport(),
 //                      .settings = editor.preview.settings, .isActive = ...,
 //                      .commandSet = args.commandSet, .bindings = editor.bindings});
+//   viewTool->Start({..., .paint = paintTool_.Get()});
 //   ...Clothing 탭과 viewport를 놓기 전에...
-//   paintTool_->Release();
+//   paintTool_->Release();   // 품은 도구보다 먼저. 객체는 그 도구를 놓은 뒤에 부순다
 class ClothPaintViewportTool final : public EditorPreviewViewportTool {
 public:
     // clothing과 viewport, settings는 Release까지 산다. settings가 null이면 기본값으로 그린다.
@@ -61,10 +63,10 @@ public:
     explicit ClothPaintViewportTool(Allocator& allocator) noexcept;
     ~ClothPaintViewportTool() noexcept override;
 
-    // viewport의 도구가 된다. 오류: 재료가 모자람 InvalidArgument, 두 번 AlreadyExists, 단축키
+    // 천 상태를 듣기 시작한다. 오류: 재료가 모자람 InvalidArgument, 두 번 AlreadyExists, 단축키
     // 잇기의 할당 실패.
     Result<void> Start(StartArgs&& args) noexcept;
-    // viewport에서 빠지고 천 상태를 놓는다(여러 번 불러도 된다). 진행 중인 획은 쓰지 않고 버린다.
+    // 천 상태를 놓는다(여러 번 불러도 된다). 진행 중인 획은 쓰지 않고 버린다.
     // 천 상태가 부서지기 전에 부른다.
     void Release() noexcept;
 

@@ -2,12 +2,17 @@
 
 namespace rocks::editor {
 
-class MeshSkeletonTools;
+class MeshEditorWindow;
 struct PanelSelfCheckContext;
 
 // 셸 self-test의 Skeleton Tree 검사다(Docs/Design/MeshEditor 17.4절): 본이 있는 메시의 트리가 본을
 // 보이고, 하나를 고르면 그 행이 골라지는지 본 뒤 캡처한다. 고른 것은 되돌린다. context가
 // 프레임·캡처 함수를 주지 않으면 아무것도 하지 않고 참이다. 실패는 항목마다 Error 로그와 거짓이다.
-bool CheckSkeletonTree(MeshSkeletonTools& tools, const PanelSelfCheckContext& context) noexcept;
+bool CheckSkeletonTree(MeshEditorWindow& window, const PanelSelfCheckContext& context) noexcept;
+
+// 셸 self-test의 스킨 메시 viewport 검사다(17.5절): 본을 모두 골라 이름과 함께 그린 화면과 펼친
+// Bones 메뉴를 캡처하고, 그린 본을 진짜 클릭으로 고른다. 고른 것과 보기는 되돌리고, 사용자 설정은
+// 고치지 않는다. 나머지는 CheckSkeletonTree와 같다.
+bool CheckSkeletalMeshView(MeshEditorWindow& window, const PanelSelfCheckContext& context) noexcept;
 
 } // namespace rocks::editor

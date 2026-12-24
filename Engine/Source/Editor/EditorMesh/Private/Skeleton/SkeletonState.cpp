@@ -81,6 +81,13 @@ Result<void> SkeletonState::SetLodBones(Span<const Name> required,
     return Result<void>::Success();
 }
 
+void SkeletonState::SetSocketFilter(SkeletonSocketFilter filter) noexcept {
+    if (filter != socketFilter_) {
+        socketFilter_ = filter;
+        modelChanged_.Broadcast();
+    }
+}
+
 void SkeletonState::OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept {
     (void)document;
     (void)revision;

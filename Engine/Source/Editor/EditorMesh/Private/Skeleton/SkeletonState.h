@@ -2,6 +2,7 @@
 
 #include "SkeletonModel.h"
 #include "SkeletonSelection.h"
+#include "SkeletonTreeFilter.h"
 #include "SkeletonWatch.h"
 
 #include <Core/Containers/Array.h>
@@ -63,8 +64,16 @@ public:
     // 뒤에도 쓴다. 오류: 할당 실패(앞의 값이 남는다).
     Result<void> SetLodBones(Span<const Name> required, Span<const Name> weighted) noexcept;
 
-    // 모델의 보이는 값이 바뀔 때마다 부른다. 고른 것은 그 앞에 새 모델에 맞춰져 있으므로, 듣는 쪽은
-    // 고른 것도 다시 읽는다(없어진 것을 뺀 것은 따로 알리지 않는다).
+    // 보일 소켓이다. Skeleton 탭의 거르기이고 viewport도 따른다(17.5절 6).
+    SkeletonSocketFilter SocketFilter() const noexcept {
+        return socketFilter_;
+    }
+
+    // OnModelChanged로 알린다.
+    void SetSocketFilter(SkeletonSocketFilter filter) noexcept;
+
+    // 모델의 보이는 값이나 소켓 거르기가 바뀔 때마다 부른다. 고른 것은 그 앞에 새 모델에 맞춰져
+    // 있으므로, 듣는 쪽은 고른 것도 다시 읽는다(없어진 것을 뺀 것은 따로 알리지 않는다).
     MulticastDelegate<void()>& OnModelChanged() noexcept {
         return modelChanged_;
     }
@@ -85,6 +94,7 @@ private:
     Array<Name> requiredBones_;
     Array<Name> weightedBones_;
     bool hasLodBones_ = false;
+    SkeletonSocketFilter socketFilter_ = SkeletonSocketFilter::Active;
     // 마지막 읽기가 실패했고 이미 알렸다.
     bool readFailed_ = false;
     MulticastDelegate<void()> modelChanged_;

@@ -23,24 +23,6 @@ bool PassesBoneFilter(const SkeletonItem& item, SkeletonBoneFilter filter) noexc
     return false;
 }
 
-bool PassesSocketFilter(const SkeletonItem& item, SkeletonSocketFilter filter) noexcept {
-    const bool ofMesh = item.ref.kind == SkeletonItemKind::MeshSocket;
-    switch (filter) {
-    case SkeletonSocketFilter::Active:
-        return ofMesh || !item.shared;
-    case SkeletonSocketFilter::Mesh:
-        return ofMesh;
-    case SkeletonSocketFilter::Skeleton:
-        return !ofMesh;
-    case SkeletonSocketFilter::All:
-        return true;
-    case SkeletonSocketFilter::None:
-        break;
-    }
-
-    return false;
-}
-
 // 자손을 뺀 item만의 상태다.
 SkeletonItemMatch MatchItem(const SkeletonModel& model, uint32 item, StringView text,
                             const SkeletonTreeFilter::Options& options) noexcept {
@@ -67,6 +49,24 @@ SkeletonItemMatch MatchItem(const SkeletonModel& model, uint32 item, StringView 
 } // namespace skeleton_tree_filter_file
 
 using namespace skeleton_tree_filter_file;
+
+bool PassesSocketFilter(const SkeletonItem& item, SkeletonSocketFilter filter) noexcept {
+    const bool ofMesh = item.ref.kind == SkeletonItemKind::MeshSocket;
+    switch (filter) {
+    case SkeletonSocketFilter::Active:
+        return ofMesh || !item.shared;
+    case SkeletonSocketFilter::Mesh:
+        return ofMesh;
+    case SkeletonSocketFilter::Skeleton:
+        return !ofMesh;
+    case SkeletonSocketFilter::All:
+        return true;
+    case SkeletonSocketFilter::None:
+        break;
+    }
+
+    return false;
+}
 
 Result<void> SkeletonTreeFilter::Apply(const SkeletonModel& model,
                                        const Options& options) noexcept {

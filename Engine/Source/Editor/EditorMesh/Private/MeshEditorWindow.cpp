@@ -30,6 +30,9 @@
 #include "Preview/PreviewSceneTab.h"
 #include "Sockets/MeshSocketEditing.h"
 #include "Skeleton/MeshSkeletonTools.h"
+#include "Skeleton/PreviewSkeletonReader.h"
+#include "Skeleton/SkeletalMeshViewCommands.h"
+#include "Skeleton/SkeletalMeshViewTool.h"
 #include "Skeleton/SkeletonSelfCheck.h"
 #include "Sockets/MeshSocketTools.h"
 #include "Sockets/SocketManagerTab.h"
@@ -351,6 +354,10 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
         built = StartClothPaint(args);
     }
 
+    if (built && args.kind == MeshEditorKind::Skeletal) {
+        built = StartSkeletalView(args);
+    }
+
     if (built && args.kind == MeshEditorKind::Static) {
         built = StartStaticView(args);
     }
@@ -652,6 +659,45 @@ Result<void> MeshEditorWindow::StartClothPaint(const MeshEditorWindowArgs& args)
                               .bindings = args.editor->bindings});
 }
 
+Result<void> MeshEditorWindow::StartSkeletalView(const MeshEditorWindowArgs& args) noexcept {
+    const AssetEditorArgs& editor = *args.editor;
+    NamePool* const names = editor.details.document->History().Registry().Names();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto made = UniquePtr<SkeletalMeshViewTool>::TryMake(allocator_, allocator_);
+    auto source = UniquePtr<PreviewSkeletonReader>::TryMake(allocator_, *preview_, *names);
+    if (!made || !source) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    EditorAssetSession* const assets = editor.details.assets;
+    if (auto started =
+            made.Value()->Start({.document = editor.details.document,
+                                 .commands = editor.details.commands,
+                                 .mesh = editor.details.object,
+                                 .packages = assets != nullptr ? &assets->Packages() : nullptr,
+                                 .viewport = preview_->Viewport().Get(),
+                                 .shaper = editor.details.shaper,
+                                 .state = skeleton_->State(),
+                                 .options = skeleton_->Options(),
+                                 .source = UniquePtr<SkeletonPoseSource>(Move(source.Value())),
+                                 .preview = &previewState_,
+                                 .paint = paintTool_.Get()});
+        !started) {
+        return started;
+    }
+
+    skeletalViewTool_ = Move(made.Value());
+    SkeletalMeshViewTool* const tool = skeletalViewTool_.Get();
+    preview_->SetElementPick(MeshPreview::ElementPick::CreateLambda(
+        [tool](const EditorPreviewPick& pick) noexcept { return tool->OnPick(pick); }));
+    preview_->SetElementFocus(
+        MeshPreview::ElementFocus::CreateLambda([tool]() noexcept { return tool->Focus(); }));
+    return Result<void>::Success();
+}
+
 Result<void> MeshEditorWindow::StartStaticView(const MeshEditorWindowArgs& args) noexcept {
     auto made = UniquePtr<StaticMeshViewTool>::TryMake(allocator_, allocator_);
     auto source = UniquePtr<PreviewMeshReader>::TryMake(allocator_, *preview_);
@@ -702,14 +748,20 @@ Result<void> MeshEditorWindow::StartStaticView(const MeshEditorWindowArgs& args)
     return Result<void>::Success();
 }
 
-void MeshEditorWindow::SetViewCommands(const SharedPtr<ui::CommandList>& commands) noexcept {
-    if (!viewTool_ || !commands) {
+void MeshEditorWindow::SetViewCommands(const WeakPtr<MeshEditorWindow>& self,
+                                       const SharedPtr<ui::CommandList>& commands) noexcept {
+    if ((!viewTool_ && !skeletalViewTool_) || !commands) {
         return;
     }
 
     preview_->Viewport()->SetShowMenu(
-        ui::MenuFill::CreateLambda([commands](ui::MenuBuilder& menu) noexcept {
-            FillStaticMeshShowMenu(menu, *commands);
+        ui::MenuFill::CreateLambda([self, commands, kind = kind_](ui::MenuBuilder& menu) noexcept {
+            if (kind == MeshEditorKind::Skeletal) {
+                FillSkeletalMeshShowMenu(menu, commands, self);
+            } else {
+                FillStaticMeshShowMenu(menu, *commands);
+            }
+
             return Result<void>::Success();
         }));
 }
@@ -897,8 +949,10 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     }
 
     if (kind_ == MeshEditorKind::Skeletal && !context.scratchProject) {
-        MeshEditorSelfExpect(skeleton_ && CheckSkeletonTree(*skeleton_, context),
-                             "the skeleton tree shows the bones", passed);
+        MeshEditorSelfExpect(CheckSkeletonTree(*this, context), "the skeleton tree shows the bones",
+                             passed);
+        MeshEditorSelfExpect(CheckSkeletalMeshView(*this, context),
+                             "the viewport shows the bones of the mesh", passed);
     }
 
     if (context.scratchProject && kind_ == MeshEditorKind::Static) {
@@ -1109,10 +1163,19 @@ void MeshEditorWindow::Release() noexcept {
 
     released_ = true;
     // 도구는 천 상태와 viewport를 빌린다.
-    if (const UniquePtr<ClothPaintViewportTool> paintTool = Move(paintTool_)) {
+    const UniquePtr<ClothPaintViewportTool> paintTool = Move(paintTool_);
+    if (paintTool) {
         preview_->SetHiddenSections({});
         preview_->SetClothStopped({});
         paintTool->Release();
+    }
+
+    // 스킨 메시의 보기 도구는 칠하기 도구를 품고 스켈레톤 도구와 미리보기를 빌린다.
+    if (const UniquePtr<SkeletalMeshViewTool> viewTool = Move(skeletalViewTool_)) {
+        preview_->SetElementPick({});
+        preview_->SetElementFocus({});
+        preview_->Viewport()->SetShowMenu({});
+        viewTool->Release();
     }
 
     if (const UniquePtr<MeshSectionMenu> sectionMenu = Move(sectionMenu_)) {

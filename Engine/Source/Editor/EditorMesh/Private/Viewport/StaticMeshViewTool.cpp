@@ -11,6 +11,7 @@
 #include "../Sockets/MeshSocketEditing.h"
 #include "../Sockets/SocketPose.h"
 #include "../Sockets/SocketViewState.h"
+#include "PickedElement.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -24,7 +25,6 @@
 #include <EditorViewport/EditorViewportProjection.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <Object/ObjectRegistry.h>
-#include <RenderData/EditorPicking.h>
 #include <RenderData/RenderSimpleElements.h>
 #include <UiCore/KeyEvent.h>
 #include <UiFramework/Application/Commands.h>
@@ -108,29 +108,6 @@ double ScreenSize(const EditorViewportCamera& camera, IntVec2 pixels, const Vec3
     const double down = across * width / height;
     const double distance = (center - camera.ViewLocation()).Length();
     return (across > down ? across : down) * radius / (distance > 1.0 ? distance : 1.0);
-}
-
-// 누른 칸이 먼저이고, 없으면 가장 가까운 칸의 요소다. 없으면 0이다.
-uint32 NearestElement(const render::EditorPickResult& result, IntVec2 point) noexcept {
-    const IntVec2 at = point - result.origin;
-    uint32 found = 0;
-    int64 nearest = 0;
-    for (usize cell = 0; cell < result.elements.Size(); ++cell) {
-        const uint32 element = result.elements[cell];
-        if (element == 0) {
-            continue;
-        }
-
-        const int64 x = static_cast<int64>(cell % static_cast<usize>(result.size.x)) - at.x;
-        const int64 y = static_cast<int64>(cell / static_cast<usize>(result.size.x)) - at.y;
-        const int64 distance = x * x + y * y;
-        if (found == 0 || distance < nearest) {
-            found = element;
-            nearest = distance;
-        }
-    }
-
-    return found;
 }
 
 bool IsFinite(const Vec2& uv) noexcept {
@@ -793,7 +770,7 @@ void StaticMeshViewTool::OnPick(const EditorPreviewPick& pick) noexcept {
         return;
     }
 
-    const uint32 element = NearestElement(pick.result, pick.point);
+    const uint32 element = NearestPickedElement(pick.result, pick.point);
     if (element >= FirstVertexElement) {
         // 답이 오는 사이 소켓을 놓았으면 없던 일이다.
         if (SnapsToVertices()) {

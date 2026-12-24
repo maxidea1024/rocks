@@ -1,7 +1,9 @@
 #include "SkeletonTreePanel.h"
 
 #include "../EditorMeshLog.h"
+#include "SkeletonState.h"
 #include "SkeletonTree.h"
+#include "SkeletonViewTexts.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
@@ -54,6 +56,8 @@ EntryText TextOf(SkeletonViewFlag flag) noexcept {
                                "Whether to show parent items grayed out, or hide them entirely "
                                "when filtering"),
                 .shown = {}};
+    case SkeletonViewFlag::MultiColorBones:
+        return {.label = MultiColorBonesText, .toolTip = MultiColorBonesToolTip, .shown = {}};
     case SkeletonViewFlag::ShowBoneIndex:
         break;
     }
@@ -252,7 +256,7 @@ Result<void> SkeletonTreePanel::BuildFilterButton() noexcept {
 
 Result<void> SkeletonTreePanel::SyncToolTip() noexcept {
     const Text bones = TextOf(tree_->BoneFilter()).shown;
-    const Text sockets = TextOf(tree_->SocketFilter()).shown;
+    const Text sockets = TextOf(tree_->State().SocketFilter()).shown;
     Text shown(ShowingNoneToolTip);
     if (!bones.IsEmpty() && !sockets.IsEmpty()) {
         shown = ShowingBothToolTip.Format({{"Bones", bones}, {"Sockets", sockets}});
@@ -301,11 +305,12 @@ void SkeletonTreePanel::AddSocketFilter(ui::MenuBuilder& menu,
     const EntryText text = TextOf(filter);
     menu.AddEntry(Text(text.label),
                   {.execute = Delegate<void()>::CreateLambda([this, filter]() noexcept {
-                       tree_->SetSocketFilter(filter);
+                       tree_->State().SetSocketFilter(filter);
                        HandleFilterChanged();
                    }),
-                   .isChecked = Delegate<bool()>::CreateLambda(
-                       [this, filter]() noexcept { return tree_->SocketFilter() == filter; }),
+                   .isChecked = Delegate<bool()>::CreateLambda([this, filter]() noexcept {
+                       return tree_->State().SocketFilter() == filter;
+                   }),
                    .check = ui::MenuCheckKind::Radio,
                    .toolTip = Text(text.toolTip)});
 }

@@ -1,12 +1,25 @@
 #include "SkeletonSelfCheck.h"
 
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
 #include "../EditorMeshLog.h"
+#include "../MeshEditorWindow.h"
+#include "../Preview/MeshPreview.h"
+#include "../Viewport/ViewportSelfCheck.h"
+#include "BoneDrawSize.h"
 #include "MeshSkeletonTools.h"
+#include "SkeletalMeshViewTool.h"
 #include "SkeletonTree.h"
 #include "SkeletonTreePanel.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorViewport/EditorPreviewViewport.h>
+#include <ToolElements/ToolBars/ToolBarComboButton.h>
+#include <UiFramework/Menus/MenuRow.h>
 
 namespace rocks::editor {
 
@@ -15,6 +28,9 @@ namespace skeleton_self_check_file {
 namespace {
 
 constexpr StringView SkeletonTreeCaptureName = "SkeletalMeshSkeletonTree.ppm";
+constexpr StringView BonesCaptureName = "SkeletalMeshViewportBones.ppm";
+constexpr StringView BonesMenuCaptureName = "SkeletalMeshViewportBonesMenu.ppm";
+constexpr StringView BonesMenuLabel = "Bones";
 
 bool Expect(bool condition, StringView what, bool& passed) noexcept {
     if (!condition) {
@@ -25,25 +41,54 @@ bool Expect(bool condition, StringView what, bool& passed) noexcept {
     return condition;
 }
 
+// 자세가 있는 본을 모두 고른다.
+Result<void> SelectAllJoints(const SkeletonPose& pose, SkeletonSelection& selection) noexcept {
+    Array<SkeletonItemRef> refs(pose.GetAllocator());
+    for (const SkeletonJoint& joint : pose.Joints()) {
+        if (joint.evaluated && !joint.ref.name.IsNone()) {
+            if (auto added = refs.TryPushBack(joint.ref); !added) {
+                return added;
+            }
+        }
+    }
+
+    selection.Select(Move(refs));
+    return Result<void>::Success();
+}
+
+// panel에서 글이 label인 항목이다.
+ui::MenuRow* FindRow(ui::Element* panel, StringView label) noexcept {
+    for (usize index = 0; panel != nullptr && index < panel->ChildCount(); ++index) {
+        auto* const row = ui::ElementCast<ui::MenuRow>(panel->ChildAt(index));
+        if (row != nullptr && row->LabelText() == label) {
+            return row;
+        }
+    }
+
+    return nullptr;
+}
+
 } // namespace
 
 } // namespace skeleton_self_check_file
 
 using namespace skeleton_self_check_file;
 
-bool CheckSkeletonTree(MeshSkeletonTools& tools, const PanelSelfCheckContext& context) noexcept {
+bool CheckSkeletonTree(MeshEditorWindow& window, const PanelSelfCheckContext& context) noexcept {
     if (!context.drawFrames.IsBound() || !context.capture.IsBound()) {
         return true;
     }
 
     bool passed = true;
-    const SkeletonTreePanel* const panel = tools.Tab() ? tools.Tab()->Panel() : nullptr;
-    if (!Expect(tools.State() && panel != nullptr && panel->Tree() != nullptr,
+    const MeshSkeletonTools* const tools = window.Skeleton();
+    const SkeletonTreePanel* const panel =
+        tools != nullptr && tools->Tab() ? tools->Tab()->Panel() : nullptr;
+    if (!Expect(panel != nullptr && panel->Tree() != nullptr && tools->State(),
                 "the tab has its tree", passed)) {
         return false;
     }
 
-    SkeletonState& state = *tools.State();
+    SkeletonState& state = *tools->State();
     const Span<const SkeletonItem> items = state.Model().Items();
     if (!Expect(!items.IsEmpty() && context.drawFrames.Execute() &&
                     panel->Tree()->FindRow(0) != nullptr,
@@ -60,4 +105,63 @@ bool CheckSkeletonTree(MeshSkeletonTools& tools, const PanelSelfCheckContext& co
            passed;
 }
 
+bool CheckSkeletalMeshView(MeshEditorWindow& window,
+                           const PanelSelfCheckContext& context) noexcept {
+    if (!context.drawFrames.IsBound() || !context.capture.IsBound()) {
+        return true;
+    }
+
+    bool passed = true;
+    SkeletalMeshViewTool* const tool = window.SkeletalViewTool();
+    if (!Expect(tool != nullptr && window.Skeleton() != nullptr && window.Preview() != nullptr,
+                "the window has a viewport tool", passed) ||
+        !Expect(DrawViewportScene(context) && !tool->Pose().Joints().IsEmpty(),
+                "the viewport reads the pose of the mesh", passed)) {
+        return false;
+    }
+
+    const EditorPreviewViewport& viewport = *window.Preview()->Viewport();
+    SkeletonSelection& selection = window.Skeleton()->State()->Selection();
+    tool->SetBoneNamesShown(true);
+    tool->SetSocketsShown(true);
+    Expect(SelectAllJoints(tool->Pose(), selection).IsOk() && !selection.Items().IsEmpty() &&
+               DrawViewportScene(context) && !tool->Overlay()->Names().IsEmpty() &&
+               context.capture.Execute(BonesCaptureName),
+           "the capture of the bones is written", passed);
+    tool->SetSocketsShown(false);
+    tool->SetBoneNamesShown(false);
+
+    // 고른 본만 그리므로 하나를 고르고 그 구를 누른다. 빈 곳을 누른 것이면 고른 것이 없어진다.
+    const SkeletonItemRef bone = tool->Pose().Joints()[0].ref;
+    const Transform place = tool->Pose().Transforms()[0];
+    const Vec3d edge =
+        place.translation + place.rotation.RotateVector(Vec3d::UnitX()) * tool->BoneSize().Value();
+    Expect(selection.SelectOne(bone).IsOk() && DrawViewportScene(context) &&
+               ClickViewportAt(viewport, edge, context) && selection.Items().Size() == 1 &&
+               selection.IsSelected(bone),
+           "a click selects the bone", passed);
+    selection.Clear();
+
+    // 툴바는 viewport 안에 있다.
+    ui::ToolBarComboButton* const show = FindViewportShowCombo(*window.Viewport());
+    if (Expect(show != nullptr && show->Open().IsOk() && context.drawFrames.Execute() &&
+                   show->IsOpen(),
+               "the Show menu opens", passed)) {
+        ui::MenuRow* const bones = FindRow(show->MenuContent(), BonesMenuLabel);
+        Expect(bones != nullptr && bones->OpenSubMenuFocused(0).IsOk() &&
+                   context.drawFrames.Execute() && bones->IsOpen() &&
+                   context.capture.Execute(BonesMenuCaptureName),
+               "the capture of the Bones menu is written", passed);
+        if (ui::ToolBarComboButton* const opened = FindViewportShowCombo(*window.Viewport())) {
+            opened->Close();
+        }
+    }
+
+    return Expect(DrawViewportScene(context) && tool->Overlay()->Names().IsEmpty(),
+                  "the viewport draws without a selection", passed) &&
+           passed;
+}
+
 } // namespace rocks::editor
+
+#endif // ROCKS_WITH_EDITOR_DATA

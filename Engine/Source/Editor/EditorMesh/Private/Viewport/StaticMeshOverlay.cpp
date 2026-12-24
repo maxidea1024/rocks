@@ -4,10 +4,8 @@
 #include "StaticMeshViewTexts.h"
 
 #include <Core/Diagnostics/Log.h>
-#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
-#include <Core/Text/NamePool.h>
-#include <Core/Text/StringBuilder.h>
+#include <Core/Text/String.h>
 #include <Localization/CultureRules.h>
 #include <Localization/Loc.h>
 #include <UiCore/ColorRef.h>
@@ -65,8 +63,7 @@ using namespace static_mesh_overlay_file;
 StaticMeshOverlay::StaticMeshOverlay(Allocator& allocator,
                                      SharedPtr<ui::TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), lineTexts_(allocator),
-      lineLabels_(allocator), sockets_(allocator), socketLabels_(allocator),
-      socketNames_(allocator) {
+      lineLabels_(allocator) {
     SetVisibility(ui::Visibility::HitTestInvisible);
     SetClipToBounds(true);
 }
@@ -153,7 +150,7 @@ Result<void> StaticMeshOverlay::BuildLines(const StaticMeshStats& stats) noexcep
 }
 
 Result<void> StaticMeshOverlay::AddLine(Text&& text, bool warning) noexcept {
-    auto label = BindLabel(lineLabels_, lineTexts_.Size(), text);
+    auto label = BindLabel(lineTexts_.Size(), text);
     if (!label) {
         return Result<void>::Failure(label.Error());
     }
@@ -163,12 +160,11 @@ Result<void> StaticMeshOverlay::AddLine(Text&& text, bool warning) noexcept {
     return lineTexts_.TryPushBack(Move(text));
 }
 
-Result<ui::TextLabel*> StaticMeshOverlay::BindLabel(Array<SharedPtr<ui::TextLabel>>& labels,
-                                                    usize index, const Text& text) noexcept {
+Result<ui::TextLabel*> StaticMeshOverlay::BindLabel(usize index, const Text& text) noexcept {
     using LabelResult = Result<ui::TextLabel*>;
-    if (index < labels.Size()) {
-        auto bound = ui::BindPlainLabel(*labels[index], shaper_, text, ui::NormalFontSize);
-        return bound ? LabelResult::Success(labels[index].Get())
+    if (index < lineLabels_.Size()) {
+        auto bound = ui::BindPlainLabel(*lineLabels_[index], shaper_, text, ui::NormalFontSize);
+        return bound ? LabelResult::Success(lineLabels_[index].Get())
                      : LabelResult::Failure(bound.Error());
     }
 
@@ -180,7 +176,7 @@ Result<ui::TextLabel*> StaticMeshOverlay::BindLabel(Array<SharedPtr<ui::TextLabe
     SharedPtr<ui::TextLabel> label = Move(made.Value());
     Result<void> ready = label->SetParagraphStyle({}, ShadowOffset, Shadow);
     if (ready) {
-        ready = labels.TryReserve(labels.Size() + 1);
+        ready = lineLabels_.TryReserve(lineLabels_.Size() + 1);
     }
 
     if (ready) {
@@ -188,81 +184,32 @@ Result<ui::TextLabel*> StaticMeshOverlay::BindLabel(Array<SharedPtr<ui::TextLabe
     }
 
     if (ready) {
-        ready = labels.TryPushBack(label);
+        ready = lineLabels_.TryPushBack(label);
     }
 
     return ready ? LabelResult::Success(label.Get()) : LabelResult::Failure(ready.Error());
 }
 
-void StaticMeshOverlay::SetSockets(Span<const StaticMeshSocketLabel> sockets, NamePool& names,
+void StaticMeshOverlay::SetSockets(Span<const ViewportNameLabel> sockets, NamePool& names,
                                    float dpiScale) noexcept {
-    bool same = sockets.Size() == sockets_.Size() && dpiScale == dpiScale_;
-    for (usize index = 0; same && index < sockets.Size(); ++index) {
-        same = sockets[index] == sockets_[index];
-    }
-
-    if (same) {
-        return;
-    }
-
-    dpiScale_ = dpiScale;
-    sockets_.Clear();
-    Result<void> bound = sockets_.TryAppend(sockets);
-    if (bound) {
-        bound = BindSockets(names);
-    }
-
-    if (!bound) {
-        Log::Warning(LogEditorMesh, "The socket names could not be shown ({Error})",
-                     ErrorCodeName(bound.Error()));
-        sockets_.Clear();
-    }
-
-    for (usize index = 0; index < socketLabels_.Size(); ++index) {
-        socketLabels_[index]->SetVisibility(
-            index < sockets_.Size() ? ui::Visibility::HitTestInvisible : ui::Visibility::Collapsed);
-    }
-
-    InvalidateArrangement();
-}
-
-Result<void> StaticMeshOverlay::BindSockets(NamePool& names) noexcept {
-    if (auto reserved = socketNames_.TryReserve(sockets_.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (usize index = 0; index < sockets_.Size(); ++index) {
-        const Name name = sockets_[index].name;
-        if (index < socketNames_.Size() && socketNames_[index] == name) {
-            continue;
+    if (!sockets_ && !sockets.IsEmpty()) {
+        auto made = SharedPtr<ViewportNameLabels>::TryMake(allocator_, allocator_, shaper_,
+                                                           StaticMeshSocketNameColor);
+        const Result<void> added =
+            made ? TryAddChild(made.Value()) : Result<void>::Failure(made.Error());
+        if (!added) {
+            Log::Warning(LogEditorMesh, "The socket names could not be shown ({Error})",
+                         ErrorCodeName(added.Error()));
+            return;
         }
 
-        Text shown;
-        if (name.IsNone()) {
-            shown = Text::FromValue("None");
-        } else {
-            auto lease = names.Acquire(name);
-            if (!lease) {
-                return Result<void>::Failure(lease.Error());
-            }
-
-            shown = Text::FromValue(lease.Value().View());
-        }
-
-        auto label = BindLabel(socketLabels_, index, shown);
-        if (!label) {
-            return Result<void>::Failure(label.Error());
-        }
-
-        label.Value()->SetColor(ui::ColorRef::Specified(StaticMeshSocketNameColor));
-        if (index < socketNames_.Size()) {
-            socketNames_[index] = name;
-        } else if (auto added = socketNames_.TryPushBack(name); !added) {
-            return added;
-        }
+        sockets_ = Move(made.Value());
+        InvalidateArrangement();
     }
 
-    return Result<void>::Success();
+    if (sockets_) {
+        sockets_->SetLabels(sockets, names, dpiScale);
+    }
 }
 
 void StaticMeshOverlay::SetUvEdges(Array<StaticMeshUvEdge>&& edges,
@@ -297,13 +244,8 @@ void StaticMeshOverlay::SetSelectedUvEdges(Array<StaticMeshUvEdge>&& selected) n
 
 void StaticMeshOverlay::ClearAll() noexcept {
     SetStats({});
-    if (!sockets_.IsEmpty()) {
-        sockets_.Clear();
-        for (const SharedPtr<ui::TextLabel>& label : socketLabels_) {
-            label->SetVisibility(ui::Visibility::Collapsed);
-        }
-
-        InvalidateArrangement();
+    if (sockets_) {
+        sockets_->ClearLabels();
     }
 
     if (uvShown_) {
@@ -331,14 +273,9 @@ Result<void> StaticMeshOverlay::Arrange(const ui::Geometry& geometry) noexcept {
         top += size.y + LineGap;
     }
 
-    for (usize index = 0; index < sockets_.Size(); ++index) {
-        ui::TextLabel& label = *socketLabels_[index];
-        const Vec2d pixel = sockets_[index].pixel;
-        const auto dpi = static_cast<double>(dpiScale_);
-        const Vec2 place{static_cast<float>(math::Floor(pixel.x) / dpi),
-                         static_cast<float>(math::Floor(pixel.y) / dpi)};
-        if (auto placed = label.ArrangeIfNeeded(
-                geometry.MakeChild(label.GetDesiredSize(), At(place), {}, {}));
+    if (sockets_) {
+        if (auto placed =
+                sockets_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, At({}), {}, {}));
             !placed) {
             return placed;
         }

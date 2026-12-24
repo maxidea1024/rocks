@@ -26,14 +26,16 @@ inline constexpr double MeshWireSocketSize = 5.0;
 // 소켓 마름모의 선 수다.
 inline constexpr usize MeshWireSocketLines = 12;
 
-// center를 지나고 x·y 평면에 놓인 원이다. x와 y는 서로 수직인 단위 벡터다.
+// center를 지나고 x·y 평면에 놓인 원이다. x와 y는 서로 수직인 단위 벡터다. sides는 0이 아니다.
 Result<void> AppendCircleWire(const Vec3d& center, const Vec3d& x, const Vec3d& y, double radius,
-                              Array<MeshWireLine>& out) noexcept;
+                              Array<MeshWireLine>& out,
+                              uint32 sides = MeshWireCircleSides) noexcept;
 // box의 열두 모서리다. pose로 옮긴다.
 Result<void> AppendBoxWire(const Box<double>& box, const Transform& pose,
                            Array<MeshWireLine>& out) noexcept;
-// 소켓 자리의 마름모다. 소켓의 크기도 곱한다.
-Result<void> AppendSocketWire(const Transform& socket, Array<MeshWireLine>& out) noexcept;
+// 소켓 자리의 마름모다. size는 꼭짓점까지의 거리(cm)이고 소켓의 크기도 곱한다.
+Result<void> AppendSocketWire(const Transform& socket, Array<MeshWireLine>& out,
+                              double size = MeshWireSocketSize) noexcept;
 
 // 단순 충돌의 형상 하나다. hull은 convex 형상의 점과 삼각형이고 다른 종류는 보지 않는다. 없는
 // 형상이면 아무것도 더하지 않는다.

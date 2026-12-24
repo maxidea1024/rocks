@@ -1,6 +1,7 @@
 #pragma once
 
 #include "StaticMeshUvBox.h"
+#include "ViewportNameLabels.h"
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -11,7 +12,6 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
-#include <Core/Text/Name.h>
 #include <Localization/Text.h>
 #include <UiCore/Element.h>
 
@@ -66,15 +66,6 @@ struct StaticMeshStats {
     friend bool operator==(const StaticMeshStats&, const StaticMeshStats&) noexcept = default;
 };
 
-// 화면에 이름을 쓸 소켓이다. pixel은 viewport 물리 픽셀이다.
-struct StaticMeshSocketLabel {
-    Name name{};
-    Vec2d pixel{};
-
-    friend bool operator==(const StaticMeshSocketLabel&,
-                           const StaticMeshSocketLabel&) noexcept = default;
-};
-
 // 정적 메시 viewport 위의 글과 UV 상자다(Docs/Design/MeshEditor 16.6절 7·8). viewport 그림과 같은
 // 자리에 놓고, 마우스는 지나간다. 값은 도구가 그릴 때마다 준다. 글을 만들지 못하면 Warning을 남기고
 // 그 글을 감춘다. UI 스레드 전용이다.
@@ -92,7 +83,7 @@ public:
     // 왼쪽 위 글을 바꾼다. 빈 값이면 지운다.
     void SetStats(const Optional<StaticMeshStats>& stats) noexcept;
     // 소켓 이름을 바꾼다. dpiScale은 논리 픽셀당 물리 픽셀이다.
-    void SetSockets(Span<const StaticMeshSocketLabel> sockets, NamePool& names,
+    void SetSockets(Span<const ViewportNameLabel> sockets, NamePool& names,
                     float dpiScale) noexcept;
     // UV 상자의 변이다. shown이 거짓이면 상자가 없다. selected는 edges 위에 노랗게 그린다.
     void SetUvEdges(Array<StaticMeshUvEdge>&& edges, Array<StaticMeshUvEdge>&& selected,
@@ -107,8 +98,8 @@ public:
         return lineTexts_.View();
     }
 
-    Span<const StaticMeshSocketLabel> Sockets() const noexcept {
-        return sockets_.View();
+    Span<const ViewportNameLabel> Sockets() const noexcept {
+        return sockets_ ? sockets_->Labels() : Span<const ViewportNameLabel>();
     }
 
     // 상자에 그리는 변이다(시험).
@@ -140,10 +131,8 @@ public:
 private:
     Result<void> BuildLines(const StaticMeshStats& stats) noexcept;
     Result<void> AddLine(Text&& text, bool warning) noexcept;
-    // labels의 index번째 레이블을 text로 만들거나 바꾼다.
-    Result<ui::TextLabel*> BindLabel(Array<SharedPtr<ui::TextLabel>>& labels, usize index,
-                                     const Text& text) noexcept;
-    Result<void> BindSockets(NamePool& names) noexcept;
+    // index번째 줄의 레이블을 text로 만들거나 바꾼다.
+    Result<ui::TextLabel*> BindLabel(usize index, const Text& text) noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
@@ -151,11 +140,8 @@ private:
     Array<Text> lineTexts_;
     // 레이블은 줄어도 남겨 감춘다.
     Array<SharedPtr<ui::TextLabel>> lineLabels_;
-    Array<StaticMeshSocketLabel> sockets_;
-    Array<SharedPtr<ui::TextLabel>> socketLabels_;
-    // 레이블마다 묶인 이름이다(socketLabels_와 같은 차례).
-    Array<Name> socketNames_;
-    float dpiScale_ = 1.0f;
+    // 처음 보일 때 만든다.
+    SharedPtr<ViewportNameLabels> sockets_;
     SharedPtr<StaticMeshUvBox> uvBox_;
     bool uvShown_ = false;
     Vec2 uvOrigin_{};

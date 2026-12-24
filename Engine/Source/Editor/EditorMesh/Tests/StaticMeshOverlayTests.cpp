@@ -22,9 +22,9 @@ namespace static_mesh_overlay_tests_file {
 using namespace rocks;
 using editor::StaticMeshLayer;
 using editor::StaticMeshOverlay;
-using editor::StaticMeshSocketLabel;
 using editor::StaticMeshStats;
 using editor::StaticMeshUvEdge;
+using editor::ViewportNameLabel;
 
 namespace {
 
@@ -33,6 +33,26 @@ constexpr Vec2 ScreenSize{800.0f, 600.0f};
 bool Reads(const Text& text, StringView expected) noexcept {
     const auto shown = ResolveText(text, TextContextSnapshot::Source());
     return shown && shown.Value().value.View() == expected;
+}
+
+// root 아래에 보이는 레이블 가운데 index번째다. 지나간 수만큼 index를 줄인다.
+const ui::Element* FindLabel(const ui::Element& root, usize& index) noexcept {
+    for (usize at = 0; at < root.ChildCount(); ++at) {
+        const ui::Element* child = root.ChildAt(at);
+        if (child->GetVisibility() == ui::Visibility::Collapsed) {
+            continue;
+        }
+
+        if (ui::ElementCast<ui::TextLabel>(child) != nullptr) {
+            if (index-- == 0) {
+                return child;
+            }
+        } else if (const ui::Element* found = FindLabel(*child, index); found != nullptr) {
+            return found;
+        }
+    }
+
+    return nullptr;
 }
 
 struct OverlayBench {
@@ -68,14 +88,7 @@ struct OverlayBench {
 
     // 보이는 레이블 가운데 index번째다.
     const ui::Element* Label(usize index) const noexcept {
-        for (usize at = 0; at < overlay->ChildCount(); ++at) {
-            const ui::Element* child = overlay->ChildAt(at);
-            if (child->GetVisibility() != ui::Visibility::Collapsed && index-- == 0) {
-                return child;
-            }
-        }
-
-        return nullptr;
+        return FindLabel(*overlay, index);
     }
 
     // UV 상자를 그려 기록의 수를 준다. 상자가 없으면 0이다.
@@ -168,9 +181,8 @@ TEST(StaticMeshOverlay_LayerNames) {
 TEST(StaticMeshOverlay_SocketNames) {
     OverlayBench bench;
     REQUIRE(bench.ready);
-    const StaticMeshSocketLabel sockets[] = {
-        {.name = bench.Intern("Muzzle"), .pixel = {200.0, 100.0}},
-        {.name = {}, .pixel = {40.0, 60.0}}};
+    const ViewportNameLabel sockets[] = {{.name = bench.Intern("Muzzle"), .pixel = {200.0, 100.0}},
+                                         {.name = {}, .pixel = {40.0, 60.0}}};
     bench.overlay->SetSockets(sockets, bench.names, 2.0f);
     REQUIRE(bench.Frame());
     CHECK(bench.overlay->Sockets().Size() == 2u);
@@ -182,7 +194,7 @@ TEST(StaticMeshOverlay_SocketNames) {
     REQUIRE(place && other);
     CHECK(place.Value().min == Vec2(100.0f, 50.0f) && other.Value().min == Vec2(20.0f, 30.0f));
 
-    bench.overlay->SetSockets(Span<const StaticMeshSocketLabel>(sockets, 1), bench.names, 2.0f);
+    bench.overlay->SetSockets(Span<const ViewportNameLabel>(sockets, 1), bench.names, 2.0f);
     CHECK(bench.Label(0) == first && bench.Label(1) == nullptr);
     bench.overlay->ClearAll();
     CHECK(bench.overlay->Sockets().IsEmpty() && bench.Label(0) == nullptr);

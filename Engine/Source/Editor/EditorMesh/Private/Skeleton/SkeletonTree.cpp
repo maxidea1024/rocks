@@ -140,11 +140,6 @@ void SkeletonTree::SetBoneFilter(SkeletonBoneFilter filter) noexcept {
     Sync();
 }
 
-void SkeletonTree::SetSocketFilter(SkeletonSocketFilter filter) noexcept {
-    socketFilter_ = filter;
-    Sync();
-}
-
 void SkeletonTree::ToggleOption(SkeletonViewFlag flag) noexcept {
     // 실패는 옵션이 Warning으로 남긴다.
     (void)args_.options->Toggle(flag);
@@ -164,7 +159,7 @@ Result<void> SkeletonTree::Collect() noexcept {
     const SkeletonViewSettings view = args_.options->Value();
     return filter_.Apply(model, {.text = searchText_.View(),
                                  .bones = boneFilter_,
-                                 .sockets = socketFilter_,
+                                 .sockets = State().SocketFilter(),
                                  .flatten = view.flattenWhenFiltering,
                                  .hideParents = view.hideParentsWhenFiltering});
 }
