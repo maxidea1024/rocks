@@ -446,3 +446,13 @@
   - TN11f 리뷰 반영(UnrealExchange 개정 82): 0과 음수 배율을 받는다.
   - 시험: `TerrainGrassMaterialTests.cpp`, `TerrainGrassCookTests.cpp`, `TerrainTools_LevelCookFollowsGrass`, `NuggetReflected_*` 셋, `TerrainOutputs_RepeatedGrassNames`.
   - 문법 검사만 했다. 빌드와 시험 실행은 다음 묶음이다.
+- 개정 234(2026-12-25): TN11e1 리뷰 반영과 TN11d1 설계(6.8.2절, TND32).
+  - 머티리얼 해시에 aggregate의 칸을 넣었다. 앞에서는 aggregate의 기본값만 고치면 낡은 grass map이 알림 없이 쿠킹됐다.
+  - grass 이름은 번역이 실제로 부르는 함수에서만 읽는다. 끈 호출, 숨긴 layer, 맨 아래 layer의 혼합의 함수는 뺀다. 앞에서는 셰이더에 없는 grass의 map을 쿠킹이 요구했다.
+  - 머티리얼 해시와 생성 키의 판이 레벨의 쿠킹 키에 든다. 굽는 안쪽 레벨의 지형 머티리얼을 고치면 바깥 레벨도 다시 쿠킹한다(LevelPackage 개정 28).
+  - 부모를 잃은 머티리얼 instance를 쓰는 지형은 grass 없이 쿠킹한다. 앞에서는 레벨 쿠킹이 실패했다.
+  - 누른 grass map의 풀 크기를 헤더의 평면 수로 제한한다. 손상된 byte가 큰 할당을 일으키지 않는다.
+  - instance가 덮은 머티리얼 layer의 시험 장면은 루트에 layer 노드가 있어야 한다. 앞의 장면은 덮은 목록이 무시되는 모양이었다.
+  - 에디터가 grass map을 언제 견주고 만들고 저장하는지 정했다(6.8.2절 "에디터에서 만들기", "저장").
+  - 시험: `TerrainGrassMaterial_IgnoresUnusedFunctions`, `_IgnoresHiddenInstanceLayers`, `_HashFollowsAggregates`, `_InstanceWithoutParent`, `TerrainTools_GrassCookEmbeddedKeyFollowsFunctions`, `LevelEmbedded_KeyFollowsEmbeddedInputs`.
+  - 문법 검사만 했다. 빌드와 시험 실행은 다음 묶음이다.

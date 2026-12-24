@@ -43,6 +43,20 @@ public:
     virtual Result<void> WriteLevelKey(NuggetKeyWriter& writer, const AssetIndexEntry& level,
                                        const AssetIndex& index) const noexcept = 0;
 
+    // 이 레벨에 굽는 다른 레벨 embedded의 추가 cookKey 입력을 쓴다(WriteLevelKey(embedded) 뒤에
+    // 부른다). 레벨의 cookKey는 자기 Hard 의존의 수정은 따르지만 embedded의 의존은 따르지 않는다.
+    // 쿠커가 의존 에셋의 내용을 읽어 행을 만들거나 거부하면, 읽는 에셋의 지문을 여기에 쓴다(색인만
+    // 본다). 행 너겟 키에는 들지 않는다: 그쪽은 WriteComponentKey가 쓴다. 기본은 쓰는 것이 없다.
+    // 오류는 키 유도 실패다.
+    virtual Result<void> WriteEmbeddedLevelKey(NuggetKeyWriter& writer,
+                                               const AssetIndexEntry& embedded,
+                                               const AssetIndex& index) const noexcept {
+        (void)writer;
+        (void)embedded;
+        (void)index;
+        return Result<void>::Success();
+    }
+
     // 행 하나의 너겟 키 입력을 쓴다(7.5절). 처리기가 앞에 처리기 머리·노드 형·쿠커 형·프로필
     // 설정·이 쿠커의 WriteLevelKey 출력·자기 에디터 byte hash를 쓰고, 쿠커는 그 밖에 쿠킹 결과가
     // 기대는 입력을 모두 쓴다: 이웃 행 hash와 없음 표지, 읽는 노드 리플렉션 값(과 그 값이 가리키는

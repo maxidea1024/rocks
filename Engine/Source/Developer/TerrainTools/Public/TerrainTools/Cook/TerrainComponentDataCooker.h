@@ -25,9 +25,14 @@ namespace rocks {
 // 스레드 전용이다.
 class ROCKS_TERRAINTOOLS_API TerrainComponentDataCooker final : public LevelComponentDataCooker {
 public:
-    // 쿠킹 byte의 판을 쓴다.
+    // 쿠킹 byte의 판과 grass map 키의 판을 쓴다.
     Result<void> WriteLevelKey(NuggetKeyWriter& writer, const AssetIndexEntry& level,
                                const AssetIndex& index) const noexcept override;
+
+    // embedded에 지형이 있으면, 그 레벨이 의존하는 머티리얼과 그것이 쓰는 함수의 지문을 쓴다. 낡은
+    // grass map을 다시 알아보는 데 필요하다. 오류: 할당 실패.
+    Result<void> WriteEmbeddedLevelKey(NuggetKeyWriter& writer, const AssetIndexEntry& embedded,
+                                       const AssetIndex& index) const noexcept override;
 
     // component의 크기, weightmap 배치, 배치에 든 layer info의 이름 태그, grass 머티리얼과 그것이
     // 쓰는 함수의 지문을 쓴다. 오류: component나 주인 proxy를 읽지 못함, 이름 pool 오류, 할당 실패.

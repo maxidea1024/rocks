@@ -18,10 +18,12 @@
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Components/TerrainCookedComponentData.h>
 #include <Terrain/Edit/TerrainEditDataFormat.h>
+#include <Terrain/Edit/TerrainGrassMapKey.h>
 #include <Terrain/Grass/TerrainGrassMapFormat.h>
 #include <Terrain/Render/TerrainTextureCodec.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainEngineAssetIds.h>
+#include <TerrainMaterial/TerrainGrassMaterial.h>
 #include <TerrainTools/Cook/TerrainComponentCook.h>
 #include <TerrainTools/RenderData/TerrainComponentTexels.h>
 #include <TerrainTools/World/TerrainLayerInfoTags.h>
@@ -211,7 +213,25 @@ Result<void> TerrainComponentDataCooker::WriteLevelKey(NuggetKeyWriter& writer,
     writer.WriteU32(TerrainCookedComponentData::Version);
     writer.WriteU32(TerrainTextureCodec::Version);
     writer.WriteU32(TerrainGrassMapFormat::PackedVersion);
+#if ROCKS_WITH_EDITOR_DATA
+    writer.WriteU32(TerrainGrassMapKeyVersion);
+    writer.WriteU32(TerrainGrassMaterial::HashVersion);
+#endif
     return Result<void>::Success();
+}
+
+Result<void>
+TerrainComponentDataCooker::WriteEmbeddedLevelKey(NuggetKeyWriter& writer,
+                                                  const AssetIndexEntry& embedded,
+                                                  const AssetIndex& index) const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    return terrain_tools::WriteEmbeddedGrassKey(writer, embedded, index);
+#else
+    (void)writer;
+    (void)embedded;
+    (void)index;
+    return Result<void>::Success();
+#endif
 }
 
 Result<void>

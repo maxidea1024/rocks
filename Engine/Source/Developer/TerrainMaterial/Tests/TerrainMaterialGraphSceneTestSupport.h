@@ -6,6 +6,10 @@
 #include <Base/InitializerList.h>
 #include <Material/MaterialFunction.generated.h>
 #include <Material/MaterialFunction.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/AttributeLayersProperties.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/AttributeLayersProperties.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.h>
 #include <TerrainMaterial/Nodes/TerrainBlendLayer.generated.h>
 #include <TerrainMaterial/Nodes/TerrainLayerBlendProperties.generated.h>
 #include <TerrainMaterial/Nodes/TerrainLayerWeightProperties.generated.h>
@@ -20,6 +24,7 @@ namespace rocks::material_cook_test {
 inline constexpr usize LayerFunctionSlot = 3;
 inline constexpr uint64 LayerNodeSpace = 0x7e44a1;
 inline constexpr Guid LayerStackEntryId{LayerNodeSpace, 200};
+inline constexpr Guid RootLayersNodeId{LayerNodeSpace, 201};
 
 // 원본 머티리얼을 열어 그 그래프를 바꾸는 장면이다. 함수 "FunctionLayer"는 칠 layer "Snow"와 구멍
 // 노드를 쓴다.
@@ -81,10 +86,31 @@ struct MaterialGraphScene : CombinationScene {
                                none);
     }
 
-    // parent의 머티리얼 layer 하나를 함수 "FunctionLayer"로 덮는다.
+    // 루트 그래프에 머티리얼 layer 노드를 더한다. 이 노드가 없으면 instance가 덮은 layer는
+    // 무시된다.
+    bool AddRootLayers(Span<const material::LayerStackLayer> layers) noexcept {
+        return EditRoot([&](nodegraph::GraphDocument& graph) noexcept {
+            material::AttributeLayersProperties properties(Memory());
+            for (const material::LayerStackLayer& source : layers) {
+                material::LayerStackLayer layer(Memory());
+                layer.layerId = source.layerId;
+                layer.layer = source.layer;
+                layer.blend = source.blend;
+                layer.visible = source.visible;
+                if (!properties.defaultLayers.layers.TryPushBack(Move(layer))) {
+                    return false;
+                }
+            }
+
+            return Scene().AddNode(graph, RootLayersNodeId, "Material.AttributeLayers",
+                                   &properties);
+        });
+    }
+
+    // parent의 머티리얼 layer 하나를 함수 "FunctionLayer"로 덮는다. 루트의 layer 노드는 비어 있다.
     bool OverrideLayers() noexcept {
         ObjectRegistry& registry = set.Registry();
-        if (!set.Open(asset_test::FixedId(FunctionIdValue))) {
+        if (!AddRootLayers({}) || !set.Open(asset_test::FixedId(FunctionIdValue))) {
             return false;
         }
 

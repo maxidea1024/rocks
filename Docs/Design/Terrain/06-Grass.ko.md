@@ -43,10 +43,10 @@
 
 **머티리얼 해시.** `TerrainGrassMaterial::Read`(`TerrainMaterial/TerrainGrassMaterial.h`)가 머티리얼 하나에서 해시와 grass 이름 목록을 함께 읽는다. 에디터와 쿠커가 같은 함수를 쓴다.
 
-- 해시에 드는 것: instance마다(잎에서 루트로) 필드 전체의 값(`WriteReflected`, 다른 필드에서 나온 텍스처 테이블과 쿠킹 데이터는 뺀다), 루트의 머티리얼 속성, 루트 그래프와 쓰는 함수와 덮은 머티리얼 layer마다 그래프 의미 해시(노드 배치는 들지 않고 파라미터 기본값은 든다), 함수 instance의 덮은 값.
-- grass 이름은 `Terrain.GrassOutput` 노드에서 읽는다. 루트 그래프, 부르는 함수, 머티리얼 layer를 모두 본다. 끈 노드와 `MaterialSample`로만 닿는 그래프는 보지 않는다. 머티리얼 번역기가 노드를 하나만 받으므로 노드는 머티리얼마다 많아야 하나다. 노드의 입력 순서가 셰이더 출력 `GrassWeight<i>`의 번호다. 한 노드에 같은 이름이 둘이면 앞의 입력을 쓰고, 머티리얼 쿠킹이 뒤의 입력에 Warning을 낸다.
+- 해시에 드는 것: instance마다(잎에서 루트로) 필드 전체의 값(`WriteReflected`, 다른 필드에서 나온 텍스처 테이블과 쿠킹 데이터는 뺀다), 루트의 머티리얼 속성, 루트 그래프와 쓰는 함수와 덮은 머티리얼 layer마다 그래프 의미 해시(노드 배치는 들지 않고 파라미터 기본값은 든다), 함수 instance의 덮은 값, 쓰는 aggregate의 칸(이름, 종류, 기본값). aggregate의 잇지 않은 칸은 기본값을 내므로 그 값도 weight를 바꾼다.
+- grass 이름은 `Terrain.GrassOutput` 노드에서 읽는다. 루트 그래프, 부르는 함수, 머티리얼 layer를 모두 본다. 번역이 부르지 않는 것은 보지 않는다: 끈 노드와 끈 호출의 함수, 숨긴 layer, 맨 아래 layer의 혼합, `MaterialSample`로만 닿는 그래프. 이것을 가리지 않으면 셰이더에 없는 grass의 map을 쿠킹이 요구한다. 머티리얼 번역기가 노드를 하나만 받으므로 노드는 머티리얼마다 많아야 하나다. 노드의 입력 순서가 셰이더 출력 `GrassWeight<i>`의 번호다. 한 노드에 같은 이름이 둘이면 앞의 입력을 쓰고, 머티리얼 쿠킹이 뒤의 입력에 Warning을 낸다.
 - 어느 머티리얼인지: component가 LOD 0에 그리는 소스 머티리얼이다. 구멍을 칠했고 구멍 머티리얼이 있으면 그것, 아니면 3.10.1절 순서의 LOD 0이다(`TerrainCombinationSource::GrassMaterial`). layer 조합 instance가 아니라 사용자가 고른 에셋이다.
-- 머티리얼이 없거나 머티리얼이 아닌 에셋이면 엔진 기본 머티리얼로 그리므로 grass 출력이 없는 것과 같다.
+- 머티리얼이 없거나, 머티리얼이 아닌 에셋이거나, 부모 사슬이 머티리얼에 닿지 않는 instance면 엔진 기본 머티리얼로 그리므로 grass 출력이 없는 것과 같다.
 
 **자리.** 머티리얼이 world 위치나 world 법선을 읽으면 지형을 옮긴 뒤 map이 달라진다. UE는 이때 옛 map이 남는다. Rocks는 만든 때의 자리(레벨 안에서 component의 위치, 회전, scale)의 해시를 키와 나란히 저장한다(`TerrainStoredGrassMap::placement`, `TerrainGrassMapPlacementKey`). 에디터는 둘 가운데 하나라도 다르면 다시 만든다. 쿠커는 키만 견준다(TND30): 품은 레벨은 쿠킹할 때 인스턴스의 자리로 옮겨져, 만든 때의 자리와 늘 다르다.
 
@@ -54,15 +54,19 @@
 
 **byte 형식**(`TerrainGrassMapFormat`, 판 1). 같은 map은 늘 같은 byte다: 평면은 이름 순서이고, 0 평면이나 순서가 다른 byte는 `CorruptData`다. 이름은 문자열로 저장한다(이름 풀의 번호는 실행마다 다르다). 편집 데이터에는 생성 키, 자리의 해시와 함께 붙는다(2.3절 byte 형식 판 4).
 
-**에디터에서 만들기**(`TerrainEditor`의 `TerrainGrassBuilder`). 병합이 끝난 component의 키를 견주고, 다르면 요청 목록에 넣는다. TNR10에 요청을 보내고 결과를 받는다.
+**에디터에서 만들기**(`TerrainEditor`의 `TerrainGrassBuilder`). 병합이 끝난 component의 키를 견주고, 다르면 요청 목록에 넣는다. 그리기는 `TerrainGrassMapRenderer`, 머티리얼 읽기는 `TerrainGrassMaterialSource` 뒤에 둔다. 앞의 것은 TN11d2가 TNR10으로 구현한다. 그리는 쪽이 없으면(명령줄, TN11d2 앞) 낡은 map을 그대로 두고, grass 출력이 없는 머티리얼의 map만 지운다.
+
+- **언제 견주나.** `TerrainWorldSubsystem::GrassInputSerial`이 바뀌었거나 머티리얼이 바뀐 Tick에만 component 목록을 훑는다. 이 번호는 component가 들고 날 때, 병합 결과나 편집 소스가 바뀔 때, component의 렌더 값(머티리얼, 자리)을 다시 보낼 때 커진다. 높이와 weight의 해시는 `TerrainInfo::MergedRevision`이나 머티리얼 해시가 달라진 component만 다시 계산하고, 한 Tick에 32개까지다(레벨을 연 직후의 멈춤을 막는다).
+- **저장하지 않은 머티리얼(TND32).** 머티리얼이나 그것이 쓰는 함수에 저장하지 않은 편집이 있으면 그 머티리얼의 component는 견주지 않고 앞의 map을 둔다. 화면과 쿠킹은 저장한 내용을 쓰므로, 편집 중인 그래프의 해시로 저장하면 옛 머티리얼로 그린 값이 새 키를 갖는다. 저장하면 다음 Tick에 견준다.
 
 - 카메라에 가까운 것부터, 한 번에 `terrain.grass.map.max_rendering`(3)개다.
 - 도구가 stroke를 하는 동안과 병합이 남아 있는 동안은 새로 시작하지 않는다. 앞의 grass는 그대로 보인다.
-- 요청은 그 키를 만든 지형 데이터와 머티리얼의 revision을 갖는다. 렌더러가 다른 revision을 적용한 상태면 `NotReady`다(렌더러 55.7절). 결과가 왔을 때 키가 이미 달라졌으면 버리고 다시 요청한다.
+- 요청은 병합과 렌더 자료의 예약이 모두 처리된 Tick에만 보낸다. 받는 쪽은 그때의 지형 데이터와 머티리얼의 revision을 적어 두고, 렌더러가 다른 revision을 적용한 상태면 `NotReady`를 준다(렌더러 55.7절). 그래서 결과는 늘 요청한 때의 키에 맞는 값이다. 키, 자리, 구멍, 이름은 요청할 때의 것을 결과와 함께 저장한다. 그 사이에 키가 또 달라졌으면 저장한 뒤 다시 요청한다.
+- 결과를 넣는 것도 편집이 닫힌 Tick에만 한다. 끄는 동안 온 결과는 닫힐 때까지 기다린다.
 - `NotReady`(셰이더나 텍스처 준비 중, 옛 revision)는 다음 Tick에 다시 보낸다. 요청이 있는 동안 렌더러가 필요한 텍스처의 전체 mip을 요구하므로 화면 밖의 component도 끝난다. 다른 오류는 Error 한 번이고, 키가 바뀔 때까지 다시 시도하지 않는다.
 - grass 출력이 없는 머티리얼은 GPU를 거치지 않는다. 있던 map과 종류 테이블을 지운다.
 
-**저장(TND26).** grass map은 편집 데이터와 같은 bulk에 생성 키와 함께 저장한다(UE와 같다). 에디터는 레벨을 저장하기 전에 남은 map을 끝까지 만든다. 진행 창에서 취소할 수 있고, 취소하거나 오류가 난 component는 키가 낡은 채 저장되고, 수와 이름을 담은 Warning 하나가 나온다. 자동 저장은 map을 만들지 않고 있는 대로 저장한다. 레벨을 다시 열었을 때 키가 같으면 GPU를 거치지 않는다.
+**저장(TND26).** grass map은 편집 데이터와 같은 bulk에 생성 키와 함께 저장한다(UE와 같다). 에디터는 레벨을 저장하기 전에 남은 map을 끝까지 만든다. 진행 작업(`ProgressPresentation::Blocking`)이라 진행 창에서 취소할 수 있다. 취소하거나 오류가 난 component는 키가 낡은 채 저장되고, 그 수와 처음 몇 개의 자리를 담은 Warning 하나가 나온다. 여러 레벨을 한꺼번에 저장할 때는 첫 저장이 모든 component를 만들고, 취소했으면 다음 프레임까지 다시 묻지 않는다. 자동 저장은 map을 만들지 않고 있는 대로 저장한다. 레벨을 다시 열었을 때 키가 같으면 GPU를 거치지 않는다.
 
 **쿠킹(TN11e1).** `TerrainComponentDataCooker`가 그래픽 backend가 있는 profile에서만 한다. GPU가 필요 없다.
 
@@ -70,7 +74,7 @@
 2. 생성 키를 다시 구해 저장된 키와 견준다. 다르거나 map이 없으면 `NotReady`와 Error다: `Grass map of the terrain component at section ({X}, {Y}) is out of date; open the level and save it again, or run --run=terrain-grass`. 레벨 쿠킹은 첫 실패에서 멈추므로 레벨마다 한 줄이다.
 3. 비지 않은 map을 `TerrainGrassMapFormat::TryPack`으로 눌러 `TerrainCookedComponentData`(판 2)에 더한다. 높이는 9.7.4절의 예측과 압축, 나머지 평면은 압축만이다. 읽을 때 풀어 `SetGrassMap`으로 넣는다.
 
-머티리얼은 에셋이므로 쿠커가 의존 열기로 연다. 열 수 없는 호스트(null)에서 머티리얼이 정해져 있으면 `NotReady`다(충돌 쿠커와 같다). 같은 머티리얼을 쓰는 component마다 다시 읽지 않게, 쿠커는 (머티리얼 id, 지문 닫힘)마다 읽은 결과를 몇 개 기억한다. 행의 너겟 키에는 머티리얼 id와 그 지문 닫힘(머티리얼, instance, 함수를 따라간 id와 지문)을 넣는다. 머티리얼은 레벨의 의존이라 레벨의 쿠킹 키는 이미 따라간다.
+머티리얼은 에셋이므로 쿠커가 의존 열기로 연다. 열 수 없는 호스트(null)에서 머티리얼이 정해져 있으면 `NotReady`다(충돌 쿠커와 같다). 같은 머티리얼을 쓰는 component마다 다시 읽지 않게, 쿠커는 (머티리얼 id, 지문 닫힘)마다 읽은 결과를 몇 개 기억한다. 행의 너겟 키에는 머티리얼 id와 그 지문 닫힘(머티리얼, instance, 함수, aggregate를 따라간 id와 지문)을 넣는다. 머티리얼은 레벨의 의존이라 그 레벨의 쿠킹 키는 이미 따라간다. 스트리밍 레벨에 굽는 안쪽 레벨의 의존은 바깥 레벨의 키가 따르지 않으므로, 안쪽 레벨의 지형이 쓸 수 있는 머티리얼의 지문 닫힘을 `WriteEmbeddedLevelKey`가 바깥 키에 넣는다. 머티리얼 해시의 판과 생성 키의 판도 레벨의 키에 든다: 판을 올리면 이미 쿠킹한 레벨도 다시 본다.
 
 **메시까지 쿠킹하기.** `TerrainGrassType`의 메시와 머티리얼은 Soft 참조라 기본 설정에서는 쿠킹 대상이 아니다. 그대로 두면 쿠킹한 게임에 풀이 나오지 않는다. `TerrainGrassTypeCookProcessor`(`TerrainTools/Cook`)가 그래픽 backend가 있는 profile에서 그 간선을 따라간다(`CookDependencyRule::Follow`). 서버 profile은 따라가지 않는다.
 

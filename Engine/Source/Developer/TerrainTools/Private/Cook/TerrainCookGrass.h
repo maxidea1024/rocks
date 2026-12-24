@@ -11,8 +11,10 @@
 
 namespace rocks {
 
+class AssetIndex;
 class NuggetKeyWriter;
 class TerrainComponent;
+struct AssetIndexEntry;
 struct TerrainComponentEditData;
 
 } // namespace rocks
@@ -20,10 +22,15 @@ struct TerrainComponentEditData;
 // 지형 component 행의 grass map 쿠킹이다(Docs/Design/Terrain 6.8.2절 "쿠킹").
 namespace rocks::terrain_tools {
 
-// grass 머티리얼의 id와, 그것에서 따라간 머티리얼, instance, 함수의 지문을 쓴다. 저장한 grass map이
-// 낡았는지는 이 값들이 정한다. 오류: 주인 proxy를 읽지 못함, 할당 실패.
+// grass 머티리얼의 id와, 그것에서 따라간 머티리얼, instance, 함수, aggregate의 지문을 쓴다. 저장한
+// grass map이 낡았는지는 이 값들이 정한다. 오류: 주인 proxy를 읽지 못함, 할당 실패.
 Result<void> WriteCookedGrassKey(NuggetKeyWriter& writer, const LevelComponentCookInput& input,
                                  const TerrainComponent& component) noexcept;
+
+// 굽는 레벨 embedded에 TerrainComponent가 있으면, 레벨이 의존하는 머티리얼마다 id와 따라간 지문을
+// 쓴다. 색인만으로는 어느 것이 지형의 머티리얼인지 모르므로 모두 쓴다. 오류: 할당 실패.
+Result<void> WriteEmbeddedGrassKey(NuggetKeyWriter& writer, const AssetIndexEntry& embedded,
+                                   const AssetIndex& index) noexcept;
 
 // 저장된 grass map이 지금 입력의 것인지 보고 누른 byte를 out에 쓴다. 머티리얼이 grass를 내지 않거나
 // 계산한 map이 비었으면 out은 비어 있다. known은 앞의 행에서 읽은 머티리얼이다.

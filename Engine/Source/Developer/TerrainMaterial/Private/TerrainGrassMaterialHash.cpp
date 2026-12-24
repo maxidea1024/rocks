@@ -21,13 +21,12 @@
 #include <NodeGraph/GraphSemantic.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <Object/ObjectRegistry.h>
+#include <TerrainMaterial/TerrainGrassMaterial.h>
 
 namespace rocks {
 
 namespace {
 
-// 해시에 드는 것이나 순서를 고치면 올린다. 저장한 grass map이 모두 낡은 것이 된다.
-constexpr uint32 GrassMaterialHashVersion = 1;
 constexpr StringView GrassMaterialHashDomain = "RocksTerrainGrassMaterial";
 
 // 다른 필드에서 계산한 테이블과 쿠킹 데이터다. 저장이나 쿠킹이 다시 채워, 넣으면 뜻이 같은
@@ -183,6 +182,38 @@ Result<void> WriteGrassMaterialGraphs(NuggetKeyWriter& writer,
     return writer.Error();
 }
 
+// 그래프가 쓰는 aggregate의 칸이다. 잇지 않은 칸은 기본값을 내므로 그 값도 번역의 입력이다.
+Result<void> WriteGrassMaterialAggregates(NuggetKeyWriter& writer,
+                                          const MaterialCookSources& sources) noexcept {
+    for (const MaterialCookReference& reference : sources.References()) {
+        if (reference.role != material::MaterialAssetReferenceRole::Aggregate) {
+            continue;
+        }
+
+        // References는 (역할, 에셋 id) 순서라 해시가 노드의 순서를 따르지 않는다.
+        const material::MaterialAggregateSnapshot* aggregate =
+            sources.FindAggregate(reference.asset.value);
+        writer.WriteGuid(reference.asset.value);
+        writer.WriteBool(aggregate != nullptr);
+        if (aggregate == nullptr) {
+            continue;
+        }
+
+        writer.WriteList(aggregate->attributes.Size());
+        for (const material::MaterialAggregateSnapshotAttribute& attribute :
+             aggregate->attributes) {
+            writer.WriteString(attribute.name);
+            writer.WriteU32(static_cast<uint32>(attribute.type));
+            writer.WriteGuid(attribute.aggregate);
+            for (const float value : attribute.defaultValue) {
+                writer.WriteF64(static_cast<double>(value));
+            }
+        }
+    }
+
+    return writer.Error();
+}
+
 } // namespace
 
 Result<ContentHash> TerrainGrassMaterialHash(const MaterialCookGatherContext& context,
@@ -190,7 +221,7 @@ Result<ContentHash> TerrainGrassMaterialHash(const MaterialCookGatherContext& co
                                              const TerrainGatheredMaterial& gathered) noexcept {
     NuggetKeyWriter writer;
     writer.WriteString(GrassMaterialHashDomain);
-    writer.WriteU32(GrassMaterialHashVersion);
+    writer.WriteU32(TerrainGrassMaterial::HashVersion);
     auto written = WriteGrassMaterialInstances(writer, context, material, gathered.inputs.root);
     if (written) {
         written = WriteGrassMaterialTraits(writer, context, *gathered.root);
@@ -198,6 +229,10 @@ Result<ContentHash> TerrainGrassMaterialHash(const MaterialCookGatherContext& co
 
     if (written) {
         written = WriteGrassMaterialGraphs(writer, context, gathered);
+    }
+
+    if (written) {
+        written = WriteGrassMaterialAggregates(writer, gathered.sources);
     }
 
     return written ? writer.Finish() : Result<ContentHash>::Failure(written.Error());

@@ -5,8 +5,15 @@
 #include <MaterialCompiler/MaterialLayerOverride.h>
 #include <Object/ObjectHandle.h>
 
+namespace rocks::nodegraph {
+
+struct GraphNode;
+
+} // namespace rocks::nodegraph
+
 namespace rocks {
 
+class NamePool;
 struct ObjectAccessContext;
 class ObjectRegistry;
 
@@ -30,6 +37,15 @@ ROCKS_MATERIALCOOK_API Result<bool>
 ResolveMaterialLayerStack(ObjectRegistry& registry, const ObjectAccessContext& access,
                           ObjectHandle material,
                           Array<material::MaterialLayerOverride>& out) noexcept;
+
+// node가 레이어 노드(AttributeLayers, LayerStack)면 true이고, 그 defaultLayers를 순서대로 out 끝에
+// 더한다(0번 레이어의 혼합은 비운다 — 번역이 보지 않는다). 다른 노드면 false이고 out은 그대로다.
+// 꺼진 노드인지는 보지 않는다. 인스턴스가 덮은 스택은 ResolveMaterialLayerStack이 준다.
+//
+// 오류: 속성을 읽지 못하면 InvalidArgument, 할당 실패. 그때 out은 쓰다 만 상태다.
+ROCKS_MATERIALCOOK_API Result<bool>
+ReadMaterialLayerNode(const NamePool& names, const nodegraph::GraphNode& node,
+                      Array<material::MaterialLayerOverride>& out) noexcept;
 
 // 두 유효 스택이 번역에 같은가(순서·layerId·레이어·혼합·visible — 12.10절 MS7a 2항).
 ROCKS_MATERIALCOOK_API bool

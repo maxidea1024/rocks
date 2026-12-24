@@ -20,18 +20,24 @@ struct MaterialCookGatherContext;
 //       auto key = TerrainGrassMapKey({editData, grass.Value().hash});
 //   }
 struct ROCKS_TERRAINMATERIAL_API TerrainGrassMaterial {
-    // 머티리얼, 부모 사슬, 쓰는 함수의 값과 그래프의 해시다. 노드의 자리와 주석, 텍스처와 grass
-    // 종류 같은 다른 에셋의 내용은 들지 않는다. 같은 머티리얼은 실행과 플랫폼이 달라도 같다.
+    // 해시의 판이다. 해시에 드는 것이나 순서를 고치면 올린다: 저장한 grass map이 모두 낡은 것이
+    // 되고, 쿠킹 키에 들어 이미 쿠킹한 레벨도 다시 본다.
+    static constexpr uint32 HashVersion = 1;
+
+    // 머티리얼, 부모 사슬, 쓰는 함수와 aggregate의 값과 그래프의 해시다. 노드의 자리와 주석,
+    // 텍스처와 grass 종류 같은 다른 에셋의 내용은 들지 않는다. 같은 머티리얼은 실행과 플랫폼이
+    // 달라도 같다.
     ContentHash hash{};
     // grass 이름과 종류다. 비면 이 머티리얼은 grass를 내지 않는다. 이름은 겹치지 않는다(노드에
     // 겹쳐 적었으면 앞의 것).
     Array<TerrainGrassMaterialOutput> outputs{TerrainAllocator()};
 
     // material은 Material이나 MaterialInstance 에셋이고, 참조한 함수는 context.opener로 연다.
-    // context.registry의 스레드에서 그 접근 범위 안에서 부른다.
+    // context.registry의 스레드에서 그 접근 범위 안에서 부른다. 부모 사슬이 머티리얼에 닿지 않는
+    // instance(부모를 정하지 않았거나 잃음)는 엔진 기본 머티리얼로 그리므로 빈 결과다(해시 0).
     //
-    // 오류: 머티리얼이 아니면 TypeMismatch, context의 빈 값 InvalidArgument, 부모가 없는 instance
-    // NotFound, 그 밖에 깨진 사슬과 함수 모으기의 오류, 할당 실패 OutOfMemory.
+    // 오류: 머티리얼이 아니면 TypeMismatch, context의 빈 값 InvalidArgument, 그 밖에 깨진 사슬과
+    // 함수 모으기의 오류, 할당 실패 OutOfMemory.
     static Result<TerrainGrassMaterial> Read(const MaterialCookGatherContext& context,
                                              ObjectHandle material) noexcept;
 };

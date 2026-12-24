@@ -117,7 +117,7 @@ ROCKS_PROPERTY(ReadOnly) Array<LevelComponentData> componentData;
 
 ## 7.4 쿠킹 — component 데이터 쿠커
 
-쿠킹 패키지는 편집 원천을 담지 않는다. 행마다 그 노드 타입의 쿠커가 에디터 byte에서 쿠킹 byte를 만든다(지형: 렌더 데이터·충돌·grass map — Terrain 9장).
+쿠킹 패키지는 편집 소스를 담지 않는다. 행마다 그 노드 타입의 쿠커가 에디터 byte에서 쿠킹 byte를 만든다(지형: 렌더 데이터·충돌·grass map — Terrain 9장).
 
 ```cpp
 // Developer 모듈 LevelAssetsEditor — LevelPlacementCooker와 같은 꼴이다.
@@ -127,6 +127,9 @@ public:
     // 레벨 cookKey 유도 입력(색인만 — 쿠커 설정·판). LevelCookProcessor::WriteDerivedKey가 부른다.
     virtual Result<void> WriteLevelKey(NuggetKeyWriter&, const AssetIndexEntry& level,
                                        const AssetIndex&) const noexcept = 0;
+    // 이 레벨에 굽는 다른 레벨의 추가 cookKey 입력. 의존 에셋의 내용을 읽는 쿠커가 그 지문을 쓴다. 기본은 없음.
+    virtual Result<void> WriteEmbeddedLevelKey(NuggetKeyWriter&, const AssetIndexEntry& embedded,
+                                               const AssetIndex&) const noexcept;
     // 행 하나의 너겟 키 입력(7.5절)을 쓴다. input으로 같은 레벨의 다른 행 byte와 의존 색인을 볼 수 있다.
     virtual Result<void> WriteComponentKey(NuggetKeyWriter&, const LevelComponentCookInput&) const noexcept = 0;
     // 행 하나를 쿠킹한다. out을 비워 두면 쿠킹 패키지에 그 행이 없다.
@@ -136,6 +139,7 @@ public:
 ```
 
 - **등록**: `LevelCookProcessor::AddComponentDataCooker(TypeId, const LevelComponentDataCooker&)`. `AddPlacementCooker`와 같다(0 타입 `InvalidArgument`, 이미 건 타입 `AlreadyExists`). 지형은 `TerrainTools`가 건다.
+- **굽는 레벨의 의존.** 레벨의 cookKey는 자기 Hard 의존의 수정을 따르지만, 스트리밍 레벨에 굽는 안쪽 레벨의 의존은 따르지 않는다. 안쪽 레벨의 행을 의존 에셋의 내용으로 만들거나 거부하는 쿠커는 `WriteEmbeddedLevelKey`에 그 지문을 쓴다. `WriteDerivedKey`가 안쪽 레벨마다 `WriteLevelKey` 뒤에 부른다. 행 너겟 키에는 넣지 않는다(그쪽은 `WriteComponentKey`가 읽는 에셋만 쓴다). 지형은 grass 머티리얼의 지문 닫힘을 쓴다.
 - **쿠커 찾기**는 노드 타입부터 base 사슬로 올라가며 처음 걸린 쿠커다. edit hook이 base에서 물려받듯(`TypeRegistryRegister.cpp` — 파생 지형 component·ScriptExtensible 하위 클래스) 쿠커도 물려받는다.
 - **입력** `LevelComponentCookInput`:
   - 행 키·노드 타입

@@ -3,14 +3,17 @@
 #include "TerrainGrassMaterialHash.h"
 #include "TerrainMaterialGraphs.h"
 
-#include <Base/InitializerList.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/NamePool.h>
 #include <Material/Material.h>
 #include <Material/MaterialGraphReferences.h>
+#include <Material/MaterialInstance.generated.h>
+#include <Material/MaterialInstance.h>
+#include <Material/MaterialInstanceParameters.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
+#include <MaterialCook/MaterialLayerResolve.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/NodePropertyReader.h>
@@ -107,9 +110,46 @@ const nodegraph::GraphNode* FindGrassNode(const nodegraph::GraphDocument& docume
     return nullptr;
 }
 
-// 번역이 이 머티리얼의 출력으로 보는 GrassOutput 노드를 찾는다: 루트 그래프와 거기서 함수로만
-// 닿는 그래프다. MaterialSample로 닿는 머티리얼의 출력은 이 머티리얼의 것이 아니다. 번역은 이
-// 노드를 하나만 받으므로 처음 찾은 것이 그것이다.
+const nodegraph::GraphNode* FindGraphNode(const nodegraph::GraphDocument& document,
+                                          const Guid& id) noexcept {
+    for (const nodegraph::Graph& graph : document.graphs) {
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            if (node.id == id) {
+                return &node;
+            }
+        }
+    }
+
+    return nullptr;
+}
+
+// instance의 부모 사슬이 머티리얼에 닿는지다. 너무 긴 사슬은 참이다: 모으기가 그 오류를 낸다.
+Result<bool> ReachesRootMaterial(const MaterialCookGatherContext& context,
+                                 ObjectHandle material) noexcept {
+    ObjectHandle current = material;
+    for (usize step = 0; step < MaxMaterialInstanceChain; ++step) {
+        auto borrow = context.registry->Resolve<MaterialInstance>(context.access, current);
+        auto instance =
+            borrow ? borrow.Value().Get() : Result<MaterialInstance*>::Failure(borrow.Error());
+        if (!instance) {
+            return instance.Error() == ErrorCode::TypeMismatch
+                       ? Result<bool>::Success(true)
+                       : Result<bool>::Failure(instance.Error());
+        }
+
+        current = instance.Value()->parent.Handle();
+        if (current.IsNull()) {
+            return Result<bool>::Success(false);
+        }
+    }
+
+    return Result<bool>::Success(true);
+}
+
+// 번역이 이 머티리얼의 출력으로 보는 GrassOutput 노드를 찾는다: 루트 그래프와 거기서 부르는 함수의
+// 그래프다. 번역이 부르지 않는 함수는 보지 않는다: 꺼진 노드의 것, 숨긴 머티리얼 layer의 것,
+// 맨 아래 layer의 혼합, 고를 수 있는 layer의 목록. MaterialSample로 닿는 머티리얼의 출력은 이
+// 머티리얼의 것이 아니다. 번역은 이 노드를 하나만 받으므로 처음 찾은 것이 그것이다.
 class GrassNodeFinder final {
 public:
     GrassNodeFinder(const MaterialCookGatherContext& context,
@@ -134,14 +174,9 @@ public:
             return Found::Success(node);
         }
 
-        auto added = AddFunctions(root, gathered_.inputs.overridesLayers);
-        for (const material::MaterialLayerOverride& layer : gathered_.inputs.layers) {
-            // 덮지 않은 목록은 루트 노드의 것과 같다.
-            for (const Guid& function : {layer.layer, layer.blend}) {
-                if (added) {
-                    added = AddFunction(function);
-                }
-            }
+        auto added = AddRootLayers(root);
+        if (added) {
+            added = AddFunctions(root);
         }
 
         for (usize index = 0; added && index < functions_.Size(); ++index) {
@@ -156,7 +191,7 @@ public:
                 return Found::Success(node);
             }
 
-            added = AddFunctions(*function->document, false);
+            added = AddFunctions(*function->document);
         }
 
         return added ? Found::Success(nullptr) : Found::Failure(added.Error());
@@ -177,9 +212,64 @@ private:
         return functions_.TryPushBack(function);
     }
 
-    // document가 부르는 함수를 더한다. skipLayers면 layer 노드의 기본 목록은 뺀다: instance가 덮은
-    // 목록이 그것을 대신한다.
-    Result<void> AddFunctions(const nodegraph::GraphDocument& document, bool skipLayers) noexcept {
+    // 켜진 layer 노드가 부르는 함수를 더한다. instance가 덮었으면 덮은 목록이다. 함수 안의 layer
+    // 노드는 번역 오류라 루트만 본다.
+    Result<void> AddRootLayers(const nodegraph::GraphDocument& root) noexcept {
+        Array<material::MaterialLayerOverride> defaults(TerrainAllocator());
+        for (const nodegraph::Graph& graph : root.graphs) {
+            for (const nodegraph::GraphNode& node : graph.nodes) {
+                if (node.enableState == nodegraph::NodeEnableState::Disabled) {
+                    continue;
+                }
+
+                defaults.Clear();
+                auto isLayers = ReadMaterialLayerNode(*context_.registry->Names(), node, defaults);
+                if (!isLayers) {
+                    // 읽을 수 없는 노드는 번역이 진단한다.
+                    if (auto skipped = SkipGrassNode(isLayers.Error()); !skipped) {
+                        return skipped;
+                    }
+
+                    continue;
+                }
+
+                if (!isLayers.Value()) {
+                    continue;
+                }
+
+                const Array<material::MaterialLayerOverride>& layers =
+                    gathered_.inputs.overridesLayers ? gathered_.inputs.layers : defaults;
+                if (auto added = AddVisibleLayers(layers.View()); !added) {
+                    return added;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> AddVisibleLayers(Span<const material::MaterialLayerOverride> layers) noexcept {
+        for (usize index = 0; index < layers.Size(); ++index) {
+            const material::MaterialLayerOverride& layer = layers[index];
+            if (layer.layer == Guid{} || !layer.visible) {
+                continue;
+            }
+
+            auto added = AddFunction(layer.layer);
+            if (added && index != 0) {
+                added = AddFunction(layer.blend);
+            }
+
+            if (!added) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // document의 켜진 노드가 부르는 함수를 더한다. layer 노드의 것은 뺀다.
+    Result<void> AddFunctions(const nodegraph::GraphDocument& document) noexcept {
         Array<MaterialGraphReference> references(TerrainAllocator());
         if (auto collected = CollectMaterialGraphReferences(
                 *context_.nodes, *context_.registry->Names(), document, references);
@@ -188,12 +278,15 @@ private:
         }
 
         for (const MaterialGraphReference& reference : references) {
-            // 고를 수 있는 layer의 목록은 부르는 것이 아니다.
-            const bool isChoice =
-                reference.field == "availableLayers" || reference.field == "availableBlends";
-            const bool isDefaultLayer = reference.field == "layer" || reference.field == "blend";
-            if (reference.role != material::MaterialAssetReferenceRole::Function || isChoice ||
-                (skipLayers && isDefaultLayer)) {
+            const bool isLayerField = reference.field == "layer" || reference.field == "blend" ||
+                                      reference.field == "availableLayers" ||
+                                      reference.field == "availableBlends";
+            if (reference.role != material::MaterialAssetReferenceRole::Function || isLayerField) {
+                continue;
+            }
+
+            const nodegraph::GraphNode* owner = FindGraphNode(document, reference.node);
+            if (owner == nullptr || owner->enableState == nodegraph::NodeEnableState::Disabled) {
                 continue;
             }
 
@@ -214,7 +307,20 @@ private:
 
 Result<TerrainGrassMaterial> TerrainGrassMaterial::Read(const MaterialCookGatherContext& context,
                                                         ObjectHandle material) noexcept {
+    if (context.registry == nullptr) {
+        return Result<TerrainGrassMaterial>::Failure(ErrorCode::InvalidArgument);
+    }
+
     TerrainGrassMaterial result;
+    auto hasRoot = ReachesRootMaterial(context, material);
+    if (!hasRoot) {
+        return Result<TerrainGrassMaterial>::Failure(hasRoot.Error());
+    }
+
+    if (!hasRoot.Value()) {
+        return Result<TerrainGrassMaterial>::Success(Move(result));
+    }
+
     const auto read = [&](const TerrainGatheredMaterial& gathered) noexcept -> Result<void> {
         auto hash = TerrainGrassMaterialHash(context, material, gathered);
         if (!hash) {

@@ -737,6 +737,12 @@ Result<bool> LevelCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
         if (auto written = WriteLevelInputs(writer, *level, index); !written) {
             return Result<bool>::Failure(written.Error());
         }
+
+        for (const LevelComponentDataCookerRow& row : componentCookers_) {
+            if (auto written = row.cooker->WriteEmbeddedLevelKey(writer, *level, index); !written) {
+                return Result<bool>::Failure(written.Error());
+            }
+        }
     }
 
     // 스트리밍 행의 상자는 안쪽 레벨의 저장에서 온다(Docs/Design/WorldStreaming 3.10절 5). 색인에

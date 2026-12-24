@@ -19,6 +19,8 @@ namespace {
 // 값을 확인한다.
 constexpr usize PackedGrassHeaderBytes = 16;
 constexpr usize PackedGrassQuadsOffset = 8;
+// 평면 하나의 이름 앞에 쓰는 길이의 크기다.
+constexpr uint64 PackedGrassNameLengthBytes = sizeof(uint16);
 constexpr int32 PackedGrassZstdLevel = 3;
 
 using PackedGrassMap = Result<SharedPtr<const TerrainGrassMap>>;
@@ -88,6 +90,7 @@ PackedGrassMap TerrainGrassMapFormat::TryUnpack(Span<const uint8> bytes) noexcep
 
     ByteReader headerReader(header.Mid(PackedGrassQuadsOffset));
     const int32 quads = static_cast<int32>(headerReader.ReadU32LE());
+    const uint32 planeCount = headerReader.ReadU32LE();
     if (!TerrainSizing::IsValidComponentSizeQuads(quads)) {
         return PackedGrassMap::Failure(ErrorCode::CorruptData);
     }
@@ -101,7 +104,11 @@ PackedGrassMap TerrainGrassMapFormat::TryUnpack(Span<const uint8> bytes) noexcep
     const uint32 planeBytes = reader.ReadU32LE();
     const uint32 packedBytes = reader.ReadU32LE();
     const Span<const uint8> packed = reader.Take(packedBytes);
-    if (reader.Failed() || !reader.AtEnd()) {
+    // 풀기는 적힌 크기만큼 먼저 할당한다. 헤더의 평면 수로 나올 수 없는 크기는 손상이다.
+    const uint64 planeLimit = PackedGrassNameLengthBytes + TerrainGrassMap::MaxNameBytes +
+                              static_cast<uint64>(side) * side;
+    if (reader.Failed() || !reader.AtEnd() ||
+        planeBytes > TerrainGrassMap::HoleByteCount(quads) + planeCount * planeLimit) {
         return PackedGrassMap::Failure(ErrorCode::CorruptData);
     }
 

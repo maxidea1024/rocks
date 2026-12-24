@@ -9,9 +9,12 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Hash/ContentHash.h>
+#include <Core/Text/StringBuilder.h>
+#include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Terrain/Components/TerrainCookedComponentData.h>
 #include <Terrain/Grass/TerrainGrassMapFormat.h>
 #include <TerrainMaterial/TerrainMaterialModule.h>
+#include <TerrainTools/Cook/TerrainComponentDataCooker.h>
 #include <TerrainTools/Cook/TerrainGrassTypeCook.h>
 #include <TestSupport/Test.h>
 
@@ -197,6 +200,43 @@ TEST(TerrainTools_GrassCookKeyFollowsFunctions) {
     CHECK(!(third == second) && !(third == first));
     REQUIRE(scene.UseMaterial(0));
     CHECK(!(scene.Key() == third));
+    REQUIRE(scene.cook.data.GetWorld().Shutdown());
+}
+
+// 이 레벨을 굽는 바깥 레벨의 키도 머티리얼이 부르는 함수의 수정을 따른다. 바깥 레벨의 쿠킹 키는
+// 안쪽 레벨의 의존을 따르지 않기 때문이다. 지형이 없는 레벨은 쓰는 것이 없다.
+TEST(TerrainTools_GrassCookEmbeddedKeyFollowsFunctions) {
+    AssetEnv env;
+    Sources sources(env.allocator);
+    REQUIRE(GrassCookEnvironment(env, sources));
+    GrassCookScene scene(env, sources);
+    REQUIRE(scene.ready);
+    AssetIndexEntry level(env.allocator);
+    REQUIRE(level.dependencies.TryPushBack(PackageDependencyEntry{
+        FixedId(GrassMaterialId), PackageDependencyKind::Hard, TypeId{}, false}));
+    const TerrainComponentDataCooker cooker;
+    const auto keyOf = [&]() noexcept {
+        NuggetKeyWriter writer;
+        CHECK(cooker.WriteEmbeddedLevelKey(writer, level, scene.cook.assets.project.index));
+        auto key = writer.Finish();
+        CHECK(key);
+        return key ? key.Value() : ContentHash{};
+    };
+    const ContentHash plain = keyOf();
+    REQUIRE(scene.grass.Touch<MaterialFunction>(GrassFunctionId));
+    CHECK(keyOf() == plain);
+
+    constexpr usize TypeTextBytes = 36;
+    char storage[TypeTextBytes];
+    FixedStringBuilder text{Span<char>(storage)};
+    REQUIRE(text.TryAppendFormat("{}", GeneratedType<TerrainComponent>::Id()));
+    PackageTag tag(env.allocator);
+    REQUIRE(tag.key.TryAssign(LevelBodyTypeTagKey) && tag.value.TryAssign(text.View()) &&
+            level.tags.TryPushBack(Move(tag)));
+    const ContentHash first = keyOf();
+    CHECK(!(first == plain) && keyOf() == first);
+    REQUIRE(scene.grass.Touch<MaterialFunction>(GrassFunctionId));
+    CHECK(!(keyOf() == first));
     REQUIRE(scene.cook.data.GetWorld().Shutdown());
 }
 

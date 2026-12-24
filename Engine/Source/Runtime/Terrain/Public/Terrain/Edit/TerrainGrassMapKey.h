@@ -4,12 +4,17 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Base/Types.h>
 #include <Core/Hash/ContentHash.h>
 #include <Core/Math/Transform.h>
 #include <Core/Result.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
 
 namespace rocks {
+
+// TerrainGrassMapKey의 판이다. 키 식을 고치면 올린다: 저장한 grass map이 모두 낡은 것이 되고, 쿠킹
+// 키에 들어 이미 쿠킹한 레벨도 다시 본다.
+inline constexpr uint32 TerrainGrassMapKeyVersion = 1;
 
 // grass map의 생성 키를 만드는 입력이다(Docs/Design/Terrain 6.8.2절 "생성 키" — UE
 // ULandscapeComponent::ComputeGrassMapGenerationHash). 이 값들이 같으면 grass map도 같다.

@@ -17,8 +17,7 @@ namespace rocks {
 
 namespace {
 
-// 키 식을 고치면 올린다. 저장한 grass map이 모두 낡은 것이 된다.
-constexpr uint32 GrassMapKeyVersion = 1;
+// 자리 해시의 식을 고치면 올린다.
 constexpr uint32 GrassMapPlacementVersion = 1;
 
 // 해시에 한 번에 넣는 높이 수다.
@@ -105,7 +104,7 @@ Result<ContentHash> TerrainGrassMapKey(const TerrainGrassMapKeyInput& input) noe
                });
 
     ContentHasher hasher;
-    HashGrassKeyValue(hasher, GrassMapKeyVersion);
+    HashGrassKeyValue(hasher, TerrainGrassMapKeyVersion);
     HashGrassKeyValue(hasher, TerrainGrassMapFormat::Version);
     HashGrassKeyValue(hasher, static_cast<uint64>(data.componentSizeQuads));
     hasher.Update(Span<const uint8>(input.material.bytes));
