@@ -2591,7 +2591,8 @@ Result<void> RendererGpu::CopyReflectionCaptureArray(RenderGraph& graph, Pipelin
     return Result<void>::Success();
 }
 
-Result<void> RendererGpu::AddSpecifiedReflectionCaptures(RenderHandleTable& handles,
+Result<void> RendererGpu::AddSpecifiedReflectionCaptures(const graphics::Device& device,
+                                                         RenderHandleTable& handles,
                                                          RenderGraph& graph, PipelineCache& cache,
                                                          RenderSceneId scene,
                                                          ReflectionArrayFrame& array) noexcept {
@@ -2621,8 +2622,8 @@ Result<void> RendererGpu::AddSpecifiedReflectionCaptures(RenderHandleTable& hand
 
                 renderer_->RetryReflectionCapture(scene, job.row,
                                                   ReflectionCaptureRetry::CubemapNotReady);
-            } else if (auto imported =
-                           ImportSkyLightSpecifiedCubemap(graph, job.cubemap, job.cubemapMips);
+            } else if (auto imported = ImportSkyLightSpecifiedCubemap(device, handles, graph,
+                                                                      job.cubemap, job.cubemapMips);
                        imported) {
                 source = imported.Value();
             } else {
@@ -5282,8 +5283,8 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
             }
 
             present = false;
-        } else if (auto imported = ImportSkyLightSpecifiedCubemap(graph, frame.desc.cubemap,
-                                                                  frame.desc.cubemapMips);
+        } else if (auto imported = ImportSkyLightSpecifiedCubemap(
+                       device, handles, graph, frame.desc.cubemap, frame.desc.cubemapMips);
                    !imported) {
             // 선언 mip·slice가 장치 텍스처와 다르다(게임 lane 계약 밖 — import가 Error를 남겼다).
             // 이 cube는 거부하고 sky light 없음으로 그린다(프레임은 계속, 매 프레임 다시 하지
@@ -8499,7 +8500,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     // 지정 cube capture(30.3절 RS7b5c)는 face view 없이 원본을 slot에 쓴다(같은 프레임 셰이딩 전).
-    if (auto specified = AddSpecifiedReflectionCaptures(handles, graph, cache, scene, captureArray);
+    if (auto specified =
+            AddSpecifiedReflectionCaptures(device, handles, graph, cache, scene, captureArray);
         !specified) {
         return specified;
     }

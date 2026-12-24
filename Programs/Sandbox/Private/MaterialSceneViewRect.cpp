@@ -120,10 +120,12 @@ double DepthAt(const ViewRectImages& images, uint32 view, int32 x, int32 y) noex
     return static_cast<double>(packed & Depth24Mask) / static_cast<double>(Depth24Mask);
 }
 
-// 장치 깊이를 view 깊이(cm)로 되돌린다.
-double LinearDepth(const render::RenderView& view, double depth) noexcept {
-    const Vec4d position = view.clipToView.TransformVector4(Vec4d(0.0, 0.0, depth, 1.0));
-    return position.z / position.w;
+// 사각형 안 화소 가운데의 장치 깊이를 view 공간 점(z = view 깊이, cm)으로 되돌린다.
+Vec3d ViewPositionAt(const render::RenderView& view, int32 x, int32 y, double depth) noexcept {
+    const Vec4d clip((x + 0.5) / RenderSize.x * 2.0 - 1.0, 1.0 - (y + 0.5) / RenderSize.y * 2.0,
+                     depth, 1.0);
+    const Vec4d position = view.clipToView.TransformVector4(clip);
+    return Vec3d(position.x / position.w, position.y / position.w, position.z / position.w);
 }
 
 // world 점(카메라가 원점)의 영상 좌표(px — 사각형 왼쪽 위가 0)다. size는 사각형 크기다.
@@ -213,8 +215,8 @@ void CheckRects(ViewRectFrame frame, const ViewRectImages& images, DecalCheck ch
     check(paths <= PathEdgeFraction, "scene VR Deferred and Forward+ colors agree");
 }
 
-void CheckPanels(const ViewRectImages& images, const render::RenderView (&views)[ViewRectViewCount],
-                 DecalCheck check) noexcept {
+void CheckPanels(ViewRectFrame frame, const ViewRectImages& images,
+                 const render::RenderView (&views)[ViewRectViewCount], DecalCheck check) noexcept {
     constexpr int32 Margin = 2;
     double depthError = 0.0;
     double cosine = 1.0;
@@ -224,9 +226,13 @@ void CheckPanels(const ViewRectImages& images, const render::RenderView (&views)
             PixelsOf(views[view], BoundsOf(ViewRectObject::OffsetPanel), RenderSize, Margin);
         for (int32 y = offset.low.y; y < offset.high.y; ++y) {
             for (int32 x = offset.low.x; x < offset.high.x; ++x) {
-                const double linear = LinearDepth(views[view], DepthAt(images, view, x, y));
+                const Vec3d at = ViewPositionAt(views[view], x, y, DepthAt(images, view, x, y));
+                // 원근에서는 시선을 따라 밀므로 깊이는 시선과 카메라 방향 사이 각만큼 준다(UE
+                // PODM_CAMERAVECTOR).
+                const double facing =
+                    frame == ViewRectFrame::Orthographic ? 1.0 : at.z / at.Length();
                 depthError =
-                    math::Max(depthError, math::Abs(linear - PanelFront - OffsetPanelDepth));
+                    math::Max(depthError, math::Abs(at.z - PanelFront - OffsetPanelDepth * facing));
                 ++pixels;
             }
         }
@@ -290,8 +296,11 @@ void CheckComposition(ViewRectFrame frame, const ViewRectImages& images,
                     continue;
                 }
 
+                // holdout 알파는 앞의 반투명이 덮은 만큼 준다(46.7절). 합성 pass는 그 알파를 그대로
+                // 통과시킨다(46.8절) — 다시 곱하면 0.25가 된다.
                 const double expected[4] = {covered ? light.x : 0.0, covered ? light.y : 0.0,
-                                            covered ? light.z : 0.0, 1.0};
+                                            covered ? light.z : 0.0,
+                                            covered ? 1.0 - AfterMotionBlurOpacity : 1.0};
                 double& error = covered ? coveredError : plainError;
                 for (uint32 channel = 0; channel < 4; ++channel) {
                     error =
@@ -398,7 +407,7 @@ void CheckViewRectScene(ViewRectFrame frame, const ViewRectImages& images,
     CheckComposition(frame, images, views, holdoutEmissive, check);
     // TAA는 투영을 화소 안에서 흔든다. 판의 깊이와 법선은 흔들지 않은 프레임에서 본다.
     if (!ViewRectIsTemporal(frame)) {
-        CheckPanels(images, views, check);
+        CheckPanels(frame, images, views, check);
     }
 }
 

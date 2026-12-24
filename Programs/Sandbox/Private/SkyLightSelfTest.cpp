@@ -541,7 +541,8 @@ bool RunSkyCapture(SkyRig& rig, render::ShaderSet& set, const SkyRunDesc& desc,
         inputs.lowerHemisphere = desc.lowerHemisphere;
         if (!desc.specifiedCubemap.IsNull()) {
             auto imported = render::ImportSkyLightSpecifiedCubemap(
-                graph, render::RenderTextureRef{desc.specifiedCubemap.slot}, desc.specifiedMips);
+                rig.device, rig.handles, graph,
+                render::RenderTextureRef{desc.specifiedCubemap.slot}, desc.specifiedMips);
             ok = imported.IsOk();
             SkyCheck(ok, "the specified sky cubemap imports into the graph");
             if (ok) {
@@ -1239,7 +1240,7 @@ bool RunCaptureCubemap(SkyRig& rig, render::ShaderSet& set, render::RenderHandle
     {
         render::RenderGraph graph(graphDesc);
         auto imported = render::ImportSkyLightSpecifiedCubemap(
-            graph, render::RenderTextureRef{source.slot}, SkySourceMips);
+            rig.device, rig.handles, graph, render::RenderTextureRef{source.slot}, SkySourceMips);
         auto array = graph.CreateTexture(render::ReflectionCaptureArrayDesc(SkyCopyTestSize, 1),
                                          "SkyTestCaptureArray");
         ok = imported && array &&
@@ -1306,7 +1307,7 @@ bool RunCaptureSlots(SkyRig& rig, render::ShaderSet& set, render::RenderHandle s
     {
         render::RenderGraph graph(graphDesc);
         auto imported = render::ImportSkyLightSpecifiedCubemap(
-            graph, render::RenderTextureRef{source.slot}, SkySourceMips);
+            rig.device, rig.handles, graph, render::RenderTextureRef{source.slot}, SkySourceMips);
         auto array = graph.CreateTexture(
             render::ReflectionCaptureArrayDesc(SkySpecifiedSize, SkySlotTestCubes),
             "SkyTestCaptureSlots");

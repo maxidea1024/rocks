@@ -772,7 +772,6 @@ render::RenderLightDesc SceneELight(uint32 index) noexcept {
         desc.color = Vec3d(360000.0, 360000.0, 480000.0);
         break;
     }
-
     case 3:
         desc.position = Vec3d(420.0, -40.0, -120.0);
         desc.attenuationRadius = 250.0;
@@ -13091,6 +13090,9 @@ void RunCaptureRefreshScene(graphics::Device& device, Allocator& allocator,
 
     Array<Array<uint8>> images(allocator);
     CaptureRefreshChanges changes;
+    // 뒷벽(끝)은 sky light 프레임부터 있다.
+    constexpr uint32 FirstObjects = CaptureRefreshObjectCount - 1;
+    static_assert(static_cast<uint32>(CaptureRefreshObject::Back) == FirstObjects);
     bool complete = opened;
     for (uint32 step = 0; complete && step < CaptureRefreshFrameCount; ++step) {
         const uint64 frame = FirstFrame + 1 + step;
@@ -13105,9 +13107,10 @@ void RunCaptureRefreshScene(graphics::Device& device, Allocator& allocator,
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
-            packet.changes.adds =
-                Span<const render::RenderInstanceAdd>(instances, CaptureRefreshObjectCount);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, FirstObjects);
         } else if (kind == CaptureRefreshFrame::SkyWarm) {
+            packet.changes.adds =
+                Span<const render::RenderInstanceAdd>(instances + FirstObjects, 1);
             packet.changes.skyLightChanged = true;
             packet.changes.skyLight = SceneESkyLight();
         }

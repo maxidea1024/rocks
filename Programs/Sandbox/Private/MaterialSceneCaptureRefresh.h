@@ -50,7 +50,8 @@ enum class CaptureRefreshObject : rocks::uint8 {
     Wall,
     // 바닥의 발광판(M_UnlitConstant)이다.
     Emitter,
-    // 카메라 뒤의 벽(M_LitConstant — sky light만 비춘다)이다.
+    // 카메라 뒤의 벽(M_LitConstant — sky light만 비춘다)이다. SkyWarm에서 넣는다 — 자체 발광이 있어
+    // 앞 프레임에 있으면 먼 평면 비교의 두 capture가 달라진다.
     Back,
     Count
 };

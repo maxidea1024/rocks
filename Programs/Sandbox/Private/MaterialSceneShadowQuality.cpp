@@ -15,6 +15,11 @@ namespace {
 constexpr double WallDistance = 1000.0;
 constexpr double BoxDistance = 700.0;
 constexpr double BoxSize = 200.0;
+// 상자의 가로다. bounds 구(반지름 520 cm)가 그림자를 받는 벽까지 닿아야 자기 전용 그림자가 벽에
+// 진다(53.3절 — 자기 전용은 그림자 상자 안에서만 받는다).
+constexpr double BoxWidth = 1000.0;
+// M_LitOccluded의 자체 발광이다.
+constexpr double Emissive = 0.01;
 constexpr double CubeSize = 100.0;
 // 빛이 45°로 내려가 상자 가운데(벽에서 300 cm)의 그림자는 벽의 z = −300 cm다.
 constexpr double ShadowCenterZ = BoxDistance - WallDistance;
@@ -34,11 +39,11 @@ double Green(const Array<uint8>& image, int32 x, int32 y) noexcept {
         platform::PlatformMath::HalfToFloat(halves[texel * PixelChannels + 1]));
 }
 
-// 그림자 없는 프레임에 대한 비다.
+// 그림자 없는 프레임에 대한, 광원이 비춘 색의 비다.
 double Visibility(const Array<uint8>& image, const Array<uint8>& unshadowed, int32 x,
                   int32 y) noexcept {
-    const double lit = Green(unshadowed, x, y);
-    return lit > 0.0 ? Green(image, x, y) / lit : -1.0;
+    const double lit = Green(unshadowed, x, y) - Emissive;
+    return lit > 0.0 ? (Green(image, x, y) - Emissive) / lit : -1.0;
 }
 
 struct ShadowMeasure {
@@ -121,7 +126,7 @@ render::RenderLightDesc ShadowQualitySun() noexcept {
 
 Mat4d ShadowQualityBoxTransform() noexcept {
     const double scale = BoxSize / CubeSize;
-    return Mat4d::Scale(Vec3d(scale, scale, scale)) *
+    return Mat4d::Scale(Vec3d(scale, BoxWidth / CubeSize, scale)) *
            Mat4d::Translation(Vec3d(BoxDistance, 0.0, 0.0));
 }
 
@@ -196,7 +201,7 @@ void CheckShadowQualityScene(const Array<Array<uint8>>& images, ShadowQualityChe
     };
     check(wallError <= LitTolerance && boxError <= LitTolerance,
           "scene OS pixels outside the shadow stay fully lit in every frame");
-    constexpr double ExpectedWidth = BoxSize * PixelsPerCm;
+    constexpr double ExpectedWidth = BoxWidth * PixelsPerCm;
     const auto hasShadow = [&](ShadowQualityFrame frame) noexcept {
         const ShadowMeasure& measure = of(frame);
         return math::Abs(measure.width - ExpectedWidth) <= WidthTolerance &&
