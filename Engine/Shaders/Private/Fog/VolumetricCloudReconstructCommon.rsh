@@ -29,6 +29,8 @@ static const float VolumetricCloudReconstructNearRelativeDelta = 0.1;
 static const float VolumetricCloudReconstructNearFalloff = 1.5;
 // 가까운 구름·물체의 history를 자르는 폭(이웃 표본의 표준편차 배수)이다.
 static const float VolumetricCloudReconstructNearDeviations = 1.0;
+// 가까운 구름에서 이번에 추적한 픽셀이 새 표본을 섞는 몫이다(44.5g절 VC8c 13 — 나머지는 자른 history).
+static const float VolumetricCloudReconstructNearSampleWeight = 0.3;
 // 이웃 찾기·상자 제약 시작값(UE 99999999·999999999)이다.
 static const float VolumetricCloudReconstructFarDistance = 99999999.0;
 static const float VolumetricCloudReconstructBoxStart = 999999999.0;
@@ -230,8 +232,8 @@ VolumetricCloudReconstructNear VolumetricCloudReconstructGatherNear(uint2 pixel,
 // min/max 판(44.5g절 VC8c — UE :395–493 CLOUD_MIN_AND_MAX_DEPTH): (휘도, 투과율), closest (휘도, 투과율), 깊이
 // (앞, 장면 = furthest, closest, furthest) km다. 새·history 깊이 가운데 하나라도 끄는 거리(cloudReconstructHistory.z)
 // 아래면 disocclusion을 보고, history를 쓴 픽셀은 closest 깊이 차가 1 km를 넘으면 새 표본이다. 그 거리 안에 물체나
-// 구름(이번이나 history의 앞 깊이)이 있으면 이웃 아홉의 요약을 쓴다(VC8c 10 — UE와 다르다): 이번에 추적한 자리가 아닌 새 표본은 평균이고,
-// history는 평균 ± 표준편차로 자른다. 구름 속에서는 카메라·물체가 움직이면 밝기가 프레임마다 바뀌어 네 프레임에 걸쳐 갈리는
+// 구름(이번이나 history의 앞 깊이)이 있으면 이웃 아홉의 요약을 쓴다(VC8c 10 — UE와 다르다): 새 표본은 평균이고,
+// history는 평균 ± 표준편차로 자르며, 이번에 추적한 자리는 자른 history에 표본을 섞는다(VC8c 13). 구름 속에서는 카메라·물체가 움직이면 밝기가 프레임마다 바뀌어 네 프레임에 걸쳐 갈리는
 // history가 늦고, 새 표본만 쓰는 물체 둘레와 어긋난다. 그 밖에는 상자 제약이 없다(UE와 같다).
 void VolumetricCloudReconstructShadeMinMax(float4 svPosition, out float4 outColor, out float4 outSecondary,
                                            out float4 outDepth) {
@@ -247,7 +249,7 @@ void VolumetricCloudReconstructShadeMinMax(float4 svPosition, out float4 outColo
         const uint2 tracePixel = pixel / downsample;
         const uint2 sub = pixel - tracePixel * downsample;
         const bool traced = sub.x == cloudReconstructControl.x && sub.y == cloudReconstructControl.y;
-        bool newSample = traced;
+        bool newSample = false;
         const float2 screenPosition = float2(screenUv.x * 2.0 - 1.0, 1.0 - screenUv.y * 2.0);
         const int3 traceTexel = int3(VolumetricCloudReconstructTraceCoord(int2(tracePixel)), 0);
         const float4 newDepthRaw = traceDepth.Load(traceTexel);
@@ -285,7 +287,10 @@ void VolumetricCloudReconstructShadeMinMax(float4 svPosition, out float4 outColo
         // 이번 표본은 하늘인데 history에 가까운 구름이 남은 픽셀도 자른다(44.5g절 VC8c 12). 하늘의 깊이로 재투영하면
         // 옆으로 지나간 구름이 옛 자리에 남고, 장면 깊이는 둘 다 하늘이라 위 비교로는 드러나지 않는다.
         const bool nearCloud = newDepth.x < disableKm || historyDepthValue.x < disableKm;
-        const bool gather = (applyDisocclusion || nearCloud) && !traced;
+        const bool gather = applyDisocclusion || nearCloud;
+        // 가까운 것이 없으면 이번에 추적한 자리는 표본 그대로다. 가까우면 그 자리만 잡음이 살아 네 픽셀 간격의 점으로
+        // 보이므로 다른 자리와 같은 규칙을 따른다(44.5g절 VC8c 13).
+        newSample = newSample || (traced && (!gather || !validPrevious));
         [branch] if (gather) {
             gathered = VolumetricCloudReconstructGatherNear(pixel, tracePixel, newDepth, newColor, newSecondary);
         }
@@ -312,6 +317,11 @@ void VolumetricCloudReconstructShadeMinMax(float4 svPosition, out float4 outColo
                 }
 
                 depth = historyDepthValue;
+                if (traced) {
+                    color = lerp(color, newColor, VolumetricCloudReconstructNearSampleWeight);
+                    secondary = lerp(secondary, newSecondary, VolumetricCloudReconstructNearSampleWeight);
+                    depth = newDepth;
+                }
             }
 
             // 유한하지 않으면 구름 없음에 가까운 값이다(UE :490–497).

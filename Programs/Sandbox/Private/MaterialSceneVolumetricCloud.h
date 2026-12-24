@@ -658,9 +658,9 @@ CompareVolumetricCloudSceneOpaqueGrid(const VolumetricCloudSceneReadback& run, b
 // (5) 상자 경계 띠에서 상자 픽셀은 그대로이고 하늘 픽셀은 이웃 하늘 텍셀 휘도다(깊이 가중 업샘플),
 // (6) 기운 run의 격자 텍셀이 회전 기저·FOV로 따로 만든 광선의 CPU 참조와 같다, (7) 끄는 거리 0인
 // 시간 run의 마지막 재구성 텍셀이 그 자리를 마지막으로 추적한 프레임의 광선·파란 잡음 jitter로
-// 계산한 CPU 참조와 같다, (8) 기본 시간 run은 그 값을 이웃 추적 텍셀의 평균 ± 표준편차(CPU
-// 복제)로 자른 값이고 합성 하늘이 재구성 휘도다. 모든 추적 대조는 셰이더와 같은 파란 잡음
-// jitter(CPU 테이블)를 쓴다.
+// 계산한 CPU 참조와 같다, (8) 기본 시간 run은 이웃 추적 텍셀의 평균 ± 표준편차(CPU 복제)
+// 안이고(이번에 추적한 자리는 거기에 추적 값을 섞은 값) 합성 하늘이 재구성 휘도다. 모든 추적 대조는
+// 셰이더와 같은 파란 잡음 jitter(CPU 테이블)를 쓴다.
 void CheckVolumetricCloudScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudSceneRunCount],
     VolumetricCloudSceneCheck check) noexcept;

@@ -121,6 +121,8 @@ constexpr rocks::uint32 SceneClTemporalFrameId = 1;
 constexpr rocks::int32 SceneClNearLastOffset[2] = {0, 1};
 constexpr rocks::uint32 SceneClNearPreviousParity = 0;
 constexpr double SceneClNearFalloff = 1.5;
+// 이번에 추적한 자리가 새 표본을 섞는 몫이다(셰이더 VolumetricCloudReconstructNearSampleWeight).
+constexpr double SceneClNearSampleWeight = 0.3;
 constexpr double SceneClNearRelativeDelta = 0.1;
 constexpr double SceneClNearRelativeTolerance = 2.0e-3;
 constexpr double SceneClNearAbsoluteTolerance = 1.0e-4;
@@ -586,8 +588,9 @@ double SceneClHistorySpread(const VolumetricCloudSceneReadback& near,
 }
 
 // 기본 시간 run(near — 구름이 끄는 거리 5 km 안)을 같은 추적의 끄는 거리 0 run(exact)과 대조한다:
-// 마지막 프레임이 추적한 자리는 추적 값, 직전 프레임이 추적한 자리는 그 값을 자른 값, 더 오래된
-// 자리는 폭 안이다. 앞 물체가 걸친 텍셀(새 표본 갈래)은 뺀다.
+// 마지막 프레임이 추적한 자리는 폭 안의 history에 추적 값을 SceneClNearSampleWeight만큼 섞은 값,
+// 나머지 자리는 폭 안이다. clamped는 직전 프레임이 추적한 자리 가운데 추적 값이 폭 밖인 수다(규칙이
+// 실제로 바꾼 자리). 앞 물체가 걸친 텍셀(새 표본 갈래)은 뺀다.
 bool SceneClNearHistoryMatches(const VolumetricCloudSceneReadback& near,
                                const VolumetricCloudSceneReadback& exact, rocks::uint32& compared,
                                rocks::uint32& clamped) noexcept {
@@ -620,21 +623,18 @@ bool SceneClNearHistoryMatches(const VolumetricCloudSceneReadback& near,
                 double low = range.low[channel];
                 double high = range.high[channel];
                 if (parity == tracedParity) {
-                    low = traced[channel];
-                    high = low;
+                    const double sample = traced[channel] * SceneClNearSampleWeight;
+                    low = low * (1.0 - SceneClNearSampleWeight) + sample;
+                    high = high * (1.0 - SceneClNearSampleWeight) + sample;
                 } else if (parity == SceneClNearPreviousParity) {
                     const double expected = rocks::math::Clamp(source[channel], low, high);
                     outside = outside || !SceneClNear(source[channel], expected,
                                                       SceneClNearRelativeTolerance * 2.0,
                                                       SceneClNearAbsoluteTolerance * 2.0);
-                    low = expected;
-                    high = expected;
                 }
 
                 const double leak =
-                    parity == tracedParity
-                        ? 0.0
-                        : SceneClHistorySubtexel * SceneClHistorySpread(near, exact, x, y, channel);
+                    SceneClHistorySubtexel * SceneClHistorySpread(near, exact, x, y, channel);
                 const double tolerance = SceneClNearAbsoluteTolerance +
                                          SceneClNearRelativeTolerance * rocks::math::Abs(high) +
                                          leak;
