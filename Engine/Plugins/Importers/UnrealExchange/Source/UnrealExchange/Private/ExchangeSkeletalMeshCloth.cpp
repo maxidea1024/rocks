@@ -65,6 +65,8 @@ StringView ClothSubobjectName(StringView path) noexcept {
 // 천 하나를 읽는 문맥이다(index = 천 번호 — 본문 실패·천 경고의 detail).
 struct ClothReading {
     ExchangeMeshContext& context;
+    // settings.MeshClothingAssets다(다른 천에서 펼친 설정을 찾는다).
+    JsonValue assets;
     // lodMap을 맞출 메시 LOD 수다.
     usize meshLods = 0;
 
@@ -254,6 +256,32 @@ struct ClothReading {
         return Result<void>::Success();
     }
 
+    // 설정 하위 객체의 펼친 값이다. UE는 공유 설정 객체 하나를 메시의 모든 천이 함께 가리키고
+    // 덤프는 하위 객체를 처음 한 번만 펼친다(11.5절 — 다시 만나면 `{subobject}`뿐) — 그런 값은 같은
+    // 경로로 펼친 천의 것을 쓴다. 없으면 invalid다.
+    JsonValue ExpandedConfig(JsonValue config) const noexcept {
+        StringView path;
+        if (Member(config, "properties").IsObject() ||
+            !ReadString(Member(config, "subobject"), path)) {
+            return config;
+        }
+
+        for (usize index = 0; index < assets.Size(); ++index) {
+            const JsonValue configs =
+                Member(Member(assets.At(index), "properties"), "ClothConfigs");
+            for (usize at = 0; configs.IsArray() && at < configs.Size(); ++at) {
+                const JsonValue other = Member(configs.At(at), "value");
+                StringView otherPath;
+                if (Member(other, "properties").IsObject() &&
+                    ReadString(Member(other, "subobject"), otherPath) && otherPath == path) {
+                    return other;
+                }
+            }
+        }
+
+        return JsonValue{};
+    }
+
     // ClothConfigs `[{key, value: {subobject, class, properties}}]` — Chaos 설정 둘만 옮기고 다른
     // 클래스는 UnsupportedSetting(key = 맵 키) 뒤 버린다. 번역 경고는 MeshClothingAssets 행으로
     // 옮긴다.
@@ -264,7 +292,7 @@ struct ClothReading {
 
         for (usize at = 0; configs.IsArray() && at < configs.Size(); ++at) {
             const JsonValue entry = configs.At(at);
-            const JsonValue config = Member(entry, "value");
+            const JsonValue config = ExpandedConfig(Member(entry, "value"));
             StringView key;
             StringView type;
             if (!ReadString(Member(entry, "key"), key) || !config.IsObject() ||
@@ -457,7 +485,7 @@ ExchangeSkeletalMeshClothReader::Read(exchange_detail::ExchangeMeshContext& cont
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    ClothReading reading{context, mesh.lodParts_.Size()};
+    ClothReading reading{context, assets, mesh.lodParts_.Size()};
     for (usize index = 0; index < count; ++index) {
         auto made = UniquePtr<ClothingData>::TryMake(context.allocator, context.allocator);
         if (!made) {
