@@ -1,4 +1,5 @@
 #include "ShadowCandidate.h"
+#include "UnmaskedReceivers.h"
 
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
@@ -209,6 +210,9 @@ Result<void> Renderer::AddShadowGroup(const RenderScene& scene, usize firstView,
     locals.Sort([](const LocalShadowCandidate& left, const LocalShadowCandidate& right) noexcept {
         return IsLargerShadowCandidate(left.candidate, right.candidate);
     });
+    // 구운 물체를 나눠 그리는 광원이 처음 나올 때 한 번 모은다.
+    UnmaskedReceivers receivers(*allocator_);
+    bool hasReceivers = false;
     for (usize index = 0; index < locals.Size(); ++index) {
         if (index >= shadowSettings_.maxLocalLights) {
             shadows_.droppedLocal += groupIndex == 0 ? 1u : 0u;
@@ -228,10 +232,17 @@ Result<void> Renderer::AddShadowGroup(const RenderScene& scene, usize firstView,
             continue;
         }
 
+        if (local.hasMaskedView && !local.hasPlainView && !hasReceivers) {
+            hasReceivers = true;
+            if (auto collected =
+                    CollectUnmaskedReceivers(scene, views.Slice(firstView, viewCount), receivers);
+                !collected) {
+                return collected;
+            }
+        }
+
         const bool needsBaked =
-            local.hasMaskedView &&
-            (local.hasPlainView ||
-             HasUnmaskedReceiver(scene, desc, views.Slice(firstView, viewCount)));
+            local.hasMaskedView && (local.hasPlainView || receivers.MayReceive(desc));
         if (auto added =
                 AddLocalShadow(desc, row, resolution, firstView, local.hasMaskedView, needsBaked);
             !added) {
@@ -599,6 +610,9 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             uint32 objectCount = 0;
             // 구운 물체만 그린 local view 수다(30.6.6절 — 동적 view 뒤에 이어진다).
             uint32 bakedCount = 0;
+            // atlas에 배치한 가장 먼 cascade의 끝과, 배치하지 못한 cascade가 있는가다.
+            double placedCascadeEnd = 0.0;
+            bool hasDroppedCascade = false;
             float fade = 1.0f;
             const LightShadowRule rule =
                 ResolveLightShadowRule(desc, shadowSettings_.unbuilt, result.readsStaticShadows);
@@ -653,6 +667,13 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                     captureFound = &setup;
                 }
 
+                if (setup.kind == ShadowViewKind::Cascade) {
+                    hasDroppedCascade = hasDroppedCascade || !setup.placed;
+                    placedCascadeEnd = setup.placed
+                                           ? math::Max(placedCascadeEnd, setup.cascade.splitFar)
+                                           : placedCascadeEnd;
+                }
+
                 if (setup.kind == ShadowViewKind::Object) {
                     ++objectCount;
                 } else if (setup.casters == ShadowCasterSet::Baked) {
@@ -667,14 +688,24 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                     static_cast<float>(ForwardLightFlagStaticCasters);
             }
 
+            if (rule.usesMask && !rule.isDynamic) {
+                grid.forwardLightData[slot * ForwardLightFloat4Count + 5].z +=
+                    static_cast<float>(ForwardLightFlagMaskOnly);
+            }
+
             if (desc.kind == RenderLightKind::Directional) {
                 grid.forwardLightData[slot * ForwardLightFloat4Count + 8].x =
                     static_cast<float>(objectCount);
                 // 구운 그림자 mask를 쓰면 CSM이 끝나는 거리에서 구운 값으로 넘어간다(30.6.6절
-                // RS7e2b).
+                // RS7e2b). atlas가 모자라 뺀 먼 cascade의 자리도 구운 값이다.
                 if (count > 0 && rule.usesMask) {
-                    const ShadowDistanceFade distanceFade = ComputeShadowDistanceFade(
-                        ApplyLightShadowRule(desc, rule), shadowSettings_);
+                    const RenderLightDesc sun = ApplyLightShadowRule(desc, rule);
+                    const ShadowDistanceFade distanceFade =
+                        hasDroppedCascade
+                            ? MakeShadowDistanceFade(
+                                  placedCascadeEnd,
+                                  static_cast<double>(sun.shadowDistanceFadeoutFraction))
+                            : ComputeShadowDistanceFade(sun, shadowSettings_);
                     shader::ShaderFloat4& cell =
                         grid.forwardLightData[slot * ForwardLightFloat4Count + 7];
                     cell.x = static_cast<float>(distanceFade.scale);

@@ -224,7 +224,15 @@ TEST(LightBakeSession_BakesAndApplies) {
     CHECK(second.Outcome().result == LightBakeResult::UpToDate);
     CHECK(second.Outcome().levels.IsEmpty());
 
-    request.overrides.seed = 77;
+    LightBakeRequest otherSeed = request;
+    otherSeed.overrides.seed = 77;
+    CHECK(StartsAgain(scene, second, otherSeed));
+
+    // 라이트맵 없는 가림 물체의 항목을 쓰기 전에 구운 자료처럼 항목 하나가 빠졌다. 지문은 같다.
+    auto* incomplete = OpenValue<LevelLightingData>(scene.service, outcome.levels[MainIndex].data);
+    REQUIRE(incomplete != nullptr);
+    REQUIRE(incomplete->instances.TryPopBack());
+    CHECK(incomplete->Validate());
     CHECK(StartsAgain(scene, second, request));
 }
 

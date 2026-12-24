@@ -522,4 +522,36 @@ TEST(RendererShadows_MaskIsPerView) {
     }
 }
 
+// 동적 그림자를 끈 Stationary 광원은 그림자가 구운 mask뿐이다. 셰이더가 contact shadow를 건너뛰는
+// 표지는 mask를 읽는 view에만 있다.
+TEST(RendererShadows_MarksMaskOnlyLights) {
+    constexpr uint32 MaskOnly = render::ForwardLightFlagMaskOnly;
+    for (const bool isDynamic : {false, true}) {
+        SystemAllocator allocator;
+        WorkerScheduler scheduler(allocator);
+        render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
+        render::Renderer renderer(allocator, desc);
+        renderer.SetStaticShadowCaps(render::StaticShadowCaps{true, false});
+        RenderLightDesc sun = Sun(0, isDynamic);
+        sun.mobility = render::RenderLightMobility::Stationary;
+        sun.castStaticShadows = true;
+        sun.precomputedValid = true;
+        sun.shadowMapChannel = 0;
+        const RenderLightAdd adds[] = {{Light(0), sun}};
+        render::ViewDesc views[] = {View(0, 0), View(1, 640)};
+        views[1].renderPath = render::RenderPath::Deferred;
+        render::RendererFramePacket packet;
+        packet.scene = render::RenderSceneId{23, 1, 0};
+        packet.views = views;
+        packet.changes.lightAdds = adds;
+        REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+        REQUIRE(renderer.Views().Size() == 2u);
+        const auto flags = [&](usize view) noexcept {
+            return static_cast<uint32>(renderer.Views()[view].lightGrid.forwardLightData[5].z);
+        };
+        CHECK(((flags(0) & MaskOnly) != 0) == !isDynamic);
+        CHECK((flags(1) & MaskOnly) == 0);
+    }
+}
+
 } // namespace renderer_shadows_tests_file

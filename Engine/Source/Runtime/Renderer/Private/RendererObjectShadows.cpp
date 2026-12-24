@@ -1,5 +1,7 @@
 #include "ShadowCandidate.h"
+#include "UnmaskedReceivers.h"
 
+#include <Core/Math/IntersectionOverlap.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/SceneVisibility.h>
@@ -41,6 +43,56 @@ bool ReadsMaskEverywhere(const RenderScene& scene, uint32 row) noexcept {
     return true;
 }
 
+// 물체와 그 그림자가 지나는 부피가 view 하나에라도 보일 수 있는가다. 구를 빛 방향으로 받는
+// 거리만큼 민 부피의 상자로 본다.
+bool MayShowObjectShadow(const RenderLightDesc& sun, const Vec3d& center, double radius,
+                         const ShadowSettings& settings,
+                         Span<const RenderViewResult> views) noexcept {
+    // 받는 거리는 물체의 앞끝에서 잰다. direction은 광원 쪽이다.
+    const Vec3d end =
+        center -
+        sun.direction * math::Max(ObjectShadowCastDistance(radius, settings) - radius, 0.0);
+    const Vec3d extent(radius, radius, radius);
+    const Vec3d low(math::Min(center.x, end.x), math::Min(center.y, end.y),
+                    math::Min(center.z, end.z));
+    const Vec3d high(math::Max(center.x, end.x), math::Max(center.y, end.y),
+                     math::Max(center.z, end.z));
+    for (const RenderViewResult& view : views) {
+        const Vec3d& camera = view.view.cameraLocation;
+        const Box<double> box(low - extent - camera, high + extent - camera);
+        if (Overlap(view.view.frustum, box) == QueryResult::Hit) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 큰 것부터 limit개만 남기며 넣는다. 밀려난 후보 수를 dropped에 더한다.
+Result<void> KeepLargest(Array<ShadowCandidate>& kept, const ShadowCandidate& candidate,
+                         usize limit, uint32& dropped) noexcept {
+    if (kept.Size() >= limit) {
+        ++dropped;
+        if (limit == 0 || !IsLargerShadowCandidate(candidate, kept[limit - 1])) {
+            return Result<void>::Success();
+        }
+
+        (void)kept.TryPopBack();
+    }
+
+    if (auto pushed = kept.TryPushBack(candidate); !pushed) {
+        return pushed;
+    }
+
+    for (usize at = kept.Size() - 1; at > 0 && IsLargerShadowCandidate(candidate, kept[at - 1]);
+         --at) {
+        kept[at] = kept[at - 1];
+        kept[at - 1] = candidate;
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 } // namespace renderer_object_shadows_cpp
@@ -64,7 +116,9 @@ Result<void> Renderer::AddObjectShadows(const RenderScene& scene, usize firstVie
         }
     }
 
+    // 화면에서 큰 것부터 상한까지다. 그림자가 화면에 닿지 않는 물체는 상한을 쓰지 않는다.
     Array<ShadowCandidate> objects(*allocator_);
+    uint32 dropped = 0;
     for (uint32 row = 0; row < scene.RowCount(); ++row) {
         if (!scene.IsRowAlive(row) || (scene.Flags(row) & RenderInstanceCastShadow) == 0) {
             continue;
@@ -89,27 +143,35 @@ Result<void> Renderer::AddObjectShadows(const RenderScene& scene, usize firstVie
                                                                      bounds.sphereRadius));
         }
 
-        if (auto pushed = objects.TryPushBack(ShadowCandidate{row, radius}); !pushed) {
-            return pushed;
+        if (ComputeObjectShadowResolution(radius, sun.shadowResolutionScale, shadowSettings_)
+                    .innerResolution == 0 ||
+            !MayShowObjectShadow(sun, bounds.origin, bounds.sphereRadius, shadowSettings_, views)) {
+            continue;
+        }
+
+        if (auto kept = KeepLargest(objects, ShadowCandidate{row, radius},
+                                    shadowSettings_.maxObjects, dropped);
+            !kept) {
+            return kept;
         }
     }
 
-    // 화면에서 큰 것부터 상한까지다.
-    objects.Sort(IsLargerShadowCandidate);
-    const bool isScreenGroup = shadows_.groups.IsEmpty();
+    // 화면 view 묶음만 센다.
+    shadows_.droppedObjects += shadows_.groups.IsEmpty() ? dropped : 0u;
+    // CSM이 없는 view(직교, cascade 0)의 물체는 거리와 상관없이 정적 그림자를 따로 받는다.
+    const auto hasCascade = [&](usize viewIndex) noexcept {
+        for (const ShadowViewSetup& setup : shadows_.views) {
+            if (setup.kind == ShadowViewKind::Cascade && setup.viewIndex == viewIndex) {
+                return true;
+            }
+        }
+
+        return false;
+    };
     uint32 made = 0;
     for (const ShadowCandidate& object : objects) {
         const LocalShadowResolution resolution = ComputeObjectShadowResolution(
             object.screenRadius, sun.shadowResolutionScale, shadowSettings_);
-        if (resolution.innerResolution == 0) {
-            continue;
-        }
-
-        if (made >= shadowSettings_.maxObjects) {
-            shadows_.droppedObjects += isScreenGroup ? 1u : 0u;
-            continue;
-        }
-
         const uint32 flags = scene.Flags(object.row);
         const BoxSphereBounds<double>& bounds = scene.WorldBounds(object.row);
         const uint32 number = made++;
@@ -123,13 +185,16 @@ Result<void> Renderer::AddObjectShadows(const RenderScene& scene, usize firstVie
 
         // 물체가 받는 정적 그림자(UE preshadow)다. CSM 안에서는 정적 물체가 CSM에 있다.
         bool needsPreshadow = false;
-        for (const RenderViewResult& view : views) {
+        for (usize index = 0; index < viewCount; ++index) {
+            const RenderViewResult& view = views[index];
             needsPreshadow =
                 needsPreshadow ||
                 (maskedView != nullptr && view.readsStaticShadows &&
                  (flags & RenderInstanceBakedOccluder) == 0 &&
                  IsInstanceVisible(bounds, flags, scene.DrawDistance(object.row), view.view) &&
-                 NeedsPreshadow(view.view, fade, bounds.origin, bounds.sphereRadius));
+                 NeedsPreshadow(view.view,
+                                hasCascade(firstView + index) ? fade : ShadowDistanceFade{},
+                                bounds.origin, bounds.sphereRadius));
         }
 
         const LocalShadowResolution received = ComputeObjectShadowResolution(
@@ -152,39 +217,58 @@ Result<void> Renderer::AddObjectShadows(const RenderScene& scene, usize firstVie
     return Result<void>::Success();
 }
 
-bool Renderer::HasUnmaskedReceiver(const RenderScene& scene, const RenderLightDesc& light,
-                                   Span<const RenderViewResult> views) const noexcept {
-    using namespace renderer_object_shadows_cpp;
-    // 지형은 아직 구운 그림자를 읽지 않는다(RS7e5).
-    if (scene.Terrains().LiveCount() > 0) {
+bool UnmaskedReceivers::MayReceive(const RenderLightDesc& light) const noexcept {
+    if (isEverywhere || (hasVolumetricFog && light.castVolumetricShadow)) {
         return true;
     }
 
-    for (const RenderViewResult& view : views) {
-        const bool fogReceives = view.volumetricFog.enabled && light.castVolumetricShadow;
-        const bool voxelsReceive =
-            ResolveIndirectLightingMethods(view.view.post, indirectLightingCaps_).gi ==
-            DynamicGiMethod::VoxelConeTracing;
-        if (fogReceives || voxelsReceive || !view.heterogeneousVolumes.volumes.IsEmpty()) {
-            return true;
-        }
-    }
-
-    for (uint32 row = 0; row < scene.RowCount(); ++row) {
-        if (!scene.IsRowAlive(row) || (scene.Flags(row) & RenderInstanceVisible) == 0 ||
-            ReadsMaskEverywhere(scene, row)) {
-            continue;
-        }
-
-        const BoxSphereBounds<double>& bounds = scene.WorldBounds(row);
-        const double reach = light.attenuationRadius + bounds.sphereRadius;
-        const Vec3d offset = bounds.origin - light.position;
+    for (const Vec4d& sphere : spheres) {
+        const double reach = light.attenuationRadius + sphere.w;
+        const Vec3d offset = sphere.Xyz() - light.position;
         if (Dot(offset, offset) <= reach * reach) {
             return true;
         }
     }
 
     return false;
+}
+
+Result<void> Renderer::CollectUnmaskedReceivers(const RenderScene& scene,
+                                                Span<const RenderViewResult> views,
+                                                UnmaskedReceivers& receivers) const noexcept {
+    using namespace renderer_object_shadows_cpp;
+    // 지형은 아직 구운 그림자를 읽지 않는다(RS7e5).
+    receivers.isEverywhere = scene.Terrains().LiveCount() > 0;
+    for (const RenderViewResult& view : views) {
+        const bool voxelsReceive =
+            ResolveIndirectLightingMethods(view.view.post, indirectLightingCaps_).gi ==
+            DynamicGiMethod::VoxelConeTracing;
+        receivers.isEverywhere =
+            receivers.isEverywhere || voxelsReceive || !view.heterogeneousVolumes.volumes.IsEmpty();
+        receivers.hasVolumetricFog = receivers.hasVolumetricFog || view.volumetricFog.enabled;
+    }
+
+    if (receivers.isEverywhere) {
+        return Result<void>::Success();
+    }
+
+    // 두 view에 보이는 물체는 두 번 들어간다. 답은 같다.
+    for (const RenderViewResult& view : views) {
+        for (const uint32 row : view.visibleRows) {
+            if (ReadsMaskEverywhere(scene, row)) {
+                continue;
+            }
+
+            const BoxSphereBounds<double>& bounds = scene.WorldBounds(row);
+            const Vec4d sphere(bounds.origin.x, bounds.origin.y, bounds.origin.z,
+                               bounds.sphereRadius);
+            if (auto pushed = receivers.spheres.TryPushBack(sphere); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks::render

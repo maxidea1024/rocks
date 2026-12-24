@@ -497,6 +497,83 @@ TEST(ObjectShadow_PreshadowBeyondCascades) {
     CHECK(bench.SunCell(0, 8).x == 2.0f && shadows.droppedObjects == 1);
 }
 
+// 광원의 cascade 수가 0이면 거리가 있어도 CSM이 없다. 물체는 가까이 있어도 정적 그림자를 따로
+// 받는다.
+TEST(ObjectShadow_PreshadowWithoutCascades) {
+    ShadowBench bench;
+    REQUIRE(bench.surface.ready);
+    bench.renderer.SetStaticShadowCaps(render::StaticShadowCaps{true, false});
+    MakeStationary(bench.sun);
+    bench.sun.dynamicShadowDistance = 6000.0;
+    bench.sun.dynamicShadowCascades = 0;
+    REQUIRE(bench.Start({0, BakedStatic, 0}));
+    CHECK(bench.ViewCount(ShadowViewKind::Cascade) == 0);
+    CHECK(bench.ViewCount(ShadowViewKind::Object) == 2);
+    CHECK(bench.ViewCount(ShadowViewKind::Object, render::ShadowCasterSet::Baked) == 2);
+    CHECK(bench.SunCell(0, 8).x == 4.0f);
+}
+
+// 그림자가 화면에 닿지 않는 물체는 더 가까워도 상한을 쓰지 않는다. 빛 방향으로 화면을 지나면
+// 카메라 뒤의 물체도 그림자를 만든다.
+TEST(ObjectShadow_CapCountsVisibleShadows) {
+    for (const bool towardsView : {false, true}) {
+        ShadowBench bench;
+        REQUIRE(bench.surface.ready);
+        render::RendererSystemSettings settings;
+        settings.shadows.maxObjects = 1;
+        bench.renderer.SetSystemSettings(settings);
+        bench.positions[0] = Vec3d(-400.0, 0.0, 0.0);
+        if (towardsView) {
+            // direction은 광원 쪽이다. 빛이 +X로 나아간다.
+            bench.sun.direction = Vec3d(-1.0, 0.0, 0.0);
+            bench.sun.tangent = Vec3d(0.0, 1.0, 0.0);
+        }
+
+        REQUIRE(bench.Start(
+            {render::RenderInstanceCastInsetShadow, render::RenderInstanceCastInsetShadow, 0}));
+        const render::ShadowFrame& shadows = bench.renderer.Shadows();
+        REQUIRE(bench.ViewCount(ShadowViewKind::Object) == 1);
+        for (const ShadowViewSetup& setup : shadows.views) {
+            CHECK(setup.kind != ShadowViewKind::Object ||
+                  setup.casterRow == (towardsView ? 0u : 1u));
+        }
+
+        CHECK(shadows.droppedObjects == (towardsView ? 1u : 0u));
+    }
+}
+
+// atlas가 모자라 먼 cascade를 빼면 남은 cascade의 끝에서 구운 값으로 넘어간다.
+TEST(ObjectShadow_DroppedCascadesFallBackToMask) {
+    ShadowBench bench;
+    REQUIRE(bench.surface.ready);
+    bench.renderer.SetStaticShadowCaps(render::StaticShadowCaps{true, false});
+    render::RendererSystemSettings settings;
+    settings.shadows.atlasMaxSize = render::ShadowAtlasMinSize;
+    // 단마다 atlas를 가득 채우는 크기까지만 내릴 수 있다.
+    settings.shadows.minResolution = render::ShadowAtlasMinSize - 2 * render::ShadowBorder;
+    bench.renderer.SetSystemSettings(settings);
+    MakeStationary(bench.sun);
+    bench.sun.dynamicShadowDistance = 6000.0;
+    bench.sun.insetShadowsForMovableObjects = false;
+    REQUIRE(bench.Start({0, BakedStatic, 0}));
+    const render::ShadowFrame& shadows = bench.renderer.Shadows();
+    double end = 0.0;
+    uint32 placed = 0;
+    for (const ShadowViewSetup& setup : shadows.views) {
+        if (setup.kind == ShadowViewKind::Cascade && setup.placed) {
+            ++placed;
+            end = math::Max(end, setup.cascade.splitFar);
+        }
+    }
+
+    REQUIRE(placed == 1 && bench.ViewCount(ShadowViewKind::Cascade) > 1);
+    REQUIRE(end < bench.sun.dynamicShadowDistance);
+    const render::ShadowDistanceFade fade = render::MakeShadowDistanceFade(
+        end, static_cast<double>(bench.sun.shadowDistanceFadeoutFraction));
+    CHECK(bench.SunCell(0, 7).x == static_cast<float>(fade.scale) &&
+          bench.SunCell(0, 7).y == static_cast<float>(fade.offset));
+}
+
 // mask를 읽지 않는 view는 물체별 그림자를 받지 않고 그 물체를 자기 CSM에 그린다.
 TEST(ObjectShadow_StationaryObjectsArePerView) {
     ShadowBench bench;
@@ -547,6 +624,20 @@ TEST(ObjectShadow_LocalSplitsBakedCasters) {
         CHECK(bench.SunCell(0, SpotData + 6).y == 1.0f);
         CHECK(hasStaticCasters(bench, 0) == !isLightmapped);
     }
+
+    // 화면에 보이지 않는 물체는 받는 쪽이 아니다(드리우는 쪽으로는 센다).
+    ShadowBench hidden;
+    REQUIRE(hidden.surface.ready);
+    hidden.renderer.SetStaticShadowCaps(render::StaticShadowCaps{true, false});
+    for (Vec3d& position : hidden.positions) {
+        position.x = -1000.0;
+    }
+
+    hidden.spot.position.x = 0.0;
+    MakeStationary(hidden.spot);
+    REQUIRE(hidden.Start({0, BakedStatic, 0}));
+    CHECK(hidden.ViewCount(ShadowViewKind::Spot, render::ShadowCasterSet::Unbaked) == 1);
+    CHECK(hidden.ViewCount(ShadowViewKind::Spot, render::ShadowCasterSet::Baked) == 0);
 
     // mask를 읽지 않는 view가 함께 있으면 두 타일이 모두 있어야 한다.
     ShadowBench both;

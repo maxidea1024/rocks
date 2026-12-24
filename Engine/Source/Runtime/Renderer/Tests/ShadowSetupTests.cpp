@@ -528,6 +528,21 @@ TEST(ShadowSetup_AtlasPacking) {
               views[index].tileResolution < 1024);
     }
 
+    // spot 하나의 두 타일(이동 물체, 구운 물체)도 함께 뺀다. 하나로 센다.
+    constexpr uint32 FullTile = render::ShadowAtlasMinSize;
+    Array<ShadowViewSetup> split(Allocator_());
+    for (const uint32 row : {1u, 2u, 2u}) {
+        REQUIRE(split.TryPushBack(render::MakeSpotShadow(LocalLight(render::RenderLightKind::Spot),
+                                                         row, FullTile - 2 * render::ShadowBorder,
+                                                         1.0f, settings)));
+    }
+
+    split[2].casters = render::ShadowCasterSet::Baked;
+    auto dropped = render::PackShadowAtlas(Allocator_(), split.View(), FullTile, FullTile);
+    REQUIRE(dropped);
+    CHECK(dropped.Value().dropped == 1 && dropped.Value().demoted == 0);
+    CHECK(split[0].placed && !split[1].placed && !split[2].placed);
+
     // 넉넉하면 최소 크기(1024) atlas다.
     Array<ShadowViewSetup> one(Allocator_());
     REQUIRE(one.TryPushBack(

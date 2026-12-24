@@ -62,6 +62,9 @@ inline constexpr uint32 ForwardLightStaticShadowShift = 3;
 // 구운 물체만 그린 그림자 view가 동적 그림자 view 바로 뒤에 같은 수만큼 있다(local만 — 30.6.6절
 // RS7e2c). 구운 mask가 없는 화소가 읽는다. 렌더러가 그림자 view를 붙일 때 켠다.
 inline constexpr uint32 ForwardLightFlagStaticCasters = 1u << 7;
+// 그림자가 구운 mask뿐이다(동적 그림자 없음 — UE ShadowedBits 1). contact shadow를 추적하지 않는다.
+// 렌더러가 그림자 view를 붙일 때 켠다.
+inline constexpr uint32 ForwardLightFlagMaskOnly = 1u << 8;
 // CPU 참조 판정의 상대 여유다(GPU float 경계 차이 — 24.4절).
 inline constexpr double LightGridReferenceMargin = 1.0 / 65536.0;
 // 역반경의 반경 하한이다(UE 1/max(1e-5, R)).

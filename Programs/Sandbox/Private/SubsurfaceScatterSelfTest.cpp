@@ -1,5 +1,6 @@
 #include "SubsurfaceScatterSelfTest.h"
 
+#include "GBufferDTestDesc.h"
 #include "SandboxShaders.h"
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
@@ -439,7 +440,7 @@ bool RunScatterGraph(ScatterRig& rig, const ScatterScene& scene,
                                      pixels * sizeof(float))),
         rig.Create(SampledDesc(size, graphics::PixelFormat::RGBA8Unorm),
                    Span<const uint8>(scene.gbufferB.Data(), pixels * 4)),
-        rig.Create(SampledDesc(size, graphics::PixelFormat::RGBA8Unorm),
+        rig.Create(sandbox::GBufferDTestDesc(SampledDesc(size, graphics::PixelFormat::RGBA8Unorm)),
                    Span<const uint8>(scene.gbufferD.Data(), pixels * 4)),
         rig.Create(SampledDesc(IntVec2(static_cast<int32>(render::SubsurfaceAtlasRowValues / 4),
                                        static_cast<int32>(render::SubsurfaceAtlasMinRowCount)),
@@ -1188,7 +1189,7 @@ bool RunBurleyGraph(ScatterRig& rig, const ScatterScene& scene, const Array<uint
                                      pixels * sizeof(float))),
         rig.Create(SampledDesc(size, graphics::PixelFormat::RGBA8Unorm),
                    Span<const uint8>(scene.gbufferB.Data(), pixels * 4)),
-        rig.Create(SampledDesc(size, graphics::PixelFormat::RGBA8Unorm),
+        rig.Create(sandbox::GBufferDTestDesc(SampledDesc(size, graphics::PixelFormat::RGBA8Unorm)),
                    Span<const uint8>(scene.gbufferD.Data(), pixels * 4)),
         rig.Create(SampledDesc(IntVec2(static_cast<int32>(render::SubsurfaceAtlasRowValues / 4),
                                        static_cast<int32>(render::SubsurfaceAtlasMinRowCount)),

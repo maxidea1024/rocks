@@ -185,6 +185,8 @@ static const uint ForwardLightStaticShadowShift = 3u;
 static const uint ForwardLightStaticShadowMask = 0xFu;
 // 구운 물체만 그린 그림자 view가 동적 그림자 view 뒤에 같은 수만큼 있는 local 광원이다(30.6.6절 RS7e2c).
 static const uint ForwardLightFlagStaticCasters = 128u;
+// 그림자가 구운 mask뿐인 광원이다(UE ShadowedBits 1).
+static const uint ForwardLightFlagMaskOnly = 256u;
 // UE ApproximateHG(ShadingModels.ush:568–577)의 등방 위상 정규화 값과 분모 하한이다.
 static const float ApproximateHgIsotropicPhase = 0.5;
 static const float ApproximateHgMinDenominator = 1e-5;
@@ -212,6 +214,8 @@ struct ForwardLight {
     float diffuseScale;
     // 동적 그림자 광원인가(UE ShadowedBits — 아니면 그림자 항이 표면 AO다, 30.4절 개정 121)다.
     bool castsShadows;
+    // 동적 그림자를 드리운다(UE ShadowedBits > 1 — 구운 mask뿐인 광원은 거짓).
+    bool castsDynamicShadows;
     // profile 투과 광원인가(UE Transmission() — 그림자 광원만, 32.6.19절)다.
     bool transmission;
     // 그림자(26.7절): 첫 그림자 view 데이터의 광원 데이터 안 float4 위치·그림자 view 수(0이면 그림자
@@ -290,6 +294,7 @@ ForwardLight LoadForwardLight(uint index) {
     // 정수 값 float 표지다(bit 0 그림자, bit 1 투과 — 32.6.19절).
     const uint flags = (uint)(d5.z + 0.5);
     light.castsShadows = (flags & ForwardLightFlagShadows) != 0u;
+    light.castsDynamicShadows = light.castsShadows && (flags & ForwardLightFlagMaskOnly) == 0u;
     light.transmission = (flags & ForwardLightFlagTransmission) != 0u;
     const uint staticShadowBits = (flags >> ForwardLightStaticShadowShift) & ForwardLightStaticShadowMask;
     light.usesStaticShadow = staticShadowBits != 0u;
@@ -1674,8 +1679,9 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
     // contact shadow는 SurfaceShadow·TransmissionShadow에만 곱한다(UE ApplyContactShadowWithShadowTerms — 34.2절 RS10e).
     const float contactOcclusion =
         ContactShadowOcclusion(light.contactShadowLength, light.contactShadowCastingIntensity,
-                               light.contactShadowNonCastingIntensity, light.contactShadowEligible, light.castsShadows,
-                               shading.shadingModel, shading.opacity, P, normalize(toLight), viewDepth, svPosition);
+                               light.contactShadowNonCastingIntensity, light.contactShadowEligible,
+                               light.castsDynamicShadows, shading.shadingModel, shading.opacity, P, normalize(toLight),
+                               viewDepth, svPosition);
     shadow.x *= 1.0 - contactOcclusion;
     transmissionShadow *= 1.0 - contactOcclusion;
 #endif

@@ -279,23 +279,27 @@ uint32 ComputeCsmCascades(const RenderView& view, const RenderLightDesc& light,
     return count;
 }
 
+ShadowDistanceFade MakeShadowDistanceFade(double farDistance, double fadeoutFraction) noexcept {
+    constexpr double MinFadeLength = 1.0e-4;
+    const double nearDistance = farDistance - farDistance * fadeoutFraction;
+    ShadowDistanceFade fade;
+    fade.scale = 1.0 / math::Max(farDistance - nearDistance, MinFadeLength);
+    fade.offset = -nearDistance * fade.scale;
+    return fade;
+}
+
 ShadowDistanceFade ComputeShadowDistanceFade(const RenderLightDesc& light,
                                              const ShadowSettings& settings) noexcept {
     // UE GetDirectionalLightDistanceFadeParameters(DirectionalLightComponent.cpp:510–531)·
     // GetCSMMaxDistance(:701–713). far cascade 거리·r.Shadow.FarShadowDistanceOverride는 Rocks에
     // far cascade가 없어 넣지 않고 r.Shadow.CSMShadowDistanceFadeoutMultiplier는 UE 기본 1이다.
-    constexpr double MinFadeLength = 1.0e-4;
     const double farDistance =
         settings.csmMaxCascades == 0
             ? 0.0
             : light.dynamicShadowDistance *
                   Clamp(static_cast<double>(settings.distanceScale), 0.0, 2.0);
-    const double nearDistance =
-        farDistance - farDistance * static_cast<double>(light.shadowDistanceFadeoutFraction);
-    ShadowDistanceFade fade;
-    fade.scale = 1.0 / math::Max(farDistance - nearDistance, MinFadeLength);
-    fade.offset = -nearDistance * fade.scale;
-    return fade;
+    return MakeShadowDistanceFade(farDistance,
+                                  static_cast<double>(light.shadowDistanceFadeoutFraction));
 }
 
 ShadowViewSetup MakeCascadeShadow(const RenderLightDesc& light, uint32 lightRow, uint32 viewIndex,
@@ -512,14 +516,17 @@ bool NeedsPreshadow(const RenderView& view, const ShadowDistanceFade& fade, cons
     return (center - view.cameraLocation).Length() > fadeStart - Margin - radius;
 }
 
+double ObjectShadowCastDistance(double radius, const ShadowSettings& settings) noexcept {
+    return math::Max(radius * static_cast<double>(settings.objectCastDistanceScale),
+                     static_cast<double>(settings.objectCastDistanceMin));
+}
+
 ObjectShadowFade ComputeObjectShadowFade(double radius, const ShadowSettings& settings) noexcept {
     // UE SetupPerObjectProjection(ShadowSetup.cpp:952–999)·MaxDistanceToCastInLightW. 물체 깊이는
     // [−R, R]이고 받는 끝은 −R + 거리다.
     constexpr double MinFadeLength = 1.0e-6;
     const double range = 2.0 * radius;
-    const double distance =
-        math::Max(radius * static_cast<double>(settings.objectCastDistanceScale),
-                  static_cast<double>(settings.objectCastDistanceMin));
+    const double distance = ObjectShadowCastDistance(radius, settings);
     ObjectShadowFade fade;
     if (!(range > 0.0)) {
         return fade;
@@ -827,10 +834,12 @@ Result<ShadowAtlasStats> PackShadowAtlas(Allocator& allocator, Span<ShadowViewSe
     }
 
     const uint32 limit = MaxU(maxSize, ShadowAtlasMinSize);
-    // 같은 point 광원의 면은 함께 강등·생략한다.
+    // 같은 local 광원의 view(point의 면들, 구운 물체를 나눠 그린 타일들)는 함께 강등·생략한다.
+    // 하나만 빠지면 그 광원의 그림자가 일부 물체에서만 없어진다.
     const auto sameGroup = [&](usize left, usize right) noexcept {
-        return views[left].kind == ShadowViewKind::PointFace &&
-               views[right].kind == ShadowViewKind::PointFace &&
+        return views[left].kind == views[right].kind &&
+               (views[left].kind == ShadowViewKind::PointFace ||
+                views[left].kind == ShadowViewKind::Spot) &&
                views[left].lightRow == views[right].lightRow;
     };
 

@@ -83,6 +83,8 @@ class WorkerScheduler;
 
 namespace rocks::render {
 
+struct UnmaskedReceivers;
+
 // 실시간 sky light capture 구름 face 하나다(Docs/Design/Renderer 44.5f절 VC6d1 — UE
 // ReflectionEnvironmentRealTimeCapture.cpp:627–681). capture 위치·90°·near 5 cm·저해상도 view와 그
 // View 상수, 추적 상수(반사 표본 수, 직접 배치 좌표, 추적 안 height fog, 발광 상한 64512, 공중 원근
@@ -1051,10 +1053,11 @@ private:
     Result<void> AddLocalShadow(const RenderLightDesc& light, uint32 lightRow,
                                 const LocalShadowResolution& resolution, usize firstView,
                                 bool isSplit, bool needsBaked) noexcept;
-    // 구운 mask를 읽지 않는 화소가 light의 범위 안에 있을 수 있는가다(움직이는 물체, 라이트맵 없는
-    // 물체, 투명, 물, 지형, 볼륨).
-    bool HasUnmaskedReceiver(const RenderScene& scene, const RenderLightDesc& light,
-                             Span<const RenderViewResult> views) const noexcept;
+    // views에서 구운 mask를 읽지 않는 화소를 낼 수 있는 것들(움직이는 물체, 라이트맵 없는 물체,
+    // 투명, 물, 지형, 볼륨)을 모은다. 오류: 할당 실패.
+    Result<void> CollectUnmaskedReceivers(const RenderScene& scene,
+                                          Span<const RenderViewResult> views,
+                                          UnmaskedReceivers& receivers) const noexcept;
     // 물체별 반투명 그림자 목록·atlas 배치를 만든다(52.12절 TLV6c1 —
     // RendererTranslucentShadows.cpp, BuildShadows 뒤).
     Result<void> BuildTranslucentShadows(const RenderScene& scene,

@@ -310,6 +310,10 @@ struct ShadowDistanceFade {
     double offset = 0.0;
 };
 
+// farDistance에서 다 사라지고 그 앞 farDistance × fadeoutFraction부터 옅어지는 fade다.
+ROCKS_RENDERER_API ShadowDistanceFade MakeShadowDistanceFade(double farDistance,
+                                                             double fadeoutFraction) noexcept;
+
 // far = dynamicShadowDistance × clamp(distanceScale, 0, 2)(settings.csmMaxCascades가 0이면 0 —
 // UE GetCSMMaxDistance, Rocks에는 far cascade가 없다), near = far − far ×
 // shadowDistanceFadeoutFraction, scale = 1 ÷ max(far − near, 1e-4), offset = −near × scale이다.
@@ -372,7 +376,8 @@ ComputeObjectShadowResolution(double screenRadius, float resolutionScale,
                               const ShadowSettings& settings, float factor = 1.0f) noexcept;
 
 // 물체가 view에서 CSM이 다 그리는 거리 밖에 있어 정적 그림자를 따로 받아야 하는가다(30.6.6절
-// RS7e2c — UE ShadowSetup.cpp의 preshadow 조건). fade는 그 view의 ComputeShadowDistanceFade이다.
+// RS7e2c — UE ShadowSetup.cpp의 preshadow 조건). fade는 그 view의 ComputeShadowDistanceFade이고,
+// 그 view에 cascade가 없으면 기본값(거리 0)이라 늘 참이다.
 ROCKS_RENDERER_API bool NeedsPreshadow(const RenderView& view, const ShadowDistanceFade& fade,
                                        const Vec3d& center, double radius) noexcept;
 
@@ -393,6 +398,10 @@ struct ObjectShadowFade {
     double start = 0.0;
     double inverseLength = 0.0;
 };
+
+// 물체별 그림자를 받는 거리다(cm — 물체의 앞끝에서 잰다, UE GetMaxDistanceToCastInLightW).
+ROCKS_RENDERER_API double ObjectShadowCastDistance(double radius,
+                                                   const ShadowSettings& settings) noexcept;
 
 ROCKS_RENDERER_API ObjectShadowFade
 ComputeObjectShadowFade(double radius, const ShadowSettings& settings) noexcept;
