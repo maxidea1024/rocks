@@ -170,6 +170,14 @@ public:
     // — UE bIsPaused). 낡은 handle·끝난 재생은 거짓이다.
     bool IsPlaybackPaused(PlaybackHandle handle) const noexcept;
 
+    // 재생 중인 소리의 감쇠를 바꾼다(UE UAudioComponent::AdjustAttenuation — 3.63.5절). 빈 참조면
+    // 사운드의 감쇠로 돌아간다. 2D 재생과 감쇠 없이 시작한 재생은 바꾸지 않고, 돌아갈 감쇠가
+    // 사운드에 없으면 지금 값을 그대로 쓴다. 공간화 방법(Panning·Plugin)은 다음에 voice를 얻을 때
+    // 바뀐다. 낡은 handle은 아무 일도 하지 않는다. 오류: 무효 handle·범위 밖 값은 InvalidArgument,
+    // 할당 실패.
+    Result<void> SetPlaybackAttenuation(PlaybackHandle handle,
+                                        SoundAttenuationRef attenuation) noexcept;
+
     // handle이 지금 그 scene 소유의 살아 있는 재생인지다(World 쪽 Stop·SetParameter·Status가 다른
     // World·엔진 소유 재생을 건드리지 않게 확인한다).
     bool IsPlaybackInScene(PlaybackHandle handle, AudioSceneId scene) const noexcept;
@@ -904,6 +912,18 @@ public:
     // 오류: SoundSource가 아닌 에셋 TypeMismatch, PrepareAudioData·MakePlayable의 오류.
     Result<SoundSourceRef> MakeLoadedPlayable(AssetManager& assets, const AssetLease& lease,
                                               Allocator& allocator) noexcept;
+    // 엔진 오디오의 allocator에 만든다(제어 쪽이 마지막 참조를 놓아도 안전하다).
+    Result<SoundSourceRef> MakeLoadedPlayable(AssetManager& assets,
+                                              const AssetLease& lease) noexcept;
+    // 로드한 감쇠 설정·사운드 분류·동시 발음 그룹 에셋의 재생 값이다(3.63.5절). 닿는 버스 효과의
+    // 임펄스 응답도 준비한다. 오류: 다른 형식의 에셋 TypeMismatch, PrepareAudioData와 스냅숏의
+    // 오류.
+    Result<SoundAttenuationRef> MakeLoadedAttenuation(AssetManager& assets,
+                                                      const AssetLease& lease) noexcept;
+    Result<SoundCategoryChainRef> MakeLoadedCategory(AssetManager& assets,
+                                                     const AssetLease& lease) noexcept;
+    Result<SoundConcurrencyEntry> MakeLoadedConcurrency(AssetManager& assets,
+                                                        const AssetLease& lease) noexcept;
 
     // 로딩 동작의 청크 1 후크를 건다(3.46.5·3.46.10절 — LoadCookedClip이 부르고, 쿠킹 데이터를
     // 다른 길로 올린 호스트도 부를 수 있다). categoryLoading은 분류 사슬의 로딩 동작이다(3.12절 —
@@ -1061,6 +1081,11 @@ private:
                                 const AssetLease& lease) noexcept;
     // 에셋 하나의 오디오 데이터를 올린다(PrepareAudioData — 형식이 다르면 할 일 없음).
     Result<void> PrepareLoadedAsset(AssetManager& assets, const AssetLease& lease) noexcept;
+    // lease의 대표 에셋이 Asset이면 준비한 뒤 make(asset, registry, access)의 값을 준다
+    // (AudioDataPreparation.cpp 안에서만 쓴다).
+    template <class Asset, class Value, class Make>
+    Result<Value> MakeLoadedValue(AssetManager& assets, const AssetLease& lease,
+                                  Make make) noexcept;
     Result<void> StartControl() noexcept;
     Result<PlaybackHandle> Accept(const SoundSourceRef& sound, PlayOptions& options,
                                   AudioSceneId scene, const Placement& placement) noexcept;

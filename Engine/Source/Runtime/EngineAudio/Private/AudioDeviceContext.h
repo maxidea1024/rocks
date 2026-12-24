@@ -353,6 +353,8 @@ private:
         Vec3d position;
         Quatd rotation = Quatd::Identity();
         AudioEmitterId emitter;
+        // 재생 단위 감쇠다(없으면 사운드 것 — AttenuationOf로 읽는다, 3.63.5절).
+        SoundAttenuationRef attenuation;
         // 고정 위치·emitter 재생이면서 감쇠 스냅숏이 있으면 묶음마다 공간 값을 다시 계산한다.
         bool spatialized = false;
         SpatialParams spatial;
@@ -819,6 +821,9 @@ private:
     // 장면 일시정지(AudioPause.cpp — 3.44절): scene 전환을 재생·분리 voice에 반영한다.
     void UpdatePause(ControlBatch& batch, uint64 now) noexcept;
     // 재생별 일시정지 명령(3.58.2절)이다.
+    // 재생이 쓰는 감쇠다(없으면 nullptr — spatialized 재생은 언제나 있다).
+    static const SoundAttenuation* AttenuationOf(const Record& record) noexcept;
+    void ApplySetPlaybackAttenuation(ControlCommand& command, uint64 now) noexcept;
     void ApplySetPlaybackPaused(const ControlCommand& command, ControlBatch& batch,
                                 uint64 now) noexcept;
     // 원인 둘을 바꾸고 실효값이 바뀌면 PauseRecord·ResumeRecord를 부른다.

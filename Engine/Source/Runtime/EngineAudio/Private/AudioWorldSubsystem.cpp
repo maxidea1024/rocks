@@ -162,7 +162,10 @@ Result<ObjectHandle> AudioWorldSubsystem::SpawnSoundAttached(ObjectHandle attach
         component, [&](AudioComponent& audio) noexcept -> Result<void> {
             audio.autoActivate = false;
             audio.autoDestroy = true;
-            audio.SetSound(sound);
+            if (auto set = audio.SetSound(sound); !set) {
+                return set;
+            }
+
             audio.SetMobility(ComponentMobility::Movable);
             if (auto attached = audio.AttachTo(attachTo); !attached) {
                 return attached;
@@ -219,6 +222,16 @@ Result<void> AudioWorldSubsystem::SetPlaybackPaused(PlaybackHandle handle, bool 
 bool AudioWorldSubsystem::IsPlaybackPaused(PlaybackHandle handle) const noexcept {
     return engine_ != nullptr && engine_->IsPlaybackInScene(handle, scene_) &&
            engine_->IsPlaybackPaused(handle);
+}
+
+Result<void> AudioWorldSubsystem::SetPlaybackAttenuation(PlaybackHandle handle,
+                                                         SoundAttenuationRef attenuation) noexcept {
+    if (engine_ == nullptr || !engine_->IsPlaybackInScene(handle, scene_)) {
+        return handle.IsValid() ? Result<void>::Success()
+                                : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return engine_->SetPlaybackAttenuation(handle, Move(attenuation));
 }
 
 Result<void> AudioWorldSubsystem::SetBusSend(PlaybackHandle handle, const MixBusRef& bus,

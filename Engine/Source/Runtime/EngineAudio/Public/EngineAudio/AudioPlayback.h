@@ -197,6 +197,9 @@ struct PlayOptions {
     // 사운드 분류 대신 쓸 분류 사슬이다(UE UAudioComponent::SoundClassOverride — 3.43.1절).
     // 비었으면 사운드 것, 그것도 없으면 엔진 기본 분류(SetDefaultCategory)다.
     SoundCategoryChainRef category;
+    // 사운드의 감쇠 대신 쓸 감쇠다(UE PlaySoundAtLocation의 AttenuationSettings — 3.63.5절). 감쇠가
+    // 없는 사운드도 이 값으로 공간에 놓인다. 2D 재생은 쓰지 않는다. 범위 밖은 InvalidArgument다.
+    SoundAttenuationRef attenuation;
     // 분류 값과 OR한다(UE bAlwaysPlay·bIsUISound — 3.43.4절).
     bool alwaysPlay = false;
     bool isUiSound = false;

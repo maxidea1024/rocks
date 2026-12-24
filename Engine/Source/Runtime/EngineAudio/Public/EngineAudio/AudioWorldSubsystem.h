@@ -99,6 +99,9 @@ public:
     // 전체는 SetPaused다.
     Result<void> SetPlaybackPaused(PlaybackHandle handle, bool paused) noexcept;
     bool IsPlaybackPaused(PlaybackHandle handle) const noexcept;
+    // 이 World 재생의 감쇠를 바꾼다(AudioEngineSubsystem::SetPlaybackAttenuation — 3.63.5절).
+    Result<void> SetPlaybackAttenuation(PlaybackHandle handle,
+                                        SoundAttenuationRef attenuation) noexcept;
     // 이 World 재생의 버스 send다(AudioEngineSubsystem::SetBusSend — 3.45.9절).
     Result<void> SetBusSend(PlaybackHandle handle, const MixBusRef& bus, float level) noexcept;
     // 이 World 재생의 신호 버스 send다(AudioEngineSubsystem::SetSignalBusSend — 3.54.4절).

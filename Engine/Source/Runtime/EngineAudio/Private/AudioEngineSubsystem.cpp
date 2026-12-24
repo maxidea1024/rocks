@@ -1002,10 +1002,9 @@ void AudioEngineSubsystem::FlushDeferredOcclusionAnswers() noexcept {
 void AudioEngineSubsystem::FirstOcclusionCheck(const SoundSourceRef& sound, AudioSceneId scene,
                                                const Placement& placement, uint64 owner,
                                                ControlCommand& command) const noexcept {
-    const SoundPlayable& playable = *sound.Get();
-    if (placement.kind == PlayPlacement::NonSpatial || !playable.attenuation.HasValue() ||
-        !playable.attenuation.Value().enableOcclusion || !IsLiveScene(scene) ||
-        !occlusionEnabled_) {
+    const SoundAttenuation* attenuation = EffectiveAttenuation(command.attenuation, *sound.Get());
+    if (placement.kind == PlayPlacement::NonSpatial || attenuation == nullptr ||
+        !attenuation->enableOcclusion || !IsLiveScene(scene) || !occlusionEnabled_) {
         return;
     }
 
@@ -2228,6 +2227,36 @@ Result<void> AudioEngineSubsystem::SetPlaybackPaused(PlaybackHandle handle, bool
     return Result<void>::Success();
 }
 
+Result<void>
+AudioEngineSubsystem::SetPlaybackAttenuation(PlaybackHandle handle,
+                                             SoundAttenuationRef attenuation) noexcept {
+    if (!handle.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (attenuation) {
+        if (auto valid = ValidateSoundAttenuation(*attenuation.Get()); !valid) {
+            return valid;
+        }
+    }
+
+    const GamePlayback* playback = FindLive(handle);
+    if (playback == nullptr || playback->status == PlaybackStatus::Ignored ||
+        playback->status == PlaybackStatus::Finished || drained_) {
+        return Result<void>::Success();
+    }
+
+    ControlCommand command;
+    command.type = ControlCommandType::SetPlaybackAttenuation;
+    command.handle = handle;
+    command.attenuation = Move(attenuation);
+    if (!current_->commands.TryPushBack(Move(command))) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
+
 bool AudioEngineSubsystem::IsPlaybackPaused(PlaybackHandle handle) const noexcept {
     const GamePlayback* playback = FindLive(handle);
     return playback != nullptr && playback->status != PlaybackStatus::Finished && playback->paused;
@@ -2287,6 +2316,12 @@ Result<void> AudioEngineSubsystem::ValidateOptions(const SoundSourceRef& sound,
 
     if (options.subtitlePriority.HasValue() && !math::IsFinite(options.subtitlePriority.Value())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (options.attenuation) {
+        if (auto valid = ValidateSoundAttenuation(*options.attenuation.Get()); !valid) {
+            return valid;
+        }
     }
 
     if (options.overrideConcurrency) {
@@ -2465,6 +2500,10 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& reques
         command.category = options.category        ? options.category
                            : sound.Get()->category ? sound.Get()->category
                                                    : defaultCategory_;
+        if (placement.kind != PlayPlacement::NonSpatial) {
+            command.attenuation = Move(options.attenuation);
+        }
+
         command.alwaysPlay = options.alwaysPlay;
         command.isUiSound = options.isUiSound;
         command.paused = options.startPaused;

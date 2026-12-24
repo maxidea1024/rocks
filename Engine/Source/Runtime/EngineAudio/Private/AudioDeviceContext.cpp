@@ -268,6 +268,9 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
         case ControlCommandType::SetPlaybackPaused:
             ApplySetPlaybackPaused(command, batch, now);
             break;
+        case ControlCommandType::SetPlaybackAttenuation:
+            ApplySetPlaybackAttenuation(command, now);
+            break;
         case ControlCommandType::RemoveScene:
             ApplyRemoveScene(command, batch);
             break;
@@ -878,6 +881,7 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
     const uint64 now = mixer_.CompletedMixFrame();
     record.generation = command.handle.generation;
     record.sound = Move(command.sound);
+    record.attenuation = Move(command.attenuation);
     record.silenced = audition_.Silences(playable.asset);
     // fade-in은 0에서 옵션 volume까지의 사용자 ramp다(3.35.6절).
     if (command.fadeInFrames != 0) {
@@ -954,14 +958,13 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
     record.occlusionVolume.Set(1.0f);
     record.occlusionFilter.Set(MaxAttenuationFilterFrequency);
     // Play2D(NonSpatial)는 감쇠가 있어도 2D다(UE PlaySound2D). 위치 재생에 감쇠가 없으면 2D다.
-    record.spatialized =
-        command.placement != PlayPlacement::NonSpatial && playable.attenuation.HasValue();
+    const SoundAttenuation* attenuation = AttenuationOf(record);
+    record.spatialized = command.placement != PlayPlacement::NonSpatial && attenuation != nullptr;
     record.spatial = SpatialParams{};
     if (record.spatialized) {
         UpdateSpatial(record, now, true);
         // 게임 쪽 첫 검사 결과는 보간 없이 바로 쓴다(UE 첫 검사 — ActiveSound.cpp:1600–1615).
-        if (command.occlusionChecked && playable.attenuation.Value().enableOcclusion &&
-            !occlusion_.disabled) {
+        if (command.occlusionChecked && attenuation->enableOcclusion && !occlusion_.disabled) {
             ApplyOcclusionResult(record, command.occluded, now, true);
         }
     }
@@ -1237,9 +1240,37 @@ void AudioDeviceContext::ApplyRemoveEmitter(const ControlCommand& command,
     }
 }
 
+const SoundAttenuation* AudioDeviceContext::AttenuationOf(const Record& record) noexcept {
+    return EffectiveAttenuation(record.attenuation, *record.sound.Get());
+}
+
+void AudioDeviceContext::ApplySetPlaybackAttenuation(ControlCommand& command, uint64 now) noexcept {
+    Record* record = FindRecord(command.handle);
+    // 공간 여부는 시작할 때 정해진다. 돌아갈 감쇠가 없으면 지금 값을 둔다(3.63.5절).
+    if (record == nullptr || !record->spatialized ||
+        EffectiveAttenuation(command.attenuation, *record->sound.Get()) == nullptr) {
+        return;
+    }
+
+    record->attenuation = Move(command.attenuation);
+    if (!AttenuationOf(*record)->enableOcclusion) {
+        // 늦은 차폐 응답이 푼 값을 되돌리지 않게 대기도 지운다.
+        record->occlusionPending = false;
+        ApplyOcclusionResult(*record, false, now, true);
+    }
+
+    // 가상 재생은 가청 거리가 바뀌었을 수 있으므로 이번 묶음에 다시 본다.
+    if (record->state == RecordState::Virtual) {
+        record->virtualCheckFrame = now;
+    }
+
+    // 공간 값은 이번 묶음의 공간 갱신이 다시 구한다. 버스·리버브 send는 라우팅으로 낸다.
+    record->routeDirty = true;
+}
+
 void AudioDeviceContext::UpdateSpatial(Record& record, uint64 now, bool accepting) noexcept {
     const SoundPlayable& playable = *record.sound.Get();
-    const SoundAttenuation& attenuation = playable.attenuation.Value();
+    const SoundAttenuation& attenuation = *AttenuationOf(record);
     const ControlScene& scene = scenes_[record.scene];
     if (record.placement == PlayPlacement::Emitter) {
         const ControlEmitter& emitter = emitters_[record.emitter.slot];

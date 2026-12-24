@@ -21,6 +21,11 @@ inline constexpr uint32 ComponentBlackboardAssetSlot = 4;
 inline constexpr uint32 ComponentBehaviorTreeAssetSlot = 5;
 // 효과 시스템 에셋 slot이다(EffectComponent — Plume 8.22.12절 PU5h3a).
 inline constexpr uint32 ComponentPlumeSystemAssetSlot = 6;
+// 사운드 에셋 slot이다(AudioComponent — AudioSystem 3.63.3절 AU11a).
+inline constexpr uint32 ComponentSoundAssetSlot = 7;
+// 감쇠 설정과 사운드 분류 에셋 slot이다(AudioComponent — AudioSystem 3.63.5절 AU11b).
+inline constexpr uint32 ComponentSoundAttenuationAssetSlot = 8;
+inline constexpr uint32 ComponentSoundCategoryAssetSlot = 9;
 
 // MeshComponent override 머티리얼 slot 범위다(override 슬롯 i → 시작 + i). 준비 통지 하나에
 // 시스템별 몫이 붙는다(물리 PH7b1b, 렌더 RS0b3). override 수가 크기를 넘으면 등록을 거부한다.
@@ -34,7 +39,12 @@ inline constexpr uint32 ComponentBodyOverrideSlotFirst =
     ComponentMaterialSlotFirst + ComponentMaterialSlotCount;
 inline constexpr uint32 ComponentBodyOverrideSlotCount = 64;
 
-static_assert(ComponentMaterialSlotFirst > ComponentPlumeSystemAssetSlot,
+// 동시 발음 그룹 에셋 slot 범위다(AudioComponent — 목록 i → 시작 + i, AudioSystem 3.63.5절 AU11b).
+inline constexpr uint32 ComponentSoundConcurrencyAssetSlotFirst =
+    ComponentBodyOverrideSlotFirst + ComponentBodyOverrideSlotCount;
+inline constexpr uint32 ComponentSoundConcurrencyAssetSlotCount = 8;
+
+static_assert(ComponentMaterialSlotFirst > ComponentSoundCategoryAssetSlot,
               "material slots must not overlap the fixed component asset slots");
 
 } // namespace rocks

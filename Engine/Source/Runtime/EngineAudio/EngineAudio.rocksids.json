@@ -3,8 +3,22 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::AudioComponent::allowSpatialization",
+      "id": "9ff4d56b51624a26b7d8ce244261e1ee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AudioComponent::alwaysPlay",
       "id": "20e1eda9309f4303b09a84915b657a5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AudioComponent::attenuationAsset_",
+      "id": "2d7eec901aa64d55a20a880522c6ea6f",
       "aliases": [],
       "retired": false
     },
@@ -19,6 +33,20 @@
       "kind": "field",
       "name": "rocks::AudioComponent::autoDestroy",
       "id": "f1c5270a2c27418197c20e45c4b780cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AudioComponent::categoryAsset_",
+      "id": "28cc4ec6ecd24efbba749239f41389a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AudioComponent::concurrencyAssets_",
+      "id": "3fc6f55ff8b84af3a496aafa3234054e",
       "aliases": [],
       "retired": false
     },
@@ -103,6 +131,13 @@
       "kind": "field",
       "name": "rocks::AudioComponent::reverb",
       "id": "7fcc2923c32247c79b98bb4f773d98c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AudioComponent::soundAsset_",
+      "id": "b31829719af3435194cc30922d9ce2d3",
       "aliases": [],
       "retired": false
     },

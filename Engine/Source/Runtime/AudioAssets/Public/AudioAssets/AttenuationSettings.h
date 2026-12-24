@@ -303,6 +303,11 @@ public:
     // 풀리지 않으면 그 오류, 할당 실패 OutOfMemory.
     Result<SoundAttenuation> ToSnapshot(Allocator& allocator, ObjectRegistry& registry,
                                         const ObjectAccessContext& access) const noexcept;
+
+    // ToSnapshot의 공유 참조다. PlayOptions::attenuation처럼 재생 하나의 감쇠로 쓴다(3.63.5절).
+    // 오류와 allocator 조건은 ToSnapshot과 같다.
+    Result<SoundAttenuationRef> MakeRef(Allocator& allocator, ObjectRegistry& registry,
+                                        const ObjectAccessContext& access) const noexcept;
 };
 
 } // namespace rocks

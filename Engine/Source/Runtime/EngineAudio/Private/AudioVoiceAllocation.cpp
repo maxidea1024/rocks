@@ -38,15 +38,14 @@ bool AudioDeviceContext::IsAudible(const Record& record, bool shortSound) const 
     const SoundPlayable& playable = *record.sound.Get();
     // NonSpatial 배치·감쇠 없음·PlayWhenSilent(허용될 때)는 늘 들린다(UE IsInAudibleRange
     // — 3.41.3절). 자막을 보일 재생도 그렇다(UE SoundIsAudible — 3.59.3절).
-    if (record.subtitled || record.placement == PlayPlacement::NonSpatial ||
-        !playable.attenuation.HasValue() ||
+    if (record.subtitled || !record.spatialized ||
         (playable.virtualizationMode == SoundVirtualizationMode::PlayWhenSilent &&
          (virtual_.allowPlayWhenSilent || shortSound))) {
         return true;
     }
 
     // 짧은 소리 판정은 focus 거리 배수가 하나라도 1이 아니면 늘 들린다(UE AD 6362–6375).
-    const SoundAttenuation& attenuation = playable.attenuation.Value();
+    const SoundAttenuation& attenuation = *AttenuationOf(record);
     if (shortSound &&
         (attenuation.focusDistanceScale != 1.0f || attenuation.nonFocusDistanceScale != 1.0f ||
          focus_.focusDistanceScale != 1.0f || focus_.nonFocusDistanceScale != 1.0f)) {
@@ -448,7 +447,7 @@ AudioDeviceContext::StartOutcome AudioDeviceContext::StartVoice(uint32 slot, uin
     audio::AudioVoiceSpatialization spatialization;
     if (record.pluginVoice) {
         spatialization.enabled = true;
-        spatialization.settings = playable.attenuation.Value().pluginSettings.Get();
+        spatialization.settings = AttenuationOf(record)->pluginSettings.Get();
         spatialization.initial = SpatialParamsFor(record);
     }
 
@@ -468,7 +467,7 @@ AudioDeviceContext::StartOutcome AudioDeviceContext::StartVoice(uint32 slot, uin
     }
 
     voiceSpatializerSettings_[record.voice.index] =
-        record.pluginVoice ? playable.attenuation.Value().pluginSettings : SpatializerSettingsRef{};
+        record.pluginVoice ? AttenuationOf(record)->pluginSettings : SpatializerSettingsRef{};
     // 새 voice는 참조가 없으므로 라우팅의 버스 수(≤ MaxVoiceSends)는 늘 들어간다.
     const bool retained = AddVoiceBusRefs(record.voice.index, route, routeEntries);
     ROCKS_ASSERT(retained);

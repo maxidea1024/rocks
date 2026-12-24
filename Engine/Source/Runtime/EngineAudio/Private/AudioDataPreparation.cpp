@@ -3,8 +3,14 @@
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <AudioAssets/AttenuationSettings.generated.h>
+#include <AudioAssets/AttenuationSettings.h>
+#include <AudioAssets/ConcurrencyGroup.generated.h>
+#include <AudioAssets/ConcurrencyGroup.h>
 #include <AudioAssets/ImpulseResponse.generated.h>
 #include <AudioAssets/ImpulseResponse.h>
+#include <AudioAssets/SoundCategory.generated.h>
+#include <AudioAssets/SoundCategory.h>
 #include <AudioAssets/SoundClip.generated.h>
 #include <AudioAssets/SoundClip.h>
 #include <AudioAssets/SoundSource.generated.h>
@@ -188,12 +194,17 @@ Result<void> AudioEngineSubsystem::PrepareAudioData(AssetManager& assets,
 }
 
 Result<SoundSourceRef> AudioEngineSubsystem::MakeLoadedPlayable(AssetManager& assets,
-                                                                const AssetLease& lease,
-                                                                Allocator& allocator) noexcept {
-    using Output = Result<SoundSourceRef>;
-    auto source = Result<SoundSource*>::Success(nullptr);
+                                                                const AssetLease& lease) noexcept {
+    return MakeLoadedPlayable(assets, lease, allocator_);
+}
+
+template <class Asset, class Value, class Make>
+Result<Value> AudioEngineSubsystem::MakeLoadedValue(AssetManager& assets, const AssetLease& lease,
+                                                    Make make) noexcept {
+    using Output = Result<Value>;
+    auto source = Result<Asset*>::Success(nullptr);
     auto opened = assets.With(lease, [&](ObjectHandle object) noexcept {
-        source = LoadedAssetAs<SoundSource>(assets.Registry(), object);
+        source = LoadedAssetAs<Asset>(assets.Registry(), object);
     });
     if (!opened || !source) {
         return Output::Failure(opened ? source.Error() : opened.Error());
@@ -210,13 +221,55 @@ Result<SoundSourceRef> AudioEngineSubsystem::MakeLoadedPlayable(AssetManager& as
     Output made = Output::Failure(ErrorCode::NotFound);
     opened = assets.With(lease, [&](ObjectHandle) noexcept {
         ObjectRegistry& registry = assets.Registry();
-        made = source.Value()->MakePlayable(allocator, registry, registry.OwnerAccess());
+        made = make(*source.Value(), registry, registry.OwnerAccess());
     });
     if (!opened) {
         return Output::Failure(opened.Error());
     }
 
     return made;
+}
+
+Result<SoundSourceRef> AudioEngineSubsystem::MakeLoadedPlayable(AssetManager& assets,
+                                                                const AssetLease& lease,
+                                                                Allocator& allocator) noexcept {
+    return MakeLoadedValue<SoundSource, SoundSourceRef>(
+        assets, lease,
+        [&](SoundSource& sound, ObjectRegistry& registry,
+            const ObjectAccessContext& access) noexcept {
+            return sound.MakePlayable(allocator, registry, access);
+        });
+}
+
+Result<SoundAttenuationRef>
+AudioEngineSubsystem::MakeLoadedAttenuation(AssetManager& assets,
+                                            const AssetLease& lease) noexcept {
+    return MakeLoadedValue<AttenuationSettings, SoundAttenuationRef>(
+        assets, lease,
+        [this](AttenuationSettings& settings, ObjectRegistry& registry,
+               const ObjectAccessContext& access) noexcept {
+            return settings.MakeRef(allocator_, registry, access);
+        });
+}
+
+Result<SoundCategoryChainRef>
+AudioEngineSubsystem::MakeLoadedCategory(AssetManager& assets, const AssetLease& lease) noexcept {
+    return MakeLoadedValue<SoundCategory, SoundCategoryChainRef>(
+        assets, lease,
+        [this](SoundCategory& category, ObjectRegistry& registry,
+               const ObjectAccessContext& access) noexcept {
+            return category.MakeChain(allocator_, registry, access);
+        });
+}
+
+Result<SoundConcurrencyEntry>
+AudioEngineSubsystem::MakeLoadedConcurrency(AssetManager& assets,
+                                            const AssetLease& lease) noexcept {
+    return MakeLoadedValue<ConcurrencyGroup, SoundConcurrencyEntry>(
+        assets, lease,
+        [](ConcurrencyGroup& group, ObjectRegistry&, const ObjectAccessContext&) noexcept {
+            return group.MakeEntry();
+        });
 }
 
 } // namespace rocks

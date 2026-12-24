@@ -78,7 +78,9 @@ enum class ControlCommandType : uint8 {
     // 중간 출력 감시 묶음(3.60b.4절 — handle·graphProbes, null이면 끈다).
     SetGraphProbes,
     // 재생별 일시정지(3.58.2절 — handle·paused).
-    SetPlaybackPaused
+    SetPlaybackPaused,
+    // 재생 단위 감쇠(3.63.5절 — handle·attenuation, null이면 사운드 것).
+    SetPlaybackAttenuation
 };
 
 // 재생 중 모듈레이션 routing 바꾸기 방식이다(UE SetModulationRouting·Add·Remove).
@@ -95,6 +97,16 @@ struct AudioCaptureBuffer {
 
     Array<float> samples;
 };
+
+// 재생이 쓰는 감쇠다(재생 단위 값, 없으면 사운드 값 — 3.63.5절). 둘 다 없으면 nullptr이다.
+inline const SoundAttenuation* EffectiveAttenuation(const SoundAttenuationRef& own,
+                                                    const SoundPlayable& playable) noexcept {
+    if (own) {
+        return own.Get();
+    }
+
+    return playable.attenuation.HasValue() ? &playable.attenuation.Value() : nullptr;
+}
 
 struct ControlCommand {
     ControlCommandType type = ControlCommandType::Play;
@@ -135,6 +147,8 @@ struct ControlCommand {
     SharedPtr<engine_audio_detail::SignalBusListening> signalListening;
     audio::ControlDestination modulationDestination = audio::ControlDestination::Volume;
     ModulationRoutingEdit modulationEdit = ModulationRoutingEdit::Set;
+    // Play: 재생 단위 감쇠(없으면 사운드 것 — 3.63.5절). SetPlaybackAttenuation: 새 값.
+    SoundAttenuationRef attenuation;
     // Play: 분류 사슬과 재생 옵션(3.43.1절 — 사슬은 옵션 > 사운드 > 엔진 기본).
     SoundCategoryChainRef category;
     bool alwaysPlay = false;

@@ -396,9 +396,7 @@ float AudioDeviceContext::ReverbSendLevelFor(const Record& record,
 
     // 감쇠 방법은 위치 재생에만 쓴다(UE PlaySound2D는 bHasAttenuationSettings를 세우지 않아 2D 양
     // — 공간화 판정 record.spatialized와 같다).
-    const SoundAttenuation* attenuation = record.spatialized && playable.attenuation.HasValue()
-                                              ? &playable.attenuation.Value()
-                                              : nullptr;
+    const SoundAttenuation* attenuation = record.spatialized ? AttenuationOf(record) : nullptr;
     // 거리 방법이면 지금 양이 0이어도 묶음마다 다시 본다(리스너가 움직이면 생긴다).
     distanceDependent = attenuation != nullptr && attenuation->enableReverbSend &&
                         attenuation->reverbSendMethod != ReverbSendMethod::Manual;

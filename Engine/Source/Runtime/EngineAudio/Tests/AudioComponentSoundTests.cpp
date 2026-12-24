@@ -1,0 +1,755 @@
+#include "../../AssetRuntime/Tests/ManagerTestSupport.h"
+#include "AudioEngineTestSupport.h"
+#include "CookedClipTestSupport.h"
+
+#include <Audio/Panner.h>
+#include <AudioAssets/AudioAssetsTypes.h>
+#include <AudioAssets/AttenuationSettings.generated.h>
+#include <AudioAssets/AttenuationSettings.h>
+#include <AudioAssets/ConcurrencyGroup.generated.h>
+#include <AudioAssets/ConcurrencyGroup.h>
+#include <AudioAssets/SignalBus/SignalBus.generated.h>
+#include <AudioAssets/SoundCategory.generated.h>
+#include <AudioAssets/SoundCategory.h>
+#include <AudioAssets/SoundClip.generated.h>
+#include <AudioAssets/SoundClip.h>
+#include <Base/Compiler.h>
+#include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
+#include <Engine/Engine.h>
+#include <EngineAssets/ComponentAssetLoader.h>
+#include <EngineAudio/AudioComponent.generated.h>
+#include <EngineAudio/AudioComponent.h>
+#include <EngineAudio/AudioWorldSubsystem.h>
+#include <Object/EditObjects.h>
+#include <Object/PropertyPath.h>
+#include <World/Actor.generated.h>
+
+// AU11a·AU11b 시험이다(Docs/Design/AudioSystem 3.63.4·3.63.6절): 쿠킹한 clip을 실제 AssetManager와
+// ComponentAssetLoader로 읽어, 컴포넌트의 사운드 에셋 참조가 로드 뒤 시작·재생되는지, 로드 전
+// Play와 Stop, 바꾸기, 로드 실패, 스냅숏 나누기, 코드 소리와의 관계, 편집과 되돌리기, 소리 없는
+// 실행을 본다. 감쇠·분류·동시 발음 그룹 에셋도 같은 길로 본다. 로더 IO와 worker는 Settle이 손으로
+// 돌리므로 시간 대기가 없다.
+using namespace rocks;
+
+namespace audio_component_sound_tests_file {
+
+using namespace rocks::asset_test;
+using engine_audio_test::AudioEngine;
+using engine_audio_test::DeterministicOptions;
+
+namespace {
+
+// 긴 clip 둘(크기가 다르다), 손상된 clip, 짧은 clip이다.
+constexpr uint64 LoudAsset = 1;
+constexpr uint64 QuietAsset = 2;
+constexpr uint64 BrokenAsset = 3;
+constexpr uint64 ShortAsset = 4;
+// 소리 자리(SourceDistance)에서 절반과 4분의 1로 줄이는 감쇠, 값이 잘못된 감쇠다.
+constexpr uint64 HalfAttenuationAsset = 5;
+constexpr uint64 QuarterAttenuationAsset = 6;
+constexpr uint64 BrokenAttenuationAsset = 7;
+// 음량이 절반인 분류와 하나만 받는 동시 발음 그룹이다.
+constexpr uint64 HalfCategoryAsset = 8;
+constexpr uint64 SingleGroupAsset = 9;
+constexpr uint64 LastAsset = SingleGroupAsset;
+constexpr float InnerRadius = 100.0f;
+constexpr double SourceDistance = 300.0;
+constexpr float HalfFalloff = 400.0f;
+constexpr float QuarterFalloff = 800.0f / 3.0f;
+constexpr float LoudLevel = 0.5f;
+constexpr float QuietLevel = 0.125f;
+constexpr uint32 LongFrames = 96000;
+constexpr uint32 ShortFrames = 480;
+// 재생 명령이 소리로 나오기까지 넉넉한 frame 수다.
+constexpr uint32 StartFrames = 6;
+// 끝나거나 사라지기를 기다리는 frame 상한이다.
+constexpr uint32 EndFrames = 64;
+constexpr float LevelTolerance = 1.0e-2f;
+
+struct SoundScene {
+    // output이 거짓이면 소리를 내지 않는 실행이다(서버).
+    explicit SoundScene(AssetEnv& sceneEnv, bool output = true) noexcept
+        : env(sceneEnv), rig(sceneEnv),
+          audio(DeterministicOptions(output), nullptr, &sceneEnv.allocator),
+          files(sceneEnv.allocator), chunk(sceneEnv.allocator) {
+    }
+
+    bool Prepare() noexcept {
+        if (!audio.initialized || !env.Ready() || !RegisterAudioAssetsTypes(env.modules) ||
+            !chunk.TryResize(static_cast<usize>(engine_audio_test::PumpFrames) * 2)) {
+            return false;
+        }
+
+        const Array<uint8> loud =
+            engine_audio_test::ConstantPlatformData(env.allocator, LoudLevel, LongFrames);
+        const Array<uint8> quiet =
+            engine_audio_test::ConstantPlatformData(env.allocator, QuietLevel, LongFrames);
+        const Array<uint8> brief =
+            engine_audio_test::ConstantPlatformData(env.allocator, LoudLevel, ShortFrames);
+        const uint8 garbage[64] = {1, 2, 3};
+        if (!AddClip(LoudAsset, loud.View(), LongFrames) ||
+            !AddClip(QuietAsset, quiet.View(), LongFrames) ||
+            !AddClip(BrokenAsset, Span<const uint8>(garbage, sizeof(garbage)), LongFrames) ||
+            !AddClip(ShortAsset, brief.View(), ShortFrames) ||
+            !AddAttenuation(HalfAttenuationAsset, HalfFalloff) ||
+            !AddAttenuation(QuarterAttenuationAsset, QuarterFalloff) ||
+            !AddAttenuation(BrokenAttenuationAsset, -1.0f) ||
+            !AddAsset<SoundCategory>(
+                HalfCategoryAsset,
+                [](SoundCategory& category) noexcept { category.volume = 0.5f; }) ||
+            !AddAsset<ConcurrencyGroup>(SingleGroupAsset, [](ConcurrencyGroup& group) noexcept {
+                group.settings.maxCount = 1;
+                group.settings.resolutionRule = SoundConcurrencyRule::PreventNew;
+            })) {
+            return false;
+        }
+
+        for (uint64 id = 1; id <= LastAsset; ++id) {
+            rig.scene.Add(id).cookedPackage = files[id - 1].View();
+        }
+
+        for (RootRef<Package>& package : packages) {
+            package.Reset();
+        }
+
+        if (!rig.Cook() || !rig.Start()) {
+            return false;
+        }
+
+        subsystems[0] = ComponentAssetLoader::Type();
+        subsystems[1] = AudioWorldSubsystem::Type();
+        WorldCreateDesc desc;
+        desc.name = "AudioComponentSound";
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 2);
+        auto created = audio.engine.CreateWorld(desc);
+        world = created ? created.Value() : nullptr;
+        return world != nullptr && Loader().BindManager(*rig.manager).IsOk();
+    }
+
+    ComponentAssetLoader& Loader() noexcept {
+        return *world->GetSubsystem<ComponentAssetLoader>();
+    }
+
+    // fill로 값을 채운 T 에셋 하나를 쿠킹 패키지로 쓴다. 파일은 id 순서로 쌓인다.
+    template <class T, class Fill>
+    bool AddAsset(uint64 id, Fill&& fill, PackageBulkSource* bulk = nullptr) noexcept {
+        ObjectRegistry& source = *env.source;
+        auto made = NewPackage(source, source.OwnerAccess(), FixedId(id), PackageKind::Cooked);
+        if (!made || files.Size() != id - 1) {
+            return false;
+        }
+
+        RootRef<Package>& package = packages[id - 1];
+        package = Move(made.Value());
+        const ObjectHandle asset = asset_test::Make<T>(source, TypeIdOf<T>(), package.Handle(), "");
+        T* object = Pointer<T>(source, asset);
+        if (object == nullptr) {
+            return false;
+        }
+
+        fill(*object);
+        PackageWriteOptions options = CookedOptions();
+        options.bulkSource = bulk;
+        Array<uint8> bytes = Write(env.allocator, source, package.Handle(), options);
+        return !bytes.IsEmpty() && files.TryPushBack(Move(bytes)).IsOk();
+    }
+
+    bool AddClip(uint64 id, Span<const uint8> platform, uint32 frames) noexcept {
+        TestBulkSource bulk;
+        return !platform.IsEmpty() && AddAsset<SoundClip>(
+                                          id,
+                                          [&](SoundClip& clip) noexcept {
+                                              clip.platformData = bulk.Add(1, platform);
+                                              clip.channelCount = 1;
+                                              clip.sampleRate = engine_audio_test::TestRate;
+                                              clip.frameCount = frames;
+                                          },
+                                          &bulk);
+    }
+
+    // 방향 없는(2D 출력) 선형 감쇠다.
+    bool AddAttenuation(uint64 id, float falloff) noexcept {
+        return AddAsset<AttenuationSettings>(id, [&](AttenuationSettings& settings) noexcept {
+            settings.spatialize = false;
+            settings.shapeExtents.x = InnerRadius;
+            settings.falloffDistance = falloff;
+        });
+    }
+
+    template <class T>
+    SoftObjectRef<T> Ref(uint64 id) noexcept {
+        SoftObjectRef<T> asset(env.allocator);
+        (void)asset.TryAssign(FixedId(id), StringView());
+        return asset;
+    }
+
+    // id의 사운드를 리스너에서 SourceDistance 떨어진 곳에 둔다(0이면 사운드 없음).
+    template <class Setup>
+    ObjectHandle SpawnAway(uint64 id, Setup&& setup) noexcept {
+        const ObjectHandle component = Spawn(id, setup);
+        return With(component,
+                    [](AudioComponent& value) noexcept {
+                        return value.SetRelativeLocation(Vec3d(SourceDistance, 0.0, 0.0)).IsOk();
+                    })
+                   ? component
+                   : ObjectHandle{};
+    }
+
+    // id의 사운드를 가리키는 component를 root로 둔 Actor를 만든다(0이면 참조 없음).
+    template <class Setup>
+    ObjectHandle Spawn(uint64 id, Setup&& setup) noexcept {
+        auto actor = world->SpawnActorDeferred<Actor>();
+        auto component = actor ? world->AddComponent<AudioComponent>(actor.Value())
+                               : Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+        if (!component) {
+            return ObjectHandle{};
+        }
+
+        const bool ready = world
+                               ->With<Actor>(actor.Value(),
+                                             [&](Actor& owner) noexcept {
+                                                 return owner.SetRootComponent(component.Value());
+                                             })
+                               .IsOk() &&
+                           With(component.Value(), [&](AudioComponent& audioComponent) noexcept {
+                               setup(audioComponent);
+                               return id == 0 || SetAsset(audioComponent, id);
+                           });
+        return ready && world->FinishSpawning(actor.Value()) ? component.Value() : ObjectHandle{};
+    }
+
+    ObjectHandle Spawn(uint64 id, bool autoActivate = true) noexcept {
+        return Spawn(
+            id, [&](AudioComponent& component) noexcept { component.autoActivate = autoActivate; });
+    }
+
+    bool SetAsset(AudioComponent& component, uint64 id) noexcept {
+        SoftObjectRef<SoundSource> asset(env.allocator);
+        return (id == 0 || asset.TryAssign(FixedId(id), StringView()).IsOk()) &&
+               component.SetSoundAsset(asset).IsOk();
+    }
+
+    // component에 function을 부른 결과다(없으면 거짓).
+    template <class Function>
+    bool With(ObjectHandle component, Function&& function) noexcept {
+        bool result = false;
+        const bool found = world
+                               ->With<AudioComponent>(component,
+                                                      [&](AudioComponent& value) noexcept {
+                                                          result = function(value);
+                                                          return Result<void>::Success();
+                                                      })
+                               .IsOk();
+        return found && result;
+    }
+
+    bool Alive(ObjectHandle component) noexcept {
+        return With(component, [](AudioComponent&) noexcept { return true; });
+    }
+
+    bool Playing(ObjectHandle component) noexcept {
+        return With(component, [](AudioComponent& value) noexcept { return value.IsPlaying(); });
+    }
+
+    // frame을 돌린 뒤의 출력 크기(왼쪽, 원본 크기로 되돌린 값)다.
+    float Level(uint32 frames = StartFrames) noexcept {
+        if (!audio.Frames(frames)) {
+            return -1.0f;
+        }
+
+        const float peak = engine_audio_test::CapturePeak(audio, chunk).left;
+        audio.audio->Device()->NullOutput()->CaptureTo(Span<float>());
+        return peak / audio::MonoUpmixLinearGain;
+    }
+
+    bool Hears(float level, uint32 frames = StartFrames) noexcept {
+        return math::Abs(Level(frames) - level) < LevelTolerance;
+    }
+
+    // component가 사라질 때까지 frame을 돌린다(상한이면 거짓).
+    bool RunUntilGone(ObjectHandle component) noexcept {
+        for (uint32 frame = 0; frame < EndFrames && Alive(component); ++frame) {
+            if (!audio.Frame()) {
+                return false;
+            }
+        }
+
+        return !Alive(component);
+    }
+
+    AssetEnv& env;
+    ManagerRig rig;
+    // World가 lease를 놓은 뒤 AssetManager가 없어지도록 rig 다음에 둔다.
+    AudioEngine audio;
+    Array<Array<uint8>> files;
+    Array<float> chunk;
+    RootRef<Package> packages[LastAsset];
+    WorldSubsystemType subsystems[2];
+    World* world = nullptr;
+};
+
+} // namespace
+
+// 로드 전에는 시작하지 않고, 로드 뒤 시작해 소리가 난다. 파괴하면 lease를 놓는다.
+TEST(EngineAudioComponentSound_StartsAndPlaysAfterLoad) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    const ObjectHandle component = scene.Spawn(LoudAsset);
+    REQUIRE(!component.IsNull());
+    CHECK(scene.Hears(0.0f));
+    CHECK(scene.With(component, [](AudioComponent& value) noexcept {
+        return value.IsAssetLoadPending() && !value.IsReadyToStart() && !value.IsPlaying() &&
+               !value.Sound().IsValid();
+    }));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.With(component, [](AudioComponent& value) noexcept {
+        return !value.IsAssetLoadPending() && value.IsReadyToStart() && value.Sound().IsValid();
+    }));
+    CHECK(scene.Hears(LoudLevel));
+    CHECK(scene.Playing(component));
+    CHECK(scene.Loader().Stats().held == 1);
+    CHECK(scene.With(component,
+                     [](AudioComponent& value) noexcept { return value.Destroy().IsOk(); }));
+    REQUIRE(scene.audio.Frames(StartFrames));
+    CHECK(scene.Loader().Stats().held == 0);
+    CHECK(scene.Hears(0.0f));
+}
+
+// autoActivate가 꺼져 있으면 로드해도 재생하지 않고, Play하면 바로 난다.
+TEST(EngineAudioComponentSound_DoesNotPlayWithoutAutoActivate) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    const ObjectHandle component = scene.Spawn(LoudAsset, false);
+    REQUIRE(!component.IsNull() && scene.rig.Settle());
+    CHECK(scene.Hears(0.0f));
+    CHECK(!scene.Playing(component));
+    CHECK(
+        scene.With(component, [](AudioComponent& value) noexcept { return value.Play().IsOk(); }));
+    CHECK(scene.Hears(LoudLevel));
+}
+
+// 로드 전 Play는 로드 뒤 지정한 위치에서 재생하고, 그 사이 정한 값이 실린다.
+TEST(EngineAudioComponentSound_PlayBeforeLoadWaits) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    constexpr float HalfVolume = 0.5f;
+    const ObjectHandle component = scene.Spawn(LoudAsset, false);
+    REQUIRE(!component.IsNull());
+    CHECK(scene.With(component, [](AudioComponent& value) noexcept {
+        return value.Play().IsOk() && value.IsPlaying() && !value.Playback().IsValid() &&
+               value.SetVolumeMultiplier(HalfVolume).IsOk() && value.SetPaused(true).IsOk();
+    }));
+    REQUIRE(scene.rig.Settle());
+    // 일시정지로 시작한다.
+    CHECK(scene.Hears(0.0f));
+    CHECK(scene.With(component, [](AudioComponent& value) noexcept {
+        return value.Playback().IsValid() && value.IsPlaying() && value.SetPaused(false).IsOk();
+    }));
+    CHECK(scene.Hears(LoudLevel * HalfVolume));
+
+    // 끝에서 가까운 자리에서 시작하면 곧 끝난다(처음부터면 EndFrames 안에 끝나지 않는다).
+    const ObjectHandle tail = scene.Spawn(QuietAsset, [](AudioComponent& value) noexcept {
+        value.autoActivate = false;
+        value.autoDestroy = true;
+    });
+    REQUIRE(!tail.IsNull());
+    CHECK(scene.With(tail, [](AudioComponent& value) noexcept {
+        return value.Play(LongFrames - ShortFrames).IsOk();
+    }));
+    REQUIRE(scene.rig.Settle());
+    static_assert(LongFrames > EndFrames * engine_audio_test::PumpFrames,
+                  "a play from the start must outlast the wait");
+    CHECK(scene.RunUntilGone(tail));
+}
+
+// 로드 전에 건 신호 버스 send는 지금 재생이 아니라 기다리는 재생에 실린다.
+TEST(EngineAudioComponentSound_SendsSetWhileWaitingAreKept) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    const ObjectHandle component = scene.Spawn(LoudAsset, false);
+    REQUIRE(!component.IsNull());
+    CHECK(scene.With(component, [](AudioComponent& value) noexcept {
+        SignalBusTarget bus;
+        bus.key = 1;
+        bus.channels = 2;
+        // 재생 중으로 보고 빈 handle에 보냈다면 성공해도 값이 사라진다.
+        return value.Play().IsOk() &&
+               value.SetSignalBusSend(audio::AudioSignalStage::PostEffect, bus, 1.0f).IsOk();
+    }));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Hears(LoudLevel));
+    CHECK(scene.audio.audio->ControlStats().signalBuses == 1);
+}
+
+// 로드 전 Stop은 기다리는 재생을 취소한다. autoDestroy면 사라진다.
+TEST(EngineAudioComponentSound_StopCancelsWaitingPlay) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    const ObjectHandle kept = scene.Spawn(LoudAsset, false);
+    const ObjectHandle destroyed = scene.Spawn(LoudAsset, [](AudioComponent& value) noexcept {
+        value.autoActivate = false;
+        value.autoDestroy = true;
+    });
+    REQUIRE(!kept.IsNull() && !destroyed.IsNull());
+    for (const ObjectHandle component : {kept, destroyed}) {
+        CHECK(scene.With(component, [](AudioComponent& value) noexcept {
+            const bool played = value.Play().IsOk();
+            value.Stop();
+            return played && !value.IsPlaying();
+        }));
+    }
+
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Hears(0.0f));
+    CHECK(scene.Alive(kept));
+    CHECK(!scene.Alive(destroyed));
+}
+
+// 재생 중 참조를 바꾸면 새 소리로 다시 재생하고, autoDestroy여도 남는다. 빈 참조면 멈춘다.
+TEST(EngineAudioComponentSound_ChangingAssetReplays) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    const ObjectHandle component =
+        scene.Spawn(LoudAsset, [](AudioComponent& value) noexcept { value.autoDestroy = true; });
+    REQUIRE(!component.IsNull() && scene.rig.Settle());
+    CHECK(scene.Hears(LoudLevel));
+    CHECK(scene.With(component, [&](AudioComponent& value) noexcept {
+        return scene.SetAsset(value, QuietAsset) && value.IsPlaying() && !value.Sound().IsValid();
+    }));
+    // 옛 재생은 로드를 기다리지 않고 끝난다.
+    CHECK(scene.Hears(0.0f));
+    CHECK(scene.Alive(component));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Hears(QuietLevel));
+    // 같은 참조는 할 일이 없다(재생이 이어진다).
+    PlaybackHandle playback;
+    CHECK(scene.With(component, [&](AudioComponent& value) noexcept {
+        playback = value.Playback();
+        return scene.SetAsset(value, QuietAsset) && value.Playback() == playback;
+    }));
+    CHECK(scene.With(component, [&](AudioComponent& value) noexcept {
+        return scene.SetAsset(value, 0) && !value.IsPlaying() &&
+               value.Play().Error() == ErrorCode::InvalidArgument;
+    }));
+    CHECK(scene.Hears(0.0f));
+    CHECK(scene.Alive(component));
+    CHECK(scene.Loader().Stats().held == 0);
+}
+
+// 로드 중에 바꾸면 옛 에셋의 소리는 쓰지 않는다.
+TEST(EngineAudioComponentSound_ChangeWhileLoadingUsesLastAsset) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    const ObjectHandle component = scene.Spawn(LoudAsset);
+    REQUIRE(!component.IsNull());
+    CHECK(scene.With(component, [&](AudioComponent& value) noexcept {
+        return scene.SetAsset(value, QuietAsset);
+    }));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Hears(QuietLevel));
+    CHECK(scene.Loader().Stats().held == 1);
+}
+
+// 로드 실패도 준비로 친다: 시작은 하고, Play는 NotReady다. 기다리던 autoDestroy 컴포넌트는
+// 사라진다.
+TEST(EngineAudioComponentSound_FailedLoadStartsSilently) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    const ObjectHandle component = scene.Spawn(BrokenAsset);
+    const ObjectHandle waiting = scene.Spawn(BrokenAsset, [](AudioComponent& value) noexcept {
+        value.autoActivate = false;
+        value.autoDestroy = true;
+    });
+    REQUIRE(!component.IsNull() && !waiting.IsNull());
+    CHECK(scene.With(waiting, [](AudioComponent& value) noexcept { return value.Play().IsOk(); }));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Hears(0.0f));
+    CHECK(scene.With(component, [](AudioComponent& value) noexcept {
+        return value.IsReadyToStart() && !value.IsPlaying() &&
+               value.Play().Error() == ErrorCode::NotReady;
+    }));
+    CHECK(!scene.Alive(waiting));
+    // 다른 에셋으로 바꾸면 살아난다.
+    CHECK(scene.With(component, [&](AudioComponent& value) noexcept {
+        return scene.SetAsset(value, LoudAsset) && value.Play().IsOk();
+    }));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Hears(LoudLevel));
+}
+
+// 같은 에셋을 쓰는 컴포넌트는 스냅숏 하나를 나눈다.
+TEST(EngineAudioComponentSound_ComponentsShareSnapshot) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    const ObjectHandle first = scene.Spawn(LoudAsset, false);
+    const ObjectHandle second = scene.Spawn(LoudAsset, false);
+    REQUIRE(!first.IsNull() && !second.IsNull() && scene.rig.Settle());
+    const SoundPlayable* shared = nullptr;
+    CHECK(scene.With(first, [&](AudioComponent& value) noexcept {
+        shared = value.Sound().Get();
+        return shared != nullptr;
+    }));
+    CHECK(scene.With(
+        second, [&](AudioComponent& value) noexcept { return value.Sound().Get() == shared; }));
+    CHECK(scene.Loader().Stats().sharedValues == 1);
+}
+
+// 코드 소리는 에셋 참조를 대신하고, 늦은 로드가 덮지 않는다. 재생 중 바꾸면 다시 재생한다.
+TEST(EngineAudioComponentSound_CodeSoundReplacesAsset) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    constexpr float CodeLevel = 0.25f;
+    const SoundSourceRef code = engine_audio_test::MakeSound(
+        env.allocator, engine_audio_test::MakeConstantPcm(env.allocator, CodeLevel, ShortFrames),
+        true);
+    const ObjectHandle component = scene.Spawn(LoudAsset);
+    REQUIRE(!component.IsNull());
+    CHECK(scene.With(component, [&](AudioComponent& value) noexcept {
+        return value.SetSound(code).IsOk() && value.SoundAsset().IsNull() && value.IsReadyToStart();
+    }));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Hears(CodeLevel));
+    // 코드 소리 → 에셋 → 코드 소리로 재생 중에 바꾼다.
+    CHECK(scene.With(component, [&](AudioComponent& value) noexcept {
+        return scene.SetAsset(value, QuietAsset);
+    }));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Hears(QuietLevel));
+    CHECK(scene.With(component,
+                     [&](AudioComponent& value) noexcept { return value.SetSound(code).IsOk(); }));
+    CHECK(scene.Hears(CodeLevel));
+    CHECK(scene.Loader().Stats().held == 0);
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+// 리플렉션 편집은 재생 중인 소리를 바꾸고, 되돌리면 옛 소리를 다시 로드한다.
+TEST(EngineAudioComponentSound_EditAndUndoReload) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    const ObjectHandle component = scene.Spawn(LoudAsset);
+    REQUIRE(!component.IsNull() && scene.rig.Settle());
+    CHECK(scene.Hears(LoudLevel));
+
+    World& world = *scene.world;
+    auto type = world.Objects().Types().Acquire(ObjectTypeIdOf<AudioComponent>());
+    REQUIRE(type);
+    PropertyPathBuffer path;
+    REQUIRE(ParsePropertyPath(type.Value(), StringView("sound"), path));
+    const Guid field = path.View().steps[0].fieldId;
+    DetachedValue before(world.Objects().ObjectAllocator());
+    REQUIRE(CaptureUndoValue(world.Objects(), world.Access(), component, field, before));
+    const ObjectHandle targets[] = {component};
+    FieldValue quiet(env.allocator);
+    quiet.kind = ValueKind::SoftObjectReference;
+    quiet.guid = FixedId(QuietAsset).value;
+    auto edited = EditField(world.Objects(), world.Access(), targets, path.View(), quiet,
+                            EditChangeKind::Committed, EditOrigin::Tool);
+    REQUIRE(edited);
+    CHECK(edited.Value().written == 1);
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Hears(QuietLevel));
+
+    const Guid fields[] = {field};
+    DetachedValue* const boxes[] = {&before};
+    const UndoTarget undo[] = {
+        {component, Span<const Guid>(fields, 1), Span<DetachedValue* const>(boxes, 1)}};
+    REQUIRE(ApplyUndo(world.Objects(), world.Access(), Span<const UndoTarget>(undo, 1)));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Hears(LoudLevel));
+}
+#endif
+
+// 감쇠 에셋은 로드 뒤 쓰이고, 재생 중에 바꾸면 이어지는 재생의 크기가 바뀐다. 해제하면 놓는다.
+TEST(EngineAudioComponentSound_AttenuationAsset) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    const ObjectHandle component = scene.SpawnAway(LoudAsset, [&](AudioComponent& value) noexcept {
+        (void)value.SetAttenuationAsset(scene.Ref<AttenuationSettings>(HalfAttenuationAsset));
+    });
+    REQUIRE(!component.IsNull() && scene.rig.Settle());
+    CHECK(scene.Hears(LoudLevel * 0.5f));
+    CHECK(scene.Loader().Stats().held == 2);
+    PlaybackHandle playback;
+    const auto change = [&](uint64 id) noexcept {
+        return scene.With(component, [&](AudioComponent& value) noexcept {
+            playback = value.Playback();
+            return value
+                .SetAttenuationAsset(id == 0 ? SoftObjectRef<AttenuationSettings>(env.allocator)
+                                             : scene.Ref<AttenuationSettings>(id))
+                .IsOk();
+        });
+    };
+    const auto samePlayback = [&]() noexcept {
+        return scene.With(component, [&](AudioComponent& value) noexcept {
+            return value.IsPlaying() && value.Playback() == playback;
+        });
+    };
+    CHECK(change(QuarterAttenuationAsset));
+    // 로드하는 동안은 옛 감쇠다.
+    CHECK(scene.Hears(LoudLevel * 0.5f));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Hears(LoudLevel * 0.25f));
+    CHECK(samePlayback());
+    CHECK(scene.With(component,
+                     [](AudioComponent& value) noexcept { return value.Destroy().IsOk(); }));
+    REQUIRE(scene.audio.Frames(StartFrames));
+    CHECK(scene.Loader().Stats().held == 0);
+}
+
+// allowSpatialization이 거짓이면 감쇠를 쓰지 않고 2D로 난다.
+TEST(EngineAudioComponentSound_SpatializationOffPlaysIn2D) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    const ObjectHandle component = scene.SpawnAway(LoudAsset, [&](AudioComponent& value) noexcept {
+        value.allowSpatialization = false;
+        (void)value.SetAttenuationAsset(scene.Ref<AttenuationSettings>(QuarterAttenuationAsset));
+    });
+    REQUIRE(!component.IsNull() && scene.rig.Settle());
+    CHECK(scene.Hears(LoudLevel));
+}
+
+// 분류 에셋의 음량이 실린다. 코드 분류가 참조를 비우고, 늦은 로드가 덮지 않는다.
+TEST(EngineAudioComponentSound_CategoryAsset) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    const auto useCategory = [&](AudioComponent& value) noexcept {
+        (void)value.SetCategoryAsset(scene.Ref<SoundCategory>(HalfCategoryAsset));
+    };
+    const ObjectHandle component = scene.Spawn(LoudAsset, useCategory);
+    REQUIRE(!component.IsNull() && scene.rig.Settle());
+    CHECK(scene.Hears(LoudLevel * 0.5f));
+    CHECK(scene.With(component, [](AudioComponent& value) noexcept {
+        value.SetCategory(SoundCategoryChainRef{});
+        return value.CategoryAsset().IsNull() && value.Play().IsOk();
+    }));
+    CHECK(scene.Hears(LoudLevel));
+
+    const ObjectHandle late = scene.Spawn(QuietAsset, useCategory);
+    REQUIRE(!late.IsNull());
+    CHECK(scene.With(component, [](AudioComponent& value) noexcept {
+        value.Stop();
+        return true;
+    }));
+    CHECK(scene.With(late, [](AudioComponent& value) noexcept {
+        value.SetCategory(SoundCategoryChainRef{});
+        return true;
+    }));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Hears(QuietLevel));
+}
+
+// 동시 발음 그룹 에셋이 재생 수를 제한한다. 빈 참조와 되풀이는 세지 않는다.
+TEST(EngineAudioComponentSound_ConcurrencyAssets) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    const auto useGroup = [&](AudioComponent& value) noexcept {
+        const SoftObjectRef<ConcurrencyGroup> groups[] = {
+            SoftObjectRef<ConcurrencyGroup>(env.allocator),
+            scene.Ref<ConcurrencyGroup>(SingleGroupAsset),
+            scene.Ref<ConcurrencyGroup>(SingleGroupAsset)};
+        (void)value.SetConcurrencyAssets(groups);
+    };
+    const ObjectHandle first = scene.Spawn(LoudAsset, useGroup);
+    REQUIRE(!first.IsNull() && scene.rig.Settle());
+    CHECK(scene.Hears(LoudLevel));
+    const ObjectHandle second = scene.Spawn(LoudAsset, useGroup);
+    REQUIRE(!second.IsNull() && scene.rig.Settle());
+    CHECK(scene.Hears(LoudLevel));
+    CHECK(scene.Playing(first));
+    CHECK(!scene.Playing(second));
+    CHECK(scene.audio.audio->ControlStats().concurrencyRejects == 1);
+    // 코드로 비우면 제한이 없다(사운드에는 그룹이 없다).
+    CHECK(scene.With(second, [](AudioComponent& value) noexcept {
+        return value.SetConcurrency({}).IsOk() && value.ConcurrencyAssets().IsEmpty() &&
+               value.Play().IsOk();
+    }));
+    REQUIRE(scene.audio.Frames(StartFrames));
+    CHECK(scene.Playing(second));
+}
+
+// 하나라도 로드 중이면 모두 준비된 뒤 시작한다. 감쇠 로드가 실패하면 사운드의 감쇠(없음 — 2D)로
+// 난다.
+TEST(EngineAudioComponentSound_WaitsForEveryAsset) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    // 사운드를 먼저 올려 둔다.
+    const ObjectHandle holder = scene.Spawn(LoudAsset, false);
+    REQUIRE(!holder.IsNull() && scene.rig.Settle());
+    const ObjectHandle component = scene.SpawnAway(LoudAsset, [&](AudioComponent& value) noexcept {
+        (void)value.SetAttenuationAsset(scene.Ref<AttenuationSettings>(HalfAttenuationAsset));
+    });
+    REQUIRE(!component.IsNull());
+    CHECK(scene.With(component, [](AudioComponent& value) noexcept {
+        return value.IsAssetLoadPending() && !value.IsReadyToStart();
+    }));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Hears(LoudLevel * 0.5f));
+    CHECK(scene.With(component, [&](AudioComponent& value) noexcept {
+        value.Stop();
+        return value.SetAttenuationAsset(scene.Ref<AttenuationSettings>(BrokenAttenuationAsset))
+                   .IsOk() &&
+               value.Play().IsOk() && !value.Playback().IsValid();
+    }));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Hears(LoudLevel));
+}
+
+// 코드 감쇠는 참조를 비우고, 늦은 로드가 덮지 않는다. 범위 밖 값은 거부하고 그대로 둔다.
+TEST(EngineAudioComponentSound_CodeAttenuationReplacesAsset) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    const ObjectHandle component = scene.SpawnAway(LoudAsset, [&](AudioComponent& value) noexcept {
+        (void)value.SetAttenuationAsset(scene.Ref<AttenuationSettings>(QuarterAttenuationAsset));
+    });
+    REQUIRE(!component.IsNull());
+    const auto code = [&](float falloff) noexcept {
+        SoundAttenuation value;
+        value.spatialize = false;
+        value.shapeExtents.x = InnerRadius;
+        value.distance.falloffDistance = falloff;
+        auto made = SharedPtr<SoundAttenuation>::TryMake(env.allocator, value);
+        return made ? SoundAttenuationRef(Move(made.Value())) : SoundAttenuationRef{};
+    };
+    CHECK(scene.With(component, [&](AudioComponent& value) noexcept {
+        return value.SetAttenuation(code(HalfFalloff)).IsOk() && value.AttenuationAsset().IsNull();
+    }));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Hears(LoudLevel * 0.5f));
+    CHECK(scene.With(component, [&](AudioComponent& value) noexcept {
+        return value.SetAttenuation(code(-1.0f)).Error() == ErrorCode::InvalidArgument;
+    }));
+    CHECK(scene.Hears(LoudLevel * 0.5f));
+}
+
+// 소리를 내지 않는 실행은 로드하지 않고 바로 시작한다. Play는 성공한다.
+TEST(EngineAudioComponentSound_SilentRunDoesNotLoad) {
+    AssetEnv env;
+    SoundScene scene(env, false);
+    REQUIRE(scene.Prepare());
+    const ObjectHandle component = scene.Spawn(LoudAsset);
+    REQUIRE(!component.IsNull());
+    CHECK(scene.Loader().Stats().requests == 0);
+    CHECK(scene.With(component, [](AudioComponent& value) noexcept {
+        return value.IsReadyToStart() && value.Play().IsOk() && !value.IsPlaying();
+    }));
+}
+
+} // namespace audio_component_sound_tests_file

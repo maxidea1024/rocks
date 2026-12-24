@@ -368,14 +368,12 @@ void AudioDeviceContext::FillInspection(ControlBatch& batch, uint64 now) noexcep
         }
 
         if (record.spatialized) {
-            snapshot.maxDistance =
-                AudibleRange(playable.attenuation.Value(), virtual_.maxWorldDistance);
+            snapshot.maxDistance = AudibleRange(*AttenuationOf(record), virtual_.maxWorldDistance);
             snapshot.attenuation = record.spatial.attenuationGain;
         }
 
-        if (record.placement != PlayPlacement::NonSpatial && playable.attenuation.HasValue() &&
-            playable.attenuation.Value().attenuate) {
-            const SoundAttenuation& attenuation = playable.attenuation.Value();
+        if (record.spatialized && AttenuationOf(record)->attenuate) {
+            const SoundAttenuation& attenuation = *AttenuationOf(record);
             snapshot.attenuated = true;
             snapshot.area.shape = attenuation.shape;
             snapshot.area.extents = attenuation.shapeExtents;
