@@ -15,7 +15,8 @@ UE 근거의 경로 약어: `SK/` = `Engine/Source/Editor/SkeletonEditor/Private
 | MX9c1 | 소켓 편집: 더하기·이름 바꾸기·지우기·복사와 붙여넣기·부모 바꾸기·메시 소켓 만들기와 스켈레톤으로 올리기(17.7절) | MX9b |
 | MX9c2 | 고른 소켓의 Details 탭과 gizmo(17.8절) | MX9c1, MX8f의 gizmo |
 | MX9d | 본 자세 미리보기: Details의 본 변환 값, gizmo로 돌리기·옮기기, Reset Bone Transforms | MX9c, 요청 MXR19(17.6절) |
-| MX9e | 가상 본 더하기·이름 바꾸기·지우기, Translation Retargeting 열 | MX9c |
+| MX9e1 | 가상 본 더하기·이름 바꾸기·지우기(17.9절) | MX9c1 |
+| MX9e2 | Translation Retargeting 열과 메뉴(17.9절) | MX9e1 |
 | MX9f | Morph Target Previewer | MX5 |
 | MX9g | Anim Curves(스켈레톤 커브 정보 편집) | MX9a |
 | MX9h | Find/Replace(소켓·커브 이름) | MX9c, MX9g |
@@ -24,7 +25,7 @@ UE 근거의 경로 약어: `SK/` = `Engine/Source/Editor/SkeletonEditor/Private
 만들지 않고 미루는 것과 까닭이다.
 
 - Mesh Controller Mapping: Control Rig 대응이 없다.
-- Blend Profile 열과 메뉴: 스켈레톤 데이터에 blend profile이 없다. 애니메이션 쪽이 데이터를 만들면 MX9e의 열 구조에 더한다.
+- Blend Profile 열과 메뉴: 스켈레톤 데이터에 blend profile이 없다. 애니메이션 쪽이 데이터를 만들면 MX9e2의 열 구조에 더한다.
 - Attached Assets(Add Preview Asset): 스켈레톤·메시에 미리보기 부착 데이터가 없다.
 - LOD Bone Reduction(Remove Selected…): 메시 축소기와 함께 한다(MX2c4).
 - Selected Bone Weight·Selected Morph Target Vertices 겹쳐 보기: 렌더러의 보기가 먼저 있어야 한다(MX8h와 함께).
@@ -186,3 +187,52 @@ UE 근거는 `PE/SkeletalMeshSocketDetails.cpp`, `PE/SkeletonSelectionEditMode.c
 - Details: 없음·하나·여럿·섞인 값, 이름과 본을 고칠 때의 거절, 끌기와 확정, 밖에서 바뀐 값, 읽기 전용.
 - gizmo: 세 모드의 값과 실행 취소 하나, 배율과 회전이 있는 본, Alt 복제, 끄는 중의 문서 바뀜, 칠하기 중.
 - self-test 캡처: `SkeletalMeshSocketGizmo.ppm`.
+
+## 17.9 MX9e — 가상 본과 Translation Retargeting
+
+UE 근거는 `SK/EditableSkeleton.cpp` 249–275·603–620·831–848·927–960행, `SK/SSkeletonTree.cpp` 660–700·860–960·1176–1190행, `SK/SkeletonTreeVirtualBoneItem.cpp`, `SK/SkeletonTreeBoneItem.cpp` 120–275행, `PE/Shared/BoneSelectionWidget.cpp`, `USkeleton::RemoveVirtualBones`·`RenameVirtualBone`이다.
+
+소켓 편집의 세 클래스가 가상 본과 retargeting 방식도 맡으므로 이름을 바꾼다: `SkeletonSocketEditing` → `SkeletonEditing`, `SkeletonSocketSheet` → `SkeletonSheet`, `SkeletonSocketCommands` → `SkeletonCommands`. 작업 사본은 두 에셋의 소켓과 함께 스켈레톤의 가상 본과 retargeting 방식을 담는다. 명령 하나가 실행 취소 하나인 규칙은 17.7절 1과 같다.
+
+### MX9e1 — 가상 본
+
+1. **더하기.** 고른 본과 가상 본마다, 타깃 본 하나를 향하는 가상 본을 스켈레톤에 더한다. 실행 취소 글은 "Add Virtual Bone to Skeleton"이고, 여럿을 더해도 하나다(UE는 하나마다 기록한다). 더한 것을 고르고 보이게 스크롤한다.
+   - 이름은 `VB {소스}_{타깃}`이다. 본이나 가상 본이 쓰는 이름이면 `_0`부터 번호를 붙인다(UE는 겹친 이름을 그대로 만든다. Rocks의 스켈레톤 검증은 겹친 이름을 거절한다).
+   - 소스와 타깃이 같은 가상 본이 이미 있으면 그것은 건너뛴다. 건너뛴 것이 있으면 "A virtual bone between these bones already exists."를 알린다(UE는 로그에만 남긴다). 더할 것이 없으면 기록하지 않는다.
+   - 고른 것 가운데 스켈레톤에 없는 본이 하나라도 있거나 스켈레톤을 고칠 수 없으면 꺼진다.
+2. **타깃 고르기.** "Add Virtual Bone"은 하위 메뉴다. 문맥 메뉴의 "Selected Bone Actions" 끝과 "+" 메뉴의 "Create" 끝에 있다. 도움말은 "Adds a virtual bone to the skeleton."이다. 하위 메뉴에는 제목 "Pick Target Bone...", 찾기 칸("Search..."), 본 트리가 있다(300×512). 스켈레톤의 본만 보이고 가상 본은 없다(UE와 같다). 모두 펼쳐 있고, 찾는 글이 있으면 맞는 본만 평평하게 보인다. 열면 초점이 찾기 칸에 간다.
+   - 행을 누르거나, 목록에서 고른 채 Enter를 누르면 그 본을 타깃으로 더하고 메뉴를 모두 닫는다.
+   - 열려 있는 동안 스켈레톤이 바뀌면 목록을 맞춘다.
+3. **이름 바꾸기.** 소켓과 같은 길이다(F2, 두 번 누르기, 메뉴). 가상 본 하나만 골랐을 때 켜진다. 메뉴는 "Selected Virtual Bone Actions" 묶음의 "Rename Virtual Bone"이다. 실행 취소 글은 "Rename Virtual Bone in Skeleton"이다.
+   - 행은 접두사 `VB`를 글자로 보이고 그 뒤의 이름만 고치게 한다(UE와 같다). 찾는 글의 강조는 접두사를 넘어 이어진다.
+   - 빈 이름은 "Virtual bones must have a name!", 다른 본이나 가상 본이 쓰는 이름은 "Name in use!"로 막는다(대소문자 무시). UE는 가상 본의 이름만 본다.
+   - 그 이름을 소스나 타깃으로 쓰는 가상 본과, 그 가상 본에 붙은 스켈레톤의 소켓과 이 메시의 소켓이 새 이름을 따른다. UE는 소스만 고치고 소켓은 부모를 잃는다. 이 스켈레톤을 쓰는 다른 메시의 소켓은 고치지 않는다.
+4. **지우기.** Delete 명령은 고른 소켓과 가상 본을 함께 지운다. 메뉴의 "Selected Item Actions" 묶음은 소켓이나 가상 본을 골랐을 때 있다. 실행 취소 글은 가상 본만이면 "Remove Virtual Bone from Skeleton", 소켓만이면 "Delete Sockets", 섞이면 "Delete Sockets and Virtual Bones"다.
+   - 지운 가상 본을 소스로 쓰던 가상 본의 소스는 지운 것의 소스가 된다(UE와 같다). 타깃으로 쓰던 것의 타깃은 지운 것의 타깃이 된다. 붙어 있던 소켓은 지운 것의 타깃 본에 붙는다. 가상 본의 기준 자리가 타깃 본의 자리라 소켓의 자리는 그대로다.
+   - 이어 준 결과로 소스와 타깃이 같은 가상 본이 둘이 되면 아무것도 바꾸지 않고 "Another virtual bone would connect the same bones."를 알린다.
+5. **실패.** 가상 본의 명령이 실패하면 "The virtual bones could not be changed."를 알린다. 이 메시를 고칠 수 없는데 메시의 소켓도 고쳐야 하는 이름 바꾸기와 지우기도 실패다(두 에셋은 그대로다).
+
+### MX9e2 — Translation Retargeting
+
+1. **열.** 트리에 머리글 줄이 생긴다. "Name" 열은 숨길 수 없다. "Translation Retargeting" 열은 창을 열 때 숨어 있고(폭 비율 0.5와 0.25), 거르기 메뉴의 "Options" 첫 항목 "Show Retargeting Options"(도움말 "Show retargeting options for each bone.")와 머리글 줄의 오른쪽 버튼 메뉴로 켠다. 저장하지 않는다(UE와 같다).
+2. **칸.** 스켈레톤에 있는 본의 행에만 단추가 있다. 단추는 지금 방식의 이름을 보이고, 도움말은 "Set bone translation retargeting mode"다. 누르면 제목 "Bone Translation Retargeting Mode" 아래에 다섯 방식이 있다. 지금 방식에 고른 표시가 있다. 고르면 그 본만 바꾼다. 행을 고른 것은 그대로다. 실행 취소 글은 "Set Bone Translation Retargeting Mode"다. 스켈레톤을 고칠 수 없으면 단추가 꺼진다.
+
+   | 방식 | 도움말 |
+   |---|---|
+   | Animation | Use translation from animation. |
+   | Skeleton | Use translation from Skeleton. |
+   | Animation Scaled | Use translation from animation, scale length by Skeleton's proportions. |
+   | Animation Relative | Use relative translation from animation similar to an additive animation. |
+   | Orient and Scale | Orient And Scale Translation. |
+
+3. **자손까지.** 열이 보이고 본을 골랐으면 문맥 메뉴에 "Bone Translation Retargeting" 묶음이 있다. "Recursively Set Translation Retargeting {Skeleton, Animation, AnimationScaled, AnimationRelative, OrientAndScale}" 다섯(이 차례)은 고른 본과 스켈레톤 계층의 모든 자손을 바꾼다. 실행 취소 글은 "Set Bone Translation Retargeting Mode Recursive"다. 가상 본은 대상이 아니다.
+4. 바뀌는 것이 없으면 기록하지 않는다. 실패하면 "The retargeting modes could not be changed."를 알린다.
+5. 문맥 메뉴의 묶음 차례는 UE와 같다: Selected Item Actions, Selected Bone Actions, Bone Translation Retargeting, Selected Virtual Bone Actions, Selected Socket Actions.
+
+### 시험
+
+- 가상 본의 배열 규칙(순수): 더하기의 이름과 번호, 있는 쌍, 이름 바꾸기와 지우기가 소스·타깃에 미치는 것, 이어진 것을 함께 지우기, 겹치는 쌍의 거절. 끝난 배열은 `ValidateSkeleton`을 지난다.
+- 편집: 여럿 더하기와 실행 취소 하나, 소켓이 따르는 이름 바꾸기와 지우기, 소켓과 함께 지우기, 읽기 전용 스켈레톤과 메시.
+- 고르개: 찾기, 누르기와 Enter, 메뉴 닫힘, 스켈레톤에 없는 본과 가상 본이 없음.
+- 트리: 접두사와 이름 칸, 메뉴의 묶음과 켜짐, F2와 두 번 누르기, 열 켜기와 칸의 있음, 방식 바꾸기와 자손까지.
+- self-test 캡처: `SkeletalMeshRetargeting.ppm`(열과 가상 본), `SkeletalMeshVirtualBonePicker.ppm`.
