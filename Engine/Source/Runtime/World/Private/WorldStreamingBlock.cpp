@@ -1,4 +1,5 @@
 #include <Object/ObjectAccessContext.h>
+#include <World/Navigation/NavigationSystem.h>
 #include <World/World.h>
 
 // 스트리밍 셀을 막고 기다리는 자리다(Docs/Design/WorldStreaming 4.7.3절).
@@ -30,6 +31,12 @@ Result<void> World::BlockTillStreamed(StreamingBlockScope scope) noexcept {
     if (streamingBlocker_ != nullptr) {
         ObjectAccessScope access(Access());
         streamingBlocker_(streamingBlockerOwner_, *this, scope);
+    }
+
+    // 이미 멈춘 프레임이므로 나눠 붙이던 navigation tile도 여기서 끝낸다(Docs/Design/Navigation
+    // 8.6.1절).
+    if (navigationSystem_ != nullptr) {
+        navigationSystem_->OnStreamingBlocked();
     }
 
     return Result<void>::Success();
