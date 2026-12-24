@@ -683,7 +683,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | layer | 원본 | 실제 크기 | 섞기 |
 | --- | --- | --- | --- |
 | `Grass` | `forrest_ground_01` | 2 m | HeightBlend |
-| `Scree` | `rocky_trail` | 2 m | HeightBlend |
+| `Scree` | `rocky_trail` | 2 m | HeightBlend, 세 평면 투영 |
 | `Rock` | `marble_cliff_02` | 6.8 m | HeightBlend, 세 평면 투영 |
 | `Snow` | `snow_02` | 2 m | HeightBlend |
 
@@ -692,7 +692,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - 법선에서 평균 기울기를 뺀다. 원본 둘(`forrest_ground_01`, `snow_02`)은 평균 법선이 한쪽으로 기울어 있어, 그대로 쓰면 넓은 땅 전체가 기운 것처럼 밝아진다.
 - layer info 넷은 섞기 방식이 `FinalWeightBlending`이다. 물리 재질은 layer마다 하나이고 마찰만 다르다(눈 0.2, 자갈 0.6, 풀 0.7, 바위 0.8).
 - 머티리얼 `M_TerrainMountain`: `Material.MakeAttributes` 넷을 `Terrain.LayerBlend` 하나가 섞고 출력 노드의 Attributes로 나간다. 법선은 world 공간이다(`traits.tangentSpaceNormal` 끔). 투영마다 텍스처의 축이 world의 축과 같으므로, 지형 법선 N에 텍스처 법선 t를 `normalize(N + t.x · U축 + t.y · V축)`으로 더한다.
-- **절벽.** `Rock`은 `Terrain.LayerCoords` XZ와 YZ, 위를 보는 면은 XY로 읽고 |N|의 거듭제곱으로 섞는다. XY로만 읽으면 절벽에서 늘어난다. 나머지 layer는 XY 하나다. 옆에서 투영하는 좌표는 높이를 지형 local 단위로 읽으므로(UE와 같다) 지형의 X, Y, Z scale이 같아야 텍스처가 찌그러지지 않는다. 장면은 셋 다 400이다(높이 범위 ±1024 m, 한 단계 3.1 cm).
+- **절벽.** `Rock`과 `Scree`는 `Terrain.LayerCoords` XZ와 YZ, 위를 보는 면은 XY로 읽고 |N|의 거듭제곱으로 섞는다. XY로만 읽으면 가파른 면에서 늘어난다(자갈도 40° 가까운 비탈에 쌓인다). 완만한 곳에만 있는 풀과 눈은 XY 하나다. 옆에서 투영하는 좌표는 높이를 지형 local 단위로 읽으므로(UE와 같다) 지형의 X, Y, Z scale이 같아야 텍스처가 찌그러지지 않는다. 장면은 셋 다 400이다(높이 범위 ±1024 m, 한 단계 3.1 cm).
 - **먼 거리.** 같은 텍스처를 가까운 크기와 그 열 배쯤의 크기로 읽고 카메라 거리로 넘어간다. 색에는 수백 m 주기의 큰 무늬(같은 텍스처의 높이 채널)를 곱한다. 두 크기의 비는 정수가 아니게 해서 무늬가 겹치지 않는다.
 - 텍스처 크기(m), 지형 칸의 크기, 거리, 색 보정(색조, 채도), 거칠기, 법선 세기는 파라미터다. 다른 지형은 머티리얼 instance로 바꿔 쓴다. sampler는 모두 공유 Wrap이다.
 

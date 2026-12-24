@@ -46,6 +46,8 @@ private:
         // 이 정점에서 둘째로 큰 weight의 하한과 기울기의 상한이다.
         rocks::uint8 secondWeight = 0;
         float slopeLimit = 1.0e9f;
+        // HollowAt의 상한이다.
+        float hollowLimit = 1.0e9f;
     };
 
     MountainView FindOverview(bool& found) const noexcept;
@@ -64,6 +66,11 @@ private:
 
     // 격자 안쪽의 정점에 햇빛이 바로 드는지다(가린 능선까지 본다).
     bool IsLit(rocks::usize vertex) const noexcept;
+
+    // 정점이 둘레보다 얼마나 패였는가다. 마주 보는 두 정점의 평균 높이에서 이 정점의 높이를 빼
+    // 거리로 나눈 값 가운데 가장 큰 것이며, 비탈과 봉우리에서는 0에 가깝다. 정점은 가장자리에서
+    // SpotReach칸 넘게 떨어져야 한다.
+    float HollowAt(rocks::int32 x, rocks::int32 y) const noexcept;
 
     // 자리(m)의 높이와, 가장 가까운 정점의 번호다. 격자 안이어야 한다.
     double HeightAt(double x, double y) const noexcept;

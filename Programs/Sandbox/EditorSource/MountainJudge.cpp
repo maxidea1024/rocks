@@ -91,8 +91,7 @@ bool AcceptColors(const MountainViewReport (&reports)[MountainViewCount], usize 
                        "{First} and {Second} look alike in the {View} view: their mean colors "
                        "differ by {Distance} (at least {Minimum})",
                        MountainLayerNames[first], MountainLayerNames[second],
-                       MountainJudge::NameOf(static_cast<MountainViewKind>(view)), distance,
-                       MinimumColorDistance);
+                       NameOf(static_cast<MountainViewKind>(view)), distance, MinimumColorDistance);
             passed = false;
         }
     }
@@ -289,19 +288,6 @@ Result<void> MountainJudge::PaintWeights(const MountainViewSamples& samples, int
     }
 
     return Result<void>::Success();
-}
-
-StringView MountainJudge::NameOf(MountainViewKind kind) noexcept {
-    switch (kind) {
-    case MountainViewKind::Overview:
-        return "Overview";
-    case MountainViewKind::Middle:
-        return "Middle";
-    case MountainViewKind::Ground:
-        return "Ground";
-    }
-
-    return "Unknown";
 }
 
 } // namespace sandbox::mountain

@@ -8,7 +8,6 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
-#include <Core/Text/StringView.h>
 
 namespace sandbox::mountain {
 
@@ -41,8 +40,6 @@ struct MountainJudge {
     static rocks::Result<void> PaintWeights(const MountainViewSamples& samples, rocks::int32 width,
                                             rocks::int32 height,
                                             rocks::Array<rocks::uint8>& pixels) noexcept;
-
-    static rocks::StringView NameOf(MountainViewKind kind) noexcept;
 };
 
 } // namespace sandbox::mountain
