@@ -148,6 +148,9 @@ ui::DragEvent DropAt(Vec2 at, const SharedPtr<ui::DragOperation>& drag) noexcept
 }
 
 // 캔버스와 팔레트를 따로 두고, 팔레트 항목 하나를 캔버스로 끈다.
+// 다른 노드에서 떨어진 자리다.
+constexpr Vec2 PaletteFarAdd{2000, 0};
+
 struct PaletteDropBench {
     PaletteDropBench() noexcept {
         ok = palette.ok && bench.Make();
@@ -542,6 +545,13 @@ TEST(GraphView_PaletteDropOnWire) {
     REQUIRE(drop.ok);
     GraphCanvas& canvas = *drop.bench.canvas;
     const TestEnv& env = drop.bench.env;
+    // 노드들이 겹쳐 있는 표본이라 Add를 멀리 옮겨 연결선을 드러낸다.
+    GraphCommandList apart(drop.bench.env.allocator);
+    REQUIRE(
+        apart.SetLayout(SampleMain, SampleAdd,
+                        MakeLayout(drop.bench.env, SampleAdd, PaletteFarAdd.x, PaletteFarAdd.y)));
+    REQUIRE(drop.bench.model->Execute(apart, Text::FromValue("Move")).IsSuccess());
+    REQUIRE(drop.bench.Paint());
     REQUIRE(canvas.JumpToNode(SampleAdd));
     REQUIRE(drop.bench.Paint());
     const Optional<Vec2> start =

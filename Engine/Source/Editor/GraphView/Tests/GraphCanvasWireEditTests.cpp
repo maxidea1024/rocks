@@ -295,8 +295,8 @@ TEST(GraphView_WireEditMenuHost) {
     CHECK(!wire.Canvas().ActionMenuOpen());
 }
 
-// 연결선 위에 머물면 두 끝을 알리는 툴팁이 뜬다. 마지막 줄은 들어가는 핀의 이름이다. 벗어나면
-// 닫힌다.
+// 연결선 위에 머물면 두 끝을 알리는 툴팁이 뜬다. 나가는 핀은 이름이 없어도 된다. 마지막 줄은
+// 들어가는 핀의 이름이다. 벗어나면 닫힌다.
 TEST(GraphView_WireEditToolTip) {
     WireEditBench wire;
     REQUIRE(wire.ok);

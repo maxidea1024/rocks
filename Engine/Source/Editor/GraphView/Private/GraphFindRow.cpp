@@ -49,12 +49,12 @@ constexpr TextLiteral GraphFindPinCategory = Loc("GraphView.Find.Category.Pin", 
 constexpr TextLiteral GraphFindCommentCategory = Loc("GraphView.Find.Category.Comment", "Comment");
 
 Text GraphFindItemName(const GraphFindItem& item) noexcept {
-    Text name =
-        item.name.IsEmpty()
-            ? item.title.Clone()
-            : Text::Format(Text(GraphFindNamedNode),
-                           {{"Name", Text::FromValue(item.name.View())}, {"Title", item.title}});
-    return item.inside ? Text::Format(Text(GraphFindInsideName), {{"Name", name}}) : Move(name);
+    Text name = item.name.IsEmpty() ? item.title.Clone()
+                                    : Text::Format(Text(GraphFindNamedNode),
+                                                   {{"Name", Text::FromValue(item.name.View())},
+                                                    {"Title", ui::BlankIfEmpty(item.title)}});
+    return item.inside ? Text::Format(Text(GraphFindInsideName), {{"Name", ui::BlankIfEmpty(name)}})
+                       : Move(name);
 }
 
 Result<void> PlaceGraphFindCell(ui::Element& child, const ui::Geometry& row, float x,
@@ -145,7 +145,7 @@ Result<void> GraphFindRow::BindEntry(uint64 key) noexcept {
         icon_ = ui::StyleBrush::SvgForeground(flow ? graph_icons::PinFlow : graph_icons::PinData,
                                               iconSize_);
         icon_.fill = ui::ColorRef::Specified(entry.pin->color);
-        name = entry.pin->name.Clone();
+        name = ui::BlankIfEmpty(entry.pin->name);
         category = Text(GraphFindPinCategory);
         if (!entry.pin->value.IsEmpty()) {
             detail = Text::Format(Text(GraphFindPinValue), {{"Value", entry.pin->value}});
@@ -157,7 +157,7 @@ Result<void> GraphFindRow::BindEntry(uint64 key) noexcept {
         iconSize_ = GraphFindItemIconSize;
         icon_ = ui::StyleBrush::SvgForeground(
             comment ? graph_icons::FindComment : graph_icons::FindNode, iconSize_);
-        name = GraphFindItemName(*entry.item);
+        name = ui::BlankIfEmpty(GraphFindItemName(*entry.item));
         category = comment ? Text(GraphFindCommentCategory) : Text(GraphFindNodeCategory);
         if (!entry.item->bubble.IsEmpty()) {
             detail = Text::Format(Text(GraphFindNodeComment), {{"Comment", entry.item->bubble}});

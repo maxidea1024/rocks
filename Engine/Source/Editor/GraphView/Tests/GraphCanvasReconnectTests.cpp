@@ -318,9 +318,9 @@ TEST(GraphView_ReconnectCommandSets) {
         REQUIRE(empty.SetParent(&commands.generic));
         REQUIRE(commands.bindings.Register(empty));
         REQUIRE(canvas.SetCommands(&commands.generic, &empty, &commands.bindings));
-        // 빈 셋이면 명령마다 Warning이다.
+        // 빈 셋이면 명령마다 Warning이다. 보기 북마크 명령은 묶어서 한 번이다.
         CHECK(logs.Count(LogLevel::Warning, ReconnectMissingLog) ==
-              editor::test::GraphEditorCommandCount);
+              editor::test::GraphEditorCommandCount - editor::GraphQuickJumpCount * 3);
         CHECK(canvas.GraphEditorCommands() != nullptr);
         CHECK(!edit.Key(input::Key::Delete, true));
         CHECK(edit.RerouteIntact());

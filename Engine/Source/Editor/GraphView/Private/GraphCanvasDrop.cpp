@@ -9,6 +9,7 @@
 #include <Localization/Loc.h>
 #include <UiCore/DragEvent.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Text/PlainLabel.h>
 
 // 캔버스에 끌어 놓기다(Docs/Design/NodeGraph 11.4.3절 — UE SGraphPanel::OnDragOver·OnDrop).
 // 포인터 아래의 핀을 강조한다. 팔레트의 노드 항목(11.4.13절 GD-V105)은 캔버스가 판정하고 놓으며,
@@ -79,7 +80,7 @@ ui::DragOverReply GraphCanvas::OnActionDragOver(GraphActionDragOperation& drag,
 
     const auto block = CheckActionAt(drag.Entry(), *spot);
     const auto named = [&drag](const TextLiteral& text) noexcept {
-        return Text::Format(text, {{"Name", drag.Label().Clone()}});
+        return Text::Format(text, {{"Name", ui::BlankIfEmpty(drag.Label())}});
     };
     ui::DragOverReply verdict = ui::DragOverReply::Reject;
     if (!block) {
