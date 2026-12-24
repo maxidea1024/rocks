@@ -2298,6 +2298,15 @@ public:
     //   if (data && !data.Value().IsNull()) { /* 자료 요청 */ }
     Result<AssetId> GetLevelLightingData(ObjectHandle level) const noexcept;
 
+    // level을 편입할 때 받은 구운 조명 결과다(LevelAdoptOptions::lightingPayload —
+    // Docs/Design/Ignis 14.17.6절). 없으면 null이다. 이 World의 Level이 아니면 StaleHandle이다.
+    //
+    // 사용 예:
+    //   auto payload = world.GetLevelLightingPayload(level);
+    //   if (payload) { const auto* part = LightingPartPayload::From(payload.Value().Get()); … }
+    Result<SharedPtr<const LevelLightingPayload>>
+    GetLevelLightingPayload(ObjectHandle level) const noexcept;
+
     // level의 조명 자료를 바꾸고 레벨 listener에 LevelChange::LightingDataChanged를 알린다. 조명을
     // 구워 저장한 뒤 부른다(Docs/Design/Ignis 14.16.3절). id가 전과 같아도 알린다. 내용이
     // 바뀌었다는 뜻이다. 조명 등록부가 옛 판을 놓고 새 판을 읽는다. 빈 id면 구운 조명이 없어진다.
@@ -2306,8 +2315,9 @@ public:
     //   (void)world.SetLevelLightingData(world.MainLevel(), published.data);
     //
     // 오류: 이 World의 Level이 아니면 StaleHandle, Level 인스턴스나 스트리밍 셀이거나(자료는 주
-    // Level의 것이다) Adopted를 알리지 않은 Level이면 InvalidArgument, 파괴를 요청한 Level이면
-    // Destroyed, 레벨 listener에 알리는 중이면 Busy.
+    // Level의 것이다) 결과를 함께 읽은 Level이거나(GetLevelLightingPayload) Adopted를 알리지 않은
+    // Level이면 InvalidArgument, 파괴를 요청한 Level이면 Destroyed, 레벨 listener에 알리는 중이면
+    // Busy.
     Result<void> SetLevelLightingData(ObjectHandle level, AssetId lightingData) noexcept;
 
     // 이 World에 LightComponent가 새로 들어올 때마다 오르는 번호다(컴포넌트 더하기·Actor Spawn·
@@ -2921,6 +2931,8 @@ private:
         bool baseNavigation = true;
         // 편입 때 받은 레벨 조명 자료 AssetId다(Docs/Design/Ignis 14.6.6절 — 없으면 빈 값).
         AssetId lightingData;
+        // 편입 때 받은 구운 조명 결과다(없으면 null).
+        SharedPtr<const LevelLightingPayload> lightingPayload;
         // 편입 때 받은 레벨 Transform이다(Docs/Design/Prefab 16.42.2절 T1 — 기본 identity).
         Transform levelTransform;
         // 레벨 listener에 Adopted를 알렸다(Removing은 이 Level만 알린다 — 14.6.6절).

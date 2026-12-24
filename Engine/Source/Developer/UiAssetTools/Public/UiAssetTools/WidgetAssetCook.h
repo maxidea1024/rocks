@@ -8,6 +8,9 @@
 // 실패는 0)으로 그 에셋을 게시하지 않는다(Error 로그에 validate --ui와 같은 꼴의 줄). 이벤트 결합이
 // 있는 에셋은 이벤트 카탈로그가 없어 검사하지 못하므로 Warning 뒤 쓴다.
 //
+// 위젯 에셋의 Soft 의존(목록 엔트리·스타일 시트·이미지)은 프로파일의 cookSoftReferences와 관계없이
+// 늘 함께 쿠킹한다(53.9.2절 7항 — 빠지면 화면이 실행 때 만들어지지 않거나 그림이 빈다).
+//
 // 사용 예(제품 처리기 묶음):
 //   WidgetAssetCookProcessor widgets;
 //   (void)RegisterWidgetAssetCookProcessor(&widgets, table);
@@ -24,6 +27,10 @@ public:
         return WidgetAssetCookProcessorId;
     }
 
+    // Soft 의존이면 Follow다.
+    CookDependencyRule
+    ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
+                           const PackageDependencyEntry& dependency) const noexcept override;
     Result<void> Cook(CookContext& context) const noexcept override;
 };
 

@@ -12,6 +12,9 @@
 // 스트리밍 레벨에 굽는 안쪽 레벨 찾기다(Docs/Design/WorldStreaming 3.8절 7).
 namespace rocks::level_detail {
 
+// entry가 스트리밍 레벨(태그 Level.Streaming)인지다.
+bool IsStreamingLevelEntry(const AssetIndexEntry& entry) noexcept;
+
 // 굽는 레벨 인스턴스 표의 순서다: entity (high, low).
 bool LevelInstanceRowLess(const LevelInstanceRow& left, const LevelInstanceRow& right) noexcept;
 

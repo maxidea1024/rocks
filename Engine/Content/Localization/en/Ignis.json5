@@ -197,6 +197,9 @@
     "Ignis.Diagnostic.SourceMissing": {
       "source": "Some source data is missing. Compressed data was used."
     },
+    "Ignis.Diagnostic.StreamingCellsUnavailable": {
+      "source": "The level could not be split into streaming cells ({Error}), so its cells share lightmap textures and use more memory. Fix the errors in the log and build lighting again."
+    },
     "Ignis.Diagnostic.TargetNotBaked": {
       "source": "This kind of component is not included in baking yet."
     },

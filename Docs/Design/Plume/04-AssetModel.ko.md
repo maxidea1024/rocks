@@ -111,7 +111,7 @@
 | `parameterLayouts` | 스크립트마다 상수 블록 layout, 외부 매개변수 결합 |
 | `portBindings` | 데이터 포트 목록·함수 결합 표·GPU 매개변수 layout |
 | `liveConstants` | 즉시 상수 값(굽기 켜면 상수로 접혀 없어짐) |
-| `rendererBindings` | 렌더러별 속성 offset |
+| `rendererBindings` | 쓰지 않음(PUD204 — 렌더러 binding은 실행 설정이 layout으로 푼다, 10.12.5절) |
 | `stats` | 연산 수·register 수·메모리 추정(편집기 통계 탭이 같은 값을 보인다) |
 | `formatVersion` | 형식 버전. 바뀌면 TestContent 재쿠킹(메모리 "Sandbox TestContent recook") |
 
@@ -157,7 +157,7 @@ PU3은 둘로 나눈다. PU3a는 이 장의 자산 클래스와 저장 형식이
 | `PlumeSystem.bakerSettings`, `PlumeRecording` 프레임·포트 데이터 | PU13 | 기록 형식(13.1절) |
 | `EmitterVersion.eventHandlers` | PU5 | 이벤트 실행(8.7절) |
 | `EmitterVersion.simStages`·`simStageLoops` | PU10 | 시뮬레이션 단계 클래스(8.8절) |
-| 렌더러 구체 클래스, `rendererBindings` | PU6·PU7·PU15 | 이 단계는 추상 기반 `PlumeRendererProperties`만 |
+| 렌더러 구체 클래스 | PU6·PU7·PU15 | 이 단계는 추상 기반 `PlumeRendererProperties`만(PU6a 공통 필드 — 10.12.2절) |
 | `EmitterSlot` 해석 이미터 참조, `AnalyticEmitterTemplate.modules` | PU14 | 해석 모듈 27종(14장) |
 | `PlumeChannel` 처리기 설정 | PU11 | 처리기 넷(12.4절) |
 | `PlumeValidationRuleSet.rules` 원소 struct | PU23 | 규칙 26종 + Plume 추가(18.9절) |
@@ -189,7 +189,7 @@ PU3은 둘로 나눈다. PU3a는 이 장의 자산 클래스와 저장 형식이
 | `PlumeEmitterVersion` | 4.4절 표에서 4.11.1절에 미룬 것을 뺀 전부: `version`·`deprecated`·`deprecationNote`·`simTarget`·`localSpace`·`determinism`·`randomSeed`·`interpolatedSpawn`·`boundsMode`·`fixedBounds: Optional<Box<double>>`·`persistentIds`·`allocation`·`preAllocationCount`·`maxGpuSpawnPerFrame`·스크립트 넷(`ObjectRef<PlumeScript>`)·`renderers: ObjectRefArray<PlumeRendererProperties>`·`emitterDependencies: Array<Guid>`. 편집: `changeNote`·`upgradeHook: Name`·`attributesToPreserve: Array<Name>`·`parent: SoftObjectRef<PlumeEmitter>`·`parentVersion: Guid`·`parentAtLastMerge: ObjectRef<PlumeEmitter>`·`graph`·`graphLayout`(NodeGraph 문서)·`inlineScripts`·`summaryView` |
 | `PlumeScript` | `role`. 편집: `liveConstants: Array<PlumeStoredParameter>`(단계 스크립트의 즉시 상수·static 값 — UE `RapidIterationParameters`, PU4e2에서 더함), `versions: ObjectRefArray<PlumeScriptVersion>`, `exposedVersion: Guid`, `versioningEnabled = false`(UE 스크립트 버전 데이터는 전부 편집 전용 — 실행은 시스템 컴파일 결과만 읽는다) |
 | `PlumeScriptVersion` | 모두 편집: `version`·`changeNote`·`deprecated`·`deprecationRecommendation: SoftObjectRef<PlumeScript>`·`category`·`description`·`keywords`·`libraryVisibility`·`suggested`(노드 메뉴 검색 맨 위 분류 — UE `bSuggested`, 06.12.17절)·`moduleUsageMask: uint32`(모듈이 들어갈 수 있는 단계 — 역할 bit, 기본 입자 생성·보간 생성·갱신·이벤트·시뮬레이션 단계, UE 기본과 같다)·`moduleDependencies: Array<PlumeModuleDependency>`·`providedDependencies: Array<Name>`·`conversionUtility: Name`·`inputRenames: Array<PlumeInputRename>`(16.9절 이름 대응표)·`inlineFormat: Array<String>`·`numericOutputTypeSelection`(기본 `Largest`)·`variables: Array<PlumeScriptVariable>`(스크립트 변수 기본값 모드·binding — 6.12.16절 PU4f2c1, 나머지 메타데이터는 PU17)·`graph`·`graphLayout` |
-| `PlumeRendererProperties` | 추상. `enabled = true`, `platforms`는 PU12, 렌더러 공통 필드(정렬 순서 힌트 `sortOrderHint: int32`, `motionVectorSetting`)는 PU6에서 구체 클래스와 함께 |
+| `PlumeRendererProperties` | 추상. `enabled = true`, `platforms`는 PU12, 렌더러 공통 필드(`sortOrderHint`·`motionVectorSetting`·`allowInCullProxies`·`enabledBinding`)는 PU6a(10.12.2절) |
 | `PlumeParameterCollection` | `collectionNamespace: Name`, `parameters` + `parameterObjects`, `sourceMaterialCollection: SoftObjectRef<Asset>`(머티리얼 컬렉션 타입은 연결하는 PU11에서 좁힌다), `defaultInstance: ObjectRef<PlumeParameterCollectionInstance>` |
 | `PlumeParameterCollectionInstance` | `collection: ObjectRef<PlumeParameterCollection>`, `overrides` + `overrideObjects` |
 | `PlumeParameterLibrary` | `parameters: Array<PlumeLibraryParameter{id: Guid, name, type: Name, description: Text, defaultValue: Array<uint8>}>`, `promoteToTopInAddMenus`, `menuSortOrder: int32`. 편집 데이터 전용 자산이지만 패키지는 에디터 형식으로만 쓴다(쿠킹 없음) |

@@ -174,6 +174,32 @@ TEST(NetMemoryNetwork_RebindMovesTheAddress) {
     CHECK(moved.LocalAddress() == after);
 }
 
+TEST(NetMemoryNetwork_BrokenSocketsFailUntilRebound) {
+    REQUIRE(TryRegisterNetSocketStats());
+    NetMemoryNetwork network;
+    CHECK(!network.BreakSocket(NetAddress::Memory(1)));
+    REQUIRE(network.TryInitialize({}));
+    auto sender = OpenNode(network);
+    auto target = OpenNode(network);
+    REQUIRE(sender && target);
+    CHECK(!network.BreakSocket(NetAddress::Memory(77)));
+    CHECK(!network.BreakSocket(NetAddress::Ipv4Loopback(1)));
+    REQUIRE(network.BreakSocket(target.Value().LocalAddress()));
+    NetStatBlock stats;
+    Inbox inbox;
+    const NetAddress peer = sender.Value().LocalAddress();
+    CHECK(target.Value().TryReceive(inbox.Slots(), stats).Error() == ErrorCode::IoError);
+    CHECK(!SendByte(target.Value(), peer, 1, stats));
+    // 상대에게는 UDP처럼 보이지 않는다.
+    CHECK(SendByte(sender.Value(), target.Value().LocalAddress(), 2, stats));
+
+    REQUIRE(target.Value().TryRebind());
+    CHECK(SendByte(target.Value(), peer, 3, stats));
+    CHECK(SendByte(sender.Value(), target.Value().LocalAddress(), 4, stats));
+    auto received = target.Value().TryReceive(inbox.Slots(), stats);
+    CHECK((received && received.Value() == 1 && inbox.slots[0].buffer[0] == 4));
+}
+
 TEST(NetMemoryNetwork_TimeOnlyMovesForward) {
     NetMemoryNetwork network;
     CHECK(network.NowNs() == 0);

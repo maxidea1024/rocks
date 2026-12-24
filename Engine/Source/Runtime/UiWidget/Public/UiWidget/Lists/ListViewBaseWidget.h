@@ -27,6 +27,9 @@ public:
     void RefreshItems() noexcept;
     Result<void> SetScrollOffset(double offset) noexcept;
     double ScrollOffset() const noexcept;
+    // 마지막 배치에서 아래로 더 넘길 수 있는 거리다(ListView::ScrollDistanceRemaining). 떼어 낸
+    // 목록은 0이다.
+    double ScrollDistanceRemaining() const noexcept;
     Result<void> ScrollToStart() noexcept;
     Result<void> ScrollToEnd() noexcept;
     // 해당 행이 아직 만들어지지 않았으면 다음 배치에서 필요한 만큼만 스크롤한다.
