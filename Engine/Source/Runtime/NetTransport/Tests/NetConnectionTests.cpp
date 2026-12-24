@@ -15,12 +15,20 @@ constexpr uint8 RawTestKind = 200;
 
 // 번호가 늘어나는 Datagram frame을 보내고, 받은 것과 결말을 센다.
 struct Session final : public NetConnectionClient {
-    bool OnFrame(NetConnection&, NetFrameKind kind, NetBitReader& reader) noexcept override {
+    NetFrameOutcome OnFrame(NetConnection&, NetFrameKind kind,
+                            NetBitReader& reader) noexcept override {
+        if (retryFrames != 0) {
+            --retryFrames;
+            reader.MarkFailed(); // 실패한 reader여도 위반이 아니다
+            return NetFrameOutcome::Retry;
+        }
+
         const uint32 value = static_cast<uint32>(reader.ReadBits(32));
         ordered = ordered && value > lastValue;
         lastValue = value;
         ++frames;
-        return kind == NetFrameKind::Datagram && !rejectFrames;
+        return kind == NetFrameKind::Datagram && !rejectFrames ? NetFrameOutcome::Accepted
+                                                               : NetFrameOutcome::Rejected;
     }
 
     bool WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept override {
@@ -91,6 +99,7 @@ struct Session final : public NetConnectionClient {
     bool fatesValid = true;
     bool burst = false;
     bool rejectFrames = false;
+    uint32 retryFrames = 0;
 };
 
 struct RawCounter final : public NetRawDatagramHandler {
@@ -461,6 +470,18 @@ TEST(NetConnection_RejectedFramesCloseTheConnection) {
     pair.bed.Run(TicksPerSecond);
     CHECK(pair.server.closed == 1 && pair.server.reason == NetCloseReason::ProtocolViolation);
     CHECK(pair.client.closed == 1 && pair.client.byPeer);
+}
+
+TEST(NetConnection_RetriedFramesAreLostButNotViolations) {
+    Pair pair;
+    REQUIRE(pair.Open());
+    pair.server.retryFrames = 3;
+    pair.client.sendRemaining = 5;
+    pair.bed.Run(TicksPerSecond);
+    NetConnection* server = pair.ServerConnection();
+    REQUIRE(server != nullptr);
+    CHECK(server->Stats().Total(StatConnViolations) == 0);
+    CHECK(pair.client.delivered == 2 && pair.client.lost == 3 && pair.server.frames == 2);
 }
 
 TEST(NetConnection_SustainedFloodIsClosed) {

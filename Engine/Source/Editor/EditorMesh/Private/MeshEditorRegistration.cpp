@@ -5,11 +5,13 @@
 #include "MeshEditorRegistration.h"
 
 #include "EditorMeshLog.h"
+#include "MeshEditorCommands.h"
 
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/MeshEditorIds.h>
+#include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/MeshThumbnail.h>
 
 #include <Core/Delegate.h>
@@ -40,10 +42,11 @@ constexpr TextLiteral StaticMeshEditorDisplayText =
     Loc("StaticMeshEditor.Name", "StaticMesh Editor");
 constexpr TextLiteral SkeletalMeshEditorDisplayText =
     Loc("SkeletalMeshEditor.Name", "SkeletalMeshEditor");
-// 첫 창 크기와 배치 판이다(6.5절 — UE FallbackWindowSize 1000×600).
+// 첫 창 크기와 배치 판이다(6.5절 — UE FallbackWindowSize 1000×600). 판 2부터 스킨 메시 기본 배치에
+// Preview Scene Settings 탭이 있다.
 constexpr uint32 MeshEditorWindowWidth = 1000;
 constexpr uint32 MeshEditorWindowHeight = 600;
-constexpr uint32 MeshEditorLayoutVersion = 1;
+constexpr uint32 MeshEditorLayoutVersion = 2;
 // 메시 썸네일을 그리는 법의 판이다(그림이 달라지게 고치면 올린다).
 constexpr uint32 MeshThumbnailVersion = 1;
 
@@ -85,9 +88,19 @@ Result<void> MeshEditorRegistration::Register(const Shell& shell, ModuleLease le
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    // 명령 셋 → 종류·편집기(정적) → 종류·편집기(스킨) → 썸네일 순서다. 하나라도 실패하면 올린 것을
-    // 모두 놓는다(6.5절 3).
+    // 명령 셋 → 툴바 → 종류·편집기(정적) → 종류·편집기(스킨) → 썸네일 순서다. 하나라도 실패하면
+    // 올린 것을 모두 놓는다(6.5절 3).
     Result<void> ready = RegisterCommands(shell, lease);
+    if (ready) {
+        // 툴바는 host가 창을 열 때 등록한다(등록 전 이름에도 더한다 — RocksStrata 25장 STD74).
+        auto owner = RegisterMeshEditorToolBars(shell.menus, lease, *this);
+        if (owner) {
+            menuOwner_ = Move(owner.Value());
+        } else {
+            ready = Result<void>::Failure(owner.Error());
+        }
+    }
+
     if (ready) {
         ready = RegisterKind(shell, MeshEditorKind::Static, lease, staticKind_, staticEditor_);
     }
@@ -107,12 +120,20 @@ Result<void> MeshEditorRegistration::Register(const Shell& shell, ModuleLease le
     }
 
     extensions_ = &shell.extensions;
+    readers_ = shell.readers;
+    commands_ = &shell.commands;
+    viewports_ = shell.viewports;
+    clothPaint_ = shell.clothPaint;
     return Result<void>::Success();
 }
 
 void MeshEditorRegistration::Release() noexcept {
     ReleaseTokens();
     extensions_ = nullptr;
+    readers_ = nullptr;
+    commands_ = nullptr;
+    viewports_ = nullptr;
+    clothPaint_ = {};
 }
 
 void MeshEditorRegistration::ReleaseTokens() noexcept {
@@ -123,13 +144,14 @@ void MeshEditorRegistration::ReleaseTokens() noexcept {
     skeletalEditor_.Reset();
     staticKind_.Reset();
     skeletalKind_.Reset();
+    menuOwner_.Reset();
     staticCommandsToken_.Reset();
     skeletalCommandsToken_.Reset();
 }
 
 Result<void> MeshEditorRegistration::RegisterCommands(const Shell& shell,
                                                       const ModuleLease& lease) noexcept {
-    // 셋은 첫 Register에서 한 번 만든다(다시 올리면 같은 셋 — 6.6절 3). MX1에는 명령이 없다.
+    // 셋은 첫 Register에서 한 번 만든다(다시 올리면 같은 셋 — 6.6절 3).
     if (!staticCommands_ || !skeletalCommands_) {
         auto made = SharedPtr<ui::CommandSet>::TryMake(allocator_, allocator_);
         auto skeletal = SharedPtr<ui::CommandSet>::TryMake(allocator_, allocator_);
@@ -142,6 +164,15 @@ Result<void> MeshEditorRegistration::RegisterCommands(const Shell& shell,
 
         staticCommands_ = Move(made.Value());
         skeletalCommands_ = Move(skeletal.Value());
+    }
+
+    Result<void> defined = DefineMeshEditorCommands(MeshEditorKind::Static, *staticCommands_);
+    if (defined) {
+        defined = DefineMeshEditorCommands(MeshEditorKind::Skeletal, *skeletalCommands_);
+    }
+
+    if (!defined) {
+        return defined;
     }
 
     auto staticToken =
@@ -254,13 +285,18 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
         return Result<AssetEditorContent>::Failure(window.Error());
     }
 
-    if (auto built =
-            window.Value()->Build({.kind = kind, .editor = &args, .extensions = extensions_});
+    if (auto built = window.Value()->Build({.kind = kind,
+                                            .editor = &args,
+                                            .extensions = extensions_,
+                                            .readers = readers_,
+                                            .commands = commands_,
+                                            .viewports = viewports_,
+                                            .clothPaint = clothPaint_});
         !built) {
         return Result<AssetEditorContent>::Failure(built.Error());
     }
 
-    // self-test 검사가 찾을 수 있게 약하게 쥔다(놓인 창은 여기서 치운다).
+    // 메뉴와 self-test 검사가 찾을 수 있게 약하게 쥔다(놓인 창은 여기서 치운다).
     for (usize index = windows_.Size(); index > 0; --index) {
         if (!windows_[index - 1].Lock()) {
             (void)windows_.TryRemoveAt(index - 1);
@@ -281,10 +317,24 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
         return Result<AssetEditorContent>::Failure(release.Error());
     }
 
-    // 창 명령 목록은 명령이 생기는 MX2부터다(6.6절 4).
+    // 창 명령 목록이다(6.6절 4). 바인딩이 없는 host(시험)는 명령 없이 연다.
+    SharedPtr<ui::CommandList> commands;
+    if (args.bindings != nullptr) {
+        auto list = MakeMeshEditorCommandList(allocator_, kind,
+                                              kind == MeshEditorKind::Skeletal ? skeletalCommands_
+                                                                               : staticCommands_,
+                                              *args.bindings, window.Value());
+        if (!list) {
+            window.Value()->Release();
+            return Result<AssetEditorContent>::Failure(list.Error());
+        }
+
+        commands = Move(list.Value());
+    }
+
     const SharedPtr<ui::DockManager>& docks = window.Value()->Docks();
     AssetEditorContent content{.element = SharedPtr<ui::Element>(docks),
-                               .commands = {},
+                               .commands = Move(commands),
                                .elementCommands = {},
                                .docks = docks.Get(),
                                .release = Move(release.Value())};
@@ -306,13 +356,36 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
     return Result<AssetEditorContent>::Success(Move(content));
 }
 
-bool MeshEditorRegistration::SelfCheck(MeshEditorKind kind, ui::Element& content,
-                                       const PanelSelfCheckContext& context) noexcept {
+SharedPtr<MeshEditorWindow>
+MeshEditorRegistration::FindWindow(const ui::DockManager* docks) const noexcept {
     for (const WeakPtr<MeshEditorWindow>& weak : windows_) {
         SharedPtr<MeshEditorWindow> window = weak.Lock();
-        if (window && window->Kind() == kind && window->Docks().Get() == &content) {
-            return window->SelfCheck(context);
+        if (docks != nullptr && window && window->Docks().Get() == docks) {
+            return window;
         }
+    }
+
+    return {};
+}
+
+SharedPtr<MeshEditorWindow>
+MeshEditorRegistration::FindWindow(const EditorPreviewViewport* viewport) const noexcept {
+    for (const WeakPtr<MeshEditorWindow>& weak : windows_) {
+        SharedPtr<MeshEditorWindow> window = weak.Lock();
+        if (viewport != nullptr && window && window->Viewport().Get() == viewport) {
+            return window;
+        }
+    }
+
+    return {};
+}
+
+bool MeshEditorRegistration::SelfCheck(MeshEditorKind kind, ui::Element& content,
+                                       const PanelSelfCheckContext& context) noexcept {
+    const SharedPtr<MeshEditorWindow> window =
+        FindWindow(ui::ElementCast<ui::DockManager>(&content));
+    if (window && window->Kind() == kind) {
+        return window->SelfCheck(context);
     }
 
     Log::Error(LogEditorMesh, "The mesh editor self check got content it did not make");

@@ -186,6 +186,20 @@
     "ToolElements.DockTab.Close": {
       "source": "Close Tab"
     },
+    "ToolElements.DockTab.CloseSidebarTab": {
+      "source": "Close Tab",
+      "note": "Context menu entry of a tab in the sidebar."
+    },
+    "ToolElements.DockTab.CloseSidebarTabToolTip": {
+      "source": "Close this tab, removing it from the sidebar and its parent tab well."
+    },
+    "ToolElements.DockTab.DockToSidebar": {
+      "source": "Dock to Sidebar",
+      "note": "Tab context menu entry."
+    },
+    "ToolElements.DockTab.DockToSidebarToolTip": {
+      "source": "Moves this tab to a sidebar drawer on the side of the window closest to the tab.\nThe tab can be opened from the drawer and will automatically close again when clicking off it."
+    },
     "ToolElements.DockTab.HideTabs": {
       "source": "Hide Tabs",
       "note": "Tab context menu entry."
@@ -197,9 +211,22 @@
       "source": "Options",
       "note": "Heading of the tab context menu."
     },
+    "ToolElements.DockTab.Pin": {
+      "source": "Pin Tab"
+    },
     "ToolElements.DockTab.ShowTabs": {
       "source": "Show Tabs",
       "note": "Tooltip of the small triangle that shows hidden tab headers again."
+    },
+    "ToolElements.DockTab.UndockFromSidebar": {
+      "source": "Undock from Sidebar",
+      "note": "Context menu entry of a tab in the sidebar."
+    },
+    "ToolElements.DockTab.UndockFromSidebarToolTip": {
+      "source": "Moves this tab out of the sidebar and back to a full tab where it previously was before it was added to the sidebar."
+    },
+    "ToolElements.DockTab.Unpin": {
+      "source": "Unpin Tab"
     },
     "ToolElements.EyeDropper.ActiveToolTip": {
       "source": "Hit Escape key to stop the eye dropper"
@@ -300,6 +327,9 @@
     },
     "ToolElements.MenuBar.OpenMenuToolTip": {
       "source": "Opens this menu"
+    },
+    "ToolElements.MessageDialog.Title": {
+      "source": "Message"
     },
     "ToolElements.OutputLog.Categories": {
       "source": "Categories"

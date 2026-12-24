@@ -1,0 +1,138 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Memory/Allocator.h>
+#include <Graphics/Device.h>
+#include <RenderBase/PipelineCache.h>
+#include <RenderBase/RenderHandle.h>
+#include <RenderGraph/RenderGraph.h>
+
+// 후처리(DOF·motion blur) self-test들이 같이 쓰는 CPU 이미지와 그래프
+// 실행·readback이다(Docs/Design/Renderer 51.5.7절 PP2b). 이미지는 float로 풀어 두어 참조 계산이
+// 표본마다 half를 풀지 않는다.
+//
+// 사용 예:
+//   post_test::Captures captures;
+//   post_test::RunGraph(device, allocator, &AddPasses, &context, captures, &Check);
+namespace sandbox::post_test {
+
+// 텍스처 밉 하나의 값이다(texel마다 float 넷 — R32Float는 첫 값만 쓴다).
+class Image {
+public:
+    explicit Image(rocks::Allocator& allocator) noexcept : values_(allocator) {
+    }
+
+    // color면 RGBA16Float, 아니면 R32Float 텍스처다.
+    bool Resize(rocks::IntVec2 size, bool color) noexcept;
+
+    rocks::IntVec2 Size() const noexcept {
+        return size_;
+    }
+
+    bool IsColor() const noexcept {
+        return color_;
+    }
+
+    bool Present() const noexcept {
+        return values_.Size() != 0;
+    }
+
+    // texel의 float 넷이다.
+    const float* Texel(rocks::int32 x, rocks::int32 y) const noexcept {
+        return values_.Data() + Offset(x, y);
+    }
+
+    float At(rocks::int32 x, rocks::int32 y, rocks::uint32 channel) const noexcept {
+        return Texel(x, y)[channel];
+    }
+
+    void Set(rocks::int32 x, rocks::int32 y, rocks::uint32 channel, float value) noexcept {
+        values_[Offset(x, y) + channel] = value;
+    }
+
+private:
+    rocks::usize Offset(rocks::int32 x, rocks::int32 y) const noexcept {
+        return (static_cast<rocks::usize>(y) * static_cast<rocks::usize>(size_.x) +
+                static_cast<rocks::usize>(x)) *
+               4;
+    }
+
+    rocks::IntVec2 size_;
+    bool color_ = true;
+    rocks::Array<float> values_;
+};
+
+// 정사각 이미지의 첫 값을 wrap bilinear로 읽는다(u, v는 UV — 조리개 모양 LUT를 읽는 sampler와
+// 같다).
+double SampleWrapped(const Image& image, double u, double v) noexcept;
+
+// 이미지를 담은 그래프 텍스처(밉 하나)를 만든다. 색은 half로 줄인다.
+bool Upload(rocks::render::RenderGraph& graph, rocks::Allocator& allocator, const Image& image,
+            const char* name, rocks::render::GraphTexture& out) noexcept;
+
+// 그래프가 끝난 뒤 읽을 텍스처 밉들이다. 빈 텍스처는 넣지 않는다(그 이미지는 Present()가 거짓이다).
+class Captures {
+public:
+    // color면 RGBA16Float, 아니면 R32Float로 읽는다. 자리가 없으면 거짓이다.
+    bool Add(rocks::render::GraphTexture texture, Image& image, rocks::IntVec2 size, bool color,
+             rocks::uint32 mip = 0) noexcept;
+
+    // RGBA8Unorm 텍스처를 [0, 1] 색으로 읽는다.
+    bool AddLdr(rocks::render::GraphTexture texture, Image& image, rocks::IntVec2 size) noexcept;
+
+    // RGB10A2Unorm 텍스처를 [0, 1] 색으로 읽는다.
+    bool AddRgb10(rocks::render::GraphTexture texture, Image& image, rocks::IntVec2 size) noexcept;
+
+    // RGBA32Float 텍스처를 읽는다.
+    bool AddFloat(rocks::render::GraphTexture texture, Image& image, rocks::IntVec2 size) noexcept;
+
+private:
+    friend bool RunGraph(rocks::graphics::Device&, rocks::Allocator&,
+                         bool (*)(void*, rocks::render::RenderGraph&, rocks::render::PipelineCache&,
+                                  Captures&) noexcept,
+                         void*, Captures&, void (*)(bool, const char*) noexcept) noexcept;
+
+    // readback한 texel의 형식이다.
+    enum class Encoding : rocks::uint8 {
+        // RGBA16Float다.
+        Half,
+        // R32Float다.
+        Single,
+        // RGBA8Unorm이다.
+        Ldr,
+        // RGB10A2Unorm이다.
+        Rgb10,
+        // RGBA32Float다.
+        Float
+    };
+
+    bool Push(rocks::render::GraphTexture texture, Image& image, rocks::IntVec2 size,
+              Encoding encoding, rocks::uint32 mip) noexcept;
+
+    static rocks::usize EncodedTexelBytes(Encoding encoding) noexcept;
+
+    struct Item {
+        rocks::render::GraphTexture texture;
+        Image* image = nullptr;
+        rocks::IntVec2 size;
+        Encoding encoding = Encoding::Half;
+        rocks::uint32 mip = 0;
+        rocks::render::RenderHandle handle;
+    };
+
+    static constexpr rocks::uint32 Capacity = 32;
+    Item items_[Capacity];
+    rocks::uint32 count_ = 0;
+};
+
+// 그래프 하나를 만들어 addPasses(user, …)로 pass를 넣고, 실행하고, captures를 읽는다. 단계마다
+// check로 결과를 알린다. 모두 읽었으면 참이다.
+bool RunGraph(rocks::graphics::Device& device, rocks::Allocator& allocator,
+              bool (*addPasses)(void* user, rocks::render::RenderGraph& graph,
+                                rocks::render::PipelineCache& cache, Captures& captures) noexcept,
+              void* user, Captures& captures,
+              void (*check)(bool condition, const char* what) noexcept) noexcept;
+
+} // namespace sandbox::post_test

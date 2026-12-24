@@ -1,10 +1,10 @@
 #include "../../../Developer/ToolElements/Tests/ToolElementsTestShaper.h"
+#include "PreviewTestHost.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorFramework/Commands/EditorCommands.h>
-#include <EditorFramework/Rendering/PreviewWorldHost.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorViewport/AssetPreviewSettings.h>
 #include <EditorViewport/EditorPreviewAssets.h>
@@ -12,8 +12,6 @@
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportView.h>
-#include <Object/ModuleRegistration.h>
-#include <Object/TypeRegistry.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 #include <UiCore/ManualClock.h>
@@ -30,7 +28,6 @@
 #include <World/SceneComponent.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
-#include <WorldIntegration/WorldIntegrationTypes.h>
 
 // 에셋 미리보기 장면·viewport 시험이다(Docs/Design/RocksStrata 48.7절 — 셸 렌더 없이): 재료가
 // 없으면 NotReady, 구성요소 다섯과 프로필 값, 하늘·빛 회전 감기와 자르기, 바닥 자리·크기, 잘못된
@@ -47,6 +44,7 @@ using editor::EditorPreviewHint;
 using editor::EditorPreviewScene;
 using editor::EditorPreviewViewport;
 using editor::EditorPreviewViewportArgs;
+using editor_viewport_test::PreviewHost;
 
 namespace {
 
@@ -60,66 +58,6 @@ constexpr float PreviewDragPixels = 50.0f;
 bool Near(double a, double b) noexcept {
     return math::Abs(a - b) <= PreviewTolerance;
 }
-
-// World 타입 등록부와 미리보기 World를 만드는 가짜 서비스다.
-struct PreviewHost final : editor::PreviewWorldHost {
-    PreviewHost() noexcept : types(allocator), modules(types, allocator) {
-        registered =
-            RegisterWorldTypes(modules).IsOk() && RegisterWorldIntegrationTypes(modules).IsOk();
-    }
-
-    ~PreviewHost() {
-        CHECK(client == nullptr);
-        CHECK(modules.Unregister().IsOk());
-    }
-
-    bool IsReady() const noexcept override {
-        return ready;
-    }
-
-    Result<UniquePtr<World>> MakeWorld(StringView name) noexcept override {
-        if (!ready) {
-            return Result<UniquePtr<World>>::Failure(ErrorCode::NotReady);
-        }
-
-        WorldDesc desc;
-        desc.name = name;
-        desc.kind = WorldKind::Preview;
-        desc.context = {0x5052455654455354ull, ++made};
-        auto world = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
-        if (world) {
-            if (auto initialized = world.Value()->Initialize(); !initialized) {
-                return Result<UniquePtr<World>>::Failure(initialized.Error());
-            }
-        }
-
-        return world;
-    }
-
-    Result<void> AddFrameClient(editor::PreviewWorldFrameClient& added) noexcept override {
-        if (refuseClient) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        client = &added;
-        return Result<void>::Success();
-    }
-
-    void RemoveFrameClient(editor::PreviewWorldFrameClient& removed) noexcept override {
-        if (client == &removed) {
-            client = nullptr;
-        }
-    }
-
-    SystemAllocator allocator;
-    TypeRegistry types;
-    ModuleRegistration modules;
-    editor::PreviewWorldFrameClient* client = nullptr;
-    uint64 made = 0;
-    bool registered = false;
-    bool ready = true;
-    bool refuseClient = false;
-};
 
 // component의 상대 Transform이다(읽지 못하면 유한하지 않은 위치).
 Transform RelativeOf(World& world, ObjectHandle component) noexcept {
@@ -276,7 +214,8 @@ TEST(EditorPreviewScene_BuildsRigFromProfile) {
     EditorPreviewScene& scene = *made.Value();
     World& world = scene.GetWorld();
     CHECK(world.Kind() == WorldKind::Preview);
-    CHECK(host.client == &scene);
+    REQUIRE(host.clients.Size() == 1);
+    CHECK(host.clients[0] == &scene);
 
     auto directional = world.With<DirectionalLightComponent>(
         scene.DirectionalLight(),
@@ -304,8 +243,7 @@ TEST(EditorPreviewScene_BuildsRigFromProfile) {
     CHECK(scene.LightYaw() == static_cast<double>(profile.directionalLightYaw));
 
     // 프레임 갱신을 받아도 구성이 그대로다.
-    REQUIRE(host.client != nullptr);
-    host.client->UpdateFrame(0.1);
+    host.clients[0]->UpdateFrame(0.1);
     CHECK(IsShown(world, scene.Sky()) && IsShown(world, scene.Floor()));
 
     // 다른 묶음을 적용한다.
@@ -321,7 +259,7 @@ TEST(EditorPreviewScene_BuildsRigFromProfile) {
     CHECK(directional && directional.Value() == 5.0f);
 
     made.Value().Reset();
-    CHECK(host.client == nullptr);
+    CHECK(host.clients.IsEmpty());
 }
 
 TEST(EditorPreviewScene_SkyAndLightAngles) {
@@ -399,8 +337,10 @@ TEST(AssetPreviewSettings_SelectsProfile) {
     SystemAllocator allocator;
     AssetPreviewSettings settings(allocator);
     CHECK(editor::SelectedPreviewProfile(nullptr) == nullptr);
-    CHECK(editor::SelectedPreviewProfile(&settings) == nullptr);
-    REQUIRE(settings.profiles.TryEmplaceBack(allocator));
+    // 처음부터 고칠 묶음 하나가 있다.
+    REQUIRE(settings.profiles.Size() == 1);
+    CHECK(settings.profiles[0].name.View() == editor::DefaultPreviewProfileName);
+    CHECK(editor::SelectedPreviewProfile(&settings) == &settings.profiles[0]);
     REQUIRE(settings.profiles.TryEmplaceBack(allocator));
     settings.selectedProfile = 1;
     CHECK(editor::SelectedPreviewProfile(&settings) == &settings.profiles[1]);
@@ -408,6 +348,8 @@ TEST(AssetPreviewSettings_SelectsProfile) {
     CHECK(editor::SelectedPreviewProfile(&settings) == &settings.profiles[0]);
     settings.selectedProfile = -1;
     CHECK(editor::SelectedPreviewProfile(&settings) == &settings.profiles[0]);
+    settings.profiles.Clear();
+    CHECK(editor::SelectedPreviewProfile(&settings) == nullptr);
 }
 
 TEST(EditorPreviewViewport_FramesTargetOnce) {
@@ -480,6 +422,11 @@ TEST(EditorPreviewViewport_ShowsNoticeOverScene) {
     CHECK(!viewport.IsNoticeShown());
     viewport.SetNotice(Invariant("Old version"));
     CHECK(viewport.IsNoticeShown());
+    // 보여 줄 것이 준비 중이면 앞 그림이 있어도 준비 글이 먼저다.
+    viewport.SetPreparing(true);
+    CHECK(viewport.Hint() == EditorPreviewHint::Preparing && !viewport.IsNoticeShown());
+    viewport.SetPreparing(false);
+    CHECK(viewport.Hint() == EditorPreviewHint::None && viewport.IsNoticeShown());
     viewport.SetNotice(Text());
     CHECK(!viewport.IsNoticeShown());
 }

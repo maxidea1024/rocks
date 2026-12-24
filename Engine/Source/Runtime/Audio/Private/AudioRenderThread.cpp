@@ -54,6 +54,7 @@ Result<void> AudioRenderThread::Initialize(Allocator& allocator, AudioMixer& mix
     // 다시 초기화하면(장치가 Null로 다시 열 때) 앞 시도의 계수·우선순위를 남기지 않는다.
     priorityKnown_.Store<MemoryOrder::Relaxed>(0);
     appliedPriority_.Store<MemoryOrder::Relaxed>(0);
+    outputPaused_.Store<MemoryOrder::Relaxed>(0);
     renderTiming_.Reset();
     wakeTiming_.Reset();
     periodNanoseconds_ = mixer.Config().sampleRate != 0
@@ -133,6 +134,14 @@ void AudioRenderThread::Stop() noexcept {
     running_.Store<MemoryOrder::Release>(0);
 }
 
+void AudioRenderThread::SetOutputPaused(bool paused) noexcept {
+    outputPaused_.Store<MemoryOrder::Release>(paused ? 1u : 0u);
+    if (!paused) {
+        // 끝없이 기다리던 AudioRT가 다시 시한을 두고 기다린다.
+        wake_.Signal();
+    }
+}
+
 void AudioRenderThread::ThreadMain(void* context) noexcept {
     auto& self = *static_cast<AudioRenderThread*>(context);
     platform::ThreadPriority priority = platform::ThreadPriority::Normal;
@@ -153,8 +162,12 @@ void AudioRenderThread::Loop(void* context) noexcept {
         // 렌더하는 동안 생긴 신호의 칸은 방금 루프가 채웠다: 그 시각은 깨움 지연이 아니라 렌더
         // 시간이 섞인 값이라 버린다(3.50.10절).
         (void)self.ring_->TakeWakeSignalNanoseconds();
-        const platform::WaitResult waited = self.wake_.Wait(RenderWaitTimeoutMs);
-        if (waited == platform::WaitResult::TimedOut && !self.ring_->HasFreeSlot()) {
+        const bool paused = self.outputPaused_.Load<MemoryOrder::Acquire>() != 0;
+        const platform::WaitResult waited =
+            self.wake_.Wait(paused ? platform::InfiniteTimeout : RenderWaitTimeoutMs);
+        // 기다리는 동안 멈춘 장치도 세지 않는다.
+        if (waited == platform::WaitResult::TimedOut && !self.ring_->HasFreeSlot() &&
+            self.outputPaused_.Load<MemoryOrder::Acquire>() == 0) {
             self.stalledWaits_.FetchAdd<MemoryOrder::Relaxed>(1);
         }
 

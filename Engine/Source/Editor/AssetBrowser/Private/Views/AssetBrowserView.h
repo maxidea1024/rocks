@@ -56,7 +56,7 @@ class AssetBrowserAssetSource;
 class AssetBrowserDialogPrompter;
 class AssetBrowserFolderRow;
 class AssetBrowserFolderSource;
-class AssetBrowserImportDialog;
+class ImportFileDialog;
 class AssetBrowserScrollPanel;
 class AssetKindRegistry;
 class AssetThumbnailService;
@@ -162,6 +162,12 @@ public:
     // 준다, 이 보기보다 오래 산다). null이면 바꾼 값이 이 보기에만 남는다.
     void SetSettings(config::ConfigContext* settings) noexcept {
         settingsContext_ = settings;
+    }
+
+    // 도구 줄 오른쪽 끝에 둘 요소다(PanelContext::barEnd — 서랍의 배치 단추). Initialize 전에
+    // 부른다. null이면 두지 않는다.
+    void SetBarEnd(const SharedPtr<ui::Element>& element) noexcept {
+        barEnd_ = element;
     }
 
     // 검색 칸이다(Content Drawer가 열릴 때 초점을 준다 — Initialize 전이면 null).
@@ -598,13 +604,14 @@ private:
     // path가 `/Game` 에셋이고 색인 요약상 소유 기록인지다.
     bool IsImportOwned(StringView path) const noexcept;
     void RequestFileDialog(AssetBrowserFileDialogPurpose purpose, StringView target) noexcept;
-    void OnFilesPicked(AssetBrowserFileDialogPurpose purpose, StringView target,
-                       const Result<bool>& chosen, Span<const String> files) noexcept;
+    void OnFilesPicked(const Result<bool>& chosen, Span<const String> files) noexcept;
     void ShowDialogFailure(AssetBrowserFileDialogPurpose purpose, ErrorCode error) noexcept;
     Result<void> BuildSources() noexcept;
     Result<void> BuildAssetPanel() noexcept;
     Result<SharedPtr<ui::Button>> MakeIconButton(ui::VectorImageKey icon) noexcept;
-    Result<SharedPtr<ui::MenuAnchor>> MakeTextMenu(const Text& label) noexcept;
+    // 도구 줄 메뉴 단추다. label이 비지 않으면 그림 뒤에 글자를 둔다.
+    Result<SharedPtr<ui::MenuAnchor>> MakeToolMenu(ui::VectorImageKey icon,
+                                                   const Text& label) noexcept;
     Result<SharedPtr<ui::Element>> MakeFiltersMenu() noexcept;
     // 형식 칸이 Filters 메뉴에 보이는지다(종류가 있거나 색인에 있거나 켜 둔 형식 — 33장 STD149).
     bool IsFilterListed(const AssetBrowserType& type) const noexcept;
@@ -667,6 +674,7 @@ private:
     SharedPtr<ui::Button> forward_;
     SharedPtr<ui::Breadcrumb> path_;
     SharedPtr<ui::MenuAnchor> settings_;
+    SharedPtr<ui::Element> barEnd_;
     SharedPtr<ui::Splitter> splitter_;
     SharedPtr<ui::TreeView> folders_;
     SharedPtr<ui::MenuAnchor> filters_;
@@ -687,7 +695,7 @@ private:
     SharedPtr<AssetBrowserDialogPrompter> prompter_;
     SharedPtr<AssetBrowserActions> actions_;
     // 파일 열기 대화상자다(시스템 모달 task가 약하게 잡는다).
-    SharedPtr<AssetBrowserImportDialog> importDialog_;
+    SharedPtr<ImportFileDialog> importDialog_;
     // 문맥 메뉴를 연 항목 키(빈 자리 0)와 사용자다.
     uint64 menuKey_ = 0;
     uint32 menuUser_ = 0;
@@ -751,6 +759,9 @@ private:
     Array<String> typeFilter_;
     config::ConfigContext* settingsContext_ = nullptr;
     AssetBrowserPreferences preferences_;
+    // 파일 열기 대화상자를 연 까닭과 대상(폴더 또는 에셋 논리 경로)이다.
+    AssetBrowserFileDialogPurpose dialogPurpose_ = AssetBrowserFileDialogPurpose::Import;
+    String dialogTarget_;
     AssetBrowserViewMode mode_ = AssetBrowserViewMode::Tiles;
     AssetThumbnailSize thumbnailSize_ = AssetThumbnailSize::Medium;
     // 크기를 바꾼 뒤 배치가 끝날 때까지 맨 위에 둘 타일이다.

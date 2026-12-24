@@ -63,7 +63,8 @@ const PlumeDataSetLayout* ParticleSet::Layout() const noexcept {
     return layout_;
 }
 
-Result<ParticleBuffer*> ParticleSet::BeginSimulate(bool resetDestination) noexcept {
+Result<ParticleBuffer*> ParticleSet::BeginSimulate(bool resetDestination,
+                                                   bool clearSpawnedIds) noexcept {
     if (layout_ == nullptr || destination_ != nullptr) {
         return Result<ParticleBuffer*>::Failure(ErrorCode::WrongContext);
     }
@@ -78,7 +79,10 @@ Result<ParticleBuffer*> ParticleSet::BeginSimulate(bool resetDestination) noexce
         destination_->SetInstanceCount(0);
     }
 
-    spawnedCount_ = 0;
+    if (clearSpawnedIds) {
+        spawnedCount_ = 0;
+    }
+
     return Result<ParticleBuffer*>::Success(destination_);
 }
 
@@ -363,6 +367,28 @@ void ParticleSet::EndIdUpdate() noexcept {
     spawnedCount_ = vmIds_.spawnedCount;
     maxUsedId_ = vmIds_.maxUsedId;
     idUpdateOpen_ = false;
+}
+
+Result<void> ParticleSet::CarryIds(uint32 idColumn, int32 rows) noexcept {
+    if (destination_ == nullptr || idUpdateOpen_ || !layout_->RequiresPersistentIds() ||
+        idColumn >= layout_->Int32ComponentCount() || rows < 0 ||
+        rows > destination_->InstanceCount()) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    const int32* ids = destination_->Int32Component(idColumn);
+    Span<int32> table = destination_->MutableIdToIndex();
+    for (int32 row = 0; row < rows; ++row) {
+        const int32 id = ids[row];
+        if (id < 0 || static_cast<usize>(id) >= table.Size()) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        table[static_cast<usize>(id)] = row;
+        maxUsedId_ = id > maxUsedId_ ? id : maxUsedId_;
+    }
+
+    return Result<void>::Success();
 }
 
 void ParticleSet::SetDestinationCount(int32 count) noexcept {

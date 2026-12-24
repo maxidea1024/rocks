@@ -11,6 +11,7 @@ namespace rocks {
 //     역순으로 정리하고 그 오류를 돌려준다(엔진 초기화 실패).
 //   OnEngineReady(Running): 기본 맵 OpenWorld → OnStart. 실패하면 Engine이 정상 종료 순서로
 //   정리한다. OnEngineTick: 미룬 OpenWorld를 실행한다(실패는 기록만 — 현재 World는 없음).
+//   OnAppLifecycleEvent: GameInstance Subsystem(초기화 순) → GameInstance.
 //   OnEngineShutdown: 현재 World EndPlay(Quit) → OnShutdown → LocalPlayer 역순 제거 → GameInstance
 //     Subsystem 정리 → GameInstance 루트 반환. World 파괴는 그 뒤 Engine이 한다.
 //
@@ -39,6 +40,7 @@ public:
     void OnEngineTick(Engine& engine) noexcept override;
     void OnEngineShutdown(Engine& engine) noexcept override;
     void OnWorldDestroyed(Engine& engine, World& world) noexcept override;
+    void OnAppLifecycleEvent(Engine& engine, platform::AppLifecycleEvent event) noexcept override;
     // GameInstance·LocalPlayer 계층을 붙인다(Engine::DumpSubsystems가 부른다).
     Result<void> DescribeSubsystems(Engine& engine, String& out) noexcept override;
 

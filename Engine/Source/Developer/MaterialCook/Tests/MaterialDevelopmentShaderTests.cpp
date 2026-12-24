@@ -257,11 +257,26 @@ TEST(MaterialCook_DevelopmentRebuildLeavesOutBrokenBundles) {
     CHECK(project.ContainsReadyBundle(DevelopmentFormatId, bundles.goodId));
     CHECK(!project.ContainsReadyBundle(DevelopmentFormatId, bundles.brokenId));
 
-    // 4. 빈 묶음은 다시 비운다.
+    // 4. 정점 입력이 하나도 없는 묶음은 컴파일 실패는 아니지만 항목이 없어 NoShaders로 빠진다(받아
+    // 들이면 렌더러가 오지 않을 항목을 기다린다).
+    shader::MaterialShaderBundle unused = good[0];
+    unused.vertexInputTypes = {};
+    REQUIRE(project.Rebuild(DevelopmentFormatId,
+                            Span<const shader::MaterialShaderBundle>(&unused, 1), report));
+    REQUIRE(report.dropped.Size() == 1);
+    CHECK(report.dropped[0].bundleId == bundles.goodId);
+    CHECK(report.dropped[0].reason == shader::ShaderBundleDropReason::NoShaders);
+    CHECK(report.failedJobs == 0);
+    CHECK(!project.ContainsReadyBundle(DevelopmentFormatId, bundles.goodId));
+    REQUIRE(project.Rebuild(DevelopmentFormatId, good.View(), report));
+    CHECK(report.dropped.IsEmpty());
+    const uint64 revision = project.Revision(DevelopmentFormatId);
+
+    // 5. 빈 묶음은 다시 비운다.
     REQUIRE(
         project.Rebuild(DevelopmentFormatId, Span<const shader::MaterialShaderBundle>(), report));
     CHECK(report.outcome == shader::ShaderReloadOutcome::Rebuilt);
-    CHECK(project.Revision(DevelopmentFormatId) == 3);
+    CHECK(project.Revision(DevelopmentFormatId) == revision + 1);
     REQUIRE(project.ReadyBundles(DevelopmentFormatId, ready));
     CHECK(ready.IsEmpty());
 }

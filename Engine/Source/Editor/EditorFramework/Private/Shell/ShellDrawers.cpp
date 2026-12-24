@@ -17,6 +17,7 @@
 #include <UiCore/Styles/FontStyle.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Popups/TextToolTip.h>
@@ -27,8 +28,15 @@ namespace rocks::editor {
 
 namespace {
 
-// 서랍 머리 줄과 패널 내용 사이 간격이다(머리 단추 아래 — DrawerStyle 단추 간격의 두 배).
+// 내용이 단추를 받지 않을 때 단추 줄과 내용 사이 간격이다(DrawerStyle 단추 간격의 두 배).
 constexpr float ShellDrawerHeaderGapScale = 2.0f;
+// 배치 단추의 그림과 그 둘레 여백이다(단순 버튼 여백에 더한다 — Inspector 잠금 단추와 같은 크기).
+constexpr Vec2 DockButtonIconSize{16.0f, 16.0f};
+constexpr Vec4 DockButtonContentPadding{2.0f, 1.0f, 2.0f, 1.0f};
+constexpr ui::VectorImageKey DockInLayoutIcon =
+    ui::VectorImageKey::FromPath("Toolbar/DockInLayout");
+constexpr ui::VectorImageKey FocusOnDockedIcon =
+    ui::VectorImageKey::FromPath("Toolbar/FocusOnDocked");
 
 constexpr TextLiteral OutputLogDrawerText = Loc("Shell.Drawer.OutputLog", "Output Log");
 constexpr TextLiteral OutputLogDrawerToolTipText =
@@ -439,19 +447,31 @@ ShellDrawers::Entry* ShellDrawers::Find(StringView drawer) const noexcept {
 }
 
 Result<SharedPtr<ui::Element>> ShellDrawers::MakeContent(Entry& entry) noexcept {
+    auto dock = MakeDockBar(entry);
+    if (!dock) {
+        return dock;
+    }
+
     // 서랍 전용 패널 내용이다(독 탭과 별개 — 앞에 내기는 이 서랍 열기).
-    auto content = panels_.MakeContent(entry.panel.View(), allocator_, this, entry.id.View());
+    auto content =
+        panels_.MakeContent(entry.panel.View(), allocator_, this, entry.id.View(), dock.Value());
     if (!content) {
         return content;
     }
 
-    auto header = MakeHeader(entry);
-    auto column = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
-    if (!header || !column) {
-        return Result<SharedPtr<ui::Element>>::Failure(!header ? header.Error() : column.Error());
+    // 내용이 단추를 자기 도구 줄에 넣었다(UE Content Browser·Output Log 서랍과 같은 자리).
+    if (dock.Value()->Parent() != nullptr) {
+        entry.content = WeakPtr<ui::Element>(content.Value());
+        return content;
     }
 
-    Result<void> added = column.Value()->TryAddSlot(header.Value(), ui::Auto);
+    auto column = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
+    if (!column) {
+        return Result<SharedPtr<ui::Element>>::Failure(column.Error());
+    }
+
+    Result<void> added = column.Value()->TryAddSlot(
+        dock.Value(), ui::StackSlot{.alignment = ui::StackAlignment::End});
     if (added) {
         const float gap = bar_->Style().buttonSpacing * ShellDrawerHeaderGapScale;
         added = column.Value()->TryAddSlot(
@@ -467,48 +487,66 @@ Result<SharedPtr<ui::Element>> ShellDrawers::MakeContent(Entry& entry) noexcept 
     return Result<SharedPtr<ui::Element>>::Success(column.Value());
 }
 
-Result<SharedPtr<ui::Button>> ShellDrawers::MakeDockButton(const Entry& entry, const Text& text,
-                                                           const Text& toolTip) noexcept {
-    auto label = ui::MakeStyledLabel(allocator_, shaper_, text, ui::FontStyle{});
+Result<SharedPtr<ui::Button>> ShellDrawers::MakeDockButton(const Entry& entry,
+                                                           ui::VectorImageKey icon,
+                                                           const Text& name,
+                                                           const Text& description) noexcept {
+    auto image = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
     auto button = SharedPtr<ui::Button>::TryMake(allocator_, allocator_);
-    if (!label || !button) {
-        return Result<SharedPtr<ui::Button>>::Failure(!label ? label.Error() : button.Error());
+    if (!image || !button) {
+        return Result<SharedPtr<ui::Button>>::Failure(!image ? image.Error() : button.Error());
     }
+
+    image.Value()->SetDesiredSize(DockButtonIconSize);
+    image.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
 
     ShellDrawers* self = this;
     const Entry* target = &entry;
-    Result<void> built = button.Value()->Construct(
-        {.content = label.Value(),
-         .style = bar_->Style().button,
-         .verticalAlignment = ui::StackAlignment::Center,
-         .onClicked = Delegate<void()>::CreateLambda(
-             [self, target]() noexcept { (void)self->DockInLayout(target->id.View()); }),
-         .focusable = false});
+    Result<void> built = image.Value()->SetStyleBrush(
+        ui::StyleBrush::Svg(icon, DockButtonIconSize, ui::ThemeSlot::Foreground));
     if (built) {
-        built = ui::SetTextToolTip(*button.Value(), allocator_, shaper_, toolTip);
+        built = button.Value()->Construct(
+            {.content = image.Value(),
+             .contentPadding = DockButtonContentPadding,
+             .horizontalAlignment = ui::StackAlignment::Center,
+             .verticalAlignment = ui::StackAlignment::Center,
+             .onClicked = Delegate<void()>::CreateLambda(
+                 [self, target]() noexcept { (void)self->DockInLayout(target->id.View()); }),
+             .focusable = false});
+    }
+
+    if (built) {
+        built = button.Value()->SetThemeStyle(ui::SimpleButtonStyleName, ui::SimpleButtonStyle);
+    }
+
+    if (built) {
+        built = button.Value()->SetAccessibility(name, {}, ui::AccessibleBehavior::Custom,
+                                                 ui::AccessibleBehavior::Auto, false);
+    }
+
+    if (built) {
+        built =
+            ui::SetTextToolTip(*button.Value(), allocator_, shaper_,
+                               ToolTipLinesText.Format({{"Text", name}, {"Line", description}}));
     }
 
     return built ? Move(button) : Result<SharedPtr<ui::Button>>::Failure(built.Error());
 }
 
-Result<SharedPtr<ui::Element>> ShellDrawers::MakeHeader(Entry& entry) noexcept {
+Result<SharedPtr<ui::Element>> ShellDrawers::MakeDockBar(Entry& entry) noexcept {
     auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
-    auto dock = MakeDockButton(entry, DockInLayoutText, DockInLayoutToolTipText);
+    auto dock = MakeDockButton(entry, DockInLayoutIcon, DockInLayoutText, DockInLayoutToolTipText);
     if (!row || !dock) {
         return Result<SharedPtr<ui::Element>>::Failure(!row ? row.Error() : dock.Error());
     }
 
-    // 단추는 오른쪽 끝이다(UE Content Drawer 도구 막대 오른쪽 "Dock in Layout").
     const auto place = [&row](const SharedPtr<ui::Button>& button) noexcept {
-        return row.Value()->TryAddSlot(button,
-                                       ui::StackSlot{.rule = ui::StackSizeRule::Fill,
-                                                     .weight = 1.0f,
-                                                     .alignment = ui::StackAlignment::Center,
-                                                     .mainAlignment = ui::StackAlignment::End});
+        return row.Value()->TryAddSlot(button, {.alignment = ui::StackAlignment::Center});
     };
     Result<void> built = place(dock.Value());
     if (built && entry.source == &outputLog_) {
-        auto focus = MakeDockButton(entry, FocusOnDockedText, FocusOnDockedToolTipText);
+        auto focus =
+            MakeDockButton(entry, FocusOnDockedIcon, FocusOnDockedText, FocusOnDockedToolTipText);
         built = focus ? place(focus.Value()) : Result<void>::Failure(focus.Error());
         // 두 단추는 자리를 나눠 쓴다. 다른 창에서 패널을 여닫아도 다음 프레임에 따라간다.
         const auto showWhen = [this, target = &entry](bool docked) noexcept {

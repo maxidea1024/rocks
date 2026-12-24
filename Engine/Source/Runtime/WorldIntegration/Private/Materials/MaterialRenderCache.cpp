@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Core/Text/NamePool.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialBase.generated.h>
@@ -9,6 +10,7 @@
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialInstanceParameters.h>
+#include <Material/MaterialPostProcessResolution.h>
 #include <Material/MaterialReferenceTables.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
@@ -274,6 +276,12 @@ uint32 MaterialRenderCache::Advance(AssetId material, const Entry& entry,
         info.subsurfaceProfileOverrideSettings =
             profiles.overrideProfile.IsNull() ? nullptr : &profiles.overrideSettings;
         info.sparseVolumeTextureAssets = storage.sparseVolumeTextureAssets.View();
+        if (storage.hasPostProcess) {
+            info.rootMaterial = storage.rootMaterial;
+            info.isInstance = storage.isInstance;
+            info.baseValues = storage.baseValues.View();
+        }
+
         ++changed;
     }
 
@@ -396,6 +404,8 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
 
         const Material& root = *rootValue.Value();
         render::RenderMaterialDesc& desc = storage.desc;
+        // artifact 주인의 파라미터 표다(기반 값 — storage.parameters와 같은 순서).
+        Span<const material::MaterialParameterInfo> ownerParameters = root.parameters.View();
         if (resolved.Value().artifactOwner == resolved.Value().root) {
             desc.artifacts = root.artifacts.View();
             desc.formatArtifacts = root.formatArtifacts.View();
@@ -410,6 +420,7 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
 
             desc.artifacts = ownerValue.Value()->staticPermutation.artifacts.View();
             desc.formatArtifacts = ownerValue.Value()->staticPermutation.formatArtifacts.View();
+            ownerParameters = ownerValue.Value()->staticPermutation.parameters.View();
         }
 
         // artifact 주인의 텍스처·컬렉션 번호 공간(루트 ++ 사슬 레이어 — MS7a 5항)에 parameter 단위
@@ -482,6 +493,14 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
             return;
         }
 
+        storage.rootMaterial = root.Id();
+        storage.isInstance = object != resolved.Value().root;
+        if (auto post = ResolvePostProcess(registry, access, object, ownerParameters, storage);
+            !post) {
+            error = post.Error();
+            return;
+        }
+
         desc.parameters = storage.parameters.View();
         desc.subsurfaceProfileCount = static_cast<uint32>(storage.profiles.assets.Size());
         desc.referencedTextureCount = static_cast<uint32>(storage.textureAssets.Size());
@@ -519,6 +538,60 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
     }
 
     version.info.state = MaterialRenderState::WaitingTextures;
+}
+
+Result<void> MaterialRenderCache::ResolvePostProcess(
+    ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle material,
+    Span<const material::MaterialParameterInfo> table, Storage& storage) noexcept {
+    render::RenderMaterialDesc& desc = storage.desc;
+    desc.postProcess = nullptr;
+    desc.userSceneTextureOverrides = {};
+    desc.sceneColorTextureName = Name{};
+    storage.hasPostProcess = false;
+    storage.userSceneTextures.Clear();
+    storage.baseValues.Clear();
+    Array<UserSceneTextureOverride> overrides(allocator_);
+    auto resolved =
+        ResolveMaterialPostProcess(registry, access, material, storage.postProcess, overrides);
+    if (!resolved) {
+        return Result<void>::Failure(resolved.Error());
+    }
+
+    if (!resolved.Value()) {
+        return Result<void>::Success();
+    }
+
+    if (auto reserved = storage.userSceneTextures.TryReserve(overrides.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const UserSceneTextureOverride& entry : overrides) {
+        (void)storage.userSceneTextures.TryPushBack({entry.key, entry.value});
+    }
+
+    if (auto reserved = storage.baseValues.TryReserve(table.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const material::MaterialParameterInfo& parameter : table) {
+        (void)storage.baseValues.TryPushBack(Vec4d(parameter.defaults[0], parameter.defaults[1],
+                                                   parameter.defaults[2], parameter.defaults[3]));
+    }
+
+    // 이 이름으로 쓰는 머티리얼은 보통 장면 색에 쓴다(UE NAME_SceneColor).
+    if (NamePool* names = registry.Names()) {
+        auto name = names->TryIntern("SceneColor");
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        desc.sceneColorTextureName = name.Value();
+    }
+
+    storage.hasPostProcess = true;
+    desc.postProcess = &storage.postProcess;
+    desc.userSceneTextureOverrides = storage.userSceneTextures.View();
+    return Result<void>::Success();
 }
 
 bool MaterialRenderCache::TexturesSettled(Version& version, bool next) noexcept {

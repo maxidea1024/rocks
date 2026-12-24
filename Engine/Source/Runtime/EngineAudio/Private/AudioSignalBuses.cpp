@@ -12,6 +12,17 @@ namespace {
 
 inline constexpr LogCategory LogAudioSignalBuses{"AudioSignalBuses"};
 
+audio::AudioSignalFollowerSettings
+FollowerSettings(audio::AudioSignalBusHandle bus,
+                 const ControlEnvelopeFollowerValue& follower) noexcept {
+    audio::AudioSignalFollowerSettings settings;
+    settings.bus = bus;
+    settings.attackSeconds = follower.attackSeconds;
+    settings.releaseSeconds = follower.releaseSeconds;
+    settings.gain = follower.gain;
+    return settings;
+}
+
 } // namespace
 
 uint32 AudioDeviceContext::FindSignalBusEntry(uint64 key) const noexcept {
@@ -42,6 +53,10 @@ uint32 AudioDeviceContext::AcquireSignalBusEntry(const SignalBusTarget& target) 
                 target.key, target.channels, entry.channels);
         }
 
+        if (entry.asset.IsNull()) {
+            entry.asset = target.asset;
+        }
+
         ++entry.refs;
         return found;
     }
@@ -60,6 +75,7 @@ uint32 AudioDeviceContext::AcquireSignalBusEntry(const SignalBusTarget& target) 
         entry = SignalBusEntry{};
         entry.key = target.key;
         entry.channels = target.channels;
+        entry.asset = target.asset;
         entry.handle = handle.Value();
         entry.refs = 1;
         return index;
@@ -337,12 +353,8 @@ AudioDeviceContext::AcquireFollowerHook(void* context,
             return engine_audio_detail::InvalidModulatorEntry;
         }
 
-        audio::AudioSignalFollowerSettings settings;
-        settings.bus = self.signalBuses_[bus].handle;
-        settings.attackSeconds = follower.attackSeconds;
-        settings.releaseSeconds = follower.releaseSeconds;
-        settings.gain = follower.gain;
-        auto handle = self.mixer_.AcquireSignalFollower(settings);
+        auto handle = self.mixer_.AcquireSignalFollower(
+            FollowerSettings(self.signalBuses_[bus].handle, follower));
         if (!handle) {
             self.ReleaseSignalBusEntry(bus);
             break;
@@ -358,6 +370,31 @@ AudioDeviceContext::AcquireFollowerHook(void* context,
     ++self.signalBusDropped_;
     Log::Warning(LogAudioSignalBuses, "No free envelope follower slot; the follower reads 0");
     return engine_audio_detail::InvalidModulatorEntry;
+}
+
+void AudioDeviceContext::UpdateFollowerHook(void* context, uint32 slot,
+                                            const ControlEnvelopeFollowerValue& follower) noexcept {
+    AudioDeviceContext& self = *static_cast<AudioDeviceContext*>(context);
+    if (slot >= self.signalFollowers_.Size() || !self.signalFollowers_[slot].used) {
+        return;
+    }
+
+    // 새 버스를 먼저 잡고 옛 것을 놓는다(같은 버스가 참조 0을 거치지 않게).
+    SignalFollowerEntry& entry = self.signalFollowers_[slot];
+    const uint32 bus = self.AcquireSignalBusEntry(follower.bus);
+    if (bus == NoSignalBus) {
+        return;
+    }
+
+    if (!self.mixer_.UpdateSignalFollower(
+            entry.handle, FollowerSettings(self.signalBuses_[bus].handle, follower))) {
+        self.ReleaseSignalBusEntry(bus);
+        return;
+    }
+
+    const uint32 previous = entry.bus;
+    entry.bus = bus;
+    self.ReleaseSignalBusEntry(previous);
 }
 
 void AudioDeviceContext::ReleaseFollowerHook(void* context, uint32 slot) noexcept {

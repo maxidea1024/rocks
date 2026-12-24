@@ -16,6 +16,8 @@ inline constexpr uint32 MaxControlMixes = 128;
 inline constexpr uint32 MaxGlobalBusValues = 64;
 // 대상 없이 살려 두는 모듈레이터 수다(RetainControlModulator).
 inline constexpr uint32 MaxRetainedModulators = 64;
+// 스냅숏을 바꿔 두는 모듈레이터 수다(OverrideControlModulator).
+inline constexpr uint32 MaxModulatorOverrides = 64;
 // 묶음 하나의 모듈레이션 명령 수다.
 inline constexpr uint32 MaxModulationCommandsPerBatch = 128;
 // 한 갱신의 dt 상한(초 — hitch 뒤 한 번에 뛰지 않게)이다.
@@ -34,7 +36,10 @@ enum class ModulationCommandType : uint8 {
     ClearGlobalBusValue,
     ClearAllGlobalBusValues,
     Retain,
-    Release
+    Release,
+    UpdateModulator,
+    OverrideModulator,
+    ClearModulatorOverride
 };
 
 // SetMixStages의 단계 하나다(버스 키·목표·attack·release).
@@ -49,10 +54,10 @@ struct ModulationCommand {
     ModulationCommandType type = ModulationCommandType::ActivateMix;
     // ActivateMix·SoloMix·UpdateMix의 믹스다.
     ControlMixRef mix;
-    // SetGlobalBusValue의 버스, Retain의 모듈레이터다.
+    // SetGlobalBusValue의 버스, Retain·UpdateModulator·OverrideModulator의 모듈레이터다.
     ControlModulatorRef modulator;
-    // DeactivateMix·SetMixStages·SetMixByFilter의 믹스 키, ClearGlobalBusValue의 버스 키, Release의
-    // 모듈레이터 키다.
+    // DeactivateMix·SetMixStages·SetMixByFilter의 믹스 키, ClearGlobalBusValue의 버스 키, Release·
+    // ClearModulatorOverride의 모듈레이터 키다.
     uint64 key = 0;
     // 게임 쪽 활성화 번호다(믹스 끝 통지가 같은 활성화의 것인지 가린다).
     uint64 activation = 0;

@@ -8,8 +8,12 @@
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogContext.h>
+#include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Text/NameComponent.h>
+#include <Core/Text/StringBuilder.h>
 #include <Platform/Fatal.h>
+#include <Platform/SecureRandom.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
@@ -35,6 +39,27 @@ RegistryOptions WorldRegistryOptions(const WorldDesc& desc, const void* creation
     options.clusters = options.clusters || desc.levelClusters;
     options.policy.worldOnlyCreationKey = creationKey;
     return options;
+}
+
+// 목록에 없는 필수 의존을 하나씩 알린다. 다른 모듈의 Subsystem인데 export 키를 선언하지 않으면
+// Modular에서 키가 달라 목록에 있어도 찾지 못한다(Docs/Design/BuildTargets 3.8절 BS8e).
+void LogUnlistedDependencies(StringView world, Span<const WorldSubsystemType> types) noexcept {
+    for (const WorldSubsystemType& type : types) {
+        for (const SubsystemKey dependency : type.dependencies) {
+            bool listed = false;
+            for (const WorldSubsystemType& candidate : types) {
+                listed = listed || candidate.key == dependency;
+            }
+
+            if (!listed) {
+                Log::Error(LogWorld,
+                           "World {World} cannot start: subsystem {Subsystem} requires a subsystem "
+                           "that is not in the list. If another module offers it, its header must "
+                           "declare ROCKS_DECLARE_NATIVE_TYPE_KEY",
+                           world, type.name);
+            }
+        }
+    }
 }
 
 } // namespace
@@ -173,6 +198,16 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
       gcSchedule_(desc.gcSchedule) {
     kind_ = desc.kind;
     outer_ = desc.outerSubsystems;
+    if (desc.seed) {
+        seed_ = *desc.seed;
+    } else if (!platform::TryFillSecureRandom(&seed_, sizeof(seed_))) {
+        // 난수 없이도 게임은 돈다. 매번 같은 seed라는 것만 알린다.
+        seed_ = 0;
+        Log::Warning(LogWorld,
+                     "World {World} could not read a random seed from the system; seed 0 is used",
+                     desc.name);
+    }
+
     registryPolicyConflict_ = desc.objects.policy.worldOnlyCreationKey != nullptr;
     // 이름은 진단용이다. 복사에 실패하면 빈 이름으로 둔다.
     auto named = name_.TryAssign(desc.name);
@@ -285,6 +320,26 @@ Result<void> World::SetRenderTerrainScene(RenderTerrainScene* scene) noexcept {
 
     renderTerrainScene_ = scene;
     return Result<void>::Success();
+}
+
+Result<void> World::AddPostProcessSource(ObjectHandle component) noexcept {
+    for (const ObjectHandle source : postProcessSources_) {
+        if (source == component) {
+            return Result<void>::Success();
+        }
+    }
+
+    return postProcessSources_.TryPushBack(component);
+}
+
+void World::RemovePostProcessSource(ObjectHandle component) noexcept {
+    for (usize index = 0; index < postProcessSources_.Size(); ++index) {
+        if (postProcessSources_[index] == component) {
+            postProcessSources_[index] = postProcessSources_[postProcessSources_.Size() - 1];
+            (void)postProcessSources_.TryPopBack();
+            return;
+        }
+    }
 }
 
 Result<void> World::BuildWorldCollisionProfiles() noexcept {
@@ -501,7 +556,10 @@ Result<void> World::Initialize() noexcept {
     }
 
     if (!initialized) {
-        // 그동안 Spawn된 Actor와 Level을 정리하고 Created로 되돌린다.
+        LogUnlistedDependencies(name_.View(), subsystemTypes_);
+        // 그동안 Spawn된 Actor와 Level을 정리하고 Created로 되돌린다. Subsystem Tick 함수는
+        // 초기화 중 등록할 수 없지만 표를 함께 비운다(16.8절 ERD195).
+        UnregisterSubsystemTickFunctions();
         DestroyAllActors(EndPlayReason::Quit);
         mainLevel_ = {};
         reservedLevel_ = {};
@@ -814,6 +872,62 @@ Result<uint64> World::GetSpawnOrder(ObjectHandle actor) const noexcept {
     return Result<uint64>::Success(record->spawnOrder);
 }
 
+namespace {
+
+// 안정 key의 종류다. 값이나 섞는 방식을 바꾸면 남겨 둔 World seed로 같은 실행을 되풀이하지 못한다
+// (WorldRandomSeed_ValuesStayTheSame가 값을 고정한다).
+enum class RandomKeyKind : uint64 {
+    World = 1,
+    Entity = 2,
+    RuntimeSpawn = 3,
+    Loose = 4,
+    Respawn = 5
+};
+
+uint64 MixRandomKey(uint64 seed, RandomKeyKind kind) noexcept {
+    return HashCombine(MixHash(seed), static_cast<uint64>(kind));
+}
+
+} // namespace
+
+uint64 World::RandomSeedOf(ObjectHandle object) noexcept {
+    if (object.IsNull()) {
+        return MixRandomKey(seed_, RandomKeyKind::World);
+    }
+
+    // 객체에서 Outer를 올라가며 이름을 섞는다. 섞는 순서는 안쪽부터다.
+    ObjectAccessScope scope(Access());
+    uint64 names = 0;
+    // 이름이 늘 들어가는 크기라 할당하지 않는다. 메모리 상태가 seed를 바꾸지 않는다.
+    StringBuilder<MaxNameComponentBytes + 1> name(allocator_);
+    ObjectHandle current = object;
+    const ActorRecord* actor = FindActorRecord(current);
+    while (actor == nullptr) {
+        name.Clear();
+        auto outer = objects_.GetOuter(Access(), current);
+        if (!outer || outer.Value().IsNull() || !objects_.GetName(Access(), current, name)) {
+            return HashCombine(MixRandomKey(seed_, RandomKeyKind::Loose), ++looseRandomSeeds_);
+        }
+
+        names = HashCombine(names, HashStringBytes(name.View()));
+        current = outer.Value();
+        actor = FindActorRecord(current);
+    }
+
+    uint64 key = 0;
+    if (actor->runtimeSpawn != 0) {
+        key = HashCombine(MixRandomKey(seed_, actor->respawned ? RandomKeyKind::Respawn
+                                                               : RandomKeyKind::RuntimeSpawn),
+                          actor->runtimeSpawn);
+    } else {
+        key = HashCombine(
+            HashCombine(MixRandomKey(seed_, RandomKeyKind::Entity), actor->entityId.high),
+            actor->entityId.low);
+    }
+
+    return HashCombine(key, names);
+}
+
 Result<ObjectHandle> World::GetActorLevel(ObjectHandle actor) const noexcept {
     const ActorRecord* record = FindActorRecord(actor);
     if (record == nullptr) {
@@ -883,6 +997,7 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
         for (EngineStageSlot& stage : engineStages_) {
             stage = {};
         }
+
         // 재생성 묶음이 놓지 않은 자리는 계약 위반이다(크게 알리고 장부 칸을 한 번 놓는다 — 32.76절
         // c6a2-D4).
         ReleaseOpenRegenerationSlots();
@@ -892,6 +1007,8 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
         pendingStart_.Clear();
         pendingComponentStart_.Clear();
         tickables_.Clear();
+        // Subsystem Tick 함수는 PreDeinitialize 전에 푼다(16.8절 ERD195).
+        UnregisterSubsystemTickFunctions();
         lifeSpans_.Clear();
         if (initialized) {
             HookScope hooks(*this);
@@ -993,6 +1110,7 @@ WorldStats World::Stats() const noexcept {
             ++stats.pendingLifeSpans;
         }
     }
+
     for (uint32 index = 0; index < TickPhaseCount; ++index) {
         stats.phaseNanoseconds[index] = phaseNanoseconds_[index];
     }

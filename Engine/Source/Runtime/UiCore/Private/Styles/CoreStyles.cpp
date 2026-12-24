@@ -82,8 +82,8 @@ ButtonStyle MakeSimpleButtonStyle(const StyleMetrics& metrics) noexcept {
 
 ButtonStyle MakeSimpleLabelButtonStyle(const StyleMetrics& metrics) noexcept {
     ButtonStyle simple = MakeSimpleButtonStyle(metrics);
-    simple.normalPadding = {metrics.spacing.small, metrics.spacing.hairline, metrics.spacing.small,
-                            metrics.spacing.hairline};
+    simple.normalPadding = {metrics.spacing.medium, metrics.spacing.hairline,
+                            metrics.spacing.medium, metrics.spacing.hairline};
     simple.pressedPadding = PressedPadding(simple.normalPadding);
     return simple;
 }
@@ -152,6 +152,7 @@ DockTabStyle MakeDockTabStyle(const StyleMetrics& metrics) noexcept {
     tab.verticalPaddingScale = DockTabVerticalPaddingScale;
     // UE SetOverlapWidth(-2.0f) — 음수 겹침은 탭 사이 간격이다.
     tab.tabGap = metrics.spacing.xxSmall;
+    tab.topGap = metrics.spacing.xxSmall;
     tab.maxTabSize = PanelTabMaxSize;
     tab.normalForeground = ColorRef::FromTheme(ThemeSlot::Foreground);
     tab.hoveredForeground = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
@@ -355,8 +356,9 @@ ComboButtonStyle MakeComboButtonStyle(const StyleMetrics& metrics) noexcept {
 }
 
 ComboButtonStyle MakeSimpleComboButtonStyle(const StyleMetrics& metrics) noexcept {
+    // 글자와 화살표가 있으므로 여백은 글자가 있는 단순 버튼과 같다(44.4.5절).
     ComboButtonStyle combo = MakeComboButtonStyle(metrics);
-    combo.button = MakeSimpleButtonStyle(metrics);
+    combo.button = MakeSimpleLabelButtonStyle(metrics);
     return combo;
 }
 

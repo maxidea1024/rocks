@@ -299,6 +299,10 @@ Result<void> ShellLevels::OpenLevel(AssetId id) noexcept {
         return Result<void>::Success();
     }
 
+    if (IsCloseBlocked()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     if (session_.IsOpen() && session_.IsDirty()) {
         ShellLevels* self = this;
         ConfirmDiscard(Continuation::CreateLambda([self, id]() noexcept {
@@ -430,6 +434,11 @@ Result<void> ShellLevels::OpenLevelDialog() noexcept {
 
     if (!CanOpenLevelDialog()) {
         return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // 고른 뒤에 거부하지 않는다.
+    if (IsCloseBlocked()) {
+        return Result<void>::Failure(ErrorCode::Busy);
     }
 
     // UE FOpenAssetDialogConfig(World 클래스, 한 개 고르기 — FileHelpers.cpp 2940행)다.

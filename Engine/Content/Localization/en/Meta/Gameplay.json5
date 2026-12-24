@@ -48,6 +48,10 @@
       "source": "Always Check Floor",
       "context": "rocks::CharacterMovementSettings::alwaysCheckFloor DisplayName"
     },
+    "0472197a-9c41-91b3-adcd-fc0b2bdb77bb": {
+      "source": "Player",
+      "context": "rocks::Player DisplayName"
+    },
     "075f5bad-27eb-33b8-efd6-8cea7ff99d63": {
       "source": "Move to Goal Clamped to Navigation",
       "context": "rocks::PathFollowingComponent::moveToGoalClampedToNavigation_ DisplayName"
@@ -627,10 +631,6 @@
     "5ea411c6-4472-24c4-fd96-8c28992d09c3": {
       "source": "Path Following",
       "context": "rocks::PathFollowingComponent DisplayName"
-    },
-    "5ea9e6ad-36f2-5ed5-4cb3-6bf980863a5a": {
-      "source": "World Streaming",
-      "context": "Category World Streaming"
     },
     "5ed70028-5641-cb1a-74ce-37aeb89f2bcc": {
       "source": "Keep",

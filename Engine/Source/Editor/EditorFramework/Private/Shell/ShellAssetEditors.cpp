@@ -1,11 +1,13 @@
 #include "ShellAssetEditors.h"
 
 #include "ShellAssetEditing.h"
+#include "ShellAssetReimport.h"
 #include "ShellProgress.h"
 #include "ShellReadOnlyBadge.h"
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
@@ -35,6 +37,7 @@
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Notifications/NotificationInfo.h>
 #include <UiWindowHost/Window/UiWindow.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 
@@ -272,7 +275,7 @@ Result<void> ShellAssetEditors::OpenNew(AssetId id) noexcept {
         return fail(type.Error(), "the asset type");
     }
 
-    auto made = UniquePtr<Entry>::TryMake(allocator_, allocator_);
+    auto made = UniquePtr<Entry>::TryMake(allocator_, allocator_, *this);
     if (!made) {
         undo();
         return fail(made.Error(), "the window entry");
@@ -463,12 +466,44 @@ Result<void> ShellAssetEditors::MakeContent(Entry& entry, ObjectHandle object) n
             return Result<void>::Failure(made.Error());
         }
 
-        entry.content = AssetEditorContent{.element = Move(made.Value().element),
+        // 독 영역이 없는 창이라 내용 바탕을 여기서 칠한다(다른 편집기의 Details 탭과 같은 Panel).
+        auto panel = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+        Result<void> filled =
+            panel ? Result<void>::Success() : Result<void>::Failure(panel.Error());
+        if (filled) {
+            filled = panel.Value()->SetStyleBrush(ui::StyleBrush::Color(ui::ThemeSlot::Panel));
+        }
+
+        if (filled) {
+            filled = panel.Value()->TryAddChild(made.Value().element);
+        }
+
+        if (!filled) {
+            if (made.Value().release.IsBound()) {
+                made.Value().release.Execute();
+            }
+
+            return filled;
+        }
+
+        entry.content = AssetEditorContent{.element = Move(panel.Value()),
                                            .release = Move(made.Value().release),
                                            .lease = Move(made.Value().lease)};
         return Result<void>::Success();
     }
 
+    ShellAssetEditors* self = this;
+    auto reimport = UniquePtr<ShellAssetReimport>::TryMake(
+        allocator_, allocator_, editing_, entry.id, entry.editorType,
+        ShellAssetReimport::ErrorPresenter::CreateLambda(
+            [self](const ui::Element& from, const Text& title, const Text& message) noexcept {
+                self->ShowErrorOn(from, title, message);
+            }));
+    if (!reimport) {
+        return Result<void>::Failure(reimport.Error());
+    }
+
+    entry.reimport = Move(reimport.Value());
     auto made =
         extensions_.MakeAssetEditor(entry.editorType, {.details = details,
                                                        .graphs = editing_.Graphs(),
@@ -477,12 +512,14 @@ Result<void> ShellAssetEditors::MakeContent(Entry& entry, ObjectHandle object) n
                                                        .mainMenu = entry.mainMenu.View(),
                                                        .toolBar = entry.toolBar.View(),
                                                        .window = &entry,
+                                                       .reimport = entry.reimport.Get(),
                                                        .preview = preview_});
     if (!made) {
         return Result<void>::Failure(made.Error());
     }
 
     entry.content = Move(made.Value());
+    entry.reimport->SetElement(entry.content.element);
     return Result<void>::Success();
 }
 
@@ -1122,6 +1159,10 @@ void ShellAssetEditors::ReleaseContent(Entry& entry) noexcept {
         release.Execute();
     }
 
+    if (entry.reimport) {
+        entry.reimport->Release();
+    }
+
     // 놓은 내용의 독 영역은 메뉴·툴바 문맥에서 뺀다(Window 탭 묶음·모듈 동적 묶음이 놓인 내용의 탭
     // 생성기를 부르지 않게).
     entry.menuContext.docks = nullptr;
@@ -1317,10 +1358,38 @@ bool ShellAssetEditors::CanFindInAssetBrowser(AssetId id) const noexcept {
 }
 
 void ShellAssetEditors::ShowError(const Text& message) noexcept {
-    if (!anchor_) {
+    if (anchor_) {
+        ShowErrorOn(*anchor_, AssetEditorErrorTitleText, message);
+    }
+}
+
+void ShellAssetEditors::Entry::ShowError(const Text& errorTitle, const Text& message) noexcept {
+    if (!content.element) {
+        Log::Warning(LogEditorFramework,
+                     "The error message of an asset window could not be shown: the window has no "
+                     "content");
         return;
     }
 
+    owner.ShowErrorOn(*content.element, errorTitle, message);
+}
+
+void ShellAssetEditors::Entry::Notify(ui::NotificationInfo&& notice, bool showLog) noexcept {
+    EditorNotifications* notifications = owner.editing_.Notifications();
+    if (notifications == nullptr) {
+        return;
+    }
+
+    if (showLog && notifications->HasShowLog()) {
+        (void)notifications->AddShowLogLink(notice);
+    }
+
+    // 더하지 못한 까닭은 Add가 Warning으로 남긴다(RocksStrata STD93).
+    (void)notifications->Add(Move(notice));
+}
+
+void ShellAssetEditors::ShowErrorOn(const ui::Element& from, const Text& title,
+                                    const Text& message) noexcept {
     if (message_ && message_->IsOpen()) {
         (void)message_->Close();
     }
@@ -1334,13 +1403,13 @@ void ShellAssetEditors::ShowError(const Text& message) noexcept {
         shown = dialog.Value()->Initialize({.category = ui::AppMessageCategory::Error,
                                             .type = ui::AppMessageType::Ok,
                                             .message = message.Clone(),
-                                            .title = AssetEditorErrorTitleText});
+                                            .title = title.Clone()});
     }
 
     if (shown) {
         message_ = dialog.Value();
-        shown = message_->Show(*anchor_, ui::MessageDialog::ResultCallback::CreateLambda(
-                                             [](ui::AppReturnType) noexcept {}));
+        shown = message_->Show(from, ui::MessageDialog::ResultCallback::CreateLambda(
+                                         [](ui::AppReturnType) noexcept {}));
     }
 
     if (!shown) {

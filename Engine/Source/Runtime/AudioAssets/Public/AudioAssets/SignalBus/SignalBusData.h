@@ -6,6 +6,7 @@
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Curves/TangentCurve.h>
+#include <Object/AssetId.h>
 
 // 신호 버스 스냅숏이다(Docs/Design/AudioSystem 3.54.2절 AU10c2). 게임 스레드의 MakeRef·평탄화가
 // 만들고 재생·엔진 API가 싣는다. 제어 쪽이 Registry 없이 읽는다.
@@ -20,6 +21,8 @@ inline constexpr uint32 MaxSoundSignalBusSends = audio::MaxSignalBusSends;
 struct SignalBusTarget {
     uint64 key = 0;
     uint32 channels = 0;
+    // 버스 에셋이다(진단이 이름을 찾는다. 실행 중에 만든 버스면 null).
+    AssetId asset{};
 
     bool IsValid() const noexcept {
         return key != 0 && channels != 0;

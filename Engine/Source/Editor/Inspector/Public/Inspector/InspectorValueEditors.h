@@ -194,7 +194,8 @@ using InspectorOptionLabeler = Delegate<Result<void>(StringView value, String& o
 // 글자 붙은 후보 콤보에 빈 값 항목을 둘지다(Docs/Design/Localization 8.4절 "LZ5e5c 구현 규칙" —
 // UE SCulturePicker CanSelectNone).
 enum class InspectorEmptyOption : uint8 {
-    // 빈 값 항목이 없다. 지금 값이 비면 고름 없음이다.
+    // 빈 값 항목이 없다. 지금 값이 비면 고름 없음이고 콤보 머리에는 labeler가 빈 값("")에 준
+    // 글자를 보인다(빈 값이 실제로 뜻하는 것 — 빈 글자를 주면 빈칸).
     Hidden,
     // 맨 앞에 빈 값 항목(글자 "None" — Inspector.Combo.None을 지금 UI 언어로 푼 것)을 둔다.
     // 지금 값이 비면 그 항목을 고르고, 그 항목을 고르면 빈 값(String 행은 빈 문자열, Name 행은

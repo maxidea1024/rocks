@@ -137,12 +137,64 @@ struct NativeSurface {
     void* instance = nullptr;
 };
 
+// 스왑체인의 값을 화면이 푸는 방법이다(Renderer 51.8.16절 PP5d2).
+enum class SwapChainColorSpace : uint8 {
+    // SDR이다. sRGB 원색, 쓰기 때 sRGB 곡선으로 부호화한다.
+    Srgb,
+    // HDR10이다. Rec.2020 원색, 셰이더가 PQ(ST 2084, 1 = 10000 nit)로 부호화해서 쓴다.
+    Hdr10,
+    // scRGB다. sRGB 원색의 선형 값이고 1은 80 nit다. 1보다 크거나 음수인 값도 쓴다.
+    ScRgb
+};
+
+constexpr bool IsValidSwapChainColorSpace(SwapChainColorSpace colorSpace) noexcept {
+    return colorSpace <= SwapChainColorSpace::ScRgb;
+}
+
+// colorSpace의 스왑체인에 그리는 패스의 색 형식이다. 스왑체인에 그리는 파이프라인의 색 0 형식은
+// 이 값이어야 한다.
+//
+// 사용 예:
+//   pipelineDesc.colorFormats[0] = SwapChainFormat(SwapChainColorSpace::Hdr10); // RGB10A2Unorm
+constexpr PixelFormat SwapChainFormat(SwapChainColorSpace colorSpace) noexcept {
+    return colorSpace == SwapChainColorSpace::Hdr10   ? PixelFormat::RGB10A2Unorm
+           : colorSpace == SwapChainColorSpace::ScRgb ? PixelFormat::RGBA16Float
+                                                      : PixelFormat::RGBA8UnormSrgb;
+}
+
+// 버퍼 자체의 형식이다. flip model 버퍼는 sRGB 형식을 받지 않으므로 Srgb는 RGBA8Unorm 버퍼에
+// SwapChainFormat의 view로 그린다. backend가 쓴다.
+constexpr PixelFormat SwapChainBufferFormat(SwapChainColorSpace colorSpace) noexcept {
+    return colorSpace == SwapChainColorSpace::Srgb ? PixelFormat::RGBA8Unorm
+                                                   : SwapChainFormat(colorSpace);
+}
+
 struct SwapChainDesc {
     NativeSurface surface;
     uint32 width = 0;
     uint32 height = 0;
     // 수직 동기화로 present한다.
     bool vsync = true;
+    // 창이나 화면이 받지 않으면 만들기가 Unsupported다(SDR로 바꾸지 않는다). 있는 스왑체인은
+    // Device::SetSwapChainColorSpace로 바꾼다.
+    SwapChainColorSpace colorSpace = SwapChainColorSpace::Srgb;
+};
+
+// 스왑체인의 창이 놓인 화면이다(Renderer 51.8.16절 PP5d2). 화면이 알리지 않은 값은 기본값이다.
+struct SwapChainDisplay {
+    // 화면이 지금 HDR로 켜져 있는가다.
+    bool hdr = false;
+    // 가장 어두운 휘도, 작은 영역과 화면 전체의 가장 밝은 휘도(nit)다.
+    float minNits = 0.0f;
+    float maxNits = 1000.0f;
+    float maxFullFrameNits = 600.0f;
+    // 원색과 흰색의 CIE 1931 xy다. 기본값은 P3-D65다.
+    float red[2] = {0.680f, 0.320f};
+    float green[2] = {0.265f, 0.690f};
+    float blue[2] = {0.150f, 0.060f};
+    float white[2] = {0.3127f, 0.3290f};
+
+    bool operator==(const SwapChainDisplay&) const noexcept = default;
 };
 
 // 버퍼 용도다(RenderBase 4.4절 GX2, UE EBufferUsageFlags 대응). 여러 비트를 OR로 묶는다. 정점
@@ -561,10 +613,13 @@ ROCKS_GRAPHICS_API void CopyTextureRegionRows(const TextureRegionLayout& layout,
 // - 다중 plane 형식(깊이·스텐실 D24S8·D32S8, 비디오)인데 Texture2D가 아님
 ROCKS_GRAPHICS_API Result<void> ValidateTextureDesc(const TextureDesc& desc) noexcept;
 
-// 텍스처의 subresource 구성이다(Device::GetTextureSubresources). slices는 TextureSliceCount다.
+// 텍스처의 subresource 구성과 mip 0 크기다(Device::GetTextureSubresources). slices는
+// TextureSliceCount다. 크기를 모르는 장치면 width·height가 0이다.
 struct TextureSubresources {
     uint32 mipLevels = 0;
     uint32 slices = 0;
+    uint32 width = 0;
+    uint32 height = 0;
 
     bool operator==(const TextureSubresources&) const noexcept = default;
 };
@@ -1030,8 +1085,9 @@ struct PassDesc {
     QueueKind queue = QueueKind::Graphics;
 };
 
-// 스왑체인 백버퍼에 쓰는 값의 뜻이다(Docs/Design/UiToolkit 53.8절 2항). 백버퍼 byte는 언제나 sRGB로
-// 부호화된 값이다.
+// 스왑체인 백버퍼에 쓰는 값의 뜻이다(Docs/Design/UiToolkit 53.8절 2항). Srgb 색 공간의 백버퍼
+// byte는 언제나 sRGB로 부호화된 값이다. 다른 색 공간은 셰이더가 부호화해 쓰므로 두 값이 같은
+// 뜻이다.
 enum class SwapChainEncoding : uint8 {
     // 셰이더는 선형 값을 내고 장치가 부호화한다. 블렌드는 선형 공간이고 패스 형식은
     // RGBA8UnormSrgb다(3D 장면).
@@ -1070,10 +1126,13 @@ struct SwapChainPassDesc {
     SwapChainEncoding encoding = SwapChainEncoding::Srgb;
 };
 
-// encoding으로 그리는 스왑체인 패스의 색 형식이다(파이프라인·CopyPassTarget 대상이 맞출 형식).
-constexpr PixelFormat SwapChainPassFormat(SwapChainEncoding encoding) noexcept {
-    return encoding == SwapChainEncoding::Raw ? PixelFormat::RGBA8Unorm
-                                              : PixelFormat::RGBA8UnormSrgb;
+// encoding으로 그리는 colorSpace 스왑체인 패스의 색 형식이다(파이프라인·CopyPassTarget 대상이 맞출
+// 형식). Raw는 버퍼 형식 그대로다. HDR 색 공간은 셰이더가 늘 부호화하므로 두 encoding의 형식이
+// 같다.
+constexpr PixelFormat SwapChainPassFormat(SwapChainEncoding encoding,
+                                          SwapChainColorSpace colorSpace) noexcept {
+    return encoding == SwapChainEncoding::Raw ? SwapChainBufferFormat(colorSpace)
+                                              : SwapChainFormat(colorSpace);
 }
 
 // viewport다(픽셀 단위, 원점은 대상 왼쪽 위). 깊이 범위 기본은 [0, 1]이다.

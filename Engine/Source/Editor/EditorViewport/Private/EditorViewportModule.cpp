@@ -1,5 +1,6 @@
 #include "EditorThumbnailStage.h"
 #include "EditorViewportLog.h"
+#include "PreviewSettings/PreviewSceneSettingsSetup.h"
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
@@ -16,21 +17,26 @@
 #include <EditorViewport/AssetPreviewSettings.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorViewportCommands.h>
+#include <EditorViewport/EditorViewportModuleApi.h>
 #include <EditorViewport/EditorViewportToolbar.h>
+#include <Inspector/InspectorModuleApi.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
+#include <PlatformWindow/Clipboard.h>
+#include <SettingsEditor/SettingsEditorModuleApi.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <UiFramework/Application/Commands.h>
 
 // 재사용 viewport 모듈의 수명 객체다(Docs/Design/RocksStrata 37.11절 1·37.12절 3). Startup이 명령
 // 셋 "EditorViewport"를 정의해 셸 명령 등록부에 올리고(부모 Strata.Generic), 에셋 미리보기 툴바
 // 메뉴(48.4절 4)와 에셋 썸네일 무대(52.4절 3)를 등록한다. Shutdown이 놓는다.
-// 동작은 viewport를 쓰는 쪽(레벨 viewport 패널)이 자기 명령 목록에 묶는다.
+// EditorViewportModuleApi로 Preview Scene Settings 탭을 만들어 준다(MeshEditor 13.7절 7). 동작은
+// viewport를 쓰는 쪽(레벨 viewport 패널)이 자기 명령 목록에 묶는다.
 namespace rocks::editor {
 
 namespace {
 
-class EditorViewportModule final : public ModuleImplementation {
+class EditorViewportModule final : public EditorViewportModuleApi {
 public:
     // 에셋 미리보기 사용자 설정(Editor branch AssetPreview 절 — 48.3절 STD309)을 등록한다.
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
@@ -96,6 +102,7 @@ public:
         }
 
         thumbnailStage_ = Move(stage.Value());
+        loader_ = &context.Loader();
         commandsToken_ = Move(token.Value());
         menus_ = Move(menus.Value());
         return Result<void>::Success();
@@ -105,9 +112,82 @@ public:
         thumbnailStage_.Reset();
         menus_.Reset();
         commandsToken_.Reset();
+        loader_ = nullptr;
+    }
+
+    Result<SharedPtr<PreviewSceneSettings>>
+    MakePreviewSceneSettings(PreviewSceneSettingsArgs args) noexcept override {
+        using Made = Result<SharedPtr<PreviewSceneSettings>>;
+        const ui::Platform platform{.readClipboardText = &platform::ReadClipboardText,
+                                    .writeClipboardText = &platform::WriteClipboardText};
+        auto element = SharedPtr<PreviewSceneSettings>::TryMake(allocator_, allocator_,
+                                                                Move(args.shaper), platform);
+        if (!element) {
+            return Made::Failure(element.Error());
+        }
+
+        PreviewSceneSettingsSetup setup{.commands = args.commands, .scene = Move(args.scene)};
+        FindSettings(args.settings, setup);
+        if (auto ready = element.Value()->Initialize(Move(setup)); !ready) {
+            return Made::Failure(ready.Error());
+        }
+
+        return element;
     }
 
 private:
+    using AppendCombos = Result<void> (*)(ui::ToolBarBuilder&, Allocator&,
+                                          const EditorViewportToolbarTarget&) noexcept;
+
+    // 설정 화면·Inspector 모듈에서 탭의 재료를 찾는다. 없으면 까닭을 남기고 비워 둔다(탭은 안내
+    // 글을 보인다).
+    void FindSettings(config::ConfigContext* settings, PreviewSceneSettingsSetup& setup) noexcept {
+        auto* editor =
+            loader_ != nullptr
+                ? loader_->Find<SettingsEditorModuleApi>(SettingsEditorModuleApi::ModuleName)
+                : nullptr;
+        auto* inspector = loader_ != nullptr
+                              ? loader_->Find<InspectorModuleApi>(InspectorModuleApi::ModuleName)
+                              : nullptr;
+        if (settings == nullptr || editor == nullptr || inspector == nullptr) {
+            Log::Warning(LogEditorViewport,
+                         "The preview scene settings have no settings screen to edit through");
+            return;
+        }
+
+        // 실패한 까닭은 설정 화면 모듈이 남긴다.
+        if (auto editing = editor->EditSection(*settings, *loader_,
+                                               GeneratedType<AssetPreviewSettings>::Id())) {
+            setup.editing = Move(editing.Value());
+        }
+
+        setup.editors = &inspector->ValueEditors();
+        setup.layouts = &inspector->ClassLayouts();
+    }
+
+    // 문맥의 viewport로 콤보를 채우는 묶음 하나를 더한다. separator는 앞 묶음과의 구분선이다.
+    Result<void> AddToolBarSection(MenuRegistry& registry, const MenuOwnerToken& owner,
+                                   StringView name, AppendCombos append, bool separator) noexcept {
+        Allocator* memory = &allocator_;
+        return registry.AddDynamicSection(
+            owner, EditorPreviewToolbarMenuName, {.name = name},
+            {.toolBar = ToolBarDynamicFill::CreateLambda(
+                 [memory, append, name,
+                  separator](ui::ToolBarBuilder& bar,
+                             const MenuFillContext& fill) noexcept -> Result<void> {
+                     const auto* context = fill.Find<EditorPreviewViewportContext>();
+                     if (context == nullptr || context->viewport == nullptr) {
+                         Log::Warning(LogEditorViewport,
+                                      "The preview tool bar section has no viewport context; it "
+                                      "stays empty");
+                         return Result<void>::Success();
+                     }
+
+                     bar.BeginSection(name, separator);
+                     return append(bar, *memory, context->viewport->ToolbarTarget());
+                 })});
+    }
+
     // 미리보기 툴바 메뉴와 공용 콤보 묶음을 등록한다.
     Result<MenuOwnerToken> RegisterMenus(MenuRegistry& registry,
                                          ModuleStartContext& context) noexcept {
@@ -118,26 +198,15 @@ private:
 
         Result<void> added = registry.RegisterMenu(owner.Value(), EditorPreviewToolbarMenuName,
                                                    {.kind = MenuKind::ToolBar});
-        Allocator* memory = &allocator_;
+        // 묶음이 둘인 까닭은 편집기 묶음이 그 사이에 서기 때문이다(LOD — UE 툴바 순서).
         if (added) {
-            added = registry.AddDynamicSection(
-                owner.Value(), EditorPreviewToolbarMenuName,
-                {.name = EditorPreviewToolbarViewSection},
-                {.toolBar = ToolBarDynamicFill::CreateLambda(
-                     [memory](ui::ToolBarBuilder& bar,
-                              const MenuFillContext& fill) noexcept -> Result<void> {
-                         const auto* context = fill.Find<EditorPreviewViewportContext>();
-                         if (context == nullptr || context->viewport == nullptr) {
-                             Log::Warning(LogEditorViewport,
-                                          "The preview tool bar section has no viewport context; "
-                                          "it stays empty");
-                             return Result<void>::Success();
-                         }
+            added = AddToolBarSection(registry, owner.Value(), EditorPreviewToolbarViewSection,
+                                      &AppendEditorViewportViewCombos, true);
+        }
 
-                         bar.BeginSection(EditorPreviewToolbarViewSection);
-                         return AppendEditorViewportToolbar(bar, *memory,
-                                                            context->viewport->ToolbarTarget());
-                     })});
+        if (added) {
+            added = AddToolBarSection(registry, owner.Value(), EditorPreviewToolbarSettingsSection,
+                                      &AppendEditorViewportSettingsCombos, false);
         }
 
         if (!added) {
@@ -148,6 +217,7 @@ private:
     }
 
     SystemAllocator allocator_;
+    ModuleLoader* loader_ = nullptr;
     // 명령 셋이다(등록 토큰보다 먼저 선언 — 토큰이 등록을 푼 뒤 부서진다).
     ui::CommandSet commandSet_{allocator_};
     CommandSetToken commandsToken_;

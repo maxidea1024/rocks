@@ -11,6 +11,8 @@
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorViewport/EditorViewportCommands.h>
+#include <ToolElements/ToolBars/ToolBar.h>
+#include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -25,6 +27,41 @@ namespace {
 constexpr StringView LevelViewportCaptureFileName = "LevelViewport.ppm";
 // 툴바 묶음 수다(Left·Right — 37.12절 6).
 constexpr usize LevelViewportToolbarSections = 2;
+// 툴바 콤보 메뉴 캡처 이름이다(툴바 차례대로 — 좌표계 옵션, Camera, View Modes, Show, 성능, 설정).
+constexpr StringView LevelViewportMenuCaptureNames[] = {
+    "LevelViewportMenu1.ppm", "LevelViewportMenu2.ppm", "LevelViewportMenu3.ppm",
+    "LevelViewportMenu4.ppm", "LevelViewportMenu5.ppm", "LevelViewportMenu6.ppm"};
+
+// root 아래의 콤보 단추를 그리는 차례로 하나씩 열어 찍고 닫는다. 찍은 수를 준다. 열지 못하거나
+// 찍지 못하면 passed를 거짓으로 둔다.
+usize CaptureToolbarMenus(ui::Element& root, const PanelSelfCheckContext& context, usize captured,
+                          bool& passed) noexcept {
+    const Span<const StringView> names(LevelViewportMenuCaptureNames);
+    if (auto* combo = ui::ElementCast<ui::ToolBarComboButton>(&root); combo != nullptr) {
+        if (!combo->IsEnabled() || captured >= names.Size()) {
+            return captured;
+        }
+
+        const bool shown = combo->Open().IsOk() && context.drawFrames.Execute() &&
+                           combo->IsOpen() && context.capture.Execute(names[captured]);
+        combo->Close();
+        if (!shown || !context.drawFrames.Execute()) {
+            Log::Error(LogLevelEditor, "The level viewport menu could not be captured as {File}",
+                       names[captured]);
+            passed = false;
+        }
+
+        return captured + 1;
+    }
+
+    for (usize index = 0; index < root.ChildCount(); ++index) {
+        if (ui::Element* child = root.ChildAt(index); child != nullptr) {
+            captured = CaptureToolbarMenus(*child, context, captured, passed);
+        }
+    }
+
+    return captured;
+}
 
 } // namespace
 
@@ -80,7 +117,7 @@ bool LevelViewportPanel::SelfCheck(const PanelSelfCheckContext& context) noexcep
         }
 
         expect(viewport_->SetViewMode(mode).IsOk(), "the view mode is restored");
-        // Realtime 토글은 사용자 설정에 쓴다 — 버려도 되는 프로젝트에서만 본다.
+        // Realtime·노출 토글은 사용자 설정에 쓴다 — 버려도 되는 프로젝트에서만 본다.
         if (context.scratchProject) {
             const bool realtime = viewport_->IsRealtime();
             expect(commands_->Execute(EditorViewportToggleRealtimeCommand) &&
@@ -89,10 +126,19 @@ bool LevelViewportPanel::SelfCheck(const PanelSelfCheckContext& context) noexcep
             expect(commands_->Execute(EditorViewportToggleRealtimeCommand) &&
                        viewport_->IsRealtime() == realtime,
                    "the Realtime command toggles realtime back");
+            const EditorViewportExposure exposure = viewport_->Exposure();
+            expect(commands_->Execute(EditorViewportToggleGameExposureCommand) &&
+                       viewport_->Exposure().fixed != exposure.fixed &&
+                       commands_->IsChecked(EditorViewportToggleGameExposureCommand) ==
+                           exposure.fixed,
+                   "the exposure command switches between the game settings and a fixed EV100");
+            expect(commands_->Execute(EditorViewportToggleGameExposureCommand) &&
+                       viewport_->Exposure() == exposure,
+                   "the exposure command switches back");
         } else {
             Log::Info(LogLevelEditor,
-                      "The level viewport Realtime check is skipped (it writes user settings and "
-                      "this is not a scratch project)");
+                      "The level viewport Realtime and exposure checks are skipped (they write "
+                      "user settings and this is not a scratch project)");
         }
 
         // Grid는 저장하지 않으므로 늘 본다(37.14절 5).
@@ -129,6 +175,11 @@ bool LevelViewportPanel::SelfCheck(const PanelSelfCheckContext& context) noexcep
         args_.assets != nullptr && !hinted) {
         passed = CheckPicking(context) && passed;
         passed = CheckGizmoGuides(context) && passed;
+        if (context.capture.IsBound() && toolBar_ && toolBar_->Current() != nullptr) {
+            bool captured = true;
+            const usize count = CaptureToolbarMenus(*toolBar_->Current(), context, 0, captured);
+            expect(captured && count != 0, "the level viewport tool bar menus are captured");
+        }
     }
 
     return passed;

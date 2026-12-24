@@ -86,7 +86,7 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
 
 4. **슬롯 줄**(UE `SMaterialSlotWidget`): 왼쪽부터 다음 순서다.
    - 글 "Slot"이다.
-   - 슬롯 이름 편집 칸이다. 최소 폭 160, 채움이다. 확정할 때 쓴다(아래 6 이름 바꾸기).
+   - 슬롯 이름 편집 칸이다. 최소 폭 40, 채움이다(UE는 160 — 창 기본 폭의 값 칸보다 넓다). 확정할 때 쓴다(아래 6 이름 바꾸기).
    - 지우기 단추다. 아이콘은 `ui::icons::Delete`, 툴팁은 "Delete this material slot"이다. 슬롯을 쓰는 섹션이 있으면 끈다(8.5절 사용 표).
    - 줄 툴팁은 "Original Imported Material Name: {가져온 이름}"이다(P 5222행 — 가져온 이름이 None이면 "None").
 5. **덧씌움 줄.**
@@ -260,7 +260,7 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
 
 UE는 `FMaterialItemView`의 콤보 단추다(ML 216–235행). 스킨 메시와 정적 메시가 모두 `bShowUsedTextures`를 켠다(P 2982행, S 2800행).
 
-1. **자리와 모양.** 슬롯 줄(8.3절 4)의 맨 왼쪽이다. 아이콘은 Texture2D 종류 아이콘(16×16)이고 아래 화살표가 있다(UE `SComboButton` 기본값 `HasDownArrow(true)`). 단추 뒤 여백은 6이다(UE는 단추 칸 3과 다음 칸 3).
+1. **자리와 모양.** 슬롯 줄(8.3절 4) 바로 위의 자기 줄이고 왼쪽에 붙는다. UE는 슬롯 줄의 맨 왼쪽이지만, 창 기본 폭에서는 이름 칸과 지우기 단추가 값 칸 밖으로 잘린다. 아이콘은 Texture2D 종류 아이콘(16×16)이고 아래 화살표가 있다(UE `SComboButton` 기본값 `HasDownArrow(true)`).
 2. **켜짐과 툴팁**(ML 369–402행):
 
    | 상태 | 단추 | 툴팁 |

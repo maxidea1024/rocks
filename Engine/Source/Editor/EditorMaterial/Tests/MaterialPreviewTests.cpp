@@ -2,6 +2,7 @@
 #include "../../../Developer/AssetDatabase/Tests/EditorPackageSetTestSupport.h"
 #include "../../../Developer/ToolElements/Tests/ToolElementsTestShaper.h"
 #include "../../../Runtime/AssetRuntime/Tests/AssetTestSupport.h"
+#include "../Private/MaterialEditorCreate.h"
 #include "../Private/Preview/MaterialEditorPreferences.h"
 #include "../Private/Preview/MaterialPreview.h"
 #include "../Private/Preview/MaterialPreviewToolBar.h"
@@ -25,6 +26,8 @@
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialModule.h>
+#include <MaterialCook/MaterialCookCatalog.h>
+#include <MaterialSchema/VertexInputUsage.h>
 #include <Object/PropertyPath.h>
 #include <TestSupport/Test.h>
 #include <UiCore/Styles/FontStyle.h>
@@ -436,6 +439,29 @@ TEST(MaterialPreview_ReleaseTwice) {
     bench.preview->Release();
     bench.preview->Choose({.shape = MaterialPreviewShape::Cube});
     CHECK(bench.preferences.Values().previewShape == MaterialPreviewShape::Sphere);
+}
+
+// 새 머티리얼은 정점 입력 StaticMesh를 켠 채 만들어진다(5.8절 — 없으면 셰이더가 하나도 컴파일되지
+// 않아 미리보기가 기본 머티리얼로 남는다).
+TEST(MaterialEditor_NewMaterialCompilesForStaticMeshes) {
+    MaterialBench bench;
+    REQUIRE(bench.ok);
+    ObjectRegistry& objects = bench.set->Registry();
+    MaterialCookCatalog catalog(bench.env.allocator, *objects.Names());
+    REQUIRE(catalog.Initialize());
+    AssetDiagnostic failure;
+    const editor::AssetCreateInitArgs args{.asset = FixedId(PreviewMaterialId),
+                                           .object = bench.Edited(),
+                                           .packages = *bench.set,
+                                           .failure = &failure};
+    REQUIRE(editor::FillNewMaterial(catalog.Registry(), args));
+    auto name = objects.Names()->TryIntern(material::StaticMeshVertexInputName);
+    REQUIRE(name);
+    auto borrowed = objects.Resolve<Material>(bench.set->Access(), bench.Edited());
+    REQUIRE(borrowed && borrowed.Value().Get());
+    const Material& made = *borrowed.Value().Get().Value();
+    CHECK(made.usage.vertexInputs.Size() == 1);
+    CHECK(material::ContainsVertexInput(made.usage, name.Value()));
 }
 
 } // namespace material_preview_tests_file

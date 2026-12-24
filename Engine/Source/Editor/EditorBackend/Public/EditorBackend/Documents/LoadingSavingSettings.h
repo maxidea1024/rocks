@@ -69,7 +69,7 @@ struct LoadingSavingSettings {
                           "before an autosave can start.")
     uint32 interactionDelaySeconds = AutosaveDefaultInteractionDelaySeconds;
     // 자동 저장 전 알림을 띄우는 시간이다(초).
-    ROCKS_PROPERTY(Edit, UserConfig, Category = "Auto Save", DisplayName = "Warning in seconds",
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Auto Save", DisplayName = "Warning in Seconds",
                    Min = 0, SliderMax = 20,
                    Help = "The number of seconds of warning before an autosave.")
     uint32 warningSeconds = AutosaveDefaultWarningSeconds;

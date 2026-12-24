@@ -95,7 +95,7 @@ Result<void> InspectorView::Initialize(const InspectorViewArgs& args) noexcept {
                                                               .fontSize = InspectorValueFontSize});
     grid_ = grid.Value();
     message_ = message.Value();
-    message_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    message_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     // 보기 설정·펼침은 보기 기억이 있으면 그것을 잇는다(29장 ST6c1 세부 8).
     InspectorViewState* state = args.state;
     source_->SetViewState(state);
@@ -405,6 +405,10 @@ void InspectorView::FlushPending() noexcept {
     if (rereadPending_) {
         Reread();
     }
+}
+
+bool InspectorView::IsDragging() const noexcept {
+    return source_ && source_->DragKey() != 0;
 }
 
 void InspectorView::Reread() noexcept {

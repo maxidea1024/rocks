@@ -49,6 +49,8 @@ inline constexpr BoxShadow ShadowElevationHigh{
 inline constexpr StringView ToolTipStyleName = "ToolTip";
 inline constexpr StringView ComboButtonStyleName = "ComboButton";
 inline constexpr StringView SimpleButtonStyleName = "SimpleButton";
+// 글자가 있는 단순 버튼(SimpleLabelButtonStyle)이다.
+inline constexpr StringView SimpleLabelButtonStyleName = "SimpleLabelButton";
 inline constexpr StringView ButtonStyleName = "Button";
 inline constexpr StringView PrimaryButtonStyleName = "PrimaryButton";
 inline constexpr StringView MenuStyleName = "Menu";
@@ -91,10 +93,11 @@ inline constexpr Vec4 ButtonPadding{12.0f, 1.5f, 12.0f, 1.5f};
 inline constexpr Vec4 PressedButtonPadding{12.0f, 2.5f, 12.0f, 0.5f};
 inline constexpr Vec4 SimpleButtonPadding{2.0f, 1.0f, 2.0f, 1.0f};
 inline constexpr Vec4 PressedSimpleButtonPadding{2.0f, 2.0f, 2.0f, 0.0f};
-// 글자 + 아이콘 단순 버튼 여백(UE SimpleButtonLabelAndIcon — 1489–1491행)과 아이콘이 있는 주 동작
-// 버튼 여백(UE PrimaryButtonLabelAndIcon*Padding — 1457–1458행)이다.
-inline constexpr Vec4 SimpleLabelButtonPadding{4.0f, 1.0f, 4.0f, 1.0f};
-inline constexpr Vec4 PressedSimpleLabelButtonPadding{4.0f, 2.0f, 4.0f, 0.0f};
+// 글자가 있는 단순 버튼 여백과 아이콘이 있는 주 동작 버튼 여백(UE PrimaryButtonLabelAndIcon*Padding
+// — 1457–1458행)이다. 단순 버튼은 UE SimpleButtonLabelAndIcon(4)보다 넓은 8이다 — 올림 배경이
+// 글자에 붙지 않게 한다(Docs/Design/RocksStrata 44.4.5절).
+inline constexpr Vec4 SimpleLabelButtonPadding{8.0f, 1.0f, 8.0f, 1.0f};
+inline constexpr Vec4 PressedSimpleLabelButtonPadding{8.0f, 2.0f, 8.0f, 0.0f};
 inline constexpr Vec4 PrimaryIconButtonPadding{4.0f, 1.5f, 4.0f, 1.5f};
 inline constexpr Vec4 PressedPrimaryIconButtonPadding{4.0f, 2.5f, 4.0f, 0.5f};
 // 눌림 여백은 보통 여백에서 내용을 이만큼 내린 값이다(위 +1·아래 -1 — UE PressedButtonMargins·
@@ -115,7 +118,8 @@ ROCKS_UICORE_API const ButtonStyle& PrimaryButtonStyle() noexcept;
 // 아이콘·단순 버튼 스타일이다(UE "SimpleButton" = SimpleButtonIconOnly — 1493–1495행, 1508행).
 ROCKS_UICORE_API const ButtonStyle& SimpleButtonStyle() noexcept;
 
-// 글자 + 아이콘 단순 버튼 스타일이다(UE "SimpleButtonLabelAndIcon" — 1489–1491행, 1509행).
+// 글자가 있는 단순 버튼 스타일이다(UE "SimpleButtonLabelAndIcon" 모양, 가로 여백은 8). 활성 스타일
+// 집합의 이름은 SimpleLabelButtonStyleName이다.
 ROCKS_UICORE_API const ButtonStyle& SimpleLabelButtonStyle() noexcept;
 
 // 아이콘이 있는 주 동작 버튼 스타일이다(UE PrimaryButton + PrimaryButtonLabelAndIcon 여백 —

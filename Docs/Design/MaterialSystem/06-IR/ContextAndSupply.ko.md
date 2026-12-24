@@ -208,7 +208,7 @@ MS2b는 네 묶음으로 나눈다. 묶음마다 시험을 함께 넣고, 리뷰
 | SkyAtmosphereViewLuminance | (WorldDirection, 연결 없으면 (−1, −1, −1) × CameraVector) | HT:12366–12380 |
 | SkyLightEnvironmentSample | (Direction 기본 (0, 0, 1), Roughness 기본 0), 영역 Surface(표) | ME:21911–21920, HT:12395–12412 |
 | EyeAdaptationInverse | LightValue(기본 (1, 1, 1)) × EyeAdaptationInverse(Alpha, 기본 1). LightValue가 float이 아니면 V1("EyeAdaptationInverse expects a float numeric type for LightValue"), Alpha가 Float1이 아니면 V1("… expects a float type for Alpha"). 결과는 LightValue 타입 | HT:14731–14764 |
-| DepthOfFieldFunction | (Depth, 연결 없으면 PixelDepth 값, functionValue UInt) | HT:11922–11932 |
+| DepthOfFieldFunction | (Depth, 연결 없으면 PixelDepth 값, functionValue UInt). 공급 기능은 `view`다(View 상수만 읽는다 — Renderer 51.5.9절 PP2d) | HT:11922–11932 |
 | PostProcessVolumeFlagTest | (BitIndex, 연결 없으면 핀 기본 0) | HT:11934–11944 |
 | DistanceToNearestSurface·DistanceFieldGradient | (위치 기본값을 Float3로 — UE도 float3 인자, LWC는 낮춘 overload) | HT:12169–12230 |
 | DistanceFieldApproxAo | N = clamp(numSteps, 1, 4), S = max(stepScaleDefault, 1). N = 1이면 step 0·bias Base·max Base, 아니면 step = (Radius − Base) / (S^(N−1) − 1)·bias = Base − step·max = Radius(IR로 계산 — Radius는 N ≠ 1일 때만 번역). 인자 (위치 Float3, Normal(기본 VertexNormal) Float3, Float4(step, S, bias, max), N UInt) | HT:12232–12264(검사는 자른 뒤의 N — IR 경로의 결함 MIR:4211–4289은 따르지 않는다) |
@@ -224,3 +224,20 @@ MS2b는 네 묶음으로 나눈다. 묶음마다 시험을 함께 넣고, 리뷰
 - ParticleColor·ParticlePositionAbsolute·ParticlePositionTranslated·ParticleRadius·ParticleSize·ParticleSpriteRotation·ParticleSubUvCoords0·1·ParticleSubUvLerp·ParticleRelativeTime·ParticleRandom·ParticleDirection·ParticleSpeed·ParticleMotionBlurFade·ParticleMacroUv·SphericalParticleOpacity·DynamicParameter(번호 0–3)·ParticleToWorld·WorldToParticle이다.
 - 모두 공급 기능 `Particle` 하나에 묶인다. Plume 정점 입력 타입은 이 기능을 선언하고 `MATERIAL_SUPPLY_PARTICLE` 칸을 채운다(이 절 "공급 표지"). 공급하지 않는 칸은 UE 기본값이다(예: ParticleMotionBlurFade 1).
 - 값과 입자 속성의 대응은 Plume이 UE Niagara 정점 팩터리를 따라 정한다(Plume 10.8절). 머티리얼 쪽 원문은 바뀌지 않는다.
+
+**입자 공급 함수(개정 160 — Plume PU6 선행).** `MATERIAL_SUPPLY_PARTICLE`을 켠 pass가 정의해야 하는 `MaterialPass<이름>` 함수는 공용 헤더 `Engine/Shaders/Private/Material/MaterialPassParticleSupply.rsh`가 모두 정의한다. 정점 입력은 값만 채운다.
+- **include 순서.** `MaterialContext.rsh` → 렌더러 `MaterialPassSupply.rsh` → (장면 공급이 있으면) `MaterialPassSceneSupply.rsh` → 이 헤더 → `MaterialCommon.rsh`다. 렌더러 헤더의 `MaterialPassDoubleFromParts`·`MaterialPassRelativeFromDouble`·`MaterialPassAffine`·`MaterialPassSceneDepthAtUv`와 view 상수의 카메라 위치를 읽는다.
+- **채우기.** 정점 입력은 `Evaluate*` 전에 `MATERIAL_PASS_FILL_PARTICLE_DEFAULTS`(정점 단계는 `MATERIAL_PASS_FILL_PREVIOUS_PARTICLE_DEFAULTS`도)로 칸을 UE 기본값(색·motion blur 감쇠 1, 나머지 0)으로 채우고 가진 값을 덮어쓴다. 칸이 없는 함수형 값은 정적 상태 `MaterialPassParticle`에 둔다.
+
+| `MaterialPassParticle` 칸 | 뜻 | 읽는 문맥 값 |
+|---|---|---|
+| `radius` | 입자 반지름(cm — UE `TranslatedWorldPositionAndSize.w`) | ParticleRadius(하한 0.001 — UE `BaseMaterialExpressions.ini`), SphericalParticleOpacity(하한 1e-6) |
+| `spriteRotation` | Sprite 회전(라디안) | ParticleSpriteRotation(라디안, 도) |
+| `macroUv` | MacroUV 중심(NDC xy)·배율(zw) | ParticleMacroUv |
+| `dynamicParameter0`–`3`, `dynamicParameterValidMask` | 값과 쓴 성분의 비트(번호 × 4 + 성분 — UE `DynamicParameterValidMask`) | DynamicParameter. 꺼진 성분은 노드 기본값이다 |
+| `particleToWorld3x3`, `worldToParticle3x3`, `originTranslated` | 메시 입자의 변환과 그 역(행 벡터), 원점의 카메라 상대 위치 | ParticleToWorld·WorldToParticle과 입자 공간 변환. 행렬 칸은 `MATERIAL_PASS_FILL_PARTICLE_TRANSFORM_FIELDS`로 채운다 |
+
+- **변환.** 원점을 카메라 상대로 두어 큰 세계에서도 정밀도를 지킨다. 이전 프레임 변환은 UE처럼 현재 입자 변환에 이전 카메라 위치(`PrevPreViewTranslation`)만 쓴다. Sprite·Ribbon은 UE처럼 변환을 채우지 않는다. 그때 입자 공간 변환 값은 의미가 없고 UE와도 다르다(회전·크기는 0이고 이동만 남는다 — UE는 0 행렬, Rocks는 카메라 위치). "Instance & Particle Space" 변환은 입자 공급이 아니라 primitive 공급(인스턴스 변환)이 준다.
+- **구형 불투명도.** UE `GetSphericalParticleOpacity`(`MaterialTemplate.ush:2692`)와 같은 식이다. 장면 공급이 없는 pass의 장면 깊이는 UE `SCENE_TEXTURES_DISABLED_SCENE_DEPTH_VALUE`(1e6 — 불투명 물체에 잘리지 않음)다. 그림자 깊이 pass는 include 전에 `MATERIAL_PASS_SPHERICAL_OPACITY_FOR_SHADOW_DEPTHS`를 1로 정의한다(구 전체 두께, near 평면 감쇠 없음).
+- **남긴 것.** 입자가 아닌 메시에서 UE는 물체 중심·반지름으로 구형 불투명도를 낸다(`HAS_PRIMITIVE_UNIFORM_BUFFER` 갈래). Rocks는 아직 표의 기본값 0이다. 생성 표와 렌더러 메시 pass를 함께 고쳐야 하므로 렌더러에 요청한다(16절 MRD20).
+- **시험.** `MaterialParticleSupply_Compile`: 입자 값을 모두 읽는 머티리얼(픽셀·정점)을 장면 공급이 있는 pass·없는 pass·그림자 깊이 pass로 모든 셰이더 형식에서 경고 없이 컴파일하고, 함수형 값이 원문에 남았는지 본다. `TransformParticleVectorToTranslatedWorld`는 벡터 변환이 World를 거쳐 만드는 노드가 없으므로 시험 pass가 직접 부른다. 렌더러 헤더의 함수는 시험 pass가 같은 꼴로 대신한다. 실제 렌더러 헤더와 함께 도는 그림과 값 확인은 Plume PU6의 장면 시험이 한다.

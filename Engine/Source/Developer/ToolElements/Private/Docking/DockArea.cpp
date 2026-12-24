@@ -23,6 +23,8 @@ constexpr float DropEdgeRatio = 0.05f;
 constexpr float EmptyTabHeight = 22;
 constexpr float Divider = 5;
 constexpr float DragThreshold = 5;
+// 이름이 긴 탭이 넓어지는 한도다(DockTabStyle::maxTabSize 폭의 배수).
+constexpr float LongTitleWidthScale = 1.5f;
 
 bool Contains(const Box2<float>& box, Vec2 p) noexcept {
     return p.x >= box.min.x && p.x < box.max.x && p.y >= box.min.y && p.y < box.max.y;
@@ -167,6 +169,13 @@ Result<void> PaintGuide(PaintList& list, const Geometry& geometry, Box2<float> t
                   : Move(result);
 }
 
+// 자리가 넉넉할 때의 탭 너비다. 보통은 standard로 같고, 이름이 들어가지 않는 탭만 이름만큼
+// 넓어진다(UE는 모든 탭이 같은 너비라 옆이 비어 있어도 이름을 줄인다).
+float RoomyTabWidth(const Element& header, float standard) noexcept {
+    return math::Clamp(math::Ceil(header.GetDesiredSize().x), standard,
+                       standard * LongTitleWidthScale);
+}
+
 } // namespace
 
 Vec2 DockManager::MeasureNode(SlotHandle handle) const noexcept {
@@ -186,7 +195,7 @@ Vec2 DockManager::MeasureNode(SlotHandle handle) const noexcept {
             return content;
         }
 
-        const float maxWidth = tabStyle_.maxTabSize.x;
+        const float maxWidth = tabStyle_.maxTabSize.x * LongTitleWidthScale;
         float width = TabGap() * static_cast<float>(node.tabs.Size() - 1);
         for (usize i : node.tabs) {
             width += math::Min(tabs_[i].header->GetDesiredSize().x, maxWidth);
@@ -216,7 +225,8 @@ float DockManager::TabHeight() const noexcept {
         }
     }
 
-    return math::Min(height > 0 ? height : EmptyTabHeight, tabStyle_.maxTabSize.y);
+    return math::Min(height > 0 ? height : EmptyTabHeight + tabStyle_.topGap,
+                     tabStyle_.maxTabSize.y + tabStyle_.topGap);
 }
 
 void DockManager::ApplyStyles(const UiHostServices& host) noexcept {
@@ -300,15 +310,41 @@ Result<void> DockManager::ArrangeNode(SlotHandle handle, Vec2 origin, Vec2 size)
         }
 
         const float height = math::Min(TabHeight(), size.y);
-        // 한 탭 줄의 탭은 모두 같은 너비다: 줄 너비를 나누고 최대 너비로 자른다(UE
-        // SDockingTabWell::ComputeChildSize — (W − Overlap)/N + Overlap, Overlap = −간격).
+        // 탭은 저마다 넉넉한 너비를 받고, 줄에 다 들어가지 않으면 넓은 탭부터 같은 너비로
+        // 줄인다(모두 좁아지면 UE SDockingTabWell::ComputeChildSize의 (W + 간격)/N − 간격이다).
         const float gap = TabGap();
-        const float count = static_cast<float>(node.tabs.Size());
-        const float width =
-            math::Max(0.0f, math::Min((size.x + gap) / count - gap, tabStyle_.maxTabSize.x));
+        const float standard = tabStyle_.maxTabSize.x;
+        const usize count = node.tabs.Size();
+        const float available = math::Max(0.0f, size.x - gap * static_cast<float>(count - 1));
+        float limit = available / static_cast<float>(count);
+        for (usize pass = 0; pass < count; ++pass) {
+            float settled = 0.0f;
+            usize wide = 0;
+            for (usize i : node.tabs) {
+                const float wanted = RoomyTabWidth(*tabs_[i].header, standard);
+                if (wanted <= limit) {
+                    settled += wanted;
+                } else {
+                    ++wide;
+                }
+            }
+
+            if (wide == 0) {
+                break;
+            }
+
+            const float next = (available - settled) / static_cast<float>(wide);
+            if (next <= limit) {
+                break;
+            }
+
+            limit = next;
+        }
+
         float x = origin.x;
         for (usize i : node.tabs) {
             auto& tab = tabs_[i];
+            const float width = math::Min(RoomyTabWidth(*tab.header, standard), limit);
             const Vec2 headerSize{width, height};
             tab.headerBounds = {{x, origin.y}, {x + width, origin.y + height}};
             auto arranged = tab.header->ArrangeIfNeeded(
@@ -434,6 +470,7 @@ Result<void> DockManager::OnPaintOverlay(PaintList& list, int32 layer) const noe
                 tabs_[node->tabs[insertion_ < node->tabs.Size() - 1 ? insertion_
                                                                     : node->tabs.Size() - 1]];
             rect = tab.headerBounds;
+            rect.min.y = math::Min(rect.max.y, rect.min.y + tabStyle_.topGap);
             const float x = insertion_ == node->tabs.Size() ? rect.max.x : rect.min.x;
             rect.min.x = math::Max(node->bounds.min.x, x - 1);
             rect.max.x = math::Min(node->bounds.max.x, x + 2);
@@ -480,12 +517,30 @@ bool DockManager::LocalPoint(Vec2 window, Vec2& local) const noexcept {
     return local.IsFinite();
 }
 
+bool DockManager::IsOnlyDockedTab(usize index) const noexcept {
+    for (usize i = 0; i < tabs_.Size(); ++i) {
+        const Tab& tab = tabs_[i];
+        if (i != index && !tab.stack.IsNull() && tab.sidebar == DockSidebarSide::None) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 void DockManager::UpdateTarget(Vec2 local) noexcept {
     target_ = {};
     insertion_ = MaxSize;
     side_ = DockSide::Center;
     // 서랍에 가려진 묶음에는 놓지 않는다.
     if (IsOverSidebar(GetGeometry().render.Apply(local), local)) {
+        showOuterGuides_ = false;
+        return;
+    }
+
+    // 보이는 탭이 끄는 탭 하나뿐이면 옮길 자리가 없다. 닫히거나 접힌 탭의 묶음은 화면에 없으므로
+    // 그 둘레로 옮기지 않는다.
+    if (dragTab_ != MaxSize && IsOnlyDockedTab(dragTab_)) {
         showOuterGuides_ = false;
         return;
     }

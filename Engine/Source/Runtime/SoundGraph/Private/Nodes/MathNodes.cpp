@@ -558,24 +558,32 @@ void NoMathInit(void*, const SoundNodeSettings&, const SoundNodeEnvironment&) no
 
 } // namespace
 
-const SoundNodeType MathNode{"Sound.Math", 1,           &DescribeMath,
-                             &NoMathState, &NoMathInit, &ExecuteMath};
-const SoundNodeType AbsNode{"Sound.Abs", 1, &DescribeAbs, &NoMathState, &NoMathInit, &ExecuteAbs};
-const SoundNodeType MinNode{"Sound.Min",  1,           &DescribeMinMax,
-                            &NoMathState, &NoMathInit, &ExecuteMinMax<true>};
-const SoundNodeType MaxNode{"Sound.Max",  1,           &DescribeMinMax,
-                            &NoMathState, &NoMathInit, &ExecuteMinMax<false>};
-const SoundNodeType ClampNode{"Sound.Clamp", 1,           &DescribeClamp,
-                              &NoMathState,  &NoMathInit, &ExecuteClamp};
-const SoundNodeType MapRangeNode{"Sound.MapRange", 1,           &DescribeMapRange,
-                                 &NoMathState,     &NoMathInit, &ExecuteMapRange};
+const SoundNodeType MathNode{
+    "Sound.Math", 1, &DescribeMath, &NoMathState, &NoMathInit, &ExecuteMath, &CopySoundNodeState};
+const SoundNodeType AbsNode{"Sound.Abs", 1,           &DescribeAbs,       &NoMathState,
+                            &NoMathInit, &ExecuteAbs, &CopySoundNodeState};
+const SoundNodeType MinNode{"Sound.Min",        1,           &DescribeMinMax,
+                            &NoMathState,       &NoMathInit, &ExecuteMinMax<true>,
+                            &CopySoundNodeState};
+const SoundNodeType MaxNode{"Sound.Max",        1,           &DescribeMinMax,
+                            &NoMathState,       &NoMathInit, &ExecuteMinMax<false>,
+                            &CopySoundNodeState};
+const SoundNodeType ClampNode{"Sound.Clamp",      1,           &DescribeClamp,
+                              &NoMathState,       &NoMathInit, &ExecuteClamp,
+                              &CopySoundNodeState};
+const SoundNodeType MapRangeNode{"Sound.MapRange",   1,           &DescribeMapRange,
+                                 &NoMathState,       &NoMathInit, &ExecuteMapRange,
+                                 &CopySoundNodeState};
 const SoundNodeType CrossfadeNode{"Sound.Crossfade",  1,
                                   &DescribeCrossfade, &CrossfadeStateBytes,
-                                  &InitCrossfade,     &ExecuteCrossfade};
+                                  &InitCrossfade,     &ExecuteCrossfade,
+                                  &CopySoundNodeState};
 const SoundNodeType SwitchAndRampNode{"Sound.SwitchAndRamp",  1,
                                       &DescribeSwitchAndRamp, &SwitchRampStateBytes,
-                                      &InitSwitchRamp,        &ExecuteSwitchAndRamp};
+                                      &InitSwitchRamp,        &ExecuteSwitchAndRamp,
+                                      &CopySoundNodeState};
 const SoundNodeType StereoPannerNode{"Sound.StereoPanner", 1,           &DescribeStereoPanner,
-                                     &PannerStateBytes,    &InitPanner, &ExecuteStereoPanner};
+                                     &PannerStateBytes,    &InitPanner, &ExecuteStereoPanner,
+                                     &CopySoundNodeState};
 
 } // namespace rocks::soundgraph::nodes

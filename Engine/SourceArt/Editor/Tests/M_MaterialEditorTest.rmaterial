@@ -4,6 +4,7 @@
 {
   "format": "rocks.material-source",
   "formatVersion": 1,
+  "properties": {"usage.vertexInputs": "StaticMesh"},
   "graph": {
     "format": "rocks.graph-document",
     "formatVersion": 1,

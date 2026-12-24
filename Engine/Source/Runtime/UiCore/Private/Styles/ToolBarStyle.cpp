@@ -165,25 +165,11 @@ ToolBarStyle MakeSlimToolBarStyle(const StyleMetrics& metrics) noexcept {
     bar.toggleButton.padding = {space.medium, space.small, space.medium, space.small};
     bar.iconSize = SlimToolBarIconSize;
 
-    // 넘침 버튼: 여백 (0, -6, -4, -6), 구분선 여백 0, 단색 콤보(UE 2393–2412행).
-    bar.wrapButton.padding = SlimToolBarWrapPadding;
-    bar.wrapButton.separatorPadding = Vec4{};
-    ComboButtonStyle wrapCombo = bar.comboButton;
-    wrapCombo.contentPadding = {space.small, 0.0f, 0.0f, 0.0f};
-    wrapCombo.downArrowPadding = {space.small, 0.0f, 0.0f, 0.0f};
-    ButtonStyle wrapButton;
-    wrapButton.normal = StyleBrush::Color(ThemeSlot::Dropdown);
-    wrapButton.hovered = StyleBrush::Color(ThemeSlot::Hover);
-    wrapButton.pressed = StyleBrush::Color(ThemeSlot::Header);
-    wrapButton.normalForeground = ColorRef::FromTheme(ThemeSlot::Foreground);
-    wrapButton.hoveredForeground = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
-    wrapButton.pressedForeground = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
-    wrapButton.disabledForeground = ColorRef::FromTheme(ThemeSlot::Hover2);
-    wrapButton.normalPadding = {SlimToolBarWrapButtonPaddingX, space.small,
-                                SlimToolBarWrapButtonPaddingX, space.small};
-    wrapButton.pressedPadding = wrapButton.normalPadding;
-    wrapCombo.button = wrapButton;
-    bar.wrapButton.comboButton = wrapCombo;
+    // 넘침 버튼도 옆 단추와 같은 모양·여백이다(콤보를 비우면 툴바 단추 스타일을 쓴다 —
+    // Docs/Design/RocksStrata 44.4.5절). UE(2393–2412행)는 막대 높이를 꽉 채운 밝은 단색 상자와
+    // 구분선이라 빈 묶음이 하나 더 있는 것처럼 보인다.
+    bar.wrapButton.includeSeparator = false;
+    bar.wrapButton.padding = bar.buttonPadding;
     bar.wrapButton.expandBrush = ExpandBrush();
     return bar;
 }

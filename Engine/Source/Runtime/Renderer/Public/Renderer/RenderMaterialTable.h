@@ -3,11 +3,13 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Vector4.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <MaterialRuntime/MaterialConstantWorkspace.h>
 #include <MaterialRuntime/MaterialRenderState.h>
 #include <MaterialRuntime/MaterialTextureExtent.h>
+#include <MaterialSchema/MaterialPostProcessTraits.h>
 #include <MaterialSchema/MaterialQualityLevel.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
 #include <RenderBase/RenderHandle.h>
@@ -129,7 +131,7 @@ struct RendererMaterialContext {
 struct RenderMaterial {
     explicit RenderMaterial(Allocator& allocator) noexcept
         : textures(allocator), subsurfaceProfiles(allocator), sparseVolumeTextures(allocator),
-          constants(allocator) {
+          userSceneTextureOverrides(allocator), constants(allocator) {
     }
 
     Span<const material::MaterialParameterInfo> parameters;
@@ -148,6 +150,12 @@ struct RenderMaterial {
     // 크기다(48.10절 3).
     Array<RenderSparseVolumeTextureId> sparseVolumeTextures;
     uint32 referencedSparseVolumeTextureCount = 0;
+    // 후처리 속성(복사본 — 51.9.6절 PP6c, hasPostProcess가 거짓이면 기본값)과 사용자 장면 텍스처
+    // 이름 바꾸기다.
+    bool hasPostProcess = false;
+    material::MaterialPostProcessTraits postProcess;
+    Array<RenderUserSceneTextureOverride> userSceneTextureOverrides;
+    Name sceneColorTextureName;
     // 고른 artifact(formatArtifacts가 가리키는 artifacts 번호 — 판정 문맥이 없거나 없으면
     // nullptr)다.
     const material::MaterialArtifact* artifact = nullptr;
@@ -231,6 +239,14 @@ public:
     // 살아 있는 머티리얼이다(없으면 nullptr).
     const RenderMaterial* Find(RenderMaterialId id) const noexcept;
 
+    // id 머티리얼의 상수를 values(파라미터마다 숫자 값)로 다시 평가해 out 끝에 더한다(51.9.7절
+    // PP6d — view만의 값으로 그리는 후처리 머티리얼). values는 머티리얼의 파라미터 표와 같은
+    // 순서·길이다. 텍스처 크기와 profile 행은 머티리얼의 것이다. 머티리얼은 바뀌지 않는다.
+    // 오류(out은 그대로): StaleHandle(살아 있지 않은 id), InvalidArgument(판정이 Draw가 아님,
+    // 길이가 다름), CorruptData(평가 실패), 할당 실패.
+    Result<void> EvaluateConstants(RenderMaterialId id, Span<const Vec4d> values,
+                                   Array<float>& out) noexcept;
+
     bool Contains(RenderMaterialId id) const noexcept {
         return Find(id) != nullptr;
     }
@@ -286,6 +302,12 @@ private:
     // resourcesChanged면 판정·상수가 같아도 revision을 올린다(텍스처·artifact 교체 — GPU 자원이 새
     // 것을 묶어야 한다).
     void Evaluate(uint32 row, bool resourcesChanged = false) noexcept;
+    // slot의 텍스처 크기다(대상이 없으면 0).
+    material::MaterialTextureExtent TextureExtentOf(const RenderMaterial& material,
+                                                    const material::MaterialArtifact& artifact,
+                                                    usize slot) const noexcept;
+    // 상수 평가의 profile 행(profileRows_)을 채우고 기본 칸의 행을 준다. 오류: 할당 실패.
+    Result<uint32> FillProfileRows(const RenderMaterial& material) noexcept;
     void SetVerdict(uint32 row, RenderMaterialVerdict verdict,
                     RenderMaterialReason reason) noexcept;
     Result<void> CopyTextures(RenderMaterial& material,
@@ -302,6 +324,12 @@ private:
                       RenderSubsurfaceProfileId override) const noexcept;
     // null이 아닌 SVT가 모두 살아 있는가다(SVT 표가 없으면 모두 null일 때만 참).
     bool SparseVolumeTexturesLive(Span<const RenderSparseVolumeTextureId> ids) const noexcept;
+    // material의 후처리 속성과 이름 바꾸기를 바꾼다. changed는 값이 달라졌는가다. 오류: 할당
+    // 실패(그대로).
+    Result<void> ReplacePostProcess(RenderMaterial& material,
+                                    const material::MaterialPostProcessTraits* postProcess,
+                                    Span<const RenderUserSceneTextureOverride> overrides,
+                                    bool& changed) noexcept;
     // material의 profile 표·override를 바꾸고 사용자 수를 옮긴다(ProfilesLive 전제). 오류: 할당
     // 실패(그대로).
     Result<void> ReplaceProfiles(RenderMaterial& material,

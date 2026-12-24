@@ -17,6 +17,7 @@ PlumeSystemCompileInputs::PlumeSystemCompileInputs(
     const nodegraph::NodeTypeRegistry& registryIn) noexcept
     : registry(&registryIn), emitters(detail::PlumeCompilerAllocator()),
       emitterNames(detail::PlumeCompilerAllocator()),
+      eventHandlers(detail::PlumeCompilerAllocator()),
       userParameters(detail::PlumeCompilerAllocator()),
       staticValues(detail::PlumeCompilerAllocator()),
       rapidIterationValues(detail::PlumeCompilerAllocator()),

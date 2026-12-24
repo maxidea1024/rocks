@@ -5,6 +5,7 @@
 #include "ToolPartsGallery.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Style/StrataStyle.h>
 
 #include <Core/Diagnostics/Log.h>
@@ -107,7 +108,7 @@ PanelContentFactory OutputLogPanel(ShellOutputLog& log) noexcept {
                 return Result<SharedPtr<ui::Element>>::Failure(view.Error());
             }
 
-            ui::OutputLog::Args args{.sink = source->sink};
+            ui::OutputLog::Args args{.sink = source->sink, .barEnd = context.barEnd};
             ShellConsole* console = source->console;
             if (context.panel == ShellOutputLogPanelId && console != nullptr &&
                 console->IsAvailable()) {
@@ -171,6 +172,9 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
     if (!area) {
         return Result<ShellContent>::Failure(area.Error());
     }
+
+    // 탭 오른쪽 클릭 메뉴·사이드바 단추·닫기 툴팁의 글자다(없으면 그 셋이 모두 꺼진다).
+    area.Value()->SetTextShaper(shaper);
 
     // 진행 창 모양이다(28장 STD102).
     auto windowBackground =
@@ -245,7 +249,14 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
         return Result<ShellContent>::Failure(added.Error());
     }
 
-    // 알림 목록은 맨 위에 겹친다(27장 STD92 — 목록 자신은 입력을 받지 않는다).
+    // 알림 목록은 맨 위에 겹친다(27장 STD92 — 목록도 여백 틀도 입력을 받지 않는다). 알림이 상태
+    // 표시줄을 덮지 않게 그 높이만큼 올린다(UE FRegionalNotificationList::Arrange —
+    // StatusBar.Height).
+    auto statusHeight = FindShellStyle<float>(resources, StrataStyleKeys::StatusBarHeight);
+    if (!statusHeight) {
+        return Result<ShellContent>::Failure(statusHeight.Error());
+    }
+
     const ui::Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
                                  .writeClipboardText = &platform::WriteClipboardText};
     auto notifications =
@@ -256,9 +267,16 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
                                                             : overlay.Error());
     }
 
+    auto notificationArea = MakeFrame(allocator, notifications.Value(), NoBrush(),
+                                      Vec4{0.0f, 0.0f, 0.0f, statusHeight.Value()});
+    if (!notificationArea) {
+        return Result<ShellContent>::Failure(notificationArea.Error());
+    }
+
+    notificationArea.Value()->SetVisibility(ui::Visibility::SelfHitTestInvisible);
     added = overlay.Value()->TryAddSlot(stack.Value(), ShellContentLayer);
     if (added) {
-        added = overlay.Value()->TryAddSlot(notifications.Value(), ShellNotificationLayer);
+        added = overlay.Value()->TryAddSlot(notificationArea.Value(), ShellNotificationLayer);
     }
 
     if (!added) {
@@ -288,18 +306,18 @@ Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory&
                      "The host gave no log ring; the Output Log panel shows a notice instead");
     }
 
-    PanelDesc descs[] = {
-        {.id = ShellOutputLogPanelId,
-         .displayName = OutputLogNameText,
-         .owner = ShellModuleName,
-         .makeContent = log.sink
-                            ? OutputLogPanel(log)
-                            : HintPanel(makeLabel, OutputLogUnavailableText, hintPadding.Value()),
-         .icon = ui::icons::OutputLog},
-        {.id = PartsPanelId,
-         .displayName = ToolPartsNameText,
-         .owner = ShellModuleName,
-         .makeContent = ToolPartsPanel(extensions, makeLabel, hintPadding.Value())}};
+    PanelDesc descs[] = {{.id = ShellOutputLogPanelId,
+                          .displayName = OutputLogNameText,
+                          .owner = ShellModuleName,
+                          .makeContent = log.sink ? OutputLogPanel(log)
+                                                  : HintPanel(makeLabel, OutputLogUnavailableText,
+                                                              hintPadding.Value()),
+                          .icon = ui::icons::OutputLog},
+                         {.id = PartsPanelId,
+                          .displayName = ToolPartsNameText,
+                          .owner = ShellModuleName,
+                          .makeContent = ToolPartsPanel(extensions, makeLabel, hintPadding.Value()),
+                          .icon = panel_icons::Parts}};
     for (PanelDesc& desc : descs) {
         const StringView id = desc.id;
         if (auto registered = panels.Register(Move(desc)); !registered) {

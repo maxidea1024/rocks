@@ -46,6 +46,10 @@ constexpr StringView AssetRefreshBeforeMaterial = "/Engine/Editor/Tests/M_AssetR
 constexpr StringView AssetRefreshAfterMaterial = "/Engine/Editor/Tests/M_AssetRefreshAfter";
 constexpr StringView AssetRefreshBeforeFileName = "AssetRefreshBefore.ppm";
 constexpr StringView AssetRefreshAfterFileName = "AssetRefreshAfter.ppm";
+constexpr StringView AssetRefreshStrayFileName = "AssetRefreshStray.ppm";
+// 화면이 멎지 않으면 남기는 마지막 두 화면이다.
+constexpr StringView AssetRefreshMovingFileNames[] = {"AssetRefreshMoving0.ppm",
+                                                      "AssetRefreshMoving1.ppm"};
 // 화면이 멎거나 바뀌기를 기다리는 상한(초)이다. 넘으면 실패다. 셰이더를 처음 컴파일하는 시간을
 // 넉넉히 덮는다.
 constexpr double AssetRefreshWaitSeconds = 300.0;
@@ -54,6 +58,12 @@ constexpr int32 AssetRefreshChannelTolerance = 24;
 // 물체가 바뀌었다고 볼 최소 픽셀 수다(큐브가 화면에서 차지하는 넓이보다 훨씬 작고 글 한 줄보다
 // 크다).
 constexpr uint32 AssetRefreshChangedPixels = 4000;
+// 멎은 화면에서도 이어진 두 프레임이 이보다 적게는 다를 수 있다(윤곽선 TAA — 큐브 윤곽선 길이쯤).
+constexpr uint32 AssetRefreshOutlinePixels = 1000;
+// 멎은 뒤 윤곽선이 계속 떨리는지 재는 프레임 수다(기록만 한다). 옛 색의 잔상(TAA)이 사라지기에
+// 넉넉해야 하고, 떨림은 끝의 AssetRefreshRestTailFrames에서 본다.
+constexpr usize AssetRefreshRestFrames = 128;
+constexpr usize AssetRefreshRestTailFrames = 16;
 // 바뀌는 동안의 화면 하나에서 옛 색과 새 색 사이를 벗어나도 되는 픽셀의 몫이다(윤곽선 TAA).
 constexpr uint32 AssetRefreshStrayDivisor = 20;
 // 검사하려고 남기는 서로 다른 중간 화면 수의 상한이다. 바뀜은 한두 프레임에 끝나므로 이만큼
@@ -142,6 +152,37 @@ bool CaptureSettled(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow
     return false;
 }
 
+// 멎은 뒤에도 윤곽선이 떨리는지 이어진 프레임끼리 다른 픽셀 수로 재어 남긴다. 끝나면 settled는
+// 잔상이 사라진 마지막 화면이다.
+bool LogRestingChange(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& window,
+                      ShellImage& settled) noexcept {
+    uint32 highest = 0;
+    uint32 tailHighest = 0;
+    uint32 changedFrames = 0;
+    for (usize i = 0; i < AssetRefreshRestFrames; ++i) {
+        ShellImage next(allocator);
+        if (!CaptureNextFrame(windows, window, next)) {
+            return false;
+        }
+
+        const uint32 changed = ChangedPixels(settled, next);
+        highest = changed > highest ? changed : highest;
+        if (i + AssetRefreshRestTailFrames >= AssetRefreshRestFrames && changed > tailHighest) {
+            tailHighest = changed;
+        }
+
+        changedFrames += changed != 0 ? 1 : 0;
+        settled = Move(next);
+    }
+
+    Log::Info(LogEditorFramework,
+              "The settled preview changed in {Changed} of {Count} frames (at most {Highest} "
+              "pixels, at most {Tail} in the last {TailCount})",
+              changedFrames, static_cast<uint64>(AssetRefreshRestFrames), highest, tailHighest,
+              static_cast<uint64>(AssetRefreshRestTailFrames));
+    return true;
+}
+
 // before와 물체의 색이 달라진 첫 화면부터 멎은 화면까지를 frames에 둔다(이어서 같은 화면은 하나만,
 // 마지막이 멎은 화면이다). 바뀌지 않거나 멎지 않거나 찍지 못하면 거짓이다.
 bool CaptureChange(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& window,
@@ -158,19 +199,40 @@ bool CaptureChange(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
             if (ChangedPixels(before, next) < AssetRefreshChangedPixels) {
                 continue;
             }
-        } else if (ChangedPixels(frames[frames.Size() - 1], next) == 0) {
+        } else if (const uint32 changed = ChangedPixels(frames[frames.Size() - 1], next);
+                   changed < AssetRefreshOutlinePixels) {
             if (!scenes.IsContentLoading()) {
-                return true;
+                frames[frames.Size() - 1] = Move(next);
+                return LogRestingChange(allocator, windows, window, frames[frames.Size() - 1]);
             }
 
             continue;
         }
 
-        if (frames.Size() == AssetRefreshMaxFrames || !frames.TryPushBack(Move(next))) {
+        if (frames.Size() == AssetRefreshMaxFrames) {
+            const ShellImage& last = frames[frames.Size() - 1];
+            Log::Error(LogEditorFramework,
+                       "The preview kept changing for {Count} frames (the last two differ in "
+                       "{Changed} pixels, content loading {Loading})",
+                       static_cast<uint64>(frames.Size()), ChangedPixels(last, next),
+                       scenes.IsContentLoading());
+            // 무엇이 움직였는지 볼 수 있게 두 화면을 남긴다.
+            if (!WriteShellCapture(allocator, last, AssetRefreshMovingFileNames[0]) ||
+                !WriteShellCapture(allocator, next, AssetRefreshMovingFileNames[1])) {
+                Log::Error(LogEditorFramework, "The moving preview frames could not be written");
+            }
+
+            return false;
+        }
+
+        if (!frames.TryPushBack(Move(next))) {
             return false;
         }
     }
 
+    Log::Error(LogEditorFramework,
+               "The preview did not settle in {Seconds} seconds ({Count} changed frames)",
+               AssetRefreshWaitSeconds, static_cast<uint64>(frames.Size()));
     return false;
 }
 
@@ -222,7 +284,7 @@ bool ChangeMaterialAndSave(Allocator& allocator, ShellAssets& assets,
 }
 
 // 바뀌는 동안의 화면이 모두 before와 after의 색 사이인지다. 크기가 다른 화면이 있으면 거짓이다.
-bool CheckTransition(const ShellImage& before, const ShellImage& after,
+bool CheckTransition(Allocator& allocator, const ShellImage& before, const ShellImage& after,
                      Span<const ShellImage> frames) noexcept {
     const uint32 difference = ChangedPixels(before, after);
     for (const ShellImage& frame : frames) {
@@ -234,8 +296,15 @@ bool CheckTransition(const ShellImage& before, const ShellImage& after,
         const uint32 stray = StrayPixels(before, after, frame);
         if (stray > difference / AssetRefreshStrayDivisor) {
             Log::Error(LogEditorFramework,
-                       "{Stray} of {Changed} changing pixels have another color", stray,
-                       difference);
+                       "{Stray} of {Changed} changing pixels have another color (frame {Index} of "
+                       "{Count})",
+                       stray, difference, static_cast<uint64>(&frame - frames.Data()),
+                       static_cast<uint64>(frames.Size()));
+            // 어떤 색이 끼었는지 볼 수 있게 그 화면을 남긴다.
+            if (!WriteShellCapture(allocator, frame, AssetRefreshStrayFileName)) {
+                Log::Error(LogEditorFramework, "The stray preview frame could not be written");
+            }
+
             return false;
         }
     }
@@ -313,7 +382,7 @@ bool RunAssetRefreshSelfTest(Allocator& allocator, ui::UiWindowSet& windows, She
             expect(WriteShellCapture(allocator, before, AssetRefreshBeforeFileName) &&
                        WriteShellCapture(allocator, after, AssetRefreshAfterFileName),
                    "the preview captures are written");
-            expect(CheckTransition(before, after, toAfter.View()),
+            expect(CheckTransition(allocator, before, after, toAfter.View()),
                    "the preview shows only the old or the new material while it updates");
         }
     }

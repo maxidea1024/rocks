@@ -502,6 +502,7 @@ void InspectorSource::ReadValues() noexcept {
     // 머리·모양 먼저: 원소 수나 Optional 모양이 지을 때와 다르면 표를 다시 지어야 한다(원소 행
     // 읽기 실패는 알리지 않는다 — 다시 짓기가 고친다, 29장 ST6b3b 세부 3·ST6b3c 세부 3).
     structureChanged_ = false;
+    ReadFlatShapes();
     ReadCustoms();
     ReadPathRows();
     for (InspectorNode& node : table_.nodes) {
@@ -518,7 +519,6 @@ void InspectorSource::ReadValues() noexcept {
         }
     }
 
-    ReadFlatShapes();
     ReadPlatformHeaders();
 
     // 편집 조건과 ShowIf다(29장 ST6c1 세부 4 — ShowIf가 바뀌면 구조 바뀜).

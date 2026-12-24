@@ -35,6 +35,45 @@
     "MaterialEditor.Name": {
       "source": "Material Editor"
     },
+    "MaterialEditor.Preview.ChooseStaticMesh": {
+      "source": "Static Mesh..."
+    },
+    "MaterialEditor.Preview.ChooseStaticMeshToolTip": {
+      "source": "Show the material on a static mesh"
+    },
+    "MaterialEditor.Preview.Cube": {
+      "source": "Cube"
+    },
+    "MaterialEditor.Preview.Cylinder": {
+      "source": "Cylinder"
+    },
+    "MaterialEditor.Preview.DomainNotSupported": {
+      "source": "The preview supports Surface materials only."
+    },
+    "MaterialEditor.Preview.MaterialFailed": {
+      "source": "The material could not be shown. See the Output Log for details."
+    },
+    "MaterialEditor.Preview.MeshFailed": {
+      "source": "The preview mesh could not be shown. See the Output Log for details."
+    },
+    "MaterialEditor.Preview.MeshOptions": {
+      "source": "Preview Mesh Options"
+    },
+    "MaterialEditor.Preview.MeshToolTip": {
+      "source": "Choose the mesh that shows the material"
+    },
+    "MaterialEditor.Preview.OldVersion": {
+      "source": "The latest changes could not be shown. See the Output Log for details."
+    },
+    "MaterialEditor.Preview.Plane": {
+      "source": "Plane"
+    },
+    "MaterialEditor.Preview.Sphere": {
+      "source": "Sphere"
+    },
+    "MaterialEditor.Preview.StaticMesh": {
+      "source": "Static Mesh"
+    },
     "MaterialEditor.Tab.Details": {
       "source": "Details"
     },
@@ -49,9 +88,6 @@
     },
     "MaterialEditor.ToolBar.WiresToolTip": {
       "source": "Choose how wires are drawn"
-    },
-    "MaterialEditor.Viewport.Hint": {
-      "source": "Preview needs the editor viewport (ST9b) and the material preview session (MS5)."
     }
   }
 }

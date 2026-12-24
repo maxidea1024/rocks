@@ -40,6 +40,10 @@
       "source": "Kill and Clear",
       "context": "rocks::PlumeCullReaction::KillAndClear DisplayName"
     },
+    "0be4c6a6-d135-87ac-58c0-c42bdc2d5633": {
+      "source": "Desired Age No Seek",
+      "context": "rocks::PlumeAgeUpdateMode::DesiredAgeNoSeek DisplayName"
+    },
     "0c1ab6f7-6773-629c-9756-198f69db6ea8": {
       "source": "Plume Recording Capture Mode",
       "context": "rocks::PlumeRecordingCaptureMode DisplayName"
@@ -436,6 +440,10 @@
       "source": "Default Instance",
       "context": "rocks::PlumeParameterCollection::defaultInstance DisplayName"
     },
+    "6438e367-9ef5-78a2-de2e-a1a74b73ec6c": {
+      "source": "Tick Delta Time",
+      "context": "rocks::PlumeAgeUpdateMode::TickDeltaTime DisplayName"
+    },
     "651adfdc-aeee-bfec-e40f-8c68c9813c3f": {
       "source": "Initial Streaming Bounds",
       "context": "rocks::PlumeSystem::initialStreamingBounds DisplayName"
@@ -616,6 +624,10 @@
       "source": "Attribute Capture Mode",
       "context": "rocks::PlumeRecording::attributeCaptureMode DisplayName"
     },
+    "8edcbb65-1e57-cd1b-8808-7c6f03710f43": {
+      "source": "Initial Owner Velocity from Actor",
+      "context": "rocks::PlumeSystem::initialOwnerVelocityFromActor DisplayName"
+    },
     "8f792644-2850-f05b-7df2-d4589cebe954": {
       "source": "Bit 128",
       "context": "rocks::PlumeStencilWriteMask::Bit128 DisplayName"
@@ -703,6 +715,10 @@
     "a11b4ecc-020d-f823-96a3-ecb77c553f18": {
       "source": "Pre Allocation Count",
       "context": "rocks::PlumeEmitterVersion::preAllocationCount DisplayName"
+    },
+    "a2d1f113-5f12-14e5-5220-83bd3fe719fe": {
+      "source": "Plume Age Update Mode",
+      "context": "rocks::PlumeAgeUpdateMode DisplayName"
     },
     "a38c2f8c-06a6-eeb8-ee61-38f4e0b48d67": {
       "source": "Plume Module Dependency Constraint",
@@ -807,6 +823,10 @@
     "b6c0db5a-b5cc-eeda-93fd-111fd70e7499": {
       "source": "Parent at Last Merge",
       "context": "rocks::PlumeEmitterVersion::parentAtLastMerge DisplayName"
+    },
+    "b89aa6ee-4b07-c9cd-66f4-ba377c974fa9": {
+      "source": "Desired Age",
+      "context": "rocks::PlumeAgeUpdateMode::DesiredAge DisplayName"
     },
     "b9babd5b-d16c-1ebb-4807-749a1e75a687": {
       "source": "Graph Layout",

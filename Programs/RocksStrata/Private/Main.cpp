@@ -108,11 +108,11 @@ constexpr rocks::StringView StrataFeatureModules[] = {
 // 때 싣는 것과 같다). 셸 뒤·기능 모듈 앞에 시작해 Freeze 전에 타입·설정 절·셰이더 타입이
 // 갖춰진다.
 constexpr rocks::StringView StrataRuntimeModules[] = {
-    "Ai",          "EngineAudio",     "GameplayStateTree",   "Plume",
-    "PlumeSchema", "SaveGame",        "ScriptRuntime",       "ScriptWorld",
-    "StateTree",   "StaticLighting",  "StaticLightingWorld", "SubtitleUi",
-    "Terrain",     "UiBudgetModels",  "UiScreens",           "UiWidget",
-    "UiWorld",     "WorldIntegration"};
+    "Ai",          "EngineAudio", "GameplayStateTree", "NetGame",
+    "Plume",       "PlumeSchema", "SaveGame",          "ScriptRuntime",
+    "ScriptWorld", "StateTree",   "StaticLighting",    "StaticLightingWorld",
+    "SubtitleUi",  "Terrain",     "UiBudgetModels",    "UiScreens",
+    "UiWidget",    "UiWorld",     "WorldIntegration"};
 
 // 붙인 프로젝트 게임 모듈이 엔진 모듈 묶음과 함께 시작했는지 모듈마다 기록한다(Docs/Design/
 // RocksStrata 30.4절 6 — 완료 확인 근거). 붙인 행은 로더 테이블의 마지막 AttachedModuleCount()개다.

@@ -1,3 +1,5 @@
+#include <PlumeTestFixtures/PlumeHandSystem.h>
+
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Math/Transform.h>
@@ -11,8 +13,6 @@
 #include <Plume/PlumeSystemBatch.h>
 #include <Plume/PlumeSystemInstance.h>
 #include <TestSupport/Test.h>
-
-#include "PlumeHandSystem.h"
 
 // PU5c1 인스턴스 수명 조작 시험이다(Docs/Design/Plume/08-Simulation/
 // 08.17-Pu5cInstanceStateMachine.ko.md 8.17.9절). 손으로 조립한 시스템(PlumeHandSystem.h — 시스템

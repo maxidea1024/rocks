@@ -1,5 +1,6 @@
 #include "TypeRegistryInternal.h"
 #include "TypeRegistryEditorMeta.h"
+#include "TypeRegistryNetMeta.h"
 #include "TypeRegistryRegisterInternal.h"
 
 #include <Base/PlacementNew.h>
@@ -324,15 +325,23 @@ TypeRegistry::RegisterStructRecord(const TypeSchema& schema, RuntimeStructOps op
     }
 
     detail::EditorMetaBlockLayout typeEditorBlock = typeEditorChecked.Value();
+    // 복제 값 지정자 블록(Docs/Design/GameNetworking 6.16절 — 멤버)이다.
+    auto netChecked = detail::ValidateFieldNetMetas(schema.fields, true);
+    if (!netChecked) {
+        return Result<TypeRegistrationToken>::Failure(netChecked.Error());
+    }
+
+    detail::NetMetaBlockLayout netBlock = netChecked.Value();
     const usize fieldEditorsEnd =
         fieldEditorBlock.Place(orderOffset + schema.fields.Size() * sizeof(uint32));
     const usize typeEditorEnd = typeEditorBlock.Place(fieldEditorsEnd);
+    const usize netEnd = netBlock.Place(typeEditorEnd);
     // EditorOnly 필드 ID 목록(Guid 정렬)을 문자열보다 먼저 둔다.
-    const usize idsOffset = (typeEditorEnd + alignof(Guid) - 1) & ~(alignof(Guid) - 1);
+    const usize idsOffset = (netEnd + alignof(Guid) - 1) & ~(alignof(Guid) - 1);
     usize bytes = idsOffset + schema.editorOnlyFieldIds.Size() * sizeof(Guid);
     if (!AddBytes(bytes, schema.name.Size()) || !AddBytes(bytes, schema.toolName.Size()) ||
         !AddBytes(bytes, fieldEditorBlock.textBytes) ||
-        !AddBytes(bytes, typeEditorBlock.textBytes)) {
+        !AddBytes(bytes, typeEditorBlock.textBytes) || !AddBytes(bytes, netBlock.textBytes)) {
         return Result<TypeRegistrationToken>::Failure(ErrorCode::Overflow);
     }
 
@@ -547,6 +556,8 @@ TypeRegistry::RegisterStructRecord(const TypeSchema& schema, RuntimeStructOps op
 
     detail::CopyFieldEditorMetas(fieldEditorBlock, static_cast<uint8*>(memory.Value()),
                                  schema.fields, fields, cursor);
+    detail::CopyFieldNetMetas(netBlock, static_cast<uint8*>(memory.Value()), schema.fields, fields,
+                              cursor);
     record->schema.editor = detail::CopyTypeEditorMeta(
         typeEditorBlock, static_cast<uint8*>(memory.Value()), schema.editor, cursor);
     algo::Sort(Span<uint32>(fieldOrder, schema.fields.Size()),

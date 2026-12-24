@@ -20,7 +20,7 @@ ST5e(09장)의 기준이다. 셸 주 창에 알림 목록을 달고 기능 모�
 | `FSlateNotificationManager::Get().AddNotification` | `EditorShell::Notifications().Add` | 전역 없이 셸 서비스 |
 | root 창 알림 목록 | 셸 주 창 루트 Overlay 맨 위 `NotificationList` | `ForWindow`는 후속 |
 | `FMessageLog` 알림 "Show Message Log" | `EditorNotifications::AddShowLogLink` — Output Log 패널 열기 | 메시지 로그 창 대신 Output Log |
-| `FMessageLog` listing 알림 "Show Message Log"(listing 지정) | `EditorNotifications::AddShowMessageLogLink(info, listing)` — 범용 Message Log 패널의 그 listing 열기 | listing을 등록한 기능(Sparks compile 진단 — ScriptRuntime 32.112절 f4-D8)만. 일반 실패 알림은 위 줄 그대로 |
+| `FMessageLog` listing 알림 "Show Message Log"(listing 지정) | `EditorNotifications::AddShowMessageLogLink(info, listing)` — 범용 Message Log 패널의 그 listing 열기 | listing을 등록한 기능(Sparks compile 진단 — ScriptRuntime 32.112절 f4-D8, 조명 굽기 "Lighting Results" — Ignis 14.16.7절)만. 위치가 파일이 아닌 listing은 `MessageLogListing`의 `CanOpen`·`Open`·`OpenLabel`로 연다. 일반 실패 알림은 위 줄 그대로 |
 | `FMessageDialog::Open`(차단) | ToolElements `MessageDialog`(콜백) | 있는 것 — 새 API 없음 |
 | `IDesktopPlatform::SaveFileDialog` | DesktopDialogs `ShowSaveFileDialog` | ST5e3 |
 | `IDesktopPlatform::OpenDirectoryDialog` | DesktopDialogs `ShowOpenDirectoryDialog` | ST5e3 |
@@ -45,7 +45,7 @@ ST5e(09장)의 기준이다. 셸 주 창에 알림 목록을 달고 기능 모�
 
 ### 27.5 세부
 
-1. **목록 달기.** `BuildShellContent`가 Overlay를 만들고 슬롯 0에 VerticalStack, 슬롯 1에 `NotificationList`(셸 shaper, 클립보드 플랫폼)를 둔다. 목록은 입력을 받지 않으므로 독 영역·상태 표시줄 입력은 그대로다(41.2절). RunShell이 주 창 `Application::SetNotificationList`로 단다.
+1. **목록 달기.** `BuildShellContent`가 Overlay를 만들고 슬롯 0에 VerticalStack, 슬롯 1에 `NotificationList`(셸 shaper, 클립보드 플랫폼)를 둔다. 목록은 입력을 받지 않으므로 독 영역·상태 표시줄 입력은 그대로다(41.2절). 목록은 아래 여백이 상태 표시줄 높이(`Strata.StatusBar.Height`)인 투명 틀에 담겨 알림이 상태 표시줄을 덮지 않는다(UE `FRegionalNotificationList::Arrange`의 `StatusBar.Height`, 개정 6). RunShell이 주 창 `Application::SetNotificationList`로 단다.
 2. **`EditorNotifications::Add`.** 목록이 살아 있으면 `NotificationList::AddNotification` 결과를 그대로 돌려준다(목록이 창 트리에 붙기 전이면 그 NotReady). 목록이 없거나 `AddNotification`이 실패하면 Warning("A notification was dropped ({Error}): {Text}") — 글은 원문 문맥(`TextContextSnapshot::Source()`)으로 푼 값, 풀지 못하면 원문 패턴. 알림은 UI 스레드(게임 lane)에서만 부른다(다른 스레드 대응은 27.7).
 3. **`AddShowLogLink(NotificationInfo& info)`.** `info.onHyperlink`를 Show Log 동작으로 묶는다(`hyperlinkText`는 비워 둬 UE 기본 "Show Log"). Show Log 동작은 셸이 `Attach`로 준 delegate다 — `PanelRegistry::Open(LogPanelId)`. 셸이 붙지 않았으면 하이퍼링크를 달지 않고 Warning이다.
 4. **사용자 파일 실패 알림.** `UserFileFailureNotice`가 파일 하나의 상태(알림 낸 뒤 성공 전까지 막음)를 쥔다. `OnFailure()`가 참이면(처음) 알림을 내고, `OnSuccess()`가 막음을 푼다. 키 바인딩: `EditorCommands`가 바인딩 바뀜으로 파일을 쓸 때마다 관찰자 `EditorCommandsListener::OnKeyBindingsSaved(commands, error)`를 부른다(새 가상 함수 — 기본 빈 구현, 성공은 `ErrorCode::None`, 읽지 못한 파일로 막힌 쓰기는 Unsupported). 배치: Window › Save Layout 실패. 둘 다 셸 private `Shell/ShellFileNotices`(명령 등록부 관찰자 + 배치 저장 결과 입구, 파일마다 `UserFileFailureNotice`)가 알린다. 알림 글: "Keyboard shortcuts could not be saved"·"The panel layout could not be saved"(`Loc("Shell.Notification.KeyBindingsSaveFailed")`·`Loc("Shell.Notification.LayoutSaveFailed")`), 보조 글은 오류 이름(경로·원인은 Show Log가 여는 Output Log의 Warning), Fail 상태, `UserFileFailureExpire`, Show Log. 종료 때 배치 저장 실패는 창이 없어 알리지 않는다(종료 코드 `LayoutSaveFailed`).
@@ -87,3 +87,4 @@ ST5e(09장)의 기준이다. 셸 주 창에 알림 목록을 달고 기능 모�
 | 3 | 2026-12-10 | ST5e2 구현: 27.5절 4 정정(관찰자 `OnKeyBindingsSaved(commands, error)` — 성공 None, 셸 `ShellFileNotices`가 단축키·배치 실패를 받고 보조 글은 오류 이름, 종료 때 배치 실패는 알리지 않음), 27.6절 정정(EditorTests가 파일 쓰기→관찰자, self-test는 입구에 결과를 직접), ShellText 둘, Save Layout 메뉴가 결과를 알림 |
 | 5 | 2026-12-12 | 교차 검증 반영: STD93·27.5절 2 `Add`가 모든 버림에 Warning(원문 문맥으로 푼 글), STD95 막힌 쓰기 로그 빈도 정정·띄우지 못하면 막음 풂, 27.6절 self-test 링크 실제 클릭(`NotificationItem::FinishIntro`)·파일 실패 알림 링크·사라짐 시간, Unsupported 세 대화상자 시험, 27.7절 시작 폴더 절대 경로·주의 둘·Win64 도우미 파일 분리 |
 | 4 | 2026-12-10 | ST5e3 구현: `ShowSaveFileDialog`(IFileSaveDialog — 덮어쓰기 물음, 첫 필터 첫 확장자를 기본 확장자)·`ShowOpenDirectoryDialog`(FOS_PICKFOLDERS), 열기와 공용 `Win64FileDialogShared`(COM 짝·형식 표·준비·경로 읽기), `FileDialogArgsChecks`, Unsupported 둘, 27.5절 5 인자 이름을 `initialDirectory`로 정정, EngineTests `SaveFileDialog_*` 2 |
+| 6 | 2026-12-24 | 알림이 상태 표시줄을 덮지 않는다: 목록을 아래 여백이 상태 표시줄 높이인 틀에 담는다(27.5절 1) |

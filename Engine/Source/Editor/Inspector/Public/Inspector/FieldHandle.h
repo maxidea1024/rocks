@@ -236,6 +236,14 @@ public:
     //   if (auto listed = handle.ClassChoices(choices); !listed) { return listed; }
     Result<void> ClassChoices(Array<InspectorTypeChoice>& out) const noexcept;
 
+    // 클래스 type의 표시 이름이다(TypeDisplayName). ClassRef 행의 지금 값이 후보 밖일 때(고르기
+    // 조건이 나중에 좁아졌거나 코드가 쓴 값) 콤보가 그 이름을 보이는 데 쓴다. 오류: 없는 행
+    // NotFound, 형 조회·Text 오류.
+    //
+    // 사용 예:
+    //   auto name = handle.ClassName(value.guid);
+    Result<Text> ClassName(TypeId type) const noexcept;
+
     // String·Name 값 행(필드·배열 원소)의 후보 목록이다(Docs/Design/EditorMetadata 2.5절 Options —
     // UE GetOptions, Localization 8.4절 LZ5e3). 필드의 후보 함수를 대상마다 불러 첫 대상 순서의
     // 교집합을 out에 둔다(CallEditOptions — 같은 후보는 한 번). 부를 때마다 함수를 다시 부른다(값

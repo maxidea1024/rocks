@@ -387,6 +387,8 @@ private:
         // ramp target)이다.
         bool occlusionPending = false;
         bool occlusionChecked = false;
+        // 마지막 차폐 질의의 답이다(들여다보기 — 3.61.3절).
+        bool occluded = false;
         // 마지막 요청 순번이다(늦게 온 옛 요청의 응답을 새 요청의 답으로 받지 않게).
         uint32 occlusionSequence = 0;
         uint64 occlusionCheckFrame = 0;
@@ -444,6 +446,11 @@ private:
         soundgraph::SoundGraphInstance* graphInstance = nullptr;
         // ReplaceGraph로 바꾼 그래프 원본이다(있으면 다음 인스턴스를 이것으로 만든다 — 3.57.10절).
         SoundSourceRef graphReplacement;
+        // 중간 출력 감시 묶음이다(3.60b.4절 — voice를 다시 얻으면 새 인스턴스에 건다, 없으면 null).
+        SharedPtr<soundgraph::SoundGraphProbeSet> graphProbes;
+        // 마지막 교체가 실패했으면 그때 거절한 프로그램이다. 게임 쪽이 결과를 알기 전에 보낸
+        // 파라미터의 입력 번호가 이 프로그램의 것이다(3.60b.3절).
+        SharedPtr<const soundgraph::SoundGraphProgram> rejectedGraph;
         // 논리 커서(원본 frame — SeekRestart 복귀)와 그 값이 맞는 mix frame이다. cursorRunning이면
         // 묶음마다 실효 pitch로 진행한다(voice가 시작했거나 voice가 없을 때).
         double cursor = 0.0;
@@ -476,6 +483,10 @@ private:
         // 그대로 다시 쓴다 — UE AVL 339–352)이다.
         uint64 virtualCheckFrame = 0;
         uint64 virtualInterval = 0;
+        // 가상이 된 mix frame이다(들여다보기 — 3.61.3절).
+        uint64 virtualStartFrame = 0;
+        // 끄기·solo 때문에 나가는 크기를 0으로 한다(배정과 상태는 그대로 — 3.61.3절).
+        bool silenced = false;
         // 장면 일시정지(3.44.2·3.44.3절): 일시정지됐는지와 걸린 mix frame이다. 일시정지 동안 record
         // 시계 항목(사용자·resume·차폐 ramp, focus·차폐 검사 frame, 재생 시간, voice 없는 커서)은
         // pauseStartMixFrame에서 멈추고, 풀 때 멈춘 길이만큼 민다(그래서 필드는 모두 mix frame
@@ -693,6 +704,8 @@ private:
     struct SignalBusEntry {
         uint64 key = 0;
         uint32 channels = 0;
+        // 진단용 에셋이다(모르면 null).
+        AssetId asset;
         audio::AudioSignalBusHandle handle;
         uint32 refs = 0;
         bool manual = false;
@@ -863,6 +876,8 @@ private:
     void ApplySignalBusCommand(const ControlCommand& command, ControlBatch& batch) noexcept;
     static uint32 AcquireFollowerHook(void* context,
                                       const ControlEnvelopeFollowerValue& follower) noexcept;
+    static void UpdateFollowerHook(void* context, uint32 slot,
+                                   const ControlEnvelopeFollowerValue& follower) noexcept;
     static void ReleaseFollowerHook(void* context, uint32 slot) noexcept;
     static float FollowerValueHook(void* context, uint32 slot) noexcept;
     void ApplySetModulationRouting(const ControlCommand& command) noexcept;
@@ -960,6 +975,9 @@ private:
     void CullConcurrencyGroup(uint32 group, ControlBatch& batch, uint64 now) noexcept;
     void RankConcurrencyGroup(uint32 group, uint64 now) noexcept;
     double ListenerDistanceSquared(const Record& record) const noexcept;
+    // 재생의 지금 자리다(emitter 재생이면 emitter의 것 — NonSpatial이면 뜻이 없다). rotation은
+    // null이면 쓰지 않는다.
+    Vec3d SourcePositionOf(const Record& record, Quatd* rotation = nullptr) const noexcept;
     uint32 SecondsToMixFrames(double seconds) const noexcept;
     bool ConcurrencyRamping(const Record& record, uint64 now) const noexcept;
 
@@ -1019,7 +1037,17 @@ private:
     void PrepareGraphClips(soundgraph::SoundGraphInstance& instance,
                            const soundgraph::SoundValue& value) noexcept;
     void PrepareGraphProgramClips(soundgraph::SoundGraphInstance& instance) noexcept;
-    void ApplyReplaceGraph(const ControlCommand& command, uint64 now) noexcept;
+    // 교체를 건다. 결과(페이드 끝이나 실패)는 FillGraphReplacements가 묶음에 싣는다.
+    void ApplyReplaceGraph(const ControlCommand& command) noexcept;
+    // 새 인스턴스를 만들어 내놓는다. 실패하면 앞 그래프가 그대로 돌고 거짓이다.
+    bool TryReplaceGraph(Record& record, const ControlCommand& command,
+                         soundgraph::SoundGraphGeneratorFactory& graph,
+                         const soundgraph::SoundGraphProgram& from) noexcept;
+    void FillGraphReplacements(ControlBatch& batch) noexcept;
+    void ApplySetGraphProbes(const ControlCommand& command) noexcept;
+    // record가 지금 쓰는 프로그램이다(마지막 교체나 처음 사운드 — 그래프가 아니면 null).
+    SharedPtr<const soundgraph::SoundGraphProgram>
+    GraphProgramOf(const Record& record) const noexcept;
     // 캐시의 입력 번호를 옛 프로그램 이름으로 새 프로그램에서 다시 찾는다(같은 이름·타입만 남기고
     // trigger는 버린다).
     void RemapGraphCache(const Record& record, const soundgraph::SoundGraphProgram& from,
@@ -1029,6 +1057,11 @@ private:
     void ApplyGraphWatchCommand(const ControlCommand& command) noexcept;
     void BindGraphWatches(const Record& record, soundgraph::SoundGraphServices& services,
                           const soundgraph::SoundGraphProgram& program, bool freshCells) noexcept;
+    // 거절된 교체의 program으로 켠 감시 칸을 끈다(program은 주소만 비교한다 — 이미 놓였을 수 있다).
+    void ReleaseGraphWatchCells(const Record& record,
+                                const soundgraph::SoundGraphProgram* program) noexcept;
+    // RemapGraphWatches가 옮기거나 끝낸 감시를 되돌린다.
+    void RestoreGraphWatches(const Record& record) noexcept;
     void RemapGraphWatches(const Record& record, const soundgraph::SoundGraphProgram& from,
                            const soundgraph::SoundGraphProgram& to) noexcept;
     void FillGraphWatches(ControlBatch& batch) noexcept;
@@ -1059,6 +1092,19 @@ private:
                       uint32 channels) noexcept;
     void ReleaseGraphPatch(audio::AudioSignalPatchRing* ring) noexcept;
     void CollectGraphPatches() noexcept;
+    struct SignalPatchRef;
+    // 버스 칸과 믹서 patch를 잡는다. 실패하면 patch는 그대로다. 오류: 칸 부족 CapacityExceeded.
+    Result<void> OpenSignalPatch(const SignalBusTarget& target,
+                                 audio::AudioSignalPatchDirection direction,
+                                 audio::AudioSignalPatchRing* ring, SignalPatchRef& patch) noexcept;
+    // 잡은 것을 놓고 링을 놓아도 되는 mix frame을 준다.
+    uint64 CloseSignalPatch(SignalPatchRef& patch) noexcept;
+    // 게임 스레드의 신호 버스·최종 출력 듣기다(3.60c.6·3.61.5절 — SignalBusListener.cpp).
+    void ApplyListen(const ControlCommand& command) noexcept;
+    // 믹서 출력의 patch를 잡는다. 놓기는 CloseSignalPatch다. 오류: 칸 부족 CapacityExceeded.
+    Result<void> OpenOutputPatch(audio::AudioSignalPatchRing* ring, SignalPatchRef& patch) noexcept;
+    // 게임이 놓은 듣기를 정리한다(묶음마다).
+    void CollectSignalListeners() noexcept;
     void FillGraphPatchStats(AudioControlStats& stats) const noexcept;
     // SoundGraph Wave Writer(3.57.44절 f7f — AudioGraphWaveWriters.cpp): 떼어 내고 열린 파일을
     // 닫는다(종료), 쓰기 칸을 잡는다·놓는다(놓은 칸은 다음 묶음에 남은 표본을 쓰고 지운다),
@@ -1102,6 +1148,9 @@ private:
     // state 체인의 첫 convolution 효과를 sample에 싣는다(진단).
     static void DescribeConvolutionOf(const BusEffectState& state,
                                       AudioBusMeterSample& sample) noexcept;
+    static uint32 CountEffects(const BusEffectState& state) noexcept;
+    // 신호 버스 칸의 소리를 읽는 수다(진단 — AudioSignalBusMeterSample::readers).
+    uint32 CountSignalBusReaders(uint32 bus) const noexcept;
     void WarnEffectCreateFailure(const BusEffectValue& value, ErrorCode error) noexcept;
     void BuildEffectChain(BusEffectChainState& chain, const BusEffectChainValue& value,
                           uint64 serial) noexcept;
@@ -1173,6 +1222,10 @@ private:
     void ApplyStartCapture(const ControlCommand& command, ControlBatch& batch) noexcept;
     void ApplyStopCapture() noexcept;
     void FillDiagnostics(ControlBatch& batch) noexcept;
+    // 들여다보기(AudioInspection.cpp — 3.61.3절).
+    void ApplyAudition(const ControlBatch& batch) noexcept;
+    static PlaybackActivity ActivityOf(const Record& record) noexcept;
+    void FillInspection(ControlBatch& batch, uint64 now) noexcept;
     void ApplyListenerInterior(ControlScene& scene, const ZoneInteriorSettings& settings,
                                uint64 now) noexcept;
     void UpdateInterior(uint64 now) noexcept;
@@ -1254,6 +1307,8 @@ private:
         PlaybackHandle handle;
         GraphOutputWatch watch;
         uint32 output = 0;
+        // 마지막 교체 앞의 출력 번호다. 교체가 거절되면 되돌린다(없으면 NoSoundSlot).
+        uint32 previousOutput = soundgraph::NoSoundSlot;
         uint64 triggersSeen = 0;
         const soundgraph::SoundGraphServices* services = nullptr;
         const soundgraph::SoundGraphProgram* program = nullptr;
@@ -1263,6 +1318,8 @@ private:
     void BindGraphWatch(GraphWatch& watch, soundgraph::SoundGraphServices& services,
                         const soundgraph::SoundGraphProgram& program, bool freshCells) noexcept;
     Array<GraphWatch> graphWatches_;
+    // 끝나지 않은 그래프 교체다(kept가 있으면 이미 실패했다).
+    Array<GraphReplaceRecord> graphReplacing_;
 
     // 재생 clip 칸이 쥔 파라미터 값 소유자다(노드 상태가 주소를 블록 너머로 쥘 수 있어 칸이 끝날
     // 때까지 — 3.57.31절).
@@ -1287,14 +1344,33 @@ private:
     Array<SignalFollowerEntry> signalFollowers_;
     uint64 signalBusDropped_ = 0;
     uint64 signalBusChannelMismatches_ = 0;
+    // 믹서의 신호 버스 patch 하나와 그 버스 칸 참조다. 출력 patch는 버스가 없다.
+    struct SignalPatchRef {
+        audio::AudioSignalPatchHandle patch;
+        uint32 bus = NoSignalBus;
+
+        bool IsOpen() const noexcept {
+            return patch.IsValid();
+        }
+    };
+
+    // 게임 스레드의 듣기 하나다(3.60c.6절). 게임이 놓으면 patch를 놓고, freeAfter 뒤에 링을 놓는다.
+    struct SignalListenerEntry {
+        SharedPtr<engine_audio_detail::SignalBusListening> listening;
+        SignalPatchRef patch;
+        uint64 freeAfter = 0;
+    };
+
+    Array<SignalListenerEntry> signalListeners_;
     // 그래프 신호 버스 링 장부(3.57.44절 f7d): 링·믹서 patch·버스 칸 참조, 산 마커, 놓은 링을
     // 놓아도 되는 완료 mix frame이다. 놓은 링의 계수는 누계로 옮기고, patch를 못 잡은 수도 센다.
     struct GraphPatchEntry {
         UniquePtr<audio::AudioSignalPatchRing> ring;
-        audio::AudioSignalPatchHandle patch;
-        uint32 bus = NoSignalBus;
+        SignalPatchRef patch;
         uint64 freeAfter = 0;
         bool live = false;
+        // 버스를 읽는 patch다(거짓이면 쓴다).
+        bool reads = false;
     };
 
     SharedPtr<GraphSignalHub> graphSignalHub_;
@@ -1339,7 +1415,7 @@ private:
     uint64 graphWaveFailures_ = 0;
     uint64 graphBusUnderrunsRetired_ = 0;
     uint64 graphBusDroppedRetired_ = 0;
-    uint64 graphPatchRejected_ = 0;
+    uint64 signalPatchRejected_ = 0;
     // 공간화(3.55.5절): voice 색인마다 plugin 설정 참조(믹서 voice를 놓을 때까지), plugin을 쓰지
     // 못한 재생 수·4채널이 아닌 앰비소닉 마커 수(누계), 한 번 Warning한 사운드 고리다.
     Array<SpatializerSettingsRef> voiceSpatializerSettings_;
@@ -1493,6 +1569,9 @@ private:
     SharedPtr<AudioCaptureBuffer> captureBuffer_;
     bool captureStopping_ = false;
     usize captureStopSamples_ = 0;
+    SoundAudition audition_;
+    // 앞 묶음에서 들여다보기를 켰는지다.
+    bool inspectedLastBatch_ = false;
     AudioControlStats stats_;
 };
 

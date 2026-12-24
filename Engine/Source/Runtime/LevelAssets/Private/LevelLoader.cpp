@@ -20,7 +20,10 @@
 #include <TraceCapture/TraceCpuScope.h>
 #include <TraceCapture/TraceMark.h>
 
+#include "LevelBlockingSection.h"
 #include "LevelLoaderComponentData.h"
+
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::LevelLoader)
 
 // 쿠킹 레벨 런타임 로더다(Docs/Design/LevelPackage 3.3절 LP5b).
 namespace rocks {
@@ -670,6 +673,11 @@ Result<void> LevelLoader::FinishRequest(const LevelLoadTicket& ticket) noexcept 
     // 거절되면 요청이 실패로 끝나므로 먼저 본다. 준비 중에 부른 hook 안이면 같은 요청을 두 번
     // 준비할 수 있어 받지 않는다.
     if (preparing_ || !world_->CanAdoptLevelNow()) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    // RequestLevel은 편입까지 한다. 동기 구간 안에서는 편입이 거절되어 요청이 실패로 끝난다.
+    if (!request->prepared && IsInBlockingSection(*world_)) {
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 

@@ -142,6 +142,8 @@ Result<void> EditableText::Initialize(StringView text, float size) noexcept {
 
     if (shaped) {
         MoveCaret(text.ByteCount(), false);
+        // caret은 끝에 두되, 초점을 받기 전에는 글자 앞을 보인다(22.7a절).
+        followCaret_ = focused_;
     }
 
     // Initialize 전에 정한 힌트를 만든다.
@@ -216,6 +218,7 @@ Result<void> EditableText::SetPassword(bool password) noexcept {
         }
 
         MoveCaret(text_.ByteCount(), false);
+        followCaret_ = focused_;
         ClearHistory();
     }
 
@@ -450,7 +453,11 @@ Result<void> EditableText::ShapeText(StringView text, float size, bool password)
 
     fontSize_ = size;
     // 글자가 바뀌었다 — 다음 배치에서 caret을 보이게 한다(UE는 편집마다 PositionToScrollIntoView).
-    followCaret_ = true;
+    // 초점 없는 상자는 다시 셰이핑해도 글자 앞을 보인다(22.7a절).
+    if (focused_) {
+        followCaret_ = true;
+    }
+
     InvalidateLayout();
     InvalidatePaint();
     return Result<void>::Success();

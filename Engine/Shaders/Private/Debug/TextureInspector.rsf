@@ -41,12 +41,9 @@ float2 InspectorUv(float2 uv, out bool inside) {
 // 최근접 읽기면 uv를 그 texel의 가운데로 옮긴다(size는 고른 mip의 texel 수). 필터 표본이 texel 하나의
 // 값이 된다.
 float2 InspectorSampleUv(float2 uv) {
-    if (Inspector.filmWhite.z == 0.0) {
-        return uv;
-    }
-
     const float2 size = max(Inspector.integer.yz, 1.0);
-    return (min(floor(uv * size), size - 1.0) + 0.5) / size;
+    const float2 center = (min(floor(uv * size), size - 1.0) + 0.5) / size;
+    return Inspector.filmWhite.z == 0.0 ? uv : center;
 }
 
 // 켠 채널만 보인다: 색 채널이 하나이거나 회색 표시면 켠 색 채널의 평균을 회색으로, 색 채널이 없고
@@ -97,70 +94,53 @@ float4 InspectorDisplay(float4 sampled) {
 }
 
 // 면 하나(1–6 — graphics::CubeFace + 1)의 방향이다(D3D cube 면 규약 — uv는 면 안, 오른쪽·아래).
+// 출구를 하나로 둔다(FXC는 중간 return이 많은 함수를 초기화되지 않은 값으로 잘못 본다).
 float3 InspectorFaceDirection(float face, float2 uv) {
     const float2 st = uv * 2.0 - 1.0;
+    float3 direction = float3(-st.x, -st.y, -1.0);
     if (face == 1.0) {
-        return float3(1.0, -st.y, -st.x);
+        direction = float3(1.0, -st.y, -st.x);
+    } else if (face == 2.0) {
+        direction = float3(-1.0, -st.y, st.x);
+    } else if (face == 3.0) {
+        direction = float3(st.x, 1.0, st.y);
+    } else if (face == 4.0) {
+        direction = float3(st.x, -1.0, -st.y);
+    } else if (face == 5.0) {
+        direction = float3(st.x, -st.y, 1.0);
     }
 
-    if (face == 2.0) {
-        return float3(-1.0, -st.y, st.x);
-    }
-
-    if (face == 3.0) {
-        return float3(st.x, 1.0, st.y);
-    }
-
-    if (face == 4.0) {
-        return float3(st.x, -1.0, -st.y);
-    }
-
-    if (face == 5.0) {
-        return float3(st.x, -st.y, 1.0);
-    }
-
-    return float3(-st.x, -st.y, -1.0);
+    return direction;
 }
 
-// 가로 십자(4 × 3 칸) 펼침의 방향이다. 칸: 위 줄 둘째 +Y, 가운데 줄 -X·+Z·+X·-Z, 아래 줄 둘째 -Y
-// (D3D cube 면 규약 — 면 안 s 오른쪽·t 아래). 칸 밖이면 valid = false다. 면을 골랐으면(integer.w)
-// 그 면이 uv를 채운다.
-float3 InspectorCrossDirection(float2 uv, out bool valid) {
-    valid = true;
-    if (Inspector.integer.w != 0.0) {
-        return InspectorFaceDirection(Inspector.integer.w, InspectorSampleUv(uv));
-    }
-
-    // uv 1은 마지막 칸이다(다음 칸으로 넘어가지 않게).
-    const float2 cell = uv * float2(4.0, 3.0);
-    const float2 index = min(floor(cell), float2(3.0, 2.0));
-    const float2 st = InspectorSampleUv(cell - index) * 2.0 - 1.0;
+// 가로 십자(4 × 3 칸) 펼침에서 칸이 보이는 면(1–6)이다. 칸: 위 줄 둘째 +Y, 가운데 줄 -X·+Z·+X·-Z,
+// 아래 줄 둘째 -Y. 빈 칸은 0이다.
+float InspectorCrossFace(float2 index) {
+    float face = 0.0;
     if (index.y == 1.0) {
-        if (index.x == 0.0) {
-            return float3(-1.0, -st.y, st.x);
-        }
-
-        if (index.x == 1.0) {
-            return float3(st.x, -st.y, 1.0);
-        }
-
-        if (index.x == 2.0) {
-            return float3(1.0, -st.y, -st.x);
-        }
-
-        return float3(-st.x, -st.y, -1.0);
+        face = index.x == 0.0 ? 2.0 : (index.x == 1.0 ? 5.0 : (index.x == 2.0 ? 1.0 : 6.0));
+    } else if (index.x == 1.0) {
+        face = index.y == 0.0 ? 3.0 : 4.0;
     }
 
-    if (index.x == 1.0 && index.y == 0.0) {
-        return float3(st.x, 1.0, st.y);
+    return face;
+}
+
+// 표시할 방향이다. 면을 골랐으면(integer.w) 그 면이 uv를 채우고, 아니면 가로 십자로 펼친다. 십자의
+// 빈 칸이면 valid = false다.
+float3 InspectorCrossDirection(float2 uv, out bool valid) {
+    float face = Inspector.integer.w;
+    float2 faceUv = uv;
+    if (face == 0.0) {
+        // uv 1은 마지막 칸이다(다음 칸으로 넘어가지 않게).
+        const float2 cell = uv * float2(4.0, 3.0);
+        const float2 index = min(floor(cell), float2(3.0, 2.0));
+        face = InspectorCrossFace(index);
+        faceUv = cell - index;
     }
 
-    if (index.x == 1.0 && index.y == 2.0) {
-        return float3(st.x, -1.0, -st.y);
-    }
-
-    valid = false;
-    return float3(0.0, 0.0, 1.0);
+    valid = face != 0.0;
+    return InspectorFaceDirection(face, InspectorSampleUv(faceUv));
 }
 
 // 십자의 빈 칸이다: 알파를 섞는 표시면 투명(배경이 비친다), 아니면 검정이다.

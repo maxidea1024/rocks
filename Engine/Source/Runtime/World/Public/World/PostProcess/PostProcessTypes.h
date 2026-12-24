@@ -36,4 +36,38 @@ enum class AutoExposureMethod : uint8 {
     Manual
 };
 
+// 지역 노출 방식이다(UE ELocalExposureMethod).
+ROCKS_ENUM()
+enum class LocalExposureMethod : uint8 {
+    Bilateral,
+    Fusion
+};
+
+// vignette 모양이다(UE EVignetteType).
+ROCKS_ENUM()
+enum class VignetteType : uint8 {
+    CosineFourthLaw ROCKS_ENUMERATOR(DisplayName = "Cosine Fourth Law (Default)"),
+    Texture,
+    Oval
+};
+
+// 동적 간접광 방식이다(UE EDynamicGlobalIlluminationMethod — Docs/Design/Renderer 35.2절). 쓸 수
+// 없는 방식이면 렌더러가 대신할 방식을 정한다.
+ROCKS_ENUM()
+enum class DynamicGlobalIlluminationMethod : uint8 {
+    None,
+    VoxelConeTracing ROCKS_ENUMERATOR(DisplayName = "Voxel Cone Tracing"),
+    Radia,
+    RayTraced ROCKS_ENUMERATOR(DisplayName = "Ray Traced")
+};
+
+// 반사 방식이다(UE EReflectionMethod). None이면 반사 캡처와 하늘만 쓴다.
+ROCKS_ENUM()
+enum class ReflectionMethod : uint8 {
+    None,
+    ScreenSpace ROCKS_ENUMERATOR(DisplayName = "Screen Space"),
+    Radia,
+    RayTraced ROCKS_ENUMERATOR(DisplayName = "Ray Traced")
+};
+
 } // namespace rocks

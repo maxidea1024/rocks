@@ -100,7 +100,7 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
     view_ = Move(view.Value());
     toolBarHost_ = Move(host.Value());
     hint_ = Move(hint.Value());
-    hint_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    hint_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     hint_->SetVisibility(ui::Visibility::Collapsed);
 
     // 원격 접속이면 끈다(STD308 — 레벨 viewport와 같은 규칙).
@@ -200,6 +200,13 @@ void EditorPreviewViewport::SetProblem(Text&& problem) noexcept {
     UpdateHint();
 }
 
+void EditorPreviewViewport::SetPreparing(bool preparing) noexcept {
+    if (isPreparing_ != preparing) {
+        isPreparing_ = preparing;
+        UpdateHint();
+    }
+}
+
 void EditorPreviewViewport::SetNotice(Text&& notice) noexcept {
     hasNotice_ = !notice.IsEmpty();
     if (!noticeLabel_) {
@@ -231,6 +238,12 @@ void EditorPreviewViewport::UpdateNoticeVisibility() noexcept {
 
 const ui::CommandList* EditorPreviewViewport::Commands() const noexcept {
     return commands_.Get();
+}
+
+void EditorPreviewViewport::RefreshToolBar() noexcept {
+    if (toolBar_) {
+        toolBar_->RequestRebuild();
+    }
 }
 
 Result<void> EditorPreviewViewport::BuildCommands() noexcept {
@@ -294,12 +307,6 @@ Result<void> EditorPreviewViewport::BuildCommands() noexcept {
 
     commands_ = Move(list.Value());
     return Result<void>::Success();
-}
-
-void EditorPreviewViewport::RefreshToolBar() noexcept {
-    if (toolBar_) {
-        toolBar_->RequestRebuild();
-    }
 }
 
 void EditorPreviewViewport::BuildToolBar() noexcept {
@@ -407,8 +414,8 @@ EditorPreviewHint EditorPreviewViewport::CurrentHint() const noexcept {
         return EditorPreviewHint::Unavailable;
     }
 
-    return framePending_ && !view_->HasSceneImage() ? EditorPreviewHint::Preparing
-                                                    : EditorPreviewHint::None;
+    return isPreparing_ || (framePending_ && !view_->HasSceneImage()) ? EditorPreviewHint::Preparing
+                                                                      : EditorPreviewHint::None;
 }
 
 void EditorPreviewViewport::UpdateHint() noexcept {

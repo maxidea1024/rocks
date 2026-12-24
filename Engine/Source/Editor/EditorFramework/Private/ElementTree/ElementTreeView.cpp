@@ -112,7 +112,7 @@ Result<void> ElementTreeView::Initialize() noexcept {
     source_ = source.Value();
     stack_ = stack.Value();
     details_ = details.Value();
-    details_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    details_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     Result<void> built = BuildTopBar();
     if (built) {
         built = BuildHeader();

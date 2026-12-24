@@ -1,6 +1,6 @@
 ## 32. 메뉴·툴바 빌더(UW4d1 — 9.1절)
 
-- 상태: 개정 4(2026-12-23 — 상태를 말하는 툴팁 `CommandAction::describe`, AudioSystem AU10h3c). 개정 3(2026-12-17 — 32.6절 `MenuBuilder::AddCommand` labelOverride, Rocks Strata ME1b2a). 설계 개정 2(2026-12-02 — 개정 1 초안, 개정 2 교차 검증 반영: 넘침은 visibility가 아닌 "잘림" 상태와 MenuBar와 공용 부품, 선택 색 상수, UE 초점·키보드 사실, 명령 상태 묶음 기반(BindEnabled·BindState), 명령 API 공용화·수명, 블록 여백 사실, 아이콘 여백 필드, 넘침 버튼 사실, 넘침 메뉴 위젯 factory, 툴팁 첫 유효 chord, 접근성, 파일·상수·행 번호). 이 장이 UW4d1의 기준이다.
+- 상태: 개정 5(2026-12-24 — 상태에 따라 바뀌는 단추 글 `CommandAction::label`, MeshEditor MX6b). 개정 4(2026-12-23 — 상태를 말하는 툴팁 `CommandAction::describe`, AudioSystem AU10h3c). 개정 3(2026-12-17 — 32.6절 `MenuBuilder::AddCommand` labelOverride, Rocks Strata ME1b2a). 설계 개정 2(2026-12-02 — 개정 1 초안, 개정 2 교차 검증 반영: 넘침은 visibility가 아닌 "잘림" 상태와 MenuBar와 공용 부품, 선택 색 상수, UE 초점·키보드 사실, 명령 상태 묶음 기반(BindEnabled·BindState), 명령 API 공용화·수명, 블록 여백 사실, 아이콘 여백 필드, 넘침 버튼 사실, 넘침 메뉴 위젯 factory, 툴팁 첫 유효 chord, 접근성, 파일·상수·행 번호). 이 장이 UW4d1의 기준이다.
 - 목표: 에디터 화면의 툴바를 명령 목록으로 짓는다(UE `FToolBarBuilder`·`SToolBarButtonBlock`·`FToolBarStyle`). 메뉴 쪽(`MenuBuilder`·`MenuBar`·`MenuAnchor` 하위 메뉴 스택·문맥 메뉴 `OpenAt`)은 UW7c·UW4w8이 채웠다 — 이 단계는 툴바와, 메뉴·툴바가 공유할 기반(명령 → 동작 변환, 넘침 줄, 속성 묶음)을 더한다.
 - 위치: 툴바 클래스는 도구 부품이라 Developer `ToolElements` 모듈에 둔다(Rocks Strata ST2 — 이동이 끝난 뒤 만든다). 스타일 형식 `ToolBarStyle`·`ToolBarWrapButtonStyle`은 UiCore(StyleSet이 닫힌 구조), 공용 기반(넘침 줄·속성 묶음·명령 동작 변환)은 UiFramework(MenuBar도 쓴다).
 
@@ -19,9 +19,9 @@
 ### 32.2 스타일(UiCore)
 
 - `ToolBarStyle` 필드: 바탕 brush·바탕 여백, 버튼 스타일, 토글 체크 스타일, 콤보 버튼 스타일, 버튼 여백·콤보 여백·체크 여백(UE 필드 — MultiBox가 쓰지 않아 Rocks도 쓰지 않음, 차이 없음), 블록 여백·들여쓴 블록 여백(위젯 칸), 구분선 brush·두께(2)·여백, 글자 스타일·글자 여백, 아이콘 크기·아이콘 여백·글자 보일 때 아이콘 여백(`IconPaddingWithVisibleLabel`), 글자 보이기(`showLabels`), 넘침 버튼 스타일(`ToolBarWrapButtonStyle`: 펼침 아이콘·구분선 포함 여부·구분선 여백·넘침 버튼 여백·콤보 스타일·아래 화살표(기본 있음)·툴팁 "Click to expand toolbar").
-- 위젯 칸 라벨(2026-12-08 사람 확인 — 라벨과 위젯이 붙어 있었다): 라벨은 `ToolBarStyle::widgetLabelPadding`(기본 (2, 0, 10, 0)) 안에 두고 위젯은 그 뒤다. UE `SWidgetBlock`은 라벨 칸 Padding (2, 0, 6, 0)과 글자 오른쪽 IconRightPadding 4를 코드에 박아 두었다(SWidgetBlock.cpp 172·214–222행) — Rocks는 합친 값을 스타일 필드로 두어 테마가 바꾼다. 버튼 글자 여백 `labelPadding`(Normal 0)은 위젯 칸에 쓰지 않는다. Editor Parts 툴바 견본의 Search 칸은 실제 `SearchBox`(글자 입력·돋보기·X, 폭 160)다 — 모양만 흉내 낸 틀이라 입력이 안 되던 것을 고침.
+- 위젯 칸 라벨(2026-12-08 사람 확인 — 라벨과 위젯이 붙어 있었다): 라벨은 `ToolBarStyle::widgetLabelPadding`(기본 (6, 0, 10, 0) — 왼쪽은 처음 2였으나 구분선에 붙어 2026-12-24에 늘림) 안에 두고 위젯은 그 뒤다. UE `SWidgetBlock`은 라벨 칸 Padding (2, 0, 6, 0)과 글자 오른쪽 IconRightPadding 4를 코드에 박아 두었다(SWidgetBlock.cpp 172·214–222행) — Rocks는 합친 값을 스타일 필드로 두어 테마가 바꾼다. 버튼 글자 여백 `labelPadding`(Normal 0)은 위젯 칸에 쓰지 않는다. Editor Parts 툴바 견본의 Search 칸은 실제 `SearchBox`(글자 입력·돋보기·X, 폭 160)다 — 모양만 흉내 낸 틀이라 입력이 안 되던 것을 고침.
 - Normal("ToolBar"): 바탕 Panel·여백 (0, 4), 버튼 여백 (2, 0), 콤보 (4, 0), 구분선 Background·여백 (1, 0, 1, 0), 글자 Normal, 블록 여백 (2, 2, 4, 4)·들여쓴 블록 여백 (18, 2, 4, 4), 버튼 = 바탕 없음·올림 선택 색·눌림 눌림 선택 색 둥근 4·여백 (2, 2, 2, 2)/(2, 3, 2, 1)·전경 상속, 토글 = 같은 선택 색(체크 = 눌림 색), 아이콘 40, 아이콘 여백 0, 넘침: 구분선 없음, menu 16.
-- Slim("SlimToolBar"): 바탕 Panel·여백 (4, 6), 버튼 여백 (4, 0), 콤보 (0, 0), 구분선 Recessed·여백 (4, −5), 글자 여백 (4, 0, 0, 0), 버튼 = SimpleButton + 전경 Foreground/ForegroundHover·여백 (8, 4, 8, 4)/(8, 5, 8, 3), 콤보 = SimpleComboButton + 아래 화살표 여백 (1, 0, 2, 0), 토글 = ToggleButtonCheckbox + 여백 (8, 4, 8, 4), 아이콘 20, 넘침: 구분선 포함(여백 0, brush·두께는 툴바 값), 넘침 버튼 여백 (0, −6, −4, −6), 콤보 = 단색 Dropdown/Hover/Header·여백 (6, 4).
+- Slim("SlimToolBar"): 바탕 Panel·여백 (4, 6), 버튼 여백 (4, 0), 콤보 (0, 0), 구분선 Recessed·여백 (4, −5), 글자 여백 (4, 0, 0, 0), 버튼 = SimpleButton + 전경 Foreground/ForegroundHover·여백 (8, 4, 8, 4)/(8, 5, 8, 3), 콤보 = SimpleComboButton + 아래 화살표 여백 (1, 0, 2, 0), 토글 = ToggleButtonCheckbox + 여백 (8, 4, 8, 4), 아이콘 20, 넘침: 구분선 없음, 여백은 버튼 여백, 콤보는 툴바 버튼 스타일(옆 버튼과 같은 모양 — RocksStrata 44.4.5절 7. UE는 구분선 + 단색 Dropdown 상자).
 - 선택 색은 이름 있는 상수다(테마 칸 아님 — UE `SelectionColor` #18A0FB, `SelectionColor_Pressed` 선형 (0.701, 0.225, 0.003), StarshipCoreStyle.cpp 60–63행): `ToolBarSelectionColor`·`ToolBarSelectionPressedColor`(선례 `BreadcrumbSelectionRgba`).
 
 ### 32.3 공용 기반(UiFramework)
@@ -82,3 +82,11 @@
 - 툴바 단추, 넘침 메뉴 항목, `MenuBuilder::AddCommand`로 만든 메뉴 항목이 같은 글을 쓴다. 단축키 표시는 그대로 붙는다.
 - UE는 툴바 단추의 `TAttribute<FText>` 툴팁으로 같은 일을 한다. Rocks는 명령 목록이 상태를 알므로 단추마다 따로 적지 않는다.
 - 시험: `UiFramework_CommandListDescribesState`, `ToolElements_ToolBarToolTipFollowsDescribe`, `ToolElements_MenuToolTipFollowsDescribe`.
+
+**개정 5 — 상태에 따라 바뀌는 단추 글(2026-12-24, MeshEditor 14.6절)**
+
+- `CommandAction`에 선택 동작 `label`(`Delegate<Text()>`)을 더한다. 켜고 끄는 명령이 지금 할 일을 말하는 자리다(예: "Activate Cloth Paint"·"Deactivate Cloth Paint"). UE는 단추 글의 `TAttribute<FText>`로 같은 일을 한다.
+- `CommandList::LabelOf(id)`는 그 글이고, 묶지 않았거나 빈 글이면 명령 이름이다.
+- 툴바 단추는 속성 갱신마다 묻고 글이 바뀌었을 때만 다시 셰이핑한다(UiFramework `LabelAttribute`). 접근 이름도 같은 글이다. 메뉴와 넘침 메뉴는 열 때의 글이다.
+- 항목이 글을 따로 정했거나(`labelOverride`) 아이콘만 있는 단추는 바뀌지 않는다.
+- 시험: `ToolElements_ToolBarLabelFollowsState`, `UiFramework_CommandListLabelOf`.

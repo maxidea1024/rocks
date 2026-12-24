@@ -164,31 +164,34 @@ Result<void> AssetBrowserAssetRow::Initialize() noexcept {
                  self->label_->SetVisibility(ui::Visibility::Collapsed);
              }
          })});
-    if (ready && tile) {
-        ui::TextLabel* name = label.Value()->Label();
-        auto marker = ui::MakeEllipsisMarker(allocator_, shaper, ui::NormalFontSize);
-        if (!marker) {
-            return Result<void>::Failure(marker.Error());
-        }
-
-        name->SetEllipsisMarker(marker.Value());
-        name->SetOverflow(ui::TextOverflow::End);
-        name->SetClipToBounds(true);
-        ready = name->SetWrapping(0, text::TextAlignment::Center);
-        if (ready) {
-            ready = name->SetFullTextToolTip(true);
-        }
-
-        if (ready) {
-            type.Value()->SetClipToBounds(true);
-            ready = type.Value()->SetWrapping(0, text::TextAlignment::Center);
-        }
+    // 칸보다 긴 이름은 끝을 줄인다(목록에서는 옆의 형식 칸을 덮지 않는다).
+    ui::TextLabel* name = label.Value()->Label();
+    if (ready) {
+        ready = ui::EnableEllipsis(*name, allocator_, shaper, ui::NormalFontSize);
     }
 
-    // 형식·경로 글자색이다(타일 형식은 전경색, 목록은 흰색 25% — 견본과 같다).
-    type.Value()->SetColor(
-        ui::ColorRef::FromTheme(tile ? ui::ThemeSlot::Foreground : ui::ThemeSlot::White25));
-    path.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    if (ready && !tile) {
+        ready = ui::EnableEllipsis(*type.Value(), allocator_, shaper, ui::NormalFontSize);
+    }
+
+    if (ready && !tile) {
+        ready = ui::EnableEllipsis(*path.Value(), allocator_, shaper, ui::NormalFontSize,
+                                   ui::TextOverflow::Middle);
+    }
+
+    if (ready && tile) {
+        ready = name->SetWrapping(0, text::TextAlignment::Center);
+    }
+
+    if (ready && tile) {
+        type.Value()->SetClipToBounds(true);
+        ready = type.Value()->SetWrapping(0, text::TextAlignment::Center);
+    }
+
+    // 형식·경로 글자색이다(타일 형식은 전경색, 목록은 흐린 전경색이다).
+    type.Value()->SetColor(tile ? ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground)
+                                : ui::ColorRef{ui::ColorSource::SubduedForeground});
+    path.Value()->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     if (ready) {
         ready = MakePicture();
     }

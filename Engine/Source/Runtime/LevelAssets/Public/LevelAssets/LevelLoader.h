@@ -5,6 +5,7 @@
 #include <Core/Function.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/TypeKey.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelAsset.h>
 #include <World/World.h>
@@ -309,7 +310,8 @@ public:
     // 요청이면 아무것도 하지 않는다. 오류(요청은 그대로 걸려 있다): 빈·다른 loader의 티켓
     // StaleHandle, World 종료 뒤 ShuttingDown, 편입할 수 없는 자리(World::CanAdoptLevelNow)·프레임
     // 실행 중(열린 EngineBlockingSection 밖)·AssetManager callback 안·레벨 준비 중에 부른 hook 안
-    // (ReadCookedLevelData 등) WrongContext.
+    // (ReadCookedLevelData 등) WrongContext. RequestLevel의 요청은 편입까지 하므로 동기 구간
+    // 안에서도 WrongContext다. 프레임 안에서 끝낼 레벨은 RequestPreparedLevel로 건다.
     //
     // 사용 예(플레이어가 이미 들어선 셀을 기다린다):
     //   EngineBlockingSection section(engine, "WorldStreaming.Block");
@@ -484,3 +486,7 @@ private:
 };
 
 } // namespace rocks
+
+// WorldStreaming이 필수 의존으로 적으므로 모듈 사이에 같은 키를 export한다(World/Subsystem.h
+// SubsystemKeyOf). 키가 다르면 의존을 찾지 못해 World 초기화가 실패한다.
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::LevelLoader, ROCKS_LEVELASSETS_API)

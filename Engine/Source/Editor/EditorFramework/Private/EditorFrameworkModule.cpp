@@ -3,6 +3,7 @@
 #include "Home/HomeShell.h"
 #include "Console/ShellConsole.h"
 #include "Projects/RecentProjects.h"
+#include "Rendering/EditorHdrOutput.h"
 #include "Rendering/EditorLaneProcessor.h"
 #include "Rendering/ShellSceneConnection.h"
 #include "Shell/ProjectRebuildWindow.h"
@@ -28,6 +29,11 @@
 #include "Shell/ShellKeyboardShortcuts.h"
 #include "Shell/ShellLayout.h"
 #include "Shell/ShellLevels.h"
+#include "Shell/ShellLightBake.h"
+#include "Shell/ShellLightingMenu.h"
+#include "Shell/ShellLightingPreferences.h"
+#include "Shell/ShellLightingResults.h"
+#include "Shell/ShellLightingSettingsNotice.h"
 #include "Shell/ShellLightingValidity.h"
 #include "Shell/ShellMenuBar.h"
 #include "Shell/ShellMenus.h"
@@ -39,6 +45,7 @@
 #include "Shell/ShellProjectSwitch.h"
 #include "Shell/ShellRelaunch.h"
 #include "Shell/ShellSelfTest.h"
+#include "Shell/ShellSelfTestLighting.h"
 #include "Shell/ShellFolderSaving.h"
 #include "Shell/ShellSaveContent.h"
 #include "Shell/ShellSelfTestProject.h"
@@ -53,6 +60,7 @@
 #include "Shell/ShellToolBar.h"
 #include "Shell/ShellTranslationNotices.h"
 #include "Shell/ShellTryout.h"
+#include "Shell/ShellUnbuiltLighting.h"
 #include "Shell/ShellUnsavedEdits.h"
 #include "Shell/ShellUnsavedEditsView.h"
 #include "Thumbnails/ShellThumbnails.h"
@@ -74,11 +82,15 @@
 #include <Config/ConfigContext.h>
 #include <Core/Time/DateTime.h>
 #include <EditorBackend/Documents/EditorStartupSettings.generated.h>
+#include <EditorBackend/Lighting/LightingBuildUserSettings.generated.h>
+#include <EditorBackend/Lighting/LightingBuildUserSettings.h>
 #include <EditorBackend/ProjectBuild/PlatformProjectBuildProcess.h>
 #include <EditorBackend/ProjectBuild/SdkBuildTool.h>
 #include <EditorBackend/Documents/EditorStartupSettings.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.generated.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.h>
+#include <EditorBackend/Tryout/TryoutPlaySettings.generated.h>
+#include <EditorBackend/Tryout/TryoutPlaySettings.h>
 #include <EditorBackend/SourceCode/SourceCodeAccessSettings.generated.h>
 #include <EditorBackend/SourceCode/SourceCodeAccessSettings.h>
 #include <EditorBackend/WorldEditing/EditorWorldAssetNotices.h>
@@ -338,14 +350,44 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                  .configuration = args.buildConfiguration};
     ShellTryout tryout(allocator, *args.modules, levels, notifications, args.settings,
                        assets.Session().Layout(), &assetSource,
-                       {args.bootTryoutSettings, args.bootTryoutState}, tryoutScripts,
+                       {args.bootTryoutSettings, args.bootTryoutState}, extensions, tryoutScripts,
                        args.previewTextService);
+    // 기능 모듈이 도는 세션에 닿는 길이다. 확장을 놓으면 이것으로 세션을 먼저 끝낸다.
+    extensions.AttachTryout(&tryout);
+    ROCKS_ON_SCOPE_EXIT {
+        extensions.AttachTryout(nullptr);
+    };
     if (auto initialized = tryout.Initialize(shellCommands.PlayWorld(), commands.Bindings());
         !initialized) {
         Log::Error(LogEditorFramework, "The Tryout commands could not be made ({Error})",
                    ErrorCodeName(initialized.Error()));
         return ExitCode(ShellExit::WindowFailed);
     }
+
+    // 조명 굽기와 그 결과·설정이다(Docs/Design/Ignis 14.16.7절). 레벨·Tryout을 빌리므로 그 뒤에,
+    // 가리키는 나가기 물음·패널·메뉴·창 집합보다 먼저 만든다. 굽는 중에 셸이 끝나면 소멸이 굽기를
+    // 멈춘다. 사람 없는 실행은 사용자 설정 파일을 쓰지 않는다(STD36).
+    ShellLightingPreferences lightingPreferences(
+        allocator, args.settings, headless ? nullptr : &platform::PhysicalFileSystem());
+    ShellLightingResults lightingResults(allocator, levels.Session(), assets.Session(), kinds);
+    ShellLightBake lightBake(allocator, {.modules = args.modules,
+                                         .types = &assets.Types(),
+                                         .assets = &assets.Session(),
+                                         .levels = &levels.Session(),
+                                         .tryout = &tryout,
+                                         .preferences = &lightingPreferences,
+                                         .results = &lightingResults,
+                                         .notifications = &notifications,
+                                         .settings = args.settings});
+    ShellUnbuiltLighting unbuiltLighting(allocator, levels.Session(), tryout, lightBake,
+                                         lightingPreferences);
+    ShellLightingSettingsNotice lightingSettingsNotice(allocator, levels.Session(), shaper.Value());
+    ShellLightBake* shellLightBake = &lightBake;
+    levels.SetCloseBlocker(Delegate<bool()>::CreateLambda(
+        [shellLightBake]() noexcept { return shellLightBake->WarnIfBuilding(); }));
+    ROCKS_ON_SCOPE_EXIT {
+        levels.SetCloseBlocker({});
+    };
 
     // 종류 조회의 부모 사슬은 셸 타입 세션으로 걷는다(33장 STD147 — 에셋 재료보다 먼저 뗀다).
     // 편집기 없는 엔진 형식의 기본 종류도 등록한다(STD148). 실패하면 그 형식들은 일반 아이콘과
@@ -431,6 +473,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 편집이 시작되지 않았으면 에셋 패키지를 묻지 않는다(열린 에셋 문서가 없다).
     ShellSaveContent saveContent(allocator, assetEditing, shaper.Value());
     ShellExitPrompts exits(levels, assetEditing.IsStarted() ? &saveContent : nullptr);
+    exits.SetLeaveBlocker(Delegate<bool()>::CreateLambda(
+        [shellLightBake]() noexcept { return shellLightBake->WarnIfBuilding(); }));
     // 폴더 Save All 서비스다(36장 36.3절 13 — 패널 등록부보다 먼저 만들어 나중에 부순다).
     ShellFolderSaving folderSaving(allocator, assetEditing.IsStarted() ? &saveContent : nullptr,
                                    levels.Session(),
@@ -539,6 +583,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .commands = &commands,
                                        .mainFrameCommands = levels.MainFrameCommandList(),
                                        .tryout = &tryout,
+                                       .lighting = &unbuiltLighting,
                                        .notifications = &notifications,
                                        .assetBrowsing = &assetBrowsing,
                                        .saving = &folderSaving,
@@ -559,6 +604,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                    {.worlds = &previewWorlds,
                                     .scenes = &scenes,
                                     .textures = &textures,
+                                    .renderer = &renderer,
                                     .commands = &commands,
                                     .menus = &menus,
                                     .settings = args.settings});
@@ -688,12 +734,29 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     }
 
     progress.SetFailureMessageLogFinder(ShellProgress::FailureMessageLogFinder::CreateLambda(
-        [&sparksSave](ProgressTaskId task) noexcept {
+        [&sparksSave, shellLightBake](ProgressTaskId task) noexcept {
+            if (shellLightBake->FailedTask() == task) {
+                return LightingResultsLogId;
+            }
+
             return sparksSave.FailedWithDiagnostics(task) ? SparksMessageLogId : StringView();
         }));
     ROCKS_ON_SCOPE_EXIT {
         progress.SetFailureMessageLogFinder({});
         (void)messageLogs.Unregister(SparksMessageLogId);
+    };
+
+    // 조명 굽기 결과 listing이다(Docs/Design/Ignis 14.16.7절 — UE Lighting Results).
+    if (auto registered = messageLogs.Register(
+            LightingResultsLogId, ShellLightingResults::DisplayName(), lightingResults);
+        !registered) {
+        Log::Error(LogEditorFramework, "The lighting results could not be registered ({Error})",
+                   ErrorCodeName(registered.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        (void)messageLogs.Unregister(LightingResultsLogId);
     };
 
     // Play가 감시가 아는 소스 상태를 쓴다(b-D8). 저장 compile보다 Tryout이 오래 살므로 먼저 뗀다.
@@ -756,6 +819,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // Build 메뉴의 조명 항목이다(Docs/Design/Ignis 14.16.7절).
+    ShellLightingMenu lightingMenu(menus, lightBake, lightingPreferences);
+    if (auto registered = lightingMenu.Register(); !registered) {
+        Log::Error(LogEditorFramework, "The lighting menu could not be registered ({Error})",
+                   ErrorCodeName(registered.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
     // 에셋 편집기 공통 메뉴다(MaterialEditor 5.7절 세부 5 — Window·Tools·Help가 주 창 메뉴를
     // 부모로 둔다).
     if (auto registered = assetEditors.RegisterMenus(); !registered) {
@@ -783,6 +854,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         const ShellTryout* tryout;
         const ShellAssetSource* assetSource;
         const ShellLightingValidity* lightingValidity;
+        const ShellLightBake* lightBake;
+        const ShellUnbuiltLighting* unbuiltLighting;
         const ShellSceneConnection* sceneConnection;
         const SourceCodeAccess* sourceCode;
         const ShellUnsavedEdits* unsavedEdits;
@@ -796,6 +869,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                         .tryout = &tryout,
                                         .assetSource = &assetSource,
                                         .lightingValidity = &lightingValidity,
+                                        .lightBake = &lightBake,
+                                        .unbuiltLighting = &unbuiltLighting,
                                         .sceneConnection = &sceneConnection,
                                         .sourceCode = &sourceCode,
                                         .unsavedEdits = &unsavedEdits,
@@ -861,12 +936,15 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         // 에셋 로드·업로드·연결 준비도 프레임이 거둔다(Rocks Strata 37.13절 4). Visual Studio 대기
         // 열기도 프레임이 와야 다시 해 본다(ScriptRuntime 36장 32.125절 d2-D4). 편집 World의 남은
         // 프레임 끝 갱신도 프레임이 한다(37.14절 4b STD232). 조명 유효성이 읽을 에셋도 프레임이
-        // 정한 수만큼 읽는다(Ignis 14.9.10절).
+        // 정한 수만큼 읽는다(Ignis 14.9.10절). 조명 굽기와 다시 구울 물체 세기도 프레임이
+        // 잇는다(Ignis 14.16.7절).
         return progressPending || background->tryout->NeedsFrames() ||
                background->unsavedEdits->HasPendingWork() ||
                background->thumbnails->HasPendingWork() ||
                background->assetSource->HasPendingWork() ||
                background->lightingValidity->HasPendingWork() ||
+               background->lightBake->IsBuilding() ||
+               background->unbuiltLighting->HasPendingWork() ||
                background->sceneConnection->HasPendingWork() ||
                background->levels->Session().HasPendingWorldFrame() ||
                background->sourceCode->HasPendingOpen() ||
@@ -884,6 +962,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ShellUnsavedEdits* unsavedEdits;
         ShellAssetSource* assetSource;
         ShellLightingValidity* lightingValidity;
+        ShellLightBake* lightBake;
+        ShellUnbuiltLighting* unbuiltLighting;
+        ShellLightingSettingsNotice* lightingSettingsNotice;
         ShellSceneConnection* sceneConnection;
         ShellTryout* tryout;
         ShellProgress* progress;
@@ -908,6 +989,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     FrameTargets frameTargets{.unsavedEdits = &unsavedEdits,
                               .assetSource = &assetSource,
                               .lightingValidity = &lightingValidity,
+                              .lightBake = &lightBake,
+                              .unbuiltLighting = &unbuiltLighting,
+                              .lightingSettingsNotice = &lightingSettingsNotice,
                               .sceneConnection = &sceneConnection,
                               .tryout = &tryout,
                               .progress = &progress,
@@ -934,6 +1018,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         Log::SetFrame(++frame->shellFrame);
         // 저장하지 않은 에셋 변경을 소스에 넘긴다(50.3절 — 같은 프레임의 소스 Tick이 쿠킹한다).
         frame->unsavedEdits->Tick();
+        UpdateEditorHdrOutput(frame->windows->Renderer());
         // 소스 준비를 Tryout 프레임 앞에서 거둔다(39.3절 4 — Tryout Engine이 같은 프레임에 받는다).
         frame->assetSource->Tick();
         // 달라진 메시·조명 자료를 다시 읽는다(Ignis 14.9.10절 — 등록부 갱신은 그리기 앞이다).
@@ -966,6 +1051,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         }
 
         frame->tryout->Tick();
+        // 조명 굽기를 잇고 앞 프레임까지 센 다시 구울 물체 수를 알린다(Ignis 14.16.7절). Tryout
+        // 뒤라 이 프레임에 시작한 Tryout을 안다.
+        frame->lightBake->Tick();
+        frame->unbuiltLighting->Tick();
+        frame->lightingSettingsNotice->Tick();
         // 기능 모듈의 프레임 일이다(사운드 미리듣기 등 — Docs/Design/AudioSystem 3.60.5절).
         frame->extensions->TickFrameExtensions();
         frame->progress->SyncWindow();
@@ -1003,27 +1093,42 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 갱신의 메시 로드 통지가 이번 장면에 실린다. 그 사이에 구운 조명이 아직 맞는지 다시 물어, 고친
     // 광원이 닿는 물체가 같은 프레임에 라이트맵을 놓는다(Ignis 14.9.10절).
     // 편집 World 시계는 hook 사이의 실제 시간만큼 흐른다(37.18절 STD278 — UE LEVELTICK_TimeOnly).
+    // 다시 구울 물체는 유효성을 물은 바로 뒤에 센다(Ignis 14.16.7절).
     // 첫 hook은 0이고, 긴 멈춤 뒤의 큰 값은 World 게임 프레임 시간 최대가 view delta를 자른다.
-    ShellSceneRendering* sceneRendering = &scenes;
-    EditorLevelSession* levelSession = &levels.Session();
-    ShellLightingValidity* bakedLighting = &lightingValidity;
-    // 열린 에셋 미리보기 World도 같은 자리에서 갱신한다(48장 48.4절 2).
-    ShellPreviewWorlds* previews = &previewWorlds;
-    // 텍스처 미리보기는 장면 프레임 다음이다(TextureEditor 7.2절).
-    ShellTexturePreview* texturePreview = &textures;
-    windows.SetPreDrawUpdate(
-        Delegate<void()>::CreateLambda([sceneRendering, levelSession, bakedLighting, previews,
-                                        texturePreview, lastFrame = uint64{0}]() mutable noexcept {
-            const uint64 now = platform::MonotonicNanoseconds();
-            const double frameSeconds =
-                lastFrame == 0 ? 0.0 : static_cast<double>(now - lastFrame) * NanosecondsToSeconds;
-            lastFrame = now;
-            levelSession->UpdateWorldFrame(frameSeconds);
-            bakedLighting->UpdateWorld(levelSession->GetWorld());
-            previews->UpdateFrames(frameSeconds);
-            sceneRendering->Frame();
-            texturePreview->Frame();
-        }));
+    // 갱신 대상이다(포인터가 많아 delegate 안에 직접 담지 않는다 — 이 함수가 끝날 때까지 산다).
+    struct PreDrawTargets {
+        ShellSceneRendering* sceneRendering;
+        EditorLevelSession* levelSession;
+        ShellLightingValidity* lightingValidity;
+        ShellUnbuiltLighting* unbuiltLighting;
+        // 열린 에셋 미리보기 World도 같은 자리에서 갱신한다(48장 48.4절 2).
+        ShellPreviewWorlds* previewWorlds;
+        // 텍스처 미리보기는 장면 프레임 다음이다(TextureEditor 7.2절).
+        ShellTexturePreview* texturePreview;
+        // 앞 hook의 시각이다(ns, 0 = 아직 없음).
+        uint64 lastFrame = 0;
+    };
+    PreDrawTargets preDrawTargets{.sceneRendering = &scenes,
+                                  .levelSession = &levels.Session(),
+                                  .lightingValidity = &lightingValidity,
+                                  .unbuiltLighting = &unbuiltLighting,
+                                  .previewWorlds = &previewWorlds,
+                                  .texturePreview = &textures};
+    PreDrawTargets* preDraw = &preDrawTargets;
+    windows.SetPreDrawUpdate(Delegate<void()>::CreateLambda([preDraw]() noexcept {
+        const uint64 now = platform::MonotonicNanoseconds();
+        const double frameSeconds =
+            preDraw->lastFrame == 0
+                ? 0.0
+                : static_cast<double>(now - preDraw->lastFrame) * NanosecondsToSeconds;
+        preDraw->lastFrame = now;
+        preDraw->levelSession->UpdateWorldFrame(frameSeconds);
+        preDraw->lightingValidity->UpdateWorld(preDraw->levelSession->GetWorld());
+        preDraw->unbuiltLighting->Update(preDraw->lightingValidity->Provider());
+        preDraw->previewWorlds->UpdateFrames(frameSeconds);
+        preDraw->sceneRendering->Frame();
+        preDraw->texturePreview->Frame();
+    }));
     ROCKS_ON_SCOPE_EXIT {
         progress.DetachWindows();
     };
@@ -1180,6 +1285,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         sparksRetire.DetachWindow();
     };
+    lightingSettingsNotice.AttachWindow(content.Value().root);
+    ROCKS_ON_SCOPE_EXIT {
+        lightingSettingsNotice.DetachWindow();
+    };
     exits.AttachWindow(*primary.Value());
     ROCKS_ON_SCOPE_EXIT {
         exits.DetachWindow();
@@ -1265,6 +1374,17 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         rebuildWindow->Attach(*content.Value().root, *primary.Value(),
                               content.Value().statusText.Get());
     }
+
+    // 조명 결과에서 레벨 설정 때문에 난 줄은 World Settings 창을 연다(Docs/Design/Ignis 14.16.7절).
+    lightingResults.SetWorldSettingsOpener(Delegate<void()>::CreateLambda([&panels]() noexcept {
+        if (auto opened = panels.Open(ShellWorldSettingsPanelId); !opened) {
+            Log::Warning(LogEditorFramework, "World Settings could not be opened ({Error})",
+                         ErrorCodeName(opened.Error()));
+        }
+    }));
+    ROCKS_ON_SCOPE_EXIT {
+        lightingResults.SetWorldSettingsOpener({});
+    };
 
     // 주 창 알림 목록을 달고 셸 알림 서비스에 붙인다(27장 STD92·STD94 — Show Log는 Output Log
     // 패널을 연다). 등록부보다 먼저 뗀다.
@@ -1471,7 +1591,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             projectsWindow, args.settings, autosave.Get(), args.selfTestType, scratchProject,
             shaper.Value(), kinds, assetEditing.IsStarted() ? &assetEditors : nullptr, drawers,
             toolBar, statusToolBar, exits, assetEditing.IsStarted() ? &saveContent : nullptr,
-            sparksDictionary, tryout, assetSource, *args.modules, scenes);
+            sparksDictionary, tryout, assetSource, *args.modules, scenes,
+            {.menus = &menus,
+             .bake = &lightBake,
+             .results = &lightingResults,
+             .unbuilt = &unbuiltLighting});
     }
 
     if (args.snapshot) {
@@ -1701,7 +1825,18 @@ int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
     // Thread lane의 Start는 OnLaneStart를 기다리지 않는다. lane 작업은 차례대로 돌므로 마커 하나를
     // 기다리면 시작 작업이 끝나 있다 — 처리기(UI·장면 렌더러)가 열리지 않았으면 지금 끝낸다(37.10절
     // 1 — 장면 없이 UI만으로 열지 않는다, 원인은 처리기가 Error로 남겼다).
-    const Result<void> flushed = renderer.Flush();
+    // 셰이더 캐시가 빈 첫 실행은 엔진 셰이더를 모두 컴파일하느라 lane 대기 진단 상한을 넘길 수
+    // 있다. 상한을 넘긴 대기는 실패로 보지 않고 시작 작업이 끝날 때까지 다시 기다린다(37.10절 1).
+    uint64 hangReports = lane.Stats().hangReports;
+    Result<void> flushed = renderer.Flush();
+    while (!flushed && lane.Stats().hangReports != hangReports) {
+        hangReports = lane.Stats().hangReports;
+        Log::Warning(LogEditorFramework,
+                     "The render lane is still starting (engine shaders may be compiling for the "
+                     "first time); waiting for it to finish");
+        flushed = renderer.Flush();
+    }
+
     EnterStartupStage(args, ShellStartupStage::FirstFrame);
     if (!flushed || !lane.IsReady()) {
         const ErrorCode error = !flushed ? flushed.Error() : lane.Failure();
@@ -1778,6 +1913,21 @@ Result<void> EditorFrameworkModule::RegisterSettings(config::ConfigContext& cont
 
     // 소스 열기 편집기(ScriptRuntime 32.122절 d1-D1)다.
     if (auto registered = context.RegisterSettings<SourceCodeAccessSettings>(); !registered) {
+        return registered;
+    }
+
+    // 조명 굽기의 품질·알림(Docs/Design/Ignis 14.16.7절)이다.
+    if (auto registered = context.RegisterSettings<LightingBuildUserSettings>(); !registered) {
+        return registered;
+    }
+
+    // Tryout(콘솔 이름 tryout.*)이다.
+    if (auto region = context.RegisterConsoleRegion(TryoutSettingRegion);
+        !region && region.Error() != ErrorCode::AlreadyExists) {
+        return region;
+    }
+
+    if (auto registered = context.RegisterSettings<TryoutPlaySettings>(); !registered) {
         return registered;
     }
 

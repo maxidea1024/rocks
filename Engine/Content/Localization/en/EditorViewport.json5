@@ -8,9 +8,6 @@
     "AssetEditor.Preview.Preparing": {
       "source": "Preparing preview..."
     },
-    "AssetEditor.Preview.Unavailable": {
-      "source": "The preview is not available"
-    },
     "EditorViewport.Commands.Back": {
       "source": "Back"
     },
@@ -146,6 +143,12 @@
     "EditorViewport.Commands.ToggleGridToolTip": {
       "source": "Show Grid"
     },
+    "EditorViewport.Commands.ToggleInGameExposure": {
+      "source": "Game Settings"
+    },
+    "EditorViewport.Commands.ToggleInGameExposureToolTip": {
+      "source": "If enabled, uses game settings"
+    },
     "EditorViewport.Commands.ToggleRealTime": {
       "source": "Realtime"
     },
@@ -176,6 +179,39 @@
     "EditorViewport.Commands.WireframeModeToolTip": {
       "source": "Renders the scene in wireframe"
     },
+    "EditorViewport.PreviewSettings.Add": {
+      "source": "Add Profile"
+    },
+    "EditorViewport.PreviewSettings.AddToolTip": {
+      "source": "Adds a new profile."
+    },
+    "EditorViewport.PreviewSettings.Clone": {
+      "source": "Clone Profile"
+    },
+    "EditorViewport.PreviewSettings.CloneToolTip": {
+      "source": "Clones this profile into a new profile."
+    },
+    "EditorViewport.PreviewSettings.Empty": {
+      "source": "Add a profile to change the preview scene."
+    },
+    "EditorViewport.PreviewSettings.ProfileToolTip": {
+      "source": "Allows for switching between scene environment and lighting profiles."
+    },
+    "EditorViewport.PreviewSettings.Remove": {
+      "source": "Remove Profile"
+    },
+    "EditorViewport.PreviewSettings.RemoveConfirm": {
+      "source": "Do you want to remove this profile ?\n{Profile}"
+    },
+    "EditorViewport.PreviewSettings.RemoveToolTip": {
+      "source": "Removes the currently selected profile."
+    },
+    "EditorViewport.PreviewSettings.Unavailable": {
+      "source": "Preview scene settings are not available in this run"
+    },
+    "EditorViewport.PreviewSettings.Unnamed": {
+      "source": "Profile {Number}"
+    },
     "EditorViewport.Toolbar.CameraSpeed": {
       "source": "Camera Speed"
     },
@@ -185,8 +221,17 @@
     "EditorViewport.Toolbar.CommonShowFlagsHeading": {
       "source": "Common Show Flags"
     },
+    "EditorViewport.Toolbar.ExposureHeading": {
+      "source": "Exposure"
+    },
     "EditorViewport.Toolbar.FieldOfView": {
       "source": "Field of View"
+    },
+    "EditorViewport.Toolbar.FixedEV100": {
+      "source": "EV100"
+    },
+    "EditorViewport.Toolbar.FixedEV100ToolTip": {
+      "source": "Sets the exposure value of the camera using the specified EV100. Exposure = 1 / (1.2 * 2^EV100)"
     },
     "EditorViewport.Toolbar.MouseScrollCameraSpeed": {
       "source": "Mouse Scroll Camera Speed"

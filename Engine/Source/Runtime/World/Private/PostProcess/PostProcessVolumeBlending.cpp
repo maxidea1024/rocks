@@ -2,6 +2,7 @@
 #include <Core/Math/MathUtility.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/PostProcess/PostProcessAssets.generated.h>
 #include <World/PostProcess/PostProcessBlending.h>
 #include <World/PostProcess/PostProcessComponent.generated.h>
 #include <World/PostProcess/PostProcessComponent.h>
@@ -17,8 +18,6 @@ namespace {
 
 // 0으로 나누기를 피하는 최소 혼합 거리(cm)다(UE DoPostProcessVolume "BlendRadius >= 1").
 constexpr float PostProcessMinimumBlendRadius = 1.0f;
-// Actor 하나의 컴포넌트를 한 번에 읽는 칸 수다(넘으면 Array로 다시 읽는다).
-constexpr usize PostProcessComponentBatch = 16;
 
 struct PostProcessVolumeEntry {
     ObjectHandle handle;
@@ -118,76 +117,72 @@ float PostProcessVolumeWeight(const PostProcessVolumeProperties& properties,
     return weight;
 }
 
+Result<void> CollectPostProcessLayers(World& world, const Vec3d& viewLocation,
+                                      Array<PostProcessLayer>& layers) noexcept {
+    layers.Clear();
+    if (!viewLocation.IsFinite()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Array<PostProcessVolumeEntry> entries(layers.GetAllocator());
+    for (const ObjectHandle source : world.PostProcessSources()) {
+        if (auto inserted = InsertVolume(world, source, entries); !inserted) {
+            return inserted;
+        }
+    }
+
+    if (auto reserved = layers.TryReserve(entries.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const PostProcessVolumeEntry& entry : entries) {
+        // UE DoPostProcessVolume: bounded면 sphereRadius 0으로 거리를 잰다.
+        auto encompass = world.With<PostProcessComponent>(
+            entry.handle, [&](PostProcessComponent& volume) noexcept {
+                return entry.properties.unbound ? PostProcessEncompass{true, 0.0}
+                                                : volume.EncompassesPoint(viewLocation);
+            });
+        const float weight =
+            encompass ? PostProcessVolumeWeight(entry.properties, encompass.Value()) : 0.0f;
+        if (weight > 0.0f) {
+            if (auto pushed = layers.TryPushBack(PostProcessLayer{entry.handle, weight}); !pushed) {
+                layers.Clear();
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void BlendPostProcessLayers(World& world, Span<const PostProcessLayer> layers,
+                            PostProcessSettings& settings) noexcept {
+    // 표지 합(28.4절): view 연결이 층이 건드린 필드만 옮긴다.
+    const auto blend = [&settings](const PostProcessSettings& source, float weight) noexcept {
+        OverridePostProcessSettings(settings, source, weight);
+        MergePostProcessOverrides(settings, source);
+    };
+    for (const PostProcessLayer& layer : layers) {
+        if (layer.settings != nullptr) {
+            blend(*layer.settings, layer.weight);
+            continue;
+        }
+
+        (void)world.With<PostProcessComponent>(
+            layer.source,
+            [&](PostProcessComponent& volume) noexcept { blend(volume.Settings(), layer.weight); });
+    }
+}
+
 Result<uint32> BlendPostProcessVolumes(World& world, Allocator& scratch, const Vec3d& viewLocation,
                                        PostProcessSettings& settings) noexcept {
-    if (!viewLocation.IsFinite()) {
-        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    Array<PostProcessLayer> layers(scratch);
+    if (auto collected = CollectPostProcessLayers(world, viewLocation, layers); !collected) {
+        return Result<uint32>::Failure(collected.Error());
     }
 
-    Array<PostProcessVolumeEntry> entries(scratch);
-    Array<ObjectHandle> overflow(scratch);
-    ErrorCode failure = ErrorCode::None;
-    world.ForEachActor([&](ObjectHandle actor) noexcept {
-        if (failure != ErrorCode::None) {
-            return;
-        }
-
-        ObjectHandle batch[PostProcessComponentBatch];
-        auto count =
-            world.GetComponents(actor, Span<ObjectHandle>(batch, PostProcessComponentBatch));
-        if (!count) {
-            return;
-        }
-
-        const ObjectHandle* components = batch;
-        usize componentCount = count.Value();
-        if (componentCount > PostProcessComponentBatch) {
-            if (auto resized = overflow.TryResize(componentCount); !resized) {
-                failure = resized.Error();
-                return;
-            }
-
-            auto again = world.GetComponents(actor, overflow.View());
-            if (!again) {
-                return;
-            }
-
-            components = overflow.Data();
-            componentCount = again.Value() < overflow.Size() ? again.Value() : overflow.Size();
-        }
-
-        for (usize index = 0; index < componentCount; ++index) {
-            if (auto inserted = InsertVolume(world, components[index], entries); !inserted) {
-                failure = inserted.Error();
-                return;
-            }
-        }
-    });
-
-    if (failure != ErrorCode::None) {
-        return Result<uint32>::Failure(failure);
-    }
-
-    uint32 applied = 0;
-    for (usize index = 0; index < entries.Size(); ++index) {
-        const PostProcessVolumeEntry& entry = entries[index];
-        (void)world.With<PostProcessComponent>(
-            entry.handle, [&](PostProcessComponent& volume) noexcept {
-                // UE DoPostProcessVolume: bounded면 sphereRadius 0으로 거리를 잰다.
-                const PostProcessEncompass encompass = entry.properties.unbound
-                                                           ? PostProcessEncompass{true, 0.0}
-                                                           : volume.EncompassesPoint(viewLocation);
-                const float weight = PostProcessVolumeWeight(entry.properties, encompass);
-                if (weight > 0.0f) {
-                    OverridePostProcessSettings(settings, volume.Settings(), weight);
-                    // 표지 합(28.4절): view 연결이 볼륨이 건드린 필드만 옮긴다.
-                    MergePostProcessOverrides(settings, volume.Settings());
-                    ++applied;
-                }
-            });
-    }
-
-    return Result<uint32>::Success(applied);
+    BlendPostProcessLayers(world, layers.View(), settings);
+    return Result<uint32>::Success(static_cast<uint32>(layers.Size()));
 }
 
 } // namespace rocks

@@ -240,8 +240,11 @@ Result<void> ValidatePrefabComposition(Allocator& allocator, const PrefabComposi
             return fail(CompositionFailure::DuplicateNode);
         }
 
-        // 파생 틀은 정규형이어야 한다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O2).
+        // 파생 틀은 정규형이어야 한다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O2). 구운
+        // 레벨 인스턴스 Guid는 레벨 쿠커가 레벨 배치에만 적는다(Docs/Design/WorldStreaming 3.8절
+        // 9).
         if (nested.prefab.asset.IsNull() || !nested.transform.IsValid() ||
+            nested.levelInstanceGuid != Guid{} ||
             !IsCanonicalPrefabEntityFrame(nested.instanceGuid, nested.entityFrame.View())) {
             return fail(CompositionFailure::Malformed);
         }

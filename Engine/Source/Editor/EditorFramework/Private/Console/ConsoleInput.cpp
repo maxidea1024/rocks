@@ -66,7 +66,12 @@ Result<void> ConsoleInput::Initialize(InitArgs&& args) noexcept {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    Result<void> built = BuildCombo(args.spacing);
+    // Frame 기본 붓은 흰 바탕이다. 상태 표시줄 바탕이 비치게 비운다.
+    Result<void> built = SetStyleBrush(ui::StyleBrush::None());
+    if (built) {
+        built = BuildCombo(args.spacing);
+    }
+
     if (built) {
         built = BuildInput();
     }

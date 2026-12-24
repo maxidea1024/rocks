@@ -94,6 +94,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Actor::savesWithWorld_",
+      "id": "d5cfb6e405714bc3b6833a7138572106",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Actor::spatiallyLoaded_",
       "id": "6ca137fd2e9f41b5b92257b400b53be0",
       "aliases": [],
@@ -201,6 +208,27 @@
       "kind": "field",
       "name": "rocks::CameraComponent::orthoWidth_",
       "id": "004a0d0f326e4946829a1a67aafce3f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraComponent::postProcessAssets_",
+      "id": "6746bbc024ff4b7fb1d2459830300add",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraComponent::postProcessBlendWeight_",
+      "id": "ad2adf1818234c87b57e70429a3ec4e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraComponent::postProcessSettings_",
+      "id": "376785fff73e48249468b2905bf08a93",
       "aliases": [],
       "retired": false
     },
@@ -2579,6 +2607,209 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessAssets::ambientCubemap",
+      "id": "19b6ad6dd7b7401d87b28838d54f0409",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::ambientCubemapIntensity",
+      "id": "91cb4ad8b6954179bd620be6b77508c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::ambientCubemapTint",
+      "id": "9ec7ea60473f48d7a8e0b6148ecef521",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::autoExposureBiasCurve",
+      "id": "d1b2a9e9f833489ca8395e73ffe84a09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::autoExposureMeterMask",
+      "id": "2cba85ab636648c8a788e2940abec93b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::bloomConvolutionTexture",
+      "id": "062dcaefe2af4a13998ff564c36fe8d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::bloomDirtMask",
+      "id": "bf052e149abe400a8bd9a08bf7fc106d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::colorGradingIntensity",
+      "id": "dbb206d6f7674454b9fe413d1e7122e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::colorGradingLut",
+      "id": "890060f2950a4c3c920686d462f74535",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::filmGrainTexture",
+      "id": "bfc581e28acd4ed99c225924d5325be3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::lensFlareBokehShape",
+      "id": "fe6ee46454c448698425bda776d748c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::localExposureHighlightContrastCurve",
+      "id": "038b5c5c2272477fbc885bff1ae4ce75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::localExposureShadowContrastCurve",
+      "id": "d70c0d7b51814407847f6c25a8520d8f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideAmbientCubemapIntensity",
+      "id": "34ea33a864e340acabd9a030c553a469",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideAmbientCubemapTint",
+      "id": "00be80ca8b8f48e988dd3402288c0e57",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideAutoExposureBiasCurve",
+      "id": "a2d4be285e164d4bbf93fbae2c7e8422",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideAutoExposureMeterMask",
+      "id": "99198227b8834e0d80d77bbbcc4e5092",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideBloomConvolutionTexture",
+      "id": "785d534bf10c47b9b400c39def66a3a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideBloomDirtMask",
+      "id": "85b2a582c41e4fd5856a3bddcfe2ed3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideColorGradingIntensity",
+      "id": "120e5cd0673f4462877a97e2c0ac7ace",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideColorGradingLut",
+      "id": "8dd6e64b95ea436c8877879fc61c6847",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideFilmGrainTexture",
+      "id": "2d3fa4cfc2004a52b6c91b6877f75aeb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideLensFlareBokehShape",
+      "id": "270a8f540d104b7289cd7351f84ed2a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideLocalExposureHighlightContrastCurve",
+      "id": "bbfce720035d48ceb0c4060dabb46815",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideLocalExposureShadowContrastCurve",
+      "id": "98cec89297284690b3538bbe31ee2346",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::overrideVignetteTexture",
+      "id": "87c7fa9581f94dbfafa9f16e563f3534",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::vignetteTexture",
+      "id": "619c43db2df6400881e229a3cc2fbf3f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessAssets::weightedBlendables",
+      "id": "a291140b55b243a89953c5de9e92d5f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessComponent::assets_",
+      "id": "319c501d85474de2bf79c918d5552a0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessComponent::blendRadius_",
       "id": "cc4437916a65464191fdb9baa44ff9d5",
       "aliases": [],
@@ -2621,6 +2852,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessMatteBoxFlag::length",
+      "id": "3d1f6421c71e4e34b532507193da9f88",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessMatteBoxFlag::pitch",
+      "id": "7f5787005c9a492b89005ea0e48b1996",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessMatteBoxFlag::roll",
+      "id": "6b616df908514108b916fe42a0932107",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::ambientOcclusionBias",
+      "id": "428cd65540ba465c9860737132f7c17b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::ambientOcclusionFadeDistance",
+      "id": "6125c0c4d0534557be01d644501a39fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::ambientOcclusionFadeRadius",
+      "id": "a19d08ff57574219be8b956d84186052",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::ambientOcclusionIntensity",
       "id": "d222677ce6004f46be99ccc8ae1d7773",
       "aliases": [],
@@ -2628,8 +2901,57 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::ambientOcclusionMipBlend",
+      "id": "2db59d7ebbd04a349d7ea5f32ae978e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::ambientOcclusionMipScale",
+      "id": "0828244450bc4a2f9008322e511918b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::ambientOcclusionMipThreshold",
+      "id": "3a4546ff57284054970dd449f9f8678f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::ambientOcclusionPower",
+      "id": "50bcb93813314c23b7141f29ed05cfc2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::ambientOcclusionQuality",
+      "id": "63ab8c7e280f47da9d18db2ee57cd263",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::ambientOcclusionRadius",
       "id": "5add7b9136774375ad415203707d920e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::ambientOcclusionRadiusInWorldSpace",
+      "id": "e176126f76f9451eb762db25a538821a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::ambientOcclusionTemporalBlendWeight",
+      "id": "843f8b3752fe44c299b4c84f497bf0f3",
       "aliases": [],
       "retired": false
     },
@@ -2698,6 +3020,146 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::bloom1Size",
+      "id": "80c61784d86043d39f3b1fe8b851e679",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::bloom1Tint",
+      "id": "8f8b0a81d5534602b713f8d8f744dae9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::bloom2Size",
+      "id": "a5cc0d1ad23744a0973eaee6733d053a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::bloom2Tint",
+      "id": "346b2ce632a54fd380b8748f868ca153",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::bloom3Size",
+      "id": "cbc42a22b5c04567b9a20102527b7722",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::bloom3Tint",
+      "id": "e2c815d74b5b4dc8a0d38f64d8b8c1c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::bloom4Size",
+      "id": "747cf6b6887b4817a89d11dbb26f98f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::bloom4Tint",
+      "id": "9e56d3dd032647958f72a77c661330a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::bloom5Size",
+      "id": "b58164a4d7224e9aa544b656b017f308",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::bloom5Tint",
+      "id": "7e47b1ab9de64eefb007ce5a58a1265b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::bloom6Size",
+      "id": "c7e69af8fa384a36b7cdeb728cffe2dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::bloom6Tint",
+      "id": "5479ffffbbe94d23bee140a19d18c186",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::bloomConvolutionBufferScale",
+      "id": "2b0af26743b34dd58bc33800b2672c87",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::bloomConvolutionIntensity",
+      "id": "350b7b5f4a674045baee05b65925f671",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::bloomConvolutionPreFilterMax",
+      "id": "3c29a8e07bdd40179ab0013e377a8587",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::bloomConvolutionPreFilterMin",
+      "id": "5bb719aa7873438a98ba48478fcbac45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::bloomConvolutionPreFilterMultiplier",
+      "id": "d2ad79cc90c9402a9b4e9a9028eb25bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::bloomConvolutionScatterDispersion",
+      "id": "3f6972fb97454874b929a362689d8952",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::bloomConvolutionSize",
+      "id": "5cb88f0f76bc4b11bb8d7b88e18c368b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::bloomGaussianIntensity",
+      "id": "660585a2a09340bf9aa77b790fbac9f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::bloomIntensity",
       "id": "12f9445c145f4d89afc0f4e443c869dd",
       "aliases": [],
@@ -2726,6 +3188,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::blueCorrection",
+      "id": "f20ee258cf0c4cd09f9d133cee2e39da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::cameraIso",
       "id": "f7fff317a9124378bea881d57a912ada",
       "aliases": [],
@@ -2740,8 +3209,57 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::chromaticAberrationStartOffset",
+      "id": "a9c1f4bbfff847178943f4915083dcfb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::colorContrast",
       "id": "54befdd0f2ae43f4a7e940438eb3f015",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::colorContrastHighlights",
+      "id": "1cf6702e9ff64fceb418b2df379fedd4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::colorContrastMidtones",
+      "id": "62f9fc0f443f45c49eececb6177da650",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::colorContrastShadows",
+      "id": "1fe8520b1e9f4172944a3ca92b00fe12",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::colorCorrectionHighlightsMax",
+      "id": "d1b2a8f5bd804642a8392dfcaf63a2b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::colorCorrectionHighlightsMin",
+      "id": "cf836f59b8b74fca8fad52c64e2fa20c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::colorCorrectionShadowsMax",
+      "id": "9dd502fcf96248b9a1d482b77e6393ee",
       "aliases": [],
       "retired": false
     },
@@ -2754,8 +3272,50 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::colorGainHighlights",
+      "id": "8251343443ad4aafa14a0e0caa9b8f5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::colorGainMidtones",
+      "id": "066e9500121b42d791bcf5768c266005",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::colorGainShadows",
+      "id": "2ab027f78e3849cea6ef30fdcef5b73d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::colorGamma",
       "id": "b6c8c44641994c58b2556eb188881a65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::colorGammaHighlights",
+      "id": "02400ed63bb14931a5b4252fc099c527",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::colorGammaMidtones",
+      "id": "1e3e6f4c488d451e81b20a9c8ec9cb30",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::colorGammaShadows",
+      "id": "103c00c3ad294987ae7820782a3670e0",
       "aliases": [],
       "retired": false
     },
@@ -2768,8 +3328,113 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::colorOffsetHighlights",
+      "id": "87dda2c8b54445f3b6143f6696ea46b9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::colorOffsetMidtones",
+      "id": "024c4b133a87498b9bac5b4785820cf4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::colorOffsetShadows",
+      "id": "9bbc3b0a34da4d6189f3d4b14c947e81",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::colorSaturation",
       "id": "58793ddb9ad3492180e1accc7c41b4cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::colorSaturationHighlights",
+      "id": "c4bbcaf5dcc14354938e0bd4c658ae70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::colorSaturationMidtones",
+      "id": "7a2e1a9947e94165aee8f284bf892888",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::colorSaturationShadows",
+      "id": "c5753308141c494086ab8ed8c3d4ba49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldAspectRatioScalar",
+      "id": "4936b3a33cf34589a6bc8c740b427fcb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldBarrelLength",
+      "id": "66217e8519e24ddf99b971308ad511c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldBarrelRadius",
+      "id": "b8965eb1467e4b68a9293d7ace813006",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldBladeCount",
+      "id": "3677aa94480349c59fda4dc355129568",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldDepthBlurAmount",
+      "id": "181936cc23cc4215b0e18363a87facb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldDepthBlurRadius",
+      "id": "c5a69586ff9a4fcfafd8bf56ce6d125c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldEnabled",
+      "id": "c474b1717d254da19f6c09d6f4120ef5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldFarBlurSize",
+      "id": "9b2fee38f0b94b68a21da93b16fc64fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldFarTransitionRegion",
+      "id": "9652afd0dce44bedb4fab10f22c53a53",
       "aliases": [],
       "retired": false
     },
@@ -2782,8 +3447,85 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldFocalRegion",
+      "id": "e8d57800b86544148f2fb72db4b6f2f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::depthOfFieldFstop",
       "id": "7c534f524f814bc4964720f696205671",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldMatteBoxFlags",
+      "id": "fb9a5a71df944c32891a699ff926c9eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldMinFstop",
+      "id": "d0bccb7601924fa185237c7d8716c15b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldNearBlurSize",
+      "id": "2e3eff94b33146da809af8116f301b45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldNearTransitionRegion",
+      "id": "b92cfaf4b6654922aaef97e5ab3ab88c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldOcclusion",
+      "id": "c42862daf27c4951a2b7c94cfd921389",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldPetzvalBokeh",
+      "id": "5fac053abaee4a98ae5d32683b20f267",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldPetzvalBokehFalloff",
+      "id": "d806d7c132134ceab91eee39480a8621",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldPetzvalExclusionBoxExtents",
+      "id": "251860f485fc4d9c8810a44766088637",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldPetzvalExclusionBoxRadius",
+      "id": "c0fdc0258c594ed9a245491a88d74113",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldScale",
+      "id": "e43e3ff0f43b418094af4dd30405886b",
       "aliases": [],
       "retired": false
     },
@@ -2796,6 +3538,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldSkyFocusDistance",
+      "id": "be6d8f30dfeb47c9a8350eb82fead3c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldSqueezeFactor",
+      "id": "d09cb014dded42a0967cda5316228a19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldUseHairDepth",
+      "id": "0b229416382c47dfac8c9d8f70ef44f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::depthOfFieldVignetteSize",
+      "id": "7e334931e49a470cba718c1d56261d0e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::dynamicGlobalIlluminationMethod",
+      "id": "2331edeff91a4baf84127aa22e040c17",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::expandGamut",
+      "id": "2e952e5bd84645a98ad199caf47e14cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::filmBlackClip",
       "id": "0e19bfe6bbb2428595bb311bd6e69feb",
       "aliases": [],
@@ -2803,8 +3587,57 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::filmGrainHighlightsMax",
+      "id": "98ea719557a64d3fbae0d6c8523874b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::filmGrainHighlightsMin",
+      "id": "b889513cf9074f2398e35a90772e1b1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::filmGrainIntensity",
       "id": "82e47087ca2d441faaeafee733838f7f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::filmGrainIntensityHighlights",
+      "id": "3b25f24f214846febaa6aafd873d8d2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::filmGrainIntensityMidtones",
+      "id": "c48051497628458ea4b15abc8c30c647",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::filmGrainIntensityShadows",
+      "id": "80e5e7e743b64197ba86aba4f367b1f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::filmGrainScale",
+      "id": "8afdaf4a859849d18f0122bd4f37ed8f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::filmGrainShadowsMax",
+      "id": "060ebb934b514b54a9ba3042b63b21f0",
       "aliases": [],
       "retired": false
     },
@@ -2838,8 +3671,148 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::histogramLogMax",
+      "id": "584c9e661be34e91b0f348277e76f816",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::histogramLogMin",
+      "id": "4eb94e0334604d1f86a0623c3cd189a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::indirectLightingColor",
+      "id": "7486bbd18370483aa41caa54a737dadc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::indirectLightingIntensity",
+      "id": "0f0073707d064e90a91da8e7cffe8233",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::lensFlareBokehSize",
+      "id": "3ec3e8e659534421ab72cae005a263a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::lensFlareIntensity",
       "id": "0151ef1099384a63bc4549f4def04a8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::lensFlareThreshold",
+      "id": "6d09601cff6d4ef6994e76f333478af3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::lensFlareTint",
+      "id": "851214e52ca8416b856f9a8456cd2b19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::lensFlareTints",
+      "id": "4645c4268eca4bd3a5c62d31593dfff6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::localExposureBlurredLuminanceBlend",
+      "id": "8b90d6fbe1f6425d8f27be72d283fcab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::localExposureBlurredLuminanceKernelSizePercent",
+      "id": "921e07e24e334778be0c350ba0eb39e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::localExposureDetailStrength",
+      "id": "b2d039e390f6441f9e346dc299cf754c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::localExposureHighlightContrastScale",
+      "id": "728ebbbb83d34daf90f019deeaf86e5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::localExposureHighlightThreshold",
+      "id": "0f72594035d04d62ab0c52fb960deaca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::localExposureHighlightThresholdStrength",
+      "id": "1a66b548fb73469e8f2741a02e1cc1a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::localExposureMethod",
+      "id": "ae2ec8193c2449a2ad0a603e6a8b8fa7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::localExposureMiddleGreyBias",
+      "id": "73eeea36a18447b497d0f8220a00beb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::localExposureShadowContrastScale",
+      "id": "ac23c92a466c4e72b1d4a1df7607d598",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::localExposureShadowThreshold",
+      "id": "1d060e6ccc194bbeb5009d1b9aa56faa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::localExposureShadowThresholdStrength",
+      "id": "d60604757e734c6f90c85c1e01ace4ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::mobileHqGaussian",
+      "id": "8ac457d8c406438eb1745034c77c38fb",
       "aliases": [],
       "retired": false
     },
@@ -2873,6 +3846,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideAmbientOcclusionBias",
+      "id": "2351bc7b63144f08a542051efccf7e11",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideAmbientOcclusionFadeDistance",
+      "id": "66908b8134b049668ec1eb6cbd1d435f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideAmbientOcclusionFadeRadius",
+      "id": "acc0c626775240b3bdecb33d19e3cda3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overrideAmbientOcclusionIntensity",
       "id": "201f56020b4341d7a03f3b3655dafddc",
       "aliases": [],
@@ -2880,8 +3874,57 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideAmbientOcclusionMipBlend",
+      "id": "16fa2bec4b234193a31d8375aaeb6200",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideAmbientOcclusionMipScale",
+      "id": "0aa8a231f83f4a60bcabb0d3f5049c4d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideAmbientOcclusionMipThreshold",
+      "id": "4e98fea88a1d4b9786a29cfb5de0a109",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideAmbientOcclusionPower",
+      "id": "f6128fd7c0a34109baff57703fe65a84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideAmbientOcclusionQuality",
+      "id": "6978503cb82c4ce8af45d1e89210f8b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overrideAmbientOcclusionRadius",
       "id": "0591aff31fff4ef19ccb42f220398fdc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideAmbientOcclusionRadiusInWorldSpace",
+      "id": "aceb2c48d92e49caaa03c7380711d885",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideAmbientOcclusionTemporalBlendWeight",
+      "id": "e0f244c54711493fbfb644b32133526e",
       "aliases": [],
       "retired": false
     },
@@ -2950,6 +3993,146 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideBloom1Size",
+      "id": "953abd2c34b549b7a80e9f34fee7c230",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideBloom1Tint",
+      "id": "299a105fbd734aad92d5d81268aed529",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideBloom2Size",
+      "id": "41696fa81a5249f39840d5781eb8c8b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideBloom2Tint",
+      "id": "9411760efa7e4722b289be71daa29c91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideBloom3Size",
+      "id": "9b06bb9acdc04cfd9905c34cc092b055",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideBloom3Tint",
+      "id": "3600380105c544b5a99236a4f526ec50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideBloom4Size",
+      "id": "db416ffbc3f04e219da50e028991e50f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideBloom4Tint",
+      "id": "fc204d8a092849a9b2f986d666cce814",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideBloom5Size",
+      "id": "3e054b2e8b594c55974f2487cefe60b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideBloom5Tint",
+      "id": "9be5eae14c5c4c3e970f0689910e19ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideBloom6Size",
+      "id": "2fbdd068643844d09e221b6a597d124c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideBloom6Tint",
+      "id": "35e5699767c84d12895a01c6a4905bf9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideBloomConvolutionBufferScale",
+      "id": "aa8edec43b264789beb02e1d0153c10a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideBloomConvolutionIntensity",
+      "id": "fc14dd5813684a5b8137143b4e23f90c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideBloomConvolutionPreFilterMax",
+      "id": "7a74385077d34f6d90502e5dad40466f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideBloomConvolutionPreFilterMin",
+      "id": "8b726c04a58e4bb29dbdd200c42914af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideBloomConvolutionPreFilterMultiplier",
+      "id": "c9e4ce6352d249ffabe4b7ced3f4fa1a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideBloomConvolutionScatterDispersion",
+      "id": "c2b71f43533d4730a165299999b6bb4f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideBloomConvolutionSize",
+      "id": "4bc1b19c06914a9fa2722afd4ae0754a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideBloomGaussianIntensity",
+      "id": "3966f9a94f8d4d7285d9efde40ec4da3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overrideBloomIntensity",
       "id": "499d2c9a42a947db84b0029c37a93b8e",
       "aliases": [],
@@ -2978,6 +4161,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideBlueCorrection",
+      "id": "a7cf35b7681044f186e820f3773abea4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overrideCameraIso",
       "id": "35c0b88c8ea74160adb6e3649557545c",
       "aliases": [],
@@ -2992,8 +4182,57 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideChromaticAberrationStartOffset",
+      "id": "754201b672764291b2d6682337b68838",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overrideColorContrast",
       "id": "064f8a39559d4e6ea0776a83f7ef5fd8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideColorContrastHighlights",
+      "id": "f44106f4b4234c68b9d90f652f665e22",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideColorContrastMidtones",
+      "id": "554d005430c4411788f335059171c17c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideColorContrastShadows",
+      "id": "1fb1b1b51413405a886d6e6feda7017e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideColorCorrectionHighlightsMax",
+      "id": "65d84b544e2342f08bc9cfd195f97ece",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideColorCorrectionHighlightsMin",
+      "id": "490117061a9e4c379792d481f5d9e2a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideColorCorrectionShadowsMax",
+      "id": "6418c48e1dfb4540ac63b03920c65286",
       "aliases": [],
       "retired": false
     },
@@ -3006,8 +4245,50 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideColorGainHighlights",
+      "id": "3a76e82497374b0cafddffa5c89b35f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideColorGainMidtones",
+      "id": "cd69d17152564d40830dd44df85ca80e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideColorGainShadows",
+      "id": "120f203f9f69403f8fa9204b384ee44d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overrideColorGamma",
       "id": "2303d792097746d68d98e1a6e292f3c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideColorGammaHighlights",
+      "id": "837cd283afc248afafe636a58432c860",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideColorGammaMidtones",
+      "id": "c6d037476d1d4066800f774fb6cf6b73",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideColorGammaShadows",
+      "id": "1a988644e6fb443a84c862715e142354",
       "aliases": [],
       "retired": false
     },
@@ -3020,8 +4301,113 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideColorOffsetHighlights",
+      "id": "ebdd9e17b6bb44e5a3c1a412b7b07cc8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideColorOffsetMidtones",
+      "id": "ce04eaca9c89464d80f63cc12ecbe56c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideColorOffsetShadows",
+      "id": "81e54d7c5daf44b08e725218888e1f04",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overrideColorSaturation",
       "id": "588769cafe874cbe9b15308b4d2839a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideColorSaturationHighlights",
+      "id": "da005884297c4edb8bab1ee3f8fd914c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideColorSaturationMidtones",
+      "id": "d7f5f465ec004df1af293c84a07cff27",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideColorSaturationShadows",
+      "id": "c041e68e32df4b999e07b7ba9560c3bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldAspectRatioScalar",
+      "id": "bf4bdbeb55364e9c93a6bda3e2f6d4d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldBarrelLength",
+      "id": "87053e2ca4fa425cb9fc56ba8d1b40cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldBarrelRadius",
+      "id": "fd35c64936c44e16b2eaca93d7b0c2f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldBladeCount",
+      "id": "0bc0e6fdc70d40b49723d293597cc1ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldDepthBlurAmount",
+      "id": "15989745315e460db1d852b74c7316cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldDepthBlurRadius",
+      "id": "38d93ef01a8e4ed9ac2dc354b952b47e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldEnabled",
+      "id": "3f40a3eb343f434987e20a7c2a41f00e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldFarBlurSize",
+      "id": "41d85be3863b40b7a69497bc4b2a35da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldFarTransitionRegion",
+      "id": "9022ad1247754b25a9be3a3d1584db1a",
       "aliases": [],
       "retired": false
     },
@@ -3034,8 +4420,85 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldFocalRegion",
+      "id": "c6834a165cb04c67a299cfbb41831322",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overrideDepthOfFieldFstop",
       "id": "5340a0b3dbe04155aa308e49059c1272",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldMatteBoxFlags",
+      "id": "6a9daca9e1334050888a427266a676e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldMinFstop",
+      "id": "0eceb53a0346463890402d0b882f0c21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldNearBlurSize",
+      "id": "322cda874523421abbba6f47c5731eed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldNearTransitionRegion",
+      "id": "c2b7f8d1a696411b94fba2a9afbcfbe7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldOcclusion",
+      "id": "53a7eb44056b4030912362eaf7c35fc6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldPetzvalBokeh",
+      "id": "20d92ad4f2ea4c90aa44a7fa3496c869",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldPetzvalBokehFalloff",
+      "id": "0a9fabbf24bc48bebdb22ef84e0e54dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldPetzvalExclusionBoxExtents",
+      "id": "d6696fdd073e462280c4ea5c970e60fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldPetzvalExclusionBoxRadius",
+      "id": "a81ee20f626e480bb6927edf3aa945c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldScale",
+      "id": "ccc5255acae24f12ae24706d9dc38cc0",
       "aliases": [],
       "retired": false
     },
@@ -3048,6 +4511,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldSkyFocusDistance",
+      "id": "dab650f20ab342ad848578c04fb2038e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldSqueezeFactor",
+      "id": "210fffcf48004ff0830898a445fe359b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldUseHairDepth",
+      "id": "24c3ee514d0b417a8f5ab4d37bfb138c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDepthOfFieldVignetteSize",
+      "id": "d6146cc50a734df5af5e3c4f0d38d463",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideDynamicGlobalIlluminationMethod",
+      "id": "fc1d2276222a4f23b16e5bd149d7e1aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideExpandGamut",
+      "id": "2333b55d77f34894a5bd82d3c939b9a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overrideFilmBlackClip",
       "id": "6f061582d0024bd3a1b71e81921818fa",
       "aliases": [],
@@ -3055,8 +4560,57 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideFilmGrainHighlightsMax",
+      "id": "0e54c19eac6046fcaf05461b2419bb38",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideFilmGrainHighlightsMin",
+      "id": "03f48fbfdb8740cf8ed3a0b6920c7452",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overrideFilmGrainIntensity",
       "id": "e52ae1f1f18f46f2bfc72f1690d13b5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideFilmGrainIntensityHighlights",
+      "id": "2991566db5044b4fb3017826c53d2f23",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideFilmGrainIntensityMidtones",
+      "id": "d66ee0ef9cf14e918a2fce5832c7b550",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideFilmGrainIntensityShadows",
+      "id": "88bbeab8be3948308819ffd28bba2751",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideFilmGrainScale",
+      "id": "81ae5a89d15746668e589660372c9b31",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideFilmGrainShadowsMax",
+      "id": "c143920ef09d4cf6aecde0cbf5eef6e9",
       "aliases": [],
       "retired": false
     },
@@ -3090,8 +4644,148 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideHistogramLogMax",
+      "id": "6f00ace1b6cb47c79b8d010f16fac833",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideHistogramLogMin",
+      "id": "49d3b62b66be460ea84caa5f3f27a577",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideIndirectLightingColor",
+      "id": "feb3fdc52c344c58abd5e31cd625c943",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideIndirectLightingIntensity",
+      "id": "5126d2bca8ce44d5848c628b66891f43",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideLensFlareBokehSize",
+      "id": "ebc93e61ec10458a9371de31c43760e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overrideLensFlareIntensity",
       "id": "108be425f52f4cc8a0eac33a7063ffd6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideLensFlareThreshold",
+      "id": "38be36c61032489c98fb780c3a8f2678",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideLensFlareTint",
+      "id": "686bcd90d1d9459cbfb6fb2b76f1fd71",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideLensFlareTints",
+      "id": "e351ef986f9047de880bbba04af55838",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideLocalExposureBlurredLuminanceBlend",
+      "id": "1877f08ef6484524ad2936922644e94f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideLocalExposureBlurredLuminanceKernelSizePercent",
+      "id": "af746c02b36a433994f63e8303721370",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideLocalExposureDetailStrength",
+      "id": "0c9cd2999c9647a9b774f6170fe0767a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideLocalExposureHighlightContrastScale",
+      "id": "4f89553cb76346fda426ad22f9dded49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideLocalExposureHighlightThreshold",
+      "id": "85e9a4ab6dd6460ebcaef103b02df847",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideLocalExposureHighlightThresholdStrength",
+      "id": "4a0aa818ebd04b69b08191ea069775d6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideLocalExposureMethod",
+      "id": "8fdabaf7f2f3440497f21584660ef868",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideLocalExposureMiddleGreyBias",
+      "id": "8f773bb1badc47dd902729b6e1f88356",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideLocalExposureShadowContrastScale",
+      "id": "6efeb74b563143789a2909f5be7690b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideLocalExposureShadowThreshold",
+      "id": "375010df64dd4b4c93af624ae81e494d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideLocalExposureShadowThresholdStrength",
+      "id": "74e67830695647b3a3f6645c04c9bb4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideMobileHqGaussian",
+      "id": "e5fe5b42463040a5b841c49ca147eae6",
       "aliases": [],
       "retired": false
     },
@@ -3125,8 +4819,64 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingMaxBounces",
+      "id": "d652586fa5024e6b90aa9676deaae962",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overridePathTracingSamplesPerPixel",
+      "id": "254fa5f7b0fb493bbcec2e14524a86cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideReflectionMethod",
+      "id": "1bf23257a17141f4bcd4206a08fe1b4d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideSceneColorTint",
+      "id": "2195af7a391345e2956466f48396572c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overrideSceneFringeIntensity",
       "id": "d6c8def68bbc41aab69181a3908d0361",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideScreenSpaceReflectionIntensity",
+      "id": "2ad05e570cf2436f93a4a1936c903af9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideScreenSpaceReflectionMaxRoughness",
+      "id": "f096f2c5291840ac8121a4a6767b7c14",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideScreenSpaceReflectionQuality",
+      "id": "0611cc0bda6445f4b74ebe7d582c7352",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideSharpen",
+      "id": "0d9a4ac89bb04e00bd6c903b8cfdd112",
       "aliases": [],
       "retired": false
     },
@@ -3139,6 +4889,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideToneCurveAmount",
+      "id": "f4e360958ce4409b89890a803f57aae4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overrideTonemappingMethod",
       "id": "09cc5d61f23e46859ce5c475d56b3d55",
       "aliases": [],
@@ -3146,8 +4903,50 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideUserFlags",
+      "id": "aa021d38168c4f63bccbd235545b6728",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideVignetteCenter",
+      "id": "27639cb08431405cae23e34cf419a6ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideVignetteColor",
+      "id": "d3e9cd816a2e49a2bfc3b76fbf7537fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overrideVignetteIntensity",
       "id": "2ce8f271a786454a959b4ded5febc0ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideVignetteSize",
+      "id": "4e7245bcfa2143b499ddb15b5400cb9c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideVignetteSoftness",
+      "id": "ba3c43fa1c884b66882bfdbd5f00db81",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideVignetteType",
+      "id": "05423d6379694b7b93869ce5a93a6780",
       "aliases": [],
       "retired": false
     },
@@ -3167,8 +4966,64 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingMaxBounces",
+      "id": "f4e4fc6f976f462798a50ecec49f1fd1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::pathTracingSamplesPerPixel",
+      "id": "ad78032644e34409be82d3d5b3fb91dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::reflectionMethod",
+      "id": "b249ba5cf40e4fcea1dc5757ea1cae5b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::sceneColorTint",
+      "id": "978ead3454f545f1a3aa1de656c7ea7e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::sceneFringeIntensity",
       "id": "378fa7d4073449b0aefc8ef323a8d83a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::screenSpaceReflectionIntensity",
+      "id": "e4a72eab28d849508d2c77bf5fd80fb9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::screenSpaceReflectionMaxRoughness",
+      "id": "5ef6a9ba4b7b4845a4a4962df06f531a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::screenSpaceReflectionQuality",
+      "id": "ba707cdeb2a5455ebc9aa8e3cc17eff3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::sharpen",
+      "id": "5bd24894ee9f490f8fb18029c0f0b964",
       "aliases": [],
       "retired": false
     },
@@ -3181,6 +5036,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::toneCurveAmount",
+      "id": "33d65b1cb3a547b7adb65c3960752c92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::tonemappingMethod",
       "id": "ead3166493294762a8e4c62518fa263c",
       "aliases": [],
@@ -3188,8 +5050,50 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::userFlags",
+      "id": "09b01c7afc3f453e916dd5760fe9efc4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::vignetteCenter",
+      "id": "c3a4075435984a088059a9246f433b10",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::vignetteColor",
+      "id": "7e969a0be5b841a0b61bd58631fb0b79",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::vignetteIntensity",
       "id": "c7bb8b6805284d4992810b18277dd0c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::vignetteSize",
+      "id": "80c7494d5d184545ad4d2e16196a3637",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::vignetteSoftness",
+      "id": "ea8675a5a6e34789a8cc5716d710169c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::vignetteType",
+      "id": "e0fc39a3c4af4b9fb987c4e0e1c53645",
       "aliases": [],
       "retired": false
     },
@@ -5036,6 +6940,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::WeightedBlendable::material",
+      "id": "00f3ad2e6d2b4aa5964b0e26ecb7ca35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WeightedBlendable::weight",
+      "id": "ad601fd26c2340ccbcf8f61de9ab5011",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::WorldClassesSettings::worldSettingsClass",
       "id": "fe08cbbf02c54e9f93622eaea4e0de2b",
       "aliases": [],
@@ -5638,6 +7556,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::DynamicGlobalIlluminationMethod",
+      "id": "3a6924c8f4e6464a94cd0a0647e3f1a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::HeightFog",
       "id": "0b363812428e486b9a13ad6cc64ca5c8",
       "aliases": [],
@@ -5836,6 +7761,13 @@
       "kind": "type",
       "name": "rocks::LightmapType",
       "id": "90471734ad174e96a6446b8575677d8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LocalExposureMethod",
+      "id": "ce7c3f1cd95b4eada5f58eb5cd29ceb5",
       "aliases": [],
       "retired": false
     },
@@ -6051,8 +7983,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PostProcessAssets",
+      "id": "9dd1546d3a4649b6b1451fe60a879786",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PostProcessComponent",
       "id": "2eeeb1f170494bb48bda6d1bf0e901ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PostProcessMatteBoxFlag",
+      "id": "60e582f648b5431eaf063eb3a29f83a9",
       "aliases": [],
       "retired": false
     },
@@ -6116,6 +8062,13 @@
       "kind": "type",
       "name": "rocks::ReflectionCaptureComponent",
       "id": "7344807c03bf43c38dd8b175cd3e47e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ReflectionMethod",
+      "id": "c9ab1068db6c45ef991ce7109a5917fd",
       "aliases": [],
       "retired": false
     },
@@ -6380,6 +8333,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::VignetteType",
+      "id": "e92d588240704fc292831c57b173d1a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::Volume",
       "id": "31d00a092a0a4d08a20eda2e254b0c48",
       "aliases": [],
@@ -6417,6 +8377,13 @@
       "kind": "type",
       "name": "rocks::VolumetricCloudTracingMaxDistanceMode",
       "id": "bddb0710630a4011b8ef4cccba081512",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WeightedBlendable",
+      "id": "662be37dc954491ba1e5cce99c19c45f",
       "aliases": [],
       "retired": false
     },

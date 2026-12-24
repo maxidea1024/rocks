@@ -1,0 +1,126 @@
+// Renderer PP6b self-test material (Docs/Design/Renderer 51.9.5): Unlit, Translucent with translucentCustomDepthWrites (clip 0.3333), opacity = texture coordinate U, emissive = constant (0.1, 0.4, 0.9).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.translucency.pass": "BeforeDepthOfField",
+    "traits.blendMode": "Translucent",
+    "usage.vertexInputs": "StaticMesh",
+    "traits.translucentCustomDepthWrites": true,
+    "traits.opacityMaskClipValue": 0.3333
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-06b2-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-06b2-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-06b2-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06b2-0001-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06b2-0001-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.1,
+                  "g": 0.4,
+                  "b": 0.9,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06b2-0001-000000000004",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureCoordinateProperties",
+              "value": {}
+            }
+          },
+          {
+            "id": "00000000-0000-06b2-0001-000000000005",
+            "type": "Material.ComponentMask",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ComponentMaskProperties",
+              "value": {
+                "r": true,
+                "g": false,
+                "b": false,
+                "a": false
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-06b2-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06b2-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06b2-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06b2-0001-000000000002",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06b2-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06b2-0001-000000000005",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06b2-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06b2-0001-000000000002",
+              "Opacity"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

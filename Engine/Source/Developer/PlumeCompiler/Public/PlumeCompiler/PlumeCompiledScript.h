@@ -6,6 +6,7 @@
 #include <PlumeCompiler/PlumeCompileMessage.h>
 #include <PlumeCompiler/PlumeCompileTag.h>
 #include <PlumeCompiler/PlumeCompiledParameter.h>
+#include <PlumeCompiler/PlumeCompiledScriptEvent.h>
 #include <PlumeCompiler/PlumeCompiledUniform.h>
 #include <PlumeCompiler/PlumeCompiledVmScript.h>
 #include <PlumeCompiler/PlumeIrOptimizeStats.h>
@@ -39,6 +40,10 @@
 //   None 문맥과 link 결과는 비어 있다.
 // - compileTags·compileTagsEditorOnly: Plume.OutputTag가 남긴 컴파일 태그(editorOnly가 고른다 —
 //   06.12.20절 PUD118)다. 처음 남긴 차례이고 같은 이름·타입은 마지막 값이다.
+// - eventsWritten: 입자 생성·갱신 스크립트의 Plume.WriteEvent 이벤트(데이터셋 번호 차례 — 1부터,
+//   08.21.3절)다. 보간 생성 link 결과는 생성 쪽 뒤에 갱신 쪽을 다시 매긴 번호로 붙인다.
+// - eventsRead: 처리기 스크립트(ParticleEvent)의 Plume.ReadEvent 이벤트다(0개 또는 1개 — 있으면
+//   데이터셋 1).
 //
 // 사용 예:
 //   auto compiled = CompilePlumeScript(request);
@@ -74,6 +79,8 @@ struct ROCKS_PLUMECOMPILER_API PlumeCompiledScript {
     Array<PlumeCompileTag> compileTagsEditorOnly;
     Array<PlumeCompileMessage> messages;
     Array<PlumeLinkSlotEntry> linkSlots;
+    Array<PlumeCompiledScriptEvent> eventsWritten;
+    Array<PlumeCompiledScriptEvent> eventsRead;
 };
 
 } // namespace rocks

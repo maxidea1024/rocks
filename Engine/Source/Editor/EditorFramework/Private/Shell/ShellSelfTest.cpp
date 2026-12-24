@@ -28,11 +28,13 @@
 #include "ShellExitPrompts.h"
 #include "ShellSaveContent.h"
 #include "ShellSelfTestProject.h"
+#include "ShellSelfTestSkeletalMesh.h"
 #include "ShellSparksCommands.h"
 #include "ShellSparksDictionary.h"
 #include "ShellStatusBarToolBar.h"
 #include "ShellSelfTestAssetRefresh.h"
 #include "ShellSelfTestTryout.h"
+#include "ShellSelfTestLighting.h"
 #include "ShellSelfTestUnsavedEdits.h"
 #include "ShellSelfTestScenes.h"
 #include "ShellSelfTestSidebar.h"
@@ -248,18 +250,66 @@ struct EditorWindowSelfTestRow {
     StringView path;
     StringView editorName;
     StringView fileName;
+    // 툴바의 재임포트 펼침 캡처다(비면 열지 않는다 — 메시만 있다).
+    StringView reimportFileName;
+    // 내용 검사 뒤 펼침을 다시 여는 캡처다(비면 열지 않는다 — 내용을 따로 읽은 스킨 메시).
+    StringView sourcesFileName;
     // 내용 검사가 적용하지 않은 값을 남기는지다(닫기 물음 검사 — MeshEditor 9.7절).
     bool asksToClose;
+    // 내용이 독 영역인지다. 아니면 속성 창이다(컨트롤 믹스와 생성기 —
+    // AudioSystem 3.60c.4·3.60c.5절).
+    bool docks = true;
 };
 constexpr StringView MeshCloseQuestionFileName = "MeshCloseQuestion.ppm";
 constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
-    {"StaticMesh", "/Game/SelfTest/SM_SelfTestMesh", "StaticMeshEditor", "StaticMeshWindow.ppm",
+    {"StaticMesh",
+     "/Game/SelfTest/SM_SelfTestMesh",
+     "StaticMeshEditor",
+     "StaticMeshWindow.ppm",
+     "StaticMeshReimport.ppm",
+     {},
      true},
     {"SkeletalMesh", "/Game/SelfTest/SK_SelfTestMesh", "SkeletalMeshEditor",
-     "SkeletalMeshWindow.ppm", false},
-    {"SoundGraph", "/Game/SelfTest/SG_SelfTest", "SoundGraphEditor", "SoundGraphWindow.ppm", false},
-    {"SoundGraphPatch", "/Game/SelfTest/SGP_SelfTest", "SoundGraphPatchEditor",
-     "SoundGraphPatchWindow.ppm", false},
+     "SkeletalMeshWindow.ppm", "SkeletalMeshReimport.ppm", "SkeletalMeshReimportSources.ppm",
+     false},
+    {"SoundGraph",
+     "/Game/SelfTest/SG_SelfTest",
+     "SoundGraphEditor",
+     "SoundGraphWindow.ppm",
+     {},
+     {},
+     false},
+    {"SoundGraphPatch",
+     "/Game/SelfTest/SGP_SelfTest",
+     "SoundGraphPatchEditor",
+     "SoundGraphPatchWindow.ppm",
+     {},
+     {},
+     false},
+    {"ControlMix",
+     "/Game/SelfTest/CM_SelfTest",
+     "ControlMixEditor",
+     "ControlMixWindow.ppm",
+     {},
+     {},
+     false,
+     false},
+    {"ControlLfo",
+     "/Game/SelfTest/LFO_SelfTest",
+     "ControlLfoEditor",
+     "ControlLfoWindow.ppm",
+     {},
+     {},
+     false,
+     false},
+    {"ControlAdEnvelope",
+     "/Game/SelfTest/ADE_SelfTest",
+     "ControlAdEnvelopeEditor",
+     "ControlAdEnvelopeWindow.ppm",
+     {},
+     {},
+     false,
+     false},
 };
 // 정적 메시 미리보기 검사가 여는 엔진 메시다(48장 AP4).
 constexpr StringView StaticMeshPreviewSelfTestPath = "/Engine/BasicShapes/Cube";
@@ -275,6 +325,10 @@ constexpr PreviewWindowSelfTest PreviewWindowSelfTests[] = {
     // MaterialEditor 6.5절.
     {EngineTestMaterialPath, MaterialWindowEditorName},
 };
+// 스킨 메시 미리보기 검사가 self-test 프로젝트에 쓰고 임포트하는 원본과 그 에셋이다(MeshEditor
+// 13.9절 — 엔진 콘텐츠에는 스킨 메시가 없다).
+constexpr StringView SkeletalMeshPreviewSelfTestFile = "SelfTestPillar.gltf";
+constexpr StringView SkeletalMeshPreviewSelfTestPath = "/Game/SelfTest/SK_SelfTestPillar";
 // 머티리얼 창 그래프 편집 검사가 초점을 주려고 누르는 빈 캔버스 자리다(창 내용 칸 비율 — 오른쪽
 // 위, 기본 배치에서 Graph 탭이고 엔진 머티리얼 노드가 없는 곳).
 constexpr float MaterialWindowCanvasClickX = 0.92f;
@@ -415,8 +469,7 @@ void CheckLayoutRoundTrip(Allocator& allocator, const ShellContent& content, Pan
     expect(layout.HasDefault() && !layout.IsPersistent(),
            "the default layout is captured and no user layout file is used");
     Array<uint8> saved(allocator);
-    // Output Log는 뷰포트 아래 닫힌 자리라 뷰포트가 열린 동안 연다(20.12절 STD168 — 뷰포트가 닫혀
-    // 있으면 새 창이다).
+    // Output Log는 뷰포트 아래 닫힌 자리에 열린다(20.12절 STD168).
     const bool changed = panels.Open(ShellOutputLogPanelId).IsOk() &&
                          area.IsOpen(ShellOutputLogPanelId) &&
                          area.CloseTab(ShellViewportPanelId).IsOk();
@@ -641,8 +694,8 @@ void CheckPanelPlaces(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWind
            "closing the panel closes its window");
 }
 
-// 기능 모듈 막대 메뉴(셸 넷이 아닌 것)를 하나씩 열어 그려지는지 보고 `MainMenu<이름 끝 마디>.ppm`에
-// 쓴 뒤 닫는다(36장 36.4절 PA4a — Select).
+// Build 메뉴와 기능 모듈 막대 메뉴(셸 메뉴가 아닌 것)를 하나씩 열어 그려지는지 보고 `MainMenu<이름
+// 끝 마디>.ppm`에 쓴 뒤 닫는다(36장 36.4절 PA4a — Select).
 void CheckModuleBarMenus(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                          ui::MenuBar& bar, Span<const MenuBarItem> items,
                          Span<const StringView> shellBar, const auto& expect) noexcept {
@@ -652,7 +705,8 @@ void CheckModuleBarMenus(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
             shell = shell || items[index].menu == name;
         }
 
-        if (shell) {
+        // Build 메뉴는 다른 모듈의 빌드 항목이 모이는 자리라 함께 찍는다.
+        if (shell && items[index].menu != ShellBuildMenuName) {
             continue;
         }
 
@@ -696,8 +750,8 @@ void CheckModuleBarMenus(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
 // 돌아온다.
 void CheckMenuRegistry(ui::UiWindowSet& windows, ui::UiWindow& primary, ShellMenuBar& menuBar,
                        MenuRegistry& menus, Allocator& allocator, const auto& expect) noexcept {
-    const StringView shellBar[] = {ShellFileMenuName, ShellEditMenuName, ShellWindowMenuName,
-                                   ShellToolsMenuName, ShellHelpMenuName};
+    const StringView shellBar[] = {ShellFileMenuName,  ShellEditMenuName,  ShellWindowMenuName,
+                                   ShellToolsMenuName, ShellBuildMenuName, ShellHelpMenuName};
     constexpr usize shellCount = sizeof(shellBar) / sizeof(shellBar[0]);
     Array<MenuBarItem> items(allocator);
     const bool collected = static_cast<bool>(menus.CollectBarMenus(ShellMainMenuName, items));
@@ -710,7 +764,7 @@ void CheckMenuRegistry(ui::UiWindowSet& windows, ui::UiWindow& primary, ShellMen
 
     expect(collected && matched == shellCount && !items.IsEmpty() &&
                items[items.Size() - 1].menu == ShellHelpMenuName,
-           "the registry main menu has File, Edit, Window, Tools and Help in order, Help last");
+           "the registry main menu has File, Edit, Window, Tools, Build and Help in order");
     const usize barCount = items.Size();
     ui::MenuBar* bar = menuBar.Current();
     expect(bar != nullptr && bar->MenuCount() == barCount,
@@ -1486,6 +1540,13 @@ void FinishEnginePendingWork(ModuleLoader& modules, ShellProgress& progress,
            "no progress task is live before the progress checks");
 }
 
+// 요소가 상태 표시줄을 덮지 않고 그 위에 있는지다.
+bool IsAboveStatusBar(const ui::Element& element, const ShellContent& content) noexcept {
+    const auto bounds = element.GetGeometry().WindowBounds();
+    const auto bar = content.statusBar->GetGeometry().WindowBounds();
+    return bounds && bar && bounds.Value().max.y <= bar.Value().min.y;
+}
+
 // 진행 표시 검사다(28장 28.6절 ST5f1). 진짜 hub에 Background 작업을 열어 Pull이 그 작업을 보고
 // (시작 직후라 지연 전 — 영역은 접힌 채, 시간 의존 없음), Finish(Failed) 뒤 Pull이 Fail 알림을 하나
 // 더하는지 본다. 영역 글·막대는 지연이 지난 요약을 직접 주어 본다. 끝에 알림을 닫고 영역을 접는다.
@@ -1534,6 +1595,13 @@ void CheckProgress(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
            "the status bar progress area shows the summary bar");
     expect(content.progress->ShownText() == "Cooking packages (+2 more)",
            "the status bar progress text counts the other tasks");
+    // 앞 검사가 띄운 알림도 이 캡처에 든다. 다 나타난 모습으로 찍는다(시간을 기다리지 않는다).
+    for (usize i = 0; i < list.Count(); ++i) {
+        if (ui::NotificationItem* item = list.Item(i)) {
+            item->FinishIntro();
+        }
+    }
+
     ShellImage image(allocator);
     if (DrawShellFrames(windows) && CaptureShellWindow(windows, primary, image)) {
         auto bounds = content.progress->Root()->GetGeometry().WindowBounds();
@@ -1541,6 +1609,9 @@ void CheckProgress(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect),
                "the status bar progress area is drawn");
+        const ui::NotificationItem* lowest = list.Item(list.Count() - 1);
+        expect(lowest != nullptr && IsAboveStatusBar(*lowest, content),
+               "the notifications stay above the status bar");
         expect(WriteShellCapture(allocator, image, StatusBarProgressFileName),
                "the status bar progress capture is written");
     } else {
@@ -1615,6 +1686,8 @@ void CheckProgressList(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect), "the progress list is drawn");
+        expect(IsAboveStatusBar(*opened->Root(), content),
+               "the progress list opens above the status bar");
         expect(WriteShellCapture(allocator, image, StatusBarProgressListFileName),
                "the progress list capture is written");
     } else {
@@ -2654,6 +2727,50 @@ void CheckMeshCloseQuestion(Allocator& allocator, ui::UiWindowSet& windows,
            "Yes applies the changes and closes the mesh window");
 }
 
+// 메시 창 툴바의 재임포트 펼침 검사다(MeshEditor 10.13절 7·11.4절 3): 펼침을 열면 메뉴가 그려진다
+// (캡처 fileName — 단추 아이콘과 펼침 말줄임, 항목을 눈으로 본다). self-test 메시에는 임포트 기록이
+// 없어 단추와 네 줄이 꺼진 색이어야 한다. opensSource면 첫 항목의 하위 메뉴(원본 셋)도 연다.
+void CheckMeshReimportMenu(Allocator& allocator, ui::UiWindowSet& windows,
+                           ShellAssetEditors& assetEditors, ui::UiWindow& window, AssetId id,
+                           StringView fileName, bool opensSource, const auto& expect) noexcept {
+    const ShellMenuToolBar* toolBar = assetEditors.FindToolBar(id);
+    const ui::ToolBar* row = toolBar != nullptr ? toolBar->Current() : nullptr;
+    ui::ToolBarComboButton* combo = nullptr;
+    for (usize at = 0; row != nullptr && combo == nullptr && at < row->BlockCount(); ++at) {
+        combo = ui::ElementCast<ui::ToolBarComboButton>(row->BlockElement(at));
+    }
+
+    const bool opened =
+        combo != nullptr && combo->Open().IsOk() && DrawShellFrames(windows) && combo->IsOpen();
+    ui::Element* menu = opened ? combo->MenuContent() : nullptr;
+    expect(menu != nullptr, "the mesh tool bar opens its reimport options");
+    if (opensSource) {
+        auto* row = menu != nullptr && menu->ChildCount() != 0
+                        ? ui::ElementCast<ui::MenuRow>(menu->ChildAt(0))
+                        : nullptr;
+        expect(row != nullptr && row->OpenSubMenuFocused(0) && DrawShellFrames(windows) &&
+                   row->IsOpen() && combo->IsOpen(),
+               "the first reimport option lists its source files");
+    }
+
+    ShellImage image(allocator);
+    if (menu != nullptr && CaptureShellWindow(windows, window, image)) {
+        auto bounds = menu->GetGeometry().WindowBounds();
+        const PixelRect rect =
+            bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+        expect(HasMarksOnOwnBackground(image.View(), rect), "the reimport options are drawn");
+        expect(WriteShellCapture(allocator, image, fileName),
+               "the reimport options capture is written");
+    } else {
+        expect(false, "the reimport options are captured");
+    }
+
+    if (combo != nullptr) {
+        combo->Close();
+        expect(!combo->IsOpen() && DrawShellFrames(windows), "the reimport options close");
+    }
+}
+
 // 새 에셋의 편집기 창 검사다(MeshEditor 6.9절 MX1, AudioSystem 3.60a.4절): self-test 프로젝트
 // /Game에 테이블의 에셋을 만들어 종류 등록부로 열면 그 편집기 창(독 영역)이 열린다. 그려졌는지 보고
 // 캡처한 뒤 편집기 모듈 검사를 돌리고, 같은 에셋을 다시 열면 같은 창인지 보고 닫는다(패키지는 열린
@@ -2699,7 +2816,7 @@ void CheckEditorWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAss
         ui::Element* content = assetEditors->FindContent(id);
         expect(opened && window != nullptr && content != nullptr &&
                    assetEditors->FindEditorName(id) == row.editorName &&
-                   ui::ElementCast<ui::DockManager>(content) != nullptr,
+                   (ui::ElementCast<ui::DockManager>(content) != nullptr) == row.docks,
                "the asset opens in its own editor window");
         if (!opened || window == nullptr || content == nullptr || !DrawShellFrames(windows)) {
             expect(false, "the asset editor window is shown");
@@ -2721,6 +2838,11 @@ void CheckEditorWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAss
             expect(false, "the asset editor window is captured");
         }
 
+        if (!row.reimportFileName.IsEmpty()) {
+            CheckMeshReimportMenu(allocator, windows, *assetEditors, *window, id,
+                                  row.reimportFileName, false, expect);
+        }
+
         // 검사가 바꾼 상태(오류 마커 등)를 그 창의 화면으로 남긴다.
         const auto captureWindow = [&allocator, &windows, window](StringView fileName) noexcept {
             ShellImage shown(allocator);
@@ -2739,6 +2861,11 @@ void CheckEditorWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAss
                    assetEditors->FindContent(id) == content,
                "opening the asset again keeps its window");
         expect(DrawShellFrames(windows), "the asset window draws after its content check");
+        if (!row.sourcesFileName.IsEmpty()) {
+            CheckMeshReimportMenu(allocator, windows, *assetEditors, *window, id,
+                                  row.sourcesFileName, true, expect);
+        }
+
         if (row.asksToClose && saveContent != nullptr) {
             CheckMeshCloseQuestion(allocator, windows, *assetEditors, exits, *saveContent, *window,
                                    id, expect);
@@ -3335,6 +3462,22 @@ void CheckLightingValidity(ui::UiWindowSet& windows, World& world, const auto& e
            "shell frames update the baked lighting validity of the editing World");
 }
 
+StringView LayoutTextOf(const Array<uint8>& layout) noexcept {
+    return {reinterpret_cast<const char*>(layout.Data()), layout.Size()};
+}
+
+// 레벨 viewport 패널이 든 독 영역의 배치를 JSON byte로 읽는다(닫혀 있으면 거짓).
+bool ReadViewportAreaLayout(PanelRegistry& panels, Array<uint8>& layout) noexcept {
+    const SharedPtr<ui::Element> viewport = panels.Content(ShellViewportPanelId);
+    for (const ui::Element* at = viewport.Get(); at != nullptr; at = at->Parent()) {
+        if (const auto* area = ui::ElementCast<ui::DockManager>(at)) {
+            return area->SaveLayout(ShellLayoutVersion, layout).IsOk();
+        }
+    }
+
+    return false;
+}
+
 // New Level 만들기 검사다(38장 38.4절 — SL2, self-test 프로젝트에서만 — 레벨을 만든다): 열린 레벨
 // 없이 대화상자를 열고 이름 상자(처음 초점, 비운 NewLevel)에서 Enter를 누르면 OK로 닫히고 그 경로에
 // 레벨을 만들어 연다. 연 편집 World의 subsystem·설정을 보고(CheckEditorWorldSubsystems) 레벨
@@ -3380,9 +3523,17 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
         const auto checkViewport = [&extensions, &checkContext]() noexcept {
             return extensions.RunSelfCheck(ShellViewportPanelId, checkContext);
         };
+        // 이 검사는 viewport 패널을 닫았다 연다. 배치는 그대로여야 한다(UiToolkit 33.19절 1).
+        Array<uint8> layoutBefore(allocator);
+        Array<uint8> layoutAfter(allocator);
+        expect(ReadViewportAreaLayout(panels, layoutBefore),
+               "the panel layout is read before the level viewport reopens");
         expect(RunViewportSceneSelfTest(allocator, windows, panels, levels, scenes, thumbnails,
                                         ViewportPanelCheck::CreateLambda(checkViewport)),
                "the level viewport scene checks pass");
+        expect(ReadViewportAreaLayout(panels, layoutAfter) &&
+                   LayoutTextOf(layoutBefore) == LayoutTextOf(layoutAfter),
+               "the reopened level viewport returns to its place in the panel layout");
     } else {
         expect(false, "the new self-test level has an editor World");
     }
@@ -3394,37 +3545,20 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
     }
 }
 
-// 정적 메시 미리보기 검사다(48장 48.7절 AP4 — 에셋 원천과 장면 연결이 준비된 뒤): 엔진 큐브를 정적
-// 메시 편집기로 열고, 메시와 배경이 모두 로드되면 창을 찍는다(StaticMeshPreview.ppm — 편집기 모듈의
-// 창 내용 검사가 기다리고 찍는다). 창을 닫으면 미리보기 World가 렌더 장면 연결에서 빠진다.
-void CheckStaticMeshPreview(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
-                            AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
-                            const ShellExtensions& extensions, ShellSceneRendering& scenes,
-                            const auto& expect) noexcept {
-    if (assetEditors == nullptr || scenes.SceneConnection() == nullptr) {
-        expect(false, "the static mesh preview has its editor host and scene connection");
-        return;
-    }
-
-    auto path = ParseLogicalPath(allocator, StaticMeshPreviewSelfTestPath);
-    auto found = path ? assets.Session().Service().Index().FindByPath(path.Value())
-                      : Result<const AssetIndexEntry*>::Failure(path.Error());
-    if (!found) {
-        expect(false, "the engine cube is in the /Engine index");
-        return;
-    }
-
-    const TypeId type = found.Value()->type;
-    const AssetId id = found.Value()->id;
-    const usize worlds = scenes.SceneConnection()->WorldCount();
+// 메시 미리보기 검사 하나다: 에셋을 그 메시 편집기로 열고, 메시와 배경이 모두 로드되면 창을 찍는다
+// (편집기 모듈의 창 내용 검사가 기다리고 찍는다). 창을 닫으면 미리보기 World가 렌더 장면 연결에서
+// 빠진다.
+void CheckMeshPreview(Allocator& allocator, ui::UiWindowSet& windows, AssetKindRegistry& kinds,
+                      ShellAssetEditors& assetEditors, const ShellExtensions& extensions,
+                      RenderSceneConnection& connection, TypeId type, AssetId id,
+                      const auto& expect) noexcept {
+    const usize worlds = connection.WorldCount();
     const bool opened = kinds.Open(type, id).IsOk() && DrawShellFrames(windows);
-    ui::UiWindow* window = assetEditors->FindWindow(id);
-    ui::Element* content = assetEditors->FindContent(id);
-    expect(opened && window != nullptr && content != nullptr,
-           "the engine cube opens in the static mesh editor");
+    ui::UiWindow* window = assetEditors.FindWindow(id);
+    ui::Element* content = assetEditors.FindContent(id);
+    expect(opened && window != nullptr && content != nullptr, "the mesh opens in its mesh editor");
     if (window != nullptr && content != nullptr) {
-        expect(scenes.SceneConnection()->WorldCount() == worlds + 1,
-               "the static mesh editor adds one preview World");
+        expect(connection.WorldCount() == worlds + 1, "the mesh editor adds one preview World");
         const auto capture = [&allocator, &windows, window](StringView fileName) noexcept {
             ShellImage image(allocator);
             return DrawShellFrames(windows) && CaptureShellWindow(windows, *window, image) &&
@@ -3435,14 +3569,62 @@ void CheckStaticMeshPreview(Allocator& allocator, ui::UiWindowSet& windows, Shel
             .drawFrames = PanelSelfCheckDrawFrames::CreateLambda(
                 [&windows]() noexcept { return DrawShellFrames(windows); })};
         expect(extensions.RunAssetEditorSelfCheck(type, *content, context),
-               "the static mesh preview shows the engine cube");
-        expect(assetEditors->Close(id).IsOk() && DrawShellFrames(windows) &&
-                   assetEditors->FindWindow(id) == nullptr,
-               "the static mesh editor window closes");
+               "the mesh preview shows the mesh");
+        expect(assetEditors.Close(id).IsOk() && DrawShellFrames(windows) &&
+                   assetEditors.FindWindow(id) == nullptr,
+               "the mesh editor window closes");
     }
 
-    expect(scenes.SceneConnection()->WorldCount() == worlds,
-           "closing the static mesh editor removes its preview World");
+    expect(connection.WorldCount() == worlds, "closing the mesh editor removes its preview World");
+}
+
+// 메시 미리보기 검사다(48장 48.7절 AP4, MeshEditor 13.9절 — 에셋 원천과 장면 연결이 준비된 뒤):
+// 엔진 큐브를 정적 메시 편집기로 열고(StaticMeshPreview.ppm), 프로젝트에 임포트한 스킨 메시를 스킨
+// 메시 편집기로 연다(SkeletalMeshPreview.ppm). /Game에 쓰므로 self-test 프로젝트에서만 부른다.
+void CheckMeshPreviews(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
+                       AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
+                       const ShellExtensions& extensions, ShellSceneRendering& scenes,
+                       const auto& expect) noexcept {
+    RenderSceneConnection* connection = scenes.SceneConnection();
+    if (assetEditors == nullptr || connection == nullptr) {
+        expect(false, "the mesh previews have their editor host and scene connection");
+        return;
+    }
+
+    const auto check = [&](StringView path) noexcept {
+        auto logical = ParseLogicalPath(allocator, path);
+        auto found = logical ? assets.Session().Service().Index().FindByPath(logical.Value())
+                             : Result<const AssetIndexEntry*>::Failure(logical.Error());
+        if (!found) {
+            expect(false, "the preview mesh is in the asset index");
+            return;
+        }
+
+        CheckMeshPreview(allocator, windows, kinds, *assetEditors, extensions, *connection,
+                         found.Value()->type, found.Value()->id, expect);
+    };
+    check(StaticMeshPreviewSelfTestPath);
+
+    StringBuilder<> source(allocator);
+    AssetOperationReport report(allocator);
+    const bool written =
+        source
+            .TryAppendFormat("{}/{}", assets.Session().Layout().Root(),
+                             SkeletalMeshPreviewSelfTestFile)
+            .IsOk() &&
+        WriteFileAtomically(
+            platform::PhysicalFileSystem(), allocator, assets.Session().Layout().Root(),
+            SkeletalMeshPreviewSelfTestFile,
+            Span<const uint8>(reinterpret_cast<const uint8*>(ShellSelfTestSkeletalMesh.Data()),
+                              ShellSelfTestSkeletalMesh.ByteCount()))
+            .IsOk();
+    const bool imported =
+        written &&
+        assets.Session().Import(source.View(), SkeletalMeshPreviewSelfTestPath, report).IsOk();
+    expect(imported, "the skinned mesh is imported into the self-test project");
+    if (imported) {
+        check(SkeletalMeshPreviewSelfTestPath);
+    }
 }
 
 // 미리보기가 있는 에셋 편집기 창 검사다(에셋 소스와 렌더 서비스가 준비된 뒤): 엔진 에셋 하나를 자기
@@ -4149,8 +4331,8 @@ int32 RunShellSelfTest(
     ShellAssetEditors* assetEditors, ShellDrawers& drawers, ShellToolBar& toolBar,
     const ShellStatusBarToolBar& statusToolBar, ShellExitPrompts& exits,
     ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary, ShellTryout& tryout,
-    const ShellAssetSource& assetSource, ModuleLoader& modules,
-    ShellSceneRendering& scenes) noexcept {
+    const ShellAssetSource& assetSource, ModuleLoader& modules, ShellSceneRendering& scenes,
+    const ShellLightingParts& lighting) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -4253,9 +4435,9 @@ int32 RunShellSelfTest(
         expect(static_cast<bool>(pickDirector), "the Sparks Director pick is prepared");
         const TryoutDirectorPick noPick;
         const TryoutDirectorPick& pick = pickDirector ? pickDirector.Value() : noPick;
-        expect(
-            RunTryoutSelfTest(allocator, windows, primary, assets, levels, tryout, settings, pick),
-            "the Tryout checks pass");
+        expect(RunTryoutSelfTest(allocator, windows, primary, assets, levels, tryout, extensions,
+                                 settings, pick),
+               "the Tryout checks pass");
         CheckNewLevelCreate(allocator, windows, primary, levels, panels, extensions, scenes,
                             assetEditors != nullptr ? assetEditors->Thumbnails() : nullptr,
                             settings, assets.Names(), expect);
@@ -4269,8 +4451,11 @@ int32 RunShellSelfTest(
             assetEditors != nullptr && scenes.SceneConnection() != nullptr &&
                 RunUnsavedEditsSelfTest(allocator, windows, assets, kinds, *assetEditors, scenes),
             "unsaved changes show in the open viewports");
-        CheckStaticMeshPreview(allocator, windows, assets, kinds, assetEditors, extensions, scenes,
-                               expect);
+        // 레벨 viewport 검사 뒤라 장면 연결이 에셋을 읽을 준비가 되어 있다.
+        expect(RunLightingSelfTest(allocator, windows, assets, levels, exits, lighting),
+               "the lighting build checks pass");
+        CheckMeshPreviews(allocator, windows, assets, kinds, assetEditors, extensions, scenes,
+                          expect);
         for (const PreviewWindowSelfTest& test : PreviewWindowSelfTests) {
             CheckPreviewWindow(allocator, windows, assets, kinds, assetEditors, extensions, test,
                                expect);

@@ -39,6 +39,9 @@ class ShellSceneRendering;
 // 메뉴에 자기 묶음을 더하고, 채우기 문맥의 EditorPreviewViewportContext로 자기 viewport인지 본다.
 inline constexpr StringView EditorPreviewToolbarMenuName = "AssetEditor.PreviewToolbar";
 inline constexpr StringView EditorPreviewToolbarViewSection = "View";
+// View 뒤의 공용 묶음이다(Performance and Scalability · Settings). 편집기 묶음을 Show와 이 묶음
+// 사이에 두려면 View 뒤에 더한다(MeshEditor 13.4절의 LOD).
+inline constexpr StringView EditorPreviewToolbarSettingsSection = "Settings";
 
 // 미리보기 툴바 채우기 문맥이다(viewport 멤버 — 툴바보다 오래 산다).
 struct EditorPreviewViewportContext {
@@ -135,12 +138,16 @@ public:
     // 장면은 보이지만 알릴 것이 있을 때 왼쪽 아래에 보이는 글이다(예: 마지막 변경을 보이지 못해
     // 앞의 모습이다). 빈 글이면 지운다. 가운데 안내 글이 있는 동안은 숨는다.
     void SetNotice(Text&& notice) noexcept;
+    // 장면은 그려지지만 보여 줄 것(머티리얼 셰이더 등)이 아직 준비 중인가다. 참이면 앞 그림이
+    // 있어도 "Preparing preview..."를 보인다. 기본은 거짓이다.
+    void SetPreparing(bool preparing) noexcept;
 
     // 알림 글이 지금 보이는가다(시험·진단).
     bool IsNoticeShown() const noexcept;
 
-    // 다음 프레임에 툴바를 다시 짓는다(에셋 편집기가 더한 묶음이 읽는 값이 바뀐 뒤 — 머티리얼
-    // 미리보기의 도형 아이콘). 아직 툴바가 없으면 무동작이다(지을 때 지금 값을 읽는다).
+    // 다음 프레임에 툴바를 다시 짓는다(에셋 편집기가 더한 묶음의 글·아이콘·켜짐이 바뀐 뒤 —
+    // 머티리얼 미리보기의 도형 아이콘, 메시 미리보기의 LOD). 아직 툴바가 없으면 무동작이다(지을 때
+    // 지금 값을 읽는다).
     void RefreshToolBar() noexcept;
 
     // 가운데 보이는 안내 글의 종류다(시험·진단).
@@ -204,6 +211,7 @@ private:
     EditorPreviewScene* scene_ = nullptr;
     TargetBounds targetBounds_{};
     Text problem_{};
+    bool isPreparing_ = false;
     SharedPtr<EditorViewportView> view_{};
     SharedPtr<ui::Overlay> toolBarHost_{};
     SharedPtr<ui::TextLabel> hint_{};

@@ -26,9 +26,9 @@
   - Preview Scene Settings는 배치에 없고 Window 메뉴로 연다(UE와 같음).
   - 탭은 그 기능 단계에서 더한다: Details(MX1), Viewport(MX5 — 그 전에는 막힌 사유 글), Preview Scene Settings(MX5), Socket Manager·Collision(MX8).
 - **MXD4 스킨 메시 배치**(UE v5 — 1.2절 1). 가로 셋이다.
-  - 왼쪽(0.2): Toolbox(탭 줄 숨김). 도구가 생기는 MX9에서 더한다. 그 전에는 가운데가 0.8이다.
+  - 왼쪽(0.2): Toolbox(탭 줄 숨김). 도구가 생기는 MX9에서 더한다. 그 전에는 가운데가 나머지를 다 쓴다.
   - 가운데: Viewport(0.65, 탭 줄 숨김), 아래 Find/Replace(닫힘 — MX9).
-  - 오른쪽(0.2, 세로 둘): 위 Skeleton(앞)·Morph Target Previewer·Anim Curves(MX9), 아래 Asset Details(앞 — MX1)·Details(고른 본·소켓 — MX9)·Preview Scene Settings(MX5). 위 묶음이 생기기 전에는 아래 묶음이 오른쪽을 다 쓴다.
+  - 오른쪽(정적 메시와 같은 몫 0.25 / 0.95 — UE v5 0.2는 기본 창 폭에서 슬롯·LOD 줄이 잘려 2026-12-24에 바꿈, 세로 둘): 위 Skeleton(앞)·Morph Target Previewer·Anim Curves(MX9), 아래 Asset Details(앞 — MX1)·Details(고른 본·소켓 — MX9)·Preview Scene Settings(MX5). 위 묶음이 생기기 전에는 아래 묶음이 오른쪽을 다 쓴다.
   - Clothing 탭(MX4)은 기본 배치에 없다. Window 메뉴나 천 칠하기 토글(MX6 — 3장 MXC7)로 연다. 배치에 자리가 없으므로 처음 열면 새 떠 있는 패널 창(EditorFramework `PanelWindowHost`)에 열린다(UE `TabManager` 규칙과 같음). 사용자가 붙인 자리는 배치 파일이 기억한다.
   - Mesh Controller Mapping 탭은 배치에 없고 Window 메뉴로 연다(MX9).
 - **MXD5 툴바.** host 공통 `CommonActions`(Save·Browse) 뒤에 묶음을 더한다.
@@ -64,4 +64,4 @@
 
 1. **Toolbox·Find/Replace·에셋 가족 줄은 MX9다.** 그 전에는 배치에서 빠지고 가운데·오른쪽이 넓어진다. 기능 단계를 나눈 것이고 축소가 아니다.
 2. **편집 중 객체의 미리보기는 에디터 빌드 결과다.** UE는 메시 Build가 에디터 렌더 데이터를 곧바로 만든다. Rocks는 렌더 데이터가 쿠킹 산출물이라 미리보기 쪽 빌드가 따로 있다(MXD7). 보이는 결과는 같다.
-3. **Preview Scene Settings 프로필은 기본 하나부터다.** UE는 프로필 여럿(`UAssetViewerSettings`)을 프로젝트 설정에 둔다. 프로필 추가·저장은 MX5 세부에서 정한다.
+3. **Preview Scene Settings 프로필은 기본 하나부터다.** UE는 프로필 여럿(`UAssetViewerSettings`)을 엔진 기본값으로 준다. 프로필 추가·복제·삭제와 저장은 [13.7절](13-MX5SkeletalPreview.ko.md)이다.

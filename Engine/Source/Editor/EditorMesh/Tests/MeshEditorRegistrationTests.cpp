@@ -5,6 +5,8 @@
 #include "../Private/MeshEditorRegistration.h"
 
 #include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Menus/MenuOutlineItem.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
@@ -35,16 +37,17 @@ using editor::ShellExtensions;
 // 시험 셸 재료다.
 struct MeshEditorTestShell {
     explicit MeshEditorTestShell(Allocator& allocator) noexcept
-        : extensions(allocator), kinds(allocator, nullptr), commands(allocator) {
+        : extensions(allocator), kinds(allocator, nullptr), commands(allocator), menus(allocator) {
     }
 
     MeshEditorRegistration::Shell Shell() noexcept {
-        return {.extensions = extensions, .kinds = kinds, .commands = commands};
+        return {.extensions = extensions, .kinds = kinds, .commands = commands, .menus = menus};
     }
 
     ShellExtensions extensions;
     AssetKindRegistry kinds;
     EditorCommands commands;
+    editor::MenuRegistry menus;
 };
 
 TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
@@ -52,6 +55,15 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     MeshEditorTestShell shell(allocator);
     const TypeId staticMesh = ObjectTypeIdOf<StaticMesh>();
     const TypeId skeletalMesh = ObjectTypeIdOf<SkeletalMesh>();
+
+    // 툴바 메뉴는 창을 여는 host가 올린다(여기서는 시험이 대신한다). 항목은 등록이 먼저 더해도
+    // 된다.
+    auto host = shell.menus.CreateOwner("Host");
+    REQUIRE(host);
+    REQUIRE(shell.menus.RegisterMenu(host.Value(), editor::StaticMeshEditorToolBarName,
+                                     {.kind = editor::MenuKind::ToolBar}));
+    REQUIRE(shell.menus.RegisterMenu(host.Value(), editor::SkeletalMeshEditorToolBarName,
+                                     {.kind = editor::MenuKind::ToolBar}));
 
     MeshEditorRegistration registration(allocator);
     REQUIRE(registration.Register(shell.Shell(), {}));
@@ -84,7 +96,7 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     REQUIRE(shell.extensions.AssetEditorDisplayName(skeletalMesh) != nullptr);
     CHECK(shell.extensions.AssetEditorDisplayName(skeletalMesh)->SourcePattern() ==
           "SkeletalMeshEditor");
-    // 첫 창 크기는 UE FallbackWindowSize, 배치 판은 1이다(6.5절 1).
+    // 첫 창 크기는 UE FallbackWindowSize, 배치 판은 2다(6.5절 1).
     const TypeId meshTypes[] = {staticMesh, skeletalMesh};
     for (const TypeId type : meshTypes) {
         uint32 width = 0;
@@ -92,10 +104,11 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
         CHECK(shell.extensions.AssetEditorWindowSize(type, width, height));
         CHECK(width == 1000);
         CHECK(height == 600);
-        CHECK(shell.extensions.AssetEditorLayoutVersion(type) == 1);
+        CHECK(shell.extensions.AssetEditorLayoutVersion(type) == 2);
     }
 
-    // 명령 셋 둘은 비어 있고 부모가 없다(6.6절).
+    // 명령 셋 둘에는 재임포트 넷씩이, 스킨 메시에는 천 칠하기도 있고 부모가 없다(6.6절·10.13절·
+    // 10.14절 7·14.6절 1).
     const ui::CommandSet* staticSet =
         shell.commands.FindSet(editor::StaticMeshEditorCommandSetName);
     const ui::CommandSet* skeletalSet =
@@ -104,14 +117,63 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     REQUIRE(skeletalSet != nullptr);
     CHECK(staticSet == registration.StaticCommandSet());
     CHECK(skeletalSet == registration.SkeletalCommandSet());
-    CHECK(staticSet->Commands().IsEmpty());
-    CHECK(skeletalSet->Commands().IsEmpty());
+    CHECK(staticSet->Commands().Size() == 4 &&
+          staticSet->Find(editor::StaticMeshReimportCommand) != nullptr &&
+          staticSet->Find(editor::StaticMeshReimportNewFileCommand) != nullptr &&
+          staticSet->Find(editor::StaticMeshReimportLodsCommand) != nullptr &&
+          staticSet->Find(editor::StaticMeshReimportLodsNewFileCommand) != nullptr);
+    CHECK(skeletalSet->Commands().Size() == 5 &&
+          skeletalSet->Find(editor::SkeletalMeshClothPaintCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshReimportCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshReimportNewFileCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshReimportLodsCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshReimportLodsNewFileCommand) != nullptr);
     CHECK(staticSet->Parent() == nullptr);
     CHECK(skeletalSet->Parent() == nullptr);
 
     // 두 종류 모두 썸네일이 있다(Docs/Design/RocksStrata 52장).
     CHECK(shell.extensions.FindAssetThumbnail(staticMesh) != nullptr);
     CHECK(shell.extensions.FindAssetThumbnail(skeletalMesh) != nullptr);
+
+    // 툴바마다 Mesh 묶음에 재임포트 단추와 펼침이 있다(10.13절 7). 정적 메시의 펼침에는 명령 넷이
+    // 있고, 스킨 메시의 펼침은 열 때 메시가 읽은 원본에 맞춰 채운다(11.4절 3).
+    struct ToolBarRow {
+        StringView toolBar;
+        StringView menu;
+    };
+
+    const ToolBarRow toolBars[] = {
+        {editor::StaticMeshEditorToolBarName, editor::StaticMeshEditorReimportMenuName},
+        {editor::SkeletalMeshEditorToolBarName, editor::SkeletalMeshEditorReimportMenuName}};
+    for (const ToolBarRow& row : toolBars) {
+        Array<editor::MenuOutlineItem> outline(allocator);
+        REQUIRE(shell.menus.Outline(row.toolBar, outline));
+        // 스킨 메시에는 천 칠하기 토글이 뒤에 있다(14.6절 1).
+        const bool skeletal = row.toolBar == editor::SkeletalMeshEditorToolBarName;
+        REQUIRE(outline.Size() == (skeletal ? 4 : 3));
+        CHECK(!skeletal || (outline[3].entry == editor::MenuEntryKind::Command &&
+                            outline[3].name == StringView("ClothPaint")));
+        CHECK(outline[0].kind == editor::MenuOutlineKind::Section &&
+              outline[0].name == editor::MeshEditorToolBarSection);
+        CHECK(outline[1].entry == editor::MenuEntryKind::Command &&
+              outline[2].entry == editor::MenuEntryKind::SubMenu && outline[2].subMenu == row.menu);
+        Array<editor::MenuOutlineItem> options(allocator);
+        REQUIRE(shell.menus.Outline(row.menu, options));
+        if (skeletal) {
+            REQUIRE(options.Size() == 2);
+            CHECK(options[0].kind == editor::MenuOutlineKind::Section &&
+                  options[1].kind == editor::MenuOutlineKind::DynamicFill);
+            continue;
+        }
+
+        REQUIRE(options.Size() == 5);
+        const StringView names[] = {"ReimportMesh", "ReimportMeshWithNewFile", "ReimportAllMesh",
+                                    "ReimportAllMeshWithNewFile"};
+        for (usize at = 0; at < 4; ++at) {
+            CHECK(options[at + 1].entry == editor::MenuEntryKind::Command &&
+                  options[at + 1].name == names[at]);
+        }
+    }
 
     // 두 번이면 AlreadyExists, 다른 등록도 같은 셋 이름·종류를 올리지 못한다.
     CHECK(registration.Register(shell.Shell(), {}).Error() == ErrorCode::AlreadyExists);
@@ -132,6 +194,8 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     CHECK(shell.extensions.AssetEditorName(skeletalMesh).IsEmpty());
     CHECK(shell.commands.FindSet(editor::StaticMeshEditorCommandSetName) == nullptr);
     CHECK(shell.commands.FindSet(editor::SkeletalMeshEditorCommandSetName) == nullptr);
+    CHECK(!shell.menus.IsRegistered(editor::StaticMeshEditorReimportMenuName) &&
+          !shell.menus.IsRegistered(editor::SkeletalMeshEditorReimportMenuName));
 
     // 놓은 뒤 다른 등록이 올릴 수 있다(앞 등록이 남기지 않았다).
     REQUIRE(other.Register(shell.Shell(), {}));

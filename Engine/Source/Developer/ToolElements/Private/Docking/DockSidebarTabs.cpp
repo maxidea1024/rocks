@@ -30,6 +30,17 @@ bool DockManager::HasDocked(SlotHandle handle) const noexcept {
                                      : HasDocked(node->first) || HasDocked(node->second);
 }
 
+bool DockManager::HasOpenTabs(SlotHandle handle) const noexcept {
+    const Node* node = nodes_.Find(handle);
+    if (!node) {
+        return false;
+    }
+
+    return node->kind == Kind::Stack
+               ? !node->tabs.IsEmpty() || FindSidebarTabOf(handle, MaxSize) != MaxSize
+               : HasOpenTabs(node->first) || HasOpenTabs(node->second);
+}
+
 SlotHandle DockManager::FirstStackIn(SlotHandle handle) const noexcept {
     while (const Node* node = nodes_.Find(handle)) {
         if (node->kind == Kind::Stack) {
@@ -73,15 +84,30 @@ usize DockManager::FindSidebarTabOf(SlotHandle stack, usize except) const noexce
     return MaxSize;
 }
 
+bool DockManager::IsHiddenIn(const Tab& tab, SlotHandle stack) noexcept {
+    return tab.closedStack == stack || (tab.stack == stack && tab.sidebar != DockSidebarSide::None);
+}
+
+usize DockManager::WellPlace(usize index, SlotHandle stack) const noexcept {
+    const usize place = tabs_[index].hiddenPlace;
+    usize hidden = 0;
+    for (usize i = 0; i < tabs_.Size(); ++i) {
+        if (i != index && IsHiddenIn(tabs_[i], stack) && tabs_[i].hiddenPlace < place) {
+            ++hidden;
+        }
+    }
+
+    return place - math::Min(hidden, place);
+}
+
 usize DockManager::StackPlace(SlotHandle stack, usize at) const noexcept {
-    // 접은 탭을 순번 순으로 끼워 넣으며 센다. 한 번 도는 동안 하나 이상 지나가므로 탭 수만큼이면
-    // 끝난다.
+    // 접은 탭과 닫힌 탭을 순번 순으로 끼워 넣으며 센다. 한 번 도는 동안 하나 이상 지나가므로 탭
+    // 수만큼이면 끝난다.
     usize place = at;
     for (usize pass = 0; pass < tabs_.Size(); ++pass) {
         usize before = 0;
         for (const Tab& tab : tabs_) {
-            if (tab.stack == stack && tab.sidebar != DockSidebarSide::None &&
-                tab.sidebarPlace <= place) {
+            if (IsHiddenIn(tab, stack) && tab.hiddenPlace <= place) {
                 ++before;
             }
         }
@@ -96,16 +122,16 @@ usize DockManager::StackPlace(SlotHandle stack, usize at) const noexcept {
     return place;
 }
 
-void DockManager::ShiftSidebarPlaces(SlotHandle stack, usize from, bool insert) noexcept {
+void DockManager::ShiftHiddenPlaces(SlotHandle stack, usize from, bool insert) noexcept {
     for (Tab& tab : tabs_) {
-        if (tab.stack != stack || tab.sidebar == DockSidebarSide::None || tab.sidebarPlace < from) {
+        if (!IsHiddenIn(tab, stack) || tab.hiddenPlace < from) {
             continue;
         }
 
         if (insert) {
-            ++tab.sidebarPlace;
-        } else if (tab.sidebarPlace > from) {
-            --tab.sidebarPlace;
+            ++tab.hiddenPlace;
+        } else if (tab.hiddenPlace > from) {
+            --tab.hiddenPlace;
         }
     }
 }
@@ -171,7 +197,7 @@ Result<void> DockManager::DockToSidebar(StringView id) noexcept {
         return entered;
     }
 
-    tabs_[index].sidebarPlace = place;
+    tabs_[index].hiddenPlace = place;
     RemoveFromStack(node, index);
     RebuildChildren();
     return Result<void>::Success();
@@ -200,20 +226,11 @@ Result<void> DockManager::UndockFromSidebar(StringView id) noexcept {
 
 void DockManager::ReturnToStack(usize index) noexcept {
     const SlotHandle stack = tabs_[index].stack;
-    // 옛 순번에서 아직 접혀 있는 앞 탭을 뺀 자리다.
-    usize at = tabs_[index].sidebarPlace;
-    usize hidden = 0;
-    for (usize i = 0; i < tabs_.Size(); ++i) {
-        if (i != index && tabs_[i].stack == stack && tabs_[i].sidebar != DockSidebarSide::None &&
-            tabs_[i].sidebarPlace < at) {
-            ++hidden;
-        }
-    }
-
-    at -= math::Min(hidden, at);
+    // 옛 순번에서 아직 접혀 있거나 닫힌 앞 탭을 뺀 자리다.
+    const usize place = WellPlace(index, stack);
     LeaveSidebar(index);
     Node& node = nodes_[stack];
-    at = math::Min(at, node.tabs.Size());
+    const usize at = math::Min(place, node.tabs.Size());
     // 부른 쪽이 자리를 확보했다.
     (void)node.tabs.TryInsert(index, at);
     node.selected = at;
@@ -300,7 +317,7 @@ Result<void> DockManager::EnterSidebar(usize index, DockSidebarSide side, float 
     Tab& tab = tabs_[index];
     tab.sidebar = side;
     tab.sidebarOrder = order;
-    tab.sidebarPlace = 0;
+    tab.hiddenPlace = 0;
     tab.sidebarPinned = false;
     tab.sidebarOpen = false;
     tab.sidebarButton = button.Value();
@@ -322,7 +339,7 @@ void DockManager::LeaveSidebar(usize index) noexcept {
     const SharedPtr<Element> button = Move(tab.sidebarButton);
     tab.sidebar = DockSidebarSide::None;
     tab.sidebarOrder = 0;
-    tab.sidebarPlace = 0;
+    tab.hiddenPlace = 0;
     // 되돌리거나 닫으면 고정과 폭을 잊는다(UE STabSidebar::RemoveTab).
     tab.sidebarPinned = false;
     tab.sidebarOpen = false;
@@ -549,10 +566,12 @@ Result<void> DockManager::ArrangeSidebars() noexcept {
         const float width = SidebarWidth(side);
         const float gap = TabGap();
         const float number = static_cast<float>(count);
+        // 첫 단추도 가로 탭처럼 위쪽 도구 막대와 틈을 둔다.
+        const float top = tabStyle_.topGap;
         const float length =
-            math::Clamp((size.y + gap) / number - gap, 0.0f, tabStyle_.maxTabSize.x);
+            math::Clamp((size.y - top + gap) / number - gap, 0.0f, tabStyle_.maxTabSize.x);
         const float x = side == DockSidebarSide::Left ? 0.0f : math::Max(0.0f, size.x - width);
-        float y = 0.0f;
+        float y = top;
         // 순서 값이 작은 단추부터 놓는다(값은 겹치지 않는다 — 복원 문서가 겹치게 주면 등록 순).
         usize previous = MaxSize;
         for (usize placedCount = 0; placedCount < count; ++placedCount) {
@@ -639,7 +658,7 @@ void DockManager::RestoreSidebar(Span<const SavedSidebarTab> saved) noexcept {
                            : EnterSidebar(entry.tab, entry.side, entry.fraction);
         if (entered) {
             tab.sidebarOrder = entry.order;
-            tab.sidebarPlace = entry.place;
+            tab.hiddenPlace = entry.place;
             tab.sidebarPinned = entry.pinned;
             continue;
         }

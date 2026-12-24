@@ -69,17 +69,13 @@ bool IsValidNotificationSeconds(float seconds) noexcept {
     return math::IsFinite(seconds) && seconds >= 0;
 }
 
-// 크기 배율이 끝나는 때다(가로 배율 0.2 + 0.3).
-constexpr double NotificationIntroScaleEnd =
-    NotificationIntroScaleXStart + NotificationIntroScaleXDuration;
-
 } // namespace
 
 NotificationItem::NotificationItem(Allocator& allocator, SharedPtr<TextShaper> shaper,
                                    Platform platform) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
       buttons_(allocator) {
-    // 나타나는 동안 줄어든 칸 밖의 내용은 잘린다(UE SNotificationBackground ClipToBounds).
+    // 창이 알림보다 좁으면 칸 밖의 내용은 잘린다(UE SNotificationBackground ClipToBounds).
     SetClipToBounds(true);
 }
 
@@ -597,7 +593,7 @@ void NotificationItem::ExpireAndFadeout() noexcept {
 void NotificationItem::Fadeout() noexcept {
     // 사라짐이 이 호출 안에서 끝나면(fadeOut 0) 목록이 마지막 참조를 놓을 수 있다 — 끝까지 쥔다.
     const SharedPtr<Element> keep = Self();
-    // 사라짐을 처음부터 다시 시작한다(UE: 새 FadeAnimation을 PlayReverse — 불투명도 1에서 0).
+    // 사라짐을 처음부터 다시 시작한다(UE: 새 FadeAnimation을 PlayReverse).
     fadingOut_ = true;
     fadeTime_ = 0;
     Step(0);
@@ -620,23 +616,25 @@ void NotificationItem::SetOnFadedOut(Delegate<void()>&& callback) noexcept {
 }
 
 float NotificationItem::Opacity() const noexcept {
-    if (fadingOut_) {
-        return 1.0f - NotificationProgress(fadeTime_, 0, fadeOutDuration_);
+    if (!shown_) {
+        return 0.0f;
     }
 
-    return shown_ ? NotificationProgress(introTime_, 0, fadeInDuration_) : 0.0f;
+    // 자리가 다 열린 뒤에 보이기 시작한다. 여는 동안에는 상자가 내용보다 작아 글자가 잘린다.
+    const double open = OpenDuration();
+    const float intro =
+        NotificationProgress(introTime_, open, static_cast<double>(fadeInDuration_) - open);
+    // 나타나는 중에 사라지기 시작해도 튀지 않게 곱한다.
+    return fadingOut_ ? intro * (1.0f - NotificationProgress(fadeTime_, 0, fadeOutDuration_))
+                      : intro;
 }
 
-Vec2 NotificationItem::Scale() const noexcept {
-    if (!shown_) {
-        return {};
-    }
+float NotificationItem::OpenRatio() const noexcept {
+    return shown_ ? NotificationProgress(introTime_, 0, OpenDuration()) : 0.0f;
+}
 
-    // 세로가 먼저(0–0.2초), 가로가 뒤(0.2–0.5초, QuadOut)다(UE Fadein IntroAnimation).
-    const float y = NotificationProgress(introTime_, 0, NotificationIntroScaleYEnd);
-    const float x = NotificationQuadOut(NotificationProgress(
-        introTime_, NotificationIntroScaleXStart, NotificationIntroScaleXDuration));
-    return {x, y};
+double NotificationItem::OpenDuration() const noexcept {
+    return math::Min(NotificationIntroOpenDuration, fadeInDuration_);
 }
 
 float NotificationItem::GlowAlpha() const noexcept {
@@ -774,8 +772,8 @@ void NotificationItem::Step(double delta) noexcept {
     }
 
     const double step = delta > 0 ? delta : 0;
-    // 크기 배율이 바뀌는 동안(나타남 0.5초)만 다시 잰다 — 그 뒤는 불투명도·회전·외곽선뿐이다.
-    const bool scaling = introTime_ <= NotificationIntroScaleEnd;
+    // 자리를 여는 동안만 다시 잰다 — 그 뒤는 불투명도·회전·외곽선뿐이다.
+    const bool opening = introTime_ <= static_cast<double>(NotificationIntroOpenDuration);
     introTime_ += step;
     throbberTime_ =
         math::Fmod(throbberTime_ + step, static_cast<double>(NotificationThrobberPeriod));
@@ -814,7 +812,7 @@ void NotificationItem::Step(double delta) noexcept {
 
     // 단추 delegate는 움직이는 동안 프레임마다 묻는다(UE attribute).
     RefreshButtons();
-    if (scaling) {
+    if (opening) {
         InvalidateLayout();
     }
 
@@ -908,12 +906,11 @@ Vec2 NotificationItem::ComputeDesiredSize(float) const noexcept {
         return {};
     }
 
-    // 원하는 크기만 배율로 줄인다(UE SBorder DesiredSizeScale — 내용은 제 크기이고 잘려 드러난다).
+    // 자리는 세로로만 열린다(위의 알림이 부드럽게 밀린다). 폭은 처음부터 온전하다.
     const Vec4& padding = spacing_.padding;
     const Vec2 full =
         content_->GetDesiredSize() + Vec2{padding.x + padding.z, padding.y + padding.w};
-    const Vec2 scale = Scale();
-    return {full.x * scale.x, full.y * scale.y};
+    return {full.x, full.y * OpenRatio()};
 }
 
 Result<void> NotificationItem::Arrange(const Geometry& geometry) noexcept {

@@ -50,6 +50,12 @@ LevelInstanceSubsystem::LevelInstanceSubsystem(Allocator& allocator) noexcept
 
 LevelInstanceSubsystem::~LevelInstanceSubsystem() = default;
 
+Guid LevelInstanceSubsystem::DeriveLevelInstanceGuid(const Guid& entity) noexcept {
+    const GuidByteArray entityBytes = GuidBytes(entity);
+    const Span<const uint8> parts[] = {entityBytes.View()};
+    return DeriveGuid(StringView(LevelInstanceDomain), Span<const Span<const uint8>>(parts));
+}
+
 WorldSubsystemType LevelInstanceSubsystem::Type() noexcept {
     static const SubsystemKey dependencies[] = {SubsystemKeyOf<LevelLoader>()};
     WorldSubsystemType type;
@@ -363,10 +369,7 @@ void LevelInstanceSubsystem::StartLoad(ObjectHandle actor) noexcept {
 
     LevelLoadOptions options;
     options.levelTransform = request.levelTransform;
-    const GuidByteArray entityBytes = GuidBytes(entity);
-    const Span<const uint8> parts[] = {entityBytes.View()};
-    options.levelInstanceGuid =
-        DeriveGuid(StringView(LevelInstanceDomain), Span<const Span<const uint8>>(parts));
+    options.levelInstanceGuid = DeriveLevelInstanceGuid(entity);
 
     auto callback = LevelLoadCallback::TryCreate(
         *allocator_,

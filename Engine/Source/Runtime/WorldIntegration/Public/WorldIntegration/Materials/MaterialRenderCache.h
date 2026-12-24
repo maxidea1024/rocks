@@ -6,17 +6,22 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
 #include <Core/Hash/TypeHash.h>
+#include <Core/Math/Vector4.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <GraphicsTypes/TextureDimension.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
+#include <MaterialSchema/MaterialPostProcessTraits.h>
 #include <Object/AssetId.h>
 #include <WorldIntegration/Materials/MaterialProfileTable.h>
 #include <WorldIntegration/Materials/MaterialRenderInfo.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 
 namespace rocks {
+
+struct ObjectAccessContext;
+class ObjectRegistry;
 
 // 머티리얼 에셋(Material·MaterialInstance — AssetId)마다 렌더 머티리얼 기술 하나를 만드는
 // 캐시다(Docs/Design/Renderer 23.7절 RS0b4b). TextureRenderCache와 같은 수명·사용자 수 규칙이다.
@@ -33,6 +38,8 @@ namespace rocks {
 // - subsurface profile 표(artifact 주인 번호 공간)와 override를 풀어 칸마다 에셋 id와 값을 복사한다
 //   (profile은 머티리얼의 Hard 참조라 lease와 함께 로드되어 있다 — Renderer 32.6.12절). 칸이
 //   null이거나 풀리지 않으면 Failed다(렌더러는 살아 있는 profile만 받는다).
+// - PostProcess 영역이면 후처리 속성과 사용자 장면 텍스처 이름 바꾸기를 사슬로 풀어 desc에 싣고
+//   (ResolveMaterialPostProcess), 섞기에 쓸 기반 값을 정보에 둔다(Renderer 51.9.7절).
 // - sparse volume texture 표(BuildMaterialSparseVolumeTextureTable — 번호 공간이 따로다)를 풀어
 //   칸마다 에셋 id를 준다. SVT 사용자와 렌더러 id는 장면 연결이 잡는다(MaterialSystem 6.14절 8항).
 //   그래서 Ready는 SVT를 기다리지 않는다.
@@ -131,6 +138,7 @@ private:
         explicit Storage(Allocator& allocator) noexcept
             : parameters(allocator), textureAssets(allocator), textureErrors(allocator),
               textures(allocator), textureShapes(allocator), profiles(allocator),
+              userSceneTextures(allocator), baseValues(allocator),
               sparseVolumeTextureAssets(allocator) {
         }
 
@@ -144,6 +152,13 @@ private:
         Array<TextureShape> textureShapes;
         // subsurface profile 칸·override다(MaterialRenderInfo::subsurfaceProfileAssets).
         MaterialProfileTable profiles;
+        // PostProcess 영역의 속성, 이름 바꾸기, 기반 값이다(그 밖의 영역은 hasPostProcess가 거짓).
+        material::MaterialPostProcessTraits postProcess;
+        Array<render::RenderUserSceneTextureOverride> userSceneTextures;
+        Array<Vec4d> baseValues;
+        AssetId rootMaterial;
+        bool hasPostProcess = false;
+        bool isInstance = false;
         // SVT 표 칸마다 에셋이다(MaterialRenderInfo::sparseVolumeTextureAssets).
         Array<AssetId> sparseVolumeTextureAssets;
         render::RenderMaterialDesc desc;
@@ -184,6 +199,12 @@ private:
     // Loading → WaitingTextures → Ready로 한 번 진행한다. 바뀐 단계 수를 돌려준다.
     uint32 Advance(AssetId material, const Entry& entry, Version& version) noexcept;
     void Resolve(AssetId material, const Entry& entry, Version& version) noexcept;
+    // material 객체의 후처리 칸을 storage와 desc에 채운다. table은 artifact 주인의 파라미터 표(기반
+    // 값)다. PostProcess 영역이 아니면 비운다.
+    Result<void> ResolvePostProcess(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                    ObjectHandle material,
+                                    Span<const material::MaterialParameterInfo> table,
+                                    Storage& storage) noexcept;
     // 텍스처가 모두 정해졌으면 desc에 handle을 채우고 참이다. next는 이 판이 새 판인지다(새 판은
     // 텍스처의 새 판까지 기다린다).
     bool TexturesSettled(Version& version, bool next) noexcept;

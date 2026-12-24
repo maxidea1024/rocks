@@ -25,13 +25,14 @@ constexpr TextLiteral ProgressPercentFormatText =
     Loc("Shell.Progress.PercentFormat", "{Percent}%", {.note = "Percent of a task done."});
 // 주 글·백분율 글자 크기다(UE NormalFont 14 — UE는 넘치면 9까지 줄이고, Rocks는 말줄임과 툴팁).
 constexpr float ProgressWindowMainFontSize = 14.0f;
-// UE SSlowTaskWidget 간격: 주 글과 백분율 사이 5, 주 글 아래 5, 보조 위 8 + 16, 보조 글 아래 4,
-// Cancel 위 7. 작업 사이는 보조 위 간격과 같게 둔다(UE는 작업 하나).
+// UE SSlowTaskWidget 간격: 주 글과 백분율 사이 5, 주 글 아래 5, 보조 위 8 + 16, 보조 글 아래 4.
+// Cancel 위는 16이다(UE 7은 단추가 막대에 붙어 보인다). 작업 사이는 보조 위 간격과 같게 둔다(UE는
+// 작업 하나).
 constexpr float ProgressWindowPercentGap = 5.0f;
 constexpr float ProgressWindowMessageGap = 5.0f;
 constexpr float ProgressWindowSecondaryGap = 24.0f;
 constexpr float ProgressWindowSecondaryMessageGap = 4.0f;
-constexpr float ProgressWindowCancelGap = 7.0f;
+constexpr float ProgressWindowCancelGap = 16.0f;
 constexpr float ProgressWindowItemGap = 24.0f;
 // 비율을 백분율 정수로 바꾸는 배수다.
 constexpr float PercentScale = 100.0f;

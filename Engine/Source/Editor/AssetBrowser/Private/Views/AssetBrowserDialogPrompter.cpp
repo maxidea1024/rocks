@@ -8,6 +8,7 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Diagnostics/Log.h>
+#include <EditorFramework/Import/ImportReport.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Dialogs/CustomDialog.h>
 #include <ToolElements/Dialogs/MessageDialog.h>
@@ -127,11 +128,6 @@ constexpr TextLiteral InvalidNameReasonText =
     Loc("AssetBrowser.ImportFailures.InvalidName", "the file name cannot become an asset name");
 constexpr TextLiteral UnsavedReasonText =
     Loc("AssetBrowser.ImportFailures.Unsaved", "the asset is open with unsaved edits");
-constexpr TextLiteral LockedReasonText =
-    Loc("AssetBrowser.ImportFailures.Locked", "another process has locked the project");
-constexpr TextLiteral FailedReasonText = Loc("AssetBrowser.ImportFailures.Failed", "{Error}");
-constexpr TextLiteral FailedDiagnosticReasonText =
-    Loc("AssetBrowser.ImportFailures.FailedDiagnostic", "{Error}: {Diagnostic}");
 constexpr TextLiteral LeftInTrashReasonText =
     Loc("AssetBrowser.ImportFailures.LeftInTrash",
         "the import failed and the replaced asset stays in the trash at {Trash}");
@@ -194,7 +190,7 @@ Text ImportReasonText(const AssetBrowserImportFailure& failure) noexcept {
     case AssetBrowserImportFailureReason::UnsavedEdits:
         return UnsavedReasonText;
     case AssetBrowserImportFailureReason::Locked:
-        return LockedReasonText;
+        return ImportLockedReasonText();
     case AssetBrowserImportFailureReason::LeftInTrash:
         return Text::Format(LeftInTrashReasonText,
                             {{"Trash", Text::FromValue(failure.detail.View())}});
@@ -202,14 +198,7 @@ Text ImportReasonText(const AssetBrowserImportFailure& failure) noexcept {
         break;
     }
 
-    const Text error = Text::FromValue(ErrorCodeName(failure.error));
-    if (failure.diagnostic == AssetDiagnosticCode::None) {
-        return Text::Format(FailedReasonText, {{"Error", error.Clone()}});
-    }
-
-    return Text::Format(FailedDiagnosticReasonText,
-                        {{"Error", error.Clone()},
-                         {"Diagnostic", Text::FromValue(AssetDiagnosticName(failure.diagnostic))}});
+    return ImportFailureReasonText(failure.error, failure.diagnostic);
 }
 
 // 실패 갈래별 문구다(22.5절 ST8a5b 6).
@@ -547,8 +536,7 @@ void AssetBrowserDialogPrompter::ResolveImportConflict(const AssetBrowserImportC
                 : !label ? Result<void>::Failure(label.Error())
                          : Result<void>::Success();
         if (shown) {
-            label.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
-            shown = check.Value()->TryAddChild(label.Value());
+            shown = check.Value()->AddLabel(label.Value());
         }
 
         if (shown) {

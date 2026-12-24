@@ -77,6 +77,9 @@ public:
         SuggestionTextBox::HistoryFactory onHistory{};
         // 입력 줄 힌트다(빈 Text면 힌트 없음).
         Text commandHint = OutputLogCommandHint;
+        // 위 줄(검색·Filters) 오른쪽 끝에 둘 요소다(없으면 두지 않는다 — 서랍의 Dock in Layout
+        // 단추, Docs/Design/RocksStrata 44.4.5절).
+        SharedPtr<Element> barEnd{};
     };
 
     OutputLog(Allocator& allocator, SharedPtr<TextShaper> shaper, Platform platform) noexcept;
@@ -176,7 +179,7 @@ private:
         bool enabled = true;
     };
 
-    Result<void> BuildTopBar(VerticalStack& stack) noexcept;
+    Result<void> BuildTopBar(VerticalStack& stack, const SharedPtr<Element>& barEnd) noexcept;
     Result<void> BuildInput(VerticalStack& stack, Args& args) noexcept;
     Result<SharedPtr<Element>> MakeFiltersMenu() noexcept;
     Result<SharedPtr<Element>> MakeRowMenu() noexcept;
@@ -240,6 +243,7 @@ private:
     SharedPtr<MenuAnchor> filters_;
     // 위 줄(검색·Filters)과 Filters 단추 안 줄·글자다(간격을 다시 넣는다).
     SharedPtr<Element> bar_;
+    SharedPtr<Element> barEnd_;
     SharedPtr<Element> filterContent_;
     SharedPtr<Element> filterLabel_;
     SharedPtr<ListView> list_;

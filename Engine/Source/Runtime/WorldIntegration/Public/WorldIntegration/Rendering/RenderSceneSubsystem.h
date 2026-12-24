@@ -20,6 +20,7 @@
 #include <World/World.h>
 #include <WorldIntegration/Components/ClothSimulationUpdate.h>
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
+#include <WorldIntegration/Rendering/PostProcessAssetCache.h>
 #include <WorldIntegration/Rendering/RenderSceneResources.h>
 
 namespace rocks {
@@ -94,6 +95,15 @@ public:
     // 뗀다.
     Result<void> AttachConnection(RenderSceneConnection* connection) noexcept;
 
+    // --- 후처리 에셋(51.9.3절 PP6a2·51.9.7절 PP6d) ---
+    // 층의 LUT·마스크·커브 같은 에셋을 post에 싣고, materials가 null이 아니면 후처리 머티리얼을 그
+    // 목록 뒤에 섞어 더한다. BuildFrame의 view 함수 안에서 부른다(보통은 ApplyWorldPostProcess가
+    // 부른다). 연결이 없으면 무동작이다.
+    void ApplyPostProcessAssets(Span<const PostProcessLayer> layers, render::PostSettings& post,
+                                Span<const render::ViewPostMaterial>* materials) noexcept;
+    // 커브 읽기 통지다(PostProcessAssetCache가 건 요청).
+    void PostProcessCurveReady(const ComponentAssetReady& ready) noexcept;
+
     // --- 컴포넌트 ---
     // component(StaticMeshComponent)를 대기 프리미티브로 넣는다. 연결이 없으면 null id다. 오류:
     // 할당 실패.
@@ -105,6 +115,10 @@ public:
     void RemovePrimitive(RenderPrimitiveId primitive) noexcept;
     // 변환 마커를 세운다(아직 추가 전이면 무동작 — 추가 때 최종 변환을 읽는다).
     void MarkTransformDirty(RenderPrimitiveId primitive) noexcept;
+    // 정적 메시의 RenderLod가 바뀌었을 수 있다고 알린다. 다음 Prepare가 새 LOD를 준비하고, 준비될
+    // 때까지 앞 LOD를 그린다. skinned는 프레임마다 보므로 부르지 않아도 된다. 모르는 id는
+    // 무동작이다.
+    void MarkLodDirty(RenderPrimitiveId primitive) noexcept;
 
     // --- 편집 선택(Docs/Design/Renderer 49장 SP-RN2 — 에디터가 부른다) ---
     // component의 선택 표시를 정한다(선택 깊이·외곽선). 표시는 컴포넌트 handle 표에 남아
@@ -281,6 +295,11 @@ private:
         bool superseded = false;
         // 이 프리미티브가 대신할 옛 인스턴스의 칸이다(superseded인 항목).
         uint32 predecessor = NoPrimitive;
+        // predecessor가 LOD만 다른 이 프리미티브의 앞 모습이다. 기다리는 중에 그 LOD로 되돌아가면
+        // 새로 보내지 않고 되살린다.
+        bool canRestorePredecessor = false;
+        // 정적 메시의 LOD를 다시 볼 차례다(MarkLodDirty).
+        bool lodDirty = false;
         // 이번 packet에 제거를 실었다(대신할 인스턴스의 추가와 함께).
         bool removeInFlight = false;
         // 정적·skinned 컴포넌트다(38.5d절 RS12d2 — AddPrimitive가 정한다).
@@ -452,10 +471,23 @@ private:
     bool HasRecoveredSection(const Primitive& primitive,
                              const RenderResourceSwap& swap) const noexcept;
     void RefreshFailedTerrain(const RenderResourceSwap& swap) noexcept;
-    // Live 프리미티브를 대기로 돌린다(skinned LOD 바뀜 — 38.5d절 RS12d2, 실패한 머티리얼이
-    // 살아남). 렌더러에 있는 인스턴스는 다른 칸으로 옮겨 새 인스턴스를 보낼 때까지 그린다.
-    // primitives_가 옮겨질 수 있다.
-    void RestartPrimitive(uint32 index) noexcept;
+    enum class RestartReason : uint8 {
+        // 그릴 LOD가 바뀌었다(38.5d절 RS12d2, MeshEditor 13.3절 MXR17).
+        LodChanged,
+        // 실패했던 머티리얼이 살아났다.
+        MaterialRecovered
+    };
+    // Live 프리미티브를 대기로 돌린다. 렌더러에 있는 인스턴스는 다른 칸으로 옮겨 새 인스턴스를 보낼
+    // 때까지 그린다. primitives_가 옮겨질 수 있다.
+    void RestartPrimitive(uint32 index, RestartReason reason) noexcept;
+    // Live 프리미티브의 컴포넌트가 다른 LOD를 그리려 하면 대기로 돌린다. primitives_가 옮겨질 수
+    // 있다.
+    void RestartIfLodChanged(uint32 index) noexcept;
+    // 기다리던 LOD에서 앞 LOD(mesh)로 되돌아와 옛 인스턴스를 그대로 쓸 수 있는가다.
+    bool CanRestorePredecessor(const Primitive& primitive,
+                               const RenderMeshKey& mesh) const noexcept;
+    // 대기 프리미티브를 그리던 옛 인스턴스로 되돌린다(잡은 새 LOD의 자원은 놓는다).
+    void RestorePredecessor(Primitive& primitive) noexcept;
     // skinned 프리미티브의 새 skinning frame을 out에 arena 복사로 채운다(실었으면 참 — 같은
     // frame·다른 LOD 배치·본·가중치 수 불일치면 거짓). 오류: arena 할당 실패.
     Result<bool> BuildSkinPose(FrameArena& arena, Primitive& primitive,
@@ -536,6 +568,7 @@ private:
     World* world_ = nullptr;
     RenderSceneConnection* connection_ = nullptr;
     render::RenderSceneId scene_{};
+    PostProcessAssetCache postProcessAssets_;
     Array<Primitive> primitives_;
     // 천 렌더 갱신을 만들 때 컴포넌트 천 값을 받는 자리다(천 14.3절 — 결과 배열 재사용).
     ClothSimulationUpdate clothScratch_;

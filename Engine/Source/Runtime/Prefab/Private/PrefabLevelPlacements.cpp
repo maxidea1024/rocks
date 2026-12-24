@@ -50,6 +50,7 @@ Result<void> CopyPlacement(World& world, ObjectHandle level, uint32 index,
         }
 
         out.instanceGuid = value->instanceGuid;
+        out.levelInstanceGuid = value->levelInstanceGuid;
         if (auto assigned = out.prefab.TryAssign(value->prefab); !assigned) {
             return assigned;
         }
@@ -377,6 +378,7 @@ Result<void> PrefabLevelPlacements::KeepPlacement(ObjectHandle level,
 
     PrefabPlacement& copy = *entry.element.Get<PrefabPlacement>();
     copy.instanceGuid = placement.instanceGuid;
+    copy.levelInstanceGuid = placement.levelInstanceGuid;
     copy.baseRevision = placement.baseRevision;
     copy.transform = placement.transform;
     if (!copy.layerRevisions.TryAppend(placement.layerRevisions.View()) ||
@@ -594,7 +596,9 @@ Result<PrefabInstanceId> SpawnPrefabPlacement(PrefabLevelPlacements& placements,
                                                    LevelTransformParts::All());
     params.instanceGuid = placement.instanceGuid;
     params.entityFrame = placement.entityFrame.View();
+    params.levelInstanceGuid = placement.levelInstanceGuid;
     params.tracked = true;
+    params.fromLevel = true;
     params.overrides =
         prefab_level_placements::IsEmptySet(placement.overrides) ? nullptr : &placement.overrides;
     params.issues = issues;

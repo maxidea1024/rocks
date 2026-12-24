@@ -1,4 +1,5 @@
 #include "LanguageOptionCells.h"
+#include "SessionSectionEditing.h"
 #include "SettingsEditorLog.h"
 #include "SettingsPanel.h"
 #include "SettingsProjectWrite.h"
@@ -156,6 +157,12 @@ public:
                                                     StringView jsonValue) noexcept override {
         return WriteProjectSettingField(allocator_, config, platform::PhysicalFileSystem(), type,
                                         field, jsonValue);
+    }
+
+    Result<UniquePtr<SettingsSectionEditing>> EditSection(config::ConfigContext& config,
+                                                          ModuleLoader& modules,
+                                                          TypeId type) noexcept override {
+        return SessionSectionEditing::Make(allocator_, sessions_, config, modules, type);
     }
 
 private:

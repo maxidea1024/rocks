@@ -1,7 +1,5 @@
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 
-#include "SceneLoadsInFlight.h"
-
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Rendering/EditorViewSettings.h>
 
@@ -14,6 +12,7 @@
 #include <WorldIntegration/Rendering/RenderSceneCaches.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
+#include <WorldIntegration/Rendering/SceneLoadsInFlight.h>
 
 namespace rocks::editor {
 

@@ -15,7 +15,7 @@ namespace rocks::editor {
 namespace {
 
 // 행 안 여백과 두 줄·두 칸 사이 간격이다(Element Tree·Outliner 행과 같은 칸 간격).
-constexpr float ProjectsRowPadding = 6.0f;
+constexpr float ProjectsRowPadding = 8.0f;
 constexpr float ProjectsRowLineGap = 2.0f;
 constexpr float ProjectsRowCellGap = 8.0f;
 // 올린 행·번갈이 행 바탕의 불투명도다(Element Tree 행과 같다).
@@ -50,8 +50,15 @@ Result<void> ProjectsRow::Initialize() noexcept {
         }
 
         label.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
-        // 행보다 긴 글(깊은 경로)은 칸 경계에서 자른다.
-        label.Value()->SetClipToBounds(true);
+        // 행보다 긴 글은 말줄임한다. 깊은 경로는 앞뒤가 모두 보이게 가운데를 줄인다.
+        const ui::TextOverflow overflow =
+            slot == &path_ ? ui::TextOverflow::Middle : ui::TextOverflow::End;
+        if (auto ellipsis = ui::EnableEllipsis(*label.Value(), allocator_, shaper_,
+                                               ui::NormalFontSize, overflow);
+            !ellipsis) {
+            return ellipsis;
+        }
+
         if (auto added = TryAddChild(label.Value()); !added) {
             return added;
         }
@@ -71,7 +78,7 @@ Result<void> ProjectsRow::Bind(ui::TableItem item, const Content& content) noexc
     item_ = item;
     missing_ = content.missing;
     // 없는 경로의 행은 모두 흐리다. 있으면 시각·경로만 흐리다(이름이 먼저 눈에 든다).
-    const ui::ColorRef dim = ui::ColorRef::FromTheme(ui::ThemeSlot::White25);
+    const ui::ColorRef dim = ui::ColorRef{ui::ColorSource::SubduedForeground};
     const ui::ColorRef normal = ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground);
     name_->SetColor(missing_ ? dim : normal);
     opened_->SetColor(dim);

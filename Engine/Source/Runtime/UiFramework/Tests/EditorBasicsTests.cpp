@@ -36,6 +36,7 @@
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Scrolling/ScrollView.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
 #include "BasicsBench.h"
@@ -148,8 +149,8 @@ TEST(UiFramework_AccessibleStateReportsCheckAndExpansion) {
 
 // 버튼 스타일 값(UE StarshipCoreStyle.cpp 1457–1458·1489–1491·1511행).
 TEST(UiFramework_ActionButtonBaseStyles) {
-    CHECK(SimpleLabelButtonStyle().normalPadding == Vec4(4, 1, 4, 1));
-    CHECK(SimpleLabelButtonStyle().pressedPadding == Vec4(4, 2, 4, 0));
+    CHECK(SimpleLabelButtonStyle().normalPadding == Vec4(8, 1, 8, 1));
+    CHECK(SimpleLabelButtonStyle().pressedPadding == Vec4(8, 2, 8, 0));
     CHECK(SimpleLabelButtonStyle().hovered == SimpleButtonStyle().hovered);
     CHECK(PrimaryIconButtonStyle().normalPadding == Vec4(4, 1.5f, 4, 1.5f));
     CHECK(PrimaryIconButtonStyle().normal == PrimaryButtonStyle().normal);
@@ -672,6 +673,17 @@ TEST(UiFramework_ExpandableAreaTogglesAndAnimates) {
     REQUIRE(bench.Make(area.Value()));
     CHECK(!area.Value()->IsExpanded());
     CHECK(area.Value()->Rollout()->GetVisibility() == Visibility::Collapsed);
+    // 본문 brush를 주지 않으면 본문 틀은 칠하지 않고(흰 바탕이 아니다), 주면 그 brush다.
+    const auto* plainBody = ElementCast<Frame>(area.Value()->Rollout()->ChildAt(0));
+    REQUIRE(plainBody != nullptr && plainBody->GetStyleBrush());
+    CHECK(*plainBody->GetStyleBrush() == StyleBrush::None());
+    const StyleBrush bodyBrush = StyleBrush::Color(ThemeSlot::Recessed);
+    auto painted =
+        SharedPtr<ExpandableArea>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(painted && painted.Value()->Initialize({.bodyBrush = bodyBrush}));
+    const auto* paintedBody = ElementCast<Frame>(painted.Value()->Rollout()->ChildAt(0));
+    REQUIRE(paintedBody != nullptr && paintedBody->GetStyleBrush());
+    CHECK(*paintedBody->GetStyleBrush() == bodyBrush);
     const float collapsed = area.Value()->ComputeDesiredSize(1).y;
     const Vec2 head = BasicsBench::Center(*area.Value()->HeaderButton());
     REQUIRE(bench.Pointer(PointerEventType::Down, head));
@@ -772,6 +784,62 @@ TEST(UiFramework_TextComboBoxTracksTextSelection) {
     const StringView gone[] = {"Ultra"};
     REQUIRE(combo.Value()->SetOptions(gone));
     CHECK(combo.Value()->SelectedIndex() == -1 && lastIndex == -1 && lastText.IsEmpty());
+}
+
+namespace {
+
+// 콤보 머리에 보이는 글자다(없으면 빈 글자).
+StringView ComboHeaderText(const TextComboBox& combo) noexcept {
+    const ComboBox* inner = combo.Combo();
+    const auto* label = inner != nullptr && inner->ChildCount() > 0
+                            ? ElementCast<TextLabel>(inner->ChildAt(0))
+                            : nullptr;
+    return label != nullptr ? label->GetText() : StringView{};
+}
+
+} // namespace
+
+// 고름이 없으면 머리에 emptyText를 보이고, 고르면 선택지 글자로 바뀌며, 선택지가 사라져 고름이
+// 풀리면 다시 emptyText다. 문구를 바꾸면 고름이 없을 때만 바로 다시 보인다(고름 사건은 없다).
+TEST(UiFramework_TextComboBoxShowsEmptyTextWithoutASelection) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    auto made = SharedPtr<TextComboBox>::TryMake(allocator, allocator, shaper);
+    REQUIRE(shaper && made);
+    TextComboBox& combo = *made.Value();
+    CHECK(combo.SetEmptyText(Invariant("Early")).Error() == ErrorCode::NotReady);
+    const StringView options[] = {"Low", "High"};
+    int32 events = 0;
+    REQUIRE(
+        combo.Initialize({.options = options,
+                          .onSelectionChanged = TextComboBox::SelectionHandler::CreateLambda(
+                              [&events](int32, StringView, SelectionCause) noexcept { ++events; }),
+                          .emptyText = Invariant("Multiple Values")}));
+    CHECK(ComboHeaderText(combo) == "Multiple Values");
+    REQUIRE(combo.SetEmptyText(Invariant("Other")));
+    CHECK(ComboHeaderText(combo) == "Other" && events == 0);
+    REQUIRE(combo.Select(1));
+    CHECK(ComboHeaderText(combo) == "High" && events == 1);
+    REQUIRE(combo.SetEmptyText(Invariant("Gone")));
+    CHECK(ComboHeaderText(combo) == "High");
+    const StringView rest[] = {"Low"};
+    REQUIRE(combo.SetOptions(rest));
+    CHECK(combo.SelectedIndex() == -1 && ComboHeaderText(combo) == "Gone");
+    REQUIRE(combo.SetEmptyText(Text()));
+    CHECK(ComboHeaderText(combo).IsEmpty());
+}
+
+// EnableEllipsis는 표지·넘침 정책·자르기·전체 글 툴팁을 한 번에 건다.
+TEST(UiFramework_EnableEllipsisSetsUpTheLabel) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    REQUIRE(shaper);
+    auto label = MakePlainLabel(allocator, shaper, Text::FromValue("A long asset name"), 10);
+    REQUIRE(label);
+    REQUIRE(EnableEllipsis(*label.Value(), allocator, shaper, 10));
+    CHECK(label.Value()->GetOverflow() == TextOverflow::End);
+    CHECK(label.Value()->HasToolTip());
+    CHECK(EnableEllipsis(*label.Value(), allocator, {}, 10).Error() == ErrorCode::InvalidArgument);
 }
 
 namespace {
@@ -940,6 +1008,37 @@ TEST(UiFramework_TextComboBoxOptionToolTipsFollowRowsAndSelection) {
     CHECK(sink.warnings == 0);
     bench.app.SetRoot({});
     logs.Stop();
+}
+
+// 콤보가 글자보다 좁으면 글자를 제 칸에서 자른다(화살표 위로 넘치지 않는다 — 31.7절 개정 4).
+TEST(UiFramework_TextComboBoxClipsNarrowLabel) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto combo = SharedPtr<TextComboBox>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    auto host = SharedPtr<AnchorCanvas>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(bench.shaper && combo && host);
+    const StringView options[] = {"A label that is far wider than the combo"};
+    REQUIRE(combo.Value()->Initialize({.options = options, .selected = 0}));
+    REQUIRE(
+        host.Value()->TryAddSlot(combo.Value(), {.offset = Vec4(10, 10, 60, 24), .alignment = {}}));
+    const auto frame = [&bench]() noexcept {
+        bench.app.BeginFrame();
+        return bench.app.UpdatePaintCache(Geometry::Root(ComboTipHoverArea, {}), 1).IsOk();
+    };
+    bench.app.SetRoot(host.Value());
+    REQUIRE(frame());
+    const TextLabel* label = FindComboTipLabel(*combo.Value()->Combo());
+    REQUIRE(label != nullptr);
+    CHECK(label->GetEffectiveClipping() == ElementClipping::ClipToBounds &&
+          label->GetGeometry().size.x < 60);
+
+    // 넉넉하면 자르지 않는다(그리기 묶음을 나누지 않는다).
+    const StringView small[] = {"A"};
+    REQUIRE(combo.Value()->SetOptions(small) && combo.Value()->Select(0) && frame());
+    label = FindComboTipLabel(*combo.Value()->Combo());
+    REQUIRE(label != nullptr);
+    CHECK(label->GetEffectiveClipping() == ElementClipping::Inherit);
+    bench.app.SetRoot({});
 }
 
 // toolTipFor가 없으면 머리·행 모두 툴팁이 없다(지금과 같다).
@@ -1374,7 +1473,10 @@ TEST(UiFramework_SuggestionTextBoxScrollsLongLists) {
                      }
                  }
              })}));
-    REQUIRE(bench.Make(box.Value()));
+    // 상자를 세로 스택에 두어 아래에 목록 자리를 남긴다(그대로 두면 상자가 viewport를 채운다).
+    auto column = SharedPtr<VerticalStack>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(column && column.Value()->TryAddSlot(box.Value(), Auto));
+    REQUIRE(bench.Make(column.Value()));
     REQUIRE(bench.app.SetFocus(0, *box.Value()->Box()));
     REQUIRE(PressKey(bench, input::Key::Up));
     REQUIRE(bench.Frame() && box.Value()->Suggestions().Size() == Count);

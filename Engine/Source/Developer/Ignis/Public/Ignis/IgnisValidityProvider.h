@@ -5,6 +5,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Object/AssetId.h>
 #include <StaticLightingWorld/LightingValidityProvider.h>
 
@@ -58,6 +59,10 @@ public:
 
     // 아직 읽지 않은 에셋 수다(진단·시험).
     usize PendingCount() const noexcept;
+
+    // 제약을 적용한 메시의 라이트맵 해상도다. 아직 읽지 않았거나 읽을 수 없는 메시면 비어 있다.
+    // 처음 묻는 메시는 읽을 일로 적으며, 다 읽으면 Revision이 오른다.
+    Optional<int32> FindLightmapResolution(AssetId mesh) noexcept;
 
     // 에셋을 읽은 누적 수다(진단·시험).
     uint64 ReadCount() const noexcept {

@@ -3,6 +3,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringView.h>
+#include <UiCore/Element.h>
 
 namespace rocks::ui {
 
@@ -38,6 +39,7 @@ class PanelHost;
 class ShellAssetBrowsing;
 class ShellAssetEvents;
 class ShellContentSaving;
+class ShellLightingState;
 class ShellTryoutState;
 class SourceCodeAccess;
 class StartupProject;
@@ -78,6 +80,9 @@ struct PanelContext {
     // 셸 Tryout 상태다(36장 36.3절 16 — Tryout 중 배치 꺼짐, 셸 수명). 패널보다 오래 산다. 없을 수
     // 있다(셸 밖 시험 패널 — 그때 Tryout이 없는 것으로 본다).
     const ShellTryoutState* tryout = nullptr;
+    // 열린 레벨의 구운 조명 상태다(Docs/Design/Ignis 14.16.7절 — viewport의 다시 구우라는 알림, 셸
+    // 수명). 패널보다 오래 산다. 없을 수 있다(셸 밖 시험 패널 — 그때 알림이 없다).
+    ShellLightingState* lighting = nullptr;
     // 셸 알림 서비스다(27장 STD93 — 셸 모듈 수명). 패널보다 오래 산다. 없을 수 있다(셸 밖 시험
     // 패널).
     EditorNotifications* notifications = nullptr;
@@ -118,6 +123,10 @@ struct PanelContext {
     // 패널).
     PanelHost* host = nullptr;
     StringView panel{};
+    // 자리가 도구 줄 오른쪽 끝에 두기를 바라는 요소다(서랍의 Dock in Layout 단추 — Docs/Design/
+    // RocksStrata 44.4.5절). 도구 줄이 있는 내용은 이것을 줄 끝에 붙인다. 붙이지 않으면(Parent가
+    // null) 자리가 내용 위에 줄을 하나 두고 거기에 놓는다. 독 탭이면 null이다.
+    SharedPtr<ui::Element> barEnd{};
 };
 
 } // namespace rocks::editor

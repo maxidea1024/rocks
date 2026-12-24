@@ -935,6 +935,11 @@ public:
         return config_.hooks;
     }
 
+    // 패키지를 읽고 저장하는 파일 시스템이다. 열지 않은 패키지의 파일 속성을 볼 때 쓴다.
+    platform::FileSystem& Files() const noexcept {
+        return *config_.files;
+    }
+
     // 에셋 객체 Registry와 소유 접근 문맥이다(Initialize 뒤).
     ObjectRegistry& Registry() noexcept {
         return *registry_;

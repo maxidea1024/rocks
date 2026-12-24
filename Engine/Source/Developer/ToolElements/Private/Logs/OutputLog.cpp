@@ -182,7 +182,7 @@ Result<void> OutputLog::Initialize(Args&& args) noexcept {
 
     if (built) {
         step = "top bar";
-        built = BuildTopBar(*stack_);
+        built = BuildTopBar(*stack_, args.barEnd);
     }
 
     if (built) {
@@ -267,7 +267,8 @@ void OutputLog::ApplyTextContext(const UiHostServices& host) noexcept {
     RefreshRows(anchor);
 }
 
-Result<void> OutputLog::BuildTopBar(VerticalStack& stack) noexcept {
+Result<void> OutputLog::BuildTopBar(VerticalStack& stack,
+                                    const SharedPtr<Element>& barEnd) noexcept {
     auto bar = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     auto search = SharedPtr<SearchBox>::TryMake(allocator_, allocator_, shaper_, platform_);
     auto button = SharedPtr<MenuAnchor>::TryMake(allocator_, allocator_);
@@ -314,7 +315,7 @@ Result<void> OutputLog::BuildTopBar(VerticalStack& stack) noexcept {
     }
 
     if (built) {
-        built = filters_->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle);
+        built = filters_->SetThemeStyle(SimpleLabelButtonStyleName, SimpleLabelButtonStyle);
     }
 
     if (built) {
@@ -331,11 +332,17 @@ Result<void> OutputLog::BuildTopBar(VerticalStack& stack) noexcept {
             filters_, {.before = style_.barGap, .alignment = StackAlignment::Center});
     }
 
+    if (built && barEnd) {
+        built = bar.Value()->TryAddSlot(
+            barEnd, {.before = style_.barGap, .alignment = StackAlignment::Center});
+    }
+
     if (built) {
         built = stack.TryAddSlot(bar.Value(), {});
     }
 
     if (built) {
+        barEnd_ = barEnd;
         bar_ = bar.Value();
         filterContent_ = content.Value();
         filterLabel_ = label.Value();
@@ -1095,6 +1102,10 @@ Result<void> OutputLog::ApplySpacing(const OutputLogStyle& style) noexcept {
 
     if (applied) {
         applied = StaticElementCast<StackPanel>(*bar_).SetSlotBefore(*filters_, style.barGap);
+    }
+
+    if (applied && barEnd_) {
+        applied = StaticElementCast<StackPanel>(*bar_).SetSlotBefore(*barEnd_, style.barGap);
     }
 
     if (applied) {

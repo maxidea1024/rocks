@@ -7,6 +7,7 @@
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/DisplayOutput.h>
 #include <Renderer/SimpleElementVertices.h>
 
 #include "RendererMaterialDraw.h"
@@ -58,6 +59,7 @@ struct SimpleElementCompositeInputs {
     GraphTexture sceneDepth;
     graphics::SwapChainHandle swapChain;
     GraphTexture outputTexture;
+    graphics::PixelFormat outputFormat = RendererDisplayFormat;
     IntVec2 outputRectMin;
     IntVec2 outputSize;
     IntVec2 viewRectMin;

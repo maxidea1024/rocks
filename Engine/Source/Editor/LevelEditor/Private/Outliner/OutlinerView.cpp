@@ -134,8 +134,8 @@ Result<void> OutlinerView::Initialize() noexcept {
     contextMenu_ = menu.Value();
     contextMenu_->SetMenuFactory(
         ui::MenuAnchor::MenuFactory::CreateRaw(this, &OutlinerView::MakeContextMenu));
-    footer_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
-    empty_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    footer_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
+    empty_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     auto built = BuildCommands();
     if (built) {
         built = BuildTopBar();
@@ -209,15 +209,20 @@ Result<void> OutlinerView::BuildTopBar() noexcept {
              [self](StringView text) noexcept { self->ApplyFilter(text); })});
     // 검색 상자 오른쪽이 Create Folder·설정 단추다(UE SSceneOutliner 도구 줄).
     if (ready) {
-        ready = bar.Value()->TryAddSlot(search.Value(), ui::Fill(1));
+        ready = bar.Value()->TryAddSlot(search.Value(), {.rule = ui::StackSizeRule::Fill,
+                                                         .alignment = ui::StackAlignment::Center});
+    }
+
+    // 단추는 줄 높이를 채우지 않고 자기 높이로 가운데 놓는다(채우면 그림이 세로로 늘어난다).
+    if (ready) {
+        ready = bar.Value()->TryAddSlot(create.Value(), {.before = OutlinerBarPadding.x,
+                                                         .alignment = ui::StackAlignment::Center});
     }
 
     if (ready) {
-        ready = bar.Value()->TryAddSlot(create.Value(), {.before = OutlinerBarPadding.x});
-    }
-
-    if (ready) {
-        ready = bar.Value()->TryAddSlot(settings.Value(), {});
+        ready =
+            bar.Value()->TryAddSlot(settings.Value(), {.before = OutlinerBarPadding.x,
+                                                       .alignment = ui::StackAlignment::Center});
     }
 
     if (ready) {

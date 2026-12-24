@@ -131,7 +131,7 @@ void MenuBuilder::AddCommand(Guid id, const CommandList& commands, MenuCheckKind
                       .toolTip = info->description.Clone(),
                       .describe = Move(delegates.describe)};
     // 바꾼 글은 이름만 바꾼다(UE FMenuBuilder::AddMenuEntry LabelOverride — 툴팁·단축키는 명령).
-    const Text& label = labelOverride.IsEmpty() ? info->label : labelOverride;
+    const Text label = labelOverride.IsEmpty() ? commands.LabelOf(id) : labelOverride.Clone();
     AddEntry(label, Move(action), FirstValidChord(commands.Bindings().Chords(*info)));
 }
 
@@ -168,7 +168,10 @@ void MenuBuilder::AddWidget(const Text& label, const SharedPtr<Element>& widget)
         // 여백용 Frame은 바탕을 그리지 않는다(Frame 기본 brush는 흰 상자다).
         status_ = padded.Value()->SetStyleBrush(StyleBrush::None());
         if (status_) {
-            status_ = padded.Value()->SetPadding(style.labelPadding);
+            // 이름은 묶음 제목·이름 없는 위젯과 왼쪽을 맞춘다(항목 이름의 왼쪽 2는 아이콘 칸과의
+            // 틈이라 여기에는 없다).
+            status_ = padded.Value()->SetPadding(
+                {0.0f, style.labelPadding.y, style.labelPadding.z, style.labelPadding.w});
         }
 
         if (status_) {

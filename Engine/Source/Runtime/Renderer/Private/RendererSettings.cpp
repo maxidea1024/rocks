@@ -1,5 +1,14 @@
 #include <Renderer/RendererSettings.h>
 
+#include "PostDepthOfFieldCVars.h"
+#include "PostBloomCVars.h"
+#include "DisplayOutputCVars.h"
+#include "PostColorCVars.h"
+#include "PostLensCVars.h"
+#include "PostMotionBlurCVars.h"
+#include "CustomDepthCVars.h"
+#include "PostMaterialCVars.h"
+
 #include <Base/NumericLimits.h>
 #include <Config/CVar.h>
 #include <Config/CVarGroup.h>
@@ -221,6 +230,59 @@ constinit CVar<int32> AutoExposureLuminanceMethodVar =
               "working color space (Rec.709) (UE r.AutoExposure.LuminanceMethod).")
         .Range(ExposureLuminanceMethodUniform, ExposureLuminanceMethodWorkingColorSpace);
 
+constinit CVar<int32> AutoExposureIgnoreMaterialsVar =
+    cvar::Var("render.auto_exposure.ignore_materials", 0)
+        .Help("Meter histogram auto exposure as if every surface were a perfectly diffuse white "
+              "material (UE r.AutoExposure.IgnoreMaterials).")
+        .Range(0, 1);
+
+constinit CVar<int32> AutoExposureIgnoreMaterialsReconstructVar =
+    cvar::Var("render.auto_exposure.ignore_materials.reconstruct_from_scene_color", 1)
+        .Help("Recover the illuminance from the scene color and the surface albedo (1), or sample "
+              "the translucency lighting volume (0) (UE "
+              "r.AutoExposure.IgnoreMaterials.ReconstructFromSceneColor).")
+        .Range(0, 1);
+
+constinit CVar<float> AutoExposureIgnoreMaterialsPositionBiasVar =
+    cvar::Var("render.auto_exposure.ignore_materials.evaluation_position_bias",
+              DefaultExposureIlluminancePositionBias)
+        .Help("Distance in centimeters along the normal at which the translucency lighting volume "
+              "is sampled (UE r.AutoExposure.IgnoreMaterials.EvaluationPositionBias).")
+        .Range(0.0f, NumericLimits<float>::Max());
+
+constinit CVar<float> AutoExposureIgnoreMaterialsLuminanceScaleVar =
+    cvar::Var("render.auto_exposure.ignore_materials.luminance_scale",
+              DefaultExposureIlluminanceLuminanceScale)
+        .Help("Scale from illuminance to the metered luminance (UE "
+              "r.AutoExposure.IgnoreMaterials.LuminanceScale).")
+        .Range(0.0f, NumericLimits<float>::Max());
+
+constinit CVar<float> AutoExposureIgnoreMaterialsMinBaseColorLuminanceVar =
+    cvar::Var("render.auto_exposure.ignore_materials.min_base_color_luminance",
+              DefaultExposureIlluminanceMinBaseColorLuminance)
+        .Help("Diffuse albedo luminance below which the illuminance comes from the translucency "
+              "lighting volume (UE r.AutoExposure.IgnoreMaterials.MinBaseColorLuminance).")
+        .Range(0.0f, NumericLimits<float>::Max());
+
+constinit CVar<int32> AutoExposureIgnoreMaterialsPrecalculatedVar =
+    cvar::Var("render.auto_exposure.ignore_materials.use_precalculated_illuminance", 1)
+        .Help("Render the illuminance to a texture (1), or meter the full resolution scene color "
+              "(0) (UE r.AutoExposure.IgnoreMaterials.UsePrecalculatedIlluminance).")
+        .Range(0, 1);
+
+constinit CVar<int32> AutoExposureIgnoreMaterialsDownscaleFactorVar =
+    cvar::Var("render.auto_exposure.ignore_materials.downscale_factor",
+              DefaultExposureIlluminanceDownscaleFactor)
+        .Help("Downscale factor of the illuminance texture (UE "
+              "r.AutoExposure.IgnoreMaterials.DownscaleFactor).")
+        .Range(MinExposureIlluminanceDownscaleFactor, MaxExposureIlluminanceDownscaleFactor);
+
+constinit CVar<int32> AutoExposureIgnoreMaterialsDebugVar =
+    cvar::Var("render.auto_exposure.ignore_materials.debug", 0)
+        .Help("Write the luminance counted by the exposure histogram to a texture for GPU captures "
+              "(UE r.AutoExposure.IgnoreMaterials.Debug).")
+        .Range(0, 1);
+
 constinit CVar<int32> EyeAdaptationCurveLutVar =
     cvar::Var("render.eye_adaptation.exposure_compensation_curve_lut", 1)
         .Help(
@@ -338,6 +400,12 @@ constinit CVar<int32> TranslucencySeparateVar =
               "Blur): 1 on, 0 off draws all translucency into the scene color in one sorted "
               "pass (UE r.SeparateTranslucency, which defaults to 1).")
         .Range(0, 1);
+
+constinit CVar<float> TranslucencyAutoBeforeDepthOfFieldVar =
+    cvar::Var("render.translucency.auto_before_depth_of_field", 0.5f)
+        .Help("Draw After DOF translucency before depth of field when it is farther than focal "
+              "distance / (1 - value), so it blurs with the background: negative turns this off "
+              "(UE r.Translucency.AutoBeforeDOF, which defaults to 0.5).");
 
 constinit CVar<int32> SubsurfaceSamplingChannelVar =
     cvar::Var("render.subsurface.profile.sampling_channel",
@@ -734,6 +802,69 @@ constinit CVar<int32> TranslucencyLightingVolumeMarkVoxelsVar =
     cvar::Var("render.translucency_lighting_volume.mark_voxels", 0)
         .Help("Translucent surfaces mark the volume voxels they cover so that only marked voxels "
               "receive the batched light injection (UE r.TranslucencyLightingVolume.MarkVoxels).")
+        .Range(0, 1);
+
+// voxel 구 시각화(Renderer 52.12절 TLV7a — UE TranslucentLighting.cpp
+// r.TranslucencyLightingVolume.Visualize·Visualize.RadiusScale·VisualizeCascadeIndex)다.
+constinit CVar<int32> TranslucencyLightingVolumeVisualizeVar =
+    cvar::Var("render.translucency_lighting_volume.visualize", 0)
+        .Help("Draws a sphere lit by the volume at every voxel (UE "
+              "r.TranslucencyLightingVolume.Visualize).")
+        .Range(0, 1);
+constinit CVar<float> TranslucencyLightingVolumeVisualizeRadiusScaleVar =
+    cvar::Var("render.translucency_lighting_volume.visualize.radius_scale",
+              TranslucencyLightingVolumeDefaultVisualizeRadiusScale)
+        .Help("Scales the radius of the visualized voxel spheres in centimeters (UE "
+              "r.TranslucencyLightingVolume.Visualize.RadiusScale).")
+        .Range(0.0f, TranslucencyLightingVolumeMaxDistance);
+constinit CVar<int32> TranslucencyLightingVolumeVisualizeCascadeIndexVar =
+    cvar::Var("render.translucency_lighting_volume.visualize_cascade_index",
+              TranslucencyLightingVolumeVisualizeAllCascades)
+        .Help("Volume cascade to visualize; -1 shows both (UE "
+              "r.TranslucencyLightingVolume.VisualizeCascadeIndex).")
+        .Range(TranslucencyLightingVolumeVisualizeAllCascades,
+               static_cast<int32>(TranslucencyLightingVolumeCascadeCount) - 1);
+// debug 출력(Renderer 52.12절 TLV7b2)이다.
+constinit CVar<int32> TranslucencyLightingVolumeDebugVar =
+    cvar::Var("render.translucency_lighting_volume.debug", 0)
+        .Help("Prints the volume boxes, sizes, visible voxel counts and marked voxels of each "
+              "cascade (UE r.TranslucencyLightingVolume.Debug).")
+        .Range(0, 1);
+
+// 셰이더 print(Renderer 52.12절 TLV7b1 — UE ShaderPrint.cpp r.ShaderPrint.*)다.
+constinit CVar<int32> DebugPrintFontSizeVar =
+    cvar::Var("render.debug_print.font_size", 8)
+        .Help("Glyph size of the shader print output in pixels (UE r.ShaderPrint.FontSize).")
+        .Range(1, 64);
+constinit CVar<int32> DebugPrintFontSpacingXVar =
+    cvar::Var("render.debug_print.font_spacing_x", 0)
+        .Help("Horizontal pixels added between shader print glyphs (UE "
+              "r.ShaderPrint.FontSpacingX).")
+        .Range(0, 64);
+constinit CVar<int32> DebugPrintFontSpacingYVar =
+    cvar::Var("render.debug_print.font_spacing_y", 8)
+        .Help("Vertical pixels added between shader print lines (UE "
+              "r.ShaderPrint.FontSpacingY).")
+        .Range(0, 64);
+constinit CVar<int32> DebugPrintMaxCharactersVar =
+    cvar::Var("render.debug_print.max_characters", 2048)
+        .Help("Shader print characters available on top of what each feature requests (UE "
+              "r.ShaderPrint.MaxCharacters).")
+        .Range(0, static_cast<int32>(DebugPrintCharacterLimit));
+constinit CVar<int32> DebugPrintMaxLinesVar =
+    cvar::Var("render.debug_print.max_lines", 1024)
+        .Help("Shader print lines available on top of what each feature requests (UE "
+              "r.ShaderPrint.MaxLine).")
+        .Range(0, static_cast<int32>(DebugPrintPrimitiveLimit));
+constinit CVar<int32> DebugPrintMaxTrianglesVar =
+    cvar::Var("render.debug_print.max_triangles", 1024)
+        .Help("Shader print triangles available on top of what each feature requests (UE "
+              "r.ShaderPrint.MaxTriangle).")
+        .Range(0, static_cast<int32>(DebugPrintPrimitiveLimit));
+constinit CVar<int32> DebugPrintDrawOccludedLinesVar =
+    cvar::Var("render.debug_print.draw_occluded_lines", 1)
+        .Help("Draws shader print lines and triangles hidden by the scene darker instead of "
+              "dropping them (UE r.ShaderPrint.DrawOccludedLines).")
         .Range(0, 1);
 
 // 볼륨 구름(Renderer 44.5a절 VC1 — UE r.VolumetricCloud.* 기본값, VolumetricCloudRendering.cpp:
@@ -1743,6 +1874,38 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         return registered;
     }
 
+    if (auto registered = RegisterDepthOfFieldCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterMotionBlurCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterCustomDepthCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterPostMaterialCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterLensCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterBloomCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterColorCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterDisplayOutputCVars(context); !registered) {
+        return registered;
+    }
+
     return context.Register(
         renderer_settings_detail::DepthPrepassVar, renderer_settings_detail::DBufferDecalsVar,
         renderer_settings_detail::SupportPrimitiveAlphaHoldoutVar,
@@ -1770,6 +1933,14 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::EyeAdaptationExponentialTransitionDistanceVar,
         renderer_settings_detail::AutoExposureExtendLuminanceRangeVar,
         renderer_settings_detail::AutoExposureLuminanceMethodVar,
+        renderer_settings_detail::AutoExposureIgnoreMaterialsVar,
+        renderer_settings_detail::AutoExposureIgnoreMaterialsReconstructVar,
+        renderer_settings_detail::AutoExposureIgnoreMaterialsPositionBiasVar,
+        renderer_settings_detail::AutoExposureIgnoreMaterialsLuminanceScaleVar,
+        renderer_settings_detail::AutoExposureIgnoreMaterialsMinBaseColorLuminanceVar,
+        renderer_settings_detail::AutoExposureIgnoreMaterialsPrecalculatedVar,
+        renderer_settings_detail::AutoExposureIgnoreMaterialsDownscaleFactorVar,
+        renderer_settings_detail::AutoExposureIgnoreMaterialsDebugVar,
         renderer_settings_detail::EyeAdaptationCurveLutVar,
         renderer_settings_detail::EyeAdaptationCurveLutSamplesVar,
         renderer_settings_detail::EyeAdaptationCurveLutMinXVar,
@@ -1787,6 +1958,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::SubsurfaceBurleyBilateralFilterVar,
         renderer_settings_detail::TranslucencyStandardSeparatedVar,
         renderer_settings_detail::TranslucencySeparateVar,
+        renderer_settings_detail::TranslucencyAutoBeforeDepthOfFieldVar,
         renderer_settings_detail::MaxAnisotropyVar, renderer_settings_detail::TextureQualityGroup,
         renderer_settings_detail::LightGridPixelSizeVar,
         renderer_settings_detail::LightGridSizeZVar,
@@ -1853,6 +2025,17 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::TranslucencyLightingVolumeTemporalVar,
         renderer_settings_detail::TranslucencyLightingVolumeHistoryWeightVar,
         renderer_settings_detail::TranslucencyLightingVolumeMarkVoxelsVar,
+        renderer_settings_detail::TranslucencyLightingVolumeVisualizeVar,
+        renderer_settings_detail::TranslucencyLightingVolumeVisualizeRadiusScaleVar,
+        renderer_settings_detail::TranslucencyLightingVolumeVisualizeCascadeIndexVar,
+        renderer_settings_detail::TranslucencyLightingVolumeDebugVar,
+        renderer_settings_detail::DebugPrintFontSizeVar,
+        renderer_settings_detail::DebugPrintFontSpacingXVar,
+        renderer_settings_detail::DebugPrintFontSpacingYVar,
+        renderer_settings_detail::DebugPrintMaxCharactersVar,
+        renderer_settings_detail::DebugPrintMaxLinesVar,
+        renderer_settings_detail::DebugPrintMaxTrianglesVar,
+        renderer_settings_detail::DebugPrintDrawOccludedLinesVar,
         renderer_settings_detail::VolumetricCloudVar,
         renderer_settings_detail::VolumetricCloudDistanceToSampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudSampleMinCountVar,
@@ -2184,6 +2367,23 @@ TranslucencyLightingVolumeSettings TranslucencyLightingVolumeSettingsFromCVars()
     settings.temporal = TranslucencyLightingVolumeTemporalVar.Get() != 0;
     settings.historyWeight = TranslucencyLightingVolumeHistoryWeightVar.Get();
     settings.markVoxels = TranslucencyLightingVolumeMarkVoxelsVar.Get() != 0;
+    settings.visualize = TranslucencyLightingVolumeVisualizeVar.Get() != 0;
+    settings.visualizeRadiusScale = TranslucencyLightingVolumeVisualizeRadiusScaleVar.Get();
+    settings.visualizeCascadeIndex = TranslucencyLightingVolumeVisualizeCascadeIndexVar.Get();
+    settings.debug = TranslucencyLightingVolumeDebugVar.Get() != 0;
+    return settings;
+}
+
+DebugPrintSettings DebugPrintSettingsFromCVars() noexcept {
+    using namespace renderer_settings_detail;
+    DebugPrintSettings settings;
+    settings.fontSize = DebugPrintFontSizeVar.Get();
+    settings.fontSpacingX = DebugPrintFontSpacingXVar.Get();
+    settings.fontSpacingY = DebugPrintFontSpacingYVar.Get();
+    settings.maxCharacters = DebugPrintMaxCharactersVar.Get();
+    settings.maxLines = DebugPrintMaxLinesVar.Get();
+    settings.maxTriangles = DebugPrintMaxTrianglesVar.Get();
+    settings.drawOccludedLines = DebugPrintDrawOccludedLinesVar.Get() != 0;
     return settings;
 }
 
@@ -2468,6 +2668,21 @@ void FillViewExposureSettings(ViewExposureSettings& out) noexcept {
     out.curveLutSamples = renderer_settings_detail::EyeAdaptationCurveLutSamplesVar.Get();
     out.curveLutMinX = renderer_settings_detail::EyeAdaptationCurveLutMinXVar.Get();
     out.curveLutMaxX = renderer_settings_detail::EyeAdaptationCurveLutMaxXVar.Get();
+    out.ignoreMaterials = renderer_settings_detail::AutoExposureIgnoreMaterialsVar.Get() != 0;
+    out.ignoreMaterialsReconstruct =
+        renderer_settings_detail::AutoExposureIgnoreMaterialsReconstructVar.Get() != 0;
+    out.ignoreMaterialsPositionBias =
+        renderer_settings_detail::AutoExposureIgnoreMaterialsPositionBiasVar.Get();
+    out.ignoreMaterialsLuminanceScale =
+        renderer_settings_detail::AutoExposureIgnoreMaterialsLuminanceScaleVar.Get();
+    out.ignoreMaterialsMinBaseColorLuminance =
+        renderer_settings_detail::AutoExposureIgnoreMaterialsMinBaseColorLuminanceVar.Get();
+    out.ignoreMaterialsPrecalculated =
+        renderer_settings_detail::AutoExposureIgnoreMaterialsPrecalculatedVar.Get() != 0;
+    out.ignoreMaterialsDownscaleFactor =
+        renderer_settings_detail::AutoExposureIgnoreMaterialsDownscaleFactorVar.Get();
+    out.ignoreMaterialsDebug =
+        renderer_settings_detail::AutoExposureIgnoreMaterialsDebugVar.Get() != 0;
 }
 
 int32 AutoExposureLuminanceMethodSetting() noexcept {
@@ -2570,6 +2785,10 @@ bool TranslucencyStandardSeparatedSetting() noexcept {
 
 bool TranslucencySeparateSetting() noexcept {
     return renderer_settings_detail::TranslucencySeparateVar.Get() != 0;
+}
+
+float TranslucencyAutoBeforeDepthOfFieldSetting() noexcept {
+    return renderer_settings_detail::TranslucencyAutoBeforeDepthOfFieldVar.Get();
 }
 
 bool SkyAtmosphereSampleLightShadowmapSetting() noexcept {

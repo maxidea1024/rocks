@@ -31,6 +31,7 @@ class ConfigContext;
 namespace rocks::ui {
 
 class CommandList;
+class Frame;
 class Overlay;
 class TextLabel;
 class TextShaper;
@@ -52,6 +53,7 @@ class MenuRegistry;
 class SceneViewRegistry;
 class ShellMenuToolBar;
 class ShellSceneRendering;
+class ShellLightingState;
 class ShellTryoutState;
 struct PanelSelfCheckContext;
 
@@ -68,9 +70,11 @@ struct LevelViewportPanelArgs {
     MenuRegistry* menus = nullptr;
     // 셸 Tryout 상태다(null이면 Tryout이 없는 것으로 본다).
     const ShellTryoutState* tryout = nullptr;
+    // 구운 조명 상태다(null이면 다시 구우라는 알림이 없다). 패널보다 오래 산다.
+    ShellLightingState* lighting = nullptr;
     // 지금 viewport를 아는 곳이다(null이면 배치가 이 패널을 모른다 — 원점).
     LevelViewportTracker* tracker = nullptr;
-    // Realtime 저장이다(null이면 저장하지 않고 UE 기본값으로 시작한다).
+    // viewport 값 저장이다(Realtime·노출 — null이면 저장하지 않고 UE 기본값으로 시작한다).
     LevelViewportPreferences* preferences = nullptr;
     // 다른 패널의 키가 오는 길이다(37.17절 STD276 — 첫 패널이 tracker로 잇는다. null이면 잇지
     // 않는다).
@@ -92,7 +96,8 @@ struct LevelViewportPanelArgs {
 // 공급자로 건다(37.12절 2). 레벨이 바뀌면 토큰을 놓고 새 World로 다시 건다(STD200).
 //
 // Realtime: 초깃값은 저장값이 있으면 그것, 없으면 원근이고 원격 세션이 아님이다(STD197 — UE
-// EditorViewportLayout). 바뀌면 저장한다(STD203).
+// EditorViewportLayout). 바뀌면 저장한다(STD203). 노출 덮어쓰기(렌더러 51.4.6절 PP1f5)도 같은
+// 자리에 저장한다.
 //
 // 사용 예(LevelEditor 패널 내용 함수):
 //   auto panel = SharedPtr<LevelViewportPanel>::TryMake(allocator, allocator, *context.levels,
@@ -147,6 +152,9 @@ public:
     // 보이는 안내 글이다(숨었으면 빈 Text — 시험·self-check).
     Text HintText() const noexcept;
 
+    // 보이는 다시 구우라는 알림이다(숨었으면 빈 글 — 시험).
+    StringView LightingNoticeText() const noexcept;
+
     // view를 쥐고 있는지다(시험).
     bool HasSceneView() const noexcept {
         return registration_.IsActive();
@@ -158,6 +166,8 @@ public:
     void FrameObjects(Span<const ObjectHandle> objects) noexcept;
     // Frame Selected를 할 수 있는지다(열린 레벨이 있고 선택이 비지 않음).
     bool CanFrameSelection() const noexcept;
+    // viewport 값(Realtime·노출)을 저장한다(저장할 곳이 없으면 아무 일도 없다, 실패는 Warning).
+    void SaveViewportSettings() noexcept;
     // 변환 gizmo다(Initialize 뒤 늘 있다 — 시험·툴바).
     LevelViewportGizmo* Gizmo() noexcept {
         return gizmo_.Get();
@@ -198,6 +208,10 @@ private:
     bool CheckPicking(const PanelSelfCheckContext& context) noexcept;
     // gizmo를 끄는 도중의 가이드를 본다(42.8절 8 — CheckPicking과 같은 조건, 기록은 되돌린다).
     bool CheckGizmoGuides(const PanelSelfCheckContext& context) noexcept;
+    // pixel을 거듭 눌러 wanted 하나만 골라질 때까지 셸 프레임을 돌린다(메시가 올라와 그려진 뒤에야
+    // 골라진다). 상한 시간 안에 안 되거나 셸이 그리지 못하면 false다. self-check에서만 쓴다.
+    bool ClickUntilPicked(const PanelSelfCheckContext& context, IntVec2 pixel,
+                          ObjectHandle wanted) noexcept;
 
     void OnLevelChanged(EditorLevelSession& session) noexcept override;
     void OnFrameRequested(EditorLevelSession& session,
@@ -236,8 +250,11 @@ private:
     // gizmo 모드·좌표계가 바뀌었다(툴바 Transform 묶음을 다시 짓는다 — 좌표계 아이콘).
     void OnGizmoChanged() noexcept;
     void UpdateHint() noexcept;
+    // 왼쪽 위의 "LIGHTING NEEDS TO BE REBUILT"를 맞춘다(Docs/Design/Ignis 14.16.7절).
+    void UpdateLightingNotice() noexcept;
     void OnViewChanged() noexcept;
-    void SaveRealtime(bool realtime) noexcept;
+    // 저장된 viewport 값을 넣는다(처리기를 달기 전 — 시작 값을 다시 저장하지 않는다).
+    void ApplySavedSettings() noexcept;
     // 조작 설정(LevelViewportControlSettings)을 조작에 넣는다(37.15절 2 — 시작·Sync마다). 문맥에
     // 등록되지 않았으면 기본값이고 Warning 한 번이다.
     void ApplyControlSettings() noexcept;
@@ -271,10 +288,15 @@ private:
     LevelSelectionOutline outline_;
     SharedPtr<ui::Overlay> toolBarHost_;
     SharedPtr<ui::TextLabel> hint_;
+    // 조명 알림 글과 그 바탕 상자다.
+    SharedPtr<ui::TextLabel> lightingNotice_;
+    SharedPtr<ui::Frame> lightingNoticeBox_;
     UniquePtr<ShellMenuToolBar> toolBar_;
     SceneViewRegistration registration_;
     // 설정 Sync 알림 구독이다(args_.settings가 있을 때).
     DelegateHandle synced_{};
+    // 다시 구울 물체 수가 바뀐 알림 구독이다(args_.lighting이 있을 때).
+    DelegateHandle unbuiltChanged_{};
     // 보이는 안내 글이다(null이면 숨음).
     const TextLiteral* hintShown_ = nullptr;
     bool initialized_ = false;
