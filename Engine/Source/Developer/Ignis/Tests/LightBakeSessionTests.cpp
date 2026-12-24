@@ -27,6 +27,8 @@ constexpr StringView WaitForCancel[] = {"--test-hooks", "--test-wait-cancel-afte
 constexpr uint32 WaitingFrames = 4;
 // Cornell box의 블록 둘이 다른 셀에 드는 크기(cm)다.
 constexpr int32 StreamingCellSize = 200;
+// 편집으로 옮긴 메시의 x다(cm).
+constexpr double MovedMeshX = 37.0;
 constexpr StringView ExitEarly[] = {"--test-hooks", "--test-exit-after=1"};
 
 bool HasDiagnostic(const LightBakeOutcome& outcome, IgnisDiagnosticCode code,
@@ -261,6 +263,9 @@ TEST(LightBakeSession_FindsStaleLighting) {
     REQUIRE(session.Start(scene.GetWorld(), sub));
     CHECK(session.Outcome().result == LightBakeResult::UpToDate);
     CHECK(session.Outcome().staleLevels.Size() == 1);
+    // 방금 고쳐 전파가 아직 미뤄진 값도 본다. Main의 물체는 Sub의 빛도 막는다.
+    REQUIRE((scene.MoveFirstMesh(scene.mainLevel, MovedMeshX) && !scene.GetWorld().IsSettled()));
+    CHECK(StartsAgain(scene, session, sub));
     CHECK(StartsAgain(scene, session, both));
 }
 

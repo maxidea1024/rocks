@@ -177,6 +177,13 @@ Result<void> LightBakeSession::Run::Start(World& world, const LightBakeRequest& 
 
     cancelSource = Move(source.Value());
     cancel = progress.BeginExtract(cancelSource.Token());
+    // 바로 앞의 편집이 변환이나 파괴를 미뤄 두었으면 추출이 옛 값을 읽는다.
+    if (!world.IsSettled()) {
+        if (auto settled = world.Settle(); !settled) {
+            return settled;
+        }
+    }
+
     Array<BakeDiagnostic> checks(detail::IgnisAllocator());
     if (auto checked = Check(world, request, checks); !checked) {
         return checked;
