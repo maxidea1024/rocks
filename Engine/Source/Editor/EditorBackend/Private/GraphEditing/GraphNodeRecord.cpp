@@ -51,6 +51,34 @@ Result<void> FindGraphNodeField(RecordReader& reader, Guid id, FieldView& field,
     return Result<void>::Success();
 }
 
+// record의 최상위 필드 id를 out에 더한다(이미 있으면 그대로).
+Result<void> ListGraphNodeFields(Allocator& allocator, Span<const uint8> record,
+                                 Array<Guid>& out) noexcept {
+    RecordHeader header;
+    auto reader = OpenGraphNodeRecord(allocator, record, header);
+    if (!reader) {
+        return Result<void>::Failure(reader.Error());
+    }
+
+    const usize count = reader.Value().FieldCount();
+    for (usize index = 0; index < count; ++index) {
+        auto field = reader.Value().Next();
+        if (!field) {
+            return Result<void>::Failure(field.Error());
+        }
+
+        if (out.Contains(field.Value().id)) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(field.Value().id); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<bool> SameGraphNodeField(Allocator& allocator, Span<const uint8> left,
@@ -180,6 +208,47 @@ Result<void> CopyGraphNodeField(Allocator& allocator, Span<const uint8> record,
     }
 
     out = Move(built.Value());
+    return Result<void>::Success();
+}
+
+Result<void> RebaseGraphNodeRecord(Allocator& allocator, Span<const uint8> record,
+                                   Span<const uint8> before, Span<const uint8> edited,
+                                   Array<uint8>& out) noexcept {
+    Array<Guid> fields(allocator);
+    if (auto listed = ListGraphNodeFields(allocator, before, fields); !listed) {
+        return listed;
+    }
+
+    if (auto listed = ListGraphNodeFields(allocator, edited, fields); !listed) {
+        return listed;
+    }
+
+    Array<uint8> rebased(allocator);
+    if (auto copied = rebased.TryAppend(record); !copied) {
+        return copied;
+    }
+
+    for (const Guid field : fields) {
+        const PathStep path[] = {{field}};
+        auto same = SameGraphNodeField(allocator, before, edited, path);
+        if (!same) {
+            return Result<void>::Failure(same.Error());
+        }
+
+        if (same.Value()) {
+            continue;
+        }
+
+        Array<uint8> next(allocator);
+        if (auto copied = CopyGraphNodeField(allocator, rebased.View(), edited, path, next);
+            !copied) {
+            return copied;
+        }
+
+        rebased = Move(next);
+    }
+
+    out = Move(rebased);
     return Result<void>::Success();
 }
 

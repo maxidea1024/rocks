@@ -4,6 +4,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <MaterialSchema/MaterialAssetReferenceRole.h>
 #include <Meta/TypeSchema.h>
 
 namespace rocks::editor {
@@ -12,6 +13,9 @@ class InspectorValueEditors;
 
 // 머티리얼 에셋 참조 칸의 등록 주인 이름이다(InspectorValueEditors::UnregisterOwner).
 inline constexpr StringView MaterialReferenceCellOwner = "EditorMaterial";
+
+// 역할이 받는 에셋 형식이다(번역 입력 모으기 MaterialCookSources와 같은 형식).
+TypeId MaterialReferenceRoleType(material::MaterialAssetReferenceRole role) noexcept;
 
 // MaterialAssetReference 필드 field가 받는 에셋 형식이다(Docs/Design/MaterialEditor MED24). 노드
 // 속성은 노드 정의의 참조 선언(MaterialAssetReferenceField)이, 선언이 없는 필드(머티리얼 에셋의

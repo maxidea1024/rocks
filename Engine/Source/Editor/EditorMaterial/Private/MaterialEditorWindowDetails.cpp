@@ -7,12 +7,15 @@
 #include <EditorMaterial/MaterialEditorIds.h>
 
 #include "EditorMaterialLog.h"
+#include "MaterialNodeAssets.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/GraphEditing/GraphNodeEditing.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorFramework/Shell/AssetEditorWindow.h>
 #include <GraphView/GraphActionMenu.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphSessionModel.h>
@@ -20,6 +23,7 @@
 #include <Object/PropertyPath.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Notifications/NotificationInfo.h>
 
 // 머티리얼 편집기 창의 Details 대상이다(Docs/Design/MaterialEditor 7.3절 6 — ME2b): 그래프에서 고른
 // 노드나 주석을 보이고, 고른 것이 없거나 결과 노드면 머티리얼을 보인다.
@@ -40,6 +44,25 @@ constexpr StringView MaterialDetailsSelfCheckCapture = "MaterialNodeDetails.ppm"
 // 주석 색의 빨강과 그 화면이다.
 constexpr StringView MaterialDetailsSelfCheckComment = "properties.color.r";
 constexpr StringView MaterialDetailsSelfCheckCommentCapture = "MaterialCommentDetails.ppm";
+
+// 노드 편집이 거절됐을 때의 알림이다.
+constexpr TextLiteral MaterialNodeEditRejectedText =
+    Loc("MaterialEditor.Details.EditRejected", "The node could not be changed");
+
+void NotifyNodeEditRejected(Allocator& allocator, AssetEditorWindow* window,
+                            const CommandResult& result) noexcept {
+    if (window == nullptr) {
+        return;
+    }
+
+    ui::NotificationInfo notice(allocator);
+    notice.text = Text(MaterialNodeEditRejectedText);
+    notice.subText =
+        Text::FromValue(result.issue != CommandIssue::None ? CommandIssueName(result.issue)
+                                                           : ErrorCodeName(result.error));
+    notice.defaultState = ui::NotificationCompletionState::Fail;
+    window->Notify(Move(notice), true);
+}
 
 } // namespace
 
@@ -67,6 +90,14 @@ Result<void> MaterialEditorWindow::BuildNodeDetails(const MaterialEditorWindowAr
     nodes_ = Move(nodes.Value());
     nodes_->SetOnPending(
         GraphNodeEditing::PendingHandler::CreateLambda([this]() noexcept { ScheduleDetails(); }));
+    // 에셋을 바꾸면 샘플러 종류나 함수 핀도 같은 undo에서 맞춘다.
+    nodes_->SetOnPropertyChange(GraphNodeEditing::PropertyChangeHandler::CreateLambda(
+        [this](GraphNodePropertyChange& change) noexcept { return nodeAssets_->Adjust(change); }));
+    // 거절된 편집은 값만 되돌아가 보이므로 알린다(MED25).
+    nodes_->SetOnRejected(GraphNodeEditing::RejectedHandler::CreateLambda(
+        [this, window = editor.window](StringView, const CommandResult& result) noexcept {
+            NotifyNodeEditRejected(allocator_, window, result);
+        }));
     canvas_->SetOnSelectionChanged(
         GraphCanvas::SelectionChangedHandler::CreateLambda([this]() noexcept {
             selectionPending_ = true;
@@ -244,6 +275,7 @@ void MaterialEditorWindow::StopDetails() noexcept {
     if (nodes_) {
         // 세부 보기가 열린 끌기를 닫으며 낼 통지가 새 예약을 걸지 않게 한다.
         nodes_->SetOnPending({});
+        nodes_->SetOnRejected({});
     }
 }
 

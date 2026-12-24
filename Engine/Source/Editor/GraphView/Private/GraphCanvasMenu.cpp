@@ -266,7 +266,8 @@ void GraphCanvas::ChooseAction(const nodegraph::GraphActionEntry& entry) noexcep
                                                       .layout = &read.Value().Layout(),
                                                       .graph = graph_,
                                                       .position = menuGraphPoint_,
-                                                      .fromPins = pins.View()};
+                                                      .fromPins = pins.View(),
+                                                      .prepareNode = &prepareNode_};
                 built = nodegraph::BuildGraphActionCommands(query, entry, *ids, allocator_, list);
             }
         }

@@ -329,6 +329,21 @@ public:
     // 다시 채운다.
     void RefreshPinPresentation() noexcept;
 
+    // 새 노드의 속성을 문서에 넣기 전에 고치는 호스트 처리기다(Docs/Design/NodeGraph 11.4.13절
+    // GD-V109). 액션 메뉴에서 종류를 골라 만들 때 부른다(붙여넣기·복제는 부르지 않는다). 처리기
+    // 안에서 이 캔버스와 그래프를 바꾸지 않는다. 처리기가 쓰는 재료보다 캔버스가 오래 살면 먼저
+    // 비운다.
+    //
+    // 사용 예:
+    //   canvas->SetNodePrepare(nodegraph::GraphNodePrepare::CreateLambda(
+    //       [assets](const nodegraph::NodeTypeDescriptor& type, Array<uint8>& properties) noexcept
+    //       {
+    //           return assets->FillSelected(type.type, properties);
+    //       }));
+    void SetNodePrepare(nodegraph::GraphNodePrepare&& handler) noexcept {
+        prepareNode_ = Move(handler);
+    }
+
     // 핀 툴팁의 글을 주는 쪽이다(Docs/Design/AudioSystem 3.60b.5절). 없거나 빈 글이면 핀
     // 처리기(SetPinPresenter)의 글을 쓴다.
     // 포인터가 다른 핀으로 가면 툴팁을 닫고 지연부터 다시 센다. 캔버스가 쥔다.
@@ -1265,6 +1280,7 @@ private:
     Guid commentsGraph_;
     Optional<GraphPinRef> hoveredPin_;
     SharedPtr<GraphPinPresenter> pinPresenter_;
+    nodegraph::GraphNodePrepare prepareNode_{};
     // 다음 배치에서 처리기에 상태를 다시 묻는다.
     bool pinPresentationPending_ = false;
     // 처리기의 상태가 바뀌어 노드를 다시 채운다(머문 핀의 툴팁을 다시 정한다).

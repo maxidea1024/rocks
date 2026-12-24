@@ -224,6 +224,7 @@ Result<void> GraphNodeDocument::Reload(Entry& entry, const GraphNodeValue& value
     entry.stored = Move(stored);
     entry.canonical = Move(canonical);
     entry.description = Move(matched);
+    entry.held.Clear();
     entry.stale = false;
     return Result<void>::Success();
 }

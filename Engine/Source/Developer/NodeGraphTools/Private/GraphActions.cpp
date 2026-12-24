@@ -557,6 +557,19 @@ Result<void> BuildGraphActionCommands(const GraphMenuQuery& query, const GraphAc
         return filled;
     }
 
+    if (query.prepareNode != nullptr && query.prepareNode->IsBound() &&
+        !node.properties.bytes.IsEmpty()) {
+        if (auto prepared = query.prepareNode->Execute(type->descriptor, node.properties.bytes);
+            !prepared) {
+            return prepared;
+        }
+
+        auto header = ReadRecordHeader(node.properties.bytes.View());
+        if (!header || header.Value().schema != type->descriptor.propertiesStruct) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     return AddNewNode(query, *graph, node, entry.displayName, scratch, out);
 }
 

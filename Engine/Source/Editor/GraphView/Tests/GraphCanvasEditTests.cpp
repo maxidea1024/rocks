@@ -935,7 +935,7 @@ TEST(GraphView_EditReadOnlyGestureAndCommands) {
     REQUIRE(canvas.SetCommands(&partial, nullptr, &bindings));
     CHECK(canvas.Commands() != nullptr);
     CHECK(logs.Count(LogLevel::Warning,
-                     "A graph canvas found no generic command {Command} to map") == 7);
+                     "A graph canvas found no generic command {Command} to map") == 8);
     CHECK(edit.Key(input::Key::Z, true));
     CHECK(!edit.Key(input::Key::C, true));
     REQUIRE(canvas.SetCommands(nullptr, nullptr, nullptr));

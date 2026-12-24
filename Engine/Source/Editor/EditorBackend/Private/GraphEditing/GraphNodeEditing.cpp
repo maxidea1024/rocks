@@ -1,6 +1,7 @@
 #include <EditorBackend/GraphEditing/GraphNodeEditing.h>
 
 #include "GraphNodeDocument.h"
+#include "GraphNodeRecord.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/NamePool.h>
@@ -19,13 +20,19 @@ namespace detail {
 // 문서에 쓸 노드 하나다.
 struct GraphNodeWrite {
     explicit GraphNodeWrite(Allocator& allocator) noexcept
-        : properties(allocator), description(allocator) {
+        : saved(allocator), properties(allocator), description(allocator) {
     }
 
     usize entry = 0;
+    // 대리 값의 Record다.
+    Array<uint8> saved;
+    // 문서에 쓸 Record다(속성이 바뀌었을 때만). 명령을 만들면서 처리기가 고친 값이 된다.
     Array<uint8> properties;
     String description;
     bool propertiesChanged = false;
+    bool descriptionChanged = false;
+    // 쓴 값이 대리 값과 다르다(처리기가 고쳤거나 문서 값에 얹었다).
+    bool adjusted = false;
 };
 
 } // namespace detail
@@ -349,12 +356,41 @@ Result<void> GraphNodeEditing::WriteDefaults(const GraphSessionRead& read, Name 
 }
 
 Result<void> GraphNodeEditing::AppendProperties(const GraphSessionRead& read,
-                                                nodegraph::GraphCommandList& list, Guid item,
-                                                Span<const uint8> properties) const noexcept {
-    if (!comments_) {
-        return list.SetNodeProperties(graph_, item, properties);
+                                                nodegraph::GraphCommandList& list,
+                                                Span<GraphNodePropertyEdit> edits) const noexcept {
+    if (comments_) {
+        for (const GraphNodePropertyEdit& edit : edits) {
+            if (auto added = AppendComment(read, list, edit.node, edit.properties.View()); !added) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
     }
 
+    nodegraph::GraphCommandList after(allocator_);
+    if (!edits.IsEmpty() && onPropertyChange_.IsBound()) {
+        const nodegraph::GraphReadView view = read.View();
+        GraphNodePropertyChange change{
+            .view = view, .graph = graph_, .nodes = edits, .before = list, .after = after};
+        if (auto adjusted = onPropertyChange_.Execute(change); !adjusted) {
+            return adjusted;
+        }
+    }
+
+    for (const GraphNodePropertyEdit& edit : edits) {
+        if (auto added = list.SetNodeProperties(graph_, edit.node, edit.properties.View());
+            !added) {
+            return added;
+        }
+    }
+
+    return list.Append(after);
+}
+
+Result<void> GraphNodeEditing::AppendComment(const GraphSessionRead& read,
+                                             nodegraph::GraphCommandList& list, Guid item,
+                                             Span<const uint8> properties) const noexcept {
     const nodegraph::CommentBox* current = FindGraphComment(read.Layout(), graph_, item);
     if (current == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -525,6 +561,7 @@ Result<void> GraphNodeEditing::Reset(Span<const ObjectHandle> targets,
     }
 
     nodegraph::GraphCommandList list(allocator_);
+    Array<GraphNodePropertyEdit> edits(allocator_);
     usize changed = 0;
     {
         auto read = session_->Read();
@@ -555,10 +592,11 @@ Result<void> GraphNodeEditing::Reset(Span<const ObjectHandle> targets,
                                                                           graph_, StringView())
                                              : Result<void>::Failure(ErrorCode::NotFound);
             } else {
-                Array<uint8> properties(allocator_);
-                appended = document_->MakeReset(*entry, path, properties);
+                GraphNodePropertyEdit edit(allocator_);
+                edit.node = entry->node;
+                appended = document_->MakeReset(*entry, path, edit.properties);
                 if (appended) {
-                    appended = AppendProperties(read.Value(), list, entry->node, properties.View());
+                    appended = edits.TryPushBack(Move(edit));
                 }
             }
 
@@ -567,6 +605,10 @@ Result<void> GraphNodeEditing::Reset(Span<const ObjectHandle> targets,
             }
 
             ++changed;
+        }
+
+        if (auto appended = AppendProperties(read.Value(), list, edits.View()); !appended) {
+            return appended;
         }
     }
 
@@ -628,7 +670,8 @@ void GraphNodeEditing::Abandon(StringView title, usize entry, ErrorCode error) n
 
 bool GraphNodeEditing::CollectWrites(StringView title, bool live,
                                      Array<detail::GraphNodeWrite>& writes,
-                                     nodegraph::GraphCommandList& list) noexcept {
+                                     nodegraph::GraphCommandList& list,
+                                     ErrorCode& failure) noexcept {
     // 명령이 문서 객체를 잡으므로 읽기 잡기는 실행 전에(이 함수가 끝날 때) 놓는다.
     auto read = session_->Read();
     bool complete = true;
@@ -638,6 +681,7 @@ bool GraphNodeEditing::CollectWrites(StringView title, bool live,
         // 명령을 만들지 못한 노드는 다시 읽어 되돌린다. 원인은 노드마다 남긴다.
         const auto abandon = [&](ErrorCode error) noexcept {
             complete = false;
+            failure = failure == ErrorCode::None ? error : failure;
             if (!live) {
                 Abandon(title, index, error);
             }
@@ -654,7 +698,7 @@ bool GraphNodeEditing::CollectWrites(StringView title, bool live,
 
         detail::GraphNodeWrite write(allocator_);
         write.entry = index;
-        if (auto saved = document_->Save(entry, write.properties, write.description); !saved) {
+        if (auto saved = document_->Save(entry, write.saved, write.description); !saved) {
             if (!abandon(saved.Error())) {
                 return false;
             }
@@ -662,8 +706,8 @@ bool GraphNodeEditing::CollectWrites(StringView title, bool live,
             continue;
         }
 
-        write.propertiesChanged =
-            !detail::SameGraphNodeBytes(write.properties.View(), entry.canonical.View());
+        const Array<uint8>& before = entry.held.IsEmpty() ? entry.canonical : entry.held;
+        write.propertiesChanged = !detail::SameGraphNodeBytes(write.saved.View(), before.View());
         const bool descriptionChanged = !(write.description.View() == entry.description.View());
         if (!write.propertiesChanged && !descriptionChanged) {
             continue;
@@ -695,45 +739,104 @@ bool GraphNodeEditing::CollectWrites(StringView title, bool live,
             continue;
         }
 
-        const nodegraph::NodeLayout* layout =
-            descriptionChanged ? FindGraphNodeLayout(read.Value().Layout(), graph_, entry.node)
-                               : nullptr;
-        if (descriptionChanged && layout == nullptr) {
-            if (!abandon(ErrorCode::NotFound)) {
-                return false;
-            }
-
-            continue;
-        }
-
-        // 자리를 먼저 잡아 명령에 든 노드는 늘 writes에 있다.
-        if (auto reserved = writes.TryReserve(writes.Size() + 1); !reserved) {
-            if (!abandon(reserved.Error())) {
-                return false;
-            }
-
-            continue;
-        }
-
-        Result<void> appended = Result<void>::Success();
         if (write.propertiesChanged) {
-            appended = AppendProperties(read.Value(), list, entry.node, write.properties.View());
+            // 앞 편집을 처리기가 고쳐 쓴 뒤라면 대리 값의 나머지 필드는 옛 값이다.
+            const auto made = entry.held.IsEmpty()
+                                  ? nodegraph::CloneBytes(write.saved, write.properties)
+                                  : detail::RebaseGraphNodeRecord(
+                                        allocator_, entry.canonical.View(), entry.held.View(),
+                                        write.saved.View(), write.properties);
+            if (!made) {
+                if (!abandon(made.Error())) {
+                    return false;
+                }
+
+                continue;
+            }
         }
 
-        if (appended && descriptionChanged) {
-            appended = AppendGraphNodeDescription(allocator_, list, *layout, graph_,
-                                                  write.description.View());
-        }
-
-        // 속성만 들어가고 설명이 실패해도 writes에 넣는다: 실행되면 속성은 문서와 같다.
-        if (!appended && !abandon(appended.Error())) {
+        write.descriptionChanged = descriptionChanged;
+        if (auto added = writes.TryPushBack(Move(write)); !added && !abandon(added.Error())) {
             return false;
         }
-
-        (void)writes.TryPushBack(Move(write));
     }
 
-    return complete;
+    if (writes.IsEmpty()) {
+        return complete;
+    }
+
+    const auto appended = AppendWrites(read.Value(), live, writes.View(), list);
+    if (appended) {
+        return complete;
+    }
+
+    // 편집 하나는 통째로 쓰거나 쓰지 않는다.
+    failure = failure == ErrorCode::None ? appended.Error() : failure;
+    list.Clear();
+    if (!live) {
+        for (const detail::GraphNodeWrite& write : writes) {
+            Abandon(title, write.entry, appended.Error());
+        }
+    }
+
+    writes.Clear();
+    return false;
+}
+
+Result<void> GraphNodeEditing::AppendWrites(const GraphSessionRead& read, bool live,
+                                            Span<detail::GraphNodeWrite> writes,
+                                            nodegraph::GraphCommandList& list) const noexcept {
+    Array<GraphNodePropertyEdit> edits(allocator_);
+    for (const detail::GraphNodeWrite& write : writes) {
+        if (!write.propertiesChanged) {
+            continue;
+        }
+
+        GraphNodePropertyEdit edit(allocator_);
+        edit.node = document_->Entries()[write.entry].node;
+        if (auto copied = nodegraph::CloneBytes(write.properties, edit.properties); !copied) {
+            return copied;
+        }
+
+        if (auto added = edits.TryPushBack(Move(edit)); !added) {
+            return added;
+        }
+    }
+
+    if (auto appended = AppendProperties(read, list, edits.View()); !appended) {
+        return appended;
+    }
+
+    usize next = 0;
+    for (detail::GraphNodeWrite& write : writes) {
+        if (write.propertiesChanged) {
+            write.properties = Move(edits[next++].properties);
+            write.adjusted =
+                !detail::SameGraphNodeBytes(write.properties.View(), write.saved.View());
+            if (live && write.adjusted) {
+                // 끄는 동안에는 대리 값을 다시 읽을 수 없다. 놓을 때 쓴다.
+                return Result<void>::Failure(ErrorCode::Busy);
+            }
+        }
+
+        if (!write.descriptionChanged) {
+            continue;
+        }
+
+        const Guid node = document_->Entries()[write.entry].node;
+        const nodegraph::NodeLayout* layout = FindGraphNodeLayout(read.Layout(), graph_, node);
+        if (layout == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        if (auto appended = AppendGraphNodeDescription(allocator_, list, *layout, graph_,
+                                                       write.description.View());
+            !appended) {
+            return appended;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 void GraphNodeEditing::AcceptWrites(StringView title,
@@ -748,6 +851,13 @@ void GraphNodeEditing::AcceptWrites(StringView title,
             }
 
             entry.canonical = Move(write.properties);
+            entry.held.Clear();
+        }
+
+        if (write.adjusted) {
+            entry.held = Move(write.saved);
+            entry.stale = true;
+            MarkPending();
         }
 
         entry.description = Move(write.description);
@@ -770,19 +880,28 @@ void GraphNodeEditing::WriteChanged(StringView title) noexcept {
 
     Array<detail::GraphNodeWrite> writes(allocator_);
     nodegraph::GraphCommandList list(allocator_);
-    const bool complete = CollectWrites(title, false, writes, list);
+    ErrorCode failure = ErrorCode::None;
+    const bool complete = CollectWrites(title, false, writes, list, failure);
     const bool live = live_ != 0 && !cancelRetry_;
     if (live && !complete) {
         // 문서에는 끌던 중간 값이 있다. 마지막 값을 쓰지 못하는데 그 값을 남기지 않는다(MED25).
         CancelLive();
         CommandResult failed;
         failed.status = CommandStatus::Failed;
-        failed.error = ErrorCode::NotReady;
+        failed.error = failure;
         Reject(title, failed);
         return;
     }
 
     if (writes.IsEmpty() && !live) {
+        if (!complete) {
+            // 원인은 노드마다 로그에 있다. 편집이 되돌아갔음을 화면에도 알린다.
+            CommandResult failed;
+            failed.status = CommandStatus::Failed;
+            failed.error = failure;
+            Reject(title, failed);
+        }
+
         return;
     }
 
@@ -836,7 +955,9 @@ void GraphNodeEditing::WriteLive() noexcept {
 
     Array<detail::GraphNodeWrite> writes(allocator_);
     nodegraph::GraphCommandList list(allocator_);
-    if (!CollectWrites(liveTitle_.View(), true, writes, list)) {
+    // 끄는 동안의 실패는 놓을 때 다시 보고 알린다.
+    ErrorCode failure = ErrorCode::None;
+    if (!CollectWrites(liveTitle_.View(), true, writes, list, failure)) {
         liveBlocked_ = true;
         return;
     }

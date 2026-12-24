@@ -11,6 +11,7 @@
 
 #include "EditorMaterialLog.h"
 #include "MaterialEditorCommands.h"
+#include "MaterialNodeAssets.h"
 #include "MaterialPinPresenter.h"
 #include "Preview/MaterialPreview.h"
 
@@ -129,7 +130,8 @@ MaterialEditorWindow::~MaterialEditorWindow() noexcept {
 
 Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) noexcept {
     if (args.editor == nullptr || !args.commandSet || args.extensions == nullptr ||
-        args.registry == nullptr || !args.visuals || args.preferences == nullptr) {
+        args.registry == nullptr || args.nodes == nullptr || !args.visuals ||
+        args.preferences == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -265,6 +267,25 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
         (void)canvas.Value()->SetModel({});
         return started;
     }
+
+    auto nodeAssets = UniquePtr<MaterialNodeAssets>::TryMake(
+        allocator_, allocator_,
+        MaterialNodeAssets::Sources{.packages = packages,
+                                    .index = editor.details.assets->Service().Index(),
+                                    .browsing = editor.details.browsing,
+                                    .catalog = *args.nodes});
+    if (!nodeAssets) {
+        pins.Value()->Stop();
+        (void)canvas.Value()->SetModel({});
+        return Result<void>::Failure(nodeAssets.Error());
+    }
+
+    nodeAssets_ = Move(nodeAssets.Value());
+    // 새 노드에 Asset Browser에서 고른 에셋을 넣는다.
+    canvas.Value()->SetNodePrepare(nodegraph::GraphNodePrepare::CreateLambda(
+        [this](const nodegraph::NodeTypeDescriptor& type, Array<uint8>& properties) noexcept {
+            return nodeAssets_->FillSelected(type.type, properties);
+        }));
 
     pins_ = Move(pins.Value());
     document_ = editor.details.document;
@@ -821,6 +842,7 @@ void MaterialEditorWindow::Release() noexcept {
     // 쥐어 더 오래 살 수 있다 — 갤러리 쪽과 같은 순서).
     if (canvas_) {
         canvas_->SetPinPresenter({});
+        canvas_->SetNodePrepare({});
         canvas_->SetClipboard({});
         (void)canvas_->SetModel({});
     }
@@ -843,6 +865,7 @@ void MaterialEditorWindow::Release() noexcept {
     // 세부 내용이 대리 문서에서 손을 뗀 뒤 부순다.
     details_.retarget = {};
     nodes_ = nullptr;
+    nodeAssets_ = nullptr;
 }
 
 } // namespace rocks::editor

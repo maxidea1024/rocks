@@ -204,7 +204,8 @@ Result<void> NodePropertyWriter::WriteGuid(StringView field, Guid value) noexcep
         return Result<void>::Failure(index.Error());
     }
 
-    if (schema_->fields[index.Value()].value.kind != ValueKind::Guid) {
+    const ValueKind kind = schema_->fields[index.Value()].value.kind;
+    if (kind != ValueKind::Guid && kind != ValueKind::AssetId) {
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
@@ -341,6 +342,54 @@ Result<void> NodePropertyWriter::WriteRecordArray(StringView field, const TypeSc
     }
 
     return Store(index.Value(), static_cast<uint32>(WireType::RecordList), payload.View());
+}
+
+Result<void> NodePropertyWriter::WriteRecord(StringView field, const TypeSchema& element,
+                                             Span<const uint8> record) noexcept {
+    auto index = Prepare(field);
+    if (!index) {
+        return Result<void>::Failure(index.Error());
+    }
+
+    const ValueType& target = schema_->fields[index.Value()].value;
+    if (target.kind != ValueKind::Struct || target.type != element.id) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    auto header = ReadRecordHeader(record);
+    if (!header || header.Value().schema != element.id ||
+        header.Value().schemaVersion != element.version) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Store(index.Value(), static_cast<uint32>(WireType::Record), record);
+}
+
+Result<void> NodePropertyWriter::CopyFieldsExcept(NodePropertyReader& source,
+                                                  Span<const StringView> except) noexcept {
+    for (const StringView name : except) {
+        if (auto known = Prepare(name); !known) {
+            return Result<void>::Failure(known.Error());
+        }
+    }
+
+    for (const FieldSchema& field : schema_->fields) {
+        const StringView name(field.name.Data(), field.name.Size());
+        bool skipped = false;
+        for (const StringView excluded : except) {
+            skipped = skipped || excluded == name;
+        }
+
+        if (skipped) {
+            continue;
+        }
+
+        if (auto copied = CopyField(name, source); !copied) {
+            return copied;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> NodePropertyWriter::CopyField(StringView field, NodePropertyReader& source) noexcept {

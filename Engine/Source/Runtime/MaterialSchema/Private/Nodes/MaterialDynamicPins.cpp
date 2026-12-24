@@ -1013,7 +1013,7 @@ Result<void> FunctionCallDynamicPins(const DynamicPinsInput& input, PinList& out
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        auto key = GuidKey(input.names, "P_", id.Value());
+        auto key = GuidKey(input.names, MaterialFunctionCallPinPrefix, id.Value());
         if (!key) {
             return Result<void>::Failure(key.Error());
         }
@@ -1043,7 +1043,7 @@ Result<void> FunctionCallDynamicPins(const DynamicPinsInput& input, PinList& out
             return Result<void>::Failure(!id ? id.Error() : text.Error());
         }
 
-        auto key = GuidKey(input.names, "P_", id.Value());
+        auto key = GuidKey(input.names, MaterialFunctionCallPinPrefix, id.Value());
         if (!key) {
             return Result<void>::Failure(key.Error());
         }

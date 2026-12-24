@@ -10,6 +10,7 @@ namespace graph_node_record_tests_file {
 
 using namespace rocks;
 using editor::detail::CopyGraphNodeField;
+using editor::detail::RebaseGraphNodeRecord;
 using editor::detail::SameGraphNodeBytes;
 using editor::detail::SameGraphNodeField;
 
@@ -107,6 +108,23 @@ TEST(GraphNodeRecord_Copies) {
     CHECK(SameGraphNodeBytes(out.View(), MakeRecord(allocator, 1, 12, 13, 4).View()));
     REQUIRE(CopyGraphNodeField(allocator, record.View(), source.View(), blue, out));
     CHECK(SameGraphNodeBytes(out.View(), MakeRecord(allocator, 1, 2, 13, 4).View()));
+}
+
+// before에서 edited로 바뀐 최상위 필드만 옮긴다. 빠진 필드는 빠지고, 실패하면 out이 그대로다.
+TEST(GraphNodeRecord_Rebases) {
+    SystemAllocator allocator;
+    const Array<uint8> before = MakeRecord(allocator, 1, 2, 3, 4);
+    const Array<uint8> record = MakeRecord(allocator, 1, 2, 3, 40);
+    Array<uint8> out(allocator);
+    REQUIRE(RebaseGraphNodeRecord(allocator, record.View(), before.View(),
+                                  MakeRecord(allocator, 9, 2, 8, 4).View(), out));
+    CHECK(SameGraphNodeBytes(out.View(), MakeRecord(allocator, 9, 2, 8, 40).View()));
+    REQUIRE(RebaseGraphNodeRecord(allocator, record.View(), before.View(),
+                                  MakeRecord(allocator, 0, 2, 3, 4, false).View(), out));
+    CHECK(SameGraphNodeBytes(out.View(), MakeRecord(allocator, 0, 2, 3, 40, false).View()));
+    CHECK(!RebaseGraphNodeRecord(allocator, record.View(), before.View(),
+                                 MakeRecord(allocator, 9, 2, 3, 4, true, NextVersion).View(), out));
+    CHECK(SameGraphNodeBytes(out.View(), MakeRecord(allocator, 0, 2, 3, 40, false).View()));
 }
 
 // source에 없는 필드는 빠지고, record에 없는 필드는 더해진다. 실패하면 out이 그대로다.
