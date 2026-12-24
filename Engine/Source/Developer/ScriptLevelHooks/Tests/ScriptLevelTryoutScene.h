@@ -37,8 +37,9 @@ struct BoundWorld {
         desc.objects.names = &names;
         desc.subsystems = Span<const WorldSubsystemType>(subsystems, 1);
         desc.outerSubsystems = {&FindScripts, &host};
+        const bool named = names.Initialize().IsOk();
         auto made = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
-        if (made && made.Value()->Initialize()) {
+        if (named && made && made.Value()->Initialize()) {
             world = Move(made.Value());
         }
 
@@ -56,6 +57,7 @@ struct BoundWorld {
         }
 
         world.Reset();
+        CHECK(names.Shutdown().IsOk());
     }
 
     BoundWorld(const BoundWorld&) = delete;

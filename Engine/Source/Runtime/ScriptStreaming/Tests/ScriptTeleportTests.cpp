@@ -194,6 +194,9 @@ TEST(ScriptTeleport_FailedCellKeepsActorInPlace) {
     REQUIRE(test.ready && test.Spawn());
     StreamingScene& scene = *test.scene;
     scene.control.instant = false;
+    // 읽기를 시작할 때 준비 표시가 지워지므로 두 셀이 시작한 뒤에 켠다.
+    REQUIRE(scene.Frames(SettleFrames));
+    CHECK(test.Number(HalfwayId) == 0.0);
     scene.control.cells[1].ready = true;
     REQUIRE(scene.Frames(SettleFrames));
     CHECK(test.Int(OutcomeId) == CodePending);

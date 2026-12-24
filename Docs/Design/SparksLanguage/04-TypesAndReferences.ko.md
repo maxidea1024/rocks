@@ -14,7 +14,7 @@
 본문 규칙은 다음과 같다.
 
 - `string`·`Array`·`Map`·`Set`은 참조계수 버퍼이며 공유 중인 버퍼를 변경할 때 먼저 복사한다.[R13] closure가 없으므로 값 사이 순환이 없고 참조계수만으로 회수된다. VM은 스크립트 상태에 대해 GC root를 제공하지 않는다(전체 계획 §23.2 개정).
-- 소유 component 필드(`let PickupRange = SphereComponent(SphereRadius: 200.0)`)도 handle이다. 엔진 쪽 표현은 Prefab 3.2절의 소유 subobject 필드(`ObjectRef<…>`, SubobjectGuid)이며 수명은 소유 Actor가 관리한다. 스크립트 필드는 두 번째 수명 관리자가 아니고 VM에는 약한 handle로 보인다.
+- 소유 component 필드(`let PickupRange = SphereComponent(SphereRadius: 200.0)`)도 handle이다. 엔진 쪽 표현은 Prefab 3.2절의 소유 subobject 필드(`ObjectRef<…>`, SubobjectGuid)이며 수명은 소유 Actor가 관리한다. 기반 클래스에 뿌리 component가 없으면 처음 선언한 `SceneComponent`가 뿌리이고, 나머지 `SceneComponent`는 뿌리에 붙는다. 뿌리가 없는 Actor는 위치를 가질 수 없다. 스크립트 필드는 두 번째 수명 관리자가 아니고 VM에는 약한 handle로 보인다.
 - 참조계수는 Game lane 전용이다. 다른 lane으로 값을 전달할 때는 버퍼를 고정(freeze)하고 참조계수를 1 증가시켜 넘기며, 해제는 Game lane으로 되돌려 처리한다(§9.4).
 
 ### 4.2 기본 타입

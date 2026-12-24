@@ -3694,9 +3694,24 @@ struct ScriptClassOps {
         return Result<void>::Success();
     }
 
+    // component 타입이 baseSchema의 Root 필드에 들어갈 수 있는지다(그 필드의 대상 타입의 파생).
+    static bool FitsRootField(const TypeSchema& baseSchema, const TypeLease& component) noexcept {
+        if (baseSchema.subobjectRootField == Guid{}) {
+            return false;
+        }
+
+        for (const FieldSchema& field : baseSchema.fields) {
+            if (field.id == baseSchema.subobjectRootField) {
+                return component.IsA(field.value.type);
+            }
+        }
+
+        return false;
+    }
+
     // 펼친 subobject 표를 만든다(기반 표 + 자기 항목). 부착(f9-D2 — UE SCS 기본): 기반 표에 Root
-    // 항목이 있고 component 타입에 부착 필드가 있으며 그 필드의 기대 타입이 Root 항목 타입을 받으면
-    // Root에 붙인다.
+    // 항목이 없으면 Root 필드에 들어가는 첫 자기 component가 Root다. Root 항목이 있고 component
+    // 타입에 부착 필드가 있으며 그 필드의 기대 타입이 Root 항목 타입을 받으면 Root에 붙인다.
     static Result<void> BuildSubobjectTable(TypeRegistry& types, ScriptClassRecord& record,
                                             const TypeSchema& baseSchema,
                                             const RuntimeTypeOps& baseOps) noexcept {
@@ -3727,8 +3742,11 @@ struct ScriptClassOps {
             }
 
             const Guid attach = component.Value().Schema().subobjectAttachField;
-            if (root >= 0 && attach != Guid{}) {
-                auto rootType = types.Acquire(baseSchema.subobjects[root].type);
+            if (root < 0 && FitsRootField(baseSchema, component.Value())) {
+                entry.flags |= static_cast<uint32>(SubobjectFlags::Root);
+                root = static_cast<int32>(record.subobjects.Size());
+            } else if (root >= 0 && attach != Guid{}) {
+                auto rootType = types.Acquire(record.subobjects[root].type);
                 for (const FieldSchema& field : component.Value().Schema().fields) {
                     if (field.id == attach && rootType && rootType.Value().IsA(field.value.type)) {
                         entry.attachParent = root;

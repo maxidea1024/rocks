@@ -268,7 +268,50 @@ bool LampHidden(World& world, ObjectHandle lamp) noexcept {
     return read && read.Value();
 }
 
+ObjectHandle RootOf(World& world, ObjectHandle actor) noexcept {
+    auto root =
+        world.With<Actor>(actor, [](const Actor& value) noexcept { return value.RootComponent(); });
+    return root ? root.Value() : ObjectHandle{};
+}
+
 } // namespace
+
+// 기반에 root가 없으면 처음 선언한 SceneComponent가 root이고 나머지는 거기에 붙는다(08장 f9-D2 — UE
+// SCS와 같다). 만들 때 준 자리와 위치 쓰기가 그 root에 닿는다. SceneComponent가 없는 클래스는
+// root가 없다.
+TEST(ScriptWorld_FirstSceneComponentIsRoot) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Open());
+    REQUIRE(fixture.Retune());
+    REQUIRE(fixture.Tick());
+    World& world = *fixture.world;
+    const Vec3d place(100.0, 20.0, 3.0);
+    Transform at;
+    at.translation = place;
+    auto rig = world.SpawnActor(RigType, SpawnParams::At(at));
+    auto tagged = world.SpawnActor(TaggedType);
+    REQUIRE(rig && tagged);
+    const ObjectHandle lamp = fixture.Declared(rig.Value(), LampId);
+    const ObjectHandle spare = fixture.Declared(rig.Value(), SpareId);
+    REQUIRE(!lamp.IsNull() && !spare.IsNull());
+    CHECK(RootOf(world, rig.Value()) == lamp);
+    CHECK(RootOf(world, tagged.Value()).IsNull());
+    auto parent = world.With<SceneComponent>(
+        spare, [](const SceneComponent& value) noexcept { return value.Parent(); });
+    CHECK(parent && parent.Value() == lamp);
+
+    const Vec3d moved(0.0, 0.0, 50.0);
+    auto placed = world.With<Actor>(rig.Value(), [&](Actor& actor) noexcept {
+        const bool spawned = actor.ActorLocation() == place;
+        return spawned && actor.SetActorLocation(moved).IsOk() && actor.ActorLocation() == moved;
+    });
+    CHECK(placed && placed.Value());
+    auto followed = world.With<SceneComponent>(
+        spare, [](const SceneComponent& value) noexcept { return value.WorldLocation(); });
+    CHECK(followed && followed.Value() == moved);
+}
 
 // 엔진 필드 인자만 가진 클래스는 클래스·선언 component 기본값 레코드가 있다: 새 Lamp·Gear는
 // 기준과 같고(인자 값 포함 — 차이 저장은 쓸 것이 없다), 바꾼 필드 하나만 기준과 다르다. Sparks 필드
