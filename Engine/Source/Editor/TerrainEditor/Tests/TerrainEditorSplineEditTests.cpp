@@ -1,5 +1,5 @@
-// spline 조작의 undo 시험이다(Docs/Design/Terrain 8.12.4절, 8.12.8절 — 에디터 데이터 빌드): 만들기,
-// 나누기, 지우기의 undo와 redo, 지형이 따라오는지, 접선 길이의 끌기.
+// spline 조작의 undo 시험이다(Docs/Design/Terrain 8.12.4절, 8.12.8절 — 에디터 데이터 빌드):
+// 조작마다의 undo와 redo, 지형이 따라오는지, 쓰다가 실패한 조작의 취소, 접선 길이의 끌기.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -10,6 +10,7 @@
 #include <Object/PropertyPath.h>
 #include <Object/TypeLease.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
+#include <TerrainTools/Edit/TerrainChangeSink.h>
 #include <TerrainTools/Spline/TerrainSplineEdit.h>
 #include <TestSupport/Test.h>
 
@@ -106,6 +107,33 @@ struct SplineUndoScene {
     bool ready = false;
 };
 
+// 지운 객체를 없애지 못하는 sink다. 나머지는 에디터 sink가 한다.
+class SplineUndoStuckSink final : public TerrainChangeSink {
+public:
+    explicit SplineUndoStuckSink(TerrainEditorChangeSink& sink) noexcept : sink_(sink) {
+    }
+
+    Result<void> RecordChange(const TerrainChangeRecord& change) noexcept override {
+        return sink_.RecordChange(change);
+    }
+
+    Result<void> RecordLayerEntry(const TerrainLayerEntryRecord& entry) noexcept override {
+        return sink_.RecordLayerEntry(entry);
+    }
+
+    Result<ObjectHandle> CreateSubobject(World& world, ObjectHandle outer, TypeId type,
+                                         StringView name) noexcept override {
+        return sink_.CreateSubobject(world, outer, type, name);
+    }
+
+    Result<void> DestroySubobjects(World&, Span<const ObjectHandle>) noexcept override {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+private:
+    TerrainEditorChangeSink& sink_;
+};
+
 struct SplineUndoTangent {
     World* world = nullptr;
     float length = 0.0f;
@@ -178,6 +206,105 @@ TEST(TerrainEditor_SplineEditUndoesSplitAndDelete) {
     REQUIRE(history.Redo());
     CHECK(scene.Network().IsSame(joined));
     CHECK(scene.IsRaised() && scene.IsQuiet());
+}
+
+// 조작마다 undo 하나로 처음과 같아지고 redo로 다시 같아진다. 객체도 같은 것이다.
+TEST(TerrainEditor_SplineEditUndoesEach) {
+    SplineUndoScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddRoad());
+    // 도로 끝에서 꺾인 셋째 점이다. 접선 하나는 거꾸로 두어 자동 뒤집기가 고칠 것이 있게 한다.
+    REQUIRE(scene.Edit("Bend", [](TerrainSplineEdit& edit) noexcept {
+        TerrainSplinePointValues values = edit.Network().points[1];
+        values.location.y += 20.0;
+        auto added = edit.AddPoint(values);
+        auto joined = added ? edit.Join(1, added.Value()) : Move(added);
+        if (!joined) {
+            return false;
+        }
+
+        TerrainSplineSegmentValues segment = edit.Network().segments[0];
+        segment.startTangentLength = -segment.startTangentLength;
+        return edit.SetSegment(0, segment).IsOk();
+    }));
+    const TerrainSplineNetwork before = scene.Network();
+    const ObjectHandle segment = scene.SegmentAt(1);
+    using Change = bool (*)(TerrainSplineEdit& edit) noexcept;
+    const Change changes[] = {
+        [](TerrainSplineEdit& edit) noexcept {
+            TerrainSplinePointValues values = edit.Network().points[0];
+            values.location.z += 10.0;
+            values.rotation.roll = 5.0;
+            values.sideFalloff = 7.0f;
+            return edit.SetPoint(0, values).IsOk();
+        },
+        [](TerrainSplineEdit& edit) noexcept {
+            TerrainSplineSegmentValues values = edit.Network().segments[1];
+            values.raisesTerrain = false;
+            values.endTangentLength = 3.0f;
+            return edit.SetSegment(1, values).IsOk();
+        },
+        [](TerrainSplineEdit& edit) noexcept {
+            edit.Flip(1);
+            return true;
+        },
+        [](TerrainSplineEdit& edit) noexcept {
+            edit.AutoRotate(1, false);
+            return true;
+        },
+        [](TerrainSplineEdit& edit) noexcept {
+            edit.AutoFlipTangents(0);
+            return true;
+        },
+        [](TerrainSplineEdit& edit) noexcept { return edit.Join(2, 0).IsOk(); },
+        [](TerrainSplineEdit& edit) noexcept { return edit.DeleteSegment(1, true).IsOk(); },
+        [](TerrainSplineEdit& edit) noexcept { return edit.DeletePoint(1, false, true).IsOk(); },
+        [](TerrainSplineEdit& edit) noexcept { return edit.DeletePoint(1, true, false).IsOk(); },
+    };
+    editor::TransactionHistory& history = scene.editor.History();
+    for (const Change change : changes) {
+        REQUIRE(scene.Edit("Change", change));
+        const TerrainSplineNetwork after = scene.Network();
+        CHECK(!after.IsSame(before));
+        REQUIRE(history.Undo());
+        CHECK(scene.Network().IsSame(before) && scene.SegmentAt(1) == segment);
+        REQUIRE(history.Redo());
+        CHECK(scene.Network().IsSame(after));
+        REQUIRE(history.Undo());
+        CHECK(scene.Network().IsSame(before));
+    }
+
+    CHECK(scene.IsQuiet());
+}
+
+// 값과 목록을 쓴 뒤에 실패해도 Transaction의 취소가 모두 되돌린다. 새 객체와 새 component도 없다.
+TEST(TerrainEditor_SplineEditCancelsFailedWrite) {
+    SplineUndoScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddRoad());
+    const TerrainSplineNetwork before = scene.Network();
+    const ObjectHandle segment = scene.SegmentAt(0);
+    editor::TransactionHistory& history = scene.editor.History();
+    {
+        TransactionScope scope(history, "Delete");
+        auto opened = TerrainSplineEdit::Open(scene.GetWorld(), scene.editor.scene.owner);
+        REQUIRE(opened);
+        TerrainSplineEdit& edit = opened.Value();
+        auto split = edit.Split(0, Vec3d(30.0, SplineUndoRow, SplineUndoHeight));
+        REQUIRE(split);
+        REQUIRE(edit.DeletePoint(0, false, false));
+        TerrainEditorChangeSink sink(history, scene.GetWorld());
+        REQUIRE(sink.BeginOperation());
+        SplineUndoStuckSink stuck(sink);
+        CHECK(edit.Apply(stuck).Error() == ErrorCode::Unsupported);
+        sink.EndOperation();
+        CHECK(!scene.Network().IsSame(before));
+        REQUIRE(scope.Cancel());
+    }
+
+    CHECK(scene.Network().IsSame(before) && scene.SegmentAt(0) == segment);
+    CHECK(history.UndoCount() == 1);
+    CHECK(scene.editor.scene.logs.ToolErrors() == 1);
 }
 
 // 접선 길이는 점의 참조와 한 필드다. 끌기의 취소와 undo는 길이만 되돌리고 이음을 지킨다.

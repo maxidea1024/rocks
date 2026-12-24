@@ -263,3 +263,8 @@
   - 리뷰 반영: 변조 텍스처의 패키지가 없어진 것을 "변조 없음"으로 보아 조용히 다시 칠하던 결함(미해결 import의 선언 타입 `PackageUnresolvedImport::type`을 더해 가린다), spline과 함께 놓은 지형의 요청이 빠지던 것, 갱신 중에 온 요청을 지우던 것, 다른 지형의 실패가 Collapse를 막던 것, 유한하지 않은 자리를 정수로 바꾸던 것.
   - 점을 지울 때 이을 수 있을 때만 묻는다(8.12.5절).
   - 시험 `Terrain_SplineEdit*`, `TerrainEditor_SplineEditUndoes*`, `TerrainEditor_SplineTangentDrag`, `TerrainEditor_SplineKeepsPaintWithoutTexture`, `TerrainEditor_SplineBrokenTerrainWaits`, `TerrainEditor_SplineFollowsLayerListUndo`, `TerrainTools_SplineRasterSkipsNonFinite`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 203(2026-12-24): TN10a3 리뷰 반영(8.12.4절).
+  - segment는 달라진 필드만 쓴다. 전에는 편집 항목에 없는 필드도 써서, 목록에 없는 점을 가리키는 끝(손상된 자료)이 기록 없이 지워졌다.
+  - 목록에 거듭 든 객체는 첫째만 쓴다. 있던 segment와 목록을 쓰기 시작한 뒤의 실패는 만든 객체를 없애지 않는다.
+  - 이미 낡은 변조 텍스처의 알림도 갱신을 다시 요청한다(앞의 갱신이 실패했을 수 있다).
+  - 시험 `Terrain_SplineEdit{IgnoresRepeats,KeepsUnlistedPoint,DropsGoneObjects}`, `TerrainEditor_SplineEdit{UndoesEach,CancelsFailedWrite}`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.

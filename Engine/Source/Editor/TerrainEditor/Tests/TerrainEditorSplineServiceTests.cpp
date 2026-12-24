@@ -178,7 +178,8 @@ TEST(TerrainEditor_SplineModulationReadsAssets) {
     const AssetId rock[] = {OpsRock};
     const AssetId noise[] = {SplineNoiseId};
     CHECK(!modulation.PackagesChanged(rock));
-    CHECK(modulation.PackagesChanged(noise) && !modulation.PackagesChanged(noise));
+    // 아직 다시 읽지 않은 것이 또 바뀌어도 알린다(그사이의 갱신이 실패했을 수 있다).
+    CHECK(modulation.PackagesChanged(noise) && modulation.PackagesChanged(noise));
     found = modulation.Find(OpsGrass);
     REQUIRE(found);
     CHECK(SplineNear(found.Value()->samples[1], 204.0f * SplineByte));

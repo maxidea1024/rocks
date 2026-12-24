@@ -8,6 +8,7 @@
 #include "TerrainSplineEditWriter.h"
 #include "TerrainSplineOrientation.h"
 
+#include <Core/Containers/HashSet.h>
 #include <Core/Error.h>
 #include <Core/Math/InterpCurve.h>
 #include <Core/Math/MathUtility.h>
@@ -138,11 +139,32 @@ Result<TerrainSplineEdit> TerrainSplineEdit::Open(World& world, ObjectHandle ter
         return Out::Failure(reserved.Error());
     }
 
+    // 같은 객체가 목록에 거듭 있으면(손상된 자료) 첫째만 쓰고 나머지는 빈 자리로 본다. 두 번호가 한
+    // 객체를 쥐면 하나를 지울 때 다른 하나가 없는 객체를 가리킨다.
+    HashSet<ObjectHandle> seen(TerrainAllocator());
+    const auto isFirst = [&seen](ObjectHandle object) noexcept -> Result<bool> {
+        if (object.IsNull() || seen.Contains(object)) {
+            return Result<bool>::Success(false);
+        }
+
+        if (auto added = seen.Add(object); !added) {
+            return Result<bool>::Failure(added.Error());
+        }
+
+        return Result<bool>::Success(true);
+    };
     for (usize index = 0; index < pointCount; ++index) {
         const ObjectHandle point = edit.originalPoints_[index];
-        if (auto added = edit.points_.TryPushBack(
-                edit.original_.points[index].isMissing ? ObjectHandle{} : point);
-            !added) {
+        auto first = isFirst(edit.original_.points[index].isMissing ? ObjectHandle{} : point);
+        if (!first) {
+            return Out::Failure(first.Error());
+        }
+
+        if (!first.Value()) {
+            edit.network_.points[index].isMissing = true;
+        }
+
+        if (auto added = edit.points_.TryPushBack(first.Value() ? point : ObjectHandle{}); !added) {
             return Out::Failure(added.Error());
         }
     }
@@ -153,7 +175,17 @@ Result<TerrainSplineEdit> TerrainSplineEdit::Open(World& world, ObjectHandle ter
         const bool isAlive =
             !segment.IsNull() &&
             world.With<TerrainSplineSegment>(segment, [](TerrainSplineSegment&) noexcept {}).IsOk();
-        if (auto added = edit.segments_.TryPushBack(isAlive ? segment : ObjectHandle{}); !added) {
+        auto first = isFirst(isAlive ? segment : ObjectHandle{});
+        if (!first) {
+            return Out::Failure(first.Error());
+        }
+
+        if (!first.Value()) {
+            edit.network_.segments[index] = TerrainSplineSegmentValues{};
+        }
+
+        if (auto added = edit.segments_.TryPushBack(first.Value() ? segment : ObjectHandle{});
+            !added) {
             return Out::Failure(added.Error());
         }
 

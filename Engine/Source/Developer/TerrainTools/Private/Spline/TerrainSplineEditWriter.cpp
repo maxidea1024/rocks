@@ -93,6 +93,16 @@ bool IsSameSplineLength(float a, float b) noexcept {
     return a == b || (!math::IsFinite(a) && !math::IsFinite(b));
 }
 
+// 길이는 위 규칙으로, 다른 값은 ==로 견준다.
+bool IsSameSplineOption(float a, float b) noexcept {
+    return IsSameSplineLength(a, b);
+}
+
+template <class T>
+bool IsSameSplineOption(const T& a, const T& b) noexcept {
+    return a == b;
+}
+
 bool IsSameSplineSegment(const TerrainSplineSegmentValues& a,
                          const TerrainSplineSegmentValues& b) noexcept {
     return a.startPoint == b.startPoint && a.endPoint == b.endPoint &&
@@ -182,35 +192,50 @@ EditWrite WriteSplinePoint(void* user, ObjectHandle object, uint32) noexcept {
                          EditWriteState::NotWritten);
 }
 
-// segment 하나의 쓰기다.
+// segment 하나의 쓰기다. before가 null이면(새 segment) 모두 넣고, 아니면 달라진 것만 넣는다:
+// 편집 항목에 없는 필드를 쓰면 undo가 되돌리지 못한다. 목록에 없는 점을 가리키는 끝(손상된 자료)도
+// 고치지 않는 한 그대로 남는다.
 struct SplineSegmentWrite {
     World& world;
+    const TerrainSplineSegmentValues* before;
     const TerrainSplineSegmentValues& values;
     ObjectHandle start;
     ObjectHandle end;
 };
 
-// 두 끝의 참조와 값을 모두 넣는다. 둘째 참조가 실패하면 첫째는 이미 바뀌었을 수 있다.
+// 두 끝의 참조와 값을 넣는다. 둘째 참조가 실패하면 첫째는 이미 바뀌었을 수 있다.
 Result<void> FillSplineSegment(const SplineSegmentWrite& write, ObjectHandle object) noexcept {
     return write.world.With<TerrainSplineSegment>(
         object, [&](TerrainSplineSegment& segment) noexcept -> Result<void> {
             ObjectRegistry& objects = write.world.Objects();
             const ObjectAccessContext access = write.world.Access();
-            if (auto set = objects.SetReference(access, object, segment.start.point, write.start);
-                !set) {
-                return set;
+            const TerrainSplineSegmentValues* const before = write.before;
+            const TerrainSplineSegmentValues& values = write.values;
+            if (before == nullptr || before->startPoint != values.startPoint) {
+                if (auto set =
+                        objects.SetReference(access, object, segment.start.point, write.start);
+                    !set) {
+                    return set;
+                }
             }
 
-            if (auto set = objects.SetReference(access, object, segment.end.point, write.end);
-                !set) {
-                return set;
+            if (before == nullptr || before->endPoint != values.endPoint) {
+                if (auto set = objects.SetReference(access, object, segment.end.point, write.end);
+                    !set) {
+                    return set;
+                }
             }
 
-            segment.start.tangentLength = write.values.startTangentLength;
-            segment.end.tangentLength = write.values.endTangentLength;
-            segment.layerName = write.values.layerName;
-            segment.raisesTerrain = write.values.raisesTerrain;
-            segment.lowersTerrain = write.values.lowersTerrain;
+            const auto put = [before, &values](auto& field, auto value) noexcept {
+                if (before == nullptr || !IsSameSplineOption(before->*value, values.*value)) {
+                    field = values.*value;
+                }
+            };
+            put(segment.start.tangentLength, &TerrainSplineSegmentValues::startTangentLength);
+            put(segment.end.tangentLength, &TerrainSplineSegmentValues::endTangentLength);
+            put(segment.layerName, &TerrainSplineSegmentValues::layerName);
+            put(segment.raisesTerrain, &TerrainSplineSegmentValues::raisesTerrain);
+            put(segment.lowersTerrain, &TerrainSplineSegmentValues::lowersTerrain);
             return Result<void>::Success();
         });
 }
@@ -442,11 +467,18 @@ Result<void> TerrainSplineEditWriter::Write() noexcept {
     using Step = Result<void> (TerrainSplineEditWriter::*)() noexcept;
     for (const Step step :
          {&TerrainSplineEditWriter::MakeComponent, &TerrainSplineEditWriter::MakePoints,
-          &TerrainSplineEditWriter::MakeSegments, &TerrainSplineEditWriter::WritePoints,
-          &TerrainSplineEditWriter::WriteSegments}) {
+          &TerrainSplineEditWriter::MakeSegments, &TerrainSplineEditWriter::WritePoints}) {
         if (auto done = (this->*step)(); !done) {
             return done;
         }
+    }
+
+    // 여기부터 있던 segment와 목록이 새 객체를 가리킬 수 있다. 뒤의 실패가 새 객체를 없애면 끊어진
+    // 참조가 남으므로 그대로 둔다: Transaction의 취소가 함께 되돌리고, 기록이 없으면 아무도 쥐지
+    // 않은 객체를 수거가 치운다. 새 component는 목록을 쓸 때까지 비어 있으므로 없앤다.
+    made_.Clear();
+    if (auto written = WriteSegments(); !written) {
+        return written;
     }
 
     if (!changesLists) {
@@ -457,8 +489,6 @@ Result<void> TerrainSplineEditWriter::Write() noexcept {
         return listed;
     }
 
-    // 이제 목록이 새 객체를 쥔다. 뒤의 실패는 새 객체를 없앨 까닭이 아니다.
-    made_.Clear();
     madeComponent_ = false;
     if (edit_.removed_.IsEmpty()) {
         return Result<void>::Success();
@@ -545,7 +575,7 @@ Result<void> TerrainSplineEditWriter::MakeSegments() noexcept {
         (void)made_.TryPushBack(made.Value());
         edit_.segments_[index] = made.Value();
         const TerrainSplineSegmentValues& values = edit_.network_.segments[index];
-        const SplineSegmentWrite write{world_, values, edit_.PointAt(values.startPoint),
+        const SplineSegmentWrite write{world_, nullptr, values, edit_.PointAt(values.startPoint),
                                        edit_.PointAt(values.endPoint)};
         if (auto filled = FillSplineSegment(write, made.Value()); !filled) {
             return Failed("set up a segment", filled.Error());
@@ -621,7 +651,7 @@ Result<void> TerrainSplineEditWriter::WriteSegments() noexcept {
             }
         }
 
-        SplineSegmentWrite write{world_, after, edit_.PointAt(after.startPoint),
+        SplineSegmentWrite write{world_, &before, after, edit_.PointAt(after.startPoint),
                                  edit_.PointAt(after.endPoint)};
         if (auto edited = fields.Edit(world_, edit_.segments_[index], &WriteSplineSegment, &write);
             !edited) {

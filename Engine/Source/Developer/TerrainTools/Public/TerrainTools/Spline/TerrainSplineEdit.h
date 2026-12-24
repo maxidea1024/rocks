@@ -122,8 +122,8 @@ public:
     //
     // 오류(모두 Error 로그): StaleHandle(연 뒤에 누가 spline을 바꿨다 — 아무것도 쓰지 않았다),
     // InvalidArgument(유한하지 않은 값 — 아무것도 쓰지 않았다), sink와 EditObjects의 오류. 뒤의
-    // 오류면 만든 객체는 없앴지만 먼저 쓴 값은 남아 있을 수 있다: 부르는 쪽이 Transaction을
-    // 취소한다.
+    // 오류면 먼저 쓴 값이 남아 있을 수 있고, 만든 객체는 있던 segment나 목록이 가리킬 수 있게 된
+    // 뒤의 실패라면 남아 있다: 부르는 쪽이 Transaction을 취소한다.
     Result<bool> Apply(TerrainChangeSink& sink) noexcept;
 
     // 없는 번호다.

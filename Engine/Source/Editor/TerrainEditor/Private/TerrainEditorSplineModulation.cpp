@@ -139,8 +139,9 @@ bool TerrainEditorSplineModulation::PackagesChanged(Span<const AssetId> packages
             isChanged = isChanged || package == entry->texture;
         }
 
-        // 갱신이 도는 동안 불릴 수도 있어 돌려준 값은 그대로 둔다.
-        if (isChanged && !entry->isStale) {
+        // 갱신이 도는 동안 불릴 수도 있어 돌려준 값은 그대로 둔다. 이미 낡은 것도 알린다: 앞의
+        // 바뀜을 읽지 못하고 실패한 갱신은 새 알림이 있어야 다시 돈다.
+        if (isChanged) {
             entry->isStale = true;
             isAnyStale = true;
         }
