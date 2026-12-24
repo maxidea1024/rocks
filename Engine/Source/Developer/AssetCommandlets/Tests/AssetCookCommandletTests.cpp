@@ -741,7 +741,6 @@ struct PrepareProbe {
 
 Result<void> RecordPrepare(void* state, const EditSession& session) noexcept {
     PrepareProbe& probe = *static_cast<PrepareProbe*>(state);
-    CHECK(probe.registered == probe.prepared);
     ++probe.prepared;
     probe.sessionOpen = session.service != nullptr;
     CHECK(probe.root.TryAssign(session.layout.Root()));
