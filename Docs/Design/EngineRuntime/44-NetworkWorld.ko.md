@@ -286,9 +286,10 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 | `ReplicationStopped` | `Actor::StopReplication` 뒤. `keepOnClients`가 함께 온다 |
 | `SubobjectAdded`·`SubobjectRemoved` | 함께 복제할 객체를 목록에 넣거나 뺀 뒤. 객체는 이미 없을 수 있다 |
 
+- 버린 객체를 다음 `AddReplicatedSubobject`가 치울 때도 `SubobjectRemoved`가 온다.
 - 넷 다 `Starting`과 `Ending` 사이에만 온다. 함수의 규칙은 게임 네트워킹 6.23절에 있다.
 - 더한 순서로 부른다. 알림 도중에 더한 관찰자는 다음 알림부터 받고, 뺀 관찰자는 그 뒤로 받지 않는다.
-- 관찰자는 hook 범위 안에서 돈다. World 구조는 바꾸지 않는다(계약). `OwnerChanged`는 그 Actor를 쓰는 중에 온다.
+- 관찰자는 hook 범위 안에서 돈다. World 구조는 바꾸지 않는다(계약). 소유자, 복제 설정, 함께 복제할 객체도 바꾸지 않는다. 바꾸면 뒤의 관찰자가 새 알림을 지금 알림보다 먼저 받는다. `OwnerChanged`는 그 Actor를 쓰는 중에 온다.
 - 편집 World처럼 Actor가 시작하지 않는 World에서는 오지 않는다.
 - `Ending`의 조건이 "`Started`를 받은 Actor"에서 "`Starting`을 받은 Actor"로 넓어졌다. `Started`에서 만든 것을 `Ending`에서 지우는 쪽은 만든 적 없는 Actor의 `Ending`을 견뎌야 한다.
 
