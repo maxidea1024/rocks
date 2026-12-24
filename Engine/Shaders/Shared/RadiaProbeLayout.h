@@ -49,6 +49,8 @@ ROCKS_RADIA_CONSTANT RadiaProbeFlagPreviousScene = 8u;
 ROCKS_RADIA_CONSTANT RadiaProbeFlagVelocity = 16u;
 // 지난 프레임의 확산 간접광과 깊이가 있다(RadiaGatherTemporal).
 ROCKS_RADIA_CONSTANT RadiaProbeFlagPreviousGather = 32u;
+// 그 간접광에 짧은 거리 AO의 칸이 있다(37.5n절 7).
+ROCKS_RADIA_CONSTANT RadiaProbeFlagPreviousOcclusion = 64u;
 
 #undef ROCKS_RADIA_CONSTANT
 #if !defined(ROCKS_SHADER_MODEL_MAJOR)

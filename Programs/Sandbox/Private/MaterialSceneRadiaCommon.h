@@ -69,12 +69,12 @@ rocks::Vec3d DirectIrradiance(const RadiaSurfaceHit& hit, const RadiaSceneLight&
 rocks::Vec3d IndirectIrradiance(const RadiaSurfaceHit& hit, rocks::uint32 seed,
                                 const RadiaSceneLight& light) noexcept;
 
-// 화소 가운데를 지나는 카메라 광선이다.
+// 화소의 가운데를 지나는 카메라 광선이다. 화소 사이의 자리도 된다.
 class RadiaCameraRays {
 public:
     RadiaCameraRays(const rocks::render::ViewDesc& view, rocks::IntVec2 size) noexcept;
 
-    rocks::Vec3d DirectionOf(rocks::uint32 column, rocks::uint32 row) const noexcept;
+    rocks::Vec3d DirectionOf(double column, double row) const noexcept;
 
 private:
     rocks::Quatd rotation_;

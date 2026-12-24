@@ -13786,12 +13786,13 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
 
         Check(device.WaitIdle().IsOk(), "the device finishes the scene RG frame");
         if (ok && compares) {
-            const usize bytes = static_cast<usize>(RadiaGatherSceneSize.x) *
-                                static_cast<usize>(RadiaGatherSceneSize.y) * 8;
+            const usize rowBytes = static_cast<usize>(RadiaGatherSceneSize.x) * 8;
+            const usize bytes = rowBytes * static_cast<usize>(RadiaGatherSceneSize.y);
             // 간접광의 handle은 렌더러의 것이라 놓지 않는다.
             const render::RenderHandle latest = gpu.LatestRadiaGather(RadiaGatherSceneId, view.id);
             ok = !latest.IsNull() && ReadExported(device, handles, exported, bytes, color) &&
-                 ReadExported(device, handles, latest, bytes * 2, gather);
+                 ReadExported(device, handles, latest, rowBytes * RadiaGatherSceneRows(step),
+                              gather);
             Check(ok, "scene RG scene color and indirect light read back");
         }
 

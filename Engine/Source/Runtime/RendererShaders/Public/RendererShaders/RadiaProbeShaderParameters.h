@@ -19,7 +19,8 @@ namespace rocks::render {
 // RadiaProbeAdaptiveCompute·RadiaProbeArgumentsCompute·RadiaProbeRaysCompute·
 // RadiaProbeScreenTraceCompute·RadiaProbeCompactCompute·RadiaProbeFieldTraceCompute — 4절,
 // RadiaProbeCompositeCompute·RadiaProbeFilterCompute·RadiaProbeIrradianceCompute — 5절,
-// RadiaProbeIntegrateCompute·RadiaGatherTemporalCompute — 6절). CS마다 저마다 일부만 쓴다. 이름이
+// RadiaProbeIntegrateCompute·RadiaGatherTemporalCompute — 6절,
+// RadiaShortRangeOcclusionCompute — 37.5n절 7). CS마다 저마다 일부만 쓴다. 이름이
 // …Target인 것은 앞의 같은 자원을 쓰는 view다. 장면 색과 조도의 짝 샘플러는 bilinear clamp, surface
 // cache 둘은 point clamp, 거리장은 bilinear clamp다.
 ROCKS_SHADER_PARAMETERS(Name = "RadiaProbe")
@@ -30,6 +31,7 @@ struct alignas(16) RadiaProbeParameters {
     GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> gbufferB;
     GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> sceneVelocity;
     GraphTextureSrvParameter<shader::ShaderTexture2D<float>> radiaClosestHzb;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<float>> radiaFurthestHzb;
     GraphTextureSrvParameter<shader::ShaderTexture2D<float>> radiaProbeNoise;
     // 놓은 probe다.
     GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> radiaProbePosition;
@@ -45,6 +47,8 @@ struct alignas(16) RadiaProbeParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaProbeHeaders;
     GraphTextureParameter<shader::ShaderTexture2D<>> radiaProbeIrradiance;
     GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> radiaGather;
+    // 시간 누적 전의 짧은 거리 AO다.
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> radiaOcclusion;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaRemainingCounts;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaRemainingRays;
     // 지난 프레임의 것이다.
@@ -104,12 +108,15 @@ struct alignas(16) RadiaProbeParameters {
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
         radiaProbeIrradianceTarget;
-    // 확산 간접광(위 절반은 앞면, 아래 절반은 뒷면)과 선형 깊이다.
+    // 확산 간접광(위에서부터 앞면, 뒷면, 짧은 거리 AO)과 선형 깊이다.
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
         radiaGatherTarget;
     GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
         radiaSceneDepthTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        radiaOcclusionTarget;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaRemainingCountsTarget;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaRemainingRaysTarget;
     GraphTextureUavParameter<

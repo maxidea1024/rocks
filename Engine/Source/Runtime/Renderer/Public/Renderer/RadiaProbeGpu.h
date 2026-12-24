@@ -59,6 +59,7 @@ struct RadiaProbeShaders {
     RadiaProbeShaderPass filter;
     RadiaProbeShaderPass irradiance;
     RadiaProbeShaderPass integrate;
+    RadiaProbeShaderPass occlusion;
     RadiaProbeShaderPass temporal;
 
     bool IsOpen() const noexcept {
@@ -82,6 +83,8 @@ struct RadiaProbeHistory {
     GraphTexture sceneDepth;
     // 확산 간접광(RadiaProbeTargets::gather)이다. sceneDepth와 같은 프레임의 것이어야 한다.
     GraphTexture gather;
+    // gather에 짧은 거리 AO의 칸이 있다(37.5n절 7).
+    bool occlusion = false;
 };
 
 // 화면 probe가 읽는 world probe다(37.5n절 — Shared/RadiaWorldProbeLayout.h). 없으면 모두 null이다.
@@ -113,9 +116,11 @@ struct RadiaProbeInputs {
     const SharedConstantBindings* bindings = nullptr;
     GraphTexture skyCube;
     GraphTexture blueNoise;
-    // 1표본 장면 깊이와, view 사각형을 덮는 가장 가까운 깊이의 HZB(mip 0이 절반)다.
+    // 1표본 장면 깊이와, view 사각형을 덮는 가장 가까운 깊이와 가장 먼 깊이의 HZB(mip 0이
+    // 절반)다.
     GraphTexture sceneDepth;
     GraphTexture closestHzb;
+    GraphTexture furthestHzb;
     // Deferred의 법선과 셰이딩 모델이다. null이면 법선을 깊이에서 구한다(Forward+).
     GraphTexture gbufferA;
     GraphTexture gbufferB;
@@ -151,9 +156,11 @@ struct RadiaProbeTargets {
     // 필터한 빛으로 구한 법선 방향마다의 조도와, probe마다 움직인 광선의 비율이다.
     GraphTexture irradiance;
     GraphTexture moving;
-    // 확산 간접광(노출을 뺀 조도 ÷ π)이다. 크기는 view 사각형의 (폭, 높이 × 2)이고 위는 앞면,
-    // 아래는 양면 잎의 뒷면이다. 조명 pass가 ForwardLightResources::indirectIrradiance로 읽는다.
+    // 확산 간접광(노출을 뺀 조도 ÷ π)이다. view 사각형 크기의 칸을 위에서부터 앞면, 양면 잎의
+    // 뒷면, 짧은 거리 AO(occlusion이 참일 때만 — 37.5n절 7)로 쓴다. 조명 pass가
+    // ForwardLightResources::indirectIrradiance로 읽는다.
     GraphTexture gather;
+    bool occlusion = false;
     // view 사각형 크기의 선형 깊이(cm, 하늘은 0)다. 다음 프레임이 표면을 견준다.
     GraphTexture sceneDepth;
 };

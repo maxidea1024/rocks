@@ -226,6 +226,8 @@ void VisitPostProcessFields(Visitor& visitor) noexcept {
     visitor.Lerp(&Settings::overrideRadiaSkylightLeakingTint, &Settings::radiaSkylightLeakingTint);
     visitor.Lerp(&Settings::overrideRadiaFullSkylightLeakingDistance,
                  &Settings::radiaFullSkylightLeakingDistance, PostProcessRange{0.1f});
+    visitor.Lerp(&Settings::overrideRadiaAmbientOcclusionIntensity,
+                 &Settings::radiaAmbientOcclusionIntensity, PostProcessRange{0.0f, 1.0f});
     visitor.Enum(&Settings::overrideReflectionMethod, &Settings::reflectionMethod,
                  ReflectionMethod::RayTraced);
     visitor.Lerp(&Settings::overrideScreenSpaceReflectionIntensity,

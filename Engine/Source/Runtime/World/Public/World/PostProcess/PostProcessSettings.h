@@ -747,6 +747,13 @@ struct PostProcessSettings {
                    SliderMax = 2000, DisplayName = "Full Skylight Leaking Distance")
     float radiaFullSkylightLeakingDistance = 1000.0f;
     ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaAmbientOcclusionIntensity = false;
+    ROCKS_PROPERTY(Edit, Category = "Global Illumination|Radia",
+                   EnableIf = "overrideRadiaAmbientOcclusionIntensity", Advanced, Min = 0, Max = 1,
+                   DisplayName = "Ambient Occlusion Intensity",
+                   Help = "Strength of the darkening in small gaps of the indirect light.")
+    float radiaAmbientOcclusionIntensity = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
     bool overrideReflectionMethod = false;
     ROCKS_PROPERTY(Edit, Category = "Reflections", EnableIf = "overrideReflectionMethod",
                    DisplayName = "Method")

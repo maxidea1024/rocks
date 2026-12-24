@@ -277,7 +277,7 @@ RadiaCameraRays::RadiaCameraRays(const render::ViewDesc& view, IntVec2 size) noe
       size_(size) {
 }
 
-Vec3d RadiaCameraRays::DirectionOf(uint32 column, uint32 row) const noexcept {
+Vec3d RadiaCameraRays::DirectionOf(double column, double row) const noexcept {
     const double width = size_.x;
     const double height = size_.y;
     const double x = ((column + 0.5) / width * 2.0 - 1.0) * tangent_;

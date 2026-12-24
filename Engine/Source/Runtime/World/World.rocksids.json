@@ -4805,6 +4805,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaAmbientOcclusionIntensity",
+      "id": "3325f98309734b9793febe5c6f36747d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overrideRadiaDiffuseColorBoost",
       "id": "cdc3c93cbd3148219eb362456d0e0fd4",
       "aliases": [],
@@ -5038,6 +5045,13 @@
       "kind": "field",
       "name": "rocks::PostProcessSettings::pathTracingSamplesPerPixel",
       "id": "ad78032644e34409be82d3d5b3fb91dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaAmbientOcclusionIntensity",
+      "id": "ef9184e9dfd6443393e577d424937d36",
       "aliases": [],
       "retired": false
     },

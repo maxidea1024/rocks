@@ -398,6 +398,8 @@ PostProcessViewApply ApplyPostProcessToView(const PostProcessSettings& settings,
                  post.radia.skylightLeakingTint);
     counter.Copy(s.overrideRadiaFullSkylightLeakingDistance, s.radiaFullSkylightLeakingDistance,
                  post.radia.fullSkylightLeakingDistance);
+    counter.Copy(s.overrideRadiaAmbientOcclusionIntensity, s.radiaAmbientOcclusionIntensity,
+                 post.radia.ambientOcclusionIntensity);
     counter.CopyEnum(s.overrideReflectionMethod, s.reflectionMethod, post.reflectionMethod);
     counter.Copy(s.overrideScreenSpaceReflectionIntensity, s.screenSpaceReflectionIntensity,
                  post.screenSpaceReflectionIntensity);

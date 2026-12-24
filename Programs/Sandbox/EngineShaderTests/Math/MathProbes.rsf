@@ -18,6 +18,7 @@
 #include "/Engine/Private/Math/SphericalHarmonics.rsh"
 #include "/Engine/Private/Math/UnitVectorEncoding.rsh"
 #include "/Engine/Private/Math/VectorMath.rsh"
+#include "/Engine/Private/Radia/RadiaShortRangeOcclusion.rsh"
 #include "/Engine/Private/Radia/RadiaWorldProbeMath.rsh"
 #include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
 
@@ -488,6 +489,31 @@ float4 ProbeRadiaWorldProbeFloat(uint s, uint c) {
     return result;
 }
 
+// 0은 수평선 두 각의 열린 비율(나누기 전과 다 열린 값)과 방향, 1은 절반 해상도의 texel이 보는 자리다.
+float4 ProbeRadiaOcclusionFloat(uint s, uint c) {
+    float4 result = float4(0.0, 0.0, 0.0, 0.0);
+    if (s == 0u) {
+        const float normalAngle = (ProbeUnit(c, 0u) - 0.5) * Pi;
+        const float low = -ProbeUnit(c, 1u) * (HalfPi - normalAngle);
+        const float high = ProbeUnit(c, 2u) * (HalfPi + normalAngle);
+        result = float4(RadiaHorizonArcs(low, high, normalAngle), RadiaOpenArcs(normalAngle),
+                        RadiaHorizonDirection(low, high, normalAngle));
+    } else {
+        const uint2 texel = uint2(ProbeBits(c, 0u), ProbeBits(c, 1u)) & 0xFFFu;
+        const uint sequence = ProbeBits(c, 2u) & 0xFFFFu;
+        uint seen = 0u;
+        for (uint turn = 0u; turn < 4u; ++turn) {
+            const uint2 jitter = RadiaOcclusionJitter(texel, sequence + turn);
+            seen |= 1u << (jitter.x + jitter.y * 2u);
+        }
+
+        const uint2 first = RadiaOcclusionJitter(texel, sequence);
+        result = float4(float(first.x), float(first.y), float(seen), 0.0);
+    }
+
+    return result;
+}
+
 float4 MathFloatProbePixel(float4 position : SV_Position) : SV_Target0 {
     const uint f = ProbeFunction();
     const uint s = ProbeSelector();
@@ -532,7 +558,11 @@ float4 MathFloatProbePixel(float4 position : SV_Position) : SV_Target0 {
         return ProbeRayFloat(s, c);
     }
 
-    return ProbeRadiaWorldProbeFloat(s, c);
+    if (f < ProbeRadiaOcclusion) {
+        return ProbeRadiaWorldProbeFloat(s, c);
+    }
+
+    return ProbeRadiaOcclusionFloat(s, c);
 }
 
 // 공유 모서리 watertight 시험이다: 삼각형 A(p0, p1, p2)와 B(p2, p1, p3)가 모서리 p1–p2를 나눈다. 광선은

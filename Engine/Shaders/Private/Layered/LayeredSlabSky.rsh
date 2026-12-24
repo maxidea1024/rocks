@@ -135,10 +135,12 @@ LightingSplit LayeredScreenIndirect(ShadingParameters shading, LayeredSkyInput s
 
         const float3 backfaceColor = shading.shadingModel == ShadingModelTwoSidedFoliage ? shading.subsurfaceColor
                                                                                          : float3(0.0, 0.0, 0.0);
-        result.diffuse = ShadeRadiaGather(diffuseColor, backfaceColor, sky.gbufferAo, sky.svPosition);
+        const bool foliage = ScreenIndirectIsFoliage(shading.shadingModel);
+        result.diffuse = ShadeRadiaGather(diffuseColor, backfaceColor, foliage, sky.gbufferAo, sky.svPosition);
         if (HasLayeredState(slab.state, LayeredStateFuzz)) {
             result.diffuse *= LayeredFuzzTransmission(slab.fuzzRoughness, slab.fuzzAmount, NoV);
-            result.specular = ShadeRadiaGather(slab.fuzzColor, float3(0.0, 0.0, 0.0), sky.gbufferAo, sky.svPosition) *
+            result.specular = ShadeRadiaGather(slab.fuzzColor, float3(0.0, 0.0, 0.0), foliage, sky.gbufferAo,
+                                               sky.svPosition) *
                               (slab.fuzzAmount * LayeredFuzzAlbedo(slab.fuzzRoughness, NoV));
         }
     } else {

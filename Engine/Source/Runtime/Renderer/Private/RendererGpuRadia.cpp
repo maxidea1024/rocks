@@ -22,6 +22,7 @@ Result<void> RecordRadiaGatherHistory(const SceneGpuFrame& frame, ViewId view,
     RadiaGatherHistory history;
     history.view = view;
     history.layout = targets.layout;
+    history.occlusion = targets.occlusion;
     struct Request {
         GraphTexture source;
         RenderHandle* target;
@@ -199,6 +200,7 @@ Result<void> RendererGpu::ImportRadiaGatherHistory(const SceneGpuFrame& frame,
         *request.target = imported.Value();
     }
 
+    previous.occlusion = history->occlusion;
     for (const TemporalHistoryEntry& entry : buffers.previousTemporal) {
         if (!(entry.view == view.view.id)) {
             continue;
@@ -236,7 +238,8 @@ Result<void> RendererGpu::AddRadiaGather(const SceneGpuFrame& frame, SceneBuffer
     const RenderSceneId scene = buffers.scene;
     const bool open =
         radiaProbes_.IsOpen() && radiaWorldProbes_.IsOpen() && radiaLighting_.IsOpen();
-    if (!open || radia.FindScene(scene) == nullptr || inputs.closestHzb.IsNull()) {
+    if (!open || radia.FindScene(scene) == nullptr || inputs.closestHzb.IsNull() ||
+        inputs.furthestHzb.IsNull()) {
         if (!radiaGatherReported_) {
             radiaGatherReported_ = true;
             const char* reason = "the view has no hierarchical depth";

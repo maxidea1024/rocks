@@ -29,6 +29,8 @@ struct RadiaGatherHistory {
     // probe의 배치다. 이번 배치와 다르면 probe의 것은 쓰지 못한다(간접광과 깊이는 화면 UV로
     // 읽으므로 크기가 달라도 쓴다).
     RadiaProbeLayout layout;
+    // gather에 짧은 거리 AO의 칸이 있다(37.5n절 7).
+    bool occlusion = false;
 };
 
 class ROCKS_RENDERER_API RadiaGatherHistoryList {

@@ -287,6 +287,13 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.radia.world_probe.spatial_filter", "0"));
     REQUIRE(Assign(context, "render.radia.world_probe.spatial_filter.max_hit_angle", "15"));
     REQUIRE(Assign(context, "render.radia.world_probe.update_all", "1"));
+    REQUIRE(Assign(context, "render.radia.short_range_ao", "0"));
+    REQUIRE(Assign(context, "render.radia.short_range_ao.downsample", "1"));
+    REQUIRE(Assign(context, "render.radia.short_range_ao.slices", "4"));
+    REQUIRE(Assign(context, "render.radia.short_range_ao.steps", "5"));
+    REQUIRE(Assign(context, "render.radia.short_range_ao.foreground_fraction", "0.5"));
+    REQUIRE(Assign(context, "render.radia.short_range_ao.foreground_power", "2"));
+    REQUIRE(Assign(context, "render.radia.short_range_ao.neighborhood_clamp", "3"));
     REQUIRE(Assign(context, "render.radia.visualize.card_distance", "750"));
     REQUIRE(Assign(context, "render.radia.visualize.card_index", "4"));
     REQUIRE(Assign(context, "render.radia.visualize.card_direction", "2"));
@@ -386,6 +393,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
                                              false, 5,     0.02f, 0.5f,  0.2f,  3};
     radia.worldProbe = render::RadiaWorldProbeSettings{
         false, 3, 1000.0f, 1.5f, 32, 64, 16, 50, 4, 2.0f, 3000.0f, false, 15.0f, true};
+    radia.occlusion = render::RadiaOcclusionSettings{false, 1, 4, 5, 0.5f, 2.0f, 3.0f};
     CHECK(system.radia == radia);
     CHECK(!system.lightAtlases.lightFunctions && system.lightAtlases.maxLightFunctionLights == 2);
 

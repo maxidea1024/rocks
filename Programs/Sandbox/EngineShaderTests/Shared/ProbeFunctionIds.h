@@ -50,6 +50,7 @@ ENGINE_SHADER_PROBE(SphericalHarmonicsGrid, 93u)
 ENGINE_SHADER_PROBE(SphericalHarmonicsIrradiance, 94u)
 ENGINE_SHADER_PROBE(RayIntersection, 95u)
 ENGINE_SHADER_PROBE(RadiaWorldProbe, 96u)
+ENGINE_SHADER_PROBE(RadiaOcclusion, 97u)
 
 // --- Math uint(MathUintProbePixel) ---
 ENGINE_SHADER_PROBE(FiniteBits, 100u)

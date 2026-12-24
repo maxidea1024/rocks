@@ -12082,6 +12082,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             gatherInputs.blueNoise = blueNoise.Value();
             gatherInputs.sceneDepth = depth.Value();
             gatherInputs.closestHzb = finalHzb.closest;
+            gatherInputs.furthestHzb = finalHzb.furthest;
             gatherInputs.gbufferA = gbufferA;
             gatherInputs.gbufferB = gbufferB;
             gatherInputs.velocity = output.velocity;

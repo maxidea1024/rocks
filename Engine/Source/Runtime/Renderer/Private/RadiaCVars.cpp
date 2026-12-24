@@ -4,6 +4,7 @@
 #include <Renderer/RadiaSettings.h>
 #include <Renderer/RendererSettings.h>
 
+#include "RadiaOcclusionCVars.h"
 #include "RadiaProbeCVars.h"
 #include "RadiaWorldProbeCVars.h"
 
@@ -354,6 +355,10 @@ Result<void> RegisterRadiaCVars(config::ConfigContext& context) noexcept {
         return worldProbe;
     }
 
+    if (auto occlusion = RegisterRadiaOcclusionCVars(context); !occlusion) {
+        return occlusion;
+    }
+
     return context.Register(
         cvars::KeepSceneVar, cvars::FastCameraVar, cvars::MinSizeVar, cvars::AtlasSizeVar,
         cvars::CapturesPerFrameVar, cvars::CaptureFactorVar, cvars::CaptureMarginVar,
@@ -438,6 +443,7 @@ RadiaSettings RadiaSettingsFromCVars() noexcept {
     settings.visualize.finestPages = cvars::VisualizeFinestPagesVar.Get();
     settings.probe = RadiaProbeSettingsFromCVars();
     settings.worldProbe = RadiaWorldProbeSettingsFromCVars();
+    settings.occlusion = RadiaOcclusionSettingsFromCVars();
     return settings;
 }
 

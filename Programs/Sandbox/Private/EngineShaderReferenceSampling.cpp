@@ -631,6 +631,48 @@ void RunRadiaWorldProbeProbes(ProbeContext& context) noexcept {
                     });
 }
 
+// 짧은 거리 AO의 해석식(37.5n절 7.1)을 수치 적분과 견준다.
+void RunRadiaOcclusionProbes(ProbeContext& context) noexcept {
+    CheckFloatProbe(context, "RadiaOcclusion.Horizon",
+                    MakeProbeRequest(ProbeRadiaOcclusion, 0, Width, Height),
+                    UniformTolerance(4.0 * SpecTrigAbsolute, 0.0),
+                    [](uint32 c, const float*, ProbeExpectation& e) {
+                        constexpr double HalfPi = Pi * 0.5;
+                        constexpr uint32 Steps = 256;
+                        const double normal = (static_cast<double>(ProbeUnit(c, 0, 0)) - 0.5) * Pi;
+                        const double ends[2] = {-ProbeUnit(c, 1, 0) * (HalfPi - normal),
+                                                ProbeUnit(c, 2, 0) * (HalfPi + normal)};
+                        // 시선에서 갈라진 두 쪽을 가운데 점으로 더한다. 무게는 cos(θ − n) · |sin
+                        // θ|다.
+                        for (const double end : ends) {
+                            const double open = end < 0.0 ? normal - HalfPi : normal + HalfPi;
+                            for (uint32 step = 0; step < Steps; ++step) {
+                                const double t = (step + 0.5) / Steps;
+                                const double angle = end * t;
+                                const double weight =
+                                    cos(angle - normal) * fabs(sin(angle)) * fabs(end) / Steps;
+                                const double whole = open * t;
+                                e.value[0] += weight;
+                                e.value[1] += cos(whole - normal) * sin(whole) * open / Steps;
+                                e.value[2] += weight * sin(angle);
+                                e.value[3] += weight * cos(angle);
+                            }
+                        }
+                    });
+    CheckFloatProbe(
+        context, "RadiaOcclusion.Jitter", MakeProbeRequest(ProbeRadiaOcclusion, 1, Width, Height),
+        UniformTolerance(0.0, 0.0), [](uint32 c, const float*, ProbeExpectation& e) {
+            // 네 프레임에 네 픽셀을 모두 본다.
+            constexpr double Places[4][2] = {{0.0, 1.0}, {0.0, 0.0}, {1.0, 1.0}, {1.0, 0.0}};
+            const uint32 turn = (ProbeBits(c, 0, 0) & 1u) + (ProbeBits(c, 1, 0) & 1u) * 2u +
+                                (ProbeBits(c, 2, 0) & 0xFFFFu);
+            e.value[0] = Places[turn % 4u][0];
+            e.value[1] = Places[turn % 4u][1];
+            e.value[2] = 15.0;
+            e.value[3] = 0.0;
+        });
+}
+
 void RunRayProbes(ProbeContext& context) noexcept {
     const char* names[6] = {"RayIntersection.Plane",    "RayIntersection.Sphere",
                             "RayIntersection.Aabb",     "RayIntersection.Cone",
@@ -882,6 +924,7 @@ void RunRandomSamplingProbes(ProbeContext& context) noexcept {
     RunSphericalHarmonicsProbes(context);
     RunRayProbes(context);
     RunRadiaWorldProbeProbes(context);
+    RunRadiaOcclusionProbes(context);
 }
 
 } // namespace sandbox::engine_shaders

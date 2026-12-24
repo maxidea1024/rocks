@@ -80,6 +80,8 @@ ROCKS_SHADER_TYPE_NAME(RadiaProbeIrradianceComputeType, "RadiaProbeIrradianceCom
 // 픽셀마다 probe에서 읽기와 시간 누적이다(37.5m절 6).
 ROCKS_SHADER_TYPE_NAME(RadiaProbeIntegrateComputeType, "RadiaProbeIntegrateCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaGatherTemporalComputeType, "RadiaGatherTemporalCompute");
+// 화면의 깊이로 찾는 짧은 거리 AO다(37.5n절 7).
+ROCKS_SHADER_TYPE_NAME(RadiaShortRangeOcclusionComputeType, "RadiaShortRangeOcclusionCompute");
 // world probe 캐시의 CS들이다(37.5n절 5·6).
 ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeMarkComputeType, "RadiaWorldProbeMarkCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeReuseComputeType, "RadiaWorldProbeReuseCompute");
@@ -159,6 +161,7 @@ inline constexpr char RadiaProbeMovingTargetName[] = "radiaProbeMovingTarget";
 inline constexpr char RadiaProbeIrradianceTargetName[] = "radiaProbeIrradianceTarget";
 inline constexpr char RadiaGatherTargetName[] = "radiaGatherTarget";
 inline constexpr char RadiaSceneDepthTargetName[] = "radiaSceneDepthTarget";
+inline constexpr char RadiaOcclusionTargetName[] = "radiaOcclusionTarget";
 inline constexpr char RadiaRemainingCountsTargetName[] = "radiaRemainingCountsTarget";
 inline constexpr char RadiaRemainingRaysTargetName[] = "radiaRemainingRaysTarget";
 inline constexpr char RadiaWorldProbeTableName[] = "radiaWorldProbeTable";

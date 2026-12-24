@@ -26,6 +26,8 @@ enum class RadiaGatherCheck : rocks::uint8 {
     NoScreenTraces,
     // world probe를 끈 같은 그림이다(37.5n절).
     NoWorldProbes,
+    // 짧은 거리 AO를 켠 그림이다(37.5n절 7). 다른 그림은 AO를 끈다.
+    Occlusion,
     // 카메라를 옮긴 바로 다음 프레임이다. 이력이 이어지고 새로 드러난 곳만 처음부터 센다.
     Moved,
     // 하늘빛을 더했다.
@@ -44,6 +46,7 @@ struct RadiaGatherSceneStep {
     bool sky = false;
     bool sun = true;
     bool worldProbes = true;
+    bool occlusion = false;
 };
 
 rocks::uint32 RadiaGatherSceneFrames() noexcept;
@@ -56,6 +59,9 @@ rocks::render::ViewDesc MakeRadiaGatherSceneView(const RadiaGatherSceneStep& ste
 rocks::render::RendererSystemSettings
 RadiaGatherSceneSettings(const RadiaGatherSceneStep& step) noexcept;
 
+// 확산 간접광 그림의 높이다. 짧은 거리 AO를 켜면 view 사각형 셋이고, 아니면 둘이다.
+rocks::uint32 RadiaGatherSceneRows(const RadiaGatherSceneStep& step) noexcept;
+
 // 앞 프레임의 결과와 견주는 값이다.
 struct RadiaGatherSceneState {
     explicit RadiaGatherSceneState(rocks::Allocator& allocator) noexcept : bounce(allocator) {
@@ -66,8 +72,8 @@ struct RadiaGatherSceneState {
 
 using RadiaGatherSceneCheckFn = void (*)(bool, const char*) noexcept;
 
-// gather는 렌더러가 넘긴 확산 간접광(RGBA16Float, 폭 × 높이 2배 — 위는 앞면, 아래는 뒷면), color는
-// 후처리 앞의 장면 색(RGBA16Float)이다. 모두 줄 사이에 빈 곳이 없다.
+// gather는 렌더러가 넘긴 확산 간접광(RGBA16Float, RadiaGatherSceneRows 줄 — 위에서부터 앞면, 뒷면,
+// 짧은 거리 AO), color는 후처리 앞의 장면 색(RGBA16Float)이다. 모두 줄 사이에 빈 곳이 없다.
 void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, rocks::render::RenderPath path,
                            const rocks::Array<rocks::uint8>& gather,
                            const rocks::Array<rocks::uint8>& color, RadiaGatherSceneState& state,

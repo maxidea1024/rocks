@@ -71,5 +71,8 @@ inline constexpr shader::ShaderTypeDesc ProbeIntegrateComputeDesc =
 inline constexpr shader::ShaderTypeDesc GatherTemporalComputeDesc =
     MakeType(RadiaGatherTemporalComputeType, "/Engine/Private/Radia/RadiaGatherTemporal.rsf",
              shader::ShaderStageCompute, ProbeLayouts);
+inline constexpr shader::ShaderTypeDesc ShortRangeOcclusionComputeDesc = MakeType(
+    RadiaShortRangeOcclusionComputeType, "/Engine/Private/Radia/RadiaShortRangeOcclusion.rsf",
+    shader::ShaderStageCompute, ProbeLayouts);
 
 } // namespace rocks::render::radia

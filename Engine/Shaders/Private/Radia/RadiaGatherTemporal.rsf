@@ -1,10 +1,13 @@
 // 픽셀마다의 확산 간접광을 지난 프레임과 섞는다(엔진 셰이더 타입 RadiaGatherTemporalCompute — Docs/Design/Renderer 37.5m절 6, UE
 // LumenScreenProbeGatherTemporal.usf ScreenProbeTemporalReprojectionCS·StochasticLightingTileClassification.usf). 결과가
-// 조명 pass가 읽는 텍스처이고 다음 프레임의 이력이다: 위 절반은 앞면(a는 센 프레임 수), 아래 절반은 뒷면(a는 빨리 잊는
-// 정도)이다. 다음 프레임이 표면을 견줄 선형 깊이(하늘은 0)도 적는다.
+// 조명 pass가 읽는 텍스처이고 다음 프레임의 이력이다: view 사각형 크기의 칸을 위에서부터 앞면(a는 센 프레임 수), 뒷면(a는
+// 빨리 잊는 정도), 짧은 거리 AO(rgb는 열린 방향 × 열린 비율, a는 세기 — 37.5n절 7, 끄면 이 칸이 없다)로 쓴다. 다음 프레임이
+// 표면을 견줄 선형 깊이(하늘은 0)도 적는다.
 //
 // root 상수: probeScreen = (센 수의 상한, 깊이의 허용 오차, 1 ÷ 가장 빨리 잊는 움직인 광선의 비율, 빨리 잊는 정도의 상한)이다.
+// probePreviousColor는 RadiaOcclusionCommon.rsh에 있다.
 #include "/Engine/Private/Math/ScreenNoise.rsh"
+#include "/Engine/Private/Radia/RadiaOcclusionHistory.rsh"
 #include "/Engine/Private/Radia/RadiaProbeReprojection.rsh"
 #include "/Engine/Private/Radia/RadiaProbeSurface.rsh"
 
@@ -24,6 +27,8 @@ struct RadiaGatherHistory {
     // 1을 더하기 전의 센 수와, 지난 프레임에 빨리 잊던 정도다.
     float frames;
     float fastUpdate;
+    // 짧은 거리 AO다. 지난 텍스처에 그 칸이 없으면 0이다.
+    float3 occlusion;
 };
 
 RadiaGatherHistory ReadRadiaGatherHistory(uint2 pixel, RadiaProbeSurface surface, float noise) {
@@ -33,6 +38,7 @@ RadiaGatherHistory ReadRadiaGatherHistory(uint2 pixel, RadiaProbeSurface surface
     history.back = float3(0.0, 0.0, 0.0);
     history.frames = 0.0;
     history.fastUpdate = 0.0;
+    history.occlusion = float3(0.0, 0.0, 0.0);
     const RadiaReprojection past = ReprojectRadiaSurface(float2(pixel), surface.position, surface.depth);
     if (RadiaProbeHas(RadiaProbeFlagPreviousGather) && all(past.uv >= 0.0) && all(past.uv < 1.0)) {
         uint width = 0u;
@@ -69,6 +75,11 @@ RadiaGatherHistory ReadRadiaGatherHistory(uint2 pixel, RadiaProbeSurface surface
             history.frames += front.a * weight;
             history.back += back.rgb * weight;
             history.fastUpdate += back.a * weight;
+            if (RadiaProbeHas(RadiaProbeFlagPreviousOcclusion)) {
+                history.occlusion +=
+                    radiaPreviousGather.Load(int3(safe + int2(0, size.y * 2), 0)).rgb * weight;
+            }
+
             sum += weight;
         }
 
@@ -78,6 +89,7 @@ RadiaGatherHistory ReadRadiaGatherHistory(uint2 pixel, RadiaProbeSurface surface
         history.back *= scale;
         history.frames *= scale;
         history.fastUpdate *= scale;
+        history.occlusion *= scale;
     }
 
     return history;
@@ -91,6 +103,7 @@ void RadiaGatherTemporalCompute(uint3 threadId : SV_DispatchThreadID) {
         const uint2 lower = pixel + uint2(0u, size.y);
         float4 front = float4(0.0, 0.0, 0.0, 0.0);
         float4 back = float4(0.0, 0.0, 0.0, 0.0);
+        float4 open = float4(0.0, 0.0, 0.0, 0.0);
         const RadiaProbeSurface surface = LoadRadiaProbeSurface(pixel);
         if (surface.valid) {
             const float4 limits = RadiaProbeRoot.probeScreen;
@@ -116,11 +129,27 @@ void RadiaGatherTemporalCompute(uint3 threadId : SV_DispatchThreadID) {
             const float3 mixedBack = lerp(history.back, currentBack, share);
             front = float4(-min(-mixedFront, 0.0), frames);
             back = float4(-min(-mixedBack, 0.0), fastUpdate);
+
+            if (RadiaOcclusionFactor() > 0) {
+                const RadiaOcclusionValue occlusion = LoadRadiaOcclusion(pixel, surface);
+                float3 mixed = occlusion.open;
+                if (history.found && RadiaProbeHas(RadiaProbeFlagPreviousOcclusion)) {
+                    const float trust = !occlusion.reliable && frames >= 1.0 ? RadiaGatherMissingTrust : 1.0;
+                    mixed = lerp(ClampRadiaOcclusionHistory(history.occlusion, occlusion), occlusion.open,
+                                 1.0 / (1.0 + trust * frames));
+                }
+
+                open = float4(mixed, RadiaProbeRoot.probePreviousColor.z);
+            }
         }
 
         const float deviceZ = sceneDepth.Load(int3(int2(viewRectMin) + int2(pixel), 0));
         radiaGatherTarget[pixel] = front;
         radiaGatherTarget[lower] = back;
+        if (RadiaOcclusionFactor() > 0) {
+            radiaGatherTarget[pixel + uint2(0u, size.y * 2u)] = open;
+        }
+
         radiaSceneDepthTarget[pixel] = deviceZ > 0.0 ? ConvertFromDeviceZ(deviceZ) : 0.0;
     }
 }

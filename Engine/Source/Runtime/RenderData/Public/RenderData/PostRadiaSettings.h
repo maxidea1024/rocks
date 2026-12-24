@@ -41,6 +41,8 @@ struct PostRadiaSettings {
     float skylightLeaking = 0.0f;
     float skylightLeakingTint[3] = {1.0f, 1.0f, 1.0f};
     float fullSkylightLeakingDistance = 1000.0f;
+    // 짧은 거리 AO의 세기(0–1)다. 0이면 구하지 않는다(37.5n절 7).
+    float ambientOcclusionIntensity = 1.0f;
 
     bool operator==(const PostRadiaSettings&) const noexcept = default;
 };
