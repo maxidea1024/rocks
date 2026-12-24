@@ -181,5 +181,6 @@
 | PUD200 | binding 타입 성분 수가 layout 슬롯과 다르면 열 없음 + 경고 한 번 | 차이 | 10.12.5절 — UE는 잘못된 offset을 조용히 읽음 | UE처럼 그대로 읽음 |
 | PUD201 | `materialParamValidMask`는 런타임 layout이 열을 찾은 dynamic parameter 슬롯마다 0xF로 계산 | 같음(값) | 10.12.5절 — `…ChannelMask` static 변수가 없으면 UE도 0xF | UE처럼 편집 때 계산해 자산에 저장 |
 | PUD202 | 프로젝트 렌더 기본값은 `PlumeRenderDefaults` struct로 받고 설정 로드는 11.9절 `PlumeSettings`와 함께 | 순서 | 10.12.6절 | 지금 `PlumeSettings` 전체 구현 |
-| PUD203 | 입자로 풀리는 binding의 이전 이름은 `Previous`를 맨 앞에 넣음(`Particles.Previous.Module.Foo`) | 차이 | 10.12.3절 — Plume 컴파일러는 `Particles.` 바로 뒤 `Previous`만 알아본다(PUD78) | UE처럼 첫 마디 뒤 — 열이 안 생겨 조용히 기본값 |
+| PUD203 | 입자·이미터로 풀리는 binding의 이전 이름은 이름공간(`Particles.`·`Emitter.`)을 붙인 뒤 첫 마디 뒤에 `Previous`를 넣음(root는 `Previous.`로 시작 — `Particles.Previous.Module.Foo`, Explicit 소스 유지) | 차이 | 10.12.3절 — UE는 이름공간 없는 `RootName` 마디 기준(여러 마디 이름은 `Particles.Module.Previous.Foo` — Plume 컴파일러는 `Particles.` 바로 뒤 `Previous`만 알아봄, PUD78)이고 이전 binding을 `ImplicitFromSource`로 되돌림 | UE대로 rootName 마디 기준·소스 되돌림 |
 | PUD204 | 컴파일 결과 `RendererBindings` 구역은 쓰지 않음(구역 번호는 형식에 남김) — binding은 실행 설정이 layout으로 푼다 | 차이 | 10.12.5절 — PUD197과 짝, UE도 `CacheFromCompiledData`에서 푼다 | 컴파일러가 offset 구역을 씀 |
+| PUD205 | binding 이름과 머티리얼 attribute binding 변수 이름은 `String`, 기본값은 생성자에서 만들고 할당 실패는 Fatal | 차이(저장) | 10.12.2절 — `Name`은 등록표 pool이 필요해 객체 생성자에서 만들 수 없음 | `Name` + init hook |
