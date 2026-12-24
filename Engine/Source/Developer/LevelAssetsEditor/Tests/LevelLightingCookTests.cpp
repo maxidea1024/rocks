@@ -1,12 +1,14 @@
 #include "CookedLevelTestSupport.h"
 #include "CookedStreamingLevelTestSupport.h"
 #include "LevelCellCookTestSupport.h"
+#include "LevelLightingTestSupport.h"
 #include "LevelStreamingTestSupport.h"
 
+#include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetNugget/NuggetKey.h>
 #include <Base/InitializerList.h>
+#include <Core/Algorithms.h>
 #include <Core/Move.h>
-#include <GraphicsTypes/PixelFormat.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/StreamingCellRecord.h>
 #include <LevelAssetsEditor/LevelCook.h>
@@ -28,258 +30,11 @@ namespace rocks::level_lighting_cook_tests_file {
 
 using namespace cooked_streaming_level_test;
 using namespace level_cell_cook_test;
+using namespace level_lighting_test;
 using namespace level_streaming_test;
 using cooked_level_test::CookedBulkBytes;
 
 namespace {
-
-constexpr uint64 LightingId = 5600;
-constexpr StringView LightingPath = "/Game/Maps/Main_BuiltData";
-
-// atlas 텍스처다(가까운 셀 HQ·LQ, 먼 셀 HQ·그림자, 주 몫 HQ, 어느 항목도 쓰지 않는 것).
-constexpr uint64 NearHqId = 5611;
-constexpr uint64 NearLqId = 5612;
-constexpr uint64 FarHqId = 5613;
-constexpr uint64 FarShadowId = 5614;
-constexpr uint64 MainHqId = 5615;
-constexpr uint64 UnusedId = 5616;
-constexpr uint64 TextureIds[] = {NearHqId, NearLqId, FarHqId, FarShadowId, MainHqId, UnusedId};
-
-// 자료의 atlas 번호다. 셀 몫에서는 0부터 다시 매긴다.
-constexpr int32 UnusedAtlas = 0;
-constexpr int32 FarAtlas = 1;
-constexpr int32 NearAtlas = 2;
-constexpr int32 MainAtlas = 3;
-
-// key 순이 셀 순과 다르다.
-constexpr LightBakeKey FarKey{1, 1};
-constexpr LightBakeKey NearKey{1, 2};
-constexpr LightBakeKey MainKey{1, 3};
-constexpr LightBakeKey PlacedKey{1, 4};
-constexpr LightBakeKey GoneKey{1, 5};
-constexpr LightBakeKey BareKey{1, 6};
-constexpr LightBakeKey LightKey{2, 1};
-constexpr LightBakeKey SunKey{2, 2};
-
-// 배치 행의 Guid와 같은 Actor entity는 없지만, 지운 배치의 값이다.
-constexpr Guid GoneInstance{0x504c4344ull, 77};
-
-constexpr int64 FarCellX = 5;
-constexpr int64 PlacedCellX = 9;
-
-constexpr uint32 DepthSize = 2;
-constexpr uint8 DepthBytes[DepthSize * DepthSize * 2] = {1, 2, 3, 4, 5, 6, 7, 8};
-constexpr int32 IndirectionExtent = 2;
-constexpr uint8 IndirectionBytes[IndirectionExtent * IndirectionExtent * IndirectionExtent * 4] = {
-    9, 8, 7, 6};
-
-constexpr float NearScale = 0.25f;
-constexpr float FarScale = 0.5f;
-
-bool AppendEntry(LevelLightingData& data, const LightBakeKey& key, uint32 lod, int32 atlas,
-                 const Guid& owner, bool isPlacement, float scale) noexcept {
-    auto added = data.instances.TryEmplaceBack(data.instances.GetAllocator());
-    if (!added) {
-        return false;
-    }
-
-    LightmapInstanceEntry& entry = *added.Value();
-    entry.key = key;
-    entry.lod = lod;
-    entry.atlas = atlas;
-    entry.lightmapCoordinateScaleBias = Vec4(scale, scale, 0.125f, 0.0625f);
-    entry.scaleVectors[0] = Vec4(1.0f, 2.0f, 3.0f, 4.0f);
-    entry.addVectors[1] = Vec4(5.0f, 6.0f, 7.0f, 8.0f);
-    entry.invUniformPenumbraSize = Vec4(1.0f, 0.5f, 0.25f, 0.125f);
-    entry.owner = owner;
-    entry.ownerIsPlacement = isPlacement;
-    return entry.irrelevantLights.TryPushBack(SunKey).IsOk();
-}
-
-// 텍스처 하나를 atlas 칸에 건다.
-bool SetSlot(DescriptorScene& scene, ObjectHandle asset, LevelLightingData& data, int32 atlas,
-             ObjectRef<Texture2D> LightmapAtlas::* slot, uint64 texture) noexcept {
-    const usize at = static_cast<usize>(atlas);
-    return scene.set.Registry()
-        .SetElementReference(scene.set.Access(), asset, data.atlases, at, data.atlases[at].*slot,
-                             RepresentativeOf(scene.set, texture))
-        .IsOk();
-}
-
-// 구운 스트리밍 레벨이다: 가까운 Actor(LOD 둘), 먼 Actor, 셀에 든 배치, 늘 읽는 Actor.
-struct LitScene {
-    LitScene(const char* name, bool isStreaming) noexcept
-        : scene(name), tokens(scene.env.allocator) {
-        ready = scene.ready && RegisterLevelLightingDataTypeHooks(nullptr, scene.hooks, tokens) &&
-                (!isStreaming || EnableStreaming(scene)) && MakeActors() && MakeTextures() &&
-                MakeLighting() && Link() && PlaceRow();
-    }
-
-    bool MakeActors() noexcept {
-        const ObjectHandle nearActor = PointActor<Actor>(scene, Vec3d(100.0, 100.0, 0.0));
-        const ObjectHandle farActor = PointActor<Actor>(scene, Vec3d(5100.0, 100.0, 0.0));
-        const ObjectHandle mainActor = scene.Spawn<Actor>();
-        if (nearActor.IsNull() || farActor.IsNull() || mainActor.IsNull()) {
-            return false;
-        }
-
-        nearOwner = scene.world->GetEntityId(nearActor);
-        farOwner = scene.world->GetEntityId(farActor);
-        mainOwner = scene.world->GetEntityId(mainActor);
-        Array<InstancedStruct<>> placements(scene.env.allocator);
-        InstancedStruct<> element;
-        if (!element.Emplace<SavePlacement>(scene.env.types, scene.env.allocator)) {
-            return false;
-        }
-
-        element.Get<SavePlacement>()->instance = PlacedInstance;
-        return placements.TryPushBack(Move(element)).IsOk() &&
-               scene.world->SetLevelPlacements(scene.level, Move(placements)).IsOk() &&
-               scene.Save().IsOk();
-    }
-
-    bool MakeTextures() noexcept {
-        for (const uint64 id : TextureIds) {
-            auto text = TryFormat(scene.env.allocator, "/Game/Maps/Atlas{}", id);
-            if (!text) {
-                return false;
-            }
-
-            auto path = ParseLogicalPath(scene.env.allocator, text.Value().View());
-            if (!path ||
-                !scene.set.Create(path.Value(), GeneratedType<Texture2D>::Id(), FixedId(id)) ||
-                !Save(id)) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    bool MakeLighting() noexcept {
-        auto path = ParseLogicalPath(scene.env.allocator, LightingPath);
-        if (!path || !scene.set.Create(path.Value(), GeneratedType<LevelLightingData>::Id(),
-                                       FixedId(LightingId))) {
-            return false;
-        }
-
-        auto depth = Stage(DepthBytes);
-        auto indirection = Stage(IndirectionBytes);
-        if (!depth || !indirection) {
-            return false;
-        }
-
-        return EditLighting([&](LevelLightingData& data, ObjectHandle asset) noexcept {
-                   return Fill(data, asset, depth.Value(), indirection.Value());
-               }) &&
-               Save(LightingId);
-    }
-
-    bool Fill(LevelLightingData& data, ObjectHandle asset, const BulkDataRef& depth,
-              const BulkDataRef& indirection) noexcept {
-        for (int32 atlas = UnusedAtlas; atlas <= MainAtlas; ++atlas) {
-            if (!scene.set.Registry().AddElement(scene.set.Access(), asset, data.atlases)) {
-                return false;
-            }
-        }
-
-        const bool textured =
-            SetSlot(scene, asset, data, UnusedAtlas, &LightmapAtlas::hqCoefficients, UnusedId) &&
-            SetSlot(scene, asset, data, FarAtlas, &LightmapAtlas::hqCoefficients, FarHqId) &&
-            SetSlot(scene, asset, data, FarAtlas, &LightmapAtlas::staticShadow, FarShadowId) &&
-            SetSlot(scene, asset, data, NearAtlas, &LightmapAtlas::hqCoefficients, NearHqId) &&
-            SetSlot(scene, asset, data, NearAtlas, &LightmapAtlas::lqCoefficients, NearLqId) &&
-            SetSlot(scene, asset, data, MainAtlas, &LightmapAtlas::hqCoefficients, MainHqId);
-        // 배치는 먼 셀과 텍스처를 나눠 쓴다.
-        const bool filled =
-            textured && AppendEntry(data, FarKey, 0, FarAtlas, farOwner, false, FarScale) &&
-            AppendEntry(data, NearKey, 0, NearAtlas, nearOwner, false, NearScale) &&
-            AppendEntry(data, NearKey, 1, NearAtlas, nearOwner, false, NearScale) &&
-            AppendEntry(data, MainKey, 0, MainAtlas, mainOwner, false, FarScale) &&
-            AppendEntry(data, PlacedKey, 0, FarAtlas, PlacedInstance, true, FarScale) &&
-            AppendEntry(data, GoneKey, 0, MainAtlas, GoneInstance, true, FarScale) &&
-            AppendEntry(data, BareKey, 0, NoLightmapAtlas, nearOwner, false, NearScale);
-        LightBakeLightEntry light;
-        light.key = LightKey;
-        light.shadowMapChannel = 1;
-        light.depthMap.sizeX = DepthSize;
-        light.depthMap.sizeY = DepthSize;
-        light.depthMap.depthSamples = depth;
-        LightBakeLightEntry sun;
-        sun.key = SunKey;
-        sun.hasStaticLighting = true;
-        auto volume = data.volumes.TryEmplaceBack(data.volumes.GetAllocator());
-        if (!filled || !data.lights.TryPushBack(light) || !data.lights.TryPushBack(sun) ||
-            !volume) {
-            return false;
-        }
-
-        VolumeLightmapData& value = volume.Value()->data;
-        value.bounds = Box<double>(Vec3d(0.0, 0.0, 0.0), Vec3d(100.0, 100.0, 100.0));
-        value.indirectionDimensions =
-            IntVec3(IndirectionExtent, IndirectionExtent, IndirectionExtent);
-        value.indirection.pixelFormat = static_cast<uint8>(graphics::PixelFormat::RGBA8Uint);
-        value.indirection.data = indirection;
-        return data.Validate().IsOk();
-    }
-
-    // 레벨이 조명 자료를 가리키게 하고 저장한다.
-    bool Link() noexcept {
-        LevelAsset* level = EditAsset(scene);
-        return level != nullptr && level->lightingData.TryAssign(FixedId(LightingId), "").IsOk() &&
-               scene.Save().IsOk();
-    }
-
-    // 펼친 Actor가 없는 배치는 자리를 모르는 행이라 자리를 준다.
-    bool PlaceRow() noexcept {
-        LevelAsset* level = EditAsset(scene);
-        StreamingActorDescriptor* row =
-            level != nullptr ? EditRow(*level, PlacedInstance) : nullptr;
-        if (row == nullptr) {
-            return false;
-        }
-
-        row->spatiallyLoaded = true;
-        row->boundsMin = Vec3d(9100.0, 100.0, 0.0);
-        row->boundsMax = Vec3d(9200.0, 200.0, 10.0);
-        return true;
-    }
-
-    // 조명 자료를 fn(자료, handle)으로 고친다.
-    template <class Fn>
-    bool EditLighting(Fn&& fn) noexcept {
-        const ObjectHandle asset = RepresentativeOf(scene.set, LightingId);
-        auto borrowed =
-            scene.set.Registry().ResolveForWrite<LevelLightingData>(scene.set.Access(), asset);
-        if (!borrowed) {
-            return false;
-        }
-
-        auto data = borrowed.Value().Get();
-        return data && fn(*data.Value(), asset);
-    }
-
-    bool Save(uint64 id) noexcept {
-        return scene.set.MarkDirty(FixedId(id)).IsOk() &&
-               scene.set.Save(FixedId(id), scene.lock, EditorSaveOptions{}).IsOk();
-    }
-
-    Result<BulkDataRef> Stage(Span<const uint8> bytes) noexcept {
-        Array<uint8> copy(scene.env.allocator);
-        if (auto copied = copy.TryAppend(bytes); !copied) {
-            return Result<BulkDataRef>::Failure(copied.Error());
-        }
-
-        return scene.set.StageBulk(FixedId(LightingId), Move(copy));
-    }
-
-    DescriptorScene scene;
-    Array<AssetTypeHookRegistration> tokens;
-    Guid nearOwner{};
-    Guid farOwner{};
-    Guid mainOwner{};
-    bool ready = false;
-};
 
 // 쿠킹한 몫을 읽는다. 비어 있으면 거짓이다.
 bool ReadPart(CookedStreamingLevel& level, const BulkDataRef& data, WorldBodyCodec codec,
@@ -330,6 +85,104 @@ bool EditorIsUntouched(DescriptorScene& scene) noexcept {
     return level != nullptr && level->lightingData.asset == FixedId(LightingId) &&
            level->lightingPart.IsEmpty() && level->lightingTextures.IsEmpty() &&
            level->lightingBulk.IsEmpty() && level->streamingCells.IsEmpty();
+}
+
+// 한 번도 쓰지 못하는 출력이다.
+class BrokenSink final : public PackageSink {
+public:
+    Result<void> Append(Span<const uint8>) noexcept override {
+        return Result<void>::Failure(ErrorCode::IoError);
+    }
+
+    Result<void> WriteAt(uint64, Span<const uint8>) noexcept override {
+        return Result<void>::Failure(ErrorCode::IoError);
+    }
+};
+
+// 의존 패키지는 열리지만 그 bulk를 읽지 못한다.
+class BrokenBulkOpener final : public CookDependencyOpener {
+public:
+    explicit BrokenBulkOpener(EditorPackageSet& packages) noexcept : opener_(packages, opens_) {
+    }
+
+    Result<ObjectHandle> Open(AssetId id, AssetDiagnostic* failure) noexcept override {
+        return opener_.Open(id, failure);
+    }
+
+    PackageBulkSource* BulkSource(AssetId) noexcept override {
+        return &source_;
+    }
+
+private:
+    class Source final : public PackageBulkSource {
+    public:
+        Result<Span<const uint8>> ReadBulk(const BulkDataRef&) noexcept override {
+            return Result<Span<const uint8>>::Failure(ErrorCode::IoError);
+        }
+    };
+
+    uint64 opens_ = 0;
+    EditorDependencyOpener opener_;
+    Source source_;
+};
+
+// 쿠킹한 몫을 모두 모은 항목 하나다. 텍스처는 몫의 번호 대신 id로 견준다.
+struct MergedEntry {
+    LightBakeKey key;
+    uint32 lod = 0;
+    LightingAtlasTextures textures;
+    Vec4 scaleBias;
+
+    bool operator==(const MergedEntry& other) const noexcept {
+        return key == other.key && lod == other.lod &&
+               textures.hqCoefficients == other.textures.hqCoefficients &&
+               textures.lqCoefficients == other.textures.lqCoefficients &&
+               textures.skyOcclusion == other.textures.skyOcclusion &&
+               textures.staticShadow == other.textures.staticShadow && scaleBias == other.scaleBias;
+    }
+};
+
+bool MergePart(const LightingPart& part, Array<MergedEntry>& out) noexcept {
+    for (const LightmapInstanceEntry& entry : part.instances) {
+        MergedEntry merged;
+        merged.key = entry.key;
+        merged.lod = entry.lod;
+        merged.scaleBias = entry.lightmapCoordinateScaleBias;
+        if (entry.atlas != NoLightmapAtlas) {
+            merged.textures = part.atlases[static_cast<usize>(entry.atlas)];
+        }
+
+        if (!out.TryPushBack(merged)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 주 몫과 모든 셀 몫의 항목을 (key, lod) 순으로 모은다.
+bool MergeParts(CookedStreamingLevel& level, Array<MergedEntry>& out) noexcept {
+    LightingPart part(level.env.allocator);
+    if (level.asset == nullptr || !ReadMain(level, part) || !MergePart(part, out)) {
+        return false;
+    }
+
+    for (const StreamingCellRecord& cell : level.asset->streamingCells) {
+        if (cell.lightingPart.IsEmpty()) {
+            continue;
+        }
+
+        if (!ReadPart(level, cell.lightingPart, cell.lightingCodec, cell.lightingRawBytes, {},
+                      part) ||
+            !MergePart(part, out)) {
+            return false;
+        }
+    }
+
+    algo::Sort(out.View(), [](const MergedEntry& left, const MergedEntry& right) noexcept {
+        return left.key == right.key ? left.lod < right.lod : LightBakeKeyLess(left.key, right.key);
+    });
+    return true;
 }
 
 } // namespace
@@ -458,7 +311,7 @@ TEST(LevelLightingCook_ReportsStaleOwnersAndSharedTextures) {
         CHECK(logs.counter.warnings == 1);
     }
 
-    DescriptorLogs logs("has 2 lightmap textures that more than one cell uses");
+    DescriptorLogs logs("has 2 lightmap textures that more than one part uses");
     REQUIRE(logs.started);
     CellCook cooked(scene.env.allocator);
     REQUIRE(CookMain(scene, cooked, {}));
@@ -500,12 +353,122 @@ TEST(LevelLightingCook_WarnsOnMissingData) {
     }
 }
 
+// 쿠킹에서 뺀 자료는 레벨에도 싣지 않고 알린다.
+TEST(LevelLightingCook_SkipsExcludedData) {
+    LitScene lit("level-lighting-cook-excluded", true);
+    REQUIRE(lit.ready);
+    DescriptorScene& scene = lit.scene;
+    const AssetId excluded[] = {FixedId(MainId - 1), FixedId(LightingId), FixedId(UnusedId)};
+    CellCookOptions options;
+    options.excluded = excluded;
+    CellCook cooked(scene.env.allocator);
+    REQUIRE(CookMain(scene, cooked, options));
+    CHECK(cooked.Warnings(AssetDiagnosticCode::NeverCookReferenced) == 1);
+    CHECK(EditorIsUntouched(scene));
+    CookedStreamingLevel level(scene, cooked, 50);
+    REQUIRE(level.asset != nullptr);
+    CHECK((level.asset->lightingData.asset.IsNull() && level.asset->lightingPart.IsEmpty() &&
+           level.asset->lightingTextures.IsEmpty()));
+    for (const StreamingCellRecord& cell : level.asset->streamingCells) {
+        CHECK((cell.lightingPart.IsEmpty() && cell.lightingTextures.IsEmpty()));
+    }
+}
+
+// 주인은 종류까지 맞아야 한다. 주인이 없는 결과(따로 읽는 레벨 인스턴스)는 주 몫에 들고 지운
+// 배치로 세지 않는다.
+TEST(LevelLightingCook_ResolvesOwnersByKind) {
+    LitScene lit("level-lighting-cook-owners", true);
+    REQUIRE(lit.ready);
+    DescriptorScene& scene = lit.scene;
+    REQUIRE(lit.level.EditLighting([&](LevelLightingData& data, ObjectHandle) noexcept {
+        for (LightmapInstanceEntry& entry : data.instances) {
+            if (entry.key == FarKey) {
+                // Actor의 Guid를 배치라고 적은 결과다.
+                entry.ownerIsPlacement = true;
+            } else if (entry.key == PlacedKey) {
+                // 배치의 Guid를 Actor라고 적은 결과다.
+                entry.ownerIsPlacement = false;
+            } else if (entry.key == GoneKey) {
+                entry.owner = Guid{};
+                entry.ownerIsPlacement = false;
+            }
+        }
+
+        return true;
+    }));
+    DescriptorLogs logs("has 1 results of placements that are no longer in the level");
+    REQUIRE(logs.started);
+    CellCook cooked(scene.env.allocator);
+    REQUIRE(CookMain(scene, cooked, {}));
+    logs.Pump();
+    CHECK(logs.counter.warnings == 1);
+    CookedStreamingLevel level(scene, cooked, 60);
+    REQUIRE(level.asset != nullptr);
+    LightingPart part(scene.env.allocator);
+    REQUIRE(ReadMain(level, part));
+    REQUIRE(part.instances.Size() == 4);
+    const LightBakeKey expected[] = {FarKey, MainKey, PlacedKey, GoneKey};
+    for (usize index = 0; index < part.instances.Size(); ++index) {
+        CHECK(part.instances[index].key == expected[index]);
+    }
+
+    CHECK(level.Cell(0, true, FarCellX, 0, 0)->lightingPart.IsEmpty());
+    REQUIRE(ReadCell(level, 0, part));
+    CHECK(part.instances.Size() == 3);
+}
+
+// 구운 뒤 격자가 바뀌어도 모든 결과가 한 번씩 그대로 든다.
+TEST(LevelLightingCook_GridChangeKeepsEveryResult) {
+    constexpr int32 WideCellSize = 20000;
+    LitScene lit("level-lighting-cook-grid", true);
+    REQUIRE(lit.ready);
+    DescriptorScene& scene = lit.scene;
+    CellCook narrow(scene.env.allocator);
+    REQUIRE(CookMain(scene, narrow, {}));
+    CookedStreamingLevel narrowLevel(scene, narrow, 70);
+    Array<MergedEntry> before(scene.env.allocator);
+    REQUIRE(MergeParts(narrowLevel, before));
+    CHECK(before.Size() == 7);
+
+    REQUIRE(scene.Settings(
+        [](WorldStreamingSettings& value) noexcept { value.mainGrid.cellSize = WideCellSize; }));
+    REQUIRE((scene.Save() && lit.level.PlaceRow()));
+    CellCook wide(scene.env.allocator);
+    REQUIRE(CookMain(scene, wide, {}));
+    CookedStreamingLevel wideLevel(scene, wide, 71);
+    REQUIRE(wideLevel.asset != nullptr);
+    CHECK(wideLevel.Cell(0, true, FarCellX, 0, 0) == nullptr);
+    Array<MergedEntry> after(scene.env.allocator);
+    REQUIRE(MergeParts(wideLevel, after));
+    CHECK(before == after);
+}
+
+// 몫을 만드는 중이나 패키지를 쓰는 중에 실패해도 에디터 객체는 그대로다.
+TEST(LevelLightingCook_FailureRestoresEditor) {
+    LitScene lit("level-lighting-cook-failure", true);
+    REQUIRE(lit.ready);
+    DescriptorScene& scene = lit.scene;
+    BrokenSink sink;
+    BrokenBulkOpener opener(scene.set);
+    CellCookOptions options[2];
+    options[0].sink = &sink;
+    options[1].dependencies = &opener;
+    for (const CellCookOptions& option : options) {
+        CellCook cooked(scene.env.allocator);
+        CHECK(CookMain(scene, cooked, option).Error() == ErrorCode::IoError);
+        CHECK(EditorIsUntouched(scene));
+    }
+
+    CellCook cooked(scene.env.allocator);
+    CHECK(CookMain(scene, cooked, {}));
+}
+
 // 옛 판의 자료와, 저장한 의존에 없는 텍스처는 쿠킹을 멈춘다. 에디터 객체는 그대로다.
 TEST(LevelLightingCook_RejectsDamagedOrStaleData) {
     LitScene lit("level-lighting-cook-reject", true);
     REQUIRE(lit.ready);
     DescriptorScene& scene = lit.scene;
-    REQUIRE(lit.EditLighting([](LevelLightingData& data, ObjectHandle) noexcept {
+    REQUIRE(lit.level.EditLighting([](LevelLightingData& data, ObjectHandle) noexcept {
         data.formatVersion = LevelLightingDataFormatVersion - 1;
         return true;
     }));
@@ -523,7 +486,7 @@ TEST(LevelLightingCook_RejectsDamagedOrStaleData) {
     auto path = ParseLogicalPath(scene.env.allocator, "/Game/Maps/AtlasUnsaved");
     REQUIRE(path);
     REQUIRE(scene.set.Create(path.Value(), GeneratedType<Texture2D>::Id(), FixedId(unsavedId)));
-    REQUIRE(lit.EditLighting([&](LevelLightingData& data, ObjectHandle asset) noexcept {
+    REQUIRE(lit.level.EditLighting([&](LevelLightingData& data, ObjectHandle asset) noexcept {
         data.formatVersion = LevelLightingDataFormatVersion;
         return SetSlot(scene, asset, data, NearAtlas, &LightmapAtlas::skyOcclusion, unsavedId);
     }));
@@ -565,11 +528,11 @@ TEST(LevelLightingCook_KeyFollowsLightingData) {
         REQUIRE((derive(first) && derive(same)));
         CHECK(first == same);
 
-        REQUIRE(lit.EditLighting([](LevelLightingData& data, ObjectHandle) noexcept {
+        REQUIRE(lit.level.EditLighting([](LevelLightingData& data, ObjectHandle) noexcept {
             data.instances[0].shadowChannelMask = 1;
             return true;
         }));
-        REQUIRE(lit.Save(LightingId));
+        REQUIRE(lit.level.Save(LightingId));
         ContentHash edited{};
         REQUIRE(derive(edited));
         CHECK((edited != first) == isStreaming);

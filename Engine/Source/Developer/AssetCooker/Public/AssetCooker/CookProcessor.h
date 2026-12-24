@@ -59,6 +59,9 @@ struct CookContext {
     // 쿠킹 색인이다(처리기가 WriteDerivedKey와 같은 유도를 Cook에서 한다 —
     // Docs/Design/MaterialSystem 16절 MAS5). 색인 없는 호스트·시험은 null이다.
     const AssetIndex* index = nullptr;
+    // 쿠킹에서 뺀 에셋이다(CookTargetSet::excluded — id 순). 의존 에셋의 내용을 자기 패키지에
+    // 옮기는 처리기(CookDependencyRule::Through)는 여기 든 에셋을 옮기지 않는다.
+    Span<const AssetId> excluded{};
     // 이 대상의 패키지 cookKey다(실행기가 Cook 전에 계산한 재사용 키 — 처리기가 쿠킹 패키지와
     // 짝짓는 부가 Record의 키로 쓴다, Docs/Design/MaterialSystem 16절 MAS9).
     ContentHash cookKey{};

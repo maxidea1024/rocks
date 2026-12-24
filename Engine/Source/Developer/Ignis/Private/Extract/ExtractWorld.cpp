@@ -5,6 +5,7 @@
 #include "ExtractState.h"
 #include "IsComponent.h"
 #include "LightValues.h"
+#include "ListStandaloneLevelInstances.h"
 
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Math/MathUtility.h>
@@ -60,6 +61,8 @@ struct LevelScope {
     ObjectHandle level{};
     BakeTargetLevel target;
     bool inBuildSet = true;
+    // 게임에서 따로 읽는 레벨 인스턴스라 바깥 레벨의 셀에 나뉘지 않는다.
+    bool isStandalone = false;
 };
 
 // 하늘 capture의 문턱 하한(cm)이다. 0이면 sky light를 둘러싼 표면에서 근평면이 사라진다.
@@ -265,12 +268,15 @@ Result<void> CollectMesh(ExtractState& state, const LevelScope& scope, ObjectHan
         return Result<void>::Failure(location.Error());
     }
 
-    auto owner = OwnerOf(state.world, actor);
-    if (!owner) {
-        return Result<void>::Failure(owner.Error());
+    if (!scope.isStandalone) {
+        auto owner = OwnerOf(state.world, actor);
+        if (!owner) {
+            return Result<void>::Failure(owner.Error());
+        }
+
+        snapshot.owner = owner.Value();
     }
 
-    snapshot.owner = owner.Value();
     snapshot.actorPosition = location.Value();
     snapshot.component = component;
     snapshot.key = key.Value();
@@ -762,6 +768,12 @@ Result<void> CollectWorld(ExtractState& state, Span<const ObjectHandle> buildLev
         return Result<void>::Failure(listError);
     }
 
+    HashSet<Guid> standaloneInstances(state.allocator);
+    if (auto listed = ListStandaloneLevelInstances(state.allocator, world, standaloneInstances);
+        !listed) {
+        return listed;
+    }
+
     for (const ObjectHandle level : levels) {
         auto pending = world.IsLevelPendingDestroy(level);
         if (!pending) {
@@ -783,6 +795,7 @@ Result<void> CollectWorld(ExtractState& state, Span<const ObjectHandle> buildLev
         scope.target.level = asset.Value();
         scope.target.levelInstance = instance.Value();
         const bool isInstance = !(scope.target.levelInstance == Guid{});
+        scope.isStandalone = isInstance && standaloneInstances.Contains(scope.target.levelInstance);
         scope.inBuildSet =
             level != world.PersistentLevel() &&
             extract_world::InBuildSet(buildLevels, isInstance ? world.MainLevel() : level);

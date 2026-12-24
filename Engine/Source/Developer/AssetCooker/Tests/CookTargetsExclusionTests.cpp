@@ -521,6 +521,32 @@ TEST(CookTargets_ThroughDependency) {
     CHECK(SameTargets(out, levelOnly) && out.diagnostics.IsEmpty() && SameIds(out.excluded, never));
 }
 
+// 거쳐 간 에셋이 들어 있던 옛 매니페스트로 부분 쿠킹한다. 그 항목은 색인에 있으므로 대상으로
+// 남고, 전체 쿠킹이 뺀다.
+TEST(CookTargets_ThroughPartialCook) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PassScene pass(env);
+    REQUIRE(pass.ready);
+    CookedManifest existing(env.allocator);
+    for (const uint64 id : {PassLevelId, PassDataId, PassTextureId}) {
+        CookedManifestEntry entry(env.allocator);
+        entry.asset = FixedId(id);
+        REQUIRE(existing.entries.TryPushBack(Move(entry)));
+    }
+
+    const StringView level[] = {"/Game/Maps/L"};
+    CookTargetRequest request = pass.Request(level);
+    request.existing = &existing;
+    CookTargetSet out(env.allocator);
+    REQUIRE(ComputeCookTargets(env.allocator, request, out));
+    const uint64 kept[] = {PassLevelId, PassDataId, PassTextureId};
+    CHECK((SameTargets(out, kept) && out.removed.IsEmpty()));
+    REQUIRE(pass.Compute(level, out));
+    const uint64 passed[] = {PassLevelId, PassTextureId};
+    CHECK(SameTargets(out, passed));
+}
+
 // 없는 대상의 진단은 Soft와 같은 경고다.
 TEST(CookTargets_ThroughMissingAsset) {
     AssetEnv env;

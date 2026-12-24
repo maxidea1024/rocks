@@ -18,6 +18,10 @@
 #include <Ignis/BakeExtractOptions.h>
 #include <Ignis/BakeExtractResult.h>
 #include <Ignis/BakeSceneExtract.h>
+#include <LevelAssets/LevelAssetsModule.h>
+#include <LevelAssets/LevelInstanceActor.generated.h>
+#include <LevelAssets/LevelInstanceActor.h>
+#include <LevelAssets/LevelInstanceSubsystem.h>
 #include <Material/EngineMaterialIds.h>
 #include <Material/MaterialModule.h>
 #include <IgnisCore/Scene/BakeSceneFile.h>
@@ -1020,6 +1024,60 @@ TEST(BakeSceneExtract_InstanceOwners) {
 
     CHECK((placed == 1 && ceilings == 1));
     REQUIRE(world.UnbindLevelPlacementHooks(GeneratedType<WorldStreamingSettings>::Id()));
+}
+
+// 게임에서 따로 읽는 레벨 인스턴스의 결과에는 주인이 없다. 그 안에 든 인스턴스도 같고, 셀에 나뉘어
+// 드는 인스턴스는 주인이 있다.
+TEST(BakeSceneExtract_StandaloneInstancesHaveNoOwner) {
+    constexpr AssetId InnerAsset{Guid{0x494e4e4552ull, 1}};
+    for (const bool isStandalone : {true, false}) {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        REQUIRE(RegisterLevelAssetsTypes(fixture.env.modules).IsOk());
+        REQUIRE(fixture.Build());
+        World& world = fixture.GetWorld();
+        SpawnParams params;
+        params.level = fixture.scene.level;
+        auto placed = world.SpawnActor<LevelInstanceActor>(params);
+        REQUIRE(placed);
+        REQUIRE(
+            world.With<LevelInstanceActor>(placed.Value(), [&](LevelInstanceActor& actor) noexcept {
+                actor.runtimeBehavior = isStandalone ? LevelInstanceRuntimeBehavior::Standalone
+                                                     : LevelInstanceRuntimeBehavior::Embedded;
+            }));
+
+        // 안쪽 레벨에는 셀에 나뉘어 드는 인스턴스가 하나 더 있다.
+        TestWorld author(fixture.env, 2);
+        REQUIRE(author.Ready());
+        CornellBoxOptions options;
+        options.guidSeed = OtherSeed;
+        options.importanceVolume = false;
+        REQUIRE(fixture.BuildIn(author, options));
+        params.level = author.level;
+        auto nested = author.world->SpawnActor<LevelInstanceActor>(params);
+        REQUIRE(nested);
+        const Guid outer =
+            LevelInstanceSubsystem::DeriveLevelInstanceGuid(world.GetEntityId(placed.Value()));
+        const Guid inner = LevelInstanceSubsystem::DeriveLevelInstanceGuid(DeriveGuid(
+            World::LevelInstanceEntityDomain, outer, author.world->GetEntityId(nested.Value())));
+        for (const Guid& instance : {outer, inner}) {
+            REQUIRE(!AdoptCopy(fixture.env, author, world, InnerAsset, instance, false).IsNull());
+        }
+
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        REQUIRE(result.instanceOwners.Size() == result.scene.instances.Size());
+        uint32 insideCount = 0;
+        for (usize index = 0; index < result.instanceOwners.Size(); ++index) {
+            const Guid& instance = result.instanceLevels[index].levelInstance;
+            const bool isInside = instance == outer || instance == inner;
+            insideCount += isInside ? 1 : 0;
+            CHECK((result.instanceOwners[index] == BakeInstanceOwner{}) ==
+                  (isInside && isStandalone));
+        }
+
+        CHECK(insideCount == 2 * CornellInstances);
+    }
 }
 
 // 14.8.7절 변환·UV: 거울 변환(축척 −1) 인스턴스는 NegativeDeterminant이고, useFullPrecisionUVs가

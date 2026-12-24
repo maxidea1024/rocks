@@ -9,6 +9,7 @@
 #include <Core/Move.h>
 #include <LevelAssets/StreamingCellRecord.generated.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <StaticLightingCook/LevelLightingDataCook.h>
 #include <StaticLightingCook/ReadLightingForCook.h>
 
 #include "LevelEmbeddedLevels.h"
@@ -180,6 +181,21 @@ Result<void> LevelLightingCook::Read(AssetId lighting) noexcept {
         return Result<void>::Success();
     }
 
+    if (algo::BinarySearch(context_.excluded, lighting, &level_lighting_cook::AssetIdLess) !=
+        algo::NotFound) {
+        Log::Warning(level_lighting_cook::LogLevelLightingCook,
+                     "Level {Level} lighting data {Lighting} is excluded from cooking (neverCook); "
+                     "the level is cooked without baked lighting",
+                     context_.entry->id.value, lighting.value);
+        if (auto warned = PushLevelCookWarning(context_, AssetDiagnosticCode::NeverCookReferenced,
+                                               lighting, ErrorCode::None);
+            !warned) {
+            return LevelCookFail(context_, AssetDiagnosticCode::None, warned.Error());
+        }
+
+        return Result<void>::Success();
+    }
+
     if (auto read = ReadLightingForCook(context_, *entry.Value(), whole_); !read) {
         return read;
     }
@@ -218,6 +234,7 @@ Result<void> LevelLightingCook::WarnStaleOwners(const LevelStreamingSplitState& 
 
     uint32 stale = 0;
     for (const LightmapInstanceEntry& entry : whole_.instances) {
+        // 따로 읽는 레벨 인스턴스 안의 배치는 주인이 비어 있다.
         stale += entry.ownerIsPlacement && !placements.Contains(entry.owner) ? 1 : 0;
     }
 
@@ -450,9 +467,9 @@ Result<void> LevelLightingCook::PlaceParts(const LevelStreamingSplitState& state
 
     if (shared.Shared() != 0) {
         Log::Info(LogLevelLightingCook,
-                  "Level {Level} has {Count} lightmap textures that more than one cell uses; if "
-                  "the streaming grid changed after the last bake, a new bake (without --if-stale) "
-                  "gives each cell its own textures",
+                  "Level {Level} has {Count} lightmap textures that more than one part uses "
+                  "(the always loaded part or a cell); if the streaming grid changed after the "
+                  "last bake, a new bake (without --if-stale) gives each part its own textures",
                   context_.entry->id.value, shared.Shared());
     }
 
@@ -490,6 +507,9 @@ Result<void> WriteLevelLightingKey(NuggetKeyWriter& writer, const AssetIndexEntr
     }
 
     writer.WriteU32(LightingPartFormatVersion);
+    // 자료를 옮기는 규칙(텍스처 역할 거르기)이 자료 처리기와 같으므로 그 버전도 든다.
+    writer.WriteGuid(LevelLightingDataCookProcessorId.processor);
+    writer.WriteGuid(LevelLightingDataCookProcessorId.version);
     writer.WriteGuid(id.Value().value);
     writer.WriteDigest(digest);
     return Result<void>::Success();

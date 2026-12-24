@@ -1,6 +1,7 @@
 // 스트리밍 셀 조명 몫의 byte 형식 시험(Docs/Design/Ignis 14.17.5절): 모든 칸의 왕복, 같은 입력 같은
 // byte, bulk 번호 풀기, 규칙 위반 쓰기 거부, 잘림(모든 길이)·남은 byte·다른 판·범위 밖 bulk·규칙
 // 위반 읽기 거부.
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <GraphicsTypes/PixelFormat.h>
@@ -314,17 +315,105 @@ TEST(LightingPart_ReadRefusesDamage) {
     bytes[0] ^= uint8{1};
     CHECK(ReadError(allocator, bytes.View(), fixture.bulk.View()) == ErrorCode::CorruptData);
     bytes[0] ^= uint8{1};
+}
 
-    // 표 규칙은 읽을 때도 본다: 첫 인스턴스의 키를 0으로 만든다.
+// 읽을 때도 표 규칙을 규칙마다 본다. 형식은 맞고 값만 어긋난 byte다.
+TEST(LightingPart_ReadChecksEveryRule) {
+    // 구역의 자리다(LightingPart.cpp의 쓰기 순서).
     constexpr usize HeaderBytes = 8;
     constexpr usize CountBytes = 4;
+    constexpr usize KeyBytes = 16;
     constexpr usize AtlasTableBytes = 2 * 64;
+    constexpr usize VectorBytes = 16;
     constexpr usize FirstInstance = HeaderBytes + CountBytes + AtlasTableBytes + CountBytes;
-    for (usize index = 0; index < sizeof(LightBakeKey); ++index) {
-        bytes[FirstInstance + index] = 0;
+    constexpr usize LodOffset = KeyBytes;
+    constexpr usize AtlasOffset = LodOffset + 4;
+    constexpr usize MaskOffset = AtlasOffset + 4 + VectorBytes * (2 + 2 * LightmapCoefficientCount);
+    constexpr usize LightCountOffset = MaskOffset + 1 + VectorBytes;
+    constexpr usize InstanceBytes = LightCountOffset + CountBytes;
+    // 첫 인스턴스만 무관 광원이 둘이다.
+    constexpr usize SecondInstance = FirstInstance + InstanceBytes + 2 * KeyBytes;
+    constexpr usize ThirdInstance = SecondInstance + InstanceBytes;
+    constexpr usize FirstLight = ThirdInstance + InstanceBytes + CountBytes;
+    constexpr usize ChannelOffset = KeyBytes;
+    constexpr usize StaticOffset = ChannelOffset + 4;
+    constexpr usize DepthSizeOffset = StaticOffset + 1 + 16 * 8;
+    constexpr usize LightBytes = DepthSizeOffset + 4 * 3;
+    constexpr usize FirstVolume = FirstLight + 2 * LightBytes + CountBytes;
+    constexpr usize DimensionsOffset = 16 + 6 * 8;
+    constexpr usize FormatOffset = DimensionsOffset + 12;
+    constexpr usize BrickSizeOffset = FormatOffset + 5;
+    struct Patch {
+        usize offset;
+        uint32 value;
+        usize bytes;
+    };
+    constexpr uint32 Outside = 0x7fffffffu;
+    const Patch patches[] = {
+        // 없는 atlas, atlas 없는 항목의 그림자, 모르는 그림자 채널이다.
+        {FirstInstance + AtlasOffset, 2, 4},
+        {FirstInstance + AtlasOffset, 0xfffffffeu, 4},
+        {ThirdInstance + MaskOffset, 1, 1},
+        {FirstInstance + MaskOffset, 0xff, 1},
+        // LOD 순서와 겹친 항목이다.
+        {FirstInstance + LodOffset, 3, 4},
+        {FirstInstance + LodOffset, 2, 4},
+        // 남은 byte보다 많은 광원 수다.
+        {FirstInstance + LightCountOffset, Outside, 4},
+        // 그림자 채널, bool 값, 깊이 맵 크기다.
+        {FirstLight + ChannelOffset, StaticShadowChannelCount, 4},
+        {FirstLight + StaticOffset, 2, 1},
+        {FirstLight + DepthSizeOffset, 0, 4},
+        {FirstLight + DepthSizeOffset, DepthSizeX + 1, 4},
+        // 볼륨 차원과 형식과 벽돌 크기다.
+        {FirstVolume + DimensionsOffset, 0xffffffffu, 4},
+        {FirstVolume + DimensionsOffset, 3, 4},
+        {FirstVolume + FormatOffset, static_cast<uint32>(graphics::PixelFormat::R8Unorm), 1},
+        {FirstVolume + BrickSizeOffset, 0, 4},
+        {FirstVolume + BrickSizeOffset, 4, 4}};
+
+    SystemAllocator allocator;
+    PartFixture fixture(allocator);
+    Fill(fixture);
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteLightingPart(fixture.part, fixture.bulk.View(), bytes).IsOk());
+    const auto readWith = [&](const Patch& patch) {
+        Array<uint8> broken(allocator);
+        CHECK(broken.TryAppend(bytes.View()).IsOk());
+        for (usize index = 0; index < patch.bytes; ++index) {
+            broken[patch.offset + index] = static_cast<uint8>(patch.value >> (index * 8));
+        }
+
+        return ReadError(allocator, broken.View(), fixture.bulk.View());
+    };
+
+    // 자리가 맞는지 먼저 본다: 원래 값을 그대로 적으면 읽힌다.
+    const Patch same[] = {{SecondInstance + LodOffset, 2, 4},
+                          {FirstInstance + AtlasOffset, 1, 4},
+                          {FirstInstance + MaskOffset, 5, 1},
+                          {FirstLight + ChannelOffset, 3, 4},
+                          {FirstLight + LightBytes + StaticOffset, 1, 1},
+                          {FirstLight + DepthSizeOffset, DepthSizeX, 4},
+                          {FirstVolume + DimensionsOffset, 2, 4},
+                          {FirstVolume + BrickSizeOffset, 3, 4}};
+    for (const Patch& patch : same) {
+        CHECK(readWith(patch) == ErrorCode::None);
     }
 
-    CHECK(ReadError(allocator, bytes.View(), fixture.bulk.View()) == ErrorCode::CorruptData);
+    for (const Patch& patch : patches) {
+        CHECK(readWith(patch) == ErrorCode::CorruptData);
+    }
+
+    // 빈 키다.
+    for (const usize key : {FirstInstance, FirstLight}) {
+        Array<uint8> broken(allocator);
+        REQUIRE(broken.TryAppend(bytes.View()).IsOk());
+        for (usize index = 0; index < KeyBytes; ++index) {
+            broken[key + index] = 0;
+        }
+
+        CHECK(ReadError(allocator, broken.View(), fixture.bulk.View()) == ErrorCode::CorruptData);
+    }
 }
 
 } // namespace rocks::test::lighting_part_tests_file

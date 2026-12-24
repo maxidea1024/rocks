@@ -27,7 +27,8 @@ namespace rocks {
 //   hook — 14.6.8절)와 입력 지문(12.5절).
 // - owner·ownerIsPlacement(에디터 데이터만): 결과가 속한 Actor의 World 안 Entity Guid나, 배치의
 //   인스턴스 Guid다. 쿠킹이 스트리밍 행(StreamingActorDescriptor의 entity·kind)과 맞춰 결과를
-//   셀에 나눈다. 맞는 행이 없으면 주 본문에 남는다(14.17.3절).
+//   셀에 나눈다. 맞는 행이 없으면 주 본문에 남는다(14.17.3절). 따로 읽는 레벨 인스턴스 안의
+//   결과는 비어 있다.
 //
 // 사용 예:
 //   LightmapInstanceEntry entry(allocator);

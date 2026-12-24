@@ -49,6 +49,11 @@ struct CellCookOptions {
     bool highQualityLightmaps = true;
     // null이면 색인의 항목이다.
     const AssetIndexEntry* entry = nullptr;
+    // 쿠킹에서 뺀 에셋이다(id 순).
+    Span<const AssetId> excluded{};
+    // 있으면 패키지와 의존 bulk를 이것으로 쓰고 읽는다(실패 시험).
+    PackageSink* sink = nullptr;
+    CookDependencyOpener* dependencies = nullptr;
     // null이면 쿠커를 더하지 않은 처리기다.
     const LevelCookProcessor* processor = nullptr;
 };
@@ -81,10 +86,11 @@ inline Result<void> CookMain(DescriptorScene& scene, CellCook& out,
     context.profileSettings = expected.profileSettings;
     context.cookerVersion = expected.cookerVersion;
     context.bulkSource = info->store;
-    context.sink = &out.sink;
+    context.excluded = options.excluded;
+    context.sink = options.sink != nullptr ? options.sink : &out.sink;
     context.sidecar = options.sidecar ? &out.sidecar : nullptr;
     context.failure = &out.failure;
-    context.dependencies = &opener;
+    context.dependencies = options.dependencies != nullptr ? options.dependencies : &opener;
     context.warnings = &out.warnings;
     const LevelCookProcessor& processor = options.processor != nullptr ? *options.processor : plain;
     return processor.Cook(context);
