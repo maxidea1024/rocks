@@ -7,10 +7,12 @@
 #include <Meta/Annotations.h>
 #include <Object/EditChange.h>
 #include <World/Physics/PhysicsBodyHandle.h>
+#include <WorldIntegration/Components/InstanceIdTable.h>
 #include <WorldIntegration/Components/InstanceIndexListener.h>
 #include <WorldIntegration/Components/InstanceIndexListenerHandle.h>
 #include <WorldIntegration/Components/InstanceIndexUpdate.h>
 #include <WorldIntegration/Components/InstancedStaticMeshInstanceData.h>
+#include <WorldIntegration/Components/PrimitiveInstanceId.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 
 namespace rocks {
@@ -29,6 +31,7 @@ class PhysicsScene;
 // body가 쓴다), 힘·속도 같은 물리 동작은 무동작이다(UE 값 틀 BodyInstance와 같다).
 //
 // 규약:
+// - 번호는 지우기로 바뀐다. 오래 쥘 때는 안정 id(GetInstanceId)를 쓴다(43.11절).
 // - 번호는 0부터다. 범위 밖·잘못된 인자는 InvalidArgument이고 바뀌지 않는다(ERD151).
 // - 할당 실패는 OutOfMemory이고 바뀌지 않는다(배열 용량과 통지 버퍼를 먼저 확보한다).
 // - worldSpace 인자가 참이면 월드 변환으로 받고 컴포넌트 기준으로 바꿔 저장한다(UE
@@ -124,6 +127,26 @@ public:
 
     // 알림 안에서 부르면 Fatal이다(진행 중인 여럿 지우기의 통지 칸·뜻이 바뀐다 — ERD153).
     void SetSupportRemoveAtSwap(bool support) noexcept;
+
+    // --- 안정 id(43.11절) ---
+
+    // index 번 인스턴스의 id다(UE IndexToId). 인스턴스를 지우거나 전체를 다시 만들 때까지(비우기,
+    // 필드 setter) 유효하다. 오류: 범위 밖 InvalidArgument.
+    Result<PrimitiveInstanceId> GetInstanceId(int32 index) const noexcept;
+
+    // id의 지금 번호다(UE IdToIndex). 오류: 빈 id와 무효가 된 id StaleHandle.
+    Result<int32> FindInstance(PrimitiveInstanceId id) const noexcept;
+
+    // 번호 API와 같은 동작을 id로 한다(UE RemoveInstancesById·UpdateInstanceTransformById·
+    // SetCustomDataById·SetCustomDataValueById). 오류: 무효인 id StaleHandle, 나머지는 번호 API와
+    // 같다. RemoveInstancesById는 하나라도 무효이거나 겹치면 아무것도 지우지 않는다.
+    Result<void> RemoveInstancesById(Span<const PrimitiveInstanceId> ids) noexcept;
+    Result<void> UpdateInstanceTransformById(PrimitiveInstanceId id, const Transform& transform,
+                                             bool worldSpace = false,
+                                             TeleportMode teleport = TeleportMode::None) noexcept;
+    Result<void> SetCustomDataById(PrimitiveInstanceId id, Span<const float> values) noexcept;
+    Result<void> SetCustomDataValueById(PrimitiveInstanceId id, int32 dataIndex,
+                                        float value) noexcept;
 
     // --- custom data ---
 
@@ -332,6 +355,9 @@ private:
 
     // 알림 중 변경을 막는다(Fatal — ERD153).
     void CheckNotNotifying() const noexcept;
+    // 저장 데이터가 setter를 거치지 않고 들어와 인스턴스 수가 다르면 id 테이블을 새로 만든다.
+    InstanceIdTable& MatchedIds() const noexcept;
+
     // 모든 변경 API의 공통 검사·확보다: 알림 중 Fatal, 통지 버퍼 updates개 확보.
     Result<void> ReserveUpdates(usize updates) noexcept;
     // 지금 통지 버퍼의 항목을 내부 hook과 구독자에게 보내고 비운다.
@@ -340,7 +366,8 @@ private:
     void Deliver(Span<const InstanceIndexUpdate> updates) noexcept;
     // 항목 하나를 버퍼에 붙인다(용량은 미리 확보했다).
     void Push(InstanceIndexUpdateType type, int32 index, int32 oldIndex = -1,
-              TeleportMode teleport = TeleportMode::None) noexcept;
+              TeleportMode teleport = TeleportMode::None,
+              PrimitiveInstanceId instanceId = {}) noexcept;
 
     // 월드 ↔ 컴포넌트 변환이다(UE GetComponentTransform — 회전·위치·scale 성분, shear 없음).
     Transform3d ComponentToWorld() const noexcept;
@@ -435,6 +462,8 @@ private:
     ROCKS_NATIVE() uint32 pendingElementIndex_ = NoEditElement;
     // 통지 버퍼와 구독 목록(43.5절).
     ROCKS_NATIVE() Array<InstanceIndexUpdate> updates_;
+    // 번호와 안정 id의 테이블이다(43.11절). 저장 데이터를 읽은 뒤 처음 쓸 때 수를 맞춘다.
+    ROCKS_NATIVE() mutable InstanceIdTable ids_;
     ROCKS_NATIVE() Array<ListenerEntry> listeners_;
     ROCKS_NATIVE() uint32 nextListenerId_ = 1;
     // 알림 깊이다(0이 아니면 인스턴스 변경은 Fatal).

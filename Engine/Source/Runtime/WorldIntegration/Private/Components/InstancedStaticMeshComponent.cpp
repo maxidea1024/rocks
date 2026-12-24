@@ -49,8 +49,8 @@ bool AllFinite(Span<const float> values) noexcept {
 
 InstancedStaticMeshComponent::InstancedStaticMeshComponent(Allocator& allocator) noexcept
     : StaticMeshComponent(allocator), perInstanceSmData_(allocator),
-      perInstanceSmCustomData_(allocator), updates_(allocator), listeners_(allocator),
-      instanceBodies_(allocator), instanceGeometry_(allocator),
+      perInstanceSmCustomData_(allocator), updates_(allocator), ids_(allocator),
+      listeners_(allocator), instanceBodies_(allocator), instanceGeometry_(allocator),
       instanceTriangleMaterials_(allocator) {
     // UE 생성자(ISM.cpp:2354–2373): Movable(기반 기본값과 같다), 겹침은 인스턴스마다.
     SetMultiBodyOverlap(true);
@@ -81,6 +81,10 @@ Result<int32> InstancedStaticMeshComponent::AddInstance(const Transform& transfo
         return Result<int32>::Failure(reserved.Error());
     }
 
+    if (auto reserved = MatchedIds().TryReserveAdd(1); !reserved) {
+        return Result<int32>::Failure(reserved.Error());
+    }
+
     if (auto reserved = ReserveInstanceBodies(static_cast<int32>(count + 1)); !reserved) {
         return Result<int32>::Failure(reserved.Error());
     }
@@ -93,9 +97,10 @@ Result<int32> InstancedStaticMeshComponent::AddInstance(const Transform& transfo
     data.transform = local;
     RequireReserved(perInstanceSmData_.TryPushBack(data));
     RequireReserved(perInstanceSmCustomData_.TryResize((count + 1) * floats));
+    const PrimitiveInstanceId id = ids_.Add();
     OnInstanceGeometryChanged();
     const int32 index = static_cast<int32>(count);
-    Push(InstanceIndexUpdateType::Added, index);
+    Push(InstanceIndexUpdateType::Added, index, -1, TeleportMode::None, id);
     Dispatch();
     return Result<int32>::Success(index);
 }
@@ -136,6 +141,11 @@ Result<void> InstancedStaticMeshComponent::AddInstances(Span<const Transform> tr
         return reserved;
     }
 
+    if (auto reserved = MatchedIds().TryReserveAdd(static_cast<int32>(transforms.Size()));
+        !reserved) {
+        return reserved;
+    }
+
     if (auto reserved = ReserveInstanceBodies(static_cast<int32>(total)); !reserved) {
         return reserved;
     }
@@ -156,8 +166,9 @@ Result<void> InstancedStaticMeshComponent::AddInstances(Span<const Transform> tr
             RequireReserved(indices->TryPushBack(static_cast<int32>(at)));
         }
 
+        const PrimitiveInstanceId id = ids_.Add();
         OnInstanceGeometryChanged();
-        Push(InstanceIndexUpdateType::Added, static_cast<int32>(at));
+        Push(InstanceIndexUpdateType::Added, static_cast<int32>(at), -1, TeleportMode::None, id);
         Dispatch();
     }
 
@@ -191,6 +202,12 @@ Result<void> InstancedStaticMeshComponent::ReserveInstances(int32 count) noexcep
         return reserved;
     }
 
+    if (count > GetInstanceCount()) {
+        if (auto reserved = MatchedIds().TryReserveAdd(count - GetInstanceCount()); !reserved) {
+            return reserved;
+        }
+    }
+
     if (auto reserved = ReserveInstanceBodies(count); !reserved) {
         return reserved;
     }
@@ -206,6 +223,10 @@ Result<void> InstancedStaticMeshComponent::RemoveInstance(int32 index) noexcept 
 
     if (auto reserved = ReserveUpdates(RemoveUpdateCount(index)); !reserved) {
         return reserved;
+    }
+
+    if (auto prepared = MatchedIds().TryPrepareRemove(); !prepared) {
+        return prepared;
     }
 
     RemoveOne(index);
@@ -243,6 +264,10 @@ Result<void> InstancedStaticMeshComponent::RemoveInstances(Span<const int32> ind
         return reserved;
     }
 
+    if (auto prepared = MatchedIds().TryPrepareRemove(); !prepared) {
+        return prepared;
+    }
+
     for (const int32 index : sorted) {
         RemoveOne(index);
     }
@@ -260,6 +285,7 @@ Result<void> InstancedStaticMeshComponent::ClearInstances() noexcept {
     const int32 last = GetInstanceCount() - 1;
     perInstanceSmData_.Clear();
     perInstanceSmCustomData_.Clear();
+    ids_.Reset(0);
     OnInstanceGeometryChanged();
     Push(InstanceIndexUpdateType::Cleared, last);
     Dispatch();
@@ -296,7 +322,7 @@ Result<void> InstancedStaticMeshComponent::UpdateInstanceTransform(int32 index,
 
     perInstanceSmData_[static_cast<usize>(index)].transform = local;
     OnInstanceGeometryChanged();
-    Push(InstanceIndexUpdateType::TransformChanged, index, -1, teleport);
+    Push(InstanceIndexUpdateType::TransformChanged, index, -1, teleport, MatchedIds().IdAt(index));
     Dispatch();
     return Result<void>::Success();
 }
@@ -324,7 +350,8 @@ Result<void> InstancedStaticMeshComponent::BatchUpdateInstancesTransforms(
     for (usize at = 0; at < transforms.Size(); ++at) {
         const usize index = static_cast<usize>(start) + at;
         perInstanceSmData_[index].transform = ToLocal(transforms[at], worldSpace);
-        Push(InstanceIndexUpdateType::TransformChanged, static_cast<int32>(index), -1, teleport);
+        Push(InstanceIndexUpdateType::TransformChanged, static_cast<int32>(index), -1, teleport,
+             MatchedIds().IdAt(static_cast<int32>(index)));
     }
 
     OnInstanceGeometryChanged();
@@ -350,7 +377,8 @@ Result<void> InstancedStaticMeshComponent::BatchUpdateInstancesTransform(
     for (int32 at = 0; at < count; ++at) {
         const int32 index = start + at;
         perInstanceSmData_[static_cast<usize>(index)].transform = local;
-        Push(InstanceIndexUpdateType::TransformChanged, index, -1, teleport);
+        Push(InstanceIndexUpdateType::TransformChanged, index, -1, teleport,
+             MatchedIds().IdAt(index));
     }
 
     OnInstanceGeometryChanged();
@@ -367,16 +395,19 @@ void InstancedStaticMeshComponent::RemoveOne(int32 index) noexcept {
     if (supportRemoveAtSwap_) {
         RequireReserved(perInstanceSmData_.TryRemoveAtSwap(at));
         RequireReserved(perInstanceSmCustomData_.TryRemoveAtSwap(at * floats, floats));
-        Push(InstanceIndexUpdateType::Removed, index);
+        Push(InstanceIndexUpdateType::Removed, index, -1, TeleportMode::None,
+             ids_.RemoveAtSwap(index));
         if (index != last) {
-            Push(InstanceIndexUpdateType::Relocated, index, last);
+            Push(InstanceIndexUpdateType::Relocated, index, last, TeleportMode::None,
+                 ids_.IdAt(index));
         }
     } else {
         RequireReserved(perInstanceSmData_.TryRemoveAt(at));
         RequireReserved(perInstanceSmCustomData_.TryRemoveAt(at * floats, floats));
-        Push(InstanceIndexUpdateType::Removed, index);
+        Push(InstanceIndexUpdateType::Removed, index, -1, TeleportMode::None, ids_.RemoveAt(index));
         for (int32 moved = index; moved < last; ++moved) {
-            Push(InstanceIndexUpdateType::Relocated, moved, moved + 1);
+            Push(InstanceIndexUpdateType::Relocated, moved, moved + 1, TeleportMode::None,
+                 ids_.IdAt(moved));
         }
     }
 
@@ -564,7 +595,7 @@ void InstancedStaticMeshComponent::OnTransformUpdated() noexcept {
 
     // 컴포넌트 월드 변환이 바뀌면 모든 인스턴스 월드 변환이 바뀐다(43.5절 — 부모 전파 포함).
     const InstanceIndexUpdate update{InstanceIndexUpdateType::AllTransformsChanged, -1, -1,
-                                     CurrentMoveTeleport()};
+                                     CurrentMoveTeleport(), PrimitiveInstanceId{}};
     Deliver(Span<const InstanceIndexUpdate>(&update, 1));
 }
 
@@ -588,7 +619,7 @@ void InstancedStaticMeshComponent::OnDestroy(EndPlayReason reason) noexcept {
     StaticMeshComponent::OnDestroy(reason);
     // UE BeginDestroy(:5553–5557): 마지막 번호로 Destroyed를 보낸다(인스턴스는 지우지 않는다).
     const InstanceIndexUpdate update{InstanceIndexUpdateType::Destroyed, GetInstanceCount() - 1, -1,
-                                     TeleportMode::None};
+                                     TeleportMode::None, PrimitiveInstanceId{}};
     Deliver(Span<const InstanceIndexUpdate>(&update, 1));
     for (ListenerEntry& entry : listeners_) {
         entry.listener = nullptr;
@@ -737,6 +768,8 @@ void InstancedStaticMeshComponent::ReconcileInstanceFields(bool warnOnMismatch,
                      Handle().slot, invalid, first, DiagInstancedStaticMeshInstanceTransform);
     }
 
+    // 어느 인스턴스가 어디로 갔는지 모르므로 앞의 id는 모두 무효다(43.11절).
+    ids_.Reset(GetInstanceCount());
     OnInstanceGeometryChanged();
     if (layoutChanged) {
         OnInstanceCustomDataLayoutChanged();
@@ -745,7 +778,7 @@ void InstancedStaticMeshComponent::ReconcileInstanceFields(bool warnOnMismatch,
     RebuildInstanceBodies();
     OnInstancesRebuilt();
     const InstanceIndexUpdate update{InstanceIndexUpdateType::Reset, GetInstanceCount() - 1, -1,
-                                     TeleportMode::None};
+                                     TeleportMode::None, PrimitiveInstanceId{}};
     Deliver(Span<const InstanceIndexUpdate>(&update, 1));
 }
 
@@ -797,8 +830,10 @@ Result<void> InstancedStaticMeshComponent::ReserveUpdates(usize updates) noexcep
 }
 
 void InstancedStaticMeshComponent::Push(InstanceIndexUpdateType type, int32 index, int32 oldIndex,
-                                        TeleportMode teleport) noexcept {
-    RequireReserved(updates_.TryPushBack(InstanceIndexUpdate{type, index, oldIndex, teleport}));
+                                        TeleportMode teleport,
+                                        PrimitiveInstanceId instanceId) noexcept {
+    RequireReserved(
+        updates_.TryPushBack(InstanceIndexUpdate{type, index, oldIndex, teleport, instanceId}));
 }
 
 void InstancedStaticMeshComponent::Dispatch() noexcept {
