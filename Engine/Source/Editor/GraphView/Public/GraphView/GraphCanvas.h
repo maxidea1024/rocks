@@ -845,6 +845,9 @@ public:
     float PaintedWireSignal(const nodegraph::GraphEdge& edge) const noexcept;
     // 연결선 선분을 다시 나눈 횟수다(진단 — pan은 늘리지 않고 끝 노드 이동은 닿은 선만큼 늘린다).
     uint64 WireSegmentBuildCount() const noexcept;
+    // 끝점, 색과 두께를 다시 정한 연결선 수의 누계다(증분 갱신 시험·진단 — 11.4.16절 GD-V137).
+    uint64 WirePlaceCount() const noexcept;
+    uint64 WireLookCount() const noexcept;
 
     // 노드 Element 수와 찾기다(시험·진단).
     usize NodeElementCount() const noexcept;
@@ -923,8 +926,14 @@ private:
         bool showAdvanced = false;
         bool bubbleVisible = false;
         String bubble;
-        // 거꾸로 흐르는 재경유다(11.4.15절 GD-V123 — 배치마다 PlaceReroutes가 정한다).
+        // 거꾸로 흐르는 재경유다(11.4.15절 GD-V123 — 자기나 이웃 노드가 바뀔 때 PlaceReroute가
+        // 정한다).
         bool rerouteReversed = false;
+        // staleWireNodes_·staleLookNodes_에 담겨 있다.
+        bool wiresStale = false;
+        bool looksStale = false;
+        // 핀 흐림을 정한 연결 drag 판정의 번호다(connectDimEpoch_와 다르면 다시 정한다).
+        uint32 dimEpoch = 0;
     };
 
     // 노드 하나의 진단 표지다(가장 높은 심각도와 그 첫 문구).
@@ -1444,10 +1453,11 @@ private:
     // 실패.
     Result<void> CollectEmphasisPins(const GraphPinRef& pin,
                                      Array<GraphPinRef>& out) const noexcept;
-    // 재경유마다 거꾸로 흐르는지 정한다(핀 자리가 정해진 뒤 — GD-V123).
-    void PlaceReroutes() noexcept;
+    // 재경유 하나가 거꾸로 흐르는지 정한다(핀 자리가 정해진 뒤 — GD-V123). 바뀌었으면 참이다.
+    // 재경유 점이 아니면 거짓이다.
+    bool PlaceReroute(Guid node) noexcept;
     bool RerouteReversed(Guid node) const noexcept;
-    // edges의 건너편 핀(side 방향) 자리의 x 평균이다(자리를 아는 핀이 없으면 비었다).
+    // edges의 건너편 핀(side 방향) 자리의 x 평균이다(그래프 좌표, 자리를 아는 핀이 없으면 비었다).
     Optional<float> AverageEndpointX(Span<const nodegraph::GraphEdge> edges,
                                      nodegraph::PinDirection side) const noexcept;
     // 연결 drag가 재경유 점에서 시작했으면 커서(패널)와 그 아래 적중으로 시작 핀을 다시 고른다
@@ -1458,13 +1468,28 @@ private:
     Optional<GraphPinRef> ResolveConnectTarget(const GraphHit& hit) const noexcept;
     // 편집기가 숨긴 연결 있는 핀인지다.
     bool PinHidden(const GraphPinRef& pin) const noexcept;
-    // 연결선 모양(색·두께)을 끝 노드 내용으로 다시 정한다(O(E)).
+    // 핀의 연결선 끝점이다(그래프 좌표, 핀이나 자리를 모르면 비었다).
+    Optional<Vec2> PinGraphEndpoint(const GraphPinRef& pin) const noexcept;
+
+    // 바뀐 연결선만 다시 정한다(11.4.16절 GD-V137).
+    //
+    // node에 닿은 연결선의 끝점(또는 색과 두께)을 다음에 다시 정하게 한다. 담지 못하면 전부 다시
+    // 정한다.
+    void MarkWiresStale(Guid node) noexcept;
+    void MarkLooksStale(Guid node) noexcept;
+    // 표시한 노드에 닿은 연결선의 색과 두께, 재경유 점의 색을 다시 정한다. 재경유 뒤로 이어진
+    // 것까지다.
     void UpdateWireLooks() noexcept;
-    // 연결선 끝점과 화면 안 여부를 정한다(노드 층 배치 뒤).
-    void PlaceWires(Vec2 size) noexcept;
+    void UpdateRerouteLook(Guid node) noexcept;
+    void UpdateWireLook(const nodegraph::GraphEdge& edge) noexcept;
+    // 표시한 노드에 닿은 연결선의 끝점을 다시 정한다. 이웃한 재경유의 흐르는 방향도 다시 정한다.
+    void UpdateWirePlaces() noexcept;
+    void UpdateWirePlace(const nodegraph::GraphEdge& edge) noexcept;
+    // 화면에 걸친 연결선을 정한다(노드 층 배치 뒤). 오류: 할당 실패.
+    Result<void> PlaceWires(Vec2 size) noexcept;
+    // 화면에 걸친 노드 가운데 아직 정하지 않은 것의 핀 흐림을 정한다(GD-V140).
+    void ApplyVisibleConnectDims() noexcept;
     void ClearNodes() noexcept;
-    // 노드가 지금 그래프의 몇 번째인지 맞춰 노드 층 자리를 정한다.
-    usize LayerIndexFor(const nodegraph::Graph& graph, Guid node) const noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
@@ -1486,6 +1511,16 @@ private:
     // 핀 목록 실패 Error 로그를 이미 남긴 노드다(노드마다 한 번).
     HashMap<Guid, bool> loggedPinFailures_;
     bool nodeRebuildPending_ = false;
+    // 닿은 연결선의 끝점, 색과 두께를 다시 정할 노드다. All은 목록을 담지 못했거나 모두 바뀌었다.
+    Array<Guid> staleWireNodes_;
+    Array<Guid> staleLookNodes_;
+    bool staleWiresAll_ = false;
+    bool staleLooksAll_ = false;
+    // 끝점, 색과 두께를 다시 정한 연결선 수의 누계다(시험·진단).
+    uint64 wirePlaceCount_ = 0;
+    uint64 wireLookCount_ = 0;
+    // 값 편집기가 보이는 상세 등급이었다(작아지는 순간에만 초점 있는 칸을 확정한다).
+    bool pinEditorsShown_ = false;
     // 노드 Element를 만든 그래프다(graph_와 다르면 다음 배치에서 다시 만든다).
     Guid nodesGraph_;
     // 노드 Element를 만들 때 모델이 읽기 전용이었는지다.
@@ -1544,6 +1579,10 @@ private:
     OrderedSet<Guid> commentSelection_;
     OrderedSet<Guid> commentPreview_;
     bool previewActive_ = false;
+    // 선택 그림을 켠 노드다(달라진 노드만 고친다 — 11.4.16절 GD-V139). 담지 못하면 lost이고 다음에
+    // 모두 맞춘다.
+    Array<Guid> shownSelection_;
+    bool shownSelectionLost_ = false;
     SelectionChangedHandler onSelectionChanged_;
     NodeDoubleClickedHandler onNodeDoubleClicked_;
     // 왼쪽 버튼 몸짓 상태다: 누를 때 수식키, 누른 노드와 잡은 자리(그래프 점 − 노드 위치), 움직인
@@ -1612,6 +1651,9 @@ private:
     // 바뀐다).
     Optional<Guid> connectReroute_;
     Vec2 connectOrigin_{};
+    // 핀 흐림 판정의 번호와 흐림을 정한 노드다(11.4.16절 GD-V140 — 화면에 들어온 노드만 정한다).
+    uint32 connectDimEpoch_ = 0;
+    Array<Guid> connectDimmed_;
     // 이 drag에서 판정·모델 읽기 실패 Warning을 이미 남겼다.
     bool connectCheckWarned_ = false;
     // 이 drag에서 피드백 상자 만들기 실패 Warning을 이미 남겼다.

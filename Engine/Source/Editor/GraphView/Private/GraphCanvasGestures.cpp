@@ -241,11 +241,38 @@ bool GraphCanvas::ShownSelected(Guid node) const noexcept {
 }
 
 void GraphCanvas::ApplySelectionLook() noexcept {
-    nodes_.ForEach([this](const Guid& id, NodeEntry& entry) noexcept {
+    const auto apply = [this](const Guid& id, NodeEntry& entry) noexcept {
         if (entry.element.Get() != nullptr) {
             entry.element->SetSelected(ShownSelected(id));
         }
-    });
+    };
+    const auto applyTo = [&](const Guid& id) noexcept {
+        if (NodeEntry* entry = nodes_.Find(id)) {
+            apply(id, *entry);
+        }
+    };
+
+    // 켜 둔 노드와 이제 켤 노드만 본다(11.4.16절 GD-V139).
+    const OrderedSet<Guid>& shown = previewActive_ ? preview_ : selection_;
+    if (shownSelectionLost_) {
+        nodes_.ForEach(apply);
+    } else {
+        for (const Guid& id : shownSelection_) {
+            applyTo(id);
+        }
+
+        for (const Guid& id : shown) {
+            applyTo(id);
+        }
+    }
+
+    shownSelection_.Clear();
+    shownSelectionLost_ = !shownSelection_.TryReserve(shown.Count());
+    if (!shownSelectionLost_) {
+        for (const Guid& id : shown) {
+            (void)shownSelection_.TryPushBack(id);
+        }
+    }
 
     ApplyCommentSelectionLook();
 
@@ -1002,24 +1029,17 @@ void GraphCanvas::UpdateMarquee(Vec2 graphCursor) noexcept {
 
     // 측정 상자가 사각형과 겹치는 노드다(UE FindNodesAffectedByMarquee — 측정 전 노드는 뺀다).
     OrderedSet<Guid> affected(allocator_);
-    const usize count = nodeLayer_.Get() != nullptr ? nodeLayer_->NodeCount() : 0;
-    for (usize index = 0; index < count; ++index) {
-        const GraphNodeElement* node = nodeLayer_->NodeAt(index);
-        if (node == nullptr) {
-            continue;
+    Array<Guid> touched(allocator_);
+    if (nodeLayer_.Get() != nullptr) {
+        if (auto collected = nodeLayer_->CollectNodes(*box, touched); !collected) {
+            Log::Warning(LogGraphView, "A graph canvas could not update its marquee ({Error})",
+                         ErrorCodeName(collected.Error()));
+            return;
         }
+    }
 
-        const Vec2 size = node->Layout().size;
-        if (size.x <= 0.0f || size.y <= 0.0f) {
-            continue;
-        }
-
-        const Box2<float> bounds(node->GraphPosition(), node->GraphPosition() + size);
-        if (!bounds.Overlaps(*box)) {
-            continue;
-        }
-
-        if (auto added = affected.Add(Guid(node->Content().node)); !added) {
+    for (const Guid& node : touched) {
+        if (auto added = affected.Add(Guid(node)); !added) {
             Log::Warning(LogGraphView, "A graph canvas could not update its marquee ({Error})",
                          ErrorCodeName(added.Error()));
             return;

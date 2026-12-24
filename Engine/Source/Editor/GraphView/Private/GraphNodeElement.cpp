@@ -1,3 +1,4 @@
+#include "GraphNodeBoundsSink.h"
 #include "GraphPinValueEditor.h"
 #include "GraphViewIcons.h"
 #include "GraphViewLog.h"
@@ -444,9 +445,18 @@ void GraphNodeElement::SetGraphPosition(Vec2 position) noexcept {
     }
 
     graphPosition_ = position;
+    if (boundsSink_ != nullptr) {
+        boundsSink_->NoteNodeBounds(boundsKey_);
+    }
+
     if (Element* parent = Parent(); parent != nullptr) {
         parent->InvalidateArrangement();
     }
+}
+
+void GraphNodeElement::SetBoundsSink(GraphNodeBoundsSink* sink, uint32 key) noexcept {
+    boundsSink_ = sink;
+    boundsKey_ = key;
 }
 
 void GraphNodeElement::ApplyDetail() noexcept {
@@ -489,8 +499,12 @@ void GraphNodeElement::ApplyDetail() noexcept {
     }
 }
 
+bool GraphNodeElement::HasBubble() const noexcept {
+    return bubbleLabel_ && content_.bubbleVisible;
+}
+
 bool GraphNodeElement::BubbleShown() const noexcept {
-    return bubbleLabel_ && content_.bubbleVisible && detail_ >= GraphDetail::Medium;
+    return HasBubble() && detail_ >= GraphDetail::Medium;
 }
 
 bool GraphNodeElement::IssueIsWarning() const noexcept {
@@ -500,7 +514,7 @@ bool GraphNodeElement::IssueIsWarning() const noexcept {
 
 GraphMargin GraphNodeElement::PaintOverhang() const noexcept {
     GraphMargin overhang{};
-    if (BubbleShown()) {
+    if (HasBubble()) {
         const Vec2 text = bubbleLabel_->GetDesiredSize();
         const float pad = style_.bubblePadding * 2.0f;
         overhang.top = style_.bubbleGap + pad + text.y;
@@ -521,6 +535,15 @@ Vec2 GraphNodeElement::LabelSize(const SharedPtr<ui::TextLabel>& label) const no
 }
 
 Vec2 GraphNodeElement::ComputeDesiredSize(float) const noexcept {
+    const Vec2 size = MeasureLayout();
+    if (boundsSink_ != nullptr) {
+        boundsSink_->NoteNodeBounds(boundsKey_);
+    }
+
+    return size;
+}
+
+Vec2 GraphNodeElement::MeasureLayout() const noexcept {
     const usize inputCount = content_.inputs.Size();
     const usize outputCount = content_.outputs.Size();
     Array<GraphPinRowInput> inputs(allocator_);

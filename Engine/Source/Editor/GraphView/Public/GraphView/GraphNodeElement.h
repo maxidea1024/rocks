@@ -21,6 +21,7 @@ class TextShaper;
 
 namespace rocks::editor {
 
+class GraphNodeBoundsSink;
 class GraphPinValueEditor;
 class GraphPinValueSink;
 
@@ -169,8 +170,13 @@ public:
     }
 
     // 노드 상자 밖으로 그리는 폭이다(위는 보이는 말풍선, 옆과 아래는 말풍선·재경유 점의 오류 줄이
-    // 넘치는 만큼 — 노드 층이 화면 밖 판정에 더한다, 그래프 단위).
+    // 넘치는 만큼 — 노드 층이 화면 밖 판정에 더한다, 그래프 단위). 말풍선은 숨는 상세 등급에서도
+    // 센다(11.4.16절 GD-V133 — 배율이 상자를 바꾸지 않는다).
     GraphMargin PaintOverhang() const noexcept;
+
+    // 자리를 바꾸거나 다시 측정할 때마다 알릴 곳이다(노드 층 — 11.4.16절 GD-V133, null이면 알리지
+    // 않는다). key는 그대로 돌려준다. sink는 이 Element보다 오래 살거나 먼저 null로 바꿔야 한다.
+    void SetBoundsSink(GraphNodeBoundsSink* sink, uint32 key) noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
@@ -184,7 +190,11 @@ private:
     Result<void> ReconcileEditors() noexcept;
     void RemoveEditor(GraphPinValueEditor& editor) noexcept;
     void ApplyDetail() noexcept;
+    // 말풍선이 켜져 있는지다(상세 등급은 보지 않는다).
+    bool HasBubble() const noexcept;
     bool BubbleShown() const noexcept;
+    // 배치를 정하고 노드 크기를 돌려준다(실패는 Warning과 크기 0).
+    Vec2 MeasureLayout() const noexcept;
     // 오류 줄이 경고(노랑) 모양인지다 — 핀 목록 문제 없이 오류 아닌 진단 표지만 있을 때다(GD-V34).
     bool IssueIsWarning() const noexcept;
     Vec2 LabelSize(const SharedPtr<ui::TextLabel>& label) const noexcept;
@@ -235,6 +245,8 @@ private:
     Array<SharedPtr<GraphPinValueEditor>> editors_;
     GraphPinValueSink* pinValueSink_ = nullptr;
     ui::Platform platform_{};
+    GraphNodeBoundsSink* boundsSink_ = nullptr;
+    uint32 boundsKey_ = 0;
 };
 
 } // namespace rocks::editor

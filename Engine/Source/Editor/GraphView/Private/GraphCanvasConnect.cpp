@@ -653,7 +653,49 @@ void GraphCanvas::ApplyConnectDims(const nodegraph::GraphReadView& view,
 }
 
 void GraphCanvas::ApplyAllConnectDims() noexcept {
-    if (model_.Get() == nullptr || nodeLayer_.Get() == nullptr) {
+    // 앞서 정한 것을 모두 낡게 한다. 0은 아직 정하지 않은 노드의 값이라 건너뛴다.
+    ++connectDimEpoch_;
+    if (connectDimEpoch_ == 0) {
+        ++connectDimEpoch_;
+    }
+
+    // 화면에 있는 노드는 지금, 나중에 들어오는 노드는 배치에서 정한다.
+    ApplyVisibleConnectDims();
+    InvalidateArrangement();
+}
+
+void GraphCanvas::ApplyVisibleConnectDims() noexcept {
+    if (leftGesture_ != LeftGesture::Connect || model_.Get() == nullptr ||
+        nodeLayer_.Get() == nullptr) {
+        return;
+    }
+
+    // 정할 노드가 있을 때만 모델을 읽는다.
+    Array<Guid> pending(allocator_);
+    Result<void> collected = Result<void>::Success();
+    for (const SharedPtr<ui::Element>& child : nodeLayer_->VisibleNodes()) {
+        const Guid id = static_cast<const GraphNodeElement&>(*child).Content().node;
+        const NodeEntry* entry = nodes_.Find(id);
+        if (entry != nullptr && entry->dimEpoch != connectDimEpoch_) {
+            collected = pending.TryPushBack(id);
+            if (!collected) {
+                break;
+            }
+        }
+    }
+
+    if (collected && pending.IsEmpty()) {
+        return;
+    }
+
+    if (collected) {
+        // 놓을 때 지울 노드를 먼저 담는다.
+        collected = connectDimmed_.TryReserve(connectDimmed_.Size() + pending.Size());
+    }
+
+    if (!collected) {
+        Log::Warning(LogGraphView, "A graph canvas could not dim pins ({Error})",
+                     ErrorCodeName(collected.Error()));
         return;
     }
 
@@ -665,12 +707,15 @@ void GraphCanvas::ApplyAllConnectDims() noexcept {
     }
 
     const nodegraph::GraphReadView view = read.Value().View();
-    nodes_.ForEach([&](const Guid& id, NodeEntry& entry) noexcept {
-        (void)id;
-        if (entry.element.Get() != nullptr) {
-            ApplyConnectDims(view, *entry.element);
+    for (const Guid& id : pending) {
+        NodeEntry& entry = *nodes_.Find(id);
+        if (entry.dimEpoch == 0) {
+            (void)connectDimmed_.TryPushBack(id);
         }
-    });
+
+        entry.dimEpoch = connectDimEpoch_;
+        ApplyConnectDims(view, *entry.element);
+    }
 }
 
 void GraphCanvas::DiscardConnect() noexcept {
@@ -702,13 +747,14 @@ void GraphCanvas::DiscardConnect() noexcept {
     }
 
     UpdatePinCues(false);
-    nodes_.ForEach([](const Guid& id, NodeEntry& entry) noexcept {
-        (void)id;
-        if (entry.element.Get() != nullptr) {
-            entry.element->ClearPinDimming();
+    for (const Guid& id : connectDimmed_) {
+        if (NodeEntry* entry = nodes_.Find(id)) {
+            entry->element->ClearPinDimming();
+            entry->dimEpoch = 0;
         }
-    });
+    }
 
+    connectDimmed_.Clear();
     if (wireLayer_.Get() != nullptr) {
         (void)wireLayer_->SetPreviewWires({});
     }
