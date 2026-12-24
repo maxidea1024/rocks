@@ -25,10 +25,12 @@ namespace RocksSkeletalMeshExtractorPrivate
 	};
 
 	// 원본 다각형 묶음 하나다. Index는 기록의 묶음 번호(Compact 뒤 번호 = 앞 번호 순위), Id는 메시 설명의 원래 묶음 번호다.
+	// 빈 묶음(Triangles 0)은 번호는 차지하지만 UE 섹션이 되지 않는다.
 	struct FSourceGroup
 	{
 		int32 Index = 0;
 		int32 Id = 0;
+		int32 Triangles = 0;
 		FName Slot;
 	};
 
@@ -40,7 +42,7 @@ namespace RocksSkeletalMeshExtractorPrivate
 		TArray<FSourceGroup> Groups;
 		for (const FPolygonGroupID Group : Source.PolygonGroups().GetElementIDs())
 		{
-			Groups.Add({Groups.Num(), Group.GetValue(), Slots.IsValid() ? Slots[Group] : FName(NAME_None)});
+			Groups.Add({Groups.Num(), Group.GetValue(), Source.GetNumPolygonGroupTriangles(Group), Slots.IsValid() ? Slots[Group] : FName(NAME_None)});
 		}
 
 		return Groups;
@@ -81,13 +83,13 @@ namespace RocksSkeletalMeshExtractorPrivate
 		TArray<int32> Result;
 		for (const FSourceGroup& Group : Groups)
 		{
-			// UE는 원래 번호로 표를 읽고, 표 밖 번호가 있으면 아무것도 바꾸지 않는다.
-			if (!Remap.IsValidIndex(Group.Id))
+			// UE는 면의 원래 번호로 표를 읽고, 표 밖 번호의 면이 있으면 아무것도 바꾸지 않는다(빈 묶음에는 면이 없다).
+			if (!Remap.IsValidIndex(Group.Id) && Group.Triangles > 0)
 			{
 				return Identity;
 			}
 
-			Result.Add(Remap[Group.Id]);
+			Result.Add(Remap.IsValidIndex(Group.Id) ? Remap[Group.Id] : Group.Id);
 		}
 
 		return Result;
@@ -140,20 +142,23 @@ namespace RocksSkeletalMeshExtractorPrivate
 				int32 Matches = 0;
 				for (int32 Group = 0; Group < Groups.Num(); ++Group)
 				{
-					if (GroupMaterials[Group] == Section.MaterialIndex)
+					if (Groups[Group].Triangles > 0 && GroupMaterials[Group] == Section.MaterialIndex)
 					{
 						Target = Groups[Group].Index;
 						++Matches;
 					}
 				}
 
-				// 같은 머티리얼의 묶음이 여럿이거나 없음, 두 섹션이 한 묶음을 가리킴: 천이 놓일 곳이 정해지지 않는다.
-				const bool bTaken = Bindings.ContainsByPredicate([Target](const FClothBinding& Binding) { return Binding.Section == Target; });
-				if (Matches != 1 || bTaken)
+				// 같은 머티리얼의 묶음이 여럿이거나 없음, 같은 머티리얼의 섹션이 둘 이상: 천이 놓일 곳이 정해지지 않는다.
+				// 뒤의 것은 UE가 로드 때 슬롯 수를 넘는 번호를 고친 LOD에서 생긴다(ValidateAllLodMaterialIndexes).
+				const bool bShared = LodModel.Sections.ContainsByPredicate([&Section](const FSkelMeshSection& Other) {
+					return &Other != &Section && Other.ChunkedParentSectionIndex == INDEX_NONE && Other.MaterialIndex == Section.MaterialIndex;
+				});
+				if (Matches != 1 || bShared)
 				{
 					Body.Diagnostics.Add({TEXT("ClothSectionUnmapped"), RocksExport::SeverityError,
 						FString::Printf(TEXT("LOD %d section %d has clothing but its material %d matches %d polygon groups%s"), Lod, Index, Section.MaterialIndex, Matches,
-							bTaken ? TEXT(" (another clothing section uses the same group)") : TEXT(""))});
+							bShared ? TEXT(" (another section uses the same material)") : TEXT(""))});
 					continue;
 				}
 			}
@@ -291,7 +296,7 @@ namespace RocksSkeletalMeshExtractorPrivate
 			return false;
 		}
 
-		// Rocks는 baked가 있으면 그것을, 없으면 source를 빌드하므로 섹션 번호도 그 기록의 묶음 번호다.
+		// Rocks는 baked가 있으면 그것을(IsSkeletalMeshLodGenerated), 없으면 source를 빌드하므로 섹션 번호도 그 기록의 묶음 번호다.
 		Kind = bBaked ? ELodRecord::Baked : Kind;
 		Writer.Key(TEXT("clothBindings"));
 		WriteClothBindings(CollectClothBindings(Mesh, Lod, Kind, Groups, Body), Writer);

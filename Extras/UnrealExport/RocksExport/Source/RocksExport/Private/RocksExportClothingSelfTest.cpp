@@ -212,6 +212,34 @@ void RocksExportSelfTest::RunClothingExtraction(TArray<FString>& Errors)
 	}
 
 	First.ClothingData.AssetGuid = Saved;
+	// 같은 슬롯의 빈 묶음은 섹션이 되지 않으므로 바인딩에 영향이 없고, 머티리얼 번호를 함께 쓰는 섹션은 갈 곳이 정해지지 않는다.
+	if (!bBaked)
+	{
+		FMeshDescription* Source = Mesh->GetMeshDescription(0);
+		Expect(Errors, Source != nullptr, TEXT("cannot open the mesh description"));
+		if (Source != nullptr)
+		{
+			FSkeletalMeshAttributes Attributes(*Source);
+			const TPolygonGroupAttributesRef<FName> Slots = Attributes.GetPolygonGroupMaterialSlotNames();
+			const FName Slot = Slots[Source->PolygonGroups().GetFirstValidID()];
+			Slots[Source->CreatePolygonGroup()] = Slot;
+			Mesh->CommitMeshDescription(0);
+			FRocksAssetBody WithEmpty;
+			Expect(Errors, Extract(*Mesh, WithEmpty, Error) && LodBindings(WithEmpty, 0).Num() == Cloths.Num()
+				&& !HasDiagnostic(WithEmpty, TEXT("ClothSectionUnmapped"), RocksExport::SeverityError), TEXT("empty polygon group"));
+		}
+
+		if (LodModel.Sections.Num() > 1)
+		{
+			const uint16 Material = LodModel.Sections[1].MaterialIndex;
+			LodModel.Sections[1].MaterialIndex = LodModel.Sections[0].MaterialIndex;
+			FRocksAssetBody Shared;
+			Expect(Errors, Extract(*Mesh, Shared, Error) && LodBindings(Shared, 0).Num() == FMath::Max(Cloths.Num() - 2, 0)
+				&& HasDiagnostic(Shared, TEXT("ClothSectionUnmapped"), RocksExport::SeverityError), TEXT("sections that share a material"));
+			LodModel.Sections[1].MaterialIndex = Material;
+		}
+	}
+
 	// 어느 묶음에도 대응하지 않는 섹션은 error다(원본 기록일 때).
 	if (!bBaked)
 	{
