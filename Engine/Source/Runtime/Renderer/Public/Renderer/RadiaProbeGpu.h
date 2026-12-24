@@ -58,6 +58,7 @@ struct RadiaProbeShaders {
     RadiaProbeShaderPass composite;
     RadiaProbeShaderPass filter;
     RadiaProbeShaderPass irradiance;
+    RadiaProbeShaderPass rough;
     RadiaProbeShaderPass integrate;
     RadiaProbeShaderPass occlusion;
     RadiaProbeShaderPass temporal;
@@ -83,7 +84,8 @@ struct RadiaProbeHistory {
     GraphTexture sceneDepth;
     // 확산 간접광(RadiaProbeTargets::gather)이다. sceneDepth와 같은 프레임의 것이어야 한다.
     GraphTexture gather;
-    // gather에 짧은 거리 AO의 칸이 있다(37.5n절 7).
+    // gather에 짧은 거리 AO의 칸이 있다(37.5n절 7). 거친 반사의 칸은 이번 프레임과 같아야 한다
+    // (다르면 gather를 넣지 않는다).
     bool occlusion = false;
 };
 
@@ -124,6 +126,10 @@ struct RadiaProbeInputs {
     // Deferred의 법선과 셰이딩 모델이다. null이면 법선을 깊이에서 구한다(Forward+).
     GraphTexture gbufferA;
     GraphTexture gbufferB;
+    // clear coat의 coat 거칠기와 바닥 법선이다. null이면 clear coat 픽셀이 없는 것으로 본다.
+    // clearCoatBottomNormal은 프로젝트가 바닥 법선을 담게 쿠킹했는가다(렌더러 32.4절).
+    GraphTexture gbufferD;
+    bool clearCoatBottomNormal = false;
     // null이면 맞은 표면이 움직이지 않는 것으로 본다.
     GraphTexture velocity;
     RadiaProbeHistory previous{};
@@ -156,10 +162,13 @@ struct RadiaProbeTargets {
     // 필터한 빛으로 구한 법선 방향마다의 조도와, probe마다 움직인 광선의 비율이다.
     GraphTexture irradiance;
     GraphTexture moving;
+    // 거친 반사가 방향마다 읽는, 테두리가 있는 빛이다(37.5o절 4.1 — GBuffer가 있는 view만).
+    GraphTexture rough;
     // 확산 간접광(노출을 뺀 조도 ÷ π)이다. view 사각형 크기의 칸을 위에서부터 앞면, 양면 잎의
-    // 뒷면, 짧은 거리 AO(occlusion이 참일 때만 — 37.5n절 7)로 쓴다. 조명 pass가
-    // ForwardLightResources::indirectIrradiance로 읽는다.
+    // 뒷면, 거친 반사(roughReflection이 참일 때만 — 37.5o절 4), 짧은 거리 AO(occlusion이 참일 때만
+    // — 37.5n절 7)로 쓴다. 조명 pass가 ForwardLightResources::indirectIrradiance로 읽는다.
     GraphTexture gather;
+    bool roughReflection = false;
     bool occlusion = false;
     // view 사각형 크기의 선형 깊이(cm, 하늘은 0)다. 다음 프레임이 표면을 견준다.
     GraphTexture sceneDepth;

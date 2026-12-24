@@ -22,6 +22,11 @@ namespace sandbox::radia_test {
 inline constexpr rocks::uint32 RadiaSceneObjects = 3;
 // M_LitConstant의 자체발광이다.
 inline constexpr double RadiaSceneEmissive = 0.01;
+// M_LitConstant의 거칠기다.
+inline constexpr double RadiaSceneRoughness = 0.45;
+// 렌더러가 넘기는 간접광 그림(37.5o절 4)의 칸이다: 앞면, 뒷면, 거친 반사(Deferred만), 짧은 거리 AO.
+inline constexpr rocks::uint32 RadiaGatherImageRoughRow = 2;
+rocks::uint32 RadiaGatherImageOcclusionRow(rocks::render::RenderPath path) noexcept;
 
 rocks::Mat4d RadiaSceneTransform(rocks::uint32 object) noexcept;
 rocks::render::RenderLightDesc RadiaSceneSun() noexcept;
@@ -33,6 +38,8 @@ rocks::Vec3d RadiaSceneSunColor() noexcept;
 // 머티리얼의 확산색과, 거친 반사를 확산에 더한 색(surface cache가 담는 것)이다.
 rocks::Vec3d LitConstantDiffuse() noexcept;
 rocks::Vec3d LitConstantColor() noexcept;
+// 머티리얼의 F0이다.
+rocks::Vec3d LitConstantSpecular() noexcept;
 
 // 거리장 추적과 무관한 광선이 만난 면이다.
 struct RadiaSurfaceHit {
@@ -68,6 +75,12 @@ struct RadiaSceneLight {
 rocks::Vec3d DirectIrradiance(const RadiaSurfaceHit& hit, const RadiaSceneLight& light) noexcept;
 rocks::Vec3d IndirectIrradiance(const RadiaSurfaceHit& hit, rocks::uint32 seed,
                                 const RadiaSceneLight& light) noexcept;
+
+// toCamera에서 볼 때 보이는 GGX 미세면이 비추는 밝기의 평균이다(Fresnel과 가림은 곱하지 않는다).
+// 셰이더처럼 분포의 꼬리 10%는 뺀다. 표면 뒤로 가는 방향은 0으로 센다.
+rocks::Vec3d ReflectedRadiance(const RadiaSurfaceHit& hit, const rocks::Vec3d& toCamera,
+                               double roughness, rocks::uint32 seed,
+                               const RadiaSceneLight& light) noexcept;
 
 // 화소의 가운데를 지나는 카메라 광선이다. 화소 사이의 자리도 된다.
 class RadiaCameraRays {

@@ -12059,8 +12059,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         // Radia 확산 간접광(37.5m절 6 — HZB 뒤, 두 경로 모두 화면 AO의 자리)이다. 광선이 읽는
         // surface cache 조명은 이 그래프의 첫 Radia view에서 이미 비췄다.
-        const auto addRadiaGather = [&](GraphTexture gbufferA,
-                                        GraphTexture gbufferB) noexcept -> Result<void> {
+        const auto addRadiaGather = [&](GraphTexture gbufferA, GraphTexture gbufferB,
+                                        GraphTexture gbufferD) noexcept -> Result<void> {
             if (captureFaceView || !radiaView) {
                 return Result<void>::Success();
             }
@@ -12085,6 +12085,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             gatherInputs.furthestHzb = finalHzb.furthest;
             gatherInputs.gbufferA = gbufferA;
             gatherInputs.gbufferB = gbufferB;
+            gatherInputs.gbufferD = gbufferD;
+            gatherInputs.clearCoatBottomNormal = desc_.clearCoatBottomNormal;
             gatherInputs.velocity = output.velocity;
             return AddRadiaGather(sceneFrame, buffers, view, gatherInputs, importedTemporalHistory,
                                   viewIrradiance);
@@ -12107,7 +12109,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
-            if (auto added = addRadiaGather(GraphTexture{}, GraphTexture{}); !added) {
+            if (auto added = addRadiaGather(GraphTexture{}, GraphTexture{}, GraphTexture{});
+                !added) {
                 return added;
             }
 
@@ -12224,7 +12227,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
-            if (auto added = addRadiaGather(output.gbufferA, output.gbufferB); !added) {
+            if (auto added = addRadiaGather(output.gbufferA, output.gbufferB, output.gbufferD);
+                !added) {
                 return added;
             }
 

@@ -18,6 +18,7 @@
 #include "/Engine/Private/Math/SphericalHarmonics.rsh"
 #include "/Engine/Private/Math/UnitVectorEncoding.rsh"
 #include "/Engine/Private/Math/VectorMath.rsh"
+#include "/Engine/Private/Lighting/RadiaSpecularOcclusion.rsh"
 #include "/Engine/Private/Radia/RadiaShortRangeOcclusion.rsh"
 #include "/Engine/Private/Radia/RadiaWorldProbeMath.rsh"
 #include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
@@ -514,6 +515,16 @@ float4 ProbeRadiaOcclusionFloat(uint s, uint c) {
     return result;
 }
 
+// 반사 원뿔과 열린 원뿔이 겹치는 정도(두 순서)와, 열린 방향이 반사를 남기는 비율이다.
+float4 ProbeRadiaSpecularConeFloat(uint c) {
+    const float first = ProbeUnit(c, 0u) * Pi;
+    const float second = ProbeUnit(c, 1u) * Pi;
+    const float apart = ProbeUnit(c, 2u) * Pi;
+    const float3 openDirection = ProbeDirection(c, 3u) * ProbeUnit(c, 6u);
+    return float4(RadiaConeOverlap(first, second, apart), RadiaConeOverlap(second, first, apart),
+                  RadiaSpecularVisibility(openDirection, ProbeDirection(c, 7u), ProbeUnit(c, 10u)), 0.0);
+}
+
 float4 MathFloatProbePixel(float4 position : SV_Position) : SV_Target0 {
     const uint f = ProbeFunction();
     const uint s = ProbeSelector();
@@ -562,7 +573,11 @@ float4 MathFloatProbePixel(float4 position : SV_Position) : SV_Target0 {
         return ProbeRadiaWorldProbeFloat(s, c);
     }
 
-    return ProbeRadiaOcclusionFloat(s, c);
+    if (f < ProbeRadiaSpecularCone) {
+        return ProbeRadiaOcclusionFloat(s, c);
+    }
+
+    return ProbeRadiaSpecularConeFloat(c);
 }
 
 // 공유 모서리 watertight 시험이다: 삼각형 A(p0, p1, p2)와 B(p2, p1, p3)가 모서리 p1–p2를 나눈다. 광선은

@@ -67,4 +67,8 @@ ROCKS_RENDERER_API float RadiaGatherFrameLimit(const RadiaProbeSettings& setting
 ROCKS_RENDERER_API uint32 RadiaProbeSequenceOf(const RadiaProbeSettings& settings,
                                                uint64 frame) noexcept;
 
+// 거친 반사의 빛에서 절반으로 줄인 격자의 비율(0–1)이다(37.5o절 4.1). 표본 넷이 나누어 맡는 넓이에
+// 맞춘다. rays는 probe 한 변의 칸 수다.
+ROCKS_RENDERER_API float RadiaProbeRoughBlend(uint32 rays) noexcept;
+
 } // namespace rocks::render

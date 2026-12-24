@@ -77,6 +77,7 @@ ROCKS_SHADER_TYPE_NAME(RadiaProbeFieldTraceComputeType, "RadiaProbeFieldTraceCom
 ROCKS_SHADER_TYPE_NAME(RadiaProbeCompositeComputeType, "RadiaProbeCompositeCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaProbeFilterComputeType, "RadiaProbeFilterCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaProbeIrradianceComputeType, "RadiaProbeIrradianceCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaProbeRoughComputeType, "RadiaProbeRoughCompute");
 // 픽셀마다 probe에서 읽기와 시간 누적이다(37.5m절 6).
 ROCKS_SHADER_TYPE_NAME(RadiaProbeIntegrateComputeType, "RadiaProbeIntegrateCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaGatherTemporalComputeType, "RadiaGatherTemporalCompute");
@@ -159,6 +160,7 @@ inline constexpr char RadiaProbeRadianceTargetName[] = "radiaProbeRadianceTarget
 inline constexpr char RadiaProbeHitsTargetName[] = "radiaProbeHitsTarget";
 inline constexpr char RadiaProbeMovingTargetName[] = "radiaProbeMovingTarget";
 inline constexpr char RadiaProbeIrradianceTargetName[] = "radiaProbeIrradianceTarget";
+inline constexpr char RadiaProbeRoughTargetName[] = "radiaProbeRoughTarget";
 inline constexpr char RadiaGatherTargetName[] = "radiaGatherTarget";
 inline constexpr char RadiaSceneDepthTargetName[] = "radiaSceneDepthTarget";
 inline constexpr char RadiaOcclusionTargetName[] = "radiaOcclusionTarget";

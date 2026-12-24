@@ -21,6 +21,8 @@ constexpr float RadiaGatherSteadyQuality = 4.0f;
 // 갱신 속도의 범위다.
 constexpr float RadiaGatherMinUpdateSpeed = 0.5f;
 constexpr float RadiaGatherMaxUpdateSpeed = 8.0f;
+// 거친 반사의 표본 수(Radia/RadiaRoughReflection.rsh)다.
+constexpr float RadiaRoughSamples = 4.0f;
 // 모든 backend가 만들 수 있는 2D 텍스처 한 변의 상한이다.
 constexpr uint32 RadiaProbeMaxAtlasSize = 16384;
 
@@ -116,6 +118,13 @@ float RadiaGatherFrameLimit(const RadiaProbeSettings& settings, float updateSpee
     const float speed =
         math::Clamp(updateSpeed, RadiaGatherMinUpdateSpeed, RadiaGatherMaxUpdateSpeed);
     return static_cast<float>(settings.temporalMaxFrames) / platform::PlatformMath::Sqrt(speed);
+}
+
+float RadiaProbeRoughBlend(uint32 rays) noexcept {
+    // 표본 하나가 맡는 입체각(1 ÷ 표본 수)의 원뿔이 칸 몇 개를 덮는가다. 그 수의 log2가 mip이다.
+    const float covered = 1.0f / (RadiaRoughSamples * 2.0f * math::Pi<float>);
+    const float texels = platform::PlatformMath::Sqrt(covered) * static_cast<float>(rays);
+    return math::Clamp(platform::PlatformMath::Log2(math::Max(texels, 1.0f)), 0.0f, 1.0f);
 }
 
 uint32 RadiaProbeSequenceOf(const RadiaProbeSettings& settings, uint64 frame) noexcept {

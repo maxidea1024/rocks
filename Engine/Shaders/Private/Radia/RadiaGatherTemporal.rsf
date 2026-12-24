@@ -1,8 +1,8 @@
 // 픽셀마다의 확산 간접광을 지난 프레임과 섞는다(엔진 셰이더 타입 RadiaGatherTemporalCompute — Docs/Design/Renderer 37.5m절 6, UE
 // LumenScreenProbeGatherTemporal.usf ScreenProbeTemporalReprojectionCS·StochasticLightingTileClassification.usf). 결과가
 // 조명 pass가 읽는 텍스처이고 다음 프레임의 이력이다: view 사각형 크기의 칸을 위에서부터 앞면(a는 센 프레임 수), 뒷면(a는
-// 빨리 잊는 정도), 짧은 거리 AO(rgb는 열린 방향 × 열린 비율, a는 세기 — 37.5n절 7, 끄면 이 칸이 없다)로 쓴다. 다음 프레임이
-// 표면을 견줄 선형 깊이(하늘은 0)도 적는다.
+// 빨리 잊는 정도), 거친 반사(GBuffer가 있는 view만 — 37.5o절 4), 짧은 거리 AO(rgb는 열린 방향 × 열린 비율, a는 세기 —
+// 37.5n절 7, 끄면 이 칸이 없다)로 쓴다. 다음 프레임이 표면을 견줄 선형 깊이(하늘은 0)도 적는다.
 //
 // root 상수: probeScreen = (센 수의 상한, 깊이의 허용 오차, 1 ÷ 가장 빨리 잊는 움직인 광선의 비율, 빨리 잊는 정도의 상한)이다.
 // probePreviousColor는 RadiaOcclusionCommon.rsh에 있다.
@@ -24,6 +24,7 @@ struct RadiaGatherHistory {
     bool found;
     float3 front;
     float3 back;
+    float3 rough;
     // 1을 더하기 전의 센 수와, 지난 프레임에 빨리 잊던 정도다.
     float frames;
     float fastUpdate;
@@ -36,6 +37,7 @@ RadiaGatherHistory ReadRadiaGatherHistory(uint2 pixel, RadiaProbeSurface surface
     history.found = false;
     history.front = float3(0.0, 0.0, 0.0);
     history.back = float3(0.0, 0.0, 0.0);
+    history.rough = float3(0.0, 0.0, 0.0);
     history.frames = 0.0;
     history.fastUpdate = 0.0;
     history.occlusion = float3(0.0, 0.0, 0.0);
@@ -48,11 +50,7 @@ RadiaGatherHistory ReadRadiaGatherHistory(uint2 pixel, RadiaProbeSurface surface
         const float2 at = past.uv * float2(size) - 0.5;
         const int2 corner = int2(floor(at));
         const float2 fraction = at - floor(at);
-        const float3 towardCamera = viewToClip[3][3] >= 1.0
-                                        ? -float3(translatedWorldToView[0].z, translatedWorldToView[1].z,
-                                                  translatedWorldToView[2].z)
-                                        : -surface.position / max(length(surface.position), 1.0e-3);
-        const float facing = saturate(dot(surface.normal, towardCamera));
+        const float facing = saturate(dot(surface.normal, RadiaTowardCamera(surface.position)));
         const float tolerance = past.depth * RadiaProbeRoot.probeScreen.y *
                                 (surface.foliage ? RadiaGatherFoliageTolerance : 1.0) *
                                 lerp(RadiaGatherToleranceRange.x, RadiaGatherToleranceRange.y, noise) /
@@ -75,9 +73,15 @@ RadiaGatherHistory ReadRadiaGatherHistory(uint2 pixel, RadiaProbeSurface surface
             history.frames += front.a * weight;
             history.back += back.rgb * weight;
             history.fastUpdate += back.a * weight;
+            if (RadiaProbeHas(RadiaProbeFlagGBuffer)) {
+                history.rough +=
+                    radiaPreviousGather.Load(int3(safe + int2(0, size.y * int(RadiaGatherRoughRow)), 0)).rgb * weight;
+            }
+
             if (RadiaProbeHas(RadiaProbeFlagPreviousOcclusion)) {
                 history.occlusion +=
-                    radiaPreviousGather.Load(int3(safe + int2(0, size.y * 2), 0)).rgb * weight;
+                    radiaPreviousGather.Load(int3(safe + int2(0, size.y * int(RadiaGatherOcclusionRow())), 0)).rgb *
+                    weight;
             }
 
             sum += weight;
@@ -87,6 +91,7 @@ RadiaGatherHistory ReadRadiaGatherHistory(uint2 pixel, RadiaProbeSurface surface
         const float scale = 1.0 / max(sum, 0.01);
         history.front *= scale;
         history.back *= scale;
+        history.rough *= scale;
         history.frames *= scale;
         history.fastUpdate *= scale;
         history.occlusion *= scale;
@@ -100,10 +105,12 @@ void RadiaGatherTemporalCompute(uint3 threadId : SV_DispatchThreadID) {
     const uint2 pixel = threadId.xy;
     const uint2 size = uint2(renderSize);
     if (all(pixel < size)) {
-        const uint2 lower = pixel + uint2(0u, size.y);
+        const uint2 lower = pixel + uint2(0u, size.y * RadiaGatherBackRow);
+        const uint2 roughTexel = pixel + uint2(0u, size.y * RadiaGatherRoughRow);
         float4 front = float4(0.0, 0.0, 0.0, 0.0);
         float4 back = float4(0.0, 0.0, 0.0, 0.0);
         float4 open = float4(0.0, 0.0, 0.0, 0.0);
+        float3 rough = float3(0.0, 0.0, 0.0);
         const RadiaProbeSurface surface = LoadRadiaProbeSurface(pixel);
         if (surface.valid) {
             const float4 limits = RadiaProbeRoot.probeScreen;
@@ -130,6 +137,10 @@ void RadiaGatherTemporalCompute(uint3 threadId : SV_DispatchThreadID) {
             front = float4(-min(-mixedFront, 0.0), frames);
             back = float4(-min(-mixedBack, 0.0), fastUpdate);
 
+            if (RadiaProbeHas(RadiaProbeFlagGBuffer)) {
+                rough = -min(-lerp(history.rough, radiaGather.Load(int3(int2(roughTexel), 0)).rgb, share), 0.0);
+            }
+
             if (RadiaOcclusionFactor() > 0) {
                 const RadiaOcclusionValue occlusion = LoadRadiaOcclusion(pixel, surface);
                 float3 mixed = occlusion.open;
@@ -146,8 +157,12 @@ void RadiaGatherTemporalCompute(uint3 threadId : SV_DispatchThreadID) {
         const float deviceZ = sceneDepth.Load(int3(int2(viewRectMin) + int2(pixel), 0));
         radiaGatherTarget[pixel] = front;
         radiaGatherTarget[lower] = back;
+        if (RadiaProbeHas(RadiaProbeFlagGBuffer)) {
+            radiaGatherTarget[roughTexel] = float4(rough, 0.0);
+        }
+
         if (RadiaOcclusionFactor() > 0) {
-            radiaGatherTarget[pixel + uint2(0u, size.y * 2u)] = open;
+            radiaGatherTarget[pixel + uint2(0u, size.y * RadiaGatherOcclusionRow())] = open;
         }
 
         radiaSceneDepthTarget[pixel] = deviceZ > 0.0 ? ConvertFromDeviceZ(deviceZ) : 0.0;

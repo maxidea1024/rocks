@@ -51,6 +51,14 @@ ROCKS_RADIA_CONSTANT RadiaProbeFlagVelocity = 16u;
 ROCKS_RADIA_CONSTANT RadiaProbeFlagPreviousGather = 32u;
 // 그 간접광에 짧은 거리 AO의 칸이 있다(37.5n절 7).
 ROCKS_RADIA_CONSTANT RadiaProbeFlagPreviousOcclusion = 64u;
+// GBuffer D가 있다. clear coat의 바닥 법선도 담고 있다(37.5o절 4.2).
+ROCKS_RADIA_CONSTANT RadiaProbeFlagCustomData = 128u;
+ROCKS_RADIA_CONSTANT RadiaProbeFlagClearCoatBottomNormal = 256u;
+
+// ---- 확산 간접광 텍스처(radiaGather)의 칸 ----
+// view 사각형 크기의 칸을 위에서부터 앞면, 뒷면, 거친 반사(GBuffer가 있는 view만), 짧은 거리 AO(켠 view만)로 쓴다.
+ROCKS_RADIA_CONSTANT RadiaGatherBackRow = 1u;
+ROCKS_RADIA_CONSTANT RadiaGatherRoughRow = 2u;
 
 #undef ROCKS_RADIA_CONSTANT
 #if !defined(ROCKS_SHADER_MODEL_MAJOR)

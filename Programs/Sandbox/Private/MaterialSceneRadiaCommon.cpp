@@ -34,6 +34,8 @@ constexpr double EdgeMargin = 25.0;
 // 화소마다 쏘는 경로 수와, 직접광을 빼고 튕기는 횟수다.
 constexpr uint32 PathCount = 256;
 constexpr uint32 PathBounces = 4;
+// 보이는 GGX 분포에서 남기는 비율이다(셰이더 RadiaRoughSampleRange와 같다).
+constexpr double VisibleNormalRange = 0.9;
 
 // 물체의 상자를 margin만큼 넓혀(음수면 줄여) 광선과 만나는 구간이다. 만나지 않으면 거짓이다.
 bool CrossesObject(uint32 object, const Vec3d& start, const Vec3d& direction, double margin,
@@ -89,6 +91,58 @@ Vec3d CosineDirection(const Vec3d& normal, uint32& state) noexcept {
            Cross(normal, tangent) * (radius * platform::PlatformMath::Sin(angle)) + normal * height;
 }
 
+// 보이는 GGX 미세면의 법선이다(Heitz 2018 — 축과 나란한 법선 둘레). toCamera는 단위 벡터다.
+Vec3d VisibleMicroNormal(const Vec3d& normal, const Vec3d& toCamera, double alpha,
+                         uint32& state) noexcept {
+    using platform::PlatformMath;
+    const Vec3d tangent(normal.y, normal.z, normal.x);
+    const Vec3d bitangent = Cross(normal, tangent);
+    const Vec3d stretched = Vec3d(Dot(toCamera, tangent) * alpha, Dot(toCamera, bitangent) * alpha,
+                                  Dot(toCamera, normal))
+                                .NormalizedOr(Vec3d(0.0, 0.0, 1.0));
+    const Vec3d side = Vec3d(-stretched.y, stretched.x, 0.0).NormalizedOr(Vec3d(1.0, 0.0, 0.0));
+    const double radius = math::Sqrt(PathNumber(state) * VisibleNormalRange);
+    const double angle = PathNumber(state) * 2.0 * math::Pi<double>;
+    const double first = radius * PlatformMath::Cos(angle);
+    const double lean = 0.5 * (1.0 + stretched.z);
+    const double second = math::Lerp(math::Sqrt(math::Max(1.0 - first * first, 0.0)),
+                                     radius * PlatformMath::Sin(angle), lean);
+    const Vec3d bulge =
+        side * first + Cross(stretched, side) * second +
+        stretched * math::Sqrt(math::Max(1.0 - first * first - second * second, 0.0));
+    return (tangent * (bulge.x * alpha) + bitangent * (bulge.y * alpha) +
+            normal * math::Max(bulge.z, 0.0))
+        .NormalizedOr(normal);
+}
+
+// start에서 direction 쪽으로 이어지는 경로 하나가 가져오는 빛 × π다.
+Vec3d PathLight(Vec3d start, Vec3d direction, uint32& state,
+                const RadiaSceneLight& light) noexcept {
+    const Vec3d albedo = LitConstantColor();
+    // 조도로 센다: 표면에서 나가는 밝기 × π = 반사율 × 조도 + 자체발광 × π.
+    Vec3d sum = Vec3d::Zero();
+    Vec3d weight = Vec3d::Splat(1.0);
+    for (uint32 bounce = 0; bounce < PathBounces; ++bounce) {
+        const RadiaSurfaceHit hit = TraceObjects(start, direction);
+        if (!hit.found) {
+            const Vec3d sky = light.sky * math::Pi<double>;
+            sum = sum + Vec3d(weight.x * sky.x, weight.y * sky.y, weight.z * sky.z);
+            break;
+        }
+
+        const Vec3d direct = DirectIrradiance(hit, light);
+        const double emitted = RadiaSceneEmissive * math::Pi<double>;
+        sum = sum + Vec3d(weight.x * (albedo.x * direct.x + emitted),
+                          weight.y * (albedo.y * direct.y + emitted),
+                          weight.z * (albedo.z * direct.z + emitted));
+        weight = Vec3d(weight.x * albedo.x, weight.y * albedo.y, weight.z * albedo.z);
+        start = hit.position + hit.normal * 0.01;
+        direction = CosineDirection(hit.normal, state);
+    }
+
+    return sum;
+}
+
 } // namespace
 
 Mat4d RadiaSceneTransform(uint32 object) noexcept {
@@ -137,8 +191,16 @@ Vec3d LitConstantDiffuse() noexcept {
 }
 
 Vec3d LitConstantColor() noexcept {
-    const Vec3d f0 = Vec3d::Splat(DielectricF0 * (1.0 - Metallic)) + BaseColor * Metallic;
-    return BaseColor * (1.0 - Metallic) + f0 * RoughSpecular;
+    return BaseColor * (1.0 - Metallic) + LitConstantSpecular() * RoughSpecular;
+}
+
+Vec3d LitConstantSpecular() noexcept {
+    return Vec3d::Splat(DielectricF0 * (1.0 - Metallic)) + BaseColor * Metallic;
+}
+
+uint32 RadiaGatherImageOcclusionRow(render::RenderPath path) noexcept {
+    return path == render::RenderPath::Deferred ? RadiaGatherImageRoughRow + 1
+                                                : RadiaGatherImageRoughRow;
 }
 
 RadiaSurfaceHit TraceObjects(const Vec3d& start, const Vec3d& direction) noexcept {
@@ -242,32 +304,31 @@ Vec3d DirectIrradiance(const RadiaSurfaceHit& hit, const RadiaSceneLight& light)
 
 Vec3d IndirectIrradiance(const RadiaSurfaceHit& surface, uint32 seed,
                          const RadiaSceneLight& light) noexcept {
-    const Vec3d albedo = LitConstantColor();
     Vec3d sum = Vec3d::Zero();
     uint32 state = seed;
     for (uint32 path = 0; path < PathCount; ++path) {
-        // 조도로 센다: 표면에서 나가는 밝기 × π = 반사율 × 조도 + 자체발광 × π.
-        Vec3d weight = Vec3d::Splat(1.0);
-        RadiaSurfaceHit hit = surface;
-        for (uint32 bounce = 0; bounce < PathBounces; ++bounce) {
-            const Vec3d direction = CosineDirection(hit.normal, state);
-            hit = TraceObjects(hit.position + hit.normal * 0.01, direction);
-            if (!hit.found) {
-                const Vec3d sky = light.sky * math::Pi<double>;
-                sum = sum + Vec3d(weight.x * sky.x, weight.y * sky.y, weight.z * sky.z);
-                break;
-            }
-
-            const Vec3d direct = DirectIrradiance(hit, light);
-            const double emitted = RadiaSceneEmissive * math::Pi<double>;
-            sum = sum + Vec3d(weight.x * (albedo.x * direct.x + emitted),
-                              weight.y * (albedo.y * direct.y + emitted),
-                              weight.z * (albedo.z * direct.z + emitted));
-            weight = Vec3d(weight.x * albedo.x, weight.y * albedo.y, weight.z * albedo.z);
-        }
+        const Vec3d direction = CosineDirection(surface.normal, state);
+        sum = sum + PathLight(surface.position + surface.normal * 0.01, direction, state, light);
     }
 
     return sum * (1.0 / PathCount);
+}
+
+Vec3d ReflectedRadiance(const RadiaSurfaceHit& surface, const Vec3d& toCamera, double roughness,
+                        uint32 seed, const RadiaSceneLight& light) noexcept {
+    Vec3d sum = Vec3d::Zero();
+    uint32 state = seed;
+    for (uint32 path = 0; path < PathCount; ++path) {
+        const Vec3d micro =
+            VisibleMicroNormal(surface.normal, toCamera, roughness * roughness, state);
+        const Vec3d direction = micro * (2.0 * Dot(micro, toCamera)) - toCamera;
+        if (Dot(direction, surface.normal) > 0.0) {
+            sum =
+                sum + PathLight(surface.position + surface.normal * 0.01, direction, state, light);
+        }
+    }
+
+    return sum * (1.0 / (PathCount * math::Pi<double>));
 }
 
 RadiaCameraRays::RadiaCameraRays(const render::ViewDesc& view, IntVec2 size) noexcept

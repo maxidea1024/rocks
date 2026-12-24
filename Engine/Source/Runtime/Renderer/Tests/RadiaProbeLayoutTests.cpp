@@ -1,3 +1,4 @@
+#include <Core/Math/MathUtility.h>
 #include <Renderer/RadiaProbeLayout.h>
 #include <TestSupport/Test.h>
 
@@ -91,6 +92,13 @@ TEST(RadiaProbeLayout_JitterCoversTheTile) {
     CHECK(render::RadiaProbeSequenceOf(settings, 11) == 11);
     settings.fixedJitter = 5;
     CHECK(render::RadiaProbeSequenceOf(settings, 11) == 5);
+}
+
+TEST(RadiaProbeLayout_RoughBlend) {
+    // 줄인 격자의 비율이다. 한 변이 16이면 줄인 것만, 4면 원래 칸만 읽는다.
+    CHECK(render::RadiaProbeRoughBlend(4) == 0.0f);
+    CHECK(math::Abs(render::RadiaProbeRoughBlend(8) - 0.674f) < 0.002f);
+    CHECK(render::RadiaProbeRoughBlend(16) == 1.0f);
 }
 
 TEST(RadiaProbeLayout_GatherLimits) {

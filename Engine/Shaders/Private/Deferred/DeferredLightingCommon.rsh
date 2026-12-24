@@ -50,6 +50,8 @@ bool DeferredIsOrthographicView() {
 #include "/Engine/Private/Lighting/DirectLighting.rsh"
 // Radia view의 불투명 표면은 sky 확산을 화면 간접광으로 받는다(37.5m절 6).
 #define SKY_LIGHTING_DIFFUSE_FROM_SCREEN 1
+// 반사 capture와 sky 반사도 화면 간접광의 거친 반사로 바꾼다(37.5o절 4.3).
+#define SKY_LIGHTING_SPECULAR_FROM_SCREEN 1
 #define SKY_LIGHTING_CUBE forwardLight_skyLightCube
 #define SKY_LIGHTING_CUBE_SAMPLER forwardLight_skyLightCubeSampler
 #define SKY_LIGHTING_IRRADIANCE forwardLight_skyIrradiance

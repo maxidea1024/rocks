@@ -15,7 +15,8 @@ using RadiaOcclusionCheckFn = void (*)(bool, const char*) noexcept;
 // 열린 비율만큼 받은 빛에 여러 번 튕긴 빛을 더한 배율이다(색마다).
 rocks::Vec3d OcclusionTint(const rocks::Vec3d& diffuse, double open) noexcept;
 
-// gather는 view 사각형 셋을 위아래로 둔 RGBA16Float 그림이고 셋째가 AO다.
+// gather는 view 사각형을 위아래로 둔 RGBA16Float 그림이고 마지막 칸(RadiaGatherImageOcclusionRow)이
+// AO다.
 void CheckRadiaOcclusion(const rocks::render::ViewDesc& view,
                          const rocks::render::RadiaSettings& settings,
                          const rocks::Array<rocks::uint8>& gather,

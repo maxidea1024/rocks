@@ -11,8 +11,8 @@
 // 거리장을 추적하는 거리(cm), surface cache의 빛에 곱할 배율, 0), probeFeedback = (되먹임의 타일 크기와 그 안의 자리 x, y를
 // 8 bit씩, 이 view의 첫 줄, 막힌 광선에 더하는 하늘의 비율 r | g << 16과 b(half)), probeScale = (되먹임의 단계에 더하는 값,
 // 지난 장면 색에 곱할 배율, 하늘을 다 더하는 거리(cm), 카메라에서 이 거리(cm)부터 객체마다의 거리장을 쓰지 않는다)이다.
-// 빛을 모으는 CS(RadiaProbeComposite·RadiaProbeFilter·RadiaProbeIrradiance)에서 probeScreen은 (광선 하나의 밝기의 상한, 섞지
-// 않는 각도(라디안), 깊이 차이의 배율, 0)이고 그 뒤는 쓰지 않는다.
+// 빛을 모으는 CS(RadiaProbeComposite·RadiaProbeFilter·RadiaProbeIrradiance·RadiaProbeRough)에서 probeScreen은 (광선 하나의 밝기의 상한, 섞지
+// 않는 각도(라디안), 깊이 차이의 배율, 거친 반사의 빛에 섞는 줄인 격자의 비율)이고 그 뒤는 쓰지 않는다.
 #pragma once
 
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
@@ -29,6 +29,11 @@ static const uint RadiaProbeSequence = 8u;
 
 bool RadiaProbeHas(uint flag) {
     return (RadiaProbeRoot.probeControl.y & flag) != 0u;
+}
+
+// 확산 간접광 텍스처에서 짧은 거리 AO의 칸이다. 거친 반사의 칸이 있으면 그 아래다.
+uint RadiaGatherOcclusionRow() {
+    return RadiaProbeHas(RadiaProbeFlagGBuffer) ? RadiaGatherRoughRow + 1u : RadiaGatherRoughRow;
 }
 
 // 타일의 probe 수다. 더 놓은 probe의 첫 번호이기도 하다.

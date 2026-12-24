@@ -208,6 +208,7 @@ void CheckRadiaOcclusion(const render::ViewDesc& view, const render::RadiaSettin
                                settings.occlusion};
     const uint32 width = static_cast<uint32>(view.renderSize.x);
     const uint32 height = static_cast<uint32>(view.renderSize.y);
+    const uint32 firstRow = height * radia_test::RadiaGatherImageOcclusionRow(view.renderPath);
     uint32 count = 0;
     uint32 wrong = 0;
     uint32 turned = 0;
@@ -225,7 +226,7 @@ void CheckRadiaOcclusion(const render::ViewDesc& view, const render::RadiaSettin
                 continue;
             }
 
-            const usize index = static_cast<usize>(height * 2 + row) * width + column;
+            const usize index = static_cast<usize>(firstRow + row) * width + column;
             const Vec3d value = PixelColor(gather, index);
             const OcclusionAnswer answer =
                 AverageOcclusion(setup, hit, Vec2d(column + 0.5, row + 0.5));

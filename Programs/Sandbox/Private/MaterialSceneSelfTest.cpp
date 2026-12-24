@@ -13791,7 +13791,7 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
             // 간접광의 handle은 렌더러의 것이라 놓지 않는다.
             const render::RenderHandle latest = gpu.LatestRadiaGather(RadiaGatherSceneId, view.id);
             ok = !latest.IsNull() && ReadExported(device, handles, exported, bytes, color) &&
-                 ReadExported(device, handles, latest, rowBytes * RadiaGatherSceneRows(step),
+                 ReadExported(device, handles, latest, rowBytes * RadiaGatherSceneRows(step, path),
                               gather);
             Check(ok, "scene RG scene color and indirect light read back");
         }

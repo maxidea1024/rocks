@@ -31,6 +31,8 @@ struct RadiaGatherHistory {
     RadiaProbeLayout layout;
     // gather에 짧은 거리 AO의 칸이 있다(37.5n절 7).
     bool occlusion = false;
+    // gather에 거친 반사의 칸이 있다(37.5o절 4 — GBuffer가 있던 view).
+    bool roughReflection = false;
 };
 
 class ROCKS_RENDERER_API RadiaGatherHistoryList {

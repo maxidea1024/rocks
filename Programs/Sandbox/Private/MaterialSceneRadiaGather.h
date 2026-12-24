@@ -10,9 +10,9 @@
 
 #include "MaterialSceneRadiaCommon.h"
 
-// 장면 RG(화면 probe의 확산 간접광 — Docs/Design/Renderer 37.5m절 8)이다. 장면 RL의 방을 Radia GI로
-// 그리고, 화소마다의 확산 간접광을 CPU 경로 추적과 견준다. 화면 추적, world probe, 하늘빛, 시간
-// 누적, 장면 색에 더하는 합성까지 지난다. 두 렌더 경로를 그린다.
+// 장면 RG(화면 probe의 확산 간접광과 거친 반사 — Docs/Design/Renderer 37.5m절 8·37.5o절 4)이다.
+// 장면 RL의 방을 Radia GI로 그리고, 화소마다의 확산 간접광을 CPU 경로 추적과 견준다. 화면 추적,
+// world probe, 하늘빛, 시간 누적, 장면 색에 더하는 합성까지 지난다. 두 렌더 경로를 그린다.
 namespace sandbox {
 
 inline constexpr rocks::render::RenderSceneId RadiaGatherSceneId{75, 1, 0};
@@ -59,8 +59,9 @@ rocks::render::ViewDesc MakeRadiaGatherSceneView(const RadiaGatherSceneStep& ste
 rocks::render::RendererSystemSettings
 RadiaGatherSceneSettings(const RadiaGatherSceneStep& step) noexcept;
 
-// 확산 간접광 그림의 높이다. 짧은 거리 AO를 켜면 view 사각형 셋이고, 아니면 둘이다.
-rocks::uint32 RadiaGatherSceneRows(const RadiaGatherSceneStep& step) noexcept;
+// 간접광 그림의 높이다. 앞면과 뒷면에, Deferred는 거친 반사, 짧은 거리 AO를 켜면 AO의 칸이 더 있다.
+rocks::uint32 RadiaGatherSceneRows(const RadiaGatherSceneStep& step,
+                                   rocks::render::RenderPath path) noexcept;
 
 // 앞 프레임의 결과와 견주는 값이다.
 struct RadiaGatherSceneState {
@@ -72,8 +73,9 @@ struct RadiaGatherSceneState {
 
 using RadiaGatherSceneCheckFn = void (*)(bool, const char*) noexcept;
 
-// gather는 렌더러가 넘긴 확산 간접광(RGBA16Float, RadiaGatherSceneRows 줄 — 위에서부터 앞면, 뒷면,
-// 짧은 거리 AO), color는 후처리 앞의 장면 색(RGBA16Float)이다. 모두 줄 사이에 빈 곳이 없다.
+// gather는 렌더러가 넘긴 간접광(RGBA16Float, RadiaGatherSceneRows 줄 — 위에서부터 앞면, 뒷면, 거친
+// 반사(Deferred만), 짧은 거리 AO), color는 후처리 앞의 장면 색(RGBA16Float)이다. 모두 줄 사이에 빈
+// 곳이 없다.
 void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, rocks::render::RenderPath path,
                            const rocks::Array<rocks::uint8>& gather,
                            const rocks::Array<rocks::uint8>& color, RadiaGatherSceneState& state,

@@ -38,6 +38,7 @@ TraceScopeName RadiaProbeFieldTracePassName("Renderer.RadiaProbeFieldTrace");
 TraceScopeName RadiaProbeCompositePassName("Renderer.RadiaProbeComposite");
 TraceScopeName RadiaProbeFilterPassName("Renderer.RadiaProbeFilter");
 TraceScopeName RadiaProbeIrradiancePassName("Renderer.RadiaProbeIrradiance");
+TraceScopeName RadiaProbeRoughPassName("Renderer.RadiaProbeRough");
 TraceScopeName RadiaProbeIntegratePassName("Renderer.RadiaProbeIntegrate");
 TraceScopeName RadiaShortRangeOcclusionPassName("Renderer.RadiaShortRangeOcclusion");
 TraceScopeName RadiaGatherTemporalPassName("Renderer.RadiaGatherTemporal");
@@ -118,6 +119,7 @@ graphics::PipelineBindingNames RadiaProbeGatherNames() noexcept {
     names.writableTextures[0] = RadiaProbeRadianceTargetName;
     names.writableTextures[1] = RadiaProbeMovingTargetName;
     names.writableTextures[2] = RadiaProbeIrradianceTargetName;
+    names.writableTextures[3] = RadiaProbeRoughTargetName;
     return names;
 }
 
@@ -186,9 +188,9 @@ IntVec2 RadiaOcclusionSizeOf(const RadiaProbeInputs& inputs) noexcept {
                    (inputs.renderSize.y + factor - 1) / factor};
 }
 
-// 확산 간접광의 크기다. 앞면과 뒷면, 짧은 거리 AO를 위아래로 둔다.
-IntVec2 RadiaGatherSizeOf(IntVec2 renderSize, bool occlusion) noexcept {
-    return IntVec2{renderSize.x, renderSize.y * (occlusion ? 3 : 2)};
+// 확산 간접광의 크기다. 앞면과 뒷면, 거친 반사, 짧은 거리 AO를 위아래로 둔다.
+IntVec2 RadiaGatherSizeOf(IntVec2 renderSize, bool rough, bool occlusion) noexcept {
+    return IntVec2{renderSize.x, renderSize.y * (2 + (rough ? 1 : 0) + (occlusion ? 1 : 0))};
 }
 
 // 이웃과 섞는 횟수다.
@@ -209,8 +211,8 @@ Result<void> CreateRadiaProbeTextures(RenderGraph& graph, const RadiaProbeInputs
     RadiaProbeTargets& out = work.targets;
     const IntVec2 probes = inputs.layout.ProbeAtlasSize();
     const IntVec2 rays = inputs.layout.RayAtlasSize();
-    const IntVec2 gather = RadiaGatherSizeOf(inputs.renderSize, out.occlusion);
-    const IntVec2 integrated = RadiaGatherSizeOf(inputs.renderSize, false);
+    const IntVec2 gather = RadiaGatherSizeOf(inputs.renderSize, out.roughReflection, out.occlusion);
+    const IntVec2 integrated = RadiaGatherSizeOf(inputs.renderSize, out.roughReflection, false);
     const uint32 filterPasses = RadiaProbeFilterPassesOf(inputs.settings.probe);
     const Request requests[] = {
         {&out.position, probes, graphics::PixelFormat::RGBA32Float, "RadiaProbePosition"},
@@ -222,6 +224,8 @@ Result<void> CreateRadiaProbeTextures(RenderGraph& graph, const RadiaProbeInputs
         {&out.moving, probes, graphics::PixelFormat::R16Float, "RadiaProbeMoving"},
         {&out.irradiance, inputs.layout.IrradianceAtlasSize(), graphics::PixelFormat::RGBA16Float,
          "RadiaProbeIrradiance"},
+        {&out.rough, inputs.layout.IrradianceAtlasSize(), graphics::PixelFormat::RGBA16Float,
+         "RadiaProbeRough", out.roughReflection},
         {&out.gather, gather, graphics::PixelFormat::RGBA16Float, "RadiaGather"},
         {&out.sceneDepth, inputs.renderSize, graphics::PixelFormat::R32Float, "RadiaSceneDepth"},
         {&work.integrated, integrated, graphics::PixelFormat::RGBA16Float, "RadiaGatherIntegrated"},
@@ -384,6 +388,8 @@ MakeRadiaProbeParameters(RenderGraph& graph, const RadiaProbeInputs& inputs,
 uint32 RadiaProbeFlagsOf(const RadiaProbeInputs& inputs) noexcept {
     uint32 flags = 0;
     flags |= !inputs.gbufferA.IsNull() ? RadiaProbeFlagGBuffer : 0u;
+    flags |= !inputs.gbufferD.IsNull() ? RadiaProbeFlagCustomData : 0u;
+    flags |= inputs.clearCoatBottomNormal ? RadiaProbeFlagClearCoatBottomNormal : 0u;
     flags |= inputs.settings.probe.importanceSampling ? RadiaProbeFlagImportance : 0u;
     flags |= HasPreviousProbes(inputs.previous) ? RadiaProbeFlagPreviousProbes : 0u;
     flags |= HasPreviousScene(inputs.previous) ? RadiaProbeFlagPreviousScene : 0u;
@@ -465,6 +471,10 @@ Result<const RadiaProbeParameters*> MakeRadiaProbeGatherParameters(RenderGraph& 
 
     parameters->radiaProbeMovingTarget.view = views.Write(targets.moving);
     parameters->radiaProbeIrradianceTarget.view = views.Write(targets.irradiance);
+    if (targets.roughReflection) {
+        parameters->radiaProbeRoughTarget.view = views.Write(targets.rough);
+    }
+
     auto made = views.Status();
     return made ? Out::Success(parameters) : Out::Failure(made.Error());
 }
@@ -500,7 +510,7 @@ Result<void> AddRadiaProbeGatherPasses(const SceneGpuFrame& frame, const RadiaPr
     RadiaProbeConstants constants = MakeRadiaProbeConstants(inputs);
     constants.probeScreen = shader::ShaderFloat4{
         settings.maxRayIntensity, math::DegreesToRadians(settings.spatialFilterMaxHitAngle),
-        settings.spatialFilterPositionScale, 0.0f};
+        settings.spatialFilterPositionScale, RadiaProbeRoughBlend(inputs.layout.rays)};
     const auto add = [&](const RadiaProbeShaderPass& pass, TraceScopeName& name, uint64 offset,
                          GraphTexture source, GraphTexture target) noexcept -> Result<void> {
         auto parameters =
@@ -531,6 +541,14 @@ Result<void> AddRadiaProbeGatherPasses(const SceneGpuFrame& frame, const RadiaPr
         }
 
         source = target;
+    }
+
+    if (work.targets.roughReflection) {
+        if (auto added = add(shaders.rough, RadiaProbeRoughPassName, RadiaProbeGroupArguments,
+                             source, GraphTexture{});
+            !added) {
+            return added;
+        }
     }
 
     return add(shaders.irradiance, RadiaProbeIrradiancePassName, RadiaProbeGroupArguments, source,
@@ -571,6 +589,9 @@ Result<const RadiaProbeParameters*> MakeRadiaGatherParameters(RenderGraph& graph
     parameters->radiaProbeIrradiance.texture = targets.irradiance;
     parameters->radiaProbeIrradiance.sampler =
         post_pass::BilinearSampler(graphics::AddressMode::Clamp);
+    parameters->radiaProbeRough.texture = orFallback(targets.rough);
+    parameters->radiaProbeRough.sampler = post_pass::BilinearSampler(graphics::AddressMode::Clamp);
+    parameters->gbufferD.view = views.Read(orFallback(inputs.gbufferD));
     parameters->radiaGather.view = views.Read(work.integrated);
     parameters->radiaOcclusion.view = views.Read(orFallback(work.occlusion));
     const bool previous = HasPreviousGather(inputs);
@@ -766,6 +787,7 @@ Result<void> OpenRadiaProbes(Allocator& allocator, ShaderSet& shaders,
                                 {RadiaProbeCompositeComputeType, 0, gather, &opened.composite},
                                 {RadiaProbeFilterComputeType, 0, gather, &opened.filter},
                                 {RadiaProbeIrradianceComputeType, 0, gather, &opened.irradiance},
+                                {RadiaProbeRoughComputeType, 0, gather, &opened.rough},
                                 {RadiaProbeIntegrateComputeType, 0, screen, &opened.integrate},
                                 {RadiaShortRangeOcclusionComputeType, 0, screen, &opened.occlusion},
                                 {RadiaGatherTemporalComputeType, 0, screen, &opened.temporal}};
@@ -794,6 +816,7 @@ Result<RadiaProbeTargets> AddRadiaProbePasses(const SceneGpuFrame& frame,
     RadiaProbeWork work;
     work.targets.layout = inputs.layout;
     work.targets.occlusion = UsesRadiaOcclusion(inputs);
+    work.targets.roughReflection = !inputs.gbufferA.IsNull();
     if (auto made = CreateRadiaProbeTextures(frame.graph, inputs, work); !made) {
         return Out::Failure(made.Error());
     }

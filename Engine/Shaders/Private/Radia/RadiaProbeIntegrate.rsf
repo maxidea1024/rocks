@@ -1,11 +1,14 @@
 // 픽셀마다 이웃 probe에서 확산 간접광을 읽는다(엔진 셰이더 타입 RadiaProbeIntegrateCompute — Docs/Design/Renderer 37.5m절 6,
 // UE LumenScreenProbeGather.usf ScreenProbeIntegrateCS). 결과는 노출을 뺀 조도 ÷ π이고, 재질의 색과 AO는 합성이 곱한다.
-// 텍스처의 위 절반은 앞면(a는 움직인 광선의 비율, 읽을 probe가 없으면 0), 아래 절반은 양면 잎의 뒷면이다.
+// 텍스처의 칸은 위에서부터 앞면(a는 움직인 광선의 비율, 읽을 probe가 없으면 0), 양면 잎의 뒷면, 거친 반사(GBuffer가 있는
+// view만 — 37.5o절 4.2)다.
 //
 // root 상수: probeScreen.x = 읽는 자리를 흔드는 폭(타일 대비)이다.
 #include "/Engine/Private/Math/ScreenNoise.rsh"
 #include "/Engine/Private/Radia/RadiaProbeInterpolation.rsh"
 #include "/Engine/Private/Radia/RadiaProbeSurface.rsh"
+#include "/Engine/Private/Radia/RadiaReflectionSurface.rsh"
+#include "/Engine/Private/Radia/RadiaRoughReflection.rsh"
 
 // 흔든 자리가 같은 평면인지 보는 엄격함이다.
 static const float RadiaGatherJitterPlaneScale = 1000000.0;
@@ -101,6 +104,20 @@ float3 ReadRadiaProbeIrradiance(uint2 atlas, float3 normal) {
     return min(irradiance * (oneOverPreExposure / Pi), RadiaGatherMaxRadiance);
 }
 
+// 거친 반사(노출을 뺀 값)다. EnvBRDF와 가림은 합성이 곱한다. irradiance는 조도 ÷ π(노출을 뺀 값)다.
+float3 IntegrateRadiaRoughReflection(uint2 atlas, uint2 pixel, RadiaProbeSurface surface, float3 irradiance) {
+    const RadiaReflectionSurface reflector = LoadRadiaReflectionSurface(pixel, surface.normal);
+    const float share = RadiaRoughDiffuseShare(reflector.roughness);
+    float3 radiance = irradiance;
+    if (share < 1.0) {
+        const float3 light = RadiaRoughReflection(atlas, reflector.normal, reflector.roughness,
+                                                  RadiaTowardCamera(surface.position), pixel);
+        radiance = lerp(min(light * oneOverPreExposure, RadiaGatherMaxRadiance), irradiance, share);
+    }
+
+    return radiance;
+}
+
 [numthreads(8, 8, 1)]
 void RadiaProbeIntegrateCompute(uint3 threadId : SV_DispatchThreadID) {
     const uint2 pixel = threadId.xy;
@@ -108,6 +125,7 @@ void RadiaProbeIntegrateCompute(uint3 threadId : SV_DispatchThreadID) {
     if (all(pixel < size)) {
         float4 front = float4(0.0, 0.0, 0.0, 0.0);
         float4 back = float4(0.0, 0.0, 0.0, 0.0);
+        float3 rough = float3(0.0, 0.0, 0.0);
         const RadiaProbeSurface surface = LoadRadiaProbeSurface(pixel);
         if (surface.valid) {
             const RadiaGatherProbes probes =
@@ -132,10 +150,17 @@ void RadiaProbeIntegrateCompute(uint3 threadId : SV_DispatchThreadID) {
                 if (surface.foliage) {
                     back.rgb = ReadRadiaProbeIrradiance(atlas, -surface.normal);
                 }
+
+                if (RadiaProbeHas(RadiaProbeFlagGBuffer)) {
+                    rough = IntegrateRadiaRoughReflection(atlas, pixel, surface, front.rgb);
+                }
             }
         }
 
         radiaGatherTarget[pixel] = front;
-        radiaGatherTarget[pixel + uint2(0u, size.y)] = back;
+        radiaGatherTarget[pixel + uint2(0u, size.y * RadiaGatherBackRow)] = back;
+        if (RadiaProbeHas(RadiaProbeFlagGBuffer)) {
+            radiaGatherTarget[pixel + uint2(0u, size.y * RadiaGatherRoughRow)] = float4(rough, 0.0);
+        }
     }
 }

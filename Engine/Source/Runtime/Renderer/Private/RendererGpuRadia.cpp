@@ -23,6 +23,7 @@ Result<void> RecordRadiaGatherHistory(const SceneGpuFrame& frame, ViewId view,
     history.view = view;
     history.layout = targets.layout;
     history.occlusion = targets.occlusion;
+    history.roughReflection = targets.roughReflection;
     struct Request {
         GraphTexture source;
         RenderHandle* target;
@@ -182,10 +183,12 @@ Result<void> RendererGpu::ImportRadiaGatherHistory(const SceneGpuFrame& frame,
     };
 
     const bool sameProbes = history->layout == inputs.layout;
+    // 렌더 경로가 바뀐 view는 칸의 배치가 달라 이어 쓰지 못한다.
+    const bool sameRows = history->roughReflection == !inputs.gbufferA.IsNull();
     const Request requests[] = {
         {history->probePosition, &previous.probePosition, "RadiaPreviousProbePosition", sameProbes},
         {history->probeRadiance, &previous.probeRadiance, "RadiaPreviousProbeRadiance", sameProbes},
-        {history->gather, &previous.gather, "RadiaPreviousGather", true},
+        {history->gather, &previous.gather, "RadiaPreviousGather", sameRows},
         {history->sceneDepth, &previous.sceneDepth, "RadiaPreviousSceneDepth", true}};
     for (const Request& request : requests) {
         if (!request.wanted) {

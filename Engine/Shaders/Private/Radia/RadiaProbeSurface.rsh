@@ -18,6 +18,13 @@ struct RadiaProbeSurface {
     float3 normal;
 };
 
+// position에서 카메라를 보는 방향이다. 직교 투영에서는 어디서나 같다.
+float3 RadiaTowardCamera(float3 position) {
+    return viewToClip[3][3] >= 1.0
+               ? -float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z)
+               : -position / max(length(position), 1.0e-3);
+}
+
 RadiaProbeSurface LoadRadiaProbeSurface(uint2 pixel) {
     const int2 texel = int2(viewRectMin) + int2(pixel);
     const float deviceZ = sceneDepth.Load(int3(texel, 0));

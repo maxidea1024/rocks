@@ -673,6 +673,38 @@ void RunRadiaOcclusionProbes(ProbeContext& context) noexcept {
         });
 }
 
+// 두 원뿔이 겹치는 정도다. 하나가 다른 하나를 품으면 1, 떨어지면 0이다.
+double ConeOverlapAnswer(double first, double second, double apart) noexcept {
+    const double inside = fabs(first - second);
+    const double t = (apart - inside) / fmax(first + second - inside, 1.0e-4);
+    const double kept = 1.0 - fmin(fmax(t, 0.0), 1.0);
+    return kept * kept * (3.0 - 2.0 * kept);
+}
+
+// 거친 반사의 가림(37.5o절 4.3)이다.
+void RunRadiaSpecularConeProbes(ProbeContext& context) noexcept {
+    CheckFloatProbe(context, "RadiaSpecularCone.Overlap",
+                    MakeProbeRequest(ProbeRadiaSpecularCone, 0, Width, Height),
+                    UniformTolerance(5.0e-3, 0.0), [](uint32 c, const float*, ProbeExpectation& e) {
+                        const double first = ProbeUnit(c, 0, 0) * Pi;
+                        const double second = ProbeUnit(c, 1, 0) * Pi;
+                        const double apart = ProbeUnit(c, 2, 0) * Pi;
+                        // 작은 원뿔은 정밀도가 낮다(나누는 수가 작다).
+                        e.mask = fmin(first, second) < 0.01 ? 0x4u : 0xFu;
+                        e.value[0] = ConeOverlapAnswer(first, second, apart);
+                        e.value[1] = e.value[0];
+                        const double open = ProbeUnit(c, 6, 0);
+                        const double cosine = Dot(ProbeDirection(c, 3, 0), ProbeDirection(c, 7, 0));
+                        const double roughness =
+                            fmax(static_cast<double>(ProbeUnit(c, 10, 0)), 0.1);
+                        const double closed = fmin(fmax((open * Pi - 0.1) / 0.2, 0.0), 1.0);
+                        e.value[2] = ConeOverlapAnswer(roughness * Pi, open * Pi,
+                                                       acos(fmin(fmax(cosine, -1.0), 1.0))) *
+                                     closed;
+                        e.value[3] = 0.0;
+                                });
+}
+
 void RunRayProbes(ProbeContext& context) noexcept {
     const char* names[6] = {"RayIntersection.Plane",    "RayIntersection.Sphere",
                             "RayIntersection.Aabb",     "RayIntersection.Cone",
@@ -925,6 +957,7 @@ void RunRandomSamplingProbes(ProbeContext& context) noexcept {
     RunRayProbes(context);
     RunRadiaWorldProbeProbes(context);
     RunRadiaOcclusionProbes(context);
+    RunRadiaSpecularConeProbes(context);
 }
 
 } // namespace sandbox::engine_shaders

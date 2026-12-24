@@ -104,6 +104,7 @@ float4 LayeredClosureReflectionPixel(float4 svPosition : SV_Position) : SV_Targe
     sky.gbufferAo = decoded.gbuffer.ambientOcclusion;
     sky.screenAo = decoded.screenAo;
     sky.ssr = DeferredScreenReflections(svPosition);
+    sky.screenRoughness = decoded.gbuffer.roughness;
     float3 color = float3(0.0, 0.0, 0.0);
     float scatter = 0.0;
     [loop]

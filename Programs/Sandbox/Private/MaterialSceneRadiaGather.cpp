@@ -5,6 +5,7 @@
 
 #include "MaterialSceneRadiaLighting.h"
 #include "MaterialSceneRadiaOcclusion.h"
+#include "MaterialSceneRadiaRough.h"
 
 using namespace rocks;
 
@@ -157,7 +158,7 @@ void CheckAgainstPaths(const RadiaGatherSceneStep& step, const render::ViewDesc&
     }
 }
 
-// 해가 닿지 않는 화소의 장면 색은 자체발광과 확산색 × 간접광이다.
+// 해가 닿지 않는 화소의 장면 색은 자체발광과 확산색 × 간접광, Deferred는 거친 반사의 합이다.
 void CheckComposition(const render::ViewDesc& view, const Array<uint8>& gather,
                       const Array<uint8>& color, bool occluded,
                       RadiaGatherSceneCheckFn check) noexcept {
@@ -176,9 +177,18 @@ void CheckComposition(const render::ViewDesc& view, const Array<uint8>& gather,
         }
 
         Vec3d light = Multiplied(diffuse, PixelColor(gather, index));
+        Vec3d open = Vec3d::Zero();
         if (occluded) {
-            const Vec3d open = PixelColor(gather, PixelCount() * 2 + index);
+            const usize occlusionRow = radia_test::RadiaGatherImageOcclusionRow(view.renderPath);
+            open = PixelColor(gather, PixelCount() * occlusionRow + index);
             light = Multiplied(light, OcclusionTint(diffuse, open.Length()));
+        }
+
+        if (view.renderPath == render::RenderPath::Deferred) {
+            const usize roughRow = radia_test::RadiaGatherImageRoughRow;
+            light = light + RadiaRoughContribution(
+                                PixelColor(gather, PixelCount() * roughRow + index), hit.normal,
+                                direction * -1.0, occluded ? &open : nullptr);
         }
 
         const Vec3d expected = Vec3d::Splat(radia_test::RadiaSceneEmissive) + light;
@@ -190,7 +200,7 @@ void CheckComposition(const render::ViewDesc& view, const Array<uint8>& gather,
     printf("        composition: %u shadowed pixels, worst error %.4f\n", count, worst);
     check(count > 100, "scene RG sees shadowed surfaces");
     check(worst <= GatherComposeTolerance,
-          "scene RG the scene color adds the indirect light times the diffuse color");
+          "scene RG the scene color adds the indirect light times the surface colors");
 }
 
 struct GatherFrameCounts {
@@ -312,8 +322,10 @@ render::ViewDesc MakeRadiaGatherSceneView(const RadiaGatherSceneStep& step,
     return view;
 }
 
-uint32 RadiaGatherSceneRows(const RadiaGatherSceneStep& step) noexcept {
-    return static_cast<uint32>(RadiaGatherSceneSize.y) * (step.occlusion ? 3u : 2u);
+uint32 RadiaGatherSceneRows(const RadiaGatherSceneStep& step, render::RenderPath path) noexcept {
+    const uint32 occlusionRow = radia_test::RadiaGatherImageOcclusionRow(path);
+    return static_cast<uint32>(RadiaGatherSceneSize.y) *
+           (occlusionRow + (step.occlusion ? 1u : 0u));
 }
 
 render::RendererSystemSettings RadiaGatherSceneSettings(const RadiaGatherSceneStep& step) noexcept {
@@ -337,7 +349,8 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
                            RadiaGatherSceneState& state, RadiaGatherSceneCheckFn check) noexcept {
     printf("    scene RG %s, %s\n", path == render::RenderPath::Deferred ? "Deferred" : "Forward+",
            CheckName(step.check));
-    const usize pixels = static_cast<usize>(RadiaGatherSceneSize.x) * RadiaGatherSceneRows(step);
+    const usize pixels =
+        static_cast<usize>(RadiaGatherSceneSize.x) * RadiaGatherSceneRows(step, path);
     const bool sized = gather.Size() == pixels * 8 && color.Size() == PixelCount() * 8;
     check(sized, "scene RG the images have their sizes");
     if (!sized) {
@@ -369,6 +382,11 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
 
     check(counts.full * 100 >= counts.surface * 95, "scene RG a still view fills its history");
     CheckAgainstPaths(step, view, gather, check);
+    if (path == render::RenderPath::Deferred &&
+        (step.check == RadiaGatherCheck::Bounce || step.check == RadiaGatherCheck::Sky)) {
+        CheckRadiaRoughReflection(view, gather, LightOf(step), check);
+    }
+
     if (step.check == RadiaGatherCheck::Bounce) {
         CheckComposition(view, gather, color, false, check);
         bool copied = state.bounce.TryResize(gather.Size()).IsOk();

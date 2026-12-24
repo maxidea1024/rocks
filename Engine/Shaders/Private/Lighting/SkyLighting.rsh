@@ -28,6 +28,15 @@
 #define SKY_LIGHTING_DIFFUSE_FROM_SCREEN 0
 #endif
 
+// 1이면 Radia view의 반사 capture와 sky 반사를 화면 간접광의 거친 반사로 바꾼다(37.5o절 4.3). 거친 반사의 칸이 있는
+// Deferred 조명 pass만 1이다.
+#ifndef SKY_LIGHTING_SPECULAR_FROM_SCREEN
+#define SKY_LIGHTING_SPECULAR_FROM_SCREEN 0
+#endif
+#if SKY_LIGHTING_SPECULAR_FROM_SCREEN
+#include "/Engine/Private/Lighting/ScreenIndirectSpecular.rsh"
+#endif
+
 bool SkyLightingDiffusePresent() {
     bool present = SkyLightingPresent();
 #if SKY_LIGHTING_DIFFUSE_FROM_SCREEN
@@ -280,6 +289,8 @@ float3 SkyLightingEnvBrdf(float3 specularColor, float roughness, float noV) {
 // 201–208)이고, 위층·NoV·specular occlusion은 위 법선이다.
 // ssr은 screen-space 반사(34.2절 RS10b — rgb는 preExposure 곱, a는 맞음 비율, 없으면 0)다. UE ReflectionEnvironment
 // 순서로 SSR이 위, capture·sky가 (1 − a) 아래다(ClearCoat 바닥층은 SSR × (1 − coat), 윗층은 SSR × F).
+// Radia view(SKY_LIGHTING_SPECULAR_FROM_SCREEN)는 capture·sky 자리에 화면 probe의 거친 반사를 쓰고, ClearCoat의 바닥층은
+// 그것만 받는다(37.5o절 4.3).
 LightingSplit DeferredSkyLightingSurface(ShadingParameters shading, float3 normal, float3 cameraVector, float roughness,
                                          float gbufferAo, float screenAo, float3 P, float4 svPosition, float viewDepth,
                                          float4 ssr) {
@@ -305,15 +316,33 @@ LightingSplit DeferredSkyLightingSurface(ShadingParameters shading, float3 norma
     }
 #endif
 
-    const float3 skyReflection = sky ? SkyLightingReflection(reflection, roughness) : float3(0.0, 0.0, 0.0);
-    const float occlusion = SkyLightingSpecularOcclusion(noV, roughness * roughness, ao);
+    float occlusion = SkyLightingSpecularOcclusion(noV, roughness * roughness, ao);
     const float3 ssrColor = ssr.rgb / preExposure;
     // UE CompositeReflections — ClearCoat는 바닥층 SSR을 coat 비율로 (0, 1)에 섞는다.
     const float bottomCoat = clearCoatLayers ? shading.customData0 : 0.0;
-    const float bottomStart = lerp(1.0 - ssr.a, 1.0, bottomCoat) * occlusion;
-    const float3 environment =
-        ReflectionCaptureComposite(P, reflection, roughness, bottomStart, skyReflection, svPosition, viewDepth);
-    const float3 bottom = ssrColor * (1.0 - bottomCoat) + environment;
+    float3 environment = float3(0.0, 0.0, 0.0);
+    float3 bottom = float3(0.0, 0.0, 0.0);
+    // ClearCoat 위층이 받는 빛이다. capture·sky를 쓰는 view는 아래에서 coat의 거칠기로 구한다.
+    float3 topRadiance = float3(0.0, 0.0, 0.0);
+    bool fromScreen = false;
+#if SKY_LIGHTING_SPECULAR_FROM_SCREEN
+    fromScreen = ScreenIndirectFromRadia();
+    if (fromScreen) {
+        occlusion *= ScreenIndirectSpecularVisibility(reflection, roughness, svPosition);
+        const float3 rough = ScreenIndirectRoughReflection(svPosition) * occlusion;
+        topRadiance = ssrColor + rough * (1.0 - ssr.a);
+        environment = clearCoatLayers ? rough : rough * (1.0 - ssr.a);
+        bottom = clearCoatLayers ? rough : topRadiance;
+    }
+#endif
+    if (!fromScreen) {
+        const float3 skyReflection = sky ? SkyLightingReflection(reflection, roughness) : float3(0.0, 0.0, 0.0);
+        const float bottomStart = lerp(1.0 - ssr.a, 1.0, bottomCoat) * occlusion;
+        environment =
+            ReflectionCaptureComposite(P, reflection, roughness, bottomStart, skyReflection, svPosition, viewDepth);
+        bottom = ssrColor * (1.0 - bottomCoat) + environment;
+    }
+
     float3 specular;
     if (clearCoatLayers) {
         const float clearCoat = shading.customData0;
@@ -323,15 +352,21 @@ LightingSplit DeferredSkyLightingSurface(ShadingParameters shading, float3 norma
                                clearCoatRoughness, noV)
                 .x *
             clearCoat;
-        const float3 topReflection = sky ? SkyLightingReflection(mirror, clearCoatRoughness) : float3(0.0, 0.0, 0.0);
+        float3 top = topRadiance * fresnel;
+        if (!fromScreen) {
+            const float3 topReflection =
+                sky ? SkyLightingReflection(mirror, clearCoatRoughness) : float3(0.0, 0.0, 0.0);
+            top = ssrColor * fresnel +
+                  ReflectionCaptureComposite(P, mirror, clearCoatRoughness, fresnel * (1.0 - ssr.a) * occlusion,
+                                             topReflection, svPosition, viewDepth);
+        }
+
         specular = bottom *
                        SkyLightingEnvBrdfF90(colors.specular,
                                              saturate(EnvironmentBrdfF90Scale * colors.specular.g) * (1.0 - clearCoat),
                                              roughness, noV) *
                        (1.0 - fresnel) +
-                   ssrColor * fresnel +
-                   ReflectionCaptureComposite(P, mirror, clearCoatRoughness, fresnel * (1.0 - ssr.a) * occlusion,
-                                              topReflection, svPosition, viewDepth);
+                   top;
     } else {
 #if TOON_SHADING
         // Toon은 근사 식과 profile 배율이다(UE SubstrateEvaluation.ush Toon 환경광).
