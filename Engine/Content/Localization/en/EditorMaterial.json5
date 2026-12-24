@@ -35,6 +35,12 @@
     "MaterialEditor.Commands.SearchToolTip": {
       "source": "Finds expressions and comments in the current Material"
     },
+    "MaterialEditor.Commands.Stats": {
+      "source": "Stats"
+    },
+    "MaterialEditor.Commands.StatsToolTip": {
+      "source": "Shows or hides the errors and statistics of the current Material"
+    },
     "MaterialEditor.CreateFailed": {
       "source": "Failed to create asset"
     },
@@ -101,6 +107,38 @@
     "MaterialEditor.Preview.StaticMesh": {
       "source": "Static Mesh"
     },
+    "MaterialEditor.Stats.Empty": {
+      "source": "No errors or warnings"
+    },
+    "MaterialEditor.Stats.Errors": {
+      "source": "{Errors, plural, one {# error} other {# errors}}",
+      "args": {
+        "Errors": "number"
+      }
+    },
+    "MaterialEditor.Stats.ErrorsAndWarnings": {
+      "source": "{Errors, plural, one {# error} other {# errors}}, {Warnings, plural, one {# warning} other {# warnings}}",
+      "args": {
+        "Errors": "number",
+        "Warnings": "number"
+      }
+    },
+    "MaterialEditor.Stats.Failed": {
+      "source": "This material could not be checked ({Error}). See the Output Log."
+    },
+    "MaterialEditor.Stats.GoToNode": {
+      "source": "Go to Node"
+    },
+    "MaterialEditor.Stats.NoTarget": {
+      "source": "This material cannot be checked: the target profile could not be read. See the Output Log."
+    },
+    "MaterialEditor.Stats.Summary": {
+      "source": "Textures {Textures} · Samplers {Samplers}/{MaxSamplers} · Interpolants {Interpolants} · Constants {ConstantBytes} bytes · Values {Values}",
+      "note": "One line above the material diagnostics. Samplers shows used/limit."
+    },
+    "MaterialEditor.Stats.SummaryToolTip": {
+      "source": "What this material uses, counted before shaders are compiled. These are not instruction counts.\n\nTextures: textures the graph reads\nSamplers: samplers in use and the limit of the platform. Shared samplers are not counted.\nInterpolants: components passed from the vertex to the pixel shader\nConstants: size of the material constant block\nValues: values the graph calculates"
+    },
     "MaterialEditor.Tab.Details": {
       "source": "Details"
     },
@@ -112,6 +150,9 @@
     },
     "MaterialEditor.Tab.Palette": {
       "source": "Palette"
+    },
+    "MaterialEditor.Tab.Stats": {
+      "source": "Stats"
     },
     "MaterialEditor.Tab.Viewport": {
       "source": "Viewport"

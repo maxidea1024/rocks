@@ -309,6 +309,9 @@
     "GraphView.CreatePinLink": {
       "source": "Create Pin Link"
     },
+    "GraphView.CreateRerouteNode": {
+      "source": "Create Reroute Node"
+    },
     "GraphView.DeleteComment": {
       "source": "Delete Comment"
     },
@@ -489,6 +492,23 @@
     },
     "GraphView.ResizeComment": {
       "source": "Resize Comment"
+    },
+    "GraphView.SliceConnections": {
+      "source": "Slice Connections"
+    },
+    "GraphView.WireToolTip": {
+      "source": "From {From} to {To}",
+      "note": "Read by screen readers for a wire: its two ends, each a node and a pin."
+    },
+    "GraphView.WireToolTip.End": {
+      "source": "{Node} {Pin}",
+      "note": "One end of a wire: the node's title, then the pin's name."
+    },
+    "GraphView.WireToolTip.From": {
+      "source": "<< {Node}"
+    },
+    "GraphView.WireToolTip.To": {
+      "source": "{Node} >>"
     }
   }
 }

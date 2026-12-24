@@ -708,6 +708,10 @@
       "source": "Return Material on Move",
       "context": "rocks::PrimitiveComponent::returnMaterialOnMove_ DisplayName"
     },
+    "17b8bf50-329c-1dd9-3c5b-a7df70c64804": {
+      "source": "Instigator",
+      "context": "rocks::Actor::instigator_ DisplayName"
+    },
     "17e23e49-bbe2-28ea-1972-c6b872aec2ef": {
       "source": "Color scale of the sun disk.",
       "context": "rocks::DirectionalLightComponent::atmosphereSunDiskColorScale_ Help"
@@ -1811,6 +1815,10 @@
     "3b7d471f-2870-f967-e02b-35a8f9942ff3": {
       "source": "#2 Size",
       "context": "rocks::PostProcessSettings::bloom2Size DisplayName"
+    },
+    "3b7fb4fc-eba1-57d5-56df-60325b74a72e": {
+      "source": "Owner",
+      "context": "rocks::Actor::owner_ DisplayName"
     },
     "3b8e58c9-5ded-c29a-001b-e985805dd4af": {
       "source": "Fixed cost for entering the area; negative becomes 0.",
