@@ -85,6 +85,7 @@ public:
 
 private:
     void OnRowClicked() noexcept override;
+    void OnRowDoubleClicked() noexcept override;
     void OnRowMenu(const ui::PointerEvent& event) noexcept override;
     bool CanDragRow() const noexcept override;
     SharedPtr<editor::EditorDragOperation> BeginRowDrag() noexcept override;

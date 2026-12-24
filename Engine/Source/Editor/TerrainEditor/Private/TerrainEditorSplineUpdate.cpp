@@ -77,6 +77,14 @@ bool TerrainEditorSplineUpdate::Check() noexcept {
         // 읽지 못했으면(Busy 등) 갱신이 다시 읽고 까닭을 남긴다.
         if (layer && !layer.Value()) {
             subsystem->FinishSplineUpdate(guid);
+            // 없어진 layer의 문제를 계속 알리지 않는다.
+            for (State& state : states_) {
+                if (state.terrainGuid == guid) {
+                    state.hasFailed = false;
+                    state.issues.Clear();
+                }
+            }
+
             continue;
         }
 
@@ -186,9 +194,11 @@ Result<void> TerrainEditorSplineUpdate::Update(TerrainWorldSubsystem& subsystem,
     TerrainSplineUpdateOutcome outcome;
     if (auto updated = TerrainSplineLayerUpdate::Process(world_, terrainGuid, modulation_, outcome);
         !updated) {
+        state.hasFailed = true;
         return updated;
     }
 
+    state.hasFailed = false;
     // 갱신하는 동안 새로 요청되었으면 그 요청은 남긴다.
     if (!outcome.HasStaleWeights() && subsystem.SplineRequest(terrainGuid) == state.attempted) {
         subsystem.FinishSplineUpdate(terrainGuid);

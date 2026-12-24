@@ -4,6 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Edit/TerrainObjectFields.h"
+#include "../Spline/TerrainSplineCopy.h"
 #include "../TerrainToolsLog.h"
 #include "TerrainEditLayerOpsShared.h"
 #include "TerrainOwnerSetup.h"
@@ -406,14 +407,21 @@ Result<ObjectHandle> ResizeTerrain(World& world, const Guid& terrainGuid,
         return ResizeResult::Failure(registered.Error());
     }
 
-    if (auto destroyed = sink.DestroyActor(world, oldOwner); !destroyed) {
-        const ErrorCode error =
-            ResizeFailed(terrainGuid, "delete the old terrain", destroyed.Error());
+    const auto undo = [&](StringView what, ErrorCode cause) noexcept {
+        const ErrorCode error = ResizeFailed(terrainGuid, what, cause);
         if (auto undone = sink.DestroyActor(world, spawned.Value()); !undone) {
             (void)ResizeFailed(terrainGuid, "delete the new terrain", undone.Error());
         }
 
         return ResizeResult::Failure(error);
+    };
+    // 옛 spline은 옛 지형이 있는 동안에만 읽을 수 있다.
+    if (auto copied = CopyTerrainSplines(world, oldOwner, spawned.Value(), sink); !copied) {
+        return undo("copy its splines", copied.Error());
+    }
+
+    if (auto destroyed = sink.DestroyActor(world, oldOwner); !destroyed) {
+        return undo("delete the old terrain", destroyed.Error());
     }
 
     if (auto requested = subsystem->RequestFullMerge(

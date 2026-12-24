@@ -122,19 +122,32 @@ public:
     // --- 통째로 복사하고 더하기
 
     // points와 segments를 out에 복사한다(먼저 비운다). segment의 두 끝 점도 함께 든다. 번호는 out의
-    // 것으로 바뀐다: 점은 points의 순서대로고, 끝 점은 그 뒤다. 없는 번호와 되풀이, 두 끝이 모두
-    // 있지 않은 segment는 건너뛴다. 오류: 할당 실패.
+    // 것으로 바뀐다: 점은 points의 순서대로고, 끝 점은 그 뒤다. 없는 번호와 되풀이, AddNetwork가
+    // 받지 않는 손상된 것(범위 밖이거나 유한하지 않은 값, 두 끝이 서로 다른 점이 아닌 segment)은
+    // 건너뛴다. 결과는 건너뛴 손상된 것의 수다. 오류: 할당 실패.
     //
     // 사용 예(다른 지형에 옮긴다):
     //   TerrainSplineNetwork copied;
     //   if (from.CopyPart(points, segments, copied)) { (void)to.AddNetwork(copied); }
-    Result<void> CopyPart(Span<const uint32> points, Span<const uint32> segments,
-                          TerrainSplineNetwork& out) const noexcept;
+    Result<usize> CopyPart(Span<const uint32> points, Span<const uint32> segments,
+                           TerrainSplineNetwork& out) const noexcept;
 
     // network의 점과 segment를 목록 뒤에 더한다. 새 번호는 부르기 전 Network()의 점 수와 segment
     // 수부터다. 오류(아무것도 더하지 않는다): InvalidArgument(없는 점, 범위 밖이거나 유한하지 않은
     // 값, 두 끝이 network의 서로 다른 점이 아닌 segment), 할당 실패.
     Result<void> AddNetwork(const TerrainSplineNetwork& network) noexcept;
+
+    // 이 지형에 spline component가 아직 없으면 만들 자리를 from의 component와 World에서 같게
+    // 정한다(ComponentToWorld도 그것이 된다). 그래서 from의 값을 바꾸지 않고 더해도 World의 자리와
+    // 폭이 같다. from에 component가 없으면 그대로다. Apply까지 from의 component를 지우지 않는다.
+    // 오류: InvalidArgument(이 지형에 이미 component가 있다, 어느 쪽의 scale이 0이거나 유한하지
+    // 않다), 빌리기의 오류.
+    //
+    // 사용 예(지형을 새로 만들며 spline을 옮긴다):
+    //   if (to.PlaceLike(from) && from.CopyPart(points, segments, copied)) {
+    //       (void)to.AddNetwork(copied);
+    //   }
+    Result<void> PlaceLike(const TerrainSplineEdit& from) noexcept;
 
     // 연 뒤로 달라진 것을 World에 쓰고, 무엇인가 바꿨는지 준다. 만들기와 지우기는 sink의 구조
     // 함수로, 값은 EditObjects(출처 Tool)로 하므로 에디터 sink와 열린 Transaction이면 모두
@@ -163,6 +176,8 @@ private:
     World* world_;
     ObjectHandle terrain_;
     ObjectHandle component_;
+    // component를 만들 때 자리를 따를, 다른 지형의 component다. null이면 처음 자리다.
+    ObjectHandle placedLike_;
     Mat4d componentToWorld_;
     TerrainSplineNetwork network_;
     // network_의 점과 segment의 객체다. 새 것과 지운 것은 null이다.

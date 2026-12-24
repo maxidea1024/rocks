@@ -1,4 +1,5 @@
-// Edit Layers의 줄 메뉴(Docs/Design/Terrain 8.11.3절): 이름 고치기, 지우기, 합치기, 보이기, 비우기.
+// Edit Layers의 줄 메뉴(Docs/Design/Terrain 8.11.3절): 이름 고치기, 지우기, 합치기, 보이기, 비우기,
+// spline layer의 Splines 도구(8.12.6절).
 #include "TerrainEditLayerMenu.h"
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -14,6 +15,9 @@
 #include <Core/Move.h>
 #include <Localization/Loc.h>
 #include <Localization/Text.h>
+#include <Object/NativeClass.h>
+#include <Terrain/EditLayers/TerrainSplineLayer.generated.h>
+#include <Terrain/EditLayers/TerrainSplineLayer.h>
 #include <Terrain/EditLayers/TerrainToolTargetType.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
@@ -48,6 +52,14 @@ constexpr TextLiteral EditMenuClearHolesText =
     Loc("TerrainEditor.EditLayers.Menu.ClearVisibility", "Clear Visibility Layer");
 constexpr TextLiteral EditMenuClearWeightText =
     Loc("TerrainEditor.EditLayers.Menu.ClearWeight", "Clear All Target Layers");
+constexpr TextLiteral EditMenuSplinesText = Loc("TerrainEditor.EditLayers.Menu.Splines", "Splines");
+constexpr TextLiteral EditMenuToggleSplinesText =
+    Loc("TerrainEditor.EditLayers.Menu.ToggleSplines", "Toggle Splines Tool");
+constexpr TextLiteral EditMenuToggleSplinesTip =
+    Loc("TerrainEditor.EditLayers.Menu.ToggleSplines.ToolTip",
+        "Toggles between the Splines tool and the last editing tool");
+constexpr TextLiteral EditMenuDoubleClickText =
+    Loc("TerrainEditor.EditLayers.Menu.DoubleClick", "Dbl-Click");
 
 Text EditMenuClearText(TerrainToolTargetType type) noexcept {
     switch (type) {
@@ -71,8 +83,11 @@ public:
 
     // 할 수 있는지 볼 것이 없는 항목이다. command는 (명령, layer, 목록)을 받는다.
     template <typename Command>
-    void Add(const TextLiteral& name, Text&& toolTip, const Command&) noexcept {
-        menu_.AddEntry(Text(name), {.execute = Call<Command>(), .toolTip = Move(toolTip)});
+    void Add(const TextLiteral& name, Text&& toolTip, const Command&,
+             Text&& keybinding = {}) noexcept {
+        menu_.AddEntry(
+            Text(name),
+            {.execute = Call<Command>(), .toolTip = Move(toolTip), .keybinding = Move(keybinding)});
     }
 
     // action을 지금 할 수 없으면 꺼지고 툴팁이 까닭이다.
@@ -167,6 +182,15 @@ Result<SharedPtr<ui::Element>> MakeTerrainEditLayerMenu(Allocator& allocator,
         maker.Add(EditMenuClearText(mode->LayerTargetType()), TerrainEditLayerAction::Clear,
                   [](TerrainEditLayerCommands& commands, const Guid& layer,
                      TerrainEditLayerListView& view) noexcept { commands.AskClear(layer, view); });
+    }
+
+    if (entry->kind == ObjectTypeIdOf<TerrainSplineLayer>()) {
+        menu.BeginSection(Text(EditMenuSplinesText));
+        maker.Add(
+            EditMenuToggleSplinesText, Text(EditMenuToggleSplinesTip),
+            [](TerrainEditLayerCommands& commands, const Guid& layer,
+               TerrainEditLayerListView&) noexcept { commands.ToggleSplinesTool(layer); },
+            Text(EditMenuDoubleClickText));
     }
 
     auto panel = menu.MakePanel();

@@ -15,15 +15,15 @@ namespace rocks {
 
 namespace {
 
-constexpr StringView SplineDeleteTitle = "Delete Terrain Splines";
 // 홀로 남은 이웃은 지우지 않는다(UE bDeleteLooseEnds의 기본값).
 constexpr bool SplineDeletesLooseEnds = false;
 
 } // namespace
 
 TerrainSplineDeletion::TerrainSplineDeletion(TerrainSplineEdit&& edit,
-                                             TerrainSplineIndices&& chosen) noexcept
-    : edit_(Move(edit)), chosen_(Move(chosen)) {
+                                             TerrainSplineIndices&& chosen,
+                                             StringView title) noexcept
+    : edit_(Move(edit)), chosen_(Move(chosen)), title_(title) {
 }
 
 Result<bool> TerrainSplineDeletion::Advance() noexcept {
@@ -40,6 +40,8 @@ Result<bool> TerrainSplineDeletion::Advance() noexcept {
         if (auto deleted = edit_.DeletePoint(point, false, SplineDeletesLooseEnds); !deleted) {
             return Result<bool>::Failure(deleted.Error());
         }
+
+        hasDeleted_ = true;
     }
 
     return Result<bool>::Success(false);
@@ -51,26 +53,35 @@ Result<void> TerrainSplineDeletion::Answer(TerrainSplineJoinAnswer answer) noexc
     }
 
     const uint32 point = chosen_.points[next_++];
-    return answer == TerrainSplineJoinAnswer::Keep
-               ? Result<void>::Success()
-               : edit_.DeletePoint(point, answer == TerrainSplineJoinAnswer::Join,
-                                   SplineDeletesLooseEnds);
+    if (answer == TerrainSplineJoinAnswer::Keep) {
+        return Result<void>::Success();
+    }
+
+    hasDeleted_ = true;
+    return edit_.DeletePoint(point, answer == TerrainSplineJoinAnswer::Join,
+                             SplineDeletesLooseEnds);
 }
 
 bool TerrainSplineDeletion::Finish(TerrainSplineEditing& editing) noexcept {
     for (const uint32 segment : chosen_.segments) {
-        const auto deleted = edit_.HasSegment(segment)
-                                 ? edit_.DeleteSegment(segment, SplineDeletesLooseEnds)
-                                 : Result<void>::Success();
-        if (!deleted) {
+        if (!edit_.HasSegment(segment)) {
+            continue; // 점과 함께 지웠다
+        }
+
+        hasDeleted_ = true;
+        if (const auto deleted = edit_.DeleteSegment(segment, SplineDeletesLooseEnds); !deleted) {
             Log::Error(LogTerrainEditor, "\"{Title}\" failed and nothing was changed: {Error}",
-                       SplineDeleteTitle, ErrorCodeName(deleted.Error()));
+                       title_, ErrorCodeName(deleted.Error()));
             return false;
         }
     }
 
+    if (!hasDeleted_) {
+        return false;
+    }
+
     const TerrainSplineIndices none;
-    return editing.Commit(edit_, SplineDeleteTitle, &none);
+    return editing.Commit(edit_, title_, &none);
 }
 
 } // namespace rocks

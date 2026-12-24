@@ -63,6 +63,15 @@ TextLabel* FindToolBarLabel(Element& element) noexcept {
     return nullptr;
 }
 
+// element 아래(자신 포함)에서 글이 text인 TextLabel을 센다.
+void CountToolBarLabels(Element& element, StringView text, usize& count) noexcept {
+    const TextLabel* label = ElementCast<TextLabel>(&element);
+    count += label != nullptr && label->GetText() == text ? 1 : 0;
+    for (usize i = 0; i < element.ChildCount(); ++i) {
+        CountToolBarLabels(*element.ChildAt(i), text, count);
+    }
+}
+
 // 명령 셋(저장 Ctrl+S, 격자 체크, 되돌리기)과 툴바를 둔 시험대다.
 struct ToolBarFixture {
     BasicsBench bench;
@@ -294,6 +303,33 @@ TEST(ToolElements_MenuToolTipFollowsDescribe) {
     label = FindToolBarLabel(*usualTip.Value());
     REQUIRE(label != nullptr);
     CHECK(label->GetText() == "Save the level");
+}
+
+// 키가 아닌 조작의 글은 단축키 칸에 보이고, 단축키보다 앞선다.
+TEST(ToolElements_MenuEntryShowsKeybindingText) {
+    ToolBarFixture fixture;
+    Allocator* labels = &fixture.bench.allocator;
+    SharedPtr<TextShaper> shaper = fixture.bench.shaper;
+    auto context = SharedPtr<MenuContext>::TryMake(
+        fixture.bench.allocator, fixture.bench.allocator, fixture.bench.app,
+        MenuLabelFactory::CreateLambda(
+            [labels, shaper](const Text& text, const FontStyle& style) noexcept {
+                return MakeStyledLabel(*labels, shaper, text, style);
+            }));
+    REQUIRE(context);
+    MenuBuilder builder(context.Value(), nullptr);
+    const KeyChord chord{.key = input::Key::S, .control = true};
+    builder.AddEntry(Invariant("Toggle"), {.keybinding = Text(Invariant("Dbl-Click"))}, chord);
+    builder.AddEntry(Invariant("Plain"), {});
+    auto panel = builder.MakePanel();
+    REQUIRE(panel && panel.Value()->ChildCount() == 2);
+    usize shown = 0;
+    CountToolBarLabels(*panel.Value()->ChildAt(0), "Dbl-Click", shown);
+    CHECK(shown == 1);
+    shown = 0;
+    CountToolBarLabels(*panel.Value()->ChildAt(0), "Ctrl+S", shown);
+    CountToolBarLabels(*panel.Value()->ChildAt(1), "Dbl-Click", shown);
+    CHECK(shown == 0);
 }
 
 // 항목마다 목록을 주는 명령 버튼이다(메뉴 등록부가 채우기 문맥에서 찾은 목록 — UE ToolMenus

@@ -28,6 +28,9 @@ enum class TerrainEditBlock : uint8 {
     LayerSplines,
     // 종류가 직접 고치는 것을 받지 않는다.
     LayerUnsupported,
+    // spline layer가 숨었거나 잠겼다. Splines 도구만의 까닭이다(8.12.5절). 고른 layer는 상관없다.
+    SplinesHidden,
+    SplinesLocked,
     // 지형에 칠할 layer가 하나도 없다. 칠하는 도구만의 까닭이다(8.10.3절).
     NoPaintLayer,
     // 고른 칠 layer에 layer info가 없다. 칠하는 도구만의 까닭이다.
@@ -50,9 +53,9 @@ constexpr bool IsTerrainToolBlock(TerrainEditBlock block) noexcept {
     return block >= TerrainEditBlock::NoOwner;
 }
 
-// 고른 edit layer에 달린 까닭인지다. 패널은 edit layer 목록 아래에 보인다(8.11.3절).
+// edit layer에 달린 까닭인지다. 패널은 edit layer 목록 아래에 보인다(8.11.3절).
 constexpr bool IsTerrainLayerBlock(TerrainEditBlock block) noexcept {
-    return block >= TerrainEditBlock::NoLayer && block <= TerrainEditBlock::LayerUnsupported;
+    return block >= TerrainEditBlock::NoLayer && block <= TerrainEditBlock::SplinesLocked;
 }
 
 } // namespace rocks

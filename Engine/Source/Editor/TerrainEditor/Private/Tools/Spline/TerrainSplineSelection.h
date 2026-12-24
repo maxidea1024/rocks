@@ -39,6 +39,9 @@ struct TerrainSplineSelection {
         return points.Contains(object) || segments.Contains(object);
     }
 
+    // objects를 모두 골랐는지다. 많아도 빠르다. 오류: 할당 실패.
+    Result<bool> ContainsAll(Span<const ObjectHandle> objects) const noexcept;
+
     // 같은 것을 같은 순서로 골랐는지다. 둘 다 비었으면 지형을 보지 않는다.
     bool IsSame(const TerrainSplineSelection& other) const noexcept;
 

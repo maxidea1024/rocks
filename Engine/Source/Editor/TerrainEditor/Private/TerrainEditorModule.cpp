@@ -7,6 +7,7 @@
 #include "Mode/TerrainEditCommands.h"
 #include "Mode/TerrainEditMode.h"
 #include "Mode/TerrainViewMenu.h"
+#include "Panel/Spline/TerrainSplineDetails.h"
 #include "TerrainEditorHoleNotice.h"
 #include "TerrainEditorLog.h"
 
@@ -14,6 +15,7 @@
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
@@ -27,6 +29,7 @@
 #include <EditorShellApi/EditorShell.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
 #include <EditorViewport/Modes/EditorModeToken.h>
+#include <Inspector/InspectorModuleApi.h>
 #include <LevelEditor/LevelEditorModuleApi.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
@@ -112,10 +115,16 @@ public:
             return registered;
         }
 
-        return RegisterMode(*shell, levelEditor->Modes(), context);
+        if (auto registered = RegisterMode(*shell, levelEditor->Modes(), context); !registered) {
+            return registered;
+        }
+
+        return RegisterDetails(levelEditor->Modes(), context);
     }
 
     void Shutdown() noexcept override {
+        // 새로 짓는 Inspector가 끝난 모드를 보지 않게 배치를 먼저 뗀다.
+        splineDetails_.Reset();
         // 모드를 먼저 끝낸다(서비스와 명령을 쓴다). 그 뒤 서비스 토큰을 놓고(열린 World의 처리기를
         // 뗀다) 서비스를 부순다.
         viewMenu_.Reset();
@@ -199,6 +208,32 @@ private:
         return added;
     }
 
+    // 고른 spline의 Inspector 줄을 더한다(8.12.6절).
+    Result<void> RegisterDetails(editor::EditorModeManager& modes,
+                                 ModuleStartContext& context) noexcept {
+        auto* inspector = context.Loader().Find<editor::InspectorModuleApi>(
+            editor::InspectorModuleApi::ModuleName);
+        if (inspector == nullptr) {
+            Log::Error(LogTerrainEditor, "The terrain editor needs the module {Module}",
+                       StringView(editor::InspectorModuleApi::ModuleName));
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        auto made =
+            SharedPtr<TerrainSplineDetails>::TryMake(TerrainAllocator(), TerrainAllocator(), modes);
+        auto added = made ? made.Value()->Register(inspector->ClassLayouts())
+                          : Result<void>::Failure(made.Error());
+        if (!added) {
+            Log::Error(LogTerrainEditor,
+                       "The terrain spline details could not be registered: {Error}",
+                       ErrorCodeName(added.Error()));
+            return added;
+        }
+
+        splineDetails_ = Move(made.Value());
+        return added;
+    }
+
     SystemAllocator allocator_;
     // 토큰이 등록을 푼 뒤 부서진다.
     ui::CommandSet commandSet_{allocator_};
@@ -214,6 +249,7 @@ private:
     // 모드는 서비스와 명령 셋을 쓴다.
     editor::EditorModeToken modeToken_;
     TerrainViewMenu viewMenu_;
+    SharedPtr<TerrainSplineDetails> splineDetails_;
 };
 
 } // namespace

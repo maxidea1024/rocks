@@ -561,19 +561,21 @@ uint32 TerrainSplineEdit::FirstSegment(uint32 point) const noexcept {
     return NoIndex;
 }
 
-Result<void> TerrainSplineEdit::CopyPart(Span<const uint32> points, Span<const uint32> segments,
-                                         TerrainSplineNetwork& out) const noexcept {
+Result<usize> TerrainSplineEdit::CopyPart(Span<const uint32> points, Span<const uint32> segments,
+                                          TerrainSplineNetwork& out) const noexcept {
+    using Out = Result<usize>;
     out.points.Clear();
     out.segments.Clear();
+    usize skipped = 0;
     // 점과 segment가 out의 몇째인지다. 없으면 NoIndex다.
     Array<uint32> copiedPoints(TerrainAllocator());
     Array<bool> isCopied(TerrainAllocator());
     if (auto sized = copiedPoints.TryResize(network_.points.Size()); !sized) {
-        return sized;
+        return Out::Failure(sized.Error());
     }
 
     if (auto sized = isCopied.TryResize(network_.segments.Size()); !sized) {
-        return sized;
+        return Out::Failure(sized.Error());
     }
 
     for (uint32& copied : copiedPoints) {
@@ -584,8 +586,12 @@ Result<void> TerrainSplineEdit::CopyPart(Span<const uint32> points, Span<const u
         copied = false;
     }
 
+    // 손상된 것은 더할 수 없다. 하나 때문에 모두 못 더하지 않게 여기서 뺀다.
+    const auto isUsable = [&](uint32 point) noexcept {
+        return HasPoint(point) && TerrainSplinePoint::IsValid(network_.points[point]);
+    };
     const auto copyPoint = [&](uint32 point) noexcept -> Result<void> {
-        if (!HasPoint(point) || copiedPoints[point] != NoIndex) {
+        if (!isUsable(point) || copiedPoints[point] != NoIndex) {
             return Result<void>::Success();
         }
 
@@ -593,8 +599,10 @@ Result<void> TerrainSplineEdit::CopyPart(Span<const uint32> points, Span<const u
         return out.points.TryPushBack(network_.points[point]);
     };
     for (const uint32 point : points) {
-        if (auto copied = copyPoint(point); !copied) {
-            return copied;
+        if (HasPoint(point) && !isUsable(point)) {
+            ++skipped;
+        } else if (auto copied = copyPoint(point); !copied) {
+            return Out::Failure(copied.Error());
         }
     }
 
@@ -604,7 +612,10 @@ Result<void> TerrainSplineEdit::CopyPart(Span<const uint32> points, Span<const u
         }
 
         TerrainSplineSegmentValues values = network_.segments[segment];
-        if (!HasPoint(values.startPoint) || !HasPoint(values.endPoint)) {
+        if (!isUsable(values.startPoint) || !isUsable(values.endPoint) ||
+            values.startPoint == values.endPoint || !math::IsFinite(values.startTangentLength) ||
+            !math::IsFinite(values.endTangentLength)) {
+            ++skipped;
             continue;
         }
 
@@ -621,11 +632,11 @@ Result<void> TerrainSplineEdit::CopyPart(Span<const uint32> points, Span<const u
         }
 
         if (!copied) {
-            return copied;
+            return Out::Failure(copied.Error());
         }
     }
 
-    return Result<void>::Success();
+    return Out::Success(skipped);
 }
 
 Result<void> TerrainSplineEdit::AddNetwork(const TerrainSplineNetwork& network) noexcept {
@@ -683,6 +694,25 @@ Result<void> TerrainSplineEdit::AddNetwork(const TerrainSplineNetwork& network) 
         (void)segmentOrigins_.TryPushBack(NoIndex);
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> TerrainSplineEdit::PlaceLike(const TerrainSplineEdit& from) noexcept {
+    if (from.component_.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    if (!component_.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto placement = TerrainSplineComponentPlacement::FindLike(*world_, terrain_, from.component_);
+    if (!placement) {
+        return Result<void>::Failure(placement.Error());
+    }
+
+    placedLike_ = from.component_;
+    componentToWorld_ = placement.Value().componentToWorld;
     return Result<void>::Success();
 }
 

@@ -1,6 +1,6 @@
 // 지형 패널의 설정 줄(Docs/Design/Terrain 7.9.6절): 줄의 차례, 값 맞추기, component 붓 묶음. 새
 // 지형의 칸은 TerrainPanelNewCells.cpp, Import/Export의 줄은 TerrainPanelTransferCells.cpp, Sculpt
-// 탭과 Paint 탭의 줄은 TerrainPanelSculptRows.cpp다.
+// 탭과 Paint 탭의 줄은 TerrainPanelSculptRows.cpp, Splines의 줄은 TerrainPanelSplineCells.cpp다.
 #include "TerrainPanelLayout.h"
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -250,7 +250,7 @@ Result<void> TerrainPanelLayout::Customize(editor::InspectorLayoutBuilder& layou
 
     auto added = shape_.tool == TerrainToolKind::ImportExport ? AddTransferRows(layout)
                  : shape_.tool == TerrainToolKind::Resize     ? AddResizeRows(layout)
-                 : shape_.tool == TerrainToolKind::Splines    ? Result<void>::Success()
+                 : shape_.tool == TerrainToolKind::Splines    ? AddSplineRows(layout)
                                                               : AddBrushRows(layout);
     return added ? AddEditLayerRows(layout) : Move(added);
 }
@@ -534,6 +534,8 @@ TerrainPanelLayout::Shape TerrainPanelLayout::CurrentShape() const noexcept {
                            settings.paint.restriction == TerrainPaintingRestriction::LayerCount;
         });
         shape.lacksLayerLimit = limitsLayers && !mode_->HasPaintLayerLimit();
+        shape.lacksSplineLayer =
+            shape.tool == TerrainToolKind::Splines && mode_->LacksSplineLayer();
         return shape;
     }
 
@@ -551,6 +553,10 @@ Optional<TerrainEditNotice> TerrainPanelLayout::CurrentNotice() const noexcept {
 
     if (shape_.tool == TerrainToolKind::CopyPaste) {
         return mode_->RegionFileNotice();
+    }
+
+    if (shape_.tool == TerrainToolKind::Splines) {
+        return mode_->SplineNotice();
     }
 
     if (shape_.tool == TerrainToolKind::Resize) {

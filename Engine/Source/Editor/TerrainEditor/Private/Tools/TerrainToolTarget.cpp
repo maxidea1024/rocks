@@ -194,6 +194,15 @@ const TerrainInfoLayer* TerrainToolTarget::PaintLayer() const noexcept {
     return first;
 }
 
+bool TerrainToolTarget::HitsTerrain(const Guid& terrainGuid, const Ray<double>& ray) noexcept {
+    TerrainWorldSubsystem* const subsystem = Subsystem();
+    return subsystem != nullptr && ray.IsValid() &&
+           subsystem
+               ->RayCast(terrainGuid, ray.origin, ray.direction,
+                         platform::PlatformMath::Infinity<double>(), TerrainRayHoles::Solid)
+               .HasValue();
+}
+
 Optional<TerrainToolHit> TerrainToolTarget::HitSurface(const Ray<double>& ray) noexcept {
     TerrainWorldSubsystem* subsystem = Subsystem();
     if (Info() == nullptr || !ray.IsValid()) {

@@ -73,15 +73,16 @@ struct SplineInputScene : SplineModeScene {
         return elements.Lines(render::RenderDepthGroup::Foreground).Size();
     }
 
-    // To 칸의 점 하나를 가진 다른 지형을 만들고 그 지형을 돌려준다.
-    Guid AddOtherTerrain() noexcept {
+    // To 칸의 점 하나를 가진 다른 지형을 만들고 그 지형을 돌려준다. hasRoad면 Corner까지 이은
+    // segment도 있다.
+    Guid AddOtherTerrain(bool hasRoad = false) noexcept {
         const Guid other = tools.AddTerrain();
         const TerrainInfo* info = PartsInfo(tools.setup.GetWorld(), other);
         if (info == nullptr) {
             return Guid{};
         }
 
-        const auto add = [](TerrainSplineEdit& edit) noexcept {
+        const auto add = [hasRoad](TerrainSplineEdit& edit) noexcept {
             const auto toLocal = edit.ComponentToWorld().TryInverse();
             if (!toLocal) {
                 return false;
@@ -91,7 +92,13 @@ struct SplineInputScene : SplineModeScene {
             values.location = toLocal.Value().TransformPoint(ToolScene::CellPoint(SplineTestTo));
             values.width = SplineTestWidth;
             values.sideFalloff = 0.0f;
-            return edit.AddPoint(values).IsOk();
+            if (!edit.AddPoint(values)) {
+                return false;
+            }
+
+            values.location =
+                toLocal.Value().TransformPoint(ToolScene::CellPoint(SplineTestCorner));
+            return !hasRoad || (edit.AddPoint(values) && edit.Join(0, 1));
         };
         return Edit(add, info->Owner()) && Settle() ? other : Guid{};
     }
@@ -218,7 +225,7 @@ TEST(TerrainSplineMode_ClickPicksFaces) {
     REQUIRE(raise(SplineTestLift) && scene.Click(scene.At(SplineTestEmpty)));
     // 가운데 선과 가장자리의 사이다.
     EditorViewportPointer face = scene.AtSegment(0);
-    face.pixel.y += FacePixels;
+    face.pixel.x += FacePixels; // 길은 화면의 세로로 간다
     REQUIRE(scene.Click(face));
     CHECK(scene.Shows({scene.Segment(0)}));
 
@@ -341,7 +348,7 @@ TEST(TerrainSplineMode_BlockedByLayer) {
     // 고른 layer가 무엇이든 spline layer만 본다.
     CHECK(scene.Mode()->Block() == TerrainEditBlock::None && scene.SplineDrag() != nullptr);
     REQUIRE(scene.SetLocked(true) && scene.Settle());
-    CHECK(scene.Mode()->Block() == TerrainEditBlock::LayerLocked);
+    CHECK(scene.Mode()->Block() == TerrainEditBlock::SplinesLocked);
     CHECK(scene.SplineDrag() == nullptr);
 
     REQUIRE(scene.Click(scene.AtPoint(0)));
@@ -349,7 +356,7 @@ TEST(TerrainSplineMode_BlockedByLayer) {
     REQUIRE(scene.Click(scene.At(SplineTestEmpty), SplineTestControl));
     CHECK(scene.HasCounts(2, 1));
     REQUIRE(scene.blocks.Size() == 1);
-    CHECK(scene.blocks[0] == TerrainEditBlock::LayerLocked);
+    CHECK(scene.blocks[0] == TerrainEditBlock::SplinesLocked);
     // 지형 밖을 누르면 알릴 것이 없다.
     CHECK(scene.Click(scene.At(SplineTestOutside), SplineTestControl));
     CHECK(scene.blocks.Size() == 1);
@@ -360,7 +367,7 @@ TEST(TerrainSplineMode_BlockedByLayer) {
     CHECK(scene.HasCounts(2, 1) && scene.blocks.Size() == 3);
 
     REQUIRE(scene.SetLocked(false) && scene.SetVisible(false) && scene.Settle());
-    CHECK(scene.Mode()->Block() == TerrainEditBlock::LayerHidden);
+    CHECK(scene.Mode()->Block() == TerrainEditBlock::SplinesHidden);
     REQUIRE(scene.SetVisible(true) && scene.Settle());
     CHECK(scene.Click(scene.At(SplineTestEmpty), SplineTestControl) && scene.HasCounts(3, 3));
 }
@@ -390,8 +397,10 @@ TEST(TerrainSplineMode_DeletesSelected) {
     undo = scene.Level().UndoCount();
     scene.Delete();
     CHECK(scene.splineQuestion.count == 1 && scene.HasCounts(3, 2));
+    // 아무것도 지우지 않았으면 고른 것도 그대로고 기록이 없다.
     scene.Reply(Answer::Keep);
-    CHECK(scene.HasCounts(3, 2));
+    CHECK(scene.HasCounts(3, 2) && scene.Shows({scene.Point(1)}));
+    CHECK(scene.Level().UndoCount() == undo);
     scene.Delete();
     scene.Reply(Answer::Join);
     CHECK(scene.HasCounts(2, 1));
@@ -435,6 +444,16 @@ TEST(TerrainSplineMode_DeletionAsksEachPoint) {
     scene.Delete();
     CHECK(scene.HasCounts(4, 3) && scene.splineQuestion.count == 3);
     scene.splineQuestion.opens = true;
+
+    // 묻는 동안 spline layer가 잠기면 답해도 지우지 않고 까닭을 알린다.
+    REQUIRE(scene.AddSplineLayer());
+    scene.Delete();
+    CHECK(scene.splineQuestion.count == 4 && scene.SetLocked(true));
+    scene.Reply(Answer::Join);
+    CHECK(scene.HasCounts(4, 3) && scene.splineQuestion.count == 4);
+    REQUIRE(scene.blocks.Size() == 1);
+    CHECK(scene.blocks[0] == TerrainEditBlock::SplinesLocked);
+    REQUIRE(scene.SetLocked(false) && scene.Settle());
 
     // 묻는 동안 도구를 바꾸면 늦은 답은 쓰지 않는다.
     scene.Delete();
@@ -513,6 +532,60 @@ TEST(TerrainSplineMode_FollowsOtherTerrain) {
     CHECK(scene.ShowsNone() && requests.last.IsEmpty());
     CHECK(scene.HasNoLogs());
     levels.RemoveListener(requests);
+}
+
+// Shift로 눌러도 다른 지형의 것만 남고, 고른 점 없이 Ctrl로 누르면 그 지형에서 나눈다.
+TEST(TerrainSplineMode_EditsOtherTerrain) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SplineInputScene scene(env);
+    REQUIRE(scene.StartSplines(env));
+    REQUIRE(scene.Click(scene.At(SplineTestFrom), SplineTestControl) && scene.Narrow());
+    const Guid mine = scene.tools.guid;
+    const Guid other = scene.AddOtherTerrain(true);
+    REQUIRE(!(other == Guid{}));
+    REQUIRE(scene.Click(scene.At(SplineTestTo), SplineTestShift));
+    CHECK(scene.Mode()->TerrainGuid() == other);
+    scene.tools.guid = other;
+    CHECK(scene.Shows({scene.Point(0)}));
+    const EditorViewportPointer middle = scene.AtSegment(0);
+
+    REQUIRE(scene.Mode()->SetTerrain(mine) && scene.Settle());
+    CHECK(scene.ShowsNone());
+    const usize undo = scene.Level().UndoCount();
+    REQUIRE(scene.Click(middle, SplineTestControl));
+    CHECK(scene.Mode()->TerrainGuid() == other && scene.HasCounts(3, 2));
+    CHECK(scene.Level().UndoCount() > undo && scene.ShowsNone());
+    scene.tools.guid = mine;
+    CHECK(scene.HasCounts(1, 0) && scene.HasNoLogs());
+}
+
+// 자동 회전을 끄면 있던 점은 그대로고 새 점만 돈다.
+TEST(TerrainSplineMode_KeepsRotationWhenOff) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SplineInputScene scene(env);
+    REQUIRE(scene.StartSplines(env));
+    scene.Mode()->SetSplineOptions({.autoRotates = false});
+    REQUIRE(scene.PlaceRoad());
+    TerrainSplineNetwork road = scene.Network();
+    CHECK(road.points[0].rotation == Rotator<double>());
+    const double last = road.points[1].rotation.yaw;
+    REQUIRE(scene.Click(scene.At(SplineTestCorner), SplineTestControl) && scene.HasCounts(3, 2));
+    road = scene.Network();
+    CHECK(road.points[1].rotation.yaw == last);
+    CHECK(math::Abs(road.points[2].rotation.yaw) > 1.0);
+
+    // R은 설정과 상관없이 돌린다. 앞을 보게 하면 앞뒤 방향의 가운데다.
+    REQUIRE(scene.Click(scene.AtPoint(1)));
+    REQUIRE(scene.Key(input::Key::R));
+    CHECK(math::Abs(scene.Network().points[1].rotation.yaw - last) > 1.0);
+    scene.Mode()->SetSplineOptions({.autoRotates = true, .rotatesForward = true});
+    REQUIRE(scene.Key(input::Key::R));
+    const Vec3d forward = scene.Network().points[1].rotation.Vector();
+    const Vec3d along = scene.WorldOf(2) - scene.WorldOf(0);
+    CHECK(Dot(forward, along) > 0.0);
+    CHECK(scene.HasNoLogs());
 }
 
 TEST(TerrainSplineMode_DrawsForwardLines) {

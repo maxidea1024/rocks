@@ -309,7 +309,7 @@ private:
     usize number_;
 };
 
-// 등록 전에 spline component를 root에 붙이고 scale을 상쇄한다.
+// 등록 전에 spline component를 root의 정한 자리에 붙인다.
 class SplineComponentPrepare final : public TerrainComponentPrepare {
 public:
     explicit SplineComponentPrepare(const TerrainSplineComponentPlacement& placement) noexcept
@@ -323,7 +323,7 @@ public:
                     return attached;
                 }
 
-                return value.SetRelativeScale(placement_.relativeScale);
+                return value.SetRelativeTransform(placement_.relative);
             });
     }
 
@@ -506,7 +506,10 @@ Result<void> TerrainSplineEditWriter::MakeComponent() noexcept {
         return Result<void>::Success();
     }
 
-    auto placement = TerrainSplineComponentPlacement::Find(world_, edit_.terrain_);
+    auto placement =
+        edit_.placedLike_.IsNull()
+            ? TerrainSplineComponentPlacement::Find(world_, edit_.terrain_)
+            : TerrainSplineComponentPlacement::FindLike(world_, edit_.terrain_, edit_.placedLike_);
     if (!placement) {
         return Failed("place its spline component", placement.Error());
     }

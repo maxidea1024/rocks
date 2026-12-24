@@ -415,6 +415,10 @@ void TerrainEditMode::PasteRegion(const ui::Element& from) noexcept {
 
 editor::EditorModeEditState
 TerrainEditMode::EditCommandState(editor::EditorModeEdit edit) const noexcept {
+    if (kind_ == TerrainToolKind::Splines) {
+        return SplineCommandState(edit);
+    }
+
     switch (edit) {
     case editor::EditorModeEdit::Cut:
         return editor::EditorModeEditState::Halt;
@@ -423,8 +427,6 @@ TerrainEditMode::EditCommandState(editor::EditorModeEdit edit) const noexcept {
         return UsesRegionCommands() ? editor::EditorModeEditState::Process
                                     : editor::EditorModeEditState::Skip;
     case editor::EditorModeEdit::Delete:
-        return HasSelectedSplines() ? editor::EditorModeEditState::Process
-                                    : editor::EditorModeEditState::Skip;
     case editor::EditorModeEdit::Duplicate:
         break;
     }
@@ -434,12 +436,12 @@ TerrainEditMode::EditCommandState(editor::EditorModeEdit edit) const noexcept {
 
 void TerrainEditMode::RunEditCommand(editor::EditorModeEdit edit,
                                      const ui::Element& from) noexcept {
-    if (edit == editor::EditorModeEdit::Copy) {
+    if (kind_ == TerrainToolKind::Splines) {
+        RunSplineCommand(edit, from);
+    } else if (edit == editor::EditorModeEdit::Copy) {
         CopyRegion(true);
     } else if (edit == editor::EditorModeEdit::Paste) {
         PasteRegion(from);
-    } else if (edit == editor::EditorModeEdit::Delete) {
-        DeleteSplines(from);
     }
 }
 

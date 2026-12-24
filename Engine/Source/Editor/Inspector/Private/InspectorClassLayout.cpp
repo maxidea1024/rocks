@@ -14,7 +14,14 @@ InspectorClassLayouts::InspectorClassLayouts(Allocator& allocator) noexcept
 
 Result<void> InspectorClassLayouts::Register(TypeId type, StringView owner,
                                              InspectorClassLayoutFunction function) noexcept {
-    if (type == TypeId{} || owner.IsEmpty() || function == nullptr) {
+    return Register(type, owner,
+                    function != nullptr ? InspectorClassLayoutCall::CreateStatic(function)
+                                        : InspectorClassLayoutCall());
+}
+
+Result<void> InspectorClassLayouts::Register(TypeId type, StringView owner,
+                                             InspectorClassLayoutCall&& call) noexcept {
+    if (type == TypeId{} || owner.IsEmpty() || !call.IsBound()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -28,11 +35,12 @@ Result<void> InspectorClassLayouts::Register(TypeId type, StringView owner,
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    Entry entry{.type = type, .owner = String(allocator_), .function = function};
+    Entry entry{.type = type, .owner = String(allocator_), .call = {}};
     if (auto named = entry.owner.TryAssign(owner); !named) {
         return named;
     }
 
+    entry.call = Move(call);
     return entries_.TryPushBack(Move(entry));
 }
 
@@ -99,7 +107,7 @@ InspectorClassLayouts::Apply(InspectorLayoutBuilder& layout, TypeRegistry& types
             }
 
             const InspectorLayoutBuilder::Marker mark = layout.Mark();
-            if (auto applied = entry.function(layout); !applied) {
+            if (auto applied = entry.call.Execute(layout); !applied) {
                 layout.Rollback(mark);
                 Log::Warning(LogInspector,
                              "The Inspector layout {Owner} for {Type} failed ({Error}); its "

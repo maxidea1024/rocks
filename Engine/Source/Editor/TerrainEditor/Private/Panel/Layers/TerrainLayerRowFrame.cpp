@@ -92,6 +92,8 @@ ui::PointerReply TerrainLayerRowFrame::OnPointerEvent(const ui::PointerEvent& ev
     case ui::PointerEventType::Down:
         if (isPrimary || isSecondary) {
             pressed_ = event.button;
+            // 빠르게 네 번이면 두 번 누르기 둘이다.
+            isSecondPress_ = isPrimary && event.clickCount % 2 == 0;
             return {.handled = true,
                     .capture = true,
                     .allowTouchPan = isTouch,
@@ -104,7 +106,11 @@ ui::PointerReply TerrainLayerRowFrame::OnPointerEvent(const ui::PointerEvent& ev
             pressed_.Reset();
             const bool isInside = GetGeometry().Contains(event.position);
             if (isInside && isPrimary) {
+                const bool isDouble = isSecondPress_;
                 OnRowClicked();
+                if (isDouble) {
+                    OnRowDoubleClicked();
+                }
             } else if (isInside && isSecondary) {
                 OnRowMenu(event);
             }

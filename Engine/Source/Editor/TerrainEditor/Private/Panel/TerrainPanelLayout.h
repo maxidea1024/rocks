@@ -58,6 +58,7 @@ class TerrainHeightDropperButton;
 class TerrainLayerFileRows;
 class TerrainNewLayerRows;
 class TerrainLayerSection;
+struct TerrainSplineOptions;
 
 // 지형 패널의 설정 줄이다(Docs/Design/Terrain 7.9.6절과 8.9.3절 — UE FLandscapeEditorDetails와
 // FLandscapeEditorDetailCustomization_NewLandscape). TerrainToolSettings의 Inspector 배치로 걸려서
@@ -176,6 +177,8 @@ private:
         bool isWorldPattern = false;
         // Edit Layers 묶음이 보인다.
         bool showsEditLayers = false;
+        // Splines 도구인데 지형에 spline layer가 없다. 만드는 단추가 보인다.
+        bool lacksSplineLayer = false;
 
         friend bool operator==(const Shape&, const Shape&) noexcept = default;
     };
@@ -273,6 +276,7 @@ private:
     Result<void> AddBrushRows(editor::InspectorLayoutBuilder& layout) noexcept;
     // Resize의 줄이다. 값 칸은 "Original"과 "New" 두 칸으로 나뉜다.
     Result<void> AddResizeRows(editor::InspectorLayoutBuilder& layout) noexcept;
+    Result<void> AddSplineRows(editor::InspectorLayoutBuilder& layout) noexcept;
     // Import/Export의 줄이다.
     Result<void> AddTransferRows(editor::InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddImportFields(editor::InspectorLayoutBuilder& layout,
@@ -351,6 +355,13 @@ private:
     ElementResult MakeResizeResolutionCell(Allocator& allocator) noexcept;
     ElementResult MakeResizeTotalCell(Allocator& allocator) noexcept;
     ElementResult MakeResizeButtons(Allocator& allocator) noexcept;
+    ElementResult MakeSplineSelectAll(Allocator& allocator) noexcept;
+    ElementResult MakeSplineRotate(Allocator& allocator) noexcept;
+    ElementResult MakeSplineForward(Allocator& allocator) noexcept;
+    // 도구 옵션 하나의 체크 상자다.
+    ElementResult MakeSplineCheck(Allocator& allocator,
+                                  bool TerrainSplineOptions::* option) noexcept;
+    ElementResult MakeSplineLayerButton(Allocator& allocator) noexcept;
     ElementResult MakeTransferSwitch(Allocator& allocator) noexcept;
     // Import/Export 도구의 높이 줄이다: 체크 상자와 이름.
     ElementResult MakeHeightmapName(Allocator& allocator) noexcept;
@@ -358,8 +369,8 @@ private:
     ElementResult MakePathCell(Allocator& allocator, const PathCell& cell) noexcept;
     ElementResult MakeTransferButtons(Allocator& allocator) noexcept;
     // 같은 너비의 두 칸이다.
-    static ElementResult MakeResizePair(Allocator& allocator, ElementResult&& original,
-                                        ElementResult&& next) noexcept;
+    static ElementResult MakeHalves(Allocator& allocator, ElementResult&& left,
+                                    ElementResult&& right) noexcept;
     // 지금 크기와 새 크기의 글이다. text는 크기 하나의 글을 준다. 대상이 없으면 빈 글이다.
     ElementResult MakeResizeTexts(Allocator& allocator,
                                   Text (*text)(const TerrainSizing&) noexcept) noexcept;
@@ -450,6 +461,9 @@ private:
     // 다음 파일을 묻거나, 모두 정했으면 쓴다.
     void ContinueRegionExport() noexcept;
     void PressResize() noexcept;
+    void PressSelectSplinePoints() noexcept;
+    void PressSelectSplineSegments() noexcept;
+    void PressCreateSplineLayer() noexcept;
     void PressBrowseExport() noexcept;
     void PressBrowseLayer(StringView layer) noexcept;
     void PressTransfer() noexcept;
@@ -486,6 +500,8 @@ private:
     WeakPtr<ui::Element> rampButton_;
     // Mirror의 Apply 단추다.
     WeakPtr<ui::Element> mirrorButton_;
+    // Create Splines Layer 단추의 줄이다.
+    WeakPtr<ui::Element> splineLayerButton_;
     // Import나 Export 단추다.
     WeakPtr<ui::Element> transferButton_;
     // 파일 칸에 마지막으로 넣은 경로다. 고치는 중인 글을 덮지 않는다.

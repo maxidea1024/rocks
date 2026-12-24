@@ -1,11 +1,11 @@
-// 지형 편집 모드의 Splines 도구: 누름과 키, 지우기, 그리기(Docs/Design/Terrain 8.12.5절). 고르고
-// 고치는 일은 TerrainSplineEditing, 끌기는 TerrainSplineDrag가 한다.
+// 지형 편집 모드의 Splines 도구: 누름과 키, 그리기(Docs/Design/Terrain 8.12.5절). 고르고 고치는
+// 일은 TerrainSplineEditing, 끌기는 TerrainSplineDrag가 한다. 편집 명령과 패널의 단추는
+// TerrainEditModeSplineCommands.cpp다.
 #include "TerrainEditMode.h"
 
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainEditorLog.h"
-#include "../Tools/Spline/TerrainSplineDeletion.h"
 #include "../Tools/Spline/TerrainSplineDrag.h"
 #include "../Tools/Spline/TerrainSplineEditing.h"
 #include "../Tools/Spline/TerrainSplineHandles.h"
@@ -14,7 +14,6 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
-#include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorViewport/EditorViewportGizmo.h>
 #include <EditorViewport/EditorViewportInteraction.h>
@@ -65,24 +64,7 @@ Result<void> VisitSplines(const TerrainToolTarget& target, Call&& call) noexcept
     return Result<void>::Success();
 }
 
-void LogSplineDeletion(ErrorCode error) noexcept {
-    Log::Error(LogTerrainEditor,
-               "The selected terrain splines could not be deleted; nothing was changed: {Error}",
-               ErrorCodeName(error));
-}
-
 } // namespace
-
-// 지우며 묻는 중인 일이다. 다음 물음도 처음 명령을 낸 요소 위에 띄운다.
-struct TerrainEditMode::SplineQuestion {
-    SplineQuestion(TerrainSplineEdit&& edit, TerrainSplineIndices&& chosen,
-                   WeakPtr<ui::Element>&& asker) noexcept
-        : deletion(Move(edit), Move(chosen)), from(Move(asker)) {
-    }
-
-    TerrainSplineDeletion deletion;
-    WeakPtr<ui::Element> from;
-};
 
 // --- 켜고 끄기
 
@@ -110,10 +92,6 @@ Result<void> TerrainEditMode::MakeSplines(const TerrainSplineOptions& options) n
     splineDrag_->SetOnMoved(
         Delegate<void()>::CreateLambda([this]() noexcept { modes_.RequestUpdate(); }));
     return Result<void>::Success();
-}
-
-TerrainSplineOptions TerrainEditMode::SplineOptions() const noexcept {
-    return splines_ ? splines_->Options() : TerrainSplineOptions{};
 }
 
 void TerrainEditMode::EnterSplines() noexcept {
@@ -171,6 +149,8 @@ void TerrainEditMode::ShowSplines() noexcept {
         Log::Warning(LogTerrainEditor, "The terrain splines could not be shown: {Error}",
                      ErrorCodeName(shown.Error()));
     }
+
+    splines_->RefreshSteps();
 }
 
 void TerrainEditMode::HideSplines() noexcept {
@@ -260,7 +240,13 @@ void TerrainEditMode::AddSpline(const editor::EditorViewportProjection& projecti
     }
 
     const bool isSplit = hit && hit->isSegment && !hasPoints;
+    const Ray<double> ray = projection.PixelToRay(pixel);
     if (isSplit && !(hit->terrain == target_->TerrainGuid())) {
+        // 그 지형을 누르지 않았으면 나눌 자리가 없다. 대상도 바꾸지 않는다.
+        if (!target_->HitsTerrain(hit->terrain, ray)) {
+            return;
+        }
+
         ChangeTarget(hit->terrain);
         ResetPicked();
         if (const TerrainEditBlock block = Block(); block != TerrainEditBlock::None) {
@@ -271,7 +257,6 @@ void TerrainEditMode::AddSpline(const editor::EditorViewportProjection& projecti
         }
     }
 
-    const Ray<double> ray = projection.PixelToRay(pixel);
     const Optional<TerrainToolHit> surface = target_->HitSurface(ray);
     if (!surface) {
         return;
@@ -316,8 +301,7 @@ bool TerrainEditMode::OnClick(editor::EditorViewportView& view,
         (void)splines_->ClearSelection();
     }
 
-    FinishSplineCommand();
-    ShowPicked(true);
+    FinishSplineSelection();
     view.RequestRedraw();
     return true;
 }
@@ -372,96 +356,13 @@ bool TerrainEditMode::KeySpline(editor::EditorViewportView& view,
         return true;
     }
 
-    (void)((*splines_).*command)();
+    const bool isChanged = ((*splines_).*command)();
+    if (!isEditing) {
+        FollowSplineKind(isChanged);
+    }
+
     FinishSplineCommand();
     return true;
-}
-
-// --- 지우기
-
-void TerrainEditMode::DeleteSplines(const ui::Element& from) noexcept {
-    FinishPress();
-    RefreshStale();
-    if (!modes_.CanEdit() || !HasSelectedSplines() || IsDraggingSpline()) {
-        return;
-    }
-
-    if (const TerrainEditBlock block = Block(); block != TerrainEditBlock::None) {
-        prompter_->ShowBlocked(from, services_->shaper, block);
-        return;
-    }
-
-    // 읽지 못한 까닭은 로그에 있다.
-    Optional<TerrainSplineEdit> edit = splines_->Open();
-    TerrainSplineIndices chosen;
-    if (!edit || !splines_->ReadIndices(*edit, chosen)) {
-        return;
-    }
-
-    WeakPtr<ui::Element> asker;
-    if (const ui::Element* parent = from.Parent(); parent != nullptr) {
-        asker = parent->FindChild(&from);
-    }
-
-    auto question =
-        SharedPtr<SplineQuestion>::TryMake(allocator_, Move(*edit), Move(chosen), Move(asker));
-    if (!question) {
-        LogSplineDeletion(question.Error());
-        return;
-    }
-
-    splineQuestion_ = Move(question.Value());
-    ContinueSplineDeletion();
-}
-
-void TerrainEditMode::ContinueSplineDeletion() noexcept {
-    // 묻는 동안 답이 바로 오거나 도구가 바뀔 수 있어 하나를 더 쥔다.
-    const SharedPtr<SplineQuestion> question = splineQuestion_;
-    const auto needsAnswer = question->deletion.Advance();
-    if (!needsAnswer) {
-        splineQuestion_ = {};
-        LogSplineDeletion(needsAnswer.Error());
-        return;
-    }
-
-    if (!needsAnswer.Value()) {
-        splineQuestion_ = {};
-        (void)question->deletion.Finish(*splines_);
-        FinishSplineCommand();
-        return;
-    }
-
-    const SharedPtr<ui::Element> from = question->from.Lock();
-    if (!from) {
-        splineQuestion_ = {};
-        Log::Warning(LogTerrainEditor, "The selected terrain splines were not deleted: the view "
-                                       "that asks about joining them is gone");
-        return;
-    }
-
-    const WeakPtr<SplineQuestion> weak = question;
-    const auto answered = [this, weak](TerrainSplineJoinAnswer answer) noexcept {
-        // 도구나 모드가 끝났거나 다시 지우기 시작했으면 이 답은 쓰지 않는다.
-        if (const SharedPtr<SplineQuestion> asked = weak.Lock();
-            asked && asked.Get() == splineQuestion_.Get()) {
-            AnswerSplineDeletion(answer);
-        }
-    };
-    if (!prompter_->AskJoinSplineNeighbors(
-            *from, services_->shaper,
-            Delegate<void(TerrainSplineJoinAnswer)>::CreateLambda(answered))) {
-        splineQuestion_ = {}; // 까닭은 로그에 있다. 아무것도 지우지 않는다
-    }
-}
-
-void TerrainEditMode::AnswerSplineDeletion(TerrainSplineJoinAnswer answer) noexcept {
-    if (auto taken = splineQuestion_->deletion.Answer(answer); !taken) {
-        splineQuestion_ = {};
-        LogSplineDeletion(taken.Error());
-        return;
-    }
-
-    ContinueSplineDeletion();
 }
 
 // --- 그리기

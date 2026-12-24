@@ -275,3 +275,11 @@
   - UE와 다른 것: Shift로 빈 곳을 누르면 고른 것을 그대로 둔다. 한 번에 한 지형의 것만 고른다. 도구를 떠나면 gizmo 방식을 되돌린다. 이을 수 없으면 묻지 않는다.
   - 앞뒤로 옮기는 "차례"는 단추가 있는 TN10a5에서 한다.
   - 시험 `TerrainSplineMode_*`, `TerrainSplineDrag_*`, `Terrain_SplinesComponentPreviewsForTool`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 205(2026-12-24): TN10a5 구현 — Splines 도구의 화면과 나머지(8.12.6절). TN10a4 리뷰 반영(8.12.5절).
+  - 패널의 "Splines" 묶음(모두 고르기, 두 설정, 안내, layer 만들기), 고른 점과 segment의 Inspector 줄(길을 따라 옮기기, 종류 바꾸기, 뒤집기), edit layer 메뉴의 "Toggle Splines Tool"과 두 번 누르기.
+  - 복사, 자르기, 붙이기, 복제(`TerrainSplineText`, `TerrainSplineClipboard`). 손상된 점과 segment는 복사하지 않는다.
+  - Resize가 spline을 옮긴다. 값은 그대로 두고 새 component를 옛것과 World에서 같은 자리에 붙인다(`TerrainSplineEdit::PlaceLike`). 손상된 것은 빼고 Warning이다. 옮기지 못하면 새 지형을 없애고 옛 지형을 남긴다.
+  - 바탕: 상태를 잡는 클래스 배치(RocksStrata 29장 개정 59), 메뉴의 단축키 칸에 보이는 글(UiToolkit 32장 개정 5), 마지막 갱신의 실패(`TerrainEditorSplineUpdate::HasFailed`).
+  - 리뷰 반영: 답이 모두 Cancel이면 고른 것도 그대로고 기록이 없다. 다른 지형의 segment는 그 지형의 표면을 누를 때만 나눈다. 숨거나 잠긴 까닭이 Splines edit layer를 짚어 말한다. 물음에 답할 때 고칠 수 있는지 다시 본다. Inspector에는 한 번만 보인다.
+  - TN10a5 리뷰 반영: 고르는 단추와 Ctrl+A도 gizmo의 방식을 맞춘다. 복사할 수 없는 손상된 것이 섞이면 자르지 않는다. 고른 것이 많아도 번호를 빨리 찾는다. 점과 segment를 함께 고르면 Inspector 줄이 없다고 적었다.
+  - 시험 `TerrainSplinePath_*`, `TerrainSplineCommand_*`, `TerrainSplinePanel_*`, `TerrainSplineDetails_Rows`, `Terrain_Resize{MovesSplines,SkipsBrokenSplines,KeepsOldWithoutSplines}`, `Terrain_SplineEdit{CopySkipsBroken,AddsNetwork}`, `TerrainEditLayerPanel_TogglesSplines`, `TerrainSplineMode_{EditsOtherTerrain,KeepsRotationWhenOff}`, `TerrainSplineDrag_{AltPicksSegment,TurnedTerrain}`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.

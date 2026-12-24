@@ -85,6 +85,8 @@ public:
 
     bool IsSelected(const Guid& layer) const noexcept;
     void Select(const Guid& layer) noexcept;
+    // Splines 도구와 마지막에 쓴 도구 사이를 오간다(TerrainEditMode::ToggleSplinesTool).
+    void ToggleSplinesTool(const Guid& layer) noexcept;
     void ToggleVisible(const Guid& layer) noexcept;
     void ToggleLocked(const Guid& layer) noexcept;
     void ShowOnly(const Guid& layer) noexcept;

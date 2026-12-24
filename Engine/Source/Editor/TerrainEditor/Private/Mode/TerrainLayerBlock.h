@@ -17,7 +17,7 @@ class TerrainToolTarget;
 TerrainEditBlock TerrainLayerBlock(const TerrainToolTarget& target) noexcept;
 
 // target의 spline을 고칠 수 없는 까닭이다(8.12.5절). 고른 edit layer가 아니라 spline layer를 본다:
-// 숨었으면 LayerHidden, 잠겼으면 LayerLocked다. 그 layer가 없으면 None이다(지형이 바뀌지 않을
+// 숨었으면 SplinesHidden, 잠겼으면 SplinesLocked다. 그 layer가 없으면 None이다(지형이 바뀌지 않을
 // 뿐이다). 주인이 없으면 NoOwner, layer를 읽지 못하면 NoLayer다.
 TerrainEditBlock TerrainSplineLayerBlock(const TerrainToolTarget& target) noexcept;
 

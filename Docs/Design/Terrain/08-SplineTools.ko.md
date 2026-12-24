@@ -158,13 +158,13 @@ auto applied = edit.Value().Apply(sink); // Transaction은 부르는 쪽이 연�
 
 Manage 탭의 도구다. 자리는 UE 도구 막대의 순서를 따른다. 붓은 없다.
 
-**쓸 수 없는 때.** 지형의 주인이 없을 때, spline layer가 있는데 숨었거나 잠겼을 때다(UE `CanEditLayer`의 예외). 고른 edit layer는 보지 않는다. spline layer가 없으면 도구는 되지만 지형은 바뀌지 않는다. 패널이 알리고 만드는 단추를 준다(8.12.6절).
+**쓸 수 없는 때.** 지형의 주인이 없을 때, spline layer가 있는데 숨었거나 잠겼을 때다(UE `CanEditLayer`의 예외). 고른 edit layer는 보지 않으므로 까닭의 글도 Splines edit layer를 짚어 말한다(`SplinesHidden`, `SplinesLocked`). spline layer가 없으면 도구는 되지만 지형은 바뀌지 않는다. 패널이 알리고 만드는 단추를 준다(8.12.6절).
 
 **고르기.** 고른 점과 segment의 목록은 모드가 갖는다(`TerrainSplineSelection`). 한 번에 한 지형의 것만 고른다. 바꿀 때마다 레벨 undo에 단계를 하나 남긴다(`TerrainSplineSelectionStep`. 이 단계만 있으면 레벨을 바뀐 것으로 표시하지 않는다). 없어진 객체는 읽을 때 빠진다.
 
 - 도구에 들어가면 고른 Actor를 놓는다. 나가면 spline의 선택을 비운다.
 - 고른 것은 Inspector에 보인다(`RequestInspect`).
-- 처음 segment를 고르면 gizmo의 방식을 기억하고 Scale로 바꾼다. 점을 고르거나 더하면 기억한 방식으로 돌아간다(SS:36–110). 비우기만 해서는 돌아가지 않는다(UE). 도구를 떠날 때도 돌아간다: UE는 Scale에 둔 채 떠나지만, 도구가 바꾼 것이니 도구가 되돌린다. 길은 `EditorModeManager::TakeGizmoMode`다(RocksStrata 51.4절).
+- 처음 segment를 고르면 gizmo의 방식을 기억하고 Scale로 바꾼다. 점을 고르거나 더하면 기억한 방식으로 돌아간다(SS:36–110). 누르기만이 아니라 고르는 단추와 Ctrl+A도 그렇다: 고른 것이 바뀌었을 때 segment가 있으면 Scale, 점만 있으면 기억한 방식이다. 비우기만 해서는 돌아가지 않는다(UE). 도구를 떠날 때도 돌아간다: UE는 Scale에 둔 채 떠나지만, 도구가 바꾼 것이니 도구가 되돌린다. 길은 `EditorModeManager::TakeGizmoMode`다(RocksStrata 51.4절).
 - **차례**(TN10a5: 옮기는 단추가 Inspector에 있다. `TerrainSplinePath`). 마지막에 고른 것에서 이어진 길을 하나로 편 것이다(점과 segment). segment만 골랐으면 마지막 segment의 시작 점에서 펴고, 그 점이 갈림길이면 끝 점에서 편다. segment가 셋 이상인 점은 길을 끊는다: 그 점은 길에 들지 않지만 거기로 가는 segment는 든다. 갈림길 자신이나 홀로 있는 점의 길은 그 점과 이어진 segment 모두다. 처음, 앞, 다음, 끝으로 옮기고, 앞과 다음은 더하기도 있다. 고른 것이 서로 다른 길에 있으면 끈다(SS:237–520).
   - 길의 방향은 고른 것과 상관없다: 길의 segment 가운데 목록에서 가장 앞인 것의 시작에서 끝이 앞쪽이다. 고리는 그 segment의 시작 점에서 시작한다. UE는 고른 점에 따라 방향이 뒤집히고, 갈림길 사이의 길은 순서가 섞인다.
 
@@ -179,13 +179,13 @@ Manage 탭의 도구다. 자리는 UE 도구 막대의 순서를 따른다. 붓�
 | Ctrl + 왼쪽, 고른 점이 있고 점 위 | 고른 점마다 그 점과 잇는다 |
 | Ctrl + 왼쪽, 고른 점이 없고 segment 위 | 지형을 누른 자리에서 나눈다 |
 | Ctrl + 왼쪽, 그 밖 | 누른 지형의 자리에 점을 더한다 |
-| 다른 지형의 spline | 그 지형이 대상이 되고 그것만 고른다(Shift도 같다). 고른 점 없이 Ctrl로 segment를 누르면 대상을 바꾼 뒤 나눈다 |
+| 다른 지형의 spline | 그 지형이 대상이 되고 그것만 고른다(Shift도 같다). 고른 점 없이 Ctrl로 segment를 누르면 대상을 바꾼 뒤 나눈다. 그 지형의 표면을 누르지 않았으면 아무 일도 없다 |
 
 **점 더하기**(ST:440–560). 고른 점이 없으면 회전 0에 기본 값이다. 있으면 회전 = 첫 점에서 새 점을 향한 방향(첫 점의 첫 연결이 segment의 시작이면 반대), 폭과 감쇠는 첫 점의 값이다. 그 뒤 고른 점마다 잇는다: 그 점에 segment가 없거나 첫 연결이 끝이면 그 점이 시작이고, 아니면 새 점이 시작이다. 새 점은 늘 자동 회전하고(ST:361), 있던 점은 "Use Auto Rotate Point"가 켜졌을 때만 한다. 새 점 하나만 고른다. 나눈 뒤에는 모두 놓는다(UE).
 
 **키.** R 자동 회전, F segment 뒤집기, T 접선 자동 뒤집기, End 땅에 붙이기, Ctrl+A 이어진 것 모두, F4 속성 창, Delete 지우기. R, T, End는 고른 점과 고른 segment의 두 끝에 한다. R은 "Auto-Rotate Always Forward"를 따른다. 고른 것이 없으면 키를 받지 않고, F는 고른 segment가 있을 때만 받는다(그 밖에는 보기 맞춤이다). 누르고 있는 동안의 되풀이와 끄는 동안의 키는 먹기만 한다. End는 점이 지형의 위든 아래든 그 자리의 합친 높이로 옮긴다. 쓸 수 없는 때 고치는 키를 누르면 까닭을 알린다. Ctrl+A와 F4는 그때도 된다.
 
-**점 지우기.** 두 이웃을 이을 수 있으면(`CanJoinNeighbors`) 묻는다. UE는 segment가 둘이면 늘 묻지만, 이을 수 없을 때 묻는 것은 뜻이 없다: "Control point has two segments attached, do you want to join them?" — Yes, No, Cancel. 여러 점을 지우면 점마다 묻고, Cancel은 그 점만 남긴다(UE). 묻기를 마친 뒤 한 번에 지운다(undo 하나). 창을 열지 못했거나 묻는 동안 도구, 대상 지형, spline이 바뀌었으면 아무것도 지우지 않는다.
+**점 지우기.** 두 이웃을 이을 수 있으면(`CanJoinNeighbors`) 묻는다. UE는 segment가 둘이면 늘 묻지만, 이을 수 없을 때 묻는 것은 뜻이 없다: "Control point has two segments attached, do you want to join them?" — Yes, No, Cancel. 여러 점을 지우면 점마다 묻고, Cancel은 그 점만 남긴다(UE). 묻기를 마친 뒤 한 번에 지운다(undo 하나). 창을 열지 못했거나 묻는 동안 도구, 대상 지형, spline이 바뀌었거나 layer가 잠겼으면 아무것도 지우지 않는다. 답이 모두 Cancel이라 지울 것이 없으면 고른 것도 그대로고 기록도 없다(UE는 고른 것을 놓는다).
 
 **gizmo.** 고른 점이 있으면 첫 점의 자리와 회전에 놓인다. 축은 XYZ 모두고, 크기 방식에서는 gizmo가 없다(UE `GetWidgetAxisToDraw`. 그 자리에 접선 손잡이가 보인다).
 
@@ -236,7 +236,7 @@ Manage 탭의 도구다. 자리는 UE 도구 막대의 순서를 따른다. 붓�
 **Inspector**(SD). 점과 segment를 고르면 "Terrain Spline" 묶음 맨 위에 줄을 더한다. Splines 도구가 켜져 있고 보이는 객체가 도구의 선택일 때만 줄이 있다. 줄은 클래스 배치(`InspectorClassLayouts`)로 건다. 그 등록은 지금까지 상태 없는 함수만 받았는데, 모드를 알아야 하므로 delegate도 받게 한다(RocksStrata 29장).
 
 - "Owner: {Names}" — 주인 Actor의 이름.
-- "Select Spline Points"나 "Select Spline Segments" — 단추 처음, 앞 더하기, 앞, 이어진 모두, 다음, 다음 더하기, 끝, 구분선, 점과 segment 바꾸기. segment를 하나라도 골랐으면 segment에 하고, 점은 놓는다(UE). "이어진 모두"는 고른 점에 이어진 segment에서도 시작한다. 바꾸기는 고른 segment의 두 끝 점, 또는 고른 점에 이어진 segment 모두를 고른다.
+- "Select Spline Points"나 "Select Spline Segments" — 단추 처음, 앞 더하기, 앞, 이어진 모두, 다음, 다음 더하기, 끝, 구분선, 점과 segment 바꾸기. segment를 하나라도 골랐으면 segment에 하고, 점은 놓는다(UE). 다만 점과 segment를 함께 고른 동안은 Inspector가 비어 이 단추들도 없다: 두 클래스에 공통된 속성이 없다(UE도 같다). 그때는 패널의 "Select all"이나 화면에서 다시 고른다. "이어진 모두"는 고른 점에 이어진 segment에서도 시작한다. 바꾸기는 고른 segment의 두 끝 점, 또는 고른 점에 이어진 segment 모두를 고른다.
 - segment면 "Flip Selected Segment(s)" 단추.
 - "Move to current level"은 TN12b, "Update Spline Mesh Levels"는 TN10b다.
 
@@ -246,24 +246,26 @@ Manage 탭의 도구다. 자리는 UE 도구 막대의 순서를 따른다. 붓�
 
 - 글은 JSON이다(`TerrainSplineText`): `{"terrainSplines": 1, "points": […], "segments": […]}`. 점과 segment의 키는 필드의 이름이고 segment는 점을 글 안의 번호로 가리킨다. 자리는 spline 좌표다(UE). segment만 골라도 두 끝점이 들어간다. 점만 고르면 그 사이의 segment는 들어가지 않는다(UE). UE의 `SPLINE LOCATION`은 spline Actor의 것이라 TN12b에서 판을 올려 더한다.
 - 붙이기: 대상 지형에 더하고 그것을 고른다(UE는 고르지 않는다. 바로 옮길 수 있게 한다). 두 끝이 모두 있지 않거나, 같은 점이거나, 앞의 것과 같은 두 점을 잇는 segment는 버리고 Warning이다. Duplicate는 (500, 500, 0)을 더해 붙이고 클립보드는 그대로 둔다. undo 하나다.
-- Cut은 Copy 뒤에 Delete다. 클립보드에 넣지 못했으면 지우지 않는다. 이을 수 있는 점은 Delete처럼 묻는다. 이름은 "Cut Terrain Splines"다. Paste와 Duplicate는 "Paste Terrain Splines"와 "Duplicate Terrain Splines"다.
+- 손상된 것(범위 밖의 값 따위)은 복사하지 않고 Warning으로 수를 알린다.
+- Cut은 Copy 뒤에 Delete다. 클립보드에 넣지 못했거나 복사하지 못한 손상된 것이 있으면 아무것도 넣지 않고 지우지 않는다. 이을 수 있는 점은 Delete처럼 묻는다. 이름은 "Cut Terrain Splines"다. Paste와 Duplicate는 "Paste Terrain Splines"와 "Duplicate Terrain Splines"다.
 - 잘못된 글(모르는 판, 모르는 키, 형식이 다른 값, 범위 밖의 값)은 아무것도 바꾸지 않고 Error다. 빠진 키는 기본값이다. 글의 크기(16 MiB)와 객체 수(점과 segment 합 65536)에는 상한이 있다.
-- 클립보드가 spline의 글이 아니면 아무 일도 없다. UE도 이 도구에서는 붙이기를 건너뛴다(`GetActionEditPaste`). 앞서 쓴 "상자의 붙이기로 넘긴다"는 상자나 마스크를 쓰는 도구의 규칙이다.
+- 클립보드가 spline의 글이 아니면 모드는 붙이기를 받지 않고 편집기의 붙이기(Actor)로 넘긴다(UE `GetActionEditPaste`의 Skip).
 - 쓸 수 없는 때의 Cut, Paste, Duplicate는 까닭을 창으로 보인다. Copy는 된다.
 
-**Resize**(8.9.8절). 새 지형에 spline을 옮긴다. World의 자리와 폭을 지킨다. 새 spline layer는 다시 계산한다. 옛 지형이 지워지기 전에 값을 읽어 새 지형에 새 객체로 만든다(`TerrainSplineEdit::AddNetwork`).
+**Resize**(8.9.8절). 새 지형에 spline을 옮긴다. World의 자리와 폭을 지킨다. 새 spline layer는 다시 계산한다. 옛 지형이 지워지기 전에 값을 읽어 새 지형에 새 객체로 만든다(`CopyTerrainSplines`). 값은 바꾸지 않고, 새 component를 옛 component와 World에서 같은 자리에 붙인다(`TerrainSplineEdit::PlaceLike`. UE도 component를 `KeepWorldTransform`으로 옮긴다). 그래서 지형의 scale을 바꾼 뒤여도 폭이 같다. 잘라 낸 자리 밖의 spline도 남는다(UE). 값이 범위 밖인 점처럼 손상된 것은 빼고 Warning이다. 옮기지 못하면 새 지형을 없앤다.
 
-**코드.** TerrainTools `Spline/`: `TerrainSplineText`(글), `TerrainSplineEdit::{CopyPart, AddNetwork}`. TerrainEditor `Tools/Spline/`: `TerrainSplineLinks`(점에 이어진 segment), `TerrainSplinePath`(길), `TerrainSplineStep`(옮기기의 종류), `TerrainSplineClipboard`. `Panel/TerrainPanelSplineCells.cpp`, `Panel/Spline/TerrainSplineDetails`(Inspector 줄).
+**코드.** TerrainTools `Spline/`: `TerrainSplineText`(글), `TerrainSplineEdit::{CopyPart, AddNetwork, PlaceLike}`, `TerrainSplineCopy`(지형에서 지형으로). TerrainEditor `Tools/Spline/`: `TerrainSplineLinks`(점에 이어진 segment), `TerrainSplinePath`(길), `TerrainSplineStep`(옮기기의 종류), `TerrainSplineClipboard`. 모드의 몫은 `Mode/TerrainEditModeSplineCommands.cpp`다. `Panel/TerrainPanelSplineCells.cpp`, `Panel/Spline/TerrainSplineDetails`(Inspector 줄).
 
 #### 8.12.7 TN10a6 — EditorApplySpline
 
-`ApplySplineToTerrain(world, terrain, spline, args, sink)`(`TerrainTools/World/TerrainSplineApply.h`). UE `ALandscapeProxy::EditorApplySpline`(`LandscapeBlueprintSupport.cpp:20`)의 자리다. `TerrainProxy`에는 두지 않는다: 런타임 모듈이 TerrainTools를 부를 수 없다.
+`ApplySplineToTerrain(world, terrainGuid, spline, args, sink)`(`TerrainTools/World/TerrainSplineApply.h`). UE `ALandscapeProxy::EditorApplySpline`(`LandscapeBlueprintSupport.cpp:20`)의 자리다. `TerrainProxy`에는 두지 않는다: 런타임 모듈이 TerrainTools를 부를 수 없다.
 
-- 값: 시작과 끝 폭(200), 시작과 끝 옆 감쇠(200), 시작과 끝 roll(0), 나눔 수(20), 올림과 내림(참), 칠 layer info, edit layer 이름.
-- `SplineComponent`의 위치 곡선을 key 0–1이 아니라 모든 key에 대해 나눈다. 나눔 수는 key 간격 1마다다. 폭의 보간은 UE처럼 key 값의 코사인이다: key가 1을 넘으면 되돌아온다.
-- 고른 edit layer에 쓴다. 표준 layer면 그 layer에 저장된 높이와 lerp하고, 올림이면 커질 때만, 내림이면 작아질 때만 쓴다(SR의 alpha가 없는 갈래). spline layer는 거부한다: 다음 갱신이 지운다.
+- 값(`TerrainSplineApplyArgs`): 시작과 끝 폭(200), 시작과 끝 옆 감쇠(200), 시작과 끝 roll(0), 나눔 수(20), 올림과 내림(참), 칠 layer info, edit layer 이름. 폭은 가운데에서 한쪽 끝까지고, 칠의 폭과 감쇠는 높이와 같다. 끝 감쇠는 없다(UE).
+- `SplineComponent`의 위치 곡선을 key 0–1이 아니라 모든 key에 대해 나눈다. 나눔 수는 key 간격 1마다다. 폭의 보간은 UE처럼 key 값의 코사인이다: key가 1을 넘으면 되돌아온다. 닫힌 spline의 마지막 점에서 첫 점으로 돌아가는 구간은 그리지 않는다(UE `Pointify`는 점의 key만 돈다).
+- 고른 edit layer에 쓴다. 그 layer에 저장된 높이와 lerp하고, 올림이면 커질 때만, 내림이면 작아질 때만 쓴다(SR의 alpha가 없는 갈래). 올림과 내림이 모두 거짓이면 칠만 한다. 고칠 수 없는 layer(숨김, 잠김, spline 전용, 도구로 못 고치는 종류)는 다른 도구처럼 `PermissionDenied`다. UE는 숨김과 잠김을 보지 않고, spline layer에는 쓴다: 다음 갱신이 지우므로 거부한다.
 - 칠은 감쇠 변조를 쓰지 않는다(UE). 폭과 감쇠는 spline component의 로컬 단위라 그 scale이 곱해진다.
-- 이름이 없으면 오류다(UE도 Error 로그). 쓰기는 sink에 기록된다.
+- 이름이 없으면 오류다(UE도 Error 로그). 칠 layer info는 지형의 목록에 있거나 구멍 layer여야 한다: 목록 밖의 것은 읽지 못하면 그 component의 병합이 실패한다. 나눈 점은 1,048,576개까지다.
+- 높이와 칠의 새 값을 모두 만든 뒤에 쓴다. 쓰기는 sink에 기록되고 병합은 예약만 한다. 결과는 달라진 정점의 사각형이고, 지형에 닿지 않거나 달라진 것이 없으면 비어 있다.
 
 #### 8.12.8 시험
 

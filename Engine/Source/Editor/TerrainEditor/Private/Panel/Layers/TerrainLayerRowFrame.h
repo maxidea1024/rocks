@@ -31,7 +31,8 @@ class DragOperation;
 // 올린 표시, 놓을 자리의 선, 누름과 끌기를 맡는다. 줄의 칸과 하는 일은 파생 클래스가 정한다.
 //
 // - 왼쪽을 누르고 줄 안에서 떼면 OnRowClicked, 오른쪽이면 OnRowMenu다. 칸을 누른 것은 그 칸이
-//   처리하므로 오지 않는다.
+//   처리하므로 오지 않는다. 왼쪽으로 두 번 누르면 두 번째에 OnRowClicked 뒤로 OnRowDoubleClicked도
+//   온다.
 // - 끌기는 CanDragRow가 참인 줄에서만 시작한다.
 //
 // 사용 예:
@@ -81,6 +82,9 @@ protected:
 
 private:
     virtual void OnRowClicked() noexcept = 0;
+    // 줄이 하는 일이 없으면 그대로 둔다.
+    virtual void OnRowDoubleClicked() noexcept {
+    }
     virtual void OnRowMenu(const ui::PointerEvent& event) noexcept = 0;
     virtual bool CanDragRow() const noexcept = 0;
     // 이 줄을 끄는 연산이다. 만들지 못하면 null이고 끌기가 시작되지 않는다.
@@ -94,6 +98,8 @@ private:
     ui::ElementAttribute<bool, ui::InvalidateReason::Paint> isSelected_;
     // 이 줄에서 누른 단추다.
     Optional<input::MouseButton> pressed_;
+    // 그 누름이 두 번 누르기의 두 번째인지다.
+    bool isSecondPress_ = false;
     Optional<bool> dropsBelow_;
     // 위에 있는 끌기를 받겠다고 했는지다.
     bool acceptsDrag_ = false;

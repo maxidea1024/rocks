@@ -55,6 +55,13 @@ public:
     // 지형의 마지막 갱신에서 나온 문제다. 다음 ProcessAll까지 유효하다.
     Span<const TerrainSplineLayerIssue> Issues(const Guid& terrainGuid) const noexcept;
 
+    // 지형의 마지막 갱신이 실패해 지형이 spline과 다른지다. 변조 텍스처를 읽지 못한 것은 실패가
+    // 아니라 Issues에 있다.
+    bool HasFailed(const Guid& terrainGuid) const noexcept {
+        const State* state = FindState(terrainGuid);
+        return state != nullptr && state->hasFailed;
+    }
+
     // 기억을 모두 버린다. 요청은 지형 색인에 그대로 있다.
     void Clear() noexcept {
         states_.Clear();
@@ -66,6 +73,7 @@ private:
         Guid terrainGuid;
         // 다시 하지 않을 요청 번호다. 0이면 없다.
         uint64 attempted = 0;
+        bool hasFailed = false;
         Array<TerrainSplineLayerIssue> issues{TerrainAllocator()};
     };
 

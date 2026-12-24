@@ -144,23 +144,20 @@ Result<void> TerrainPanelLayout::AddResizeRows(editor::InspectorLayoutBuilder& l
 
 // --- 칸
 
-TerrainPanelLayout::ElementResult
-TerrainPanelLayout::MakeResizePair(Allocator& allocator, ElementResult&& original,
-                                   ElementResult&& next) noexcept {
+TerrainPanelLayout::ElementResult TerrainPanelLayout::MakeHalves(Allocator& allocator,
+                                                                 ElementResult&& left,
+                                                                 ElementResult&& right) noexcept {
     auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator, allocator);
-    if (!row || !original || !next) {
-        return ElementResult::Failure(!row        ? row.Error()
-                                      : !original ? original.Error()
-                                                  : next.Error());
+    if (!row || !left || !right) {
+        return ElementResult::Failure(!row ? row.Error() : !left ? left.Error() : right.Error());
     }
 
-    auto made =
-        row.Value()->TryAddSlot(original.Value(), {.rule = ui::StackSizeRule::Fill,
-                                                   .after = ResizeCellGap,
-                                                   .alignment = ui::StackAlignment::Center});
+    auto made = row.Value()->TryAddSlot(left.Value(), {.rule = ui::StackSizeRule::Fill,
+                                                       .after = ResizeCellGap,
+                                                       .alignment = ui::StackAlignment::Center});
     if (made) {
-        made = row.Value()->TryAddSlot(next.Value(), {.rule = ui::StackSizeRule::Fill,
-                                                      .alignment = ui::StackAlignment::Center});
+        made = row.Value()->TryAddSlot(right.Value(), {.rule = ui::StackSizeRule::Fill,
+                                                       .alignment = ui::StackAlignment::Center});
     }
 
     return made ? ElementResult::Success(row.Value()) : ElementResult::Failure(made.Error());
@@ -177,8 +174,8 @@ TerrainPanelLayout::MakeResizeHeader(Allocator& allocator) noexcept {
         auto made = ui::SetTextToolTip(*label.Value(), allocator, rowUi_.shaper, Text(toolTip));
         return made ? ElementResult::Success(label.Value()) : ElementResult::Failure(made.Error());
     };
-    return MakeResizePair(allocator, make(ResizeOriginalText, ResizeOriginalTip),
-                          make(ResizeNewText, ResizeNewTip));
+    return MakeHalves(allocator, make(ResizeOriginalText, ResizeOriginalTip),
+                      make(ResizeNewText, ResizeNewTip));
 }
 
 TerrainPanelLayout::ElementResult
@@ -206,8 +203,8 @@ TerrainPanelLayout::MakeResizeText(Allocator& allocator, bool isNext,
 TerrainPanelLayout::ElementResult
 TerrainPanelLayout::MakeResizeTexts(Allocator& allocator,
                                     Text (*text)(const TerrainSizing&) noexcept) noexcept {
-    return MakeResizePair(allocator, MakeResizeText(allocator, false, text),
-                          MakeResizeText(allocator, true, text));
+    return MakeHalves(allocator, MakeResizeText(allocator, false, text),
+                      MakeResizeText(allocator, true, text));
 }
 
 TerrainPanelLayout::ElementResult
@@ -216,8 +213,8 @@ TerrainPanelLayout::MakeResizeSectionSizeCell(Allocator& allocator) noexcept {
                                          .label = &TerrainSectionSizeText,
                                          .field = &TerrainToolSettings::resizeQuadsPerSection,
                                          .apply = &TerrainPanelLayout::ApplyResizeSectionSize};
-    return MakeResizePair(allocator, MakeResizeText(allocator, false, &ResizeSectionSizeOf),
-                          MakeSizingCombo(allocator, Choice));
+    return MakeHalves(allocator, MakeResizeText(allocator, false, &ResizeSectionSizeOf),
+                      MakeSizingCombo(allocator, Choice));
 }
 
 TerrainPanelLayout::ElementResult
@@ -226,8 +223,8 @@ TerrainPanelLayout::MakeResizeSectionCountCell(Allocator& allocator) noexcept {
                                          .label = &TerrainSectionCountText,
                                          .field = &TerrainToolSettings::resizeSectionsPerComponent,
                                          .apply = &TerrainPanelLayout::ApplyResizeSectionCount};
-    return MakeResizePair(allocator, MakeResizeText(allocator, false, &ResizeSectionCountOf),
-                          MakeSizingCombo(allocator, Choice));
+    return MakeHalves(allocator, MakeResizeText(allocator, false, &ResizeSectionCountOf),
+                      MakeSizingCombo(allocator, Choice));
 }
 
 TerrainPanelLayout::ElementResult

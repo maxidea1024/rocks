@@ -74,7 +74,7 @@ TerrainEditMode::TerrainEditMode(Allocator& allocator, TerrainEditorWorldService
                                  const ui::Platform& platform) noexcept
     : allocator_(allocator), service_(service), modes_(modes), prompter_(Move(prompter)),
       reader_(platform::PhysicalFileSystem()), weights_(platform::PhysicalFileSystem()),
-      writer_(platform::PhysicalFileSystem()), clipboard_(platform),
+      writer_(platform::PhysicalFileSystem()), clipboard_(platform), splineClipboard_(platform),
       regionFile_(platform::PhysicalFileSystem(), service.FileFormats()) {
 }
 
@@ -555,6 +555,10 @@ void TerrainEditMode::ChangeTool(TerrainToolKind kind) noexcept {
 
     kind_ = kind;
     remembered_[static_cast<usize>(ToolMode())] = kind;
+    if (ToolMode() != TerrainToolMode::Manage) {
+        lastEditing_ = ToolMode();
+    }
+
     if (kind == TerrainToolKind::Splines) {
         EnterSplines();
     }

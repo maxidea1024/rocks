@@ -31,6 +31,12 @@ constexpr TextLiteral EditBlockLayerSplines =
     Loc("TerrainEditor.Blocked.LayerSplines", "This layer is reserved for Terrain Splines.");
 constexpr TextLiteral EditBlockLayerUnsupported = Loc(
     "TerrainEditor.Blocked.LayerUnsupported", "This layer's type doesn't support direct editing.");
+constexpr TextLiteral EditBlockSplinesHidden =
+    Loc("TerrainEditor.Blocked.SplinesHidden",
+        "The Splines edit layer of this terrain is hidden. Show it to edit splines.");
+constexpr TextLiteral EditBlockSplinesLocked =
+    Loc("TerrainEditor.Blocked.SplinesLocked",
+        "The Splines edit layer of this terrain is locked. Unlock it to edit splines.");
 
 constexpr TextLiteral EditBlockNoPaintLayer =
     Loc("TerrainEditor.Blocked.NoPaintLayer",
@@ -82,6 +88,28 @@ constexpr TextLiteral ResizeNoticeNothing =
 constexpr TextLiteral ResizeNoticeFailed =
     Loc("TerrainEditor.Resize.Failed",
         "The component size could not be changed. The Output Log has the details.");
+constexpr TextLiteral SplineNoticeNoLayer =
+    Loc("TerrainEditor.Splines.NoLayer",
+        "This terrain has no Splines edit layer, so splines do not change it.");
+constexpr TextLiteral SplineNoticeFailed =
+    Loc("TerrainEditor.Splines.Failed",
+        "The splines could not be applied to this terrain. The Output Log has the details.");
+constexpr TextLiteral SplineNoticeUnknownLayer =
+    Loc("TerrainEditor.Splines.UnknownLayer",
+        "The splines name the paint layer \"{Layer}\", but this terrain has no such target layer, "
+        "so it is not painted.");
+constexpr TextLiteral SplineNoticeNoLayerInfo =
+    Loc("TerrainEditor.Splines.NoLayerInfo",
+        "The splines name the paint layer \"{Layer}\", but it has no layer info, so it is not "
+        "painted.");
+constexpr TextLiteral SplineNoticeBadTiling =
+    Loc("TerrainEditor.Splines.BadTiling",
+        "The splines paint the layer \"{Layer}\" without its falloff modulation, because the "
+        "tiling of the modulation is near zero.");
+constexpr TextLiteral SplineNoticeUnreadable =
+    Loc("TerrainEditor.Splines.UnreadableModulation",
+        "The splines could not paint the layer \"{Layer}\", so it keeps its old weights: its "
+        "falloff modulation texture could not be read. The Output Log has the details.");
 constexpr TextLiteral NewNoticeFailed =
     Loc("TerrainEditor.New.CreateFailed",
         "The terrain could not be created. The Output Log has the details.");
@@ -313,6 +341,10 @@ Text TerrainEditBlockText(TerrainEditBlock block) noexcept {
         return Text(EditBlockLayerSplines);
     case TerrainEditBlock::LayerUnsupported:
         return Text(EditBlockLayerUnsupported);
+    case TerrainEditBlock::SplinesHidden:
+        return Text(EditBlockSplinesHidden);
+    case TerrainEditBlock::SplinesLocked:
+        return Text(EditBlockSplinesLocked);
     case TerrainEditBlock::NoPaintLayer:
         return Text(EditBlockNoPaintLayer);
     case TerrainEditBlock::NoLayerInfo:
@@ -332,6 +364,33 @@ Text TerrainEditBlockText(TerrainEditBlock block) noexcept {
     }
 
     return Text();
+}
+
+Text TerrainSplinesNoLayerText() noexcept {
+    return Text(SplineNoticeNoLayer);
+}
+
+Text TerrainSplinesFailedText() noexcept {
+    return Text(SplineNoticeFailed);
+}
+
+Text TerrainSplineIssueText(TerrainSplineLayerIssueKind kind, StringView layer) noexcept {
+    const TextLiteral* text = &SplineNoticeUnreadable;
+    switch (kind) {
+    case TerrainSplineLayerIssueKind::UnknownLayer:
+        text = &SplineNoticeUnknownLayer;
+        break;
+    case TerrainSplineLayerIssueKind::NoLayerInfo:
+        text = &SplineNoticeNoLayerInfo;
+        break;
+    case TerrainSplineLayerIssueKind::BadTiling:
+        text = &SplineNoticeBadTiling;
+        break;
+    case TerrainSplineLayerIssueKind::UnreadableModulation:
+        break;
+    }
+
+    return text->Format({{"Layer", Text::FromValue(layer)}});
 }
 
 Text TerrainNewSizeChangedText() noexcept {

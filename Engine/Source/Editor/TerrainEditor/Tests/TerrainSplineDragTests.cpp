@@ -8,6 +8,10 @@
 #include <EditorFramework/Rendering/SceneViewElements.h>
 #include <EditorViewport/EditorViewportCamera.h>
 #include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
+#include <World/SceneComponent.generated.h>
+#include <World/SceneComponent.h>
 
 #include "TerrainSplineModeTestSupport.h"
 
@@ -141,6 +145,18 @@ TEST(TerrainSplineDrag_TurnsPoints) {
     REQUIRE(env.Ready());
     SplineDragScene scene(env);
     REQUIRE(scene.StartSplines(env) && scene.PlaceRoad());
+    // 기운 점은 세운 축의 회전이 yaw와 roll로 나뉜다. 눕혀서 yaw만 본다.
+    REQUIRE(scene.Edit([](TerrainSplineEdit& edit) noexcept {
+        bool isSet = true;
+        for (const uint32 point : {0u, 1u}) {
+            TerrainSplinePointValues values = edit.Network().points[point];
+            values.rotation.pitch = 0.0;
+            values.rotation.roll = 0.0;
+            isSet = isSet && edit.SetPoint(point, values).IsOk();
+        }
+
+        return isSet;
+    }) && scene.Settle());
     REQUIRE(scene.Click(scene.AtPoint(0), SplineTestShift));
     const TerrainSplineNetwork before = scene.Network();
     REQUIRE(scene.Begin(EditorViewportGizmoPart::RotateZ));
@@ -231,6 +247,77 @@ TEST(TerrainSplineDrag_AltDuplicates) {
     REQUIRE(scene.Begin(EditorViewportGizmoPart::TranslateX, SplineDragAlt));
     CHECK(scene.Move(outward) && scene.End());
     CHECK(scene.HasCounts(3, 2) && scene.Level().UndoCount() == undo);
+    CHECK(scene.HasNoLogs());
+}
+
+// 이어진 segment가 둘이면 끈 쪽의 것을 나누고, 하나도 없으면 새 점을 잇는다.
+TEST(TerrainSplineDrag_AltPicksSegment) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SplineDragScene scene(env);
+    REQUIRE(scene.StartSplines(env) && scene.PlaceBend());
+    REQUIRE(scene.Click(scene.AtPoint(1)));
+    for (const uint32 segment : {0u, 1u}) {
+        const uint32 neighbor = segment == 0 ? 0 : 2;
+        const Vec3d toward = (scene.WorldOf(neighbor) - scene.WorldOf(1)) * 0.5;
+        scene.Copy(Vec3d(toward.x, toward.y, 0.0));
+        REQUIRE(scene.End() && scene.HasCounts(4, 3));
+        const TerrainSplineNetwork split = scene.Network();
+        CHECK(split.segments[segment].endPoint == 3);
+        CHECK(split.segments[segment + 1].startPoint == 3);
+        REQUIRE(scene.Undo() && scene.HasCounts(3, 2));
+    }
+
+    REQUIRE(scene.Click(scene.At(SplineTestEmpty)));
+    REQUIRE(scene.Click(scene.At(SplineTestEmpty), SplineTestControl) && scene.HasCounts(4, 2));
+    const Vec3d lone = scene.WorldOf(3);
+    const Vec3d moved(SplineDragLength, 0.0, 0.0);
+    scene.Copy(moved);
+    REQUIRE(scene.End() && scene.HasCounts(5, 3));
+    CHECK(IsSplineAt(scene.WorldOf(4), lone + moved));
+    CHECK(scene.Network().segments[2].startPoint == 3);
+    CHECK(scene.HasNoLogs());
+}
+
+// 돌리고 늘인 지형에서도 누른 자리에 놓이고 World의 거리만큼 움직인다.
+TEST(TerrainSplineDrag_TurnedTerrain) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SplineDragScene scene(env);
+    REQUIRE(scene.StartSplines(env));
+    World& world = scene.tools.setup.GetWorld();
+    {
+        auto unrecorded = scene.Level().BeginUnrecorded();
+        REQUIRE(unrecorded);
+        const auto root = world.With<Actor>(
+            scene.Owner(), [](Actor& actor) noexcept { return actor.RootComponent(); });
+        REQUIRE(root);
+        REQUIRE(world.With<SceneComponent>(root.Value(), [](SceneComponent& component) noexcept {
+            Transform frame = component.RelativeTransform();
+            frame.rotation = Rotator<double>(0.0, 30.0, 0.0).ToQuaternion();
+            frame.scale.x *= 1.5;
+            return component.SetRelativeTransform(frame);
+        }));
+    }
+
+    REQUIRE(scene.Settle());
+    const Optional<Transform> frame =
+        scene.tools.setup.Subsystem().TerrainToWorld(scene.tools.guid);
+    REQUIRE(frame);
+    const auto isBelow = [](const Vec3d& point, const Vec3d& wanted) noexcept {
+        return IsSplineAt(Vec3d(point.x, point.y, 0.0), Vec3d(wanted.x, wanted.y, 0.0));
+    };
+    const Vec3d first = frame->TransformPoint(Vec3d(5.0, 5.0, 0.0));
+    const Vec3d second = frame->TransformPoint(Vec3d(12.0, 8.0, 0.0));
+    REQUIRE(scene.Click(scene.AtWorld(first), SplineTestControl) && scene.Narrow());
+    REQUIRE(scene.Click(scene.AtWorld(second), SplineTestControl) && scene.HasCounts(2, 1));
+    CHECK(isBelow(scene.WorldOf(0), first) && isBelow(scene.WorldOf(1), second));
+
+    const Vec3d start = scene.WorldOf(1);
+    const Vec3d moved(SplineDragLength, -SplineDragLength, 0.0);
+    REQUIRE(scene.Begin(EditorViewportGizmoPart::TranslateXY) && scene.Move(moved));
+    REQUIRE(scene.End());
+    CHECK(IsSplineAt(scene.WorldOf(1), start + moved));
     CHECK(scene.HasNoLogs());
 }
 

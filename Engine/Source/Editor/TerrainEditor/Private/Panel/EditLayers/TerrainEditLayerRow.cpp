@@ -128,6 +128,10 @@ void TerrainEditLayerRow::OnRowClicked() noexcept {
     commands_->Select(layer_);
 }
 
+void TerrainEditLayerRow::OnRowDoubleClicked() noexcept {
+    commands_->ToggleSplinesTool(layer_);
+}
+
 void TerrainEditLayerRow::OnRowMenu(const ui::PointerEvent& event) noexcept {
     view_.OpenMenu(layer_, event);
 }

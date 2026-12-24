@@ -46,8 +46,8 @@ TerrainEditBlock TerrainSplineLayerBlock(const TerrainToolTarget& target) noexce
     TerrainEditBlock block = TerrainEditBlock::NoLayer;
     const auto check = [&](TerrainEditLayer& layer) noexcept {
         if (layer.guid == wanted) {
-            block = !layer.visible ? TerrainEditBlock::LayerHidden
-                    : layer.locked ? TerrainEditBlock::LayerLocked
+            block = !layer.visible ? TerrainEditBlock::SplinesHidden
+                    : layer.locked ? TerrainEditBlock::SplinesLocked
                                    : TerrainEditBlock::None;
         }
     };

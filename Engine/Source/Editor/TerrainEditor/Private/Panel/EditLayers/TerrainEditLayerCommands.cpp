@@ -136,6 +136,12 @@ void TerrainEditLayerCommands::Select(const Guid& layer) noexcept {
     }
 }
 
+void TerrainEditLayerCommands::ToggleSplinesTool(const Guid& layer) noexcept {
+    if (mode_ != nullptr) {
+        mode_->ToggleSplinesTool(layer);
+    }
+}
+
 void TerrainEditLayerCommands::ToggleVisible(const Guid& layer) noexcept {
     if (const TerrainEditLayerEntry* entry = Find(layer)) {
         (void)mode_->EditLayers().SetVisible(layer, !entry->isVisible);

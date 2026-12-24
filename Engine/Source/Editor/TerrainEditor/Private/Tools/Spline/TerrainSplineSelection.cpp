@@ -55,6 +55,22 @@ bool TerrainSplineSelection::IsSame(const TerrainSplineSelection& other) const n
            HasSameSplineObjects(segments.View(), other.segments.View());
 }
 
+Result<bool> TerrainSplineSelection::ContainsAll(Span<const ObjectHandle> objects) const noexcept {
+    Array<ObjectHandle> sorted(TerrainAllocator());
+    if (auto collected = CollectObjects(sorted); !collected) {
+        return Result<bool>::Failure(collected.Error());
+    }
+
+    algo::Sort(Span<ObjectHandle>(sorted.Data(), sorted.Size()), &ObjectHandleLess);
+    for (const ObjectHandle object : objects) {
+        if (algo::BinarySearch(sorted.View(), object, &ObjectHandleLess) == algo::NotFound) {
+            return Result<bool>::Success(false);
+        }
+    }
+
+    return Result<bool>::Success(true);
+}
+
 void TerrainSplineSelection::Clear() noexcept {
     terrain = Guid{};
     points.Clear();

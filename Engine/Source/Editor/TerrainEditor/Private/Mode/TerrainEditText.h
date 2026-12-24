@@ -8,6 +8,7 @@
 #include <Core/Text/StringView.h>
 #include <Localization/Text.h>
 #include <TerrainTools/Files/TerrainFileSize.h>
+#include <TerrainTools/Spline/TerrainSplineLayerIssueKind.h>
 #include <TerrainTools/World/TerrainResizeRefusal.h>
 #include <TerrainTools/World/TerrainTargetLayerRefusal.h>
 
@@ -30,6 +31,13 @@ Text TerrainNewLayerFileNoInfoText() noexcept;
 Text TerrainResizeRefusalText(TerrainResizeRefusal refusal) noexcept;
 // 바꾸다 실패했다는 글이다.
 Text TerrainResizeFailedText() noexcept;
+
+// 지형에 spline layer가 없어 spline이 지형을 바꾸지 않는다(8.12.6절).
+Text TerrainSplinesNoLayerText() noexcept;
+// 마지막 spline 갱신이 실패했다.
+Text TerrainSplinesFailedText() noexcept;
+// spline이 칠 layer 하나를 제대로 칠하지 못한 까닭이다. layer는 그 이름이다.
+Text TerrainSplineIssueText(TerrainSplineLayerIssueKind kind, StringView layer) noexcept;
 
 // 화면에 보일 파일 이름이다. 이름이 없으면 path 전체다.
 StringView TerrainFileDisplayName(StringView path) noexcept;

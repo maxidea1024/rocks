@@ -123,6 +123,8 @@ public:
         paintLayer_ = layerName;
     }
 
+    // ray가 terrainGuid 지형의 표면을 만나는지다. 대상이 아닌 지형도 된다. 구멍도 표면이다.
+    bool HitsTerrain(const Guid& terrainGuid, const Ray<double>& ray) noexcept;
     // ray가 처음 만나는 지형 표면의 자리다. 구멍도 표면이다.
     Optional<TerrainToolHit> HitSurface(const Ray<double>& ray) noexcept;
     // 지형 표면과 더할 수 있는 칸 가운데 가까운 쪽의 자리다. 앞에 있는 지형에 가린 칸은 맞지

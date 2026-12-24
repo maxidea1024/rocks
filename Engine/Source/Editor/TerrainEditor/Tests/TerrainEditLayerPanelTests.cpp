@@ -459,6 +459,50 @@ TEST(TerrainEditLayerPanel_RowMenu) {
     CHECK(scene.HasNoLogs());
 }
 
+// spline layer의 메뉴와 두 번 누르기는 Splines 도구와 마지막 편집 도구 사이를 오간다.
+TEST(TerrainEditLayerPanel_TogglesSplines) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditLayerPanelScene scene(env);
+    REQUIRE(scene.StartPanel(env));
+    REQUIRE(scene.Edit().Create(ObjectTypeIdOf<TerrainSplineLayer>()) != Guid{} && scene.Show());
+    TerrainEditMode& mode = *scene.Mode();
+    SharedPtr<TerrainEditLayerRow> splines = scene.Row("Splines");
+    SharedPtr<TerrainEditLayerRow> layer = scene.Row("Layer");
+    REQUIRE(splines && layer);
+    CHECK(!scene.Offers(*layer, "Toggle Splines Tool"));
+    REQUIRE(scene.ChooseFor(*splines, "Toggle Splines Tool"));
+    CHECK(mode.Tool() == TerrainToolKind::Splines);
+
+    // 도구가 바뀌면 줄을 새로 만든다.
+    const auto press = [&](StringView name, int32 count) noexcept {
+        REQUIRE(scene.ShowRows());
+        const SharedPtr<TerrainEditLayerRow> row = scene.Row(name);
+        REQUIRE(row);
+        for (int32 click = 1; click <= count; ++click) {
+            ui::PointerEvent down = EditLayerPanelScene::PointerAt(*row, ui::PointerEventType::Down,
+                                                                   input::MouseButton::Left);
+            down.clickCount = click;
+            CHECK(row->OnPointerEvent(down).handled);
+            CHECK(row->OnPointerEvent(EditLayerPanelScene::PointerAt(*row, ui::PointerEventType::Up,
+                                                                     input::MouseButton::Left))
+                      .handled);
+        }
+
+        REQUIRE(scene.Show());
+    };
+    press("Splines", 1);
+    CHECK(mode.Tool() == TerrainToolKind::Splines);
+    press("Splines", 2);
+    CHECK(mode.ToolMode() == TerrainToolMode::Paint);
+    press("Splines", 2);
+    CHECK(mode.Tool() == TerrainToolKind::Splines);
+    // 보통 layer는 편집 도구로 간다.
+    press("Layer", 2);
+    CHECK(mode.ToolMode() == TerrainToolMode::Paint);
+    CHECK(scene.HasNoLogs());
+}
+
 // 비우는 항목은 도구의 대상을 따르고, edit layer를 고치지 않는 도구에는 없다.
 TEST(TerrainEditLayerPanel_ClearsTarget) {
     AssetEnv env;

@@ -495,6 +495,8 @@ TEST(TerrainEditor_SplineBrokenTerrainWaits) {
     CHECK(subsystem.SplineRequest(SplineEditOtherGuid) != 0);
     const uint32 errors = scene.editor.EditorErrors();
     CHECK(errors > 0);
+    CHECK(scene.merge.Splines().HasFailed(SplineEditOtherGuid));
+    CHECK(!scene.merge.Splines().HasFailed(OpsTerrainGuid()));
     scene.merge.Tick();
     CHECK(scene.editor.EditorErrors() == errors);
 
@@ -514,6 +516,7 @@ TEST(TerrainEditor_SplineBrokenTerrainWaits) {
     REQUIRE(subsystem.RequestSplineUpdate(SplineEditOtherGuid));
     scene.merge.Tick();
     CHECK(subsystem.SplineRequest(SplineEditOtherGuid) == 0);
+    CHECK(!scene.merge.Splines().HasFailed(SplineEditOtherGuid));
 }
 
 // 칠 layer 목록과 edit layer 목록의 편집은 undo와 redo도 spline을 다시 반영한다.

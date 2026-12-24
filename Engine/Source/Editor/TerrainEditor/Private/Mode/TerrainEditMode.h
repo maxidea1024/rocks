@@ -13,7 +13,9 @@
 #include "../Import/TerrainTransferSelection.h"
 #include "../Import/TerrainWeightReader.h"
 #include "../Layers/TerrainLayerAction.h"
+#include "../Tools/Spline/TerrainSplineClipboard.h"
 #include "../Tools/Spline/TerrainSplineJoinAnswer.h"
+#include "../Tools/Spline/TerrainSplineStep.h"
 #include "../Tools/TerrainAddTool.h"
 #include "../Tools/TerrainBrushEffect.h"
 #include "../Tools/TerrainBrushModifiers.h"
@@ -95,6 +97,8 @@ struct TerrainRegionClip;
 struct TerrainRegionExport;
 struct TerrainSplineHandle;
 struct TerrainSplineIconStyle;
+struct TerrainSplineNetwork;
+struct TerrainSplineSelection;
 
 namespace editor {
 
@@ -223,6 +227,40 @@ public:
     //                              }));
     void FindOrCreateEditLayer(Name name, TypeId kind, const ui::Element& from,
                                EditLayerCallback&& done) noexcept;
+    // spline layer와 다른 도구 사이를 오간다(8.12.6절 — UE ToggleSplinesTool): layer가 spline
+    // layer고 지금 도구가 Splines가 아니면 Splines로, 아니면 Sculpt와 Paint 탭 가운데 마지막에 쓴
+    // 도구로 간다. layer를 고른다. 없는 layer거나 고칠 수 없는 때면 아무 일도 없다.
+    void ToggleSplinesTool(const Guid& layer) noexcept;
+
+    // --- Splines 도구(8.12.6절). 도구가 Splines가 아니면 아무 일도 없다.
+
+    TerrainSplineOptions SplineOptions() const noexcept;
+    // 모드가 끝날 때 사용자 설정에 저장한다.
+    void SetSplineOptions(const TerrainSplineOptions& options) noexcept;
+    // 지금 고를 수 있는지다. 끄는 중이거나 레벨을 고칠 수 없으면 거짓이다.
+    bool CanSelectSplines() const noexcept;
+    // 앞에 고른 것을 놓고 대상 지형의 점이나 segment 모두를 고른다.
+    void SelectAllSplines(bool isSegments) noexcept;
+    // 도구가 고른 것이다. 도구가 Splines가 아니면 null이다. 다음 명령까지 유효하다.
+    const TerrainSplineSelection* SelectedSplines() const noexcept;
+    // 길을 따라 고른 것을 옮긴다(TerrainSplineStep).
+    bool CanStepSplines(TerrainSplineStep step) const noexcept;
+    void StepSplines(TerrainSplineStep step) noexcept;
+    // 고른 것에서 이어진 같은 종류를 모두 고른다.
+    void SelectConnectedSplines() noexcept;
+    // 고른 segment를 그 점들로, 고른 점을 그 segment들로 바꾼다.
+    void SwitchSplineKind() noexcept;
+    // 고른 segment의 시작과 끝을 바꾼다. 고칠 수 없으면 까닭을 from이 붙은 창 위에 보인다.
+    void FlipSplineSegments(const ui::Element& from) noexcept;
+    // 대상 지형에 spline layer가 없는지다. 주인이 없거나 읽지 못하면 거짓이다. 도구와 상관없다.
+    bool LacksSplineLayer() const noexcept;
+    // 이름이 Splines인 spline layer를 만든다. 고른 edit layer는 그대로다. 만들 수 없는 까닭과
+    // 자리를 묻는 창은 from이 붙은 창 위에 보인다.
+    void CreateSplineLayer(const ui::Element& from) noexcept;
+    // 패널에 보일 알림이다: 마지막 갱신이 실패한 까닭, spline layer가 없다는 주의, 칠하지 못한 칠
+    // layer. 없으면 비어 있다.
+    Optional<TerrainEditNotice> SplineNotice() const noexcept;
+
     // edit layer의 속성을 Inspector에 보인다. 없는 layer면 아무 일도 없다.
     void InspectEditLayer(const Guid& layer) noexcept;
     // 열린 레벨의 타입들이다.
@@ -778,12 +816,12 @@ private:
     void StepRampWidth(const TerrainToolPreferences::Values& now, int32 step) noexcept;
     Result<void> AppendRamp(editor::SceneViewElements& elements) noexcept;
 
-    // --- Splines(8.12.5절). 본문은 TerrainEditModeSpline.cpp다.
+    // --- Splines(8.12.5절). 본문은 TerrainEditModeSpline.cpp와
+    // TerrainEditModeSplineCommands.cpp다.
     struct SplineQuestion;
 
     // 도구를 만든다. 오류: 할당 실패.
     Result<void> MakeSplines(const TerrainSplineOptions& options) noexcept;
-    TerrainSplineOptions SplineOptions() const noexcept;
     // 도구에 들어가고 나온다. 나오면 끌던 것과 묻던 것을 버리고 고른 것을 놓는다.
     void EnterSplines() noexcept;
     void LeaveSplines() noexcept;
@@ -804,8 +842,23 @@ private:
                      const editor::EditorViewportPointer& pointer) noexcept;
     void AddSpline(const editor::EditorViewportProjection& projection, const Vec2d& pixel) noexcept;
     bool KeySpline(editor::EditorViewportView& view, const editor::EditorViewportKey& key) noexcept;
-    // 고른 것을 지운다. 이을 수 있는 점마다 from이 붙은 창 위에 묻는다.
-    void DeleteSplines(const ui::Element& from) noexcept;
+    // 고르기가 고른 것을 바꿨으면(isChanged) gizmo의 방식을 맞춘다: segment가 있으면 Scale, 점만
+    // 있으면 앞의 방식이다.
+    void FollowSplineKind(bool isChanged) noexcept;
+    // 고른 것을 바꾼 명령이 끝났다. FinishSplineCommand를 하고 Inspector에 보인다.
+    void FinishSplineSelection() noexcept;
+    // 하던 누름을 끝내고 spline을 고칠 수 있는지 본다. 막혔으면 까닭을 from이 붙은 창 위에
+    // 보인다.
+    bool CanEditSplines(const ui::Element& from) noexcept;
+    editor::EditorModeEditState SplineCommandState(editor::EditorModeEdit edit) const noexcept;
+    void RunSplineCommand(editor::EditorModeEdit edit, const ui::Element& from) noexcept;
+    // 고른 것을 클립보드에 넣는다. 넣지 못했으면 거짓이다. needsAll이면 손상되어 넣을 수 없는
+    // 것이 있을 때 아무것도 넣지 않는다(Warning).
+    bool CopySplines(bool needsAll) noexcept;
+    void PasteSplines(const TerrainSplineNetwork& network, const Vec3d& offset,
+                      StringView title) noexcept;
+    // 고른 것을 title의 undo 하나로 지운다. 이을 수 있는 점마다 from이 붙은 창 위에 묻는다.
+    void DeleteSplines(StringView title, const ui::Element& from) noexcept;
     void ContinueSplineDeletion() noexcept;
     void AnswerSplineDeletion(TerrainSplineJoinAnswer answer) noexcept;
     // 지금 화면에 보일 접선 손잡이를 out에 담는다. 손잡이가 없는 화면이면 비어 있다.
@@ -1049,6 +1102,8 @@ private:
     // 탭마다 마지막에 쓴 도구다. 모드를 껐다 켜도 남는다.
     TerrainToolKind remembered_[TerrainToolModeCount] = {
         TerrainToolKind::Select, TerrainToolKind::Sculpt, TerrainToolKind::Paint};
+    // Sculpt와 Paint 가운데 마지막에 쓴 탭이다(UE LastActiveToolModeName).
+    TerrainToolMode lastEditing_ = TerrainToolMode::Sculpt;
     // 도구마다 마지막에 쓴 붓이다. 모드를 껐다 켜도 남는다(저장하지 않는다).
     TerrainBrushKind brushKinds_[TerrainToolKindCount] = {};
     TerrainBrushDirection direction_;
@@ -1132,6 +1187,7 @@ private:
 
     // 복사한 영역이다. 모드를 껐다 켜도 남고, 그때 상자도 keptRegion_으로 돌아온다.
     TerrainRegionClipboard clipboard_;
+    TerrainSplineClipboard splineClipboard_;
     SharedPtr<const TerrainRegionClip> clip_;
     Optional<TerrainRegionToolState> keptRegion_;
     TerrainRegionFile regionFile_;
