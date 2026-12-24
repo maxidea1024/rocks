@@ -3,6 +3,7 @@
 #include "NetStateWire.h"
 #include "NetSumReferences.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/InlineArray.h>
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetClientReplication.h>
@@ -20,8 +21,9 @@ constexpr uint8 WorldEpochMask = 0x0F;
 constexpr usize MaxMismatches = 1024;
 // 이만큼 이어서 미룬 객체를 한 번 알린다. 수신 단계가 1초에 60번이면 몇 초다.
 constexpr uint16 ReportedWaits = 256;
-// 자리 0은 객체가 아니므로 "없음"으로 쓴다.
-constexpr uint32 EverySlot = ~uint32{0};
+// 기다리는 자리를 모두 억지로 놓는다는 표시다. 하나만 놓을 때는 그 자리의 번호를, 놓지 않을 때는
+// 객체가 아닌 자리 0을 넘긴다.
+constexpr uint32 EverySlot = NumericLimits<uint32>::Max();
 
 void Count(const NetValueContext& context, const NetStat& stat) noexcept {
     if (context.stats != nullptr) {
